@@ -23,5 +23,5 @@ drivers and games can be used as compatibility tests early.
 - [x] Container toolchain, Makefile, CI with image artifacts
 - [x] Pinned FreeDOS base from freedos-libretto
 - [x] Stage 0 loader: CPU detection, A20, protected mode round trip
-- [ ] 86Box configurations for the core laptops
+- [x] 86Box profiles for the core laptops (`86box/`)
 - [ ] Baseline measurements on the reference Windows 98 image
