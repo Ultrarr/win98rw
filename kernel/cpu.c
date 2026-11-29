@@ -11,7 +11,7 @@ struct tss {
 } PACKED;
 
 static struct tss tss __attribute__((aligned(16)));
-static u64 gdt[6];
+static u64 gdt[9];
 static u64 idt[256];
 extern const u32 isr_table[256];
 
@@ -19,7 +19,7 @@ extern const u32 isr_table[256];
 #define SEL_KDATA 0x10
 #define SEL_TSS 0x28
 
-static u64 seg(u32 base, u32 limit, u8 access, u8 flags)
+u64 seg_desc(u32 base, u32 limit, u8 access, u8 flags)
 {
     return (u64)(limit & 0xFFFF) | ((u64)(base & 0xFFFFFF) << 16) |
            ((u64)access << 40) | ((u64)((limit >> 16) & 0xF) << 48) |
@@ -34,6 +34,11 @@ void io_trap(u16 port, int trap)
         tss.iobitmap[port / 8] &= (u8)~(1u << (port % 8));
 }
 
+void gdt_set(int idx, u64 desc)
+{
+    gdt[idx] = desc;
+}
+
 void tss_set_esp0(u32 esp0)
 {
     tss.esp0 = esp0;
@@ -44,14 +49,14 @@ void gdt_init(void)
     struct { u16 limit; u32 base; } PACKED gdtr;
 
     gdt[0] = 0;
-    gdt[1] = seg(0, 0xFFFFF, 0x9A, 0xC);    /* kernel code */
-    gdt[2] = seg(0, 0xFFFFF, 0x92, 0xC);    /* kernel data */
-    gdt[3] = seg(0, 0xFFFFF, 0xFA, 0xC);    /* user code (for later) */
-    gdt[4] = seg(0, 0xFFFFF, 0xF2, 0xC);    /* user data */
+    gdt[1] = seg_desc(0, 0xFFFFF, 0x9A, 0xC);    /* kernel code */
+    gdt[2] = seg_desc(0, 0xFFFFF, 0x92, 0xC);    /* kernel data */
+    gdt[3] = seg_desc(0, 0xFFFFF, 0xFA, 0xC);    /* user code (for later) */
+    gdt[4] = seg_desc(0, 0xFFFFF, 0xF2, 0xC);    /* user data */
     tss.ss0 = SEL_KDATA;
     tss.iomap = (u16)((uptr)tss.iobitmap - (uptr)&tss);
     tss.iobitmap[8192] = 0xFF;
-    gdt[5] = seg((u32)&tss, sizeof tss - 1, 0x89, 0x0);
+    gdt[5] = seg_desc((u32)&tss, sizeof tss - 1, 0x89, 0x0);
 
     gdtr.limit = sizeof gdt - 1;
     gdtr.base = (u32)gdt;
@@ -97,9 +102,10 @@ void dump_regs(const struct regs *r)
         kprintf("v86 ss:sp=%x:%x ds=%x es=%x\n", r->ss, r->esp, r->v86_ds, r->v86_es);
 }
 
-void isr_dispatch(struct regs *r)
+static void dispatch(struct regs *r)
 {
     int from_v86 = (r->eflags & EFL_VM) != 0;
+    int from_client = !from_v86 && (r->cs & 3) == 3;
 
     if (r->vec >= IRQ_BASE && r->vec < IRQ_BASE + 16) {
         u32 irq = r->vec - IRQ_BASE;
@@ -109,6 +115,11 @@ void isr_dispatch(struct regs *r)
             v86_reflect(r, vpic_vector(irq));
             return;
         }
+        if (from_client) {
+            v86_stats_irq++;
+            dpmi_irq(r, vpic_vector(irq));
+            return;
+        }
         /* Interrupts are only enabled while V86 code runs. */
         kprintf("spurious kernel IRQ %u\n", irq);
         if (irq >= 8)
@@ -116,6 +127,8 @@ void isr_dispatch(struct regs *r)
         outb(0x20, 0x20);
         return;
     }
+    if (from_client && dpmi_trap(r))
+        return;
     if (from_v86) {
         switch (r->vec) {
         case 13:
@@ -136,4 +149,27 @@ void isr_dispatch(struct regs *r)
     dump_regs(r);
     panic("%s %s (vector %u)", from_v86 ? "V86" : "kernel",
           r->vec < 20 ? exc_name[r->vec] : "interrupt", r->vec);
+}
+
+/* see isr.asm: .espfix */
+u32 espfix_frame[5];
+struct { u32 esp; u16 ss; } PACKED espfix_ptr;
+#define SEL_ESPFIX 0x40
+
+int isr_dispatch(struct regs *r)
+{
+    dispatch(r);
+    if ((r->eflags & EFL_VM) || (r->cs & 3) != 3 || dpmi_ss_big((u16)r->ss))
+        return 0;
+    u32 lin = (u32)espfix_frame;
+    u32 esp = (r->esp & 0xFFFF0000u) | (lin & 0xFFFF);
+    espfix_frame[0] = r->eip;
+    espfix_frame[1] = r->cs;
+    espfix_frame[2] = r->eflags;
+    espfix_frame[3] = r->esp;
+    espfix_frame[4] = r->ss;
+    gdt[SEL_ESPFIX >> 3] = seg_desc(lin - esp, 0xFFFFF, 0x92, 0xC);
+    espfix_ptr.esp = esp;
+    espfix_ptr.ss = SEL_ESPFIX;
+    return 1;
 }

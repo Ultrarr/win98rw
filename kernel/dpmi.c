@@ -1,0 +1,909 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * DPMI 0.9 host for one client in VM 1 (what the 9x VMM offers DOS
+ * extenders such as DOS/4GW, CauseWay or DJGPP programs).
+ *
+ * The client runs at ring 3 in protected mode with its own LDT. Its INT n
+ * instructions hit DPL-0 gates and arrive here as #GP; INT 31h is the DPMI
+ * API, other interrupts go to the client's own PM handler if it set one,
+ * otherwise they are reflected to real mode (V86) through the IVT and the
+ * results are copied back. Hardware IRQs while the client runs are handled
+ * the same way.
+ *
+ * Switching between the client and V86 rewrites the trap frame in place:
+ * the TSS keeps 16 spare bytes above ring-3 frames for the V86 segment
+ * fields, and a V86 frame is simply 16 bytes longer.
+ */
+#include "kernel.h"
+#include "bootinfo.h"
+
+#define LDT_ENTRIES 1024
+#define HOST_STUB_LIN 0x003FF000u   /* one ring-3 page of host stubs */
+#define STUB_RETF 0x400             /* RETF used by save/restore state */
+#define STUB_RAW 0x500              /* raw switch protected -> real mode */
+#define CLIENT_LIN_BASE 0x00400000u
+#define CLIENT_LIN_END 0xB0000000u
+#define PRIV_PARAS 0x100            /* host data in the client's DOS memory */
+#define MAX_DEPTH 15
+#define MAX_BLOCKS 64
+
+#define LDT_SEL(i) ((u16)(((i) << 3) | 7))
+#define LDT_IDX(s) ((u32)(s) >> 3)
+
+int dpmi_active;
+int dpmi_trace = 0;
+
+static u64 ldt[LDT_ENTRIES] __attribute__((aligned(8)));
+static u8 ldt_used[LDT_ENTRIES];
+static u16 seg_cache_seg[32], seg_cache_sel[32];
+static u32 nseg_cache;
+
+static u32 pmvec_sel[256], pmvec_off[256];
+static u16 rmvec_orig[256][2];
+static u8 rmvec_saved[256];
+
+static struct {
+    u16 psp, env_seg, env_sel, privseg;
+    u16 rm_cs, rm_ip, rm_ss, rm_sp;
+    int bits32;
+} cl;
+
+static struct { u32 lin, size, npages; u8 used, phys_map; } blocks[MAX_BLOCKS];
+static u32 lin_next = CLIENT_LIN_BASE;
+
+struct ctx;
+typedef void (*done_fn)(struct regs *r, const struct regs *v, struct ctx *c);
+static struct ctx {
+    struct regs pm;
+    done_fn done;
+    uptr rmcs;          /* real-mode call structure (0300h-0302h) */
+    u32 arg;
+} ctxs[MAX_DEPTH];
+static int depth;
+
+static u16 enter_seg, enter_off, ret_seg, ret_off, raw_seg, raw_off;
+
+/* ---------------------------------------------------------------- helpers */
+
+static void set_cf(struct regs *r, int on)
+{
+    if (on)
+        r->eflags |= EFL_CF;
+    else
+        r->eflags &= ~EFL_CF;
+}
+
+static void err(struct regs *r, u16 code)
+{
+    r->eax = (r->eax & 0xFFFF0000u) | code;
+    set_cf(r, 1);
+}
+
+#define SET16(f, v) ((f) = ((f) & 0xFFFF0000u) | ((v) & 0xFFFF))
+#define HI16(v) ((u32)(v) >> 16)
+#define LO16(v) ((u32)(v) & 0xFFFF)
+#define PAIR(hi, lo) ((LO16(hi) << 16) | LO16(lo))
+
+static u32 d_base(u64 d) { return (u32)((d >> 16) & 0xFFFFFF) | (u32)((d >> 56) << 24); }
+static int d_big(u64 d) { return (d >> 54) & 1; }
+
+static u64 *desc(u16 sel)
+{
+    if ((sel & 4) && LDT_IDX(sel) < LDT_ENTRIES && ldt_used[LDT_IDX(sel)])
+        return &ldt[LDT_IDX(sel)];
+    return NULL;
+}
+
+static u32 sel_base(u16 sel)
+{
+    if ((sel & ~3) == (SEL_HOSTCODE & ~3))
+        return HOST_STUB_LIN;
+    u64 *d = desc(sel);
+    return d ? d_base(*d) : 0;
+}
+
+static int sel_big(u16 sel)
+{
+    u64 *d = desc(sel);
+    return d ? d_big(*d) : 1;
+}
+
+int dpmi_ss_big(u16 sel) { return sel_big(sel); }
+
+static int ldt_alloc(u32 n)
+{
+    for (u32 i = 1; i + n <= LDT_ENTRIES; i++) {
+        u32 k = 0;
+        while (k < n && !ldt_used[i + k])
+            k++;
+        if (k == n) {
+            for (k = 0; k < n; k++) {
+                ldt_used[i + k] = 1;
+                ldt[i + k] = seg_desc(0, 0, 0xF2, 0x4);
+            }
+            return (int)i;
+        }
+        i += k;
+    }
+    return -1;
+}
+
+static u16 new_sel(u32 base, u32 limit, u8 access, u8 flags)
+{
+    int i = ldt_alloc(1);
+    if (i < 0)
+        return 0;
+    if (limit > 0xFFFFF) {
+        limit >>= 12;
+        flags |= 0x8;
+    }
+    ldt[i] = seg_desc(base, limit, access, flags);
+    return LDT_SEL((u32)i);
+}
+
+/* A client may only create ring-3 code/data descriptors. */
+static int desc_ok(u64 d)
+{
+    u8 access = (u8)(d >> 40);
+    return !(access & 0x80) || ((access & 0x60) == 0x60 && (access & 0x10));
+}
+
+static u32 rd(struct regs *r, u32 v) { (void)r; return cl.bits32 ? v : LO16(v); }
+static uptr ptr(u16 sel, u32 off) { return sel_base(sel) + off; }
+
+static u16 cur_psp(void)
+{
+    if (boot.sda_seg)
+        return peek16(((uptr)boot.sda_seg << 4) + boot.sda_off + 0x10);
+    return cl.psp;
+}
+
+/* --------------------------------------------- client <-> V86 switching */
+
+static void go_v86(struct regs *r, u16 cs, u16 ip, u16 ss, u16 sp, u16 ds, u16 es)
+{
+    r->eflags = (r->eflags & 0x0CD5u) | EFL_VM | EFL_IOPL3 | 2;
+    r->cs = cs;
+    r->eip = ip;
+    r->ss = ss;
+    r->esp = sp;
+    r->v86_ds = ds;
+    r->v86_es = es;
+    r->v86_fs = 0;
+    r->v86_gs = 0;
+    r->ds = r->es = r->fs = r->gs = 0;
+}
+
+static void v86_push16(struct regs *r, u16 v)
+{
+    u16 sp = (u16)(r->esp - 2);
+    poke16(((uptr)r->ss << 4) + sp, v);
+    r->esp = (r->esp & 0xFFFF0000u) | sp;
+}
+
+/* Saves the client state and continues in V86 at cs:ip with an IRET (or,
+ * if far, RETF) frame that leads back to our return stub. */
+static int to_rm(struct regs *r, done_fn done, u16 cs, u16 ip, int iret)
+{
+    if (depth >= MAX_DEPTH) {
+        kprintf("dpmi: real-mode nesting too deep\n");
+        return 0;
+    }
+    struct ctx *c = &ctxs[depth++];
+    c->pm = *r;
+    c->done = done;
+    u16 flags = (u16)r->eflags;
+    go_v86(r, cs, ip, cl.privseg, (u16)(PRIV_PARAS * 16 - (depth - 1) * 0x100),
+           cl.privseg, cl.privseg);
+    if (iret)
+        v86_push16(r, flags);
+    v86_push16(r, ret_seg);
+    v86_push16(r, ret_off);
+    r->eflags &= ~(EFL_IF | EFL_TF);
+    if (flags & EFL_IF)
+        r->eflags |= iret ? 0 : EFL_IF;
+    return 1;
+}
+
+static int reflect(struct regs *r, u8 vec, done_fn done)
+{
+    return to_rm(r, done, peek16(vec * 4u + 2), peek16(vec * 4u), 1);
+}
+
+/* Return stub hit in V86: restore the client and post-process. */
+static void rm_return(struct regs *r)
+{
+    if (!depth)
+        panic("dpmi: return stub without a pending call");
+    struct ctx *c = &ctxs[--depth];
+    struct regs v = *r;
+    *r = c->pm;
+    if (c->done)
+        c->done(r, &v, c);
+}
+
+#define FLAG_MASK (EFL_CF | 0x4 | 0x10 | 0x40 | 0x80 | 0x400 | EFL_OF)
+
+static void done_int(struct regs *r, const struct regs *v, struct ctx *c)
+{
+    (void)c;
+    r->eax = v->eax; r->ebx = v->ebx; r->ecx = v->ecx; r->edx = v->edx;
+    r->esi = v->esi; r->edi = v->edi; r->ebp = v->ebp;
+    r->eflags = (r->eflags & ~FLAG_MASK) | (v->eflags & FLAG_MASK);
+}
+
+static void done_irq(struct regs *r, const struct regs *v, struct ctx *c)
+{
+    (void)r; (void)v; (void)c;
+}
+
+/* Pushes an interrupt frame on the client stack and enters sel:off. */
+static void pm_push_int(struct regs *r, u32 sel, u32 off)
+{
+    uptr base = sel_base((u16)r->ss);
+    int big = sel_big((u16)r->ss);
+    u32 sp = big ? r->esp : LO16(r->esp);
+    if (cl.bits32) {
+        sp -= 12;
+        poke32(base + sp, r->eip);
+        poke32(base + sp + 4, r->cs);
+        poke32(base + sp + 8, r->eflags);
+    } else {
+        sp -= 6;
+        poke16(base + LO16(sp), (u16)r->eip);
+        poke16(base + LO16(sp + 2), (u16)r->cs);
+        poke16(base + LO16(sp + 4), (u16)r->eflags);
+    }
+    r->esp = big ? sp : (r->esp & 0xFFFF0000u) | LO16(sp);
+    r->eflags &= ~(EFL_IF | EFL_TF);
+    r->cs = sel;
+    r->eip = off;
+}
+
+/* IRET from the client stack (used after a default host vector stub). */
+static void pm_pop_iret(struct regs *r)
+{
+    uptr base = sel_base((u16)r->ss);
+    int big = sel_big((u16)r->ss);
+    u32 sp = big ? r->esp : LO16(r->esp);
+    u32 keep = r->eflags & FLAG_MASK;
+    if (cl.bits32) {
+        r->eip = peek32(base + sp);
+        r->cs = peek32(base + sp + 4) & 0xFFFF;
+        r->eflags = peek32(base + sp + 8);
+        sp += 12;
+    } else {
+        r->eip = peek16(base + LO16(sp));
+        r->cs = peek16(base + LO16(sp + 2));
+        r->eflags = (r->eflags & 0xFFFF0000u) | peek16(base + LO16(sp + 4));
+        sp += 6;
+    }
+    r->eflags = ((r->eflags & ~FLAG_MASK) | keep | EFL_IOPL3 | 2) & ~(EFL_VM | 0x4000u);
+    r->esp = big ? sp : (r->esp & 0xFFFF0000u) | LO16(sp);
+}
+
+static void done_stub(struct regs *r, const struct regs *v, struct ctx *c)
+{
+    done_int(r, v, c);
+    pm_pop_iret(r);
+}
+
+static int is_default(u32 vec)
+{
+    return pmvec_sel[vec] == SEL_HOSTCODE && pmvec_off[vec] == vec * 4;
+}
+
+/* ------------------------------------------------------------ cleanup */
+
+static void cleanup(void)
+{
+    for (u32 i = 0; i < MAX_BLOCKS; i++) {
+        if (!blocks[i].used)
+            continue;
+        for (u32 p = 0; p < blocks[i].npages; p++) {
+            u32 f = mm_unmap(blocks[i].lin + p * 4096);
+            if (f && !blocks[i].phys_map)
+                frame_free(f);
+        }
+        blocks[i].used = 0;
+    }
+    for (u32 v = 0; v < 256; v++) {
+        if (rmvec_saved[v]) {
+            poke16(v * 4, rmvec_orig[v][1]);
+            poke16(v * 4 + 2, rmvec_orig[v][0]);
+            rmvec_saved[v] = 0;
+        }
+    }
+    if (cl.psp)
+        poke16(((uptr)cl.psp << 4) + 0x2C, cl.env_seg);
+    memset(ldt_used, 0, sizeof ldt_used);
+    memset(ldt, 0, sizeof ldt);
+    nseg_cache = 0;
+    depth = 0;
+    lin_next = CLIENT_LIN_BASE;
+    dpmi_active = 0;
+}
+
+/* Ends the client: back to its real-mode context and DOS function 4Ch. */
+static void terminate(struct regs *r, u8 code)
+{
+    kprintf("dpmi: client exits with code %u\n", code);
+    cleanup();
+    go_v86(r, cl.rm_cs, cl.rm_ip, cl.rm_ss, cl.rm_sp, cl.psp, cl.psp);
+    r->eax = 0x4C00u | code;
+    r->eflags |= EFL_IF;
+    v86_reflect(r, 0x21);
+}
+
+/* ------------------------------------------------------ memory blocks */
+
+static int block_new(void)
+{
+    for (int i = 0; i < MAX_BLOCKS; i++)
+        if (!blocks[i].used)
+            return i;
+    return -1;
+}
+
+static int mem_alloc(u32 size, u32 *lin)
+{
+    u32 npages = (size + 4095) / 4096;
+    int b = block_new();
+    if (b < 0 || !npages || npages + 64 > mm_free_frames() ||
+        lin_next + npages * 4096 > CLIENT_LIN_END)
+        return 0;
+    for (u32 p = 0; p < npages; p++)
+        mm_map_user(lin_next + p * 4096, frame_alloc(), 1);
+    blocks[b].lin = lin_next;
+    blocks[b].size = size;
+    blocks[b].npages = npages;
+    blocks[b].used = 1;
+    blocks[b].phys_map = 0;
+    *lin = lin_next;
+    lin_next += (npages + 1) * 4096;    /* one unmapped guard page */
+    return b + 1;
+}
+
+static void mem_free(int b)
+{
+    for (u32 p = 0; p < blocks[b].npages; p++) {
+        u32 f = mm_unmap(blocks[b].lin + p * 4096);
+        if (f && !blocks[b].phys_map)
+            frame_free(f);
+    }
+    blocks[b].used = 0;
+}
+
+static int handle_ok(u32 h) { return h >= 1 && h <= MAX_BLOCKS && blocks[h - 1].used; }
+
+/* ------------------------------------------------- real-mode call struct */
+
+static void rmcs_load(struct regs *r, uptr s, u16 *cs, u16 *ip)
+{
+    r->edi = peek32(s); r->esi = peek32(s + 4); r->ebp = peek32(s + 8);
+    r->ebx = peek32(s + 16); r->edx = peek32(s + 20);
+    r->ecx = peek32(s + 24); r->eax = peek32(s + 28);
+    r->eflags = (r->eflags & ~FLAG_MASK) | (peek16(s + 32) & FLAG_MASK);
+    r->v86_es = peek16(s + 34); r->v86_ds = peek16(s + 36);
+    r->v86_fs = peek16(s + 38); r->v86_gs = peek16(s + 40);
+    *ip = peek16(s + 42);
+    *cs = peek16(s + 44);
+    u16 sp = peek16(s + 46), ss = peek16(s + 48);
+    if (ss || sp) {
+        r->ss = ss;
+        r->esp = sp;
+    }
+}
+
+static void done_rmcs(struct regs *r, const struct regs *v, struct ctx *c)
+{
+    uptr s = c->rmcs;
+    poke32(s, v->edi); poke32(s + 4, v->esi); poke32(s + 8, v->ebp);
+    poke32(s + 16, v->ebx); poke32(s + 20, v->edx);
+    poke32(s + 24, v->ecx); poke32(s + 28, v->eax);
+    poke16(s + 32, (u16)v->eflags);
+    poke16(s + 34, (u16)v->v86_es); poke16(s + 36, (u16)v->v86_ds);
+    poke16(s + 38, (u16)v->v86_fs); poke16(s + 40, (u16)v->v86_gs);
+    set_cf(r, 0);
+}
+
+static void rm_call(struct regs *r, u32 fn)
+{
+    uptr s = ptr((u16)r->es, rd(r, r->edi));
+    u8 vec = (u8)r->ebx;
+    if (LO16(r->ecx)) {             /* copying stack words is not supported */
+        err(r, 0x8021);
+        return;
+    }
+    u16 cs = 0, ip = 0;
+    struct regs save = *r;
+    if (fn == 0x0300) {
+        cs = peek16(vec * 4u + 2);
+        ip = peek16(vec * 4u);
+    }
+    if (!to_rm(r, done_rmcs, 0, 0, fn != 0x0301)) {
+        *r = save;
+        err(r, 0x8016);
+        return;
+    }
+    ctxs[depth - 1].rmcs = s;
+    u16 c2, i2;
+    rmcs_load(r, s, &c2, &i2);
+    if (fn != 0x0300) {
+        cs = c2;
+        ip = i2;
+    }
+    r->cs = cs;
+    r->eip = ip;
+    r->eflags = (r->eflags & ~(EFL_IF | EFL_TF)) | (fn == 0x0300 ? 0 : (save.eflags & EFL_IF));
+    if (r->ss != cl.privseg) {      /* caller's own stack: push the return frame there */
+        if (fn != 0x0301)
+            v86_push16(r, (u16)save.eflags);
+        v86_push16(r, ret_seg);
+        v86_push16(r, ret_off);
+    }
+}
+
+/* ------------------------------------------------------- DOS memory */
+
+static void done_dosalloc(struct regs *r, const struct regs *v, struct ctx *c)
+{
+    if (v->eflags & EFL_CF) {
+        SET16(r->eax, v->eax);
+        SET16(r->ebx, v->ebx);
+        set_cf(r, 1);
+        return;
+    }
+    u16 seg = (u16)v->eax;
+    u16 sel = new_sel((u32)seg << 4, c->arg * 16 - 1, 0xF2, 0);
+    SET16(r->eax, seg);
+    SET16(r->edx, sel);
+    set_cf(r, 0);
+}
+
+static void done_dosfree(struct regs *r, const struct regs *v, struct ctx *c)
+{
+    if (v->eflags & EFL_CF) {
+        SET16(r->eax, v->eax);
+        set_cf(r, 1);
+        return;
+    }
+    if (c->arg && desc((u16)c->arg))
+        ldt_used[LDT_IDX(c->arg)] = 0;
+    set_cf(r, 0);
+}
+
+static void done_dosresize(struct regs *r, const struct regs *v, struct ctx *c)
+{
+    if (v->eflags & EFL_CF) {
+        SET16(r->eax, v->eax);
+        SET16(r->ebx, v->ebx);
+        set_cf(r, 1);
+        return;
+    }
+    u64 *d = desc((u16)(c->arg >> 16));
+    if (d)
+        *d = seg_desc(d_base(*d), (c->arg & 0xFFFF) * 16 - 1, 0xF2, 0);
+    set_cf(r, 0);
+}
+
+static void dos_call(struct regs *r, u8 ah, done_fn done, u32 arg, u16 es)
+{
+    struct regs save = *r;
+    if (!reflect(r, 0x21, done)) {
+        *r = save;
+        err(r, 0x8016);
+        return;
+    }
+    ctxs[depth - 1].arg = arg;
+    r->eax = (r->eax & 0xFFFF00FFu) | ((u32)ah << 8);
+    r->v86_es = es;
+}
+
+/* ------------------------------------------------------------ INT 31h */
+
+static void int31(struct regs *r)
+{
+    u32 fn = LO16(r->eax);
+    u64 *d;
+    u32 v;
+    set_cf(r, 0);
+    if (dpmi_trace)
+        kprintf("int31 %x bx=%x cx=%x dx=%x\n", fn, LO16(r->ebx), LO16(r->ecx), LO16(r->edx));
+    switch (fn) {
+    case 0x0000: {                  /* allocate LDT descriptors */
+        int i = ldt_alloc(LO16(r->ecx) ? LO16(r->ecx) : 1);
+        if (i < 0) err(r, 0x8011); else SET16(r->eax, LDT_SEL((u32)i));
+        break;
+    }
+    case 0x0001:
+        if (!(d = desc((u16)r->ebx))) err(r, 0x8022);
+        else ldt_used[LDT_IDX(r->ebx & 0xFFFF)] = 0;
+        break;
+    case 0x0002: {                  /* real-mode segment to descriptor */
+        u16 seg = (u16)r->ebx, sel = 0;
+        for (u32 i = 0; i < nseg_cache; i++)
+            if (seg_cache_seg[i] == seg)
+                sel = seg_cache_sel[i];
+        if (!sel) {
+            sel = new_sel((u32)seg << 4, 0xFFFF, 0xF2, 0);
+            if (sel && nseg_cache < 32) {
+                seg_cache_seg[nseg_cache] = seg;
+                seg_cache_sel[nseg_cache++] = sel;
+            }
+        }
+        if (!sel) err(r, 0x8011); else SET16(r->eax, sel);
+        break;
+    }
+    case 0x0003: SET16(r->eax, 8); break;
+    case 0x0006:
+        if (!(d = desc((u16)r->ebx))) { err(r, 0x8022); break; }
+        v = d_base(*d);
+        SET16(r->ecx, HI16(v));
+        SET16(r->edx, v);
+        break;
+    case 0x0007:
+        if (!(d = desc((u16)r->ebx))) { err(r, 0x8022); break; }
+        v = PAIR(r->ecx, r->edx);
+        *d = (*d & 0x00FFFF000000FFFFull) | ((u64)(v & 0xFFFFFF) << 16) | ((u64)(v >> 24) << 56);
+        break;
+    case 0x0008:
+        if (!(d = desc((u16)r->ebx))) { err(r, 0x8022); break; }
+        v = PAIR(r->ecx, r->edx);
+        if (v > 0xFFFFF) {
+            if ((v & 0xFFF) != 0xFFF) { err(r, 0x8021); break; }
+            v >>= 12;
+            *d |= 1ull << 55;
+        } else {
+            *d &= ~(1ull << 55);
+        }
+        *d = (*d & ~0x000F00000000FFFFull) | (v & 0xFFFF) | ((u64)((v >> 16) & 0xF) << 48);
+        break;
+    case 0x0009: {                  /* access rights: CL = access, CH = G/D/AVL */
+        if (!(d = desc((u16)r->ebx))) { err(r, 0x8022); break; }
+        u64 n = (*d & ~(0xFFull << 40) & ~(0xDull << 52)) |
+                ((u64)(r->ecx & 0xFF) << 40) | ((u64)((r->ecx >> 12) & 0xD) << 52);
+        if (!desc_ok(n)) { err(r, 0x8021); break; }
+        *d = n;
+        break;
+    }
+    case 0x000A: {                  /* data alias of a code descriptor */
+        if (!(d = desc((u16)r->ebx))) { err(r, 0x8022); break; }
+        int i = ldt_alloc(1);
+        if (i < 0) { err(r, 0x8011); break; }
+        ldt[i] = (*d & ~(0xFFull << 40)) | (0xF2ull << 40);
+        SET16(r->eax, LDT_SEL((u32)i));
+        break;
+    }
+    case 0x000B:
+        if (!(d = desc((u16)r->ebx))) { err(r, 0x8022); break; }
+        v = ptr((u16)r->es, rd(r, r->edi));
+        poke32(v, (u32)*d);
+        poke32(v + 4, (u32)(*d >> 32));
+        break;
+    case 0x000C: {
+        if (!(d = desc((u16)r->ebx))) { err(r, 0x8022); break; }
+        v = ptr((u16)r->es, rd(r, r->edi));
+        u64 n = peek32(v) | ((u64)peek32(v + 4) << 32);
+        if (!desc_ok(n)) { err(r, 0x8021); break; }
+        *d = n;
+        break;
+    }
+    case 0x0100:                    /* allocate DOS memory, BX paragraphs */
+        dos_call(r, 0x48, done_dosalloc, LO16(r->ebx), 0);
+        break;
+    case 0x0101:
+        if (!(d = desc((u16)r->edx))) { err(r, 0x8022); break; }
+        dos_call(r, 0x49, done_dosfree, LO16(r->edx), (u16)(d_base(*d) >> 4));
+        break;
+    case 0x0102:
+        if (!(d = desc((u16)r->edx))) { err(r, 0x8022); break; }
+        dos_call(r, 0x4A, done_dosresize, (LO16(r->edx) << 16) | LO16(r->ebx),
+                 (u16)(d_base(*d) >> 4));
+        break;
+    case 0x0200:                    /* get real-mode vector */
+        SET16(r->ecx, peek16((r->ebx & 0xFF) * 4u + 2));
+        SET16(r->edx, peek16((r->ebx & 0xFF) * 4u));
+        break;
+    case 0x0201: {
+        u32 n = r->ebx & 0xFF;
+        if (!rmvec_saved[n]) {
+            rmvec_orig[n][0] = peek16(n * 4 + 2);
+            rmvec_orig[n][1] = peek16(n * 4);
+            rmvec_saved[n] = 1;
+        }
+        poke16(n * 4, (u16)r->edx);
+        poke16(n * 4 + 2, (u16)r->ecx);
+        break;
+    }
+    case 0x0202:                    /* exception handlers: accepted, see dpmi_trap */
+        SET16(r->ecx, SEL_HOSTCODE);
+        r->edx = 0x800;
+        break;
+    case 0x0203:
+        break;
+    case 0x0204:
+        SET16(r->ecx, pmvec_sel[r->ebx & 0xFF]);
+        r->edx = cl.bits32 ? pmvec_off[r->ebx & 0xFF] : (r->edx & 0xFFFF0000u) | LO16(pmvec_off[r->ebx & 0xFF]);
+        break;
+    case 0x0205:
+        pmvec_sel[r->ebx & 0xFF] = LO16(r->ecx) | 3;
+        pmvec_off[r->ebx & 0xFF] = rd(r, r->edx);
+        break;
+    case 0x0300: case 0x0301: case 0x0302:
+        rm_call(r, fn);
+        break;
+    case 0x0305:                    /* no state to save */
+        SET16(r->eax, 0);
+        SET16(r->ebx, ret_seg);
+        SET16(r->ecx, (u16)(ret_off + 2));  /* the stub's RETF */
+        SET16(r->esi, SEL_HOSTCODE);
+        r->edi = STUB_RETF;
+        break;
+    case 0x0306:                    /* raw mode switch addresses */
+        SET16(r->ebx, raw_seg);
+        SET16(r->ecx, raw_off);
+        SET16(r->esi, SEL_HOSTCODE);
+        r->edi = STUB_RAW;
+        break;
+    case 0x0400:
+        SET16(r->eax, 0x005A);
+        SET16(r->ebx, 0x0001 | 0x0004); /* 32-bit, V86 mode */
+        r->ecx = (r->ecx & ~0xFFu) | (boot.has_cpuid ? ((boot.cpu_sig >> 8) & 0xF) : 4);
+        SET16(r->edx, ((u32)vpic_vector(0) << 8) | vpic_vector(8));
+        break;
+    case 0x0500: {                  /* free memory information */
+        uptr p = ptr((u16)r->es, rd(r, r->edi));
+        u32 freep = mm_free_frames() > 64 ? mm_free_frames() - 64 : 0;
+        for (u32 i = 0; i < 48; i += 4)
+            poke32(p + i, 0xFFFFFFFFu);
+        poke32(p, freep * 4096);
+        poke32(p + 4, freep);
+        poke32(p + 8, freep);
+        poke32(p + 0x0C, (CLIENT_LIN_END - CLIENT_LIN_BASE) / 4096);
+        poke32(p + 0x10, mm_free_frames());
+        poke32(p + 0x14, freep);
+        poke32(p + 0x18, mm_total_frames());
+        poke32(p + 0x1C, (CLIENT_LIN_END - lin_next) / 4096);
+        break;
+    }
+    case 0x0501: {
+        u32 lin, h = (u32)mem_alloc(PAIR(r->ebx, r->ecx), &lin);
+        if (!h) { err(r, 0x8013); break; }
+        SET16(r->ebx, HI16(lin)); SET16(r->ecx, lin);
+        SET16(r->esi, 0); SET16(r->edi, h);
+        break;
+    }
+    case 0x0502:
+        v = PAIR(r->esi, r->edi);
+        if (!handle_ok(v)) { err(r, 0x8023); break; }
+        mem_free((int)v - 1);
+        break;
+    case 0x0503: {                  /* resize: new block, copy, free old */
+        u32 h = PAIR(r->esi, r->edi), lin, size = PAIR(r->ebx, r->ecx);
+        if (!handle_ok(h)) { err(r, 0x8023); break; }
+        u32 nh = (u32)mem_alloc(size, &lin);
+        if (!nh) { err(r, 0x8013); break; }
+        u32 n = blocks[h - 1].size < size ? blocks[h - 1].size : size;
+        memcpy((void *)lin, (void *)blocks[h - 1].lin, n);
+        mem_free((int)h - 1);
+        SET16(r->ebx, HI16(lin)); SET16(r->ecx, lin);
+        SET16(r->esi, 0); SET16(r->edi, nh);
+        break;
+    }
+    case 0x0600: case 0x0601: case 0x0602: case 0x0603:
+    case 0x0702: case 0x0703:
+        break;                      /* nothing is ever paged out */
+    case 0x0604:
+        SET16(r->ebx, 0);
+        SET16(r->ecx, 4096);
+        break;
+    case 0x0800: {                  /* map physical memory */
+        u32 phys = PAIR(r->ebx, r->ecx), size = PAIR(r->esi, r->edi);
+        u32 off = phys & 0xFFF, npages = (off + size + 4095) / 4096;
+        int b = block_new();
+        if (b < 0 || !size || lin_next + npages * 4096 > CLIENT_LIN_END) { err(r, 0x8021); break; }
+        for (u32 p = 0; p < npages; p++)
+            mm_map_user(lin_next + p * 4096, (phys & ~0xFFFu) + p * 4096, 1);
+        blocks[b].lin = lin_next; blocks[b].size = size; blocks[b].npages = npages;
+        blocks[b].used = 1; blocks[b].phys_map = 1;
+        v = lin_next + off;
+        lin_next += (npages + 1) * 4096;
+        SET16(r->ebx, HI16(v)); SET16(r->ecx, v);
+        break;
+    }
+    case 0x0801:
+        break;
+    case 0x0900: case 0x0901: case 0x0902: {
+        u32 was = (r->eflags & EFL_IF) ? 1 : 0;
+        if (fn == 0x0900) r->eflags &= ~EFL_IF;
+        if (fn == 0x0901) r->eflags |= EFL_IF;
+        r->eax = (r->eax & ~0xFFu) | was;
+        break;
+    }
+    default:
+        err(r, 0x8001);
+        break;
+    }
+}
+
+/* ----------------------------------------------------- traps from ring 3 */
+
+int dpmi_irq(struct regs *r, u8 vec)
+{
+    if (!is_default(vec)) {
+        pm_push_int(r, pmvec_sel[vec], pmvec_off[vec]);
+        return 1;
+    }
+    if (!reflect(r, vec, done_irq))
+        panic("dpmi: cannot reflect IRQ");
+    return 1;
+}
+
+int dpmi_trap(struct regs *r)
+{
+    static const char *const names[] = { "divide error", "debug", "NMI", "breakpoint",
+        "overflow", "bound", "invalid opcode", "no FPU", "double fault", "?",
+        "invalid TSS", "segment not present", "stack fault", "general protection",
+        "page fault" };
+    if (!dpmi_active)
+        return 0;
+    if (r->vec == 13 && (r->err & 2)) { /* INT n hit a DPL-0 gate */
+        u8 vec = (u8)(r->err >> 3);
+        uptr ip = ptr((u16)r->cs, r->eip);
+        u8 op = peek8(ip);
+        if ((r->cs & ~3) == (SEL_HOSTCODE & ~3)) {
+            if (r->eip == STUB_RAW) {   /* raw switch to real mode */
+                go_v86(r, (u16)r->esi, (u16)r->edi, (u16)r->edx, (u16)r->ebx,
+                       (u16)r->eax, (u16)r->ecx);
+                return 1;
+            }
+            /* default vector stub: the client chained to us */
+            u32 n = r->eip / 4;
+            if (!reflect(r, (u8)n, done_stub))
+                terminate(r, 0xFF);
+            return 1;
+        }
+        r->eip += op == 0xCD ? 2 : 1;
+        if (vec == 0x31) {
+            int31(r);
+            return 1;
+        }
+        if (!is_default(vec)) {
+            pm_push_int(r, pmvec_sel[vec], pmvec_off[vec]);
+            return 1;
+        }
+        if (vec == 0x21 && ((r->eax >> 8) & 0xFF) == 0x4C) {
+            terminate(r, (u8)r->eax);
+            return 1;
+        }
+        if (!reflect(r, vec, done_int))
+            terminate(r, 0xFF);
+        return 1;
+    }
+    if (r->vec == 13 && peek8(ptr((u16)r->cs, r->eip)) == 0xF4) {
+        r->eip++;                   /* HLT: idle */
+        return 1;
+    }
+    kprintf("dpmi: client %s at %x:%p err %x\n", r->vec < 15 ? names[r->vec] : "exception",
+            r->cs, r->eip, r->err);
+    dump_regs(r);
+    uptr ip = ptr((u16)r->cs, r->eip);
+    kprintf("code: %x %x %x %x %x %x %x %x  ds=%x es=%x fs=%x gs=%x ss:esp=%x:%p\n",
+            peek8(ip), peek8(ip + 1), peek8(ip + 2), peek8(ip + 3), peek8(ip + 4),
+            peek8(ip + 5), peek8(ip + 6), peek8(ip + 7), r->ds, r->es, r->fs, r->gs, r->ss, r->esp);
+    terminate(r, 0xFF);
+    return 1;
+}
+
+/* --------------------------------------------- entering protected mode */
+
+static void enter_pm(struct regs *r)
+{
+    if (dpmi_active) {              /* one client at a time for now */
+        set_cf(r, 1);
+        v86_retf(r);
+        return;
+    }
+    uptr st = (uptr)r->ss << 4;
+    u16 sp = (u16)r->esp;
+    cl.rm_ip = peek16(st + sp);
+    cl.rm_cs = peek16(st + (u16)(sp + 2));
+    cl.rm_ss = (u16)r->ss;
+    cl.rm_sp = (u16)(sp + 4);
+    cl.bits32 = r->eax & 1;
+    cl.privseg = (u16)r->v86_es;
+    cl.psp = cur_psp();
+    cl.env_seg = peek16(((uptr)cl.psp << 4) + 0x2C);
+
+    for (u32 v = 0; v < 256; v++) {
+        pmvec_sel[v] = SEL_HOSTCODE;
+        pmvec_off[v] = v * 4;
+    }
+    u16 cs = new_sel((u32)cl.rm_cs << 4, 0xFFFF, 0xFA, 0);
+    u16 ds = new_sel((u32)r->v86_ds << 4, 0xFFFF, 0xF2, 0);
+    u16 ss = r->ss == r->v86_ds ? ds : new_sel((u32)r->ss << 4, 0xFFFF, 0xF2, 0);
+    u16 es = new_sel((u32)cl.psp << 4, 0xFF, 0xF2, 0);
+    cl.env_sel = cl.env_seg ? new_sel((u32)cl.env_seg << 4, 0xFFFF, 0xF2, 0) : 0;
+    if (cl.env_sel)
+        poke16(((uptr)cl.psp << 4) + 0x2C, cl.env_sel);
+    dpmi_active = 1;
+    kprintf("dpmi: %u-bit client, PSP %x, entering protected mode\n",
+            cl.bits32 ? 32 : 16, cl.psp);
+
+    /* The frame came from V86; turn it into a ring-3 protected-mode frame. */
+    r->eflags = (r->eflags & 0x0CD5u & ~EFL_CF) | EFL_IOPL3 | EFL_IF | 2;
+    r->cs = cs;
+    r->eip = cl.rm_ip;
+    r->ss = ss;
+    r->esp = cl.rm_sp;
+    r->ds = ds;
+    r->es = es;
+    r->fs = 0;
+    r->gs = 0;
+}
+
+/* Raw switch real -> protected mode: AX=DS, CX=ES, DX=SS, (E)BX=(E)SP,
+ * SI=CS, (E)DI=(E)IP, all selectors. */
+static void raw_to_pm(struct regs *r)
+{
+    if (!dpmi_active || !desc((u16)r->esi) || !desc((u16)r->edx)) {
+        kprintf("dpmi: bad raw switch to protected mode\n");
+        v86_retf(r);
+        return;
+    }
+    r->eflags = (r->eflags & 0x0ED5u) | EFL_IOPL3 | 2;
+    r->ds = LO16(r->eax) | 3;
+    r->es = LO16(r->ecx) | 3;
+    r->ss = LO16(r->edx) | 3;
+    r->esp = sel_big((u16)r->ss) ? r->ebx : LO16(r->ebx);
+    r->cs = LO16(r->esi) | 3;
+    r->eip = rd(r, r->edi);
+    r->fs = r->gs = 0;
+}
+
+/* INT n from V86 code while a client exists: notice its exit from real mode. */
+void dpmi_v86_int(struct regs *r, u8 vec)
+{
+    if (dpmi_active && vec == 0x21 && ((r->eax >> 8) & 0xFF) == 0x4C && cur_psp() == cl.psp) {
+        kprintf("dpmi: client exits from real mode with code %u\n", r->eax & 0xFF);
+        cleanup();
+    }
+}
+
+int dpmi_int2f(struct regs *r)
+{
+    if (LO16(r->eax) != 0x1687)
+        return 0;
+    SET16(r->eax, 0);
+    SET16(r->ebx, 1);                   /* 32-bit programs supported */
+    r->ecx = (r->ecx & ~0xFFu) | (boot.has_cpuid ? ((boot.cpu_sig >> 8) & 0xF) : 4);
+    SET16(r->edx, 0x005A);              /* version 0.90 */
+    SET16(r->esi, PRIV_PARAS);
+    r->v86_es = enter_seg;
+    SET16(r->edi, enter_off);
+    v86_iret(r);
+    return 1;
+}
+
+void dpmi_init(void)
+{
+    u32 f = frame_alloc();
+    u8 *p = P2V(f);
+    for (u32 v = 0; v < 256; v++) {     /* default PM vectors: INT 30h -> #GP */
+        p[v * 4] = 0xCD;
+        p[v * 4 + 1] = 0x30;
+        p[v * 4 + 2] = 0x90;
+        p[v * 4 + 3] = 0x90;
+    }
+    p[STUB_RETF] = 0xCB;
+    p[STUB_RAW] = 0xCD;
+    p[STUB_RAW + 1] = 0x30;
+    mm_map_user(HOST_STUB_LIN, f, 0);
+    gdt_set(SEL_HOSTCODE >> 3, seg_desc(HOST_STUB_LIN, 0xFFF, 0xFA, 0x4));
+    gdt_set(SEL_LDT >> 3, seg_desc((u32)ldt, sizeof ldt - 1, 0x82, 0));
+    __asm__ volatile("lldt %w0" :: "r"(SEL_LDT));
+    v86_callback_alloc(enter_pm, &enter_seg, &enter_off);
+    v86_callback_alloc(rm_return, &ret_seg, &ret_off);
+    v86_callback_alloc(raw_to_pm, &raw_seg, &raw_off);
+    kprintf("dpmi: DPMI 0.9 host ready, entry %x:%x\n", enter_seg, enter_off);
+}

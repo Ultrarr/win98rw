@@ -323,6 +323,15 @@ cpu_done:
         mov     [bi_cpu_sig], eax
         mov     eax, [cpu_features]
         mov     [bi_cpu_features], eax
+        push    ds                      ; DOS swappable data area: current PSP
+        mov     ax, 5D06h
+        int     21h
+        mov     ax, ds
+        pop     ds
+        jc      .nosda
+        mov     [bi_sda_seg], ax
+        mov     [bi_sda_off], si
+.nosda:
         mov     word [bi_stub_off], v86_stubs
         mov     word [bi_stub_len], resident_end - v86_stubs
         mov     ax, cs
@@ -585,6 +594,8 @@ bi_cpu_features dd 0
 bi_stub_seg     dw 0
 bi_stub_off     dw 0
 bi_stub_len     dw 0
+bi_sda_seg      dw 0
+bi_sda_off      dw 0
 
 ; INT 15h/87h block move descriptor table
              align 8

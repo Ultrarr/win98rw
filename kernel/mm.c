@@ -112,6 +112,24 @@ void mm_map_vm(uptr lin, u32 phys)
     invlpg(lin);
 }
 
+void mm_map_user(uptr lin, u32 phys, int writable)
+{
+    map(lin, phys, writable ? 6 : 4);
+    invlpg(lin);
+}
+
+u32 mm_unmap(uptr lin)
+{
+    u32 *pde = &pd[lin >> 22];
+    if (!(*pde & 1))
+        return 0;
+    u32 *pte = &((u32 *)P2V(*pde & ~0xFFFu))[(lin >> 12) & 1023];
+    u32 phys = (*pte & 1) ? (*pte & ~0xFFFu) : 0;
+    *pte = 0;
+    invlpg(lin);
+    return phys;
+}
+
 void mm_init(void)
 {
     u32 total = 0x100000 + boot.ext_kb * 1024;
