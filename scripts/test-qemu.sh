@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Boots build/test.img in QEMU for each CPU/RAM profile and checks the log:
-# the loader starts the kernel, DOS continues in VM 1 and V86TEST passes.
+# the loader starts the kernel, DOS continues in VM 1 and the DOS tests in
+# tests/ pass (each powers QEMU off on failure; DONE.COM on success).
 # Profiles follow the core laptops: 486 with 20 MiB (Libretto 20CT),
 # Pentium MMX with 32 MiB (Libretto 70CT), Pentium III class with 64 MiB.
 set -uo pipefail
@@ -20,7 +21,11 @@ for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
     rc=$?
     ms=$(( ($(date +%s%N) - start) / 1000000 ))
     # isa-debug-exit: status = (code << 1) | 1, so loader code 0 -> 1
-    if [[ $rc -eq 1 ]] && grep -q 'RESULT: PASS' "$log" && grep -q 'V86TEST: PASS' "$log"; then
+    ok=1
+    for want in 'RESULT: PASS' 'V86TEST: PASS' 'XMSTEST: PASS' 'PICTEST: PASS' 'ALL TESTS DONE'; do
+        grep -q "$want" "$log" || ok=0
+    done
+    if [[ $rc -eq 1 && $ok -eq 1 ]]; then
         echo "PASS $name (${ms} ms)"
     else
         echo "FAIL $name (qemu exit $rc, exit code $(( (rc - 1) / 2 )))"; fail=1

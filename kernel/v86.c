@@ -12,6 +12,7 @@ u32 v86_stats_int, v86_stats_irq, v86_stats_gp;
 extern u32 boot_stack_top[];
 
 static uptr lin(u32 seg, u32 off) { return (seg << 4) + (off & 0xFFFF); }
+static int port_io(struct regs *r, u16 port, int size, int out);
 
 void v86_reflect(struct regs *r, u8 vec)
 {
@@ -52,8 +53,120 @@ int v86_trap(struct regs *r)
         r->eip = (u16)(r->eip + 1);
         return 1;
     }
+    /* IN/OUT on a trapped port, with an optional operand-size prefix */
+    {
+        u32 len = 0;
+        int size16 = 2;
+        if (op == 0x66) {
+            size16 = 4;
+            len = 1;
+            op = peek8(ip + 1);
+        }
+        int size = (op & 1) ? size16 : 1, ok = 0;
+        switch (op) {
+        case 0xE4: case 0xE5:
+            ok = port_io(r, peek8(ip + len + 1), size, 0); len += 2; break;
+        case 0xE6: case 0xE7:
+            ok = port_io(r, peek8(ip + len + 1), size, 1); len += 2; break;
+        case 0xEC: case 0xED:
+            ok = port_io(r, (u16)r->edx, size, 0); len += 1; break;
+        case 0xEE: case 0xEF:
+            ok = port_io(r, (u16)r->edx, size, 1); len += 1; break;
+        }
+        if (ok) {
+            r->eip = (u16)(r->eip + len);
+            return 1;
+        }
+    }
     kprintf("v86: unhandled instruction %x %x %x at %x:%x\n",
             op, peek8(ip + 1), peek8(ip + 2), r->cs, r->eip);
+    return 0;
+}
+
+/* ---- calls from V86 code into the kernel ----
+ * Each stub in the loader's resident area is ARPL AX,AX (63 C0), which is
+ * invalid in V86 mode and raises #UD, followed by RETF (CB). */
+#define MAX_CALLBACKS 16
+static v86_callback callbacks[MAX_CALLBACKS];
+static u32 ncallbacks;
+
+static uptr stub_base(void) { return lin(boot.stub_seg, boot.stub_off); }
+
+void v86_callback_alloc(v86_callback fn, u16 *seg, u16 *off)
+{
+    if (ncallbacks >= MAX_CALLBACKS || (ncallbacks + 1) * 4 > boot.stub_len)
+        panic("out of V86 callback stubs");
+    uptr a = stub_base() + ncallbacks * 4;
+    poke8(a, 0x63);
+    poke8(a + 1, 0xC0);
+    poke8(a + 2, 0xCB);
+    poke8(a + 3, 0x90);
+    callbacks[ncallbacks] = fn;
+    *seg = boot.stub_seg;
+    *off = (u16)(boot.stub_off + ncallbacks * 4);
+    ncallbacks++;
+}
+
+int v86_ud(struct regs *r)
+{
+    uptr ip = lin(r->cs, r->eip), base = stub_base();
+    if (ip < base || ip >= base + ncallbacks * 4 || (ip - base) % 4 || peek8(ip) != 0x63)
+        return 0;
+    callbacks[(ip - base) / 4](r);
+    return 1;
+}
+
+void v86_retf(struct regs *r)
+{
+    r->eip = (u16)(r->eip + 2);
+}
+
+void v86_iret(struct regs *r)
+{
+    uptr st = r->ss << 4;
+    u16 sp = (u16)r->esp;
+    r->eip = peek16(st + sp);
+    r->cs = peek16(st + (u16)(sp + 2));
+    u16 f = peek16(st + (u16)(sp + 4));
+    r->esp = (r->esp & 0xFFFF0000u) | (u16)(sp + 6);
+    r->eflags = (r->eflags & 0xFFFF0000u) | (f & 0x0FD5u) | EFL_IOPL3 | 2;
+}
+
+/* ---- trapped I/O ports (see io_trap) ---- */
+#define MAX_PORT_HOOKS 16
+static struct { u16 port; port_in_fn in; port_out_fn out; } hooks[MAX_PORT_HOOKS];
+static u32 nhooks;
+
+void v86_port_hook(u16 port, port_in_fn in, port_out_fn out)
+{
+    if (nhooks >= MAX_PORT_HOOKS)
+        panic("too many port hooks");
+    hooks[nhooks].port = port;
+    hooks[nhooks].in = in;
+    hooks[nhooks].out = out;
+    nhooks++;
+    io_trap(port, 1);
+}
+
+static int port_io(struct regs *r, u16 port, int size, int out)
+{
+    for (u32 i = 0; i < nhooks; i++) {
+        if (hooks[i].port != port)
+            continue;
+        if (out) {
+            u32 v = size == 1 ? (r->eax & 0xFF) : size == 2 ? (r->eax & 0xFFFF) : r->eax;
+            hooks[i].out(port, v, size);
+        } else {
+            u32 v = hooks[i].in(port, size);
+            if (size == 1)
+                r->eax = (r->eax & ~0xFFu) | (v & 0xFF);
+            else if (size == 2)
+                r->eax = (r->eax & ~0xFFFFu) | (v & 0xFFFF);
+            else
+                r->eax = v;
+        }
+        return 1;
+    }
     return 0;
 }
 
@@ -70,6 +183,8 @@ NORETURN void v86_enter_dos(void)
     frame[7] = 0;                   /* fs */
     frame[8] = 0;                   /* gs */
     tss_set_esp0((u32)boot_stack_top);
+    vpic_init();
+    xms_init();
     kprintf("v86: entering VM 1 at %x:%x\n", boot.rm_cs, boot.rm_ip);
     enter_v86_frame(frame);
 }

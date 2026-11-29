@@ -9,7 +9,8 @@ Status: **step 2, kernel boots and runs DOS in V86 mode.** `W98RW.COM`
 starts from DOS like WIN.COM, loads the kernel `W98RW.SYS` to 1 MiB and
 jumps to it. The kernel sets up paging (kernel at 0xC0100000, as in 9x),
 interrupts and memory management, then lets DOS continue inside VM 1 in
-virtual 8086 mode, reflecting software interrupts and hardware IRQs.
+virtual 8086 mode, reflecting software interrupts and hardware IRQs. The
+kernel also provides XMS 3.0 (no HIMEM.SYS needed) and a virtual PIC.
 Windows 98 reference measurements: [docs/BASELINE.md](docs/BASELINE.md).
 
 ## Build and test
@@ -34,7 +35,7 @@ testing in 86Box and on real hardware.
 | --- | --- |
 | `loader/` | DOS loader (`W98RW.COM`), NASM |
 | `kernel/` | Kernel (`W98RW.SYS`): C and NASM, GCC for i486 |
-| `tests/` | DOS test programs run in QEMU (`V86TEST.COM`) |
+| `tests/` | DOS test programs run in QEMU (V86, XMS, PIC) |
 | `tools/w32probe/` | Win32 probe for memory and boot measurements |
 | `scripts/` | FreeDOS base, image creation, QEMU tests, host packages |
 | `docs/PLAN.md` | Project plan and progress |

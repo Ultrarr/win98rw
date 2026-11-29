@@ -23,6 +23,12 @@
         cpu     686             ; CPUID/RDTSC are only executed after detection
         bits    16
         org     100h
+        jmp     near start
+; Resident part: the kernel writes its V86 call stubs here (XMS entry point,
+; INT 2Fh hook). W98RW stays resident with just these bytes, as WIN.COM does.
+        align   16
+v86_stubs:   times 64 db 0
+resident_end:
 
 SEL_CODE32 equ 08h
 SEL_DATA32 equ 10h
@@ -317,6 +323,10 @@ cpu_done:
         mov     [bi_cpu_sig], eax
         mov     eax, [cpu_features]
         mov     [bi_cpu_features], eax
+        mov     word [bi_stub_off], v86_stubs
+        mov     word [bi_stub_len], resident_end - v86_stubs
+        mov     ax, cs
+        mov     [bi_stub_seg], ax
         mov     ax, cs
         mov     [bi_rm_cs], ax
         mov     [bi_rm_ds], ax
@@ -377,7 +387,8 @@ v86_entry:
         int     21h
 .pe:    mov     si, msg_done
         call    print
-        mov     ax, 4C00h               ; DOS keeps running, now inside VM 1
+        mov     dx, (resident_end - $$ + 100h + 15) >> 4
+        mov     ax, 3100h               ; stay resident (stubs); DOS keeps running in VM 1
         int     21h
 
 ; Builds kpath = directory of this program + "W98RW.SYS".
@@ -571,6 +582,9 @@ bi_testmode     db 0
 bi_has_cpuid    db 0
 bi_cpu_sig      dd 0
 bi_cpu_features dd 0
+bi_stub_seg     dw 0
+bi_stub_off     dw 0
+bi_stub_len     dw 0
 
 ; INT 15h/87h block move descriptor table
              align 8

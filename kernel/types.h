@@ -28,7 +28,10 @@ static inline void invlpg(uptr a) { __asm__ volatile("invlpg (%0)" :: "r"(a) : "
 
 /* Volatile access to physical/linear memory below the kernel (avoids the
  * compiler treating address 0, the real-mode IVT, as a null pointer). */
-static inline u16 peek16(uptr a) { return *(volatile u16 *)a; }
-static inline u8 peek8(uptr a) { return *(volatile u8 *)a; }
-static inline void poke16(uptr a, u16 v) { *(volatile u16 *)a = v; }
+#define LAUNDER(a) __asm__("" : "+r"(a))
+static inline u16 peek16(uptr a) { LAUNDER(a); return *(volatile u16 *)a; }
+static inline u8 peek8(uptr a) { LAUNDER(a); return *(volatile u8 *)a; }
+static inline u32 peek32(uptr a) { LAUNDER(a); return *(volatile u32 *)a; }
+static inline void poke16(uptr a, u16 v) { LAUNDER(a); *(volatile u16 *)a = v; }
+static inline void poke8(uptr a, u8 v) { LAUNDER(a); *(volatile u8 *)a = v; }
 #endif
