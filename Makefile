@@ -1,25 +1,60 @@
 # win98rw top-level build. Run inside the toolchain container (see Dockerfile)
 # or on any Linux with the packages from scripts/deps.sh.
 NASM ?= nasm
+CC ?= gcc
+LD ?= ld
+OBJCOPY ?= objcopy
 B := build
 
-all: images
+CFLAGS := -m32 -march=i486 -mtune=pentium -O2 -std=gnu11 -Wall -Wextra -Werror \
+	-ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin \
+	-fno-asynchronous-unwind-tables -fno-omit-frame-pointer -mgeneral-regs-only \
+	-fno-delete-null-pointer-checks
+KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o console.o lib.o)
+
+all: images $(B)/W32PROBE.EXE
 
 $(B)/W98RW.COM: loader/w98rw.asm
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -o $@ $<
 
+$(B)/V86TEST.COM: tests/v86test.asm
+	@mkdir -p $(B)
+	$(NASM) -f bin -w+all -o $@ $<
+
+$(B)/kernel/%.o: kernel/%.c kernel/*.h
+	@mkdir -p $(B)/kernel
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+$(B)/kernel/%.o: kernel/%.asm
+	@mkdir -p $(B)/kernel
+	$(NASM) -f elf32 -w+all -o $@ $<
+
+$(B)/kernel.elf: $(KOBJS) kernel/kernel.ld
+	$(LD) -m elf_i386 -nostdlib -z noexecstack -T kernel/kernel.ld -Map $(B)/kernel.map -o $@ $(KOBJS)
+
+$(B)/W98RW.SYS: $(B)/kernel.elf
+	$(OBJCOPY) -O binary $< $@
+
+MINGW ?= i686-w64-mingw32-gcc
+$(B)/W32PROBE.EXE: tools/w32probe/w32probe.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32
+
 $(B)/freedos/boot.img:
 	bash scripts/freedos.sh
 
-images: $(B)/W98RW.COM $(B)/freedos/boot.img
+images: $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/V86TEST.COM $(B)/freedos/boot.img
 	bash scripts/mkimages.sh
 
-test: images
+test: all
 	bash scripts/test-qemu.sh
 
 clean:
-	rm -f $(B)/W98RW.COM $(B)/test.img $(B)/interactive.img
+	rm -rf $(B)/kernel $(B)/kernel.elf $(B)/kernel.map
+	rm -f $(B)/*.COM $(B)/*.SYS $(B)/test.img $(B)/interactive.img
 	rm -rf $(B)/logs
 
 distclean:

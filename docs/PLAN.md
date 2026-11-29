@@ -18,10 +18,21 @@ drivers and games can be used as compatibility tests early.
 4. **Real hardware and speed.** Bring-up on the laptops, hardware-specific
    drivers, profiling and comparison with the step 1 baseline.
 
-## Step 1 progress
+## Progress
+
+### Step 1
 
 - [x] Container toolchain, Makefile, CI with image artifacts
 - [x] Pinned FreeDOS base from freedos-libretto
 - [x] Stage 0 loader: CPU detection, A20, protected mode round trip
 - [x] 86Box profiles for the core laptops (`86box/`)
-- [ ] Baseline measurements on the reference Windows 98 image
+- [x] Baseline measurements on the reference Windows 98 image (`docs/BASELINE.md`)
+
+### Step 2
+
+- [x] Loader reads `W98RW.SYS` and starts it at 1 MiB (like WIN.COM and VMM32)
+- [x] Higher-half kernel at 0xC0100000, GDT/TSS/IDT, PIC remap, frame allocator, paging
+- [x] DOS continues in VM 1 (V86 mode): INT n and hardware IRQs reflected through the IVT
+- [ ] Virtual PIC and timer (VPICD/VTD), so DOS games may reprogram them
+- [ ] Several VMs, scheduler, DOS boxes
+- [ ] XMS/VCPI/DPMI for DOS extenders and games

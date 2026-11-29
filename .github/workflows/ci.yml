@@ -39,6 +39,10 @@ jobs:
           name: win98rw-images
           path: |
             build/W98RW.COM
+            build/W98RW.SYS
+            build/V86TEST.COM
+            build/W32PROBE.EXE
+            build/kernel.map
             build/interactive.img
             build/test.img
             build/logs/

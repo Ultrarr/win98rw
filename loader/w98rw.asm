@@ -1,22 +1,22 @@
-; W98RW.COM - stage 0 of the win98rw VMM loader.
+; W98RW.COM - win98rw loader.
 ;
-; Runs from DOS in real mode, the way WIN.COM starts VMM32 in Windows 9x.
-; This first stage only proves the platform path that every later stage
-; depends on:
+; Runs from DOS in real mode, the way WIN.COM starts VMM32 in Windows 9x:
 ;   1. detect the CPU class (386/486/CPUID) and vendor,
-;   2. refuse to run under a V86 monitor (EMM386/JemmEx) for now,
-;   3. read the extended memory size from the BIOS,
-;   4. enable A20 and verify it,
-;   5. enter 32-bit flat protected mode, test memory above 1 MiB,
-;   6. return to real mode and exit to DOS cleanly.
+;   2. refuse to run under a V86 monitor (EMM386/JemmEx) or XMS driver,
+;   3. read the extended memory size from the BIOS and enable A20,
+;   4. load W98RW.SYS (the kernel) from its own directory to 1 MiB,
+;   5. enter 32-bit protected mode and jump to the kernel.
+; The kernel then returns to v86_entry in virtual 8086 mode; from there on
+; DOS keeps running as VM 1 under the kernel.
 ;
 ; Usage: W98RW [/T]
-;   /T  test mode: also log to the QEMU debug console (port 0E9h) and
-;       power off QEMU through isa-debug-exit (port 0F4h) when done.
-;       Never use /T on real hardware.
+;   /T  test mode: the kernel logs to the QEMU debug console (port 0E9h),
+;       and on failure the loader powers QEMU off through isa-debug-exit
+;       (port 0F4h). Never use /T on real hardware.
 ;
 ; Exit codes: 0 ok, 1 CPU older than 386, 2 already in V86 mode,
-;             3 A20 could not be enabled, 4 extended memory test failed.
+;             3 A20 could not be enabled, 5 XMS driver loaded,
+;             6 kernel missing or unreadable, 7 not in V86 after the kernel.
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -26,8 +26,8 @@
 
 SEL_CODE32 equ 08h
 SEL_DATA32 equ 10h
-SEL_CODE16 equ 18h
-SEL_DATA16 equ 20h
+KERNEL_PHYS    equ 100000h
+BOOTINFO_MAGIC equ 57393852h
 
 start:
         cld
@@ -215,35 +215,137 @@ cpu_done:
         mov     si, msg_a20
         call    print
 
-        ; ---- patch descriptors with our linear base ----
+
+        ; ---- refuse to run on top of an XMS driver for now ----
+        ; (the kernel takes extended memory directly; XMS support comes later)
+        mov     ax, 4300h
+        int     2Fh
+        cmp     al, 80h
+        jne     .noxms
+        mov     si, msg_xms
+        call    print
+        mov     al, 5
+        jmp     finish
+.noxms:
+
+        ; ---- build the kernel file name from our own path ----
+        call    kernel_path
+        ; ---- load W98RW.SYS to 1 MiB with INT 15h/87h ----
+        mov     dx, kpath
+        mov     ax, 3D00h               ; open, read only
+        int     21h
+        jnc     .opened
+        mov     si, msg_nokernel
+        call    print
+        mov     al, 6
+        jmp     finish
+.opened:
+        mov     [fhandle], ax
+        mov     ax, cs
+        add     ax, 1000h               ; 64 KiB above us: 32 KiB read buffer
+        mov     [bufseg], ax
+.rdloop:
+        push    ds
+        mov     bx, [fhandle]
+        mov     cx, 8000h
+        mov     ds, [bufseg]
+        xor     dx, dx
+        mov     ah, 3Fh
+        int     21h
+        pop     ds
+        jc      .rderr
+        test    ax, ax
+        jz      .rddone
+        mov     [chunk], ax
+        ; source linear = bufseg * 16, destination = KERNEL_PHYS + loaded
+        movzx   eax, word [bufseg]
+        shl     eax, 4
+        mov     [mv_src + 2], ax
+        shr     eax, 16
+        mov     [mv_src + 4], al
+        mov     [mv_src + 7], ah
+        mov     eax, [kloaded]
+        add     eax, KERNEL_PHYS
+        mov     [mv_dst + 2], ax
+        shr     eax, 16
+        mov     [mv_dst + 4], al
+        mov     [mv_dst + 7], ah
+        mov     cx, [chunk]
+        inc     cx
+        shr     cx, 1                   ; words
+        mov     si, mv_gdt
+        mov     ah, 87h
+        int     15h
+        jc      .rderr
+        movzx   eax, word [chunk]
+        add     [kloaded], eax
+        cmp     word [chunk], 8000h
+        je      .rdloop
+.rddone:
+        mov     bx, [fhandle]
+        mov     ah, 3Eh
+        int     21h
+        cmp     dword [kloaded], 0
+        jne     .loaded
+.rderr:
+        mov     si, msg_kreaderr
+        call    print
+        mov     al, 6
+        jmp     finish
+.loaded:
+        mov     si, msg_kloaded
+        call    print
+        mov     eax, [kloaded]
+        call    print_dec
+        mov     si, msg_bytes
+        call    print
+
+        ; ---- conventional memory size ----
+        int     12h
+        mov     [bi_conv_kb], ax
+
+        ; ---- boot information for the kernel ----
+        mov     eax, [ext_kb]
+        mov     [bi_ext_kb], eax
+        mov     eax, [kloaded]
+        mov     [bi_ksize], eax
+        mov     al, [testmode]
+        mov     [bi_testmode], al
+        mov     al, [has_cpuid]
+        mov     [bi_has_cpuid], al
+        mov     eax, [cpu_sig]
+        mov     [bi_cpu_sig], eax
+        mov     eax, [cpu_features]
+        mov     [bi_cpu_features], eax
+        mov     ax, cs
+        mov     [bi_rm_cs], ax
+        mov     [bi_rm_ds], ax
+        mov     [bi_rm_ss], ax
+        mov     word [bi_rm_ip], v86_entry
+        mov     [bi_rm_sp], sp
+
         xor     eax, eax
         mov     ax, cs
-        mov     [rm_seg], ax
         shl     eax, 4
-        mov     [lin_base], eax
         mov     ebx, eax
         add     ebx, gdt
         mov     [gdtr+2], ebx
         mov     ebx, eax
         add     ebx, pm32_entry
         mov     [pm32_ptr], ebx
-        mov     [lin_base_imm], eax
-        mov     bx, cs
-        mov     [rm_seg_imm], bx
-        mov     [gdt + SEL_CODE16 + 2], ax      ; base 15..0
-        mov     [gdt + SEL_DATA16 + 2], ax
-        shr     eax, 16
-        mov     [gdt + SEL_CODE16 + 4], al      ; base 23..16
-        mov     [gdt + SEL_DATA16 + 4], al
+        add     eax, bootinfo
+        mov     [bootinfo_lin], eax
 
-        ; ---- enter protected mode ----
-        mov     [rm_sp], sp
+        ; ---- enter protected mode and jump to the kernel ----
+        mov     si, msg_jump
+        call    print
+        mov     ebx, [bootinfo_lin]
         cli
         in      al, 70h
-        or      al, 80h                 ; NMI off
+        or      al, 80h                 ; NMI off until the kernel has an IDT
         out     70h, al
         lgdt    [gdtr]
-        lidt    [idt_pm]                ; empty IDT: any fault resets, never hangs
+        lidt    [idt_pm]
         mov     eax, cr0
         or      al, 1
         mov     cr0, eax
@@ -254,98 +356,69 @@ pm32_entry:
         mov     ax, SEL_DATA32
         mov     ds, ax
         mov     es, ax
+        mov     fs, ax
+        mov     gs, ax
         mov     ss, ax
-        ; EBP = linear base of the .COM image (immediate patched in real mode)
-        mov     ebp, 0
-lin_base_imm equ $ - 4
-        mov     esp, ebp
-        add     esp, stack_top
-
-        ; mark the screen (row 0, right side) so a tester can see we got here
-        mov     edi, 0B8000h + 2 * 70
-        lea     esi, [ebp + vga_tag]
-        mov     ah, 1Fh
-.vga:   lodsb
-        test    al, al
-        jz      .vgadone
-        stosw
-        jmp     .vga
-.vgadone:
-
-        ; test memory at 1 MiB and at the top of reported extended memory
-        mov     byte [ebp + memtest_ok], 1
-        mov     edi, 100000h
-        call    pm_memtest
-        mov     eax, [ebp + ext_kb]
-        cmp     eax, 64
-        jb      .memdone
-        shl     eax, 10
-        add     eax, 100000h - 4096
-        mov     edi, eax
-        call    pm_memtest
-.memdone:
-        ; back to 16-bit protected mode in our own segment
-        jmp     SEL_CODE16:pm16_entry
-
-; EDI = linear address; tests one dword, restores it.
-pm_memtest:
-        mov     ebx, [edi]
-        mov     dword [edi], 5AA5C33Ch
-        cmp     dword [edi], 5AA5C33Ch
-        jne     .bad
-        mov     dword [edi], 0A55A3CC3h
-        cmp     dword [edi], 0A55A3CC3h
-        jne     .bad
-        mov     [edi], ebx
-        ret
-.bad:   mov     [edi], ebx
-        mov     byte [ebp + memtest_ok], 0
-        ret
+        mov     eax, BOOTINFO_MAGIC     ; EBX = linear address of bootinfo
+        jmp     SEL_CODE32:KERNEL_PHYS
 
         bits    16
-pm16_entry:
-        mov     ax, SEL_DATA16
-        mov     ds, ax
-        mov     es, ax
-        mov     fs, ax
-        mov     gs, ax
-        mov     ss, ax
-        mov     eax, cr0
-        and     al, 0FEh
-        mov     cr0, eax
-        jmp     0:rm_back
-rm_seg_imm equ $ - 2
-
-rm_back:
-        mov     ax, cs
-        mov     ds, ax
-        mov     es, ax
-        mov     fs, ax
-        mov     gs, ax
-        mov     ss, ax
-        mov     sp, [rm_sp]
-        lidt    [idt_rm]
-        in      al, 70h
-        and     al, 7Fh                 ; NMI on
-        out     70h, al
+; The kernel returns here in virtual 8086 mode: CS = DS = SS = our segment.
+v86_entry:
         sti
+        mov     si, msg_v86ok
+        call    print
+        smsw    ax
+        test    al, 1
+        jnz     .pe
+        mov     si, msg_notv86
+        call    print
+        mov     ax, 4C07h
+        int     21h
+.pe:    mov     si, msg_done
+        call    print
+        mov     ax, 4C00h               ; DOS keeps running, now inside VM 1
+        int     21h
 
-        mov     si, msg_pm
-        call    print
-        cmp     byte [memtest_ok], 1
-        je      .memgood
-        mov     si, msg_memfail
-        call    print
-        mov     al, 4
-        jmp     finish
-.memgood:
-        mov     si, msg_memok
-        call    print
-        mov     si, msg_done
-        call    print
+; Builds kpath = directory of this program + "W98RW.SYS".
+kernel_path:
+        push    ds
+        mov     es, [2Ch]               ; environment segment
+        xor     di, di
         xor     al, al
+.env:   cmp     byte [es:di], 0         ; find the double zero
+        je      .envend
+        mov     cx, 0FFFFh
+        repne   scasb
+        jmp     .env
+.envend:
+        add     di, 3                   ; skip 0 and the string count word
+        mov     si, di
+        push    es
+        pop     ds
+        pop     es                      ; ES = our segment
+        push    es
+        mov     di, kpath
+        mov     bx, di                  ; position after last separator
+.cp:    lodsb
+        stosb
+        cmp     al, '\'
+        je      .sep
+        cmp     al, ':'
+        jne     .nsep
+.sep:   mov     bx, di
+.nsep:  test    al, al
+        jnz     .cp
+        pop     ds                      ; DS = our segment
+        mov     di, bx
+        mov     si, kname
+.cn:    lodsb
+        stosb
+        test    al, al
+        jnz     .cn
+        ret
 
-; AL = exit code
+
 finish:
         cmp     byte [testmode], 0
         je      .dos
@@ -437,8 +510,9 @@ print_hex32:
         pop     si
         ret
 
+
 ; ---------------------------------------------------------------- data
-msg_banner   db 'win98rw stage 0 loader', 13, 10, 0
+msg_banner   db 'win98rw loader', 13, 10, 0
 msg_need386  db 'CPU: 8086/286, a 386 or newer is required', 13, 10, 0
 msg_cpu386   db 'CPU: 386 class', 13, 10, 0
 msg_cpu486   db 'CPU: 486 class, no CPUID', 13, 10, 0
@@ -448,19 +522,23 @@ msg_model    db ' model ', 0
 msg_features db ' features ', 0
 msg_crlf     db 13, 10, 0
 msg_v86      db 'Running under a V86 monitor (EMM386/JemmEx). Boot without it.', 13, 10, 0
+msg_xms      db 'An XMS driver (HIMEM) is loaded. Boot without it for now.', 13, 10, 0
 msg_extmem   db 'Extended memory: ', 0
 msg_kib      db ' KiB', 13, 10, 0
 msg_a20      db 'A20: enabled', 13, 10, 0
 msg_a20fail  db 'A20: could not be enabled', 13, 10, 0
-msg_pm       db 'Protected mode: entered and left', 13, 10, 0
-msg_memok    db 'Memory above 1 MiB: ok', 13, 10, 0
-msg_memfail  db 'Memory above 1 MiB: FAILED', 13, 10, 0
+msg_nokernel db 'Kernel W98RW.SYS not found next to W98RW.COM', 13, 10, 0
+msg_kreaderr db 'Kernel W98RW.SYS could not be read', 13, 10, 0
+msg_kloaded  db 'Kernel: loaded ', 0
+msg_bytes    db ' bytes at 1 MiB', 13, 10, 0
+msg_jump     db 'Kernel: starting', 13, 10, 0
+msg_v86ok    db 'V86: DOS is now running in VM 1 under the win98rw kernel', 13, 10, 0
+msg_notv86   db 'V86: returned, but not in virtual 8086 mode', 13, 10, 0
 msg_done     db 'RESULT: PASS', 13, 10, 0
-vga_tag      db 'W98RW PM', 0
+kname        db 'W98RW.SYS', 0
 
 testmode     db 0
 has_cpuid    db 0
-memtest_ok   db 0
              align 4
 vendor       times 12 db 0
              db 0
@@ -468,27 +546,49 @@ vendor       times 12 db 0
 cpu_sig      dd 0
 cpu_features dd 0
 ext_kb       dd 0
-lin_base     dd 0
-rm_sp        dw 0
-rm_seg       dw 0
+kloaded      dd 0
+bootinfo_lin dd 0
+fhandle      dw 0
+bufseg       dw 0
+chunk        dw 0
 numbuf       times 12 db 0
+kpath        times 128 db 0
+
+; Boot information handed to the kernel (layout: kernel/bootinfo.h).
+             align 4
+bootinfo:
+bi_magic        dd BOOTINFO_MAGIC
+bi_ext_kb       dd 0
+bi_conv_kb      dd 0
+bi_kphys        dd KERNEL_PHYS
+bi_ksize        dd 0
+bi_rm_cs        dw 0
+bi_rm_ip        dw 0
+bi_rm_ss        dw 0
+bi_rm_sp        dw 0
+bi_rm_ds        dw 0
+bi_testmode     db 0
+bi_has_cpuid    db 0
+bi_cpu_sig      dd 0
+bi_cpu_features dd 0
+
+; INT 15h/87h block move descriptor table
+             align 8
+mv_gdt:      dq 0, 0
+mv_src:      dw 0FFFFh, 0
+             db 0, 93h, 0, 0
+mv_dst:      dw 0FFFFh, 0
+             db 0, 93h, 0, 0
+             dq 0, 0
 
              align 8
 gdt:         dq 0
              dq 00CF9A000000FFFFh       ; 08h code32, flat 4 GiB
              dq 00CF92000000FFFFh       ; 10h data32, flat 4 GiB
-             dq 00009A000000FFFFh       ; 18h code16, base patched, 64 KiB
-             dq 000092000000FFFFh       ; 20h data16, base patched, 64 KiB
 gdt_end:
 gdtr:        dw gdt_end - gdt - 1
              dd 0
 idt_pm:      dw 0
              dd 0
-idt_rm:      dw 03FFh
-             dd 0
 pm32_ptr:    dd 0
              dw SEL_CODE32
-
-             align 16
-stack_bottom: times 512 db 0
-stack_top:

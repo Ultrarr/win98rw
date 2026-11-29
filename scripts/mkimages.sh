@@ -1,26 +1,28 @@
 #!/usr/bin/env bash
 # Makes two 1.44 MB boot floppies from the FreeDOS base:
-#   build/test.img        SHELL=W98RW.COM /T, for automated QEMU runs
-#   build/interactive.img FreeCOM shell with W98RW.COM, for 86Box and real hardware
+#   build/test.img        AUTOEXEC runs W98RW /T and V86TEST /T (QEMU only)
+#   build/interactive.img AUTOEXEC runs W98RW and V86TEST, then the FreeCOM
+#                         prompt keeps running inside VM 1 (86Box, real hardware)
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 b="$root/build"
 fd="$b/freedos"
-for f in boot.img COMMAND.COM; do
-    [[ -f "$fd/$f" ]] || { echo "Missing $fd/$f, run scripts/freedos.sh" >&2; exit 1; }
+for f in "$fd/boot.img" "$fd/COMMAND.COM" "$b/W98RW.COM" "$b/W98RW.SYS" "$b/V86TEST.COM"; do
+    [[ -f "$f" ]] || { echo "Missing $f" >&2; exit 1; }
 done
-[[ -f "$b/W98RW.COM" ]] || { echo "Missing $b/W98RW.COM" >&2; exit 1; }
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
 
-mk() { # image shell-line
-    cp "$fd/boot.img" "$1"
-    for f in TEST.COM RESULT.TXT FDCONFIG.SYS; do mdel -i "$1" "::/$f" 2>/dev/null || true; done
-    printf '%s\r\n' "$2" > "$b/FDCONFIG.SYS"
-    mcopy -o -i "$1" "$b/FDCONFIG.SYS" "$b/W98RW.COM" ::/
+mk() { # image autoexec-lines...
+    local img=$1; shift
+    cp "$fd/boot.img" "$img"
+    for f in TEST.COM RESULT.TXT FDCONFIG.SYS; do mdel -i "$img" "::/$f" 2>/dev/null || true; done
+    printf 'SHELL=A:\\COMMAND.COM A:\\ /E:512 /P\r\n' > "$tmp/FDCONFIG.SYS"
+    : > "$tmp/AUTOEXEC.BAT"
+    for l in "$@"; do printf '%s\r\n' "$l" >> "$tmp/AUTOEXEC.BAT"; done
+    mcopy -o -i "$img" "$tmp/FDCONFIG.SYS" "$tmp/AUTOEXEC.BAT" "$fd/COMMAND.COM" \
+        "$b/W98RW.COM" "$b/W98RW.SYS" "$b/V86TEST.COM" ::/
 }
-mk "$b/test.img" 'SHELL=A:\W98RW.COM /T'
-mk "$b/interactive.img" 'SHELL=A:\COMMAND.COM A:\ /E:512 /P'
-mcopy -o -i "$b/interactive.img" "$fd/COMMAND.COM" ::/
-printf 'W98RW\r\n' > "$b/AUTOEXEC.BAT"
-mcopy -o -i "$b/interactive.img" "$b/AUTOEXEC.BAT" ::/
-rm -f "$b/FDCONFIG.SYS" "$b/AUTOEXEC.BAT"
+mk "$b/test.img" '@ECHO OFF' 'W98RW /T' 'V86TEST /T'
+mk "$b/interactive.img" '@ECHO OFF' 'W98RW' 'IF ERRORLEVEL 1 GOTO END' 'V86TEST' ':END'
 mdir -i "$b/interactive.img" ::/
