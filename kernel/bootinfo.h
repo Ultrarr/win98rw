@@ -1,0 +1,22 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Boot information passed by W98RW.COM (layout must match loader/w98rw.asm). */
+#ifndef BOOTINFO_H
+#define BOOTINFO_H
+#include "types.h"
+#define BOOTINFO_MAGIC 0x57393852u
+struct bootinfo {
+    u32 magic;
+    u32 ext_kb;         /* extended memory above 1 MiB, KiB */
+    u32 conv_kb;        /* conventional memory, KiB (INT 12h) */
+    u32 kernel_phys;
+    u32 kernel_size;
+    u16 rm_cs, rm_ip;   /* where DOS continues, in V86 mode */
+    u16 rm_ss, rm_sp;
+    u16 rm_ds;
+    u8 testmode;
+    u8 has_cpuid;
+    u32 cpu_sig;
+    u32 cpu_features;
+} PACKED;
+extern struct bootinfo boot;
+#endif

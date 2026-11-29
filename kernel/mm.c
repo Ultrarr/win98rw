@@ -1,0 +1,118 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Physical frame allocator and the kernel page tables.
+ *
+ * Linear layout (as in Windows 9x):
+ *   0x00000000-0x0010FFFF  VM 1 (DOS): 1 MiB identity + 64 KiB HMA alias
+ *                          wrapping to 0 (A20 off, as DOS expects)
+ *   0xC0000000-...         all physical memory; kernel image at 0xC0100000
+ */
+#include "kernel.h"
+#include "bootinfo.h"
+
+#define MAX_FRAMES (512u * 1024 * 1024 / 4096)
+static u32 bitmap[MAX_FRAMES / 32];
+static u32 nframes, nfree;
+static u32 *pd;
+
+u32 boot_pd[1024] __attribute__((aligned(4096), section(".bss.pagealigned")));
+u32 boot_pt0[1024] __attribute__((aligned(4096), section(".bss.pagealigned")));
+extern char _kernel_end[];
+
+static void mark(u32 f, int used)
+{
+    if (used)
+        bitmap[f / 32] |= 1u << (f % 32);
+    else
+        bitmap[f / 32] &= ~(1u << (f % 32));
+}
+
+static int is_used(u32 f) { return (bitmap[f / 32] >> (f % 32)) & 1; }
+
+u32 frame_alloc(void)
+{
+    static u32 hint;
+    for (u32 n = 0; n < nframes; n++) {
+        u32 f = (hint + n) % nframes;
+        if (!is_used(f)) {
+            mark(f, 1);
+            nfree--;
+            hint = f + 1;
+            memset(P2V(f * 4096), 0, 4096);
+            return f * 4096;
+        }
+    }
+    panic("out of physical memory");
+}
+
+void frame_free(u32 phys)
+{
+    u32 f = phys / 4096;
+    if (f >= nframes || !is_used(f))
+        panic("bad frame_free %p", phys);
+    mark(f, 0);
+    nfree++;
+}
+
+u32 mm_free_frames(void) { return nfree; }
+u32 mm_total_frames(void) { return nframes; }
+
+static u32 *pt_for(uptr lin)
+{
+    u32 *pde = &pd[lin >> 22];
+    if (!(*pde & 1))
+        *pde = frame_alloc() | 7;   /* U/W/P; restrictions are per page */
+    return (u32 *)P2V(*pde & ~0xFFFu);
+}
+
+static void map(uptr lin, u32 phys, u32 flags)
+{
+    pt_for(lin)[(lin >> 12) & 1023] = (phys & ~0xFFFu) | flags | 1;
+}
+
+void mm_init(void)
+{
+    u32 total = 0x100000 + boot.ext_kb * 1024;
+    if (total > 512u * 1024 * 1024)
+        total = 512u * 1024 * 1024;     /* 9x itself stops caring at 512 MiB */
+    nframes = total / 4096;
+    nfree = 0;
+    u32 used_to = (V2P(_kernel_end) + 4095) / 4096;
+    for (u32 f = 0; f < nframes; f++) {
+        int used = f < used_to;
+        mark(f, used);
+        if (!used)
+            nfree++;
+    }
+
+    pd = (u32 *)P2V(frame_alloc());
+    /* kernel: every physical page at KBASE + phys, supervisor only */
+    for (u32 p = 0; p < total; p += 4096)
+        map(KBASE + p, p, 2);
+    /* VM 1: real-mode memory, user accessible (V86 runs at CPL 3) */
+    for (u32 p = 0; p < 0x100000; p += 4096)
+        map(p, p, 6);
+    for (u32 p = 0; p < 0x10000; p += 4096)
+        map(0x100000 + p, p, 6);    /* HMA wraps to 0: A20 virtually off */
+    write_cr3(V2P(pd));
+    write_cr0(read_cr0() | 0x10000);    /* WP: honour read-only pages in ring 0 */
+    kprintf("mm: %u KiB total, %u KiB free, kernel ends at %p\n",
+            total / 1024, nfree * 4, V2P(_kernel_end));
+}
+
+int mm_selftest(void)
+{
+    volatile u8 *low = (volatile u8 *)P2V(0x500);
+    u8 save = *low;
+    *low = 0x5A;
+    int wrap = peek8(0x100500) == 0x5A;     /* FFFF:0510 == 0000:0500 */
+    *low = save;
+    u32 before = nfree;
+    u32 a = frame_alloc(), b = frame_alloc();
+    int distinct = a != b && a >= V2P(_kernel_end);
+    frame_free(a);
+    frame_free(b);
+    int ok = wrap && distinct && nfree == before;
+    kprintf("mm: selftest %s (A20 wrap %s, frames %p %p)\n", ok ? "ok" : "FAILED",
+            wrap ? "ok" : "bad", a, b);
+    return ok;
+}
