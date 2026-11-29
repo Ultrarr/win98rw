@@ -34,4 +34,5 @@ static inline u8 peek8(uptr a) { LAUNDER(a); return *(volatile u8 *)a; }
 static inline u32 peek32(uptr a) { LAUNDER(a); return *(volatile u32 *)a; }
 static inline void poke16(uptr a, u16 v) { LAUNDER(a); *(volatile u16 *)a = v; }
 static inline void poke8(uptr a, u8 v) { LAUNDER(a); *(volatile u8 *)a = v; }
+static inline void poke32(uptr a, u32 v) { LAUNDER(a); *(volatile u32 *)a = v; }
 #endif

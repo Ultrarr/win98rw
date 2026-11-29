@@ -32,9 +32,13 @@ struct regs {
 #define EFL_VM 0x20000
 #define EFL_AC 0x40000
 void gdt_init(void);
+u64 seg_desc(u32 base, u32 limit, u8 access, u8 flags);
+void gdt_set(int idx, u64 desc);
+#define SEL_LDT 0x30
+#define SEL_HOSTCODE 0x3B             /* GDT 7, DPL 3: DPMI host stubs */
 void idt_init(void);
 void tss_set_esp0(u32 esp0);
-void isr_dispatch(struct regs *r);
+int isr_dispatch(struct regs *r);
 void dump_regs(const struct regs *r);
 
 /* pic.c */
@@ -51,6 +55,17 @@ u32 frame_alloc_contig(u32 n);              /* 0 if no run of n frames */
 void frame_free_contig(u32 phys, u32 n);
 u32 mm_largest_free_run(void);
 void mm_map_vm(uptr lin, u32 phys);
+void mm_map_user(uptr lin, u32 phys, int writable);
+u32 mm_unmap(uptr lin);                     /* returns the frame, or 0 */
+
+/* dpmi.c */
+void dpmi_init(void);
+int dpmi_trap(struct regs *r);              /* fault/INT from a ring 3 client */
+int dpmi_irq(struct regs *r, u8 vec);       /* IRQ while the client runs */
+int dpmi_int2f(struct regs *r);             /* INT 2Fh AX=1687h */
+int dpmi_ss_big(u16 sel);
+void dpmi_v86_int(struct regs *r, u8 vec);  /* INT n from V86 code */                   /* stack segment is 32-bit */
+extern int dpmi_active;
 int mm_selftest(void);
 
 /* cpu.c: I/O permission bitmap */

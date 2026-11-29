@@ -3,7 +3,7 @@
 
         bits    32
         section .text
-        extern  isr_dispatch
+        extern  isr_dispatch, espfix_ptr
         global  isr_table, enter_v86_frame
 
 %macro STUB 1
@@ -37,6 +37,8 @@ isr_common:
         push    esp
         call    isr_dispatch
         add     esp, 4
+        test    eax, eax
+        jnz     .espfix
         pop     gs
         pop     fs
         pop     es
@@ -45,10 +47,30 @@ isr_common:
         add     esp, 8                  ; vector, error code
         iretd
 
+; Returning to a ring-3 client whose stack segment is 16-bit: IRETD would
+; leave the high word of the kernel ESP in the client's ESP. isr_dispatch
+; copied the IRET frame to espfix_frame and set a stack segment whose base
+; makes ESP's high word equal to the client's own (like Linux espfix).
+.espfix:
+        pop     gs
+        pop     fs
+        pop     es
+        pop     ds
+        popad
+        lss     esp, [cs:espfix_ptr]
+        iretd
+
 ; void enter_v86_frame(u32 *frame): frame = eip, cs, eflags, esp, ss,
 ; es, ds, fs, gs (the V86 IRET layout)
 enter_v86_frame:
         mov     esp, [esp + 4]
+        xor     eax, eax                ; DOS must not inherit kernel values
+        xor     ebx, ebx
+        xor     ecx, ecx
+        xor     edx, edx
+        xor     esi, esi
+        xor     edi, edi
+        xor     ebp, ebp
         iretd
 
         section .rodata

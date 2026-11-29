@@ -38,4 +38,5 @@ drivers and games can be used as compatibility tests early.
 - [x] XMS 3.0 driver in the kernel (EMB alloc/move/lock, HMA, virtual A20)
 - [ ] Virtual timer (VTD) and DMA (VDMAD)
 - [ ] Several VMs, scheduler, DOS boxes
-- [ ] DPMI host (and VCPI) for DOS extenders and games
+- [x] DPMI 0.9 host for DOS extenders (single client; an Open Watcom DOS/4GW program runs)
+- [ ] VCPI, several DPMI clients

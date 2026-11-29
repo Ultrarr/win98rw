@@ -37,6 +37,7 @@ int v86_trap(struct regs *r)
     switch (op) {
     case 0xCD:                          /* INT imm8 */
         v86_stats_int++;
+        dpmi_v86_int(r, peek8(ip + 1));
         r->eip = (u16)(r->eip + 2);
         v86_reflect(r, peek8(ip + 1));
         return 1;
@@ -182,9 +183,12 @@ NORETURN void v86_enter_dos(void)
     frame[6] = boot.rm_ds;          /* ds */
     frame[7] = 0;                   /* fs */
     frame[8] = 0;                   /* gs */
-    tss_set_esp0((u32)boot_stack_top);
+    /* 16 spare bytes above a ring-3 frame hold the V86 segment fields, so a
+     * frame from a DPMI client can be turned into a V86 frame in place. */
+    tss_set_esp0((u32)boot_stack_top - 16);
     vpic_init();
     xms_init();
+    dpmi_init();
     kprintf("v86: entering VM 1 at %x:%x\n", boot.rm_cs, boot.rm_ip);
     enter_v86_frame(frame);
 }

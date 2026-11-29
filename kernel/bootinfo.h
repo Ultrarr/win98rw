@@ -18,6 +18,7 @@ struct bootinfo {
     u32 cpu_sig;
     u32 cpu_features;
     u16 stub_seg, stub_off, stub_len;   /* resident area for V86 call stubs */
+    u16 sda_seg, sda_off;               /* DOS swappable data area (0 if none) */
 } PACKED;
 extern struct bootinfo boot;
 #endif
