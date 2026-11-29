@@ -7,7 +7,8 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 b="$root/build"
 fd="$b/freedos"
-for f in "$fd/boot.img" "$fd/COMMAND.COM" "$b/W98RW.COM" "$b/W98RW.SYS" "$b/V86TEST.COM"; do
+tests=("$b/V86TEST.COM" "$b/XMSTEST.COM" "$b/PICTEST.COM")
+for f in "$fd/boot.img" "$fd/COMMAND.COM" "$b/W98RW.COM" "$b/W98RW.SYS" "$b/DONE.COM" "${tests[@]}"; do
     [[ -f "$f" ]] || { echo "Missing $f" >&2; exit 1; }
 done
 tmp=$(mktemp -d)
@@ -21,8 +22,9 @@ mk() { # image autoexec-lines...
     : > "$tmp/AUTOEXEC.BAT"
     for l in "$@"; do printf '%s\r\n' "$l" >> "$tmp/AUTOEXEC.BAT"; done
     mcopy -o -i "$img" "$tmp/FDCONFIG.SYS" "$tmp/AUTOEXEC.BAT" "$fd/COMMAND.COM" \
-        "$b/W98RW.COM" "$b/W98RW.SYS" "$b/V86TEST.COM" ::/
+        "$b/W98RW.COM" "$b/W98RW.SYS" "${tests[@]}" ::/
 }
-mk "$b/test.img" '@ECHO OFF' 'W98RW /T' 'V86TEST /T'
-mk "$b/interactive.img" '@ECHO OFF' 'W98RW' 'IF ERRORLEVEL 1 GOTO END' 'V86TEST' ':END'
+mk "$b/test.img" '@ECHO OFF' 'W98RW /T' 'V86TEST /T' 'XMSTEST /T' 'PICTEST /T' 'DONE'
+mcopy -o -i "$b/test.img" "$b/DONE.COM" ::/
+mk "$b/interactive.img" '@ECHO OFF' 'W98RW' 'IF ERRORLEVEL 1 GOTO END' 'V86TEST' 'XMSTEST' 'PICTEST' ':END'
 mdir -i "$b/interactive.img" ::/

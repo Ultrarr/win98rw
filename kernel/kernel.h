@@ -47,11 +47,33 @@ u32 frame_alloc(void);
 void frame_free(u32 phys);
 u32 mm_free_frames(void);
 u32 mm_total_frames(void);
+u32 frame_alloc_contig(u32 n);              /* 0 if no run of n frames */
+void frame_free_contig(u32 phys, u32 n);
+u32 mm_largest_free_run(void);
+void mm_map_vm(uptr lin, u32 phys);
 int mm_selftest(void);
+
+/* cpu.c: I/O permission bitmap */
+void io_trap(u16 port, int trap);
+
+/* vpic.c */
+void vpic_init(void);
+u8 vpic_vector(u32 irq);
+
+/* xms.c */
+void xms_init(void);
 
 /* v86.c */
 NORETURN void v86_enter_dos(void);
 int v86_trap(struct regs *r);
+int v86_ud(struct regs *r);
+typedef void (*v86_callback)(struct regs *r);
+void v86_callback_alloc(v86_callback fn, u16 *seg, u16 *off);
+void v86_retf(struct regs *r);              /* continue at the stub's RETF */
+void v86_iret(struct regs *r);              /* return from an INT hook */
+typedef u32 (*port_in_fn)(u16 port, int size);
+typedef void (*port_out_fn)(u16 port, u32 val, int size);
+void v86_port_hook(u16 port, port_in_fn in, port_out_fn out);
 void v86_reflect(struct regs *r, u8 vec);
 extern u32 v86_stats_int, v86_stats_irq, v86_stats_gp;
 

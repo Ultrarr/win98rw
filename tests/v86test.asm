@@ -3,7 +3,8 @@
 ;   - the CPU is in protected mode (V86) while DOS runs,
 ;   - the BIOS timer tick advances (IRQ 0 is reflected into VM 1),
 ;   - DOS file I/O works (INT 21h is reflected into VM 1).
-; Usage: V86TEST [/T]   /T: report to the QEMU debug console and power off.
+; Usage: V86TEST [/T]   /T: also log to the QEMU debug console and power
+;                       QEMU off on failure (see DONE.COM).
 ; Exit codes: 0 pass, 1 not in V86 mode, 2 timer stuck, 3 file I/O failed.
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
@@ -136,6 +137,8 @@ start:
 finish:
         cmp     byte [testmode], 0
         je      .dos
+        test    al, al
+        jz      .dos
         out     0F4h, al
 .dos:   mov     ah, 4Ch
         int     21h

@@ -26,6 +26,14 @@ static u64 seg(u32 base, u32 limit, u8 access, u8 flags)
            ((u64)(flags & 0xF) << 52) | ((u64)(base >> 24) << 56);
 }
 
+void io_trap(u16 port, int trap)
+{
+    if (trap)
+        tss.iobitmap[port / 8] |= (u8)(1u << (port % 8));
+    else
+        tss.iobitmap[port / 8] &= (u8)~(1u << (port % 8));
+}
+
 void tss_set_esp0(u32 esp0)
 {
     tss.esp0 = esp0;
@@ -98,7 +106,7 @@ void isr_dispatch(struct regs *r)
         if (from_v86) {
             /* The BIOS/DOS handler in VM 1 does its own EOI. */
             v86_stats_irq++;
-            v86_reflect(r, (u8)(irq < 8 ? 0x08 + irq : 0x70 + irq - 8));
+            v86_reflect(r, vpic_vector(irq));
             return;
         }
         /* Interrupts are only enabled while V86 code runs. */
@@ -114,7 +122,12 @@ void isr_dispatch(struct regs *r)
             if (v86_trap(r))
                 return;
             break;
-        case 0: case 1: case 3: case 4: case 5: case 6: case 7:
+        case 6:
+            if (v86_ud(r))
+                return;
+            v86_reflect(r, 6);
+            return;
+        case 0: case 1: case 3: case 4: case 5: case 7:
             /* What the CPU would do in real mode. */
             v86_reflect(r, (u8)r->vec);
             return;

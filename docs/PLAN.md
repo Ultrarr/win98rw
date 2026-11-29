@@ -33,6 +33,9 @@ drivers and games can be used as compatibility tests early.
 - [x] Loader reads `W98RW.SYS` and starts it at 1 MiB (like WIN.COM and VMM32)
 - [x] Higher-half kernel at 0xC0100000, GDT/TSS/IDT, PIC remap, frame allocator, paging
 - [x] DOS continues in VM 1 (V86 mode): INT n and hardware IRQs reflected through the IVT
-- [ ] Virtual PIC and timer (VPICD/VTD), so DOS games may reprogram them
+- [x] Calls from V86 code into the kernel (ARPL stubs in the resident loader)
+- [x] Virtual PIC: DOS may move the IRQ vector base; the real PIC stays put
+- [x] XMS 3.0 driver in the kernel (EMB alloc/move/lock, HMA, virtual A20)
+- [ ] Virtual timer (VTD) and DMA (VDMAD)
 - [ ] Several VMs, scheduler, DOS boxes
-- [ ] XMS/VCPI/DPMI for DOS extenders and games
+- [ ] DPMI host (and VCPI) for DOS extenders and games
