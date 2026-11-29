@@ -24,6 +24,6 @@ Stretch: the CPUs run the same code, but ACPI, SATA, USB 2.0 and HD Audio
 have no good Windows 98 VxDs; postponed to step 4.
 
 86Box does not emulate the Crusoe or these exact laptops. The 86Box
-configurations (next change) will pick machines of the same chipset, video and
-sound class; the automated QEMU profiles in `scripts/test-qemu.sh` cover only
+profiles in `86box/` use machines of the same CPU and chipset generation and the
+closest emulated video and sound; the automated QEMU profiles in `scripts/test-qemu.sh` cover only
 CPU class and RAM size.
