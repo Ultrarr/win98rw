@@ -1,6 +1,6 @@
 /* USER32.DLL for win98rw: the caret, the BUTTON and STATIC controls, the
  * dialog class with its keyboard interface (IsDialogMessage), the dialog
- * item helpers, MessageBox, and the DLL entry point.
+ * item helpers, MessageBox, and the DLL entry point. COMBOBOX: combo.c.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "user.h"
 
@@ -694,7 +694,8 @@ static HWND dlg_mnemonic(struct wnd *d, int ch)
     for (struct wnd *c = d->child; c; c = c->next) {
         if (!ISVIS(c) || (c->style & WS_DISABLED))
             continue;
-        if (c->cls->wc.lpfnWndProc == edit_proc || c->cls->wc.lpfnWndProc == listbox_proc)
+        if (c->cls->wc.lpfnWndProc == edit_proc || c->cls->wc.lpfnWndProc == listbox_proc ||
+            c->cls->wc.lpfnWndProc == combo_proc)
             continue;
         if ((c->style & SS_NOPREFIX) && c->cls->wc.lpfnWndProc == static_proc)
             continue;
@@ -999,6 +1000,7 @@ void ctl_register(void)
     register_builtin("Static", static_proc, CS_DBLCLKS, 0, NULL);
     register_builtin("Edit", edit_proc, CS_DBLCLKS, 0, NULL);
     register_builtin("ListBox", listbox_proc, CS_DBLCLKS, 0, NULL);
+    register_builtin("ComboBox", combo_proc, CS_DBLCLKS | CS_PARENTDC, 0, NULL);
     register_builtin("ScrollBar", scrollbar_proc, CS_DBLCLKS, 0, NULL);
     menu_register();
     register_builtin("#32770", DefDlgProcA, CS_DBLCLKS | CS_SAVEBITS, DLGWINDOWEXTRA, (HBRUSH)(COLOR_BTNFACE + 1));
