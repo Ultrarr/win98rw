@@ -274,7 +274,35 @@ drivers and games can be used as compatibility tests early.
       up at run time. Settings code has host unit tests; the window runs
       on win98rw once USER32/GDI32 are in
 - [x] Settings through ADVAPI32 (one registry in SYSTEM.DAT)
-- [ ] Russian labels (CP1251 font)
+- [ ] Russian labels (resources in English and Russian, see National language support)
+
+### National language support (Russian)
+
+- [x] KERNEL32 code pages (`w32/kernel32/nls.c`, tables from
+      `tools/mkcp.py`): ANSI 1250, 1251, 1252, OEM 437, 850, 866 and UTF-8
+      in MultiByteToWideChar/WideCharToMultiByte (best fit, glyph
+      characters); ACP and OEMCP from
+      `HKLM\System\CurrentControlSet\Control\Nls\CodePage`, the locale
+      from `HKCU\Control Panel\International` "Locale", as in Windows 98.
+      Locales 0409h and 0419h: GetLocaleInfoA, GetDateFormatA (genitive
+      months: "30 ноября 2026 г."), GetTimeFormatA, CompareString (Ё after
+      Е), LCMapString, GetStringType, lstrcmpi
+- [x] FindResource picks the user's language (then the same primary
+      language, neutral, English)
+- [x] Screen fonts with Cyrillic: GDI32 loads raster fonts from `.FON`
+      files (`w32/gdi32/font.c`; SYSTEM.INI [boot] fonts.fon/oemfonts.fon,
+      else SYS<acp>.FON and OEM<oemcp>.FON), AddFontResource, matching by
+      charset, face, height and weight; ours are made by `tools/mkfon.py`
+      from the Terminus Font (`fonts/`, SIL OFL 1.1): 8x16 bold System,
+      8x16 Fixed, 6x12 Small, 8x16 and 6x12 Terminal (OEM). USER32
+      CharUpper/IsCharAlpha by the ANSI code page, CharToOem/OemToChar.
+      `NLSTEST /T` in CI; the test registry is Russian
+- [ ] Russian keyboard layout and Alt+Shift / Ctrl+Shift switching,
+      the En/Ru indicator on the taskbar
+- [ ] Russian strings in SHELL, FM, CONTROL, REGEDIT and the MS-DOS Prompt
+      (resources in both languages), the language on a control panel page
+- [ ] Cyrillic in DOS: a code page 866 VGA font for full-screen text mode
+      and a DOS keyboard driver (FreeDOS DISPLAY/KEYB) for the DOS VMs
 
 ### Shell
 

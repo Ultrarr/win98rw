@@ -623,16 +623,34 @@ static int fmt_picture(const struct locale *L, const SYSTEMTIME *st, const char 
     for (const char *p = pic; *p && ok;) {
         char c = *p;
         int run = 1;
+        if (c == '\'' && p[1] == '\'') {
+            p += 2;
+            ok = fmt_put(out, n, &k, "'");
+            continue;
+        }
         if (c == '\'') {
             p++;
-            while (*p && ok) {
+            char lit[64];
+            int m = 0;
+            while (*p) {
                 if (*p == '\'') {
                     if (p[1] != '\'') { p++; break; }
                     p++;
                 }
-                char one[2] = { *p++, 0 };
-                ok = fmt_put(out, n, &k, one);
+                if (m < (int)sizeof lit - 1)
+                    lit[m++] = *p;
+                p++;
             }
+            lit[m] = 0;
+            ok = fmt_put(out, n, &k, lit);
+            continue;
+        }
+        if ((u8)c >= 0x80) {                   /* a UTF-8 character as it is */
+            char lit[5];
+            int m = 0;
+            do lit[m++] = *p++; while (m < 4 && ((u8)*p & 0xC0) == 0x80);
+            lit[m] = 0;
+            ok = fmt_put(out, n, &k, lit);
             continue;
         }
         while (p[run] == c) run++;
@@ -756,23 +774,22 @@ EXPORT int WINAPI GetTimeFormatA(LCID lcid, DWORD f, const SYSTEMTIME *st, LPCST
 static WCHAR to_w(u8 b) { nls_load(); return sb_to_w(acp_t, b, 0); }
 
 /* sorting weight of a character: alphabetical for the Cyrillic and
- * Latin letters (Ё after Е, accented Latin letters after their base) */
+ * Latin letters, a lower case letter before its upper case one, Ё after Е
+ * and accented Latin letters after their base letter */
 static u32 weight(WCHAR c, int nocase)
 {
-    if (nocase)
-        c = w_upper(c);
-    if (c == 0x401) return 0x415u << 2 | 1;
-    if (c == 0x451) return 0x435u << 2 | 1;
-    if (c >= 0xC0 && c <= 0xFF && latin1_base[c - 0xC0] != 'x' && latin1_base[c - 0xC0] != '/') {
-        WCHAR b = (u8)latin1_base[c - 0xC0];
-        if (nocase) b = w_upper(b);
-        return (u32)b << 2 | 2;
+    u32 accent = 0;
+    if (c == 0x401 || c == 0x451) {
+        c = c == 0x401 ? 0x415 : 0x435;
+        accent = 2;
+    } else if (c >= 0xC0 && c <= 0xFF && latin1_base[c - 0xC0] != 'x' && latin1_base[c - 0xC0] != '/') {
+        c = (u8)latin1_base[c - 0xC0];
+        accent = 2;
     }
-    /* lower case before upper case of the same letter, as Windows sorts */
-    if (!nocase && w_upper(c) != c)
-        return (u32)w_upper(c) << 2;
-    if (!nocase && w_lower(c) != c)
-        return (u32)c << 2 | 1;
+    if (nocase || w_upper(c) != c)
+        return (u32)w_upper(c) << 2 | accent;
+    if (w_lower(c) != c)
+        return (u32)c << 2 | 1 | accent;
     return (u32)c << 2;
 }
 
