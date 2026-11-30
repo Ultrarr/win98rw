@@ -37,7 +37,8 @@ Nothing needs to be installed on your own computer except Docker:
 The image builds its compilers from source the first time (about half an
 hour; versions in `scripts/toolchain.env`): GCC 16.2 and binutils 2.47 for
 `i686-elf` (kernel) and for `i686-w64-mingw32` with mingw-w64 14.0 against
-MSVCRT.DLL (Win32 side, defaulting to the 486), and NASM 3.02.
+MSVCRT.DLL (Win32 side, defaulting to the 486), NASM 3.02, and QEMU 11.1
+for the tests (`scripts/qemu.env`).
 
 `make test` builds the pinned FreeDOS kernel from
 [freedos-libretto](https://github.com/RabbitRu/freedos-libretto), assembles
