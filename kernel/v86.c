@@ -47,6 +47,8 @@ int v86_trap(struct regs *r)
             return 1;
         if (vec == 0x16 && vm_int16(r))
             return 1;
+        if (vec == 0x10 && vm_int10(r))
+            return 1;
         dpmi_v86_int(r, vec);
         r->eip = (u16)(r->eip + 2);
         if (vmm_v86_int(r, vec))    /* a VxD's Hook_V86_Int_Chain took it */

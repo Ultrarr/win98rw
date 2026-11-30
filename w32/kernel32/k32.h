@@ -7,8 +7,10 @@
 /* the last argument changed type between mingw-w64 releases: hide the
  * header's prototype so ours builds with old and new headers */
 #define ReadConsoleA ReadConsoleA_mingw
+#define ReadConsoleW ReadConsoleW_mingw
 #include <windows.h>
 #undef ReadConsoleA
+#undef ReadConsoleW
 
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -78,6 +80,17 @@ struct module *mod_by_name(const char *name);
 void k32_init_api(void);
 extern DWORD last_error;
 #define SETERR(e) (last_error = (e))
+
+/* console handles (api.c) and the console (console.c) */
+int con_obj(HANDLE h);                      /* the console object, or -1 */
+HANDLE con_handle(int obj);
+void con_init(void);
+HANDLE con_std(u32 i);                      /* console handle for std handle i, or NULL */
+HANDLE con_open(const char *name, DWORD access);
+BOOL con_read_file(int obj, void *buf, DWORD n, DWORD *got);
+BOOL con_write_file(int obj, const void *buf, DWORD n, DWORD *put);
+void con_close(int obj);
+void con_exit(void);
 
 /* entry.S */
 void k32_exit_to_dos(u32 code) __attribute__((noreturn));

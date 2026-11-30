@@ -12,7 +12,9 @@ interrupts and memory management, then lets DOS continue inside VM 1 in
 virtual 8086 mode, reflecting software interrupts and hardware IRQs. It
 provides XMS 3.0 (no HIMEM.SYS needed), a DPMI 0.9 host (DOS/4GW programs
 run), and further DOS VMs like the DOS boxes of 9x: `NEWVM` starts a
-command or a shell in a new VM, Ctrl+Alt+F1..F8 switch screens. Each VM
+command or a shell in a new VM, Ctrl+Alt+F1..F8 switch screens. For
+the GUI a DOS VM can run in a window (the GUI reads its text screen and
+types into it) or full screen, switched with Alt+Enter as in 9x. Each VM
 has its own timer, interrupt controller, keyboard queue and text screen;
 DOS calls are shared between VMs as DOSMGR does, and DMA from a VM is
 translated to its memory. `W98RW file.VXD ...` loads static VxDs (LE

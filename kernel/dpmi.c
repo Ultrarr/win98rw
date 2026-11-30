@@ -301,6 +301,7 @@ static int is_default(u32 vec)
 
 static void cleanup(void)
 {
+    vm_owner_gone();                /* before its frame buffer mapping goes */
     for (u32 i = 0; i < MAX_BLOCKS; i++) {
         if (!blocks[i].used)
             continue;
@@ -1013,6 +1014,10 @@ int dpmi_trap(struct regs *r)
             int31(r);
             return 1;
         }
+        if (vec == 0x2F && ((r->eax >> 8) & 0xFF) == 0xD9) {
+            vm_api_pm(r, sel_base((u16)r->es), sel_base((u16)r->ds));
+            return 1;
+        }
         if (!is_default(vec)) {
             pm_push_int(r, pmvec_sel[vec], pmvec_off[vec]);
             return 1;
@@ -1117,6 +1122,18 @@ void dpmi_v86_int(struct regs *r, u8 vec)
         kprintf("dpmi: client exits from real mode with code %u\n", r->eax & 0xFF);
         cleanup();
     }
+}
+
+/* A real-mode vector as it was before the client hooked it (for a VM
+ * created from the client's real-mode code: it must not call back into
+ * the client). */
+int dpmi_rm_vector_orig(u8 v, u16 *seg, u16 *off)
+{
+    if (!dpmi_active || !rmvec_saved[v])
+        return 0;
+    *seg = rmvec_orig[v][0];
+    *off = rmvec_orig[v][1];
+    return 1;
 }
 
 void dpmi_vm_gone(void)
