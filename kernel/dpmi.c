@@ -22,6 +22,7 @@ const char *vmm_getenv(const char *name);   /* vmm.c */
 #define STUB_RETF 0x400             /* RETF used by save/restore state */
 #define STUB_RAW 0x500              /* raw switch protected -> real mode */
 #define STUB_PMCB 0x600             /* VxD PM callbacks: INT 30h ; RETF */
+#define STUB_VENDOR 0x7F0           /* vendor API (registry): INT 30h ; RETF */
 #define MAX_PMCB 64
 #define CLIENT_LIN_BASE 0x00400000u
 #define CLIENT_LIN_END 0xB0000000u
@@ -301,6 +302,7 @@ static int is_default(u32 vec)
 
 static void cleanup(void)
 {
+    registry_client_gone();
     for (u32 i = 0; i < MAX_BLOCKS; i++) {
         if (!blocks[i].used)
             continue;
@@ -538,6 +540,21 @@ static void dos_call(struct regs *r, u8 ah, done_fn done, u32 arg, u16 es)
     ctxs[depth - 1].arg = arg;
     r->eax = (r->eax & 0xFFFF00FFu) | ((u32)ah << 8);
     r->v86_es = es;
+}
+
+/* INT 2Fh AX=168Ah, DS:ESI = "W98RW": our vendor API (DPMI 1.0 style),
+ * AL = 0 and ES:EDI = its entry point. See regapi.c. */
+static int vendor_entry(struct regs *r)
+{
+    static const char name[] = "W98RW";
+    uptr p = ptr((u16)r->ds, r->esi);
+    for (u32 i = 0; i < sizeof name; i++)
+        if (peek8(p + i) != (u8)name[i])
+            return 0;
+    r->eax &= ~0xFFu;
+    r->es = SEL_HOSTCODE;
+    r->edi = STUB_VENDOR;
+    return 1;
 }
 
 /* ------------------------------------------------------------ INT 31h */
@@ -993,6 +1010,11 @@ int dpmi_trap(struct regs *r)
                     r->eip += 2;        /* on to the RETF */
                 return 1;
             }
+            if (r->eip == STUB_VENDOR) {
+                registry_vendor_call(r);
+                r->eip += 2;            /* on to the RETF */
+                return 1;
+            }
             if (r->eip == STUB_RAW) {   /* raw switch to real mode */
                 go_v86(r, (u16)r->esi, (u16)r->edi, (u16)r->edx, (u16)r->ebx,
                        (u16)r->eax, (u16)r->ecx);
@@ -1013,6 +1035,8 @@ int dpmi_trap(struct regs *r)
             int31(r);
             return 1;
         }
+        if (vec == 0x2F && LO16(r->eax) == 0x168A && vendor_entry(r))
+            return 1;
         if (!is_default(vec)) {
             pm_push_int(r, pmvec_sel[vec], pmvec_off[vec]);
             return 1;
@@ -1154,6 +1178,9 @@ void dpmi_init(void)
     p[STUB_RETF] = 0xCB;
     p[STUB_RAW] = 0xCD;
     p[STUB_RAW + 1] = 0x30;
+    p[STUB_VENDOR] = 0xCD;
+    p[STUB_VENDOR + 1] = 0x30;
+    p[STUB_VENDOR + 2] = 0xCB;
     for (u32 i = 0; i < MAX_PMCB; i++) {
         p[STUB_PMCB + i * 4] = 0xCD;
         p[STUB_PMCB + i * 4 + 1] = 0x30;

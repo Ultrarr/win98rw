@@ -337,6 +337,29 @@ static u32 c_create_dyn(u32 h, const char *sub, u32 a, u32 b, u32 c, u32 *res)
     return c_create(h ? h : HKEY_DYN_DATA, sub, res);
 }
 
+/* A registry service by its VMM number with its arguments, for Win32
+ * programs (regapi.c checks their pointers first). */
+u32 config_reg_call(u32 n, const u32 *a)
+{
+    switch (n) {
+    case 0x148: return c_open(a[0], (const char *)a[1], (u32 *)a[2]);
+    case 0x149: return c_close(a[0]);
+    case 0x14A: return c_create(a[0], (const char *)a[1], (u32 *)a[2]);
+    case 0x14B: return c_delete_key(a[0], (const char *)a[1]);
+    case 0x14C: return c_enum_key(a[0], a[1], (char *)a[2], a[3]);
+    case 0x14D: return c_query_value(a[0], (const char *)a[1], (char *)a[2], (u32 *)a[3]);
+    case 0x14E: return c_set_value(a[0], (const char *)a[1], a[2], (const char *)a[3], a[4]);
+    case 0x14F: return c_delete_value(a[0], (const char *)a[1]);
+    case 0x150: return c_enum_value(a[0], a[1], (char *)a[2], (u32 *)a[3], 0, (u32 *)a[5], (void *)a[6], (u32 *)a[7]);
+    case 0x151: return c_query_value_ex(a[0], (const char *)a[1], 0, (u32 *)a[3], (void *)a[4], (u32 *)a[5]);
+    case 0x152: return c_set_value_ex(a[0], (const char *)a[1], 0, a[3], (const void *)a[4], a[5]);
+    case 0x155: return c_flush(a[0]);
+    case 0x15E: return c_query_info(a[0], (char *)a[1], (u32 *)a[2], 0, (u32 *)a[4], (u32 *)a[5], (u32 *)a[6],
+                                    (u32 *)a[7], (u32 *)a[8], (u32 *)a[9], (u32 *)a[10], (u32 *)a[11]);
+    }
+    return 1;                       /* ERROR_INVALID_FUNCTION */
+}
+
 void config_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(struct sregs *)))
 {
     reg(0xAB, s_decimal);           /* Get_Profile_Decimal_Int */

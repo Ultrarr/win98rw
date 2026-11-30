@@ -98,6 +98,25 @@ Display (режим экрана), Sound (звуковое устройство 
 FCOMI), если они встретятся в программе; CPUID при этом не меняется.
 Выключить эмуляцию: `SET W98RW_P6EMU=0` перед запуском `W98RW`.
 
+## Реестр и RegEdit
+
+Реестр хранится как в Windows 98: `SYSTEM.DAT` и `USER.DAT` рядом с
+`W98RW.SYS` (при старте видно `Registry: loaded A:\SYSTEM.DAT`). Поверх
+них подмешивается `SYSTEM.REG` от DRVINST. Подойдут и файлы настоящей
+Windows 98 (скрытые, из `C:\WINDOWS`): их можно скопировать рядом с
+`W98RW.SYS`, и программы и драйверы увидят её настройки.
+
+    W32RUN REGEDIT                               редактор (HELP — команды)
+    W32RUN REGEDIT ФАЙЛ.REG                      импорт (/S — без сообщения)
+    W32RUN REGEDIT /E ФАЙЛ.REG HKEY_CURRENT_USER экспорт ветки (без ключа — всё)
+
+В редакторе: `dir`, `cd Software`, `cd ..`, `set Имя Текст`,
+`set Число dword:1f`, `del Имя`, `md Ключ`, `rd Ключ`, `export`, `import`,
+`exit`. Изменения пишутся в `SYSTEM.DAT`/`USER.DAT` при выходе из
+программы (старая копия остаётся как `SYSTEM.DA0`/`USER.DA0`).
+На тестовой дискете после `W32RUN REGEDIT /S REGTEST.REG` запуск
+`W32RUN REGTEST` проверяет реестр, ожидается `REGTEST: PASS`.
+
 ## Реальное железо
 
 Запишите `interactive.img` на дискету или скопируйте `W98RW.COM` и

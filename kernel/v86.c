@@ -219,6 +219,7 @@ NORETURN void v86_enter_dos(void)
     vdmad_init();
     xms_init();
     dpmi_init();
+    registry_boot();                /* SYSTEM.DAT, USER.DAT from the loader */
     vmm_init(&init);                /* VxDs, if the loader brought any */
     kprintf("v86: entering VM 1 at %x:%x\n", init.cs, init.eip);
     enter_v86_frame(&init.eip);

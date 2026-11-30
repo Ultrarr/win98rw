@@ -161,6 +161,22 @@ drivers and games can be used as compatibility tests early.
       also run on the 486, Pentium and K6 (slowly where they are hot).
       CPUID is not changed, so programs still see the real CPU. Off with
       `SET W98RW_P6EMU=0` before W98RW
+- [x] The registry for Win32 programs: our `ADVAPI32.DLL` (Reg*A, as on
+      Windows 98; the W calls and NT security fail as they do there) calls
+      the kernel's registry through the DPMI host's vendor entry point
+      (INT 2Fh AX=168Ah, "W98RW"), so VxDs and programs share one registry.
+      Its hives are Windows 98 files: the loader reads `SYSTEM.DAT`
+      (HKEY_LOCAL_MACHINE) and `USER.DAT` (HKEY_USERS) next to W98RW.SYS,
+      the kernel reads the CREG format (`common/creg.c`, checked with a
+      real Windows 98 SYSTEM.DAT: 6921 keys read and written back
+      unchanged), SYSTEM.REG is merged on top; ADVAPI32 writes changed hives
+      back on RegFlushKey and when the program ends (old file kept as
+      `.DA0`). `REGEDIT.EXE`: import/export of .REG files with Windows 98's
+      command line (`/S`, `/E`) and a text-mode editor; `tools/mkreg`
+      converts between .REG text and SYSTEM.DAT/USER.DAT on the host.
+      REGTEST.EXE runs in CI
+- [ ] REGEDIT with windows (after USER32); a more compact registry tree
+      (a full Windows 98 SYSTEM.DAT of 1 MB takes about as much heap)
 - [ ] USER32/GDI32 basics, threads, SEH and exceptions, running a PE
       directly from the DOS prompt
 - [ ] DeviceIoControl to VxDs (W32_DEVICEIOCONTROL), then DirectDraw/
@@ -174,7 +190,7 @@ drivers and games can be used as compatibility tests early.
       standard controls only; functions a small USER32 may lack are looked
       up at run time. Settings code has host unit tests; the window runs
       on win98rw once USER32/GDI32 are in
-- [ ] ADVAPI32 registry functions on SYSTEM.REG; Russian labels (CP1251 font)
+- [ ] Settings through ADVAPI32 (one registry in SYSTEM.DAT); Russian labels (CP1251 font)
 
 ### Shell
 
