@@ -54,9 +54,8 @@ static HBRUSH new_brush(int style, COLORREF c, int hatch, HBITMAP pat)
 
 static void font_fit(struct font *f)
 {
-    int hgt = f->lf.lfHeight < 0 ? -f->lf.lfHeight : f->lf.lfHeight;
-    if (hgt && hgt <= 11) { f->cw = 8; f->ch = 8; f->glyphs = font8; }
-    else { f->cw = 8; f->ch = 16; f->glyphs = font16; }
+    f->face = font_match(&f->lf);
+    f->bold = f->lf.lfWeight >= FW_SEMIBOLD && f->face->weight < FW_SEMIBOLD;
 }
 
 static HFONT new_font(const LOGFONTA *lf)

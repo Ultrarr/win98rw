@@ -86,16 +86,34 @@ $(B)/FM.EXE: apps/fm/fm.c
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--disable-dynamicbase \
 		-Wl,--no-insert-timestamp -s -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# Screen fonts: .FON files for the ANSI and OEM code pages (tools/mkfon.py)
+# from the Terminus Font (fonts/, SIL Open Font License)
+FONTS := $(B)/SYS1251.FON $(B)/SYS1252.FON $(B)/OEM866.FON $(B)/OEM437.FON
+FONTDEPS := tools/mkfon.py tools/mkcp.py fonts/ter-u16b.bdf fonts/ter-u16n.bdf fonts/ter-u12n.bdf
+$(B)/SYS%.FON: $(FONTDEPS)
+	@mkdir -p $(B)
+	python3 tools/mkfon.py $@ $* W98SYS "W98RW System:fonts/ter-u16b.bdf:700:2" \
+		"W98RW Fixed:fonts/ter-u16n.bdf:400:2" "W98RW Small:fonts/ter-u12n.bdf:400:1"
+$(B)/OEM%.FON: $(FONTDEPS)
+	@mkdir -p $(B)
+	python3 tools/mkfon.py $@ $* W98OEM "W98RW Terminal:fonts/ter-u16n.bdf:400:2" \
+		"W98RW Terminal:fonts/ter-u12n.bdf:400:1"
+
 # Win32 layer: W32RUN.COM, our KERNEL32.DLL and the W32TEST.EXE program
 $(B)/W32RUN.COM: w32/w32run.asm
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -o $@ $<
 
 K32SRC := $(wildcard w32/kernel32/*.c) common/ini.c
-$(B)/KERNEL32.DLL: $(K32SRC) w32/kernel32/k32.h common/ini.h
+# code page tables (tools/mkcp.py)
+$(B)/cptab.h: tools/mkcp.py
+	@mkdir -p $(B)
+	python3 tools/mkcp.py $@
+
+$(B)/KERNEL32.DLL: $(K32SRC) w32/kernel32/k32.h common/ini.h $(B)/cptab.h
 	@mkdir -p $(B)
 	$(MINGW) -O2 -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
-		-ffreestanding -fno-builtin -nostdlib -shared -fno-asynchronous-unwind-tables -Icommon \
+		-ffreestanding -fno-builtin -nostdlib -shared -fno-asynchronous-unwind-tables -Icommon -I$(B) \
 		-Wl,--image-base,0xBFF70000 -Wl,--kill-at -Wl,-e,_k32_entry -Wl,--disable-dynamicbase \
 		-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s \
 		-o $@ $(K32SRC) -lgcc
@@ -276,7 +294,7 @@ $(B)/DOSPRMPT.DLL: apps/dosprmpt/dosprmpt.c
 $(B)/freedos/boot.img:
 	bash scripts/freedos.sh
 
-images: $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(B)/freedos/boot.img
+images: $(FONTS) $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(B)/freedos/boot.img
 	bash scripts/mkimages.sh
 
 test: all hosttest

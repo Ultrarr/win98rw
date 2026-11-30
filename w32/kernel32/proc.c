@@ -63,6 +63,16 @@ static u32 vcall(u32 fn, u32 *ebx, u32 *esi)
     return eax;
 }
 
+/* the kernel's registry (kernel/regapi.c), as ADVAPI32 calls it: fn with
+ * the argument array; a Win32 error code */
+u32 k32_kcall(u32 fn, const u32 *args)
+{
+    u32 b = (u32)args;
+    if (!k32_vendor.sel)
+        return ERROR_CALL_NOT_IMPLEMENTED;
+    return vcall(fn, &b, NULL);
+}
+
 void proc_init(void)
 {
     cur = &procs[0];
