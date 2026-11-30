@@ -36,6 +36,8 @@ struct regs {
 void gdt_init(void);
 u64 seg_desc(u32 base, u32 limit, u8 access, u8 flags);
 void gdt_set(int idx, u64 desc);
+u16 gdt_alloc(u64 desc);                   /* 0 if the GDT is full */
+int gdt_free(u16 sel);
 #define SEL_KCODE 0x08
 #define SEL_KDATA 0x10
 #define SEL_LDT 0x30
@@ -82,6 +84,7 @@ struct le_image {
     u32 nobj;
     u32 base[LE_MAX_OBJ], size[LE_MAX_OBJ], frames[LE_MAX_OBJ], flags[LE_MAX_OBJ];
     u32 ddb;                                /* linear address of the DDB */
+    u32 mflags;                             /* module flags: 38000h = dynamic VxD */
 };
 int le_load(const u8 *file, u32 len, const char *name, struct le_image *img);
 void le_unload(struct le_image *img);         /* frees the objects */
@@ -96,6 +99,7 @@ void vmm_int20(struct regs *r);
 int vmm_v86_int(struct regs *r, u8 vec);
 int vmm_int2f(struct regs *r);
 void vmm_vm_created(struct vm *v);
+void vmm_apply_traps(struct vm *v);         /* the VM's local I/O trapping */
 void vmm_vm_destroyed(struct vm *v);
 u32 vmm_high_linear(struct vm *v);
 
@@ -188,6 +192,7 @@ void vpicd_deliver(struct regs *r);         /* virtual requests of vm_cur */
 int vpicd_eoi(u32 port, u8 v);              /* 1 if the VM's EOI was virtual */
 u8 vpicd_mask_read(u32 n, u8 hw);           /* VM reads a PIC mask register */
 u8 vpicd_mask_write(u32 n, u8 v);           /* VM writes it; returns what goes to the PIC */
+void vpicd_boot_ivt(void);                  /* IRQ vectors at start (VM ownership) */
 void vpicd_vm_created(struct vm *v, const struct vm *parent);
 
 /* xms.c */

@@ -5,7 +5,9 @@
  * copy of its parent from the caller's memory block up to the top of
  * conventional memory, as WIN386 treats the memory below WIN.COM: the DOS
  * kernel, drivers and TSRs below that point are global (the same frames in
- * every VM), the rest is private. Free blocks below that point are marked
+ * every VM), the rest is private, up to and with the page that holds the
+ * BIOS's extended data area (whose bytes vm_switch carries from VM to VM,
+ * so the EBDA itself stays global). Free blocks below that point are marked
  * used, so two VMs never allocate the same global memory. A small set of
  * instance data (the IVT, the keyboard and video parts of the BIOS data
  * area, DOS's per-task swappable data and the current directories) is
@@ -187,29 +189,51 @@ void vm_raise(struct regs *r, u32 irq)
         dpmi_irq(r, vpic_vector(irq));
 }
 
-/* Virtual interrupts that wait for the VM to enable interrupts. */
+static int kbd_due(struct regs *r)
+{
+    struct vm *v = vm_cur;
+    if (!v->kbd_pending || v->kbd_isr || (v->vimr & 2))
+        return 0;
+    v->kbd_pending = 0;
+    if (vm_count > 1 && !v->kq_n && (r->eflags & EFL_VM))
+        return 0;
+    if ((vm_count == 1 || !(r->eflags & EFL_VM)) && (inb(0x64) & 0x21) != 0x01)
+        return 0;                   /* the VM polled the byte meanwhile */
+    v->kbd_isr = 1;
+    return 1;
+}
+
+/* Virtual interrupts that wait for the VM to enable interrupts. A V86 VM
+ * in a loop without traps gives us one event per timer tick, so there we
+ * deliver all that are due at once, nested: the least urgent first, so the
+ * most urgent handler runs first and returns into the next one with
+ * interrupts off, as a real PIC would have it. (Before, a VM that had
+ * missed timer ticks got only those, one per tick, and a VxD's or its own
+ * IRQ behind them could wait for ever.) */
 void vm_deliver_pending(struct regs *r)
 {
     struct vm *v = vm_cur;
     if (!(r->eflags & EFL_IF))
         return;
-    if (v->tick_pending && !(v->vimr & 1)) {
-        v->tick_pending--;
-        vm_raise(r, 0);
-        return;
-    }
-    if (v->kbd_pending && !v->kbd_isr && !(v->vimr & 2)) {
-        v->kbd_pending = 0;
-        if (vm_count > 1 && !v->kq_n && (r->eflags & EFL_VM))
-            return;
-        if ((vm_count == 1 || !(r->eflags & EFL_VM)) && (inb(0x64) & 0x21) != 0x01)
-            return;                 /* the VM polled the byte meanwhile */
-        v->kbd_isr = 1;
-        vm_raise(r, 1);
+    if (!(r->eflags & EFL_VM)) {    /* protected mode: one at a time */
+        if (v->tick_pending && !(v->vimr & 1)) {
+            v->tick_pending--;
+            vm_raise(r, 0);
+        } else if (kbd_due(r)) {
+            vm_raise(r, 1);
+        } else if (v->virr) {
+            vpicd_deliver(r);
+        }
         return;
     }
     if (v->virr)
         vpicd_deliver(r);
+    if (kbd_due(r))
+        vm_raise(r, 1);
+    if (v->tick_pending && !(v->vimr & 1)) {
+        v->tick_pending--;
+        vm_raise(r, 0);
+    }
 }
 
 /* --------------------------------------------------- I/O trap policy */
@@ -222,6 +246,7 @@ static void apply_traps(void)
     kbd_traps(vm_count > 1);
     vga_traps(vm_cur != vm_focus);
     vdmad_trap(vm_cur->id != 1);
+    vmm_apply_traps(vm_cur);
 }
 
 /* ---------------------------------------------------------- switching */
@@ -235,8 +260,16 @@ static void vm_switch(struct regs *r, struct vm *next)
         kprintf("vm: %u(%u) -> %u(%u) at %x:%x\n", v->id, v->state, next->id, next->state, next->regs.cs, next->regs.eip);
     v->regs = *r;
     inst_save(v);
+    /* The page with the EBDA is private (DOS memory reaches into it) but
+     * the EBDA itself is the BIOS's, one for all VMs: it moves along. */
+    static u8 ebda[4096];
+    uptr eb = boot.conv_kb * 1024u, ee = (eb + 0xFFFu) & ~0xFFFu;
+    if (ee > eb)
+        memcpy(ebda, low(eb), ee - eb);
     vm_cur = next;
     mm_set_vm_pt(next->pt);
+    if (ee > eb)
+        memcpy(low(eb), ebda, ee - eb);
     inst_load(next);
     *r = next->regs;
     next->state = VM_READY;
@@ -742,7 +775,7 @@ static void vm_fork(struct regs *r)
 
     u16 psp = peek16(sda_lin + 0x10);
     uptr b = ((uptr)(psp - 1) << 4) & ~0xFFFu;
-    uptr end = (boot.conv_kb * 1024u) & ~0xFFFu;
+    uptr end = (boot.conv_kb * 1024u + 0xFFFu) & ~0xFFFu;   /* with the EBDA page */
     if (b >= end) { api_fail(r, 4); return; }
     u32 n = (end - b) / 4096;
     u32 phys = frame_alloc_aligned(n, 32, (b / 4096) % 32, 16u << 20);

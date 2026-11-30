@@ -8,7 +8,9 @@
 ;   5 INT 66h hook did not take AX=5678h  6 hook did not pass other calls on
 ;   7 I/O handler on port 1E0h wrong    8 High_Linear sum wrong
 ;   9 control block area wrong          10 nested execution / DOS from a VxD
-;  11 V86 callback
+;  11 V86 callback                    12 RTC IRQ through VPICD
+;  13 V86 breakpoint                  14 Plug and Play: the Sound Blaster
+;     device node from BLASTER (CONFIGMG, MMDEVLDR) wrong
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -206,6 +208,19 @@ start:
         mov     si, msg_f13
         jmp     fail
 .bp_ok:
+        mov     ax, 10                  ; Plug and Play (needs BLASTER)
+        call    far [api]
+        test    bx, bx
+        jnz     .pnp
+        mov     si, msg_nopnp
+        call    print
+        jmp     .pnp_ok
+.pnp:   cmp     bx, 87h
+        je      .pnp_ok
+        mov     al, 14
+        mov     si, msg_f14
+        jmp     fail
+.pnp_ok:
         mov     si, msg_pass
         call    print
         xor     al, al
@@ -333,6 +348,8 @@ msg_f9     db 'VXDTEST: FAIL 9: control block area', 13, 10, 0
 msg_f10    db 'VXDTEST: FAIL 10: nested execution or DOS call from the VxD', 13, 10, 0
 msg_f11    db 'VXDTEST: FAIL 11: V86 callback', 13, 10, 0
 msg_f12    db 'VXDTEST: FAIL 12: IRQ 8 through VPICD', 13, 10, 0
+msg_f14    db 'VXDTEST: FAIL 14: Sound Blaster device node (CONFIGMG)', 13, 10, 0
+msg_nopnp  db 'VXDTEST: no BLASTER, no Plug and Play device node to check', 13, 10, 0
 msg_f13    db 'VXDTEST: FAIL 13: V86 breakpoint', 13, 10, 0
 msg_rtc    db 'VXDTEST: IRQ 8 reaches the VM through VPICD', 13, 10, 0
 msg_nested db 'VXDTEST: nested V86 execution, DOS from a VxD and V86 callbacks work', 13, 10, 0

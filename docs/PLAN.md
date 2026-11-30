@@ -78,8 +78,31 @@ drivers and games can be used as compatibility tests early.
       Hook_Device_Service, thread data slots, fault hook stubs: VMOUSE, VMCPD
       and QEMMFIX now start. Survey: 51 run, 14 fail init, 5 crash
       (CONFIGMG, IFSMGR, NTKERN, VCACHE, VRTWD)
-- [ ] Real drivers on top of them (Sound Blaster first); VxD sets loaded
-      together
+- [x] Real drivers on top of them: built-in CONFIGMG (device 33h: device
+      tree, logical configurations, resource descriptors, CM_Get_Alloc_Log_
+      Conf, registry calls answer "no value") and MMDEVLDR (44Ah). A Sound
+      Blaster node from BLASTER goes to the first of SB16.VXD, MSSBLST.VXD,
+      TESTVXD.VXD loaded (PNP_NEW_DEVNODE, then CONFIG_START). Dynamic VxDs
+      (module flags 38000h) get Sys_Dynamic_Device_Init. The survey is now
+      stricter, as those really initialise: 26 run, 39 fail init (most need
+      IOS, device 10h), 4 crash (IFSMGR, RMMBADRM, RMMFLRM, VRTWD), VCACHE
+      hangs; NTKERN and RMM.PDR now start. With QEMU's sb16
+      the Windows 98 SB16.VXD 4.37 starts, virtualizes IRQ 5 and DMA 1/5,
+      and SBTEST /V (8- and 16-bit blocks with IRQs) passes in a DOS box
+      through it. New services: GDT selectors, _BuildDescriptorDWORDs,
+      _Sprintf, _lstrcpyn/_lstrlen, Enable/Disable_Local_Trapping.
+      In VM 1 SB16.VXD treats the program as Windows (the system VM) and
+      keeps the IRQ: DOS games with a sound VxD belong in a DOS box.
+- [x] Fixes found on the way: the page with the EBDA is private to each VM
+      (COMMAND.COM keeps its swap context there; the EBDA bytes are carried
+      across VM switches), Get_PSP_Segment and the loader environment used
+      a wrong PSP, a VM's own IRQ (hooked vector, unmasked in a DOS box)
+      goes to that VM, and pending virtual IRQs are delivered together with
+      missed timer ticks instead of starving behind them
+- [ ] MSSBLST.VXD returns CR_FAILURE on CONFIG_START on an SB16 (to check);
+      sb16.vxd's OPL/MPU children (msopl, msmpu401) and VXDLDR; VxD sets
+      loaded together; NEWVM with a command crashes FreeCOM in the new VM
+      ("Invalid Opcode" while it looks for its resources)
 - [ ] Rare VMTEST hang on Pentium III (about 1 in 50 boots): a VM loops
       inside SeaBIOS's stack switch (F000:D3D2, IF=0)
 - [ ] Profile (SYSTEM.INI), events, semaphores, timeouts, real-mode init,

@@ -326,6 +326,39 @@ static void io_out(u16 port, u32 val, int size)
     io_call(port, size == 1 ? 0x04 : size == 2 ? 0x0C : 0x14, val);
 }
 
+/* Local trapping: a VxD may let one VM reach a trapped port directly
+ * (Disable_Local_Trapping), as sound drivers do for the VM that owns the
+ * card. One bit per VM and port; vm.c applies them on every switch. */
+static u8 untrapped[MAX_VMS][0x400 / 8];
+
+static void set_local(u32 vmh, u32 port, int trap)
+{
+    struct vm *v = vm_of(vmh);
+    port &= 0xFFFF;
+    if (!v || port >= 0x400)
+        return;
+    u8 bit = (u8)(1u << (port & 7));
+    if (trap)
+        untrapped[v->id - 1][port / 8] &= (u8)~bit;
+    else
+        untrapped[v->id - 1][port / 8] |= bit;
+    if (v == vm_cur && io_proc[port])
+        io_trap((u16)port, trap);
+}
+
+static void s_enable_local(struct sregs *f) { set_local(f->ebx, f->edx, 1); }
+static void s_disable_local(struct sregs *f) { set_local(f->ebx, f->edx, 0); }
+
+void vmm_apply_traps(struct vm *v)
+{
+    if (!vmm_active)
+        return;
+    const u8 *u = untrapped[v->id - 1];
+    for (u32 p = 0; p < 0x400; p++)
+        if (io_proc[p])
+            io_trap((u16)p, !(u[p / 8] & (1u << (p & 7))));
+}
+
 static void s_install_io(struct sregs *f)
 {
     u32 port = f->edx & 0xFFFF;
@@ -499,6 +532,8 @@ static void build_services(void)
     creg(0xA7, c_alloc_cb_area);
     reg(0x93, s_system_control);
     reg(0x96, s_install_io);
+    reg(0x98, s_enable_local);
+    reg(0x9A, s_disable_local);
     reg(0xBE, s_fatal);
     reg(0xC2, s_debug_str);
     reg(0xC3, s_debug_chr);
@@ -509,7 +544,7 @@ static void build_services(void)
 struct slot { u32 id, addr; struct slot *next; };
 static struct slot *slots;
 
-static struct ddb *const builtins[] = { &vpicd_ddb, &vdmad_ddb };
+static struct ddb *const builtins[] = { &vpicd_ddb, &vdmad_ddb, &configmg_ddb, &mmdevldr_ddb };
 
 void vmm_builtin(struct ddb *d, u32 *tab, u32 n, const struct builtin_svc *s, u32 ns)
 {
@@ -580,6 +615,25 @@ static int control(struct ddb *d, u32 msg, u32 ebx, u32 edx, u32 esi, u32 edi)
         return 1;
     struct cregs c = { msg, ebx, 0, edx, esi, edi, (u32)&client_of(vm_of(ebx) ? vm_of(ebx) : vm_cur)->edi };
     return !(call(d->control, &c) & EFL_CF);
+}
+
+int vmm_control(struct ddb *d, u32 msg, u32 ebx, u32 edx, u32 esi, u32 edi, u32 *eax)
+{
+    if (!d->control)
+        return 1;
+    struct cregs c = { msg, ebx, 0, edx, esi, edi, (u32)&client_of(vm_of(ebx) ? vm_of(ebx) : vm_cur)->edi };
+    int ok = !(call(d->control, &c) & EFL_CF);
+    if (eax)
+        *eax = c.eax;
+    return ok;
+}
+
+u32 vmm_ccall5(u32 proc, u32 a, u32 b, u32 c, u32 d, u32 e)
+{
+    sync_cbs();
+    u32 r = ((u32 (*)(u32, u32, u32, u32, u32))proc)(a, b, c, d, e);
+    __asm__ volatile("cld");
+    return r;
 }
 
 static void broadcast(u32 msg, struct vm *v)
@@ -659,6 +713,7 @@ void vmm_vm_created(struct vm *v)
     if (!vmm_active)
         return;
     vm_cb_init(v);
+    memset(untrapped[v->id - 1], 0, sizeof untrapped[0]);
     broadcast(7, v);                /* Create_VM */
     broadcast(8, v);                /* VM_Critical_Init */
     broadcast(9, v);                /* VM_Init */
@@ -1152,7 +1207,7 @@ static void s_machine_info(struct sregs *f)
     f->edx = 0;
 }
 
-static void s_psp_segment(struct sregs *f) { f->eax = (u32)(boot.rm_cs - 0x10); }
+static void s_psp_segment(struct sregs *f) { f->eax = (u32)boot.rm_cs; }
 
 static void s_fatal_memory(struct sregs *f) { (void)f; panic("VxD: out of memory (Fatal_Memory_Error)"); }
 
@@ -1220,14 +1275,12 @@ static void s_system_time(struct sregs *f) { f->eax = vtd_ms(); }
 
 /* Get_Environment_String: ESI = name -> EDX = value (CF if none); the
  * loader's DOS environment. */
-static void s_env_string(struct sregs *f)
+const char *vmm_getenv(const char *name)
 {
     static char val[256];
-    const char *name = (const char *)f->esi;
-    uptr env = (uptr)peek16(((uptr)(boot.rm_cs - 0x10) << 4) + 0x2C) << 4;
-    f->eflags |= EFL_CF;
+    uptr env = (uptr)peek16(((uptr)boot.rm_cs << 4) + 0x2C) << 4;
     if (!env || !name)
-        return;
+        return NULL;
     for (uptr e = env; peek8(e) && e < env + 0x8000;) {
         u32 k = 0;
         while (name[k] && (peek8(e + k) & 0xDF) == ((u8)name[k] & 0xDF))
@@ -1237,14 +1290,21 @@ static void s_env_string(struct sregs *f)
             for (uptr v = e + k + 1; peek8(v) && n < sizeof val - 1; v++)
                 val[n++] = (char)peek8(v);
             val[n] = 0;
-            f->edx = (u32)val;
-            f->eflags &= ~EFL_CF;
-            return;
+            return val;
         }
         while (peek8(e))
             e++;
         e++;
     }
+    return NULL;
+}
+
+static void s_env_string(struct sregs *f)
+{
+    const char *v = vmm_getenv((const char *)f->esi);
+    SETF(f, EFL_CF, !v);
+    if (v)
+        f->edx = (u32)v;
 }
 
 /* Exec_VxD_Int: push int number ; VMMCall Exec_VxD_Int. Runs a software
@@ -1344,8 +1404,58 @@ static void s_exec_vxd_int(struct sregs *f)
     *r = save;
 }
 
+/* _BuildDescriptorDWORDs(base, limit, type, size, flags) -> EDX:EAX */
+static u64 c_build_desc(u32 base, u32 limit, u32 type, u32 size, u32 flags)
+{
+    (void)flags;
+    return seg_desc(base, limit, (u8)type, (u8)((size >> 4) & 0xF));
+}
+
+/* _Allocate_GDT_Selector(high dword, low dword, flags) -> EAX selector,
+ * EDX = GDT limit << 16 (no GDT alias selector); 0 if none left. */
+static u64 c_alloc_gdt(u32 hi, u32 lo, u32 flags)
+{
+    (void)flags;
+    u16 sel = gdt_alloc((u64)hi << 32 | lo);
+    return sel ? ((u64)(64 * 8 - 1) << 48) | sel : 0;
+}
+
+static u32 c_free_gdt(u32 sel, u32 flags) { (void)flags; return (u32)gdt_free((u16)sel); }
+
+static u32 c_lstrlen(const char *s) { return s ? strlen(s) : 0; }
+
+/* _lstrcpyn(dst, src, n): at most n - 1 characters and a zero */
+static char *c_lstrcpyn(char *d, const char *s, u32 n)
+{
+    if (!d || !n)
+        return d;
+    u32 i = 0;
+    for (; s && s[i] && i + 1 < n; i++)
+        d[i] = s[i];
+    d[i] = 0;
+    return d;
+}
+
+static u32 c_sprintf(char *buf, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, 0x10000, fmt, ap);
+    va_end(ap);
+    return (u32)n;
+}
+
+static u32 c_vsprintf(char *buf, const char *fmt, va_list ap) { return (u32)vsnprintf(buf, 0x10000, fmt, ap); }
+
 static void register_more(void)
 {
+    creg(0x7A, c_build_desc);
+    creg(0x76, c_alloc_gdt);
+    creg(0x77, c_free_gdt);
+    creg(0x17C, c_lstrlen);
+    creg(0x17B, c_lstrcpyn);
+    creg(0x174, c_sprintf);
+    creg(0x197, c_vsprintf);
     svc_tab[0x8F] = thunk_to(0x1008F, s_exec_vxd_int, regsvc_common4);
     init_paths();
     reg(0x3F, s_system_time);
@@ -1438,6 +1548,9 @@ u32 vmm_high_linear(struct vm *v) { return cb(v)->high_linear; }
 void vmm_init(struct regs *init)
 {
     static struct le_image img[MAX_VXDS];
+    static char files[MAX_VXDS][13];
+    static const char *fileof[MAX_VXDS];
+    static u8 dyn[MAX_VXDS];
     u32 n = boot.vxd_count;
     cur_frame = init;
     vmm_trace = boot.testmode;
@@ -1447,6 +1560,7 @@ void vmm_init(struct regs *init)
     register_more();
     vpicd_services();
     vdmad_services();
+    configmg_services();
     if (boot.gv86_len) {
         gv86_next = ((uptr)boot.gv86_seg << 4) + boot.gv86_off;
         gv86_end = gv86_next + boot.gv86_len;
@@ -1459,38 +1573,54 @@ void vmm_init(struct regs *init)
         if (!le_load(P2V(b.phys), b.size, b.name, &img[ndevs]))
             continue;
         struct ddb *d = (struct ddb *)img[ndevs].ddb;
-        if (d->req_device == 3 || d->req_device == 4) {
+        u32 id = d->req_device;
+        if (id == 3 || id == 4 || id == 0x33 || id == 0x44A) {
             kprintf("vmm: %.8s is built into the kernel, not loaded\n", d->name);
             le_unload(&img[ndevs]);
             continue;
         }
-        kprintf("vmm: %.8s version %u.%u, id %x, init order %x, sdk %x\n", d->name,
-                d->major, d->minor, d->req_device, d->init_order, d->sdk_version);
+        int dynamic = (img[ndevs].mflags & 0x38000u) == 0x38000u;
+        kprintf("vmm: %.8s version %u.%u, id %x, init order %x, sdk %x%s\n", d->name,
+                d->major, d->minor, d->req_device, d->init_order, d->sdk_version,
+                dynamic ? ", dynamic" : "");
         u32 k = ndevs++;
         while (k && devs[k - 1]->init_order > d->init_order) {
             devs[k] = devs[k - 1];
+            fileof[k] = fileof[k - 1];
+            dyn[k] = dyn[k - 1];
             k--;
         }
+        memcpy(files[i], b.name, 13);
         devs[k] = d;
+        fileof[k] = files[i];
+        dyn[k] = (u8)dynamic;
     }
     for (u32 i = 0; i < n; i++)     /* the file images are not needed now */
         for (u32 p = 0; p < (boot.vxd[i].size + 4095) / 4096; p++)
             frame_free(boot.vxd[i].phys + p * 4096);
     u32 sys = handle(&vms[0]);
     static const u32 states[3] = { 0, 0x10000000, 0x20000000 };
+    /* Static VxDs get Sys_Critical_Init, Device_Init and Init_Complete;
+     * dynamic ones (loaded by VXDLDR in Windows) Sys_Dynamic_Device_Init
+     * in place of Device_Init. */
     for (u32 msg = 0; msg < 3; msg++) {
         init_state = states[msg];
         u32 k = 0;
         for (u32 i = 0; i < ndevs; i++) {
-            if (control(devs[i], msg, sys, 0, (u32)"", 0))
-                devs[k++] = devs[i];
-            else
+            u32 m = dyn[i] ? (msg == 1 ? 0x1B : ~0u) : msg;
+            if (m == ~0u || control(devs[i], m, sys, 0, (u32)"", 0)) {
+                devs[k] = devs[i];
+                fileof[k] = fileof[i];
+                dyn[k++] = dyn[i];
+            } else
                 kprintf("vmm: %.8s failed %s, not loaded\n", devs[i]->name,
-                        msg == 0 ? "Sys_Critical_Init" : msg == 1 ? "Device_Init" : "Init_Complete");
+                        m == 0 ? "Sys_Critical_Init" : m == 1 ? "Device_Init" :
+                        m == 2 ? "Init_Complete" : "Sys_Dynamic_Device_Init");
         }
         ndevs = k;
     }
     init_state = 0x40000000;        /* SYSSTATE_VXDINITCOMPLETED */
+    configmg_boot(devs, fileof, ndevs);
     broadcast(3, &vms[0]);          /* Sys_VM_Init */
     kprintf("vmm: %u VxD(s) running, heap %u bytes\n", ndevs, heap_used());
 }
