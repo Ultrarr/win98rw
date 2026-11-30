@@ -6,10 +6,12 @@
 # Profiles follow the core laptops: 486 with 20 MiB (Libretto 20CT),
 # Pentium MMX with 32 MiB (Libretto 70CT), Pentium III class with 64 MiB.
 # QEMU=path picks the emulator binary, LOGS=dir the log folder, REPEAT=n
-# boots every profile n times (for rare hangs); SUMMARY counts the passes.
+# boots every profile n times (for rare hangs), PROFILES="486 pentium3"
+# limits the profiles; SUMMARY counts the passes.
 set -uo pipefail
 qemu=${QEMU:-qemu-system-i386}
 repeat=${REPEAT:-1}
+profiles=${PROFILES:-}
 "$qemu" --version | head -1
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 b="$root/build"
@@ -20,6 +22,7 @@ summary=
 for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
     set -- $p
     cpu=$1 ram=$2 name="${1%%,*}-${2}m" passed=0
+    [[ -n $profiles && " $profiles " != *" ${1%%,*} "* ]] && continue
     for ((run = 1; run <= repeat; run++)); do
         log="$logs/$name.log"; [[ $repeat -gt 1 ]] && log="$logs/$name-$run.log"
         start=$(date +%s%N)

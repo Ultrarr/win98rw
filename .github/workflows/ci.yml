@@ -60,13 +60,13 @@ jobs:
       - name: Build and boot-test in QEMU
         run: docker run --rm -v "$PWD:/src" -w /src win98rw-tools make test
 
-      # TEMPORARY: compare QEMU 11.1 with Ubuntu's 8.2, 20 boots per profile
+      # TEMPORARY: compare QEMU 11.1 with Ubuntu's 8.2, 40 boots on the Pentium III
       - name: Stress QEMU 11.1
         continue-on-error: true
-        run: docker run --rm -v "$PWD:/src" -w /src -e REPEAT=20 -e LOGS=build/logs/q11 win98rw-tools bash scripts/test-qemu.sh | grep -v '^    '
+        run: docker run --rm -v "$PWD:/src" -w /src -e REPEAT=40 -e PROFILES=pentium3 -e LOGS=build/logs/q11 win98rw-tools bash scripts/test-qemu.sh
       - name: Stress QEMU 8.2
         continue-on-error: true
-        run: docker run --rm -v "$PWD:/src" -w /src -e REPEAT=20 -e LOGS=build/logs/q82 -e QEMU=/usr/bin/qemu-system-i386 win98rw-tools bash scripts/test-qemu.sh | grep -v '^    '
+        run: docker run --rm -v "$PWD:/src" -w /src -e REPEAT=40 -e PROFILES=pentium3 -e LOGS=build/logs/q82 -e QEMU=/usr/bin/qemu-system-i386 win98rw-tools bash scripts/test-qemu.sh
 
       - name: Upload images and logs
         if: always()
