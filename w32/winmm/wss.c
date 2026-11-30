@@ -138,8 +138,7 @@ static void read_mixer(void)
 
 /* Plays silence for a moment and finds the DMA channel the codec takes,
  * then the IRQ it raises. The first look is short; a second, longer one
- * is for emulators that move the DMA in bursts (QEMU also plays faster
- * for a while after the codec ran without DMA, so it is not the first). */
+ * is for emulators that move the DMA in bursts. */
 static int find_resources(u32 slow)
 {
     static const u8 dmas[] = { 1, 0, 3 };
@@ -153,27 +152,29 @@ static int find_resources(u32 slow)
     wr(15, 63);                         /* an IRQ each 64 samples */
     wr(14, 0);
     outb(STATUS, 0);
+    /* every channel it may take is ready at once, so the codec never runs
+     * without its DMA (after that QEMU's codec takes data ahead for a while) */
+    u32 c0[sizeof dmas];
+    u8 want = card.dma8;
+    for (u32 i = 0; i < sizeof dmas; i++)
+        if (want == 0xFF || want == dmas[i]) {
+            dma_program(dmas[i], card.ring_phys, n);
+            c0[i] = dma_off(dmas[i]);
+        }
+    wr(9, 0x0D);                        /* playback on */
     int found = 0;
-    for (u32 i = 0; i < sizeof dmas && !found; i++) {
-        u8 ch = dmas[i];
-        if (card.dma8 != 0xFF && card.dma8 != ch)
-            continue;
-        dma_program(ch, card.ring_phys, n);
-        wr(9, 0x0D);                    /* playback on */
-        u32 c0 = dma_off(ch);
-        delay_ms(8);
-        u32 c1 = dma_off(ch);
-        for (u32 t = 8; slow && t < 60 && c1 == c0; t += 4) {
-            delay_ms(4);
-            c1 = dma_off(ch);
-        }
-        wr(9, 0x0C);
-        dma_mask(ch);
-        if (c0 != c1) {
-            card.dma8 = ch;
-            found = 1;
-        }
+    for (u32 t = 0; t < (slow ? 60u : 8u) && !found; t += 4) {
+        delay_ms(4);
+        for (u32 i = 0; i < sizeof dmas && !found; i++)
+            if ((want == 0xFF || want == dmas[i]) && dma_off(dmas[i]) != c0[i]) {
+                card.dma8 = dmas[i];
+                found = 1;
+            }
     }
+    wr(9, 0x0C);
+    for (u32 i = 0; i < sizeof dmas; i++)
+        if (want == 0xFF || want == dmas[i])
+            dma_mask(dmas[i]);
     if (!found)
         return 0;
     if (card.irq != 0xFF)

@@ -135,4 +135,13 @@ void sound_pump(void);
 int sound_busy(void);
 /* ------------------------------------------------------------ midi.c */
 int mpu_probe(void);
+/* ------------------------------------------------------------ fm.c */
+int fm_probe(void);
+int fm_voices(void);
+int fm_opl3(void);
+void fm_reset(void);
+void fm_all_off(void);
+void fm_msg(u8 s, u8 d1, u8 d2);
+void fm_set_volume(u32 v);
+u32 fm_get_volume(void);
 #endif

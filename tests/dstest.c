@@ -293,6 +293,10 @@ static void check_stream(void)
     tone(p1, n1, 22050, 2000, 16, &ph);
     IDirectSoundBuffer_Unlock(s, p1, n1, p2, n2);
     next = 0;
+    /* a lock across the end comes back in two parts */
+    OK(31, IDirectSoundBuffer_Lock(s, size - 1000, 2000, &p1, &n1, &p2, &n2, 0), "Lock across the end");
+    CHECK(31, n1 == 1000 && p2 && n2 == 1000, "the parts of a lock across the end");
+    IDirectSoundBuffer_Unlock(s, p1, n1, p2, n2);
 
     LPDIRECTSOUNDNOTIFY nt = NULL;
     OK(32, IDirectSoundBuffer_QueryInterface(s, &IID_IDirectSoundNotify, (void **)&nt), "IDirectSoundNotify");
@@ -316,7 +320,7 @@ static void check_stream(void)
             continue;
         OK(35, IDirectSoundBuffer_Lock(s, next, n, &p1, &n1, &p2, &n2, 0), "Lock behind the play cursor");
         CHECK(35, n1 + n2 == n && (p2 ? n1 == size - next : n1 == n), "Lock sizes");
-        if (p2)
+        if (p2 || next + n == size)     /* through the end (a refill can stop right at it) */
             wraps++;
         tone(p1, n1, 22050, 2000, 16, &ph);
         if (p2)
