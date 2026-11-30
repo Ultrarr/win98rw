@@ -171,8 +171,12 @@ drivers and games can be used as compatibility tests early.
       (INT 33h) with a software cursor, moving and sizing, scroll bars,
       caret, BUTTON/STATIC/EDIT/LISTBOX/SCROLLBAR, the dialog keyboard
       interface, MessageBox, the shell hook for a taskbar. `GUITEST.EXE`
-      (42 checks, pixels included) runs in CI; without /T it leaves a demo
+      (51 checks, pixels included) runs in CI; without /T it leaves a demo
       window open.
+- [x] Menus: menu bars in the frame, popups (TrackPopupMenu), the system
+      menu (Alt+Space), F10 and Alt+letter, arrows, Enter, Esc, mnemonics,
+      menu templates (LoadMenuIndirect), ExitWindowsEx. SHELL.EXE's Start
+      menu works.
 - [x] The registry for Win32 programs: our `ADVAPI32.DLL` (Reg*A, as on
       Windows 98; the W calls and NT security fail as they do there) calls
       the kernel's registry through the DPMI host's vendor entry point
@@ -188,13 +192,14 @@ drivers and games can be used as compatibility tests early.
       file is only an import: read under the hives at boot, removed once
       SYSTEM.DAT is written. ADVAPI32 writes changed hives back on
       RegFlushKey and when the program ends (old file kept as `.DA0`).
-      `REGEDIT.EXE`: import/export of .REG files with Windows 98's command line (`/S`, `/E`) and a text-mode editor; `tools/mkreg`
+      `REGEDIT.EXE`: import/export of .REG files with Windows 98's
+      command line (`/S`, `/E`) and a text-mode editor; `tools/mkreg`
       converts between .REG text and SYSTEM.DAT/USER.DAT on the host.
       REGTEST.EXE runs in CI
 - [ ] REGEDIT with windows (on our USER32); a more compact registry tree
       (a full Windows 98 SYSTEM.DAT of 1 MB takes about as much heap)
-- [ ] Menus, resources (strings, icons, bitmaps, dialog templates,
-      DialogBox), COMBOBOX; then several programs at once (processes and
+- [ ] Resources (strings, icons, bitmaps, dialog templates, DialogBox),
+      COMBOBOX; then several programs at once (processes and
       threads), SEH and exceptions, running a PE directly from the DOS prompt
 - [ ] DeviceIoControl to VxDs (W32_DEVICEIOCONTROL), then DirectDraw/
       DirectSound on the Windows 98 VxDs

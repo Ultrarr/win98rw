@@ -209,6 +209,12 @@ static int border_w(struct wnd *w)
     return 0;
 }
 
+void frame_metrics(struct wnd *w, int *border, int *caption)
+{
+    *border = border_w(w);
+    *caption = has_caption(w) ? cap_h(w) : 0;
+}
+
 void nc_metrics(struct wnd *w, RECT *c)
 {
     *c = w->wr;
@@ -218,6 +224,7 @@ void nc_metrics(struct wnd *w, RECT *c)
     c->left += b; c->right -= b; c->top += b; c->bottom -= b;
     if (has_caption(w))
         c->top += cap_h(w);
+    c->top += menu_bar_height(w, w->wr.right - w->wr.left - 2 * border_w(w));
     if (w->style & WS_VSCROLL) c->right -= GetSystemMetrics(SM_CXVSCROLL);
     if (w->style & WS_HSCROLL) c->bottom -= GetSystemMetrics(SM_CYHSCROLL);
     if (c->right < c->left) c->right = c->left;
@@ -694,6 +701,13 @@ static void nc_draw(struct wnd *w)
         }
         r.top = cap.bottom + 1;
     }
+    int mh = menu_bar_height(w, r.right - r.left);
+    if (mh) {
+        RECT mb = r;
+        mb.bottom = mb.top + mh - 1;
+        menu_bar_draw(w, dc, &mb);
+        r.top += mh;
+    }
     if (w->exstyle & WS_EX_CLIENTEDGE) {
         RECT e = c;
         InflateRect(&e, 2, 2);
@@ -750,6 +764,10 @@ int hit_test(struct wnd *w, int x, int y)
             if (PtInRect(&mn, q)) return HTMINBUTTON;
         }
         return HTCAPTION;
+    }
+    {
+        int mtop = b + (has_caption(w) ? cap_h(w) : 0), mh = menu_bar_height(w, W_ - 2 * b);
+        if (mh && ly >= mtop && ly < mtop + mh) return HTMENU;
     }
     if (w->style & WS_VSCROLL && lx >= w->cr.right - w->wr.left) return HTVSCROLL;
     if (w->style & WS_HSCROLL && ly >= w->cr.bottom - w->wr.top) return HTHSCROLL;
@@ -1087,6 +1105,7 @@ static void destroy_tree(struct wnd *w)
         destroy_tree(c);
     }
     SendMessageA(w->h, WM_NCDESTROY, 0, 0);
+    menu_window_gone(w);
     kill_timers(w->h);
     if (focus_w == w) focus_w = NULL;
     if (capture_w == w) capture_w = NULL;
@@ -1699,6 +1718,9 @@ static LRESULT nc_lbutton(struct wnd *w, int hit, LPARAM lp)
     case HTMINBUTTON:
         SendMessageA(w->h, WM_SYSCOMMAND, SC_MINIMIZE, lp);
         return 0;
+    case HTMENU:
+        SendMessageA(w->h, WM_SYSCOMMAND, SC_MOUSEMENU, lp);
+        return 0;
     case HTVSCROLL:
         sb_track(w, SB_VERT, x, y);
         return 0;
@@ -1781,11 +1803,18 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         case SC_MINIMIZE: ShowWindow(h, SW_MINIMIZE); break;
         case SC_MAXIMIZE: ShowWindow(h, SW_MAXIMIZE); break;
         case SC_RESTORE: ShowWindow(h, SW_RESTORE); break;
+        case SC_KEYMENU: case SC_MOUSEMENU: menu_sys_command(w, wp, lp); break;
         }
         return 0;
     case WM_SYSKEYDOWN:
         if (wp == VK_F4 && (lp & (1 << 29)))
             SendMessageA(GetAncestor(h, GA_ROOT), WM_SYSCOMMAND, SC_CLOSE, 0);
+        else if (wp == VK_F10)
+            SendMessageA(GetAncestor(h, GA_ROOT), WM_SYSCOMMAND, SC_KEYMENU, 0);
+        return 0;
+    case WM_SYSCHAR:
+        if (wp != VK_RETURN && wp != VK_ESCAPE && wp != VK_TAB)
+            SendMessageA(GetAncestor(h, GA_ROOT), WM_SYSCOMMAND, SC_KEYMENU, (LPARAM)(u8)wp);
         return 0;
     case WM_ACTIVATE:
         if (LOWORD(wp) != WA_INACTIVE && !w->iconic)
@@ -1821,7 +1850,7 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return TRUE;
     case WM_GETFONT:
         return 0;
-    case WM_KEYDOWN: case WM_KEYUP: case WM_CHAR: case WM_SYSKEYUP: case WM_SYSCHAR:
+    case WM_KEYDOWN: case WM_KEYUP: case WM_CHAR: case WM_SYSKEYUP:
         return 0;
     }
     return 0;
