@@ -1,0 +1,995 @@
+/* KERNEL32.DLL for win98rw: code pages and locales (national language
+ * support).
+ *
+ * Code pages: the single-byte ANSI ones 1250, 1251 and 1252, the OEM ones
+ * 437, 850 and 866 (tables made by tools/mkcp.py from the Unicode
+ * mappings) and UTF-8. The ANSI and OEM code pages of the system come
+ * from the registry, where Windows 98 keeps them:
+ *   HKLM\System\CurrentControlSet\Control\Nls\CodePage  "ACP", "OEMCP"
+ * and the user's locale (LCID, in hex) from
+ *   HKCU\Control Panel\International  "Locale"
+ * without them the system is US English (1252 and 437).
+ *
+ * Locales: English (United States, 0409h) and Russian (0419h). Their
+ * resources are picked by FindResource (res.c) in the user's language.
+ *
+ * USER32 gets the case and character type tables of the ANSI code page
+ * from W98RW_NlsTables (CharUpper, IsCharAlpha and the like).
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "k32.h"
+#include "cptab.h"
+
+u32 k32_kcall(u32 fn, const u32 *args);    /* proc.c: the kernel's registry */
+size_t strlen_w(const WCHAR *s);
+
+struct cp { u16 id; u8 oem; const u16 *hi; const u32 *rev; };
+static const struct cp cps[] = {
+#define X(n, o) { n, o, cp_hi_##n, cp_rev_##n },
+    CP_TABLES(X)
+#undef X
+};
+#define NCP (sizeof cps / sizeof cps[0])
+
+static int loaded;
+static u32 acp = 1252, oemcp = 437;
+static LCID user_lcid = 0x0409, thread_lcid;
+static const struct cp *acp_t, *oem_t;
+struct nls_tables { u8 upper[256], lower[256]; u16 ctype[256]; };
+static struct nls_tables ansi;
+
+/* ---------------------------------------------------------- registry */
+
+static int reg_str(HKEY root, const char *key, const char *name, char *out, u32 n)
+{
+    u32 k = 0, type = 0, cb = n - 1;
+    u32 a[6] = { (u32)root, (u32)key, (u32)&k };
+    if (k32_kcall(0x148, a))
+        return 0;
+    u32 q[6] = { k, (u32)name, 0, (u32)&type, (u32)out, (u32)&cb };
+    u32 r = k32_kcall(0x151, q);
+    u32 c[1] = { k };
+    k32_kcall(0x149, c);
+    if (r || type != REG_SZ)
+        return 0;
+    out[cb < n ? cb : n - 1] = 0;
+    return 1;
+}
+
+static u32 parse(const char *s, int base)
+{
+    u32 v = 0;
+    for (; *s; s++) {
+        int d = *s >= '0' && *s <= '9' ? *s - '0' : (*s | 32) >= 'a' && (*s | 32) <= 'f' ? (*s | 32) - 'a' + 10 : 99;
+        if (d >= base)
+            break;
+        v = v * (u32)base + (u32)d;
+    }
+    return v;
+}
+
+static const struct cp *cp_find(u32 id)
+{
+    for (u32 i = 0; i < NCP; i++)
+        if (cps[i].id == id)
+            return &cps[i];
+    return NULL;
+}
+
+/* ------------------------------------------------------ Unicode case */
+
+static WCHAR w_upper(WCHAR c)
+{
+    if (c < 0x80)
+        return c >= 'a' && c <= 'z' ? c - 32 : c;
+    if (c >= 0xE0 && c <= 0xFE && c != 0xF7) return c - 0x20;
+    if (c == 0xFF) return 0x178;
+    if (c == 0xB5) return 0x39C;
+    if (c >= 0x100 && c <= 0x17F) {
+        if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E))
+            return (c & 1) ? c : c - 1;
+        if (c == 0x131 || c == 0x138 || c == 0x149 || c == 0x17F)
+            return c;
+        return (c & 1) ? c - 1 : c;
+    }
+    if (c >= 0x3B1 && c <= 0x3CB && c != 0x3C2) return c - 0x20;
+    if (c >= 0x430 && c <= 0x44F) return c - 0x20;
+    if (c >= 0x450 && c <= 0x45F) return c - 0x50;
+    if ((c >= 0x460 && c <= 0x481) || (c >= 0x490 && c <= 0x4BF))
+        return (c & 1) ? c - 1 : c;
+    return c;
+}
+
+static WCHAR w_lower(WCHAR c)
+{
+    if (c < 0x80)
+        return c >= 'A' && c <= 'Z' ? c + 32 : c;
+    if (c >= 0xC0 && c <= 0xDE && c != 0xD7) return c + 0x20;
+    if (c == 0x178) return 0xFF;
+    if (c >= 0x100 && c <= 0x17F) {
+        if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E))
+            return (c & 1) ? c + 1 : c;
+        if (c == 0x130 || c == 0x138 || c == 0x149 || c == 0x17F)
+            return c;
+        return (c & 1) ? c : c + 1;
+    }
+    if (c >= 0x391 && c <= 0x3AB && c != 0x3A2) return c + 0x20;
+    if (c >= 0x410 && c <= 0x42F) return c + 0x20;
+    if (c >= 0x400 && c <= 0x40F) return c + 0x50;
+    if ((c >= 0x460 && c <= 0x481) || (c >= 0x490 && c <= 0x4BF))
+        return (c & 1) ? c : c + 1;
+    return c;
+}
+
+static WORD w_ctype(WCHAR c)
+{
+    WORD t = 0;
+    if (c < 0x20 || (c >= 0x7F && c < 0xA0))
+        t |= C1_CNTRL;
+    if ((c >= 9 && c <= 13) || c == ' ' || c == 0xA0 || c == 0x2002 || c == 0x2003 || c == 0x2009)
+        t |= C1_SPACE;
+    if (c == ' ' || c == 9 || c == 0xA0)
+        t |= C1_BLANK;
+    if (c >= '0' && c <= '9')
+        t |= C1_DIGIT | C1_XDIGIT;
+    if ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))
+        t |= C1_XDIGIT;
+    if (w_upper(c) != c)
+        t |= C1_LOWER | C1_ALPHA;
+    else if (w_lower(c) != c)
+        t |= C1_UPPER | C1_ALPHA;
+    else if (c == 0xDF || c == 0xAA || c == 0xBA || c == 0x138 || c == 0x149)
+        t |= C1_LOWER | C1_ALPHA;
+    if (!(t & (C1_CNTRL | C1_SPACE | C1_DIGIT | C1_ALPHA)) && c > ' ')
+        t |= C1_PUNCT;
+    return t;
+}
+
+/* ------------------------------------------------------ conversions */
+
+static WCHAR sb_to_w(const struct cp *t, u8 b, int glyphs)
+{
+    if (b >= 0x80)
+        return t->hi[b - 0x80];
+    if (glyphs && t->oem) {
+        if (b && b < 0x20) return cp_glyphs[b];
+        if (b == 0x7F) return CP_GLYPH_7F;
+    }
+    return b;
+}
+
+/* Latin-1 letters without their accents, for the best fit */
+static const char latin1_base[] =
+    "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYPsaaaaaaaceeeeiiiidnooooo/ouuuuypy";
+
+static int w_to_sb(const struct cp *t, WCHAR c, int best)
+{
+    if (c < 0x80)
+        return c;
+    int lo = 0, hi = 127;
+    while (lo <= hi) {
+        int m = (lo + hi) / 2;
+        u32 u = t->rev[m] >> 8;
+        if (u == c)
+            return (u8)t->rev[m];
+        if (u < c) lo = m + 1; else hi = m - 1;
+    }
+    if (t->oem) {
+        for (int i = 1; i < 32; i++)
+            if (cp_glyphs[i] == c)
+                return i;
+        if (c == CP_GLYPH_7F)
+            return 0x7F;
+    }
+    if (!best)
+        return -1;
+    switch (c) {
+    case 0xA0: case 0x2002: case 0x2003: case 0x2009: return ' ';
+    case 0xAB: case 0xBB: case 0x201C: case 0x201D: case 0x201E: return '"';
+    case 0x2018: case 0x2019: case 0x201A: case 0xB4: return '\'';
+    case 0x2013: case 0x2014: case 0xAD: case 0x2212: return '-';
+    case 0x2026: return '.';
+    case 0x2022: case 0xB7: return '*';
+    case 0x2116: return 'N';
+    case 0xA9: return 'c';
+    case 0xAE: return 'R';
+    case 0xA6: return '|';
+    }
+    if (c >= 0xC0 && c <= 0xFF && latin1_base[c - 0xC0] != 'x' && latin1_base[c - 0xC0] != '/') {
+        int r = w_to_sb(t, (WCHAR)(u8)latin1_base[c - 0xC0], 0);
+        return r;
+    }
+    return -1;
+}
+
+static void tables_build(void)
+{
+    for (int b = 0; b < 256; b++) {
+        WCHAR w = sb_to_w(acp_t, (u8)b, 0);
+        int u = w_to_sb(acp_t, w_upper(w), 0), l = w_to_sb(acp_t, w_lower(w), 0);
+        ansi.upper[b] = (u8)(u >= 0 ? u : b);
+        ansi.lower[b] = (u8)(l >= 0 ? l : b);
+        ansi.ctype[b] = w_ctype(w);
+    }
+}
+
+static void nls_load(void)
+{
+    if (loaded)
+        return;
+    loaded = 1;
+    char v[32];
+    const char *nls = "System\\CurrentControlSet\\Control\\Nls\\CodePage";
+    if (reg_str(HKEY_LOCAL_MACHINE, nls, "ACP", v, sizeof v) && cp_find(parse(v, 10)) && !cp_find(parse(v, 10))->oem)
+        acp = parse(v, 10);
+    if (reg_str(HKEY_LOCAL_MACHINE, nls, "OEMCP", v, sizeof v) && cp_find(parse(v, 10)) && cp_find(parse(v, 10))->oem)
+        oemcp = parse(v, 10);
+    if (reg_str(HKEY_CURRENT_USER, "Control Panel\\International", "Locale", v, sizeof v) && parse(v, 16))
+        user_lcid = parse(v, 16);
+    acp_t = cp_find(acp);
+    oem_t = cp_find(oemcp);
+    tables_build();
+    dbg("k32: code pages %u/%u, locale %x\n", acp, oemcp, user_lcid);
+}
+
+/* CP_ACP and the like -> the code page; 0 if we do not have it */
+static u32 cp_resolve(u32 cp)
+{
+    nls_load();
+    switch (cp) {
+    case CP_ACP: case CP_THREAD_ACP: case CP_MACCP: return acp;
+    case CP_OEMCP: return oemcp;
+    case CP_UTF8: return CP_UTF8;
+    }
+    return cp_find(cp) ? cp : 0;
+}
+
+EXPORT UINT WINAPI GetACP(void) { nls_load(); return acp; }
+EXPORT UINT WINAPI GetOEMCP(void) { nls_load(); return oemcp; }
+EXPORT BOOL WINAPI IsValidCodePage(UINT cp) { return cp != CP_ACP && cp != CP_OEMCP && cp_resolve(cp); }
+
+EXPORT BOOL WINAPI GetCPInfo(UINT cp, LPCPINFO ci)
+{
+    u32 c = cp_resolve(cp);
+    if (!c || !ci) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    memset(ci, 0, sizeof *ci);
+    ci->MaxCharSize = c == CP_UTF8 ? 4 : 1;
+    ci->DefaultChar[0] = '?';
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI IsDBCSLeadByte(BYTE c) { (void)c; return FALSE; }
+EXPORT BOOL WINAPI IsDBCSLeadByteEx(UINT cp, BYTE c) { (void)cp; (void)c; return FALSE; }
+
+static int utf8_decode(const u8 *s, int n, int *i)
+{
+    u8 c = s[(*i)++];
+    if (c < 0x80)
+        return c;
+    int len = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : -1;
+    if (len < 0 || *i + len > n)
+        return 0xFFFD;
+    u32 v = c & (0x3F >> len);
+    for (int k = 0; k < len; k++) {
+        u8 d = s[*i];
+        if ((d & 0xC0) != 0x80)
+            return 0xFFFD;
+        v = v << 6 | (d & 0x3F);
+        (*i)++;
+    }
+    return (int)v;
+}
+
+EXPORT int WINAPI MultiByteToWideChar(UINT cp, DWORD f, LPCCH s, int n, LPWSTR d, int dn)
+{
+    u32 c = cp_resolve(cp);
+    if (!c || !s || n == 0 || dn < 0 || (dn && !d)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (n < 0)
+        n = (int)strlen(s) + 1;
+    const u8 *p = (const u8 *)s;
+    int out = 0;
+    if (c == CP_UTF8) {
+        for (int i = 0; i < n;) {
+            int v = utf8_decode(p, n, &i);
+            int need = v > 0xFFFF ? 2 : 1;
+            if (dn) {
+                if (out + need > dn) {
+                    SETERR(ERROR_INSUFFICIENT_BUFFER);
+                    return 0;
+                }
+                if (need == 2) {
+                    d[out] = (WCHAR)(0xD800 + ((v - 0x10000) >> 10));
+                    d[out + 1] = (WCHAR)(0xDC00 + ((v - 0x10000) & 0x3FF));
+                } else
+                    d[out] = (WCHAR)v;
+            }
+            out += need;
+        }
+        return out;
+    }
+    const struct cp *t = cp_find(c);
+    if (!dn)
+        return n;
+    if (dn < n) {
+        SETERR(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
+    int glyphs = (f & MB_USEGLYPHCHARS) != 0;
+    for (int i = 0; i < n; i++)
+        d[i] = sb_to_w(t, p[i], glyphs);
+    return n;
+}
+
+EXPORT int WINAPI WideCharToMultiByte(UINT cp, DWORD f, LPCWCH s, int n, LPSTR d, int dn, LPCCH def, LPBOOL used)
+{
+    u32 c = cp_resolve(cp);
+    if (!c || !s || n == 0 || dn < 0 || (dn && !d)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (n < 0)
+        n = (int)strlen_w(s) + 1;
+    if (used)
+        *used = FALSE;
+    int out = 0;
+    if (c == CP_UTF8) {
+        for (int i = 0; i < n; i++) {
+            u32 v = s[i];
+            if (v >= 0xD800 && v < 0xDC00 && i + 1 < n && s[i + 1] >= 0xDC00 && s[i + 1] < 0xE000) {
+                v = 0x10000 + ((v - 0xD800) << 10) + (s[i + 1] - 0xDC00u);
+                i++;
+            }
+            u8 b[4];
+            int k = 0;
+            if (v < 0x80) b[k++] = (u8)v;
+            else if (v < 0x800) { b[k++] = (u8)(0xC0 | v >> 6); b[k++] = (u8)(0x80 | (v & 0x3F)); }
+            else if (v < 0x10000) { b[k++] = (u8)(0xE0 | v >> 12); b[k++] = (u8)(0x80 | ((v >> 6) & 0x3F)); b[k++] = (u8)(0x80 | (v & 0x3F)); }
+            else { b[k++] = (u8)(0xF0 | v >> 18); b[k++] = (u8)(0x80 | ((v >> 12) & 0x3F)); b[k++] = (u8)(0x80 | ((v >> 6) & 0x3F)); b[k++] = (u8)(0x80 | (v & 0x3F)); }
+            if (dn) {
+                if (out + k > dn) {
+                    SETERR(ERROR_INSUFFICIENT_BUFFER);
+                    return 0;
+                }
+                memcpy(d + out, b, (u32)k);
+            }
+            out += k;
+        }
+        return out;
+    }
+    const struct cp *t = cp_find(c);
+    if (dn && dn < n) {
+        SETERR(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
+    char dc = def ? *def : '?';
+    int best = !(f & WC_NO_BEST_FIT_CHARS);
+    for (int i = 0; i < n; i++) {
+        int b = w_to_sb(t, s[i], best);
+        if (b < 0) {
+            b = (u8)dc;
+            if (used)
+                *used = TRUE;
+        }
+        if (dn)
+            d[i] = (char)b;
+    }
+    return n;
+}
+
+/* the ANSI code page's tables, for USER32 */
+EXPORT const struct nls_tables *WINAPI W98RW_NlsTables(void) { nls_load(); return &ansi; }
+
+/* ---------------------------------------------------------- locales */
+
+/* the strings are UTF-8 here, in the ANSI code page for the program */
+enum { L_LANG, L_ENGLANG, L_ABBRLANG, L_NATLANG, L_COUNTRY, L_ENGCOUNTRY, L_ABBRCTRY, L_NATCTRY,
+       L_ICOUNTRY, L_LIST, L_IMEASURE, L_DECIMAL, L_THOUSAND, L_GROUPING, L_CURRENCY, L_INTLSYM,
+       L_ICURRENCY, L_INEGCURR, L_DATE, L_TIME, L_SHORTDATE, L_LONGDATE, L_TIMEFMT, L_IDATE,
+       L_ITIME, L_S1159, L_S2359, L_FIRSTDAY, L_YEARMONTH, L_ENGCURR, L_NATCURR, L_N };
+struct locale {
+    LCID id;
+    u16 oemcp, acp;
+    const char *s[L_N];
+    const char *day[7], *sday[7];        /* Monday first, as LOCALE_SDAYNAME1 */
+    const char *mon[12], *smon[12], *gmon[12];  /* gmon: after a day number ("30 ноября") */
+};
+static const struct locale locales[] = {
+    { 0x0409, 437, 1252,
+      { "English (United States)", "English", "ENU", "English", "United States", "United States", "USA",
+        "United States", "1", ",", "1", ".", ",", "3;0", "$", "USD", "0", "0", "/", ":", "M/d/yyyy",
+        "dddd, MMMM dd, yyyy", "h:mm:ss tt", "0", "0", "AM", "PM", "6", "MMMM, yyyy", "US Dollar",
+        "US Dollar" },
+      { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" },
+      { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" },
+      { "January", "February", "March", "April", "May", "June", "July", "August", "September",
+        "October", "November", "December" },
+      { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" },
+      { 0 } },
+    { 0x0419, 866, 1251,
+      { "Русский", "Russian", "RUS", "русский", "Россия", "Russia", "RUS", "Россия", "7", ";", "0",
+        ",", "\xC2\xA0", "3;0", "р.", "RUR", "1", "5", ".", ":", "dd.MM.yyyy", "d MMMM yyyy 'г.'",
+        "H:mm:ss", "1", "1", "", "", "0", "MMMM yyyy", "Russian Ruble", "рубль" },
+      { "понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье" },
+      { "Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс" },
+      { "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь",
+        "Октябрь", "Ноябрь", "Декабрь" },
+      { "янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек" },
+      { "января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября",
+        "октября", "ноября", "декабря" } },
+};
+
+static LCID lcid_resolve(LCID l)
+{
+    nls_load();
+    if (l == LOCALE_USER_DEFAULT || l == 0 || l == LANG_USER_DEFAULT)
+        return user_lcid;
+    if (l == LOCALE_SYSTEM_DEFAULT || l == LANG_SYSTEM_DEFAULT)
+        return user_lcid;
+    if (SUBLANGID(LANGIDFROMLCID(l)) == SUBLANG_NEUTRAL)
+        l = MAKELCID(MAKELANGID(PRIMARYLANGID(LANGIDFROMLCID(l)), SUBLANG_DEFAULT), SORT_DEFAULT);
+    return l;
+}
+
+static const struct locale *loc_find(LCID l)
+{
+    l = lcid_resolve(l);
+    for (u32 i = 0; i < sizeof locales / sizeof locales[0]; i++)
+        if (locales[i].id == LANGIDFROMLCID(l))
+            return &locales[i];
+    return NULL;
+}
+
+/* UTF-8 -> the ANSI code page; returns the length with the 0, like the API */
+static int put_str(const char *u8, LPSTR out, int n)
+{
+    WCHAR w[128];
+    int k = MultiByteToWideChar(CP_UTF8, 0, u8, -1, w, 128);
+    if (k <= 0)
+        return 0;
+    return WideCharToMultiByte(CP_ACP, 0, w, k, out, n, NULL, NULL);
+}
+
+static int put_num(u32 v, LPSTR out, int n)
+{
+    char b[12];
+    int k = 0;
+    do b[k++] = (char)('0' + v % 10); while (v /= 10);
+    char r[12];
+    for (int i = 0; i < k; i++)
+        r[i] = b[k - 1 - i];
+    r[k] = 0;
+    return put_str(r, out, n);
+}
+
+static const char *loc_string(const struct locale *L, LCTYPE t)
+{
+    static const u16 map[][2] = {
+        { LOCALE_SLANGUAGE, L_LANG }, { LOCALE_SENGLANGUAGE, L_ENGLANG }, { LOCALE_SABBREVLANGNAME, L_ABBRLANG },
+        { LOCALE_SNATIVELANGNAME, L_NATLANG }, { LOCALE_SCOUNTRY, L_COUNTRY }, { LOCALE_SENGCOUNTRY, L_ENGCOUNTRY },
+        { LOCALE_SABBREVCTRYNAME, L_ABBRCTRY }, { LOCALE_SNATIVECTRYNAME, L_NATCTRY }, { LOCALE_ICOUNTRY, L_ICOUNTRY },
+        { LOCALE_IDEFAULTCOUNTRY, L_ICOUNTRY }, { LOCALE_SLIST, L_LIST }, { LOCALE_IMEASURE, L_IMEASURE },
+        { LOCALE_SDECIMAL, L_DECIMAL }, { LOCALE_STHOUSAND, L_THOUSAND }, { LOCALE_SGROUPING, L_GROUPING },
+        { LOCALE_SMONDECIMALSEP, L_DECIMAL }, { LOCALE_SMONTHOUSANDSEP, L_THOUSAND },
+        { LOCALE_SMONGROUPING, L_GROUPING }, { LOCALE_SCURRENCY, L_CURRENCY }, { LOCALE_SINTLSYMBOL, L_INTLSYM },
+        { LOCALE_ICURRENCY, L_ICURRENCY }, { LOCALE_INEGCURR, L_INEGCURR }, { LOCALE_SDATE, L_DATE },
+        { LOCALE_STIME, L_TIME }, { LOCALE_SSHORTDATE, L_SHORTDATE }, { LOCALE_SLONGDATE, L_LONGDATE },
+        { LOCALE_STIMEFORMAT, L_TIMEFMT }, { LOCALE_IDATE, L_IDATE }, { LOCALE_ILDATE, L_IDATE },
+        { LOCALE_ITIME, L_ITIME }, { LOCALE_S1159, L_S1159 }, { LOCALE_S2359, L_S2359 },
+        { LOCALE_IFIRSTDAYOFWEEK, L_FIRSTDAY }, { LOCALE_SYEARMONTH, L_YEARMONTH },
+        { LOCALE_SENGCURRNAME, L_ENGCURR }, { LOCALE_SNATIVECURRNAME, L_NATCURR },
+    };
+    for (u32 i = 0; i < sizeof map / sizeof map[0]; i++)
+        if (map[i][0] == t)
+            return L->s[map[i][1]];
+    if (t >= LOCALE_SDAYNAME1 && t <= LOCALE_SDAYNAME7) return L->day[t - LOCALE_SDAYNAME1];
+    if (t >= LOCALE_SABBREVDAYNAME1 && t <= LOCALE_SABBREVDAYNAME7) return L->sday[t - LOCALE_SABBREVDAYNAME1];
+    if (t >= LOCALE_SMONTHNAME1 && t <= LOCALE_SMONTHNAME12) return L->mon[t - LOCALE_SMONTHNAME1];
+    if (t >= LOCALE_SABBREVMONTHNAME1 && t <= LOCALE_SABBREVMONTHNAME12) return L->smon[t - LOCALE_SABBREVMONTHNAME1];
+    switch (t) {
+    case LOCALE_SPOSITIVESIGN: return "";
+    case LOCALE_SNEGATIVESIGN: return "-";
+    case LOCALE_IDIGITS: case LOCALE_ICURRDIGITS: case LOCALE_IINTLCURRDIGITS: return "2";
+    case LOCALE_ILZERO: return "1";
+    case LOCALE_SNATIVEDIGITS: return "0123456789";
+    case LOCALE_ICENTURY: return "1";
+    case LOCALE_ITLZERO: return L->id == 0x0419 ? "0" : "0";
+    case LOCALE_IDAYLZERO: case LOCALE_IMONLZERO: return L->id == 0x0419 ? "1" : "0";
+    case LOCALE_ICALENDARTYPE: return "1";
+    case LOCALE_IOPTIONALCALENDAR: return "0";
+    case LOCALE_IFIRSTWEEKOFYEAR: return "0";
+    case LOCALE_INEGNUMBER: return "1";
+    case LOCALE_ITIMEMARKPOSN: return "0";
+    case LOCALE_IPOSSIGNPOSN: case LOCALE_INEGSIGNPOSN: return "1";
+    case LOCALE_IPOSSYMPRECEDES: case LOCALE_INEGSYMPRECEDES: return L->id == 0x0419 ? "0" : "1";
+    case LOCALE_IPOSSEPBYSPACE: case LOCALE_INEGSEPBYSPACE: return "0";
+    }
+    return NULL;
+}
+
+EXPORT int WINAPI GetLocaleInfoA(LCID lcid, LCTYPE t, LPSTR out, int n)
+{
+    const struct locale *L = loc_find(lcid);
+    if (!L || n < 0 || (n && !out)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    t &= ~(LOCALE_NOUSEROVERRIDE | LOCALE_USE_CP_ACP);
+    int r;
+    switch (t) {
+    case LOCALE_ILANGUAGE: case LOCALE_IDEFAULTLANGUAGE: {
+        char b[5];
+        for (int i = 0; i < 4; i++)
+            b[i] = "0123456789abcdef"[(L->id >> (12 - 4 * i)) & 15];
+        b[4] = 0;
+        r = put_str(b, out, n);
+        break;
+    }
+    case LOCALE_IDEFAULTCODEPAGE: r = put_num(L->oemcp, out, n); break;
+    case LOCALE_IDEFAULTANSICODEPAGE: r = put_num(L->acp, out, n); break;
+    case LOCALE_IDEFAULTMACCODEPAGE: r = put_num(L->id == 0x0419 ? 10007 : 10000, out, n); break;
+    default: {
+        const char *s = loc_string(L, t);
+        if (!s) {
+            SETERR(ERROR_INVALID_FLAGS);
+            return 0;
+        }
+        r = put_str(s, out, n);
+    }
+    }
+    if (!r)
+        SETERR(ERROR_INSUFFICIENT_BUFFER);
+    return r;
+}
+
+EXPORT BOOL WINAPI SetLocaleInfoA(LCID l, LCTYPE t, LPCSTR s) { SETERR(ERROR_CALL_NOT_IMPLEMENTED); return FALSE; }
+EXPORT LCID WINAPI GetUserDefaultLCID(void) { nls_load(); return user_lcid; }
+EXPORT LCID WINAPI GetSystemDefaultLCID(void) { nls_load(); return user_lcid; }
+EXPORT LANGID WINAPI GetUserDefaultLangID(void) { nls_load(); return LANGIDFROMLCID(user_lcid); }
+EXPORT LANGID WINAPI GetSystemDefaultLangID(void) { nls_load(); return LANGIDFROMLCID(user_lcid); }
+EXPORT LCID WINAPI GetThreadLocale(void) { nls_load(); return thread_lcid ? thread_lcid : user_lcid; }
+EXPORT BOOL WINAPI SetThreadLocale(LCID l)
+{
+    if (!loc_find(l)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    thread_lcid = lcid_resolve(l);
+    return TRUE;
+}
+EXPORT LCID WINAPI ConvertDefaultLocale(LCID l) { return lcid_resolve(l); }
+EXPORT BOOL WINAPI IsValidLocale(LCID l, DWORD f) { (void)f; return loc_find(l) != NULL; }
+
+EXPORT BOOL WINAPI EnumSystemLocalesA(LOCALE_ENUMPROCA fn, DWORD f)
+{
+    for (u32 i = 0; i < sizeof locales / sizeof locales[0]; i++) {
+        char b[9];
+        for (int k = 0; k < 8; k++)
+            b[k] = "0123456789ABCDEF"[(locales[i].id >> (28 - 4 * k)) & 15];
+        b[8] = 0;
+        if (!fn(b))
+            break;
+    }
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI EnumSystemCodePagesA(CODEPAGE_ENUMPROCA fn, DWORD f)
+{
+    for (u32 i = 0; i <= NCP; i++) {
+        char b[8];
+        put_num(i < NCP ? cps[i].id : CP_UTF8, b, sizeof b);
+        if (!fn(b))
+            break;
+    }
+    return TRUE;
+}
+
+/* ------------------------------------------------ dates and times */
+
+static int fmt_put(char *out, int n, int *k, const char *s)
+{
+    char b[64];
+    int len = put_str(s, b, sizeof b);
+    for (int i = 0; i < len - 1; i++) {
+        if (n && *k >= n - 1)
+            return 0;
+        if (n) out[*k] = b[i];
+        (*k)++;
+    }
+    return 1;
+}
+
+static int fmt_num(char *out, int n, int *k, u32 v, int digits)
+{
+    char b[8];
+    int i = 0;
+    char r[8];
+    do b[i++] = (char)('0' + v % 10); while (v /= 10);
+    while (i < digits) b[i++] = '0';
+    for (int j = 0; j < i; j++) r[j] = b[i - 1 - j];
+    r[i] = 0;
+    return fmt_put(out, n, k, r);
+}
+
+/* a date or time picture: d dd ddd dddd M MM MMM MMMM y yy yyyy gg,
+ * h hh H HH m mm s ss t tt, 'text' */
+static int fmt_picture(const struct locale *L, const SYSTEMTIME *st, const char *pic, char *out, int n, int date)
+{
+    int k = 0, ok = 1;
+    for (const char *p = pic; *p && ok;) {
+        char c = *p;
+        int run = 1;
+        if (c == '\'' && p[1] == '\'') {
+            p += 2;
+            ok = fmt_put(out, n, &k, "'");
+            continue;
+        }
+        if (c == '\'') {
+            p++;
+            char lit[64];
+            int m = 0;
+            while (*p) {
+                if (*p == '\'') {
+                    if (p[1] != '\'') { p++; break; }
+                    p++;
+                }
+                if (m < (int)sizeof lit - 1)
+                    lit[m++] = *p;
+                p++;
+            }
+            lit[m] = 0;
+            ok = fmt_put(out, n, &k, lit);
+            continue;
+        }
+        if ((u8)c >= 0x80) {                   /* a UTF-8 character as it is */
+            char lit[5];
+            int m = 0;
+            do lit[m++] = *p++; while (m < 4 && ((u8)*p & 0xC0) == 0x80);
+            lit[m] = 0;
+            ok = fmt_put(out, n, &k, lit);
+            continue;
+        }
+        while (p[run] == c) run++;
+        p += run;
+        int dow = (st->wDayOfWeek + 6) % 7;       /* Monday = 0 */
+        if (date && c == 'd') {
+            if (run == 1) ok = fmt_num(out, n, &k, st->wDay, 1);
+            else if (run == 2) ok = fmt_num(out, n, &k, st->wDay, 2);
+            else if (run == 3) ok = fmt_put(out, n, &k, L->sday[dow]);
+            else ok = fmt_put(out, n, &k, L->day[dow]);
+        } else if (date && c == 'M' && st->wMonth >= 1 && st->wMonth <= 12) {
+            if (run == 1) ok = fmt_num(out, n, &k, st->wMonth, 1);
+            else if (run == 2) ok = fmt_num(out, n, &k, st->wMonth, 2);
+            else if (run == 3) ok = fmt_put(out, n, &k, L->smon[st->wMonth - 1]);
+            else {
+                /* "d MMMM": the genitive, where the language has one */
+                int after_day = 0;
+                for (const char *q = p - run - 1; q >= pic && (*q == ' ' || *q == 'd'); q--)
+                    if (*q == 'd') { after_day = 1; break; }
+                ok = fmt_put(out, n, &k, after_day && L->gmon[0] ? L->gmon[st->wMonth - 1] : L->mon[st->wMonth - 1]);
+            }
+        } else if (date && c == 'y') {
+            if (run <= 2) ok = fmt_num(out, n, &k, st->wYear % 100, run);
+            else ok = fmt_num(out, n, &k, st->wYear, 4);
+        } else if (date && c == 'g') {
+            ok = fmt_put(out, n, &k, L->id == 0x0419 ? "н.э." : "A.D.");
+        } else if (!date && (c == 'h' || c == 'H')) {
+            u32 h = st->wHour;
+            if (c == 'h') { h %= 12; if (!h) h = 12; }
+            ok = fmt_num(out, n, &k, h, run > 1 ? 2 : 1);
+        } else if (!date && c == 'm') {
+            ok = fmt_num(out, n, &k, st->wMinute, run > 1 ? 2 : 1);
+        } else if (!date && c == 's') {
+            ok = fmt_num(out, n, &k, st->wSecond, run > 1 ? 2 : 1);
+        } else if (!date && c == 't') {
+            const char *m = L->s[st->wHour < 12 ? L_S1159 : L_S2359];
+            char one[2] = { m[0], 0 };
+            ok = fmt_put(out, n, &k, run == 1 ? one : m);
+        } else {
+            for (int i = 0; i < run && ok; i++) {
+                char one[2] = { c, 0 };
+                ok = fmt_put(out, n, &k, one);
+            }
+        }
+    }
+    if (!ok || (n && k >= n)) {
+        SETERR(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
+    if (n)
+        out[k] = 0;
+    return k + 1;
+}
+
+/* the picture as UTF-8: the program's is in the ANSI code page */
+static const char *pic_utf8(LPCSTR fmt, char *buf, int n)
+{
+    WCHAR w[128];
+    int k = MultiByteToWideChar(CP_ACP, 0, fmt, -1, w, 128);
+    if (k <= 0 || !WideCharToMultiByte(CP_UTF8, 0, w, k, buf, n, NULL, NULL))
+        return "";
+    return buf;
+}
+
+EXPORT int WINAPI GetDateFormatA(LCID lcid, DWORD f, const SYSTEMTIME *st, LPCSTR fmt, LPSTR out, int n)
+{
+    const struct locale *L = loc_find(lcid);
+    if (!L) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    SYSTEMTIME now;
+    if (!st) {
+        GetLocalTime(&now);
+        st = &now;
+    }
+    char pb[256];
+    const char *pic = fmt ? pic_utf8(fmt, pb, sizeof pb) :
+                      (f & DATE_LONGDATE) ? L->s[L_LONGDATE] : (f & DATE_YEARMONTH) ? L->s[L_YEARMONTH] : L->s[L_SHORTDATE];
+    return fmt_picture(L, st, pic, out, n, 1);
+}
+
+EXPORT int WINAPI GetTimeFormatA(LCID lcid, DWORD f, const SYSTEMTIME *st, LPCSTR fmt, LPSTR out, int n)
+{
+    const struct locale *L = loc_find(lcid);
+    if (!L) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    SYSTEMTIME now;
+    if (!st) {
+        GetLocalTime(&now);
+        st = &now;
+    }
+    char pb[256], cut[64];
+    const char *pic = fmt ? pic_utf8(fmt, pb, sizeof pb) : L->s[L_TIMEFMT];
+    if (f & (TIME_NOSECONDS | TIME_NOMINUTESORSECONDS | TIME_NOTIMEMARKER | TIME_FORCE24HOURFORMAT)) {
+        /* drop the parts not wanted, with the separator before them */
+        int k = 0;
+        for (const char *p = pic; *p && k < (int)sizeof cut - 2; p++) {
+            char c = *p;
+            int drop = (c == 's' && (f & (TIME_NOSECONDS | TIME_NOMINUTESORSECONDS))) ||
+                       (c == 'm' && (f & TIME_NOMINUTESORSECONDS)) || (c == 't' && (f & TIME_NOTIMEMARKER));
+            if (drop) {
+                while (k && cut[k - 1] != 'h' && cut[k - 1] != 'H' && cut[k - 1] != 'm' && cut[k - 1] != 's')
+                    k--;
+                continue;
+            }
+            cut[k++] = (c == 'h' && (f & TIME_FORCE24HOURFORMAT)) ? 'H' : c;
+        }
+        while (k && cut[k - 1] == ' ')
+            k--;
+        cut[k] = 0;
+        pic = cut;
+    }
+    return fmt_picture(L, st, pic, out, n, 0);
+}
+
+/* ------------------------------------------ comparing and mapping */
+
+static WCHAR to_w(u8 b) { nls_load(); return sb_to_w(acp_t, b, 0); }
+
+/* sorting weight of a character: alphabetical for the Cyrillic and
+ * Latin letters, a lower case letter before its upper case one, Ё after Е
+ * and accented Latin letters after their base letter */
+static u32 weight(WCHAR c, int nocase)
+{
+    u32 accent = 0;
+    if (c == 0x401 || c == 0x451) {
+        c = c == 0x401 ? 0x415 : 0x435;
+        accent = 2;
+    } else if (c >= 0xC0 && c <= 0xFF && latin1_base[c - 0xC0] != 'x' && latin1_base[c - 0xC0] != '/') {
+        c = (u8)latin1_base[c - 0xC0];
+        accent = 2;
+    }
+    if (nocase || w_upper(c) != c)
+        return (u32)w_upper(c) << 2 | accent;
+    if (w_lower(c) != c)
+        return (u32)c << 2 | 1 | accent;
+    return (u32)c << 2;
+}
+
+static int compare_w(DWORD f, const WCHAR *a, int na, const WCHAR *b, int nb)
+{
+    int nocase = (f & NORM_IGNORECASE) != 0;
+    int i = 0, j = 0;
+    for (;;) {
+        if (f & NORM_IGNORESYMBOLS) {
+            while (i < na && (w_ctype(a[i]) & (C1_PUNCT | C1_SPACE))) i++;
+            while (j < nb && (w_ctype(b[j]) & (C1_PUNCT | C1_SPACE))) j++;
+        }
+        if (i >= na || j >= nb)
+            break;
+        u32 x = weight(a[i], nocase), y = weight(b[j], nocase);
+        if (x != y)
+            return x < y ? CSTR_LESS_THAN : CSTR_GREATER_THAN;
+        i++, j++;
+    }
+    if (i < na) return CSTR_GREATER_THAN;
+    if (j < nb) return CSTR_LESS_THAN;
+    return CSTR_EQUAL;
+}
+
+size_t strlen_w(const WCHAR *s)
+{
+    size_t n = 0;
+    while (s[n])
+        n++;
+    return n;
+}
+
+EXPORT int WINAPI CompareStringW(LCID l, DWORD f, LPCWSTR a, int na, LPCWSTR b, int nb)
+{
+    if (!a || !b) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (na < 0) na = (int)strlen_w(a);
+    if (nb < 0) nb = (int)strlen_w(b);
+    return compare_w(f, a, na, b, nb);
+}
+
+EXPORT int WINAPI CompareStringA(LCID l, DWORD f, LPCSTR a, int na, LPCSTR b, int nb)
+{
+    if (!a || !b) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    nls_load();
+    if (na < 0) na = (int)strlen(a);
+    if (nb < 0) nb = (int)strlen(b);
+    int nocase = (f & NORM_IGNORECASE) != 0;
+    int i = 0, j = 0;
+    for (;;) {
+        if (f & NORM_IGNORESYMBOLS) {
+            while (i < na && (ansi.ctype[(u8)a[i]] & (C1_PUNCT | C1_SPACE))) i++;
+            while (j < nb && (ansi.ctype[(u8)b[j]] & (C1_PUNCT | C1_SPACE))) j++;
+        }
+        if (i >= na || j >= nb)
+            break;
+        if (a[i] != b[j]) {
+            u32 x = weight(to_w((u8)a[i]), nocase), y = weight(to_w((u8)b[j]), nocase);
+            if (x != y)
+                return x < y ? CSTR_LESS_THAN : CSTR_GREATER_THAN;
+        }
+        i++, j++;
+    }
+    if (i < na) return CSTR_GREATER_THAN;
+    if (j < nb) return CSTR_LESS_THAN;
+    return CSTR_EQUAL;
+}
+
+EXPORT int WINAPI lstrcmpiA(LPCSTR a, LPCSTR b)
+{
+    if (!a || !b)
+        return !a ? (b ? -1 : 0) : 1;
+    return CompareStringA(LOCALE_USER_DEFAULT, NORM_IGNORECASE, a, -1, b, -1) - 2;
+}
+
+EXPORT int WINAPI lstrcmpiW(LPCWSTR a, LPCWSTR b)
+{
+    if (!a || !b)
+        return !a ? (b ? -1 : 0) : 1;
+    return CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE, a, -1, b, -1) - 2;
+}
+
+EXPORT int WINAPI LCMapStringW(LCID l, DWORD f, LPCWSTR s, int n, LPWSTR d, int dn)
+{
+    if (!s || dn < 0 || (dn && !d)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (n < 0)
+        n = (int)strlen_w(s) + 1;
+    if (f & LCMAP_SORTKEY) {
+        /* two bytes of weight a character, then the 0 */
+        int need = 2 * n + 1;
+        if (!dn)
+            return need;
+        if (dn < need) {
+            SETERR(ERROR_INSUFFICIENT_BUFFER);
+            return 0;
+        }
+        u8 *o = (u8 *)d;
+        for (int i = 0; i < n; i++) {
+            u32 w = weight(s[i], (f & NORM_IGNORECASE) != 0) >> 1;
+            o[2 * i] = (u8)(w >> 8);
+            o[2 * i + 1] = (u8)w;
+        }
+        o[2 * n] = 0;
+        return need;
+    }
+    if (!dn)
+        return n;
+    if (dn < n) {
+        SETERR(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
+    for (int i = 0; i < n; i++)
+        d[i] = (f & LCMAP_UPPERCASE) ? w_upper(s[i]) : (f & LCMAP_LOWERCASE) ? w_lower(s[i]) : s[i];
+    return n;
+}
+
+EXPORT int WINAPI LCMapStringA(LCID l, DWORD f, LPCSTR s, int n, LPSTR d, int dn)
+{
+    nls_load();
+    if (!s || dn < 0 || (dn && !d)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (n < 0)
+        n = (int)strlen(s) + 1;
+    if (f & LCMAP_SORTKEY) {
+        int need = 2 * n + 1;
+        if (!dn)
+            return need;
+        if (dn < need) {
+            SETERR(ERROR_INSUFFICIENT_BUFFER);
+            return 0;
+        }
+        for (int i = 0; i < n; i++) {
+            u32 w = weight(to_w((u8)s[i]), (f & NORM_IGNORECASE) != 0) >> 1;
+            d[2 * i] = (char)(w >> 8);
+            d[2 * i + 1] = (char)w;
+        }
+        d[2 * n] = 0;
+        return need;
+    }
+    if (!dn)
+        return n;
+    if (dn < n) {
+        SETERR(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
+    for (int i = 0; i < n; i++) {
+        u8 c = (u8)s[i];
+        d[i] = (char)((f & LCMAP_UPPERCASE) ? ansi.upper[c] : (f & LCMAP_LOWERCASE) ? ansi.lower[c] : c);
+    }
+    return n;
+}
+
+EXPORT BOOL WINAPI GetStringTypeW(DWORD t, LPCWSTR s, int n, LPWORD out)
+{
+    if (!s || !out) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (n < 0)
+        n = (int)strlen_w(s) + 1;
+    for (int i = 0; i < n; i++) {
+        WORD v = 0;
+        if (t == CT_CTYPE1)
+            v = w_ctype(s[i]);
+        else if (t == CT_CTYPE2)
+            v = (s[i] >= '0' && s[i] <= '9') ? C2_EUROPENUMBER : (w_ctype(s[i]) & C1_SPACE) ? C2_WHITESPACE :
+                (w_ctype(s[i]) & C1_ALPHA) ? C2_LEFTTORIGHT : C2_OTHERNEUTRAL;
+        out[i] = v;
+    }
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI GetStringTypeExA(LCID l, DWORD t, LPCSTR s, int n, LPWORD out)
+{
+    nls_load();
+    if (!s || !out) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (n < 0)
+        n = (int)strlen(s) + 1;
+    for (int i = 0; i < n; i++) {
+        WCHAR w = to_w((u8)s[i]);
+        if (!GetStringTypeW(t, &w, 1, &out[i]))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI GetStringTypeA(LCID l, DWORD t, LPCSTR s, int n, LPWORD out)
+{
+    return GetStringTypeExA(l, t, s, n, out);
+}

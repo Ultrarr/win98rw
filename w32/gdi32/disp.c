@@ -7,7 +7,8 @@
  *
  * The palette starts as the Windows 256-colour palette: the 20 static
  * colours at 0-9 and 246-255, a 6x6x6 colour cube and 20 greys between.
- * Fonts are the BIOS 8x16 and 8x8 character sets.
+ * The fonts are in font.c; the BIOS 8x16 and 8x8 character sets are their
+ * stand-in.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"

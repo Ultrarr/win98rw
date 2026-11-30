@@ -15,3 +15,17 @@ REGEDIT4
 
 [HKEY_USERS\.DEFAULT\Software\win98rw]
 "UserPreset"="from USER.DAT"
+
+[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\Nls\CodePage]
+"ACP"="1251"
+"OEMCP"="866"
+
+[HKEY_USERS\.DEFAULT\Control Panel\International]
+"Locale"="00000419"
+
+[HKEY_USERS\.DEFAULT\Keyboard Layout\Preload]
+"1"="00000409"
+"2"="00000419"
+
+[HKEY_USERS\.DEFAULT\Keyboard Layout\Toggle]
+"Hotkey"="1"

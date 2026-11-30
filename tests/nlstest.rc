@@ -1,0 +1,14 @@
+// NLSTEST.EXE: a string in English and in Russian (FindResource takes the
+// user's language)
+#pragma code_page(65001)
+LANGUAGE 0x09, 0x01
+STRINGTABLE
+BEGIN
+    1, "Start"
+END
+
+LANGUAGE 0x19, 0x01
+STRINGTABLE
+BEGIN
+    1, "Пуск"
+END
