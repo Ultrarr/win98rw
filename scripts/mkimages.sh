@@ -32,8 +32,10 @@ config=("$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT")
 # the tests): FreeDOS's boot sector from its 1.44 MB image with a 2.88 MB
 # BPB, then KERNEL.SYS as the first file. interactive.img stays a 1.44 MB
 # floppy, as it goes on real floppies for the notebooks, without the files
-# only the automatic tests use.
-testonly=("$b/NLSTEST.EXE" "$b/W16TEST.EXE" "$b/W16TEST.DRV" "$b/REGTEST.EXE" "$root/tests/registry/REGTEST.REG")
+# only the automatic tests use. Its registry is Russian (1251/866), so it
+# takes the 1251 and 866 fonts only (GDI32 falls back to them on another
+# code page; they hold ASCII too).
+testonly=("$b/SYS1252.FON" "$b/OEM437.FON" "$b/NLSTEST.EXE" "$b/W16TEST.EXE" "$b/W16TEST.DRV" "$b/REGTEST.EXE" "$root/tests/registry/REGTEST.REG")
 dd if="$fd/boot.img" of="$tmp/BOOT.BIN" bs=512 count=1 status=none
 mk() { # image autoexec-lines...
     local img=$1; shift

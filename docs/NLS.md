@@ -44,7 +44,9 @@
 
 - При старте грузятся файлы из SYSTEM.INI `[boot]` `fonts.fon`,
   `fixedfon.fon`, `oemfonts.fon`; если их нет, то наши
-  `SYS<ANSI>.FON` и `OEM<OEM>.FON` (например `SYS1251.FON`, `OEM866.FON`).
+  `SYS<ANSI>.FON` и `OEM<OEM>.FON` (например `SYS1251.FON`, `OEM866.FON`),
+  при их отсутствии 1252/437, затем 1251/866. На дискете 1,44 МБ
+  (`interactive.img`, реестр русский) лежат только 1251 и 866: места мало.
   Имя без пути ищется рядом с GDI32.DLL, в каталоге Windows, в его `FONTS`
   и в системном каталоге. `AddFontResourceA` добавляет файлы.
 - Подбор шрифта в `CreateFont`: набор символов (OEM или нет), имя (и
