@@ -203,11 +203,14 @@ $(B)/DRVINST.EXE: $(DRVSRC) $(DRVHDR)
 
 # Control panel: a Win32 GUI program with the settings and installer code
 CPLSRC := tools/control/control.c tools/control/settings.c tools/drvinst/inf.c tools/drvinst/install.c common/reg.c common/ini.c common/creg.c common/regstore.c
-$(B)/CONTROL.EXE: $(CPLSRC) $(DRVHDR) tools/control/settings.h
+$(B)/control.res.o: tools/control/control.rc tools/control/cplres.h
+	@mkdir -p $(B)
+	$(WINDRES) -o $@ $<
+$(B)/CONTROL.EXE: $(CPLSRC) $(B)/control.res.o $(DRVHDR) tools/control/settings.h tools/control/cplres.h
 	@mkdir -p $(B)
 	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -Wno-cast-function-type \
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,windows:4.0 \
-		-Wl,--disable-dynamicbase -o $@ $(CPLSRC) -luser32 -lgdi32
+		-Wl,--disable-dynamicbase -o $@ $(CPLSRC) $(B)/control.res.o -luser32 -lgdi32
 
 # Registry for Win32 programs: our ADVAPI32.DLL (no imports but KERNEL32),
 # REGEDIT.EXE and the REGTEST.EXE program (MinGW C on our MSVCRT.DLL)

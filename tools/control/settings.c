@@ -11,6 +11,13 @@
 #define MOUSE_KEY "HKCU\\Control Panel\\Mouse"
 #define SOUND_KEY "HKCU\\Software\\Microsoft\\Multimedia\\Sound Mapper"
 #define CLASS_KEY "HKLM\\System\\CurrentControlSet\\Services\\Class"
+#define INTL_KEY "HKCU\\Control Panel\\International"
+#define PRELOAD_KEY "HKCU\\Keyboard Layout\\Preload"
+#define TOGGLE_KEY "HKCU\\Keyboard Layout\\Toggle"
+#define CP_KEY "HKLM\\System\\CurrentControlSet\\Control\\Nls\\CodePage"
+#define LAYOUT_EN 0x409u
+#define LAYOUT_RU 0x419u
+#define MAX_LAYOUTS 16
 
 int cpl_load(const char *windir) { return drv_reg_load(windir); }
 int cpl_save(const char *windir) { return drv_reg_save(windir); }
@@ -109,4 +116,80 @@ int cpl_devices(struct cpl_dev *out, int max, const char *cls)
                 cp(d->file, sizeof d->file, f ? f : reg_str(dk, "DevLoader"));
             }
     return n;
+}
+
+/* ---------------------------------------------------------- language */
+
+static unsigned long hex(const char *s) { return s ? strtoul(s, 0, 16) : 0; }
+
+/* the Preload list in order ("1", "2", ...; gaps are skipped) */
+static int preload(unsigned long *out)
+{
+    struct rkey *k = reg_open_path(PRELOAD_KEY, 0);
+    int n = 0;
+    char name[8];
+    for (int i = 1; k && i <= MAX_LAYOUTS; i++) {
+        snprintf(name, sizeof name, "%d", i);
+        unsigned long v = hex(reg_str(k, name));
+        if (v)
+            out[n++] = v;
+    }
+    return n;
+}
+
+void cpl_get_lang(struct cpl_lang *l)
+{
+    unsigned long loc = hex(reg_str(reg_open_path(INTL_KEY, 0), "Locale")) & 0xFFFF;
+    l->langid = (loc & 0x3FF) == (LAYOUT_RU & 0x3FF) ? (int)LAYOUT_RU : (int)LAYOUT_EN;
+    l->hotkey = str_int(reg_open_path(TOGGLE_KEY, 0), "Hotkey", CPL_ALTSHIFT);
+    if (l->hotkey < CPL_ALTSHIFT || l->hotkey > CPL_NOKEY)
+        l->hotkey = CPL_ALTSHIFT;
+    unsigned long lay[MAX_LAYOUTS];
+    int n = preload(lay);
+    l->russian = 0;
+    for (int i = 0; i < n; i++)
+        if ((lay[i] & 0xFFFF) == LAYOUT_RU)
+            l->russian = 1;
+    struct rkey *cp = reg_open_path(CP_KEY, 0);
+    l->acp = str_int(cp, "ACP", 1252);
+    l->oemcp = str_int(cp, "OEMCP", 437);
+}
+
+int cpl_set_lang(const struct cpl_lang *l)
+{
+    char b[16];
+    snprintf(b, sizeof b, "%08X", l->langid == (int)LAYOUT_RU ? LAYOUT_RU : LAYOUT_EN);
+    reg_set_str(reg_open_path(INTL_KEY, 1), "Locale", b);
+    set_int(reg_open_path(TOGGLE_KEY, 1), "Hotkey",
+            l->hotkey >= CPL_ALTSHIFT && l->hotkey <= CPL_NOKEY ? l->hotkey : CPL_ALTSHIFT);
+
+    /* the layouts: the others as they were, then Russian */
+    unsigned long old[MAX_LAYOUTS], lay[MAX_LAYOUTS];
+    int n = preload(old), m = 0;
+    for (int i = 0; i < n; i++)
+        if ((old[i] & 0xFFFF) != LAYOUT_RU && m < MAX_LAYOUTS - 1)
+            lay[m++] = old[i];
+    if (!m)
+        lay[m++] = LAYOUT_EN;
+    if (l->russian)
+        lay[m++] = LAYOUT_RU;
+    struct rkey *k = reg_open_path(PRELOAD_KEY, 1);
+    char name[8];
+    for (int i = 1; i <= MAX_LAYOUTS; i++) {
+        snprintf(name, sizeof name, "%d", i);
+        if (i <= m) {
+            snprintf(b, sizeof b, "%08lX", lay[i - 1]);
+            reg_set_str(k, name, b);
+        } else
+            reg_delete_value(k, name);
+    }
+
+    if (l->langid != (int)LAYOUT_RU && !l->russian)
+        return 0;
+    struct rkey *cp = reg_open_path(CP_KEY, 1);
+    if (str_int(cp, "ACP", 1252) == 1251)
+        return 0;
+    reg_set_str(cp, "ACP", "1251");
+    reg_set_str(cp, "OEMCP", "866");
+    return 1;
 }
