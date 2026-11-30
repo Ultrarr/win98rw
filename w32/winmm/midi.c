@@ -5,8 +5,6 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
 
-static inline void outb(u16 p, u8 v) { __asm__ volatile("outb %0,%1" :: "a"(v), "Nd"(p)); }
-static inline u8 inb(u16 p) { u8 v; __asm__ volatile("inb %1,%0" : "=a"(v) : "Nd"(p)); return v; }
 
 #define MOUT_MAGIC 0x54554F4Du          /* "MOUT" */
 static struct mout {
@@ -46,7 +44,7 @@ int mpu_probe(void)
     if (mpu_state)
         return mpu_state == 1;
     mpu_state = 2;
-    sb_probe();                         /* BLASTER's P field, or 330h */
+    card_probe();                         /* BLASTER's P field, or 330h */
     mpu = card.mpu ? card.mpu : 0x330;
     if (!mpu_cmd(0xFF) && !mpu_cmd(0xFF))   /* reset (a port in UART mode ignores the first) */
         return 0;

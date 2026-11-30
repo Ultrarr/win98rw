@@ -68,6 +68,13 @@ struct dsdev {
 
 extern struct dsdev *the_dev;
 
+/* Threads of a process preempt each other in program code, and DSOUND is
+ * program code (a private DLL): its methods and the mixer (run from
+ * WINMM's pump, in whichever thread yields) hold ds_cs. */
+extern CRITICAL_SECTION ds_cs;
+static inline void ds_lock(void) { EnterCriticalSection(&ds_cs); }
+static inline void ds_unlock(void) { LeaveCriticalSection(&ds_cs); }
+
 /* mix.c */
 void mix_init(struct dsdev *d);
 void WINAPI ds_pump(void);

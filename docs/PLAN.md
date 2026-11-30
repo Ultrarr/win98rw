@@ -185,9 +185,12 @@ Windows 98 DLL не используются.
   `PlaySound`, буферизованный `mmio`; заглушки MCI, джойстика, aux, ввода
   и MIDI-потоков. Карту подкармливают ожидания самой программы
   (idle-хуки KERNEL32) и вызовы WINMM. `SNDTEST /T` в CI, тоны
-  проверяются по записи QEMU (`scripts/wavcheck.py`). Дальше: FM-синтез
-  как MIDI-устройство, другие чипы (WSS/OPL3-SA, ESS, AC'97), поток WINMM,
-  запись звука
+  проверяются по записи QEMU (`scripts/wavcheck.py`). Драйверы чипов
+  ноутбуков: AC'97 (ICH, SiS, nForce, AMD), WSS и OPL3-SA, ESS AudioDrive в
+  родном режиме, DS-XG в режиме SB Pro; WSS и AC'97 проверяются в CI на
+  `cs4231a` и `AC97` из QEMU (`sound.img`). Дальше: FM-синтез как
+  MIDI-устройство, родной режим DS-XG, ISA PnP (ES1869/OPL3-SA3 без
+  настройки BIOS), поток WINMM, запись звука
 - [x] DSOUND.DLL (`w32/dsound/`, свой у каждого процесса, 6B000000h):
   DirectSound 1–8 на программном микшере (HEL) поверх карты WINMM,
   вторичные буферы, 3D, уведомления, ординалы экспорта как в Windows 98.

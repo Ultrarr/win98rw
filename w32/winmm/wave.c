@@ -1,10 +1,12 @@
-/* waveOut on the sound card's ring buffer (sb.c).
+/* waveOut on the sound card's ring buffer (card.c).
  *
  * One stream at a time, as on a Windows 98 card without a DirectSound
  * driver: a second open gets MMSYSERR_ALLOCATED. Headers queue in the
  * program's memory (lpNext); the pump copies them into the ring ahead of
  * the play position, converting the sample format if the card cannot
- * play it (16 to 8 bits, stereo to mono on older DSPs), and returns a
+ * play it (16 to 8 bits and stereo to mono on older DSPs, 8 to 16 bits
+ * and mono to stereo for AC'97, and the rate by linear interpolation for
+ * chips with fixed rates), and returns a
  * header (WHDR_DONE, WOM_DONE) once the card has played its last byte.
  * The position counts the program's data the card played; gaps from
  * underruns do not count.
@@ -26,6 +28,8 @@ struct wout {
     WAVEHDR *loop;                      /* WHDR_BEGINLOOP header of the loop running */
     DWORD loops_left;
     u32 gaps, pos_base;                 /* ring bytes not of the program's data */
+    u32 step, ph;                       /* rate conversion: app frames per card frame, 16.16 */
+    int prev[2];                        /* the app frame before the one being converted */
     u8 paused;
 };
 
@@ -45,24 +49,39 @@ int wave_busy(void) { return open_w && open_w->pid == me(); }
 
 static int smp(const u8 *p, int bits) { return bits == 8 ? (p[0] - 128) << 8 : *(const short *)p; }
 
-/* n app frames from src into the ring, converted */
-static void put_frames(struct wout *w, const u8 *src, u32 n)
+/* Up to n app frames from src into the ring, converted, as long as the
+ * card frames they make fit in room; returns the app frames taken. With
+ * another rate, each card frame lies between the previous app frame and
+ * the current one, at ph (16.16). */
+static u32 put_frames(struct wout *w, const u8 *src, u32 n, u32 room)
 {
-    if (w->app.bits == w->hw.bits && w->app.ch == w->hw.ch) {
-        ring_put(src, n * w->app_frame);
-        return;
+    int same_rate = w->step == 0x10000;
+    if (same_rate && w->app.bits == w->hw.bits && w->app.ch == w->hw.ch) {
+        u32 k = n < room ? n : room;
+        ring_put(src, k * w->app_frame);
+        return k;
     }
     u8 tmp[512];
-    u32 per = sizeof tmp / w->hw_frame;
-    while (n) {
-        u32 k = n < per ? n : per;
-        u8 *d = tmp;
-        for (u32 i = 0; i < k; i++, src += w->app_frame) {
-            int l = smp(src, w->app.bits), r = w->app.ch == 2 ? smp(src + w->app.bits / 8, w->app.bits) : l;
+    u32 per = sizeof tmp / w->hw_frame, used = 0, in_tmp = 0;
+    while (used < n) {
+        int l = smp(src, w->app.bits), r = w->app.ch == 2 ? smp(src + w->app.bits / 8, w->app.bits) : l;
+        u32 outs = same_rate ? 1 : w->ph >= 0x10000 ? 0 : (0x10000 - w->ph + w->step - 1) / w->step;
+        if (outs > room)
+            break;
+        room -= outs;
+        for (u32 o = 0; o < outs; o++) {
+            int a = l, b = r;
+            if (!same_rate) {
+                int f = (int)(w->ph >> 1);
+                a = w->prev[0] + (((l - w->prev[0]) * f) >> 15);
+                b = w->prev[1] + (((r - w->prev[1]) * f) >> 15);
+                w->ph += w->step;
+            }
             if (w->hw.ch == 1)
-                l = (l + r) / 2;
+                a = (a + b) / 2;
+            u8 *d = tmp + in_tmp * w->hw_frame;
             for (u32 c = 0; c < w->hw.ch; c++) {
-                int v = c ? r : l;
+                int v = c ? b : a;
                 if (w->hw.bits == 8)
                     *d++ = (u8)((v >> 8) + 128);
                 else {
@@ -70,10 +89,22 @@ static void put_frames(struct wout *w, const u8 *src, u32 n)
                     d += 2;
                 }
             }
+            if (++in_tmp == per) {
+                ring_put(tmp, in_tmp * w->hw_frame);
+                in_tmp = 0;
+            }
         }
-        ring_put(tmp, k * w->hw_frame);
-        n -= k;
+        if (!same_rate) {
+            w->ph -= 0x10000;
+            w->prev[0] = l;
+            w->prev[1] = r;
+        }
+        used++;
+        src += w->app_frame;
     }
+    if (in_tmp)
+        ring_put(tmp, in_tmp * w->hw_frame);
+    return used;
 }
 
 static void fill(struct wout *w)
@@ -89,11 +120,8 @@ static void fill(struct wout *w)
         }
         u32 len = h->dwBufferLength / w->app_frame * w->app_frame;
         u32 frames = (len - w->cur_off) / w->app_frame, room = ring_space() / w->hw_frame;
-        u32 k = frames < room ? frames : room;
-        if (k) {
-            put_frames(w, (const u8 *)h->lpData + w->cur_off, k);
-            w->cur_off += k * w->app_frame;
-        }
+        u32 k = frames && room ? put_frames(w, (const u8 *)h->lpData + w->cur_off, frames, room) : 0;
+        w->cur_off += k * w->app_frame;
         if (w->cur_off < len)
             break;                      /* the ring is full */
         h->reserved = card.written;     /* done once the card has played this far */
@@ -141,7 +169,7 @@ void wave_pump(void)
     struct wout *w = open_w;
     if (!w || w->pid != me())
         return;
-    sb_update();
+    card_update();
     fill(w);
     ring_fill_silence();
     WAVEHDR *done[MAX_DONE];
@@ -151,16 +179,35 @@ void wave_pump(void)
 
 /* -------------------------------------------------------------- API */
 
+/* the card format for the app's: the same if the card plays it, else
+ * the nearest the card plays (more bits and channels before fewer; the
+ * lowest rate above the app's before the highest below) */
+static int pick_at(const struct pcm *a, u32 rate, struct pcm *hw)
+{
+    static const u16 bc[][2] = { { 0, 0 }, { 16, 0 }, { 16, 2 }, { 8, 0 }, { 8, 2 }, { 16, 1 }, { 8, 1 } };
+    for (u32 j = 0; j < sizeof bc / sizeof bc[0]; j++) {
+        hw->rate = rate;
+        hw->bits = bc[j][0] ? bc[j][0] : a->bits;
+        hw->ch = bc[j][1] ? bc[j][1] : a->ch;
+        if (card_supports(hw))
+            return 1;
+    }
+    return 0;
+}
+
 static int pick_hw(const struct pcm *a, struct pcm *hw)
 {
-    *hw = *a;
-    if (sb_supports(hw))
+    static const u32 rates[] = { 8000, 11025, 16000, 22050, 32000, 44100, 48000 };
+    const u32 n = sizeof rates / sizeof rates[0];
+    if (pick_at(a, a->rate, hw))
         return 1;
-    hw->bits = 8;
-    if (sb_supports(hw))
-        return 1;
-    hw->ch = 1;
-    return sb_supports(hw);
+    for (u32 i = 0; i < n; i++)
+        if (rates[i] > a->rate && pick_at(a, rates[i], hw))
+            return 1;
+    for (u32 i = n; i--;)
+        if (rates[i] < a->rate && pick_at(a, rates[i], hw))
+            return 1;
+    return 0;
 }
 
 static int pcm_of(const WAVEFORMATEX *f, struct pcm *p)
@@ -181,15 +228,15 @@ static int pcm_of(const WAVEFORMATEX *f, struct pcm *p)
            f->nBlockAlign == pcm_frame(p);
 }
 
-static int dev_ok(UINT id) { return (id == 0 || id == WAVE_MAPPER) && sb_probe(); }
+static int dev_ok(UINT id) { return (id == 0 || id == WAVE_MAPPER) && card_probe(); }
 
-EXPORT UINT WINAPI waveOutGetNumDevs(void) { return sb_probe() ? 1 : 0; }
+EXPORT UINT WINAPI waveOutGetNumDevs(void) { return card_probe() ? 1 : 0; }
 
 static void caps(WAVEOUTCAPSA *c, UINT id)
 {
     memset(c, 0, sizeof *c);
-    c->wMid = MM_CREATIVE;
-    c->wPid = card.dsp_major >= 4 ? MM_CREATIVE_SBP16_WAVEOUT : MM_CREATIVE_SBPRO_WAVEOUT;
+    c->wMid = card.mid;
+    c->wPid = card.pid_wave;
     c->vDriverVersion = 0x0400;
     if (id == WAVE_MAPPER)
         strncpy_(c->szPname, "Sound Mapper", sizeof c->szPname);
@@ -208,8 +255,8 @@ static void caps(WAVEOUTCAPSA *c, UINT id)
         if (pick_hw(&p, &hw))
             c->dwFormats |= fm[i].f;
     }
-    c->wChannels = card.dsp_major >= 3 ? 2 : 1;
-    c->dwSupport = WAVECAPS_SAMPLEACCURATE | (card.dsp_major >= 3 ? WAVECAPS_VOLUME | WAVECAPS_LRVOLUME : 0);
+    c->wChannels = card.max_ch;
+    c->dwSupport = WAVECAPS_SAMPLEACCURATE | (card.mix_steps ? WAVECAPS_VOLUME | WAVECAPS_LRVOLUME : 0);
 }
 
 EXPORT MMRESULT WINAPI waveOutGetDevCapsA(UINT_PTR id, LPWAVEOUTCAPSA c, UINT n)
@@ -253,7 +300,7 @@ EXPORT MMRESULT WINAPI waveOutOpen(LPHWAVEOUT ph, UINT id, LPCWAVEFORMATEX f, DW
     if (ph && !(flags & WAVE_FORMAT_QUERY))
         *ph = NULL;
     if (!dev_ok(id))
-        return sb_probe() ? MMSYSERR_BADDEVICEID : MMSYSERR_NODRIVER;
+        return card_probe() ? MMSYSERR_BADDEVICEID : MMSYSERR_NODRIVER;
     struct pcm app, hw;
     if (!pcm_of(f, &app) || !pick_hw(&app, &hw))
         return WAVERR_BADFORMAT;
@@ -264,7 +311,7 @@ EXPORT MMRESULT WINAPI waveOutOpen(LPHWAVEOUT ph, UINT id, LPCWAVEFORMATEX f, DW
     struct wout *w = mem_alloc(sizeof *w);
     if (!w)
         return MMSYSERR_NOMEM;
-    MMRESULT r = sb_open(&hw);
+    MMRESULT r = card_open(&hw);
     if (r) {
         mem_free(w);
         return r;
@@ -275,6 +322,7 @@ EXPORT MMRESULT WINAPI waveOutOpen(LPHWAVEOUT ph, UINT id, LPCWAVEFORMATEX f, DW
     w->hw = hw;
     w->app_frame = pcm_frame(&app);
     w->hw_frame = pcm_frame(&hw);
+    w->step = (u32)((u64)app.rate * 0x10000 / hw.rate);
     w->cbflags = flags;
     w->cb = cb;
     w->inst = inst;
@@ -287,7 +335,7 @@ EXPORT MMRESULT WINAPI waveOutOpen(LPHWAVEOUT ph, UINT id, LPCWAVEFORMATEX f, DW
 
 static void drop(struct wout *w)
 {
-    sb_close();
+    card_close();
     open_w = NULL;
     w->magic = 0;
     mem_free(w);
@@ -376,7 +424,7 @@ EXPORT MMRESULT WINAPI waveOutPause(HWAVEOUT h)
     struct wout *w = wo(h);
     if (!w)
         return MMSYSERR_INVALHANDLE;
-    sb_pause(1);
+    card_pause(1);
     w->paused = 1;
     return MMSYSERR_NOERROR;
 }
@@ -386,7 +434,7 @@ EXPORT MMRESULT WINAPI waveOutRestart(HWAVEOUT h)
     struct wout *w = wo(h);
     if (!w)
         return MMSYSERR_INVALHANDLE;
-    sb_pause(0);
+    card_pause(0);
     w->paused = 0;
     wave_pump();
     return MMSYSERR_NOERROR;
@@ -404,9 +452,9 @@ EXPORT MMRESULT WINAPI waveOutReset(HWAVEOUT h)
     struct wout *w = wo(h);
     if (!w)
         return MMSYSERR_INVALHANDLE;
-    sb_pause(0);
+    card_pause(0);
     w->paused = 0;
-    sb_update();
+    card_update();
     /* drop what is in the ring after the card's position */
     u32 want = card.played + card.guard;
     if ((int)(card.written - want) > 0) {
@@ -425,6 +473,8 @@ EXPORT MMRESULT WINAPI waveOutReset(HWAVEOUT h)
     }
     w->tail = w->cur = w->loop = NULL;
     w->cur_off = 0;
+    w->ph = 0;
+    w->prev[0] = w->prev[1] = 0;
     deliver(w, done, n);
     return MMSYSERR_NOERROR;
 }
@@ -445,8 +495,10 @@ EXPORT MMRESULT WINAPI waveOutGetPosition(HWAVEOUT h, LPMMTIME t, UINT n)
         return MMSYSERR_INVALHANDLE;
     if (!t || n < sizeof(MMTIME))
         return MMSYSERR_INVALPARAM;
-    sb_update();
+    card_update();
     u32 frames = pos_hw(w) / w->hw_frame;
+    if (w->step != 0x10000)             /* card frames to the app's */
+        frames = (u32)((u64)frames * w->app.rate / w->hw.rate);
     switch (t->wType) {
     case TIME_SAMPLES:
         t->u.sample = frames;
@@ -475,8 +527,8 @@ EXPORT MMRESULT WINAPI waveOutSetVolume(HWAVEOUT h, DWORD v)
 {
     if (!wo(h) && !dev_ok((UINT)(UINT_PTR)h))
         return MMSYSERR_INVALHANDLE;
-    card.vol_wave = card.dsp_major >= 3 ? v : (v & 0xFFFF) * 0x10001u;
-    sb_mixer_apply();
+    card.vol_wave = card.max_ch == 2 ? v : (v & 0xFFFF) * 0x10001u;
+    card_mixer_apply();
     return MMSYSERR_NOERROR;
 }
 

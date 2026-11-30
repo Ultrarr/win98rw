@@ -269,9 +269,16 @@ void mix_update(struct dsdev *d)
             check_notify(b, buf_play_cursor(b));
 }
 
+CRITICAL_SECTION ds_cs;
+
+/* from WINMM's pump: a thread inside a DSOUND method holds the lock and
+ * mixes itself, so this one does not wait for it */
 void WINAPI ds_pump(void)
 {
+    if (!TryEnterCriticalSection(&ds_cs))
+        return;
     mix_update(the_dev);
+    LeaveCriticalSection(&ds_cs);
 }
 
 /* ------------------------------------------------------------- 3D sound */

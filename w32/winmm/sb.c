@@ -1,20 +1,20 @@
-/* Sound Blaster 2.0, Pro and 16 (and compatibles in their SB modes),
- * programmed from ring 3 as documented in Creative's hardware programming
- * guide: DSP reset and version, sample rate or time constant, 8-bit and
- * 16-bit auto-init DMA on a ring buffer, the mixer chip. The kernel takes
- * the card's IRQ and counts it (kernel/kdrv.c); the play position comes
- * from the DMA controller's count register, checked against that count.
+/* Sound Blaster 2.0, Pro and 16 (and compatibles in their SB modes), and
+ * ESS AudioDrive chips (ES688, ES1688, ES18xx) in their own extended mode.
+ *
+ * The Sound Blaster is programmed as Creative's hardware programming guide
+ * documents it: DSP reset and version, sample rate or time constant,
+ * 8-bit and 16-bit auto-init DMA on the ring, the mixer chip.
+ *
+ * ESS chips answer as a DSP 3.01 (SB Pro) and identify themselves to
+ * command E7h. In extended mode (command C6h) their "Audio 1" channel
+ * plays 8 or 16 bits, mono or stereo, up to 48 kHz on the 8-bit DMA
+ * channel, set up through the controller registers A0h-BFh (ESS data
+ * sheets; Linux's es1688 and es18xx drivers for the details).
+ *
+ * The kernel takes the card's IRQ and counts it (one per half ring); the
+ * position comes from the DMA controller's count register.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
-
-struct card card;
-
-#define RING 32768u                     /* bytes; two halves, an IRQ per half */
-
-static inline void outb(u16 p, u8 v) { __asm__ volatile("outb %0,%1" :: "a"(v), "Nd"(p)); }
-static inline u8 inb(u16 p) { u8 v; __asm__ volatile("inb %1,%0" : "=a"(v) : "Nd"(p)); return v; }
-
-static const u8 page_port[8] = { 0x87, 0x83, 0x81, 0x82, 0x8F, 0x8B, 0x89, 0x8A };
 
 /* ---------------------------------------------------------------- DSP */
 
@@ -36,47 +36,37 @@ static int dsp_read(void)
     return -1;
 }
 
+/* reset; ESS chips take 3 (also resets their extended state) and go back
+ * to extended mode with C6h */
 static int dsp_reset(void)
 {
-    outb(card.base + 6, 1);
+    outb(card.base + 6, card.ess ? 3 : 1);
     for (int i = 0; i < 16; i++)        /* at least 3 microseconds */
         (void)inb(card.base + 6);
     outb(card.base + 6, 0);
     for (int i = 0; i < 64; i++)
-        if (dsp_read() == 0xAA)
+        if (dsp_read() == 0xAA) {
+            if (card.ess)
+                dsp_write(0xC6);
             return 1;
+        }
     return 0;
 }
 
 static u8 mix_read(u8 r) { outb(card.base + 4, r); return inb(card.base + 5); }
 static void mix_write(u8 r, u8 v) { outb(card.base + 4, r); outb(card.base + 5, v); }
 
+/* ESS controller registers, through the DSP */
+static void ess_write(u8 r, u8 v) { dsp_write(r); dsp_write(v); }
+static u8 ess_read(u8 r)
+{
+    dsp_write(0xC0);
+    dsp_write(r);
+    int v = dsp_read();
+    return v < 0 ? 0 : (u8)v;
+}
+
 /* ----------------------------------------------------------- probing */
-
-static u32 field(const char *s, char key, int hex, u32 def)
-{
-    for (const char *p = s; *p; p++) {
-        if ((*p | 0x20) != (key | 0x20) || (p != s && p[-1] != ' '))
-            continue;
-        u32 v = 0;
-        int any = 0;
-        for (p++; *p && *p != ' '; p++, any = 1) {
-            u8 c = (u8)(*p | 0x20);
-            u32 d = c >= '0' && c <= '9' ? c - '0' : hex && c >= 'a' && c <= 'f' ? c - 'a' + 10 : 99;
-            if (d == 99)
-                break;
-            v = v * (hex ? 16 : 10) + d;
-        }
-        return any ? v : def;
-    }
-    return def;
-}
-
-static u32 vol_from(u8 l, u8 r, int bits)     /* chip levels to 0xRRRRLLLL */
-{
-    u32 max = (1u << bits) - 1;
-    return (l * 0xFFFFu / max) | ((r * 0xFFFFu / max) << 16);
-}
 
 static void read_mixer(void)
 {
@@ -87,32 +77,92 @@ static void read_mixer(void)
         card.vol_cd = vol_from(mix_read(0x36) >> 3, mix_read(0x37) >> 3, 5);
         card.vol_line = vol_from(mix_read(0x38) >> 3, mix_read(0x39) >> 3, 5);
     } else if (card.dsp_major == 3) {
-        u8 m = mix_read(0x22), w = mix_read(0x04), f = mix_read(0x26), c = mix_read(0x28), l = mix_read(0x2E);
-        card.vol_master = vol_from(m >> 5, (m >> 1) & 7, 3);
-        card.vol_wave = vol_from(w >> 5, (w >> 1) & 7, 3);
-        card.vol_midi = vol_from(f >> 5, (f >> 1) & 7, 3);
-        card.vol_cd = vol_from(c >> 5, (c >> 1) & 7, 3);
-        card.vol_line = vol_from(l >> 5, (l >> 1) & 7, 3);
+        /* SB Pro: levels in bits 7-5 and 3-1; ESS: whole nibbles */
+        static const u8 reg[5] = { 0x22, 0x04, 0x26, 0x28, 0x2E };
+        u32 *v[5] = { &card.vol_master, &card.vol_wave, &card.vol_midi, &card.vol_cd, &card.vol_line };
+        for (int i = 0; i < 5; i++) {
+            u8 m = mix_read(reg[i]);
+            *v[i] = card.ess ? vol_from(m >> 4, m & 15, 4) : vol_from(m >> 5, (m >> 1) & 7, 3);
+        }
     } else {
         card.vol_master = card.vol_wave = card.vol_midi = card.vol_cd = card.vol_line = 0xFFFFFFFFu;
     }
 }
 
-int sb_probe(void)
+/* ESS: E7h answers 68h 8xh. ES18xx chips also give their number from
+ * mixer register 40h, read twice (then twice more for their control
+ * port). */
+static void ess_identify(void)
 {
-    if (card.probed)
-        return card.present;
-    card.probed = 1;
+    if (!dsp_write(0xE7))
+        return;
+    int hi = dsp_read(), lo = hi < 0 ? -1 : dsp_read();
+    if (hi != 0x68 || lo < 0 || (lo & 0xF0) != 0x80) {
+        dsp_reset();
+        return;
+    }
+    card.ess = 1;
+    card.ess_id = (lo & 0x0F) < 8 ? 0x688 : 0x1688;
+    if (card.ess_id == 0x1688) {
+        outb(card.base + 4, 0x40);
+        u8 a = inb(card.base + 5), b = inb(card.base + 5);
+        if (a != b) {
+            card.ess_id = (u16)(a << 8 | b);
+            (void)inb(card.base + 5);
+            (void)inb(card.base + 5);
+        }
+    }
+    dsp_reset();                        /* into extended mode */
+}
+
+/* the ES18xx with the 793.8/768 kHz sample rate clocks */
+static int ess_new_rate(void) { return card.ess_id == 0x1869 || card.ess_id == 0x1878 || card.ess_id == 0x1879; }
+
+/* Yamaha DS-XG (YMF724/740/744/754, PCI: the VAIO Z505 and C1 notebooks)
+ * emulates an SB Pro when the BIOS turns its legacy audio on (PCI config
+ * 40h bit 0); the port, IRQ and DMA it chose are in its configuration
+ * registers (as Linux's ymfpci driver reads them). Its own mode needs
+ * Yamaha's DSP microcode and is not done; with legacy audio off it stays
+ * silent. Returns 1 if a DS-XG with legacy audio on was found. */
+static int dsxg_legacy(int have_env)
+{
+    static const u32 ids[] = { 0x00041073, 0x000D1073, 0x000A1073, 0x000C1073, 0x00101073, 0x00121073, 0 };
+    u32 dev, id;
+    if (!pci_find(ids, &dev, &id))
+        return 0;
+    u32 leg = pci_read(dev, 0x40) & 0xFFFF, eleg = pci_read(dev, 0x40) >> 16;
+    u16 devid = (u16)(id >> 16);
+    int newer = devid == 0x0010 || devid == 0x0012;       /* 744/754: ports in their own registers */
+    snprintf_(card.name, sizeof card.name, "Yamaha DS-XG YMF7%02x", devid == 0x0004 || devid == 0x000D ? 24
+              : devid == 0x000A || devid == 0x000C ? 40 : devid == 0x0010 ? 44 : 54);
+    if (!(leg & 1) || (leg & 0x8000)) {
+        dbgout("winmm: %s with its SB Pro emulation off (turn on legacy audio in the BIOS)\n", card.name);
+        card.name[0] = 0;
+        return 0;
+    }
+    if (!have_env) {
+        u32 sb = newer ? pci_read(dev, 0x60) >> 16 & 0xFFFF : 0x220 + ((eleg >> 2) & 3) * 0x20;
+        static const u8 irqs[8] = { 5, 7, 9, 10, 11, 5, 5, 5 };
+        static const u8 dmas[4] = { 0, 1, 1, 3 };
+        card.base = (u16)(sb ? sb : 0x220);
+        card.irq = irqs[(leg >> 8) & 7];
+        card.dma8 = card.dma16 = dmas[(leg >> 6) & 3];
+    }
+    return 1;
+}
+
+static int sb_probe(void)
+{
     char b[96];
-    DWORD n = GetEnvironmentVariableA("BLASTER", b, sizeof b);
-    int have_env = n && n < sizeof b;
-    if (!have_env)
-        b[0] = 0;
-    card.base = (u16)field(b, 'A', 1, 0x220);
-    card.irq = (u8)field(b, 'I', 0, 5);
-    card.dma8 = (u8)field(b, 'D', 0, 1);
-    card.dma16 = (u8)field(b, 'H', 0, card.dma8);
-    card.mpu = (u16)field(b, 'P', 1, 0x330);
+    int have_env = env_get("BLASTER", b, sizeof b);
+    card.base = (u16)env_field(b, 'A', 1, 0x220);
+    card.irq = (u8)env_field(b, 'I', 0, 5);
+    card.dma8 = (u8)env_field(b, 'D', 0, 1);
+    card.dma16 = (u8)env_field(b, 'H', 0, card.dma8);
+    card.mpu = (u16)env_field(b, 'P', 1, 0x330);
+    card.ess = 0;
+    card.name[0] = 0;
+    int dsxg = dsxg_legacy(have_env);
     if (!dsp_reset() || !dsp_write(0xE1))
         return 0;
     int maj = dsp_read(), min = dsp_read();
@@ -120,6 +170,8 @@ int sb_probe(void)
         return 0;                       /* DSP 1.x has no auto-init DMA */
     card.dsp_major = (u8)maj;
     card.dsp_minor = (u8)min;
+    if (maj == 3)
+        ess_identify();
     if (maj >= 4 && !have_env) {        /* the SB16 tells its resources */
         u8 i = mix_read(0x80), d = mix_read(0x81);
         card.irq = i & 1 ? 2 : i & 2 ? 5 : i & 4 ? 7 : i & 8 ? 10 : 5;
@@ -130,19 +182,34 @@ int sb_probe(void)
         card.irq = 9;
     if (card.dma16 < 4)
         card.dma16 = card.dma8;
-    strncpy_(card.name, maj >= 4 ? "Sound Blaster 16" : maj == 3 ? "Sound Blaster Pro" : "Sound Blaster 2.0",
-             sizeof card.name);
+    card.max_ch = maj >= 3 ? 2 : 1;
+    card.mix_steps = maj >= 4 ? 32 : card.ess ? 16 : maj == 3 ? 8 : 0;
+    if (card.ess) {
+        snprintf_(card.name, sizeof card.name, "ESS AudioDrive ES%x", card.ess_id);
+        card.mid = MM_ESS;
+        card.pid_wave = MM_ESS_AMWAVEOUT;
+        card.pid_mixer = MM_ESS_MIXER;
+    } else {
+        if (dsxg)
+            strncpy_(card.name + strlen(card.name), " (SB Pro)", sizeof card.name - strlen(card.name));
+        else
+            strncpy_(card.name, maj >= 4 ? "Sound Blaster 16" : maj == 3 ? "Sound Blaster Pro" : "Sound Blaster 2.0",
+                     sizeof card.name);
+        card.mid = MM_CREATIVE;
+        card.pid_wave = maj >= 4 ? MM_CREATIVE_SBP16_WAVEOUT : maj == 3 ? MM_CREATIVE_SBPRO_WAVEOUT
+                                                                         : MM_CREATIVE_SB20_WAVEOUT;
+        card.pid_mixer = maj >= 4 ? MM_CREATIVE_SB16_MIXER : MM_CREATIVE_SBPRO_MIXER;
+    }
     read_mixer();
-    card.present = 1;
     dbgout("winmm: %s at %x, IRQ %u, DMA %u/%u, DSP %u.%02u\n", card.name, card.base, card.irq,
            card.dma8, card.dma16, card.dsp_major, card.dsp_minor);
     return 1;
 }
 
-int sb_supports(const struct pcm *f)
+static int sb_supports(const struct pcm *f)
 {
-    if ((f->bits != 8 && f->bits != 16) || (f->ch != 1 && f->ch != 2) || f->rate < 4000)
-        return 0;
+    if (card.ess)
+        return f->rate <= 48000;
     if (card.dsp_major >= 4)
         return f->rate <= 44100;
     if (f->bits != 8)
@@ -152,165 +219,79 @@ int sb_supports(const struct pcm *f)
     return f->ch == 1 && f->rate <= (card.dsp_minor ? 44100u : 22050u);
 }
 
-/* --------------------------------------------------------- DMA buffer */
-
-static int dos_alloc(u32 bytes, u16 *seg, u16 *sel)
-{
-    u32 a = 0x100, b = (bytes + 15) >> 4, d = 0;
-    u8 cf;
-    __asm__ volatile("int $0x31\n\tsetc %3" : "+a"(a), "+b"(b), "+d"(d), "=q"(cf) :: "memory", "cc");
-    if (cf)
-        return 0;
-    *seg = (u16)a;
-    *sel = (u16)d;
-    return 1;
-}
-
-static u32 phys_of(void *p)
-{
-    u32 b = (u32)p;
-    return vendor(0x402, &b, NULL, NULL, 0) == 0 ? b : (u32)p;
-}
-
-static int crosses(u32 phys, u32 n) { return (phys >> 16) != ((phys + n - 1) >> 16); }
-
-/* RING bytes of DOS memory that do not cross a 64 KiB boundary (an ISA
- * DMA channel cannot), kept for the life of the client. */
-static int ring_alloc(void)
-{
-    if (card.ring)
-        return 1;
-    u16 seg, sel;
-    if (!dos_alloc(RING, &seg, &sel))
-        return 0;
-    u8 *p = (u8 *)((u32)seg << 4);
-    if (crosses(phys_of(p), RING)) {
-        u16 seg2, sel2;                 /* twice the size holds an aligned half */
-        if (!dos_alloc(RING * 2, &seg2, &sel2))
-            return 0;
-        p = (u8 *)((u32)seg2 << 4);
-        if (crosses(phys_of(p), RING))
-            p += RING - (phys_of(p) & (RING - 1));
-    }
-    card.ring = p;
-    card.ring_phys = phys_of(p);
-    card.ring_size = RING;
-    return 1;
-}
-
-static void dma_program(int ch, u32 phys, u32 len)
-{
-    if (ch < 4) {
-        outb(0x0A, (u8)(4 | ch));
-        outb(0x0C, 0);
-        outb(0x0B, (u8)(0x58 | ch));    /* single, auto-init, memory to device */
-        outb((u16)(ch * 2), (u8)phys);
-        outb((u16)(ch * 2), (u8)(phys >> 8));
-        outb(page_port[ch], (u8)(phys >> 16));
-        outb((u16)(ch * 2 + 1), (u8)(len - 1));
-        outb((u16)(ch * 2 + 1), (u8)((len - 1) >> 8));
-        outb(0x0A, (u8)ch);
-    } else {
-        int c = ch - 4;
-        u32 w = (phys >> 1) & 0xFFFF, n = len / 2 - 1;
-        outb(0xD4, (u8)(4 | c));
-        outb(0xD8, 0);
-        outb(0xD6, (u8)(0x58 | c));
-        outb((u16)(0xC0 + c * 4), (u8)w);
-        outb((u16)(0xC0 + c * 4), (u8)(w >> 8));
-        outb(page_port[ch], (u8)((phys >> 16) & 0xFE));
-        outb((u16)(0xC2 + c * 4), (u8)n);
-        outb((u16)(0xC2 + c * 4), (u8)(n >> 8));
-        outb(0xD4, (u8)c);
-    }
-}
-
-static void dma_mask(int ch)
-{
-    if (ch < 4)
-        outb(0x0A, (u8)(4 | ch));
-    else
-        outb(0xD4, (u8)(4 | (ch - 4)));
-}
-
-static u32 dma_count(int ch)            /* the channel's count register */
-{
-    u16 p = ch < 4 ? (u16)(ch * 2 + 1) : (u16)(0xC2 + (ch - 4) * 4);
-    u16 ff = ch < 4 ? 0x0C : 0xD8;
-    u32 prev = 0x10000;
-    for (int i = 0; i < 4; i++) {       /* the two bytes are read apart: agree twice */
-        outb(ff, 0);
-        u32 lo = inb(p), hi = inb(p);
-        u32 v = lo | hi << 8;
-        if (prev != 0x10000 && (prev >> 8) == hi)
-            return v;
-        prev = v;
-    }
-    return prev;
-}
-
-/* where in the ring the DMA controller is, in bytes */
-static u32 dma_off(void)
-{
-    int ch = card.use16 ? card.dma16 : card.dma8;
-    u32 c = dma_count(ch), units = ch >= 4 ? card.ring_size / 2 : card.ring_size;
-    u32 left = (c + 1) & 0xFFFF;        /* 0FFFFh at terminal count: wraps to 0 */
-    u32 pos = left > units ? 0 : units - left;
-    if (pos >= units)
-        pos = 0;
-    return ch >= 4 ? pos * 2 : pos;
-}
-
 /* ----------------------------------------------------------- stream */
 
-static u8 silence(void) { return card.hw.bits == 8 ? 0x80 : 0; }
-
-static u32 irq_count(void)
+/* ESS Audio 1: rate, filter, format, count, then the DMA starts */
+static void ess_start(const struct pcm *f, u32 half)
 {
-    u32 b = card.irq;
-    return vendor(0x405, &b, NULL, NULL, 0) == 0 ? b : 0;
+    u32 rate = f->rate, v;
+    if (ess_new_rate()) {               /* 793.8 kHz / (128 - v) or 768 kHz / (256 - v) */
+        u32 d1 = (793800 + rate / 2) / rate, d2 = (768000 + rate / 2) / rate;
+        if (d1 < 1) d1 = 1;
+        if (d1 > 128) d1 = 128;
+        if (d2 < 1) d2 = 1;
+        if (d2 > 128) d2 = 128;
+        u32 e1 = 793800 / d1 > rate ? 793800 / d1 - rate : rate - 793800 / d1;
+        u32 e2 = 768000 / d2 > rate ? 768000 / d2 - rate : rate - 768000 / d2;
+        v = e1 <= e2 ? 128 - d1 : 256 - d2;
+    } else if (rate > 22000) {          /* 795.5 kHz / (256 - v), v >= 80h */
+        u32 d = (795500 + rate / 2) / rate;
+        v = 256 - (d > 128 ? 128 : d);
+    } else {                            /* 397.7 kHz / (128 - v) */
+        u32 d = (397700 + rate / 2) / rate;
+        v = 128 - (d > 128 ? 128 : d);
+    }
+    u32 filt = 256 - 143200000u / (656 * rate);   /* the low-pass filter clock */
+    u32 count = 0x10000 - half;
+    int st = f->ch == 2, w16 = f->bits == 16;
+    ess_write(0xB8, 0x04);              /* auto-init, DAC direction, stopped */
+    ess_write(0xA8, (u8)((ess_read(0xA8) & ~3u) | (st ? 1 : 2)));
+    ess_write(0xB9, 2);                 /* demand transfer, 4 bytes per request */
+    ess_write(0xA1, (u8)v);
+    ess_write(0xA2, (u8)filt);
+    ess_write(0xA4, (u8)count);
+    ess_write(0xA5, (u8)(count >> 8));
+    ess_write(0xB6, w16 ? 0x00 : 0x80); /* signed 16, unsigned 8 */
+    ess_write(0xB7, w16 ? 0x71 : 0x51);
+    ess_write(0xB7, (u8)(0x90 | (st ? 0x08 : 0x40) | (w16 ? 0x24 : 0)));
+    u8 irqsel = card.irq == 9 ? 0 : card.irq == 5 ? 1 : card.irq == 7 ? 2 : card.irq == 10 ? 3 : 0;
+    u8 dmasel = card.dma8 == 0 ? 1 : card.dma8 == 1 ? 2 : card.dma8 == 3 ? 3 : 0;
+    if (card.ess_id <= 0x1688) {        /* ES688/ES1688 route IRQ and DMA here; ES18xx by PnP */
+        ess_write(0xB1, (u8)(0x50 | irqsel << 2));
+        ess_write(0xB2, (u8)(0x50 | dmasel << 2));
+    } else {
+        ess_write(0xB1, (u8)((ess_read(0xB1) & 0x0F) | 0x50));
+        ess_write(0xB2, (u8)((ess_read(0xB2) & 0x0F) | 0x50));
+    }
+    dsp_write(0xD1);                    /* DAC on */
+    ess_write(0xB8, 0x05);              /* go */
 }
 
-int sb_open(const struct pcm *f)
+static int sb_start(const struct pcm *f)
 {
-    if (!sb_probe())
-        return MMSYSERR_NODRIVER;
-    if (card.open)
-        return MMSYSERR_ALLOCATED;
-    if (!sb_supports(f))
-        return WAVERR_BADFORMAT;
-    if (!ring_alloc())
-        return MMSYSERR_NOMEM;
-    card.hw = *f;
-    card.use16 = f->bits == 16;
-    u32 frame = pcm_frame(f);
-    card.guard = (256 + frame - 1) / frame * frame;
-    card.ring_size = RING / (frame * 2) * (frame * 2);
-    memset(card.ring, silence(), RING);
-    card.played = card.written = card.last_off = 0;
-    card.silenced = card.ring_size;
-    card.paused = 0;
-    card.owner = me();
-    card.open = 1;
+    int use16 = f->bits == 16 && !card.ess;
+    card.dma = use16 ? card.dma16 : card.dma8;
 
     /* the kernel acknowledges the DSP's interrupt for us and counts it */
-    struct { u8 op, pad; u16 port; u32 val; } ack[2] = {
-        { 1, 0, (u16)(card.base + 0xE), 0 }, { 1, 0, (u16)(card.base + 0xF), 0 } };
-    u32 irq = card.irq, nops = card.dsp_major >= 4 ? 2 : 1;
-    card.have_irq = vendor(0x403, &irq, &nops, NULL, (u32)ack) == 0;
-    card.irqs_at_start = card.last_irqs = card.have_irq ? irq_count() : 0;
+    static const struct ackop ack_template[2] = { { 1, 0, 0xE, 0 }, { 1, 0, 0xF, 0 } };
+    struct ackop ack[2] = { ack_template[0], ack_template[1] };
+    ack[0].port = (u16)(card.base + 0xE);
+    ack[1].port = (u16)(card.base + 0xF);
+    card.have_irq = (u8)irq_take(card.irq, ack, card.dsp_major >= 4 ? 2 : 1);
+    card.irqs_at_start = card.have_irq ? irq_count(card.irq) : 0;
 
-    int ch = card.use16 ? card.dma16 : card.dma8;
     u32 half = card.ring_size / 2;
     dsp_reset();
-    dma_program(ch, card.ring_phys, card.ring_size);
-    if (card.dsp_major >= 4) {
+    dma_program(card.dma, card.ring_phys, card.ring_size);
+    if (card.ess) {
+        ess_start(f, half);
+    } else if (card.dsp_major >= 4) {
         dsp_write(0x41);                /* output rate */
         dsp_write((u8)(f->rate >> 8));
         dsp_write((u8)f->rate);
-        u32 n = (card.use16 ? half / 2 : half) - 1;
-        dsp_write(card.use16 ? 0xB6 : 0xC6);        /* auto-init, FIFO on */
-        dsp_write((u8)((f->ch == 2 ? 0x20 : 0) | (card.use16 ? 0x10 : 0)));
+        u32 n = (use16 ? half / 2 : half) - 1;
+        dsp_write(use16 ? 0xB6 : 0xC6); /* auto-init, FIFO on */
+        dsp_write((u8)((f->ch == 2 ? 0x20 : 0) | (use16 ? 0x10 : 0)));
         dsp_write((u8)n);
         dsp_write((u8)(n >> 8));
     } else {
@@ -325,80 +306,59 @@ int sb_open(const struct pcm *f)
         dsp_write((u8)((half - 1) >> 8));
         dsp_write(f->ch * f->rate > 23000 ? 0x90 : 0x1C);  /* high speed or normal auto-init */
     }
-    card.running = 1;
     return MMSYSERR_NOERROR;
 }
 
-void sb_close(void)
+static void sb_stop(void)
 {
-    if (!card.open)
-        return;
-    int ch = card.use16 ? card.dma16 : card.dma8;
-    if (card.dsp_major >= 4) {
-        dsp_write(card.use16 ? 0xD5 : 0xD0);        /* pause, then end auto-init */
-        dsp_write(card.use16 ? 0xD9 : 0xDA);
+    int use16 = card.dma != card.dma8;
+    if (card.ess) {
+        ess_write(0xB8, 0x04);          /* stop the DMA */
+        dsp_write(0xD3);
+    } else if (card.dsp_major >= 4) {
+        dsp_write(use16 ? 0xD5 : 0xD0); /* pause, then end auto-init */
+        dsp_write(use16 ? 0xD9 : 0xDA);
     }
     dsp_reset();                        /* also leaves high-speed mode */
-    if (card.dsp_major < 4)
+    if (card.dsp_major < 4 && !card.ess)
         dsp_write(0xD3);                /* speaker off */
-    dma_mask(ch);
+    dma_mask(card.dma);
     if (card.have_irq) {
-        u32 irq = card.irq;
-        vendor(0x404, &irq, NULL, NULL, 0);
+        irq_give(card.irq);
         card.have_irq = 0;
     }
-    card.open = card.running = card.paused = 0;
-    card.owner = 0;
 }
 
-/* Pause: the SB16 has commands for it; older DSPs stop when their DMA
- * channel is masked (high-speed mode ignores commands). */
-void sb_pause(int on)
+/* Pause: the SB16 has commands for it; older DSPs (and the ESS in demand
+ * mode) stop when their DMA channel is masked. */
+static void sb_pause(int on)
 {
-    if (!card.open || card.paused == on)
-        return;
-    sb_update();
-    int ch = card.use16 ? card.dma16 : card.dma8;
+    int use16 = card.dma != card.dma8;
     if (card.dsp_major >= 4)
-        dsp_write(on ? (card.use16 ? 0xD5 : 0xD0) : (card.use16 ? 0xD6 : 0xD4));
+        dsp_write(on ? (use16 ? 0xD5 : 0xD0) : (use16 ? 0xD6 : 0xD4));
     else if (on)
-        dma_mask(ch);
+        dma_mask(card.dma);
     else
-        outb(ch < 4 ? 0x0A : 0xD4, (u8)(ch & 3));
-    card.paused = (u8)on;
+        dma_unmask(card.dma);
 }
 
-void sb_update(void)
+static u32 sb_pos(void) { return dma_off(card.dma); }
+
+static int sb_halves(u32 *n)
 {
-    if (!card.open)
-        return;
-    u32 r = card.ring_size, half = r / 2;
-    u32 irqs = card.have_irq ? irq_count() : 0;     /* first the count, then the position */
-    u32 off = dma_off();
-    u32 np;
-    if (card.have_irq) {
-        u32 h = irqs - card.irqs_at_start;
-        u32 base = h * half, bo = (h & 1) * half;
-        u32 d = (off + r - bo) % r;
-        if (d > r - r / 8)              /* the DMA is a little behind the IRQ */
-            d = 0;
-        np = base + d;
-    } else {
-        np = card.played + (off + r - card.last_off) % r;
-    }
-    if ((int)(np - card.played) > 0)
-        card.played = np;
-    card.last_off = off;
-    card.last_irqs = irqs;
+    if (!card.have_irq)
+        return 0;
+    *n = irq_count(card.irq) - card.irqs_at_start;
+    return 1;
 }
 
 /* ------------------------------------------------------------- mixer */
 
 static u8 lvl(u32 v, int bits) { return (u8)((v & 0xFFFF) >> (16 - bits)); }
 
-void sb_mixer_apply(void)
+static void sb_mixer(void)
 {
-    if (!sb_probe() || card.dsp_major < 3)
+    if (card.dsp_major < 3)
         return;
     u32 v[5] = { card.vol_master, card.vol_wave, card.vol_midi, card.vol_cd, card.vol_line };
     for (int i = 0; i < 5; i++)
@@ -409,53 +369,21 @@ void sb_mixer_apply(void)
             mix_write((u8)(0x30 + i * 2), (u8)(lvl(v[i], 5) << 3));
             mix_write((u8)(0x31 + i * 2), (u8)(lvl(v[i] >> 16, 5) << 3));
         }
-    } else {
-        static const u8 reg[5] = { 0x22, 0x04, 0x26, 0x28, 0x2E };
-        for (int i = 0; i < 5; i++)
-            mix_write(reg[i], (u8)(lvl(v[i], 3) << 5 | 0x10 | lvl(v[i] >> 16, 3) << 1 | 1));
+        return;
+    }
+    /* SB Pro takes bits 7-5 and 3-1 of a nibble each; the ESS the whole
+     * nibble */
+    static const u8 reg[5] = { 0x22, 0x04, 0x26, 0x28, 0x2E };
+    for (int i = 0; i < 5; i++)
+        mix_write(reg[i], (u8)(lvl(v[i], 4) << 4 | lvl(v[i] >> 16, 4)));
+    if (card.ess && card.ess_id >= 0x1869) {
+        /* ES18xx: the master also has hardware volume registers (6 bits,
+         * bit 6 mutes) */
+        mix_write(0x60, (u8)(v[0] & 0xFFFF ? lvl(v[0], 6) : 0x40));
+        mix_write(0x62, (u8)(v[0] >> 16 ? lvl(v[0] >> 16, 6) : 0x40));
     }
 }
 
-/* -------------------------------------------------------- ring writing */
-
-u32 ring_space(void)
-{
-    u32 lim = card.played + card.ring_size - card.guard;
-    return (int)(lim - card.written) > 0 ? lim - card.written : 0;
-}
-
-void ring_put(const void *src, u32 n)
-{
-    u32 r = card.ring_size, o = card.written % r, a = n < r - o ? n : r - o;
-    memcpy(card.ring + o, src, a);
-    if (n > a)
-        memcpy(card.ring, (const u8 *)src + a, n - a);
-    card.written += n;
-    if ((int)(card.written - card.silenced) > 0)
-        card.silenced = card.written;
-}
-
-void ring_fill_silence(void)
-{
-    u32 lim = card.played + card.ring_size - card.guard;
-    u32 from = (int)(card.written - card.silenced) > 0 ? card.written : card.silenced;
-    if ((int)(lim - from) <= 0)
-        return;
-    u32 n = lim - from, r = card.ring_size, o = from % r, a = n < r - o ? n : r - o;
-    memset(card.ring + o, silence(), a);
-    if (n > a)
-        memset(card.ring, silence(), n - a);
-    card.silenced = lim;
-}
-
-u32 ring_resync(void)
-{
-    u32 want = card.played + card.guard;
-    if ((int)(card.written - want) >= 0)
-        return 0;
-    u32 gap = want - card.written;
-    card.written = want;
-    if ((int)(card.written - card.silenced) > 0)
-        card.silenced = card.written;   /* the slots behind it play anyway */
-    return gap;
-}
+const struct drv sb_drv = {
+    "sb", sb_probe, sb_supports, sb_start, sb_stop, sb_pause, sb_pos, sb_halves, sb_mixer,
+};
