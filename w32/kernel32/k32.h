@@ -43,6 +43,7 @@ static inline u16 xb_off(const void *p) { return (u16)((u32)p - ((u32)boot.rmseg
 int rm_int(u8 vec, struct rm *r);           /* 0 or -1 if the call failed */
 int dos(struct rm *r);                      /* INT 21h; returns CF */
 void dbg(const char *fmt, ...);             /* QEMU debug console when tracing */
+void note(const char *fmt, ...);            /* debug console and stderr, always */
 
 /* DPMI */
 u32 dpmi_alloc(u32 addr, u32 size, u32 *handle);   /* linear or 0 */

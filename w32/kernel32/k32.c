@@ -152,17 +152,34 @@ int vsnprintf_(char *buf, u32 size, const char *f, __builtin_va_list ap)
 #undef PUT
 }
 
+static void vlog(int con, const char *fmt, __builtin_va_list ap)
+{
+    char b[256];
+    int n = vsnprintf_(b, sizeof b, fmt, ap);
+    for (char *p = b; *p; p++)
+        __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
+    if (con) {
+        DWORD w;
+        WriteFile(GetStdHandle(STD_ERROR_HANDLE), b, n < (int)sizeof b ? n : (int)sizeof b - 1, &w, NULL);
+    }
+}
+
 void dbg(const char *fmt, ...)
 {
     if (!trace)
         return;
-    char b[256];
     __builtin_va_list ap;
     __builtin_va_start(ap, fmt);
-    vsnprintf_(b, sizeof b, fmt, ap);
+    vlog(0, fmt, ap);
     __builtin_va_end(ap);
-    for (char *p = b; *p; p++)
-        __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
+}
+
+void note(const char *fmt, ...)
+{
+    __builtin_va_list ap;
+    __builtin_va_start(ap, fmt);
+    vlog(1, fmt, ap);
+    __builtin_va_end(ap);
 }
 
 /* ------------------------------------------------------------- DPMI */
@@ -266,15 +283,8 @@ u32 k32_main(struct w32boot *b)
     DWORD err = 0;
     struct module *m = pe_load(prog, &err);
     if (!m) {
-        char msg[160];
-        u32 l = 0;
-        const char *a = "W32RUN: cannot load ", *c = prog;
-        while (*a) msg[l++] = *a++;
-        while (*c && l < 140) msg[l++] = *c++;
-        a = err == ERROR_FILE_NOT_FOUND ? " (not found)\r\n" : err == ERROR_BAD_EXE_FORMAT ? " (not a Win32 program)\r\n" : " (a DLL or function is missing)\r\n";
-        while (*a) msg[l++] = *a++;
-        DWORD w;
-        WriteFile(GetStdHandle(STD_ERROR_HANDLE), msg, l, &w, NULL);
+        note("W32RUN: cannot load %s%s\r\n", prog,
+             err == ERROR_FILE_NOT_FOUND ? " (not found)" : err == ERROR_BAD_EXE_FORMAT ? " (not a Win32 program)" : " (a DLL or function is missing)");
         return 255;
     }
     return k32_run_exe(m);

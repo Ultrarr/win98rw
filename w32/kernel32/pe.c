@@ -186,9 +186,9 @@ static int bind_imports(struct module *m, DWORD *err)
             }
             if (!a) {
                 if (fn)
-                    dbg("k32: %s: %s!%s is missing\n", m->name, t->name, fn);
+                    note("W32RUN: %s: %s!%s is missing\r\n", m->name, t->name, fn);
                 else
-                    dbg("k32: %s: %s!#%u is missing\n", m->name, t->name, *ilt & 0xFFFF);
+                    note("W32RUN: %s: %s!#%u is missing\r\n", m->name, t->name, *ilt & 0xFFFF);
                 *err = ERROR_PROC_NOT_FOUND;
                 return 0;
             }
