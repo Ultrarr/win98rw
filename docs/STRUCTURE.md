@@ -101,7 +101,7 @@ DLL, которая не помещается по своей базе, рело
 | `user32/` | `USER32.DLL` | `wnd.c` окна; `msg.c` очередь, ввод, таймеры; `ctl.c` кнопки, статики, диалоги, MessageBox; `edit.c`, `list.c`, `scroll.c`, `menu.c`; `dlg.c` шаблоны диалогов; `res.c` ресурсы; `draw.c` цвета, метрики, текст, буфер обмена |
 | `ddraw/` | `DDRAW.DLL` | DirectDraw ([directx/ddraw.md](directx/ddraw.md)): `main.c` экспорты; `ddraw.c` IDirectDraw 1–7; `surface.c` поверхности 1–7; `palette.c`, `clipper.c`; `hel.c` программный драйвер в форме DDHAL; `blt.c` блиттеры 486/Pentium/MMX |
 | `advapi32/` | `ADVAPI32.DLL` | Reg*A через реестр ядра |
-| `winmm/` | `WINMM.DLL` | `core.c` насос карты, таймеры, заглушки; `sb.c` Sound Blaster (DSP, DMA, микшер); `wave.c` waveOut; `mixer.c`; `midi.c` MPU-401; `sound.c` PlaySound и mmio; `sndapi.c` карта для DSOUND (`W98RW_Snd*`) |
+| `winmm/` | `WINMM.DLL` | `core.c` насос карты, таймеры, заглушки; `card.c` выбор драйвера, кольцевой буфер, ISA DMA, PCI; `sb.c` Sound Blaster, ESS, DS-XG в режиме SB Pro; `wss.c` WSS-кодеки и OPL3-SA; `ac97.c` AC'97; `wave.c` waveOut с переводом формата и частоты; `mixer.c`; `midi.c` MPU-401; `sound.c` PlaySound и mmio; `sndapi.c` карта для DSOUND (`W98RW_Snd*`) |
 | `dsound/` | `DSOUND.DLL` | `ds.c` объекты COM (устройство, буферы, 3D, уведомления); `mix.c` программный микшер; `dsound.def` ординалы |
 | `regedit/` | `REGEDIT.EXE` | `regwin.c` окно; `regtext.c` .REG; `regedit.c` командная строка и текстовый режим |
 | `lib/` | (в GDI32, USER32, W16HOST) | общие мелкие функции |

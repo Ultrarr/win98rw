@@ -68,8 +68,23 @@ AudioDrive и OPL3-SA ноутбуков он остановится с кодо
 
 `W32RUN SNDTEST` на `interactive.img` проверяет наш `WINMM.DLL`: таймеры
 (`timeGetTime`, `timeSetEvent`), вывод звука `waveOut`, `PlaySound`,
-микшер и `mmio`. Нужна карта Sound Blaster (16, Pro или 2.0) и
-переменная `BLASTER`, как выше. Программа играет подряд: 0,5 с тона
+микшер и `mmio`. WINMM ищет карту в таком порядке:
+
+| Чип | Ноутбуки | Как находится | В QEMU |
+|---|---|---|---|
+| AC'97 на Intel ICH, SiS 7012, nVidia nForce, AMD 768/8111 | Libretto U100, tc1100 | по PCI | `-device AC97` |
+| WSS: AD1848, CS4231, OPL3-SA2/SA3 (YMF711/715/719) | Libretto 70CT | кодек на 530h/604h/E80h/F40h (+4); IRQ и DMA находятся пробным проигрыванием или задаются `SET W98RW_WSS=A530 I5 D1` | `-device cs4231a` |
+| ESS AudioDrive ES688/ES1688/ES18xx в родном режиме | VAIO C1X (ES1879) | как Sound Blaster, плюс опознание командой E7h | нет |
+| Yamaha DS-XG (YMF724–754) в режиме SB Pro | Z505LE, C1VP | по PCI, если в BIOS включено legacy audio | нет |
+| Sound Blaster 2.0/Pro/16 | — | `BLASTER` или 220h | `-device sb16` |
+
+`SET W98RW_SOUND=sb` (или `wss`, `ac97`, `none`) выбирает драйвер явно,
+`SET W98RW_AC97=48` запрещает кодеку AC'97 переменную частоту (если она
+у него сломана: тогда WINMM и DirectSound сами переводят всё в 48 кГц).
+В журнале ядра видно, что нашлось: `winmm: Crystal CS4231 codec at 534,
+IRQ 9, DMA 3`, `winmm: Intel ICH4 AC'97 at ...` и т. п.
+
+Для Sound Blaster нужна переменная `BLASTER`, как выше. Программа играет подряд: 0,5 с тона
 1000 Гц, затем около 0,8 с тона 500 Гц (с паузой и повтором) и около
 0,6 с тона 750 Гц; щелчков и обрывов быть не должно. Ожидается
 `SNDTEST: PASS`, без карты — `no sound card, wave checks skipped`.
