@@ -340,6 +340,12 @@ EXPORT u16 **CDECL __p__pctype(void) { return &_pctype; }
 EXPORT u16 **CDECL __p__pwctype(void) { return &_pwctype; }
 EXPORT int *CDECL __p___mb_cur_max(void) { return &__mb_cur_max; }
 EXPORT int CDECL ___mb_cur_max_func(void) { return 1; }
+/* "C" locale: no code page, as msvcrt reports before setlocale */
+EXPORT unsigned __lc_codepage = 0, __lc_collate_cp = 0;
+EXPORT unsigned __lc_handle[6];
+EXPORT unsigned CDECL ___lc_codepage_func(void) { return __lc_codepage; }
+EXPORT unsigned CDECL ___lc_collate_cp_func(void) { return __lc_collate_cp; }
+EXPORT unsigned *CDECL ___lc_handle_func(void) { return __lc_handle; }
 EXPORT u16 *CDECL __pctype_func(void) { return _pctype; }
 
 static void ctype_init(void)
