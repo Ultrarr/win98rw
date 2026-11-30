@@ -68,5 +68,6 @@ jobs:
             build/kernel.map
             build/interactive.img
             build/test.img
+            build/hd.img
             build/logs/
           if-no-files-found: warn

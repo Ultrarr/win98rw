@@ -27,7 +27,7 @@ IrfanView).
 | 1 | Стенд: сборка в контейнере, CI, тесты в QEMU, профили 86Box, эталонные замеры Windows 98 | готово |
 | 2 | Ядро вместо VMM32: V86, XMS, DPMI, несколько DOS-машин, окна DOS для GUI | основное готово |
 | 3 | Драйверы VxD: загрузчик LE, сервисы VMM, встроенные VPICD/VDMAD/VXDLDR/V86MMGR/CONFIGMG/VDD, реестр и SYSTEM.INI | основное готово |
-| 4 | Win32: KERNEL32, MSVCRT, GDI32, USER32, ADVAPI32, процессы, потоки | идёт: SEH, COMBOBOX |
+| 4 | Win32: KERNEL32, MSVCRT, GDI32, USER32, ADVAPI32, процессы, потоки, SEH | идёт: COMBOBOX |
 | 5 | Оболочка и программы: SHELL, FM, CONTROL, REGEDIT, окно DOS | первые версии готовы |
 | 6 | DirectX 1–9 и драйверы дисплея и звука ([directx/plan.md](directx/plan.md), стадии DX-0…DX-10) | начато: DX-10, DX-2, DX-3 |
 | 7 | Настоящее железо и скорость: 86Box, ноутбуки, профилирование | начато: замеры, 86Box |
@@ -39,12 +39,12 @@ IrfanView).
 
 | Направление | Что делается | Документы |
 |---|---|---|
-| Win32 | SEH и исключения, COMBOBOX | этот файл, этап 4 |
+| Win32 | COMBOBOX | этот файл, этап 4 |
 | Родные драйверы дисплея Windows 98 (DX-10) | Win16-хост, VDD, DIB engine готовы; дальше текст и курсоры в DIBENG, `Enable`, рисование GDI32 через драйвер | [directx/plan.md](directx/plan.md#stage-dx-10-hosting-native-windows-98-drivers-xl-a-decision), [cleanroom/win16-display.md](cleanroom/win16-display.md), [cleanroom/vdd.md](cleanroom/vdd.md) |
 | DirectDraw (DX-2) | DirectDraw на программном HEL | [directx/plan.md](directx/plan.md#stage-dx-2-directdraw-on-the-hel-l---first-priority) |
 | WINMM и DirectSound (DX-3) | звук для Win32-программ и игр | [directx/plan.md](directx/plan.md#stage-dx-3-directsound-l) |
 | Замеры скорости | win98rw против Windows 98 на одних профилях QEMU | [BASELINE.md](BASELINE.md) |
-| Кириллица | кодовые страницы, шрифты и раскладка готовы; дальше русские подписи в программах | [NLS.md](NLS.md) |
+| Кириллица | кодовые страницы, шрифты, раскладка и русские подписи в программах готовы; дальше DOS-шрифт 866 и KEYB | [NLS.md](NLS.md) |
 | 86Box | проверочные машины, близкие к ноутбукам | [../86box/README.md](../86box/README.md), [TESTING.md](TESTING.md) |
 
 ## Этап 1. Стенд
@@ -82,6 +82,12 @@ IrfanView).
 - [x] Эмуляция инструкций Pentium Pro (CMOV, FCMOV, FCOMI) по #UD для
   программ, собранных под i686, на 486 и Pentium; CPUID не меняется.
   Выключается `SET W98RW_P6EMU=0` (#14, #15)
+- [x] Жёсткий диск под ядром (#51): вход в ядро клал 4 байта на стек
+  загрузчика по плоскому адресу 0000:FFFA, то есть в память DOS; с
+  IDE-диском там оказывался код FreeDOS (разбор имён файлов), и после
+  старта ядра DOS не находил файлы ни на C:, ни на A:. Теперь загрузчик
+  передаёт настоящий линейный адрес своего стека, а ядро сразу берёт
+  свой. Автотесты идут с IDE-диском, тест `C:\HDTEST`
 - [ ] VCPI; DPMI в VM кроме VM 1 (нужны клиенты с IOPL 0, чтобы
   виртуализировать их ввод-вывод); несколько DPMI-клиентов
 - [ ] Графические VM в фоне (полное сохранение состояния VGA)
@@ -196,16 +202,23 @@ Windows 98 DLL не используются.
   процессов), WaitForMultipleObjects, MsgWaitForMultipleObjects. В USER32
   окна, очереди, таймеры и WM_QUIT принадлежат потоку; SendMessage окну
   другого потока выполняется в его потоке; окна потока уничтожаются с ним
-- [ ] **В работе:** SEH и исключения, COMBOBOX
-- [ ] Сбой программы завершает только её (сейчас весь DPMI-клиент);
-  текущий каталог у каждого процесса свой
+- [x] SEH: сбой в потоке программы (плохой указатель, деление на ноль,
+  неверная инструкция) DPMI-хост возвращает в KERNEL32 на стеке того же
+  потока (вендорский API 316h/317h). KERNEL32 строит EXCEPTION_RECORD и
+  CONTEXT и обходит цепочку FS:[0]; RaiseException, RtlUnwind,
+  SetUnhandledExceptionFilter, UnhandledExceptionFilter. Исключение без
+  обработчика завершает только свой процесс (код возврата — код
+  исключения). Сообщения об ошибке на экране пока нет, только в журнал
+- [ ] **В работе:** COMBOBOX
+- [ ] Текущий каталог у каждого процесса свой
 - [ ] Запуск PE прямо из командной строки DOS (без `W32RUN`)
 - [x] Кодовые страницы 1250/1251/1252, 437/850/866 и UTF-8, локали
   0409h и 0419h, ресурсы на языке пользователя, растровые шрифты из .FON
   с кириллицей ([NLS.md](NLS.md)); `NLSTEST /T` в CI
 - [x] Русская раскладка, переключение Alt+Shift/Ctrl+Shift, индикатор
   En/Ru на панели задач; кнопки MessageBox и системное меню по-русски
-- [ ] Русские подписи в программах ([NLS.md](NLS.md))
+- [x] Русские подписи в SHELL, FM, CONTROL, REGEDIT и окне DOS, страница
+  «Язык и раскладка», имена файлов ANSI ↔ OEM ([NLS.md](NLS.md))
 - [ ] Более компактное дерево реестра (полный SYSTEM.DAT на 1 МБ занимает
   примерно столько же кучи)
 

@@ -512,6 +512,8 @@ static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             SetBkMode(dc, TRANSPARENT);
             UINT f = t == SS_CENTER ? DT_CENTER | DT_WORDBREAK : t == SS_RIGHT ? DT_RIGHT | DT_WORDBREAK :
                      t == SS_SIMPLE || t == SS_LEFTNOWORDWRAP ? DT_LEFT | DT_SINGLELINE : DT_LEFT | DT_WORDBREAK;
+            if (t != SS_SIMPLE)
+                f |= DT_EXPANDTABS;
             if (w->style & SS_NOPREFIX)
                 f |= DT_NOPREFIX;
             if ((w->style & SS_CENTERIMAGE) && !(f & DT_WORDBREAK))
@@ -934,7 +936,7 @@ EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT ty
     HFONT of = SelectObject(dc, GetStockObject(SYSTEM_FONT));
     RECT tr;
     rc_set(&tr, 0, 0, scr_w * 3 / 4, 0);
-    DrawTextA(dc, b.text, -1, &tr, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    DrawTextA(dc, b.text, -1, &tr, DT_CALCRECT | DT_WORDBREAK | DT_EXPANDTABS | DT_NOPREFIX);
     SelectObject(dc, of);
     ReleaseDC(NULL, dc);
     int bw = 75, bh = 23, gap = 6;

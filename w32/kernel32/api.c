@@ -152,6 +152,7 @@ static int put_str(const char *s, u32 at)
     if (n >= 260)
         return 0;
     memcpy(xb + at, s, n + 1);
+    nls_name_to_dos((char *)xb + at);
     return 1;
 }
 
@@ -424,6 +425,7 @@ EXPORT DWORD WINAPI GetCurrentDirectoryA(DWORD n, LPSTR buf)
     if (dos(&r))
         return 0;
     xb[0] = (u8)d; xb[1] = ':'; xb[2] = '\\';
+    nls_name_from_dos((char *)xb);
     u32 l = strlen((char *)xb);
     if (l + 1 > n)
         return l + 1;
@@ -442,6 +444,7 @@ EXPORT DWORD WINAPI GetFullPathNameA(LPCSTR name, DWORD n, LPSTR buf, LPSTR *fil
         return 0;
     }
     char *p = (char *)xb + 512;
+    nls_name_from_dos(p);
     u32 l = strlen(p);
     if (l + 1 > n)
         return l + 1;
@@ -590,6 +593,7 @@ static void dta_to_find(const u8 *dta, LPWIN32_FIND_DATAA fd)
     for (; i < 12 && dta[30 + i]; i++)
         fd->cFileName[i] = (char)dta[30 + i];
     fd->cFileName[i] = 0;
+    nls_name_from_dos(fd->cFileName);
     memcpy(fd->cAlternateFileName, fd->cFileName, i + 1);
 }
 
@@ -1586,23 +1590,7 @@ EXPORT BOOL WINAPI IsBadStringPtrA(LPCSTR p, UINT_PTR n) { return !p && n; }
 
 EXPORT BOOL WINAPI IsProcessorFeaturePresent(DWORD f) { (void)f; return FALSE; }
 
-EXPORT LPTOP_LEVEL_EXCEPTION_FILTER WINAPI SetUnhandledExceptionFilter(LPTOP_LEVEL_EXCEPTION_FILTER f)
-{
-    static LPTOP_LEVEL_EXCEPTION_FILTER filter;
-    LPTOP_LEVEL_EXCEPTION_FILTER o = filter;
-    filter = f;
-    return o;
-}
-
-EXPORT VOID WINAPI RaiseException(DWORD code, DWORD flags, DWORD n, const ULONG_PTR *args)
-{
-    (void)flags; (void)n; (void)args;
-    dbg("k32: RaiseException %x\n", code);
-    char m[] = "Unhandled exception\r\n";
-    DWORD w;
-    WriteFile(std_h[2], m, sizeof m - 1, &w, NULL);
-    proc_exit(255);
-}
+/* exceptions: exc.c */
 
 /* threads, TLS, synchronisation: thread.c */
 

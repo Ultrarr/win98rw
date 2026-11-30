@@ -143,6 +143,22 @@ void __stdcall start(void)
     const WCHAR *ws = r ? LoadResource(me, r) : NULL;
     CHECK(35, ws && ws[1] == 5 && ws[2] == 'S', "English string");
 
+    /* file names: OEM (866) on the disk, ANSI (1251) for the program. "ПОРТ"
+     * has no letters DOS's built-in 437 upper-casing would change. */
+    static const char a_name[] = "\xCF\xCE\xD0\xD2.TXT", o_name[] = "\x8F\x8E\x90\x92.TXT";
+    HANDLE fh = CreateFileA(a_name, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(50, fh != INVALID_HANDLE_VALUE && CloseHandle(fh), "create a Cyrillic file name");
+    WIN32_FIND_DATAA fd;
+    HANDLE fs = FindFirstFileA(a_name, &fd);
+    CHECK(51, fs != INVALID_HANDLE_VALUE && same(fd.cFileName, a_name), "find it in ANSI");
+    FindClose(fs);
+    SetFileApisToOEM();
+    fs = FindFirstFileA(o_name, &fd);
+    CHECK(52, !AreFileApisANSI() && fs != INVALID_HANDLE_VALUE && same(fd.cFileName, o_name), "OEM file APIs");
+    FindClose(fs);
+    SetFileApisToANSI();
+    CHECK(53, DeleteFileA(a_name), "delete it");
+
     /* GDI32: the Cyrillic screen fonts */
     HDC dc = CreateCompatibleDC(NULL);
     CHECK(36, dc != NULL, "CreateCompatibleDC");
