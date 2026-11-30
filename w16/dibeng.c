@@ -1,10 +1,788 @@
 /* The built-in DIBENG module: the DIB engine that Windows 95/98 display
- * minidrivers are built on. Its entry points by ordinal with their
- * argument sizes (docs/cleanroom/win16-display.md, section 5); the
- * drawing itself comes in the next step, until then each call is logged
- * and fails.
+ * minidrivers are built on, in 32-bit C behind 16-bit stubs. Drawing on
+ * packed pixel surfaces of 1, 4, 8, 16, 24 and 32 bits per pixel: the
+ * screen (a DIBENGINE header the minidriver fills) and memory bitmaps.
+ * Specification: docs/cleanroom/win16-display.md, section 5.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "w16.h"
+
+#define A(f, o) arg_w(f, o)
+#define D(f, o) arg_d(f, o)
+
+#define TYPE_DIBENG 0x5250          /* 'RP' */
+#define DE_MINIDRIVER 0x0001
+#define DE_PALETTIZED 0x0002
+#define DE_565 0x0040
+#define DE_BUSY 0x0010
+
+struct dibengine {
+    u16 type, width, height, widthbytes;
+    u8 planes, bpp;
+    u32 reserved1;
+    s32 delta;
+    segptr pdevice;
+    u32 bitsoff;
+    u16 bitssel, flags, version;
+    segptr bmi;
+    segptr begin_access, end_access;
+    u32 driver_reserved;
+} __attribute__((packed));
+
+struct bitmap16 {                   /* GDI's physical bitmap (type 0) */
+    s16 type;
+    u16 width, height, widthbytes;
+    u8 planes, bpp;
+    segptr bits;
+    u32 widthplanes;
+    segptr pdevice;
+    u16 segindex, scansegment, fillbytes, r4, r5;
+} __attribute__((packed));
+
+struct physbrush {                  /* the DDK's DIB_Brush1..32 */
+    u8 flags, bpp;
+    u16 style;
+    u32 fg;
+    u16 hatch;
+    u32 bg;
+    u8 mono[32], mask[32];
+    u8 bits[256];
+} __attribute__((packed));
+
+struct physpen {
+    u16 style;
+    u8 flags, bpp;
+    u32 mono, color;
+} __attribute__((packed));
+
+struct drawmode {
+    s16 rop2, bkmode;
+    u32 bkcolor, textcolor;
+    s16 tbreakextra, breakextra, breakerr, breakrem, breakcount, charextra;
+    u32 lbkcolor, ltextcolor;
+} __attribute__((packed));
+
+#define BR_SOLID 0x01               /* dp*BrushFlags COLORSOLID */
+#define BR_MONOSOLID 0x02
+#define LS_NOLINE 5
+
+/* ------------------------------------------------------------- surfaces */
+
+struct surf {
+    u8 *bits;                       /* first scan line */
+    s32 pitch;
+    int w, h, bpp, is565;
+    const u8 *pal;                  /* RGBQUAD colour table, or 0 */
+    int ncolors;
+    struct dibengine *de;           /* 0 for a GDI bitmap */
+    segptr pdev;
+};
+
+static segptr screen_pdev;          /* the last enabled display PDEVICE */
+static u16 pal_xlat[256];
+static int have_xlat;
+
+static int get_surf(segptr pdev, struct surf *s)
+{
+    memset(s, 0, sizeof *s);
+    s->pdev = pdev;
+    void *p = w16_lin(pdev);
+    if (!p)
+        return 0;
+    if (*(u16 *)p == TYPE_DIBENG) {
+        struct dibengine *de = p;
+        s->de = de;
+        s->bits = (u8 *)(w16_sel_base(de->bitssel) + de->bitsoff);
+        s->pitch = de->delta ? de->delta : de->widthbytes;
+        s->w = de->width;
+        s->h = de->height;
+        s->bpp = de->bpp;
+        s->is565 = (de->flags & DE_565) != 0;
+        if (de->bmi && s->bpp <= 8) {
+            const u8 *bi = w16_lin(de->bmi);
+            s->pal = bi + *(u32 *)bi;
+            s->ncolors = 1 << s->bpp;
+        }
+    } else if (*(s16 *)p == 0) {
+        struct bitmap16 *bm = p;
+        s->bits = w16_lin(bm->bits);
+        s->pitch = bm->widthbytes;
+        s->w = bm->width;
+        s->h = bm->height;
+        s->bpp = bm->bpp * bm->planes;
+    } else {
+        return 0;
+    }
+    return s->bits != 0 && s->bpp && (s->bpp == 1 || s->bpp == 4 || s->bpp == 8 ||
+           s->bpp == 15 || s->bpp == 16 || s->bpp == 24 || s->bpp == 32);
+}
+
+static u8 *row(const struct surf *s, int y) { return s->bits + (s32)y * s->pitch; }
+
+static u32 getpx(const struct surf *s, int x, int y)
+{
+    const u8 *r = row(s, y);
+    switch (s->bpp) {
+    case 1: return (r[x >> 3] >> (7 - (x & 7))) & 1;
+    case 4: return (r[x >> 1] >> ((x & 1) ? 0 : 4)) & 15;
+    case 8: return r[x];
+    case 15: case 16: return ((const u16 *)r)[x];
+    case 24: return r[x * 3] | (u32)r[x * 3 + 1] << 8 | (u32)r[x * 3 + 2] << 16;
+    default: return ((const u32 *)r)[x];
+    }
+}
+
+static void putpx(const struct surf *s, int x, int y, u32 v)
+{
+    u8 *r = row(s, y);
+    switch (s->bpp) {
+    case 1: {
+        u8 m = (u8)(0x80 >> (x & 7));
+        r[x >> 3] = (u8)(v & 1 ? r[x >> 3] | m : r[x >> 3] & ~m);
+        break;
+    }
+    case 4:
+        if (x & 1) r[x >> 1] = (u8)((r[x >> 1] & 0xF0) | (v & 15));
+        else r[x >> 1] = (u8)((r[x >> 1] & 0x0F) | (v & 15) << 4);
+        break;
+    case 8: r[x] = (u8)v; break;
+    case 15: case 16: ((u16 *)r)[x] = (u16)v; break;
+    case 24: r[x * 3] = (u8)v; r[x * 3 + 1] = (u8)(v >> 8); r[x * 3 + 2] = (u8)(v >> 16); break;
+    default: ((u32 *)r)[x] = v;
+    }
+}
+
+static u32 pxmask(int bpp) { return bpp >= 32 ? 0xFFFFFFFFu : (1u << (bpp == 15 ? 16 : bpp)) - 1; }
+
+/* --------------------------------------------------------------- colours */
+
+static const u8 vga16[16][3] = {    /* the 16 VGA colours: R, G, B */
+    { 0, 0, 0 }, { 128, 0, 0 }, { 0, 128, 0 }, { 128, 128, 0 }, { 0, 0, 128 },
+    { 128, 0, 128 }, { 0, 128, 128 }, { 192, 192, 192 }, { 128, 128, 128 },
+    { 255, 0, 0 }, { 0, 255, 0 }, { 255, 255, 0 }, { 0, 0, 255 }, { 255, 0, 255 },
+    { 0, 255, 255 }, { 255, 255, 255 },
+};
+
+/* RGB (COLORREF 00BBGGRR) -> physical colour of surface s */
+static u32 rgb_to_phys(const struct surf *s, u32 c)
+{
+    u32 r = c & 0xFF, g = (c >> 8) & 0xFF, b = (c >> 16) & 0xFF;
+    if ((c >> 24) == 1 && s->bpp <= 8)      /* PALETTEINDEX */
+        return c & 0xFF;
+    switch (s->bpp) {
+    case 15: return (r >> 3) << 10 | (g >> 3) << 5 | b >> 3;
+    case 16:
+        if (s->is565)
+            return (r >> 3) << 11 | (g >> 2) << 5 | b >> 3;
+        return (r >> 3) << 10 | (g >> 3) << 5 | b >> 3;
+    case 24: case 32: return r << 16 | g << 8 | b;
+    }
+    /* palette devices: the nearest entry */
+    int n = s->ncolors, best = 0;
+    u32 bestd = 0xFFFFFFFFu;
+    for (int i = 0; i < n || (!s->pal && i < 16 && i < (1 << s->bpp)); i++) {
+        int pr, pg, pb;
+        if (s->pal) {
+            pb = s->pal[i * 4];
+            pg = s->pal[i * 4 + 1];
+            pr = s->pal[i * 4 + 2];
+        } else if (s->bpp == 1) {
+            pr = pg = pb = i ? 255 : 0;
+        } else {
+            pr = vga16[i][0];
+            pg = vga16[i][1];
+            pb = vga16[i][2];
+        }
+        int dr = pr - (int)r, dg = pg - (int)g, db = pb - (int)b;
+        u32 d = (u32)(dr * dr * 3 + dg * dg * 4 + db * db * 2);
+        if (d < bestd) {
+            bestd = d;
+            best = i;
+            if (!d)
+                break;
+        }
+    }
+    return (u32)best;
+}
+
+static u32 phys_to_rgb(const struct surf *s, u32 p)
+{
+    u32 r, g, b;
+    switch (s->bpp) {
+    case 15: r = (p >> 10) & 31; g = (p >> 5) & 31; b = p & 31; return (r << 3 | r >> 2) | (g << 3 | g >> 2) << 8 | (b << 3 | b >> 2) << 16;
+    case 16:
+        if (s->is565) {
+            r = (p >> 11) & 31; g = (p >> 5) & 63; b = p & 31;
+            return (r << 3 | r >> 2) | (g << 2 | g >> 4) << 8 | (b << 3 | b >> 2) << 16;
+        }
+        r = (p >> 10) & 31; g = (p >> 5) & 31; b = p & 31;
+        return (r << 3 | r >> 2) | (g << 3 | g >> 2) << 8 | (b << 3 | b >> 2) << 16;
+    case 24: case 32: return ((p >> 16) & 0xFF) | (p & 0xFF00) | (p & 0xFF) << 16;
+    }
+    p &= pxmask(s->bpp);
+    if (s->pal && (int)p < s->ncolors)
+        return s->pal[p * 4 + 2] | (u32)s->pal[p * 4 + 1] << 8 | (u32)s->pal[p * 4] << 16;
+    if (s->bpp == 1)
+        return p ? 0xFFFFFF : 0;
+    return vga16[p & 15][0] | (u32)vga16[p & 15][1] << 8 | (u32)vga16[p & 15][2] << 16;
+}
+
+/* ----------------------------------------------------------- raster ops */
+
+static u32 rop3(u8 rop, u32 p, u32 s, u32 d)
+{
+    switch (rop) {
+    case 0x00: return 0;
+    case 0xFF: return 0xFFFFFFFFu;
+    case 0xCC: return s;
+    case 0xF0: return p;
+    case 0xAA: return d;
+    case 0x55: return ~d;
+    case 0x5A: return p ^ d;
+    case 0x66: return s ^ d;
+    case 0x88: return s & d;
+    case 0xEE: return s | d;
+    case 0x33: return ~s;
+    case 0xBB: return ~s | d;
+    case 0xC0: return p & s;
+    }
+    u32 r = 0;
+    for (int k = 0; k < 8; k++)
+        if (rop & (1 << k))
+            r |= ((k & 4) ? p : ~p) & ((k & 2) ? s : ~s) & ((k & 1) ? d : ~d);
+    return r;
+}
+
+/* a ROP2 (1-16) as a ROP3 of pattern and destination */
+static u8 rop2to3(int r2)
+{
+    int c = (r2 - 1) & 15;
+    u8 r = 0;
+    for (int k = 0; k < 8; k++) {
+        int pbit = (k >> 2) & 1, dbit = k & 1;
+        if (c & (1 << (pbit << 1 | dbit)))
+            r |= (u8)(1 << k);
+    }
+    return r;
+}
+
+static int uses_src(u8 rop) { return ((rop >> 2) & 0x33) != (rop & 0x33); }
+static int uses_pat(u8 rop) { return ((rop >> 4) & 0x0F) != (rop & 0x0F); }
+
+/* the brush's pixel at (x, y) of the destination */
+static u32 brush_px(const struct physbrush *b, int bpp, int x, int y)
+{
+    if (!b)
+        return 0;
+    if (b->flags & BR_SOLID)
+        return b->fg;
+    const u8 *r = b->bits + (y & 7) * (bpp == 24 ? 24 : bpp == 1 || bpp == 4 ? 4 : bpp);
+    x &= 7;
+    switch (bpp) {
+    case 1: return (r[0] >> (7 - x)) & 1;
+    case 4: return (r[x >> 1] >> ((x & 1) ? 0 : 4)) & 15;
+    case 8: return r[x];
+    case 15: case 16: return ((const u16 *)r)[x];
+    case 24: return r[x * 3] | (u32)r[x * 3 + 1] << 8 | (u32)r[x * 3 + 2] << 16;
+    default: return ((const u32 *)r)[x];
+    }
+}
+
+/* the surface's own cursor/accelerator exclusion callbacks */
+static void begin_access(const struct surf *s, int l, int t, int r, int b)
+{
+    if (!s->de || !s->de->begin_access || !(s->de->flags & DE_MINIDRIVER))
+        return;
+    u16 a[7] = { (u16)(s->pdev >> 16), (u16)s->pdev, (u16)l, (u16)t, (u16)r, (u16)b, 0x0001 };
+    w16_call(s->de->begin_access, 0, a, 7);
+}
+
+static void end_access(const struct surf *s)
+{
+    if (!s->de || !s->de->end_access || !(s->de->flags & DE_MINIDRIVER))
+        return;
+    u16 a[3] = { (u16)(s->pdev >> 16), (u16)s->pdev, 0x0001 };
+    w16_call(s->de->end_access, 0, a, 3);
+}
+
+static void clip_to(int *x, int *y, int *w, int *h, int *sx, int *sy, int W, int H)
+{
+    if (*x < 0) { *w += *x; if (sx) *sx -= *x; *x = 0; }
+    if (*y < 0) { *h += *y; if (sy) *sy -= *y; *y = 0; }
+    if (*x + *w > W) *w = W - *x;
+    if (*y + *h > H) *h = H - *y;
+}
+
+/* fill a rectangle with brush/rop (no source) */
+static void fill(const struct surf *d, int x, int y, int w, int h, u8 rop, const struct physbrush *b)
+{
+    clip_to(&x, &y, &w, &h, 0, 0, d->w, d->h);
+    if (w <= 0 || h <= 0)
+        return;
+    u32 m = pxmask(d->bpp);
+    for (int j = y; j < y + h; j++) {
+        if (rop == 0xF0 && b && (b->flags & BR_SOLID) && d->bpp == 8) {
+            memset(row(d, j) + x, (int)b->fg, (u32)w);
+            continue;
+        }
+        for (int i = x; i < x + w; i++)
+            putpx(d, i, j, rop3(rop, brush_px(b, d->bpp, i, j), 0, getpx(d, i, j)) & m);
+    }
+}
+
+static int blt(segptr dst, int dx, int dy, segptr src, int sx, int sy, int w, int h,
+               u8 rop, segptr brush, segptr dm)
+{
+    struct surf d, s;
+    if (!get_surf(dst, &d))
+        return 0;
+    const struct physbrush *b = brush ? w16_lin(brush) : 0;
+    const struct drawmode *mode = dm ? w16_lin(dm) : 0;
+    int need_src = uses_src(rop);
+    if (need_src && !get_surf(src, &s))
+        return 0;
+    if (need_src) {
+        /* source clipping first, then destination */
+        if (sx < 0) { dx -= sx; w += sx; sx = 0; }
+        if (sy < 0) { dy -= sy; h += sy; sy = 0; }
+        if (sx + w > s.w) w = s.w - sx;
+        if (sy + h > s.h) h = s.h - sy;
+    }
+    clip_to(&dx, &dy, &w, &h, &sx, &sy, d.w, d.h);
+    if (w <= 0 || h <= 0)
+        return 1;
+    begin_access(&d, dx, dy, dx + w, dy + h);
+    if (!need_src) {
+        fill(&d, dx, dy, w, h, rop, b);
+        end_access(&d);
+        return 1;
+    }
+    if (s.de && s.de != d.de)
+        begin_access(&s, sx, sy, sx + w, sy + h);
+    u32 m = pxmask(d.bpp);
+    /* mono <-> colour: 1 = background colour, 0 = text colour */
+    u32 mono_bg = mode ? mode->bkcolor : m, mono_fg = mode ? mode->textcolor : 0;
+    int convert = s.bpp != d.bpp;
+    int same = d.bits == s.bits && d.pitch == s.pitch;
+    int ystep = 1, y0 = 0, y1 = h, xrev = 0;
+    if (same && (dy > sy || (dy == sy && dx > sx))) {
+        if (dy > sy) { ystep = -1; y0 = h - 1; y1 = -1; }
+        else xrev = 1;
+    }
+    for (int j = y0; j != y1; j += ystep) {
+        if (rop == 0xCC && !convert && d.bpp >= 8) {
+            int bytes = d.bpp == 15 ? 2 : d.bpp / 8;
+            memmove(row(&d, dy + j) + dx * bytes, row(&s, sy + j) + sx * bytes, (u32)(w * bytes));
+            continue;
+        }
+        for (int k = 0; k < w; k++) {
+            int i = xrev ? w - 1 - k : k;
+            u32 sv = getpx(&s, sx + i, sy + j);
+            if (convert) {
+                if (s.bpp == 1)
+                    sv = sv ? mono_bg : mono_fg;
+                else if (d.bpp == 1)
+                    sv = sv == (mode ? mode->bkcolor : 0) ? 1 : 0;
+                else
+                    sv = rgb_to_phys(&d, phys_to_rgb(&s, sv));
+            }
+            u32 pv = uses_pat(rop) ? brush_px(b, d.bpp, dx + i, dy + j) : 0;
+            putpx(&d, dx + i, dy + j, rop3(rop, pv, sv, getpx(&d, dx + i, dy + j)) & m);
+        }
+    }
+    if (s.de && s.de != d.de)
+        end_access(&s);
+    end_access(&d);
+    return 1;
+}
+
+/* ------------------------------------------------------------ functions */
+
+static u32 dib_bitblt(struct w16frame *f)
+{
+    u32 rop = D(f, 8);
+    return blt(D(f, 28), (s16)A(f, 26), (s16)A(f, 24), D(f, 20), (s16)A(f, 18), (s16)A(f, 16),
+               (s16)A(f, 14), (s16)A(f, 12), (u8)(rop >> 16), D(f, 4), D(f, 0));
+}
+
+static u32 colorinfo(segptr dev, u32 color, segptr out)
+{
+    struct surf s;
+    if (!get_surf(dev, &s))
+        return 0;
+    if (!out)                       /* physical -> RGB */
+        return phys_to_rgb(&s, color);
+    u32 p = rgb_to_phys(&s, color);
+    *(u32 *)w16_lin(out) = p;
+    return phys_to_rgb(&s, p);
+}
+
+static u32 dib_colorinfo(struct w16frame *f) { return colorinfo(D(f, 8), D(f, 4), D(f, 0)); }
+
+static u32 dib_control(struct w16frame *f)
+{
+    (void)f;
+    return 0;                       /* no escapes of its own */
+}
+
+static u32 dib_enable(struct w16frame *f)
+{
+    segptr dev = D(f, 14);
+    u16 style = A(f, 12);
+    if (style & 1) {                /* InquireInfo: the engine's part of GDIINFO */
+        s16 *gi = w16_lin(dev);
+        if (!gi)
+            return 0;
+        gi[13] = sizeof(struct dibengine);              /* dpDEVICEsize */
+        gi[14] = 0;                                     /* dpCurves: GDI simulates */
+        gi[15] = 0x0002 | 0x0001;                       /* LC_POLYLINE, LC_POLYSCANLINE */
+        gi[16] = 0x0008 | 0x0002;                       /* PC_SCANLINE, PC_RECTANGLE */
+        gi[17] = 0x2000;                                /* TC_RA_ABLE */
+        gi[18] = 0x0001;                                /* CP_RECTANGLE */
+        gi[19] = (s16)(0x0001 | 0x0008 | 0x0010 | 0x0080 | 0x0200 | 0x0400 | 0x0800 | 0x2000 | 0x8000);
+        gi[20] = 36;                                    /* aspect X, Y, XY */
+        gi[21] = 36;
+        gi[22] = 51;
+        gi[23] = 72;                                    /* dpStyleLen */
+        gi[37] |= 0x0010;                               /* dpCaps1: C1_DIBENGINE */
+        return 0x6E;
+    }
+    screen_pdev = dev;
+    return 1;
+}
+
+static u32 dib_disable(struct w16frame *f)
+{
+    if (D(f, 0) == screen_pdev)
+        screen_pdev = 0;
+    return 1;
+}
+
+static u32 realize(segptr dev, s16 style, segptr in, segptr out)
+{
+    struct surf s;
+    if (!get_surf(dev, &s))
+        return 0;
+    if (style < 0)                  /* deleting a realized object */
+        return 1;
+    if (style == OBJ_PEN) {
+        if (!out)
+            return sizeof(struct physpen);
+        const u8 *lp = w16_lin(in);   /* LOGPEN: style, width (x, y), colour */
+        struct physpen *p = w16_lin(out);
+        memset(p, 0, sizeof *p);
+        p->style = *(const u16 *)lp;
+        p->bpp = (u8)s.bpp;
+        p->color = rgb_to_phys(&s, *(const u32 *)(lp + 6));
+        p->mono = (phys_to_rgb(&s, p->color) & 0xFFFFFF) == 0 ? 0 : 1;
+        return sizeof(struct physpen);
+    }
+    if (style == OBJ_BRUSH) {
+        if (!out)
+            return sizeof(struct physbrush);
+        const u8 *lb = w16_lin(in);   /* LOGBRUSH: style, colour, hatch, bk colour */
+        struct physbrush *b = w16_lin(out);
+        memset(b, 0, sizeof *b);
+        b->style = *(const u16 *)lb;
+        b->bpp = (u8)s.bpp;
+        b->hatch = *(const u16 *)(lb + 6);
+        b->fg = rgb_to_phys(&s, *(const u32 *)(lb + 2));
+        b->bg = rgb_to_phys(&s, *(const u32 *)(lb + 8));
+        int bpr = s.bpp == 24 ? 24 : s.bpp == 1 || s.bpp == 4 ? 4 : (s.bpp == 15 ? 16 : s.bpp);
+        struct surf bs = s;         /* writes the 8x8 bits with putpx */
+        bs.bits = b->bits;
+        bs.pitch = bpr;
+        u8 hatch[8];
+        static const u8 hatches[6][8] = {
+            { 0, 0, 0, 0xFF, 0, 0, 0, 0 },
+            { 8, 8, 8, 8, 8, 8, 8, 8 },
+            { 0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01 },
+            { 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80 },
+            { 8, 8, 8, 0xFF, 8, 8, 8, 8 },
+            { 0x81, 0x42, 0x24, 0x18, 0x18, 0x24, 0x42, 0x81 },
+        };
+        switch (b->style) {
+        case BS_SOLID:
+            b->flags = BR_SOLID | BR_MONOSOLID;
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < 8; x++)
+                    putpx(&bs, x, y, b->fg);
+            break;
+        case BS_HATCHED:
+            memcpy(hatch, hatches[b->hatch < 6 ? b->hatch : 0], 8);
+            for (int y = 0; y < 8; y++) {
+                b->mono[y * 4] = hatch[y];
+                b->mask[y * 4] = hatch[y];
+                for (int x = 0; x < 8; x++)
+                    putpx(&bs, x, y, (hatch[y] >> (7 - x)) & 1 ? b->fg : b->bg);
+            }
+            break;
+        case BS_PATTERN: {          /* lbColor: a 16:16 pointer to a PBITMAP/DIBENGINE */
+            struct surf ps;
+            if (!get_surf(*(const u32 *)(lb + 2), &ps))
+                break;
+            for (int y = 0; y < 8 && y < ps.h; y++)
+                for (int x = 0; x < 8 && x < ps.w; x++) {
+                    u32 v = getpx(&ps, x, y);
+                    if (ps.bpp == 1)
+                        v = v ? b->bg : b->fg;
+                    else if (ps.bpp != s.bpp)
+                        v = rgb_to_phys(&s, phys_to_rgb(&ps, v));
+                    putpx(&bs, x, y, v);
+                }
+            break;
+        }
+        default:                    /* hollow */
+            break;
+        }
+        return sizeof(struct physbrush);
+    }
+    return 0;                       /* fonts: GDI's own realization */
+}
+
+static u32 dib_realize(struct w16frame *f) { return realize(D(f, 14), (s16)A(f, 12), D(f, 8), D(f, 4)); }
+static u32 dib_realize_ext(struct w16frame *f) { return realize(D(f, 18), (s16)A(f, 16), D(f, 12), D(f, 8)); }
+
+static void hline(const struct surf *d, int x0, int x1, int y, u8 rop, const struct physbrush *b,
+                  const s16 *clip)
+{
+    if (clip) {
+        if (y < clip[1] || y >= clip[3])
+            return;
+        if (x0 < clip[0]) x0 = clip[0];
+        if (x1 > clip[2]) x1 = clip[2];
+    }
+    if (x1 > x0)
+        fill(d, x0, y, x1 - x0, 1, rop, b);
+}
+
+static void line(const struct surf *d, int x0, int y0, int x1, int y1, u8 rop, u32 color,
+                 const s16 *clip)
+{
+    int dx = x1 > x0 ? x1 - x0 : x0 - x1, dy = y1 > y0 ? y1 - y0 : y0 - y1;
+    int sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx - dy;
+    u32 m = pxmask(d->bpp);
+    while (x0 != x1 || y0 != y1) {  /* the last point is not drawn */
+        if (x0 >= 0 && y0 >= 0 && x0 < d->w && y0 < d->h &&
+            (!clip || (x0 >= clip[0] && x0 < clip[2] && y0 >= clip[1] && y0 < clip[3])))
+            putpx(d, x0, y0, rop3(rop, color, 0, getpx(d, x0, y0)) & m);
+        int e2 = 2 * err;
+        if (e2 > -dy) { err -= dy; x0 += sx; }
+        if (e2 < dx) { err += dx; y0 += sy; }
+    }
+}
+
+static u32 dib_output(struct w16frame *f)
+{
+    segptr dev = D(f, 24);
+    u16 style = A(f, 22), n = A(f, 20);
+    const s16 *pt = w16_lin(D(f, 16));
+    const struct physpen *pen = D(f, 12) ? w16_lin(D(f, 12)) : 0;
+    const struct physbrush *br = D(f, 8) ? w16_lin(D(f, 8)) : 0;
+    const struct drawmode *dm = D(f, 4) ? w16_lin(D(f, 4)) : 0;
+    const s16 *clip = D(f, 0) ? w16_lin(D(f, 0)) : 0;
+    struct surf d;
+    if (style == 80 || style == 81)  /* OS_BEGINNSCAN, OS_ENDNSCAN */
+        return 1;
+    if (!get_surf(dev, &d) || !pt)
+        return 0;
+    u8 rop = rop2to3(dm ? dm->rop2 : 13);
+    begin_access(&d, 0, 0, d.w, d.h);
+    switch (style) {
+    case 4:                         /* OS_SCANLINES: y, then x pairs */
+        if (br && br->style != BS_HOLLOW)
+            for (int i = 1; i + 1 < n + 1 && i < n; i++)
+                hline(&d, pt[2 * i], pt[2 * i + 1], pt[1], rop, br, clip);
+        break;
+    case 6: {                       /* OS_RECTANGLE */
+        int l = pt[0], t = pt[1], r = pt[2], b = pt[3];
+        if (br && br->style != BS_HOLLOW)
+            for (int y = t; y < b; y++)
+                hline(&d, l, r, y, rop, br, clip);
+        if (pen && pen->style != LS_NOLINE) {
+            line(&d, l, t, r - 1, t, rop, pen->color, clip);
+            line(&d, r - 1, t, r - 1, b - 1, rop, pen->color, clip);
+            line(&d, r - 1, b - 1, l, b - 1, rop, pen->color, clip);
+            line(&d, l, b - 1, l, t, rop, pen->color, clip);
+        }
+        break;
+    }
+    case 18:                        /* OS_POLYLINE */
+        if (pen && pen->style != LS_NOLINE)
+            for (int i = 0; i + 1 < n; i++)
+                line(&d, pt[2 * i], pt[2 * i + 1], pt[2 * i + 2], pt[2 * i + 3], rop, pen->color, clip);
+        break;
+    default:
+        end_access(&d);
+        return (u32)-1;             /* GDI simulates the rest */
+    }
+    end_access(&d);
+    return 1;
+}
+
+static u32 dib_pixel(struct w16frame *f)
+{
+    struct surf d;
+    int x = (s16)A(f, 10), y = (s16)A(f, 8);
+    if (!get_surf(D(f, 12), &d) || x < 0 || y < 0 || x >= d.w || y >= d.h)
+        return 0x80000000u;
+    u32 old = getpx(&d, x, y);
+    if (D(f, 0)) {
+        const struct drawmode *dm = w16_lin(D(f, 0));
+        putpx(&d, x, y, rop3(rop2to3(dm->rop2), D(f, 4), 0, old) & pxmask(d.bpp));
+    }
+    return old;
+}
+
+static u32 dib_dibtodevice(struct w16frame *f)
+{
+    /* (dev, x, y, iScan, cScans, clip, dm, bits, info, translate) */
+    struct surf d;
+    if (!get_surf(D(f, 28), &d))
+        return 0;
+    const u8 *bi = w16_lin(D(f, 4));
+    const u8 *bits = w16_lin(D(f, 8));
+    if (!bi || !bits)
+        return 0;
+    s32 w = *(const s32 *)(bi + 4), h = *(const s32 *)(bi + 8);
+    int bpp = *(const u16 *)(bi + 14), topdown = h < 0;
+    if (topdown)
+        h = -h;
+    int x0 = (s16)A(f, 26), y0 = (s16)A(f, 24), first = A(f, 22), cnt = A(f, 20);
+    const s16 *clip = D(f, 16) ? w16_lin(D(f, 16)) : 0;
+    struct surf s;
+    memset(&s, 0, sizeof s);
+    s.bpp = bpp;
+    s.w = w;
+    s.h = h;
+    s.pitch = ((w * bpp + 31) / 32) * 4;
+    s.pal = bi + *(const u32 *)bi;
+    s.ncolors = bpp <= 8 ? 1 << bpp : 0;
+    if (bpp > 8)
+        s.pal = 0;
+    s.bits = (u8 *)bits;
+    begin_access(&d, 0, 0, d.w, d.h);
+    for (int k = 0; k < cnt; k++) {
+        int sy = first + k;                     /* scan number counted from the bottom */
+        int dy = y0 + (h - 1 - sy);
+        if (topdown)
+            dy = y0 + sy;
+        if (dy < 0 || dy >= d.h || (clip && (dy < clip[1] || dy >= clip[3])))
+            continue;
+        for (int i = 0; i < w; i++) {
+            int dx = x0 + i;
+            if (dx < 0 || dx >= d.w || (clip && (dx < clip[0] || dx >= clip[2])))
+                continue;
+            u32 v = getpx(&s, i, k);
+            if (bpp <= 8)
+                v = s.pal ? rgb_to_phys(&d, s.pal[v * 4 + 2] | (u32)s.pal[v * 4 + 1] << 8 | (u32)s.pal[v * 4] << 16) : v;
+            else
+                v = rgb_to_phys(&d, phys_to_rgb(&s, v));
+            putpx(&d, dx, dy, v);
+        }
+    }
+    end_access(&d);
+    return (u32)cnt;
+}
+
+/* palette: the colour table of the screen's DIBENGINE (RGBQUADs) */
+static u8 *screen_pal(segptr dev, int *n)
+{
+    struct surf s;
+    if (!get_surf(dev ? dev : screen_pdev, &s) || !s.pal)
+        return 0;
+    *n = s.ncolors;
+    return (u8 *)s.pal;
+}
+
+static u32 setpal(u16 start, u16 n, segptr src, segptr dev, int get)
+{
+    int cnt;
+    u8 *pal = screen_pal(dev, &cnt);
+    u8 *p = w16_lin(src);
+    if (!pal || !p)
+        return 0;
+    for (int i = 0; i < n && start + i < cnt; i++) {
+        if (get)
+            memcpy(p + i * 4, pal + (start + i) * 4, 4);
+        else
+            memcpy(pal + (start + i) * 4, p + i * 4, 4);
+    }
+    return 0;
+}
+
+static u32 dib_setpal(struct w16frame *f) { return setpal(A(f, 6), A(f, 4), D(f, 0), 0, 0); }
+static u32 dib_getpal(struct w16frame *f) { return setpal(A(f, 6), A(f, 4), D(f, 0), 0, 1); }
+static u32 dib_setpal_ext(struct w16frame *f) { return setpal(A(f, 10), A(f, 8), D(f, 4), D(f, 0), 0); }
+static u32 dib_getpal_ext(struct w16frame *f) { return setpal(A(f, 10), A(f, 8), D(f, 4), D(f, 0), 1); }
+
+static u32 xlat(segptr p, int get)
+{
+    u16 *t = p ? w16_lin(p) : 0;
+    if (!t) {                       /* NULL: identity */
+        for (int i = 0; i < 256; i++)
+            pal_xlat[i] = (u16)i;
+        have_xlat = 0;
+        return 0;
+    }
+    if (get)
+        memcpy(t, pal_xlat, sizeof pal_xlat);
+    else {
+        memcpy(pal_xlat, t, sizeof pal_xlat);
+        have_xlat = 1;
+    }
+    return 0;
+}
+
+static u32 dib_setxlat(struct w16frame *f) { return xlat(D(f, 0), 0); }
+static u32 dib_getxlat(struct w16frame *f) { return xlat(D(f, 0), 1); }
+static u32 dib_setxlat_ext(struct w16frame *f) { return xlat(D(f, 4), 0); }
+static u32 dib_getxlat_ext(struct w16frame *f) { return xlat(D(f, 4), 1); }
+
+static u32 dib_inquire(struct w16frame *f)
+{
+    u16 *ci = D(f, 0) ? w16_lin(D(f, 0)) : 0;   /* CURSORINFO: x and y rates */
+    if (ci) {
+        ci[0] = 1;
+        ci[1] = 1;
+    }
+    return 4;
+}
+
+/* CreateDIBPDevice(lpInfo, lpDevice, lpBits, wFlags): a DIBENGINE header
+ * for a DIB; the result goes in EAX too */
+static u32 dib_create_pdev(struct w16frame *f)
+{
+    const u8 *bi = w16_lin(D(f, 10));
+    struct dibengine *de = w16_lin(D(f, 6));
+    segptr bits = D(f, 2);
+    if (!bi || !de)
+        return 0;
+    s32 w = *(const s32 *)(bi + 4), h = *(const s32 *)(bi + 8);
+    u16 bpp = *(const u16 *)(bi + 14);
+    memset(de, 0, sizeof *de);
+    de->type = TYPE_DIBENG;
+    de->width = (u16)w;
+    de->height = (u16)(h < 0 ? -h : h);
+    de->widthbytes = (u16)(((w * bpp + 31) / 32) * 4);
+    de->planes = 1;
+    de->bpp = (u8)bpp;
+    de->delta = de->widthbytes;
+    de->bitssel = SELOF(bits);
+    de->bitsoff = OFFOF(bits);
+    if (h > 0) {                    /* bottom-up: start at the top line */
+        de->bitsoff += (u32)(h - 1) * de->widthbytes;
+        de->delta = -(s32)de->widthbytes;
+    }
+    de->flags = A(f, 0);
+    de->version = 0x400;
+    de->bmi = D(f, 10);
+    de->pdevice = D(f, 6);
+    f->eax = sizeof *de;
+    return sizeof *de;
+}
+
+static u32 ret_one(struct w16frame *f) { (void)f; return 1; }
+static u32 ret_zero(struct w16frame *f) { (void)f; return 0; }
 
 static u32 unimpl(struct w16frame *f)
 {
@@ -12,55 +790,55 @@ static u32 unimpl(struct w16frame *f)
     return 0;
 }
 
-#define E(o, n, name) { o, n, name, unimpl, 0 }
+#define E(o, n, name, fn) { o, n, name, fn, 0 }
 
 static const struct w16entry dib_e[] = {
-    E(1, 32, "DIB_BitBlt"),
-    E(2, 12, "DIB_ColorInfo"),
-    E(3, 14, "DIB_Control"),
-    E(4, 4, "DIB_Disable"),
-    E(5, 18, "DIB_Enable"),
-    E(6, 16, "DIB_EnumDFonts"),
-    E(7, 14, "DIB_EnumObj"),
-    E(8, 28, "DIB_Output"),
-    E(9, 16, "DIB_Pixel"),
-    E(10, 18, "DIB_RealizeObject"),
-    E(11, 30, "DIB_StrBlt"),
-    E(12, 14, "DIB_ScanLR"),
-    E(13, 12, "DIB_DeviceMode"),
-    E(14, 40, "DIB_ExtTextOut"),
-    E(15, 24, "DIB_GetCharWidth"),
-    E(16, 14, "DIB_DeviceBitmap"),
-    E(17, 28, "DIB_FastBorder"),
-    E(18, 12, "DIB_SetAttribute"),
-    E(19, 26, "DIB_DibBlt"),
-    E(20, 0, "DIB_CreateDIBitmap"),
-    E(21, 32, "DIB_DibToDevice"),
-    E(22, 8, "DIB_SetPalette"),
-    E(23, 8, "DIB_GetPalette"),
-    E(24, 4, "DIB_SetPaletteTranslate"),
-    E(25, 4, "DIB_GetPaletteTranslate"),
-    E(26, 12, "DIB_UpdateColors"),
-    E(27, 40, "DIB_StretchBlt"),
-    E(28, 50, "DIB_StretchDIBits"),
-    E(29, 16, "DIB_SelectBitmap"),
-    E(30, 16, "DIB_BitmapBits"),
-    E(101, 4, "DIB_Inquire"),
-    E(102, 8, "DIB_SetCursorExt"),
-    E(103, 8, "DIB_MoveCursorExt"),
-    E(104, 4, "DIB_CheckCursorExt"),
-    E(105, 14, "DIB_BeginAccess"),
-    E(106, 6, "DIB_EndAccess"),
-    E(300, 14, "CreateDIBPDevice"),
-    E(400, 22, "DIB_RealizeObjectExt"),
-    E(401, 30, "DIB_DibBltExt"),
-    E(402, 18, "DIB_EnumObjExt"),
-    E(403, 48, "DIB_ExtTextOutExt"),
-    E(404, 16, "DIB_UpdateColorsExt"),
-    E(405, 12, "DIB_SetPaletteExt"),
-    E(406, 12, "DIB_GetPaletteExt"),
-    E(407, 8, "DIB_SetPaletteTranslateExt"),
-    E(408, 8, "DIB_GetPaletteTranslateExt"),
+    E(1, 32, "DIB_BitBlt", dib_bitblt),
+    E(2, 12, "DIB_ColorInfo", dib_colorinfo),
+    E(3, 14, "DIB_Control", dib_control),
+    E(4, 4, "DIB_Disable", dib_disable),
+    E(5, 18, "DIB_Enable", dib_enable),
+    E(6, 16, "DIB_EnumDFonts", ret_one),
+    E(7, 14, "DIB_EnumObj", ret_one),
+    E(8, 28, "DIB_Output", dib_output),
+    E(9, 16, "DIB_Pixel", dib_pixel),
+    E(10, 18, "DIB_RealizeObject", dib_realize),
+    E(11, 30, "DIB_StrBlt", unimpl),
+    E(12, 14, "DIB_ScanLR", unimpl),
+    E(13, 12, "DIB_DeviceMode", ret_one),
+    E(14, 40, "DIB_ExtTextOut", unimpl),
+    E(15, 24, "DIB_GetCharWidth", unimpl),
+    E(16, 14, "DIB_DeviceBitmap", ret_zero),
+    E(17, 28, "DIB_FastBorder", ret_zero),
+    E(18, 12, "DIB_SetAttribute", ret_zero),
+    E(19, 26, "DIB_DibBlt", unimpl),
+    E(20, 0, "DIB_CreateDIBitmap", ret_zero),
+    E(21, 32, "DIB_DibToDevice", dib_dibtodevice),
+    E(22, 8, "DIB_SetPalette", dib_setpal),
+    E(23, 8, "DIB_GetPalette", dib_getpal),
+    E(24, 4, "DIB_SetPaletteTranslate", dib_setxlat),
+    E(25, 4, "DIB_GetPaletteTranslate", dib_getxlat),
+    E(26, 12, "DIB_UpdateColors", ret_zero),
+    E(27, 40, "DIB_StretchBlt", unimpl),
+    E(28, 50, "DIB_StretchDIBits", unimpl),
+    E(29, 16, "DIB_SelectBitmap", ret_one),
+    E(30, 16, "DIB_BitmapBits", unimpl),
+    E(101, 4, "DIB_Inquire", dib_inquire),
+    E(102, 8, "DIB_SetCursorExt", ret_zero),
+    E(103, 8, "DIB_MoveCursorExt", ret_zero),
+    E(104, 4, "DIB_CheckCursorExt", ret_zero),
+    E(105, 14, "DIB_BeginAccess", ret_zero),
+    E(106, 6, "DIB_EndAccess", ret_zero),
+    E(300, 14, "CreateDIBPDevice", dib_create_pdev),
+    E(400, 22, "DIB_RealizeObjectExt", dib_realize_ext),
+    E(401, 30, "DIB_DibBltExt", unimpl),
+    E(402, 18, "DIB_EnumObjExt", ret_one),
+    E(403, 48, "DIB_ExtTextOutExt", unimpl),
+    E(404, 16, "DIB_UpdateColorsExt", ret_zero),
+    E(405, 12, "DIB_SetPaletteExt", dib_setpal_ext),
+    E(406, 12, "DIB_GetPaletteExt", dib_getpal_ext),
+    E(407, 8, "DIB_SetPaletteTranslateExt", dib_setxlat_ext),
+    E(408, 8, "DIB_GetPaletteTranslateExt", dib_getxlat_ext),
 };
 
 const struct w16builtin w16_dibeng = { "DIBENG", dib_e, sizeof dib_e / sizeof dib_e[0] };

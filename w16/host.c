@@ -242,7 +242,7 @@ EXPORT u16 WINAPI W16_LoadModule(const char *path)
 {
     if (init())
         return 0;
-    struct w16mod *m = w16_load(path);
+    struct w16mod *m = w16_open(path);
     return m ? m->hmod : 0;
 }
 

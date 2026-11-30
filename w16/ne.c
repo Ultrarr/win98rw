@@ -430,6 +430,19 @@ static struct w16mod *load_import(const char *name, const char *dir)
     return w16_load(path);
 }
 
+/* a module by name (loaded or built in, as LoadLibrary takes "KERNEL"),
+ * or else a file to load */
+struct w16mod *w16_open(const char *path)
+{
+    for (const char *p = path; *p; p++)
+        if (*p == '.' || *p == '\\' || *p == '/' || *p == ':')
+            return w16_load(path);
+    struct w16mod *m = w16_find(path);
+    if (m)
+        return m;
+    return w16_builtin(path) ? builtin_mod(path) : w16_load(path);
+}
+
 struct w16mod *w16_load(const char *path)
 {
     u32 len = 0;

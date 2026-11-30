@@ -233,11 +233,33 @@ accelerator). The minidriver fills this header in its `Enable`; memory
 bitmaps the engine makes itself (`CreateDIBPDevice`, `DIB_BitmapBits`,
 `DIB_DeviceBitmap`) carry the same header.
 
-Our DIBENG (next step) is 32-bit C behind the stubs: it reads the
+Our DIBENG (`w16/dibeng.c`) is 32-bit C behind the stubs: it reads the
 16:16 pointers it is given through the selectors' bases and draws into
-flat memory, reusing GDI32's drawing code where the formats match. A BUSY
-bit in `deFlags` makes the engine fail the call so that GDI retries later
-(**(verify)** how GDI treats it; we are GDI, so our choice).
+flat memory. A BUSY bit in `deFlags` makes the engine fail the call so
+that GDI retries later (**(verify)** how GDI treats it; we are GDI, so
+our choice). What it does so far:
+
+- `CreateDIBPDevice(lpInfo, lpDevice, lpBits, wFlags)` fills a
+  DIBENGINE header for a DIB; a bottom-up DIB (positive height) gets
+  the address of its top line and a negative delta. Returns the header
+  size (30h) in DX:AX and EAX.
+- `DIB_Enable` with InquireInfo completes the minidriver's GDIINFO
+  (PDEVICE size 30h and the drawing capability words) and returns 6Eh;
+  with EnableDevice it records the screen PDEVICE.
+- `DIB_RealizeObject` for pens and brushes (solid, hatched, pattern;
+  the DDK brush layout), `DIB_ColorInfo` (RGB <-> physical colour for
+  every depth; palettized modes by nearest entry of the colour table),
+  `DIB_BitBlt` with all 256 ROP3 codes, overlapping copies, mono <->
+  colour conversion, `DIB_Output` (scan lines, rectangle, polyline;
+  -1 for the rest so that GDI simulates them), `DIB_Pixel`,
+  `DIB_DibToDevice`, palette and palette translate functions.
+- Every access to a minidriver's surface goes between its
+  `deBeginAccess` and `deEndAccess`.
+- Not yet: text (`ExtTextOut`, `StrBlt`, `GetCharWidth`), `DibBlt`,
+  stretching, `BitmapBits`, the software cursor.
+
+`W16TEST` checks CreateDIBPDevice, ColorInfo, RealizeObject, Output and
+BitBlt on a memory DIB.
 
 ## 6. The display driver's entry points
 
@@ -336,5 +358,12 @@ copy, kept outside the repository:
   same DIBENG set and KERNEL 47, 50, 88, 127, 170, 174, 175, 176, 184,
   185, 186, 187, 189, 190, 195, 230. Its LibMain reads five profile
   values, then calls the VDD with EAX = 85h (VDD_GET_DISPLAY_CONFIG),
-  EBX = 0Ah and faults (#GP): our DPMI host does not yet return a
-  protected mode VDD entry for `INT 2Fh` AX=1684h. Next step.
+  EBX = 0Ah (see [vdd.md](vdd.md)).
+- `FRAMEBUF.DRV`'s `Enable(EnableDevice)`, after allocating a selector
+  (INT 31h 0000h, base and limit 0..1FFFh), issues two software
+  interrupts: INT 10h AX=6F00h BX=0 (the Video7 / HP extended BIOS
+  installation check in RBIL) and INT 10h AX=1203h BX=5506h (RBIL: ATI
+  "get mode table" for mode 3), then returns 0 without calling DIBENG.
+  On QEMU's standard VGA BIOS neither answers. What it expects to find
+  is to be learnt (**(verify)**: the DDK's notes on the generic frame
+  buffer driver).

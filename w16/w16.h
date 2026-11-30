@@ -8,6 +8,7 @@
 #define W16_H
 
 #include "../w32/lib/mini.h"
+typedef signed int s32;
 
 #define W16_MAXMOD 16
 #define W16_MAXSEG 32
@@ -75,6 +76,7 @@ u16 w16_thunk_sel(void);
 
 /* ne.c */
 struct w16mod *w16_load(const char *path);
+struct w16mod *w16_open(const char *path);
 struct w16mod *w16_find(const char *name);
 struct w16mod *w16_by_handle(u16 h);
 segptr w16_proc(struct w16mod *m, u16 ord);
