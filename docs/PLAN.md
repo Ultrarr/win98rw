@@ -111,18 +111,13 @@ drivers and games can be used as compatibility tests early.
       loaded together
 - [ ] Rare VMTEST hang on Pentium III (about 1 in 50 boots): a VM loops
       inside SeaBIOS's stack switch (F000:D3D2, IF=0)
-- [x] Built-in VXDLDR (27h: LoadDevice, UnloadDevice, GetDeviceList;
-      files are looked up as given, then in the kernel's directory and its
-      SYSTEM, IOSUBSYS and SYSTEM\IOSUBSYS) and V86MMGR (6: version and the
-      translation buffer state). Semaphores, profile queries that answer
-      "not set" (the caller keeps its default), _GetPhysPageInfo, 64 KiB of
-      temporary V86 data during init, INT 2Fh AX=1690h answers "none".
-      With INT13.VXD the Windows 98 IOS.VXD now gets through its first
-      stage, then reads Win98 IO.SYS's own tables (the 1690h driver chain
-      and DOS data at List of Lists + 1328h). Another DOS has not got
-      them, so IOS is not loaded: block devices stay with DOS and the BIOS
-      in V86 mode (Windows 98's "compatibility mode"), which is all DOS
-      games need. A built-in IOS for VCACHE/IFSMGR/VFAT is a later step.
+- [ ] VXDLDR (27h), V86MMGR (6), semaphores, _GetPhysPageInfo and the
+      temporary V86 data area: the first version was removed because the
+      session that wrote it had looked at disassembled Windows 98 drivers.
+      They are being written again under the clean-room procedure in
+      [CLEANROOM.md](CLEANROOM.md). Until then IOS.VXD and the drivers that
+      need it are not supported: block devices stay with DOS and the BIOS
+      in V86 mode, which is all DOS games need.
 - [x] Configuration as in Windows 98: `SYSTEM.INI` (Get_Profile_String,
       _Decimal/Hex_Int, _Boolean, _Fixed_Point, Get_Next_Profile_String;
       `[386Enh] device=` loads static VxDs) and the registry, kept as a

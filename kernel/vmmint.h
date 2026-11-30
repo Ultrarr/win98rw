@@ -46,7 +46,6 @@ void vpicd_services(void);
 void vdmad_services(void);
 void configmg_services(void);
 void configmg_boot(struct ddb *const *devs, const char *const *files, u32 n);
-struct ddb *vmm_load_device(const char *name, int init, u32 *err);
 u32 vmm_read_file(const char *path, u32 *len);  /* through DOS into frames */
 
 /* config.c: SYSTEM.INI and the registry */

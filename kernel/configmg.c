@@ -792,9 +792,6 @@ void configmg_boot(struct ddb *const *devs, const char *const *files, u32 n)
         for (u32 i = 0; i < n && !dd; i++)
             if (same_file(rdrv, files[i]))
                 dd = devs[i];
-        u32 err = 0;
-        if (!dd)
-            dd = vmm_load_device(rdrv, 1, &err);
         kprintf("configmg: %s: driver %s (registry)%s\n", d->id, rdrv, dd ? "" : ", not loaded");
         if (dd)
             start_node(d, dd, rdrv);
