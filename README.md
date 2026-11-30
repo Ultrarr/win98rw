@@ -57,6 +57,7 @@ testing in 86Box and on real hardware.
 | `kernel/` | Kernel (`W98RW.SYS`): C and NASM, GCC for i486 |
 | `tests/` | DOS test programs run in QEMU (V86, XMS, PIC, DPMI, VMs, VxD, sound, Win32) and `TESTVXD.VXD`; `host/` unit tests, `drivers/` a test INF |
 | `common/` | Registry (`SYSTEM.REG`, REGEDIT4 text) and INI files, shared by the kernel and the tools |
+| `tools/control/` | `CONTROL.EXE`: control panel (display, sound, mouse, drivers) |
 | `tools/drvinst/` | `DRVINST.EXE`: installs drivers from Windows 95/98 INF files |
 | `w32/` | Win32 layer: `W32RUN.COM`, our `KERNEL32.DLL` and `MSVCRT.DLL` (MinGW) |
 | `apps/fm/` | `FM.EXE`, the two-panel file manager used instead of Explorer |

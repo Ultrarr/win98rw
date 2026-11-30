@@ -79,6 +79,12 @@ C:\WINDOWS\INF\*.INF`), положить его вместе с `SB16.VXD` в о
 строка `configmg: ROOT\*PNPB003\0000 started by SB16.VXD`, затем
 `SBTEST /V` даёт `SBTEST: PASS`.
 
+То же самое делает панель управления `CONTROL.EXE` (страница Drivers:
+путь к INF, Read INF, выбрать устройство, Install). Там же страницы
+Display (режим экрана), Sound (звуковое устройство по умолчанию) и Mouse
+(скорость, двойной щелчок, левша). Она лежит на `interactive.img`, но
+окно откроется только когда в win98rw появятся USER32/GDI32.
+
 ## Win32
 
 После тестов на `interactive.img` выполняется `W32RUN W32TEST`: это

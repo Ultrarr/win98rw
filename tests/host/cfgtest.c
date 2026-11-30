@@ -9,6 +9,7 @@
 #include "../../common/reg.h"
 #include "../../common/ini.h"
 #include "../../tools/drvinst/install.h"
+#include "../../tools/control/settings.h"
 
 static int fails;
 
@@ -201,6 +202,47 @@ static void test_install(const char *dir, const char *inf_src, const char *vxd)
     free(f);
 }
 
+/* the control panel's settings on the registry test_install left */
+static void test_settings(const char *dir)
+{
+    char win[300];
+    snprintf(win, sizeof win, "%s/win/", dir);
+    CHECK(cpl_load(win) == 1);
+    struct cpl_display d;
+    cpl_get_display(&d);
+    CHECK(d.w == 640 && d.h == 480 && d.bpp == 8);
+    struct cpl_mouse m;
+    cpl_get_mouse(&m);
+    CHECK(m.speed == 1 && m.dblclick == 500 && !m.swap);
+    char snd[96];
+    cpl_get_sound(snd, sizeof snd);
+    CHECK(!snd[0]);
+    struct cpl_dev dv[8];
+    int n = cpl_devices(dv, 8, "media");
+    CHECK(n == 2);
+    CHECK(n >= 1 && streq(dv[0].id, "ROOT\\*PNPB003\\0000") && streq(dv[0].file, "testvxd.vxd") &&
+          streq(dv[0].key, "MEDIA\\0000") && streq(dv[0].desc, "win98rw test sound device"));
+    CHECK(cpl_devices(dv, 8, "Display") == 0 && cpl_devices(dv, 8, 0) == 2 && cpl_devices(dv, 1, 0) == 1);
+
+    d.w = 800; d.h = 600; d.bpp = 16;
+    cpl_set_display(&d);
+    m.speed = 2; m.dblclick = 350; m.swap = 1;
+    cpl_set_mouse(&m);
+    cpl_set_sound("win98rw test sound device");
+    CHECK(cpl_save(win) == 0);
+    CHECK(cpl_load(win) == 1);
+    cpl_get_display(&d);
+    CHECK(d.w == 800 && d.h == 600 && d.bpp == 16);
+    CHECK(streq(reg_str(reg_open_path("HKEY_LOCAL_MACHINE\\Config\\0001\\Display\\Settings", 0), "Resolution"), "800,600"));
+    cpl_get_mouse(&m);
+    CHECK(m.speed == 2 && m.dblclick == 350 && m.swap);
+    CHECK(streq(reg_str(reg_open_path("HKEY_USERS\\.DEFAULT\\Control Panel\\Mouse", 0), "MouseThreshold2"), "12"));
+    cpl_get_sound(snd, sizeof snd);
+    CHECK(streq(snd, "win98rw test sound device"));
+    /* the drivers survived the round trip */
+    CHECK(cpl_devices(dv, 8, 0) == 2);
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 4) {
@@ -210,6 +252,7 @@ int main(int argc, char **argv)
     test_reg();
     test_ini();
     test_install(argv[1], argv[2], argv[3]);
+    test_settings(argv[1]);
     printf("CFGTEST: %s\n", fails ? "FAIL" : "PASS");
     return fails != 0;
 }
