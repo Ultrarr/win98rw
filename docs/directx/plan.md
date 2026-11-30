@@ -303,12 +303,27 @@ disassembled (our choice, see README). The display case is by far the
 largest piece of work in this whole plan, because Windows 98 display
 drivers are 16-bit GDI drivers.
 
-**Recommendation:** first our own drivers for the core chips (stages DX-5
-and DX-7: four 2D chips and two 3D chips), and decide on native display
-driver hosting after DX-7, when we know how far our drivers got. Sound
-VxD hosting is smaller and can come earlier if the DS-XG microcode cannot
-be distributed (then the Yamaha VxD, which the user installs, does the
-loading).
+**Decision (Egor, 2026-11-30): start now, in parallel** with stages
+DX-2 to DX-7, not after them. Order inside this stage:
+
+1. Win16 loader and the KERNEL/USER/GDI entry points a display `.DRV`
+   imports (only those; observed from the driver's import table, which is
+   allowed as observation of its interface).
+2. VDD (device 0Ah) with the mini-VDD registration interface and VFLATD,
+   from the DDK documentation, written as a clean-room specification in
+   `docs/cleanroom/` first.
+3. Our DIB engine with DIBENG's documented interface; GDI32 draws through
+   the hosted driver when one is installed.
+4. The DirectDraw escapes and `ddrawi.h` structures, so `DDRAW.DLL` can
+   use the vendor HAL (and the vendor's 32-bit HAL DLL).
+5. First targets: the Windows 98 driver for QEMU's Cirrus 5446 (testable
+   in CI locally, never committed), then the ATI Rage Mobility and Radeon
+   M6 drivers on the laptops.
+
+Our own drivers (DX-5, DX-7) remain: they are smaller, faster and needed
+where no Windows 98 driver exists. Sound VxD hosting is smaller and can
+come earlier if the DS-XG microcode cannot be distributed (then the
+Yamaha VxD, which the user installs, does the loading).
 
 ## Order and dependencies
 
@@ -325,7 +340,8 @@ DX-1 (identity, stubs, test harness, call logger)
 ```
 
 DX-2, DX-3 and DX-4 are independent and can run in parallel threads once
-DX-0 and DX-1 are in.
+DX-0 and DX-1 are in. DX-10 (native driver hosting) runs in parallel from
+the start; it needs DeviceIoControl and the Win16 loader, not DX-1.
 
 ## What comes from Wine
 
@@ -349,8 +365,7 @@ reused code.
 
 ## Open questions for Egor
 
-1. Native Windows 98 driver hosting (stage DX-10): now, after DX-7, or
-   never. Recommendation above: after DX-7.
+1. (Answered 2026-11-30: native driver hosting starts now, in parallel.)
 2. The game list per stage: which games he owns and wants first; they
    become the manual checks of each stage.
 3. CD audio (MCI CDAudio) in scope? Many games of the period play their
