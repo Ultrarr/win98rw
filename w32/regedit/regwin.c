@@ -18,9 +18,13 @@
  * one, as there is no rename call in the Win32 registry API. Everything
  * goes through ADVAPI32, so the change is in the running registry at once.
  *
+ * The menu, the dialogs and the strings are resources in English and
+ * Russian (regedit.rc), picked by the user's language.
+ *
  * REGEDIT /T runs a self-test: it drives the window with a timer (new key,
  * values of each type, modify, rename, export, delete, import) and checks
- * each step through the registry API; it prints REGEDIT: PASS.
+ * each step through the registry API, not through the strings, so it works
+ * in either language; it prints REGEDIT: PASS.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <stdio.h>
 #include <stdlib.h>
@@ -60,6 +64,63 @@ static const char *const roots[] = {
     "HKEY_CLASSES_ROOT", "HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE",
     "HKEY_USERS", "HKEY_CURRENT_CONFIG", "HKEY_DYN_DATA",
 };
+
+/* -------------------------------------------------------------- strings */
+
+/* a string of regedit.rc; the last few stay valid */
+static const char *T(UINT id)
+{
+    static char sbuf[6][300];
+    static int next;
+    char *b = sbuf[next++ % 6];
+    if (LoadStringA(inst, id, b, sizeof sbuf[0]) <= 0)
+        snprintf(b, sizeof sbuf[0], "#%u", id);
+    return b;
+}
+
+/* The menu from its MENU template (FindResource takes the user's
+ * language). Read here rather than with LoadMenuA so that the item text
+ * goes through the ANSI code page: USER32's template reader keeps only the
+ * low byte of each character, which loses Cyrillic. */
+static const WORD *menu_items(HMENU m, const WORD *p)
+{
+    for (;;) {
+        WORD f = *p++, id = 0;
+        if (!(f & MF_POPUP))
+            id = *p++;
+        const WCHAR *ws = (const WCHAR *)p;
+        int len = 0;
+        while (ws[len])
+            len++;
+        p += len + 1;
+        char text[256];
+        int k = len ? WideCharToMultiByte(CP_ACP, 0, ws, len, text, sizeof text - 1, NULL, NULL) : 0;
+        text[k > 0 ? k : 0] = 0;
+        UINT fl = f & ~(MF_END | MF_POPUP);
+        if (f & MF_POPUP) {
+            HMENU sub = CreatePopupMenu();
+            p = menu_items(sub, p);
+            AppendMenuA(m, fl | MF_POPUP | MF_STRING, (UINT_PTR)sub, text);
+        } else if (!len && !id && !fl)
+            AppendMenuA(m, MF_SEPARATOR, 0, NULL);
+        else
+            AppendMenuA(m, fl | MF_STRING, id, text);
+        if (f & MF_END)
+            return p;
+    }
+}
+
+static HMENU load_menu(int id)
+{
+    HRSRC r = FindResourceA(inst, MAKEINTRESOURCEA(id), (LPCSTR)RT_MENU);
+    const WORD *t = r ? (const WORD *)LockResource(LoadResource(inst, r)) : NULL;
+    if (!t || t[0] != 0)                /* only the plain MENU format */
+        return LoadMenuA(inst, MAKEINTRESOURCEA(id));
+    HMENU m = CreateMenu();
+    if (m)
+        menu_items(m, (const WORD *)((const BYTE *)(t + 2) + t[1]));
+    return m;
+}
 
 /* ------------------------------------------------------------ registry */
 
@@ -161,14 +222,14 @@ static void message(const char *text, UINT icon)
         printf("REGEDIT: %s\n", text);
         return;
     }
-    MessageBoxA(mainwnd, text, "Registry Editor", MB_OK | icon);
+    MessageBoxA(mainwnd, text, T(IDS_TITLE), MB_OK | icon);
 }
 
 static int confirm(const char *text)
 {
     if (testing)
         return 1;
-    return MessageBoxA(mainwnd, text, "Confirm Delete", MB_YESNO | MB_ICONQUESTION) == IDYES;
+    return MessageBoxA(mainwnd, text, T(IDS_CONFIRM), MB_YESNO | MB_ICONQUESTION) == IDYES;
 }
 
 /* ----------------------------------------------------------------- tree */
@@ -187,7 +248,7 @@ static void tree_insert(int at, int depth, const char *path)
     n->open = 0;
     strcpy(n->path, path);
     n->kids = depth == 0 ? 1 : has_subkeys(path);
-    const char *label = depth == 0 ? "My Computer" : last_part(path);
+    const char *label = depth == 0 ? T(IDS_MYCOMPUTER) : last_part(path);
     int i = (int)SendMessageA(tree, LB_INSERTSTRING, at, (LPARAM)label);
     if (i < 0)
         free(n);
@@ -352,7 +413,7 @@ static void format_data(DWORD type, const BYTE *d, DWORD len, char *out, size_t 
         DWORD v = *(const DWORD *)d;
         snprintf(out, cap, "0x%08lx (%lu)", (unsigned long)v, (unsigned long)v);
     } else if (!len) {
-        snprintf(out, cap, "(zero-length binary value)");
+        snprintf(out, cap, "%s", T(IDS_ZEROBIN));
     } else {
         for (DWORD i = 0; i < len && o + 8 < cap; i++)
             o += (size_t)snprintf(out + o, cap - o, i ? " %02x" : "%02x", d[i]);
@@ -382,11 +443,11 @@ static void vals_add(const char *name, DWORD type, const BYTE *d, DWORD len, int
     v->unset = unset;
     strcpy(v->name, name);
     if (unset)
-        strcpy(disp, "(value not set)");
+        snprintf(disp, sizeof disp, "%s", T(IDS_NOTSET));
     else
         format_data(type, d, len, disp, sizeof disp);
     v->disp = _strdup(disp);
-    int i = (int)SendMessageA(vals, LB_ADDSTRING, 0, (LPARAM)(*name ? name : "(Default)"));
+    int i = (int)SendMessageA(vals, LB_ADDSTRING, 0, (LPARAM)(*name ? name : T(IDS_DEFAULT)));
     SendMessageA(vals, LB_SETITEMDATA, i, (LPARAM)v);
 }
 
@@ -396,7 +457,7 @@ static int cmp_vrec(const void *a, const void *b) { return _stricmp(((const stru
 static void set_status(void)
 {
     struct node *n = cur_node();
-    snprintf(status, sizeof status, "My Computer%s%s", n && *n->path ? "\\" : "", n ? n->path : "");
+    snprintf(status, sizeof status, "%s%s%s", T(IDS_MYCOMPUTER), n && *n->path ? "\\" : "", n ? n->path : "");
     RECT r;
     GetClientRect(mainwnd, &r);
     r.top = r.bottom - STATUS_H;
@@ -493,7 +554,7 @@ static INT_PTR CALLBACK dlg_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
             SetWindowTextA(d, g->title);
         if (g->label)
             SetDlgItemTextA(d, IDC_DATALABEL, g->label);
-        SetDlgItemTextA(d, IDC_NAME, *g->name ? g->name : "(Default)");
+        SetDlgItemTextA(d, IDC_NAME, *g->name ? g->name : T(IDS_DEFAULT));
         SetDlgItemTextA(d, IDC_DATA, g->data);
         if (GetDlgItem(d, IDC_HEX))
             CheckRadioButton(d, IDC_HEX, IDC_DEC, g->dword_hex ? IDC_HEX : IDC_DEC);
@@ -593,32 +654,32 @@ static void modify(void)
             char *e;
             DWORD x = (DWORD)strtoul(g.data, &e, g.dword_hex ? 16 : 10);
             if (*e || !*g.data)
-                message("The value data is not a number.", MB_ICONEXCLAMATION);
+                message(T(IDS_NOT_NUMBER), MB_ICONEXCLAMATION);
             else
                 r = RegSetValueExA(k, v->name, 0, REG_DWORD, (BYTE *)&x, 4);
         }
     } else if (type == REG_SZ || type == REG_EXPAND_SZ) {
-        g.title = "Edit String";
+        g.title = T(IDS_EDIT_STRING);
         snprintf(g.data, sizeof g.data, "%.*s", (int)(len && !buf[len - 1] ? len - 1 : len), (char *)buf);
         if (run_dialog(IDD_EDIT, &g))
             r = RegSetValueExA(k, v->name, 0, type, (BYTE *)g.data, (DWORD)strlen(g.data) + 1);
     } else {
-        g.title = "Edit Binary Value";
-        g.label = "Value data (hex bytes):";
+        g.title = T(IDS_EDIT_BINARY);
+        g.label = T(IDS_BINARY_LABEL);
         format_data(REG_BINARY, buf, len < 600 ? len : 600, g.data, sizeof g.data);
         if (!len)
             g.data[0] = 0;
         if (run_dialog(IDD_EDIT, &g)) {
             int nb = parse_hex(g.data, buf, sizeof buf);
             if (nb < 0)
-                message("The value data must be hex bytes like 01 02 ff.", MB_ICONEXCLAMATION);
+                message(T(IDS_NOT_HEX), MB_ICONEXCLAMATION);
             else
                 r = RegSetValueExA(k, v->name, 0, type, buf, (DWORD)nb);
         }
     }
     close_key(k);
     if (r)
-        message("Cannot edit the value: error writing the value's contents.", MB_ICONSTOP);
+        message(T(IDS_CANNOT_EDIT), MB_ICONSTOP);
     show_values_sel(g.name);
 }
 
@@ -630,7 +691,7 @@ static void rename_value(void)
     if (!n || !v || !*v->name)
         return;
     strcpy(from, v->name);
-    if (!ask("Rename Value", "New name:", from, to, sizeof to) || !strcmp(to, from))
+    if (!ask(T(IDS_RENAME_VALUE), T(IDS_NEW_NAME), from, to, sizeof to) || !strcmp(to, from))
         return;
     HKEY k = open_path(n->path);
     DWORD type, len = sizeof buf;
@@ -640,9 +701,9 @@ static void rename_value(void)
         r = RegSetValueExA(k, to, 0, type, buf, len);
     close_key(k);
     if (r == ERROR_ALREADY_EXISTS)
-        message("Cannot rename the value: a value with that name already exists.", MB_ICONSTOP);
+        message(T(IDS_VALUE_EXISTS), MB_ICONSTOP);
     else if (r)
-        message("Cannot rename the value.", MB_ICONSTOP);
+        message(T(IDS_CANNOT_RENAME_VALUE), MB_ICONSTOP);
     show_values_sel(r ? from : to);
 }
 
@@ -654,10 +715,10 @@ static void rename_key(void)
     if (!n || n->depth < 2 || p < 0)
         return;
     const char *from = last_part(n->path);
-    if (!ask("Rename Key", "New name:", from, to, sizeof to) || !strcmp(to, from))
+    if (!ask(T(IDS_RENAME_KEY), T(IDS_NEW_NAME), from, to, sizeof to) || !strcmp(to, from))
         return;
     if (strchr(to, '\\')) {
-        message("Cannot rename the key: a key name cannot contain a backslash.", MB_ICONSTOP);
+        message(T(IDS_KEY_BACKSLASH), MB_ICONSTOP);
         return;
     }
     HKEY parent = open_path(node_at(p)->path), src = NULL, dst = NULL, t;
@@ -698,9 +759,9 @@ static void rename_key(void)
     }
     close_key(parent);
     if (r == ERROR_ALREADY_EXISTS)
-        message("Cannot rename the key: a key with that name already exists.", MB_ICONSTOP);
+        message(T(IDS_KEY_EXISTS), MB_ICONSTOP);
     else if (r)
-        message("Cannot rename the key.", MB_ICONSTOP);
+        message(T(IDS_CANNOT_RENAME_KEY), MB_ICONSTOP);
     snprintf(path, sizeof path, "%s\\%s", node_at(p)->path, r ? from : to);
     reread(p);
     select_path(path);
@@ -713,13 +774,13 @@ static void delete_item(void)
         struct val *v = cur_val();
         if (!n || !v || v->unset)
             return;
-        if (!confirm("Are you sure you want to delete this value?"))
+        if (!confirm(T(IDS_DELETE_VALUE)))
             return;
         HKEY k = open_path(n->path);
         LONG r = k ? RegDeleteValueA(k, v->name) : ERROR_BADKEY;
         close_key(k);
         if (r)
-            message("Cannot delete the value.", MB_ICONSTOP);
+            message(T(IDS_CANNOT_DELETE_VALUE), MB_ICONSTOP);
         show_values();
         return;
     }
@@ -727,13 +788,13 @@ static void delete_item(void)
     struct node *n = node_at(i);
     if (!n || n->depth < 2 || p < 0)
         return;
-    if (!confirm("Are you sure you want to delete this key and all of its subkeys?"))
+    if (!confirm(T(IDS_DELETE_KEY)))
         return;
     HKEY parent = open_path(node_at(p)->path);
     LONG r = parent ? RegDeleteKeyA(parent, last_part(n->path)) : ERROR_BADKEY;
     close_key(parent);
     if (r)
-        message("Cannot delete the key.", MB_ICONSTOP);
+        message(T(IDS_CANNOT_DELETE_KEY), MB_ICONSTOP);
     reread(p);
     select_key(r ? find_child(p, last_part(n->path)) : p);
 }
@@ -742,14 +803,15 @@ static void new_key(void)
 {
     int i = cursel(tree);
     struct node *n = node_at(i);
-    char name[64], path[1024];
+    char name[100], path[1024];
     if (!n || !n->depth)
         return;
     HKEY k = open_path(n->path), c;
     if (!k)
         return;
+    const char *fmt = T(IDS_NEW_KEY);
     for (int j = 1;; j++) {
-        snprintf(name, sizeof name, "New Key #%d", j);
+        snprintf(name, sizeof name, fmt, j);
         if (RegOpenKeyA(k, name, &c) != ERROR_SUCCESS)
             break;
         RegCloseKey(c);
@@ -759,7 +821,7 @@ static void new_key(void)
         RegCloseKey(c);
     close_key(k);
     if (r) {
-        message("Cannot create the key.", MB_ICONSTOP);
+        message(T(IDS_CANNOT_CREATE_KEY), MB_ICONSTOP);
         return;
     }
     snprintf(path, sizeof path, "%s\\%s", n->path, name);
@@ -772,14 +834,15 @@ static void new_key(void)
 static void new_value(DWORD type)
 {
     struct node *n = cur_node();
-    char name[64];
+    char name[100];
     if (!n || !n->depth)
         return;
     HKEY k = open_path(n->path);
     if (!k)
         return;
+    const char *fmt = T(IDS_NEW_VALUE);
     for (int j = 1;; j++) {
-        snprintf(name, sizeof name, "New Value #%d", j);
+        snprintf(name, sizeof name, fmt, j);
         if (RegQueryValueExA(k, name, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
             break;
     }
@@ -789,7 +852,7 @@ static void new_value(DWORD type)
            : RegSetValueExA(k, name, 0, REG_BINARY, (const BYTE *)"", 0);
     close_key(k);
     if (r) {
-        message("Cannot create the value.", MB_ICONSTOP);
+        message(T(IDS_CANNOT_CREATE_VALUE), MB_ICONSTOP);
         return;
     }
     show_values_sel(name);
@@ -803,14 +866,13 @@ static void export_file(void)
 {
     struct node *n = cur_node();
     char file[MAX_PATH], msg[400];
-    if (!ask("Export Registry File", n && n->depth ? "Export the selected branch to the file:"
-                                                   : "Export the whole registry to the file:", "", file, sizeof file))
+    if (!ask(T(IDS_EXPORT), T(n && n->depth ? IDS_EXPORT_BRANCH : IDS_EXPORT_ALL), "", file, sizeof file))
         return;
     if (!strchr(file, '.'))
         strcat(file, ".REG");
     FILE *f = fopen(file, "wb");
     if (!f) {
-        snprintf(msg, sizeof msg, "Cannot create %s.", file);
+        snprintf(msg, sizeof msg, T(IDS_CANNOT_CREATE_FILE), file);
         message(msg, MB_ICONSTOP);
         return;
     }
@@ -823,7 +885,7 @@ static void export_file(void)
             if (!strcmp(roots[k], "HKEY_LOCAL_MACHINE") || !strcmp(roots[k], "HKEY_USERS"))
                 r = rt_export(roots[k], &o, !strcmp(roots[k], "HKEY_LOCAL_MACHINE"));
     if (fclose(f) || r) {
-        snprintf(msg, sizeof msg, "Cannot export to %s (error %ld).", file, (long)r);
+        snprintf(msg, sizeof msg, T(IDS_CANNOT_EXPORT), file, (long)r);
         message(msg, MB_ICONSTOP);
     }
 }
@@ -831,11 +893,11 @@ static void export_file(void)
 static void import_file(void)
 {
     char file[MAX_PATH], msg[400];
-    if (!ask("Import Registry File", "Import the .REG file:", "", file, sizeof file))
+    if (!ask(T(IDS_IMPORT), T(IDS_IMPORT_LABEL), "", file, sizeof file))
         return;
     FILE *f = fopen(file, "rb");
     if (!f) {
-        snprintf(msg, sizeof msg, "Cannot import %s: error opening the file.", file);
+        snprintf(msg, sizeof msg, T(IDS_CANNOT_OPEN), file);
         message(msg, MB_ICONSTOP);
         return;
     }
@@ -849,9 +911,9 @@ static void import_file(void)
     int e = ok ? rt_import(t, (unsigned)sz, &line) : 1;
     free(t);
     if (e)
-        snprintf(msg, sizeof msg, "Cannot import %s: %d error(s), the first in line %u.", file, e, line);
+        snprintf(msg, sizeof msg, T(IDS_IMPORT_ERRORS), file, e, line);
     else
-        snprintf(msg, sizeof msg, "The information in %s has been successfully entered into the registry.", file);
+        snprintf(msg, sizeof msg, T(IDS_IMPORTED), file);
     refresh();
     message(msg, e ? MB_ICONSTOP : MB_ICONINFORMATION);
 }
@@ -893,8 +955,7 @@ static void command(int id)
         break;
     case IDM_REFRESH: refresh(); break;
     case IDM_ABOUT:
-        message("win98rw Registry Editor\n\nThe registry is in SYSTEM.DAT and USER.DAT\nnext to W98RW.SYS.",
-                MB_ICONINFORMATION);
+        message(T(IDS_ABOUT), MB_ICONINFORMATION);
         break;
     }
 }
@@ -1024,7 +1085,7 @@ static void draw_item(const DRAWITEMSTRUCT *di)
     RECT t = r;
     t.left += 22;
     t.right = r.left + name_w - 4;
-    draw_text(dc, *v->name ? v->name : "(Default)", t, sel, focus);
+    draw_text(dc, *v->name ? v->name : T(IDS_DEFAULT), t, sel, focus);
     t.left = r.left + name_w + 2;
     t.right = r.right;
     SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
@@ -1056,7 +1117,7 @@ static void paint(void)
     SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
     /* the value list's column headers */
     RECT h = { split + GAP, 0, split + GAP + name_w, HEAD_H };
-    const char *cols[2] = { "Name", "Data" };
+    const char *cols[2] = { T(IDS_COL_NAME), T(IDS_COL_DATA) };
     for (int i = 0; i < 2; i++) {
         FillRect(dc, &h, GetSysColorBrush(COLOR_BTNFACE));
         DrawEdge(dc, &h, EDGE_RAISED, BF_RECT);
@@ -1338,8 +1399,8 @@ int regwin_main(int test)
     wc.lpszClassName = "RegEdit_RegEdit";
     if (!RegisterClassA(&wc))
         return -1;
-    HMENU menu = LoadMenuA(inst, MAKEINTRESOURCEA(IDR_MENU));
-    mainwnd = CreateWindowExA(0, wc.lpszClassName, "Registry Editor", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
+    HMENU menu = load_menu(IDR_MENU);
+    mainwnd = CreateWindowExA(0, wc.lpszClassName, T(IDS_TITLE), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
                               CW_USEDEFAULT, 600, 420, NULL, menu, inst, NULL);
     if (!mainwnd)
         return -1;

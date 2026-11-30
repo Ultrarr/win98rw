@@ -253,6 +253,71 @@ static void test_settings(const char *dir)
     CHECK(cpl_devices(dv, 8, 0) == 2);
 }
 
+/* the language page: interface language, layout switching, Preload list */
+static void test_lang(const char *dir)
+{
+    char win[300];
+    snprintf(win, sizeof win, "%s/win/", dir);
+    CHECK(cpl_load(win) == 1);
+    struct cpl_lang l;
+    cpl_get_lang(&l);           /* nothing in the registry: an American system */
+    CHECK(l.langid == 0x409 && l.hotkey == CPL_ALTSHIFT && !l.russian && l.acp == 1252 && l.oemcp == 437);
+
+    l.langid = 0x419;
+    l.hotkey = CPL_CTRLSHIFT;
+    l.russian = 1;
+    CHECK(cpl_set_lang(&l) == 1);       /* the code page had to change */
+    CHECK(cpl_save(win) == 0);
+    CHECK(cpl_load(win) == 1);
+    memset(&l, 0, sizeof l);
+    cpl_get_lang(&l);
+    CHECK(l.langid == 0x419 && l.hotkey == CPL_CTRLSHIFT && l.russian && l.acp == 1251 && l.oemcp == 866);
+    CHECK(streq(reg_str(reg_open_path("HKEY_USERS\\.DEFAULT\\Control Panel\\International", 0), "Locale"), "00000419"));
+    struct rkey *pre = reg_open_path("HKEY_USERS\\.DEFAULT\\Keyboard Layout\\Preload", 0);
+    CHECK(streq(reg_str(pre, "1"), "00000409") && streq(reg_str(pre, "2"), "00000419") && !reg_value(pre, "3"));
+    CHECK(streq(reg_str(reg_open_path("HKCU\\Keyboard Layout\\Toggle", 0), "Hotkey"), "2"));
+    CHECK(streq(reg_str(reg_open_path("HKLM\\System\\CurrentControlSet\\Control\\Nls\\CodePage", 0), "ACP"), "1251"));
+    CHECK(cpl_set_lang(&l) == 0);       /* again: 1251 already, nothing doubled */
+    CHECK(streq(reg_str(pre, "2"), "00000419") && !reg_value(pre, "3"));
+
+    /* English, no switching key, no Russian layout: the code page stays */
+    l.langid = 0x409;
+    l.hotkey = CPL_NOKEY;
+    l.russian = 0;
+    CHECK(cpl_set_lang(&l) == 0);
+    CHECK(cpl_save(win) == 0);
+    CHECK(cpl_load(win) == 1);
+    cpl_get_lang(&l);
+    CHECK(l.langid == 0x409 && l.hotkey == CPL_NOKEY && !l.russian && l.acp == 1251);
+    pre = reg_open_path("HKCU\\Keyboard Layout\\Preload", 0);
+    CHECK(streq(reg_str(pre, "1"), "00000409") && !reg_value(pre, "2"));
+    CHECK(streq(reg_str(reg_open_path("HKCU\\Control Panel\\International", 0), "Locale"), "00000409"));
+
+    /* other layouts keep their order, gaps close; Russian goes last */
+    reg_set_str(pre, "1", "00000419");
+    reg_set_str(pre, "3", "00000407");
+    reg_set_str(reg_open_path("HKCU\\Keyboard Layout\\Toggle", 0), "Hotkey", "9");
+    cpl_get_lang(&l);
+    CHECK(l.russian && l.hotkey == CPL_ALTSHIFT);
+    l.russian = 0;
+    cpl_set_lang(&l);
+    CHECK(streq(reg_str(pre, "1"), "00000407") && !reg_value(pre, "2") && !reg_value(pre, "3"));
+    l.russian = 1;
+    cpl_set_lang(&l);
+    CHECK(streq(reg_str(pre, "1"), "00000407") && streq(reg_str(pre, "2"), "00000419") && !reg_value(pre, "3"));
+    /* only Russian taken away: English is put in */
+    reg_delete_value(pre, "1");
+    reg_set_str(pre, "1", "00000419");
+    reg_delete_value(pre, "2");
+    l.russian = 0;
+    cpl_set_lang(&l);
+    CHECK(streq(reg_str(pre, "1"), "00000409") && !reg_value(pre, "2"));
+    /* a Russian locale written another way */
+    reg_set_str(reg_open_path("HKCU\\Control Panel\\International", 0), "Locale", "419");
+    cpl_get_lang(&l);
+    CHECK(l.langid == 0x419);
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 4) {
@@ -263,6 +328,7 @@ int main(int argc, char **argv)
     test_ini();
     test_install(argv[1], argv[2], argv[3]);
     test_settings(argv[1]);
+    test_lang(argv[1]);
     printf("CFGTEST: %s\n", fails ? "FAIL" : "PASS");
     return fails != 0;
 }
