@@ -11,7 +11,8 @@ struct tss {
 } PACKED;
 
 static struct tss tss __attribute__((aligned(16)));
-static u64 gdt[9];
+#define GDT_FIRST_FREE 16           /* entries from here are for VxDs */
+static u64 gdt[64];
 static u64 idt[256];
 extern const u32 isr_table[256];
 
@@ -35,6 +36,26 @@ void io_trap(u16 port, int trap)
 void gdt_set(int idx, u64 desc)
 {
     gdt[idx] = desc;
+}
+
+/* A GDT selector for a VxD (_Allocate_GDT_Selector); 0 if none left. */
+u16 gdt_alloc(u64 desc)
+{
+    for (u32 i = GDT_FIRST_FREE; i < sizeof gdt / sizeof gdt[0]; i++)
+        if (!gdt[i]) {
+            gdt[i] = desc;
+            return (u16)(i << 3 | ((desc >> 45) & 3));
+        }
+    return 0;
+}
+
+int gdt_free(u16 sel)
+{
+    u32 i = sel >> 3;
+    if (i < GDT_FIRST_FREE || i >= sizeof gdt / sizeof gdt[0] || !gdt[i] || (sel & 4))
+        return 0;
+    gdt[i] = 0;
+    return 1;
 }
 
 void tss_set_esp0(u32 esp0)

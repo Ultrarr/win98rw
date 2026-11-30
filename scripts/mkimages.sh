@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Makes two 1.44 MB boot floppies from the FreeDOS base:
-#   build/test.img        AUTOEXEC runs W98RW /T and V86TEST /T (QEMU only)
+#   build/test.img        AUTOEXEC runs W98RW /T and the tests with /T (QEMU
+#                         only, with a Sound Blaster 16: BLASTER is set)
 #   build/interactive.img AUTOEXEC runs W98RW and V86TEST, then the FreeCOM
 #                         prompt keeps running inside VM 1 (86Box, real hardware)
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 b="$root/build"
 fd="$b/freedos"
-tests=("$b/V86TEST.COM" "$b/XMSTEST.COM" "$b/PICTEST.COM" "$b/DPMITEST.COM" "$b/VMTEST.COM" "$b/VXDTEST.COM" "$b/TESTVXD.VXD")
+tests=("$b/V86TEST.COM" "$b/XMSTEST.COM" "$b/PICTEST.COM" "$b/DPMITEST.COM" "$b/VMTEST.COM" "$b/VXDTEST.COM" "$b/SBTEST.COM" "$b/TESTVXD.VXD")
 for f in "$fd/boot.img" "$fd/COMMAND.COM" "$b/W98RW.COM" "$b/W98RW.SYS" "$b/DONE.COM" "$b/NEWVM.COM" "${tests[@]}"; do
     [[ -f "$f" ]] || { echo "Missing $f" >&2; exit 1; }
 done
@@ -24,8 +25,8 @@ mk() { # image autoexec-lines...
     mcopy -o -i "$img" "$tmp/FDCONFIG.SYS" "$tmp/AUTOEXEC.BAT" "$fd/COMMAND.COM" \
         "$b/W98RW.COM" "$b/W98RW.SYS" "${tests[@]}" ::/
 }
-mk "$b/test.img" '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'V86TEST /T' 'XMSTEST /T' 'PICTEST /T' 'DPMITEST /T' 'VMTEST /T' 'VXDTEST /T' 'DONE'
+mk "$b/test.img" '@ECHO OFF' 'SET BLASTER=A220 I5 D1 H5 P330 T6' 'W98RW /T TESTVXD.VXD' 'V86TEST /T' 'XMSTEST /T' 'PICTEST /T' 'DPMITEST /T' 'VMTEST /T' 'VXDTEST /T' 'SBTEST /T' 'SBTEST /T /V' 'DONE'
 mcopy -o -i "$b/test.img" "$b/DONE.COM" ::/
-mk "$b/interactive.img" '@ECHO OFF' 'W98RW TESTVXD.VXD' 'IF ERRORLEVEL 1 GOTO END' 'V86TEST' 'XMSTEST' 'PICTEST' 'DPMITEST' 'VMTEST' 'VXDTEST' ':END'
+mk "$b/interactive.img" '@ECHO OFF' 'W98RW TESTVXD.VXD' 'IF ERRORLEVEL 1 GOTO END' 'V86TEST' 'XMSTEST' 'PICTEST' 'DPMITEST' 'VMTEST' 'VXDTEST' 'SBTEST' ':END'
 mcopy -o -i "$b/interactive.img" "$b/NEWVM.COM" ::/
 mdir -i "$b/interactive.img" ::/

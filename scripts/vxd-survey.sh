@@ -3,6 +3,8 @@
 # lists what happened: loaded, failed init, crashed or hung, and the VMM
 # services it asked for that we do not have yet.
 #   scripts/vxd-survey.sh DIR [VXD...]
+# QEMU_EXTRA adds QEMU options (QEMU_EXTRA="-device sb16"); BLASTER, when
+# set, is set in DOS too, so the kernel builds a Sound Blaster device node.
 # DIR holds VxD files from a licensed Windows 98 install. They are only
 # copied into a temporary image here: never commit them or upload them.
 set -uo pipefail
@@ -17,11 +19,13 @@ for v in "${names[@]}"; do
     img="$tmp/try.img"
     cp "$b/test.img" "$img"
     mcopy -o -i "$img" "$dir/$v" ::/
-    printf '@ECHO OFF\r\nW98RW /T %s\r\nDONE\r\n' "$v" > "$tmp/AUTOEXEC.BAT"
+    { printf '@ECHO OFF\r\n'
+      [[ -n ${BLASTER:-} ]] && printf 'SET BLASTER=%s\r\n' "$BLASTER"
+      printf 'W98RW /T %s\r\nDONE\r\n' "$v"; } > "$tmp/AUTOEXEC.BAT"
     mcopy -o -i "$img" "$tmp/AUTOEXEC.BAT" ::/
     timeout 20 qemu-system-i386 -cpu pentium3 -m 64 -display none -no-reboot -nic none \
         -monitor none -serial none -debugcon "file:$tmp/log" \
-        -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+        -device isa-debug-exit,iobase=0xf4,iosize=0x01 ${QEMU_EXTRA:-} \
         -drive "file=$img,format=raw,if=floppy,snapshot=on" -boot a >/dev/null 2>&1
     if grep -q PANIC "$tmp/log"; then st=CRASH
     elif ! grep -q 'ALL TESTS DONE' "$tmp/log"; then st=HANG
@@ -29,5 +33,5 @@ for v in "${names[@]}"; do
     elif grep -q '1 VxD(s) running' "$tmp/log"; then st=RUNNING
     else st=NOT-LOADED; fi
     echo "$st $v"
-    grep -E 'not implemented|not available|not loaded|PANIC|le: .*: [a-z]' "$tmp/log" | grep -v 'objects,' | sed 's/^/    /'
+    grep -E 'not implemented|not available|not loaded|PANIC|le: .*: [a-z]|configmg: .*(started|take)' "$tmp/log" | grep -v 'objects,' | sed 's/^/    /'
 done
