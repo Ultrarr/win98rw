@@ -61,6 +61,7 @@ testing in 86Box and on real hardware.
 | `w32/` | Win32 layer: `W32RUN.COM`, our `KERNEL32.DLL` and `MSVCRT.DLL` (MinGW) |
 | `tools/newvm/` | `NEWVM.COM`: start a command or shell in a new DOS VM |
 | `tools/mkvxd.py` | Turns a linked ELF file into an LE VxD (for our own VxDs) |
+| `shell/` | Desktop shell `SHELL.EXE`: desktop, taskbar, Start menu (`SHELL.INI`) |
 | `tools/w32probe/` | Win32 probe for memory and boot measurements |
 | `scripts/` | FreeDOS base, image creation, QEMU tests, host packages |
 | `docs/PLAN.md` | Project plan and progress |

@@ -21,7 +21,7 @@ CFLAGS := -m32 -march=i486 -mtune=pentium -O2 -std=gnu11 -Wall -Wextra -Werror \
 KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vpicd.o configmg.o config.o vxdcall.o console.o lib.o) \
 	$(B)/kernel/reg.o $(B)/kernel/ini.o
 
-all: images $(B)/W32PROBE.EXE
+all: images $(B)/W32PROBE.EXE $(B)/SHELL.EXE
 
 $(B)/W98RW.COM: loader/w98rw.asm
 	@mkdir -p $(B)
@@ -131,6 +131,15 @@ $(B)/host/cfgtest: tests/host/cfgtest.c $(filter-out tools/drvinst/main.c,$(DRVS
 
 hosttest: $(B)/host/cfgtest $(B)/TESTVXD.VXD
 	$(B)/host/cfgtest $(B)/host/scratch tests/drivers/TESTDRV.INF $(B)/TESTVXD.VXD
+
+# Desktop shell: an ordinary Win32 GUI program, no C runtime (shell/)
+$(B)/SHELL.EXE: shell/shell.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -s -nostdlib \
+		-ffreestanding -fno-builtin -fno-asynchronous-unwind-tables -e _start@0 \
+		-Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 -Wl,--minor-os-version,0 \
+		-Wl,--disable-dynamicbase -Wl,--no-insert-timestamp -o $@ $< -lkernel32 -luser32 -lgdi32
+	cp shell/SHELL.INI $(B)/SHELL.INI
 
 $(B)/freedos/boot.img:
 	bash scripts/freedos.sh

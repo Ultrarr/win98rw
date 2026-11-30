@@ -168,3 +168,17 @@ drivers and games can be used as compatibility tests early.
 - [ ] Control panel (`CONTROL.EXE` on our USER32): display mode, sound,
       mouse, drivers (DRVINST from a dialog); ADVAPI32 registry functions
       on SYSTEM.REG
+
+### Shell
+
+- [x] `SHELL.EXE` (`shell/`): desktop with shortcuts, taskbar with a Start
+      button, task buttons and a clock. An ordinary Win32 GUI program (about
+      15 KB, imports only KERNEL32, USER32 and GDI32, no C runtime). Start
+      menu, desktop shortcuts and startup programs come from `SHELL.INI`.
+      No CPU while idle: task buttons follow shell hook messages
+      (`RegisterShellHookWindow`, polling once a second only without it), the
+      clock wakes once a minute. Window classes `Progman` and `Shell_TrayWnd`
+      as in Windows 95/98. Tested under Wine; runs on win98rw once USER32/
+      GDI32, menus and CreateProcess are in
+- [ ] Program icons from the EXE's resources, notification area
+      (Shell_NotifyIcon for Winamp), Russian labels (Пуск) with a CP1251 font
