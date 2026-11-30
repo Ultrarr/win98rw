@@ -41,11 +41,12 @@ static struct regs *cur_frame;      /* the running VM's client registers */
 static u32 svc_tab[NSVC];           /* VMM service entry points */
 static u8 svc_seen[(NSVC + 7) / 8];
 
-#define MAX_VXDS 32
+#define MAX_VXDS 64
 static struct ddb *devs[MAX_VXDS];
 static u32 ndevs;
 int vmm_active;
 int vmm_trace;                  /* log VxD calls into DOS (test mode) */
+static int link_trace;          /* W98RW_TRACE=1: log every dynalink */
 
 static u32 handle(struct vm *v) { return (u32)cbs[v->id - 1]; }
 static struct vmcb *cb(struct vm *v) { return (struct vmcb *)cbs[v->id - 1]; }
@@ -544,7 +545,10 @@ static void build_services(void)
 struct slot { u32 id, addr; struct slot *next; };
 static struct slot *slots;
 
-static struct ddb *const builtins[] = { &vpicd_ddb, &vdmad_ddb, &configmg_ddb, &mmdevldr_ddb };
+static struct ddb vxdldr_ddb = { .req_device = 0x27, .name = "VXDLDR  " };
+static struct ddb v86mmgr_ddb = { .req_device = 0x06, .name = "V86MMGR " };
+static struct ddb *const builtins[] = { &vpicd_ddb, &vdmad_ddb, &configmg_ddb, &mmdevldr_ddb,
+                                        &vxdldr_ddb, &v86mmgr_ddb };
 
 void vmm_builtin(struct ddb *d, u32 *tab, u32 n, const struct builtin_svc *s, u32 ns)
 {
@@ -601,6 +605,11 @@ void vmm_int20(struct regs *r)
     if (at < KBASE || peek8(at) != 0xCD || peek8(at + 1) != 0x20)
         panic("vmm: INT 20h at %p is not a dynalink", at);
     u32 *slot = service_slot(id);
+    if (link_trace) {
+        u32 dev = id >> 16, n = id & 0x7FFF;
+        kprintf("vmm: link %x.%x%s%s at %p\n", dev, n, dev == 1 && n < NSVC ? " " : "",
+                dev == 1 && n < NSVC ? vmm_svc_name[n] : "", at);
+    }
     poke8(at, 0xFF);
     poke8(at + 1, (id & 0x8000) ? 0x25 : 0x15);
     poke32(at + 2, (u32)slot);
@@ -671,6 +680,13 @@ static void v86_api_entry(struct regs *r)
  * point, or 0:0. */
 int vmm_int2f(struct regs *r)
 {
+    if ((u16)r->eax == 0x1690 && vmm_active) {
+        /* IO.SYS's chain of real-mode block drivers for IOS: DOS 7 only.
+         * CF = 1 tells IOS there is none. */
+        v86_iret(r);
+        r->eflags |= 1;
+        return 1;
+    }
     if ((u16)r->eax != 0x1684 || !vmm_active)
         return 0;
     struct ddb *d = dev_by_id(r->ebx & 0xFFFF);
@@ -1228,12 +1244,22 @@ static u32 c_alloc_global_v86(u32 n, u32 flags)
     return a;
 }
 
+/* Above the loader's 32 KiB buffer (which Exec_VxD_Int uses) the
+ * loader's memory block is free until init ends: up to 64 KiB there. */
 static u32 c_alloc_temp_v86(u32 n, u32 flags)
 {
-    (void)flags;
-    if (n > 0x8000 || !boot.temp_seg)
+    if (!boot.temp_seg || init_state >= 0x40000000u)
         return 0;
-    return (u32)boot.temp_seg << 4;
+    u32 seg = boot.temp_seg + 0x800u;
+    u32 top = peek16(((u32)boot.rm_cs << 4) + 2);  /* PSP: end of our block */
+    if (n > 0x10000 || top <= seg || ((top - seg) << 4) < n) {
+        kprintf("vmm: _Allocate_Temp_V86_Data_Area: %u bytes not available\n", n);
+        return 0;
+    }
+    if (flags & 1)
+        for (u32 i = 0; i < n; i++)
+            poke8((seg << 4) + i, 0);
+    return seg << 4;
 }
 static void c_free_temp_v86(void) { }
 
@@ -1447,8 +1473,352 @@ static u32 c_sprintf(char *buf, const char *fmt, ...)
 
 static u32 c_vsprintf(char *buf, const char *fmt, va_list ap) { return (u32)vsnprintf(buf, 0x10000, fmt, ap); }
 
+/* ------------------------------------------- profile, semaphores, misc */
+
+/* Get_Profile_*: there is no SYSTEM.INI yet, so every value is "not
+ * found" (CF and ZF set), and the caller keeps its default in EAX/EDX. */
+static void s_profile_none(struct sregs *f) { f->eflags |= EFL_CF | EFL_ZF; }
+
+/* Semaphores. A VxD runs to completion here (one thread per VM, no
+ * preemption in ring 0), so waiting cannot block: a wait on an empty
+ * semaphore is logged and goes on. */
+#define SEM_MAGIC 0x6D655373u      /* 'sSem' */
+struct sem { u32 magic; s32 tokens; };
+
+static struct sem *sem_of(u32 h)
+{
+    struct sem *m = (struct sem *)h;
+    return h >= KBASE && heap_size(m) == sizeof *m && m->magic == SEM_MAGIC ? m : NULL;
+}
+
+static void s_sem_create(struct sregs *f)
+{
+    struct sem *m = heap_alloc(sizeof *m, 0);
+    SETF(f, EFL_CF, !m);
+    if (m) {
+        m->magic = SEM_MAGIC;
+        m->tokens = (s32)f->ecx;
+        f->eax = (u32)m;
+    }
+}
+
+static void s_sem_destroy(struct sregs *f)
+{
+    struct sem *m = sem_of(f->eax);
+    if (m) {
+        m->magic = 0;
+        heap_free(m);
+    }
+    f->eflags &= ~EFL_CF;
+}
+
+static void s_sem_wait(struct sregs *f)
+{
+    struct sem *m = sem_of(f->eax);
+    if (m && m->tokens-- <= 0)
+        kprintf("vmm: Wait_Semaphore %p would block (no other thread here)\n", f->eax);
+}
+
+static void s_sem_signal(struct sregs *f)
+{
+    struct sem *m = sem_of(f->eax);
+    if (m)
+        m->tokens++;
+}
+
+/* _GetPhysPageInfo(page, n, flags): we report no memory to ask about
+ * (IOS asks whether there is RAM above 16 MiB to avoid double buffers). */
+static u32 c_phys_page_info(u32 page, u32 n, u32 flags) { (void)page; (void)n; (void)flags; return 0; }
+
+/* ----------------------------------------- loading VxDs at run time */
+
+/* INT 21h in VM 1 through Exec_VxD_Int; CF -> nonzero */
+static int dos21(u32 *eax, u32 *ebx, u32 *ecx, u32 *edx)
+{
+    struct { struct sregs s; u32 vec; } x;
+    memset(&x, 0, sizeof x);
+    x.s.eax = *eax; x.s.ebx = *ebx; x.s.ecx = *ecx; x.s.edx = *edx;
+    x.vec = 0x21;
+    s_exec_vxd_int(&x.s);
+    *eax = x.s.eax; *ebx = x.s.ebx; *ecx = x.s.ecx; *edx = x.s.edx;
+    return (x.s.eflags & EFL_CF) != 0;
+}
+
+/* Reads a whole file through DOS into frames; *len = its size. */
+static u32 read_file(const char *path, u32 *len)
+{
+    u32 ax = 0x3D00, bx = 0, cx = 0, dx = (u32)path;
+    if (dos21(&ax, &bx, &cx, &dx))
+        return 0;
+    u32 h = ax & 0xFFFF;
+    ax = 0x4202; bx = h; cx = 0; dx = 0;
+    u32 size = dos21(&ax, &bx, &cx, &dx) ? 0 : (dx & 0xFFFF) << 16 | (ax & 0xFFFF);
+    u32 phys = size && size < (4u << 20) ? frame_alloc_contig((size + 4095) / 4096) : 0;
+    u32 got = 0;
+    if (phys) {
+        ax = 0x4200; bx = h; cx = 0; dx = 0;
+        dos21(&ax, &bx, &cx, &dx);
+        while (got < size) {
+            u32 want = size - got > 0x7000 ? 0x7000 : size - got;
+            ax = 0x3F00; bx = h; cx = want; dx = (u32)P2V(phys) + got;
+            if (dos21(&ax, &bx, &cx, &dx) || !(ax & 0xFFFF))
+                break;
+            got += ax & 0xFFFF;
+        }
+    }
+    ax = 0x3E00; bx = h; cx = 0; dx = 0;
+    dos21(&ax, &bx, &cx, &dx);
+    if (phys && got != size) {
+        frame_free_contig(phys, (size + 4095) / 4096);
+        phys = 0;
+    }
+    *len = size;
+    return phys;
+}
+
+static struct le_image *dyn_img[MAX_VXDS];
+static const char *dev_file[MAX_VXDS];
+static u8 dev_dyn[MAX_VXDS];        /* 1 dynamic, 2 loaded by VXDLDR (initialised) */
+
+static int name_eq(const char *a, const char *b)
+{
+    while (*a && (*a & 0xDF) == (*b & 0xDF)) a++, b++;
+    return !*a && !*b;
+}
+
+static const char *base_name(const char *p)
+{
+    const char *b = p;
+    for (; *p; p++)
+        if (*p == '\\' || *p == ':' || *p == '/')
+            b = p + 1;
+    return b;
+}
+
+/* VXDLDR_LoadDevice: finds the file (as given, then in the kernel's
+ * directory and its SYSTEM and IOSUBSYS subdirectories), loads it and,
+ * with init, sends Sys_Dynamic_Device_Init. 0 and *err on failure. */
+struct ddb *vmm_load_device(const char *name, int init, u32 *err)
+{
+    const char *bn = base_name(name);
+    for (u32 i = 0; i < ndevs; i++)
+        if (dev_file[i] && name_eq(dev_file[i], bn))
+            return devs[i];             /* already loaded */
+    static const char *const sub[] = { "", "SYSTEM\\", "IOSUBSYS\\", "SYSTEM\\IOSUBSYS\\" };
+    char path[160];
+    u32 len = 0, phys = 0;
+    for (u32 k = 0; k <= 4 && !phys; k++) {
+        u32 n = 0;
+        if (k == 0) {
+            for (const char *p = name; *p && n < sizeof path - 1; p++) path[n++] = *p;
+        } else {
+            for (const char *p = config_dir; *p && n < sizeof path - 1; p++) path[n++] = *p;
+            for (const char *p = sub[k - 1]; *p && n < sizeof path - 1; p++) path[n++] = *p;
+            for (const char *p = bn; *p && n < sizeof path - 1; p++) path[n++] = *p;
+        }
+        path[n] = 0;
+        phys = read_file(path, &len);
+    }
+    if (!phys) {
+        kprintf("vmm: VXDLDR: %s not found\n", name);
+        *err = 3;                       /* VXDLDR_ERR_FILE_OPEN_ERROR */
+        return NULL;
+    }
+    struct le_image *img = heap_alloc(sizeof *img, 1);
+    char *file = heap_alloc(13, 1);
+    int ok = img && file && le_load(P2V(phys), len, bn, img);
+    frame_free_contig(phys, (len + 4095) / 4096);
+    if (!ok) {
+        heap_free(img);
+        heap_free(file);
+        *err = 6;                       /* VXDLDR_ERR_BAD_DEVICE_FILE */
+        return NULL;
+    }
+    for (u32 i = 0; i < 12 && bn[i]; i++)
+        file[i] = bn[i];
+    struct ddb *d = (struct ddb *)img->ddb;
+    if ((d->req_device && dev_by_id(d->req_device)) || ndevs >= MAX_VXDS) {
+        kprintf("vmm: VXDLDR: %s: device %x is already there\n", bn, d->req_device);
+        le_unload(img);
+        heap_free(img);
+        heap_free(file);
+        *err = 5;                       /* VXDLDR_ERR_DUPLICATE_DEVICE */
+        return NULL;
+    }
+    kprintf("vmm: VXDLDR: %.8s from %s, id %x\n", d->name, path, d->req_device);
+    u32 k = ndevs++;
+    devs[k] = d;
+    dyn_img[k] = img;
+    dev_file[k] = file;
+    dev_dyn[k] = 2;
+    if (init && !control(d, 0x1B, handle(&vms[0]), 0, 0, 0)) {
+        kprintf("vmm: VXDLDR: %.8s refused Sys_Dynamic_Device_Init\n", d->name);
+        ndevs--;
+        le_unload(img);
+        heap_free(img);
+        heap_free(file);
+        *err = 7;                       /* VXDLDR_ERR_DEVICE_REFUSED */
+        return NULL;
+    }
+    return d;
+}
+
+/* VXDLDR_UnloadDevice by id (or by name if id is FFFFh) */
+int vmm_unload_device(u32 id, const char *name)
+{
+    for (u32 i = 0; i < ndevs; i++) {
+        if (!dyn_img[i])
+            continue;
+        if (id != 0xFFFF ? devs[i]->req_device != id : !(name && dev_file[i] && name_eq(dev_file[i], base_name(name))))
+            continue;
+        if (!control(devs[i], 0x1C, handle(&vms[0]), 0, 0, 0))
+            return 9;                   /* VXDLDR_ERR_DEVICE_UNLOADABLE */
+        le_unload(dyn_img[i]);
+        heap_free(dyn_img[i]);
+        for (u32 j = i; j + 1 < ndevs; j++) {
+            devs[j] = devs[j + 1];
+            dyn_img[j] = dyn_img[j + 1];
+            dev_file[j] = dev_file[j + 1];
+            dev_dyn[j] = dev_dyn[j + 1];
+        }
+        ndevs--;
+        return 0;
+    }
+    return 8;                           /* VXDLDR_ERR_NO_SUCH_DEVICE */
+}
+
+/* ------------------------------------------------------------- VXDLDR */
+
+/* struct DeviceInfo (vxdldr.inc), packed */
+struct __attribute__((packed)) devinfo {
+    u32 next;
+    u8 load_count;
+    u32 ddb;
+    u16 id;
+    u32 name, signature, obj_count, obj_info, v86_api, pm_api;
+    u8 init_count;
+};
+static struct devinfo *dinfo;
+
+static void ldr_version(struct sregs *f)
+{
+    f->eax = 0x0400;
+    f->eflags &= ~EFL_CF;
+}
+
+static void ldr_load(struct sregs *f)
+{
+    const char *name = (const char *)f->edx;
+    u32 err = 0;
+    struct ddb *d = vmm_load_device(name, f->eax & 1, &err);
+    if (!d) {
+        f->eax = err;
+        f->eflags |= EFL_CF;
+        return;
+    }
+    struct devinfo *i = dinfo;
+    while (i && i->ddb != (u32)d)
+        i = (struct devinfo *)i->next;
+    if (!i && (i = heap_alloc(sizeof *i, 1))) {
+        memset(i, 0, sizeof *i);
+        i->ddb = (u32)d;
+        i->id = d->req_device;
+        i->name = (u32)d->name;
+        i->signature = 0x444C5856;  /* "VXLD" */
+        i->next = (u32)dinfo;
+        dinfo = i;
+    }
+    if (i)
+        i->load_count++;
+    f->eax = (u32)d;
+    f->edx = (u32)i;
+    f->eflags &= ~EFL_CF;
+}
+
+static void ldr_unload(struct sregs *f)
+{
+    u32 id = f->ebx & 0xFFFF;
+    const char *name = (const char *)f->edx;
+    int r = vmm_unload_device(id, id == 0xFFFF ? name : NULL);
+    if (!r)
+        for (struct devinfo *i = dinfo, *prev = NULL; i; prev = i, i = (struct devinfo *)i->next)
+            if (i->id == id || (id == 0xFFFF && name && name_eq((const char *)i->name, name))) {
+                if (prev)
+                    prev->next = i->next;
+                else
+                    dinfo = (struct devinfo *)i->next;
+                heap_free(i);
+                break;
+            }
+    f->eax = r;
+    SETF(f, EFL_CF, r);
+}
+
+static void ldr_ok(struct sregs *f) { f->eflags &= ~EFL_CF; }
+
+static void ldr_list(struct sregs *f)
+{
+    f->eax = (u32)dinfo;
+    f->eflags &= ~EFL_CF;
+}
+
+/* ------------------------------------------------------------ V86MMGR */
+
+static void v86m_version(struct sregs *f)
+{
+    f->eax = 0x0400;
+    f->eflags &= ~EFL_CF;
+}
+
+/* The translation buffer: a page from the resident V86 pool (the
+ * loader's temporary buffer while that is empty). */
+static u32 xlat_lin, xlat_size;
+static void v86m_xlat_state(struct sregs *f)
+{
+    if (!xlat_lin) {
+        xlat_size = 0x1000;
+        xlat_lin = c_alloc_global_v86(xlat_size, 1);
+        if (!xlat_lin && boot.temp_seg)
+            xlat_lin = (u32)boot.temp_seg << 4, xlat_size = 0x8000;
+    }
+    f->eax = xlat_lin >> 4;         /* V86 segment */
+    f->ecx = 0;                     /* bytes in use */
+    f->edx = xlat_size;
+    f->esi = xlat_lin;
+    f->eflags &= ~EFL_CF;
+}
+
+static void v86m_set_state(struct sregs *f) { f->eflags &= ~EFL_CF; }
+
+static void builtin_more(void)
+{
+    static u32 ldr_tab[0x10], v86m_tab[0x20];
+    static const struct builtin_svc ls[] = {
+        { 0, ldr_version }, { 1, ldr_load }, { 2, ldr_unload }, { 3, ldr_ok },
+        { 4, ldr_ok }, { 5, ldr_list },
+    };
+    vmm_builtin(&vxdldr_ddb, ldr_tab, 0x10, ls, sizeof ls / sizeof ls[0]);
+    static const struct builtin_svc vs[] = {
+        { 0, v86m_version }, { 0x0A, v86m_xlat_state }, { 0x0B, v86m_set_state },
+    };
+    vmm_builtin(&v86mmgr_ddb, v86m_tab, 0x20, vs, sizeof vs / sizeof vs[0]);
+}
+
 static void register_more(void)
 {
+    builtin_more();
+    reg(0x25, s_sem_create);
+    reg(0x26, s_sem_destroy);
+    reg(0x27, s_sem_wait);
+    reg(0x28, s_sem_signal);
+    reg(0x131, s_sem_signal);       /* Signal_Semaphore_No_Switch */
+    reg(0xAB, s_profile_none);      /* Get_Profile_Decimal_Int */
+    reg(0xAD, s_profile_none);      /* Get_Profile_Fixed_Point */
+    reg(0xAF, s_profile_none);      /* Get_Profile_Hex_Int */
+    reg(0xB1, s_profile_none);      /* Get_Profile_Boolean */
+    reg(0xB3, s_profile_none);      /* Get_Profile_String */
+    reg(0xB4, s_profile_none);      /* Get_Next_Profile_String */
+    creg(0x15D, c_phys_page_info);
     creg(0x7A, c_build_desc);
     creg(0x76, c_alloc_gdt);
     creg(0x77, c_free_gdt);
@@ -1549,13 +1919,13 @@ void vmm_init(struct regs *init)
 {
     static struct le_image img[MAX_VXDS];
     static char files[MAX_VXDS][13];
-    static const char *fileof[MAX_VXDS];
-    static u8 dyn[MAX_VXDS];
     u32 n = boot.vxd_count;
     cur_frame = init;
     vmm_trace = boot.testmode;
     if (!n)
         return;
+    const char *tr = vmm_getenv("W98RW_TRACE");
+    link_trace = tr && *tr == '1';
     build_services();
     register_more();
     vpicd_services();
@@ -1574,8 +1944,16 @@ void vmm_init(struct regs *init)
             continue;
         struct ddb *d = (struct ddb *)img[ndevs].ddb;
         u32 id = d->req_device;
-        if (id == 3 || id == 4 || id == 0x33 || id == 0x44A) {
+        if (id == 3 || id == 4 || id == 6 || id == 0x27 || id == 0x33 || id == 0x44A) {
             kprintf("vmm: %.8s is built into the kernel, not loaded\n", d->name);
+            le_unload(&img[ndevs]);
+            continue;
+        }
+        if (id == 0x10) {
+            /* IOS reads Win98 IO.SYS's own tables (INT 2Fh AX=1690h and
+             * DOS data at List of Lists + 1328h) which another DOS has
+             * not got; block devices stay with DOS and the BIOS. */
+            kprintf("vmm: %.8s needs the Win98 IO.SYS, not loaded\n", d->name);
             le_unload(&img[ndevs]);
             continue;
         }
@@ -1586,14 +1964,15 @@ void vmm_init(struct regs *init)
         u32 k = ndevs++;
         while (k && devs[k - 1]->init_order > d->init_order) {
             devs[k] = devs[k - 1];
-            fileof[k] = fileof[k - 1];
-            dyn[k] = dyn[k - 1];
+            dev_file[k] = dev_file[k - 1];
+            dev_dyn[k] = dev_dyn[k - 1];
             k--;
         }
         memcpy(files[i], b.name, 13);
         devs[k] = d;
-        fileof[k] = files[i];
-        dyn[k] = (u8)dynamic;
+        dev_file[k] = files[i];
+        dev_dyn[k] = (u8)dynamic;
+        dyn_img[k] = NULL;
     }
     for (u32 i = 0; i < n; i++)     /* the file images are not needed now */
         for (u32 p = 0; p < (boot.vxd[i].size + 4095) / 4096; p++)
@@ -1607,11 +1986,12 @@ void vmm_init(struct regs *init)
         init_state = states[msg];
         u32 k = 0;
         for (u32 i = 0; i < ndevs; i++) {
-            u32 m = dyn[i] ? (msg == 1 ? 0x1B : ~0u) : msg;
+            u32 m = dev_dyn[i] == 2 ? ~0u : dev_dyn[i] ? (msg == 1 ? 0x1B : ~0u) : msg;
             if (m == ~0u || control(devs[i], m, sys, 0, (u32)"", 0)) {
                 devs[k] = devs[i];
-                fileof[k] = fileof[i];
-                dyn[k++] = dyn[i];
+                dev_file[k] = dev_file[i];
+                dyn_img[k] = dyn_img[i];
+                dev_dyn[k++] = dev_dyn[i];
             } else
                 kprintf("vmm: %.8s failed %s, not loaded\n", devs[i]->name,
                         m == 0 ? "Sys_Critical_Init" : m == 1 ? "Device_Init" :
@@ -1620,7 +2000,7 @@ void vmm_init(struct regs *init)
         ndevs = k;
     }
     init_state = 0x40000000;        /* SYSSTATE_VXDINITCOMPLETED */
-    configmg_boot(devs, fileof, ndevs);
+    configmg_boot(devs, dev_file, ndevs);
     broadcast(3, &vms[0]);          /* Sys_VM_Init */
     kprintf("vmm: %u VxD(s) running, heap %u bytes\n", ndevs, heap_used());
 }
