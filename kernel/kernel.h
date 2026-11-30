@@ -99,7 +99,6 @@ void vmm_int20(struct regs *r);
 int vmm_v86_int(struct regs *r, u8 vec);
 int vmm_int2f(struct regs *r);
 void vmm_vm_created(struct vm *v);
-void vmm_apply_traps(struct vm *v);         /* the VM's local I/O trapping */
 void vmm_vm_destroyed(struct vm *v);
 u32 vmm_high_linear(struct vm *v);
 
@@ -199,7 +198,6 @@ void vpicd_deliver(struct regs *r);         /* virtual requests of vm_cur */
 int vpicd_eoi(u32 port, u8 v);              /* 1 if the VM's EOI was virtual */
 u8 vpicd_mask_read(u32 n, u8 hw);           /* VM reads a PIC mask register */
 u8 vpicd_mask_write(u32 n, u8 v);           /* VM writes it; returns what goes to the PIC */
-void vpicd_boot_ivt(void);                  /* IRQ vectors at start (VM ownership) */
 void vpicd_vm_created(struct vm *v, const struct vm *parent);
 
 /* xms.c */

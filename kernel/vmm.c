@@ -326,39 +326,6 @@ static void io_out(u16 port, u32 val, int size)
     io_call(port, size == 1 ? 0x04 : size == 2 ? 0x0C : 0x14, val);
 }
 
-/* Local trapping: a VxD may let one VM reach a trapped port directly
- * (Disable_Local_Trapping), as sound drivers do for the VM that owns the
- * card. One bit per VM and port; vm.c applies them on every switch. */
-static u8 untrapped[MAX_VMS][0x400 / 8];
-
-static void set_local(u32 vmh, u32 port, int trap)
-{
-    struct vm *v = vm_of(vmh);
-    port &= 0xFFFF;
-    if (!v || port >= 0x400)
-        return;
-    u8 bit = (u8)(1u << (port & 7));
-    if (trap)
-        untrapped[v->id - 1][port / 8] &= (u8)~bit;
-    else
-        untrapped[v->id - 1][port / 8] |= bit;
-    if (v == vm_cur && io_proc[port])
-        io_trap((u16)port, trap);
-}
-
-static void s_enable_local(struct sregs *f) { set_local(f->ebx, f->edx, 1); }
-static void s_disable_local(struct sregs *f) { set_local(f->ebx, f->edx, 0); }
-
-void vmm_apply_traps(struct vm *v)
-{
-    if (!vmm_active)
-        return;
-    const u8 *u = untrapped[v->id - 1];
-    for (u32 p = 0; p < 0x400; p++)
-        if (io_proc[p])
-            io_trap((u16)p, !(u[p / 8] & (1u << (p & 7))));
-}
-
 static void s_install_io(struct sregs *f)
 {
     u32 port = f->edx & 0xFFFF;
@@ -532,8 +499,6 @@ static void build_services(void)
     creg(0xA7, c_alloc_cb_area);
     reg(0x93, s_system_control);
     reg(0x96, s_install_io);
-    reg(0x98, s_enable_local);
-    reg(0x9A, s_disable_local);
     reg(0xBE, s_fatal);
     reg(0xC2, s_debug_str);
     reg(0xC3, s_debug_chr);
@@ -713,7 +678,6 @@ void vmm_vm_created(struct vm *v)
     if (!vmm_active)
         return;
     vm_cb_init(v);
-    memset(untrapped[v->id - 1], 0, sizeof untrapped[0]);
     broadcast(7, v);                /* Create_VM */
     broadcast(8, v);                /* VM_Critical_Init */
     broadcast(9, v);                /* VM_Init */

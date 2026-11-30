@@ -118,6 +118,10 @@ drivers and games can be used as compatibility tests early.
       [CLEANROOM.md](CLEANROOM.md). Until then IOS.VXD and the drivers that
       need it are not supported: block devices stay with DOS and the BIOS
       in V86 mode, which is all DOS games need.
+- [ ] Also being rewritten under the clean-room procedure (from PR #11):
+      local I/O trapping, IRQs owned by a DOS VM, the private EBDA page,
+      delivery of pending virtual IRQs, CONFIGMG's default Sound Blaster
+      drivers and the Plug and Play check in VXDTEST.
 - [x] Configuration as in Windows 98: `SYSTEM.INI` (Get_Profile_String,
       _Decimal/Hex_Int, _Boolean, _Fixed_Point, Get_Next_Profile_String;
       `[386Enh] device=` loads static VxDs) and the registry, kept as a

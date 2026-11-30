@@ -53,3 +53,13 @@ session) who had looked at disassembled Microsoft code for that area:
   what IOS.VXD reads from IO.SYS, were removed: the session that wrote
   them had disassembled small parts of IOS.VXD and VCACHE.VXD while
   debugging. Rewritten from `docs/cleanroom/vxd-services.md`.
+- 2026-11-30: the same session had disassembled 700 bytes of SB16.VXD
+  before finishing PR #11. Removed what #11 wrote after that point: local
+  I/O trapping (Enable/Disable_Local_Trapping), IRQs owned by the DOS VM
+  that hooks and unmasks them (vpicd.c), the private EBDA page, the
+  nested delivery of pending virtual IRQs (vm.c), CONFIGMG's built-in list
+  of Sound Blaster drivers, TESTVXD's Plug and Play test (VXDTEST code 14)
+  and the static-VxD module flags in mkvxd.py. Rewritten from
+  `docs/cleanroom/vxd-services.md` too. Allowed and kept: the Windows 95
+  DDK sample source and headers (configmg, mmdevldr, vmm, v86mmgr, vdmad)
+  that CONFIGMG was written from.

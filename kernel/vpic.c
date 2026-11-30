@@ -78,5 +78,4 @@ void vpic_init(void)
     vm_cur->vmask = (u16)(m | inb(0xA1) << 8);
     vm_cur->vimr = m & 3;
     outb(0x21, m & ~3u);
-    vpicd_boot_ivt();
 }

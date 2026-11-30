@@ -59,20 +59,6 @@ VDMAD_ID                equ 4
 VDMAD_Get_Version       equ 00h
 VDMAD_Lock_DMA_Region   equ 09h
 
-; CONFIGMG (device 33h, C calling convention) and MMDEVLDR (44Ah)
-CONFIGMG_ID             equ 33h
-CM_Get_Parent           equ 03h
-CM_Get_Device_ID        equ 07h
-CM_Get_First_Log_Conf   equ 1Ah
-CM_Get_Next_Res_Des     equ 1Fh
-CM_Get_Alloc_Log_Conf   equ 3Bh
-MMDEVLDR_ID             equ 44Ah
-MMDEVLDR_Register_Device_Driver equ 0
-PNP_NEW_DEVNODE         equ 22h
-CONFIG_START            equ 1
-ALLOC_LOG_CONF          equ 2
-ResType_IRQ             equ 4
-
 %macro VMMCall 1
         int     20h
         dd      (1 << 16) | %1
@@ -143,107 +129,7 @@ control:
         je      create_vm
         cmp     eax, 0Ch
         je      destroy_vm
-        cmp     eax, PNP_NEW_DEVNODE
-        je      new_devnode
         clc
-        ret
-
-; PNP_NEW_DEVNODE, EBX = device node: we drive it, through MMDEVLDR as the
-; Windows 98 sound drivers do. EAX = CR_SUCCESS, CF set (handled).
-new_devnode:
-        mov     eax, ebx
-        mov     ebx, config_handler
-        xor     ecx, ecx
-        VxDCall MMDEVLDR_ID, MMDEVLDR_Register_Device_Driver
-        xor     eax, eax
-        stc
-        ret
-
-; CONFIGRET config_handler(func, subfunc, devnode, refdata, flags), cdecl.
-; On CONFIG_START: check the node's resources three ways (pnp_ok bits):
-; 1 = CM_Get_Alloc_Log_Conf is the BLASTER card (220h, IRQ 5, DMA 1 and 5),
-; 2 = device id and parent, 4 = the IRQ resource descriptor; 80h = started.
-config_handler:
-        cmp     dword [esp + 4], CONFIG_START
-        jne     .done
-        push    ebx
-        push    esi
-        push    edi
-        mov     esi, [esp + 12 + 12]    ; devnode
-        or      byte [pnp_ok], 80h
-        push    0                       ; CM_Get_Alloc_Log_Conf(&cfg, dn, 0)
-        push    esi
-        push    cmcfg
-        VxDCall CONFIGMG_ID, CM_Get_Alloc_Log_Conf
-        add     esp, 12
-        test    eax, eax
-        jnz     .c2
-        mov     ax, [cmcfg + 94]
-        mov     [pnp_io], ax
-        cmp     word [cmcfg + 92], 3    ; three port ranges
-        jne     .c2
-        cmp     word [cmcfg + 94], 220h
-        jne     .c2
-        cmp     word [cmcfg + 134], 16
-        jne     .c2
-        cmp     word [cmcfg + 174], 1   ; IRQ 5
-        jne     .c2
-        cmp     byte [cmcfg + 176], 5
-        jne     .c2
-        cmp     word [cmcfg + 190], 2   ; DMA 1 and 5
-        jne     .c2
-        cmp     word [cmcfg + 192], 0501h
-        jne     .c2
-        or      byte [pnp_ok], 1
-.c2:    push    0                       ; CM_Get_Device_ID(dn, buf, 64, 0)
-        push    64
-        push    idbuf
-        push    esi
-        VxDCall CONFIGMG_ID, CM_Get_Device_ID
-        add     esp, 16
-        test    eax, eax
-        jnz     .c3
-        mov     edi, idbuf
-        mov     ebx, want_id
-.cmp:   mov     al, [ebx]
-        cmp     al, [edi]
-        jne     .c3
-        inc     ebx
-        inc     edi
-        test    al, al
-        jnz     .cmp
-        push    0                       ; CM_Get_Parent(&parent, dn, 0)
-        push    esi
-        push    tmp
-        VxDCall CONFIGMG_ID, CM_Get_Parent
-        add     esp, 12
-        test    eax, eax
-        jnz     .c3
-        or      byte [pnp_ok], 2
-.c3:    push    ALLOC_LOG_CONF          ; CM_Get_First_Log_Conf(&lc, dn, ALLOC)
-        push    esi
-        push    tmp
-        VxDCall CONFIGMG_ID, CM_Get_First_Log_Conf
-        add     esp, 12
-        test    eax, eax
-        jnz     .c4
-        push    0                       ; CM_Get_Next_Res_Des(&rd, lc, IRQ, &type, 0)
-        push    tmp2
-        push    ResType_IRQ
-        push    dword [tmp]
-        push    tmp
-        VxDCall CONFIGMG_ID, CM_Get_Next_Res_Des
-        add     esp, 20
-        test    eax, eax
-        jnz     .c4
-        mov     eax, [tmp]              ; IRQ_DES: IRQD_Alloc_Num at +2
-        cmp     word [eax + 2], 5
-        jne     .c4
-        or      byte [pnp_ok], 4
-.c4:    pop     edi
-        pop     esi
-        pop     ebx
-.done:  xor     eax, eax                ; CR_SUCCESS
         ret
 
 sys_critical_init:
@@ -645,7 +531,6 @@ io_hook:
 ;   AX=6: BX/CX/DX = IRQ 8 hardware interrupts / virtual ones / virtual EOIs
 ;   AX=7: virtualize IRQ 8 (VPICD); AX=8: give it back
 ;   AX=9: V86 breakpoint at BX:CX (sets AX=4242h and skips one byte)
-;   AX=10: BX = PnP checks (see config_handler), CX = port of the node
 ;   AX=1: AX=sum of the CX bytes at DS:SI (read through High_Linear)
 ;   AX=2: store BX in this VM's control block area; AX=3: AX=that value
 ;   AX=4: BX=first 2 bytes of VXDTEST.COM (read with Exec_VxD_Int), CX=INT 12h
@@ -674,14 +559,7 @@ v86_api:
         je      .give
         cmp     eax, 9
         je      .bp
-        cmp     eax, 10
-        je      .pnp
         or      dword [ebp + Client_EFlags], 1
-        ret
-.pnp:   movzx   eax, byte [pnp_ok]
-        mov     [ebp + Client_EBX], ax
-        mov     ax, [pnp_io]
-        mov     [ebp + Client_ECX], ax
         ret
 .state: mov     word [ebp + Client_EAX], 5739h
         movzx   eax, byte [stages]
@@ -759,7 +637,6 @@ reg_name   db 'Value', 0
 reg_want   db 'Hello from TESTDRV.INF', 0
 reg_want_len equ $ - reg_want
 file_name  db 'A:\VXDTEST.COM', 0
-want_id    db 'ROOT\*PNPB003\0000', 0
             align 4
 irq8_desc  dw 8, 0                      ; VPICD_IRQ_Descriptor
            dd irq8_hw, irq8_virt, irq8_eoi, 0, 0, 500, 0
@@ -780,12 +657,6 @@ virt_ints   resd 1
 eois        resd 1
 file_bytes  resw 1
 dos_major   resb 1
-pnp_ok      resb 1
-pnp_io      resw 1
-tmp         resd 1
-tmp2        resd 1
-cmcfg       resb 216
-idbuf       resb 64
 stages      resb 1
             alignb 4
 hkey        resd 1

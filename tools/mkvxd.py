@@ -106,7 +106,7 @@ def build(image, fixups, name, ddb):
     data_off = (lehdr_end + 15) & ~15
 
     le = bytearray(hdr_size)
-    struct.pack_into("<2sBBIHHII", le, 0, b"LE", 0, 0, 0, 2, 4, 0, 0x00028000)  # module flags: static VxD
+    struct.pack_into("<2sBBIHHII", le, 0, b"LE", 0, 0, 0, 2, 4, 0, 0x00038000)
     struct.pack_into("<IIIIIII", le, 0x14, npages, 0, 0, 0, 0, PAGE, last)
     struct.pack_into("<IIII", le, 0x30, fixup_size, 0, loader_size, 0)
     struct.pack_into("<IIIIIIIIIIIIIIII", le, 0x40, o_obj, 1, o_map, 0, 0, 0, o_res, o_ent,

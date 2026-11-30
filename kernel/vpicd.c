@@ -16,13 +16,7 @@
  * forces it with VPICD_Physically_Mask/Unmask.
  *
  * IRQs 0, 1 and 2 (timer, keyboard, cascade) stay with the kernel.
- *
- * IRQs no VxD owns go to the VM that is running, as the BIOS and DOS
- * handlers installed before us are the same in every VM. But a program in
- * another VM that hooks an IRQ vector itself and unmasks the IRQ (a game
- * driving a Sound Blaster) owns it, as with WIN386's VPICD: we virtualize
- * the IRQ for that VM (an internal virtualization with the default EOI)
- * until VM 1 unmasks it again, a VxD takes it or the VM ends. */
+ */
 #include "kernel.h"
 #include "vmmint.h"
 
@@ -46,8 +40,6 @@ struct vid {                        /* VPICD_IRQ_Descriptor */
 struct virq {
     struct vid d;
     u8 on, mode, in_phys;
-    u8 internal;                    /* owned by a VM (owner), not a VxD */
-    struct vm *owner;
     u16 stub_seg, stub_off;         /* IRET_Proc: where the VM's IRET lands */
     u32 count;                      /* Get_Virtualization_Count */
 };
@@ -64,7 +56,7 @@ static struct virq *virq_of(u32 h)
     if (h < (u32)virqs || h >= (u32)(virqs + 16) || (h - (u32)virqs) % sizeof virqs[0])
         return NULL;
     struct virq *q = (struct virq *)h;
-    return q->on && !q->internal ? q : NULL;
+    return q->on ? q : NULL;
 }
 
 static u32 irq_of(const struct virq *q) { return (u32)(q - virqs); }
@@ -116,61 +108,11 @@ static void cb2(u32 proc, u32 h, u32 vmh, u32 ecx)
 
 /* ------------------------------------------------- hardware and VMs */
 
-static u32 boot_vec[16];            /* IRQ vectors when the kernel started */
-
-void vpicd_boot_ivt(void)
-{
-    for (u32 i = 0; i < 16; i++)
-        boot_vec[i] = peek32((i < 8 ? 0x08u + i : 0x70u + i - 8) * 4);
-}
-
-static void own_end(struct virq *q)
-{
-    u32 irq = irq_of(q), bit = 1u << irq;
-    q->on = q->internal = q->in_phys = 0;
-    q->owner = NULL;
-    virtualized &= (u16)~bit;
-    for (u32 i = 0; i < MAX_VMS; i++)
-        vms[i].virr &= (u16)~bit;
-    u16 port = irq < 8 ? 0x21 : 0xA1;
-    u8 b8 = (u8)(1u << (irq & 7)), m = inb(port);
-    outb(port, (vm_cur->vmask & bit) ? m | b8 : m & ~b8);
-}
-
-/* VM v unmasked IRQ irq at its virtual PIC. */
-static void own_unmask(struct vm *v, u32 irq)
-{
-    struct virq *q = &virqs[irq];
-    if (irq <= 2 || (q->on && !q->internal))
-        return;                     /* the kernel's, or a VxD's */
-    u32 vec = v->vbase[irq >> 3] + (irq & 7);
-    int local = v->id != 1 && peek32(vec * 4) != boot_vec[irq];
-    if (!local) {
-        if (q->internal)
-            own_end(q);
-        return;
-    }
-    if (q->internal && q->owner == v)
-        return;
-    memset(&q->d, 0, sizeof q->d);
-    q->d.irq = (u16)irq;
-    q->on = q->internal = 1;
-    q->owner = v;
-    q->mode = AUTO;
-    q->in_phys = 0;
-    virtualized |= (u16)(1u << irq);
-    kprintf("vpicd: IRQ %u belongs to VM %u\n", irq, v->id);
-}
-
 int vpicd_hw_int(u32 irq)
 {
     struct virq *q = &virqs[irq];
     if (!q->on)
         return 0;
-    if (q->internal && !alive(q->owner)) {
-        own_end(q);
-        return 0;
-    }
     q->in_phys = 1;
     set_hw(q);
     if (irq >= 8) {
@@ -182,10 +124,6 @@ int vpicd_hw_int(u32 irq)
     if (hw_hook) {
         struct cregs c = { irq, vmm_handle(vm_cur), 0, 0, 0, 0, 0 };
         vmm_call(hw_hook, &c);
-    }
-    if (q->internal) {
-        q->owner->virr |= (u16)(1u << irq);
-        return 1;
     }
     struct cregs c = { h_of(irq), vmm_handle(vm_cur), 0,
                        (q->d.options & OPT_REF_DATA) ? q->d.hw_int_ref : 0, 0, 0, 0 };
@@ -307,10 +245,6 @@ u8 vpicd_mask_write(u32 n, u8 v)
     struct vm *vm = vm_cur;
     u16 old = vm->vmask, sh = (u16)(n * 8);
     vm->vmask = (u16)((old & ~(0xFFu << sh)) | ((u32)v << sh));
-    u16 unmasked = old & ~vm->vmask;
-    for (u32 i = 0; i < 16; i++)
-        if (unmasked >> i & 1)
-            own_unmask(vm, i);
     u16 virt = (u16)((virtualized >> sh) & 0xFF);
     if (!virt)
         return v;
@@ -371,8 +305,6 @@ static void s_virtualize(struct sregs *f)
         return;
     }
     struct virq *q = &virqs[irq];
-    if (q->on && q->internal)
-        own_end(q);
     if (q->on) {
         kprintf("vpicd: IRQ %u is already virtualized (sharing is not supported)\n", irq);
         return;

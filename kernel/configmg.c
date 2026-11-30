@@ -725,11 +725,8 @@ static int parse_blaster(const char *s, u32 *a, u32 *irq, u32 *d8, u32 *d16, u32
     return *a != ~0u && *irq < 16 && *d8 < 8;
 }
 
-/* The drivers of the nodes: VxD file names, as Driver= in the registry,
- * in order of preference (TESTVXD.VXD is the kernel's test VxD). */
-static const struct { const char *pnp, *files[3]; } drivers[] = {
-    { "*PNPB003", { "SB16.VXD", "MSSBLST.VXD", "TESTVXD.VXD" } },
-};
+/* The Sound Blaster's Plug and Play id; its driver comes from the registry. */
+static const char sb_pnp[] = "*PNPB003";
 
 static int same_file(const char *a, const char *b)
 {
@@ -760,7 +757,7 @@ void configmg_boot(struct ddb *const *devs, const char *const *files, u32 n)
     u32 a, irq, d8, d16, mpu, t;
     if (!root || !bl || !parse_blaster(bl, &a, &irq, &d8, &d16, &mpu, &t))
         return;
-    const char *pnp = drivers[0].pnp;
+    const char *pnp = sb_pnp;
     char id[40] = "ROOT\\";
     u32 k = 5;
     for (const char *p = pnp; *p; p++) id[k++] = *p;
@@ -796,8 +793,4 @@ void configmg_boot(struct ddb *const *devs, const char *const *files, u32 n)
         if (dd)
             start_node(d, dd, rdrv);
     }
-    for (u32 f = 0; f < 3 && drivers[0].files[f] && !d->driver; f++)
-        for (u32 i = 0; i < n && !d->driver; i++)
-            if (same_file(drivers[0].files[f], files[i]))
-                start_node(d, devs[i], files[i]);
 }
