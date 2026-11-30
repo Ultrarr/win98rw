@@ -153,6 +153,31 @@ u32 mm_unmap(uptr lin)
     return phys;
 }
 
+/* VxD views: a VM's first 4 MiB at its High_Linear address (vmm.c),
+ * supervisor only. */
+void mm_map_pt(uptr lin, u32 pt)
+{
+    pd[lin >> 22] = pt ? (pt & ~0xFFFu) | 3 : 0;
+    write_cr3(V2P(pd));
+}
+
+/* Device memory (a frame buffer, say) at 0xF0000000 and up, uncached. */
+#define DEV_LIN 0xF0000000u
+#define DEV_END 0xFF800000u
+u32 mm_map_device(u32 phys, u32 len)
+{
+    static u32 next = DEV_LIN;
+    u32 off = phys & 0xFFF, n = (off + len + 4095) / 4096;
+    if (!len || n > (DEV_END - next) / 4096)
+        return 0;
+    u32 lin = next;
+    for (u32 i = 0; i < n; i++)
+        map(lin + i * 4096, (phys & ~0xFFFu) + i * 4096, 2 | 0x10);
+    next += n * 4096;
+    write_cr3(V2P(pd));
+    return lin + off;
+}
+
 /* The page table for 0-4 MiB belongs to the running VM (see vm.c). */
 u32 mm_vm_pt(void) { return pd[0] & ~0xFFFu; }
 
@@ -170,6 +195,8 @@ void mm_init(void)
     nframes = total / 4096;
     nfree = 0;
     u32 used_to = (V2P(_kernel_end) + 4095) / 4096;
+    if (boot.load_end > V2P(_kernel_end))
+        used_to = (boot.load_end + 4095) / 4096;    /* VxD files from the loader */
     for (u32 f = 0; f < nframes; f++) {
         int used = f < used_to;
         mark(f, used);

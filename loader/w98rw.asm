@@ -9,14 +9,17 @@
 ; The kernel then returns to v86_entry in virtual 8086 mode; from there on
 ; DOS keeps running as VM 1 under the kernel.
 ;
-; Usage: W98RW [/T]
+; Usage: W98RW [/T] [file.VXD ...]
 ;   /T  test mode: the kernel logs to the QEMU debug console (port 0E9h),
 ;       and on failure the loader powers QEMU off through isa-debug-exit
 ;       (port 0F4h). Never use /T on real hardware.
+;   Up to 8 VxD files (static virtual device drivers) are loaded after the
+;   kernel, which initialises them before DOS continues.
 ;
 ; Exit codes: 0 ok, 1 CPU older than 386, 2 already in V86 mode,
 ;             3 A20 could not be enabled, 5 XMS driver loaded,
-;             6 kernel missing or unreadable, 7 not in V86 after the kernel.
+;             6 kernel missing or unreadable, 7 not in V86 after the kernel,
+;             8 a VxD file is missing or there are too many.
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -34,17 +37,22 @@ SEL_CODE32 equ 08h
 SEL_DATA32 equ 10h
 KERNEL_PHYS    equ 100000h
 BOOTINFO_MAGIC equ 57393852h
+MAX_VXD        equ 8
+VXD_PATH       equ 64
+VXD_ENTRY      equ 24               ; struct bootvxd
 
 start:
         cld
-        ; ---- command line: look for /T or /t ----
+        ; ---- command line: /T, and VxD file names ----
         mov     si, 81h
         movzx   cx, byte [80h]
 .arg:   jcxz    .argdone
         lodsb
         dec     cx
+        cmp     al, ' '
+        jbe     .arg
         cmp     al, '/'
-        jne     .arg
+        jne     .name
         jcxz    .argdone
         lodsb
         dec     cx
@@ -52,6 +60,31 @@ start:
         cmp     al, 't'
         jne     .arg
         mov     byte [testmode], 1
+        jmp     .arg
+.name:  movzx   bx, byte [nvxd]         ; a VxD file name up to the next blank
+        cmp     bx, MAX_VXD
+        jb      .room
+        mov     byte [vxd_over], 1
+        jmp     .skipn
+.room:  inc     byte [nvxd]
+        imul    di, bx, VXD_PATH
+        add     di, vxd_paths
+        mov     dx, VXD_PATH - 1
+.cpn:   stosb
+        dec     dx
+        jz      .skipn
+        jcxz    .ndone
+        lodsb
+        dec     cx
+        cmp     al, ' '
+        ja      .cpn
+        jmp     .ndone
+.skipn: jcxz    .ndone
+        lodsb
+        dec     cx
+        cmp     al, ' '
+        ja      .skipn
+.ndone: mov     byte [di], 0
         jmp     .arg
 .argdone:
         mov     si, msg_banner
@@ -237,74 +270,112 @@ cpu_done:
         ; ---- build the kernel file name from our own path ----
         call    kernel_path
         ; ---- load W98RW.SYS to 1 MiB with INT 15h/87h ----
+        mov     ax, cs
+        add     ax, 1000h               ; 64 KiB above us: 32 KiB read buffer
+        mov     [bufseg], ax
         mov     dx, kpath
-        mov     ax, 3D00h               ; open, read only
-        int     21h
+        mov     eax, KERNEL_PHYS
+        call    load_file
         jnc     .opened
         mov     si, msg_nokernel
         call    print
         mov     al, 6
         jmp     finish
 .opened:
-        mov     [fhandle], ax
-        mov     ax, cs
-        add     ax, 1000h               ; 64 KiB above us: 32 KiB read buffer
-        mov     [bufseg], ax
-.rdloop:
-        push    ds
-        mov     bx, [fhandle]
-        mov     cx, 8000h
-        mov     ds, [bufseg]
-        xor     dx, dx
-        mov     ah, 3Fh
-        int     21h
-        pop     ds
-        jc      .rderr
-        test    ax, ax
-        jz      .rddone
-        mov     [chunk], ax
-        ; source linear = bufseg * 16, destination = KERNEL_PHYS + loaded
-        movzx   eax, word [bufseg]
-        shl     eax, 4
-        mov     [mv_src + 2], ax
-        shr     eax, 16
-        mov     [mv_src + 4], al
-        mov     [mv_src + 7], ah
-        mov     eax, [kloaded]
-        add     eax, KERNEL_PHYS
-        mov     [mv_dst + 2], ax
-        shr     eax, 16
-        mov     [mv_dst + 4], al
-        mov     [mv_dst + 7], ah
-        mov     cx, [chunk]
-        inc     cx
-        shr     cx, 1                   ; words
-        mov     si, mv_gdt
-        mov     ah, 87h
-        int     15h
-        jc      .rderr
-        movzx   eax, word [chunk]
-        add     [kloaded], eax
-        cmp     word [chunk], 8000h
-        je      .rdloop
-.rddone:
-        mov     bx, [fhandle]
-        mov     ah, 3Eh
-        int     21h
-        cmp     dword [kloaded], 0
-        jne     .loaded
-.rderr:
+        test    eax, eax
+        jnz     .loaded
         mov     si, msg_kreaderr
         call    print
         mov     al, 6
         jmp     finish
 .loaded:
+        mov     [kloaded], eax
         mov     si, msg_kloaded
         call    print
         mov     eax, [kloaded]
         call    print_dec
         mov     si, msg_bytes
         call    print
+
+        ; ---- VxD files go after the kernel's .bss (its end is at offset 8) ----
+        mov     eax, [kloaded]
+        add     eax, KERNEL_PHYS
+        cmp     eax, [first8]
+        jae     .kend
+        mov     eax, [first8]
+.kend:  add     eax, 0FFFh
+        and     eax, ~0FFFh
+        mov     [next_phys], eax
+        cmp     byte [vxd_over], 0
+        je      .vxds
+        mov     si, msg_vxdmany
+        call    print
+        mov     al, 8
+        jmp     finish
+.vxds:  xor     bx, bx
+.vxd:   cmp     bl, [nvxd]
+        jae     .vxddone
+        push    bx
+        imul    si, bx, VXD_PATH
+        add     si, vxd_paths
+        imul    di, bx, VXD_ENTRY
+        add     di, bi_vxd
+        mov     dx, si
+        mov     eax, [next_phys]
+        mov     [di], eax               ; phys
+        push    si
+        push    di
+        call    load_file
+        pop     di
+        pop     si
+        jc      .vxdfail
+        mov     [di + 4], eax           ; size
+        add     eax, [next_phys]
+        add     eax, 0FFFh
+        and     eax, ~0FFFh
+        mov     [next_phys], eax
+        mov     bx, si                  ; base name, at most 12 characters
+.base:  lodsb
+        test    al, al
+        jz      .based
+        cmp     al, '\'
+        je      .sep
+        cmp     al, ':'
+        jne     .base
+.sep:   mov     bx, si
+        jmp     .base
+.based: mov     si, bx
+        add     di, 8
+        mov     cx, 12
+.cpb:   lodsb
+        test    al, al
+        jz      .cpbd
+        stosb
+        loop    .cpb
+.cpbd:  mov     si, msg_vxd
+        call    print
+        mov     si, bx
+        call    print
+        mov     si, msg_crlf
+        call    print
+        pop     bx
+        inc     bx
+        mov     [bi_vxd_count], bx
+        jmp     .vxd
+.vxdfail:
+        pop     bx
+        mov     dx, si
+        mov     si, msg_vxdfail
+        call    print
+        mov     si, dx
+        call    print
+        mov     si, msg_crlf
+        call    print
+        mov     al, 8
+        jmp     finish
+.vxddone:
+        mov     eax, [next_phys]
+        mov     [bi_load_end], eax
 
         ; ---- conventional memory size ----
         int     12h
@@ -446,6 +517,73 @@ kernel_path:
         jnz     .cn
         ret
 
+; DX = file name, EAX = physical destination. Returns CF=0 and EAX = bytes
+; read, or CF=1 if the file cannot be opened or read. The first file's
+; dword at offset 8 is kept in first8 (the kernel's end).
+load_file:
+        mov     [ldest], eax
+        mov     dword [lsize], 0
+        mov     ax, 3D00h               ; open, read only
+        int     21h
+        jc      .ret
+        mov     [fhandle], ax
+.rd:    push    ds
+        mov     bx, [fhandle]
+        mov     cx, 8000h
+        mov     ds, [bufseg]
+        xor     dx, dx
+        mov     ah, 3Fh
+        int     21h
+        pop     ds
+        jc      .err
+        test    ax, ax
+        jz      .eof
+        mov     [chunk], ax
+        cmp     dword [lsize], 0
+        jne     .move
+        cmp     byte [have8], 0
+        jne     .move
+        mov     byte [have8], 1
+        push    es
+        mov     es, [bufseg]
+        mov     eax, [es:8]
+        mov     [first8], eax
+        pop     es
+.move:  ; source linear = bufseg * 16, destination = ldest + lsize
+        movzx   eax, word [bufseg]
+        shl     eax, 4
+        mov     [mv_src + 2], ax
+        shr     eax, 16
+        mov     [mv_src + 4], al
+        mov     [mv_src + 7], ah
+        mov     eax, [lsize]
+        add     eax, [ldest]
+        mov     [mv_dst + 2], ax
+        shr     eax, 16
+        mov     [mv_dst + 4], al
+        mov     [mv_dst + 7], ah
+        mov     cx, [chunk]
+        inc     cx
+        shr     cx, 1                   ; words
+        mov     si, mv_gdt
+        mov     ah, 87h
+        int     15h
+        jc      .err
+        movzx   eax, word [chunk]
+        add     [lsize], eax
+        cmp     word [chunk], 8000h
+        je      .rd
+.eof:   mov     bx, [fhandle]
+        mov     ah, 3Eh
+        int     21h
+        mov     eax, [lsize]
+        clc
+        ret
+.err:   mov     bx, [fhandle]
+        mov     ah, 3Eh
+        int     21h
+        stc
+.ret:   ret
 
 finish:
         cmp     byte [testmode], 0
@@ -563,6 +701,9 @@ msg_jump     db 'Kernel: starting', 13, 10, 0
 msg_v86ok    db 'V86: DOS is now running in VM 1 under the win98rw kernel', 13, 10, 0
 msg_notv86   db 'V86: returned, but not in virtual 8086 mode', 13, 10, 0
 msg_done     db 'RESULT: PASS', 13, 10, 0
+msg_vxd      db 'VxD: loaded ', 0
+msg_vxdfail  db 'VxD file not found or unreadable: ', 0
+msg_vxdmany  db 'Too many VxD files (at most 8)', 13, 10, 0
 kname        db 'W98RW.SYS', 0
 
 testmode     db 0
@@ -575,12 +716,20 @@ cpu_sig      dd 0
 cpu_features dd 0
 ext_kb       dd 0
 kloaded      dd 0
+ldest        dd 0
+lsize        dd 0
+first8       dd 0
+next_phys    dd 0
+have8        db 0
+nvxd         db 0
+vxd_over     db 0
 bootinfo_lin dd 0
 fhandle      dw 0
 bufseg       dw 0
 chunk        dw 0
 numbuf       times 12 db 0
 kpath        times 128 db 0
+vxd_paths    times MAX_VXD * VXD_PATH db 0
 
 ; Boot information handed to the kernel (layout: kernel/bootinfo.h).
              align 4
@@ -608,6 +757,9 @@ bi_sda_always   dw 0
 bi_sda_indos    dw 0
 bi_lol_seg      dw 0
 bi_lol_off      dw 0
+bi_load_end     dd 0
+bi_vxd_count    dd 0
+bi_vxd          times MAX_VXD * VXD_ENTRY db 0
 
 ; INT 15h/87h block move descriptor table
              align 8

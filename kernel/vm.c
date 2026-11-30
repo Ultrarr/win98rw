@@ -142,9 +142,27 @@ void vm_map_low_all(uptr a, u32 phys)
     invlpg(a);
 }
 
-/* Is a hardware interrupt handler (other than own_irq's) still running? */
+/* The running VM's registers (set on every entry from V86 or ring 3). */
+struct regs *vm_frame;
+
+/* Inside the ROM BIOS (code or stack at C0000h and up)? BIOS code is not
+ * reentrant: SeaBIOS, for one, runs its interrupt handlers on one shared
+ * stack in the D-segment, so a second VM entering the BIOS would overwrite
+ * the frames of a VM preempted there. */
+static int in_bios(const struct regs *r)
+{
+    if (!r || !(r->eflags & EFL_VM))
+        return 0;
+    uptr ip = (r->cs << 4) + (r->eip & 0xFFFF), sp = (r->ss << 4) + (r->esp & 0xFFFF);
+    return (ip >= 0xC0000 && ip < 0x100000) || (sp >= 0xC0000 && sp < 0x100000);
+}
+
+/* May the running VM be switched out now? Not while a hardware interrupt
+ * handler (other than own_irq's) is still running, nor inside the BIOS. */
 int vm_switchable(u32 own_irq)
 {
+    if (in_bios(vm_frame))
+        return 0;
     outb(0x20, 0x0B);
     u8 m = inb(0x20);
     outb(0x20, 0x0A);
@@ -748,6 +766,7 @@ static void vm_fork(struct regs *r)
 
     kprintf("vm: VM %u created by VM %u, %u KiB private from %p\n",
             c->id, p->id, n * 4, b);
+    vmm_vm_created(c);
     SET16(r->eax, c->id);
     r->eflags &= ~EFL_CF;
     v86_iret(r);
@@ -767,6 +786,7 @@ static void reap(void)
                 kids |= vms[j].state != VM_FREE && vms[j].parent == v->id;
             if (kids)
                 continue;
+            vmm_vm_destroyed(v);
             frame_free_contig(v->priv, v->priv_pages);
             for (u32 k = 0; k < 8; k++)
                 frame_free(v->shadow[k]);

@@ -49,6 +49,8 @@ int v86_trap(struct regs *r)
             return 1;
         dpmi_v86_int(r, vec);
         r->eip = (u16)(r->eip + 2);
+        if (vmm_v86_int(r, vec))    /* a VxD's Hook_V86_Int_Chain took it */
+            return 1;
         v86_reflect(r, vec);
         return 1;
     }
@@ -107,8 +109,14 @@ static uptr stub_base(void) { return lin(boot.stub_seg, boot.stub_off); }
 
 void v86_callback_alloc(v86_callback fn, u16 *seg, u16 *off)
 {
-    if (ncallbacks >= MAX_CALLBACKS || (ncallbacks + 1) * 4 > boot.stub_len)
+    if (!v86_callback_try(fn, seg, off))
         panic("out of V86 callback stubs");
+}
+
+int v86_callback_try(v86_callback fn, u16 *seg, u16 *off)
+{
+    if (ncallbacks >= MAX_CALLBACKS || (ncallbacks + 1) * 4 > boot.stub_len)
+        return 0;
     uptr a = stub_base() + ncallbacks * 4;
     poke8(a, 0x63);
     poke8(a + 1, 0xC0);
@@ -118,6 +126,7 @@ void v86_callback_alloc(v86_callback fn, u16 *seg, u16 *off)
     *seg = boot.stub_seg;
     *off = (u16)(boot.stub_off + ncallbacks * 4);
     ncallbacks++;
+    return 1;
 }
 
 int v86_ud(struct regs *r)
@@ -150,6 +159,11 @@ void v86_iret(struct regs *r)
 static struct { port_in_fn in; port_out_fn out; } hooks[MAX_PORT_HOOKS];
 static u8 hook_of[0x400];           /* port -> hook index + 1 */
 static u32 nhooks;
+
+int v86_port_hooked(u16 port)
+{
+    return port < 0x400 && hook_of[port];
+}
 
 void v86_port_hook_off(u16 port, port_in_fn in, port_out_fn out)
 {
@@ -188,16 +202,14 @@ static int port_io(struct regs *r, u16 port, int size, int out)
 
 NORETURN void v86_enter_dos(void)
 {
-    static u32 frame[9];
-    frame[0] = boot.rm_ip;
-    frame[1] = boot.rm_cs;
-    frame[2] = EFL_VM | EFL_IOPL3 | EFL_IF | 2;
-    frame[3] = boot.rm_sp;
-    frame[4] = boot.rm_ss;
-    frame[5] = boot.rm_ds;          /* es */
-    frame[6] = boot.rm_ds;          /* ds */
-    frame[7] = 0;                   /* fs */
-    frame[8] = 0;                   /* gs */
+    static struct regs init;        /* VM 1's first client registers */
+    init.eip = boot.rm_ip;
+    init.cs = boot.rm_cs;
+    init.eflags = EFL_VM | EFL_IOPL3 | EFL_IF | 2;
+    init.esp = boot.rm_sp;
+    init.ss = boot.rm_ss;
+    init.v86_es = boot.rm_ds;
+    init.v86_ds = boot.rm_ds;
     /* 16 spare bytes above a ring-3 frame hold the V86 segment fields, so a
      * frame from a DPMI client can be turned into a V86 frame in place. */
     tss_set_esp0((u32)boot_stack_top - 16);
@@ -207,6 +219,7 @@ NORETURN void v86_enter_dos(void)
     vdmad_init();
     xms_init();
     dpmi_init();
-    kprintf("v86: entering VM 1 at %x:%x\n", boot.rm_cs, boot.rm_ip);
-    enter_v86_frame(frame);
+    vmm_init(&init);                /* VxDs, if the loader brought any */
+    kprintf("v86: entering VM 1 at %x:%x\n", init.cs, init.eip);
+    enter_v86_frame(&init.eip);
 }

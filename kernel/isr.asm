@@ -23,8 +23,19 @@ isr_%1:
 %assign i i+1
 %endrep
 
+; Frame (struct regs): segments, vector, PUSHAD registers, error code,
+; IRET frame. From EDI up it is the VMM's Client_Reg_Struc.
 isr_common:
-        pushad
+        xchg    eax, [esp]              ; EAX = vector, slot = caller's EAX
+        push    ecx
+        push    edx
+        push    ebx
+        lea     ecx, [esp + 12]         ; ESP as PUSHAD would save it
+        push    ecx
+        push    ebp
+        push    esi
+        push    edi
+        push    eax                     ; vector
         push    ds
         push    es
         push    fs
@@ -43,8 +54,9 @@ isr_common:
         pop     fs
         pop     es
         pop     ds
+        add     esp, 4                  ; vector
         popad
-        add     esp, 8                  ; vector, error code
+        add     esp, 4                  ; error code
         iretd
 
 ; Returning to a ring-3 client whose stack segment is 16-bit: IRETD would
@@ -56,6 +68,7 @@ isr_common:
         pop     fs
         pop     es
         pop     ds
+        add     esp, 4
         popad
         lss     esp, [cs:espfix_ptr]
         iretd

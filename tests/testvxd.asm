@@ -1,0 +1,287 @@
+; TESTVXD.VXD - a small static VxD that exercises the kernel's VMM services
+; (see VXDTEST.COM). Built with NASM -f elf32 and tools/mkvxd.py.
+;
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+        bits    32
+
+TESTVXD_ID      equ 7A57h
+
+; VMM service numbers (Windows 98 VMM.VXD)
+Get_VMM_Version         equ 00h
+Get_Cur_VM_Handle       equ 01h
+Test_Sys_VM_Handle      equ 04h
+Hook_V86_Int_Chain      equ 41h
+_HeapAllocate           equ 4Fh
+_HeapFree               equ 51h
+_Allocate_Device_CB_Area equ 0A7h
+Install_IO_Handler      equ 96h
+Get_Profile_Decimal_Int equ 0ABh
+Out_Debug_String        equ 0C2h
+
+%macro VMMCall 1
+        int     20h
+        dd      (1 << 16) | %1
+%endmacro
+%macro VMMJmp 1
+        int     20h
+        dd      (1 << 16) | 8000h | %1
+%endmacro
+%macro VxDCall 2
+        int     20h
+        dd      (%1 << 16) | %2
+%endmacro
+
+; Client_Reg_Struc offsets
+Client_EDI      equ 00h
+Client_ESI      equ 04h
+Client_EBX      equ 10h
+Client_EDX      equ 14h
+Client_ECX      equ 18h
+Client_EAX      equ 1Ch
+Client_EFlags   equ 2Ch
+Client_DS       equ 3Ch
+CB_High_Linear  equ 04h
+CB_VMID         equ 0Ch
+
+        section .text
+        global  TESTVXD_DDB
+TESTVXD_DDB:
+        dd      0                       ; DDB_Next
+        dw      040Ah                   ; DDB_SDK_Version
+        dw      TESTVXD_ID              ; DDB_Req_Device_Number
+        db      1, 0                    ; version 1.0
+        dw      0                       ; DDB_Flags
+        db      'TESTVXD '              ; DDB_Name
+        dd      80000000h               ; DDB_Init_Order (undefined)
+        dd      control                 ; DDB_Control_Proc
+        dd      v86_api                 ; DDB_V86_API_Proc
+        dd      0                       ; DDB_PM_API_Proc
+        dd      0, 0                    ; API CS:IPs
+        dd      0                       ; DDB_Reference_Data
+        dd      services                ; DDB_Service_Table_Ptr
+        dd      1                       ; DDB_Service_Table_Size
+        dd      0                       ; DDB_Win32_Service_Table
+        dd      'Prev'
+        dd      50h                     ; DDB_Size
+        dd      'Rsv1', 'Rsv2', 'Rsv3'
+
+services:
+        dd      get_version
+
+; service 0: EAX = our version
+get_version:
+        mov     eax, 0100h
+        ret
+
+; EAX = message, EBX = VM handle, EBP = client registers
+control:
+        cmp     eax, 0
+        je      sys_critical_init
+        cmp     eax, 1
+        je      device_init
+        cmp     eax, 2
+        je      init_complete
+        cmp     eax, 3
+        je      sys_vm_init
+        cmp     eax, 7
+        je      create_vm
+        cmp     eax, 0Ch
+        je      destroy_vm
+        clc
+        ret
+
+sys_critical_init:
+        push    ebx
+        VMMCall Get_VMM_Version
+        pop     ebx
+        cmp     ah, 4
+        jne     fail
+        mov     [vmm_version], eax
+        VMMCall Test_Sys_VM_Handle
+        jnz     fail
+        or      byte [stages], 1
+        clc
+        ret
+
+device_init:
+        mov     eax, 66h
+        mov     esi, int66_hook
+        VMMCall Hook_V86_Int_Chain
+        jc      fail
+        mov     edx, 1E0h
+        mov     esi, io_hook
+        VMMCall Install_IO_Handler
+        jc      fail
+        mov     edx, 1E0h               ; a second handler on the port must fail
+        VMMCall Install_IO_Handler
+        jnc     fail
+        push    dword 1                 ; HEAPZEROINIT
+        push    dword 300
+        VMMCall _HeapAllocate
+        add     esp, 8
+        test    eax, eax
+        jz      fail
+        cmp     dword [eax + 296], 0
+        jne     fail
+        mov     dword [eax + 296], -1
+        push    dword 0
+        push    eax
+        VMMCall _HeapFree
+        add     esp, 8
+        test    eax, eax
+        jz      fail
+        push    dword 0
+        push    dword 16
+        VMMCall _Allocate_Device_CB_Area
+        add     esp, 8
+        test    eax, eax
+        jz      fail
+        mov     [cb_offset], eax
+        mov     eax, 1234               ; not implemented yet: CF set, EAX kept
+        xor     esi, esi
+        mov     edi, key
+        VMMCall Get_Profile_Decimal_Int
+        jnc     fail
+        cmp     eax, 1234
+        jne     fail
+        or      byte [stages], 2
+        clc
+        ret
+
+init_complete:
+        call    call_self               ; twice: dynalink, then the patched call
+        cmp     eax, 0100h
+        jne     fail
+        call    call_self
+        cmp     eax, 0100h
+        jne     fail
+        VMMCall Get_Cur_VM_Handle
+        mov     ecx, ebx
+        xor     ebx, ebx
+        call    jmp_cur_vm
+        cmp     ebx, ecx
+        jne     fail
+        xor     ebx, ebx
+        call    jmp_cur_vm
+        cmp     ebx, ecx
+        jne     fail
+        mov     esi, msg_ready
+        VMMCall Out_Debug_String
+        or      byte [stages], 4
+        clc
+        ret
+
+sys_vm_init:
+        or      byte [stages], 8
+        clc
+        ret
+
+create_vm:
+        inc     dword [created]
+        mov     eax, [cb_offset]        ; each VM's control block has our area
+        mov     dword [ebx + eax], 0
+        clc
+        ret
+
+destroy_vm:
+        inc     dword [destroyed]
+        clc
+        ret
+
+fail:   stc
+        ret
+
+call_self:
+        VxDCall TESTVXD_ID, 0
+        ret
+
+jmp_cur_vm:
+        VMMJmp  Get_Cur_VM_Handle
+
+; Hook_V86_Int_Chain for INT 66h: takes AX=5678h (answers 8765h), passes
+; everything else on (CF set).
+int66_hook:
+        cmp     word [ebp + Client_EAX], 5678h
+        jne     .pass
+        mov     word [ebp + Client_EAX], 8765h
+        clc
+        ret
+.pass:  stc
+        ret
+
+; I/O handler for port 1E0h: EAX = data, ECX = type, EDX = port. Reads
+; give back the last value written XOR 0A5h.
+io_hook:
+        test    ecx, 4                  ; OUTPUT
+        jz      .in
+        mov     [io_value], eax
+        ret
+.in:    mov     eax, [io_value]
+        xor     eax, 0A5h
+        ret
+
+; V86 API (INT 2Fh AX=1684h, BX=7A57h): EBX = VM, EBP = client registers.
+;   AX=0: AX=5739h, BX=init stages seen (bits 0-3), CX=VMM version,
+;         DX=VM id, SI=VMs created, DI=VMs destroyed
+;   AX=1: AX=sum of the CX bytes at DS:SI (read through High_Linear)
+;   AX=2: store BX in this VM's control block area; AX=3: AX=that value
+v86_api:
+        and     dword [ebp + Client_EFlags], ~1
+        movzx   eax, word [ebp + Client_EAX]
+        cmp     eax, 0
+        je      .state
+        cmp     eax, 1
+        je      .sum
+        mov     edx, [cb_offset]
+        cmp     eax, 2
+        je      .store
+        cmp     eax, 3
+        je      .load
+        or      dword [ebp + Client_EFlags], 1
+        ret
+.state: mov     word [ebp + Client_EAX], 5739h
+        movzx   eax, byte [stages]
+        mov     [ebp + Client_EBX], ax
+        mov     eax, [vmm_version]
+        mov     [ebp + Client_ECX], ax
+        mov     eax, [ebx + CB_VMID]
+        mov     [ebp + Client_EDX], ax
+        mov     eax, [created]
+        mov     [ebp + Client_ESI], ax
+        mov     eax, [destroyed]
+        mov     [ebp + Client_EDI], ax
+        ret
+.sum:   mov     edi, [ebx + CB_High_Linear]
+        movzx   eax, word [ebp + Client_DS]
+        shl     eax, 4
+        movzx   edx, word [ebp + Client_ESI]
+        add     eax, edx
+        add     edi, eax
+        movzx   ecx, word [ebp + Client_ECX]
+        xor     eax, eax
+        jecxz   .sumd
+.sl:    movzx   edx, byte [edi]
+        add     eax, edx
+        inc     edi
+        loop    .sl
+.sumd:  mov     [ebp + Client_EAX], ax
+        ret
+.store: mov     ax, [ebp + Client_EBX]
+        mov     [ebx + edx], ax
+        ret
+.load:  mov     ax, [ebx + edx]
+        mov     [ebp + Client_EAX], ax
+        ret
+
+        section .data
+msg_ready  db 'TESTVXD: init complete, dynalinks ok', 13, 10, 0
+key        db 'TestKey', 0
+
+        section .bss
+vmm_version resd 1
+cb_offset   resd 1
+created     resd 1
+destroyed   resd 1
+io_value    resd 1
+stages      resb 1
