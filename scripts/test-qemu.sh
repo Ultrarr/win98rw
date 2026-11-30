@@ -59,24 +59,30 @@ done
 # The other sound chips QEMU has, with sound.img (SNDTEST and DSTEST
 # twice: the second time AC'97 plays only 48 kHz): the WSS codec of the
 # OPL3-SA family (cs4231a; its IRQ and DMA are found by playing) and
-# AC'97 on an Intel ICH.
+# AC'97 on an Intel ICH; with an AdLib (OPL2 at 388h) for the FM
+# synthesizer's notes, recorded to a file of its own (on the codec's
+# audiodev QEMU would mix it in, and the codec's DMA would run ahead after
+# its pauses).
 for snd in cs4231a AC97; do
     for p in "486 20" "pentium3 64"; do
         set -- $p
         cpu=$1 ram=$2 name="${snd,,}-${1%%,*}-${2}m"
         [[ -n $profiles && " $profiles " != *" ${1%%,*} "* ]] && continue
         log="$logs/$name.log" wav="$logs/$name.wav"
-        rm -f "$wav"
+        rm -f "$wav" "${wav%.wav}-fm.wav"
         timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot \
             -nic none -monitor none -serial none \
             -audiodev wav,id=snd,path="$wav" -device "$snd",audiodev=snd \
+            -audiodev wav,id=fm,path="${wav%.wav}-fm.wav" -device adlib,audiodev=fm \
             -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
             -drive "file=$b/sound.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
         rc=$?
         ok=1
         [[ $(grep -c 'SNDTEST: PASS' "$log") -eq 2 && $(grep -c 'DSTEST: PASS' "$log") -eq 2 ]] || ok=0
+        [[ $(grep -c 'SNDTEST: FM notes played' "$log") -eq 2 ]] || ok=0
         grep -q 'ALL TESTS DONE' "$log" || ok=0
         python3 "$root/scripts/wavcheck.py" "$wav" 1000:800 500:1000 750:800 440:800 440+1500:600 880:600 2000:900 1200:400 >> "$log" 2>&1 || ok=0
+        python3 "$root/scripts/wavcheck.py" "${wav%.wav}-fm.wav" 1047:800 660:500 740:500 >> "$log" 2>&1 || ok=0
         if [[ $rc -eq 1 && $ok -eq 1 ]]; then
             echo "PASS $name"
             summary+="$name 1/1  "

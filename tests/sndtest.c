@@ -266,6 +266,49 @@ static void check_play8(void)
     CHECK(48, waveOutClose(h) == 0, "waveOutClose");
 }
 
+/* The FM synthesizer as a MIDI device: a flute at C6 (1047 Hz on the
+ * chip's clock) for 0.6 s, then E5 (660 Hz) bent up two semitones to F#5
+ * (740 Hz) halfway through. Skipped without one. */
+static void check_fm(void)
+{
+    UINT n = midiOutGetNumDevs(), id = n;
+    MIDIOUTCAPSA c;
+    for (UINT i = 0; i < n; i++)
+        if (midiOutGetDevCapsA(i, &c, sizeof c) == 0 && c.wTechnology == MOD_FMSYNTH)
+            id = i;
+    if (id == n) {
+        say("SNDTEST: no FM synthesizer, MIDI checks skipped\r\n");
+        return;
+    }
+    midiOutGetDevCapsA(id, &c, sizeof c);
+    say("SNDTEST: MIDI device ");
+    say(c.szPname);
+    say("\r\n");
+    CHECK(80, (c.wVoices == 9 || c.wVoices == 18) && (c.dwSupport & MIDICAPS_VOLUME), "FM synthesizer caps");
+    HMIDIOUT h;
+    CHECK(81, midiOutOpen(&h, id, 0, 0, 0) == 0, "midiOutOpen of the FM synthesizer");
+    UINT got = 99;
+    CHECK(82, midiOutGetID(h, &got) == 0 && got == id, "midiOutGetID");
+    DWORD v = 0;
+    CHECK(83, midiOutSetVolume(h, 0xFFFFFFFF) == 0 && midiOutGetVolume(h, &v) == 0 && (v & 0xFFFF) == 0xFFFF,
+          "the FM volume");
+    midiOutShortMsg(h, 0x49C0);         /* channel 1: flute */
+    midiOutShortMsg(h, 0x7F5490);       /* C6 */
+    Sleep(600);
+    midiOutShortMsg(h, 0x005490);       /* off (velocity 0) */
+    Sleep(150);
+    midiOutShortMsg(h, 0x49C1);         /* channel 2: flute */
+    midiOutShortMsg(h, 0x7F4C91);       /* E5 */
+    Sleep(400);
+    midiOutShortMsg(h, 0x7F7FE1);       /* bend all the way up: two semitones */
+    Sleep(400);
+    midiOutShortMsg(h, 0x404C81);
+    midiOutShortMsg(h, 0x4000E1);
+    Sleep(150);
+    CHECK(84, midiOutReset(h) == 0 && midiOutClose(h) == 0, "midiOutClose");
+    say("SNDTEST: FM notes played\r\n");
+}
+
 /* 0.25 s of 750 Hz through PlaySound from memory, synchronous and looped */
 static void check_playsound(void)
 {
@@ -401,6 +444,7 @@ void __stdcall start(void)
     }
     check_mmio();
     num("MIDI ports", (long)midiOutGetNumDevs());
+    check_fm();
     say("SNDTEST: PASS\r\n");
     ExitProcess(0);
 }

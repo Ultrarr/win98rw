@@ -89,9 +89,20 @@ IRQ 9, DMA 3`, `winmm: Intel ICH4 AC'97 at ...` и т. п.
 1000 Гц, затем около 0,8 с тона 500 Гц (с паузой и повтором) и около
 0,6 с тона 750 Гц; щелчков и обрывов быть не должно. Ожидается
 `SNDTEST: PASS`, без карты — `no sound card, wave checks skipped`.
-Если в 86Box включён MPU-401, строка `MIDI ports` покажет 1. Карта и
-её IRQ видны в журнале ядра строками `winmm: Sound Blaster ...` и
-`kdrv: IRQ 5 taken by a ring-3 driver`.
+Карта и её IRQ видны в журнале ядра строками `winmm: Sound Blaster ...`
+и `kdrv: IRQ 5 taken by a ring-3 driver`.
+
+MIDI: FM-синтезатор (OPL2 или OPL3 на 388h: Sound Blaster, ESS, OPL3-SA,
+DS-XG в режиме SB) становится MIDI-устройством, MPU-401 — следующим;
+`MIDI_MAPPER` играет на первом (`SET W98RW_MIDI=mpu` ставит первым
+MPU-401). Инструменты свои: по одному на каждое из 16 семейств General
+MIDI и шесть барабанов, так что звучит это скромно. SNDTEST в конце
+играет флейтой ноту до третьей октавы (0,6 с), затем ми второй октавы,
+которая на середине поднимается колесом высоты тона на два полутона;
+в журнале будет `winmm: OPL3 FM synthesizer at 388` и `SNDTEST: FM notes
+played`, без синтезатора — `no FM synthesizer, MIDI checks skipped`.
+`SET W98RW_FM=2` считает чип OPL2 (9 голосов, моно), `SET W98RW_FM=0`
+его не трогает.
 
 ## DirectSound
 
