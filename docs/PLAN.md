@@ -27,7 +27,7 @@ IrfanView).
 | 1 | Стенд: сборка в контейнере, CI, тесты в QEMU, профили 86Box, эталонные замеры Windows 98 | готово |
 | 2 | Ядро вместо VMM32: V86, XMS, DPMI, несколько DOS-машин, окна DOS для GUI | основное готово |
 | 3 | Драйверы VxD: загрузчик LE, сервисы VMM, встроенные VPICD/VDMAD/VXDLDR/V86MMGR/CONFIGMG/VDD, реестр и SYSTEM.INI | основное готово |
-| 4 | Win32: KERNEL32, MSVCRT, GDI32, USER32, ADVAPI32, процессы | идёт: потоки, SEH, COMBOBOX |
+| 4 | Win32: KERNEL32, MSVCRT, GDI32, USER32, ADVAPI32, процессы, потоки | идёт: SEH, COMBOBOX |
 | 5 | Оболочка и программы: SHELL, FM, CONTROL, REGEDIT, окно DOS | первые версии готовы |
 | 6 | DirectX 1–9 и драйверы дисплея и звука ([directx/plan.md](directx/plan.md), стадии DX-0…DX-10) | начато: DX-10, DX-2, DX-3 |
 | 7 | Настоящее железо и скорость: 86Box, ноутбуки, профилирование | начато: замеры, 86Box |
@@ -39,12 +39,12 @@ IrfanView).
 
 | Направление | Что делается | Документы |
 |---|---|---|
-| Win32 | потоки, SEH и исключения, COMBOBOX | этот файл, этап 4 |
+| Win32 | SEH и исключения, COMBOBOX | этот файл, этап 4 |
 | Родные драйверы дисплея Windows 98 (DX-10) | Win16-хост, VDD, DIB engine готовы; дальше текст и курсоры в DIBENG, `Enable`, рисование GDI32 через драйвер | [directx/plan.md](directx/plan.md#stage-dx-10-hosting-native-windows-98-drivers-xl-a-decision), [cleanroom/win16-display.md](cleanroom/win16-display.md), [cleanroom/vdd.md](cleanroom/vdd.md) |
 | DirectDraw (DX-2) | DirectDraw на программном HEL | [directx/plan.md](directx/plan.md#stage-dx-2-directdraw-on-the-hel-l---first-priority) |
 | WINMM и DirectSound (DX-3) | звук для Win32-программ и игр | [directx/plan.md](directx/plan.md#stage-dx-3-directsound-l) |
 | Скорость | замеры на каждом CI готовы; дальше ускорять запуск программ, окна, SendMessage и переключение задач | [BENCH.md](BENCH.md) |
-| Кириллица | кодовые страницы, шрифты и раскладка готовы; дальше русские подписи в программах | [NLS.md](NLS.md) |
+| Кириллица | кодовые страницы, шрифты, раскладка и русские подписи в программах готовы; дальше DOS-шрифт 866 и KEYB | [NLS.md](NLS.md) |
 | 86Box | проверочные машины, близкие к ноутбукам | [../86box/README.md](../86box/README.md), [TESTING.md](TESTING.md) |
 
 ## Этап 1. Стенд
@@ -179,8 +179,8 @@ Windows 98 DLL не используются.
   auto-init DMA в памяти DOS; IRQ для драйвера принимает и считает ядро,
   `kernel/kdrv.c`), микшер на микшере SB, `midiOut` на MPU-401,
   `PlaySound`, буферизованный `mmio`; заглушки MCI, джойстика, aux, ввода
-  и MIDI-потоков. Пока нет потоков, карту подкармливают ожидания самой
-  программы (idle-хуки KERNEL32) и вызовы WINMM. `SNDTEST /T` в CI, тоны
+  и MIDI-потоков. Карту подкармливают ожидания самой программы
+  (idle-хуки KERNEL32) и вызовы WINMM. `SNDTEST /T` в CI, тоны
   проверяются по записи QEMU (`scripts/wavcheck.py`). Дальше: FM-синтез
   как MIDI-устройство, другие чипы (WSS/OPL3-SA, ESS, AC'97), поток WINMM,
   запись звука
@@ -188,7 +188,17 @@ Windows 98 DLL не используются.
   DirectSound 1–8 на программном микшере (HEL) поверх карты WINMM,
   вторичные буферы, 3D, уведомления, ординалы экспорта как в Windows 98.
   `DSTEST /T` в CI, звук проверяется по записи QEMU
-- [ ] **В работе:** потоки, SEH и исключения, COMBOBOX
+- [x] Потоки: каждый поток Win32 — поток DPMI-хоста (вендорский API
+  310h–316h) со своими регистрами, FPU и TEB. Потоки одного процесса
+  вытесняют друг друга по таймеру (квант 20 мс), но только в коде
+  программы: системные DLL не прерываются и обходятся без блокировок.
+  Между процессами переключение по-прежнему кооперативное. CreateThread,
+  ExitThread, Suspend/ResumeThread, TLS, Interlocked*, критические
+  секции, события, мьютексы и семафоры (с именами, общие для всех
+  процессов), WaitForMultipleObjects, MsgWaitForMultipleObjects. В USER32
+  окна, очереди, таймеры и WM_QUIT принадлежат потоку; SendMessage окну
+  другого потока выполняется в его потоке; окна потока уничтожаются с ним
+- [ ] **В работе:** SEH и исключения, COMBOBOX
 - [ ] Сбой программы завершает только её (сейчас весь DPMI-клиент);
   текущий каталог у каждого процесса свой
 - [ ] Запуск PE прямо из командной строки DOS (без `W32RUN`)
@@ -197,7 +207,8 @@ Windows 98 DLL не используются.
   с кириллицей ([NLS.md](NLS.md)); `NLSTEST /T` в CI
 - [x] Русская раскладка, переключение Alt+Shift/Ctrl+Shift, индикатор
   En/Ru на панели задач; кнопки MessageBox и системное меню по-русски
-- [ ] Русские подписи в программах ([NLS.md](NLS.md))
+- [x] Русские подписи в SHELL, FM, CONTROL, REGEDIT и окне DOS, страница
+  «Язык и раскладка», имена файлов ANSI ↔ OEM ([NLS.md](NLS.md))
 - [ ] Более компактное дерево реестра (полный SYSTEM.DAT на 1 МБ занимает
   примерно столько же кучи)
 

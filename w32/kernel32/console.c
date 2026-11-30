@@ -26,7 +26,7 @@ static struct sb {
     u16 w, h;
     u16 *mem;           /* the video memory while on screen */
     u16 attr;
-    COORD cur;
+    COORD cpos;
     DWORD mode;
     CONSOLE_CURSOR_INFO ci;
 } sbs[MAX_SB];
@@ -130,7 +130,7 @@ static void sync_cursor(void)
     struct sb *b = &sbs[active];
     if (!b->onscreen)
         return;
-    int10(0x0200, (u32)vid_page << 8, 0, (u32)b->cur.Y << 8 | (u8)b->cur.X);
+    int10(0x0200, (u32)vid_page << 8, 0, (u32)b->cpos.Y << 8 | (u8)b->cpos.X);
 }
 
 static void sync_shape(void)
@@ -194,8 +194,8 @@ static void sb_show(int i, int on)
         b->w = vid_w;
         b->h = vid_h;
         b->onscreen = 1;
-        if (b->cur.X >= b->w) b->cur.X = (SHORT)(b->w - 1);
-        if (b->cur.Y >= b->h) b->cur.Y = (SHORT)(b->h - 1);
+        if (b->cpos.X >= b->w) b->cpos.X = (SHORT)(b->w - 1);
+        if (b->cpos.Y >= b->h) b->cpos.Y = (SHORT)(b->h - 1);
     } else {
         u16 *m = heap_cells((u32)b->w * b->h, b->attr);
         if (!m)
@@ -233,32 +233,32 @@ static void scroll_up(struct sb *b)
 
 static void newline(struct sb *b)
 {
-    b->cur.X = 0;
-    if (b->cur.Y + 1 >= b->h)
+    b->cpos.X = 0;
+    if (b->cpos.Y + 1 >= b->h)
         scroll_up(b);
     else
-        b->cur.Y++;
+        b->cpos.Y++;
 }
 
 static void put_ch(struct sb *b, u8 c)
 {
     if (b->mode & ENABLE_PROCESSED_OUTPUT) {
         switch (c) {
-        case '\r': b->cur.X = 0; return;
+        case '\r': b->cpos.X = 0; return;
         case '\n': newline(b); return;
-        case '\b': if (b->cur.X > 0) b->cur.X--; return;
+        case '\b': if (b->cpos.X > 0) b->cpos.X--; return;
         case 7: return;
         case '\t':
-            do put_ch(b, ' '); while (b->cur.X & 7);
+            do put_ch(b, ' '); while (b->cpos.X & 7);
             return;
         }
     }
-    *cell(b, (u32)b->cur.X, (u32)b->cur.Y) = (u16)(b->attr << 8 | c);
-    if (++b->cur.X >= b->w) {
+    *cell(b, (u32)b->cpos.X, (u32)b->cpos.Y) = (u16)(b->attr << 8 | c);
+    if (++b->cpos.X >= b->w) {
         if (b->mode & ENABLE_WRAP_AT_EOL_OUTPUT)
             newline(b);
         else
-            b->cur.X = (SHORT)(b->w - 1);
+            b->cpos.X = (SHORT)(b->w - 1);
     }
 }
 
@@ -547,10 +547,10 @@ static void con_setup(void)
             b->attr = 0x07;
         b->mem = vid;
         b->onscreen = 1;
-        b->cur.X = (SHORT)(pos & 0xFF);
-        b->cur.Y = (SHORT)(pos >> 8);
-        if (b->cur.X >= b->w) b->cur.X = 0;
-        if (b->cur.Y >= b->h) b->cur.Y = (SHORT)(b->h - 1);
+        b->cpos.X = (SHORT)(pos & 0xFF);
+        b->cpos.Y = (SHORT)(pos >> 8);
+        if (b->cpos.X >= b->w) b->cpos.X = 0;
+        if (b->cpos.Y >= b->h) b->cpos.Y = (SHORT)(b->h - 1);
         b->ci.bVisible = !(shape & 0x2000);
         u32 lines = (u32)(shape & 0x1F) - ((shape >> 8) & 0x1F) + 1;
         b->ci.dwSize = lines > 0 && lines <= char_h ? lines * 100 / char_h : 12;
@@ -689,7 +689,7 @@ EXPORT BOOL WINAPI GetConsoleScreenBufferInfo(HANDLE h, PCONSOLE_SCREEN_BUFFER_I
         return FALSE;
     info->dwSize.X = (SHORT)b->w;
     info->dwSize.Y = (SHORT)b->h;
-    info->dwCursorPosition = b->cur;
+    info->dwCursorPosition = b->cpos;
     info->wAttributes = b->attr;
     info->srWindow.Left = 0;
     info->srWindow.Top = 0;
@@ -738,8 +738,8 @@ EXPORT BOOL WINAPI SetConsoleScreenBufferSize(HANDLE h, COORD size)
         sb_show((int)(b - sbs), 1);
         sync_shape();
     }
-    if (b->cur.Y >= b->h)
-        b->cur.Y = (SHORT)(b->h - 1);
+    if (b->cpos.Y >= b->h)
+        b->cpos.Y = (SHORT)(b->h - 1);
     if (on)
         sync_cursor();
     return TRUE;
@@ -775,7 +775,7 @@ EXPORT BOOL WINAPI SetConsoleCursorPosition(HANDLE h, COORD c)
         SETERR(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    b->cur = c;
+    b->cpos = c;
     if (b == &sbs[active])
         sync_cursor();
     return TRUE;

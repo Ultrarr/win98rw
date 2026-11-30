@@ -6,12 +6,16 @@
  *    RegisterShellHookWindow (ours does), else by EnumWindows once a second;
  *  - the clock timer fires once a minute, at the minute.
  * The Start menu and desktop shortcuts come from SHELL.INI next to the EXE
- * (see shell/SHELL.INI). Window classes are "Progman" (desktop) and
- * "Shell_TrayWnd" (taskbar), as in Windows 95/98, because programs look
- * for them.
+ * (see shell/SHELL.INI), in the user's language when it has sections for
+ * it; the shell's own strings are resources in English and Russian
+ * (shell/shell.rc), LoadStringA picks the user's language. Window classes
+ * are "Progman" (desktop) and "Shell_TrayWnd" (taskbar), as in Windows
+ * 95/98, because programs look for them.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "shellres.h"
+#include "../apps/dosprmpt/dosprmptres.h"     /* SHELL /T checks DOSPRMPT.DLL's title */
 
 #ifndef HSHELL_WINDOWCREATED
 #define HSHELL_WINDOWCREATED 1
@@ -56,6 +60,24 @@ static int sieq(const char *a, const char *b)
     }
 }
 
+/* appends s to d (size max) */
+static void scat(char *d, const char *s, int max)
+{
+    int n = slen(d);
+    if (n < max) scpy(d + n, s, max - n);
+}
+
+/* fmt with its first "%s" replaced by arg (our resources have no other %) */
+static void fmt1(char *d, int max, const char *fmt, const char *arg)
+{
+    int i = 0;
+    for (; fmt[i] && !(fmt[i] == '%' && fmt[i + 1] == 's'); i++) ;
+    scpy(d, fmt, i + 1 < max ? i + 1 : max);
+    if (!fmt[i]) return;
+    scat(d, arg, max);
+    scat(d, fmt + i + 2, max);
+}
+
 /* gcc may emit calls to these for struct copies and zeroing */
 void *memset(void *d, int c, unsigned n)
 {
@@ -72,16 +94,58 @@ void *memcpy(void *d, const void *s, unsigned n)
     return d;
 }
 
+/* ---- strings ------------------------------------------------------------ */
+/* Our resource strings (shell.rc) in the user's language, loaded once into
+ * a pool. def (English) when a string is missing or does not fit. */
+
+static HINSTANCE inst;
+static char strpool[2048];
+static int strpool_n;
+static const char *strs[IDS_SHELL_LAST + 1];
+
+static const char *str(UINT id, const char *def)
+{
+    if (id > IDS_SHELL_LAST) return def;
+    if (strs[id]) return strs[id];
+    int room = (int)sizeof strpool - strpool_n;
+    int n = room > 2 ? LoadStringA(inst, id, strpool + strpool_n, room) : 0;
+    if (n <= 0 || n >= room - 1) return def;
+    strs[id] = strpool + strpool_n;
+    strpool_n += n + 1;
+    return strs[id];
+}
+
 /* ---- SHELL.INI ---------------------------------------------------------- */
 /* The file is read once into ini[] and cut into NUL-terminated lines in
  * place. A section is a list of entries "Name=Command"; "-" is a menu
  * separator; a command "=>Section" opens a submenu; "@run" and "@exit" are
- * built in. Entries keep their order. */
+ * built in. Entries keep their order. [Name.LLLL] (LLLL: a language id in
+ * hex, 0419 Russian) is used instead of [Name] for users of that language
+ * (or, failing an exact match, of the same primary language). The file is
+ * text in the ANSI code page. */
 
 static char ini[8192];
 static char *lines[512];
 static int nlines;
 static char exedir[MAX_PATH];
+static WORD langid;             /* the user's language */
+
+static const char *default_ini(void)
+{
+    /* the Start menu without SHELL.INI, in our language */
+    static char def[512];
+    def[0] = 0;
+    scat(def, "[Start]\n", sizeof def);
+    scat(def, str(IDS_PROGRAMS, "Programs"), sizeof def);
+    scat(def, "==>Programs\n-\n", sizeof def);
+    scat(def, str(IDS_MS_DOS_PROMPT, "MS-DOS Prompt"), sizeof def);
+    scat(def, "=@dos\n-\n", sizeof def);
+    scat(def, str(IDS_RUN_ITEM, "Run..."), sizeof def);
+    scat(def, "=@run\n", sizeof def);
+    scat(def, str(IDS_SHUT_DOWN_ITEM, "Shut Down..."), sizeof def);
+    scat(def, "=@exit\n[Programs]\n", sizeof def);
+    return def;
+}
 
 static void load_ini(void)
 {
@@ -100,11 +164,8 @@ static void load_ini(void)
         CloseHandle(h);
     }
     if (!got) {
-        static const char def[] =
-            "[Start]\nPrograms==>Programs\n-\nMS-DOS Prompt=@dos\n-\n"
-            "Run...=@run\nShut Down...=@exit\n[Programs]\n";
-        scpy(ini, def, sizeof ini);
-        got = sizeof def - 1;
+        scpy(ini, default_ini(), sizeof ini);
+        got = (DWORD)slen(ini);
     }
     ini[got] = 0;
     char *p = ini;
@@ -121,21 +182,51 @@ static void load_ini(void)
     }
 }
 
-/* Index of the first line after "[name]", or -1 */
-static int ini_section(const char *name)
+/* Is line the header of section name? Returns 0 if not, 1 for "[name]",
+ * else 0x10000 | the language id of "[name.LLLL]". */
+static DWORD ini_header(const char *l, const char *name)
 {
-    for (int i = 0; i < nlines; i++) {
-        char *l = lines[i];
-        if (l[0] != '[') continue;
-        int n = slen(l);
-        if (n < 2 || l[n - 1] != ']') continue;
-        l[n - 1] = 0;
-        int eq = sieq(l + 1, name);
-        l[n - 1] = ']';
-        if (eq) return i + 1;
+    if (l[0] != '[') return 0;
+    l++;
+    for (; *name; l++, name++) {
+        char x = *l, y = *name;
+        if (x >= 'a' && x <= 'z') x -= 32;
+        if (y >= 'a' && y <= 'z') y -= 32;
+        if (x != y) return 0;
     }
-    return -1;
+    if (l[0] == ']' && !l[1]) return 1;
+    if (l[0] != '.') return 0;
+    DWORD id = 0;
+    for (int k = 1; k <= 4; k++) {
+        char c = l[k];
+        int v = c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 :
+                c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        if (v < 0) return 0;
+        id = id << 4 | (DWORD)v;
+    }
+    return l[5] == ']' && !l[6] ? 0x10000 | id : 0;
 }
+
+/* Index of the first line of a section, or -1: with localized, the
+ * section for the user's language ([name.LLLL], exact, then the same
+ * primary language), else [name] */
+static int ini_find(const char *name, int localized)
+{
+    int plain = -1, primary = -1;
+    for (int i = 0; i < nlines; i++) {
+        DWORD h = ini_header(lines[i], name);
+        if (h == 1) {
+            if (plain < 0) plain = i + 1;
+        } else if (h && localized) {
+            WORD id = (WORD)h;
+            if (id == langid) return i + 1;
+            if (PRIMARYLANGID(id) == PRIMARYLANGID(langid) && primary < 0) primary = i + 1;
+        }
+    }
+    return primary >= 0 ? primary : plain;
+}
+
+static int ini_section(const char *name) { return ini_find(name, 1); }
 
 /* Splits "Name=Command" (first '=') once; returns the command or NULL */
 static char *ini_value(char *line)
@@ -146,23 +237,30 @@ static char *ini_value(char *line)
         if (!*p) return p[1] ? p + 1 : NULL;
 }
 
-/* Value of key in section, or def */
+/* Value of key in section (the user's language first, then [section]),
+ * or def */
 static const char *ini_get(const char *section, const char *key, const char *def)
 {
-    int i = ini_section(section);
-    if (i < 0) return def;
-    for (; i < nlines && lines[i][0] != '['; i++) {
-        char *v = ini_value(lines[i]);
-        if (v && sieq(lines[i], key)) return v;
+    for (int pass = 1; pass >= 0; pass--) {
+        int i = ini_find(section, pass);
+        for (; i >= 0 && i < nlines && lines[i][0] != '['; i++) {
+            char *v = ini_value(lines[i]);
+            if (v && sieq(lines[i], key)) return v;
+        }
     }
     return def;
+}
+
+/* A string of ours that [Shell] key= in SHELL.INI can override */
+static const char *shell_str(const char *key, UINT id, const char *def)
+{
+    return ini_get("Shell", key, str(id, def));
 }
 
 /* ---- commands ----------------------------------------------------------- */
 
 static const char *cmds[MAX_CMDS];
 static int ncmds;
-static HINSTANCE inst;
 static HWND desk, bar, runwnd;
 
 static int add_cmd(const char *c)
@@ -179,8 +277,8 @@ static void launch(const char *cmd)
     if (!cmd || !*cmd) return;
     if (sieq(cmd, "@run")) { run_dialog(); return; }
     if (sieq(cmd, "@exit")) {
-        if (MessageBoxA(bar, ini_get("Shell", "ExitQuestion", "Exit to DOS?"),
-                        ini_get("Shell", "ExitTitle", "Shut Down"),
+        if (MessageBoxA(bar, shell_str("ExitQuestion", IDS_EXIT_QUESTION, "Exit to DOS?"),
+                        shell_str("ExitTitle", IDS_EXIT_TITLE, "Shut Down"),
                         MB_YESNO | MB_ICONQUESTION) == IDYES) {
             ExitWindowsEx(EWX_SHUTDOWN, 0);
             PostQuitMessage(0);
@@ -218,10 +316,9 @@ static void launch(const char *cmd)
         CloseHandle(pi.hProcess);
         return;
     }
-    static char msg[MAX_PATH * 2 + 32];
-    scpy(msg, "Cannot run ", sizeof msg);
-    scpy(msg + 11, cmd, (int)sizeof msg - 11);
-    MessageBoxA(bar, msg, "Shell", MB_OK | MB_ICONEXCLAMATION);
+    static char msg[MAX_PATH * 2 + 128];
+    fmt1(msg, sizeof msg, str(IDS_CANNOT_RUN, "Cannot run %s"), cmd);
+    MessageBoxA(bar, msg, str(IDS_ERROR_TITLE, "Shell"), MB_OK | MB_ICONEXCLAMATION);
 }
 
 /* Builds a popup menu from a section; depth stops loops between sections */
@@ -238,7 +335,7 @@ static HMENU build_menu(const char *section, int depth)
         if (v[0] == '=' && v[1] == '>') {
             HMENU sub = build_menu(v + 2, depth + 1);
             if (sub && GetMenuItemCount(sub) == 0)
-                AppendMenuA(sub, MF_GRAYED, 0, "(Empty)");
+                AppendMenuA(sub, MF_GRAYED, 0, str(IDS_EMPTY, "(Empty)"));
             AppendMenuA(m, MF_POPUP, (UINT_PTR)sub, name);
         } else {
             int id = add_cmd(v);
@@ -363,6 +460,18 @@ static int poll_tasks(void)
     return changed;
 }
 
+/* The clock's text: the time in the user's format (GetTimeFormatA
+ * without seconds: "22:58" in Russian, "10:58 PM" in English), else HH:MM */
+static int clock_text(const SYSTEMTIME *st, char *c, int n)
+{
+    int k = GetTimeFormatA(LOCALE_USER_DEFAULT, TIME_NOSECONDS, st, NULL, c, n);
+    if (k > 1) return k - 1;
+    if (n < 6) return 0;
+    c[0] = (char)('0' + st->wHour / 10); c[1] = (char)('0' + st->wHour % 10); c[2] = ':';
+    c[3] = (char)('0' + st->wMinute / 10); c[4] = (char)('0' + st->wMinute % 10); c[5] = 0;
+    return 5;
+}
+
 static void bar_layout(HDC dc)
 {
     SIZE sz;
@@ -370,8 +479,19 @@ static void bar_layout(HDC dc)
     GetTextExtentPoint32A(dc, start_label, slen(start_label), &sz);
     start_w = sz.cx + 22;
     SelectObject(dc, font);
-    GetTextExtentPoint32A(dc, "00:00", 5, &sz);
-    clock_w = sz.cx + 18;
+    /* wide enough for any time: a morning, an evening and a 2-digit hour */
+    clock_w = 0;
+    for (int k = 0; k < 2; k++) {
+        SYSTEMTIME st;
+        memset(&st, 0, sizeof st);
+        st.wYear = 2000; st.wMonth = 1; st.wDay = 1;
+        st.wHour = k ? 22 : 10;
+        st.wMinute = 58;
+        char c[32];
+        int n = clock_text(&st, c, sizeof c);
+        GetTextExtentPoint32A(dc, c, n, &sz);
+        if (sz.cx + 18 > clock_w) clock_w = sz.cx + 18;
+    }
     /* the keyboard layout indicator (En/Ru) when there is more than one */
     lang_w = 0;
     if (GetKeyboardLayoutList(0, NULL) > 1) {
@@ -433,8 +553,8 @@ static void bar_paint(HDC dc)
     /* Clock */
     SYSTEMTIME st;
     GetLocalTime(&st);
-    char c[6] = { (char)('0' + st.wHour / 10), (char)('0' + st.wHour % 10), ':',
-                  (char)('0' + st.wMinute / 10), (char)('0' + st.wMinute % 10), 0 };
+    char c[32];
+    clock_text(&st, c, sizeof c);
     int cx = w - clock_w - 2;
     edge3d(dc, cx, y, clock_w, bh, 1, 1);
     text(dc, c, cx + lang_w, y, clock_w - lang_w, bh, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
@@ -495,7 +615,9 @@ static void task_click(int i)
 /* Driven by a timer: a top-level window must get a task button through the
  * shell hook (or polling) and lose it when destroyed, Ctrl+Esc's
  * SC_TASKLIST must open the Start menu and EndMenu close it, and the work
- * area must leave room for the bar. Prints SHELL: PASS or SHELL: FAIL n to
+ * area must leave room for the bar. The strings must come from our
+ * resources in the user's language, DOSPRMPT.DLL's from its own (the
+ * checks compare with LoadStringA, so they pass in any language). Prints SHELL: PASS or SHELL: FAIL n to
  * the QEMU debug console (port E9h) and quits. */
 
 static int testmode, test_step;
@@ -534,9 +656,15 @@ static int has_task(HWND w)
 static void test_tick(void)
 {
     RECT r;
+    char want[128], got[128];
     switch (test_step++) {
     case 0:
         if (!startmenu || GetMenuItemCount(startmenu) < 1) { test_end(1, "empty Start menu"); return; }
+        if (LoadStringA(inst, IDS_START, want, sizeof want) <= 0 ||
+            LoadStringA(inst, IDS_SHELL_LAST, got, sizeof got) <= 0) {
+            test_end(16, "no string resources");
+            return;
+        }
         if (SystemParametersInfoA(SPI_GETWORKAREA, 0, &r, 0) && r.bottom != scr_h - BAR_H) {
             test_end(2, "work area not set");
             return;
@@ -627,6 +755,12 @@ static void test_tick(void)
         test_wnd = FindWindowA("W98RW_DosPrompt", NULL);
         if (!test_wnd) { test_end(10, "@dos opened no MS-DOS Prompt window"); return; }
         if (!has_task(test_wnd)) { test_end(11, "no task button for the MS-DOS Prompt"); return; }
+        HMODULE dm = GetModuleHandleA("DOSPRMPT.DLL");
+        if (!dm || LoadStringA(dm, IDS_DOS_TITLE, want, sizeof want) <= 0 ||
+            !GetWindowTextA(test_wnd, got, sizeof got) || lstrcmpA(want, got)) {
+            test_end(17, "MS-DOS Prompt title is not DOSPRMPT.DLL's string");
+            return;
+        }
         for (int i = 0; i < (int)sizeof exit_keys; i++)
             PostMessageA(test_wnd, WM_KEYDOWN, 0, 1 | (LPARAM)exit_keys[i] << 16);
         return;
@@ -873,7 +1007,7 @@ static LRESULT CALLBACK run_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         HGDIOBJ old = SelectObject(dc, font);
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
-        text(dc, ini_get("Shell", "RunPrompt", "Type the name of a program:"), 10, 10, 300, 16, DT_SINGLELINE | DT_LEFT);
+        text(dc, shell_str("RunPrompt", IDS_RUN_PROMPT, "Type the name of a program:"), 10, 10, 300, 16, DT_SINGLELINE | DT_LEFT);
         SelectObject(dc, old);
         EndPaint(w, &ps);
         return 0;
@@ -892,15 +1026,15 @@ static void run_dialog(void)
 {
     if (runwnd) { SetForegroundWindow(runwnd); return; }
     int ww = 330, wh = 120 + GetSystemMetrics(SM_CYCAPTION);
-    runwnd = CreateWindowExA(WS_EX_DLGMODALFRAME, "W98RWRun", ini_get("Shell", "RunTitle", "Run"),
+    runwnd = CreateWindowExA(WS_EX_DLGMODALFRAME, "W98RWRun", shell_str("RunTitle", IDS_RUN_TITLE, "Run"),
                              WS_POPUP | WS_CAPTION | WS_SYSMENU,
                              8, scr_h - BAR_H - wh - 8, ww, wh, NULL, NULL, inst, NULL);
     if (!runwnd) return;
     run_edit = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
                                10, 32, 304, 22, runwnd, (HMENU)10, inst, NULL);
-    HWND ok = CreateWindowExA(0, "BUTTON", "OK", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+    HWND ok = CreateWindowExA(0, "BUTTON", str(IDS_OK, "OK"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
                               150, 64, 78, 24, runwnd, (HMENU)RUN_OK, inst, NULL);
-    HWND ca = CreateWindowExA(0, "BUTTON", "Cancel", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+    HWND ca = CreateWindowExA(0, "BUTTON", str(IDS_CANCEL, "Cancel"), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
                               236, 64, 78, 24, runwnd, (HMENU)RUN_CANCEL, inst, NULL);
     SendMessageA(run_edit, WM_SETFONT, (WPARAM)font, 0);
     SendMessageA(ok, WM_SETFONT, (WPARAM)font, 0);
@@ -933,8 +1067,9 @@ void __stdcall start(void)
     for (const char *p = GetCommandLineA(); *p; p++)
         if (p[0] == '/' && (p[1] | 0x20) == 't' && (!p[2] || p[2] == ' ')) testmode = 1;
     if (FindWindowA("Shell_TrayWnd", SHELL_TITLE)) ExitProcess(1);   /* one shell only */
+    langid = GetUserDefaultLangID();
     load_ini();
-    start_label = ini_get("Shell", "Start", "Start");
+    start_label = shell_str("Start", IDS_START, "Start");
 
     scr_w = GetSystemMetrics(SM_CXSCREEN);
     scr_h = GetSystemMetrics(SM_CYSCREEN);

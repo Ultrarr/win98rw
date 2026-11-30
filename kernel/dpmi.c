@@ -331,6 +331,8 @@ static int is_default(u32 vec)
 
 static void as_switch(u32 a);
 static void as_drop(u32 a);
+static void ct_reset(void);
+static u32 exc_eip;                 /* KERNEL32's exception dispatcher (316h) */
 
 static void cleanup(void)
 {
@@ -338,6 +340,8 @@ static void cleanup(void)
     kdrv_client_gone();
     vm_owner_gone();                /* before its frame buffer mapping goes */
     as_switch(0);
+    ct_reset();
+    exc_eip = 0;
     for (u32 a = 1; a < MAX_AS; a++)
         if (as_tab[a].used)
             as_drop(a);
@@ -521,17 +525,163 @@ static void as_drop(u32 a)
     as_tab[a].used = 0;
 }
 
+/* ------------------------------------------------------------ threads */
+
+/* Threads of the client (made by KERNEL32 through the vendor API): each
+ * is a saved ring-3 protected-mode context with its own FPU state, in one
+ * of the address spaces. Thread 0 is the client as it entered protected
+ * mode. KERNEL32 switches between them when one waits (312h, round robin
+ * over all of them); the timer switches between the threads of the
+ * running address space while one runs the program's own code (from
+ * CLIENT_LIN_BASE to the shared arena), so the system DLLs above it are
+ * never interrupted and need no locks (our choice). */
+#define MAX_CT 64
+#define CT_QUANTUM 20               /* ms */
+enum { CT_FREE, CT_RUN, CT_SUSPENDED };
+static struct ct {
+    u8 state, fpu_valid;
+    u32 as;
+    struct regs regs;
+    u8 fpu[108];
+} cts[MAX_CT];
+static u32 ct_cur;
+static u32 ct_since;                /* vtd_ms() of the last switch */
+
+static void ct_reset(void)
+{
+    memset(cts, 0, sizeof cts);
+    cts[0].state = CT_RUN;
+    ct_cur = 0;
+}
+
+/* r (the frame we return to) becomes thread n's context */
+static void ct_switch(struct regs *r, u32 n)
+{
+    struct ct *o = &cts[ct_cur], *t = &cts[n];
+    o->regs = *r;
+    vm_fpu_switch(o->fpu, &o->fpu_valid, t->fpu, t->fpu_valid);
+    as_switch(t->as);
+    *r = t->regs;
+    ct_cur = n;
+    ct_since = vtd_ms();
+}
+
+/* the next thread that may run after the current one (same address space
+ * only if same_as); -1 if none. *wrapped: the search passed thread 0. */
+static int ct_next(int same_as, int *wrapped)
+{
+    for (u32 k = 1; k < MAX_CT; k++) {
+        u32 j = (ct_cur + k) % MAX_CT;
+        if (cts[j].state != CT_RUN || (same_as && cts[j].as != cts[ct_cur].as))
+            continue;
+        if (wrapped)
+            *wrapped = j <= ct_cur;
+        return (int)j;
+    }
+    return -1;
+}
+
+/* the timer, while the client's VM runs: another thread of the same
+ * process gets the CPU after a quantum in the program's own code */
+void dpmi_preempt(struct regs *r)
+{
+    if (!dpmi_active || vm_cur != dpmi_vm || depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 ||
+        !(r->eflags & EFL_IF) || r->eip < CLIENT_LIN_BASE || r->eip >= SHARED_LIN_BASE ||
+        vtd_ms() - ct_since < CT_QUANTUM)
+        return;
+    int n = ct_next(1, NULL);
+    if (n >= 0)
+        ct_switch(r, (u32)n);
+}
+
 /* Vendor API functions 300h and up (EAX), from KERNEL32:
  *   300h  new address space: EAX = 0 and EBX = its id, or EAX = 8
  *   301h  switch to address space EBX
  *   302h  free address space EBX (not the current one)
  *   303h  EBX = the current address space
  *   304h  shared memory of EBX bytes: EBX = address, ESI = DPMI handle
- *         (free it with INT 31h AX=0502h) */
+ *         (free it with INT 31h AX=0502h)
+ * and threads (r is the caller's frame just after the vendor stub's INT):
+ *   310h  new thread in address space EDX (-1: the current one), running:
+ *         CS:EIP = the caller's CS:EBX, ESP = ECX, FS = ESI, EAX = EDI,
+ *         the other selectors as the caller's; EBX = its id (EAX = 0), or EAX = 8
+ *   311h  the current thread ends (does not return)
+ *   312h  yield to the next thread that runs (any address space); EAX = 1
+ *         when the round has passed thread 0 or no other runs (the caller
+ *         may rest the CPU then), else 0
+ *   313h  EBX = the current thread
+ *   314h  end thread EBX (not the current one)
+ *   315h  thread EBX runs (ECX = 1) or is suspended (ECX = 0)
+ *   316h  exception dispatcher: EBX = its offset in the client's CS, 0 = off
+ *         (see dpmi_trap) */
+
 static void as_vendor_call(struct regs *r)
 {
     u32 a = r->ebx;
     switch (r->eax) {
+    case 0x310: {
+        u32 as = r->edx == 0xFFFFFFFFu ? cur_as : r->edx;
+        u32 n = 1;
+        while (n < MAX_CT && cts[n].state != CT_FREE)
+            n++;
+        if (n == MAX_CT || as >= MAX_AS || !as_tab[as].used) { r->eax = 8; return; }
+        struct ct *t = &cts[n];
+        memset(t, 0, sizeof *t);
+        t->regs = *r;
+        t->regs.cs = *(u32 *)ptr((u16)r->ss, r->esp + 4) & 0xFFFF;   /* the caller's, under the stub */
+        t->regs.eip = r->ebx;
+        t->regs.esp = r->ecx;
+        t->regs.fs = r->esi;
+        t->regs.gs = 0;
+        t->regs.eax = r->edi;
+        t->regs.ebx = t->regs.ecx = t->regs.edx = t->regs.esi = t->regs.edi = t->regs.ebp = 0;
+        t->regs.eflags = (r->eflags & ~(EFL_TF | EFL_CF)) | EFL_IF;
+        t->as = as;
+        t->state = CT_RUN;
+        r->ebx = n;
+        r->eax = 0;
+        return;
+    }
+    case 0x311: {
+        int n = ct_next(0, NULL);
+        if (n < 0) break;               /* the last one ends with the client */
+        cts[ct_cur].state = CT_FREE;
+        cts[ct_cur].regs = *r;          /* ct_switch saves it; nobody loads it */
+        ct_switch(r, (u32)n);
+        return;
+    }
+    case 0x312: {
+        int w = 1, n = ct_next(0, &w);
+        r->eax = (u32)w;
+        if (n >= 0)
+            ct_switch(r, (u32)n);
+        return;
+    }
+    case 0x313:
+        r->ebx = ct_cur;
+        r->eax = 0;
+        return;
+    case 0x314:
+        if (a >= MAX_CT || a == ct_cur || cts[a].state == CT_FREE) break;
+        cts[a].state = CT_FREE;
+        r->eax = 0;
+        return;
+    case 0x315:
+        if (a >= MAX_CT || cts[a].state == CT_FREE) break;
+        cts[a].state = r->ecx ? CT_RUN : CT_SUSPENDED;
+        r->eax = 0;
+        if (a == ct_cur && !r->ecx) {   /* suspends itself: on to another */
+            int n = ct_next(0, NULL);
+            if (n >= 0)
+                ct_switch(r, (u32)n);
+            else
+                cts[a].state = CT_RUN;
+        }
+        return;
+    case 0x316:
+        exc_eip = r->ebx;
+        r->eax = 0;
+        return;
     case 0x300:
         a = as_new();
         r->eax = a ? 0 : 8;
@@ -1164,13 +1314,13 @@ int dpmi_trap(struct regs *r)
                 return 1;
             }
             if (r->eip == STUB_VENDOR) {
+                r->eip += 2;            /* on to the RETF (before a thread switch) */
                 if (r->eax >= 0x300 && r->eax < 0x400)
                     as_vendor_call(r);
                 else if (r->eax >= 0x400 && r->eax < 0x410)
                     kdrv_vendor_call(r);
                 else
                     registry_vendor_call(r);
-                r->eip += 2;            /* on to the RETF */
                 return 1;
             }
             if (r->eip == STUB_RAW) {   /* raw switch to real mode */

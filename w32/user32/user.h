@@ -27,7 +27,7 @@ struct wnd {
     RECT wr, cr;                    /* window and client rectangles, screen coordinates */
     RECT normal;                    /* restore position (maximized), parent client coordinates */
     struct wnd *parent, *owner, *child, *next;      /* child: topmost first */
-    char text[256];
+    char *text;                     /* never NULL: wnd_set_text */
     WNDPROC proc;
     HINSTANCE inst;
     HMENU menu;                     /* or the control ID of a child */
@@ -43,12 +43,14 @@ struct wnd {
     int shell;                      /* announced to the shell hook (taskbar) */
     SCROLLINFO sbi[2];              /* SB_HORZ, SB_VERT (a SCROLLBAR control uses [0]) */
     DWORD pid;                      /* the process that made it (desktop: 0) */
+    DWORD tid;                      /* its thread: gets its messages (desktop: 0) */
 };
 #define SHELL_TOP(w) ((w)->parent == desktop && !(w)->owner && !((w)->exstyle & WS_EX_TOOLWINDOW))
 extern struct wnd *desktop;
 struct wnd *W(HWND h);              /* NULL if not a window */
 #define ISVIS(w) ((w)->style & WS_VISIBLE)
 int visible_chain(struct wnd *w);
+void wnd_set_text(struct wnd *w, const char *s);
 void vis_region(struct wnd *w, int client, struct rl *out);
 void expose(const RECT *r);         /* screen area to repaint everywhere */
 void invalidate(struct wnd *w, const RECT *client_rect, int erase, int children);
@@ -75,13 +77,15 @@ extern int scr_w, scr_h;
 void gdi_link(void);
 HDC dc_for(struct wnd *w, int client, const RECT *clip);   /* clip: screen coordinates or NULL */
 
-/* processes: USER32 is one copy for all (shared arena); each process
- * gets the messages, paints and timers of its own windows. A message sent
- * to another process's window procedure goes through its queue (msg.c). */
+/* processes and threads: USER32 is one copy for all (shared arena). Each
+ * thread gets the messages, paints and timers of its own windows; classes
+ * belong to processes. A message sent to a window procedure in program
+ * memory of another thread goes through that thread's queue (msg.c). */
 #define ME() GetCurrentProcessId()
+#define MET() GetCurrentThreadId()
 #define IS_PRIVATE(a) ((u32)(a) >= 0x400000 && (u32)(a) < 0xB8000000)
 LRESULT xsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp);
-void msg_process_end(DWORD pid);
+void msg_end(DWORD pid, DWORD tid);   /* a process (tid 0) or a thread ends */
 
 /* messages and input (msg.c) */
 void post(HWND h, UINT m, WPARAM wp, LPARAM lp);

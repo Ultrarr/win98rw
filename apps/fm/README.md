@@ -1,7 +1,7 @@
 # FM.EXE: file manager
 
 A small two-panel file manager that replaces Explorer's folder windows in
-win98rw. One 28 KiB executable, no C runtime, imports only KERNEL32, USER32
+win98rw. One 34 KiB executable, no C runtime, imports only KERNEL32, USER32
 and GDI32 (ADVAPI32 is loaded only to look up file associations). Panels,
 drive bars, the command line and the key bar are drawn by FM itself, so the
 only USER32 controls it uses are EDIT and BUTTON (in its input box) and
@@ -30,6 +30,13 @@ Typing goes to the command line below the panels; Enter runs it in the
 active panel's folder (`cd folder` and `D:` change the panel instead).
 Programs that do not start directly go through `%COMSPEC% /K`, so DOS
 commands leave their window open.
+
+FM speaks English and Russian: its texts are a STRINGTABLE in both languages
+([fm.rc](fm.rc), IDs in [fmres.h](fmres.h)), and LoadStringA picks the one of
+the user's language (HKCU\Control Panel\International "Locale"), English for
+any other. Dates and times in the panels come from GetDateFormatA and
+GetTimeFormatA for the user's locale; names sort with lstrcmpiA, so Cyrillic
+names sort alphabetically too.
 
 Which program opens which file type is set in [FM.INI](FM.INI), which is kept
 next to FM.EXE. `FM.EXE C:\SOME\FOLDER` opens the left panel there.

@@ -218,13 +218,13 @@ void font_init(void)
     }
     if (!any_ansi) {
         snprintf_(v, sizeof v, "SYS%u.FON", GetACP());
-        if (!load_named(v))
-            load_named("SYS1252.FON");
+        if (!load_named(v) && !load_named("SYS1252.FON"))
+            load_named("SYS1251.FON");      /* the 1.44 MB floppy has this one only */
     }
     if (!any_oem) {
         snprintf_(v, sizeof v, "OEM%u.FON", GetOEMCP());
-        if (!load_named(v))
-            load_named("OEM437.FON");
+        if (!load_named(v) && !load_named("OEM437.FON"))
+            load_named("OEM866.FON");
     }
     int ansi = 0, oem = 0;
     for (int i = 0; i < nfaces; i++) {

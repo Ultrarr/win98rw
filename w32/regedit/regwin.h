@@ -27,6 +27,49 @@
 #define IDM_REFRESH 120
 #define IDM_ABOUT 130
 
+/* strings (regedit.rc, English and Russian) */
+#define IDS_TITLE 200
+#define IDS_MYCOMPUTER 201
+#define IDS_DEFAULT 202
+#define IDS_NOTSET 203
+#define IDS_ZEROBIN 204
+#define IDS_COL_NAME 205
+#define IDS_COL_DATA 206
+#define IDS_CONFIRM 207
+#define IDS_ABOUT 208
+#define IDS_EDIT_STRING 210
+#define IDS_EDIT_BINARY 211
+#define IDS_BINARY_LABEL 212
+#define IDS_NOT_NUMBER 213
+#define IDS_NOT_HEX 214
+#define IDS_CANNOT_EDIT 215
+#define IDS_RENAME_VALUE 220
+#define IDS_RENAME_KEY 221
+#define IDS_NEW_NAME 222
+#define IDS_VALUE_EXISTS 223
+#define IDS_CANNOT_RENAME_VALUE 224
+#define IDS_KEY_BACKSLASH 225
+#define IDS_KEY_EXISTS 226
+#define IDS_CANNOT_RENAME_KEY 227
+#define IDS_DELETE_VALUE 230
+#define IDS_CANNOT_DELETE_VALUE 231
+#define IDS_DELETE_KEY 232
+#define IDS_CANNOT_DELETE_KEY 233
+#define IDS_NEW_KEY 240
+#define IDS_CANNOT_CREATE_KEY 241
+#define IDS_NEW_VALUE 242
+#define IDS_CANNOT_CREATE_VALUE 243
+#define IDS_EXPORT 250
+#define IDS_EXPORT_BRANCH 251
+#define IDS_EXPORT_ALL 252
+#define IDS_CANNOT_CREATE_FILE 253
+#define IDS_CANNOT_EXPORT 254
+#define IDS_IMPORT 255
+#define IDS_IMPORT_LABEL 256
+#define IDS_CANNOT_OPEN 257
+#define IDS_IMPORT_ERRORS 258
+#define IDS_IMPORTED 259
+
 #ifndef RC_INVOKED
 /* Runs the registry editor window; test: the self-test (REGEDIT /T).
  * Returns the exit code, or -1 when no window could be made (then the
