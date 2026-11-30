@@ -162,6 +162,11 @@ void vdmad_trap(int on);
 /* dpmi.c */
 extern struct vm *dpmi_vm;
 void dpmi_vm_gone(void);
+int dpmi_pm_callback_addr(u32 i, u16 *sel, u32 *off);
+void dpmi_get_pm_vec(u8 v, u16 *sel, u32 *off);
+void dpmi_set_pm_vec(u8 v, u16 sel, u32 off);
+void vmm_pm_callback(struct regs *r, u32 i);    /* vmm.c */
+int vmm_v86_break(struct regs *r);              /* vmm.c: 1 if a VxD breakpoint */
 void dpmi_init(void);
 int dpmi_trap(struct regs *r);              /* fault/INT from a ring 3 client */
 int dpmi_irq(struct regs *r, u8 vec);       /* IRQ while the client runs */

@@ -133,7 +133,7 @@ int v86_ud(struct regs *r)
 {
     uptr ip = lin(r->cs, r->eip), base = stub_base();
     if (ip < base || ip >= base + ncallbacks * 4 || (ip - base) % 4 || peek8(ip) != 0x63)
-        return 0;
+        return vmm_active && vmm_v86_break(r);
     callbacks[(ip - base) / 4](r);
     return 1;
 }

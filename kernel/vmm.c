@@ -795,6 +795,147 @@ static void v86cb_entry(struct regs *r)
 
 /* Allocate_V86_Call_Back: ESI = procedure, EDX = reference data ->
  * EAX = segment:offset */
+/* Allocate_PM_Call_Back: EDX = reference data, ESI = callback;
+ * EAX = selector:offset for protected-mode code to call. */
+#define MAX_PMCB 64
+static struct { u32 proc, ref; } pmcb[MAX_PMCB];
+static u32 npmcb;
+
+void vmm_pm_callback(struct regs *r, u32 i)
+{
+    if (i >= npmcb)
+        return;
+    struct cregs c = { r->eax, handle(vm_cur), r->ecx, pmcb[i].ref, r->esi, r->edi, (u32)&r->edi };
+    call(pmcb[i].proc, &c);
+}
+
+static void s_alloc_pm_cb(struct sregs *f)
+{
+    u16 sel;
+    u32 off;
+    if (npmcb >= MAX_PMCB || !dpmi_pm_callback_addr(npmcb, &sel, &off)) {
+        f->eflags |= EFL_CF;
+        return;
+    }
+    pmcb[npmcb].proc = f->esi;
+    pmcb[npmcb].ref = f->edx;
+    npmcb++;
+    f->eax = (u32)sel << 16 | off;
+    f->eflags &= ~EFL_CF;
+}
+
+/* Install_V86_Break_Point: EAX = segment:offset, EDX = reference data,
+ * ESI = callback. The byte there becomes ARPL (63h), invalid in V86 mode;
+ * the callback runs with EAX = the address and must move the client on. */
+#define MAX_V86BP 16
+static struct { u32 addr, proc, ref; u8 orig, used; } v86bp[MAX_V86BP];
+
+static uptr bp_lin(u32 a) { return ((a >> 16) << 4) + (a & 0xFFFF); }
+
+static void s_install_bp(struct sregs *f)
+{
+    u32 i = 0;
+    while (i < MAX_V86BP && v86bp[i].used)
+        i++;
+    uptr lin = bp_lin(f->eax);
+    if (i == MAX_V86BP || lin >= 0x110000) {
+        f->eflags |= EFL_CF;
+        return;
+    }
+    v86bp[i].addr = f->eax;
+    v86bp[i].proc = f->esi;
+    v86bp[i].ref = f->edx;
+    v86bp[i].orig = peek8(lin);
+    v86bp[i].used = 1;
+    poke8(lin, 0x63);
+    f->eflags &= ~EFL_CF;
+}
+
+static void s_remove_bp(struct sregs *f)
+{
+    for (u32 i = 0; i < MAX_V86BP; i++)
+        if (v86bp[i].used && v86bp[i].addr == f->eax) {
+            poke8(bp_lin(f->eax), v86bp[i].orig);
+            v86bp[i].used = 0;
+            f->eflags &= ~EFL_CF;
+            return;
+        }
+    f->eflags |= EFL_CF;
+}
+
+int vmm_v86_break(struct regs *r)
+{
+    uptr ip = (r->cs << 4) + (r->eip & 0xFFFF);
+    for (u32 i = 0; i < MAX_V86BP; i++) {
+        if (!v86bp[i].used || bp_lin(v86bp[i].addr) != ip)
+            continue;
+        struct cregs c = { v86bp[i].addr, handle(vm_cur), r->ecx, v86bp[i].ref, r->esi, r->edi, (u32)&r->edi };
+        call(v86bp[i].proc, &c);
+        return 1;
+    }
+    return 0;
+}
+
+/* Get/Set_PM_Int_Vector: EAX = vector, CX:EDX = selector:offset */
+static void s_get_pm_vec(struct sregs *f)
+{
+    u16 sel;
+    u32 off;
+    dpmi_get_pm_vec((u8)f->eax, &sel, &off);
+    f->ecx = (f->ecx & ~0xFFFFu) | sel;
+    f->edx = off;
+    f->eflags &= ~EFL_CF;
+}
+
+static void s_set_pm_vec(struct sregs *f)
+{
+    dpmi_set_pm_vec((u8)f->eax, (u16)f->ecx, f->edx);
+    f->eflags &= ~EFL_CF;
+}
+
+static u32 *service_slot(u32 id);
+static const u8 ret_insn = 0xC3;
+
+/* Hook_Device_Service: EAX = service, ESI = hook; ESI = the previous
+ * entry point, which the hook calls to chain. */
+static void s_hook_service(struct sregs *f)
+{
+    u32 *slot = service_slot(f->eax & 0xFFFF7FFFu);
+    u32 prev = *slot;
+    *slot = f->esi;
+    f->esi = prev;
+    f->eflags &= ~EFL_CF;
+}
+
+static void s_unhook_service(struct sregs *f)
+{
+    (void)f;
+    f->eflags |= EFL_CF;            /* only the last hook could be undone */
+    kprintf("vmm: Unhook_Device_Service %x is not supported\n", f->eax);
+}
+
+/* Fault hooks: kept so the VxD sees success; faults still go to the kernel.
+ * ESI = the "previous" handler, a plain RET. */
+static void s_hook_fault(struct sregs *f)
+{
+    f->esi = (u32)&ret_insn;
+    f->eflags &= ~EFL_CF;
+}
+
+/* Thread data slots: dword offsets into every thread control block. */
+static u32 tds_next = 0x80;
+static u32 c_alloc_tds(void)
+{
+    if (tds_next + 4 > sizeof thcbs[0])
+        return 0;
+    u32 o = tds_next;
+    tds_next += 4;
+    for (u32 i = 0; i < MAX_VMS; i++)
+        *(u32 *)(thcbs[i] + o) = 0;
+    return o;
+}
+static void c_free_tds(u32 o) { (void)o; }
+
 static void s_alloc_v86_cb(struct sregs *f)
 {
     u16 seg, off;
@@ -1219,6 +1360,20 @@ static void register_more(void)
     reg(0xB6, s_exec_path);
     reg(0xB7, s_config_dir);
     reg(0x0B, s_alloc_v86_cb);
+    reg(0x09, s_install_bp);
+    reg(0x0A, s_remove_bp);
+    reg(0x0C, s_alloc_pm_cb);
+    reg(0x44, s_get_pm_vec);
+    reg(0x45, s_set_pm_vec);
+    reg(0x90, s_hook_service);
+    reg(0x11C, s_unhook_service);
+    reg(0x7F, s_hook_fault);        /* Hook_V86_Fault */
+    reg(0x80, s_hook_fault);        /* Hook_PM_Fault */
+    reg(0x81, s_hook_fault);        /* Hook_VMM_Fault */
+    reg(0xEF, s_nop);               /* Install_Exception_Handler */
+    reg(0x104, s_nop);              /* Call_When_Thread_Switched: one thread per VM */
+    creg(0xFF, c_alloc_tds);        /* _AllocateThreadDataSlot */
+    creg(0x100, c_free_tds);
     reg(0x1A, s_enable_ints);
     reg(0x1B, s_disable_ints);
     reg(0x82, s_begin_nest);        /* Begin_Nest_V86_Exec */

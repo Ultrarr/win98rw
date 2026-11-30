@@ -192,6 +192,20 @@ start:
 .rtc_ok:
         mov     si, msg_rtc
         call    print
+        mov     ax, 9                   ; breakpoint on bp_site
+        mov     bx, cs
+        mov     cx, .bp_site
+        call    far [api]
+        jc      .bad13
+        xor     ax, ax
+.bp_site:
+        nop
+        cmp     ax, 4242h
+        je      .bp_ok
+.bad13: mov     al, 13
+        mov     si, msg_f13
+        jmp     fail
+.bp_ok:
         mov     si, msg_pass
         call    print
         xor     al, al
@@ -319,6 +333,7 @@ msg_f9     db 'VXDTEST: FAIL 9: control block area', 13, 10, 0
 msg_f10    db 'VXDTEST: FAIL 10: nested execution or DOS call from the VxD', 13, 10, 0
 msg_f11    db 'VXDTEST: FAIL 11: V86 callback', 13, 10, 0
 msg_f12    db 'VXDTEST: FAIL 12: IRQ 8 through VPICD', 13, 10, 0
+msg_f13    db 'VXDTEST: FAIL 13: V86 breakpoint', 13, 10, 0
 msg_rtc    db 'VXDTEST: IRQ 8 reaches the VM through VPICD', 13, 10, 0
 msg_nested db 'VXDTEST: nested V86 execution, DOS from a VxD and V86 callbacks work', 13, 10, 0
 

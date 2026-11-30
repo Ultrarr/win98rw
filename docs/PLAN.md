@@ -74,8 +74,14 @@ drivers and games can be used as compatibility tests early.
       changes, virtual and physical state, Lock_DMA_Region, a 64 KiB buffer
       below 16 MiB. The Windows 98 VPICD.VXD/VDMAD.VXD are not loaded.
       Tested with IRQ 8 (RTC) in VXDTEST.
+- [x] V86 breakpoints, PM callbacks (host stubs), Get/Set_PM_Int_Vector,
+      Hook_Device_Service, thread data slots, fault hook stubs: VMOUSE, VMCPD
+      and QEMMFIX now start. Survey: 51 run, 14 fail init, 5 crash
+      (CONFIGMG, IFSMGR, NTKERN, VCACHE, VRTWD)
 - [ ] Real drivers on top of them (Sound Blaster first); VxD sets loaded
       together
+- [ ] Rare VMTEST hang on Pentium III (about 1 in 50 boots): a VM loops
+      inside SeaBIOS's stack switch (F000:D3D2, IF=0)
 - [ ] Profile (SYSTEM.INI), events, semaphores, timeouts, real-mode init,
       a larger global V86 data pool (NDIS2SUP and RMM want 4-8 KiB)
 - [ ] Selectors as in 9x (flat code 28h, flat data 30h) if VxDs depend on them
