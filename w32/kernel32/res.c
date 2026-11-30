@@ -82,15 +82,21 @@ static HRSRC find(HMODULE h, const WCHAR *wt, const char *at, const WCHAR *wn, c
         SETERR(root ? ERROR_RESOURCE_NAME_NOT_FOUND : ERROR_RESOURCE_DATA_NOT_FOUND);
         return NULL;
     }
-    /* the language asked for, else neutral, else the first one */
+    /* the language asked for, for "neutral" (FindResource) the user's
+     * language (GetUserDefaultLangID, nls.c); else one of the same primary
+     * language, neutral, US English, any English, the first one */
     IMAGE_RESOURCE_DIRECTORY_ENTRY *e = (void *)(d + 1), *pick = NULL;
-    int n = d->NumberOfNamedEntries + d->NumberOfIdEntries;
-    for (int i = 0; i < n && !pick; i++)
-        if (!e[i].NameIsString && e[i].Id == lang)
-            pick = &e[i];
-    for (int i = 0; i < n && !pick; i++)
-        if (!e[i].NameIsString && e[i].Id == 0)
-            pick = &e[i];
+    int n = d->NumberOfNamedEntries + d->NumberOfIdEntries, best = 99;
+    WORD want = lang ? lang : GetUserDefaultLangID();
+    for (int i = 0; i < n; i++) {
+        if (e[i].NameIsString)
+            continue;
+        WORD id = e[i].Id;
+        int r = id == want ? 0 : PRIMARYLANGID(id) == PRIMARYLANGID(want) ? 1 : id == 0 ? 2 :
+                id == 0x0409 ? 3 : PRIMARYLANGID(id) == LANG_ENGLISH ? 4 : 5;
+        if (r < best)
+            best = r, pick = &e[i];
+    }
     if (!pick && n)
         pick = &e[0];
     if (!pick || pick->DataIsDirectory) {

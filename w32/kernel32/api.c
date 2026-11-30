@@ -1539,62 +1539,7 @@ EXPORT VOID WINAPI GetSystemInfo(LPSYSTEM_INFO si)
     si->wProcessorLevel = 5;
 }
 
-EXPORT UINT WINAPI GetACP(void) { return 1252; }
-EXPORT UINT WINAPI GetOEMCP(void) { return 437; }
-EXPORT BOOL WINAPI IsValidCodePage(UINT cp) { return cp == 1252 || cp == 437 || cp == CP_ACP || cp == CP_OEMCP; }
-
-EXPORT BOOL WINAPI GetCPInfo(UINT cp, LPCPINFO ci)
-{
-    (void)cp;
-    memset(ci, 0, sizeof *ci);
-    ci->MaxCharSize = 1;
-    ci->DefaultChar[0] = '?';
-    return TRUE;
-}
-
-EXPORT BOOL WINAPI IsDBCSLeadByte(BYTE c) { (void)c; return FALSE; }
-EXPORT BOOL WINAPI IsDBCSLeadByteEx(UINT cp, BYTE c) { (void)cp; (void)c; return FALSE; }
-
-EXPORT int WINAPI MultiByteToWideChar(UINT cp, DWORD f, LPCCH s, int n, LPWSTR d, int dn)
-{
-    (void)cp; (void)f;
-    if (n < 0)
-        n = (int)strlen(s) + 1;
-    if (!dn)
-        return n;
-    if (dn < n) {
-        SETERR(ERROR_INSUFFICIENT_BUFFER);
-        return 0;
-    }
-    for (int i = 0; i < n; i++)
-        d[i] = (u8)s[i];
-    return n;
-}
-
-EXPORT int WINAPI WideCharToMultiByte(UINT cp, DWORD f, LPCWCH s, int n, LPSTR d, int dn, LPCCH def, LPBOOL used)
-{
-    (void)cp; (void)f; (void)def;
-    if (n < 0) {
-        n = 0;
-        while (s[n])
-            n++;
-        n++;
-    }
-    if (used)
-        *used = FALSE;
-    if (!dn)
-        return n;
-    if (dn < n) {
-        SETERR(ERROR_INSUFFICIENT_BUFFER);
-        return 0;
-    }
-    for (int i = 0; i < n; i++) {
-        d[i] = s[i] < 256 ? (char)s[i] : '?';
-        if (s[i] >= 256 && used)
-            *used = TRUE;
-    }
-    return n;
-}
+/* code pages and locales: nls.c */
 
 EXPORT int WINAPI lstrlenA(LPCSTR s) { return s ? (int)strlen(s) : 0; }
 EXPORT LPSTR WINAPI lstrcpyA(LPSTR d, LPCSTR s) { return strcpy_(d, s); }
@@ -1615,12 +1560,6 @@ EXPORT int WINAPI lstrcmpA(LPCSTR a, LPCSTR b)
     while (*a && *a == *b)
         a++, b++;
     int c = (u8)*a - (u8)*b;
-    return c < 0 ? -1 : c > 0;
-}
-
-EXPORT int WINAPI lstrcmpiA(LPCSTR a, LPCSTR b)
-{
-    int c = stricmp_(a, b);
     return c < 0 ? -1 : c > 0;
 }
 
