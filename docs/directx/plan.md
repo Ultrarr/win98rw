@@ -82,6 +82,12 @@ already next on the Win32 roadmap.
 Tests: extend W32TEST (threads, events, timers, SEH), a COM test DLL,
 WINMM tests with QEMU's wav capture.
 
+Status: WINMM's timers, `waveOut` (Sound Blaster 2.0/Pro/16), mixer,
+MPU-401 `midiOut`, `PlaySound` and `mmio` are in (`w32/winmm/`, SNDTEST
+with `scripts/wavcheck.py`); KERNEL32's `GetTickCount` counts in 1 ms
+steps and `QueryPerformanceCounter` in PIT counts (1193182 Hz). Joystick
+and MCI are stubs for now.
+
 ## Stage DX-1: infrastructure, identity, stubs (S)
 
 - `docs/directx/files.txt`: the file list and versions of the reference

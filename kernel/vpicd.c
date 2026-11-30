@@ -61,6 +61,7 @@ struct virq {
 static struct virq virqs[16];
 static u16 virtualized;             /* bit per IRQ that a VxD owns */
 static u16 global;                  /* unmasked at start: goes to the running VM */
+static u16 klines;                  /* taken by a ring-3 driver through the kernel (kdrv.c) */
 static struct vm *owner[16];        /* the VM that owns a default-handled IRQ */
 static u32 hw_hook;                 /* Call_When_Hw_Int */
 static const u8 ret_insn = 0xC3;    /* the end of the Call_When_Hw_Int chain */
@@ -101,6 +102,8 @@ static u16 virtual_for(const struct vm *v)
 static int phys_masked(const struct virq *q)
 {
     u32 bit = 1u << irq_of(q);
+    if (klines & bit)
+        return 0;
     if (!q->on) {                   /* default handling: owned or nobody's */
         struct vm *o = owner[irq_of(q)];
         return q->in_phys || !o || (o->vmask & bit);
@@ -148,6 +151,10 @@ static void phys_eoi(u32 irq)
 int vpicd_hw_int(u32 irq, int in_vm)
 {
     struct virq *q = &virqs[irq];
+    if ((klines >> irq & 1) && kdrv_irq(irq)) {
+        phys_eoi(irq);
+        return 1;
+    }
     if (!q->on && owner[irq] == vm_cur && in_vm && !(vm_cur->visr & (1u << irq)))
         return 0;                   /* the owner runs: straight in, as in VM 1 */
     if (!q->on && owner[irq]) {
@@ -310,7 +317,7 @@ int vpicd_eoi(u32 port, u8 v)
 
 /* Lines whose mask bit each VM has for itself: virtualized ones and the
  * default-handled ones that are not global. */
-static u16 own_mask_lines(void) { return (u16)(virtualized | (~global & 0xFFF8u)); }
+static u16 own_mask_lines(void) { return (u16)(virtualized | klines | (~global & 0xFFF8u)); }
 
 u8 vpicd_mask_read(u32 n, u8 hw)
 {
@@ -330,6 +337,10 @@ u8 vpicd_mask_write(u32 n, u8 v)
         u32 irq = n * 8 + i;
         struct virq *q = &virqs[irq];
         u16 bit = (u16)(1u << irq);
+        if (klines & bit) {         /* the kernel's: VMs only see their mask bit */
+            v &= (u8)~(1u << i);
+            continue;
+        }
         if (!q->on && (old & bit) && !(vm->vmask & bit)) {
             if (!owner[irq]) {
                 owner[irq] = vm;
@@ -356,6 +367,22 @@ u8 vpicd_mask_write(u32 n, u8 v)
 void vpicd_boot_mask(u16 mask)
 {
     global = (u16)(~mask & 0xFFF8u);
+}
+
+/* kdrv.c: IRQ irq goes to a ring-3 driver through the kernel (on), or
+ * back to nobody, masked (off). */
+void vpicd_kernel_line(u32 irq, int on)
+{
+    u16 bit = (u16)(1u << irq);
+    klines = on ? klines | bit : klines & ~bit;
+    for (u32 i = 0; i < MAX_VMS; i++)
+        vms[i].vmask |= bit;        /* a VM sees it masked */
+    set_hw(&virqs[irq]);
+}
+
+int vpicd_line_busy(u32 irq)
+{
+    return virqs[irq].on || owner[irq];
 }
 
 void vpicd_vm_gone(struct vm *v)
