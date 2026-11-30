@@ -63,6 +63,7 @@ static void *low(uptr a) { LAUNDER(a); return (void *)a; }
 /* ------------------------------------------------------- instance data */
 
 static struct { uptr lin; u32 len; } inst[10];
+static u8 text_ext[5];              /* 4B9h-4BDh in text mode, see inst_init */
 static u32 ninst, inst_len;
 static uptr sda_lin, lol_lin;
 
@@ -84,6 +85,14 @@ static void inst_init(void)
     inst_add(0x480, 0x0B);          /* keyboard buffer bounds, EGA info */
     inst_add(0x496, 0x02);          /* enhanced keyboard flags */
     inst_add(0x4A8, 0x04);          /* video save pointer */
+    /* SeaVGABIOS keeps its own mode state here (flags, VBE mode, mode
+     * table entry) and its teletype goes by it, not by 449h; other video
+     * BIOSes leave these bytes alone. Saved while DOS is in text mode, for
+     * DOS windows made by a GUI in a graphics mode (text_reset). */
+    inst_add(0x4B9, 0x05);
+    if (peek8(0x449) <= 3 || peek8(0x449) == 7)
+        for (u32 i = 0; i < 5; i++)
+            text_ext[i] = peek8(0x4B9 + i);
     if (boot.sda_seg) {
         /* The whole swappable data area, with DOS's own stacks: a VM parked
          * inside DOS keeps its DOS call while another VM makes its own.
@@ -591,6 +600,34 @@ static int text_mode(struct vm *v)
     return m <= 3 || m == 7;
 }
 
+/* A DOS window made by a GUI in a graphics mode starts in text mode 3
+ * (80x25, empty screen) without touching the hardware: the BIOS data of
+ * mode 3 in its instance data, its own CRTC registers and screen pages. */
+static void text_reset(struct vm *v)
+{
+    static const u8 bda[0x1E] = {
+        0x03, 80, 0, 0x00, 0x10, 0, 0,      /* 449 mode, 44A columns, 44C page size 4 KiB, 44E start */
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,    /* 450 cursor of pages 0-7 */
+        0x07, 0x06, 0,                      /* 460 cursor end/start, 462 page */
+        0xD4, 0x03, 0x29, 0x30,             /* 463 CRTC port, 465 mode control, 466 palette */
+    };
+    for (u32 i = 0; i < sizeof bda; i++)
+        *inst_ptr(v, 0x449 + i) = bda[i];
+    *inst_ptr(v, 0x484) = 24;               /* rows - 1 */
+    *inst_ptr(v, 0x485) = 16;               /* character height */
+    *inst_ptr(v, 0x486) = 0;
+    for (u32 i = 0; i < 5; i++)
+        *inst_ptr(v, 0x4B9 + i) = text_ext[i];
+    for (u32 i = 0; i < 8; i++) {
+        u16 *w = P2V(v->shadow[i]);
+        for (u32 k = 0; k < 2048; k++)
+            w[k] = 0x0720;
+    }
+    memset(v->crtc + 0x0C, 0, 4);
+    v->crtc[0x0A] = 0x0D;
+    v->crtc[0x0B] = 0x0E;
+}
+
 static void crtc_save(struct vm *v)
 {
     for (u8 i = 0x0A; i <= 0x0F; i++) {
@@ -874,6 +911,8 @@ static void vm_fork(struct regs *r)
     c->pit = p->pit;
     c->parent = p->id;
     c->dosbox = owner && p == owner;    /* the GUI's VMs start in windows */
+    if (c->dosbox && !text_mode(c))
+        text_reset(c);
     c->state = VM_READY;
     c->regs = *r;
     v86_iret(&c->regs);
@@ -1110,6 +1149,12 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
         if (!t || t == owner)
             return 6;
         t->dosbox = 1;
+        if (r->ecx & 2) {           /* ask the display owner for full screen */
+            if (!owner || t == vm_focus)
+                return t == vm_focus ? 0 : 8;
+            t->wants_full = 1;      /* the owner sees EV_WANTFULL */
+            return 0;
+        }
         if (r->ecx & 1)
             return t == vm_focus || set_focus(t, 0) ? 0 : 8;
         if (t != vm_focus)
@@ -1199,7 +1244,9 @@ int vm_int10(struct regs *r)
  *   AL=07 BX=VM, DS:SI=scan codes (set 1), CX=count: queue keys for the VM,
  *         CX=bytes taken (the queue holds 16)
  *   AL=08 BX=VM, CL=1 full screen (the current screen must be in a text
- *         mode: the GUI sets mode 3 first), CL=0 back into its window
+ *         mode: the GUI sets mode 3 first), CL=0 back into its window,
+ *         CL=2 ask the GUI to make it full screen (Alt+Enter in a DOS
+ *         window program): the GUI gets event 2 as for a graphics mode
  *   AL=09 CL=1 make this VM the display owner (the GUI); from protected
  *         mode EDX=frame buffer linear address, ESI=size (0: none). CL=0
  *         unregister. A DPMI owner is unregistered when the client ends
