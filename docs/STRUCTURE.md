@@ -123,7 +123,7 @@ DLL, которая не помещается по своей базе, рело
 | Цель `make` | Что делает |
 |---|---|
 | `all` (по умолчанию) | все программы и образы дискет |
-| `images` | `build/test.img` и `build/interactive.img` (`scripts/mkimages.sh`) |
+| `images` | `build/test.img`, `build/interactive.img` и жёсткий диск `build/hd.img` (`scripts/mkimages.sh`) |
 | `test` | `all` + `hosttest` + прогон `test.img` в QEMU (`scripts/test-qemu.sh`) |
 | `hosttest` | модульные тесты на хосте под ASan/UBSan |
 | `clean`, `distclean` | удалить собранное (`distclean` — весь `build/`, включая FreeDOS) |
@@ -148,12 +148,14 @@ DLL, которая не помещается по своей базе, рело
 каждая пишет `ИМЯ: PASS` в отладочную консоль QEMU (порт E9h) или
 выключает машину с кодом ошибки. `scripts/test-qemu.sh` грузит дискету в
 трёх профилях (486/20 МиБ, Pentium MMX/32 МиБ, Pentium III/64 МиБ, со
-звуковой картой SB16) и проверяет, что в журнале есть все строки PASS.
+звуковой картой SB16 и IDE-диском `hd.img`: 16 МиБ, один раздел FAT16,
+это C:) и проверяет, что в журнале есть все строки PASS.
 
 | Тест | Исходник | Что проверяет |
 |---|---|---|
 | загрузчик | `loader/` | `RESULT: PASS`: ядро запущено |
 | `V86TEST` | `tests/v86test.asm` | DOS в V86, тикает таймер, файлы DOS |
+| `C:\HDTEST` | `tests/hdtest.asm` (лежит на `hd.img`) | жёсткий диск из VM 1: INT 13h (CHS и LBA) для диска и дискеты, программа с C: запускается, файлы на C: читаются и пишутся |
 | `XMSTEST` | `tests/xmstest.asm` | XMS: блоки, перенос, блокировка, HMA, A20 |
 | `PICTEST` | `tests/pictest.asm` | перенос базы PIC на 50h и обратно |
 | `DPMITEST` | `tests/dpmitest.asm` | 32-битный DPMI-клиент: дескрипторы, память, IRQ, вызовы реального режима |
