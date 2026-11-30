@@ -20,7 +20,7 @@
  * and MPU-401 parts) can create nodes and give them logical configurations;
  * those are kept but nobody drives them yet.
  *
- * The registry (SYSTEM.REG, see config.c) says which VxD drives a node, as
+ * The registry (SYSTEM.DAT, see config.c) says which VxD drives a node, as
  * in Windows 98: HKLM\Enum\<node id> has Driver=<Class>\NNNN, and that key
  * under ...\Services\Class has Driver= (the VxD file); DRVINST writes both
  * from a driver's INF. Without them the node goes to the first loaded VxD

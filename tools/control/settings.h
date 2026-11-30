@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * The control panel's settings, kept in the registry (SYSTEM.REG) where
+ * The control panel's settings, kept in the registry (SYSTEM.DAT) where
  * Windows 98 keeps them, so programs and drivers find them there:
  *   display  HKLM\Config\0001\Display\Settings  Resolution="800,600",
  *            BitsPerPixel="16"
@@ -22,8 +22,8 @@ struct cpl_dev {
     char file[48];              /* the driver key's Driver= (the VxD) */
 };
 
-/* SYSTEM.REG in windir (with a trailing separator): 0 if it was missing
- * (an empty registry), 1 loaded, -1 lines not understood. */
+/* The registry (common/regstore.h; windir has a trailing separator): 0 if
+ * there was none (an empty registry), 1 loaded, -1 partly read. */
 int cpl_load(const char *windir);
 int cpl_save(const char *windir);
 

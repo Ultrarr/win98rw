@@ -52,6 +52,7 @@ u32 vmm_read_file(const char *path, u32 *len);  /* through DOS into frames */
 /* config.c: SYSTEM.INI and the registry */
 struct rkey;
 void config_load(const char *dir);
+u32 config_reg_call(u32 n, const u32 *args);
 void config_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(struct sregs *)));
 const char *config_profile(const char *sec, const char *key, const char *after);
 struct rkey *config_dev_key(const char *devid, int software, const char *sub, int create);

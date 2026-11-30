@@ -5,7 +5,7 @@
  *
  *   /L  lists the devices of the INF and their hardware ids
  *   /D  the Windows directory (default: the directory of DRVINST itself,
- *       where W98RW.SYS, SYSTEM.INI and SYSTEM.REG live)
+ *       where W98RW.SYS, SYSTEM.INI and SYSTEM.DAT live)
  *   /Q  quiet
  *   /T  test mode: checks the result and prints DRVINST: PASS (also to
  *       the QEMU debug console)
@@ -132,7 +132,7 @@ int main(int argc, char **argv)
             rc = 2;
     }
     if (testmode) {
-        /* read SYSTEM.REG back and look for the device's driver */
+        /* read the registry back and look for the device's driver */
         int ok = !err && drv_reg_load(windir) == 1;
         char ep[200];
         const char *id = hwid ? hwid : mod->ids[0];
