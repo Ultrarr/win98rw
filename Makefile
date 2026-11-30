@@ -78,13 +78,17 @@ $(B)/W32PROBE.EXE: tools/w32probe/w32probe.c
 
 # Applications. FM.EXE, the file manager: no C runtime, imports only
 # KERNEL32, USER32 and GDI32, so it also runs on a bare Windows 95/98.
-$(B)/FM.EXE: apps/fm/fm.c
+# Its texts are in fm.rc, in English and in Russian.
+$(B)/fm.res.o: apps/fm/fm.rc apps/fm/fmres.h
+	@mkdir -p $(B)
+	$(WINDRES) -o $@ $<
+$(B)/FM.EXE: apps/fm/fm.c apps/fm/fmres.h $(B)/fm.res.o
 	@mkdir -p $(B)
 	$(MINGW) -Os -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 		-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib \
 		-fno-asynchronous-unwind-tables -e _start@0 -Wl,--subsystem,windows:4.0 \
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--disable-dynamicbase \
-		-Wl,--no-insert-timestamp -s -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+		-Wl,--no-insert-timestamp -s -o $@ $< $(B)/fm.res.o -lkernel32 -luser32 -lgdi32 -lgcc
 
 # Screen fonts: .FON files for the ANSI and OEM code pages (tools/mkfon.py)
 # from the Terminus Font (fonts/, SIL Open Font License)
