@@ -1162,7 +1162,8 @@ EXPORT BOOL WINAPI DestroyWindow(HWND h)
     int was_active = w == active_w;
     if ((w->style & WS_CHILD) && !(w->exstyle & WS_EX_NOPARENTNOTIFY) && w->parent != desktop)
         SendMessageA(w->parent->h, WM_PARENTNOTIFY, MAKEWPARAM(WM_DESTROY, (u32)w->menu), (LPARAM)h);
-    if (ISVIS(w))
+    int hid = ISVIS(w);
+    if (hid)                        /* this exposes what was under it */
         SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     if (!W(h))
         return TRUE;
@@ -1176,7 +1177,7 @@ EXPORT BOOL WINAPI DestroyWindow(HWND h)
     if (w->shell)
         shell_notify(HSHELL_WINDOWDESTROYED, h);
     destroy_tree(w);
-    if (was_vis)
+    if (was_vis && !hid)            /* not hidden above: expose it now */
         expose(&r);
     return TRUE;
 }

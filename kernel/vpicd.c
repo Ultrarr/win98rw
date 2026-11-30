@@ -207,6 +207,8 @@ static void virtual_eoi(struct vm *v, u32 irq);
  * not masked; in-service bits are vm_deliver_pending's to weigh). */
 u16 vpicd_ready(struct vm *v)
 {
+    if (!v->virr)
+        return 0;                   /* the common case: nothing requested */
     u16 ready = v->virr & virtual_for(v) & ~v->vmask;
     if (v->vmask & 4)
         ready &= 0x00FF;

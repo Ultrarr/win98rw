@@ -71,6 +71,9 @@ u32 mm_largest_free_run(void);
 void mm_map_vm(uptr lin, u32 phys);
 void mm_map_user(uptr lin, u32 phys, int writable);
 u32 mm_unmap(uptr lin);                     /* returns the frame, or 0 */
+void mm_map_demand(uptr lin, int writable); /* a zero page on first touch */
+int mm_demand_fault(uptr lin);              /* #PF: 1 if handled */
+u32 mm_phys_free_frames(void);              /* holding nothing now (with promised ones) */
 
 /* mm.c: kernel mappings for VxDs */
 void mm_map_pt(uptr lin, u32 pt);           /* a 4 MiB alias of a page table (0: unmap) */

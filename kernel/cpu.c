@@ -128,6 +128,9 @@ static void dispatch(struct regs *r)
     int from_v86 = (r->eflags & EFL_VM) != 0;
     int from_client = !from_v86 && (r->cs & 3) == 3;
 
+    if (r->vec == 14 && mm_demand_fault(read_cr2()))
+        return;                     /* first touch of a demand-zero page */
+
     if (r->vec == 0x20 && !from_v86 && !from_client) {
         vmm_int20(r);               /* VxD dynalink (VMMCall/VxDCall) */
         return;

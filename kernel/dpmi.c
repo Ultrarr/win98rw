@@ -446,7 +446,7 @@ static int mem_alloc_at(u32 size, u32 want, u32 *lin)
     } else if (!(want = want ? shared_take(npages) : lin_take(npages)))
         return 0;
     for (u32 p = 0; p < npages; p++)
-        mm_map_user(want + p * 4096, frame_alloc(), 1);
+        mm_map_demand(want + p * 4096, 1);
     blocks[b].lin = want;
     blocks[b].size = size;
     blocks[b].npages = npages;
@@ -871,7 +871,7 @@ static void int31(struct regs *r)
         poke32(p + 8, freep);
         poke32(p + 0x0C, (CLIENT_LIN_END - CLIENT_LIN_BASE) / 4096);
         poke32(p + 0x10, mm_free_frames());
-        poke32(p + 0x14, freep);
+        poke32(p + 0x14, mm_phys_free_frames() > 64 ? mm_phys_free_frames() - 64 : 0);
         poke32(p + 0x18, mm_total_frames());
         poke32(p + 0x1C, (CLIENT_LIN_END - LIN_NEXT) / 4096);
         break;

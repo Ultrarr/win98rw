@@ -231,6 +231,8 @@ static u16 deliverable(struct vm *v)
         isr |= 1;
     if (v->kbd_isr)
         isr |= 2;
+    if (!ready || !isr)
+        return ready;               /* nothing to hold back */
     u32 top = 16;                   /* the most urgent line in service */
     for (u32 i = 0; i < 16; i++)
         if ((isr >> i & 1) && (top == 16 || vpic_prio(i) < vpic_prio(top)))
