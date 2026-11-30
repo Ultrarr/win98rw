@@ -40,6 +40,13 @@ drivers and games can be used as compatibility tests early.
       time (a VM that is not running collects its ticks), and each VM's BIOS
       tick count is its own
 - [x] Several VMs, scheduler, DOS boxes (`NEWVM`, Ctrl+Alt+F1..F8)
+- [x] DOS windows for the GUI (INT 2Fh AH=D9h, `kernel/vm.c`): the GUI
+      registers as display owner, creates DOS VMs (also from its DPMI
+      client), reads their text screens (changes from the page dirty bits),
+      types scan codes into them, takes them full screen and back (Alt+Enter
+      in a DOS window gives the screen back to the GUI); a windowed VM that
+      sets a graphics mode waits until the GUI lets it go full screen.
+      `DOSWTEST.COM` runs in CI
 - [x] DPMI 0.9 host for DOS extenders (single client; an Open Watcom DOS/4GW program runs)
 - [ ] VCPI, several DPMI clients, DPMI in VMs other than VM 1 (needs IOPL 0
       clients so their port I/O can be virtualised)
@@ -101,8 +108,7 @@ drivers and games can be used as compatibility tests early.
       missed timer ticks instead of starving behind them
 - [ ] MSSBLST.VXD returns CR_FAILURE on CONFIG_START on an SB16 (to check);
       sb16.vxd's OPL/MPU children (msopl, msmpu401) and VXDLDR; VxD sets
-      loaded together; NEWVM with a command crashes FreeCOM in the new VM
-      ("Invalid Opcode" while it looks for its resources)
+      loaded together
 - [ ] Rare VMTEST hang on Pentium III (about 1 in 50 boots): a VM loops
       inside SeaBIOS's stack switch (F000:D3D2, IF=0)
 - [x] Built-in VXDLDR (27h: LoadDevice, UnloadDevice, GetDeviceList;
@@ -146,8 +152,13 @@ drivers and games can be used as compatibility tests early.
       up the TIB at FS and the stack, and runs it. DPMI host: INT 31h/0504h
       (DPMI 1.0 linear blocks at an address) for image bases.
 - [x] First API set: files and directories through DOS (CreateFile,
-      Read/WriteFile, SetFilePointer, Find*File, attributes, paths), console
-      handles, VirtualAlloc/Free/Query, heaps, Global/Local*, modules
+      Read/WriteFile, SetFilePointer, Find*File, attributes, paths), the
+      console (`console.c`: screen buffers on the VM's text screen,
+      Read/WriteConsoleOutput, scrolling, input records from the keyboard
+      and the INT 33h mouse, line editing, Ctrl+C handlers, code pages
+      437/866; `CONTEST.EXE` runs in CI), DOS windows for the GUI
+      (`W98RW_DisplayOwner/DisplayEvents`, `W98RW_DosVmCreate/Screen/Keys/
+      FullScreen`), VirtualAlloc/Free/Query, heaps, Global/Local*, modules
       (LoadLibrary, GetProcAddress, GetModuleHandle/FileName), command line,
       environment, version 4.10 (Windows 98), time, TLS, critical sections
       (one thread). `W32TEST.EXE` runs in CI.
@@ -217,9 +228,12 @@ drivers and games can be used as compatibility tests early.
       process handle is signalled at once (`WaitForSingleObject`,
       `GetExitCodeProcess` from 4D00h). Win32 children (`pe_child`) wait for
       real processes
-- [ ] FreeCOM as a secondary shell under W98RW stops with "Drive V: not
-      responding" / "Invalid Opcode" (also without the GUI), so "MS-DOS
-      Prompt" does not work yet
+- [x] FreeCOM as a secondary shell (COMMAND /C, a new DOS VM) crashed
+      with "Invalid Opcode": the build used FreeCOM's debug build, whose
+      stack gets corrupted there; `scripts/freedos.sh` now takes the
+      release (XMS swap) build
+- [ ] "MS-DOS Prompt" window app on `W98RW_DosVm*` (text screen in a
+      window, Alt+Enter to full screen)
 - [ ] Program icons from the EXE's resources, notification area
       (Shell_NotifyIcon for Winamp), Russian labels (Пуск) with a CP1251 font
 
