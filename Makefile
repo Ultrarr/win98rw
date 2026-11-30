@@ -150,7 +150,7 @@ $(B)/GDI32.DLL: $(GDISRC) w32/gdi32/gdi.h w32/lib/mini.h
 USERSRC := $(wildcard w32/user32/*.c) w32/lib/mini.c
 $(B)/USER32.DLL: $(USERSRC) w32/user32/user.h w32/lib/mini.h
 	@mkdir -p $(B)
-	$(MINGW) $(GUIFLAGS) -Wl,--image-base,0xBF900000 -Wl,-e,_DllMain@12 -o $@ $(USERSRC) -lgdi32 -lkernel32 -lgcc
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF900000 -Wl,-e,_DllMain@12 -o $@ $(USERSRC) -lgdi32 -lkernel32 -lgcc
 
 # WINMM.DLL: multimedia timers, waveOut on the Sound Blaster, mixer, MIDI
 # (w32/winmm), in the shared arena at 0BF600000h
