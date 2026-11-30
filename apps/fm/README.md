@@ -39,4 +39,8 @@ kept), so a long copy shows progress and stops on Esc. When a target exists
 FM asks once per operation: overwrite all, skip existing, or stop. Moving
 inside a drive is a rename; across drives it is a copy and a delete.
 
+On win98rw: `W32RUN FM` (the interactive floppy has FM.EXE and FM.INI).
+Starting programs from FM needs CreateProcessA, which our KERNEL32 does
+not have yet; until then FM shows "Cannot start" (error 50).
+
 Build: `make build/FM.EXE` (in the toolchain container, or any MinGW).

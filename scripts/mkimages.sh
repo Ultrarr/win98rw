@@ -40,5 +40,5 @@ mk() { # image autoexec-lines...
 mk "$b/test.img" '@ECHO OFF' 'SET BLASTER=A220 I5 D1 H5 P330 T6' 'W98RW /T TESTVXD.VXD' 'V86TEST /T' 'XMSTEST /T' 'PICTEST /T' 'DPMITEST /T' 'VMTEST /T' 'VXDTEST /T' 'SBTEST /T' 'SBTEST /T /V' 'W32RUN W32TEST /T' 'W32RUN CRTTEST /T' 'W32RUN DRVINST /T /Q TESTDRV.INF ROOT\W98RW0001' 'W32RUN GUITEST /T' 'W32RUN CONTROL /T' 'DONE'
 mcopy -o -i "$b/test.img" "$b/DONE.COM" ::/
 mk "$b/interactive.img" '@ECHO OFF' 'W98RW TESTVXD.VXD' 'IF ERRORLEVEL 1 GOTO END' 'V86TEST' 'XMSTEST' 'PICTEST' 'DPMITEST' 'VMTEST' 'VXDTEST' 'SBTEST' 'W32RUN W32TEST' 'W32RUN CRTTEST' 'W32RUN DRVINST /L TESTDRV.INF' 'W32RUN GUITEST' ':END'
-mcopy -o -i "$b/interactive.img" "$b/NEWVM.COM" ::/
+mcopy -o -i "$b/interactive.img" "$b/NEWVM.COM" "$b/FM.EXE" "$root/apps/fm/FM.INI" ::/
 mdir -i "$b/interactive.img" ::/
