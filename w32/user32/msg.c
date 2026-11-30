@@ -249,8 +249,9 @@ static void kbd_poll(void)
         struct wnd *t = key_target();
         LPARAM lp = 1 | (LPARAM)rs << 16 | (ext ? 1 << 24 : 0) | (alt ? 1 << 29 : 0);
         HWND th = t ? t->h : NULL;
-        post(th, alt && vk != VK_RETURN ? WM_SYSKEYDOWN : WM_KEYDOWN, (WPARAM)vk, lp);
-        post(th, alt && vk != VK_RETURN ? WM_SYSKEYUP : WM_KEYUP, (WPARAM)vk, lp | 0xC0000000);
+        int sys = (alt && vk != VK_RETURN) || vk == VK_F10;    /* F10 is a system key, as in Windows */
+        post(th, sys ? WM_SYSKEYDOWN : WM_KEYDOWN, (WPARAM)vk, lp);
+        post(th, sys ? WM_SYSKEYUP : WM_KEYUP, (WPARAM)vk, lp | 0xC0000000);
     }
 }
 
