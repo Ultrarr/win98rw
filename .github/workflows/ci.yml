@@ -101,6 +101,7 @@ jobs:
             build/interactive.img
             build/test.img
             build/bench.img
+            build/bench-hd.img
             build/hd.img
             build/logs/
           if-no-files-found: warn
