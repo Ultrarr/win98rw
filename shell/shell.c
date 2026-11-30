@@ -19,6 +19,9 @@
 #define HSHELL_WINDOWACTIVATED 4
 #define HSHELL_REDRAW 6
 #endif
+#ifndef HSHELL_LANGUAGE
+#define HSHELL_LANGUAGE 8
+#endif
 
 #define SHELL_TITLE "win98rw shell"   /* tells our taskbar from another shell's */
 #define BAR_H 28            /* taskbar height, as in Windows 98 */
@@ -292,7 +295,7 @@ static HMENU startmenu;
 static const char *start_label;
 
 /* Window layout of the bar, computed in bar_layout() */
-static int start_w, clock_w, task_x, task_w, task_slot;
+static int start_w, clock_w, lang_w, task_x, task_w, task_slot;
 
 static int is_task(HWND w)
 {
@@ -369,6 +372,13 @@ static void bar_layout(HDC dc)
     SelectObject(dc, font);
     GetTextExtentPoint32A(dc, "00:00", 5, &sz);
     clock_w = sz.cx + 18;
+    /* the keyboard layout indicator (En/Ru) when there is more than one */
+    lang_w = 0;
+    if (GetKeyboardLayoutList(0, NULL) > 1) {
+        GetTextExtentPoint32A(dc, "Ru", 2, &sz);
+        lang_w = sz.cx + 10;
+        clock_w += lang_w;
+    }
     SelectObject(dc, old);
     task_x = 2 + start_w + 4;
     int avail = scr_w - task_x - clock_w - 6;
@@ -427,7 +437,17 @@ static void bar_paint(HDC dc)
                   (char)('0' + st.wMinute / 10), (char)('0' + st.wMinute % 10), 0 };
     int cx = w - clock_w - 2;
     edge3d(dc, cx, y, clock_w, bh, 1, 1);
-    text(dc, c, cx, y, clock_w, bh, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+    text(dc, c, cx + lang_w, y, clock_w - lang_w, bh, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+    if (lang_w) {
+        int lang = LOWORD((DWORD)(UINT_PTR)GetKeyboardLayout(0)) & 0x3FF;
+        RECT r = { cx + 5, y + 3, cx + lang_w, y + bh - 3 };
+        HBRUSH b = CreateSolidBrush(RGB(0, 0, 128));
+        FillRect(dc, &r, b);
+        DeleteObject(b);
+        SetTextColor(dc, RGB(255, 255, 255));
+        text(dc, lang == LANG_RUSSIAN ? "Ru" : "En", r.left, y, r.right - r.left, bh, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
+    }
     SelectObject(dc, old);
 }
 
@@ -631,6 +651,7 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         case HSHELL_WINDOWDESTROYED: task_remove(t); if (active == t) active = NULL; break;
         case HSHELL_WINDOWACTIVATED & 0x7fff: active = t; task_add(t); break;
         case HSHELL_REDRAW: break;
+        case HSHELL_LANGUAGE: break;
         default: return 0;
         }
         InvalidateRect(w, NULL, FALSE);
@@ -651,6 +672,14 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
     case WM_LBUTTONDOWN: {
         int x = (short)LOWORD(lp);
         if (x < 2 + start_w) { open_start(); return 0; }
+        RECT cr;
+        GetClientRect(w, &cr);
+        int lx = cr.right - 2 - clock_w;
+        if (lang_w && x >= lx && x < lx + lang_w) {
+            ActivateKeyboardLayout((HKL)HKL_NEXT, 0);
+            InvalidateRect(w, NULL, FALSE);
+            return 0;
+        }
         if (x >= task_x && task_slot > 0) {
             int i = (x - task_x) / task_slot;
             if (i < ntasks && (x - task_x) % task_slot < task_w) task_click(i);

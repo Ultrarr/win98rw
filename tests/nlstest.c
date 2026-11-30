@@ -1,6 +1,6 @@
 /* NLSTEST.EXE - national language support of win98rw: the code pages and
  * locales of KERNEL32 (nls.c), resources in the user's language, the
- * character functions of USER32 and the Cyrillic screen fonts of GDI32.
+ * character functions and keyboard layouts of USER32 and the Cyrillic screen fonts of GDI32.
  * The test registry (tests/registry/base.reg) makes the system Russian:
  * code pages 1251 and 866, locale 0419h. Built with -nostdlib; prints
  * "NLSTEST: PASS", the exit code is the number of the failed check. With
@@ -122,6 +122,19 @@ void __stdcall start(void)
     CHECK(32, same(a, o_pusk), "CharToOem");
     OemToCharA(o_pusk, a);
     CHECK(33, same(a, a_pusk), "OemToChar");
+
+    /* keyboard layouts: US and Russian from the registry (Preload) */
+    HKL kl[4];
+    CHECK(44, GetKeyboardLayoutList(4, kl) == 2 && kl[0] == (HKL)0x04090409 && kl[1] == (HKL)0x04190419,
+          "layout list");
+    CHECK(45, GetKeyboardLayout(0) == (HKL)0x04090409 && VkKeyScanA('\xE9') == -1, "US layout");
+    CHECK(46, ActivateKeyboardLayout((HKL)HKL_NEXT, 0) == (HKL)0x04090409 && GetKeyboardLayout(0) == (HKL)0x04190419,
+          "switch to Russian");
+    CHECK(47, GetKeyboardLayoutNameA(a) && same(a, "00000419"), "layout name");
+    CHECK(48, VkKeyScanA('\xE9') == 'Q' && VkKeyScanA('\xC9') == (0x100 | 'Q') && VkKeyScanA('\xB9') == (0x100 | '3'),
+          "Russian keys (й Й №)");
+    ActivateKeyboardLayout((HKL)HKL_PREV, 0);
+    CHECK(49, GetKeyboardLayout(0) == (HKL)0x04090409, "switch back");
 
     /* resources in the user's language (nlstest.rc) */
     HMODULE me = GetModuleHandleA(NULL);
