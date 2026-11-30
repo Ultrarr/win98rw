@@ -258,8 +258,12 @@ drivers and games can be used as compatibility tests early.
       fault (now the whole client), per-process current directory
 - [ ] COMBOBOX; threads, SEH and exceptions, running a PE directly from
       the DOS prompt
-- [ ] DeviceIoControl to VxDs (W32_DEVICEIOCONTROL), then DirectDraw/
-      DirectSound on the Windows 98 VxDs
+- [ ] DeviceIoControl to VxDs (W32_DEVICEIOCONTROL)
+- [ ] DirectX 1 to 9: reference and staged plan in
+      [directx/](directx/README.md) (stages DX-0 to DX-10: prerequisites,
+      DirectDraw HEL, DirectSound, DirectInput, 2D HAL drivers, Direct3D 2-7
+      with a software device, 3D drivers for Rage Pro and Radeon M6,
+      Direct3D 8/9, native driver hosting as a later decision)
 - [x] Control panel `CONTROL.EXE` (`tools/control/`): pages Display (modes
       from EnumDisplaySettings or the VESA list, saved to
       `HKLM\Config\0001\Display\Settings`), Sound (installed MEDIA devices,
