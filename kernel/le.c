@@ -134,6 +134,7 @@ int le_load(const u8 *file, u32 len, const char *name, struct le_image *img)
     const u8 *fpt = le + rd32(le + 0x68), *frt = le + rd32(le + 0x6C);
     u32 data = rd32(le + 0x80);
     img->nobj = nobj;
+    img->mflags = rd32(le + 0x10);
 
     for (u32 i = 0; i < nobj; i++) {
         const u8 *o = ot + i * 24;

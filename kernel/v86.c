@@ -47,6 +47,8 @@ int v86_trap(struct regs *r)
             return 1;
         if (vec == 0x16 && vm_int16(r))
             return 1;
+        if (vec == 0x10 && vm_int10(r))
+            return 1;
         dpmi_v86_int(r, vec);
         r->eip = (u16)(r->eip + 2);
         if (vmm_v86_int(r, vec))    /* a VxD's Hook_V86_Int_Chain took it */
@@ -219,7 +221,9 @@ NORETURN void v86_enter_dos(void)
     vdmad_init();
     xms_init();
     dpmi_init();
+    registry_boot();                /* where SYSTEM.DAT, USER.DAT are */
     vmm_init(&init);                /* VxDs, if the loader brought any */
+    registry_hives();               /* SYSTEM.DAT, USER.DAT from the loader */
     kprintf("v86: entering VM 1 at %x:%x\n", init.cs, init.eip);
     enter_v86_frame(&init.eip);
 }

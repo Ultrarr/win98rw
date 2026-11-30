@@ -73,7 +73,18 @@ int vsnprintf(char *buf, u32 size, const char *fmt, va_list ap)
             for (fmt++; *fmt >= '0' && *fmt <= '9'; fmt++)
                 prec = prec * 10 + (*fmt - '0');
         }
+        while (*fmt == 'l' || *fmt == 'h')
+            fmt++;
         switch (*fmt) {
+        case 'X': {
+            u32 at = o.len;
+            putnum(&o, va_arg(ap, u32), 16, width, pad, 0);
+            for (; at < o.len && at < o.size; at++)
+                if (o.buf[at] >= 'a' && o.buf[at] <= 'f')
+                    o.buf[at] = (char)(o.buf[at] - 32);
+            break;
+        }
+        case 'i':
         case 'd': {
             s32 v = va_arg(ap, s32);
             putnum(&o, v < 0 ? (u32)-v : (u32)v, 10, width, pad, v < 0);

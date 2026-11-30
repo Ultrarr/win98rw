@@ -1,29 +1,38 @@
 # win98rw top-level build. Run inside the toolchain container (see Dockerfile)
-# or on any Linux with the packages from scripts/deps.sh.
+# or on any Linux with the packages from scripts/deps.sh and the compilers
+# from scripts/toolchain.sh.
+# The i686-elf cross compiler from scripts/toolchain.sh when it is on PATH,
+# otherwise the host's GCC with -m32.
+TC := $(if $(shell command -v i686-elf-gcc 2>/dev/null),i686-elf-,)
 NASM ?= nasm
-CC ?= gcc
-LD ?= ld
-OBJCOPY ?= objcopy
+ifeq ($(origin CC),default)
+CC := $(TC)gcc
+endif
+ifeq ($(origin LD),default)
+LD := $(TC)ld
+endif
+OBJCOPY ?= $(TC)objcopy
 B := build
 
 CFLAGS := -m32 -march=i486 -mtune=pentium -O2 -std=gnu11 -Wall -Wextra -Werror \
 	-ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin \
 	-fno-asynchronous-unwind-tables -fno-omit-frame-pointer -mgeneral-regs-only \
 	-fno-delete-null-pointer-checks
-KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vpicd.o vxdcall.o console.o lib.o)
+KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vpicd.o configmg.o vxdldr.o v86mmgr.o config.o regapi.o vxdcall.o console.o lib.o) \
+	$(B)/kernel/reg.o $(B)/kernel/creg.o $(B)/kernel/ini.o
 
-all: images $(B)/W32PROBE.EXE
+all: images $(B)/W32PROBE.EXE $(B)/FM.EXE $(B)/CONTROL.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL
 
 $(B)/W98RW.COM: loader/w98rw.asm
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -o $@ $<
 
 # DOS test programs: tests/foo.asm -> build/FOO.COM
-TESTS := v86test xmstest pictest dpmitest vmtest vxdtest done
+TESTS := v86test xmstest pictest dpmitest vmtest doswtest vxdtest sbtest done
 upper = $(shell echo $(1) | tr a-z A-Z)
 TESTCOMS := $(foreach t,$(TESTS),$(B)/$(call upper,$(t)).COM)
 define testrule
-$(B)/$(call upper,$(1)).COM: tests/$(1).asm tests/common.inc
+$(B)/$(call upper,$(1)).COM: tests/$(1).asm tests/common.inc tests/blaster.inc
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -I tests/ -o $$@ $$<
 endef
@@ -44,6 +53,11 @@ $(B)/kernel/%.o: kernel/%.c kernel/*.h
 	@mkdir -p $(B)/kernel
 	$(CC) $(CFLAGS) -c -o $@ $<
 
+# shared with the Win32 tools (registry, INI files)
+$(B)/kernel/%.o: common/%.c common/*.h
+	@mkdir -p $(B)/kernel
+	$(CC) $(CFLAGS) -c -o $@ $<
+
 $(B)/kernel/%.o: kernel/%.asm
 	@mkdir -p $(B)/kernel
 	$(NASM) -f elf32 -w+all -o $@ $<
@@ -55,27 +69,199 @@ $(B)/W98RW.SYS: $(B)/kernel.elf
 	$(OBJCOPY) -O binary $< $@
 
 MINGW ?= i686-w64-mingw32-gcc
+WINDRES ?= $(patsubst %gcc,%windres,$(MINGW))
 $(B)/W32PROBE.EXE: tools/w32probe/w32probe.c
 	@mkdir -p $(B)
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32
 
+# Applications. FM.EXE, the file manager: no C runtime, imports only
+# KERNEL32, USER32 and GDI32, so it also runs on a bare Windows 95/98.
+$(B)/FM.EXE: apps/fm/fm.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+		-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib \
+		-fno-asynchronous-unwind-tables -e _start@0 -Wl,--subsystem,windows:4.0 \
+		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--disable-dynamicbase \
+		-Wl,--no-insert-timestamp -s -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
+# Win32 layer: W32RUN.COM, our KERNEL32.DLL and the W32TEST.EXE program
+$(B)/W32RUN.COM: w32/w32run.asm
+	@mkdir -p $(B)
+	$(NASM) -f bin -w+all -o $@ $<
+
+K32SRC := $(wildcard w32/kernel32/*.c) common/ini.c
+$(B)/KERNEL32.DLL: $(K32SRC) w32/kernel32/k32.h common/ini.h
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+		-ffreestanding -fno-builtin -nostdlib -shared -fno-asynchronous-unwind-tables -Icommon \
+		-Wl,--image-base,0xBFF70000 -Wl,--kill-at -Wl,-e,_k32_entry -Wl,--disable-dynamicbase \
+		-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s \
+		-o $@ $(K32SRC) -lgcc
+
+CRTSRC := $(wildcard w32/msvcrt/*.c)
+$(B)/MSVCRT.DLL: $(CRTSRC) w32/msvcrt/crt.h
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+		-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib -shared \
+		-fno-asynchronous-unwind-tables -Wl,--image-base,0x78000000 -Wl,-e,_DllMain@12 \
+		-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s \
+		-o $@ $(CRTSRC) -lkernel32 -lgcc
+
+# USER32.DLL and GDI32.DLL import only our KERNEL32 (no C library)
+GUIFLAGS := -O2 -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+	-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib -shared \
+	-fno-asynchronous-unwind-tables -Wl,--kill-at -Wl,--disable-dynamicbase \
+	-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s
+GDISRC := $(wildcard w32/gdi32/*.c) w32/lib/mini.c
+$(B)/GDI32.DLL: $(GDISRC) w32/gdi32/gdi.h w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Wl,--image-base,0xBFEE0000 -Wl,-e,_DllMain@12 -o $@ $(GDISRC) -lkernel32 -lgcc
+
+USERSRC := $(wildcard w32/user32/*.c) w32/lib/mini.c
+$(B)/USER32.DLL: $(USERSRC) w32/user32/user.h w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Wl,--image-base,0xBFF40000 -Wl,-e,_DllMain@12 -o $@ $(USERSRC) -lgdi32 -lkernel32 -lgcc
+
+$(B)/CRTTEST.EXE: tests/crttest.c
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -Wall -Wl,--major-os-version,4 -Wl,--minor-os-version,0 \
+		-Wl,--subsystem,console:4.0 -Wl,--disable-dynamicbase -o $@ $<
+
+$(B)/W32TEST.EXE: tests/w32test.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lkernel32
+
+$(B)/CONTEST.EXE: tests/contest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lkernel32
+
+# Driver installer: a MinGW C program on our MSVCRT.DLL, and the same code
+# for the host (unit tests; the test images' SYSTEM.REG is made with it)
+DRVSRC := tools/drvinst/main.c tools/drvinst/inf.c tools/drvinst/install.c common/reg.c common/ini.c common/creg.c common/regstore.c
+DRVHDR := $(wildcard tools/drvinst/*.h common/*.h)
+$(B)/DRVINST.EXE: $(DRVSRC) $(DRVHDR)
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation \
+		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
+		-Wl,--disable-dynamicbase -o $@ $(DRVSRC)
+
+# Control panel: a Win32 GUI program with the settings and installer code
+CPLSRC := tools/control/control.c tools/control/settings.c tools/drvinst/inf.c tools/drvinst/install.c common/reg.c common/ini.c common/creg.c common/regstore.c
+$(B)/CONTROL.EXE: $(CPLSRC) $(DRVHDR) tools/control/settings.h
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -Wno-cast-function-type \
+		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,windows:4.0 \
+		-Wl,--disable-dynamicbase -o $@ $(CPLSRC) -luser32 -lgdi32
+
+# Registry for Win32 programs: our ADVAPI32.DLL (no imports but KERNEL32),
+# REGEDIT.EXE and the REGTEST.EXE program (MinGW C on our MSVCRT.DLL)
+$(B)/ADVAPI32.DLL: w32/advapi32/advapi32.c
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror \
+		-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib -shared \
+		-fno-asynchronous-unwind-tables -Wl,--image-base,0xBFE80000 -Wl,--kill-at -Wl,-e,_DllMain@12 \
+		-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s \
+		-o $@ $< -lkernel32 -lgcc
+
+REGEDITSRC := w32/regedit/regedit.c w32/regedit/regtext.c
+$(B)/REGEDIT.EXE: $(REGEDITSRC) w32/regedit/regtext.h
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation \
+		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
+		-Wl,--disable-dynamicbase -o $@ $(REGEDITSRC) -ladvapi32
+
+$(B)/REGTEST.EXE: tests/regtest.c
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation \
+		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
+		-Wl,--disable-dynamicbase -o $@ $< -ladvapi32
+
+HOSTCC ?= gcc
+HOSTCFLAGS := -O1 -g -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation
+$(B)/host/drvinst: $(DRVSRC) $(DRVHDR)
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(DRVSRC)
+
+$(B)/host/cfgtest: tests/host/cfgtest.c tools/control/settings.c tools/control/settings.h $(filter-out tools/drvinst/main.c,$(DRVSRC)) $(DRVHDR)
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter-out tools/drvinst/main.c,$(filter %.c,$^))
+
+# mkreg: Windows 98 registry files from .REG text (the test images' SYSTEM.DAT)
+$(B)/host/mkreg: tools/mkreg/mkreg.c common/reg.c common/creg.c common/reg.h common/creg.h
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
+
+$(B)/host/cregtest: tests/host/cregtest.c common/reg.c common/creg.c common/reg.h common/creg.h
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter %.c,$^)
+
+$(B)/SYSTEM.DAT: tests/registry/base.reg $(B)/host/mkreg
+	$(B)/host/mkreg -s $@ -u $(B)/USER.DAT $<
+
+hosttest: $(B)/host/cfgtest $(B)/host/cregtest $(B)/TESTVXD.VXD
+	$(B)/host/cfgtest $(B)/host/scratch tests/drivers/TESTDRV.INF $(B)/TESTVXD.VXD
+	$(B)/host/cregtest
+
+# Desktop shell: an ordinary Win32 GUI program, no C runtime (shell/)
+$(B)/SHELL.EXE: shell/shell.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -s -nostdlib \
+		-ffreestanding -fno-builtin -fno-asynchronous-unwind-tables -e _start@0 \
+		-Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 -Wl,--minor-os-version,0 \
+		-Wl,--disable-dynamicbase -Wl,--no-insert-timestamp -o $@ $< -lkernel32 -luser32 -lgdi32
+	cp shell/SHELL.INI $(B)/SHELL.INI
+
+$(B)/guitest.res.o: tests/guitest.rc tools/mkres.py
+	@mkdir -p $(B)
+	python3 tools/mkres.py $(B)/guitest.ico $(B)/guitest.bmp
+	$(WINDRES) -I $(B) -o $@ $<
+
+$(B)/GUITEST.EXE: tests/guitest.c $(B)/guitest.res.o
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $^ -luser32 -lgdi32 -lkernel32
+
+# MS-DOS Prompt: a DOS VM in a window (KERNEL32's W98RW_DosVm* functions)
+$(B)/DOSPRMPT.EXE: apps/dosprmpt/dosprmpt.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+		-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib \
+		-fno-asynchronous-unwind-tables -e _start@0 -Wl,--subsystem,windows:4.0 \
+		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--disable-dynamicbase \
+		-Wl,--no-insert-timestamp -s -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
+# the same as a DLL, for the desktop shell: DosPromptOpen(cmd) opens a DOS
+# window in the calling program (Win32 programs cannot start others yet)
+$(B)/DOSPRMPT.DLL: apps/dosprmpt/dosprmpt.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+		-DDOSPRMPT_DLL -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib \
+		-fno-asynchronous-unwind-tables -shared -Wl,-e,_DllMain@12 -Wl,--kill-at \
+		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--disable-dynamicbase \
+		-Wl,--no-insert-timestamp -s -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 $(B)/freedos/boot.img:
 	bash scripts/freedos.sh
 
-images: $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(B)/freedos/boot.img
+images: $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(B)/freedos/boot.img
 	bash scripts/mkimages.sh
 
-test: all
+test: all hosttest
 	bash scripts/test-qemu.sh
 
 clean:
 	rm -rf $(B)/kernel $(B)/kernel.elf $(B)/kernel.map
 	rm -f $(B)/*.COM $(B)/*.SYS $(B)/*.VXD $(B)/testvxd.* $(B)/test.img $(B)/interactive.img
-	rm -rf $(B)/logs
+	rm -rf $(B)/logs $(B)/host
 
 distclean:
 	rm -rf $(B)
 
-.PHONY: all images test clean distclean
+.PHONY: all images test hosttest clean distclean

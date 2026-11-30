@@ -1,0 +1,105 @@
+/* GDI32.DLL for win98rw: internal declarations.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef GDI_H
+#define GDI_H
+#define _GDI32_
+#include "../lib/mini.h"
+
+/* a surface: the screen, a bitmap or a DIB. Pixels are bpp 1, 4, 8, 16
+ * (5-5-5, or 5-6-5 with masks), 24 or 32. pal holds the colours of 1/4/8
+ * bpp surfaces; the screen and screen-compatible bitmaps share the
+ * hardware palette (screen_pal). */
+struct surf {
+    int w, h, bpp, pitch;
+    u8 *bits;               /* top row first; bottom-up DIBs: bits + (h-1)*|pitch| with pitch < 0 */
+    int owned;              /* bits allocated by us */
+    int is_screen;          /* the frame buffer itself */
+    int pal_is_screen;      /* colours are the hardware palette */
+    int npal;
+    RGBQUAD pal[256];
+    u32 rmask, gmask, bmask; /* 16/32 bpp */
+    int is_dib;             /* a DIB section: GetObject returns DIBSECTION */
+    BITMAPINFOHEADER bih;   /* for DIB sections */
+    HANDLE section;
+    u32 pal_gen;            /* the screen palette generation of xlat */
+    u8 xlat[256];           /* own index -> screen index */
+};
+
+/* the display (disp.c) */
+extern struct surf screen;
+extern RGBQUAD screen_pal[256];
+extern u32 screen_pal_gen;
+extern int screen_ready;
+extern u8 font16[256 * 16], font8[256 * 8];
+void disp_init(void);       /* sets the video mode on first use */
+void disp_exit(void);
+void disp_set_pal(int first, int n, const RGBQUAD *e);
+int screen_index(COLORREF c);   /* nearest hardware palette entry */
+void cursor_hide(void);         /* before drawing on the screen */
+
+/* objects (obj.c) */
+enum { O_FREE, O_PEN, O_BRUSH, O_FONT, O_BITMAP, O_PAL, O_RGN, O_DC, O_MEMDC };
+struct pen { int style, width; COLORREF color; };
+struct brush { int style; COLORREF color; HBITMAP pattern; int hatch; };
+struct font { LOGFONTA lf; int cw, ch; const u8 *glyphs; };
+struct gpal { int n; PALETTEENTRY e[256]; };
+struct gobj {
+    u8 type, stock;
+    u16 sel_count;
+    union {
+        struct pen pen;
+        struct brush brush;
+        struct font font;
+        struct surf *bmp;
+        struct gpal *pal;
+        struct rl *rgn;
+        struct dc *dc;
+    } u;
+};
+#define MAX_OBJ 2048
+extern struct gobj objs[MAX_OBJ];
+struct gobj *obj_get(HGDIOBJ h, int type);   /* NULL if not that type */
+HGDIOBJ obj_new(int type);
+HGDIOBJ stock(int i);
+
+struct dc {
+    HGDIOBJ self;
+    struct surf *s;
+    HGDIOBJ pen, brush, font, bitmap, pal;
+    HBITMAP def_bitmap;
+    int org_x, org_y;           /* surface position of device (0,0) */
+    int vp_x, vp_y, win_x, win_y; /* viewport and window origins */
+    struct rl vis;              /* visible part, surface coordinates */
+    struct rl clip;             /* the application's clip region (device coordinates) */
+    int has_clip;
+    struct rl eff;              /* vis & clip: what drawing may touch */
+    COLORREF text, bk;
+    int bkmode, rop2, align, stretch, mapmode, relabs, polyfill;
+    POINT cur;
+    int brush_x, brush_y;
+    int extra;                  /* character extra spacing */
+    HWND hwnd;                  /* set by USER32 */
+    int saved;                  /* SaveDC level */
+    struct dc *save_next;
+};
+struct dc *dc_get(HDC h);
+void dc_update(struct dc *d);           /* recompute eff */
+
+/* drawing (draw.c): coordinates are surface coordinates */
+u32 px_color(struct surf *s, COLORREF c);
+COLORREF px_rgb(struct surf *s, u32 v);
+u32 px_get(struct surf *s, int x, int y);
+void px_put(struct surf *s, int x, int y, u32 v);
+void fill_span(struct dc *d, int x0, int x1, int y, u32 v, int rop2);
+void fill_rect(struct dc *d, const RECT *r, u32 v, int rop2);
+void brush_rect(struct dc *d, const RECT *r, HBRUSH b, DWORD rop);   /* rop: ternary, with D and P */
+void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
+          int sx, int sy, int sw, int sh, DWORD rop);
+static inline int lx(struct dc *d, int x) { return x - d->win_x + d->vp_x + d->org_x; }
+static inline int ly(struct dc *d, int y) { return y - d->win_y + d->vp_y + d->org_y; }
+
+/* DIBs (dib.c) */
+struct surf *surf_new(int w, int h, int bpp, const RGBQUAD *pal, int npal);
+void surf_free(struct surf *s);
+int surf_from_bmi(struct surf *s, const BITMAPINFO *bmi, const void *bits, UINT usage, struct dc *d);
+#endif

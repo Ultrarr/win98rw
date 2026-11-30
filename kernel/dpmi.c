@@ -15,12 +15,14 @@
  */
 #include "kernel.h"
 #include "bootinfo.h"
+const char *vmm_getenv(const char *name);   /* vmm.c */
 
 #define LDT_ENTRIES 1024
 #define HOST_STUB_LIN 0x003FF000u   /* one ring-3 page of host stubs */
 #define STUB_RETF 0x400             /* RETF used by save/restore state */
 #define STUB_RAW 0x500              /* raw switch protected -> real mode */
 #define STUB_PMCB 0x600             /* VxD PM callbacks: INT 30h ; RETF */
+#define STUB_VENDOR 0x7F0           /* vendor API (registry): INT 30h ; RETF */
 #define MAX_PMCB 64
 #define CLIENT_LIN_BASE 0x00400000u
 #define CLIENT_LIN_END 0xB0000000u
@@ -300,6 +302,8 @@ static int is_default(u32 vec)
 
 static void cleanup(void)
 {
+    registry_client_gone();
+    vm_owner_gone();                /* before its frame buffer mapping goes */
     for (u32 i = 0; i < MAX_BLOCKS; i++) {
         if (!blocks[i].used)
             continue;
@@ -348,24 +352,60 @@ static int block_new(void)
     return -1;
 }
 
-static int mem_alloc(u32 size, u32 *lin)
+/* The used block that overlaps [lin, lin + npages pages), or -1. */
+static int block_at(u32 lin, u32 npages)
+{
+    for (int b = 0; b < MAX_BLOCKS; b++)
+        if (blocks[b].used && lin < blocks[b].lin + (blocks[b].npages + 1) * 4096 &&
+            blocks[b].lin < lin + npages * 4096)
+            return b;
+    return -1;
+}
+
+/* Blocks at a fixed address (INT 31h/0504h): the client range, or the
+ * 9x shared arena below the kernel (where KERNEL32 lives in Windows 98). */
+#define SHARED_LIN_BASE 0xB8000000u
+#define SHARED_LIN_END 0xC0000000u
+
+/* Next free client range of npages pages, with an unmapped guard page. */
+static u32 lin_take(u32 npages)
+{
+    int o;
+    while ((o = block_at(lin_next, npages + 1)) >= 0)
+        lin_next = blocks[o].lin + (blocks[o].npages + 1) * 4096;
+    if (lin_next + npages * 4096 > CLIENT_LIN_END)
+        return 0;
+    u32 lin = lin_next;
+    lin_next += (npages + 1) * 4096;
+    return lin;
+}
+
+static int mem_alloc_at(u32 size, u32 want, u32 *lin)
 {
     u32 npages = (size + 4095) / 4096;
     int b = block_new();
-    if (b < 0 || !npages || npages + 64 > mm_free_frames() ||
-        lin_next + npages * 4096 > CLIENT_LIN_END)
+    if (b < 0 || !npages || npages + 64 > mm_free_frames())
+        return 0;
+    if (want) {
+        if ((want & 0xFFF) ||
+            !((want >= CLIENT_LIN_BASE && want + npages * 4096 <= CLIENT_LIN_END) ||
+              (want >= SHARED_LIN_BASE && want + npages * 4096 <= SHARED_LIN_END)) ||
+            block_at(want, npages) >= 0)
+            return 0;
+    } else if (!(want = lin_take(npages)))
         return 0;
     for (u32 p = 0; p < npages; p++)
-        mm_map_user(lin_next + p * 4096, frame_alloc(), 1);
-    blocks[b].lin = lin_next;
+        mm_map_user(want + p * 4096, frame_alloc(), 1);
+    blocks[b].lin = want;
     blocks[b].size = size;
     blocks[b].npages = npages;
     blocks[b].used = 1;
     blocks[b].phys_map = 0;
-    *lin = lin_next;
-    lin_next += (npages + 1) * 4096;    /* one unmapped guard page */
+    *lin = want;
     return b + 1;
 }
+
+static int mem_alloc(u32 size, u32 *lin) { return mem_alloc_at(size, 0, lin); }
 
 static void mem_free(int b)
 {
@@ -501,6 +541,21 @@ static void dos_call(struct regs *r, u8 ah, done_fn done, u32 arg, u16 es)
     ctxs[depth - 1].arg = arg;
     r->eax = (r->eax & 0xFFFF00FFu) | ((u32)ah << 8);
     r->v86_es = es;
+}
+
+/* INT 2Fh AX=168Ah, DS:ESI = "W98RW": our vendor API (DPMI 1.0 style),
+ * AL = 0 and ES:EDI = its entry point. See regapi.c. */
+static int vendor_entry(struct regs *r)
+{
+    static const char name[] = "W98RW";
+    uptr p = ptr((u16)r->ds, r->esi);
+    for (u32 i = 0; i < sizeof name; i++)
+        if (peek8(p + i) != (u8)name[i])
+            return 0;
+    r->eax &= ~0xFFu;
+    r->es = SEL_HOSTCODE;
+    r->edi = STUB_VENDOR;
+    return 1;
 }
 
 /* ------------------------------------------------------------ INT 31h */
@@ -684,6 +739,13 @@ static void int31(struct regs *r)
         SET16(r->esi, 0); SET16(r->edi, h);
         break;
     }
+    case 0x0504: {                  /* DPMI 1.0: allocate linear block, EBX = address or 0 */
+        u32 lin, h = (u32)mem_alloc_at(r->ecx, r->ebx, &lin);
+        if (!h) { err(r, r->ebx ? 0x8012 : 0x8013); break; }
+        r->ebx = lin;
+        r->esi = h;
+        break;
+    }
     case 0x0502:
         v = PAIR(r->esi, r->edi);
         if (!handle_ok(v)) { err(r, 0x8023); break; }
@@ -712,13 +774,13 @@ static void int31(struct regs *r)
         u32 phys = PAIR(r->ebx, r->ecx), size = PAIR(r->esi, r->edi);
         u32 off = phys & 0xFFF, npages = (off + size + 4095) / 4096;
         int b = block_new();
-        if (b < 0 || !size || lin_next + npages * 4096 > CLIENT_LIN_END) { err(r, 0x8021); break; }
+        u32 lin = b < 0 || !size ? 0 : lin_take(npages);
+        if (!lin) { err(r, 0x8021); break; }
         for (u32 p = 0; p < npages; p++)
-            mm_map_user(lin_next + p * 4096, (phys & ~0xFFFu) + p * 4096, 1);
-        blocks[b].lin = lin_next; blocks[b].size = size; blocks[b].npages = npages;
+            mm_map_user(lin + p * 4096, (phys & ~0xFFFu) + p * 4096, 1);
+        blocks[b].lin = lin; blocks[b].size = size; blocks[b].npages = npages;
         blocks[b].used = 1; blocks[b].phys_map = 1;
-        v = lin_next + off;
-        lin_next += (npages + 1) * 4096;
+        v = lin + off;
         SET16(r->ebx, HI16(v)); SET16(r->ecx, v);
         break;
     }
@@ -750,6 +812,185 @@ int dpmi_irq(struct regs *r, u8 vec)
     return 1;
 }
 
+/* CMOVcc (0F 40-4F), FCMOVcc and FCOMI (below) for clients built for the Pentium Pro and later
+ * (MinGW's runtime, some patched games) on a 486, Pentium or K6: decoded
+ * here on #UD. 32-bit code segments and addresses only. */
+static u32 *gpr(struct regs *r, u32 n)
+{
+    switch (n & 7) {
+    case 0: return &r->eax;
+    case 1: return &r->ecx;
+    case 2: return &r->edx;
+    case 3: return &r->ebx;
+    case 4: return &r->esp;
+    case 5: return &r->ebp;
+    case 6: return &r->esi;
+    default: return &r->edi;
+    }
+}
+
+static int cond_true(u32 f, u32 cc)
+{
+    int cf = f & 1, pf = (f >> 2) & 1, zf = (f >> 6) & 1, sf = (f >> 7) & 1, of = (f >> 11) & 1, t;
+    switch (cc >> 1) {
+    case 0: t = of; break;
+    case 1: t = cf; break;
+    case 2: t = zf; break;
+    case 3: t = cf || zf; break;
+    case 4: t = sf; break;
+    case 5: t = pf; break;
+    case 6: t = sf != of; break;
+    default: t = zf || sf != of; break;
+    }
+    return (cc & 1) ? !t : t;
+}
+
+/* FCOMI/FCOMIP/FUCOMI/FUCOMIP (DB/DF F0+i, E8+i): FCOM/FUCOM, then the
+ * condition codes C0/C2/C3 go to CF/PF/ZF as on the Pentium Pro. */
+#define FCOM_CASE(i) case i: { \
+    if (unord) \
+        __asm__ volatile("fucom %%st(" #i ")\n fnstsw %w0" : "=a"(sw)); \
+    else \
+        __asm__ volatile("fcom %%st(" #i ")\n fnstsw %w0" : "=a"(sw)); \
+    break; }
+#define FCMOV_CASE(i) case i: __asm__ volatile("fld %st(" #i ")\n fstp %st(1)"); break;
+static int emulate_fcmov(struct regs *r, uptr ip)
+{
+    u8 a = peek8(ip), b = peek8(ip + 1);
+    if ((a != 0xDA && a != 0xDB) || b < 0xC0 || b > 0xDF)
+        return 0;
+    if (read_cr0() & 8)
+        vm_nm(r);
+    u32 f = r->eflags;
+    int t;
+    switch ((b >> 3) & 3) {
+    case 0: t = f & EFL_CF; break;              /* B */
+    case 1: t = f & 0x40; break;                /* E */
+    case 2: t = f & (EFL_CF | 0x40); break;     /* BE */
+    default: t = f & 0x4; break;                /* U */
+    }
+    if (a == 0xDB)
+        t = !t;
+    if (t) {
+        switch (b & 7) {
+        FCMOV_CASE(0) FCMOV_CASE(1) FCMOV_CASE(2) FCMOV_CASE(3)
+        FCMOV_CASE(4) FCMOV_CASE(5) FCMOV_CASE(6) FCMOV_CASE(7)
+        }
+    }
+    r->eip += 2;
+    return 1;
+}
+
+static int emulate_fcomi(struct regs *r, uptr ip)
+{
+    u8 a = peek8(ip), b = peek8(ip + 1);
+    if (emulate_fcmov(r, ip))
+        return 1;
+    if ((a != 0xDB && a != 0xDF) || (b & 0xF0) < 0xE0 || ((b & 0xF8) != 0xE8 && (b & 0xF8) != 0xF0))
+        return 0;
+    if (read_cr0() & 8)
+        vm_nm(r);                   /* the FPU state of this VM, now */
+    int unord = (b & 0xF8) == 0xE8;
+    u32 sw = 0;
+    switch (b & 7) {
+    FCOM_CASE(0) FCOM_CASE(1) FCOM_CASE(2) FCOM_CASE(3)
+    FCOM_CASE(4) FCOM_CASE(5) FCOM_CASE(6) FCOM_CASE(7)
+    }
+    if (a == 0xDF)
+        __asm__ volatile("fstp %st(0)");
+    u32 f = r->eflags & ~(u32)(EFL_CF | 0x4 | 0x10 | 0x40 | 0x80 | EFL_OF);
+    if (sw & 0x0100) f |= EFL_CF;   /* C0 */
+    if (sw & 0x0400) f |= 0x4;      /* C2 -> PF */
+    if (sw & 0x4000) f |= 0x40;     /* C3 -> ZF */
+    r->eflags = f;
+    r->eip += 2;
+    return 1;
+}
+
+/* off with SET W98RW_P6EMU=0 (before W98RW) */
+static int p6_emulation(void)
+{
+    static int env = -1;
+    if (env < 0) {
+        const char *v = vmm_getenv("W98RW_P6EMU");
+        env = !(v && v[0] == '0');
+    }
+    return env;
+}
+
+static int emulate_cmov(struct regs *r)
+{
+    u64 *cd = desc((u16)r->cs);
+    if (!cd || !((*cd >> 54) & 1))
+        return 0;
+    uptr ip = ptr((u16)r->cs, r->eip);
+    u32 n = 0, seg = 0, opsize16 = 0;
+    for (;; n++) {
+        u8 p = peek8(ip + n);
+        if (p == 0x66) opsize16 = 1;
+        else if (p == 0x26) seg = r->es;
+        else if (p == 0x2E) seg = r->cs;
+        else if (p == 0x36) seg = r->ss;
+        else if (p == 0x3E) seg = r->ds;
+        else if (p == 0x64) seg = r->fs;
+        else if (p == 0x65) seg = r->gs;
+        else break;
+        if (n > 4)
+            return 0;
+    }
+    if (!n && emulate_fcomi(r, ip))
+        return 1;
+    if (peek8(ip + n) != 0x0F || (peek8(ip + n + 1) & 0xF0) != 0x40)
+        return 0;
+    u32 cc = peek8(ip + n + 1) & 15;
+    u8 modrm = peek8(ip + n + 2);
+    n += 3;
+    u32 mod = modrm >> 6, reg = (modrm >> 3) & 7, rm = modrm & 7, val;
+    if (mod == 3) {
+        val = *gpr(r, rm);
+    } else {
+        u32 ea = 0, base_ss = 0;
+        if (rm == 4) {                  /* SIB */
+            u8 sib = peek8(ip + n++);
+            u32 sc = sib >> 6, idx = (sib >> 3) & 7, b = sib & 7;
+            if (idx != 4)
+                ea = *gpr(r, idx) << sc;
+            if (b == 5 && mod == 0) {
+                ea += peek32(ip + n);
+                n += 4;
+            } else {
+                ea += *gpr(r, b);
+                base_ss = b == 4 || b == 5;
+            }
+        } else if (rm == 5 && mod == 0) {
+            ea = peek32(ip + n);
+            n += 4;
+        } else {
+            ea = *gpr(r, rm);
+            base_ss = rm == 5;
+        }
+        if (mod == 1) {
+            ea += (u32)(s32)(signed char)peek8(ip + n);
+            n += 1;
+        } else if (mod == 2) {
+            ea += peek32(ip + n);
+            n += 4;
+        }
+        if (!seg)
+            seg = base_ss ? r->ss : r->ds;
+        uptr lin = ptr((u16)seg, ea);
+        if (lin >= KBASE)
+            return 0;
+        val = opsize16 ? peek16(lin) : peek32(lin);
+    }
+    if (cond_true(r->eflags, cc)) {
+        u32 *d = gpr(r, reg);
+        *d = opsize16 ? (*d & 0xFFFF0000u) | (val & 0xFFFF) : val;
+    }
+    r->eip += n;
+    return 1;
+}
+
 int dpmi_trap(struct regs *r)
 {
     static const char *const names[] = { "divide error", "debug", "NMI", "breakpoint",
@@ -768,6 +1009,11 @@ int dpmi_trap(struct regs *r)
                 vmm_pm_callback(r, (r->eip - STUB_PMCB) / 4);
                 if (r->cs == cs && r->eip == eip)
                     r->eip += 2;        /* on to the RETF */
+                return 1;
+            }
+            if (r->eip == STUB_VENDOR) {
+                registry_vendor_call(r);
+                r->eip += 2;            /* on to the RETF */
                 return 1;
             }
             if (r->eip == STUB_RAW) {   /* raw switch to real mode */
@@ -790,6 +1036,12 @@ int dpmi_trap(struct regs *r)
             int31(r);
             return 1;
         }
+        if (vec == 0x2F && ((r->eax >> 8) & 0xFF) == 0xD9) {
+            vm_api_pm(r, sel_base((u16)r->es), sel_base((u16)r->ds));
+            return 1;
+        }
+        if (vec == 0x2F && LO16(r->eax) == 0x168A && vendor_entry(r))
+            return 1;
         if (!is_default(vec)) {
             pm_push_int(r, pmvec_sel[vec], pmvec_off[vec]);
             return 1;
@@ -802,6 +1054,8 @@ int dpmi_trap(struct regs *r)
             terminate(r, 0xFF);
         return 1;
     }
+    if (r->vec == 6 && p6_emulation() && emulate_cmov(r))
+        return 1;
     if (r->vec == 13 && peek8(ptr((u16)r->cs, r->eip)) == 0xF4) {
         r->eip++;                   /* HLT: idle */
         vm_yield(r);
@@ -894,6 +1148,18 @@ void dpmi_v86_int(struct regs *r, u8 vec)
     }
 }
 
+/* A real-mode vector as it was before the client hooked it (for a VM
+ * created from the client's real-mode code: it must not call back into
+ * the client). */
+int dpmi_rm_vector_orig(u8 v, u16 *seg, u16 *off)
+{
+    if (!dpmi_active || !rmvec_saved[v])
+        return 0;
+    *seg = rmvec_orig[v][0];
+    *off = rmvec_orig[v][1];
+    return 1;
+}
+
 void dpmi_vm_gone(void)
 {
     cleanup();
@@ -929,6 +1195,9 @@ void dpmi_init(void)
     p[STUB_RETF] = 0xCB;
     p[STUB_RAW] = 0xCD;
     p[STUB_RAW + 1] = 0x30;
+    p[STUB_VENDOR] = 0xCD;
+    p[STUB_VENDOR + 1] = 0x30;
+    p[STUB_VENDOR + 2] = 0xCB;
     for (u32 i = 0; i < MAX_PMCB; i++) {
         p[STUB_PMCB + i * 4] = 0xCD;
         p[STUB_PMCB + i * 4 + 1] = 0x30;

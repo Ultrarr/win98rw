@@ -1,0 +1,17 @@
+REGEDIT4
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion]
+"ProductName"="win98rw"
+"Version"="Windows 98"
+"VersionNumber"="4.10.2222"
+"ProgramFilesDir"="C:\\Program Files"
+"CommonFilesDir"="C:\\Program Files\\Common Files"
+"SystemRoot"="C:\\WINDOWS"
+
+[HKEY_LOCAL_MACHINE\Software\win98rw\Preset]
+"Text"="from SYSTEM.DAT"
+"Number"=dword:12345678
+"Bytes"=hex:de,ad,be,ef
+
+[HKEY_USERS\.DEFAULT\Software\win98rw]
+"UserPreset"="from USER.DAT"

@@ -1,0 +1,74 @@
+; TESTDRV.INF - a Windows 98 style INF for the win98rw tests. It installs
+; TESTVXD.VXD as the driver of the Sound Blaster node (*PNPB003) the way
+; the sound INFs of Windows 98 install SB16.VXD, and a second device for
+; the DRVINST.EXE test in QEMU.
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+Class=MEDIA
+Provider=%W98RW%
+LayoutFile=layout.inf
+
+[Manufacturer]
+%W98RW%=W98RW.Models
+
+[W98RW.Models]
+%TestSB.DeviceDesc%=TestSB, *PNPB003
+%TestOther.DeviceDesc%=TestOther, ROOT\W98RW0001, *W98RW01
+
+[DestinationDirs]
+DefaultDestDir=11       ; LDID_SYS
+TestSB.CopyList=11
+
+[TestSB]
+CopyFiles=TestSB.CopyList
+AddReg=TestSB.AddReg, Test.Common
+UpdateInis=TestSB.Ini
+LogConfig=TestSB.LC0
+
+[TestOther]
+CopyFiles=@testvxd.vxd
+AddReg=TestOther.AddReg, Test.Common
+DelReg=TestOther.DelReg
+
+[TestSB.CopyList]
+testvxd.vxd,,,
+
+[TestSB.LC0]
+ConfigPriority=HARDRECONFIG
+IOConfig=220-22F
+IRQConfig=5
+DMAConfig=1
+
+[TestSB.AddReg]
+HKR,,DevLoader,,mmdevldr.vxd
+HKR,,Driver,,testvxd.vxd
+HKR,Drivers,MIGRATED,,0
+HKR,Drivers\wave\testvxd.drv,Description,,%TestSB.DeviceDesc%
+HKR,,TestBytes,1,04,03,02,01
+HKR,,NoClobber,2,"first"
+HKR,,NoClobber,2,"second"
+
+[Test.Common]
+HKLM,Software\win98rw\Test,Value,,"%TestString%"
+HKLM,Software\win98rw\Test,Number,0x10001,1234
+HKLM,Software\win98rw\Test,Path,,"%11%\testvxd.vxd"
+HKLM,Software\win98rw\Test,List,0x10000,"one","two"
+
+[TestOther.AddReg]
+HKR,,Driver,,testvxd.vxd
+
+[TestOther.DelReg]
+HKLM,Software\win98rw\Old
+HKLM,Software\win98rw\Test,Gone
+
+[TestSB.Ini]
+system.ini,386Enh,,"TestKey=4321"
+system.ini,386Enh,"OldKey=*",
+
+[Strings]
+W98RW="win98rw project"
+TestSB.DeviceDesc="win98rw test sound device"
+TestOther.DeviceDesc="win98rw test device, second"
+TestString="Hello from TESTDRV.INF"

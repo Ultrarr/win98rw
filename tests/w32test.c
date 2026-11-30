@@ -1,0 +1,134 @@
+/* W32TEST.EXE - a Win32 console program for win98rw's KERNEL32.DLL:
+ * console output, command line, heap, VirtualAlloc, files, modules and
+ * GetProcAddress, environment, version, time. Built with -nostdlib so it
+ * imports only KERNEL32. Prints "W32TEST: PASS"; the exit code is the
+ * number of the failed check, 0 = pass. With /T the output also goes to
+ * the QEMU debug console (port E9h).
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include <windows.h>
+
+static int testmode;
+static HANDLE out;
+
+static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
+
+static void say(const char *s)
+{
+    DWORD w;
+    WriteFile(out, s, (DWORD)len(s), &w, NULL);
+    if (testmode)
+        for (; *s; s++)
+            __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
+}
+
+static void fail(int n, const char *what)
+{
+    char b[8] = { 'F', 'A', 'I', 'L', ' ', (char)('0' + n / 10), (char)('0' + n % 10), 0 };
+    say("W32TEST: ");
+    say(b);
+    say(": ");
+    say(what);
+    say("\r\n");
+    ExitProcess((UINT)n);
+}
+
+void __stdcall start(void)
+{
+    out = GetStdHandle(STD_OUTPUT_HANDLE);
+    const char *cmd = GetCommandLineA();
+    for (const char *p = cmd; *p; p++)
+        if (p[0] == '/' && (p[1] | 0x20) == 't')
+            testmode = 1;
+    say("W32TEST: Win32 console program running\r\n");
+    if (!out || out == INVALID_HANDLE_VALUE)
+        fail(1, "GetStdHandle");
+
+    /* heap */
+    HANDLE ph = GetProcessHeap();
+    char *a = HeapAlloc(ph, HEAP_ZERO_MEMORY, 100000);
+    char *b = HeapAlloc(ph, 0, 33);
+    if (!a || !b || a[99999] != 0)
+        fail(2, "HeapAlloc");
+    for (int i = 0; i < 100000; i++)
+        a[i] = (char)i;
+    a = HeapReAlloc(ph, 0, a, 200000);
+    if (!a || a[99999] != (char)99999 || HeapSize(ph, 0, a) != 200000)
+        fail(3, "HeapReAlloc");
+    HeapFree(ph, 0, a);
+    HeapFree(ph, 0, b);
+
+    /* VirtualAlloc: reserve, then commit inside */
+    char *v = VirtualAlloc(NULL, 0x100000, MEM_RESERVE, PAGE_READWRITE);
+    if (!v || ((DWORD)v & 0xFFF))
+        fail(4, "VirtualAlloc reserve");
+    char *c = VirtualAlloc(v + 0x2000, 0x1000, MEM_COMMIT, PAGE_READWRITE);
+    if (c != v + 0x2000)
+        fail(5, "VirtualAlloc commit");
+    c[0] = 1;
+    c[0xFFF] = 2;
+    if (!VirtualFree(v, 0, MEM_RELEASE))
+        fail(6, "VirtualFree");
+
+    /* files */
+    HANDLE f = CreateFileA("W32TEST.TMP", GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+        fail(7, "CreateFile");
+    DWORD n;
+    if (!WriteFile(f, "hello, win98rw", 14, &n, NULL) || n != 14)
+        fail(8, "WriteFile");
+    if (GetFileSize(f, NULL) != 14 || SetFilePointer(f, 7, NULL, FILE_BEGIN) != 7)
+        fail(9, "GetFileSize/SetFilePointer");
+    char rb[16] = { 0 };
+    if (!ReadFile(f, rb, 16, &n, NULL) || n != 7 || rb[0] != 'w' || rb[6] != 'w')
+        fail(10, "ReadFile");
+    CloseHandle(f);
+    WIN32_FIND_DATAA fd;
+    HANDLE fh = FindFirstFileA("W32TEST.TMP", &fd);
+    if (fh == INVALID_HANDLE_VALUE || fd.nFileSizeLow != 14)
+        fail(11, "FindFirstFile");
+    FindClose(fh);
+    if (!DeleteFileA("W32TEST.TMP") || GetFileAttributesA("W32TEST.TMP") != INVALID_FILE_ATTRIBUTES)
+        fail(12, "DeleteFile");
+
+    /* modules */
+    HMODULE k = GetModuleHandleA("kernel32.dll");
+    if ((DWORD)k != 0xBFF70000)
+        fail(13, "GetModuleHandle(KERNEL32) is not at BFF70000");
+    typedef DWORD (WINAPI *tick_t)(void);
+    tick_t t = (tick_t)GetProcAddress(k, "GetTickCount");
+    if (!t || (void *)t != (void *)GetTickCount || GetProcAddress(k, "NoSuchFunction"))
+        fail(14, "GetProcAddress");
+    char path[MAX_PATH];
+    if (!GetModuleFileNameA(NULL, path, sizeof path) || !len(path))
+        fail(15, "GetModuleFileName");
+    if (GetModuleHandleA(NULL) != (HMODULE)0x400000)
+        fail(16, "GetModuleHandle(NULL)");
+
+    /* environment, version, time */
+    char ev[64];
+    if (!GetEnvironmentVariableA("BLASTER", ev, sizeof ev) || ev[0] != 'A')
+        fail(17, "GetEnvironmentVariable");
+    if ((GetVersion() & 0x8000FFFF) != 0x80000A04)
+        fail(18, "GetVersion is not Windows 98");
+    DWORD t0 = GetTickCount();
+    Sleep(120);
+    if (GetTickCount() - t0 < 100)
+        fail(19, "Sleep/GetTickCount");
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    if (st.wYear < 1980 || st.wMonth < 1 || st.wMonth > 12)
+        fail(20, "GetLocalTime");
+
+    /* TLS and the TIB */
+    DWORD ti = TlsAlloc();
+    TlsSetValue(ti, (LPVOID)0x1234);
+    if (ti == TLS_OUT_OF_INDEXES || TlsGetValue(ti) != (LPVOID)0x1234)
+        fail(21, "TLS");
+    DWORD self, seh;
+    __asm__ volatile("movl %%fs:0x18, %0\n movl %%fs:0, %1" : "=r"(self), "=r"(seh));
+    if (!self || seh != 0xFFFFFFFF)
+        fail(22, "TIB at FS");
+
+    say("W32TEST: PASS\r\n");
+    ExitProcess(0);
+}

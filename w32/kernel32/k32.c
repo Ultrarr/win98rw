@@ -1,0 +1,321 @@
+/* KERNEL32.DLL for win98rw: entry from W32RUN.COM, DPMI and DOS calls,
+ * a tiny libc, and the start of the program.
+ *
+ * W32RUN.COM maps this DLL at 0BFF70000h (its image base, as in Windows
+ * 98) and calls k32_entry with a 32-bit far call on a flat stack, with a
+ * pointer to struct w32boot. KERNEL32 then runs as part of the DPMI client
+ * with flat selectors: DOS memory is at its linear address, and DOS is
+ * reached through INT 31h/0300h with a transfer buffer in W32RUN's segment.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "k32.h"
+
+struct w32boot boot;
+u8 *xb;
+static int trace;
+
+/* k32_entry(struct w32boot *) from W32RUN (far call; returns with RETF).
+ * k32_exit_to_dos(code) unwinds to it from anywhere (ExitProcess). */
+__asm__(
+    ".globl _k32_entry\n"
+    "_k32_entry:\n"
+    "  pushl %ebp\n  pushl %ebx\n  pushl %esi\n  pushl %edi\n"
+    "  movl %esp, _k32_boot_esp\n"
+    "  pushl 24(%esp)\n"
+    "  call _k32_main\n"
+    "  addl $4, %esp\n"
+    "k32_back:\n"
+    "  popl %edi\n  popl %esi\n  popl %ebx\n  popl %ebp\n"
+    "  lret\n"
+    ".globl _k32_exit_to_dos\n"
+    "_k32_exit_to_dos:\n"
+    "  movl 4(%esp), %eax\n"
+    "  movl _k32_boot_esp, %esp\n"
+    "  jmp k32_back\n"
+    /* u32 k32_call_on_stack(fn, sp): calls fn() on another stack */
+    ".globl _k32_call_on_stack\n"
+    "_k32_call_on_stack:\n"
+    "  pushl %ebp\n  movl %esp, %ebp\n"
+    "  pushl %ebx\n  pushl %esi\n  pushl %edi\n"
+    "  movl 8(%ebp), %eax\n  movl 12(%ebp), %esp\n"
+    "  pushl %ebp\n"
+    "  call *%eax\n"
+    "  popl %ebp\n"
+    "  leal -12(%ebp), %esp\n"
+    "  popl %edi\n  popl %esi\n  popl %ebx\n  popl %ebp\n"
+    "  ret\n");
+u32 k32_boot_esp;
+
+/* ------------------------------------------------------------- libc */
+
+void *memcpy(void *d, const void *s, u32 n)
+{
+    u32 a, b, c;
+    __asm__ volatile("rep movsb" : "=D"(a), "=S"(b), "=c"(c) : "0"(d), "1"(s), "2"(n) : "memory");
+    return d;
+}
+
+void *memset(void *d, int v, u32 n)
+{
+    u32 a, c;
+    __asm__ volatile("rep stosb" : "=D"(a), "=c"(c) : "0"(d), "a"(v), "1"(n) : "memory");
+    return d;
+}
+
+void *memmove(void *d, const void *s, u32 n)
+{
+    u8 *dp = d;
+    const u8 *sp = s;
+    if (dp <= sp || dp >= sp + n)
+        return memcpy(d, s, n);
+    while (n--)
+        dp[n] = sp[n];
+    return d;
+}
+
+int memcmp(const void *a, const void *b, u32 n)
+{
+    const u8 *x = a, *y = b;
+    for (; n; n--, x++, y++)
+        if (*x != *y)
+            return *x - *y;
+    return 0;
+}
+
+u32 strlen(const char *s)
+{
+    u32 n = 0;
+    while (s[n])
+        n++;
+    return n;
+}
+
+static int up(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
+
+int stricmp_(const char *a, const char *b)
+{
+    while (*a && up(*a) == up(*b))
+        a++, b++;
+    return up((u8)*a) - up((u8)*b);
+}
+
+char *strcpy_(char *d, const char *s)
+{
+    char *r = d;
+    while ((*d++ = *s++))
+        ;
+    return r;
+}
+
+/* %s %c %d %u %x %X %p, width and '0', 'l' ignored */
+int vsnprintf_(char *buf, u32 size, const char *f, __builtin_va_list ap)
+{
+    u32 n = 0;
+#define PUT(c) do { if (n + 1 < size) buf[n] = (c); n++; } while (0)
+    for (; *f; f++) {
+        if (*f != '%') { PUT(*f); continue; }
+        f++;
+        char pad = ' ';
+        u32 w = 0;
+        if (*f == '0') { pad = '0'; f++; }
+        while (*f >= '0' && *f <= '9') w = w * 10 + (u32)(*f++ - '0');
+        while (*f == 'l' || *f == 'h') f++;
+        char tmp[16];
+        u32 t = 0;
+        switch (*f) {
+        case 's': {
+            const char *s = __builtin_va_arg(ap, const char *);
+            if (!s) s = "(null)";
+            u32 l = strlen(s);
+            while (w > l) { PUT(' '); w--; }
+            while (*s) PUT(*s++);
+            continue;
+        }
+        case 'c': PUT((char)__builtin_va_arg(ap, int)); continue;
+        case 'd': case 'i': case 'u': case 'x': case 'X': case 'p': {
+            u32 v = __builtin_va_arg(ap, u32);
+            int neg = 0;
+            u32 base = (*f == 'x' || *f == 'X' || *f == 'p') ? 16 : 10;
+            if ((*f == 'd' || *f == 'i') && (int)v < 0) { neg = 1; v = -v; }
+            do { u32 dgt = v % base; tmp[t++] = (char)(dgt < 10 ? '0' + dgt : (*f == 'x' || *f == 'p' ? 'a' : 'A') + dgt - 10); v /= base; } while (v);
+            if (neg) tmp[t++] = '-';
+            while (w > t) { PUT(pad); w--; }
+            while (t) PUT(tmp[--t]);
+            continue;
+        }
+        default: PUT(*f); continue;
+        }
+    }
+    if (size)
+        buf[n < size ? n : size - 1] = 0;
+    return (int)n;
+#undef PUT
+}
+
+static void vlog(int con, const char *fmt, __builtin_va_list ap)
+{
+    char b[256];
+    int n = vsnprintf_(b, sizeof b, fmt, ap);
+    for (char *p = b; *p; p++)
+        __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
+    if (con) {
+        DWORD w;
+        WriteFile(GetStdHandle(STD_ERROR_HANDLE), b, n < (int)sizeof b ? n : (int)sizeof b - 1, &w, NULL);
+    }
+}
+
+void dbg(const char *fmt, ...)
+{
+    if (!trace)
+        return;
+    __builtin_va_list ap;
+    __builtin_va_start(ap, fmt);
+    vlog(0, fmt, ap);
+    __builtin_va_end(ap);
+}
+
+void note(const char *fmt, ...)
+{
+    __builtin_va_list ap;
+    __builtin_va_start(ap, fmt);
+    vlog(1, fmt, ap);
+    __builtin_va_end(ap);
+}
+
+/* ------------------------------------------------------------- DPMI */
+
+int rm_int(u8 vec, struct rm *r)
+{
+    struct rm *x = (struct rm *)(xb + XB_DATA);
+    *x = *r;
+    x->ss = x->sp = 0;
+    u32 cf;
+    __asm__ volatile("int $0x31\n setc %b0\n movzbl %b0, %0"
+                     : "=a"(cf) : "a"(0x0300), "b"((u32)vec), "c"(0), "D"(x)
+                     : "memory", "cc", "edx", "esi");
+    if (cf)
+        return -1;
+    *r = *x;
+    return 0;
+}
+
+int dos(struct rm *r)
+{
+    if (!r->ds) r->ds = boot.rmseg;
+    if (!r->es) r->es = boot.rmseg;
+    r->flags = 0;
+    if (rm_int(0x21, r))
+        return 1;
+    return r->flags & 1;
+}
+
+u32 dpmi_alloc(u32 addr, u32 size, u32 *handle)
+{
+    u32 cf, lin, h;
+    __asm__ volatile("int $0x31\n setc %b0\n movzbl %b0, %0"
+                     : "=a"(cf), "=b"(lin), "=S"(h)
+                     : "a"(0x0504), "b"(addr), "c"(size), "d"(1)
+                     : "memory", "cc", "edi");
+    if (cf)
+        return 0;
+    if (handle)
+        *handle = h;
+    return lin;
+}
+
+void dpmi_free(u32 h)
+{
+    __asm__ volatile("int $0x31" :: "a"(0x0502), "S"(h >> 16), "D"(h & 0xFFFF)
+                     : "memory", "cc", "ebx", "ecx", "edx");
+}
+
+static int dpmi_call(u32 ax, u32 bx, u32 cx, u32 dx)
+{
+    u32 cf;
+    __asm__ volatile("int $0x31\n setc %b0\n movzbl %b0, %0"
+                     : "=a"(cf), "+b"(bx), "+c"(cx), "+d"(dx)
+                     : "a"(ax) : "memory", "cc");
+    return (int)cf;
+}
+
+/* a new LDT selector: base, limit (< 1 MiB), access rights (CL, CH) */
+u16 dpmi_sel(u32 base, u32 limit, u16 rights)
+{
+    u32 cf, sel;
+    __asm__ volatile("int $0x31\n setc %%cl\n movzbl %%cl, %0"
+                     : "=c"(cf), "=a"(sel) : "a"(0), "c"(1) : "memory", "cc");
+    if (cf)
+        return 0;
+    sel &= 0xFFFF;
+    dpmi_call(0x0007, sel, base >> 16, base & 0xFFFF);
+    dpmi_call(0x0009, sel, rights, 0);
+    dpmi_call(0x0008, sel, limit >> 16, limit & 0xFFFF);
+    return (u16)sel;
+}
+
+/* ------------------------------------------------------------ start */
+
+int k32_trace_on(void) { return trace; }
+
+u32 k32_main(struct w32boot *b);
+u32 k32_main(struct w32boot *b)
+{
+    memcpy(&boot, b, sizeof boot);
+    xb = (u8 *)boot.xbuf;
+    /* W98RW_TRACE=1 in the environment: loader messages on port E9h */
+    for (const char *e = (const char *)((u32)boot.envseg << 4); *e; e += strlen(e) + 1)
+        if (!memcmp(e, "W98RW_TRACE=", 12))
+            trace = e[12] == '1';
+    k32_init_api();
+    const char *cmd = (const char *)boot.cmdline;
+    char prog[128];
+    u32 n = 0;
+    while (*cmd == ' ') cmd++;
+    while (*cmd && *cmd != ' ' && n < sizeof prog - 5)
+        prog[n++] = *cmd++;
+    prog[n] = 0;
+    int ext = 0;
+    for (u32 i = 0; i < n; i++)
+        if (prog[i] == '.') ext = 1;
+        else if (prog[i] == '\\') ext = 0;
+    if (!ext)
+        strcpy_(prog + n, ".EXE");
+    DWORD err = 0;
+    struct module *m = pe_load(prog, &err);
+    if (!m) {
+        note("W32RUN: cannot load %s%s\r\n", prog,
+             err == ERROR_FILE_NOT_FOUND ? " (not found)" : err == ERROR_BAD_EXE_FORMAT ? " (not a Win32 program)" : " (a DLL or function is missing)");
+        return 255;
+    }
+    return k32_run_exe(m);
+}
+
+/* ------------------------------------------------- for USER32 and GDI32 */
+
+/* win98rw's own exports (not in Windows 98): our USER32 and GDI32 reach the
+ * BIOS, the DOS transfer buffer and the video memory through these. */
+
+/* INT vec in real mode (DPMI 0300h) with a struct rm; 0 when it ran */
+EXPORT int WINAPI W98RW_RealModeInt(int vec, void *regs)
+{
+    return rm_int((u8)vec, (struct rm *)regs);
+}
+
+/* the DOS transfer buffer: linear address, real-mode segment and size.
+ * Callers must copy their data out before calling KERNEL32 again. */
+EXPORT void *WINAPI W98RW_TransferBuffer(WORD *seg, DWORD *size)
+{
+    if (seg) *seg = boot.rmseg;
+    if (size) *size = XB_DATA;
+    return xb;
+}
+
+/* map physical memory (DPMI 0800h): linear address or NULL */
+EXPORT void *WINAPI W98RW_MapPhysical(DWORD phys, DWORD size)
+{
+    u32 cf, bx = phys >> 16, cx = phys & 0xFFFF;
+    __asm__ volatile("int $0x31\n setc %b0\n movzbl %b0, %0"
+                     : "=a"(cf), "+b"(bx), "+c"(cx)
+                     : "a"(0x0800), "S"(size >> 16), "D"(size & 0xFFFF) : "memory", "cc", "edx");
+    return cf ? NULL : (void *)((bx & 0xFFFF) << 16 | (cx & 0xFFFF));
+}

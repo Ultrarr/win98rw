@@ -1,0 +1,1681 @@
+/* KERNEL32.DLL for win98rw: the Win32 API.
+ *
+ * One process with one thread for now. Files are DOS handles behind
+ * Win32 handles, the console is console.c; memory comes from the DPMI host (INT 31h/
+ * 0504h), heaps are first-fit lists inside it.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "k32.h"
+
+DWORD last_error;
+void pe_init_self(void);
+int k32_trace_on(void);
+
+/* -------------------------------------------------------------- handles */
+
+#define MAX_HANDLES 256
+enum { H_FREE, H_FILE, H_FIND, H_PROC, H_CON };
+/* dos: DOS file handle (H_CON: the console object); code: a finished
+ * child process's exit code */
+static struct hobj { u8 type; u16 dos; u32 code; } handles[MAX_HANDLES];
+
+static HANDLE h_new(u8 type, u16 dos_h)
+{
+    for (u32 i = 4; i < MAX_HANDLES; i++)
+        if (handles[i].type == H_FREE) {
+            handles[i].type = type;
+            handles[i].dos = dos_h;
+            return (HANDLE)(i * 4);
+        }
+    return INVALID_HANDLE_VALUE;
+}
+
+static struct hobj *h_get(HANDLE h, u8 type)
+{
+    u32 i = (u32)h / 4;
+    if ((u32)h & 3 || i >= MAX_HANDLES || handles[i].type != type) {
+        SETERR(ERROR_INVALID_HANDLE);
+        return NULL;
+    }
+    return &handles[i];
+}
+
+int con_obj(HANDLE h)
+{
+    u32 i = (u32)h / 4;
+    if ((u32)h & 3 || i >= MAX_HANDLES || handles[i].type != H_CON)
+        return -1;
+    return handles[i].dos;
+}
+
+HANDLE con_handle(int obj)
+{
+    return h_new(H_CON, (u16)obj);
+}
+
+static HANDLE std_h[3];
+
+EXPORT HANDLE WINAPI GetStdHandle(DWORD n)
+{
+    if (n >= (DWORD)-12 && n <= (DWORD)-10)
+        return std_h[(DWORD)-10 - n];
+    SETERR(ERROR_INVALID_PARAMETER);
+    return INVALID_HANDLE_VALUE;
+}
+
+EXPORT BOOL WINAPI SetStdHandle(DWORD n, HANDLE h)
+{
+    if (n >= (DWORD)-12 && n <= (DWORD)-10) {
+        std_h[(DWORD)-10 - n] = h;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static DWORD dos_err(u32 ax)
+{
+    switch (ax & 0xFFFF) {
+    case 2: return ERROR_FILE_NOT_FOUND;
+    case 3: return ERROR_PATH_NOT_FOUND;
+    case 4: return ERROR_TOO_MANY_OPEN_FILES;
+    case 5: return ERROR_ACCESS_DENIED;
+    case 6: return ERROR_INVALID_HANDLE;
+    case 8: return ERROR_NOT_ENOUGH_MEMORY;
+    case 0x12: return ERROR_NO_MORE_FILES;
+    case 0x50: return ERROR_FILE_EXISTS;
+    default: return ax & 0xFFFF;
+    }
+}
+
+static int put_str(const char *s, u32 at)
+{
+    u32 n = strlen(s);
+    if (n >= 260)
+        return 0;
+    memcpy(xb + at, s, n + 1);
+    return 1;
+}
+
+EXPORT HANDLE WINAPI CreateFileA(LPCSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa,
+                                 DWORD disp, DWORD flags, HANDLE tmpl)
+{
+    (void)sa; (void)flags; (void)tmpl;
+    if (!name || !put_str(name, 0)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return INVALID_HANDLE_VALUE;
+    }
+    u32 mode = (access & GENERIC_WRITE) ? ((access & GENERIC_READ) ? 2 : 1) : 0;
+    mode |= (share & FILE_SHARE_WRITE) ? 0x40 : (share & FILE_SHARE_READ) ? 0x20 : 0x10;
+    if (!stricmp_(name, "CON") || !stricmp_(name, "CONOUT$") || !stricmp_(name, "CONIN$"))
+        return con_open(name, access);
+    /* INT 21h/6Ch: action 1 open, 2 truncate, 10h create */
+    u32 action;
+    switch (disp) {
+    case CREATE_NEW: action = 0x10; break;
+    case CREATE_ALWAYS: action = 0x12; break;
+    case OPEN_EXISTING: action = 0x01; break;
+    case OPEN_ALWAYS: action = 0x11; break;
+    case TRUNCATE_EXISTING: action = 0x02; break;
+    default: SETERR(ERROR_INVALID_PARAMETER); return INVALID_HANDLE_VALUE;
+    }
+    struct rm r = { 0 };
+    r.eax = 0x6C00;
+    r.ebx = mode;
+    r.ecx = 0;
+    r.edx = action;
+    r.esi = xb_off(xb);
+    if (dos(&r)) {
+        SETERR(dos_err(r.eax));
+        return INVALID_HANDLE_VALUE;
+    }
+    u32 existed = (r.ecx & 0xFFFF) == 1;
+    HANDLE h = h_new(H_FILE, (u16)r.eax);
+    if (h == INVALID_HANDLE_VALUE) {
+        struct rm c = { 0 };
+        c.eax = 0x3E00; c.ebx = r.eax & 0xFFFF;
+        dos(&c);
+        SETERR(ERROR_TOO_MANY_OPEN_FILES);
+        return h;
+    }
+    SETERR((disp == OPEN_ALWAYS || disp == CREATE_ALWAYS) && existed ? ERROR_ALREADY_EXISTS : 0);
+    return h;
+}
+
+EXPORT BOOL WINAPI CloseHandle(HANDLE h)
+{
+    int c = con_obj(h);
+    if (c >= 0) {
+        con_close(c);
+        handles[(u32)h / 4].type = H_FREE;
+        return TRUE;
+    }
+    u32 i = (u32)h / 4;
+    if (!((u32)h & 3) && i < MAX_HANDLES && handles[i].type == H_PROC) {
+        handles[i].type = H_FREE;
+        return TRUE;
+    }
+    struct hobj *o = h_get(h, H_FILE);
+    if (!o)
+        return FALSE;
+    if (o->dos > 2) {
+        struct rm r = { 0 };
+        r.eax = 0x3E00; r.ebx = o->dos;
+        dos(&r);
+    }
+    o->type = H_FREE;
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI ReadFile(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPOVERLAPPED ov)
+{
+    (void)ov;
+    int c = con_obj(h);
+    if (c >= 0)
+        return con_read_file(c, buf, n, got);
+    struct hobj *o = h_get(h, H_FILE);
+    if (got)
+        *got = 0;
+    if (!o)
+        return FALSE;
+    DWORD done = 0;
+    while (done < n) {
+        u32 want = n - done > XB_DATA ? XB_DATA : n - done;
+        struct rm r = { 0 };
+        r.eax = 0x3F00; r.ebx = o->dos; r.ecx = want; r.edx = xb_off(xb);
+        if (dos(&r)) {
+            SETERR(dos_err(r.eax));
+            return FALSE;
+        }
+        u32 k = r.eax & 0xFFFF;
+        memcpy((u8 *)buf + done, xb, k);
+        done += k;
+        if (got)
+            *got = done;
+        if (k < want)
+            break;
+    }
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI WriteFile(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVERLAPPED ov)
+{
+    (void)ov;
+    int c = con_obj(h);
+    if (c >= 0)
+        return con_write_file(c, buf, n, put);
+    struct hobj *o = h_get(h, H_FILE);
+    if (put)
+        *put = 0;
+    if (!o)
+        return FALSE;
+    DWORD done = 0;
+    do {
+        u32 want = n - done > XB_DATA ? XB_DATA : n - done;
+        memcpy(xb, (const u8 *)buf + done, want);
+        struct rm r = { 0 };
+        r.eax = 0x4000; r.ebx = o->dos; r.ecx = want; r.edx = xb_off(xb);
+        if (dos(&r)) {
+            SETERR(dos_err(r.eax));
+            return FALSE;
+        }
+        done += r.eax & 0xFFFF;
+        if (put)
+            *put = done;
+        if ((r.eax & 0xFFFF) < want) {
+            SETERR(ERROR_DISK_FULL);
+            return n == 0;
+        }
+    } while (done < n);
+    return TRUE;
+}
+
+EXPORT DWORD WINAPI SetFilePointer(HANDLE h, LONG dist, PLONG high, DWORD how)
+{
+    struct hobj *o = h_get(h, H_FILE);
+    if (!o)
+        return INVALID_SET_FILE_POINTER;
+    if (high && *high && *high != -1) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return INVALID_SET_FILE_POINTER;
+    }
+    struct rm r = { 0 };
+    r.eax = 0x4200 | (how & 3);
+    r.ebx = o->dos;
+    r.ecx = ((u32)dist >> 16) & 0xFFFF;
+    r.edx = (u32)dist & 0xFFFF;
+    if (dos(&r)) {
+        SETERR(dos_err(r.eax));
+        return INVALID_SET_FILE_POINTER;
+    }
+    if (high)
+        *high = 0;
+    SETERR(0);
+    return (r.edx & 0xFFFF) << 16 | (r.eax & 0xFFFF);
+}
+
+EXPORT DWORD WINAPI GetFileSize(HANDLE h, LPDWORD high)
+{
+    DWORD cur = SetFilePointer(h, 0, NULL, FILE_CURRENT);
+    if (cur == INVALID_SET_FILE_POINTER)
+        return cur;
+    DWORD end = SetFilePointer(h, 0, NULL, FILE_END);
+    SetFilePointer(h, (LONG)cur, NULL, FILE_BEGIN);
+    if (high)
+        *high = 0;
+    return end;
+}
+
+EXPORT BOOL WINAPI SetEndOfFile(HANDLE h)
+{
+    struct hobj *o = h_get(h, H_FILE);
+    if (!o)
+        return FALSE;
+    struct rm r = { 0 };
+    r.eax = 0x4000; r.ebx = o->dos; r.ecx = 0; r.edx = xb_off(xb);
+    return !dos(&r);
+}
+
+EXPORT BOOL WINAPI FlushFileBuffers(HANDLE h)
+{
+    struct hobj *o = h_get(h, H_FILE);
+    if (!o)
+        return FALSE;
+    struct rm r = { 0 };
+    r.eax = 0x6800; r.ebx = o->dos;
+    dos(&r);
+    return TRUE;
+}
+
+EXPORT DWORD WINAPI GetFileType(HANDLE h)
+{
+    if (con_obj(h) >= 0)
+        return FILE_TYPE_CHAR;
+    struct hobj *o = h_get(h, H_FILE);
+    if (!o)
+        return FILE_TYPE_UNKNOWN;
+    struct rm r = { 0 };
+    r.eax = 0x4400; r.ebx = o->dos;
+    if (dos(&r))
+        return FILE_TYPE_UNKNOWN;
+    return (r.edx & 0x80) ? FILE_TYPE_CHAR : FILE_TYPE_DISK;
+}
+
+static BOOL path_call(u32 ax, LPCSTR name)
+{
+    if (!name || !put_str(name, 0)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    struct rm r = { 0 };
+    r.eax = ax; r.edx = xb_off(xb);
+    if (dos(&r)) {
+        SETERR(dos_err(r.eax));
+        return FALSE;
+    }
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI DeleteFileA(LPCSTR n) { return path_call(0x4100, n); }
+EXPORT BOOL WINAPI CreateDirectoryA(LPCSTR n, LPSECURITY_ATTRIBUTES sa) { (void)sa; return path_call(0x3900, n); }
+EXPORT BOOL WINAPI RemoveDirectoryA(LPCSTR n) { return path_call(0x3A00, n); }
+EXPORT BOOL WINAPI SetCurrentDirectoryA(LPCSTR n) { return path_call(0x3B00, n); }
+
+EXPORT DWORD WINAPI GetFileAttributesA(LPCSTR name)
+{
+    if (!name || !put_str(name, 0))
+        return INVALID_FILE_ATTRIBUTES;
+    struct rm r = { 0 };
+    r.eax = 0x4300; r.edx = xb_off(xb);
+    if (dos(&r)) {
+        SETERR(dos_err(r.eax));
+        return INVALID_FILE_ATTRIBUTES;
+    }
+    u32 a = r.ecx & 0x37;
+    return a ? a : FILE_ATTRIBUTE_NORMAL;
+}
+
+EXPORT BOOL WINAPI MoveFileA(LPCSTR from, LPCSTR to)
+{
+    if (!from || !to || !put_str(from, 0) || !put_str(to, 512))
+        return FALSE;
+    struct rm r = { 0 };
+    r.eax = 0x5600; r.edx = xb_off(xb); r.edi = xb_off(xb + 512);
+    if (dos(&r)) {
+        SETERR(dos_err(r.eax));
+        return FALSE;
+    }
+    return TRUE;
+}
+
+EXPORT DWORD WINAPI GetCurrentDirectoryA(DWORD n, LPSTR buf)
+{
+    struct rm r = { 0 };
+    r.eax = 0x1900;
+    dos(&r);
+    char d = (char)('A' + (r.eax & 0xFF));
+    r.eax = 0x4700; r.edx = 0; r.esi = xb_off(xb + 3);
+    if (dos(&r))
+        return 0;
+    xb[0] = (u8)d; xb[1] = ':'; xb[2] = '\\';
+    u32 l = strlen((char *)xb);
+    if (l + 1 > n)
+        return l + 1;
+    memcpy(buf, xb, l + 1);
+    return l;
+}
+
+EXPORT DWORD WINAPI GetFullPathNameA(LPCSTR name, DWORD n, LPSTR buf, LPSTR *file)
+{
+    if (!name || !put_str(name, 0))
+        return 0;
+    struct rm r = { 0 };
+    r.eax = 0x6000; r.esi = xb_off(xb); r.edi = xb_off(xb + 512);
+    if (dos(&r)) {
+        SETERR(dos_err(r.eax));
+        return 0;
+    }
+    char *p = (char *)xb + 512;
+    u32 l = strlen(p);
+    if (l + 1 > n)
+        return l + 1;
+    memcpy(buf, p, l + 1);
+    if (file) {
+        *file = buf;
+        for (char *q = buf; *q; q++)
+            if (*q == '\\')
+                *file = q + 1;
+    }
+    return l;
+}
+
+/* FindFirstFile/FindNextFile through a DTA per search in our heap */
+struct find { u8 dta[43]; };
+/* DOS date and time (local, 2 s steps) <-> FILETIME. DOS keeps local
+ * time and so do we: local and "UTC" file times are the same. */
+static void dos_to_ft(u16 date, u16 time, LPFILETIME ft)
+{
+    SYSTEMTIME st;
+    memset(&st, 0, sizeof st);
+    st.wYear = (WORD)(1980 + (date >> 9));
+    st.wMonth = (WORD)(date >> 5 & 15);
+    st.wDay = (WORD)(date & 31);
+    st.wHour = (WORD)(time >> 11);
+    st.wMinute = (WORD)(time >> 5 & 63);
+    st.wSecond = (WORD)((time & 31) * 2);
+    if (!st.wMonth || !st.wDay || !SystemTimeToFileTime(&st, ft))
+        ft->dwLowDateTime = ft->dwHighDateTime = 0;
+}
+
+static int ft_to_dos(const FILETIME *ft, u16 *date, u16 *time)
+{
+    SYSTEMTIME st;
+    if (!FileTimeToSystemTime(ft, &st) || st.wYear < 1980 || st.wYear > 2107)
+        return 0;
+    *date = (u16)((st.wYear - 1980) << 9 | st.wMonth << 5 | st.wDay);
+    *time = (u16)(st.wHour << 11 | st.wMinute << 5 | st.wSecond / 2);
+    return 1;
+}
+
+EXPORT BOOL WINAPI GetFileTime(HANDLE h, LPFILETIME c, LPFILETIME a, LPFILETIME w)
+{
+    struct hobj *o = h_get(h, H_FILE);
+    if (!o)
+        return FALSE;
+    struct rm r = { 0 };
+    r.eax = 0x5700; r.ebx = o->dos;
+    if (dos(&r)) {
+        SETERR(dos_err(r.eax));
+        return FALSE;
+    }
+    FILETIME ft;
+    dos_to_ft((u16)r.edx, (u16)r.ecx, &ft);
+    if (c) *c = ft;
+    if (a) *a = ft;
+    if (w) *w = ft;
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI SetFileTime(HANDLE h, const FILETIME *c, const FILETIME *a, const FILETIME *w)
+{
+    (void)c; (void)a;
+    struct hobj *o = h_get(h, H_FILE);
+    u16 date, time;
+    if (!o)
+        return FALSE;
+    if (!w)
+        return TRUE;            /* DOS keeps only the write time */
+    if (!ft_to_dos(w, &date, &time)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    struct rm r = { 0 };
+    r.eax = 0x5701; r.ebx = o->dos; r.ecx = time; r.edx = date;
+    if (dos(&r)) {
+        SETERR(dos_err(r.eax));
+        return FALSE;
+    }
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI SetFileAttributesA(LPCSTR name, DWORD attr)
+{
+    if (!name || !put_str(name, 0)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    struct rm r = { 0 };
+    r.eax = 0x4301; r.edx = xb_off(xb);
+    r.ecx = attr & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN |
+                    FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE);
+    if (dos(&r)) {
+        SETERR(dos_err(r.eax));
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/* A: and B: only when the BIOS reports floppies; C: to Z: when DOS knows
+ * the drive (INT 21h/4408h answers for it, also for CD-ROM and network) */
+EXPORT DWORD WINAPI GetLogicalDrives(void)
+{
+    struct rm r = { 0 };
+    DWORD mask = 0;
+    rm_int(0x11, &r);
+    if (r.eax & 1) {
+        u32 n = (r.eax >> 6 & 3) + 1;
+        mask |= n > 1 ? 3 : 1;
+    }
+    for (u32 d = 3; d <= 26; d++) {
+        memset(&r, 0, sizeof r);
+        r.eax = 0x4408; r.ebx = d;
+        /* 0Fh is "invalid drive"; other errors (1 from a network or CD-ROM
+         * redirector) still mean the drive is there */
+        if (!dos(&r) || (r.eax & 0xFFFF) != 0x0F)
+            mask |= 1u << (d - 1);
+    }
+    return mask;
+}
+
+EXPORT BOOL WINAPI GetDiskFreeSpaceA(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPDWORD totc)
+{
+    struct rm r = { 0 };
+    r.eax = 0x3600;
+    r.edx = root && root[0] && root[1] == ':' ? (u32)((root[0] | 0x20) - 'a' + 1) : 0;
+    if (dos(&r) || (r.eax & 0xFFFF) == 0xFFFF) {
+        SETERR(ERROR_INVALID_DRIVE);
+        return FALSE;
+    }
+    if (spc) *spc = r.eax & 0xFFFF;
+    if (bps) *bps = r.ecx & 0xFFFF;
+    if (freec) *freec = r.ebx & 0xFFFF;
+    if (totc) *totc = r.edx & 0xFFFF;
+    return TRUE;
+}
+
+static void dta_to_find(const u8 *dta, LPWIN32_FIND_DATAA fd)
+{
+    memset(fd, 0, sizeof *fd);
+    fd->dwFileAttributes = dta[21] ? dta[21] : FILE_ATTRIBUTE_NORMAL;
+    fd->nFileSizeLow = *(const u32 *)(dta + 26);
+    dos_to_ft(*(const u16 *)(dta + 24), *(const u16 *)(dta + 22), &fd->ftLastWriteTime);
+    fd->ftCreationTime = fd->ftLastAccessTime = fd->ftLastWriteTime;
+    u32 i = 0;
+    for (; i < 12 && dta[30 + i]; i++)
+        fd->cFileName[i] = (char)dta[30 + i];
+    fd->cFileName[i] = 0;
+    memcpy(fd->cAlternateFileName, fd->cFileName, i + 1);
+}
+
+static struct find *finds[MAX_HANDLES];     /* the DTA is at xb + 400h during a call */
+
+EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN32_FIND_DATAA fd)
+{
+    if (!pat || !put_str(pat, 0)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return INVALID_HANDLE_VALUE;
+    }
+    struct rm r = { 0 };
+    r.eax = 0x1A00; r.edx = xb_off(xb + 0x400);
+    dos(&r);
+    r.eax = 0x4E00; r.ecx = 0x37; r.edx = xb_off(xb);
+    if (dos(&r)) {
+        SETERR(dos_err(r.eax) == ERROR_NO_MORE_FILES ? ERROR_FILE_NOT_FOUND : dos_err(r.eax));
+        return INVALID_HANDLE_VALUE;
+    }
+    struct find *f = HeapAlloc(GetProcessHeap(), 0, sizeof *f);
+    memcpy(f->dta, xb + 0x400, 43);
+    dta_to_find(f->dta, fd);
+    HANDLE h = h_new(H_FIND, 0);
+    if (h == INVALID_HANDLE_VALUE)
+        return h;
+    finds[(u32)h / 4] = f;
+    return h;
+}
+
+EXPORT BOOL WINAPI FindNextFileA(HANDLE h, LPWIN32_FIND_DATAA fd)
+{
+    if (!h_get(h, H_FIND))
+        return FALSE;
+    struct find *f = finds[(u32)h / 4];
+    memcpy(xb + 0x400, f->dta, 43);
+    struct rm r = { 0 };
+    r.eax = 0x1A00; r.edx = xb_off(xb + 0x400);
+    dos(&r);
+    r.eax = 0x4F00;
+    if (dos(&r)) {
+        SETERR(ERROR_NO_MORE_FILES);
+        return FALSE;
+    }
+    memcpy(f->dta, xb + 0x400, 43);
+    dta_to_find(f->dta, fd);
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI FindClose(HANDLE h)
+{
+    struct hobj *o = h_get(h, H_FIND);
+    if (!o)
+        return FALSE;
+    HeapFree(GetProcessHeap(), 0, finds[(u32)h / 4]);
+    o->type = H_FREE;
+    return TRUE;
+}
+
+/* --------------------------------------------------------------- memory */
+
+#define MAX_REGIONS 512
+static struct region { u32 base, size, handle; } regions[MAX_REGIONS];
+
+static struct region *region_of(u32 a)
+{
+    for (u32 i = 0; i < MAX_REGIONS; i++)
+        if (regions[i].size && a >= regions[i].base && a < regions[i].base + regions[i].size)
+            return &regions[i];
+    return NULL;
+}
+
+EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD prot)
+{
+    (void)prot;
+    if (!size) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    u32 a = (u32)addr & ~0xFFFu;
+    if (a) {
+        struct region *g = region_of(a);
+        if (g) {                        /* commit inside a reservation: all committed */
+            if (a + size > g->base + g->size) {
+                SETERR(ERROR_INVALID_ADDRESS);
+                return NULL;
+            }
+            if (type & MEM_COMMIT)
+                return (LPVOID)((type & MEM_RESERVE) ? a : (u32)addr);
+            return (LPVOID)a;
+        }
+        if (!(type & MEM_RESERVE) && !(type & MEM_COMMIT)) {
+            SETERR(ERROR_INVALID_PARAMETER);
+            return NULL;
+        }
+        a = (u32)addr & ~0xFFFFu;       /* reservations are 64 KiB aligned */
+    }
+    struct region *g = NULL;
+    for (u32 i = 0; i < MAX_REGIONS && !g; i++)
+        if (!regions[i].size)
+            g = &regions[i];
+    if (!g) {
+        SETERR(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    u32 len = ((u32)addr - a + size + 0xFFF) & ~0xFFFu;
+    u32 h, b = dpmi_alloc(a, len, &h);
+    if (!b) {
+        SETERR(a ? ERROR_INVALID_ADDRESS : ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    g->base = b;
+    g->size = len;
+    g->handle = h;
+    return (LPVOID)b;
+}
+
+EXPORT BOOL WINAPI VirtualFree(LPVOID addr, SIZE_T size, DWORD type)
+{
+    (void)size;
+    struct region *g = region_of((u32)addr);
+    if (!g) {
+        SETERR(ERROR_INVALID_ADDRESS);
+        return FALSE;
+    }
+    if (type & MEM_RELEASE) {
+        dpmi_free(g->handle);
+        g->size = 0;
+    }
+    return TRUE;                        /* MEM_DECOMMIT: stays committed */
+}
+
+EXPORT BOOL WINAPI VirtualProtect(LPVOID a, SIZE_T n, DWORD prot, PDWORD old)
+{
+    (void)a; (void)n; (void)prot;
+    if (old)
+        *old = PAGE_EXECUTE_READWRITE;
+    return TRUE;
+}
+
+EXPORT SIZE_T WINAPI VirtualQuery(LPCVOID a, PMEMORY_BASIC_INFORMATION mi, SIZE_T len)
+{
+    if (len < sizeof *mi)
+        return 0;
+    memset(mi, 0, sizeof *mi);
+    u32 p = (u32)a & ~0xFFFu;
+    mi->BaseAddress = (PVOID)p;
+    struct region *g = region_of(p);
+    struct module *m = NULL;
+    for (struct module *x = modules; x; x = x->next)
+        if (p >= x->base && p < x->base + x->size)
+            m = x;
+    if (g || m) {
+        u32 b = g ? g->base : m->base, s = g ? g->size : m->size;
+        mi->AllocationBase = (PVOID)b;
+        mi->RegionSize = b + s - p;
+        mi->State = MEM_COMMIT;
+        mi->Protect = mi->AllocationProtect = PAGE_EXECUTE_READWRITE;
+        mi->Type = m ? MEM_IMAGE : MEM_PRIVATE;
+    } else {
+        mi->RegionSize = 0x1000;
+        mi->State = MEM_FREE;
+        mi->Protect = PAGE_NOACCESS;
+    }
+    return sizeof *mi;
+}
+
+/* Heaps: a list of arenas, each a list of blocks with a 16-byte header. */
+struct blk { u32 size; u32 used; struct blk *next, *prev; };  /* size without header */
+struct heap { u32 magic, flags; struct blk *first; struct heap *next; };
+#define HEAP_MAGIC 0x50414548u
+#define ARENA (1u << 20)
+static struct heap *proc_heap;
+
+static struct blk *arena_new(struct heap *hp, u32 need)
+{
+    u32 len = need + sizeof(struct blk) * 2 > ARENA ? (need + sizeof(struct blk) * 2 + 0xFFFF) & ~0xFFFFu : ARENA;
+    u32 h, a = dpmi_alloc(0, len, &h);
+    if (!a)
+        return NULL;
+    struct blk *b = (struct blk *)a;
+    b->size = len - sizeof *b;
+    b->used = 0;
+    b->prev = NULL;
+    b->next = hp->first;          /* arenas are not merged with each other */
+    if (hp->first)
+        hp->first->prev = b;
+    hp->first = b;
+    return b;
+}
+
+static struct heap *heap_of(HANDLE h)
+{
+    struct heap *hp = (struct heap *)h;
+    if (!hp || hp->magic != HEAP_MAGIC) {
+        SETERR(ERROR_INVALID_HANDLE);
+        return NULL;
+    }
+    return hp;
+}
+
+EXPORT HANDLE WINAPI HeapCreate(DWORD flags, SIZE_T init, SIZE_T max)
+{
+    (void)init; (void)max;
+    u32 h, a = dpmi_alloc(0, 0x1000, &h);
+    if (!a) {
+        SETERR(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    struct heap *hp = (struct heap *)a;
+    hp->magic = HEAP_MAGIC;
+    hp->flags = flags;
+    hp->first = NULL;
+    return (HANDLE)hp;
+}
+
+EXPORT BOOL WINAPI HeapDestroy(HANDLE h)
+{
+    struct heap *hp = heap_of(h);
+    if (!hp)
+        return FALSE;
+    hp->magic = 0;                  /* the memory stays with the process */
+    return TRUE;
+}
+
+/* made on first use, so that the program's image base is still free
+ * when KERNEL32 maps the program */
+EXPORT HANDLE WINAPI GetProcessHeap(void)
+{
+    if (!proc_heap)
+        proc_heap = HeapCreate(0, 0, 0);
+    return (HANDLE)proc_heap;
+}
+
+EXPORT LPVOID WINAPI HeapAlloc(HANDLE h, DWORD flags, SIZE_T n)
+{
+    struct heap *hp = heap_of(h);
+    if (!hp)
+        return NULL;
+    u32 need = (n + 15) & ~15u;
+    if (!need)
+        need = 16;
+    for (int pass = 0; pass < 2; pass++) {
+        for (struct blk *b = hp->first; b; b = b->next) {
+            if (b->used || b->size < need)
+                continue;
+            if (b->size >= need + sizeof *b + 32) {     /* split */
+                struct blk *r = (struct blk *)((u8 *)(b + 1) + need);
+                r->size = b->size - need - sizeof *b;
+                r->used = 0;
+                r->next = b->next;
+                r->prev = b;
+                if (b->next)
+                    b->next->prev = r;
+                b->next = r;
+                b->size = need;
+            }
+            b->used = n ? n : 1;
+            if (flags & HEAP_ZERO_MEMORY)
+                memset(b + 1, 0, b->size);
+            return b + 1;
+        }
+        if (!arena_new(hp, need))
+            break;
+    }
+    SETERR(ERROR_NOT_ENOUGH_MEMORY);
+    return NULL;
+}
+
+static struct blk *blk_of(LPCVOID p) { return p ? (struct blk *)p - 1 : NULL; }
+
+EXPORT BOOL WINAPI HeapFree(HANDLE h, DWORD flags, LPVOID p)
+{
+    (void)flags;
+    if (!p)
+        return TRUE;
+    if (!heap_of(h))
+        return FALSE;
+    struct blk *b = blk_of(p);
+    b->used = 0;
+    /* merge with free neighbours that are adjacent in memory */
+    if (b->next && !b->next->used && (u8 *)(b + 1) + b->size == (u8 *)b->next) {
+        struct blk *n = b->next;
+        b->size += n->size + sizeof *n;
+        b->next = n->next;
+        if (n->next)
+            n->next->prev = b;
+    }
+    if (b->prev && !b->prev->used && (u8 *)(b->prev + 1) + b->prev->size == (u8 *)b) {
+        struct blk *pv = b->prev;
+        pv->size += b->size + sizeof *b;
+        pv->next = b->next;
+        if (b->next)
+            b->next->prev = pv;
+    }
+    return TRUE;
+}
+
+EXPORT SIZE_T WINAPI HeapSize(HANDLE h, DWORD flags, LPCVOID p)
+{
+    (void)h; (void)flags;
+    struct blk *b = blk_of(p);
+    return b ? b->used : (SIZE_T)-1;
+}
+
+EXPORT LPVOID WINAPI HeapReAlloc(HANDLE h, DWORD flags, LPVOID p, SIZE_T n)
+{
+    if (!p)
+        return HeapAlloc(h, flags, n);
+    struct blk *b = blk_of(p);
+    u32 old = b->used;
+    if (n <= b->size) {
+        if ((flags & HEAP_ZERO_MEMORY) && n > old)
+            memset((u8 *)p + old, 0, n - old);
+        b->used = n ? n : 1;
+        return p;
+    }
+    if (flags & HEAP_REALLOC_IN_PLACE_ONLY) {
+        SETERR(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    void *q = HeapAlloc(h, flags, n);
+    if (!q)
+        return NULL;
+    memcpy(q, p, old);
+    HeapFree(h, 0, p);
+    return q;
+}
+
+EXPORT BOOL WINAPI HeapValidate(HANDLE h, DWORD f, LPCVOID p) { (void)f; (void)p; return heap_of(h) != NULL; }
+EXPORT SIZE_T WINAPI HeapCompact(HANDLE h, DWORD f) { (void)h; (void)f; return 0x100000; }
+
+EXPORT HGLOBAL WINAPI GlobalAlloc(UINT f, SIZE_T n) { return HeapAlloc(GetProcessHeap(), (f & GMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, n); }
+EXPORT HGLOBAL WINAPI GlobalFree(HGLOBAL p) { HeapFree(GetProcessHeap(), 0, p); return NULL; }
+EXPORT LPVOID WINAPI GlobalLock(HGLOBAL p) { return p; }
+EXPORT BOOL WINAPI GlobalUnlock(HGLOBAL p) { (void)p; return TRUE; }
+EXPORT SIZE_T WINAPI GlobalSize(HGLOBAL p) { return HeapSize(GetProcessHeap(), 0, p); }
+EXPORT HGLOBAL WINAPI GlobalReAlloc(HGLOBAL p, SIZE_T n, UINT f) { return HeapReAlloc(GetProcessHeap(), (f & GMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, p, n); }
+EXPORT HLOCAL WINAPI LocalAlloc(UINT f, SIZE_T n) { return HeapAlloc(GetProcessHeap(), (f & LMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, n); }
+EXPORT HLOCAL WINAPI LocalFree(HLOCAL p) { HeapFree(GetProcessHeap(), 0, p); return NULL; }
+EXPORT LPVOID WINAPI LocalLock(HLOCAL p) { return p; }
+EXPORT BOOL WINAPI LocalUnlock(HLOCAL p) { (void)p; return TRUE; }
+EXPORT SIZE_T WINAPI LocalSize(HLOCAL p) { return HeapSize(GetProcessHeap(), 0, p); }
+EXPORT HLOCAL WINAPI LocalReAlloc(HLOCAL p, SIZE_T n, UINT f) { return HeapReAlloc(GetProcessHeap(), (f & LMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, p, n); }
+
+EXPORT VOID WINAPI GlobalMemoryStatus(LPMEMORYSTATUS ms)
+{
+    u8 info[48];
+    memset(info, 0xFF, sizeof info);
+    __asm__ volatile("int $0x31" :: "a"(0x0500), "D"(info) : "memory", "cc");
+    u32 freeb = *(u32 *)info, total = *(u32 *)(info + 0x18) * 4096;
+    ms->dwLength = sizeof *ms;
+    ms->dwTotalPhys = total;
+    ms->dwAvailPhys = freeb;
+    ms->dwMemoryLoad = total ? 100 - (u32)((u64)freeb * 100 / total) : 0;
+    ms->dwTotalPageFile = ms->dwAvailPageFile = 0;
+    ms->dwTotalVirtual = 0x7FC00000;
+    ms->dwAvailVirtual = freeb;
+}
+
+/* ------------------------------------------------------ process, modules */
+
+static char cmdline[260];
+static char *env_block;
+
+EXPORT LPSTR WINAPI GetCommandLineA(void) { return cmdline; }
+
+EXPORT DECLSPEC_NORETURN VOID WINAPI ExitProcess(UINT code)
+{
+    /* DLL_PROCESS_DETACH, newest DLL first (the list is newest first) */
+    for (struct module *m = modules; m; m = m->next)
+        if (m->is_dll && m->entry && m != k32_mod)
+            ((BOOL (WINAPI *)(HINSTANCE, DWORD, LPVOID))m->entry)((HINSTANCE)m->base, DLL_PROCESS_DETACH, (LPVOID)1);
+    con_exit();
+    k32_exit_to_dos(code & 0xFF);
+}
+
+EXPORT BOOL WINAPI TerminateProcess(HANDLE p, UINT code)
+{
+    if (p == GetCurrentProcess())
+        k32_exit_to_dos(code & 0xFF);
+    return FALSE;
+}
+
+EXPORT HANDLE WINAPI GetCurrentProcess(void) { return (HANDLE)0x7FFFFFFF; }
+EXPORT HANDLE WINAPI GetCurrentThread(void) { return (HANDLE)0x7FFFFFFE; }
+EXPORT DWORD WINAPI GetCurrentProcessId(void) { return boot.psp; }
+EXPORT DWORD WINAPI GetCurrentThreadId(void) { return boot.psp + 1; }
+
+EXPORT BOOL WINAPI GetExitCodeProcess(HANDLE p, LPDWORD c)
+{
+    if (p == GetCurrentProcess()) {
+        *c = STILL_ACTIVE;
+        return TRUE;
+    }
+    struct hobj *o = h_get(p, H_PROC);
+    if (!o)
+        return FALSE;
+    *c = o->code;
+    return TRUE;
+}
+
+EXPORT HMODULE WINAPI GetModuleHandleA(LPCSTR name)
+{
+    if (!name)
+        return (HMODULE)exe_mod->base;
+    struct module *m = mod_by_name(name);
+    if (!m) {
+        SETERR(ERROR_MOD_NOT_FOUND);
+        return NULL;
+    }
+    return (HMODULE)m->base;
+}
+
+EXPORT DWORD WINAPI GetModuleFileNameA(HMODULE h, LPSTR buf, DWORD n)
+{
+    struct module *m = h ? mod_by_base((u32)h) : exe_mod;
+    if (!m || !n)
+        return 0;
+    u32 l = strlen(m->path);
+    if (l >= n)
+        l = n - 1;
+    memcpy(buf, m->path, l);
+    buf[l] = 0;
+    return l;
+}
+
+EXPORT HMODULE WINAPI GetModuleHandleW(LPCWSTR name)
+{
+    char n[128];
+    if (!name)
+        return GetModuleHandleA(NULL);
+    u32 i = 0;
+    for (; name[i] && i < sizeof n - 1; i++)
+        n[i] = name[i] < 128 ? (char)name[i] : '?';
+    n[i] = 0;
+    return GetModuleHandleA(n);
+}
+
+EXPORT HMODULE WINAPI LoadLibraryA(LPCSTR name)
+{
+    DWORD err = 0;
+    struct module *m = name ? pe_load(name, &err) : NULL;
+    if (!m) {
+        SETERR(err ? err : ERROR_MOD_NOT_FOUND);
+        return NULL;
+    }
+    return (HMODULE)m->base;
+}
+
+EXPORT HMODULE WINAPI LoadLibraryExA(LPCSTR name, HANDLE f, DWORD flags) { (void)f; (void)flags; return LoadLibraryA(name); }
+
+EXPORT BOOL WINAPI FreeLibrary(HMODULE h)
+{
+    struct module *m = mod_by_base((u32)h);
+    if (!m)
+        return FALSE;
+    if (m->refs > 1)
+        m->refs--;
+    return TRUE;                    /* DLLs stay mapped until the process ends */
+}
+
+EXPORT FARPROC WINAPI GetProcAddress(HMODULE h, LPCSTR name)
+{
+    struct module *m = mod_by_base((u32)h);
+    u32 a = 0;
+    if (m)
+        a = (u32)name < 0x10000 ? pe_export(m, NULL, (u32)name) : pe_export(m, name, 0);
+    if (!a)
+        SETERR(ERROR_PROC_NOT_FOUND);
+    return (FARPROC)a;
+}
+
+EXPORT BOOL WINAPI DisableThreadLibraryCalls(HMODULE h) { (void)h; return TRUE; }
+
+EXPORT VOID WINAPI GetStartupInfoA(LPSTARTUPINFOA si)
+{
+    memset(si, 0, sizeof *si);
+    si->cb = sizeof *si;
+    si->dwFlags = STARTF_USESTDHANDLES;
+    si->wShowWindow = SW_SHOWNORMAL;
+    si->hStdInput = std_h[0];
+    si->hStdOutput = std_h[1];
+    si->hStdError = std_h[2];
+}
+
+EXPORT LPSTR WINAPI GetEnvironmentStrings(void) { return env_block; }
+/* in mingw's headers GetEnvironmentStringsA is a macro for this one */
+__asm__(".section .drectve\n .ascii \" -export:GetEnvironmentStringsA=GetEnvironmentStrings@0\"\n .text");
+EXPORT BOOL WINAPI FreeEnvironmentStringsA(LPSTR p) { (void)p; return TRUE; }
+
+EXPORT DWORD WINAPI GetEnvironmentVariableA(LPCSTR name, LPSTR buf, DWORD n)
+{
+    u32 l = strlen(name);
+    for (char *e = env_block; *e; e += strlen(e) + 1) {
+        u32 i = 0;
+        while (i < l && e[i] && ((e[i] ^ name[i]) & 0xDF) == 0)
+            i++;
+        if (i == l && e[l] == '=') {
+            const char *v = e + l + 1;
+            u32 vl = strlen(v);
+            if (vl + 1 > n)
+                return vl + 1;
+            memcpy(buf, v, vl + 1);
+            return vl;
+        }
+    }
+    SETERR(ERROR_ENVVAR_NOT_FOUND);
+    return 0;
+}
+
+EXPORT BOOL WINAPI SetEnvironmentVariableA(LPCSTR name, LPCSTR val)
+{
+    (void)name; (void)val;
+    return TRUE;                    /* not kept yet */
+}
+
+/* ------------------------------------------------------------ errors, misc */
+
+EXPORT DWORD WINAPI GetLastError(void) { return last_error; }
+EXPORT VOID WINAPI SetLastError(DWORD e) { last_error = e; }
+EXPORT UINT WINAPI SetErrorMode(UINT m) { static UINT cur; UINT o = cur; cur = m; return o; }
+
+EXPORT DWORD WINAPI GetVersion(void) { return 0xC0000A04; }   /* 4.10, Windows 9x */
+
+EXPORT BOOL WINAPI GetVersionExA(LPOSVERSIONINFOA v)
+{
+    if (v->dwOSVersionInfoSize < sizeof(OSVERSIONINFOA))
+        return FALSE;
+    v->dwMajorVersion = 4;
+    v->dwMinorVersion = 10;
+    v->dwBuildNumber = 0x040A07CE;  /* 4.10.1998 */
+    v->dwPlatformId = VER_PLATFORM_WIN32_WINDOWS;
+    memset(v->szCSDVersion, 0, sizeof v->szCSDVersion);
+    v->szCSDVersion[0] = ' ';
+    return TRUE;
+}
+
+static u32 ticks(void)       /* BIOS tick count at 40:6C */
+{
+    u32 a = 0x46C, t;
+    __asm__ volatile("" : "+r"(a));
+    __asm__ volatile("movl (%1), %0" : "=r"(t) : "r"(a) : "memory");
+    return t;
+}
+
+EXPORT DWORD WINAPI GetTickCount(void) { return (DWORD)((u64)ticks() * 54925 / 1000); }
+
+EXPORT BOOL WINAPI QueryPerformanceFrequency(LARGE_INTEGER *f) { f->QuadPart = 1000; return TRUE; }
+EXPORT BOOL WINAPI QueryPerformanceCounter(LARGE_INTEGER *c) { c->QuadPart = GetTickCount(); return TRUE; }
+
+EXPORT VOID WINAPI Sleep(DWORD ms)
+{
+    DWORD end = GetTickCount() + ms;
+    while ((int)(end - GetTickCount()) > 0)
+        __asm__ volatile("int $0x2f" :: "a"(0x1680) : "memory", "cc");
+}
+
+EXPORT DWORD WINAPI SleepEx(DWORD ms, BOOL a) { (void)a; Sleep(ms); return 0; }
+
+static void dos_time(LPSYSTEMTIME t)
+{
+    struct rm r = { 0 };
+    r.eax = 0x2A00;
+    dos(&r);
+    t->wYear = (WORD)r.ecx;
+    t->wMonth = (WORD)(r.edx >> 8 & 0xFF);
+    t->wDay = (WORD)(r.edx & 0xFF);
+    t->wDayOfWeek = (WORD)(r.eax & 0xFF);
+    memset(&r, 0, sizeof r);
+    r.eax = 0x2C00;
+    dos(&r);
+    t->wHour = (WORD)(r.ecx >> 8 & 0xFF);
+    t->wMinute = (WORD)(r.ecx & 0xFF);
+    t->wSecond = (WORD)(r.edx >> 8 & 0xFF);
+    t->wMilliseconds = (WORD)((r.edx & 0xFF) * 10);
+}
+
+EXPORT VOID WINAPI GetLocalTime(LPSYSTEMTIME t) { dos_time(t); }
+EXPORT VOID WINAPI GetSystemTime(LPSYSTEMTIME t) { dos_time(t); }   /* DOS keeps local time */
+
+EXPORT BOOL WINAPI SystemTimeToFileTime(const SYSTEMTIME *st, LPFILETIME ft)
+{
+    static const u16 cum[12] = { 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
+    u32 y = st->wYear, m = st->wMonth;
+    if (m < 1 || m > 12 || y < 1601)
+        return FALSE;
+    u32 days = (y - 1601) * 365 + (y - 1601) / 4 - (y - 1601) / 100 + (y - 1601) / 400 + cum[m - 1] + st->wDay - 1;
+    if (m > 2 && (y % 4 == 0 && (y % 100 || y % 400 == 0)))
+        days++;
+    u64 t = (((u64)days * 24 + st->wHour) * 60 + st->wMinute) * 60 + st->wSecond;
+    t = t * 10000000 + (u64)st->wMilliseconds * 10000;
+    ft->dwLowDateTime = (DWORD)t;
+    ft->dwHighDateTime = (DWORD)(t >> 32);
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI FileTimeToSystemTime(const FILETIME *ft, LPSYSTEMTIME st)
+{
+    u64 t = (u64)ft->dwHighDateTime << 32 | ft->dwLowDateTime;
+    if (t >> 63)
+        return FALSE;
+    u32 ms = (u32)(t / 10000 % 1000);
+    u64 secs = t / 10000000;
+    u32 days = (u32)(secs / 86400), rest = (u32)(secs % 86400);
+    st->wHour = (WORD)(rest / 3600);
+    st->wMinute = (WORD)(rest / 60 % 60);
+    st->wSecond = (WORD)(rest % 60);
+    st->wMilliseconds = (WORD)ms;
+    st->wDayOfWeek = (WORD)((days + 1) % 7);       /* 1 Jan 1601 was a Monday */
+    u32 y = 1601;
+    u32 n400 = days / 146097; days %= 146097; y += n400 * 400;
+    u32 n100 = days / 36524; if (n100 == 4) n100 = 3; days -= n100 * 36524; y += n100 * 100;
+    u32 n4 = days / 1461; days %= 1461; y += n4 * 4;
+    u32 n1 = days / 365; if (n1 == 4) n1 = 3; days -= n1 * 365; y += n1;
+    static const u8 ml[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    int leap = y % 4 == 0 && (y % 100 || y % 400 == 0);
+    u32 m = 0;
+    for (; m < 12; m++) {
+        u32 l = ml[m] + (m == 1 && leap);
+        if (days < l)
+            break;
+        days -= l;
+    }
+    st->wYear = (WORD)y;
+    st->wMonth = (WORD)(m + 1);
+    st->wDay = (WORD)(days + 1);
+    return TRUE;
+}
+
+/* DOS keeps local time, so file times already are local */
+EXPORT BOOL WINAPI FileTimeToLocalFileTime(const FILETIME *in, LPFILETIME out) { *out = *in; return TRUE; }
+EXPORT BOOL WINAPI LocalFileTimeToFileTime(const FILETIME *in, LPFILETIME out) { *out = *in; return TRUE; }
+
+/* ------------------------------------------------------------ processes */
+/* First version: children run synchronously, the caller waits until they
+ * end. DOS programs (.COM, .BAT through COMSPEC, MZ .EXE without a PE
+ * header) are run with INT 21h AX=4B00h from here; the screen goes to text
+ * mode for them and USER32 gets it back afterwards. Win32 children need
+ * real processes (both images want 0x400000) and go through pe_child(),
+ * which fails until those exist. The returned process handle is already
+ * signalled: WaitForSingleObject returns at once, GetExitCodeProcess gives
+ * the code from INT 21h AX=4D00h. */
+
+/* Win32 child: the place for real processes. For now: not supported. */
+static int pe_child(const char *path, const char *tail, DWORD *code)
+{
+    (void)path; (void)tail; (void)code;
+    SETERR(ERROR_NOT_SUPPORTED);
+    return 0;
+}
+
+static int has_ext(const char *p)
+{
+    for (const char *q = p + strlen(p); q > p && q[-1] != '\\' && q[-1] != '/' && q[-1] != ':'; q--)
+        if (q[-1] == '.')
+            return 1;
+    return 0;
+}
+
+static const char *ext_of(const char *p)
+{
+    const char *e = p + strlen(p);
+    for (const char *q = e; q > p && q[-1] != '\\' && q[-1] != '/' && q[-1] != ':'; q--)
+        if (q[-1] == '.')
+            return q - 1;
+    return e;
+}
+
+static int is_file(const char *p)
+{
+    DWORD a = GetFileAttributesA(p);
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+/* Looks for name (with .COM, .EXE, .BAT when it has no extension) in dir */
+static int try_dir(char *out, const char *dir, u32 dl, const char *name)
+{
+    static const char *const exts[] = { ".COM", ".EXE", ".BAT" };
+    u32 nl = strlen(name);
+    if (dl + nl + 6 > MAX_PATH)
+        return 0;
+    memcpy(out, dir, dl);
+    if (dl && out[dl - 1] != '\\' && out[dl - 1] != '/' && out[dl - 1] != ':')
+        out[dl++] = '\\';
+    memcpy(out + dl, name, nl + 1);
+    if (has_ext(name))
+        return is_file(out);
+    for (int i = 0; i < 3; i++) {
+        strcpy_(out + dl + nl, exts[i]);
+        if (is_file(out))
+            return 1;
+    }
+    return 0;
+}
+
+/* Program search as in Windows 9x: as given (current directory), the
+ * directory of the calling program, then each PATH entry */
+static int find_program(char *out, const char *name)
+{
+    if (try_dir(out, "", 0, name))
+        return 1;
+    int qualified = 0;
+    for (const char *p = name; *p; p++)
+        if (*p == '\\' || *p == '/' || *p == ':')
+            qualified = 1;
+    if (qualified)
+        return 0;
+    const char *ep = exe_mod ? exe_mod->path : "";
+    u32 el = strlen(ep);
+    while (el && ep[el - 1] != '\\' && ep[el - 1] != '/' && ep[el - 1] != ':')
+        el--;
+    if (el && try_dir(out, ep, el, name))
+        return 1;
+    static char path[512];
+    DWORD n = GetEnvironmentVariableA("PATH", path, sizeof path);
+    if (!n || n >= sizeof path)
+        return 0;
+    for (char *d = path; *d; ) {
+        char *e = d;
+        while (*e && *e != ';')
+            e++;
+        if (e > d && try_dir(out, d, (u32)(e - d), name))
+            return 1;
+        d = *e ? e + 1 : e;
+    }
+    return 0;
+}
+
+/* MZ with a PE header at e_lfanew? */
+static int is_pe(const char *path)
+{
+    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return 0;
+    u8 mz[64];
+    DWORD got = 0;
+    int pe = 0;
+    if (ReadFile(h, mz, sizeof mz, &got, NULL) && got == sizeof mz && mz[0] == 'M' && mz[1] == 'Z') {
+        u32 off = *(u32 *)(mz + 0x3C);
+        u8 sig[4];
+        if (off >= 64 && SetFilePointer(h, (LONG)off, NULL, FILE_BEGIN) == off &&
+            ReadFile(h, sig, 4, &got, NULL) && got == 4 && !memcmp(sig, "PE\0\0", 4))
+            pe = 1;
+    }
+    CloseHandle(h);
+    return pe;
+}
+
+/* Hands the screen to a DOS program and takes it back, if USER32 has it */
+static void dos_screen(int to_dos)
+{
+    struct module *u = mod_by_name("USER32.DLL");
+    if (!u)
+        return;
+    if (to_dos) {
+        struct rm r = { 0 };
+        r.eax = 0x0003;                 /* 80x25 text */
+        rm_int(0x10, &r);
+        return;
+    }
+    u32 fn = pe_export(u, "W98RW_UserScreenRestored", 0);
+    if (fn)
+        ((void (WINAPI *)(void))fn)();
+}
+
+/* INT 21h AX=4B00h: path and command tail in the transfer buffer */
+static int dos_exec(const char *path, const char *tail, DWORD *code)
+{
+    u32 pl = strlen(path), tl = strlen(tail);
+    if (pl >= 128 || tl > 126) {
+        SETERR(ERROR_FILENAME_EXCED_RANGE);
+        return 0;
+    }
+    u8 *p = xb, *t = xb + 128, *blk = xb + 256;
+    memcpy(p, path, pl + 1);
+    t[0] = (u8)(tl + (tl ? 1 : 0));     /* DOS wants a leading blank */
+    u32 at = 1;
+    if (tl) t[at++] = ' ';
+    memcpy(t + at, tail, tl);
+    t[at + tl] = '\r';
+    memset(blk, 0, 14);
+    /* our DOS environment, by segment: the DPMI host has put a selector
+     * into our PSP, so "0 = the caller's" would hand DOS garbage */
+    *(u16 *)(blk + 0) = boot.envseg;
+    *(u16 *)(blk + 2) = xb_off(t);
+    *(u16 *)(blk + 4) = boot.rmseg;
+    *(u16 *)(blk + 6) = 0xFFFF;         /* FCBs: none */
+    *(u16 *)(blk + 8) = 0xFFFF;
+    *(u16 *)(blk + 10) = 0xFFFF;
+    *(u16 *)(blk + 12) = 0xFFFF;
+    dos_screen(1);
+    struct rm r = { 0 };
+    r.eax = 0x4B00; r.edx = xb_off(p); r.ebx = xb_off(blk);
+    int fail = dos(&r);
+    u32 err = r.eax;
+    if (!fail) {
+        struct rm c = { 0 };
+        c.eax = 0x4D00;
+        dos(&c);
+        *code = c.eax & 0xFF;
+    }
+    dos_screen(0);
+    if (fail) {
+        SETERR(dos_err(err));
+        return 0;
+    }
+    return 1;
+}
+
+EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES pa,
+                                  LPSECURITY_ATTRIBUTES ta, BOOL inherit, DWORD flags,
+                                  LPVOID env, LPCSTR dir, LPSTARTUPINFOA si,
+                                  LPPROCESS_INFORMATION pi)
+{
+    (void)pa; (void)ta; (void)inherit; (void)flags; (void)env; (void)si;
+    static char name[MAX_PATH], path[MAX_PATH], tail[260], olddir[MAX_PATH];
+    const char *c = cmd ? cmd : "";
+    while (*c == ' ' || *c == '\t')
+        c++;
+    /* the program: app, or the first (maybe quoted) word of cmd */
+    u32 n = 0;
+    if (*c == '"') {
+        for (c++; *c && *c != '"'; c++)
+            if (n < MAX_PATH - 1) name[n++] = *c;
+        if (*c) c++;
+    } else {
+        for (; *c && *c != ' ' && *c != '\t'; c++)
+            if (n < MAX_PATH - 1) name[n++] = *c;
+    }
+    name[n] = 0;
+    if (app && *app) {
+        n = strlen(app);
+        if (n >= MAX_PATH) n = MAX_PATH - 1;
+        memcpy(name, app, n);
+        name[n] = 0;
+    }
+    while (*c == ' ' || *c == '\t')
+        c++;
+    n = strlen(c);
+    if (n >= sizeof tail) n = sizeof tail - 1;
+    memcpy(tail, c, n);
+    tail[n] = 0;
+    if (!name[0]) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    int cd = 0;
+    if (dir && *dir) {
+        if (!GetCurrentDirectoryA(sizeof olddir, olddir) || !SetCurrentDirectoryA(dir))
+            return FALSE;
+        cd = 1;
+    }
+    DWORD code = 0;
+    int ok = 0;
+    if (!find_program(path, name)) {
+        SETERR(ERROR_FILE_NOT_FOUND);
+    } else if (!stricmp_(ext_of(path), ".BAT")) {
+        static char comspec[MAX_PATH], args[260];
+        if (!GetEnvironmentVariableA("COMSPEC", comspec, sizeof comspec))
+            strcpy_(comspec, "COMMAND.COM");
+        u32 pl = strlen(path), tl = strlen(tail);
+        if (pl + tl + 5 >= sizeof args) {
+            SETERR(ERROR_FILENAME_EXCED_RANGE);
+        } else {
+            strcpy_(args, "/C ");
+            strcpy_(args + 3, path);
+            if (tl) { args[3 + pl] = ' '; strcpy_(args + 4 + pl, tail); }
+            ok = dos_exec(comspec, args, &code);
+        }
+    } else if (is_pe(path)) {
+        ok = pe_child(path, tail, &code);
+    } else {
+        ok = dos_exec(path, tail, &code);
+    }
+    if (cd) {
+        DWORD e = last_error;
+        SetCurrentDirectoryA(olddir);
+        last_error = e;
+    }
+    if (!ok)
+        return FALSE;
+    HANDLE h = h_new(H_PROC, 0);
+    if (h == INVALID_HANDLE_VALUE) {
+        SETERR(ERROR_TOO_MANY_OPEN_FILES);
+        return FALSE;
+    }
+    handles[(u32)h / 4].code = code;
+    if (pi) {
+        pi->hProcess = h;
+        pi->hThread = h_new(H_PROC, 0);
+        if (pi->hThread != INVALID_HANDLE_VALUE)
+            handles[(u32)pi->hThread / 4].code = code;
+        pi->dwProcessId = 0x1000 + (u32)h;
+        pi->dwThreadId = 0x1001 + (u32)h;
+    } else {
+        handles[(u32)h / 4].type = H_FREE;
+    }
+    SETERR(0);
+    return TRUE;
+}
+
+EXPORT UINT WINAPI WinExec(LPCSTR cmd, UINT show)
+{
+    (void)show;
+    static char line[MAX_PATH + 260];
+    u32 n = strlen(cmd);
+    if (n >= sizeof line) return ERROR_FILENAME_EXCED_RANGE;
+    memcpy(line, cmd, n + 1);
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, NULL, &pi))
+        return last_error == ERROR_FILE_NOT_FOUND ? 2 : last_error == ERROR_PATH_NOT_FOUND ? 3 : 11;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return 33;
+}
+
+/* Only finished children can be waited for yet: they are signalled */
+EXPORT DWORD WINAPI WaitForSingleObject(HANDLE h, DWORD ms)
+{
+    (void)ms;
+    u32 i = (u32)h / 4;
+    if (!((u32)h & 3) && i < MAX_HANDLES && handles[i].type == H_PROC)
+        return WAIT_OBJECT_0;
+    SETERR(ERROR_INVALID_HANDLE);
+    return WAIT_FAILED;
+}
+
+EXPORT VOID WINAPI GetSystemTimeAsFileTime(LPFILETIME ft)
+{
+    SYSTEMTIME st;
+    GetSystemTime(&st);
+    SystemTimeToFileTime(&st, ft);
+}
+
+EXPORT VOID WINAPI GetSystemInfo(LPSYSTEM_INFO si)
+{
+    memset(si, 0, sizeof *si);
+    si->dwPageSize = 4096;
+    si->lpMinimumApplicationAddress = (LPVOID)0x400000;
+    si->lpMaximumApplicationAddress = (LPVOID)0x7FFFFFFF;
+    si->dwActiveProcessorMask = 1;
+    si->dwNumberOfProcessors = 1;
+    si->dwProcessorType = PROCESSOR_INTEL_PENTIUM;
+    si->dwAllocationGranularity = 0x10000;
+    si->wProcessorLevel = 5;
+}
+
+EXPORT UINT WINAPI GetACP(void) { return 1252; }
+EXPORT UINT WINAPI GetOEMCP(void) { return 437; }
+EXPORT BOOL WINAPI IsValidCodePage(UINT cp) { return cp == 1252 || cp == 437 || cp == CP_ACP || cp == CP_OEMCP; }
+
+EXPORT BOOL WINAPI GetCPInfo(UINT cp, LPCPINFO ci)
+{
+    (void)cp;
+    memset(ci, 0, sizeof *ci);
+    ci->MaxCharSize = 1;
+    ci->DefaultChar[0] = '?';
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI IsDBCSLeadByte(BYTE c) { (void)c; return FALSE; }
+EXPORT BOOL WINAPI IsDBCSLeadByteEx(UINT cp, BYTE c) { (void)cp; (void)c; return FALSE; }
+
+EXPORT int WINAPI MultiByteToWideChar(UINT cp, DWORD f, LPCCH s, int n, LPWSTR d, int dn)
+{
+    (void)cp; (void)f;
+    if (n < 0)
+        n = (int)strlen(s) + 1;
+    if (!dn)
+        return n;
+    if (dn < n) {
+        SETERR(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
+    for (int i = 0; i < n; i++)
+        d[i] = (u8)s[i];
+    return n;
+}
+
+EXPORT int WINAPI WideCharToMultiByte(UINT cp, DWORD f, LPCWCH s, int n, LPSTR d, int dn, LPCCH def, LPBOOL used)
+{
+    (void)cp; (void)f; (void)def;
+    if (n < 0) {
+        n = 0;
+        while (s[n])
+            n++;
+        n++;
+    }
+    if (used)
+        *used = FALSE;
+    if (!dn)
+        return n;
+    if (dn < n) {
+        SETERR(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
+    for (int i = 0; i < n; i++) {
+        d[i] = s[i] < 256 ? (char)s[i] : '?';
+        if (s[i] >= 256 && used)
+            *used = TRUE;
+    }
+    return n;
+}
+
+EXPORT int WINAPI lstrlenA(LPCSTR s) { return s ? (int)strlen(s) : 0; }
+EXPORT LPSTR WINAPI lstrcpyA(LPSTR d, LPCSTR s) { return strcpy_(d, s); }
+EXPORT LPSTR WINAPI lstrcatA(LPSTR d, LPCSTR s) { strcpy_(d + strlen(d), s); return d; }
+
+EXPORT LPSTR WINAPI lstrcpynA(LPSTR d, LPCSTR s, int n)
+{
+    int i = 0;
+    for (; i < n - 1 && s[i]; i++)
+        d[i] = s[i];
+    if (n > 0)
+        d[i] = 0;
+    return d;
+}
+
+EXPORT int WINAPI lstrcmpA(LPCSTR a, LPCSTR b)
+{
+    while (*a && *a == *b)
+        a++, b++;
+    int c = (u8)*a - (u8)*b;
+    return c < 0 ? -1 : c > 0;
+}
+
+EXPORT int WINAPI lstrcmpiA(LPCSTR a, LPCSTR b)
+{
+    int c = stricmp_(a, b);
+    return c < 0 ? -1 : c > 0;
+}
+
+EXPORT VOID WINAPI OutputDebugStringA(LPCSTR s) { dbg("%s", s); }
+EXPORT BOOL WINAPI IsDebuggerPresent(void) { return FALSE; }
+EXPORT VOID WINAPI DebugBreak(void) { }
+
+EXPORT BOOL WINAPI IsBadReadPtr(const VOID *p, UINT_PTR n) { return !p && n; }
+EXPORT BOOL WINAPI IsBadWritePtr(LPVOID p, UINT_PTR n) { return !p && n; }
+EXPORT BOOL WINAPI IsBadCodePtr(FARPROC p) { return !p; }
+EXPORT BOOL WINAPI IsBadStringPtrA(LPCSTR p, UINT_PTR n) { return !p && n; }
+
+EXPORT BOOL WINAPI IsProcessorFeaturePresent(DWORD f) { (void)f; return FALSE; }
+
+EXPORT LPTOP_LEVEL_EXCEPTION_FILTER WINAPI SetUnhandledExceptionFilter(LPTOP_LEVEL_EXCEPTION_FILTER f)
+{
+    static LPTOP_LEVEL_EXCEPTION_FILTER cur;
+    LPTOP_LEVEL_EXCEPTION_FILTER o = cur;
+    cur = f;
+    return o;
+}
+
+EXPORT VOID WINAPI RaiseException(DWORD code, DWORD flags, DWORD n, const ULONG_PTR *args)
+{
+    (void)flags; (void)n; (void)args;
+    dbg("k32: RaiseException %x\n", code);
+    char m[] = "Unhandled exception\r\n";
+    DWORD w;
+    WriteFile(std_h[2], m, sizeof m - 1, &w, NULL);
+    k32_exit_to_dos(255);
+}
+
+/* ------------------------------------------------ threads, TLS, sync */
+
+#define TLS_SLOTS 64
+static void *tls[TLS_SLOTS];
+static u8 tls_used[TLS_SLOTS];
+
+EXPORT DWORD WINAPI TlsAlloc(void)
+{
+    for (u32 i = 0; i < TLS_SLOTS; i++)
+        if (!tls_used[i]) {
+            tls_used[i] = 1;
+            tls[i] = NULL;
+            return i;
+        }
+    return TLS_OUT_OF_INDEXES;
+}
+
+EXPORT BOOL WINAPI TlsFree(DWORD i) { if (i >= TLS_SLOTS) return FALSE; tls_used[i] = 0; return TRUE; }
+EXPORT LPVOID WINAPI TlsGetValue(DWORD i) { SETERR(0); return i < TLS_SLOTS ? tls[i] : NULL; }
+EXPORT BOOL WINAPI TlsSetValue(DWORD i, LPVOID v) { if (i >= TLS_SLOTS) return FALSE; tls[i] = v; return TRUE; }
+
+/* one thread: critical sections only count */
+EXPORT VOID WINAPI InitializeCriticalSection(LPCRITICAL_SECTION cs) { memset(cs, 0, sizeof *cs); cs->LockCount = -1; }
+EXPORT BOOL WINAPI InitializeCriticalSectionAndSpinCount(LPCRITICAL_SECTION cs, DWORD n) { (void)n; InitializeCriticalSection(cs); return TRUE; }
+EXPORT VOID WINAPI DeleteCriticalSection(LPCRITICAL_SECTION cs) { (void)cs; }
+EXPORT VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION cs) { cs->LockCount++; cs->RecursionCount++; }
+EXPORT VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION cs) { cs->LockCount--; cs->RecursionCount--; }
+EXPORT BOOL WINAPI TryEnterCriticalSection(LPCRITICAL_SECTION cs) { EnterCriticalSection(cs); return TRUE; }
+
+/* ----------------------------------------------------- process start */
+
+/* Win9x-style TIB, as far as programs read it */
+struct teb {
+    void *seh;          /* 00 */
+    u32 stack_top;      /* 04 */
+    u32 stack_low;      /* 08 */
+    u32 r0[3];          /* 0C */
+    void *self;         /* 18 */
+    u32 r1[4];          /* 1C */
+    void **tls;         /* 2C (NT) */
+    u32 r2[64];
+};
+static struct teb teb_main __attribute__((aligned(16)));
+
+void k32_init_api(void)
+{
+    pe_init_self();
+    for (u32 i = 0; i < 3; i++) {
+        handles[i + 1].type = H_FILE;
+        handles[i + 1].dos = (u16)i;
+        std_h[i] = (HANDLE)((i + 1) * 4);
+    }
+    con_init();
+    for (u32 i = 0; i < 3; i++) {   /* the console device: a real console */
+        HANDLE c = con_std(i);
+        if (c)
+            std_h[i] = c;
+    }
+    const char *c = (const char *)boot.cmdline;
+    while (*c == ' ')
+        c++;
+    u32 n = strlen(c);
+    if (n >= sizeof cmdline)
+        n = sizeof cmdline - 1;
+    memcpy(cmdline, c, n);
+    cmdline[n] = 0;
+    env_block = (char *)((u32)boot.envseg << 4);    /* DOS's own block */
+}
+
+u32 k32_run_exe(struct module *m)
+{
+    IMAGE_NT_HEADERS32 *nt = (IMAGE_NT_HEADERS32 *)(m->base + ((IMAGE_DOS_HEADER *)m->base)->e_lfanew);
+    if (nt->OptionalHeader.Subsystem != IMAGE_SUBSYSTEM_WINDOWS_CUI &&
+        nt->OptionalHeader.Subsystem != IMAGE_SUBSYSTEM_WINDOWS_GUI)
+        return 254;
+    u32 ss = nt->OptionalHeader.SizeOfStackReserve;
+    if (ss < 0x10000) ss = 0x10000;
+    if (ss > 0x400000) ss = 0x400000;
+    u32 h, st = dpmi_alloc(0, ss, &h);
+    if (!st)
+        return 252;
+    teb_main.seh = (void *)-1;
+    teb_main.stack_top = st + ss;
+    teb_main.stack_low = st;
+    teb_main.self = &teb_main;
+    teb_main.tls = tls;
+    u16 fs = dpmi_sel((u32)&teb_main, sizeof teb_main - 1, 0x40F2);
+    if (!fs)
+        return 252;
+    __asm__ volatile("movw %0, %%fs" :: "r"(fs));
+    dbg("k32: starting %s at %x, stack %x\n", m->name, m->entry, st + ss);
+    u32 code = k32_call_on_stack(m->entry, st + ss - 16);
+    ExitProcess(code);
+}

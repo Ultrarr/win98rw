@@ -12,7 +12,9 @@ interrupts and memory management, then lets DOS continue inside VM 1 in
 virtual 8086 mode, reflecting software interrupts and hardware IRQs. It
 provides XMS 3.0 (no HIMEM.SYS needed), a DPMI 0.9 host (DOS/4GW programs
 run), and further DOS VMs like the DOS boxes of 9x: `NEWVM` starts a
-command or a shell in a new VM, Ctrl+Alt+F1..F8 switch screens. Each VM
+command or a shell in a new VM, Ctrl+Alt+F1..F8 switch screens. For
+the GUI a DOS VM can run in a window (the GUI reads its text screen and
+types into it) or full screen, switched with Alt+Enter as in 9x. Each VM
 has its own timer, interrupt controller, keyboard queue and text screen;
 DOS calls are shared between VMs as DOSMGR does, and DMA from a VM is
 translated to its memory. `W98RW file.VXD ...` loads static VxDs (LE
@@ -21,7 +23,11 @@ calls, sends them the init messages and provides the first VMM services
 (VM handles and control blocks, V86 interrupt hooks, I/O trapping, heap,
 pages, V86 API entry points, nested V86 execution). VPICD and VDMAD are
 built into the kernel: a VxD can take over an IRQ or a DMA channel and
-pass its interrupts on to a VM.
+pass its interrupts on to a VM. So are VXDLDR (dynamic VxDs), V86MMGR's
+translation buffer and a small CONFIGMG and MMDEVLDR: with
+`BLASTER` set, the Windows 98 Sound Blaster 16 driver (`SB16.VXD` from a
+licensed copy) gets its card as a Plug and Play device node and DOS games
+in a DOS box play sound through it.
 Windows 98 reference measurements: [docs/BASELINE.md](docs/BASELINE.md).
 
 ## Build and test
@@ -30,6 +36,12 @@ Nothing needs to be installed on your own computer except Docker:
 
     docker build -t win98rw-tools .
     docker run --rm -v "$PWD:/src" -w /src win98rw-tools make test
+
+The image builds its compilers from source the first time (about half an
+hour; versions in `scripts/toolchain.env`): GCC 16.2 and binutils 2.47 for
+`i686-elf` (kernel) and for `i686-w64-mingw32` with mingw-w64 14.0 against
+MSVCRT.DLL (Win32 side, defaulting to the 486), NASM 3.02, and QEMU 11.1
+for the tests (`scripts/qemu.env`).
 
 `make test` builds the pinned FreeDOS kernel from
 [freedos-libretto](https://github.com/RabbitRu/freedos-libretto), assembles
@@ -46,9 +58,17 @@ testing in 86Box and on real hardware.
 | --- | --- |
 | `loader/` | DOS loader (`W98RW.COM`), NASM |
 | `kernel/` | Kernel (`W98RW.SYS`): C and NASM, GCC for i486 |
-| `tests/` | DOS test programs run in QEMU (V86, XMS, PIC, DPMI, VMs, VxD) and `TESTVXD.VXD` |
+| `tests/` | DOS test programs run in QEMU (V86, XMS, PIC, DPMI, VMs, VxD, sound, Win32) and `TESTVXD.VXD`; `host/` unit tests, `drivers/` a test INF |
+| `common/` | Registry tree, its files (`SYSTEM.DAT`/`USER.DAT` as in Windows 98, REGEDIT4 text, `regstore` for the tools) and INI files, shared by the kernel and the tools |
+| `tools/control/` | `CONTROL.EXE`: control panel (display, sound, mouse, drivers) |
+| `tools/drvinst/` | `DRVINST.EXE`: installs drivers from Windows 95/98 INF files |
+| `w32/` | Win32 layer: `W32RUN.COM`, our `KERNEL32.DLL`, `MSVCRT.DLL`, `GDI32.DLL`, `USER32.DLL` and `ADVAPI32.DLL` (MinGW), `REGEDIT.EXE` |
+| `tools/mkreg/` | Windows 98 registry files (SYSTEM.DAT, USER.DAT) from .REG text and back (host) |
+| `apps/fm/` | `FM.EXE`, the two-panel file manager used instead of Explorer |
+| `apps/dosprmpt/` | `DOSPRMPT.EXE`/`.DLL`, the MS-DOS Prompt: a DOS VM in a window, Alt+Enter full screen |
 | `tools/newvm/` | `NEWVM.COM`: start a command or shell in a new DOS VM |
 | `tools/mkvxd.py` | Turns a linked ELF file into an LE VxD (for our own VxDs) |
+| `shell/` | Desktop shell `SHELL.EXE`: desktop, taskbar, Start menu (`SHELL.INI`) |
 | `tools/w32probe/` | Win32 probe for memory and boot measurements |
 | `scripts/` | FreeDOS base, image creation, QEMU tests, host packages |
 | `docs/PLAN.md` | Project plan and progress |

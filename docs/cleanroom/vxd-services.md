@@ -1,0 +1,1297 @@
+# VxD services: clean-room specification
+
+This file describes, in words, how a set of Windows 95/98 services behave
+as a VxD sees them. It is written under [CLEANROOM.md](../CLEANROOM.md)
+from published documentation, published headers, open-source projects
+and Ralf Brown's Interrupt List only. No Microsoft binary was
+disassembled, dumped or read for it, and no earlier code or history of
+this repository was consulted. Nothing in this file was learned by
+running Windows drivers: no behaviour was observed for it (there are no
+Windows 98 VxDs in this environment), except one note taken from
+`docs/PLAN.md` of the current tree, marked as such.
+
+Every statement names its source in square brackets. Where no public
+source says something, the text says **not documented**; where this file
+recommends a behaviour for our kernel that no source prescribes, it says
+**our choice**. An implementer should treat "our choice" items as
+reasonable defaults that may be revised when real drivers are observed.
+
+Numbers given here (device ids, service order, flag values, error codes,
+structure members) come only from the published headers named next to
+them.
+
+## Sources and the short names used for them
+
+- **[DDK95: name]** Windows 95 DDK online documentation, page `name`
+  (the HTML edition mirrored at techshelps.github.io/MSDN/WIN95DDK).
+- **[DDK31: name]** Windows 3.1 DDK, "Virtual Devices" reference
+  (vdag31qh.hlp, mirrored at dos-help.soulsphere.org), page `name`.
+- **[vmm.h]**, **[vxdldr.h]**, **[vxdldr.inc]**, **[v86mmgr.inc]**,
+  **[vpicd.h]**, **[configmg.h]**, **[ios.h]**, **[vcache.h]**,
+  **[mmdevldr.h]** Windows 95 DDK headers (copyright 1993-95), from the
+  public mirror github.com/JackTrapper/WindowsInclude.
+- **[RBIL #n]** Ralf Brown's Interrupt List, release 61 text files
+  (mirror github.com/sebras/rbil), table or entry number `n`.
+- **[KB Qn]** Microsoft Knowledge Base article `n`.
+- **[MSDN-dynvxd]** MSDN technical article "Dynamically Loading VxDs"
+  (msdn_dynvxd).
+- **[SDK-devio]** Win32 SDK, "Loading and Opening the VxD" (devio_0yqs).
+- **[Win95-static]** MSDN "Windows 95" overview, "Initializing Static
+  VxDs at Startup" (DNWIN95 S6F38).
+- **[Win95-blockio]** MSDN "Windows 95" overview, "Block I/O Subsystem"
+  (DNWIN95 S678E).
+- **[RK95-devices]** Windows 95 Resource Kit, "Devices: The Basics"
+  (TechNet cc751098).
+- **[OW]** Open Watcom v2 linker sources (open source): `bld/watcom/h/
+  exeflat.h` and `bld/wl/c/loadflat.c`.
+- **[8259A]** Intel 8259A Programmable Interrupt Controller data sheet
+  (cited from memory of that public document).
+
+---
+
+## 1. VXDLDR (device id 27h)
+
+### 1.1 Identity and service list
+
+- Device id: 27h (`VXDLDR_DEVICE_ID` [vmm.h]).
+- Service numbers are the positions in the published service table
+  [vxdldr.h, vxdldr.inc], counting from 0:
+
+  | No. | Service | Kind |
+  |---|---|---|
+  | 0 | VXDLDR_GetVersion | register call |
+  | 1 | VXDLDR_LoadDevice | register call |
+  | 2 | VXDLDR_UnloadDevice | register call |
+  | 3 | VXDLDR_DevInitSucceeded | register call |
+  | 4 | VXDLDR_DevInitFailed | register call |
+  | 5 | VXDLDR_GetDeviceList | register call |
+  | 6 | VXDLDR_UnloadMe | register call |
+  | 7 | _PELDR_LoadModule | C call |
+  | 8 | _PELDR_GetModuleHandle | C call |
+  | 9 | _PELDR_GetModuleUsage | C call |
+  | 10 | _PELDR_GetEntryPoint | C call |
+  | 11 | _PELDR_GetProcAddress | C call |
+  | 12 | _PELDR_AddExportTable | C call |
+  | 13 | _PELDR_RemoveExportTable | C call |
+  | 14 | _PELDR_FreeModule | C call |
+  | 15 | VXDLDR_Notify | hook point (see 1.8) |
+  | 16 | _PELDR_InitCompleted | C call |
+  | 17 | _PELDR_LoadModuleEx | C call |
+
+  The DDK reference says VXDLDR "exports eight services" and eight PE
+  loader services [DDK95: Reference (VXDLDR)]; the header has the
+  eighteen entries above, the last two being later additions.
+
+- Constants [vxdldr.h]:
+  - `VXDLDR_INIT_DEVICE` = 1 (flag for LoadDevice).
+  - Error codes: `VXDLDR_ERR_OUT_OF_MEMORY` 1, `VXDLDR_ERR_IN_DOS` 2,
+    `VXDLDR_ERR_FILE_OPEN_ERROR` 3, `VXDLDR_ERR_FILE_READ` 4,
+    `VXDLDR_ERR_DUPLICATE_DEVICE` 5, `VXDLDR_ERR_BAD_DEVICE_FILE` 6,
+    `VXDLDR_ERR_DEVICE_REFUSED` 7, `VXDLDR_ERR_NO_SUCH_DEVICE` 8,
+    `VXDLDR_ERR_DEVICE_UNLOADABLE` 9, `VXDLDR_ERR_ALLOC_V86_AREA` 10,
+    `VXDLDR_ERR_BAD_API_FUNCTION` 11; `VXDLDR_ERR_MAX` 11.
+  - Notification codes: `VXDLDR_NOTIFY_OBJECTUNLOAD` 0,
+    `VXDLDR_NOTIFY_OBJECTLOAD` 1.
+  - V86/PM API function codes: `VXDLDR_APIFUNC_GETVERSION` 0,
+    `VXDLDR_APIFUNC_LOADDEVICE` 1, `VXDLDR_APIFUNC_UNLOADDEVICE` 2.
+- Meanings of the error codes as the DDK words them [DDK95:
+  VXDLDR_LoadDevice]: bad device file = "the VxD file cannot be used";
+  device refused = the requested operation is not permitted (the
+  device's control procedure said no); duplicate device = the operation
+  has already been performed on this device; file open error = the file
+  could not be opened; file read = the file could not be read; in DOS =
+  "a system error occurred"; no such device = the device was not found;
+  out of memory. The DDK page gives no text for 9, 10 and 11; their
+  names are the only description: the device cannot be unloaded; a V86
+  data area could not be allocated; bad API function number (RBIL also
+  lists 0Bh as "invalid function number" for the V86/PM API [RBIL
+  #02667]).
+
+### 1.2 VXDLDR_GetVersion
+
+- No input. Output: EAX holds the version, major in AH, minor in AL
+  [DDK95: VXDLDR_GetVersion]. The C wrapper in the header returns it as
+  a WORD [vxdldr.h].
+- Error reporting: none documented.
+- The value Windows 98 returns: **not documented**.
+
+### 1.3 VXDLDR_LoadDevice
+
+- Input [DDK95: VXDLDR_LoadDevice]:
+  - EDX = linear address of a zero-terminated string holding the VxD's
+    file name.
+  - EAX = flags: `VXDLDR_INIT_DEVICE` to have the system initialise the
+    device; 0 to have the calling VxD do the initialisation itself and
+    send Sys_Dynamic_Device_Init.
+- Output on success: carry clear, EAX = address of the device's DDB
+  (VxD_Desc_Block), EDX = device handle. The header's C wrapper confirms
+  this: on success it stores EAX as the DDB pointer and EDX as the
+  `DeviceInfo` pointer, so **the device handle is the address of that
+  device's DeviceInfo structure** [vxdldr.h, DL_LoadDevice].
+- Output on failure: carry set, EAX = one of the error codes in 1.1.
+- Registers used: EAX and EDX [DDK95: VXDLDR_LoadDevice].
+- Only files marked dynamically loadable are loaded: "The VxD loader
+  (VXDLDR) loads only VxDs with that flag" [DDK95: About the VxD
+  Loader]. The mark is the LE module flags value for a dynamic VxD
+  (section 12). What error a static VxD gets: **not documented**
+  (`VXDLDR_ERR_BAD_DEVICE_FILE` is the natural fit; our choice).
+- With flags = 0 the caller must later call VXDLDR_DevInitSucceeded or
+  VXDLDR_DevInitFailed "to free the system resources tied to the VxD",
+  and do so before calling VXDLDR_UnloadDevice [DDK95:
+  VXDLDR_LoadDevice].
+- How the system initialises a device with `VXDLDR_INIT_DEVICE`: it sends
+  Sys_Dynamic_Device_Init to the device's control procedure [DDK95:
+  SYS_DYNAMIC_DEVICE_INIT]. A dynamic VxD does **not** receive
+  Sys_Critical_Init, Device_Init or Init_Complete [DDK95:
+  Initialization]. If the control procedure returns carry set, the load
+  is refused (the control procedure "can reject either a load or an
+  unload request" [DDK95: Initialization]); the error code then is, by
+  its name, `VXDLDR_ERR_DEVICE_REFUSED` (the mapping of the refusal to
+  this code is our reading of the names; the DDK does not say it in one
+  sentence).
+- The DDB returned is used by callers: IOS reads the driver's DRP
+  address from the `DDB_Reference_Data` member of the DDB returned by
+  the loader [DDK95: Device Driver Loading]. So the DDB must be the
+  device's real DDB inside its loaded image, with its fields intact.
+
+**Where the file is looked for.** The DDK says only "address of a
+null-terminated string containing the VxD's filename" [DDK95:
+VXDLDR_LoadDevice]. A search order for a bare file name is **not
+documented** in any source consulted. Related public facts:
+- RBIL, for the V86/PM API, marks the location as uncertain: "driver
+  must reside in current directory or Windows system directory???"
+  [RBIL #02666].
+- The Win32 article passes a bare file name, `\\.\VDYNDEBD.VXD`, to
+  CreateFile and does not describe a search [MSDN-dynvxd].
+- IOS keeps its port, miniport and value-added drivers in
+  `SYSTEM\IOSUBSYS` and loads them from there [DDK95: Device Driver
+  Loading] (so IOS evidently passes names that already point into that
+  directory; whether as full paths is **not documented**).
+- Static VxDs are taken from `SYSTEM\VMM32` when present there
+  [Win95-static].
+
+**Duplicates.** Whether loading a module that is already loaded returns
+the existing device or an error is **not documented** as such. Public
+hints:
+- `DI_LoadCount` is commented "Reference Count" [vxdldr.h] (the DDK page
+  calls the same member `DI_Loaded`, "nonzero if the VxD is currently
+  loaded" [DDK95: DeviceInfo]).
+- For Win32 opens, "it is loaded into memory only once" and is unloaded
+  "after all applications that opened the VxD have closed it"
+  [MSDN-dynvxd]; "The SYS_DYNAMIC_DEVICE_INIT message will be sent only
+  once" [MSDN-dynvxd].
+- IOS loads "every .VXD file in SYSTEM\IOSUBSYS that isn't already
+  loaded", sending Sys_Dynamic_Device_Init only to those not previously
+  loaded [DDK95: Device Driver Loading]: IOS itself avoids double loads.
+- `VXDLDR_ERR_DUPLICATE_DEVICE` exists [vxdldr.h].
+
+### 1.4 VXDLDR_DevInitSucceeded and VXDLDR_DevInitFailed
+
+- Input: EDX = device handle as returned by LoadDevice [DDK95:
+  VXDLDR_DevInitSucceeded, VXDLDR_DevInitFailed].
+- Output: carry clear on success; carry set and EAX = error code on
+  failure. Uses EAX.
+- Use: after a VxD loaded another one with flags = 0 and sent it
+  Sys_Dynamic_Device_Init itself, it reports the outcome with one of
+  these. What VXDLDR does on DevInitFailed beyond "free the system
+  resources tied to the VxD" (in particular whether it unloads the image
+  at once) is **not documented**.
+- What happens if neither is called, or one is called for a device that
+  was loaded with `VXDLDR_INIT_DEVICE`: **not documented**.
+
+### 1.5 VXDLDR_UnloadDevice and VXDLDR_UnloadMe
+
+- UnloadDevice input: BX = device id of the device to unload; if the id
+  is -1 (FFFFh in BX), EDX = address of a zero-terminated string holding
+  the VxD's module name [DDK95: VXDLDR_UnloadDevice]. The header's C
+  wrapper loads only BX and EDX [vxdldr.h, DL_UnloadDevice]. Output:
+  carry clear on success, carry set and EAX = error code on failure.
+  Uses EAX.
+- The DDK UnloadMe page names the "undefined" id `UNDEFINED_DEVICE_ID`
+  [DDK95: VXDLDR_UnloadMe], whose value in vmm.h is 0 [vmm.h]; the
+  UnloadDevice page and RBIL say -1 / FFFFFFFFh [DDK95:
+  VXDLDR_UnloadDevice, RBIL #02666]. The two sources disagree;
+  accepting both 0 and FFFFh as "use the name in EDX" is our choice.
+- The module name is "the module name as stored in LE header" [vxdldr.h,
+  DI_ModuleName]; RBIL says the comparison is case-sensitive [RBIL
+  #02666].
+- UnloadMe input: BX = VxD id, or the undefined id with DS:EDX = name;
+  carry clear/set on success/failure; "unloads a self-loaded VxD"
+  [DDK95: VXDLDR_UnloadMe]. When the unload takes effect relative to the
+  caller's own return (the caller's code is being unloaded) is **not
+  documented**.
+- Before unloading, the device's control procedure receives
+  Sys_Dynamic_Device_Exit and may refuse [DDK95: Initialization]. The
+  VxD must release its own hooks and resources then; "the unloading
+  services perform no cleanup" (examples given: Unhook_V86_Int_Chain,
+  Cancel_Call_When_Idle) [DDK95: Initialization].
+- "A dynamically loadable VxD that provides VXD services cannot be
+  dynamically unloaded" [DDK95: Limitations of Dynamically Loadable
+  VxDs]; the matching error is by name `VXDLDR_ERR_DEVICE_UNLOADABLE`.
+- Unloading a device that is not loaded: by name
+  `VXDLDR_ERR_NO_SUCH_DEVICE`.
+- Reference counting on unload (whether an unload of a device loaded
+  twice only decrements the count): **not documented** beyond the
+  "Reference Count" comment.
+
+### 1.6 VXDLDR_GetDeviceList
+
+- No input. Output: EAX = address of the first DeviceInfo structure in
+  VXDLDR's list [DDK95: VXDLDR_GetDeviceList]. The list is linked through
+  `DI_Next`, NULL at the end [DDK95: DeviceInfo].
+- Whether statically loaded VxDs appear in the list: **not documented**
+  (the header calls it "the list dynamically loaded vxds" [vxdldr.h]).
+- Empty list: presumably EAX = 0; **not documented**.
+
+### 1.7 DeviceInfo and ObjectInfo structures
+
+Members, in this order [vxdldr.h, vxdldr.inc, DDK95: DeviceInfo]:
+
+| Member | Type | Meaning |
+|---|---|---|
+| DI_Next | pointer | next DeviceInfo, NULL at the end |
+| DI_LoadCount (alias DI_Loaded) | byte | reference count; nonzero while loaded |
+| DI_DDB | pointer | the device's DDB |
+| DI_DeviceID | word | the device id |
+| DI_ModuleName | pointer | module name as stored in the LE header |
+| DI_Signature | dword | value used to verify the structure |
+| DI_ObjCount | dword | number of ObjectInfo entries |
+| DI_ObjInfo | pointer | array of ObjectInfo, one per object of the VxD |
+| DI_V86_API_CSIP | dword | save area for the V86 API entry point |
+| DI_PM_API_CSIP | dword | save area for the PM API entry point |
+
+- Layout: the assembler header declares the structure with no alignment
+  [vxdldr.inc], which packs it: offsets 0, 4, 5, 9, 0Bh, 0Fh, 13h, 17h,
+  1Bh, 1Fh, size 23h. The C header has no packing pragma [vxdldr.h], so
+  a C compiler with default alignment would place the members at 0, 4,
+  8, 0Ch, 10h, 14h, 18h, 1Ch, 20h, 24h (size 28h). Which of the two the
+  real VXDLDR builds is **not documented**.
+- The signature value is **not documented**.
+- "Do not use the DI_DDB member ... because the DDB may have been freed"
+  when handling an unload notification [DDK95: VXDLDR_Notify].
+
+ObjectInfo [vxdldr.h, DDK95: ObjectInfo]: four dwords,
+`OI_LinearAddress` (start of object), `OI_Size` (bytes), `OI_ObjType`,
+`OI_Resident` ("static object?", zero for non-dynamic VxDs). Object
+types [DDK95: ObjectInfo]: RCODE_OBJ -1 (real-mode stub, ignored for
+dynamic VxDs), LCODE_OBJ 1 (locked code), LDATA_OBJ 2 (locked data),
+PCODE_OBJ 3 (pageable code), PDATA_OBJ 4 (pageable data), SCODE_OBJ 5 /
+SDATA_OBJ 6 (static code/data, dynamic VxDs only), CODE16_OBJ 7 (16-bit
+V86 segment), ICODE_OBJ 11h, IDATA_OBJ 12h, ICODE16_OBJ 13h
+(initialisation-only code, data, V86 code).
+
+Static objects of a dynamic VxD "are never unloaded" and are where a
+dynamic VxD keeps non-releasable things such as V86/PM breakpoints
+between loads [DDK95: Limitations of Dynamically Loadable VxDs].
+
+### 1.8 VXDLDR_Notify
+
+Not a service to call but a hook point: a VxD that wants to know about
+loader activity hooks this service with Hook_Device_Service; VXDLDR calls
+it internally "at various stages of its operation" [DDK95:
+VXDLDR_Notify]. On entry EAX = notification code; for
+`VXDLDR_NOTIFY_OBJECTUNLOAD`: EDI = DeviceInfo of the device, EBX =
+ObjectInfo of the object being unloaded, EDX = object number. Each hook
+must preserve all registers and chain to the previous one. The exact
+moments at which notifications are sent (and the register contents for
+`VXDLDR_NOTIFY_OBJECTLOAD`) are **not documented**.
+
+### 1.9 Control messages to a dynamic VxD
+
+- `SYS_DYNAMIC_DEVICE_INIT` = 1Bh, `SYS_DYNAMIC_DEVICE_EXIT` = 1Ch
+  [vmm.h].
+- Init is sent once, when the device is loaded: by the system when
+  LoadDevice got `VXDLDR_INIT_DEVICE`, otherwise by the VxD that loaded
+  it [DDK95: SYS_DYNAMIC_DEVICE_INIT]. Exit is "the last message the
+  VxD receives when it is unloaded" [MSDN-dynvxd].
+- Success is carry clear; the article's sample also returns EAX = 1
+  [MSDN-dynvxd]. Failure is carry set [DDK95: SYS_DYNAMIC_DEVICE_EXIT].
+- Register contents besides EAX (EBX VM handle etc.) are **not
+  documented** on these pages.
+- Control dispatch of a dynamic VxD should be in locked code [DDK95:
+  SYS_DYNAMIC_DEVICE_INIT].
+- Services that only work during system initialisation are not available
+  to dynamic VxDs; the DDK lists them, among them
+  `_Allocate_Temp_V86_Data_Area`, `_Free_Temp_V86_Data_Area`,
+  `_Allocate_Global_V86_Data_Area`, `_AddFreePhysPage`, the
+  Get_Profile_* family, `V86MMGR_Set_Mapping_Info`, `V86MMGR_SetLocalA20`,
+  `V86MMGR_NoUMBInitCalls`, `V86MMGR_SetAvailMapPgs`,
+  `VDMAD_Reserve_Buffer_Space` [DDK95: Limitations of Dynamically
+  Loadable VxDs].
+- Plug and Play: a dynamic VxD loaded by Configuration Manager or a
+  device loader also receives `PNP_NEW_DEVNODE` (section 11).
+- Win32 opens: after Sys_Dynamic_Device_Init, the VxD gets
+  `W32_DEVICEIOCONTROL` (23h [vmm.h]) with DIOC_OPEN on each open and
+  DIOC_CLOSEHANDLE on each close; when the count drops to zero it gets
+  Sys_Dynamic_Device_Exit and is unloaded [SDK-devio, MSDN-dynvxd].
+
+### 1.10 V86 and PM API of VXDLDR
+
+Reached through INT 2Fh AX=1684h, BX=0027h [DDK95: Protected-mode API
+Elements, RBIL INT 2F/AX=1684h/BX=0027h]. Function in AX (RBIL: EAX):
+- 0 = get version. DDK: version in DX [DDK95: Get VXDLDR Version]; RBIL:
+  carry clear, AX = 0, DH = major, DL = minor [RBIL #02666].
+- 1 = load device: DS:DX = file name. Carry clear on success; carry set
+  and AX = error code on failure [DDK95: Load Device]. RBIL adds that on
+  success AX = 0 and ES:DI = the loaded VxD's API entry point [RBIL
+  #02666].
+- 2 = unload device: BX (RBIL: EBX) = device id, or -1 with DS:DX = module
+  name [DDK95: Unload Device, RBIL #02666].
+- Any other function: carry set, AX = 0Bh [RBIL #02666].
+
+---
+
+## 2. V86MMGR (device id 6)
+
+### 2.1 Service list
+
+Device id 6 (`V86MMGR_DEVICE_ID` [vmm.h]). Service numbers are positions
+in the published table [v86mmgr.inc] (RBIL gives the same list [RBIL INT
+20 Vx=0006h]):
+
+0 V86MMGR_Get_Version, 1 Allocate_V86_Pages, 2 Set_EMS_XMS_Limits,
+3 Get_EMS_XMS_Limits, 4 Set_Mapping_Info (init only), 5 Get_Mapping_Info,
+6 Xlat_API, 7 Load_Client_Ptr, 8 Allocate_Buffer, 9 Free_Buffer,
+0Ah Get_Xlat_Buff_State, 0Bh Set_Xlat_Buff_State, 0Ch Get_VM_Flat_Sel,
+0Dh Map_Pages, 0Eh Free_Page_Map_Region, 0Fh LocalGlobalReg,
+10h GetPgStatus, 11h SetLocalA20 (init only), 12h ResetBasePages,
+13h SetAvailMapPgs (init only), 14h NoUMBInitCalls (init only),
+15h Get_EMS_XMS_Avail, 16h Toggle_HMA, 17h Dev_Init, 18h Alloc_UM_Page.
+
+### 2.2 V86MMGR_Get_Version
+
+No input. Output: AH = major, AL = minor, carry clear. Uses EAX and flags
+[DDK95: V86MMGR_Get_Version]. The Windows 98 value is **not documented**.
+
+### 2.3 The translation buffer
+
+- What it is: an area in V86 memory of a VM, used to pass data between
+  protected-mode callers and V86 code (MS-DOS, BIOS) [DDK95:
+  V86MMGR_Get_Xlat_Buff_State, V86MMGR_Allocate_Buffer]. The KB
+  separately describes a "global API translation buffer" placed in the
+  same address in every VM, sized in 4 KiB multiples from the minimum and
+  maximum that VxDs request with V86MMGR_Set_Mapping_Info, and claimed
+  with V86MMGR_Map_Pages / Free_Page_Map_Region; the per-VM buffer used
+  by Allocate_Buffer/Free_Buffer is the "local" one [KB Q92407].
+- **V86MMGR_Get_Xlat_Buff_State** [DDK95]: EBX = VM handle. Returns EAX
+  = V86 segment of the buffer (high word zero), ECX = number of unused
+  bytes, EDX = total size in bytes (at most 10000h). Uses EAX, ECX, EDX,
+  flags. "Always call this service to find the segment"; the buffer can
+  move, so callers must not cache size or location.
+- **V86MMGR_Set_Xlat_Buff_State** [DDK95]: EBX = VM handle ("any VM is
+  valid"), EAX = V86 segment of the new buffer (high word must be zero),
+  ECX = free bytes in it, EDX = total size (at most 10000h). No return
+  value. Intended for code that needs a private buffer: get the state,
+  set a new one, make the MS-DOS call, restore the old state.
+- **V86MMGR_Allocate_Buffer** [DDK95]: EBX = current VM (which must be in
+  protected mode), EBP = its client register structure, ECX = byte count,
+  carry set on entry to copy ECX bytes from FS:ESI into the buffer, carry
+  clear to only reserve. Returns carry clear on success, ECX = bytes
+  actually allocated (may be smaller than asked when copying, because
+  the copy must stay inside the FS segment limit), EDI = V86 address of
+  the buffer, segment in the high word. Buffers form a stack: "the last
+  buffer allocated must be the first buffer freed".
+- **V86MMGR_Free_Buffer** [DDK95]: same registers; ECX = the count that
+  Allocate_Buffer returned; carry set on entry to copy the buffer back to
+  FS:ESI before freeing. No return value.
+- **V86MMGR_Load_Client_Ptr** [DDK95]: EBX = current VM (in protected
+  mode), EBP = client registers, AH/AL = identifiers of the client
+  segment and offset register (offsets of those fields in the client
+  register structure). Returns FS:ESI = that client far pointer; for a
+  16-bit client the high word of ESI is cleared, for 32-bit or VxD
+  execution mode it is not.
+- **V86MMGR_Get_VM_Flat_Sel** [DDK95]: EBX = VM handle; returns EAX = a
+  writable selector whose base is the start of the VM's V86 address
+  space and whose limit is 11000h bytes (so the HMA is included). The
+  selector is in the VM's LDT and only valid while that VM runs.
+- **V86MMGR_Xlat_API**: a script interpreter whose script bytes are the
+  `Xlat_*` codes in [v86mmgr.inc] (Exec_Int 0, Fixed_Len 1, Var_Len 2,
+  Calc_Len 3, ASCIIZ 4, Jmp_To_Proc 5, Return_Ptr 6, Return_Seg 7,
+  ASCIIZ_InOut 8). Its exact register interface is **not documented** in
+  the sources consulted for this file.
+- RBIL lists a V86MMGR callout, INT 2Fh AX=1607h BX=0006h CX=0, by which
+  V86MMGR asks DOS-side software about the local A20 state [RBIL
+  INT 2F/AX=1607h/BX=0006h].
+
+---
+
+## 3. VMM semaphores
+
+### 3.1 Services and constants
+
+- Create_Semaphore, Destroy_Semaphore, Wait_Semaphore, Signal_Semaphore
+  are VMM services in the early part of the table; Signal_Semaphore_No_
+  Switch is a later one [vmm.h]. (Our kernel's service name table already
+  carries the Windows 98 numbering.)
+- The handle type is a DWORD (`VMM_SEMAPHORE` [vmm.h]).
+- Wait flags [vmm.h, "flags for Begin_Critical_Section, Enter_Mutex and
+  Wait_Semaphore"]: `BLOCK_SVC_INTS` 1, `BLOCK_SVC_IF_INTS_LOCKED` 2,
+  `BLOCK_ENABLE_INTS` 4, `BLOCK_POLL` 8, `BLOCK_THREAD_IDLE` 10h,
+  `BLOCK_FORCE_SVC_INTS` 20h.
+
+### 3.2 Create_Semaphore
+
+ECX = initial token count. Returns carry clear and EAX = handle, or carry
+set if the semaphore could not be created (memory). Uses EAX and flags
+[DDK31: Create_Semaphore]. The header's C wrapper turns carry-set into a
+handle of 0 [vmm.h, Create_Semaphore wrapper], so callers written in C
+test for 0: a failing Create must leave carry set (EAX content then does
+not matter to C callers).
+
+### 3.3 Destroy_Semaphore
+
+EAX = handle. No return value [DDK31: Destroy_Semaphore]. Behaviour when
+threads are still waiting, or for an invalid handle: **not documented**.
+
+### 3.4 Wait_Semaphore
+
+- EAX = handle, ECX = flags. No return value [DDK31, DDK95:
+  Wait_Semaphore].
+- Semantics: if the token count is greater than zero the service
+  decrements it and returns at once; otherwise the caller blocks until
+  another VM or thread signals the semaphore [DDK95: Wait_Semaphore].
+  The Windows 3.1 text describes the same thing with a separate "unblock
+  count": a wait returns at once if the unblock count is nonzero
+  (consuming one) or the token count is positive (consuming one), and
+  blocks otherwise [DDK31: Wait_Semaphore].
+- Flags [DDK95: Wait_Semaphore]:
+  - `BLOCK_SVC_INTS`: while blocked, events and simulated interrupts for
+    the blocked VM are still serviced; events only when the critical
+    section is free or owned by the blocked thread, unless
+    `BLOCK_FORCE_SVC_INTS` is also set.
+  - `BLOCK_SVC_IF_INTS_LOCKED`: service them even if the VM has
+    `VMStat_V86IntsLocked` set.
+  - `BLOCK_ENABLE_INTS`: force interrupts on in the VM while serviced;
+    only meaningful with one of the two flags above.
+  - `BLOCK_FORCE_SVC_INTS`: service events and simulated interrupts even
+    when the critical section is not available, taking and holding it
+    meanwhile; can deadlock if VMM or real-mode DOS resources are held:
+    "If in doubt, do not use this flag."
+  - `BLOCK_POLL`: do not switch away from the blocked VM unless a
+    higher-priority VM must run.
+  - `BLOCK_THREAD_IDLE`: the thread counts as idle while waiting.
+- Error reporting: none documented.
+
+### 3.5 Signal_Semaphore
+
+EAX = handle. No return value. Releases one blocked thread if any; the
+highest-priority waiter goes first regardless of waiting time; if it has
+higher priority than the caller and the VMM is not re-entered, the
+switch happens immediately. Returns with interrupts enabled [DDK95:
+Signal_Semaphore]. In the Windows 3.1 wording: increment the token
+count; if the new count is zero or less, increment the unblock count and
+schedule a wake-up for a blocked VM; otherwise return [DDK31:
+Signal_Semaphore].
+
+### 3.6 Signal_Semaphore_No_Switch
+
+EAX = handle. No return value. Like Signal_Semaphore (one waiter
+released, highest priority first) but it "never causes an immediate
+context switch": released threads run the next time events are serviced.
+It preserves the interrupt flag: if interrupts were disabled on entry
+they are still disabled on return [DDK95: Signal_Semaphore_No_Switch].
+This is the variant that may be called where interrupts must stay off
+(IOS even exports its own wrapper, `IOS_Signal_Semaphore_No_Switch`
+[ios.h]).
+
+### 3.7 Invariant implied by the above
+
+Taken together, the count behaves as a classical counting semaphore:
+the number of successful returns from Wait never exceeds the initial
+count plus the number of Signals, and a Signal with no waiter is not lost
+(it lets a later Wait pass) [DDK31: Wait_Semaphore, Signal_Semaphore].
+
+---
+
+## 4. _GetPhysPageInfo and the temporary V86 data area
+
+### 4.1 _GetPhysPageInfo
+
+- C calling convention: arguments first physical page number, number of
+  pages, flags (must be 0) [DDK95: _GetPhysPageInfo].
+- Returns in EAX: `PHYSINFO_NONE` 0 (none of the pages exist),
+  `PHYSINFO_SOME` 1, `PHYSINFO_ALL` 2 [DDK95: _GetPhysPageInfo, vmm.h].
+- "Exist" means the pages "exist and are recognized by the memory
+  manager" [DDK95: About Free Physical Page Management]; the purpose is to
+  let a VxD avoid handing the memory manager pages it already controls.
+- Uses EAX, ECX, EDX, flags. Available after initialisation too; being
+  pageable, a call after initialisation may block [DDK95:
+  _GetPhysPageInfo].
+- Whether ROM, adapter space (A0000h-FFFFFh) or memory-mapped device
+  space count as existing: **not documented**.
+
+### 4.2 _Allocate_Temp_V86_Data_Area
+
+- C call with two arguments: number of bytes, flags. The DDK says flags
+  must be 0 [DDK95: _Allocate_Temp_V86_Data_Area]; the Windows 95 header
+  defines one flag, `TVDANeedTilInitComplete` = 1 [vmm.h], whose
+  behaviour is **not documented** (its name suggests "the block is needed
+  until Init_Complete").
+- Returns EAX = ring-0 linear address of the block, or 0 on failure. Uses
+  EAX, ECX, EDX, flags.
+- The block is for the exclusive use of the caller, paragraph aligned,
+  zero filled, and meant as a buffer for DOS or BIOS calls made with
+  Simulate_Int inside a nested execution block. Only one temporary block
+  can exist at a time: a second request while one is allocated fails. It
+  should be freed as soon as possible [DDK95:
+  _Allocate_Temp_V86_Data_Area].
+- Being "V86 data", the block lies inside the V86 address space, so its
+  linear address divided by 16 is a usable real-mode segment; this is
+  implied by its stated purpose, not stated in words.
+- Available only during system initialisation [DDK95:
+  _Allocate_Temp_V86_Data_Area]; not available to dynamic VxDs [DDK95:
+  Limitations of Dynamically Loadable VxDs]. The exact first and last
+  control message during which it may be called is **not documented**.
+
+### 4.3 _Free_Temp_V86_Data_Area
+
+No arguments. Returns EAX nonzero if the block was freed, 0 on error
+(for example, nothing allocated). Uses EAX, ECX, EDX, flags. Only during
+initialisation. After the call the old address is invalid [DDK95:
+_Free_Temp_V86_Data_Area].
+
+### 4.4 Interaction with _Allocate_Global_V86_Data_Area
+
+_Allocate_Global_V86_Data_Area "cannot be called while a temporary
+block ... is still allocated" [DDK95: _Allocate_Global_V86_Data_Area,
+_Free_Temp_V86_Data_Area]. This suggests the temporary block is taken
+from the same place global V86 data is carved from (the free area at the
+top of the V86 low memory), but that is **not documented** explicitly.
+
+---
+
+## 5. What IOS and VCACHE expect, as far as public sources say
+
+### 5.1 Identities
+
+- IOS: device id 10h (`IOS_Device_ID`, the same as `BLOCKDEV_DEVICE_ID`
+  [ios.h, vmm.h]). Its version constants are 3.0Ah [ios.h].
+- VCACHE: the published header gives device id **48Bh**
+  (`VCache_Device_ID` [vcache.h]); RBIL agrees [RBIL INT 20 Vx=048Bh].
+  In vmm.h id 48h belongs to `PERF_DEVICE_ID`. (The request that led to
+  this file said "48h"; the published id is 48Bh.)
+
+### 5.2 IOS: documented dependencies
+
+- IOS is a required system VxD that loads and initialises protected-mode
+  block drivers and routes their I/O [DDK95: About Input and Output
+  Supervisor, Win95-blockio]. It is initialised before its clients
+  (APIX, *INT13) [Win95-blockio].
+- It loads drivers through the VxD loader ("VXDLDR_LoadDriver" in the
+  page, evidently VXDLDR_LoadDevice) and reads the driver's DRP from the
+  returned DDB's `DDB_Reference_Data` [DDK95: Device Driver Loading]. So
+  **IOS needs VXDLDR** with a working LoadDevice that returns the real
+  DDB.
+- Drivers live in `SYSTEM\IOSUBSYS`: `.PDR` port drivers, `.MPD` SCSI
+  miniports, `.VXD` value-added drivers. When IOS loads a port driver it
+  loads and initialises it, then loads every `.VXD` in that directory not
+  yet loaded and sends Sys_Dynamic_Device_Init to each new one (and
+  AEP_CONFIG_DCB to ones already loaded) [DDK95: Device Driver Loading].
+  IOS sends the Sys_Dynamic_Device_Init itself; this matches the
+  "flags = 0" path of LoadDevice (section 1.3), although the page does
+  not name the flag.
+- A port driver registers during Sys_Dynamic_Device_Init by calling
+  IOS_Register with its DRP and checks `DRP_reg_result` [DDK95: Driver
+  Initialization and Registration]. A port driver that finds no hardware
+  is unloaded [DDK95: Device Driver Loading].
+- Port and miniport loading is triggered by Configuration Manager after
+  detection [DDK95: Device Driver Loading]; IOS is one of the
+  configuration manager's device loaders (`*IOS` appears as the loader in
+  the registry for SCSI miniports [Win95-static]).
+- IOS takes over real-mode block drivers only when it knows it is safe:
+  the safe driver list `IOS.INI` names DOS drivers and TSRs that may be
+  replaced, with qualifiers do_not_care, must_chain, must_not_chain,
+  non_disk, monolithic, and a `[CDUnsafe]` section. With must_chain, I/O
+  goes through the real-mode mapper to the end of the INT 13h chain; with
+  must_not_chain the mapper is not used [RK95-devices]. IOS "issues
+  INT 25 calls to all logical volumes" to see whether each is served by
+  INT 13h, ASPI or CAM, and writes `IOS.LOG` when it cannot use a
+  protected-mode driver [RK95-devices]. So **IOS expects DOS to be
+  callable** (nested V86 execution of INT 25h and INT 13h) during its
+  initialisation.
+- The real-mode mapper is part of IOS and forwards protected-mode
+  requests to DOS drivers that have no protected-mode replacement; all
+  such I/O is serialised [Win95-blockio].
+- IOS uses VMM semaphores (it exports `IOS_Signal_Semaphore_No_Switch`
+  [ios.h]); what it waits on, and with which flags: **not documented**.
+- What IOS reads from IO.SYS or the DOS kernel (lists of drivers, INT 13h
+  hook points): **not documented** in Microsoft sources. RBIL has only
+  partial, unverified entries:
+  - INT 2Fh AX=1690h, "MS-DOS 7 kernel - GET/SET ???": ES:BX in, ES:BX
+    out points to data whose first dword "appears to list the installed
+    drivers" and whose second dword stores the value passed in [RBIL
+    #02722]. Who calls it is not stated.
+  - INT 2Fh AX=1612h: returns ES:BX to DOS 7 kernel data, "called by
+    VTD.VXD"; one item vectors through an INT 13h hook in the IO.SYS
+    segment [RBIL #02641].
+  - INT 2Fh AH=13h, "set disk interrupt handler": IO.SYS keeps its own
+    INT 13h pointer that DOS block drivers call [RBIL INT 2F/AH=13h].
+  - INT 2Fh AX=1684h BX=0010h, IOS API entry point: functions 0-3 with
+    only partly known meaning, all returning AX = 0 and carry clear on
+    success, AX = FFFFh and carry set on error [RBIL #02654].
+  - INT 2Fh AX=1607h BX=0010h: the Windows 3.1 BLOCKDEV callout for
+    FastDisk compatibility tests (CX = 1, 2, 3) [RBIL INT 2F/AX=1607h/
+    BX=0010h].
+  Anything beyond these entries is **not documented**.
+- Registry: IOS and port drivers find their configuration through the
+  registry and Configuration Manager [DDK95: Device Driver Loading,
+  RK95-devices]; registry access exists in protected mode for VxDs
+  [DDK95: New Services in the VMM32 Real Mode Loader].
+
+### 5.3 VCACHE: documented dependencies
+
+- Services (order from [vcache.h]): VCache_Get_Version (returns EAX =
+  version, EBX = options, carry clear), VCache_Register, GetSize,
+  CheckAvail, FindBlock, FreeBlock, MakeMRU, Hold, Unhold, Enum,
+  TestHandle, VerifySums, RecalcSums, TestHold, GetStats, Deregister,
+  AdjustMinimum, SwapBuffers, RelinquishPage, UseThisPage, and the
+  lookup-cache services _VCache_CreateLookupCache, _CloseLookupCache,
+  _DeleteLookupCache, _Lookup, _UpdateLookup.
+- `VCache_Register` "may only be called during DEVICE_INIT" [vcache.h]:
+  file systems register with VCACHE in Device_Init, so VCACHE must be a
+  static VxD that has itself initialised before them.
+- VCACHE trades pages with the memory manager: VCache_RelinquishPage and
+  VCache_UseThisPage are "services to be used by the memory manager
+  only" [vcache.h]. So the Windows VMM calls into VCACHE to take pages
+  back and to give it pages; a VMM that never calls them is merely not
+  using that path (VCACHE is documented to keep working with what it has;
+  how it gets its initial pages is **not documented**).
+- Cache buffers are one page each (`VCACHE_BUFSIZE` 4096 [vcache.h]).
+- At start VCACHE sets its maximum cache size from the installed RAM and
+  reserves linear address space for that maximum in the system arena
+  (C0000000h-FFFFFFFFh), internally limited to 800 MB; `MaxFileCache=`
+  in the `[vcache]` section of SYSTEM.INI, in KiB, limits it [KB
+  Q253912]. So VCACHE expects the VMM to report the amount of RAM and to
+  allow large reservations of system address space.
+- The lookup cache keeps data in locked memory and saves it to the
+  registry in the background [vcache.h, DDK95: Lookup Cache Services]:
+  VCACHE expects registry services.
+- What VCACHE expects from DOS: **not documented**.
+
+---
+
+## 6. Notes for our kernel (sections 1 to 5)
+
+The kernel runs VxD code in ring 0 on one CPU with no preemptive kernel
+threads: a VxD service runs to completion, and only hardware interrupts,
+VMM events and the scheduler's switch between VMs interleave with it.
+The items below describe behaviour; they do not prescribe code.
+
+### 6.1 VXDLDR
+
+1. Provide device 27h as a built-in device with the eighteen services of
+   1.1. The register-call services return with carry as described; the
+   PELDR services may stay unimplemented (logged, returning 0 or
+   `PELDR_ERR_*` failure values from [vxdldr.h]) until a driver needs
+   them (our choice).
+2. Get_Version: return a fixed version in AX, carry clear. 4.0 is a
+   reasonable value (our choice; the real value is not documented).
+3. LoadDevice:
+   - Resolve the file name (our choice, since the order is not
+     documented): a name with a drive or a backslash is used as given;
+     a bare name is tried in the current directory of the system VM,
+     then in the Windows SYSTEM directory, then SYSTEM\VMM32, then
+     SYSTEM\IOSUBSYS. A file that cannot be opened gives error 3, a read
+     failure error 4, an image that is not a dynamic LE VxD error 6, no
+     memory error 1.
+   - If a device loaded through VXDLDR with the same module name is
+     already loaded, do not load it again: increment its load count and
+     return its DDB and handle with carry clear, sending no second
+     initialisation message (our choice, following "loaded into memory
+     only once" and the reference-count comment).
+   - If the new image's DDB names a device id other than the undefined
+     id that is already taken by another device (static, built-in or
+     dynamic), fail with error 5 (our choice).
+   - Otherwise load and relocate the image, create its DeviceInfo
+     (load count 1, the DDB, the id, the module name from the LE header,
+     the object list), link it at the head or tail of the list, make its
+     services reachable for INT 20h dynalinks, and:
+     - with `VXDLDR_INIT_DEVICE`: send Sys_Dynamic_Device_Init; on carry
+       set, remove the device again and return error 7; on success
+       return carry clear, EAX = DDB, EDX = DeviceInfo;
+     - with flags 0: send nothing; return EAX = DDB, EDX = DeviceInfo
+       and mark the device "initialisation pending" until
+       DevInitSucceeded or DevInitFailed.
+   - Never send Sys_Critical_Init, Device_Init or Init_Complete to a
+     device loaded this way.
+4. DevInitSucceeded: clear the pending mark, carry clear. DevInitFailed:
+   remove the device (no Sys_Dynamic_Device_Exit, since it never
+   initialised; our choice), carry clear. An unknown handle: carry set,
+   EAX = 8.
+5. UnloadDevice / UnloadMe: find the device by id, or by module name
+   when BX is FFFFh or 0. Not found: error 8. If its load count is above
+   one, decrement it and return success (our choice). Otherwise send
+   Sys_Dynamic_Device_Exit; carry set means refused (error 7, device
+   stays). Then unlink and free it. A dynamic device whose DDB declares a
+   service table cannot be unloaded: error 9 (our choice of check). For
+   UnloadMe the actual freeing must wait until the calling code has
+   returned (for example, from an event); our choice.
+6. GetDeviceList: EAX = first DeviceInfo or 0. Keep the DeviceInfo
+   records in the packed layout of [vxdldr.inc] (our choice: assembler
+   callers, which IOS-style drivers are, see that layout; the choice
+   should be revisited if a C driver is seen reading the list).
+7. Run VXDLDR_Notify through the normal Hook_Device_Service mechanism:
+   the loader calls its own service 15 (so hooks see it) with
+   EAX = `VXDLDR_NOTIFY_OBJECTLOAD` after each object is loaded and
+   `VXDLDR_NOTIFY_OBJECTUNLOAD` before each object is freed, with the
+   registers of 1.8 (our choice of timing).
+8. The V86/PM API (INT 2Fh AX=1684h BX=27h) maps functions 0, 1, 2 to the
+   same operations; unknown function: carry set, AX = 0Bh.
+
+### 6.2 V86MMGR
+
+1. Provide device 6 as a built-in device. Get_Version: AH = 4, AL = 0,
+   carry clear (our choice).
+2. Keep, per VM, one translation buffer in that VM's V86 memory below
+   1 MiB (a few KiB are enough; at most 64 KiB), with a "free bytes"
+   counter. Get_Xlat_Buff_State reports segment, free bytes and size;
+   Set_Xlat_Buff_State replaces the three values for that VM without
+   checking them.
+3. Allocate_Buffer/Free_Buffer use the buffer as a stack from its start,
+   copying to and from FS:ESI when carry is set on entry, and report the
+   V86 address in EDI as segment:offset. Requests that do not fit fail
+   with carry set.
+4. Load_Client_Ptr and Get_VM_Flat_Sel only need to be implemented when
+   a driver links to them; the kernel logs unimplemented services by name
+   already.
+
+### 6.3 Semaphores
+
+1. A semaphore is a small object holding a signed token count (and, if
+   the kernel ever gets kernel threads, a list of waiters). Create fails
+   with carry set only when memory runs out. Destroy frees it; destroying
+   an unknown handle is ignored (our choice).
+2. Signal and Signal_No_Switch increment the count. Signal_No_Switch
+   leaves the interrupt flag as it was; Signal may return with interrupts
+   enabled. Neither ever switches away from the caller in our kernel.
+3. Wait with a positive count decrements it and returns at once. This is
+   the only case most drivers hit during initialisation (a semaphore
+   created with count 1 used as a lock, or a completion semaphore that
+   has already been signalled).
+4. Wait with a count of zero or less cannot suspend a ring-0 thread in a
+   single-threaded VMM. It must still not return before a Signal has
+   arrived, because a completion that has not happened would then be
+   treated as done. The behaviour is therefore:
+   - the waiter polls: it enables interrupts if `BLOCK_ENABLE_INTS` is
+     given or the caller had them enabled, and repeatedly lets pending
+     hardware interrupts run and processes pending global events and
+     the events of the current VM (and, with `BLOCK_SVC_INTS`, simulated
+     interrupts into the current VM), until the count has been raised by
+     a Signal from an interrupt handler or event; it then consumes one
+     token and returns with the caller's interrupt state restored;
+   - if nothing that could signal is pending or possible (no interrupt
+     source armed, no event queued) the wait is a deadlock: log the
+     semaphore handle and the caller's return address, and stop the
+     system with a clear message rather than return (our choice);
+   - a wait with interrupts disabled and none of the BLOCK_SVC flags can
+     only be satisfied by a Signal already made; otherwise it is the
+     same deadlock.
+5. Error reporting: none to the caller (no service returns an error
+   except Create).
+
+### 6.4 _GetPhysPageInfo, temporary V86 data area
+
+1. _GetPhysPageInfo: count, over the range, the pages that are RAM known
+   to the kernel's frame allocator (in use or free); return 2 if all are,
+   0 if none, 1 otherwise. ROM, adapter and device ranges count as
+   "not existing" (our choice). Nonzero flags: treat as 0.
+2. _Allocate_Temp_V86_Data_Area: allowed from Sys_Critical_Init until
+   Init_Complete has been delivered to all devices (our choice of
+   window), only by static VxDs. Take a paragraph-aligned zeroed block in
+   the system VM's V86 memory (below 1 MiB, reachable as segment:0) of
+   the requested size; return its linear address, which in our kernel
+   must be the address at which the system VM's V86 memory is visible to
+   ring-0 code while that VM is current. Refuse (return 0) when a block
+   is already allocated, when no space is left, or outside the allowed
+   window. Accept the flag value 1 as if it were 0.
+3. _Free_Temp_V86_Data_Area: release the block and return 1; return 0
+   when none is allocated.
+4. _Allocate_Global_V86_Data_Area must fail while a temporary block is
+   allocated.
+
+### 6.5 Hosting IOS and VCACHE
+
+These are consequences of section 5, stated as requirements on our
+kernel if IOS.VXD and VCACHE.VXD are ever to be loaded:
+
+1. VXDLDR (6.1) with the flags-0 path, real DDBs and correct
+   Sys_Dynamic_Device_Init delivery, and file lookup that finds
+   `SYSTEM\IOSUBSYS\*.PDR`, `*.MPD`, `*.VXD`.
+2. Configuration Manager able to name `*IOS` as a device loader and to
+   request port-driver loads (section 11 describes our CONFIGMG).
+3. Nested V86 execution of INT 13h and INT 25h in the system VM during
+   initialisation (already present: Begin/End_Nest_Exec, Exec_Int).
+4. Semaphores per 6.3, including Signal_Semaphore_No_Switch at interrupt
+   time.
+5. Registry read access for VxDs.
+6. For VCACHE: a static load before the file systems, Device_Init
+   delivered in init order, and the ability to reserve large ranges of
+   system linear address space.
+7. Unknown INT 2Fh functions from the IOS/VCACHE side (AX=1690h, 1612h,
+   etc.) are DOS functions: they go to DOS in V86 mode like any other
+   INT 2Fh. The kernel must not invent answers for them.
+
+---
+
+## 7. I/O port trapping: local and global
+
+### 7.1 What the sources say
+
+- Install_IO_Handler: ESI = callback, EDX = port. Installs the callback
+  and enables trapping of that port; carry set if a callback already
+  exists for the port or the system limit is reached. "Only one procedure
+  may be installed for a given port." Since Windows 95 it may be called
+  after initialisation. The callback gets EBX = current VM, ECX = I/O
+  type, EDX = port, EBP = client registers, EAX = output data (input:
+  callback returns data in EAX) [DDK95: Install_IO_Handler].
+- Mechanism: the VMM sets the port's bit in the I/O permission map so
+  that an access by a VM faults into the VMM, which calls the callback
+  [DDK95: About I/O Trapping]. Ports nobody trapped are free: "The IOPM is
+  clear when the VMM is initialized", so any port is accessible unless a
+  VxD traps it [KB Q100947].
+- Per-VM state: there is one TSS; "When a VM switch occurs, the TSS IOPM
+  is updated to reflect the local IOPM of the incoming VM" [KB Q100947].
+  Each VM therefore has its own trapping state per port.
+- Enable_Global_Trapping / Disable_Global_Trapping (EDX = port): turn
+  trapping on/off for the port **in every VM**; "the system applies the
+  current global trapping state to each new virtual machine as it's
+  created"; global trapping is on by default for a port that has a
+  handler [DDK95: Enable_Global_Trapping, Disable_Global_Trapping].
+- Enable_Local_Trapping / Disable_Local_Trapping (EBX = VM, EDX = port):
+  turn trapping on/off for that VM only [DDK95: Enable_Local_Trapping,
+  Disable_Local_Trapping].
+- All four may only be used for a port whose handler was installed (with
+  Install_IO_Handler or Install_Mult_IO_Handlers), and a VxD must not
+  change the trapping state of a port another VxD owns. None returns a
+  value. [DDK95, same pages.]
+- Whether the calls nest (counts) or are plain on/off switches, and
+  whether a later global call overrides earlier local calls for VMs that
+  already exist: **not documented**. (The plain reading of "in every
+  virtual machine" is that a global call sets the state of every
+  existing VM.)
+- Behaviour for a port without a handler: **not documented** beyond
+  "must not be used".
+
+### 7.2 Notes for our kernel
+
+1. Keep one trapping bit per (VM, port) for every port that has a
+   handler; the hardware IOPM of the running VM is built from that VM's
+   bits on every switch to it (or kept per VM and swapped).
+2. Install_IO_Handler sets the bit in every existing VM and records that
+   new VMs start with it set.
+3. Global enable/disable set or clear the bit in all existing VMs and
+   change the default for VMs created later. Local enable/disable change
+   only the given VM. All are plain switches, not counters (our choice).
+4. A change to the running VM's bit must take effect immediately (update
+   the live IOPM), not only at the next VM switch.
+5. A call for a port without a handler is ignored and logged (our
+   choice), so a driver bug cannot untrap a port the kernel itself
+   virtualises.
+6. A port that is not trapped in a VM is accessed directly by that VM,
+   with no callback.
+
+---
+
+## 8. VPICD: IRQs that no VxD has virtualised
+
+### 8.1 What the sources say
+
+- VPICD installs a default handler for every IRQ at initialisation;
+  default handling stops for an IRQ as soon as some VxD virtualises it,
+  and that VxD then decides where interrupts go [DDK95: Default Interrupt
+  Handling].
+- **Global IRQ**: one that is unmasked when Windows starts. A global
+  interrupt "will always be reflected into the currently executing
+  virtual machine", and any VM may mask or unmask it [DDK95: Default
+  Interrupt Handling]. The reason: a DOS driver or TSR loaded before
+  Windows exists in every VM's address space, so whichever VM runs can
+  handle it [KB Q68250].
+- **Owned IRQ**: one that is masked when Windows starts becomes owned by
+  the VM that unmasks it; all its interrupts then go to that VM. If a
+  second VM tries to unmask an owned IRQ, that VM is terminated (Windows
+  may suggest restarting) [DDK95: Default Interrupt Handling]. When a
+  handler installed in one VM after Windows started must run while
+  another VM is executing, Windows switches to the owning VM to deliver
+  it [KB Q68250].
+- `VPICD_Force_Default_Owner` (EAX = IRQ, EBX = VM or 0) lets a VxD set
+  the owner of a non-virtualised IRQ, or make it global with VM = 0.
+  High-word flags: `VPICD_FDO_NO_CONTENTION` 10000h (do not report
+  contention to the user), `VPICD_FDO_FAVOR_FOCUS` 20000h (deliver to the
+  focus VM rather than the current VM when the critical section is not
+  owned). Carry set if the IRQ is virtualised or invalid [DDK95:
+  VPICD_Force_Default_Owner, vpicd.h].
+- When ownership of an owned IRQ ends (when the owner masks it again,
+  when the owner VM is destroyed): **not documented**.
+- What happens to an owned IRQ's interrupt that arrives while the owner
+  VM has the IRQ masked or interrupts disabled: **not documented**
+  beyond the general rule of 9.1 that a request waits until the VM can
+  take it.
+
+### 8.2 Notes for our kernel
+
+1. At start, record which IRQs were unmasked in the real PIC: those are
+   global; the rest are unowned.
+2. A global IRQ is delivered to the VM that is running when it arrives
+   (or to VM 1, the system VM, if the CPU was in the kernel; our choice).
+3. When a VM that is not the owner unmasks an unowned IRQ at its virtual
+   PIC, that VM becomes the owner, and the IRQ is physically unmasked.
+   Interrupts of an owned IRQ go to the owner, even when another VM is
+   running (the owner gets the request set and is scheduled soon).
+4. A second VM unmasking an owned IRQ is contention. Windows terminates
+   that VM; terminating a DOS box is harsh in our setting, so our choice
+   is to refuse the unmask for the second VM (its virtual mask bit stays
+   set) and log it.
+5. Ownership ends (our choice, because not documented) when the owner VM
+   is destroyed, and when the owner masks the IRQ again at its virtual
+   PIC and has no request pending for it. The IRQ then returns to the
+   unowned state and is physically masked.
+6. A DOS program in a DOS box that hooks the vector itself and unmasks
+   the IRQ (a game driving a Sound Blaster) is exactly case 3: the DOS
+   box becomes the owner and receives every interrupt of that IRQ, which
+   is what the program expects.
+7. Once a VxD virtualises the IRQ, none of this applies to it.
+
+---
+
+## 9. The extended BIOS data area in a multi-VM system
+
+### 9.1 What the sources say
+
+- The EBDA's segment is stored in the BIOS data area word at
+  0040h:000Eh on PS/2 and newer BIOSes; its first byte is its length in
+  KiB. The IBM layout includes the POST error log, the pointing-device
+  driver entry point and flags, and saved INT 07h vector; AMI and
+  Phoenix layouts differ [RBIL MEM 0040h:000Eh, Tables M0001 ff.].
+  The pointing-device (PS/2 mouse) BIOS keeps its state there [RBIL
+  same entry].
+- The BIOS usually lowers the conventional memory size (BDA 0040h:0013h,
+  the INT 12h value) to sit below the EBDA. Memory hidden this way is not
+  mapped into VMs by Windows; a VxD is needed to map it into VMs, which
+  the DDK's EBIOS sample does with _PhysIntoV86 and
+  _Assign_Device_V86_Pages [KB Q83726]. The DDK sample list describes
+  EBIOS as "the Extended BIOS virtual device driver, for machines such as
+  the PS/2" [DDK95: BASE (samples)]; device id 12h is `EBIOS_DEVICE_ID`
+  [vmm.h].
+- Instance data: memory that global code uses but that needs a copy per
+  VM is marked at initialisation as instance data; each VM gets its own
+  copy, which starts as a copy of a snapshot taken at Windows start,
+  swapped on VM switches; instanced pages often mix global and instanced
+  bytes [KB Q90796].
+- Whether Windows maps the EBDA as global (the same physical pages in
+  every VM) or as instanced: **not documented**. The KB text implies
+  "global" for the EBIOS approach (mapping the physical pages into VMs),
+  but does not say so.
+- Recorded in this tree (observed, `docs/PLAN.md`, step 3 fixes): the
+  page holding the EBDA is private to each VM in our kernel, because
+  COMMAND.COM was seen keeping per-VM state there; the EBDA bytes are
+  carried across VM switches.
+
+### 9.2 Notes for our kernel
+
+1. The EBDA belongs to the BIOS, and the BIOS runs in every VM: the
+   pointing-device state, keyboard/mouse callbacks and other BIOS state
+   in it must stay consistent with the single physical device. That
+   argues for the EBDA bytes being the same in every VM.
+2. When the kernel gives each VM a private copy of the page (or pages)
+   at the top of conventional memory that contain the EBDA (needed
+   because DOS-side software in a VM keeps its own data in the rest of
+   that page), then:
+   - the bytes that belong to the EBDA (from segment × 16 for "length in
+     KiB" × 1024 bytes, from the BDA pointer and the EBDA's first byte)
+     must be copied from the outgoing VM's page to the incoming VM's
+     page on every VM switch, so that every VM sees the latest BIOS
+     state; the rest of the page stays private;
+   - the copy must also be made before the kernel itself calls the BIOS
+     on behalf of a VM other than the one whose page is mapped;
+   - the BDA word 0040h:000Eh must point to the same segment in every
+     VM, and the INT 12h memory size must not be raised above the EBDA
+     in any VM;
+   - a new VM starts with the current EBDA contents.
+3. If the EBDA does not share a page with anything that a VM writes,
+   the simpler correct choice is to map the same physical pages in every
+   VM (global, as with EBIOS).
+
+---
+
+## 10. Virtual PIC delivery order
+
+### 10.1 What a real 8259A does [8259A]
+
+- Each of the eight inputs has a bit in the Interrupt Request Register
+  (IRR), the In-Service Register (ISR) and the Interrupt Mask Register
+  (IMR). In edge-triggered mode a rising edge sets the IRR bit; repeated
+  edges before acknowledgement are not counted (one bit).
+- Fully nested mode (the PC default): IR0 has the highest priority, IR7
+  the lowest. The PIC raises INT to the CPU only for the highest-priority
+  unmasked request whose priority is higher than every bit currently set
+  in the ISR. On acknowledge it sets that ISR bit and clears the IRR bit.
+- A request of equal or lower priority than an in-service one waits
+  until an EOI clears the in-service bit; a higher-priority request can
+  interrupt the running handler if the CPU has interrupts enabled.
+- A non-specific EOI clears the highest-priority ISR bit; a specific EOI
+  clears the named one.
+- In the PC/AT cascade the slave sits on master IR2, so the overall order
+  is IRQ 0, 1, 8-15, 3-7. The slave's request reaches the CPU only
+  through master IR2; both PICs need an EOI for a slave interrupt.
+- Special mask mode and rotating priority exist but are not used by the
+  standard PC BIOS.
+- Consequence: with strict priority a frequently requesting
+  high-priority input (the timer) can delay lower inputs, but never
+  starves them on real hardware as long as each timer interrupt is
+  acknowledged and EOI'd before the next edge arrives, because at most
+  one request per line is ever pending.
+
+### 10.2 What VPICD documents
+
+- VPICD_Set_Int_Request (EAX = IRQ handle, EBX = VM) sets a virtual
+  request; the interrupt is simulated at once or later. It is not
+  simulated immediately if the VM has interrupts disabled, has masked
+  the IRQ, has a higher-priority virtual IRQ in service, or is suspended
+  or cannot run. The virtual PIC is level triggered: after a virtual EOI
+  another interrupt is simulated immediately unless the request was
+  cleared with VPICD_Clear_Int_Request; clearing before simulation
+  prevents it [DDK31: VPICD_Set_Int_Request].
+- VID_Virt_Int_Proc is called when the simulated interrupt starts; from
+  then on the request can no longer be cancelled. VID_IRET_Proc marks the
+  end; VID_EOI_Proc and VID_Mask_Change_Proc report EOIs and mask
+  changes. Callbacks run with interrupts disabled [DDK95: Virtualized IRQ
+  Callback Procedures, VID_Virt_Int_Proc].
+- How VPICD orders several pending virtual requests of one VM: **not
+  documented** beyond "a higher-priority virtual IRQ in service" blocks
+  lower ones, i.e. the 8259 nested rule.
+- How missed timer ticks are delivered: **not documented** in the VPICD
+  pages consulted.
+
+### 10.3 Notes for our kernel
+
+1. Per VM, keep a virtual IRR, ISR and IMR per line, with the PC
+   priority order IRQ 0, 1, 8-15, 3-7.
+2. A delivery opportunity exists when the VM is about to run with its
+   virtual interrupt flag set. At each one, pick the highest-priority
+   line that has a request, is not masked, and is higher than every line
+   in service; set its ISR bit, clear its IRR bit (edge sources) and
+   simulate the interrupt. Only one interrupt is simulated per
+   opportunity; the next one waits until the VM runs again with
+   interrupts enabled (so a handler that enables interrupts can be
+   nested by a higher line, as on hardware).
+3. A virtual EOI clears the ISR bit (highest for non-specific) and
+   immediately re-evaluates; for a VxD-requested (level) line whose
+   request is still set, the next interrupt of that line becomes
+   eligible at once, as documented.
+4. A line has one request bit, never a counter. Sources that produce
+   more events than the VM consumes (timer ticks missed while the VM was
+   not running) must not be presented as a burst on one line: the timer
+   device may keep a count of owed ticks, but it raises the timer request
+   only when the previous tick has been EOI'd and, before raising it
+   again, lets the priority logic consider other pending lines (our
+   choice). This keeps the timer from starving the keyboard or a
+   VxD-requested IRQ, while every owed tick is still delivered.
+5. A request for a masked line stays pending (IRR set) and is delivered
+   when the VM unmasks it; a request cleared before delivery is dropped.
+
+---
+
+## 11. CONFIGMG and Plug and Play for a legacy Sound Blaster
+
+### 11.1 What the sources say
+
+- Registry and INF: a device's INF writes the device loader and driver
+  into the device's software key with AddReg lines. With Configuration
+  Manager as device loader: `DevLoader` = `*CONFIGMG` and the driver
+  value names the VxD; a dynamic VxD is given with extension
+  (`MYDEVICE.VXD`), a static one with a leading asterisk and no
+  extension (`*MYDEVICE`). "DevLoaders other than Configuration Manager
+  may have different .inf driver name format requirements" [KB Q180578,
+  KB Q140731]. Those KB articles call the driver value `DeviceDriver`.
+- MMDEVLDR (device id 44Ah: `Multimedia_OEM_ID` 440h + 10 [mmdevldr.h])
+  is a device loader for multimedia devices ("The main include file for
+  the DevLoader" [mmdevldr.h]). Its services: MMDEVLDR_Register_Device_
+  Driver (EAX = devnode, EBX = config handler, ECX = reference data),
+  SetDevicePresence, Set/Get/Remove/AddEnvironmentString [mmdevldr.h].
+  The registry value names that a Windows 98 audio INF writes when it
+  names MMDEVLDR as loader: **not documented** in the sources consulted.
+- Device loaders: a static VxD declares itself a device loader with
+  CONFIGMG_Register_DevLoader; loaders load enumerators and drivers with
+  CONFIGMG_Load_DLVxD and read DDBs with CONFIGMG_Get_DDBs [DDK95:
+  Device Loader Services and Messages].
+- PNP_NEW_DEVNODE (22h): "Configuration manager or a devloader is
+  telling a DLVxD that a new devnode has been created. EBX is the handle
+  of the new devnode and EDX is the load type". It is a C-style system
+  control call: the return value in EAX is a CR_* code, and carry must be
+  set whenever that code is not CR_SUCCESS [vmm.h]. Load types
+  [configmg.h]: `DLVXD_LOAD_ENUMERATOR` 0, `DLVXD_LOAD_DEVLOADER` 1,
+  `DLVXD_LOAD_DRIVER` 2. Configuration Manager itself sends only
+  DEVLOADER; the default device loaders load enumerators and drivers
+  with ENUMERATOR and DRIVER [configmg.h, comment before the DLVXD
+  constants]. A dynamic VxD is loaded "when there is a DEVLOADER=...
+  line in the registry, or when someone calls CM_Load_Device"
+  [configmg.h].
+- So for `DevLoader=*CONFIGMG`, `DeviceDriver=X.VXD`: CONFIGMG is the
+  default loader and X.VXD gets PNP_NEW_DEVNODE with
+  `DLVXD_LOAD_DRIVER`. For a separate loader VxD, the loader gets
+  `DLVXD_LOAD_DEVLOADER` and then loads the driver itself. Which load
+  type MMDEVLDR passes on to the audio driver it loads: **not
+  documented**.
+- The driver then registers a configuration handler with
+  CONFIGMG_Register_Device_Driver (flags `CM_REGISTER_DEVICE_DRIVER_
+  STATIC` 0, `_DISABLEABLE` 1, `_REMOVABLE` 2 [configmg.h]) to receive
+  CONFIG_* calls [KB Q140731]. The handler is called with (function,
+  subfunction, devnode to, devnode about, reference data, flags)
+  [configmg.h].
+- CONFIG_* function codes [configmg.h]: FILTER 0, START 1, STOP 2,
+  TEST 3, REMOVE 4, ENUMERATE 5, SETUP 6, CALLBACK 7, APM 8,
+  TEST_FAILED 9, TEST_SUCCEEDED 0Ah, VERIFY_DEVICE 0Bh, PREREMOVE 0Ch,
+  SHUTDOWN 0Dh, PREREMOVE2 0Eh, READY 0Fh, PROP_CHANGE 10h, PRIVATE 11h,
+  PRESHUTDOWN 12h. CONFIG_START subfunctions: `CONFIG_START_DYNAMIC_
+  START` 0, `CONFIG_START_FIRST_START` 1. A handler must return
+  CR_DEFAULT for functions it does not handle; at CONFIG_START it should
+  look only at the allocated configuration; failing START or STOP is
+  "really bad" [configmg.h].
+- Order in the normal case: an enumerator creates the devnode; CM loads
+  the node's driver, which registers its handler; after resource
+  balancing every new devnode gets CONFIG_START [configmg.h, comment on
+  config handlers].
+- Logical configuration kinds [configmg.h]: BASIC 0, FILTERED 1,
+  ALLOC 2, BOOT 3, FORCED 4.
+- CONFIGMG_Get_Alloc_Log_Conf returns the device's allocated (or boot)
+  resources "in table format" [DDK95: Logical Configurations]. Flags:
+  `CM_GET_ALLOC_LOG_CONF_ALLOC` 0, `CM_GET_ALLOC_LOG_CONF_BOOT_ALLOC` 1
+  [configmg.h].
+- The table is `CMCONFIG` (struct Config_Buff_s), declared under
+  `#pragma pack(1)` [configmg.h], so it is packed, 216 bytes:
+
+  | Member | Size | Meaning |
+  |---|---|---|
+  | wNumMemWindows | word | number of memory windows used |
+  | dMemBase[9] | 9 dwords | memory window bases |
+  | dMemLength[9] | 9 dwords | memory window lengths |
+  | wMemAttrib[9] | 9 words | memory window attributes |
+  | wNumIOPorts | word | number of I/O ranges |
+  | wIOPortBase[20] | 20 words | I/O bases |
+  | wIOPortLength[20] | 20 words | I/O lengths |
+  | wNumIRQs | word | number of IRQs |
+  | bIRQRegisters[7] | 7 bytes | IRQ numbers |
+  | bIRQAttrib[7] | 7 bytes | IRQ attributes |
+  | wNumDMAs | word | number of DMA channels |
+  | bDMALst[7] | 7 bytes | DMA channel numbers |
+  | wDMAAttrib[7] | 7 words | DMA attributes |
+  | bReserved1[3] | 3 bytes | reserved |
+
+  (`MAX_MEM_REGISTERS` 9, `MAX_IO_PORTS` 20, `MAX_IRQS` 7,
+  `MAX_DMA_CHANNELS` 7 [configmg.h].)
+- The device id `*PNPB003` for a Sound Blaster 16-compatible device and
+  how a legacy (non-PnP) card's devnode is created in Windows 98
+  (detection, root enumerator, the `ROOT\...` hardware key): **not
+  documented** in the sources consulted.
+
+### 11.2 Notes for our kernel
+
+1. When a devnode is given a driver, the order is: load the VxD
+   (dynamic: through the VXDLDR path of 6.1, sending
+   Sys_Dynamic_Device_Init first), then send PNP_NEW_DEVNODE with
+   EBX = devnode and EDX = `DLVXD_LOAD_DRIVER` (or `DLVXD_LOAD_DEVLOADER`
+   when the registry names that VxD as loader), then, once a handler has
+   been registered for the devnode (directly or through MMDEVLDR), call
+   it with CONFIG_START / `CONFIG_START_FIRST_START`.
+2. A PNP_NEW_DEVNODE answer with carry set or EAX not CR_SUCCESS means
+   the driver did not take the node; the node then has no driver.
+3. If the software key names MMDEVLDR as loader, our built-in MMDEVLDR
+   receives the node, loads the `Driver` VxD and passes the node on with
+   `DLVXD_LOAD_DRIVER` (our choice, since not documented), and accepts
+   MMDEVLDR_Register_Device_Driver from it.
+4. CM_Get_Alloc_Log_Conf fills the 216-byte packed CMCONFIG from the
+   node's allocated configuration (or the boot one with flag 1), counts
+   first, unused entries zero.
+5. A handler's CR_DEFAULT for an unknown function is success.
+
+---
+
+## 12. LE module flags: static and dynamic VxDs
+
+### 12.1 What the sources say
+
+- A dynamic VxD has the same file format as a static one and is marked
+  dynamically loadable "through module flags"; the DDK build marks it by
+  adding `DYNAMIC` to the LIBRARY line of the .DEF file [DDK95: About the
+  VxD Loader, Building Dynamically Loadable VxDs].
+- The LE header's module flags are the dword at offset 10h of the LE
+  header [OW exeflat.h, `flags` after signature, byte/word order, level,
+  cpu, os, version]. The Open Watcom linker, when it writes a Windows VxD
+  [OW loadflat.c], sets:
+  - `VXD_DEVICE_DRIVER_DYNAMIC` = 38000h for a VxD linked as dynamic;
+  - `VXD_DEVICE_DRIVER_STATIC` = 28000h for a static Windows 4.x VxD;
+  - `VXD_DEVICE_DRIVER_3x` = 8020h for a Windows 3.x VxD;
+  [OW exeflat.h]. In the OS/2 meaning of these bits [OW exeflat.h]:
+  8000h = "library module", 10000h = "protected memory library",
+  20000h = "device driver", 28000h = virtual device driver; 20h =
+  "external fixups done". So bits 15 to 17 form the module type and a
+  dynamic VxD is "virtual device driver" plus the protected-library bit.
+- The same linker writes the OS type field as 4 ("Windows 386 (VxD)"),
+  CPU type 2 (386), and in the Windows-specific tail of the header
+  (offsets C0h and C2h) the device id and the DDK version copied from the
+  DDB, plus offsets B8h/BCh for a version-information resource
+  [OW exeflat.h, loadflat.c].
+
+### 12.2 Notes for our kernel and tools
+
+1. The loader treats a module as dynamic when its flags have all of the
+   bits 38000h set, static Windows 4.x when the type bits are 28000h,
+   and Windows 3.x when the type bits are 8000h.
+2. VXDLDR (6.1) loads only modules marked dynamic; the boot-time loader
+   (`W98RW file.VXD` and system VxDs) gives dynamic modules
+   Sys_Dynamic_Device_Init and static ones the normal init sequence.
+3. A tool that builds a **static** VxD sets the module flags to 28000h;
+   one that builds a dynamic VxD sets 38000h. In both cases it should
+   set OS type 4, CPU type 2, and put the DDB's device id and SDK version
+   at header offsets C0h and C2h, matching what the DDB says, so that
+   loaders that read the header (rather than the DDB) see the same id.
+
+---
+
+## Summary of points marked "not documented"
+
+1. VXDLDR_GetVersion value in Windows 98 (and the V86 API's DX value).
+2. Search order for a bare VxD file name passed to VXDLDR_LoadDevice.
+3. Behaviour of LoadDevice for a module that is already loaded
+   (reference count vs. VXDLDR_ERR_DUPLICATE_DEVICE).
+4. Error code LoadDevice returns for a static (non-dynamic) VxD.
+5. What DevInitFailed does beyond freeing resources; what happens if
+   neither DevInitSucceeded nor DevInitFailed is called.
+6. Value of UNDEFINED_DEVICE_ID for UnloadDevice: 0 (vmm.h, UnloadMe
+   page) versus -1 (UnloadDevice page, RBIL).
+7. Timing of UnloadMe relative to the caller's return.
+8. Reference-count semantics of UnloadDevice.
+9. Whether static VxDs appear in VXDLDR_GetDeviceList; the empty-list
+   return value.
+10. Packing of DeviceInfo in the real VXDLDR (packed .inc vs. naturally
+    aligned C reading); the DI_Signature value.
+11. Exact moments of VXDLDR_Notify calls and the register contents for
+    the object-load notification.
+12. Register contents (besides EAX) for Sys_Dynamic_Device_Init/Exit.
+13. V86MMGR_Get_Version value in Windows 98; the register interface of
+    V86MMGR_Xlat_API.
+14. Destroy_Semaphore with waiters or an invalid handle; any error
+    reporting of the semaphore services.
+15. Which ranges _GetPhysPageInfo counts as existing (ROM, adapter,
+    device memory).
+16. Behaviour of the `TVDANeedTilInitComplete` flag; the exact init
+    messages during which the temporary V86 data area may be allocated;
+    where the temporary block is placed.
+17. How IOS uses semaphores (what it waits on, with which flags).
+18. What IOS reads from IO.SYS / the DOS kernel; the meaning of INT 2Fh
+    AX=1690h (RBIL has only a partial entry); the IOS V86/PM API
+    functions.
+19. Whether IOS passes full paths to VXDLDR.
+20. How VCACHE gets its initial pages; what VCACHE expects from DOS.
+21. Whether global and local trapping calls nest, and whether a global
+    call overrides earlier local calls; behaviour for a port without a
+    handler.
+22. When ownership of an owned (default-handled) IRQ ends; delivery of an
+    owned IRQ's interrupt while the owner has it masked.
+23. Whether Windows treats the EBDA as global or instanced.
+24. How VPICD orders several pending virtual requests beyond the nested
+    rule; how missed timer ticks are delivered.
+25. Registry value names a Windows 98 audio INF writes when MMDEVLDR is
+    the loader; the load type MMDEVLDR passes to the driver it loads.
+26. How a legacy Sound Blaster's devnode (`*PNPB003`) is created in
+    Windows 98.

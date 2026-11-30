@@ -1,5 +1,8 @@
 ; TESTVXD.VXD - a small static VxD that exercises the kernel's VMM services
-; (see VXDTEST.COM). Built with NASM -f elf32 and tools/mkvxd.py.
+; (see VXDTEST.COM). Built with NASM -f elf32 and tools/mkvxd.py. It is also
+; the registry's driver for the Sound Blaster node that CONFIGMG makes from
+; BLASTER (tests/drivers/TESTDRV.INF): it registers for the node through
+; MMDEVLDR and checks the node's resources when CONFIG_START comes.
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -41,6 +44,54 @@ List_Remove_First       equ 0A5h
 _CreateMutex            equ 101h
 _EnterMutex             equ 12Eh
 _LeaveMutex             equ 12Fh
+_RegOpenKey             equ 148h
+_RegCloseKey            equ 149h
+_RegQueryValueEx        equ 151h
+HKEY_LOCAL_MACHINE      equ 80000002h
+Create_Semaphore        equ 25h
+Destroy_Semaphore       equ 26h
+Wait_Semaphore          equ 27h
+Signal_Semaphore        equ 28h
+Signal_Semaphore_No_Switch equ 131h
+Enable_Local_Trapping   equ 98h
+Disable_Local_Trapping  equ 9Ah
+_Allocate_Temp_V86_Data_Area equ 0A9h
+_Free_Temp_V86_Data_Area equ 0AAh
+_GetPhysPageInfo        equ 15Dh
+
+; VXDLDR (27h), V86MMGR (6), CONFIGMG (33h), MMDEVLDR (44Ah)
+VXDLDR_ID               equ 27h
+VXDLDR_GetVersion       equ 0
+VXDLDR_LoadDevice       equ 1
+VXDLDR_GetDeviceList    equ 5
+V86MMGR_ID              equ 6
+V86MMGR_Get_Version     equ 0
+V86MMGR_Get_Xlat_Buff_State equ 0Ah
+CONFIGMG_ID             equ 33h
+CM_Get_Device_ID        equ 07h
+CM_Get_First_Log_Conf   equ 1Ah
+CM_Get_Next_Res_Des     equ 1Fh
+CM_Get_Res_Des_Data     equ 22h
+CM_Get_Alloc_Log_Conf   equ 3Bh
+MMDEVLDR_ID             equ 44Ah
+MMDEVLDR_Register_Device_Driver equ 0
+PNP_NEW_DEVNODE         equ 22h
+DLVXD_LOAD_DRIVER       equ 2
+CONFIG_START            equ 1
+ALLOC_LOG_CONF          equ 2
+ResType_IRQ             equ 4
+CR_SUCCESS              equ 0
+CR_DEFAULT              equ 1
+CR_FAILURE              equ 13h
+REF_DATA                equ 'TVXD'
+; CMCONFIG (packed, 216 bytes): offsets of the fields we read
+CMC_NumIOPorts          equ 92
+CMC_IOPortBase          equ 94
+CMC_IOPortLength        equ 134
+CMC_NumIRQs             equ 174
+CMC_IRQRegisters        equ 176
+CMC_NumDMAs             equ 190
+CMC_DMALst              equ 192
 
 ; VPICD (device 3) and VDMAD (device 4) services
 VPICD_ID                equ 3
@@ -125,6 +176,8 @@ control:
         je      create_vm
         cmp     eax, 0Ch
         je      destroy_vm
+        cmp     eax, PNP_NEW_DEVNODE
+        je      new_devnode
         clc
         ret
 
@@ -175,17 +228,75 @@ device_init:
         test    eax, eax
         jz      fail
         mov     [cb_offset], eax
-        mov     eax, 1234               ; not implemented yet: CF set, EAX kept
+        mov     eax, 1234               ; SYSTEM.INI [386Enh] TestKey=4321
         xor     esi, esi
         mov     edi, key
         VMMCall Get_Profile_Decimal_Int
+        jc      fail
+        cmp     eax, 4321
+        jne     fail
+        mov     eax, 1234               ; missing: CF and ZF set, EAX kept
+        xor     esi, esi
+        mov     edi, no_key
+        VMMCall Get_Profile_Decimal_Int
         jnc     fail
+        jnz     fail
         cmp     eax, 1234
         jne     fail
+        call    reg_tests
+        jc      fail
         call    nested_tests
         jc      fail
+        call    svc_tests               ; results for V86 API AX=0Bh
         or      byte [stages], 2
         clc
+        ret
+
+; The registry (SYSTEM.REG written by DRVINST from TESTDRV.INF):
+; HKLM\Software\win98rw\Test, Value = "Hello from TESTDRV.INF".
+reg_tests:
+        push    esi
+        push    edi
+        push    hkey
+        push    reg_path
+        push    HKEY_LOCAL_MACHINE
+        VMMCall _RegOpenKey
+        add     esp, 12
+        test    eax, eax
+        jnz     .bad
+        mov     dword [reg_len], reg_buf_end - reg_buf
+        push    reg_len
+        push    reg_buf
+        push    reg_type
+        push    0
+        push    reg_name
+        push    dword [hkey]
+        VMMCall _RegQueryValueEx
+        add     esp, 24
+        push    eax
+        push    dword [hkey]
+        VMMCall _RegCloseKey
+        add     esp, 4
+        pop     eax
+        test    eax, eax
+        jnz     .bad
+        cmp     dword [reg_type], 1     ; REG_SZ
+        jne     .bad
+        cmp     dword [reg_len], reg_want_len
+        jne     .bad
+        mov     esi, reg_buf
+        mov     edi, reg_want
+        mov     ecx, reg_want_len
+        cld
+        repe    cmpsb
+        jne     .bad
+        pop     edi
+        pop     esi
+        clc
+        ret
+.bad:   pop     edi
+        pop     esi
+        stc
         ret
 
 ; Nested V86 execution, DOS calls with flat pointers, a V86 callback.
@@ -324,6 +435,252 @@ destroy_vm:
 fail:   stc
         ret
 
+; ---- services added from docs/cleanroom/vxd-services.md; each bit of
+; svc_bits is one group that worked (VXDTEST wants all six)
+svc_tests:
+        push    esi
+        push    edi
+        VxDCall VXDLDR_ID, VXDLDR_GetVersion
+        jc      .ldr
+        cmp     ah, 4
+        jne     .ldr
+        or      byte [svc_bits], 1
+.ldr:   mov     eax, 1                  ; VXDLDR_INIT_DEVICE
+        mov     edx, no_file
+        VxDCall VXDLDR_ID, VXDLDR_LoadDevice
+        jnc     .sem
+        cmp     eax, 3                  ; VXDLDR_ERR_FILE_OPEN_ERROR
+        jne     .sem
+        mov     eax, 1                  ; a static VxD is not for VXDLDR
+        mov     edx, file_self
+        VxDCall VXDLDR_ID, VXDLDR_LoadDevice
+        jnc     .sem
+        cmp     eax, 6                  ; VXDLDR_ERR_BAD_DEVICE_FILE
+        jne     .sem
+        VxDCall VXDLDR_ID, VXDLDR_GetDeviceList
+        test    eax, eax                ; nothing loaded at run time yet
+        jnz     .sem
+        or      byte [svc_bits], 4
+.sem:   call    sem_tests
+        jc      .mmgr
+        or      byte [svc_bits], 2
+.mmgr:  VxDCall V86MMGR_ID, V86MMGR_Get_Version
+        jc      .phys
+        cmp     ah, 4
+        jne     .phys
+        VMMCall Get_Sys_VM_Handle
+        VxDCall V86MMGR_ID, V86MMGR_Get_Xlat_Buff_State
+        jc      .phys
+        test    edx, edx
+        jz      .phys
+        cmp     ecx, edx                ; all free
+        jne     .phys
+        test    eax, 0FFFF0000h
+        jnz     .phys
+        or      byte [svc_bits], 8
+.phys:  push    dword 0                 ; page 0 is RAM
+        push    dword 1
+        push    dword 0
+        VMMCall _GetPhysPageInfo
+        add     esp, 12
+        cmp     eax, 2                  ; PHYSINFO_ALL
+        jne     .temp
+        push    dword 0                 ; the VGA window is not
+        push    dword 1
+        push    dword 0A0h
+        VMMCall _GetPhysPageInfo
+        add     esp, 12
+        test    eax, eax                ; PHYSINFO_NONE
+        jnz     .temp
+        push    dword 0                 ; BIOS ROM and the first page above 1 MiB
+        push    dword 2
+        push    dword 0FFh
+        VMMCall _GetPhysPageInfo
+        add     esp, 12
+        cmp     eax, 1                  ; PHYSINFO_SOME
+        jne     .temp
+        or      byte [svc_bits], 10h
+.temp:  push    dword 0
+        push    dword 256
+        VMMCall _Allocate_Temp_V86_Data_Area
+        add     esp, 8
+        test    eax, eax
+        jz      .done
+        test    eax, 0FFF0000Fh         ; paragraph aligned, below 1 MiB
+        jnz     .done
+        mov     edi, eax
+        xor     eax, eax
+        mov     ecx, 64
+        repe    scasd                   ; zero filled
+        jne     .done
+        push    dword 0                 ; only one at a time
+        push    dword 16
+        VMMCall _Allocate_Temp_V86_Data_Area
+        add     esp, 8
+        test    eax, eax
+        jnz     .done
+        VMMCall _Free_Temp_V86_Data_Area
+        test    eax, eax
+        jz      .done
+        VMMCall _Free_Temp_V86_Data_Area
+        test    eax, eax                ; nothing left to free
+        jnz     .done
+        or      byte [svc_bits], 20h
+.done:  pop     edi
+        pop     esi
+        ret
+
+; Semaphores that never block: a lock with one token, and a completion
+; signalled before it is waited for. CF on failure.
+sem_tests:
+        mov     ecx, 1
+        VMMCall Create_Semaphore
+        jc      .bad
+        test    eax, eax
+        jz      .bad
+        mov     [sem], eax
+        xor     ecx, ecx
+        VMMCall Wait_Semaphore          ; takes the token
+        mov     eax, [sem]
+        VMMCall Signal_Semaphore_No_Switch
+        mov     eax, [sem]
+        xor     ecx, ecx
+        VMMCall Wait_Semaphore
+        mov     eax, [sem]
+        VMMCall Signal_Semaphore
+        mov     eax, [sem]
+        VMMCall Destroy_Semaphore
+        xor     ecx, ecx
+        VMMCall Create_Semaphore
+        jc      .bad
+        mov     [sem], eax
+        VMMCall Signal_Semaphore        ; completion first ...
+        mov     eax, [sem]
+        mov     ecx, 1                  ; BLOCK_SVC_INTS
+        VMMCall Wait_Semaphore          ; ... so the wait returns at once
+        mov     eax, [sem]
+        VMMCall Destroy_Semaphore
+        clc
+        ret
+.bad:   stc
+        ret
+
+; PNP_NEW_DEVNODE: EBX = devnode, EDX = load type. We drive the node:
+; register a config handler through MMDEVLDR, as sound drivers do.
+new_devnode:
+        cmp     edx, DLVXD_LOAD_DRIVER
+        jne     .no
+        mov     [devnode], ebx
+        or      byte [pnp_bits], 1
+        mov     eax, ebx
+        mov     ebx, config_handler
+        mov     ecx, REF_DATA
+        VxDCall MMDEVLDR_ID, MMDEVLDR_Register_Device_Driver
+        or      byte [pnp_bits], 2
+        mov     eax, CR_SUCCESS
+        clc
+        ret
+.no:    mov     eax, CR_FAILURE
+        stc
+        ret
+
+; CONFIGRET config_handler(func, subfunc, devnode, refdata, flags), cdecl
+config_handler:
+        push    ebp
+        mov     ebp, esp
+        push    ebx
+        push    esi
+        push    edi
+        mov     eax, CR_DEFAULT
+        cmp     dword [ebp + 8], CONFIG_START
+        jne     .ret
+        mov     eax, CR_FAILURE
+        mov     ecx, [ebp + 16]
+        cmp     ecx, [devnode]
+        jne     .ret
+        cmp     dword [ebp + 20], REF_DATA
+        jne     .ret
+        or      byte [pnp_bits], 4
+        call    check_config
+        mov     eax, CR_SUCCESS
+.ret:   pop     edi
+        pop     esi
+        pop     ebx
+        pop     ebp
+        ret
+
+; The node's allocated resources (CM_Get_Alloc_Log_Conf), its name and its
+; IRQ resource descriptor. Sets pnp_bits 8, 10h and 20h.
+check_config:
+        push    dword 0                 ; CM_GET_ALLOC_LOG_CONF_ALLOC
+        push    dword [devnode]
+        push    cmconfig
+        VxDCall CONFIGMG_ID, CM_Get_Alloc_Log_Conf
+        add     esp, 12
+        test    eax, eax
+        jnz     .name
+        cmp     word [cmconfig + CMC_NumIOPorts], 1
+        jb      .name
+        cmp     word [cmconfig + CMC_IOPortLength], 16
+        jne     .name
+        cmp     word [cmconfig + CMC_NumIRQs], 1
+        jb      .name
+        cmp     word [cmconfig + CMC_NumDMAs], 2
+        jb      .name
+        mov     ax, [cmconfig + CMC_IOPortBase]
+        mov     [res_io], ax
+        mov     al, [cmconfig + CMC_IRQRegisters]
+        mov     [res_irq], al
+        mov     ax, [cmconfig + CMC_DMALst]
+        mov     [res_dma], ax
+        or      byte [pnp_bits], 8
+.name:  push    dword 0
+        push    dword id_buf_end - id_buf
+        push    id_buf
+        push    dword [devnode]
+        VxDCall CONFIGMG_ID, CM_Get_Device_ID
+        add     esp, 16
+        test    eax, eax
+        jnz     .irq
+        mov     esi, id_buf
+        mov     edi, sb_id
+        mov     ecx, sb_id_len
+        cld
+        repe    cmpsb
+        jne     .irq
+        or      byte [pnp_bits], 10h
+.irq:   push    dword ALLOC_LOG_CONF
+        push    dword [devnode]
+        push    log_conf
+        VxDCall CONFIGMG_ID, CM_Get_First_Log_Conf
+        add     esp, 12
+        test    eax, eax
+        jnz     .ret
+        push    dword 0
+        push    dword 0
+        push    dword ResType_IRQ
+        push    dword [log_conf]
+        push    res_des
+        VxDCall CONFIGMG_ID, CM_Get_Next_Res_Des
+        add     esp, 20
+        test    eax, eax
+        jnz     .ret
+        push    dword 0
+        push    dword 8
+        push    irq_des
+        push    dword [res_des]
+        VxDCall CONFIGMG_ID, CM_Get_Res_Des_Data
+        add     esp, 16
+        test    eax, eax
+        jnz     .ret
+        movzx   ecx, word [irq_des + 2] ; IRQD_Alloc_Num
+        cmp     cl, [res_irq]
+        jne     .ret
+        bt      word [irq_des + 4], cx  ; IRQD_Req_Mask
+        jnc     .ret
+        or      byte [pnp_bits], 20h
+.ret:   ret
+
 ; Hook_Device_Service on our own service 0 (the hook adds 1 to what the
 ; original returns), a PM callback and a thread data slot.
 hook_tests:
@@ -425,6 +782,12 @@ irq8_hw:
         VMMCall Get_Sys_VM_Handle
         VxDCall VPICD_ID, VPICD_Set_Int_Request
         pop     ebx
+        push    eax
+        mov     eax, [irq_sem]          ; a VxD waits for the next one (AX=0Eh)
+        test    eax, eax
+        jz      .nosem
+        VMMCall Signal_Semaphore_No_Switch
+.nosem: pop     eax
         clc
         ret
 irq8_virt:
@@ -474,6 +837,13 @@ io_hook:
 ;   AX=2: store BX in this VM's control block area; AX=3: AX=that value
 ;   AX=4: BX=first 2 bytes of VXDTEST.COM (read with Exec_VxD_Int), CX=INT 12h
 ;         memory size (Exec_Int), DL=DOS major version; AX=5: DX:CX=V86 callback
+;   AX=0Ah: the Sound Blaster node: BX=pnp_bits (1 PNP_NEW_DEVNODE, 2 registered
+;         through MMDEVLDR, 4 CONFIG_START, 8 resources read, 10h node name
+;         right, 20h IRQ descriptor right), CX=I/O base, DL=IRQ, DH=DMA,
+;         SI=16-bit DMA, as CONFIGMG gave them
+;   AX=0Bh: BX=svc_bits (see svc_tests)
+;   AX=0Ch/0Dh: Disable/Enable_Local_Trapping of port 1E0h in this VM
+;   AX=0Eh: wait on a semaphore that the next IRQ 8 signals: AX='OK' 
 v86_api:
         and     dword [ebp + Client_EFlags], ~1
         movzx   eax, word [ebp + Client_EAX]
@@ -498,7 +868,50 @@ v86_api:
         je      .give
         cmp     eax, 9
         je      .bp
+        cmp     eax, 0Ah
+        je      .pnp
+        cmp     eax, 0Bh
+        je      .svc
+        cmp     eax, 0Ch
+        je      .untrap
+        cmp     eax, 0Dh
+        je      .retrap
+        cmp     eax, 0Eh
+        je      .irqwait
         or      dword [ebp + Client_EFlags], 1
+        ret
+.pnp:   movzx   eax, byte [pnp_bits]
+        mov     [ebp + Client_EBX], ax
+        mov     ax, [res_io]
+        mov     [ebp + Client_ECX], ax
+        mov     al, [res_irq]
+        mov     ah, [res_dma]
+        mov     [ebp + Client_EDX], ax
+        movzx   ax, byte [res_dma + 1]
+        mov     [ebp + Client_ESI], ax
+        ret
+.svc:   movzx   eax, byte [svc_bits]
+        mov     [ebp + Client_EBX], ax
+        ret
+.untrap:
+        mov     edx, 1E0h
+        VMMCall Disable_Local_Trapping
+        ret
+.retrap:
+        mov     edx, 1E0h
+        VMMCall Enable_Local_Trapping
+        ret
+.irqwait:                               ; blocks in ring 0 until IRQ 8 signals
+        xor     ecx, ecx
+        VMMCall Create_Semaphore
+        jc      .cf
+        mov     [irq_sem], eax
+        mov     ecx, 5                  ; BLOCK_SVC_INTS | BLOCK_ENABLE_INTS
+        VMMCall Wait_Semaphore
+        xor     eax, eax
+        xchg    eax, [irq_sem]
+        VMMCall Destroy_Semaphore
+        mov     word [ebp + Client_EAX], 'OK'
         ret
 .state: mov     word [ebp + Client_EAX], 5739h
         movzx   eax, byte [stages]
@@ -570,7 +983,16 @@ v86_api:
         section .data
 msg_ready  db 'TESTVXD: init complete, dynalinks ok', 13, 10, 0
 key        db 'TestKey', 0
+no_key     db 'NoSuchKey', 0
+reg_path   db 'Software\win98rw\Test', 0
+reg_name   db 'Value', 0
+reg_want   db 'Hello from TESTDRV.INF', 0
+reg_want_len equ $ - reg_want
 file_name  db 'A:\VXDTEST.COM', 0
+file_self  db 'A:\TESTVXD.VXD', 0
+no_file    db 'A:\NOSUCH.VXD', 0
+sb_id      db 'ROOT\*PNPB003\0000', 0
+sb_id_len  equ $ - sb_id
             align 4
 irq8_desc  dw 8, 0                      ; VPICD_IRQ_Descriptor
            dd irq8_hw, irq8_virt, irq8_eoi, 0, 0, 500, 0
@@ -592,5 +1014,26 @@ eois        resd 1
 file_bytes  resw 1
 dos_major   resb 1
 stages      resb 1
+pnp_bits    resb 1
+svc_bits    resb 1
+res_irq     resb 1
+res_io      resw 1
+res_dma     resw 1
+            alignb 4
+sem         resd 1
+irq_sem     resd 1
+devnode     resd 1
+log_conf    resd 1
+res_des     resd 1
+irq_des     resb 8
+cmconfig    resb 216
+id_buf      resb 64
+id_buf_end:
+            alignb 4
+hkey        resd 1
+reg_type    resd 1
+reg_len     resd 1
+reg_buf     resb 64
+reg_buf_end:
             alignb 4
 client_save resb 60h

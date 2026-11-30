@@ -40,6 +40,13 @@ drivers and games can be used as compatibility tests early.
       time (a VM that is not running collects its ticks), and each VM's BIOS
       tick count is its own
 - [x] Several VMs, scheduler, DOS boxes (`NEWVM`, Ctrl+Alt+F1..F8)
+- [x] DOS windows for the GUI (INT 2Fh AH=D9h, `kernel/vm.c`): the GUI
+      registers as display owner, creates DOS VMs (also from its DPMI
+      client), reads their text screens (changes from the page dirty bits),
+      types scan codes into them, takes them full screen and back (Alt+Enter
+      in a DOS window gives the screen back to the GUI); a windowed VM that
+      sets a graphics mode waits until the GUI lets it go full screen.
+      `DOSWTEST.COM` runs in CI
 - [x] DPMI 0.9 host for DOS extenders (single client; an Open Watcom DOS/4GW program runs)
 - [ ] VCPI, several DPMI clients, DPMI in VMs other than VM 1 (needs IOPL 0
       clients so their port I/O can be virtualised)
@@ -78,11 +85,207 @@ drivers and games can be used as compatibility tests early.
       Hook_Device_Service, thread data slots, fault hook stubs: VMOUSE, VMCPD
       and QEMMFIX now start. Survey: 51 run, 14 fail init, 5 crash
       (CONFIGMG, IFSMGR, NTKERN, VCACHE, VRTWD)
-- [ ] Real drivers on top of them (Sound Blaster first); VxD sets loaded
-      together
+- [x] Real drivers on top of them: built-in CONFIGMG (device 33h: device
+      tree, logical configurations, resource descriptors, CM_Get_Alloc_Log_
+      Conf, registry calls answer "no value") and MMDEVLDR (44Ah). A Sound
+      Blaster node from BLASTER goes to the first of SB16.VXD, MSSBLST.VXD,
+      TESTVXD.VXD loaded (PNP_NEW_DEVNODE, then CONFIG_START). Dynamic VxDs
+      (module flags 38000h) get Sys_Dynamic_Device_Init. The survey is now
+      stricter, as those really initialise: 26 run, 39 fail init (most need
+      IOS, device 10h), 4 crash (IFSMGR, RMMBADRM, RMMFLRM, VRTWD), VCACHE
+      hangs; NTKERN and RMM.PDR now start. With QEMU's sb16
+      the Windows 98 SB16.VXD 4.37 starts, virtualizes IRQ 5 and DMA 1/5,
+      and SBTEST /V (8- and 16-bit blocks with IRQs) passes in a DOS box
+      through it. New services: GDT selectors, _BuildDescriptorDWORDs,
+      _Sprintf, _lstrcpyn/_lstrlen, Enable/Disable_Local_Trapping.
+      In VM 1 SB16.VXD treats the program as Windows (the system VM) and
+      keeps the IRQ: DOS games with a sound VxD belong in a DOS box.
+- [x] Fixes found on the way: the page with the EBDA is private to each VM
+      (COMMAND.COM keeps its swap context there; the EBDA bytes are carried
+      across VM switches), Get_PSP_Segment and the loader environment used
+      a wrong PSP, a VM's own IRQ (hooked vector, unmasked in a DOS box)
+      goes to that VM, and pending virtual IRQs are delivered together with
+      missed timer ticks instead of starving behind them
+- [ ] MSSBLST.VXD returns CR_FAILURE on CONFIG_START on an SB16 (to check);
+      sb16.vxd's OPL/MPU children (msopl, msmpu401) and VXDLDR; VxD sets
+      loaded together
 - [ ] Rare VMTEST hang on Pentium III (about 1 in 50 boots): a VM loops
       inside SeaBIOS's stack switch (F000:D3D2, IF=0)
-- [ ] Profile (SYSTEM.INI), events, semaphores, timeouts, real-mode init,
-      a larger global V86 data pool (NDIS2SUP and RMM want 4-8 KiB)
+- [x] Rewritten under the clean-room procedure of [CLEANROOM.md](CLEANROOM.md),
+      following [cleanroom/vxd-services.md](cleanroom/vxd-services.md):
+      VXDLDR (27h, `kernel/vxdldr.c`: LoadDevice of dynamic VxDs with
+      Sys_Dynamic_Device_Init, UnloadDevice/UnloadMe with
+      Sys_Dynamic_Device_Exit, DevInitSucceeded/Failed, DeviceInfo list,
+      VXDLDR_Notify, V86 API; files are read through DOS, so only while the
+      system starts), V86MMGR (6, `kernel/v86mmgr.c`: version, translation
+      buffer state and Allocate/Free_Buffer on a 2 KiB buffer that
+      W98RW.COM keeps resident), semaphores (a wait without tokens polls
+      with interrupts on until an interrupt handler signals), _GetPhysPageInfo,
+      the temporary V86 data area (top of the loader's buffer, during
+      init), Enable/Disable_Global/Local_Trapping per VM and port. CONFIGMG
+      loads the registry's driver through VXDLDR when it is not loaded.
+      Real VxDs with ids 6 and 27h are not loaded (built in). TESTVXD is
+      built as a static VxD (module flags 28000h).
+- [x] Also rewritten from that specification: IRQs that no VxD
+      virtualizes belong to the VM that unmasks them (unless they were
+      unmasked at start: those go to the running VM), so SBTEST /V plays in
+      a DOS box without a sound VxD; the page with the EBDA is private to
+      each VM with the EBDA bytes carried across VM switches; pending
+      virtual IRQs are delivered in 8259 priority order with one timer tick
+      in service at a time and the other lines served between owed ticks.
+      VXDTEST checks the Sound Blaster node (code 14: TESTVXD registers
+      through MMDEVLDR and reads its resources at CONFIG_START) and the new
+      services (code 15). IOS.VXD itself is still untested: block devices
+      stay with DOS and the BIOS in V86 mode, which is all DOS games need.
+- [x] Configuration as in Windows 98: `SYSTEM.INI` (Get_Profile_String,
+      _Decimal/Hex_Int, _Boolean, _Fixed_Point, Get_Next_Profile_String;
+      `[386Enh] device=` loads static VxDs) and the registry (SYSTEM.DAT/
+      USER.DAT in the Windows directory, the directory of W98RW.SYS; see
+      Step 4) served to VxDs (_RegOpenKey,
+      _RegQueryValueEx, _RegEnumKey/Value, _RegSetValueEx, ...). CONFIGMG finds a device node's driver through
+      `HKLM\Enum\<id>\Driver` and the driver key's `Driver=`, loads it if
+      needed, and answers CM_Read/Write_Registry_Value from those keys
+- [x] `DRVINST.EXE`: installs a driver from a Windows 95/98 INF (models by
+      hardware id, CopyFiles/DelFiles/RenFiles, AddReg/DelReg, UpdateInis,
+      directory ids), writing the registry and SYSTEM.INI like the Windows 98
+      device installer; `DRVINST /L file.INF` lists the devices. The test
+      images get their SYSTEM.DAT from it (`tests/drivers/TESTDRV.INF`)
+- [ ] Events, timeouts, real-mode init, a larger global V86 data pool
+      (NDIS2SUP and RMM want 4-8 KiB)
 - [ ] Selectors as in 9x (flat code 28h, flat data 30h) if VxDs depend on them
 - [ ] PM API entry points and Client_Reg_Struc segments for DPMI clients
+
+### Step 4: Win32 layer
+
+- [x] `W32RUN PROG.EXE [args]`: a 32-bit DPMI client that maps our own
+      `KERNEL32.DLL` at 0BFF70000h (its image base, as in Windows 98) and
+      calls it with flat selectors. KERNEL32 (`w32/kernel32/`, C, built
+      with MinGW, no imports) loads the program and its DLLs (image base
+      or relocated, imports by name and ordinal, forwarders, DllMain), sets
+      up the TIB at FS and the stack, and runs it. DPMI host: INT 31h/0504h
+      (DPMI 1.0 linear blocks at an address) for image bases.
+- [x] First API set: files and directories through DOS (CreateFile,
+      Read/WriteFile, SetFilePointer, Find*File, attributes, paths), the
+      console (`console.c`: screen buffers on the VM's text screen,
+      Read/WriteConsoleOutput, scrolling, input records from the keyboard
+      and the INT 33h mouse, line editing, Ctrl+C handlers, code pages
+      437/866; `CONTEST.EXE` runs in CI), DOS windows for the GUI
+      (`W98RW_DisplayOwner/DisplayEvents`, `W98RW_DosVmCreate/Screen/Keys/
+      FullScreen`), VirtualAlloc/Free/Query, heaps, Global/Local*, modules
+      (LoadLibrary, GetProcAddress, GetModuleHandle/FileName), command line,
+      environment, version 4.10 (Windows 98), time, TLS, critical sections
+      (one thread). `W32TEST.EXE` runs in CI.
+- [x] Our MSVCRT.DLL (`w32/msvcrt/`): startup (__getmainargs, _initterm,
+      atexit/exit), heap, strings, ctype, stdlib, time, x87 math (also the
+      Visual C++ _CI* helpers and _ftol), descriptors with text mode, FILE
+      streams with msvcrt's `_iob` layout, the printf and scanf families.
+      `CRTTEST.EXE`, an ordinary MinGW C program, runs in CI.
+- [x] Pentium Pro instructions in programs built for i686 (CMOVcc, FCMOVcc,
+      FCOMI/FUCOMI and their popping forms) are emulated on #UD, so they
+      also run on the 486, Pentium and K6 (slowly where they are hot).
+      CPUID is not changed, so programs still see the real CPU. Off with
+      `SET W98RW_P6EMU=0` before W98RW
+- [x] GDI32 and USER32 (`w32/gdi32/`, `w32/user32/`, C, import only
+      KERNEL32): 8-bit palettized display through VBE 2.0+ linear frame
+      buffer (640x480 by default, `W98RW_VIDEO=WxH` or `off`; VGA mode 13h
+      without VBE), drawing straight into the frame buffer as the Windows 98
+      display drivers do; the Windows 256-colour palette, pens, brushes,
+      BIOS fonts, regions, ROPs, BitBlt/StretchBlt, DIBs and DIB sections.
+      Windows with Windows 98 frames and captions, z-order and clipping,
+      painting, the message queue, timers, keyboard (INT 16h), mouse
+      (INT 33h) with a software cursor, moving and sizing, scroll bars,
+      caret, BUTTON/STATIC/EDIT/LISTBOX/SCROLLBAR, the dialog keyboard
+      interface, MessageBox, the shell hook for a taskbar. `GUITEST.EXE`
+      (63 checks, pixels included) runs in CI; without /T it leaves a demo
+      window open.
+- [x] Menus: menu bars in the frame, popups (TrackPopupMenu), the system
+      menu (Alt+Space), F10 and Alt+letter, arrows, Enter, Esc, mnemonics,
+      menu templates (LoadMenuIndirect), ExitWindowsEx. SHELL.EXE's Start
+      menu works.
+- [x] Resources: FindResource/LoadResource in KERNEL32; LoadString,
+      LoadBitmap, LoadImage (also from .BMP/.ICO files), icons from the EXE
+      (colour + AND mask) and the system icons (IDI_*, drawn with GDI, shown
+      in MessageBox); dialogs from DIALOG and DIALOGEX templates
+      (CreateDialog*, DialogBox*) in dialog units of the 8x16 system font
+- [x] The registry for Win32 programs: our `ADVAPI32.DLL` (Reg*A, as on
+      Windows 98; the W calls and NT security fail as they do there) calls
+      the kernel's registry through the DPMI host's vendor entry point
+      (INT 2Fh AX=168Ah, "W98RW"), so VxDs and programs share one registry.
+      Its hives are Windows 98 files: the loader reads `SYSTEM.DAT`
+      (HKEY_LOCAL_MACHINE) and `USER.DAT` (HKEY_USERS) next to W98RW.SYS,
+      the kernel reads the CREG format (`common/creg.c`, checked with a
+      real Windows 98 SYSTEM.DAT: 6921 keys read and written back
+      unchanged). There is one registry: the kernel, VxDs, ADVAPI32,
+      DRVINST and CONTROL.EXE all use it (the tools through
+      `common/regstore.c`: a snapshot of the live registry, changes written
+      back with Reg* calls; on the host the files). A `SYSTEM.REG` text
+      file is only an import: read under the hives at boot, removed once
+      SYSTEM.DAT is written. ADVAPI32 writes changed hives back on
+      RegFlushKey and when the program ends (old file kept as `.DA0`).
+      `REGEDIT.EXE`: import/export of .REG files with Windows 98's
+      command line (`/S`, `/E`) and a text-mode editor; `tools/mkreg`
+      converts between .REG text and SYSTEM.DAT/USER.DAT on the host.
+      REGTEST.EXE runs in CI
+- [ ] REGEDIT with windows (on our USER32); a more compact registry tree
+      (a full Windows 98 SYSTEM.DAT of 1 MB takes about as much heap)
+- [ ] COMBOBOX; then several programs at once (processes and
+      threads), SEH and exceptions, running a PE directly from the DOS prompt
+- [ ] DeviceIoControl to VxDs (W32_DEVICEIOCONTROL), then DirectDraw/
+      DirectSound on the Windows 98 VxDs
+- [x] Control panel `CONTROL.EXE` (`tools/control/`): pages Display (modes
+      from EnumDisplaySettings or the VESA list, saved to
+      `HKLM\Config\0001\Display\Settings`), Sound (installed MEDIA devices,
+      preferred playback device), Mouse (speed, double-click time, button
+      swap in `HKCU\Control Panel\Mouse`) and Drivers (installed devices,
+      install from an INF with DRVINST's code). Plain Win32 GUI with
+      standard controls only; functions a small USER32 may lack are looked
+      up at run time. Settings code has host unit tests; the window runs
+      on win98rw once USER32/GDI32 are in
+- [x] Settings through ADVAPI32 (one registry in SYSTEM.DAT)
+- [ ] Russian labels (CP1251 font)
+
+### Shell
+
+- [x] `SHELL.EXE` (`shell/`): desktop with shortcuts, taskbar with a Start
+      button, task buttons and a clock. An ordinary Win32 GUI program (about
+      17 KB, imports only KERNEL32, USER32 and GDI32, no C runtime). Start
+      menu, desktop shortcuts and startup programs come from `SHELL.INI`.
+      No CPU while idle: task buttons follow shell hook messages
+      (`RegisterShellHookWindow`, polling once a second only without it), the
+      clock wakes once a minute. Window classes `Progman` and `Shell_TrayWnd`
+      as in Windows 95/98. Runs on our USER32; the interactive floppy ends
+      in it, and `SHELL /T` in CI checks task buttons, Ctrl+Esc and the Start
+      menu, the work area and starting a DOS program
+- [x] KERNEL32 `CreateProcessA`/`WinExec`, first version: synchronous.
+      DOS programs (.COM, MZ .EXE, .BAT through COMSPEC) run with INT 21h
+      4B00h with our DOS environment segment (the PSP holds a DPMI selector);
+      the screen goes to text mode and USER32 restores it afterwards. The
+      process handle is signalled at once (`WaitForSingleObject`,
+      `GetExitCodeProcess` from 4D00h). Win32 children (`pe_child`) wait for
+      real processes
+- [x] FreeCOM as a secondary shell (COMMAND /C, a new DOS VM) crashed
+      with "Invalid Opcode": the build used FreeCOM's debug build, whose
+      stack gets corrupted there; `scripts/freedos.sh` now takes the
+      release (XMS swap) build
+- [x] `DOSPRMPT.EXE` (`apps/dosprmpt/`), the MS-DOS Prompt: COMSPEC or a
+      program in a new DOS VM, its text screen in a window (OEM font,
+      blinking cursor), typed keys as scan codes, Alt+Enter full screen and
+      back, closes with the VM. `DOSPRMPT.DLL` exports `DosPromptOpen` for
+      the shell (no Win32 child processes yet): the Start menu's "MS-DOS
+      Prompt" is `@dos` in SHELL.INI. `DOSPRMPT /T` and `SHELL /T` (opens
+      it, types EXIT) run in CI. Fixed on the way: the GUI VM starved while
+      a DOS VM waited for a key (SeaBIOS takes the timer IRQ in its own
+      code), and queued key bytes were lost for a VM in protected mode.
+      To do: mouse, copy/paste,
+      INT 10h text output emulated for BIOSes that keep their own mode state
+- [ ] Program icons from the EXE's resources, notification area
+      (Shell_NotifyIcon for Winamp), Russian labels (Пуск) with a CP1251 font
+
+### Applications
+
+- [x] `FM.EXE` (`apps/fm/`): two-panel file manager instead of Explorer's
+      folder windows: open, run, copy, move, rename, delete, new folder,
+      command line, file types in FM.INI or the registry. 28 KiB, imports
+      only KERNEL32/USER32/GDI32. Runs on win98rw (`W32RUN FM` on the
+      interactive floppy): browsing, copy and new folder checked in QEMU.
+      Running programs waits for CreateProcessA (a stub until processes)
