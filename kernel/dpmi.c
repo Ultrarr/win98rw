@@ -335,6 +335,7 @@ static void as_drop(u32 a);
 static void cleanup(void)
 {
     registry_client_gone();
+    kdrv_client_gone();
     vm_owner_gone();                /* before its frame buffer mapping goes */
     as_switch(0);
     for (u32 a = 1; a < MAX_AS; a++)
@@ -1165,6 +1166,8 @@ int dpmi_trap(struct regs *r)
             if (r->eip == STUB_VENDOR) {
                 if (r->eax >= 0x300 && r->eax < 0x400)
                     as_vendor_call(r);
+                else if (r->eax >= 0x400 && r->eax < 0x410)
+                    kdrv_vendor_call(r);
                 else
                     registry_vendor_call(r);
                 r->eip += 2;            /* on to the RETF */

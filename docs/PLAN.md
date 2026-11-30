@@ -178,6 +178,20 @@ Windows 98 DLL не используются.
   `CreateProcessA` для Win32 и DOS, ожидание и код возврата,
   TerminateProcess, SendMessage между процессами с копированием
   указательных параметров, буфер обмена в общей куче
+- [x] WINMM.DLL (`w32/winmm/`, общая область, 0BF600000h): таймеры
+  мультимедиа, `waveOut` на Sound Blaster 2.0/Pro/16 из ring 3 (кольцо
+  auto-init DMA в памяти DOS; IRQ для драйвера принимает и считает ядро,
+  `kernel/kdrv.c`), микшер на микшере SB, `midiOut` на MPU-401,
+  `PlaySound`, буферизованный `mmio`; заглушки MCI, джойстика, aux, ввода
+  и MIDI-потоков. Пока нет потоков, карту подкармливают ожидания самой
+  программы (idle-хуки KERNEL32) и вызовы WINMM. `SNDTEST /T` в CI, тоны
+  проверяются по записи QEMU (`scripts/wavcheck.py`). Дальше: FM-синтез
+  как MIDI-устройство, другие чипы (WSS/OPL3-SA, ESS, AC'97), поток WINMM,
+  запись звука
+- [x] DSOUND.DLL (`w32/dsound/`, свой у каждого процесса, 6B000000h):
+  DirectSound 1–8 на программном микшере (HEL) поверх карты WINMM,
+  вторичные буферы, 3D, уведомления, ординалы экспорта как в Windows 98.
+  `DSTEST /T` в CI, звук проверяется по записи QEMU
 - [ ] **В работе:** потоки, SEH и исключения, COMBOBOX
 - [ ] Сбой программы завершает только её (сейчас весь DPMI-клиент);
   текущий каталог у каждого процесса свой
@@ -225,7 +239,8 @@ Windows 98 DLL не используются.
   SEH, OLE32, WINMM, режимы 16/32 бит в GDI) — частично в работе
 - [ ] DX-1 идентичность и заглушки (ключ DirectX Version, dsetup, dplay)
 - [ ] DX-2 DirectDraw на HEL — **в работе**
-- [ ] DX-3 DirectSound — **в работе** вместе с WINMM
+- [ ] DX-3 DirectSound — HEL готов (`DSOUND.DLL`, `DSTEST`); дальше события
+  уведомлений, MMX, драйверы других чипов
 - [ ] DX-4 DirectInput; DX-5 2D-драйверы чипов (первым Cirrus);
   DX-6 Direct3D 2–7 с программным устройством; DX-7 3D-драйверы
   (Rage Pro M1, Radeon M6); DX-8 Direct3D 8/9; DX-9 остальное по запросу

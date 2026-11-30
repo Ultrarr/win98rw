@@ -2,8 +2,10 @@
 # Boots build/test.img in QEMU for each CPU/RAM profile and checks the log:
 # the loader starts the kernel, DOS continues in VM 1 and the DOS tests in
 # tests/ pass (each powers QEMU off on failure; DONE.COM on success). The
-# machine has a Sound Blaster 16 at 220h, IRQ 5, DMA 1 and 5 for SBTEST,
-# and an IDE hard disk (build/hd.img, C:) for HDTEST, as the laptops have.
+# machine has a Sound Blaster 16 at 220h, IRQ 5, DMA 1 and 5 for SBTEST and
+# SNDTEST and DSTEST; QEMU records what the card plays (logs/*.wav) and
+# wavcheck.py looks for their tones in it. An IDE hard disk (build/hd.img,
+# C:) is attached for HDTEST, as the laptops have one.
 # Profiles follow the core laptops: 486 with 20 MiB (Libretto 20CT),
 # Pentium MMX with 32 MiB (Libretto 70CT), Pentium III class with 64 MiB.
 # QEMU=path picks the emulator binary, LOGS=dir the log folder, REPEAT=n
@@ -26,10 +28,11 @@ for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
     [[ -n $profiles && " $profiles " != *" ${1%%,*} "* ]] && continue
     for ((run = 1; run <= repeat; run++)); do
         log="$logs/$name.log"; [[ $repeat -gt 1 ]] && log="$logs/$name-$run.log"
+        rm -f "${log%.log}.wav"
         start=$(date +%s%N)
         timeout 60 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot \
             -nic none -monitor none -serial none \
-            -audiodev none,id=snd -device sb16,audiodev=snd \
+            -audiodev wav,id=snd,path="${log%.log}.wav" -device sb16,audiodev=snd \
             -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
             -drive "file=$b/test.img,format=raw,if=floppy,snapshot=on" \
             -drive "file=$b/hd.img,format=raw,if=ide,snapshot=on" -boot a
@@ -37,9 +40,12 @@ for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         ms=$(( ($(date +%s%N) - start) / 1000000 ))
         # isa-debug-exit: status = (code << 1) | 1, so loader code 0 -> 1
         ok=1
-        for want in 'RESULT: PASS' 'V86TEST: PASS' 'HDTEST: PASS' 'XMSTEST: PASS' 'PICTEST: PASS' 'DPMITEST: PASS' 'VMTEST: PASS' 'DOSWTEST: PASS' 'VXDTEST: PASS' 'SBTEST: PASS' 'W32TEST: PASS' 'CONTEST: PASS' 'CRTTEST: PASS' 'NLSTEST: PASS' 'DRVINST: PASS' 'CONTROL: PASS' 'GUITEST: PASS' 'DOSPRMPT: PASS' 'driver testvxd.vxd (registry)' 'SHELL: PASS' 'REGTEST: PASS' 'REGEDIT: PASS' 'W16TEST: PASS' 'registry: SYSTEM.DAT' 'ALL TESTS DONE'; do
+        for want in 'RESULT: PASS' 'V86TEST: PASS' 'HDTEST: PASS' 'XMSTEST: PASS' 'PICTEST: PASS' 'DPMITEST: PASS' 'VMTEST: PASS' 'DOSWTEST: PASS' 'VXDTEST: PASS' 'SBTEST: PASS' 'W32TEST: PASS' 'CONTEST: PASS' 'CRTTEST: PASS' 'NLSTEST: PASS' 'DRVINST: PASS' 'CONTROL: PASS' 'GUITEST: PASS' 'DOSPRMPT: PASS' 'driver testvxd.vxd (registry)' 'SHELL: PASS' 'REGTEST: PASS' 'REGEDIT: PASS' 'W16TEST: PASS' 'SNDTEST: PASS' 'DSTEST: PASS' 'DXTEST: PASS' 'DXTEST: blitters forced by W98RW_DDCPU=pentium: PASS' 'registry: SYSTEM.DAT' 'ALL TESTS DONE'; do
             grep -q "$want" "$log" || ok=0
         done
+        # the tones SNDTEST played, in QEMU's recording of the card
+        wav="${log%.log}.wav"
+        python3 "$root/scripts/wavcheck.py" "$wav" 1000:400 500:500 750:400 440:400 440+1500:300 880:300 2000:450 1200:200 >> "$log" 2>&1 || ok=0
         if [[ $rc -eq 1 && $ok -eq 1 ]]; then
             echo "PASS $name (${ms} ms)"; passed=$((passed + 1))
         else

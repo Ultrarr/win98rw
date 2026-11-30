@@ -1077,3 +1077,25 @@ void msg_process_end(DWORD pid)
         }
     }
 }
+
+/* DirectDraw set a display mode of w x h at bpp bits, or gave the display
+ * back to GDI (w 0; W98RW_UserScreenRestored follows): the screen size for
+ * metrics, the desktop window and the mouse, and WM_DISPLAYCHANGE for the
+ * top-level windows, as Windows does on a mode change */
+EXPORT void WINAPI W98RW_UserDisplayChange(int w, int h, int bpp)
+{
+    wnd_init();
+    if (w <= 0 || h <= 0) {
+        gdi_screen_size(&w, &h);
+        bpp = 8;
+    }
+    if (w == scr_w && h == scr_h)
+        return;
+    scr_w = w; scr_h = h;
+    rc_set(&desktop->wr, 0, 0, w, h);
+    desktop->cr = desktop->wr;
+    if (mouse_x >= w) mouse_x = w - 1;
+    if (mouse_y >= h) mouse_y = h - 1;
+    mouse_restore();
+    PostMessageA(HWND_BROADCAST, WM_DISPLAYCHANGE, (WPARAM)bpp, MAKELPARAM(w, h));
+}
