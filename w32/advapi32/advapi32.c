@@ -1,0 +1,386 @@
+/* ADVAPI32.DLL for win98rw: the registry (Reg*A) and the few other calls
+ * Windows 98's ADVAPI32 answers.
+ *
+ * The registry itself is in the kernel (kernel/regapi.c), shared with the
+ * VxDs; it is reached through the DPMI host's vendor entry point
+ * (INT 2Fh AX=168Ah, "W98RW"). A changed hive is written back to
+ * SYSTEM.DAT or USER.DAT by RegFlushKey and when the program ends: the
+ * kernel hands over the file image, this DLL writes it (the old file is
+ * kept as SYSTEM.DA0 / USER.DA0, like Windows 98's backup).
+ *
+ * The Unicode registry calls and the NT security calls fail with
+ * ERROR_CALL_NOT_IMPLEMENTED, as they do on Windows 98.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#define WIN32_LEAN_AND_MEAN
+#define _ADVAPI32_
+#include <windows.h>
+
+#define EXPORT __declspec(dllexport)
+typedef unsigned int u32;
+
+/* ------------------------------------------------- the kernel's API */
+
+static struct { u32 off; unsigned short sel; } __attribute__((packed)) entry;
+static int have_entry = -1;
+
+static int vendor_init(void)
+{
+    if (have_entry >= 0)
+        return have_entry;
+    u32 eax = 0x168A, edi = 0;
+    unsigned short es = 0;
+    __asm__ volatile("push %%es\n\t"
+                     "int $0x2f\n\t"
+                     "movw %%es, %w1\n\t"
+                     "pop %%es"
+                     : "+a"(eax), "=r"(es), "+D"(edi)
+                     : "S"("W98RW")
+                     : "memory", "cc");
+    have_entry = (eax & 0xFF) == 0 && es;
+    entry.sel = es;
+    entry.off = edi;
+    return have_entry;
+}
+
+/* fn with up to 12 dword arguments; a Win32 error code */
+static LONG kcall(u32 fn, u32 a0, u32 a1, u32 a2, u32 a3, u32 a4, u32 a5, u32 a6, u32 a7,
+                  u32 a8, u32 a9, u32 a10, u32 a11)
+{
+    u32 args[12] = { a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11 };
+    if (!vendor_init())
+        return ERROR_CALL_NOT_IMPLEMENTED;
+    u32 eax = fn;
+    __asm__ volatile("lcall *%[ep]" : "+a"(eax) : "b"(args), [ep] "m"(entry) : "memory", "cc");
+    return (LONG)eax;
+}
+#define K(fn, ...) kcall_n(fn, __VA_ARGS__, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+#define kcall_n(fn, a, b, c, d, e, f, g, h, i, j, k, l, ...) \
+    kcall(fn, (u32)(a), (u32)(b), (u32)(c), (u32)(d), (u32)(e), (u32)(f), (u32)(g), (u32)(h), \
+          (u32)(i), (u32)(j), (u32)(k), (u32)(l))
+
+/* ------------------------------------------------------ saving hives */
+
+static void copy(char *d, const char *s) { while ((*d++ = *s++)) ; }
+static unsigned slen(const char *s) { unsigned n = 0; while (s[n]) n++; return n; }
+
+static BOOL write_file(const char *path, const void *buf, DWORD n)
+{
+    HANDLE h = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return FALSE;
+    DWORD put = 0;
+    BOOL ok = WriteFile(h, buf, n, &put, NULL) && put == n;
+    if (!CloseHandle(h))
+        ok = FALSE;
+    return ok;
+}
+
+static void plain(const char *path)  /* Windows 98 marks its hives read-only */
+{
+    static BOOL (WINAPI *set_attr)(LPCSTR, DWORD);
+    static int looked;
+    if (!looked) {
+        looked = 1;
+        set_attr = (BOOL (WINAPI *)(LPCSTR, DWORD))(void *)GetProcAddress(GetModuleHandleA("KERNEL32"), "SetFileAttributesA");
+    }
+    if (set_attr)
+        set_attr(path, FILE_ATTRIBUTE_NORMAL);
+}
+
+static LONG save_hive(const char *dir, u32 hive)
+{
+    static const char *const base[2] = { "SYSTEM", "USER" };
+    char tmp[160], dat[160], old[160];
+    unsigned n = slen(dir);
+    if (n + 12 > sizeof tmp)
+        return ERROR_BADDB;
+    copy(tmp, dir); copy(tmp + n, base[hive]); copy(tmp + n + slen(base[hive]), ".$$$");
+    copy(dat, dir); copy(dat + n, base[hive]); copy(dat + n + slen(base[hive]), ".DAT");
+    copy(old, dir); copy(old + n, base[hive]); copy(old + n + slen(base[hive]), ".DA0");
+    DWORD len = 0;
+    LONG r = K(0x101, hive, 0, &len);
+    if (r)
+        return r;
+    void *buf = HeapAlloc(GetProcessHeap(), 0, len);
+    if (!buf)
+        return ERROR_OUTOFMEMORY;
+    r = K(0x101, hive, buf, &len);
+    if (!r && !write_file(tmp, buf, len))
+        r = ERROR_REGISTRY_IO_FAILED;
+    HeapFree(GetProcessHeap(), 0, buf);
+    if (r) {
+        DeleteFileA(tmp);
+        return r;
+    }
+    plain(old);
+    DeleteFileA(old);
+    plain(dat);
+    if (!MoveFileA(dat, old))
+        DeleteFileA(dat);
+    if (!MoveFileA(tmp, dat))
+        return ERROR_REGISTRY_IO_FAILED;
+    K(0x102, hive);
+    return ERROR_SUCCESS;
+}
+
+static LONG save_changed(void)
+{
+    char dir[128];
+    DWORD dirty = 0;
+    LONG r = K(0x100, dir, &dirty), r2 = ERROR_SUCCESS;
+    if (r)
+        return r;
+    for (u32 h = 0; h < 2; h++)
+        if (dirty & (1u << h)) {
+            LONG e = save_hive(dir, h);
+            if (e)
+                r2 = e;
+            else if (h == 0) {      /* SYSTEM.REG was imported into the hive */
+                char p[160];
+                unsigned n = slen(dir);
+                if (n + 11 < sizeof p) {
+                    copy(p, dir);
+                    copy(p + n, "SYSTEM.REG");
+                    DeleteFileA(p);
+                }
+            }
+        }
+    return r2;
+}
+
+/* The CREG image of a hive (0 HKEY_LOCAL_MACHINE, 1 HKEY_USERS) as the
+ * kernel has it now; buf NULL: *len gets the size. For the win98rw tools
+ * that edit the registry as a whole (common/regstore.c). */
+EXPORT LONG WINAPI W98RW_GetHive(DWORD hive, BYTE *buf, DWORD *len)
+{
+    if (!len || hive > 1)
+        return ERROR_INVALID_PARAMETER;
+    return K(0x101, hive, buf, len);
+}
+
+/* ---------------------------------------------------------- registry */
+
+EXPORT LONG WINAPI RegOpenKeyA(HKEY k, LPCSTR sub, PHKEY out)
+{
+    if (!out)
+        return ERROR_INVALID_PARAMETER;
+    *out = NULL;
+    return K(0x148, k, sub, out);
+}
+
+EXPORT LONG WINAPI RegOpenKeyExA(HKEY k, LPCSTR sub, DWORD opt, REGSAM sam, PHKEY out)
+{
+    (void)opt; (void)sam;
+    return RegOpenKeyA(k, sub, out);
+}
+
+EXPORT LONG WINAPI RegCreateKeyA(HKEY k, LPCSTR sub, PHKEY out)
+{
+    if (!out)
+        return ERROR_INVALID_PARAMETER;
+    *out = NULL;
+    return K(0x14A, k, sub, out);
+}
+
+EXPORT LONG WINAPI RegCreateKeyExA(HKEY k, LPCSTR sub, DWORD res, LPSTR cls, DWORD opt, REGSAM sam,
+                                    LPSECURITY_ATTRIBUTES sa, PHKEY out, LPDWORD disp)
+{
+    (void)res; (void)cls; (void)opt; (void)sam; (void)sa;
+    if (!out)
+        return ERROR_INVALID_PARAMETER;
+    LONG r = RegOpenKeyA(k, sub, out);
+    if (r == ERROR_SUCCESS) {
+        if (disp)
+            *disp = REG_OPENED_EXISTING_KEY;
+        return r;
+    }
+    if (r != ERROR_FILE_NOT_FOUND)
+        return r;
+    r = RegCreateKeyA(k, sub, out);
+    if (r == ERROR_SUCCESS && disp)
+        *disp = REG_CREATED_NEW_KEY;
+    return r;
+}
+
+EXPORT LONG WINAPI RegCloseKey(HKEY k) { return K(0x149, k); }
+
+EXPORT LONG WINAPI RegDeleteKeyA(HKEY k, LPCSTR sub)
+{
+    if (!sub || !*sub)
+        return ERROR_BADKEY;        /* the key itself: not on 9x */
+    return K(0x14B, k, sub);
+}
+
+EXPORT LONG WINAPI RegDeleteValueA(HKEY k, LPCSTR name) { return K(0x14F, k, name ? name : ""); }
+
+EXPORT LONG WINAPI RegEnumKeyA(HKEY k, DWORD i, LPSTR name, DWORD cch)
+{
+    if (!name)
+        return ERROR_INVALID_PARAMETER;
+    return K(0x14C, k, i, name, cch);
+}
+
+EXPORT LONG WINAPI RegEnumKeyExA(HKEY k, DWORD i, LPSTR name, LPDWORD cch, LPDWORD res, LPSTR cls,
+                                  LPDWORD ccls, PFILETIME ft)
+{
+    (void)res;
+    if (!name || !cch)
+        return ERROR_INVALID_PARAMETER;
+    LONG r = K(0x14C, k, i, name, *cch);
+    if (r == ERROR_SUCCESS)
+        *cch = slen(name);
+    if (cls && ccls && *ccls)
+        cls[0] = 0;
+    if (ccls)
+        *ccls = 0;
+    if (ft)
+        ft->dwLowDateTime = ft->dwHighDateTime = 0;
+    return r;
+}
+
+EXPORT LONG WINAPI RegEnumValueA(HKEY k, DWORD i, LPSTR name, LPDWORD cch, LPDWORD res, LPDWORD type,
+                                  LPBYTE data, LPDWORD cb)
+{
+    (void)res;
+    if (!name || !cch || (data && !cb))
+        return ERROR_INVALID_PARAMETER;
+    return K(0x150, k, i, name, cch, 0, type, data, cb);
+}
+
+EXPORT LONG WINAPI RegQueryValueA(HKEY k, LPCSTR sub, LPSTR data, PLONG cb)
+{
+    return K(0x14D, k, sub, data, cb);
+}
+
+EXPORT LONG WINAPI RegQueryValueExA(HKEY k, LPCSTR name, LPDWORD res, LPDWORD type, LPBYTE data, LPDWORD cb)
+{
+    (void)res;
+    if (data && !cb)
+        return ERROR_INVALID_PARAMETER;
+    return K(0x151, k, name ? name : "", 0, type, data, cb);
+}
+
+EXPORT LONG WINAPI RegSetValueA(HKEY k, LPCSTR sub, DWORD type, LPCSTR data, DWORD cb)
+{
+    if (type != REG_SZ || !data)
+        return ERROR_INVALID_PARAMETER;
+    return K(0x14E, k, sub, type, data, cb);
+}
+
+EXPORT LONG WINAPI RegSetValueExA(HKEY k, LPCSTR name, DWORD res, DWORD type, const BYTE *data, DWORD cb)
+{
+    (void)res;
+    if (cb && !data)
+        return ERROR_INVALID_PARAMETER;
+    return K(0x152, k, name ? name : "", 0, type, data, cb);
+}
+
+EXPORT LONG WINAPI RegQueryInfoKeyA(HKEY k, LPSTR cls, LPDWORD ccls, LPDWORD res, LPDWORD subkeys,
+                                     LPDWORD maxsub, LPDWORD maxcls, LPDWORD values, LPDWORD maxvname,
+                                     LPDWORD maxvdata, LPDWORD secdesc, PFILETIME ft)
+{
+    (void)res;
+    return K(0x15E, k, cls, ccls, 0, subkeys, maxsub, maxcls, values, maxvname, maxvdata, secdesc, ft);
+}
+
+EXPORT LONG WINAPI RegFlushKey(HKEY k)
+{
+    LONG r = K(0x155, k);
+    return r ? r : save_changed();
+}
+
+EXPORT LONG WINAPI RegNotifyChangeKeyValue(HKEY k, BOOL sub, DWORD filter, HANDLE ev, BOOL async)
+{
+    (void)k; (void)sub; (void)filter; (void)ev; (void)async;
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+EXPORT LONG WINAPI RegConnectRegistryA(LPCSTR machine, HKEY k, PHKEY out)
+{
+    if (machine && *machine)
+        return ERROR_BAD_NETPATH;
+    return RegOpenKeyA(k, NULL, out);
+}
+
+/* Unicode registry: not on Windows 98 */
+#define NOT_ON_9X(name, ...) EXPORT LONG WINAPI name(__VA_ARGS__) { return ERROR_CALL_NOT_IMPLEMENTED; }
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+NOT_ON_9X(RegOpenKeyW, HKEY k, LPCWSTR s, PHKEY o)
+NOT_ON_9X(RegOpenKeyExW, HKEY k, LPCWSTR s, DWORD a, REGSAM b, PHKEY o)
+NOT_ON_9X(RegCreateKeyW, HKEY k, LPCWSTR s, PHKEY o)
+NOT_ON_9X(RegCreateKeyExW, HKEY k, LPCWSTR s, DWORD a, LPWSTR c, DWORD d, REGSAM e, LPSECURITY_ATTRIBUTES f, PHKEY o, LPDWORD g)
+NOT_ON_9X(RegDeleteKeyW, HKEY k, LPCWSTR s)
+NOT_ON_9X(RegDeleteValueW, HKEY k, LPCWSTR s)
+NOT_ON_9X(RegEnumKeyW, HKEY k, DWORD i, LPWSTR n, DWORD c)
+NOT_ON_9X(RegEnumKeyExW, HKEY k, DWORD i, LPWSTR n, LPDWORD c, LPDWORD r, LPWSTR l, LPDWORD m, PFILETIME f)
+NOT_ON_9X(RegEnumValueW, HKEY k, DWORD i, LPWSTR n, LPDWORD c, LPDWORD r, LPDWORD t, LPBYTE d, LPDWORD b)
+NOT_ON_9X(RegQueryValueW, HKEY k, LPCWSTR s, LPWSTR d, PLONG c)
+NOT_ON_9X(RegQueryValueExW, HKEY k, LPCWSTR n, LPDWORD r, LPDWORD t, LPBYTE d, LPDWORD c)
+NOT_ON_9X(RegSetValueW, HKEY k, LPCWSTR s, DWORD t, LPCWSTR d, DWORD c)
+NOT_ON_9X(RegSetValueExW, HKEY k, LPCWSTR n, DWORD r, DWORD t, const BYTE *d, DWORD c)
+NOT_ON_9X(RegQueryInfoKeyW, HKEY k, LPWSTR c, LPDWORD a, LPDWORD r, LPDWORD b, LPDWORD d, LPDWORD e, LPDWORD f, LPDWORD g, LPDWORD h, LPDWORD i, PFILETIME j)
+#pragma GCC diagnostic pop
+
+/* ------------------------------------------------------------- other */
+
+EXPORT BOOL WINAPI GetUserNameA(LPSTR buf, LPDWORD n)
+{
+    char name[64] = "User";
+    DWORD len = sizeof name, type;
+    HKEY k;
+    if (RegOpenKeyA(HKEY_LOCAL_MACHINE, "Network\\Logon", &k) == ERROR_SUCCESS) {
+        if (RegQueryValueExA(k, "username", NULL, &type, (BYTE *)name, &len) != ERROR_SUCCESS ||
+            type != REG_SZ || !name[0])
+            copy(name, "User");
+        RegCloseKey(k);
+    }
+    name[sizeof name - 1] = 0;
+    DWORD need = slen(name) + 1;
+    if (!buf || !n || *n < need) {
+        if (n)
+            *n = need;
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
+    }
+    copy(buf, name);
+    *n = need;
+    return TRUE;
+}
+
+/* NT security: not on Windows 98 */
+#define NT_ONLY(name, ...) EXPORT BOOL WINAPI name(__VA_ARGS__) { SetLastError(ERROR_CALL_NOT_IMPLEMENTED); return FALSE; }
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+NT_ONLY(OpenProcessToken, HANDLE p, DWORD a, PHANDLE t)
+NT_ONLY(OpenThreadToken, HANDLE p, DWORD a, BOOL s, PHANDLE t)
+NT_ONLY(LookupPrivilegeValueA, LPCSTR s, LPCSTR n, PLUID l)
+NT_ONLY(AdjustTokenPrivileges, HANDLE t, BOOL d, PTOKEN_PRIVILEGES n, DWORD l, PTOKEN_PRIVILEGES p, PDWORD r)
+NT_ONLY(GetTokenInformation, HANDLE t, TOKEN_INFORMATION_CLASS c, LPVOID i, DWORD l, PDWORD r)
+NT_ONLY(InitializeSecurityDescriptor, PSECURITY_DESCRIPTOR d, DWORD r)
+NT_ONLY(SetSecurityDescriptorDacl, PSECURITY_DESCRIPTOR d, BOOL p, PACL a, BOOL f)
+NT_ONLY(AllocateAndInitializeSid, PSID_IDENTIFIER_AUTHORITY a, BYTE n, DWORD s0, DWORD s1, DWORD s2, DWORD s3, DWORD s4, DWORD s5, DWORD s6, DWORD s7, PSID *s)
+NT_ONLY(CheckTokenMembership, HANDLE t, PSID s, PBOOL m)
+#pragma GCC diagnostic pop
+
+EXPORT PVOID WINAPI FreeSid(PSID s) { (void)s; return NULL; }
+
+/* event log: there is none; reports succeed and go nowhere */
+EXPORT HANDLE WINAPI RegisterEventSourceA(LPCSTR server, LPCSTR source) { (void)server; (void)source; return (HANDLE)1; }
+EXPORT BOOL WINAPI DeregisterEventSource(HANDLE h) { (void)h; return TRUE; }
+EXPORT BOOL WINAPI ReportEventA(HANDLE h, WORD type, WORD cat, DWORD id, PSID sid, WORD n, DWORD size,
+                                 LPCSTR *strings, LPVOID data)
+{
+    (void)h; (void)type; (void)cat; (void)id; (void)sid; (void)n; (void)size; (void)strings; (void)data;
+    return TRUE;
+}
+
+BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID res)
+{
+    (void)h; (void)res;
+    if (why == DLL_PROCESS_DETACH && have_entry > 0) {
+        save_changed();
+        K(0x103, 0);
+    }
+    return TRUE;
+}
