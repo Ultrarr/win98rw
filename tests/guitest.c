@@ -209,6 +209,32 @@ static void CALLBACK press_enter(HWND h, UINT m, UINT_PTR id, DWORD t)
     PostMessageA(f, WM_KEYUP, VK_RETURN, (LPARAM)0xC01C0001);
 }
 
+/* the buttons of the active message box are on screen, then 'n' picks &No */
+static int mb_buttons_seen;
+static UINT_PTR mb_fallback;
+static void CALLBACK press_n(HWND h, UINT m, UINT_PTR id, DWORD t)
+{
+    KillTimer(h, id);
+    HWND box = GetActiveWindow();
+    HDC dc = GetDC(NULL);
+    int seen = 0;
+    for (HWND b = GetWindow(box, GW_CHILD); b; b = GetWindow(b, GW_HWNDNEXT)) {
+        char cls[16];
+        RECT r;
+        if (!GetClassNameA(b, cls, sizeof cls) || !same(cls, "Button"))
+            continue;
+        GetWindowRect(b, &r);
+        /* the dark bottom-right edge differs from the gray dialog face */
+        if (GetPixel(dc, r.right - 1, r.bottom - 1) == RGB(0, 0, 0))
+            seen++;
+    }
+    ReleaseDC(NULL, dc);
+    mb_buttons_seen = seen;
+    PostMessageA(GetFocus(), WM_CHAR, 'n', 0x00310001);
+    /* if 'n' is ignored, Enter picks Yes so the test fails instead of hanging */
+    mb_fallback = SetTimer(NULL, 0, 1000, press_enter);
+}
+
 void __stdcall start(void)
 {
     note("Win32 GUI program running");
@@ -411,6 +437,13 @@ void __stdcall start(void)
         fail(38, "MessageBoxA");
     if (!IsWindowEnabled(w) || GetActiveWindow() != w)
         fail(39, "owner after MessageBox");
+    SetTimer(NULL, 0, 100, press_n);
+    r = MessageBoxA(w, "Are the buttons drawn?", "GUITEST", MB_YESNO);
+    KillTimer(NULL, mb_fallback);
+    if (r != IDNO)
+        fail(52, "MessageBox mnemonic");
+    if (mb_buttons_seen != 2)
+        fail(53, "MessageBox buttons drawn");
 
     /* menus: a bar, keyboard selection, a popup returning its command */
     HMENU bar = CreateMenu(), file = CreatePopupMenu();
