@@ -161,8 +161,22 @@ drivers and games can be used as compatibility tests early.
       also run on the 486, Pentium and K6 (slowly where they are hot).
       CPUID is not changed, so programs still see the real CPU. Off with
       `SET W98RW_P6EMU=0` before W98RW
-- [ ] USER32/GDI32 basics, threads, SEH and exceptions, running a PE
-      directly from the DOS prompt
+- [x] GDI32 and USER32 (`w32/gdi32/`, `w32/user32/`, C, import only
+      KERNEL32): 8-bit palettized display through VBE 2.0+ linear frame
+      buffer (640x480 by default, `W98RW_VIDEO=WxH` or `off`; VGA mode 13h
+      without VBE), drawing straight into the frame buffer as the Windows 98
+      display drivers do; the Windows 256-colour palette, pens, brushes,
+      BIOS fonts, regions, ROPs, BitBlt/StretchBlt, DIBs and DIB sections.
+      Windows with Windows 98 frames and captions, z-order and clipping,
+      painting, the message queue, timers, keyboard (INT 16h), mouse
+      (INT 33h) with a software cursor, moving and sizing, scroll bars,
+      caret, BUTTON/STATIC/EDIT/LISTBOX/SCROLLBAR, the dialog keyboard
+      interface, MessageBox, the shell hook for a taskbar. `GUITEST.EXE`
+      (42 checks, pixels included) runs in CI; without /T it leaves a demo
+      window open.
+- [ ] Menus, resources (strings, icons, bitmaps, dialog templates,
+      DialogBox), COMBOBOX; then several programs at once (processes and
+      threads), SEH and exceptions, running a PE directly from the DOS prompt
 - [ ] DeviceIoControl to VxDs (W32_DEVICEIOCONTROL), then DirectDraw/
       DirectSound on the Windows 98 VxDs
 - [x] Control panel `CONTROL.EXE` (`tools/control/`): pages Display (modes

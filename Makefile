@@ -108,6 +108,21 @@ $(B)/MSVCRT.DLL: $(CRTSRC) w32/msvcrt/crt.h
 		-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s \
 		-o $@ $(CRTSRC) -lkernel32 -lgcc
 
+# USER32.DLL and GDI32.DLL import only our KERNEL32 (no C library)
+GUIFLAGS := -O2 -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+	-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib -shared \
+	-fno-asynchronous-unwind-tables -Wl,--kill-at -Wl,--disable-dynamicbase \
+	-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s
+GDISRC := $(wildcard w32/gdi32/*.c) w32/lib/mini.c
+$(B)/GDI32.DLL: $(GDISRC) w32/gdi32/gdi.h w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Wl,--image-base,0xBFEE0000 -Wl,-e,_DllMain@12 -o $@ $(GDISRC) -lkernel32 -lgcc
+
+USERSRC := $(wildcard w32/user32/*.c) w32/lib/mini.c
+$(B)/USER32.DLL: $(USERSRC) w32/user32/user.h w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Wl,--image-base,0xBFF40000 -Wl,-e,_DllMain@12 -o $@ $(USERSRC) -lgdi32 -lkernel32 -lgcc
+
 $(B)/CRTTEST.EXE: tests/crttest.c
 	@mkdir -p $(B)
 	$(MINGW) -O2 -march=i486 -s -Wall -Wl,--major-os-version,4 -Wl,--minor-os-version,0 \
@@ -159,10 +174,16 @@ $(B)/SHELL.EXE: shell/shell.c
 		-Wl,--disable-dynamicbase -Wl,--no-insert-timestamp -o $@ $< -lkernel32 -luser32 -lgdi32
 	cp shell/SHELL.INI $(B)/SHELL.INI
 
+$(B)/GUITEST.EXE: tests/guitest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lgdi32 -lkernel32
+
 $(B)/freedos/boot.img:
 	bash scripts/freedos.sh
 
-images: $(B)/CONTROL.EXE $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(B)/freedos/boot.img
+images: $(B)/CONTROL.EXE $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(B)/freedos/boot.img
 	bash scripts/mkimages.sh
 
 test: all hosttest

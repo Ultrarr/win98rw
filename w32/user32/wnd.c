@@ -1,0 +1,1895 @@
+/* USER32.DLL for win98rw: window classes, windows, z-order, visible
+ * regions, painting and the default window procedure with Windows 98
+ * style frames and captions.
+ *
+ * Windows live in screen coordinates (wr: whole window, cr: client area).
+ * A window's visible region is its rectangle, cut to the client areas of
+ * its ancestors, minus every visible sibling above it (and above each
+ * ancestor); WS_CLIPCHILDREN also takes the children out. Moving, showing
+ * or hiding a window "exposes" screen areas: everything under them gets
+ * invalidated and repaints through WM_NCPAINT, WM_ERASEBKGND and WM_PAINT.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "user.h"
+
+static struct wnd *wins[MAX_WND];
+struct wnd *desktop;
+struct wnd *active_w, *focus_w, *capture_w;
+static struct cls *classes;
+static ATOM next_atom = 0xC100;
+
+HDC (WINAPI *gdi_screen_dc)(HWND);
+void (WINAPI *gdi_set_vis)(HDC, int, int, const RECT *, int);
+void (WINAPI *gdi_reset_dc)(HDC);
+HWND (WINAPI *gdi_dc_window)(HDC);
+void (WINAPI *gdi_cursor)(int, int, int);
+void (WINAPI *gdi_screen_size)(int *, int *);
+int (WINAPI *gdi_rgn_rects)(HRGN, RECT *, int);
+int scr_w = 640, scr_h = 480;
+
+#define H2I(h) ((((u32)(h)) - 0x4000) >> 2)
+#define I2H(i) ((HWND)(0x4000 + ((u32)(i) << 2)))
+
+struct wnd *W(HWND h)
+{
+    u32 i = H2I(h);
+    if ((u32)h < 0x4000 || ((u32)h & 3) || i >= MAX_WND || !wins[i] || wins[i]->destroying > 1)
+        return NULL;
+    return wins[i];
+}
+
+/* ---------------------------------------------------------------- classes */
+
+struct cls *cls_find(LPCSTR name)
+{
+    for (struct cls *c = classes; c; c = c->next) {
+        if (IS_INTRESOURCE(name)) {
+            if (c->atom == (ATOM)(u32)name)
+                return c;
+        } else if (!stricmp_(c->name, name))
+            return c;
+    }
+    return NULL;
+}
+
+EXPORT ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
+{
+    if (!wc || !wc->lpszClassName || !wc->lpfnWndProc) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    struct cls *old = cls_find(wc->lpszClassName);
+    if (old && !old->builtin) {
+        SetLastError(ERROR_CLASS_ALREADY_EXISTS);
+        return 0;
+    }
+    struct cls *c = old ? old : mem_alloc(sizeof *c);
+    c->wc = *wc;
+    c->wc.cbSize = sizeof c->wc;
+    if (!IS_INTRESOURCE(wc->lpszClassName))
+        strncpy_(c->name, wc->lpszClassName, sizeof c->name);
+    if (wc->lpszMenuName && !IS_INTRESOURCE(wc->lpszMenuName)) {
+        strncpy_(c->menu, wc->lpszMenuName, sizeof c->menu);
+        c->wc.lpszMenuName = c->menu;
+    }
+    c->wc.lpszClassName = c->name;
+    if (!old) {
+        c->atom = next_atom++;
+        c->next = classes;
+        classes = c;
+    }
+    c->builtin = 0;
+    return c->atom;
+}
+
+EXPORT ATOM WINAPI RegisterClassA(const WNDCLASSA *w)
+{
+    WNDCLASSEXA x;
+    memset(&x, 0, sizeof x);
+    x.cbSize = sizeof x;
+    x.style = w->style; x.lpfnWndProc = w->lpfnWndProc; x.cbClsExtra = w->cbClsExtra; x.cbWndExtra = w->cbWndExtra;
+    x.hInstance = w->hInstance; x.hIcon = w->hIcon; x.hCursor = w->hCursor; x.hbrBackground = w->hbrBackground;
+    x.lpszMenuName = w->lpszMenuName; x.lpszClassName = w->lpszClassName;
+    return RegisterClassExA(&x);
+}
+
+/* the built-in classes (BUTTON, ...) are registered through this */
+ATOM register_builtin(const char *name, WNDPROC p, UINT style, int extra, HBRUSH bg)
+{
+    WNDCLASSEXA x;
+    memset(&x, 0, sizeof x);
+    x.cbSize = sizeof x;
+    x.style = style; x.lpfnWndProc = p; x.cbWndExtra = extra; x.hbrBackground = bg;
+    x.lpszClassName = name;
+    x.hCursor = LoadCursorA(NULL, IDC_ARROW);
+    ATOM a = RegisterClassExA(&x);
+    cls_find(name)->builtin = 1;
+    return a;
+}
+
+EXPORT BOOL WINAPI UnregisterClassA(LPCSTR name, HINSTANCE h)
+{
+    struct cls **pp = &classes;
+    for (; *pp; pp = &(*pp)->next) {
+        struct cls *c = *pp;
+        if ((IS_INTRESOURCE(name) && c->atom == (ATOM)(u32)name) || (!IS_INTRESOURCE(name) && !stricmp_(c->name, name))) {
+            if (c->builtin)
+                return FALSE;
+            *pp = c->next;
+            mem_free(c);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+EXPORT BOOL WINAPI GetClassInfoExA(HINSTANCE h, LPCSTR name, WNDCLASSEXA *wc)
+{
+    struct cls *c = cls_find(name);
+    if (!c) {
+        SetLastError(ERROR_CLASS_DOES_NOT_EXIST);
+        return FALSE;
+    }
+    *wc = c->wc;
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI GetClassInfoA(HINSTANCE h, LPCSTR name, WNDCLASSA *wc)
+{
+    WNDCLASSEXA x;
+    if (!GetClassInfoExA(h, name, &x))
+        return FALSE;
+    wc->style = x.style; wc->lpfnWndProc = x.lpfnWndProc; wc->cbClsExtra = x.cbClsExtra; wc->cbWndExtra = x.cbWndExtra;
+    wc->hInstance = x.hInstance; wc->hIcon = x.hIcon; wc->hCursor = x.hCursor; wc->hbrBackground = x.hbrBackground;
+    wc->lpszMenuName = x.lpszMenuName; wc->lpszClassName = x.lpszClassName;
+    return TRUE;
+}
+
+EXPORT int WINAPI GetClassNameA(HWND h, LPSTR s, int n)
+{
+    struct wnd *w = W(h);
+    if (!w || !s || n <= 0)
+        return 0;
+    strncpy_(s, w->cls->name, (unsigned)n);
+    return (int)strlen(s);
+}
+
+EXPORT DWORD WINAPI GetClassLongA(HWND h, int i)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return 0;
+    WNDCLASSEXA *c = &w->cls->wc;
+    switch (i) {
+    case GCL_STYLE: return c->style;
+    case GCL_WNDPROC: return (DWORD)c->lpfnWndProc;
+    case GCL_CBWNDEXTRA: return (DWORD)c->cbWndExtra;
+    case GCL_CBCLSEXTRA: return (DWORD)c->cbClsExtra;
+    case GCL_HMODULE: return (DWORD)c->hInstance;
+    case GCL_HICON: return (DWORD)c->hIcon;
+    case GCL_HICONSM: return (DWORD)c->hIconSm;
+    case GCL_HCURSOR: return (DWORD)c->hCursor;
+    case GCL_HBRBACKGROUND: return (DWORD)c->hbrBackground;
+    case GCL_MENUNAME: return (DWORD)c->lpszMenuName;
+    case GCW_ATOM: return w->cls->atom;
+    }
+    return 0;
+}
+
+EXPORT DWORD WINAPI SetClassLongA(HWND h, int i, LONG v)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return 0;
+    DWORD o = GetClassLongA(h, i);
+    WNDCLASSEXA *c = &w->cls->wc;
+    switch (i) {
+    case GCL_STYLE: c->style = (UINT)v; break;
+    case GCL_WNDPROC: c->lpfnWndProc = (WNDPROC)v; break;
+    case GCL_HICON: c->hIcon = (HICON)v; break;
+    case GCL_HICONSM: c->hIconSm = (HICON)v; break;
+    case GCL_HCURSOR: c->hCursor = (HCURSOR)v; break;
+    case GCL_HBRBACKGROUND: c->hbrBackground = (HBRUSH)v; break;
+    }
+    return o;
+}
+EXPORT WORD WINAPI GetClassWord(HWND h, int i) { return (WORD)GetClassLongA(h, i); }
+EXPORT WORD WINAPI SetClassWord(HWND h, int i, WORD v) { return (WORD)SetClassLongA(h, i, v); }
+
+/* ------------------------------------------------------------ geometry */
+
+static int has_caption(struct wnd *w) { return (w->style & WS_CAPTION) == WS_CAPTION; }
+static int cap_h(struct wnd *w) { return w->exstyle & WS_EX_TOOLWINDOW ? 14 : 18; }
+
+static int border_w(struct wnd *w)
+{
+    if (w->style & WS_THICKFRAME) return 4;
+    if ((w->style & WS_DLGFRAME) || (w->exstyle & WS_EX_DLGMODALFRAME)) return 3;
+    if (w->style & WS_BORDER) return 1;
+    return 0;
+}
+
+void nc_metrics(struct wnd *w, RECT *c)
+{
+    *c = w->wr;
+    if (w == desktop)
+        return;
+    int b = border_w(w) + (w->exstyle & WS_EX_CLIENTEDGE ? 2 : 0) + (w->exstyle & WS_EX_STATICEDGE ? 1 : 0);
+    c->left += b; c->right -= b; c->top += b; c->bottom -= b;
+    if (has_caption(w))
+        c->top += cap_h(w);
+    if (w->style & WS_VSCROLL) c->right -= GetSystemMetrics(SM_CXVSCROLL);
+    if (w->style & WS_HSCROLL) c->bottom -= GetSystemMetrics(SM_CYHSCROLL);
+    if (c->right < c->left) c->right = c->left;
+    if (c->bottom < c->top) c->bottom = c->top;
+}
+
+EXPORT BOOL WINAPI AdjustWindowRectEx(RECT *r, DWORD style, BOOL menu, DWORD ex)
+{
+    struct wnd t;
+    memset(&t, 0, sizeof t);
+    t.style = style; t.exstyle = ex;
+    if (!(style & (WS_POPUP | WS_CHILD)))
+        t.style |= WS_CAPTION;
+    rc_set(&t.wr, 0, 0, 1000, 1000);
+    RECT c;
+    nc_metrics(&t, &c);
+    r->left -= c.left; r->top -= c.top; r->right += 1000 - c.right; r->bottom += 1000 - c.bottom;
+    if (menu)
+        r->top -= GetSystemMetrics(SM_CYMENU);
+    return TRUE;
+}
+EXPORT BOOL WINAPI AdjustWindowRect(RECT *r, DWORD style, BOOL menu) { return AdjustWindowRectEx(r, style, menu, 0); }
+
+int visible_chain(struct wnd *w)
+{
+    for (; w; w = w->parent)
+        if (!ISVIS(w) || w->iconic)
+            return 0;
+    return 1;
+}
+
+void vis_region(struct wnd *w, int client, struct rl *out)
+{
+    rl_set(out, client ? &w->cr : &w->wr);
+    if (!visible_chain(w)) {
+        out->n = 0;
+        return;
+    }
+    for (struct wnd *p = w->parent; p; p = p->parent)
+        rl_and(out, &p->cr);
+    /* siblings above cut a window out when it has WS_CLIPSIBLINGS (top-level
+     * windows always do); other children overlap, as in Windows: a group
+     * box does not hide the buttons inside it */
+    for (struct wnd *x = w; x->parent; x = x->parent)
+        if (x->parent == desktop || (x->style & WS_CLIPSIBLINGS))
+            for (struct wnd *s = x->parent->child; s && s != x; s = s->next)
+                if (ISVIS(s) && !s->iconic)
+                    rl_sub(out, &s->wr);
+    if (client && (w == desktop || (w->style & WS_CLIPCHILDREN)))
+        for (struct wnd *c = w->child; c; c = c->next)
+            if (ISVIS(c) && !c->iconic)
+                rl_sub(out, &c->wr);
+}
+
+/* a DC for drawing on w; clip in screen coordinates */
+HDC dc_for(struct wnd *w, int client, const RECT *clip)
+{
+    HDC dc;
+    if (client && w->owndc) {
+        dc = w->owndc;
+    } else {
+        dc = gdi_screen_dc(w->h);
+        if (client && (w->cls->wc.style & CS_OWNDC))
+            w->owndc = dc;
+    }
+    struct rl v;
+    vis_region(w, client, &v);
+    if (clip)
+        rl_and(&v, clip);
+    RECT *o = client ? &w->cr : &w->wr;
+    gdi_set_vis(dc, o->left, o->top, v.r, v.n);
+    return dc;
+}
+
+/* ------------------------------------------------------------ painting */
+
+void invalidate(struct wnd *w, const RECT *cl, int erase, int children)
+{
+    RECT all;
+    rc_set(&all, 0, 0, w->cr.right - w->cr.left, w->cr.bottom - w->cr.top);
+    RECT r = all;
+    if (cl && !rc_and(&r, cl, &all))
+        return;
+    rc_union(&w->upd, &w->upd, &r);
+    w->upd_erase |= erase;
+    if (!children && (w->style & WS_CLIPCHILDREN))
+        return;
+    RECT scr = r;
+    rc_off(&scr, w->cr.left, w->cr.top);
+    for (struct wnd *c = w->child; c; c = c->next) {
+        RECT x;
+        if (ISVIS(c) && rc_and(&x, &scr, &c->wr)) {
+            RECT cx;
+            if (rc_and(&cx, &x, &c->cr)) {
+                rc_off(&cx, -c->cr.left, -c->cr.top);
+                invalidate(c, &cx, erase, children);
+            }
+            if (x.left < c->cr.left || x.top < c->cr.top || x.right > c->cr.right || x.bottom > c->cr.bottom)
+                c->need_nc = 1;
+        }
+    }
+}
+
+static void expose_w(struct wnd *w, const RECT *r)
+{
+    if (!ISVIS(w) || w->iconic)
+        return;
+    RECT x;
+    if (!rc_and(&x, r, &w->wr))
+        return;
+    if (x.left < w->cr.left || x.top < w->cr.top || x.right > w->cr.right || x.bottom > w->cr.bottom)
+        w->need_nc = 1;
+    RECT c;
+    if (rc_and(&c, &x, &w->cr)) {
+        rc_off(&c, -w->cr.left, -w->cr.top);
+        RECT all;
+        rc_set(&all, 0, 0, w->cr.right - w->cr.left, w->cr.bottom - w->cr.top);
+        rc_and(&c, &c, &all);
+        rc_union(&w->upd, &w->upd, &c);
+        w->upd_erase = 1;
+    }
+    for (struct wnd *ch = w->child; ch; ch = ch->next)
+        expose_w(ch, r);
+}
+
+void expose(const RECT *r)
+{
+    if (desktop)
+        expose_w(desktop, r);
+}
+
+static struct wnd *pending_in(struct wnd *w)
+{
+    if (!ISVIS(w) || w->iconic)
+        return NULL;
+    if (w->need_nc || !rc_empty(&w->upd))
+        return w;
+    for (struct wnd *c = w->child; c; c = c->next) {
+        struct wnd *p = pending_in(c);
+        if (p)
+            return p;
+    }
+    return NULL;
+}
+
+struct wnd *paint_pending(struct wnd *from)
+{
+    return pending_in(from ? from : desktop);
+}
+
+EXPORT BOOL WINAPI InvalidateRect(HWND h, const RECT *r, BOOL erase)
+{
+    if (!h) {
+        RECT s;
+        rc_set(&s, 0, 0, scr_w, scr_h);
+        expose(&s);
+        return TRUE;
+    }
+    struct wnd *w = W(h);
+    if (!w)
+        return FALSE;
+    invalidate(w, r, erase, 0);
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI InvalidateRgn(HWND h, HRGN rgn, BOOL erase)
+{
+    if (!rgn)
+        return InvalidateRect(h, NULL, erase);
+    RECT box;
+    GetRgnBox(rgn, &box);
+    return InvalidateRect(h, &box, erase);
+}
+
+EXPORT BOOL WINAPI ValidateRect(HWND h, const RECT *r)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return FALSE;
+    if (!r || (r->left <= w->upd.left && r->top <= w->upd.top && r->right >= w->upd.right && r->bottom >= w->upd.bottom)) {
+        rc_set(&w->upd, 0, 0, 0, 0);
+        w->upd_erase = 0;
+    }
+    return TRUE;
+}
+EXPORT BOOL WINAPI ValidateRgn(HWND h, HRGN r) { return ValidateRect(h, NULL); }
+
+EXPORT BOOL WINAPI GetUpdateRect(HWND h, RECT *r, BOOL erase)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return FALSE;
+    if (r)
+        *r = w->upd;
+    return !rc_empty(&w->upd);
+}
+
+EXPORT int WINAPI GetUpdateRgn(HWND h, HRGN r, BOOL erase)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return ERROR;
+    SetRectRgn(r, w->upd.left, w->upd.top, w->upd.right, w->upd.bottom);
+    return rc_empty(&w->upd) ? NULLREGION : SIMPLEREGION;
+}
+
+EXPORT HDC WINAPI BeginPaint(HWND h, PAINTSTRUCT *ps)
+{
+    struct wnd *w = W(h);
+    if (!w || !ps)
+        return NULL;
+    if (w->need_nc)
+        nc_paint(w);
+    RECT u = w->upd, scr = u;
+    rc_off(&scr, w->cr.left, w->cr.top);
+    int erase = w->upd_erase;
+    rc_set(&w->upd, 0, 0, 0, 0);
+    w->upd_erase = 0;
+    caret_hide_for_paint(w);
+    HDC dc = dc_for(w, 1, &scr);
+    if (w->owndc == dc)
+        gdi_reset_dc(dc) , dc_for(w, 1, &scr);
+    gdi_cursor(mouse_x, mouse_y, 0);
+    memset(ps, 0, sizeof *ps);
+    ps->hdc = dc;
+    ps->rcPaint = u;
+    ps->fErase = !erase;
+    if (erase)
+        ps->fErase = !SendMessageA(h, WM_ERASEBKGND, (WPARAM)dc, 0);
+    w->painting++;
+    return dc;
+}
+
+EXPORT BOOL WINAPI EndPaint(HWND h, const PAINTSTRUCT *ps)
+{
+    struct wnd *w = W(h);
+    if (w && w->painting)
+        w->painting--;
+    if (ps && ps->hdc && (!w || ps->hdc != w->owndc))
+        DeleteDC(ps->hdc);
+    if (w)
+        caret_show_after_paint(w);
+    return TRUE;
+}
+
+EXPORT HDC WINAPI GetDCEx(HWND h, HRGN clip, DWORD flags)
+{
+    wnd_init();
+    struct wnd *w = h ? W(h) : desktop;
+    if (!w)
+        return NULL;
+    HDC dc;
+    if (!h) {
+        /* GetDC(NULL): the whole screen, over every window */
+        dc = gdi_screen_dc(desktop->h);
+        gdi_set_vis(dc, 0, 0, &desktop->wr, 1);
+    } else
+        dc = dc_for(w, !(flags & DCX_WINDOW), NULL);
+    if (w->owndc != dc)
+        gdi_reset_dc(dc);
+    if (clip && (flags & (DCX_INTERSECTRGN | DCX_EXCLUDERGN)))
+        ExtSelectClipRgn(dc, clip, flags & DCX_EXCLUDERGN ? RGN_DIFF : RGN_AND);
+    gdi_cursor(mouse_x, mouse_y, 0);
+    return dc;
+}
+EXPORT HDC WINAPI GetDC(HWND h) { return GetDCEx(h, NULL, 0); }
+EXPORT HDC WINAPI GetWindowDC(HWND h) { return GetDCEx(h, NULL, DCX_WINDOW); }
+
+EXPORT int WINAPI ReleaseDC(HWND h, HDC dc)
+{
+    struct wnd *w = W(gdi_dc_window(dc));
+    if (w && w->owndc == dc)
+        return 1;
+    return DeleteDC(dc);
+}
+
+EXPORT BOOL WINAPI UpdateWindow(HWND h)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return FALSE;
+    if (w->need_nc)
+        nc_paint(w);
+    if (!rc_empty(&w->upd) && visible_chain(w))
+        SendMessageA(h, WM_PAINT, 0, 0);
+    return TRUE;
+}
+
+static void update_tree(struct wnd *w)
+{
+    UpdateWindow(w->h);
+    for (struct wnd *c = w->child; c; c = c->next)
+        update_tree(c);
+}
+
+EXPORT BOOL WINAPI RedrawWindow(HWND h, const RECT *r, HRGN rgn, UINT f)
+{
+    struct wnd *w = h ? W(h) : desktop;
+    if (!w)
+        return FALSE;
+    RECT box, *pr = (RECT *)r;
+    if (rgn) { GetRgnBox(rgn, &box); pr = &box; }
+    if (f & RDW_INVALIDATE)
+        invalidate(w, pr, (f & RDW_ERASE) != 0, (f & RDW_ALLCHILDREN) != 0);
+    if (f & RDW_FRAME)
+        w->need_nc = 1;
+    if (f & RDW_VALIDATE)
+        ValidateRect(w->h, pr);
+    if (f & RDW_UPDATENOW) {
+        if (f & RDW_ALLCHILDREN) update_tree(w);
+        else UpdateWindow(w->h);
+    } else if (f & RDW_ERASENOW) {
+        if (w->need_nc)
+            nc_paint(w);
+    }
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI LockWindowUpdate(HWND h) { return TRUE; }
+
+EXPORT BOOL WINAPI ScrollWindowEx(HWND h, int dx, int dy, const RECT *scroll, const RECT *clip, HRGN upd, RECT *ur, UINT f)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return FALSE;
+    RECT r;
+    rc_set(&r, 0, 0, w->cr.right - w->cr.left, w->cr.bottom - w->cr.top);
+    if (scroll) rc_and(&r, &r, scroll);
+    if (clip) rc_and(&r, &r, clip);
+    /* move what is on the screen, then repaint the uncovered strips (the
+     * visible region keeps covered parts out of the copy) */
+    HDC dc = GetDC(h);
+    BitBlt(dc, r.left + dx, r.top + dy, r.right - r.left, r.bottom - r.top, dc, r.left, r.top, SRCCOPY);
+    ReleaseDC(h, dc);
+    RECT a;
+    if (dx > 0) { a = r; a.right = a.left + dx; invalidate(w, &a, (f & SW_ERASE) != 0, 0); }
+    if (dx < 0) { a = r; a.left = a.right + dx; invalidate(w, &a, (f & SW_ERASE) != 0, 0); }
+    if (dy > 0) { a = r; a.bottom = a.top + dy; invalidate(w, &a, (f & SW_ERASE) != 0, 0); }
+    if (dy < 0) { a = r; a.top = a.bottom + dy; invalidate(w, &a, (f & SW_ERASE) != 0, 0); }
+    /* parts that were covered by other windows have no pixels to move */
+    struct rl v;
+    vis_region(w, 1, &v);
+    RECT box;
+    rl_box(&v, &box);
+    if (v.n != 1)
+        invalidate(w, &r, (f & SW_ERASE) != 0, 0);
+    if (f & SW_SCROLLCHILDREN)
+        for (struct wnd *c = w->child; c; c = c->next) {
+            rc_off(&c->wr, dx, dy);
+            rc_off(&c->cr, dx, dy);
+        }
+    if (ur)
+        *ur = w->upd;
+    if (upd)
+        SetRectRgn(upd, w->upd.left, w->upd.top, w->upd.right, w->upd.bottom);
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI ScrollWindow(HWND h, int dx, int dy, const RECT *r, const RECT *c)
+{
+    return ScrollWindowEx(h, dx, dy, r, c, NULL, NULL, SW_INVALIDATE | SW_ERASE | (r ? 0 : SW_SCROLLCHILDREN));
+}
+
+EXPORT BOOL WINAPI ScrollDC(HDC dc, int dx, int dy, const RECT *r, const RECT *c, HRGN upd, RECT *ur)
+{
+    if (r)
+        BitBlt(dc, r->left + dx, r->top + dy, r->right - r->left, r->bottom - r->top, dc, r->left, r->top, SRCCOPY);
+    if (ur) SetRectEmpty(ur);
+    if (upd) SetRectRgn(upd, 0, 0, 0, 0);
+    return TRUE;
+}
+
+/* ------------------------------------------------------- non-client area */
+
+static void caption_buttons(struct wnd *w, RECT *close, RECT *max, RECT *min)
+{
+    int b = border_w(w), ch = cap_h(w);
+    int bw = ch - 2, bh = ch - 4;
+    int right = w->wr.right - w->wr.left - b - 2, top = b + 2;
+    rc_set(close, right - bw, top, right, top + bh);
+    rc_set(max, 0, 0, 0, 0);
+    rc_set(min, 0, 0, 0, 0);
+    if (w->style & (WS_MAXIMIZEBOX | WS_MINIMIZEBOX)) {
+        rc_set(max, close->left - 2 - bw, top, close->left - 2, top + bh);
+        rc_set(min, max->left - bw, top, max->left, top + bh);
+    }
+}
+
+static void glyph(HDC dc, const RECT *r, int kind)
+{
+    HPEN p = CreatePen(PS_SOLID, 1, RGB(0, 0, 0)), op = SelectObject(dc, p);
+    int x = r->left + (r->right - r->left - 8) / 2, y = r->top + (r->bottom - r->top - 7) / 2;
+    if (kind == 0) {                    /* close: an x two pixels thick */
+        for (int i = 0; i < 2; i++) {
+            MoveToEx(dc, x + i, y, NULL); LineTo(dc, x + 7 + i, y + 7);
+            MoveToEx(dc, x + 6 + i, y, NULL); LineTo(dc, x - 1 + i, y + 7);
+        }
+    } else if (kind == 1) {             /* maximize */
+        RECT b; rc_set(&b, x, y, x + 9, y + 8);
+        FrameRect(dc, &b, GetStockObject(BLACK_BRUSH));
+        MoveToEx(dc, x, y + 1, NULL); LineTo(dc, x + 9, y + 1);
+    } else if (kind == 2) {             /* minimize */
+        MoveToEx(dc, x + 1, y + 6, NULL); LineTo(dc, x + 7, y + 6);
+        MoveToEx(dc, x + 1, y + 5, NULL); LineTo(dc, x + 7, y + 5);
+    } else {                            /* restore */
+        RECT b; rc_set(&b, x + 2, y, x + 9, y + 5);
+        FrameRect(dc, &b, GetStockObject(BLACK_BRUSH));
+        rc_set(&b, x, y + 3, x + 7, y + 8);
+        FillRect(dc, &b, sysbrush(COLOR_BTNFACE));
+        FrameRect(dc, &b, GetStockObject(BLACK_BRUSH));
+    }
+    SelectObject(dc, op);
+    DeleteObject(p);
+}
+
+void nc_paint(struct wnd *w)
+{
+    w->need_nc = 0;
+    if (w == desktop || !visible_chain(w))
+        return;
+    if (w->wr.left == w->cr.left && w->wr.top == w->cr.top && w->wr.right == w->cr.right && w->wr.bottom == w->cr.bottom)
+        return;
+    if (SendMessageA(w->h, WM_NCPAINT, 1, 0) == 0)
+        return;
+}
+
+static void nc_draw(struct wnd *w)
+{
+    HDC dc = dc_for(w, 0, NULL);
+    gdi_cursor(mouse_x, mouse_y, 0);
+    RECT c = w->cr;
+    rc_off(&c, -w->wr.left, -w->wr.top);
+    ExcludeClipRect(dc, c.left, c.top, c.right, c.bottom);
+    RECT r;
+    rc_set(&r, 0, 0, w->wr.right - w->wr.left, w->wr.bottom - w->wr.top);
+    int b = border_w(w);
+    if (b >= 3) {
+        draw_edge(dc, &r, EDGE_RAISED, BF_RECT | BF_ADJUST);
+        for (int i = 2; i < b; i++) {
+            FrameRect(dc, &r, sysbrush(COLOR_BTNFACE));
+            InflateRect(&r, -1, -1);
+        }
+    } else if (b == 1) {
+        FrameRect(dc, &r, GetStockObject(BLACK_BRUSH));
+        InflateRect(&r, -1, -1);
+    }
+    if (has_caption(w)) {
+        RECT cap = r;
+        cap.bottom = cap.top + cap_h(w) - 1;
+        int act = w == active_w || (w->style & WS_CHILD);
+        FillRect(dc, &cap, sysbrush(act ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION));
+        RECT line = cap;
+        line.top = cap.bottom; line.bottom = line.top + 1;
+        FillRect(dc, &line, sysbrush(COLOR_BTNFACE));
+        RECT cl, mx, mn;
+        caption_buttons(w, &cl, &mx, &mn);
+        HFONT of = SelectObject(dc, GetStockObject(SYSTEM_FONT));
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, syscolor(act ? COLOR_CAPTIONTEXT : COLOR_INACTIVECAPTIONTEXT));
+        RECT tr = cap;
+        tr.left += 3;
+        tr.right = (w->style & WS_SYSMENU) ? (rc_empty(&mn) ? cl.left : mn.left) - 2 : cap.right;
+        DrawTextA(dc, w->text, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(dc, of);
+        if (w->style & WS_SYSMENU) {
+            draw_button_face(dc, &cl, 0, 0);
+            glyph(dc, &cl, 0);
+            if (!rc_empty(&mx)) {
+                draw_button_face(dc, &mx, 0, 0);
+                glyph(dc, &mx, (w->style & WS_MAXIMIZE) ? 3 : 1);
+                draw_button_face(dc, &mn, 0, 0);
+                glyph(dc, &mn, 2);
+            }
+        }
+        r.top = cap.bottom + 1;
+    }
+    if (w->exstyle & WS_EX_CLIENTEDGE) {
+        RECT e = c;
+        InflateRect(&e, 2, 2);
+        if (w->style & WS_VSCROLL) e.right += GetSystemMetrics(SM_CXVSCROLL);
+        if (w->style & WS_HSCROLL) e.bottom += GetSystemMetrics(SM_CYHSCROLL);
+        draw_edge(dc, &e, EDGE_SUNKEN, BF_RECT);
+    } else if (w->exstyle & WS_EX_STATICEDGE) {
+        RECT e = c;
+        InflateRect(&e, 1, 1);
+        draw_edge(dc, &e, BDR_SUNKENOUTER, BF_RECT);
+    }
+    if (w->style & (WS_VSCROLL | WS_HSCROLL)) {
+        RECT sb;
+        if ((w->style & WS_VSCROLL) && (w->style & WS_HSCROLL)) {
+            rc_set(&sb, c.right, c.bottom, c.right + GetSystemMetrics(SM_CXVSCROLL), c.bottom + GetSystemMetrics(SM_CYHSCROLL));
+            FillRect(dc, &sb, sysbrush(COLOR_BTNFACE));
+        }
+    }
+    DeleteDC(dc);
+    if (w->style & WS_VSCROLL)
+        sb_paint(w, SB_VERT);
+    if (w->style & WS_HSCROLL)
+        sb_paint(w, SB_HORZ);
+}
+
+int hit_test(struct wnd *w, int x, int y)
+{
+    POINT p = { x, y };
+    if (!PtInRect(&w->wr, p))
+        return HTNOWHERE;
+    if (PtInRect(&w->cr, p))
+        return HTCLIENT;
+    int lx = x - w->wr.left, ly = y - w->wr.top, b = border_w(w);
+    int W_ = w->wr.right - w->wr.left, H_ = w->wr.bottom - w->wr.top;
+    if ((w->style & WS_THICKFRAME) && !(w->style & WS_MAXIMIZE)) {
+        int l = lx < b, r = lx >= W_ - b, t = ly < b, bt = ly >= H_ - b;
+        int cl = lx < 16, cr = lx >= W_ - 16, ct = ly < 16, cb = ly >= H_ - 16;
+        if ((t && cl) || (l && ct)) return HTTOPLEFT;
+        if ((t && cr) || (r && ct)) return HTTOPRIGHT;
+        if ((bt && cl) || (l && cb)) return HTBOTTOMLEFT;
+        if ((bt && cr) || (r && cb)) return HTBOTTOMRIGHT;
+        if (l) return HTLEFT;
+        if (r) return HTRIGHT;
+        if (t) return HTTOP;
+        if (bt) return HTBOTTOM;
+    }
+    if (has_caption(w) && ly >= b && ly < b + cap_h(w)) {
+        RECT cl, mx, mn;
+        caption_buttons(w, &cl, &mx, &mn);
+        POINT q = { lx, ly };
+        if (w->style & WS_SYSMENU) {
+            if (PtInRect(&cl, q)) return HTCLOSE;
+            if (PtInRect(&mx, q)) return HTMAXBUTTON;
+            if (PtInRect(&mn, q)) return HTMINBUTTON;
+        }
+        return HTCAPTION;
+    }
+    if (w->style & WS_VSCROLL && lx >= w->cr.right - w->wr.left) return HTVSCROLL;
+    if (w->style & WS_HSCROLL && ly >= w->cr.bottom - w->wr.top) return HTHSCROLL;
+    return HTBORDER;
+}
+
+/* --------------------------------------------------------------- z-order */
+
+static void unlink_w(struct wnd *w)
+{
+    if (!w->parent)
+        return;
+    struct wnd **pp = &w->parent->child;
+    while (*pp && *pp != w)
+        pp = &(*pp)->next;
+    if (*pp)
+        *pp = w->next;
+    w->next = NULL;
+}
+
+/* after: NULL = top (below the topmost windows unless w is topmost), HWND_BOTTOM */
+static void link_w(struct wnd *w, struct wnd *after, int bottom)
+{
+    struct wnd **pp = &w->parent->child;
+    if (bottom) {
+        while (*pp) pp = &(*pp)->next;
+    } else if (after) {
+        while (*pp && *pp != after) pp = &(*pp)->next;
+        if (*pp) pp = &(*pp)->next;
+    } else if (!(w->exstyle & WS_EX_TOPMOST)) {
+        while (*pp && ((*pp)->exstyle & WS_EX_TOPMOST)) pp = &(*pp)->next;
+    }
+    w->next = *pp;
+    *pp = w;
+}
+
+static void move_children(struct wnd *w, int dx, int dy)
+{
+    for (struct wnd *c = w->child; c; c = c->next) {
+        rc_off(&c->wr, dx, dy);
+        rc_off(&c->cr, dx, dy);
+        move_children(c, dx, dy);
+    }
+}
+
+static void repaint_whole(struct wnd *w)
+{
+    w->need_nc = 1;
+    invalidate(w, NULL, 1, 1);
+    for (struct wnd *c = w->child; c; c = c->next)
+        if (ISVIS(c))
+            repaint_whole(c);
+}
+
+EXPORT BOOL WINAPI SetWindowPos(HWND h, HWND after, int x, int y, int cx, int cy, UINT f)
+{
+    struct wnd *w = W(h);
+    if (!w || w == desktop)
+        return FALSE;
+    WINDOWPOS wp = { h, after, x, y, cx, cy, f };
+    RECT pr = w->parent->cr;            /* parent client, screen */
+    if (f & SWP_NOMOVE) { wp.x = w->wr.left - pr.left; wp.y = w->wr.top - pr.top; }
+    if (f & SWP_NOSIZE) { wp.cx = w->wr.right - w->wr.left; wp.cy = w->wr.bottom - w->wr.top; }
+    if (!(f & (SWP_NOMOVE | SWP_NOSIZE)) || !(f & SWP_NOSIZE) || !(f & SWP_NOMOVE))
+        SendMessageA(h, WM_WINDOWPOSCHANGING, 0, (LPARAM)&wp);
+    if (wp.cx < 0) wp.cx = 0;
+    if (wp.cy < 0) wp.cy = 0;
+    RECT old = w->wr;
+    int was_vis = visible_chain(w);
+    int moved = wp.x != old.left - pr.left || wp.y != old.top - pr.top;
+    int sized = wp.cx != old.right - old.left || wp.cy != old.bottom - old.top;
+    int zchanged = 0;
+    if (!(f & SWP_NOZORDER)) {
+        struct wnd *a = NULL;
+        int bottom = 0;
+        if (after == HWND_TOPMOST) w->exstyle |= WS_EX_TOPMOST;
+        else if (after == HWND_NOTOPMOST) w->exstyle &= ~WS_EX_TOPMOST;
+        else if (after == HWND_BOTTOM) bottom = 1;
+        else if (after != HWND_TOP) a = W(after);
+        if (!(a && a->parent != w->parent)) {
+            struct wnd *first = w->parent->child;
+            unlink_w(w);
+            link_w(w, a, bottom);
+            zchanged = first != w->parent->child || bottom || a;
+        }
+    }
+    if (f & SWP_SHOWWINDOW) w->style |= WS_VISIBLE;
+    if (f & SWP_HIDEWINDOW) w->style &= ~WS_VISIBLE;
+    rc_set(&w->wr, pr.left + wp.x, pr.top + wp.y, pr.left + wp.x + wp.cx, pr.top + wp.y + wp.cy);
+    RECT oc = w->cr;
+    nc_metrics(w, &w->cr);
+    move_children(w, w->cr.left - oc.left, w->cr.top - oc.top);
+    int now_vis = visible_chain(w);
+    if (!(f & SWP_NOREDRAW)) {
+        if (was_vis && (moved || sized || !now_vis || (f & SWP_FRAMECHANGED)))
+            expose(&old);
+        if (now_vis && (moved || sized || !was_vis || zchanged || (f & SWP_FRAMECHANGED)))
+            repaint_whole(w);
+    }
+    if (f & SWP_FRAMECHANGED)
+        w->need_nc = 1;
+    if ((f & SWP_SHOWWINDOW) && !(f & SWP_NOACTIVATE) && !(w->style & WS_CHILD))
+        activate(w, 0);
+    if ((f & SWP_HIDEWINDOW) && w == active_w) {
+        struct wnd *n = NULL;
+        for (struct wnd *s = desktop->child; s; s = s->next)
+            if (s != w && ISVIS(s) && !s->iconic && !(s->exstyle & WS_EX_TOOLWINDOW)) { n = s; break; }
+        activate(n, 0);
+    }
+    wp.flags = f | (moved ? 0 : SWP_NOMOVE) | (sized ? 0 : SWP_NOSIZE);
+    SendMessageA(h, WM_WINDOWPOSCHANGED, 0, (LPARAM)&wp);
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI MoveWindow(HWND h, int x, int y, int cx, int cy, BOOL repaint)
+{
+    return SetWindowPos(h, NULL, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE | (repaint ? 0 : SWP_NOREDRAW));
+}
+
+EXPORT BOOL WINAPI BringWindowToTop(HWND h)
+{
+    return SetWindowPos(h, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+}
+
+EXPORT HDWP WINAPI BeginDeferWindowPos(int n) { return (HDWP)1; }
+EXPORT HDWP WINAPI DeferWindowPos(HDWP d, HWND h, HWND a, int x, int y, int cx, int cy, UINT f)
+{
+    SetWindowPos(h, a, x, y, cx, cy, f);
+    return d;
+}
+EXPORT BOOL WINAPI EndDeferWindowPos(HDWP d) { return TRUE; }
+
+/* ------------------------------------------------------------- activation */
+
+void activate(struct wnd *w, int mouse)
+{
+    while (w && (w->style & WS_CHILD))
+        w = w->parent;
+    if (w == desktop)
+        w = NULL;
+    if (w == active_w)
+        return;
+    struct wnd *old = active_w;
+    if (old && W(old->h)) {
+        SendMessageA(old->h, WM_NCACTIVATE, FALSE, 0);
+        SendMessageA(old->h, WM_ACTIVATE, WA_INACTIVE, (LPARAM)(w ? w->h : NULL));
+    }
+    active_w = w;
+    if (!w) {
+        if (focus_w) {
+            struct wnd *f = focus_w;
+            focus_w = NULL;
+            if (W(f->h))
+                SendMessageA(f->h, WM_KILLFOCUS, 0, 0);
+        }
+        return;
+    }
+    if (!old)
+        SendMessageA(w->h, WM_ACTIVATEAPP, TRUE, 0);
+    if (w != desktop->child && ISVIS(w))
+        SetWindowPos(w->h, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    SendMessageA(w->h, WM_NCACTIVATE, TRUE, 0);
+    SendMessageA(w->h, WM_ACTIVATE, mouse ? WA_CLICKACTIVE : WA_ACTIVE, (LPARAM)(old ? old->h : NULL));
+    if (w->shell)
+        shell_notify(HSHELL_WINDOWACTIVATED, w->h);
+}
+
+EXPORT HWND WINAPI SetActiveWindow(HWND h)
+{
+    HWND o = active_w ? active_w->h : NULL;
+    struct wnd *w = W(h);
+    if (h && !w)
+        return NULL;
+    activate(w, 0);
+    return o;
+}
+EXPORT HWND WINAPI GetActiveWindow(void) { return active_w ? active_w->h : NULL; }
+EXPORT HWND WINAPI GetForegroundWindow(void) { return GetActiveWindow(); }
+EXPORT BOOL WINAPI SetForegroundWindow(HWND h) { SetActiveWindow(h); return TRUE; }
+EXPORT HWND WINAPI GetFocus(void) { return focus_w ? focus_w->h : NULL; }
+
+EXPORT HWND WINAPI SetFocus(HWND h)
+{
+    struct wnd *w = W(h), *o = focus_w;
+    HWND oh = o ? o->h : NULL;
+    if (h && !w)
+        return NULL;
+    if (w == o)
+        return oh;
+    if (w) {
+        struct wnd *top = w;
+        while (top->style & WS_CHILD)
+            top = top->parent;
+        if (top != active_w)
+            activate(top, 0);
+    }
+    focus_w = w;
+    if (o && W(oh))
+        SendMessageA(oh, WM_KILLFOCUS, (WPARAM)h, 0);
+    if (w && focus_w == w)
+        SendMessageA(h, WM_SETFOCUS, (WPARAM)oh, 0);
+    return oh;
+}
+
+EXPORT HWND WINAPI GetCapture(void) { return capture_w ? capture_w->h : NULL; }
+EXPORT HWND WINAPI SetCapture(HWND h)
+{
+    HWND o = GetCapture();
+    capture_w = W(h);
+    return o;
+}
+EXPORT BOOL WINAPI ReleaseCapture(void)
+{
+    struct wnd *o = capture_w;
+    capture_w = NULL;
+    if (o && W(o->h))
+        SendMessageA(o->h, WM_CAPTURECHANGED, 0, 0);
+    return TRUE;
+}
+
+/* ---------------------------------------------------- create and destroy */
+
+static int cascade;
+
+EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int y, int cx, int cy,
+                                   HWND hparent, HMENU menu, HINSTANCE inst, LPVOID param)
+{
+    wnd_init();
+    struct cls *c = cls_find(cname);
+    if (!c) {
+        SetLastError(ERROR_CANNOT_FIND_WND_CLASS);
+        return NULL;
+    }
+    struct wnd *parent = desktop, *owner = NULL;
+    if (hparent && hparent != HWND_DESKTOP) {
+        struct wnd *p = W(hparent);
+        if (!p) {
+            SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+            return NULL;
+        }
+        if (style & WS_CHILD)
+            parent = p;
+        else {
+            owner = p;
+            while (owner->style & WS_CHILD)
+                owner = owner->parent;
+        }
+    } else if (style & WS_CHILD) {
+        SetLastError(ERROR_TLW_WITH_WSCHILD);
+        return NULL;
+    }
+    int i = 1;
+    while (i < MAX_WND && wins[i])
+        i++;
+    if (i == MAX_WND) {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    struct wnd *w = mem_alloc(sizeof *w);
+    if (!w)
+        return NULL;
+    w->nextra = c->wc.cbWndExtra;
+    if (w->nextra)
+        w->extra = mem_alloc((unsigned)w->nextra);
+    wins[i] = w;
+    w->h = I2H(i);
+    w->cls = c;
+    if (!(style & (WS_CHILD | WS_POPUP)))
+        style |= WS_CAPTION | WS_CLIPSIBLINGS;  /* overlapped windows always have a caption */
+    if ((ex & WS_EX_DLGMODALFRAME) && !(style & WS_THICKFRAME))
+        style |= WS_DLGFRAME;
+    if (style & WS_CHILD)
+        ex &= ~WS_EX_TOPMOST;
+    w->style = style & ~WS_VISIBLE;
+    w->exstyle = ex;
+    w->parent = parent;
+    w->owner = owner;
+    w->proc = c->wc.lpfnWndProc;
+    w->inst = inst;
+    w->menu = menu;
+    if (title && !IS_INTRESOURCE(title))
+        strncpy_(w->text, title, sizeof w->text);
+    if (!(style & WS_CHILD)) {
+        if (x == (int)CW_USEDEFAULT) {
+            x = 16 + (cascade % 8) * 24;
+            y = 16 + (cascade % 8) * 24;
+            cascade++;
+        }
+        if (cx == (int)CW_USEDEFAULT) {
+            cx = scr_w * 3 / 4;
+            cy = scr_h * 3 / 4;
+        }
+    } else {
+        if (x == (int)CW_USEDEFAULT) x = y = 0;
+        if (cx == (int)CW_USEDEFAULT) cx = cy = 0;
+    }
+    RECT pr = parent->cr;
+    rc_set(&w->wr, pr.left + x, pr.top + y, pr.left + x + cx, pr.top + y + cy);
+    nc_metrics(w, &w->cr);
+    link_w(w, NULL, (style & WS_CHILD) != 0);    /* children: creation order = tab order */
+    CREATESTRUCTA cs = { param, inst, menu, hparent, cy, cx, y, x, (LONG)style, title, cname, ex };
+    MINMAXINFO mm;
+    memset(&mm, 0, sizeof mm);
+    mm.ptMaxSize.x = scr_w; mm.ptMaxSize.y = scr_h;
+    mm.ptMaxTrackSize.x = scr_w; mm.ptMaxTrackSize.y = scr_h;
+    if (!(style & WS_CHILD))
+        SendMessageA(w->h, WM_GETMINMAXINFO, 0, (LPARAM)&mm);
+    if (!SendMessageA(w->h, WM_NCCREATE, 0, (LPARAM)&cs)) {
+        DestroyWindow(w->h);
+        return NULL;
+    }
+    nc_metrics(w, &w->cr);
+    if (SendMessageA(w->h, WM_CREATE, 0, (LPARAM)&cs) == -1) {
+        DestroyWindow(w->h);
+        return NULL;
+    }
+    if (!W(w->h))
+        return NULL;
+    w->created = 1;
+    SendMessageA(w->h, WM_SIZE, SIZE_RESTORED, MAKELPARAM(w->cr.right - w->cr.left, w->cr.bottom - w->cr.top));
+    SendMessageA(w->h, WM_MOVE, 0, MAKELPARAM(w->cr.left - pr.left, w->cr.top - pr.top));
+    if ((style & WS_CHILD) && !(ex & WS_EX_NOPARENTNOTIFY) && parent != desktop)
+        SendMessageA(parent->h, WM_PARENTNOTIFY, MAKEWPARAM(WM_CREATE, (u32)menu), (LPARAM)w->h);
+    if (style & WS_VISIBLE)
+        ShowWindow(w->h, (style & WS_MAXIMIZE) ? SW_SHOWMAXIMIZED : (style & WS_MINIMIZE) ? SW_SHOWMINIMIZED : SW_SHOW);
+    return w->h;
+}
+
+static void destroy_tree(struct wnd *w)
+{
+    w->destroying = 1;
+    SendMessageA(w->h, WM_DESTROY, 0, 0);
+    while (w->child) {
+        struct wnd *c = w->child;
+        destroy_tree(c);
+    }
+    SendMessageA(w->h, WM_NCDESTROY, 0, 0);
+    kill_timers(w->h);
+    if (focus_w == w) focus_w = NULL;
+    if (capture_w == w) capture_w = NULL;
+    if (active_w == w) active_w = NULL;
+    unlink_w(w);
+    if (w->owndc)
+        DeleteDC(w->owndc);
+    w->destroying = 2;
+    wins[H2I(w->h)] = NULL;
+    mem_free(w->extra);
+    mem_free(w);
+}
+
+EXPORT BOOL WINAPI DestroyWindow(HWND h)
+{
+    struct wnd *w = W(h);
+    if (!w || w == desktop || w->destroying)
+        return FALSE;
+    /* owned windows go first */
+    for (int i = 1; i < MAX_WND; i++)
+        if (wins[i] && wins[i]->owner == w && !wins[i]->destroying)
+            DestroyWindow(wins[i]->h);
+    int was_vis = visible_chain(w);
+    RECT r = w->wr;
+    int was_active = w == active_w;
+    if ((w->style & WS_CHILD) && !(w->exstyle & WS_EX_NOPARENTNOTIFY) && w->parent != desktop)
+        SendMessageA(w->parent->h, WM_PARENTNOTIFY, MAKEWPARAM(WM_DESTROY, (u32)w->menu), (LPARAM)h);
+    if (ISVIS(w))
+        SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    if (!W(h))
+        return TRUE;
+    if (was_active || active_w == w) {
+        struct wnd *n = w->owner;
+        if (!n || !ISVIS(n))
+            for (struct wnd *s = desktop->child; s; s = s->next)
+                if (s != w && ISVIS(s) && !s->iconic) { n = s; break; }
+        activate(n && n != w ? n : NULL, 0);
+    }
+    if (w->shell)
+        shell_notify(HSHELL_WINDOWDESTROYED, h);
+    destroy_tree(w);
+    if (was_vis)
+        expose(&r);
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI ShowWindow(HWND h, int cmd)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return FALSE;
+    BOOL was = (w->style & WS_VISIBLE) != 0;
+    switch (cmd) {
+    case SW_HIDE:
+        if (!was)
+            return FALSE;
+        SendMessageA(h, WM_SHOWWINDOW, FALSE, 0);
+        SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        return was;
+    case SW_MINIMIZE: case SW_SHOWMINIMIZED: case SW_SHOWMINNOACTIVE: case SW_FORCEMINIMIZE:
+        if (!w->iconic) {
+            RECT r = w->wr;
+            w->iconic = 1;
+            w->style |= WS_MINIMIZE | WS_VISIBLE;
+            expose(&r);
+            if (w == active_w) {
+                struct wnd *n = NULL;
+                for (struct wnd *s = desktop->child; s; s = s->next)
+                    if (s != w && ISVIS(s) && !s->iconic) { n = s; break; }
+                activate(n, 0);
+            }
+            SendMessageA(h, WM_SIZE, SIZE_MINIMIZED, 0);
+        }
+        return was;
+    case SW_MAXIMIZE:
+        if (!(w->style & WS_MAXIMIZE)) {
+            RECT pr = w->parent->cr, wa;
+            w->normal = w->wr;
+            rc_off(&w->normal, -pr.left, -pr.top);
+            SystemParametersInfoA(SPI_GETWORKAREA, 0, &wa, 0);
+            if (w->style & WS_CHILD) wa = pr, rc_off(&wa, -pr.left, -pr.top);
+            RECT c;
+            int b = border_w(w);
+            w->style |= WS_MAXIMIZE;
+            w->iconic = 0;
+            w->style &= ~WS_MINIMIZE;
+            c = wa;
+            InflateRect(&c, b, b);
+            SetWindowPos(h, NULL, c.left, c.top, c.right - c.left, c.bottom - c.top, SWP_NOZORDER | SWP_SHOWWINDOW | SWP_FRAMECHANGED);
+        }
+        return was;
+    case SW_RESTORE: case SW_SHOWNORMAL:
+        if (w->iconic) {
+            w->iconic = 0;
+            w->style &= ~WS_MINIMIZE;
+            repaint_whole(w);
+            activate(w, 0);
+            SendMessageA(h, WM_SIZE, SIZE_RESTORED, MAKELPARAM(w->cr.right - w->cr.left, w->cr.bottom - w->cr.top));
+            if (!(w->style & WS_MAXIMIZE) || cmd == SW_SHOWNORMAL)
+                break;
+            return was;
+        }
+        if (w->style & WS_MAXIMIZE) {
+            w->style &= ~WS_MAXIMIZE;
+            SetWindowPos(h, NULL, w->normal.left, w->normal.top, w->normal.right - w->normal.left,
+                         w->normal.bottom - w->normal.top, SWP_NOZORDER | SWP_FRAMECHANGED);
+        }
+        break;
+    }
+    if (!was) {
+        SendMessageA(h, WM_SHOWWINDOW, TRUE, 0);
+        int noact = cmd == SW_SHOWNA || cmd == SW_SHOWNOACTIVATE || cmd == SW_SHOWMINNOACTIVE ||
+                    (w->style & WS_CHILD) || (w->exstyle & WS_EX_NOACTIVATE);
+        SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | (noact ? SWP_NOACTIVATE : 0));
+        if (SHELL_TOP(w) && !w->shell) {
+            w->shell = 1;
+            shell_notify(HSHELL_WINDOWCREATED, h);
+        }
+        if (!noact && !(w->style & WS_CHILD))
+            activate(w, 0);
+    } else if (cmd == SW_SHOW || cmd == SW_SHOWNORMAL || cmd == SW_RESTORE) {
+        if (!(w->style & WS_CHILD))
+            activate(w, 0);
+    }
+    return was;
+}
+
+EXPORT BOOL WINAPI ShowOwnedPopups(HWND h, BOOL show) { return TRUE; }
+EXPORT BOOL WINAPI OpenIcon(HWND h) { return ShowWindow(h, SW_RESTORE); }
+EXPORT BOOL WINAPI CloseWindow(HWND h) { return ShowWindow(h, SW_MINIMIZE); }
+EXPORT BOOL WINAPI IsIconic(HWND h) { struct wnd *w = W(h); return w && w->iconic; }
+EXPORT BOOL WINAPI IsZoomed(HWND h) { struct wnd *w = W(h); return w && (w->style & WS_MAXIMIZE); }
+EXPORT BOOL WINAPI IsWindow(HWND h) { return W(h) != NULL; }
+EXPORT BOOL WINAPI IsWindowVisible(HWND h) { struct wnd *w = W(h); return w && visible_chain(w); }
+EXPORT BOOL WINAPI IsWindowEnabled(HWND h) { struct wnd *w = W(h); return w && !(w->style & WS_DISABLED); }
+EXPORT BOOL WINAPI IsWindowUnicode(HWND h) { return FALSE; }
+EXPORT BOOL WINAPI EnableWindow(HWND h, BOOL on)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return FALSE;
+    BOOL was_disabled = (w->style & WS_DISABLED) != 0;
+    if (on == was_disabled) {
+        if (on) w->style &= ~WS_DISABLED;
+        else w->style |= WS_DISABLED;
+        if (!on && focus_w == w)
+            SetFocus(NULL);
+        SendMessageA(h, WM_ENABLE, on, 0);
+        invalidate(w, NULL, 1, 0);
+    }
+    return was_disabled;
+}
+
+/* ------------------------------------------------------- tree and lookup */
+
+EXPORT HWND WINAPI GetDesktopWindow(void) { wnd_init(); return desktop->h; }
+EXPORT HWND WINAPI GetShellWindow(void) { return GetDesktopWindow(); }
+
+EXPORT HWND WINAPI GetParent(HWND h)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return NULL;
+    if (w->style & WS_CHILD)
+        return w->parent->h;
+    return w->owner ? w->owner->h : NULL;
+}
+
+EXPORT HWND WINAPI GetAncestor(HWND h, UINT how)
+{
+    struct wnd *w = W(h);
+    if (!w || w == desktop)
+        return NULL;
+    if (how == GA_PARENT)
+        return w->parent->h;
+    while ((w->style & WS_CHILD) && w->parent != desktop)
+        w = w->parent;
+    if (how == GA_ROOTOWNER)
+        while (w->owner)
+            w = w->owner;
+    return w->h;
+}
+
+EXPORT HWND WINAPI SetParent(HWND h, HWND np)
+{
+    struct wnd *w = W(h), *p = np ? W(np) : desktop;
+    if (!w || !p || w == desktop)
+        return NULL;
+    HWND old = w->parent->h;
+    int vis = ISVIS(w);
+    if (vis) ShowWindow(h, SW_HIDE);
+    RECT r = w->wr;
+    rc_off(&r, -w->parent->cr.left, -w->parent->cr.top);
+    unlink_w(w);
+    w->parent = p;
+    link_w(w, NULL, 0);
+    int dx = p->cr.left + r.left - w->wr.left, dy = p->cr.top + r.top - w->wr.top;
+    rc_off(&w->wr, dx, dy);
+    rc_off(&w->cr, dx, dy);
+    move_children(w, dx, dy);
+    if (vis) ShowWindow(h, SW_SHOWNA);
+    return old;
+}
+
+EXPORT BOOL WINAPI IsChild(HWND hp, HWND h)
+{
+    struct wnd *p = W(hp), *w = W(h);
+    if (!p || !w)
+        return FALSE;
+    for (; w && (w->style & WS_CHILD); w = w->parent)
+        if (w->parent == p)
+            return TRUE;
+    return FALSE;
+}
+
+EXPORT HWND WINAPI GetWindow(HWND h, UINT cmd)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return NULL;
+    switch (cmd) {
+    case GW_CHILD: return w->child ? w->child->h : NULL;
+    case GW_HWNDNEXT: return w->next ? w->next->h : NULL;
+    case GW_HWNDPREV:
+        if (!w->parent) return NULL;
+        for (struct wnd *s = w->parent->child; s; s = s->next)
+            if (s->next == w) return s->h;
+        return NULL;
+    case GW_HWNDFIRST: return w->parent ? w->parent->child->h : NULL;
+    case GW_HWNDLAST:
+        if (!w->parent) return NULL;
+        for (struct wnd *s = w->parent->child; s; s = s->next)
+            if (!s->next) return s->h;
+        return NULL;
+    case GW_OWNER: return w->owner ? w->owner->h : NULL;
+    case GW_ENABLEDPOPUP: return NULL;
+    }
+    return NULL;
+}
+
+EXPORT HWND WINAPI GetTopWindow(HWND h)
+{
+    struct wnd *w = h ? W(h) : desktop;
+    return w && w->child ? w->child->h : NULL;
+}
+
+EXPORT HWND WINAPI GetLastActivePopup(HWND h) { return h; }
+
+EXPORT BOOL WINAPI EnumChildWindows(HWND h, WNDENUMPROC fn, LPARAM lp)
+{
+    struct wnd *w = h ? W(h) : desktop;
+    if (!w)
+        return FALSE;
+    for (struct wnd *c = w->child; c; ) {
+        struct wnd *n = c->next;
+        HWND ch = c->h;
+        if (!fn(ch, lp))
+            return FALSE;
+        if (W(ch) && c->child && !EnumChildWindows(ch, fn, lp))
+            return FALSE;
+        c = W(ch) ? n : NULL;
+    }
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI EnumWindows(WNDENUMPROC fn, LPARAM lp)
+{
+    wnd_init();
+    HWND list[MAX_WND];
+    int n = 0;
+    for (struct wnd *c = desktop->child; c; c = c->next)
+        list[n++] = c->h;
+    for (int i = 0; i < n; i++)
+        if (W(list[i]) && !fn(list[i], lp))
+            return FALSE;
+    return TRUE;
+}
+EXPORT BOOL WINAPI EnumThreadWindows(DWORD t, WNDENUMPROC fn, LPARAM lp) { return EnumWindows(fn, lp); }
+EXPORT BOOL WINAPI EnumDesktopWindows(HDESK d, WNDENUMPROC fn, LPARAM lp) { return EnumWindows(fn, lp); }
+
+EXPORT HWND WINAPI FindWindowExA(HWND hp, HWND after, LPCSTR cname, LPCSTR title)
+{
+    wnd_init();
+    struct wnd *p = hp ? W(hp) : desktop;
+    if (!p)
+        return NULL;
+    struct wnd *c = p->child;
+    if (after) {
+        struct wnd *a = W(after);
+        c = a && a->parent == p ? a->next : NULL;
+    }
+    for (; c; c = c->next) {
+        if (cname && (IS_INTRESOURCE(cname) ? c->cls->atom != (ATOM)(u32)cname : stricmp_(c->cls->name, cname)))
+            continue;
+        if (title && strcmp_(c->text, title))
+            continue;
+        return c->h;
+    }
+    return NULL;
+}
+EXPORT HWND WINAPI FindWindowA(LPCSTR cname, LPCSTR title) { return FindWindowExA(NULL, NULL, cname, title); }
+
+static struct wnd *from_point(struct wnd *w, POINT p, int skip_disabled)
+{
+    for (struct wnd *c = w->child; c; c = c->next) {
+        if (!ISVIS(c) || c->iconic || !PtInRect(&c->wr, p))
+            continue;
+        if (c->style & WS_CHILD) {
+            if (!PtInRect(&w->cr, p))
+                continue;
+            if (c->style & WS_DISABLED)
+                return skip_disabled ? w : c;
+        }
+        struct wnd *d = PtInRect(&c->cr, p) ? from_point(c, p, skip_disabled) : NULL;
+        return d ? d : c;
+    }
+    return NULL;
+}
+
+struct wnd *window_at(int x, int y)
+{
+    POINT p = { x, y };
+    struct wnd *w = from_point(desktop, p, 1);
+    return w ? w : desktop;
+}
+
+EXPORT HWND WINAPI WindowFromPoint(POINT p) { wnd_init(); return window_at(p.x, p.y)->h; }
+
+EXPORT HWND WINAPI ChildWindowFromPointEx(HWND h, POINT p, UINT f)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return NULL;
+    POINT s = { p.x + w->cr.left, p.y + w->cr.top };
+    if (!PtInRect(&w->wr, s))
+        return NULL;
+    for (struct wnd *c = w->child; c; c = c->next) {
+        if (((f & CWP_SKIPINVISIBLE) && !ISVIS(c)) || ((f & CWP_SKIPDISABLED) && (c->style & WS_DISABLED)))
+            continue;
+        if (PtInRect(&c->wr, s))
+            return c->h;
+    }
+    return h;
+}
+EXPORT HWND WINAPI ChildWindowFromPoint(HWND h, POINT p) { return ChildWindowFromPointEx(h, p, CWP_ALL); }
+
+/* ------------------------------------------------------ rectangles, points */
+
+EXPORT BOOL WINAPI GetWindowRect(HWND h, RECT *r)
+{
+    struct wnd *w = h ? W(h) : desktop;
+    if (!w || !r)
+        return FALSE;
+    *r = w->wr;
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI GetClientRect(HWND h, RECT *r)
+{
+    struct wnd *w = h ? W(h) : desktop;
+    if (!w || !r)
+        return FALSE;
+    rc_set(r, 0, 0, w->cr.right - w->cr.left, w->cr.bottom - w->cr.top);
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI ClientToScreen(HWND h, POINT *p)
+{
+    struct wnd *w = h ? W(h) : desktop;
+    if (!w)
+        return FALSE;
+    p->x += w->cr.left; p->y += w->cr.top;
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI ScreenToClient(HWND h, POINT *p)
+{
+    struct wnd *w = h ? W(h) : desktop;
+    if (!w)
+        return FALSE;
+    p->x -= w->cr.left; p->y -= w->cr.top;
+    return TRUE;
+}
+
+EXPORT int WINAPI MapWindowPoints(HWND from, HWND to, POINT *p, UINT n)
+{
+    struct wnd *a = from ? W(from) : desktop, *b = to ? W(to) : desktop;
+    if (!a || !b)
+        return 0;
+    int dx = a->cr.left - b->cr.left, dy = a->cr.top - b->cr.top;
+    for (UINT i = 0; i < n; i++) { p[i].x += dx; p[i].y += dy; }
+    return MAKELONG(dx, dy);
+}
+
+EXPORT BOOL WINAPI GetWindowPlacement(HWND h, WINDOWPLACEMENT *wp)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return FALSE;
+    wp->length = sizeof *wp;
+    wp->flags = 0;
+    wp->showCmd = w->iconic ? SW_SHOWMINIMIZED : (w->style & WS_MAXIMIZE) ? SW_SHOWMAXIMIZED : ISVIS(w) ? SW_SHOWNORMAL : SW_HIDE;
+    wp->ptMinPosition.x = wp->ptMinPosition.y = -1;
+    wp->ptMaxPosition.x = wp->ptMaxPosition.y = -1;
+    if (w->style & WS_MAXIMIZE)
+        wp->rcNormalPosition = w->normal;
+    else {
+        wp->rcNormalPosition = w->wr;
+        rc_off(&wp->rcNormalPosition, -w->parent->cr.left, -w->parent->cr.top);
+    }
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI SetWindowPlacement(HWND h, const WINDOWPLACEMENT *wp)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return FALSE;
+    const RECT *r = &wp->rcNormalPosition;
+    SetWindowPos(h, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+    ShowWindow(h, (int)wp->showCmd);
+    return TRUE;
+}
+
+/* ----------------------------------------------------- text and longs */
+
+EXPORT int WINAPI GetWindowTextA(HWND h, LPSTR s, int n)
+{
+    if (!s || n <= 0)
+        return 0;
+    s[0] = 0;
+    if (!W(h))
+        return 0;
+    return (int)SendMessageA(h, WM_GETTEXT, (WPARAM)n, (LPARAM)s);
+}
+EXPORT int WINAPI GetWindowTextLengthA(HWND h) { return W(h) ? (int)SendMessageA(h, WM_GETTEXTLENGTH, 0, 0) : 0; }
+EXPORT BOOL WINAPI SetWindowTextA(HWND h, LPCSTR s) { return W(h) && SendMessageA(h, WM_SETTEXT, 0, (LPARAM)s); }
+EXPORT int WINAPI InternalGetWindowText(HWND h, LPWSTR s, int n)
+{
+    struct wnd *w = W(h);
+    if (!w || n <= 0)
+        return 0;
+    int i = 0;
+    for (; w->text[i] && i + 1 < n; i++)
+        s[i] = (u8)w->text[i];
+    s[i] = 0;
+    return i;
+}
+
+EXPORT LONG WINAPI GetWindowLongA(HWND h, int i)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return 0;
+    switch (i) {
+    case GWL_WNDPROC: return (LONG)w->proc;
+    case GWL_HINSTANCE: return (LONG)w->inst;
+    case GWL_HWNDPARENT: return (LONG)GetParent(h);
+    case GWL_STYLE: return (LONG)w->style;
+    case GWL_EXSTYLE: return (LONG)w->exstyle;
+    case GWL_USERDATA: return w->user;
+    case GWL_ID: return (LONG)w->menu;
+    }
+    if (i >= 0 && i + 4 <= w->nextra)
+        return *(LONG *)(w->extra + i);
+    SetLastError(ERROR_INVALID_INDEX);
+    return 0;
+}
+
+EXPORT LONG WINAPI SetWindowLongA(HWND h, int i, LONG v)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return 0;
+    LONG o = GetWindowLongA(h, i);
+    switch (i) {
+    case GWL_WNDPROC: w->proc = (WNDPROC)v; return o;
+    case GWL_HINSTANCE: w->inst = (HINSTANCE)v; return o;
+    case GWL_HWNDPARENT: w->owner = W((HWND)v); return o;
+    case GWL_STYLE: {
+        STYLESTRUCT ss = { (DWORD)o, (DWORD)v };
+        SendMessageA(h, WM_STYLECHANGING, GWL_STYLE, (LPARAM)&ss);
+        int vis = (w->style & WS_VISIBLE) != ((DWORD)v & WS_VISIBLE);
+        w->style = ss.styleNew;
+        nc_metrics(w, &w->cr);
+        SendMessageA(h, WM_STYLECHANGED, GWL_STYLE, (LPARAM)&ss);
+        if (vis) {
+            if (w->style & WS_VISIBLE) repaint_whole(w);
+            else expose(&w->wr);
+        }
+        return o;
+    }
+    case GWL_EXSTYLE: {
+        STYLESTRUCT ss = { (DWORD)o, (DWORD)v };
+        SendMessageA(h, WM_STYLECHANGING, GWL_EXSTYLE, (LPARAM)&ss);
+        w->exstyle = ss.styleNew;
+        nc_metrics(w, &w->cr);
+        SendMessageA(h, WM_STYLECHANGED, GWL_EXSTYLE, (LPARAM)&ss);
+        return o;
+    }
+    case GWL_USERDATA: w->user = v; return o;
+    case GWL_ID: w->menu = (HMENU)v; return o;
+    }
+    if (i >= 0 && i + 4 <= w->nextra) {
+        *(LONG *)(w->extra + i) = v;
+        return o;
+    }
+    SetLastError(ERROR_INVALID_INDEX);
+    return 0;
+}
+
+EXPORT WORD WINAPI GetWindowWord(HWND h, int i)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return 0;
+    if (i == GWL_ID) return (WORD)(u32)w->menu;
+    if (i >= 0 && i + 2 <= w->nextra) return *(WORD *)(w->extra + i);
+    return 0;
+}
+EXPORT WORD WINAPI SetWindowWord(HWND h, int i, WORD v)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return 0;
+    WORD o = GetWindowWord(h, i);
+    if (i >= 0 && i + 2 <= w->nextra) *(WORD *)(w->extra + i) = v;
+    return o;
+}
+
+EXPORT int WINAPI GetDlgCtrlID(HWND h) { struct wnd *w = W(h); return w ? (int)(u32)w->menu : 0; }
+EXPORT HWND WINAPI GetDlgItem(HWND h, int id)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return NULL;
+    for (struct wnd *c = w->child; c; c = c->next)
+        if ((int)(u32)c->menu == id)
+            return c->h;
+    return NULL;
+}
+
+EXPORT BOOL WINAPI SetPropA(HWND h, LPCSTR name, HANDLE v)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return FALSE;
+    ATOM a = IS_INTRESOURCE(name) ? (ATOM)(u32)name : (ATOM)RegisterWindowMessageA(name);
+    for (int i = 0; i < 8; i++)
+        if (w->props[i].a == a || !w->props[i].a) {
+            w->props[i].a = a;
+            w->props[i].v = v;
+            return TRUE;
+        }
+    return FALSE;
+}
+EXPORT HANDLE WINAPI GetPropA(HWND h, LPCSTR name)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return NULL;
+    ATOM a = IS_INTRESOURCE(name) ? (ATOM)(u32)name : (ATOM)RegisterWindowMessageA(name);
+    for (int i = 0; a && i < 8; i++)
+        if (w->props[i].a == a)
+            return w->props[i].v;
+    return NULL;
+}
+EXPORT HANDLE WINAPI RemovePropA(HWND h, LPCSTR name)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return NULL;
+    ATOM a = IS_INTRESOURCE(name) ? (ATOM)(u32)name : (ATOM)RegisterWindowMessageA(name);
+    for (int i = 0; a && i < 8; i++)
+        if (w->props[i].a == a) {
+            HANDLE v = w->props[i].v;
+            w->props[i].a = 0;
+            return v;
+        }
+    return NULL;
+}
+
+EXPORT DWORD WINAPI GetWindowThreadProcessId(HWND h, DWORD *pid)
+{
+    if (pid)
+        *pid = GetCurrentProcessId();
+    return GetCurrentThreadId();
+}
+
+EXPORT DWORD WINAPI GetWindowContextHelpId(HWND h) { return 0; }
+EXPORT BOOL WINAPI FlashWindow(HWND h, BOOL inv) { return FALSE; }
+
+/* ------------------------------------------------------ default procedure */
+
+static LRESULT nc_lbutton(struct wnd *w, int hit, LPARAM lp)
+{
+    int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
+    switch (hit) {
+    case HTCAPTION: case HTLEFT: case HTRIGHT: case HTTOP: case HTBOTTOM:
+    case HTTOPLEFT: case HTTOPRIGHT: case HTBOTTOMLEFT: case HTBOTTOMRIGHT:
+        if (!(w->style & WS_MAXIMIZE) || hit != HTCAPTION)
+            track_drag(w, hit, x, y);
+        return 0;
+    case HTCLOSE:
+        SendMessageA(w->h, WM_SYSCOMMAND, SC_CLOSE, lp);
+        return 0;
+    case HTMAXBUTTON:
+        SendMessageA(w->h, WM_SYSCOMMAND, (w->style & WS_MAXIMIZE) ? SC_RESTORE : SC_MAXIMIZE, lp);
+        return 0;
+    case HTMINBUTTON:
+        SendMessageA(w->h, WM_SYSCOMMAND, SC_MINIMIZE, lp);
+        return 0;
+    case HTVSCROLL:
+        sb_track(w, SB_VERT, x, y);
+        return 0;
+    case HTHSCROLL:
+        sb_track(w, SB_HORZ, x, y);
+        return 0;
+    }
+    return 0;
+}
+
+EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return 0;
+    switch (m) {
+    case WM_NCCREATE:
+        if (lp && ((CREATESTRUCTA *)lp)->lpszName && !IS_INTRESOURCE(((CREATESTRUCTA *)lp)->lpszName))
+            strncpy_(w->text, ((CREATESTRUCTA *)lp)->lpszName, sizeof w->text);
+        return TRUE;
+    case WM_NCCALCSIZE:
+        return 0;
+    case WM_NCPAINT:
+        nc_draw(w);
+        return 0;
+    case WM_NCACTIVATE:
+        w->need_nc = 1;
+        nc_paint(w);
+        return TRUE;
+    case WM_NCHITTEST:
+        return hit_test(w, (short)LOWORD(lp), (short)HIWORD(lp));
+    case WM_NCLBUTTONDOWN:
+        return nc_lbutton(w, (int)wp, lp);
+    case WM_NCLBUTTONDBLCLK:
+        if (wp == HTVSCROLL || wp == HTHSCROLL)
+            return nc_lbutton(w, (int)wp, lp);
+        if (wp == HTCAPTION && (w->style & WS_MAXIMIZEBOX))
+            SendMessageA(h, WM_SYSCOMMAND, (w->style & WS_MAXIMIZE) ? SC_RESTORE : SC_MAXIMIZE, lp);
+        return 0;
+    case WM_ERASEBKGND: {
+        HBRUSH b = w->cls->wc.hbrBackground;
+        if (!b)
+            return 0;
+        if ((u32)b <= COLOR_MENUBAR + 1)
+            b = sysbrush((int)(u32)b - 1);
+        RECT r;
+        GetClientRect(h, &r);
+        FillRect((HDC)wp, &r, b);
+        return 1;
+    }
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        BeginPaint(h, &ps);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_SETTEXT:
+        strncpy_(w->text, lp ? (const char *)lp : "", sizeof w->text);
+        if (has_caption(w)) {
+            w->need_nc = 1;
+            nc_paint(w);
+        }
+        if (w->shell)
+            shell_notify(HSHELL_REDRAW, h);
+        return TRUE;
+    case WM_GETTEXT: {
+        if (!wp || !lp)
+            return 0;
+        strncpy_((char *)lp, w->text, (unsigned)wp);
+        return (LRESULT)strlen((char *)lp);
+    }
+    case WM_GETTEXTLENGTH:
+        return (LRESULT)strlen(w->text);
+    case WM_CLOSE:
+        DestroyWindow(h);
+        return 0;
+    case WM_SYSCOMMAND:
+        switch (wp & 0xFFF0) {
+        case SC_CLOSE: SendMessageA(h, WM_CLOSE, 0, 0); break;
+        case SC_MINIMIZE: ShowWindow(h, SW_MINIMIZE); break;
+        case SC_MAXIMIZE: ShowWindow(h, SW_MAXIMIZE); break;
+        case SC_RESTORE: ShowWindow(h, SW_RESTORE); break;
+        }
+        return 0;
+    case WM_SYSKEYDOWN:
+        if (wp == VK_F4 && (lp & (1 << 29)))
+            SendMessageA(GetAncestor(h, GA_ROOT), WM_SYSCOMMAND, SC_CLOSE, 0);
+        return 0;
+    case WM_ACTIVATE:
+        if (LOWORD(wp) != WA_INACTIVE && !w->iconic)
+            SetFocus(h);
+        return 0;
+    case WM_MOUSEACTIVATE:
+        if ((w->style & WS_CHILD) && w->parent != desktop)
+            return SendMessageA(w->parent->h, WM_MOUSEACTIVATE, wp, lp);
+        return MA_ACTIVATE;
+    case WM_SETCURSOR:
+        if ((w->style & WS_CHILD) && w->parent != desktop && SendMessageA(w->parent->h, WM_SETCURSOR, wp, lp))
+            return TRUE;
+        return FALSE;
+    case WM_WINDOWPOSCHANGED: {
+        WINDOWPOS *p = (WINDOWPOS *)lp;
+        if (!(p->flags & SWP_NOSIZE))
+            SendMessageA(h, WM_SIZE, (w->style & WS_MAXIMIZE) ? SIZE_MAXIMIZED : SIZE_RESTORED,
+                         MAKELPARAM(w->cr.right - w->cr.left, w->cr.bottom - w->cr.top));
+        if (!(p->flags & SWP_NOMOVE))
+            SendMessageA(h, WM_MOVE, 0, MAKELPARAM(w->cr.left - w->parent->cr.left, w->cr.top - w->parent->cr.top));
+        return 0;
+    }
+    case WM_CTLCOLORMSGBOX: case WM_CTLCOLOREDIT: case WM_CTLCOLORLISTBOX: case WM_CTLCOLORBTN:
+    case WM_CTLCOLORDLG: case WM_CTLCOLORSCROLLBAR: case WM_CTLCOLORSTATIC: {
+        int edit = m == WM_CTLCOLOREDIT || m == WM_CTLCOLORLISTBOX;
+        SetTextColor((HDC)wp, syscolor(COLOR_WINDOWTEXT));
+        SetBkColor((HDC)wp, syscolor(edit ? COLOR_WINDOW : COLOR_BTNFACE));
+        return (LRESULT)sysbrush(edit ? COLOR_WINDOW : COLOR_BTNFACE);
+    }
+    case WM_GETMINMAXINFO: case WM_SHOWWINDOW: case WM_CANCELMODE:
+        return 0;
+    case WM_QUERYENDSESSION: case WM_QUERYOPEN:
+        return TRUE;
+    case WM_GETFONT:
+        return 0;
+    case WM_KEYDOWN: case WM_KEYUP: case WM_CHAR: case WM_SYSKEYUP: case WM_SYSCHAR:
+        return 0;
+    }
+    return 0;
+}
+
+EXPORT LRESULT WINAPI CallWindowProcA(WNDPROC p, HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    return p ? p(h, m, wp, lp) : 0;
+}
+
+/* the desktop: its background */
+static LRESULT WINAPI desktop_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_ERASEBKGND) {
+        RECT r;
+        GetClientRect(h, &r);
+        FillRect((HDC)wp, &r, sysbrush(COLOR_BACKGROUND));
+        return 1;
+    }
+    return DefWindowProcA(h, m, wp, lp);
+}
+
+void gdi_link(void)
+{
+    HMODULE g = GetModuleHandleA("GDI32.DLL");
+    gdi_screen_dc = (void *)GetProcAddress(g, "W98RW_GdiScreenDC");
+    gdi_set_vis = (void *)GetProcAddress(g, "W98RW_GdiSetVis");
+    gdi_reset_dc = (void *)GetProcAddress(g, "W98RW_GdiResetDC");
+    gdi_dc_window = (void *)GetProcAddress(g, "W98RW_GdiDCWindow");
+    gdi_cursor = (void *)GetProcAddress(g, "W98RW_GdiCursor");
+    gdi_screen_size = (void *)GetProcAddress(g, "W98RW_GdiScreenSize");
+    gdi_rgn_rects = (void *)GetProcAddress(g, "W98RW_GdiRgnRects");
+}
+
+/* the screen, the desktop window and the built-in classes come on first use */
+void wnd_init(void)
+{
+    if (desktop)
+        return;
+    gdi_link();
+    gdi_screen_size(&scr_w, &scr_h);
+    register_builtin("#32769", desktop_proc, 0, 0, NULL);
+    ctl_register();
+    struct wnd *w = mem_alloc(sizeof *w);
+    wins[0] = w;
+    w->h = I2H(0);
+    w->cls = cls_find("#32769");
+    w->style = WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
+    w->proc = desktop_proc;
+    rc_set(&w->wr, 0, 0, scr_w, scr_h);
+    w->cr = w->wr;
+    desktop = w;
+    w->need_nc = 0;
+    invalidate(w, NULL, 1, 0);
+}
+
+LRESULT wsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp)
+{
+    return w->proc ? w->proc(w->h, m, wp, lp) : 0;
+}
+
+/* the screen is ours again (a full-screen DOS program had it): set the
+ * video mode and palette again and repaint every window */
+EXPORT void WINAPI W98RW_UserScreenRestored(void)
+{
+    wnd_init();
+    void (WINAPI *restore)(void) = (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiRestoreMode");
+    if (restore)
+        restore();
+    RedrawWindow(desktop->h, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+}
