@@ -1,0 +1,439 @@
+/* DSTEST.EXE - checks our DSOUND.DLL on QEMU's Sound Blaster 16: devices,
+ * the primary buffer and its format, secondary buffers (looping, one-shot,
+ * streaming through the write cursor with wrapped locks), two buffers
+ * mixed, frequency, volume and pan, duplicates, 3D buffers and the
+ * listener, notification positions, DirectSound8, and that WINMM gets the
+ * card back afterwards. Each sound is a sine of its own frequency;
+ * scripts/wavcheck.py finds them in QEMU's recording afterwards:
+ *   440 Hz looping 0.6 s, 440 + 1500 Hz mixed 0.5 s, 880 Hz (440 Hz data
+ *   played at twice the rate) 0.5 s, 2000 Hz streamed 0.7 s, 1200 Hz
+ *   one-shot 0.3 s.
+ * Prints "DSTEST: PASS"; the exit code is the number of the failed check.
+ * With /T the output also goes to the QEMU debug console (port E9h).
+ * Without a sound card the checks that play are skipped.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include <windows.h>
+#include <mmsystem.h>
+#include <initguid.h>              /* the dsound.h GUIDs only */
+#include <dsound.h>
+
+static int testmode;
+static HANDLE out;
+
+void *memset(void *d, int c, size_t n)
+{
+    unsigned char *p = d;
+    while (n--)
+        *p++ = (unsigned char)c;
+    return d;
+}
+
+static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
+
+static void say(const char *s)
+{
+    DWORD w;
+    WriteFile(out, s, (DWORD)len(s), &w, NULL);
+    if (testmode)
+        for (; *s; s++)
+            __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
+}
+
+static void num(const char *what, long v)
+{
+    char b[80], t[16];
+    int n = 0, i = 0, neg = v < 0;
+    unsigned long u = neg ? -(unsigned long)v : (unsigned long)v;
+    do t[n++] = (char)('0' + u % 10); while (u /= 10);
+    for (const char *p = what; *p && i < 60; p++) b[i++] = *p;
+    b[i++] = ' ';
+    if (neg) b[i++] = '-';
+    while (n) b[i++] = t[--n];
+    b[i++] = '\r'; b[i++] = '\n'; b[i] = 0;
+    say("DSTEST: ");
+    say(b);
+}
+
+static void fail(int n, const char *what)
+{
+    char b[8] = { 'F', 'A', 'I', 'L', ' ', (char)('0' + n / 10), (char)('0' + n % 10), 0 };
+    say("DSTEST: ");
+    say(b);
+    say(": ");
+    say(what);
+    say("\r\n");
+    ExitProcess((UINT)n);
+}
+
+#define CHECK(n, c, what) do { if (!(c)) fail(n, what); } while (0)
+#define OK(n, hr, what) CHECK(n, (hr) == DS_OK, what)
+
+/* sine from a 64-entry quarter table, no FPU needed */
+static const short q[65] = {
+    0, 804, 1608, 2410, 3212, 4011, 4808, 5602, 6393, 7179, 7962, 8739, 9512, 10278, 11039,
+    11793, 12539, 13279, 14010, 14732, 15446, 16151, 16846, 17530, 18204, 18868, 19519, 20159,
+    20787, 21403, 22005, 22594, 23170, 23731, 24279, 24811, 25329, 25832, 26319, 26790, 27245,
+    27683, 28105, 28510, 28898, 29268, 29621, 29956, 30273, 30571, 30852, 31113, 31356, 31580,
+    31785, 31971, 32137, 32285, 32412, 32521, 32609, 32678, 32728, 32757, 32767 };
+
+static int sine(unsigned ph)                /* ph: 0..65535 is one period */
+{
+    unsigned i = (ph >> 8) & 255, k = i & 63;
+    int v = (i & 64) ? q[64 - k] : q[k];
+    return i & 128 ? -v : v;
+}
+
+/* n bytes of a tone at hz (half amplitude) in 16-bit mono or 8-bit mono */
+static void tone(void *buf, unsigned n, unsigned rate, unsigned hz, int bits, unsigned *ph)
+{
+    unsigned step = (unsigned)((unsigned long long)hz * 65536 / rate);
+    unsigned char *b = buf;
+    short *s = buf;
+    for (unsigned i = 0; i < n / (unsigned)(bits / 8); i++, *ph += step) {
+        int v = sine(*ph & 0xFFFF) / 2;
+        if (bits == 8)
+            *b++ = (unsigned char)((v >> 8) + 128);
+        else
+            *s++ = (short)v;
+    }
+}
+
+static void fmt(WAVEFORMATEX *f, unsigned rate, int bits, int ch)
+{
+    f->wFormatTag = WAVE_FORMAT_PCM;
+    f->nChannels = (WORD)ch;
+    f->nSamplesPerSec = rate;
+    f->wBitsPerSample = (WORD)bits;
+    f->nBlockAlign = (WORD)(ch * bits / 8);
+    f->nAvgBytesPerSec = rate * f->nBlockAlign;
+    f->cbSize = 0;
+}
+
+static LPDIRECTSOUND ds;
+static LPDIRECTSOUNDBUFFER prim;
+
+/* a secondary buffer of the given format and size, filled with a tone */
+static LPDIRECTSOUNDBUFFER make(int n, DWORD flags, unsigned rate, int bits, DWORD bytes, unsigned hz)
+{
+    WAVEFORMATEX f;
+    DSBUFFERDESC d;
+    LPDIRECTSOUNDBUFFER b = NULL;
+    fmt(&f, rate, bits, 1);
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    d.dwFlags = flags;
+    d.dwBufferBytes = bytes;
+    d.lpwfxFormat = &f;
+    OK(n, IDirectSound_CreateSoundBuffer(ds, &d, &b, NULL), "CreateSoundBuffer");
+    void *p1, *p2;
+    DWORD n1, n2;
+    OK(n, IDirectSoundBuffer_Lock(b, 0, 0, &p1, &n1, &p2, &n2, DSBLOCK_ENTIREBUFFER), "Lock of the whole buffer");
+    CHECK(n, n1 == bytes && !p2 && !n2, "Lock of the whole buffer: sizes");
+    unsigned ph = 0;
+    tone(p1, n1, rate, hz, bits, &ph);
+    OK(n, IDirectSoundBuffer_Unlock(b, p1, n1, p2, n2), "Unlock");
+    return b;
+}
+
+static int devices;
+
+static BOOL CALLBACK on_dev(LPGUID g, LPCSTR desc, LPCSTR mod, LPVOID ctx)
+{
+    (void)mod;
+    (void)ctx;
+    if (devices++ == 0)
+        CHECK(2, g == NULL, "the first device is the primary driver (NULL GUID)");
+    else {
+        say("DSTEST: device ");
+        say(desc);
+        say("\r\n");
+    }
+    return TRUE;
+}
+
+static void check_devices(void)
+{
+    OK(1, DirectSoundEnumerateA(on_dev, NULL), "DirectSoundEnumerateA");
+    num("devices", devices);
+}
+
+static void check_create(void)
+{
+    DSCAPS c;
+    LPDIRECTSOUND8 d8;
+    OK(3, DirectSoundCreate(NULL, &ds, NULL), "DirectSoundCreate");
+    CHECK(4, IDirectSound_QueryInterface(ds, &IID_IDirectSound8, (void **)&d8) == E_NOINTERFACE,
+          "IDirectSound8 from DirectSoundCreate");
+    memset(&c, 0, sizeof c);
+    c.dwSize = sizeof c;
+    OK(5, IDirectSound_GetCaps(ds, &c), "GetCaps");
+    CHECK(5, (c.dwFlags & (DSCAPS_PRIMARY16BIT | DSCAPS_EMULDRIVER)) == (DSCAPS_PRIMARY16BIT | DSCAPS_EMULDRIVER) &&
+          c.dwMaxSecondarySampleRate >= 44100, "GetCaps: flags and rates");
+    OK(6, IDirectSound_SetCooperativeLevel(ds, NULL, DSSCL_PRIORITY), "SetCooperativeLevel(PRIORITY)");
+
+    DSBUFFERDESC d;
+    WAVEFORMATEX f, g;
+    DWORD n = 0;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    d.dwFlags = DSBCAPS_PRIMARYBUFFER | DSBCAPS_CTRLVOLUME;
+    OK(7, IDirectSound_CreateSoundBuffer(ds, &d, &prim, NULL), "primary buffer");
+    fmt(&f, 22050, 16, 2);
+    OK(8, IDirectSoundBuffer_SetFormat(prim, &f), "primary SetFormat 22050/16/2");
+    OK(8, IDirectSoundBuffer_GetFormat(prim, &g, sizeof g, &n), "primary GetFormat");
+    CHECK(8, n >= 16 && g.nSamplesPerSec == 22050 && g.wBitsPerSample == 16 && g.nChannels == 2,
+          "the primary format is what we set");
+
+    /* while DirectSound has the card, waveOut does not */
+    HWAVEOUT wo;
+    MMRESULT r = waveOutOpen(&wo, WAVE_MAPPER, &f, 0, 0, CALLBACK_NULL);
+    num("waveOutOpen while DirectSound plays", (long)r);
+    CHECK(9, r == MMSYSERR_ALLOCATED, "waveOutOpen while DirectSound has the card");
+}
+
+static DWORD status(LPDIRECTSOUNDBUFFER b)
+{
+    DWORD s = 0xDEAD;
+    IDirectSoundBuffer_GetStatus(b, &s);
+    return s;
+}
+
+/* 440 Hz looping, then 1500 Hz mixed in; frequency, volume, pan */
+static void check_loop(void)
+{
+    /* 0.1 s at 22050: 44 periods of 440 Hz, 150 of 1500 Hz, so the loops
+     * are seamless */
+    LPDIRECTSOUNDBUFFER a = make(10, DSBCAPS_CTRLFREQUENCY | DSBCAPS_CTRLVOLUME | DSBCAPS_CTRLPAN |
+                                 DSBCAPS_GETCURRENTPOSITION2, 22050, 16, 4410, 440);
+    LPDIRECTSOUNDBUFFER b = make(11, DSBCAPS_GETCURRENTPOSITION2, 22050, 8, 2205, 1500);
+    DSBCAPS c;
+    c.dwSize = sizeof c;
+    OK(12, IDirectSoundBuffer_GetCaps(a, &c), "buffer GetCaps");
+    CHECK(12, c.dwBufferBytes == 4410 && (c.dwFlags & DSBCAPS_LOCSOFTWARE), "buffer GetCaps: size, software");
+    CHECK(13, status(a) == 0, "status before Play");
+    DWORD t0 = timeGetTime();
+    OK(14, IDirectSoundBuffer_Play(a, 0, 0, DSBPLAY_LOOPING), "Play looping");
+    CHECK(14, status(a) == (DSBSTATUS_PLAYING | DSBSTATUS_LOOPING), "status playing and looping");
+    DWORD play, write, last = 0, moves = 0;
+    while (timeGetTime() - t0 < 600) {
+        Sleep(10);
+        OK(15, IDirectSoundBuffer_GetCurrentPosition(a, &play, &write), "GetCurrentPosition");
+        CHECK(15, play < 4410 && write < 4410 && !(play & 1), "positions in the buffer");
+        if (play != last)
+            moves++;
+        last = play;
+    }
+    num("play cursor moves in 0.6 s", (long)moves);
+    CHECK(16, moves >= 20, "the play cursor does not move");
+
+    OK(17, IDirectSoundBuffer_Play(b, 0, 0, DSBPLAY_LOOPING), "Play of the second buffer");
+    Sleep(500);
+    OK(18, IDirectSoundBuffer_Stop(b), "Stop of the second buffer");
+    CHECK(18, status(b) == 0, "status after Stop");
+
+    DWORD fr = 0;
+    OK(19, IDirectSoundBuffer_SetFrequency(a, 44100), "SetFrequency 44100");
+    OK(19, IDirectSoundBuffer_GetFrequency(a, &fr), "GetFrequency");
+    CHECK(19, fr == 44100, "the frequency is what we set");
+    CHECK(20, IDirectSoundBuffer_SetFrequency(a, 50) == DSERR_INVALIDPARAM, "SetFrequency below DSBFREQUENCY_MIN");
+    CHECK(20, IDirectSoundBuffer_SetFrequency(b, 11025) == DSERR_CONTROLUNAVAIL,
+          "SetFrequency without DSBCAPS_CTRLFREQUENCY");
+    Sleep(500);
+    OK(21, IDirectSoundBuffer_SetFrequency(a, DSBFREQUENCY_ORIGINAL), "SetFrequency(ORIGINAL)");
+    IDirectSoundBuffer_GetFrequency(a, &fr);
+    CHECK(21, fr == 22050, "DSBFREQUENCY_ORIGINAL gives the format's rate");
+
+    LONG v = 1, p = 1;
+    OK(22, IDirectSoundBuffer_SetVolume(a, -600), "SetVolume");
+    OK(22, IDirectSoundBuffer_GetVolume(a, &v), "GetVolume");
+    OK(22, IDirectSoundBuffer_SetPan(a, 2000), "SetPan");
+    OK(22, IDirectSoundBuffer_GetPan(a, &p), "GetPan");
+    CHECK(22, v == -600 && p == 2000, "volume and pan are what we set");
+    CHECK(23, IDirectSoundBuffer_SetVolume(a, 10) == DSERR_INVALIDPARAM, "SetVolume above 0");
+    CHECK(23, IDirectSoundBuffer_SetVolume(b, -100) == DSERR_CONTROLUNAVAIL, "SetVolume without CTRLVOLUME");
+
+    /* a duplicate shares the memory */
+    LPDIRECTSOUNDBUFFER dup = NULL;
+    OK(24, IDirectSound_DuplicateSoundBuffer(ds, a, &dup), "DuplicateSoundBuffer");
+    void *p1, *p2, *q1, *q2;
+    DWORD n1, n2, m1, m2;
+    OK(24, IDirectSoundBuffer_Lock(a, 0, 16, &p1, &n1, &p2, &n2, 0), "Lock of the original");
+    OK(24, IDirectSoundBuffer_Lock(dup, 0, 16, &q1, &m1, &q2, &m2, 0), "Lock of the duplicate");
+    CHECK(24, p1 == q1, "a duplicate has the same memory");
+    IDirectSoundBuffer_Unlock(a, p1, n1, p2, n2);
+    IDirectSoundBuffer_Unlock(dup, q1, m1, q2, m2);
+    CHECK(25, status(dup) == 0, "a duplicate does not play");
+
+    OK(26, IDirectSoundBuffer_Stop(a), "Stop");
+    OK(26, IDirectSoundBuffer_GetCurrentPosition(a, &play, NULL), "GetCurrentPosition after Stop");
+    Sleep(50);
+    DWORD play2;
+    IDirectSoundBuffer_GetCurrentPosition(a, &play2, NULL);
+    CHECK(26, play == play2, "the position stays after Stop");
+    OK(27, IDirectSoundBuffer_SetCurrentPosition(a, 1000), "SetCurrentPosition");
+    IDirectSoundBuffer_GetCurrentPosition(a, &play, NULL);
+    CHECK(27, play == 1000, "the position is what we set");
+    CHECK(28, IDirectSoundBuffer_Release(dup) == 0, "Release of the duplicate");
+    CHECK(28, IDirectSoundBuffer_Release(b) == 0, "Release");
+    CHECK(28, IDirectSoundBuffer_Release(a) == 0, "Release");
+}
+
+/* 2000 Hz streamed into a 0.5 s buffer behind the play cursor, as games
+ * and players do: the locks wrap around the end */
+static void check_stream(void)
+{
+    const DWORD size = 22050;           /* 0.5 s of 22050 Hz 16-bit mono */
+    LPDIRECTSOUNDBUFFER s = make(30, DSBCAPS_GETCURRENTPOSITION2 | DSBCAPS_CTRLPOSITIONNOTIFY, 22050, 16, size, 2000);
+    unsigned ph = 0;
+    void *p1, *p2;
+    DWORD n1, n2, play, write, next = 0, wraps = 0, fed = 0;
+    /* the first half again, so the phase runs on from the end of the buffer */
+    OK(31, IDirectSoundBuffer_Lock(s, 0, size, &p1, &n1, &p2, &n2, 0), "Lock");
+    tone(p1, n1, 22050, 2000, 16, &ph);
+    IDirectSoundBuffer_Unlock(s, p1, n1, p2, n2);
+    next = 0;
+
+    LPDIRECTSOUNDNOTIFY nt = NULL;
+    OK(32, IDirectSoundBuffer_QueryInterface(s, &IID_IDirectSoundNotify, (void **)&nt), "IDirectSoundNotify");
+    DSBPOSITIONNOTIFY pn[2] = { { size / 2, NULL }, { DSBPN_OFFSETSTOP, NULL } };
+    OK(32, IDirectSoundNotify_SetNotificationPositions(nt, 2, pn), "SetNotificationPositions");
+    pn[0].dwOffset = size + 2;
+    CHECK(32, IDirectSoundNotify_SetNotificationPositions(nt, 1, pn) == DSERR_INVALIDPARAM,
+          "a notification past the end");
+    IDirectSoundNotify_Release(nt);
+
+    DWORD t0 = timeGetTime();
+    OK(33, IDirectSoundBuffer_Play(s, 0, 0, DSBPLAY_LOOPING), "Play of the stream");
+    while (timeGetTime() - t0 < 700) {
+        Sleep(20);
+        OK(34, IDirectSoundBuffer_GetCurrentPosition(s, &play, &write), "GetCurrentPosition");
+        /* refill everything from where we stopped up to the play cursor */
+        DWORD n = (play + size - next) % size & ~1u;
+        if (n < 2048)
+            continue;
+        OK(35, IDirectSoundBuffer_Lock(s, next, n, &p1, &n1, &p2, &n2, 0), "Lock behind the play cursor");
+        CHECK(35, n1 + n2 == n && (p2 ? n1 == size - next : n1 == n), "Lock sizes");
+        if (p2)
+            wraps++;
+        tone(p1, n1, 22050, 2000, 16, &ph);
+        if (p2)
+            tone(p2, n2, 22050, 2000, 16, &ph);
+        OK(35, IDirectSoundBuffer_Unlock(s, p1, n1, p2, n2), "Unlock");
+        next = (next + n) % size;
+        fed += n;
+    }
+    num("bytes streamed in 0.7 s", (long)fed);
+    num("wrapped locks", (long)wraps);
+    CHECK(36, fed >= 22050 && wraps >= 1, "the stream was not fed through the end");
+    OK(37, IDirectSoundBuffer_Stop(s), "Stop");
+    IDirectSoundBuffer_Release(s);
+}
+
+/* 1200 Hz once: the buffer stops at its end */
+static void check_oneshot(void)
+{
+    LPDIRECTSOUNDBUFFER o = make(40, DSBCAPS_GETCURRENTPOSITION2, 11025, 8, 3307, 1200);
+    DWORD t0 = timeGetTime();
+    OK(41, IDirectSoundBuffer_Play(o, 0, 0, 0), "Play once");
+    CHECK(41, status(o) == DSBSTATUS_PLAYING, "status playing, not looping");
+    while ((status(o) & DSBSTATUS_PLAYING) && timeGetTime() - t0 < 2000)
+        Sleep(5);
+    DWORD t = timeGetTime() - t0;
+    num("0.3 s one-shot ended in ms", (long)t);
+    CHECK(42, t >= 280 && t < 500, "a one-shot buffer did not stop at its end");
+    IDirectSoundBuffer_Release(o);
+}
+
+/* 3D: a mono buffer with CTRL3D, the listener on the primary buffer */
+static void check_3d(void)
+{
+    LPDIRECTSOUNDBUFFER b = make(50, DSBCAPS_CTRL3D | DSBCAPS_CTRLVOLUME, 22050, 16, 4410, 440);
+    LPDIRECTSOUND3DBUFFER b3 = NULL;
+    LPDIRECTSOUND3DLISTENER l = NULL;
+    OK(51, IDirectSoundBuffer_QueryInterface(b, &IID_IDirectSound3DBuffer, (void **)&b3), "IDirectSound3DBuffer");
+    OK(52, IDirectSound3DBuffer_SetPosition(b3, 3.0f, 0.0f, 4.0f, DS3D_IMMEDIATE), "3D SetPosition");
+    D3DVECTOR v;
+    OK(52, IDirectSound3DBuffer_GetPosition(b3, &v), "3D GetPosition");
+    CHECK(52, v.x == 3.0f && v.z == 4.0f, "3D position is what we set");
+    D3DVALUE mn = 0;
+    IDirectSound3DBuffer_GetMinDistance(b3, &mn);
+    CHECK(53, mn == DS3D_DEFAULTMINDISTANCE, "the default minimum distance");
+    CHECK(54, IDirectSoundBuffer_QueryInterface(prim, &IID_IDirectSound3DListener, (void **)&l) == E_NOINTERFACE,
+          "a listener from a primary buffer without CTRL3D");
+    DSBUFFERDESC d;
+    LPDIRECTSOUNDBUFFER p3 = NULL;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    d.dwFlags = DSBCAPS_PRIMARYBUFFER | DSBCAPS_CTRL3D;
+    OK(55, IDirectSound_CreateSoundBuffer(ds, &d, &p3, NULL), "primary buffer with CTRL3D");
+    CHECK(55, p3 == prim, "one primary buffer");
+    OK(56, IDirectSoundBuffer_QueryInterface(p3, &IID_IDirectSound3DListener, (void **)&l), "the listener");
+    OK(56, IDirectSound3DListener_SetRolloffFactor(l, 2.0f, DS3D_IMMEDIATE), "SetRolloffFactor");
+    D3DVALUE r = 0;
+    IDirectSound3DListener_GetRolloffFactor(l, &r);
+    CHECK(56, r == 2.0f, "the rolloff factor is what we set");
+    CHECK(57, IDirectSound3DListener_SetRolloffFactor(l, 11.0f, DS3D_IMMEDIATE) == DSERR_INVALIDPARAM,
+          "rolloff above DS3D_MAXROLLOFFFACTOR");
+    /* a 3D buffer plays (quietly, it is 5 units away) */
+    OK(58, IDirectSoundBuffer_Play(b, 0, 0, 0), "Play of a 3D buffer");
+    Sleep(30);
+    CHECK(58, status(b) & DSBSTATUS_PLAYING, "a 3D buffer plays");
+    IDirectSoundBuffer_Stop(b);
+    IDirectSound3DListener_Release(l);
+    IDirectSound3DBuffer_Release(b3);
+    IDirectSoundBuffer_Release(p3);
+    CHECK(59, IDirectSoundBuffer_Release(b) == 0, "Release of the 3D buffer");
+    /* a 3D buffer must be mono */
+    WAVEFORMATEX f;
+    fmt(&f, 22050, 16, 2);
+    d.dwFlags = DSBCAPS_CTRL3D;
+    d.dwBufferBytes = 4096;
+    d.lpwfxFormat = &f;
+    CHECK(59, IDirectSound_CreateSoundBuffer(ds, &d, &b, NULL) == DSERR_INVALIDPARAM, "a stereo 3D buffer");
+}
+
+static void check_release(void)
+{
+    IDirectSoundBuffer_Release(prim);
+    CHECK(60, IDirectSound_Release(ds) == 0, "Release of the device");
+    /* the card is WINMM's again */
+    WAVEFORMATEX f;
+    HWAVEOUT wo;
+    fmt(&f, 22050, 16, 2);
+    CHECK(61, waveOutOpen(&wo, WAVE_MAPPER, &f, 0, 0, CALLBACK_NULL) == 0, "waveOutOpen after DirectSound");
+    waveOutClose(wo);
+
+    LPDIRECTSOUND8 d8 = NULL;
+    LPDIRECTSOUND d1 = NULL;
+    OK(62, DirectSoundCreate8(NULL, &d8, NULL), "DirectSoundCreate8");
+    OK(62, IDirectSound8_QueryInterface(d8, &IID_IDirectSound, (void **)&d1), "IDirectSound from IDirectSound8");
+    DWORD cert = 0;
+    OK(63, IDirectSound8_VerifyCertification(d8, &cert), "VerifyCertification");
+    IDirectSound_Release(d1);
+    CHECK(64, IDirectSound8_Release(d8) == 0, "Release of DirectSound8");
+    /* one more device while another process may have the card: an
+     * uninitialized object reports so */
+    LPDIRECTSOUND u = NULL;
+    CHECK(65, DirectSoundCreate((LPCGUID)&IID_IDirectSound, &u, NULL) == DSERR_NODRIVER, "a GUID that is no device");
+}
+
+void __stdcall start(void)
+{
+    out = GetStdHandle(STD_OUTPUT_HANDLE);
+    for (const char *p = GetCommandLineA(); *p; p++)
+        if (p[0] == '/' && (p[1] | 0x20) == 't')
+            testmode = 1;
+    check_devices();
+    if (devices < 2 || waveOutGetNumDevs() == 0) {
+        say("DSTEST: no sound card, DirectSound checks skipped\r\n");
+    } else {
+        check_create();
+        check_loop();
+        check_stream();
+        check_oneshot();
+        check_3d();
+        check_release();
+    }
+    say("DSTEST: PASS\r\n");
+    ExitProcess(0);
+}
