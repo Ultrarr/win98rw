@@ -1,0 +1,472 @@
+/* CONTROL.EXE - the win98rw control panel: display mode, sound device,
+ * mouse and drivers. One window with a page per section; the settings go
+ * to the registry (SYSTEM.REG next to the program, see settings.h) and,
+ * where USER32 offers it, take effect at once. Drivers are installed from
+ * Windows 95/98 INF files with the code of DRVINST.EXE.
+ *
+ *   CONTROL [display | sound | mouse | drivers]
+ *
+ * An ordinary Win32 GUI program on KERNEL32, USER32, GDI32 and MSVCRT.
+ * Functions a minimal USER32 may lack (EnumDisplaySettings, ChangeDisplay-
+ * Settings, SystemParametersInfo, SwapMouseButton, SetDoubleClickTime) are
+ * looked up at run time. Only standard controls (BUTTON, STATIC, EDIT,
+ * LISTBOX) and no resources are used.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "settings.h"
+#include "../drvinst/install.h"
+
+#define W 520
+#define H 360
+#define NAV_W 110
+#define X0 (NAV_W + 20)
+
+enum { PG_DISPLAY, PG_SOUND, PG_MOUSE, PG_DRIVERS, NPAGES };
+static const char *const page_name[NPAGES] = { "Display", "Sound", "Mouse", "Drivers" };
+
+enum {
+    ID_NAV = 100,               /* + page */
+    ID_LIST = 200, ID_LIST2, ID_APPLY, ID_TEST, ID_EDIT, ID_EDIT2, ID_BROWSE, ID_INSTALL, ID_SWAP,
+};
+
+static HINSTANCE inst;
+static HWND mainwnd, nav[NPAGES], ctl[16], status;
+static int nctl, page = -1;
+static char windir[MAX_PATH];
+
+/* page state */
+static struct cpl_display modes[64];
+static int nmodes;
+static struct cpl_mouse mouse;
+static struct cpl_dev devs[64];
+static int ndevs;
+static struct inf *cur_inf;
+static struct drv_model *models;
+static int nmodels;
+static struct drv_ctx dctx;
+
+/* ---------------------------------------------------------------- helpers */
+
+static FARPROC user_fn(const char *name)
+{
+    HMODULE u = GetModuleHandleA("USER32.DLL");
+    return u ? GetProcAddress(u, name) : NULL;
+}
+
+static HWND add(const char *cls, const char *text, DWORD style, int x, int y, int w, int h, int id)
+{
+    HWND c = CreateWindowExA(0, cls, text, WS_CHILD | WS_VISIBLE | style, x, y, w, h, mainwnd,
+                             (HMENU)(INT_PTR)id, inst, NULL);
+    if (c && nctl < (int)(sizeof ctl / sizeof ctl[0]))
+        ctl[nctl++] = c;
+    return c;
+}
+
+static HWND label(const char *text, int x, int y, int w)
+{
+    return add("STATIC", text, SS_LEFT, x, y, w, 18, -1);
+}
+
+static HWND item(int id) { return GetDlgItem(mainwnd, id); }
+
+static void say(const char *s) { SetWindowTextA(status, s); }
+
+static void lb_add(int id, const char *s) { SendMessageA(item(id), LB_ADDSTRING, 0, (LPARAM)s); }
+static int lb_sel(int id) { return (int)SendMessageA(item(id), LB_GETCURSEL, 0, 0); }
+static void lb_set(int id, int i) { SendMessageA(item(id), LB_SETCURSEL, (WPARAM)i, 0); }
+static void lb_clear(int id) { SendMessageA(item(id), LB_RESETCONTENT, 0, 0); }
+
+/* The registry is read again before each change, so changes DRVINST or
+ * another program made in between are kept. */
+static int reg_begin(void)
+{
+    if (cpl_load(windir) < 0)
+        say("Warning: SYSTEM.REG has lines that were not understood.");
+    return 1;
+}
+
+static int reg_end(void)
+{
+    if (cpl_save(windir)) {
+        say("Cannot write SYSTEM.REG.");
+        return 0;
+    }
+    return 1;
+}
+
+/* ---------------------------------------------------------------- display */
+
+static void add_mode(int w, int h, int bpp)
+{
+    for (int i = 0; i < nmodes; i++)
+        if (modes[i].w == w && modes[i].h == h && modes[i].bpp == bpp)
+            return;
+    if (nmodes < (int)(sizeof modes / sizeof modes[0]) && bpp >= 4)
+        modes[nmodes++] = (struct cpl_display){ w, h, bpp };
+}
+
+static void display_page(void)
+{
+    struct cpl_display cur;
+    reg_begin();
+    cpl_get_display(&cur);
+    nmodes = 0;
+    BOOL (WINAPI *enumds)(LPCSTR, DWORD, DEVMODEA *) =
+        (BOOL (WINAPI *)(LPCSTR, DWORD, DEVMODEA *))(void *)user_fn("EnumDisplaySettingsA");
+    DEVMODEA dm;
+    for (DWORD i = 0; enumds && i < 200; i++) {
+        memset(&dm, 0, sizeof dm);
+        dm.dmSize = sizeof dm;
+        if (!enumds(NULL, i, &dm))
+            break;
+        add_mode((int)dm.dmPelsWidth, (int)dm.dmPelsHeight, (int)dm.dmBitsPerPel);
+    }
+    if (!nmodes) {              /* the VESA modes every target laptop has */
+        static const int wh[3][2] = { { 640, 480 }, { 800, 600 }, { 1024, 768 } };
+        static const int bpp[3] = { 8, 16, 24 };
+        for (int i = 0; i < 3; i++)
+            for (int k = 0; k < 3; k++)
+                add_mode(wh[i][0], wh[i][1], bpp[k]);
+    }
+    label("Screen resolution and colors:", X0, 16, 300);
+    add("LISTBOX", "", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, X0, 38, 240, 200, ID_LIST);
+    char b[64];
+    int sel = -1;
+    for (int i = 0; i < nmodes; i++) {
+        snprintf(b, sizeof b, "%d x %d, %d-bit color", modes[i].w, modes[i].h, modes[i].bpp);
+        lb_add(ID_LIST, b);
+        if (modes[i].w == cur.w && modes[i].h == cur.h && modes[i].bpp == cur.bpp)
+            sel = i;
+    }
+    lb_set(ID_LIST, sel);
+    snprintf(b, sizeof b, "Now: %d x %d, %d-bit", cur.w, cur.h, cur.bpp);
+    label(b, X0, 248, 300);
+    add("BUTTON", "Apply", BS_PUSHBUTTON, X0 + 260, 38, 90, 26, ID_APPLY);
+}
+
+static void display_apply(void)
+{
+    int i = lb_sel(ID_LIST);
+    if (i < 0 || i >= nmodes) {
+        say("Choose a mode first.");
+        return;
+    }
+    reg_begin();
+    cpl_set_display(&modes[i]);
+    if (!reg_end())
+        return;
+    LONG (WINAPI *change)(DEVMODEA *, DWORD) =
+        (LONG (WINAPI *)(DEVMODEA *, DWORD))(void *)user_fn("ChangeDisplaySettingsA");
+    DEVMODEA dm;
+    memset(&dm, 0, sizeof dm);
+    dm.dmSize = sizeof dm;
+    dm.dmPelsWidth = (DWORD)modes[i].w;
+    dm.dmPelsHeight = (DWORD)modes[i].h;
+    dm.dmBitsPerPel = (DWORD)modes[i].bpp;
+    dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+    if (change && change(&dm, CDS_TEST) == DISP_CHANGE_SUCCESSFUL && change(&dm, 0) == DISP_CHANGE_SUCCESSFUL)
+        say("Display mode changed and saved.");
+    else
+        say("Saved. The new mode is used from the next start.");
+}
+
+/* ---------------------------------------------------------------- sound */
+
+static void sound_page(void)
+{
+    reg_begin();
+    ndevs = cpl_devices(devs, 64, "MEDIA");
+    char pref[96], b[200];
+    cpl_get_sound(pref, sizeof pref);
+    label("Sound devices (the selected one plays sounds):", X0, 16, 370);
+    add("LISTBOX", "", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, X0, 38, 370, 140, ID_LIST);
+    int sel = ndevs ? 0 : -1;
+    for (int i = 0; i < ndevs; i++) {
+        snprintf(b, sizeof b, "%s (%s)", devs[i].desc[0] ? devs[i].desc : devs[i].id, devs[i].file);
+        lb_add(ID_LIST, b);
+        if (pref[0] && !strcmp(pref, devs[i].desc))
+            sel = i;
+    }
+    if (!ndevs)
+        lb_add(ID_LIST, "(none: install a driver on the Drivers page)");
+    lb_set(ID_LIST, sel);
+    add("BUTTON", "Use this device", BS_PUSHBUTTON, X0, 188, 140, 26, ID_APPLY);
+    add("BUTTON", "Test sound", BS_PUSHBUTTON, X0 + 150, 188, 110, 26, ID_TEST);
+    const char *bl = getenv("BLASTER");
+    snprintf(b, sizeof b, "BLASTER=%s", bl ? bl : "(not set: legacy cards are not detected)");
+    label(b, X0, 226, 370);
+}
+
+static void sound_apply(void)
+{
+    int i = lb_sel(ID_LIST);
+    if (i < 0 || i >= ndevs) {
+        say("No sound device chosen.");
+        return;
+    }
+    reg_begin();
+    cpl_set_sound(devs[i].desc);
+    if (reg_end())
+        say("Saved.");
+}
+
+static void sound_test(void)
+{
+    HMODULE mm = LoadLibraryA("WINMM.DLL");
+    BOOL (WINAPI *play)(LPCSTR, HMODULE, DWORD) =
+        mm ? (BOOL (WINAPI *)(LPCSTR, HMODULE, DWORD))(void *)GetProcAddress(mm, "PlaySoundA") : NULL;
+    if (play && play("SystemDefault", NULL, 0x10000 /* SND_ALIAS */ | 1 /* SND_ASYNC */))
+        say("Playing the default sound.");
+    else {
+        MessageBeep(0);
+        say("No WINMM.DLL yet: only a beep. Sound in DOS boxes: SBTEST /V.");
+    }
+}
+
+/* ---------------------------------------------------------------- mouse */
+
+static void mouse_swap_text(void)
+{
+    SetWindowTextA(item(ID_SWAP), mouse.swap ? "Buttons: left-handed" : "Buttons: right-handed");
+}
+
+static void mouse_page(void)
+{
+    reg_begin();
+    cpl_get_mouse(&mouse);
+    label("Pointer speed:", X0, 16, 200);
+    add("LISTBOX", "", WS_BORDER | LBS_NOTIFY, X0, 38, 160, 60, ID_LIST);
+    lb_add(ID_LIST, "Slow");
+    lb_add(ID_LIST, "Medium");
+    lb_add(ID_LIST, "Fast");
+    lb_set(ID_LIST, mouse.speed < 0 ? 0 : mouse.speed > 2 ? 2 : mouse.speed);
+    label("Double-click time, ms:", X0, 112, 200);
+    char b[16];
+    snprintf(b, sizeof b, "%d", mouse.dblclick);
+    add("EDIT", b, WS_BORDER | ES_AUTOHSCROLL, X0, 134, 80, 22, ID_EDIT);
+    add("BUTTON", "", BS_PUSHBUTTON, X0, 172, 180, 26, ID_SWAP);
+    mouse_swap_text();
+    add("BUTTON", "Apply", BS_PUSHBUTTON, X0 + 260, 38, 90, 26, ID_APPLY);
+}
+
+static void mouse_apply(void)
+{
+    char b[16];
+    GetWindowTextA(item(ID_EDIT), b, sizeof b);
+    int dc = atoi(b);
+    if (dc < 100 || dc > 5000) {
+        say("Double-click time: 100 to 5000 ms.");
+        return;
+    }
+    int s = lb_sel(ID_LIST);
+    mouse.speed = s < 0 ? 1 : s;
+    mouse.dblclick = dc;
+    reg_begin();
+    cpl_set_mouse(&mouse);
+    if (!reg_end())
+        return;
+    /* at once, where USER32 can */
+    BOOL (WINAPI *swap)(BOOL) = (BOOL (WINAPI *)(BOOL))(void *)user_fn("SwapMouseButton");
+    BOOL (WINAPI *dct)(UINT) = (BOOL (WINAPI *)(UINT))(void *)user_fn("SetDoubleClickTime");
+    BOOL (WINAPI *spi)(UINT, UINT, PVOID, UINT) =
+        (BOOL (WINAPI *)(UINT, UINT, PVOID, UINT))(void *)user_fn("SystemParametersInfoA");
+    if (swap)
+        swap(mouse.swap);
+    if (dct)
+        dct((UINT)dc);
+    if (spi) {
+        static const int acc[3][3] = { { 0, 0, 0 }, { 6, 10, 1 }, { 4, 12, 2 } };
+        int a[3] = { acc[mouse.speed][0], acc[mouse.speed][1], acc[mouse.speed][2] };
+        spi(SPI_SETMOUSE, 0, a, 0);
+    }
+    say(swap && dct ? "Saved and applied." : "Saved.");
+}
+
+/* ---------------------------------------------------------------- drivers */
+
+static void fill_devices(void)
+{
+    char b[260];
+    reg_begin();
+    ndevs = cpl_devices(devs, 64, NULL);
+    lb_clear(ID_LIST);
+    for (int i = 0; i < ndevs; i++) {
+        snprintf(b, sizeof b, "%s - %s [%s]", devs[i].desc[0] ? devs[i].desc : "?", devs[i].id,
+                 devs[i].file[0] ? devs[i].file : "no driver file");
+        lb_add(ID_LIST, b);
+    }
+    if (!ndevs)
+        lb_add(ID_LIST, "(no drivers installed)");
+}
+
+static void drivers_page(void)
+{
+    label("Installed devices:", X0, 10, 300);
+    add("LISTBOX", "", WS_BORDER | WS_VSCROLL | WS_HSCROLL, X0, 30, 370, 100, ID_LIST);
+    fill_devices();
+    label("INF file of the new driver:", X0, 140, 300);
+    add("EDIT", "", WS_BORDER | ES_AUTOHSCROLL, X0, 160, 270, 22, ID_EDIT);
+    add("BUTTON", "Read INF", BS_PUSHBUTTON, X0 + 280, 158, 90, 26, ID_BROWSE);
+    add("LISTBOX", "", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, X0, 190, 370, 64, ID_LIST2);
+    add("BUTTON", "Install", BS_PUSHBUTTON, X0 + 280, 258, 90, 26, ID_INSTALL);
+}
+
+static void drop_inf(void)
+{
+    free(models);
+    models = NULL;
+    nmodels = 0;
+    inf_free(cur_inf);
+    cur_inf = NULL;
+}
+
+static void drivers_read(void)
+{
+    char path[MAX_PATH], b[300];
+    GetWindowTextA(item(ID_EDIT), path, sizeof path);
+    drop_inf();
+    lb_clear(ID_LIST2);
+    memset(&dctx, 0, sizeof dctx);
+    dctx.windir = windir;
+    dctx.quiet = 1;
+    dctx.sep = '\\';
+    if (!path[0] || !(cur_inf = drv_open(&dctx, path))) {
+        say("Cannot read that INF file.");
+        return;
+    }
+    models = drv_models(cur_inf, &nmodels);
+    for (int i = 0; i < nmodels; i++) {
+        snprintf(b, sizeof b, "%s: %s (%s)", models[i].mfg, models[i].desc,
+                 models[i].nids ? models[i].ids[0] : "no id");
+        lb_add(ID_LIST2, b);
+    }
+    lb_set(ID_LIST2, nmodels == 1 ? 0 : -1);
+    snprintf(b, sizeof b, "%d device(s) in the INF: choose one and press Install.", nmodels);
+    say(nmodels ? b : "The INF describes no devices.");
+}
+
+static void drivers_install(void)
+{
+    int i = lb_sel(ID_LIST2);
+    if (!cur_inf || i < 0 || i >= nmodels) {
+        say("Read an INF file and choose a device first.");
+        return;
+    }
+    char key[100], b[300];
+    dctx.missing = dctx.copied = 0;
+    const char *err = drv_install(&dctx, &models[i], NULL, key, sizeof key);
+    if (err)
+        snprintf(b, sizeof b, "Not installed: %s.", err);
+    else
+        snprintf(b, sizeof b, "Installed (%s), %d file(s) copied%s. Restart win98rw to load it.", key,
+                 dctx.copied, dctx.missing ? ", SOME FILES MISSING next to the INF" : "");
+    say(b);
+    fill_devices();
+}
+
+/* ---------------------------------------------------------------- window */
+
+static void show_page(int p)
+{
+    if (p == page)
+        return;
+    for (int i = 0; i < nctl; i++)
+        DestroyWindow(ctl[i]);
+    nctl = 0;
+    page = p;
+    say("");
+    switch (p) {
+    case PG_DISPLAY: display_page(); break;
+    case PG_SOUND: sound_page(); break;
+    case PG_MOUSE: mouse_page(); break;
+    case PG_DRIVERS: drivers_page(); break;
+    }
+    char t[64];
+    snprintf(t, sizeof t, "Control Panel - %s", page_name[p]);
+    SetWindowTextA(mainwnd, t);
+}
+
+static void command(int id)
+{
+    if (id >= ID_NAV && id < ID_NAV + NPAGES) {
+        show_page(id - ID_NAV);
+        return;
+    }
+    switch (page * 1000 + id) {
+    case PG_DISPLAY * 1000 + ID_APPLY: display_apply(); break;
+    case PG_SOUND * 1000 + ID_APPLY: sound_apply(); break;
+    case PG_SOUND * 1000 + ID_TEST: sound_test(); break;
+    case PG_MOUSE * 1000 + ID_APPLY: mouse_apply(); break;
+    case PG_MOUSE * 1000 + ID_SWAP: mouse.swap = !mouse.swap; mouse_swap_text(); break;
+    case PG_DRIVERS * 1000 + ID_BROWSE: drivers_read(); break;
+    case PG_DRIVERS * 1000 + ID_INSTALL: drivers_install(); break;
+    }
+}
+
+static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    switch (m) {
+    case WM_COMMAND:
+        command(LOWORD(wp));
+        return 0;
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcA(h, m, wp, lp);
+}
+
+int WINAPI WinMain(HINSTANCE hi, HINSTANCE prev, LPSTR cmd, int show)
+{
+    (void)prev;
+    inst = hi;
+    GetModuleFileNameA(NULL, windir, sizeof windir);
+    char *s = strrchr(windir, '\\');
+    if (s)
+        s[1] = 0;
+    else
+        windir[0] = 0;
+
+    WNDCLASSA wc;
+    memset(&wc, 0, sizeof wc);
+    wc.lpfnWndProc = wndproc;
+    wc.hInstance = hi;
+    wc.hCursor = LoadCursorA(NULL, (LPCSTR)IDC_ARROW);
+    wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+    wc.lpszClassName = "W98RWControl";
+    if (!RegisterClassA(&wc))
+        return 1;
+    mainwnd = CreateWindowExA(0, wc.lpszClassName, "Control Panel",
+                              WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
+                              CW_USEDEFAULT, CW_USEDEFAULT, W, H, NULL, NULL, hi, NULL);
+    if (!mainwnd)
+        return 1;
+    for (int i = 0; i < NPAGES; i++)
+        nav[i] = CreateWindowExA(0, "BUTTON", page_name[i], WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                 10, 12 + i * 36, NAV_W, 30, mainwnd, (HMENU)(INT_PTR)(ID_NAV + i), hi, NULL);
+    RECT rc;
+    GetClientRect(mainwnd, &rc);
+    status = CreateWindowExA(0, "STATIC", "", WS_CHILD | WS_VISIBLE | SS_LEFT, 10, rc.bottom - 24,
+                             rc.right - 20, 18, mainwnd, NULL, hi, NULL);
+
+    int p = PG_DISPLAY;
+    while (cmd && *cmd == ' ')
+        cmd++;
+    for (int i = 0; cmd && i < NPAGES; i++)
+        if (!_strnicmp(cmd, page_name[i], strlen(page_name[i])))
+            p = i;
+    show_page(p);
+    ShowWindow(mainwnd, show);
+    UpdateWindow(mainwnd);
+    MSG msg;
+    while (GetMessageA(&msg, NULL, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageA(&msg);
+    }
+    drop_inf();
+    return 0;
+}
