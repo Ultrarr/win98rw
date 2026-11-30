@@ -62,22 +62,32 @@ static int fmt_ok(const WAVEFORMATEX *f)
            f->nBlockAlign == f->nChannels * f->wBitsPerSample / 8;
 }
 
-/* the card format closest to f */
+/* the card format closest to f: the same, else more bits and channels
+ * before fewer, the lowest rate above f's before the highest below (an
+ * AC'97 codec without variable rate plays only 48 kHz 16-bit stereo) */
+static int try_at(const WAVEFORMATEX *f, u32 rate, WAVEFORMATEX *o)
+{
+    static const u8 bc[][2] = { { 0, 0 }, { 16, 0 }, { 16, 2 }, { 8, 0 }, { 8, 2 }, { 16, 1 }, { 8, 1 } };
+    for (u32 j = 0; j < sizeof bc / sizeof bc[0]; j++) {
+        pcm(o, rate, bc[j][0] ? bc[j][0] : f->wBitsPerSample, bc[j][1] ? bc[j][1] : f->nChannels);
+        if (snd.supports(o))
+            return 1;
+    }
+    return 0;
+}
+
 static void nearest_hw(const WAVEFORMATEX *f, WAVEFORMATEX *o)
 {
-    static const u32 rates[] = { 44100, 22050, 11025 };
-    pcm(o, f->nSamplesPerSec, f->wBitsPerSample, f->nChannels);
-    for (int bits = o->wBitsPerSample; bits >= 8; bits -= 8)
-        for (int ch = o->nChannels; ch >= 1; ch--) {
-            pcm(o, f->nSamplesPerSec, bits, ch);
-            if (snd.supports(o))
-                return;
-            for (u32 i = 0; i < 3; i++) {
-                pcm(o, rates[i], bits, ch);
-                if (rates[i] <= f->nSamplesPerSec && snd.supports(o))
-                    return;
-            }
-        }
+    static const u32 rates[] = { 8000, 11025, 16000, 22050, 32000, 44100, 48000 };
+    const u32 n = sizeof rates / sizeof rates[0], r = f->nSamplesPerSec;
+    if (try_at(f, r, o))
+        return;
+    for (u32 i = 0; i < n; i++)
+        if (rates[i] > r && try_at(f, rates[i], o))
+            return;
+    for (u32 i = n; i--;)
+        if (rates[i] < r && try_at(f, rates[i], o))
+            return;
     pcm(o, 22050, 8, 1);
 }
 
@@ -151,7 +161,7 @@ static void unlink_buf(struct dsbuf *b)
         d->primary = NULL;
 }
 
-static ULONG WINAPI b_release(void *self)
+static ULONG WINAPI b_release_u(void *self)
 {
     struct dsbuf *b = BUF(self);
     LONG r = InterlockedDecrement(&b->ref);
@@ -167,6 +177,13 @@ static ULONG WINAPI b_release(void *self)
     dev_release_check(d);
     return 0;
 }
+static ULONG WINAPI b_release(void *self)
+{
+    ds_lock();
+    ULONG r = b_release_u(self);
+    ds_unlock();
+    return r;
+}
 
 static HRESULT WINAPI b_getcaps(void *self, LPDSBCAPS c)
 {
@@ -180,7 +197,7 @@ static HRESULT WINAPI b_getcaps(void *self, LPDSBCAPS c)
     return DS_OK;
 }
 
-static HRESULT WINAPI b_getpos(void *self, LPDWORD play, LPDWORD write)
+static HRESULT WINAPI b_getpos_u(void *self, LPDWORD play, LPDWORD write)
 {
     struct dsbuf *b = BUF(self);
     struct dsdev *d = b->dev;
@@ -201,6 +218,13 @@ static HRESULT WINAPI b_getpos(void *self, LPDWORD play, LPDWORD write)
     if (write)
         *write = (b->playing && !b->ending ? b->pos : buf_play_cursor(b)) * b->frame;
     return DS_OK;
+}
+static HRESULT WINAPI b_getpos(void *self, LPDWORD play, LPDWORD write)
+{
+    ds_lock();
+    HRESULT r = b_getpos_u(self, play, write);
+    ds_unlock();
+    return r;
 }
 
 static HRESULT WINAPI b_getformat(void *self, LPWAVEFORMATEX f, DWORD size, LPDWORD written)
@@ -256,7 +280,7 @@ static HRESULT WINAPI b_getfreq(void *self, LPDWORD v)
     return DS_OK;
 }
 
-static HRESULT WINAPI b_getstatus(void *self, LPDWORD s)
+static HRESULT WINAPI b_getstatus_u(void *self, LPDWORD s)
 {
     struct dsbuf *b = BUF(self);
     if (!s)
@@ -271,10 +295,17 @@ static HRESULT WINAPI b_getstatus(void *self, LPDWORD s)
         *s |= DSBSTATUS_BUFFERLOST;
     return DS_OK;
 }
+static HRESULT WINAPI b_getstatus(void *self, LPDWORD s)
+{
+    ds_lock();
+    HRESULT r = b_getstatus_u(self, s);
+    ds_unlock();
+    return r;
+}
 
 static HRESULT WINAPI b_initialize(void *self, LPDIRECTSOUND ds, LPCDSBUFFERDESC desc) { return DSERR_ALREADYINITIALIZED; }
 
-static HRESULT WINAPI b_lock(void *self, DWORD off, DWORD n, LPVOID *p1, LPDWORD n1, LPVOID *p2, LPDWORD n2, DWORD flags)
+static HRESULT WINAPI b_lock_u(void *self, DWORD off, DWORD n, LPVOID *p1, LPDWORD n1, LPVOID *p2, LPDWORD n2, DWORD flags)
 {
     struct dsbuf *b = BUF(self);
     struct dsdev *d = b->dev;
@@ -318,8 +349,15 @@ static HRESULT WINAPI b_lock(void *self, DWORD off, DWORD n, LPVOID *p1, LPDWORD
     }
     return DS_OK;
 }
+static HRESULT WINAPI b_lock(void *self, DWORD off, DWORD n, LPVOID *p1, LPDWORD n1, LPVOID *p2, LPDWORD n2, DWORD flags)
+{
+    ds_lock();
+    HRESULT r = b_lock_u(self, off, n, p1, n1, p2, n2, flags);
+    ds_unlock();
+    return r;
+}
 
-static HRESULT WINAPI b_play(void *self, DWORD r1, DWORD prio, DWORD flags)
+static HRESULT WINAPI b_play_u(void *self, DWORD r1, DWORD prio, DWORD flags)
 {
     struct dsbuf *b = BUF(self);
     struct dsdev *d = b->dev;
@@ -347,8 +385,15 @@ static HRESULT WINAPI b_play(void *self, DWORD r1, DWORD prio, DWORD flags)
     mix_update(d);
     return DS_OK;
 }
+static HRESULT WINAPI b_play(void *self, DWORD r1, DWORD prio, DWORD flags)
+{
+    ds_lock();
+    HRESULT r = b_play_u(self, r1, prio, flags);
+    ds_unlock();
+    return r;
+}
 
-static HRESULT WINAPI b_setpos(void *self, DWORD pos)
+static HRESULT WINAPI b_setpos_u(void *self, DWORD pos)
 {
     struct dsbuf *b = BUF(self);
     if (b->primary)
@@ -364,8 +409,15 @@ static HRESULT WINAPI b_setpos(void *self, DWORD pos)
     b->last_play = b->pos * b->frame;
     return DS_OK;
 }
+static HRESULT WINAPI b_setpos(void *self, DWORD pos)
+{
+    ds_lock();
+    HRESULT r = b_setpos_u(self, pos);
+    ds_unlock();
+    return r;
+}
 
-static HRESULT WINAPI b_setformat(void *self, LPCWAVEFORMATEX f)
+static HRESULT WINAPI b_setformat_u(void *self, LPCWAVEFORMATEX f)
 {
     struct dsbuf *b = BUF(self);
     struct dsdev *d = b->dev;
@@ -383,6 +435,13 @@ static HRESULT WINAPI b_setformat(void *self, LPCWAVEFORMATEX f)
     HRESULT r = open_card(d, &n);
     for (struct dsbuf *x = d->bufs; x; x = x->next)
         x->started_at = d->mixed;
+    return r;
+}
+static HRESULT WINAPI b_setformat(void *self, LPCWAVEFORMATEX f)
+{
+    ds_lock();
+    HRESULT r = b_setformat_u(self, f);
+    ds_unlock();
     return r;
 }
 
@@ -411,7 +470,7 @@ static HRESULT WINAPI b_setpan(void *self, LONG v)
     return DS_OK;
 }
 
-static HRESULT WINAPI b_setfreq(void *self, DWORD v)
+static HRESULT WINAPI b_setfreq_u(void *self, DWORD v)
 {
     struct dsbuf *b = BUF(self);
     if (b->primary || !(b->flags & DSBCAPS_CTRLFREQUENCY))
@@ -424,8 +483,15 @@ static HRESULT WINAPI b_setfreq(void *self, DWORD v)
     b->freq = v;
     return DS_OK;
 }
+static HRESULT WINAPI b_setfreq(void *self, DWORD v)
+{
+    ds_lock();
+    HRESULT r = b_setfreq_u(self, v);
+    ds_unlock();
+    return r;
+}
 
-static HRESULT WINAPI b_stop(void *self)
+static HRESULT WINAPI b_stop_u(void *self)
 {
     struct dsbuf *b = BUF(self);
     if (b->primary) {
@@ -442,6 +508,13 @@ static HRESULT WINAPI b_stop(void *self)
         buf_signal_stop(b);
     }
     return DS_OK;
+}
+static HRESULT WINAPI b_stop(void *self)
+{
+    ds_lock();
+    HRESULT r = b_stop_u(self);
+    ds_unlock();
+    return r;
 }
 
 static HRESULT WINAPI b_unlock(void *self, LPVOID p1, DWORD n1, LPVOID p2, DWORD n2) { return DS_OK; }
@@ -470,7 +543,7 @@ static HRESULT WINAPI n_qi(void *self, REFIID iid, void **out) { return b_qi(BUF
 static ULONG WINAPI n_addref(void *self) { return b_addref(BUFNOT(self)); }
 static ULONG WINAPI n_release(void *self) { return b_release(BUFNOT(self)); }
 
-static HRESULT WINAPI n_set(void *self, DWORD n, LPCDSBPOSITIONNOTIFY p)
+static HRESULT WINAPI n_set_u(void *self, DWORD n, LPCDSBPOSITIONNOTIFY p)
 {
     struct dsbuf *b = BUFNOT(self);
     if (n > MAX_NOTIFY || (n && !p))
@@ -484,6 +557,13 @@ static HRESULT WINAPI n_set(void *self, DWORD n, LPCDSBPOSITIONNOTIFY p)
     b->nnotify = n;
     return DS_OK;
 }
+static HRESULT WINAPI n_set(void *self, DWORD n, LPCDSBPOSITIONNOTIFY p)
+{
+    ds_lock();
+    HRESULT r = n_set_u(self, n, p);
+    ds_unlock();
+    return r;
+}
 
 const void *const not_vt[] = { n_qi, n_addref, n_release, n_set };
 
@@ -493,7 +573,7 @@ static HRESULT WINAPI t_qi(void *self, REFIID iid, void **out) { return b_qi(BUF
 static ULONG WINAPI t_addref(void *self) { return b_addref(BUF3D(self)); }
 static ULONG WINAPI t_release(void *self) { return b_release(BUF3D(self)); }
 #define B3 (&BUF3D(self)->p3d)
-#define DONE3 do { buf_3d(BUF3D(self)); return DS_OK; } while (0)
+#define DONE3 do { ds_lock(); buf_3d(BUF3D(self)); ds_unlock(); return DS_OK; } while (0)
 static HRESULT WINAPI t_getall(void *self, LPDS3DBUFFER p)
 {
     if (!p || p->dwSize < sizeof *p)
@@ -571,7 +651,7 @@ static void relisten(struct dsdev *d)
         if (!b->primary && (b->flags & DSBCAPS_CTRL3D))
             buf_3d(b);
 }
-#define DONEL do { relisten(BUF3D(self)->dev); return DS_OK; } while (0)
+#define DONEL do { ds_lock(); relisten(BUF3D(self)->dev); ds_unlock(); return DS_OK; } while (0)
 static HRESULT WINAPI l_getall(void *self, LPDS3DLISTENER p)
 {
     if (!p || p->dwSize < sizeof *p)
@@ -652,7 +732,7 @@ static void dev_release_check(struct dsdev *d)
         zfree(d);
 }
 
-static ULONG WINAPI d_release(void *self)
+static ULONG WINAPI d_release_u(void *self)
 {
     struct dsdev *d = DEV(self);
     LONG r = InterlockedDecrement(&d->ref);
@@ -664,6 +744,13 @@ static ULONG WINAPI d_release(void *self)
     close_card(d);
     dev_release_check(d);
     return 0;
+}
+static ULONG WINAPI d_release(void *self)
+{
+    ds_lock();
+    ULONG r = d_release_u(self);
+    ds_unlock();
+    return r;
 }
 
 static struct dsbuf *new_buf(struct dsdev *d, DWORD flags)
@@ -690,7 +777,7 @@ static struct dsbuf *new_buf(struct dsdev *d, DWORD flags)
     return b;
 }
 
-static HRESULT WINAPI d_create(void *self, LPCDSBUFFERDESC desc, LPLPDIRECTSOUNDBUFFER out, IUnknown *outer)
+static HRESULT WINAPI d_create_u(void *self, LPCDSBUFFERDESC desc, LPLPDIRECTSOUNDBUFFER out, IUnknown *outer)
 {
     struct dsdev *d = DEV(self);
     if (!out || !desc || (desc->dwSize != sizeof(DSBUFFERDESC) && desc->dwSize != sizeof(DSBUFFERDESC1)) || outer)
@@ -759,6 +846,13 @@ static HRESULT WINAPI d_create(void *self, LPCDSBUFFERDESC desc, LPLPDIRECTSOUND
     *out = (LPDIRECTSOUNDBUFFER)b;
     return DS_OK;
 }
+static HRESULT WINAPI d_create(void *self, LPCDSBUFFERDESC desc, LPLPDIRECTSOUNDBUFFER out, IUnknown *outer)
+{
+    ds_lock();
+    HRESULT r = d_create_u(self, desc, out, outer);
+    ds_unlock();
+    return r;
+}
 
 static HRESULT WINAPI d_getcaps(void *self, LPDSCAPS c)
 {
@@ -773,12 +867,15 @@ static HRESULT WINAPI d_getcaps(void *self, LPDSCAPS c)
     WAVEFORMATEX t;
     DWORD fl = DSCAPS_EMULDRIVER | DSCAPS_CONTINUOUSRATE | DSCAPS_SECONDARYMONO | DSCAPS_SECONDARYSTEREO |
                DSCAPS_SECONDARY8BIT | DSCAPS_SECONDARY16BIT;
-    pcm(&t, 22050, 8, 1);
-    if (snd.supports(&t)) fl |= DSCAPS_PRIMARYMONO | DSCAPS_PRIMARY8BIT;
-    pcm(&t, 22050, 8, 2);
-    if (snd.supports(&t)) fl |= DSCAPS_PRIMARYSTEREO;
-    pcm(&t, 22050, 16, 1);
-    if (snd.supports(&t)) fl |= DSCAPS_PRIMARY16BIT;
+    static const u32 rates[] = { 22050, 44100, 48000 };
+    for (u32 i = 0; i < 3; i++)
+        for (int bits = 8; bits <= 16; bits += 8)
+            for (int ch = 1; ch <= 2; ch++) {
+                pcm(&t, rates[i], bits, ch);
+                if (snd.supports(&t))
+                    fl |= (bits == 8 ? DSCAPS_PRIMARY8BIT : DSCAPS_PRIMARY16BIT) |
+                          (ch == 1 ? DSCAPS_PRIMARYMONO : DSCAPS_PRIMARYSTEREO);
+            }
     c->dwFlags = fl;
     c->dwMinSecondarySampleRate = DSBFREQUENCY_MIN;
     c->dwMaxSecondarySampleRate = DSBFREQUENCY_MAX;
@@ -786,7 +883,7 @@ static HRESULT WINAPI d_getcaps(void *self, LPDSCAPS c)
     return DS_OK;
 }
 
-static HRESULT WINAPI d_duplicate(void *self, LPDIRECTSOUNDBUFFER src, LPLPDIRECTSOUNDBUFFER out)
+static HRESULT WINAPI d_duplicate_u(void *self, LPDIRECTSOUNDBUFFER src, LPLPDIRECTSOUNDBUFFER out)
 {
     struct dsdev *d = DEV(self);
     struct dsbuf *s = (struct dsbuf *)src;
@@ -810,8 +907,15 @@ static HRESULT WINAPI d_duplicate(void *self, LPDIRECTSOUNDBUFFER src, LPLPDIREC
     *out = (LPDIRECTSOUNDBUFFER)b;
     return DS_OK;
 }
+static HRESULT WINAPI d_duplicate(void *self, LPDIRECTSOUNDBUFFER src, LPLPDIRECTSOUNDBUFFER out)
+{
+    ds_lock();
+    HRESULT r = d_duplicate_u(self, src, out);
+    ds_unlock();
+    return r;
+}
 
-static HRESULT WINAPI d_setcoop(void *self, HWND h, DWORD level)
+static HRESULT WINAPI d_setcoop_u(void *self, HWND h, DWORD level)
 {
     struct dsdev *d = DEV(self);
     if (level < DSSCL_NORMAL || level > DSSCL_WRITEPRIMARY)
@@ -829,6 +933,13 @@ static HRESULT WINAPI d_setcoop(void *self, HWND h, DWORD level)
     d->level = level;
     d->hwnd = h;
     return DS_OK;
+}
+static HRESULT WINAPI d_setcoop(void *self, HWND h, DWORD level)
+{
+    ds_lock();
+    HRESULT r = d_setcoop_u(self, h, level);
+    ds_unlock();
+    return r;
 }
 
 static HRESULT WINAPI d_compact(void *self) { return DEV(self)->inited ? DS_OK : DSERR_UNINITIALIZED; }
@@ -1034,6 +1145,8 @@ EXPORT HRESULT WINAPI DllCanUnloadNow(void) { return the_dev ? S_FALSE : S_OK; }
 
 EXPORT BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
 {
+    if (why == DLL_PROCESS_ATTACH)
+        InitializeCriticalSection(&ds_cs);
     if (why == DLL_PROCESS_DETACH && the_dev)
         close_card(the_dev);
     return TRUE;

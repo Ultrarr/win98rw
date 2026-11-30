@@ -2,7 +2,7 @@
  * the primary buffer and its format, secondary buffers (looping, one-shot,
  * streaming through the write cursor with wrapped locks), two buffers
  * mixed, frequency, volume and pan, duplicates, 3D buffers and the
- * listener, notification positions, DirectSound8, and that WINMM gets the
+ * listener, notification events, DirectSound8, and that WINMM gets the
  * card back afterwards. Each sound is a sine of its own frequency;
  * scripts/wavcheck.py finds them in QEMU's recording afterwards:
  *   440 Hz looping 0.6 s, 440 + 1500 Hz mixed 0.5 s, 880 Hz (440 Hz data
@@ -181,8 +181,9 @@ static void check_create(void)
     fmt(&f, 22050, 16, 2);
     OK(8, IDirectSoundBuffer_SetFormat(prim, &f), "primary SetFormat 22050/16/2");
     OK(8, IDirectSoundBuffer_GetFormat(prim, &g, sizeof g, &n), "primary GetFormat");
-    CHECK(8, n >= 16 && g.nSamplesPerSec == 22050 && g.wBitsPerSample == 16 && g.nChannels == 2,
-          "the primary format is what we set");
+    /* a card that plays only 48 kHz (AC'97 without VRA) keeps its rate */
+    CHECK(8, n >= 16 && (g.nSamplesPerSec == 22050 || g.nSamplesPerSec == 48000) && g.wBitsPerSample == 16 &&
+          g.nChannels == 2, "the primary format is what we set");
 
     /* while DirectSound has the card, waveOut does not */
     HWAVEOUT wo;
@@ -295,10 +296,12 @@ static void check_stream(void)
 
     LPDIRECTSOUNDNOTIFY nt = NULL;
     OK(32, IDirectSoundBuffer_QueryInterface(s, &IID_IDirectSoundNotify, (void **)&nt), "IDirectSoundNotify");
-    DSBPOSITIONNOTIFY pn[2] = { { size / 2, NULL }, { DSBPN_OFFSETSTOP, NULL } };
+    HANDLE ev_half = CreateEventA(NULL, FALSE, FALSE, NULL), ev_stop = CreateEventA(NULL, FALSE, FALSE, NULL);
+    CHECK(32, ev_half && ev_stop, "CreateEvent");
+    DSBPOSITIONNOTIFY pn[2] = { { size / 2, ev_half }, { DSBPN_OFFSETSTOP, ev_stop } };
     OK(32, IDirectSoundNotify_SetNotificationPositions(nt, 2, pn), "SetNotificationPositions");
-    pn[0].dwOffset = size + 2;
-    CHECK(32, IDirectSoundNotify_SetNotificationPositions(nt, 1, pn) == DSERR_INVALIDPARAM,
+    DSBPOSITIONNOTIFY bad = { size + 2, ev_half };
+    CHECK(32, IDirectSoundNotify_SetNotificationPositions(nt, 1, &bad) == DSERR_INVALIDPARAM,
           "a notification past the end");
     IDirectSoundNotify_Release(nt);
 
@@ -325,7 +328,13 @@ static void check_stream(void)
     num("bytes streamed in 0.7 s", (long)fed);
     num("wrapped locks", (long)wraps);
     CHECK(36, fed >= 22050 && wraps >= 1, "the stream was not fed through the end");
+    /* 0.7 s of a 0.5 s buffer passed its middle at least once */
+    CHECK(38, WaitForSingleObject(ev_half, 0) == WAIT_OBJECT_0, "the notification at the middle");
+    CHECK(38, WaitForSingleObject(ev_stop, 0) == WAIT_TIMEOUT, "the stop notification before Stop");
     OK(37, IDirectSoundBuffer_Stop(s), "Stop");
+    CHECK(39, WaitForSingleObject(ev_stop, 0) == WAIT_OBJECT_0, "the stop notification");
+    CloseHandle(ev_half);
+    CloseHandle(ev_stop);
     IDirectSoundBuffer_Release(s);
 }
 

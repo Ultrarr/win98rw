@@ -25,7 +25,7 @@ static u32 *vol_of(u32 line)
     return v[line];
 }
 
-static int have(void) { return sb_probe() && card.dsp_major >= 3; }
+static int have(void) { return card_probe() && card.mix_steps; }
 
 /* the mixer a handle or id names (only ours) */
 static int obj_ok(HMIXEROBJ h, DWORD flags)
@@ -56,8 +56,8 @@ EXPORT MMRESULT WINAPI mixerGetDevCapsA(UINT_PTR id, LPMIXERCAPSA c, UINT n)
         return MMSYSERR_BADDEVICEID;
     MIXERCAPSA m;
     memset(&m, 0, sizeof m);
-    m.wMid = MM_CREATIVE;
-    m.wPid = card.dsp_major >= 4 ? MM_CREATIVE_SB16_MIXER : MM_CREATIVE_SBPRO_MIXER;
+    m.wMid = card.mid;
+    m.wPid = card.pid_mixer;
     m.vDriverVersion = 0x0400;
     snprintf_(m.szPname, sizeof m.szPname, "%s Mixer", card.name);
     m.cDestinations = 1;
@@ -124,7 +124,7 @@ static void line_info(MIXERLINEA *l, u32 i)
     strncpy_(l->szShortName, lines[i].shrt, sizeof l->szShortName);
     strncpy_(l->szName, lines[i].name, sizeof l->szName);
     l->Target.dwType = lines[i].target;
-    l->Target.wMid = MM_CREATIVE;
+    l->Target.wMid = card.mid;
     l->Target.vDriverVersion = 0x0400;
     if (lines[i].target != MIXERLINE_TARGETTYPE_UNDEFINED)
         snprintf_(l->Target.szPname, sizeof l->Target.szPname, "%s %s", card.name,
@@ -221,7 +221,7 @@ static void control(MIXERCONTROLA *c, u32 id)
         snprintf_(c->szName, sizeof c->szName, "%s Volume", lines[id / 2].shrt);
         c->Bounds.dwMinimum = 0;
         c->Bounds.dwMaximum = 0xFFFF;
-        c->Metrics.cSteps = card.dsp_major >= 4 ? 32 : 8;
+        c->Metrics.cSteps = card.mix_steps;
     }
 }
 
@@ -320,7 +320,7 @@ static MMRESULT details(HMIXEROBJ h, LPMIXERCONTROLDETAILS d, DWORD flags, int s
     if (id & 1) {
         if (set) {
             card.mute = (u8)(v[0] ? card.mute | 1u << line : card.mute & ~(1u << line));
-            sb_mixer_apply();
+            card_mixer_apply();
         } else {
             for (u32 c = 0; c < ch; c++)
                 v[c * step] = card.mute >> line & 1;
@@ -331,7 +331,7 @@ static MMRESULT details(HMIXEROBJ h, LPMIXERCONTROLDETAILS d, DWORD flags, int s
     if (set) {
         u32 l = v[0] & 0xFFFF, r = ch == 2 ? v[step] & 0xFFFF : l;
         *vol = l | r << 16;
-        sb_mixer_apply();
+        card_mixer_apply();
     } else {
         v[0] = *vol & 0xFFFF;
         if (ch == 2)
