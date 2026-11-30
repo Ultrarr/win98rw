@@ -128,7 +128,7 @@ int le_load(const u8 *file, u32 len, const char *name, struct le_image *img)
     const u8 *le = c.le = file + lfa;
     u32 psize = rd32(le + 0x28), lastsz = rd32(le + 0x2C), npages = rd32(le + 0x14);
     u32 nobj = rd32(le + 0x44);
-    if (psize != 4096 || !nobj || nobj > LE_MAX_OBJ)
+    if (!psize || psize > 4096 || (psize & (psize - 1)) || !nobj || nobj > LE_MAX_OBJ)
         return bad(img->name, "unsupported layout");
     const u8 *ot = le + rd32(le + 0x40), *pm = le + rd32(le + 0x48);
     const u8 *fpt = le + rd32(le + 0x68), *frt = le + rd32(le + 0x6C);
@@ -139,8 +139,8 @@ int le_load(const u8 *file, u32 len, const char *name, struct le_image *img)
         const u8 *o = ot + i * 24;
         u32 vsize = rd32(o), fl = rd32(o + 8), pmi = rd32(o + 12), np = rd32(o + 16);
         u32 frames = (vsize + 4095) / 4096;
-        if (np > frames)
-            frames = np;
+        if ((np * psize + 4095) / 4096 > frames)
+            frames = (np * psize + 4095) / 4096;
         if (!frames)
             frames = 1;
         u32 phys = frame_alloc_contig(frames);
@@ -157,10 +157,10 @@ int le_load(const u8 *file, u32 len, const char *name, struct le_image *img)
             u32 pg = (u32)e[0] << 16 | (u32)e[1] << 8 | e[2];
             switch (e[3]) {
             case 0: {
-                u32 n = pg == npages ? lastsz : 4096, at = data + (pg - 1) * 4096;
+                u32 n = pg == npages ? lastsz : psize, at = data + (pg - 1) * psize;
                 if (!pg || at + n > len)
                     return bad(img->name, "page outside the file");
-                memcpy(base + j * 4096, file + at, n);
+                memcpy(base + j * psize, file + at, n);
                 break;
             }
             case 2: case 3:         /* invalid, zero-filled */
@@ -179,7 +179,7 @@ int le_load(const u8 *file, u32 len, const char *name, struct le_image *img)
             if (end > file + len || p > end)
                 return bad(img->name, "bad fixup table");
             while (p < end)
-                if (!apply(&c, img->base[i] + j * 4096, p, end, &p))
+                if (!apply(&c, img->base[i] + j * psize, p, end, &p))
                     return 0;
         }
     }

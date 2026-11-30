@@ -19,6 +19,7 @@
 #include "kernel.h"
 #include "bootinfo.h"
 #include "vmmsvc.h"
+#include <stddef.h>
 
 #define NSVC (sizeof vmm_svc_name / sizeof vmm_svc_name[0])
 #define CB_SIZE 4096u
@@ -47,9 +48,10 @@ struct sregs {
 
 struct cregs { u32 eax, ebx, ecx, edx, esi, edi, ebp; };
 u32 vxd_call(u32 proc, struct cregs *c);
-extern char regsvc_common[];
+extern char regsvc_common[], regsvc_common4[];
 
 static u8 cbs[MAX_VMS][CB_SIZE] __attribute__((aligned(4096)));
+static u8 thcbs[MAX_VMS][256] __attribute__((aligned(16)));    /* thread handles */
 static u32 cb_next = 0x100;         /* first free byte for device CB areas */
 static struct regs *cur_frame;      /* the running VM's client registers */
 static u32 svc_tab[NSVC];           /* VMM service entry points */
@@ -59,6 +61,7 @@ static u8 svc_seen[(NSVC + 7) / 8];
 static struct ddb *devs[MAX_VXDS];
 static u32 ndevs;
 int vmm_active;
+int vmm_trace;                  /* log VxD calls into DOS (test mode) */
 
 static u32 handle(struct vm *v) { return (u32)cbs[v->id - 1]; }
 static struct vmcb *cb(struct vm *v) { return (struct vmcb *)cbs[v->id - 1]; }
@@ -105,8 +108,8 @@ static u32 call(u32 proc, struct cregs *c)
 static u8 *thunk_mem;
 static u32 thunk_used, thunk_room;
 
-/* push id ; push handler ; jmp regsvc_common */
-static u32 thunk(u32 id, void (*h)(struct sregs *))
+/* push id ; push handler ; jmp common */
+static u32 thunk_to(u32 id, void (*h)(struct sregs *), const char *common)
 {
     if (thunk_used + 15 > thunk_room) {
         thunk_mem = heap_alloc(4096 - 16, 0);
@@ -123,10 +126,12 @@ static u32 thunk(u32 id, void (*h)(struct sregs *))
     u32 a = (u32)h;
     memcpy(t + 6, &a, 4);
     t[10] = 0xE9;
-    u32 rel = (u32)regsvc_common - (u32)(t + 15);
+    u32 rel = (u32)common - (u32)(t + 15);
     memcpy(t + 11, &rel, 4);
     return (u32)t;
 }
+
+static u32 thunk(u32 id, void (*h)(struct sregs *)) { return thunk_to(id, h, regsvc_common); }
 
 static void svc_unimpl(struct sregs *f)
 {
@@ -654,6 +659,605 @@ void vmm_vm_destroyed(struct vm *v)
     mm_map_pt(cb(v)->high_linear, 0);
 }
 
+/* ------------------------------------------ nested V86 execution
+ * Exec_Int and Resume_Exec run the VM's V86 code from inside a VxD call:
+ * the kernel stack below the VxD's frames becomes the stack for traps from
+ * that code (TSS esp0 moves down), and a return stub (an ARPL callback)
+ * jumps back to the VxD. VMs are not switched meanwhile. */
+struct jbuf { u32 ebx, esi, edi, ebp, esp, eip; };
+int k_setjmp(struct jbuf *j);
+NORETURN void k_longjmp(struct jbuf *j, int v);
+NORETURN void isr_resume(struct regs *r);
+
+#define MAX_NEST 8
+static struct { struct jbuf jb; struct regs *client; } nest[MAX_NEST];
+static u32 nest_depth;
+static u16 nest_seg, nest_off;
+
+int vmm_nesting(void) { return nest_depth != 0; }
+
+static void copy_client(struct regs *to, const struct regs *from)
+{
+    memcpy(&to->edi, &from->edi, sizeof *to - offsetof(struct regs, edi));
+}
+
+static void nest_return(struct regs *r)
+{
+    struct regs *c = nest[nest_depth - 1].client;
+    copy_client(c, r);
+    k_longjmp(&nest[nest_depth - 1].jb, 1);
+}
+
+static void resume_exec(void)
+{
+    struct regs *c = client_of(vm_cur);
+    if (!(c->eflags & EFL_VM)) {
+        kprintf("vmm: nested execution of a protected-mode client is not supported\n");
+        return;
+    }
+    if (nest_depth >= MAX_NEST)
+        panic("vmm: nested execution too deep");
+    struct regs *save_cur = cur_frame, *save_vmf = vm_frame;
+    u32 esp0 = tss_get_esp0();
+    nest[nest_depth].client = c;
+    if (!k_setjmp(&nest[nest_depth].jb)) {
+        u32 sp;
+        __asm__ volatile("mov %%esp, %0" : "=r"(sp));
+        u32 top = ((sp - 512) & ~15u) - 16;     /* 16 spare bytes, as v86.c */
+        struct regs *f = (struct regs *)(top - sizeof(struct regs));
+        *f = *c;
+        f->gs = f->fs = f->es = f->ds = 0;
+        nest_depth++;
+        tss_set_esp0(top);
+        cur_frame = vm_frame = f;
+        isr_resume(f);
+    }
+    nest_depth--;
+    tss_set_esp0(esp0);
+    cur_frame = save_cur;
+    vm_frame = save_vmf;
+}
+
+static void s_begin_nest(struct sregs *f)
+{
+    (void)f;
+    struct regs *r = v86_client("Begin_Nest_Exec");
+    if (!r)
+        return;
+    r->cs = nest_seg;               /* far returns and IRETs end the nesting */
+    r->eip = nest_off;
+}
+
+static void s_end_nest(struct sregs *f) { (void)f; }
+
+static void s_exec_int(struct sregs *f)
+{
+    struct regs *r = v86_client("Exec_Int");
+    if (!r)
+        return;
+    if (vmm_v86_int(r, (u8)f->eax))
+        return;
+    v86_reflect(r, (u8)f->eax);
+    resume_exec();
+}
+
+static void s_resume_exec(struct sregs *f) { (void)f; resume_exec(); }
+
+#define CLIENT_BYTES (sizeof(struct regs) - offsetof(struct regs, edi))
+
+static void s_save_client(struct sregs *f)
+{
+    memcpy((void *)f->edi, &client_of(vm_cur)->edi, CLIENT_BYTES);
+}
+
+static void s_restore_client(struct sregs *f)
+{
+    memcpy(&client_of(vm_cur)->edi, (const void *)f->esi, CLIENT_BYTES);
+}
+
+static void s_enable_ints(struct sregs *f) { (void)f; client_of(vm_cur)->eflags |= EFL_IF; }
+static void s_disable_ints(struct sregs *f) { (void)f; client_of(vm_cur)->eflags &= ~EFL_IF; }
+
+/* ------------------------------------------------- V86 callbacks */
+
+#define MAX_V86CB 24
+static struct { uptr lin; u32 proc, ref; } v86cb[MAX_V86CB];
+static u32 nv86cb;
+
+static void v86cb_entry(struct regs *r)
+{
+    uptr ip = (r->cs << 4) + (r->eip & 0xFFFF);
+    for (u32 i = 0; i < nv86cb; i++) {
+        if (v86cb[i].lin != ip)
+            continue;
+        u32 cs = r->cs, eip = r->eip;
+        struct cregs c = { r->eax, handle(vm_cur), r->ecx, v86cb[i].ref, r->esi, r->edi, (u32)&r->edi };
+        call(v86cb[i].proc, &c);
+        if (r->cs == cs && r->eip == eip)
+            v86_retf(r);            /* the VxD did not return itself */
+        return;
+    }
+}
+
+/* Allocate_V86_Call_Back: ESI = procedure, EDX = reference data ->
+ * EAX = segment:offset */
+static void s_alloc_v86_cb(struct sregs *f)
+{
+    u16 seg, off;
+    if (nv86cb >= MAX_V86CB || !v86_callback_try(v86cb_entry, &seg, &off)) {
+        f->eflags |= EFL_CF;
+        return;
+    }
+    v86cb[nv86cb].lin = ((uptr)seg << 4) + off;
+    v86cb[nv86cb].proc = f->esi;
+    v86cb[nv86cb].ref = f->edx;
+    nv86cb++;
+    f->eax = (u32)seg << 16 | off;
+    f->eflags &= ~EFL_CF;
+}
+
+/* ------------------------------------------------- lists (List_*) */
+
+struct lnode { struct lnode *next, *prev; };
+struct list { struct lnode *head, *tail; u32 size; };
+#define NODE(n) ((u32)((struct lnode *)(n) + 1))
+#define HDR(a) ((struct lnode *)(a) - 1)
+
+static void s_list_create(struct sregs *f)
+{
+    struct list *l = heap_alloc(sizeof *l, 1);
+    if (!l) {
+        f->eflags |= EFL_CF;
+        return;
+    }
+    l->size = f->ecx;
+    f->esi = (u32)l;
+    f->eflags &= ~EFL_CF;
+}
+
+static void s_list_destroy(struct sregs *f)
+{
+    struct list *l = (struct list *)f->esi;
+    for (struct lnode *n = l->head, *x; n; n = x) {
+        x = n->next;
+        heap_free(n);
+    }
+    heap_free(l);
+}
+
+static void s_list_alloc(struct sregs *f)
+{
+    struct list *l = (struct list *)f->esi;
+    struct lnode *n = heap_alloc(sizeof *n + l->size, 0);
+    if (!n)
+        panic("vmm: List_Allocate out of memory");
+    n->next = n->prev = NULL;
+    f->eax = NODE(n);
+    f->eflags &= ~EFL_CF;
+}
+
+static void unlink_node(struct list *l, struct lnode *n)
+{
+    if (n->prev) n->prev->next = n->next; else l->head = n->next;
+    if (n->next) n->next->prev = n->prev; else l->tail = n->prev;
+    n->next = n->prev = NULL;
+}
+
+static void insert_after(struct list *l, struct lnode *at, struct lnode *n)
+{
+    n->prev = at;
+    n->next = at ? at->next : l->head;
+    if (n->next) n->next->prev = n; else l->tail = n;
+    if (at) at->next = n; else l->head = n;
+}
+
+static void s_list_attach(struct sregs *f)
+{
+    insert_after((struct list *)f->esi, NULL, HDR(f->eax));
+}
+
+static void s_list_attach_tail(struct sregs *f)
+{
+    struct list *l = (struct list *)f->esi;
+    insert_after(l, l->tail, HDR(f->eax));
+}
+
+static void s_list_insert(struct sregs *f)
+{
+    insert_after((struct list *)f->esi, f->ecx ? HDR(f->ecx) : NULL, HDR(f->eax));
+}
+
+static int on_list(struct list *l, struct lnode *n)
+{
+    for (struct lnode *x = l->head; x; x = x->next)
+        if (x == n)
+            return 1;
+    return 0;
+}
+
+static void s_list_remove(struct sregs *f)
+{
+    struct list *l = (struct list *)f->esi;
+    struct lnode *n = HDR(f->eax);
+    if (!on_list(l, n)) {
+        f->eflags |= EFL_CF;
+        return;
+    }
+    unlink_node(l, n);
+    f->eflags &= ~EFL_CF;
+}
+
+static void s_list_dealloc(struct sregs *f) { heap_free(HDR(f->eax)); }
+
+static void s_list_first(struct sregs *f)
+{
+    struct lnode *n = ((struct list *)f->esi)->head;
+    f->eax = n ? NODE(n) : 0;
+    SETF(f, EFL_ZF, !n);
+}
+
+static void s_list_next(struct sregs *f)
+{
+    struct lnode *n = HDR(f->eax)->next;
+    f->eax = n ? NODE(n) : 0;
+    SETF(f, EFL_ZF, !n);
+}
+
+static void s_list_remove_first(struct sregs *f)
+{
+    struct list *l = (struct list *)f->esi;
+    struct lnode *n = l->head;
+    if (n)
+        unlink_node(l, n);
+    f->eax = n ? NODE(n) : 0;
+    SETF(f, EFL_ZF, !n);
+}
+
+/* -------------------------------------- mutexes, threads, system info */
+
+/* One CPU and ring 0 runs with interrupts off: a mutex only counts. */
+struct mutex { u32 count, owner; };
+static u32 c_create_mutex(u32 boost, u32 flags) { (void)boost; (void)flags; return (u32)heap_alloc(sizeof(struct mutex), 1); }
+static u32 c_destroy_mutex(u32 m) { return (u32)heap_free((void *)m); }
+static void c_enter_mutex(u32 m, u32 flags) { (void)flags; ((struct mutex *)m)->count++; }
+static void c_leave_mutex(u32 m) { if (((struct mutex *)m)->count) ((struct mutex *)m)->count--; }
+static u32 c_mutex_owner(u32 m) { return ((struct mutex *)m)->count ? (u32)thcbs : 0; }
+
+/* A thread control block per VM (each VM has one thread here). */
+static void s_cur_thread(struct sregs *f) { f->edi = (u32)thcbs[vm_cur->id - 1]; }
+static void s_sys_thread(struct sregs *f) { f->edi = (u32)thcbs[0]; }
+static void s_test_sys_thread(struct sregs *f) { SETF(f, EFL_ZF, f->edi == (u32)thcbs[0]); }
+static void s_test_cur_thread(struct sregs *f) { SETF(f, EFL_ZF, f->edi == (u32)thcbs[vm_cur->id - 1]); }
+static void s_initial_thread(struct sregs *f)
+{
+    struct vm *v = vm_of(f->ebx);
+    f->edi = (u32)thcbs[(v ? v : vm_cur)->id - 1];
+}
+static void s_next_thread(struct sregs *f)
+{
+    u32 i = 0;
+    while (i < MAX_VMS && f->edi != (u32)thcbs[i])
+        i++;
+    for (u32 k = 1; k <= MAX_VMS; k++) {
+        struct vm *w = &vms[(i + k) % MAX_VMS];
+        if (alive(w)) {
+            f->edi = (u32)thcbs[w->id - 1];
+            return;
+        }
+    }
+}
+
+static u32 init_state;              /* SYSSTATE_* */
+static void s_init_state(struct sregs *f) { f->eax = init_state; }
+static void s_boot_flags(struct sregs *f) { f->eax = 0; }
+
+static void s_get_ddb(struct sregs *f)
+{
+    f->ecx = 0;
+    for (u32 i = 0; i < ndevs; i++) {
+        struct ddb *d = devs[i];
+        int match = f->eax & 0xFFFF ? d->req_device == (f->eax & 0xFFFF) : 0;
+        if (!match && f->edi) {
+            const char *n = (const char *)f->edi;
+            match = 1;
+            for (u32 k = 0; k < 8; k++)
+                if (d->name[k] != (n[k] ? n[k] : ' ')) {
+                    match = 0;
+                    break;
+                }
+        }
+        if (match) {
+            f->ecx = (u32)d;
+            return;
+        }
+    }
+}
+
+/* Get_Machine_Info: AX = DOS version, EBX = GMIF_* flags | model,
+ * ECX = BIOS revision, EDX = BIOS configuration table (0) */
+static void s_machine_info(struct sregs *f)
+{
+    u32 fl = 0;
+    if (boot.cpu_sig || (boot.cpu_features & 1) || boot.has_cpuid)
+        fl |= 1u << 16 | 1u << 20;              /* 486, CPUID */
+    if (boot.has_cpuid && ((boot.cpu_sig >> 8) & 0xF) >= 5)
+        fl |= 1u << 21;                         /* Pentium class */
+    if (boot.cpu_features & 0x10)
+        fl |= 1u << 23;                         /* RDTSC */
+    if (boot.cpu_features & 0x08)
+        fl |= 1u << 22;                         /* 4 MiB pages */
+    f->eax = (f->eax & 0xFFFF0000u) | 0x0710;   /* DOS 7.10, as 98 reports */
+    f->ebx = fl | 0xFC00;                       /* AT class model byte */
+    f->ecx = 0;
+    f->edx = 0;
+}
+
+static void s_psp_segment(struct sregs *f) { f->eax = (u32)(boot.rm_cs - 0x10); }
+
+static void s_fatal_memory(struct sregs *f) { (void)f; panic("VxD: out of memory (Fatal_Memory_Error)"); }
+
+/* Global V86 data: a pool kept resident by the loader; temporary V86
+ * data: the loader's buffer above its resident part (free after init). */
+static uptr gv86_next, gv86_end;
+static u32 c_alloc_global_v86(u32 n, u32 flags)
+{
+    u32 a = (gv86_next + 15) & ~15u;
+    if (!gv86_end || a + n > gv86_end) {
+        kprintf("vmm: _Allocate_Global_V86_Data_Area: %u bytes not available\n", n);
+        return 0;
+    }
+    gv86_next = a + n;
+    if (flags & 1)                  /* GVDAZeroInit */
+        for (u32 i = 0; i < n; i++)
+            poke8(a + i, 0);
+    return a;
+}
+
+static u32 c_alloc_temp_v86(u32 n, u32 flags)
+{
+    (void)flags;
+    if (n > 0x8000 || !boot.temp_seg)
+        return 0;
+    return (u32)boot.temp_seg << 4;
+}
+static void c_free_temp_v86(void) { }
+
+/* Registry: none yet (a VxD sees an empty registry it may not write). */
+#define ERROR_FILE_NOT_FOUND 2
+#define ERROR_NO_MORE_ITEMS 259
+static u32 c_reg_open(u32 key, u32 sub, u32 *res) { (void)key; (void)sub; if (res) *res = 0; return ERROR_FILE_NOT_FOUND; }
+static u32 c_reg_create(u32 key, u32 sub, u32 *res) { (void)sub; if (res) *res = key | 0x10000; return 0; }
+static u32 c_reg_close(u32 key) { (void)key; return 0; }
+static u32 c_reg_notfound(void) { return ERROR_FILE_NOT_FOUND; }
+static u32 c_reg_ok(void) { return 0; }
+static u32 c_reg_enum(void) { return ERROR_NO_MORE_ITEMS; }
+static u32 c_reg_dyn(u32 key, u32 sub, u32 a, u32 b, u32 c, u32 *res) { (void)a; (void)b; (void)c; return c_reg_create(key, sub, res); }
+
+/* Paths: W98RW.COM's directory stands in for the Windows directory. */
+static char exec_path[128], config_dir[128];
+static u32 exec_dir_len;
+
+static void init_paths(void)
+{
+    uptr p = ((uptr)boot.kpath_seg << 4) + boot.kpath_off;
+    u32 n = 0, dir = 0;
+    if (boot.kpath_seg)
+        while (n < sizeof exec_path - 1 && (exec_path[n] = (char)peek8(p + n)) != 0) {
+            if (exec_path[n] == '\\' || exec_path[n] == ':')
+                dir = n + 1;
+            n++;
+        }
+    exec_path[n] = 0;
+    exec_dir_len = dir;
+    memcpy(config_dir, exec_path, dir);
+    config_dir[dir] = 0;
+}
+
+/* Get_Exec_Path: EDX = full path of the VMM file, ECX = length of its directory part */
+static void s_exec_path(struct sregs *f) { f->edx = (u32)exec_path; f->ecx = exec_dir_len; }
+static void s_config_dir(struct sregs *f) { f->edx = (u32)config_dir; }
+static void s_system_time(struct sregs *f) { f->eax = vtd_ms(); }
+
+/* Get_Environment_String: ESI = name -> EDX = value (CF if none); the
+ * loader's DOS environment. */
+static void s_env_string(struct sregs *f)
+{
+    static char val[256];
+    const char *name = (const char *)f->esi;
+    uptr env = (uptr)peek16(((uptr)(boot.rm_cs - 0x10) << 4) + 0x2C) << 4;
+    f->eflags |= EFL_CF;
+    if (!env || !name)
+        return;
+    for (uptr e = env; peek8(e) && e < env + 0x8000;) {
+        u32 k = 0;
+        while (name[k] && (peek8(e + k) & 0xDF) == ((u8)name[k] & 0xDF))
+            k++;
+        if (!name[k] && peek8(e + k) == '=') {
+            u32 n = 0;
+            for (uptr v = e + k + 1; peek8(v) && n < sizeof val - 1; v++)
+                val[n++] = (char)peek8(v);
+            val[n] = 0;
+            f->edx = (u32)val;
+            f->eflags &= ~EFL_CF;
+            return;
+        }
+        while (peek8(e))
+            e++;
+        e++;
+    }
+}
+
+/* Exec_VxD_Int: push int number ; VMMCall Exec_VxD_Int. Runs a software
+ * interrupt in the current VM with the VxD's registers; for INT 21h the
+ * flat pointers of the usual file functions are copied through a buffer
+ * in V86 memory (the loader's, so only while VxDs initialise). */
+#define XB_STR1 0x0000
+#define XB_STR2 0x0100
+#define XB_DATA 0x0200
+#define XB_MAX (0x8000 - XB_DATA)
+
+static void copy_in(uptr dst, const u8 *src, u32 n) { for (u32 i = 0; i < n; i++) poke8(dst + i, src[i]); }
+static void copy_out(u8 *dst, uptr src, u32 n) { for (u32 i = 0; i < n; i++) dst[i] = peek8(src + i); }
+static void str_in(uptr dst, const char *s)
+{
+    u32 i = 0;
+    for (; s[i] && i < 255; i++)
+        poke8(dst + i, (u8)s[i]);
+    poke8(dst + i, 0);
+}
+
+static void s_exec_vxd_int(struct sregs *f)
+{
+    u32 vec = *(&f->ret + 1) & 0xFF;
+    struct regs *r = v86_client("Exec_VxD_Int");
+    if (!r || !boot.temp_seg || init_state >= 0x40000000u) {
+        kprintf("vmm: Exec_VxD_Int %x not possible now\n", vec);
+        f->eflags |= EFL_CF;
+        f->eax = (f->eax & 0xFFFF0000u) | 1;
+        return;
+    }
+    u16 seg = boot.temp_seg;
+    uptr xb = (uptr)seg << 4;
+    u8 fn = (u8)(f->eax >> 8), sub_ = (u8)f->eax;
+    if (vec == 0x21 && fn == 0x71)
+        fn = sub_;                  /* LFN functions use the same registers */
+    u32 rd_len = 0;
+    u8 *rd_buf = NULL;
+    int x_edx = 0, x_esi = 0, x_edi = 0;
+    struct regs save = *r;
+    u32 save_ax = f->eax;
+    if (vmm_trace && vec == 0x21 && (fn == 0x3D || fn == 0x6C || fn == 0x4E || fn == 0x43))
+        kprintf("vmm: Exec_VxD_Int 21/%x '%s'\n", fn, fn == 0x6C ? (const char *)f->esi : (const char *)f->edx);
+
+    r->eax = f->eax; r->ebx = f->ebx; r->ecx = f->ecx; r->edx = f->edx;
+    r->esi = f->esi; r->edi = f->edi; r->ebp = f->ebp;
+    r->v86_ds = r->v86_es = seg;
+    if (vec == 0x21) {
+        switch (fn) {
+        case 0x39: case 0x3A: case 0x3B: case 0x3C: case 0x3D: case 0x41:
+        case 0x43: case 0x4E: case 0x5A: case 0x5B:
+            str_in(xb + XB_STR1, (const char *)f->edx);
+            r->edx = XB_STR1; x_edx = 1;
+            break;
+        case 0x56:                  /* rename DS:DX -> ES:DI */
+            str_in(xb + XB_STR1, (const char *)f->edx);
+            str_in(xb + XB_STR2, (const char *)f->edi);
+            r->edx = XB_STR1; r->edi = XB_STR2; x_edx = x_edi = 1;
+            break;
+        case 0x6C:                  /* extended open DS:SI */
+            str_in(xb + XB_STR1, (const char *)f->esi);
+            r->esi = XB_STR1; x_esi = 1;
+            break;
+        case 0x47:                  /* current directory -> DS:SI */
+            r->esi = XB_STR1; x_esi = 1;
+            rd_buf = (u8 *)f->esi; rd_len = 64;
+            break;
+        case 0x3F:                  /* read CX bytes to DS:DX */
+            if ((f->ecx & 0xFFFF) > XB_MAX) r->ecx = (r->ecx & 0xFFFF0000u) | XB_MAX;
+            r->edx = XB_DATA; x_edx = 1;
+            rd_buf = (u8 *)f->edx;
+            break;
+        case 0x40:                  /* write CX bytes from DS:DX */
+            if ((f->ecx & 0xFFFF) > XB_MAX) r->ecx = (r->ecx & 0xFFFF0000u) | XB_MAX;
+            copy_in(xb + XB_DATA, (const u8 *)f->edx, r->ecx & 0xFFFF);
+            r->edx = XB_DATA; x_edx = 1;
+            break;
+        }
+    }
+    r->cs = nest_seg;
+    r->eip = nest_off;
+    if (!vmm_v86_int(r, (u8)vec)) {
+        v86_reflect(r, (u8)vec);
+        resume_exec();
+    }
+    if (vec == 0x21 && fn == 0x3F && !(r->eflags & EFL_CF))
+        rd_len = r->eax & 0xFFFF;
+    if (rd_buf && rd_len && !(r->eflags & EFL_CF))
+        copy_out(rd_buf, xb + (fn == 0x47 ? XB_STR1 : XB_DATA), rd_len);
+    f->eax = r->eax; f->ebx = r->ebx; f->ecx = r->ecx;
+    if (!x_edx) f->edx = r->edx;
+    if (!x_esi) f->esi = r->esi;
+    if (!x_edi) f->edi = r->edi;
+    f->eflags = (f->eflags & ~0x8D5u) | (r->eflags & 0x8D5u);
+    if (vmm_trace)
+        kprintf("vmm: Exec_VxD_Int %x ax=%x -> ax=%x cf=%u\n", vec, save_ax, f->eax, f->eflags & 1);
+    *r = save;
+}
+
+static void register_more(void)
+{
+    svc_tab[0x8F] = thunk_to(0x1008F, s_exec_vxd_int, regsvc_common4);
+    init_paths();
+    reg(0x3F, s_system_time);
+    reg(0x40, s_system_time);       /* Get_VM_Exec_Time */
+    reg(0xCF, s_system_time);       /* Get_Last_Updated_System_Time */
+    reg(0xD0, s_system_time);       /* Get_Last_Updated_VM_Exec_Time */
+    creg(0x1A7, c_heap_alloc);      /* HeapAllocateEx (like _HeapAllocate) */
+    creg(0x1A8, c_heap_realloc);
+    creg(0x1A9, c_heap_size);
+    creg(0x1AA, c_heap_free);
+    reg(0xB5, s_env_string);
+    reg(0xB6, s_exec_path);
+    reg(0xB7, s_config_dir);
+    reg(0x0B, s_alloc_v86_cb);
+    reg(0x1A, s_enable_ints);
+    reg(0x1B, s_disable_ints);
+    reg(0x82, s_begin_nest);        /* Begin_Nest_V86_Exec */
+    reg(0x83, s_begin_nest);        /* Begin_Nest_Exec */
+    reg(0x84, s_exec_int);
+    reg(0x85, s_resume_exec);
+    reg(0x86, s_end_nest);
+    reg(0x8D, s_save_client);
+    reg(0x8E, s_restore_client);
+    reg(0x9B, s_list_create);
+    reg(0x9C, s_list_destroy);
+    reg(0x9D, s_list_alloc);
+    reg(0x9E, s_list_attach);
+    reg(0x9F, s_list_attach_tail);
+    reg(0xA0, s_list_insert);
+    reg(0xA1, s_list_remove);
+    reg(0xA2, s_list_dealloc);
+    reg(0xA3, s_list_first);
+    reg(0xA4, s_list_next);
+    reg(0xA5, s_list_remove_first);
+    creg(0xA8, c_alloc_global_v86);
+    creg(0xA9, c_alloc_temp_v86);
+    creg(0xAA, c_free_temp_v86);
+    reg(0xB9, s_psp_segment);
+    reg(0xBB, s_machine_info);
+    reg(0xBF, s_fatal_memory);
+    creg(0x101, c_create_mutex);
+    creg(0x102, c_destroy_mutex);
+    creg(0x103, c_mutex_owner);
+    creg(0x12E, c_enter_mutex);
+    creg(0x12F, c_leave_mutex);
+    reg(0x108, s_cur_thread);
+    reg(0x109, s_test_cur_thread);
+    reg(0x10A, s_sys_thread);
+    reg(0x10B, s_test_sys_thread);
+    reg(0x10D, s_initial_thread);
+    reg(0x111, s_init_state);
+    reg(0x113, s_next_thread);
+    reg(0x146, s_get_ddb);
+    reg(0x179, s_boot_flags);
+    creg(0x148, c_reg_open);        /* _RegOpenKey */
+    creg(0x149, c_reg_close);
+    creg(0x14A, c_reg_create);
+    creg(0x14B, c_reg_ok);          /* _RegDeleteKey */
+    creg(0x14C, c_reg_enum);        /* _RegEnumKey */
+    creg(0x14D, c_reg_notfound);    /* _RegQueryValue */
+    creg(0x14E, c_reg_ok);          /* _RegSetValue */
+    creg(0x14F, c_reg_notfound);    /* _RegDeleteValue */
+    creg(0x150, c_reg_enum);        /* _RegEnumValue */
+    creg(0x151, c_reg_notfound);    /* _RegQueryValueEx */
+    creg(0x152, c_reg_ok);          /* _RegSetValueEx */
+    creg(0x155, c_reg_ok);          /* _RegFlushKey */
+    creg(0x15E, c_reg_notfound);    /* _RegQueryInfoKey */
+    creg(0x176, c_reg_dyn);         /* _RegCreateDynKey */
+    if (!v86_callback_try(nest_return, &nest_seg, &nest_off))
+        panic("vmm: no V86 stub for nested execution");
+}
+
 u32 vmm_high_linear(struct vm *v) { return cb(v)->high_linear; }
 
 /* Load the VxDs the loader brought along and run their initialisation. */
@@ -662,9 +1266,15 @@ void vmm_init(struct regs *init)
     static struct le_image img[MAX_VXDS];
     u32 n = boot.vxd_count;
     cur_frame = init;
+    vmm_trace = boot.testmode;
     if (!n)
         return;
     build_services();
+    register_more();
+    if (boot.gv86_len) {
+        gv86_next = ((uptr)boot.gv86_seg << 4) + boot.gv86_off;
+        gv86_end = gv86_next + boot.gv86_len;
+    }
     vm_cb_init(&vms[0]);
     vmm_active = 1;
     for (u32 i = 0; i < n && ndevs < MAX_VXDS; i++) {
@@ -686,7 +1296,9 @@ void vmm_init(struct regs *init)
         for (u32 p = 0; p < (boot.vxd[i].size + 4095) / 4096; p++)
             frame_free(boot.vxd[i].phys + p * 4096);
     u32 sys = handle(&vms[0]);
+    static const u32 states[3] = { 0, 0x10000000, 0x20000000 };
     for (u32 msg = 0; msg < 3; msg++) {
+        init_state = states[msg];
         u32 k = 0;
         for (u32 i = 0; i < ndevs; i++) {
             if (control(devs[i], msg, sys, 0, (u32)"", 0))
@@ -697,6 +1309,7 @@ void vmm_init(struct regs *init)
         }
         ndevs = k;
     }
+    init_state = 0x40000000;        /* SYSSTATE_VXDINITCOMPLETED */
     broadcast(3, &vms[0]);          /* Sys_VM_Init */
     kprintf("vmm: %u VxD(s) running, heap %u bytes\n", ndevs, heap_used());
 }

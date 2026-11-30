@@ -161,7 +161,7 @@ static int in_bios(const struct regs *r)
  * handler (other than own_irq's) is still running, nor inside the BIOS. */
 int vm_switchable(u32 own_irq)
 {
-    if (in_bios(vm_frame))
+    if (in_bios(vm_frame) || vmm_nesting())
         return 0;
     outb(0x20, 0x0B);
     u8 m = inb(0x20);
@@ -402,6 +402,7 @@ int vm_int16(struct regs *r)
 void vm_irq0(struct regs *r)
 {
     struct vm *v = vm_cur;
+    vtd_ms();                       /* keeps the system clock going */
     int due = vtd_tick(v) | v->tick_pending;
     v->tick_pending = 0;
     if (slice_used < SLICE * 64)

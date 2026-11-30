@@ -4,7 +4,7 @@
         bits    32
         section .text
         extern  isr_dispatch, espfix_ptr
-        global  isr_table, enter_v86_frame
+        global  isr_table, enter_v86_frame, isr_resume
 
 %macro STUB 1
 isr_%1:
@@ -49,7 +49,8 @@ isr_common:
         call    isr_dispatch
         add     esp, 4
         test    eax, eax
-        jnz     .espfix
+        jnz     isr_espfix
+isr_exit:
         pop     gs
         pop     fs
         pop     es
@@ -63,7 +64,7 @@ isr_common:
 ; leave the high word of the kernel ESP in the client's ESP. isr_dispatch
 ; copied the IRET frame to espfix_frame and set a stack segment whose base
 ; makes ESP's high word equal to the client's own (like Linux espfix).
-.espfix:
+isr_espfix:
         pop     gs
         pop     fs
         pop     es
@@ -72,6 +73,12 @@ isr_common:
         popad
         lss     esp, [cs:espfix_ptr]
         iretd
+
+; void isr_resume(struct regs *r): leave through the frame at r, as if an
+; interrupt returned (used for nested V86 execution, see vmm.c)
+isr_resume:
+        mov     esp, [esp + 4]
+        jmp     isr_exit
 
 ; void enter_v86_frame(u32 *frame): frame = eip, cs, eflags, esp, ss,
 ; es, ds, fs, gs (the V86 IRET layout)

@@ -7,7 +7,8 @@
 ;   3 wrong answer or init stages       4 VM id / created / destroyed wrong
 ;   5 INT 66h hook did not take AX=5678h  6 hook did not pass other calls on
 ;   7 I/O handler on port 1E0h wrong    8 High_Linear sum wrong
-;   9 control block area wrong
+;   9 control block area wrong          10 nested execution / DOS from a VxD
+;  11 V86 callback
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -155,6 +156,34 @@ start:
         mov     si, msg_f9
         jmp     fail
 .cb_ok:
+        mov     ax, 4                   ; what TESTVXD got from VM 1 during init
+        call    far [api]
+        cmp     bx, [100h]              ; our own first two bytes
+        jne     .bad10
+        int     12h
+        cmp     cx, ax
+        jne     .bad10
+        test    dl, dl
+        jnz     .n_ok
+.bad10: mov     al, 10
+        mov     si, msg_f10
+        jmp     fail
+.n_ok:  mov     ax, 5
+        call    far [api]
+        mov     [cb], cx
+        mov     [cb + 2], dx
+        or      cx, dx
+        jz      .bad11
+        xor     ax, ax
+        call    far [cb]
+        cmp     ax, 1234h
+        je      .cb2_ok
+.bad11: mov     al, 11
+        mov     si, msg_f11
+        jmp     fail
+.cb2_ok:
+        mov     si, msg_nested
+        call    print
         mov     si, msg_pass
         call    print
         xor     al, al
@@ -196,6 +225,9 @@ msg_f6     db 'VXDTEST: FAIL 6: hook did not pass the INT on', 13, 10, 0
 msg_f7     db 'VXDTEST: FAIL 7: I/O handler on port 1E0h', 13, 10, 0
 msg_f8     db 'VXDTEST: FAIL 8: High_Linear read', 13, 10, 0
 msg_f9     db 'VXDTEST: FAIL 9: control block area', 13, 10, 0
+msg_f10    db 'VXDTEST: FAIL 10: nested execution or DOS call from the VxD', 13, 10, 0
+msg_f11    db 'VXDTEST: FAIL 11: V86 callback', 13, 10, 0
+msg_nested db 'VXDTEST: nested V86 execution, DOS from a VxD and V86 callbacks work', 13, 10, 0
 
 sumdata    db 1, 2, 3, 250, 100, 7, 8, 9
 sumdata_len equ $ - sumdata
@@ -203,6 +235,7 @@ SUM        equ 1 + 2 + 3 + 250 + 100 + 7 + 8 + 9
 
 align 2
 api        dd 0
+cb         dd 0
 old66      dd 0
 created    dw 0
 destroyed  dw 0

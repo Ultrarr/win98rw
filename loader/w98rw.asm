@@ -30,7 +30,10 @@
 ; Resident part: the kernel writes its V86 call stubs here (XMS entry point,
 ; INT 2Fh hook). W98RW stays resident with just these bytes, as WIN.COM does.
         align   16
-v86_stubs:   times 64 db 0
+v86_stubs:   times 256 db 0
+; Global V86 data areas of VxDs (_Allocate_Global_V86_Data_Area)
+v86_pool:    times 1024 db 0
+V86_POOL_LEN equ $ - v86_pool
 resident_end:
 
 SEL_CODE32 equ 08h
@@ -416,6 +419,11 @@ cpu_done:
         mov     ax, cs
         mov     [bi_stub_seg], ax
         mov     ax, cs
+        mov     [bi_gv86_seg], ax
+        mov     [bi_kpath_seg], ax
+        mov     ax, [bufseg]
+        mov     [bi_temp_seg], ax
+        mov     ax, cs
         mov     [bi_rm_cs], ax
         mov     [bi_rm_ds], ax
         mov     [bi_rm_ss], ax
@@ -760,6 +768,12 @@ bi_lol_off      dw 0
 bi_load_end     dd 0
 bi_vxd_count    dd 0
 bi_vxd          times MAX_VXD * VXD_ENTRY db 0
+bi_gv86_seg     dw 0
+bi_gv86_off     dw v86_pool
+bi_gv86_len     dw V86_POOL_LEN
+bi_temp_seg     dw 0
+bi_kpath_seg    dw 0
+bi_kpath_off    dw kpath
 
 ; INT 15h/87h block move descriptor table
              align 8

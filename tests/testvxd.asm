@@ -18,6 +18,23 @@ _Allocate_Device_CB_Area equ 0A7h
 Install_IO_Handler      equ 96h
 Get_Profile_Decimal_Int equ 0ABh
 Out_Debug_String        equ 0C2h
+Allocate_V86_Call_Back  equ 0Bh
+Simulate_Far_Ret        equ 4Ah
+Begin_Nest_V86_Exec     equ 82h
+Exec_Int                equ 84h
+End_Nest_Exec           equ 86h
+Save_Client_State       equ 8Dh
+Restore_Client_State    equ 8Eh
+Exec_VxD_Int            equ 8Fh
+List_Create             equ 9Bh
+List_Allocate           equ 9Dh
+List_Attach_Tail        equ 9Fh
+List_Get_First          equ 0A3h
+List_Get_Next           equ 0A4h
+List_Remove_First       equ 0A5h
+_CreateMutex            equ 101h
+_EnterMutex             equ 12Eh
+_LeaveMutex             equ 12Fh
 
 %macro VMMCall 1
         int     20h
@@ -145,8 +162,63 @@ device_init:
         jnc     fail
         cmp     eax, 1234
         jne     fail
+        call    nested_tests
+        jc      fail
         or      byte [stages], 2
         clc
+        ret
+
+; Nested V86 execution, DOS calls with flat pointers, a V86 callback.
+nested_tests:
+        mov     edi, client_save
+        VMMCall Save_Client_State
+        VMMCall Begin_Nest_V86_Exec
+        mov     eax, 12h                ; BIOS memory size, run in VM 1
+        VMMCall Exec_Int
+        movzx   eax, word [ebp + Client_EAX]
+        mov     [conv_kb], eax
+        VMMCall End_Nest_Exec
+        mov     esi, client_save
+        VMMCall Restore_Client_State
+
+        mov     eax, 3000h              ; DOS version
+        push    dword 21h
+        VMMCall Exec_VxD_Int
+        mov     [dos_major], al
+        mov     eax, 3D00h              ; open A:\VXDTEST.COM, read 2 bytes
+        mov     edx, file_name
+        push    dword 21h
+        VMMCall Exec_VxD_Int
+        jc      .bad
+        mov     ebx, eax
+        mov     [handle], eax
+        mov     eax, 3F00h
+        mov     ecx, 2
+        mov     edx, file_bytes
+        push    dword 21h
+        VMMCall Exec_VxD_Int
+        jc      .bad
+        cmp     ax, 2
+        jne     .bad
+        mov     ebx, [handle]
+        mov     eax, 3E00h
+        push    dword 21h
+        VMMCall Exec_VxD_Int
+
+        mov     esi, v86_callback
+        mov     edx, 1234h
+        VMMCall Allocate_V86_Call_Back
+        jc      .bad
+        mov     [callback], eax
+        clc
+        ret
+.bad:   stc
+        ret
+
+; V86 callback: AX = the reference data, then return to the caller
+v86_callback:
+        mov     [ebp + Client_EAX], dx
+        VMMCall Simulate_Far_Ret
         ret
 
 init_complete:
@@ -166,6 +238,42 @@ init_complete:
         call    jmp_cur_vm
         cmp     ebx, ecx
         jne     fail
+        mov     eax, 0                  ; lists: two nodes in order
+        mov     ecx, 4
+        VMMCall List_Create
+        jc      fail
+        VMMCall List_Allocate
+        mov     dword [eax], 'A'
+        VMMCall List_Attach_Tail
+        VMMCall List_Allocate
+        mov     dword [eax], 'B'
+        VMMCall List_Attach_Tail
+        VMMCall List_Get_First
+        jz      fail
+        cmp     dword [eax], 'A'
+        jne     fail
+        VMMCall List_Get_Next
+        jz      fail
+        cmp     dword [eax], 'B'
+        jne     fail
+        VMMCall List_Get_Next
+        jnz     fail
+        VMMCall List_Remove_First
+        cmp     dword [eax], 'A'
+        jne     fail
+        push    dword 0
+        push    dword 0
+        VMMCall _CreateMutex
+        add     esp, 8
+        test    eax, eax
+        jz      fail
+        push    eax
+        push    dword 0
+        push    eax
+        VMMCall _EnterMutex
+        add     esp, 8
+        VMMCall _LeaveMutex
+        add     esp, 4
         mov     esi, msg_ready
         VMMCall Out_Debug_String
         or      byte [stages], 4
@@ -226,6 +334,8 @@ io_hook:
 ;         DX=VM id, SI=VMs created, DI=VMs destroyed
 ;   AX=1: AX=sum of the CX bytes at DS:SI (read through High_Linear)
 ;   AX=2: store BX in this VM's control block area; AX=3: AX=that value
+;   AX=4: BX=first 2 bytes of VXDTEST.COM (read with Exec_VxD_Int), CX=INT 12h
+;         memory size (Exec_Int), DL=DOS major version; AX=5: DX:CX=V86 callback
 v86_api:
         and     dword [ebp + Client_EFlags], ~1
         movzx   eax, word [ebp + Client_EAX]
@@ -238,6 +348,10 @@ v86_api:
         je      .store
         cmp     eax, 3
         je      .load
+        cmp     eax, 4
+        je      .nested
+        cmp     eax, 5
+        je      .cb
         or      dword [ebp + Client_EFlags], 1
         ret
 .state: mov     word [ebp + Client_EAX], 5739h
@@ -273,10 +387,24 @@ v86_api:
 .load:  mov     ax, [ebx + edx]
         mov     [ebp + Client_EAX], ax
         ret
+.nested:
+        mov     ax, [file_bytes]
+        mov     [ebp + Client_EBX], ax
+        mov     ax, [conv_kb]
+        mov     [ebp + Client_ECX], ax
+        movzx   ax, byte [dos_major]
+        mov     [ebp + Client_EDX], ax
+        ret
+.cb:    mov     eax, [callback]
+        mov     [ebp + Client_ECX], ax
+        shr     eax, 16
+        mov     [ebp + Client_EDX], ax
+        ret
 
         section .data
 msg_ready  db 'TESTVXD: init complete, dynalinks ok', 13, 10, 0
 key        db 'TestKey', 0
+file_name  db 'A:\VXDTEST.COM', 0
 
         section .bss
 vmm_version resd 1
@@ -284,4 +412,11 @@ cb_offset   resd 1
 created     resd 1
 destroyed   resd 1
 io_value    resd 1
+conv_kb     resd 1
+handle      resd 1
+callback    resd 1
+file_bytes  resw 1
+dos_major   resb 1
 stages      resb 1
+            alignb 4
+client_save resb 60h

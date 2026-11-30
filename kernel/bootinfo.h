@@ -30,6 +30,9 @@ struct bootinfo {
         char name[13];
         u8 pad[3];
     } vxd[BOOT_MAX_VXD];
+    u16 gv86_seg, gv86_off, gv86_len;   /* resident pool for VxD global V86 data */
+    u16 temp_seg;                       /* 32 KiB of loader memory, free after init */
+    u16 kpath_seg, kpath_off;           /* full path of W98RW.SYS (loader memory) */
 } PACKED;
 extern struct bootinfo boot;
 #endif
