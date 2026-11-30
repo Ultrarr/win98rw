@@ -2,7 +2,8 @@
  * the screen device, windows and their messages, painting and clipping
  * (checked pixel by pixel), DIB sections and StretchDIBits, posted and
  * sent messages, timers, the shell hook, scroll bars, the EDIT, BUTTON
- * and LISTBOX controls, and MessageBox closed by a timer pressing Enter.
+ * and LISTBOX controls, MessageBox closed by a timer pressing Enter, and
+ * menus (a menu bar, popups, the keyboard, templates, the system menu).
  * Built with -nostdlib: imports only KERNEL32, USER32 and GDI32.
  * Prints "GUITEST: PASS" to the QEMU debug console (port E9h) and, at the
  * end, to standard output; the exit code is the failed check, 0 = pass.
@@ -132,11 +133,16 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 /* without /T: a window to look at and try by hand, closed by its button */
 static LRESULT CALLBACK demo_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
-    if (m == WM_COMMAND && LOWORD(wp) == IDCANCEL && HIWORD(wp) == BN_CLICKED) {
+    if (m == WM_COMMAND && (LOWORD(wp) == 109 || LOWORD(wp) == 110)) {
+        HMENU v = GetSubMenu(GetMenu(h), 1);
+        CheckMenuItem(v, LOWORD(wp), MF_BYCOMMAND | (GetMenuState(v, LOWORD(wp), MF_BYCOMMAND) & MF_CHECKED ? MF_UNCHECKED : MF_CHECKED));
+        return 0;
+    }
+    if (m == WM_COMMAND && LOWORD(wp) == IDCANCEL && HIWORD(wp) <= BN_CLICKED) {
         DestroyWindow(h);
         return 0;
     }
-    if (m == WM_COMMAND && LOWORD(wp) == 104 && HIWORD(wp) == BN_CLICKED) {
+    if (m == WM_COMMAND && LOWORD(wp) == 104 && HIWORD(wp) <= BN_CLICKED) {
         MessageBoxA(h, "Hello from USER32.DLL.", "win98rw", MB_OK);
         return 0;
     }
@@ -151,7 +157,7 @@ static void demo(HINSTANCE inst, int sw, int sh)
 {
     WNDCLASSA wc = { 0, demo_proc, 0, 0, inst, NULL, NULL, (HBRUSH)(COLOR_BTNFACE + 1), NULL, "GuiDemo" };
     RegisterClassA(&wc);
-    int ww = imin_(sw, 440), wh = imin_(sh, 330);
+    int ww = imin_(sw, 440), wh = imin_(sh, 350);
     HWND w = CreateWindowExA(0, "GuiDemo", "GUITEST: all checks passed", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                              (sw - ww) / 2, (sh - wh) / 2, ww, wh, NULL, NULL, inst, NULL);
     CreateWindowExA(0, "Static", "USER32 and GDI32 of win98rw. Type, click, drag the window.",
@@ -173,6 +179,18 @@ static void demo(HINSTANCE inst, int sw, int sh)
     CheckDlgButton(w, 106, BST_CHECKED);
     CreateWindowExA(0, "Button", "&Message", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_GROUP | BS_PUSHBUTTON, 270, 170, 150, 26, w, (HMENU)104, inst, NULL);
     CreateWindowExA(0, "Button", "Close", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 270, 210, 150, 26, w, (HMENU)IDCANCEL, inst, NULL);
+    HMENU bar = CreateMenu(), file = CreatePopupMenu(), view = CreatePopupMenu(), help = CreatePopupMenu();
+    AppendMenuA(file, MF_STRING, 104, "&Message...\tCtrl+M");
+    AppendMenuA(file, MF_SEPARATOR, 0, NULL);
+    AppendMenuA(file, MF_STRING | MF_GRAYED, 108, "&Print");
+    AppendMenuA(file, MF_STRING, IDCANCEL, "E&xit\tAlt+F4");
+    AppendMenuA(view, MF_STRING | MF_CHECKED, 109, "&Toolbar");
+    AppendMenuA(view, MF_STRING, 110, "&Status bar");
+    AppendMenuA(help, MF_STRING, 104, "&About GUITEST");
+    AppendMenuA(bar, MF_POPUP, (UINT_PTR)file, "&File");
+    AppendMenuA(bar, MF_POPUP, (UINT_PTR)view, "&View");
+    AppendMenuA(bar, MF_POPUP, (UINT_PTR)help, "&Help");
+    SetMenu(w, bar);
     SetFocus(GetDlgItem(w, 101));
     MSG m;
     while (GetMessageA(&m, NULL, 0, 0)) {
@@ -394,11 +412,62 @@ void __stdcall start(void)
     if (!IsWindowEnabled(w) || GetActiveWindow() != w)
         fail(39, "owner after MessageBox");
 
+    /* menus: a bar, keyboard selection, a popup returning its command */
+    HMENU bar = CreateMenu(), file = CreatePopupMenu();
+    AppendMenuA(file, MF_STRING, 201, "&Open\tCtrl+O");
+    AppendMenuA(file, MF_SEPARATOR, 0, NULL);
+    AppendMenuA(file, MF_STRING | MF_GRAYED, 202, "&Save");
+    AppendMenuA(file, MF_STRING, 203, "E&xit");
+    AppendMenuA(bar, MF_POPUP, (UINT_PTR)file, "&File");
+    AppendMenuA(bar, MF_STRING, 204, "&Help");
+    RECT before, after;
+    GetClientRect(w, &before);
+    if (!SetMenu(w, bar) || GetMenu(w) != bar)
+        fail(43, "SetMenu");
+    GetClientRect(w, &after);
+    if (after.bottom != before.bottom - 19 || after.right != before.right)
+        fail(44, "menu bar height");
+    if (GetMenuItemCount(bar) != 2 || GetSubMenu(bar, 0) != file || GetMenuStringA(file, 203, tx, sizeof tx, MF_BYCOMMAND) != 5 ||
+        !same(tx, "E&xit") || !(GetMenuState(file, 202, MF_BYCOMMAND) & MF_GRAYED) || GetMenuItemID(file, 0) != 201)
+        fail(45, "menu items");
+    pump();
+    got_command = 0;
+    /* Alt+F, Down x3 (the separator is skipped), Enter: File > Exit */
+    PostMessageA(w, WM_SYSCHAR, 'f', 1 << 29);
+    PostMessageA(w, WM_KEYDOWN, VK_DOWN, 0);
+    PostMessageA(w, WM_KEYDOWN, VK_DOWN, 0);
+    PostMessageA(w, WM_KEYDOWN, VK_DOWN, 0);
+    PostMessageA(w, WM_KEYDOWN, VK_RETURN, 0);
+    pump();
+    if (got_command != 203)
+        fail(46, "menu bar from the keyboard");
+    /* a popup: Enter on the grayed item does nothing, then Exit */
+    PostMessageA(w, WM_KEYDOWN, VK_DOWN, 0);
+    PostMessageA(w, WM_KEYDOWN, VK_DOWN, 0);
+    PostMessageA(w, WM_KEYDOWN, VK_RETURN, 0);
+    PostMessageA(w, WM_KEYDOWN, VK_DOWN, 0);
+    PostMessageA(w, WM_KEYDOWN, VK_RETURN, 0);
+    if (TrackPopupMenu(file, TPM_RETURNCMD, 100, 100, 0, w, NULL) != 203)
+        fail(47, "TrackPopupMenu");
+    PostMessageA(w, WM_KEYDOWN, VK_ESCAPE, 0);
+    if (TrackPopupMenu(file, TPM_RETURNCMD, 100, 100, 0, w, NULL) != 0)
+        fail(48, "TrackPopupMenu cancelled");
+    static const WORD tmpl[] = { 0, 0, MF_POPUP | MF_END, 'A', 0, MF_END, 300, 'B', 0 };
+    HMENU lm = LoadMenuIndirectA(tmpl);
+    if (!lm || GetMenuItemCount(lm) != 1 || GetMenuItemID(GetSubMenu(lm, 0), 0) != 300)
+        fail(49, "LoadMenuIndirectA");
+    DestroyMenu(lm);
+    if (GetMenuItemCount(GetSystemMenu(w, FALSE)) != 7)
+        fail(50, "GetSystemMenu");
+    pump();
+
     /* the end: destroy and quit */
     int destroyed = got_destroy;
     DestroyWindow(w);
     if (got_destroy != destroyed + 1 || IsWindow(w) || IsWindow(ed))
         fail(40, "DestroyWindow");
+    if (IsMenu(bar) || IsMenu(file))
+        fail(51, "the window's menu is destroyed with it");
     PostQuitMessage(3);
     MSG m;
     while (GetMessageA(&m, NULL, 0, 0))

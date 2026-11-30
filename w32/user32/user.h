@@ -90,6 +90,14 @@ HBRUSH sysbrush(int i);
 void draw_edge(HDC dc, RECT *r, UINT edge, UINT flags);
 void draw_button_face(HDC dc, const RECT *r, int pressed, int focus);
 
+/* menus (menu.c) */
+void frame_metrics(struct wnd *w, int *border, int *caption);
+int menu_bar_height(struct wnd *w, int width);
+void menu_bar_draw(struct wnd *w, HDC dc, const RECT *r);
+void menu_sys_command(struct wnd *w, WPARAM wp, LPARAM lp);
+void menu_window_gone(struct wnd *w);
+void menu_register(void);
+
 /* scroll bars (scroll.c) */
 void sb_paint(struct wnd *w, int bar);
 void sb_track(struct wnd *w, int bar, int x, int y);    /* screen coordinates */
