@@ -124,6 +124,7 @@ struct proc {
     char path[MAX_PATH];
     void *tls[TLS_SLOTS];
     u8 tls_used[TLS_SLOTS];
+    u8 in_hooks;                /* running the idle hooks */
     struct teb teb __attribute__((aligned(16)));
     u32 kstack[256];            /* first steps of a new process */
 };
@@ -136,6 +137,8 @@ void proc_exit(u32 code) __attribute__((noreturn));
 void proc_kill(struct proc *p, u32 code);
 void proc_release(struct proc *p);  /* a handle to it is closed */
 void *shared_alloc(u32 size, u32 *handle);
+u32 k32_ms(void);                   /* milliseconds since boot (kernel clock) */
+u64 k32_counts(void);               /* PIT counts since boot */
 void k32_yield(void);
 #define HEAP_SHARED_ 0x04000000u    /* HEAP_SHARED of Windows 9x */
 
