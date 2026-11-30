@@ -348,24 +348,60 @@ static int block_new(void)
     return -1;
 }
 
-static int mem_alloc(u32 size, u32 *lin)
+/* The used block that overlaps [lin, lin + npages pages), or -1. */
+static int block_at(u32 lin, u32 npages)
+{
+    for (int b = 0; b < MAX_BLOCKS; b++)
+        if (blocks[b].used && lin < blocks[b].lin + (blocks[b].npages + 1) * 4096 &&
+            blocks[b].lin < lin + npages * 4096)
+            return b;
+    return -1;
+}
+
+/* Blocks at a fixed address (INT 31h/0504h): the client range, or the
+ * 9x shared arena below the kernel (where KERNEL32 lives in Windows 98). */
+#define SHARED_LIN_BASE 0xB8000000u
+#define SHARED_LIN_END 0xC0000000u
+
+/* Next free client range of npages pages, with an unmapped guard page. */
+static u32 lin_take(u32 npages)
+{
+    int o;
+    while ((o = block_at(lin_next, npages + 1)) >= 0)
+        lin_next = blocks[o].lin + (blocks[o].npages + 1) * 4096;
+    if (lin_next + npages * 4096 > CLIENT_LIN_END)
+        return 0;
+    u32 lin = lin_next;
+    lin_next += (npages + 1) * 4096;
+    return lin;
+}
+
+static int mem_alloc_at(u32 size, u32 want, u32 *lin)
 {
     u32 npages = (size + 4095) / 4096;
     int b = block_new();
-    if (b < 0 || !npages || npages + 64 > mm_free_frames() ||
-        lin_next + npages * 4096 > CLIENT_LIN_END)
+    if (b < 0 || !npages || npages + 64 > mm_free_frames())
+        return 0;
+    if (want) {
+        if ((want & 0xFFF) ||
+            !((want >= CLIENT_LIN_BASE && want + npages * 4096 <= CLIENT_LIN_END) ||
+              (want >= SHARED_LIN_BASE && want + npages * 4096 <= SHARED_LIN_END)) ||
+            block_at(want, npages) >= 0)
+            return 0;
+    } else if (!(want = lin_take(npages)))
         return 0;
     for (u32 p = 0; p < npages; p++)
-        mm_map_user(lin_next + p * 4096, frame_alloc(), 1);
-    blocks[b].lin = lin_next;
+        mm_map_user(want + p * 4096, frame_alloc(), 1);
+    blocks[b].lin = want;
     blocks[b].size = size;
     blocks[b].npages = npages;
     blocks[b].used = 1;
     blocks[b].phys_map = 0;
-    *lin = lin_next;
-    lin_next += (npages + 1) * 4096;    /* one unmapped guard page */
+    *lin = want;
     return b + 1;
 }
+
+static int mem_alloc(u32 size, u32 *lin) { return mem_alloc_at(size, 0, lin); }
 
 static void mem_free(int b)
 {
@@ -684,6 +720,13 @@ static void int31(struct regs *r)
         SET16(r->esi, 0); SET16(r->edi, h);
         break;
     }
+    case 0x0504: {                  /* DPMI 1.0: allocate linear block, EBX = address or 0 */
+        u32 lin, h = (u32)mem_alloc_at(r->ecx, r->ebx, &lin);
+        if (!h) { err(r, r->ebx ? 0x8012 : 0x8013); break; }
+        r->ebx = lin;
+        r->esi = h;
+        break;
+    }
     case 0x0502:
         v = PAIR(r->esi, r->edi);
         if (!handle_ok(v)) { err(r, 0x8023); break; }
@@ -712,13 +755,13 @@ static void int31(struct regs *r)
         u32 phys = PAIR(r->ebx, r->ecx), size = PAIR(r->esi, r->edi);
         u32 off = phys & 0xFFF, npages = (off + size + 4095) / 4096;
         int b = block_new();
-        if (b < 0 || !size || lin_next + npages * 4096 > CLIENT_LIN_END) { err(r, 0x8021); break; }
+        u32 lin = b < 0 || !size ? 0 : lin_take(npages);
+        if (!lin) { err(r, 0x8021); break; }
         for (u32 p = 0; p < npages; p++)
-            mm_map_user(lin_next + p * 4096, (phys & ~0xFFFu) + p * 4096, 1);
-        blocks[b].lin = lin_next; blocks[b].size = size; blocks[b].npages = npages;
+            mm_map_user(lin + p * 4096, (phys & ~0xFFFu) + p * 4096, 1);
+        blocks[b].lin = lin; blocks[b].size = size; blocks[b].npages = npages;
         blocks[b].used = 1; blocks[b].phys_map = 1;
-        v = lin_next + off;
-        lin_next += (npages + 1) * 4096;
+        v = lin + off;
         SET16(r->ebx, HI16(v)); SET16(r->ecx, v);
         break;
     }

@@ -121,3 +121,23 @@ drivers and games can be used as compatibility tests early.
       a larger global V86 data pool (NDIS2SUP and RMM want 4-8 KiB)
 - [ ] Selectors as in 9x (flat code 28h, flat data 30h) if VxDs depend on them
 - [ ] PM API entry points and Client_Reg_Struc segments for DPMI clients
+
+### Step 4: Win32 layer
+
+- [x] `W32RUN PROG.EXE [args]`: a 32-bit DPMI client that maps our own
+      `KERNEL32.DLL` at 0BFF70000h (its image base, as in Windows 98) and
+      calls it with flat selectors. KERNEL32 (`w32/kernel32/`, C, built
+      with MinGW, no imports) loads the program and its DLLs (image base
+      or relocated, imports by name and ordinal, forwarders, DllMain), sets
+      up the TIB at FS and the stack, and runs it. DPMI host: INT 31h/0504h
+      (DPMI 1.0 linear blocks at an address) for image bases.
+- [x] First API set: files and directories through DOS (CreateFile,
+      Read/WriteFile, SetFilePointer, Find*File, attributes, paths), console
+      handles, VirtualAlloc/Free/Query, heaps, Global/Local*, modules
+      (LoadLibrary, GetProcAddress, GetModuleHandle/FileName), command line,
+      environment, version 4.10 (Windows 98), time, TLS, critical sections
+      (one thread). `W32TEST.EXE` runs in CI.
+- [ ] MSVCRT.DLL (C runtime most programs import), USER32/GDI32 basics,
+      threads, SEH and exceptions, running a PE directly from the DOS prompt
+- [ ] DeviceIoControl to VxDs (W32_DEVICEIOCONTROL), then DirectDraw/
+      DirectSound on the Windows 98 VxDs
