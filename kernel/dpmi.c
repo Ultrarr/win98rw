@@ -1607,6 +1607,8 @@ static void enter_pm(struct regs *r)
         poke16(((uptr)cl.psp << 4) + 0x2C, cl.env_sel);
     dpmi_active = 1;
     dpmi_vm = vm_cur;
+    ct_reset();                     /* the client is thread 0, and it runs */
+    exc_eip = 0;
     kprintf("dpmi: %u-bit client, PSP %x, entering protected mode\n",
             cl.bits32 ? 32 : 16, cl.psp);
 
