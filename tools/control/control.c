@@ -1,6 +1,6 @@
 /* CONTROL.EXE - the win98rw control panel: display mode, sound device,
  * mouse and drivers. One window with a page per section; the settings go
- * to the registry (SYSTEM.REG next to the program, see settings.h) and,
+ * to the registry (the running one, saved as SYSTEM.DAT; see settings.h) and,
  * where USER32 offers it, take effect at once. Drivers are installed from
  * Windows 95/98 INF files with the code of DRVINST.EXE.
  *
@@ -88,14 +88,14 @@ static void lb_clear(int id) { SendMessageA(item(id), LB_RESETCONTENT, 0, 0); }
 static int reg_begin(void)
 {
     if (cpl_load(windir) < 0)
-        say("Warning: SYSTEM.REG has lines that were not understood.");
+        say("Warning: part of the registry could not be read.");
     return 1;
 }
 
 static int reg_end(void)
 {
     if (cpl_save(windir)) {
-        say("Cannot write SYSTEM.REG.");
+        say("Cannot write the registry.");
         return 0;
     }
     return 1;

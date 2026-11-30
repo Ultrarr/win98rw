@@ -139,18 +139,17 @@ drivers and games can be used as compatibility tests early.
       stay with DOS and the BIOS in V86 mode, which is all DOS games need.
 - [x] Configuration as in Windows 98: `SYSTEM.INI` (Get_Profile_String,
       _Decimal/Hex_Int, _Boolean, _Fixed_Point, Get_Next_Profile_String;
-      `[386Enh] device=` loads static VxDs) and the registry, kept as a
-      REGEDIT4 text file `SYSTEM.REG` in the Windows directory (the
-      directory of W98RW.SYS) and served to VxDs (_RegOpenKey,
-      _RegQueryValueEx, _RegEnumKey/Value, _RegSetValueEx, ...). VxD changes
-      stay in memory. CONFIGMG finds a device node's driver through
+      `[386Enh] device=` loads static VxDs) and the registry (SYSTEM.DAT/
+      USER.DAT in the Windows directory, the directory of W98RW.SYS; see
+      Step 4) served to VxDs (_RegOpenKey,
+      _RegQueryValueEx, _RegEnumKey/Value, _RegSetValueEx, ...). CONFIGMG finds a device node's driver through
       `HKLM\Enum\<id>\Driver` and the driver key's `Driver=`, loads it if
       needed, and answers CM_Read/Write_Registry_Value from those keys
 - [x] `DRVINST.EXE`: installs a driver from a Windows 95/98 INF (models by
       hardware id, CopyFiles/DelFiles/RenFiles, AddReg/DelReg, UpdateInis,
-      directory ids), writing SYSTEM.REG and SYSTEM.INI like the Windows 98
+      directory ids), writing the registry and SYSTEM.INI like the Windows 98
       device installer; `DRVINST /L file.INF` lists the devices. The test
-      images get their SYSTEM.REG from it (`tests/drivers/TESTDRV.INF`)
+      images get their SYSTEM.DAT from it (`tests/drivers/TESTDRV.INF`)
 - [ ] Events, timeouts, real-mode init, a larger global V86 data pool
       (NDIS2SUP and RMM want 4-8 KiB)
 - [ ] Selectors as in 9x (flat code 28h, flat data 30h) if VxDs depend on them
@@ -208,6 +207,27 @@ drivers and games can be used as compatibility tests early.
       (colour + AND mask) and the system icons (IDI_*, drawn with GDI, shown
       in MessageBox); dialogs from DIALOG and DIALOGEX templates
       (CreateDialog*, DialogBox*) in dialog units of the 8x16 system font
+- [x] The registry for Win32 programs: our `ADVAPI32.DLL` (Reg*A, as on
+      Windows 98; the W calls and NT security fail as they do there) calls
+      the kernel's registry through the DPMI host's vendor entry point
+      (INT 2Fh AX=168Ah, "W98RW"), so VxDs and programs share one registry.
+      Its hives are Windows 98 files: the loader reads `SYSTEM.DAT`
+      (HKEY_LOCAL_MACHINE) and `USER.DAT` (HKEY_USERS) next to W98RW.SYS,
+      the kernel reads the CREG format (`common/creg.c`, checked with a
+      real Windows 98 SYSTEM.DAT: 6921 keys read and written back
+      unchanged). There is one registry: the kernel, VxDs, ADVAPI32,
+      DRVINST and CONTROL.EXE all use it (the tools through
+      `common/regstore.c`: a snapshot of the live registry, changes written
+      back with Reg* calls; on the host the files). A `SYSTEM.REG` text
+      file is only an import: read under the hives at boot, removed once
+      SYSTEM.DAT is written. ADVAPI32 writes changed hives back on
+      RegFlushKey and when the program ends (old file kept as `.DA0`).
+      `REGEDIT.EXE`: import/export of .REG files with Windows 98's
+      command line (`/S`, `/E`) and a text-mode editor; `tools/mkreg`
+      converts between .REG text and SYSTEM.DAT/USER.DAT on the host.
+      REGTEST.EXE runs in CI
+- [ ] REGEDIT with windows (on our USER32); a more compact registry tree
+      (a full Windows 98 SYSTEM.DAT of 1 MB takes about as much heap)
 - [ ] COMBOBOX; then several programs at once (processes and
       threads), SEH and exceptions, running a PE directly from the DOS prompt
 - [ ] DeviceIoControl to VxDs (W32_DEVICEIOCONTROL), then DirectDraw/
@@ -221,7 +241,8 @@ drivers and games can be used as compatibility tests early.
       standard controls only; functions a small USER32 may lack are looked
       up at run time. Settings code has host unit tests; the window runs
       on win98rw once USER32/GDI32 are in
-- [ ] ADVAPI32 registry functions on SYSTEM.REG; Russian labels (CP1251 font)
+- [x] Settings through ADVAPI32 (one registry in SYSTEM.DAT)
+- [ ] Russian labels (CP1251 font)
 
 ### Shell
 
@@ -246,8 +267,17 @@ drivers and games can be used as compatibility tests early.
       with "Invalid Opcode": the build used FreeCOM's debug build, whose
       stack gets corrupted there; `scripts/freedos.sh` now takes the
       release (XMS swap) build
-- [ ] "MS-DOS Prompt" window app on `W98RW_DosVm*` (text screen in a
-      window, Alt+Enter to full screen)
+- [x] `DOSPRMPT.EXE` (`apps/dosprmpt/`), the MS-DOS Prompt: COMSPEC or a
+      program in a new DOS VM, its text screen in a window (OEM font,
+      blinking cursor), typed keys as scan codes, Alt+Enter full screen and
+      back, closes with the VM. `DOSPRMPT.DLL` exports `DosPromptOpen` for
+      the shell (no Win32 child processes yet): the Start menu's "MS-DOS
+      Prompt" is `@dos` in SHELL.INI. `DOSPRMPT /T` and `SHELL /T` (opens
+      it, types EXIT) run in CI. Fixed on the way: the GUI VM starved while
+      a DOS VM waited for a key (SeaBIOS takes the timer IRQ in its own
+      code), and queued key bytes were lost for a VM in protected mode.
+      To do: mouse, copy/paste,
+      INT 10h text output emulated for BIOSes that keep their own mode state
 - [ ] Program icons from the EXE's resources, notification area
       (Shell_NotifyIcon for Winamp), Russian labels (Пуск) with a CP1251 font
 

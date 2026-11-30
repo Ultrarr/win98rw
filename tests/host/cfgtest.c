@@ -157,6 +157,16 @@ static void test_install(const char *dir, const char *inf_src, const char *vxd)
     free(m);
     inf_free(inf);
 
+    /* one registry: SYSTEM.REG was imported into SYSTEM.DAT and removed */
+    FILE *fp;
+    snprintf(p, sizeof p, "%sSYSTEM.REG", win);
+    CHECK(!(fp = fopen(p, "rb")));
+    if (fp)
+        fclose(fp);
+    snprintf(p, sizeof p, "%sSYSTEM.DAT", win);
+    CHECK((fp = fopen(p, "rb")) != NULL);
+    if (fp)
+        fclose(fp);
     CHECK(drv_reg_load(win) == 1);
     struct rkey *e = reg_open_path("HKLM\\Enum\\ROOT\\*PNPB003\\0000", 0);
     CHECK(streq(reg_str(e, "Driver"), "MEDIA\\0000"));

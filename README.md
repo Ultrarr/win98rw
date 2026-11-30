@@ -59,11 +59,13 @@ testing in 86Box and on real hardware.
 | `loader/` | DOS loader (`W98RW.COM`), NASM |
 | `kernel/` | Kernel (`W98RW.SYS`): C and NASM, GCC for i486 |
 | `tests/` | DOS test programs run in QEMU (V86, XMS, PIC, DPMI, VMs, VxD, sound, Win32) and `TESTVXD.VXD`; `host/` unit tests, `drivers/` a test INF |
-| `common/` | Registry (`SYSTEM.REG`, REGEDIT4 text) and INI files, shared by the kernel and the tools |
+| `common/` | Registry tree, its files (`SYSTEM.DAT`/`USER.DAT` as in Windows 98, REGEDIT4 text, `regstore` for the tools) and INI files, shared by the kernel and the tools |
 | `tools/control/` | `CONTROL.EXE`: control panel (display, sound, mouse, drivers) |
 | `tools/drvinst/` | `DRVINST.EXE`: installs drivers from Windows 95/98 INF files |
-| `w32/` | Win32 layer: `W32RUN.COM`, our `KERNEL32.DLL`, `MSVCRT.DLL`, `GDI32.DLL` and `USER32.DLL` (MinGW) |
+| `w32/` | Win32 layer: `W32RUN.COM`, our `KERNEL32.DLL`, `MSVCRT.DLL`, `GDI32.DLL`, `USER32.DLL` and `ADVAPI32.DLL` (MinGW), `REGEDIT.EXE` |
+| `tools/mkreg/` | Windows 98 registry files (SYSTEM.DAT, USER.DAT) from .REG text and back (host) |
 | `apps/fm/` | `FM.EXE`, the two-panel file manager used instead of Explorer |
+| `apps/dosprmpt/` | `DOSPRMPT.EXE`/`.DLL`, the MS-DOS Prompt: a DOS VM in a window, Alt+Enter full screen |
 | `tools/newvm/` | `NEWVM.COM`: start a command or shell in a new DOS VM |
 | `tools/mkvxd.py` | Turns a linked ELF file into an LE VxD (for our own VxDs) |
 | `shell/` | Desktop shell `SHELL.EXE`: desktop, taskbar, Start menu (`SHELL.INI`) |

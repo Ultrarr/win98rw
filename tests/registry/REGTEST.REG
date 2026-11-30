@@ -1,0 +1,14 @@
+REGEDIT4
+
+[HKEY_LOCAL_MACHINE\Software\win98rw\Imported]
+@="default text"
+"Path"="C:\\GAMES\\\"QUAKE\""
+"Count"=dword:0000002a
+"Blob"=hex:00,01,02,03,04,05,06,07,08,09,0a,0b,0c,0d,0e,0f,10,11,12,13,14,15,16,\
+  17,18,19
+
+[HKEY_LOCAL_MACHINE\Software\win98rw\Imported\Sub]
+"x"="y"
+
+[HKEY_CURRENT_USER\Software\win98rw]
+"FromRegedit"="yes"

@@ -98,7 +98,7 @@ static void load_ini(void)
     }
     if (!got) {
         static const char def[] =
-            "[Start]\nPrograms==>Programs\n-\nMS-DOS Prompt=COMMAND.COM\n-\n"
+            "[Start]\nPrograms==>Programs\n-\nMS-DOS Prompt=@dos\n-\n"
             "Run...=@run\nShut Down...=@exit\n[Programs]\n";
         scpy(ini, def, sizeof ini);
         got = sizeof def - 1;
@@ -183,6 +183,14 @@ static void launch(const char *cmd)
             PostQuitMessage(0);
         }
         return;
+    }
+    if (sieq(cmd, "@dos")) {        /* the MS-DOS Prompt window, in our process */
+        HMODULE m = LoadLibraryA("DOSPRMPT.DLL");
+        HWND (WINAPI *open_dos)(LPCSTR) =
+            m ? (HWND (WINAPI *)(LPCSTR))(void *)GetProcAddress(m, "DosPromptOpen") : NULL;
+        if (open_dos && open_dos(NULL))
+            return;
+        cmd = "COMMAND.COM";        /* no window: full screen, as before */
     }
     /* Relative program names are looked up next to SHELL.EXE first, then on
      * the PATH by CreateProcess itself. */
@@ -481,8 +489,10 @@ static void debugcon(const char *s)
 static void test_end(int n, const char *what)
 {
     if (n) {
-        char b[] = "SHELL: FAIL 0: ";
-        b[12] = (char)('0' + n);
+        char b[] = "SHELL: FAIL 00: ", *p = b + 12;
+        if (n >= 10) *p++ = (char)('0' + n / 10);
+        *p++ = (char)('0' + n % 10);
+        *p++ = ':'; *p++ = ' '; *p = 0;
         debugcon(b);
         debugcon(what);
         debugcon("\r\n");
@@ -556,9 +566,27 @@ static void test_tick(void)
         }
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
-        test_end(0, "");
+        launch("@dos");             /* the Start menu's MS-DOS Prompt */
         return;
     }
+    case 6: {
+        /* the DOS window has a task button; EXIT ends its VM and the window */
+        static const BYTE exit_keys[] = { 0x12, 0x2D, 0x17, 0x14, 0x1C };   /* e x i t Enter */
+        test_wnd = FindWindowA("W98RW_DosPrompt", NULL);
+        if (!test_wnd) { test_end(10, "@dos opened no MS-DOS Prompt window"); return; }
+        if (!has_task(test_wnd)) { test_end(11, "no task button for the MS-DOS Prompt"); return; }
+        for (int i = 0; i < (int)sizeof exit_keys; i++)
+            PostMessageA(test_wnd, WM_KEYDOWN, 0, 1 | (LPARAM)exit_keys[i] << 16);
+        return;
+    }
+    default:
+        if (!IsWindow(test_wnd)) {
+            test_wnd = NULL;
+            test_end(0, "");
+        } else if (test_step > 6 + 100) {
+            test_end(12, "MS-DOS Prompt did not end on EXIT");
+        }
+        return;
     }
 }
 

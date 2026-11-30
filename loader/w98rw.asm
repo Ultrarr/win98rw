@@ -381,6 +381,13 @@ cpu_done:
         mov     al, 8
         jmp     finish
 .vxddone:
+        ; ---- registry hives next to W98RW.SYS, when there are any ----
+        mov     si, regname_sys
+        mov     di, bi_reg_phys
+        call    load_hive
+        mov     si, regname_usr
+        mov     di, bi_reg_phys + 4
+        call    load_hive
         mov     eax, [next_phys]
         mov     [bi_load_end], eax
 
@@ -528,6 +535,53 @@ kernel_path:
         stosb
         test    al, al
         jnz     .cn
+        ret
+
+; SI = file name, DI = its bi_reg_phys slot (the size goes 8 bytes on).
+; Loads the file from the kernel's directory to next_phys; a missing file
+; leaves size 0.
+load_hive:
+        push    di
+        push    si
+        mov     si, kpath               ; rpath = kernel directory + name
+        mov     di, rpath
+        mov     bx, di
+.cp:    lodsb
+        stosb
+        cmp     al, '\'
+        je      .sep
+        cmp     al, ':'
+        jne     .nsep
+.sep:   mov     bx, di
+.nsep:  test    al, al
+        jnz     .cp
+        pop     si
+        mov     di, bx
+.cn:    lodsb
+        stosb
+        test    al, al
+        jnz     .cn
+        pop     di
+        mov     eax, [next_phys]
+        mov     [di], eax
+        push    di
+        mov     dx, rpath
+        call    load_file
+        pop     di
+        jc      .none
+        mov     [di + 8], eax           ; size
+        add     eax, [next_phys]
+        add     eax, 0FFFh
+        and     eax, ~0FFFh
+        mov     [next_phys], eax
+        mov     si, msg_reg
+        call    print
+        mov     si, rpath
+        call    print
+        mov     si, msg_crlf
+        call    print
+        ret
+.none:  mov     dword [di], 0
         ret
 
 ; DX = file name, EAX = physical destination. Returns CF=0 and EAX = bytes
@@ -718,6 +772,9 @@ msg_vxd      db 'VxD: loaded ', 0
 msg_vxdfail  db 'VxD file not found or unreadable: ', 0
 msg_vxdmany  db 'Too many VxD files (at most 8)', 13, 10, 0
 kname        db 'W98RW.SYS', 0
+regname_sys  db 'SYSTEM.DAT', 0
+regname_usr  db 'USER.DAT', 0
+msg_reg      db 'Registry: loaded ', 0
 
 testmode     db 0
 has_cpuid    db 0
@@ -742,6 +799,7 @@ bufseg       dw 0
 chunk        dw 0
 numbuf       times 12 db 0
 kpath        times 128 db 0
+rpath        times 128 db 0
 vxd_paths    times MAX_VXD * VXD_PATH db 0
 
 ; Boot information handed to the kernel (layout: kernel/bootinfo.h).
@@ -782,6 +840,8 @@ bi_kpath_off    dw kpath
 bi_xlat_seg     dw 0
 bi_xlat_off     dw xlat_buf
 bi_xlat_len     dw XLAT_BUF_LEN
+bi_reg_phys     dd 0, 0                 ; SYSTEM.DAT, USER.DAT
+bi_reg_size     dd 0, 0
 
 ; INT 15h/87h block move descriptor table
              align 8

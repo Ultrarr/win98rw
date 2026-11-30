@@ -18,10 +18,10 @@ CFLAGS := -m32 -march=i486 -mtune=pentium -O2 -std=gnu11 -Wall -Wextra -Werror \
 	-ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin \
 	-fno-asynchronous-unwind-tables -fno-omit-frame-pointer -mgeneral-regs-only \
 	-fno-delete-null-pointer-checks
-KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vpicd.o configmg.o vxdldr.o v86mmgr.o config.o vxdcall.o console.o lib.o) \
-	$(B)/kernel/reg.o $(B)/kernel/ini.o
+KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vpicd.o configmg.o vxdldr.o v86mmgr.o config.o regapi.o vxdcall.o console.o lib.o) \
+	$(B)/kernel/reg.o $(B)/kernel/creg.o $(B)/kernel/ini.o
 
-all: images $(B)/W32PROBE.EXE $(B)/FM.EXE $(B)/CONTROL.EXE
+all: images $(B)/W32PROBE.EXE $(B)/FM.EXE $(B)/CONTROL.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL
 
 $(B)/W98RW.COM: loader/w98rw.asm
 	@mkdir -p $(B)
@@ -143,7 +143,7 @@ $(B)/CONTEST.EXE: tests/contest.c
 
 # Driver installer: a MinGW C program on our MSVCRT.DLL, and the same code
 # for the host (unit tests; the test images' SYSTEM.REG is made with it)
-DRVSRC := tools/drvinst/main.c tools/drvinst/inf.c tools/drvinst/install.c common/reg.c common/ini.c
+DRVSRC := tools/drvinst/main.c tools/drvinst/inf.c tools/drvinst/install.c common/reg.c common/ini.c common/creg.c common/regstore.c
 DRVHDR := $(wildcard tools/drvinst/*.h common/*.h)
 $(B)/DRVINST.EXE: $(DRVSRC) $(DRVHDR)
 	@mkdir -p $(B)
@@ -152,12 +152,35 @@ $(B)/DRVINST.EXE: $(DRVSRC) $(DRVHDR)
 		-Wl,--disable-dynamicbase -o $@ $(DRVSRC)
 
 # Control panel: a Win32 GUI program with the settings and installer code
-CPLSRC := tools/control/control.c tools/control/settings.c tools/drvinst/inf.c tools/drvinst/install.c common/reg.c common/ini.c
+CPLSRC := tools/control/control.c tools/control/settings.c tools/drvinst/inf.c tools/drvinst/install.c common/reg.c common/ini.c common/creg.c common/regstore.c
 $(B)/CONTROL.EXE: $(CPLSRC) $(DRVHDR) tools/control/settings.h
 	@mkdir -p $(B)
 	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -Wno-cast-function-type \
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,windows:4.0 \
 		-Wl,--disable-dynamicbase -o $@ $(CPLSRC) -luser32 -lgdi32
+
+# Registry for Win32 programs: our ADVAPI32.DLL (no imports but KERNEL32),
+# REGEDIT.EXE and the REGTEST.EXE program (MinGW C on our MSVCRT.DLL)
+$(B)/ADVAPI32.DLL: w32/advapi32/advapi32.c
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror \
+		-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib -shared \
+		-fno-asynchronous-unwind-tables -Wl,--image-base,0xBFE80000 -Wl,--kill-at -Wl,-e,_DllMain@12 \
+		-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s \
+		-o $@ $< -lkernel32 -lgcc
+
+REGEDITSRC := w32/regedit/regedit.c w32/regedit/regtext.c
+$(B)/REGEDIT.EXE: $(REGEDITSRC) w32/regedit/regtext.h
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation \
+		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
+		-Wl,--disable-dynamicbase -o $@ $(REGEDITSRC) -ladvapi32
+
+$(B)/REGTEST.EXE: tests/regtest.c
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation \
+		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
+		-Wl,--disable-dynamicbase -o $@ $< -ladvapi32
 
 HOSTCC ?= gcc
 HOSTCFLAGS := -O1 -g -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation
@@ -169,8 +192,21 @@ $(B)/host/cfgtest: tests/host/cfgtest.c tools/control/settings.c tools/control/s
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter-out tools/drvinst/main.c,$(filter %.c,$^))
 
-hosttest: $(B)/host/cfgtest $(B)/TESTVXD.VXD
+# mkreg: Windows 98 registry files from .REG text (the test images' SYSTEM.DAT)
+$(B)/host/mkreg: tools/mkreg/mkreg.c common/reg.c common/creg.c common/reg.h common/creg.h
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
+
+$(B)/host/cregtest: tests/host/cregtest.c common/reg.c common/creg.c common/reg.h common/creg.h
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter %.c,$^)
+
+$(B)/SYSTEM.DAT: tests/registry/base.reg $(B)/host/mkreg
+	$(B)/host/mkreg -s $@ -u $(B)/USER.DAT $<
+
+hosttest: $(B)/host/cfgtest $(B)/host/cregtest $(B)/TESTVXD.VXD
 	$(B)/host/cfgtest $(B)/host/scratch tests/drivers/TESTDRV.INF $(B)/TESTVXD.VXD
+	$(B)/host/cregtest
 
 # Desktop shell: an ordinary Win32 GUI program, no C runtime (shell/)
 $(B)/SHELL.EXE: shell/shell.c
@@ -192,10 +228,29 @@ $(B)/GUITEST.EXE: tests/guitest.c $(B)/guitest.res.o
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $^ -luser32 -lgdi32 -lkernel32
 
+# MS-DOS Prompt: a DOS VM in a window (KERNEL32's W98RW_DosVm* functions)
+$(B)/DOSPRMPT.EXE: apps/dosprmpt/dosprmpt.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+		-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib \
+		-fno-asynchronous-unwind-tables -e _start@0 -Wl,--subsystem,windows:4.0 \
+		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--disable-dynamicbase \
+		-Wl,--no-insert-timestamp -s -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
+# the same as a DLL, for the desktop shell: DosPromptOpen(cmd) opens a DOS
+# window in the calling program (Win32 programs cannot start others yet)
+$(B)/DOSPRMPT.DLL: apps/dosprmpt/dosprmpt.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+		-DDOSPRMPT_DLL -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib \
+		-fno-asynchronous-unwind-tables -shared -Wl,-e,_DllMain@12 -Wl,--kill-at \
+		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--disable-dynamicbase \
+		-Wl,--no-insert-timestamp -s -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 $(B)/freedos/boot.img:
 	bash scripts/freedos.sh
 
-images: $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(B)/freedos/boot.img
+images: $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(B)/freedos/boot.img
 	bash scripts/mkimages.sh
 
 test: all hosttest
