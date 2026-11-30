@@ -137,7 +137,15 @@ drivers and games can be used as compatibility tests early.
       (LoadLibrary, GetProcAddress, GetModuleHandle/FileName), command line,
       environment, version 4.10 (Windows 98), time, TLS, critical sections
       (one thread). `W32TEST.EXE` runs in CI.
-- [ ] MSVCRT.DLL (C runtime most programs import), USER32/GDI32 basics,
-      threads, SEH and exceptions, running a PE directly from the DOS prompt
+- [x] Our MSVCRT.DLL (`w32/msvcrt/`): startup (__getmainargs, _initterm,
+      atexit/exit), heap, strings, ctype, stdlib, time, x87 math (also the
+      Visual C++ _CI* helpers and _ftol), descriptors with text mode, FILE
+      streams with msvcrt's `_iob` layout, the printf and scanf families.
+      `CRTTEST.EXE`, an ordinary MinGW C program, runs in CI.
+- [x] Pentium Pro instructions in programs built for i686 (CMOVcc, FCMOVcc,
+      FCOMI/FUCOMI and their popping forms) are emulated on #UD, so they
+      also run on the 486, Pentium and K6 (slowly where they are hot)
+- [ ] USER32/GDI32 basics, threads, SEH and exceptions, running a PE
+      directly from the DOS prompt
 - [ ] DeviceIoControl to VxDs (W32_DEVICEIOCONTROL), then DirectDraw/
       DirectSound on the Windows 98 VxDs

@@ -807,6 +807,18 @@ EXPORT DWORD WINAPI GetModuleFileNameA(HMODULE h, LPSTR buf, DWORD n)
     return l;
 }
 
+EXPORT HMODULE WINAPI GetModuleHandleW(LPCWSTR name)
+{
+    char n[128];
+    if (!name)
+        return GetModuleHandleA(NULL);
+    u32 i = 0;
+    for (; name[i] && i < sizeof n - 1; i++)
+        n[i] = name[i] < 128 ? (char)name[i] : '?';
+    n[i] = 0;
+    return GetModuleHandleA(n);
+}
+
 EXPORT HMODULE WINAPI LoadLibraryA(LPCSTR name)
 {
     DWORD err = 0;
@@ -997,6 +1009,9 @@ EXPORT BOOL WINAPI GetCPInfo(UINT cp, LPCPINFO ci)
     ci->DefaultChar[0] = '?';
     return TRUE;
 }
+
+EXPORT BOOL WINAPI IsDBCSLeadByte(BYTE c) { (void)c; return FALSE; }
+EXPORT BOOL WINAPI IsDBCSLeadByteEx(UINT cp, BYTE c) { (void)cp; (void)c; return FALSE; }
 
 EXPORT int WINAPI MultiByteToWideChar(UINT cp, DWORD f, LPCCH s, int n, LPWSTR d, int dn)
 {

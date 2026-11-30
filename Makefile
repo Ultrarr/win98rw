@@ -75,6 +75,20 @@ $(B)/KERNEL32.DLL: $(K32SRC) w32/kernel32/k32.h
 		-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s \
 		-o $@ $(K32SRC) -lgcc
 
+CRTSRC := $(wildcard w32/msvcrt/*.c)
+$(B)/MSVCRT.DLL: $(CRTSRC) w32/msvcrt/crt.h
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+		-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib -shared \
+		-fno-asynchronous-unwind-tables -Wl,--image-base,0x78000000 -Wl,-e,_DllMain@12 \
+		-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s \
+		-o $@ $(CRTSRC) -lkernel32 -lgcc
+
+$(B)/CRTTEST.EXE: tests/crttest.c
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -Wall -Wl,--major-os-version,4 -Wl,--minor-os-version,0 \
+		-Wl,--subsystem,console:4.0 -Wl,--disable-dynamicbase -o $@ $<
+
 $(B)/W32TEST.EXE: tests/w32test.c
 	@mkdir -p $(B)
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
@@ -84,7 +98,7 @@ $(B)/W32TEST.EXE: tests/w32test.c
 $(B)/freedos/boot.img:
 	bash scripts/freedos.sh
 
-images: $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(B)/freedos/boot.img
+images: $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(B)/freedos/boot.img
 	bash scripts/mkimages.sh
 
 test: all
