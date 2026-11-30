@@ -323,6 +323,7 @@ void invalidate(struct wnd *w, const RECT *cl, int erase, int children)
         return;
     rc_union(&w->upd, &w->upd, &r);
     w->upd_erase |= erase;
+    wake(w->tid);                   /* it has painting to do */
     if (!children && (w->style & WS_CLIPCHILDREN))
         return;
     RECT scr = r;
@@ -365,6 +366,7 @@ static void expose_w(struct wnd *w, const RECT *r)
 
 void expose(const RECT *r)
 {
+    wake(0);                        /* whoever has windows there paints */
     if (desktop)
         expose_w(desktop, r);
 }
@@ -2031,6 +2033,7 @@ EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
 {
     if (!desktop)
         return;
+    wake(0);                        /* its senders and receivers go on */
     end_windows(pid, 0);
     for (struct cls **pp = &classes; *pp; ) {
         struct cls *c = *pp;
@@ -2047,6 +2050,7 @@ EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
  * destroyed and its messages and timers go, as in Windows. */
 EXPORT void WINAPI W98RW_UserThreadEnd(DWORD tid)
 {
+    wake(0);
     if (desktop && tid)
         end_windows(0, tid);
 }

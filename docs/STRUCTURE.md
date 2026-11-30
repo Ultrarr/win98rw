@@ -40,7 +40,7 @@
 | Диапазон | Что там |
 |---|---|
 | 00000000–0010FFFF | VM 1 (DOS): 1 МиБ тождественно + HMA |
-| 00400000–AFFFFFFF | память Win32-процесса; у каждого процесса своя (DPMI, вендорский API 300h–304h; потоки 310h–316h) |
+| 00400000–AFFFFFFF | память Win32-процесса; у каждого процесса своя (DPMI, вендорский API 300h–304h; потоки 310h–316h, ожидание сообщений 318h–319h); страницы выделяются при первом обращении |
 | 78000000 | MSVCRT.DLL (в памяти процесса) |
 | B8000000–BFFFFFFF | общая область системных DLL, одна копия на все процессы, общая куча |
 | BF700000 | W16HOST.DLL |
@@ -64,10 +64,10 @@ DLL, которая не помещается по своей базе, рело
 | `w16/` | `W16HOST.DLL`: Win16-хост для родных 16-битных драйверов | C + GAS |
 | `shell/` | `SHELL.EXE` и `SHELL.INI` | C (MinGW) |
 | `apps/` | `FM.EXE`, `DOSPRMPT.EXE/.DLL` | C (MinGW) |
-| `tools/` | системные утилиты (`CONTROL`, `DRVINST`, `NEWVM`, `W32PROBE`) и утилиты сборки (`bench/bench.py` таблица замеров, `mkreg`, `mkvxd.py`, `mkres.py`, `mkcp.py` таблицы кодовых страниц, `mkfon.py` шрифты .FON) | C, NASM, Python |
+| `tools/` | системные утилиты (`CONTROL`, `DRVINST`, `NEWVM`, `W32PROBE`) и утилиты сборки (`bench/bench.py` таблица замеров, `qprof` профайлер для QEMU, `mkreg`, `mkvxd.py`, `mkres.py`, `mkcp.py` таблицы кодовых страниц, `mkfon.py` шрифты .FON) | C, NASM, Python |
 | `tests/` | тестовые программы DOS и Win32, `TESTVXD.VXD`, хост-тесты, тестовые INF и реестр | NASM, C |
 | `fonts/` | исходники экранных шрифтов (Terminus Font, SIL OFL 1.1), см. [NLS.md](NLS.md) | BDF |
-| `scripts/` | тулчейн, QEMU, FreeDOS, образы дискет, прогон тестов и замеров | bash |
+| `scripts/` | тулчейн, QEMU, FreeDOS, образы дискет, прогон тестов, замеров и профиля (`qprof.sh`) | bash |
 | `86box/` | профили 86Box для основных ноутбуков | cfg |
 | `docs/` | документация, см. [README.md](README.md) | |
 

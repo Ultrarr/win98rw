@@ -143,6 +143,7 @@ struct thread {
     u32 exit_code, refs, last_error, suspend;
     int priority;
     u16 fs;                     /* TEB selector */
+    u8 waiting;                 /* in k32_wait: the kernel runs it only when woken */
     u32 stack_h;                /* its own stack (CreateThread), freed when it ends */
     void *tls[TLS_SLOTS];
     struct teb teb __attribute__((aligned(16)));
@@ -171,6 +172,9 @@ void *shared_alloc(u32 size, u32 *handle);
 u32 k32_ms(void);                   /* milliseconds since boot (kernel clock) */
 u64 k32_counts(void);               /* PIT counts since boot */
 void k32_yield(void);
+u32 k32_wait(u32 ms, int input);    /* until woken (0), ms passed or input (1) */
+extern u32 k32_reap_due;            /* set when a process or thread ends */
+void k32_sleep(u32 ms);
 void proc_reap(void);
 #define HEAP_SHARED_ 0x04000000u    /* HEAP_SHARED of Windows 9x */
 

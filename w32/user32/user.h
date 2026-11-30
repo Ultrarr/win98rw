@@ -89,6 +89,7 @@ void msg_end(DWORD pid, DWORD tid);   /* a process (tid 0) or a thread ends */
 
 /* messages and input (msg.c) */
 void post(HWND h, UINT m, WPARAM wp, LPARAM lp);
+void wake(DWORD tid);                   /* msg.c: thread tid (0: all) waits no more */
 void input_poll(void);
 extern int mouse_x, mouse_y, mouse_ok, cursor_count;
 void track_drag(struct wnd *w, int hit, int x0, int y0);

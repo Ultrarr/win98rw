@@ -540,6 +540,18 @@ static struct font *cur_font(struct dc *d)
     return &o->u.font;
 }
 
+/* glyph row bits (MSB = leftmost pixel) -> byte masks of 8 pixels */
+static u32 xm[256][2];
+static int xm_ok;
+static void xm_init(void)
+{
+    for (u32 v = 0; v < 256; v++)
+        for (u32 b = 0; b < 8; b++)
+            if (v & (0x80u >> b))
+                xm[v][b / 4] |= 0xFFu << (b % 4 * 8);
+    xm_ok = 1;
+}
+
 static void draw_text(struct dc *d, int x, int y, const char *s, int n, const INT *dx, const RECT *clip)
 {
     struct font *f = cur_font(d);
@@ -555,6 +567,9 @@ static void draw_text(struct dc *d, int x, int y, const char *s, int n, const IN
      * clip region. The rectangle that held the last glyph is tried first. */
     int fast = d->rop2 == R2_COPYPEN && d->eff.n > 0, bpp8 = d->s->bpp == 8;
     const RECT *in = fast ? &d->eff.r[0] : NULL;
+    u32 f4 = (u8)fg * 0x01010101u;
+    if (!xm_ok)
+        xm_init();
     for (int i = 0; i < n; i++) {
         const u8 *g;
         int w = glyph(fc, (u8)s[i], &g);
@@ -566,6 +581,7 @@ static void draw_text(struct dc *d, int x, int y, const char *s, int n, const IN
                     break;
                 }
             }
+        int whole = fast && x >= in->left && x + w <= in->right && y >= in->top && y + h <= in->bottom;
         for (int c0 = 0; g && c0 < w; c0 += 8) {
             const u8 *col = g + (c0 / 8) * h;
             int cw = imin(8, w - c0);
@@ -580,6 +596,17 @@ static void draw_text(struct dc *d, int x, int y, const char *s, int n, const IN
                 if (!bits)
                     continue;
                 int px = x + c0, py = y + r;
+                if (whole && bpp8 && (px + 8 <= d->s->pitch || py + 1 < d->s->h)) {
+                    /* the glyph is wholly visible on an 8-bit surface: its
+                     * eight pixels in two masked dword writes */
+                    u8 *o = row(d->s, py) + px;
+                    u32 m0 = xm[bits][0], m1 = xm[bits][1];
+                    if (m0)
+                        *(u32 *)o = (*(u32 *)o & ~m0) | (f4 & m0);
+                    if (m1)
+                        *(u32 *)(o + 4) = (*(u32 *)(o + 4) & ~m1) | (f4 & m1);
+                    continue;
+                }
                 if (fast && px >= in->left && px + cw <= in->right && py >= in->top && py < in->bottom) {
                     /* the whole row of this glyph column is visible */
                     if (bpp8) {

@@ -35,6 +35,10 @@ static u32 real_count(void)
 
 /* Milliseconds since boot, from the real PIT: works with interrupts off
  * as long as it is called at least once per PIT period (IRQ 0 does). */
+/* the time vtd_ms last saw, without reading the PIT: for bookkeeping
+ * that can be a PIT period late (a thread's quantum) */
+u32 vtd_ms_seen(void) { return clock_ms; }
+
 u32 vtd_ms(void)
 {
     u32 p = vtd_real_period, c = p - real_count() % p;     /* counts into this period */

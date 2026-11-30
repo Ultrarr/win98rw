@@ -43,7 +43,7 @@ IrfanView).
 | Родные драйверы дисплея Windows 98 (DX-10) | Win16-хост, VDD, DIB engine готовы; дальше текст и курсоры в DIBENG, `Enable`, рисование GDI32 через драйвер | [directx/plan.md](directx/plan.md#stage-dx-10-hosting-native-windows-98-drivers-xl-a-decision), [cleanroom/win16-display.md](cleanroom/win16-display.md), [cleanroom/vdd.md](cleanroom/vdd.md) |
 | DirectDraw (DX-2) | DirectDraw на программном HEL | [directx/plan.md](directx/plan.md#stage-dx-2-directdraw-on-the-hel-l---first-priority) |
 | WINMM и DirectSound (DX-3) | звук для Win32-программ и игр | [directx/plan.md](directx/plan.md#stage-dx-3-directsound-l) |
-| Скорость | замеры на каждом CI готовы; дальше ускорять запуск программ, окна, SendMessage и переключение задач | [BENCH.md](BENCH.md) |
+| Скорость | замеры на каждом CI и профайлер готовы; запуск программ, SendMessage, простой и память быстрее Windows 98; дальше рисование (блиттер Cirrus) | [BENCH.md](BENCH.md) |
 | Кириллица | кодовые страницы, шрифты, раскладка и русские подписи в программах готовы; дальше DOS-шрифт 866 и KEYB | [NLS.md](NLS.md) |
 | 86Box | проверочные машины, близкие к ноутбукам | [../86box/README.md](../86box/README.md), [TESTING.md](TESTING.md) |
 

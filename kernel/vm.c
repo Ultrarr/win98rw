@@ -270,6 +270,8 @@ void vm_deliver_pending(struct regs *r)
         return;
     }
     u16 lines = deliverable(v);
+    if (!lines)
+        return;                     /* the common case */
     u32 best = most_urgent(lines);
     if (best == 0 && v->tick_last && (lines & ~1u))
         best = most_urgent(lines & ~1u);

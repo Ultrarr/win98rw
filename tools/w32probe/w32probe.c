@@ -133,8 +133,14 @@ static HWND open_window(HINSTANCE inst)
 
 #define SPIN_CHUNK 65536u   /* iterations of the 2-instruction loop per chunk */
 
+/* Phase marker for the instruction profiler (scripts/qprof.sh,
+ * tools/qprof): MOV EAX, 4D5250xxh starts phase xx, 0 stops. Costs one
+ * instruction; nothing else looks at it. */
+#define PHASE(n) __asm__ volatile(".byte 0xB8," #n ",0x50,0x52,0x4D" ::: "eax")
+
 static void bench_idle(void)
 {
+    PHASE(1);
     char buf[160], a[24];
     unsigned long chunks = 0;
     unsigned long long t0 = now_ns(), t1, span = 2000000000ull;
@@ -145,6 +151,7 @@ static void bench_idle(void)
         Sleep(0);
         t1 = now_ns();
     } while (t1 - t0 < span);
+    PHASE(0);
     us_text(a, t1 - t0);
     /* instructions the probe ran: 2 per iteration (DEC, JNZ) */
     wsprintfA(buf, "IDLE chunks=%lu chunk_insns=%lu span_us=%s\r\n",
@@ -212,11 +219,15 @@ static void bench_launch(const char *self, const char *dir)
     unsigned long long con = ~0ull, gui = ~0ull, fm = ~0ull, t;
     int i;
     for (i = 0; i < 3; i++) {   /* best of three: the first run fills caches */
+        PHASE(2);
         t = run_child(self, "/C");
+        PHASE(3);
         if (t && t < con) con = t;
         t = run_child(self, "/W");
         if (t && t < gui) gui = t;
+        PHASE(4);
         t = run_fm(dir);
+        PHASE(0);
         if (t && t < fm) fm = t;
     }
     us_text(a, con == ~0ull ? 0 : con);
@@ -234,17 +245,20 @@ static void bench_ui(HINSTANCE inst)
     MSG m;
     int i, n = 0;
 
+    PHASE(5);
     t0 = now_ns();
     for (i = 0; i < 5; i++) {
         w = open_window(inst);
         if (w) DestroyWindow(w);
     }
     wnd = (now_ns() - t0) / 5;
+    PHASE(0);
 
     w = CreateWindowExA(0, "W32ProbeWnd", "W32PROBE", WS_POPUP, 0, 0, 16, 16,
                         NULL, NULL, inst, NULL);
     while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
         DispatchMessageA(&m);
+    PHASE(6);
     t0 = now_ns();
     for (i = 0; i < 1000; i++) {
         PostMessageA(w, WM_USER, 0, 0);
@@ -253,14 +267,17 @@ static void bench_ui(HINSTANCE inst)
         DispatchMessageA(&m);
     }
     msg = (now_ns() - t0) / 1000;
+    PHASE(0);
     DestroyWindow(w);
 
     tray = FindWindowA("Shell_TrayWnd", NULL);
     if (tray) {
+        PHASE(7);
         t0 = now_ns();
         for (n = 0; n < 200; n++)
             SendMessageA(tray, WM_NULL, 0, 0);
         xmsg = (now_ns() - t0) / 200;
+        PHASE(0);
     }
     us_text(a, wnd);
     us_text(b, msg);

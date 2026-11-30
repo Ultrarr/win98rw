@@ -73,6 +73,7 @@ void mm_map_user(uptr lin, u32 phys, int writable);
 u32 mm_unmap(uptr lin);                     /* returns the frame, or 0 */
 void mm_map_demand(uptr lin, int writable); /* a zero page on first touch */
 int mm_demand_fault(uptr lin);              /* #PF: 1 if handled */
+extern volatile u32 irq_events;            /* hardware interrupts but the timer (cpu.c) */
 u32 mm_phys_free_frames(void);              /* holding nothing now (with promised ones) */
 
 /* mm.c: kernel mappings for VxDs */
@@ -181,6 +182,7 @@ int vtd_tick(struct vm *v);                 /* 1 if the VM's timer fired */
 void vtd_recalc(void);
 extern u32 vtd_real_period;
 u32 vtd_ms(void);                           /* milliseconds since boot */
+u32 vtd_ms_seen(void);                      /* vtd_ms's last value: no PIT read */
 u64 vtd_counts(void);                       /* PIT counts since boot */
 
 /* vdmad.c */

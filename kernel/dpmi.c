@@ -537,14 +537,19 @@ static void as_drop(u32 a)
  * never interrupted and need no locks (our choice). */
 #define MAX_CT 64
 #define CT_QUANTUM 20               /* ms */
-enum { CT_FREE, CT_RUN, CT_SUSPENDED };
+enum { CT_FREE, CT_RUN, CT_SUSPENDED, CT_WAIT };
 static struct ct {
     u8 state, fpu_valid;
+    u8 wake_input;                  /* CT_WAIT: a hardware interrupt wakes it */
+    u8 woke;                        /* 0: woken by a thread, 2: by time or an interrupt */
+    u32 wake_ms;                    /* CT_WAIT: vtd_ms() when it wakes, or NO_DUE */
+    u32 wake_irqs;                  /* irq_events when it began to wait */
     u32 as;
     struct regs regs;
     u8 fpu[108];
 } cts[MAX_CT];
 static u32 ct_cur;
+static u32 ct_top = 1;              /* threads above this one are all free */
 static u32 ct_since;                /* vtd_ms() of the last switch */
 
 static void ct_reset(void)
@@ -552,6 +557,7 @@ static void ct_reset(void)
     memset(cts, 0, sizeof cts);
     cts[0].state = CT_RUN;
     ct_cur = 0;
+    ct_top = 1;
 }
 
 /* r (the frame we return to) becomes thread n's context */
@@ -563,23 +569,68 @@ static void ct_switch(struct regs *r, u32 n)
     as_switch(t->as);
     *r = t->regs;
     ct_cur = n;
-    ct_since = vtd_ms();
+    ct_since = vtd_ms_seen();
+}
+
+/* A thread waiting for messages (318h) does not run until it is woken
+ * (319h), its time comes or, if it asked for it, a hardware interrupt
+ * other than the timer arrives (input, a sound card). So an idle GUI
+ * program costs nothing while another one works, instead of a trip
+ * through its message loop at every yield. */
+#define NO_DUE 0xFFFFFFFFu
+static int ct_ready(struct ct *t, u32 *now)
+{
+    if (t->state == CT_RUN)
+        return 1;
+    if (t->state != CT_WAIT)
+        return 0;
+    if (t->wake_input && t->wake_irqs != irq_events)
+        goto wake;
+    if (t->wake_ms != NO_DUE) {
+        if (*now == NO_DUE)
+            *now = vtd_ms();
+        if ((int)(*now - t->wake_ms) >= 0)
+            goto wake;
+    }
+    return 0;
+wake:
+    t->state = CT_RUN;
+    t->woke = 2;
+    t->regs.eax = 2;                /* what its 318h returns when it runs again */
+    return 1;
 }
 
 /* the next thread that may run after the current one (same address space
- * only if same_as); -1 if none. *wrapped: the search passed thread 0. */
-static int ct_next(int same_as, int *wrapped)
+ * only if same_as); -1 if none. *wrapped: the search passed thread 0.
+ * any: a waiting thread too when none can run (one has to be current). */
+static int ct_next_any(int same_as, int *wrapped, int any)
 {
-    for (u32 k = 1; k < MAX_CT; k++) {
-        u32 j = (ct_cur + k) % MAX_CT;
-        if (cts[j].state != CT_RUN || (same_as && cts[j].as != cts[ct_cur].as))
+    u32 now = NO_DUE;
+    int waiting = -1;
+    while (ct_top > 1 && cts[ct_top - 1].state == CT_FREE && ct_top - 1 != ct_cur)
+        ct_top--;
+    for (u32 k = 1; k < ct_top; k++) {
+        u32 j = ct_cur + k < ct_top ? ct_cur + k : ct_cur + k - ct_top;
+        if (cts[j].state == CT_FREE || (same_as && cts[j].as != cts[ct_cur].as))
             continue;
+        if (!ct_ready(&cts[j], &now)) {
+            if (cts[j].state == CT_WAIT && waiting < 0)
+                waiting = (int)j;
+            continue;
+        }
         if (wrapped)
             *wrapped = j <= ct_cur;
         return (int)j;
     }
+    if (any && waiting >= 0) {
+        if (wrapped)
+            *wrapped = 1;
+        return waiting;
+    }
     return -1;
 }
+
+static int ct_next(int same_as, int *wrapped) { return ct_next_any(same_as, wrapped, 0); }
 
 /* the timer, while the client's VM runs: another thread of the same
  * process gets the CPU after a quantum in the program's own code */
@@ -612,6 +663,8 @@ void dpmi_preempt(struct regs *r)
  *   313h  EBX = the current thread
  *   314h  end thread EBX (not the current one)
  *   315h  thread EBX runs (ECX = 1) or is suspended (ECX = 0)
+ *   318h  wait for messages until woken, a time or an interrupt (see there)
+ *   319h  wake waiting thread EBX (-1: all)
  *   316h  exception dispatcher: EBX = its offset in the client's CS, 0 = off
  *         (see dpmi_trap) */
 
@@ -638,12 +691,14 @@ static void as_vendor_call(struct regs *r)
         t->regs.eflags = (r->eflags & ~(EFL_TF | EFL_CF)) | EFL_IF;
         t->as = as;
         t->state = CT_RUN;
+        if (n >= ct_top)
+            ct_top = n + 1;
         r->ebx = n;
         r->eax = 0;
         return;
     }
     case 0x311: {
-        int n = ct_next(0, NULL);
+        int n = ct_next_any(0, NULL, 1);
         if (n < 0) break;               /* the last one ends with the client */
         cts[ct_cur].state = CT_FREE;
         cts[ct_cur].regs = *r;          /* ct_switch saves it; nobody loads it */
@@ -657,6 +712,45 @@ static void as_vendor_call(struct regs *r)
             ct_switch(r, (u32)n);
         return;
     }
+    case 0x318: {
+        /* wait for messages: EBX = ms to wake after (NO_DUE: none),
+         * ECX bit 0 = wake on a hardware interrupt, bit 1 = the same wait
+         * goes on (keeps its time and what it has seen). EAX = 0 when
+         * another thread woke it, 2 when its time or an interrupt did, 1
+         * when no thread can run now (the caller rests the CPU and calls
+         * again) */
+        struct ct *t = &cts[ct_cur];
+        u32 now = NO_DUE;
+        if ((r->ecx & 2) && t->state == CT_RUN) {   /* woken meanwhile */
+            r->eax = t->woke;
+            return;
+        }
+        if (!(r->ecx & 2) || t->state != CT_WAIT) {
+            t->wake_irqs = irq_events;
+            t->wake_ms = r->ebx == NO_DUE ? NO_DUE : vtd_ms() + r->ebx;
+        }
+        t->wake_input = r->ecx & 1;
+        t->state = CT_WAIT;
+        if (ct_ready(t, &now)) {
+            r->eax = t->woke;
+            return;
+        }
+        int n = ct_next(0, NULL);
+        r->eax = 1;                     /* still waiting, nothing else runs */
+        if (n >= 0)
+            ct_switch(r, (u32)n);       /* back here once it is woken */
+        return;
+    }
+    case 0x319:                     /* wake thread EBX, or every waiting one (-1) */
+        for (u32 i = 0; i < MAX_CT; i++)
+            if ((a == 0xFFFFFFFFu || a == i) && cts[i].state == CT_WAIT) {
+                cts[i].state = CT_RUN;
+                cts[i].woke = 0;
+                if (i != ct_cur)
+                    cts[i].regs.eax = 0;
+            }
+        r->eax = 0;
+        return;
     case 0x313:
         r->ebx = ct_cur;
         r->eax = 0;
@@ -671,7 +765,7 @@ static void as_vendor_call(struct regs *r)
         cts[a].state = r->ecx ? CT_RUN : CT_SUSPENDED;
         r->eax = 0;
         if (a == ct_cur && !r->ecx) {   /* suspends itself: on to another */
-            int n = ct_next(0, NULL);
+            int n = ct_next_any(0, NULL, 1);
             if (n >= 0)
                 ct_switch(r, (u32)n);
             else
@@ -1293,6 +1387,17 @@ int dpmi_trap(struct regs *r)
         "page fault" };
     if (!dpmi_active)
         return 0;
+    if (r->vec == 13 && (r->err & 2) && r->eip == STUB_VENDOR &&
+        (r->cs & ~3) == (SEL_HOSTCODE & ~3)) {
+        r->eip += 2;                /* the vendor API, KERNEL32's way in: first */
+        if (r->eax >= 0x300 && r->eax < 0x400)
+            as_vendor_call(r);
+        else if (r->eax >= 0x400 && r->eax < 0x410)
+            kdrv_vendor_call(r);
+        else
+            registry_vendor_call(r);
+        return 1;
+    }
     if (r->vec == 13 && (r->err & 2)) { /* INT n hit a DPL-0 gate */
         u8 vec = (u8)(r->err >> 3);
         uptr ip = ptr((u16)r->cs, r->eip);
