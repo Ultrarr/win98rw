@@ -134,8 +134,8 @@ static void dispatch(struct regs *r)
     }
     if (r->vec >= IRQ_BASE && r->vec < IRQ_BASE + 16) {
         u32 irq = r->vec - IRQ_BASE;
-        if (irq > 2 && vpicd_hw_int(irq))
-            return;                 /* a VxD owns it */
+        if (irq > 2 && vpicd_hw_int(irq, from_v86 || from_client))
+            return;                 /* a VxD owns it, or a VM that does not run */
         if ((from_v86 || from_client) && irq <= 1) {
             v86_stats_irq++;
             if (irq == 0)
@@ -155,11 +155,9 @@ static void dispatch(struct regs *r)
             dpmi_irq(r, vpic_vector(irq));
             return;
         }
-        /* Interrupts are only enabled while V86 code runs. */
-        kprintf("spurious kernel IRQ %u\n", irq);
-        if (irq >= 8)
-            outb(0xA0, 0x20);
-        outb(0x20, 0x20);
+        /* Ring 0 runs with interrupts off, except while a VxD waits for
+         * a semaphore (vmm.c). */
+        vm_irq_kernel(irq);
         return;
     }
     if (r->vec == 7 && (from_v86 || from_client) && vm_nm(r))

@@ -10,6 +10,13 @@
 ;   9 control block area wrong          10 nested execution / DOS from a VxD
 ;  11 V86 callback                    12 RTC IRQ through VPICD
 ;  13 V86 breakpoint
+;  14 the Sound Blaster node from BLASTER (A220 I5 D1 H5): CONFIGMG did not
+;     give it to TESTVXD (PNP_NEW_DEVNODE, MMDEVLDR, CONFIG_START), or its
+;     resources, name or IRQ descriptor are wrong. Without BLASTER, or with
+;     a BLASTER set after W98RW started (not in test mode), it is skipped
+;  15 VMM services: VXDLDR, semaphores (also a wait that an IRQ 8 ends),
+;     V86MMGR, _GetPhysPageInfo, the temporary V86 data area, or local I/O
+;     trapping of port 1E0h
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -207,6 +214,20 @@ start:
         mov     si, msg_f13
         jmp     fail
 .bp_ok:
+        call    svc_test
+        jnc     .svc_ok
+        mov     al, 15
+        mov     si, msg_f15
+        jmp     fail
+.svc_ok:
+        mov     si, msg_svc
+        call    print
+        call    pnp_test
+        jnc     .pnp_ok
+        mov     al, 14
+        mov     si, msg_f14
+        jmp     fail
+.pnp_ok:
         mov     si, msg_pass
         call    print
         xor     al, al
@@ -214,6 +235,80 @@ start:
 
 int66:  mov     ax, 0BADh
         iret
+
+; What TESTVXD saw of the newer VMM services at init, then local trapping:
+; with port 1E0h untrapped in this VM a read goes to the hardware (nothing
+; there), not to TESTVXD's handler. CF = 1 on failure.
+svc_test:
+        cmp     word [sem_wait], 'OK'
+        jne     .bad
+        mov     ax, 0Bh
+        call    far [api]
+        cmp     bx, 3Fh
+        je      .trap
+        push    bx
+        mov     si, msg_svc_bits
+        call    print
+        pop     ax
+        call    print_dec
+        mov     si, msg_crlf
+        call    print
+        jmp     .bad
+.trap:
+        mov     dx, 1E0h
+        mov     al, 3Ch
+        out     dx, al                  ; trapped: TESTVXD keeps 3Ch
+        mov     ax, 0Ch
+        call    far [api]
+        mov     dx, 1E0h
+        in      al, dx
+        cmp     al, 3Ch ^ 0A5h
+        je      .back
+        mov     ax, 0Dh
+        call    far [api]
+        mov     dx, 1E0h
+        in      al, dx
+        cmp     al, 3Ch ^ 0A5h
+        jne     .bad
+        clc
+        ret
+.back:  mov     ax, 0Dh                 ; trap it again before failing
+        call    far [api]
+.bad:   stc
+        ret
+
+; The Sound Blaster node: TESTVXD got it and found the resources that
+; BLASTER describes. CF = 1 on failure; skipped (CF = 0) without BLASTER.
+pnp_test:
+        call    get_blaster
+        jc      .skip
+        mov     ax, 0Ah
+        call    far [api]
+        test    bx, bx
+        jnz     .have
+        cmp     byte [testmode], 0      ; BLASTER set after W98RW started
+        je      .skip
+.have:  cmp     bx, 3Fh
+        jne     .bad
+        cmp     cx, [base]
+        jne     .bad
+        cmp     dl, [irq]
+        jne     .bad
+        cmp     dh, [dma8]
+        jne     .bad
+        mov     ax, si
+        cmp     al, [dma16]
+        jne     .bad
+        mov     si, msg_pnp
+        call    print
+        clc
+        ret
+.bad:   stc
+        ret
+.skip:  mov     si, msg_pnp_skip
+        call    print
+        clc
+        ret
 
 ; TESTVXD owns IRQ 8. Let the RTC interrupt at 1024 Hz until our INT 70h
 ; handler has run 16 times (or 2 seconds pass), then check that TESTVXD saw
@@ -256,7 +351,10 @@ rtc_test:
         sub     eax, ebx
         cmp     eax, 36
         jb      .wait
-.done:  cli
+.done:  mov     ax, 0Eh                 ; a VxD waits for an IRQ in ring 0
+        call    far [api]
+        mov     [sem_wait], ax
+        cli
         mov     al, 0Bh
         out     70h, al
         mov     al, [old_rtcb]
@@ -316,6 +414,7 @@ print_dec:
         ret
 
 %include "common.inc"
+%include "blaster.inc"
 
 msg_banner db 'VXDTEST: VxD services through TESTVXD', 13, 10, 0
 msg_state  db 'VXDTEST: TESTVXD saw all init messages; VMs created ', 0
@@ -335,6 +434,12 @@ msg_f10    db 'VXDTEST: FAIL 10: nested execution or DOS call from the VxD', 13,
 msg_f11    db 'VXDTEST: FAIL 11: V86 callback', 13, 10, 0
 msg_f12    db 'VXDTEST: FAIL 12: IRQ 8 through VPICD', 13, 10, 0
 msg_f13    db 'VXDTEST: FAIL 13: V86 breakpoint', 13, 10, 0
+msg_f14    db 'VXDTEST: FAIL 14: Sound Blaster node (CONFIGMG, MMDEVLDR, resources)', 13, 10, 0
+msg_f15    db 'VXDTEST: FAIL 15: VXDLDR, semaphores, V86MMGR, page info, temporary V86 data or local trapping', 13, 10, 0
+msg_svc_bits db 'VXDTEST: TESTVXD service checks passed (of 63): ', 0
+msg_svc    db 'VXDTEST: VXDLDR, semaphores, V86MMGR and local trapping work', 13, 10, 0
+msg_pnp    db 'VXDTEST: the Sound Blaster node was started by TESTVXD with the BLASTER resources', 13, 10, 0
+msg_pnp_skip db 'VXDTEST: no Sound Blaster node (no BLASTER at start), Plug and Play check skipped', 13, 10, 0
 msg_rtc    db 'VXDTEST: IRQ 8 reaches the VM through VPICD', 13, 10, 0
 msg_nested db 'VXDTEST: nested V86 execution, DOS from a VxD and V86 callbacks work', 13, 10, 0
 
@@ -348,6 +453,7 @@ cb         dd 0
 old66      dd 0
 old70      dd 0
 ticks70    dw 0
+sem_wait   dw 0
 old_a1     db 0
 old_21     db 0
 old_rtcb   db 0

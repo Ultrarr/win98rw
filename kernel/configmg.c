@@ -11,8 +11,8 @@
  *   HTREE\ROOT\0                   the root
  *     ROOT\*PNPB003\0000           a Sound Blaster, from BLASTER=A I D H P T
  *
- * and the node is offered to the first loaded VxD that drives it (a stand-
- * in for the registry's Driver= value): the VxD gets PNP_NEW_DEVNODE with
+ * and the node is offered to its driver from the registry (below): the
+ * VxD gets PNP_NEW_DEVNODE with
  * DLVXD_LOAD_DRIVER, registers a config handler (directly or through
  * MMDEVLDR) and then gets CONFIG_START. The resources are the node's
  * allocated logical configuration (CM_Get_Alloc_Log_Conf), also readable
@@ -23,8 +23,8 @@
  * The registry (SYSTEM.REG, see config.c) says which VxD drives a node, as
  * in Windows 98: HKLM\Enum\<node id> has Driver=<Class>\NNNN, and that key
  * under ...\Services\Class has Driver= (the VxD file); DRVINST writes both
- * from a driver's INF. Without them the node goes to the first loaded VxD
- * that drives it. CM_Read/Write_Registry_Value work on the same keys. */
+ * from a driver's INF. A driver that is not loaded yet is loaded through
+ * VXDLDR (vxdldr.c). CM_Read/Write_Registry_Value work on the same keys. */
 #include "kernel.h"
 #include "vmmint.h"
 #include "../common/reg.h"
@@ -789,7 +789,14 @@ void configmg_boot(struct ddb *const *devs, const char *const *files, u32 n)
         for (u32 i = 0; i < n && !dd; i++)
             if (same_file(rdrv, files[i]))
                 dd = devs[i];
-        kprintf("configmg: %s: driver %s (registry)%s\n", d->id, rdrv, dd ? "" : ", not loaded");
+        kprintf("configmg: %s: driver %s (registry)%s\n", d->id, rdrv, dd ? "" : ", loading it");
+        if (!dd) {                  /* through VXDLDR, which sends Sys_Dynamic_Device_Init */
+            u32 h, e = vxdldr_load(rdrv, VXDLDR_INIT_DEVICE, &dd, &h);
+            if (e) {
+                kprintf("configmg: %s: %s not loaded (VXDLDR error %u)\n", d->id, rdrv, e);
+                dd = NULL;
+            }
+        }
         if (dd)
             start_node(d, dd, rdrv);
     }

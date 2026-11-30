@@ -34,6 +34,10 @@ v86_stubs:   times 256 db 0
 ; Global V86 data areas of VxDs (_Allocate_Global_V86_Data_Area)
 v86_pool:    times 1024 db 0
 V86_POOL_LEN equ $ - v86_pool
+; V86MMGR's API translation buffer (DOS calls on behalf of VxDs)
+        align   16
+xlat_buf:    times 2048 db 0
+XLAT_BUF_LEN equ $ - xlat_buf
 resident_end:
 
 SEL_CODE32 equ 08h
@@ -415,12 +419,13 @@ cpu_done:
         mov     [bi_lol_off], bx
         pop     es
         mov     word [bi_stub_off], v86_stubs
-        mov     word [bi_stub_len], resident_end - v86_stubs
+        mov     word [bi_stub_len], v86_pool - v86_stubs
         mov     ax, cs
         mov     [bi_stub_seg], ax
         mov     ax, cs
         mov     [bi_gv86_seg], ax
         mov     [bi_kpath_seg], ax
+        mov     [bi_xlat_seg], ax
         mov     ax, [bufseg]
         mov     [bi_temp_seg], ax
         mov     ax, cs
@@ -774,6 +779,9 @@ bi_gv86_len     dw V86_POOL_LEN
 bi_temp_seg     dw 0
 bi_kpath_seg    dw 0
 bi_kpath_off    dw kpath
+bi_xlat_seg     dw 0
+bi_xlat_off     dw xlat_buf
+bi_xlat_len     dw XLAT_BUF_LEN
 
 ; INT 15h/87h block move descriptor table
              align 8

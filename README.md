@@ -23,7 +23,8 @@ calls, sends them the init messages and provides the first VMM services
 (VM handles and control blocks, V86 interrupt hooks, I/O trapping, heap,
 pages, V86 API entry points, nested V86 execution). VPICD and VDMAD are
 built into the kernel: a VxD can take over an IRQ or a DMA channel and
-pass its interrupts on to a VM. So are a small CONFIGMG and MMDEVLDR: with
+pass its interrupts on to a VM. So are VXDLDR (dynamic VxDs), V86MMGR's
+translation buffer and a small CONFIGMG and MMDEVLDR: with
 `BLASTER` set, the Windows 98 Sound Blaster 16 driver (`SB16.VXD` from a
 licensed copy) gets its card as a Plug and Play device node and DOS games
 in a DOS box play sound through it.

@@ -100,6 +100,7 @@ int vmm_v86_int(struct regs *r, u8 vec);
 int vmm_int2f(struct regs *r);
 void vmm_vm_created(struct vm *v);
 void vmm_vm_destroyed(struct vm *v);
+void vmm_io_traps(struct vm *v);            /* v's VxD port trapping into the TSS */
 u32 vmm_high_linear(struct vm *v);
 
 /* mm.c: VM address spaces */
@@ -125,6 +126,9 @@ struct vm {
     u8 blocked_fn;
     u8 vbase[2], icw1[2], step[2], vimr;    /* vpic.c */
     u8 tick_pending, kbd_pending, kbd_isr;
+    u8 tick_isr;                /* a timer IRQ in service: 1 virtual, 2 also at the PIC */
+    u8 tick_last;               /* the last IRQ delivered was the timer's */
+    u32 tick_at;                /* when tick_isr was set (vtd_ms) */
     u16 virr, visr, vmask;                  /* vpicd.c: IRQs VxDs virtualize */
     u32 iret_ret[16];                       /* where an IRET_Proc IRET goes */
     u8 kq[16], kq_r, kq_n, klast;           /* keyboard bytes (vkd) */
@@ -145,6 +149,7 @@ void vm_raise(struct regs *r, u32 irq);
 void vm_deliver_pending(struct regs *r);
 void vm_irq0(struct regs *r);
 void vm_irq1(struct regs *r);
+void vm_irq_kernel(u32 irq);                /* an IRQ while ring-0 code waits */
 int vm_nm(struct regs *r);                  /* #NM: lazy FPU switch */
 void vm_yield(struct regs *r);
 int vm_dos_gate(struct regs *r, u8 fn, u32 rewind);
@@ -192,9 +197,13 @@ void io_trap(u16 port, int trap);
 /* vpic.c */
 void vpic_init(void);
 u8 vpic_vector(u32 irq);
+u32 vpic_prio(u32 irq);                     /* 0 is the most urgent: IRQ 0, 1, 8-15, 3-7 */
 /* vpicd.c: VPICD services for VxDs */
-int vpicd_hw_int(u32 irq);                  /* 1 if a VxD owns the IRQ */
-void vpicd_deliver(struct regs *r);         /* virtual requests of vm_cur */
+int vpicd_hw_int(u32 irq, int in_vm);       /* 1 if a VxD or a VM's virtual PIC takes it */
+u16 vpicd_ready(struct vm *v);              /* IRQs requested for v, not masked */
+void vpicd_simulate(struct regs *r, u32 irq);   /* one of them into vm_cur */
+void vpicd_boot_mask(u16 mask);             /* the PIC masks the BIOS left */
+void vpicd_vm_gone(struct vm *v);           /* v ended: its IRQs are free */
 int vpicd_eoi(u32 port, u8 v);              /* 1 if the VM's EOI was virtual */
 u8 vpicd_mask_read(u32 n, u8 hw);           /* VM reads a PIC mask register */
 u8 vpicd_mask_write(u32 n, u8 v);           /* VM writes it; returns what goes to the PIC */

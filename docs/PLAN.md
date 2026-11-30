@@ -111,17 +111,32 @@ drivers and games can be used as compatibility tests early.
       loaded together
 - [ ] Rare VMTEST hang on Pentium III (about 1 in 50 boots): a VM loops
       inside SeaBIOS's stack switch (F000:D3D2, IF=0)
-- [ ] VXDLDR (27h), V86MMGR (6), semaphores, _GetPhysPageInfo and the
-      temporary V86 data area: the first version was removed because the
-      session that wrote it had looked at disassembled Windows 98 drivers.
-      They are being written again under the clean-room procedure in
-      [CLEANROOM.md](CLEANROOM.md). Until then IOS.VXD and the drivers that
-      need it are not supported: block devices stay with DOS and the BIOS
-      in V86 mode, which is all DOS games need.
-- [ ] Also being rewritten under the clean-room procedure (from PR #11):
-      local I/O trapping, IRQs owned by a DOS VM, the private EBDA page,
-      delivery of pending virtual IRQs, CONFIGMG's default Sound Blaster
-      drivers and the Plug and Play check in VXDTEST.
+- [x] Rewritten under the clean-room procedure of [CLEANROOM.md](CLEANROOM.md),
+      following [cleanroom/vxd-services.md](cleanroom/vxd-services.md):
+      VXDLDR (27h, `kernel/vxdldr.c`: LoadDevice of dynamic VxDs with
+      Sys_Dynamic_Device_Init, UnloadDevice/UnloadMe with
+      Sys_Dynamic_Device_Exit, DevInitSucceeded/Failed, DeviceInfo list,
+      VXDLDR_Notify, V86 API; files are read through DOS, so only while the
+      system starts), V86MMGR (6, `kernel/v86mmgr.c`: version, translation
+      buffer state and Allocate/Free_Buffer on a 2 KiB buffer that
+      W98RW.COM keeps resident), semaphores (a wait without tokens polls
+      with interrupts on until an interrupt handler signals), _GetPhysPageInfo,
+      the temporary V86 data area (top of the loader's buffer, during
+      init), Enable/Disable_Global/Local_Trapping per VM and port. CONFIGMG
+      loads the registry's driver through VXDLDR when it is not loaded.
+      Real VxDs with ids 6 and 27h are not loaded (built in). TESTVXD is
+      built as a static VxD (module flags 28000h).
+- [x] Also rewritten from that specification: IRQs that no VxD
+      virtualizes belong to the VM that unmasks them (unless they were
+      unmasked at start: those go to the running VM), so SBTEST /V plays in
+      a DOS box without a sound VxD; the page with the EBDA is private to
+      each VM with the EBDA bytes carried across VM switches; pending
+      virtual IRQs are delivered in 8259 priority order with one timer tick
+      in service at a time and the other lines served between owed ticks.
+      VXDTEST checks the Sound Blaster node (code 14: TESTVXD registers
+      through MMDEVLDR and reads its resources at CONFIG_START) and the new
+      services (code 15). IOS.VXD itself is still untested: block devices
+      stay with DOS and the BIOS in V86 mode, which is all DOS games need.
 - [x] Configuration as in Windows 98: `SYSTEM.INI` (Get_Profile_String,
       _Decimal/Hex_Int, _Boolean, _Fixed_Point, Get_Next_Profile_String;
       `[386Enh] device=` loads static VxDs) and the registry, kept as a

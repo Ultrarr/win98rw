@@ -2,17 +2,24 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Turns an i386 ELF file into an LE virtual device driver (VxD).
 
-Usage: mkvxd.py in.elf out.vxd NAME
+Usage: mkvxd.py [--dynamic] in.elf out.vxd NAME
 
 in.elf must be linked at address 0 with its relocations kept (ld -q, see
 tools/vxd.ld). Every allocated section goes into one 32-bit object; each
 R_386_32 relocation becomes an LE internal fixup, R_386_PC32 needs none.
 The symbol NAME_DDB (the device descriptor block) is exported as ordinal 1,
-which is how Windows and our kernel find a VxD's DDB."""
+which is how Windows and our kernel find a VxD's DDB.
+
+The module flags mark the type of VxD, as the Open Watcom linker writes
+them: 28000h for a static Windows 4.x VxD (the default), 38000h with
+--dynamic for one that VXDLDR may load. The Windows part of the header
+(offsets C0h/C2h) repeats the DDB's device id and SDK version."""
 import struct
 import sys
 
 PAGE = 4096
+VXD_STATIC = 0x28000                          # virtual device driver
+VXD_DYNAMIC = 0x38000                         # ... and dynamically loadable
 
 
 def elf_image(data):
@@ -54,10 +61,11 @@ def elf_image(data):
     return image, sorted(set(fix)), dict(syms or [])
 
 
-def build(image, fixups, name, ddb):
+def build(image, fixups, name, ddb, dynamic=False):
     npages = max(1, (len(image) + PAGE - 1) // PAGE)
     last = len(image) - (npages - 1) * PAGE or PAGE
     image = bytes(image) + bytes(npages * PAGE - len(image))
+    sdk, devid = struct.unpack_from("<HH", image, ddb + 4)  # DDB_SDK_Version, DDB_Req_Device_Number
 
     recs = [bytearray() for _ in range(npages)]
 
@@ -106,28 +114,32 @@ def build(image, fixups, name, ddb):
     data_off = (lehdr_end + 15) & ~15
 
     le = bytearray(hdr_size)
-    struct.pack_into("<2sBBIHHII", le, 0, b"LE", 0, 0, 0, 2, 4, 0, 0x00038000)
+    struct.pack_into("<2sBBIHHII", le, 0, b"LE", 0, 0, 0, 2, 4, 0,
+                     VXD_DYNAMIC if dynamic else VXD_STATIC)
     struct.pack_into("<IIIIIII", le, 0x14, npages, 0, 0, 0, 0, PAGE, last)
     struct.pack_into("<IIII", le, 0x30, fixup_size, 0, loader_size, 0)
     struct.pack_into("<IIIIIIIIIIIIIIII", le, 0x40, o_obj, 1, o_map, 0, 0, 0, o_res, o_ent,
                      0, 0, o_fpt, o_frt, o_imp, 0, o_imp, 0)
     struct.pack_into("<II", le, 0x80, data_off, npages)
-    struct.pack_into("<HH", le, 0xC0, 0, 0x040A)
+    struct.pack_into("<HH", le, 0xC0, devid, sdk)
     body = bytes(mz) + bytes(le) + objtab + pagemap + resnames + entries + fpt + frt
     body += bytes(data_off - len(body))
     return body + image[:(npages - 1) * PAGE + last]
 
 
 def main():
-    if len(sys.argv) != 4:
+    args = sys.argv[1:]
+    dynamic = "--dynamic" in args
+    args = [a for a in args if a != "--dynamic"]
+    if len(args) != 3:
         raise SystemExit(__doc__)
-    src, dst, name = sys.argv[1], sys.argv[2], sys.argv[3].upper()
+    src, dst, name = args[0], args[1], args[2].upper()
     with open(src, "rb") as f:
         image, fixups, syms = elf_image(f.read())
     if name + "_DDB" not in syms:
         raise SystemExit("mkvxd: no symbol %s_DDB" % name)
     with open(dst, "wb") as f:
-        f.write(build(image, fixups, name, syms[name + "_DDB"]))
+        f.write(build(image, fixups, name, syms[name + "_DDB"], dynamic))
 
 
 if __name__ == "__main__":

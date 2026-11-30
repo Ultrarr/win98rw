@@ -18,7 +18,7 @@ CFLAGS := -m32 -march=i486 -mtune=pentium -O2 -std=gnu11 -Wall -Wextra -Werror \
 	-ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin \
 	-fno-asynchronous-unwind-tables -fno-omit-frame-pointer -mgeneral-regs-only \
 	-fno-delete-null-pointer-checks
-KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vpicd.o configmg.o config.o vxdcall.o console.o lib.o) \
+KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vpicd.o configmg.o vxdldr.o v86mmgr.o config.o vxdcall.o console.o lib.o) \
 	$(B)/kernel/reg.o $(B)/kernel/ini.o
 
 all: images $(B)/W32PROBE.EXE $(B)/FM.EXE $(B)/CONTROL.EXE
@@ -32,7 +32,7 @@ TESTS := v86test xmstest pictest dpmitest vmtest doswtest vxdtest sbtest done
 upper = $(shell echo $(1) | tr a-z A-Z)
 TESTCOMS := $(foreach t,$(TESTS),$(B)/$(call upper,$(t)).COM)
 define testrule
-$(B)/$(call upper,$(1)).COM: tests/$(1).asm tests/common.inc
+$(B)/$(call upper,$(1)).COM: tests/$(1).asm tests/common.inc tests/blaster.inc
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -I tests/ -o $$@ $$<
 endef

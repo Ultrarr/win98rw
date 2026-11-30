@@ -41,12 +41,29 @@ const char *vmm_getenv(const char *name);   /* the loader's DOS environment */
 int vmm_control(struct ddb *d, u32 msg, u32 ebx, u32 edx, u32 esi, u32 edi, u32 *eax);
 u32 vmm_ccall5(u32 proc, u32 a, u32 b, u32 c, u32 d, u32 e);  /* cdecl VxD code */
 
-extern struct ddb vpicd_ddb, vdmad_ddb, configmg_ddb, mmdevldr_ddb;
+extern struct ddb vpicd_ddb, vdmad_ddb, configmg_ddb, mmdevldr_ddb, v86mmgr_ddb, vxdldr_ddb;
 void vpicd_services(void);
 void vdmad_services(void);
 void configmg_services(void);
+void v86mmgr_services(void);
+void vxdldr_services(void);
 void configmg_boot(struct ddb *const *devs, const char *const *files, u32 n);
 u32 vmm_read_file(const char *path, u32 *len);  /* through DOS into frames */
+/* The same; on failure *err = 1 not opened, 2 read error, 3 no memory. */
+u32 vmm_load_file(const char *path, u32 *len, u32 *err);
+int vmm_boot_io(void);                      /* DOS file I/O possible (during boot) */
+const char *vmm_windir(void);               /* "A:\" style, with the backslash */
+
+/* vmm.c: devices that VXDLDR loads and unloads */
+struct ddb *vmm_dev_by_id(u32 id);          /* loaded or built in, NULL if none */
+int vmm_add_device(struct ddb *d, const char *file);    /* 0 if the table is full */
+void vmm_remove_device(struct ddb *d);
+int vmm_dyn_control(struct ddb *d, u32 msg);    /* Sys_Dynamic_Device_Init/Exit: 1 if ok */
+void vmm_v86_api_addr(struct ddb *d, u16 *seg, u16 *off);  /* 0:0 if it has none */
+
+/* vxdldr.c: for CONFIGMG. 0 or a VXDLDR_ERR_* code. */
+#define VXDLDR_INIT_DEVICE 1
+u32 vxdldr_load(const char *file, u32 flags, struct ddb **ddb, u32 *handle);
 
 /* config.c: SYSTEM.INI and the registry */
 struct rkey;

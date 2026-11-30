@@ -198,18 +198,79 @@ void vm_raise(struct regs *r, u32 irq)
         dpmi_irq(r, vpic_vector(irq));
 }
 
-/* Virtual interrupts that wait for the VM to enable interrupts. */
+static u16 held;                    /* global IRQs that came while ring 0 waited */
+
+static void raise_tick(struct regs *r, struct vm *v, int at_pic)
+{
+    v->tick_isr = (r->eflags & EFL_VM) ? (u8)(at_pic ? 2 : 1) : 0;
+    v->tick_at = vtd_ms();
+    v->tick_last = 1;
+    vm_raise(r, 0);
+}
+
+/* The lines of VM v that its virtual PIC could deliver now: requested,
+ * unmasked and more urgent than every line in service (8259 nested mode,
+ * docs/cleanroom/vxd-services.md section 10). */
+static u16 deliverable(struct vm *v)
+{
+    u16 ready = vpicd_ready(v), isr = (u16)(v->visr & ~4u);
+    if (v->tick_pending && !v->tick_isr && !(v->vimr & 1))
+        ready |= 1;
+    if (v->kbd_pending && !v->kbd_isr && !(v->vimr & 2))
+        ready |= 2;
+    if (v->tick_isr)
+        isr |= 1;
+    if (v->kbd_isr)
+        isr |= 2;
+    u32 top = 16;                   /* the most urgent line in service */
+    for (u32 i = 0; i < 16; i++)
+        if ((isr >> i & 1) && (top == 16 || vpic_prio(i) < vpic_prio(top)))
+            top = i;
+    if (top < 16)
+        for (u32 i = 0; i < 16; i++)
+            if (vpic_prio(i) >= vpic_prio(top))
+                ready &= (u16)~(1u << i);
+    return ready;
+}
+
+static u32 most_urgent(u16 lines)
+{
+    u32 best = 16;
+    for (u32 i = 0; i < 16; i++)
+        if ((lines >> i & 1) && (best == 16 || vpic_prio(i) < vpic_prio(best)))
+            best = i;
+    return best;
+}
+
+/* Virtual interrupts that wait for the VM to enable interrupts: one per
+ * call, the most urgent deliverable line. Missed timer ticks are owed one
+ * at a time: after a tick the other lines go first (our choice), so a VM
+ * that collected ticks while it did not run still gets its keyboard and
+ * its devices' IRQs. */
 void vm_deliver_pending(struct regs *r)
 {
     struct vm *v = vm_cur;
     if (!(r->eflags & EFL_IF))
         return;
-    if (v->tick_pending && !(v->vimr & 1)) {
-        v->tick_pending--;
-        vm_raise(r, 0);
+    if (held) {                     /* already in service at the real PIC */
+        u32 irq = most_urgent(held);
+        held &= (u16)~(1u << irq);
+        vm_raise(r, irq);
         return;
     }
-    if (v->kbd_pending && !v->kbd_isr && !(v->vimr & 2)) {
+    u16 lines = deliverable(v);
+    u32 best = most_urgent(lines);
+    if (best == 0 && v->tick_last && (lines & ~1u))
+        best = most_urgent(lines & ~1u);
+    if (best == 16)
+        return;
+    if (best == 0) {
+        v->tick_pending--;
+        raise_tick(r, v, 0);
+        return;
+    }
+    v->tick_last = 0;
+    if (best == 1) {
         v->kbd_pending = 0;
         if (vm_count > 1 && !v->kq_n && (r->eflags & EFL_VM))
             return;
@@ -219,8 +280,7 @@ void vm_deliver_pending(struct regs *r)
         vm_raise(r, 1);
         return;
     }
-    if (v->virr)
-        vpicd_deliver(r);
+    vpicd_simulate(r, best);
 }
 
 /* --------------------------------------------------- I/O trap policy */
@@ -233,6 +293,50 @@ static void apply_traps(void)
     kbd_traps(vm_count > 1);
     vga_traps(vm_cur != vm_focus);
     vdmad_trap(vm_cur->id != 1);
+    vmm_io_traps(vm_cur);           /* ports VxDs trap per VM (local trapping) */
+}
+
+/* ----------------------------------------------------------- the EBDA
+ * The extended BIOS data area sits at the top of conventional memory, in
+ * the page that also holds the end of DOS's memory, which each VM has a
+ * private copy of. The EBDA itself is the BIOS's (PS/2 mouse state and
+ * the like) and must look the same in every VM, so its bytes go from the
+ * VM that ran to the VM that runs next on every switch; the rest of the
+ * page stays private (docs/cleanroom/vxd-services.md, section 9). The
+ * kernel never calls the BIOS on behalf of a VM other than the running
+ * one, so the switch is the only place that needs the copy. */
+static uptr ebda_lin;
+static u32 ebda_len;
+
+static void ebda_init(void)
+{
+    uptr a = (uptr)peek16(0x40E) << 4;
+    u32 kb = a ? peek8(a) : 0;
+    if (a < 0x80000 || a >= 0xA0000 || !kb)
+        return;                     /* none, or not where the BIOS puts one */
+    ebda_lin = a;
+    ebda_len = kb * 1024u;
+    if (ebda_lin + ebda_len > 0xA0000)
+        ebda_len = 0xA0000 - ebda_lin;
+    kprintf("vm: EBDA at %p, %u KiB\n", ebda_lin, kb);
+}
+
+static u32 phys_in(const struct vm *v, uptr a)
+{
+    return ((const u32 *)P2V(v->pt))[a >> 12] & ~0xFFFu;
+}
+
+static void ebda_carry(const struct vm *from, const struct vm *to)
+{
+    for (uptr a = ebda_lin; a < ebda_lin + ebda_len;) {
+        u32 n = 4096 - (a & 0xFFF);
+        if (n > ebda_lin + ebda_len - a)
+            n = ebda_lin + ebda_len - a;
+        u32 src = phys_in(from, a), dst = phys_in(to, a);
+        if (src != dst)
+            memcpy((u8 *)P2V(dst) + (a & 0xFFF), (const u8 *)P2V(src) + (a & 0xFFF), n);
+        a += n;
+    }
 }
 
 /* ---------------------------------------------------------- switching */
@@ -246,6 +350,7 @@ static void vm_switch(struct regs *r, struct vm *next)
         kprintf("vm: %u(%u) -> %u(%u) at %x:%x\n", v->id, v->state, next->id, next->state, next->regs.cs, next->regs.eip);
     v->regs = *r;
     inst_save(v);
+    ebda_carry(v, next);
     vm_cur = next;
     mm_set_vm_pt(next->pt);
     inst_load(next);
@@ -444,7 +549,16 @@ void vm_irq0(struct regs *r)
     int due = vtd_tick(v);
     if (due && v->tick_pending < TICK_BACKLOG)
         v->tick_pending++;
-    due = v->tick_pending != 0;
+    /* Only one tick in service at a time. One that is in service at the
+     * PIC too has been ended there, or this IRQ would not have come (a DOS
+     * extender's handler may write the EOI where we do not see it); a
+     * missed tick that the VM never ended is given up after a BIOS tick's
+     * time (our choice). */
+    if (v->tick_isr == 2 || (v->tick_isr && vtd_ms() - v->tick_at > 55))
+        v->tick_isr = 0;
+    due = v->tick_pending != 0 && !v->tick_isr;
+    if (due && v->tick_last && (deliverable(v) & ~1u))
+        due = 0;                    /* the other lines first (vm_deliver_pending) */
     if (due)
         v->tick_pending--;
     if (slice_used < SLICE * 64)
@@ -459,10 +573,43 @@ void vm_irq0(struct regs *r)
         }
     }
     if (due && !(v->vimr & 1)) {
-        vm_raise(r, 0);             /* the VM's handler sends the EOI */
+        raise_tick(r, v, 1);        /* the VM's handler sends the EOI */
         return;
     }
+    if (due && !v->tick_pending)
+        v->tick_pending = 1;        /* masked: one request waits, as at a PIC */
     outb(0x20, 0x60);
+}
+
+/* An IRQ that came while ring-0 code had interrupts on (a VxD waiting on a
+ * semaphore). The timer only counts; a key is kept for the focused VM;
+ * other IRQs stay in service at the PIC and go to the running VM as soon
+ * as it runs with interrupts on. */
+void vm_irq_kernel(u32 irq)
+{
+    if (irq == 0) {
+        vtd_ms();
+        for (u32 i = 0; i < MAX_VMS; i++) {
+            struct vm *w = &vms[i];
+            if (alive(w) && vtd_tick(w) && w->tick_pending < TICK_BACKLOG)
+                w->tick_pending++;
+        }
+        outb(0x20, 0x60);
+    } else if (irq == 1) {
+        struct vm *f = vm_focus;
+        const struct regs *fr = f == vm_cur ? vm_frame : &f->regs;
+        if (vm_count > 1 && fr && (fr->eflags & EFL_VM)) {
+            u8 b = inb(0x60);       /* the VMs read their keys from queues */
+            if (f->kq_n < 16) {
+                f->kq[(f->kq_r + f->kq_n) & 15] = b;
+                f->kq_n++;
+            }
+        }
+        f->kbd_pending = 1;
+        outb(0x20, 0x61);
+    } else if (irq != 2) {
+        held |= (u16)(1u << irq);
+    }
 }
 
 /* ------------------------------------------------------------------ FPU */
@@ -798,7 +945,9 @@ static void vm_fork(struct regs *r)
 
     u16 psp = peek16(sda_lin + 0x10);
     uptr b = ((uptr)(psp - 1) << 4) & ~0xFFFu;
-    uptr end = (boot.conv_kb * 1024u) & ~0xFFFu;
+    /* up to the top of conventional memory: DOS's last block may share
+     * its page with the EBDA, so that page is private too */
+    uptr end = (boot.conv_kb * 1024u + 0xFFFu) & ~0xFFFu;
     if (b >= end) { api_fail(r, 4); return; }
     u32 n = (end - b) / 4096;
     u32 phys = frame_alloc_aligned(n, 32, (b / 4096) % 32, 16u << 20);
@@ -892,6 +1041,7 @@ static void vm_exit(struct regs *r)
     if (dpmi_active && dpmi_vm == v)
         dpmi_vm_gone();
     kprintf("vm: VM %u exits\n", v->id);
+    vpicd_vm_gone(v);
     v->state = VM_ZOMBIE;
     v->wants_full = 0;
     vm_count--;
@@ -1262,6 +1412,7 @@ void vm_init(void)
     vm_count = 1;
     scratch = frame_alloc();
     inst_init();
+    ebda_init();
     fpu_init();
     v86_port_hook_off(0x60, kbd_in, kbd_out);
     v86_port_hook_off(0x64, kbd_in, kbd_out);

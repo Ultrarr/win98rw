@@ -9,6 +9,16 @@
  * (vimr), so one VM masking the timer does not stop the others. */
 #include "kernel.h"
 
+u32 vpic_prio(u32 irq) { return irq < 2 ? irq : irq >= 8 ? irq - 6 : irq + 7; }
+
+static u8 master_isr(void)
+{
+    outb(0x20, 0x0B);
+    u8 v = inb(0x20);
+    outb(0x20, 0x0A);
+    return v;
+}
+
 u8 vpic_vector(u32 irq)
 {
     struct vm *v = vm_cur;
@@ -37,8 +47,17 @@ static void pic_out(u16 port, u32 val, int size)
             vm->icw1[n] = v;
             vm->step[n] = 2;
         } else if (!(v & 0x18) && (v & 0x20)) {
+            if (!n && vm->tick_isr && (v == 0x20 || v == 0x60)) {
+                /* The timer is the most urgent line, so a non-specific
+                 * EOI ends its tick. The PIC only hears of it when the
+                 * tick is in service there too (not a missed tick). */
+                vm->tick_isr = 0;
+                if (master_isr() & 1)
+                    outb(port, v);
+                return;
+            }
             if (vpicd_eoi(port, v))
-                return;             /* it ended an IRQ that a VxD owns */
+                return;             /* it ended an IRQ that a VxD or the VM owns */
             vm->kbd_isr = 0;        /* an EOI ends a virtual keyboard IRQ too */
         }
         outb(port, v);
@@ -76,6 +95,7 @@ void vpic_init(void)
         v86_port_hook(ports[i], pic_in, pic_out);
     u8 m = inb(0x21);
     vm_cur->vmask = (u16)(m | inb(0xA1) << 8);
+    vpicd_boot_mask(vm_cur->vmask);
     vm_cur->vimr = m & 3;
     outb(0x21, m & ~3u);
 }

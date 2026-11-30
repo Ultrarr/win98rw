@@ -16,6 +16,20 @@
  * forces it with VPICD_Physically_Mask/Unmask.
  *
  * IRQs 0, 1 and 2 (timer, keyboard, cascade) stay with the kernel.
+ *
+ * IRQs that no VxD virtualizes (docs/cleanroom/vxd-services.md, section 8):
+ * one that was unmasked when the kernel started is global and goes to the
+ * VM that runs when it arrives, as before VMs existed. The others belong to
+ * nobody until a VM unmasks one at its virtual PIC: that VM owns it from
+ * then on (a DOS game in a DOS box driving its Sound Blaster) and gets all
+ * its interrupts: straight in while it runs (its handler ends them at the
+ * PIC, as in VM 1 alone), and while another VM runs through the same
+ * virtual request and in-service bits as a virtualized IRQ. A second VM that tries to
+ * unmask it is refused: its mask bit stays set (our choice; Windows ends
+ * that VM). Ownership ends when the owner masks the IRQ again with nothing
+ * pending, or when the owner VM ends (our choice, as neither is documented);
+ * the IRQ is then masked at the PIC. A VxD that virtualizes the IRQ takes
+ * it over from any owner.
  */
 #include "kernel.h"
 #include "vmmint.h"
@@ -46,6 +60,8 @@ struct virq {
 
 static struct virq virqs[16];
 static u16 virtualized;             /* bit per IRQ that a VxD owns */
+static u16 global;                  /* unmasked at start: goes to the running VM */
+static struct vm *owner[16];        /* the VM that owns a default-handled IRQ */
 static u32 hw_hook;                 /* Call_When_Hw_Int */
 static const u8 ret_insn = 0xC3;    /* the end of the Call_When_Hw_Int chain */
 
@@ -63,9 +79,6 @@ static u32 irq_of(const struct virq *q) { return (u32)(q - virqs); }
 
 static int alive(const struct vm *v) { return v->state != VM_FREE && v->state != VM_ZOMBIE; }
 
-/* Priority of an IRQ at the cascaded PICs: 0, 1, 8-15, 3-7. */
-static u32 prio(u32 irq) { return irq < 2 ? irq : irq >= 8 ? irq - 6 : irq + 7; }
-
 static u8 pic_reg(u16 cmd, u8 ocw3)
 {
     outb(cmd, ocw3);
@@ -75,9 +88,23 @@ static u8 pic_reg(u16 cmd, u8 ocw3)
     return v;
 }
 
+/* IRQs of VM v that the virtual PIC handles: virtualized or owned by v. */
+static u16 virtual_for(const struct vm *v)
+{
+    u16 m = virtualized;
+    for (u32 i = 3; i < 16; i++)
+        if (owner[i] == v && v)
+            m |= (u16)(1u << i);
+    return m;
+}
+
 static int phys_masked(const struct virq *q)
 {
     u32 bit = 1u << irq_of(q);
+    if (!q->on) {                   /* default handling: owned or nobody's */
+        struct vm *o = owner[irq_of(q)];
+        return q->in_phys || !o || (o->vmask & bit);
+    }
     if (q->in_phys || q->mode == FORCE_MASK)
         return 1;
     if (q->mode == FORCE_UNMASK)
@@ -108,19 +135,36 @@ static void cb2(u32 proc, u32 h, u32 vmh, u32 ecx)
 
 /* ------------------------------------------------- hardware and VMs */
 
-int vpicd_hw_int(u32 irq)
+static void phys_eoi(u32 irq)
 {
-    struct virq *q = &virqs[irq];
-    if (!q->on)
-        return 0;
-    q->in_phys = 1;
-    set_hw(q);
     if (irq >= 8) {
         outb(0xA0, (u8)(0x60 | (irq - 8)));
         outb(0x20, 0x62);
     } else {
         outb(0x20, (u8)(0x60 | irq));
     }
+}
+
+int vpicd_hw_int(u32 irq, int in_vm)
+{
+    struct virq *q = &virqs[irq];
+    if (!q->on && owner[irq] == vm_cur && in_vm && !(vm_cur->visr & (1u << irq)))
+        return 0;                   /* the owner runs: straight in, as in VM 1 */
+    if (!q->on && owner[irq]) {
+        /* An owned IRQ while another VM (or ring 0) runs: masked until
+         * the owner's virtual EOI, so it never stays in service at the
+         * real PIC meanwhile. */
+        q->in_phys = 1;
+        set_hw(q);
+        phys_eoi(irq);
+        owner[irq]->virr |= (u16)(1u << irq);
+        return 1;
+    }
+    if (!q->on)
+        return 0;
+    q->in_phys = 1;
+    set_hw(q);
+    phys_eoi(irq);
     if (hw_hook) {
         struct cregs c = { irq, vmm_handle(vm_cur), 0, 0, 0, 0, 0 };
         vmm_call(hw_hook, &c);
@@ -150,35 +194,59 @@ static void iret_landed(struct regs *r)
     panic("vpicd: IRET stub %x:%x is not ours", r->cs, r->eip);
 }
 
-/* Simulate the most urgent virtual request into vm_cur, if it may run. */
-void vpicd_deliver(struct regs *r)
+static void virtual_eoi(struct vm *v, u32 irq);
+
+/* The requests of VM v that its virtual PIC could deliver (requested and
+ * not masked; in-service bits are vm_deliver_pending's to weigh). */
+u16 vpicd_ready(struct vm *v)
 {
-    struct vm *v = vm_cur;
-    u16 ready = v->virr & virtualized & ~v->visr & ~v->vmask;
+    u16 ready = v->virr & virtual_for(v) & ~v->vmask;
     if (v->vmask & 4)
         ready &= 0x00FF;
-    if (!ready)
-        return;
-    u32 best = 16;
-    for (u32 i = 0; i < 16; i++)
-        if ((ready >> i & 1) && (best == 16 || prio(i) < prio(best)))
-            best = i;
-    for (u32 i = 0; i < 16; i++)
-        if (i != 2 && (v->visr >> i & 1) && prio(i) < prio(best))
-            return;                 /* a more urgent one is in service */
-    struct virq *q = &virqs[best];
-    v->visr |= (u16)(1u << best);
-    if (best >= 8)
+    return ready;
+}
+
+/* Simulate IRQ `irq` (one of vpicd_ready's) into vm_cur. */
+void vpicd_simulate(struct regs *r, u32 irq)
+{
+    struct vm *v = vm_cur;
+    struct virq *q = &virqs[irq];
+    v->visr |= (u16)(1u << irq);
+    if (irq >= 8)
         v->visr |= 4;
+    if (!q->on) {                   /* owned: one request per interrupt */
+        v->virr &= (u16)~(1u << irq);
+        if (!(r->eflags & EFL_VM)) {
+            /* a DPMI client writes its EOI straight to the PIC, where we
+             * cannot see it: count the IRQ as ended now */
+            virtual_eoi(v, irq);
+        }
+        vm_raise(r, irq);
+        return;
+    }
     if (q->d.virt_int)
-        cb2(q->d.virt_int, h_of(best), vmm_handle(v), 0);
-    vm_raise(r, best);
+        cb2(q->d.virt_int, h_of(irq), vmm_handle(v), 0);
+    vm_raise(r, irq);
     if (q->stub_seg && (r->eflags & EFL_VM)) {
         uptr sp = ((uptr)r->ss << 4) + (r->esp & 0xFFFF);
-        v->iret_ret[best] = (u32)peek16(sp + 2) << 16 | peek16(sp);
+        v->iret_ret[irq] = (u32)peek16(sp + 2) << 16 | peek16(sp);
         poke16(sp, q->stub_off);
         poke16(sp + 2, q->stub_seg);
     }
+}
+
+/* An owned IRQ goes back to nobody once its owner has masked it and has
+ * nothing pending for it. */
+static void release_if_done(u32 irq)
+{
+    struct vm *o = owner[irq];
+    u16 bit = (u16)(1u << irq);
+    if (!o || virqs[irq].on || !(o->vmask & bit) || ((o->virr | o->visr) & bit))
+        return;
+    owner[irq] = NULL;
+    virqs[irq].in_phys = 0;
+    set_hw(&virqs[irq]);
+    kprintf("vpicd: IRQ %u is free again\n", irq);
 }
 
 static void virtual_eoi(struct vm *v, u32 irq)
@@ -187,8 +255,14 @@ static void virtual_eoi(struct vm *v, u32 irq)
     v->visr &= (u16)~(1u << irq);
     if (!(v->visr & 0xFF00))
         v->visr &= ~4u;
-    if (!q->on)
+    if (!q->on) {
+        if (owner[irq] == v) {      /* owned: the PIC may raise it again */
+            q->in_phys = 0;
+            set_hw(q);
+            release_if_done(irq);
+        }
         return;
+    }
     if (q->d.eoi) {
         cb2(q->d.eoi, h_of(irq), vmm_handle(v), 0);
     } else {                        /* default: done with this request */
@@ -234,9 +308,13 @@ int vpicd_eoi(u32 port, u8 v)
     return 1;
 }
 
+/* Lines whose mask bit each VM has for itself: virtualized ones and the
+ * default-handled ones that are not global. */
+static u16 own_mask_lines(void) { return (u16)(virtualized | (~global & 0xFFF8u)); }
+
 u8 vpicd_mask_read(u32 n, u8 hw)
 {
-    u8 virt = (u8)(virtualized >> (n * 8));
+    u8 virt = (u8)(own_mask_lines() >> (n * 8));
     return (u8)((hw & ~virt) | ((vm_cur->vmask >> (n * 8)) & virt));
 }
 
@@ -245,25 +323,59 @@ u8 vpicd_mask_write(u32 n, u8 v)
     struct vm *vm = vm_cur;
     u16 old = vm->vmask, sh = (u16)(n * 8);
     vm->vmask = (u16)((old & ~(0xFFu << sh)) | ((u32)v << sh));
-    u16 virt = (u16)((virtualized >> sh) & 0xFF);
-    if (!virt)
-        return v;
-    for (u32 i = 0; i < 8; i++) {
+    u16 virt = (u16)((own_mask_lines() >> sh) & 0xFF);
+    for (u32 i = 0; i < 8 && virt; i++) {
         if (!(virt >> i & 1))
             continue;
-        struct virq *q = &virqs[n * 8 + i];
-        u32 bit = 1u << (n * 8 + i);
-        if (((old ^ vm->vmask) & bit) && q->d.mask_change)
-            cb2(q->d.mask_change, h_of(n * 8 + i), vmm_handle(vm), (vm->vmask & bit) != 0);
+        u32 irq = n * 8 + i;
+        struct virq *q = &virqs[irq];
+        u16 bit = (u16)(1u << irq);
+        if (!q->on && (old & bit) && !(vm->vmask & bit)) {
+            if (!owner[irq]) {
+                owner[irq] = vm;
+                kprintf("vpicd: IRQ %u belongs to VM %u now\n", irq, vm->id);
+            } else if (owner[irq] != vm) {
+                kprintf("vpicd: VM %u may not unmask IRQ %u: VM %u owns it\n", vm->id, irq, owner[irq]->id);
+                vm->vmask |= bit;
+            }
+        }
+        if (!q->on && owner[irq] == vm && (vm->vmask & bit))
+            release_if_done(irq);
+        if (q->on && ((old ^ vm->vmask) & bit) && q->d.mask_change)
+            cb2(q->d.mask_change, h_of(irq), vmm_handle(vm), (vm->vmask & bit) != 0);
         v = phys_masked(q) ? v | (u8)(1u << i) : v & (u8)~(1u << i);
     }
+    /* the cascade stays open while a slave IRQ of ours is unmasked */
+    if (!n && (~inb(0xA1) & own_mask_lines() >> 8))
+        v &= ~4u;
     return v;
+}
+
+/* The IRQ mask the BIOS left: unmasked lines are global (VPICD's default
+ * handling in Windows starts from the same state). */
+void vpicd_boot_mask(u16 mask)
+{
+    global = (u16)(~mask & 0xFFF8u);
+}
+
+void vpicd_vm_gone(struct vm *v)
+{
+    for (u32 irq = 3; irq < 16; irq++)
+        if (owner[irq] == v) {
+            owner[irq] = NULL;
+            virqs[irq].in_phys = 0;
+            set_hw(&virqs[irq]);
+            kprintf("vpicd: IRQ %u is free again (VM %u ended)\n", irq, v->id);
+        }
 }
 
 void vpicd_vm_created(struct vm *v, const struct vm *parent)
 {
     v->virr = v->visr = 0;
     v->vmask = parent->vmask;
+    for (u32 i = 3; i < 16; i++)    /* another VM's IRQ starts masked here */
+        if (owner[i] && !virqs[i].on)
+            v->vmask |= (u16)(1u << i);
     memset(v->iret_ret, 0, sizeof v->iret_ret);
 }
 
@@ -308,6 +420,10 @@ static void s_virtualize(struct sregs *f)
     if (q->on) {
         kprintf("vpicd: IRQ %u is already virtualized (sharing is not supported)\n", irq);
         return;
+    }
+    if (owner[irq]) {
+        kprintf("vpicd: IRQ %u taken from VM %u\n", irq, owner[irq]->id);
+        owner[irq] = NULL;
     }
     q->d = *d;
     q->on = 1;
@@ -475,10 +591,42 @@ static void s_force_default(struct sregs *f)
     virtualized &= (u16)~bit;
     for (u32 i = 0; i < MAX_VMS; i++)
         vms[i].virr &= (u16)~bit;
-    u16 port = irq < 8 ? 0x21 : 0xA1;
-    u8 b8 = (u8)(1u << (irq & 7)), m = inb(port);
-    outb(port, (vm_cur->vmask & bit) ? m | b8 : m & ~b8);
+    for (u32 i = 0; i < MAX_VMS; i++)
+        vms[i].visr &= (u16)~bit;
+    q->in_phys = 0;
+    if (!(global & bit) && !(vm_cur->vmask & bit))
+        owner[irq] = vm_cur;        /* as if it had just unmasked it */
+    if (global & bit) {
+        u16 port = irq < 8 ? 0x21 : 0xA1;
+        u8 b8 = (u8)(1u << (irq & 7)), m = inb(port);
+        outb(port, (vm_cur->vmask & bit) ? m | b8 : m & ~b8);
+    } else {
+        set_hw(q);
+    }
     kprintf("vpicd: IRQ %u back to default behaviour\n", irq);
+    f->eflags &= ~EFL_CF;
+}
+
+/* VPICD_Force_Default_Owner: EAX = IRQ (flags in the high word), EBX =
+ * the VM that is to own it, or 0 to make it global. */
+static void s_force_owner(struct sregs *f)
+{
+    u32 irq = f->eax & 0xFFFF;
+    if (irq > 15 || irq <= 2 || virqs[irq].on) {
+        f->eflags |= EFL_CF;
+        return;
+    }
+    u16 bit = (u16)(1u << irq);
+    struct vm *v = f->ebx ? vmm_vm_of(f->ebx) : NULL;
+    if (f->ebx && !v) {
+        f->eflags |= EFL_CF;
+        return;
+    }
+    owner[irq] = v;
+    global = v ? (u16)(global & ~bit) : (u16)(global | bit);
+    virqs[irq].in_phys = 0;
+    if (v)
+        set_hw(&virqs[irq]);
     f->eflags &= ~EFL_CF;
 }
 
@@ -523,7 +671,7 @@ void vpicd_services(void)
         { 0x0D, s_irq_to_int },
         { 0x0E, s_int_to_irq },
         { 0x0F, s_call_when_hw_int },
-        { 0x10, s_ok },             /* Force_Default_Owner */
+        { 0x10, s_force_owner },
         { 0x11, s_force_default },
         { 0x12, s_ok },             /* Auto_Mask_At_Inst_Swap */
         { 0x13, s_ok },             /* Begin_Inst_Page_Swap */
