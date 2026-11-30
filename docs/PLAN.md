@@ -27,7 +27,7 @@ IrfanView).
 | 1 | Стенд: сборка в контейнере, CI, тесты в QEMU, профили 86Box, эталонные замеры Windows 98 | готово |
 | 2 | Ядро вместо VMM32: V86, XMS, DPMI, несколько DOS-машин, окна DOS для GUI | основное готово |
 | 3 | Драйверы VxD: загрузчик LE, сервисы VMM, встроенные VPICD/VDMAD/VXDLDR/V86MMGR/CONFIGMG/VDD, реестр и SYSTEM.INI | основное готово |
-| 4 | Win32: KERNEL32, MSVCRT, GDI32, USER32, ADVAPI32, процессы, потоки, SEH | идёт: COMBOBOX |
+| 4 | Win32: KERNEL32, MSVCRT, GDI32, USER32, ADVAPI32, процессы, потоки, SEH | идёт: каталог у каждого процесса, WM_ACTIVATEAPP |
 | 5 | Оболочка и программы: SHELL, FM, CONTROL, REGEDIT, окно DOS | первые версии готовы |
 | 6 | DirectX 1–9 и драйверы дисплея и звука ([directx/plan.md](directx/plan.md), стадии DX-0…DX-10) | начато: DX-10, DX-2, DX-3 |
 | 7 | Настоящее железо и скорость: 86Box, ноутбуки, профилирование | начато: замеры, 86Box |
@@ -39,7 +39,7 @@ IrfanView).
 
 | Направление | Что делается | Документы |
 |---|---|---|
-| Win32 | COMBOBOX | этот файл, этап 4 |
+| Win32 | текущий каталог у каждого процесса, WM_ACTIVATEAPP, ожидающие таймеры | этот файл, этап 4 |
 | Родные драйверы дисплея Windows 98 (DX-10) | Win16-хост, VDD, DIB engine готовы; дальше текст и курсоры в DIBENG, `Enable`, рисование GDI32 через драйвер | [directx/plan.md](directx/plan.md#stage-dx-10-hosting-native-windows-98-drivers-xl-a-decision), [cleanroom/win16-display.md](cleanroom/win16-display.md), [cleanroom/vdd.md](cleanroom/vdd.md) |
 | DirectDraw (DX-2) | DirectDraw на программном HEL | [directx/plan.md](directx/plan.md#stage-dx-2-directdraw-on-the-hel-l---first-priority) |
 | WINMM и DirectSound (DX-3) | звук для Win32-программ и игр | [directx/plan.md](directx/plan.md#stage-dx-3-directsound-l) |
@@ -161,7 +161,7 @@ Windows 98 DLL не используются.
   режим 13h), палитра Windows, перья, кисти, шрифты BIOS, регионы, ROP,
   BitBlt/StretchBlt, DIB и DIB-секции. Окна с рамками Windows 98,
   z-order, отсечение, очередь сообщений, таймеры, клавиатура, мышь,
-  полосы прокрутки, каретка, BUTTON/STATIC/EDIT/LISTBOX/SCROLLBAR,
+  полосы прокрутки, каретка, BUTTON/STATIC/EDIT/LISTBOX/SCROLLBAR/COMBOBOX,
   диалоги и их клавиатура, MessageBox, меню (полосы, всплывающие,
   системное, клавиатура), ресурсы (строки, картинки, иконки, шаблоны
   диалогов), shell hook для панели задач, общий экран с DOS-машинами
@@ -209,7 +209,9 @@ Windows 98 DLL не используются.
   SetUnhandledExceptionFilter, UnhandledExceptionFilter. Исключение без
   обработчика завершает только свой процесс (код возврата — код
   исключения). Сообщения об ошибке на экране пока нет, только в журнал
-- [ ] **В работе:** COMBOBOX
+- [x] COMBOBOX: CBS_SIMPLE, CBS_DROPDOWN и CBS_DROPDOWNLIST, сортировка,
+  owner-draw, выпадающий список мышью и с клавиатуры (F4, Alt+стрелки,
+  Enter, Esc), сообщения CB_* и уведомления CBN_*
 - [ ] Текущий каталог у каждого процесса свой
 - [ ] Запуск PE прямо из командной строки DOS (без `W32RUN`)
 - [x] Кодовые страницы 1250/1251/1252, 437/850/866 и UTF-8, локали
