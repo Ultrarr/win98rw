@@ -16,10 +16,12 @@ void kprintf(const char *fmt, ...);
 NORETURN void panic(const char *fmt, ...);
 
 /* cpu.c */
+/* From edi on, the layout is the VMM's Client_Reg_Struc (V86 frames). */
 struct regs {
     u32 gs, fs, es, ds;
+    u32 vec;
     u32 edi, esi, ebp, esp0, ebx, edx, ecx, eax;
-    u32 vec, err;
+    u32 err;
     u32 eip, cs, eflags;
     u32 esp, ss;                    /* only from ring 3 or V86 */
     u32 v86_es, v86_ds, v86_fs, v86_gs; /* only from V86 */
@@ -34,6 +36,8 @@ struct regs {
 void gdt_init(void);
 u64 seg_desc(u32 base, u32 limit, u8 access, u8 flags);
 void gdt_set(int idx, u64 desc);
+#define SEL_KCODE 0x08
+#define SEL_KDATA 0x10
 #define SEL_LDT 0x30
 #define SEL_HOSTCODE 0x3B             /* GDT 7, DPL 3: DPMI host stubs */
 void idt_init(void);
@@ -43,7 +47,7 @@ void dump_regs(const struct regs *r);
 
 /* pic.c */
 void pic_init(void);
-#define IRQ_BASE 0x20
+#define IRQ_BASE 0x50                 /* as in Windows 9x: INT 20h is VxD calls */
 
 /* mm.c */
 void mm_init(void);
@@ -57,6 +61,39 @@ u32 mm_largest_free_run(void);
 void mm_map_vm(uptr lin, u32 phys);
 void mm_map_user(uptr lin, u32 phys, int writable);
 u32 mm_unmap(uptr lin);                     /* returns the frame, or 0 */
+
+/* mm.c: kernel mappings for VxDs */
+void mm_map_pt(uptr lin, u32 pt);           /* a 4 MiB alias of a page table (0: unmap) */
+u32 mm_map_device(u32 phys, u32 len);       /* memory-mapped I/O; 0 if no room */
+
+/* heap.c */
+void *heap_alloc(u32 n, int zero);
+int heap_free(void *p);
+u32 heap_size(void *p);
+void *heap_realloc(void *p, u32 n, int zero);
+u32 heap_used(void);
+
+/* le.c: LE (VxD) images */
+#define LE_MAX_OBJ 16
+struct le_image {
+    char name[13];
+    u32 nobj;
+    u32 base[LE_MAX_OBJ], size[LE_MAX_OBJ], frames[LE_MAX_OBJ], flags[LE_MAX_OBJ];
+    u32 ddb;                                /* linear address of the DDB */
+};
+int le_load(const u8 *file, u32 len, const char *name, struct le_image *img);
+
+/* vmm.c: VMM services for VxDs */
+extern int vmm_active;
+struct vm;
+void vmm_init(struct regs *init);
+void vmm_client_enter(struct regs *r);
+void vmm_int20(struct regs *r);
+int vmm_v86_int(struct regs *r, u8 vec);
+int vmm_int2f(struct regs *r);
+void vmm_vm_created(struct vm *v);
+void vmm_vm_destroyed(struct vm *v);
+u32 vmm_high_linear(struct vm *v);
 
 /* mm.c: VM address spaces */
 u32 frame_alloc_aligned(u32 n, u32 align, u32 phase, u32 limit);
@@ -103,6 +140,7 @@ int vm_int28(struct regs *r);
 int vm_int16(struct regs *r);
 int vm_int2f(struct regs *r);
 int vm_switchable(u32 own_irq);
+extern struct regs *vm_frame;
 
 /* vtd.c */
 void vtd_init(void);
@@ -142,6 +180,8 @@ int v86_trap(struct regs *r);
 int v86_ud(struct regs *r);
 typedef void (*v86_callback)(struct regs *r);
 void v86_callback_alloc(v86_callback fn, u16 *seg, u16 *off);
+int v86_callback_try(v86_callback fn, u16 *seg, u16 *off); /* 0 if none left */
+int v86_port_hooked(u16 port);
 void v86_retf(struct regs *r);              /* continue at the stub's RETF */
 void v86_iret(struct regs *r);              /* return from an INT hook */
 typedef u32 (*port_in_fn)(u16 port, int size);

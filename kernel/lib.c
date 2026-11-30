@@ -67,6 +67,12 @@ int vsnprintf(char *buf, u32 size, const char *fmt, va_list ap)
             pad = '0', fmt++;
         while (*fmt >= '0' && *fmt <= '9')
             width = width * 10 + (*fmt++ - '0');
+        int prec = -1;
+        if (*fmt == '.') {
+            prec = 0;
+            for (fmt++; *fmt >= '0' && *fmt <= '9'; fmt++)
+                prec = prec * 10 + (*fmt - '0');
+        }
         switch (*fmt) {
         case 'd': {
             s32 v = va_arg(ap, s32);
@@ -81,7 +87,7 @@ int vsnprintf(char *buf, u32 size, const char *fmt, va_list ap)
             const char *s = va_arg(ap, const char *);
             if (!s)
                 s = "(null)";
-            while (*s)
+            while (*s && prec--)
                 put(&o, *s++);
             break;
         }

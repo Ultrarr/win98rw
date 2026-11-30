@@ -42,6 +42,7 @@ jobs:
             build/W98RW.SYS
             build/V86TEST.COM
             build/NEWVM.COM
+            build/TESTVXD.VXD
             build/W32PROBE.EXE
             build/kernel.map
             build/interactive.img

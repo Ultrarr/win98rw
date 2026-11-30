@@ -10,8 +10,14 @@ KBASE equ 0C0000000h
         bits    32
         section .boot progbits alloc exec
         global  _start
-        extern  kmain, _bss_start, _bss_end, boot_pd, boot_pt0
+        extern  kmain, _bss_start, _bss_end, _kernel_end, boot_pd, boot_pt0
 _start:
+        jmp     near start1
+        align   8, db 90h
+        ; offset 8: physical end of the kernel including .bss; W98RW.COM puts
+        ; VxD files after it
+        dd      _kernel_end - KBASE
+start1:
         cli
         cld
         push    dword 2                 ; clean EFLAGS: no NT, IOPL 0, IF off

@@ -4,6 +4,7 @@
 #define BOOTINFO_H
 #include "types.h"
 #define BOOTINFO_MAGIC 0x57393852u
+#define BOOT_MAX_VXD 8
 struct bootinfo {
     u32 magic;
     u32 ext_kb;         /* extended memory above 1 MiB, KiB */
@@ -22,6 +23,13 @@ struct bootinfo {
     u16 sda_always;                     /* bytes of it swapped per task */
     u16 sda_indos;                      /* bytes to swap while inside DOS */
     u16 lol_seg, lol_off;               /* DOS List of Lists (INT 21h 52h) */
+    u32 load_end;                       /* end of what the loader put above 1 MiB */
+    u32 vxd_count;
+    struct bootvxd {
+        u32 phys, size;                 /* file image, page aligned */
+        char name[13];
+        u8 pad[3];
+    } vxd[BOOT_MAX_VXD];
 } PACKED;
 extern struct bootinfo boot;
 #endif

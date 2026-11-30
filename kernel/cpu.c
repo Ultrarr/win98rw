@@ -15,8 +15,6 @@ static u64 gdt[9];
 static u64 idt[256];
 extern const u32 isr_table[256];
 
-#define SEL_KCODE 0x08
-#define SEL_KDATA 0x10
 #define SEL_TSS 0x28
 
 u64 seg_desc(u32 base, u32 limit, u8 access, u8 flags)
@@ -107,6 +105,10 @@ static void dispatch(struct regs *r)
     int from_v86 = (r->eflags & EFL_VM) != 0;
     int from_client = !from_v86 && (r->cs & 3) == 3;
 
+    if (r->vec == 0x20 && !from_v86 && !from_client) {
+        vmm_int20(r);               /* VxD dynalink (VMMCall/VxDCall) */
+        return;
+    }
     if (r->vec >= IRQ_BASE && r->vec < IRQ_BASE + 16) {
         u32 irq = r->vec - IRQ_BASE;
         if ((from_v86 || from_client) && irq <= 1) {
@@ -168,9 +170,16 @@ struct { u32 esp; u16 ss; } PACKED espfix_ptr;
 
 int isr_dispatch(struct regs *r)
 {
+    int to_vm = (r->eflags & EFL_VM) || (r->cs & 3) == 3;
+    if (to_vm) {
+        vm_frame = r;
+        vmm_client_enter(r);
+    }
     dispatch(r);
+    if (!((r->eflags & EFL_VM) || (r->cs & 3) == 3))
+        return 0;                   /* back to ring 0 (VxD code) */
     vm_deliver_pending(r);
-    if ((r->eflags & EFL_VM) || (r->cs & 3) != 3 || dpmi_ss_big((u16)r->ss))
+    if ((r->eflags & EFL_VM) || dpmi_ss_big((u16)r->ss))
         return 0;
     u32 lin = (u32)espfix_frame;
     u32 esp = (r->esp & 0xFFFF0000u) | (lin & 0xFFFF);

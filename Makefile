@@ -10,7 +10,7 @@ CFLAGS := -m32 -march=i486 -mtune=pentium -O2 -std=gnu11 -Wall -Wextra -Werror \
 	-ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin \
 	-fno-asynchronous-unwind-tables -fno-omit-frame-pointer -mgeneral-regs-only \
 	-fno-delete-null-pointer-checks
-KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o console.o lib.o)
+KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vxdcall.o console.o lib.o)
 
 all: images $(B)/W32PROBE.EXE
 
@@ -19,7 +19,7 @@ $(B)/W98RW.COM: loader/w98rw.asm
 	$(NASM) -f bin -w+all -o $@ $<
 
 # DOS test programs: tests/foo.asm -> build/FOO.COM
-TESTS := v86test xmstest pictest dpmitest vmtest done
+TESTS := v86test xmstest pictest dpmitest vmtest vxdtest done
 upper = $(shell echo $(1) | tr a-z A-Z)
 TESTCOMS := $(foreach t,$(TESTS),$(B)/$(call upper,$(t)).COM)
 define testrule
@@ -28,6 +28,13 @@ $(B)/$(call upper,$(1)).COM: tests/$(1).asm tests/common.inc
 	$(NASM) -f bin -w+all -I tests/ -o $$@ $$<
 endef
 $(foreach t,$(TESTS),$(eval $(call testrule,$(t))))
+
+# VxDs: NASM ELF object -> linked at 0 with relocations -> LE (tools/mkvxd.py)
+$(B)/TESTVXD.VXD: tests/testvxd.asm tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(B)
+	$(NASM) -f elf32 -w+all -o $(B)/testvxd.o $<
+	$(LD) -m elf_i386 -q -T tools/vxd.ld -o $(B)/testvxd.elf $(B)/testvxd.o
+	python3 tools/mkvxd.py $(B)/testvxd.elf $@ TESTVXD
 
 $(B)/NEWVM.COM: tools/newvm/newvm.asm
 	@mkdir -p $(B)
@@ -57,7 +64,7 @@ $(B)/W32PROBE.EXE: tools/w32probe/w32probe.c
 $(B)/freedos/boot.img:
 	bash scripts/freedos.sh
 
-images: $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(TESTCOMS) $(B)/freedos/boot.img
+images: $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(B)/freedos/boot.img
 	bash scripts/mkimages.sh
 
 test: all
@@ -65,7 +72,7 @@ test: all
 
 clean:
 	rm -rf $(B)/kernel $(B)/kernel.elf $(B)/kernel.map
-	rm -f $(B)/*.COM $(B)/*.SYS $(B)/test.img $(B)/interactive.img
+	rm -f $(B)/*.COM $(B)/*.SYS $(B)/*.VXD $(B)/testvxd.* $(B)/test.img $(B)/interactive.img
 	rm -rf $(B)/logs
 
 distclean:

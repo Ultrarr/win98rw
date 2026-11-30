@@ -260,7 +260,7 @@ static void xms_entry(struct regs *r)
 static void int2f_hook(struct regs *r)
 {
     u16 ax = (u16)r->eax;
-    if (dpmi_int2f(r) || vm_int2f(r))
+    if (dpmi_int2f(r) || vm_int2f(r) || vmm_int2f(r))
         return;
     if (ax == 0x4300) {
         r->eax = (r->eax & ~0xFFu) | 0x80;

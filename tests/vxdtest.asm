@@ -1,0 +1,209 @@
+; VXDTEST.COM - checks the VxD layer through TESTVXD.VXD (loaded by
+; W98RW TESTVXD.VXD): the V86 API entry from INT 2Fh AX=1684h, its init
+; messages, a Hook_V86_Int_Chain hook, an Install_IO_Handler port, reads
+; through the VM's High_Linear view and the per-VM control block area.
+; Usage: VXDTEST [/T]. Exit codes:
+;   1 no V86 API entry for TESTVXD      2 an unknown device got an entry
+;   3 wrong answer or init stages       4 VM id / created / destroyed wrong
+;   5 INT 66h hook did not take AX=5678h  6 hook did not pass other calls on
+;   7 I/O handler on port 1E0h wrong    8 High_Linear sum wrong
+;   9 control block area wrong
+;
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+        cpu     386
+        bits    16
+        org     100h
+
+TESTVXD_ID equ 7A57h
+
+start:
+        cld
+        call    parse_args
+        mov     si, msg_banner
+        call    print
+
+        mov     ax, 1684h               ; unknown device: ES:DI = 0:0
+        mov     bx, 7A56h
+        mov     di, 1234h
+        push    ds
+        pop     es
+        int     2Fh
+        mov     ax, es
+        or      ax, di
+        jz      .unk_ok
+        mov     al, 2
+        mov     si, msg_f2
+        jmp     fail
+.unk_ok:
+        mov     ax, 1684h
+        mov     bx, TESTVXD_ID
+        xor     di, di
+        mov     es, di
+        int     2Fh
+        mov     [api], di
+        mov     [api + 2], es
+        mov     ax, es
+        or      ax, di
+        jnz     .have
+        mov     al, 1
+        mov     si, msg_f1
+        jmp     fail
+.have:  push    ds
+        pop     es
+
+        xor     ax, ax                  ; state
+        call    far [api]
+        jc      .bad3
+        cmp     ax, 5739h
+        jne     .bad3
+        cmp     bx, 0Fh                 ; Sys_Critical_Init .. Sys_VM_Init
+        jne     .bad3
+        cmp     ch, 4                   ; VMM 4.x
+        jne     .bad3
+        cmp     dx, 1                   ; VM 1
+        jne     .bad4
+        mov     [created], si
+        mov     [destroyed], di
+        jmp     .state_ok
+.bad3:  mov     al, 3
+        mov     si, msg_f3
+        jmp     fail
+.bad4:  mov     al, 4
+        mov     si, msg_f4
+        jmp     fail
+.state_ok:
+        mov     si, msg_state
+        call    print
+        mov     ax, [created]
+        call    print_dec
+        mov     si, msg_destroyed
+        call    print
+        mov     ax, [destroyed]
+        call    print_dec
+        mov     si, msg_crlf
+        call    print
+        mov     ax, [created]           ; VMTEST ran before us and ended its VM
+        test    ax, ax
+        jz      .bad4
+        cmp     ax, [destroyed]
+        jne     .bad4
+
+        ; INT 66h: the VxD hook answers AX=5678h, our IVT handler the rest
+        xor     ax, ax
+        mov     es, ax
+        mov     eax, [es:66h * 4]
+        mov     [old66], eax
+        mov     word [es:66h * 4], int66
+        mov     [es:66h * 4 + 2], cs
+        mov     ax, 5678h
+        int     66h
+        mov     bx, ax
+        mov     ax, 1111h
+        int     66h
+        mov     cx, ax
+        mov     eax, [old66]
+        mov     [es:66h * 4], eax
+        push    ds
+        pop     es
+        cmp     bx, 8765h
+        je      .h1
+        mov     al, 5
+        mov     si, msg_f5
+        jmp     fail
+.h1:    cmp     cx, 0BADh
+        je      .h2
+        mov     al, 6
+        mov     si, msg_f6
+        jmp     fail
+.h2:
+        ; port 1E0h: byte and word, read = written XOR 0A5h
+        mov     dx, 1E0h
+        mov     al, 3Ch
+        out     dx, al
+        in      al, dx
+        cmp     al, 3Ch ^ 0A5h
+        jne     .bad7
+        mov     ax, 1234h
+        out     dx, ax
+        in      ax, dx
+        cmp     ax, 1234h ^ 0A5h
+        je      .io_ok
+.bad7:  mov     al, 7
+        mov     si, msg_f7
+        jmp     fail
+.io_ok:
+        ; sum of bytes at DS:SI, read by the VxD through High_Linear
+        mov     ax, 1
+        mov     si, sumdata
+        mov     cx, sumdata_len
+        call    far [api]
+        cmp     ax, SUM
+        je      .sum_ok
+        mov     al, 8
+        mov     si, msg_f8
+        jmp     fail
+.sum_ok:
+        mov     ax, 2
+        mov     bx, 4A4Bh
+        call    far [api]
+        mov     ax, 3
+        call    far [api]
+        cmp     ax, 4A4Bh
+        je      .cb_ok
+        mov     al, 9
+        mov     si, msg_f9
+        jmp     fail
+.cb_ok:
+        mov     si, msg_pass
+        call    print
+        xor     al, al
+        jmp     finish
+
+int66:  mov     ax, 0BADh
+        iret
+
+; AX printed in decimal
+print_dec:
+        push    si
+        mov     si, numbuf + 6
+        mov     byte [si], 0
+        mov     bx, 10
+.d:     xor     dx, dx
+        div     bx
+        add     dl, '0'
+        dec     si
+        mov     [si], dl
+        test    ax, ax
+        jnz     .d
+        call    print
+        pop     si
+        ret
+
+%include "common.inc"
+
+msg_banner db 'VXDTEST: VxD services through TESTVXD', 13, 10, 0
+msg_state  db 'VXDTEST: TESTVXD saw all init messages; VMs created ', 0
+msg_destroyed db ', destroyed ', 0
+msg_crlf   db 13, 10, 0
+msg_pass   db 'VXDTEST: PASS', 13, 10, 0
+msg_f1     db 'VXDTEST: FAIL 1: no V86 API entry for TESTVXD (loaded?)', 13, 10, 0
+msg_f2     db 'VXDTEST: FAIL 2: an unknown device id got an entry point', 13, 10, 0
+msg_f3     db 'VXDTEST: FAIL 3: wrong state from TESTVXD', 13, 10, 0
+msg_f4     db 'VXDTEST: FAIL 4: wrong VM id or Create_VM/Destroy_VM count', 13, 10, 0
+msg_f5     db 'VXDTEST: FAIL 5: Hook_V86_Int_Chain hook did not answer', 13, 10, 0
+msg_f6     db 'VXDTEST: FAIL 6: hook did not pass the INT on', 13, 10, 0
+msg_f7     db 'VXDTEST: FAIL 7: I/O handler on port 1E0h', 13, 10, 0
+msg_f8     db 'VXDTEST: FAIL 8: High_Linear read', 13, 10, 0
+msg_f9     db 'VXDTEST: FAIL 9: control block area', 13, 10, 0
+
+sumdata    db 1, 2, 3, 250, 100, 7, 8, 9
+sumdata_len equ $ - sumdata
+SUM        equ 1 + 2 + 3 + 250 + 100 + 7 + 8 + 9
+
+align 2
+api        dd 0
+old66      dd 0
+created    dw 0
+destroyed  dw 0
+numbuf     times 8 db 0

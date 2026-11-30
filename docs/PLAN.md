@@ -42,3 +42,22 @@ drivers and games can be used as compatibility tests early.
 - [ ] VCPI, several DPMI clients, DPMI in VMs other than VM 1 (needs IOPL 0
       clients so their port I/O can be virtualised)
 - [ ] Graphics-mode VMs in the background (full VGA state save, VDD)
+
+### Step 3
+
+- [x] PICs at vector 50h as in 9x (INT 20h is the VxD call), interrupt frame
+      laid out as the VMM's Client_Reg_Struc
+- [x] LE loader for VxDs (internal fixups, entry table, DDB), loaded by
+      `W98RW file.VXD`; `tools/mkvxd.py` builds our own VxDs from ELF
+- [x] INT 20h dynalinks (VMMCall/VxDCall/VxDJmp patched in place), VMM
+      service table with the Windows 98 numbering; unknown services are
+      logged by name and return CF set
+- [x] VM control blocks with High_Linear and Client_Pointer, init and VM
+      messages (Sys_Critical_Init .. Sys_VM_Init, Create_VM .. Destroy_VM),
+      Hook_V86_Int_Chain, Install_IO_Handler, heap, _PageAllocate, V86 API
+      (INT 2Fh AX=1684h); TESTVXD/VXDTEST in CI
+- [ ] Try the real Windows 98 VxDs (VMM32 parts, Sound Blaster) locally and
+      fill in the services they need: profile (SYSTEM.INI), events,
+      semaphores, timeouts, VPICD/VDMAD services, real-mode init
+- [ ] Selectors as in 9x (flat code 28h, flat data 30h) if VxDs depend on them
+- [ ] PM API entry points and Client_Reg_Struc segments for DPMI clients
