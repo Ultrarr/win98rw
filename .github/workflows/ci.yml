@@ -63,6 +63,8 @@ jobs:
             build/W32PROBE.EXE
             build/SHELL.EXE
             build/SHELL.INI
+            build/FM.EXE
+            apps/fm/FM.INI
             build/kernel.map
             build/interactive.img
             build/test.img

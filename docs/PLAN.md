@@ -189,3 +189,11 @@ drivers and games can be used as compatibility tests early.
       GDI32, menus and CreateProcess are in
 - [ ] Program icons from the EXE's resources, notification area
       (Shell_NotifyIcon for Winamp), Russian labels (Пуск) with a CP1251 font
+
+### Applications
+
+- [x] `FM.EXE` (`apps/fm/`): two-panel file manager instead of Explorer's
+      folder windows: open, run, copy, move, rename, delete, new folder,
+      command line, file types in FM.INI or the registry. 28 KiB, imports
+      only KERNEL32/USER32/GDI32, checked under Wine; waits for our USER32
+      and GDI32 to run on win98rw

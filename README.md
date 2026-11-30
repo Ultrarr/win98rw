@@ -60,6 +60,7 @@ testing in 86Box and on real hardware.
 | `tools/control/` | `CONTROL.EXE`: control panel (display, sound, mouse, drivers) |
 | `tools/drvinst/` | `DRVINST.EXE`: installs drivers from Windows 95/98 INF files |
 | `w32/` | Win32 layer: `W32RUN.COM`, our `KERNEL32.DLL` and `MSVCRT.DLL` (MinGW) |
+| `apps/fm/` | `FM.EXE`, the two-panel file manager used instead of Explorer |
 | `tools/newvm/` | `NEWVM.COM`: start a command or shell in a new DOS VM |
 | `tools/mkvxd.py` | Turns a linked ELF file into an LE VxD (for our own VxDs) |
 | `shell/` | Desktop shell `SHELL.EXE`: desktop, taskbar, Start menu (`SHELL.INI`) |
