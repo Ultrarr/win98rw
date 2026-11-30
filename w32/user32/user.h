@@ -112,5 +112,13 @@ void ctl_register(void);
 LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
 LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
 void notify_parent(struct wnd *w, int code);   /* WM_COMMAND to the parent */
-HFONT ctl_font(HFONT f);                        /* f or the system font */
+HFONT ctl_font(HFONT f);
+/* dialogs: private words in the extra bytes after DWL_USER */
+#define DWL_RESULT_ 12
+#define DWL_ENDED_ 16
+#define DWL_DEFID_ 20
+INT_PTR modal_loop(HWND dlg, HWND owner);
+void mouse_restore(void);                       /* after a DOS program */
+void WINAPI W98RW_UserScreenRestored(void);
+void draw_stock_icon(HDC dc, int x, int y, int id);   /* IDI_* at 32x32 */                        /* f or the system font */
 #endif

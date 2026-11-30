@@ -5,6 +5,9 @@
  * Windows 95/98 INF files with the code of DRVINST.EXE.
  *
  *   CONTROL [display | sound | mouse | drivers]
+ *   CONTROL /T    test: goes through the pages with a timer, changes the
+ *                 mouse settings, installs TESTDRV.INF's second device and
+ *                 prints CONTROL: PASS to the QEMU debug console
  *
  * An ordinary Win32 GUI program on KERNEL32, USER32, GDI32 and MSVCRT.
  * Functions a minimal USER32 may lack (EnumDisplaySettings, ChangeDisplay-
@@ -368,6 +371,74 @@ static void drivers_install(void)
     fill_devices();
 }
 
+/* ---------------------------------------------------------------- test */
+
+static int test_step;
+
+static void test_end(int n, const char *what)
+{
+    char b[160];
+    if (n)
+        snprintf(b, sizeof b, "CONTROL: FAIL %d: %s\r\n", n, what);
+    else
+        snprintf(b, sizeof b, "CONTROL: PASS\r\n");
+    for (const char *p = b; *p; p++)
+        __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
+    PostQuitMessage(n);
+}
+
+static int lb_count(int id) { return (int)SendMessageA(item(id), LB_GETCOUNT, 0, 0); }
+
+static void show_page(int p);
+static void command(int id);
+
+static void test_tick(void)
+{
+    char b[200];
+    struct cpl_mouse m;
+    switch (test_step++) {
+    case 0:
+        show_page(PG_DISPLAY);
+        if (nmodes < 1 || lb_count(ID_LIST) != nmodes)
+            return test_end(1, "display modes");
+        break;
+    case 1:
+        show_page(PG_SOUND);
+        if (ndevs < 1 || lb_count(ID_LIST) != ndevs)
+            return test_end(2, "sound devices from the registry");
+        lb_set(ID_LIST, 0);
+        command(ID_APPLY);
+        break;
+    case 2:
+        show_page(PG_MOUSE);
+        lb_set(ID_LIST, 2);
+        SetWindowTextA(item(ID_EDIT), "400");
+        command(ID_SWAP);
+        command(ID_APPLY);
+        cpl_load(windir);
+        cpl_get_mouse(&m);
+        if (m.speed != 2 || m.dblclick != 400 || !m.swap)
+            return test_end(3, "mouse settings not saved");
+        break;
+    case 3:
+        show_page(PG_DRIVERS);
+        SetWindowTextA(item(ID_EDIT), "TESTDRV.INF");
+        command(ID_BROWSE);
+        if (nmodels != 2 || lb_count(ID_LIST2) != 2)
+            return test_end(4, "models of TESTDRV.INF");
+        lb_set(ID_LIST2, 1);
+        command(ID_INSTALL);
+        GetWindowTextA(status, b, sizeof b);
+        if (strncmp(b, "Installed", 9))
+            return test_end(5, b);
+        if (lb_count(ID_LIST) < 2)
+            return test_end(6, "installed devices");
+        break;
+    default:
+        test_end(0, "");
+    }
+}
+
 /* ---------------------------------------------------------------- window */
 
 static void show_page(int p)
@@ -413,6 +484,9 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_COMMAND:
         command(LOWORD(wp));
         return 0;
+    case WM_TIMER:
+        test_tick();
+        return 0;
     case WM_DESTROY:
         PostQuitMessage(0);
         return 0;
@@ -456,6 +530,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE prev, LPSTR cmd, int show)
     int p = PG_DISPLAY;
     while (cmd && *cmd == ' ')
         cmd++;
+    if (cmd && (cmd[0] == '/' || cmd[0] == '-') && (cmd[1] | 0x20) == 't')
+        SetTimer(mainwnd, 1, 200, NULL);
     for (int i = 0; cmd && i < NPAGES; i++)
         if (!_strnicmp(cmd, page_name[i], strlen(page_name[i])))
             p = i;

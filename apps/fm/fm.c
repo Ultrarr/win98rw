@@ -486,6 +486,10 @@ static void draw_panel(HDC dc, int k)
     text(dc, &p->foot, p->foot.left + cw / 2, b, lstrlenA(b));
 }
 
+static const char *const shortnames[10] = {
+    "Help", "Ren", "View", "Edit", "Copy", "Move", "MkDir", "Del", "Ini", "Quit"
+};
+
 static const char *const keynames[10] = {
     "Help", "Rename", "View", "Edit", "Copy", "Move", "MkDir", "Delete",
     "Setup", "Quit"
@@ -509,7 +513,12 @@ static void draw_bottom(HDC dc)
         RECT c = { keys_rc.left + k * w, keys_rc.top,
                    k == 9 ? keys_rc.right : keys_rc.left + (k + 1) * w,
                    keys_rc.bottom };
+        SIZE sz;
         wsprintfA(b, "%d %s", k + 1, keynames[k]);
+        /* narrow screens and wide fonts (the BIOS 8x16 one) */
+        GetTextExtentPoint32A(dc, b, lstrlenA(b), &sz);
+        if (sz.cx + cw > c.right - c.left)
+            wsprintfA(b, "%d %s", k + 1, shortnames[k]);
         SetBkColor(dc, GetSysColor(COLOR_BTNFACE));
         SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
         text(dc, &c, c.left + cw / 2, b, lstrlenA(b));

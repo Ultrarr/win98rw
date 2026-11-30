@@ -34,7 +34,10 @@ if [[ ! -f "$out/COMMAND.COM" ]]; then
     python3 - "$zip" "$out/COMMAND.COM" <<'PY'
 import sys, zipfile
 z = zipfile.ZipFile(sys.argv[1])
-name = next(n for n in z.namelist() if n.upper().endswith('COMMAND.COM'))
+# the release build (XMS swap, as FreeDOS ships it), not debug/: under
+# win98rw the debug build crashes as a secondary shell (COMMAND /C, a new
+# DOS VM) with its stack corrupted; the release build runs fine
+name = next(n for n in z.namelist() if n.lower() == 'xmsswap/command.com')
 open(sys.argv[2], 'wb').write(z.read(name))
 PY
 fi

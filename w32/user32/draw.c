@@ -629,38 +629,19 @@ EXPORT BOOL WINAPI OemToCharBuffA(LPCSTR s, LPSTR d, DWORD n) { if (s != d) memm
 
 EXPORT BOOL WINAPI MessageBeep(UINT t) { return TRUE; }
 
-/* ----------------------------------------- cursors and icons (no resources yet) */
+/* ------------------------------------------------- cursors (icons: res.c) */
 
 #define FAKE_CURSOR(id) ((HCURSOR)(0x60000 + (u32)(id)))
 static HCURSOR cur_cursor;
 
 EXPORT HCURSOR WINAPI LoadCursorA(HINSTANCE h, LPCSTR name)
 {
-    return FAKE_CURSOR(IS_INTRESOURCE(name) ? (u32)name & 0xFFFF : 0x7F00);
+    return FAKE_CURSOR(IS_INTRESOURCE(name) && !h ? (u32)name & 0xFFFF : 0x7F00);
 }
-EXPORT HICON WINAPI LoadIconA(HINSTANCE h, LPCSTR name)
-{
-    return (HICON)(0x61000 + (IS_INTRESOURCE(name) ? (u32)name & 0xFFF : 0));
-}
-EXPORT HANDLE WINAPI LoadImageA(HINSTANCE h, LPCSTR name, UINT type, int cx, int cy, UINT f)
-{
-    if (type == IMAGE_CURSOR) return LoadCursorA(h, name);
-    if (type == IMAGE_ICON) return LoadIconA(h, name);
-    return NULL;                        /* bitmaps: with resources */
-}
-EXPORT HBITMAP WINAPI LoadBitmapA(HINSTANCE h, LPCSTR name) { return NULL; }
 EXPORT HCURSOR WINAPI SetCursor(HCURSOR c) { HCURSOR o = cur_cursor; cur_cursor = c; return o; }
 EXPORT HCURSOR WINAPI GetCursor(void) { return cur_cursor; }
 EXPORT HCURSOR WINAPI CreateCursor(HINSTANCE h, int x, int y, int w, int ht, const void *a, const void *b) { return FAKE_CURSOR(0x7F00); }
 EXPORT BOOL WINAPI DestroyCursor(HCURSOR c) { return TRUE; }
-EXPORT HICON WINAPI CreateIcon(HINSTANCE h, int w, int ht, BYTE p, BYTE b, const BYTE *a, const BYTE *x) { return (HICON)0x61000; }
-EXPORT HICON WINAPI CreateIconIndirect(ICONINFO *i) { return (HICON)0x61000; }
-EXPORT HICON WINAPI CopyIcon(HICON i) { return i; }
-EXPORT BOOL WINAPI DestroyIcon(HICON i) { return TRUE; }
-EXPORT BOOL WINAPI GetIconInfo(HICON i, ICONINFO *ii) { memset(ii, 0, sizeof *ii); ii->fIcon = TRUE; return TRUE; }
-EXPORT BOOL WINAPI DrawIcon(HDC dc, int x, int y, HICON i) { return TRUE; }
-EXPORT BOOL WINAPI DrawIconEx(HDC dc, int x, int y, HICON i, int w, int h, UINT s, HBRUSH b, UINT f) { return TRUE; }
-EXPORT HANDLE WINAPI CopyImage(HANDLE h, UINT t, int x, int y, UINT f) { return h; }
 
 /* ------------------------------------------------------------- clipboard */
 

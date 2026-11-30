@@ -29,6 +29,17 @@
  * text video memory and their CRTC writes are kept for later. Ctrl+Alt+F1
  * .. F8 move the focus to VM 1..8, between text-mode VMs.
  *
+ * DOS windows. A GUI registers as the display owner (AL=09h). The DOS VMs
+ * it creates start in windows (dosbox): they run in the background on
+ * their shadow text memory; the GUI reads their screens (AL=06h) and
+ * feeds them keys (AL=07h). AL=08h puts a VM full screen or back into its window. Alt+
+ * Enter in a full-screen DOS VM gives the screen back to the GUI; a
+ * windowed VM that sets a graphics mode waits until the GUI has made it
+ * full screen. The GUI learns about all this from its events (AL=0Ah)
+ * and sets its own video mode again when the screen comes back, as the
+ * display driver does in 9x. Its frame buffer is mapped to a scratch page
+ * meanwhile, so late drawing cannot spoil a DOS screen.
+ *
  * API: INT 2Fh AH=D9h, see vm_int2f. */
 #include "kernel.h"
 #include "bootinfo.h"
@@ -297,6 +308,8 @@ static int gate_open(struct vm *v, u8 fn)
 
 static int eligible(struct vm *v)
 {
+    if (v->wants_full && v != vm_focus)
+        return 0;
     switch (v->state) {
     case VM_READY:
         return 1;
@@ -313,10 +326,10 @@ static int eligible(struct vm *v)
     return 0;
 }
 
-/* The focused VM has keys waiting: it should run soon. */
+/* The focused VM (or a DOS window) has keys waiting: it should run soon. */
 static int urgent(struct vm *w)
 {
-    return w == vm_focus && (w->kq_n || w->kbd_pending);
+    return (w == vm_focus || w->dosbox) && (w->kq_n || w->kbd_pending);
 }
 
 static struct vm *pick_next(void)
@@ -409,14 +422,23 @@ int vm_int28(struct regs *r)
  * from a wait for the disk; instead the VM retries the INT until a key is
  * there, and meanwhile other VMs run. A VM that waits for a key inside DOS
  * (a console read) is at a safe point for DOS, like at INT 28h, so it
- * parks there when another VM wants DOS. */
+ * parks there when another VM wants DOS.
+ * AH=01h/11h (is there a key?) with an empty buffer: a background VM
+ * that polls outside DOS is idle, so the others go first. Keys queued for a VM (a DOS
+ * window's) go in before either call, as an IRQ 1 on the way out: a VM
+ * that loops inside the BIOS (SeaBIOS spins in AH=11h) never traps. */
 int vm_int16(struct regs *r)
 {
     struct vm *v = vm_cur;
     u8 ah = (u8)(r->eax >> 8);
-    if (vm_count < 2 || (ah != 0x00 && ah != 0x10) || peek16(0x41A) != peek16(0x41C) ||
+    int poll = ah == 0x01 || ah == 0x11;
+    if (vm_count < 2 || (ah != 0x00 && ah != 0x10 && !poll) || peek16(0x41A) != peek16(0x41C) ||
         !vm_switchable(0xFF))
         return 0;
+    if (v->kq_n && !(v->vimr & 2) && (r->eflags & EFL_IF))
+        return 1;                   /* retry after the keyboard IRQ */
+    if (poll && (v == vm_focus || in_dos(v)))
+        return 0;                   /* DOS checks for Ctrl+C in any call */
     struct vm *to = NULL;
     if (in_dos(v)) {
         v->state = VM_PARKED;
@@ -429,11 +451,12 @@ int vm_int16(struct regs *r)
     } else {
         to = pick_next();
     }
-    if (to)
+    if (to) {
         vm_switch(r, to);
-    else
-        v->state = VM_READY;
-    return 1;                       /* retry the INT 16h */
+        return 1;                   /* retry the INT 16h */
+    }
+    v->state = VM_READY;
+    return !poll;
 }
 
 #define TICK_BACKLOG 4
@@ -592,6 +615,26 @@ static void clear_shift(struct vm *v)
     *e &= ~0x0Cu;
 }
 
+static struct vm *owner;            /* display owner: the GUI */
+static int owner_pm;                /* registered from protected mode */
+static u32 owner_ev;
+#define EV_SCREEN 1                 /* the screen is the owner's again */
+#define EV_WANTFULL 2               /* a DOS window wants to go full screen */
+#define EV_ENDED 4                  /* a DOS window's VM ended */
+#define EV_LOST 8                   /* a VM went full screen */
+static u32 lfb_lin, lfb_phys, lfb_pages;
+static int lfb_fenced;
+
+/* The owner's frame buffer: real while it has the screen, else scratch. */
+static void lfb_fence(int on)
+{
+    if (!lfb_pages || on == lfb_fenced)
+        return;
+    lfb_fenced = on;
+    for (u32 i = 0; i < lfb_pages; i++)
+        mm_map_user(lfb_lin + i * 4096, on ? scratch : lfb_phys + i * 4096, 1);
+}
+
 static int set_focus(struct vm *n, int force)
 {
     struct vm *o = vm_focus;
@@ -613,6 +656,14 @@ static int set_focus(struct vm *n, int force)
     crtc_load(n);
     map_video(n, 1);
     vm_focus = n;
+    n->wants_full = 0;
+    if (owner && o == owner && n != owner) {
+        lfb_fence(1);
+        owner_ev |= EV_LOST;
+    } else if (owner && n == owner && o != owner) {
+        lfb_fence(0);
+        owner_ev |= EV_SCREEN;
+    }
     mm_set_vm_pt(vm_cur->pt);       /* flush the TLB */
     apply_traps();
     kprintf("vm: focus on VM %u\n", n->id);
@@ -643,8 +694,8 @@ static u32 kbd_in(u16 port, int size)
     (void)size;
     if (port == 0x64) {
         u8 s = inb(0x64);
-        if (v != vm_focus)
-            return s & ~0x21u;
+        if (v != vm_focus)         /* keys from the GUI for a DOS window */
+            return v->kq_n ? (s | 1u) & ~0x20u : s & ~0x21u;
         return v->kq_n ? (s | 1u) & ~0x20u : s;
     }
     if (v->kq_n) {
@@ -671,6 +722,12 @@ static int hotkey(u8 b)
         mod_ctrl = !(b & 0x80);
     else if (make == 0x38)
         mod_alt = !(b & 0x80);
+    if (make == 0x1C && mod_alt && !mod_ctrl && owner && vm_focus != owner && vm_focus->dosbox) {
+        /* Alt+Enter: back into the window (graphics modes stay full screen) */
+        if (!(b & 0x80) && text_mode(vm_focus))
+            set_focus(owner, 1);
+        return 1;
+    }
     if (!mod_ctrl || !mod_alt || make < 0x3B || make > 0x42)
         return 0;
     if (!(b & 0x80)) {
@@ -757,9 +814,9 @@ static void reserve_holes(u16 upto)
 
 static void api_fail(struct regs *r, u16 code)
 {
+    v86_iret(r);                    /* CF after the IRET frame's flags */
     SET16(r->eax, code);
     r->eflags |= EFL_CF;
-    v86_iret(r);
 }
 
 static void vm_fork(struct regs *r)
@@ -769,7 +826,6 @@ static void vm_fork(struct regs *r)
         if (vms[i].state == VM_FREE)
             c = &vms[i];
     if (!c) { api_fail(r, 1); return; }
-    if (dpmi_active && dpmi_vm == p) { api_fail(r, 2); return; }
     if (in_dos(p)) { api_fail(r, 3); return; }
     if (!sda_lin) { api_fail(r, 4); return; }
 
@@ -805,11 +861,19 @@ static void vm_fork(struct regs *r)
         memcpy(c->crtc, p->crtc, sizeof c->crtc);
     map_video(c, 0);
     inst_save(c);
+    for (u32 v = 0; v < 256; v++) {     /* no calls back into a DPMI client */
+        u16 seg, off;
+        if (dpmi_active && dpmi_vm == p && dpmi_rm_vector_orig((u8)v, &seg, &off)) {
+            memcpy(inst_ptr(c, v * 4), &off, 2);
+            memcpy(inst_ptr(c, v * 4 + 2), &seg, 2);
+        }
+    }
 
     memcpy(c->vbase, p->vbase, 2);
     c->vimr = p->vimr;
     c->pit = p->pit;
     c->parent = p->id;
+    c->dosbox = owner && p == owner;    /* the GUI's VMs start in windows */
     c->state = VM_READY;
     c->regs = *r;
     v86_iret(&c->regs);
@@ -821,9 +885,9 @@ static void vm_fork(struct regs *r)
             c->id, p->id, n * 4, b);
     vpicd_vm_created(c, p);
     vmm_vm_created(c);
+    v86_iret(r);
     SET16(r->eax, c->id);
     r->eflags &= ~EFL_CF;
-    v86_iret(r);
     apply_traps();
 }
 
@@ -862,11 +926,17 @@ static void vm_exit(struct regs *r)
         dpmi_vm_gone();
     kprintf("vm: VM %u exits\n", v->id);
     v->state = VM_ZOMBIE;
+    v->wants_full = 0;
     vm_count--;
+    if (owner && v->dosbox)
+        owner_ev |= EV_ENDED;
+    v->dosbox = 0;
     if (vm_focus == v) {
         struct vm *t = &vms[v->parent - 1];
         while (!alive(t) && t->parent)
             t = &vms[t->parent - 1];
+        if (owner)
+            t = owner;
         set_focus(alive(t) ? t : &vms[0], 1);
     }
     struct vm *n = pick_next();
@@ -878,17 +948,268 @@ static void vm_exit(struct regs *r)
     apply_traps();
 }
 
+/* ------------------------------------------------- DOS windows (API) */
+
+static struct vm *vm_by_id(u32 id)
+{
+    return id >= 1 && id <= MAX_VMS && alive(&vms[id - 1]) ? &vms[id - 1] : NULL;
+}
+
+static int user_range(uptr a, u32 n)
+{
+    return a < 0xC0000000u && n <= 0xC0000000u - a;
+}
+
+/* AL=06h: a VM's text screen as the GUI draws it. A 16-byte header (mode,
+ * columns, rows, flags, cursor column and row, cursor start and end line
+ * as in CRTC registers 0Ah/0Bh, start offset in bytes, VM id) and then the
+ * character/attribute pairs. Changes are seen through the dirty bits of
+ * the VM's video pages, so an idle window costs nothing to watch. */
+static u32 api_screen(struct vm *t, u8 *dst, u32 size)
+{
+    u8 c[16], h[16], seen[12];
+    if (t == vm_focus) {
+        for (u8 i = 0x0A; i <= 0x0F; i++) {
+            outb(0x3D4, i);
+            c[i] = inb(0x3D5);
+        }
+    } else {
+        memcpy(c + 0x0A, t->crtc + 0x0A, 6);
+    }
+    u32 cols = *inst_ptr(t, 0x44A), rows = *inst_ptr(t, 0x484) + 1u;
+    if (cols < 40 || cols > 132)
+        cols = 80;
+    if (rows < 12 || rows > 60)
+        rows = 25;
+    u32 start = ((u32)c[0x0C] << 8 | c[0x0D]) * 2, cur = ((u32)c[0x0E] << 8 | c[0x0F]) * 2;
+    if (start >= 0x8000)
+        start = 0;
+    u32 cells = cols * rows * 2;
+    if (start + cells > 0x8000)
+        cells = (0x8000 - start) & ~1u;
+    u32 pos = cur >= start ? (cur - start) / 2 : 0;
+    u8 mode = *inst_ptr(t, 0x449);
+
+    int changed = 0;
+    u32 *pt = P2V(t->pt);
+    for (u32 i = 0; i < 8; i++) {
+        u32 *e = &pt[(0xB8000 >> 12) + i];
+        if (*e & 0x40) {
+            *e &= ~0x40u;
+            changed = 1;
+        }
+    }
+    if (changed)
+        mm_set_vm_pt(vm_cur->pt);   /* drop TLB entries with the dirty bit */
+    seen[0] = mode; seen[1] = (u8)cols; seen[2] = (u8)rows; seen[3] = 1;
+    memcpy(seen + 4, c + 0x0A, 6);
+    seen[10] = t == vm_focus; seen[11] = t->wants_full;
+    for (u32 i = 0; i < sizeof seen; i++)
+        if (seen[i] != t->scr_seen[i]) {
+            memcpy(t->scr_seen, seen, sizeof seen);
+            changed = 1;
+            break;
+        }
+
+    memset(h, 0, sizeof h);
+    h[0] = mode;
+    h[1] = (u8)cols;
+    h[2] = (u8)rows;
+    h[3] = (text_mode(t) ? 1 : 0) | (t == vm_focus ? 2 : 0) | (changed ? 4 : 0) |
+           (t->dosbox ? 8 : 0) | (t->wants_full ? 0x10 : 0);
+    h[4] = (u8)(pos % cols);
+    h[5] = (u8)(pos / cols < 255 ? pos / cols : 255);
+    h[6] = c[0x0A];
+    h[7] = c[0x0B];
+    h[8] = (u8)start;
+    h[9] = (u8)(start >> 8);
+    h[10] = (u8)t->id;
+    u32 n = size < 16 ? size : 16;
+    memcpy(dst, h, n);
+    if (!(h[3] & 1))
+        return n;                   /* graphics: the header only */
+    for (u32 o = 0; o < cells && n < size;) {
+        u32 a = start + o, k = 4096 - (a & 0xFFF);
+        if (k > cells - o)
+            k = cells - o;
+        if (k > size - n)
+            k = size - n;
+        const u8 *src = t == vm_focus ? (const u8 *)P2V(0xB8000 + a)
+                                      : (const u8 *)P2V(t->shadow[a >> 12]) + (a & 0xFFF);
+        memcpy(dst + n, src, k);
+        n += k;
+        o += k;
+    }
+    return n;
+}
+
+static void drop_owner(void)
+{
+    if (!owner)
+        return;
+    lfb_fence(0);
+    lfb_pages = 0;
+    kprintf("vm: display owner VM %u leaves\n", owner->id);
+    owner = NULL;
+    for (u32 i = 0; i < MAX_VMS; i++)
+        vms[i].wants_full = 0;
+}
+
+void vm_owner_gone(void)
+{
+    if (owner && owner_pm)
+        drop_owner();
+}
+
+/* The DOS window functions, for V86 and protected-mode callers. es/ds are
+ * the callers' segment bases, so ES:DI and DS:SI are flat addresses for a
+ * 32-bit client. 0 on success, else an error code for AX. */
+static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
+{
+    u32 di = pm ? r->edi : (r->edi & 0xFFFF), si = pm ? r->esi : (r->esi & 0xFFFF);
+    u32 cx = pm ? r->ecx : (r->ecx & 0xFFFF);
+    struct vm *t = vm_by_id(r->ebx & 0xFFFF);
+    switch (r->eax & 0xFF) {
+    case 0x03:
+        SET16(r->eax, vm_cur->id);
+        SET16(r->ebx, vm_count);
+        SET16(r->ecx, vm_focus->id);
+        return 0;
+    case 0x04:
+        if (!t)
+            return 6;
+        return t == vm_focus || set_focus(t, 0) ? 0 : 8;
+    case 0x06: {
+        uptr d = es_base + di;
+        if (!t)
+            return 6;
+        if (!user_range(d, cx))
+            return 7;
+        u32 n = api_screen(t, (u8 *)d, cx);
+        if (pm) r->eax = n; else SET16(r->eax, n);
+        return 0;
+    }
+    case 0x07: {
+        uptr a = ds_base + si;
+        u32 k = 0;
+
+        if (!t)
+            return 6;
+        if (!user_range(a, cx))
+            return 7;
+        while (k < cx && t->kq_n < 16) {
+            t->kq[(t->kq_r + t->kq_n) & 15] = ((const u8 *)a)[k++];
+            t->kq_n++;
+        }
+        if (k)
+            t->kbd_pending = 1;
+        if (pm) r->ecx = k; else SET16(r->ecx, k);
+        return 0;
+    }
+    case 0x08:
+        if (!t || t == owner)
+            return 6;
+        t->dosbox = 1;
+        if (r->ecx & 1)
+            return t == vm_focus || set_focus(t, 0) ? 0 : 8;
+        if (t != vm_focus)
+            return 0;
+        return owner && set_focus(owner, 1) ? 0 : 8;
+    case 0x09:
+        if (!(r->ecx & 1)) {
+            if (owner != vm_cur)
+                return 8;
+            drop_owner();
+            return 0;
+        }
+        if (owner && owner != vm_cur)
+            return 8;
+        drop_owner();
+        if (pm && r->edx && r->esi) {
+            u32 lin = r->edx & ~0xFFFu, np = ((r->edx & 0xFFF) + r->esi + 4095) / 4096;
+            u32 phys = mm_lin2phys(lin);
+            if (!user_range(lin, np * 4096) || lin < 0x400000u || phys == 0xFFFFFFFFu)
+                return 7;
+            for (u32 i = 1; i < np; i++)
+                if (mm_lin2phys(lin + i * 4096) != phys + i * 4096)
+                    return 7;       /* must be one physical range */
+            lfb_lin = lin;
+            lfb_phys = phys;
+            lfb_pages = np;
+            lfb_fenced = 0;
+        }
+        owner = vm_cur;
+        owner_pm = pm;
+        owner_ev = 0;
+        if (vm_focus != owner)
+            lfb_fence(1);
+        kprintf("vm: VM %u is the display owner%s\n", owner->id, lfb_pages ? ", frame buffer fenced while away" : "");
+        return 0;
+    case 0x0A: {
+        if (owner != vm_cur)
+            return 8;
+        u32 ev = owner_ev, req = 0;
+        owner_ev = 0;
+        for (u32 i = 0; i < MAX_VMS; i++)
+            if (vms[i].wants_full && alive(&vms[i]) && &vms[i] != vm_focus) {
+                ev |= EV_WANTFULL;  /* until it is done: level, not edge */
+                req = vms[i].id;
+            }
+        SET16(r->eax, ev);
+        SET16(r->ebx, req);
+        SET16(r->ecx, vm_focus->id);
+        return 0;
+    }
+    }
+    return 1;
+}
+
+/* INT 10h from a VM in a DOS window: a graphics mode needs the real
+ * screen. The VM waits (retrying the INT) until the GUI has made it full
+ * screen, as 9x suspends a windowed DOS box that cannot run in a window. */
+int vm_int10(struct regs *r)
+{
+    struct vm *v = vm_cur;
+    if (!owner || v == vm_focus || !v->dosbox)
+        return 0;
+    u16 ax = (u16)r->eax;
+    u8 m = ax & 0x7F;
+    if (!((ax >> 8) == 0x00 && m > 3 && m != 7) && ax != 0x4F02)
+        return 0;
+    if (!v->wants_full)
+        kprintf("vm: VM %u sets a graphics mode in a window, waits for full screen\n", v->id);
+    v->wants_full = 1;
+    vm_yield(r);
+    return 1;
+}
+
 /* INT 2Fh AH=D9h:
  *   AL=00 install check: AL=FFh, BX='W9'
  *   AL=01 create a VM as a copy of this one: CF=0, AX=new VM id in the
- *         caller and AX=0 in the new VM (which runs on from the same point)
+ *         caller and AX=0 in the new VM (which runs on from the same point).
+ *         Also from a DPMI client's real-mode code (INT 31h/0301h): the
+ *         new VM gets the real-mode vectors as they were before the client
  *   AL=02 end this VM (not VM 1); does not return
  *   AL=03 AX=this VM's id, BX=number of VMs, CX=focused VM
  *   AL=04 BX=VM to focus; CF=1 if not possible (no such VM, graphics mode)
  *   AL=05 give up the rest of the time slice
- * Errors: CF=1, AX=1 no free VM, 2 DPMI client running, 3 called inside
- * DOS, 4 DOS not supported, 5 not enough memory. INT 2Fh AX=1680h (release
- * time slice) also yields. */
+ * DOS windows (also from protected mode, with flat ES:EDI and DS:ESI):
+ *   AL=06 BX=VM, ES:DI=buffer, CX=size: read the VM's screen (api_screen),
+ *         AX=bytes stored
+ *   AL=07 BX=VM, DS:SI=scan codes (set 1), CX=count: queue keys for the VM,
+ *         CX=bytes taken (the queue holds 16)
+ *   AL=08 BX=VM, CL=1 full screen (the current screen must be in a text
+ *         mode: the GUI sets mode 3 first), CL=0 back into its window
+ *   AL=09 CL=1 make this VM the display owner (the GUI); from protected
+ *         mode EDX=frame buffer linear address, ESI=size (0: none). CL=0
+ *         unregister. A DPMI owner is unregistered when the client ends
+ *   AL=0A owner only: AX=events (1 the screen is yours again: set your
+ *         mode and repaint, 2 VM BX wants full screen, 4 a DOS window's VM
+ *         ended, 8 a VM went full screen), CX=focused VM
+ * Errors: CF=1, AX=1 no free VM or unknown function, 3 called inside
+ * DOS, 4 DOS not supported, 5 not enough memory, 6 no such VM, 7 bad
+ * buffer, 8 not possible now, 9 not from protected mode. INT 2Fh AX=1680h
+ * (release time slice) also yields. */
 int vm_int2f(struct regs *r)
 {
     u16 ax = (u16)r->eax;
@@ -911,29 +1232,52 @@ int vm_int2f(struct regs *r)
     case 0x02:
         vm_exit(r);
         return 1;
-    case 0x03:
-        SET16(r->eax, vm_cur->id);
-        SET16(r->ebx, vm_count);
-        SET16(r->ecx, vm_focus->id);
-        break;
-    case 0x04: {
-        u16 id = (u16)r->ebx;
-        int ok = id >= 1 && id <= MAX_VMS && set_focus(&vms[id - 1], 0);
-        if (!ok && id >= 1 && id <= MAX_VMS && &vms[id - 1] == vm_focus)
-            ok = 1;
-        if (ok) r->eflags &= ~EFL_CF; else r->eflags |= EFL_CF;
-        break;
-    }
     case 0x05:
         v86_iret(r);
         vm_yield(r);
         return 1;
-    default:
-        r->eflags |= EFL_CF;
-        break;
+    default: {
+        u32 e = api(r, (uptr)r->v86_es << 4, (uptr)r->v86_ds << 4, 0);
+        v86_iret(r);                /* the flags come from the INT frame */
+        if (e) {
+            SET16(r->eax, e);
+            r->eflags |= EFL_CF;
+        } else {
+            r->eflags &= ~EFL_CF;
+        }
+        return 1;
+    }
     }
     v86_iret(r);
     return 1;
+}
+
+/* INT 2Fh AH=D9h from a DPMI client (EIP is past the INT already). */
+void vm_api_pm(struct regs *r, uptr es_base, uptr ds_base)
+{
+    u32 e = 0;
+    switch (r->eax & 0xFF) {
+    case 0x00:
+        SET16(r->eax, 0xD9FF);
+        SET16(r->ebx, 0x5739);
+        break;
+    case 0x01: case 0x02:
+        e = 9;
+        break;
+    case 0x05:
+        r->eflags &= ~EFL_CF;
+        vm_yield(r);
+        return;
+    default:
+        e = api(r, es_base, ds_base, 1);
+        break;
+    }
+    if (e) {
+        SET16(r->eax, e);
+        r->eflags |= EFL_CF;
+    } else {
+        r->eflags &= ~EFL_CF;
+    }
 }
 
 /* --------------------------------------------------------------- init */

@@ -4,8 +4,8 @@
  * Hives: the loader reads SYSTEM.DAT (HKEY_LOCAL_MACHINE) and USER.DAT
  * (HKEY_USERS) from the directory of W98RW.SYS; they are Windows 95/98
  * CREG files (common/creg.c) and go into the registry tree of
- * common/reg.c that the VxD services use (config.c). SYSTEM.REG, the text
- * file DRVINST writes, is merged on top of them when VxDs start.
+ * common/reg.c that the VxD services use (config.c). A SYSTEM.REG text file
+ * is only an import: config_load reads it first, the hives go over it.
  *
  * Win32 programs reach the registry through the DPMI host's vendor entry
  * point (INT 2Fh AX=168Ah with "W98RW"), which ADVAPI32.DLL calls with

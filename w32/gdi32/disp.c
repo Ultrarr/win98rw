@@ -72,7 +72,10 @@ static u32 ex_hash(u32 c) { return (c * 2654435761u) >> 23; }
 static void ex_build(void)
 {
     memset(ex_key, 0, sizeof ex_key);
-    for (int i = 255; i >= 0; i--) {    /* lowest index wins */
+    /* the last write wins: the colour cube from its top down, then the 20
+     * system colours, so white is 255 and black 0 as raster ops expect */
+    for (int j = 0; j < 256; j++) {
+        int i = j < 236 ? 245 - j : j < 246 ? 255 - (j - 236) : 9 - (j - 246);
         u32 c = RGB(screen_pal[i].rgbRed, screen_pal[i].rgbGreen, screen_pal[i].rgbBlue) | 0x80000000u;
         u32 h = ex_hash(c);
         while (ex_key[h] && ex_key[h] != c)
@@ -240,6 +243,16 @@ static int vbe_mode(int want_w, int want_h)
     return 1;
 }
 
+/* tell the kernel we own the display, so DOS windows and full-screen DOS
+ * VMs can share it (KERNEL32's W98RW_DisplayOwner, if it has one) */
+static void display_owner(int on)
+{
+    BOOL (WINAPI *owner)(BOOL, void *, DWORD) =
+        (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_DisplayOwner");
+    if (owner && mode_set)
+        owner(on, on ? screen.bits : NULL, on ? (DWORD)(screen.pitch * screen.h) : 0);
+}
+
 void disp_init(void)
 {
     if (screen_ready)
@@ -278,12 +291,14 @@ void disp_init(void)
     memcpy(screen.pal, screen_pal, sizeof screen_pal);
     dac_write(0, 256);
     memset(screen.bits, 0, (unsigned)(screen.pitch * screen.h));
+    display_owner(1);
 }
 
 void disp_exit(void)
 {
     if (!mode_set)
         return;
+    display_owner(0);
     mode_set = 0;
     struct rm r = { 0 };
     r.eax = 0x0003;

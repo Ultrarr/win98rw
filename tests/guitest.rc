@@ -1,0 +1,33 @@
+/* GUITEST's resources: strings, an icon, a bitmap and two dialogs.
+ * The icon and bitmap are written by tools/mkres.py. */
+#include <windows.h>
+
+1 ICON "guitest.ico"
+2 BITMAP "guitest.bmp"
+
+STRINGTABLE
+BEGIN
+    100 "Hello resources"
+    117 "Second block"
+END
+
+3 DIALOG 10, 10, 160, 80
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Template dialog"
+BEGIN
+    ICON 1, 10, 8, 8, 20, 20
+    LTEXT "&Name:", 11, 40, 10, 30, 8
+    EDITTEXT 12, 72, 8, 80, 12, ES_AUTOHSCROLL
+    AUTOCHECKBOX "&Check", 13, 40, 28, 60, 10
+    DEFPUSHBUTTON "OK", IDOK, 40, 58, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 100, 58, 50, 14
+END
+
+4 DIALOGEX 0, 0, 120, 40
+STYLE WS_POPUP | WS_CAPTION | DS_CENTER
+CAPTION "Modeless"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LISTBOX 21, 5, 5, 60, 30, WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON "Close", 22, 70, 5, 45, 14
+END
