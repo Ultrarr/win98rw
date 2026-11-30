@@ -15,6 +15,7 @@
  */
 #include "kernel.h"
 #include "bootinfo.h"
+const char *vmm_getenv(const char *name);   /* vmm.c */
 
 #define LDT_ENTRIES 1024
 #define HOST_STUB_LIN 0x003FF000u   /* one ring-3 page of host stubs */
@@ -888,6 +889,17 @@ static int emulate_fcomi(struct regs *r, uptr ip)
     return 1;
 }
 
+/* off with SET W98RW_P6EMU=0 (before W98RW) */
+static int p6_emulation(void)
+{
+    static int env = -1;
+    if (env < 0) {
+        const char *v = vmm_getenv("W98RW_P6EMU");
+        env = !(v && v[0] == '0');
+    }
+    return env;
+}
+
 static int emulate_cmov(struct regs *r)
 {
     u64 *cd = desc((u16)r->cs);
@@ -1013,7 +1025,7 @@ int dpmi_trap(struct regs *r)
             terminate(r, 0xFF);
         return 1;
     }
-    if (r->vec == 6 && emulate_cmov(r))
+    if (r->vec == 6 && p6_emulation() && emulate_cmov(r))
         return 1;
     if (r->vec == 13 && peek8(ptr((u16)r->cs, r->eip)) == 0xF4) {
         r->eip++;                   /* HLT: idle */

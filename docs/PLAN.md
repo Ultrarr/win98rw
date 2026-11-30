@@ -144,7 +144,9 @@ drivers and games can be used as compatibility tests early.
       `CRTTEST.EXE`, an ordinary MinGW C program, runs in CI.
 - [x] Pentium Pro instructions in programs built for i686 (CMOVcc, FCMOVcc,
       FCOMI/FUCOMI and their popping forms) are emulated on #UD, so they
-      also run on the 486, Pentium and K6 (slowly where they are hot)
+      also run on the 486, Pentium and K6 (slowly where they are hot).
+      CPUID is not changed, so programs still see the real CPU. Off with
+      `SET W98RW_P6EMU=0` before W98RW
 - [ ] USER32/GDI32 basics, threads, SEH and exceptions, running a PE
       directly from the DOS prompt
 - [ ] DeviceIoControl to VxDs (W32_DEVICEIOCONTROL), then DirectDraw/
