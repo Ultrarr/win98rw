@@ -690,7 +690,7 @@ static HWND default_button(HWND dlg, int *id)
 
 static HWND dlg_mnemonic(struct wnd *d, int ch)
 {
-    if (ch >= 'A' && ch <= 'Z') ch += 32;
+    ch = (u8)(UINT_PTR)CharLowerA((LPSTR)(UINT_PTR)(u8)ch);
     for (struct wnd *c = d->child; c; c = c->next) {
         if (!ISVIS(c) || (c->style & WS_DISABLED))
             continue;
@@ -700,8 +700,7 @@ static HWND dlg_mnemonic(struct wnd *d, int ch)
             continue;
         for (const char *s = c->text; *s; s++)
             if (s[0] == '&' && s[1] != '&') {
-                int k = (u8)s[1];
-                if (k >= 'A' && k <= 'Z') k += 32;
+                int k = (u8)(UINT_PTR)CharLowerA((LPSTR)(UINT_PTR)(u8)s[1]);
                 if (k == ch)
                     return c->h;
                 break;
@@ -900,16 +899,16 @@ static INT_PTR CALLBACK mbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     return FALSE;
 }
 
-static const char *btn_name(int id)
+static const char *btn_name(int id, WORD lang)
 {
     switch (id) {
-    case IDOK: return "OK";
-    case IDCANCEL: return "Cancel";
-    case IDABORT: return "&Abort";
-    case IDRETRY: return "&Retry";
-    case IDIGNORE: return "&Ignore";
-    case IDYES: return "&Yes";
-    case IDNO: return "&No";
+    case IDOK: return ui_text(UI_OK, lang);
+    case IDCANCEL: return ui_text(UI_CANCEL, lang);
+    case IDABORT: return ui_text(UI_ABORT, lang);
+    case IDRETRY: return ui_text(UI_RETRY, lang);
+    case IDIGNORE: return ui_text(UI_IGNORE, lang);
+    case IDYES: return ui_text(UI_YES, lang);
+    case IDNO: return ui_text(UI_NO, lang);
     }
     return "";
 }
@@ -951,7 +950,7 @@ EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT ty
     AdjustWindowRectEx(&wr, style, FALSE, WS_EX_DLGMODALFRAME);
     int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
     if (!caption)
-        caption = "Error";
+        caption = ui_text(UI_ERROR, lang);
     HWND dlg = CreateWindowExA(WS_EX_DLGMODALFRAME | ((type & MB_TOPMOST) ? WS_EX_TOPMOST : 0), "#32770", caption, style,
                                (scr_w - ww) / 2, (scr_h - wh) / 2, ww, wh, owner, NULL, NULL, NULL);
     if (!dlg)
@@ -968,7 +967,7 @@ EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT ty
     int x = (cw - buttons_w) / 2, y = ch - 12 - bh;
     HWND defb = NULL;
     for (int i = 0; i < b.n; i++) {
-        HWND c = CreateWindowExA(0, "Button", btn_name(b.ids[i]),
+        HWND c = CreateWindowExA(0, "Button", btn_name(b.ids[i], lang),
                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | (i == 0 ? WS_GROUP : 0) | (i == def ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON),
                                  x + i * (bw + gap), y, bw, bh, dlg, (HMENU)(u32)b.ids[i], NULL, NULL);
         if (i == def)
