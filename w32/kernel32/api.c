@@ -1,33 +1,62 @@
 /* KERNEL32.DLL for win98rw: the Win32 API.
  *
- * One process with one thread for now. Files are DOS handles behind
+ * Processes with one thread each (proc.c). Files are DOS handles behind
  * Win32 handles, the console is console.c; memory comes from the DPMI host (INT 31h/
  * 0504h), heaps are first-fit lists inside it.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
 
-DWORD last_error;
 void pe_init_self(void);
+
+/* what each process has for itself */
+#define std_h (cur->std_h)
+#define proc_heap (cur->heap)
+#define env_block (cur->env)
+#define tls (cur->tls)
+#define tls_used (cur->tls_used)
 int k32_trace_on(void);
 
 /* -------------------------------------------------------------- handles */
 
 #define MAX_HANDLES 256
+#define MAX_REGIONS 512
 enum { H_FREE, H_FILE, H_FIND, H_PROC, H_CON };
-/* dos: DOS file handle (H_CON: the console object); code: a finished
- * child process's exit code */
-static struct hobj { u8 type; u16 dos; u32 code; } handles[MAX_HANDLES];
+/* One table for all processes (they share W32RUN's PSP, so DOS file
+ * handles are common too); owner: the process that made it, which closes
+ * it when it ends. dos: DOS file handle (H_CON: the console object;
+ * H_PROC: 1 + the index of a Win32 child in procs[], 0 for a finished DOS
+ * child); code: a DOS child's exit code */
+static struct hobj { u8 type, owner; u16 dos; u32 code; } handles[MAX_HANDLES];
 
 static HANDLE h_new(u8 type, u16 dos_h)
 {
     for (u32 i = 4; i < MAX_HANDLES; i++)
         if (handles[i].type == H_FREE) {
             handles[i].type = type;
+            handles[i].owner = (u8)(cur - procs);
             handles[i].dos = dos_h;
+            handles[i].code = 0;
             return (HANDLE)(i * 4);
         }
     return INVALID_HANDLE_VALUE;
+}
+
+static struct region { u32 base, size, handle; struct proc *owner; } regions[MAX_REGIONS];
+
+/* p ends: its handles are closed, its memory goes with its address space */
+void api_proc_end(struct proc *p)
+{
+    for (u32 i = 0; i < MAX_REGIONS; i++)
+        if (regions[i].owner == p)
+            regions[i].size = 0, regions[i].owner = NULL;
+    for (u32 i = 4; i < MAX_HANDLES; i++)
+        if (handles[i].type != H_FREE && handles[i].owner == (u8)(p - procs)) {
+            if (handles[i].type == H_FIND)
+                FindClose((HANDLE)(i * 4));
+            else
+                CloseHandle((HANDLE)(i * 4));
+        }
 }
 
 static struct hobj *h_get(HANDLE h, u8 type)
@@ -52,8 +81,6 @@ HANDLE con_handle(int obj)
 {
     return h_new(H_CON, (u16)obj);
 }
-
-static HANDLE std_h[3];
 
 EXPORT HANDLE WINAPI GetStdHandle(DWORD n)
 {
@@ -152,6 +179,8 @@ EXPORT BOOL WINAPI CloseHandle(HANDLE h)
     u32 i = (u32)h / 4;
     if (!((u32)h & 3) && i < MAX_HANDLES && handles[i].type == H_PROC) {
         handles[i].type = H_FREE;
+        if (handles[i].dos)
+            proc_release(&procs[handles[i].dos - 1]);
         return TRUE;
     }
     struct hobj *o = h_get(h, H_FILE);
@@ -583,13 +612,12 @@ EXPORT BOOL WINAPI FindClose(HANDLE h)
 
 /* --------------------------------------------------------------- memory */
 
-#define MAX_REGIONS 512
-static struct region { u32 base, size, handle; } regions[MAX_REGIONS];
 
 static struct region *region_of(u32 a)
 {
     for (u32 i = 0; i < MAX_REGIONS; i++)
-        if (regions[i].size && a >= regions[i].base && a < regions[i].base + regions[i].size)
+        if (regions[i].size && regions[i].owner == cur &&
+            a >= regions[i].base && a < regions[i].base + regions[i].size)
             return &regions[i];
     return NULL;
 }
@@ -636,6 +664,7 @@ EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD pr
     g->base = b;
     g->size = len;
     g->handle = h;
+    g->owner = cur;
     return (LPVOID)b;
 }
 
@@ -671,7 +700,7 @@ EXPORT SIZE_T WINAPI VirtualQuery(LPCVOID a, PMEMORY_BASIC_INFORMATION mi, SIZE_
     mi->BaseAddress = (PVOID)p;
     struct region *g = region_of(p);
     struct module *m = NULL;
-    for (struct module *x = modules; x; x = x->next)
+    for (struct module *x = mod_first(); x; x = mod_next(x))
         if (p >= x->base && p < x->base + x->size)
             m = x;
     if (g || m) {
@@ -694,12 +723,17 @@ struct blk { u32 size; u32 used; struct blk *next, *prev; };  /* size without he
 struct heap { u32 magic, flags; struct blk *first; struct heap *next; };
 #define HEAP_MAGIC 0x50414548u
 #define ARENA (1u << 20)
-static struct heap *proc_heap;
+
+/* HEAP_SHARED_: in the shared arena, for every process */
+static u32 heap_mem(u32 flags, u32 len, u32 *h)
+{
+    return flags & HEAP_SHARED_ ? (u32)shared_alloc(len, h) : dpmi_alloc(0, len, h);
+}
 
 static struct blk *arena_new(struct heap *hp, u32 need)
 {
     u32 len = need + sizeof(struct blk) * 2 > ARENA ? (need + sizeof(struct blk) * 2 + 0xFFFF) & ~0xFFFFu : ARENA;
-    u32 h, a = dpmi_alloc(0, len, &h);
+    u32 h, a = heap_mem(hp->flags, len, &h);
     if (!a)
         return NULL;
     struct blk *b = (struct blk *)a;
@@ -726,7 +760,7 @@ static struct heap *heap_of(HANDLE h)
 EXPORT HANDLE WINAPI HeapCreate(DWORD flags, SIZE_T init, SIZE_T max)
 {
     (void)init; (void)max;
-    u32 h, a = dpmi_alloc(0, 0x1000, &h);
+    u32 h, a = heap_mem(flags, 0x1000, &h);
     if (!a) {
         SETERR(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
@@ -754,6 +788,16 @@ EXPORT HANDLE WINAPI GetProcessHeap(void)
     if (!proc_heap)
         proc_heap = HeapCreate(0, 0, 0);
     return (HANDLE)proc_heap;
+}
+
+/* win98rw: the heap of our system DLLs (USER32, GDI32): windows, DCs and
+ * bitmaps are seen by every process */
+EXPORT HANDLE WINAPI W98RW_SharedHeap(void)
+{
+    static HANDLE h;
+    if (!h)
+        h = HeapCreate(HEAP_SHARED_, 0, 0);
+    return h;
 }
 
 EXPORT LPVOID WINAPI HeapAlloc(HANDLE h, DWORD flags, SIZE_T n)
@@ -884,32 +928,50 @@ EXPORT VOID WINAPI GlobalMemoryStatus(LPMEMORYSTATUS ms)
 
 /* ------------------------------------------------------ process, modules */
 
-static char cmdline[260];
-static char *env_block;
-
-EXPORT LPSTR WINAPI GetCommandLineA(void) { return cmdline; }
+EXPORT LPSTR WINAPI GetCommandLineA(void) { return cur->cmdline; }
 
 EXPORT DECLSPEC_NORETURN VOID WINAPI ExitProcess(UINT code)
 {
-    /* DLL_PROCESS_DETACH, newest DLL first (the list is newest first) */
-    for (struct module *m = modules; m; m = m->next)
-        if (m->is_dll && m->entry && m != k32_mod)
+    /* DLL_PROCESS_DETACH, newest DLL first (the lists are newest first):
+     * the process's own DLLs; the shared ones (attached once, by whoever
+     * loaded them first) only when the first process ends, with all */
+    for (struct module *m = cur->mods; m; m = m->next)
+        if (m->is_dll && m->entry)
+            ((BOOL (WINAPI *)(HINSTANCE, DWORD, LPVOID))m->entry)((HINSTANCE)m->base, DLL_PROCESS_DETACH, (LPVOID)1);
+    if (cur != procs)
+        proc_exit(code);
+    for (struct module *m = shared_mods; m; m = m->next)
+        if (m->is_dll && m->entry && m != k32_mod && m->attached)
             ((BOOL (WINAPI *)(HINSTANCE, DWORD, LPVOID))m->entry)((HINSTANCE)m->base, DLL_PROCESS_DETACH, (LPVOID)1);
     con_exit();
     k32_exit_to_dos(code & 0xFF);
 }
 
+static struct proc *proc_of(HANDLE h)
+{
+    u32 i = (u32)h / 4;
+    if ((u32)h & 3 || i >= MAX_HANDLES || handles[i].type != H_PROC || !handles[i].dos)
+        return NULL;
+    return &procs[handles[i].dos - 1];
+}
+
 EXPORT BOOL WINAPI TerminateProcess(HANDLE p, UINT code)
 {
     if (p == GetCurrentProcess())
-        k32_exit_to_dos(code & 0xFF);
-    return FALSE;
+        proc_exit(code);
+    struct proc *q = proc_of(p);
+    if (!q) {
+        SETERR(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    proc_kill(q, code);
+    return TRUE;
 }
 
 EXPORT HANDLE WINAPI GetCurrentProcess(void) { return (HANDLE)0x7FFFFFFF; }
 EXPORT HANDLE WINAPI GetCurrentThread(void) { return (HANDLE)0x7FFFFFFE; }
-EXPORT DWORD WINAPI GetCurrentProcessId(void) { return boot.psp; }
-EXPORT DWORD WINAPI GetCurrentThreadId(void) { return boot.psp + 1; }
+EXPORT DWORD WINAPI GetCurrentProcessId(void) { return cur->pid; }
+EXPORT DWORD WINAPI GetCurrentThreadId(void) { return cur->pid + 1; }
 
 EXPORT BOOL WINAPI GetExitCodeProcess(HANDLE p, LPDWORD c)
 {
@@ -920,7 +982,8 @@ EXPORT BOOL WINAPI GetExitCodeProcess(HANDLE p, LPDWORD c)
     struct hobj *o = h_get(p, H_PROC);
     if (!o)
         return FALSE;
-    *c = o->code;
+    struct proc *q = proc_of(p);
+    *c = !q ? o->code : q->state == P_RUN ? STILL_ACTIVE : q->exit_code;
     return TRUE;
 }
 
@@ -1076,8 +1139,9 @@ EXPORT BOOL WINAPI QueryPerformanceCounter(LARGE_INTEGER *c) { c->QuadPart = Get
 EXPORT VOID WINAPI Sleep(DWORD ms)
 {
     DWORD end = GetTickCount() + ms;
-    while ((int)(end - GetTickCount()) > 0)
-        __asm__ volatile("int $0x2f" :: "a"(0x1680) : "memory", "cc");
+    do
+        k32_yield();
+    while ((int)(end - GetTickCount()) > 0);
 }
 
 EXPORT DWORD WINAPI SleepEx(DWORD ms, BOOL a) { (void)a; Sleep(ms); return 0; }
@@ -1157,22 +1221,13 @@ EXPORT BOOL WINAPI FileTimeToLocalFileTime(const FILETIME *in, LPFILETIME out) {
 EXPORT BOOL WINAPI LocalFileTimeToFileTime(const FILETIME *in, LPFILETIME out) { *out = *in; return TRUE; }
 
 /* ------------------------------------------------------------ processes */
-/* First version: children run synchronously, the caller waits until they
- * end. DOS programs (.COM, .BAT through COMSPEC, MZ .EXE without a PE
- * header) are run with INT 21h AX=4B00h from here; the screen goes to text
- * mode for them and USER32 gets it back afterwards. Win32 children need
- * real processes (both images want 0x400000) and go through pe_child(),
- * which fails until those exist. The returned process handle is already
- * signalled: WaitForSingleObject returns at once, GetExitCodeProcess gives
- * the code from INT 21h AX=4D00h. */
-
-/* Win32 child: the place for real processes. For now: not supported. */
-static int pe_child(const char *path, const char *tail, DWORD *code)
-{
-    (void)path; (void)tail; (void)code;
-    SETERR(ERROR_NOT_SUPPORTED);
-    return 0;
-}
+/* Win32 children are processes of their own (proc.c): CreateProcessA
+ * returns at once and the child runs whenever its parent waits. DOS
+ * programs (.COM, .BAT through COMSPEC, MZ .EXE without a PE header) run
+ * synchronously with INT 21h AX=4B00h from here; the screen goes to text
+ * mode for them and USER32 gets it back afterwards. Their process handle is
+ * already signalled: WaitForSingleObject returns at once, GetExitCodeProcess
+ * gives the code from INT 21h AX=4D00h. */
 
 static int has_ext(const char *p)
 {
@@ -1378,6 +1433,7 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
     }
     DWORD code = 0;
     int ok = 0;
+    struct proc *child = NULL;
     if (!find_program(path, name)) {
         SETERR(ERROR_FILE_NOT_FOUND);
     } else if (!stricmp_(ext_of(path), ".BAT")) {
@@ -1394,7 +1450,12 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
             ok = dos_exec(comspec, args, &code);
         }
     } else if (is_pe(path)) {
-        ok = pe_child(path, tail, &code);
+        /* its command line as given, or the program's name */
+        const char *line = cmd && *cmd ? cmd : app;
+        while (*line == ' ' || *line == '\t')
+            line++;
+        child = proc_spawn(path, line);
+        ok = child != NULL;
     } else {
         ok = dos_exec(path, tail, &code);
     }
@@ -1405,21 +1466,27 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
     }
     if (!ok)
         return FALSE;
-    HANDLE h = h_new(H_PROC, 0);
+    u16 ref = child ? (u16)(child - procs + 1) : 0;
+    HANDLE h = h_new(H_PROC, ref);
     if (h == INVALID_HANDLE_VALUE) {
         SETERR(ERROR_TOO_MANY_OPEN_FILES);
-        return FALSE;
+        return FALSE;           /* a child runs anyway, without a handle */
     }
     handles[(u32)h / 4].code = code;
+    if (child)
+        child->refs++;
     if (pi) {
         pi->hProcess = h;
-        pi->hThread = h_new(H_PROC, 0);
-        if (pi->hThread != INVALID_HANDLE_VALUE)
+        pi->hThread = h_new(H_PROC, ref);
+        if (pi->hThread != INVALID_HANDLE_VALUE) {
             handles[(u32)pi->hThread / 4].code = code;
-        pi->dwProcessId = 0x1000 + (u32)h;
-        pi->dwThreadId = 0x1001 + (u32)h;
+            if (child)
+                child->refs++;
+        }
+        pi->dwProcessId = child ? child->pid : 0x1000 + (u32)h;
+        pi->dwThreadId = child ? child->pid + 1 : 0x1001 + (u32)h;
     } else {
-        handles[(u32)h / 4].type = H_FREE;
+        CloseHandle(h);
     }
     SETERR(0);
     return TRUE;
@@ -1440,15 +1507,22 @@ EXPORT UINT WINAPI WinExec(LPCSTR cmd, UINT show)
     return 33;
 }
 
-/* Only finished children can be waited for yet: they are signalled */
+/* Processes (signalled once they end); other processes run meanwhile */
 EXPORT DWORD WINAPI WaitForSingleObject(HANDLE h, DWORD ms)
 {
-    (void)ms;
     u32 i = (u32)h / 4;
-    if (!((u32)h & 3) && i < MAX_HANDLES && handles[i].type == H_PROC)
-        return WAIT_OBJECT_0;
-    SETERR(ERROR_INVALID_HANDLE);
-    return WAIT_FAILED;
+    if ((u32)h & 3 || i >= MAX_HANDLES || handles[i].type != H_PROC) {
+        SETERR(ERROR_INVALID_HANDLE);
+        return WAIT_FAILED;
+    }
+    struct proc *p = proc_of(h);
+    DWORD end = GetTickCount() + ms;
+    while (p && p->state == P_RUN) {
+        if (ms != INFINITE && (int)(GetTickCount() - end) >= 0)
+            return WAIT_TIMEOUT;
+        k32_yield();
+    }
+    return WAIT_OBJECT_0;
 }
 
 EXPORT VOID WINAPI GetSystemTimeAsFileTime(LPFILETIME ft)
@@ -1582,14 +1656,11 @@ EXPORT VOID WINAPI RaiseException(DWORD code, DWORD flags, DWORD n, const ULONG_
     char m[] = "Unhandled exception\r\n";
     DWORD w;
     WriteFile(std_h[2], m, sizeof m - 1, &w, NULL);
-    k32_exit_to_dos(255);
+    proc_exit(255);
 }
 
 /* ------------------------------------------------ threads, TLS, sync */
 
-#define TLS_SLOTS 64
-static void *tls[TLS_SLOTS];
-static u8 tls_used[TLS_SLOTS];
 
 EXPORT DWORD WINAPI TlsAlloc(void)
 {
@@ -1616,21 +1687,9 @@ EXPORT BOOL WINAPI TryEnterCriticalSection(LPCRITICAL_SECTION cs) { EnterCritica
 
 /* ----------------------------------------------------- process start */
 
-/* Win9x-style TIB, as far as programs read it */
-struct teb {
-    void *seh;          /* 00 */
-    u32 stack_top;      /* 04 */
-    u32 stack_low;      /* 08 */
-    u32 r0[3];          /* 0C */
-    void *self;         /* 18 */
-    u32 r1[4];          /* 1C */
-    void **tls;         /* 2C (NT) */
-    u32 r2[64];
-};
-static struct teb teb_main __attribute__((aligned(16)));
-
 void k32_init_api(void)
 {
+    proc_init();
     pe_init_self();
     for (u32 i = 0; i < 3; i++) {
         handles[i + 1].type = H_FILE;
@@ -1647,10 +1706,10 @@ void k32_init_api(void)
     while (*c == ' ')
         c++;
     u32 n = strlen(c);
-    if (n >= sizeof cmdline)
-        n = sizeof cmdline - 1;
-    memcpy(cmdline, c, n);
-    cmdline[n] = 0;
+    if (n >= sizeof cur->cmdline)
+        n = sizeof cur->cmdline - 1;
+    memcpy(cur->cmdline, c, n);
+    cur->cmdline[n] = 0;
     env_block = (char *)((u32)boot.envseg << 4);    /* DOS's own block */
 }
 
@@ -1666,15 +1725,17 @@ u32 k32_run_exe(struct module *m)
     u32 h, st = dpmi_alloc(0, ss, &h);
     if (!st)
         return 252;
-    teb_main.seh = (void *)-1;
-    teb_main.stack_top = st + ss;
-    teb_main.stack_low = st;
-    teb_main.self = &teb_main;
-    teb_main.tls = tls;
-    u16 fs = dpmi_sel((u32)&teb_main, sizeof teb_main - 1, 0x40F2);
+    struct teb *t = &cur->teb;
+    t->seh = (void *)-1;
+    t->stack_top = st + ss;
+    t->stack_low = st;
+    t->self = t;
+    t->tls_array = tls;
+    u16 fs = dpmi_sel((u32)t, sizeof *t - 1, 0x40F2);
     if (!fs)
         return 252;
-    __asm__ volatile("movw %0, %%fs" :: "r"(fs));
+    cur->fs = fs;
+    __asm__ volatile("mov %0, %%fs" :: "r"((u32)fs));
     dbg("k32: starting %s at %x, stack %x\n", m->name, m->entry, st + ss);
     u32 code = k32_call_on_stack(m->entry, st + ss - 16);
     ExitProcess(code);

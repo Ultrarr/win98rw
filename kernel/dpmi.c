@@ -28,7 +28,7 @@ const char *vmm_getenv(const char *name);   /* vmm.c */
 #define CLIENT_LIN_END 0xB0000000u
 #define PRIV_PARAS 0x100            /* host data in the client's DOS memory */
 #define MAX_DEPTH 15
-#define MAX_BLOCKS 64
+#define MAX_BLOCKS 512
 
 #define LDT_SEL(i) ((u16)(((i) << 3) | 7))
 #define LDT_IDX(s) ((u32)(s) >> 3)
@@ -53,8 +53,31 @@ static struct {
     int bits32;
 } cl;
 
-static struct { u32 lin, size, npages; u8 used, phys_map; } blocks[MAX_BLOCKS];
-static u32 lin_next = CLIENT_LIN_BASE;
+static struct { u32 lin, size, npages; u8 used, phys_map, as; } blocks[MAX_BLOCKS];
+
+/* Address spaces (the processes of a Win32 client, made by KERNEL32 through
+ * the vendor API): each has its own page tables for the client range
+ * CLIENT_LIN_BASE..CLIENT_LIN_END; memory above it is shared by all. */
+#define MAX_AS 32
+#define AS_SHARED 0xFF
+#define AS_PDE_FIRST (CLIENT_LIN_BASE >> 22)
+#define AS_PDE_N ((CLIENT_LIN_END >> 22) - AS_PDE_FIRST)
+static struct { u8 used; u32 lin_next; u32 *pdes; } as_tab[MAX_AS] = { { 1, CLIENT_LIN_BASE, 0 } };
+static u32 cur_as;
+#define LIN_NEXT (as_tab[cur_as].lin_next)
+
+/* Blocks at a fixed address (INT 31h/0504h): the client range, or the
+ * 9x shared arena below the kernel (where KERNEL32 lives in Windows 98). */
+#define SHARED_LIN_BASE 0xB8000000u
+#define SHARED_LIN_END 0xC0000000u
+/* Shared memory handed out by address: physical maps (a frame buffer must
+ * be seen by every process) and the vendor API's shared blocks. Between
+ * the client range and this arena are the VxDs' High_Linear views of the
+ * VMs (vmm.c). The system DLLs sit at the top, from 0xBE000000. */
+#define SHARED_DYN_BASE SHARED_LIN_BASE
+#define SHARED_DYN_END 0xBE000000u
+static u32 shared_next = SHARED_DYN_BASE;
+
 
 struct ctx;
 typedef void (*done_fn)(struct regs *r, const struct regs *v, struct ctx *c);
@@ -300,10 +323,17 @@ static int is_default(u32 vec)
 
 /* ------------------------------------------------------------ cleanup */
 
+static void as_switch(u32 a);
+static void as_drop(u32 a);
+
 static void cleanup(void)
 {
     registry_client_gone();
     vm_owner_gone();                /* before its frame buffer mapping goes */
+    as_switch(0);
+    for (u32 a = 1; a < MAX_AS; a++)
+        if (as_tab[a].used)
+            as_drop(a);
     for (u32 i = 0; i < MAX_BLOCKS; i++) {
         if (!blocks[i].used)
             continue;
@@ -327,7 +357,8 @@ static void cleanup(void)
     memset(ldt, 0, sizeof ldt);
     nseg_cache = 0;
     depth = 0;
-    lin_next = CLIENT_LIN_BASE;
+    LIN_NEXT = CLIENT_LIN_BASE;
+    shared_next = SHARED_DYN_BASE;
     dpmi_active = 0;
 }
 
@@ -352,11 +383,13 @@ static int block_new(void)
     return -1;
 }
 
-/* The used block that overlaps [lin, lin + npages pages), or -1. */
+/* The used block that overlaps [lin, lin + npages pages), or -1. Private
+ * blocks of other address spaces do not count. */
 static int block_at(u32 lin, u32 npages)
 {
     for (int b = 0; b < MAX_BLOCKS; b++)
-        if (blocks[b].used && lin < blocks[b].lin + (blocks[b].npages + 1) * 4096 &&
+        if (blocks[b].used && (blocks[b].as == AS_SHARED || blocks[b].as == cur_as) &&
+            lin < blocks[b].lin + (blocks[b].npages + 1) * 4096 &&
             blocks[b].lin < lin + npages * 4096)
             return b;
     return -1;
@@ -364,35 +397,46 @@ static int block_at(u32 lin, u32 npages)
 
 /* Blocks at a fixed address (INT 31h/0504h): the client range, or the
  * 9x shared arena below the kernel (where KERNEL32 lives in Windows 98). */
-#define SHARED_LIN_BASE 0xB8000000u
-#define SHARED_LIN_END 0xC0000000u
+
+static u32 shared_take(u32 npages)
+{
+    int o;
+    while ((o = block_at(shared_next, npages + 1)) >= 0)
+        shared_next = blocks[o].lin + (blocks[o].npages + 1) * 4096;
+    if (shared_next + npages * 4096 > SHARED_DYN_END)
+        return 0;
+    u32 lin = shared_next;
+    shared_next += (npages + 1) * 4096;
+    return lin;
+}
 
 /* Next free client range of npages pages, with an unmapped guard page. */
 static u32 lin_take(u32 npages)
 {
     int o;
-    while ((o = block_at(lin_next, npages + 1)) >= 0)
-        lin_next = blocks[o].lin + (blocks[o].npages + 1) * 4096;
-    if (lin_next + npages * 4096 > CLIENT_LIN_END)
+    while ((o = block_at(LIN_NEXT, npages + 1)) >= 0)
+        LIN_NEXT = blocks[o].lin + (blocks[o].npages + 1) * 4096;
+    if (LIN_NEXT + npages * 4096 > CLIENT_LIN_END)
         return 0;
-    u32 lin = lin_next;
-    lin_next += (npages + 1) * 4096;
+    u32 lin = LIN_NEXT;
+    LIN_NEXT += (npages + 1) * 4096;
     return lin;
 }
 
+/* want: a fixed address, 0 for any private one, 1 for any shared one */
 static int mem_alloc_at(u32 size, u32 want, u32 *lin)
 {
     u32 npages = (size + 4095) / 4096;
     int b = block_new();
     if (b < 0 || !npages || npages + 64 > mm_free_frames())
         return 0;
-    if (want) {
+    if (want > 1) {
         if ((want & 0xFFF) ||
             !((want >= CLIENT_LIN_BASE && want + npages * 4096 <= CLIENT_LIN_END) ||
               (want >= SHARED_LIN_BASE && want + npages * 4096 <= SHARED_LIN_END)) ||
             block_at(want, npages) >= 0)
             return 0;
-    } else if (!(want = lin_take(npages)))
+    } else if (!(want = want ? shared_take(npages) : lin_take(npages)))
         return 0;
     for (u32 p = 0; p < npages; p++)
         mm_map_user(want + p * 4096, frame_alloc(), 1);
@@ -401,6 +445,7 @@ static int mem_alloc_at(u32 size, u32 want, u32 *lin)
     blocks[b].npages = npages;
     blocks[b].used = 1;
     blocks[b].phys_map = 0;
+    blocks[b].as = want >= CLIENT_LIN_END ? AS_SHARED : (u8)cur_as;
     *lin = want;
     return b + 1;
 }
@@ -417,7 +462,99 @@ static void mem_free(int b)
     blocks[b].used = 0;
 }
 
-static int handle_ok(u32 h) { return h >= 1 && h <= MAX_BLOCKS && blocks[h - 1].used; }
+static int handle_ok(u32 h)
+{
+    return h >= 1 && h <= MAX_BLOCKS && blocks[h - 1].used &&
+           (blocks[h - 1].as == AS_SHARED || blocks[h - 1].as == cur_as);
+}
+
+/* -------------------------------------------------------- address spaces */
+
+static void as_switch(u32 a)
+{
+    if (a == cur_as)
+        return;
+    mm_swap_pdes(as_tab[cur_as].pdes, as_tab[a].pdes, AS_PDE_FIRST, AS_PDE_N);
+    cur_as = a;
+}
+
+static u32 as_new(void)
+{
+    if (!as_tab[0].pdes)
+        as_tab[0].pdes = P2V(frame_alloc());
+    for (u32 a = 1; a < MAX_AS; a++)
+        if (!as_tab[a].used) {
+            as_tab[a].used = 1;
+            as_tab[a].lin_next = CLIENT_LIN_BASE;
+            as_tab[a].pdes = P2V(frame_alloc());    /* zeroed: nothing mapped */
+            return a;
+        }
+    return 0;
+}
+
+/* Frees address space a (not the current one) with its memory. */
+static void as_drop(u32 a)
+{
+    u32 keep = cur_as;
+    as_switch(a);
+    for (u32 i = 0; i < MAX_BLOCKS; i++) {
+        if (!blocks[i].used || blocks[i].as != a)
+            continue;
+        for (u32 p = 0; p < blocks[i].npages; p++) {
+            u32 f = mm_unmap(blocks[i].lin + p * 4096);
+            if (f && !blocks[i].phys_map)
+                frame_free(f);
+        }
+        blocks[i].used = 0;
+    }
+    as_switch(keep);
+    mm_free_pdes(as_tab[a].pdes, AS_PDE_N);
+    frame_free(V2P(as_tab[a].pdes));
+    as_tab[a].pdes = 0;
+    as_tab[a].used = 0;
+}
+
+/* Vendor API functions 300h and up (EAX), from KERNEL32:
+ *   300h  new address space: EAX = 0 and EBX = its id, or EAX = 8
+ *   301h  switch to address space EBX
+ *   302h  free address space EBX (not the current one)
+ *   303h  EBX = the current address space
+ *   304h  shared memory of EBX bytes: EBX = address, ESI = DPMI handle
+ *         (free it with INT 31h AX=0502h) */
+static void as_vendor_call(struct regs *r)
+{
+    u32 a = r->ebx;
+    switch (r->eax) {
+    case 0x300:
+        a = as_new();
+        r->eax = a ? 0 : 8;
+        r->ebx = a;
+        return;
+    case 0x301:
+        if (a >= MAX_AS || !as_tab[a].used) break;
+        as_switch(a);
+        r->eax = 0;
+        return;
+    case 0x302:
+        if (!a || a >= MAX_AS || !as_tab[a].used || a == cur_as) break;
+        as_drop(a);
+        r->eax = 0;
+        return;
+    case 0x303:
+        r->ebx = cur_as;
+        r->eax = 0;
+        return;
+    case 0x304: {
+        u32 lin, h = (u32)mem_alloc_at(a, 1, &lin);
+        if (!h) { r->eax = 8; return; }
+        r->ebx = lin;
+        r->esi = h;
+        r->eax = 0;
+        return;
+    }
+    }
+    r->eax = 87;
+}
 
 /* ------------------------------------------------- real-mode call struct */
 
@@ -729,7 +866,7 @@ static void int31(struct regs *r)
         poke32(p + 0x10, mm_free_frames());
         poke32(p + 0x14, freep);
         poke32(p + 0x18, mm_total_frames());
-        poke32(p + 0x1C, (CLIENT_LIN_END - lin_next) / 4096);
+        poke32(p + 0x1C, (CLIENT_LIN_END - LIN_NEXT) / 4096);
         break;
     }
     case 0x0501: {
@@ -740,7 +877,7 @@ static void int31(struct regs *r)
         break;
     }
     case 0x0504: {                  /* DPMI 1.0: allocate linear block, EBX = address or 0 */
-        u32 lin, h = (u32)mem_alloc_at(r->ecx, r->ebx, &lin);
+        u32 lin, h = r->ebx == 1 ? 0 : (u32)mem_alloc_at(r->ecx, r->ebx, &lin);
         if (!h) { err(r, r->ebx ? 0x8012 : 0x8013); break; }
         r->ebx = lin;
         r->esi = h;
@@ -774,12 +911,12 @@ static void int31(struct regs *r)
         u32 phys = PAIR(r->ebx, r->ecx), size = PAIR(r->esi, r->edi);
         u32 off = phys & 0xFFF, npages = (off + size + 4095) / 4096;
         int b = block_new();
-        u32 lin = b < 0 || !size ? 0 : lin_take(npages);
+        u32 lin = b < 0 || !size ? 0 : shared_take(npages);
         if (!lin) { err(r, 0x8021); break; }
         for (u32 p = 0; p < npages; p++)
             mm_map_user(lin + p * 4096, (phys & ~0xFFFu) + p * 4096, 1);
         blocks[b].lin = lin; blocks[b].size = size; blocks[b].npages = npages;
-        blocks[b].used = 1; blocks[b].phys_map = 1;
+        blocks[b].used = 1; blocks[b].phys_map = 1; blocks[b].as = AS_SHARED;
         v = lin + off;
         SET16(r->ebx, HI16(v)); SET16(r->ecx, v);
         break;
@@ -1012,7 +1149,10 @@ int dpmi_trap(struct regs *r)
                 return 1;
             }
             if (r->eip == STUB_VENDOR) {
-                registry_vendor_call(r);
+                if (r->eax >= 0x300 && r->eax < 0x400)
+                    as_vendor_call(r);
+                else
+                    registry_vendor_call(r);
                 r->eip += 2;            /* on to the RETF */
                 return 1;
             }

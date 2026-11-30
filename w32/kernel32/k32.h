@@ -63,23 +63,81 @@ char *strcpy_(char *d, const char *s);
 int vsnprintf_(char *buf, u32 size, const char *fmt, __builtin_va_list ap);
 
 /* modules (pe.c) */
+struct proc;
 struct module {
     struct module *next;
     u32 base, size, entry;
     int is_dll, refs;
+    int shared;         /* in the shared arena: one copy for all processes */
+    int users;          /* shared: processes that use it */
+    int attached;       /* DllMain(DLL_PROCESS_ATTACH) ran (and no detach since) */
     char path[128];
     const char *name;   /* in path */
 };
-extern struct module *modules, *exe_mod, *k32_mod;
+/* a process's own modules, then the shared ones (KERNEL32, USER32, ...) */
+extern struct module *shared_mods, *k32_mod;
+struct module *mod_first(void);
+struct module *mod_next(struct module *m);
+#define exe_mod (cur->exe)
 struct module *pe_load(const char *name, DWORD *err);
 u32 pe_export(struct module *m, const char *name, u32 ordinal);
 struct module *mod_by_base(u32 base);
 struct module *mod_by_name(const char *name);
+void pe_release_shared(struct proc *p);    /* p ends: detach DLLs nobody else uses */
+
+/* processes (proc.c). Everything in KERNEL32's image is shared by all
+ * processes (the image is in the shared arena); what belongs to one
+ * process is in its struct proc, cur is the running one. */
+#define MAX_PROCS 16
+#define TLS_SLOTS 64
+#define SHARED_ARENA 0xB8000000u    /* the kernel's shared arena: up to 0xC0000000 */
+
+/* Win9x-style TIB, as far as programs read it */
+struct teb {
+    void *seh;          /* 00 */
+    u32 stack_top;      /* 04 */
+    u32 stack_low;      /* 08 */
+    u32 r0[3];          /* 0C */
+    void *self;         /* 18 */
+    u32 r1[4];          /* 1C */
+    void **tls_array;   /* 2C (NT) */
+    u32 r2[64];
+};
+
+enum { P_FREE, P_RUN, P_DONE };
+struct proc {
+    u8 state;
+    u8 as_live;                 /* its address space still exists */
+    u16 fs;                     /* TEB selector */
+    u32 as, pid, esp, exit_code, refs, last_error;
+    HANDLE std_h[3];
+    void *heap;
+    struct module *mods, *exe;
+    struct module *uses[16];    /* shared DLLs it uses */
+    u32 nuses;
+    char *env;
+    char cmdline[300];
+    char path[MAX_PATH];
+    void *tls[TLS_SLOTS];
+    u8 tls_used[TLS_SLOTS];
+    struct teb teb __attribute__((aligned(16)));
+    u32 kstack[256];            /* first steps of a new process */
+};
+extern struct proc procs[MAX_PROCS], *cur;
+#define last_error (cur->last_error)
+#define SETERR(e) (last_error = (e))
+void proc_init(void);
+struct proc *proc_spawn(const char *path, const char *cmdline);   /* NULL: error set */
+void proc_exit(u32 code) __attribute__((noreturn));
+void proc_kill(struct proc *p, u32 code);
+void proc_release(struct proc *p);  /* a handle to it is closed */
+void *shared_alloc(u32 size, u32 *handle);
+void k32_yield(void);
+#define HEAP_SHARED_ 0x04000000u    /* HEAP_SHARED of Windows 9x */
 
 /* handles (api.c) */
 void k32_init_api(void);
-extern DWORD last_error;
-#define SETERR(e) (last_error = (e))
+void api_proc_end(struct proc *p);  /* its handles and memory regions */
 
 /* console handles (api.c) and the console (console.c) */
 int con_obj(HANDLE h);                      /* the console object, or -1 */
@@ -96,4 +154,5 @@ void con_exit(void);
 void k32_exit_to_dos(u32 code) __attribute__((noreturn));
 u32 k32_call_on_stack(u32 fn, u32 sp);
 u32 k32_run_exe(struct module *m);      /* api.c: TEB, stack, entry point */
+void k32_switch(u32 *save_esp, u32 esp, u32 as);    /* proc.c */
 #endif

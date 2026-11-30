@@ -9,6 +9,7 @@
 
 static int testmode;
 static HANDLE out;
+static volatile int marker;     /* each process has its own copy */
 
 static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
 
@@ -39,6 +40,25 @@ void __stdcall start(void)
     for (const char *p = cmd; *p; p++)
         if (p[0] == '/' && (p[1] | 0x20) == 't')
             testmode = 1;
+    int child = 0;
+    for (const char *p = cmd; *p; p++)
+        if (p[0] == '/' && (p[1] | 0x20) == 'c' && p[2] >= '0' && p[2] <= '9')
+            child = p[2] - '0' + 1;
+    if (child) {
+        /* a child process: its own image at the same base, its own data */
+        char m[] = "W32TEST: child 0 running\r\n";
+        m[15] = (char)('0' + child - 1);
+        say(m);
+        int bad = marker != 0 || GetModuleHandleA(NULL) != (HMODULE)0x400000;
+        marker = child;
+        char *h = HeapAlloc(GetProcessHeap(), 0, 5000);
+        if (!h)
+            bad = 1;
+        Sleep(30);                  /* the parent and the other child run */
+        if (marker != child)
+            bad = 1;
+        ExitProcess(bad ? 99 : 40 + (UINT)child);
+    }
     say("W32TEST: Win32 console program running\r\n");
     if (!out || out == INVALID_HANDLE_VALUE)
         fail(1, "GetStdHandle");
@@ -128,6 +148,33 @@ void __stdcall start(void)
     __asm__ volatile("movl %%fs:0x18, %0\n movl %%fs:0, %1" : "=r"(self), "=r"(seh));
     if (!self || seh != 0xFFFFFFFF)
         fail(22, "TIB at FS");
+
+    /* processes: two children of this program run beside each other */
+    marker = 77;
+    STARTUPINFOA si = { sizeof si };
+    PROCESS_INFORMATION pi[2];
+    char line[2][32] = { "W32TEST.EXE /C1", "W32TEST.EXE /C2" };
+    if (testmode)
+        line[0][15] = line[1][15] = ' ', line[0][16] = line[1][16] = '/', line[0][17] = line[1][17] = 'T';
+    for (int i = 0; i < 2; i++)
+        if (!CreateProcessA(NULL, line[i], NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi[i]))
+            fail(23, "CreateProcessA of a Win32 program");
+    DWORD code = 0;
+    if (!GetExitCodeProcess(pi[0].hProcess, &code) || code != STILL_ACTIVE ||
+        WaitForSingleObject(pi[0].hProcess, 0) != WAIT_TIMEOUT)
+        fail(24, "a new process is not running");
+    if (pi[0].dwProcessId == pi[1].dwProcessId || pi[0].dwProcessId == GetCurrentProcessId())
+        fail(25, "process ids");
+    for (int i = 0; i < 2; i++) {
+        if (WaitForSingleObject(pi[i].hProcess, INFINITE) != WAIT_OBJECT_0)
+            fail(26, "WaitForSingleObject on a process");
+        if (!GetExitCodeProcess(pi[i].hProcess, &code) || code != 42 + (DWORD)i)
+            fail(27, "a child's exit code (99: it saw our memory)");
+        CloseHandle(pi[i].hThread);
+        CloseHandle(pi[i].hProcess);
+    }
+    if (marker != 77)
+        fail(28, "a child changed our memory");
 
     say("W32TEST: PASS\r\n");
     ExitProcess(0);

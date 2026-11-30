@@ -3,7 +3,8 @@
  * (checked pixel by pixel), DIB sections and StretchDIBits, posted and
  * sent messages, timers, the shell hook, scroll bars, the EDIT, BUTTON
  * and LISTBOX controls, MessageBox closed by a timer pressing Enter, and
- * menus (a menu bar, popups, the keyboard, templates, the system menu).
+ * menus (a menu bar, popups, the keyboard, templates, the system menu),
+ * and a second GUITEST as a child process (/P) with a window of its own.
  * Built with -nostdlib: imports only KERNEL32, USER32 and GDI32.
  * Prints "GUITEST: PASS" to the QEMU debug console (port E9h) and, at the
  * end, to standard output; the exit code is the failed check, 0 = pass.
@@ -274,8 +275,126 @@ static INT_PTR CALLBACK modeless_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     return m == WM_INITDIALOG;
 }
 
+/* ---- the child process (GUITEST /P) and its peer window in the parent */
+
+static int child_painted;
+static LRESULT CALLBACK child_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    switch (m) {
+    case WM_USER + 5:
+        return (LRESULT)(wp * 2 + (WPARAM)lp);
+    case WM_USER + 6:                   /* a send back to the parent, inside a send */
+        return SendMessageA((HWND)wp, WM_USER + 7, 0, 0) + 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT r;
+        GetClientRect(h, &r);
+        HBRUSH b = CreateSolidBrush(RGB(255, 0, 0));
+        FillRect(dc, &r, b);
+        DeleteObject(b);
+        EndPaint(h, &ps);
+        child_painted = 1;
+        return 0;
+    }
+    case WM_DESTROY:
+        PostQuitMessage(5);
+        return 0;
+    }
+    return DefWindowProcA(h, m, wp, lp);
+}
+
+static void child_main(HINSTANCE inst)
+{
+    /* the parent has a class of this name too: classes are per process */
+    WNDCLASSA wc = { 0, child_proc, 0, 0, inst, NULL, LoadCursorA(NULL, (LPCSTR)IDC_ARROW),
+                     (HBRUSH)(COLOR_WINDOW + 1), NULL, "GuiTest" };
+    if (!RegisterClassA(&wc))
+        ExitProcess(90);
+    if (!CreateWindowExA(0, "GuiTest", "GUITEST child", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                         200, 60, 160, 120, NULL, NULL, inst, NULL))
+        ExitProcess(91);
+    MSG m;
+    while (GetMessageA(&m, NULL, 0, 0)) {
+        TranslateMessage(&m);
+        DispatchMessageA(&m);
+    }
+    ExitProcess(child_painted ? (UINT)m.wParam + 40 : 92);
+}
+
+static LRESULT CALLBACK peer_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_USER + 7)
+        return 98;
+    return DefWindowProcA(h, m, wp, lp);
+}
+
+static void test_processes(HINSTANCE inst)
+{
+    WNDCLASSA pc = { 0, peer_proc, 0, 0, inst, NULL, NULL, NULL, NULL, "GuiTestPeer" };
+    RegisterClassA(&pc);
+    HWND peer = CreateWindowExA(0, "GuiTestPeer", "peer", WS_POPUP, 0, 0, 10, 10, NULL, NULL, inst, NULL);
+    char line[] = "GUITEST.EXE /P";
+    STARTUPINFOA si = { sizeof si };
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        fail(64, "CreateProcessA of a Win32 GUI program");
+    HWND cw = NULL;
+    for (int i = 0; i < 300 && !cw; i++) {
+        pump();
+        Sleep(10);
+        cw = FindWindowA("GuiTest", "GUITEST child");
+    }
+    if (!cw) {
+        DWORD code = 0;
+        char b[64];
+        GetExitCodeProcess(pi.hProcess, &code);
+        wsprintfA(b, "the child's window did not appear (child: %d)", (int)code);
+        fail(64, b);
+    }
+    DWORD cpid = 0;
+    GetWindowThreadProcessId(cw, &cpid);
+    if (cpid != pi.dwProcessId || cpid == GetCurrentProcessId())
+        fail(65, "GetWindowThreadProcessId");
+    if (SendMessageA(cw, WM_USER + 5, 20, 2) != 42)
+        fail(66, "SendMessage to another process");
+    char t[32];
+    if (!SetWindowTextA(cw, "renamed") || SendMessageA(cw, WM_GETTEXT, sizeof t, (LPARAM)t) != 7 ||
+        !same(t, "renamed") || GetWindowTextA(cw, t, sizeof t) != 7)
+        fail(67, "WM_SETTEXT/WM_GETTEXT between processes");
+    if (SendMessageA(cw, WM_USER + 6, (WPARAM)peer, 0) != 99)
+        fail(68, "a send back from the other process");
+    for (int i = 0; i < 20; i++) {
+        pump();
+        Sleep(10);
+    }
+    RECT r;
+    GetClientRect(cw, &r);
+    POINT c = { r.right / 2, r.bottom / 2 };
+    ClientToScreen(cw, &c);
+    HDC sdc = GetDC(NULL);
+    check_pixel(69, sdc, c.x, c.y, RGB(255, 0, 0), "the child's painting");
+    ReleaseDC(NULL, sdc);
+    PostMessageA(cw, WM_CLOSE, 0, 0);
+    DWORD code = 0;
+    for (int i = 0; i < 300 && WaitForSingleObject(pi.hProcess, 0) == WAIT_TIMEOUT; i++)
+        pump();
+    if (!GetExitCodeProcess(pi.hProcess, &code) || code != 45 || IsWindow(cw)) {
+        char b[64];
+        wsprintfA(b, "the child's end: exit code %d", (int)code);
+        fail(70, b);
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    DestroyWindow(peer);
+    pump();
+}
+
 void __stdcall start(void)
 {
+    for (const char *c = GetCommandLineA(); *c; c++)
+        if (c[0] == '/' && (c[1] | 0x20) == 'p')
+            child_main(GetModuleHandleA(NULL));
     note("Win32 GUI program running");
     HINSTANCE inst = GetModuleHandleA(NULL);
     int testmode = 0;
@@ -587,6 +706,7 @@ void __stdcall start(void)
     if (DialogBoxParamA(inst, MAKEINTRESOURCEA(99), w, tmpl_proc, 0) != -1)
         fail(63, "a missing dialog");
     pump();
+    test_processes(inst);
 
     /* the end: destroy and quit */
     int destroyed = got_destroy;

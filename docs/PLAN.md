@@ -196,7 +196,7 @@ drivers and games can be used as compatibility tests early.
       (INT 33h) with a software cursor, moving and sizing, scroll bars,
       caret, BUTTON/STATIC/EDIT/LISTBOX/SCROLLBAR, the dialog keyboard
       interface, MessageBox, the shell hook for a taskbar. `GUITEST.EXE`
-      (63 checks, pixels included) runs in CI; without /T it leaves a demo
+      (70 checks, pixels included) runs in CI; without /T it leaves a demo
       window open.
 - [x] Menus: menu bars in the frame, popups (TrackPopupMenu), the system
       menu (Alt+Space), F10 and Alt+letter, arrows, Enter, Esc, mnemonics,
@@ -235,8 +235,29 @@ drivers and games can be used as compatibility tests early.
       window through all of that in CI
 - [ ] A more compact registry tree (a full Windows 98 SYSTEM.DAT of 1 MB
       takes about as much heap); right-click menus and type-ahead in REGEDIT
-- [ ] COMBOBOX; then several programs at once (processes and
-      threads), SEH and exceptions, running a PE directly from the DOS prompt
+- [x] Several programs at once: Win32 processes. The DPMI host gives the
+      client several address spaces for its range 400000h-0B0000000h
+      (vendor API 300h-304h: new, switch, free, query, shared memory), so
+      every program gets its image base. The system DLLs live in the shared
+      arena (0B8000000h-0C0000000h) once for all and allocate from a shared
+      heap (`W98RW_SharedHeap`, HEAP_SHARED); a process's own state is its
+      `struct proc` in KERNEL32 (`w32/kernel32/proc.c`). Scheduling is
+      cooperative, as for Win16 tasks: a process gives the CPU away in
+      GetMessage, PeekMessage, Sleep and WaitForSingleObject.
+      `CreateProcessA` starts Win32 children; WaitForSingleObject,
+      GetExitCodeProcess and TerminateProcess work on them. USER32 keeps
+      each process's messages, paints, timers and classes apart; a
+      SendMessage to another process's window goes through its queue with
+      the usual pointer parameters copied (text, WINDOWPOS, MINMAXINFO,
+      NCCALCSIZE, STYLESTRUCT, COPYDATA); the clipboard holds copies in the
+      shared heap; when a process ends its windows are destroyed and a
+      shared DLL nobody uses any more is detached (GDI32 gives the screen
+      back). W32TEST runs two children, GUITEST a child with a window
+      (cross-process messages, painting, WM_CLOSE), SHELL /T starts one
+      from the taskbar. To do: threads, a fault ends only the process at
+      fault (now the whole client), per-process current directory
+- [ ] COMBOBOX; threads, SEH and exceptions, running a PE directly from
+      the DOS prompt
 - [ ] DeviceIoControl to VxDs (W32_DEVICEIOCONTROL), then DirectDraw/
       DirectSound on the Windows 98 VxDs
 - [x] Control panel `CONTROL.EXE` (`tools/control/`): pages Display (modes
@@ -262,14 +283,15 @@ drivers and games can be used as compatibility tests early.
       clock wakes once a minute. Window classes `Progman` and `Shell_TrayWnd`
       as in Windows 95/98. Runs on our USER32; the interactive floppy ends
       in it, and `SHELL /T` in CI checks task buttons, Ctrl+Esc and the Start
-      menu, the work area and starting a DOS program
+      menu, the work area, starting a DOS program and a Win32 program (its
+      task button, activation from it, WM_CLOSE)
 - [x] KERNEL32 `CreateProcessA`/`WinExec`, first version: synchronous.
       DOS programs (.COM, MZ .EXE, .BAT through COMSPEC) run with INT 21h
       4B00h with our DOS environment segment (the PSP holds a DPMI selector);
       the screen goes to text mode and USER32 restores it afterwards. The
       process handle is signalled at once (`WaitForSingleObject`,
-      `GetExitCodeProcess` from 4D00h). Win32 children (`pe_child`) wait for
-      real processes
+      `GetExitCodeProcess` from 4D00h). Win32 children are processes of
+      their own (see Win32 above)
 - [x] FreeCOM as a secondary shell (COMMAND /C, a new DOS VM) crashed
       with "Invalid Opcode": the build used FreeCOM's debug build, whose
       stack gets corrupted there; `scripts/freedos.sh` now takes the
@@ -295,4 +317,4 @@ drivers and games can be used as compatibility tests early.
       command line, file types in FM.INI or the registry. 28 KiB, imports
       only KERNEL32/USER32/GDI32. Runs on win98rw (`W32RUN FM` on the
       interactive floppy): browsing, copy and new folder checked in QEMU.
-      Running programs waits for CreateProcessA (a stub until processes)
+      Runs programs with CreateProcessA: Win32 ones as processes of their own

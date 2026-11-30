@@ -655,7 +655,7 @@ EXPORT BOOL WINAPI EmptyClipboard(void)
 {
     for (int i = 0; i < 16; i++)
         if (clip[i].fmt) {
-            GlobalFree(clip[i].h);
+            mem_free(clip[i].h);
             clip[i].fmt = 0;
         }
     return TRUE;
@@ -668,11 +668,22 @@ EXPORT HANDLE WINAPI SetClipboardData(UINT f, HANDLE h)
             k = i;
     if (k < 0)
         return NULL;
-    if (clip[k].fmt == f && clip[k].h != h)
-        GlobalFree(clip[k].h);
+    /* the data goes to the shared heap: every process reads it */
+    HANDLE c = NULL;
+    if (h) {
+        SIZE_T n = GlobalSize(h);
+        c = mem_alloc((unsigned)n);
+        if (!c)
+            return NULL;
+        memcpy(c, GlobalLock(h), (unsigned)n);
+        GlobalUnlock(h);
+        GlobalFree(h);
+    }
+    if (clip[k].fmt == f && clip[k].h)
+        mem_free(clip[k].h);
     clip[k].fmt = f;
-    clip[k].h = h;
-    return h;
+    clip[k].h = c;
+    return c;
 }
 EXPORT HANDLE WINAPI GetClipboardData(UINT f)
 {

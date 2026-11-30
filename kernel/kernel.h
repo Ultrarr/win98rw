@@ -75,6 +75,8 @@ u32 mm_unmap(uptr lin);                     /* returns the frame, or 0 */
 /* mm.c: kernel mappings for VxDs */
 void mm_map_pt(uptr lin, u32 pt);           /* a 4 MiB alias of a page table (0: unmap) */
 u32 mm_map_device(u32 phys, u32 len);       /* memory-mapped I/O; 0 if no room */
+void mm_swap_pdes(u32 *save, const u32 *load, u32 first, u32 n);
+void mm_free_pdes(u32 *pdes, u32 n);
 u32 mm_lin2phys(uptr lin);                  /* 0xFFFFFFFF if not mapped */
 
 /* heap.c */
