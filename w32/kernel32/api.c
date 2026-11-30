@@ -13,15 +13,13 @@ void pe_init_self(void);
 #define std_h (cur->std_h)
 #define proc_heap (cur->heap)
 #define env_block (cur->env)
-#define tls (cur->tls)
-#define tls_used (cur->tls_used)
 int k32_trace_on(void);
 
 /* -------------------------------------------------------------- handles */
 
 #define MAX_HANDLES 256
 #define MAX_REGIONS 512
-enum { H_FREE, H_FILE, H_FIND, H_PROC, H_CON };
+
 /* One table for all processes (they share W32RUN's PSP, so DOS file
  * handles are common too); owner: the process that made it, which closes
  * it when it ends. dos: DOS file handle (H_CON: the console object;
@@ -29,7 +27,7 @@ enum { H_FREE, H_FILE, H_FIND, H_PROC, H_CON };
  * child); code: a DOS child's exit code */
 static struct hobj { u8 type, owner; u16 dos; u32 code; } handles[MAX_HANDLES];
 
-static HANDLE h_new(u8 type, u16 dos_h)
+HANDLE h_new(u8 type, u16 dos_h)
 {
     for (u32 i = 4; i < MAX_HANDLES; i++)
         if (handles[i].type == H_FREE) {
@@ -57,6 +55,40 @@ void api_proc_end(struct proc *p)
             else
                 CloseHandle((HANDLE)(i * 4));
         }
+}
+
+/* the reference of handle h of type type (0 when it is none), or -1 */
+int h_ref(HANDLE h, u8 type)
+{
+    u32 i = (u32)h / 4;
+    if ((u32)h & 3 || i >= MAX_HANDLES || handles[i].type != type)
+        return -1;
+    return handles[i].dos;
+}
+
+/* DuplicateHandle: the same object, for process owner */
+HANDLE h_dup(HANDLE h, struct proc *owner)
+{
+    u32 i = (u32)h / 4;
+    if ((u32)h & 3 || i >= MAX_HANDLES || handles[i].type == H_FREE || handles[i].type == H_FIND)
+        return NULL;
+    HANDLE n = h_new(handles[i].type, handles[i].dos);
+    if (n == INVALID_HANDLE_VALUE)
+        return NULL;
+    struct hobj *o = &handles[(u32)n / 4];
+    o->code = handles[i].code;
+    o->owner = (u8)(owner - procs);
+    if (o->type == H_FILE && o->dos > 2) {     /* a DOS handle of its own (INT 21h/45h) */
+        struct rm r = { 0 };
+        r.eax = 0x4500; r.ebx = o->dos;
+        if (!dos(&r))
+            o->dos = (u16)r.eax;
+    }
+    if (o->type == H_PROC && o->dos)
+        procs[o->dos - 1].refs++;
+    if (o->type >= H_THREAD)
+        obj_addref(o->type, o->dos);
+    return n;
 }
 
 static struct hobj *h_get(HANDLE h, u8 type)
@@ -183,6 +215,12 @@ EXPORT BOOL WINAPI CloseHandle(HANDLE h)
             proc_release(&procs[handles[i].dos - 1]);
         return TRUE;
     }
+    if (!((u32)h & 3) && i < MAX_HANDLES && handles[i].type >= H_THREAD) {
+        u8 t = handles[i].type;
+        handles[i].type = H_FREE;
+        obj_release(t, handles[i].dos);
+        return TRUE;
+    }
     struct hobj *o = h_get(h, H_FILE);
     if (!o)
         return FALSE;
@@ -284,11 +322,11 @@ EXPORT DWORD WINAPI SetFilePointer(HANDLE h, LONG dist, PLONG high, DWORD how)
 
 EXPORT DWORD WINAPI GetFileSize(HANDLE h, LPDWORD high)
 {
-    DWORD cur = SetFilePointer(h, 0, NULL, FILE_CURRENT);
-    if (cur == INVALID_SET_FILE_POINTER)
-        return cur;
+    DWORD pos = SetFilePointer(h, 0, NULL, FILE_CURRENT);
+    if (pos == INVALID_SET_FILE_POINTER)
+        return pos;
     DWORD end = SetFilePointer(h, 0, NULL, FILE_END);
-    SetFilePointer(h, (LONG)cur, NULL, FILE_BEGIN);
+    SetFilePointer(h, (LONG)pos, NULL, FILE_BEGIN);
     if (high)
         *high = 0;
     return end;
@@ -947,7 +985,7 @@ EXPORT DECLSPEC_NORETURN VOID WINAPI ExitProcess(UINT code)
     k32_exit_to_dos(code & 0xFF);
 }
 
-static struct proc *proc_of(HANDLE h)
+struct proc *proc_of(HANDLE h)
 {
     u32 i = (u32)h / 4;
     if ((u32)h & 3 || i >= MAX_HANDLES || handles[i].type != H_PROC || !handles[i].dos)
@@ -969,9 +1007,9 @@ EXPORT BOOL WINAPI TerminateProcess(HANDLE p, UINT code)
 }
 
 EXPORT HANDLE WINAPI GetCurrentProcess(void) { return (HANDLE)0x7FFFFFFF; }
-EXPORT HANDLE WINAPI GetCurrentThread(void) { return (HANDLE)0x7FFFFFFE; }
+
 EXPORT DWORD WINAPI GetCurrentProcessId(void) { return cur->pid; }
-EXPORT DWORD WINAPI GetCurrentThreadId(void) { return cur->pid + 1; }
+
 
 EXPORT BOOL WINAPI GetExitCodeProcess(HANDLE p, LPDWORD c)
 {
@@ -1106,7 +1144,7 @@ EXPORT BOOL WINAPI SetEnvironmentVariableA(LPCSTR name, LPCSTR val)
 
 EXPORT DWORD WINAPI GetLastError(void) { return last_error; }
 EXPORT VOID WINAPI SetLastError(DWORD e) { last_error = e; }
-EXPORT UINT WINAPI SetErrorMode(UINT m) { static UINT cur; UINT o = cur; cur = m; return o; }
+EXPORT UINT WINAPI SetErrorMode(UINT m) { static UINT mode; UINT o = mode; mode = m; return o; }
 
 EXPORT DWORD WINAPI GetVersion(void) { return 0xC0000A04; }   /* 4.10, Windows 9x */
 
@@ -1136,15 +1174,6 @@ EXPORT DWORD WINAPI GetTickCount(void) { return (DWORD)((u64)ticks() * 54925 / 1
 EXPORT BOOL WINAPI QueryPerformanceFrequency(LARGE_INTEGER *f) { f->QuadPart = 1000; return TRUE; }
 EXPORT BOOL WINAPI QueryPerformanceCounter(LARGE_INTEGER *c) { c->QuadPart = GetTickCount(); return TRUE; }
 
-EXPORT VOID WINAPI Sleep(DWORD ms)
-{
-    DWORD end = GetTickCount() + ms;
-    do
-        k32_yield();
-    while ((int)(end - GetTickCount()) > 0);
-}
-
-EXPORT DWORD WINAPI SleepEx(DWORD ms, BOOL a) { (void)a; Sleep(ms); return 0; }
 
 static void dos_time(LPSYSTEMTIME t)
 {
@@ -1507,23 +1536,6 @@ EXPORT UINT WINAPI WinExec(LPCSTR cmd, UINT show)
     return 33;
 }
 
-/* Processes (signalled once they end); other processes run meanwhile */
-EXPORT DWORD WINAPI WaitForSingleObject(HANDLE h, DWORD ms)
-{
-    u32 i = (u32)h / 4;
-    if ((u32)h & 3 || i >= MAX_HANDLES || handles[i].type != H_PROC) {
-        SETERR(ERROR_INVALID_HANDLE);
-        return WAIT_FAILED;
-    }
-    struct proc *p = proc_of(h);
-    DWORD end = GetTickCount() + ms;
-    while (p && p->state == P_RUN) {
-        if (ms != INFINITE && (int)(GetTickCount() - end) >= 0)
-            return WAIT_TIMEOUT;
-        k32_yield();
-    }
-    return WAIT_OBJECT_0;
-}
 
 EXPORT VOID WINAPI GetSystemTimeAsFileTime(LPFILETIME ft)
 {
@@ -1582,9 +1594,9 @@ EXPORT BOOL WINAPI IsProcessorFeaturePresent(DWORD f) { (void)f; return FALSE; }
 
 EXPORT LPTOP_LEVEL_EXCEPTION_FILTER WINAPI SetUnhandledExceptionFilter(LPTOP_LEVEL_EXCEPTION_FILTER f)
 {
-    static LPTOP_LEVEL_EXCEPTION_FILTER cur;
-    LPTOP_LEVEL_EXCEPTION_FILTER o = cur;
-    cur = f;
+    static LPTOP_LEVEL_EXCEPTION_FILTER filter;
+    LPTOP_LEVEL_EXCEPTION_FILTER o = filter;
+    filter = f;
     return o;
 }
 
@@ -1598,31 +1610,7 @@ EXPORT VOID WINAPI RaiseException(DWORD code, DWORD flags, DWORD n, const ULONG_
     proc_exit(255);
 }
 
-/* ------------------------------------------------ threads, TLS, sync */
-
-
-EXPORT DWORD WINAPI TlsAlloc(void)
-{
-    for (u32 i = 0; i < TLS_SLOTS; i++)
-        if (!tls_used[i]) {
-            tls_used[i] = 1;
-            tls[i] = NULL;
-            return i;
-        }
-    return TLS_OUT_OF_INDEXES;
-}
-
-EXPORT BOOL WINAPI TlsFree(DWORD i) { if (i >= TLS_SLOTS) return FALSE; tls_used[i] = 0; return TRUE; }
-EXPORT LPVOID WINAPI TlsGetValue(DWORD i) { SETERR(0); return i < TLS_SLOTS ? tls[i] : NULL; }
-EXPORT BOOL WINAPI TlsSetValue(DWORD i, LPVOID v) { if (i >= TLS_SLOTS) return FALSE; tls[i] = v; return TRUE; }
-
-/* one thread: critical sections only count */
-EXPORT VOID WINAPI InitializeCriticalSection(LPCRITICAL_SECTION cs) { memset(cs, 0, sizeof *cs); cs->LockCount = -1; }
-EXPORT BOOL WINAPI InitializeCriticalSectionAndSpinCount(LPCRITICAL_SECTION cs, DWORD n) { (void)n; InitializeCriticalSection(cs); return TRUE; }
-EXPORT VOID WINAPI DeleteCriticalSection(LPCRITICAL_SECTION cs) { (void)cs; }
-EXPORT VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION cs) { cs->LockCount++; cs->RecursionCount++; }
-EXPORT VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION cs) { cs->LockCount--; cs->RecursionCount--; }
-EXPORT BOOL WINAPI TryEnterCriticalSection(LPCRITICAL_SECTION cs) { EnterCriticalSection(cs); return TRUE; }
+/* threads, TLS, synchronisation: thread.c */
 
 /* ----------------------------------------------------- process start */
 
@@ -1664,17 +1652,10 @@ u32 k32_run_exe(struct module *m)
     u32 h, st = dpmi_alloc(0, ss, &h);
     if (!st)
         return 252;
-    struct teb *t = &cur->teb;
+    struct teb *t = &k32_self()->teb;
     t->seh = (void *)-1;
     t->stack_top = st + ss;
     t->stack_low = st;
-    t->self = t;
-    t->tls_array = tls;
-    u16 fs = dpmi_sel((u32)t, sizeof *t - 1, 0x40F2);
-    if (!fs)
-        return 252;
-    cur->fs = fs;
-    __asm__ volatile("mov %0, %%fs" :: "r"((u32)fs));
     dbg("k32: starting %s at %x, stack %x\n", m->name, m->entry, st + ss);
     u32 code = k32_call_on_stack(m->entry, st + ss - 16);
     ExitProcess(code);

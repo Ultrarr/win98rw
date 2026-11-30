@@ -553,6 +553,8 @@ int vm_int16(struct regs *r)
 
 void vm_irq0(struct regs *r)
 {
+    if (vm_cur == dpmi_vm)
+        dpmi_preempt(r);            /* threads of the DPMI client */
     struct vm *v = vm_cur;
     vtd_ms();                       /* keeps the system clock going */
     /* Every VM's timer runs in real time, as with VTD in 9x: a VM that is
@@ -666,6 +668,26 @@ int vm_nm(struct regs *r)
         fpu_owner = v;
     }
     return 1;
+}
+
+/* Threads of a DPMI client (dpmi.c): the running VM's FPU state goes to
+ * save, load becomes its state; the FPU follows on first use as after a
+ * VM switch. */
+void vm_fpu_switch(u8 *save, u8 *save_valid, const u8 *load, u8 load_valid)
+{
+    struct vm *v = vm_cur;
+    if (!fpu_present)
+        return;
+    if (fpu_owner == v) {
+        __asm__ volatile("clts\n fnsave %0" : "=m"(v->fpu));
+        v->fpu_valid = 1;
+        fpu_owner = NULL;
+    }
+    memcpy(save, v->fpu, sizeof v->fpu);
+    *save_valid = v->fpu_valid;
+    memcpy(v->fpu, load, sizeof v->fpu);
+    v->fpu_valid = load_valid;
+    write_cr0(read_cr0() | 8);
 }
 
 /* ------------------------------------------------- screen focus (VDD) */

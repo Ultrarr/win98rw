@@ -4,7 +4,8 @@
  * sent messages, timers, the shell hook, scroll bars, the EDIT, BUTTON
  * and LISTBOX controls, MessageBox closed by a timer pressing Enter, and
  * menus (a menu bar, popups, the keyboard, templates, the system menu),
- * and a second GUITEST as a child process (/P) with a window of its own.
+ * a second GUITEST as a child process (/P) with a window of its own, and
+ * a second thread with a window and a message loop.
  * Built with -nostdlib: imports only KERNEL32, USER32 and GDI32.
  * Prints "GUITEST: PASS" to the QEMU debug console (port E9h) and, at the
  * end, to standard output; the exit code is the failed check, 0 = pass.
@@ -390,6 +391,58 @@ static void test_processes(HINSTANCE inst)
     pump();
 }
 
+/* a second thread of this process with a window and a message loop */
+static HANDLE thr_ready;
+static volatile int thr_got_post;
+
+static LRESULT CALLBACK thr_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_USER + 8)
+        return (LRESULT)GetCurrentThreadId();   /* runs in the window's thread */
+    return DefWindowProcA(h, m, wp, lp);
+}
+
+static DWORD WINAPI thr_main(LPVOID inst)
+{
+    WNDCLASSA wc = { 0, thr_proc, 0, 0, (HINSTANCE)inst, NULL, NULL, NULL, NULL, "GuiTestThread" };
+    RegisterClassA(&wc);
+    CreateWindowExA(0, "GuiTestThread", "thread", WS_POPUP, 0, 0, 10, 10, NULL, NULL, (HINSTANCE)inst, NULL);
+    SetEvent(thr_ready);
+    MSG m;
+    while (GetMessageA(&m, NULL, 0, 0)) {
+        if (!m.hwnd && m.message == WM_USER + 9)
+            thr_got_post = 1;
+        DispatchMessageA(&m);
+    }
+    return (DWORD)m.wParam;         /* its window goes with it */
+}
+
+static void test_threads(HINSTANCE inst, HWND mine)
+{
+    thr_ready = CreateEventA(NULL, TRUE, FALSE, NULL);
+    DWORD tid = 0, code = 0;
+    HANDLE th = CreateThread(NULL, 0, thr_main, inst, 0, &tid);
+    DWORD r;
+    while ((r = MsgWaitForMultipleObjects(1, &thr_ready, FALSE, 5000, QS_ALLINPUT)) == WAIT_OBJECT_0 + 1)
+        pump();
+    HWND tw = FindWindowA("GuiTestThread", "thread");
+    DWORD pid = 0;
+    if (!th || r != WAIT_OBJECT_0 || !tw || GetWindowThreadProcessId(tw, &pid) != tid ||
+        pid != GetCurrentProcessId() || GetWindowThreadProcessId(mine, NULL) == tid)
+        fail(71, "a window of another thread (MsgWaitForMultipleObjects, GetWindowThreadProcessId)");
+    if ((DWORD)SendMessageA(tw, WM_USER + 8, 0, 0) != tid)
+        fail(72, "SendMessage to a window of another thread");
+    if (!PostThreadMessageA(tid, WM_USER + 9, 0, 0) || !PostThreadMessageA(tid, WM_QUIT, 6, 0))
+        fail(73, "PostThreadMessageA");
+    if (WaitForSingleObject(th, 5000) != WAIT_OBJECT_0 || !GetExitCodeThread(th, &code) || code != 6 ||
+        !thr_got_post)
+        fail(73, "a thread's message loop");
+    if (IsWindow(tw) || !IsWindow(mine))
+        fail(74, "the windows of a thread that ended");
+    CloseHandle(th);
+    CloseHandle(thr_ready);
+}
+
 void __stdcall start(void)
 {
     for (const char *c = GetCommandLineA(); *c; c++)
@@ -707,6 +760,7 @@ void __stdcall start(void)
         fail(63, "a missing dialog");
     pump();
     test_processes(inst);
+    test_threads(inst, w);
 
     /* the end: destroy and quit */
     int destroyed = got_destroy;
