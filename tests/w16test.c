@@ -189,6 +189,45 @@ void __stdcall start(void)
     /* DISPLAYINFO: size, flags, devnode (2 words), name (8), x, y, dpi, planes/bpp */
     if (dinfo[0] < 50 || dinfo[12] == 0 || dinfo[13] == 0 || (dinfo[15] >> 8) == 0)
         fail(13, "VDD_GET_DISPLAY_CONFIG", dinfo[12] | (u32)dinfo[13] << 16);
+    /* the built-in DIB engine on a 16x8 32 bpp bottom-up memory DIB:
+     * CreateDIBPDevice, ColorInfo, RealizeObject (brush), Output
+     * (rectangle), BitBlt (SRCCOPY within the surface) */
+    u16 dib = W16_LoadModule("DIBENG");
+    if (!dib)
+        fail(14, "DIBENG not loaded", 0);
+    static u32 bmi[10] = { 40, 16, 8, 0x00200001, 0 };
+    static u32 bits[16 * 8], phys;
+    static unsigned char de[0x30], logbr[8] = { 0, 0, 0xFF, 0, 0, 0 }, pbr[512];
+    static short rect[4] = { 2, 1, 6, 4 }, dm[16] = { 13 };
+    u32 pb = W16_MapLS(bmi, sizeof bmi), pd = W16_MapLS(de, sizeof de);
+    u32 pbits = W16_MapLS(bits, sizeof bits);
+    u16 c[7] = { (u16)(pb >> 16), (u16)pb, (u16)(pd >> 16), (u16)pd, (u16)(pbits >> 16), (u16)pbits, 0 };
+    r = W16_CallProc(W16_GetProcAddress(dib, "CreateDIBPDevice"), c, 7, 0);
+    if (r != 0x30 || de[0] != 0x50 || de[1] != 0x52)
+        fail(15, "CreateDIBPDevice", r);
+    u32 pp = W16_MapLS(&phys, 4);
+    u16 ci[6] = { (u16)(pd >> 16), (u16)pd, 0, 0xFF, (u16)(pp >> 16), (u16)pp };
+    r = W16_CallProc(W16_GetProcAddress(dib, (const char *)2), ci, 6, 0);
+    if ((r & 0xFFFFFF) != 0xFF || phys != 0xFF0000)
+        fail(16, "DIB_ColorInfo", phys);
+    u32 pl = W16_MapLS(logbr, sizeof logbr), pr = W16_MapLS(pbr, sizeof pbr);
+    u16 ro[9] = { (u16)(pd >> 16), (u16)pd, 2, (u16)(pl >> 16), (u16)pl, (u16)(pr >> 16), (u16)pr, 0, 0 };
+    r = W16_CallProc(W16_GetProcAddress(dib, (const char *)10), ro, 9, 0);
+    if (!r)
+        fail(17, "DIB_RealizeObject (brush)", r);
+    u32 pt = W16_MapLS(rect, sizeof rect), pm = W16_MapLS(dm, sizeof dm);
+    u16 o[14] = { (u16)(pd >> 16), (u16)pd, 6, 2, (u16)(pt >> 16), (u16)pt, 0, 0,
+                  (u16)(pr >> 16), (u16)pr, (u16)(pm >> 16), (u16)pm, 0, 0 };
+    r = W16_CallProc(W16_GetProcAddress(dib, (const char *)8), o, 14, 0);
+#define PX(x, y) bits[(7 - (y)) * 16 + (x)]
+    if ((r & 0xFFFF) != 1 || PX(2, 1) != 0xFF0000 || PX(5, 3) != 0xFF0000 ||
+        PX(6, 3) || PX(5, 4) || PX(1, 1) || PX(2, 0))
+        fail(18, "DIB_Output (rectangle)", PX(2, 1));
+    u16 bb[16] = { (u16)(pd >> 16), (u16)pd, 10, 4, (u16)(pd >> 16), (u16)pd, 2, 1, 4, 3,
+                   0x00CC, 0x0020, 0, 0, (u16)(pm >> 16), (u16)pm };
+    r = W16_CallProc(W16_GetProcAddress(dib, (const char *)1), bb, 16, 0);
+    if (PX(10, 4) != 0xFF0000 || PX(13, 6) != 0xFF0000 || PX(14, 6) || PX(10, 7) || PX(9, 4))
+        fail(19, "DIB_BitBlt (SRCCOPY)", PX(10, 4));
     say("W16TEST: PASS\r\n");
     ExitProcess(0);
 }
