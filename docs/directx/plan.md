@@ -114,6 +114,12 @@ WINMM tests with QEMU's wav capture.
 
 ## Stage DX-2: DirectDraw on the HEL (L) - first priority
 
+**Status:** first part done, see [ddraw.md](ddraw.md): `DDRAW.DLL` with
+all interfaces, VBE and 13h modes, video memory surfaces, page flips,
+HEL blitters for 486/Pentium/MMX, palettes, clippers, gamma, `DXTEST`
+in CI. Left: Mode X, the SSE blitters, Alt+Tab, Wine's tests, the speed
+comparison with the reference image, 16/32 bpp GDI desktops.
+
 The largest single win: almost every Windows game of 1996 to 2000 needs
 DirectDraw, and most 2D games need nothing else from video.
 

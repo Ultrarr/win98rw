@@ -34,6 +34,20 @@ static void out(const char *s)
     }
 }
 
+/* the lines people need (speed, the result), shown on the console at the
+ * end: during the test the screen is in graphics modes */
+static char summary[2048];
+static int summary_len;
+
+static void keep(const char *s)
+{
+    int n = lstrlenA(s);
+    if (summary_len + n < (int)sizeof summary) {
+        memcpy(summary + summary_len, s, (size_t)n);
+        summary_len += n;
+    }
+}
+
 static void note(const char *fmt, ...)
 {
     char b[256];
@@ -44,10 +58,16 @@ static void note(const char *fmt, ...)
     va_end(ap);
     lstrcatA(b, "\r\n");
     out(b);
+    if (b[8] == 's' || b[8] == 'F' || b[8] == 'P')  /* speed, FAIL, PASS */
+        keep(b);
 }
 
 static void finish(int code)
 {
+    if (on_w98rw && summary_len) {
+        DWORD w;
+        WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), summary, (DWORD)summary_len, &w, NULL);
+    }
     if (logf != INVALID_HANDLE_VALUE)
         CloseHandle(logf);
     ExitProcess((UINT)code);
@@ -637,6 +657,11 @@ void __stdcall start(void)
     CHECK(GetSystemMetrics(SM_CXSCREEN) == (int)d.dwWidth, "screen width %d after", GetSystemMetrics(SM_CXSCREEN));
     DestroyWindow(win);
     note("%d checks", check_no);
-    out("DXTEST: PASS\r\n");
+    char cpu[16];
+    DWORD n = GetEnvironmentVariableA("W98RW_DDCPU", cpu, sizeof cpu);
+    if (n && n < sizeof cpu)
+        note("blitters forced by W98RW_DDCPU=%s: PASS", cpu);
+    else
+        note("PASS");
     finish(0);
 }
