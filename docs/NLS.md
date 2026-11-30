@@ -1,0 +1,88 @@
+# Кириллица и русский интерфейс
+
+Как win98rw работает с языками: кодовые страницы, локали, шрифты,
+раскладка клавиатуры и переводы программ.
+
+## Кодовые страницы и локаль
+
+`w32/kernel32/nls.c`. Таблицы делает `tools/mkcp.py` при сборке (из
+открытых таблиц Unicode, которые есть в Python).
+
+- ANSI: 1250, 1251, 1252; OEM: 437, 850, 866; UTF-8 (65001).
+- `MultiByteToWideChar`, `WideCharToMultiByte` (с заменой похожим
+  символом: «» в ", — в -; флаги `MB_USEGLYPHCHARS`, `WC_NO_BEST_FIT_CHARS`),
+  `GetCPInfo`, `IsValidCodePage`.
+- Системные кодовые страницы и локаль берутся там же, где их держит
+  Windows 98:
+
+  ```
+  [HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\Nls\CodePage]
+  "ACP"="1251"
+  "OEMCP"="866"
+
+  [HKEY_CURRENT_USER\Control Panel\International]
+  "Locale"="00000419"
+  ```
+
+  Без этих ключей система американская (1252/437, 0409h). Тестовый реестр
+  (`tests/registry/base.reg`) русский.
+- Локали 0409h и 0419h: `GetLocaleInfoA`, `GetDateFormatA` (родительный
+  падеж месяца после числа: «30 ноября 2026 г.»), `GetTimeFormatA`,
+  `CompareStringA/W` (Ё после Е), `LCMapStringA/W`, `GetStringTypeA/W`,
+  `lstrcmpiA/W`, `GetUserDefaultLangID` и соседи.
+- `FindResource` выбирает ресурс на языке пользователя, затем того же
+  основного языка, нейтральный, английский.
+- USER32: `CharUpper`, `CharLower`, `IsCharAlpha` по таблицам кодовой
+  страницы ANSI (`W98RW_NlsTables` из KERNEL32), `CharToOem`/`OemToChar`
+  переводят 1251 ↔ 866.
+
+## Шрифты
+
+`w32/gdi32/font.c`. GDI32 читает растровые шрифты Windows: файлы `.FON`
+(NE-модуль с ресурсами FONT в формате Windows 3.0, версии 2.0 и 3.0;
+формат описан в Windows SDK).
+
+- При старте грузятся файлы из SYSTEM.INI `[boot]` `fonts.fon`,
+  `fixedfon.fon`, `oemfonts.fon`; если их нет, то наши
+  `SYS<ANSI>.FON` и `OEM<OEM>.FON` (например `SYS1251.FON`, `OEM866.FON`).
+  Имя без пути ищется рядом с GDI32.DLL, в каталоге Windows, в его `FONTS`
+  и в системном каталоге. `AddFontResourceA` добавляет файлы.
+- Подбор шрифта в `CreateFont`: набор символов (OEM или нет), имя (и
+  обычные имена Windows: System, Fixedsys, Courier, Terminal, Small Fonts),
+  высота (положительная или отрицательная, как в Windows), насыщенность,
+  шаг. Жирный дорисовывается из обычного, если жирного нет. Ширины
+  символов свои у каждого (пропорциональные шрифты тоже работают).
+- Если файлов нет совсем, остаются шрифты BIOS 8x16 и 8x8, как раньше.
+- `ExtTextOutW`, `TextOutW`, `GetTextExtentPoint32W` есть (через ANSI,
+  как в Windows 98).
+
+Наши шрифты собирает `tools/mkfon.py` из **Terminus Font**
+(`fonts/*.bdf`, лицензия SIL OFL 1.1, см. [../fonts/README.md](../fonts/README.md)):
+
+| Начертание | Размер | Где используется |
+|---|---|---|
+| W98RW System | 8x16, жирный | `SYSTEM_FONT`: заголовки, кнопки, меню |
+| W98RW Fixed | 8x16 | `ANSI_FIXED_FONT`, высота 13 и больше |
+| W98RW Small | 6x12 | `DEFAULT_GUI_FONT` (высота -11): оболочка, FM |
+| W98RW Terminal | 8x16 и 6x12, OEM | `OEM_FIXED_FONT`: окно DOS |
+
+Шрифты Microsoft мы не берём (clean-room, [CLEANROOM.md](CLEANROOM.md)).
+Пользователь может положить свои `.FON` из своей копии Windows и указать
+их в SYSTEM.INI.
+
+## Проверка
+
+`NLSTEST.EXE` (`tests/nlstest.c`, в CI `W32RUN NLSTEST /T`): кодовые
+страницы туда и обратно, UTF-8, замена символов, локаль, даты, сравнение
+строк, регистр в USER32, ресурсы на двух языках, шрифты и отрисовка
+кириллической буквы.
+
+## Дальше
+
+- Русская раскладка, переключение Alt+Shift или Ctrl+Shift
+  (`HKCU\Keyboard Layout\Preload`, `Toggle`), индикатор En/Ru на панели
+  задач.
+- Русские строки в SHELL, FM, CONTROL, REGEDIT, окне DOS: ресурсы на двух
+  языках, выбор языка в панели управления.
+- DOS: шрифт 866 для полноэкранного текстового режима и драйвер
+  клавиатуры для DOS-машин (FreeDOS DISPLAY и KEYB).

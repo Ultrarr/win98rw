@@ -64,8 +64,9 @@ DLL, которая не помещается по своей базе, рело
 | `w16/` | `W16HOST.DLL`: Win16-хост для родных 16-битных драйверов | C + GAS |
 | `shell/` | `SHELL.EXE` и `SHELL.INI` | C (MinGW) |
 | `apps/` | `FM.EXE`, `DOSPRMPT.EXE/.DLL` | C (MinGW) |
-| `tools/` | системные утилиты (`CONTROL`, `DRVINST`, `NEWVM`, `W32PROBE`) и утилиты сборки (`mkreg`, `mkvxd.py`, `mkres.py`) | C, NASM, Python |
+| `tools/` | системные утилиты (`CONTROL`, `DRVINST`, `NEWVM`, `W32PROBE`) и утилиты сборки (`mkreg`, `mkvxd.py`, `mkres.py`, `mkcp.py` таблицы кодовых страниц, `mkfon.py` шрифты .FON) | C, NASM, Python |
 | `tests/` | тестовые программы DOS и Win32, `TESTVXD.VXD`, хост-тесты, тестовые INF и реестр | NASM, C |
+| `fonts/` | исходники экранных шрифтов (Terminus Font, SIL OFL 1.1), см. [NLS.md](NLS.md) | BDF |
 | `scripts/` | тулчейн, QEMU, FreeDOS, образы дискет, прогон тестов | bash |
 | `86box/` | профили 86Box для основных ноутбуков | cfg |
 | `docs/` | документация, см. [README.md](README.md) | |
@@ -93,9 +94,9 @@ DLL, которая не помещается по своей базе, рело
 | Каталог | Результат | Что внутри |
 |---|---|---|
 | `w32run.asm` | `W32RUN.COM` | становится 32-битным DPMI-клиентом, отображает KERNEL32 |
-| `kernel32/` | `KERNEL32.DLL` | `k32.c` вход и вызовы DOS/DPMI; `pe.c` загрузчик PE; `proc.c` процессы и переключение; `api.c` основной API (файлы, память, модули, синхронизация, CreateProcess); `console.c` консоль; `res.c` ресурсы; `profile.c` INI; `dosvm.c` окна DOS (`W98RW_*`) |
+| `kernel32/` | `KERNEL32.DLL` | `k32.c` вход и вызовы DOS/DPMI; `pe.c` загрузчик PE; `proc.c` процессы и переключение; `api.c` основной API (файлы, память, модули, синхронизация, CreateProcess); `console.c` консоль; `res.c` ресурсы; `profile.c` INI; `dosvm.c` окна DOS (`W98RW_*`); `nls.c` кодовые страницы и локали |
 | `msvcrt/` | `MSVCRT.DLL` | `crt.c` запуск, память, строки, математика; `stdio.c` дескрипторы, FILE, printf/scanf |
-| `gdi32/` | `GDI32.DLL` | `disp.c` экран (VBE/VGA); `obj.c` объекты и DC; `draw.c` рисование и BitBlt; `dib.c` DIB |
+| `gdi32/` | `GDI32.DLL` | `disp.c` экран (VBE/VGA); `obj.c` объекты и DC; `draw.c` рисование, текст и BitBlt; `font.c` растровые шрифты из .FON; `dib.c` DIB |
 | `user32/` | `USER32.DLL` | `wnd.c` окна; `msg.c` очередь, ввод, таймеры; `ctl.c` кнопки, статики, диалоги, MessageBox; `edit.c`, `list.c`, `scroll.c`, `menu.c`; `dlg.c` шаблоны диалогов; `res.c` ресурсы; `draw.c` цвета, метрики, текст, буфер обмена |
 | `advapi32/` | `ADVAPI32.DLL` | Reg*A через реестр ядра |
 | `regedit/` | `REGEDIT.EXE` | `regwin.c` окно; `regtext.c` .REG; `regedit.c` командная строка и текстовый режим |
