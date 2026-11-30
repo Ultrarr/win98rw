@@ -20,6 +20,9 @@ _start:
 start1:
         cli
         cld
+        ; Our own stack before the first push: the loader's stack is DOS
+        ; memory, which VM 1 gets back unchanged.
+        mov     esp, boot_stack_top - KBASE
         push    dword 2                 ; clean EFLAGS: no NT, IOPL 0, IF off
         popfd
         mov     esi, eax                ; keep magic
