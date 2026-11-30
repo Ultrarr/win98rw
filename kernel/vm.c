@@ -205,7 +205,10 @@ void vm_deliver_pending(struct regs *r)
             return;                 /* the VM polled the byte meanwhile */
         v->kbd_isr = 1;
         vm_raise(r, 1);
+        return;
     }
+    if (v->virr)
+        vpicd_deliver(r);
 }
 
 /* --------------------------------------------------- I/O trap policy */
@@ -767,6 +770,7 @@ static void vm_fork(struct regs *r)
 
     kprintf("vm: VM %u created by VM %u, %u KiB private from %p\n",
             c->id, p->id, n * 4, b);
+    vpicd_vm_created(c, p);
     vmm_vm_created(c);
     SET16(r->eax, c->id);
     r->eflags &= ~EFL_CF;

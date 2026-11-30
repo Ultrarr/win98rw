@@ -19,6 +19,7 @@
 #include "kernel.h"
 #include "bootinfo.h"
 #include "vmmsvc.h"
+#include "vmmint.h"
 #include <stddef.h>
 
 #define NSVC (sizeof vmm_svc_name / sizeof vmm_svc_name[0])
@@ -30,23 +31,6 @@ struct vmcb {
     u32 status, high_linear, client, vmid, signature;
 };
 
-struct ddb {
-    u32 next;
-    u16 sdk_version, req_device;
-    u8 major, minor;
-    u16 flags;
-    char name[8];
-    u32 init_order, control, v86_api, pm_api, v86_csip, pm_csip;
-    u32 ref_data, svc_table, svc_size, win32_svc, prev, size, r1, r2, r3;
-};
-
-/* PUSHAD + PUSHFD frame of a register service (vxdcall.asm) */
-struct sregs {
-    u32 edi, esi, ebp, esp, ebx, edx, ecx, eax;
-    u32 eflags, handler, id, ret;
-};
-
-struct cregs { u32 eax, ebx, ecx, edx, esi, edi, ebp; };
 u32 vxd_call(u32 proc, struct cregs *c);
 extern char regsvc_common[], regsvc_common4[];
 
@@ -100,8 +84,10 @@ static u32 call(u32 proc, struct cregs *c)
     return vxd_call(proc, c);
 }
 
-#define SETF(f, bit, on) ((f)->eflags = (on) ? (f)->eflags | (bit) : (f)->eflags & ~(u32)(bit))
-#define EFL_ZF 0x40u
+u32 vmm_call(u32 proc, struct cregs *c) { return call(proc, c); }
+u32 vmm_handle(struct vm *v) { return handle(v); }
+struct vm *vmm_vm_of(u32 h) { return vm_of(h); }
+
 
 /* ------------------------------------------------------------ thunks */
 
@@ -132,6 +118,7 @@ static u32 thunk_to(u32 id, void (*h)(struct sregs *), const char *common)
 }
 
 static u32 thunk(u32 id, void (*h)(struct sregs *)) { return thunk_to(id, h, regsvc_common); }
+u32 vmm_thunk(u32 id, void (*h)(struct sregs *)) { return thunk(id, h); }
 
 static void svc_unimpl(struct sregs *f)
 {
@@ -142,12 +129,20 @@ static void svc_unimpl(struct sregs *f)
         svc_seen[n / 8] |= (u8)(1u << (n % 8));
         if (vmm_svc_name[n][0] == '_')
             f->eax = 0;
+    } else if ((dev == 3 || dev == 4) && n < 64) {
+        static u64 seen[2];
+        if (!(seen[dev - 3] >> n & 1))
+            kprintf("vmm: %s service %x is not implemented\n", dev == 3 ? "VPICD" : "VDMAD", n);
+        seen[dev - 3] |= 1ull << n;
+        f->eax = 0;
     } else {
         kprintf("vmm: device %x service %x is not available\n", dev, n);
         f->eax = 0;
     }
     f->eflags |= EFL_CF;
 }
+
+void vmm_unimpl(struct sregs *f) { svc_unimpl(f); }
 
 /* ------------------------------------------------- VM handle services */
 
@@ -514,11 +509,30 @@ static void build_services(void)
 struct slot { u32 id, addr; struct slot *next; };
 static struct slot *slots;
 
+static struct ddb *const builtins[] = { &vpicd_ddb, &vdmad_ddb };
+
+void vmm_builtin(struct ddb *d, u32 *tab, u32 n, const struct builtin_svc *s, u32 ns)
+{
+    for (u32 i = 0; i < n; i++)
+        tab[i] = thunk(((u32)d->req_device << 16) | i, svc_unimpl);
+    for (u32 i = 0; i < ns; i++)
+        tab[s[i].n] = thunk(((u32)d->req_device << 16) | s[i].n, s[i].h);
+    d->svc_table = (u32)tab;
+    d->svc_size = n;
+    d->sdk_version = 0x400;
+    d->major = 4;
+    d->minor = 0;
+    d->init_order = 0;
+}
+
 static struct ddb *dev_by_id(u32 id)
 {
     for (u32 i = 0; i < ndevs; i++)
         if (devs[i]->req_device == id)
             return devs[i];
+    for (u32 i = 0; i < sizeof builtins / sizeof builtins[0]; i++)
+        if (builtins[i]->req_device == id && builtins[i]->svc_table)
+            return builtins[i];
     return NULL;
 }
 
@@ -971,6 +985,11 @@ static void s_get_ddb(struct sregs *f)
             return;
         }
     }
+    if (f->eax & 0xFFFF) {
+        struct ddb *d = dev_by_id(f->eax & 0xFFFF);
+        if (d)
+            f->ecx = (u32)d;
+    }
 }
 
 /* Get_Machine_Info: AX = DOS version, EBX = GMIF_* flags | model,
@@ -1271,6 +1290,8 @@ void vmm_init(struct regs *init)
         return;
     build_services();
     register_more();
+    vpicd_services();
+    vdmad_services();
     if (boot.gv86_len) {
         gv86_next = ((uptr)boot.gv86_seg << 4) + boot.gv86_off;
         gv86_end = gv86_next + boot.gv86_len;
@@ -1283,6 +1304,11 @@ void vmm_init(struct regs *init)
         if (!le_load(P2V(b.phys), b.size, b.name, &img[ndevs]))
             continue;
         struct ddb *d = (struct ddb *)img[ndevs].ddb;
+        if (d->req_device == 3 || d->req_device == 4) {
+            kprintf("vmm: %.8s is built into the kernel, not loaded\n", d->name);
+            le_unload(&img[ndevs]);
+            continue;
+        }
         kprintf("vmm: %.8s version %u.%u, id %x, init order %x, sdk %x\n", d->name,
                 d->major, d->minor, d->req_device, d->init_order, d->sdk_version);
         u32 k = ndevs++;

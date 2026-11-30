@@ -193,3 +193,11 @@ int le_load(const u8 *file, u32 len, const char *name, struct le_image *img)
         kprintf("le:   object %u at %p, %u bytes, flags %x\n", i + 1, img->base[i], img->size[i], img->flags[i]);
     return 1;
 }
+
+void le_unload(struct le_image *img)
+{
+    for (u32 i = 0; i < img->nobj; i++)
+        if (img->base[i])
+            frame_free_contig(V2P(img->base[i]), img->frames[i]);
+    img->nobj = 0;
+}

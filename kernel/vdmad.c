@@ -1,23 +1,41 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * Virtual DMA (VDMAD) for VMs whose conventional memory is not identity
- * mapped (every VM but VM 1).
+ * Virtual DMA (VDMAD), for VMs and for VxDs.
  *
- * vm.c gives such a VM a physically contiguous run of frames whose offset
- * from the VM's linear address is a multiple of 128 KiB. A buffer the VM
- * programs into the DMA controller therefore keeps its low 17 address bits
- * and its 64/128 KiB boundaries; only the page register has to change. We
- * watch the address registers (and the flip-flop they share) so we know
- * which page of the VM a transfer starts in, and translate the page
- * register through the VM's page table. Address, count, mode and mask
+ * For VMs whose conventional memory is not identity mapped (every VM but
+ * VM 1): vm.c gives such a VM a physically contiguous run of frames whose
+ * offset from the VM's linear address is a multiple of 128 KiB. A buffer
+ * the VM programs into the DMA controller therefore keeps its low 17
+ * address bits and its 64/128 KiB boundaries; only the page register has
+ * to change. We watch the address registers (and the flip-flop they share)
+ * so we know which page of the VM a transfer starts in, and translate the
+ * page register through the VM's page table. Address, count, mode and mask
  * writes go to the hardware unchanged, so transfers keep running while
- * other VMs are scheduled (a Sound Blaster playing in the background). */
+ * other VMs are scheduled (a Sound Blaster playing in the background).
+ *
+ * For VxDs (device id 4): a VxD can virtualize a channel. Mode and mask
+ * writes of the VMs to that channel then stop at the virtual state, and the
+ * VxD's callback runs when a VM masks or unmasks it; the VxD reads the
+ * virtual state, locks the buffer and programs the hardware itself (or
+ * calls VDMAD_Default_Handler). Address, count and page writes still reach
+ * the hardware, translated as above.
+ *
+ * There is one virtual state for all VMs, as there is one controller. */
 #include "kernel.h"
+#include "vmmint.h"
 
 static u8 ff[2];                    /* flip-flop: 1 = high byte next */
-static u16 addr[8];
-static u8 page[8];
+static u16 addr[8], count[8];
+static u8 page[8], mode[8];
+static u8 vmasked = 0xFF, hwmasked = 0xFF;  /* bit per channel */
 static const u16 page_port[8] = { 0x87, 0x83, 0x81, 0x82, 0x8F, 0x8B, 0x89, 0x8A };
 static int trapped;
+
+struct vch {                        /* a channel a VxD virtualized */
+    u8 on, buf_id, locked;
+    u32 callback, lin, size, phys;
+};
+static struct vch vch[8];
+static u32 nvirt;
 
 static u32 xlat(u32 lin)
 {
@@ -27,19 +45,17 @@ static u32 xlat(u32 lin)
     return (e & 1) ? (e & ~0xFFFu) | (lin & 0xFFF) : lin;
 }
 
+static u32 vm_lin(int ch)           /* the VM's address of a transfer */
+{
+    if (ch < 4)
+        return ((u32)page[ch] << 16) | addr[ch];
+    return ((u32)(page[ch] & 0xFE) << 16) | ((u32)addr[ch] << 1);
+}
+
 static void update_page(int ch)
 {
-    u32 lin, phys;
-    u8 hw;
-    if (ch < 4) {
-        lin = ((u32)page[ch] << 16) | addr[ch];
-        phys = xlat(lin);
-        hw = (u8)(phys >> 16);
-    } else {
-        lin = ((u32)(page[ch] & 0xFE) << 16) | ((u32)addr[ch] << 1);
-        phys = xlat(lin);
-        hw = (u8)(((phys >> 16) & 0xFE) | (page[ch] & 1));
-    }
+    u32 phys = xlat(vm_lin(ch));
+    u8 hw = ch < 4 ? (u8)(phys >> 16) : (u8)(((phys >> 16) & 0xFE) | (page[ch] & 1));
     outb(page_port[ch], hw);
 }
 
@@ -69,6 +85,33 @@ static int reg_of(u16 port, int *c, int *ch, int *is_addr)
     return 0;
 }
 
+static void hw_mask(int ch, int masked)
+{
+    outb(ch < 4 ? 0x0A : 0xD4, (u8)((ch & 3) | (masked ? 4 : 0)));
+    hwmasked = masked ? hwmasked | (u8)(1u << ch) : hwmasked & (u8)~(1u << ch);
+}
+
+static void notify(int ch)
+{
+    if (vch[ch].callback) {
+        struct cregs c = { (u32)&vch[ch], vmm_handle(vm_cur), 0, 0, 0, 0, 0 };
+        vmm_call(vch[ch].callback, &c);
+    }
+}
+
+/* A VM wrote a channel's mask bit. */
+static void vm_mask(int ch, int masked)
+{
+    u8 bit = (u8)(1u << ch), was = vmasked & bit;
+    vmasked = masked ? vmasked | bit : vmasked & ~bit;
+    if (!vch[ch].on) {
+        hw_mask(ch, masked);
+        return;
+    }
+    if (was != (vmasked & bit))
+        notify(ch);
+}
+
 static u32 dma_in(u16 port, int size)
 {
     int c, ch, is_addr;
@@ -93,28 +136,49 @@ static void dma_out(u16 port, u32 val, int size)
         update_page(p);
         return;
     }
+    switch (port) {
+    case 0x0A: case 0xD4:           /* single mask */
+        vm_mask((port == 0xD4 ? 4 : 0) + (v & 3), v & 4);
+        return;
+    case 0x0F: case 0xDE:           /* all four masks */
+        for (int i = 0; i < 4; i++)
+            vm_mask((port == 0xDE ? 4 : 0) + i, v >> i & 1);
+        return;
+    case 0x0B: case 0xD6:           /* mode */
+        ch = (port == 0xD6 ? 4 : 0) + (v & 3);
+        mode[ch] = v;
+        if (!vch[ch].on)
+            outb(port, v);
+        return;
+    }
     outb(port, v);
     if (reg_of(port, &c, &ch, &is_addr)) {
-        if (is_addr)
-            addr[ch] = ff[c] ? (u16)((addr[ch] & 0xFF) | (v << 8)) : (u16)((addr[ch] & 0xFF00) | v);
+        u16 *r = is_addr ? &addr[ch] : &count[ch];
+        *r = ff[c] ? (u16)((*r & 0xFF) | (v << 8)) : (u16)((*r & 0xFF00) | v);
         ff[c] ^= 1;
         if (is_addr && !ff[c])
             update_page(ch);
     } else if (port == 0x0C || port == 0x0D) {
         ff[0] = 0;
+        if (port == 0x0D)
+            vmasked |= 0x0F, hwmasked |= 0x0F;
     } else if (port == 0xD8 || port == 0xDA) {
         ff[1] = 0;
+        if (port == 0xDA)
+            vmasked |= 0xF0, hwmasked |= 0xF0;
     }
 }
 
 static const u16 ports[] = {
-    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x0C, 0x0D,
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x0A, 0x0B, 0x0C, 0x0D, 0x0F,
     0x81, 0x82, 0x83, 0x87, 0x89, 0x8A, 0x8B, 0x8F,
-    0xC0, 0xC2, 0xC4, 0xC6, 0xC8, 0xCA, 0xCC, 0xCE, 0xD8, 0xDA,
+    0xC0, 0xC2, 0xC4, 0xC6, 0xC8, 0xCA, 0xCC, 0xCE, 0xD4, 0xD6, 0xD8, 0xDA, 0xDE,
 };
 
 void vdmad_trap(int on)
 {
+    if (nvirt)
+        on = 1;
     if (on == trapped)
         return;
     trapped = on;
@@ -131,4 +195,402 @@ void vdmad_init(void)
 {
     for (u32 i = 0; i < sizeof ports / sizeof ports[0]; i++)
         v86_port_hook_off(ports[i], dma_in, dma_out);
+}
+
+/* ---------------------------------------------------------- services */
+
+#define ERR_NOT_CONTIGUOUS 1
+#define ERR_NOT_ALIGNED    2
+#define ERR_LOCK_FAILED    3
+#define ERR_NO_BUFFER      4
+#define ERR_TOO_SMALL      5
+#define ERR_IN_USE         6
+#define ERR_INVALID_BUFFER 0xA
+#define ERR_COPY_RANGE     0xB
+#define ERR_BAD_CHANNEL    0xC
+
+#define BUF_SIZE 0x10000u
+static u32 buf_phys, buf_user;      /* the DMA buffer below 16 MiB */
+
+static int ch_of(struct sregs *f)
+{
+    u32 h = f->eax;
+    if (h < (u32)vch || h >= (u32)(vch + 8) || (h - (u32)vch) % sizeof vch[0] || !((struct vch *)h)->on) {
+        kprintf("vdmad: bad DMA handle %p\n", h);
+        f->eflags |= EFL_CF;
+        return -1;
+    }
+    return (int)((struct vch *)h - vch);
+}
+
+static void ok(struct sregs *f) { f->eflags &= ~EFL_CF; }
+static void fail(struct sregs *f, u32 err) { f->eax = (f->eax & ~0xFFu) | err; f->eflags |= EFL_CF; }
+
+static void s_version(struct sregs *f)
+{
+    f->eax = 0x0400;
+    f->ecx = buf_phys ? BUF_SIZE : 0;
+    ok(f);
+}
+
+static void s_virtualize(struct sregs *f)
+{
+    u32 ch = f->eax;
+    if (ch > 7 || ch == 4 || vch[ch].on) {
+        kprintf("vdmad: channel %u cannot be virtualized\n", ch);
+        fail(f, ERR_BAD_CHANNEL);
+        return;
+    }
+    memset(&vch[ch], 0, sizeof vch[ch]);
+    vch[ch].on = 1;
+    vch[ch].callback = f->esi;
+    nvirt++;
+    vdmad_trap(1);
+    kprintf("vdmad: channel %u virtualized\n", ch);
+    f->eax = (u32)&vch[ch];
+    ok(f);
+}
+
+static void s_unvirtualize(struct sregs *f)
+{
+    int ch = ch_of(f);
+    if (ch < 0)
+        return;
+    vch[ch].on = 0;
+    nvirt--;
+    vdmad_trap(vm_cur->id != 1);
+    ok(f);
+}
+
+static void s_get_region(struct sregs *f)
+{
+    int ch = ch_of(f);
+    if (ch < 0)
+        return;
+    f->ebx = (f->ebx & ~0xFFFFu) | vch[ch].buf_id | (u32)vch[ch].locked << 8;
+    f->esi = vch[ch].lin;
+    f->ecx = vch[ch].size;
+    f->edx = vch[ch].phys;
+    ok(f);
+}
+
+static void s_set_region(struct sregs *f)
+{
+    int ch = ch_of(f);
+    if (ch < 0)
+        return;
+    vch[ch].buf_id = (u8)f->ebx;
+    vch[ch].locked = (u8)(f->ebx >> 8);
+    vch[ch].lin = f->esi;
+    vch[ch].size = f->ecx;
+    vch[ch].phys = f->edx;
+    ok(f);
+}
+
+static u32 unit(int ch) { return ch < 4 ? 1 : 2; }
+
+static void s_get_virt_state(struct sregs *f)
+{
+    int ch = ch_of(f);
+    struct vm *v = vmm_vm_of(f->ebx);
+    if (ch < 0)
+        return;
+    f->esi = (v ? vmm_high_linear(v) : 0) + vm_lin(ch);
+    f->ecx = ((u32)count[ch] + 1) * unit(ch);
+    u8 st = (vmasked >> ch & 1) ? 1 : 0;
+    f->edx = (f->edx & ~0xFFFFu) | (mode[ch] & 0xFC) | st | (ch >= 4 ? 0x4000u : 0);
+    ok(f);
+}
+
+static void set_virt_addr(struct vm *v, int ch, u32 lin)
+{
+    u32 hl = v ? vmm_high_linear(v) : 0;
+    if (hl && lin >= hl && lin < hl + 0x400000)
+        lin -= hl;
+    if (ch < 4) {
+        page[ch] = (u8)(lin >> 16);
+        addr[ch] = (u16)lin;
+    } else {
+        page[ch] = (u8)((lin >> 16) & 0xFE);
+        addr[ch] = (u16)(lin >> 1);
+    }
+}
+
+static void s_set_virt_state(struct sregs *f)
+{
+    int ch = ch_of(f);
+    if (ch < 0)
+        return;
+    set_virt_addr(vmm_vm_of(f->ebx), ch, f->esi);
+    count[ch] = (u16)(f->ecx / unit(ch) - 1);
+    mode[ch] = (u8)((f->edx & 0xFC) | (ch & 3));
+    vmasked = (f->edx & 1) ? vmasked | (u8)(1u << ch) : vmasked & (u8)~(1u << ch);
+    ok(f);
+}
+
+/* Program the controller: address and count from the region, and mode. */
+static void s_set_phys_state(struct sregs *f)
+{
+    int ch = ch_of(f);
+    if (ch < 0)
+        return;
+    int c = ch >= 4;
+    u16 base = c ? (u16)(0xC0 + (ch - 4) * 4) : (u16)(ch * 2);
+    u16 step = c ? 2 : 1;
+    if (vch[ch].size) {
+        u32 phys = vch[ch].phys, a = c ? (phys >> 1) & 0xFFFF : phys & 0xFFFF;
+        u32 n = vch[ch].size / unit(ch) - 1;
+        outb(c ? 0xD8 : 0x0C, 0);
+        outb(base, (u8)a);
+        outb(base, (u8)(a >> 8));
+        outb((u16)(base + step), (u8)n);
+        outb((u16)(base + step), (u8)(n >> 8));
+        outb(page_port[ch], (u8)(phys >> 16));
+        ff[c] = 0;
+    }
+    outb(c ? 0xD6 : 0x0B, (u8)((f->edx & 0xFC) | (ch & 3)));
+    ok(f);
+}
+
+static void s_mask(struct sregs *f)
+{
+    int ch = ch_of(f);
+    if (ch >= 0) {
+        vmasked |= (u8)(1u << ch);
+        ok(f);
+    }
+}
+
+static void s_unmask(struct sregs *f)
+{
+    int ch = ch_of(f);
+    if (ch >= 0) {
+        vmasked &= (u8)~(1u << ch);
+        ok(f);
+    }
+}
+
+static void s_phys_mask(struct sregs *f)
+{
+    int ch = ch_of(f);
+    if (ch >= 0) {
+        hw_mask(ch, 1);
+        ok(f);
+    }
+}
+
+static void s_phys_unmask(struct sregs *f)
+{
+    int ch = ch_of(f);
+    if (ch >= 0) {
+        hw_mask(ch, 0);
+        ok(f);
+    }
+}
+
+/* What a VM's own programming would have done. */
+static void s_default(struct sregs *f)
+{
+    int ch = ch_of(f);
+    if (ch < 0)
+        return;
+    outb(ch < 4 ? 0x0B : 0xD6, (u8)((mode[ch] & 0xFC) | (ch & 3)));
+    hw_mask(ch, vmasked >> ch & 1);
+    ok(f);
+}
+
+/* Physical address of a linear range, if it is contiguous below 16 MiB
+ * and does not cross the boundary given in DL (bit 4: 64K, bit 5: 128K). */
+static void s_lock(struct sregs *f)
+{
+    u32 lin = f->esi, n = f->ecx, p0 = mm_lin2phys(lin);
+    u32 bound = (f->edx & 0x20) ? 0x20000 : (f->edx & 0x10) ? 0x10000 : 0;
+    if (p0 == 0xFFFFFFFFu) {
+        f->ecx = 0;
+        fail(f, ERR_LOCK_FAILED);
+        return;
+    }
+    u32 done = 0;
+    while (done < n) {
+        u32 step = 4096 - ((lin + done) & 0xFFF);
+        if (step > n - done)
+            step = n - done;
+        if (mm_lin2phys(lin + done) != p0 + done)
+            break;
+        done += step;
+    }
+    u32 err = 0, good = done;
+    if (done < n)
+        err = ERR_NOT_CONTIGUOUS;
+    if (bound && (p0 & ~(bound - 1)) != ((p0 + good - 1) & ~(bound - 1))) {
+        good = bound - (p0 & (bound - 1));
+        err = ERR_NOT_ALIGNED;
+    }
+    if (p0 + good > 0x1000000) {
+        good = p0 < 0x1000000 ? 0x1000000 - p0 : 0;
+        err = ERR_NOT_CONTIGUOUS;
+    }
+    f->edx = p0;
+    if (err) {
+        f->ecx = good;
+        fail(f, err);
+        return;
+    }
+    ok(f);
+}
+
+static void s_request_buffer(struct sregs *f)
+{
+    if (!buf_phys) {
+        fail(f, ERR_NO_BUFFER);
+        return;
+    }
+    if (f->ecx > BUF_SIZE) {
+        fail(f, ERR_TOO_SMALL);
+        return;
+    }
+    if (buf_user) {
+        fail(f, ERR_IN_USE);
+        return;
+    }
+    buf_user = 1;
+    f->ebx = 1;
+    f->edx = buf_phys;
+    ok(f);
+}
+
+static void s_release_buffer(struct sregs *f)
+{
+    if ((f->ebx & 0xFF) != 1 || !buf_user) {
+        fail(f, ERR_INVALID_BUFFER);
+        return;
+    }
+    buf_user = 0;
+    ok(f);
+}
+
+/* EBX = buffer, ESI = region, EDI = offset in the buffer, ECX = bytes */
+static void copy_buf(struct sregs *f, int to)
+{
+    if ((f->ebx & 0xFF) != 1 || !buf_user) {
+        fail(f, ERR_INVALID_BUFFER);
+        return;
+    }
+    if (f->edi > BUF_SIZE || f->ecx > BUF_SIZE - f->edi) {
+        fail(f, ERR_COPY_RANGE);
+        return;
+    }
+    u8 *b = (u8 *)P2V(buf_phys) + f->edi;
+    if (to)
+        memcpy(b, (void *)f->esi, f->ecx);
+    else
+        memcpy((void *)f->esi, b, f->ecx);
+    ok(f);
+}
+static void s_copy_to(struct sregs *f) { copy_buf(f, 1); }
+static void s_copy_from(struct sregs *f) { copy_buf(f, 0); }
+
+static void s_max_phys(struct sregs *f) { f->eax = 0xFFF; ok(f); }
+
+static void s_phys_count(struct sregs *f)
+{
+    int ch = ch_of(f);
+    if (ch < 0)
+        return;
+    int c = ch >= 4;
+    u16 port = c ? (u16)(0xC2 + (ch - 4) * 4) : (u16)(ch * 2 + 1);
+    outb(c ? 0xD8 : 0x0C, 0);
+    u32 n = inb(port);
+    n |= (u32)inb(port) << 8;
+    ff[c] = 0;
+    f->ecx = ((n + 1) & 0xFFFF) * unit(ch);
+    ok(f);
+}
+
+static void s_phys_status(struct sregs *f)
+{
+    f->eax = inb(0x08) | (u32)inb(0xD0) << 8;
+    ok(f);
+}
+
+static void s_get_virt_count(struct sregs *f)
+{
+    int ch = ch_of(f);
+    if (ch >= 0) {
+        f->ecx = ((u32)count[ch] + 1) * unit(ch);
+        ok(f);
+    }
+}
+
+static void s_set_virt_count(struct sregs *f)
+{
+    int ch = ch_of(f);
+    if (ch >= 0) {
+        count[ch] = (u16)(f->ecx / unit(ch) - 1);
+        ok(f);
+    }
+}
+
+static void s_get_virt_addr(struct sregs *f)
+{
+    int ch = ch_of(f);
+    struct vm *v = vmm_vm_of(f->ebx);
+    if (ch >= 0) {
+        f->edx = (v ? vmm_high_linear(v) : 0) + vm_lin(ch);
+        ok(f);
+    }
+}
+
+static void s_set_virt_addr(struct sregs *f)
+{
+    int ch = ch_of(f);
+    if (ch >= 0) {
+        set_virt_addr(vmm_vm_of(f->ebx), ch, f->edx);
+        ok(f);
+    }
+}
+
+static void s_ok(struct sregs *f) { ok(f); }
+
+struct ddb vdmad_ddb = { .req_device = 4, .name = "VDMAD   " };
+static u32 vdmad_tab[40];
+
+void vdmad_services(void)
+{
+    static const struct builtin_svc s[] = {
+        { 0x00, s_version },
+        { 0x01, s_virtualize },
+        { 0x02, s_get_region },
+        { 0x03, s_set_region },
+        { 0x04, s_get_virt_state },
+        { 0x05, s_set_virt_state },
+        { 0x06, s_set_phys_state },
+        { 0x07, s_mask },
+        { 0x08, s_unmask },
+        { 0x09, s_lock },
+        { 0x0A, s_ok },             /* Unlock_DMA_Region: memory stays locked */
+        { 0x0D, s_ok },             /* Reserve_Buffer_Space */
+        { 0x0E, s_request_buffer },
+        { 0x0F, s_release_buffer },
+        { 0x10, s_copy_to },
+        { 0x11, s_copy_from },
+        { 0x12, s_default },
+        { 0x13, s_ok },             /* Disable_Translation */
+        { 0x14, s_ok },             /* Enable_Translation */
+        { 0x17, s_ok },             /* Unlock_DMA_Region_No_Dirty */
+        { 0x18, s_phys_mask },
+        { 0x19, s_phys_unmask },
+        { 0x1A, s_unvirtualize },
+        { 0x1C, s_phys_count },
+        { 0x1D, s_phys_status },
+        { 0x1E, s_max_phys },
+        { 0x1F, s_ok },             /* Set_Channel_Callbacks */
+        { 0x20, s_get_virt_count },
+        { 0x21, s_set_virt_count },
+        { 0x22, s_get_virt_addr },
+        { 0x23, s_set_virt_addr },
+    };
+    vmm_builtin(&vdmad_ddb, vdmad_tab, sizeof vdmad_tab / sizeof vdmad_tab[0], s, sizeof s / sizeof s[0]);
+    if (!buf_phys)
+        buf_phys = frame_alloc_aligned(BUF_SIZE / 4096, BUF_SIZE / 4096, 0, 0x1000000);
 }
