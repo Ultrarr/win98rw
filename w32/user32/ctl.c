@@ -660,11 +660,55 @@ static HWND default_button(HWND dlg, int *id)
     return GetDlgItem(dlg, *id);
 }
 
+static HWND dlg_mnemonic(struct wnd *d, int ch)
+{
+    if (ch >= 'A' && ch <= 'Z') ch += 32;
+    for (struct wnd *c = d->child; c; c = c->next) {
+        if (!ISVIS(c) || (c->style & WS_DISABLED))
+            continue;
+        if (c->cls->wc.lpfnWndProc == edit_proc || c->cls->wc.lpfnWndProc == listbox_proc)
+            continue;
+        if ((c->style & SS_NOPREFIX) && c->cls->wc.lpfnWndProc == static_proc)
+            continue;
+        for (const char *s = c->text; *s; s++)
+            if (s[0] == '&' && s[1] != '&') {
+                int k = (u8)s[1];
+                if (k >= 'A' && k <= 'Z') k += 32;
+                if (k == ch)
+                    return c->h;
+                break;
+            } else if (s[0] == '&')
+                s++;
+    }
+    return NULL;
+}
+
 EXPORT BOOL WINAPI IsDialogMessageA(HWND dlg, MSG *msg)
 {
     struct wnd *d = W(dlg);
     if (!d || !msg || (msg->hwnd != dlg && !IsChild(dlg, msg->hwnd)))
         return FALSE;
+    if ((msg->message == WM_CHAR || msg->message == WM_SYSCHAR) && msg->wParam > ' ' && msg->wParam != 127) {
+        /* mnemonics: Alt+letter always, a plain letter when the focus does not take characters */
+        LRESULT code = SendMessageA(msg->hwnd, WM_GETDLGCODE, msg->wParam, (LPARAM)msg);
+        if (msg->message == WM_SYSCHAR || !(code & (DLGC_WANTCHARS | DLGC_WANTALLKEYS | DLGC_WANTMESSAGE))) {
+            HWND c = dlg_mnemonic(d, (int)(u8)msg->wParam);
+            if (c) {
+                LRESULT cc = SendMessageA(c, WM_GETDLGCODE, 0, 0);
+                if (cc & DLGC_STATIC) {             /* a label: the control after it */
+                    HWND n = GetNextDlgTabItem(dlg, c, FALSE);
+                    if (n) SetFocus(n);
+                } else if (cc & DLGC_BUTTON) {
+                    SetFocus(c);
+                    SendMessageA(c, BM_CLICK, 0, 0);
+                } else
+                    SetFocus(c);
+                return TRUE;
+            }
+            if (msg->message == WM_SYSCHAR)
+                return TRUE;
+        }
+    }
     if (msg->message == WM_KEYDOWN || msg->message == WM_CHAR) {
         LRESULT code = SendMessageA(msg->hwnd, WM_GETDLGCODE, msg->wParam, (LPARAM)msg);
         int want_all = (code & DLGC_WANTALLKEYS) || (code & DLGC_WANTMESSAGE);

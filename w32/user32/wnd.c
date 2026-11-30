@@ -443,6 +443,20 @@ EXPORT HDC WINAPI BeginPaint(HWND h, PAINTSTRUCT *ps)
     int erase = w->upd_erase;
     rc_set(&w->upd, 0, 0, 0, 0);
     w->upd_erase = 0;
+    /* without WS_CLIPCHILDREN the parent paints over its children: they
+     * paint again afterwards, even if they already did (UpdateWindow) */
+    if (!(w->style & WS_CLIPCHILDREN) && w != desktop && !rc_empty(&u))
+        for (struct wnd *c = w->child; c; c = c->next) {
+            RECT x, cx;
+            if (ISVIS(c) && rc_and(&x, &scr, &c->wr)) {
+                if (rc_and(&cx, &x, &c->cr)) {
+                    rc_off(&cx, -c->cr.left, -c->cr.top);
+                    invalidate(c, &cx, 1, 1);
+                }
+                if (x.left < c->cr.left || x.top < c->cr.top || x.right > c->cr.right || x.bottom > c->cr.bottom)
+                    c->need_nc = 1;
+            }
+        }
     caret_hide_for_paint(w);
     HDC dc = dc_for(w, 1, &scr);
     if (w->owndc == dc)
