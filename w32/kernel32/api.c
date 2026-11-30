@@ -1123,18 +1123,12 @@ EXPORT BOOL WINAPI GetVersionExA(LPOSVERSIONINFOA v)
     return TRUE;
 }
 
-static u32 ticks(void)       /* BIOS tick count at 40:6C */
-{
-    u32 a = 0x46C, t;
-    __asm__ volatile("" : "+r"(a));
-    __asm__ volatile("movl (%1), %0" : "=r"(t) : "r"(a) : "memory");
-    return t;
-}
+/* 1 ms steps from the kernel's clock (Windows 98 counts in 1 ms steps too) */
+EXPORT DWORD WINAPI GetTickCount(void) { return k32_ms(); }
 
-EXPORT DWORD WINAPI GetTickCount(void) { return (DWORD)((u64)ticks() * 54925 / 1000); }
-
-EXPORT BOOL WINAPI QueryPerformanceFrequency(LARGE_INTEGER *f) { f->QuadPart = 1000; return TRUE; }
-EXPORT BOOL WINAPI QueryPerformanceCounter(LARGE_INTEGER *c) { c->QuadPart = GetTickCount(); return TRUE; }
+/* the PIT's input clock, as Windows 98 reports on PCs without a usable TSC */
+EXPORT BOOL WINAPI QueryPerformanceFrequency(LARGE_INTEGER *f) { f->QuadPart = 1193182; return TRUE; }
+EXPORT BOOL WINAPI QueryPerformanceCounter(LARGE_INTEGER *c) { c->QuadPart = (LONGLONG)k32_counts(); return TRUE; }
 
 EXPORT VOID WINAPI Sleep(DWORD ms)
 {
