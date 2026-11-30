@@ -1,7 +1,7 @@
 /* KERNEL32.DLL for win98rw: the Win32 API.
  *
- * One process with one thread for now. Files and the console are DOS
- * handles behind Win32 handles; memory comes from the DPMI host (INT 31h/
+ * One process with one thread for now. Files are DOS handles behind
+ * Win32 handles, the console is console.c; memory comes from the DPMI host (INT 31h/
  * 0504h), heaps are first-fit lists inside it.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -14,7 +14,7 @@ int k32_trace_on(void);
 /* -------------------------------------------------------------- handles */
 
 #define MAX_HANDLES 256
-enum { H_FREE, H_FILE, H_FIND };
+enum { H_FREE, H_FILE, H_FIND, H_CON };
 static struct hobj { u8 type; u16 dos; } handles[MAX_HANDLES];
 
 static HANDLE h_new(u8 type, u16 dos_h)
@@ -36,6 +36,19 @@ static struct hobj *h_get(HANDLE h, u8 type)
         return NULL;
     }
     return &handles[i];
+}
+
+int con_obj(HANDLE h)
+{
+    u32 i = (u32)h / 4;
+    if ((u32)h & 3 || i >= MAX_HANDLES || handles[i].type != H_CON)
+        return -1;
+    return handles[i].dos;
+}
+
+HANDLE con_handle(int obj)
+{
+    return h_new(H_CON, (u16)obj);
 }
 
 static HANDLE std_h[3];
@@ -92,7 +105,7 @@ EXPORT HANDLE WINAPI CreateFileA(LPCSTR name, DWORD access, DWORD share, LPSECUR
     u32 mode = (access & GENERIC_WRITE) ? ((access & GENERIC_READ) ? 2 : 1) : 0;
     mode |= (share & FILE_SHARE_WRITE) ? 0x40 : (share & FILE_SHARE_READ) ? 0x20 : 0x10;
     if (!stricmp_(name, "CON") || !stricmp_(name, "CONOUT$") || !stricmp_(name, "CONIN$"))
-        mode &= 3;
+        return con_open(name, access);
     /* INT 21h/6Ch: action 1 open, 2 truncate, 10h create */
     u32 action;
     switch (disp) {
@@ -128,6 +141,12 @@ EXPORT HANDLE WINAPI CreateFileA(LPCSTR name, DWORD access, DWORD share, LPSECUR
 
 EXPORT BOOL WINAPI CloseHandle(HANDLE h)
 {
+    int c = con_obj(h);
+    if (c >= 0) {
+        con_close(c);
+        handles[(u32)h / 4].type = H_FREE;
+        return TRUE;
+    }
     struct hobj *o = h_get(h, H_FILE);
     if (!o)
         return FALSE;
@@ -143,6 +162,9 @@ EXPORT BOOL WINAPI CloseHandle(HANDLE h)
 EXPORT BOOL WINAPI ReadFile(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPOVERLAPPED ov)
 {
     (void)ov;
+    int c = con_obj(h);
+    if (c >= 0)
+        return con_read_file(c, buf, n, got);
     struct hobj *o = h_get(h, H_FILE);
     if (got)
         *got = 0;
@@ -171,6 +193,9 @@ EXPORT BOOL WINAPI ReadFile(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPOVERLA
 EXPORT BOOL WINAPI WriteFile(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVERLAPPED ov)
 {
     (void)ov;
+    int c = con_obj(h);
+    if (c >= 0)
+        return con_write_file(c, buf, n, put);
     struct hobj *o = h_get(h, H_FILE);
     if (put)
         *put = 0;
@@ -256,6 +281,8 @@ EXPORT BOOL WINAPI FlushFileBuffers(HANDLE h)
 
 EXPORT DWORD WINAPI GetFileType(HANDLE h)
 {
+    if (con_obj(h) >= 0)
+        return FILE_TYPE_CHAR;
     struct hobj *o = h_get(h, H_FILE);
     if (!o)
         return FILE_TYPE_UNKNOWN;
@@ -422,34 +449,6 @@ EXPORT BOOL WINAPI FindClose(HANDLE h)
     o->type = H_FREE;
     return TRUE;
 }
-
-/* -------------------------------------------------------------- console */
-
-EXPORT BOOL WINAPI WriteConsoleA(HANDLE h, const VOID *buf, DWORD n, LPDWORD put, LPVOID res)
-{
-    (void)res;
-    return WriteFile(h, buf, n, put, NULL);
-}
-
-EXPORT BOOL WINAPI ReadConsoleA(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPVOID res)
-{
-    (void)res;
-    return ReadFile(h, buf, n, got, NULL);
-}
-
-EXPORT BOOL WINAPI GetConsoleMode(HANDLE h, LPDWORD mode)
-{
-    if (!h_get(h, H_FILE))
-        return FALSE;
-    *mode = ENABLE_PROCESSED_INPUT | ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_OUTPUT;
-    return TRUE;
-}
-
-EXPORT BOOL WINAPI SetConsoleMode(HANDLE h, DWORD mode) { (void)mode; return h_get(h, H_FILE) != NULL; }
-EXPORT UINT WINAPI GetConsoleCP(void) { return 437; }
-EXPORT UINT WINAPI GetConsoleOutputCP(void) { return 437; }
-EXPORT BOOL WINAPI SetConsoleCtrlHandler(PHANDLER_ROUTINE f, BOOL add) { (void)f; (void)add; return TRUE; }
-EXPORT BOOL WINAPI SetConsoleTitleA(LPCSTR t) { (void)t; return TRUE; }
 
 /* --------------------------------------------------------------- memory */
 
@@ -765,6 +764,7 @@ EXPORT DECLSPEC_NORETURN VOID WINAPI ExitProcess(UINT code)
     for (struct module *m = modules; m; m = m->next)
         if (m->is_dll && m->entry && m != k32_mod)
             ((BOOL (WINAPI *)(HINSTANCE, DWORD, LPVOID))m->entry)((HINSTANCE)m->base, DLL_PROCESS_DETACH, (LPVOID)1);
+    con_exit();
     k32_exit_to_dos(code & 0xFF);
 }
 
@@ -1162,6 +1162,12 @@ void k32_init_api(void)
         handles[i + 1].type = H_FILE;
         handles[i + 1].dos = (u16)i;
         std_h[i] = (HANDLE)((i + 1) * 4);
+    }
+    con_init();
+    for (u32 i = 0; i < 3; i++) {   /* the console device: a real console */
+        HANDLE c = con_std(i);
+        if (c)
+            std_h[i] = c;
     }
     const char *c = (const char *)boot.cmdline;
     while (*c == ' ')
