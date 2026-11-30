@@ -40,7 +40,7 @@
 | Диапазон | Что там |
 |---|---|
 | 00000000–0010FFFF | VM 1 (DOS): 1 МиБ тождественно + HMA |
-| 00400000–AFFFFFFF | память Win32-процесса; у каждого процесса своя (DPMI, вендорский API 300h–304h; потоки 310h–316h, ожидание сообщений 318h–319h); страницы выделяются при первом обращении |
+| 00400000–AFFFFFFF | память Win32-процесса; у каждого процесса своя (DPMI, вендорский API 300h–304h; потоки 310h–315h, исключения 316h/317h, ожидание сообщений 318h/319h); страницы выделяются при первом обращении |
 | 78000000 | MSVCRT.DLL (в памяти процесса) |
 | B8000000–BFFFFFFF | общая область системных DLL, одна копия на все процессы, общая куча |
 | BF700000 | W16HOST.DLL |
@@ -101,7 +101,7 @@ DLL, которая не помещается по своей базе, рело
 | `user32/` | `USER32.DLL` | `wnd.c` окна; `msg.c` очередь, ввод, таймеры; `ctl.c` кнопки, статики, диалоги, MessageBox; `edit.c`, `list.c`, `scroll.c`, `menu.c`; `dlg.c` шаблоны диалогов; `res.c` ресурсы; `draw.c` цвета, метрики, текст, буфер обмена |
 | `ddraw/` | `DDRAW.DLL` | DirectDraw ([directx/ddraw.md](directx/ddraw.md)): `main.c` экспорты; `ddraw.c` IDirectDraw 1–7; `surface.c` поверхности 1–7; `palette.c`, `clipper.c`; `hel.c` программный драйвер в форме DDHAL; `blt.c` блиттеры 486/Pentium/MMX |
 | `advapi32/` | `ADVAPI32.DLL` | Reg*A через реестр ядра |
-| `winmm/` | `WINMM.DLL` | `core.c` насос карты, таймеры, заглушки; `sb.c` Sound Blaster (DSP, DMA, микшер); `wave.c` waveOut; `mixer.c`; `midi.c` MPU-401; `sound.c` PlaySound и mmio; `sndapi.c` карта для DSOUND (`W98RW_Snd*`) |
+| `winmm/` | `WINMM.DLL` | `core.c` насос карты, таймеры, заглушки; `card.c` выбор драйвера, кольцевой буфер, ISA DMA, PCI; `sb.c` Sound Blaster, ESS, DS-XG в режиме SB Pro; `wss.c` WSS-кодеки и OPL3-SA; `ac97.c` AC'97; `wave.c` waveOut с переводом формата и частоты; `mixer.c`; `midi.c` MPU-401; `sound.c` PlaySound и mmio; `sndapi.c` карта для DSOUND (`W98RW_Snd*`) |
 | `dsound/` | `DSOUND.DLL` | `ds.c` объекты COM (устройство, буферы, 3D, уведомления); `mix.c` программный микшер; `dsound.def` ординалы |
 | `regedit/` | `REGEDIT.EXE` | `regwin.c` окно; `regtext.c` .REG; `regedit.c` командная строка и текстовый режим |
 | `lib/` | (в GDI32, USER32, W16HOST) | общие мелкие функции |
@@ -123,7 +123,7 @@ DLL, которая не помещается по своей базе, рело
 | Цель `make` | Что делает |
 |---|---|
 | `all` (по умолчанию) | все программы и образы дискет |
-| `images` | `build/test.img` и `build/interactive.img` (`scripts/mkimages.sh`) |
+| `images` | `build/test.img`, `build/interactive.img` и жёсткий диск `build/hd.img` (`scripts/mkimages.sh`) |
 | `test` | `all` + `hosttest` + прогон `test.img` в QEMU (`scripts/test-qemu.sh`) |
 | `hosttest` | модульные тесты на хосте под ASan/UBSan |
 | `clean`, `distclean` | удалить собранное (`distclean` — весь `build/`, включая FreeDOS) |
@@ -148,12 +148,14 @@ DLL, которая не помещается по своей базе, рело
 каждая пишет `ИМЯ: PASS` в отладочную консоль QEMU (порт E9h) или
 выключает машину с кодом ошибки. `scripts/test-qemu.sh` грузит дискету в
 трёх профилях (486/20 МиБ, Pentium MMX/32 МиБ, Pentium III/64 МиБ, со
-звуковой картой SB16) и проверяет, что в журнале есть все строки PASS.
+звуковой картой SB16 и IDE-диском `hd.img`: 16 МиБ, один раздел FAT16,
+это C:) и проверяет, что в журнале есть все строки PASS.
 
 | Тест | Исходник | Что проверяет |
 |---|---|---|
 | загрузчик | `loader/` | `RESULT: PASS`: ядро запущено |
 | `V86TEST` | `tests/v86test.asm` | DOS в V86, тикает таймер, файлы DOS |
+| `C:\HDTEST` | `tests/hdtest.asm` (лежит на `hd.img`) | жёсткий диск из VM 1: INT 13h (CHS и LBA) для диска и дискеты, программа с C: запускается, файлы на C: читаются и пишутся |
 | `XMSTEST` | `tests/xmstest.asm` | XMS: блоки, перенос, блокировка, HMA, A20 |
 | `PICTEST` | `tests/pictest.asm` | перенос базы PIC на 50h и обратно |
 | `DPMITEST` | `tests/dpmitest.asm` | 32-битный DPMI-клиент: дескрипторы, память, IRQ, вызовы реального режима |

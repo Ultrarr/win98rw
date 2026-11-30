@@ -54,7 +54,8 @@ NASM 3.02 и QEMU 11.1 для тестов.
 `make test` собирает FreeDOS из
 [freedos-libretto](https://github.com/RabbitRu/freedos-libretto),
 загрузчик, ядро, Win32-часть и программы, делает две загрузочные дискеты
-в `build/` и запускает `test.img` в QEMU в трёх конфигурациях:
+и тестовый жёсткий диск в `build/` и запускает `test.img` (с IDE-диском)
+в QEMU в трёх конфигурациях:
 486/20 МиБ, Pentium MMX/32 МиБ, Pentium III/64 МиБ. `make hosttest`
 отдельно гоняет модульные тесты реестра, INI и установщика драйверов на
 хосте. Что проверяет каждый тест: [docs/STRUCTURE.md](docs/STRUCTURE.md#тесты).

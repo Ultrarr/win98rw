@@ -22,7 +22,8 @@
  *   LAUNCH  W32PROBE /C (exits at once) and W32PROBE /W (opens and paints
  *           a window, then exits), from CreateProcess until the end;
  *           FM.EXE (next to the probe or in C:\BENCH) from CreateProcess
- *           until its main window answers.
+ *           until its main window answers. A child that does not end
+ *           (FM: does not close on WM_CLOSE) is reported as "hung".
  *   WINDOW  create, show, paint and destroy a window in this process.
  *   MSG     PostMessage + GetMessage + DispatchMessage in this thread, and
  *           SendMessage(WM_NULL) to the shell's taskbar (another process).
@@ -171,11 +172,23 @@ static unsigned long long run_child(const char *exe, const char *args)
     t0 = now_ns();
     if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
         return 0;
-    WaitForSingleObject(pi.hProcess, 60000);
-    t1 = now_ns();
+    if (WaitForSingleObject(pi.hProcess, 15000) != WAIT_OBJECT_0) {
+        TerminateProcess(pi.hProcess, 1);   /* reported as "hung" */
+        t1 = t0;
+    } else
+        t1 = now_ns();
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return t1 - t0;
+}
+
+/* a time, or "hung" when the child never ended (~0: no successful run) */
+static void launch_text(char *buf, unsigned long long t)
+{
+    if (t == ~0ull)
+        lstrcpyA(buf, "hung");
+    else
+        us_text(buf, t);
 }
 
 /* FM.EXE (the win98rw file manager, also a plain Win95/98 program): from
@@ -206,8 +219,10 @@ static unsigned long long run_fm(const char *dir)
     t1 = now_ns();
     if (w)
         PostMessageA(w, WM_CLOSE, 0, 0);
-    if (WaitForSingleObject(pi.hProcess, 10000) != WAIT_OBJECT_0)
-        TerminateProcess(pi.hProcess, 1);
+    if (WaitForSingleObject(pi.hProcess, 10000) != WAIT_OBJECT_0) {
+        TerminateProcess(pi.hProcess, 1);   /* did not close: "hung" */
+        w = NULL;
+    }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return w ? t1 - t0 : 0;
@@ -230,9 +245,9 @@ static void bench_launch(const char *self, const char *dir)
         PHASE(0);
         if (t && t < fm) fm = t;
     }
-    us_text(a, con == ~0ull ? 0 : con);
-    us_text(b, gui == ~0ull ? 0 : gui);
-    us_text(c, fm == ~0ull ? 0 : fm);
+    launch_text(a, con);
+    launch_text(b, gui);
+    launch_text(c, fm);
     wsprintfA(buf, "LAUNCH exit_us=%s window_us=%s fm_us=%s\r\n", a, b, c);
     emit(buf);
 }

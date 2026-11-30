@@ -1,0 +1,403 @@
+/* The sound card, whatever chip it is: picks the driver (sb.c, wss.c,
+ * ac97.c), owns the ring buffer the chip plays, and turns the chip's
+ * position into the bytes it has played. Also the pieces the drivers
+ * share: ISA DMA, PCI configuration space, the kernel's IRQ counter.
+ *
+ * The ring is in DOS memory: below 1 MiB, not across 64 KiB (an ISA DMA
+ * channel cannot), and fine for a PCI bus master too. The chip plays it
+ * over and over and tells each half it finishes, by an IRQ the kernel
+ * counts for us (vendor API 403h-405h, kernel/kdrv.c) or by a counter of
+ * its own; between two halves its position register says where it is.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "winmm.h"
+
+struct card card;
+
+#define RING 32768u                     /* bytes; two halves */
+
+/* AC'97 first (PCI, found for sure), then WSS (16-bit where an OPL3-SA or
+ * a CS4231 also has SB Pro emulation), then the Sound Blaster family. */
+static const struct drv *const drivers[] = { &ac97_drv, &wss_drv, &sb_drv };
+
+/* ------------------------------------------------------------- helpers */
+
+int env_get(const char *name, char *b, u32 n)
+{
+    DWORD k = GetEnvironmentVariableA(name, b, n);
+    if (!k || k >= n) {
+        b[0] = 0;
+        return 0;
+    }
+    return 1;
+}
+
+u32 env_field(const char *s, char key, int hex, u32 def)
+{
+    for (const char *p = s; *p; p++) {
+        if ((*p | 0x20) != (key | 0x20) || (p != s && p[-1] != ' '))
+            continue;
+        u32 v = 0;
+        int any = 0;
+        for (p++; *p && *p != ' '; p++, any = 1) {
+            u8 c = (u8)(*p | 0x20);
+            u32 d = c >= '0' && c <= '9' ? c - '0' : hex && c >= 'a' && c <= 'f' ? c - 'a' + 10 : 99;
+            if (d == 99)
+                break;
+            v = v * (hex ? 16 : 10) + d;
+        }
+        return any ? v : def;
+    }
+    return def;
+}
+
+u32 vol_from(u32 l, u32 r, int bits)
+{
+    u32 max = (1u << bits) - 1;
+    return (l * 0xFFFFu / max) | ((r * 0xFFFFu / max) << 16);
+}
+
+void delay_ms(u32 ms)
+{
+    u32 t = now_ms();
+    while (now_ms() - t < ms + 1)
+        ;
+}
+
+/* ----------------------------------------------------------- kernel IRQ */
+
+int irq_take(u8 irq, const struct ackop *ops, u32 n)
+{
+    u32 b = irq, c = n;
+    return vendor(0x403, &b, &c, NULL, (u32)ops) == 0;
+}
+
+void irq_give(u8 irq)
+{
+    u32 b = irq;
+    vendor(0x404, &b, NULL, NULL, 0);
+}
+
+u32 irq_count(u8 irq)
+{
+    u32 b = irq;
+    return vendor(0x405, &b, NULL, NULL, 0) == 0 ? b : 0;
+}
+
+/* -------------------------------------------------------------- ISA DMA */
+
+static const u8 page_port[8] = { 0x87, 0x83, 0x81, 0x82, 0x8F, 0x8B, 0x89, 0x8A };
+
+void dma_program(int ch, u32 phys, u32 len)
+{
+    if (ch < 4) {
+        outb(0x0A, (u8)(4 | ch));
+        outb(0x0C, 0);
+        outb(0x0B, (u8)(0x58 | ch));    /* single, auto-init, memory to device */
+        outb((u16)(ch * 2), (u8)phys);
+        outb((u16)(ch * 2), (u8)(phys >> 8));
+        outb(page_port[ch], (u8)(phys >> 16));
+        outb((u16)(ch * 2 + 1), (u8)(len - 1));
+        outb((u16)(ch * 2 + 1), (u8)((len - 1) >> 8));
+        outb(0x0A, (u8)ch);
+    } else {
+        int c = ch - 4;
+        u32 w = (phys >> 1) & 0xFFFF, n = len / 2 - 1;
+        outb(0xD4, (u8)(4 | c));
+        outb(0xD8, 0);
+        outb(0xD6, (u8)(0x58 | c));
+        outb((u16)(0xC0 + c * 4), (u8)w);
+        outb((u16)(0xC0 + c * 4), (u8)(w >> 8));
+        outb(page_port[ch], (u8)((phys >> 16) & 0xFE));
+        outb((u16)(0xC2 + c * 4), (u8)n);
+        outb((u16)(0xC2 + c * 4), (u8)(n >> 8));
+        outb(0xD4, (u8)c);
+    }
+}
+
+void dma_mask(int ch) { outb(ch < 4 ? 0x0A : 0xD4, (u8)(4 | (ch & 3))); }
+void dma_unmask(int ch) { outb(ch < 4 ? 0x0A : 0xD4, (u8)(ch & 3)); }
+
+static u32 dma_count(int ch)            /* the channel's count register */
+{
+    u16 p = ch < 4 ? (u16)(ch * 2 + 1) : (u16)(0xC2 + (ch - 4) * 4);
+    u16 ff = ch < 4 ? 0x0C : 0xD8;
+    u32 prev = 0x10000;
+    for (int i = 0; i < 4; i++) {       /* the two bytes are read apart: agree twice */
+        outb(ff, 0);
+        u32 lo = inb(p), hi = inb(p);
+        u32 v = lo | hi << 8;
+        if (prev != 0x10000 && (prev >> 8) == hi)
+            return v;
+        prev = v;
+    }
+    return prev;
+}
+
+u32 dma_off(int ch)
+{
+    u32 c = dma_count(ch), units = ch >= 4 ? card.ring_size / 2 : card.ring_size;
+    u32 left = (c + 1) & 0xFFFF;        /* 0FFFFh at terminal count: wraps to 0 */
+    u32 pos = left > units ? 0 : units - left;
+    if (pos >= units)
+        pos = 0;
+    return ch >= 4 ? pos * 2 : pos;
+}
+
+/* ------------------------------------------------------------------ PCI */
+
+u32 pci_read(u32 dev, u8 reg)
+{
+    outl(0xCF8, 0x80000000u | dev << 8 | (reg & 0xFC));
+    return inl(0xCFC);
+}
+
+void pci_write(u32 dev, u8 reg, u32 v)
+{
+    outl(0xCF8, 0x80000000u | dev << 8 | (reg & 0xFC));
+    outl(0xCFC, v);
+}
+
+/* configuration mechanism 1 (every PCI chipset of our notebooks) */
+static int pci_present(void)
+{
+    static int have = -1;
+    if (have < 0) {
+        u32 old = inl(0xCF8);
+        outl(0xCF8, 0x80000000u);
+        have = inl(0xCF8) == 0x80000000u;
+        outl(0xCF8, old);
+    }
+    return have;
+}
+
+int pci_find(const u32 *ids, u32 *dev, u32 *id)
+{
+    if (!pci_present())
+        return 0;
+    for (u32 bus = 0; bus < 4; bus++)
+        for (u32 d = 0; d < 32; d++)
+            for (u32 fn = 0; fn < 8; fn++) {
+                u32 a = bus << 8 | d << 3 | fn, v = pci_read(a, 0);
+                if ((v & 0xFFFF) == 0xFFFF) {
+                    if (!fn)
+                        break;          /* no device */
+                    continue;
+                }
+                for (const u32 *p = ids; *p; p++)
+                    if (*p == v) {
+                        *dev = a;
+                        *id = v;
+                        return 1;
+                    }
+                if (!fn && !(pci_read(a, 0x0C) & 0x00800000u))
+                    break;              /* single-function device */
+            }
+    return 0;
+}
+
+/* ----------------------------------------------------------- the card */
+
+int card_probe(void)
+{
+    if (card.probed)
+        return card.present;
+    card.probed = 1;
+    char want[16];
+    env_get("W98RW_SOUND", want, sizeof want);  /* sb, wss, ac97 or none */
+    for (u32 i = 0; i < sizeof drivers / sizeof drivers[0]; i++) {
+        const struct drv *d = drivers[i];
+        if (want[0] && stricmp_(want, d->id))
+            continue;
+        if (d->probe()) {
+            card.drv = d;
+            card.present = 1;
+            dbgout("winmm: %s (%s)\n", card.name, d->id);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int card_supports(const struct pcm *f)
+{
+    if ((f->bits != 8 && f->bits != 16) || (f->ch != 1 && f->ch != 2) || f->rate < 4000)
+        return 0;
+    return card_probe() && card.drv->supports(f);
+}
+
+static int dos_alloc(u32 bytes, u16 *seg, u16 *sel)
+{
+    u32 a = 0x100, b = (bytes + 15) >> 4, d = 0;
+    u8 cf;
+    __asm__ volatile("int $0x31\n\tsetc %3" : "+a"(a), "+b"(b), "+d"(d), "=q"(cf) :: "memory", "cc");
+    if (cf)
+        return 0;
+    *seg = (u16)a;
+    *sel = (u16)d;
+    return 1;
+}
+
+static u32 phys_of(void *p)
+{
+    u32 b = (u32)p;
+    return vendor(0x402, &b, NULL, NULL, 0) == 0 ? b : (u32)p;
+}
+
+static int crosses(u32 phys, u32 n) { return (phys >> 16) != ((phys + n - 1) >> 16); }
+
+/* RING bytes plus a page for the drivers' tables (AC'97's buffer
+ * descriptors), kept for the life of the client */
+int card_ring_ready(void)
+{
+    if (card.ring)
+        return 1;
+    u16 seg, sel;
+    u32 need = RING + 4096;
+    if (!dos_alloc(need, &seg, &sel))
+        return 0;
+    u8 *p = (u8 *)((u32)seg << 4);
+    if (crosses(phys_of(p), RING)) {
+        u16 seg2, sel2;                 /* twice the size holds an aligned half */
+        if (!dos_alloc(RING * 2 + 4096, &seg2, &sel2))
+            return 0;
+        p = (u8 *)((u32)seg2 << 4);
+        if (crosses(phys_of(p), RING))
+            p += RING - (phys_of(p) & (RING - 1));
+    }
+    card.ring = p;
+    card.ring_phys = phys_of(p);
+    card.ring_size = RING;
+    return 1;
+}
+
+u8 *card_table(u32 *phys)               /* 4 KiB after the ring, 8-byte aligned */
+{
+    *phys = card.ring_phys + RING;
+    return card.ring + RING;
+}
+
+static u8 silence(void) { return card.hw.bits == 8 ? 0x80 : 0; }
+
+int card_open(const struct pcm *f)
+{
+    if (!card_probe())
+        return MMSYSERR_NODRIVER;
+    if (card.open)
+        return MMSYSERR_ALLOCATED;
+    if (!card_supports(f))
+        return WAVERR_BADFORMAT;
+    if (!card_ring_ready())
+        return MMSYSERR_NOMEM;
+    card.hw = *f;
+    u32 frame = pcm_frame(f);
+    card.guard = (256 + frame - 1) / frame * frame;
+    card.ring_size = RING / (frame * 4) * (frame * 4);  /* halves of whole frames, even sample counts */
+    memset(card.ring, silence(), RING);
+    card.played = card.written = card.last_off = 0;
+    card.silenced = card.ring_size;
+    card.paused = 0;
+    card.owner = me();
+    card.open = 1;
+    int r = card.drv->start(f);
+    if (r) {
+        card.open = 0;
+        card.owner = 0;
+        return r;
+    }
+    card.running = 1;
+    return MMSYSERR_NOERROR;
+}
+
+void card_close(void)
+{
+    if (!card.open)
+        return;
+    card.drv->stop();
+    card.open = card.running = card.paused = 0;
+    card.owner = 0;
+}
+
+void card_pause(int on)
+{
+    if (!card.open || card.paused == on)
+        return;
+    card_update();
+    card.drv->pause(on);
+    card.paused = (u8)on;
+}
+
+/* The halves the chip finished give the played bytes up to the last
+ * half; its position adds what it played of the next. Without a count
+ * the position alone is followed, which needs a look at least every half
+ * ring. */
+void card_update(void)
+{
+    if (!card.open)
+        return;
+    u32 r = card.ring_size, half = r / 2, h;
+    int counted = card.drv->halves && card.drv->halves(&h);     /* first the count, then the position */
+    u32 off = card.drv->pos();
+    u32 np;
+    if (counted) {
+        u32 base = h * half, bo = (h & 1) * half;
+        u32 d = (off + r - bo) % r;
+        if (d > r - r / 8)              /* the position is a little behind the count */
+            d = 0;
+        np = base + d;
+    } else {
+        np = card.played + (off + r - card.last_off) % r;
+    }
+    if ((int)(np - card.played) > 0)
+        card.played = np;
+    card.last_off = off;
+}
+
+void card_mixer_apply(void)
+{
+    if (card_probe() && card.drv->mixer)
+        card.drv->mixer();
+}
+
+/* -------------------------------------------------------- ring writing */
+
+u32 ring_space(void)
+{
+    u32 lim = card.played + card.ring_size - card.guard;
+    return (int)(lim - card.written) > 0 ? lim - card.written : 0;
+}
+
+void ring_put(const void *src, u32 n)
+{
+    u32 r = card.ring_size, o = card.written % r, a = n < r - o ? n : r - o;
+    memcpy(card.ring + o, src, a);
+    if (n > a)
+        memcpy(card.ring, (const u8 *)src + a, n - a);
+    card.written += n;
+    if ((int)(card.written - card.silenced) > 0)
+        card.silenced = card.written;
+}
+
+void ring_fill_silence(void)
+{
+    u32 lim = card.played + card.ring_size - card.guard;
+    u32 from = (int)(card.written - card.silenced) > 0 ? card.written : card.silenced;
+    if ((int)(lim - from) <= 0)
+        return;
+    u32 n = lim - from, r = card.ring_size, o = from % r, a = n < r - o ? n : r - o;
+    memset(card.ring + o, silence(), a);
+    if (n > a)
+        memset(card.ring, silence(), n - a);
+    card.silenced = lim;
+}
+
+u32 ring_resync(void)
+{
+    u32 want = card.played + card.guard;
+    if ((int)(card.written - want) >= 0)
+        return 0;
+    u32 gap = want - card.written;
+    card.written = want;
+    if ((int)(card.written - card.silenced) > 0)
+        card.silenced = card.written;   /* the slots behind it play anyway */
+    return gap;
+}

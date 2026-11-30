@@ -1594,23 +1594,7 @@ EXPORT BOOL WINAPI IsBadStringPtrA(LPCSTR p, UINT_PTR n) { return !p && n; }
 
 EXPORT BOOL WINAPI IsProcessorFeaturePresent(DWORD f) { (void)f; return FALSE; }
 
-EXPORT LPTOP_LEVEL_EXCEPTION_FILTER WINAPI SetUnhandledExceptionFilter(LPTOP_LEVEL_EXCEPTION_FILTER f)
-{
-    static LPTOP_LEVEL_EXCEPTION_FILTER filter;
-    LPTOP_LEVEL_EXCEPTION_FILTER o = filter;
-    filter = f;
-    return o;
-}
-
-EXPORT VOID WINAPI RaiseException(DWORD code, DWORD flags, DWORD n, const ULONG_PTR *args)
-{
-    (void)flags; (void)n; (void)args;
-    dbg("k32: RaiseException %x\n", code);
-    char m[] = "Unhandled exception\r\n";
-    DWORD w;
-    WriteFile(std_h[2], m, sizeof m - 1, &w, NULL);
-    proc_exit(255);
-}
+/* exceptions: exc.c */
 
 /* threads, TLS, synchronisation: thread.c */
 

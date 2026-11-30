@@ -98,6 +98,7 @@ void proc_init(void)
         procs[0].as_live = 1;
         t->kid = kid;
         have_vendor = 1;
+        exc_init();
     }
 }
 

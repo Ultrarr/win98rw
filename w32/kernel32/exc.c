@@ -1,0 +1,336 @@
+/* KERNEL32.DLL for win98rw: structured exceptions.
+ *
+ * A fault in a thread of a program (a bad pointer, a division by zero, an
+ * invalid instruction) goes from the DPMI host straight back to us, on the
+ * thread's own stack (kernel/dpmi.c, exc_deliver; vendor API 316h). We
+ * turn it into an EXCEPTION_RECORD and a CONTEXT and offer it to the
+ * handlers on the thread's FS:[0] chain, newest first, as Win32 does:
+ *
+ *   handler(record, frame, context, dispatcher context) returns
+ *     ExceptionContinueExecution: go on at the (perhaps changed) context
+ *     ExceptionContinueSearch:    ask the next handler
+ *
+ * A handler that takes the exception (an __except block) calls RtlUnwind
+ * to let the newer handlers clean up and then jumps into its own code.
+ * RaiseException goes the same way for software exceptions. When no
+ * handler takes it, UnhandledExceptionFilter asks the filter of
+ * SetUnhandledExceptionFilter; failing that, the process ends with the
+ * exception code. Other processes go on.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "k32.h"
+
+/* the host's block (struct exc_block in kernel/dpmi.c) */
+struct exc_block {
+    u32 vec, err, cr2;
+    u32 eax, ebx, ecx, edx, esi, edi, ebp, esp, eip, eflags;
+    u32 cs, ss, ds, es, fs, gs;
+};
+
+struct xreg {                           /* a frame on the FS:[0] chain */
+    struct xreg *next;
+    void *handler;
+};
+#define CHAIN_END ((struct xreg *)-1)
+
+#ifndef STATUS_UNWIND
+#define STATUS_UNWIND 0xC0000027
+#endif
+#ifndef STATUS_FLOAT_MULTIPLE_TRAPS
+#define STATUS_FLOAT_MULTIPLE_TRAPS 0xC00002B5
+#endif
+#define EXC_UNWINDING 2
+#define EXC_EXIT_UNWIND 4
+#define EXC_STACK_INVALID 8
+#define MAX_NESTED 4
+
+/* handler(rec, frame, ctx, dc), cdecl; whatever registers it uses come back */
+DWORD exc_call(void *fn, void *rec, void *frame, void *ctx, void *dc);
+__asm__(".text\n"
+        ".globl _exc_call\n"
+        "_exc_call:\n\t"
+        "pushl %ebp\n\t"
+        "movl %esp, %ebp\n\t"
+        "pushl %ebx\n\t"
+        "pushl %esi\n\t"
+        "pushl %edi\n\t"
+        "pushl 24(%ebp)\n\t"
+        "pushl 20(%ebp)\n\t"
+        "pushl 16(%ebp)\n\t"
+        "pushl 12(%ebp)\n\t"
+        "cld\n\t"
+        "call *8(%ebp)\n\t"
+        "leal -12(%ebp), %esp\n\t"
+        "popl %edi\n\t"
+        "popl %esi\n\t"
+        "popl %ebx\n\t"
+        "popl %ebp\n\t"
+        "ret");
+
+static u16 seg(int which)
+{
+    u16 v = 0;
+    switch (which) {
+    case 0: __asm__ volatile("mov %%cs, %0" : "=r"(v)); break;
+    case 1: __asm__ volatile("mov %%ss, %0" : "=r"(v)); break;
+    case 2: __asm__ volatile("mov %%ds, %0" : "=r"(v)); break;
+    case 3: __asm__ volatile("mov %%es, %0" : "=r"(v)); break;
+    case 4: __asm__ volatile("mov %%fs, %0" : "=r"(v)); break;
+    default: __asm__ volatile("mov %%gs, %0" : "=r"(v)); break;
+    }
+    return v;
+}
+
+/* go on at ctx (never returns) */
+static void __attribute__((noreturn)) resume(CONTEXT *ctx)
+{
+    struct thread *me = k32_self();
+    if (me->exc_depth)
+        me->exc_depth--;
+    if (ctx->ContextFlags & CONTEXT_FLOATING_POINT & ~CONTEXT_i386)
+        __asm__ volatile("frstor %0" :: "m"(ctx->FloatSave));
+    struct exc_block b;
+    memset(&b, 0, sizeof b);
+    b.eax = ctx->Eax; b.ebx = ctx->Ebx; b.ecx = ctx->Ecx; b.edx = ctx->Edx;
+    b.esi = ctx->Esi; b.edi = ctx->Edi; b.ebp = ctx->Ebp; b.esp = ctx->Esp;
+    b.eip = ctx->Eip; b.eflags = ctx->EFlags;
+    u32 ebx = (u32)&b;
+    k32_vcall(0x317, &ebx, NULL, NULL, NULL, NULL);
+    note("k32: cannot continue after an exception\n");
+    ExitProcess(255);
+}
+
+/* the exception has no taker: the process ends */
+static void report(const EXCEPTION_RECORD *rec, const CONTEXT *ctx)
+{
+    const char *name = cur->exe ? cur->exe->name : "program";
+    if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && rec->NumberParameters >= 2)
+        note("%s: access violation at %x (%s address %x), the program ends\n", name, ctx->Eip,
+             rec->ExceptionInformation[0] ? "writing" : "reading", rec->ExceptionInformation[1]);
+    else
+        note("%s: exception %x at %x, the program ends\n", name, rec->ExceptionCode,
+             (u32)rec->ExceptionAddress);
+}
+
+EXPORT LONG WINAPI UnhandledExceptionFilter(EXCEPTION_POINTERS *ep)
+{
+    LPTOP_LEVEL_EXCEPTION_FILTER f = cur->filter;
+    if (f) {
+        LONG r = f(ep);
+        if (r != EXCEPTION_CONTINUE_SEARCH)
+            return r;
+    }
+    report(ep->ExceptionRecord, ep->ContextRecord);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+EXPORT LPTOP_LEVEL_EXCEPTION_FILTER WINAPI SetUnhandledExceptionFilter(LPTOP_LEVEL_EXCEPTION_FILTER f)
+{
+    LPTOP_LEVEL_EXCEPTION_FILTER o = cur->filter;
+    cur->filter = f;
+    return o;
+}
+
+/* Offers rec to the thread's handlers. Returns only when one wants to go
+ * on at ctx; resume does that. */
+static void dispatch(EXCEPTION_RECORD *rec, CONTEXT *ctx)
+{
+    struct thread *me = k32_self();
+    if (++me->exc_depth > MAX_NESTED) {
+        note("k32: exception %x while handling exceptions\n", rec->ExceptionCode);
+        ExitProcess(rec->ExceptionCode);
+    }
+    for (struct xreg *f = me->teb.seh; f != CHAIN_END; f = f->next) {
+        if (!f || ((u32)f & 3) || (me->teb.stack_low && ((u32)f < me->teb.stack_low ||
+            (u32)f >= me->teb.stack_top))) {
+            rec->ExceptionFlags |= EXC_STACK_INVALID;
+            break;
+        }
+        void *dc = NULL;
+        DWORD r = exc_call(f->handler, rec, f, ctx, &dc);
+        if (r == ExceptionContinueExecution) {
+            if (!(rec->ExceptionFlags & EXCEPTION_NONCONTINUABLE))
+                return;
+            EXCEPTION_RECORD nc;
+            memset(&nc, 0, sizeof nc);
+            nc.ExceptionCode = EXCEPTION_NONCONTINUABLE_EXCEPTION;
+            nc.ExceptionFlags = EXCEPTION_NONCONTINUABLE;
+            nc.ExceptionRecord = rec;
+            nc.ExceptionAddress = rec->ExceptionAddress;
+            dispatch(&nc, ctx);         /* does not come back */
+        }
+        /* ExceptionContinueSearch and the nested cases: the next one */
+    }
+    EXCEPTION_POINTERS ep = { rec, ctx };
+    if (UnhandledExceptionFilter(&ep) == EXCEPTION_CONTINUE_EXECUTION &&
+        !(rec->ExceptionFlags & EXCEPTION_NONCONTINUABLE))
+        return;
+    ExitProcess(rec->ExceptionCode);
+}
+
+static DWORD fpu_code(u16 sw, u16 cw)
+{
+    u16 x = sw & ~cw & 0x3F;
+    if (sw & 0x40) return EXCEPTION_FLT_STACK_CHECK;
+    if (x & 0x01) return EXCEPTION_FLT_INVALID_OPERATION;
+    if (x & 0x04) return EXCEPTION_FLT_DIVIDE_BY_ZERO;
+    if (x & 0x02) return EXCEPTION_FLT_DENORMAL_OPERAND;
+    if (x & 0x08) return EXCEPTION_FLT_OVERFLOW;
+    if (x & 0x10) return EXCEPTION_FLT_UNDERFLOW;
+    return EXCEPTION_FLT_INEXACT_RESULT;
+}
+
+/* the host's entry: [ESP] 0, [ESP+4] the block */
+static void __attribute__((noreturn, used, cdecl)) exc_entry(struct exc_block *b)
+{
+    EXCEPTION_RECORD rec;
+    CONTEXT ctx;
+    memset(&rec, 0, sizeof rec);
+    memset(&ctx, 0, sizeof ctx);
+    ctx.ContextFlags = CONTEXT_FULL | CONTEXT_FLOATING_POINT;
+    ctx.Eax = b->eax; ctx.Ebx = b->ebx; ctx.Ecx = b->ecx; ctx.Edx = b->edx;
+    ctx.Esi = b->esi; ctx.Edi = b->edi; ctx.Ebp = b->ebp; ctx.Esp = b->esp;
+    ctx.Eip = b->eip; ctx.EFlags = b->eflags;
+    ctx.SegCs = b->cs; ctx.SegSs = b->ss; ctx.SegDs = b->ds;
+    ctx.SegEs = b->es; ctx.SegFs = b->fs; ctx.SegGs = b->gs;
+    __asm__ volatile("fnsave %0\n\tfrstor %0" : "=m"(ctx.FloatSave));
+    rec.ExceptionAddress = (PVOID)b->eip;
+    switch (b->vec) {
+    case 0: rec.ExceptionCode = EXCEPTION_INT_DIVIDE_BY_ZERO; break;
+    case 4: rec.ExceptionCode = EXCEPTION_INT_OVERFLOW; break;
+    case 5: rec.ExceptionCode = EXCEPTION_ARRAY_BOUNDS_EXCEEDED; break;
+    case 6: rec.ExceptionCode = EXCEPTION_ILLEGAL_INSTRUCTION; break;
+    case 14:
+        rec.ExceptionCode = EXCEPTION_ACCESS_VIOLATION;
+        rec.NumberParameters = 2;
+        rec.ExceptionInformation[0] = (b->err & 2) ? 1 : 0;
+        rec.ExceptionInformation[1] = b->cr2;
+        break;
+    case 16:
+        rec.ExceptionCode = fpu_code((u16)ctx.FloatSave.StatusWord, (u16)ctx.FloatSave.ControlWord);
+        break;
+    case 17: rec.ExceptionCode = EXCEPTION_DATATYPE_MISALIGNMENT; break;
+    case 19: rec.ExceptionCode = STATUS_FLOAT_MULTIPLE_TRAPS; break;
+    default:                            /* 12, 13: as Windows reports them */
+        rec.ExceptionCode = EXCEPTION_ACCESS_VIOLATION;
+        rec.NumberParameters = 2;
+        rec.ExceptionInformation[1] = 0xFFFFFFFF;
+        break;
+    }
+    dbg("k32: exception %x at %x\n", rec.ExceptionCode, ctx.Eip);
+    dispatch(&rec, &ctx);
+    resume(&ctx);
+}
+
+void exc_init(void)
+{
+    u32 ebx = (u32)exc_entry;
+    k32_vcall(0x316, &ebx, NULL, NULL, NULL, NULL);
+}
+
+/* ------------------------------------------------------ RaiseException */
+
+/* what the stub below leaves on the stack */
+struct raise_frame {
+    u32 edi, esi, ebp_here, esp_here, ebx, edx, ecx, eax;   /* PUSHAL */
+    u32 eflags, ebp, ret;
+    DWORD code, flags, n;
+    const ULONG_PTR *args;
+};
+
+void __attribute__((used, cdecl)) raise_c(struct raise_frame *f)
+{
+    EXCEPTION_RECORD rec;
+    CONTEXT ctx;
+    memset(&rec, 0, sizeof rec);
+    memset(&ctx, 0, sizeof ctx);
+    rec.ExceptionCode = f->code;
+    rec.ExceptionFlags = f->flags & EXCEPTION_NONCONTINUABLE;
+    rec.ExceptionAddress = (PVOID)f->ret;
+    rec.NumberParameters = f->n > EXCEPTION_MAXIMUM_PARAMETERS ? EXCEPTION_MAXIMUM_PARAMETERS : f->n;
+    for (DWORD i = 0; i < rec.NumberParameters && f->args; i++)
+        rec.ExceptionInformation[i] = f->args[i];
+    ctx.ContextFlags = CONTEXT_FULL;
+    ctx.Eax = f->eax; ctx.Ebx = f->ebx; ctx.Ecx = f->ecx; ctx.Edx = f->edx;
+    ctx.Esi = f->esi; ctx.Edi = f->edi; ctx.Ebp = f->ebp;
+    ctx.Esp = (u32)(&f->args + 1);      /* after the arguments (stdcall) */
+    ctx.Eip = f->ret;
+    ctx.EFlags = f->eflags;
+    ctx.SegCs = seg(0); ctx.SegSs = seg(1); ctx.SegDs = seg(2);
+    ctx.SegEs = seg(3); ctx.SegFs = seg(4); ctx.SegGs = seg(5);
+    dbg("k32: RaiseException %x\n", f->code);
+    if (!k32_have_vendor()) {           /* no host thread API: no dispatcher */
+        note("RaiseException %x without a dispatcher, the program ends\n", f->code);
+        ExitProcess(f->code);
+    }
+    dispatch(&rec, &ctx);
+    resume(&ctx);
+}
+
+__asm__(".text\n"
+        ".globl _RaiseException@16\n"
+        "_RaiseException@16:\n\t"
+        "pushl %ebp\n\t"
+        "movl %esp, %ebp\n\t"
+        "pushfl\n\t"
+        "pushal\n\t"
+        "pushl %esp\n\t"
+        "call _raise_c\n\t"
+        "ud2\n"                         /* raise_c goes on at the context */
+        ".section .drectve\n\t"
+        ".ascii \" -export:\\\"RaiseException@16\\\"\"\n"
+        ".text");
+
+/* ------------------------------------------------------------ RtlUnwind */
+
+/* Calls the handlers newer than target (all of them: target NULL) with
+ * the unwinding flag and takes them off the chain. */
+void __attribute__((used, cdecl)) unwind_c(struct xreg *target, EXCEPTION_RECORD *rec, u32 ret)
+{
+    EXCEPTION_RECORD own;
+    if (!rec) {
+        memset(&own, 0, sizeof own);
+        own.ExceptionCode = STATUS_UNWIND;
+        own.ExceptionAddress = (PVOID)ret;
+        rec = &own;
+    }
+    rec->ExceptionFlags |= EXC_UNWINDING | (target ? 0 : EXC_EXIT_UNWIND);
+    CONTEXT ctx;
+    memset(&ctx, 0, sizeof ctx);
+    ctx.ContextFlags = CONTEXT_FULL;
+    struct thread *me = k32_self();
+    for (struct xreg *f = me->teb.seh; f != CHAIN_END && f != target; ) {
+        if (!f || ((u32)f & 3))
+            break;
+        void *dc = NULL;
+        exc_call(f->handler, rec, f, &ctx, &dc);
+        f = f->next;
+        me->teb.seh = f;
+    }
+}
+
+/* RtlUnwind(target frame, target EIP, record, return value): returns to
+ * its caller with EAX = the return value, which is where every caller
+ * we know of has its target EIP */
+__asm__(".text\n"
+        ".globl _RtlUnwind@16\n"
+        "_RtlUnwind@16:\n\t"
+        "pushl %ebp\n\t"
+        "movl %esp, %ebp\n\t"
+        "pushl %ebx\n\t"
+        "pushl %esi\n\t"
+        "pushl %edi\n\t"
+        "pushl 4(%ebp)\n\t"
+        "pushl 16(%ebp)\n\t"
+        "pushl 8(%ebp)\n\t"
+        "call _unwind_c\n\t"
+        "addl $12, %esp\n\t"
+        "movl 20(%ebp), %eax\n\t"
+        "popl %edi\n\t"
+        "popl %esi\n\t"
+        "popl %ebx\n\t"
+        "popl %ebp\n\t"
+        "ret $16\n"
+        ".section .drectve\n\t"
+        ".ascii \" -export:\\\"RtlUnwind@16\\\"\"\n"
+        ".text");
