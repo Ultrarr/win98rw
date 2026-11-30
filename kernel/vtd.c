@@ -14,6 +14,7 @@
 u32 vtd_real_period = 65536;
 static u32 clock_ms, clock_frac;    /* time since boot: ms, and PIT counts * 1000 */
 static u32 clock_last;
+static u64 clock_counts;            /* PIT counts since boot */
 
 static void program_real(u32 p)
 {
@@ -37,11 +38,19 @@ static u32 real_count(void)
 u32 vtd_ms(void)
 {
     u32 p = vtd_real_period, c = p - real_count() % p;     /* counts into this period */
-    clock_frac += (c >= clock_last ? c - clock_last : p - clock_last + c) * 1000;
+    u32 d = c >= clock_last ? c - clock_last : p - clock_last + c;
+    clock_counts += d;
+    clock_frac += d * 1000;
     clock_last = c;
     clock_ms += clock_frac / 1193182;
     clock_frac %= 1193182;
     return clock_ms;
+}
+
+u64 vtd_counts(void)
+{
+    vtd_ms();
+    return clock_counts;
 }
 
 void vtd_recalc(void)
