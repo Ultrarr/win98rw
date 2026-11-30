@@ -15,7 +15,8 @@
   проверяет каждый тест: [STRUCTURE.md](STRUCTURE.md#тесты);
 - `test.img` — дискета 2,88 МБ для автотестов (на 1,44 МБ все тесты уже
   не помещаются), на реальном железе не нужна. На `interactive.img` нет
-  файлов, нужных только автотестам (CRTTEST, NLSTEST, W16TEST, W16HOST, REGTEST);
+  файлов, нужных только автотестам (CRTTEST, NLSTEST, W16TEST, W16HOST, REGTEST),
+  и тестов, которые не зависят от железа (CONTEST, DOSWTEST);
 - `hd.img` — жёсткий диск для автотестов (C: с `HDTEST.COM` и
   `HDTEST.TXT`), QEMU подключает его вторым устройством;
 - `logs/` — вывод автотестов в QEMU.
