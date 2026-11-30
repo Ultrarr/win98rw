@@ -119,5 +119,6 @@ HFONT ctl_font(HFONT f);
 #define DWL_DEFID_ 20
 INT_PTR modal_loop(HWND dlg, HWND owner);
 void mouse_restore(void);                       /* after a DOS program */
+void WINAPI W98RW_UserScreenRestored(void);
 void draw_stock_icon(HDC dc, int x, int y, int id);   /* IDI_* at 32x32 */                        /* f or the system font */
 #endif
