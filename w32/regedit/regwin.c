@@ -78,50 +78,6 @@ static const char *T(UINT id)
     return b;
 }
 
-/* The menu from its MENU template (FindResource takes the user's
- * language). Read here rather than with LoadMenuA so that the item text
- * goes through the ANSI code page: USER32's template reader keeps only the
- * low byte of each character, which loses Cyrillic. */
-static const WORD *menu_items(HMENU m, const WORD *p)
-{
-    for (;;) {
-        WORD f = *p++, id = 0;
-        if (!(f & MF_POPUP))
-            id = *p++;
-        const WCHAR *ws = (const WCHAR *)p;
-        int len = 0;
-        while (ws[len])
-            len++;
-        p += len + 1;
-        char text[256];
-        int k = len ? WideCharToMultiByte(CP_ACP, 0, ws, len, text, sizeof text - 1, NULL, NULL) : 0;
-        text[k > 0 ? k : 0] = 0;
-        UINT fl = f & ~(MF_END | MF_POPUP);
-        if (f & MF_POPUP) {
-            HMENU sub = CreatePopupMenu();
-            p = menu_items(sub, p);
-            AppendMenuA(m, fl | MF_POPUP | MF_STRING, (UINT_PTR)sub, text);
-        } else if (!len && !id && !fl)
-            AppendMenuA(m, MF_SEPARATOR, 0, NULL);
-        else
-            AppendMenuA(m, fl | MF_STRING, id, text);
-        if (f & MF_END)
-            return p;
-    }
-}
-
-static HMENU load_menu(int id)
-{
-    HRSRC r = FindResourceA(inst, MAKEINTRESOURCEA(id), (LPCSTR)RT_MENU);
-    const WORD *t = r ? (const WORD *)LockResource(LoadResource(inst, r)) : NULL;
-    if (!t || t[0] != 0)                /* only the plain MENU format */
-        return LoadMenuA(inst, MAKEINTRESOURCEA(id));
-    HMENU m = CreateMenu();
-    if (m)
-        menu_items(m, (const WORD *)((const BYTE *)(t + 2) + t[1]));
-    return m;
-}
-
 /* ------------------------------------------------------------ registry */
 
 static int predefined(HKEY k) { return (ULONG_PTR)k >= 0x80000000u && (ULONG_PTR)k <= 0x80000006u; }
@@ -1399,7 +1355,7 @@ int regwin_main(int test)
     wc.lpszClassName = "RegEdit_RegEdit";
     if (!RegisterClassA(&wc))
         return -1;
-    HMENU menu = load_menu(IDR_MENU);
+    HMENU menu = LoadMenuA(inst, MAKEINTRESOURCEA(IDR_MENU));
     mainwnd = CreateWindowExA(0, wc.lpszClassName, T(IDS_TITLE), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
                               CW_USEDEFAULT, 600, 420, NULL, menu, inst, NULL);
     if (!mainwnd)

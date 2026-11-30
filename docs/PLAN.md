@@ -44,7 +44,7 @@ IrfanView).
 | DirectDraw (DX-2) | DirectDraw на программном HEL | [directx/plan.md](directx/plan.md#stage-dx-2-directdraw-on-the-hel-l---first-priority) |
 | WINMM и DirectSound (DX-3) | звук для Win32-программ и игр | [directx/plan.md](directx/plan.md#stage-dx-3-directsound-l) |
 | Замеры скорости | win98rw против Windows 98 на одних профилях QEMU | [BASELINE.md](BASELINE.md) |
-| Кириллица | кодовые страницы, шрифты и раскладка готовы; дальше русские подписи в программах | [NLS.md](NLS.md) |
+| Кириллица | кодовые страницы, шрифты, раскладка и русские подписи в программах готовы; дальше DOS-шрифт 866 и KEYB | [NLS.md](NLS.md) |
 | 86Box | проверочные машины, близкие к ноутбукам | [../86box/README.md](../86box/README.md), [TESTING.md](TESTING.md) |
 
 ## Этап 1. Стенд
@@ -181,7 +181,8 @@ Windows 98 DLL не используются.
   с кириллицей ([NLS.md](NLS.md)); `NLSTEST /T` в CI
 - [x] Русская раскладка, переключение Alt+Shift/Ctrl+Shift, индикатор
   En/Ru на панели задач; кнопки MessageBox и системное меню по-русски
-- [ ] Русские подписи в программах ([NLS.md](NLS.md))
+- [x] Русские подписи в SHELL, FM, CONTROL, REGEDIT и окне DOS, страница
+  «Язык и раскладка», имена файлов ANSI ↔ OEM ([NLS.md](NLS.md))
 - [ ] Более компактное дерево реестра (полный SYSTEM.DAT на 1 МБ занимает
   примерно столько же кучи)
 
