@@ -1,56 +1,67 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * Virtual PIC for VM 1 (a small VPICD). The hardware PICs stay at our
+ * Virtual PIC (a small VPICD), one per VM. The hardware PICs stay at our
  * vectors (20h-2Fh); when DOS code reprograms a PIC (some games and DOS
  * extenders move IRQs elsewhere), we remember the vector base it asked for
- * and reflect IRQs there, while the real PIC keeps our base. */
+ * and reflect IRQs there, while the real PIC keeps our base.
+ *
+ * The timer (IRQ 0) and keyboard (IRQ 1) belong to the kernel: they stay
+ * unmasked in the real PIC and each VM gets its own mask bits for them
+ * (vimr), so one VM masking the timer does not stop the others. */
 #include "kernel.h"
-
-static u8 vbase[2] = { 0x08, 0x70 };
-static u8 icw1[2];
-static u8 step[2];      /* next ICW expected: 2, 3, 4, or 0 for none */
 
 u8 vpic_vector(u32 irq)
 {
-    return irq < 8 ? (u8)(vbase[0] + irq) : (u8)(vbase[1] + irq - 8);
+    struct vm *v = vm_cur;
+    return irq < 8 ? (u8)(v->vbase[0] + irq) : (u8)(v->vbase[1] + irq - 8);
 }
 
 static u32 pic_in(u16 port, int size)
 {
     (void)size;
-    return inb(port);
+    u8 v = inb(port);
+    if (port == 0x21)
+        v = (u8)((v & ~3u) | vm_cur->vimr);
+    return v;
 }
 
 static void pic_out(u16 port, u32 val, int size)
 {
+    struct vm *vm = vm_cur;
     int n = port >= 0xA0;
     u8 v = (u8)val;
     (void)size;
     if (!(port & 1)) {
         if (v & 0x10) {             /* ICW1 starts initialisation */
-            icw1[n] = v;
-            step[n] = 2;
+            vm->icw1[n] = v;
+            vm->step[n] = 2;
+        } else if (!(v & 0x18) && (v & 0x20)) {
+            vm->kbd_isr = 0;        /* an EOI ends a virtual keyboard IRQ too */
         }
         outb(port, v);
         return;
     }
-    switch (step[n]) {
+    switch (vm->step[n]) {
     case 2:                         /* ICW2: vector base */
-        if (vbase[n] != (v & 0xF8))
-            kprintf("vpic: VM 1 moved PIC %u to vector %x\n", n, v & 0xF8);
-        vbase[n] = v & 0xF8;
+        if (vm->vbase[n] != (v & 0xF8))
+            kprintf("vpic: VM %u moved PIC %u to vector %x\n", vm->id, n, v & 0xF8);
+        vm->vbase[n] = v & 0xF8;
         outb(port, n ? IRQ_BASE + 8 : IRQ_BASE);
-        step[n] = !(icw1[n] & 2) ? 3 : (icw1[n] & 1) ? 4 : 0;
+        vm->step[n] = !(vm->icw1[n] & 2) ? 3 : (vm->icw1[n] & 1) ? 4 : 0;
         return;
     case 3:                         /* ICW3: cascade wiring */
         outb(port, v);
-        step[n] = (icw1[n] & 1) ? 4 : 0;
+        vm->step[n] = (vm->icw1[n] & 1) ? 4 : 0;
         return;
     case 4:                         /* ICW4 */
         outb(port, v);
-        step[n] = 0;
+        vm->step[n] = 0;
         return;
     }
-    outb(port, v);                  /* OCW1: interrupt mask */
+    if (!n) {                       /* OCW1: interrupt mask */
+        vm->vimr = v & 3;
+        v &= ~3u;
+    }
+    outb(port, v);
 }
 
 void vpic_init(void)
@@ -58,4 +69,7 @@ void vpic_init(void)
     static const u16 ports[] = { 0x20, 0x21, 0xA0, 0xA1 };
     for (u32 i = 0; i < 4; i++)
         v86_port_hook(ports[i], pic_in, pic_out);
+    u8 m = inb(0x21);
+    vm_cur->vimr = m & 3;
+    outb(0x21, m & ~3u);
 }

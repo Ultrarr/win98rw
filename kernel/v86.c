@@ -35,12 +35,23 @@ int v86_trap(struct regs *r)
 
     v86_stats_gp++;
     switch (op) {
-    case 0xCD:                          /* INT imm8 */
+    case 0xCD: {                        /* INT imm8 */
+        u8 vec = peek8(ip + 1);
         v86_stats_int++;
-        dpmi_v86_int(r, peek8(ip + 1));
+        /* Only one VM at a time may be inside DOS (see vm.c). */
+        if (vec == 0x21 && vm_dos_gate(r, (u8)(r->eax >> 8), 0))
+            return 1;
+        if ((vec == 0x20 || (vec >= 0x25 && vec <= 0x27)) && vm_dos_gate(r, 0x80, 0))
+            return 1;
+        if (vec == 0x28 && vm_int28(r))
+            return 1;
+        if (vec == 0x16 && vm_int16(r))
+            return 1;
+        dpmi_v86_int(r, vec);
         r->eip = (u16)(r->eip + 2);
-        v86_reflect(r, peek8(ip + 1));
+        v86_reflect(r, vec);
         return 1;
+    }
     case 0xCC:                          /* INT3 */
         r->eip = (u16)(r->eip + 1);
         v86_reflect(r, 3);
@@ -50,8 +61,9 @@ int v86_trap(struct regs *r)
         if (r->eflags & EFL_OF)
             v86_reflect(r, 4);
         return 1;
-    case 0xF4:                          /* HLT: idle; the next IRQ wakes us */
+    case 0xF4:                          /* HLT: idle, let another VM run */
         r->eip = (u16)(r->eip + 1);
+        vm_yield(r);
         return 1;
     }
     /* IN/OUT on a trapped port, with an optional operand-size prefix */
@@ -134,41 +146,44 @@ void v86_iret(struct regs *r)
 }
 
 /* ---- trapped I/O ports (see io_trap) ---- */
-#define MAX_PORT_HOOKS 16
-static struct { u16 port; port_in_fn in; port_out_fn out; } hooks[MAX_PORT_HOOKS];
+#define MAX_PORT_HOOKS 128
+static struct { port_in_fn in; port_out_fn out; } hooks[MAX_PORT_HOOKS];
+static u8 hook_of[0x400];           /* port -> hook index + 1 */
 static u32 nhooks;
+
+void v86_port_hook_off(u16 port, port_in_fn in, port_out_fn out)
+{
+    if (nhooks >= MAX_PORT_HOOKS || port >= 0x400)
+        panic("too many port hooks");
+    hooks[nhooks].in = in;
+    hooks[nhooks].out = out;
+    hook_of[port] = (u8)++nhooks;
+}
 
 void v86_port_hook(u16 port, port_in_fn in, port_out_fn out)
 {
-    if (nhooks >= MAX_PORT_HOOKS)
-        panic("too many port hooks");
-    hooks[nhooks].port = port;
-    hooks[nhooks].in = in;
-    hooks[nhooks].out = out;
-    nhooks++;
+    v86_port_hook_off(port, in, out);
     io_trap(port, 1);
 }
 
 static int port_io(struct regs *r, u16 port, int size, int out)
 {
-    for (u32 i = 0; i < nhooks; i++) {
-        if (hooks[i].port != port)
-            continue;
-        if (out) {
-            u32 v = size == 1 ? (r->eax & 0xFF) : size == 2 ? (r->eax & 0xFFFF) : r->eax;
-            hooks[i].out(port, v, size);
-        } else {
-            u32 v = hooks[i].in(port, size);
-            if (size == 1)
-                r->eax = (r->eax & ~0xFFu) | (v & 0xFF);
-            else if (size == 2)
-                r->eax = (r->eax & ~0xFFFFu) | (v & 0xFFFF);
-            else
-                r->eax = v;
-        }
-        return 1;
+    if (port >= 0x400 || !hook_of[port])
+        return 0;
+    u32 i = hook_of[port] - 1u;
+    if (out) {
+        u32 v = size == 1 ? (r->eax & 0xFF) : size == 2 ? (r->eax & 0xFFFF) : r->eax;
+        hooks[i].out(port, v, size);
+    } else {
+        u32 v = hooks[i].in(port, size);
+        if (size == 1)
+            r->eax = (r->eax & ~0xFFu) | (v & 0xFF);
+        else if (size == 2)
+            r->eax = (r->eax & ~0xFFFFu) | (v & 0xFFFF);
+        else
+            r->eax = v;
     }
-    return 0;
+    return 1;
 }
 
 NORETURN void v86_enter_dos(void)
@@ -186,7 +201,10 @@ NORETURN void v86_enter_dos(void)
     /* 16 spare bytes above a ring-3 frame hold the V86 segment fields, so a
      * frame from a DPMI client can be turned into a V86 frame in place. */
     tss_set_esp0((u32)boot_stack_top - 16);
+    vm_init();
     vpic_init();
+    vtd_init();
+    vdmad_init();
     xms_init();
     dpmi_init();
     kprintf("v86: entering VM 1 at %x:%x\n", boot.rm_cs, boot.rm_ip);

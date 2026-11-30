@@ -331,7 +331,15 @@ cpu_done:
         jc      .nosda
         mov     [bi_sda_seg], ax
         mov     [bi_sda_off], si
+        mov     [bi_sda_always], dx
+        mov     [bi_sda_indos], cx
 .nosda:
+        push    es                      ; List of Lists: MCB chain, CDS
+        mov     ah, 52h
+        int     21h
+        mov     [bi_lol_seg], es
+        mov     [bi_lol_off], bx
+        pop     es
         mov     word [bi_stub_off], v86_stubs
         mov     word [bi_stub_len], resident_end - v86_stubs
         mov     ax, cs
@@ -596,6 +604,10 @@ bi_stub_off     dw 0
 bi_stub_len     dw 0
 bi_sda_seg      dw 0
 bi_sda_off      dw 0
+bi_sda_always   dw 0
+bi_sda_indos    dw 0
+bi_lol_seg      dw 0
+bi_lol_off      dw 0
 
 ; INT 15h/87h block move descriptor table
              align 8

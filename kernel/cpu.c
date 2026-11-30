@@ -109,6 +109,14 @@ static void dispatch(struct regs *r)
 
     if (r->vec >= IRQ_BASE && r->vec < IRQ_BASE + 16) {
         u32 irq = r->vec - IRQ_BASE;
+        if ((from_v86 || from_client) && irq <= 1) {
+            v86_stats_irq++;
+            if (irq == 0)
+                vm_irq0(r);         /* virtual timer and scheduler */
+            else
+                vm_irq1(r);         /* keyboard goes to the focused VM */
+            return;
+        }
         if (from_v86) {
             /* The BIOS/DOS handler in VM 1 does its own EOI. */
             v86_stats_irq++;
@@ -127,6 +135,8 @@ static void dispatch(struct regs *r)
         outb(0x20, 0x20);
         return;
     }
+    if (r->vec == 7 && (from_v86 || from_client) && vm_nm(r))
+        return;
     if (from_client && dpmi_trap(r))
         return;
     if (from_v86) {
@@ -159,6 +169,7 @@ struct { u32 esp; u16 ss; } PACKED espfix_ptr;
 int isr_dispatch(struct regs *r)
 {
     dispatch(r);
+    vm_deliver_pending(r);
     if ((r->eflags & EFL_VM) || (r->cs & 3) != 3 || dpmi_ss_big((u16)r->ss))
         return 0;
     u32 lin = (u32)espfix_frame;
