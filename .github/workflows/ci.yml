@@ -61,6 +61,8 @@ jobs:
             build/NEWVM.COM
             build/TESTVXD.VXD
             build/W32PROBE.EXE
+            build/FM.EXE
+            apps/fm/FM.INI
             build/kernel.map
             build/interactive.img
             build/test.img

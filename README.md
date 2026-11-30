@@ -57,6 +57,7 @@ testing in 86Box and on real hardware.
 | `kernel/` | Kernel (`W98RW.SYS`): C and NASM, GCC for i486 |
 | `tests/` | DOS test programs run in QEMU (V86, XMS, PIC, DPMI, VMs, VxD, sound, Win32) and `TESTVXD.VXD` |
 | `w32/` | Win32 layer: `W32RUN.COM`, our `KERNEL32.DLL` and `MSVCRT.DLL` (MinGW) |
+| `apps/fm/` | `FM.EXE`, the two-panel file manager used instead of Explorer |
 | `tools/newvm/` | `NEWVM.COM`: start a command or shell in a new DOS VM |
 | `tools/mkvxd.py` | Turns a linked ELF file into an LE VxD (for our own VxDs) |
 | `tools/w32probe/` | Win32 probe for memory and boot measurements |
