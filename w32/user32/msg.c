@@ -59,10 +59,36 @@ static u8 bios_flags(void)
     return v;
 }
 
+/* KERNEL32's W98RW_Wake and W98RW_WaitMessage: a thread whose GetMessage
+ * has nothing to do waits without being run until something happens for
+ * it, so it costs nothing while other threads work. Whatever makes work
+ * for another thread wakes it: a message posted or sent to it, its
+ * windows invalidated, a timer set. */
+static void (WINAPI *k32_wake)(DWORD);
+static DWORD (WINAPI *k32_waitmsg)(DWORD);
+static void link_wait(void)
+{
+    static int looked;
+    if (looked)
+        return;
+    looked = 1;
+    HMODULE k = GetModuleHandleA("KERNEL32.DLL");
+    k32_wake = (void *)GetProcAddress(k, "W98RW_Wake");
+    k32_waitmsg = (void *)GetProcAddress(k, "W98RW_WaitMessage");
+}
+
+void wake(DWORD tid)
+{
+    link_wait();
+    if (k32_wake && tid != MET())
+        k32_wake(tid);
+}
+
 static void post_to(HWND h, DWORD pid, DWORD tid, UINT m, WPARAM wp, LPARAM lp)
 {
     if (qlen == QLEN)
         return;
+    wake(tid);
     qpid[(qhead + qlen) % QLEN] = pid;
     qtid[(qhead + qlen) % QLEN] = tid;
     MSG *x = &q[(qhead + qlen++) % QLEN];
@@ -177,6 +203,7 @@ static struct xmsg {
     int orphan;                     /* the sender has ended */
 } xq[MAX_XMSG];
 static void yield(void);
+static void wait_for(int use_timers);
 
 /* a copy in the shared heap of what lp points to, for the messages whose
  * lParam is a pointer; copied back after the call */
@@ -254,6 +281,7 @@ static void take_sent(void)
         in_send--;
         x->r = r;
         x->state = x->orphan ? X_FREE : X_DONE;
+        wake(x->from);
     }
 }
 
@@ -289,8 +317,9 @@ LRESULT xsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp)
     x->r = 0;
     x->orphan = 0;
     x->state = X_WAIT;
+    wake(x->to);
     while (x->state != X_DONE)
-        yield();                    /* takes messages sent to us meanwhile */
+        wait_for(0);                /* takes messages sent to us meanwhile */
     LRESULT r = x->r;
     x->state = X_FREE;
     if (copy)
@@ -327,6 +356,7 @@ EXPORT UINT_PTR WINAPI SetTimer(HWND h, UINT_PTR id, UINT ms, TIMERPROC fn)
     struct wnd *tw = h ? W(h) : NULL;
     t->tid = tw && tw->tid ? tw->tid : MET();
     t->due = GetTickCount() + ms;
+    wake(t->tid);                   /* its wait may end earlier now */
     return h ? (id ? id : 1) : id;
 }
 
@@ -779,6 +809,34 @@ static void yield(void)
     take_sent();
 }
 
+/* nothing to do: wait until something happens for this thread, its
+ * next timer (use_timers) or, to be safe, 100 ms. Woken by another
+ * thread (a message for us), the DOS display needs no look. */
+static void wait_for(int use_timers)
+{
+    link_wait();
+    if (!k32_waitmsg) {
+        yield();
+        return;
+    }
+    show_cursor();
+    DWORD ms = 100, me = MET(), now = 0;
+    for (int i = 0; use_timers && i < MAX_TIMERS; i++)
+        if (timers[i].used && timers[i].tid == me) {
+            if (!now)
+                now = GetTickCount() | 1;
+            int left = (int)(timers[i].due - now);
+            if (left < (int)ms)
+                ms = left > 0 ? (DWORD)left : 0;
+        }
+    if (ms && !k32_waitmsg(ms))
+        take_sent();
+    else {
+        display_poll();
+        take_sent();
+    }
+}
+
 static int matches(const MSG *m, HWND h, UINT lo, UINT hi)
 {
     if (h == (HWND)-1) {
@@ -901,7 +959,7 @@ EXPORT BOOL WINAPI PeekMessageA(MSG *m, HWND h, UINT lo, UINT hi, UINT flags)
 EXPORT BOOL WINAPI GetMessageA(MSG *m, HWND h, UINT lo, UINT hi)
 {
     while (!peek(m, h, lo, hi, PM_REMOVE))
-        yield();
+        wait_for(1);
     return m->message != WM_QUIT;
 }
 
@@ -909,7 +967,7 @@ EXPORT BOOL WINAPI WaitMessage(void)
 {
     MSG m;
     while (!peek(&m, NULL, 0, 0, PM_NOREMOVE))
-        yield();
+        wait_for(1);
     return TRUE;
 }
 

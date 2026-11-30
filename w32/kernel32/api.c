@@ -958,7 +958,11 @@ EXPORT VOID WINAPI GlobalMemoryStatus(LPMEMORYSTATUS ms)
     u8 info[48];
     memset(info, 0xFF, sizeof info);
     __asm__ volatile("int $0x31" :: "a"(0x0500), "D"(info) : "memory", "cc");
-    u32 freeb = *(u32 *)info, total = *(u32 *)(info + 0x18) * 4096;
+    /* free physical memory (0x14: pages that hold nothing now, as Windows
+     * counts it; 0: what can still be allocated, less where memory is
+     * promised to untouched pages, or an older host without 0x14) */
+    u32 freeb = *(u32 *)(info + 0x14) != 0xFFFFFFFFu ? *(u32 *)(info + 0x14) * 4096 : *(u32 *)info;
+    u32 total = *(u32 *)(info + 0x18) * 4096;
     ms->dwLength = sizeof *ms;
     ms->dwTotalPhys = total;
     ms->dwAvailPhys = freeb;

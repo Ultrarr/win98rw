@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""Turns W32PROBE /B logs into results.json and report.md (docs/BENCH.md).
+
+    bench.py --build build --baseline docs/bench/win98.json --out build/bench \
+        [--prev old/results.json] [--strict] NAME:SHIFT:RAM_MB:LOG ...
+
+NAME is the profile (486-20m, ...), SHIFT the -icount shift it ran with,
+RAM_MB the machine's memory, LOG the debug console log with the probe's
+lines. --system win98 measures Windows 98 instead: no --build, the module
+sizes come from the probe's Toolhelp MOD lines and --kernel-kb gives the
+size of VMM32.VXD. Without --baseline no Windows 98 column is shown.
+
+Every metric is "lower is better". A metric is a regression against --prev
+when it grew by more than its threshold (relative and absolute, both must
+be exceeded); --strict then exits with status 1.
+"""
+import argparse
+import json
+import os
+import re
+import struct
+import sys
+
+# key, label, unit, digits, relative threshold, absolute threshold
+METRICS = [
+    ("boot_ms", "Загрузка до рабочего стола (от включения до StartUp)", "мс", 0, 0.05, 20),
+    ("used_kb", "Занято памяти на рабочем столе", "КБ", 0, 0.02, 64),
+    ("free_kb", None, "КБ", 0, None, None),          # shown, not judged
+    ("idle_cpu_pct", "ЦП, который забирает система в простое", "%", 1, None, 1.0),
+    ("launch_exit_ms", "Запуск и завершение Win32-программы", "мс", 1, 0.05, 1),
+    ("launch_window_ms", "Запуск программы, открывающей окно", "мс", 1, 0.05, 1),
+    ("launch_fm_ms", "Запуск FM.EXE до ответа его окна", "мс", 1, 0.05, 1),
+    ("ui_window_ms", "Создать, нарисовать и закрыть окно", "мс", 2, 0.05, 0.1),
+    ("ui_post_us", "PostMessage + GetMessage, туда и обратно", "мкс", 1, 0.05, 0.5),
+    ("ui_send_us", "SendMessage оболочке (другой процесс)", "мкс", 1, 0.05, 1),
+    ("dll_kb", "Системные Win32 DLL в памяти", "КБ", 0, 0.02, 4),
+    ("kernel_kb", "Образ ядра (VMM32.VXD / W98RW.SYS)", "КБ", 0, 0.02, 4),
+]
+LABELS = {k: l for k, l, *_ in METRICS}
+LABELS["free_kb"] = "Свободно памяти на рабочем столе"
+
+
+def kv(line):
+    return dict(m.groups() for m in re.finditer(r"(\w+)=(\S+)", line))
+
+
+def parse_log(path, shift, ram_mb):
+    r = {}
+    mods = {}
+    with open(path, "rb") as f:
+        text = f.read().decode("latin-1")
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("PROBE start_ms="):
+            d = kv(line)
+            if d.get("tsc") == "1":
+                r["boot_ms"] = float(d["boot_us"]) / 1000
+        elif line.startswith("MEM "):
+            d = kv(line)
+            r["free_kb"] = int(d["avail_phys_kb"])
+            r["used_kb"] = ram_mb * 1024 - int(d["avail_phys_kb"])
+        elif line.startswith("IDLE "):
+            d = kv(line)
+            ran = int(d["chunks"]) * int(d["chunk_insns"])
+            possible = float(d["span_us"]) * 1000 / (1 << shift)
+            r["idle_cpu_pct"] = max(0.0, 100 * (1 - ran / possible))
+        elif line.startswith("LAUNCH "):
+            d = kv(line)
+            for k, v in (("exit_us", "launch_exit_ms"), ("window_us", "launch_window_ms"),
+                         ("fm_us", "launch_fm_ms")):
+                if d.get(k) == "hung":
+                    r.setdefault("hung", []).append(v)
+                elif float(d.get(k, 0)) > 0:
+                    r[v] = float(d[k]) / 1000
+        elif line.startswith("UI "):
+            d = kv(line)
+            r["ui_window_ms"] = float(d["window_us"]) / 1000
+            r["ui_post_us"] = float(d["post_us"])
+            if float(d.get("send_shell_us", 0)) > 0:
+                r["ui_send_us"] = float(d["send_shell_us"])
+        elif line.startswith("MOD "):
+            m = re.match(r"MOD pid=\w+ size=(\d+) (.*)", line)
+            if m:
+                mods[m.group(2).upper()] = int(m.group(1))
+    if "PROBE done" not in text:
+        r["incomplete"] = True
+    return r, mods
+
+
+# ---- PE image sizes of the system DLLs win98rw loads at the desktop -------
+
+def pe_info(path):
+    """(SizeOfImage, [imported DLL names]) of a PE file."""
+    with open(path, "rb") as f:
+        data = f.read()
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    nsec = struct.unpack_from("<H", data, pe + 6)[0]
+    optsz = struct.unpack_from("<H", data, pe + 20)[0]
+    opt = pe + 24
+    size_image = struct.unpack_from("<I", data, opt + 56)[0]
+    imp_rva = struct.unpack_from("<I", data, opt + 104)[0]
+    secs = []
+    for i in range(nsec):
+        s = opt + optsz + 40 * i
+        vsize, va, rawsize, raw = struct.unpack_from("<IIII", data, s + 8)
+        secs.append((va, max(vsize, rawsize), raw))
+
+    def off(rva):
+        for va, sz, raw in secs:
+            if va <= rva < va + sz:
+                return rva - va + raw
+        return None
+
+    names = []
+    o = off(imp_rva) if imp_rva else None
+    while o is not None and o + 20 <= len(data):
+        name_rva = struct.unpack_from("<I", data, o + 12)[0]
+        if not name_rva:
+            break
+        n = off(name_rva)
+        names.append(data[n:data.index(b"\0", n)].decode("latin-1").upper())
+        o += 20
+    return size_image, names
+
+
+def win98rw_modules(build, roots=("SHELL.EXE", "W32PROBE.EXE")):
+    """Sum of SizeOfImage of our DLLs reachable from the desktop programs."""
+    files = {f.upper(): os.path.join(build, f) for f in os.listdir(build)}
+    seen, todo, total = set(), list(roots), 0
+    while todo:
+        n = todo.pop()
+        if n in seen or n not in files:
+            continue
+        seen.add(n)
+        size, imports = pe_info(files[n])
+        if n.endswith(".DLL"):
+            total += size
+        todo.extend(imports)
+    return total // 1024, sorted(x for x in seen if x.endswith(".DLL"))
+
+
+# ---- report ----------------------------------------------------------------
+
+def fmt(v, digits):
+    if v is None:
+        return "–"
+    return f"{v:,.{digits}f}".replace(",", " ")
+
+
+def val(v, digits, unit):
+    return "–" if v is None else f"{fmt(v, digits)} {unit}"
+
+
+def pct(new, old):
+    if old in (None, 0) or new is None:
+        return None
+    return (new - old) / old * 100
+
+
+def compare_cell(key, new, old, rel, absd, judge):
+    """Text for new against old, and whether it is a regression."""
+    if new is None or old is None:
+        return "–", False
+    d = new - old
+    worse = judge and rel is not None and d > 0 and d > abs(old) * rel and d > absd
+    if key == "idle_cpu_pct":
+        worse = judge and d > absd
+        txt = f"{d:+.1f} п.п."
+    else:
+        p = pct(new, old)
+        if p is None:
+            txt = f"{d:+g}"
+        elif p >= 100:
+            txt = f"×{new / old:.1f}"
+        else:
+            txt = f"{p:+.0f} %"
+    better = d < 0 and (rel is None or -d > abs(old) * (rel or 0)) and -d > (absd or 0)
+    if worse:
+        return f"⚠️ {txt}", True
+    if better:
+        return f"✅ {txt}", False
+    return txt, False
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--build")
+    ap.add_argument("--baseline")
+    ap.add_argument("--prev")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--strict", action="store_true")
+    ap.add_argument("--system", default="win98rw")
+    ap.add_argument("--kernel-kb", type=int)
+    ap.add_argument("runs", nargs="+")
+    a = ap.parse_args()
+
+    res = {"system": a.system, "profiles": {}}
+    if a.system == "win98rw":
+        dll_kb, dlls = win98rw_modules(a.build)
+        kernel_kb = os.path.getsize(os.path.join(a.build, "W98RW.SYS")) // 1024
+        res["dlls"] = dlls
+        sha = os.environ.get("GITHUB_SHA") or os.popen(
+            "git -C '%s' rev-parse --short HEAD 2>/dev/null" % a.build).read().strip()
+        res["commit"] = sha[:7]
+    else:
+        dll_kb, kernel_kb = None, a.kernel_kb
+    res["qemu"] = os.popen("${QEMU:-qemu-system-i386} --version").readline().strip()
+    for spec in a.runs:
+        name, shift, ram, log = spec.split(":", 3)
+        r, mods = parse_log(log, int(shift), int(ram))
+        if a.system != "win98rw":
+            r["dll_kb"] = sum(v for k, v in mods.items() if k.endswith(".DLL")) // 1024
+        else:
+            r["dll_kb"] = dll_kb
+        if kernel_kb is not None:
+            r["kernel_kb"] = kernel_kb
+        r = {k: round(v, 3) if isinstance(v, float) else v for k, v in r.items()}
+        r["icount_shift"] = int(shift)
+        r["ram_mb"] = int(ram)
+        res["profiles"][name] = r
+
+    os.makedirs(a.out, exist_ok=True)
+    with open(os.path.join(a.out, "results.json"), "w") as f:
+        json.dump(res, f, indent=1, sort_keys=True)
+
+    base = json.load(open(a.baseline)) if a.baseline and os.path.exists(a.baseline) else None
+    prev = json.load(open(a.prev)) if a.prev and os.path.exists(a.prev) else None
+    lines, regressions = [], []
+    title = "win98rw" + (f" {res['commit']}" if res.get("commit") else "")
+    lines.append(f"## Скорость и память: {title}\n")
+    lines.append("QEMU с детерминированными часами (`-icount`), см. docs/BENCH.md. "
+                 "Везде меньше — лучше, кроме свободной памяти. ✅ лучше, ❌ хуже "
+                 "Windows 98; ⚠️ хуже прошлого прогона больше порога.\n")
+    if prev:
+        lines.append(f"Прошлый прогон: {prev.get('commit') or 'более ранние результаты'}.\n")
+    for name, r in res["profiles"].items():
+        bp = (base or {}).get("profiles", {}).get(name, {})
+        pp = (prev or {}).get("profiles", {}).get(name, {})
+        mips = 1000 / (1 << r["icount_shift"])
+        lines.append(f"### {name} ({r['ram_mb']} МБ, {mips:.0f} MIPS)\n")
+        for k in r.get("hung", []):
+            lines.append(f"**{LABELS[k]}: процесс не завершился (завис).**\n")
+            regressions.append(f"{name}: {LABELS[k]}: процесс завис")
+        if r.get("incomplete"):
+            lines.append("**Проба не дошла до конца: части цифр нет.**\n")
+            regressions.append(f"{name}: проба не дошла до конца")
+        hdr = "| Метрика | Windows 98 | win98rw | к Windows 98 |"
+        sep = "|---|---:|---:|---:|"
+        if prev:
+            hdr += " к прошлому |"
+            sep += "---:|"
+        lines += [hdr, sep]
+        for key, label, unit, digits, rel, absd in METRICS:
+            label = LABELS[key]
+            new, old98, oldp = r.get(key), bp.get(key), pp.get(key)
+            if new is None and old98 is None:
+                continue
+            judge = key != "free_kb"
+            if key == "free_kb":
+                # more free memory is better
+                p = pct(new, old98) if new and old98 else None
+                c98 = "–" if p is None else (f"✅ ×{new / old98:.1f}" if p >= 100 else
+                                             f"{'✅' if p > 0 else '❌'} {p:+.0f} %")
+            else:
+                c98, _ = compare_cell(key, new, old98, 0.0, 0.0, True)
+                c98 = c98.replace("⚠️", "❌")
+            row = f"| {label} | {val(old98, digits, unit)} | {val(new, digits, unit)} | {c98} |"
+            if prev:
+                cp, bad = compare_cell(key, new, oldp, rel, absd, judge)
+                if bad:
+                    regressions.append(f"{name}: {label} {fmt(oldp, digits)} -> "
+                                       f"{fmt(new, digits)} {unit}")
+                row += f" {cp} |"
+            lines.append(row)
+        lines.append("")
+    if res.get("dlls"):
+        lines.append("DLL win98rw на рабочем столе: " + ", ".join(res["dlls"]) + ".\n")
+    if regressions:
+        lines.append("### Регрессии\n")
+        lines += [f"- {x}" for x in regressions]
+        lines.append("")
+    # decimal comma in the tables, as in Russian text
+    lines = [re.sub(r"(?<=\d)\.(?=\d)", ",", x) if x.startswith("| ") else x for x in lines]
+    with open(os.path.join(a.out, "report.md"), "w") as f:
+        f.write("\n".join(lines))
+    if os.environ.get("GITHUB_ACTIONS"):
+        for x in regressions:
+            print(f"::warning title=Регрессия скорости::{x}")
+    return 1 if regressions and a.strict else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

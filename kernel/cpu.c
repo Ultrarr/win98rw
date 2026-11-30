@@ -123,10 +123,15 @@ void dump_regs(const struct regs *r)
         kprintf("v86 ss:sp=%x:%x ds=%x es=%x\n", r->ss, r->esp, r->v86_ds, r->v86_es);
 }
 
+volatile u32 irq_events;
+
 static void dispatch(struct regs *r)
 {
     int from_v86 = (r->eflags & EFL_VM) != 0;
     int from_client = !from_v86 && (r->cs & 3) == 3;
+
+    if (r->vec == 14 && mm_demand_fault(read_cr2()))
+        return;                     /* first touch of a demand-zero page */
 
     if (r->vec == 0x20 && !from_v86 && !from_client) {
         vmm_int20(r);               /* VxD dynalink (VMMCall/VxDCall) */
@@ -134,6 +139,8 @@ static void dispatch(struct regs *r)
     }
     if (r->vec >= IRQ_BASE && r->vec < IRQ_BASE + 16) {
         u32 irq = r->vec - IRQ_BASE;
+        if (irq)
+            irq_events++;           /* wakes threads waiting for input (dpmi.c) */
         if (irq > 2 && vpicd_hw_int(irq, from_v86 || from_client))
             return;                 /* a VxD owns it, or a VM that does not run */
         if ((from_v86 || from_client) && irq <= 1) {

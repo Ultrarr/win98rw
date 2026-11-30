@@ -1,0 +1,56 @@
+{
+ "image": "Windows 98 QuickInstall v1.1.0 micro + DirectX 8.1 (win98qi_v1.1.0_micro_directx81.iso), defaults, BootDelay=0",
+ "measured": "2026-11-30",
+ "profiles": {
+  "486-20m": {
+   "boot_ms": 8506.094,
+   "dll_kb": 3860,
+   "free_kb": 2312,
+   "icount_shift": 5,
+   "idle_cpu_pct": 1.894,
+   "kernel_kb": 906,
+   "launch_exit_ms": 23.645,
+   "launch_fm_ms": 31.878,
+   "launch_window_ms": 33.629,
+   "ram_mb": 20,
+   "ui_post_us": 97.5,
+   "ui_send_us": 322.0,
+   "ui_window_ms": 4.894,
+   "used_kb": 18168
+  },
+  "pentium-32m": {
+   "boot_ms": 4121.215,
+   "dll_kb": 3860,
+   "free_kb": 14348,
+   "icount_shift": 3,
+   "idle_cpu_pct": 0.411,
+   "kernel_kb": 906,
+   "launch_exit_ms": 5.954,
+   "launch_fm_ms": 7.909,
+   "launch_window_ms": 8.42,
+   "ram_mb": 32,
+   "ui_post_us": 22.9,
+   "ui_send_us": 79.4,
+   "ui_window_ms": 1.03,
+   "used_kb": 18420
+  },
+  "pentium3-64m": {
+   "boot_ms": 3000.455,
+   "dll_kb": 3860,
+   "free_kb": 46420,
+   "icount_shift": 1,
+   "idle_cpu_pct": 0.312,
+   "kernel_kb": 906,
+   "launch_exit_ms": 1.484,
+   "launch_fm_ms": 2.298,
+   "launch_window_ms": 2.1,
+   "ram_mb": 64,
+   "ui_post_us": 5.2,
+   "ui_send_us": 22.5,
+   "ui_window_ms": 0.259,
+   "used_kb": 19116
+  }
+ },
+ "qemu": "QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.18)",
+ "system": "win98"
+}

@@ -43,7 +43,7 @@ IrfanView).
 | Родные драйверы дисплея Windows 98 (DX-10) | Win16-хост, VDD, DIB engine готовы; дальше текст и курсоры в DIBENG, `Enable`, рисование GDI32 через драйвер | [directx/plan.md](directx/plan.md#stage-dx-10-hosting-native-windows-98-drivers-xl-a-decision), [cleanroom/win16-display.md](cleanroom/win16-display.md), [cleanroom/vdd.md](cleanroom/vdd.md) |
 | DirectDraw (DX-2) | DirectDraw на программном HEL | [directx/plan.md](directx/plan.md#stage-dx-2-directdraw-on-the-hel-l---first-priority) |
 | WINMM и DirectSound (DX-3) | звук для Win32-программ и игр | [directx/plan.md](directx/plan.md#stage-dx-3-directsound-l) |
-| Замеры скорости | win98rw против Windows 98 на одних профилях QEMU | [BASELINE.md](BASELINE.md) |
+| Скорость | замеры на каждом CI и профайлер готовы; запуск программ, SendMessage, простой и память быстрее Windows 98; дальше рисование (блиттер Cirrus) | [BENCH.md](BENCH.md) |
 | Кириллица | кодовые страницы, шрифты, раскладка и русские подписи в программах готовы; дальше DOS-шрифт 866 и KEYB | [NLS.md](NLS.md) |
 | 86Box | проверочные машины, близкие к ноутбукам | [../86box/README.md](../86box/README.md), [TESTING.md](TESTING.md) |
 
@@ -57,6 +57,8 @@ IrfanView).
 - [x] Загрузчик: определение процессора, A20, проверка защищённого режима
 - [x] Профили 86Box для основных ноутбуков (`86box/`, #2)
 - [x] Эталонные замеры Windows 98 SE ([BASELINE.md](BASELINE.md))
+- [x] Замеры скорости и памяти против Windows 98 на каждом прогоне CI
+  ([BENCH.md](BENCH.md), #45)
 
 ## Этап 2. Ядро вместо VMM32
 
@@ -281,13 +283,24 @@ Windows 98 DLL не используются.
 - [x] Эталон Windows 98 в QEMU: память на рабочем столе и время загрузки
   ([BASELINE.md](BASELINE.md)). Цель: на машине с 20 МБ занимать заметно
   меньше 17,6 МБ и доходить до оболочки быстрее 11 с
-- [ ] **В работе:** замер win98rw против Windows 98 на тех же профилях
+- [x] Замер win98rw против Windows 98 на тех же профилях, на каждом
+  прогоне CI ([BENCH.md](BENCH.md)): QEMU с `-icount` (детерминированно,
+  от хоста не зависит), `W32PROBE /B` — загрузка, память, ЦП в простое,
+  запуск программ, окна и сообщения; Windows 98 замерена один раз так же
+  (`docs/bench/win98.json`); регрессии к последнему `main` помечаются.
+  Первые итоги: загрузка в 1,5–2,8 раза быстрее, памяти вдвое меньше;
+  запуск программ в ~10 раз и открытие окна в 6–8 раз медленнее, система
+  забирает 15 % ЦП в простое против <2 %
 - [ ] **В работе:** проверочные машины 86Box ([../86box/README.md](../86box/README.md))
 - [ ] Запуск на ноутбуках ([HARDWARE.md](HARDWARE.md)), сначала основной
   ряд (486…Pentium III и Crusoe)
 - [ ] Профилирование, сравнение с эталоном
 
 ## Известные проблемы
+
+- Под QEMU после запуска ядра DOS в VM 1 не читает IDE-диск (C:): вызовы
+  BIOS для жёсткого диска из V86 не проходят. Поэтому все образы пока
+  дискеты; на ноутбуках с загрузкой с HDD это придётся чинить
 
 - Редкое зависание VMTEST на Pentium III (около 1 из 50–100 загрузок): VM
   крутится в переключении стека SeaBIOS (F000:D3D2, IF=0)
