@@ -1,0 +1,1602 @@
+/* DDRAW.DLL for win98rw: surfaces, IDirectDrawSurface 1 to 7 and
+ * IDirectDrawGammaControl.
+ *
+ * A primary surface is the visible page of the frame buffer; its back
+ * buffers come from the video memory heap after it, so Flip only moves the
+ * display start (VBE 4F07), or, when the card cannot pan or the heap is
+ * full, from system memory, and Flip copies. Other surfaces live in system
+ * memory unless the program asks for video memory. Video memory surfaces
+ * are lost when the display mode changes, as in Windows.
+ *
+ * Every interface version has its own reference count; a complex surface
+ * (a flipping chain, mipmaps) belongs to its root and goes with it.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "dd.h"
+
+static const void *const *vts[SF_NIF];
+static const void *const gamma_vt[5];
+
+static int slot_desc2(int slot) { return slot >= SF4; }
+
+int surf_slot_of_ddver(int ver) { return ver == 7 ? SF7 : ver == 4 ? SF4 : SF1; }
+
+struct surface *surf_from(void *iface, int *slot)
+{
+    if (!iface)
+        return NULL;
+    const void *vt = *(const void **)iface;
+    static const size_t off[SF_NIF] = {
+        offsetof(struct surface, i1), offsetof(struct surface, i2), offsetof(struct surface, i3),
+        offsetof(struct surface, i4), offsetof(struct surface, i7) };
+    for (int i = 0; i < SF_NIF; i++)
+        if (vt == vts[i]) {
+            if (slot)
+                *slot = i;
+            return (struct surface *)((BYTE *)iface - off[i]);
+        }
+    return NULL;
+}
+
+void *surf_iface(struct surface *s, int slot)
+{
+    switch (slot) {
+    case SF1: return &s->i1;
+    case SF2: return &s->i2;
+    case SF3: return &s->i3;
+    case SF4: return &s->i4;
+    default: return &s->i7;
+    }
+}
+
+ULONG surf_addref(struct surface *s, int slot) { return (ULONG)++s->ref[slot]; }
+
+void desc_from1(DDSURFACEDESC2 *d, const DDSURFACEDESC *s)
+{
+    memset(d, 0, sizeof *d);
+    memcpy(d, s, offsetof(DDSURFACEDESC, ddsCaps));
+    d->dwSize = sizeof *d;
+    d->ddsCaps.dwCaps = s->ddsCaps.dwCaps;
+    if ((s->dwFlags & DDSD_ZBUFFERBITDEPTH) && !(s->dwFlags & DDSD_PIXELFORMAT)) {
+        memset(&d->ddpfPixelFormat, 0, sizeof d->ddpfPixelFormat);
+        d->ddpfPixelFormat.dwSize = sizeof d->ddpfPixelFormat;
+        d->ddpfPixelFormat.dwFlags = DDPF_ZBUFFER;
+        d->ddpfPixelFormat.dwZBufferBitDepth = s->dwZBufferBitDepth;
+        d->ddpfPixelFormat.dwZBitMask = s->dwZBufferBitDepth >= 32 ? 0xFFFFFFFF : (1u << s->dwZBufferBitDepth) - 1;
+        d->dwFlags |= DDSD_PIXELFORMAT;
+    }
+}
+
+void desc_to1(DDSURFACEDESC *d, const DDSURFACEDESC2 *s)
+{
+    memset(d, 0, sizeof *d);
+    memcpy(d, s, offsetof(DDSURFACEDESC, ddsCaps));
+    d->dwSize = sizeof *d;
+    d->ddsCaps.dwCaps = s->ddsCaps.dwCaps;
+}
+
+int surf_is_lost(struct surface *s)
+{
+    if (!s->dd)
+        return 1;
+    return s->lost || ((s->in_vram || s->is_primary) && s->gen != mode_gen);
+}
+
+struct surface *surf_primary(void)
+{
+    for (struct ddraw *d = all_dd; d; d = d->next)
+        for (struct surface *s = d->surfaces; s; s = s->next)
+            if (s->is_primary && !surf_is_lost(s))
+                return s;
+    return NULL;
+}
+
+static struct surface *chain_root(struct surface *s) { return s->root ? s->root : s; }
+
+/* ------------------------------------------------------------- memory */
+
+static void mem_release(struct surface *s)
+{
+    if (s->in_vram && s->vram_off && s->gen == mode_gen)
+        vram_free(s->vram_off);         /* (after a mode change the heap is new) */
+    if (s->sysmem) {
+        if (s->desc.lPitch * (LONG)s->desc.dwHeight >= 65536)
+            VirtualFree(s->sysmem, 0, MEM_RELEASE);
+        else
+            HeapFree(GetProcessHeap(), 0, s->sysmem);
+    }
+    s->sysmem = NULL;
+    s->in_vram = 0;
+    s->vram_off = 0;
+    s->bits = NULL;
+    s->gbl.fpVidMem = 0;
+}
+
+/* video memory if vram (or if want_vram and it fits), else system memory */
+static HRESULT mem_place(struct surface *s, int vram, int want_vram)
+{
+    DWORD size = (DWORD)s->desc.lPitch * s->desc.dwHeight;
+    if (vram || want_vram) {
+        DWORD off = vram_alloc(size);
+        if (off) {
+            s->in_vram = 1;
+            s->vram_off = off;
+            s->bits = disp.fb + off;
+            memset(s->bits, 0, size);
+        } else if (vram)
+            return DDERR_OUTOFVIDEOMEMORY;
+    }
+    if (!s->bits) {
+        s->sysmem = size >= 65536 ? VirtualAlloc(NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)
+                                  : HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size ? size : 4);
+        if (!s->sysmem)
+            return DDERR_OUTOFMEMORY;
+        s->bits = s->sysmem;
+    }
+    s->gbl.fpVidMem = (FLATPTR)s->bits;
+    s->gen = mode_gen;
+    return DD_OK;
+}
+
+static void caps_mem(struct surface *s)
+{
+    DWORD *c = &s->desc.ddsCaps.dwCaps;
+    *c &= ~(DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM);
+    *c |= s->in_vram || s->is_primary ? DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM : DDSCAPS_SYSTEMMEMORY;
+    s->lcl.ddsCaps.dwCaps = *c;
+}
+
+/* ------------------------------------------------------------ creation */
+
+static const void *const *vt_of(int slot) { return vts[slot]; }
+
+static struct surface *surf_new(struct ddraw *dd, int ver)
+{
+    struct surface *s = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *s);
+    if (!s)
+        return NULL;
+    s->i1.lpVtbl = (void *)vt_of(SF1);
+    s->i2.lpVtbl = (void *)vt_of(SF2);
+    s->i3.lpVtbl = (void *)vt_of(SF3);
+    s->i4.lpVtbl = (void *)vt_of(SF4);
+    s->i7.lpVtbl = (void *)vt_of(SF7);
+    s->gamma.lpVtbl = (void *)gamma_vt;
+    s->dd = dd;
+    s->version = ver;
+    s->lcl.lpGbl = &s->gbl;
+    s->lcl.lpSurfMore = &s->more;
+    s->more.dwSize = sizeof s->more;
+    s->gbl.lpDD = &dd_gbl;
+    s->uniq = 1;
+    return s;
+}
+
+static void surf_link(struct surface *s)
+{
+    struct surface **p = &s->dd->surfaces;
+    while (*p)
+        p = &(*p)->next;
+    *p = s;
+}
+
+static void set_geometry(struct surface *s, DWORD w, DWORD h, const DDPIXELFORMAT *pf, LONG pitch)
+{
+    s->desc.dwWidth = w;
+    s->desc.dwHeight = h;
+    s->desc.ddpfPixelFormat = *pf;
+    if (!pitch)
+        pitch = (LONG)((w * (DWORD)bytes_pp((int)pf->dwRGBBitCount) + 3) & ~3u);
+    s->desc.lPitch = pitch;
+    s->desc.dwFlags |= DDSD_WIDTH | DDSD_HEIGHT | DDSD_PITCH | DDSD_PIXELFORMAT | DDSD_CAPS;
+    s->gbl.wWidth = (WORD)w;
+    s->gbl.wHeight = (WORD)h;
+    s->gbl.lPitch = pitch;
+    s->gbl.ddpfSurface = *pf;
+    s->lcl.dwFlags |= DDRAWISURF_HASPIXELFORMAT;
+}
+
+static int format_ok(const DDPIXELFORMAT *f)
+{
+    if (f->dwFlags & DDPF_FOURCC)
+        return 0;
+    if (f->dwFlags & DDPF_ZBUFFER)
+        return f->dwZBufferBitDepth == 16 || f->dwZBufferBitDepth == 24 || f->dwZBufferBitDepth == 32;
+    if (!(f->dwFlags & DDPF_RGB))
+        return 0;
+    switch (f->dwRGBBitCount) {
+    case 1: case 2: case 4: case 8: return 1;
+    case 16: case 24: case 32: return f->dwRBitMask && f->dwGBitMask && f->dwBBitMask;
+    }
+    return 0;
+}
+
+static void attach(struct surface *to, struct surface *s, int expl)
+{
+    if (to->natt < 8) {
+        to->att_explicit[to->natt] = expl;
+        to->att[to->natt++] = s;
+    }
+}
+
+static void surf_destroy(struct surface *s);
+
+/* the back buffers of the primary: all in video memory after the visible
+ * page when the card can pan (Flip moves the display start), otherwise all
+ * in system memory (Flip copies) */
+static HRESULT place_backs(struct surface *root)
+{
+    int page = (disp.flags & W98RW_DISP_PAN) != 0;
+    for (struct surface *b = root->chain; page && b != root; b = b->chain)
+        if (FAILED(mem_place(b, 1, 0)))
+            page = 0;
+    if (!page)
+        for (struct surface *b = root->chain; b != root; b = b->chain) {
+            mem_release(b);
+            HRESULT hr = mem_place(b, 0, 0);
+            if (FAILED(hr))
+                return hr;
+        }
+    for (struct surface *b = root->chain; b != root; b = b->chain)
+        caps_mem(b);
+    return DD_OK;
+}
+
+HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct surface **out)
+{
+    DDSURFACEDESC2 d = *in;
+    DWORD caps = (d.dwFlags & DDSD_CAPS) ? d.ddsCaps.dwCaps : 0;
+    int nback = (d.dwFlags & DDSD_BACKBUFFERCOUNT) ? (int)d.dwBackBufferCount : 0;
+    *out = NULL;
+    if ((caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY)) == (DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY))
+        return DDERR_INVALIDCAPS;
+    if (caps & DDSCAPS_FLIP) {
+        if (!(caps & DDSCAPS_COMPLEX) || nback < 1)
+            return DDERR_INVALIDCAPS;
+        if (nback > 6)
+            return DDERR_INVALIDPARAMS;
+    } else
+        nback = 0;
+    if (caps & DDSCAPS_BACKBUFFER)
+        return DDERR_INVALIDCAPS;          /* made only with a flipping chain */
+
+    DDPIXELFORMAT pf;
+    DWORD w, h;
+    int primary = (caps & DDSCAPS_PRIMARYSURFACE) != 0;
+    if (primary) {
+        if (d.dwFlags & (DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT))
+            return DDERR_INVALIDPARAMS;
+        if (nback && excl_owner != dd)
+            return DDERR_NOEXCLUSIVEMODE;
+        w = (DWORD)disp.w; h = (DWORD)disp.h;
+        dd_fill_format(&pf, disp.bpp, disp.rmask, disp.gmask, disp.bmask);
+    } else {
+        if (!(d.dwFlags & DDSD_WIDTH) || !(d.dwFlags & DDSD_HEIGHT) || !d.dwWidth || !d.dwHeight)
+            return DDERR_INVALIDPARAMS;
+        if (d.dwWidth > 16384 || d.dwHeight > 16384)
+            return DDERR_INVALIDPARAMS;
+        w = d.dwWidth; h = d.dwHeight;
+        if (d.dwFlags & DDSD_PIXELFORMAT) {
+            pf = d.ddpfPixelFormat;
+            pf.dwSize = sizeof pf;
+            if (!format_ok(&pf))
+                return DDERR_INVALIDPIXELFORMAT;
+        } else
+            dd_fill_format(&pf, disp.bpp, disp.rmask, disp.gmask, disp.bmask);
+        if (!(caps & (DDSCAPS_OFFSCREENPLAIN | DDSCAPS_TEXTURE | DDSCAPS_ZBUFFER | DDSCAPS_3DDEVICE |
+                      DDSCAPS_OVERLAY | DDSCAPS_MIPMAP)))
+            caps |= DDSCAPS_OFFSCREENPLAIN;
+        if (caps & DDSCAPS_OVERLAY)
+            return DDERR_NOOVERLAYHW;
+    }
+    int nmip = 1;
+    if ((caps & DDSCAPS_MIPMAP) && (caps & DDSCAPS_COMPLEX) && !primary) {
+        if (d.dwFlags & DDSD_MIPMAPCOUNT)
+            nmip = (int)d.dwMipMapCount;
+        else
+            for (DWORD a = w, b = h; a > 1 || b > 1; a = a > 1 ? a / 2 : 1, b = b > 1 ? b / 2 : 1)
+                nmip++;
+        if (nmip < 1 || nmip > 16)
+            return DDERR_INVALIDPARAMS;
+    }
+
+    /* the root */
+    struct surface *root = surf_new(dd, ver);
+    if (!root)
+        return DDERR_OUTOFMEMORY;
+    root->desc.dwSize = sizeof root->desc;
+    root->desc.dwFlags = d.dwFlags & (DDSD_CKDESTBLT | DDSD_CKSRCBLT | DDSD_CKDESTOVERLAY | DDSD_CKSRCOVERLAY);
+    root->desc.ddckCKDestBlt = d.ddckCKDestBlt;
+    root->desc.ddckCKSrcBlt = d.ddckCKSrcBlt;
+    root->desc.ddckCKDestOverlay = d.ddckCKDestOverlay;
+    root->desc.ddckCKSrcOverlay = d.ddckCKSrcOverlay;
+    root->lcl.ddckCKDestBlt = d.ddckCKDestBlt;
+    root->lcl.ddckCKSrcBlt = d.ddckCKSrcBlt;
+    root->desc.ddsCaps = d.ddsCaps;
+    root->desc.ddsCaps.dwCaps = caps;
+    if (nback) {
+        root->desc.dwFlags |= DDSD_BACKBUFFERCOUNT;
+        root->desc.dwBackBufferCount = (DWORD)nback;
+        root->lcl.dwBackBufferCount = (DWORD)nback;
+    }
+    if (nmip > 1) {
+        root->desc.dwFlags |= DDSD_MIPMAPCOUNT;
+        root->desc.dwMipMapCount = (DWORD)nmip;
+    }
+    HRESULT hr;
+    if (primary) {
+        root->is_primary = 1;
+        root->desc.ddsCaps.dwCaps |= DDSCAPS_VISIBLE | (nback ? DDSCAPS_FRONTBUFFER : 0);
+        set_geometry(root, w, h, &pf, disp.pitch);
+        root->bits = disp.fb;
+        root->gbl.fpVidMem = (FLATPTR)disp.fb;
+        root->gen = mode_gen;
+        root->lcl.dwFlags |= DDRAWISURF_PARTOFPRIMARYCHAIN;
+        hr = DD_OK;
+    } else {
+        set_geometry(root, w, h, &pf, 0);
+        hr = mem_place(root, (caps & DDSCAPS_VIDEOMEMORY) != 0, 0);
+    }
+    if (FAILED(hr)) {
+        HeapFree(GetProcessHeap(), 0, root);
+        return hr;
+    }
+    caps_mem(root);
+    if (ver == 4 || ver == 7) {
+        root->dd_iface = dd_iface(dd, ver == 7 ? DD7 : DD4);
+        IUnknown_AddRef(root->dd_iface);
+    }
+    surf_link(root);
+    root->ref[surf_slot_of_ddver(ver)] = 1;
+
+    /* back buffers: a ring front -> back 1 -> ... -> back n -> front */
+    struct surface *prev = root;
+    for (int i = 0; i < nback; i++) {
+        struct surface *b = surf_new(dd, ver);
+        if (!b) {
+            surf_destroy(root);
+            return DDERR_OUTOFMEMORY;
+        }
+        b->root = root;
+        b->desc.dwSize = sizeof b->desc;
+        b->desc.ddsCaps = root->desc.ddsCaps;
+        b->desc.ddsCaps.dwCaps = (caps & ~(DDSCAPS_PRIMARYSURFACE | DDSCAPS_VISIBLE | DDSCAPS_FRONTBUFFER)) |
+                                 (i == 0 ? DDSCAPS_BACKBUFFER : 0);
+        set_geometry(b, w, h, &pf, root->desc.lPitch);
+        b->lcl.dwFlags |= DDRAWISURF_IMPLICITCREATE | (primary ? DDRAWISURF_PARTOFPRIMARYCHAIN : 0);
+        b->ref[surf_slot_of_ddver(ver)] = 1;
+        b->gen = mode_gen;
+        surf_link(b);
+        prev->chain = b;
+        attach(prev, b, 0);
+        prev = b;
+        if (!primary) {
+            hr = mem_place(b, (caps & DDSCAPS_VIDEOMEMORY) != 0, 0);
+            if (FAILED(hr)) {
+                surf_destroy(root);
+                return hr;
+            }
+            caps_mem(b);
+        }
+    }
+    if (nback) {
+        prev->chain = root;
+        attach(prev, root, 0);
+        if (primary && FAILED(hr = place_backs(root))) {
+            surf_destroy(root);
+            return hr;
+        }
+    }
+
+    /* mipmap levels, each attached to the one above */
+    prev = root;
+    for (int i = 1; i < nmip; i++) {
+        DWORD mw = w >> i, mh = h >> i;
+        struct surface *m = surf_new(dd, ver);
+        if (!m) {
+            surf_destroy(root);
+            return DDERR_OUTOFMEMORY;
+        }
+        m->root = root;
+        m->desc.dwSize = sizeof m->desc;
+        m->desc.ddsCaps = root->desc.ddsCaps;
+        m->desc.ddsCaps.dwCaps2 |= DDSCAPS2_MIPMAPSUBLEVEL;
+        m->desc.dwFlags |= DDSD_MIPMAPCOUNT;
+        m->desc.dwMipMapCount = (DWORD)(nmip - i);
+        set_geometry(m, mw ? mw : 1, mh ? mh : 1, &pf, 0);
+        hr = mem_place(m, (caps & DDSCAPS_VIDEOMEMORY) != 0, 0);
+        if (FAILED(hr)) {
+            HeapFree(GetProcessHeap(), 0, m);
+            surf_destroy(root);
+            return hr;
+        }
+        caps_mem(m);
+        m->lcl.dwFlags |= DDRAWISURF_IMPLICITCREATE;
+        m->ref[surf_slot_of_ddver(ver)] = 1;
+        surf_link(m);
+        attach(prev, m, 0);
+        prev = m;
+    }
+
+    LPDDRAWI_DDRAWSURFACE_LCL list[1] = { &root->lcl };
+    DDHAL_CREATESURFACEDATA cs = { &dd_gbl, (LPDDSURFACEDESC)&root->desc, list, 1, DD_OK, NULL };
+    hel.cb.CreateSurface(&cs);
+    TRACE("surface %p %ux%u %u bits caps %x%s%s\n", root, w, h, pf.dwRGBBitCount, root->desc.ddsCaps.dwCaps,
+          root->in_vram ? " (video memory)" : "", nback ? " with back buffers" : "");
+    *out = root;
+    return DD_OK;
+}
+
+/* -------------------------------------------------------- destruction */
+
+static void dc_release(struct surface *s);
+
+static void surf_free_parts(struct surface *s)
+{
+    if (s->dc)
+        dc_release(s);
+    if (s->pal) {
+        IDirectDrawPalette_Release(&s->pal->iface);
+        s->pal = NULL;
+    }
+    if (s->clip) {
+        IDirectDrawClipper_Release(&s->clip->iface);
+        s->clip = NULL;
+    }
+    for (int i = 0; i < s->natt; i++)
+        if (s->att_explicit[i]) {
+            struct surface *a = s->att[i];
+            s->att_explicit[i] = 0;
+            IDirectDrawSurface7_Release(&a->i7);
+        }
+    s->natt = 0;
+    if (!s->client_mem)
+        mem_release(s);
+    s->bits = NULL;
+    while (s->priv) {
+        struct privdata *p = s->priv;
+        s->priv = p->next;
+        if (p->flags & DDSPD_IUNKNOWNPOINTER)
+            IUnknown_Release(*(IUnknown **)p->data);
+        HeapFree(GetProcessHeap(), 0, p);
+    }
+}
+
+static void unlink_surf(struct surface *s)
+{
+    if (!s->dd)
+        return;
+    for (struct surface **p = &s->dd->surfaces; *p; p = &(*p)->next)
+        if (*p == s) {
+            *p = s->next;
+            break;
+        }
+}
+
+/* the root and everything created with it */
+static void surf_destroy(struct surface *s)
+{
+    if (s->dd) {
+        DDHAL_DESTROYSURFACEDATA d = { &dd_gbl, &s->lcl, DD_OK, NULL };
+        hel.surf.DestroySurface(&d);
+    }
+    /* the implicit surfaces (in the same object's list, root == s) */
+    if (s->dd)
+        for (struct surface *c = s->dd->surfaces, *n; c; c = n) {
+            n = c->next;
+            if (c->root == s) {
+                surf_free_parts(c);
+                unlink_surf(c);
+                HeapFree(GetProcessHeap(), 0, c);
+            }
+        }
+    surf_free_parts(s);
+    unlink_surf(s);
+    IUnknown *ddi = s->dd_iface;
+    HeapFree(GetProcessHeap(), 0, s);
+    if (ddi)
+        IUnknown_Release(ddi);
+}
+
+/* the DirectDraw object went away first: free what the surface holds, keep
+ * the shell for the program's last Release */
+void surf_kill(struct surface *s)
+{
+    surf_free_parts(s);
+    s->dd = NULL;
+    s->root = NULL;
+    s->chain = NULL;
+}
+
+/* ------------------------------------------------------------ IUnknown */
+
+static HRESULT WINAPI s_QueryInterface(void *This, REFIID riid, void **out)
+{
+    int slot = SF7;
+    struct surface *s = surf_from(This, &slot);
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+    int want = -1;
+    if (IsEqualGUID(riid, &IID_IUnknown)) want = slot;
+    else if (IsEqualGUID(riid, &IID_IDirectDrawSurface)) want = SF1;
+    else if (IsEqualGUID(riid, &IID_IDirectDrawSurface2)) want = SF2;
+    else if (IsEqualGUID(riid, &IID_IDirectDrawSurface3)) want = SF3;
+    else if (IsEqualGUID(riid, &IID_IDirectDrawSurface4)) want = SF4;
+    else if (IsEqualGUID(riid, &IID_IDirectDrawSurface7)) want = SF7;
+    else if (IsEqualGUID(riid, &IID_IDirectDrawGammaControl)) {
+        s->gamma_ref++;
+        *out = &s->gamma;
+        return S_OK;
+    }
+    if (want < 0)
+        return E_NOINTERFACE;
+    s->ref[want]++;
+    *out = surf_iface(s, want);
+    return S_OK;
+}
+
+static ULONG WINAPI s_AddRef(void *This)
+{
+    int slot = SF7;
+    struct surface *s = surf_from(This, &slot);
+    return (ULONG)++s->ref[slot];
+}
+
+static int all_zero(struct surface *s)
+{
+    for (int i = 0; i < SF_NIF; i++)
+        if (s->ref[i])
+            return 0;
+    return !s->gamma_ref;
+}
+
+static ULONG release_any(struct surface *s, LONG *ref)
+{
+    if (*ref <= 0)
+        return 0;
+    ULONG r = (ULONG)--*ref;
+    if (all_zero(s)) {
+        if (!s->dd) {                       /* killed: only the shell is left */
+            HeapFree(GetProcessHeap(), 0, s);
+        } else if (!s->root) {
+            TRACE("surface %p released\n", s);
+            surf_destroy(s);
+        }                                   /* a part of a complex surface stays with its root */
+    }
+    return r;
+}
+
+static ULONG WINAPI s_Release(void *This)
+{
+    int slot = SF7;
+    struct surface *s = surf_from(This, &slot);
+    return release_any(s, &s->ref[slot]);
+}
+
+/* ------------------------------------------------------- lock and DC */
+
+#define ALIVE(s) do { if (!(s)->dd) return DDERR_SURFACELOST; } while (0)
+
+static int rect_ok(const RECT *r, struct surface *s)
+{
+    return r->left >= 0 && r->top >= 0 && r->left < r->right && r->top < r->bottom &&
+           r->right <= (LONG)s->desc.dwWidth && r->bottom <= (LONG)s->desc.dwHeight;
+}
+
+static HRESULT WINAPI s_Lock(void *This, RECT *rect, void *desc, DWORD flags, HANDLE ev)
+{
+    int slot = SF7;
+    struct surface *s = surf_from(This, &slot);
+    if (!desc)
+        return DDERR_INVALIDPARAMS;
+    DWORD size = *(DWORD *)desc;
+    if (size != (slot_desc2(slot) ? sizeof(DDSURFACEDESC2) : sizeof(DDSURFACEDESC)))
+        return DDERR_INVALIDPARAMS;
+    ALIVE(s);
+    if (surf_is_lost(s))
+        return DDERR_SURFACELOST;
+    if (rect && !rect_ok(rect, s))
+        return DDERR_INVALIDPARAMS;
+    if (s->locked || s->dc)
+        return DDERR_SURFACEBUSY;
+    if (s->desc.ddpfPixelFormat.dwRGBBitCount < 8 && rect && rect->left)
+        return DDERR_INVALIDPARAMS;
+    DDHAL_LOCKDATA l = { &dd_gbl, &s->lcl, rect != NULL, { 0, 0, 0, 0 }, NULL, DD_OK, NULL, flags };
+    if (rect) {
+        l.rArea.left = rect->left; l.rArea.top = rect->top;
+        l.rArea.right = rect->right; l.rArea.bottom = rect->bottom;
+    }
+    hel.surf.Lock(&l);
+    if (FAILED(l.ddRVal))
+        return l.ddRVal;
+    s->locked = 1;
+    DDSURFACEDESC2 d = s->desc;
+    d.dwFlags |= DDSD_LPSURFACE;
+    d.lpSurface = l.lpSurfData;
+    if (slot_desc2(slot))
+        *(DDSURFACEDESC2 *)desc = d;
+    else
+        desc_to1(desc, &d);
+    return DD_OK;
+}
+
+static HRESULT WINAPI s_Unlock(void *This, void *p)
+{
+    struct surface *s = surf_from(This, NULL);
+    ALIVE(s);
+    if (!s->locked)
+        return DDERR_NOTLOCKED;
+    DDHAL_UNLOCKDATA u = { &dd_gbl, &s->lcl, DD_OK, NULL };
+    hel.surf.Unlock(&u);
+    s->locked = 0;
+    s->uniq++;
+    return u.ddRVal;
+}
+
+typedef HBITMAP (WINAPI *WRAPBITS)(const BITMAPINFO *, void *, LONG, BOOL);
+
+/* a DC on the surface memory, through GDI32's W98RW_GdiWrapBits */
+static HDC make_dc(struct surface *s, HBITMAP *bmp, HBITMAP *old)
+{
+    static WRAPBITS wrap;
+    if (!wrap)
+        wrap = (WRAPBITS)(void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiWrapBits");
+    if (!wrap)
+        return NULL;
+    struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } bi;
+    memset(&bi, 0, sizeof bi);
+    const DDPIXELFORMAT *f = &s->desc.ddpfPixelFormat;
+    bi.h.biSize = sizeof bi.h;
+    bi.h.biWidth = (LONG)s->desc.dwWidth;
+    bi.h.biHeight = -(LONG)s->desc.dwHeight;
+    bi.h.biPlanes = 1;
+    bi.h.biBitCount = (WORD)f->dwRGBBitCount;
+    bi.h.biCompression = BI_RGB;
+    BOOL screen_pal = FALSE;
+    if (f->dwRGBBitCount <= 8) {
+        struct palette *p = s->pal;
+        if (!p) {
+            struct surface *pr = surf_primary();
+            if (pr && pr->pal && f->dwRGBBitCount == 8)
+                p = pr->pal;
+        }
+        int n = 1 << f->dwRGBBitCount;
+        if (p) {
+            for (int i = 0; i < n && i < p->n; i++) {
+                bi.c[i].rgbRed = p->e[i].peRed;
+                bi.c[i].rgbGreen = p->e[i].peGreen;
+                bi.c[i].rgbBlue = p->e[i].peBlue;
+            }
+            bi.h.biClrUsed = (DWORD)n;
+        } else
+            screen_pal = f->dwRGBBitCount == 8;
+    } else if (f->dwRGBBitCount == 16 || f->dwRGBBitCount == 32) {
+        bi.h.biCompression = BI_BITFIELDS;
+        DWORD *m = (DWORD *)bi.c;
+        m[0] = f->dwRBitMask; m[1] = f->dwGBitMask; m[2] = f->dwBBitMask;
+    }
+    HBITMAP b = wrap((BITMAPINFO *)&bi, s->bits, s->desc.lPitch, screen_pal);
+    if (!b)
+        return NULL;
+    HDC dc = CreateCompatibleDC(NULL);
+    if (!dc) {
+        DeleteObject(b);
+        return NULL;
+    }
+    *old = SelectObject(dc, b);
+    *bmp = b;
+    return dc;
+}
+
+static void free_dc(HDC dc, HBITMAP bmp, HBITMAP old)
+{
+    SelectObject(dc, old);
+    DeleteDC(dc);
+    DeleteObject(bmp);
+}
+
+static void dc_release(struct surface *s)
+{
+    free_dc(s->dc, s->dc_bmp, s->dc_old);
+    s->dc = NULL;
+    s->lcl.hDC = 0;
+}
+
+static HRESULT WINAPI s_GetDC(void *This, HDC *out)
+{
+    struct surface *s = surf_from(This, NULL);
+    if (!out)
+        return DDERR_INVALIDPARAMS;
+    *out = NULL;
+    ALIVE(s);
+    if (s->dc)
+        return DDERR_DCALREADYCREATED;
+    if (surf_is_lost(s))
+        return DDERR_SURFACELOST;
+    if (s->locked)
+        return DDERR_SURFACEBUSY;
+    if (s->desc.ddpfPixelFormat.dwFlags & DDPF_ZBUFFER)
+        return DDERR_CANTCREATEDC;
+    s->dc = make_dc(s, &s->dc_bmp, &s->dc_old);
+    if (!s->dc)
+        return DDERR_CANTCREATEDC;
+    s->lcl.hDC = (ULONG_PTR)s->dc;
+    s->lcl.dwFlags |= DDRAWISURF_HASDC;
+    *out = s->dc;
+    return DD_OK;
+}
+
+static HRESULT WINAPI s_ReleaseDC(void *This, HDC dc)
+{
+    struct surface *s = surf_from(This, NULL);
+    ALIVE(s);
+    if (!s->dc)
+        return DDERR_NODC;
+    if (dc != s->dc)
+        return DDERR_INVALIDPARAMS;
+    dc_release(s);
+    s->lcl.dwFlags &= ~DDRAWISURF_HASDC;
+    s->uniq++;
+    return DD_OK;
+}
+
+/* --------------------------------------------------------------- blits */
+
+static int same_format(const DDPIXELFORMAT *a, const DDPIXELFORMAT *b)
+{
+    if (a->dwRGBBitCount != b->dwRGBBitCount)
+        return 0;
+    if (a->dwRGBBitCount <= 8)
+        return 1;
+    return a->dwRBitMask == b->dwRBitMask && a->dwGBitMask == b->dwGBitMask && a->dwBBitMask == b->dwBBitMask;
+}
+
+static HRESULT hal_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr, DWORD flags, const DDBLTFX *fx)
+{
+    DDHAL_BLTDATA b;
+    memset(&b, 0, sizeof b);
+    b.lpDD = &dd_gbl;
+    b.lpDDDestSurface = &d->lcl;
+    b.rDest.left = dr->left; b.rDest.top = dr->top; b.rDest.right = dr->right; b.rDest.bottom = dr->bottom;
+    if (s) {
+        b.lpDDSrcSurface = &s->lcl;
+        b.rSrc.left = sr->left; b.rSrc.top = sr->top; b.rSrc.right = sr->right; b.rSrc.bottom = sr->bottom;
+    }
+    b.dwFlags = flags;
+    if (fx)
+        b.bltFX = *fx;
+    b.rOrigDest = b.rDest;
+    b.rOrigSrc = b.rSrc;
+    hel.surf.Blt(&b);
+    return b.ddRVal;
+}
+
+/* a windowed program blits to the primary through its window's clipper:
+ * GDI draws, so the parts of the window that others cover stay covered */
+static int gdi_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr)
+{
+    HWND hwnd = d->clip->hwnd;
+    POINT o = { 0, 0 };
+    if (!ClientToScreen(hwnd, &o))
+        return 0;
+    HBITMAP bmp, old;
+    HDC sdc = make_dc(s, &bmp, &old);
+    if (!sdc)
+        return 0;
+    HDC wdc = GetDC(hwnd);
+    int ok = 0;
+    if (wdc) {
+        ok = StretchBlt(wdc, dr->left - o.x, dr->top - o.y, dr->right - dr->left, dr->bottom - dr->top,
+                        sdc, sr->left, sr->top, sr->right - sr->left, sr->bottom - sr->top, SRCCOPY) != 0;
+        ReleaseDC(hwnd, wdc);
+    }
+    free_dc(sdc, bmp, old);
+    return ok;
+}
+
+#define BLT_KNOWN (DDBLT_ALPHADEST | DDBLT_ALPHASRC | DDBLT_ASYNC | DDBLT_COLORFILL | DDBLT_DDFX | \
+                   DDBLT_DDROPS | DDBLT_KEYDEST | DDBLT_KEYDESTOVERRIDE | DDBLT_KEYSRC | DDBLT_KEYSRCOVERRIDE | \
+                   DDBLT_ROP | DDBLT_ROTATIONANGLE | DDBLT_ZBUFFER | DDBLT_WAIT | DDBLT_DEPTHFILL | \
+                   DDBLT_DONOTWAIT | 0x00000000)
+
+static HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srect, DWORD flags, DDBLTFX *fx)
+{
+    struct surface *d = surf_from(This, NULL);
+    struct surface *s = src_iface ? surf_from(src_iface, NULL) : NULL;
+    ALIVE(d);
+    if (src_iface && !s)
+        return DDERR_INVALIDPARAMS;
+    if (s && !s->dd)
+        return DDERR_SURFACELOST;
+    if ((flags & (DDBLT_COLORFILL | DDBLT_DEPTHFILL | DDBLT_ROP | DDBLT_DDFX | DDBLT_KEYSRCOVERRIDE |
+                  DDBLT_KEYDESTOVERRIDE)) && (!fx || fx->dwSize != sizeof *fx))
+        return DDERR_INVALIDPARAMS;
+    if ((flags & DDBLT_COLORFILL) && (flags & DDBLT_DEPTHFILL))
+        return DDERR_INVALIDPARAMS;
+    if (surf_is_lost(d) || (s && surf_is_lost(s)))
+        return DDERR_SURFACELOST;
+    if (d->locked || d->dc || (s && (s->locked || s->dc)))
+        return DDERR_SURFACEBUSY;
+    int fill = (flags & (DDBLT_COLORFILL | DDBLT_DEPTHFILL)) ||
+               ((flags & DDBLT_ROP) && (fx->dwROP == BLACKNESS || fx->dwROP == WHITENESS));
+    if (!fill) {
+        if (!s)
+            return DDERR_INVALIDPARAMS;
+        if (!same_format(&d->desc.ddpfPixelFormat, &s->desc.ddpfPixelFormat))
+            return DDERR_UNSUPPORTED;      /* the HEL does not convert formats */
+    }
+    if (d->desc.ddpfPixelFormat.dwRGBBitCount < 8)
+        return DDERR_UNSUPPORTED;
+    RECT dr, sr;
+    if (drect) dr = *drect;
+    else rc_set(&dr, 0, 0, (int)d->desc.dwWidth, (int)d->desc.dwHeight);
+    if (!fill) {
+        if (srect) sr = *srect;
+        else rc_set(&sr, 0, 0, (int)s->desc.dwWidth, (int)s->desc.dwHeight);
+        if (!rect_ok(&sr, s))
+            return DDERR_INVALIDRECT;
+    } else
+        rc_set(&sr, 0, 0, 0, 0);
+    if (dr.left >= dr.right || dr.top >= dr.bottom)
+        return DDERR_INVALIDRECT;
+    /* keys the surfaces do not have are ignored (our choice) */
+    if ((flags & DDBLT_KEYSRC) && (!s || !(s->desc.dwFlags & DDSD_CKSRCBLT)))
+        flags &= ~DDBLT_KEYSRC;
+    if ((flags & DDBLT_KEYDEST) && !(d->desc.dwFlags & DDSD_CKDESTBLT))
+        flags &= ~DDBLT_KEYDEST;
+    flags &= BLT_KNOWN;
+    d->uniq++;
+    if (!d->clip) {
+        if (!rect_ok(&dr, d))
+            return DDERR_INVALIDRECT;
+        return hal_blt(d, &dr, s, &sr, flags, fx);
+    }
+    if (!fill && d->is_primary && !disp_owned && d->clip->hwnd && !d->clip->list &&
+        !(flags & (DDBLT_KEYSRC | DDBLT_KEYDEST | DDBLT_KEYSRCOVERRIDE | DDBLT_KEYDESTOVERRIDE | DDBLT_DDFX)) &&
+        gdi_blt(d, &dr, s, &sr))
+        return DD_OK;
+    /* clip: each piece of the destination with its part of the source */
+    RECT bound, pieces[64];
+    rc_set(&bound, 0, 0, (int)d->desc.dwWidth, (int)d->desc.dwHeight);
+    if (!rc_and(&bound, &bound, &dr))
+        return DD_OK;
+    int n = clip_rects(d->clip, &bound, pieces, 64);
+    int dw = dr.right - dr.left, dh = dr.bottom - dr.top, sw = sr.right - sr.left, sh = sr.bottom - sr.top;
+    for (int i = 0; i < n; i++) {
+        RECT p = pieces[i], q = sr;
+        if (!fill) {
+            q.left = sr.left + (int)((s64)(p.left - dr.left) * sw / dw);
+            q.right = sr.left + (int)((s64)(p.right - dr.left) * sw / dw);
+            q.top = sr.top + (int)((s64)(p.top - dr.top) * sh / dh);
+            q.bottom = sr.top + (int)((s64)(p.bottom - dr.top) * sh / dh);
+            if (q.right <= q.left || q.bottom <= q.top)
+                continue;
+        }
+        HRESULT hr = hal_blt(d, &p, s, &q, flags, fx);
+        if (FAILED(hr))
+            return hr;
+    }
+    return DD_OK;
+}
+
+static HRESULT WINAPI s_BltFast(void *This, DWORD x, DWORD y, void *src_iface, RECT *srect, DWORD trans)
+{
+    struct surface *d = surf_from(This, NULL);
+    struct surface *s = surf_from(src_iface, NULL);
+    ALIVE(d);
+    if (!s)
+        return DDERR_INVALIDPARAMS;
+    if (!s->dd)
+        return DDERR_SURFACELOST;
+    if (trans & ~(DDBLTFAST_SRCCOLORKEY | DDBLTFAST_DESTCOLORKEY | DDBLTFAST_WAIT | DDBLTFAST_DONOTWAIT))
+        return DDERR_INVALIDPARAMS;
+    if (surf_is_lost(d) || surf_is_lost(s))
+        return DDERR_SURFACELOST;
+    if (d->locked || d->dc || s->locked || s->dc)
+        return DDERR_SURFACEBUSY;
+    if (!same_format(&d->desc.ddpfPixelFormat, &s->desc.ddpfPixelFormat) || d->desc.ddpfPixelFormat.dwRGBBitCount < 8)
+        return DDERR_UNSUPPORTED;
+    RECT sr;
+    if (srect) sr = *srect;
+    else rc_set(&sr, 0, 0, (int)s->desc.dwWidth, (int)s->desc.dwHeight);
+    if (!rect_ok(&sr, s))
+        return DDERR_INVALIDRECT;
+    RECT dr = { (LONG)x, (LONG)y, (LONG)x + sr.right - sr.left, (LONG)y + sr.bottom - sr.top };
+    if ((LONG)x < 0 || (LONG)y < 0 || !rect_ok(&dr, d))
+        return DDERR_INVALIDRECT;
+    DWORD flags = DDBLT_WAIT;
+    if ((trans & DDBLTFAST_SRCCOLORKEY) && (s->desc.dwFlags & DDSD_CKSRCBLT))
+        flags |= DDBLT_KEYSRC;
+    if ((trans & DDBLTFAST_DESTCOLORKEY) && (d->desc.dwFlags & DDSD_CKDESTBLT))
+        flags |= DDBLT_KEYDEST;
+    d->uniq++;
+    return hal_blt(d, &dr, s, &sr, flags, NULL);
+}
+
+static HRESULT WINAPI s_BltBatch(void *This, DDBLTBATCH *b, DWORD n, DWORD flags) { return DDERR_UNSUPPORTED; }
+
+/* ---------------------------------------------------------------- flip */
+
+static void swap_mem(struct surface *a, struct surface *b)
+{
+#define SW(f) do { __typeof__(a->f) t = a->f; a->f = b->f; b->f = t; } while (0)
+    SW(bits); SW(sysmem); SW(in_vram); SW(vram_off);
+#undef SW
+    a->gbl.fpVidMem = (FLATPTR)a->bits;
+    b->gbl.fpVidMem = (FLATPTR)b->bits;
+    caps_mem(a);
+    caps_mem(b);
+}
+
+/* the memory moves one step along ring[0..n-1]: ring[0] gets ring[1]'s
+ * (back: the other way) */
+static void rotate(struct surface **ring, int n, int back)
+{
+    if (!back)
+        for (int i = 0; i + 1 < n; i++)
+            swap_mem(ring[i], ring[i + 1]);
+    else
+        for (int i = n - 2; i >= 0; i--)
+            swap_mem(ring[i], ring[i + 1]);
+}
+
+static int ring_of(struct surface *front, struct surface **ring)
+{
+    int n = 0;
+    struct surface *c = front;
+    do {
+        ring[n++] = c;
+        c = c->chain;
+    } while (c && c != front && n < 8);
+    return n;
+}
+
+static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
+{
+    struct surface *f = surf_from(This, NULL);
+    ALIVE(f);
+    if (!(f->desc.ddsCaps.dwCaps & DDSCAPS_FLIP) || !f->chain || f->root)
+        return DDERR_NOTFLIPPABLE;
+    if (surf_is_lost(f))
+        return DDERR_SURFACELOST;
+    struct surface *t = NULL;
+    if (target_iface) {
+        t = surf_from(target_iface, NULL);
+        if (!t || t->root != f)
+            return DDERR_INVALIDPARAMS;
+    }
+    for (struct surface *c = f; ; c = c->chain) {
+        if (c->locked || c->dc)
+            return DDERR_SURFACEBUSY;
+        if (c->chain == f)
+            break;
+    }
+    int waits = (flags & DDFLIP_NOVSYNC) ? 0 : (flags & 0x0F000000) >> 24;
+    if (waits < 1 && !(flags & DDFLIP_NOVSYNC))
+        waits = 1;
+    struct surface *back = t ? t : f->chain, *ring[8];
+    int n = ring_of(f, ring);
+    if (f->is_primary && (!back->in_vram || !(disp.flags & W98RW_DISP_PAN))) {
+        /* copy the back buffer to the screen; the back buffers keep turning */
+        for (int i = 0; i < waits; i++)
+            hel_vblank(0);
+        struct bsurf ds = { f->bits, f->desc.lPitch, bytes_pp((int)f->desc.ddpfPixelFormat.dwRGBBitCount), 1 };
+        struct bsurf ss = { back->bits, back->desc.lPitch, ds.bpp, back->in_vram };
+        blt_copy(&ds, 0, 0, &ss, 0, 0, (int)f->desc.dwWidth, (int)f->desc.dwHeight);
+        if (!t)
+            rotate(ring + 1, n - 1, 0);     /* the back buffers keep turning */
+        f->uniq++;
+        return DD_OK;
+    }
+    if (t)
+        swap_mem(f, t);
+    else
+        rotate(ring, n, 0);
+    if (f->is_primary) {
+        DDHAL_FLIPDATA d = { &dd_gbl, &back->lcl, &f->lcl, flags | (waits ? 0 : DDFLIP_NOVSYNC), DD_OK, NULL, NULL, NULL };
+        for (int i = 1; i < waits; i++)
+            hel_vblank(0);
+        hel.surf.Flip(&d);
+        if (FAILED(d.ddRVal)) {
+            /* the card cannot pan after all: undo, then copy from now on */
+            if (t) swap_mem(f, t);
+            else rotate(ring, n, 1);
+            return s_Flip(This, target_iface, flags);
+        }
+    }
+    f->uniq++;
+    return DD_OK;
+}
+
+/* ---------------------------------------------------------- attaching */
+
+static int caps_match(struct surface *s, DWORD caps, DWORD caps2)
+{
+    return (s->desc.ddsCaps.dwCaps & caps) == caps && (s->desc.ddsCaps.dwCaps2 & caps2) == caps2;
+}
+
+static HRESULT WINAPI s_GetAttachedSurface(void *This, void *caps, void **out)
+{
+    int slot = SF7;
+    struct surface *s = surf_from(This, &slot);
+    if (!caps || !out)
+        return DDERR_INVALIDPARAMS;
+    *out = NULL;
+    ALIVE(s);
+    DWORD c = ((DDSCAPS *)caps)->dwCaps, c2 = slot_desc2(slot) ? ((DDSCAPS2 *)caps)->dwCaps2 : 0;
+    for (int i = 0; i < s->natt; i++)
+        if (caps_match(s->att[i], c, c2)) {
+            s->att[i]->ref[slot]++;
+            *out = surf_iface(s->att[i], slot);
+            return DD_OK;
+        }
+    return DDERR_NOTFOUND;
+}
+
+static HRESULT WINAPI s_EnumAttachedSurfaces(void *This, void *ctx, void *cb)
+{
+    int slot = SF7;
+    struct surface *s = surf_from(This, &slot);
+    if (!cb)
+        return DDERR_INVALIDPARAMS;
+    ALIVE(s);
+    for (int i = 0; i < s->natt; i++) {
+        struct surface *a = s->att[i];
+        a->ref[slot]++;
+        HRESULT r;
+        if (slot_desc2(slot)) {
+            DDSURFACEDESC2 d = a->desc;
+            r = ((LPDDENUMSURFACESCALLBACK7)cb)(surf_iface(a, slot), &d, ctx);
+        } else {
+            DDSURFACEDESC d;
+            desc_to1(&d, &a->desc);
+            r = ((LPDDENUMSURFACESCALLBACK)cb)(surf_iface(a, slot), &d, ctx);
+        }
+        if (r == DDENUMRET_CANCEL)
+            break;
+    }
+    return DD_OK;
+}
+
+static HRESULT WINAPI s_AddAttachedSurface(void *This, void *other)
+{
+    struct surface *s = surf_from(This, NULL);
+    struct surface *a = surf_from(other, NULL);
+    if (!a || a == s)
+        return DDERR_INVALIDPARAMS;
+    ALIVE(s);
+    for (int i = 0; i < s->natt; i++)
+        if (s->att[i] == a)
+            return DDERR_SURFACEALREADYATTACHED;
+    if (!(a->desc.ddsCaps.dwCaps & DDSCAPS_ZBUFFER) || (s->desc.ddsCaps.dwCaps & DDSCAPS_ZBUFFER))
+        return DDERR_CANNOTATTACHSURFACE;
+    if (s->natt >= 8)
+        return DDERR_CANNOTATTACHSURFACE;
+    IDirectDrawSurface7_AddRef(&a->i7);
+    attach(s, a, 1);
+    return DD_OK;
+}
+
+static HRESULT WINAPI s_DeleteAttachedSurface(void *This, DWORD flags, void *other)
+{
+    struct surface *s = surf_from(This, NULL);
+    struct surface *a = other ? surf_from(other, NULL) : NULL;
+    ALIVE(s);
+    int found = 0;
+    for (int i = 0; i < s->natt; i++) {
+        if (a && s->att[i] != a)
+            continue;
+        if (!s->att_explicit[i]) {
+            if (a)
+                return DDERR_CANNOTDETACHSURFACE;
+            continue;
+        }
+        struct surface *x = s->att[i];
+        for (int j = i; j + 1 < s->natt; j++) {
+            s->att[j] = s->att[j + 1];
+            s->att_explicit[j] = s->att_explicit[j + 1];
+        }
+        s->natt--;
+        i--;
+        found = 1;
+        IDirectDrawSurface7_Release(&x->i7);
+        if (a)
+            break;
+    }
+    return found ? DD_OK : DDERR_SURFACENOTATTACHED;
+}
+
+/* ------------------------------------------------------- descriptions */
+
+static HRESULT WINAPI s_GetCaps(void *This, void *caps)
+{
+    int slot = SF7;
+    struct surface *s = surf_from(This, &slot);
+    if (!caps)
+        return DDERR_INVALIDPARAMS;
+    if (slot_desc2(slot))
+        *(DDSCAPS2 *)caps = s->desc.ddsCaps;
+    else
+        ((DDSCAPS *)caps)->dwCaps = s->desc.ddsCaps.dwCaps;
+    return DD_OK;
+}
+
+static HRESULT WINAPI s_GetSurfaceDesc(void *This, void *desc)
+{
+    int slot = SF7;
+    struct surface *s = surf_from(This, &slot);
+    if (!desc)
+        return DDERR_INVALIDPARAMS;
+    DWORD size = *(DWORD *)desc;
+    if (size != (slot_desc2(slot) ? sizeof(DDSURFACEDESC2) : sizeof(DDSURFACEDESC)))
+        return DDERR_INVALIDPARAMS;
+    if (slot_desc2(slot))
+        *(DDSURFACEDESC2 *)desc = s->desc;
+    else
+        desc_to1(desc, &s->desc);
+    return DD_OK;
+}
+
+static HRESULT WINAPI s_GetPixelFormat(void *This, DDPIXELFORMAT *pf)
+{
+    struct surface *s = surf_from(This, NULL);
+    if (!pf)
+        return DDERR_INVALIDPARAMS;
+    *pf = s->desc.ddpfPixelFormat;
+    return DD_OK;
+}
+
+static HRESULT WINAPI s_SetSurfaceDesc(void *This, void *desc, DWORD flags)
+{
+    int slot = SF7;
+    struct surface *s = surf_from(This, &slot);
+    if (!desc || flags)
+        return DDERR_INVALIDPARAMS;
+    ALIVE(s);
+    DDSURFACEDESC2 d;
+    if (slot_desc2(slot)) {
+        if (((DDSURFACEDESC2 *)desc)->dwSize != sizeof d)
+            return DDERR_INVALIDPARAMS;
+        d = *(DDSURFACEDESC2 *)desc;
+    } else {
+        if (((DDSURFACEDESC *)desc)->dwSize != sizeof(DDSURFACEDESC))
+            return DDERR_INVALIDPARAMS;
+        desc_from1(&d, desc);
+    }
+    if (!(d.dwFlags & DDSD_LPSURFACE) || !d.lpSurface ||
+        (d.dwFlags & ~(DDSD_LPSURFACE | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PITCH | DDSD_PIXELFORMAT | DDSD_CAPS)))
+        return DDERR_INVALIDPARAMS;
+    if (s->is_primary || s->in_vram || s->root || s->natt || s->locked || s->dc)
+        return DDERR_INVALIDSURFACETYPE;
+    DWORD w = (d.dwFlags & DDSD_WIDTH) ? d.dwWidth : s->desc.dwWidth;
+    DWORD h = (d.dwFlags & DDSD_HEIGHT) ? d.dwHeight : s->desc.dwHeight;
+    DDPIXELFORMAT pf = (d.dwFlags & DDSD_PIXELFORMAT) ? d.ddpfPixelFormat : s->desc.ddpfPixelFormat;
+    if (!w || !h || !format_ok(&pf))
+        return DDERR_INVALIDPARAMS;
+    LONG pitch = (d.dwFlags & DDSD_PITCH) ? d.lPitch : (LONG)((w * (DWORD)bytes_pp((int)pf.dwRGBBitCount) + 3) & ~3u);
+    if (pitch < (LONG)(w * (DWORD)bytes_pp((int)pf.dwRGBBitCount)) || (pitch & 3))
+        return DDERR_INVALIDPARAMS;
+    if (!s->client_mem)
+        mem_release(s);
+    s->client_mem = 1;
+    set_geometry(s, w, h, &pf, pitch);
+    s->bits = d.lpSurface;
+    s->gbl.fpVidMem = (FLATPTR)s->bits;
+    s->desc.lpSurface = d.lpSurface;
+    s->uniq++;
+    return DD_OK;
+}
+
+/* ------------------------------------------------ colour keys, palette */
+
+static DDCOLORKEY *key_slot(struct surface *s, DWORD which, DWORD *flag)
+{
+    switch (which) {
+    case DDCKEY_SRCBLT: *flag = DDSD_CKSRCBLT; return &s->desc.ddckCKSrcBlt;
+    case DDCKEY_DESTBLT: *flag = DDSD_CKDESTBLT; return &s->desc.ddckCKDestBlt;
+    case DDCKEY_SRCOVERLAY: *flag = DDSD_CKSRCOVERLAY; return &s->desc.ddckCKSrcOverlay;
+    case DDCKEY_DESTOVERLAY: *flag = DDSD_CKDESTOVERLAY; return &s->desc.ddckCKDestOverlay;
+    }
+    return NULL;
+}
+
+static HRESULT WINAPI s_SetColorKey(void *This, DWORD flags, DDCOLORKEY *key)
+{
+    struct surface *s = surf_from(This, NULL);
+    ALIVE(s);
+    DWORD f;
+    DDCOLORKEY *k = key_slot(s, flags & ~DDCKEY_COLORSPACE, &f);
+    if (!k)
+        return DDERR_INVALIDPARAMS;
+    if (!key) {
+        s->desc.dwFlags &= ~f;
+    } else {
+        *k = *key;
+        if (!(flags & DDCKEY_COLORSPACE))
+            k->dwColorSpaceHighValue = k->dwColorSpaceLowValue;
+        s->desc.dwFlags |= f;
+    }
+    s->lcl.ddckCKSrcBlt = s->desc.ddckCKSrcBlt;
+    s->lcl.ddckCKDestBlt = s->desc.ddckCKDestBlt;
+    return DD_OK;
+}
+
+static HRESULT WINAPI s_GetColorKey(void *This, DWORD flags, DDCOLORKEY *key)
+{
+    struct surface *s = surf_from(This, NULL);
+    if (!key)
+        return DDERR_INVALIDPARAMS;
+    DWORD f;
+    DDCOLORKEY *k = key_slot(s, flags, &f);
+    if (!k)
+        return DDERR_INVALIDPARAMS;
+    if (!(s->desc.dwFlags & f))
+        return DDERR_NOCOLORKEY;
+    *key = *k;
+    return DD_OK;
+}
+
+/* the palette of the visible 8 bpp primary is the DAC */
+static int on_screen(struct surface *s)
+{
+    struct surface *r = chain_root(s);
+    return r->is_primary && !surf_is_lost(r) && disp.bpp == 8;
+}
+
+static HRESULT WINAPI s_SetPalette(void *This, IDirectDrawPalette *pi)
+{
+    struct surface *s = surf_from(This, NULL);
+    ALIVE(s);
+    struct palette *p = pi ? pal_from(pi) : NULL;
+    if (pi && !p)
+        return DDERR_INVALIDPARAMS;
+    if (surf_is_lost(s))
+        return DDERR_SURFACELOST;
+    if (s->desc.ddpfPixelFormat.dwRGBBitCount > 8)
+        return DDERR_INVALIDPIXELFORMAT;
+    if (p)
+        IDirectDrawPalette_AddRef(pi);
+    if (s->pal)
+        IDirectDrawPalette_Release(&s->pal->iface);
+    s->pal = p;
+    if (p && on_screen(s))
+        pal_to_dac(p, chain_root(s)->has_ramp ? &chain_root(s)->ramp : NULL);
+    return DD_OK;
+}
+
+static HRESULT WINAPI s_GetPalette(void *This, IDirectDrawPalette **out)
+{
+    struct surface *s = surf_from(This, NULL);
+    if (!out)
+        return DDERR_INVALIDPARAMS;
+    *out = NULL;
+    ALIVE(s);
+    if (!s->pal)
+        return DDERR_NOPALETTEATTACHED;
+    IDirectDrawPalette_AddRef(&s->pal->iface);
+    *out = &s->pal->iface;
+    return DD_OK;
+}
+
+static HRESULT WINAPI s_SetClipper(void *This, IDirectDrawClipper *ci)
+{
+    struct surface *s = surf_from(This, NULL);
+    ALIVE(s);
+    struct clipper *c = ci ? clip_from(ci) : NULL;
+    if (ci && !c)
+        return DDERR_INVALIDPARAMS;
+    if (c)
+        IDirectDrawClipper_AddRef(ci);
+    if (s->clip)
+        IDirectDrawClipper_Release(&s->clip->iface);
+    s->clip = c;
+    return DD_OK;
+}
+
+static HRESULT WINAPI s_GetClipper(void *This, IDirectDrawClipper **out)
+{
+    struct surface *s = surf_from(This, NULL);
+    if (!out)
+        return DDERR_INVALIDPARAMS;
+    *out = NULL;
+    if (!s->clip)
+        return DDERR_NOCLIPPERATTACHED;
+    IDirectDrawClipper_AddRef(&s->clip->iface);
+    *out = &s->clip->iface;
+    return DD_OK;
+}
+
+/* ------------------------------------------------------- lost, restore */
+
+static HRESULT WINAPI s_IsLost(void *This)
+{
+    struct surface *s = surf_from(This, NULL);
+    return surf_is_lost(s) ? DDERR_SURFACELOST : DD_OK;
+}
+
+static HRESULT WINAPI s_Restore(void *This)
+{
+    struct surface *s = surf_from(This, NULL);
+    ALIVE(s);
+    struct surface *r = chain_root(s);
+    if (!surf_is_lost(r))
+        return DD_OK;
+    if (r->is_primary && (r->desc.dwWidth != (DWORD)disp.w || r->desc.dwHeight != (DWORD)disp.h ||
+                          r->desc.ddpfPixelFormat.dwRGBBitCount != (DWORD)disp.bpp))
+        return DDERR_WRONGMODE;
+    /* the whole complex surface gets its memory back */
+    if (r->is_primary) {
+        r->in_vram = 0;
+        r->vram_off = 0;
+        r->bits = disp.fb;
+        r->gbl.fpVidMem = (FLATPTR)r->bits;
+        r->desc.lPitch = r->gbl.lPitch = disp.pitch;
+        r->gen = mode_gen;
+        r->lost = 0;
+        caps_mem(r);
+        if (r->chain) {
+            for (struct surface *b = r->chain; b != r; b = b->chain) {
+                mem_release(b);
+                b->desc.lPitch = b->gbl.lPitch = disp.pitch;
+                b->lost = 0;
+            }
+            if (FAILED(place_backs(r)))
+                return DDERR_OUTOFMEMORY;
+        }
+        return DD_OK;
+    }
+    for (struct surface *c = r->dd->surfaces; c; c = c->next) {
+        if (c != r && c->root != r)
+            continue;
+        if (c->in_vram) {
+            c->in_vram = 0;
+            c->vram_off = 0;
+            c->bits = NULL;
+            if (FAILED(mem_place(c, 1, 0)) && FAILED(mem_place(c, 0, 0)))
+                return DDERR_OUTOFMEMORY;
+            caps_mem(c);
+        }
+        c->lost = 0;
+    }
+    return DD_OK;
+}
+
+/* --------------------------------------------------- status and stubs */
+
+static HRESULT WINAPI s_GetBltStatus(void *This, DWORD flags)
+{
+    struct surface *s = surf_from(This, NULL);
+    ALIVE(s);
+    if (flags != DDGBS_CANBLT && flags != DDGBS_ISBLTDONE)
+        return DDERR_INVALIDPARAMS;
+    return DD_OK;
+}
+
+static HRESULT WINAPI s_GetFlipStatus(void *This, DWORD flags)
+{
+    struct surface *s = surf_from(This, NULL);
+    ALIVE(s);
+    if (flags != DDGFS_CANFLIP && flags != DDGFS_ISFLIPDONE)
+        return DDERR_INVALIDPARAMS;
+    if (!(s->desc.ddsCaps.dwCaps & DDSCAPS_FLIP))
+        return DDERR_INVALIDSURFACETYPE;
+    return DD_OK;
+}
+
+static HRESULT WINAPI s_Initialize(void *This, void *dd, void *desc) { return DDERR_ALREADYINITIALIZED; }
+static HRESULT WINAPI s_AddOverlayDirtyRect(void *This, RECT *r) { return DDERR_UNSUPPORTED; }
+static HRESULT WINAPI s_EnumOverlayZOrders(void *This, DWORD f, void *ctx, void *cb) { return DDERR_NOTAOVERLAYSURFACE; }
+static HRESULT WINAPI s_GetOverlayPosition(void *This, LONG *x, LONG *y) { return DDERR_NOTAOVERLAYSURFACE; }
+static HRESULT WINAPI s_SetOverlayPosition(void *This, LONG x, LONG y) { return DDERR_NOTAOVERLAYSURFACE; }
+static HRESULT WINAPI s_UpdateOverlay(void *This, RECT *sr, void *d, RECT *dr, DWORD f, DDOVERLAYFX *fx) { return DDERR_NOTAOVERLAYSURFACE; }
+static HRESULT WINAPI s_UpdateOverlayDisplay(void *This, DWORD f) { return DDERR_NOTAOVERLAYSURFACE; }
+static HRESULT WINAPI s_UpdateOverlayZOrder(void *This, DWORD f, void *ref) { return DDERR_NOTAOVERLAYSURFACE; }
+static HRESULT WINAPI s_PageLock(void *This, DWORD f) { return DD_OK; }
+static HRESULT WINAPI s_PageUnlock(void *This, DWORD f) { return DD_OK; }
+
+static HRESULT WINAPI s_GetDDInterface(void *This, void **out)
+{
+    struct surface *s = surf_from(This, NULL);
+    if (!out)
+        return DDERR_INVALIDPARAMS;
+    *out = NULL;
+    ALIVE(s);
+    int v = s->version == 7 ? DD7 : s->version == 4 ? DD4 : s->version == 2 ? DD2 : DD1;
+    s->dd->ref[v]++;
+    *out = dd_iface(s->dd, v);
+    return DD_OK;
+}
+
+/* ------------------------------------------------------- private data */
+
+static struct privdata *priv_find(struct surface *s, REFGUID tag, struct privdata ***link)
+{
+    for (struct privdata **p = &s->priv; *p; p = &(*p)->next)
+        if (IsEqualGUID(&(*p)->tag, tag)) {
+            if (link)
+                *link = p;
+            return *p;
+        }
+    return NULL;
+}
+
+static HRESULT WINAPI s_FreePrivateData(void *This, REFGUID tag)
+{
+    struct surface *s = surf_from(This, NULL);
+    struct privdata **link, *p = priv_find(s, tag, &link);
+    if (!p)
+        return DDERR_NOTFOUND;
+    *link = p->next;
+    if (p->flags & DDSPD_IUNKNOWNPOINTER)
+        IUnknown_Release(*(IUnknown **)p->data);
+    HeapFree(GetProcessHeap(), 0, p);
+    return DD_OK;
+}
+
+static HRESULT WINAPI s_SetPrivateData(void *This, REFGUID tag, void *data, DWORD size, DWORD flags)
+{
+    struct surface *s = surf_from(This, NULL);
+    if (!tag || (!data && size))
+        return DDERR_INVALIDPARAMS;
+    if ((flags & DDSPD_IUNKNOWNPOINTER) && size != sizeof(IUnknown *))
+        return DDERR_INVALIDPARAMS;
+    s_FreePrivateData(This, tag);
+    struct privdata *p = HeapAlloc(GetProcessHeap(), 0, sizeof *p + size);
+    if (!p)
+        return DDERR_OUTOFMEMORY;
+    p->tag = *tag;
+    p->flags = flags;
+    p->size = size;
+    p->data = p + 1;
+    if (flags & DDSPD_IUNKNOWNPOINTER) {
+        *(IUnknown **)p->data = (IUnknown *)data;
+        IUnknown_AddRef((IUnknown *)data);
+    } else
+        memcpy(p->data, data, size);
+    p->next = s->priv;
+    s->priv = p;
+    return DD_OK;
+}
+
+static HRESULT WINAPI s_GetPrivateData(void *This, REFGUID tag, void *buf, DWORD *size)
+{
+    struct surface *s = surf_from(This, NULL);
+    if (!tag || !size)
+        return DDERR_INVALIDPARAMS;
+    struct privdata *p = priv_find(s, tag, NULL);
+    if (!p)
+        return DDERR_NOTFOUND;
+    if (!buf || *size < p->size) {
+        *size = p->size;
+        return DDERR_MOREDATA;
+    }
+    *size = p->size;
+    if (p->flags & DDSPD_IUNKNOWNPOINTER) {
+        *(IUnknown **)buf = *(IUnknown **)p->data;
+        IUnknown_AddRef(*(IUnknown **)buf);
+    } else
+        memcpy(buf, p->data, p->size);
+    return DD_OK;
+}
+
+static HRESULT WINAPI s_GetUniquenessValue(void *This, DWORD *v)
+{
+    struct surface *s = surf_from(This, NULL);
+    if (!v)
+        return DDERR_INVALIDPARAMS;
+    *v = s->uniq;
+    return DD_OK;
+}
+
+static HRESULT WINAPI s_ChangeUniquenessValue(void *This)
+{
+    surf_from(This, NULL)->uniq++;
+    return DD_OK;
+}
+
+static HRESULT WINAPI s_SetPriority(void *This, DWORD p)
+{
+    struct surface *s = surf_from(This, NULL);
+    if (!(s->desc.ddsCaps.dwCaps2 & (DDSCAPS2_TEXTUREMANAGE | DDSCAPS2_D3DTEXTUREMANAGE)))
+        return DDERR_INVALIDOBJECT;
+    s->priority = p;
+    return DD_OK;
+}
+
+static HRESULT WINAPI s_GetPriority(void *This, DWORD *p)
+{
+    struct surface *s = surf_from(This, NULL);
+    if (!p)
+        return DDERR_INVALIDPARAMS;
+    if (!(s->desc.ddsCaps.dwCaps2 & (DDSCAPS2_TEXTUREMANAGE | DDSCAPS2_D3DTEXTUREMANAGE)))
+        return DDERR_INVALIDOBJECT;
+    *p = s->priority;
+    return DD_OK;
+}
+
+static HRESULT WINAPI s_SetLOD(void *This, DWORD lod)
+{
+    struct surface *s = surf_from(This, NULL);
+    if (!(s->desc.ddsCaps.dwCaps2 & (DDSCAPS2_TEXTUREMANAGE | DDSCAPS2_D3DTEXTUREMANAGE)))
+        return DDERR_INVALIDOBJECT;
+    s->lod = lod;
+    return DD_OK;
+}
+
+static HRESULT WINAPI s_GetLOD(void *This, DWORD *lod)
+{
+    struct surface *s = surf_from(This, NULL);
+    if (!lod)
+        return DDERR_INVALIDPARAMS;
+    if (!(s->desc.ddsCaps.dwCaps2 & (DDSCAPS2_TEXTUREMANAGE | DDSCAPS2_D3DTEXTUREMANAGE)))
+        return DDERR_INVALIDOBJECT;
+    *lod = s->lod;
+    return DD_OK;
+}
+
+/* ------------------------------------------------------- gamma control */
+
+static struct surface *of_gamma(void *This) { return CONTAINING_RECORD(This, struct surface, gamma); }
+
+static HRESULT WINAPI g_QueryInterface(void *This, REFIID riid, void **out)
+{
+    return s_QueryInterface(&of_gamma(This)->i7, riid, out);
+}
+static ULONG WINAPI g_AddRef(void *This) { return (ULONG)++of_gamma(This)->gamma_ref; }
+static ULONG WINAPI g_Release(void *This)
+{
+    struct surface *s = of_gamma(This);
+    return release_any(s, &s->gamma_ref);
+}
+
+static HRESULT WINAPI g_GetGammaRamp(void *This, DWORD flags, DDGAMMARAMP *r)
+{
+    struct surface *s = of_gamma(This);
+    if (!r)
+        return DDERR_INVALIDPARAMS;
+    if (!s->has_ramp)
+        for (int i = 0; i < 256; i++)
+            r->red[i] = r->green[i] = r->blue[i] = (WORD)(i * 0x101);
+    else
+        *r = s->ramp;
+    return DD_OK;
+}
+
+/* on an 8 bpp screen the ramp goes into the DAC with the palette; other
+ * depths have no hardware gamma here, the ramp is only kept (our choice) */
+static HRESULT WINAPI g_SetGammaRamp(void *This, DWORD flags, DDGAMMARAMP *r)
+{
+    struct surface *s = of_gamma(This);
+    if (!s->is_primary)
+        return DDERR_INVALIDPARAMS;
+    if (r) {
+        s->ramp = *r;
+        s->has_ramp = 1;
+    } else
+        s->has_ramp = 0;
+    if (s->pal && on_screen(s))
+        pal_to_dac(s->pal, s->has_ramp ? &s->ramp : NULL);
+    return DD_OK;
+}
+
+static const void *const gamma_vt[] = { g_QueryInterface, g_AddRef, g_Release, g_GetGammaRamp, g_SetGammaRamp };
+
+/* -------------------------------------------------------------- vtables */
+
+#define S_COMMON s_QueryInterface, s_AddRef, s_Release, s_AddAttachedSurface, s_AddOverlayDirtyRect, s_Blt, \
+    s_BltBatch, s_BltFast, s_DeleteAttachedSurface, s_EnumAttachedSurfaces, s_EnumOverlayZOrders, s_Flip, \
+    s_GetAttachedSurface, s_GetBltStatus, s_GetCaps, s_GetClipper, s_GetColorKey, s_GetDC, s_GetFlipStatus, \
+    s_GetOverlayPosition, s_GetPalette, s_GetPixelFormat, s_GetSurfaceDesc, s_Initialize, s_IsLost, s_Lock, \
+    s_ReleaseDC, s_Restore, s_SetClipper, s_SetColorKey, s_SetOverlayPosition, s_SetPalette, s_Unlock, \
+    s_UpdateOverlay, s_UpdateOverlayDisplay, s_UpdateOverlayZOrder
+static const void *const svt1[] = { S_COMMON };
+static const void *const svt2[] = { S_COMMON, s_GetDDInterface, s_PageLock, s_PageUnlock };
+static const void *const svt3[] = { S_COMMON, s_GetDDInterface, s_PageLock, s_PageUnlock, s_SetSurfaceDesc };
+static const void *const svt4[] = { S_COMMON, s_GetDDInterface, s_PageLock, s_PageUnlock, s_SetSurfaceDesc,
+                                    s_SetPrivateData, s_GetPrivateData, s_FreePrivateData,
+                                    s_GetUniquenessValue, s_ChangeUniquenessValue };
+static const void *const svt7[] = { S_COMMON, s_GetDDInterface, s_PageLock, s_PageUnlock, s_SetSurfaceDesc,
+                                    s_SetPrivateData, s_GetPrivateData, s_FreePrivateData,
+                                    s_GetUniquenessValue, s_ChangeUniquenessValue,
+                                    s_SetPriority, s_GetPriority, s_SetLOD, s_GetLOD };
+static const void *const *vts[SF_NIF] = { svt1, svt2, svt3, svt4, svt7 };

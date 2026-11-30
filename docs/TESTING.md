@@ -15,7 +15,7 @@
   проверяет каждый тест: [STRUCTURE.md](STRUCTURE.md#тесты);
 - `test.img` — дискета 2,88 МБ для автотестов (на 1,44 МБ все тесты уже
   не помещаются), на реальном железе не нужна. На `interactive.img` нет
-  файлов, нужных только автотестам (CRTTEST, NLSTEST, W16TEST, REGTEST);
+  файлов, нужных только автотестам (CRTTEST, NLSTEST, W16TEST, W16HOST, REGTEST);
 - `logs/` — вывод автотестов в QEMU.
 
 Автотесты идут в QEMU 11.1, собранном из исходников (`scripts/qemu.env`).
