@@ -4,7 +4,11 @@
 #define K32_H
 #define _KERNEL32_
 #define WIN32_LEAN_AND_MEAN
+/* the last argument changed type between mingw-w64 releases: hide the
+ * header's prototype so ours builds with old and new headers */
+#define ReadConsoleA ReadConsoleA_mingw
 #include <windows.h>
+#undef ReadConsoleA
 
 typedef unsigned char u8;
 typedef unsigned short u16;
