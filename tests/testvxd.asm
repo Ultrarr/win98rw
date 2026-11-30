@@ -41,6 +41,10 @@ List_Remove_First       equ 0A5h
 _CreateMutex            equ 101h
 _EnterMutex             equ 12Eh
 _LeaveMutex             equ 12Fh
+_RegOpenKey             equ 148h
+_RegCloseKey            equ 149h
+_RegQueryValueEx        equ 151h
+HKEY_LOCAL_MACHINE      equ 80000002h
 
 ; VPICD (device 3) and VDMAD (device 4) services
 VPICD_ID                equ 3
@@ -289,17 +293,74 @@ device_init:
         test    eax, eax
         jz      fail
         mov     [cb_offset], eax
-        mov     eax, 1234               ; not implemented yet: CF set, EAX kept
+        mov     eax, 1234               ; SYSTEM.INI [386Enh] TestKey=4321
         xor     esi, esi
         mov     edi, key
         VMMCall Get_Profile_Decimal_Int
+        jc      fail
+        cmp     eax, 4321
+        jne     fail
+        mov     eax, 1234               ; missing: CF and ZF set, EAX kept
+        xor     esi, esi
+        mov     edi, no_key
+        VMMCall Get_Profile_Decimal_Int
         jnc     fail
+        jnz     fail
         cmp     eax, 1234
         jne     fail
+        call    reg_tests
+        jc      fail
         call    nested_tests
         jc      fail
         or      byte [stages], 2
         clc
+        ret
+
+; The registry (SYSTEM.REG written by DRVINST from TESTDRV.INF):
+; HKLM\Software\win98rw\Test, Value = "Hello from TESTDRV.INF".
+reg_tests:
+        push    esi
+        push    edi
+        push    hkey
+        push    reg_path
+        push    HKEY_LOCAL_MACHINE
+        VMMCall _RegOpenKey
+        add     esp, 12
+        test    eax, eax
+        jnz     .bad
+        mov     dword [reg_len], reg_buf_end - reg_buf
+        push    reg_len
+        push    reg_buf
+        push    reg_type
+        push    0
+        push    reg_name
+        push    dword [hkey]
+        VMMCall _RegQueryValueEx
+        add     esp, 24
+        push    eax
+        push    dword [hkey]
+        VMMCall _RegCloseKey
+        add     esp, 4
+        pop     eax
+        test    eax, eax
+        jnz     .bad
+        cmp     dword [reg_type], 1     ; REG_SZ
+        jne     .bad
+        cmp     dword [reg_len], reg_want_len
+        jne     .bad
+        mov     esi, reg_buf
+        mov     edi, reg_want
+        mov     ecx, reg_want_len
+        cld
+        repe    cmpsb
+        jne     .bad
+        pop     edi
+        pop     esi
+        clc
+        ret
+.bad:   pop     edi
+        pop     esi
+        stc
         ret
 
 ; Nested V86 execution, DOS calls with flat pointers, a V86 callback.
@@ -692,6 +753,11 @@ v86_api:
         section .data
 msg_ready  db 'TESTVXD: init complete, dynalinks ok', 13, 10, 0
 key        db 'TestKey', 0
+no_key     db 'NoSuchKey', 0
+reg_path   db 'Software\win98rw\Test', 0
+reg_name   db 'Value', 0
+reg_want   db 'Hello from TESTDRV.INF', 0
+reg_want_len equ $ - reg_want
 file_name  db 'A:\VXDTEST.COM', 0
 want_id    db 'ROOT\*PNPB003\0000', 0
             align 4
@@ -721,5 +787,11 @@ tmp2        resd 1
 cmcfg       resb 216
 idbuf       resb 64
 stages      resb 1
+            alignb 4
+hkey        resd 1
+reg_type    resd 1
+reg_len     resd 1
+reg_buf     resb 64
+reg_buf_end:
             alignb 4
 client_save resb 60h

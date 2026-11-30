@@ -1263,17 +1263,6 @@ static u32 c_alloc_temp_v86(u32 n, u32 flags)
 }
 static void c_free_temp_v86(void) { }
 
-/* Registry: none yet (a VxD sees an empty registry it may not write). */
-#define ERROR_FILE_NOT_FOUND 2
-#define ERROR_NO_MORE_ITEMS 259
-static u32 c_reg_open(u32 key, u32 sub, u32 *res) { (void)key; (void)sub; if (res) *res = 0; return ERROR_FILE_NOT_FOUND; }
-static u32 c_reg_create(u32 key, u32 sub, u32 *res) { (void)sub; if (res) *res = key | 0x10000; return 0; }
-static u32 c_reg_close(u32 key) { (void)key; return 0; }
-static u32 c_reg_notfound(void) { return ERROR_FILE_NOT_FOUND; }
-static u32 c_reg_ok(void) { return 0; }
-static u32 c_reg_enum(void) { return ERROR_NO_MORE_ITEMS; }
-static u32 c_reg_dyn(u32 key, u32 sub, u32 a, u32 b, u32 c, u32 *res) { (void)a; (void)b; (void)c; return c_reg_create(key, sub, res); }
-
 /* Paths: W98RW.COM's directory stands in for the Windows directory. */
 static char exec_path[128], config_dir[128];
 static u32 exec_dir_len;
@@ -1477,7 +1466,6 @@ static u32 c_vsprintf(char *buf, const char *fmt, va_list ap) { return (u32)vsnp
 
 /* Get_Profile_*: there is no SYSTEM.INI yet, so every value is "not
  * found" (CF and ZF set), and the caller keeps its default in EAX/EDX. */
-static void s_profile_none(struct sregs *f) { f->eflags |= EFL_CF | EFL_ZF; }
 
 /* Semaphores. A VxD runs to completion here (one thread per VM, no
  * preemption in ring 0), so waiting cannot block: a wait on an empty
@@ -1595,6 +1583,30 @@ static const char *base_name(const char *p)
     return b;
 }
 
+/* Reads a VxD file: as given, then in the kernel's directory and its
+ * SYSTEM, IOSUBSYS and SYSTEM\IOSUBSYS subdirectories. */
+static u32 find_file(const char *name, char *path, u32 cap, u32 *len)
+{
+    static const char *const sub[] = { "", "SYSTEM\\", "IOSUBSYS\\", "SYSTEM\\IOSUBSYS\\" };
+    const char *bn = base_name(name);
+    u32 phys = 0;
+    for (u32 k = 0; k <= 4 && !phys; k++) {
+        u32 n = 0;
+        if (k == 0) {
+            for (const char *p = name; *p && n < cap - 1; p++) path[n++] = *p;
+        } else {
+            for (const char *p = config_dir; *p && n < cap - 1; p++) path[n++] = *p;
+            for (const char *p = sub[k - 1]; *p && n < cap - 1; p++) path[n++] = *p;
+            for (const char *p = bn; *p && n < cap - 1; p++) path[n++] = *p;
+        }
+        path[n] = 0;
+        phys = read_file(path, len);
+    }
+    return phys;
+}
+
+u32 vmm_read_file(const char *path, u32 *len) { return read_file(path, len); }
+
 /* VXDLDR_LoadDevice: finds the file (as given, then in the kernel's
  * directory and its SYSTEM and IOSUBSYS subdirectories), loads it and,
  * with init, sends Sys_Dynamic_Device_Init. 0 and *err on failure. */
@@ -1604,21 +1616,8 @@ struct ddb *vmm_load_device(const char *name, int init, u32 *err)
     for (u32 i = 0; i < ndevs; i++)
         if (dev_file[i] && name_eq(dev_file[i], bn))
             return devs[i];             /* already loaded */
-    static const char *const sub[] = { "", "SYSTEM\\", "IOSUBSYS\\", "SYSTEM\\IOSUBSYS\\" };
     char path[160];
-    u32 len = 0, phys = 0;
-    for (u32 k = 0; k <= 4 && !phys; k++) {
-        u32 n = 0;
-        if (k == 0) {
-            for (const char *p = name; *p && n < sizeof path - 1; p++) path[n++] = *p;
-        } else {
-            for (const char *p = config_dir; *p && n < sizeof path - 1; p++) path[n++] = *p;
-            for (const char *p = sub[k - 1]; *p && n < sizeof path - 1; p++) path[n++] = *p;
-            for (const char *p = bn; *p && n < sizeof path - 1; p++) path[n++] = *p;
-        }
-        path[n] = 0;
-        phys = read_file(path, &len);
-    }
+    u32 len = 0, phys = find_file(name, path, sizeof path, &len);
     if (!phys) {
         kprintf("vmm: VXDLDR: %s not found\n", name);
         *err = 3;                       /* VXDLDR_ERR_FILE_OPEN_ERROR */
@@ -1812,12 +1811,7 @@ static void register_more(void)
     reg(0x27, s_sem_wait);
     reg(0x28, s_sem_signal);
     reg(0x131, s_sem_signal);       /* Signal_Semaphore_No_Switch */
-    reg(0xAB, s_profile_none);      /* Get_Profile_Decimal_Int */
-    reg(0xAD, s_profile_none);      /* Get_Profile_Fixed_Point */
-    reg(0xAF, s_profile_none);      /* Get_Profile_Hex_Int */
-    reg(0xB1, s_profile_none);      /* Get_Profile_Boolean */
-    reg(0xB3, s_profile_none);      /* Get_Profile_String */
-    reg(0xB4, s_profile_none);      /* Get_Next_Profile_String */
+    config_services(creg, reg);     /* profile and registry */
     creg(0x15D, c_phys_page_info);
     creg(0x7A, c_build_desc);
     creg(0x76, c_alloc_gdt);
@@ -1894,20 +1888,6 @@ static void register_more(void)
     reg(0x113, s_next_thread);
     reg(0x146, s_get_ddb);
     reg(0x179, s_boot_flags);
-    creg(0x148, c_reg_open);        /* _RegOpenKey */
-    creg(0x149, c_reg_close);
-    creg(0x14A, c_reg_create);
-    creg(0x14B, c_reg_ok);          /* _RegDeleteKey */
-    creg(0x14C, c_reg_enum);        /* _RegEnumKey */
-    creg(0x14D, c_reg_notfound);    /* _RegQueryValue */
-    creg(0x14E, c_reg_ok);          /* _RegSetValue */
-    creg(0x14F, c_reg_notfound);    /* _RegDeleteValue */
-    creg(0x150, c_reg_enum);        /* _RegEnumValue */
-    creg(0x151, c_reg_notfound);    /* _RegQueryValueEx */
-    creg(0x152, c_reg_ok);          /* _RegSetValueEx */
-    creg(0x155, c_reg_ok);          /* _RegFlushKey */
-    creg(0x15E, c_reg_notfound);    /* _RegQueryInfoKey */
-    creg(0x176, c_reg_dyn);         /* _RegCreateDynKey */
     if (!v86_callback_try(nest_return, &nest_seg, &nest_off))
         panic("vmm: no V86 stub for nested execution");
 }
@@ -1915,15 +1895,49 @@ static void register_more(void)
 u32 vmm_high_linear(struct vm *v) { return cb(v)->high_linear; }
 
 /* Load the VxDs the loader brought along and run their initialisation. */
+/* The static VxDs: those named on the command line (loaded by W98RW.COM)
+ * and the device= lines of SYSTEM.INI [386Enh] ("*name" is a device built
+ * into VMM32 in Windows, so here into the kernel or not needed). */
+struct vxdsrc { u32 phys, size; char name[13]; };
+
+static u32 ini_vxds(struct vxdsrc *src, u32 n)
+{
+    for (const char *v = config_profile(NULL, "device", NULL); v && n < MAX_VXDS;
+         v = config_profile(NULL, "device", v)) {
+        if (*v == '*')
+            continue;
+        const char *bn = base_name(v);
+        int dup = 0;
+        for (u32 i = 0; i < n; i++)
+            dup |= name_eq(src[i].name, bn);
+        if (dup)
+            continue;
+        char path[160];
+        u32 len = 0, phys = find_file(v, path, sizeof path, &len);
+        if (!phys) {
+            kprintf("vmm: SYSTEM.INI device=%s not found\n", v);
+            continue;
+        }
+        src[n].phys = phys;
+        src[n].size = len;
+        u32 k = 0;
+        for (; k < 12 && bn[k]; k++)
+            src[n].name[k] = bn[k];
+        src[n].name[k] = 0;
+        kprintf("vmm: device=%s from %s\n", v, path);
+        n++;
+    }
+    return n;
+}
+
 void vmm_init(struct regs *init)
 {
     static struct le_image img[MAX_VXDS];
     static char files[MAX_VXDS][13];
+    static struct vxdsrc src[MAX_VXDS];
     u32 n = boot.vxd_count;
     cur_frame = init;
     vmm_trace = boot.testmode;
-    if (!n)
-        return;
     const char *tr = vmm_getenv("W98RW_TRACE");
     link_trace = tr && *tr == '1';
     build_services();
@@ -1937,9 +1951,16 @@ void vmm_init(struct regs *init)
     }
     vm_cb_init(&vms[0]);
     vmm_active = 1;
+    config_load(config_dir);
+    for (u32 i = 0; i < n && i < MAX_VXDS; i++) {
+        src[i].phys = boot.vxd[i].phys;
+        src[i].size = boot.vxd[i].size;
+        memcpy(src[i].name, boot.vxd[i].name, 12);
+        src[i].name[12] = 0;
+    }
+    n = ini_vxds(src, n < MAX_VXDS ? n : MAX_VXDS);
     for (u32 i = 0; i < n && ndevs < MAX_VXDS; i++) {
-        struct bootvxd b = boot.vxd[i];
-        b.name[12] = 0;
+        struct vxdsrc b = src[i];
         if (!le_load(P2V(b.phys), b.size, b.name, &img[ndevs]))
             continue;
         struct ddb *d = (struct ddb *)img[ndevs].ddb;
@@ -1975,8 +1996,8 @@ void vmm_init(struct regs *init)
         dyn_img[k] = NULL;
     }
     for (u32 i = 0; i < n; i++)     /* the file images are not needed now */
-        for (u32 p = 0; p < (boot.vxd[i].size + 4095) / 4096; p++)
-            frame_free(boot.vxd[i].phys + p * 4096);
+        for (u32 p = 0; p < (src[i].size + 4095) / 4096; p++)
+            frame_free(src[i].phys + p * 4096);
     u32 sys = handle(&vms[0]);
     static const u32 states[3] = { 0, 0x10000000, 0x20000000 };
     /* Static VxDs get Sys_Critical_Init, Device_Init and Init_Complete;

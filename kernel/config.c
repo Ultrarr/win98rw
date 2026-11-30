@@ -1,0 +1,380 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Configuration for VxDs: SYSTEM.INI (the Get_Profile_* services) and the
+ * registry (_RegOpenKey and friends), both read at boot from the Windows
+ * directory (the directory of W98RW.SYS). The registry is the text file
+ * SYSTEM.REG (REGEDIT4) that DRVINST and the control panel write; it is
+ * kept in the kernel heap. VxDs may change it, but their changes are not
+ * written back: like a Windows 98 started with a read-only registry. */
+#include "kernel.h"
+#include "vmmint.h"
+#include "../common/reg.h"
+#include "../common/ini.h"
+
+void *cfg_alloc(uint32_t n) { return heap_alloc(n ? n : 1, 0); }
+void cfg_free(void *p) { if (p) heap_free(p); }
+
+static char *ini;                   /* SYSTEM.INI, prepared (NUL-separated lines) */
+static u32 ini_len;
+
+void config_load(const char *dir)
+{
+    char path[160];
+    u32 n = 0, len;
+    for (const char *p = dir; *p && n < sizeof path - 16; p++) path[n++] = *p;
+    const char *names[2] = { "SYSTEM.INI", "SYSTEM.REG" };
+    for (u32 f = 0; f < 2; f++) {
+        u32 k = n;
+        for (const char *p = names[f]; *p; p++) path[k++] = *p;
+        path[k] = 0;
+        u32 phys = vmm_read_file(path, &len);
+        if (!phys) {
+            kprintf("config: %s not found\n", path);
+            continue;
+        }
+        char *text = P2V(phys);
+        if (f == 0) {
+            ini = heap_alloc(len + 1, 0);
+            if (ini) {
+                memcpy(ini, text, len);
+                ini[len] = 0;
+                ini_prepare(ini, len);
+                ini_len = len;
+            }
+        } else {
+            u32 bad = reg_load(text, len);
+            if (bad)
+                kprintf("config: %u line(s) of %s not understood\n", bad, path);
+        }
+        frame_free_contig(phys, (len + 4095) / 4096);
+        kprintf("config: %s, %u bytes\n", path, len);
+    }
+    reg_root();
+}
+
+/* ------------------------------------------------------- SYSTEM.INI */
+
+const char *config_profile(const char *sec, const char *key, const char *after)
+{
+    return ini ? ini_get(ini, ini_len, sec ? sec : "386Enh", key, after) : NULL;
+}
+
+/* ESI = section (0: [386Enh]), EDI = key. Not there: CF and ZF set, the
+ * default kept; there but not usable: CF set, ZF clear. */
+static const char *lookup(struct sregs *f)
+{
+    const char *v = f->edi ? config_profile((const char *)f->esi, (const char *)f->edi, NULL) : NULL;
+    if (!v)
+        f->eflags |= EFL_CF | EFL_ZF;
+    return v;
+}
+
+static int digit(char c, u32 base)
+{
+    int d = c >= '0' && c <= '9' ? c - '0' : (c | 0x20) >= 'a' && (c | 0x20) <= 'f' ? (c | 0x20) - 'a' + 10 : 99;
+    return d < (int)base ? d : -1;
+}
+
+static int number(const char *s, u32 base, u32 *out, u32 places)
+{
+    int neg = *s == '-';
+    if (neg || *s == '+')
+        s++;
+    u32 v = 0, any = 0, frac = 0, in_frac = 0;
+    for (;; s++) {
+        int d;
+        if (*s == '.' && places && !in_frac) {
+            in_frac = 1;
+            continue;
+        }
+        if ((d = digit(*s, base)) < 0)
+            break;
+        if (in_frac) {
+            if (frac < places) {
+                v = v * 10 + (u32)d;
+                frac++;
+            }
+        } else
+            v = v * base + (u32)d;
+        any = 1;
+    }
+    if (!any || (*s && *s != ' ' && *s != '\t' && *s != ';' && !(base == 16 && (*s | 0x20) == 'h')))
+        return 0;
+    for (; frac < places; frac++)
+        v *= 10;
+    *out = neg ? (u32)-(int)v : v;
+    return 1;
+}
+
+static void p_int(struct sregs *f, u32 base, u32 places)
+{
+    const char *v = lookup(f);
+    u32 x;
+    if (!v)
+        return;
+    if (number(v, base, &x, places)) {
+        f->eax = x;
+        f->eflags &= ~(EFL_CF | EFL_ZF);
+    } else {
+        f->eflags |= EFL_CF;
+        f->eflags &= ~EFL_ZF;
+    }
+}
+
+static void s_decimal(struct sregs *f) { p_int(f, 10, 0); }
+static void s_hex(struct sregs *f) { p_int(f, 16, 0); }
+static void s_fixed(struct sregs *f) { p_int(f, 10, f->ecx); }   /* ECX decimal places */
+
+static int word(const char *v, const char *w)
+{
+    while (*w && (*v | 0x20) == *w)
+        v++, w++;
+    return !*w && (!*v || *v == ' ' || *v == '\t' || *v == ';');
+}
+
+static void s_boolean(struct sregs *f)
+{
+    const char *v = lookup(f);
+    if (!v)
+        return;
+    static const char *const yes[] = { "1", "yes", "on", "true" }, *const no[] = { "0", "no", "off", "false" };
+    for (u32 i = 0; i < 4; i++)
+        if (word(v, yes[i]) || word(v, no[i])) {
+            f->eax = word(v, yes[i]) ? 0xFFFFFFFFu : 0;
+            f->eflags &= ~(EFL_CF | EFL_ZF);
+            return;
+        }
+    f->eflags |= EFL_CF;
+    f->eflags &= ~EFL_ZF;
+}
+
+/* Get_Profile_String: EDX = the string, or the default kept with CF set */
+static void s_string(struct sregs *f)
+{
+    const char *v = lookup(f);
+    if (!v)
+        return;
+    f->edx = (u32)v;
+    f->eflags &= ~(EFL_CF | EFL_ZF);
+}
+
+/* Get_Next_Profile_String: EDX = the previous string, EDI = key */
+static void s_next_string(struct sregs *f)
+{
+    const char *v = ini && f->edi ? ini_next(ini, ini_len, (const char *)f->edi, (const char *)f->edx) : NULL;
+    if (!v) {
+        f->eflags |= EFL_CF | EFL_ZF;
+        return;
+    }
+    f->edx = (u32)v;
+    f->eflags &= ~(EFL_CF | EFL_ZF);
+}
+
+/* --------------------------------------------------------- registry */
+
+#define ERROR_SUCCESS 0
+#define ERROR_FILE_NOT_FOUND 2
+#define ERROR_BADKEY 1010
+#define ERROR_MORE_DATA 234
+#define ERROR_OUTOFMEMORY 14
+#define ERROR_NO_MORE_ITEMS 259
+
+/* A key handle is a predefined HKEY or the address of the key. */
+static struct rkey *key_of(u32 h)
+{
+    if (h >= HKEY_CLASSES_ROOT && h <= HKEY_DYN_DATA)
+        return reg_predef(h);
+    return h >= 0xC0000000u ? (struct rkey *)h : NULL;
+}
+
+static u32 c_open(u32 h, const char *sub, u32 *res)
+{
+    struct rkey *k = reg_open(key_of(h), sub, 0);
+    if (res)
+        *res = k ? (u32)k : 0;
+    return k ? ERROR_SUCCESS : key_of(h) ? ERROR_FILE_NOT_FOUND : ERROR_BADKEY;
+}
+
+static u32 c_create(u32 h, const char *sub, u32 *res)
+{
+    struct rkey *k = reg_open(key_of(h), sub, 1);
+    if (res)
+        *res = k ? (u32)k : 0;
+    return k ? ERROR_SUCCESS : key_of(h) ? ERROR_OUTOFMEMORY : ERROR_BADKEY;
+}
+
+static u32 c_close(u32 h) { (void)h; return ERROR_SUCCESS; }
+static u32 c_flush(u32 h) { (void)h; return ERROR_SUCCESS; }
+
+static u32 c_delete_key(u32 h, const char *sub)
+{
+    struct rkey *k = reg_open(key_of(h), sub, 0);
+    return k && reg_delete_key(k) == 0 ? ERROR_SUCCESS : ERROR_FILE_NOT_FOUND;
+}
+
+static u32 put_str(const char *s, char *buf, u32 cap)
+{
+    u32 n = cfg_strlen(s);
+    if (n + 1 > cap)
+        return ERROR_MORE_DATA;
+    memcpy(buf, s, n + 1);
+    return ERROR_SUCCESS;
+}
+
+static u32 c_enum_key(u32 h, u32 i, char *buf, u32 cap)
+{
+    struct rkey *k = reg_subkey(key_of(h), i);
+    return k ? put_str(k->name, buf, cap) : ERROR_NO_MORE_ITEMS;
+}
+
+/* data out: size in *len always, the bytes when they fit */
+static u32 put_data(const struct rval *v, u32 *type, void *data, u32 *len)
+{
+    if (type)
+        *type = v->type;
+    if (!len)
+        return data ? ERROR_MORE_DATA : ERROR_SUCCESS;
+    u32 cap = *len;
+    *len = v->len;
+    if (!data)
+        return ERROR_SUCCESS;
+    if (v->len > cap)
+        return ERROR_MORE_DATA;
+    memcpy(data, v->data, v->len);
+    return ERROR_SUCCESS;
+}
+
+static u32 c_query_value(u32 h, const char *sub, char *data, u32 *len)
+{
+    struct rkey *k = reg_open(key_of(h), sub, 0);
+    if (!k)
+        return ERROR_FILE_NOT_FOUND;
+    struct rval *v = reg_value(k, "");
+    if (!v) {                       /* the default value of a key: "" */
+        static const struct rval empty = { 0, (char *)"", REG_SZ, 1, (u8 *)"" };
+        v = (struct rval *)&empty;
+    }
+    return put_data(v, NULL, data, len);
+}
+
+static u32 c_set_value(u32 h, const char *sub, u32 type, const char *data, u32 len)
+{
+    (void)len;
+    struct rkey *k = reg_open(key_of(h), sub, 1);
+    if (!k || type != REG_SZ || !data)
+        return k ? 87 : ERROR_BADKEY;   /* ERROR_INVALID_PARAMETER */
+    return reg_set_str(k, "", data) ? ERROR_OUTOFMEMORY : ERROR_SUCCESS;
+}
+
+static u32 c_delete_value(u32 h, const char *name)
+{
+    return reg_delete_value(key_of(h), name) == 0 ? ERROR_SUCCESS : ERROR_FILE_NOT_FOUND;
+}
+
+static u32 c_enum_value(u32 h, u32 i, char *name, u32 *namelen, u32 *res, u32 *type, void *data, u32 *len)
+{
+    (void)res;
+    struct rval *v = reg_value_at(key_of(h), i);
+    if (!v)
+        return ERROR_NO_MORE_ITEMS;
+    u32 n = cfg_strlen(v->name);
+    if (!namelen || n + 1 > *namelen)
+        return ERROR_MORE_DATA;
+    memcpy(name, v->name, n + 1);
+    *namelen = n;
+    return put_data(v, type, data, len);
+}
+
+static u32 c_query_value_ex(u32 h, const char *name, u32 *res, u32 *type, void *data, u32 *len)
+{
+    (void)res;
+    struct rkey *k = key_of(h);
+    if (!k)
+        return ERROR_BADKEY;
+    struct rval *v = reg_value(k, name);
+    return v ? put_data(v, type, data, len) : ERROR_FILE_NOT_FOUND;
+}
+
+static u32 c_set_value_ex(u32 h, const char *name, u32 res, u32 type, const void *data, u32 len)
+{
+    (void)res;
+    struct rkey *k = key_of(h);
+    if (!k)
+        return ERROR_BADKEY;
+    return reg_set(k, name, type, data, len) ? ERROR_OUTOFMEMORY : ERROR_SUCCESS;
+}
+
+static u32 c_query_info(u32 h, char *cls, u32 *clslen, u32 *res, u32 *nsub, u32 *maxsub, u32 *maxcls,
+                        u32 *nval, u32 *maxname, u32 *maxdata, u32 *secdesc, u32 *ftime)
+{
+    (void)res;
+    struct rkey *k = key_of(h);
+    if (!k)
+        return ERROR_BADKEY;
+    u32 ns = 0, ms = 0, nv = 0, mn = 0, md = 0;
+    for (struct rkey *c = k->child; c; c = c->next, ns++)
+        if (cfg_strlen(c->name) > ms) ms = cfg_strlen(c->name);
+    for (struct rval *v = k->vals; v; v = v->next, nv++) {
+        if (cfg_strlen(v->name) > mn) mn = cfg_strlen(v->name);
+        if (v->len > md) md = v->len;
+    }
+    if (cls && clslen && *clslen) cls[0] = 0;
+    if (clslen) *clslen = 0;
+    if (nsub) *nsub = ns;
+    if (maxsub) *maxsub = ms;
+    if (maxcls) *maxcls = 0;
+    if (nval) *nval = nv;
+    if (maxname) *maxname = mn;
+    if (maxdata) *maxdata = md;
+    if (secdesc) *secdesc = 0;
+    if (ftime) ftime[0] = ftime[1] = 0;
+    return ERROR_SUCCESS;
+}
+
+/* _RegCreateDynKey: dynamic keys (HKEY_DYN_DATA) as plain keys */
+static u32 c_create_dyn(u32 h, const char *sub, u32 a, u32 b, u32 c, u32 *res)
+{
+    (void)a; (void)b; (void)c;
+    return c_create(h ? h : HKEY_DYN_DATA, sub, res);
+}
+
+void config_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(struct sregs *)))
+{
+    reg(0xAB, s_decimal);           /* Get_Profile_Decimal_Int */
+    reg(0xAD, s_fixed);             /* Get_Profile_Fixed_Point */
+    reg(0xAF, s_hex);               /* Get_Profile_Hex_Int */
+    reg(0xB1, s_boolean);           /* Get_Profile_Boolean */
+    reg(0xB3, s_string);            /* Get_Profile_String */
+    reg(0xB4, s_next_string);       /* Get_Next_Profile_String */
+    creg(0x148, c_open);            /* _RegOpenKey */
+    creg(0x149, c_close);
+    creg(0x14A, c_create);
+    creg(0x14B, c_delete_key);
+    creg(0x14C, c_enum_key);
+    creg(0x14D, c_query_value);
+    creg(0x14E, c_set_value);
+    creg(0x14F, c_delete_value);
+    creg(0x150, c_enum_value);
+    creg(0x151, c_query_value_ex);
+    creg(0x152, c_set_value_ex);
+    creg(0x155, c_flush);
+    creg(0x15E, c_query_info);
+    creg(0x176, c_create_dyn);
+}
+
+/* ----------------------------------------------- device registry keys */
+
+/* The hardware key (HKLM\Enum\<device id>) or, with software, the driver
+ * key (HKLM\...\Services\Class\<Driver= of the hardware key>) of a device
+ * node, then sub under it. 0 if missing and not created. */
+struct rkey *config_dev_key(const char *devid, int software, const char *sub, int create)
+{
+    struct rkey *k = reg_open(reg_open(reg_predef(HKEY_LOCAL_MACHINE), "Enum", create), devid, create);
+    if (software) {
+        const char *drv = reg_str(k, "Driver");
+        if (!drv)
+            return NULL;
+        k = reg_open(reg_open(reg_predef(HKEY_LOCAL_MACHINE), "System\\CurrentControlSet\\Services\\Class", create),
+                     drv, create);
+    }
+    return reg_open(k, sub, create);
+}

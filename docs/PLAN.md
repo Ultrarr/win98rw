@@ -117,8 +117,22 @@ drivers and games can be used as compatibility tests early.
       them, so IOS is not loaded: block devices stay with DOS and the BIOS
       in V86 mode (Windows 98's "compatibility mode"), which is all DOS
       games need. A built-in IOS for VCACHE/IFSMGR/VFAT is a later step.
-- [ ] Profile (SYSTEM.INI) values, events, timeouts, real-mode init,
-      a larger global V86 data pool (NDIS2SUP and RMM want 4-8 KiB)
+- [x] Configuration as in Windows 98: `SYSTEM.INI` (Get_Profile_String,
+      _Decimal/Hex_Int, _Boolean, _Fixed_Point, Get_Next_Profile_String;
+      `[386Enh] device=` loads static VxDs) and the registry, kept as a
+      REGEDIT4 text file `SYSTEM.REG` in the Windows directory (the
+      directory of W98RW.SYS) and served to VxDs (_RegOpenKey,
+      _RegQueryValueEx, _RegEnumKey/Value, _RegSetValueEx, ...). VxD changes
+      stay in memory. CONFIGMG finds a device node's driver through
+      `HKLM\Enum\<id>\Driver` and the driver key's `Driver=`, loads it if
+      needed, and answers CM_Read/Write_Registry_Value from those keys
+- [x] `DRVINST.EXE`: installs a driver from a Windows 95/98 INF (models by
+      hardware id, CopyFiles/DelFiles/RenFiles, AddReg/DelReg, UpdateInis,
+      directory ids), writing SYSTEM.REG and SYSTEM.INI like the Windows 98
+      device installer; `DRVINST /L file.INF` lists the devices. The test
+      images get their SYSTEM.REG from it (`tests/drivers/TESTDRV.INF`)
+- [ ] Events, timeouts, real-mode init, a larger global V86 data pool
+      (NDIS2SUP and RMM want 4-8 KiB)
 - [ ] Selectors as in 9x (flat code 28h, flat data 30h) if VxDs depend on them
 - [ ] PM API entry points and Client_Reg_Struc segments for DPMI clients
 
@@ -151,6 +165,9 @@ drivers and games can be used as compatibility tests early.
       directly from the DOS prompt
 - [ ] DeviceIoControl to VxDs (W32_DEVICEIOCONTROL), then DirectDraw/
       DirectSound on the Windows 98 VxDs
+- [ ] Control panel (`CONTROL.EXE` on our USER32): display mode, sound,
+      mouse, drivers (DRVINST from a dialog); ADVAPI32 registry functions
+      on SYSTEM.REG
 
 ### Shell
 
