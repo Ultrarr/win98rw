@@ -137,8 +137,23 @@ static void idle(void)
     __asm__ volatile("int $0x2f" :: "a"(0x1680) : "memory", "cc");
 }
 
+/* USER32's W98RW_UserTakeSent: messages other processes sent to this one */
+static void take_sent(void)
+{
+    static void (WINAPI *fn)(void);
+    if (!fn) {
+        for (struct module *m = shared_mods; m && !fn; m = m->next)
+            if (!stricmp_(m->name, "USER32.DLL"))
+                fn = (void (WINAPI *)(void))pe_export(m, "W98RW_UserTakeSent", 0);
+        if (!fn)
+            return;
+    }
+    fn();
+}
+
 /* Gives the CPU to the next process that runs; once per round (and when
- * no other process runs) the CPU rests until the next interrupt. */
+ * no other process runs) the CPU rests until the next interrupt. Then
+ * the messages sent to this process meanwhile are taken. */
 void k32_yield(void)
 {
     u32 i = (u32)(cur - procs);
@@ -150,6 +165,7 @@ void k32_yield(void)
             idle();
         if (j != i)
             switch_to(&procs[j]);
+        take_sent();
         return;
     }
     idle();
@@ -225,6 +241,15 @@ struct proc *proc_spawn(const char *path, const char *cmd)
 
 static void proc_end(struct proc *p, u32 code)
 {
+    /* USER32 destroys its windows first, while the DLLs are attached */
+    struct module *u = NULL;
+    for (struct module *m = shared_mods; m; m = m->next)
+        if (!stricmp_(m->name, "USER32.DLL"))
+            u = m;
+    u32 fn = u ? pe_export(u, "W98RW_UserProcessEnd", 0) : 0;
+    if (fn)
+        ((void (WINAPI *)(DWORD))fn)(p->pid);
+    pe_release_shared(p);
     api_proc_end(p);
     if (p->fs)
         __asm__ volatile("int $0x31" :: "a"(1), "b"((u32)p->fs) : "memory", "cc");

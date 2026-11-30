@@ -877,7 +877,7 @@ static void int31(struct regs *r)
         break;
     }
     case 0x0504: {                  /* DPMI 1.0: allocate linear block, EBX = address or 0 */
-        u32 lin, h = (u32)mem_alloc_at(r->ecx, r->ebx, &lin);
+        u32 lin, h = r->ebx == 1 ? 0 : (u32)mem_alloc_at(r->ecx, r->ebx, &lin);
         if (!h) { err(r, r->ebx ? 0x8012 : 0x8013); break; }
         r->ebx = lin;
         r->esi = h;

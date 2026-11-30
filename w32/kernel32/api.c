@@ -941,7 +941,7 @@ EXPORT DECLSPEC_NORETURN VOID WINAPI ExitProcess(UINT code)
     if (cur != procs)
         proc_exit(code);
     for (struct module *m = shared_mods; m; m = m->next)
-        if (m->is_dll && m->entry && m != k32_mod)
+        if (m->is_dll && m->entry && m != k32_mod && m->attached)
             ((BOOL (WINAPI *)(HINSTANCE, DWORD, LPVOID))m->entry)((HINSTANCE)m->base, DLL_PROCESS_DETACH, (LPVOID)1);
     con_exit();
     k32_exit_to_dos(code & 0xFF);

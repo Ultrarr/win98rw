@@ -13,6 +13,7 @@ struct cls {
     WNDCLASSEXA wc;
     char menu[64];
     int builtin;
+    DWORD pid;                      /* the process's own class; 0: everyone's */
 };
 struct cls *cls_find(LPCSTR name);      /* name or MAKEINTATOM */
 
@@ -41,6 +42,7 @@ struct wnd {
     int iconic;
     int shell;                      /* announced to the shell hook (taskbar) */
     SCROLLINFO sbi[2];              /* SB_HORZ, SB_VERT (a SCROLLBAR control uses [0]) */
+    DWORD pid;                      /* the process that made it (desktop: 0) */
 };
 #define SHELL_TOP(w) ((w)->parent == desktop && !(w)->owner && !((w)->exstyle & WS_EX_TOOLWINDOW))
 extern struct wnd *desktop;
@@ -72,6 +74,14 @@ extern int (WINAPI *gdi_rgn_rects)(HRGN, RECT *, int);
 extern int scr_w, scr_h;
 void gdi_link(void);
 HDC dc_for(struct wnd *w, int client, const RECT *clip);   /* clip: screen coordinates or NULL */
+
+/* processes: USER32 is one copy for all (shared arena); each process
+ * gets the messages, paints and timers of its own windows. A message sent
+ * to another process's window procedure goes through its queue (msg.c). */
+#define ME() GetCurrentProcessId()
+#define IS_PRIVATE(a) ((u32)(a) >= 0x400000 && (u32)(a) < 0xB8000000)
+LRESULT xsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp);
+void msg_process_end(DWORD pid);
 
 /* messages and input (msg.c) */
 void post(HWND h, UINT m, WPARAM wp, LPARAM lp);

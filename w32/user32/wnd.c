@@ -16,6 +16,7 @@ static struct wnd *wins[MAX_WND];
 struct wnd *desktop;
 struct wnd *active_w, *focus_w, *capture_w;
 static struct cls *classes;
+static DWORD first_pid;             /* the desktop's process: the first one */
 static ATOM next_atom = 0xC100;
 
 HDC (WINAPI *gdi_screen_dc)(HWND);
@@ -40,16 +41,23 @@ struct wnd *W(HWND h)
 
 /* ---------------------------------------------------------------- classes */
 
+static int cls_is(struct cls *c, LPCSTR name)
+{
+    return IS_INTRESOURCE(name) ? c->atom == (ATOM)(u32)name : !stricmp_(c->name, name);
+}
+
+/* the process's own class first, then a global one (the built-in ones) */
 struct cls *cls_find(LPCSTR name)
 {
-    for (struct cls *c = classes; c; c = c->next) {
-        if (IS_INTRESOURCE(name)) {
-            if (c->atom == (ATOM)(u32)name)
+    struct cls *g = NULL;
+    for (struct cls *c = classes; c; c = c->next)
+        if (cls_is(c, name)) {
+            if (c->pid == ME())
                 return c;
-        } else if (!stricmp_(c->name, name))
-            return c;
-    }
-    return NULL;
+            if (!c->pid && !g)
+                g = c;
+        }
+    return g;
 }
 
 EXPORT ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
@@ -59,11 +67,13 @@ EXPORT ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
         return 0;
     }
     struct cls *old = cls_find(wc->lpszClassName);
-    if (old && !old->builtin) {
+    if (old && old->pid == ME()) {
         SetLastError(ERROR_CLASS_ALREADY_EXISTS);
         return 0;
     }
-    struct cls *c = old ? old : mem_alloc(sizeof *c);
+    /* a program's class of the same name as a global one hides it */
+    old = NULL;
+    struct cls *c = mem_alloc(sizeof *c);
     c->wc = *wc;
     c->wc.cbSize = sizeof c->wc;
     if (!IS_INTRESOURCE(wc->lpszClassName))
@@ -79,6 +89,7 @@ EXPORT ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
         classes = c;
     }
     c->builtin = 0;
+    c->pid = (wc->style & CS_GLOBALCLASS) ? 0 : ME();
     return c->atom;
 }
 
@@ -103,7 +114,9 @@ ATOM register_builtin(const char *name, WNDPROC p, UINT style, int extra, HBRUSH
     x.lpszClassName = name;
     x.hCursor = LoadCursorA(NULL, IDC_ARROW);
     ATOM a = RegisterClassExA(&x);
-    cls_find(name)->builtin = 1;
+    struct cls *c = cls_find(name);
+    c->builtin = 1;
+    c->pid = 0;
     return a;
 }
 
@@ -112,7 +125,7 @@ EXPORT BOOL WINAPI UnregisterClassA(LPCSTR name, HINSTANCE h)
     struct cls **pp = &classes;
     for (; *pp; pp = &(*pp)->next) {
         struct cls *c = *pp;
-        if ((IS_INTRESOURCE(name) && c->atom == (ATOM)(u32)name) || (!IS_INTRESOURCE(name) && !stricmp_(c->name, name))) {
+        if (cls_is(c, name) && (c->pid == ME() || (!c->pid && !c->builtin))) {
             if (c->builtin)
                 return FALSE;
             *pp = c->next;
@@ -356,14 +369,15 @@ void expose(const RECT *r)
         expose_w(desktop, r);
 }
 
-static struct wnd *pending_in(struct wnd *w)
+/* a window of this process (or the desktop) that needs painting */
+static struct wnd *pending_in(struct wnd *w, DWORD me)
 {
     if (!ISVIS(w) || w->iconic)
         return NULL;
-    if (w->need_nc || !rc_empty(&w->upd))
+    if ((w->need_nc || !rc_empty(&w->upd)) && (w->pid == me || !w->pid))
         return w;
     for (struct wnd *c = w->child; c; c = c->next) {
-        struct wnd *p = pending_in(c);
+        struct wnd *p = pending_in(c, me);
         if (p)
             return p;
     }
@@ -372,7 +386,7 @@ static struct wnd *pending_in(struct wnd *w)
 
 struct wnd *paint_pending(struct wnd *from)
 {
-    return pending_in(from ? from : desktop);
+    return pending_in(from ? from : desktop, ME());
 }
 
 EXPORT BOOL WINAPI InvalidateRect(HWND h, const RECT *r, BOOL erase)
@@ -1049,6 +1063,7 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
     wins[i] = w;
     w->h = I2H(i);
     w->cls = c;
+    w->pid = ME();
     if (!(style & (WS_CHILD | WS_POPUP)))
         style |= WS_CAPTION | WS_CLIPSIBLINGS;  /* overlapped windows always have a caption */
     if ((ex & WS_EX_DLGMODALFRAME) && !(style & WS_THICKFRAME))
@@ -1397,7 +1412,19 @@ EXPORT BOOL WINAPI EnumWindows(WNDENUMPROC fn, LPARAM lp)
             return FALSE;
     return TRUE;
 }
-EXPORT BOOL WINAPI EnumThreadWindows(DWORD t, WNDENUMPROC fn, LPARAM lp) { return EnumWindows(fn, lp); }
+EXPORT BOOL WINAPI EnumThreadWindows(DWORD t, WNDENUMPROC fn, LPARAM lp)
+{
+    wnd_init();
+    HWND list[MAX_WND];
+    int n = 0;
+    for (struct wnd *c = desktop->child; c; c = c->next)
+        if ((c->pid ? c->pid : first_pid) + 1 == t)     /* thread id: KERNEL32's pid + 1 */
+            list[n++] = c->h;
+    for (int i = 0; i < n; i++)
+        if (W(list[i]) && !fn(list[i], lp))
+            return FALSE;
+    return TRUE;
+}
 EXPORT BOOL WINAPI EnumDesktopWindows(HDESK d, WNDENUMPROC fn, LPARAM lp) { return EnumWindows(fn, lp); }
 
 EXPORT HWND WINAPI FindWindowExA(HWND hp, HWND after, LPCSTR cname, LPCSTR title)
@@ -1551,11 +1578,24 @@ EXPORT int WINAPI GetWindowTextA(HWND h, LPSTR s, int n)
     if (!s || n <= 0)
         return 0;
     s[0] = 0;
-    if (!W(h))
+    struct wnd *w = W(h);
+    if (!w)
         return 0;
+    if (w->pid != ME()) {           /* another process's window: its title, as Windows does */
+        strncpy_(s, w->text, (unsigned)n);
+        return (int)strlen(s);
+    }
     return (int)SendMessageA(h, WM_GETTEXT, (WPARAM)n, (LPARAM)s);
 }
-EXPORT int WINAPI GetWindowTextLengthA(HWND h) { return W(h) ? (int)SendMessageA(h, WM_GETTEXTLENGTH, 0, 0) : 0; }
+EXPORT int WINAPI GetWindowTextLengthA(HWND h)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return 0;
+    if (w->pid != ME())
+        return (int)strlen(w->text);
+    return (int)SendMessageA(h, WM_GETTEXTLENGTH, 0, 0);
+}
 EXPORT BOOL WINAPI SetWindowTextA(HWND h, LPCSTR s) { return W(h) && SendMessageA(h, WM_SETTEXT, 0, (LPARAM)s); }
 EXPORT int WINAPI InternalGetWindowText(HWND h, LPWSTR s, int n)
 {
@@ -1704,9 +1744,13 @@ EXPORT HANDLE WINAPI RemovePropA(HWND h, LPCSTR name)
 
 EXPORT DWORD WINAPI GetWindowThreadProcessId(HWND h, DWORD *pid)
 {
+    struct wnd *w = W(h);
+    if (!w)
+        return 0;
+    DWORD p = w->pid ? w->pid : first_pid;
     if (pid)
-        *pid = GetCurrentProcessId();
-    return GetCurrentThreadId();
+        *pid = p;
+    return p + 1;                   /* KERNEL32: a process's thread id */
 }
 
 EXPORT DWORD WINAPI GetWindowContextHelpId(HWND h) { return 0; }
@@ -1914,6 +1958,7 @@ void wnd_init(void)
     w->cls = cls_find("#32769");
     w->style = WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
     w->proc = desktop_proc;
+    first_pid = ME();
     rc_set(&w->wr, 0, 0, scr_w, scr_h);
     w->cr = w->wr;
     desktop = w;
@@ -1923,7 +1968,43 @@ void wnd_init(void)
 
 LRESULT wsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp)
 {
-    return w->proc ? w->proc(w->h, m, wp, lp) : 0;
+    if (!w->proc)
+        return 0;
+    /* a procedure in another process's private memory runs there */
+    if (w->pid && w->pid != ME() && IS_PRIVATE(w->proc))
+        return xsend(w, m, wp, lp);
+    return w->proc(w->h, m, wp, lp);
+}
+
+/* KERNEL32: process pid ends. Its windows lose their procedures (its
+ * memory goes) and are destroyed, its classes, messages and timers go. */
+EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
+{
+    if (!desktop)
+        return;
+    for (int i = 1; i < MAX_WND; i++)
+        if (wins[i] && wins[i]->pid == pid && IS_PRIVATE(wins[i]->proc))
+            wins[i]->proc = DefWindowProcA;
+    msg_process_end(pid);
+    for (int again = 1; again; ) {
+        again = 0;
+        for (int i = 1; i < MAX_WND; i++) {
+            struct wnd *w = wins[i];
+            if (w && w->pid == pid && !w->destroying && (w->parent == desktop || w->parent->pid != pid)) {
+                DestroyWindow(w->h);
+                again = 1;
+            }
+        }
+    }
+    for (struct cls **pp = &classes; *pp; ) {
+        struct cls *c = *pp;
+        if (c->pid == pid) {
+            *pp = c->next;
+            mem_free(c);
+        } else {
+            pp = &c->next;
+        }
+    }
 }
 
 /* the screen is ours again (a full-screen DOS program had it): set the

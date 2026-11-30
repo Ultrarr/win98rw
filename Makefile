@@ -110,6 +110,12 @@ $(B)/MSVCRT.DLL: $(CRTSRC) w32/msvcrt/crt.h
 		-o $@ $(CRTSRC) -lkernel32 -lgcc
 
 # USER32.DLL and GDI32.DLL import only our KERNEL32 (no C library)
+# The system DLLs sit in the shared arena (0B8000000h-0C0000000h, see
+# w32/kernel32/proc.c), one copy for all processes, with room between
+# them: GDI32 at 0BF800000h, USER32 at 0BF900000h, ADVAPI32 at 0BFE80000h,
+# KERNEL32 at 0BFF70000h with W32RUN's boot stack just below it. A DLL
+# that does not fit at its base is relocated into the process's own
+# memory instead and is no longer shared.
 GUIFLAGS := -O2 -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 	-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib -shared \
 	-fno-asynchronous-unwind-tables -Wl,--kill-at -Wl,--disable-dynamicbase \
@@ -117,12 +123,12 @@ GUIFLAGS := -O2 -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno
 GDISRC := $(wildcard w32/gdi32/*.c) w32/lib/mini.c
 $(B)/GDI32.DLL: $(GDISRC) w32/gdi32/gdi.h w32/lib/mini.h
 	@mkdir -p $(B)
-	$(MINGW) $(GUIFLAGS) -Wl,--image-base,0xBFEE0000 -Wl,-e,_DllMain@12 -o $@ $(GDISRC) -lkernel32 -lgcc
+	$(MINGW) $(GUIFLAGS) -Wl,--image-base,0xBF800000 -Wl,-e,_DllMain@12 -o $@ $(GDISRC) -lkernel32 -lgcc
 
 USERSRC := $(wildcard w32/user32/*.c) w32/lib/mini.c
 $(B)/USER32.DLL: $(USERSRC) w32/user32/user.h w32/lib/mini.h
 	@mkdir -p $(B)
-	$(MINGW) $(GUIFLAGS) -Wl,--image-base,0xBFF40000 -Wl,-e,_DllMain@12 -o $@ $(USERSRC) -lgdi32 -lkernel32 -lgcc
+	$(MINGW) $(GUIFLAGS) -Wl,--image-base,0xBF900000 -Wl,-e,_DllMain@12 -o $@ $(USERSRC) -lgdi32 -lkernel32 -lgcc
 
 $(B)/CRTTEST.EXE: tests/crttest.c
 	@mkdir -p $(B)

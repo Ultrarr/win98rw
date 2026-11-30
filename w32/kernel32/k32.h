@@ -63,11 +63,14 @@ char *strcpy_(char *d, const char *s);
 int vsnprintf_(char *buf, u32 size, const char *fmt, __builtin_va_list ap);
 
 /* modules (pe.c) */
+struct proc;
 struct module {
     struct module *next;
     u32 base, size, entry;
     int is_dll, refs;
     int shared;         /* in the shared arena: one copy for all processes */
+    int users;          /* shared: processes that use it */
+    int attached;       /* DllMain(DLL_PROCESS_ATTACH) ran (and no detach since) */
     char path[128];
     const char *name;   /* in path */
 };
@@ -80,6 +83,7 @@ struct module *pe_load(const char *name, DWORD *err);
 u32 pe_export(struct module *m, const char *name, u32 ordinal);
 struct module *mod_by_base(u32 base);
 struct module *mod_by_name(const char *name);
+void pe_release_shared(struct proc *p);    /* p ends: detach DLLs nobody else uses */
 
 /* processes (proc.c). Everything in KERNEL32's image is shared by all
  * processes (the image is in the shared arena); what belongs to one
@@ -109,6 +113,8 @@ struct proc {
     HANDLE std_h[3];
     void *heap;
     struct module *mods, *exe;
+    struct module *uses[16];    /* shared DLLs it uses */
+    u32 nuses;
     char *env;
     char cmdline[300];
     char path[MAX_PATH];

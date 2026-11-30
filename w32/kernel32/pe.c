@@ -340,11 +340,51 @@ static struct module *find_and_load(const char *name, DWORD *err)
     return load_file(name, err);
 }
 
+typedef BOOL (WINAPI *dllmain_t)(HINSTANCE, DWORD, LPVOID);
+
+/* A shared DLL is attached once while any process uses it: when the last
+ * one ends it is detached (GDI32 gives the screen back), and attached again
+ * when a process needs it later. */
+static int use_shared(struct module *m, DWORD *err)
+{
+    if (m == k32_mod)
+        return 1;
+    for (u32 i = 0; i < cur->nuses; i++)
+        if (cur->uses[i] == m)
+            return 1;
+    if (cur->nuses < sizeof cur->uses / sizeof cur->uses[0]) {
+        cur->uses[cur->nuses++] = m;
+        m->users++;
+    }
+    if (!m->attached && m->is_dll && m->entry) {
+        if (!((dllmain_t)m->entry)((HINSTANCE)m->base, DLL_PROCESS_ATTACH, NULL)) {
+            *err = ERROR_DLL_INIT_FAILED;
+            return 0;
+        }
+        m->attached = 1;
+    }
+    return 1;
+}
+
+void pe_release_shared(struct proc *p)
+{
+    while (p->nuses) {
+        struct module *m = p->uses[--p->nuses];
+        if (--m->users <= 0 && m->attached && m->entry) {
+            m->users = 0;
+            m->attached = 0;
+            ((dllmain_t)m->entry)((HINSTANCE)m->base, DLL_PROCESS_DETACH, NULL);
+        }
+    }
+}
+
 struct module *pe_load(const char *name, DWORD *err)
 {
     struct module *m = mod_by_name(name);
     if (m) {
         m->refs++;
+        if (m->shared && !use_shared(m, err))
+            return NULL;
         return m;
     }
     char n2[128];
@@ -367,8 +407,12 @@ struct module *pe_load(const char *name, DWORD *err)
             *err = ERROR_DLL_NOT_FOUND;
         return NULL;
     }
-    if (m->is_dll && m->entry) {
-        typedef BOOL (WINAPI *dllmain_t)(HINSTANCE, DWORD, LPVOID);
+    if (m->shared) {
+        if (!use_shared(m, err)) {
+            dbg("k32: %s: DllMain failed\n", m->name);
+            return NULL;
+        }
+    } else if (m->is_dll && m->entry) {
         if (!((dllmain_t)m->entry)((HINSTANCE)m->base, DLL_PROCESS_ATTACH, NULL)) {
             dbg("k32: %s: DllMain failed\n", m->name);
             *err = ERROR_DLL_INIT_FAILED;

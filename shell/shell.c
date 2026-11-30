@@ -540,8 +540,40 @@ static void test_tick(void)
     case 4:
         if (has_task(test_wnd)) { test_end(7, "task button left after DestroyWindow"); return; }
         test_wnd = NULL;
+        launch("GUITEST.EXE /P");   /* a Win32 program: a process of its own */
         return;
     case 5: {
+        /* its window gets a task button; a click on it activates the window
+         * of the other process, WM_CLOSE ends it */
+        static int tries;
+        DWORD pid = 0;
+        test_wnd = FindWindowA(NULL, "GUITEST child");
+        if (!test_wnd || !has_task(test_wnd)) {
+            if (++tries > 100) { test_end(13, "GUITEST.EXE /P: no window or no task button"); return; }
+            test_step--;
+            return;
+        }
+        GetWindowThreadProcessId(test_wnd, &pid);
+        if (pid == GetCurrentProcessId()) { test_end(13, "GUITEST.EXE /P runs in our process"); return; }
+        for (int i = 0; i < ntasks; i++)
+            if (tasks[i] == test_wnd && active != test_wnd)
+                task_click(i);
+        if (GetForegroundWindow() != test_wnd) { test_end(14, "task button did not activate GUITEST.EXE"); return; }
+        PostMessageA(test_wnd, WM_CLOSE, 0, 0);
+        return;
+    }
+    case 6: {
+        static int tries;
+        if (IsWindow(test_wnd)) {
+            if (++tries > 100) { test_end(15, "GUITEST.EXE /P did not end on WM_CLOSE"); return; }
+            test_step--;
+            return;
+        }
+        if (has_task(test_wnd)) { test_end(15, "task button left after GUITEST.EXE ended"); return; }
+        test_wnd = NULL;
+        return;
+    }
+    case 7: {
         /* CreateProcessA: a missing program fails, a DOS program runs (text
          * mode and back) and its exit code arrives */
         static char none[] = "NOSUCH.EXE", dos[] = "XMSTEST.COM";
@@ -569,7 +601,7 @@ static void test_tick(void)
         launch("@dos");             /* the Start menu's MS-DOS Prompt */
         return;
     }
-    case 6: {
+    case 8: {
         /* the DOS window has a task button; EXIT ends its VM and the window */
         static const BYTE exit_keys[] = { 0x12, 0x2D, 0x17, 0x14, 0x1C };   /* e x i t Enter */
         test_wnd = FindWindowA("W98RW_DosPrompt", NULL);
@@ -583,7 +615,7 @@ static void test_tick(void)
         if (!IsWindow(test_wnd)) {
             test_wnd = NULL;
             test_end(0, "");
-        } else if (test_step > 6 + 100) {
+        } else if (test_step > 8 + 100) {
             test_end(12, "MS-DOS Prompt did not end on EXIT");
         }
         return;
