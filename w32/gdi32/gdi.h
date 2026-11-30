@@ -62,7 +62,21 @@ u32 vbe_phys(const struct w98rw_mode *m);
 enum { O_FREE, O_PEN, O_BRUSH, O_FONT, O_BITMAP, O_PAL, O_RGN, O_DC, O_MEMDC };
 struct pen { int style, width; COLORREF color; };
 struct brush { int style; COLORREF color; HBITMAP pattern; int hatch; };
-struct font { LOGFONTA lf; int cw, ch; const u8 *glyphs; };
+/* a raster font: a font resource of a .FON file, or a BIOS character set */
+struct face {
+    const u8 *fnt, *bios;       /* the font resource; or BIOS glyphs (8 wide, h bytes each) */
+    u32 len, file;              /* resource size, the file it is from (font.c) */
+    int ver, table, esize;      /* format 200h/300h, character table offset, entry size */
+    int h, ascent, ilead, elead, weight, italic, charset, pitchfam, pixw, avgw, maxw, points;
+    int first, last, defch, brk;
+    int removed;                /* RemoveFontResource */
+    char name[LF_FACESIZE];
+};
+struct font { LOGFONTA lf; const struct face *face; int bold; };   /* bold: made up from a normal face */
+void font_init(void);
+const struct face *font_match(const LOGFONTA *lf);
+int glyph(const struct face *f, u8 c, const u8 **bits);  /* width; bits: columns of 8 pixels, h bytes each */
+void face_metrics(const struct face *f, const struct font *ft, TEXTMETRICA *tm);
 struct gpal { int n; PALETTEENTRY e[256]; };
 struct gobj {
     u8 type, stock;

@@ -1,0 +1,168 @@
+/* NLSTEST.EXE - national language support of win98rw: the code pages and
+ * locales of KERNEL32 (nls.c), resources in the user's language, the
+ * character functions of USER32 and the Cyrillic screen fonts of GDI32.
+ * The test registry (tests/registry/base.reg) makes the system Russian:
+ * code pages 1251 and 866, locale 0419h. Built with -nostdlib; prints
+ * "NLSTEST: PASS", the exit code is the number of the failed check. With
+ * /T the output also goes to the QEMU debug console (port E9h).
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include <windows.h>
+
+static int testmode;
+static HANDLE out;
+
+static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
+static int same(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
+static int wsame(const WCHAR *a, const WCHAR *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
+
+static void say(const char *s)
+{
+    DWORD w;
+    WriteFile(out, s, (DWORD)len(s), &w, NULL);
+    if (testmode)
+        for (; *s; s++)
+            __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
+}
+
+static void fail(int n, const char *what)
+{
+    char b[8] = { 'F', 'A', 'I', 'L', ' ', (char)('0' + n / 10), (char)('0' + n % 10), 0 };
+    say("NLSTEST: ");
+    say(b);
+    say(": ");
+    say(what);
+    say("\r\n");
+    ExitProcess((UINT)n);
+}
+#define CHECK(n, c, what) do { if (!(c)) fail(n, what); } while (0)
+
+/* "Пуск" in UTF-16, code page 1251 and code page 866 */
+static const WCHAR w_pusk[] = { 0x41F, 0x443, 0x441, 0x43A, 0 };
+static const char a_pusk[] = "\xCF\xF3\xF1\xEA";
+static const char o_pusk[] = "\x8F\xE3\xE1\xAA";
+
+void __stdcall start(void)
+{
+    out = GetStdHandle(STD_OUTPUT_HANDLE);
+    for (const char *p = GetCommandLineA(); *p; p++)
+        if (p[0] == '/' && (p[1] | 0x20) == 't')
+            testmode = 1;
+
+    /* code pages from the registry */
+    CHECK(1, GetACP() == 1251 && GetOEMCP() == 866, "code pages 1251/866");
+    WCHAR w[300];
+    char a[300];
+    CHECK(2, MultiByteToWideChar(CP_ACP, 0, a_pusk, -1, w, 300) == 5 && wsame(w, w_pusk), "1251 to Unicode");
+    CHECK(3, WideCharToMultiByte(CP_OEMCP, 0, w_pusk, -1, a, 300, NULL, NULL) == 5 && same(a, o_pusk), "Unicode to 866");
+    CHECK(4, MultiByteToWideChar(866, 0, o_pusk, 4, NULL, 0) == 4, "length only");
+    /* every byte there and back */
+    static const UINT cps[] = { 1251, 866, 1252, 437, 1250, 850 };
+    for (unsigned k = 0; k < sizeof cps / sizeof cps[0]; k++) {
+        char all[256], back[256];
+        for (int i = 0; i < 256; i++)
+            all[i] = (char)i;
+        BOOL used = TRUE;
+        int n = MultiByteToWideChar(cps[k], 0, all, 256, w, 300);
+        CHECK(5, n == 256 && WideCharToMultiByte(cps[k], 0, w, 256, back, 256, NULL, &used) == 256 && !used,
+              "round trip");
+        for (int i = 0; i < 256; i++)
+            CHECK(6, back[i] == all[i], "round trip bytes");
+    }
+    CHECK(7, MultiByteToWideChar(866, 0, "\xF0", 1, w, 1) == 1 && w[0] == 0x401, "866: Ё");
+    CHECK(8, MultiByteToWideChar(437, MB_USEGLYPHCHARS, "\x01", 1, w, 1) == 1 && w[0] == 0x263A, "glyph chars");
+    /* UTF-8 */
+    static const char u8[] = "\xD0\x81\xE2\x82\xAC\xF0\x9F\x98\x80";     /* Ё € and a smiley */
+    int n = MultiByteToWideChar(CP_UTF8, 0, u8, -1, w, 300);
+    CHECK(9, n == 5 && w[0] == 0x401 && w[1] == 0x20AC && w[2] == 0xD83D && w[3] == 0xDE00, "UTF-8 in");
+    CHECK(10, WideCharToMultiByte(CP_UTF8, 0, w, -1, a, 300, NULL, NULL) == 10 && same(a, u8), "UTF-8 out");
+    /* the best fit, and the default character */
+    static const WCHAR quotes[] = { 0xAB, 0xBB, 0x2014, 0 }, han[] = { 0x4E2D, 0 };
+    BOOL used = TRUE;
+    CHECK(11, WideCharToMultiByte(866, 0, quotes, -1, a, 300, NULL, &used) == 4 && same(a, "\"\"-") && !used, "best fit");
+    CHECK(12, WideCharToMultiByte(1251, 0, han, -1, a, 300, "#", &used) == 2 && a[0] == '#' && used, "default char");
+    CHECK(13, IsValidCodePage(1251) && IsValidCodePage(65001) && !IsValidCodePage(1255), "IsValidCodePage");
+    SetLastError(0);
+    CHECK(14, !MultiByteToWideChar(CP_ACP, 0, a_pusk, -1, w, 2) && GetLastError() == ERROR_INSUFFICIENT_BUFFER,
+          "small buffer");
+
+    /* the locale */
+    CHECK(15, GetUserDefaultLangID() == 0x0419 && GetUserDefaultLCID() == 0x0419, "locale 0419");
+    CHECK(16, GetLocaleInfoA(LOCALE_USER_DEFAULT, LOCALE_SDECIMAL, a, 300) == 2 && same(a, ","), "decimal ,");
+    CHECK(17, GetLocaleInfoA(0x0419, LOCALE_IDEFAULTANSICODEPAGE, a, 300) && same(a, "1251"), "ANSI code page");
+    CHECK(18, GetLocaleInfoA(0x0419, LOCALE_SMONTHNAME11, a, 300) && same(a, "\xCD\xEE\xFF\xE1\xF0\xFC"), "Ноябрь");
+    CHECK(19, GetLocaleInfoA(0x0409, LOCALE_SDAYNAME1, a, 300) && same(a, "Monday"), "Monday");
+    SYSTEMTIME st = { 2026, 11, 1, 30, 22, 5, 9, 0 };
+    CHECK(20, GetDateFormatA(LOCALE_USER_DEFAULT, DATE_SHORTDATE, &st, NULL, a, 300) && same(a, "30.11.2026"),
+          "short date");
+    CHECK(21, GetDateFormatA(LOCALE_USER_DEFAULT, DATE_LONGDATE, &st, NULL, a, 300) &&
+              same(a, "30 \xED\xEE\xFF\xE1\xF0\xFF 2026 \xE3."), "long date (30 ноября 2026 г.)");
+    CHECK(22, GetTimeFormatA(LOCALE_USER_DEFAULT, TIME_NOSECONDS, &st, NULL, a, 300) && same(a, "22:05"), "time");
+    CHECK(23, GetTimeFormatA(0x0409, 0, &st, NULL, a, 300) && same(a, "10:05:09 PM"), "US time");
+    CHECK(24, GetDateFormatA(0x0409, 0, &st, "dddd, MMM d ''yy", a, 300) && same(a, "Monday, Nov 30 '26"), "picture");
+
+    /* comparing: Ё after Е, case-blind */
+    CHECK(25, lstrcmpiA("\xCF\xD3\xD1\xCA", a_pusk) == 0, "lstrcmpi ПУСК пуск");
+    CHECK(26, CompareStringA(LOCALE_USER_DEFAULT, 0, "\xE5\xEB\xEA\xE0", -1, "\xB8\xEB\xEA\xE0", -1) == CSTR_LESS_THAN &&
+              CompareStringA(LOCALE_USER_DEFAULT, 0, "\xB8\xEB\xEA\xE0", -1, "\xE6\xF3\xEA", -1) == CSTR_LESS_THAN,
+          "елка < ёлка < жук");
+    CHECK(27, lstrcmpiA("abc", "ABD") < 0 && lstrcmpiA("b", "A") > 0, "lstrcmpi Latin");
+    a[0] = 0;
+    CHECK(28, LCMapStringA(LOCALE_USER_DEFAULT, LCMAP_UPPERCASE, a_pusk, -1, a, 300) == 5 && same(a, "\xCF\xD3\xD1\xCA"),
+          "LCMapString upper");
+    WORD t[4];
+    CHECK(29, GetStringTypeA(LOCALE_USER_DEFAULT, CT_CTYPE1, "\xC6\xFF" "1 ", 4, t) && (t[0] & C1_UPPER) &&
+              (t[1] & C1_LOWER) && (t[2] & C1_DIGIT) && (t[3] & C1_SPACE), "string types");
+
+    /* USER32: case and OEM conversion by the code pages */
+    char s[] = "\xEF\xF3\xF1\xEA \xB8\xFF";     /* "пуск ёя" */
+    CharUpperA(s);
+    CHECK(30, same(s, "\xCF\xD3\xD1\xCA \xA8\xDF"), "CharUpper ПУСК ЁЯ");
+    CHECK(31, IsCharAlphaA('\xFF') && IsCharUpperA('\xA8') && !IsCharAlphaA('\xB9'), "IsCharAlpha");
+    CharToOemA(a_pusk, a);
+    CHECK(32, same(a, o_pusk), "CharToOem");
+    OemToCharA(o_pusk, a);
+    CHECK(33, same(a, a_pusk), "OemToChar");
+
+    /* resources in the user's language (nlstest.rc) */
+    HMODULE me = GetModuleHandleA(NULL);
+    CHECK(34, LoadStringA(me, 1, a, 300) && same(a, a_pusk), "Russian string");
+    HRSRC r = FindResourceExA(me, (LPCSTR)RT_STRING, MAKEINTRESOURCEA(1), 0x0409);
+    const WCHAR *ws = r ? LoadResource(me, r) : NULL;
+    CHECK(35, ws && ws[1] == 5 && ws[2] == 'S', "English string");
+
+    /* GDI32: the Cyrillic screen fonts */
+    HDC dc = CreateCompatibleDC(NULL);
+    CHECK(36, dc != NULL, "CreateCompatibleDC");
+    TEXTMETRICA tm;
+    SelectObject(dc, GetStockObject(SYSTEM_FONT));
+    CHECK(37, GetTextFaceA(dc, 300, a) && same(a, "W98RW System"), "system font face");
+    CHECK(38, GetTextMetricsA(dc, &tm) && tm.tmHeight == 16 && tm.tmCharSet == RUSSIAN_CHARSET &&
+              tm.tmWeight == FW_BOLD, "system font metrics");
+    SelectObject(dc, GetStockObject(OEM_FIXED_FONT));
+    CHECK(39, GetTextMetricsA(dc, &tm) && tm.tmCharSet == OEM_CHARSET && tm.tmHeight == 16, "OEM font");
+    SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
+    CHECK(40, GetTextMetricsA(dc, &tm) && tm.tmHeight == 12 && tm.tmAveCharWidth == 6, "GUI font 6x12");
+    HFONT f = CreateFontA(-14, 0, 0, 0, FW_NORMAL, 0, 0, 0, OEM_CHARSET, 0, 0, 0, FIXED_PITCH, "Terminal");
+    SelectObject(dc, f);
+    CHECK(41, GetTextFaceA(dc, 300, a) && same(a, "W98RW Terminal") && GetTextMetricsA(dc, &tm) && tm.tmHeight == 16,
+          "Terminal by name");
+    SIZE sz;
+    CHECK(42, GetTextExtentPoint32A(dc, a_pusk, 4, &sz) && sz.cx == 32 && sz.cy == 16, "text extent");
+    /* Ж drawn: some pixels black, and not the box of an undefined byte */
+    HBITMAP bm = CreateBitmap(16, 16, 1, 1, NULL);
+    SelectObject(dc, bm);
+    SelectObject(dc, GetStockObject(SYSTEM_FONT));
+    int black[2] = { 0, 0 };
+    for (int k = 0; k < 2; k++) {
+        RECT rc = { 0, 0, 16, 16 };
+        FillRect(dc, &rc, GetStockObject(WHITE_BRUSH));
+        TextOutA(dc, 0, 0, k ? "\x98" : "\xC6", 1);
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 8; x++)
+                black[k] = black[k] * 31 + (GetPixel(dc, x, y) == 0) * (y * 8 + x + 1);
+    }
+    CHECK(43, black[0] && black[0] != black[1], "Cyrillic glyph");
+    DeleteDC(dc);
+    say("NLSTEST: PASS\r\n");
+    ExitProcess(0);
+}
