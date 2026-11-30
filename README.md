@@ -75,6 +75,7 @@ testing in 86Box and on real hardware.
 | `docs/BASELINE.md` | Windows 98 reference measurements |
 | `docs/HARDWARE.md` | Test laptops and target tiers |
 | `docs/TESTING.md` | Manual test guide |
+| `docs/directx/` | DirectX 1 to 9: components, driver model, chips, implementation plan |
 
 ## License
 

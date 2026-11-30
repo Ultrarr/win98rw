@@ -1,0 +1,358 @@
+# DirectX implementation plan
+
+Stages from what the most games need to what the fewest need. Each stage
+ends with tests in CI (QEMU) and a list for Egor to check in 86Box and on
+the laptops. Sizes are relative: **S** a few PRs, **M** about one Win32
+milestone (like USER32 menus), **L** several milestones, **XL** a
+subproject.
+
+Background: [components.md](components.md) (what programs call),
+[driver-model.md](driver-model.md) (how drivers are reached),
+[hardware.md](hardware.md) (the chips).
+
+## Principles
+
+1. **One internal driver interface**, shaped like the DDK's: DDHAL-style
+   callbacks for DirectDraw, `DrawPrimitives2` for all 3D, an
+   `IDsDriver`-style buffer interface for sound. Our software paths, our
+   chip drivers and a later native-driver host all plug into it.
+2. **Speed over generality, measured.** Compared with Windows 98 we save:
+   no Win16 lock and no 16-bit thunks on `Lock`, `Blt`, `Flip`; no
+   DDRAW16/DIBENG layer; one DLL per API instead of several; CPU-specific
+   blitters, mixers and geometry chosen once at load. Every stage records
+   numbers against the reference image in the same QEMU profile
+   (`docs/BASELINE.md` style) and, for real speed, on the laptops.
+3. **CPU paths:** 486 (x87 maybe absent on SX, integer only for blits and
+   mixing), Pentium (x87, U/V pairing, 64-bit FPU copies), MMX (Pentium
+   MMX, Crusoe), SSE (Pentium III, Pentium M). The collection has no K6 or
+   Athlon, so 3DNow! is optional. **No run-time code generation**: Crusoe's
+   code morphing retranslates self-modifying code at a high cost, so the
+   rasterizer and shader paths use precompiled specialised functions and
+   an interpreter, not a JIT **(our choice; revisit with measurements)**.
+4. **Memory:** the Libretto 20CT (20 MB) must still run DirectDraw games.
+   DLLs are small, loaded only when a program asks, and share pages
+   between processes (the shared arena of PR #35).
+5. **Wine for semantics and tests, our code for the engine.** See the
+   table at the end.
+6. **Clean room** as in [README.md](README.md): no Microsoft or vendor
+   driver binary is disassembled; behaviour comes from documentation,
+   Wine, and observation of the reference image.
+
+## Stage DX-0: prerequisites in the Win32 layer and kernel (L)
+
+Not DirectX itself, but nothing below works without it. Several items are
+already next on the Win32 roadmap.
+
+- **Threads** inside a process, preemptive (games run sound and loading
+  threads and expect them to run while the main thread renders), with
+  `CreateThread`, `ExitThread`, `SuspendThread`/`ResumeThread`,
+  priorities, TLS. The cooperative switch between processes can stay for
+  now.
+- **Synchronisation:** events, mutexes, semaphores, critical sections
+  across threads, `WaitForMultipleObjects`, `MsgWaitForMultipleObjects`.
+- **Time:** `timeGetTime`, `timeBeginPeriod` (1 ms), `timeSetEvent`
+  multimedia timers, `QueryPerformanceCounter`/`Frequency` (RDTSC where
+  present and stable, else the PIT; Crusoe's TSC runs at a constant rate
+  **(verify)**).
+- **SEH** (`__try`/`__except` frames on FS:0, `RaiseException`,
+  `UnhandledExceptionFilter`), needed by many games and by the D3D
+  front end for bad pointers.
+- **Minimal OLE32:** `CoInitialize(Ex)`, `CoUninitialize`,
+  `CoCreateInstance`, `CoGetClassObject`, `CoTaskMemAlloc/Free`,
+  `CLSIDFromString` and friends, `InprocServer32` lookup in our registry.
+  No marshalling, no apartments beyond the bookkeeping.
+- **WINMM:** `waveOut*` (games use it directly, and it is DirectSound's
+  fallback), `midiOut*` to the OPL3/MPU-401 of the laptops, `joyGetPos(Ex)`,
+  `joyGetDevCaps`, `mci*` for CD audio (many games play CD tracks; CD-ROM
+  access exists through DOS/MSCDEX) **(scope: CD audio playback on the
+  laptops' drives to be confirmed by Egor)**.
+- **GDI32/USER32:** 16-, 24- and 32-bit display modes (today 8-bit only),
+  `ChangeDisplaySettings` with a real mode change, `EnumDisplaySettings`,
+  drawing into any surface format (for `GetDC` on DirectDraw surfaces),
+  `WM_ACTIVATEAPP`, `WM_DISPLAYCHANGE`, the window manager stepping aside
+  while a program owns the display.
+- **Kernel services for drivers:** map physical memory (frame buffer,
+  MMIO) into the shared arena; MTRR write-combining for the frame buffer on
+  Pentium Pro and later; port I/O for ring 3 drivers (I/O permission bitmap
+  per process) or a small VxD per driver; IRQ delivery to a driver;
+  contiguous DMA memory for PCI bus masters.
+- **DeviceIoControl to VxDs** (`W32_DEVICEIOCONTROL`), already on the
+  roadmap; native-driver hosting needs it later, our own VxDs sooner.
+
+Tests: extend W32TEST (threads, events, timers, SEH), a COM test DLL,
+WINMM tests with QEMU's wav capture.
+
+## Stage DX-1: infrastructure, identity, stubs (S)
+
+- `docs/directx/files.txt`: the file list and versions of the reference
+  runtime (directory listing of the reference image), and the registry keys
+  DirectX 8.1 creates (exported with REGEDIT from the reference image;
+  key names and values are observation, not code).
+- Registry: `HKLM\Software\Microsoft\DirectX` (`Version`,
+  `InstalledVersion`), `...\DirectDraw`, `...\Direct3D`, `...\DirectSound`,
+  `...\DirectPlay`, CLSIDs in `HKCR\CLSID` for every object we provide.
+  Installed by DRVINST from an INF in the tree (`tests/drivers` style).
+- `DSETUP.DLL` stub: `DirectXSetup` returns success and copies nothing,
+  `DirectXSetupGetVersion` returns our version.
+- `DPLAYX.DLL`/`DPLAY.DLL`/`DPNET.DLL` stubs: create, lobby "not lobbied",
+  no service providers.
+- Version resources on all our DirectX DLLs that match what we report.
+- **Test harness:** a `DXTEST` framework like GUITEST (checks with
+  pass/fail lines on the debug console, screen dumps through the QEMU
+  monitor); a build of selected **Wine conformance tests**
+  (`dlls/ddraw/tests`, `dlls/dsound/tests`, `dlls/dinput/tests`,
+  `dlls/d3d8/tests`, `dlls/d3d9/tests`) with MinGW as separate test EXEs
+  (LGPL, not linked into the system), run in CI on win98rw and locally on
+  the reference image, recording which checks pass on Windows 98 as the
+  expected result; a local-only script that runs a test EXE on the
+  reference image in QEMU and collects its log and screenshots.
+- A **call logger**: our own wrapper `DDRAW.DLL`/`DSOUND.DLL`/`DINPUT.DLL`
+  that logs every call and result and forwards to the real DLL. Run with a
+  game on the reference image (locally) it shows exactly what the game
+  calls and what Windows 98 answers. This is observation of the interface,
+  allowed by CLEANROOM.md.
+
+## Stage DX-2: DirectDraw on the HEL (L) - first priority
+
+The largest single win: almost every Windows game of 1996 to 2000 needs
+DirectDraw, and most 2D games need nothing else from video.
+
+- `DDRAW.DLL`: `DirectDrawCreate(Ex)`, `DirectDrawEnumerate(Ex)A/W`,
+  `IDirectDraw` 1/2/4/7, `IDirectDrawSurface` 1 to 7, palettes, clippers,
+  gamma control (on the VGA DAC in 8 bpp, emulated otherwise), with the
+  object identity and reference counting rules checked by Wine's tests.
+- Cooperative levels; exclusive full screen through the kernel's display
+  owner API; restoring the desktop on exit or Alt+Tab; lost surfaces.
+- Modes from VBE (all 8/16/24/32 bpp modes the BIOS lists) plus VGA mode
+  13h and Mode X (320x200, 320x240, 320x400, 360x240 ...), with their own
+  `Lock` emulation (a linear system memory surface copied to the planes on
+  `Flip`/`Unlock`, as the HEL does).
+- Surfaces in video memory (offscreen VRAM after the visible page, a
+  simple heap manager like the DDK's `VIDMEM` heaps) and system memory;
+  `Lock` returns the frame buffer itself; `Flip` through VBE display start
+  (4F07h) with vertical retrace, or a fast copy when the BIOS lacks it.
+- HEL blitters: copy, colour fill, source and destination colour keys,
+  stretch (nearest), mirror, 8/16/24/32 bpp, with rep movsd / x87 / MMX /
+  SSE variants chosen at load.
+- `GetDC` through our GDI32 on surface memory.
+- Windowed mode: the primary is the desktop, clipper from `HWND`.
+- **Tests:** DXTEST pixel checks (mode set, flip chain, blits with colour
+  keys, palette animation, Mode X), the Wine ddraw tests that do not need
+  3D, a speed test (blits per second, flip rate) compared with the
+  reference image on the same QEMU profile.
+- **For Egor (86Box, laptops):** DirectX SDK samples (`donut`, `stretch`)
+  built from their descriptions or our own equivalents; 2D games he owns,
+  for example StarCraft, Diablo, Fallout 1/2, Age of Empires, Heroes of
+  Might and Magic III (examples; Egor's list decides).
+
+## Stage DX-3: DirectSound (L)
+
+- `DSOUND.DLL`: `IDirectSound`/`8`, buffers, `IDirectSound3DBuffer/Listener`,
+  notifications, capture later; `IKsPropertySet` answers "unsupported".
+- **Software mixer**, the HEL: integer fixed point, resampling (linear;
+  nearest on the 486), volume in dB converted to linear gain tables, pan,
+  frequency changes per buffer, 8/16-bit mono/stereo, mixing ahead of the
+  hardware play cursor with a configurable latency; MMX path. 3D sound in
+  software (distance attenuation, pan, Doppler as a frequency change; no
+  HRTF on these CPUs).
+- **Audio drivers** behind an `IDsDriver`-like interface, in order:
+  Sound Blaster 16/Pro (QEMU `sb16`, and the SB Pro mode of the ES1879 and
+  DS-XG for early testing), WSS/OPL3-SA2 (70CT; QEMU `cs4231a`), ESS
+  extended mode (C1X), Intel ICH AC'97 (QEMU `ac97`; U100, tc1100), Yamaha
+  DS-XG native with hardware mixing (Z505LE, C1VP, C1MW; real hardware
+  only), ALi (Flybook). The same drivers serve WINMM `waveOut`.
+- Relationship with the Windows 98 sound VxDs already running under our
+  kernel (SB16.VXD): DOS boxes keep using them; for Win32 programs our
+  driver takes the card when the first program opens it. Hosting the VxDs'
+  own DirectSound interface is part of stage DX-10.
+- Null device option for the Libretto 20CT (see hardware.md 2.1).
+- **Tests:** QEMU with `-audiodev wav`: play known buffers, compare the
+  recorded wave with the expected mix (tolerance for resampling), position
+  reporting, notifications at positions; Wine dsound tests; CPU load of
+  16 and 32 voices at 22/44 kHz.
+
+## Stage DX-4: DirectInput and joysticks (M)
+
+- `DINPUT.DLL` (3 to 7) and `DINPUT8.DLL`: keyboard and mouse devices with
+  data formats, immediate and buffered data, exclusive/non-exclusive and
+  foreground/background, event notification; joystick devices.
+- Kernel input queues: scan codes with timestamps from the keyboard
+  handler, raw mouse deltas from the INT 33h/PS/2 driver, so DirectInput
+  does not depend on window messages; in exclusive mouse mode USER32 hides
+  the cursor and stops clipping.
+- Joystick: analog game port driver (port 201h timing, 2 to 4 axes,
+  4 buttons), calibration in the registry as Windows 98 keeps it, WINMM
+  `joyGetPosEx` on the same data, a game controllers page in CONTROL.EXE.
+  VJoyD mini-driver hosting belongs to stage DX-10.
+- Action mapping (DI8) without its configuration UI first
+  (`ConfigureDevices` returns `DIERR_UNSUPPORTED` **(verify what games
+  accept)**).
+- **Tests:** QEMU `sendkey` and mouse commands driving a DITEST program;
+  Wine dinput tests; joystick in 86Box by Egor.
+
+## Stage DX-5: DirectDraw HAL drivers for the chips (M per chip)
+
+Acceleration for the 2D chips, through the DDHAL-style interface.
+
+1. **Cirrus BitBLT** (QEMU `cirrus-vga`, Libretto 20CT): video-to-video
+   blits, fills, transparent blits; the first driver, testable in CI.
+2. **C&T HiQV** (Libretto 70CT; 86Box 69000): blits, overlay.
+3. **NeoMagic NM2200** (C1X): blits, overlay. Real hardware only.
+4. **Mach64 2D** (Rage Mobility M1; 86Box Rage Pro): blits, overlay, the
+   base for stage DX-7.
+5. **Radeon 2D** (M6): when DX-7 needs it.
+
+Each driver: mode setting from registers where VBE is lacking or slow,
+offscreen heap, `Blt`/`BltFast` acceleration, `GetBltStatus`/
+`GetFlipStatus`, vertical blank IRQ if the chip has one, overlay for
+`UpdateOverlay` (YUY2/UYVY), hardware cursor for GDI. GDI32 uses the same
+blitter for its own drawing (scrolling, window moves): a speed gain for
+the whole system, not only games.
+
+Tests: the stage DX-2 tests repeated with `EmulationOnly=0` on `-vga
+cirrus`; speed comparison HEL against HAL.
+
+## Stage DX-6: Direct3D 2 to 7 runtime with a software device (XL)
+
+- Front end in `DDRAW.DLL`: `IDirect3D` 1/2/3/7, devices 1/2/3/7,
+  execute buffers, viewports, materials, lights, textures, vertex buffers,
+  state blocks, `EnumDevices`, `EnumZBufferFormats`,
+  `EnumTextureFormats`, `FindDevice`, `ValidateDevice`.
+- Core: state tracking, **DP2 command builder** (all APIs end up as DP2),
+  the **geometry pipeline** for devices without T&L (transform, lighting
+  with up to 8 lights, fog, clipping against the frustum and user planes,
+  texture coordinate generation), with x87 and SSE paths; texture manager
+  (`DDSCAPS2_TEXTUREMANAGE`, priorities, eviction from video memory).
+- **Software rasterizer** as a DP2 provider ("RGB" and "MMX" device):
+  perspective-correct textures, bilinear (MMX) and point sampling, Gouraud,
+  Z-buffer 16 bits, alpha blending, fog, colour keys, two texture stages;
+  span functions specialised for the common state combinations. Ramp mode
+  (DX3/5 8-bit games) mapped onto RGB with a palette at the end. Targets:
+  correctness reference for tests and playable speed for simple DX5 games
+  at 320x240 on the Pentium MMX 266 (C1X) and the Crusoe laptops.
+- **Tests:** Wine ddraw/d3d tests (`d3d.c`, `visual.c`), DXTEST 3D scenes
+  rendered on the reference image's software device and on ours, compared
+  with a per-pixel tolerance.
+
+## Stage DX-7: Direct3D hardware drivers (L per chip)
+
+DP2 providers for the 3D chips, in order of the core laptops:
+
+1. **ATI Rage Pro / Rage Mobility M1** (Z505LE, C1VP): DX6 DDI, one
+   texture unit (multitexture by multipass in the core), 16-bit Z, the
+   command FIFO first and bus-master DMA second. Test vehicle: 86Box Rage
+   Pro if its 3D is emulated, otherwise the Z505LE by Egor.
+2. **ATI Radeon M6** (C1MW, Flybook): DX7 DDI without T&L, 2 or 3 texture
+   units, stencil, DOT3, cube maps; MMIO first, the command processor
+   later. Real hardware only (Crusoe).
+3. Stretch: GeForce4 420 Go (with hardware T&L), Intel 855GM, GMA 950.
+
+Optional before 1: a driver for an emulated 3D chip (3dfx Voodoo or S3
+ViRGE in 86Box) to debug the DP2 provider interface in an emulator, if
+86Box's emulation of it is good and the documentation is public.
+
+Tests: the stage DX-6 scenes on hardware compared with the software
+device; Egor runs DirectX 5 to 7 games of his choice on the Z505LE and
+C1MW, with FPS against Windows 98 on the same laptop.
+
+## Stage DX-8: Direct3D 8 and 9 (XL)
+
+- `D3D8.DLL` and `D3D9.DLL` front ends (adapters, modes, formats, caps,
+  devices, swap chains, resources and pools, lost devices and `Reset`,
+  state blocks, queries in 9).
+- Both on the same DP2 core and providers as DX-6/DX-7. Fixed-function
+  vertex processing reuses the DX7 geometry pipeline.
+- **Vertex shaders** 1.1 (8) and 2.0 (9) in software: a bytecode
+  validator and a fast interpreter (x87 baseline, SSE on PIII/Pentium M),
+  then output to the DP2 provider as transformed vertices.
+- **Pixel shaders:** only on the software device (slow) and on the GMA 950
+  (stretch). Games that require pixel shaders will not run on the core
+  laptops; that matches Windows 98 on the same hardware.
+- `D3DCAPS8/9` reported honestly from the provider, so games pick their
+  DX7-class paths.
+- Tests: Wine d3d8/d3d9 tests, D3DX9 DLLs from game redistributables
+  loading on our `D3D9.DLL` (locally), DX8 games on the Radeon M6 and Rage
+  laptops by Egor.
+
+## Stage DX-9: the rest, on demand (M each)
+
+- **Video playback:** `QUARTZ.DLL` (filter graph with AVI and MPEG-1
+  splitters, Cinepak and MPEG-1 decoders, DirectSound renderer, a video
+  renderer on DirectDraw overlays) and `AMSTREAM.DLL`; or first Video for
+  Windows (`MSVFW32`, `AVIFIL32`, MCI AVI), which many games use instead.
+  Indeo is proprietary: out unless a free decoder appears.
+- **DirectMusic:** loader and performance playing MIDI-based segments
+  through WINMM to OPL3/MPU-401 or through a small software synth on
+  Pentium III-class machines; DLS synthesis last.
+- **Direct3D retained mode** (`D3DRM.DLL`) on our immediate mode, and
+  `D3DXOF.DLL`.
+- Driven by Egor's game list: implement only what a game on it needs.
+
+## Stage DX-10: hosting native Windows 98 drivers (XL, a decision)
+
+Running the vendors' own Windows 98 drivers instead of, or next to, ours.
+
+| Driver kind | What hosting needs | Value |
+|---|---|---|
+| Display driver with DirectDraw/Direct3D HAL | A Win16 subsystem able to load a 16-bit display `.DRV` (Win16 loader, KERNEL/GDI/USER entry points it imports), our own DIB engine implementing DIBENG's documented interface, VDD with the mini-VDD interface and VFLATD, the DCI/DD escapes, `ddrawi.h` structures laid out exactly, loading the 32-bit HAL DLL | Every chip with a Windows 98 driver gets 2D and 3D acceleration without our register-level driver; stretch chips (GeForce4 Go, Intel) become reachable |
+| Sound VxD with DirectSound HAL | `DSOUND.VXD` services for registration, calling `IDsDriver` in ring 0 from our DSOUND (through DeviceIoControl or a VxD of ours), WINMM 16-bit driver messages | Hardware mixing on DS-XG and other cards without our own driver |
+| VJoyD mini-drivers | VJoyD services | Digital joysticks (SideWinder etc.) |
+
+Drivers from vendors, as Microsoft's, are run and observed but not
+disassembled (our choice, see README). The display case is by far the
+largest piece of work in this whole plan, because Windows 98 display
+drivers are 16-bit GDI drivers.
+
+**Recommendation:** first our own drivers for the core chips (stages DX-5
+and DX-7: four 2D chips and two 3D chips), and decide on native display
+driver hosting after DX-7, when we know how far our drivers got. Sound
+VxD hosting is smaller and can come earlier if the DS-XG microcode cannot
+be distributed (then the Yamaha VxD, which the user installs, does the
+loading).
+
+## Order and dependencies
+
+```
+DX-0 (threads, sync, timers, SEH, OLE32, WINMM, GDI modes, kernel services)
+  |
+DX-1 (identity, stubs, test harness, call logger)
+  |
+  +-- DX-2 DirectDraw HEL ----+-- DX-5 2D HAL drivers --+
+  |                           |                         |
+  +-- DX-3 DirectSound        +-- DX-6 Direct3D 2-7 ----+-- DX-7 3D drivers -- DX-8 D3D 8/9
+  |                                                     
+  +-- DX-4 DirectInput                                  DX-9 on demand, DX-10 decision
+```
+
+DX-2, DX-3 and DX-4 are independent and can run in parallel threads once
+DX-0 and DX-1 are in.
+
+## What comes from Wine
+
+| Component | Wine source | What we take | What we write |
+|---|---|---|---|
+| DirectDraw | `dlls/ddraw` | Object/interface relationships, version differences, error codes, parameter validation (as reference, adapting code where it fits) | Surface/heap manager, HEL, drivers (Wine's back end is wined3d over OpenGL) |
+| Direct3D 2 to 7 | `dlls/ddraw` (d3d parts), `dlls/wined3d` | Execute buffer parsing, state semantics, FVF handling as reference | DP2 core, geometry pipeline, software rasterizer, drivers |
+| Direct3D 8/9 | `dlls/d3d8`, `dlls/d3d9`, `dlls/wined3d` (shader parsing) | Front-end semantics, shader bytecode parsing (`wined3d/shader_sm1.c` style) | Core, software vertex shader interpreter |
+| DirectSound | `dlls/dsound` | Buffer logic, cursors, mixer structure, 3D math, resampler design | Our drivers instead of mmdevapi, MMX/integer mixing for our CPUs |
+| DirectInput | `dlls/dinput` | Data format translation, device object enumeration, action mapping logic | Back end on our kernel input queues and joystick driver |
+| DirectPlay | `dlls/dplayx`, `dlls/dpnet` | Nothing beyond the interface definitions | Stubs |
+| DirectMusic | `dlls/dm*`, `dlls/dswave` | Loader, file formats (RIFF chunks), performance as base | Output through WINMM/OPL, light synth |
+| DirectShow | `dlls/quartz`, `dlls/amstream`, `dlls/strmbase` | Filter graph manager, base classes | Decoders (Wine uses GStreamer) |
+| Retained mode | `dlls/d3drm`, `dlls/d3dxof` | Most of it | Glue to our immediate mode |
+| Headers | `include/` (Wine), mingw-w64 | `ddraw.h`, `d3d*.h`, `dsound.h`, `dinput.h`, `ddrawi.h`, `d3dhal.h` if present **(verify which DDK headers mingw-w64/Wine have)** | Missing DDK headers written from the DDK documentation |
+| Tests | `dlls/*/tests` | The conformance tests, built as separate EXEs | DXTEST pixel/sound tests, speed tests |
+
+Wine is LGPL-2.1-or-later; adapted code goes into our GPL-2.0-or-later
+tree with its copyright notices kept, as README.md already says for
+reused code.
+
+## Open questions for Egor
+
+1. Native Windows 98 driver hosting (stage DX-10): now, after DX-7, or
+   never. Recommendation above: after DX-7.
+2. The game list per stage: which games he owns and wants first; they
+   become the manual checks of each stage.
+3. CD audio (MCI CDAudio) in scope? Many games of the period play their
+   music from CD tracks.
+4. The null sound device on the Libretto 20CT: wanted?
