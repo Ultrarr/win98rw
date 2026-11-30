@@ -62,5 +62,5 @@ high:
         align   16
         global  boot_stack_top
 boot_stack:
-        resb    16384
+        resb    32768                   ; VxDs and nested V86 execution need room
 boot_stack_top:

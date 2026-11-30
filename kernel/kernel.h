@@ -42,6 +42,7 @@ void gdt_set(int idx, u64 desc);
 #define SEL_HOSTCODE 0x3B             /* GDT 7, DPL 3: DPMI host stubs */
 void idt_init(void);
 void tss_set_esp0(u32 esp0);
+u32 tss_get_esp0(void);
 int isr_dispatch(struct regs *r);
 void dump_regs(const struct regs *r);
 
@@ -88,6 +89,7 @@ extern int vmm_active;
 struct vm;
 void vmm_init(struct regs *init);
 void vmm_client_enter(struct regs *r);
+int vmm_nesting(void);                      /* V86 code runs inside a VxD call */
 void vmm_int20(struct regs *r);
 int vmm_v86_int(struct regs *r, u8 vec);
 int vmm_int2f(struct regs *r);
@@ -147,6 +149,7 @@ void vtd_init(void);
 int vtd_tick(struct vm *v);                 /* 1 if the VM's timer fired */
 void vtd_recalc(void);
 extern u32 vtd_real_period;
+u32 vtd_ms(void);                           /* milliseconds since boot */
 
 /* vdmad.c */
 void vdmad_init(void);

@@ -101,7 +101,7 @@ int v86_trap(struct regs *r)
 /* ---- calls from V86 code into the kernel ----
  * Each stub in the loader's resident area is ARPL AX,AX (63 C0), which is
  * invalid in V86 mode and raises #UD, followed by RETF (CB). */
-#define MAX_CALLBACKS 16
+#define MAX_CALLBACKS 64
 static v86_callback callbacks[MAX_CALLBACKS];
 static u32 ncallbacks;
 

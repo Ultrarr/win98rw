@@ -3,7 +3,7 @@
 
         bits    32
         section .text
-        global  vxd_call, regsvc_common
+        global  vxd_call, regsvc_common, regsvc_common4, k_setjmp, k_longjmp
 
 ; u32 vxd_call(u32 proc, struct cregs *c)
 ; Calls a VxD procedure with EAX, EBX, ECX, EDX, ESI, EDI, EBP from *c and
@@ -62,3 +62,43 @@ regsvc_common:
         popfd
         lea     esp, [esp + 8]
         ret
+
+; The same for services that take one dword on the stack and remove it
+; (Exec_VxD_Int).
+regsvc_common4:
+        pushfd
+        pushad
+        cld
+        mov     eax, [esp + 36]
+        push    esp
+        call    eax
+        add     esp, 4
+        popad
+        popfd
+        lea     esp, [esp + 8]
+        ret     4
+
+; int k_setjmp(struct jbuf *j): 0 now, the value given to k_longjmp later
+k_setjmp:
+        mov     eax, [esp + 4]
+        mov     [eax], ebx
+        mov     [eax + 4], esi
+        mov     [eax + 8], edi
+        mov     [eax + 12], ebp
+        lea     ecx, [esp + 4]
+        mov     [eax + 16], ecx         ; ESP after our return
+        mov     ecx, [esp]
+        mov     [eax + 20], ecx         ; return address
+        xor     eax, eax
+        ret
+
+; void k_longjmp(struct jbuf *j, int v)
+k_longjmp:
+        mov     edx, [esp + 4]
+        mov     eax, [esp + 8]
+        mov     ebx, [edx]
+        mov     esi, [edx + 4]
+        mov     edi, [edx + 8]
+        mov     ebp, [edx + 12]
+        mov     esp, [edx + 16]
+        jmp     dword [edx + 20]

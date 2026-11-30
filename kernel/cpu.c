@@ -42,6 +42,8 @@ void tss_set_esp0(u32 esp0)
     tss.esp0 = esp0;
 }
 
+u32 tss_get_esp0(void) { return tss.esp0; }
+
 void gdt_init(void)
 {
     struct { u16 limit; u32 base; } PACKED gdtr;

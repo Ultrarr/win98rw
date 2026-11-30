@@ -33,7 +33,7 @@ $(foreach t,$(TESTS),$(eval $(call testrule,$(t))))
 $(B)/TESTVXD.VXD: tests/testvxd.asm tools/mkvxd.py tools/vxd.ld
 	@mkdir -p $(B)
 	$(NASM) -f elf32 -w+all -o $(B)/testvxd.o $<
-	$(LD) -m elf_i386 -q -T tools/vxd.ld -o $(B)/testvxd.elf $(B)/testvxd.o
+	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/testvxd.elf $(B)/testvxd.o
 	python3 tools/mkvxd.py $(B)/testvxd.elf $@ TESTVXD
 
 $(B)/NEWVM.COM: tools/newvm/newvm.asm

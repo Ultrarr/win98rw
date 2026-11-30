@@ -56,8 +56,18 @@ drivers and games can be used as compatibility tests early.
       messages (Sys_Critical_Init .. Sys_VM_Init, Create_VM .. Destroy_VM),
       Hook_V86_Int_Chain, Install_IO_Handler, heap, _PageAllocate, V86 API
       (INT 2Fh AX=1684h); TESTVXD/VXDTEST in CI
-- [ ] Try the real Windows 98 VxDs (VMM32 parts, Sound Blaster) locally and
-      fill in the services they need: profile (SYSTEM.INI), events,
-      semaphores, timeouts, VPICD/VDMAD services, real-mode init
+- [x] Nested V86 execution (Begin/End_Nest_Exec, Exec_Int, Resume_Exec,
+      Save/Restore_Client_State), Exec_VxD_Int with flat pointers for the
+      INT 21h file functions, V86 callbacks, lists, mutexes, thread handles,
+      system time, paths, environment, an empty registry; LE files with
+      512-byte pages
+- [x] `scripts/vxd-survey.sh DIR`: boots each VxD of a local Windows 98
+      install on its own. With the 71 VxDs of the reference image: 48 run,
+      13 need other VxDs, 9 crash (CONFIGMG, IFSMGR, NTKERN, VCACHE, VPICD,
+      VMCPD, VMOUSE, QEMMFIX, VRTWD)
+- [ ] VPICD and VDMAD services on top of our own vpic.c/vdmad.c, so real
+      drivers (Sound Blaster) can use them; then VxD sets loaded together
+- [ ] Profile (SYSTEM.INI), events, semaphores, timeouts, real-mode init,
+      a larger global V86 data pool (NDIS2SUP and RMM want 4-8 KiB)
 - [ ] Selectors as in 9x (flat code 28h, flat data 30h) if VxDs depend on them
 - [ ] PM API entry points and Client_Reg_Struc segments for DPMI clients

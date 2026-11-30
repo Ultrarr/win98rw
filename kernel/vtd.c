@@ -12,6 +12,8 @@
 #include "kernel.h"
 
 u32 vtd_real_period = 65536;
+static u32 clock_ms, clock_frac;    /* time since boot: ms, and PIT counts * 1000 */
+static u32 clock_last;
 
 static void program_real(u32 p)
 {
@@ -19,6 +21,7 @@ static void program_real(u32 p)
     outb(0x40, (u8)p);
     outb(0x40, (u8)(p >> 8));       /* 65536 is written as 0 */
     vtd_real_period = p;
+    clock_last = 0;                 /* the counter starts over */
 }
 
 static u32 real_count(void)
@@ -27,6 +30,18 @@ static u32 real_count(void)
     u32 c = inb(0x40);
     c |= (u32)inb(0x40) << 8;
     return c ? c : 65536;
+}
+
+/* Milliseconds since boot, from the real PIT: works with interrupts off
+ * as long as it is called at least once per PIT period (IRQ 0 does). */
+u32 vtd_ms(void)
+{
+    u32 p = vtd_real_period, c = p - real_count() % p;     /* counts into this period */
+    clock_frac += (c >= clock_last ? c - clock_last : p - clock_last + c) * 1000;
+    clock_last = c;
+    clock_ms += clock_frac / 1193182;
+    clock_frac %= 1193182;
+    return clock_ms;
 }
 
 void vtd_recalc(void)
