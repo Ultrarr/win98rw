@@ -217,7 +217,7 @@ static int kbd_due(struct regs *r)
     v->kbd_pending = 0;
     if (vm_count > 1 && !v->kq_n && (r->eflags & EFL_VM))
         return 0;
-    if ((vm_count == 1 || !(r->eflags & EFL_VM)) && (inb(0x64) & 0x21) != 0x01)
+    if (!v->kq_n && (vm_count == 1 || !(r->eflags & EFL_VM)) && (inb(0x64) & 0x21) != 0x01)
         return 0;                   /* the VM polled the byte meanwhile */
     v->kbd_isr = 1;
     return 1;
@@ -446,8 +446,17 @@ int vm_int16(struct regs *r)
         return 0;
     if (v->kq_n && !(v->vimr & 2) && (r->eflags & EFL_IF))
         return 1;                   /* retry after the keyboard IRQ */
-    if (poll && (v == vm_focus || in_dos(v)))
-        return 0;                   /* DOS checks for Ctrl+C in any call */
+    if (poll && (v == vm_focus || in_dos(v))) {
+        /* DOS checks for Ctrl+C in any call, so this is no idle point.
+         * But a VM waiting for a key polls here in a loop, and SeaBIOS
+         * takes the timer IRQ inside its own code (where we never switch),
+         * so a used-up time slice ends here, at the INT 16h. */
+        struct vm *n = slice_used >= SLICE ? pick_next() : NULL;
+        if (!n)
+            return 0;
+        vm_switch(r, n);
+        return 1;                   /* retry the INT 16h */
+    }
     struct vm *to = NULL;
     if (in_dos(v)) {
         v->state = VM_PARKED;
