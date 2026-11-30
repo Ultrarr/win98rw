@@ -133,6 +133,9 @@ struct vm {
     struct pit pit;
     u8 fpu_valid;
     u8 fpu[108];
+    u8 dosbox;                  /* has a window in the GUI (display owner) */
+    u8 wants_full;              /* set a graphics mode in a window: waits */
+    u8 scr_seen[12];            /* screen state at the last AL=06h read */
 };
 extern struct vm vms[MAX_VMS];
 extern struct vm *vm_cur, *vm_focus;
@@ -149,6 +152,9 @@ int vm_dos_gate(struct regs *r, u8 fn, u32 rewind);
 int vm_int28(struct regs *r);
 int vm_int16(struct regs *r);
 int vm_int2f(struct regs *r);
+int vm_int10(struct regs *r);
+void vm_api_pm(struct regs *r, uptr es_base, uptr ds_base);  /* INT 2Fh AH=D9h from a DPMI client */
+void vm_owner_gone(void);                  /* the DPMI client ended */
 int vm_switchable(u32 own_irq);
 extern struct regs *vm_frame;
 
@@ -166,6 +172,7 @@ void vdmad_trap(int on);
 /* dpmi.c */
 extern struct vm *dpmi_vm;
 void dpmi_vm_gone(void);
+int dpmi_rm_vector_orig(u8 v, u16 *seg, u16 *off);  /* RM vector before the client hooked it */
 int dpmi_pm_callback_addr(u32 i, u16 *sel, u32 *off);
 void dpmi_get_pm_vec(u8 v, u16 *sel, u32 *off);
 void dpmi_set_pm_vec(u8 v, u16 sel, u32 off);
