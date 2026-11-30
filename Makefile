@@ -177,11 +177,12 @@ $(B)/NLSTEST.EXE: tests/nlstest.c $(B)/nlstest.res.o
 
 # DirectDraw (docs/directx/plan.md, stage DX-2): DDRAW.DLL, private to each
 # process (base 06A000000h, outside the shared arena), on GDI32's display
-# driver interface (w32/lib/w98disp.h); DXTEST.EXE checks it
+# driver interface (w32/lib/w98disp.h); DXTEST.EXE checks it. Built for
+# size except the blitters (blt.c asks for -O2): the 1.44 MB floppy is full
 DDSRC := $(wildcard w32/ddraw/*.c) w32/lib/mini.c
 $(B)/DDRAW.DLL: $(DDSRC) w32/ddraw/dd.h w32/lib/mini.h w32/lib/w98disp.h
 	@mkdir -p $(B)
-	$(MINGW) $(GUIFLAGS) -Wl,--image-base,0x6A000000 -Wl,-e,_DllMain@12 -o $@ $(DDSRC) -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x6A000000 -Wl,-e,_DllMain@12 -o $@ $(DDSRC) -luser32 -lgdi32 -lkernel32 -luuid -lgcc
 $(B)/DXTEST.EXE: tests/dxtest.c
 	@mkdir -p $(B)
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \

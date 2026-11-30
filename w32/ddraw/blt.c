@@ -11,6 +11,9 @@
  * cost; docs/directx/plan.md).
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
+/* the blitters are the hot path: full optimisation here, the rest of
+ * DDRAW.DLL is built for size (-Os, Makefile) */
+#pragma GCC optimize("O2")
 #include "dd.h"
 
 const char *cpu_name = "486";
