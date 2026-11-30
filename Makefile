@@ -90,11 +90,11 @@ $(B)/W32RUN.COM: w32/w32run.asm
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -o $@ $<
 
-K32SRC := $(wildcard w32/kernel32/*.c)
-$(B)/KERNEL32.DLL: $(K32SRC) w32/kernel32/k32.h
+K32SRC := $(wildcard w32/kernel32/*.c) common/ini.c
+$(B)/KERNEL32.DLL: $(K32SRC) w32/kernel32/k32.h common/ini.h
 	@mkdir -p $(B)
 	$(MINGW) -O2 -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
-		-ffreestanding -fno-builtin -nostdlib -shared -fno-asynchronous-unwind-tables \
+		-ffreestanding -fno-builtin -nostdlib -shared -fno-asynchronous-unwind-tables -Icommon \
 		-Wl,--image-base,0xBFF70000 -Wl,--kill-at -Wl,-e,_k32_entry -Wl,--disable-dynamicbase \
 		-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s \
 		-o $@ $(K32SRC) -lgcc

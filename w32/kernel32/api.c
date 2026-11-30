@@ -356,11 +356,135 @@ EXPORT DWORD WINAPI GetFullPathNameA(LPCSTR name, DWORD n, LPSTR buf, LPSTR *fil
 
 /* FindFirstFile/FindNextFile through a DTA per search in our heap */
 struct find { u8 dta[43]; };
+/* DOS date and time (local, 2 s steps) <-> FILETIME. DOS keeps local
+ * time and so do we: local and "UTC" file times are the same. */
+static void dos_to_ft(u16 date, u16 time, LPFILETIME ft)
+{
+    SYSTEMTIME st;
+    memset(&st, 0, sizeof st);
+    st.wYear = (WORD)(1980 + (date >> 9));
+    st.wMonth = (WORD)(date >> 5 & 15);
+    st.wDay = (WORD)(date & 31);
+    st.wHour = (WORD)(time >> 11);
+    st.wMinute = (WORD)(time >> 5 & 63);
+    st.wSecond = (WORD)((time & 31) * 2);
+    if (!st.wMonth || !st.wDay || !SystemTimeToFileTime(&st, ft))
+        ft->dwLowDateTime = ft->dwHighDateTime = 0;
+}
+
+static int ft_to_dos(const FILETIME *ft, u16 *date, u16 *time)
+{
+    SYSTEMTIME st;
+    if (!FileTimeToSystemTime(ft, &st) || st.wYear < 1980 || st.wYear > 2107)
+        return 0;
+    *date = (u16)((st.wYear - 1980) << 9 | st.wMonth << 5 | st.wDay);
+    *time = (u16)(st.wHour << 11 | st.wMinute << 5 | st.wSecond / 2);
+    return 1;
+}
+
+EXPORT BOOL WINAPI GetFileTime(HANDLE h, LPFILETIME c, LPFILETIME a, LPFILETIME w)
+{
+    struct hobj *o = h_get(h, H_FILE);
+    if (!o)
+        return FALSE;
+    struct rm r = { 0 };
+    r.eax = 0x5700; r.ebx = o->dos;
+    if (dos(&r)) {
+        SETERR(dos_err(r.eax));
+        return FALSE;
+    }
+    FILETIME ft;
+    dos_to_ft((u16)r.edx, (u16)r.ecx, &ft);
+    if (c) *c = ft;
+    if (a) *a = ft;
+    if (w) *w = ft;
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI SetFileTime(HANDLE h, const FILETIME *c, const FILETIME *a, const FILETIME *w)
+{
+    (void)c; (void)a;
+    struct hobj *o = h_get(h, H_FILE);
+    u16 date, time;
+    if (!o)
+        return FALSE;
+    if (!w)
+        return TRUE;            /* DOS keeps only the write time */
+    if (!ft_to_dos(w, &date, &time)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    struct rm r = { 0 };
+    r.eax = 0x5701; r.ebx = o->dos; r.ecx = time; r.edx = date;
+    if (dos(&r)) {
+        SETERR(dos_err(r.eax));
+        return FALSE;
+    }
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI SetFileAttributesA(LPCSTR name, DWORD attr)
+{
+    if (!name || !put_str(name, 0)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    struct rm r = { 0 };
+    r.eax = 0x4301; r.edx = xb_off(xb);
+    r.ecx = attr & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN |
+                    FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE);
+    if (dos(&r)) {
+        SETERR(dos_err(r.eax));
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/* A: and B: only when the BIOS reports floppies; C: to Z: when DOS knows
+ * the drive (INT 21h/4408h answers for it, also for CD-ROM and network) */
+EXPORT DWORD WINAPI GetLogicalDrives(void)
+{
+    struct rm r = { 0 };
+    DWORD mask = 0;
+    rm_int(0x11, &r);
+    if (r.eax & 1) {
+        u32 n = (r.eax >> 6 & 3) + 1;
+        mask |= n > 1 ? 3 : 1;
+    }
+    for (u32 d = 3; d <= 26; d++) {
+        memset(&r, 0, sizeof r);
+        r.eax = 0x4408; r.ebx = d;
+        /* 0Fh is "invalid drive"; other errors (1 from a network or CD-ROM
+         * redirector) still mean the drive is there */
+        if (!dos(&r) || (r.eax & 0xFFFF) != 0x0F)
+            mask |= 1u << (d - 1);
+    }
+    return mask;
+}
+
+EXPORT BOOL WINAPI GetDiskFreeSpaceA(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPDWORD totc)
+{
+    struct rm r = { 0 };
+    r.eax = 0x3600;
+    r.edx = root && root[0] && root[1] == ':' ? (u32)((root[0] | 0x20) - 'a' + 1) : 0;
+    if (dos(&r) || (r.eax & 0xFFFF) == 0xFFFF) {
+        SETERR(ERROR_INVALID_DRIVE);
+        return FALSE;
+    }
+    if (spc) *spc = r.eax & 0xFFFF;
+    if (bps) *bps = r.ecx & 0xFFFF;
+    if (freec) *freec = r.ebx & 0xFFFF;
+    if (totc) *totc = r.edx & 0xFFFF;
+    return TRUE;
+}
+
 static void dta_to_find(const u8 *dta, LPWIN32_FIND_DATAA fd)
 {
     memset(fd, 0, sizeof *fd);
     fd->dwFileAttributes = dta[21] ? dta[21] : FILE_ATTRIBUTE_NORMAL;
     fd->nFileSizeLow = *(const u32 *)(dta + 26);
+    dos_to_ft(*(const u16 *)(dta + 24), *(const u16 *)(dta + 22), &fd->ftLastWriteTime);
+    fd->ftCreationTime = fd->ftLastAccessTime = fd->ftLastWriteTime;
     u32 i = 0;
     for (; i < 12 && dta[30 + i]; i++)
         fd->cFileName[i] = (char)dta[30 + i];
@@ -975,6 +1099,55 @@ EXPORT BOOL WINAPI SystemTimeToFileTime(const SYSTEMTIME *st, LPFILETIME ft)
     ft->dwLowDateTime = (DWORD)t;
     ft->dwHighDateTime = (DWORD)(t >> 32);
     return TRUE;
+}
+
+EXPORT BOOL WINAPI FileTimeToSystemTime(const FILETIME *ft, LPSYSTEMTIME st)
+{
+    u64 t = (u64)ft->dwHighDateTime << 32 | ft->dwLowDateTime;
+    if (t >> 63)
+        return FALSE;
+    u32 ms = (u32)(t / 10000 % 1000);
+    u64 secs = t / 10000000;
+    u32 days = (u32)(secs / 86400), rest = (u32)(secs % 86400);
+    st->wHour = (WORD)(rest / 3600);
+    st->wMinute = (WORD)(rest / 60 % 60);
+    st->wSecond = (WORD)(rest % 60);
+    st->wMilliseconds = (WORD)ms;
+    st->wDayOfWeek = (WORD)((days + 1) % 7);       /* 1 Jan 1601 was a Monday */
+    u32 y = 1601;
+    u32 n400 = days / 146097; days %= 146097; y += n400 * 400;
+    u32 n100 = days / 36524; if (n100 == 4) n100 = 3; days -= n100 * 36524; y += n100 * 100;
+    u32 n4 = days / 1461; days %= 1461; y += n4 * 4;
+    u32 n1 = days / 365; if (n1 == 4) n1 = 3; days -= n1 * 365; y += n1;
+    static const u8 ml[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    int leap = y % 4 == 0 && (y % 100 || y % 400 == 0);
+    u32 m = 0;
+    for (; m < 12; m++) {
+        u32 l = ml[m] + (m == 1 && leap);
+        if (days < l)
+            break;
+        days -= l;
+    }
+    st->wYear = (WORD)y;
+    st->wMonth = (WORD)(m + 1);
+    st->wDay = (WORD)(days + 1);
+    return TRUE;
+}
+
+/* DOS keeps local time, so file times already are local */
+EXPORT BOOL WINAPI FileTimeToLocalFileTime(const FILETIME *in, LPFILETIME out) { *out = *in; return TRUE; }
+EXPORT BOOL WINAPI LocalFileTimeToFileTime(const FILETIME *in, LPFILETIME out) { *out = *in; return TRUE; }
+
+/* One program per W32RUN for now: processes come with threads */
+EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES pa,
+                                  LPSECURITY_ATTRIBUTES ta, BOOL inherit, DWORD flags,
+                                  LPVOID env, LPCSTR dir, LPSTARTUPINFOA si,
+                                  LPPROCESS_INFORMATION pi)
+{
+    (void)app; (void)cmd; (void)pa; (void)ta; (void)inherit; (void)flags;
+    (void)env; (void)dir; (void)si; (void)pi;
+    SETERR(ERROR_NOT_SUPPORTED);
+    return FALSE;
 }
 
 EXPORT VOID WINAPI GetSystemTimeAsFileTime(LPFILETIME ft)
