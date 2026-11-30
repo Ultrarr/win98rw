@@ -198,13 +198,24 @@ drivers and games can be used as compatibility tests early.
 
 - [x] `SHELL.EXE` (`shell/`): desktop with shortcuts, taskbar with a Start
       button, task buttons and a clock. An ordinary Win32 GUI program (about
-      15 KB, imports only KERNEL32, USER32 and GDI32, no C runtime). Start
+      17 KB, imports only KERNEL32, USER32 and GDI32, no C runtime). Start
       menu, desktop shortcuts and startup programs come from `SHELL.INI`.
       No CPU while idle: task buttons follow shell hook messages
       (`RegisterShellHookWindow`, polling once a second only without it), the
       clock wakes once a minute. Window classes `Progman` and `Shell_TrayWnd`
-      as in Windows 95/98. Tested under Wine; runs on win98rw once USER32/
-      GDI32, menus and CreateProcess are in
+      as in Windows 95/98. Runs on our USER32; the interactive floppy ends
+      in it, and `SHELL /T` in CI checks task buttons, Ctrl+Esc and the Start
+      menu, the work area and starting a DOS program
+- [x] KERNEL32 `CreateProcessA`/`WinExec`, first version: synchronous.
+      DOS programs (.COM, MZ .EXE, .BAT through COMSPEC) run with INT 21h
+      4B00h with our DOS environment segment (the PSP holds a DPMI selector);
+      the screen goes to text mode and USER32 restores it afterwards. The
+      process handle is signalled at once (`WaitForSingleObject`,
+      `GetExitCodeProcess` from 4D00h). Win32 children (`pe_child`) wait for
+      real processes
+- [ ] FreeCOM as a secondary shell under W98RW stops with "Drive V: not
+      responding" / "Invalid Opcode" (also without the GUI), so "MS-DOS
+      Prompt" does not work yet
 - [ ] Program icons from the EXE's resources, notification area
       (Shell_NotifyIcon for Winamp), Russian labels (Пуск) with a CP1251 font
 
