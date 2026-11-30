@@ -10,7 +10,7 @@ struct ddb {
     u16 sdk_version, req_device;
     u8 major, minor;
     u16 flags;
-    char name[8];
+    char name[8] __attribute__((nonstring)); /* blank-padded, no NUL */
     u32 init_order, control, v86_api, pm_api, v86_csip, pm_csip;
     u32 ref_data, svc_table, svc_size, win32_svc, prev, size, r1, r2, r3;
 };

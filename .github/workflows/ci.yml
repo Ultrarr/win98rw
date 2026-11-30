@@ -40,6 +40,17 @@ jobs:
           docker run --rm win98rw-tools sh -c \
             'i686-elf-gcc --version | head -1; i686-elf-ld --version | head -1; i686-w64-mingw32-gcc --version | head -1; nasm -v; qemu-system-i386 --version | head -1'
 
+      # TEMPORARY: the built toolchain for local work while porting to GCC 16
+      - name: Export toolchain
+        run: |
+          docker run --rm -v "$PWD:/src" win98rw-tools tar czf /src/w98tc.tgz -C /opt w98tc qemu
+          ls -la w98tc.tgz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: w98tc
+          path: w98tc.tgz
+          retention-days: 3
+
       - name: Cache FreeDOS base
         uses: actions/cache@v4
         with:
