@@ -160,6 +160,7 @@ void vm_irq0(struct regs *r);
 void vm_irq1(struct regs *r);
 void vm_irq_kernel(u32 irq);                /* an IRQ while ring-0 code waits */
 int vm_nm(struct regs *r);                  /* #NM: lazy FPU switch */
+void vm_fpu_switch(u8 *save, u8 *save_valid, const u8 *load, u8 load_valid);
 void vm_yield(struct regs *r);
 int vm_dos_gate(struct regs *r, u8 fn, u32 rewind);
 int vm_int28(struct regs *r);
@@ -199,6 +200,7 @@ int vmm_v86_break(struct regs *r);              /* vmm.c: 1 if a VxD breakpoint 
 void dpmi_init(void);
 int dpmi_trap(struct regs *r);              /* fault/INT from a ring 3 client */
 int dpmi_irq(struct regs *r, u8 vec);       /* IRQ while the client runs */
+void dpmi_preempt(struct regs *r);          /* timer: switch client threads */
 int dpmi_int2f(struct regs *r);             /* INT 2Fh AX=1687h */
 int dpmi_ss_big(u16 sel);
 void dpmi_v86_int(struct regs *r, u8 vec);  /* INT n from V86 code */

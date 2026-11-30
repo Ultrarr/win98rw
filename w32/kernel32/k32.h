@@ -92,7 +92,8 @@ void pe_release_shared(struct proc *p);    /* p ends: detach DLLs nobody else us
 #define TLS_SLOTS 64
 #define SHARED_ARENA 0xB8000000u    /* the kernel's shared arena: up to 0xC0000000 */
 
-/* Win9x-style TIB, as far as programs read it */
+/* Win9x-style TIB, as far as programs read it, and our thread pointer */
+struct thread;
 struct teb {
     void *seh;          /* 00 */
     u32 stack_top;      /* 04 */
@@ -101,15 +102,18 @@ struct teb {
     void *self;         /* 18 */
     u32 r1[4];          /* 1C */
     void **tls_array;   /* 2C (NT) */
-    u32 r2[64];
+    void *peb;          /* 30 (NT: a zeroed block, BeingDebugged = 0) */
+    u32 r2[52];         /* 34 */
+    struct thread *thread;  /* 104: ours */
+    u32 r3[3];
 };
+#define TEB_THREAD 0x104
 
 enum { P_FREE, P_RUN, P_DONE };
 struct proc {
     u8 state;
     u8 as_live;                 /* its address space still exists */
-    u16 fs;                     /* TEB selector */
-    u32 as, pid, esp, exit_code, refs, last_error;
+    u32 as, pid, exit_code, refs;
     HANDLE std_h[3];
     void *heap;
     struct module *mods, *exe;
@@ -118,15 +122,42 @@ struct proc {
     char *env;
     char cmdline[300];
     char path[MAX_PATH];
-    void *tls[TLS_SLOTS];
     u8 tls_used[TLS_SLOTS];
     u8 in_hooks;                /* running the idle hooks */
-    struct teb teb __attribute__((aligned(16)));
     u32 kstack[256];            /* first steps of a new process */
 };
-extern struct proc procs[MAX_PROCS], *cur;
-#define last_error (cur->last_error)
+extern struct proc procs[MAX_PROCS];
+
+/* threads (thread.c): one kernel thread each (vendor API 310h-316h) */
+#define MAX_THREADS 64
+enum { T_FREE, T_RUN, T_DONE };
+struct thread {
+    u8 state;
+    u32 kid;                    /* the kernel's id */
+    u32 tid;                    /* Win32 thread id */
+    struct proc *proc;
+    u32 exit_code, refs, last_error, suspend;
+    int priority;
+    u16 fs;                     /* TEB selector */
+    u32 stack_h;                /* its own stack (CreateThread), freed when it ends */
+    void *tls[TLS_SLOTS];
+    struct teb teb __attribute__((aligned(16)));
+};
+extern struct thread threads[MAX_THREADS];
+static inline struct thread *k32_self(void)
+{
+    struct thread *t;
+    __asm__ volatile("movl %%fs:0x104, %0" : "=r"(t));
+    return t;
+}
+#define cur (k32_self()->proc)
+#define last_error (k32_self()->last_error)
 #define SETERR(e) (last_error = (e))
+struct thread *thread_new(struct proc *p);  /* with its TEB and selector, not started */
+void thread_reap(void);
+void thread_kill_others(struct proc *p, u32 code);  /* all of p's threads but the running one */
+u32 k32_vcall(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, u32 *esi, u32 *edi);
+int k32_have_vendor(void);
 void proc_init(void);
 struct proc *proc_spawn(const char *path, const char *cmdline);   /* NULL: error set */
 void proc_exit(u32 code) __attribute__((noreturn));
@@ -136,9 +167,17 @@ void *shared_alloc(u32 size, u32 *handle);
 u32 k32_ms(void);                   /* milliseconds since boot (kernel clock) */
 u64 k32_counts(void);               /* PIT counts since boot */
 void k32_yield(void);
+void proc_reap(void);
 #define HEAP_SHARED_ 0x04000000u    /* HEAP_SHARED of Windows 9x */
 
 /* handles (api.c) */
+enum { H_FREE, H_FILE, H_FIND, H_PROC, H_CON, H_THREAD, H_EVENT, H_MUTEX, H_SEM };
+HANDLE h_new(u8 type, u16 ref);
+int h_ref(HANDLE h, u8 type);               /* its reference, or -1 */
+HANDLE h_dup(HANDLE h, struct proc *owner);
+struct proc *proc_of(HANDLE h);             /* a Win32 child's process handle */
+void obj_addref(u8 type, u16 ref);          /* thread.c: threads and sync objects */
+void obj_release(u8 type, u16 ref);
 void k32_init_api(void);
 void api_proc_end(struct proc *p);  /* its handles and memory regions */
 
@@ -157,5 +196,4 @@ void con_exit(void);
 void k32_exit_to_dos(u32 code) __attribute__((noreturn));
 u32 k32_call_on_stack(u32 fn, u32 sp);
 u32 k32_run_exe(struct module *m);      /* api.c: TEB, stack, entry point */
-void k32_switch(u32 *save_esp, u32 esp, u32 as);    /* proc.c */
 #endif

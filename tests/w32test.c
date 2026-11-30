@@ -1,6 +1,7 @@
 /* W32TEST.EXE - a Win32 console program for win98rw's KERNEL32.DLL:
  * console output, command line, heap, VirtualAlloc, files, modules and
- * GetProcAddress, environment, version, time. Built with -nostdlib so it
+ * GetProcAddress, environment, version, time, processes, threads and
+ * synchronisation. Built with -nostdlib so it
  * imports only KERNEL32. Prints "W32TEST: PASS"; the exit code is the
  * number of the failed check, 0 = pass. With /T the output also goes to
  * the QEMU debug console (port E9h).
@@ -31,6 +32,153 @@ static void fail(int n, const char *what)
     say(what);
     say("\r\n");
     ExitProcess((UINT)n);
+}
+
+/* ------------------------------------------------------------ threads */
+
+static DWORD tls_slot;
+static volatile LONG counter, spins, stop;
+static HANDLE ev_go, ev_done, mtx;
+static CRITICAL_SECTION cs;
+
+static DWORD WINAPI th_basic(LPVOID p)
+{
+    if (TlsGetValue(tls_slot) != NULL)
+        return 1;                   /* a new thread's slots start empty */
+    TlsSetValue(tls_slot, (LPVOID)0x5678);
+    Sleep(1);
+    if (TlsGetValue(tls_slot) != (LPVOID)0x5678)
+        return 2;
+    return (DWORD)p + 1;
+}
+
+static DWORD WINAPI th_event(LPVOID p)
+{
+    if (WaitForSingleObject(ev_go, 5000) != WAIT_OBJECT_0)
+        return 1;
+    SetEvent(ev_done);
+    return 0;
+}
+
+static DWORD WINAPI th_locked(LPVOID p)
+{
+    for (int i = 0; i < 200; i++) {
+        if (p) {
+            WaitForSingleObject(mtx, INFINITE);
+        } else
+            EnterCriticalSection(&cs);
+        LONG v = counter;
+        if (!(i & 7))
+            Sleep(0);               /* another thread runs while we hold it */
+        counter = v + 1;
+        if (p)
+            ReleaseMutex(mtx);
+        else
+            LeaveCriticalSection(&cs);
+    }
+    return 0;
+}
+
+static DWORD WINAPI th_busy(LPVOID p)
+{
+    while (!stop)                   /* no calls: only the timer takes the CPU */
+        spins++;
+    return 5;
+}
+
+static DWORD WINAPI th_exit(LPVOID p)
+{
+    ExitThread(7);
+    return 0;
+}
+
+static void threads_test(void)
+{
+    DWORD id = 0, code = 0;
+    tls_slot = TlsAlloc();
+    TlsSetValue(tls_slot, (LPVOID)0x1111);
+    HANDLE h = CreateThread(NULL, 0, th_basic, (LPVOID)40, 0, &id);
+    if (!h || !id || id == GetCurrentThreadId())
+        fail(29, "CreateThread");
+    if (WaitForSingleObject(h, 5000) != WAIT_OBJECT_0 || !GetExitCodeThread(h, &code) || code != 41)
+        fail(30, "a thread's exit code (1, 2: its TLS)");
+    if (TlsGetValue(tls_slot) != (LPVOID)0x1111)
+        fail(31, "TLS of another thread");
+    CloseHandle(h);
+
+    /* events: the thread waits for one and sets another */
+    ev_go = CreateEventA(NULL, FALSE, FALSE, NULL);
+    ev_done = CreateEventA(NULL, TRUE, FALSE, NULL);
+    h = CreateThread(NULL, 0, th_event, NULL, 0, NULL);
+    if (WaitForSingleObject(ev_done, 20) != WAIT_TIMEOUT)
+        fail(32, "an event that is not set");
+    SetEvent(ev_go);
+    if (WaitForSingleObject(ev_done, 5000) != WAIT_OBJECT_0 || WaitForSingleObject(ev_done, 0) != WAIT_OBJECT_0)
+        fail(33, "SetEvent");
+    if (WaitForSingleObject(ev_go, 0) != WAIT_TIMEOUT)
+        fail(34, "an auto-reset event stays set");
+    WaitForSingleObject(h, INFINITE);
+    CloseHandle(h);
+    CloseHandle(ev_go);
+    CloseHandle(ev_done);
+
+    /* a mutex and a critical section: two threads count together */
+    mtx = CreateMutexA(NULL, FALSE, NULL);
+    InitializeCriticalSection(&cs);
+    for (int m = 0; m < 2; m++) {
+        counter = 0;
+        HANDLE t[2];
+        for (int i = 0; i < 2; i++)
+            t[i] = CreateThread(NULL, 0, th_locked, (LPVOID)m, 0, NULL);
+        if (WaitForMultipleObjects(2, t, TRUE, 10000) > WAIT_OBJECT_0 + 1 || counter != 400)
+            fail(35 + m, m ? "mutex" : "critical section");
+        CloseHandle(t[0]);
+        CloseHandle(t[1]);
+    }
+    DeleteCriticalSection(&cs);
+    CloseHandle(mtx);
+
+    /* a semaphore counts */
+    HANDLE sem = CreateSemaphoreA(NULL, 0, 2, NULL);
+    LONG prev = -1;
+    if (!ReleaseSemaphore(sem, 2, &prev) || prev != 0 || ReleaseSemaphore(sem, 1, NULL) ||
+        WaitForSingleObject(sem, 0) != WAIT_OBJECT_0 || WaitForSingleObject(sem, 0) != WAIT_OBJECT_0 ||
+        WaitForSingleObject(sem, 0) != WAIT_TIMEOUT)
+        fail(37, "semaphore");
+    CloseHandle(sem);
+
+    /* a thread that never calls anything gives the CPU back on the timer */
+    h = CreateThread(NULL, 0, th_busy, NULL, 0, NULL);
+    Sleep(60);
+    stop = 1;
+    if (!spins || WaitForSingleObject(h, 5000) != WAIT_OBJECT_0 || !GetExitCodeThread(h, &code) || code != 5)
+        fail(38, "preemption of a busy thread");
+    CloseHandle(h);
+
+    /* CREATE_SUSPENDED, ResumeThread, ExitThread */
+    spins = 0;
+    stop = 0;
+    h = CreateThread(NULL, 0, th_busy, NULL, CREATE_SUSPENDED, NULL);
+    Sleep(30);
+    if (spins)
+        fail(39, "a suspended thread ran");
+    ResumeThread(h);
+    Sleep(30);
+    stop = 1;
+    WaitForSingleObject(h, INFINITE);
+    CloseHandle(h);
+    h = CreateThread(NULL, 0, th_exit, NULL, 0, NULL);
+    HANDLE two[2] = { h, CreateEventA(NULL, TRUE, FALSE, NULL) };
+    if (!spins || WaitForMultipleObjects(2, two, FALSE, 5000) != WAIT_OBJECT_0 ||
+        !GetExitCodeThread(h, &code) || code != 7)
+        fail(40, "ResumeThread, ExitThread");
+    CloseHandle(two[0]);
+    CloseHandle(two[1]);
+
+    LONG v = 5;
+    if (InterlockedIncrement(&v) != 6 || InterlockedExchange(&v, 9) != 6 ||
+        InterlockedCompareExchange(&v, 3, 9) != 9 || v != 3 || InterlockedExchangeAdd(&v, 4) != 3 || v != 7)
+        fail(41, "Interlocked calls");
 }
 
 void __stdcall start(void)
@@ -175,6 +323,8 @@ void __stdcall start(void)
     }
     if (marker != 77)
         fail(28, "a child changed our memory");
+
+    threads_test();
 
     say("W32TEST: PASS\r\n");
     ExitProcess(0);
