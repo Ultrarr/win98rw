@@ -436,6 +436,24 @@ static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_NCCREATE:
         w->ctl = mem_alloc(sizeof(struct stat));
         break;
+    case WM_CREATE: {
+        /* an icon or bitmap named by the window text, from the creating module */
+        const CREATESTRUCTA *cs = (const CREATESTRUCTA *)lp;
+        int t = (int)(w->style & SS_TYPEMASK);
+        LPCSTR name = cs->lpszName;
+        if ((t == SS_ICON || t == SS_BITMAP) && name && (IS_INTRESOURCE(name) || *name)) {
+            HINSTANCE inst = cs->hInstance;
+            if (t == SS_ICON) {
+                s->image = LoadIconA(inst, name);
+                if (!s->image && IS_INTRESOURCE(name))
+                    s->image = LoadIconA(NULL, name);
+                if (s->image && !(w->style & SS_REALSIZEIMAGE))
+                    SetWindowPos(h, NULL, 0, 0, 32, 32, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            } else
+                s->image = LoadBitmapA(inst, name);
+        }
+        return 0;
+    }
     case WM_NCDESTROY:
         mem_free(w->ctl);
         w->ctl = NULL;
@@ -464,9 +482,22 @@ static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         case SS_ETCHEDHORZ: r.bottom = r.top + 2; draw_edge(dc, &r, EDGE_ETCHED, BF_TOP | BF_BOTTOM); break;
         case SS_ETCHEDVERT: r.right = r.left + 2; draw_edge(dc, &r, EDGE_ETCHED, BF_LEFT | BF_RIGHT); break;
         case SS_ETCHEDFRAME: draw_edge(dc, &r, EDGE_ETCHED, BF_RECT); break;
-        case SS_ICON: case SS_BITMAP: case SS_ENHMETAFILE:
+        case SS_ICON: case SS_BITMAP: case SS_ENHMETAFILE: {
             FillRect(dc, &r, ctl_color(w, dc, WM_CTLCOLORSTATIC));
+            BITMAP bm;
+            if (t == SS_ICON && s->image)
+                DrawIconEx(dc, 0, 0, s->image, 0, 0, 0, NULL, DI_NORMAL | DI_DEFAULTSIZE);
+            else if (t == SS_BITMAP && s->image && GetObjectA(s->image, sizeof bm, &bm)) {
+                HDC m = CreateCompatibleDC(dc);
+                HGDIOBJ o = SelectObject(m, s->image);
+                int x = (w->style & SS_CENTERIMAGE) ? (r.right - bm.bmWidth) / 2 : 0;
+                int y = (w->style & SS_CENTERIMAGE) ? (r.bottom - bm.bmHeight) / 2 : 0;
+                BitBlt(dc, x, y, bm.bmWidth, bm.bmHeight, m, 0, 0, SRCCOPY);
+                SelectObject(m, o);
+                DeleteDC(m);
+            }
             break;
+        }
         case SS_OWNERDRAW: {
             DRAWITEMSTRUCT di = { ODT_STATIC, (UINT)(u32)w->menu, 0, ODA_DRAWENTIRE, 0, h, dc, r, 0 };
             if (w->parent != desktop)
@@ -533,9 +564,6 @@ static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
  * The dialog class keeps its DLGPROC, result and default button in the
  * window's extra bytes, after DWL_MSGRESULT, DWL_DLGPROC and DWL_USER. */
 
-#define DWL_RESULT_ 12
-#define DWL_ENDED_ 16
-#define DWL_DEFID_ 20
 
 EXPORT LRESULT WINAPI DefDlgProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
@@ -768,7 +796,7 @@ EXPORT BOOL WINAPI IsDialogMessageA(HWND dlg, MSG *msg)
 }
 
 /* a modal loop for a dialog: the owner is disabled until EndDialog */
-static INT_PTR modal_loop(HWND dlg, HWND owner)
+INT_PTR modal_loop(HWND dlg, HWND owner)
 {
     int re_enable = owner && IsWindowEnabled(owner);
     if (re_enable)
@@ -911,8 +939,12 @@ EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT ty
     ReleaseDC(NULL, dc);
     int bw = 75, bh = 23, gap = 6;
     int buttons_w = b.n * bw + (b.n - 1) * gap;
-    int cw = imax(tr.right - tr.left, buttons_w) + 2 * 12;
-    int ch = (tr.bottom - tr.top) + 12 + 12 + bh + 12;
+    static const LPCSTR icon_ids[4] = { IDI_HAND, IDI_QUESTION, IDI_EXCLAMATION, IDI_ASTERISK };
+    UINT ik = (type & MB_ICONMASK) >> 4;
+    int iw = ik >= 1 && ik <= 4 ? 32 + 12 : 0;      /* the icon and its gap */
+    int th = imax(tr.bottom - tr.top, iw ? 32 : 0);
+    int cw = imax(iw + tr.right - tr.left, buttons_w) + 2 * 12;
+    int ch = th + 12 + 12 + bh + 12;
     RECT wr;
     rc_set(&wr, 0, 0, cw, ch);
     DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_DLGFRAME;
@@ -926,8 +958,13 @@ EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT ty
         return 0;
     SetWindowLongA(dlg, DWL_DLGPROC, (LONG)mbox_proc);
     SetWindowLongA(dlg, DWL_USER, (LONG)&b);
+    if (iw) {
+        HWND ic = CreateWindowExA(0, "Static", "", WS_CHILD | WS_VISIBLE | SS_ICON, 12, 12, 32, 32, dlg, (HMENU)20, NULL, NULL);
+        SendMessageA(ic, STM_SETICON, (WPARAM)LoadIconA(NULL, icon_ids[ik - 1]), 0);
+    }
     CreateWindowExA(0, "Static", b.text, WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX,
-                    12, 12, tr.right - tr.left, tr.bottom - tr.top, dlg, (HMENU)0xFFFF, NULL, NULL);
+                    12 + iw, 12 + (th - (tr.bottom - tr.top)) / 2, tr.right - tr.left, tr.bottom - tr.top, dlg,
+                    (HMENU)0xFFFF, NULL, NULL);
     int x = (cw - buttons_w) / 2, y = ch - 12 - bh;
     HWND defb = NULL;
     for (int i = 0; i < b.n; i++) {

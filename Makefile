@@ -69,6 +69,7 @@ $(B)/W98RW.SYS: $(B)/kernel.elf
 	$(OBJCOPY) -O binary $< $@
 
 MINGW ?= i686-w64-mingw32-gcc
+WINDRES ?= $(patsubst %gcc,%windres,$(MINGW))
 $(B)/W32PROBE.EXE: tools/w32probe/w32probe.c
 	@mkdir -p $(B)
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
@@ -174,11 +175,16 @@ $(B)/SHELL.EXE: shell/shell.c
 		-Wl,--disable-dynamicbase -Wl,--no-insert-timestamp -o $@ $< -lkernel32 -luser32 -lgdi32
 	cp shell/SHELL.INI $(B)/SHELL.INI
 
-$(B)/GUITEST.EXE: tests/guitest.c
+$(B)/guitest.res.o: tests/guitest.rc tools/mkres.py
+	@mkdir -p $(B)
+	python3 tools/mkres.py $(B)/guitest.ico $(B)/guitest.bmp
+	$(WINDRES) -I $(B) -o $@ $<
+
+$(B)/GUITEST.EXE: tests/guitest.c $(B)/guitest.res.o
 	@mkdir -p $(B)
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
-		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lgdi32 -lkernel32
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $^ -luser32 -lgdi32 -lkernel32
 
 $(B)/freedos/boot.img:
 	bash scripts/freedos.sh

@@ -371,6 +371,17 @@ static void mouse_init(void)
     memset(&r, 0, sizeof r); r.eax = 4; r.ecx = (u32)mouse_x; r.edx = (u32)mouse_y; bios(0x33, &r);
 }
 
+/* after a DOS program ran: it may have reset the driver's ranges */
+void mouse_restore(void)
+{
+    if (!mouse_inited || !mouse_ok)
+        return;
+    struct rm r = { 0 };
+    r.eax = 7; r.ecx = 0; r.edx = (u32)(scr_w - 1); bios(0x33, &r);
+    memset(&r, 0, sizeof r); r.eax = 8; r.ecx = 0; r.edx = (u32)(scr_h - 1); bios(0x33, &r);
+    memset(&r, 0, sizeof r); r.eax = 4; r.ecx = (u32)mouse_x; r.edx = (u32)mouse_y; bios(0x33, &r);
+}
+
 static int mouse_read(int *x, int *y)
 {
     struct rm r = { 0 };

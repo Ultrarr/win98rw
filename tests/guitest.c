@@ -235,6 +235,45 @@ static void CALLBACK press_n(HWND h, UINT m, UINT_PTR id, DWORD t)
     mb_fallback = SetTimer(NULL, 0, 1000, press_enter);
 }
 
+/* the template dialog: checks itself in WM_INITDIALOG, then OK ends it */
+static int dlg_init, dlg_bad;
+static INT_PTR CALLBACK tmpl_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_INITDIALOG) {
+        char t[32];
+        RECT r;
+        dlg_init++;
+        if (lp != 42) dlg_bad |= 1;
+        if (!GetWindowTextA(h, t, sizeof t) || !same(t, "Template dialog")) dlg_bad |= 2;
+        /* 80x12 dialog units are 160x24 pixels with the 8x16 font */
+        GetWindowRect(GetDlgItem(h, 12), &r);
+        if (r.right - r.left != 160 || r.bottom - r.top != 24) dlg_bad |= 4;
+        GetClientRect(h, &r);
+        if (r.right != 320 || r.bottom != 160) dlg_bad |= 8;
+        if (!GetDlgItemTextA(h, 11, t, sizeof t) || !same(t, "&Name:")) dlg_bad |= 16;
+        if (LOWORD(SendMessageA(h, DM_GETDEFID, 0, 0)) != IDOK) dlg_bad |= 32;
+        HWND ic = GetWindow(GetDlgItem(h, 11), GW_HWNDPREV);
+        if (!ic || !SendMessageA(ic, STM_GETICON, 0, 0)) dlg_bad |= 64;
+        if (!(GetWindowLongA(h, GWL_EXSTYLE) & WS_EX_DLGMODALFRAME)) dlg_bad |= 128;
+        SetDlgItemTextA(h, 12, "typed");
+        CheckDlgButton(h, 13, BST_CHECKED);
+        PostMessageA(h, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED), 0);
+        return TRUE;
+    }
+    if (m == WM_COMMAND && LOWORD(wp) == IDOK) {
+        char t[32];
+        GetDlgItemTextA(h, 12, t, sizeof t);
+        EndDialog(h, same(t, "typed") && IsDlgButtonChecked(h, 13) ? 77 : 1);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static INT_PTR CALLBACK modeless_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    return m == WM_INITDIALOG;
+}
+
 void __stdcall start(void)
 {
     note("Win32 GUI program running");
@@ -438,7 +477,7 @@ void __stdcall start(void)
     if (!IsWindowEnabled(w) || GetActiveWindow() != w)
         fail(39, "owner after MessageBox");
     SetTimer(NULL, 0, 100, press_n);
-    r = MessageBoxA(w, "Are the buttons drawn?", "GUITEST", MB_YESNO);
+    r = MessageBoxA(w, "Are the buttons drawn?", "GUITEST", MB_YESNO | MB_ICONQUESTION);
     KillTimer(NULL, mb_fallback);
     if (r != IDNO)
         fail(52, "MessageBox mnemonic");
@@ -492,6 +531,61 @@ void __stdcall start(void)
     DestroyMenu(lm);
     if (GetMenuItemCount(GetSystemMenu(w, FALSE)) != 7)
         fail(50, "GetSystemMenu");
+    pump();
+
+    /* resources: strings, an icon, a bitmap, dialogs from templates */
+    if (LoadStringA(inst, 100, tx, sizeof tx) != 15 || !same(tx, "Hello resources") ||
+        LoadStringA(inst, 117, tx, sizeof tx) != 12 || !same(tx, "Second block") ||
+        LoadStringA(inst, 101, tx, sizeof tx) != 0 || LoadStringA(inst, 100, tx, 6) != 5 || !same(tx, "Hello"))
+        fail(54, "LoadStringA");
+    const WCHAR *ws = NULL;
+    if (LoadStringW(inst, 117, (LPWSTR)&ws, 0) != 12 || !ws || ws[0] != 'S')
+        fail(55, "LoadStringW");
+    HICON icon = LoadIconA(inst, MAKEINTRESOURCEA(1));
+    ICONINFO ii;
+    BITMAP rbm;
+    if (!icon || LoadIconA(inst, MAKEINTRESOURCEA(1)) != icon || !GetIconInfo(icon, &ii) ||
+        !GetObjectA(ii.hbmColor, sizeof rbm, &rbm) || rbm.bmWidth != 32 || rbm.bmHeight != 32)
+        fail(56, "LoadIconA");
+    DeleteObject(ii.hbmColor);
+    DeleteObject(ii.hbmMask);
+    HBITMAP bmp = LoadBitmapA(inst, MAKEINTRESOURCEA(2));
+    if (!bmp || !GetObjectA(bmp, sizeof rbm, &rbm) || rbm.bmWidth != 16 || rbm.bmHeight != 16)
+        fail(57, "LoadBitmapA");
+    {
+        /* on a white area: the icon's corner stays white, its body is red, the
+         * middle blue; the bitmap is green with a yellow top-left quarter */
+        HDC dc = GetDC(w);
+        RECT wr = { 0, 0, 100, 50 };
+        FillRect(dc, &wr, GetSysColorBrush(COLOR_BTNFACE));
+        DrawIcon(dc, 0, 0, icon);
+        HDC m = CreateCompatibleDC(dc);
+        HGDIOBJ o = SelectObject(m, bmp);
+        BitBlt(dc, 40, 0, 16, 16, m, 0, 0, SRCCOPY);
+        SelectObject(m, o);
+        DeleteDC(m);
+        DrawIcon(dc, 60, 0, LoadIconA(NULL, IDI_HAND));
+        check_pixel(58, dc, 2, 2, RGB(192, 192, 192), "icon mask");
+        check_pixel(58, dc, 10, 10, RGB(255, 0, 0), "icon colour");
+        check_pixel(58, dc, 15, 15, RGB(0, 0, 255), "icon colour");
+        check_pixel(59, dc, 42, 2, RGB(255, 255, 0), "bitmap");
+        check_pixel(59, dc, 52, 12, RGB(0, 128, 0), "bitmap");
+        check_pixel(60, dc, 60 + 6, 16, RGB(255, 0, 0), "IDI_HAND");
+        ReleaseDC(w, dc);
+    }
+    DeleteObject(bmp);
+    INT_PTR dr = DialogBoxParamA(inst, MAKEINTRESOURCEA(3), w, tmpl_proc, 42);
+    if (dr != 77 || dlg_init != 1 || dlg_bad) {
+        char why[80];
+        wsprintfA(why, "DialogBoxParamA: %d, init %d, bad %x", (int)dr, dlg_init, dlg_bad);
+        fail(61, why);
+    }
+    HWND ml = CreateDialogParamA(inst, MAKEINTRESOURCEA(4), w, modeless_proc, 0);
+    if (!ml || IsWindowVisible(ml) || !GetDlgItem(ml, 21) || !GetDlgItem(ml, 22) || GetParent(GetDlgItem(ml, 22)) != ml)
+        fail(62, "CreateDialogParamA (DIALOGEX)");
+    DestroyWindow(ml);
+    if (DialogBoxParamA(inst, MAKEINTRESOURCEA(99), w, tmpl_proc, 0) != -1)
+        fail(63, "a missing dialog");
     pump();
 
     /* the end: destroy and quit */

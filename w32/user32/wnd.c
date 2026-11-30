@@ -1934,5 +1934,6 @@ EXPORT void WINAPI W98RW_UserScreenRestored(void)
     void (WINAPI *restore)(void) = (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiRestoreMode");
     if (restore)
         restore();
+    mouse_restore();
     RedrawWindow(desktop->h, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
 }
