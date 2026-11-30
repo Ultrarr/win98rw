@@ -1,0 +1,451 @@
+/* DDRAW.DLL for win98rw: the HEL, our software driver behind the DDHAL
+ * interface (ddrawi.h). It sets modes and flips through GDI32's display
+ * driver part (w32/lib/w98disp.h), keeps a heap of the card's memory after
+ * the visible page for back buffers and video memory surfaces, and blits
+ * with blt.c on the frame buffer and in system memory.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "dd.h"
+
+struct dd_driver hel;
+DDRAWI_DIRECTDRAW_GBL dd_gbl;
+struct w98rw_disp disp;
+DWORD mode_gen = 1;
+int disp_owned;
+
+static W98RW_DISPMODES disp_modes;
+static W98RW_DISPINFO disp_info;
+static W98RW_DISPSETMODE disp_setmode;
+static W98RW_DISPSETSTART disp_setstart;
+static W98RW_DISPSETPALETTE disp_setpal;
+
+#define MAX_MODES 96
+static struct w98rw_mode modes[MAX_MODES];
+static DDHALMODEINFO mode_info[MAX_MODES];
+static int nmodes;
+static VIDMEM heap_desc;
+
+/* ------------------------------------------------- the video memory heap */
+
+/* blocks after the visible page, first fit; offsets from disp.fb */
+#define MAX_BLOCKS 64
+static struct { DWORD off, size; int used; } blocks[MAX_BLOCKS];
+static int nblocks;
+static DWORD heap_start, heap_end;
+
+static void heap_reset(void)
+{
+    heap_start = ((DWORD)(disp.pitch * disp.h) + 4095) & ~4095u;
+    heap_end = disp.vram_size > heap_start ? disp.vram_size : heap_start;
+    nblocks = 1;
+    blocks[0].off = heap_start;
+    blocks[0].size = heap_end - heap_start;
+    blocks[0].used = 0;
+    heap_desc.dwFlags = VIDMEM_ISLINEAR;
+    heap_desc.fpStart = (FLATPTR)(disp.fb + heap_start);
+    heap_desc.fpEnd = (FLATPTR)(disp.fb + heap_end - 1);
+    dd_gbl.vmiData.dwNumHeaps = heap_end > heap_start ? 1 : 0;
+    dd_gbl.vmiData.pvmList = &heap_desc;
+}
+
+DWORD vram_alloc(DWORD size)
+{
+    size = (size + 63) & ~63u;
+    for (int i = 0; i < nblocks; i++) {
+        if (blocks[i].used || blocks[i].size < size)
+            continue;
+        if (blocks[i].size > size && nblocks < MAX_BLOCKS) {
+            for (int j = nblocks; j > i + 1; j--)
+                blocks[j] = blocks[j - 1];
+            nblocks++;
+            blocks[i + 1].off = blocks[i].off + size;
+            blocks[i + 1].size = blocks[i].size - size;
+            blocks[i + 1].used = 0;
+            blocks[i].size = size;
+        }
+        blocks[i].used = 1;
+        return blocks[i].off;
+    }
+    return 0;
+}
+
+void vram_free(DWORD off)
+{
+    for (int i = 0; i < nblocks; i++) {
+        if (blocks[i].off != off || !blocks[i].used)
+            continue;
+        blocks[i].used = 0;
+        if (i + 1 < nblocks && !blocks[i + 1].used) {          /* merge with the next */
+            blocks[i].size += blocks[i + 1].size;
+            for (int j = i + 1; j + 1 < nblocks; j++)
+                blocks[j] = blocks[j + 1];
+            nblocks--;
+        }
+        if (i > 0 && !blocks[i - 1].used) {                     /* and the previous */
+            blocks[i - 1].size += blocks[i].size;
+            for (int j = i; j + 1 < nblocks; j++)
+                blocks[j] = blocks[j + 1];
+            nblocks--;
+        }
+        return;
+    }
+}
+
+DWORD vram_free_bytes(void)
+{
+    DWORD n = 0;
+    for (int i = 0; i < nblocks; i++)
+        if (!blocks[i].used)
+            n += blocks[i].size;
+    return n;
+}
+
+DWORD vram_total(void) { return disp.vram_size; }
+
+/* ------------------------------------------------------ vertical blank */
+
+static inline BYTE in3da(void)
+{
+    BYTE v;
+    __asm__ volatile("inb %w1, %0" : "=a"(v) : "d"(0x3DA));
+    return v;
+}
+
+int hel_in_vblank(void) { return (in3da() & 8) != 0; }
+
+/* the VGA status register: bit 3 is the vertical retrace. Bounded, for
+ * cards that do not show it. */
+void hel_vblank(int end)
+{
+    int n = 200000;
+    if (end) {
+        while (!(in3da() & 8) && --n) ;
+        while ((in3da() & 8) && --n) ;
+    } else {
+        while ((in3da() & 8) && --n) ;
+        while (!(in3da() & 8) && --n) ;
+    }
+}
+
+/* ------------------------------------------------------------- display */
+
+static void fill_vmi(void)
+{
+    VIDMEMINFO *v = &dd_gbl.vmiData;
+    v->fpPrimary = (FLATPTR)disp.fb;
+    v->dwDisplayWidth = (DWORD)disp.w;
+    v->dwDisplayHeight = (DWORD)disp.h;
+    v->lDisplayPitch = disp.pitch;
+    dd_fill_format(&v->ddpfDisplay, disp.bpp, disp.rmask, disp.gmask, disp.bmask);
+    v->dwOffscreenAlign = v->dwTextureAlign = v->dwZBufferAlign = v->dwAlphaAlign = 8;
+    dd_gbl.dwModeIndex = DDUNSUPPORTEDMODE;
+    for (int i = 0; i < nmodes; i++)
+        if (mode_info[i].dwWidth == (DWORD)disp.w && mode_info[i].dwHeight == (DWORD)disp.h &&
+            mode_info[i].dwBPP == (DWORD)disp.bpp && (disp.bpp == 8 || mode_info[i].dwRBitMask == disp.rmask))
+            dd_gbl.dwModeIndex = (DWORD)i;
+    heap_reset();
+}
+
+void hel_set_palette(int first, int n, const PALETTEENTRY *e)
+{
+    if (disp_setpal)
+        disp_setpal(first, n, e);
+}
+
+static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
+{
+    if (d->dwModeIndex == HEL_MODE_DESKTOP) {
+        if (disp_owned) {
+            disp_setmode(NULL, NULL);
+            disp_owned = 0;
+            void (WINAPI *dc)(int, int, int) =
+                (void *)GetProcAddress(GetModuleHandleA("USER32.DLL"), "W98RW_UserDisplayChange");
+            void (WINAPI *restored)(void) =
+                (void *)GetProcAddress(GetModuleHandleA("USER32.DLL"), "W98RW_UserScreenRestored");
+            if (dc) dc(0, 0, 0);
+            if (restored) restored();
+            disp_info(&disp);
+            mode_gen++;
+            fill_vmi();
+        }
+        d->ddRVal = DD_OK;
+        return DDHAL_DRIVER_HANDLED;
+    }
+    if (d->dwModeIndex >= (DWORD)nmodes || !disp_setmode(&modes[d->dwModeIndex], &disp)) {
+        d->ddRVal = DDERR_UNSUPPORTEDMODE;
+        return DDHAL_DRIVER_HANDLED;
+    }
+    disp_owned = 1;
+    mode_gen++;
+    fill_vmi();
+    void (WINAPI *dc)(int, int, int) = (void *)GetProcAddress(GetModuleHandleA("USER32.DLL"), "W98RW_UserDisplayChange");
+    if (dc)
+        dc(disp.w, disp.h, disp.bpp);
+    d->ddRVal = DD_OK;
+    return DDHAL_DRIVER_HANDLED;
+}
+
+static DWORD PASCAL hel_WaitForVerticalBlank(LPDDHAL_WAITFORVERTICALBLANKDATA d)
+{
+    d->ddRVal = DD_OK;
+    switch (d->dwFlags) {
+    case DDWAITVB_I_TESTVB:
+        d->bIsInVB = hel_in_vblank();
+        break;
+    case DDWAITVB_BLOCKBEGIN:
+        hel_vblank(0);
+        break;
+    case DDWAITVB_BLOCKEND:
+        hel_vblank(1);
+        break;
+    default:
+        d->ddRVal = DDERR_UNSUPPORTED;     /* DDWAITVB_BLOCKBEGINEVENT */
+    }
+    return DDHAL_DRIVER_HANDLED;
+}
+
+static DWORD PASCAL hel_GetScanLine(LPDDHAL_GETSCANLINEDATA d)
+{
+    d->ddRVal = hel_in_vblank() ? DDERR_VERTICALBLANKINPROGRESS : DDERR_UNSUPPORTED;
+    return DDHAL_DRIVER_HANDLED;
+}
+
+static DWORD PASCAL hel_CanCreateSurface(LPDDHAL_CANCREATESURFACEDATA d)
+{
+    d->ddRVal = DD_OK;
+    return DDHAL_DRIVER_HANDLED;
+}
+
+static DWORD PASCAL hel_CreateSurface(LPDDHAL_CREATESURFACEDATA d)
+{
+    d->ddRVal = DD_OK;                      /* the front end placed the memory */
+    return DDHAL_DRIVER_HANDLED;
+}
+
+/* ------------------------------------------------------------ surfaces */
+
+static struct surface *of(LPDDRAWI_DDRAWSURFACE_LCL l) { return CONTAINING_RECORD(l, struct surface, lcl); }
+
+static void bs_of(struct bsurf *b, LPDDRAWI_DDRAWSURFACE_LCL l)
+{
+    struct surface *s = of(l);
+    b->bits = (BYTE *)l->lpGbl->fpVidMem;
+    b->pitch = l->lpGbl->lPitch;
+    b->bpp = bytes_pp((int)s->desc.ddpfPixelFormat.dwRGBBitCount);
+    b->vram = s->in_vram;
+}
+
+static DWORD PASCAL hel_DestroySurface(LPDDHAL_DESTROYSURFACEDATA d)
+{
+    d->ddRVal = DD_OK;
+    return DDHAL_DRIVER_HANDLED;
+}
+
+static DWORD PASCAL hel_Lock(LPDDHAL_LOCKDATA d)
+{
+    LPDDRAWI_DDRAWSURFACE_GBL g = d->lpDDSurface->lpGbl;
+    BYTE *p = (BYTE *)g->fpVidMem;
+    if (d->bHasRect) {
+        int b = bytes_pp((int)of(d->lpDDSurface)->desc.ddpfPixelFormat.dwRGBBitCount);
+        p += d->rArea.top * g->lPitch + d->rArea.left * b;
+    }
+    d->lpSurfData = p;
+    d->ddRVal = DD_OK;
+    return DDHAL_DRIVER_HANDLED;
+}
+
+static DWORD PASCAL hel_Unlock(LPDDHAL_UNLOCKDATA d)
+{
+    d->ddRVal = DD_OK;
+    return DDHAL_DRIVER_HANDLED;
+}
+
+static DWORD key_mask(struct surface *s)
+{
+    const DDPIXELFORMAT *f = &s->desc.ddpfPixelFormat;
+    switch (f->dwRGBBitCount) {
+    case 8: return 0xFF;
+    case 16: return 0xFFFF;
+    case 24: return 0xFFFFFF;
+    default: return (f->dwFlags & DDPF_RGB) && f->dwRBitMask ? f->dwRBitMask | f->dwGBitMask | f->dwBBitMask : 0xFFFFFFFF;
+    }
+}
+
+/* one rectangle: rDest and rSrc are inside their surfaces (the front end
+ * clips), the formats match */
+static DWORD PASCAL hel_Blt(LPDDHAL_BLTDATA d)
+{
+    struct bsurf ds, ss;
+    struct surface *dsf = of(d->lpDDDestSurface);
+    bs_of(&ds, d->lpDDDestSurface);
+    RECT dr = { d->rDest.left, d->rDest.top, d->rDest.right, d->rDest.bottom };
+    int dw = dr.right - dr.left, dh = dr.bottom - dr.top;
+    DWORD f = d->dwFlags;
+    d->ddRVal = DD_OK;
+    if (dw <= 0 || dh <= 0)
+        return DDHAL_DRIVER_HANDLED;
+    if (f & DDBLT_COLORFILL) {
+        blt_fill(&ds, dr.left, dr.top, dw, dh, d->bltFX.dwFillColor);
+        return DDHAL_DRIVER_HANDLED;
+    }
+    if (f & DDBLT_DEPTHFILL) {
+        blt_fill(&ds, dr.left, dr.top, dw, dh, d->bltFX.dwFillDepth);
+        return DDHAL_DRIVER_HANDLED;
+    }
+    if ((f & DDBLT_ROP) && d->bltFX.dwROP != SRCCOPY) {
+        if (d->bltFX.dwROP == BLACKNESS)
+            blt_fill(&ds, dr.left, dr.top, dw, dh, 0);
+        else if (d->bltFX.dwROP == WHITENESS)
+            blt_fill(&ds, dr.left, dr.top, dw, dh, dsf->desc.ddpfPixelFormat.dwRGBBitCount == 8 ? 0xFF : key_mask(dsf));
+        else
+            d->ddRVal = DDERR_NORASTEROPHW;
+        return DDHAL_DRIVER_HANDLED;
+    }
+    if (!d->lpDDSrcSurface) {
+        d->ddRVal = DDERR_INVALIDPARAMS;
+        return DDHAL_DRIVER_HANDLED;
+    }
+    struct surface *ssf = of(d->lpDDSrcSurface);
+    bs_of(&ss, d->lpDDSrcSurface);
+    RECT sr = { d->rSrc.left, d->rSrc.top, d->rSrc.right, d->rSrc.bottom };
+    int keys = 0;
+    DWORD skey = 0, dkey = 0, mask = key_mask(dsf);
+    if (f & DDBLT_KEYSRCOVERRIDE) { keys |= BLT_SRCKEY; skey = d->bltFX.ddckSrcColorkey.dwColorSpaceLowValue; }
+    else if (f & DDBLT_KEYSRC) { keys |= BLT_SRCKEY; skey = ssf->desc.ddckCKSrcBlt.dwColorSpaceLowValue; }
+    if (f & DDBLT_KEYDESTOVERRIDE) { keys |= BLT_DSTKEY; dkey = d->bltFX.ddckDestColorkey.dwColorSpaceLowValue; }
+    else if (f & DDBLT_KEYDEST) { keys |= BLT_DSTKEY; dkey = dsf->desc.ddckCKDestBlt.dwColorSpaceLowValue; }
+    DWORD fx = (f & DDBLT_DDFX) ? d->bltFX.dwDDFX & (DDBLTFX_MIRRORLEFTRIGHT | DDBLTFX_MIRRORUPDOWN) : 0;
+    int same_size = sr.right - sr.left == dw && sr.bottom - sr.top == dh;
+    if (same_size && !fx && !(ds.bits == ss.bits && keys)) {
+        if (!keys)
+            blt_copy(&ds, dr.left, dr.top, &ss, sr.left, sr.top, dw, dh);
+        else if (keys == BLT_SRCKEY)
+            blt_srckey(&ds, dr.left, dr.top, &ss, sr.left, sr.top, dw, dh, skey, mask);
+        else if (keys == BLT_DSTKEY)
+            blt_dstkey(&ds, dr.left, dr.top, &ss, sr.left, sr.top, dw, dh, dkey, mask);
+        else
+            blt_general(&ds, &dr, &ss, &sr, 0, keys, skey, dkey, mask);
+    } else
+        blt_general(&ds, &dr, &ss, &sr, fx, keys, skey, dkey, mask);
+    return DDHAL_DRIVER_HANDLED;
+}
+
+/* lpSurfTarg's memory is shown from now on: move the display start there.
+ * DDFLIP_NOVSYNC shows it at once, otherwise at the next vertical blank. */
+static DWORD PASCAL hel_Flip(LPDDHAL_FLIPDATA d)
+{
+    BYTE *p = (BYTE *)d->lpSurfTarg->lpGbl->fpVidMem;
+    d->ddRVal = DD_OK;
+    if (!(disp.flags & W98RW_DISP_PAN) || p < disp.fb || p >= disp.fb + disp.vram_size) {
+        d->ddRVal = DDERR_UNSUPPORTED;      /* the front end copies instead */
+        return DDHAL_DRIVER_HANDLED;
+    }
+    if (!(d->dwFlags & DDFLIP_NOVSYNC))
+        hel_vblank(0);
+    if (!disp_setstart((DWORD)(p - disp.fb))) {
+        disp.flags &= ~W98RW_DISP_PAN;
+        d->ddRVal = DDERR_UNSUPPORTED;
+    }
+    return DDHAL_DRIVER_HANDLED;
+}
+
+static DWORD PASCAL hel_Status(LPDDHAL_GETBLTSTATUSDATA d)
+{
+    d->ddRVal = DD_OK;                      /* everything is done when the call returns */
+    return DDHAL_DRIVER_HANDLED;
+}
+
+/* --------------------------------------------------------------- setup */
+
+int hel_init(void)
+{
+    if (disp_info)
+        return 1;
+    HMODULE g = GetModuleHandleA("GDI32.DLL");
+    if (!g)
+        g = LoadLibraryA("GDI32.DLL");
+    disp_modes = (W98RW_DISPMODES)(void *)GetProcAddress(g, "W98RW_DispModes");
+    disp_setmode = (W98RW_DISPSETMODE)(void *)GetProcAddress(g, "W98RW_DispSetMode");
+    disp_setstart = (W98RW_DISPSETSTART)(void *)GetProcAddress(g, "W98RW_DispSetStart");
+    disp_setpal = (W98RW_DISPSETPALETTE)(void *)GetProcAddress(g, "W98RW_DispSetPalette");
+    W98RW_DISPINFO info = (W98RW_DISPINFO)(void *)GetProcAddress(g, "W98RW_DispInfo");
+    if (!disp_modes || !disp_setmode || !disp_setstart || !info) {
+        dbgout("ddraw: GDI32 has no display driver interface\n");
+        return 0;
+    }
+    nmodes = disp_modes(modes, MAX_MODES);
+    if (nmodes > MAX_MODES)
+        nmodes = MAX_MODES;
+    for (int i = 0; i < nmodes; i++) {
+        DDHALMODEINFO *m = &mode_info[i];
+        m->dwWidth = modes[i].w; m->dwHeight = modes[i].h; m->lPitch = (LONG)modes[i].pitch;
+        m->dwBPP = modes[i].bpp;
+        m->wFlags = modes[i].bpp == 8 ? DDMODEINFO_PALETTIZED : 0;
+        if (modes[i].flags & W98RW_MODE_13H)
+            m->wFlags |= DDMODEINFO_STANDARDVGA;
+        m->dwRBitMask = modes[i].rmask; m->dwGBitMask = modes[i].gmask; m->dwBBitMask = modes[i].bmask;
+    }
+    dd_gbl.dwNumModes = (DWORD)nmodes;
+    dd_gbl.lpModeInfo = mode_info;
+    info(&disp);
+    disp_info = info;
+    dd_gbl.fpPrimaryOrig = (FLATPTR)disp.fb;
+    fill_vmi();
+
+    hel.name = "HEL";
+    DDCORECAPS *c = &hel.caps;
+    c->dwSize = sizeof *c;
+    c->dwCaps = DDCAPS_BLT | DDCAPS_BLTCOLORFILL | DDCAPS_BLTSTRETCH | DDCAPS_COLORKEY | DDCAPS_PALETTE |
+                DDCAPS_CANBLTSYSMEM | DDCAPS_BLTDEPTHFILL | DDCAPS_CANCLIP | DDCAPS_CANCLIPSTRETCHED;
+    c->dwCaps2 = DDCAPS2_CANRENDERWINDOWED | DDCAPS2_WIDESURFACES | DDCAPS2_NOPAGELOCKREQUIRED;
+    c->dwCKeyCaps = DDCKEYCAPS_SRCBLT | DDCKEYCAPS_DESTBLT;
+    c->dwFXCaps = DDFXCAPS_BLTMIRRORLEFTRIGHT | DDFXCAPS_BLTMIRRORUPDOWN | DDFXCAPS_BLTSTRETCHX |
+                  DDFXCAPS_BLTSTRETCHY | DDFXCAPS_BLTSHRINKX | DDFXCAPS_BLTSHRINKY;
+    c->dwPalCaps = DDPCAPS_8BIT | DDPCAPS_PRIMARYSURFACE;
+    c->dwRops[SRCCOPY >> 21] |= 1u << ((SRCCOPY >> 16) & 31);
+    c->dwRops[BLACKNESS >> 21] |= 1u << ((BLACKNESS >> 16) & 31);
+    c->dwRops[WHITENESS >> 21] |= 1u << ((WHITENESS >> 16) & 31);
+    c->ddsCaps.dwCaps = DDSCAPS_BACKBUFFER | DDSCAPS_COMPLEX | DDSCAPS_FLIP | DDSCAPS_FRONTBUFFER |
+                        DDSCAPS_OFFSCREENPLAIN | DDSCAPS_PALETTE | DDSCAPS_PRIMARYSURFACE |
+                        DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM | DDSCAPS_ZBUFFER |
+                        DDSCAPS_VISIBLE;
+    c->dwSVBCaps = c->dwCaps; c->dwSVBCKeyCaps = c->dwCKeyCaps; c->dwSVBFXCaps = c->dwFXCaps;
+    memcpy(c->dwSVBRops, c->dwRops, sizeof c->dwRops);
+    c->dwVSBCaps = c->dwCaps; c->dwVSBCKeyCaps = c->dwCKeyCaps; c->dwVSBFXCaps = c->dwFXCaps;
+    memcpy(c->dwVSBRops, c->dwRops, sizeof c->dwRops);
+    c->dwSSBCaps = c->dwCaps; c->dwSSBCKeyCaps = c->dwCKeyCaps; c->dwSSBFXCaps = c->dwFXCaps;
+    memcpy(c->dwSSBRops, c->dwRops, sizeof c->dwRops);
+
+    hel.cb.dwSize = sizeof hel.cb;
+    hel.cb.SetMode = (LPDDHAL_SETMODE)hel_SetMode;
+    hel.cb.WaitForVerticalBlank = hel_WaitForVerticalBlank;
+    hel.cb.CanCreateSurface = hel_CanCreateSurface;
+    hel.cb.CreateSurface = hel_CreateSurface;
+    hel.cb.GetScanLine = hel_GetScanLine;
+    hel.surf.dwSize = sizeof hel.surf;
+    hel.surf.DestroySurface = hel_DestroySurface;
+    hel.surf.Flip = hel_Flip;
+    hel.surf.Lock = hel_Lock;
+    hel.surf.Unlock = hel_Unlock;
+    hel.surf.Blt = hel_Blt;
+    hel.surf.GetBltStatus = hel_Status;
+    hel.surf.GetFlipStatus = (LPDDHALSURFCB_GETFLIPSTATUS)hel_Status;
+    dbgout("ddraw: HEL on %dx%dx%d, %d modes, %u KiB video memory, %s blitters\n",
+           disp.w, disp.h, disp.bpp, nmodes, disp.vram_size >> 10, cpu_name);
+    return 1;
+}
+
+/* the mode list for EnumDisplayModes and SetDisplayMode */
+/* the mode list for EnumDisplayModes and SetDisplayMode; for 16 bits the
+ * 5-6-5 mode, when there is one, comes before 5-5-5 (sorted last) */
+int hel_find_mode(DWORD w, DWORD h, DWORD bpp)
+{
+    int found = -1;
+    for (int i = 0; i < nmodes; i++)
+        if (mode_info[i].dwWidth == w && mode_info[i].dwHeight == h && (!bpp || mode_info[i].dwBPP == bpp))
+            found = i;
+    return found;
+}
+
+int hel_nmodes(void) { return nmodes; }
+const DDHALMODEINFO *hel_mode(int i) { return &mode_info[i]; }
