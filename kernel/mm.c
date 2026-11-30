@@ -178,6 +178,29 @@ u32 mm_map_device(u32 phys, u32 len)
     return lin + off;
 }
 
+/* Address spaces of the DPMI client (dpmi.c): page directory entries
+ * [first, first + n) are saved to save and loaded from load (either may be
+ * NULL: not saved / cleared). */
+void mm_swap_pdes(u32 *save, const u32 *load, u32 first, u32 n)
+{
+    for (u32 i = 0; i < n; i++) {
+        if (save)
+            save[i] = pd[first + i];
+        pd[first + i] = load ? load[i] : 0;
+    }
+    write_cr3(V2P(pd));
+}
+
+/* Frees the page tables a saved set of entries points to. */
+void mm_free_pdes(u32 *pdes, u32 n)
+{
+    for (u32 i = 0; i < n; i++)
+        if (pdes[i] & 1) {
+            frame_free(pdes[i] & ~0xFFFu);
+            pdes[i] = 0;
+        }
+}
+
 /* The page table for 0-4 MiB belongs to the running VM (see vm.c). */
 u32 mm_vm_pt(void) { return pd[0] & ~0xFFFu; }
 

@@ -136,15 +136,29 @@ int snprintf_(char *b, unsigned n, const char *fmt, ...)
     return r;
 }
 
+/* our KERNEL32's shared heap (W98RW_SharedHeap): a system DLL's objects
+ * are seen by every process. Elsewhere: the process heap. */
+static HANDLE heap(void)
+{
+    static HANDLE h;
+    if (!h) {
+        HANDLE (WINAPI *sh)(void) = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_SharedHeap");
+        h = sh ? sh() : NULL;
+        if (!h)
+            h = GetProcessHeap();
+    }
+    return h;
+}
+
 void *mem_alloc(unsigned n)
 {
-    return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n ? n : 1);
+    return HeapAlloc(heap(), HEAP_ZERO_MEMORY, n ? n : 1);
 }
 
 void mem_free(void *p)
 {
     if (p)
-        HeapFree(GetProcessHeap(), 0, p);
+        HeapFree(heap(), 0, p);
 }
 
 void dbgout(const char *fmt, ...)

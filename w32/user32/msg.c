@@ -562,10 +562,20 @@ static void display_poll(void)
         W98RW_UserScreenRestored();
 }
 
+/* other processes run here (our KERNEL32's W98RW_Yield), or the CPU rests */
 static void yield(void)
 {
+    static void (WINAPI *ky)(void);
+    static int looked;
     show_cursor();
-    __asm__ volatile("int $0x2f" :: "a"(0x1680) : "memory", "cc");
+    if (!looked) {
+        ky = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_Yield");
+        looked = 1;
+    }
+    if (ky)
+        ky();
+    else
+        __asm__ volatile("int $0x2f" :: "a"(0x1680) : "memory", "cc");
     display_poll();
 }
 

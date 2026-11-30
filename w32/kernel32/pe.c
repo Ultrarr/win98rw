@@ -9,7 +9,8 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
 
-struct module *modules, *exe_mod, *k32_mod;
+struct module *shared_mods, *k32_mod;
+HANDLE WINAPI W98RW_SharedHeap(void);
 extern IMAGE_DOS_HEADER __ImageBase;
 
 static const char *base_of(const char *p)
@@ -35,10 +36,20 @@ static int name_match(const char *a, const char *b)
     return 0;
 }
 
+struct module *mod_first(void)
+{
+    return cur->mods ? cur->mods : shared_mods;
+}
+
+struct module *mod_next(struct module *m)
+{
+    return m->next ? m->next : m->shared ? NULL : shared_mods;
+}
+
 struct module *mod_by_name(const char *name)
 {
     const char *b = base_of(name);
-    for (struct module *m = modules; m; m = m->next)
+    for (struct module *m = mod_first(); m; m = mod_next(m))
         if (name_match(m->name, b))
             return m;
     return NULL;
@@ -46,7 +57,7 @@ struct module *mod_by_name(const char *name)
 
 struct module *mod_by_base(u32 base)
 {
-    for (struct module *m = modules; m; m = m->next)
+    for (struct module *m = mod_first(); m; m = mod_next(m))
         if (m->base == base)
             return m;
     return NULL;
@@ -272,7 +283,11 @@ static struct module *load_file(const char *path, DWORD *err)
     f_close(h);
     if (base != nt->OptionalHeader.ImageBase)
         relocate(base, nt);
-    struct module *m = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *m);
+    /* a module in the shared arena is one copy for every process: its
+     * struct goes to the shared heap */
+    int shared = base >= SHARED_ARENA;
+    struct module *m = HeapAlloc(shared ? W98RW_SharedHeap() : GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *m);
+    m->shared = shared;
     m->base = base;
     m->size = size;
     m->entry = nt->OptionalHeader.AddressOfEntryPoint ? base + nt->OptionalHeader.AddressOfEntryPoint : 0;
@@ -290,8 +305,13 @@ static struct module *load_file(const char *path, DWORD *err)
     else
         strcpy_(m->path, path);
     m->name = base_of(m->path);
-    m->next = modules;
-    modules = m;
+    if (shared) {
+        m->next = shared_mods;
+        shared_mods = m;
+    } else {
+        m->next = cur->mods;
+        cur->mods = m;
+    }
     dbg("k32: %s at %x, %u bytes%s\n", m->path, base, size, base != nt->OptionalHeader.ImageBase ? "" : "");
     return m;
 }
@@ -369,6 +389,7 @@ void pe_init_self(void)
     if (n < sizeof self.path)
         strcpy_(self.path, (const char *)boot.k32path);
     self.name = base_of(self.path);
-    self.next = modules;
-    modules = k32_mod = &self;
+    self.shared = 1;
+    self.next = shared_mods;
+    shared_mods = k32_mod = &self;
 }
