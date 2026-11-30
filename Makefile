@@ -21,7 +21,7 @@ CFLAGS := -m32 -march=i486 -mtune=pentium -O2 -std=gnu11 -Wall -Wextra -Werror \
 KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vpicd.o configmg.o config.o vxdcall.o console.o lib.o) \
 	$(B)/kernel/reg.o $(B)/kernel/ini.o
 
-all: images $(B)/W32PROBE.EXE $(B)/SHELL.EXE $(B)/FM.EXE $(B)/CONTROL.EXE
+all: images $(B)/W32PROBE.EXE $(B)/FM.EXE $(B)/CONTROL.EXE
 
 $(B)/W98RW.COM: loader/w98rw.asm
 	@mkdir -p $(B)
@@ -183,7 +183,7 @@ $(B)/GUITEST.EXE: tests/guitest.c
 $(B)/freedos/boot.img:
 	bash scripts/freedos.sh
 
-images: $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(B)/freedos/boot.img
+images: $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(B)/freedos/boot.img
 	bash scripts/mkimages.sh
 
 test: all hosttest

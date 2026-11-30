@@ -27,6 +27,7 @@
 #define IDM_FIRST 100          /* menu command ids: IDM_FIRST + index into cmds */
 #define TIMER_CLOCK 1
 #define TIMER_POLL 2
+#define TIMER_TEST 3
 #define ICON_W 75           /* desktop shortcut grid */
 #define ICON_H 70
 
@@ -444,6 +445,7 @@ static void open_start(void)
     PostMessageA(bar, WM_NULL, 0, 0);
     start_down = 0;
     InvalidateRect(bar, NULL, FALSE);
+    UpdateWindow(bar);
     if (id >= IDM_FIRST && id < IDM_FIRST + ncmds) launch(cmds[id - IDM_FIRST]);
 }
 
@@ -459,6 +461,105 @@ static void task_click(int i)
         active = w;
     }
     InvalidateRect(bar, NULL, FALSE);
+}
+
+/* ---- SHELL /T: self test for CI ---------------------------------------- */
+/* Driven by a timer: a top-level window must get a task button through the
+ * shell hook (or polling) and lose it when destroyed, Ctrl+Esc's
+ * SC_TASKLIST must open the Start menu and EndMenu close it, and the work
+ * area must leave room for the bar. Prints SHELL: PASS or SHELL: FAIL n to
+ * the QEMU debug console (port E9h) and quits. */
+
+static int testmode, test_step;
+static HWND test_wnd;
+
+static void debugcon(const char *s)
+{
+    for (; *s; s++) __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
+}
+
+static void test_end(int n, const char *what)
+{
+    if (n) {
+        char b[] = "SHELL: FAIL 0: ";
+        b[12] = (char)('0' + n);
+        debugcon(b);
+        debugcon(what);
+        debugcon("\r\n");
+    } else {
+        debugcon("SHELL: PASS\r\n");
+    }
+    KillTimer(bar, TIMER_TEST);
+    if (test_wnd) DestroyWindow(test_wnd);
+    PostQuitMessage(n);
+}
+
+static int has_task(HWND w)
+{
+    if (!shellhook_msg) poll_tasks();
+    for (int i = 0; i < ntasks; i++) if (tasks[i] == w) return 1;
+    return 0;
+}
+
+static void test_tick(void)
+{
+    RECT r;
+    switch (test_step++) {
+    case 0:
+        if (!startmenu || GetMenuItemCount(startmenu) < 1) { test_end(1, "empty Start menu"); return; }
+        if (SystemParametersInfoA(SPI_GETWORKAREA, 0, &r, 0) && r.bottom != scr_h - BAR_H) {
+            test_end(2, "work area not set");
+            return;
+        }
+        test_wnd = CreateWindowExA(0, "W98RWTest", "Shell test", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                                   40, 40, 300, 200, NULL, NULL, inst, NULL);
+        if (!test_wnd) test_end(3, "cannot create a window");
+        return;
+    case 1:
+        if (!has_task(test_wnd)) { test_end(4, "no task button for a new window"); return; }
+        PostMessageA(bar, WM_SYSCOMMAND, SC_TASKLIST, 0);   /* opens the menu; ticks go on inside it */
+        return;
+    case 2:
+        if (!start_down) { test_end(5, "SC_TASKLIST did not open the Start menu"); return; }
+        EndMenu();
+        return;
+    case 3:
+        if (start_down) { test_end(6, "Start menu did not close"); return; }
+        DestroyWindow(test_wnd);
+        return;
+    case 4:
+        if (has_task(test_wnd)) { test_end(7, "task button left after DestroyWindow"); return; }
+        test_wnd = NULL;
+        return;
+    case 5: {
+        /* CreateProcessA: a missing program fails, a DOS program runs (text
+         * mode and back) and its exit code arrives */
+        static char none[] = "NOSUCH.EXE", dos[] = "XMSTEST.COM";
+        STARTUPINFOA si;
+        PROCESS_INFORMATION pi;
+        memset(&si, 0, sizeof si);
+        si.cb = sizeof si;
+        if (CreateProcessA(NULL, none, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi) ||
+            GetLastError() != ERROR_FILE_NOT_FOUND) {
+            test_end(8, "CreateProcessA of a missing program");
+            return;
+        }
+        DWORD code = 1;
+        if (!CreateProcessA(NULL, dos, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+            test_end(9, "CreateProcessA XMSTEST.COM failed");
+            return;
+        }
+        if (WaitForSingleObject(pi.hProcess, INFINITE) != WAIT_OBJECT_0 ||
+            !GetExitCodeProcess(pi.hProcess, &code) || code != 0) {
+            test_end(9, "XMSTEST.COM: no wait or exit code");
+            return;
+        }
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        test_end(0, "");
+        return;
+    }
+    }
 }
 
 static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
@@ -503,6 +604,8 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
             GetClientRect(w, &r);
             r.left = r.right - clock_w - 2;
             InvalidateRect(w, &r, FALSE);
+        } else if (wp == TIMER_TEST) {
+            test_tick();
         } else if (wp == TIMER_POLL && poll_tasks()) {
             InvalidateRect(w, NULL, FALSE);
         }
@@ -738,6 +841,8 @@ static RECT oldwork;
 void __stdcall start(void)
 {
     inst = GetModuleHandleA(NULL);
+    for (const char *p = GetCommandLineA(); *p; p++)
+        if (p[0] == '/' && (p[1] | 0x20) == 't' && (!p[2] || p[2] == ' ')) testmode = 1;
     if (FindWindowA("Shell_TrayWnd", SHELL_TITLE)) ExitProcess(1);   /* one shell only */
     load_ini();
     start_label = ini_get("Shell", "Start", "Start");
@@ -755,7 +860,7 @@ void __stdcall start(void)
     if (!boldfont) boldfont = font;
 
     if (!reg("Progman", desk_proc, CS_DBLCLKS, 0) || !reg("Shell_TrayWnd", bar_proc, 0, 0) ||
-        !reg("W98RWRun", run_proc, 0, COLOR_3DFACE))
+        !reg("W98RWRun", run_proc, 0, COLOR_3DFACE) || !reg("W98RWTest", DefWindowProcA, 0, COLOR_WINDOW))
         ExitProcess(2);
 
     desk = CreateWindowExA(WS_EX_TOOLWINDOW, "Progman", "Program Manager", WS_POPUP | WS_CLIPCHILDREN,
@@ -784,8 +889,10 @@ void __stdcall start(void)
     UpdateWindow(desk);
     UpdateWindow(bar);
 
+    if (testmode) SetTimer(bar, TIMER_TEST, 300, NULL);
+
     /* Programs listed in [Startup] run once the desktop is up */
-    int i = ini_section("Startup");
+    int i = testmode ? -1 : ini_section("Startup");
     for (; i >= 0 && i < nlines && lines[i][0] != '['; i++) {
         char *v = ini_value(lines[i]);
         if (v && lines[i][0] != '-') launch(v);
@@ -801,5 +908,5 @@ void __stdcall start(void)
         DispatchMessageA(&msg);
     }
     SystemParametersInfoA(SPI_SETWORKAREA, 0, &oldwork, SPIF_SENDCHANGE);
-    ExitProcess(0);
+    ExitProcess((UINT)msg.wParam);
 }
