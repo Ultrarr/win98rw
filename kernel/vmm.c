@@ -599,7 +599,7 @@ struct slot { u32 id, addr; struct slot *next; };
 static struct slot *slots;
 
 static struct ddb *const builtins[] = {
-    &vpicd_ddb, &vdmad_ddb, &configmg_ddb, &mmdevldr_ddb, &v86mmgr_ddb, &vxdldr_ddb,
+    &vpicd_ddb, &vdmad_ddb, &configmg_ddb, &mmdevldr_ddb, &v86mmgr_ddb, &vxdldr_ddb, &vdd_ddb,
 };
 
 static int builtin_id(u32 id)
@@ -760,6 +760,40 @@ void vmm_v86_api_addr(struct ddb *d, u16 *seg_out, u16 *off_out)
     }
     *seg_out = seg;
     *off_out = off;
+}
+
+/* Protected mode API entries (INT 2Fh AX=1684h from a DPMI client): stub
+ * i of the DPMI host's 16-bit stubs belongs to pmapi[i]. */
+#define MAX_PMAPI 8
+static struct ddb *pmapi[MAX_PMAPI];
+
+int vmm_pm_api_slot(u32 id)
+{
+    struct ddb *d = dev_by_id(id);
+    if (!d || !d->pm_api)
+        return -1;
+    for (u32 i = 0; i < MAX_PMAPI; i++)
+        if (pmapi[i] == d)
+            return (int)i;
+    for (u32 i = 0; i < MAX_PMAPI; i++)
+        if (!pmapi[i]) {
+            pmapi[i] = d;
+            return (int)i;
+        }
+    return -1;
+}
+
+int vmm_pm_api(struct regs *r, u32 i)
+{
+    if (i >= MAX_PMAPI || !pmapi[i])
+        return 0;
+    if (pmapi[i] == &vdd_ddb) {
+        vdd_pm_api(r);
+        return 1;
+    }
+    struct cregs c = { r->eax, handle(vm_cur), r->ecx, r->edx, r->esi, r->edi, (u32)&r->edi };
+    call(pmapi[i]->pm_api, &c);
+    return 1;
 }
 
 /* INT 2Fh AX=1684h, BX = device id: ES:DI = the device's V86 API entry
@@ -1938,6 +1972,7 @@ void vmm_init(struct regs *init)
     configmg_services();
     v86mmgr_services();
     vxdldr_services();
+    vdd_services();
     if (boot.gv86_len) {
         gv86_next = ((uptr)boot.gv86_seg << 4) + boot.gv86_off;
         gv86_end = gv86_next + boot.gv86_len;
@@ -2007,6 +2042,7 @@ void vmm_init(struct regs *init)
         ndevs = k;
     }
     init_state = 0x40000000;        /* SYSSTATE_VXDINITCOMPLETED */
+    vdd_report();
     configmg_boot(devs, dev_file, ndevs);
     broadcast(3, &vms[0]);          /* Sys_VM_Init */
     temp_off = 0;                   /* the loader's buffer goes back to DOS */

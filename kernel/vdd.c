@@ -1,0 +1,276 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * VDD, the virtual display device (VxD id 0Ah), built into the kernel:
+ * the services a chip's mini-VDD links to, the mini-VDD dispatch table,
+ * and the protected mode API the 16-bit display minidriver calls.
+ * Specification: docs/cleanroom/vdd.md. */
+#include "vmmint.h"
+
+#define NMINI 62                    /* dispatch entries of a Windows 98 mini-VDD */
+enum {
+    MV_REGISTER_DISPLAY_DRIVER = 0, MV_SAVE_REGISTERS = 8,
+    MV_DISPLAY_DRIVER_DISABLING = 26, MV_PRE_CRTC_MODE_CHANGE = 28,
+    MV_POST_CRTC_MODE_CHANGE = 29, MV_GET_TOTAL_VRAM_SIZE = 36, MV_GET_CHIP_ID = 42,
+};
+
+static u32 mini[NMINI];             /* the mini-VDD's routines, 0 = none */
+static int mini_seen;               /* the table was handed out */
+static u32 virt_ports[16], nvirt;
+static u32 extra_sel[8], nextra;
+static struct { u32 cb_sel, cb_off, screen_bytes, busy_addr; int registered; } drv;
+
+static const char *const mini_names[NMINI] = {
+    "REGISTER_DISPLAY_DRIVER", "GET_VDD_BANK", "SET_VDD_BANK", "RESET_BANK",
+    "PRE_HIRES_TO_VGA", "POST_HIRES_TO_VGA", "PRE_VGA_TO_HIRES", "POST_VGA_TO_HIRES",
+    "SAVE_REGISTERS", "RESTORE_REGISTERS", "MODIFY_REGISTER_STATE",
+    "ACCESS_VGA_MEMORY_MODE", "ACCESS_LINEAR_MEMORY_MODE", "ENABLE_TRAPS",
+    "DISABLE_TRAPS", "MAKE_HARDWARE_NOT_BUSY", "VIRTUALIZE_CRTC_IN",
+    "VIRTUALIZE_CRTC_OUT", "VIRTUALIZE_SEQUENCER_IN", "VIRTUALIZE_SEQUENCER_OUT",
+    "VIRTUALIZE_GCR_IN", "VIRTUALIZE_GCR_OUT", "SET_LATCH_BANK", "RESET_LATCH_BANK",
+    "SAVE_LATCHES", "RESTORE_LATCHES", "DISPLAY_DRIVER_DISABLING", "SELECT_PLANE",
+    "PRE_CRTC_MODE_CHANGE", "POST_CRTC_MODE_CHANGE", "VIRTUALIZE_DAC_OUT",
+    "VIRTUALIZE_DAC_IN", "GET_CURRENT_BANK_WRITE", "GET_CURRENT_BANK_READ", "SET_BANK",
+    "CHECK_HIRES_MODE", "GET_TOTAL_VRAM_SIZE", "GET_BANK_SIZE", "SET_HIRES_MODE",
+    "PRE_HIRES_SAVE_RESTORE", "POST_HIRES_SAVE_RESTORE", "VESA_SUPPORT", "GET_CHIP_ID",
+    "CHECK_SCREEN_SWITCH_OK", "VIRTUALIZE_BLTER_IO", "SAVE_MESSAGE_MODE_STATE",
+    "SAVE_FORCED_PLANAR_STATE", "VESA_CALL_POST_PROCESSING", "PRE_INT_10_MODE_SET",
+    "GET_NUM_UNITS", "TURN_VGA_OFF", "TURN_VGA_ON", "SET_ADAPTER_POWER_STATE",
+    "GET_ADAPTER_POWER_STATE_CAPS", "SET_MONITOR_POWER_STATE",
+    "GET_MONITOR_POWER_STATE_CAPS", "GET_MONITOR_INFO", "I2C_OPEN", "I2C_ACCESS",
+    "GPIO_OPEN", "GPIO_ACCESS", "COPYPROTECTION_ACCESS",
+};
+
+static u32 win_vm(void) { return vmm_handle(&vms[0]); }
+
+/* Call mini-VDD function fn; 1 if it has one. c->ebx and c->ebp are set
+ * here (the Windows VM and its client registers when not given). */
+static int mini_call(u32 fn, struct cregs *c, u32 *eflags)
+{
+    if (fn >= NMINI || !mini[fn])
+        return 0;
+    if (!c->ebx)
+        c->ebx = win_vm();
+    if (!c->ebp)
+        c->ebp = (u32)&vms[0].regs.edi;
+    u32 fl = vmm_call(mini[fn], c);
+    if (eflags)
+        *eflags = fl;
+    if (vmm_trace)
+        kprintf("vdd: mini-VDD %s -> eax=%x ecx=%x edx=%x cf=%u\n", mini_names[fn],
+                c->eax, c->ecx, c->edx, fl & EFL_CF);
+    return 1;
+}
+
+/* ------------------------------------------------------------- services */
+
+static void s_version(struct sregs *f)
+{
+    f->eax = 0x0400;
+    f->eflags &= ~EFL_CF;
+}
+
+static void s_mini_table(struct sregs *f)
+{
+    f->edi = (u32)mini;
+    f->ecx = NMINI;
+    mini_seen = 1;
+    f->eflags &= ~EFL_CF;
+}
+
+static void s_virtual_port(struct sregs *f)
+{
+    if (vmm_trace)
+        kprintf("vdd: Register_Virtual_Port edx=%x eax=%x\n", f->edx, f->eax);
+    if (nvirt < 16)
+        virt_ports[nvirt++] = f->edx;
+    f->eflags &= ~EFL_CF;
+}
+
+static void s_vm_info(struct sregs *f)
+{
+    f->edi = win_vm();              /* the CRTC belongs to the Windows VM */
+    f->esi = 0;
+    f->eflags &= ~EFL_CF;
+}
+
+static void s_special_ids(struct sregs *f)
+{
+    f->esi = 0xFFFF0001u;           /* pseudo handles: never a real VM */
+    f->edi = 0xFFFF0002u;
+    f->eflags &= ~EFL_CF;
+}
+
+static void s_extra_sel(struct sregs *f)
+{
+    if (nextra < 8)
+        extra_sel[nextra++] = f->eax;
+    f->eflags &= ~EFL_CF;
+}
+
+struct displayinfo {
+    u16 hdr_size, info_flags;
+    u32 devnode;
+    char driver[16];
+    u16 xres, yres, dpi;
+    u8 planes, bpp;
+    u16 refresh_max, refresh_min, low_horz, high_horz, low_vert, high_vert;
+    u32 monitor_devnode;
+    u8 hsync_pol, vsync_pol;
+} __attribute__((packed));
+
+#define DI_REFRESH_MAX_ONLY 0x200
+#define DI_MONITOR_NOT_VALID 0x080
+
+static void fill_displayinfo(void *buf, u32 size)
+{
+    struct displayinfo d;
+    memset(&d, 0, sizeof d);
+    d.hdr_size = sizeof d;
+    d.info_flags = DI_MONITOR_NOT_VALID;
+    memcpy(d.driver, "DISPLAY", 8);
+    d.xres = 640;
+    d.yres = 480;
+    d.dpi = 96;
+    d.planes = 1;
+    d.bpp = 8;
+    d.refresh_max = 60;
+    d.refresh_min = 60;
+    memcpy(buf, &d, size < sizeof d ? size : sizeof d);
+}
+
+static void s_get_displayinfo(struct sregs *f)
+{
+    if (f->edi && f->ecx)
+        fill_displayinfo((void *)f->edi, f->ecx);
+    f->eflags &= ~EFL_CF;
+}
+
+/* VDD_Do_Physical_IO: ECX = I/O type as for I/O handlers (bit 2 out,
+ * bits 0-1 / 3-4 size), EDX = port, EAX = value */
+static void s_physical_io(struct sregs *f)
+{
+    u16 port = (u16)f->edx;
+    int out = (f->ecx & 4) != 0, word = (f->ecx & 0x08) != 0, dword = (f->ecx & 0x10) != 0;
+    if (out) {
+        if (dword) __asm__ volatile("outl %0,%1" :: "a"(f->eax), "Nd"(port));
+        else if (word) __asm__ volatile("outw %w0,%1" :: "a"(f->eax), "Nd"(port));
+        else outb(port, (u8)f->eax);
+    } else {
+        u32 v;
+        if (dword) { __asm__ volatile("inl %1,%0" : "=a"(v) : "Nd"(port)); f->eax = v; }
+        else if (word) { u16 w; __asm__ volatile("inw %1,%w0" : "=a"(w) : "Nd"(port)); f->eax = (f->eax & 0xFFFF0000u) | w; }
+        else f->eax = (f->eax & 0xFFFFFF00u) | inb(port);
+    }
+    f->eflags &= ~EFL_CF;
+}
+
+static void s_ok(struct sregs *f) { f->eflags &= ~EFL_CF; }
+
+/* ---------------------------------------------------------------- PM API */
+
+static u32 lin_of(u16 sel, u32 off);
+
+/* the display minidriver's call: r = its client registers */
+void vdd_pm_api(struct regs *r)
+{
+    u32 fn = r->eax;
+    struct cregs c;
+    memset(&c, 0, sizeof c);
+    if (vmm_trace)
+        kprintf("vdd: PM API %x ebx=%x ecx=%x edx=%x\n", fn, r->ebx, r->ecx, r->edx);
+    switch (fn) {
+    case 0x80:                      /* VDD_DRIVER_REGISTER */
+        drv.screen_bytes = r->ecx;
+        drv.cb_sel = r->es & 0xFFFF;
+        drv.cb_off = r->edi & 0xFFFF;
+        drv.registered = 1;
+        r->eax = 0;
+        break;
+    case 0x81:                      /* VDD_DRIVER_UNREGISTER */
+        c.eax = r->eax;
+        mini_call(MV_DISPLAY_DRIVER_DISABLING, &c, 0);
+        drv.registered = 0;
+        break;
+    case 0x82:                      /* VDD_SAVE_DRIVER_STATE */
+        mini_call(MV_SAVE_REGISTERS, &c, 0);
+        break;
+    case 0x83: {                    /* VDD_REGISTER_DISPLAY_DRIVER_INFO */
+        c.eax = r->eax;
+        c.ecx = r->ecx;
+        c.edx = r->edx;
+        c.esi = r->esi;
+        c.edi = r->edi;
+        c.ebp = (u32)&r->edi;
+        u32 fl;
+        if (mini_call(MV_REGISTER_DISPLAY_DRIVER, &c, &fl))
+            r->eflags = (r->eflags & ~EFL_CF) | (fl & EFL_CF);
+        break;
+    }
+    case 0x85: {                    /* VDD_GET_DISPLAY_CONFIG: ES:DI, ECX */
+        u32 p = lin_of((u16)r->es, r->edi & 0xFFFF);
+        if (p)
+            fill_displayinfo((void *)p, r->ecx ? r->ecx : sizeof(struct displayinfo));
+        r->eax = 0;
+        break;
+    }
+    case 0x86:                      /* VDD_PRE_MODE_CHANGE */
+        mini_call(MV_PRE_CRTC_MODE_CHANGE, &c, 0);
+        break;
+    case 0x87:                      /* VDD_POST_MODE_CHANGE */
+        mini_call(MV_POST_CRTC_MODE_CHANGE, &c, 0);
+        break;
+    case 0x89:                      /* VDD_SET_BUSY_FLAG_ADDR */
+        drv.busy_addr = r->edx;
+        break;
+    case 0x84: case 0x88:
+        break;
+    default:
+        kprintf("vdd: PM API function %x not supported\n", fn);
+        break;
+    }
+}
+
+/* ----------------------------------------------------------------- setup */
+
+struct ddb vdd_ddb = { .req_device = 0x0A, .name = "VDD     " };
+static u32 vdd_tab[0x18];
+
+static u32 lin_of(u16 sel, u32 off) { return dpmi_sel_base(sel) + off; }
+
+void vdd_services(void)
+{
+    static const struct builtin_svc s[] = {
+        { 0x00, s_version },
+        { 0x01, s_ok }, { 0x03, s_ok }, { 0x04, s_ok }, { 0x06, s_ok },
+        { 0x0E, s_mini_table },
+        { 0x0F, s_virtual_port },
+        { 0x10, s_vm_info },
+        { 0x11, s_special_ids },
+        { 0x12, s_extra_sel },
+        { 0x13, s_ok },
+        { 0x14, s_get_displayinfo },
+        { 0x15, s_physical_io },
+        { 0x16, s_ok }, { 0x17, s_ok },
+    };
+    vmm_builtin(&vdd_ddb, vdd_tab, sizeof vdd_tab / sizeof vdd_tab[0], s, sizeof s / sizeof s[0]);
+    vdd_ddb.pm_api = 1;             /* served by vdd_pm_api, not VxD code */
+}
+
+/* after the VxDs' Device_Init: what the mini-VDD gave us */
+void vdd_report(void)
+{
+    if (!mini_seen)
+        return;
+    u32 n = 0;
+    for (u32 i = 0; i < NMINI; i++)
+        if (mini[i])
+            n++;
+    kprintf("vdd: mini-VDD registered %u of %u functions\n", n, NMINI);
+    struct cregs c;
+    memset(&c, 0, sizeof c);
+    if (mini_call(MV_GET_CHIP_ID, &c, 0))
+        kprintf("vdd: chip id %x\n", c.eax);
+    memset(&c, 0, sizeof c);
+    u32 fl;
+    if (mini_call(MV_GET_TOTAL_VRAM_SIZE, &c, &fl) && (fl & EFL_CF))
+        kprintf("vdd: video memory %u KiB\n", c.ecx >> 10);
+}

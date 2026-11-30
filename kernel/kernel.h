@@ -187,6 +187,10 @@ extern struct vm *dpmi_vm;
 void dpmi_vm_gone(void);
 int dpmi_rm_vector_orig(u8 v, u16 *seg, u16 *off);  /* RM vector before the client hooked it */
 int dpmi_pm_callback_addr(u32 i, u16 *sel, u32 *off);
+u32 dpmi_sel_base(u16 sel);
+void vdd_pm_api(struct regs *r);                /* vdd.c */
+int vmm_pm_api(struct regs *r, u32 i);          /* vmm.c: PM API stub i */
+int vmm_pm_api_slot(u32 dev);                   /* -1 if the device has no PM API */
 void dpmi_get_pm_vec(u8 v, u16 *sel, u32 *off);
 void dpmi_set_pm_vec(u8 v, u16 sel, u32 off);
 void vmm_pm_callback(struct regs *r, u32 i);    /* vmm.c */

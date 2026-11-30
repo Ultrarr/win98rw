@@ -1,0 +1,159 @@
+# VDD, mini-VDD and VFLATD: specification
+
+What the virtual display device (VxD id 0Ah) offers the two pieces of a
+vendor's Windows 98 display driver: the chip's **mini-VDD** (a VxD) and
+the **display minidriver** (16-bit, see
+[win16-display.md](win16-display.md)). Written for `kernel/vdd.c`.
+
+Sources: the Windows 95 DDK "Virtual Display Device" and "Mini-VDD"
+chapters as summarised in the MIT licensed VMDisp9x mini-VDD
+(github.com/JHRobotics/vmdisp9x: `vxd_vdd.h`, the comments of
+`vxd_vdd.c`, `vxd_main.c`), `minivdd.h` from the DDK, and observed
+behaviour: which VDD services `CIRRUS.VXD` links to when our kernel loads
+it (section 5). No Microsoft code is read. "Our choice" and "(verify)" as
+in the other specifications.
+
+## 1. Roles
+
+- **Main VDD** (ours, built into the kernel like VPICD): owns the
+  display for all VMs, saves and restores the screen of full screen DOS
+  boxes, hands the high resolution mode to the Windows VM (for us: the
+  DPMI client that runs our Win32 programs, in VM 1) and back.
+- **Mini-VDD**: knows the chip. At initialisation it asks the main VDD
+  for its dispatch table and writes its callbacks into it; the main VDD
+  calls them around mode changes, VM switches and trapped port accesses.
+  It is a dynamic VxD the main VDD loads by the name in the display
+  device's registry key (`minivdd`, e.g. `cirrus.vxd`); our kernel also
+  takes it on the `W98RW` command line.
+- **Display minidriver**: calls the main VDD's protected mode API (section 3).
+
+## 2. VDD services (VxD calls, device 0Ah)
+
+Numbering (from `vxd_vdd.h`):
+
+| No. | Service | Registers |
+|---|---|---|
+| 00h | VDD_Get_Version | out: EAX = version (our choice 0400h), CF clear |
+| 01h | VDD_PIF_State | PIF video bits for a VM |
+| 02h | VDD_Get_GrabRtn | screen grab routine (clipboard of DOS boxes) |
+| 03h | VDD_Hide_Cursor | |
+| 04h | VDD_Set_VMType | windowed or full screen |
+| 05h | VDD_Get_ModTime | last change of a VM's screen |
+| 06h | VDD_Set_HCurTrk | |
+| 07h-0Bh | VDD_Msg_ClrScrn, _ForColor, _BakColor, _TextOut, _SetCursPos | the text mode message screen (system errors) |
+| 0Ch | VDD_Query_Access | |
+| 0Dh | VDD_Check_Update_Soon | |
+| 0Eh | VDD_Get_Mini_Dispatch_Table | out: EDI = address of the table (dwords, one per mini-VDD function), ECX = its number of entries. The mini-VDD stores its routines' addresses in it; empty entries mean "not handled" |
+| 0Fh | VDD_Register_Virtual_Port | the mini-VDD virtualises a port the main VDD would otherwise handle (EDX = port **(verify)**) |
+| 10h | VDD_Get_VM_Info | out: EDI = the VM that owns the CRTC (the display), ESI = further state **(verify)**; used by port handlers to decide whether an access goes to the hardware |
+| 11h | VDD_Get_Special_VM_IDs | out: ESI and EDI = pseudo VM handles for the planar and message mode states **(verify)** |
+| 12h | VDD_Register_Extra_Screen_Selector | a selector (EAX) that the VDD must keep pointing at the screen |
+| 13h | VDD_Takeover_VGA_Port | |
+| 14h | VDD_Get_DISPLAYINFO | EDI = buffer, ECX = its size: the `DISPLAYINFO` of section 3 |
+| 15h | VDD_Do_Physical_IO | a port handler passes the access on to the hardware: AL/AX/EAX value, ECX = type (in/out, byte/word, as for I/O handlers), EDX = port |
+| 16h | VDD_Set_Sleep_Flag_Addr | |
+| 17h | VDD_EnableDevice | |
+
+## 3. The protected mode API (display minidriver -> VDD)
+
+Entry from `INT 2Fh` AX=1684h BX=000Ah in protected mode: ES:DI = a far
+entry, 0:0 if the device has none. The minidriver calls it with a 16-bit
+far call, EAX = function, EBX = VM handle (the value `INT 2Fh` AX=1683h
+returned in BX). Functions (numbers in `minivdd.h`):
+
+| EAX | Function | Behaviour |
+|---|---|---|
+| 80h | VDD_DRIVER_REGISTER | ECX = bytes in the visible screen, EDX = 0 to let the VDD virtualise (windowed DOS boxes), ES:DI = the driver's routine for restoring its mode. Out: EAX = bytes of video memory the VDD keeps for itself after the screen (our choice 0: we save DOS screens in system memory), or 80h if it fails |
+| 81h | VDD_DRIVER_UNREGISTER | the driver gives the display up (exit, or switching to VGA); the main VDD calls the mini-VDD's DISPLAY_DRIVER_DISABLING (26) |
+| 82h | VDD_SAVE_DRIVER_STATE | after the driver set its mode: the VDD records the hardware state (mini-VDD SAVE_REGISTERS (8)) |
+| 83h | VDD_REGISTER_DISPLAY_DRIVER_INFO | forwarded to the mini-VDD's REGISTER_DISPLAY_DRIVER (0) with the caller's client registers; what goes in and out is agreed between the two vendor pieces |
+| 84h | VDD_REGISTER_SSB_FLAGS | |
+| 85h | VDD_GET_DISPLAY_CONFIG | ES:DI = `DISPLAYINFO` buffer, ECX = its size **(verify)**; filled from the registry (resolution, bits per pixel, DPI, refresh limits); flags in `diInfoFlags` say which parts are not valid |
+| 86h, 87h | VDD_PRE_MODE_CHANGE, VDD_POST_MODE_CHANGE | around the driver's own mode set: the mini-VDD gets PRE/POST_CRTC_MODE_CHANGE (28, 29) |
+| 88h | VDD_SET_USER_FLAGS | |
+| 89h | VDD_SET_BUSY_FLAG_ADDR | where the driver's busy flag lives, so the VDD waits for the accelerator before saving the screen |
+
+Unknown functions return with EAX unchanged (the driver treats "EAX =
+function" as failure, see 80h).
+
+## 4. Mini-VDD dispatch functions
+
+Called by the main VDD with EBX = VM handle, EBP = client registers of
+the Windows VM, other registers per function; the mini-VDD keeps the
+registers it does not return. CF tells "handled" for some (below).
+Numbers 0 to 48 exist in mini-VDDs for Windows 95 (`NBR_MINI_VDD_FUNCTIONS`
+= 49), 49 to 61 were added in Windows 98 (62 entries).
+
+| No. | Function | When the main VDD calls it |
+|---|---|---|
+| 0 | REGISTER_DISPLAY_DRIVER | API 83h |
+| 1-3 | GET_VDD_BANK, SET_VDD_BANK, RESET_BANK | banked memory for the VDD's own access to video memory |
+| 4-7 | PRE/POST_HIRES_TO_VGA, PRE/POST_VGA_TO_HIRES | around switching between the Windows mode and a full screen VGA DOS box |
+| 8, 9 | SAVE_REGISTERS, RESTORE_REGISTERS | extended registers of the chip, per VM |
+| 10 | MODIFY_REGISTER_STATE | |
+| 11, 12 | ACCESS_VGA_MEMORY_MODE, ACCESS_LINEAR_MEMORY_MODE | |
+| 13, 14 | ENABLE_TRAPS, DISABLE_TRAPS | trapping of the chip's extra ports |
+| 15 | MAKE_HARDWARE_NOT_BUSY | wait for the accelerator |
+| 16-21 | VIRTUALIZE_CRTC/SEQUENCER/GCR_IN/OUT | trapped accesses to those registers |
+| 22-25 | SET/RESET_LATCH_BANK, SAVE/RESTORE_LATCHES | planar mode latches |
+| 26 | DISPLAY_DRIVER_DISABLING | API 81h |
+| 27 | SELECT_PLANE | |
+| 28, 29 | PRE/POST_CRTC_MODE_CHANGE | API 86h, 87h |
+| 30, 31 | VIRTUALIZE_DAC_OUT/IN | |
+| 32-34 | GET_CURRENT_BANK_WRITE/READ, SET_BANK | VESA save/restore: EDX = bank; CF = handled |
+| 35 | CHECK_HIRES_MODE | |
+| 36 | GET_TOTAL_VRAM_SIZE | out: ECX = bytes of video memory; CF = handled |
+| 37 | GET_BANK_SIZE | ECX = VESA mode; out EDX = bank size, EAX = physical aperture or 0 for A000h; CF = handled |
+| 38 | SET_HIRES_MODE | EAX = mode to restore; CF = handled |
+| 39, 40 | PRE/POST_HIRES_SAVE_RESTORE | |
+| 41 | VESA_SUPPORT | the client registers hold a VESA call; CF = handled completely |
+| 42 | GET_CHIP_ID | out: EAX = chip id, compared with the registry |
+| 43 | CHECK_SCREEN_SWITCH_OK | Alt+Tab away from a full screen program: EAX = -1 for a known VESA mode, ECX = mode; CF = must not switch |
+| 44 | VIRTUALIZE_BLTER_IO | |
+| 45, 46 | SAVE_MESSAGE_MODE_STATE, SAVE_FORCED_PLANAR_STATE | |
+| 47 | VESA_CALL_POST_PROCESSING | EDX = function (low word), mode (high word), after a VESA call |
+| 48 | PRE_INT_10_MODE_SET | EAX = mode, before any VM's INT 10h AH=0 |
+| 49-61 | GET_NUM_UNITS, TURN_VGA_OFF/ON, adapter and monitor power states, GET_MONITOR_INFO, I2C_OPEN/ACCESS, GPIO_OPEN/ACCESS, COPYPROTECTION_ACCESS | Windows 98 additions |
+
+Initialisation order (DDK, as VMDisp9x follows it): the main VDD loads
+the mini-VDD; in its Device_Init the mini-VDD calls
+VDD_Get_Mini_Dispatch_Table and fills the entries it handles; then the
+main VDD calls GET_CHIP_ID. A mini-VDD may also hook INT 10h and install
+I/O handlers for its ports.
+
+## 5. Observed
+
+- `CIRRUS.VXD` (Windows 98, "dynamic", init order 28000000h, the same as
+  the VDD's) links to VDD services 0Eh, 0Fh and 11h during
+  initialisation. With our VDD it registers port 3CEh with
+  VDD_Register_Virtual_Port, fills 28 of the 62 dispatch entries,
+  answers GET_TOTAL_VRAM_SIZE with 4 MiB (QEMU's Cirrus) and CF set, and
+  GET_CHIP_ID with EAX = 100000h and CF clear.
+- `FRAMEBUF.DRV` calls API 85h (VDD_GET_DISPLAY_CONFIG) from LibMain
+  with ECX = 4Ah, the size of `DISPLAYINFO`; its `Enable(InquireInfo)`
+  then returns a GDIINFO for 640x480x8 (version 400h, PDEVICE 428h bytes).
+- `CIRRUSMM.DRV`'s `Enable(InquireInfo)` calls API **8Dh**, a Windows 98
+  function beyond `minivdd.h`'s list, with EBX = ECX = EDX = 0, and fails
+  (DX:AX = FFFF0000h when EAX comes back unchanged, 0 when EAX = 0).
+  Its meaning is to be found (**(verify)**: Windows 98 DDK `minivdd.h`).
+
+## 6. VFLATD
+
+`VFLATD.VXD` makes a banked frame buffer look linear: a range of linear
+addresses the size of the video memory, of which only the current bank is
+mapped; a page fault outside it switches the bank (through the mini-VDD's
+bank functions or the display driver's bank routine) and remaps. Display
+drivers for banked chips ask for the range through VFLATD's protected
+mode API. The Cirrus 5446 has a linear aperture, so VFLATD is not needed
+for the first target; its specification will be added before the code
+(Libretto 20CT's CL-GD7548 may need it).
+
+## 7. Our choices for the first version
+
+- VM 1 (the DOS VM running the Win32 DPMI client) is "the Windows VM";
+  VM handles given to the mini-VDD are VM 1's.
+- The kernel's display-owner API (PR #30) stays in charge of full screen
+  DOS boxes; the mini-VDD's mode switch callbacks are called from it in
+  a later step.
+- `VDD_GET_DISPLAY_CONFIG` and `VDD_Get_DISPLAYINFO` report 640x480,
+  8 bits per pixel, 96 DPI until the registry's display settings are read.
