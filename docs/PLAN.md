@@ -236,8 +236,12 @@ drivers and games can be used as compatibility tests early.
       program in a new DOS VM, its text screen in a window (OEM font,
       blinking cursor), typed keys as scan codes, Alt+Enter full screen and
       back, closes with the VM. `DOSPRMPT.DLL` exports `DosPromptOpen` for
-      the shell (no Win32 child processes yet). `DOSPRMPT /T` runs in CI.
-      To do: the Start menu entry through the DLL, mouse, copy/paste,
+      the shell (no Win32 child processes yet): the Start menu's "MS-DOS
+      Prompt" is `@dos` in SHELL.INI. `DOSPRMPT /T` and `SHELL /T` (opens
+      it, types EXIT) run in CI. Fixed on the way: the GUI VM starved while
+      a DOS VM waited for a key (SeaBIOS takes the timer IRQ in its own
+      code), and queued key bytes were lost for a VM in protected mode.
+      To do: mouse, copy/paste,
       INT 10h text output emulated for BIOSes that keep their own mode state
 - [ ] Program icons from the EXE's resources, notification area
       (Shell_NotifyIcon for Winamp), Russian labels (Пуск) with a CP1251 font
