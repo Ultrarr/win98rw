@@ -117,8 +117,22 @@ drivers and games can be used as compatibility tests early.
       them, so IOS is not loaded: block devices stay with DOS and the BIOS
       in V86 mode (Windows 98's "compatibility mode"), which is all DOS
       games need. A built-in IOS for VCACHE/IFSMGR/VFAT is a later step.
-- [ ] Profile (SYSTEM.INI) values, events, timeouts, real-mode init,
-      a larger global V86 data pool (NDIS2SUP and RMM want 4-8 KiB)
+- [x] Configuration as in Windows 98: `SYSTEM.INI` (Get_Profile_String,
+      _Decimal/Hex_Int, _Boolean, _Fixed_Point, Get_Next_Profile_String;
+      `[386Enh] device=` loads static VxDs) and the registry, kept as a
+      REGEDIT4 text file `SYSTEM.REG` in the Windows directory (the
+      directory of W98RW.SYS) and served to VxDs (_RegOpenKey,
+      _RegQueryValueEx, _RegEnumKey/Value, _RegSetValueEx, ...). VxD changes
+      stay in memory. CONFIGMG finds a device node's driver through
+      `HKLM\Enum\<id>\Driver` and the driver key's `Driver=`, loads it if
+      needed, and answers CM_Read/Write_Registry_Value from those keys
+- [x] `DRVINST.EXE`: installs a driver from a Windows 95/98 INF (models by
+      hardware id, CopyFiles/DelFiles/RenFiles, AddReg/DelReg, UpdateInis,
+      directory ids), writing SYSTEM.REG and SYSTEM.INI like the Windows 98
+      device installer; `DRVINST /L file.INF` lists the devices. The test
+      images get their SYSTEM.REG from it (`tests/drivers/TESTDRV.INF`)
+- [ ] Events, timeouts, real-mode init, a larger global V86 data pool
+      (NDIS2SUP and RMM want 4-8 KiB)
 - [ ] Selectors as in 9x (flat code 28h, flat data 30h) if VxDs depend on them
 - [ ] PM API entry points and Client_Reg_Struc segments for DPMI clients
 
@@ -147,7 +161,73 @@ drivers and games can be used as compatibility tests early.
       also run on the 486, Pentium and K6 (slowly where they are hot).
       CPUID is not changed, so programs still see the real CPU. Off with
       `SET W98RW_P6EMU=0` before W98RW
-- [ ] USER32/GDI32 basics, threads, SEH and exceptions, running a PE
-      directly from the DOS prompt
+- [x] GDI32 and USER32 (`w32/gdi32/`, `w32/user32/`, C, import only
+      KERNEL32): 8-bit palettized display through VBE 2.0+ linear frame
+      buffer (640x480 by default, `W98RW_VIDEO=WxH` or `off`; VGA mode 13h
+      without VBE), drawing straight into the frame buffer as the Windows 98
+      display drivers do; the Windows 256-colour palette, pens, brushes,
+      BIOS fonts, regions, ROPs, BitBlt/StretchBlt, DIBs and DIB sections.
+      Windows with Windows 98 frames and captions, z-order and clipping,
+      painting, the message queue, timers, keyboard (INT 16h), mouse
+      (INT 33h) with a software cursor, moving and sizing, scroll bars,
+      caret, BUTTON/STATIC/EDIT/LISTBOX/SCROLLBAR, the dialog keyboard
+      interface, MessageBox, the shell hook for a taskbar. `GUITEST.EXE`
+      (63 checks, pixels included) runs in CI; without /T it leaves a demo
+      window open.
+- [x] Menus: menu bars in the frame, popups (TrackPopupMenu), the system
+      menu (Alt+Space), F10 and Alt+letter, arrows, Enter, Esc, mnemonics,
+      menu templates (LoadMenuIndirect), ExitWindowsEx. SHELL.EXE's Start
+      menu works.
+- [x] Resources: FindResource/LoadResource in KERNEL32; LoadString,
+      LoadBitmap, LoadImage (also from .BMP/.ICO files), icons from the EXE
+      (colour + AND mask) and the system icons (IDI_*, drawn with GDI, shown
+      in MessageBox); dialogs from DIALOG and DIALOGEX templates
+      (CreateDialog*, DialogBox*) in dialog units of the 8x16 system font
+- [ ] COMBOBOX; then several programs at once (processes and
+      threads), SEH and exceptions, running a PE directly from the DOS prompt
 - [ ] DeviceIoControl to VxDs (W32_DEVICEIOCONTROL), then DirectDraw/
       DirectSound on the Windows 98 VxDs
+- [x] Control panel `CONTROL.EXE` (`tools/control/`): pages Display (modes
+      from EnumDisplaySettings or the VESA list, saved to
+      `HKLM\Config\0001\Display\Settings`), Sound (installed MEDIA devices,
+      preferred playback device), Mouse (speed, double-click time, button
+      swap in `HKCU\Control Panel\Mouse`) and Drivers (installed devices,
+      install from an INF with DRVINST's code). Plain Win32 GUI with
+      standard controls only; functions a small USER32 may lack are looked
+      up at run time. Settings code has host unit tests; the window runs
+      on win98rw once USER32/GDI32 are in
+- [ ] ADVAPI32 registry functions on SYSTEM.REG; Russian labels (CP1251 font)
+
+### Shell
+
+- [x] `SHELL.EXE` (`shell/`): desktop with shortcuts, taskbar with a Start
+      button, task buttons and a clock. An ordinary Win32 GUI program (about
+      17 KB, imports only KERNEL32, USER32 and GDI32, no C runtime). Start
+      menu, desktop shortcuts and startup programs come from `SHELL.INI`.
+      No CPU while idle: task buttons follow shell hook messages
+      (`RegisterShellHookWindow`, polling once a second only without it), the
+      clock wakes once a minute. Window classes `Progman` and `Shell_TrayWnd`
+      as in Windows 95/98. Runs on our USER32; the interactive floppy ends
+      in it, and `SHELL /T` in CI checks task buttons, Ctrl+Esc and the Start
+      menu, the work area and starting a DOS program
+- [x] KERNEL32 `CreateProcessA`/`WinExec`, first version: synchronous.
+      DOS programs (.COM, MZ .EXE, .BAT through COMSPEC) run with INT 21h
+      4B00h with our DOS environment segment (the PSP holds a DPMI selector);
+      the screen goes to text mode and USER32 restores it afterwards. The
+      process handle is signalled at once (`WaitForSingleObject`,
+      `GetExitCodeProcess` from 4D00h). Win32 children (`pe_child`) wait for
+      real processes
+- [ ] FreeCOM as a secondary shell under W98RW stops with "Drive V: not
+      responding" / "Invalid Opcode" (also without the GUI), so "MS-DOS
+      Prompt" does not work yet
+- [ ] Program icons from the EXE's resources, notification area
+      (Shell_NotifyIcon for Winamp), Russian labels (Пуск) with a CP1251 font
+
+### Applications
+
+- [x] `FM.EXE` (`apps/fm/`): two-panel file manager instead of Explorer's
+      folder windows: open, run, copy, move, rename, delete, new folder,
+      command line, file types in FM.INI or the registry. 28 KiB, imports
+      only KERNEL32/USER32/GDI32. Runs on win98rw (`W32RUN FM` on the
+      interactive floppy): browsing, copy and new folder checked in QEMU.
+      Running programs waits for CreateProcessA (a stub until processes)

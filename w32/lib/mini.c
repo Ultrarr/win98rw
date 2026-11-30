@@ -1,0 +1,286 @@
+/* Helpers shared by our USER32 and GDI32, see mini.h.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "mini.h"
+
+void *memcpy(void *d, const void *s, unsigned n)
+{
+    unsigned a, b, c;
+    __asm__ volatile("rep movsb" : "=D"(a), "=S"(b), "=c"(c) : "0"(d), "1"(s), "2"(n) : "memory");
+    return d;
+}
+
+void *memset(void *d, int v, unsigned n)
+{
+    unsigned a, c;
+    __asm__ volatile("rep stosb" : "=D"(a), "=c"(c) : "0"(d), "a"(v), "1"(n) : "memory");
+    return d;
+}
+
+void *memmove(void *d, const void *s, unsigned n)
+{
+    u8 *dp = d;
+    const u8 *sp = s;
+    if (dp <= sp || dp >= sp + n)
+        return memcpy(d, s, n);
+    while (n--)
+        dp[n] = sp[n];
+    return d;
+}
+
+int memcmp(const void *a, const void *b, unsigned n)
+{
+    const u8 *x = a, *y = b;
+    for (; n; n--, x++, y++)
+        if (*x != *y)
+            return *x - *y;
+    return 0;
+}
+
+unsigned strlen(const char *s)
+{
+    unsigned n = 0;
+    while (s[n])
+        n++;
+    return n;
+}
+
+char *strncpy_(char *d, const char *s, unsigned n)
+{
+    unsigned i = 0;
+    if (!n)
+        return d;
+    for (; s && s[i] && i + 1 < n; i++)
+        d[i] = s[i];
+    d[i] = 0;
+    return d;
+}
+
+int strcmp_(const char *a, const char *b)
+{
+    while (*a && *a == *b)
+        a++, b++;
+    return (u8)*a - (u8)*b;
+}
+
+static int up(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
+
+int stricmp_(const char *a, const char *b)
+{
+    while (*a && up((u8)*a) == up((u8)*b))
+        a++, b++;
+    return up((u8)*a) - up((u8)*b);
+}
+
+/* %s %c %d %i %u %x %X %p, '-' and '0' flags, width, 'l' and 'h' ignored */
+int vsnprintf_(char *buf, unsigned size, const char *f, __builtin_va_list ap)
+{
+    unsigned n = 0;
+#define PUT(c) do { if (n + 1 < size) buf[n] = (c); n++; } while (0)
+    for (; *f; f++) {
+        if (*f != '%') { PUT(*f); continue; }
+        f++;
+        char pad = ' ';
+        int left = 0;
+        unsigned w = 0;
+        for (;; f++) {
+            if (*f == '-') left = 1;
+            else if (*f == '0') pad = '0';
+            else break;
+        }
+        while (*f >= '0' && *f <= '9') w = w * 10 + (unsigned)(*f++ - '0');
+        while (*f == 'l' || *f == 'h') f++;
+        char tmp[16];
+        unsigned t = 0;
+        switch (*f) {
+        case 's': {
+            const char *s = __builtin_va_arg(ap, const char *);
+            if (!s) s = "(null)";
+            unsigned l = strlen(s);
+            if (!left) while (w > l) { PUT(' '); w--; }
+            while (*s) PUT(*s++);
+            if (left) while (w > l) { PUT(' '); w--; }
+            continue;
+        }
+        case 'c': PUT((char)__builtin_va_arg(ap, int)); continue;
+        case 'd': case 'i': case 'u': case 'x': case 'X': case 'p': {
+            unsigned v = __builtin_va_arg(ap, unsigned);
+            int neg = 0;
+            unsigned base = (*f == 'x' || *f == 'X' || *f == 'p') ? 16 : 10;
+            if (*f == 'p') { w = 8; pad = '0'; }
+            if ((*f == 'd' || *f == 'i') && (int)v < 0) { neg = 1; v = -v; }
+            do { unsigned dg = v % base; tmp[t++] = (char)(dg < 10 ? '0' + dg : (*f == 'X' ? 'A' : 'a') + dg - 10); v /= base; } while (v);
+            if (neg && pad == '0') { PUT('-'); if (w) w--; }
+            else if (neg) tmp[t++] = '-';
+            if (!left) while (w > t) { PUT(pad); w--; }
+            unsigned k = t;
+            while (t) PUT(tmp[--t]);
+            if (left) while (w > k) { PUT(' '); w--; }
+            continue;
+        }
+        case 0: f--; continue;
+        default: PUT(*f); continue;
+        }
+    }
+    if (size)
+        buf[n < size ? n : size - 1] = 0;
+    return (int)n;
+#undef PUT
+}
+
+int snprintf_(char *b, unsigned n, const char *fmt, ...)
+{
+    __builtin_va_list ap;
+    __builtin_va_start(ap, fmt);
+    int r = vsnprintf_(b, n, fmt, ap);
+    __builtin_va_end(ap);
+    return r;
+}
+
+void *mem_alloc(unsigned n)
+{
+    return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n ? n : 1);
+}
+
+void mem_free(void *p)
+{
+    if (p)
+        HeapFree(GetProcessHeap(), 0, p);
+}
+
+void dbgout(const char *fmt, ...)
+{
+    char b[256];
+    __builtin_va_list ap;
+    __builtin_va_start(ap, fmt);
+    vsnprintf_(b, sizeof b, fmt, ap);
+    __builtin_va_end(ap);
+    for (char *p = b; *p; p++)
+        __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
+}
+
+/* ------------------------------------------------------------ rectangles */
+
+int rc_and(RECT *d, const RECT *a, const RECT *b)
+{
+    RECT r;
+    r.left = imax(a->left, b->left);
+    r.top = imax(a->top, b->top);
+    r.right = imin(a->right, b->right);
+    r.bottom = imin(a->bottom, b->bottom);
+    if (rc_empty(&r)) {
+        rc_set(d, 0, 0, 0, 0);
+        return 0;
+    }
+    *d = r;
+    return 1;
+}
+
+void rc_union(RECT *d, const RECT *a, const RECT *b)
+{
+    if (rc_empty(a)) { *d = *b; return; }
+    if (rc_empty(b)) { *d = *a; return; }
+    RECT r;
+    r.left = imin(a->left, b->left);
+    r.top = imin(a->top, b->top);
+    r.right = imax(a->right, b->right);
+    r.bottom = imax(a->bottom, b->bottom);
+    *d = r;
+}
+
+void rl_set(struct rl *l, const RECT *r)
+{
+    l->n = 0;
+    if (r && !rc_empty(r))
+        l->r[l->n++] = *r;
+}
+
+void rl_and(struct rl *l, const RECT *r)
+{
+    int k = 0;
+    for (int i = 0; i < l->n; i++)
+        if (rc_and(&l->r[k], &l->r[i], r))
+            k++;
+    l->n = k;
+}
+
+static void rl_push(struct rl *l, int l_, int t, int r, int b)
+{
+    if (l_ >= r || t >= b)
+        return;
+    if (l->n < RL_MAX) {
+        rc_set(&l->r[l->n++], l_, t, r, b);
+        return;
+    }
+    /* full: grow the last rectangle (draws too much rather than too little
+     * is wrong for clipping, so merge into a bounding box only as a last
+     * resort) */
+    RECT x;
+    rc_set(&x, l_, t, r, b);
+    rc_union(&l->r[RL_MAX - 1], &l->r[RL_MAX - 1], &x);
+}
+
+void rl_sub(struct rl *l, const RECT *c)
+{
+    if (rc_empty(c))
+        return;
+    struct rl out;
+    out.n = 0;
+    for (int i = 0; i < l->n; i++) {
+        RECT a = l->r[i], x;
+        if (!rc_and(&x, &a, c)) {
+            rl_push(&out, a.left, a.top, a.right, a.bottom);
+            continue;
+        }
+        rl_push(&out, a.left, a.top, a.right, x.top);           /* above */
+        rl_push(&out, a.left, x.bottom, a.right, a.bottom);     /* below */
+        rl_push(&out, a.left, x.top, x.left, x.bottom);         /* left */
+        rl_push(&out, x.right, x.top, a.right, x.bottom);       /* right */
+    }
+    *l = out;
+}
+
+void rl_and_rl(struct rl *l, const struct rl *m)
+{
+    struct rl out;
+    out.n = 0;
+    for (int i = 0; i < l->n; i++)
+        for (int j = 0; j < m->n; j++) {
+            RECT x;
+            if (rc_and(&x, &l->r[i], &m->r[j]))
+                rl_push(&out, x.left, x.top, x.right, x.bottom);
+        }
+    *l = out;
+}
+
+void rl_add(struct rl *l, const struct rl *m)
+{
+    for (int j = 0; j < m->n; j++) {
+        struct rl piece;
+        rl_set(&piece, &m->r[j]);
+        for (int i = 0; i < l->n; i++)
+            rl_sub(&piece, &l->r[i]);
+        for (int i = 0; i < piece.n; i++)
+            rl_push(l, piece.r[i].left, piece.r[i].top, piece.r[i].right, piece.r[i].bottom);
+    }
+}
+
+void rl_off(struct rl *l, int dx, int dy)
+{
+    for (int i = 0; i < l->n; i++)
+        rc_off(&l->r[i], dx, dy);
+}
+
+void rl_box(const struct rl *l, RECT *box)
+{
+    rc_set(box, 0, 0, 0, 0);
+    for (int i = 0; i < l->n; i++)
+        rc_union(box, box, &l->r[i]);
+}
+
+int rl_hit(const struct rl *l, int x, int y)
+{
+    for (int i = 0; i < l->n; i++)
+        if (rc_in(&l->r[i], x, y))
+            return 1;
+    return 0;
+}

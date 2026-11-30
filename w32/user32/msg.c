@@ -1,0 +1,828 @@
+/* USER32.DLL for win98rw: the message queue, timers, keyboard and mouse.
+ *
+ * One queue (one thread for now). GetMessage looks, in this order, at
+ * posted messages, new input, WM_QUIT, windows that need painting and
+ * timers that are due; with nothing to do it gives the time slice back
+ * (INT 2Fh AX=1680h) so an idle program costs no CPU.
+ *
+ * Keyboard input comes from the BIOS (INT 16h): each key gives WM_KEYDOWN
+ * and WM_KEYUP, TranslateMessage adds WM_CHAR. The mouse comes from a DOS
+ * mouse driver (INT 33h) when one is loaded; USER32 draws the cursor.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "user.h"
+
+#define QLEN 512
+static MSG q[QLEN];
+static int qhead, qlen;
+static int quit_pending, quit_code;
+static DWORD last_time;
+static POINT last_pos;
+int mouse_x, mouse_y, mouse_ok, cursor_count;
+static int mouse_inited, mouse_btn;
+static u8 keystate[256];
+static u8 char_of[256];             /* scan code -> character, for TranslateMessage */
+static HWND shell_hook;
+static UINT shell_msg;
+
+struct rm {
+    u32 edi, esi, ebp, res, ebx, edx, ecx, eax;
+    u16 flags, es, ds, fs, gs, ip, cs, sp, ss;
+} __attribute__((packed));
+static int (WINAPI *rm_int)(int, void *);
+
+static void bios(int vec, struct rm *r)
+{
+    if (!rm_int)
+        rm_int = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_RealModeInt");
+    if (rm_int)
+        rm_int(vec, r);
+}
+
+static u8 bios_flags(void)
+{
+    u32 a = 0x417;
+    u8 v;
+    __asm__ volatile("" : "+r"(a));
+    __asm__ volatile("movb (%1), %0" : "=q"(v) : "r"(a) : "memory");
+    return v;
+}
+
+void post(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (qlen == QLEN)
+        return;
+    MSG *x = &q[(qhead + qlen++) % QLEN];
+    x->hwnd = h; x->message = m; x->wParam = wp; x->lParam = lp;
+    x->time = GetTickCount();
+    x->pt.x = mouse_x; x->pt.y = mouse_y;
+}
+
+EXPORT BOOL WINAPI PostMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (h == HWND_BROADCAST) {
+        wnd_init();
+        for (struct wnd *c = desktop->child; c; c = c->next)
+            post(c->h, m, wp, lp);
+        return TRUE;
+    }
+    if (h && !W(h)) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    post(h, m, wp, lp);
+    return TRUE;
+}
+EXPORT BOOL WINAPI PostThreadMessageA(DWORD t, UINT m, WPARAM wp, LPARAM lp) { post(NULL, m, wp, lp); return TRUE; }
+EXPORT void WINAPI PostQuitMessage(int code) { quit_pending = 1; quit_code = code; }
+
+EXPORT LRESULT WINAPI SendMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (h == HWND_BROADCAST) {
+        wnd_init();
+        for (struct wnd *c = desktop->child; c; ) {
+            struct wnd *n = c->next;
+            wsend(c, m, wp, lp);
+            c = n;
+        }
+        return 0;
+    }
+    struct wnd *w = W(h);
+    if (!w) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return 0;
+    }
+    return wsend(w, m, wp, lp);
+}
+EXPORT LRESULT WINAPI SendMessageTimeoutA(HWND h, UINT m, WPARAM wp, LPARAM lp, UINT f, UINT t, PDWORD_PTR r)
+{
+    LRESULT x = SendMessageA(h, m, wp, lp);
+    if (r) *r = (DWORD_PTR)x;
+    return TRUE;
+}
+EXPORT BOOL WINAPI SendNotifyMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp) { SendMessageA(h, m, wp, lp); return TRUE; }
+EXPORT BOOL WINAPI SendMessageCallbackA(HWND h, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, ULONG_PTR d)
+{
+    LRESULT r = SendMessageA(h, m, wp, lp);
+    if (cb) cb(h, m, d, r);
+    return TRUE;
+}
+EXPORT BOOL WINAPI InSendMessage(void) { return FALSE; }
+EXPORT BOOL WINAPI ReplyMessage(LRESULT r) { return FALSE; }
+
+/* --------------------------------------------------------------- timers */
+
+#define MAX_TIMERS 64
+static struct timer { HWND h; UINT_PTR id; UINT ms; DWORD due; TIMERPROC fn; int used; } timers[MAX_TIMERS];
+static UINT_PTR next_tid = 0x7F00;
+
+EXPORT UINT_PTR WINAPI SetTimer(HWND h, UINT_PTR id, UINT ms, TIMERPROC fn)
+{
+    if (h && !W(h))
+        return 0;
+    if (ms < 10) ms = 10;
+    int free_i = -1;
+    for (int i = 0; i < MAX_TIMERS; i++) {
+        if (timers[i].used && h && timers[i].h == h && timers[i].id == id) {
+            free_i = i;
+            break;
+        }
+        if (!timers[i].used && free_i < 0)
+            free_i = i;
+    }
+    if (free_i < 0)
+        return 0;
+    if (!h)
+        id = next_tid++;
+    struct timer *t = &timers[free_i];
+    t->h = h; t->id = id; t->ms = ms; t->fn = fn; t->used = 1;
+    t->due = GetTickCount() + ms;
+    return h ? (id ? id : 1) : id;
+}
+
+EXPORT BOOL WINAPI KillTimer(HWND h, UINT_PTR id)
+{
+    for (int i = 0; i < MAX_TIMERS; i++)
+        if (timers[i].used && timers[i].h == h && timers[i].id == id) {
+            timers[i].used = 0;
+            return TRUE;
+        }
+    return FALSE;
+}
+
+void kill_timers(HWND h)
+{
+    for (int i = 0; i < MAX_TIMERS; i++)
+        if (timers[i].used && timers[i].h == h)
+            timers[i].used = 0;
+}
+
+/* -------------------------------------------------------------- keyboard */
+
+static const u8 scan_vk[0x59] = {
+    0, VK_ESCAPE, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', VK_OEM_MINUS, VK_OEM_PLUS, VK_BACK, VK_TAB,
+    'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', VK_OEM_4, VK_OEM_6, VK_RETURN, VK_CONTROL, 'A', 'S',
+    'D', 'F', 'G', 'H', 'J', 'K', 'L', VK_OEM_1, VK_OEM_7, VK_OEM_3, VK_SHIFT, VK_OEM_5, 'Z', 'X', 'C', 'V',
+    'B', 'N', 'M', VK_OEM_COMMA, VK_OEM_PERIOD, VK_OEM_2, VK_SHIFT, VK_MULTIPLY, VK_MENU, VK_SPACE, VK_CAPITAL,
+    VK_F1, VK_F2, VK_F3, VK_F4, VK_F5,
+    VK_F6, VK_F7, VK_F8, VK_F9, VK_F10, VK_NUMLOCK, VK_SCROLL, VK_HOME, VK_UP, VK_PRIOR, VK_SUBTRACT, VK_LEFT,
+    VK_CLEAR, VK_RIGHT, VK_ADD, VK_END, VK_DOWN, VK_NEXT, VK_INSERT, VK_DELETE, 0, 0, 0, VK_F11, VK_F12,
+};
+
+/* BIOS keys (INT 16h AH=10h) -> virtual key and the scan code to report */
+static int bios_vk(u8 scan, u8 ch, int *ext, u8 *rscan)
+{
+    *ext = ch == 0xE0;
+    *rscan = scan;
+    if (scan >= 0x54 && scan <= 0x5D) { *rscan = scan - 0x54 + 0x3B; return VK_F1 + scan - 0x54; }   /* shift-F1.. */
+    if (scan >= 0x5E && scan <= 0x67) { *rscan = scan - 0x5E + 0x3B; return VK_F1 + scan - 0x5E; }   /* ctrl-F1.. */
+    if (scan >= 0x68 && scan <= 0x71) { *rscan = scan - 0x68 + 0x3B; return VK_F1 + scan - 0x68; }   /* alt-F1.. */
+    if (scan >= 0x78 && scan <= 0x83) { static const u8 r[] = {2,3,4,5,6,7,8,9,10,11,12,13}; *rscan = r[scan - 0x78]; return scan_vk[*rscan]; }
+    switch (scan) {
+    case 0x85: case 0x87: case 0x89: case 0x8B: *rscan = 0x57; return VK_F11;
+    case 0x86: case 0x88: case 0x8A: case 0x8C: *rscan = 0x58; return VK_F12;
+    case 0x73: *rscan = 0x4B; *ext = 1; return VK_LEFT;
+    case 0x74: *rscan = 0x4D; *ext = 1; return VK_RIGHT;
+    case 0x75: *rscan = 0x4F; *ext = 1; return VK_END;
+    case 0x76: *rscan = 0x51; *ext = 1; return VK_NEXT;
+    case 0x77: *rscan = 0x47; *ext = 1; return VK_HOME;
+    case 0x84: *rscan = 0x49; *ext = 1; return VK_PRIOR;
+    case 0x8D: *rscan = 0x48; *ext = 1; return VK_UP;
+    case 0x91: *rscan = 0x50; *ext = 1; return VK_DOWN;
+    case 0x92: *rscan = 0x52; *ext = 1; return VK_INSERT;
+    case 0x93: *rscan = 0x53; *ext = 1; return VK_DELETE;
+    case 0x94: *rscan = 0x0F; return VK_TAB;
+    case 0x97: *rscan = 0x47; *ext = 1; return VK_HOME;
+    case 0x98: *rscan = 0x48; *ext = 1; return VK_UP;
+    case 0x99: *rscan = 0x49; *ext = 1; return VK_PRIOR;
+    case 0x9B: *rscan = 0x4B; *ext = 1; return VK_LEFT;
+    case 0x9D: *rscan = 0x4D; *ext = 1; return VK_RIGHT;
+    case 0x9F: *rscan = 0x4F; *ext = 1; return VK_END;
+    case 0xA0: *rscan = 0x50; *ext = 1; return VK_DOWN;
+    case 0xA1: *rscan = 0x51; *ext = 1; return VK_NEXT;
+    case 0xA2: *rscan = 0x52; *ext = 1; return VK_INSERT;
+    case 0xA3: *rscan = 0x53; *ext = 1; return VK_DELETE;
+    case 0xA6: *rscan = 0x1C; *ext = 1; return VK_RETURN;
+    case 0xE0: *rscan = 0x1C; *ext = 1; return ch == 0x0A ? VK_RETURN : VK_RETURN;
+    }
+    if (scan < sizeof scan_vk)
+        return scan_vk[scan];
+    return 0;
+}
+
+static struct wnd *key_target(void)
+{
+    if (focus_w && W(focus_w->h))
+        return focus_w;
+    if (active_w && W(active_w->h))
+        return active_w;
+    return NULL;
+}
+
+static void kbd_poll(void)
+{
+    for (int n = 0; n < 16; n++) {
+        struct rm r = { 0 };
+        r.eax = 0x1100;
+        r.flags = 0x40;
+        bios(0x16, &r);
+        if (r.flags & 0x40)                     /* ZF: no key */
+            return;
+        memset(&r, 0, sizeof r);
+        r.eax = 0x1000;
+        bios(0x16, &r);
+        u8 scan = (u8)(r.eax >> 8), ch = (u8)r.eax;
+        int ext;
+        u8 rs;
+        int vk = bios_vk(scan, ch, &ext, &rs);
+        if (ch == 0xE0 || ch == 0xF0)
+            ch = 0;
+        if (!vk)
+            continue;
+        u8 fl = bios_flags();
+        int alt = (fl & 8) != 0, ctrl = (fl & 4) != 0;
+        if (vk == VK_ESCAPE && ctrl && shell_hook && W(shell_hook)) {
+            post(shell_hook, WM_SYSCOMMAND, SC_TASKLIST, 0);
+            continue;
+        }
+        char_of[rs] = ch;
+        struct wnd *t = key_target();
+        LPARAM lp = 1 | (LPARAM)rs << 16 | (ext ? 1 << 24 : 0) | (alt ? 1 << 29 : 0);
+        HWND th = t ? t->h : NULL;
+        int sys = (alt && vk != VK_RETURN) || vk == VK_F10;    /* F10 is a system key, as in Windows */
+        post(th, sys ? WM_SYSKEYDOWN : WM_KEYDOWN, (WPARAM)vk, lp);
+        post(th, sys ? WM_SYSKEYUP : WM_KEYUP, (WPARAM)vk, lp | 0xC0000000);
+    }
+}
+
+EXPORT BOOL WINAPI TranslateMessage(const MSG *m)
+{
+    if (m->message != WM_KEYDOWN && m->message != WM_SYSKEYDOWN)
+        return FALSE;
+    u8 scan = (u8)(m->lParam >> 16);
+    u8 ch = char_of[scan];
+    if (m->message == WM_SYSKEYDOWN && !ch && m->wParam >= 'A' && m->wParam <= 'Z')
+        ch = (u8)(m->wParam + 32);
+    if (!ch)
+        return FALSE;
+    post(m->hwnd, m->message == WM_SYSKEYDOWN ? WM_SYSCHAR : WM_CHAR, ch, m->lParam);
+    return TRUE;
+}
+
+EXPORT SHORT WINAPI GetKeyState(int vk)
+{
+    u8 f = bios_flags();
+    switch (vk) {
+    case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT: return (f & 3) ? (SHORT)0xFF80 : 0;
+    case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL: return (f & 4) ? (SHORT)0xFF80 : 0;
+    case VK_MENU: case VK_LMENU: case VK_RMENU: return (f & 8) ? (SHORT)0xFF80 : 0;
+    case VK_CAPITAL: return (f & 0x40) ? 1 : 0;
+    case VK_NUMLOCK: return (f & 0x20) ? 1 : 0;
+    case VK_SCROLL: return (f & 0x10) ? 1 : 0;
+    case VK_LBUTTON: return (mouse_btn & 1) ? (SHORT)0xFF80 : 0;
+    case VK_RBUTTON: return (mouse_btn & 2) ? (SHORT)0xFF80 : 0;
+    case VK_MBUTTON: return (mouse_btn & 4) ? (SHORT)0xFF80 : 0;
+    }
+    if (vk < 0 || vk > 255)
+        return 0;
+    return (SHORT)((keystate[vk] & 0x80 ? 0xFF80 : 0) | (keystate[vk] & 1));
+}
+EXPORT SHORT WINAPI GetAsyncKeyState(int vk) { return (GetKeyState(vk) & 0x80) ? (SHORT)0x8000 : 0; }
+EXPORT BOOL WINAPI GetKeyboardState(BYTE *k)
+{
+    for (int i = 0; i < 256; i++)
+        k[i] = (BYTE)(GetKeyState(i) & 0x81);
+    return TRUE;
+}
+EXPORT BOOL WINAPI SetKeyboardState(BYTE *k) { memcpy(keystate, k, 256); return TRUE; }
+EXPORT int WINAPI GetKeyboardType(int t) { return t == 0 ? 4 : t == 2 ? 12 : 0; }
+EXPORT HKL WINAPI GetKeyboardLayout(DWORD t) { return (HKL)0x04090409; }
+EXPORT UINT WINAPI MapVirtualKeyA(UINT code, UINT type)
+{
+    if (type == 0 || type == 3) {               /* vk -> scan */
+        for (UINT s = 1; s < sizeof scan_vk; s++)
+            if (scan_vk[s] == code)
+                return s;
+        return 0;
+    }
+    if (type == 1)                              /* scan -> vk */
+        return code < sizeof scan_vk ? scan_vk[code] : 0;
+    if (type == 2)                              /* vk -> character */
+        return (code >= '0' && code <= '9') || (code >= 'A' && code <= 'Z') || code == ' ' ? code : 0;
+    return 0;
+}
+EXPORT SHORT WINAPI VkKeyScanA(CHAR c)
+{
+    if (c >= 'a' && c <= 'z') return (SHORT)(c - 32);
+    if (c >= 'A' && c <= 'Z') return (SHORT)(0x100 | c);
+    if (c >= '0' && c <= '9') return c;
+    if (c == ' ') return VK_SPACE;
+    if (c == '\r') return VK_RETURN;
+    if (c == 27) return VK_ESCAPE;
+    if (c == 8) return VK_BACK;
+    if (c == 9) return VK_TAB;
+    return -1;
+}
+EXPORT int WINAPI ToAscii(UINT vk, UINT scan, const BYTE *ks, LPWORD out, UINT f)
+{
+    u8 ch = scan < 256 ? char_of[scan & 0xFF] : 0;
+    if (!ch && vk >= 'A' && vk <= 'Z')
+        ch = (u8)(ks && (ks[VK_SHIFT] & 0x80) ? vk : vk + 32);
+    if (!ch && ((vk >= '0' && vk <= '9') || vk == ' '))
+        ch = (u8)vk;
+    if (!ch)
+        return 0;
+    *out = ch;
+    return 1;
+}
+EXPORT int WINAPI GetKeyNameTextA(LONG lp, LPSTR s, int n)
+{
+    UINT vk = MapVirtualKeyA((lp >> 16) & 0xFF, 1);
+    char b[8];
+    if ((vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z')) { b[0] = (char)vk; b[1] = 0; }
+    else snprintf_(b, sizeof b, "#%u", vk);
+    strncpy_(s, b, (unsigned)n);
+    return (int)strlen(s);
+}
+EXPORT void WINAPI keybd_event(BYTE vk, BYTE scan, DWORD f, ULONG_PTR x)
+{
+    struct wnd *t = key_target();
+    post(t ? t->h : NULL, (f & KEYEVENTF_KEYUP) ? WM_KEYUP : WM_KEYDOWN, vk, 1 | (LPARAM)scan << 16 | ((f & KEYEVENTF_KEYUP) ? 0xC0000000 : 0));
+}
+
+/* ----------------------------------------------------------------- mouse */
+
+static void mouse_init(void)
+{
+    if (mouse_inited)
+        return;
+    mouse_inited = 1;
+    wnd_init();
+    struct rm r = { 0 };
+    r.eax = 0;
+    bios(0x33, &r);
+    mouse_ok = (r.eax & 0xFFFF) == 0xFFFF;
+    mouse_x = scr_w / 2;
+    mouse_y = scr_h / 2;
+    if (!mouse_ok)
+        return;
+    memset(&r, 0, sizeof r); r.eax = 7; r.ecx = 0; r.edx = (u32)(scr_w - 1); bios(0x33, &r);
+    memset(&r, 0, sizeof r); r.eax = 8; r.ecx = 0; r.edx = (u32)(scr_h - 1); bios(0x33, &r);
+    memset(&r, 0, sizeof r); r.eax = 4; r.ecx = (u32)mouse_x; r.edx = (u32)mouse_y; bios(0x33, &r);
+}
+
+/* after a DOS program ran: it may have reset the driver's ranges */
+void mouse_restore(void)
+{
+    if (!mouse_inited || !mouse_ok)
+        return;
+    struct rm r = { 0 };
+    r.eax = 7; r.ecx = 0; r.edx = (u32)(scr_w - 1); bios(0x33, &r);
+    memset(&r, 0, sizeof r); r.eax = 8; r.ecx = 0; r.edx = (u32)(scr_h - 1); bios(0x33, &r);
+    memset(&r, 0, sizeof r); r.eax = 4; r.ecx = (u32)mouse_x; r.edx = (u32)mouse_y; bios(0x33, &r);
+}
+
+static int mouse_read(int *x, int *y)
+{
+    struct rm r = { 0 };
+    r.eax = 3;
+    bios(0x33, &r);
+    *x = (int)(short)r.ecx;
+    *y = (int)(short)r.edx;
+    if (*x < 0) *x = 0;
+    if (*y < 0) *y = 0;
+    if (*x >= scr_w) *x = scr_w - 1;
+    if (*y >= scr_h) *y = scr_h - 1;
+    return (int)(r.ebx & 7);
+}
+
+static RECT clip_cur;
+static int clip_on;
+static struct { HWND h; UINT msg; DWORD t; int x, y; } last_click;
+
+
+static int mk_flags(int b)
+{
+    u8 f = bios_flags();
+    return (b & 1 ? MK_LBUTTON : 0) | (b & 2 ? MK_RBUTTON : 0) | (b & 4 ? MK_MBUTTON : 0) |
+           (f & 3 ? MK_SHIFT : 0) | (f & 4 ? MK_CONTROL : 0);
+}
+
+/* one mouse event: a move, or a button going down (0, 2, 4) or up (1, 3, 5) */
+static void mouse_event_at(int x, int y, int ev, int buttons)
+{
+    struct wnd *t = capture_w && W(capture_w->h) ? capture_w : window_at(x, y);
+    if (!t)
+        return;
+    int hit = HTCLIENT;
+    if (!capture_w) {
+        hit = (int)SendMessageA(t->h, WM_NCHITTEST, 0, MAKELPARAM(x, y));
+        if (hit == HTTRANSPARENT)
+            hit = HTNOWHERE;
+    }
+    if (ev < 0) {
+        SendMessageA(t->h, WM_SETCURSOR, (WPARAM)t->h, MAKELPARAM(hit, WM_MOUSEMOVE));
+        if (hit == HTCLIENT)
+            post(t->h, WM_MOUSEMOVE, (WPARAM)mk_flags(buttons), MAKELPARAM(x - t->cr.left, y - t->cr.top));
+        else
+            post(t->h, WM_NCMOUSEMOVE, (WPARAM)hit, MAKELPARAM(x, y));
+        return;
+    }
+    static const UINT downs[3] = { WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN };
+    static const UINT ups[3] = { WM_LBUTTONUP, WM_RBUTTONUP, WM_MBUTTONUP };
+    int b = ev / 2, up = ev & 1;
+    UINT m = up ? ups[b] : downs[b];
+    if (!up) {
+        struct wnd *top = t;
+        while (top->style & WS_CHILD)
+            top = top->parent;
+        if (top != desktop && top != active_w && !capture_w) {
+            LRESULT a = SendMessageA(t->h, WM_MOUSEACTIVATE, (WPARAM)top->h, MAKELPARAM(hit, m));
+            if (a == MA_ACTIVATE || a == MA_ACTIVATEANDEAT)
+                activate(top, 1);
+            if (a == MA_ACTIVATEANDEAT || a == MA_NOACTIVATEANDEAT)
+                return;
+        }
+        DWORD now = GetTickCount();
+        if (last_click.h == t->h && last_click.msg == m && now - last_click.t <= 500 &&
+            iabs(last_click.x - x) <= 4 && iabs(last_click.y - y) <= 4 &&
+            (hit != HTCLIENT || (t->cls->wc.style & CS_DBLCLKS))) {
+            m += WM_LBUTTONDBLCLK - WM_LBUTTONDOWN;
+            last_click.h = NULL;
+        } else {
+            last_click.h = t->h; last_click.msg = m; last_click.t = now; last_click.x = x; last_click.y = y;
+        }
+    }
+    if (hit == HTCLIENT)
+        post(t->h, m, (WPARAM)mk_flags(buttons), MAKELPARAM(x - t->cr.left, y - t->cr.top));
+    else
+        post(t->h, m - WM_LBUTTONDOWN + WM_NCLBUTTONDOWN, (WPARAM)hit, MAKELPARAM(x, y));
+}
+
+static void mouse_poll(void)
+{
+    mouse_init();
+    if (!mouse_ok)
+        return;
+    int x, y, b = mouse_read(&x, &y);
+    if (clip_on) {
+        x = imax(clip_cur.left, imin(x, clip_cur.right - 1));
+        y = imax(clip_cur.top, imin(y, clip_cur.bottom - 1));
+    }
+    if (x != mouse_x || y != mouse_y) {
+        mouse_x = x; mouse_y = y;
+        mouse_event_at(x, y, -1, b);
+    }
+    for (int i = 0; i < 3; i++)
+        if ((b ^ mouse_btn) & (1 << i))
+            mouse_event_at(x, y, i * 2 + !(b & (1 << i)), b);
+    mouse_btn = b;
+}
+
+void input_poll(void)
+{
+    kbd_poll();
+    mouse_poll();
+}
+
+static void show_cursor(void)
+{
+    if (desktop)
+        gdi_cursor(mouse_x, mouse_y, mouse_ok && cursor_count >= 0);
+}
+
+EXPORT BOOL WINAPI GetCursorPos(POINT *p) { mouse_init(); p->x = mouse_x; p->y = mouse_y; return TRUE; }
+EXPORT BOOL WINAPI SetCursorPos(int x, int y)
+{
+    mouse_init();
+    mouse_x = x; mouse_y = y;
+    if (mouse_ok) {
+        struct rm r = { 0 };
+        r.eax = 4; r.ecx = (u32)x; r.edx = (u32)y;
+        bios(0x33, &r);
+    }
+    show_cursor();
+    return TRUE;
+}
+EXPORT int WINAPI ShowCursor(BOOL on) { cursor_count += on ? 1 : -1; show_cursor(); return cursor_count; }
+EXPORT BOOL WINAPI ClipCursor(const RECT *r)
+{
+    clip_on = r != NULL;
+    if (r) clip_cur = *r;
+    return TRUE;
+}
+EXPORT BOOL WINAPI GetClipCursor(RECT *r)
+{
+    if (clip_on) *r = clip_cur;
+    else rc_set(r, 0, 0, scr_w, scr_h);
+    return TRUE;
+}
+EXPORT void WINAPI mouse_event(DWORD f, DWORD dx, DWORD dy, DWORD data, ULONG_PTR x)
+{
+    mouse_init();
+    if (f & MOUSEEVENTF_MOVE) {
+        if (f & MOUSEEVENTF_ABSOLUTE) { mouse_x = (int)(dx * (DWORD)scr_w / 65536); mouse_y = (int)(dy * (DWORD)scr_h / 65536); }
+        else { mouse_x += (int)dx; mouse_y += (int)dy; }
+        mouse_event_at(mouse_x, mouse_y, -1, mouse_btn);
+    }
+    if (f & MOUSEEVENTF_LEFTDOWN) { mouse_btn |= 1; mouse_event_at(mouse_x, mouse_y, 0, mouse_btn); }
+    if (f & MOUSEEVENTF_LEFTUP) { mouse_btn &= ~1; mouse_event_at(mouse_x, mouse_y, 1, mouse_btn); }
+    if (f & MOUSEEVENTF_RIGHTDOWN) { mouse_btn |= 2; mouse_event_at(mouse_x, mouse_y, 2, mouse_btn); }
+    if (f & MOUSEEVENTF_RIGHTUP) { mouse_btn &= ~2; mouse_event_at(mouse_x, mouse_y, 3, mouse_btn); }
+}
+EXPORT UINT WINAPI GetDoubleClickTime(void) { return 500; }
+EXPORT BOOL WINAPI SetDoubleClickTime(UINT t) { return TRUE; }
+EXPORT BOOL WINAPI SwapMouseButton(BOOL s) { return FALSE; }
+
+/* ------------------------------------------------------ the message loop */
+
+static void yield(void)
+{
+    show_cursor();
+    __asm__ volatile("int $0x2f" :: "a"(0x1680) : "memory", "cc");
+}
+
+static int matches(const MSG *m, HWND h, UINT lo, UINT hi)
+{
+    if (h == (HWND)-1) {
+        if (m->hwnd) return 0;
+    } else if (h && m->hwnd != h && !IsChild(h, m->hwnd))
+        return 0;
+    if ((lo || hi) && (m->message < lo || m->message > hi))
+        return 0;
+    return 1;
+}
+
+static void note_keys(const MSG *m)
+{
+    last_time = m->time;
+    last_pos = m->pt;
+    if (m->message == WM_KEYDOWN || m->message == WM_SYSKEYDOWN) {
+        if (!(keystate[m->wParam & 255] & 0x80))
+            keystate[m->wParam & 255] ^= 1;
+        keystate[m->wParam & 255] |= 0x80;
+    } else if (m->message == WM_KEYUP || m->message == WM_SYSKEYUP)
+        keystate[m->wParam & 255] &= ~0x80;
+}
+
+static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
+{
+    wnd_init();
+    int remove = flags & PM_REMOVE;
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < qlen; i++) {
+            MSG *m = &q[(qhead + i) % QLEN];
+            if (m->hwnd && !W(m->hwnd)) {           /* window gone: drop */
+                if (i == 0) { qhead = (qhead + 1) % QLEN; qlen--; i--; }
+                continue;
+            }
+            if (!matches(m, h, lo, hi))
+                continue;
+            *out = *m;
+            if (remove) {
+                for (int j = i; j > 0; j--)
+                    q[(qhead + j) % QLEN] = q[(qhead + j - 1) % QLEN];
+                qhead = (qhead + 1) % QLEN;
+                qlen--;
+                note_keys(out);
+            }
+            return 1;
+        }
+        if (pass == 0 && !(flags & PM_NOYIELD))
+            input_poll();
+        else if (pass == 0)
+            input_poll();
+    }
+    if (quit_pending && (!lo && !hi)) {
+        memset(out, 0, sizeof *out);
+        out->message = WM_QUIT;
+        out->wParam = (WPARAM)quit_code;
+        if (remove)
+            quit_pending = 0;
+        return 1;
+    }
+    if (!lo || (lo <= WM_PAINT && hi >= WM_PAINT)) {
+        for (int guard = 0; guard < 64; guard++) {
+            struct wnd *w = paint_pending(NULL);
+            if (!w)
+                break;
+            if (w->need_nc) {
+                nc_paint(w);
+                continue;
+            }
+            if (w == desktop || (h && h != (HWND)-1 && w->h != h && !IsChild(h, w->h))) {
+                if (w == desktop) {
+                    PAINTSTRUCT ps;
+                    BeginPaint(w->h, &ps);
+                    EndPaint(w->h, &ps);
+                    continue;
+                }
+                break;
+            }
+            memset(out, 0, sizeof *out);
+            out->hwnd = w->h;
+            out->message = WM_PAINT;
+            out->time = GetTickCount();
+            return 1;
+        }
+    }
+    if (!lo || (lo <= WM_TIMER && hi >= WM_TIMER)) {
+        DWORD now = GetTickCount();
+        for (int i = 0; i < MAX_TIMERS; i++) {
+            struct timer *t = &timers[i];
+            if (!t->used || (int)(now - t->due) < 0)
+                continue;
+            MSG m;
+            memset(&m, 0, sizeof m);
+            m.hwnd = t->h; m.message = WM_TIMER; m.wParam = t->id; m.lParam = (LPARAM)t->fn; m.time = now;
+            if (!matches(&m, h, lo, hi))
+                continue;
+            if (remove)
+                t->due = now + t->ms;
+            *out = m;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+EXPORT BOOL WINAPI PeekMessageA(MSG *m, HWND h, UINT lo, UINT hi, UINT flags)
+{
+    if (peek(m, h, lo, hi, flags))
+        return TRUE;
+    if (!(flags & PM_NOYIELD))
+        yield();
+    return FALSE;
+}
+
+EXPORT BOOL WINAPI GetMessageA(MSG *m, HWND h, UINT lo, UINT hi)
+{
+    while (!peek(m, h, lo, hi, PM_REMOVE))
+        yield();
+    return m->message != WM_QUIT;
+}
+
+EXPORT BOOL WINAPI WaitMessage(void)
+{
+    MSG m;
+    while (!peek(&m, NULL, 0, 0, PM_NOREMOVE))
+        yield();
+    return TRUE;
+}
+
+EXPORT DWORD WINAPI MsgWaitForMultipleObjects(DWORD n, const HANDLE *h, BOOL all, DWORD ms, DWORD mask)
+{
+    DWORD end = GetTickCount() + ms;
+    MSG m;
+    for (;;) {
+        if (peek(&m, NULL, 0, 0, PM_NOREMOVE))
+            return WAIT_OBJECT_0 + n;
+        if (ms != INFINITE && (int)(GetTickCount() - end) >= 0)
+            return WAIT_TIMEOUT;
+        if (!ms)
+            return WAIT_TIMEOUT;
+        yield();
+    }
+}
+EXPORT DWORD WINAPI MsgWaitForMultipleObjectsEx(DWORD n, const HANDLE *h, DWORD ms, DWORD mask, DWORD f)
+{
+    return MsgWaitForMultipleObjects(n, h, FALSE, ms, mask);
+}
+EXPORT DWORD WINAPI WaitForInputIdle(HANDLE h, DWORD ms) { return 0; }
+
+EXPORT LRESULT WINAPI DispatchMessageA(const MSG *m)
+{
+    if (m->message == WM_TIMER && m->lParam) {
+        ((TIMERPROC)m->lParam)(m->hwnd, WM_TIMER, m->wParam, GetTickCount());
+        return 0;
+    }
+    struct wnd *w = W(m->hwnd);
+    if (!w)
+        return 0;
+    LRESULT r = wsend(w, m->message, m->wParam, m->lParam);
+    if (m->message == WM_PAINT && W(m->hwnd) && !w->painting && !rc_empty(&w->upd)) {
+        /* the program painted without BeginPaint: Windows keeps sending
+         * WM_PAINT; we validate to keep the loop from spinning */
+        ValidateRect(m->hwnd, NULL);
+    }
+    return r;
+}
+
+EXPORT LONG WINAPI GetMessageTime(void) { return (LONG)last_time; }
+EXPORT DWORD WINAPI GetMessagePos(void) { return MAKELONG(last_pos.x, last_pos.y); }
+EXPORT LPARAM WINAPI GetMessageExtraInfo(void) { return 0; }
+EXPORT DWORD WINAPI GetQueueStatus(UINT f)
+{
+    input_poll();
+    return qlen ? (QS_POSTMESSAGE << 16) | QS_POSTMESSAGE : 0;
+}
+EXPORT BOOL WINAPI GetInputState(void) { input_poll(); return qlen > 0; }
+
+/* -------------------------------------------- window messages by name */
+
+#define MAX_REGMSG 64
+static char regmsg[MAX_REGMSG][48];
+
+EXPORT UINT WINAPI RegisterWindowMessageA(LPCSTR name)
+{
+    if (!name || !*name)
+        return 0;
+    for (int i = 0; i < MAX_REGMSG; i++) {
+        if (!regmsg[i][0]) {
+            strncpy_(regmsg[i], name, sizeof regmsg[i]);
+            return 0xC000 + (UINT)i;
+        }
+        if (!stricmp_(regmsg[i], name))
+            return 0xC000 + (UINT)i;
+    }
+    return 0;
+}
+EXPORT UINT WINAPI RegisterClipboardFormatA(LPCSTR name) { return RegisterWindowMessageA(name); }
+
+/* ------------------------------------------------------------- shell hook */
+
+EXPORT BOOL WINAPI RegisterShellHookWindow(HWND h)
+{
+    shell_hook = h;
+    shell_msg = RegisterWindowMessageA("SHELLHOOK");
+    return TRUE;
+}
+EXPORT BOOL WINAPI DeregisterShellHookWindow(HWND h)
+{
+    if (shell_hook == h)
+        shell_hook = NULL;
+    return TRUE;
+}
+
+void shell_notify(int code, HWND h)
+{
+    if (shell_hook && h != shell_hook && W(shell_hook))
+        post(shell_hook, shell_msg, (WPARAM)code, (LPARAM)h);
+}
+
+/* --------------------------------------------------- moving and sizing */
+
+void process_paints(void)
+{
+    for (int guard = 0; guard < 256; guard++) {
+        struct wnd *w = paint_pending(NULL);
+        if (!w)
+            return;
+        if (w->need_nc) {
+            nc_paint(w);
+            continue;
+        }
+        SendMessageA(w->h, WM_PAINT, 0, 0);
+        if (!rc_empty(&w->upd))
+            ValidateRect(w->h, NULL);
+    }
+}
+
+void track_drag(struct wnd *w, int hit, int x0, int y0)
+{
+    mouse_init();
+    if (!mouse_ok)
+        return;
+    RECT start = w->wr;
+    RECT pr = w->parent->cr;
+    SendMessageA(w->h, WM_ENTERSIZEMOVE, 0, 0);
+    for (;;) {
+        int x, y, b = mouse_read(&x, &y);
+        if (!(b & 1))
+            break;
+        if (x != mouse_x || y != mouse_y) {
+            mouse_x = x; mouse_y = y;
+            int dx = x - x0, dy = y - y0;
+            RECT r = start;
+            if (hit == HTCAPTION) rc_off(&r, dx, dy);
+            if (hit == HTLEFT || hit == HTTOPLEFT || hit == HTBOTTOMLEFT) r.left = imin(r.left + dx, r.right - 100);
+            if (hit == HTRIGHT || hit == HTTOPRIGHT || hit == HTBOTTOMRIGHT) r.right = imax(r.right + dx, r.left + 100);
+            if (hit == HTTOP || hit == HTTOPLEFT || hit == HTTOPRIGHT) r.top = imin(r.top + dy, r.bottom - 30);
+            if (hit == HTBOTTOM || hit == HTBOTTOMLEFT || hit == HTBOTTOMRIGHT) r.bottom = imax(r.bottom + dy, r.top + 30);
+            SetWindowPos(w->h, NULL, r.left - pr.left, r.top - pr.top, r.right - r.left, r.bottom - r.top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            process_paints();
+        }
+        yield();
+    }
+    mouse_btn &= ~1;
+    SendMessageA(w->h, WM_EXITSIZEMOVE, 0, 0);
+}
+
+/* modal mouse tracking (scroll bars, buttons): the buttons held now, with
+ * the cursor kept up to date; mouse_release() forgets a left button that
+ * a tracking loop has consumed */
+int mouse_hold(int *x, int *y)
+{
+    mouse_init();
+    if (!mouse_ok) {
+        *x = mouse_x; *y = mouse_y;
+        return 0;
+    }
+    int b = mouse_read(x, y);
+    mouse_x = *x; mouse_y = *y;
+    yield();
+    return b;
+}
+
+void mouse_release(void) { mouse_btn &= ~1; }

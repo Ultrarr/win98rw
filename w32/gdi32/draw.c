@@ -1,0 +1,838 @@
+/* GDI32.DLL for win98rw: pixels, lines, shapes, text and BitBlt.
+ * Everything is clipped to the DC's effective region (struct dc.eff) in
+ * surface coordinates; logical coordinates only get an offset (MM_TEXT).
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "gdi.h"
+
+/* --------------------------------------------------------------- pixels */
+
+static u32 nearest(const RGBQUAD *p, int n, COLORREF c)
+{
+    u32 best = 0, bd = ~0u;
+    for (int i = 0; i < n; i++) {
+        int dr = GetRValue(c) - p[i].rgbRed, dg = GetGValue(c) - p[i].rgbGreen, db = GetBValue(c) - p[i].rgbBlue;
+        u32 d = (u32)(dr * dr + dg * dg + db * db);
+        if (d < bd) { bd = d; best = (u32)i; if (!d) break; }
+    }
+    return best;
+}
+
+u32 px_color(struct surf *s, COLORREF c)
+{
+    switch (s->bpp) {
+    case 1: case 4: case 8:
+        if (s->pal_is_screen)
+            return (u32)screen_index(c);
+        if (c & 0x01000000)
+            return (c & 0xFF) % (u32)(s->npal ? s->npal : 1);
+        return nearest(s->pal, s->npal, c);
+    case 16:
+        if (s->gmask == 0x7E0)
+            return (u32)(GetRValue(c) >> 3) << 11 | (u32)(GetGValue(c) >> 2) << 5 | (u32)(GetBValue(c) >> 3);
+        return (u32)(GetRValue(c) >> 3) << 10 | (u32)(GetGValue(c) >> 3) << 5 | (u32)(GetBValue(c) >> 3);
+    default:
+        return (u32)GetRValue(c) << 16 | (u32)GetGValue(c) << 8 | GetBValue(c);
+    }
+}
+
+COLORREF px_rgb(struct surf *s, u32 v)
+{
+    switch (s->bpp) {
+    case 1: case 4: case 8: {
+        const RGBQUAD *p = s->pal_is_screen ? screen_pal : s->pal;
+        if (!s->pal_is_screen && v >= (u32)s->npal)
+            return 0;
+        return RGB(p[v].rgbRed, p[v].rgbGreen, p[v].rgbBlue);
+    }
+    case 16:
+        if (s->gmask == 0x7E0)
+            return RGB((v >> 11 & 31) * 255 / 31, (v >> 5 & 63) * 255 / 63, (v & 31) * 255 / 31);
+        return RGB((v >> 10 & 31) * 255 / 31, (v >> 5 & 31) * 255 / 31, (v & 31) * 255 / 31);
+    default:
+        return RGB(v >> 16 & 255, v >> 8 & 255, v & 255);
+    }
+}
+
+static inline u8 *row(struct surf *s, int y) { return s->bits + y * s->pitch; }
+
+u32 px_get(struct surf *s, int x, int y)
+{
+    u8 *p = row(s, y);
+    switch (s->bpp) {
+    case 1: return p[x >> 3] >> (7 - (x & 7)) & 1;
+    case 4: return x & 1 ? p[x >> 1] & 15 : p[x >> 1] >> 4;
+    case 8: return p[x];
+    case 16: return ((u16 *)p)[x];
+    case 24: return (u32)p[x * 3] | (u32)p[x * 3 + 1] << 8 | (u32)p[x * 3 + 2] << 16;
+    default: return ((u32 *)p)[x] & 0xFFFFFF;
+    }
+}
+
+void px_put(struct surf *s, int x, int y, u32 v)
+{
+    u8 *p = row(s, y);
+    switch (s->bpp) {
+    case 1: if (v & 1) p[x >> 3] |= (u8)(0x80 >> (x & 7)); else p[x >> 3] &= (u8)~(0x80 >> (x & 7)); break;
+    case 4: if (x & 1) p[x >> 1] = (u8)((p[x >> 1] & 0xF0) | (v & 15)); else p[x >> 1] = (u8)((p[x >> 1] & 15) | (v & 15) << 4); break;
+    case 8: p[x] = (u8)v; break;
+    case 16: ((u16 *)p)[x] = (u16)v; break;
+    case 24: p[x * 3] = (u8)v; p[x * 3 + 1] = (u8)(v >> 8); p[x * 3 + 2] = (u8)(v >> 16); break;
+    default: ((u32 *)p)[x] = v; break;
+    }
+}
+
+static u32 bpp_mask(int bpp) { return bpp >= 32 ? 0xFFFFFF : bpp == 24 ? 0xFFFFFF : (1u << bpp) - 1; }
+
+/* binary raster operation: code-1 is the truth table, bit (P << 1 | D) */
+static inline u32 rop2_apply(int code, u32 p, u32 d)
+{
+    u32 t = (u32)(code - 1) & 15, r = 0;
+    if (t & 1) r |= ~p & ~d;
+    if (t & 2) r |= ~p & d;
+    if (t & 4) r |= p & ~d;
+    if (t & 8) r |= p & d;
+    return r;
+}
+
+/* ternary raster operation: bit (P << 2 | S << 1 | D) of the code */
+static inline u32 rop3_apply(u32 code, u32 p, u32 s, u32 d)
+{
+    u32 r = 0;
+    for (int i = 0; i < 8; i++)
+        if (code & (1u << i))
+            r |= (i & 4 ? p : ~p) & (i & 2 ? s : ~s) & (i & 1 ? d : ~d);
+    return r;
+}
+
+static void begin(struct dc *d)
+{
+    if (d->s->is_screen)
+        cursor_hide();
+}
+
+void fill_span(struct dc *d, int x0, int x1, int y, u32 v, int rop2)
+{
+    struct surf *s = d->s;
+    if (rop2 == R2_NOP)
+        return;
+    u32 m = bpp_mask(s->bpp);
+    for (int i = 0; i < d->eff.n; i++) {
+        const RECT *r = &d->eff.r[i];
+        if (y < r->top || y >= r->bottom)
+            continue;
+        int a = imax(x0, r->left), b = imin(x1, r->right);
+        if (a >= b)
+            continue;
+        if (rop2 == R2_COPYPEN && s->bpp == 8) {
+            memset(row(s, y) + a, (int)v, (unsigned)(b - a));
+            continue;
+        }
+        for (int x = a; x < b; x++) {
+            u32 o = rop2 == R2_COPYPEN ? v : rop2_apply(rop2, v, px_get(s, x, y)) & m;
+            px_put(s, x, y, o);
+        }
+    }
+}
+
+void fill_rect(struct dc *d, const RECT *rc, u32 v, int rop2)
+{
+    begin(d);
+    for (int i = 0; i < d->eff.n; i++) {
+        RECT x;
+        if (!rc_and(&x, &d->eff.r[i], rc))
+            continue;
+        if (rop2 == R2_COPYPEN && d->s->bpp == 8) {
+            for (int y = x.top; y < x.bottom; y++)
+                memset(row(d->s, y) + x.left, (int)v, (unsigned)(x.right - x.left));
+            continue;
+        }
+        struct rl save = d->eff;
+        rl_set(&d->eff, &x);
+        for (int y = x.top; y < x.bottom; y++)
+            fill_span(d, x.left, x.right, y, v, rop2);
+        d->eff = save;
+    }
+}
+
+static void plot(struct dc *d, int x, int y, u32 v)
+{
+    if (rl_hit(&d->eff, x, y)) {
+        struct surf *s = d->s;
+        px_put(s, x, y, d->rop2 == R2_COPYPEN ? v : rop2_apply(d->rop2, v, px_get(s, x, y)) & bpp_mask(s->bpp));
+    }
+}
+
+/* a brush pixel (pattern brushes repeat their bitmap) */
+static u32 brush_px(struct dc *d, struct brush *b, int x, int y, u32 solid)
+{
+    if (b->style != BS_PATTERN)
+        return solid;
+    struct gobj *o = obj_get(b->pattern, O_BITMAP);
+    if (!o)
+        return solid;
+    struct surf *p = o->u.bmp;
+    int px = ((x - d->org_x - d->brush_x) % p->w + p->w) % p->w, py = ((y - d->org_y - d->brush_y) % p->h + p->h) % p->h;
+    u32 v = px_get(p, px, py);
+    if (p->bpp == 1)
+        return px_color(d->s, v ? d->bk : d->text);
+    return px_color(d->s, px_rgb(p, v));
+}
+
+void brush_rect(struct dc *d, const RECT *rc, HBRUSH hb, DWORD rop)
+{
+    struct gobj *o = obj_get(hb, O_BRUSH);
+    u32 code = rop >> 16 & 0xFF;
+    struct brush nb = { BS_SOLID, 0, NULL, 0 };
+    struct brush *b = o ? &o->u.brush : &nb;
+    if (b->style == BS_NULL && (code == 0xF0 || code == 0x5A))
+        return;
+    u32 solid = px_color(d->s, b->color);
+    if (code == 0xF0 && b->style != BS_PATTERN) { fill_rect(d, rc, solid, R2_COPYPEN); return; }
+    if (code == 0x00) { fill_rect(d, rc, px_color(d->s, RGB(0, 0, 0)), R2_COPYPEN); return; }
+    if (code == 0xFF) { fill_rect(d, rc, px_color(d->s, RGB(255, 255, 255)), R2_COPYPEN); return; }
+    begin(d);
+    u32 m = bpp_mask(d->s->bpp);
+    for (int i = 0; i < d->eff.n; i++) {
+        RECT x;
+        if (!rc_and(&x, &d->eff.r[i], rc))
+            continue;
+        for (int y = x.top; y < x.bottom; y++)
+            for (int xx = x.left; xx < x.right; xx++) {
+                u32 p = brush_px(d, b, xx, y, solid);
+                px_put(d->s, xx, y, code == 0xF0 ? p : rop3_apply(code, p, 0, px_get(d->s, xx, y)) & m);
+            }
+    }
+}
+
+EXPORT COLORREF WINAPI SetPixel(HDC h, int x, int y, COLORREF c)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return CLR_INVALID;
+    begin(d);
+    u32 v = px_color(d->s, c);
+    int X = lx(d, x), Y = ly(d, y);
+    if (!rl_hit(&d->eff, X, Y))
+        return CLR_INVALID;
+    px_put(d->s, X, Y, v);
+    return px_rgb(d->s, v);
+}
+EXPORT BOOL WINAPI SetPixelV(HDC h, int x, int y, COLORREF c) { return SetPixel(h, x, y, c) != CLR_INVALID; }
+
+EXPORT COLORREF WINAPI GetPixel(HDC h, int x, int y)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return CLR_INVALID;
+    int X = lx(d, x), Y = ly(d, y);
+    if (!rl_hit(&d->eff, X, Y))
+        return CLR_INVALID;
+    begin(d);
+    return px_rgb(d->s, px_get(d->s, X, Y));
+}
+
+/* ---------------------------------------------------------------- lines */
+
+static struct pen *cur_pen(struct dc *d)
+{
+    struct gobj *o = obj_get(d->pen, O_PEN);
+    return o ? &o->u.pen : NULL;
+}
+
+static void line(struct dc *d, int x0, int y0, int x1, int y1, int last)
+{
+    struct pen *p = cur_pen(d);
+    if (!p || p->style == PS_NULL)
+        return;
+    begin(d);
+    u32 v = px_color(d->s, p->color);
+    int w = p->width > 1 ? p->width : 1, h0 = w / 2;
+    int dx = iabs(x1 - x0), dy = -iabs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, e = dx + dy;
+    int dash = 0;
+    for (;;) {
+        if (x0 == x1 && y0 == y1 && !last)
+            break;
+        int on = 1;
+        if (p->style == PS_DASH) on = (dash % 24) < 18;
+        else if (p->style == PS_DOT || p->style == PS_ALTERNATE) on = (dash % 6) < 3;
+        else if (p->style == PS_DASHDOT) on = (dash % 33) < 18 || ((dash % 33) >= 24 && (dash % 33) < 27);
+        dash++;
+        if (on) {
+            if (w == 1)
+                plot(d, x0, y0, v);
+            else
+                for (int yy = 0; yy < w; yy++)
+                    for (int xx = 0; xx < w; xx++)
+                        plot(d, x0 - h0 + xx, y0 - h0 + yy, v);
+        }
+        if (x0 == x1 && y0 == y1)
+            break;
+        int e2 = 2 * e;
+        if (e2 >= dy) { e += dy; x0 += sx; }
+        if (e2 <= dx) { e += dx; y0 += sy; }
+    }
+}
+
+EXPORT BOOL WINAPI MoveToEx(HDC h, int x, int y, POINT *o)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    if (o) *o = d->cur;
+    d->cur.x = x; d->cur.y = y;
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI LineTo(HDC h, int x, int y)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    line(d, lx(d, d->cur.x), ly(d, d->cur.y), lx(d, x), ly(d, y), 0);
+    d->cur.x = x; d->cur.y = y;
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI Polyline(HDC h, const POINT *p, int n)
+{
+    struct dc *d = dc_get(h);
+    if (!d || n < 2)
+        return FALSE;
+    for (int i = 1; i < n; i++)
+        line(d, lx(d, p[i - 1].x), ly(d, p[i - 1].y), lx(d, p[i].x), ly(d, p[i].y), 0);
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI PolylineTo(HDC h, const POINT *p, DWORD n)
+{
+    for (DWORD i = 0; i < n; i++)
+        if (!LineTo(h, p[i].x, p[i].y))
+            return FALSE;
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI PolyPolyline(HDC h, const POINT *p, const DWORD *c, DWORD n)
+{
+    for (DWORD i = 0; i < n; p += c[i], i++)
+        Polyline(h, p, (int)c[i]);
+    return TRUE;
+}
+
+/* --------------------------------------------------------------- shapes */
+
+static void fill_with_brush(struct dc *d, int x0, int x1, int y)
+{
+    struct gobj *o = obj_get(d->brush, O_BRUSH);
+    if (!o || o->u.brush.style == BS_NULL || x0 >= x1)
+        return;
+    if (o->u.brush.style == BS_PATTERN) {
+        RECT r;
+        rc_set(&r, x0, y, x1, y + 1);
+        brush_rect(d, &r, d->brush, PATCOPY);
+        return;
+    }
+    fill_span(d, x0, x1, y, px_color(d->s, o->u.brush.color), d->rop2);
+}
+
+EXPORT BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    begin(d);
+    int L = lx(d, imin(l, r)), T = ly(d, imin(t, b)), R = lx(d, imax(l, r)), B = ly(d, imax(t, b));
+    struct pen *p = cur_pen(d);
+    if (!p || p->style == PS_NULL) {
+        for (int y = T; y < B - 1; y++)
+            fill_with_brush(d, L, R - 1, y);
+        return TRUE;
+    }
+    for (int y = T + 1; y < B - 1; y++)
+        fill_with_brush(d, L + 1, R - 1, y);
+    line(d, L, T, R - 1, T, 0);
+    line(d, R - 1, T, R - 1, B - 1, 0);
+    line(d, R - 1, B - 1, L, B - 1, 0);
+    line(d, L, B - 1, L, T, 0);
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI RoundRect(HDC h, int l, int t, int r, int b, int w, int hh) { return Rectangle(h, l, t, r, b); }
+
+static int isqrt(u32 n)
+{
+    u32 r = 0, bit = 1u << 30;
+    while (bit > n) bit >>= 2;
+    while (bit) {
+        if (n >= r + bit) { n -= r + bit; r = (r >> 1) + bit; }
+        else r >>= 1;
+        bit >>= 2;
+    }
+    return (int)r;
+}
+
+EXPORT BOOL WINAPI Ellipse(HDC h, int l, int t, int r, int b)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    begin(d);
+    int L = lx(d, imin(l, r)), T = ly(d, imin(t, b)), R = lx(d, imax(l, r)) - 1, B = ly(d, imax(t, b)) - 1;
+    if (R < L || B < T)
+        return TRUE;
+    /* centre and radii in half pixels */
+    int cx2 = L + R, cy2 = T + B, a2 = R - L, b2 = B - T;
+    struct pen *p = cur_pen(d);
+    int pen = p && p->style != PS_NULL;
+    u32 v = pen ? px_color(d->s, p->color) : 0;
+    int prev_l = -1, prev_r = -1;
+    for (int y = T; y <= B; y++) {
+        int dy2 = 2 * y - cy2;                  /* doubled distance from the centre */
+        u32 q = (u32)b2 * (u32)b2 > (u32)(dy2 * dy2) ? (u32)b2 * (u32)b2 - (u32)(dy2 * dy2) : 0;
+        int hw2 = b2 ? (int)((u64)a2 * (u32)isqrt(q) / (u32)b2) : a2;   /* doubled half width */
+        int xl = (cx2 - hw2 + 1) / 2, xr = (cx2 + hw2) / 2;
+        fill_with_brush(d, xl + pen, xr + 1 - pen, y);
+        if (pen) {
+            int fl = prev_l < 0 ? xl : imin(xl, prev_l), fr = prev_r < 0 ? xr : imax(xr, prev_r);
+            for (int x = imin(xl, fl); x <= xl; x++) plot(d, x, y, v);
+            for (int x = xr; x <= imax(xr, fr); x++) plot(d, x, y, v);
+            if (y == T || y == B)
+                for (int x = xl; x <= xr; x++) plot(d, x, y, v);
+        }
+        prev_l = xl; prev_r = xr;
+    }
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI Arc(HDC h, int l, int t, int r, int b, int x1, int y1, int x2, int y2) { return dc_get(h) != NULL; }
+EXPORT BOOL WINAPI Pie(HDC h, int l, int t, int r, int b, int x1, int y1, int x2, int y2) { return Ellipse(h, l, t, r, b); }
+EXPORT BOOL WINAPI Chord(HDC h, int l, int t, int r, int b, int x1, int y1, int x2, int y2) { return Ellipse(h, l, t, r, b); }
+
+#define MAXPTS 256
+EXPORT BOOL WINAPI Polygon(HDC h, const POINT *pt, int n)
+{
+    struct dc *d = dc_get(h);
+    if (!d || n < 2 || n > MAXPTS)
+        return FALSE;
+    begin(d);
+    POINT p[MAXPTS];
+    int t = 0x7FFFFFFF, b = -0x7FFFFFFF;
+    for (int i = 0; i < n; i++) {
+        p[i].x = lx(d, pt[i].x); p[i].y = ly(d, pt[i].y);
+        t = imin(t, p[i].y); b = imax(b, p[i].y);
+    }
+    struct gobj *o = obj_get(d->brush, O_BRUSH);
+    if (o && o->u.brush.style != BS_NULL) {
+        int xs[MAXPTS];
+        for (int y = t; y < b; y++) {
+            int k = 0;
+            for (int i = 0; i < n; i++) {
+                POINT a = p[i], c = p[(i + 1) % n];
+                if ((a.y <= y && c.y > y) || (c.y <= y && a.y > y))
+                    xs[k++] = a.x + (int)((long long)(y - a.y) * (c.x - a.x) / (c.y - a.y));
+            }
+            for (int i = 1; i < k; i++)
+                for (int j = i; j > 0 && xs[j - 1] > xs[j]; j--) { int z = xs[j]; xs[j] = xs[j - 1]; xs[j - 1] = z; }
+            for (int i = 0; i + 1 < k; i += 2)
+                fill_with_brush(d, xs[i], xs[i + 1], y);
+        }
+    }
+    for (int i = 0; i < n; i++)
+        line(d, p[i].x, p[i].y, p[(i + 1) % n].x, p[(i + 1) % n].y, 0);
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI PolyPolygon(HDC h, const POINT *p, const INT *c, int n)
+{
+    for (int i = 0; i < n; p += c[i], i++)
+        Polygon(h, p, c[i]);
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI PatBlt(HDC h, int x, int y, int w, int hh, DWORD rop)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    if (w < 0) { x += w; w = -w; }
+    if (hh < 0) { y += hh; hh = -hh; }
+    RECT r;
+    rc_set(&r, lx(d, x), ly(d, y), lx(d, x) + w, ly(d, y) + hh);
+    brush_rect(d, &r, d->brush, rop);
+    return TRUE;
+}
+
+/* FillRect and FrameRect are in USER32; these are GDI's region fills */
+static int rgn_rects(HRGN r, RECT *out)
+{
+    int n = 0;
+    extern int WINAPI W98RW_GdiRgnRects(HRGN, RECT *, int);
+    n = W98RW_GdiRgnRects(r, out, RL_MAX);
+    return n < 0 ? 0 : imin(n, RL_MAX);
+}
+
+EXPORT BOOL WINAPI FillRgn(HDC h, HRGN r, HBRUSH b)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    RECT rc[RL_MAX];
+    int n = rgn_rects(r, rc);
+    for (int i = 0; i < n; i++) {
+        RECT x = rc[i];
+        rc_set(&x, lx(d, x.left), ly(d, x.top), lx(d, x.right), ly(d, x.bottom));
+        brush_rect(d, &x, b, PATCOPY);
+    }
+    return TRUE;
+}
+EXPORT BOOL WINAPI PaintRgn(HDC h, HRGN r) { struct dc *d = dc_get(h); return d && FillRgn(h, r, d->brush); }
+EXPORT BOOL WINAPI InvertRgn(HDC h, HRGN r)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    RECT rc[RL_MAX];
+    int n = rgn_rects(r, rc);
+    for (int i = 0; i < n; i++) {
+        RECT x = rc[i];
+        rc_set(&x, lx(d, x.left), ly(d, x.top), lx(d, x.right), ly(d, x.bottom));
+        brush_rect(d, &x, d->brush, DSTINVERT);
+    }
+    return TRUE;
+}
+EXPORT BOOL WINAPI FrameRgn(HDC h, HRGN r, HBRUSH b, int w, int hh)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    RECT rc[RL_MAX];
+    int n = rgn_rects(r, rc);
+    for (int i = 0; i < n; i++) {
+        RECT a = rc[i], e;
+        rc_set(&a, lx(d, a.left), ly(d, a.top), lx(d, a.right), ly(d, a.bottom));
+        e = a; e.bottom = e.top + hh; brush_rect(d, &e, b, PATCOPY);
+        e = a; e.top = e.bottom - hh; brush_rect(d, &e, b, PATCOPY);
+        e = a; e.right = e.left + w; brush_rect(d, &e, b, PATCOPY);
+        e = a; e.left = e.right - w; brush_rect(d, &e, b, PATCOPY);
+    }
+    return TRUE;
+}
+
+/* ----------------------------------------------------------------- text */
+
+static struct font *cur_font(struct dc *d)
+{
+    struct gobj *o = obj_get(d->font, O_FONT);
+    if (!o)
+        o = obj_get(stock(SYSTEM_FONT), O_FONT);
+    return &o->u.font;
+}
+
+static int ascent(const struct font *f) { return f->ch == 16 ? 12 : 7; }
+
+static void draw_text(struct dc *d, int x, int y, const char *s, int n, const INT *dx, const RECT *clip)
+{
+    struct font *f = cur_font(d);
+    begin(d);
+    struct rl save = d->eff;
+    if (clip)
+        rl_and(&d->eff, clip);
+    u32 fg = px_color(d->s, d->text);
+    int bold = f->lf.lfWeight >= FW_BOLD;
+    for (int i = 0; i < n; i++) {
+        const u8 *g = f->glyphs + (u8)s[i] * f->ch;
+        for (int r = 0; r < f->ch; r++) {
+            u8 bits = g[r];
+            if (bold)
+                bits |= bits >> 1;
+            if (!bits)
+                continue;
+            for (int c = 0; c < 8; c++)
+                if (bits & (0x80 >> c))
+                    plot(d, x + c, y + r, fg);
+        }
+        if (f->lf.lfUnderline)
+            for (int c = 0; c < f->cw; c++)
+                plot(d, x + c, y + ascent(f) + 1, fg);
+        if (f->lf.lfStrikeOut)
+            for (int c = 0; c < f->cw; c++)
+                plot(d, x + c, y + ascent(f) / 2 + 1, fg);
+        x += dx ? dx[i] : f->cw + d->extra;
+    }
+    d->eff = save;
+}
+
+static int text_width(struct dc *d, int n, const INT *dx)
+{
+    struct font *f = cur_font(d);
+    if (!dx)
+        return n * (f->cw + d->extra);
+    int w = 0;
+    for (int i = 0; i < n; i++)
+        w += dx[i];
+    return w;
+}
+
+EXPORT BOOL WINAPI ExtTextOutA(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UINT n, const INT *dx)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    struct font *f = cur_font(d);
+    if (d->align & TA_UPDATECP) { x = d->cur.x; y = d->cur.y; }
+    int w = text_width(d, (int)n, dx);
+    int X = lx(d, x), Y = ly(d, y);
+    switch (d->align & (TA_LEFT | TA_RIGHT | TA_CENTER)) {
+    case TA_RIGHT: X -= w; break;
+    case TA_CENTER: X -= w / 2; break;
+    }
+    if ((d->align & TA_BASELINE) == TA_BASELINE) Y -= ascent(f);
+    else if (d->align & TA_BOTTOM) Y -= f->ch;
+    RECT box, cl;
+    if (rc)
+        rc_set(&cl, lx(d, rc->left), ly(d, rc->top), lx(d, rc->right), ly(d, rc->bottom));
+    if (rc && (opt & ETO_OPAQUE))
+        fill_rect(d, &cl, px_color(d->s, d->bk), R2_COPYPEN);
+    if (d->bkmode == OPAQUE && !(opt & ETO_OPAQUE)) {
+        rc_set(&box, X, Y, X + w, Y + f->ch);
+        if (rc && (opt & ETO_CLIPPED))
+            rc_and(&box, &box, &cl);
+        fill_rect(d, &box, px_color(d->s, d->bk), R2_COPYPEN);
+    }
+    draw_text(d, X, Y, s, (int)n, dx, rc && (opt & ETO_CLIPPED) ? &cl : NULL);
+    if (d->align & TA_UPDATECP) {
+        if ((d->align & (TA_LEFT | TA_RIGHT | TA_CENTER)) == TA_LEFT)
+            d->cur.x += w;
+        else if ((d->align & (TA_LEFT | TA_RIGHT | TA_CENTER)) == TA_RIGHT)
+            d->cur.x -= w;
+    }
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI TextOutA(HDC h, int x, int y, LPCSTR s, int n) { return ExtTextOutA(h, x, y, 0, NULL, s, (UINT)n, NULL); }
+
+EXPORT BOOL WINAPI GetTextExtentPoint32A(HDC h, LPCSTR s, int n, SIZE *sz)
+{
+    struct dc *d = dc_get(h);
+    if (!d || !sz)
+        return FALSE;
+    sz->cx = text_width(d, n, NULL);
+    sz->cy = cur_font(d)->ch;
+    return TRUE;
+}
+EXPORT BOOL WINAPI GetTextExtentPointA(HDC h, LPCSTR s, int n, SIZE *sz) { return GetTextExtentPoint32A(h, s, n, sz); }
+EXPORT BOOL WINAPI GetTextExtentExPointA(HDC h, LPCSTR s, int n, int max, int *fit, int *dx, SIZE *sz)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    int cw = cur_font(d)->cw + d->extra;
+    if (fit) *fit = cw ? imin(n, max / cw) : n;
+    if (dx) for (int i = 0; i < n; i++) dx[i] = (i + 1) * cw;
+    return GetTextExtentPoint32A(h, s, n, sz);
+}
+
+EXPORT BOOL WINAPI GetTextMetricsA(HDC h, TEXTMETRICA *tm)
+{
+    struct dc *d = dc_get(h);
+    if (!d || !tm)
+        return FALSE;
+    struct font *f = cur_font(d);
+    memset(tm, 0, sizeof *tm);
+    tm->tmHeight = f->ch;
+    tm->tmAscent = ascent(f);
+    tm->tmDescent = f->ch - ascent(f);
+    tm->tmAveCharWidth = tm->tmMaxCharWidth = f->cw;
+    tm->tmWeight = f->lf.lfWeight ? f->lf.lfWeight : FW_NORMAL;
+    tm->tmItalic = f->lf.lfItalic;
+    tm->tmUnderlined = f->lf.lfUnderline;
+    tm->tmStruckOut = f->lf.lfStrikeOut;
+    tm->tmFirstChar = 0x20; tm->tmLastChar = (char)0xFF; tm->tmDefaultChar = '?'; tm->tmBreakChar = ' ';
+    tm->tmPitchAndFamily = (BYTE)(f->lf.lfPitchAndFamily & 0xF0) | TMPF_DEVICE;   /* fixed pitch: bit 0 clear */
+    tm->tmCharSet = f->lf.lfCharSet;
+    tm->tmDigitizedAspectX = tm->tmDigitizedAspectY = 96;
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI GetCharWidthA(HDC h, UINT a, UINT b, INT *w)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    for (UINT i = a; i <= b; i++)
+        w[i - a] = cur_font(d)->cw;
+    return TRUE;
+}
+EXPORT BOOL WINAPI GetCharWidth32A(HDC h, UINT a, UINT b, INT *w) { return GetCharWidthA(h, a, b, w); }
+EXPORT BOOL WINAPI GetCharABCWidthsA(HDC h, UINT a, UINT b, ABC *w)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    for (UINT i = a; i <= b; i++) {
+        w[i - a].abcA = 0; w[i - a].abcB = (UINT)cur_font(d)->cw; w[i - a].abcC = 0;
+    }
+    return TRUE;
+}
+EXPORT int WINAPI GetTextFaceA(HDC h, int n, LPSTR s)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return 0;
+    const char *f = cur_font(d)->lf.lfFaceName;
+    if (!s)
+        return (int)strlen(f) + 1;
+    strncpy_(s, f, (unsigned)n);
+    return (int)strlen(s);
+}
+EXPORT DWORD WINAPI GetFontData(HDC h, DWORD t, DWORD o, void *b, DWORD n) { return GDI_ERROR; }
+EXPORT UINT WINAPI GetOutlineTextMetricsA(HDC h, UINT n, LPOUTLINETEXTMETRICA m) { return 0; }
+EXPORT int WINAPI AddFontResourceA(LPCSTR f) { return 0; }
+EXPORT BOOL WINAPI RemoveFontResourceA(LPCSTR f) { return FALSE; }
+EXPORT DWORD WINAPI GetFontLanguageInfo(HDC h) { return 0; }
+EXPORT DWORD WINAPI SetMapperFlags(HDC h, DWORD f) { return 0; }
+
+/* one face: what we have */
+static int enum_fonts(HDC h, LPCSTR face, FONTENUMPROCA fn, LPARAM lp)
+{
+    disp_init();
+    struct gobj *o = obj_get(stock(SYSTEM_FONT), O_FONT);
+    if (face && *face && stricmp_(face, "System"))
+        return 1;
+    ENUMLOGFONTA elf;
+    NEWTEXTMETRICA tm;
+    memset(&elf, 0, sizeof elf);
+    memset(&tm, 0, sizeof tm);
+    elf.elfLogFont = o->u.font.lf;
+    memcpy(elf.elfFullName, "System", 7);
+    memcpy(elf.elfStyle, "Bold", 5);
+    tm.tmHeight = 16; tm.tmAscent = 12; tm.tmDescent = 4; tm.tmAveCharWidth = tm.tmMaxCharWidth = 8;
+    tm.tmWeight = FW_BOLD; tm.tmFirstChar = 0x20; tm.tmLastChar = (char)0xFF; tm.tmDefaultChar = '?';
+    tm.tmBreakChar = ' '; tm.tmPitchAndFamily = FF_SWISS; tm.tmCharSet = ANSI_CHARSET;
+    return fn(&elf.elfLogFont, (TEXTMETRICA *)&tm, RASTER_FONTTYPE, lp);
+}
+EXPORT int WINAPI EnumFontFamiliesA(HDC h, LPCSTR face, FONTENUMPROCA fn, LPARAM lp) { return enum_fonts(h, face, fn, lp); }
+EXPORT int WINAPI EnumFontsA(HDC h, LPCSTR face, FONTENUMPROCA fn, LPARAM lp) { return enum_fonts(h, face, fn, lp); }
+EXPORT int WINAPI EnumFontFamiliesExA(HDC h, LOGFONTA *lf, FONTENUMPROCA fn, LPARAM lp, DWORD f)
+{
+    return enum_fonts(h, lf ? lf->lfFaceName : NULL, fn, lp);
+}
+
+/* ------------------------------------------------------------------ blits */
+
+static int uses_src(u32 code) { return ((code >> 2) ^ code) & 0x33; }
+
+/* src (may be the same surface as dd's) at sx..sx+sw, stretched to dx..dx+dw
+ * on dd (all surface coordinates; negative sizes mirror) */
+void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
+          int sx, int sy, int sw, int sh, DWORD rop)
+{
+    u32 code = rop >> 16 & 0xFF;
+    if (!uses_src(code)) {
+        RECT r;
+        rc_set(&r, imin(dx, dx + dw), imin(dy, dy + dh), imax(dx, dx + dw), imax(dy, dy + dh));
+        brush_rect(dd, &r, dd->brush, rop);
+        return;
+    }
+    if (!dw || !dh || !sw || !sh)
+        return;
+    int fx = (dw < 0) != (sw < 0), fy = (dh < 0) != (sh < 0);
+    if (dw < 0) { dx += dw; dw = -dw; }
+    if (dh < 0) { dy += dh; dh = -dh; }
+    if (sw < 0) { sx += sw; sw = -sw; }
+    if (sh < 0) { sy += sh; sh = -sh; }
+    struct surf *ds = dd->s;
+    begin(dd);
+    if (src->is_screen && !ds->is_screen)
+        cursor_hide();
+    /* the source pixel -> destination pixel table for palette sources */
+    u32 map[256];
+    int use_map = src->bpp <= 8;
+    int raw = (src->bpp == ds->bpp && src->bpp <= 8 && src->pal_is_screen && ds->pal_is_screen) ||
+              (src->bpp == ds->bpp && src->bpp > 8 && src->gmask == ds->gmask);
+    if (use_map && !raw) {
+        int n = 1 << src->bpp;
+        for (int i = 0; i < n; i++) {
+            if (src->bpp == 1 && ds->bpp != 1)
+                map[i] = px_color(ds, i ? dd->bk : dd->text);
+            else
+                map[i] = px_color(ds, px_rgb(src, (u32)i));
+        }
+    }
+    COLORREF sbk = sdc ? sdc->bk : RGB(255, 255, 255);
+    struct gobj *bo = obj_get(dd->brush, O_BRUSH);
+    u32 pat = bo ? px_color(ds, bo->u.brush.color) : 0;
+    u32 m = bpp_mask(ds->bpp);
+    int stretch = dw != sw || dh != sh;
+    /* overlapping copies on one surface go in the right direction */
+    int back_y = src == ds && dy > sy, back_x = src == ds && dx > sx;
+    for (int i = 0; i < dd->eff.n; i++) {
+        RECT x, full;
+        rc_set(&full, dx, dy, dx + dw, dy + dh);
+        if (!rc_and(&x, &dd->eff.r[i], &full))
+            continue;
+        for (int yi = 0; yi < x.bottom - x.top; yi++) {
+            int y = back_y ? x.bottom - 1 - yi : x.top + yi;
+            int ry = y - dy;
+            int syy = sy + (int)((long long)(fy ? dh - 1 - ry : ry) * sh / dh);
+            if (syy < 0 || syy >= src->h)
+                continue;
+            if (!stretch && !fx && code == 0xCC && raw && ds->bpp >= 8) {
+                int a = x.left, b = x.right, sa = sx + (a - dx);
+                if (sa < 0) { a -= sa; sa = 0; }
+                if (sa + (b - a) > src->w) b = a + (src->w - sa);
+                if (a < b) {
+                    int bytes = ds->bpp / 8;
+                    memmove(row(ds, y) + a * bytes, row(src, syy) + sa * bytes, (unsigned)((b - a) * bytes));
+                }
+                continue;
+            }
+            for (int xi = 0; xi < x.right - x.left; xi++) {
+                int xx = back_x ? x.right - 1 - xi : x.left + xi;
+                int rx = xx - dx;
+                int sxx = sx + (int)((long long)(fx ? dw - 1 - rx : rx) * sw / dw);
+                if (sxx < 0 || sxx >= src->w)
+                    continue;
+                u32 sv = px_get(src, sxx, syy), s;
+                if (raw) s = sv;
+                else if (use_map) s = map[sv];
+                else if (ds->bpp == 1) s = px_rgb(src, sv) == sbk ? 1 : 0;
+                else s = px_color(ds, px_rgb(src, sv));
+                if (code != 0xCC) {
+                    u32 p = pat;
+                    if (bo && bo->u.brush.style == BS_PATTERN)
+                        p = brush_px(dd, &bo->u.brush, xx, y, pat);
+                    s = rop3_apply(code, p, s, px_get(ds, xx, y)) & m;
+                }
+                px_put(ds, xx, y, s);
+            }
+        }
+    }
+}
+
+EXPORT BOOL WINAPI StretchBlt(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy, int sw, int sh, DWORD rop)
+{
+    struct dc *d = dc_get(hd);
+    if (!d)
+        return FALSE;
+    struct dc *s = dc_get(hs);
+    if (!s && uses_src(rop >> 16 & 0xFF))
+        return FALSE;
+    blit(d, lx(d, x), ly(d, y), w, h, s ? s->s : NULL, s,
+         s ? lx(s, sx) : 0, s ? ly(s, sy) : 0, sw, sh, rop);
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI BitBlt(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy, DWORD rop)
+{
+    return StretchBlt(hd, x, y, w, h, hs, sx, sy, w, h, rop);
+}
+
+EXPORT BOOL WINAPI MaskBlt(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy, HBITMAP m, int mx, int my, DWORD rop)
+{
+    return BitBlt(hd, x, y, w, h, hs, sx, sy, rop & 0xFFFFFF);
+}
+
+EXPORT BOOL WINAPI FloodFill(HDC h, int x, int y, COLORREF c) { return FALSE; }
+EXPORT BOOL WINAPI ExtFloodFill(HDC h, int x, int y, COLORREF c, UINT t) { return FALSE; }
+EXPORT int WINAPI Escape(HDC h, int code, int n, LPCSTR in, void *out) { return 0; }
+EXPORT int WINAPI ExtEscape(HDC h, int code, int n, LPCSTR in, int no, LPSTR out) { return 0; }

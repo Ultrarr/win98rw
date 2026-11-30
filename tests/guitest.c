@@ -1,0 +1,607 @@
+/* GUITEST.EXE - a Win32 GUI program for win98rw's USER32.DLL and GDI32.DLL:
+ * the screen device, windows and their messages, painting and clipping
+ * (checked pixel by pixel), DIB sections and StretchDIBits, posted and
+ * sent messages, timers, the shell hook, scroll bars, the EDIT, BUTTON
+ * and LISTBOX controls, MessageBox closed by a timer pressing Enter, and
+ * menus (a menu bar, popups, the keyboard, templates, the system menu).
+ * Built with -nostdlib: imports only KERNEL32, USER32 and GDI32.
+ * Prints "GUITEST: PASS" to the QEMU debug console (port E9h) and, at the
+ * end, to standard output; the exit code is the failed check, 0 = pass.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include <windows.h>
+
+static int imin_(int a, int b) { return a < b ? a : b; }
+static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
+static int same(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
+
+static void e9(const char *s)
+{
+    for (; *s; s++)
+        __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
+}
+
+static void finish(const char *s, int code)
+{
+    e9(s);
+    /* the screen is in graphics mode: print to the console only at the end */
+    DWORD w;
+    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), s, (DWORD)len(s), &w, NULL);
+    ExitProcess((UINT)code);
+}
+
+static void fail(int n, const char *what)
+{
+    char b[96];
+    wsprintfA(b, "GUITEST: FAIL %d: %s\r\n", n, what);
+    finish(b, n);
+}
+
+static void note(const char *what)
+{
+    char b[96];
+    wsprintfA(b, "GUITEST: %s\r\n", what);
+    e9(b);
+}
+
+static void check_pixel(int n, HDC dc, int x, int y, COLORREF want, const char *what)
+{
+    COLORREF c = GetPixel(dc, x, y);
+    if (c != want) {
+        char b[96];
+        wsprintfA(b, "%s: pixel %d,%d is %06x, want %06x", what, x, y, (unsigned)c, (unsigned)want);
+        fail(n, b);
+    }
+}
+
+/* let everything queued happen: paints, posted messages */
+static void pump(void)
+{
+    MSG m;
+    for (int i = 0; i < 1000 && PeekMessageA(&m, NULL, 0, 0, PM_REMOVE); i++) {
+        TranslateMessage(&m);
+        DispatchMessageA(&m);
+    }
+}
+
+#define RED RGB(255, 0, 0)
+#define BLUE RGB(0, 0, 255)
+#define GREEN RGB(0, 255, 0)
+
+static int got_create, got_size, got_paint, got_destroy, got_user, got_timer, got_command, cmd_code;
+static int size_cx, size_cy;
+static UINT shell_msg;
+static int shell_created;
+static HWND shell_hwnd;
+
+static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    switch (m) {
+    case WM_CREATE:
+        got_create++;
+        return 0;
+    case WM_SIZE:
+        got_size++;
+        size_cx = LOWORD(lp);
+        size_cy = HIWORD(lp);
+        return 0;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT r;
+        GetClientRect(h, &r);
+        HBRUSH red = CreateSolidBrush(RED);
+        FillRect(dc, &r, red);
+        DeleteObject(red);
+        HBRUSH blue = CreateSolidBrush(BLUE);
+        HGDIOBJ ob = SelectObject(dc, blue);
+        HGDIOBJ op = SelectObject(dc, GetStockObject(NULL_PEN));
+        Rectangle(dc, 20, 20, 61, 41);
+        SelectObject(dc, ob);
+        SelectObject(dc, op);
+        DeleteObject(blue);
+        EndPaint(h, &ps);
+        got_paint++;
+        return 0;
+    }
+    case WM_USER + 1:
+        got_user = (int)wp;
+        return 0;
+    case WM_USER + 2:
+        return 42;
+    case WM_TIMER:
+        if (wp == 7)
+            got_timer++;
+        return 0;
+    case WM_COMMAND:
+        got_command = LOWORD(wp);
+        cmd_code = HIWORD(wp);
+        return 0;
+    case WM_DESTROY:
+        got_destroy++;
+        return 0;
+    }
+    if (shell_msg && m == shell_msg) {
+        if (wp == HSHELL_WINDOWCREATED) {
+            shell_created++;
+            shell_hwnd = (HWND)lp;
+        }
+        return 0;
+    }
+    return DefWindowProcA(h, m, wp, lp);
+}
+
+/* without /T: a window to look at and try by hand, closed by its button */
+static LRESULT CALLBACK demo_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_COMMAND && (LOWORD(wp) == 109 || LOWORD(wp) == 110)) {
+        HMENU v = GetSubMenu(GetMenu(h), 1);
+        CheckMenuItem(v, LOWORD(wp), MF_BYCOMMAND | (GetMenuState(v, LOWORD(wp), MF_BYCOMMAND) & MF_CHECKED ? MF_UNCHECKED : MF_CHECKED));
+        return 0;
+    }
+    if (m == WM_COMMAND && LOWORD(wp) == IDCANCEL && HIWORD(wp) <= BN_CLICKED) {
+        DestroyWindow(h);
+        return 0;
+    }
+    if (m == WM_COMMAND && LOWORD(wp) == 104 && HIWORD(wp) <= BN_CLICKED) {
+        MessageBoxA(h, "Hello from USER32.DLL.", "win98rw", MB_OK);
+        return 0;
+    }
+    if (m == WM_DESTROY) {
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcA(h, m, wp, lp);
+}
+
+static void demo(HINSTANCE inst, int sw, int sh)
+{
+    WNDCLASSA wc = { 0, demo_proc, 0, 0, inst, NULL, NULL, (HBRUSH)(COLOR_BTNFACE + 1), NULL, "GuiDemo" };
+    RegisterClassA(&wc);
+    int ww = imin_(sw, 440), wh = imin_(sh, 350);
+    HWND w = CreateWindowExA(0, "GuiDemo", "GUITEST: all checks passed", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                             (sw - ww) / 2, (sh - wh) / 2, ww, wh, NULL, NULL, inst, NULL);
+    CreateWindowExA(0, "Static", "USER32 and GDI32 of win98rw. Type, click, drag the window.",
+                    WS_CHILD | WS_VISIBLE, 10, 8, 410, 18, w, (HMENU)100, inst, NULL);
+    CreateWindowExA(WS_EX_CLIENTEDGE, "Edit", "Multi-line EDIT control.\r\nArrows, Home/End, Shift to select,\r\nCtrl+C / Ctrl+V.",
+                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_WANTRETURN,
+                    10, 30, 250, 120, w, (HMENU)101, inst, NULL);
+    HWND lb = CreateWindowExA(WS_EX_CLIENTEDGE, "ListBox", NULL, WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY,
+                              270, 30, 150, 120, w, (HMENU)102, inst, NULL);
+    static const char *const items[] = { "486 DX4", "Pentium MMX", "Pentium II", "Pentium III", "Pentium M",
+                                         "Crusoe TM5600", "Crusoe TM5800", "K6-2", "Athlon", "Celeron" };
+    for (int i = 0; i < 10; i++)
+        SendMessageA(lb, LB_ADDSTRING, 0, (LPARAM)items[i]);
+    SendMessageA(lb, LB_SETCURSEL, 0, 0);
+    CreateWindowExA(0, "Button", "Options", WS_CHILD | WS_VISIBLE | BS_GROUPBOX, 10, 158, 250, 90, w, (HMENU)103, inst, NULL);
+    CreateWindowExA(0, "Button", "&Check box", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 20, 178, 200, 20, w, (HMENU)105, inst, NULL);
+    CreateWindowExA(0, "Button", "Radio &one", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_GROUP | BS_AUTORADIOBUTTON, 20, 200, 200, 20, w, (HMENU)106, inst, NULL);
+    CreateWindowExA(0, "Button", "Radio &two", WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON, 20, 222, 200, 20, w, (HMENU)107, inst, NULL);
+    CheckDlgButton(w, 106, BST_CHECKED);
+    CreateWindowExA(0, "Button", "&Message", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_GROUP | BS_PUSHBUTTON, 270, 170, 150, 26, w, (HMENU)104, inst, NULL);
+    CreateWindowExA(0, "Button", "Close", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 270, 210, 150, 26, w, (HMENU)IDCANCEL, inst, NULL);
+    HMENU bar = CreateMenu(), file = CreatePopupMenu(), view = CreatePopupMenu(), help = CreatePopupMenu();
+    AppendMenuA(file, MF_STRING, 104, "&Message...\tCtrl+M");
+    AppendMenuA(file, MF_SEPARATOR, 0, NULL);
+    AppendMenuA(file, MF_STRING | MF_GRAYED, 108, "&Print");
+    AppendMenuA(file, MF_STRING, IDCANCEL, "E&xit\tAlt+F4");
+    AppendMenuA(view, MF_STRING | MF_CHECKED, 109, "&Toolbar");
+    AppendMenuA(view, MF_STRING, 110, "&Status bar");
+    AppendMenuA(help, MF_STRING, 104, "&About GUITEST");
+    AppendMenuA(bar, MF_POPUP, (UINT_PTR)file, "&File");
+    AppendMenuA(bar, MF_POPUP, (UINT_PTR)view, "&View");
+    AppendMenuA(bar, MF_POPUP, (UINT_PTR)help, "&Help");
+    SetMenu(w, bar);
+    SetFocus(GetDlgItem(w, 101));
+    MSG m;
+    while (GetMessageA(&m, NULL, 0, 0)) {
+        if (IsDialogMessageA(w, &m))
+            continue;
+        TranslateMessage(&m);
+        DispatchMessageA(&m);
+    }
+}
+
+static void CALLBACK press_enter(HWND h, UINT m, UINT_PTR id, DWORD t)
+{
+    KillTimer(h, id);
+    HWND f = GetFocus();
+    PostMessageA(f, WM_KEYDOWN, VK_RETURN, 0x001C0001);
+    PostMessageA(f, WM_KEYUP, VK_RETURN, (LPARAM)0xC01C0001);
+}
+
+/* the buttons of the active message box are on screen, then 'n' picks &No */
+static int mb_buttons_seen;
+static UINT_PTR mb_fallback;
+static void CALLBACK press_n(HWND h, UINT m, UINT_PTR id, DWORD t)
+{
+    KillTimer(h, id);
+    HWND box = GetActiveWindow();
+    HDC dc = GetDC(NULL);
+    int seen = 0;
+    for (HWND b = GetWindow(box, GW_CHILD); b; b = GetWindow(b, GW_HWNDNEXT)) {
+        char cls[16];
+        RECT r;
+        if (!GetClassNameA(b, cls, sizeof cls) || !same(cls, "Button"))
+            continue;
+        GetWindowRect(b, &r);
+        /* the dark bottom-right edge differs from the gray dialog face */
+        if (GetPixel(dc, r.right - 1, r.bottom - 1) == RGB(0, 0, 0))
+            seen++;
+    }
+    ReleaseDC(NULL, dc);
+    mb_buttons_seen = seen;
+    PostMessageA(GetFocus(), WM_CHAR, 'n', 0x00310001);
+    /* if 'n' is ignored, Enter picks Yes so the test fails instead of hanging */
+    mb_fallback = SetTimer(NULL, 0, 1000, press_enter);
+}
+
+/* the template dialog: checks itself in WM_INITDIALOG, then OK ends it */
+static int dlg_init, dlg_bad;
+static INT_PTR CALLBACK tmpl_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_INITDIALOG) {
+        char t[32];
+        RECT r;
+        dlg_init++;
+        if (lp != 42) dlg_bad |= 1;
+        if (!GetWindowTextA(h, t, sizeof t) || !same(t, "Template dialog")) dlg_bad |= 2;
+        /* 80x12 dialog units are 160x24 pixels with the 8x16 font */
+        GetWindowRect(GetDlgItem(h, 12), &r);
+        if (r.right - r.left != 160 || r.bottom - r.top != 24) dlg_bad |= 4;
+        GetClientRect(h, &r);
+        if (r.right != 320 || r.bottom != 160) dlg_bad |= 8;
+        if (!GetDlgItemTextA(h, 11, t, sizeof t) || !same(t, "&Name:")) dlg_bad |= 16;
+        if (LOWORD(SendMessageA(h, DM_GETDEFID, 0, 0)) != IDOK) dlg_bad |= 32;
+        HWND ic = GetWindow(GetDlgItem(h, 11), GW_HWNDPREV);
+        if (!ic || !SendMessageA(ic, STM_GETICON, 0, 0)) dlg_bad |= 64;
+        if (!(GetWindowLongA(h, GWL_EXSTYLE) & WS_EX_DLGMODALFRAME)) dlg_bad |= 128;
+        SetDlgItemTextA(h, 12, "typed");
+        CheckDlgButton(h, 13, BST_CHECKED);
+        PostMessageA(h, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED), 0);
+        return TRUE;
+    }
+    if (m == WM_COMMAND && LOWORD(wp) == IDOK) {
+        char t[32];
+        GetDlgItemTextA(h, 12, t, sizeof t);
+        EndDialog(h, same(t, "typed") && IsDlgButtonChecked(h, 13) ? 77 : 1);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static INT_PTR CALLBACK modeless_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    return m == WM_INITDIALOG;
+}
+
+void __stdcall start(void)
+{
+    note("Win32 GUI program running");
+    HINSTANCE inst = GetModuleHandleA(NULL);
+    int testmode = 0;
+    for (const char *c = GetCommandLineA(); *c; c++)
+        if (c[0] == '/' && (c[1] | 0x20) == 't')
+            testmode = 1;
+
+    /* the screen */
+    HDC sdc = GetDC(NULL);
+    if (!sdc)
+        fail(1, "GetDC(NULL)");
+    int sw = GetDeviceCaps(sdc, HORZRES), sh = GetDeviceCaps(sdc, VERTRES), bpp = GetDeviceCaps(sdc, BITSPIXEL);
+    {
+        char b[64];
+        wsprintfA(b, "screen %dx%dx%d", sw, sh, bpp);
+        note(b);
+    }
+    if (sw < 320 || sh < 200 || bpp != 8)
+        fail(2, "GetDeviceCaps");
+    if (testmode) {
+        /* QEMU's VGA: the DAC holds our palette (entry 6 is the static teal) */
+        unsigned char r, g, b;
+        __asm__ volatile("outb %b0, %w1" :: "a"((unsigned char)6), "d"(0x3C7));
+        __asm__ volatile("inb %w1, %b0" : "=a"(r) : "d"(0x3C9));
+        __asm__ volatile("inb %w1, %b0" : "=a"(g) : "d"(0x3C9));
+        __asm__ volatile("inb %w1, %b0" : "=a"(b) : "d"(0x3C9));
+        if (r != 0 || g != 32 || b != 32)
+            fail(42, "palette not in the DAC");
+    }
+    if (GetSystemMetrics(SM_CXSCREEN) != sw || GetSystemMetrics(SM_CYSCREEN) != sh)
+        fail(3, "GetSystemMetrics");
+    ReleaseDC(NULL, sdc);
+
+    /* a class and a window */
+    WNDCLASSA wc = { CS_HREDRAW | CS_VREDRAW, main_proc, 0, 0, inst, NULL, LoadCursorA(NULL, (LPCSTR)IDC_ARROW),
+                     (HBRUSH)(COLOR_WINDOW + 1), NULL, "GuiTest" };
+    if (!RegisterClassA(&wc))
+        fail(4, "RegisterClassA");
+    int ww = imin_(sw - 40, 300), wh = imin_(sh - 40, 200);
+    HWND w = CreateWindowExA(0, "GuiTest", "GUI test", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 10, 10, ww, wh, NULL, NULL, inst, NULL);
+    if (!w)
+        fail(5, "CreateWindowExA");
+    if (got_create != 1 || !got_size)
+        fail(6, "WM_CREATE/WM_SIZE");
+    RECT cr;
+    GetClientRect(w, &cr);
+    if (cr.right != size_cx || cr.bottom != size_cy || cr.right <= 0 || cr.right >= ww)
+        fail(7, "GetClientRect");
+    char title[32];
+    if (GetWindowTextA(w, title, sizeof title) != 8 || !same(title, "GUI test"))
+        fail(8, "GetWindowTextA");
+    if (GetActiveWindow() != w || !IsWindowVisible(w))
+        fail(9, "activation");
+
+    /* painting: red client with a blue rectangle */
+    pump();
+    if (!got_paint)
+        fail(10, "WM_PAINT");
+    HDC dc = GetDC(w);
+    check_pixel(11, dc, 5, 5, RED, "client");
+    check_pixel(12, dc, 30, 30, BLUE, "rectangle");
+    check_pixel(13, dc, 61, 30, RED, "rectangle right edge");
+    ReleaseDC(w, dc);
+    /* the caption, on the screen: active caption colour */
+    sdc = GetDC(NULL);
+    POINT p = { 0, 0 };
+    ClientToScreen(w, &p);
+    check_pixel(14, sdc, p.x + 120, p.y - 4, GetSysColor(COLOR_ACTIVECAPTION), "caption");
+    ReleaseDC(NULL, sdc);
+
+    /* a second window over the first, then moved away: the first repaints */
+    HWND w2 = CreateWindowExA(0, "Static", NULL, WS_POPUP | WS_BORDER | WS_VISIBLE, p.x + 2, p.y + 2, 30, 30, NULL, NULL, inst, NULL);
+    if (!w2)
+        fail(15, "second window");
+    pump();
+    sdc = GetDC(NULL);
+    check_pixel(16, sdc, p.x + 12, p.y + 12, GetSysColor(COLOR_BTNFACE), "window on top");
+    ReleaseDC(NULL, sdc);
+    got_paint = 0;
+    SetWindowPos(w2, NULL, sw - 40, sh - 40, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    pump();
+    if (!got_paint)
+        fail(17, "repaint after a window moved away");
+    dc = GetDC(w);
+    check_pixel(18, dc, 10, 10, RED, "uncovered area");
+    ReleaseDC(w, dc);
+    DestroyWindow(w2);
+    pump();
+
+    /* a DIB section blitted to the window */
+    BITMAPINFO bi = { { sizeof(BITMAPINFOHEADER), 8, -8, 1, 32, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } } };
+    DWORD *bits = NULL;
+    HBITMAP bm = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+    if (!bm || !bits)
+        fail(19, "CreateDIBSection");
+    for (int i = 0; i < 64; i++)
+        bits[i] = 0x0000FF00;           /* green */
+    HDC mdc = CreateCompatibleDC(NULL);
+    HGDIOBJ old = SelectObject(mdc, bm);
+    dc = GetDC(w);
+    if (!BitBlt(dc, 100, 10, 8, 8, mdc, 0, 0, SRCCOPY))
+        fail(20, "BitBlt");
+    check_pixel(21, dc, 103, 13, GREEN, "BitBlt from a DIB section");
+    /* StretchDIBits: a 2x2 24-bit image to 20x20 */
+    BITMAPINFO b2 = { { sizeof(BITMAPINFOHEADER), 2, 2, 1, 24, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } } };
+    BYTE px[16] = { 255, 0, 0, 0, 0, 255, 0, 0,     /* bottom row: blue, red (BGR) */
+                    0, 255, 0, 255, 255, 255, 0, 0 };   /* top row: green, white */
+    StretchDIBits(dc, 120, 10, 20, 20, 0, 0, 2, 2, px, &b2, DIB_RGB_COLORS, SRCCOPY);
+    check_pixel(22, dc, 122, 12, GREEN, "StretchDIBits top left");
+    check_pixel(23, dc, 137, 12, RGB(255, 255, 255), "StretchDIBits top right");
+    check_pixel(24, dc, 122, 27, BLUE, "StretchDIBits bottom left");
+    check_pixel(25, dc, 137, 27, RED, "StretchDIBits bottom right");
+    ReleaseDC(w, dc);
+    SelectObject(mdc, old);
+    DeleteDC(mdc);
+    DeleteObject(bm);
+
+    /* messages */
+    PostMessageA(w, WM_USER + 1, 1234, 0);
+    pump();
+    if (got_user != 1234)
+        fail(26, "PostMessageA");
+    if (SendMessageA(w, WM_USER + 2, 0, 0) != 42)
+        fail(27, "SendMessageA");
+    SetTimer(w, 7, 30, NULL);
+    DWORD t0 = GetTickCount();
+    while (got_timer < 2 && GetTickCount() - t0 < 3000) {
+        MSG m;
+        if (GetMessageA(&m, NULL, 0, 0)) {
+            TranslateMessage(&m);
+            DispatchMessageA(&m);
+        }
+    }
+    KillTimer(w, 7);
+    if (got_timer < 2)
+        fail(28, "SetTimer");
+
+    /* the shell hook: a new top-level window is announced */
+    shell_msg = RegisterWindowMessageA("SHELLHOOK");
+    if (!shell_msg || !RegisterShellHookWindow(w))
+        fail(29, "RegisterShellHookWindow");
+    HWND w3 = CreateWindowExA(0, "GuiTest", "third", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 40, 40, 120, 80, NULL, NULL, inst, NULL);
+    pump();
+    if (shell_created != 1 || shell_hwnd != w3)
+        fail(30, "HSHELL_WINDOWCREATED");
+    DestroyWindow(w3);
+    DeregisterShellHookWindow(w);
+    SetActiveWindow(w);
+    pump();
+
+    /* scroll bar */
+    HWND sw2 = CreateWindowExA(0, "GuiTest", NULL, WS_CHILD | WS_VSCROLL | WS_VISIBLE, 150, 40, 60, 80, w, (HMENU)5, inst, NULL);
+    SCROLLINFO si = { sizeof si, SIF_RANGE | SIF_PAGE | SIF_POS, 0, 99, 10, 95, 0 };
+    if (SetScrollInfo(sw2, SB_VERT, &si, TRUE) != 90 || GetScrollPos(sw2, SB_VERT) != 90)
+        fail(31, "SetScrollInfo");
+    DestroyWindow(sw2);
+
+    /* controls */
+    HWND ed = CreateWindowExA(WS_EX_CLIENTEDGE, "Edit", "hello", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 10, 60, 120, 24, w, (HMENU)10, inst, NULL);
+    char tx[32];
+    if (!ed || GetWindowTextA(ed, tx, sizeof tx) != 5 || !same(tx, "hello"))
+        fail(32, "EDIT text");
+    SetFocus(ed);
+    SendMessageA(ed, EM_SETSEL, 0, -1);
+    SendMessageA(ed, WM_CHAR, 'X', 0);
+    SendMessageA(ed, WM_CHAR, 'y', 0);
+    GetWindowTextA(ed, tx, sizeof tx);
+    if (!same(tx, "Xy") || got_command != 10 || cmd_code != EN_CHANGE)
+        fail(33, "EDIT typing");
+    SendMessageA(ed, WM_KEYDOWN, VK_HOME, 0);
+    SendMessageA(ed, WM_CHAR, '[', 0);
+    GetWindowTextA(ed, tx, sizeof tx);
+    if (!same(tx, "[Xy"))
+        fail(34, "EDIT caret");
+    HWND cb = CreateWindowExA(0, "Button", "check", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 10, 90, 100, 20, w, (HMENU)11, inst, NULL);
+    SendMessageA(cb, BM_CLICK, 0, 0);
+    if (SendMessageA(cb, BM_GETCHECK, 0, 0) != BST_CHECKED || got_command != 11 || cmd_code != BN_CLICKED)
+        fail(35, "BUTTON");
+    HWND lb = CreateWindowExA(WS_EX_CLIENTEDGE, "ListBox", NULL, WS_CHILD | WS_VISIBLE | LBS_SORT | LBS_NOTIFY | WS_VSCROLL,
+                              150, 10, 100, 60, w, (HMENU)12, inst, NULL);
+    SendMessageA(lb, LB_ADDSTRING, 0, (LPARAM)"bravo");
+    SendMessageA(lb, LB_ADDSTRING, 0, (LPARAM)"alpha");
+    SendMessageA(lb, LB_ADDSTRING, 0, (LPARAM)"charlie");
+    SendMessageA(lb, LB_GETTEXT, 0, (LPARAM)tx);
+    if (SendMessageA(lb, LB_GETCOUNT, 0, 0) != 3 || !same(tx, "alpha"))
+        fail(36, "LISTBOX sorting");
+    SendMessageA(lb, LB_SETCURSEL, 1, 0);
+    SetFocus(lb);
+    SendMessageA(lb, WM_KEYDOWN, VK_DOWN, 0);
+    if (SendMessageA(lb, LB_GETCURSEL, 0, 0) != 2 || got_command != 12 || cmd_code != LBN_SELCHANGE)
+        fail(37, "LISTBOX keyboard");
+    pump();
+
+    /* MessageBox: a timer presses Enter on the focused (second) button */
+    SetTimer(NULL, 0, 100, press_enter);
+    int r = MessageBoxA(w, "Testing MessageBox.\nThe timer presses Enter.", "GUITEST", MB_YESNO | MB_DEFBUTTON2);
+    if (r != IDNO)
+        fail(38, "MessageBoxA");
+    if (!IsWindowEnabled(w) || GetActiveWindow() != w)
+        fail(39, "owner after MessageBox");
+    SetTimer(NULL, 0, 100, press_n);
+    r = MessageBoxA(w, "Are the buttons drawn?", "GUITEST", MB_YESNO | MB_ICONQUESTION);
+    KillTimer(NULL, mb_fallback);
+    if (r != IDNO)
+        fail(52, "MessageBox mnemonic");
+    if (mb_buttons_seen != 2)
+        fail(53, "MessageBox buttons drawn");
+
+    /* menus: a bar, keyboard selection, a popup returning its command */
+    HMENU bar = CreateMenu(), file = CreatePopupMenu();
+    AppendMenuA(file, MF_STRING, 201, "&Open\tCtrl+O");
+    AppendMenuA(file, MF_SEPARATOR, 0, NULL);
+    AppendMenuA(file, MF_STRING | MF_GRAYED, 202, "&Save");
+    AppendMenuA(file, MF_STRING, 203, "E&xit");
+    AppendMenuA(bar, MF_POPUP, (UINT_PTR)file, "&File");
+    AppendMenuA(bar, MF_STRING, 204, "&Help");
+    RECT before, after;
+    GetClientRect(w, &before);
+    if (!SetMenu(w, bar) || GetMenu(w) != bar)
+        fail(43, "SetMenu");
+    GetClientRect(w, &after);
+    if (after.bottom != before.bottom - 19 || after.right != before.right)
+        fail(44, "menu bar height");
+    if (GetMenuItemCount(bar) != 2 || GetSubMenu(bar, 0) != file || GetMenuStringA(file, 203, tx, sizeof tx, MF_BYCOMMAND) != 5 ||
+        !same(tx, "E&xit") || !(GetMenuState(file, 202, MF_BYCOMMAND) & MF_GRAYED) || GetMenuItemID(file, 0) != 201)
+        fail(45, "menu items");
+    pump();
+    got_command = 0;
+    /* Alt+F, Down x3 (the separator is skipped), Enter: File > Exit */
+    PostMessageA(w, WM_SYSCHAR, 'f', 1 << 29);
+    PostMessageA(w, WM_KEYDOWN, VK_DOWN, 0);
+    PostMessageA(w, WM_KEYDOWN, VK_DOWN, 0);
+    PostMessageA(w, WM_KEYDOWN, VK_DOWN, 0);
+    PostMessageA(w, WM_KEYDOWN, VK_RETURN, 0);
+    pump();
+    if (got_command != 203)
+        fail(46, "menu bar from the keyboard");
+    /* a popup: Enter on the grayed item does nothing, then Exit */
+    PostMessageA(w, WM_KEYDOWN, VK_DOWN, 0);
+    PostMessageA(w, WM_KEYDOWN, VK_DOWN, 0);
+    PostMessageA(w, WM_KEYDOWN, VK_RETURN, 0);
+    PostMessageA(w, WM_KEYDOWN, VK_DOWN, 0);
+    PostMessageA(w, WM_KEYDOWN, VK_RETURN, 0);
+    if (TrackPopupMenu(file, TPM_RETURNCMD, 100, 100, 0, w, NULL) != 203)
+        fail(47, "TrackPopupMenu");
+    PostMessageA(w, WM_KEYDOWN, VK_ESCAPE, 0);
+    if (TrackPopupMenu(file, TPM_RETURNCMD, 100, 100, 0, w, NULL) != 0)
+        fail(48, "TrackPopupMenu cancelled");
+    static const WORD tmpl[] = { 0, 0, MF_POPUP | MF_END, 'A', 0, MF_END, 300, 'B', 0 };
+    HMENU lm = LoadMenuIndirectA(tmpl);
+    if (!lm || GetMenuItemCount(lm) != 1 || GetMenuItemID(GetSubMenu(lm, 0), 0) != 300)
+        fail(49, "LoadMenuIndirectA");
+    DestroyMenu(lm);
+    if (GetMenuItemCount(GetSystemMenu(w, FALSE)) != 7)
+        fail(50, "GetSystemMenu");
+    pump();
+
+    /* resources: strings, an icon, a bitmap, dialogs from templates */
+    if (LoadStringA(inst, 100, tx, sizeof tx) != 15 || !same(tx, "Hello resources") ||
+        LoadStringA(inst, 117, tx, sizeof tx) != 12 || !same(tx, "Second block") ||
+        LoadStringA(inst, 101, tx, sizeof tx) != 0 || LoadStringA(inst, 100, tx, 6) != 5 || !same(tx, "Hello"))
+        fail(54, "LoadStringA");
+    const WCHAR *ws = NULL;
+    if (LoadStringW(inst, 117, (LPWSTR)&ws, 0) != 12 || !ws || ws[0] != 'S')
+        fail(55, "LoadStringW");
+    HICON icon = LoadIconA(inst, MAKEINTRESOURCEA(1));
+    ICONINFO ii;
+    BITMAP rbm;
+    if (!icon || LoadIconA(inst, MAKEINTRESOURCEA(1)) != icon || !GetIconInfo(icon, &ii) ||
+        !GetObjectA(ii.hbmColor, sizeof rbm, &rbm) || rbm.bmWidth != 32 || rbm.bmHeight != 32)
+        fail(56, "LoadIconA");
+    DeleteObject(ii.hbmColor);
+    DeleteObject(ii.hbmMask);
+    HBITMAP bmp = LoadBitmapA(inst, MAKEINTRESOURCEA(2));
+    if (!bmp || !GetObjectA(bmp, sizeof rbm, &rbm) || rbm.bmWidth != 16 || rbm.bmHeight != 16)
+        fail(57, "LoadBitmapA");
+    {
+        /* on a white area: the icon's corner stays white, its body is red, the
+         * middle blue; the bitmap is green with a yellow top-left quarter */
+        HDC dc = GetDC(w);
+        RECT wr = { 0, 0, 100, 50 };
+        FillRect(dc, &wr, GetSysColorBrush(COLOR_BTNFACE));
+        DrawIcon(dc, 0, 0, icon);
+        HDC m = CreateCompatibleDC(dc);
+        HGDIOBJ o = SelectObject(m, bmp);
+        BitBlt(dc, 40, 0, 16, 16, m, 0, 0, SRCCOPY);
+        SelectObject(m, o);
+        DeleteDC(m);
+        DrawIcon(dc, 60, 0, LoadIconA(NULL, IDI_HAND));
+        check_pixel(58, dc, 2, 2, RGB(192, 192, 192), "icon mask");
+        check_pixel(58, dc, 10, 10, RGB(255, 0, 0), "icon colour");
+        check_pixel(58, dc, 15, 15, RGB(0, 0, 255), "icon colour");
+        check_pixel(59, dc, 42, 2, RGB(255, 255, 0), "bitmap");
+        check_pixel(59, dc, 52, 12, RGB(0, 128, 0), "bitmap");
+        check_pixel(60, dc, 60 + 6, 16, RGB(255, 0, 0), "IDI_HAND");
+        ReleaseDC(w, dc);
+    }
+    DeleteObject(bmp);
+    INT_PTR dr = DialogBoxParamA(inst, MAKEINTRESOURCEA(3), w, tmpl_proc, 42);
+    if (dr != 77 || dlg_init != 1 || dlg_bad) {
+        char why[80];
+        wsprintfA(why, "DialogBoxParamA: %d, init %d, bad %x", (int)dr, dlg_init, dlg_bad);
+        fail(61, why);
+    }
+    HWND ml = CreateDialogParamA(inst, MAKEINTRESOURCEA(4), w, modeless_proc, 0);
+    if (!ml || IsWindowVisible(ml) || !GetDlgItem(ml, 21) || !GetDlgItem(ml, 22) || GetParent(GetDlgItem(ml, 22)) != ml)
+        fail(62, "CreateDialogParamA (DIALOGEX)");
+    DestroyWindow(ml);
+    if (DialogBoxParamA(inst, MAKEINTRESOURCEA(99), w, tmpl_proc, 0) != -1)
+        fail(63, "a missing dialog");
+    pump();
+
+    /* the end: destroy and quit */
+    int destroyed = got_destroy;
+    DestroyWindow(w);
+    if (got_destroy != destroyed + 1 || IsWindow(w) || IsWindow(ed))
+        fail(40, "DestroyWindow");
+    if (IsMenu(bar) || IsMenu(file))
+        fail(51, "the window's menu is destroyed with it");
+    PostQuitMessage(3);
+    MSG m;
+    while (GetMessageA(&m, NULL, 0, 0))
+        DispatchMessageA(&m);
+    if (m.message != WM_QUIT || m.wParam != 3)
+        fail(41, "PostQuitMessage");
+    if (!testmode)
+        demo(inst, sw, sh);
+    finish("GUITEST: PASS\r\n", 0);
+}

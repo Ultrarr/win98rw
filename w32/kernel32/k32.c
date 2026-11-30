@@ -289,3 +289,33 @@ u32 k32_main(struct w32boot *b)
     }
     return k32_run_exe(m);
 }
+
+/* ------------------------------------------------- for USER32 and GDI32 */
+
+/* win98rw's own exports (not in Windows 98): our USER32 and GDI32 reach the
+ * BIOS, the DOS transfer buffer and the video memory through these. */
+
+/* INT vec in real mode (DPMI 0300h) with a struct rm; 0 when it ran */
+EXPORT int WINAPI W98RW_RealModeInt(int vec, void *regs)
+{
+    return rm_int((u8)vec, (struct rm *)regs);
+}
+
+/* the DOS transfer buffer: linear address, real-mode segment and size.
+ * Callers must copy their data out before calling KERNEL32 again. */
+EXPORT void *WINAPI W98RW_TransferBuffer(WORD *seg, DWORD *size)
+{
+    if (seg) *seg = boot.rmseg;
+    if (size) *size = XB_DATA;
+    return xb;
+}
+
+/* map physical memory (DPMI 0800h): linear address or NULL */
+EXPORT void *WINAPI W98RW_MapPhysical(DWORD phys, DWORD size)
+{
+    u32 cf, bx = phys >> 16, cx = phys & 0xFFFF;
+    __asm__ volatile("int $0x31\n setc %b0\n movzbl %b0, %0"
+                     : "=a"(cf), "+b"(bx), "+c"(cx)
+                     : "a"(0x0800), "S"(size >> 16), "D"(size & 0xFFFF) : "memory", "cc", "edx");
+    return cf ? NULL : (void *)((bx & 0xFFFF) << 16 | (cx & 0xFFFF));
+}

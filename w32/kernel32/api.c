@@ -14,8 +14,10 @@ int k32_trace_on(void);
 /* -------------------------------------------------------------- handles */
 
 #define MAX_HANDLES 256
-enum { H_FREE, H_FILE, H_FIND, H_CON };
-static struct hobj { u8 type; u16 dos; } handles[MAX_HANDLES];
+enum { H_FREE, H_FILE, H_FIND, H_PROC, H_CON };
+/* dos: DOS file handle (H_CON: the console object); code: a finished
+ * child process's exit code */
+static struct hobj { u8 type; u16 dos; u32 code; } handles[MAX_HANDLES];
 
 static HANDLE h_new(u8 type, u16 dos_h)
 {
@@ -145,6 +147,11 @@ EXPORT BOOL WINAPI CloseHandle(HANDLE h)
     if (c >= 0) {
         con_close(c);
         handles[(u32)h / 4].type = H_FREE;
+        return TRUE;
+    }
+    u32 i = (u32)h / 4;
+    if (!((u32)h & 3) && i < MAX_HANDLES && handles[i].type == H_PROC) {
+        handles[i].type = H_FREE;
         return TRUE;
     }
     struct hobj *o = h_get(h, H_FILE);
@@ -383,11 +390,135 @@ EXPORT DWORD WINAPI GetFullPathNameA(LPCSTR name, DWORD n, LPSTR buf, LPSTR *fil
 
 /* FindFirstFile/FindNextFile through a DTA per search in our heap */
 struct find { u8 dta[43]; };
+/* DOS date and time (local, 2 s steps) <-> FILETIME. DOS keeps local
+ * time and so do we: local and "UTC" file times are the same. */
+static void dos_to_ft(u16 date, u16 time, LPFILETIME ft)
+{
+    SYSTEMTIME st;
+    memset(&st, 0, sizeof st);
+    st.wYear = (WORD)(1980 + (date >> 9));
+    st.wMonth = (WORD)(date >> 5 & 15);
+    st.wDay = (WORD)(date & 31);
+    st.wHour = (WORD)(time >> 11);
+    st.wMinute = (WORD)(time >> 5 & 63);
+    st.wSecond = (WORD)((time & 31) * 2);
+    if (!st.wMonth || !st.wDay || !SystemTimeToFileTime(&st, ft))
+        ft->dwLowDateTime = ft->dwHighDateTime = 0;
+}
+
+static int ft_to_dos(const FILETIME *ft, u16 *date, u16 *time)
+{
+    SYSTEMTIME st;
+    if (!FileTimeToSystemTime(ft, &st) || st.wYear < 1980 || st.wYear > 2107)
+        return 0;
+    *date = (u16)((st.wYear - 1980) << 9 | st.wMonth << 5 | st.wDay);
+    *time = (u16)(st.wHour << 11 | st.wMinute << 5 | st.wSecond / 2);
+    return 1;
+}
+
+EXPORT BOOL WINAPI GetFileTime(HANDLE h, LPFILETIME c, LPFILETIME a, LPFILETIME w)
+{
+    struct hobj *o = h_get(h, H_FILE);
+    if (!o)
+        return FALSE;
+    struct rm r = { 0 };
+    r.eax = 0x5700; r.ebx = o->dos;
+    if (dos(&r)) {
+        SETERR(dos_err(r.eax));
+        return FALSE;
+    }
+    FILETIME ft;
+    dos_to_ft((u16)r.edx, (u16)r.ecx, &ft);
+    if (c) *c = ft;
+    if (a) *a = ft;
+    if (w) *w = ft;
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI SetFileTime(HANDLE h, const FILETIME *c, const FILETIME *a, const FILETIME *w)
+{
+    (void)c; (void)a;
+    struct hobj *o = h_get(h, H_FILE);
+    u16 date, time;
+    if (!o)
+        return FALSE;
+    if (!w)
+        return TRUE;            /* DOS keeps only the write time */
+    if (!ft_to_dos(w, &date, &time)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    struct rm r = { 0 };
+    r.eax = 0x5701; r.ebx = o->dos; r.ecx = time; r.edx = date;
+    if (dos(&r)) {
+        SETERR(dos_err(r.eax));
+        return FALSE;
+    }
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI SetFileAttributesA(LPCSTR name, DWORD attr)
+{
+    if (!name || !put_str(name, 0)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    struct rm r = { 0 };
+    r.eax = 0x4301; r.edx = xb_off(xb);
+    r.ecx = attr & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN |
+                    FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE);
+    if (dos(&r)) {
+        SETERR(dos_err(r.eax));
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/* A: and B: only when the BIOS reports floppies; C: to Z: when DOS knows
+ * the drive (INT 21h/4408h answers for it, also for CD-ROM and network) */
+EXPORT DWORD WINAPI GetLogicalDrives(void)
+{
+    struct rm r = { 0 };
+    DWORD mask = 0;
+    rm_int(0x11, &r);
+    if (r.eax & 1) {
+        u32 n = (r.eax >> 6 & 3) + 1;
+        mask |= n > 1 ? 3 : 1;
+    }
+    for (u32 d = 3; d <= 26; d++) {
+        memset(&r, 0, sizeof r);
+        r.eax = 0x4408; r.ebx = d;
+        /* 0Fh is "invalid drive"; other errors (1 from a network or CD-ROM
+         * redirector) still mean the drive is there */
+        if (!dos(&r) || (r.eax & 0xFFFF) != 0x0F)
+            mask |= 1u << (d - 1);
+    }
+    return mask;
+}
+
+EXPORT BOOL WINAPI GetDiskFreeSpaceA(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPDWORD totc)
+{
+    struct rm r = { 0 };
+    r.eax = 0x3600;
+    r.edx = root && root[0] && root[1] == ':' ? (u32)((root[0] | 0x20) - 'a' + 1) : 0;
+    if (dos(&r) || (r.eax & 0xFFFF) == 0xFFFF) {
+        SETERR(ERROR_INVALID_DRIVE);
+        return FALSE;
+    }
+    if (spc) *spc = r.eax & 0xFFFF;
+    if (bps) *bps = r.ecx & 0xFFFF;
+    if (freec) *freec = r.ebx & 0xFFFF;
+    if (totc) *totc = r.edx & 0xFFFF;
+    return TRUE;
+}
+
 static void dta_to_find(const u8 *dta, LPWIN32_FIND_DATAA fd)
 {
     memset(fd, 0, sizeof *fd);
     fd->dwFileAttributes = dta[21] ? dta[21] : FILE_ATTRIBUTE_NORMAL;
     fd->nFileSizeLow = *(const u32 *)(dta + 26);
+    dos_to_ft(*(const u16 *)(dta + 24), *(const u16 *)(dta + 22), &fd->ftLastWriteTime);
+    fd->ftCreationTime = fd->ftLastAccessTime = fd->ftLastWriteTime;
     u32 i = 0;
     for (; i < 12 && dta[30 + i]; i++)
         fd->cFileName[i] = (char)dta[30 + i];
@@ -780,7 +911,18 @@ EXPORT HANDLE WINAPI GetCurrentThread(void) { return (HANDLE)0x7FFFFFFE; }
 EXPORT DWORD WINAPI GetCurrentProcessId(void) { return boot.psp; }
 EXPORT DWORD WINAPI GetCurrentThreadId(void) { return boot.psp + 1; }
 
-EXPORT BOOL WINAPI GetExitCodeProcess(HANDLE p, LPDWORD c) { (void)p; *c = STILL_ACTIVE; return TRUE; }
+EXPORT BOOL WINAPI GetExitCodeProcess(HANDLE p, LPDWORD c)
+{
+    if (p == GetCurrentProcess()) {
+        *c = STILL_ACTIVE;
+        return TRUE;
+    }
+    struct hobj *o = h_get(p, H_PROC);
+    if (!o)
+        return FALSE;
+    *c = o->code;
+    return TRUE;
+}
 
 EXPORT HMODULE WINAPI GetModuleHandleA(LPCSTR name)
 {
@@ -975,6 +1117,338 @@ EXPORT BOOL WINAPI SystemTimeToFileTime(const SYSTEMTIME *st, LPFILETIME ft)
     ft->dwLowDateTime = (DWORD)t;
     ft->dwHighDateTime = (DWORD)(t >> 32);
     return TRUE;
+}
+
+EXPORT BOOL WINAPI FileTimeToSystemTime(const FILETIME *ft, LPSYSTEMTIME st)
+{
+    u64 t = (u64)ft->dwHighDateTime << 32 | ft->dwLowDateTime;
+    if (t >> 63)
+        return FALSE;
+    u32 ms = (u32)(t / 10000 % 1000);
+    u64 secs = t / 10000000;
+    u32 days = (u32)(secs / 86400), rest = (u32)(secs % 86400);
+    st->wHour = (WORD)(rest / 3600);
+    st->wMinute = (WORD)(rest / 60 % 60);
+    st->wSecond = (WORD)(rest % 60);
+    st->wMilliseconds = (WORD)ms;
+    st->wDayOfWeek = (WORD)((days + 1) % 7);       /* 1 Jan 1601 was a Monday */
+    u32 y = 1601;
+    u32 n400 = days / 146097; days %= 146097; y += n400 * 400;
+    u32 n100 = days / 36524; if (n100 == 4) n100 = 3; days -= n100 * 36524; y += n100 * 100;
+    u32 n4 = days / 1461; days %= 1461; y += n4 * 4;
+    u32 n1 = days / 365; if (n1 == 4) n1 = 3; days -= n1 * 365; y += n1;
+    static const u8 ml[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    int leap = y % 4 == 0 && (y % 100 || y % 400 == 0);
+    u32 m = 0;
+    for (; m < 12; m++) {
+        u32 l = ml[m] + (m == 1 && leap);
+        if (days < l)
+            break;
+        days -= l;
+    }
+    st->wYear = (WORD)y;
+    st->wMonth = (WORD)(m + 1);
+    st->wDay = (WORD)(days + 1);
+    return TRUE;
+}
+
+/* DOS keeps local time, so file times already are local */
+EXPORT BOOL WINAPI FileTimeToLocalFileTime(const FILETIME *in, LPFILETIME out) { *out = *in; return TRUE; }
+EXPORT BOOL WINAPI LocalFileTimeToFileTime(const FILETIME *in, LPFILETIME out) { *out = *in; return TRUE; }
+
+/* ------------------------------------------------------------ processes */
+/* First version: children run synchronously, the caller waits until they
+ * end. DOS programs (.COM, .BAT through COMSPEC, MZ .EXE without a PE
+ * header) are run with INT 21h AX=4B00h from here; the screen goes to text
+ * mode for them and USER32 gets it back afterwards. Win32 children need
+ * real processes (both images want 0x400000) and go through pe_child(),
+ * which fails until those exist. The returned process handle is already
+ * signalled: WaitForSingleObject returns at once, GetExitCodeProcess gives
+ * the code from INT 21h AX=4D00h. */
+
+/* Win32 child: the place for real processes. For now: not supported. */
+static int pe_child(const char *path, const char *tail, DWORD *code)
+{
+    (void)path; (void)tail; (void)code;
+    SETERR(ERROR_NOT_SUPPORTED);
+    return 0;
+}
+
+static int has_ext(const char *p)
+{
+    for (const char *q = p + strlen(p); q > p && q[-1] != '\\' && q[-1] != '/' && q[-1] != ':'; q--)
+        if (q[-1] == '.')
+            return 1;
+    return 0;
+}
+
+static const char *ext_of(const char *p)
+{
+    const char *e = p + strlen(p);
+    for (const char *q = e; q > p && q[-1] != '\\' && q[-1] != '/' && q[-1] != ':'; q--)
+        if (q[-1] == '.')
+            return q - 1;
+    return e;
+}
+
+static int is_file(const char *p)
+{
+    DWORD a = GetFileAttributesA(p);
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+/* Looks for name (with .COM, .EXE, .BAT when it has no extension) in dir */
+static int try_dir(char *out, const char *dir, u32 dl, const char *name)
+{
+    static const char *const exts[] = { ".COM", ".EXE", ".BAT" };
+    u32 nl = strlen(name);
+    if (dl + nl + 6 > MAX_PATH)
+        return 0;
+    memcpy(out, dir, dl);
+    if (dl && out[dl - 1] != '\\' && out[dl - 1] != '/' && out[dl - 1] != ':')
+        out[dl++] = '\\';
+    memcpy(out + dl, name, nl + 1);
+    if (has_ext(name))
+        return is_file(out);
+    for (int i = 0; i < 3; i++) {
+        strcpy_(out + dl + nl, exts[i]);
+        if (is_file(out))
+            return 1;
+    }
+    return 0;
+}
+
+/* Program search as in Windows 9x: as given (current directory), the
+ * directory of the calling program, then each PATH entry */
+static int find_program(char *out, const char *name)
+{
+    if (try_dir(out, "", 0, name))
+        return 1;
+    int qualified = 0;
+    for (const char *p = name; *p; p++)
+        if (*p == '\\' || *p == '/' || *p == ':')
+            qualified = 1;
+    if (qualified)
+        return 0;
+    const char *ep = exe_mod ? exe_mod->path : "";
+    u32 el = strlen(ep);
+    while (el && ep[el - 1] != '\\' && ep[el - 1] != '/' && ep[el - 1] != ':')
+        el--;
+    if (el && try_dir(out, ep, el, name))
+        return 1;
+    static char path[512];
+    DWORD n = GetEnvironmentVariableA("PATH", path, sizeof path);
+    if (!n || n >= sizeof path)
+        return 0;
+    for (char *d = path; *d; ) {
+        char *e = d;
+        while (*e && *e != ';')
+            e++;
+        if (e > d && try_dir(out, d, (u32)(e - d), name))
+            return 1;
+        d = *e ? e + 1 : e;
+    }
+    return 0;
+}
+
+/* MZ with a PE header at e_lfanew? */
+static int is_pe(const char *path)
+{
+    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return 0;
+    u8 mz[64];
+    DWORD got = 0;
+    int pe = 0;
+    if (ReadFile(h, mz, sizeof mz, &got, NULL) && got == sizeof mz && mz[0] == 'M' && mz[1] == 'Z') {
+        u32 off = *(u32 *)(mz + 0x3C);
+        u8 sig[4];
+        if (off >= 64 && SetFilePointer(h, (LONG)off, NULL, FILE_BEGIN) == off &&
+            ReadFile(h, sig, 4, &got, NULL) && got == 4 && !memcmp(sig, "PE\0\0", 4))
+            pe = 1;
+    }
+    CloseHandle(h);
+    return pe;
+}
+
+/* Hands the screen to a DOS program and takes it back, if USER32 has it */
+static void dos_screen(int to_dos)
+{
+    struct module *u = mod_by_name("USER32.DLL");
+    if (!u)
+        return;
+    if (to_dos) {
+        struct rm r = { 0 };
+        r.eax = 0x0003;                 /* 80x25 text */
+        rm_int(0x10, &r);
+        return;
+    }
+    u32 fn = pe_export(u, "W98RW_UserScreenRestored", 0);
+    if (fn)
+        ((void (WINAPI *)(void))fn)();
+}
+
+/* INT 21h AX=4B00h: path and command tail in the transfer buffer */
+static int dos_exec(const char *path, const char *tail, DWORD *code)
+{
+    u32 pl = strlen(path), tl = strlen(tail);
+    if (pl >= 128 || tl > 126) {
+        SETERR(ERROR_FILENAME_EXCED_RANGE);
+        return 0;
+    }
+    u8 *p = xb, *t = xb + 128, *blk = xb + 256;
+    memcpy(p, path, pl + 1);
+    t[0] = (u8)(tl + (tl ? 1 : 0));     /* DOS wants a leading blank */
+    u32 at = 1;
+    if (tl) t[at++] = ' ';
+    memcpy(t + at, tail, tl);
+    t[at + tl] = '\r';
+    memset(blk, 0, 14);
+    /* our DOS environment, by segment: the DPMI host has put a selector
+     * into our PSP, so "0 = the caller's" would hand DOS garbage */
+    *(u16 *)(blk + 0) = boot.envseg;
+    *(u16 *)(blk + 2) = xb_off(t);
+    *(u16 *)(blk + 4) = boot.rmseg;
+    *(u16 *)(blk + 6) = 0xFFFF;         /* FCBs: none */
+    *(u16 *)(blk + 8) = 0xFFFF;
+    *(u16 *)(blk + 10) = 0xFFFF;
+    *(u16 *)(blk + 12) = 0xFFFF;
+    dos_screen(1);
+    struct rm r = { 0 };
+    r.eax = 0x4B00; r.edx = xb_off(p); r.ebx = xb_off(blk);
+    int fail = dos(&r);
+    u32 err = r.eax;
+    if (!fail) {
+        struct rm c = { 0 };
+        c.eax = 0x4D00;
+        dos(&c);
+        *code = c.eax & 0xFF;
+    }
+    dos_screen(0);
+    if (fail) {
+        SETERR(dos_err(err));
+        return 0;
+    }
+    return 1;
+}
+
+EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES pa,
+                                  LPSECURITY_ATTRIBUTES ta, BOOL inherit, DWORD flags,
+                                  LPVOID env, LPCSTR dir, LPSTARTUPINFOA si,
+                                  LPPROCESS_INFORMATION pi)
+{
+    (void)pa; (void)ta; (void)inherit; (void)flags; (void)env; (void)si;
+    static char name[MAX_PATH], path[MAX_PATH], tail[260], olddir[MAX_PATH];
+    const char *c = cmd ? cmd : "";
+    while (*c == ' ' || *c == '\t')
+        c++;
+    /* the program: app, or the first (maybe quoted) word of cmd */
+    u32 n = 0;
+    if (*c == '"') {
+        for (c++; *c && *c != '"'; c++)
+            if (n < MAX_PATH - 1) name[n++] = *c;
+        if (*c) c++;
+    } else {
+        for (; *c && *c != ' ' && *c != '\t'; c++)
+            if (n < MAX_PATH - 1) name[n++] = *c;
+    }
+    name[n] = 0;
+    if (app && *app) {
+        n = strlen(app);
+        if (n >= MAX_PATH) n = MAX_PATH - 1;
+        memcpy(name, app, n);
+        name[n] = 0;
+    }
+    while (*c == ' ' || *c == '\t')
+        c++;
+    n = strlen(c);
+    if (n >= sizeof tail) n = sizeof tail - 1;
+    memcpy(tail, c, n);
+    tail[n] = 0;
+    if (!name[0]) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    int cd = 0;
+    if (dir && *dir) {
+        if (!GetCurrentDirectoryA(sizeof olddir, olddir) || !SetCurrentDirectoryA(dir))
+            return FALSE;
+        cd = 1;
+    }
+    DWORD code = 0;
+    int ok = 0;
+    if (!find_program(path, name)) {
+        SETERR(ERROR_FILE_NOT_FOUND);
+    } else if (!stricmp_(ext_of(path), ".BAT")) {
+        static char comspec[MAX_PATH], args[260];
+        if (!GetEnvironmentVariableA("COMSPEC", comspec, sizeof comspec))
+            strcpy_(comspec, "COMMAND.COM");
+        u32 pl = strlen(path), tl = strlen(tail);
+        if (pl + tl + 5 >= sizeof args) {
+            SETERR(ERROR_FILENAME_EXCED_RANGE);
+        } else {
+            strcpy_(args, "/C ");
+            strcpy_(args + 3, path);
+            if (tl) { args[3 + pl] = ' '; strcpy_(args + 4 + pl, tail); }
+            ok = dos_exec(comspec, args, &code);
+        }
+    } else if (is_pe(path)) {
+        ok = pe_child(path, tail, &code);
+    } else {
+        ok = dos_exec(path, tail, &code);
+    }
+    if (cd) {
+        DWORD e = last_error;
+        SetCurrentDirectoryA(olddir);
+        last_error = e;
+    }
+    if (!ok)
+        return FALSE;
+    HANDLE h = h_new(H_PROC, 0);
+    if (h == INVALID_HANDLE_VALUE) {
+        SETERR(ERROR_TOO_MANY_OPEN_FILES);
+        return FALSE;
+    }
+    handles[(u32)h / 4].code = code;
+    if (pi) {
+        pi->hProcess = h;
+        pi->hThread = h_new(H_PROC, 0);
+        if (pi->hThread != INVALID_HANDLE_VALUE)
+            handles[(u32)pi->hThread / 4].code = code;
+        pi->dwProcessId = 0x1000 + (u32)h;
+        pi->dwThreadId = 0x1001 + (u32)h;
+    } else {
+        handles[(u32)h / 4].type = H_FREE;
+    }
+    SETERR(0);
+    return TRUE;
+}
+
+EXPORT UINT WINAPI WinExec(LPCSTR cmd, UINT show)
+{
+    (void)show;
+    static char line[MAX_PATH + 260];
+    u32 n = strlen(cmd);
+    if (n >= sizeof line) return ERROR_FILENAME_EXCED_RANGE;
+    memcpy(line, cmd, n + 1);
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, NULL, &pi))
+        return last_error == ERROR_FILE_NOT_FOUND ? 2 : last_error == ERROR_PATH_NOT_FOUND ? 3 : 11;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return 33;
+}
+
+/* Only finished children can be waited for yet: they are signalled */
+EXPORT DWORD WINAPI WaitForSingleObject(HANDLE h, DWORD ms)
+{
+    (void)ms;
+    u32 i = (u32)h / 4;
+    if (!((u32)h & 3) && i < MAX_HANDLES && handles[i].type == H_PROC)
+        return WAIT_OBJECT_0;
+    SETERR(ERROR_INVALID_HANDLE);
+    return WAIT_FAILED;
 }
 
 EXPORT VOID WINAPI GetSystemTimeAsFileTime(LPFILETIME ft)
