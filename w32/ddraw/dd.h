@@ -1,0 +1,237 @@
+/* DDRAW.DLL for win98rw: internal declarations.
+ *
+ * The front end (ddraw.c, surface.c, palette.c, clipper.c) implements the
+ * COM interfaces programs see. Below it is one driver interface shaped like
+ * the DDK's DirectDraw HAL (ddrawi.h): the front end fills DDHAL_*DATA
+ * structures that point at DDRAWI_* surface structures and calls the
+ * callbacks of a driver. Today the only driver is the HEL (hel.c, software
+ * on the frame buffer, with the blitters in blt.c); chip drivers and a
+ * hosted Windows 98 HAL (docs/directx/plan.md, DX-5 and DX-10) fill the
+ * same tables later.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef DD_H
+#define DD_H
+#define COBJMACROS
+#include <stddef.h>
+#include "../lib/mini.h"
+#include <ddraw.h>
+#include <ddrawi.h>
+#include "../lib/w98disp.h"
+
+/* DDK structures that mingw-w64's ddrawi.h leaves out, as the DDK
+ * documentation describes them */
+#ifndef DDWAITVB_I_TESTVB
+#define DDWAITVB_I_TESTVB 0x80000006
+#define DDUNSUPPORTEDMODE ((DWORD)-1)
+typedef struct _DDHAL_WAITFORVERTICALBLANKDATA {
+    LPDDRAWI_DIRECTDRAW_GBL lpDD;
+    DWORD dwFlags;
+    DWORD bIsInVB;
+    ULONG_PTR hEvent;
+    HRESULT ddRVal;
+    LPDDHAL_WAITFORVERTICALBLANK WaitForVerticalBlank;
+} DDHAL_WAITFORVERTICALBLANKDATA;
+typedef struct _DDHAL_GETSCANLINEDATA {
+    LPDDRAWI_DIRECTDRAW_GBL lpDD;
+    DWORD dwScanLine;
+    HRESULT ddRVal;
+    LPDDHAL_GETSCANLINE GetScanLine;
+} DDHAL_GETSCANLINEDATA;
+typedef struct _DDHAL_GETBLTSTATUSDATA {
+    LPDDRAWI_DIRECTDRAW_GBL lpDD;
+    LPDDRAWI_DDRAWSURFACE_LCL lpDDSurface;
+    DWORD dwFlags;
+    HRESULT ddRVal;
+    LPDDHALSURFCB_GETBLTSTATUS GetBltStatus;
+} DDHAL_GETBLTSTATUSDATA;
+#endif
+
+#define TRACE(...) do { if (dd_trace) dbgout("ddraw: " __VA_ARGS__); } while (0)
+extern int dd_trace;
+
+/* ------------------------------------------------------------- driver */
+
+/* SetMode's mode index for "give the display back to GDI" (our choice: the
+ * DDK has no such index; Windows 98 sets the desktop's mode again) */
+#define HEL_MODE_DESKTOP 0xFFFFFFFFu
+
+struct dd_driver {
+    const char *name;
+    DDCORECAPS caps;
+    DDHAL_DDCALLBACKS cb;
+    DDHAL_DDSURFACECALLBACKS surf;
+    DDHAL_DDPALETTECALLBACKS pal;
+};
+extern struct dd_driver hel;
+extern DDRAWI_DIRECTDRAW_GBL dd_gbl;    /* the display device: modes, vmiData */
+extern struct w98rw_disp disp;          /* the mode on the screen */
+extern DWORD mode_gen;                  /* counts mode changes (lost surfaces) */
+extern int disp_owned;                  /* we set the mode (GDI steps aside) */
+
+int hel_init(void);
+void hel_vblank(int end);               /* wait for the start (end: the end) of vertical blank */
+int hel_in_vblank(void);
+DWORD vram_alloc(DWORD size);           /* offset from disp.fb, 0 when full */
+void vram_free(DWORD off);
+DWORD vram_free_bytes(void);
+DWORD vram_total(void);
+void hel_set_palette(int first, int n, const PALETTEENTRY *e);
+int hel_find_mode(DWORD w, DWORD h, DWORD bpp);
+int hel_nmodes(void);
+const DDHALMODEINFO *hel_mode(int i);
+
+/* ----------------------------------------------------------- blitters */
+
+/* a rectangle of pixels: bpp in bytes (1 to 4) */
+struct bsurf {
+    BYTE *bits;
+    LONG pitch;
+    int bpp;
+    int vram;                   /* the card's memory: slow to read */
+};
+struct ckey { DWORD lo, hi; };
+void blt_init(void);
+extern const char *cpu_name;
+void blt_fill(const struct bsurf *d, int x, int y, int w, int h, DWORD c);
+void blt_copy(const struct bsurf *d, int dx, int dy, const struct bsurf *s, int sx, int sy, int w, int h);
+void blt_srckey(const struct bsurf *d, int dx, int dy, const struct bsurf *s, int sx, int sy, int w, int h, DWORD key, DWORD mask);
+void blt_dstkey(const struct bsurf *d, int dx, int dy, const struct bsurf *s, int sx, int sy, int w, int h, DWORD key, DWORD mask);
+/* stretch (nearest), mirror (DDBLTFX_MIRROR*), with optional keys */
+#define BLT_SRCKEY 1
+#define BLT_DSTKEY 2
+void blt_general(const struct bsurf *d, const RECT *dr, const struct bsurf *s, const RECT *sr,
+                 DWORD fx, int keys, DWORD skey, DWORD dkey, DWORD mask);
+
+/* ------------------------------------------------------------ objects */
+
+/* interface slots of the DirectDraw object and of surfaces */
+enum { DD1, DD2, DD4, DD7, DD_NIF };
+enum { SF1, SF2, SF3, SF4, SF7, SF_NIF };
+
+struct surface;
+struct palette;
+struct clipper;
+
+struct ddraw {
+    IDirectDraw i1;
+    IDirectDraw2 i2;
+    IDirectDraw4 i4;
+    IDirectDraw7 i7;
+    LONG ref[DD_NIF];
+    int initialized;
+    DWORD coop;
+    HWND hwnd;
+    int set_mode;                   /* this object changed the display mode */
+    struct surface *surfaces;       /* every surface it made */
+    struct ddraw *next;
+};
+
+struct privdata {
+    struct privdata *next;
+    GUID tag;
+    DWORD flags, size;
+    void *data;
+};
+
+struct surface {
+    IDirectDrawSurface7 i7;
+    IDirectDrawSurface4 i4;
+    IDirectDrawSurface3 i3;
+    IDirectDrawSurface2 i2;
+    IDirectDrawSurface i1;
+    IDirectDrawGammaControl gamma;
+    LONG ref[SF_NIF];
+    LONG gamma_ref;
+    int version;                    /* 1, 2, 4 or 7: the DirectDraw interface that made it */
+    struct ddraw *dd;               /* NULL once its DirectDraw object is gone */
+    IUnknown *dd_iface;             /* released with the surface (version 4 and 7) */
+    struct surface *next;           /* in dd->surfaces */
+
+    /* complex surfaces: the root owns the surfaces created with it */
+    struct surface *root;           /* NULL: this is a root */
+    struct surface *chain;          /* the next surface of a flipping chain */
+    struct surface *att[8];         /* attached (GetAttachedSurface finds them) */
+    int natt;
+    int att_explicit[8];            /* AddAttachedSurface: holds a reference */
+
+    DDSURFACEDESC2 desc;            /* caps, size, pitch, pixel format, keys */
+    DDRAWI_DDRAWSURFACE_LCL lcl;    /* what drivers see */
+    DDRAWI_DDRAWSURFACE_GBL gbl;
+    DDRAWI_DDRAWSURFACE_MORE more;
+    BYTE *bits;                     /* == gbl.fpVidMem */
+    void *sysmem;                   /* our allocation */
+    int client_mem;                 /* SetSurfaceDesc gave the memory */
+    int in_vram;                    /* in the card's memory (disp.fb + vram_off) */
+    DWORD vram_off;
+    int is_primary;                 /* the visible page (front of the primary chain) */
+    DWORD gen;                      /* mode_gen at creation: lost when it changes */
+    int lost;
+    int locked;
+    HDC dc;
+    HBITMAP dc_bmp, dc_old;
+    struct palette *pal;
+    struct clipper *clip;
+    DWORD uniq;
+    DWORD priority, lod;
+    struct privdata *priv;
+    DDGAMMARAMP ramp;
+    int has_ramp;
+};
+
+struct palette {
+    IDirectDrawPalette iface;
+    LONG ref;
+    struct ddraw *dd;
+    IUnknown *dd_iface;
+    DWORD caps;
+    int n;                          /* 2, 4, 16 or 256 entries */
+    PALETTEENTRY e[256];
+};
+
+struct clipper {
+    IDirectDrawClipper iface;
+    LONG ref;
+    int initialized;
+    HWND hwnd;
+    RGNDATA *list;
+};
+
+extern struct ddraw *excl_owner;    /* the object in exclusive mode */
+extern struct ddraw *all_dd;
+
+/* ddraw.c */
+HRESULT dd_create(int ver, int init, void **out);
+void *dd_iface(struct ddraw *dd, int ver);         /* no AddRef */
+struct ddraw *dd_from(void *iface, int *ver);
+void dd_restore_mode(struct ddraw *dd);
+void dd_fill_format(DDPIXELFORMAT *pf, int bpp, DWORD r, DWORD g, DWORD b);
+
+/* surface.c */
+HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct surface **out);
+struct surface *surf_from(void *iface, int *slot);
+void *surf_iface(struct surface *s, int slot);     /* no AddRef */
+int surf_slot_of_ddver(int ver);
+ULONG surf_addref(struct surface *s, int slot);
+void surf_kill(struct surface *s);                  /* its DirectDraw object is gone */
+int surf_is_lost(struct surface *s);
+void desc_to1(DDSURFACEDESC *d, const DDSURFACEDESC2 *s);
+void desc_from1(DDSURFACEDESC2 *d, const DDSURFACEDESC *s);
+struct surface *surf_primary(void);                 /* the visible primary, if any */
+extern const void *surf_vt[SF_NIF];
+
+/* palette.c */
+HRESULT pal_create(struct ddraw *dd, int ver, DWORD flags, const PALETTEENTRY *e, IDirectDrawPalette **out);
+struct palette *pal_from(IDirectDrawPalette *p);
+void pal_to_dac(struct palette *p, const DDGAMMARAMP *ramp);
+
+/* clipper.c */
+HRESULT clip_create(DWORD flags, IDirectDrawClipper **out, int init);
+struct clipper *clip_from(IDirectDrawClipper *c);
+int clip_rects(struct clipper *c, const RECT *bound, RECT *out, int max);   /* screen coordinates */
+
+/* class factory (main.c) */
+HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **out);
+
+static inline int bytes_pp(int bits) { return (bits + 7) / 8; }
+#endif

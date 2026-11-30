@@ -18,16 +18,12 @@ RGBQUAD screen_pal[256];
 u32 screen_pal_gen = 1;
 int screen_ready;
 u8 font16[256 * 16], font8[256 * 8];
-static int mode_set, dac_vga = 1, vbe_num = -1;
+static int mode_set, vbe_num = -1;
+int dac_vga = 1;
 
-struct rm {
-    u32 edi, esi, ebp, res, ebx, edx, ecx, eax;
-    u16 flags, es, ds, fs, gs, ip, cs, sp, ss;
-} __attribute__((packed));
-
-static int (WINAPI *rm_int)(int, void *);
-static void *(WINAPI *xfer)(WORD *, DWORD *);
-static void *(WINAPI *map_phys)(DWORD, DWORD);
+int (WINAPI *rm_int)(int, void *);
+void *(WINAPI *xfer)(WORD *, DWORD *);
+void *(WINAPI *map_phys)(DWORD, DWORD);
 
 static const u8 static20[20][3] = {
     {0, 0, 0}, {128, 0, 0}, {0, 128, 0}, {128, 128, 0}, {0, 0, 128},
@@ -119,17 +115,23 @@ int screen_index(COLORREF c)
 
 static void dac_write(int first, int n)
 {
-    if (!mode_set)
+    if (!mode_set || dd_owned)
         return;
+    dac_load(first, n, &screen_pal[first]);
+}
+
+/* colours first..first+n-1 into the DAC */
+void dac_load(int first, int n, const RGBQUAD *pal)
+{
     if (!dac_vga) {
         /* VBE 4F09 for a RAMDAC that is not VGA compatible; a BIOS that
          * lacks it (QEMU's) gets the VGA ports */
         WORD seg;
         u8 *xb = xfer(&seg, NULL);
         for (int i = 0; i < n; i++) {
-            xb[i * 4] = screen_pal[first + i].rgbBlue >> 2;
-            xb[i * 4 + 1] = screen_pal[first + i].rgbGreen >> 2;
-            xb[i * 4 + 2] = screen_pal[first + i].rgbRed >> 2;
+            xb[i * 4] = pal[i].rgbBlue >> 2;
+            xb[i * 4 + 1] = pal[i].rgbGreen >> 2;
+            xb[i * 4 + 2] = pal[i].rgbRed >> 2;
             xb[i * 4 + 3] = 0;
         }
         struct rm r = { 0 };
@@ -141,10 +143,10 @@ static void dac_write(int first, int n)
     }
     {
         __asm__ volatile("outb %b0, %w1" :: "a"((u8)first), "d"(0x3C8));
-        for (int i = first; i < first + n; i++) {
-            __asm__ volatile("outb %b0, %w1" :: "a"((u8)(screen_pal[i].rgbRed >> 2)), "d"(0x3C9));
-            __asm__ volatile("outb %b0, %w1" :: "a"((u8)(screen_pal[i].rgbGreen >> 2)), "d"(0x3C9));
-            __asm__ volatile("outb %b0, %w1" :: "a"((u8)(screen_pal[i].rgbBlue >> 2)), "d"(0x3C9));
+        for (int i = 0; i < n; i++) {
+            __asm__ volatile("outb %b0, %w1" :: "a"((u8)(pal[i].rgbRed >> 2)), "d"(0x3C9));
+            __asm__ volatile("outb %b0, %w1" :: "a"((u8)(pal[i].rgbGreen >> 2)), "d"(0x3C9));
+            __asm__ volatile("outb %b0, %w1" :: "a"((u8)(pal[i].rgbBlue >> 2)), "d"(0x3C9));
         }
     }
 }
@@ -192,55 +194,27 @@ static void get_font(int bh, u8 *dst, int bytes)
 
 static int vbe_mode(int want_w, int want_h)
 {
-    WORD seg;
-    DWORD xsize;
-    u8 *xb = xfer(&seg, &xsize);
-    u16 xoff = (u16)((u32)xb - ((u32)seg << 4));
-    memset(xb, 0, 512);
-    memcpy(xb, "VBE2", 4);
-    struct rm r = { 0 };
-    r.eax = 0x4F00; r.es = seg; r.edi = xoff;
-    if (rm_int(0x10, &r) || (r.eax & 0xFFFF) != 0x004F || memcmp(xb, "VESA", 4))
-        return 0;
-    u16 ver = *(u16 *)(xb + 4);
-    u32 fp = *(u32 *)(xb + 14);
-    const u16 *list = (const u16 *)(((fp >> 16) << 4) + (fp & 0xFFFF));
-    u16 modes[128];
-    int nm = 0;
-    while (nm < 128 && list[nm] != 0xFFFF)
-        modes[nm] = list[nm], nm++;
-    int best = -1, bw = 0, bh = 0;
-    u32 bphys = 0, bpitch = 0;
-    for (int i = 0; i < nm; i++) {
-        memset(xb, 0, 256);
-        struct rm q = { 0 };
-        q.eax = 0x4F01; q.ecx = modes[i]; q.es = seg; q.edi = xoff;
-        if (rm_int(0x10, &q) || (q.eax & 0xFFFF) != 0x004F)
-            continue;
-        u16 attr = *(u16 *)xb;
-        int w = *(u16 *)(xb + 18), h = *(u16 *)(xb + 20), bpp = xb[25], model = xb[27];
-        u32 phys = *(u32 *)(xb + 40);
-        u32 pitch = ver >= 0x300 && *(u16 *)(xb + 50) ? *(u16 *)(xb + 50) : *(u16 *)(xb + 16);
-        if ((attr & 0x99) != 0x99 || bpp != 8 || model != 4 || !phys)
-            continue;                       /* supported, colour, graphics, LFB */
-        if (w == want_w && h == want_h) {
-            best = modes[i]; bw = w; bh = h; bphys = phys; bpitch = pitch;
-            dac_vga = !(attr & 0x20);
+    const struct w98rw_mode *m = NULL;
+    vbe_scan();
+    for (int i = 0; i < vbe_nmodes; i++)
+        if (vbe_modes[i].bpp == 8 && vbe_modes[i].num != 0x13 &&
+            vbe_modes[i].w == want_w && vbe_modes[i].h == want_h) {
+            m = &vbe_modes[i];
             break;
         }
-    }
-    if (best < 0)
+    if (!m)
         return 0;
-    u8 *fb = map_phys(bphys, bpitch * (u32)bh);
+    u8 *fb = vbe_map(m);
     if (!fb)
         return 0;
     struct rm s = { 0 };
-    s.eax = 0x4F02; s.ebx = (u32)best | 0x4000;
+    s.eax = 0x4F02; s.ebx = (u32)m->num | 0x4000;
     if (rm_int(0x10, &s) || (s.eax & 0xFFFF) != 0x004F)
         return 0;
-    screen.w = bw; screen.h = bh; screen.pitch = (int)bpitch; screen.bits = fb;
-    vbe_num = best;
-    dbgout("gdi: VBE %x.%x mode %x %dx%dx8, frame buffer %x\n", ver >> 8, ver & 0xFF, best, bw, bh, bphys);
+    screen.w = m->w; screen.h = m->h; screen.pitch = (int)m->pitch; screen.bits = fb;
+    vbe_num = m->num;
+    dac_vga = !(m->flags & W98RW_MODE_NOVGA);
+    dbgout("gdi: VBE %x.%x mode %x %dx%dx8, frame buffer %x\n", vbe_ver >> 8, vbe_ver & 0xFF, m->num, m->w, m->h, vbe_phys(m));
     return 1;
 }
 
@@ -311,7 +285,7 @@ void disp_exit(void)
 static void cursor_forget(void);
 EXPORT void WINAPI W98RW_GdiRestoreMode(void)
 {
-    if (!mode_set)
+    if (!mode_set || dd_owned)
         return;
     struct rm r = { 0 };
     if (vbe_num >= 0) {
