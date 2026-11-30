@@ -184,12 +184,103 @@ start:
 .cb2_ok:
         mov     si, msg_nested
         call    print
+        call    rtc_test
+        jnc     .rtc_ok
+        mov     al, 12
+        mov     si, msg_f12
+        jmp     fail
+.rtc_ok:
+        mov     si, msg_rtc
+        call    print
         mov     si, msg_pass
         call    print
         xor     al, al
         jmp     finish
 
 int66:  mov     ax, 0BADh
+        iret
+
+; TESTVXD owns IRQ 8. Let the RTC interrupt at 1024 Hz until our INT 70h
+; handler has run 16 times (or 2 seconds pass), then check that TESTVXD saw
+; as many hardware interrupts, virtual ones and EOIs. CF = 1 on failure.
+rtc_test:
+        mov     ax, 7
+        call    far [api]
+        jc      .ret
+        push    es
+        xor     ax, ax
+        mov     es, ax
+        cli
+        mov     eax, [es:70h * 4]
+        mov     [old70], eax
+        mov     word [es:70h * 4], int70
+        mov     [es:70h * 4 + 2], cs
+        in      al, 0A1h
+        mov     [old_a1], al
+        and     al, 0FEh
+        out     0A1h, al
+        in      al, 21h
+        mov     [old_21], al
+        and     al, 0FBh
+        out     21h, al
+        mov     al, 0Bh                 ; periodic interrupt on
+        out     70h, al
+        in      al, 71h
+        mov     [old_rtcb], al
+        or      al, 40h
+        mov     ah, al
+        mov     al, 0Bh
+        out     70h, al
+        mov     al, ah
+        out     71h, al
+        sti
+        mov     ebx, [es:46Ch]
+.wait:  cmp     word [ticks70], 16
+        jae     .done
+        mov     eax, [es:46Ch]
+        sub     eax, ebx
+        cmp     eax, 36
+        jb      .wait
+.done:  cli
+        mov     al, 0Bh
+        out     70h, al
+        mov     al, [old_rtcb]
+        out     71h, al
+        mov     al, 0Ch
+        out     70h, al
+        in      al, 71h
+        mov     al, [old_a1]
+        out     0A1h, al
+        mov     al, [old_21]
+        out     21h, al
+        mov     eax, [old70]
+        mov     [es:70h * 4], eax
+        sti
+        pop     es
+        mov     ax, 8
+        call    far [api]
+        jc      .ret
+        cmp     word [ticks70], 16
+        jb      .bad
+        mov     ax, 6
+        call    far [api]
+        cmp     bx, 16
+        jb      .bad
+        cmp     cx, [ticks70]
+        jb      .bad
+        cmp     dx, [ticks70]
+        jb      .bad
+        clc
+        ret
+.bad:   stc
+.ret:   ret
+
+int70:  inc     word [cs:ticks70]
+        push    ax
+        mov     al, 20h
+        out     0A0h, al
+        out     20h, al
+        pop     ax
         iret
 
 ; AX printed in decimal
@@ -227,6 +318,8 @@ msg_f8     db 'VXDTEST: FAIL 8: High_Linear read', 13, 10, 0
 msg_f9     db 'VXDTEST: FAIL 9: control block area', 13, 10, 0
 msg_f10    db 'VXDTEST: FAIL 10: nested execution or DOS call from the VxD', 13, 10, 0
 msg_f11    db 'VXDTEST: FAIL 11: V86 callback', 13, 10, 0
+msg_f12    db 'VXDTEST: FAIL 12: IRQ 8 through VPICD', 13, 10, 0
+msg_rtc    db 'VXDTEST: IRQ 8 reaches the VM through VPICD', 13, 10, 0
 msg_nested db 'VXDTEST: nested V86 execution, DOS from a VxD and V86 callbacks work', 13, 10, 0
 
 sumdata    db 1, 2, 3, 250, 100, 7, 8, 9
@@ -237,6 +330,11 @@ align 2
 api        dd 0
 cb         dd 0
 old66      dd 0
+old70      dd 0
+ticks70    dw 0
+old_a1     db 0
+old_21     db 0
+old_rtcb   db 0
 created    dw 0
 destroyed  dw 0
 numbuf     times 8 db 0

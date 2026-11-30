@@ -66,6 +66,7 @@ u32 mm_unmap(uptr lin);                     /* returns the frame, or 0 */
 /* mm.c: kernel mappings for VxDs */
 void mm_map_pt(uptr lin, u32 pt);           /* a 4 MiB alias of a page table (0: unmap) */
 u32 mm_map_device(u32 phys, u32 len);       /* memory-mapped I/O; 0 if no room */
+u32 mm_lin2phys(uptr lin);                  /* 0xFFFFFFFF if not mapped */
 
 /* heap.c */
 void *heap_alloc(u32 n, int zero);
@@ -83,6 +84,7 @@ struct le_image {
     u32 ddb;                                /* linear address of the DDB */
 };
 int le_load(const u8 *file, u32 len, const char *name, struct le_image *img);
+void le_unload(struct le_image *img);         /* frees the objects */
 
 /* vmm.c: VMM services for VxDs */
 extern int vmm_active;
@@ -120,6 +122,8 @@ struct vm {
     u8 blocked_fn;
     u8 vbase[2], icw1[2], step[2], vimr;    /* vpic.c */
     u8 tick_pending, kbd_pending, kbd_isr;
+    u16 virr, visr, vmask;                  /* vpicd.c: IRQs VxDs virtualize */
+    u32 iret_ret[16];                       /* where an IRET_Proc IRET goes */
     u8 kq[16], kq_r, kq_n, klast;           /* keyboard bytes (vkd) */
     u8 crtc_idx, vflip, crtc[32];           /* CRTC while not focused */
     struct pit pit;
@@ -173,6 +177,13 @@ void io_trap(u16 port, int trap);
 /* vpic.c */
 void vpic_init(void);
 u8 vpic_vector(u32 irq);
+/* vpicd.c: VPICD services for VxDs */
+int vpicd_hw_int(u32 irq);                  /* 1 if a VxD owns the IRQ */
+void vpicd_deliver(struct regs *r);         /* virtual requests of vm_cur */
+int vpicd_eoi(u32 port, u8 v);              /* 1 if the VM's EOI was virtual */
+u8 vpicd_mask_read(u32 n, u8 hw);           /* VM reads a PIC mask register */
+u8 vpicd_mask_write(u32 n, u8 v);           /* VM writes it; returns what goes to the PIC */
+void vpicd_vm_created(struct vm *v, const struct vm *parent);
 
 /* xms.c */
 void xms_init(void);

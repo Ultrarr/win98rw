@@ -10,6 +10,7 @@ TESTVXD_ID      equ 7A57h
 ; VMM service numbers (Windows 98 VMM.VXD)
 Get_VMM_Version         equ 00h
 Get_Cur_VM_Handle       equ 01h
+Get_Sys_VM_Handle       equ 03h
 Test_Sys_VM_Handle      equ 04h
 Hook_V86_Int_Chain      equ 41h
 _HeapAllocate           equ 4Fh
@@ -35,6 +36,19 @@ List_Remove_First       equ 0A5h
 _CreateMutex            equ 101h
 _EnterMutex             equ 12Eh
 _LeaveMutex             equ 12Fh
+
+; VPICD (device 3) and VDMAD (device 4) services
+VPICD_ID                equ 3
+VPICD_Get_Version       equ 00h
+VPICD_Virtualize_IRQ    equ 01h
+VPICD_Set_Int_Request   equ 02h
+VPICD_Clear_Int_Request equ 03h
+VPICD_Phys_EOI          equ 04h
+VPICD_Convert_IRQ_To_Int equ 0Dh
+VPICD_Force_Default_Behavior equ 11h
+VDMAD_ID                equ 4
+VDMAD_Get_Version       equ 00h
+VDMAD_Lock_DMA_Region   equ 09h
 
 %macro VMMCall 1
         int     20h
@@ -274,6 +288,8 @@ init_complete:
         add     esp, 8
         VMMCall _LeaveMutex
         add     esp, 4
+        call    pic_dma_init
+        jc      fail
         mov     esi, msg_ready
         VMMCall Out_Debug_String
         or      byte [stages], 4
@@ -298,6 +314,81 @@ destroy_vm:
         ret
 
 fail:   stc
+        ret
+
+; VPICD: virtualize IRQ 8 (the RTC); VXDTEST makes it tick. VDMAD: the
+; physical address of a heap block.
+pic_dma_init:
+        VxDCall VPICD_ID, VPICD_Get_Version
+        cmp     ecx, 15
+        jne     .bad
+        mov     eax, 8
+        VMMCall Get_Cur_VM_Handle
+        VxDCall VPICD_ID, VPICD_Convert_IRQ_To_Int
+        cmp     eax, 70h
+        jne     .bad
+        VxDCall VDMAD_ID, VDMAD_Get_Version
+        jc      .bad
+        push    dword 0
+        push    dword 64
+        VMMCall _HeapAllocate
+        add     esp, 8
+        test    eax, eax
+        jz      .bad
+        mov     esi, eax
+        mov     ecx, 64
+        xor     edx, edx
+        VxDCall VDMAD_ID, VDMAD_Lock_DMA_Region
+        jc      .bad
+        add     edx, 0C0000000h         ; our heap is the kernel's view of memory
+        cmp     edx, esi
+        jne     .bad
+        clc
+        ret
+.bad:   stc
+        ret
+
+; V86 API AX=7: take IRQ 8 (a second Virtualize_IRQ must be refused);
+; AX=8: give it back. CF = 1 on failure.
+irq8_take:
+        mov     edi, irq8_desc
+        VxDCall VPICD_ID, VPICD_Virtualize_IRQ
+        jc      .bad
+        mov     [irq8], eax
+        mov     edi, irq8_desc
+        VxDCall VPICD_ID, VPICD_Virtualize_IRQ
+        jnc     .bad
+        clc
+        ret
+.bad:   stc
+        ret
+irq8_give:
+        mov     eax, [irq8]
+        VxDCall VPICD_ID, VPICD_Force_Default_Behavior
+        ret
+
+; IRQ 8: EAX = IRQ handle, EBX = current VM. The RTC belongs to the system
+; VM (VXDTEST runs there), whichever VM it interrupted.
+irq8_hw:
+        inc     dword [hw_ints]
+        push    eax
+        mov     al, 0Ch                 ; read RTC register C: ends its request
+        out     70h, al
+        in      al, 71h
+        pop     eax
+        VxDCall VPICD_ID, VPICD_Phys_EOI
+        push    ebx
+        VMMCall Get_Sys_VM_Handle
+        VxDCall VPICD_ID, VPICD_Set_Int_Request
+        pop     ebx
+        clc
+        ret
+irq8_virt:
+        inc     dword [virt_ints]
+        ret
+irq8_eoi:
+        inc     dword [eois]
+        VxDCall VPICD_ID, VPICD_Clear_Int_Request
         ret
 
 call_self:
@@ -332,6 +423,8 @@ io_hook:
 ; V86 API (INT 2Fh AX=1684h, BX=7A57h): EBX = VM, EBP = client registers.
 ;   AX=0: AX=5739h, BX=init stages seen (bits 0-3), CX=VMM version,
 ;         DX=VM id, SI=VMs created, DI=VMs destroyed
+;   AX=6: BX/CX/DX = IRQ 8 hardware interrupts / virtual ones / virtual EOIs
+;   AX=7: virtualize IRQ 8 (VPICD); AX=8: give it back
 ;   AX=1: AX=sum of the CX bytes at DS:SI (read through High_Linear)
 ;   AX=2: store BX in this VM's control block area; AX=3: AX=that value
 ;   AX=4: BX=first 2 bytes of VXDTEST.COM (read with Exec_VxD_Int), CX=INT 12h
@@ -352,6 +445,12 @@ v86_api:
         je      .nested
         cmp     eax, 5
         je      .cb
+        cmp     eax, 6
+        je      .irq
+        cmp     eax, 7
+        je      .take
+        cmp     eax, 8
+        je      .give
         or      dword [ebp + Client_EFlags], 1
         ret
 .state: mov     word [ebp + Client_EAX], 5739h
@@ -395,6 +494,19 @@ v86_api:
         movzx   ax, byte [dos_major]
         mov     [ebp + Client_EDX], ax
         ret
+.irq:   mov     eax, [hw_ints]
+        mov     [ebp + Client_EBX], ax
+        mov     eax, [virt_ints]
+        mov     [ebp + Client_ECX], ax
+        mov     eax, [eois]
+        mov     [ebp + Client_EDX], ax
+        ret
+.take:  call    irq8_take
+        jmp     .cf
+.give:  call    irq8_give
+.cf:    jnc     .cfok
+        or      dword [ebp + Client_EFlags], 1
+.cfok:  ret
 .cb:    mov     eax, [callback]
         mov     [ebp + Client_ECX], ax
         shr     eax, 16
@@ -405,6 +517,9 @@ v86_api:
 msg_ready  db 'TESTVXD: init complete, dynalinks ok', 13, 10, 0
 key        db 'TestKey', 0
 file_name  db 'A:\VXDTEST.COM', 0
+            align 4
+irq8_desc  dw 8, 0                      ; VPICD_IRQ_Descriptor
+           dd irq8_hw, irq8_virt, irq8_eoi, 0, 0, 500, 0
 
         section .bss
 vmm_version resd 1
@@ -415,6 +530,10 @@ io_value    resd 1
 conv_kb     resd 1
 handle      resd 1
 callback    resd 1
+irq8        resd 1
+hw_ints     resd 1
+virt_ints   resd 1
+eois        resd 1
 file_bytes  resw 1
 dos_major   resb 1
 stages      resb 1

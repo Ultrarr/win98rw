@@ -36,7 +36,9 @@ drivers and games can be used as compatibility tests early.
 - [x] Calls from V86 code into the kernel (ARPL stubs in the resident loader)
 - [x] Virtual PIC: DOS may move the IRQ vector base; the real PIC stays put
 - [x] XMS 3.0 driver in the kernel (EMB alloc/move/lock, HMA, virtual A20)
-- [x] Virtual timer (VTD) and DMA (VDMAD)
+- [x] Virtual timer (VTD) and DMA (VDMAD); every VM's timer runs in real
+      time (a VM that is not running collects its ticks), and each VM's BIOS
+      tick count is its own
 - [x] Several VMs, scheduler, DOS boxes (`NEWVM`, Ctrl+Alt+F1..F8)
 - [x] DPMI 0.9 host for DOS extenders (single client; an Open Watcom DOS/4GW program runs)
 - [ ] VCPI, several DPMI clients, DPMI in VMs other than VM 1 (needs IOPL 0
@@ -65,8 +67,15 @@ drivers and games can be used as compatibility tests early.
       install on its own. With the 71 VxDs of the reference image: 48 run,
       13 need other VxDs, 9 crash (CONFIGMG, IFSMGR, NTKERN, VCACHE, VPICD,
       VMCPD, VMOUSE, QEMMFIX, VRTWD)
-- [ ] VPICD and VDMAD services on top of our own vpic.c/vdmad.c, so real
-      drivers (Sound Blaster) can use them; then VxD sets loaded together
+- [x] VPICD (device 3) and VDMAD (device 4) built into the kernel, on top
+      of vpic.c/vdmad.c: Virtualize_IRQ with Hw_Int/Virt_Int/EOI/Mask_Change/
+      IRET procs, Set/Clear_Int_Request, Phys_EOI, auto and forced masking,
+      virtual EOIs from the VM; Virtualize_Channel with a callback on mask
+      changes, virtual and physical state, Lock_DMA_Region, a 64 KiB buffer
+      below 16 MiB. The Windows 98 VPICD.VXD/VDMAD.VXD are not loaded.
+      Tested with IRQ 8 (RTC) in VXDTEST.
+- [ ] Real drivers on top of them (Sound Blaster first); VxD sets loaded
+      together
 - [ ] Profile (SYSTEM.INI), events, semaphores, timeouts, real-mode init,
       a larger global V86 data pool (NDIS2SUP and RMM want 4-8 KiB)
 - [ ] Selectors as in 9x (flat code 28h, flat data 30h) if VxDs depend on them

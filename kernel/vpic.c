@@ -19,6 +19,8 @@ static u32 pic_in(u16 port, int size)
 {
     (void)size;
     u8 v = inb(port);
+    if (port & 1)
+        v = vpicd_mask_read(port >= 0xA0, v);
     if (port == 0x21)
         v = (u8)((v & ~3u) | vm_cur->vimr);
     return v;
@@ -35,6 +37,8 @@ static void pic_out(u16 port, u32 val, int size)
             vm->icw1[n] = v;
             vm->step[n] = 2;
         } else if (!(v & 0x18) && (v & 0x20)) {
+            if (vpicd_eoi(port, v))
+                return;             /* it ended an IRQ that a VxD owns */
             vm->kbd_isr = 0;        /* an EOI ends a virtual keyboard IRQ too */
         }
         outb(port, v);
@@ -57,7 +61,8 @@ static void pic_out(u16 port, u32 val, int size)
         vm->step[n] = 0;
         return;
     }
-    if (!n) {                       /* OCW1: interrupt mask */
+    v = vpicd_mask_write(n, v);     /* OCW1: interrupt mask */
+    if (!n) {
         vm->vimr = v & 3;
         v &= ~3u;
     }
@@ -70,6 +75,7 @@ void vpic_init(void)
     for (u32 i = 0; i < 4; i++)
         v86_port_hook(ports[i], pic_in, pic_out);
     u8 m = inb(0x21);
+    vm_cur->vmask = (u16)(m | inb(0xA1) << 8);
     vm_cur->vimr = m & 3;
     outb(0x21, m & ~3u);
 }

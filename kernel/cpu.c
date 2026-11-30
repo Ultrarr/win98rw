@@ -113,6 +113,8 @@ static void dispatch(struct regs *r)
     }
     if (r->vec >= IRQ_BASE && r->vec < IRQ_BASE + 16) {
         u32 irq = r->vec - IRQ_BASE;
+        if (irq > 2 && vpicd_hw_int(irq))
+            return;                 /* a VxD owns it */
         if ((from_v86 || from_client) && irq <= 1) {
             v86_stats_irq++;
             if (irq == 0)

@@ -236,3 +236,16 @@ int mm_selftest(void)
             wrap ? "ok" : "bad", a, b);
     return ok;
 }
+
+/* Physical address behind a linear one in the current address space, or
+ * 0xFFFFFFFF if it is not mapped. */
+u32 mm_lin2phys(uptr lin)
+{
+    u32 pde = pd[lin >> 22];
+    if (!(pde & 1))
+        return 0xFFFFFFFFu;
+    if (pde & 0x80)
+        return (pde & 0xFFC00000u) | (lin & 0x3FFFFFu);
+    u32 pte = ((u32 *)P2V(pde & ~0xFFFu))[(lin >> 12) & 1023];
+    return (pte & 1) ? (pte & ~0xFFFu) | (lin & 0xFFF) : 0xFFFFFFFFu;
+}
