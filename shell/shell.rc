@@ -1,0 +1,43 @@
+// SHELL.EXE's strings in English and in Russian; KERNEL32 picks the
+// user's language (HKCU\Control Panel\International "Locale"). UTF-8 source.
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma code_page(65001)
+#include "shellres.h"
+
+LANGUAGE 0x09, 0x01
+STRINGTABLE
+BEGIN
+    IDS_START,          "Start"
+    IDS_RUN_TITLE,      "Run"
+    IDS_RUN_PROMPT,     "Type the name of a program:"
+    IDS_OK,             "OK"
+    IDS_CANCEL,         "Cancel"
+    IDS_EXIT_TITLE,     "Shut Down"
+    IDS_EXIT_QUESTION,  "Exit to DOS?"
+    IDS_EMPTY,          "(Empty)"
+    IDS_CANNOT_RUN,     "Cannot run %s"
+    IDS_ERROR_TITLE,    "Shell"
+    IDS_PROGRAMS,       "Programs"
+    IDS_MS_DOS_PROMPT,  "MS-DOS Prompt"
+    IDS_RUN_ITEM,       "Run..."
+    IDS_SHUT_DOWN_ITEM, "Shut Down..."
+END
+
+LANGUAGE 0x19, 0x01
+STRINGTABLE
+BEGIN
+    IDS_START,          "Пуск"
+    IDS_RUN_TITLE,      "Запуск программы"
+    IDS_RUN_PROMPT,     "Введите имя программы:"
+    IDS_OK,             "ОК"
+    IDS_CANCEL,         "Отмена"
+    IDS_EXIT_TITLE,     "Завершение работы"
+    IDS_EXIT_QUESTION,  "Выйти в DOS?"
+    IDS_EMPTY,          "(Пусто)"
+    IDS_CANNOT_RUN,     "Не удается запустить %s"
+    IDS_ERROR_TITLE,    "Оболочка"
+    IDS_PROGRAMS,       "Программы"
+    IDS_MS_DOS_PROMPT,  "Сеанс MS-DOS"
+    IDS_RUN_ITEM,       "Выполнить..."
+    IDS_SHUT_DOWN_ITEM, "Завершение работы..."
+END

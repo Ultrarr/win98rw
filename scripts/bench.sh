@@ -14,7 +14,9 @@
 #
 # QEMU=path picks the emulator, PROFILES="486 pentium3" limits the profiles,
 # BENCH_OUT=dir the output folder (default build/bench), BENCH_PREV=file
-# the results to compare with, BENCH_STRICT=1 fails on a regression.
+# the results to compare with, BENCH_STRICT=1 fails on a regression (a
+# probe that hangs or does not finish counts as one), BENCH_TIMEOUT the
+# seconds a profile may take (default 360).
 # Output: BENCH_OUT/{PROFILE.log,results.json,report.md}.
 set -uo pipefail
 qemu=${QEMU:-qemu-system-i386}
@@ -40,8 +42,9 @@ for p in "486 486,tsc=on 20 5" "pentium pentium,mmx=on 32 3" "pentium3 pentium3 
     pid=$!
     # the probe ends with "PROBE done"; the shell keeps running, so stop QEMU
     until grep -q 'PROBE done' "$log" 2>/dev/null; do
-        if ! kill -0 $pid 2>/dev/null || (( $(date +%s) - start > ${BENCH_TIMEOUT:-600} )); then
-            echo "FAIL $name: no PROBE done"; fail=1; break
+        if ! kill -0 $pid 2>/dev/null || (( $(date +%s) - start > ${BENCH_TIMEOUT:-360} )); then
+            # reported as a regression by bench.py (fails only with BENCH_STRICT)
+            echo "FAIL $name: no PROBE done"; break
         fi
         sleep 1
     done

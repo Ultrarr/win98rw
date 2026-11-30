@@ -8,12 +8,13 @@
  * shared arena above it, so their code and data are the same for every
  * process; what one process owns is in its struct proc.
  *
- * Scheduling is cooperative, one thread per process: a process gives the
- * CPU away when it waits (GetMessage, WaitForSingleObject, Sleep) through
- * k32_yield, round robin. The switch runs on a small stack in KERNEL32's
- * image, since the processes' own stacks are private.
+ * Each thread is a thread of the DPMI host (thread.c). Between processes
+ * scheduling is cooperative: a thread gives the CPU away when it waits
+ * (GetMessage, WaitForSingleObject, Sleep) through k32_yield, round robin
+ * over all threads; the host's timer moves only between the threads of
+ * the running process.
  *
- * A new process first runs child_boot on the kstack in its struct proc:
+ * A new process's first thread runs child_boot on the kstack in its struct proc:
  * that maps a loader stack at the top of its address space, loads the
  * program there (its image base is still free) and starts it as
  * k32_run_exe does for the first one. A process that ends switches away;
@@ -22,45 +23,36 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
 
-struct proc procs[MAX_PROCS], *cur = &procs[0];
+struct proc procs[MAX_PROCS];
 static u32 gen;
 
 /* the DPMI host's vendor entry point (INT 2Fh AX=168Ah "W98RW") */
 struct { u32 off; u16 sel; } __attribute__((packed)) k32_vendor;
 static int have_vendor;
-u32 k32_sw_stack[128];              /* k32_switch runs here */
 
 #define LOADER_STACK 0xAFFE0000u    /* 64 KiB at the top of a new process */
 
-/* k32_switch(&save_esp, esp, as): saves the callee-saved registers and ESP,
- * switches to address space as on the shared stack, then goes on at esp
- * (a stack saved the same way). */
-__asm__(
-    ".globl _k32_switch\n"
-    "_k32_switch:\n"
-    "  pushl %ebp\n  pushl %ebx\n  pushl %esi\n  pushl %edi\n"
-    "  movl 20(%esp), %eax\n"
-    "  movl 24(%esp), %ecx\n"
-    "  movl 28(%esp), %ebx\n"
-    "  movl %esp, (%eax)\n"
-    "  leal _k32_sw_stack+508, %esp\n"
-    "  pushl %ecx\n"
-    "  movl $0x301, %eax\n"
-    "  lcall *_k32_vendor\n"
-    "  popl %ecx\n"
-    "  movl %ecx, %esp\n"
-    "  popl %edi\n  popl %esi\n  popl %ebx\n  popl %ebp\n"
-    "  ret\n");
+int k32_have_vendor(void) { return have_vendor; }
+
+/* A vendor call; it may switch threads (the far call's return address is
+ * on this thread's stack, which goes with it) */
+u32 k32_vcall(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, u32 *esi, u32 *edi)
+{
+    u32 eax = fn, b = ebx ? *ebx : 0, c = ecx ? *ecx : 0, d = edx ? *edx : 0;
+    u32 si = esi ? *esi : 0, di = edi ? *edi : 0;
+    __asm__ volatile("lcall *%[ep]" : "+a"(eax), "+b"(b), "+c"(c), "+d"(d), "+S"(si), "+D"(di)
+                     : [ep] "m"(k32_vendor) : "memory", "cc");
+    if (ebx) *ebx = b;
+    if (ecx) *ecx = c;
+    if (edx) *edx = d;
+    if (esi) *esi = si;
+    if (edi) *edi = di;
+    return eax;
+}
 
 static u32 vcall(u32 fn, u32 *ebx, u32 *esi)
 {
-    u32 eax = fn, b = *ebx, s = 0;
-    __asm__ volatile("lcall *%[ep]" : "+a"(eax), "+b"(b), "+S"(s)
-                     : [ep] "m"(k32_vendor) : "memory", "cc", "ecx", "edx", "edi");
-    *ebx = b;
-    if (esi)
-        *esi = s;
-    return eax;
+    return k32_vcall(fn, ebx, NULL, NULL, esi, NULL);
 }
 
 /* the kernel's registry (kernel/regapi.c), as ADVAPI32 calls it: fn with
@@ -73,12 +65,20 @@ u32 k32_kcall(u32 fn, const u32 *args)
     return vcall(fn, &b, NULL);
 }
 
+static void set_fs(u16 fs)
+{
+    __asm__ volatile("mov %0, %%fs" :: "r"((u32)fs));
+}
+
+/* the first process and its thread: FS gets its TEB before anything
+ * else, since cur and last_error are found through it */
 void proc_init(void)
 {
-    cur = &procs[0];
     procs[0].state = P_RUN;
     procs[0].pid = boot.psp;
     procs[0].refs = 1;              /* never freed */
+    struct thread *t = thread_new(&procs[0]);
+    set_fs(t->fs);
     u32 eax = 0x168A, edi = 0;
     u16 es = 0;
     __asm__ volatile("push %%es\n\t"
@@ -92,10 +92,11 @@ void proc_init(void)
         return;
     k32_vendor.sel = es;
     k32_vendor.off = edi;
-    u32 as = 0;
-    if (vcall(0x303, &as, NULL) == 0) {
+    u32 as = 0, kid = 0;
+    if (vcall(0x303, &as, NULL) == 0 && vcall(0x313, &kid, NULL) == 0) {
         procs[0].as = as;
         procs[0].as_live = 1;
+        t->kid = kid;
         have_vendor = 1;
     }
 }
@@ -188,13 +189,8 @@ void *shared_alloc(u32 size, u32 *handle)
     return (void *)b;
 }
 
-static void set_fs(u16 fs)
-{
-    __asm__ volatile("mov %0, %%fs" :: "r"((u32)fs));
-}
-
 /* address spaces of processes that have ended (not the running one) */
-static void reap(void)
+void proc_reap(void)
 {
     for (u32 i = 1; i < MAX_PROCS; i++) {
         struct proc *p = &procs[i];
@@ -208,16 +204,7 @@ static void reap(void)
         if (!p->refs)
             p->state = P_FREE;
     }
-}
-
-static void switch_to(struct proc *n)
-{
-    struct proc *me = cur;
-    cur = n;
-    k32_switch(&me->esp, n->esp, n->as);
-    /* back: someone switched to us and set cur */
-    set_fs(cur->fs);
-    reap();
+    thread_reap();
 }
 
 static void idle(void)
@@ -225,7 +212,7 @@ static void idle(void)
     __asm__ volatile("int $0x2f" :: "a"(0x1680) : "memory", "cc");
 }
 
-/* USER32's W98RW_UserTakeSent: messages other processes sent to this one */
+/* USER32's W98RW_UserTakeSent: messages other threads sent to this one */
 static void take_sent(void)
 {
     static void (WINAPI *fn)(void);
@@ -239,25 +226,21 @@ static void take_sent(void)
     fn();
 }
 
-/* Gives the CPU to the next process that runs; once per round (and when
- * no other process runs) the CPU rests until the next interrupt. Then
- * the messages sent to this process meanwhile are taken. */
+/* Gives the CPU to the next thread that runs; once per round (and when
+ * no other runs) the CPU rests until the next interrupt. Then the
+ * messages sent to this thread meanwhile are taken. */
 void k32_yield(void)
 {
-    u32 i = (u32)(cur - procs);
-    for (u32 k = 1; k <= MAX_PROCS; k++) {
-        u32 j = (i + k) % MAX_PROCS;
-        if (procs[j].state != P_RUN)
-            continue;
-        if (j <= i)
-            idle();
-        if (j != i)
-            switch_to(&procs[j]);
-        take_sent();
+    if (!have_vendor) {
+        idle();
         run_hooks();
         return;
     }
-    idle();
+    u32 b = 0;
+    if (vcall(0x312, &b, NULL))
+        idle();
+    proc_reap();
+    take_sent();
     run_hooks();
 }
 
@@ -282,7 +265,7 @@ static u32 child_main(void)
 /* a new process starts here, in its own address space, on its kstack */
 static void child_boot(void)
 {
-    reap();
+    proc_reap();
     u32 h, st = dpmi_alloc(LOADER_STACK, 0x10000, &h);
     if (!st)
         proc_exit(252);
@@ -305,6 +288,7 @@ struct proc *proc_spawn(const char *path, const char *cmd)
         SETERR(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
+    struct proc *me = cur;
     memset(p, 0, sizeof *p);
     p->state = P_RUN;
     p->as = as;
@@ -312,19 +296,32 @@ struct proc *proc_spawn(const char *path, const char *cmd)
     p->pid = 0x10000 | (++gen & 0xFFF) << 4 | (u32)(p - procs);
     p->exit_code = STILL_ACTIVE;
     for (u32 i = 0; i < 3; i++)
-        p->std_h[i] = cur->std_h[i];    /* inherited: the same handles */
-    p->env = cur->env;
+        p->std_h[i] = me->std_h[i];     /* inherited: the same handles */
+    p->env = me->env;
     strcpy_(p->path, path);
     u32 n = strlen(cmd);
     if (n >= sizeof p->cmdline)
         n = sizeof p->cmdline - 1;
     memcpy(p->cmdline, cmd, n);
     p->cmdline[n] = 0;
+    struct thread *t = thread_new(p);
+    if (!t) {
+        vcall(0x302, &as, NULL);
+        p->state = P_FREE;
+        SETERR(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
     u32 *sp = p->kstack + sizeof p->kstack / 4;
     *--sp = 0;                          /* child_boot's return address */
-    *--sp = (u32)child_boot;
-    *--sp = 0; *--sp = 0; *--sp = 0; *--sp = 0;   /* ebp ebx esi edi */
-    p->esp = (u32)sp;
+    u32 eip = (u32)child_boot, esp = (u32)sp, edx = as, esi = t->fs, edi = 0;
+    if (k32_vcall(0x310, &eip, &esp, &edx, &esi, &edi)) {
+        t->state = T_FREE;
+        vcall(0x302, &as, NULL);
+        p->state = P_FREE;
+        SETERR(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    t->kid = eip;
     dbg("k32: process %x for %s, address space %u\n", p->pid, path, as);
     return p;
 }
@@ -347,29 +344,24 @@ static void proc_end(struct proc *p, u32 code)
     }
     pe_release_shared(p);
     api_proc_end(p);
-    if (p->fs)
-        __asm__ volatile("int $0x31" :: "a"(1), "b"((u32)p->fs) : "memory", "cc");
-    p->fs = 0;
     p->exit_code = code;
     p->state = P_DONE;
     dbg("k32: process %x ends with %u\n", p->pid, code);
 }
 
-/* The running process (not the first) ends: another one goes on. */
+/* The running process (not the first) ends with all its threads */
 void proc_exit(u32 code)
 {
     struct proc *me = cur;
     if (me == procs)
         k32_exit_to_dos(code & 0xFF);
-    set_fs(0);
+    thread_kill_others(me, code);
     proc_end(me, code);
-    u32 i = (u32)(me - procs);
-    for (u32 k = 1; k < MAX_PROCS; k++) {
-        struct proc *n = &procs[(i + k) % MAX_PROCS];
-        if (n->state == P_RUN)
-            switch_to(n);
-    }
-    k32_exit_to_dos(code & 0xFF);       /* cannot happen: the first one runs */
+    struct thread *t = k32_self();
+    t->exit_code = code;
+    t->state = T_DONE;
+    vcall(0x311, &code, NULL);          /* does not return */
+    k32_exit_to_dos(code & 0xFF);
 }
 
 /* TerminateProcess on another process: it never runs again */
@@ -379,8 +371,9 @@ void proc_kill(struct proc *p, u32 code)
         proc_exit(code);
     if (p->state != P_RUN || p == procs)
         return;
+    thread_kill_others(p, code);
     proc_end(p, code);
-    reap();
+    proc_reap();
 }
 
 void proc_release(struct proc *p)

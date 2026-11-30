@@ -1,0 +1,796 @@
+/* KERNEL32.DLL for win98rw: threads and synchronisation.
+ *
+ * Every Win32 thread is a thread of the DPMI host (kernel/dpmi.c, vendor
+ * API 310h-316h) with its own registers, FPU state and TEB (FS). The host
+ * switches between the threads of the running process on the timer while
+ * they run program code; KERNEL32 and the other system DLLs in the shared
+ * arena are never interrupted, so the tables here need no locks. A thread
+ * that waits goes round all threads with k32_yield (proc.c).
+ *
+ * Events, mutexes and semaphores are objects in KERNEL32's (shared) image,
+ * so a named one is found from every process. Waits poll their objects
+ * between turns of the other threads.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "k32.h"
+
+struct thread threads[MAX_THREADS];
+static u32 tgen;
+static u8 zero_peb[0x200];              /* NT programs may look at fs:[30h] */
+
+#define PSEUDO_THREAD ((HANDLE)0x7FFFFFFE)
+
+static void sel_free(u16 sel)
+{
+    __asm__ volatile("int $0x31" :: "a"(1), "b"((u32)sel) : "memory", "cc");
+}
+
+struct thread *thread_new(struct proc *p)
+{
+    struct thread *t = NULL;
+    for (u32 i = 0; i < MAX_THREADS && !t; i++)
+        if (threads[i].state == T_FREE)
+            t = &threads[i];
+    if (!t)
+        return NULL;
+    int first = 1;
+    for (u32 i = 0; i < MAX_THREADS; i++)
+        if (&threads[i] != t && threads[i].state != T_FREE && threads[i].proc == p)
+            first = 0;
+    memset(t, 0, sizeof *t);
+    t->proc = p;
+    /* the first thread's id is its process id + 1 (USER32 relies on it) */
+    t->tid = first ? p->pid + 1 : 0x80000000u | (++tgen & 0xFFFFF) << 6 | (u32)(t - threads);
+    t->exit_code = STILL_ACTIVE;
+    t->teb.seh = (void *)-1;
+    t->teb.self = &t->teb;
+    t->teb.tls_array = t->tls;
+    t->teb.peb = zero_peb;
+    t->teb.thread = t;
+    t->fs = dpmi_sel((u32)&t->teb, sizeof t->teb - 1, 0x40F2);
+    if (!t->fs)
+        return NULL;
+    t->state = T_RUN;
+    return t;
+}
+
+_Static_assert(__builtin_offsetof(struct teb, thread) == TEB_THREAD, "TEB layout");
+
+/* threads that have ended: their selector, and their stack while their
+ * process's address space is the running one */
+void thread_reap(void)
+{
+    struct thread *me = k32_self();
+    for (u32 i = 0; i < MAX_THREADS; i++) {
+        struct thread *t = &threads[i];
+        if (t->state != T_DONE || t == me)
+            continue;
+        if (t->fs) {
+            sel_free(t->fs);
+            t->fs = 0;
+        }
+        if (t->stack_h && (t->proc == me->proc || t->proc->state != P_RUN)) {
+            if (t->proc == me->proc)
+                dpmi_free(t->stack_h);
+            t->stack_h = 0;
+        }
+        if (!t->refs && !t->stack_h)
+            t->state = T_FREE;
+    }
+}
+
+static void user_thread_end(DWORD tid);
+
+static void kill_kernel_thread(struct thread *t)
+{
+    u32 k = t->kid;
+    k32_vcall(0x314, &k, NULL, NULL, NULL, NULL);
+}
+
+void thread_kill_others(struct proc *p, u32 code)
+{
+    struct thread *me = k32_self();
+    for (u32 i = 0; i < MAX_THREADS; i++) {
+        struct thread *t = &threads[i];
+        if (t->state == T_RUN && t->proc == p && t != me) {
+            kill_kernel_thread(t);
+            t->exit_code = code;
+            t->state = T_DONE;
+            user_thread_end(t->tid);    /* its windows, before the process's */
+        }
+    }
+}
+
+static struct thread *thread_of(HANDLE h)
+{
+    if (h == PSEUDO_THREAD || h == (HANDLE)-2)
+        return k32_self();
+    int r = h_ref(h, H_THREAD);
+    if (r <= 0) {
+        SETERR(ERROR_INVALID_HANDLE);
+        return NULL;
+    }
+    return &threads[r - 1];
+}
+
+/* DllMain(DLL_THREAD_ATTACH/DETACH) of the process's own DLLs */
+static void dll_notify(DWORD why)
+{
+    for (struct module *m = cur->mods; m; m = m->next)
+        if (m->is_dll && m->entry)
+            ((BOOL (WINAPI *)(HINSTANCE, DWORD, LPVOID))m->entry)((HINSTANCE)m->base, why, NULL);
+}
+
+static void user_thread_end(DWORD tid)
+{
+    for (struct module *m = shared_mods; m; m = m->next)
+        if (!stricmp_(m->name, "USER32.DLL")) {
+            u32 fn = pe_export(m, "W98RW_UserThreadEnd", 0);
+            if (fn)
+                ((void (WINAPI *)(DWORD))fn)(tid);
+        }
+}
+
+/* ---------------------------------------------------------- threads */
+
+EXPORT HANDLE WINAPI GetCurrentThread(void) { return PSEUDO_THREAD; }
+EXPORT DWORD WINAPI GetCurrentThreadId(void) { return k32_self()->tid; }
+
+static void __attribute__((noreturn, used)) thread_entry(LPTHREAD_START_ROUTINE fn, LPVOID param)
+{
+    dll_notify(DLL_THREAD_ATTACH);
+    ExitThread(fn(param));
+}
+
+EXPORT HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES sa, SIZE_T size, LPTHREAD_START_ROUTINE fn,
+                                  LPVOID param, DWORD flags, LPDWORD id)
+{
+    (void)sa;
+    if (!k32_have_vendor()) {
+        SETERR(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    if (!size)
+        size = 0x40000;                 /* committed at once: kept small (our choice) */
+    size = (size + 0xFFFF) & ~0xFFFFu;
+    u32 h, st = dpmi_alloc(0, size, &h);
+    if (!st) {
+        SETERR(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    struct thread *t = thread_new(cur);
+    HANDLE th = t ? h_new(H_THREAD, (u16)(t - threads + 1)) : INVALID_HANDLE_VALUE;
+    if (th == INVALID_HANDLE_VALUE) {
+        if (t) {
+            sel_free(t->fs);
+            t->state = T_FREE;
+        }
+        dpmi_free(h);
+        SETERR(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    t->refs = 1;
+    t->stack_h = h;
+    t->teb.stack_top = st + size;
+    t->teb.stack_low = st;
+    u32 *sp = (u32 *)(st + size - 16);
+    *--sp = (u32)param;
+    *--sp = (u32)fn;
+    *--sp = 0;                          /* thread_entry's return address */
+    u32 eip = (u32)thread_entry, esp = (u32)sp, edx = 0xFFFFFFFFu, esi = t->fs, edi = 0;
+    if (k32_vcall(0x310, &eip, &esp, &edx, &esi, &edi)) {
+        t->state = T_DONE;
+        CloseHandle(th);
+        SETERR(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    t->kid = eip;
+    if (flags & CREATE_SUSPENDED) {
+        t->suspend = 1;
+        u32 k = t->kid, c = 0;
+        k32_vcall(0x315, &k, &c, NULL, NULL, NULL);
+    }
+    if (id)
+        *id = t->tid;
+    return th;
+}
+
+EXPORT DECLSPEC_NORETURN VOID WINAPI ExitThread(DWORD code)
+{
+    struct thread *me = k32_self();
+    int others = 0;
+    for (u32 i = 0; i < MAX_THREADS; i++)
+        if (&threads[i] != me && threads[i].state == T_RUN && threads[i].proc == me->proc)
+            others = 1;
+    if (!others)
+        ExitProcess(code);              /* the last one: the process ends */
+    dll_notify(DLL_THREAD_DETACH);
+    user_thread_end(me->tid);
+    me->exit_code = code;
+    me->state = T_DONE;
+    u32 b = code;
+    k32_vcall(0x311, &b, NULL, NULL, NULL, NULL);
+    ExitProcess(code);                  /* the host refused: cannot happen */
+}
+
+EXPORT BOOL WINAPI TerminateThread(HANDLE h, DWORD code)
+{
+    struct thread *t = thread_of(h);
+    if (!t)
+        return FALSE;
+    if (t == k32_self())
+        ExitThread(code);
+    if (t->state != T_RUN)
+        return TRUE;
+    int others = 0;
+    for (u32 i = 0; i < MAX_THREADS; i++)
+        if (&threads[i] != t && threads[i].state == T_RUN && threads[i].proc == t->proc)
+            others = 1;
+    if (!others) {                      /* its process's last thread */
+        proc_kill(t->proc, code);
+        return TRUE;
+    }
+    kill_kernel_thread(t);
+    user_thread_end(t->tid);
+    t->exit_code = code;
+    t->state = T_DONE;
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI GetExitCodeThread(HANDLE h, LPDWORD code)
+{
+    struct thread *t = thread_of(h);
+    if (!t)
+        return FALSE;
+    *code = t->state == T_RUN ? STILL_ACTIVE : t->exit_code;
+    return TRUE;
+}
+
+static void set_running(struct thread *t, int run)
+{
+    u32 k = t->kid, c = (u32)run;
+    k32_vcall(0x315, &k, &c, NULL, NULL, NULL);
+}
+
+EXPORT DWORD WINAPI SuspendThread(HANDLE h)
+{
+    struct thread *t = thread_of(h);
+    if (!t || t->state != T_RUN)
+        return (DWORD)-1;
+    DWORD old = t->suspend++;
+    if (!old)
+        set_running(t, 0);
+    return old;
+}
+
+EXPORT DWORD WINAPI ResumeThread(HANDLE h)
+{
+    struct thread *t = thread_of(h);
+    if (!t || t->state != T_RUN)
+        return (DWORD)-1;
+    DWORD old = t->suspend;
+    if (old && !--t->suspend)
+        set_running(t, 1);
+    return old;
+}
+
+EXPORT int WINAPI GetThreadPriority(HANDLE h)
+{
+    struct thread *t = thread_of(h);
+    return t ? t->priority : THREAD_PRIORITY_ERROR_RETURN;
+}
+
+/* kept, not used: all threads get the same turns (our choice) */
+EXPORT BOOL WINAPI SetThreadPriority(HANDLE h, int prio)
+{
+    struct thread *t = thread_of(h);
+    if (!t)
+        return FALSE;
+    t->priority = prio;
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI SetThreadPriorityBoost(HANDLE h, BOOL off) { (void)h; (void)off; return TRUE; }
+EXPORT DWORD_PTR WINAPI SetThreadAffinityMask(HANDLE h, DWORD_PTR m) { (void)h; (void)m; return 1; }
+EXPORT BOOL WINAPI SetPriorityClass(HANDLE h, DWORD c) { (void)h; (void)c; return TRUE; }
+EXPORT DWORD WINAPI GetPriorityClass(HANDLE h) { (void)h; return NORMAL_PRIORITY_CLASS; }
+
+EXPORT BOOL WINAPI SwitchToThread(void)
+{
+    k32_yield();
+    return TRUE;
+}
+
+EXPORT VOID WINAPI Sleep(DWORD ms)
+{
+    DWORD end = GetTickCount() + ms;
+    do
+        k32_yield();
+    while (ms == INFINITE || (int)(end - GetTickCount()) > 0);
+}
+
+EXPORT DWORD WINAPI SleepEx(DWORD ms, BOOL a) { (void)a; Sleep(ms); return 0; }
+
+/* -------------------------------------------------------------- TLS */
+
+EXPORT DWORD WINAPI TlsAlloc(void)
+{
+    struct proc *p = cur;
+    for (u32 i = 0; i < TLS_SLOTS; i++)
+        if (!p->tls_used[i]) {
+            p->tls_used[i] = 1;
+            for (u32 k = 0; k < MAX_THREADS; k++)
+                if (threads[k].state != T_FREE && threads[k].proc == p)
+                    threads[k].tls[i] = NULL;
+            return i;
+        }
+    SETERR(ERROR_NO_MORE_ITEMS);
+    return TLS_OUT_OF_INDEXES;
+}
+
+EXPORT BOOL WINAPI TlsFree(DWORD i) { if (i >= TLS_SLOTS) return FALSE; cur->tls_used[i] = 0; return TRUE; }
+EXPORT LPVOID WINAPI TlsGetValue(DWORD i) { SETERR(0); return i < TLS_SLOTS ? k32_self()->tls[i] : NULL; }
+EXPORT BOOL WINAPI TlsSetValue(DWORD i, LPVOID v) { if (i >= TLS_SLOTS) return FALSE; k32_self()->tls[i] = v; return TRUE; }
+
+/* ------------------------------------------------- interlocked calls */
+
+/* the SDK headers map these to compiler intrinsics */
+#undef InterlockedIncrement
+#undef InterlockedDecrement
+#undef InterlockedExchange
+#undef InterlockedExchangeAdd
+#undef InterlockedCompareExchange
+
+EXPORT LONG WINAPI InterlockedIncrement(LONG volatile *p)
+{
+    LONG v = 1;
+    __asm__ volatile("lock xaddl %0, %1" : "+r"(v), "+m"(*p) :: "memory", "cc");
+    return v + 1;
+}
+
+EXPORT LONG WINAPI InterlockedDecrement(LONG volatile *p)
+{
+    LONG v = -1;
+    __asm__ volatile("lock xaddl %0, %1" : "+r"(v), "+m"(*p) :: "memory", "cc");
+    return v - 1;
+}
+
+EXPORT LONG WINAPI InterlockedExchange(LONG volatile *p, LONG v)
+{
+    __asm__ volatile("xchgl %0, %1" : "+r"(v), "+m"(*p) :: "memory");
+    return v;
+}
+
+EXPORT LONG WINAPI InterlockedExchangeAdd(LONG volatile *p, LONG v)
+{
+    __asm__ volatile("lock xaddl %0, %1" : "+r"(v), "+m"(*p) :: "memory", "cc");
+    return v;
+}
+
+/* CMPXCHG is a 486 instruction: fine on every target */
+EXPORT LONG WINAPI InterlockedCompareExchange(LONG volatile *p, LONG v, LONG cmp)
+{
+    LONG old = cmp;
+    __asm__ volatile("lock cmpxchgl %2, %1" : "+a"(old), "+m"(*p) : "r"(v) : "memory", "cc");
+    return old;
+}
+
+/* -------------------------------------------------- critical sections */
+
+static int thread_alive(DWORD tid)
+{
+    for (u32 i = 0; i < MAX_THREADS; i++)
+        if (threads[i].state == T_RUN && threads[i].tid == tid)
+            return 1;
+    return 0;
+}
+
+EXPORT VOID WINAPI InitializeCriticalSection(LPCRITICAL_SECTION cs) { memset(cs, 0, sizeof *cs); cs->LockCount = -1; }
+EXPORT BOOL WINAPI InitializeCriticalSectionAndSpinCount(LPCRITICAL_SECTION cs, DWORD n) { (void)n; InitializeCriticalSection(cs); return TRUE; }
+EXPORT VOID WINAPI DeleteCriticalSection(LPCRITICAL_SECTION cs) { (void)cs; }
+
+static int cs_take(LPCRITICAL_SECTION cs)
+{
+    DWORD me = k32_self()->tid;
+    DWORD own = (DWORD)(u32)cs->OwningThread;
+    if (own == me) {
+        cs->RecursionCount++;
+        cs->LockCount++;
+        return 1;
+    }
+    if (own && thread_alive(own))
+        return 0;
+    cs->OwningThread = (HANDLE)me;  /* free, or its owner has ended */
+    cs->RecursionCount = 1;
+    cs->LockCount = 0;
+    return 1;
+}
+
+EXPORT VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION cs)
+{
+    while (!cs_take(cs))
+        k32_yield();
+}
+
+EXPORT BOOL WINAPI TryEnterCriticalSection(LPCRITICAL_SECTION cs) { return cs_take(cs); }
+
+EXPORT VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION cs)
+{
+    if ((DWORD)(u32)cs->OwningThread != k32_self()->tid || cs->RecursionCount <= 0)
+        return;
+    cs->LockCount--;
+    if (!--cs->RecursionCount) {
+        cs->OwningThread = NULL;
+        cs->LockCount = -1;
+    }
+}
+
+/* ----------------------------------------- events, mutexes, semaphores */
+
+#define MAX_OBJ 256
+static struct kobj {
+    u8 type, manual, signaled;
+    u32 refs;
+    LONG count, max;
+    struct thread *owner;           /* a mutex's */
+    u32 rec;
+    char name[64];
+} objs[MAX_OBJ];
+
+void obj_addref(u8 type, u16 ref)
+{
+    if (!ref)
+        return;
+    if (type == H_THREAD)
+        threads[ref - 1].refs++;
+    else
+        objs[ref - 1].refs++;
+}
+
+void obj_release(u8 type, u16 ref)
+{
+    if (!ref)
+        return;
+    if (type == H_THREAD) {
+        struct thread *t = &threads[ref - 1];
+        if (t->refs)
+            t->refs--;
+        if (!t->refs && t->state == T_DONE && !t->fs && !t->stack_h)
+            t->state = T_FREE;
+        return;
+    }
+    struct kobj *o = &objs[ref - 1];
+    if (o->refs && !--o->refs)
+        o->type = 0;
+}
+
+static void name_of(char *d, LPCWSTR w)
+{
+    u32 i = 0;
+    for (; w[i] && i < 63; i++)
+        d[i] = w[i] < 128 ? (char)w[i] : '_';
+    d[i] = 0;
+}
+
+/* a new object, or the existing one of that name (ERROR_ALREADY_EXISTS) */
+static HANDLE obj_create(u8 type, LPCSTR name, struct kobj **out)
+{
+    if (name && *name) {
+        for (u32 i = 0; i < MAX_OBJ; i++)
+            if (objs[i].type && !stricmp_(objs[i].name, name)) {
+                if (objs[i].type != type) {
+                    SETERR(ERROR_INVALID_HANDLE);
+                    return NULL;
+                }
+                HANDLE h = h_new(type, (u16)(i + 1));
+                if (h == INVALID_HANDLE_VALUE) {
+                    SETERR(ERROR_TOO_MANY_OPEN_FILES);
+                    return NULL;
+                }
+                objs[i].refs++;
+                *out = NULL;
+                SETERR(ERROR_ALREADY_EXISTS);
+                return h;
+            }
+    }
+    for (u32 i = 0; i < MAX_OBJ; i++)
+        if (!objs[i].type) {
+            HANDLE h = h_new(type, (u16)(i + 1));
+            if (h == INVALID_HANDLE_VALUE)
+                break;
+            memset(&objs[i], 0, sizeof objs[i]);
+            objs[i].type = type;
+            objs[i].refs = 1;
+            if (name && strlen(name) < sizeof objs[i].name)
+                strcpy_(objs[i].name, name);
+            *out = &objs[i];
+            SETERR(0);
+            return h;
+        }
+    SETERR(ERROR_NOT_ENOUGH_MEMORY);
+    return NULL;
+}
+
+static HANDLE obj_open(u8 type, LPCSTR name)
+{
+    for (u32 i = 0; name && i < MAX_OBJ; i++)
+        if (objs[i].type == type && !stricmp_(objs[i].name, name)) {
+            HANDLE h = h_new(type, (u16)(i + 1));
+            if (h == INVALID_HANDLE_VALUE)
+                break;
+            objs[i].refs++;
+            return h;
+        }
+    SETERR(ERROR_FILE_NOT_FOUND);
+    return NULL;
+}
+
+static struct kobj *obj_of(HANDLE h, u8 type)
+{
+    int r = h_ref(h, type);
+    if (r <= 0) {
+        SETERR(ERROR_INVALID_HANDLE);
+        return NULL;
+    }
+    return &objs[r - 1];
+}
+
+EXPORT HANDLE WINAPI CreateEventA(LPSECURITY_ATTRIBUTES sa, BOOL manual, BOOL init, LPCSTR name)
+{
+    (void)sa;
+    struct kobj *o;
+    HANDLE h = obj_create(H_EVENT, name, &o);
+    if (h && o) {
+        o->manual = manual != 0;
+        o->signaled = init != 0;
+    }
+    return h;
+}
+
+EXPORT HANDLE WINAPI CreateEventW(LPSECURITY_ATTRIBUTES sa, BOOL manual, BOOL init, LPCWSTR name)
+{
+    char n[64];
+    if (name)
+        name_of(n, name);
+    return CreateEventA(sa, manual, init, name ? n : NULL);
+}
+
+EXPORT HANDLE WINAPI OpenEventA(DWORD acc, BOOL inh, LPCSTR name) { (void)acc; (void)inh; return obj_open(H_EVENT, name); }
+
+EXPORT BOOL WINAPI SetEvent(HANDLE h)
+{
+    struct kobj *o = obj_of(h, H_EVENT);
+    if (!o)
+        return FALSE;
+    o->signaled = 1;
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI ResetEvent(HANDLE h)
+{
+    struct kobj *o = obj_of(h, H_EVENT);
+    if (!o)
+        return FALSE;
+    o->signaled = 0;
+    return TRUE;
+}
+
+/* the waiting threads run once with it set (our choice: a turn round all
+ * threads), then it is reset */
+EXPORT BOOL WINAPI PulseEvent(HANDLE h)
+{
+    struct kobj *o = obj_of(h, H_EVENT);
+    if (!o)
+        return FALSE;
+    o->signaled = 1;
+    k32_yield();
+    o->signaled = 0;
+    return TRUE;
+}
+
+EXPORT HANDLE WINAPI CreateMutexA(LPSECURITY_ATTRIBUTES sa, BOOL own, LPCSTR name)
+{
+    (void)sa;
+    struct kobj *o;
+    HANDLE h = obj_create(H_MUTEX, name, &o);
+    if (h && o && own) {
+        o->owner = k32_self();
+        o->rec = 1;
+    }
+    return h;
+}
+
+EXPORT HANDLE WINAPI CreateMutexW(LPSECURITY_ATTRIBUTES sa, BOOL own, LPCWSTR name)
+{
+    char n[64];
+    if (name)
+        name_of(n, name);
+    return CreateMutexA(sa, own, name ? n : NULL);
+}
+
+EXPORT HANDLE WINAPI OpenMutexA(DWORD acc, BOOL inh, LPCSTR name) { (void)acc; (void)inh; return obj_open(H_MUTEX, name); }
+
+EXPORT BOOL WINAPI ReleaseMutex(HANDLE h)
+{
+    struct kobj *o = obj_of(h, H_MUTEX);
+    if (!o)
+        return FALSE;
+    if (o->owner != k32_self() || !o->rec) {
+        SETERR(ERROR_NOT_OWNER);
+        return FALSE;
+    }
+    if (!--o->rec)
+        o->owner = NULL;
+    return TRUE;
+}
+
+EXPORT HANDLE WINAPI CreateSemaphoreA(LPSECURITY_ATTRIBUTES sa, LONG init, LONG max, LPCSTR name)
+{
+    (void)sa;
+    if (max <= 0 || init < 0 || init > max) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    struct kobj *o;
+    HANDLE h = obj_create(H_SEM, name, &o);
+    if (h && o) {
+        o->count = init;
+        o->max = max;
+    }
+    return h;
+}
+
+EXPORT HANDLE WINAPI CreateSemaphoreW(LPSECURITY_ATTRIBUTES sa, LONG init, LONG max, LPCWSTR name)
+{
+    char n[64];
+    if (name)
+        name_of(n, name);
+    return CreateSemaphoreA(sa, init, max, name ? n : NULL);
+}
+
+EXPORT HANDLE WINAPI OpenSemaphoreA(DWORD acc, BOOL inh, LPCSTR name) { (void)acc; (void)inh; return obj_open(H_SEM, name); }
+
+EXPORT BOOL WINAPI ReleaseSemaphore(HANDLE h, LONG n, LPLONG prev)
+{
+    struct kobj *o = obj_of(h, H_SEM);
+    if (!o)
+        return FALSE;
+    if (n <= 0 || o->count + n > o->max) {
+        SETERR(ERROR_TOO_MANY_POSTS);
+        return FALSE;
+    }
+    if (prev)
+        *prev = o->count;
+    o->count += n;
+    return TRUE;
+}
+
+/* ------------------------------------------------------------- waits */
+
+/* 1: signalled (taken when take), 2: an abandoned mutex, 0: not, -1: bad */
+static int sig(HANDLE h, int take)
+{
+    if (h == GetCurrentProcess() || h == PSEUDO_THREAD)
+        return 0;                       /* never signalled while we run */
+    u32 i = (u32)h / 4;
+    int r;
+    if ((r = h_ref(h, H_PROC)) >= 0) {
+        (void)i;
+        return !r || procs[r - 1].state != P_RUN;
+    }
+    if ((r = h_ref(h, H_THREAD)) > 0)
+        return threads[r - 1].state != T_RUN;
+    if ((r = h_ref(h, H_EVENT)) > 0) {
+        struct kobj *o = &objs[r - 1];
+        if (!o->signaled)
+            return 0;
+        if (take && !o->manual)
+            o->signaled = 0;
+        return 1;
+    }
+    if ((r = h_ref(h, H_MUTEX)) > 0) {
+        struct kobj *o = &objs[r - 1];
+        struct thread *me = k32_self();
+        int abandoned = o->owner && o->owner != me && o->owner->state != T_RUN;
+        if (o->owner && o->owner != me && !abandoned)
+            return 0;
+        if (take) {
+            if (abandoned)
+                o->rec = 0;
+            o->owner = me;
+            o->rec++;
+        }
+        return abandoned ? 2 : 1;
+    }
+    if ((r = h_ref(h, H_SEM)) > 0) {
+        struct kobj *o = &objs[r - 1];
+        if (o->count <= 0)
+            return 0;
+        if (take)
+            o->count--;
+        return 1;
+    }
+    if (h_ref(h, H_FILE) >= 0 || h_ref(h, H_CON) >= 0)
+        return 1;                       /* files and the console: always (our choice) */
+    return -1;
+}
+
+EXPORT DWORD WINAPI WaitForMultipleObjects(DWORD n, const HANDLE *h, BOOL all, DWORD ms)
+{
+    if (!n || n > MAXIMUM_WAIT_OBJECTS) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return WAIT_FAILED;
+    }
+    for (DWORD i = 0; i < n; i++)
+        if (sig(h[i], 0) < 0) {
+            SETERR(ERROR_INVALID_HANDLE);
+            return WAIT_FAILED;
+        }
+    DWORD end = GetTickCount() + ms;
+    for (;;) {
+        if (all) {
+            int ok = 1, ab = 0;
+            for (DWORD i = 0; i < n && ok; i++)
+                ok = sig(h[i], 0) > 0;
+            if (ok) {
+                for (DWORD i = 0; i < n; i++)
+                    ab |= sig(h[i], 1) == 2;
+                return ab ? WAIT_ABANDONED_0 : WAIT_OBJECT_0;
+            }
+        } else {
+            for (DWORD i = 0; i < n; i++) {
+                int s = sig(h[i], 1);
+                if (s > 0)
+                    return (s == 2 ? WAIT_ABANDONED_0 : WAIT_OBJECT_0) + i;
+            }
+        }
+        if (ms != INFINITE && (int)(GetTickCount() - end) >= 0)
+            return WAIT_TIMEOUT;
+        k32_yield();
+    }
+}
+
+EXPORT DWORD WINAPI WaitForSingleObject(HANDLE h, DWORD ms) { return WaitForMultipleObjects(1, &h, FALSE, ms); }
+EXPORT DWORD WINAPI WaitForSingleObjectEx(HANDLE h, DWORD ms, BOOL a) { (void)a; return WaitForSingleObject(h, ms); }
+EXPORT DWORD WINAPI WaitForMultipleObjectsEx(DWORD n, const HANDLE *h, BOOL all, DWORD ms, BOOL a)
+{
+    (void)a;
+    return WaitForMultipleObjects(n, h, all, ms);
+}
+
+EXPORT BOOL WINAPI DuplicateHandle(HANDLE sp, HANDLE src, HANDLE tp, LPHANDLE dst, DWORD acc, BOOL inh, DWORD opt)
+{
+    (void)sp; (void)acc; (void)inh;
+    struct proc *to = tp == GetCurrentProcess() ? cur : proc_of(tp);
+    if (!to) {
+        SETERR(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    HANDLE n;
+    if (src == GetCurrentProcess() || src == PSEUDO_THREAD) {
+        /* a real handle for the pseudo one */
+        if (src == PSEUDO_THREAD) {
+            struct thread *me = k32_self();
+            n = h_new(H_THREAD, (u16)(me - threads + 1));
+            if (n != INVALID_HANDLE_VALUE)
+                me->refs++;
+        } else {
+            n = h_new(H_PROC, cur == procs ? 0 : (u16)(cur - procs + 1));
+            if (n != INVALID_HANDLE_VALUE && cur != procs)
+                cur->refs++;
+        }
+        if (n == INVALID_HANDLE_VALUE)
+            n = NULL;
+    } else {
+        n = h_dup(src, to);
+    }
+    if (!n) {
+        SETERR(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    if (dst)
+        *dst = n;
+    if (opt & DUPLICATE_CLOSE_SOURCE)
+        CloseHandle(src);
+    return TRUE;
+}

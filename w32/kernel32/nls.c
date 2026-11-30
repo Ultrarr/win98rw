@@ -381,6 +381,27 @@ EXPORT int WINAPI WideCharToMultiByte(UINT cp, DWORD f, LPCWCH s, int n, LPSTR d
     return n;
 }
 
+/* File names: DOS keeps them in the OEM code page, Win32 programs see
+ * them in the ANSI one unless they call SetFileApisToOEM, as in Windows 9x.
+ * A character the other code page lacks becomes '_'. */
+static int file_apis_oem;
+
+static void name_convert(char *s, const struct cp *from, const struct cp *to)
+{
+    for (; *s; s++) {
+        u8 b = (u8)*s;
+        if (b < 0x80)
+            continue;
+        int c = w_to_sb(to, sb_to_w(from, b, 0), 1);
+        *s = (char)(c > 0 ? c : '_');
+    }
+}
+void nls_name_to_dos(char *s) { nls_load(); if (!file_apis_oem && acp_t != oem_t) name_convert(s, acp_t, oem_t); }
+void nls_name_from_dos(char *s) { nls_load(); if (!file_apis_oem && acp_t != oem_t) name_convert(s, oem_t, acp_t); }
+EXPORT VOID WINAPI SetFileApisToOEM(void) { file_apis_oem = 1; }
+EXPORT VOID WINAPI SetFileApisToANSI(void) { file_apis_oem = 0; }
+EXPORT BOOL WINAPI AreFileApisANSI(void) { return !file_apis_oem; }
+
 /* the ANSI code page's tables, for USER32 */
 EXPORT const struct nls_tables *WINAPI W98RW_NlsTables(void) { nls_load(); return &ansi; }
 

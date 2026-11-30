@@ -374,7 +374,7 @@ static struct wnd *pending_in(struct wnd *w, DWORD me)
 {
     if (!ISVIS(w) || w->iconic)
         return NULL;
-    if ((w->need_nc || !rc_empty(&w->upd)) && (w->pid == me || !w->pid))
+    if ((w->need_nc || !rc_empty(&w->upd)) && (w->tid == me || !w->tid))
         return w;
     for (struct wnd *c = w->child; c; c = c->next) {
         struct wnd *p = pending_in(c, me);
@@ -386,7 +386,7 @@ static struct wnd *pending_in(struct wnd *w, DWORD me)
 
 struct wnd *paint_pending(struct wnd *from)
 {
-    return pending_in(from ? from : desktop, ME());
+    return pending_in(from ? from : desktop, MET());
 }
 
 EXPORT BOOL WINAPI InvalidateRect(HWND h, const RECT *r, BOOL erase)
@@ -1057,6 +1057,7 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
     struct wnd *w = mem_alloc(sizeof *w);
     if (!w)
         return NULL;
+    wnd_set_text(w, NULL);
     w->nextra = c->wc.cbWndExtra;
     if (w->nextra)
         w->extra = mem_alloc((unsigned)w->nextra);
@@ -1064,6 +1065,7 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
     w->h = I2H(i);
     w->cls = c;
     w->pid = ME();
+    w->tid = MET();
     if (!(style & (WS_CHILD | WS_POPUP)))
         style |= WS_CAPTION | WS_CLIPSIBLINGS;  /* overlapped windows always have a caption */
     if ((ex & WS_EX_DLGMODALFRAME) && !(style & WS_THICKFRAME))
@@ -1078,7 +1080,7 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
     w->inst = inst;
     w->menu = menu;
     if (title && !IS_INTRESOURCE(title))
-        strncpy_(w->text, title, sizeof w->text);
+        wnd_set_text(w, title);
     if (!(style & WS_CHILD)) {
         if (x == (int)CW_USEDEFAULT) {
             x = 16 + (cascade % 8) * 24;
@@ -1125,6 +1127,21 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
     return w->h;
 }
 
+/* the window text, any length (NULL or "": none) */
+static char no_text[1];
+void wnd_set_text(struct wnd *w, const char *s)
+{
+    unsigned n = s ? strlen(s) : 0;
+    char *t = no_text;
+    if (n) {
+        t = mem_alloc(n + 1);
+        memcpy(t, s, n + 1);
+    }
+    if (w->text && w->text != no_text)
+        mem_free(w->text);
+    w->text = t;
+}
+
 static void destroy_tree(struct wnd *w)
 {
     w->destroying = 1;
@@ -1144,6 +1161,7 @@ static void destroy_tree(struct wnd *w)
         DeleteDC(w->owndc);
     w->destroying = 2;
     wins[H2I(w->h)] = NULL;
+    wnd_set_text(w, NULL);
     mem_free(w->extra);
     mem_free(w);
 }
@@ -1418,7 +1436,7 @@ EXPORT BOOL WINAPI EnumThreadWindows(DWORD t, WNDENUMPROC fn, LPARAM lp)
     HWND list[MAX_WND];
     int n = 0;
     for (struct wnd *c = desktop->child; c; c = c->next)
-        if ((c->pid ? c->pid : first_pid) + 1 == t)     /* thread id: KERNEL32's pid + 1 */
+        if ((c->tid ? c->tid : first_pid + 1) == t)
             list[n++] = c->h;
     for (int i = 0; i < n; i++)
         if (W(list[i]) && !fn(list[i], lp))
@@ -1747,10 +1765,9 @@ EXPORT DWORD WINAPI GetWindowThreadProcessId(HWND h, DWORD *pid)
     struct wnd *w = W(h);
     if (!w)
         return 0;
-    DWORD p = w->pid ? w->pid : first_pid;
     if (pid)
-        *pid = p;
-    return p + 1;                   /* KERNEL32: a process's thread id */
+        *pid = w->pid ? w->pid : first_pid;
+    return w->tid ? w->tid : first_pid + 1;    /* KERNEL32: a process's first thread */
 }
 
 EXPORT DWORD WINAPI GetWindowContextHelpId(HWND h) { return 0; }
@@ -1797,7 +1814,7 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
     switch (m) {
     case WM_NCCREATE:
         if (lp && ((CREATESTRUCTA *)lp)->lpszName && !IS_INTRESOURCE(((CREATESTRUCTA *)lp)->lpszName))
-            strncpy_(w->text, ((CREATESTRUCTA *)lp)->lpszName, sizeof w->text);
+            wnd_set_text(w, ((CREATESTRUCTA *)lp)->lpszName);
         return TRUE;
     case WM_NCCALCSIZE:
         return 0;
@@ -1836,7 +1853,7 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_SETTEXT:
-        strncpy_(w->text, lp ? (const char *)lp : "", sizeof w->text);
+        wnd_set_text(w, (const char *)lp);
         if (has_caption(w)) {
             w->need_nc = 1;
             nc_paint(w);
@@ -1953,6 +1970,7 @@ void wnd_init(void)
     register_builtin("#32769", desktop_proc, 0, 0, NULL);
     ctl_register();
     struct wnd *w = mem_alloc(sizeof *w);
+    wnd_set_text(w, NULL);
     wins[0] = w;
     w->h = I2H(0);
     w->cls = cls_find("#32769");
@@ -1970,32 +1988,49 @@ LRESULT wsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp)
 {
     if (!w->proc)
         return 0;
-    /* a procedure in another process's private memory runs there */
-    if (w->pid && w->pid != ME() && IS_PRIVATE(w->proc))
+    /* a procedure in program memory runs in the window's own thread */
+    if (w->tid && w->tid != MET() && IS_PRIVATE(w->proc))
         return xsend(w, m, wp, lp);
     return w->proc(w->h, m, wp, lp);
 }
 
-/* KERNEL32: process pid ends. Its windows lose their procedures (its
- * memory goes) and are destroyed, its classes, messages and timers go. */
-EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
+/* the windows of a process (tid 0) or a thread that ended are destroyed,
+ * here in the caller's thread. In another process their procedures go
+ * (its memory is not ours); our own process's run here. */
+#define GONE(w) (tid ? (w)->tid == tid : (w)->pid == pid)
+static void end_windows(DWORD pid, DWORD tid)
 {
-    if (!desktop)
-        return;
-    for (int i = 1; i < MAX_WND; i++)
-        if (wins[i] && wins[i]->pid == pid && IS_PRIVATE(wins[i]->proc))
-            wins[i]->proc = DefWindowProcA;
-    msg_process_end(pid);
+    u8 doomed[MAX_WND];
+    for (int i = 1; i < MAX_WND; i++) {
+        struct wnd *w = wins[i];
+        doomed[i] = w && GONE(w);
+        if (!doomed[i])
+            continue;
+        if (w->pid != ME() && IS_PRIVATE(w->proc))
+            w->proc = DefWindowProcA;
+        w->tid = MET();             /* nothing waits for the ended thread */
+    }
+    msg_end(pid, tid);
     for (int again = 1; again; ) {
         again = 0;
         for (int i = 1; i < MAX_WND; i++) {
             struct wnd *w = wins[i];
-            if (w && w->pid == pid && !w->destroying && (w->parent == desktop || w->parent->pid != pid)) {
+            if (w && doomed[i] && !w->destroying &&
+                (w->parent == desktop || !doomed[H2I(w->parent->h)])) {
                 DestroyWindow(w->h);
                 again = 1;
             }
         }
     }
+}
+
+/* KERNEL32: process pid ends. Its windows are destroyed, its classes,
+ * messages and timers go. */
+EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
+{
+    if (!desktop)
+        return;
+    end_windows(pid, 0);
     for (struct cls **pp = &classes; *pp; ) {
         struct cls *c = *pp;
         if (c->pid == pid) {
@@ -2005,6 +2040,14 @@ EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
             pp = &c->next;
         }
     }
+}
+
+/* KERNEL32: thread tid ends and its process goes on. Its windows are
+ * destroyed and its messages and timers go, as in Windows. */
+EXPORT void WINAPI W98RW_UserThreadEnd(DWORD tid)
+{
+    if (desktop && tid)
+        end_windows(0, tid);
 }
 
 /* the screen is ours again (a full-screen DOS program had it): set the

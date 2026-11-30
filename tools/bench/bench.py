@@ -68,7 +68,9 @@ def parse_log(path, shift, ram_mb):
             d = kv(line)
             for k, v in (("exit_us", "launch_exit_ms"), ("window_us", "launch_window_ms"),
                          ("fm_us", "launch_fm_ms")):
-                if float(d.get(k, 0)) > 0:
+                if d.get(k) == "hung":
+                    r.setdefault("hung", []).append(v)
+                elif float(d.get(k, 0)) > 0:
                     r[v] = float(d[k]) / 1000
         elif line.startswith("UI "):
             d = kv(line)
@@ -236,6 +238,9 @@ def main():
         pp = (prev or {}).get("profiles", {}).get(name, {})
         mips = 1000 / (1 << r["icount_shift"])
         lines.append(f"### {name} ({r['ram_mb']} МБ, {mips:.0f} MIPS)\n")
+        for k in r.get("hung", []):
+            lines.append(f"**{LABELS[k]}: процесс не завершился (завис).**\n")
+            regressions.append(f"{name}: {LABELS[k]}: процесс завис")
         if r.get("incomplete"):
             lines.append("**Проба не дошла до конца: части цифр нет.**\n")
             regressions.append(f"{name}: проба не дошла до конца")

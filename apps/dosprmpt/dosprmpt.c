@@ -10,17 +10,21 @@
  *
  * Uses KERNEL32's W98RW_DosVm* functions (looked up with GetProcAddress,
  * so on another Windows it just says it needs win98rw). No C runtime:
- * imports only KERNEL32, USER32 and GDI32.
+ * imports only KERNEL32, USER32 and GDI32. The strings are resources in
+ * English and Russian (dosprmpt.rc); LoadStringA picks the user's language,
+ * from DOSPRMPT.DLL's own resources in the DLL.
  *
  * DOSPRMPT /T is the CI self-test: it types a command, checks the output
  * in the window, goes full screen and back, types EXIT and checks that the
- * VM and the window end. It prints DOSPRMPT: PASS or DOSPRMPT: FAIL n to
- * the QEMU debug console (port E9h).
+ * VM and the window end, and that the title is our resource string. It
+ * prints DOSPRMPT: PASS or DOSPRMPT: FAIL n to the QEMU debug console
+ * (port E9h).
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "dosprmptres.h"
 
 void *memset(void *d, int c, unsigned n)
 {
@@ -83,7 +87,7 @@ static HFONT font;
 static int test_mode;                   /* DOSPRMPT /T */
 static int standalone;                  /* DOSPRMPT.EXE: quit with the last window */
 static int windows;                     /* open DOS windows */
-static HINSTANCE inst;
+static HINSTANCE inst;                  /* the EXE, or the DLL (DllMain) */
 
 #define TIMER_POLL 1
 #define TIMER_BLINK 2
@@ -122,6 +126,28 @@ static void test_fail(int n, const char *what)
     wsprintfA(b, "DOSPRMPT: FAIL %d: %s\r\n", n, what);
     e9(b);
     ExitProcess((UINT)n);
+}
+
+/* ------------------------------------------------------------ strings */
+
+/* Our resource string in the user's language (from inst, so the DLL reads
+ * its own), loaded once; def (English) when it is missing */
+static const char *str(UINT id, const char *def)
+{
+    static char pool[1024];
+    static int used;
+    static const char *s[IDS_DOS_LAST + 1];
+    if (id > IDS_DOS_LAST)
+        return def;
+    if (s[id])
+        return s[id];
+    int room = (int)sizeof pool - used;
+    int n = room > 2 ? LoadStringA(inst, id, pool + used, room) : 0;
+    if (n <= 0 || n >= room - 1)
+        return def;
+    s[id] = pool + used;
+    used += n + 1;
+    return s[id];
 }
 
 /* ------------------------------------------------------------ keys */
@@ -207,10 +233,9 @@ static void fit_window(void)
 
 static void set_title(void)
 {
-    char t[80];
     int full = have_screen && (scr[3] & 2);
-    wsprintfA(t, "MS-DOS Prompt%s", full ? " (full screen)" : "");
-    SetWindowTextA(main_wnd, t);
+    SetWindowTextA(main_wnd, full ? str(IDS_DOS_TITLE_FULL, "MS-DOS Prompt (full screen)") :
+                                    str(IDS_DOS_TITLE, "MS-DOS Prompt"));
 }
 
 /* reads the screen; returns 1 if it changed */
@@ -246,10 +271,17 @@ static void paint(HDC dc)
         FillRect(dc, &r, GetStockObject(BLACK_BRUSH));
         SetTextColor(dc, vga[7]);
         SetBkColor(dc, vga[0]);
-        const char *m = !vm ? "The DOS session has ended." :
-                        (scr[3] & 0x10) ? "This program needs the full screen (Alt+Enter)." :
-                        "The DOS session runs full screen. Alt+Enter brings it back.";
-        TextOutA(dc, cw, ch, m, lstrlenA(m));
+        const char *m = !vm ? str(IDS_DOS_ENDED, "The DOS session has ended.") :
+                        (scr[3] & 0x10) ? str(IDS_DOS_NEEDS_FULL, "This program needs the full screen (Alt+Enter).") :
+                        str(IDS_DOS_RUNS_FULL, "The DOS session runs full screen. Alt+Enter brings it back.");
+        /* the window's font is the OEM one: the ANSI text in the OEM code page */
+        char o[MAXCOLS];
+        int n = lstrlenA(m);
+        if (n > (int)sizeof o)
+            n = (int)sizeof o;
+        if (!CharToOemBuffA(m, o, (DWORD)n))
+            memcpy(o, m, (unsigned)n);
+        TextOutA(dc, cw, ch, o, n);
         SelectObject(dc, of);
         return;
     }
@@ -313,6 +345,13 @@ static void test_step(void)
     ticks++;
     switch (step) {
     case 0:                             /* the shell's prompt */
+        if (ticks == 1) {               /* the title: our string, any language */
+            char want[128], got[128];
+            if (LoadStringA(inst, IDS_DOS_TITLE, want, sizeof want) <= 0)
+                test_fail(8, "no string resources");
+            if (!GetWindowTextA(main_wnd, got, sizeof got) || lstrcmpA(want, got))
+                test_fail(9, "the window title is not the resource string");
+        }
         if (screen_has(":\\>", 0)) {
             type_text("echo dosprompt ok\r");
             step = 1, ticks = 0;
@@ -430,8 +469,8 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     case WM_CLOSE:
         if (vm && !test_mode) {
-            if (MessageBoxA(h, "The DOS session is still running. Type EXIT in it to end it?",
-                            "MS-DOS Prompt", MB_YESNO | MB_ICONQUESTION) == IDYES)
+            if (MessageBoxA(h, str(IDS_DOS_STILL_RUNNING, "The DOS session is still running. Type EXIT in it to end it?"),
+                            str(IDS_DOS_TITLE, "MS-DOS Prompt"), MB_YESNO | MB_ICONQUESTION) == IDYES)
                 type_text("\rexit\r");
             return 0;
         }
@@ -536,7 +575,7 @@ __declspec(dllexport) HWND WINAPI DosPromptOpen(LPCSTR cmd)
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     RECT r = { 0, 0, d->f_cols * cw, d->f_rows * ch };
     AdjustWindowRect(&r, style, FALSE);
-    HWND h = CreateWindowExA(0, "W98RW_DosPrompt", "MS-DOS Prompt", style,
+    HWND h = CreateWindowExA(0, "W98RW_DosPrompt", str(IDS_DOS_TITLE, "MS-DOS Prompt"), style,
                              CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top,
                              NULL, NULL, inst, NULL);
     if (!h) {
@@ -582,8 +621,9 @@ void __stdcall start(void)
     if (!DosPromptOpen(a)) {
         if (test_mode)
             test_fail(10, "DosPromptOpen");
-        MessageBoxA(NULL, setup() ? "Could not start a DOS session." : "MS-DOS Prompt needs win98rw.",
-                    "MS-DOS Prompt", MB_OK | MB_ICONSTOP);
+        MessageBoxA(NULL, setup() ? str(IDS_DOS_CANNOT_START, "Could not start a DOS session.") :
+                                    str(IDS_DOS_NEEDS_W98RW, "MS-DOS Prompt needs win98rw."),
+                    str(IDS_DOS_TITLE, "MS-DOS Prompt"), MB_OK | MB_ICONSTOP);
         ExitProcess(1);
     }
     MSG m;
