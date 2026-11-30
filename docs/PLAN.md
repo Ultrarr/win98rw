@@ -232,8 +232,13 @@ drivers and games can be used as compatibility tests early.
       with "Invalid Opcode": the build used FreeCOM's debug build, whose
       stack gets corrupted there; `scripts/freedos.sh` now takes the
       release (XMS swap) build
-- [ ] "MS-DOS Prompt" window app on `W98RW_DosVm*` (text screen in a
-      window, Alt+Enter to full screen)
+- [x] `DOSPRMPT.EXE` (`apps/dosprmpt/`), the MS-DOS Prompt: COMSPEC or a
+      program in a new DOS VM, its text screen in a window (OEM font,
+      blinking cursor), typed keys as scan codes, Alt+Enter full screen and
+      back, closes with the VM. `DOSPRMPT.DLL` exports `DosPromptOpen` for
+      the shell (no Win32 child processes yet). `DOSPRMPT /T` runs in CI.
+      To do: the Start menu entry through the DLL, mouse, copy/paste,
+      INT 10h text output emulated for BIOSes that keep their own mode state
 - [ ] Program icons from the EXE's resources, notification area
       (Shell_NotifyIcon for Winamp), Russian labels (Пуск) with a CP1251 font
 
