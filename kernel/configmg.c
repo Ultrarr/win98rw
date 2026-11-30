@@ -20,9 +20,14 @@
  * and MPU-401 parts) can create nodes and give them logical configurations;
  * those are kept but nobody drives them yet.
  *
- * The registry calls answer "no such value", so drivers use defaults. */
+ * The registry (SYSTEM.REG, see config.c) says which VxD drives a node, as
+ * in Windows 98: HKLM\Enum\<node id> has Driver=<Class>\NNNN, and that key
+ * under ...\Services\Class has Driver= (the VxD file); DRVINST writes both
+ * from a driver's INF. Without them the node goes to the first loaded VxD
+ * that drives it. CM_Read/Write_Registry_Value work on the same keys. */
 #include "kernel.h"
 #include "vmmint.h"
+#include "../common/reg.h"
 
 #define CR_SUCCESS 0x00
 #define CR_INVALID_POINTER 0x03
@@ -531,11 +536,11 @@ static void key_of(struct devnode *d, const char *sub, u32 fl, char *out, u32 le
 {
     char k[160];
     u32 n = 0;
-    const char *a = (fl & 1) ? "System\\CurrentControlSet\\Services\\Class\\MEDIA\\0000"
-                             : "Enum\\";
+    const char *drv = (fl & 1) ? reg_str(config_dev_key(d->id, 0, NULL, 0), "Driver") : NULL;
+    const char *a = (fl & 1) ? "System\\CurrentControlSet\\Services\\Class\\" : "Enum\\";
     while (*a && n < sizeof k - 1) k[n++] = *a++;
-    if (!(fl & 1))
-        for (const char *b = d->id; *b && n < sizeof k - 1;) k[n++] = *b++;
+    for (const char *b = (fl & 1) ? (drv ? drv : "MEDIA\\0000") : d->id; *b && n < sizeof k - 1;)
+        k[n++] = *b++;
     if (sub && *sub) {
         if (n < sizeof k - 1) k[n++] = '\\';
         while (*sub && n < sizeof k - 1) k[n++] = *sub++;
@@ -562,18 +567,37 @@ static u32 cm_get_key(u32 dn, const char *sub, char *buf, u32 len, u32 fl)
     return CR_SUCCESS;
 }
 
+/* CM_Read_Registry_Value: flags bit 0 = the driver (software) key */
 static u32 cm_read_reg(u32 dn, const char *sub, const char *name, u32 type, void *buf, u32 *len, u32 fl)
 {
-    (void)type; (void)buf; (void)len;
+    (void)type;
     struct devnode *d = dn_of(dn);
-    kprintf("configmg: %s reads %s%s%s (%s): none\n", d ? d->id : "?", sub ? sub : "",
-            sub && *sub ? "\\" : "", name ? name : "(default)", (fl & 1) ? "software" : "hardware");
-    return CR_NO_SUCH_VALUE;
+    if (!d)
+        return CR_INVALID_DEVNODE;
+    struct rval *v = reg_value(config_dev_key(d->id, fl & 1, sub, 0), name);
+    kprintf("configmg: %s reads %s%s%s (%s): %s\n", d->id, sub ? sub : "",
+            sub && *sub ? "\\" : "", name ? name : "(default)", (fl & 1) ? "software" : "hardware",
+            v ? "found" : "none");
+    if (!v)
+        return CR_NO_SUCH_VALUE;
+    if (!len)
+        return CR_INVALID_POINTER;
+    u32 cap = *len;
+    *len = v->len;
+    if (!buf || cap < v->len)
+        return CR_BUFFER_SMALL;
+    memcpy(buf, v->data, v->len);
+    return CR_SUCCESS;
 }
 
 static u32 cm_write_reg(u32 dn, const char *sub, const char *name, u32 type, void *buf, u32 len, u32 fl)
 {
-    (void)dn; (void)sub; (void)name; (void)type; (void)buf; (void)len; (void)fl;
+    struct devnode *d = dn_of(dn);
+    if (!d)
+        return CR_INVALID_DEVNODE;
+    struct rkey *k = config_dev_key(d->id, fl & 1, sub, 1);
+    if (!k || reg_set(k, name, type, buf, len))
+        return CR_FAILURE;
     return CR_SUCCESS;
 }
 
@@ -713,6 +737,21 @@ static int same_file(const char *a, const char *b)
     return !*a && !*b;
 }
 
+/* Offers a node to a driver: PNP_NEW_DEVNODE, then CONFIG_START through
+ * the config handler it registers. */
+static void start_node(struct devnode *d, struct ddb *dd, const char *file)
+{
+    u32 eax = CR_SUCCESS;
+    vmm_control(dd, PNP_NEW_DEVNODE, (u32)d, DLVXD_LOAD_DRIVER, 0, 0, &eax);
+    if (!d->handler) {
+        kprintf("configmg: %s did not take %s (CR %x)\n", file, d->id, eax);
+        return;
+    }
+    d->driver = dd;
+    u32 cr = vmm_ccall5(d->handler, CONFIG_START, CONFIG_START_FIRST_START, (u32)d, d->refdata, 0);
+    kprintf("configmg: %s started by %s: CR %x\n", d->id, file, cr);
+}
+
 /* After the static VxDs are initialised: build the tree and start the
  * drivers of its nodes. */
 void configmg_boot(struct ddb *const *devs, const char *const *files, u32 n)
@@ -745,18 +784,23 @@ void configmg_boot(struct ddb *const *devs, const char *const *files, u32 n)
     }
     kprintf("configmg: %s: I/O %x, IRQ %u, DMA %u/%u (BLASTER)\n", d->id, a, irq, d8, d16 < 8 ? d16 : d8);
 
+    /* the registry's driver for the node, loaded if it is not yet */
+    struct rkey *sk = config_dev_key(d->id, 1, NULL, 0);
+    const char *rdrv = reg_str(sk, "Driver");
+    if (rdrv && *rdrv) {
+        struct ddb *dd = NULL;
+        for (u32 i = 0; i < n && !dd; i++)
+            if (same_file(rdrv, files[i]))
+                dd = devs[i];
+        u32 err = 0;
+        if (!dd)
+            dd = vmm_load_device(rdrv, 1, &err);
+        kprintf("configmg: %s: driver %s (registry)%s\n", d->id, rdrv, dd ? "" : ", not loaded");
+        if (dd)
+            start_node(d, dd, rdrv);
+    }
     for (u32 f = 0; f < 3 && drivers[0].files[f] && !d->driver; f++)
-        for (u32 i = 0; i < n && !d->driver; i++) {
-            if (!same_file(drivers[0].files[f], files[i]))
-                continue;
-            u32 eax = CR_SUCCESS;
-            vmm_control(devs[i], PNP_NEW_DEVNODE, (u32)d, DLVXD_LOAD_DRIVER, 0, 0, &eax);
-            if (!d->handler) {
-                kprintf("configmg: %s did not take %s (CR %x)\n", files[i], d->id, eax);
-                continue;
-            }
-            d->driver = devs[i];
-            u32 cr = vmm_ccall5(d->handler, CONFIG_START, CONFIG_START_FIRST_START, (u32)d, d->refdata, 0);
-            kprintf("configmg: %s started by %s: CR %x\n", d->id, files[i], cr);
-        }
+        for (u32 i = 0; i < n && !d->driver; i++)
+            if (same_file(drivers[0].files[f], files[i]))
+                start_node(d, devs[i], files[i]);
 }
