@@ -313,7 +313,8 @@ EXPORT VOID WINAPI W98RW_ProcessEnd(DWORD pid)
 {
     if (open_w && open_w->pid == pid)
         drop(open_w);
-    extern void timers_process_end(DWORD pid), sound_process_end(DWORD pid);
+    extern void timers_process_end(DWORD pid), sound_process_end(DWORD pid), ext_process_end(DWORD pid);
+    ext_process_end(pid);
     timers_process_end(pid);
     sound_process_end(pid);
 }
