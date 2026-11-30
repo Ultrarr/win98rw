@@ -36,7 +36,9 @@ drivers and games can be used as compatibility tests early.
 - [x] Calls from V86 code into the kernel (ARPL stubs in the resident loader)
 - [x] Virtual PIC: DOS may move the IRQ vector base; the real PIC stays put
 - [x] XMS 3.0 driver in the kernel (EMB alloc/move/lock, HMA, virtual A20)
-- [x] Virtual timer (VTD) and DMA (VDMAD)
+- [x] Virtual timer (VTD) and DMA (VDMAD); every VM's timer runs in real
+      time (a VM that is not running collects its ticks), and each VM's BIOS
+      tick count is its own
 - [x] Several VMs, scheduler, DOS boxes (`NEWVM`, Ctrl+Alt+F1..F8)
 - [x] DPMI 0.9 host for DOS extenders (single client; an Open Watcom DOS/4GW program runs)
 - [ ] VCPI, several DPMI clients, DPMI in VMs other than VM 1 (needs IOPL 0

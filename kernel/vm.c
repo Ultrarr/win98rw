@@ -67,6 +67,7 @@ static void inst_init(void)
     inst_add(0x000, 0x400);         /* interrupt vectors */
     inst_add(0x417, 0x27);          /* keyboard flags and buffer */
     inst_add(0x449, 0x1E);          /* video mode, cursor, CRTC base */
+    inst_add(0x46C, 0x05);          /* timer ticks: each VM's BIOS counts its own */
     inst_add(0x480, 0x0B);          /* keyboard buffer bounds, EGA info */
     inst_add(0x496, 0x02);          /* enhanced keyboard flags */
     inst_add(0x4A8, 0x04);          /* video save pointer */
@@ -193,7 +194,7 @@ void vm_deliver_pending(struct regs *r)
     if (!(r->eflags & EFL_IF))
         return;
     if (v->tick_pending && !(v->vimr & 1)) {
-        v->tick_pending = 0;
+        v->tick_pending--;
         vm_raise(r, 0);
         return;
     }
@@ -402,19 +403,34 @@ int vm_int16(struct regs *r)
     return 1;                       /* retry the INT 16h */
 }
 
+#define TICK_BACKLOG 4
+
 void vm_irq0(struct regs *r)
 {
     struct vm *v = vm_cur;
     vtd_ms();                       /* keeps the system clock going */
-    int due = vtd_tick(v) | v->tick_pending;
-    v->tick_pending = 0;
+    /* Every VM's timer runs in real time, as with VTD in 9x: a VM that is
+     * not running collects its ticks and gets them when it runs again
+     * (at most TICK_BACKLOG, so a long wait does not turn into a burst). */
+    for (u32 i = 0; i < MAX_VMS; i++) {
+        struct vm *w = &vms[i];
+        if (w != v && w->state != VM_FREE && w->state != VM_ZOMBIE &&
+            vtd_tick(w) && w->tick_pending < TICK_BACKLOG)
+            w->tick_pending++;
+    }
+    int due = vtd_tick(v);
+    if (due && v->tick_pending < TICK_BACKLOG)
+        v->tick_pending++;
+    due = v->tick_pending != 0;
+    if (due)
+        v->tick_pending--;
     if (slice_used < SLICE * 64)
         slice_used += vtd_real_period;
     if (vm_count > 1 && slice_used >= SLICE) {
         struct vm *n = vm_switchable(0) ? pick_next() : NULL;
         if (n) {
             outb(0x20, 0x60);       /* specific EOI, IRQ 0 */
-            v->tick_pending = (u8)due;
+            v->tick_pending += (u8)due;
             vm_switch(r, n);
             return;
         }
