@@ -1,7 +1,7 @@
 /* W32TEST.EXE - a Win32 console program for win98rw's KERNEL32.DLL:
  * console output, command line, heap, VirtualAlloc, files, modules and
  * GetProcAddress, environment, version, time, processes, threads and
- * synchronisation. Built with -nostdlib so it
+ * synchronisation, structured exceptions. Built with -nostdlib so it
  * imports only KERNEL32. Prints "W32TEST: PASS"; the exit code is the
  * number of the failed check, 0 = pass. With /T the output also goes to
  * the QEMU debug console (port E9h).
@@ -181,6 +181,157 @@ static void threads_test(void)
         fail(41, "Interlocked calls");
 }
 
+/* ---------------------------------------------------------------- SEH */
+
+/* guarded(body, arg, handler): runs body(arg) under a frame on the FS:[0]
+ * chain, as a compiler's __try does. 0: body returned; 1: the handler
+ * took the exception (catch_it) and the frame's code went on at its
+ * resume address. The frame: next, handler, ESP, EBP, resume address. */
+struct frame { struct frame *next; void *handler; DWORD esp, ebp, resume; };
+int guarded(void (*body)(void *), void *arg, void *handler);
+__asm__(".text\n"
+        ".globl _guarded\n"
+        "_guarded:\n\t"
+        "pushl %ebp\n\t"
+        "movl %esp, %ebp\n\t"
+        "pushl %ebx\n\t"
+        "pushl %esi\n\t"
+        "pushl %edi\n\t"
+        "subl $20, %esp\n\t"
+        "movl %fs:0, %eax\n\t"
+        "movl %eax, 0(%esp)\n\t"
+        "movl 16(%ebp), %eax\n\t"
+        "movl %eax, 4(%esp)\n\t"
+        "movl %esp, 8(%esp)\n\t"
+        "movl %ebp, 12(%esp)\n\t"
+        "movl $1f, 16(%esp)\n\t"
+        "movl %esp, %fs:0\n\t"
+        "pushl 12(%ebp)\n\t"
+        "call *8(%ebp)\n\t"
+        "addl $4, %esp\n\t"
+        "xorl %eax, %eax\n\t"
+        "jmp 2f\n"
+        "1:\n\t"
+        "movl $1, %eax\n"
+        "2:\n\t"
+        "movl 0(%esp), %ecx\n\t"
+        "movl %ecx, %fs:0\n\t"
+        "addl $20, %esp\n\t"
+        "popl %edi\n\t"
+        "popl %esi\n\t"
+        "popl %ebx\n\t"
+        "popl %ebp\n\t"
+        "ret");
+
+static EXCEPTION_RECORD seen;
+static int inner_calls, inner_unwound;
+static volatile DWORD after;
+
+/* takes every exception: unwinds the newer frames, goes on at its frame */
+static EXCEPTION_DISPOSITION __cdecl catch_it(EXCEPTION_RECORD *r, void *frame, CONTEXT *c, void *dc)
+{
+    if (r->ExceptionFlags & 6)
+        return ExceptionContinueSearch;     /* an unwind passing by */
+    seen = *r;
+    RtlUnwind(frame, NULL, r, 0);
+    struct frame *f = frame;
+    c->Esp = f->esp;
+    c->Ebp = f->ebp;
+    c->Eip = f->resume;
+    return ExceptionContinueExecution;
+}
+
+/* fixes the faulting instruction's result and goes on after it */
+static EXCEPTION_DISPOSITION __cdecl fix_it(EXCEPTION_RECORD *r, void *frame, CONTEXT *c, void *dc)
+{
+    if (r->ExceptionFlags & 6)
+        return ExceptionContinueSearch;
+    seen = *r;
+    if (r->ExceptionCode == EXCEPTION_INT_DIVIDE_BY_ZERO) {
+        c->Eip += 2;                        /* DIV ECX */
+        c->Eax = 77;
+    }
+    return ExceptionContinueExecution;
+}
+
+static EXCEPTION_DISPOSITION __cdecl pass_it(EXCEPTION_RECORD *r, void *frame, CONTEXT *c, void *dc)
+{
+    if (r->ExceptionFlags & 2)
+        inner_unwound++;
+    else
+        inner_calls++;
+    return ExceptionContinueSearch;
+}
+
+static void bad_write(void *p)
+{
+    *(volatile int *)p = 1;
+    after = 1;                              /* never gets here */
+}
+
+static void div_zero(void *p)
+{
+    DWORD q;
+    __asm__ volatile("xorl %%ecx, %%ecx\n\t"
+                     "movl $10, %%eax\n\t"
+                     "xorl %%edx, %%edx\n\t"
+                     "divl %%ecx"
+                     : "=a"(q) :: "ecx", "edx", "cc");
+    after = q;
+}
+
+static void raise_it(void *p)
+{
+    ULONG_PTR a[2] = { 11, 22 };
+    RaiseException(0xE0001234, 0, 2, a);
+    after = 5;
+}
+
+static void nested(void *p)
+{
+    guarded(bad_write, p, pass_it);
+    after = 2;
+}
+
+static LONG WINAPI top_filter(EXCEPTION_POINTERS *ep)
+{
+    if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_INT_DIVIDE_BY_ZERO)
+        return EXCEPTION_CONTINUE_SEARCH;
+    ep->ContextRecord->Eip += 2;
+    ep->ContextRecord->Eax = 88;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+#define NOWHERE ((void *)0xB0000010)        /* above every process, below the shared arena */
+
+static void seh_test(void)
+{
+    DWORD chain;
+    __asm__ volatile("movl %%fs:0, %0" : "=r"(chain));
+    after = 0;
+    if (guarded(bad_write, NOWHERE, catch_it) != 1 || after ||
+        seen.ExceptionCode != EXCEPTION_ACCESS_VIOLATION || seen.NumberParameters != 2 ||
+        seen.ExceptionInformation[0] != 1 || seen.ExceptionInformation[1] != (ULONG_PTR)NOWHERE)
+        fail(42, "an access violation caught by a handler");
+    if (guarded(div_zero, NULL, fix_it) != 0 || after != 77 || seen.ExceptionCode != EXCEPTION_INT_DIVIDE_BY_ZERO)
+        fail(43, "a handler goes on after a division by zero");
+    if (guarded(raise_it, NULL, fix_it) != 0 || after != 5 || seen.ExceptionCode != 0xE0001234 ||
+        seen.NumberParameters != 2 || seen.ExceptionInformation[1] != 22)
+        fail(44, "RaiseException");
+    after = 0;
+    if (guarded(nested, NOWHERE, catch_it) != 1 || after || inner_calls != 1 || inner_unwound != 1)
+        fail(45, "RtlUnwind through a newer frame");
+    DWORD now;
+    __asm__ volatile("movl %%fs:0, %0" : "=r"(now));
+    if (now != chain)
+        fail(46, "the FS:[0] chain after the handlers");
+    SetUnhandledExceptionFilter(top_filter);
+    div_zero(NULL);
+    SetUnhandledExceptionFilter(NULL);
+    if (after != 88)
+        fail(48, "SetUnhandledExceptionFilter");
+}
+
 void __stdcall start(void)
 {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -192,6 +343,10 @@ void __stdcall start(void)
     for (const char *p = cmd; *p; p++)
         if (p[0] == '/' && (p[1] | 0x20) == 'c' && p[2] >= '0' && p[2] <= '9')
             child = p[2] - '0' + 1;
+    if (child == 4) {               /* /C3: an exception nobody takes */
+        *(volatile int *)0xB0000010 = 1;
+        ExitProcess(98);
+    }
     if (child) {
         /* a child process: its own image at the same base, its own data */
         char m[] = "W32TEST: child 0 running\r\n";
@@ -325,6 +480,17 @@ void __stdcall start(void)
         fail(28, "a child changed our memory");
 
     threads_test();
+    seh_test();
+
+    /* a fault nobody takes ends only that process */
+    char c3[24] = "W32TEST.EXE /C3";
+    PROCESS_INFORMATION p3;
+    if (!CreateProcessA(NULL, c3, NULL, NULL, FALSE, 0, NULL, NULL, &si, &p3) ||
+        WaitForSingleObject(p3.hProcess, 10000) != WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(p3.hProcess, &code) || code != EXCEPTION_ACCESS_VIOLATION)
+        fail(47, "an unhandled exception ends its process");
+    CloseHandle(p3.hThread);
+    CloseHandle(p3.hProcess);
 
     say("W32TEST: PASS\r\n");
     ExitProcess(0);

@@ -128,6 +128,7 @@ struct proc {
     char path[MAX_PATH];
     u8 tls_used[TLS_SLOTS];
     u8 in_hooks;                /* running the idle hooks */
+    LPTOP_LEVEL_EXCEPTION_FILTER filter;    /* SetUnhandledExceptionFilter */
     u32 kstack[256];            /* first steps of a new process */
 };
 extern struct proc procs[MAX_PROCS];
@@ -142,6 +143,7 @@ struct thread {
     struct proc *proc;
     u32 exit_code, refs, last_error, suspend;
     int priority;
+    u8 exc_depth;               /* exceptions being dispatched (exc.c) */
     u16 fs;                     /* TEB selector */
     u32 stack_h;                /* its own stack (CreateThread), freed when it ends */
     void *tls[TLS_SLOTS];
@@ -163,6 +165,7 @@ void thread_kill_others(struct proc *p, u32 code);  /* all of p's threads but th
 u32 k32_vcall(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, u32 *esi, u32 *edi);
 int k32_have_vendor(void);
 void proc_init(void);
+void exc_init(void);                        /* exc.c: the host delivers faults to us */
 struct proc *proc_spawn(const char *path, const char *cmdline);   /* NULL: error set */
 void proc_exit(u32 code) __attribute__((noreturn));
 void proc_kill(struct proc *p, u32 code);
