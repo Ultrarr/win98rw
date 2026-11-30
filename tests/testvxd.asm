@@ -19,7 +19,12 @@ _Allocate_Device_CB_Area equ 0A7h
 Install_IO_Handler      equ 96h
 Get_Profile_Decimal_Int equ 0ABh
 Out_Debug_String        equ 0C2h
+Install_V86_Break_Point equ 09h
+Remove_V86_Break_Point  equ 0Ah
 Allocate_V86_Call_Back  equ 0Bh
+Allocate_PM_Call_Back   equ 0Ch
+Hook_Device_Service     equ 90h
+_AllocateThreadDataSlot equ 0FFh
 Simulate_Far_Ret        equ 4Ah
 Begin_Nest_V86_Exec     equ 82h
 Exec_Int                equ 84h
@@ -70,6 +75,7 @@ Client_EBX      equ 10h
 Client_EDX      equ 14h
 Client_ECX      equ 18h
 Client_EAX      equ 1Ch
+Client_EIP      equ 24h
 Client_EFlags   equ 2Ch
 Client_DS       equ 3Ch
 CB_High_Linear  equ 04h
@@ -290,6 +296,8 @@ init_complete:
         add     esp, 4
         call    pic_dma_init
         jc      fail
+        call    hook_tests
+        jc      fail
         mov     esi, msg_ready
         VMMCall Out_Debug_String
         or      byte [stages], 4
@@ -314,6 +322,42 @@ destroy_vm:
         ret
 
 fail:   stc
+        ret
+
+; Hook_Device_Service on our own service 0 (the hook adds 1 to what the
+; original returns), a PM callback and a thread data slot.
+hook_tests:
+        mov     eax, (TESTVXD_ID << 16) | 0
+        mov     esi, svc0_hook
+        VMMCall Hook_Device_Service
+        jc      .bad
+        mov     [svc0_prev], esi
+        call    call_self
+        cmp     eax, 0101h
+        jne     .bad
+        mov     esi, pm_cb
+        xor     edx, edx
+        VMMCall Allocate_PM_Call_Back
+        jc      .bad
+        test    eax, eax
+        jz      .bad
+        VMMCall _AllocateThreadDataSlot
+        test    eax, eax
+        jz      .bad
+        clc
+        ret
+.bad:   stc
+        ret
+svc0_hook:
+        call    [svc0_prev]
+        inc     eax
+        ret
+pm_cb:  ret
+
+; V86 breakpoint (V86 API AX=9, BX:CX = address): AX=4242h, skip the byte.
+bp_hit: mov     word [ebp + Client_EAX], 4242h
+        inc     word [ebp + Client_EIP]
+        VMMCall Remove_V86_Break_Point
         ret
 
 ; VPICD: virtualize IRQ 8 (the RTC); VXDTEST makes it tick. VDMAD: the
@@ -425,6 +469,7 @@ io_hook:
 ;         DX=VM id, SI=VMs created, DI=VMs destroyed
 ;   AX=6: BX/CX/DX = IRQ 8 hardware interrupts / virtual ones / virtual EOIs
 ;   AX=7: virtualize IRQ 8 (VPICD); AX=8: give it back
+;   AX=9: V86 breakpoint at BX:CX (sets AX=4242h and skips one byte)
 ;   AX=1: AX=sum of the CX bytes at DS:SI (read through High_Linear)
 ;   AX=2: store BX in this VM's control block area; AX=3: AX=that value
 ;   AX=4: BX=first 2 bytes of VXDTEST.COM (read with Exec_VxD_Int), CX=INT 12h
@@ -451,6 +496,8 @@ v86_api:
         je      .take
         cmp     eax, 8
         je      .give
+        cmp     eax, 9
+        je      .bp
         or      dword [ebp + Client_EFlags], 1
         ret
 .state: mov     word [ebp + Client_EAX], 5739h
@@ -501,6 +548,13 @@ v86_api:
         mov     eax, [eois]
         mov     [ebp + Client_EDX], ax
         ret
+.bp:    movzx   eax, word [ebp + Client_EBX]
+        shl     eax, 16
+        mov     ax, [ebp + Client_ECX]
+        mov     esi, bp_hit
+        xor     edx, edx
+        VMMCall Install_V86_Break_Point
+        jmp     .cf
 .take:  call    irq8_take
         jmp     .cf
 .give:  call    irq8_give
@@ -531,6 +585,7 @@ conv_kb     resd 1
 handle      resd 1
 callback    resd 1
 irq8        resd 1
+svc0_prev   resd 1
 hw_ints     resd 1
 virt_ints   resd 1
 eois        resd 1

@@ -20,6 +20,8 @@
 #define HOST_STUB_LIN 0x003FF000u   /* one ring-3 page of host stubs */
 #define STUB_RETF 0x400             /* RETF used by save/restore state */
 #define STUB_RAW 0x500              /* raw switch protected -> real mode */
+#define STUB_PMCB 0x600             /* VxD PM callbacks: INT 30h ; RETF */
+#define MAX_PMCB 64
 #define CLIENT_LIN_BASE 0x00400000u
 #define CLIENT_LIN_END 0xB0000000u
 #define PRIV_PARAS 0x100            /* host data in the client's DOS memory */
@@ -39,6 +41,7 @@ static u16 seg_cache_seg[32], seg_cache_sel[32];
 static u32 nseg_cache;
 
 static u32 pmvec_sel[256], pmvec_off[256];
+static u32 vxd_sel[256], vxd_off[256];  /* Set_PM_Int_Vector before a client ran */
 static u16 rmvec_orig[256][2];
 static u8 rmvec_saved[256];
 
@@ -760,6 +763,13 @@ int dpmi_trap(struct regs *r)
         uptr ip = ptr((u16)r->cs, r->eip);
         u8 op = peek8(ip);
         if ((r->cs & ~3) == (SEL_HOSTCODE & ~3)) {
+            if (r->eip >= STUB_PMCB && r->eip < STUB_PMCB + MAX_PMCB * 4 && !(r->eip & 3)) {
+                u32 cs = r->cs, eip = r->eip;
+                vmm_pm_callback(r, (r->eip - STUB_PMCB) / 4);
+                if (r->cs == cs && r->eip == eip)
+                    r->eip += 2;        /* on to the RETF */
+                return 1;
+            }
             if (r->eip == STUB_RAW) {   /* raw switch to real mode */
                 go_v86(r, (u16)r->esi, (u16)r->edi, (u16)r->edx, (u16)r->ebx,
                        (u16)r->eax, (u16)r->ecx);
@@ -829,8 +839,8 @@ static void enter_pm(struct regs *r)
     cl.env_seg = peek16(((uptr)cl.psp << 4) + 0x2C);
 
     for (u32 v = 0; v < 256; v++) {
-        pmvec_sel[v] = SEL_HOSTCODE;
-        pmvec_off[v] = v * 4;
+        pmvec_sel[v] = vxd_sel[v] ? vxd_sel[v] : SEL_HOSTCODE;
+        pmvec_off[v] = vxd_sel[v] ? vxd_off[v] : v * 4;
     }
     u16 cs = new_sel((u32)cl.rm_cs << 4, 0xFFFF, 0xFA, 0);
     u16 ds = new_sel((u32)r->v86_ds << 4, 0xFFFF, 0xF2, 0);
@@ -919,6 +929,12 @@ void dpmi_init(void)
     p[STUB_RETF] = 0xCB;
     p[STUB_RAW] = 0xCD;
     p[STUB_RAW + 1] = 0x30;
+    for (u32 i = 0; i < MAX_PMCB; i++) {
+        p[STUB_PMCB + i * 4] = 0xCD;
+        p[STUB_PMCB + i * 4 + 1] = 0x30;
+        p[STUB_PMCB + i * 4 + 2] = 0xCB;
+        p[STUB_PMCB + i * 4 + 3] = 0x90;
+    }
     mm_map_user(HOST_STUB_LIN, f, 0);
     gdt_set(SEL_HOSTCODE >> 3, seg_desc(HOST_STUB_LIN, 0xFFF, 0xFA, 0x4));
     gdt_set(SEL_LDT >> 3, seg_desc((u32)ldt, sizeof ldt - 1, 0x82, 0));
@@ -927,4 +943,38 @@ void dpmi_init(void)
     v86_callback_alloc(rm_return, &ret_seg, &ret_off);
     v86_callback_alloc(raw_to_pm, &raw_seg, &raw_off);
     kprintf("dpmi: DPMI 0.9 host ready, entry %x:%x\n", enter_seg, enter_off);
+}
+
+/* Protected-mode address of VxD callback stub i (Allocate_PM_Call_Back). */
+int dpmi_pm_callback_addr(u32 i, u16 *sel, u32 *off)
+{
+    if (i >= MAX_PMCB)
+        return 0;
+    *sel = SEL_HOSTCODE;
+    *off = STUB_PMCB + i * 4;
+    return 1;
+}
+
+/* Get/Set_PM_Int_Vector for VxDs: the running client's vector, or the one
+ * every client starts with. */
+void dpmi_get_pm_vec(u8 v, u16 *sel, u32 *off)
+{
+    if (dpmi_active) {
+        *sel = (u16)pmvec_sel[v];
+        *off = pmvec_off[v];
+    } else {
+        *sel = (u16)(vxd_sel[v] ? vxd_sel[v] : SEL_HOSTCODE);
+        *off = vxd_sel[v] ? vxd_off[v] : v * 4u;
+    }
+}
+
+void dpmi_set_pm_vec(u8 v, u16 sel, u32 off)
+{
+    if (dpmi_active) {
+        pmvec_sel[v] = sel;
+        pmvec_off[v] = off;
+    } else {
+        vxd_sel[v] = sel;
+        vxd_off[v] = off;
+    }
 }
