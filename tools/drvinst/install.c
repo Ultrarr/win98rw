@@ -9,8 +9,9 @@
  *                                          DevLoader, Driver, ... from AddReg
  *   files from CopyFiles, lines from UpdateInis (SYSTEM.INI device=),
  *   the INF itself as INF\OEMn.INF.
- * The kernel reads SYSTEM.REG at boot: CONFIGMG finds a device node's
- * driver through these keys and loads it. */
+ * The registry is the one the kernel has (common/regstore.h): under
+ * win98rw the live one, so CONFIGMG finds a device node's driver through
+ * these keys at the next boot, as SYSTEM.DAT. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +26,7 @@
 #include "install.h"
 #include "../../common/reg.h"
 #include "../../common/ini.h"
+#include "../../common/regstore.h"
 
 void *cfg_alloc(uint32_t n) { return malloc(n ? n : 1); }
 void cfg_free(void *p) { free(p); }
@@ -225,32 +227,8 @@ const struct drv_model *drv_find(struct drv_model *m, int n, const char *hwid)
 
 /* ------------------------------------------------------------ registry */
 
-int drv_reg_load(const char *windir)
-{
-    char path[300];
-    unsigned long len;
-    snprintf(path, sizeof path, "%sSYSTEM.REG", windir);
-    reg_clear();
-    reg_root();
-    char *t = drv_read_file(path, &len);
-    if (!t)
-        return 0;
-    uint32_t bad = reg_load(t, (uint32_t)len);
-    free(t);
-    return bad ? -1 : 1;
-}
-
-int drv_reg_save(const char *windir)
-{
-    char path[300];
-    snprintf(path, sizeof path, "%sSYSTEM.REG", windir);
-    uint32_t n = reg_save(0, 0);
-    char *b = malloc(n + 1);
-    reg_save(b, n + 1);
-    int r = drv_write_file(path, b, n);
-    free(b);
-    return r;
-}
+int drv_reg_load(const char *windir) { return regstore_load(windir); }
+int drv_reg_save(const char *windir) { return regstore_save(windir); }
 
 static struct rkey *root_key(const char *r, struct rkey *hkr)
 {
@@ -590,7 +568,7 @@ const char *drv_install(struct drv_ctx *c, const struct drv_model *m, const char
     if (!is)
         return "install section not found";
     if (drv_reg_load(c->windir) < 0)
-        say(c, "Warning: SYSTEM.REG has lines that were not understood", 0, 0);
+        say(c, "Warning: part of the registry could not be read", 0, 0);
 
     /* Enum key and driver key (an earlier install of the device is reused) */
     char ep[200];
@@ -644,6 +622,6 @@ const char *drv_install(struct drv_ctx *c, const struct drv_model *m, const char
     reg_set_str(hkr, "InfSection", m->section);
     reg_set_str(hkr, "MatchingDeviceId", hwid);
     if (drv_reg_save(c->windir))
-        return "cannot write SYSTEM.REG";
+        return "cannot write the registry";
     return 0;
 }

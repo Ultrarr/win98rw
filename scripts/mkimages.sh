@@ -17,14 +17,16 @@ trap 'rm -rf "$tmp"' EXIT
 
 # The Windows directory's configuration, made the way a user makes it:
 # DRVINST installs TESTDRV.INF (TESTVXD.VXD as the driver of the Sound
-# Blaster node) into an empty SYSTEM.INI and SYSTEM.REG.
+# Blaster node) into SYSTEM.INI and the base registry (SYSTEM.DAT and
+# USER.DAT from tests/registry/base.reg).
 win="$tmp/win"; src="$tmp/src"
 mkdir -p "$win" "$src"
 cp "$root/tests/drivers/TESTDRV.INF" "$src/TESTDRV.INF"
 cp "$b/TESTVXD.VXD" "$src/TESTVXD.VXD"
 printf '[boot]\r\nshell=COMMAND.COM\r\n\r\n[386Enh]\r\n' > "$win/SYSTEM.INI"
+cp "$b/SYSTEM.DAT" "$b/USER.DAT" "$win/"
 "$b/host/drvinst" /Q /D "$win" "$src/TESTDRV.INF" '*PNPB003'
-config=("$win/SYSTEM.INI" "$win/SYSTEM.REG" "$b/SYSTEM.DAT" "$b/USER.DAT")
+config=("$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT")
 
 mk() { # image autoexec-lines...
     local img=$1; shift

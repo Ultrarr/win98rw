@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Configuration for VxDs: SYSTEM.INI (the Get_Profile_* services) and the
  * registry (_RegOpenKey and friends), both read at boot from the Windows
- * directory (the directory of W98RW.SYS). The registry is the text file
- * SYSTEM.REG (REGEDIT4) that DRVINST and the control panel write; it is
- * kept in the kernel heap. VxDs may change it, but their changes are not
- * written back: like a Windows 98 started with a read-only registry. */
+ * directory (the directory of W98RW.SYS). The registry itself is
+ * SYSTEM.DAT/USER.DAT (regapi.c); a SYSTEM.REG (REGEDIT4) found there is
+ * read first, as an import, and the hives go over it. It is kept in the
+ * kernel heap and shared with Win32 programs through ADVAPI32, which
+ * writes the changed hives back. */
 #include "kernel.h"
 #include "vmmint.h"
 #include "../common/reg.h"
@@ -49,6 +50,7 @@ void config_load(const char *dir)
         kprintf("config: %s, %u bytes\n", path, len);
     }
     reg_root();
+    registry_hives();               /* the hives win over SYSTEM.REG */
 }
 
 /* ------------------------------------------------------- SYSTEM.INI */

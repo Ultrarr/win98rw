@@ -135,8 +135,27 @@ static LONG save_changed(void)
             LONG e = save_hive(dir, h);
             if (e)
                 r2 = e;
+            else if (h == 0) {      /* SYSTEM.REG was imported into the hive */
+                char p[160];
+                unsigned n = slen(dir);
+                if (n + 11 < sizeof p) {
+                    copy(p, dir);
+                    copy(p + n, "SYSTEM.REG");
+                    DeleteFileA(p);
+                }
+            }
         }
     return r2;
+}
+
+/* The CREG image of a hive (0 HKEY_LOCAL_MACHINE, 1 HKEY_USERS) as the
+ * kernel has it now; buf NULL: *len gets the size. For the win98rw tools
+ * that edit the registry as a whole (common/regstore.c). */
+EXPORT LONG WINAPI W98RW_GetHive(DWORD hive, BYTE *buf, DWORD *len)
+{
+    if (!len || hive > 1)
+        return ERROR_INVALID_PARAMETER;
+    return K(0x101, hive, buf, len);
 }
 
 /* ---------------------------------------------------------- registry */

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Installing a device driver from a Windows 95/98 INF file into a win98rw
- * Windows directory: files are copied, the registry (SYSTEM.REG) gets the
+ * Windows directory: files are copied, the registry (SYSTEM.DAT) gets the
  * device's Enum key and driver key, SYSTEM.INI and the other INI files are
  * updated. Used by DRVINST.EXE and the control panel. */
 #ifndef DRVINST_INSTALL_H
@@ -37,7 +37,8 @@ const struct drv_model *drv_find(struct drv_model *m, int n, const char *hwid);
 const char *drv_install(struct drv_ctx *c, const struct drv_model *m, const char *hwid,
                         char *key, int keycap);
 
-/* Registry file helpers: SYSTEM.REG in windir. */
+/* The registry into reg.c's tree and back (common/regstore.h): under
+ * win98rw the live one, elsewhere SYSTEM.DAT/USER.DAT in windir. */
 int drv_reg_load(const char *windir);
 int drv_reg_save(const char *windir);
 

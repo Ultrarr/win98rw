@@ -7,6 +7,7 @@
 /* regapi.c: registry hives and the registry for Win32 programs */
 struct regs;
 void registry_boot(void);
+void registry_hives(void);
 void registry_vendor_call(struct regs *r);
 void registry_client_gone(void);
 

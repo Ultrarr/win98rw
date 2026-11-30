@@ -121,7 +121,7 @@ $(B)/W32TEST.EXE: tests/w32test.c
 
 # Driver installer: a MinGW C program on our MSVCRT.DLL, and the same code
 # for the host (unit tests; the test images' SYSTEM.REG is made with it)
-DRVSRC := tools/drvinst/main.c tools/drvinst/inf.c tools/drvinst/install.c common/reg.c common/ini.c
+DRVSRC := tools/drvinst/main.c tools/drvinst/inf.c tools/drvinst/install.c common/reg.c common/ini.c common/creg.c common/regstore.c
 DRVHDR := $(wildcard tools/drvinst/*.h common/*.h)
 $(B)/DRVINST.EXE: $(DRVSRC) $(DRVHDR)
 	@mkdir -p $(B)
@@ -130,7 +130,7 @@ $(B)/DRVINST.EXE: $(DRVSRC) $(DRVHDR)
 		-Wl,--disable-dynamicbase -o $@ $(DRVSRC)
 
 # Control panel: a Win32 GUI program with the settings and installer code
-CPLSRC := tools/control/control.c tools/control/settings.c tools/drvinst/inf.c tools/drvinst/install.c common/reg.c common/ini.c
+CPLSRC := tools/control/control.c tools/control/settings.c tools/drvinst/inf.c tools/drvinst/install.c common/reg.c common/ini.c common/creg.c common/regstore.c
 $(B)/CONTROL.EXE: $(CPLSRC) $(DRVHDR) tools/control/settings.h
 	@mkdir -p $(B)
 	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -Wno-cast-function-type \

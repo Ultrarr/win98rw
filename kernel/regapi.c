@@ -42,6 +42,13 @@ void registry_boot(void)
             n++;
         }
     reg_dir[dir] = 0;
+}
+
+/* The hives go over whatever is in the tree (SYSTEM.REG, which config_load
+ * reads as an import), so their values win. Called by config_load and
+ * once more after vmm_init (without VxDs config_load does not run). */
+void registry_hives(void)
+{
     static const char *const names[2] = { "SYSTEM.DAT", "USER.DAT" };
     static const u32 roots[2] = { HKEY_LOCAL_MACHINE, HKEY_USERS };
     reg_root();
@@ -49,6 +56,7 @@ void registry_boot(void)
         u32 size = boot.reg_size[h], phys = boot.reg_phys[h];
         if (!size)
             continue;
+        boot.reg_size[h] = 0;
         int r = creg_load(reg_predef(roots[h]), P2V(phys), size);
         kprintf("registry: %s, %u bytes%s\n", names[h], size,
                 r == CREG_BAD ? ", damaged (partly read)" : r ? ", out of memory" : "");

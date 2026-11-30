@@ -199,6 +199,17 @@ int main(int argc, char **argv)
     n = sizeof user;
     CHECK(53, GetUserNameA(user, &n) && n == strlen(user) + 1, "GetUserNameA", n);
 
+    /* 54: one registry: what DRVINST installed before (test image) is in
+     * the kernel's registry, not in a file of its own */
+    n = sizeof user;
+    r = RegOpenKeyA(HKEY_LOCAL_MACHINE, "Enum\\ROOT\\W98RW0001\\0000", &k);
+    r = r ? r : RegQueryValueExA(k, "Driver", NULL, NULL, (BYTE *)user, &n);
+    CHECK(54, !r && !strcmp(user, "MEDIA\\0001"), "DRVINST's driver key in the live registry", r);
+    if (!r)
+        RegCloseKey(k);
+    f = fopen("SYSTEM.REG", "rb");
+    CHECK(55, f == NULL, "no SYSTEM.REG next to the hives", 0);
+
     const char *ok = "REGTEST: PASS\r\n";
     fputs(ok, stdout);
     dbgcon(ok);

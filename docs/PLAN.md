@@ -119,18 +119,17 @@ drivers and games can be used as compatibility tests early.
       games need. A built-in IOS for VCACHE/IFSMGR/VFAT is a later step.
 - [x] Configuration as in Windows 98: `SYSTEM.INI` (Get_Profile_String,
       _Decimal/Hex_Int, _Boolean, _Fixed_Point, Get_Next_Profile_String;
-      `[386Enh] device=` loads static VxDs) and the registry, kept as a
-      REGEDIT4 text file `SYSTEM.REG` in the Windows directory (the
-      directory of W98RW.SYS) and served to VxDs (_RegOpenKey,
-      _RegQueryValueEx, _RegEnumKey/Value, _RegSetValueEx, ...). VxD changes
-      stay in memory. CONFIGMG finds a device node's driver through
+      `[386Enh] device=` loads static VxDs) and the registry (SYSTEM.DAT/
+      USER.DAT in the Windows directory, the directory of W98RW.SYS; see
+      Step 4) served to VxDs (_RegOpenKey,
+      _RegQueryValueEx, _RegEnumKey/Value, _RegSetValueEx, ...). CONFIGMG finds a device node's driver through
       `HKLM\Enum\<id>\Driver` and the driver key's `Driver=`, loads it if
       needed, and answers CM_Read/Write_Registry_Value from those keys
 - [x] `DRVINST.EXE`: installs a driver from a Windows 95/98 INF (models by
       hardware id, CopyFiles/DelFiles/RenFiles, AddReg/DelReg, UpdateInis,
-      directory ids), writing SYSTEM.REG and SYSTEM.INI like the Windows 98
+      directory ids), writing the registry and SYSTEM.INI like the Windows 98
       device installer; `DRVINST /L file.INF` lists the devices. The test
-      images get their SYSTEM.REG from it (`tests/drivers/TESTDRV.INF`)
+      images get their SYSTEM.DAT from it (`tests/drivers/TESTDRV.INF`)
 - [ ] Events, timeouts, real-mode init, a larger global V86 data pool
       (NDIS2SUP and RMM want 4-8 KiB)
 - [ ] Selectors as in 9x (flat code 28h, flat data 30h) if VxDs depend on them
@@ -169,9 +168,13 @@ drivers and games can be used as compatibility tests early.
       (HKEY_LOCAL_MACHINE) and `USER.DAT` (HKEY_USERS) next to W98RW.SYS,
       the kernel reads the CREG format (`common/creg.c`, checked with a
       real Windows 98 SYSTEM.DAT: 6921 keys read and written back
-      unchanged), SYSTEM.REG is merged on top; ADVAPI32 writes changed hives
-      back on RegFlushKey and when the program ends (old file kept as
-      `.DA0`). `REGEDIT.EXE`: import/export of .REG files with Windows 98's
+      unchanged). There is one registry: the kernel, VxDs, ADVAPI32,
+      DRVINST and CONTROL.EXE all use it (the tools through
+      `common/regstore.c`: a snapshot of the live registry, changes written
+      back with Reg* calls; on the host the files). A `SYSTEM.REG` text
+      file is only an import: read under the hives at boot, removed once
+      SYSTEM.DAT is written. ADVAPI32 writes changed hives back on
+      RegFlushKey and when the program ends (old file kept as `.DA0`). `REGEDIT.EXE`: import/export of .REG files with Windows 98's
       command line (`/S`, `/E`) and a text-mode editor; `tools/mkreg`
       converts between .REG text and SYSTEM.DAT/USER.DAT on the host.
       REGTEST.EXE runs in CI
@@ -190,7 +193,8 @@ drivers and games can be used as compatibility tests early.
       standard controls only; functions a small USER32 may lack are looked
       up at run time. Settings code has host unit tests; the window runs
       on win98rw once USER32/GDI32 are in
-- [ ] Settings through ADVAPI32 (one registry in SYSTEM.DAT); Russian labels (CP1251 font)
+- [x] Settings through ADVAPI32 (one registry in SYSTEM.DAT)
+- [ ] Russian labels (CP1251 font)
 
 ### Shell
 
