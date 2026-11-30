@@ -262,13 +262,17 @@ hosttest: $(B)/host/cfgtest $(B)/host/cregtest $(B)/TESTVXD.VXD
 	$(B)/host/cfgtest $(B)/host/scratch tests/drivers/TESTDRV.INF $(B)/TESTVXD.VXD
 	$(B)/host/cregtest
 
-# Desktop shell: an ordinary Win32 GUI program, no C runtime (shell/)
-$(B)/SHELL.EXE: shell/shell.c
+# Desktop shell: an ordinary Win32 GUI program, no C runtime (shell/);
+# its strings in English and Russian are resources (shell/shell.rc)
+$(B)/shell.res.o: shell/shell.rc shell/shellres.h
+	@mkdir -p $(B)
+	$(WINDRES) -o $@ $<
+$(B)/SHELL.EXE: shell/shell.c shell/shellres.h apps/dosprmpt/dosprmptres.h $(B)/shell.res.o shell/SHELL.INI
 	@mkdir -p $(B)
 	$(MINGW) -Os -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -s -nostdlib \
 		-ffreestanding -fno-builtin -fno-asynchronous-unwind-tables -e _start@0 \
 		-Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 -Wl,--minor-os-version,0 \
-		-Wl,--disable-dynamicbase -Wl,--no-insert-timestamp -o $@ $< -lkernel32 -luser32 -lgdi32
+		-Wl,--disable-dynamicbase -Wl,--no-insert-timestamp -o $@ $< $(B)/shell.res.o -lkernel32 -luser32 -lgdi32
 	cp shell/SHELL.INI $(B)/SHELL.INI
 
 $(B)/guitest.res.o: tests/guitest.rc tools/mkres.py
@@ -282,24 +286,28 @@ $(B)/GUITEST.EXE: tests/guitest.c $(B)/guitest.res.o
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $^ -luser32 -lgdi32 -lkernel32
 
-# MS-DOS Prompt: a DOS VM in a window (KERNEL32's W98RW_DosVm* functions)
-$(B)/DOSPRMPT.EXE: apps/dosprmpt/dosprmpt.c
+# MS-DOS Prompt: a DOS VM in a window (KERNEL32's W98RW_DosVm* functions);
+# the EXE and the DLL link the same string resources (apps/dosprmpt/dosprmpt.rc)
+$(B)/dosprmpt.res.o: apps/dosprmpt/dosprmpt.rc apps/dosprmpt/dosprmptres.h
+	@mkdir -p $(B)
+	$(WINDRES) -o $@ $<
+$(B)/DOSPRMPT.EXE: apps/dosprmpt/dosprmpt.c apps/dosprmpt/dosprmptres.h $(B)/dosprmpt.res.o
 	@mkdir -p $(B)
 	$(MINGW) -Os -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 		-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib \
 		-fno-asynchronous-unwind-tables -e _start@0 -Wl,--subsystem,windows:4.0 \
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--disable-dynamicbase \
-		-Wl,--no-insert-timestamp -s -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+		-Wl,--no-insert-timestamp -s -o $@ $< $(B)/dosprmpt.res.o -lkernel32 -luser32 -lgdi32 -lgcc
 
 # the same as a DLL, for the desktop shell: DosPromptOpen(cmd) opens a DOS
 # window in the calling program (Win32 programs cannot start others yet)
-$(B)/DOSPRMPT.DLL: apps/dosprmpt/dosprmpt.c
+$(B)/DOSPRMPT.DLL: apps/dosprmpt/dosprmpt.c apps/dosprmpt/dosprmptres.h $(B)/dosprmpt.res.o
 	@mkdir -p $(B)
 	$(MINGW) -Os -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 		-DDOSPRMPT_DLL -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib \
 		-fno-asynchronous-unwind-tables -shared -Wl,-e,_DllMain@12 -Wl,--kill-at \
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--disable-dynamicbase \
-		-Wl,--no-insert-timestamp -s -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+		-Wl,--no-insert-timestamp -s -o $@ $< $(B)/dosprmpt.res.o -lkernel32 -luser32 -lgdi32 -lgcc
 
 $(B)/freedos/boot.img:
 	bash scripts/freedos.sh
