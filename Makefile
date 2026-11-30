@@ -21,7 +21,7 @@ CFLAGS := -m32 -march=i486 -mtune=pentium -O2 -std=gnu11 -Wall -Wextra -Werror \
 KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vpicd.o configmg.o config.o vxdcall.o console.o lib.o) \
 	$(B)/kernel/reg.o $(B)/kernel/ini.o
 
-all: images $(B)/W32PROBE.EXE $(B)/SHELL.EXE
+all: images $(B)/W32PROBE.EXE $(B)/SHELL.EXE $(B)/FM.EXE
 
 $(B)/W98RW.COM: loader/w98rw.asm
 	@mkdir -p $(B)
@@ -75,16 +75,26 @@ $(B)/W32PROBE.EXE: tools/w32probe/w32probe.c
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32
 
+# Applications. FM.EXE, the file manager: no C runtime, imports only
+# KERNEL32, USER32 and GDI32, so it also runs on a bare Windows 95/98.
+$(B)/FM.EXE: apps/fm/fm.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+		-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib \
+		-fno-asynchronous-unwind-tables -e _start@0 -Wl,--subsystem,windows:4.0 \
+		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--disable-dynamicbase \
+		-Wl,--no-insert-timestamp -s -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 # Win32 layer: W32RUN.COM, our KERNEL32.DLL and the W32TEST.EXE program
 $(B)/W32RUN.COM: w32/w32run.asm
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -o $@ $<
 
-K32SRC := $(wildcard w32/kernel32/*.c)
-$(B)/KERNEL32.DLL: $(K32SRC) w32/kernel32/k32.h
+K32SRC := $(wildcard w32/kernel32/*.c) common/ini.c
+$(B)/KERNEL32.DLL: $(K32SRC) w32/kernel32/k32.h common/ini.h
 	@mkdir -p $(B)
 	$(MINGW) -O2 -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
-		-ffreestanding -fno-builtin -nostdlib -shared -fno-asynchronous-unwind-tables \
+		-ffreestanding -fno-builtin -nostdlib -shared -fno-asynchronous-unwind-tables -Icommon \
 		-Wl,--image-base,0xBFF70000 -Wl,--kill-at -Wl,-e,_k32_entry -Wl,--disable-dynamicbase \
 		-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s \
 		-o $@ $(K32SRC) -lgcc

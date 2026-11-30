@@ -196,3 +196,13 @@ drivers and games can be used as compatibility tests early.
       GDI32, menus and CreateProcess are in
 - [ ] Program icons from the EXE's resources, notification area
       (Shell_NotifyIcon for Winamp), Russian labels (Пуск) with a CP1251 font
+
+### Applications
+
+- [x] `FM.EXE` (`apps/fm/`): two-panel file manager instead of Explorer's
+      folder windows: open, run, copy, move, rename, delete, new folder,
+      command line, file types in FM.INI or the registry. 28 KiB, imports
+      only KERNEL32/USER32/GDI32, checked under Wine. Our KERNEL32 now has
+      all its imports: drives, free space, attributes, file times (also in
+      FindFirstFile), INI files on common/ini.c, Windows/System directory;
+      CreateProcessA is a stub (ERROR_NOT_SUPPORTED) until processes
