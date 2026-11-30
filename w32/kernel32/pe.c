@@ -165,6 +165,7 @@ static int bind_imports(struct module *m, DWORD *err)
     IMAGE_DATA_DIRECTORY *dd = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
     if (!dd->VirtualAddress)
         return 1;
+    int ok = 1;                         /* report every missing import */
     for (IMAGE_IMPORT_DESCRIPTOR *d = (IMAGE_IMPORT_DESCRIPTOR *)(m->base + dd->VirtualAddress);
          d->Name; d++) {
         const char *dll = (const char *)(m->base + d->Name);
@@ -190,12 +191,12 @@ static int bind_imports(struct module *m, DWORD *err)
                 else
                     note("W32RUN: %s: %s!#%u is missing\r\n", m->name, t->name, *ilt & 0xFFFF);
                 *err = ERROR_PROC_NOT_FOUND;
-                return 0;
+                ok = 0;
             }
             *iat = a;
         }
     }
-    return 1;
+    return ok;
 }
 
 static void relocate(u32 base, IMAGE_NT_HEADERS32 *nt)
