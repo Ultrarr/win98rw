@@ -96,6 +96,7 @@ void thread_kill_others(struct proc *p, u32 code)
             kill_kernel_thread(t);
             t->exit_code = code;
             t->state = T_DONE;
+        k32_reap_due = 1;
             user_thread_end(t->tid);    /* its windows, before the process's */
         }
     }
@@ -180,6 +181,7 @@ EXPORT HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES sa, SIZE_T size, LPTHREA
     u32 eip = (u32)thread_entry, esp = (u32)sp, edx = 0xFFFFFFFFu, esi = t->fs, edi = 0;
     if (k32_vcall(0x310, &eip, &esp, &edx, &esi, &edi)) {
         t->state = T_DONE;
+        k32_reap_due = 1;
         CloseHandle(th);
         SETERR(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
@@ -208,6 +210,7 @@ EXPORT DECLSPEC_NORETURN VOID WINAPI ExitThread(DWORD code)
     user_thread_end(me->tid);
     me->exit_code = code;
     me->state = T_DONE;
+    k32_reap_due = 1;
     u32 b = code;
     k32_vcall(0x311, &b, NULL, NULL, NULL, NULL);
     ExitProcess(code);                  /* the host refused: cannot happen */
@@ -234,6 +237,7 @@ EXPORT BOOL WINAPI TerminateThread(HANDLE h, DWORD code)
     user_thread_end(t->tid);
     t->exit_code = code;
     t->state = T_DONE;
+    k32_reap_due = 1;
     return TRUE;
 }
 
@@ -301,13 +305,7 @@ EXPORT BOOL WINAPI SwitchToThread(void)
     return TRUE;
 }
 
-EXPORT VOID WINAPI Sleep(DWORD ms)
-{
-    DWORD end = GetTickCount() + ms;
-    do
-        k32_yield();
-    while (ms == INFINITE || (int)(end - GetTickCount()) > 0);
-}
+EXPORT VOID WINAPI Sleep(DWORD ms) { k32_sleep(ms); }
 
 EXPORT DWORD WINAPI SleepEx(DWORD ms, BOOL a) { (void)a; Sleep(ms); return 0; }
 

@@ -191,8 +191,13 @@ void *shared_alloc(u32 size, u32 *handle)
 }
 
 /* address spaces of processes that have ended (not the running one) */
+u32 k32_reap_due;                   /* a process or thread has ended since the last reap */
+
 void proc_reap(void)
 {
+    if (!k32_reap_due)
+        return;
+    k32_reap_due = 0;
     for (u32 i = 1; i < MAX_PROCS; i++) {
         struct proc *p = &procs[i];
         if (p->state != P_DONE || p == cur)
@@ -206,6 +211,13 @@ void proc_reap(void)
             p->state = P_FREE;
     }
     thread_reap();
+    /* what could not go yet (the running one's own) is tried next time */
+    for (u32 i = 1; i < MAX_PROCS; i++)
+        if (procs[i].state == P_DONE && procs[i].as_live)
+            k32_reap_due = 1;
+    for (u32 i = 0; i < MAX_THREADS; i++)
+        if (threads[i].state == T_DONE && (threads[i].fs || threads[i].stack_h))
+            k32_reap_due = 1;
 }
 
 static void idle(void)
@@ -247,6 +259,86 @@ void k32_yield(void)
 
 /* win98rw: for USER32's message loop and other waits */
 EXPORT VOID WINAPI W98RW_Yield(void) { k32_yield(); }
+
+/* The thread waits without being run: until another thread wakes it
+ * (k32_wake, USER32 when it posts, sends or invalidates something), until
+ * GetTickCount() reaches due (INFINITE: never) or, with input, until a
+ * hardware interrupt other than the timer comes (a key, the mouse). When
+ * no thread runs at all the CPU rests between the checks. Other threads
+ * that run meanwhile never pass through this one's message loop. */
+static u32 nwaiting;
+
+/* 0: another thread woke it (USER32: a message), 1: its time came or an
+ * interrupt did */
+u32 k32_wait(u32 ms, int input)
+{
+    struct thread *t = k32_self();
+    if (!have_vendor) {
+        k32_yield();
+        return 1;
+    }
+    t->waiting = 1;
+    nwaiting++;
+    u32 b = ms, c = input ? 1 : 0, e;
+    while ((e = k32_vcall(0x318, &b, &c, NULL, NULL, NULL)) == 1) {
+        idle();                     /* nothing runs: other VMs may */
+        run_hooks();
+        b = ms;
+        c = (input ? 1 : 0) | 2;    /* the same wait goes on */
+    }
+    t->waiting = 0;
+    nwaiting--;
+    proc_reap();
+    take_sent();
+    run_hooks();
+    return e ? 1 : 0;
+}
+
+/* tid's thread (0: every thread) goes on if it waits in k32_wait */
+void k32_wake(u32 tid)
+{
+    if (!nwaiting)
+        return;
+    for (u32 i = 0; i < MAX_THREADS; i++) {
+        struct thread *t = &threads[i];
+        if (t->state == T_RUN && t->waiting && (!tid || t->tid == tid)) {
+            u32 k = t->kid;
+            k32_vcall(0x319, &k, NULL, NULL, NULL, NULL);
+            if (tid)
+                return;
+        }
+    }
+}
+
+/* win98rw, for USER32: GetMessage with nothing to do waits here for at
+ * most ms (its next timer; INFINITE: no limit) or until something happens
+ * for it: 0 when another thread woke it, 1 for its time or an interrupt.
+ * W98RW_Wake(tid) after posting to a thread, sending to it or
+ * invalidating its windows (0: all threads) */
+EXPORT DWORD WINAPI W98RW_WaitMessage(DWORD ms) { return k32_wait(ms, 1); }
+EXPORT VOID WINAPI W98RW_Wake(DWORD tid) { k32_wake(tid); }
+
+/* Sleep: Sleep(0) only lets the threads that can run go first; a longer
+ * sleep waits without being run until its time */
+void k32_sleep(u32 ms)
+{
+    if (!ms) {
+        u32 b = 0;
+        if (have_vendor)
+            vcall(0x312, &b, NULL);
+        proc_reap();
+        take_sent();
+        run_hooks();
+        return;
+    }
+    if (ms == INFINITE) {
+        for (;;)
+            k32_wait(INFINITE, 0);
+    }
+    u32 end = k32_ms() + ms;
+    for (int left = (int)ms; left > 0; left = (int)(end - k32_ms()))
+        k32_wait((u32)left, 0);
+}
 
 static u32 child_main(void)
 {
@@ -347,6 +439,7 @@ static void proc_end(struct proc *p, u32 code)
     api_proc_end(p);
     p->exit_code = code;
     p->state = P_DONE;
+    k32_reap_due = 1;
     dbg("k32: process %x ends with %u\n", p->pid, code);
 }
 
@@ -361,6 +454,7 @@ void proc_exit(u32 code)
     struct thread *t = k32_self();
     t->exit_code = code;
     t->state = T_DONE;
+    k32_reap_due = 1;
     vcall(0x311, &code, NULL);          /* does not return */
     k32_exit_to_dos(code & 0xFF);
 }

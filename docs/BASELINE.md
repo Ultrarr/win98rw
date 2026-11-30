@@ -1,5 +1,9 @@
 # Baseline: Windows 98 SE
 
+> The first measurements, on a real-time QEMU clock. Since 2026-11-30 both
+> systems are measured on every CI run with a deterministic clock and more
+> metrics: [BENCH.md](BENCH.md). The numbers below are kept for history.
+
 Reference image: Windows 98 QuickInstall v1.1.0, "micro" + DirectX 8.1
 (98SE patched, 98lite Micro). It is installed and measured only in a local,
 private QEMU; no Microsoft files are stored in this repository or in CI.

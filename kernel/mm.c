@@ -12,6 +12,9 @@
 #define MAX_FRAMES (512u * 1024 * 1024 / 4096)
 static u32 bitmap[MAX_FRAMES / 32];
 static u32 nframes, nfree;
+/* frames promised to demand-zero pages that have not been touched yet:
+ * they cannot be given to anyone else (mm_free_frames leaves them out) */
+static u32 nreserved;
 static u32 *pd;
 
 u32 boot_pd[1024] __attribute__((aligned(4096), section(".bss.pagealigned")));
@@ -53,7 +56,10 @@ void frame_free(u32 phys)
     nfree++;
 }
 
-u32 mm_free_frames(void) { return nfree; }
+/* Frames that can still be promised: free, and not reserved for a
+ * demand-zero page. mm_phys_free_frames: frames that hold nothing now. */
+u32 mm_free_frames(void) { return nfree - nreserved; }
+u32 mm_phys_free_frames(void) { return nfree; }
 
 /* Contiguous runs (XMS blocks), taken from the top of memory down so the
  * low frames stay for page tables and the kernel. */
@@ -115,11 +121,16 @@ u32 mm_largest_free_run(void)
 }
 u32 mm_total_frames(void) { return nframes; }
 
+/* bit i: pd[i] may be set (see mm_swap_pdes) */
+static u32 pd_used[32];
+
 static u32 *pt_for(uptr lin)
 {
     u32 *pde = &pd[lin >> 22];
-    if (!(*pde & 1))
+    if (!(*pde & 1)) {
         *pde = frame_alloc() | 7;   /* U/W/P; restrictions are per page */
+        pd_used[lin >> 27] |= 1u << ((lin >> 22) & 31);
+    }
     return (u32 *)P2V(*pde & ~0xFFFu);
 }
 
@@ -141,6 +152,39 @@ void mm_map_user(uptr lin, u32 phys, int writable)
     invlpg(lin);
 }
 
+/* Demand-zero pages (DPMI memory blocks): the page table entry is not
+ * present and has PTE_DEMAND set; the first access faults and gets a
+ * zeroed frame (mm_demand_fault). Programs reserve large stacks and heaps
+ * they never touch: those cost neither memory nor the time to clear it. */
+#define PTE_DEMAND 0x200u           /* one of the bits the CPU leaves to us */
+
+void mm_map_demand(uptr lin, int writable)
+{
+    pt_for(lin)[(lin >> 12) & 1023] = PTE_DEMAND | (writable ? 6 : 4);
+    nreserved++;
+    invlpg(lin);
+}
+
+static u32 *pte_of(uptr lin)
+{
+    u32 pde = pd[lin >> 22];
+    if (!(pde & 1) || (pde & 0x80))
+        return NULL;
+    return &((u32 *)P2V(pde & ~0xFFFu))[(lin >> 12) & 1023];
+}
+
+/* #PF at lin (any ring): 1 if it was a demand-zero page, now mapped */
+int mm_demand_fault(uptr lin)
+{
+    u32 *pte = pte_of(lin);
+    if (!pte || (*pte & 1) || !(*pte & PTE_DEMAND))
+        return 0;
+    nreserved--;
+    *pte = frame_alloc() | (*pte & 6) | 1;
+    invlpg(lin);
+    return 1;
+}
+
 u32 mm_unmap(uptr lin)
 {
     u32 *pde = &pd[lin >> 22];
@@ -148,6 +192,8 @@ u32 mm_unmap(uptr lin)
         return 0;
     u32 *pte = &((u32 *)P2V(*pde & ~0xFFFu))[(lin >> 12) & 1023];
     u32 phys = (*pte & 1) ? (*pte & ~0xFFFu) : 0;
+    if (!(*pte & 1) && (*pte & PTE_DEMAND))
+        nreserved--;
     *pte = 0;
     invlpg(lin);
     return phys;
@@ -180,13 +226,56 @@ u32 mm_map_device(u32 phys, u32 len)
 
 /* Address spaces of the DPMI client (dpmi.c): page directory entries
  * [first, first + n) are saved to save and loaded from load (either may be
- * NULL: not saved / cleared). */
+ * NULL: not saved / cleared). A saved set is a page: the n <= PDSET_LIST
+ * entries, then how many are set and which (or PDSET_ALL when there are
+ * more than fit): a switch touches the few page tables a process has
+ * instead of all 700 entries of the client range. */
+#define PDSET_LIST 992u
+#define PDSET_MAX 31u
+#define PDSET_ALL 0xFFFFFFFFu
 void mm_swap_pdes(u32 *save, const u32 *load, u32 first, u32 n)
 {
-    for (u32 i = 0; i < n; i++) {
-        if (save)
-            save[i] = pd[first + i];
-        pd[first + i] = load ? load[i] : 0;
+    if (save) {
+        u32 *l = save + PDSET_LIST;
+        if (l[0] == PDSET_ALL)
+            memset(save, 0, n * 4);
+        else
+            for (u32 k = 1; k <= l[0]; k++)
+                save[l[k]] = 0;
+        l[0] = 0;
+    }
+    for (u32 w = first / 32; w <= (first + n - 1) / 32; w++) {
+        u32 bits = pd_used[w];
+        if (!bits)
+            continue;
+        if (w == first / 32)
+            bits &= ~0u << (first % 32);
+        if (w == (first + n - 1) / 32 && (first + n) % 32)
+            bits &= ~(~0u << ((first + n) % 32));
+        pd_used[w] &= ~bits;
+        for (; bits; bits &= bits - 1) {
+            u32 i = w * 32 + (u32)__builtin_ctz(bits);
+            if (save && pd[i]) {
+                u32 *l = save + PDSET_LIST;
+                save[i - first] = pd[i];
+                if (l[0] < PDSET_MAX)
+                    l[++l[0]] = i - first;
+                else
+                    l[0] = PDSET_ALL;
+            }
+            pd[i] = 0;
+        }
+    }
+    if (load) {
+        const u32 *l = load + PDSET_LIST;
+        u32 all = l[0] == PDSET_ALL, cnt = all ? n : l[0];
+        for (u32 k = 0; k < cnt; k++) {
+            u32 j = all ? k : l[k + 1];
+            if (!load[j])
+                continue;
+            pd[first + j] = load[j];
+            pd_used[(first + j) / 32] |= 1u << ((first + j) % 32);
+        }
     }
     write_cr3(V2P(pd));
 }
@@ -270,5 +359,7 @@ u32 mm_lin2phys(uptr lin)
     if (pde & 0x80)
         return (pde & 0xFFC00000u) | (lin & 0x3FFFFFu);
     u32 pte = ((u32 *)P2V(pde & ~0xFFFu))[(lin >> 12) & 1023];
+    if (!(pte & 1) && (pte & PTE_DEMAND) && mm_demand_fault(lin))
+        pte = ((u32 *)P2V(pde & ~0xFFFu))[(lin >> 12) & 1023];  /* DMA, checks */
     return (pte & 1) ? (pte & ~0xFFFu) | (lin & 0xFFF) : 0xFFFFFFFFu;
 }

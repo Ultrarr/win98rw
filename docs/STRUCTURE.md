@@ -40,7 +40,7 @@
 | Диапазон | Что там |
 |---|---|
 | 00000000–0010FFFF | VM 1 (DOS): 1 МиБ тождественно + HMA |
-| 00400000–AFFFFFFF | память Win32-процесса; у каждого процесса своя (DPMI, вендорский API 300h–304h; потоки 310h–315h, исключения 316h/317h) |
+| 00400000–AFFFFFFF | память Win32-процесса; у каждого процесса своя (DPMI, вендорский API 300h–304h; потоки 310h–315h, исключения 316h/317h, ожидание сообщений 318h/319h); страницы выделяются при первом обращении |
 | 78000000 | MSVCRT.DLL (в памяти процесса) |
 | B8000000–BFFFFFFF | общая область системных DLL, одна копия на все процессы, общая куча |
 | BF700000 | W16HOST.DLL |
@@ -64,10 +64,10 @@ DLL, которая не помещается по своей базе, рело
 | `w16/` | `W16HOST.DLL`: Win16-хост для родных 16-битных драйверов | C + GAS |
 | `shell/` | `SHELL.EXE` и `SHELL.INI` | C (MinGW) |
 | `apps/` | `FM.EXE`, `DOSPRMPT.EXE/.DLL` | C (MinGW) |
-| `tools/` | системные утилиты (`CONTROL`, `DRVINST`, `NEWVM`, `W32PROBE`) и утилиты сборки (`mkreg`, `mkvxd.py`, `mkres.py`, `mkcp.py` таблицы кодовых страниц, `mkfon.py` шрифты .FON) | C, NASM, Python |
+| `tools/` | системные утилиты (`CONTROL`, `DRVINST`, `NEWVM`, `W32PROBE`) и утилиты сборки (`bench/bench.py` таблица замеров, `qprof` профайлер для QEMU, `mkreg`, `mkvxd.py`, `mkres.py`, `mkcp.py` таблицы кодовых страниц, `mkfon.py` шрифты .FON) | C, NASM, Python |
 | `tests/` | тестовые программы DOS и Win32, `TESTVXD.VXD`, хост-тесты, тестовые INF и реестр | NASM, C |
 | `fonts/` | исходники экранных шрифтов (Terminus Font, SIL OFL 1.1), см. [NLS.md](NLS.md) | BDF |
-| `scripts/` | тулчейн, QEMU, FreeDOS, образы дискет, прогон тестов | bash |
+| `scripts/` | тулчейн, QEMU, FreeDOS, образы дискет, прогон тестов, замеров и профиля (`qprof.sh`) | bash |
 | `86box/` | профили 86Box для основных ноутбуков | cfg |
 | `docs/` | документация, см. [README.md](README.md) | |
 
@@ -101,7 +101,7 @@ DLL, которая не помещается по своей базе, рело
 | `user32/` | `USER32.DLL` | `wnd.c` окна; `msg.c` очередь, ввод, таймеры; `ctl.c` кнопки, статики, диалоги, MessageBox; `edit.c`, `list.c`, `scroll.c`, `menu.c`; `dlg.c` шаблоны диалогов; `res.c` ресурсы; `draw.c` цвета, метрики, текст, буфер обмена |
 | `ddraw/` | `DDRAW.DLL` | DirectDraw ([directx/ddraw.md](directx/ddraw.md)): `main.c` экспорты; `ddraw.c` IDirectDraw 1–7; `surface.c` поверхности 1–7; `palette.c`, `clipper.c`; `hel.c` программный драйвер в форме DDHAL; `blt.c` блиттеры 486/Pentium/MMX |
 | `advapi32/` | `ADVAPI32.DLL` | Reg*A через реестр ядра |
-| `winmm/` | `WINMM.DLL` | `core.c` насос карты, таймеры, заглушки; `sb.c` Sound Blaster (DSP, DMA, микшер); `wave.c` waveOut; `mixer.c`; `midi.c` MPU-401; `sound.c` PlaySound и mmio; `sndapi.c` карта для DSOUND (`W98RW_Snd*`) |
+| `winmm/` | `WINMM.DLL` | `core.c` насос карты, таймеры, заглушки; `card.c` выбор драйвера, кольцевой буфер, ISA DMA, PCI; `sb.c` Sound Blaster, ESS, DS-XG в режиме SB Pro; `wss.c` WSS-кодеки и OPL3-SA; `ac97.c` AC'97; `wave.c` waveOut с переводом формата и частоты; `mixer.c`; `midi.c` MPU-401; `sound.c` PlaySound и mmio; `sndapi.c` карта для DSOUND (`W98RW_Snd*`) |
 | `dsound/` | `DSOUND.DLL` | `ds.c` объекты COM (устройство, буферы, 3D, уведомления); `mix.c` программный микшер; `dsound.def` ординалы |
 | `regedit/` | `REGEDIT.EXE` | `regwin.c` окно; `regtext.c` .REG; `regedit.c` командная строка и текстовый режим |
 | `lib/` | (в GDI32, USER32, W16HOST) | общие мелкие функции |
@@ -203,4 +203,7 @@ Blaster для CONFIGMG), `W98RW_VIDEO=WxH|off` (режим GDI32),
 контейнер (слои компиляторов и QEMU кэшируются в GitHub Actions, первая
 сборка около получаса), кэширует FreeDOS, запускает `make test` и
 выкладывает артефакт `win98rw-images` (дискеты, `W98RW.COM/.SYS`,
-программы, `kernel.map`, журналы тестов).
+программы, `kernel.map`, журналы тестов). Потом скачивает `bench-results`
+последнего зелёного прогона `main`, запускает `scripts/bench.sh`, кладёт
+таблицу против Windows 98 и прошлого прогона в summary и выкладывает
+`bench-results` ([BENCH.md](BENCH.md)).

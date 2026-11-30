@@ -323,6 +323,7 @@ void invalidate(struct wnd *w, const RECT *cl, int erase, int children)
         return;
     rc_union(&w->upd, &w->upd, &r);
     w->upd_erase |= erase;
+    wake(w->tid);                   /* it has painting to do */
     if (!children && (w->style & WS_CLIPCHILDREN))
         return;
     RECT scr = r;
@@ -365,6 +366,7 @@ static void expose_w(struct wnd *w, const RECT *r)
 
 void expose(const RECT *r)
 {
+    wake(0);                        /* whoever has windows there paints */
     if (desktop)
         expose_w(desktop, r);
 }
@@ -1180,7 +1182,8 @@ EXPORT BOOL WINAPI DestroyWindow(HWND h)
     int was_active = w == active_w;
     if ((w->style & WS_CHILD) && !(w->exstyle & WS_EX_NOPARENTNOTIFY) && w->parent != desktop)
         SendMessageA(w->parent->h, WM_PARENTNOTIFY, MAKEWPARAM(WM_DESTROY, (u32)w->menu), (LPARAM)h);
-    if (ISVIS(w))
+    int hid = ISVIS(w);
+    if (hid)                        /* this exposes what was under it */
         SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     if (!W(h))
         return TRUE;
@@ -1194,7 +1197,7 @@ EXPORT BOOL WINAPI DestroyWindow(HWND h)
     if (w->shell)
         shell_notify(HSHELL_WINDOWDESTROYED, h);
     destroy_tree(w);
-    if (was_vis)
+    if (was_vis && !hid)            /* not hidden above: expose it now */
         expose(&r);
     return TRUE;
 }
@@ -2030,6 +2033,7 @@ EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
 {
     if (!desktop)
         return;
+    wake(0);                        /* its senders and receivers go on */
     end_windows(pid, 0);
     for (struct cls **pp = &classes; *pp; ) {
         struct cls *c = *pp;
@@ -2046,6 +2050,7 @@ EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
  * destroyed and its messages and timers go, as in Windows. */
 EXPORT void WINAPI W98RW_UserThreadEnd(DWORD tid)
 {
+    wake(0);
     if (desktop && tid)
         end_windows(0, tid);
 }

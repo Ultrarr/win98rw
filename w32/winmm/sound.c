@@ -534,7 +534,7 @@ static BOOL play(LPCSTR s, HMODULE mod, DWORD flags)
     if (ps.pid && (flags & SND_NOSTOP))
         return FALSE;
     stop_sound();
-    if (!sb_probe())
+    if (!card_probe())
         return FALSE;
     if ((flags & SND_MEMORY) && !(flags & 0x40000))
         return start((const u8 *)s, 0x7FFFFFFF, NULL, flags);

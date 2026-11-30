@@ -48,17 +48,29 @@ u32 k32_boot_esp;
 
 /* ------------------------------------------------------------- libc */
 
+/* a dword at a time (REP MOVSD/STOSD), the last 0-3 bytes one by one:
+ * four times fewer steps than bytes on every CPU from the 386 on */
 void *memcpy(void *d, const void *s, u32 n)
 {
     u32 a, b, c;
-    __asm__ volatile("rep movsb" : "=D"(a), "=S"(b), "=c"(c) : "0"(d), "1"(s), "2"(n) : "memory");
+    __asm__ volatile("rep movsl\n\t"
+                     "movl %5, %%ecx\n\t"
+                     "rep movsb"
+                     : "=&D"(a), "=&S"(b), "=&c"(c)
+                     : "0"(d), "1"(s), "r"(n & 3), "2"(n >> 2)
+                     : "memory");
     return d;
 }
 
 void *memset(void *d, int v, u32 n)
 {
     u32 a, c;
-    __asm__ volatile("rep stosb" : "=D"(a), "=c"(c) : "0"(d), "a"(v), "1"(n) : "memory");
+    __asm__ volatile("rep stosl\n\t"
+                     "movl %4, %%ecx\n\t"
+                     "rep stosb"
+                     : "=&D"(a), "=&c"(c)
+                     : "0"(d), "1"(n >> 2), "r"(n & 3), "a"((u8)v * 0x01010101u)
+                     : "memory");
     return d;
 }
 

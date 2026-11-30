@@ -199,9 +199,12 @@ the 486), into WINMM's DMA ring ahead of the play cursor. The lead is
 WINMM through `W98RW_Snd*` exports (`w32/winmm/sndapi.c`), and its
 mixer runs from WINMM's pump. DSTEST in CI plays looping, mixed,
 re-pitched, streamed and one-shot buffers, which `wavcheck.py` finds in
-QEMU's recording. Still to do: notification events (KERNEL32 has no
-events yet), a lock around the mixer once threads preempt, the MMX
-path, capture, `IKsPropertySet`, drivers other than the Sound Blaster.
+QEMU's recording. Notification events are set through KERNEL32's
+`SetEvent`, and a critical section guards the buffers and the mixer
+now that threads preempt. WINMM drives Sound Blaster and ESS AudioDrive,
+Windows Sound System (AD1848/CS4231, OPL3-SA), AC'97 and Yamaha DS-XG
+in its SB legacy mode, so DirectSound plays on all of them. Still to
+do: the MMX path, capture, `IKsPropertySet`.
 
 ## Stage DX-4: DirectInput and joysticks (M)
 

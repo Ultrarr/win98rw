@@ -20,10 +20,10 @@ static int pcm(const WAVEFORMATEX *f, struct pcm *p)
 EXPORT BOOL WINAPI W98RW_SndSupports(const WAVEFORMATEX *f)
 {
     struct pcm p;
-    return sb_probe() && pcm(f, &p) && sb_supports(&p);
+    return card_probe() && pcm(f, &p) && card_supports(&p);
 }
 
-EXPORT LPCSTR WINAPI W98RW_SndName(void) { return sb_probe() ? card.name : NULL; }
+EXPORT LPCSTR WINAPI W98RW_SndName(void) { return card_probe() ? card.name : NULL; }
 
 /* Opens the card at format f for this process; pump runs from WINMM's
  * pump in this process while it is open. */
@@ -32,7 +32,7 @@ EXPORT MMRESULT WINAPI W98RW_SndOpen(const WAVEFORMATEX *f, void (WINAPI *pump)(
     struct pcm p;
     if (!pcm(f, &p))
         return WAVERR_BADFORMAT;
-    MMRESULT r = sb_open(&p);
+    MMRESULT r = card_open(&p);
     if (r)
         return r;
     ext_pump = pump;
@@ -46,14 +46,14 @@ EXPORT VOID WINAPI W98RW_SndClose(void)
     if (ext_pump && ext_pid == me()) {
         ext_pump = NULL;
         ext_pid = 0;
-        sb_close();
+        card_close();
     }
 }
 
 /* ring bytes the card took since the open */
 EXPORT DWORD WINAPI W98RW_SndPlayed(void)
 {
-    sb_update();
+    card_update();
     return card.played;
 }
 
@@ -66,13 +66,13 @@ EXPORT LPBYTE WINAPI W98RW_SndRing(LPDWORD size, LPDWORD guard)
     return card.open ? card.ring : NULL;
 }
 
-EXPORT VOID WINAPI W98RW_SndPause(BOOL on) { sb_pause(on ? 1 : 0); }
+EXPORT VOID WINAPI W98RW_SndPause(BOOL on) { card_pause(on ? 1 : 0); }
 
 void ext_process_end(DWORD pid)
 {
     if (ext_pump && ext_pid == pid) {
         ext_pump = NULL;
         ext_pid = 0;
-        sb_close();
+        card_close();
     }
 }
