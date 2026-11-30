@@ -436,7 +436,7 @@ EXPORT BOOL WINAPI TranslateMessage(const MSG *m)
     u8 scan = (u8)(m->lParam >> 16);
     u8 ch = char_of[scan];
     if (m->message == WM_SYSKEYDOWN && !ch && m->wParam >= 'A' && m->wParam <= 'Z')
-        ch = (u8)(m->wParam + 32);
+        ch = kbd_char(scan, (u8)(m->wParam + 32), 0);     /* Alt+letter in the active layout */
     if (!ch)
         return FALSE;
     post(m->hwnd, m->message == WM_SYSKEYDOWN ? WM_SYSCHAR : WM_CHAR, ch, m->lParam);
