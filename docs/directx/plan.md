@@ -325,6 +325,34 @@ where no Windows 98 driver exists. Sound VxD hosting is smaller and can
 come earlier if the DS-XG microcode cannot be distributed (then the
 Yamaha VxD, which the user installs, does the loading).
 
+**Decision (Egor, 2026-11-30):** the display part starts now, in parallel
+with the other stages, with the Cirrus Logic 5446 driver of Windows 98
+(`CIRRUSMM.DRV`, mini-VDD `CIRRUS.VXD`) in QEMU `-vga cirrus` as the
+first target. The driver files stay local and are never committed.
+Specification: [../cleanroom/win16-display.md](../cleanroom/win16-display.md).
+Steps:
+
+1. **Win16 host** (`w16/`, `W16HOST.DLL`): NE loader, 32 <-> 16 bit
+   calls, the KERNEL entry points display drivers import. Test: the
+   hand-made NE DLL `W16TEST.DRV` in CI. Done: the Windows 98 Cirrus
+   driver loads and its LibMain runs.
+2. **VDD specification** (`docs/cleanroom/vdd.md`): VDD VxD services
+   used by mini-VDDs, the mini-VDD dispatch table, the display driver's
+   VDD API, VFLATD.
+3. **VDD in the kernel** (device 0Ah) with the protected mode API for
+   `INT 2Fh` AX=1684h from DPMI clients, loading the mini-VDD named in
+   the registry; VFLATD for banked chips.
+4. **DIB engine** (`DIBENG` built into W16HOST): `CreateDIBPDevice`,
+   BitBlt, Output, ExtTextOut/StrBlt with GDI32's fonts, palettes,
+   cursors, colour info, on 8, 16, 24 and 32 bpp.
+5. **Enable**: GDI32 calls the driver's `Enable` (inquire, then enable)
+   and draws through `BitBlt`/`Output`/`ExtTextOut` of the driver as a
+   display provider; mode changes, `Disable` for full screen DOS boxes.
+6. **DirectDraw**: the DCI/DirectDraw escapes, `ddrawi.h` structures laid
+   out exactly, the 32-bit HAL DLL (`CIRRUSMM.DLL`) behind our DDRAW.
+7. Other chips' Windows 98 drivers (C&T, NeoMagic, ATI Rage, S3 in 86Box)
+   as Egor tests them.
+
 ## Order and dependencies
 
 ```

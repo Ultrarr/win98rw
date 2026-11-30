@@ -1,0 +1,536 @@
+/* NE (16-bit Windows) module loader: segments into LDT selectors,
+ * relocations, imports from our built-in modules or other NE files, the
+ * entry table, prologues of exported functions, resources and LibMain.
+ * Specification: docs/cleanroom/win16-display.md, section 2.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "w16.h"
+
+struct w16mod w16_mods[W16_MAXMOD];
+
+/* NE header fields (offsets from the "NE" signature) */
+#define NE_ENTTAB 0x04
+#define NE_FLAGS 0x0C
+#define NE_AUTODATA 0x0E
+#define NE_HEAP 0x10
+#define NE_STACK 0x12
+#define NE_CSIP 0x14
+#define NE_NSEG 0x1C
+#define NE_NMOD 0x1E
+#define NE_SEGTAB 0x22
+#define NE_RSRCTAB 0x24
+#define NE_RESNAMES 0x26
+#define NE_MODREF 0x28
+#define NE_IMPNAMES 0x2A
+#define NE_ALIGN 0x32
+
+#define NEF_DLL 0x8000
+#define SEGF_DATA 0x0001
+#define SEGF_RELOC 0x0100
+
+static u16 rd16(const u8 *p) { return (u16)(p[0] | p[1] << 8); }
+static u32 rd32(const u8 *p) { return rd16(p) | (u32)rd16(p + 2) << 16; }
+static void put16_(u8 *p, u16 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); }
+
+static const u8 *hdr(struct w16mod *m, u32 off) { return m->image + m->ne + off; }
+static u16 h16(struct w16mod *m, u32 off) { return rd16(hdr(m, off)); }
+
+static void upname(char *d, const u8 *s, int n, int max)
+{
+    int i;
+    for (i = 0; i < n && i < max - 1; i++)
+        d[i] = (char)(s[i] >= 'a' && s[i] <= 'z' ? s[i] - 32 : s[i]);
+    d[i] = 0;
+}
+
+struct w16mod *w16_find(const char *name)
+{
+    for (int i = 0; i < W16_MAXMOD; i++)
+        if (w16_mods[i].name[0] && !stricmp_(w16_mods[i].name, name))
+            return &w16_mods[i];
+    return 0;
+}
+
+struct w16mod *w16_by_handle(u16 h)
+{
+    if (!h)
+        return 0;
+    for (int i = 0; i < W16_MAXMOD; i++)
+        if (w16_mods[i].name[0] && (w16_mods[i].hmod == h ||
+            (w16_mods[i].autods && w16_mods[i].seg[w16_mods[i].autods - 1].sel == h)))
+            return &w16_mods[i];
+    return 0;
+}
+
+static struct w16mod *slot(void)
+{
+    for (int i = 0; i < W16_MAXMOD; i++)
+        if (!w16_mods[i].name[0])
+            return &w16_mods[i];
+    return 0;
+}
+
+static struct w16mod *builtin_mod(const char *name)
+{
+    struct w16mod *m = w16_find(name);
+    if (m)
+        return m;
+    const struct w16builtin *b = w16_builtin(name);
+    if (!b || !(m = slot()))
+        return 0;
+    memset(m, 0, sizeof *m);
+    strncpy_(m->name, b->name, sizeof m->name);
+    m->builtin = 1;
+    m->bi = b;
+    m->flags = NEF_DLL;
+    /* a module handle that is a valid selector: a small data segment */
+    void *db = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 64);
+    m->hmod = w16_sel_new((u32)db, 63, 0);
+    return m;
+}
+
+/* ------------------------------------------------------- entry points */
+
+/* entry ordinal -> (segment number, offset, flags); 0 if none */
+static int entry(struct w16mod *m, u16 ord, u16 *segno, u16 *off, u8 *flags)
+{
+    const u8 *p = hdr(m, h16(m, NE_ENTTAB));
+    const u8 *end = m->image + m->imagelen;
+    u16 n = 1;
+    while (p < end && p[0]) {
+        u8 cnt = p[0], type = p[1];
+        p += 2;
+        if (!type) {                /* unused ordinals */
+            n += cnt;
+            continue;
+        }
+        for (u8 i = 0; i < cnt; i++, n++) {
+            if (type == 0xFF) {     /* moveable: flags, INT 3Fh, seg, off */
+                if (n == ord) {
+                    *flags = p[0];
+                    *segno = p[3];
+                    *off = rd16(p + 4);
+                    return 1;
+                }
+                p += 6;
+            } else {                /* fixed (type = segment) or constant */
+                if (n == ord) {
+                    *flags = p[0];
+                    *segno = type;
+                    *off = rd16(p + 1);
+                    return 1;
+                }
+                p += 3;
+            }
+        }
+    }
+    return 0;
+}
+
+segptr w16_proc(struct w16mod *m, u16 ord)
+{
+    if (m->builtin) {
+        for (int i = 0; i < m->bi->n; i++)
+            if (m->bi->e[i].ord == ord) {
+                if (!m->bi->e[i].fn) {
+                    u32 c = m->bi->e[i].constant;
+                    return c & W16_SEG ? w16_const_sel((c & 0xFFFF) << 4) : (u16)c;
+                }
+                return SEGPTR(w16_thunk_sel(), w16_stub(m->bi, i));
+            }
+        return 0;
+    }
+    u16 segno, off;
+    u8 fl;
+    if (!entry(m, ord, &segno, &off, &fl))
+        return 0;
+    if (segno == 0xFE)              /* a constant */
+        return off;
+    if (!segno || segno > m->nseg)
+        return 0;
+    return SEGPTR(m->seg[segno - 1].sel, off);
+}
+
+/* the ordinal of a name in the resident or non-resident names */
+static u16 name_ord(struct w16mod *m, const char *name)
+{
+    char want[64], have[64];
+    upname(want, (const u8 *)name, (int)strlen(name), sizeof want);
+    for (int tab = 0; tab < 2; tab++) {
+        const u8 *p;
+        if (!tab) {
+            p = hdr(m, h16(m, NE_RESNAMES));
+        } else {
+            u32 off = rd32(hdr(m, 0x2C));
+            if (!off || off >= m->imagelen)
+                break;
+            p = m->image + off;
+        }
+        p += 1 + p[0] + 2;          /* the module name or description */
+        while (p < m->image + m->imagelen && p[0]) {
+            upname(have, p + 1, p[0], sizeof have);
+            u16 ord = rd16(p + 1 + p[0]);
+            if (!stricmp_(have, want))
+                return ord;
+            p += 1 + p[0] + 2;
+        }
+    }
+    return 0;
+}
+
+segptr w16_proc_name(struct w16mod *m, const char *name)
+{
+    if (m->builtin) {
+        for (int i = 0; i < m->bi->n; i++)
+            if (!stricmp_(m->bi->e[i].name, name))
+                return w16_proc(m, m->bi->e[i].ord);
+        return 0;
+    }
+    u16 ord = name_ord(m, name);
+    return ord ? w16_proc(m, ord) : 0;
+}
+
+/* ---------------------------------------------------------- relocations */
+
+static struct w16mod *modref(struct w16mod *m, u16 i)
+{
+    char name[9];
+    const u8 *p;
+    if (!i || i > h16(m, NE_NMOD))
+        return 0;
+    u16 off = rd16(hdr(m, h16(m, NE_MODREF) + 2 * (i - 1)));
+    p = hdr(m, h16(m, NE_IMPNAMES) + off);
+    upname(name, p + 1, p[0], sizeof name);
+    return w16_find(name);
+}
+
+static int reloc_segment(struct w16mod *m, int s)
+{
+    struct w16seg *sg = &m->seg[s];
+    const u8 *st = hdr(m, h16(m, NE_SEGTAB) + 8 * s);
+    u32 foff = (u32)rd16(st) << h16(m, NE_ALIGN);
+    u32 flen = rd16(st + 2) ? rd16(st + 2) : 0x10000;
+    const u8 *r = m->image + foff + flen;
+    if (r + 2 > m->image + m->imagelen)
+        return -1;
+    u16 n = rd16(r);
+    u8 *mem = (u8 *)sg->lin;
+    r += 2;
+    for (u16 i = 0; i < n; i++, r += 8) {
+        u8 stype = r[0], ftype = r[1];
+        u16 src = rd16(r + 2), a = rd16(r + 4), b = rd16(r + 6);
+        segptr target = 0;
+        int ok = 1;
+        switch (ftype & 3) {
+        case 0:                     /* internal reference */
+            if (a == 0xFF) {
+                target = w16_proc(m, b);
+            } else if (a && a <= m->nseg) {
+                target = SEGPTR(m->seg[a - 1].sel, b);
+            } else {
+                ok = 0;
+            }
+            break;
+        case 1: case 2: {           /* imported by ordinal or by name */
+            struct w16mod *im = modref(m, a);
+            if (!im) {
+                ok = 0;
+                break;
+            }
+            if ((ftype & 3) == 1) {
+                target = w16_proc(im, b);
+            } else {
+                char nm[64];
+                const u8 *p = hdr(m, h16(m, NE_IMPNAMES) + b);
+                upname(nm, p + 1, p[0], sizeof nm);
+                target = w16_proc_name(im, nm);
+            }
+            if (!target) {
+                w16_log("%s: %s.%u not provided", m->name, im->name, b);
+                target = 0;
+            }
+            break;
+        }
+        case 3:                     /* OS fixup (FPU emulation): nothing */
+            continue;
+        }
+        if (!ok) {
+            w16_log("%s: bad relocation %x %x %x", m->name, ftype, a, b);
+            continue;
+        }
+        /* non-additive fixups chain through the words at the targets */
+        u16 off = src;
+        for (int guard = 0; guard < 0x8000; guard++) {
+            if ((u32)off + 4 > sg->size)
+                break;
+            u16 next = rd16(mem + off);
+            u32 v;
+            switch (stype & 0x0F) {
+            case 0:                 /* low byte */
+                mem[off] = (u8)(((ftype & 4) ? mem[off] : 0) + OFFOF(target));
+                break;
+            case 2:                 /* selector */
+                put16_(mem + off, SELOF(target) ? SELOF(target) : OFFOF(target));
+                break;
+            case 3:                 /* 16:16 pointer */
+                v = (ftype & 4) ? rd16(mem + off) : 0;
+                put16_(mem + off, (u16)(OFFOF(target) + v));
+                put16_(mem + off + 2, SELOF(target));
+                break;
+            case 5:                 /* offset */
+                v = (ftype & 4) ? rd16(mem + off) : 0;
+                put16_(mem + off, (u16)(OFFOF(target) + v));
+                break;
+            case 11:                /* 16:32 pointer */
+                put16_(mem + off, OFFOF(target));
+                put16_(mem + off + 2, 0);
+                put16_(mem + off + 4, SELOF(target));
+                break;
+            case 13:                /* 32-bit offset */
+                put16_(mem + off, OFFOF(target));
+                put16_(mem + off + 2, 0);
+                break;
+            default:
+                w16_log("%s: relocation type %u", m->name, stype);
+            }
+            if ((ftype & 4) || next == 0xFFFF)
+                break;
+            off = next;
+        }
+    }
+    return 0;
+}
+
+/* exported functions of a DLL that start with MOV AX,DS / NOP or
+ * PUSH DS / POP AX / NOP get MOV AX,<automatic data segment> */
+static void patch_prologues(struct w16mod *m)
+{
+    if (!m->autods)
+        return;
+    u16 ds = m->seg[m->autods - 1].sel;
+    for (u16 ord = 1; ord < 0x1000; ord++) {
+        u16 segno, off;
+        u8 fl;
+        if (!entry(m, ord, &segno, &off, &fl)) {
+            if (ord > 1024)
+                break;
+            continue;
+        }
+        if (!(fl & 1) || !segno || segno > m->nseg || (m->seg[segno - 1].flags & SEGF_DATA))
+            continue;
+        u8 *c = (u8 *)m->seg[segno - 1].lin + off;
+        if ((u32)off + 3 > m->seg[segno - 1].size)
+            continue;
+        if ((c[0] == 0x8C && c[1] == 0xD8 && c[2] == 0x90) ||
+            (c[0] == 0x1E && c[1] == 0x58 && c[2] == 0x90)) {
+            c[0] = 0xB8;
+            put16_(c + 1, ds);
+        }
+    }
+}
+
+/* ------------------------------------------------------------ resources */
+
+static int seq(const u8 *p, const char *s)
+{
+    int n = p[0];
+    if ((int)strlen(s) != n)
+        return 0;
+    for (int i = 0; i < n; i++) {
+        char a = (char)p[1 + i], b = s[i];
+        if (a >= 'a' && a <= 'z') a = (char)(a - 32);
+        if (b >= 'a' && b <= 'z') b = (char)(b - 32);
+        if (a != b)
+            return 0;
+    }
+    return 1;
+}
+
+/* type and name: an integer id (selector 0) or a string ("#n" too) */
+static int rmatch(struct w16mod *m, const u8 *tab, u16 id, segptr want)
+{
+    if (!SELOF(want)) {
+        return id == (0x8000 | OFFOF(want));
+    }
+    const char *s = w16_lin(want);
+    if (s[0] == '#') {
+        u16 v = 0;
+        for (s++; *s >= '0' && *s <= '9'; s++)
+            v = (u16)(v * 10 + (*s - '0'));
+        return id == (0x8000 | v);
+    }
+    if (id & 0x8000)
+        return 0;
+    (void)m;
+    return seq(tab + id, s);
+}
+
+int w16_resource(struct w16mod *m, segptr type, segptr name, u32 *off, u32 *len)
+{
+    if (m->builtin || !h16(m, NE_RSRCTAB) || h16(m, NE_RSRCTAB) == h16(m, NE_RESNAMES))
+        return 0;
+    const u8 *tab = hdr(m, h16(m, NE_RSRCTAB));
+    u16 shift = rd16(tab);
+    const u8 *p = tab + 2;
+    while (rd16(p)) {
+        u16 tid = rd16(p), cnt = rd16(p + 2);
+        const u8 *e = p + 8;
+        if (rmatch(m, tab, tid, type))
+            for (u16 i = 0; i < cnt; i++, e += 12)
+                if (rmatch(m, tab, rd16(e + 6), name)) {
+                    *off = (u32)rd16(e) << shift;
+                    *len = (u32)rd16(e + 2) << shift;
+                    return 1;
+                }
+        p += 8 + 12 * cnt;
+    }
+    return 0;
+}
+
+/* ---------------------------------------------------------------- load */
+
+static u8 *read_file(const char *path, u32 *len)
+{
+    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+    if (h == INVALID_HANDLE_VALUE)
+        return 0;
+    u32 n = GetFileSize(h, 0);
+    u8 *b = HeapAlloc(GetProcessHeap(), 0, n + 16);
+    DWORD got = 0;
+    if (!b || !ReadFile(h, b, n, &got, 0) || got != n) {
+        CloseHandle(h);
+        return 0;
+    }
+    CloseHandle(h);
+    *len = n;
+    return b;
+}
+
+/* the directory of path, with a trailing backslash */
+static void dirof(char *d, const char *path, int max)
+{
+    strncpy_(d, path, (unsigned)max);
+    int cut = 0;
+    for (int i = 0; d[i]; i++)
+        if (d[i] == '\\' || d[i] == '/' || d[i] == ':')
+            cut = i + 1;
+    d[cut] = 0;
+}
+
+static struct w16mod *load_import(const char *name, const char *dir)
+{
+    struct w16mod *m = w16_find(name);
+    if (m)
+        return m;
+    if (w16_builtin(name))
+        return builtin_mod(name);
+    char path[160];
+    snprintf_(path, sizeof path, "%s%s.DLL", dir, name);
+    if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
+        snprintf_(path, sizeof path, "%s%s.DRV", dir, name);
+    return w16_load(path);
+}
+
+struct w16mod *w16_load(const char *path)
+{
+    u32 len = 0;
+    u8 *img = read_file(path, &len);
+    if (!img || len < 0x40 || img[0] != 'M' || img[1] != 'Z') {
+        w16_log("%s: not found or not an executable", path);
+        return 0;
+    }
+    u32 ne = rd32(img + 0x3C);
+    if (ne + 0x40 > len || img[ne] != 'N' || img[ne + 1] != 'E') {
+        w16_log("%s: not an NE module", path);
+        return 0;
+    }
+    struct w16mod tmp;
+    memset(&tmp, 0, sizeof tmp);
+    tmp.image = img;
+    tmp.imagelen = len;
+    tmp.ne = ne;
+    const u8 *rn = hdr(&tmp, h16(&tmp, NE_RESNAMES));
+    upname(tmp.name, rn + 1, rn[0], sizeof tmp.name);
+    struct w16mod *m = w16_find(tmp.name);
+    if (m) {
+        m->refs++;
+        return m;
+    }
+    if (!(m = slot()))
+        return 0;
+    *m = tmp;
+    strncpy_(m->path, path, sizeof m->path);
+    m->flags = h16(m, NE_FLAGS);
+    m->nseg = h16(m, NE_NSEG);
+    m->autods = h16(m, NE_AUTODATA);
+    m->refs = 1;
+    if (m->nseg > W16_MAXSEG) {
+        w16_log("%s: %u segments", m->name, m->nseg);
+        m->name[0] = 0;
+        return 0;
+    }
+    if (w16_trace)
+        w16_log("loading %s (%s), %u segments", m->name, path, m->nseg);
+
+    /* segments */
+    u16 align = h16(m, NE_ALIGN);
+    for (int s = 0; s < m->nseg; s++) {
+        const u8 *st = hdr(m, h16(m, NE_SEGTAB) + 8 * s);
+        u32 foff = (u32)rd16(st) << align;
+        u32 flen = rd16(st) ? (rd16(st + 2) ? rd16(st + 2) : 0x10000) : 0;
+        u32 size = rd16(st + 6) ? rd16(st + 6) : 0x10000;
+        struct w16seg *sg = &m->seg[s];
+        sg->flags = rd16(st + 4);
+        if (size < flen)
+            size = flen;
+        if (s + 1 == m->autods)
+            size += h16(m, NE_HEAP) + h16(m, NE_STACK);
+        if (size > 0x10000 || !size)
+            size = 0x10000;
+        sg->size = size;
+        sg->lin = (u32)VirtualAlloc(0, size, MEM_COMMIT, PAGE_READWRITE);
+        if (!sg->lin || foff + flen > len)
+            return 0;
+        memcpy((void *)sg->lin, img + foff, flen);
+        sg->sel = w16_sel_new(sg->lin, size - 1, !(sg->flags & SEGF_DATA));
+        if (w16_trace)
+            w16_log("  segment %u: %s, %x bytes, selector %x", s + 1,
+                    sg->flags & SEGF_DATA ? "data" : "code", size, sg->sel);
+    }
+    /* module handle: a selector over the NE header */
+    m->hmod = w16_sel_new((u32)img + ne, 0xFF, 0);
+
+    /* imported modules */
+    char dir[128];
+    dirof(dir, path, sizeof dir);
+    for (u16 i = 1; i <= h16(m, NE_NMOD); i++) {
+        char name[9];
+        u16 off = rd16(hdr(m, h16(m, NE_MODREF) + 2 * (i - 1)));
+        const u8 *p = hdr(m, h16(m, NE_IMPNAMES) + off);
+        upname(name, p + 1, p[0], sizeof name);
+        if (!load_import(name, dir))
+            w16_log("%s: imported module %s not found", m->name, name);
+    }
+    for (int s = 0; s < m->nseg; s++)
+        if (m->seg[s].flags & SEGF_RELOC)
+            reloc_segment(m, s);
+    if (m->flags & NEF_DLL)
+        patch_prologues(m);
+
+    /* LibMain: DI = instance, DS = data, CX = heap size, ES:SI = 0 */
+    u16 ip = h16(m, NE_CSIP), cs = h16(m, NE_CSIP + 2);
+    if ((m->flags & NEF_DLL) && cs && cs <= m->nseg) {
+        struct w16regs r;
+        memset(&r, 0, sizeof r);
+        r.ds = m->autods ? m->seg[m->autods - 1].sel : 0;
+        r.edi = r.ds ? r.ds : m->hmod;
+        r.ecx = h16(m, NE_HEAP);
+        w16_call(SEGPTR(m->seg[cs - 1].sel, ip), &r, 0, 0);
+        if (w16_trace)
+            w16_log("%s: LibMain returned %x", m->name, r.eax & 0xFFFF);
+        if (!(r.eax & 0xFFFF)) {
+            w16_log("%s: LibMain failed", m->name);
+            return 0;
+        }
+    }
+    return m;
+}

@@ -1,0 +1,122 @@
+/* W16HOST.DLL: a Win16 subsystem inside a Win32 process, for 16-bit
+ * Windows 98 drivers (the display .DRV first). Loads NE modules into LDT
+ * segments, calls them from 32-bit code and gives them the KERNEL and
+ * DIBENG entry points they import, implemented in 32-bit C.
+ * Specification: docs/cleanroom/win16-display.md.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef W16_H
+#define W16_H
+
+#include "../w32/lib/mini.h"
+
+#define W16_MAXMOD 16
+#define W16_MAXSEG 32
+
+/* a far pointer of the 16-bit world: selector in the high word */
+typedef u32 segptr;
+#define SEGPTR(sel, off) (((u32)(u16)(sel) << 16) | (u16)(off))
+#define SELOF(p) ((u16)((p) >> 16))
+#define OFFOF(p) ((u16)(p))
+
+struct w16seg {
+    u32 lin;            /* flat address of the segment's memory */
+    u32 size;           /* bytes allocated (limit + 1) */
+    u16 sel;            /* LDT selector */
+    u16 flags;          /* NE segment flags */
+};
+
+struct w16builtin;
+
+struct w16mod {
+    char name[9];       /* module name, upper case */
+    char path[128];
+    int builtin;        /* 1: one of ours (KERNEL, DIBENG, ...) */
+    const struct w16builtin *bi;
+    u8 *image;          /* the whole NE file (resources, names) */
+    u32 imagelen;
+    u32 ne;             /* offset of the NE header in image */
+    u16 flags;          /* NE header flags */
+    u16 nseg;
+    struct w16seg seg[W16_MAXSEG];
+    u16 autods;         /* 1-based automatic data segment number, 0 none */
+    u16 hmod;           /* module handle: a selector over the NE header */
+    u16 refs;
+};
+
+/* registers for a call into 16-bit code and what it returned */
+struct w16regs {
+    u32 eax, ebx, ecx, edx, esi, edi;
+    u16 ds, es;
+};
+
+/* thunk.S */
+extern u16 w16_flat_cs, w16_flat_ds, w16_flat_ss, w16_flat_fs, w16_flat_gs;
+extern u32 w16_saved_esp, w16_jret[2], w16_ret_flags;
+void w16_ret32(void);
+void w16_entry32(void);
+void w16_dispatch(u32 sp, u32 ss);
+u32 w16_call16_asm(u32 target_off, u16 target_sel, u16 ss, u16 sp, struct w16regs *r);
+
+/* host.c */
+extern u16 w16_stack_sel;
+extern u32 w16_stack_lin;
+extern int w16_trace;
+void w16_log(const char *fmt, ...);
+u16 w16_sel_new(u32 base, u32 limit, int code);
+void w16_sel_free(u16 sel);
+u32 w16_sel_base(u16 sel);
+u32 w16_sel_limit(u16 sel);
+int w16_sel_set(u16 sel, u32 base, u32 limit);
+u16 w16_sel_rights(u16 sel);
+void *w16_lin(segptr p);        /* 16:16 -> flat, 0 for a null pointer */
+u32 w16_call(segptr fn, struct w16regs *r, const u16 *args, int nwords);
+u16 w16_stub(const struct w16builtin *b, int idx);
+u16 w16_thunk_sel(void);
+
+/* ne.c */
+struct w16mod *w16_load(const char *path);
+struct w16mod *w16_find(const char *name);
+struct w16mod *w16_by_handle(u16 h);
+segptr w16_proc(struct w16mod *m, u16 ord);
+segptr w16_proc_name(struct w16mod *m, const char *name);
+int w16_resource(struct w16mod *m, segptr type, segptr name, u32 *off, u32 *len);
+extern struct w16mod w16_mods[W16_MAXMOD];
+
+/* built-in modules: an entry point is a 16-bit stub that ends up in fn
+ * with the caller's frame; argbytes is what the stub's RETF pops */
+struct w16frame {
+    u32 edi, esi, ebp, esp, ebx, edx, ecx, eax;     /* PUSHAD */
+    u32 gs, fs, es, ds;
+    u32 id;
+    u16 ip, cs;
+    u8 args[];          /* the Pascal arguments, last argument first */
+};
+
+struct w16entry {
+    u16 ord;
+    u16 argbytes;
+    const char *name;
+    u32 (*fn)(struct w16frame *f);  /* returns DX:AX */
+    u32 constant;       /* fn == 0: a value; W16_SEG|seg: a selector for that paragraph */
+};
+
+#define W16_SEG 0x10000u
+
+struct w16builtin {
+    const char *name;
+    const struct w16entry *e;
+    int n;
+};
+
+extern const struct w16builtin w16_kernel, w16_dibeng;
+const struct w16builtin *w16_builtin(const char *name);
+
+/* Pascal argument helpers: argument i of n, counted from the first */
+static inline u16 arg_w(struct w16frame *f, int off) { return *(u16 *)(f->args + off); }
+static inline u32 arg_d(struct w16frame *f, int off) { return *(u32 *)(f->args + off); }
+
+/* kernel16.c */
+u16 w16_const_sel(u32 lin);
+void w16_kernel_init(void);
+
+#endif

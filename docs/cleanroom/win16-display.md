@@ -1,0 +1,340 @@
+# Win16 host for native display drivers: specification
+
+What a Windows 95/98 display minidriver (a 16-bit `.DRV`) expects from
+the system around it, written for the implementation in `w16/`
+(`W16HOST.DLL`). Stage DX-10 of [../directx/plan.md](../directx/plan.md).
+
+Sources, all allowed by [../CLEANROOM.md](../CLEANROOM.md):
+
+- Windows 95 DDK headers as republished in open projects: `dibeng.h`,
+  `dibeng.def`, `gdidefs.h`, `minivdd.h`, `ddrawi.h` (copies in the MIT
+  licensed VMDisp9x driver, github.com/JHRobotics/vmdisp9x, `ddk/`).
+- The Windows 3.0 DDK "Device Driver Adaptation Guide" (display driver
+  entry points, GDIINFO, PDEVICE), the Windows 95 DDK "Display Drivers"
+  and "Virtual Display Device" chapters.
+- The NE executable format as published by Microsoft (the "Executable-
+  File Header Format" of the Windows 3.x SDK) and in public books (Pietrek,
+  "Windows Internals"; Schulman et al., "Undocumented Windows").
+- Wine's KERNEL spec file (`dlls/krnl386.exe16/krnl386.exe16.spec`,
+  LGPL) for KERNEL ordinals.
+- Open source display minidrivers built on the DIB engine (VMDisp9x and
+  Michal Necasek's boxv9x it is based on): how a minidriver uses DIBENG,
+  KERNEL and the VDD, from the driver's side.
+- Observed behaviour: our loader's log of what the Windows 98 drivers
+  `CIRRUSMM.DRV` and `FRAMEBUF.DRV` import and call (section 8). Their
+  code is never read; fault reports from them are logged without code
+  bytes.
+
+"Our choice" marks decisions that no source dictates. "(verify)" marks
+facts to be confirmed by observation before code depends on them.
+
+## 1. The picture
+
+```
+ our GDI32 (32-bit, flat)                  W16HOST.DLL (32-bit, flat)
+   |  W16_CallProc(Enable/BitBlt/...)        - NE loader, selectors
+   v                                         - built-in KERNEL, DIBENG
+ display minidriver .DRV (16-bit NE DLL) ---> KERNEL.xxx, DIBENG.xxx imports
+   |  INT 2Fh 1684h -> VDD PM API            (16-bit stubs into 32-bit C)
+   v
+ VDD (device 0Ah, in our kernel) + the vendor's mini-VDD (VxD)
+   + VFLATD for banked frame buffers
+```
+
+Windows 98 runs the display driver inside GDI.EXE's 16-bit world in the
+System VM. win98rw has no 16-bit GDI: the driver runs inside the Win32
+client of our DPMI host (all Win32 processes share one LDT, as on 9x),
+and the 32-bit side plays GDI's part. The driver imports only KERNEL and
+DIBENG (section 8), so those two are all the 16-bit "system" it sees.
+
+## 2. Loading an NE module
+
+Header fields used (offsets from the `NE` signature): entry table (04h),
+flags (0Ch; 8000h = library, 0001h = single data), automatic data segment
+number (0Eh), heap (10h) and stack (12h) sizes, CS:IP of the entry point
+(14h), number of segments (1Ch) and module references (1Eh), offsets of
+the segment table (22h), resource table (24h), resident names (26h),
+module reference table (28h), imported names (2Ah), the file offset of
+the non-resident names (2Ch), the alignment shift (32h).
+
+Segments: each entry of the segment table gives the file sector (shifted
+by the alignment), the length in the file (0 = 64 KiB), flags (0001h data,
+0100h has relocations; others: moveable, preload, discardable, privilege
+level) and the size to allocate (0 = 64 KiB). The automatic data segment
+grows by the heap and stack sizes. Each segment gets its own memory and
+one LDT selector: code is execute/read, data read/write, DPL 3, 16-bit,
+byte granular. Our choice: nothing is discarded or moved, all segments
+are loaded at once, the memory is never swapped.
+
+Relocations follow the segment's data in the file: a word count, then 8
+bytes each: source type (0 low byte, 2 selector, 3 16:16 pointer,
+5 offset, 11 16:32 pointer, 13 32-bit offset), flags (target kind in bits
+0-1: 0 internal reference, 1 import by ordinal, 2 import by name,
+3 operating system fixup; bit 2 additive), the source offset, then two
+words: segment number and offset (internal; segment 0FFh means a moveable
+entry, the second word is then its ordinal), module reference index and
+ordinal, or module index and the offset of the name in the imported
+names table. A non-additive fixup is a chain: the word at the source
+offset holds the offset of the next place to fix, 0FFFFh ends it. An
+additive fixup adds the target to what is there. Operating system fixups
+are for floating point emulation and are ignored (all our CPUs have an
+FPU; the 486SX is not a target).
+
+Entry table: bundles of a count and a type: 0 skips that many ordinals,
+0FFh holds moveable entries of 6 bytes (flags, `INT 3Fh`, segment,
+offset), 0FEh constants, other values the segment of fixed entries of 3
+bytes (flags, offset). Flag 01h exported, 02h the function uses the
+module's shared data segment.
+
+Names: the resident and non-resident name tables are length-prefixed
+strings each followed by an ordinal; the first entry is the module name
+(or the description). Names compare case-insensitively.
+
+Exported functions of a library that start with `MOV AX,DS ; NOP` or
+`PUSH DS ; POP AX ; NOP` get those three bytes replaced by
+`MOV AX,<automatic data selector>`, so that the following standard
+prologue loads the library's DS (the Windows loader does this, described
+in the books listed above).
+
+Library initialisation: after loading and fixing all segments, a library
+with an entry point is called there with DI = instance handle (its data
+selector), DS = its data segment, CX = heap size, ES:SI = command line
+(we pass 0:0). AX = 0 on return means the library refuses to load.
+
+Imported modules are looked up among the loaded ones, then our built-in
+modules (KERNEL, DIBENG; later GDI, USER as needed), then `name.DLL` and
+`name.DRV` next to the importing module.
+
+Resources: the resource table starts with the alignment shift, then type
+entries (type id, count, a reserved dword) each followed by 12-byte name
+entries (offset and length in alignment units, flags, id, two reserved
+words), ended by a zero type id. Ids with bit 15 set are integers,
+otherwise offsets of length-prefixed names in the resource table.
+
+## 3. Calls between 32-bit and 16-bit code
+
+- Pascal calling convention, far calls: arguments pushed from first to
+  last, so the last argument is nearest the return address; the callee
+  removes them (`RETF n`); results in AX or DX:AX. The callee keeps SI,
+  DI, BP, DS, SS:SP (and the high halves of the 32-bit registers, our
+  choice to keep all of them in both directions); AX, BX, CX, DX, ES and
+  the flags are free.
+- `CreateDIBPDevice` (DIBENG 300) returns its result in EAX, not DX:AX
+  (stated in `dibeng.h`): our stubs set both.
+- 32 -> 16: the host has one 16-bit stack segment (32 KiB). A call copies
+  the arguments below the current top, puts a far return address to a
+  return stub in the host's 16-bit thunk segment, loads the 16-bit SS:SP
+  and the given registers and jumps. The return stub jumps far back to
+  32-bit code, which restores the flat stack and selectors (FS for the
+  thread block).
+- 16 -> 32: every entry point of a built-in module is a stub in the thunk
+  segment that pushes an id and jumps far to the 32-bit dispatcher. The
+  dispatcher saves all registers on the 16-bit stack, switches to the flat
+  stack, runs the C function with a pointer to the frame (arguments read
+  from it), stores AX and DX and returns through the stub's `RETF n`.
+- Calls nest (a driver calling DIBENG which calls back into the driver).
+  Our choice: one 16-bit stack and one caller at a time (the "Win16
+  mutex" of Windows 9x will be a lock around the host when GDI32 uses it
+  from several threads and processes).
+
+## 4. KERNEL entry points
+
+Ordinals as Windows exports them (Wine's spec), argument bytes for the
+Pascal `RETF`. Those imported by the observed drivers are marked *.
+
+| Ord | Name | Args | Behaviour |
+|---|---|---|---|
+| 3 | GetVersion | 0 | AX = 5F03h (Windows 3.95), DX = DOS version 070Ah |
+| 15 | GlobalAlloc | 6 | (flags, size) -> handle; our handle is a data selector over the block; 40h = zero it |
+| 16 | GlobalReAlloc | 8 | (handle, size, flags) -> same handle, contents kept |
+| 17 | GlobalFree | 2 | 0 on success |
+| 18 | GlobalLock | 2 | DX:AX = handle:0 |
+| 19, 20, 21 | GlobalUnlock, GlobalSize, GlobalHandle | 2 | size = limit + 1 |
+| 47* | GetModuleHandle | 4 | name (or 0:handle) -> module handle |
+| 49 | GetModuleFileName | 8 | (handle, buffer, size) |
+| 50* | GetProcAddress | 6 | (handle, name or 0:ordinal) -> 16:16 |
+| 57, 58 | GetProfileInt/String | 10/18 | WIN.INI |
+| 60*, 61*, 62* | FindResource, LoadResource, LockResource | 10, 4, 2 | section 2; the loaded resource is a global block |
+| 88* | lstrcpy | 8 | returns the destination |
+| 115* | OutputDebugString | 4 | to our debug log |
+| 127* | GetPrivateProfileInt | 14 | (section, key, default, file) |
+| 128, 129 | Get/WritePrivateProfileString | 22, 16 | |
+| 132, 178 | GetWinFlags, `__WINFLAGS` | 0, constant | WF_PMODE, WF_CPU486, WF_ENHANCED, WF_80x87 (our choice of CPU bit) |
+| 170* | AllocCStoDSAlias | 2 | a data selector with the same base and limit |
+| 171 | AllocDStoCSAlias | 2 | the reverse |
+| 174*, 181, 182, 190*, 195*, 179, 194, 183, 193 | `__A000H`, `__B000H`, `__B800H`, `__E000H`, `__C000H`, `__D000H`, `__F000H`, `__0000H`, `__0040H` | constants | selectors (64 KiB) for those real-mode segments, written by offset or selector fixups |
+| 113, 114 | `__AHSHIFT`, `__AHINCR` | constants | 3 and 8 |
+| 175*, 176* | AllocSelector, FreeSelector | 2 | AllocSelector(0) = empty selector, else a copy |
+| 177* | PrestoChangoSelector | 4 | (source, destination): destination = source with code and data swapped |
+| 184*, 185* | GlobalDOSAlloc, GlobalDOSFree | 4, 2 | conventional memory: DX = segment, AX = selector |
+| 186*, 187*, 188, 189* | Get/SetSelectorBase, Get/SetSelectorLimit | 2, 6, 2, 6 | |
+| 196 | SelectorAccessRights | 6 | (selector, 0 get / 1 set, rights) |
+| 217*, 218, 220*, 224*, 225*, 226* | RegOpenKey, RegCreateKey, RegCloseKey, RegQueryValue, RegQueryValueEx, RegSetValueEx | 12, 12, 4, 16, 24, 24 | the registry through ADVAPI32; keys are 32-bit on both sides |
+| 230*, 231, 191, 192, 197, 198, 23, 24 | page locks, fixing, segment locks | 2 | nothing to do: nothing moves or swaps |
+
+Still missing and to add when a driver asks: `DOS3Call` (102,
+register-based), `GetCurrentTask`, `LocalAlloc` and the local heap of the
+driver's data segment, `GetExePtr`, `Get/SetSelectorBase` on selectors
+of other processes.
+
+## 5. DIBENG
+
+`DIBENG.DLL` is the DIB engine: all GDI drawing operations on packed
+pixel bitmaps of 1, 4, 8, 15/16, 24 and 32 bits per pixel, the screen
+being one such bitmap. A minidriver exports GDI's display driver entry
+points (section 6), forwards most of them to DIBENG and handles itself
+only what is chip-specific: mode setting, palette registers, the
+hardware cursor, accelerated blits, `Control` escapes for DirectDraw.
+
+Entry points by ordinal, with argument bytes (from the prototypes in
+`dibeng.h`; WORD 2, DWORD and far pointers 4):
+
+| Ord | Function | Args | | Ord | Function | Args |
+|---|---|---|---|---|---|---|
+| 1 | DIB_BitBlt | 32 | | 21 | DIB_DibToDevice | 32 |
+| 2 | DIB_ColorInfo | 12 | | 22 | DIB_SetPalette | 8 |
+| 3 | DIB_Control | 14 | | 23 | DIB_GetPalette | 8 |
+| 4 | DIB_Disable | 4 | | 24 | DIB_SetPaletteTranslate | 4 |
+| 5 | DIB_Enable | 18 | | 25 | DIB_GetPaletteTranslate | 4 |
+| 6 | DIB_EnumDFonts | 16 | | 26 | DIB_UpdateColors | 12 |
+| 7 | DIB_EnumObj | 14 | | 27 | DIB_StretchBlt | 40 |
+| 8 | DIB_Output | 28 | | 28 | DIB_StretchDIBits | 50 |
+| 9 | DIB_Pixel | 16 | | 29 | DIB_SelectBitmap | 16 |
+| 10 | DIB_RealizeObject | 18 | | 30 | DIB_BitmapBits | 16 |
+| 11 | DIB_StrBlt | 30 | | 101 | DIB_Inquire | 4 |
+| 12 | DIB_ScanLR | 14 | | 102 | DIB_SetCursorExt | 8 |
+| 13 | DIB_DeviceMode | 12 | | 103 | DIB_MoveCursorExt | 8 |
+| 14 | DIB_ExtTextOut | 40 | | 104 | DIB_CheckCursorExt | 4 |
+| 15 | DIB_GetCharWidth | 24 | | 105 | DIB_BeginAccess | 14 |
+| 16 | DIB_DeviceBitmap | 14 | | 106 | DIB_EndAccess | 6 |
+| 17 | DIB_FastBorder | 28 **(verify)** | | 300 | CreateDIBPDevice | 14 |
+| 18 | DIB_SetAttribute | 12 | | 400 | DIB_RealizeObjectExt | 22 |
+| 19 | DIB_DibBlt | 26 | | 401 | DIB_DibBltExt | 30 |
+| 20 | DIB_CreateDIBitmap | 0 | | 402 | DIB_EnumObjExt | 18 |
+| | | | | 403 | DIB_ExtTextOutExt | 48 |
+| | | | | 404 | DIB_UpdateColorsExt | 16 |
+| | | | | 405-408 | DIB_Set/GetPalette(Translate)Ext | 12, 12, 8, 8 |
+
+The `...Ext` forms take the display's PDEVICE as an extra last argument
+(the engine can drive several screens). The cursor functions take the
+cursor shape / position and the PDEVICE.
+
+The screen's PDEVICE is a `DIBENGINE` header (layout in `dibeng.h`):
+type `'RP'` (5250h) for a device the engine draws on, width, height,
+bytes per line, planes (1), bits per pixel, the scan line delta, a far
+pointer back to the PDEVICE, the 48-bit pointer to the bits
+(`deBitsOffset` 32-bit offset + `deBitsSelector`: the frame buffer
+selector), `deFlags` (MINIDRIVER, PALETTIZED, VRAM, BANKEDVRAM, FIVE6FIVE,
+BUSY, ...), version 0400h, a far pointer to a BITMAPINFO (the colour
+table for palettized modes), and the minidriver's `deBeginAccess` /
+`deEndAccess` callbacks, which the engine calls around every access to
+the frame buffer (to exclude the hardware cursor or wait for the
+accelerator). The minidriver fills this header in its `Enable`; memory
+bitmaps the engine makes itself (`CreateDIBPDevice`, `DIB_BitmapBits`,
+`DIB_DeviceBitmap`) carry the same header.
+
+Our DIBENG (next step) is 32-bit C behind the stubs: it reads the
+16:16 pointers it is given through the selectors' bases and draws into
+flat memory, reusing GDI32's drawing code where the formats match. A BUSY
+bit in `deFlags` makes the engine fail the call so that GDI retries later
+(**(verify)** how GDI treats it; we are GDI, so our choice).
+
+## 6. The display driver's entry points
+
+GDI calls the driver by ordinal (Windows 3.x DDK, unchanged in 9x):
+
+| Ord | Function | | Ord | Function |
+|---|---|---|---|---|
+| 1 | BitBlt | | 17 | FastBorder |
+| 2 | ColorInfo | | 18 | SetAttribute |
+| 3 | Control (escapes) | | 19 | DeviceBitmapBits |
+| 4 | Disable | | 20 | CreateBitmap |
+| 5 | Enable | | 21 | DIBScreenBlt |
+| 6 | EnumDFonts | | 22 | SetPalette |
+| 7 | EnumObj | | 23 | GetPalette |
+| 8 | Output | | 24 | SetPaletteTranslate |
+| 9 | Pixel | | 25 | GetPaletteTranslate |
+| 10 | RealizeObject | | 26 | UpdateColors |
+| 11 | StrBlt | | 27 | StretchBlt |
+| 12 | ScanLR | | 28 | StretchDIBits |
+| 13 | DeviceMode | | 29 | SelectBitmap |
+| 14 | ExtTextOut | | 30 | BitmapBits |
+| 15 | GetCharWidth | | 31 | ReEnable |
+| 16 | DeviceBitmap | | 101-104 | Inquire, SetCursor, MoveCursor, CheckCursor |
+
+The arguments are those of the DIBENG function of the same number
+(section 5). `Enable(lpDevice, style, lpDeviceType, lpOutputFile,
+lpData)`:
+
+1. GDI first calls it with style `InquireInfo` (1): the driver fills the
+   `GDIINFO` at `lpDevice` (layout in `gdidefs.h`: version, technology,
+   sizes in mm and pixels, bits per pixel, planes, numbers of brushes,
+   pens, fonts, colours, the size of the PDEVICE it needs
+   (`dpDEVICEsize`), capability bits for curves, lines, polygons, text,
+   clipping and raster operations, aspect ratios, logical pixels per
+   inch, `dpCaps1` (e.g. C1_DIBENGINE, C1_COLORCURSOR), ...) and returns
+   its size. With `InfoContext` (8000h) set, it only describes, without
+   touching the hardware.
+2. Then with style `EnableDevice` (0) and `lpDevice` pointing to a block
+   of `dpDEVICEsize` bytes: the driver sets the mode, fills the
+   `DIBENGINE` header and its own data after it, and returns nonzero.
+3. `Disable(lpDevice)` before the mode goes away (to a full screen DOS
+   box or at exit); `ReEnable` for a mode change without unloading.
+
+The mode comes from the registry and `SYSTEM.INI`, read by the driver
+itself (observed: `GetPrivateProfileInt` calls in LibMain) and from the
+VDD (`VDD_GET_DISPLAY_CONFIG`, section 7).
+
+`Control` carries the escapes: `QUERYESCSUPPORT` (8), the DCI and
+DirectDraw escapes (`DCICOMMAND` = 3075, with `DDVERSIONINFO`,
+`DDGET32BITDRIVERNAME`, `DDNEWCALLBACKFNS`, `DDCREATEDRIVEROBJECT`), see
+[../directx/driver-model.md](../directx/driver-model.md) section 2.2
+**(verify the numbers against `ddrawi.h`)**.
+
+## 7. The VDD as the display driver sees it
+
+The driver gets the VDD's protected mode API entry with `INT 2Fh`
+AX=1684h, BX=000Ah (ES:DI, 0:0 if there is no VDD) and the VM handle
+("magic number") with `INT 2Fh` AX=1683h (BX). It calls the entry with EAX
+= function, EBX = VM handle and further registers per function. Function
+numbers from `minivdd.h` (base 80h):
+
+| EAX | Function | Use |
+|---|---|---|
+| 80h | VDD_DRIVER_REGISTER | ECX = bytes of visible screen, EDX = 0 to let the VDD virtualise, ES:DI = the driver's routine to restore the desktop mode after a full screen DOS box. EAX = video memory the VDD uses, or 80h on failure |
+| 81h | VDD_DRIVER_UNREGISTER | |
+| 82h | VDD_SAVE_DRIVER_STATE | after a mode set, the VDD records the register state |
+| 83h | VDD_REGISTER_DISPLAY_DRIVER_INFO | |
+| 84h | VDD_REGISTER_SSB_FLAGS | |
+| 85h | VDD_GET_DISPLAY_CONFIG | fills a `DISPLAYINFO` (layout in `minivdd.h`: resolution, DPI, bpp, refresh range, monitor limits, flags) |
+| 86h, 87h | VDD_PRE_MODE_CHANGE, VDD_POST_MODE_CHANGE | around a mode set |
+| 88h | VDD_SET_USER_FLAGS | |
+| 89h | VDD_SET_BUSY_FLAG_ADDR | where the driver keeps its busy flag |
+
+The VDD hosts the chip's mini-VDD (a VxD, `cirrus.vxd` for the 5446,
+from the registry value `minivdd`), which registers a table of up to 49
+callbacks (`REGISTER_DISPLAY_DRIVER`, bank get/set, the switches between
+VGA and the high resolution mode, register save/restore, virtualisation
+of the CRTC, sequencer, graphics controller and DAC ports, `GET_CHIP_ID`,
+`GET_TOTAL_VRAM_SIZE`, `CHECK_SCREEN_SWITCH_OK`, ...; numbers 0 to 48 in
+`minivdd.h`). The VxD services of VDD that a mini-VDD links to, their
+order and registers, and VFLATD's services go into a separate
+specification, `vdd.md`, written before the VDD code.
+
+## 8. Observed behaviour
+
+Loader log, QEMU with `-vga cirrus`, Windows 98 files from a licensed
+copy, kept outside the repository:
+
+- `CIRRUSMM.DRV` (module name DISPLAY; 4 code segments and a data
+  segment; flags 8301h) imports from KERNEL ordinals 47, 50, 60, 61, 62,
+  88, 115, 127, 170, 174, 175, 176, 177, 186, 187, 189, 217, 220, 224,
+  225, 226, 230, and from DIBENG ordinals 1-3, 5, 6, 8, 9, 12-18, 20, 21,
+  27-30, 101-106, 400-408. Its LibMain calls `GlobalSmartPageLock` and
+  `GetPrivateProfileInt` once and returns 1 under W16HOST.
+- `FRAMEBUF.DRV` (the DDK's generic frame buffer driver) imports the
+  same DIBENG set and KERNEL 47, 50, 88, 127, 170, 174, 175, 176, 184,
+  185, 186, 187, 189, 190, 195, 230. Its LibMain reads five profile
+  values, then calls the VDD with EAX = 85h (VDD_GET_DISPLAY_CONFIG),
+  EBX = 0Ah and faults (#GP): our DPMI host does not yet return a
+  protected mode VDD entry for `INT 2Fh` AX=1684h. Next step.

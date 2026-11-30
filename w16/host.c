@@ -1,0 +1,293 @@
+/* W16HOST.DLL: selectors, the 16-bit stack, the thunk segment, calls
+ * between the flat 32-bit world and 16-bit code (see thunk.S) and the
+ * exported API. Specification: docs/cleanroom/win16-display.md.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "w16.h"
+
+#define STACK_SIZE 0x8000u
+#define THUNK_SIZE 0x10000u
+#define RETSTUB 0               /* offset of the 32 -> 16 return stub */
+#define STUB0 16                /* first import stub */
+#define STUBLEN 20
+
+u16 w16_stack_sel;
+u32 w16_stack_lin;
+int w16_trace;
+static u32 sp_top;              /* next 32 -> 16 frame goes below this */
+static u16 thunk_sel;
+static u8 *thunk;
+static u32 thunk_next = STUB0;
+static int inited;
+
+/* built-in modules by index (the high word of a stub id) */
+static const struct w16builtin *const builtins[] = { &w16_kernel, &w16_dibeng };
+#define NBUILTIN (int)(sizeof builtins / sizeof builtins[0])
+static u16 *stubs[NBUILTIN];    /* per entry: offset of its stub, 0 none */
+
+void w16_log(const char *fmt, ...)
+{
+    char b[256];
+    __builtin_va_list ap;
+    __builtin_va_start(ap, fmt);
+    vsnprintf_(b, sizeof b, fmt, ap);
+    __builtin_va_end(ap);
+    dbgout("w16: %s\n", b);
+}
+
+/* ------------------------------------------------------------ selectors */
+
+static int dpmi(u32 ax, u32 *bx, u32 *cx, u32 *dx)
+{
+    u32 cf, b = bx ? *bx : 0, c = cx ? *cx : 0, d = dx ? *dx : 0;
+    __asm__ volatile("int $0x31\n setc %b0\n movzbl %b0, %0"
+                     : "=a"(cf), "+b"(b), "+c"(c), "+d"(d) : "a"(ax) : "memory", "cc");
+    if (bx) *bx = b;
+    if (cx) *cx = c;
+    if (dx) *dx = d;
+    return cf ? -1 : 0;
+}
+
+int w16_sel_set(u16 sel, u32 base, u32 limit)
+{
+    u32 s = sel, hi = base >> 16, lo = base & 0xFFFF;
+    if (dpmi(0x0007, &s, &hi, &lo))
+        return -1;
+    if (limit > 0xFFFFF)
+        limit |= 0xFFF;
+    hi = limit >> 16;
+    lo = limit & 0xFFFF;
+    return dpmi(0x0008, &s, &hi, &lo);
+}
+
+/* a new 16-bit selector (code: execute/read, else read/write data) */
+u16 w16_sel_new(u32 base, u32 limit, int code)
+{
+    u32 ax, cx = 1, bx;
+    __asm__ volatile("int $0x31\n jnc 1f\n xorl %%eax, %%eax\n1:"
+                     : "=a"(ax), "+c"(cx) : "a"(0) : "memory", "cc", "edx");
+    u16 sel = (u16)ax;
+    if (!sel)
+        return 0;
+    bx = sel;
+    cx = code ? 0xFA : 0xF2;    /* present, DPL 3; CH = 0: 16-bit */
+    dpmi(0x0009, &bx, &cx, 0);
+    w16_sel_set(sel, base, limit);
+    return sel;
+}
+
+void w16_sel_free(u16 sel)
+{
+    u32 bx = sel;
+    if (sel)
+        dpmi(0x0001, &bx, 0, 0);
+}
+
+u32 w16_sel_base(u16 sel)
+{
+    u32 bx = sel, cx = 0, dx = 0;
+    if (sel == w16_stack_sel)
+        return w16_stack_lin;
+    if (dpmi(0x0006, &bx, &cx, &dx))
+        return 0;
+    return (cx << 16) | (dx & 0xFFFF);
+}
+
+u32 w16_sel_limit(u16 sel)
+{
+    u32 lim;
+    if (!sel)
+        return 0;
+    __asm__ volatile("lsl %w1, %0\n jz 1f\n xorl %0, %0\n1:" : "=r"(lim) : "r"(sel) : "cc");
+    return lim;
+}
+
+/* access rights byte and the high flags as LAR returns them, >> 8 */
+u16 w16_sel_rights(u16 sel)
+{
+    u32 ar;
+    __asm__ volatile("lar %w1, %0\n jz 1f\n xorl %0, %0\n1:" : "=r"(ar) : "r"(sel) : "cc");
+    return (u16)((ar >> 8) & 0xF0FF);
+}
+
+void *w16_lin(segptr p)
+{
+    if (!SELOF(p))
+        return 0;
+    return (void *)(w16_sel_base(SELOF(p)) + OFFOF(p));
+}
+
+/* --------------------------------------------------------------- thunks */
+
+static void put16(u8 *p, u16 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); }
+static void put32(u8 *p, u32 v) { put16(p, (u16)v); put16(p + 2, (u16)(v >> 16)); }
+
+static int init(void)
+{
+    if (inited)
+        return inited > 0 ? 0 : -1;
+    inited = -1;
+    __asm__ volatile("movw %%cs, %0" : "=m"(w16_flat_cs));
+    __asm__ volatile("movw %%ds, %0" : "=m"(w16_flat_ds));
+    __asm__ volatile("movw %%ss, %0" : "=m"(w16_flat_ss));
+    __asm__ volatile("movw %%fs, %0" : "=m"(w16_flat_fs));
+    __asm__ volatile("movw %%gs, %0" : "=m"(w16_flat_gs));
+    w16_stack_lin = (u32)VirtualAlloc(0, STACK_SIZE, MEM_COMMIT, PAGE_READWRITE);
+    thunk = VirtualAlloc(0, THUNK_SIZE, MEM_COMMIT, PAGE_READWRITE);
+    if (!w16_stack_lin || !thunk)
+        return -1;
+    w16_stack_sel = w16_sel_new(w16_stack_lin, STACK_SIZE - 1, 0);
+    thunk_sel = w16_sel_new((u32)thunk, THUNK_SIZE - 1, 1);
+    if (!w16_stack_sel || !thunk_sel)
+        return -1;
+    sp_top = STACK_SIZE - 16;
+    /* return stub: JMP FAR w16_ret32 (32-bit offset in 16-bit code) */
+    thunk[RETSTUB] = 0x66;
+    thunk[RETSTUB + 1] = 0xEA;
+    put32(thunk + RETSTUB + 2, (u32)w16_ret32);
+    put16(thunk + RETSTUB + 6, w16_flat_cs);
+    for (int i = 0; i < NBUILTIN; i++)
+        stubs[i] = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (u32)builtins[i]->n * 2);
+    w16_kernel_init();
+    inited = 1;
+    if (w16_trace)
+        w16_log("stack %x, thunks %x, flat cs %x ds %x", w16_stack_sel, thunk_sel, w16_flat_cs, w16_flat_ds);
+    return 0;
+}
+
+/* the 16-bit entry point of entry idx of built-in module b */
+u16 w16_stub(const struct w16builtin *b, int idx)
+{
+    int m = 0;
+    while (m < NBUILTIN && builtins[m] != b)
+        m++;
+    if (m == NBUILTIN || idx < 0 || idx >= b->n)
+        return 0;
+    if (stubs[m][idx])
+        return stubs[m][idx];
+    if (thunk_next + STUBLEN > THUNK_SIZE)
+        return 0;
+    u8 *p = thunk + thunk_next;
+    p[0] = 0x66; p[1] = 0x68;                       /* PUSH DWORD id */
+    put32(p + 2, ((u32)m << 16) | (u32)idx);
+    p[6] = 0x66; p[7] = 0xEA;                       /* JMP FAR w16_entry32 */
+    put32(p + 8, (u32)w16_entry32);
+    put16(p + 12, w16_flat_cs);
+    p[14] = 0xCA;                                   /* RETF n */
+    put16(p + 15, b->e[idx].argbytes);
+    stubs[m][idx] = (u16)thunk_next;
+    thunk_next += STUBLEN;
+    return stubs[m][idx];
+}
+
+u16 w16_thunk_sel(void) { return thunk_sel; }
+
+void w16_dispatch(u32 sp, u32 ss)
+{
+    u32 base = (u16)ss == w16_stack_sel ? w16_stack_lin : w16_sel_base((u16)ss);
+    struct w16frame *f = (struct w16frame *)(base + (sp & 0xFFFF));
+    u32 saved = sp_top;
+    if ((u16)ss == w16_stack_sel)
+        sp_top = (sp & 0xFFFF) - 8;
+    else
+        w16_log("call on a foreign stack %x:%x", ss, sp);
+    const struct w16builtin *b = builtins[f->id >> 16];
+    const struct w16entry *e = &b->e[f->id & 0xFFFF];
+    if (w16_trace)
+        w16_log("%s.%u %s from %x:%x", b->name, e->ord, e->name, f->cs, f->ip);
+    u32 r = e->fn ? e->fn(f) : 0;
+    f->eax = (f->eax & 0xFFFF0000u) | (r & 0xFFFF);
+    f->edx = (f->edx & 0xFFFF0000u) | (r >> 16);
+    sp_top = saved;
+    w16_jret[0] = stubs[f->id >> 16][f->id & 0xFFFF] + 14;
+    w16_jret[1] = thunk_sel;
+}
+
+u32 w16_call(segptr fn, struct w16regs *r, const u16 *args, int n)
+{
+    struct w16regs tmp;
+    if (!r) {
+        memset(&tmp, 0, sizeof tmp);
+        r = &tmp;
+    }
+    if (!r->ds)
+        r->ds = w16_stack_sel;
+    u32 sp = (sp_top - 4 - 2 * (u32)n) & ~1u;
+    if (sp < 0x800) {
+        w16_log("16-bit stack exhausted");
+        return 0;
+    }
+    u16 *st = (u16 *)(w16_stack_lin + sp);
+    st[0] = RETSTUB;
+    st[1] = thunk_sel;
+    for (int i = 0; i < n; i++)
+        st[2 + (n - 1 - i)] = args[i];
+    u32 saved = sp_top;
+    sp_top = sp;
+    w16_call16_asm(OFFOF(fn), SELOF(fn), w16_stack_sel, (u16)sp, r);
+    sp_top = saved;
+    return ((r->edx & 0xFFFF) << 16) | (r->eax & 0xFFFF);
+}
+
+/* ----------------------------------------------------------- exported */
+
+EXPORT int WINAPI W16_Init(int trace)
+{
+    if (trace)
+        w16_trace = 1;
+    return init();
+}
+
+/* load an NE module (and the modules it imports); its handle or 0 */
+EXPORT u16 WINAPI W16_LoadModule(const char *path)
+{
+    if (init())
+        return 0;
+    struct w16mod *m = w16_load(path);
+    return m ? m->hmod : 0;
+}
+
+EXPORT segptr WINAPI W16_GetProcAddress(u16 hmod, const char *name)
+{
+    struct w16mod *m = w16_by_handle(hmod);
+    if (!m)
+        return 0;
+    if ((u32)name < 0x10000)
+        return w16_proc(m, (u16)(u32)name);
+    return w16_proc_name(m, name);
+}
+
+/* Pascal call: args[0] is the first argument; returns DX:AX */
+EXPORT u32 WINAPI W16_CallProc(segptr fn, const u16 *args, int nwords, struct w16regs *r)
+{
+    if (init())
+        return 0;
+    return w16_call(fn, r, args, nwords);
+}
+
+/* the automatic data segment of a module, for calls that need it in DS */
+EXPORT u16 WINAPI W16_ModuleDS(u16 hmod)
+{
+    struct w16mod *m = w16_by_handle(hmod);
+    return m && m->autods ? m->seg[m->autods - 1].sel : 0;
+}
+
+/* a 16:16 alias of flat memory (as KERNEL32's MapLS), and back */
+EXPORT segptr WINAPI W16_MapLS(const void *p, u32 len)
+{
+    if (!p)
+        return 0;
+    if (init())
+        return 0;
+    u16 sel = w16_sel_new((u32)p, len ? len - 1 : 0xFFFF, 0);
+    return SEGPTR(sel, 0);
+}
+
+EXPORT void WINAPI W16_UnMapLS(segptr p) { w16_sel_free(SELOF(p)); }
+
+EXPORT void *WINAPI W16_MapSL(segptr p) { return w16_lin(p); }
+
+BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
+{
+    (void)h; (void)why; (void)r;
+    return TRUE;
+}
