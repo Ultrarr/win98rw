@@ -1,0 +1,92 @@
+/* Our DSOUND.DLL: DirectSound 1 to 8 with the software mixer (the HEL),
+ * on the card WINMM opens for us (W98RW_Snd* in w32/winmm/sndapi.c).
+ * A private DLL (each process has its own copy and state); one process
+ * at a time has the card.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef DS_H
+#define DS_H
+#include <windows.h>
+#include <mmsystem.h>
+#include <dsound.h>
+#ifndef WAVE_FORMAT_EXTENSIBLE
+#define WAVE_FORMAT_EXTENSIBLE 0xFFFE
+#endif
+#include "../lib/mini.h"
+
+typedef signed int s32;
+
+struct dsdata {                         /* buffer memory, shared by duplicates */
+    LONG ref;
+    u8 *mem;
+    u32 size;
+};
+
+#define MAX_NOTIFY 64u
+
+struct dsbuf {
+    const void *const *vt;              /* IDirectSoundBuffer8 */
+    const void *const *vt3d;            /* IDirectSound3DBuffer or IDirectSound3DListener */
+    const void *const *vtnot;           /* IDirectSoundNotify */
+    LONG ref;
+    struct dsdev *dev;
+    struct dsbuf *next;
+    struct dsdata *data;
+    WAVEFORMATEX fmt;
+    u32 frame, frames;                  /* bytes per frame, frames in the buffer */
+    DWORD flags;
+    u8 primary, playing, looping, ending;
+    LONG vol, pan;
+    DWORD freq;
+    u32 pos, frac;                      /* mix position: frame and 1/65536 */
+    u32 start_pos, started_at;          /* where and when (ring bytes) Play began */
+    u32 end_at;                         /* ring position where the data ended */
+    u32 last_play;                      /* play cursor at the last notification check */
+    DSBPOSITIONNOTIFY notify[MAX_NOTIFY];
+    u32 nnotify;
+    DS3DBUFFER p3d;
+    s32 g3l, g3r;                       /* 3D gains, Q15 */
+};
+
+struct dsdev {
+    const void *const *vt;              /* IDirectSound8 */
+    LONG ref;
+    u8 is8, open, inited;
+    DWORD level, speaker;
+    HWND hwnd;
+    struct dsbuf *bufs, *primary;
+    WAVEFORMATEX pfmt;                  /* the card's format */
+    u32 hw_frame;
+    LONG master;                        /* primary buffer volume */
+    DS3DLISTENER lis;
+    /* the mixer */
+    u8 *ring;
+    DWORD ring_size, guard;
+    u32 mixed;                          /* ring bytes mixed since the open */
+    u32 lead;                           /* bytes to stay ahead of the card */
+    u8 nearest;                         /* 486: no interpolation */
+};
+
+extern struct dsdev *the_dev;
+
+/* mix.c */
+void mix_init(struct dsdev *d);
+void WINAPI ds_pump(void);
+void mix_update(struct dsdev *d);       /* mix up to the lead now */
+u32 buf_play_cursor(struct dsbuf *b);   /* frames */
+s32 db_gain(LONG mb);                   /* hundredths of dB (<= 0) to Q15 */
+void buf_3d(struct dsbuf *b);           /* g3l/g3r from the 3D parameters */
+void buf_signal_stop(struct dsbuf *b);
+
+/* WINMM's card (w32/winmm/sndapi.c), looked up at load */
+struct sndapi {
+    BOOL (WINAPI *supports)(const WAVEFORMATEX *f);
+    LPCSTR (WINAPI *name)(void);
+    MMRESULT (WINAPI *open)(const WAVEFORMATEX *f, void (WINAPI *pump)(void));
+    VOID (WINAPI *close)(void);
+    DWORD (WINAPI *played)(void);
+    LPBYTE (WINAPI *ring)(LPDWORD size, LPDWORD guard);
+    VOID (WINAPI *pause)(BOOL on);
+};
+extern struct sndapi snd;
+int snd_load(void);
+#endif

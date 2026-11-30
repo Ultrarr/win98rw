@@ -155,6 +155,21 @@ $(B)/WINMM.DLL: $(WINMMSRC) w32/winmm/winmm.h w32/lib/mini.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -D_WINMM_ -Wl,--image-base,0xBF600000 -Wl,-e,_DllMain@12 -o $@ $(WINMMSRC) -lkernel32 -lgcc
 
+# DSOUND.DLL: DirectSound with the software mixer (w32/dsound), a private
+# DLL at 6B000000h on WINMM's card. The COM side is built for size, the
+# mixer (mix.c) for speed.
+DSSRC := w32/dsound/ds.c w32/lib/mini.c
+$(B)/DSOUND.DLL: $(DSSRC) w32/dsound/mix.c w32/dsound/ds.h w32/dsound/dsound.def w32/lib/mini.h
+	@mkdir -p $(B)/obj
+	$(MINGW) $(GUIFLAGS) -fno-math-errno -c -o $(B)/obj/dsmix.o w32/dsound/mix.c
+	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6B000000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(DSSRC) $(B)/obj/dsmix.o w32/dsound/dsound.def -lkernel32 -lgcc
+
+$(B)/DSTEST.EXE: tests/dstest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -ldsound -lwinmm -lkernel32 -lgcc
+
 $(B)/CRTTEST.EXE: tests/crttest.c
 	@mkdir -p $(B)
 	$(MINGW) -O2 -march=i486 -s -Wall -Wl,--major-os-version,4 -Wl,--minor-os-version,0 \
@@ -331,7 +346,7 @@ $(B)/DOSPRMPT.DLL: apps/dosprmpt/dosprmpt.c
 $(B)/freedos/boot.img:
 	bash scripts/freedos.sh
 
-images: $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(B)/freedos/boot.img
+images: $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(B)/freedos/boot.img
 	bash scripts/mkimages.sh
 
 test: all hosttest
