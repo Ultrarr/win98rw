@@ -175,12 +175,16 @@ $(B)/ADVAPI32.DLL: w32/advapi32/advapi32.c
 		-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s \
 		-o $@ $< -lkernel32 -lgcc
 
-REGEDITSRC := w32/regedit/regedit.c w32/regedit/regtext.c
-$(B)/REGEDIT.EXE: $(REGEDITSRC) w32/regedit/regtext.h
+REGEDITSRC := w32/regedit/regedit.c w32/regedit/regtext.c w32/regedit/regwin.c
+$(B)/regedit.res.o: w32/regedit/regedit.rc w32/regedit/regwin.h
+	@mkdir -p $(B)
+	$(WINDRES) -o $@ $<
+
+$(B)/REGEDIT.EXE: $(REGEDITSRC) $(B)/regedit.res.o w32/regedit/regtext.h w32/regedit/regwin.h
 	@mkdir -p $(B)
 	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation \
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
-		-Wl,--disable-dynamicbase -o $@ $(REGEDITSRC) -ladvapi32
+		-Wl,--disable-dynamicbase -o $@ $(REGEDITSRC) $(B)/regedit.res.o -ladvapi32 -luser32 -lgdi32
 
 $(B)/REGTEST.EXE: tests/regtest.c
 	@mkdir -p $(B)

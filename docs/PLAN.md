@@ -223,11 +223,18 @@ drivers and games can be used as compatibility tests early.
       SYSTEM.DAT is written. ADVAPI32 writes changed hives back on
       RegFlushKey and when the program ends (old file kept as `.DA0`).
       `REGEDIT.EXE`: import/export of .REG files with Windows 98's
-      command line (`/S`, `/E`) and a text-mode editor; `tools/mkreg`
-      converts between .REG text and SYSTEM.DAT/USER.DAT on the host.
-      REGTEST.EXE runs in CI
-- [ ] REGEDIT with windows (on our USER32); a more compact registry tree
-      (a full Windows 98 SYSTEM.DAT of 1 MB takes about as much heap)
+      command line (`/S`, `/E`); `tools/mkreg` converts between .REG text
+      and SYSTEM.DAT/USER.DAT on the host. REGTEST.EXE runs in CI
+- [x] REGEDIT's window on our USER32, laid out as in Windows 98: the key
+      tree (an owner-drawn list box, as there is no tree view control),
+      the values with Name/Data columns, the path in the status bar; new
+      keys and string/binary/DWORD values, modify, rename (keys are copied
+      and deleted), delete, import, export, refresh; keyboard as in 98
+      (Enter, arrows, Tab, Del, F2, F5). `REGEDIT /C` keeps the text-mode
+      editor (also used when W98RW_VIDEO=off). `REGEDIT /T` drives the
+      window through all of that in CI
+- [ ] A more compact registry tree (a full Windows 98 SYSTEM.DAT of 1 MB
+      takes about as much heap); right-click menus and type-ahead in REGEDIT
 - [x] Several programs at once: Win32 processes. The DPMI host gives the
       client several address spaces for its range 400000h-0B0000000h
       (vendor API 300h-304h: new, switch, free, query, shared memory), so

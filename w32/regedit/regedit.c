@@ -1,9 +1,11 @@
-/* REGEDIT.EXE for win98rw: the registry editor, in text mode for now (the
- * window version follows USER32).
+/* REGEDIT.EXE for win98rw: the registry editor.
  *
- *   REGEDIT                      interactive: browse and change keys
+ *   REGEDIT                      the editor window (regwin.c); in text mode
+ *                                when there is no display (W98RW_VIDEO=off)
+ *   REGEDIT /C                   the editor in text mode: browse and change keys
  *   REGEDIT [/S] file.reg ...    import (/S: no message), as Windows 98
  *   REGEDIT /E file.reg [key]    export a key, or the whole registry
+ *   REGEDIT /T                   the window's self-test (REGEDIT: PASS)
  *
  * Everything goes through ADVAPI32, so it edits the running registry; the
  * changed hives are written to SYSTEM.DAT / USER.DAT when REGEDIT ends.
@@ -12,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "regtext.h"
+#include "regwin.h"
 
 static void out_file(void *ctx, const char *s, unsigned n) { fwrite(s, 1, n, (FILE *)ctx); }
 
@@ -289,8 +292,16 @@ static int interactive(void)
 int main(int argc, char **argv)
 {
     int quiet = 0, rc = 0, i = 1;
-    if (argc < 2)
+    if (argc < 2) {
+        char v[8];
+        DWORD n = GetEnvironmentVariableA("W98RW_VIDEO", v, sizeof v);
+        int r = n && n < sizeof v && !_stricmp(v, "off") ? -1 : regwin_main(0);
+        return r < 0 ? interactive() : r;
+    }
+    if (!_stricmp(argv[1], "/c") || !strcmp(argv[1], "-c"))
         return interactive();
+    if (!_stricmp(argv[1], "/t") || !strcmp(argv[1], "-t"))
+        return regwin_main(1) ? 1 : 0;
     if (!strcmp(argv[1], "/e") || !strcmp(argv[1], "/E") || !strcmp(argv[1], "-e")) {
         if (argc < 3) {
             printf("REGEDIT /E file.reg [key]\n");
@@ -306,7 +317,8 @@ int main(int argc, char **argv)
         if (!strcmp(argv[i], "/?") || !strcmp(argv[i], "-h")) {
             printf("REGEDIT [/S] file.reg ...   import\n"
                    "REGEDIT /E file.reg [key]   export\n"
-                   "REGEDIT                     edit interactively\n");
+                   "REGEDIT                     the editor window\n"
+                   "REGEDIT /C                  the editor in text mode\n");
             return 0;
         }
         rc |= import(argv[i], quiet);
