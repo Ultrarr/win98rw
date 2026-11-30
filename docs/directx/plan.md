@@ -177,6 +177,22 @@ DirectDraw, and most 2D games need nothing else from video.
   reporting, notifications at positions; Wine dsound tests; CPU load of
   16 and 32 voices at 22/44 kHz.
 
+Status: `DSOUND.DLL` (`w32/dsound/`) is a private DLL at 6B000000h with
+the export ordinals of Windows 98's (DirectX 3 games import
+`DirectSoundCreate` as ordinal 1). It has `IDirectSound`/`8`, primary
+and secondary buffers, `IDirectSoundNotify`, `IDirectSound3DBuffer` and
+`IDirectSound3DListener`, duplicates, `DSSCL_WRITEPRIMARY`, and is
+reported as an emulated driver (`DSCAPS_EMULDRIVER`). The HEL mixes in
+Q15 fixed point from a dB table, with linear interpolation (nearest on
+the 486), into WINMM's DMA ring ahead of the play cursor. The lead is
+40 ms and grows by 20 ms after an underrun. It takes the card from
+WINMM through `W98RW_Snd*` exports (`w32/winmm/sndapi.c`), and its
+mixer runs from WINMM's pump. DSTEST in CI plays looping, mixed,
+re-pitched, streamed and one-shot buffers, which `wavcheck.py` finds in
+QEMU's recording. Still to do: notification events (KERNEL32 has no
+events yet), a lock around the mixer once threads preempt, the MMX
+path, capture, `IKsPropertySet`, drivers other than the Sound Blaster.
+
 ## Stage DX-4: DirectInput and joysticks (M)
 
 - `DINPUT.DLL` (3 to 7) and `DINPUT8.DLL`: keyboard and mouse devices with
