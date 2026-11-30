@@ -1,0 +1,805 @@
+/* SHELL.EXE - the win98rw desktop: wallpaper-free desktop with shortcuts,
+ * a taskbar with a Start button, task buttons and a clock. An ordinary
+ * Win32 GUI program that imports only KERNEL32, USER32 and GDI32 and uses
+ * no C runtime, so it costs a few pages of RAM and no CPU while idle:
+ *  - task buttons are updated from shell hook messages when USER32 has
+ *    RegisterShellHookWindow (ours does), else by EnumWindows once a second;
+ *  - the clock timer fires once a minute, at the minute.
+ * The Start menu and desktop shortcuts come from SHELL.INI next to the EXE
+ * (see shell/SHELL.INI). Window classes are "Progman" (desktop) and
+ * "Shell_TrayWnd" (taskbar), as in Windows 95/98, because programs look
+ * for them.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+#ifndef HSHELL_WINDOWCREATED
+#define HSHELL_WINDOWCREATED 1
+#define HSHELL_WINDOWDESTROYED 2
+#define HSHELL_WINDOWACTIVATED 4
+#define HSHELL_REDRAW 6
+#endif
+
+#define SHELL_TITLE "win98rw shell"   /* tells our taskbar from another shell's */
+#define BAR_H 28            /* taskbar height, as in Windows 98 */
+#define MAX_TASKS 64
+#define MAX_CMDS 256
+#define IDM_FIRST 100          /* menu command ids: IDM_FIRST + index into cmds */
+#define TIMER_CLOCK 1
+#define TIMER_POLL 2
+#define ICON_W 75           /* desktop shortcut grid */
+#define ICON_H 70
+
+/* ---- tiny string helpers (no C runtime) -------------------------------- */
+
+static int slen(const char *s) { int n = 0; while (s[n]) n++; return n; }
+
+static void scpy(char *d, const char *s, int max)
+{
+    int i = 0;
+    for (; s[i] && i < max - 1; i++) d[i] = s[i];
+    d[i] = 0;
+}
+
+static int sieq(const char *a, const char *b)
+{
+    for (;; a++, b++) {
+        char x = *a, y = *b;
+        if (x >= 'a' && x <= 'z') x -= 32;
+        if (y >= 'a' && y <= 'z') y -= 32;
+        if (x != y) return 0;
+        if (!x) return 1;
+    }
+}
+
+/* gcc may emit calls to these for struct copies and zeroing */
+void *memset(void *d, int c, unsigned n)
+{
+    unsigned char *p = d;
+    while (n--) *p++ = (unsigned char)c;
+    return d;
+}
+
+void *memcpy(void *d, const void *s, unsigned n)
+{
+    unsigned char *p = d;
+    const unsigned char *q = s;
+    while (n--) *p++ = *q++;
+    return d;
+}
+
+/* ---- SHELL.INI ---------------------------------------------------------- */
+/* The file is read once into ini[] and cut into NUL-terminated lines in
+ * place. A section is a list of entries "Name=Command"; "-" is a menu
+ * separator; a command "=>Section" opens a submenu; "@run" and "@exit" are
+ * built in. Entries keep their order. */
+
+static char ini[8192];
+static char *lines[512];
+static int nlines;
+static char exedir[MAX_PATH];
+
+static void load_ini(void)
+{
+    char path[MAX_PATH];
+    DWORD n = GetModuleFileNameA(NULL, exedir, sizeof exedir);
+    int i = (int)n;
+    while (i > 0 && exedir[i - 1] != '\\' && exedir[i - 1] != '/') i--;
+    exedir[i] = 0;
+    scpy(path, exedir, sizeof path);
+    scpy(path + i, "SHELL.INI", (int)sizeof path - i);
+
+    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    DWORD got = 0;
+    if (h != INVALID_HANDLE_VALUE) {
+        ReadFile(h, ini, sizeof ini - 1, &got, NULL);
+        CloseHandle(h);
+    }
+    if (!got) {
+        static const char def[] =
+            "[Start]\nPrograms==>Programs\n-\nMS-DOS Prompt=COMMAND.COM\n-\n"
+            "Run...=@run\nShut Down...=@exit\n[Programs]\n";
+        scpy(ini, def, sizeof ini);
+        got = sizeof def - 1;
+    }
+    ini[got] = 0;
+    char *p = ini;
+    while (*p && nlines < (int)(sizeof lines / sizeof *lines)) {
+        char *e = p;
+        while (*e && *e != '\n' && *e != '\r') e++;
+        char *next = *e ? e + 1 : e;
+        *e = 0;
+        while (*p == ' ' || *p == '\t') p++;
+        char *t = p + slen(p);
+        while (t > p && (t[-1] == ' ' || t[-1] == '\t')) *--t = 0;
+        if (*p && *p != ';') lines[nlines++] = p;
+        p = next;
+    }
+}
+
+/* Index of the first line after "[name]", or -1 */
+static int ini_section(const char *name)
+{
+    for (int i = 0; i < nlines; i++) {
+        char *l = lines[i];
+        if (l[0] != '[') continue;
+        int n = slen(l);
+        if (n < 2 || l[n - 1] != ']') continue;
+        l[n - 1] = 0;
+        int eq = sieq(l + 1, name);
+        l[n - 1] = ']';
+        if (eq) return i + 1;
+    }
+    return -1;
+}
+
+/* Splits "Name=Command" (first '=') once; returns the command or NULL */
+static char *ini_value(char *line)
+{
+    for (char *p = line; *p; p++)
+        if (*p == '=') { *p = 0; return p + 1; }
+    for (char *p = line; ; p++)        /* already split: value follows the NUL */
+        if (!*p) return p[1] ? p + 1 : NULL;
+}
+
+/* Value of key in section, or def */
+static const char *ini_get(const char *section, const char *key, const char *def)
+{
+    int i = ini_section(section);
+    if (i < 0) return def;
+    for (; i < nlines && lines[i][0] != '['; i++) {
+        char *v = ini_value(lines[i]);
+        if (v && sieq(lines[i], key)) return v;
+    }
+    return def;
+}
+
+/* ---- commands ----------------------------------------------------------- */
+
+static const char *cmds[MAX_CMDS];
+static int ncmds;
+static HINSTANCE inst;
+static HWND desk, bar, runwnd;
+
+static int add_cmd(const char *c)
+{
+    if (ncmds >= MAX_CMDS) return -1;
+    cmds[ncmds] = c;
+    return ncmds++;
+}
+
+static void run_dialog(void);
+
+static void launch(const char *cmd)
+{
+    if (!cmd || !*cmd) return;
+    if (sieq(cmd, "@run")) { run_dialog(); return; }
+    if (sieq(cmd, "@exit")) {
+        if (MessageBoxA(bar, ini_get("Shell", "ExitQuestion", "Exit to DOS?"),
+                        ini_get("Shell", "ExitTitle", "Shut Down"),
+                        MB_YESNO | MB_ICONQUESTION) == IDYES) {
+            ExitWindowsEx(EWX_SHUTDOWN, 0);
+            PostQuitMessage(0);
+        }
+        return;
+    }
+    /* Relative program names are looked up next to SHELL.EXE first, then on
+     * the PATH by CreateProcess itself. */
+    static char line[MAX_PATH * 2];
+    scpy(line, cmd, sizeof line);
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    if (CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        return;
+    }
+    static char full[MAX_PATH * 2];
+    int n = slen(exedir);
+    scpy(full, exedir, sizeof full);
+    scpy(full + n, cmd, (int)sizeof full - n);
+    if (cmd[0] != '\\' && cmd[1] != ':' &&
+        CreateProcessA(NULL, full, NULL, NULL, FALSE, 0, NULL, exedir[0] ? exedir : NULL, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        return;
+    }
+    static char msg[MAX_PATH * 2 + 32];
+    scpy(msg, "Cannot run ", sizeof msg);
+    scpy(msg + 11, cmd, (int)sizeof msg - 11);
+    MessageBoxA(bar, msg, "Shell", MB_OK | MB_ICONEXCLAMATION);
+}
+
+/* Builds a popup menu from a section; depth stops loops between sections */
+static HMENU build_menu(const char *section, int depth)
+{
+    HMENU m = CreatePopupMenu();
+    int i = ini_section(section);
+    if (!m || i < 0 || depth > 8) return m;
+    for (; i < nlines && lines[i][0] != '['; i++) {
+        char *name = lines[i];
+        if (name[0] == '-') { AppendMenuA(m, MF_SEPARATOR, 0, NULL); continue; }
+        char *v = ini_value(name);
+        if (!v) continue;
+        if (v[0] == '=' && v[1] == '>') {
+            HMENU sub = build_menu(v + 2, depth + 1);
+            if (sub && GetMenuItemCount(sub) == 0)
+                AppendMenuA(sub, MF_GRAYED, 0, "(Empty)");
+            AppendMenuA(m, MF_POPUP, (UINT_PTR)sub, name);
+        } else {
+            int id = add_cmd(v);
+            if (id >= 0) AppendMenuA(m, MF_STRING, IDM_FIRST + id, name);
+        }
+    }
+    return m;
+}
+
+/* ---- drawing helpers ---------------------------------------------------- */
+
+static HFONT font, boldfont;
+
+static void fill(HDC dc, int x, int y, int w, int h, int sys)
+{
+    RECT r = { x, y, x + w, y + h };
+    FillRect(dc, &r, GetSysColorBrush(sys));
+}
+
+/* Windows 95 3D frame: raised (button up) or sunken (pressed, clock) */
+static void edge3d(HDC dc, int x, int y, int w, int h, int sunken, int outer_only)
+{
+    int tl1 = sunken ? COLOR_3DDKSHADOW : COLOR_3DHILIGHT;
+    int br1 = sunken ? COLOR_3DHILIGHT : COLOR_3DDKSHADOW;
+    int tl2 = sunken ? COLOR_3DSHADOW : COLOR_3DLIGHT;
+    int br2 = sunken ? COLOR_3DLIGHT : COLOR_3DSHADOW;
+    if (outer_only) { tl1 = sunken ? COLOR_3DSHADOW : COLOR_3DHILIGHT; br1 = sunken ? COLOR_3DHILIGHT : COLOR_3DSHADOW; }
+    fill(dc, x, y, w - 1, 1, tl1);
+    fill(dc, x, y, 1, h - 1, tl1);
+    fill(dc, x, y + h - 1, w, 1, br1);
+    fill(dc, x + w - 1, y, 1, h, br1);
+    if (outer_only) return;
+    fill(dc, x + 1, y + 1, w - 3, 1, tl2);
+    fill(dc, x + 1, y + 1, 1, h - 3, tl2);
+    fill(dc, x + 1, y + h - 2, w - 2, 1, br2);
+    fill(dc, x + w - 2, y + 1, 1, h - 2, br2);
+}
+
+static void text(HDC dc, const char *s, int x, int y, int w, int h, UINT fmt)
+{
+    RECT r = { x, y, x + w, y + h };
+    DrawTextA(dc, s, -1, &r, fmt | DT_NOPREFIX);
+}
+
+/* ---- taskbar ------------------------------------------------------------ */
+
+static HWND tasks[MAX_TASKS];
+static int ntasks;
+static HWND active;          /* last active task window */
+static int start_down;       /* Start menu open */
+static UINT shellhook_msg;   /* 0: polling with EnumWindows */
+static int scr_w, scr_h;
+static HMENU startmenu;
+static const char *start_label;
+
+/* Window layout of the bar, computed in bar_layout() */
+static int start_w, clock_w, task_x, task_w, task_slot;
+
+static int is_task(HWND w)
+{
+    if (w == desk || w == bar || w == runwnd) return 0;
+    if (!IsWindowVisible(w) || GetWindow(w, GW_OWNER)) return 0;
+    LONG ex = GetWindowLongA(w, GWL_EXSTYLE);
+    if (ex & WS_EX_TOOLWINDOW) return 0;
+    return 1;
+}
+
+static void task_add(HWND w)
+{
+    for (int i = 0; i < ntasks; i++) if (tasks[i] == w) return;
+    if (ntasks < MAX_TASKS && is_task(w)) tasks[ntasks++] = w;
+}
+
+static void task_remove(HWND w)
+{
+    for (int i = 0; i < ntasks; i++)
+        if (tasks[i] == w) {
+            for (; i < ntasks - 1; i++) tasks[i] = tasks[i + 1];
+            ntasks--;
+            return;
+        }
+}
+
+static HWND scan[MAX_TASKS];
+static int nscan;
+
+static BOOL CALLBACK enum_proc(HWND w, LPARAM lp)
+{
+    (void)lp;
+    if (nscan < MAX_TASKS && is_task(w)) scan[nscan++] = w;
+    return TRUE;
+}
+
+/* Polling mode: keeps the existing order, appends new windows at the end.
+ * Returns nonzero when the bar must be repainted. */
+static int poll_tasks(void)
+{
+    static DWORD titles;     /* cheap checksum over all titles */
+    nscan = 0;
+    EnumWindows(enum_proc, 0);
+    int changed = 0;
+    for (int i = 0; i < ntasks; i++) {
+        int found = 0;
+        for (int j = 0; j < nscan; j++) if (scan[j] == tasks[i]) found = 1;
+        if (!found) { task_remove(tasks[i]); i--; changed = 1; }
+    }
+    for (int j = nscan - 1; j >= 0; j--) {      /* EnumWindows is top first */
+        int found = 0;
+        for (int i = 0; i < ntasks; i++) if (scan[j] == tasks[i]) found = 1;
+        if (!found && ntasks < MAX_TASKS) { tasks[ntasks++] = scan[j]; changed = 1; }
+    }
+    DWORD sum = 0;
+    char t[80];
+    for (int i = 0; i < ntasks; i++) {
+        int n = GetWindowTextA(tasks[i], t, sizeof t);
+        for (int k = 0; k < n; k++) sum = sum * 31 + (unsigned char)t[k];
+        sum += IsIconic(tasks[i]);
+    }
+    HWND fg = GetForegroundWindow();
+    if (fg != bar && fg != active) { active = fg; changed = 1; }
+    if (sum != titles) { titles = sum; changed = 1; }
+    return changed;
+}
+
+static void bar_layout(HDC dc)
+{
+    SIZE sz;
+    HGDIOBJ old = SelectObject(dc, boldfont);
+    GetTextExtentPoint32A(dc, start_label, slen(start_label), &sz);
+    start_w = sz.cx + 22;
+    SelectObject(dc, font);
+    GetTextExtentPoint32A(dc, "00:00", 5, &sz);
+    clock_w = sz.cx + 18;
+    SelectObject(dc, old);
+    task_x = 2 + start_w + 4;
+    int avail = scr_w - task_x - clock_w - 6;
+    task_slot = ntasks ? avail / ntasks : avail;
+    if (task_slot > 160) task_slot = 160;
+    task_w = task_slot - 3;
+}
+
+static void bar_paint(HDC dc)
+{
+    RECT rc;
+    GetClientRect(bar, &rc);
+    int w = rc.right, h = rc.bottom;
+    fill(dc, 0, 0, w, h, COLOR_3DFACE);
+    fill(dc, 0, 0, w, 1, COLOR_3DLIGHT);
+    fill(dc, 0, 1, w, 1, COLOR_3DHILIGHT);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
+    bar_layout(dc);
+
+    /* Start button with a small four-colour flag */
+    int y = 4, bh = h - 6;
+    edge3d(dc, 2, y, start_w, bh, start_down, 0);
+    int d = start_down ? 1 : 0, fx = 6 + d, fy = y + (bh - 12) / 2 + d;
+    static const COLORREF flag[4] = { RGB(255, 0, 0), RGB(0, 160, 0), RGB(0, 0, 255), RGB(255, 200, 0) };
+    for (int q = 0; q < 4; q++) {
+        RECT r = { fx + (q & 1) * 6, fy + (q >> 1) * 6, fx + (q & 1) * 6 + 5, fy + (q >> 1) * 6 + 5 };
+        HBRUSH b = CreateSolidBrush(flag[q]);
+        FillRect(dc, &r, b);
+        DeleteObject(b);
+    }
+    HGDIOBJ old = SelectObject(dc, boldfont);
+    text(dc, start_label, 20 + d, y + d, start_w - 22, bh, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+    SelectObject(dc, font);
+
+    /* Task buttons */
+    for (int i = 0; i < ntasks; i++) {
+        int x = task_x + i * task_slot;
+        int down = tasks[i] == active && !IsIconic(tasks[i]);
+        if (down) {
+            /* pressed task: dithered light face in Windows 98; plain here */
+            fill(dc, x + 2, y + 2, task_w - 4, bh - 4, COLOR_3DHILIGHT);
+        }
+        edge3d(dc, x, y, task_w, bh, down, 0);
+        char t[128];
+        GetWindowTextA(tasks[i], t, sizeof t);
+        if (down) SelectObject(dc, boldfont);
+        text(dc, t, x + 6 + down, y + down, task_w - 10, bh, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+        if (down) SelectObject(dc, font);
+    }
+
+    /* Clock */
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    char c[6] = { (char)('0' + st.wHour / 10), (char)('0' + st.wHour % 10), ':',
+                  (char)('0' + st.wMinute / 10), (char)('0' + st.wMinute % 10), 0 };
+    int cx = w - clock_w - 2;
+    edge3d(dc, cx, y, clock_w, bh, 1, 1);
+    text(dc, c, cx, y, clock_w, bh, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+    SelectObject(dc, old);
+}
+
+static void clock_arm(void)
+{
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    UINT ms = (60 - st.wSecond) * 1000 - st.wMilliseconds;
+    SetTimer(bar, TIMER_CLOCK, ms ? ms : 1000, NULL);
+}
+
+static void open_start(void)
+{
+    if (start_down) return;
+    start_down = 1;
+    InvalidateRect(bar, NULL, FALSE);
+    UpdateWindow(bar);
+    RECT r;
+    GetWindowRect(bar, &r);
+    SetForegroundWindow(bar);
+    int id = TrackPopupMenu(startmenu, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_LEFTBUTTON,
+                            r.left + 2, r.top + 2, 0, bar, NULL);
+    PostMessageA(bar, WM_NULL, 0, 0);
+    start_down = 0;
+    InvalidateRect(bar, NULL, FALSE);
+    if (id >= IDM_FIRST && id < IDM_FIRST + ncmds) launch(cmds[id - IDM_FIRST]);
+}
+
+static void task_click(int i)
+{
+    HWND w = tasks[i];
+    if (w == active && !IsIconic(w)) {
+        ShowWindow(w, SW_MINIMIZE);
+        active = NULL;
+    } else {
+        if (IsIconic(w)) ShowWindow(w, SW_RESTORE);
+        SetForegroundWindow(w);
+        active = w;
+    }
+    InvalidateRect(bar, NULL, FALSE);
+}
+
+static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (shellhook_msg && m == shellhook_msg) {
+        HWND t = (HWND)lp;
+        switch (wp & 0x7fff) {
+        case HSHELL_WINDOWCREATED: task_add(t); break;
+        case HSHELL_WINDOWDESTROYED: task_remove(t); if (active == t) active = NULL; break;
+        case HSHELL_WINDOWACTIVATED & 0x7fff: active = t; task_add(t); break;
+        case HSHELL_REDRAW: break;
+        default: return 0;
+        }
+        InvalidateRect(w, NULL, FALSE);
+        return 0;
+    }
+    switch (m) {
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(w, &ps);
+        bar_paint(dc);
+        EndPaint(w, &ps);
+        return 0;
+    }
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_MOUSEACTIVATE:      /* clicking the bar leaves the active task active */
+        return MA_NOACTIVATE;
+    case WM_LBUTTONDOWN: {
+        int x = (short)LOWORD(lp);
+        if (x < 2 + start_w) { open_start(); return 0; }
+        if (x >= task_x && task_slot > 0) {
+            int i = (x - task_x) / task_slot;
+            if (i < ntasks && (x - task_x) % task_slot < task_w) task_click(i);
+        }
+        return 0;
+    }
+    case WM_TIMER:
+        if (wp == TIMER_CLOCK) {
+            clock_arm();
+            RECT r;
+            GetClientRect(w, &r);
+            r.left = r.right - clock_w - 2;
+            InvalidateRect(w, &r, FALSE);
+        } else if (wp == TIMER_POLL && poll_tasks()) {
+            InvalidateRect(w, NULL, FALSE);
+        }
+        return 0;
+    case WM_SYSCOMMAND:         /* Ctrl+Esc: USER sends SC_TASKLIST to the shell */
+        if ((wp & 0xfff0) == SC_TASKLIST) { open_start(); return 0; }
+        break;
+    case WM_COMMAND:
+        if (LOWORD(wp) >= IDM_FIRST && LOWORD(wp) < IDM_FIRST + ncmds) launch(cmds[LOWORD(wp) - IDM_FIRST]);
+        return 0;
+    case WM_CLOSE:              /* Alt+F4 on the bar asks to shut down, as in 98 */
+        launch("@exit");
+        return 0;
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcA(w, m, wp, lp);
+}
+
+/* ---- desktop ------------------------------------------------------------ */
+
+static const char *icon_name[32], *icon_cmd[32];
+static int nicons, icon_sel = -1;
+
+static void draw_icon_glyph(HDC dc, int x, int y, const char *cmd, int sel)
+{
+    /* 32x32 glyph drawn with GDI, so no icon resources are needed: a DOS box
+     * for .COM/.BAT/.PIF and COMMAND, a little window for everything else. */
+    int n = slen(cmd);
+    int dos = n > 4 && (sieq(cmd + n - 4, ".COM") || sieq(cmd + n - 4, ".BAT") || sieq(cmd + n - 4, ".PIF"));
+    HBRUSH frame = (HBRUSH)GetStockObject(BLACK_BRUSH);
+    RECT r = { x + 2, y + 4, x + 30, y + 28 };
+    FrameRect(dc, &r, frame);
+    RECT t = { x + 3, y + 5, x + 29, y + 10 };
+    FillRect(dc, &t, GetSysColorBrush(sel ? COLOR_HIGHLIGHT : COLOR_ACTIVECAPTION));
+    RECT b = { x + 3, y + 10, x + 29, y + 27 };
+    FillRect(dc, &b, dos ? frame : GetSysColorBrush(COLOR_WINDOW));
+    if (dos) {
+        SetTextColor(dc, RGB(192, 192, 192));
+        text(dc, "C:\\>", x + 3, y + 10, 26, 17, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+    }
+}
+
+static void icon_rect(int i, RECT *r)
+{
+    int rows = (scr_h - BAR_H) / ICON_H;
+    if (rows < 1) rows = 1;
+    r->left = 4 + (i / rows) * ICON_W;
+    r->top = 4 + (i % rows) * ICON_H;
+    r->right = r->left + ICON_W;
+    r->bottom = r->top + ICON_H;
+}
+
+static int icon_at(int x, int y)
+{
+    for (int i = 0; i < nicons; i++) {
+        RECT r;
+        icon_rect(i, &r);
+        if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return i;
+    }
+    return -1;
+}
+
+static void desk_paint(HDC dc, RECT *clip)
+{
+    FillRect(dc, clip, GetSysColorBrush(COLOR_BACKGROUND));
+    HGDIOBJ old = SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT);
+    for (int i = 0; i < nicons; i++) {
+        RECT r, x;
+        icon_rect(i, &r);
+        if (!IntersectRect(&x, &r, clip)) continue;
+        int cx = r.left + (ICON_W - 32) / 2;
+        draw_icon_glyph(dc, cx, r.top + 2, icon_cmd[i], i == icon_sel);
+        RECT tr = { r.left + 2, r.top + 38, r.right - 2, r.bottom };
+        if (i == icon_sel) {
+            RECT m = tr;
+            DrawTextA(dc, icon_name[i], -1, &m, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
+            int wd = m.right - m.left;
+            m.left = tr.left + (tr.right - tr.left - wd) / 2 - 1;
+            m.right = m.left + wd + 2;
+            FillRect(dc, &m, GetSysColorBrush(COLOR_HIGHLIGHT));
+            SetTextColor(dc, GetSysColor(COLOR_HIGHLIGHTTEXT));
+        } else {
+            SetTextColor(dc, RGB(255, 255, 255));
+        }
+        DrawTextA(dc, icon_name[i], -1, &tr, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+    }
+    SelectObject(dc, old);
+}
+
+static void icon_select(int i)
+{
+    if (i == icon_sel) return;
+    RECT r;
+    if (icon_sel >= 0) { icon_rect(icon_sel, &r); InvalidateRect(desk, &r, FALSE); }
+    icon_sel = i;
+    if (i >= 0) { icon_rect(i, &r); InvalidateRect(desk, &r, FALSE); }
+}
+
+static LRESULT CALLBACK desk_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
+{
+    switch (m) {
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(w, &ps);
+        desk_paint(dc, &ps.rcPaint);
+        EndPaint(w, &ps);
+        return 0;
+    }
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_WINDOWPOSCHANGING:  /* the desktop stays under every window */
+        ((WINDOWPOS *)lp)->hwndInsertAfter = HWND_BOTTOM;
+        return 0;
+    case WM_LBUTTONDOWN:
+        SetFocus(w);
+        icon_select(icon_at((short)LOWORD(lp), (short)HIWORD(lp)));
+        return 0;
+    case WM_LBUTTONDBLCLK: {
+        int i = icon_at((short)LOWORD(lp), (short)HIWORD(lp));
+        if (i >= 0) launch(icon_cmd[i]);
+        return 0;
+    }
+    case WM_KEYDOWN:
+        if (wp == VK_RETURN && icon_sel >= 0) launch(icon_cmd[icon_sel]);
+        else if (wp == VK_DOWN || wp == VK_RIGHT) icon_select(icon_sel + 1 < nicons ? icon_sel + 1 : icon_sel);
+        else if ((wp == VK_UP || wp == VK_LEFT) && icon_sel > 0) icon_select(icon_sel - 1);
+        return 0;
+    case WM_SYSCOMMAND:
+        if ((wp & 0xfff0) == SC_TASKLIST) { open_start(); return 0; }
+        if ((wp & 0xfff0) == SC_CLOSE) { launch("@exit"); return 0; }
+        break;
+    case WM_CLOSE:
+        launch("@exit");
+        return 0;
+    }
+    return DefWindowProcA(w, m, wp, lp);
+}
+
+static void load_icons(void)
+{
+    int i = ini_section("Desktop");
+    if (i < 0) return;
+    for (; i < nlines && lines[i][0] != '[' && nicons < 32; i++) {
+        char *v = ini_value(lines[i]);
+        if (!v || lines[i][0] == '-') continue;
+        icon_name[nicons] = lines[i];
+        icon_cmd[nicons++] = v;
+    }
+}
+
+/* ---- Run dialog --------------------------------------------------------- */
+
+static HWND run_edit;
+#define RUN_OK 1
+#define RUN_CANCEL 2
+
+static LRESULT CALLBACK run_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
+{
+    switch (m) {
+    case WM_COMMAND:
+        if (LOWORD(wp) == RUN_OK) {
+            static char buf[MAX_PATH];
+            GetWindowTextA(run_edit, buf, sizeof buf);
+            DestroyWindow(w);
+            launch(buf);
+        } else if (LOWORD(wp) == RUN_CANCEL) {
+            DestroyWindow(w);
+        }
+        return 0;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(w, &ps);
+        HGDIOBJ old = SelectObject(dc, font);
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
+        text(dc, ini_get("Shell", "RunPrompt", "Type the name of a program:"), 10, 10, 300, 16, DT_SINGLELINE | DT_LEFT);
+        SelectObject(dc, old);
+        EndPaint(w, &ps);
+        return 0;
+    }
+    case WM_CLOSE:
+        DestroyWindow(w);
+        return 0;
+    case WM_DESTROY:
+        runwnd = NULL;
+        return 0;
+    }
+    return DefWindowProcA(w, m, wp, lp);
+}
+
+static void run_dialog(void)
+{
+    if (runwnd) { SetForegroundWindow(runwnd); return; }
+    int ww = 330, wh = 120 + GetSystemMetrics(SM_CYCAPTION);
+    runwnd = CreateWindowExA(WS_EX_DLGMODALFRAME, "W98RWRun", ini_get("Shell", "RunTitle", "Run"),
+                             WS_POPUP | WS_CAPTION | WS_SYSMENU,
+                             8, scr_h - BAR_H - wh - 8, ww, wh, NULL, NULL, inst, NULL);
+    if (!runwnd) return;
+    run_edit = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+                               10, 32, 304, 22, runwnd, (HMENU)10, inst, NULL);
+    HWND ok = CreateWindowExA(0, "BUTTON", "OK", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+                              150, 64, 78, 24, runwnd, (HMENU)RUN_OK, inst, NULL);
+    HWND ca = CreateWindowExA(0, "BUTTON", "Cancel", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                              236, 64, 78, 24, runwnd, (HMENU)RUN_CANCEL, inst, NULL);
+    SendMessageA(run_edit, WM_SETFONT, (WPARAM)font, 0);
+    SendMessageA(ok, WM_SETFONT, (WPARAM)font, 0);
+    SendMessageA(ca, WM_SETFONT, (WPARAM)font, 0);
+    ShowWindow(runwnd, SW_SHOW);
+    SetForegroundWindow(runwnd);
+    SetFocus(run_edit);
+}
+
+/* ---- startup ------------------------------------------------------------ */
+
+static ATOM reg(const char *name, WNDPROC proc, UINT style, int bg)
+{
+    WNDCLASSA wc;
+    memset(&wc, 0, sizeof wc);
+    wc.style = style;
+    wc.lpfnWndProc = proc;
+    wc.hInstance = inst;
+    wc.hCursor = LoadCursorA(NULL, (LPCSTR)IDC_ARROW);
+    wc.hbrBackground = bg ? (HBRUSH)(INT_PTR)(bg + 1) : NULL;
+    wc.lpszClassName = name;
+    return RegisterClassA(&wc);
+}
+
+static RECT oldwork;
+
+void __stdcall start(void)
+{
+    inst = GetModuleHandleA(NULL);
+    if (FindWindowA("Shell_TrayWnd", SHELL_TITLE)) ExitProcess(1);   /* one shell only */
+    load_ini();
+    start_label = ini_get("Shell", "Start", "Start");
+
+    scr_w = GetSystemMetrics(SM_CXSCREEN);
+    scr_h = GetSystemMetrics(SM_CYSCREEN);
+    font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    if (!font) font = (HFONT)GetStockObject(SYSTEM_FONT);
+    LOGFONTA lf;
+    boldfont = NULL;
+    if (GetObjectA(font, sizeof lf, &lf)) {
+        lf.lfWeight = FW_BOLD;
+        boldfont = CreateFontIndirectA(&lf);
+    }
+    if (!boldfont) boldfont = font;
+
+    if (!reg("Progman", desk_proc, CS_DBLCLKS, 0) || !reg("Shell_TrayWnd", bar_proc, 0, 0) ||
+        !reg("W98RWRun", run_proc, 0, COLOR_3DFACE))
+        ExitProcess(2);
+
+    desk = CreateWindowExA(WS_EX_TOOLWINDOW, "Progman", "Program Manager", WS_POPUP | WS_CLIPCHILDREN,
+                           0, 0, scr_w, scr_h, NULL, NULL, inst, NULL);
+    bar = CreateWindowExA(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, "Shell_TrayWnd", SHELL_TITLE, WS_POPUP,
+                          0, scr_h - BAR_H, scr_w, BAR_H, NULL, NULL, inst, NULL);
+    if (!desk || !bar) ExitProcess(3);
+
+    load_icons();
+    startmenu = build_menu("Start", 0);
+
+    SystemParametersInfoA(SPI_GETWORKAREA, 0, &oldwork, 0);
+    RECT work = { 0, 0, scr_w, scr_h - BAR_H };
+    SystemParametersInfoA(SPI_SETWORKAREA, 0, &work, SPIF_SENDCHANGE);
+
+    /* Event-driven task list when USER32 offers the shell hook */
+    HMODULE user = GetModuleHandleA("USER32.DLL");
+    BOOL (WINAPI *hook)(HWND) = user ? (BOOL (WINAPI *)(HWND))(void *)GetProcAddress(user, "RegisterShellHookWindow") : NULL;
+    if (hook && hook(bar)) shellhook_msg = RegisterWindowMessageA("SHELLHOOK");
+    poll_tasks();
+    if (!shellhook_msg) SetTimer(bar, TIMER_POLL, 1000, NULL);
+    clock_arm();
+
+    SetWindowPos(desk, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    ShowWindow(bar, SW_SHOWNA);
+    UpdateWindow(desk);
+    UpdateWindow(bar);
+
+    /* Programs listed in [Startup] run once the desktop is up */
+    int i = ini_section("Startup");
+    for (; i >= 0 && i < nlines && lines[i][0] != '['; i++) {
+        char *v = ini_value(lines[i]);
+        if (v && lines[i][0] != '-') launch(v);
+    }
+
+    MSG msg;
+    while (GetMessageA(&msg, NULL, 0, 0) > 0) {
+        if (runwnd && msg.message == WM_KEYDOWN && (msg.hwnd == run_edit || GetParent(msg.hwnd) == runwnd)) {
+            if (msg.wParam == VK_RETURN) { SendMessageA(runwnd, WM_COMMAND, RUN_OK, 0); continue; }
+            if (msg.wParam == VK_ESCAPE) { SendMessageA(runwnd, WM_COMMAND, RUN_CANCEL, 0); continue; }
+        }
+        TranslateMessage(&msg);
+        DispatchMessageA(&msg);
+    }
+    SystemParametersInfoA(SPI_SETWORKAREA, 0, &oldwork, SPIF_SENDCHANGE);
+    ExitProcess(0);
+}
