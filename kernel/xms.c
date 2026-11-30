@@ -26,7 +26,7 @@ static void set_a20(void)
     if (on == mapped)
         return;
     for (u32 i = 0; i < 16; i++)
-        mm_map_vm(0x100000 + i * 4096, on ? hma_frames[i] : i * 4096);
+        vm_map_low_all(0x100000 + i * 4096, on ? hma_frames[i] : i * 4096);
     mapped = on;
 }
 
@@ -260,7 +260,7 @@ static void xms_entry(struct regs *r)
 static void int2f_hook(struct regs *r)
 {
     u16 ax = (u16)r->eax;
-    if (dpmi_int2f(r))
+    if (dpmi_int2f(r) || vm_int2f(r))
         return;
     if (ax == 0x4300) {
         r->eax = (r->eax & ~0xFFu) | 0x80;

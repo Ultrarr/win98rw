@@ -1,0 +1,166 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Virtual timer (VTD): each VM has its own PIT channel 0.
+ *
+ * Games reprogram channel 0 (fast ticks for music and timing) and read its
+ * counter. Each VM sees its own rate and count; the real PIT runs in mode 2
+ * at the fastest rate any VM asked for, and a VM's timer IRQ is due when
+ * enough real counts have passed while it ran (like 9x, a VM that is not
+ * running does not collect ticks). Channels 1 and 2 (PC speaker) stay real.
+ *
+ * DPMI clients run with IOPL 3 and reach the real PIT directly; that is
+ * fine while they run alone in VM 1. */
+#include "kernel.h"
+
+u32 vtd_real_period = 65536;
+
+static void program_real(u32 p)
+{
+    outb(0x43, 0x34);               /* channel 0, low/high byte, mode 2 */
+    outb(0x40, (u8)p);
+    outb(0x40, (u8)(p >> 8));       /* 65536 is written as 0 */
+    vtd_real_period = p;
+}
+
+static u32 real_count(void)
+{
+    outb(0x43, 0x00);               /* latch channel 0 */
+    u32 c = inb(0x40);
+    c |= (u32)inb(0x40) << 8;
+    return c ? c : 65536;
+}
+
+void vtd_recalc(void)
+{
+    u32 m = 65536;
+    for (u32 i = 0; i < MAX_VMS; i++) {
+        struct vm *v = &vms[i];
+        if (v->state != VM_FREE && v->state != VM_ZOMBIE && !v->pit.stopped && v->pit.period < m)
+            m = v->pit.period;
+    }
+    if (m < 64)
+        m = 64;                     /* about 18.6 kHz, enough for PC speaker sound */
+    if (m != vtd_real_period)
+        program_real(m);
+}
+
+int vtd_tick(struct vm *v)
+{
+    struct pit *t = &v->pit;
+    if (t->stopped)
+        return 0;
+    t->acc += vtd_real_period;
+    if (t->acc < t->period)
+        return 0;
+    t->acc %= t->period;
+    if (t->mode == 0 || t->mode == 1 || t->mode == 4 || t->mode == 5)
+        t->stopped = 1;             /* one-shot modes fire once */
+    return 1;
+}
+
+/* The count the VM would read now. */
+static u16 vcount(struct pit *t)
+{
+    if (t->stopped)
+        return 0;
+    u32 p = t->period;
+    u32 e = (t->acc + vtd_real_period - real_count()) % p;
+    if (t->mode == 3 || t->mode == 7) { /* square wave counts down by 2, twice */
+        u32 h = p / 2 ? p / 2 : 1;
+        return (u16)(p - 2 * (e % h));
+    }
+    return (u16)(p - e);
+}
+
+static void set_count(struct pit *t, u32 c)
+{
+    t->period = c > 1 ? c : 65536;
+    if (c == 1)
+        t->period = 2;
+    t->acc = 0;
+    t->stopped = 0;
+    vtd_recalc();
+}
+
+static u32 pit_in(u16 port, int size)
+{
+    struct pit *t = &vm_cur->pit;
+    (void)size;
+    if (port != 0x40)
+        return inb(port);
+    u16 val = t->latched ? t->latch : vcount(t);
+    u8 b;
+    switch (t->rw) {
+    case 1: b = (u8)val; t->latched = 0; break;
+    case 2: b = (u8)(val >> 8); t->latched = 0; break;
+    default:
+        b = t->rflip ? (u8)(val >> 8) : (u8)val;
+        if (t->rflip)
+            t->latched = 0;
+        t->rflip ^= 1;
+        break;
+    }
+    return b;
+}
+
+static void latch(struct pit *t)
+{
+    if (!t->latched) {
+        t->latch = vcount(t);
+        t->latched = 1;
+        t->rflip = 0;
+    }
+}
+
+static void pit_out(u16 port, u32 val, int size)
+{
+    struct pit *t = &vm_cur->pit;
+    u8 v = (u8)val;
+    (void)size;
+    if (port == 0x43) {
+        u8 sc = v >> 6;
+        if (sc == 3) {              /* read-back: we latch counts only */
+            if (!(v & 0x20) && (v & 2))
+                latch(t);
+            if (v & 0x0C)
+                outb(0x43, v & ~2u);
+            return;
+        }
+        if (sc) {                   /* channels 1 and 2 are real */
+            outb(0x43, v);
+            return;
+        }
+        u8 rw = (v >> 4) & 3;
+        if (!rw) {
+            latch(t);
+            return;
+        }
+        t->rw = rw;
+        t->mode = (v >> 1) & 7;
+        t->wflip = t->rflip = t->latched = 0;
+        return;
+    }
+    switch (t->rw) {
+    case 1: set_count(t, v); break;
+    case 2: set_count(t, (u32)v << 8); break;
+    default:
+        if (!t->wflip) {
+            t->wlo = v;
+            t->wflip = 1;
+        } else {
+            t->wflip = 0;
+            set_count(t, t->wlo | ((u32)v << 8));
+        }
+        break;
+    }
+}
+
+void vtd_init(void)
+{
+    struct pit *t = &vm_cur->pit;
+    t->period = 65536;              /* what the BIOS set up */
+    t->mode = 3;
+    t->rw = 3;
+    program_real(65536);
+    v86_port_hook(0x40, pit_in, pit_out);
+    v86_port_hook(0x43, pit_in, pit_out);
+}

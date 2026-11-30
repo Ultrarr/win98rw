@@ -5,12 +5,17 @@ Windows 95/98 applications and drivers (including VxD), while using less CPU
 and RAM than the original. Targets: 486 to Pentium III class PCs (Intel, AMD,
 Transmeta), tested on a collection of retro laptops.
 
-Status: **step 2, kernel boots and runs DOS in V86 mode.** `W98RW.COM`
+Status: **step 2, kernel runs several DOS VMs.** `W98RW.COM`
 starts from DOS like WIN.COM, loads the kernel `W98RW.SYS` to 1 MiB and
 jumps to it. The kernel sets up paging (kernel at 0xC0100000, as in 9x),
 interrupts and memory management, then lets DOS continue inside VM 1 in
-virtual 8086 mode, reflecting software interrupts and hardware IRQs. The
-kernel also provides XMS 3.0 (no HIMEM.SYS needed) and a virtual PIC.
+virtual 8086 mode, reflecting software interrupts and hardware IRQs. It
+provides XMS 3.0 (no HIMEM.SYS needed), a DPMI 0.9 host (DOS/4GW programs
+run), and further DOS VMs like the DOS boxes of 9x: `NEWVM` starts a
+command or a shell in a new VM, Ctrl+Alt+F1..F8 switch screens. Each VM
+has its own timer, interrupt controller, keyboard queue and text screen;
+DOS calls are shared between VMs as DOSMGR does, and DMA from a VM is
+translated to its memory.
 Windows 98 reference measurements: [docs/BASELINE.md](docs/BASELINE.md).
 
 ## Build and test
@@ -35,7 +40,8 @@ testing in 86Box and on real hardware.
 | --- | --- |
 | `loader/` | DOS loader (`W98RW.COM`), NASM |
 | `kernel/` | Kernel (`W98RW.SYS`): C and NASM, GCC for i486 |
-| `tests/` | DOS test programs run in QEMU (V86, XMS, PIC) |
+| `tests/` | DOS test programs run in QEMU (V86, XMS, PIC, DPMI, VMs) |
+| `tools/newvm/` | `NEWVM.COM`: start a command or shell in a new DOS VM |
 | `tools/w32probe/` | Win32 probe for memory and boot measurements |
 | `scripts/` | FreeDOS base, image creation, QEMU tests, host packages |
 | `docs/PLAN.md` | Project plan and progress |

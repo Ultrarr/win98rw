@@ -30,6 +30,7 @@
 #define LDT_IDX(s) ((u32)(s) >> 3)
 
 int dpmi_active;
+struct vm *dpmi_vm;
 int dpmi_trace = 0;
 
 static u64 ldt[LDT_ENTRIES] __attribute__((aligned(8)));
@@ -507,6 +508,13 @@ static void int31(struct regs *r)
     u64 *d;
     u32 v;
     set_cf(r, 0);
+    /* calls that reach DOS wait while another VM is inside it */
+    if (fn >= 0x0100 && fn <= 0x0102 &&
+        vm_dos_gate(r, fn == 0x0100 ? 0x48 : fn == 0x0101 ? 0x49 : 0x4A, 2))
+        return;
+    if (fn == 0x0300 && (u8)r->ebx == 0x21 &&
+        vm_dos_gate(r, peek8(ptr((u16)r->es, rd(r, r->edi)) + 29), 2))
+        return;
     if (dpmi_trace)
         kprintf("int31 %x bx=%x cx=%x dx=%x\n", fn, LO16(r->ebx), LO16(r->ecx), LO16(r->edx));
     switch (fn) {
@@ -759,10 +767,14 @@ int dpmi_trap(struct regs *r)
             }
             /* default vector stub: the client chained to us */
             u32 n = r->eip / 4;
+            if (n == 0x21 && vm_dos_gate(r, (u8)(r->eax >> 8), 0))
+                return 1;
             if (!reflect(r, (u8)n, done_stub))
                 terminate(r, 0xFF);
             return 1;
         }
+        if (vec == 0x21 && is_default(0x21) && vm_dos_gate(r, (u8)(r->eax >> 8), 0))
+            return 1;
         r->eip += op == 0xCD ? 2 : 1;
         if (vec == 0x31) {
             int31(r);
@@ -782,6 +794,7 @@ int dpmi_trap(struct regs *r)
     }
     if (r->vec == 13 && peek8(ptr((u16)r->cs, r->eip)) == 0xF4) {
         r->eip++;                   /* HLT: idle */
+        vm_yield(r);
         return 1;
     }
     kprintf("dpmi: client %s at %x:%p err %x\n", r->vec < 15 ? names[r->vec] : "exception",
@@ -827,6 +840,7 @@ static void enter_pm(struct regs *r)
     if (cl.env_sel)
         poke16(((uptr)cl.psp << 4) + 0x2C, cl.env_sel);
     dpmi_active = 1;
+    dpmi_vm = vm_cur;
     kprintf("dpmi: %u-bit client, PSP %x, entering protected mode\n",
             cl.bits32 ? 32 : 16, cl.psp);
 
@@ -864,15 +878,22 @@ static void raw_to_pm(struct regs *r)
 /* INT n from V86 code while a client exists: notice its exit from real mode. */
 void dpmi_v86_int(struct regs *r, u8 vec)
 {
-    if (dpmi_active && vec == 0x21 && ((r->eax >> 8) & 0xFF) == 0x4C && cur_psp() == cl.psp) {
+    if (dpmi_active && vm_cur == dpmi_vm && vec == 0x21 && ((r->eax >> 8) & 0xFF) == 0x4C && cur_psp() == cl.psp) {
         kprintf("dpmi: client exits from real mode with code %u\n", r->eax & 0xFF);
         cleanup();
     }
 }
 
+void dpmi_vm_gone(void)
+{
+    cleanup();
+}
+
 int dpmi_int2f(struct regs *r)
 {
-    if (LO16(r->eax) != 0x1687)
+    /* DPMI clients run with IOPL 3 and program DMA and the PIT directly,
+     * which only VM 1 (identity mapped, the focus for games) can allow. */
+    if (LO16(r->eax) != 0x1687 || vm_cur->id != 1)
         return 0;
     SET16(r->eax, 0);
     SET16(r->ebx, 1);                   /* 32-bit programs supported */

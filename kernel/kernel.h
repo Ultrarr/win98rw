@@ -58,13 +58,71 @@ void mm_map_vm(uptr lin, u32 phys);
 void mm_map_user(uptr lin, u32 phys, int writable);
 u32 mm_unmap(uptr lin);                     /* returns the frame, or 0 */
 
+/* mm.c: VM address spaces */
+u32 frame_alloc_aligned(u32 n, u32 align, u32 phase, u32 limit);
+u32 mm_vm_pt(void);
+void mm_set_vm_pt(u32 pt);
+
+/* vm.c: virtual machines (VM 1 is the DOS that loaded us) */
+#define MAX_VMS 8
+enum { VM_FREE, VM_READY, VM_BLOCKED, VM_PARKED, VM_ZOMBIE };
+struct pit {                    /* virtual PIT channel 0 (vtd.c) */
+    u32 period, acc;            /* PIT counts; acc = counts since the last tick */
+    u16 latch, wlo;
+    u8 mode, rw, wflip, rflip, latched, stopped;
+};
+struct vm {
+    u32 id, state, parent;
+    struct regs regs;           /* while not running */
+    u32 pt;                     /* page table for 0-4 MiB */
+    u32 priv, priv_lin, priv_pages;  /* private conventional memory */
+    u32 shadow[8];              /* text video memory while not focused */
+    u8 *inst;                   /* instance data while not running */
+    u8 blocked_fn;
+    u8 vbase[2], icw1[2], step[2], vimr;    /* vpic.c */
+    u8 tick_pending, kbd_pending, kbd_isr;
+    u8 kq[16], kq_r, kq_n, klast;           /* keyboard bytes (vkd) */
+    u8 crtc_idx, vflip, crtc[32];           /* CRTC while not focused */
+    struct pit pit;
+    u8 fpu_valid;
+    u8 fpu[108];
+};
+extern struct vm vms[MAX_VMS];
+extern struct vm *vm_cur, *vm_focus;
+extern u32 vm_count;
+void vm_init(void);
+void vm_map_low_all(uptr lin, u32 phys);
+void vm_raise(struct regs *r, u32 irq);
+void vm_deliver_pending(struct regs *r);
+void vm_irq0(struct regs *r);
+void vm_irq1(struct regs *r);
+int vm_nm(struct regs *r);                  /* #NM: lazy FPU switch */
+void vm_yield(struct regs *r);
+int vm_dos_gate(struct regs *r, u8 fn, u32 rewind);
+int vm_int28(struct regs *r);
+int vm_int16(struct regs *r);
+int vm_int2f(struct regs *r);
+int vm_switchable(u32 own_irq);
+
+/* vtd.c */
+void vtd_init(void);
+int vtd_tick(struct vm *v);                 /* 1 if the VM's timer fired */
+void vtd_recalc(void);
+extern u32 vtd_real_period;
+
+/* vdmad.c */
+void vdmad_init(void);
+void vdmad_trap(int on);
+
 /* dpmi.c */
+extern struct vm *dpmi_vm;
+void dpmi_vm_gone(void);
 void dpmi_init(void);
 int dpmi_trap(struct regs *r);              /* fault/INT from a ring 3 client */
 int dpmi_irq(struct regs *r, u8 vec);       /* IRQ while the client runs */
 int dpmi_int2f(struct regs *r);             /* INT 2Fh AX=1687h */
 int dpmi_ss_big(u16 sel);
-void dpmi_v86_int(struct regs *r, u8 vec);  /* INT n from V86 code */                   /* stack segment is 32-bit */
+void dpmi_v86_int(struct regs *r, u8 vec);  /* INT n from V86 code */
 extern int dpmi_active;
 int mm_selftest(void);
 
@@ -89,6 +147,7 @@ void v86_iret(struct regs *r);              /* return from an INT hook */
 typedef u32 (*port_in_fn)(u16 port, int size);
 typedef void (*port_out_fn)(u16 port, u32 val, int size);
 void v86_port_hook(u16 port, port_in_fn in, port_out_fn out);
+void v86_port_hook_off(u16 port, port_in_fn in, port_out_fn out); /* not trapped yet */
 void v86_reflect(struct regs *r, u8 vec);
 extern u32 v86_stats_int, v86_stats_irq, v86_stats_gp;
 

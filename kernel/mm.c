@@ -80,6 +80,29 @@ void frame_free_contig(u32 phys, u32 n)
         frame_free(phys + i * 4096);
 }
 
+/* A run of n frames below `limit` whose first frame f satisfies
+ * f % align == phase (VM memory for DMA: see vm.c). 0 if none. */
+u32 frame_alloc_aligned(u32 n, u32 align, u32 phase, u32 limit)
+{
+    u32 top = limit / 4096 < nframes ? limit / 4096 : nframes;
+    if (!n || n > top)
+        return 0;
+    for (u32 f = top - n + 1; f-- > 0;) {
+        if (f % align != phase % align)
+            continue;
+        u32 i = 0;
+        while (i < n && !is_used(f + i))
+            i++;
+        if (i == n) {
+            for (i = 0; i < n; i++)
+                mark(f + i, 1);
+            nfree -= n;
+            return f * 4096;
+        }
+    }
+    return 0;
+}
+
 u32 mm_largest_free_run(void)
 {
     u32 run = 0, best = 0;
@@ -128,6 +151,15 @@ u32 mm_unmap(uptr lin)
     *pte = 0;
     invlpg(lin);
     return phys;
+}
+
+/* The page table for 0-4 MiB belongs to the running VM (see vm.c). */
+u32 mm_vm_pt(void) { return pd[0] & ~0xFFFu; }
+
+void mm_set_vm_pt(u32 pt)
+{
+    pd[0] = pt | 7;
+    write_cr3(V2P(pd));
 }
 
 void mm_init(void)

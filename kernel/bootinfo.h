@@ -19,6 +19,9 @@ struct bootinfo {
     u32 cpu_features;
     u16 stub_seg, stub_off, stub_len;   /* resident area for V86 call stubs */
     u16 sda_seg, sda_off;               /* DOS swappable data area (0 if none) */
+    u16 sda_always;                     /* bytes of it swapped per task */
+    u16 sda_indos;                      /* bytes to swap while inside DOS */
+    u16 lol_seg, lol_off;               /* DOS List of Lists (INT 21h 52h) */
 } PACKED;
 extern struct bootinfo boot;
 #endif
