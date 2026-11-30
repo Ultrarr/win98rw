@@ -27,6 +27,12 @@ drivers and games can be used as compatibility tests early.
 - [x] Stage 0 loader: CPU detection, A20, protected mode round trip
 - [x] 86Box profiles for the core laptops (`86box/`)
 - [x] Baseline measurements on the reference Windows 98 image (`docs/BASELINE.md`)
+- [x] Speed and memory on every CI run against Windows 98 (`docs/BENCH.md`):
+      QEMU with `-icount` (deterministic, host independent), `W32PROBE /B`
+      for boot time, memory, idle CPU, program start, window and message
+      latency; Windows 98 measured once the same way
+      (`docs/bench/win98.json`); regressions against the last `main` run
+      are flagged in the run summary
 
 ### Step 2
 

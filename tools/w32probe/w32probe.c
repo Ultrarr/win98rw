@@ -1,12 +1,31 @@
-/* W32PROBE.EXE - baseline probe for Windows 9x and, later, for win98rw.
+/* W32PROBE.EXE - measurement probe for Windows 9x and win98rw.
  *
- * Put it in the StartUp folder. Debug console output is enabled by /D or by
- * an existing C:\PROBE.DBG file (QEMU only, never on real hardware). It waits until the shell settles, then
- * writes C:\PROBE.TXT and mirrors it to the QEMU debug console (port 0E9h):
+ * Put it in the StartUp folder (Windows 98) or in [Startup] of SHELL.INI
+ * (win98rw). Debug console output is enabled by /D or by an existing
+ * C:\PROBE.DBG file (QEMU only, never on real hardware), the benchmarks by
+ * /B or an existing C:\PROBE.BEN file. It waits until the shell settles,
+ * then writes C:\PROBE.TXT and mirrors it to the QEMU debug console (port
+ * 0E9h):
+ *   - the time stamp counter when the probe started (under QEMU -icount the
+ *     TSC counts virtual nanoseconds since power-on: the boot time),
  *   - milliseconds since boot (GetTickCount) when the probe started,
  *   - physical and virtual memory from GlobalMemoryStatus,
- *   - running processes and the modules of each (Toolhelp32).
+ *   - with /B the benchmarks below (scripts/bench.sh, docs/BENCH.md),
+ *   - running processes and the modules of each (Toolhelp32, when present).
  * Imports only KERNEL32 and USER32 so it runs on a bare Windows 95/98.
+ *
+ * Benchmarks (/B), all timed with the TSC (or GetTickCount without one):
+ *   IDLE    a busy loop of known length runs for 2 s, giving the CPU away
+ *           (Sleep(0)) after each chunk as an ordinary program would; the
+ *           host compares the instructions it ran with the instructions the
+ *           virtual CPU can run in that time: the rest is system overhead.
+ *   LAUNCH  W32PROBE /C (exits at once) and W32PROBE /W (opens and paints
+ *           a window, then exits), from CreateProcess until the end;
+ *           FM.EXE (next to the probe or in C:\BENCH) from CreateProcess
+ *           until its main window answers.
+ *   WINDOW  create, show, paint and destroy a window in this process.
+ *   MSG     PostMessage + GetMessage + DispatchMessage in this thread, and
+ *           SendMessage(WM_NULL) to the shell's taskbar (another process).
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -14,12 +33,13 @@
 #include <tlhelp32.h>
 
 static HANDLE out;
-static int debugcon;
+static int debugcon, has_tsc;
 
 static void emit(const char *s)
 {
     DWORD n;
-    WriteFile(out, s, lstrlenA(s), &n, NULL);
+    if (out != INVALID_HANDLE_VALUE)
+        WriteFile(out, s, lstrlenA(s), &n, NULL);
     if (debugcon)
         for (; *s; s++)
             __asm__ volatile ("outb %0, $0xe9" :: "a"(*s));
@@ -33,40 +53,296 @@ static int has_arg(const char *cmd, char c)
     return 0;
 }
 
+static int cpu_has_tsc(void)
+{
+    unsigned long f0, f1, a, b, c, d;
+    /* CPUID exists when EFLAGS.ID can be toggled */
+    __asm__ volatile ("pushfl; popl %0; movl %0, %1; xorl $0x200000, %0; pushl %0; popfl;"
+                      "pushfl; popl %0; pushl %1; popfl" : "=&r"(f0), "=&r"(f1));
+    if (!((f0 ^ f1) & 0x200000))
+        return 0;
+    __asm__ volatile ("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1));
+    return (d >> 4) & 1;
+}
+
+/* nanoseconds of the virtual clock under -icount (TSC), else ms * 10^6 */
+static unsigned long long now_ns(void)
+{
+    if (has_tsc) {
+        unsigned long lo, hi;
+        __asm__ volatile ("rdtsc" : "=a"(lo), "=d"(hi));
+        return ((unsigned long long)hi << 32) | lo;
+    }
+    return (unsigned long long)GetTickCount() * 1000000ull;
+}
+
+/* microseconds as text with one decimal: wsprintf has no 64-bit format */
+static void us_text(char *buf, unsigned long long ns)
+{
+    unsigned long t = (unsigned long)(ns / 100u);
+    wsprintfA(buf, "%lu.%lu", t / 10, t % 10);
+}
+
+static void zero(void *p, unsigned long n)
+{
+    char *c = p;
+    while (n--) *c++ = 0;
+}
+
+/* ---- child modes --------------------------------------------------------- */
+
+static LRESULT CALLBACK child_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(w, &ps);
+        RECT r;
+        GetClientRect(w, &r);
+        FillRect(dc, &r, (HBRUSH)(COLOR_WINDOW + 1));
+        DrawTextA(dc, "W32PROBE", -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        EndPaint(w, &ps);
+        return 0;
+    }
+    return DefWindowProcA(w, m, wp, lp);
+}
+
+static ATOM child_class(HINSTANCE inst)
+{
+    WNDCLASSA wc;
+    zero(&wc, sizeof wc);
+    wc.lpfnWndProc = child_proc;
+    wc.hInstance = inst;
+    wc.hCursor = LoadCursorA(NULL, (LPCSTR)IDC_ARROW);
+    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    wc.lpszClassName = "W32ProbeWnd";
+    return RegisterClassA(&wc);
+}
+
+static HWND open_window(HINSTANCE inst)
+{
+    HWND w = CreateWindowExA(0, "W32ProbeWnd", "W32PROBE", WS_OVERLAPPEDWINDOW,
+                             40, 40, 320, 200, NULL, NULL, inst, NULL);
+    if (w) {
+        ShowWindow(w, SW_SHOWNORMAL);
+        UpdateWindow(w);
+    }
+    return w;
+}
+
+/* ---- benchmarks ---------------------------------------------------------- */
+
+#define SPIN_CHUNK 65536u   /* iterations of the 2-instruction loop per chunk */
+
+static void bench_idle(void)
+{
+    char buf[160], a[24];
+    unsigned long chunks = 0;
+    unsigned long long t0 = now_ns(), t1, span = 2000000000ull;
+    do {
+        unsigned long n = SPIN_CHUNK;
+        __asm__ volatile ("1: decl %0; jnz 1b" : "+r"(n));
+        chunks++;
+        Sleep(0);
+        t1 = now_ns();
+    } while (t1 - t0 < span);
+    us_text(a, t1 - t0);
+    /* instructions the probe ran: 2 per iteration (DEC, JNZ) */
+    wsprintfA(buf, "IDLE chunks=%lu chunk_insns=%lu span_us=%s\r\n",
+              chunks, 2 * SPIN_CHUNK, a);
+    emit(buf);
+}
+
+static unsigned long long run_child(const char *exe, const char *args)
+{
+    char line[MAX_PATH + 16];
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    unsigned long long t0, t1;
+    zero(&si, sizeof si);
+    si.cb = sizeof si;
+    wsprintfA(line, "%s %s", exe, args);
+    t0 = now_ns();
+    if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        return 0;
+    WaitForSingleObject(pi.hProcess, 60000);
+    t1 = now_ns();
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return t1 - t0;
+}
+
+/* FM.EXE (the win98rw file manager, also a plain Win95/98 program): from
+ * CreateProcess until its main window exists and answers a message */
+static unsigned long long run_fm(const char *dir)
+{
+    char line[MAX_PATH + 16];
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    unsigned long long t0, t1;
+    HWND w = NULL;
+    zero(&si, sizeof si);
+    si.cb = sizeof si;
+    wsprintfA(line, "%sFM.EXE", dir);
+    if (GetFileAttributesA(line) == 0xFFFFFFFF)
+        lstrcpyA(line, "C:\\BENCH\\FM.EXE");   /* Windows 98: not in StartUp */
+    if (GetFileAttributesA(line) == 0xFFFFFFFF)
+        return 0;
+    t0 = now_ns();
+    if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        return 0;
+    while (!w && now_ns() - t0 < 30000000000ull) {
+        Sleep(0);
+        w = FindWindowA("FMMain", NULL);
+    }
+    if (w)
+        SendMessageA(w, WM_NULL, 0, 0);
+    t1 = now_ns();
+    if (w)
+        PostMessageA(w, WM_CLOSE, 0, 0);
+    if (WaitForSingleObject(pi.hProcess, 10000) != WAIT_OBJECT_0)
+        TerminateProcess(pi.hProcess, 1);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return w ? t1 - t0 : 0;
+}
+
+static void bench_launch(const char *self, const char *dir)
+{
+    char buf[160], a[24], b[24], c[24];
+    unsigned long long con = ~0ull, gui = ~0ull, fm = ~0ull, t;
+    int i;
+    for (i = 0; i < 3; i++) {   /* best of three: the first run fills caches */
+        t = run_child(self, "/C");
+        if (t && t < con) con = t;
+        t = run_child(self, "/W");
+        if (t && t < gui) gui = t;
+        t = run_fm(dir);
+        if (t && t < fm) fm = t;
+    }
+    us_text(a, con == ~0ull ? 0 : con);
+    us_text(b, gui == ~0ull ? 0 : gui);
+    us_text(c, fm == ~0ull ? 0 : fm);
+    wsprintfA(buf, "LAUNCH exit_us=%s window_us=%s fm_us=%s\r\n", a, b, c);
+    emit(buf);
+}
+
+static void bench_ui(HINSTANCE inst)
+{
+    char buf[200], a[24], b[24], c[24];
+    unsigned long long t0, wnd, msg, xmsg = 0;
+    HWND w, tray;
+    MSG m;
+    int i, n = 0;
+
+    t0 = now_ns();
+    for (i = 0; i < 5; i++) {
+        w = open_window(inst);
+        if (w) DestroyWindow(w);
+    }
+    wnd = (now_ns() - t0) / 5;
+
+    w = CreateWindowExA(0, "W32ProbeWnd", "W32PROBE", WS_POPUP, 0, 0, 16, 16,
+                        NULL, NULL, inst, NULL);
+    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageA(&m);
+    t0 = now_ns();
+    for (i = 0; i < 1000; i++) {
+        PostMessageA(w, WM_USER, 0, 0);
+        if (GetMessageA(&m, NULL, 0, 0) <= 0)
+            break;
+        DispatchMessageA(&m);
+    }
+    msg = (now_ns() - t0) / 1000;
+    DestroyWindow(w);
+
+    tray = FindWindowA("Shell_TrayWnd", NULL);
+    if (tray) {
+        t0 = now_ns();
+        for (n = 0; n < 200; n++)
+            SendMessageA(tray, WM_NULL, 0, 0);
+        xmsg = (now_ns() - t0) / 200;
+    }
+    us_text(a, wnd);
+    us_text(b, msg);
+    us_text(c, xmsg);
+    wsprintfA(buf, "UI window_us=%s post_us=%s send_shell_us=%s\r\n", a, b, c);
+    emit(buf);
+}
+
 typedef HANDLE (WINAPI *snap_t)(DWORD, DWORD);
 typedef BOOL (WINAPI *p32_t)(HANDLE, LPPROCESSENTRY32);
 typedef BOOL (WINAPI *m32_t)(HANDLE, LPMODULEENTRY32);
 
 void __stdcall start(void)
 {
-    char buf[512];
+    char buf[512], self[MAX_PATH], dir[MAX_PATH];
     const char *cmd = GetCommandLineA();
-    DWORD t0 = GetTickCount();
+    unsigned long long tsc0;
+    DWORD t0;
     MEMORYSTATUS ms;
-    HMODULE k32 = GetModuleHandleA("KERNEL32.DLL");
-    snap_t snap = (snap_t)GetProcAddress(k32, "CreateToolhelp32Snapshot");
-    p32_t pfirst = (p32_t)GetProcAddress(k32, "Process32First");
-    p32_t pnext = (p32_t)GetProcAddress(k32, "Process32Next");
-    m32_t mfirst = (m32_t)GetProcAddress(k32, "Module32First");
-    m32_t mnext = (m32_t)GetProcAddress(k32, "Module32Next");
+    HINSTANCE inst = GetModuleHandleA(NULL);
+    HMODULE k32;
+    snap_t snap;
+    p32_t pfirst, pnext;
+    m32_t mfirst, mnext;
+    int i, slash = 0;
+
+    has_tsc = cpu_has_tsc();
+    tsc0 = now_ns();
+    t0 = GetTickCount();
+    out = INVALID_HANDLE_VALUE;
+
+    if (has_arg(cmd, 'c'))          /* child: start and end */
+        ExitProcess(0);
+    child_class(inst);
+    if (has_arg(cmd, 'w')) {        /* child: open and paint a window */
+        HWND w = open_window(inst);
+        if (w) DestroyWindow(w);
+        ExitProcess(0);
+    }
+
+    GetModuleFileNameA(NULL, self, sizeof self);
+    for (i = 0; self[i]; i++) {
+        dir[i] = self[i];
+        if (self[i] == '\\') slash = i + 1;
+    }
+    dir[slash] = 0;
 
     debugcon = has_arg(cmd, 'd') ||
                GetFileAttributesA("C:\\PROBE.DBG") != 0xFFFFFFFF;
-    Sleep(10000);   /* let Explorer and other StartUp items finish loading */
+    Sleep(10000);   /* let the shell and other StartUp items finish loading */
 
     out = CreateFileA("C:\\PROBE.TXT", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
                       FILE_ATTRIBUTE_NORMAL, NULL);
     ms.dwLength = sizeof ms;
     GlobalMemoryStatus(&ms);
-    wsprintfA(buf, "PROBE start_ms=%lu now_ms=%lu\r\n"
-                   "MEM load=%lu total_phys_kb=%lu avail_phys_kb=%lu "
+    {
+        char a[24];
+        us_text(a, tsc0);
+        wsprintfA(buf, "PROBE start_ms=%lu now_ms=%lu boot_us=%s tsc=%d\r\n",
+                  t0, GetTickCount(), a, has_tsc);
+        emit(buf);
+    }
+    wsprintfA(buf, "MEM load=%lu total_phys_kb=%lu avail_phys_kb=%lu "
                    "total_virt_kb=%lu avail_virt_kb=%lu total_page_kb=%lu avail_page_kb=%lu\r\n",
-              t0, GetTickCount(), ms.dwMemoryLoad,
+              ms.dwMemoryLoad,
               ms.dwTotalPhys >> 10, ms.dwAvailPhys >> 10,
               ms.dwTotalVirtual >> 10, ms.dwAvailVirtual >> 10,
               ms.dwTotalPageFile >> 10, ms.dwAvailPageFile >> 10);
     emit(buf);
 
+    if (has_arg(cmd, 'b') || GetFileAttributesA("C:\\PROBE.BEN") != 0xFFFFFFFF) {
+        bench_idle();
+        bench_launch(self, dir);
+        bench_ui(inst);
+    }
+
+    k32 = GetModuleHandleA("KERNEL32.DLL");
+    snap = (snap_t)GetProcAddress(k32, "CreateToolhelp32Snapshot");
+    pfirst = (p32_t)GetProcAddress(k32, "Process32First");
+    pnext = (p32_t)GetProcAddress(k32, "Process32Next");
+    mfirst = (m32_t)GetProcAddress(k32, "Module32First");
+    mnext = (m32_t)GetProcAddress(k32, "Module32Next");
     if (snap && pfirst && pnext) {
         HANDLE h = snap(TH32CS_SNAPPROCESS, 0);
         PROCESSENTRY32 pe;

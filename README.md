@@ -28,7 +28,7 @@ translation buffer and a small CONFIGMG and MMDEVLDR: with
 `BLASTER` set, the Windows 98 Sound Blaster 16 driver (`SB16.VXD` from a
 licensed copy) gets its card as a Plug and Play device node and DOS games
 in a DOS box play sound through it.
-Windows 98 reference measurements: [docs/BASELINE.md](docs/BASELINE.md).
+Speed and memory against Windows 98, measured on every CI run: [docs/BENCH.md](docs/BENCH.md).
 
 ## Build and test
 
@@ -48,8 +48,12 @@ for the tests (`scripts/qemu.env`).
 the loader and the kernel, makes two boot floppies in `build/` and boots `test.img` in QEMU as
 a 486/20 MiB, Pentium MMX/32 MiB and Pentium III/64 MiB machine.
 
-GitHub Actions does the same on every push and uploads the images as the
-`win98rw-images` artifact. See [docs/TESTING.md](docs/TESTING.md) for manual
+`make bench` boots `bench.img` to the desktop on the same three machines
+with a deterministic clock and compares boot time, memory, idle CPU and
+program start times with Windows 98 ([docs/BENCH.md](docs/BENCH.md)).
+
+GitHub Actions does both on every push, uploads the images as the
+`win98rw-images` artifact and shows the speed table in the run summary. See [docs/TESTING.md](docs/TESTING.md) for manual
 testing in 86Box and on real hardware.
 
 ## Layout
@@ -70,10 +74,12 @@ testing in 86Box and on real hardware.
 | `tools/newvm/` | `NEWVM.COM`: start a command or shell in a new DOS VM |
 | `tools/mkvxd.py` | Turns a linked ELF file into an LE VxD (for our own VxDs) |
 | `shell/` | Desktop shell `SHELL.EXE`: desktop, taskbar, Start menu (`SHELL.INI`) |
-| `tools/w32probe/` | Win32 probe for memory and boot measurements |
-| `scripts/` | FreeDOS base, image creation, QEMU tests, host packages |
+| `tools/w32probe/` | `W32PROBE.EXE`: Win32 probe for boot, memory and speed measurements (Windows 98 and win98rw) |
+| `tools/bench/` | `bench.py`: probe logs to results and the comparison table |
+| `scripts/` | FreeDOS base, image creation, QEMU tests and benchmarks, host packages |
 | `docs/PLAN.md` | Project plan and progress |
-| `docs/BASELINE.md` | Windows 98 reference measurements |
+| `docs/BENCH.md` | Speed and memory against Windows 98 (`make bench`, CI) |
+| `docs/BASELINE.md` | First Windows 98 measurements (before `docs/BENCH.md`) |
 | `docs/HARDWARE.md` | Test laptops and target tiers |
 | `docs/TESTING.md` | Manual test guide |
 | `docs/directx/` | DirectX 1 to 9: components, driver model, chips, implementation plan |
