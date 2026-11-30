@@ -1,0 +1,929 @@
+/* USER32.DLL for win98rw: the caret, the BUTTON and STATIC controls, the
+ * dialog class with its keyboard interface (IsDialogMessage), the dialog
+ * item helpers, MessageBox, and the DLL entry point.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "user.h"
+
+void notify_parent(struct wnd *w, int code)
+{
+    if (w->parent && w->parent != desktop)
+        SendMessageA(w->parent->h, WM_COMMAND, MAKEWPARAM((u32)w->menu & 0xFFFF, code), (LPARAM)w->h);
+}
+
+HFONT ctl_font(HFONT f) { return f ? f : (HFONT)GetStockObject(SYSTEM_FONT); }
+
+static HBRUSH ctl_color(struct wnd *w, HDC dc, UINT msg)
+{
+    HWND p = w->parent && w->parent != desktop ? w->parent->h : w->h;
+    HBRUSH b = (HBRUSH)SendMessageA(p, msg, (WPARAM)dc, (LPARAM)w->h);
+    if (!b)
+        b = (HBRUSH)DefWindowProcA(w->h, msg, (WPARAM)dc, (LPARAM)w->h);
+    return b;
+}
+
+/* ------------------------------------------------------------------ caret
+ * One caret for the system, drawn by inverting a rectangle of its window.
+ * It does not blink; painting the window hides it and shows it again. */
+
+static struct {
+    HWND h;
+    int x, y, cx, cy;
+    int hide;           /* ShowCaret/HideCaret count: shown at 0 */
+    int drawn, paint_hidden;
+} caret;
+
+static void caret_flip(void)
+{
+    struct wnd *w = W(caret.h);
+    if (!w || !visible_chain(w))
+        return;
+    HDC dc = dc_for(w, 1, NULL);
+    gdi_cursor(mouse_x, mouse_y, 0);
+    PatBlt(dc, caret.x, caret.y, caret.cx, caret.cy, DSTINVERT);
+    DeleteDC(dc);
+    caret.drawn ^= 1;
+}
+static void caret_off(void) { if (caret.drawn) caret_flip(); }
+static void caret_on(void)
+{
+    struct wnd *w = W(caret.h);
+    if (!caret.drawn && !caret.hide && w && !w->painting)
+        caret_flip();
+}
+
+void caret_hide_for_paint(struct wnd *w)
+{
+    if (caret.h == w->h && caret.drawn) {
+        caret_flip();
+        caret.paint_hidden = 1;
+    }
+}
+void caret_show_after_paint(struct wnd *w)
+{
+    if (caret.h == w->h && caret.paint_hidden && !w->painting) {
+        caret.paint_hidden = 0;
+        caret_on();
+    }
+}
+
+EXPORT BOOL WINAPI CreateCaret(HWND h, HBITMAP bmp, int cx, int cy)
+{
+    if (!W(h))
+        return FALSE;
+    DestroyCaret();
+    caret.h = h;
+    caret.cx = cx > 0 ? cx : 1;
+    caret.cy = cy > 0 ? cy : 16;
+    caret.x = caret.y = 0;
+    caret.hide = 1;
+    return TRUE;
+}
+EXPORT BOOL WINAPI DestroyCaret(void)
+{
+    caret_off();
+    memset(&caret, 0, sizeof caret);
+    return TRUE;
+}
+EXPORT BOOL WINAPI ShowCaret(HWND h)
+{
+    if (!caret.h || (h && h != caret.h))
+        return FALSE;
+    if (caret.hide > 0 && !--caret.hide)
+        caret_on();
+    return TRUE;
+}
+EXPORT BOOL WINAPI HideCaret(HWND h)
+{
+    if (!caret.h || (h && h != caret.h))
+        return FALSE;
+    if (!caret.hide++)
+        caret_off();
+    return TRUE;
+}
+EXPORT BOOL WINAPI SetCaretPos(int x, int y)
+{
+    if (!caret.h)
+        return FALSE;
+    if (x == caret.x && y == caret.y)
+        return TRUE;
+    int was = caret.drawn;
+    caret_off();
+    caret.x = x; caret.y = y;
+    if (was)
+        caret_on();
+    return TRUE;
+}
+EXPORT BOOL WINAPI GetCaretPos(POINT *p)
+{
+    if (!p)
+        return FALSE;
+    p->x = caret.x; p->y = caret.y;
+    return caret.h != NULL;
+}
+EXPORT UINT WINAPI GetCaretBlinkTime(void) { return 530; }
+EXPORT BOOL WINAPI SetCaretBlinkTime(UINT ms) { return TRUE; }
+
+/* ----------------------------------------------------------------- BUTTON */
+
+struct btn { int check, pushed, focus; HFONT font; };
+
+static struct btn *B(struct wnd *w) { return (struct btn *)w->ctl; }
+static int btype(struct wnd *w) { return (int)(w->style & BS_TYPEMASK); }
+
+static void btn_text(struct wnd *w, HDC dc, RECT *r, UINT f, int focus)
+{
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, syscolor((w->style & WS_DISABLED) ? COLOR_GRAYTEXT : COLOR_BTNTEXT));
+    RECT t = *r;
+    if (!(w->style & BS_MULTILINE))
+        f |= DT_SINGLELINE | DT_VCENTER;
+    else
+        f |= DT_WORDBREAK;
+    DrawTextA(dc, w->text, -1, &t, f);
+    if (focus && w->text[0]) {
+        RECT c = *r;
+        DrawTextA(dc, w->text, -1, &c, (f & ~(DT_VCENTER)) | DT_CALCRECT);
+        int cw = c.right - c.left, ch = c.bottom - c.top;
+        if (f & DT_CENTER) c.left = r->left + (r->right - r->left - cw) / 2;
+        else c.left = r->left;
+        c.top = (f & DT_SINGLELINE) ? r->top + (r->bottom - r->top - ch) / 2 : r->top;
+        c.right = c.left + cw; c.bottom = c.top + ch;
+        InflateRect(&c, 1, 1);
+        DrawFocusRect(dc, &c);
+    }
+}
+
+static void radio_glyph(HDC dc, int x, int y, int checked, int disabled)
+{
+    /* a 12x12 circle: shadow upper-left, highlight lower-right, white inside */
+    static const char *rows[12] = {
+        "    SSSS    ", "  SSKKKKSS  ", " SKKWWWWKKH ", " SKWWWWWWLH ", "SKWWWWWWWWLH", "SKWWWWWWWWLH",
+        "SKWWWWWWWWLH", "SKWWWWWWWWLH", " SKWWWWWWLH ", " SLLWWWWLLH ", "  HHLLLLHH  ", "    HHHH    ",
+    };
+    COLORREF s = syscolor(COLOR_BTNSHADOW), k = syscolor(COLOR_3DDKSHADOW), wcol = syscolor(disabled ? COLOR_BTNFACE : COLOR_WINDOW),
+             l = syscolor(COLOR_3DLIGHT), hcol = syscolor(COLOR_BTNHIGHLIGHT);
+    for (int j = 0; j < 12; j++)
+        for (int i = 0; i < 12; i++) {
+            char c = rows[j][i];
+            if (c == ' ') continue;
+            SetPixel(dc, x + i, y + j, c == 'S' ? s : c == 'K' ? k : c == 'W' ? wcol : c == 'L' ? l : hcol);
+        }
+    if (checked) {
+        RECT d;
+        rc_set(&d, x + 4, y + 4, x + 8, y + 8);
+        FillRect(dc, &d, sysbrush(disabled ? COLOR_GRAYTEXT : COLOR_WINDOWTEXT));
+        rc_set(&d, x + 5, y + 3, x + 7, y + 9);
+        FillRect(dc, &d, sysbrush(disabled ? COLOR_GRAYTEXT : COLOR_WINDOWTEXT));
+        rc_set(&d, x + 3, y + 5, x + 9, y + 7);
+        FillRect(dc, &d, sysbrush(disabled ? COLOR_GRAYTEXT : COLOR_WINDOWTEXT));
+    }
+}
+
+static void btn_paint(struct wnd *w, HDC dc)
+{
+    struct btn *b = B(w);
+    RECT r;
+    GetClientRect(w->h, &r);
+    HFONT of = SelectObject(dc, ctl_font(b->font));
+    int t = btype(w), dis = (w->style & WS_DISABLED) != 0;
+    switch (t) {
+    case BS_OWNERDRAW: {
+        DRAWITEMSTRUCT di = { ODT_BUTTON, (UINT)(u32)w->menu, 0, ODA_DRAWENTIRE,
+                              (b->pushed ? ODS_SELECTED : 0) | (b->focus ? ODS_FOCUS : 0) | (dis ? ODS_DISABLED : 0),
+                              w->h, dc, r, 0 };
+        if (w->parent != desktop)
+            SendMessageA(w->parent->h, WM_DRAWITEM, di.CtlID, (LPARAM)&di);
+        break;
+    }
+    case BS_GROUPBOX: {         /* only the frame and the title: the inside belongs to the buttons */
+        HBRUSH bg = ctl_color(w, dc, WM_CTLCOLORSTATIC);
+        TEXTMETRICA tm;
+        GetTextMetricsA(dc, &tm);
+        RECT f = r;
+        f.top += tm.tmHeight / 2;
+        draw_edge(dc, &f, EDGE_ETCHED, BF_RECT);
+        if (w->text[0]) {
+            SIZE s;
+            GetTextExtentPoint32A(dc, w->text, (int)strlen(w->text), &s);
+            RECT tr;
+            rc_set(&tr, r.left + 8, r.top, r.left + 8 + s.cx + 4, r.top + tm.tmHeight);
+            FillRect(dc, &tr, bg);
+            tr.left += 2;
+            btn_text(w, dc, &tr, DT_LEFT | DT_NOCLIP, 0);
+        }
+        break;
+    }
+    case BS_CHECKBOX: case BS_AUTOCHECKBOX: case BS_3STATE: case BS_AUTO3STATE:
+    case BS_RADIOBUTTON: case BS_AUTORADIOBUTTON: {
+        FillRect(dc, &r, ctl_color(w, dc, WM_CTLCOLORBTN));
+        int y = r.top + (r.bottom - r.top - 13) / 2;
+        if (t == BS_RADIOBUTTON || t == BS_AUTORADIOBUTTON)
+            radio_glyph(dc, r.left, y, b->check == 1, dis || b->pushed);
+        else {
+            RECT box;
+            rc_set(&box, r.left, y, r.left + 13, y + 13);
+            UINT st = DFCS_BUTTONCHECK | (b->check ? DFCS_CHECKED : 0) | (dis || b->pushed || b->check == 2 ? DFCS_INACTIVE : 0);
+            DrawFrameControl(dc, &box, DFC_BUTTON, st);
+        }
+        RECT tr = r;
+        tr.left += 17;
+        UINT al = (w->style & BS_CENTER) == BS_CENTER ? DT_CENTER : (w->style & BS_RIGHT) ? DT_RIGHT : DT_LEFT;
+        btn_text(w, dc, &tr, al, b->focus);
+        break;
+    }
+    default: {          /* push buttons */
+        int def = t == BS_DEFPUSHBUTTON;
+        draw_button_face(dc, &r, b->pushed, def);
+        RECT tr = r;
+        InflateRect(&tr, -4, -3);
+        if (b->pushed)
+            rc_off(&tr, 1, 1);
+        btn_text(w, dc, &tr, DT_CENTER, 0);
+        if (b->focus) {
+            RECT fr = r;
+            InflateRect(&fr, def || b->pushed ? -4 : -3, def || b->pushed ? -4 : -3);
+            DrawFocusRect(dc, &fr);
+        }
+    }
+    }
+    SelectObject(dc, of);
+}
+
+static void btn_redraw(struct wnd *w)
+{
+    InvalidateRect(w->h, NULL, FALSE);
+    UpdateWindow(w->h);
+}
+
+static void btn_click(struct wnd *w)
+{
+    struct btn *b = B(w);
+    HWND h = w->h;
+    switch (btype(w)) {
+    case BS_AUTOCHECKBOX: b->check = !b->check; btn_redraw(w); break;
+    case BS_AUTO3STATE: b->check = (b->check + 1) % 3; btn_redraw(w); break;
+    case BS_AUTORADIOBUTTON:
+        if (w->parent) {
+            /* uncheck the other automatic radio buttons of the group */
+            struct wnd *first = w;
+            for (struct wnd *s = w->parent->child; s; s = s->next) {
+                if (s->style & WS_GROUP) first = s;
+                if (s == w) break;
+            }
+            for (struct wnd *s = first; s; s = s->next) {
+                if (s != first && (s->style & WS_GROUP)) break;
+                if (s != w && s->cls == w->cls && btype(s) == BS_AUTORADIOBUTTON && B(s) && B(s)->check) {
+                    B(s)->check = 0;
+                    btn_redraw(s);
+                }
+            }
+        }
+        b->check = 1;
+        btn_redraw(w);
+        break;
+    }
+    if (W(h))
+        notify_parent(w, BN_CLICKED);
+}
+
+static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return 0;
+    struct btn *b = B(w);
+    switch (m) {
+    case WM_NCCREATE:
+        w->ctl = mem_alloc(sizeof(struct btn));
+        break;
+    case WM_NCDESTROY:
+        mem_free(w->ctl);
+        w->ctl = NULL;
+        break;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        btn_paint(w, dc);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_GETDLGCODE:
+        switch (btype(w)) {
+        case BS_DEFPUSHBUTTON: return DLGC_BUTTON | DLGC_DEFPUSHBUTTON;
+        case BS_PUSHBUTTON: case BS_OWNERDRAW: return DLGC_BUTTON | DLGC_UNDEFPUSHBUTTON;
+        case BS_RADIOBUTTON: case BS_AUTORADIOBUTTON: return DLGC_BUTTON | DLGC_RADIOBUTTON;
+        case BS_GROUPBOX: return DLGC_STATIC;
+        default: return DLGC_BUTTON;
+        }
+    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK:
+        if (btype(w) == BS_GROUPBOX)
+            return 0;
+        SetFocus(h);
+        SetCapture(h);
+        b->pushed = 1;
+        btn_redraw(w);
+        return 0;
+    case WM_MOUSEMOVE:
+        if (GetCapture() == h) {
+            RECT r;
+            GetClientRect(h, &r);
+            POINT p = { (short)LOWORD(lp), (short)HIWORD(lp) };
+            int in = PtInRect(&r, p);
+            if (in != b->pushed) {
+                b->pushed = in;
+                btn_redraw(w);
+            }
+        }
+        return 0;
+    case WM_LBUTTONUP:
+        if (GetCapture() == h) {
+            int was = b->pushed;
+            ReleaseCapture();
+            b->pushed = 0;
+            btn_redraw(w);
+            if (was && W(h))
+                btn_click(w);
+        }
+        return 0;
+    case WM_CAPTURECHANGED:
+        if (b->pushed) {
+            b->pushed = 0;
+            btn_redraw(w);
+        }
+        return 0;
+    case WM_KEYDOWN:
+        if (wp == VK_SPACE && !b->pushed) {
+            b->pushed = 1;
+            btn_redraw(w);
+        }
+        return 0;
+    case WM_KEYUP:
+        if (wp == VK_SPACE && b->pushed) {
+            b->pushed = 0;
+            btn_redraw(w);
+            btn_click(w);
+        }
+        return 0;
+    case WM_SETFOCUS:
+        b->focus = 1;
+        btn_redraw(w);
+        if ((btype(w) == BS_AUTORADIOBUTTON) && !b->check && (GetKeyState(VK_LBUTTON) & 0x80) == 0)
+            btn_click(w);
+        return 0;
+    case WM_KILLFOCUS:
+        b->focus = 0;
+        if (GetCapture() == h)
+            ReleaseCapture();
+        b->pushed = 0;
+        btn_redraw(w);
+        return 0;
+    case WM_ENABLE:
+        btn_redraw(w);
+        return 0;
+    case WM_SETTEXT: {
+        LRESULT r = DefWindowProcA(h, m, wp, lp);
+        InvalidateRect(h, NULL, FALSE);
+        return r;
+    }
+    case WM_SETFONT:
+        b->font = (HFONT)wp;
+        if (lp)
+            InvalidateRect(h, NULL, FALSE);
+        return 0;
+    case WM_GETFONT:
+        return (LRESULT)b->font;
+    case BM_GETCHECK:
+        return b->check;
+    case BM_SETCHECK:
+        if (b->check != (int)wp) {
+            b->check = (int)wp;
+            InvalidateRect(h, NULL, FALSE);
+        }
+        return 0;
+    case BM_GETSTATE:
+        return b->check | (b->pushed ? BST_PUSHED : 0) | (b->focus ? BST_FOCUS : 0);
+    case BM_SETSTATE:
+        b->pushed = wp != 0;
+        btn_redraw(w);
+        return 0;
+    case BM_SETSTYLE:
+        w->style = (w->style & ~0xFFFF) | (wp & 0xFFFF);
+        if (lp)
+            InvalidateRect(h, NULL, FALSE);
+        return 0;
+    case BM_CLICK:
+        btn_click(w);
+        return 0;
+    case BM_GETIMAGE: case BM_SETIMAGE:
+        return 0;
+    }
+    return DefWindowProcA(h, m, wp, lp);
+}
+
+/* ----------------------------------------------------------------- STATIC */
+
+struct stat { HFONT font; HANDLE image; };
+
+static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return 0;
+    struct stat *s = w->ctl;
+    switch (m) {
+    case WM_NCCREATE:
+        w->ctl = mem_alloc(sizeof(struct stat));
+        break;
+    case WM_NCDESTROY:
+        mem_free(w->ctl);
+        w->ctl = NULL;
+        break;
+    case WM_NCHITTEST:
+        return (w->style & SS_NOTIFY) ? HTCLIENT : HTTRANSPARENT;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT r;
+        GetClientRect(h, &r);
+        int t = (int)(w->style & SS_TYPEMASK);
+        HFONT of = SelectObject(dc, ctl_font(s->font));
+        if (w->style & SS_SUNKEN) {
+            draw_edge(dc, &r, BDR_SUNKENOUTER, BF_RECT | BF_ADJUST);
+        }
+        switch (t) {
+        case SS_BLACKRECT: FillRect(dc, &r, sysbrush(COLOR_3DDKSHADOW)); break;
+        case SS_GRAYRECT: FillRect(dc, &r, sysbrush(COLOR_BTNSHADOW)); break;
+        case SS_WHITERECT: FillRect(dc, &r, sysbrush(COLOR_BTNHIGHLIGHT)); break;
+        case SS_BLACKFRAME: FrameRect(dc, &r, sysbrush(COLOR_3DDKSHADOW)); break;
+        case SS_GRAYFRAME: FrameRect(dc, &r, sysbrush(COLOR_BTNSHADOW)); break;
+        case SS_WHITEFRAME: FrameRect(dc, &r, sysbrush(COLOR_BTNHIGHLIGHT)); break;
+        case SS_ETCHEDHORZ: r.bottom = r.top + 2; draw_edge(dc, &r, EDGE_ETCHED, BF_TOP | BF_BOTTOM); break;
+        case SS_ETCHEDVERT: r.right = r.left + 2; draw_edge(dc, &r, EDGE_ETCHED, BF_LEFT | BF_RIGHT); break;
+        case SS_ETCHEDFRAME: draw_edge(dc, &r, EDGE_ETCHED, BF_RECT); break;
+        case SS_ICON: case SS_BITMAP: case SS_ENHMETAFILE:
+            FillRect(dc, &r, ctl_color(w, dc, WM_CTLCOLORSTATIC));
+            break;
+        case SS_OWNERDRAW: {
+            DRAWITEMSTRUCT di = { ODT_STATIC, (UINT)(u32)w->menu, 0, ODA_DRAWENTIRE, 0, h, dc, r, 0 };
+            if (w->parent != desktop)
+                SendMessageA(w->parent->h, WM_DRAWITEM, di.CtlID, (LPARAM)&di);
+            break;
+        }
+        default: {
+            HBRUSH bg = ctl_color(w, dc, WM_CTLCOLORSTATIC);
+            FillRect(dc, &r, bg);
+            if (w->style & WS_DISABLED)
+                SetTextColor(dc, syscolor(COLOR_GRAYTEXT));
+            SetBkMode(dc, TRANSPARENT);
+            UINT f = t == SS_CENTER ? DT_CENTER | DT_WORDBREAK : t == SS_RIGHT ? DT_RIGHT | DT_WORDBREAK :
+                     t == SS_SIMPLE || t == SS_LEFTNOWORDWRAP ? DT_LEFT | DT_SINGLELINE : DT_LEFT | DT_WORDBREAK;
+            if (w->style & SS_NOPREFIX)
+                f |= DT_NOPREFIX;
+            if ((w->style & SS_CENTERIMAGE) && !(f & DT_WORDBREAK))
+                f |= DT_VCENTER | DT_SINGLELINE;
+            DrawTextA(dc, w->text, -1, &r, f);
+        }
+        }
+        SelectObject(dc, of);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_SETTEXT: {
+        LRESULT r = DefWindowProcA(h, m, wp, lp);
+        InvalidateRect(h, NULL, FALSE);
+        return r;
+    }
+    case WM_ENABLE:
+        InvalidateRect(h, NULL, FALSE);
+        return 0;
+    case WM_SETFONT:
+        s->font = (HFONT)wp;
+        if (lp)
+            InvalidateRect(h, NULL, FALSE);
+        return 0;
+    case WM_GETFONT:
+        return (LRESULT)s->font;
+    case WM_GETDLGCODE:
+        return DLGC_STATIC;
+    case WM_LBUTTONDOWN:
+        if (w->style & SS_NOTIFY)
+            notify_parent(w, STN_CLICKED);
+        return 0;
+    case WM_LBUTTONDBLCLK:
+        if (w->style & SS_NOTIFY)
+            notify_parent(w, STN_DBLCLK);
+        return 0;
+    case STM_SETICON: case STM_SETIMAGE: {
+        HANDLE o = s->image;
+        s->image = m == STM_SETICON ? (HANDLE)wp : (HANDLE)lp;
+        InvalidateRect(h, NULL, FALSE);
+        return (LRESULT)o;
+    }
+    case STM_GETICON: case STM_GETIMAGE:
+        return (LRESULT)s->image;
+    }
+    return DefWindowProcA(h, m, wp, lp);
+}
+
+/* ---------------------------------------------------------------- dialogs
+ * The dialog class keeps its DLGPROC, result and default button in the
+ * window's extra bytes, after DWL_MSGRESULT, DWL_DLGPROC and DWL_USER. */
+
+#define DWL_RESULT_ 12
+#define DWL_ENDED_ 16
+#define DWL_DEFID_ 20
+
+EXPORT LRESULT WINAPI DefDlgProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return 0;
+    DLGPROC p = (DLGPROC)GetWindowLongA(h, DWL_DLGPROC);
+    if (p) {
+        SetWindowLongA(h, DWL_MSGRESULT, 0);
+        INT_PTR r = p(h, m, wp, lp);
+        if (!W(h))
+            return 0;
+        if (r) {
+            switch (m) {
+            case WM_CTLCOLORMSGBOX: case WM_CTLCOLOREDIT: case WM_CTLCOLORLISTBOX: case WM_CTLCOLORBTN:
+            case WM_CTLCOLORDLG: case WM_CTLCOLORSCROLLBAR: case WM_CTLCOLORSTATIC:
+            case WM_COMPAREITEM: case WM_VKEYTOITEM: case WM_CHARTOITEM: case WM_QUERYDRAGICON: case WM_INITDIALOG:
+                return r;
+            }
+            return GetWindowLongA(h, DWL_MSGRESULT);
+        }
+    }
+    switch (m) {
+    case WM_ERASEBKGND: {
+        RECT r;
+        GetClientRect(h, &r);
+        HBRUSH b = (HBRUSH)SendMessageA(h, WM_CTLCOLORDLG, wp, (LPARAM)h);
+        FillRect((HDC)wp, &r, b ? b : sysbrush(COLOR_BTNFACE));
+        return 1;
+    }
+    case WM_CLOSE: {
+        HWND c = GetDlgItem(h, IDCANCEL);
+        if (!c || IsWindowEnabled(c))
+            PostMessageA(h, WM_COMMAND, MAKEWPARAM(IDCANCEL, BN_CLICKED), (LPARAM)c);
+        return 0;
+    }
+    case DM_GETDEFID: {
+        int id = GetWindowLongA(h, DWL_DEFID_);
+        return id ? MAKELONG(id, DC_HASDEFID) : 0;
+    }
+    case DM_SETDEFID:
+        SetWindowLongA(h, DWL_DEFID_, (LONG)wp);
+        return TRUE;
+    case WM_SHOWWINDOW: case WM_ACTIVATE:
+        if (m == WM_ACTIVATE && LOWORD(wp) != WA_INACTIVE) {
+            HWND f = GetFocus();
+            if (!f || !IsChild(h, f)) {
+                HWND n = GetNextDlgTabItem(h, NULL, FALSE);
+                if (n) SetFocus(n);
+            }
+            return 0;
+        }
+        break;
+    }
+    return DefWindowProcA(h, m, wp, lp);
+}
+
+EXPORT BOOL WINAPI EndDialog(HWND h, INT_PTR r)
+{
+    if (!W(h))
+        return FALSE;
+    SetWindowLongA(h, DWL_RESULT_, (LONG)r);
+    SetWindowLongA(h, DWL_ENDED_, 1);
+    ShowWindow(h, SW_HIDE);
+    return TRUE;
+}
+
+static int tabbable(struct wnd *c)
+{
+    return (c->style & WS_TABSTOP) && ISVIS(c) && !(c->style & WS_DISABLED);
+}
+
+EXPORT HWND WINAPI GetNextDlgTabItem(HWND dlg, HWND ctl, BOOL prev)
+{
+    struct wnd *d = W(dlg), *c = W(ctl);
+    if (!d || !d->child)
+        return NULL;
+    struct wnd *list[256];
+    int n = 0, at = -1;
+    for (struct wnd *s = d->child; s && n < 256; s = s->next) {
+        if (s == c) at = n;
+        list[n++] = s;
+    }
+    for (int k = 1; k <= n; k++) {
+        int i = at < 0 ? (prev ? n - k : k - 1) : ((at + (prev ? -k : k)) % n + n) % n;
+        if (tabbable(list[i]))
+            return list[i]->h;
+    }
+    return ctl;
+}
+
+EXPORT HWND WINAPI GetNextDlgGroupItem(HWND dlg, HWND ctl, BOOL prev)
+{
+    struct wnd *d = W(dlg), *c = W(ctl);
+    if (!d || !c || c->parent != d)
+        return NULL;
+    /* the group: from the last WS_GROUP at or before ctl to the next one */
+    struct wnd *first = d->child;
+    for (struct wnd *s = d->child; s; s = s->next) {
+        if (s->style & WS_GROUP) first = s;
+        if (s == c) break;
+    }
+    struct wnd *list[256];
+    int n = 0, at = 0;
+    for (struct wnd *s = first; s && n < 256; s = s->next) {
+        if (s != first && (s->style & WS_GROUP)) break;
+        if (s == c) at = n;
+        list[n++] = s;
+    }
+    for (int k = 1; k <= n; k++) {
+        struct wnd *s = list[((at + (prev ? -k : k)) % n + n) % n];
+        if (ISVIS(s) && !(s->style & WS_DISABLED))
+            return s->h;
+    }
+    return ctl;
+}
+
+static HWND default_button(HWND dlg, int *id)
+{
+    LRESULT d = SendMessageA(dlg, DM_GETDEFID, 0, 0);
+    *id = HIWORD(d) == DC_HASDEFID ? LOWORD(d) : IDOK;
+    return GetDlgItem(dlg, *id);
+}
+
+EXPORT BOOL WINAPI IsDialogMessageA(HWND dlg, MSG *msg)
+{
+    struct wnd *d = W(dlg);
+    if (!d || !msg || (msg->hwnd != dlg && !IsChild(dlg, msg->hwnd)))
+        return FALSE;
+    if (msg->message == WM_KEYDOWN || msg->message == WM_CHAR) {
+        LRESULT code = SendMessageA(msg->hwnd, WM_GETDLGCODE, msg->wParam, (LPARAM)msg);
+        int want_all = (code & DLGC_WANTALLKEYS) || (code & DLGC_WANTMESSAGE);
+        int shift = (GetKeyState(VK_SHIFT) & 0x80) != 0;
+        switch (msg->wParam) {
+        case VK_TAB:
+            if (want_all || (code & DLGC_WANTTAB))
+                break;
+            if (msg->message == WM_KEYDOWN) {
+                HWND n = GetNextDlgTabItem(dlg, GetFocus(), shift);
+                if (n) {
+                    SetFocus(n);
+                    if (SendMessageA(n, WM_GETDLGCODE, 0, 0) & DLGC_HASSETSEL)
+                        SendMessageA(n, EM_SETSEL, 0, -1);
+                }
+            }
+            return TRUE;
+        case VK_RETURN:
+            if (want_all)
+                break;
+            if (msg->message == WM_KEYDOWN) {
+                int id;
+                HWND b;
+                if (code & (DLGC_DEFPUSHBUTTON | DLGC_UNDEFPUSHBUTTON))
+                    b = msg->hwnd, id = GetDlgCtrlID(b);
+                else
+                    b = default_button(dlg, &id);
+                if (!b || IsWindowEnabled(b))
+                    SendMessageA(dlg, WM_COMMAND, MAKEWPARAM(id, BN_CLICKED), (LPARAM)b);
+            }
+            return TRUE;
+        case VK_ESCAPE:
+            if (want_all)
+                break;
+            if (msg->message == WM_KEYDOWN) {
+                HWND c = GetDlgItem(dlg, IDCANCEL);
+                SendMessageA(dlg, WM_COMMAND, MAKEWPARAM(IDCANCEL, BN_CLICKED), (LPARAM)c);
+            }
+            return TRUE;
+        case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN:
+            if (msg->message != WM_KEYDOWN || want_all || (code & DLGC_WANTARROWS))
+                break;
+            {
+                HWND n = GetNextDlgGroupItem(dlg, msg->hwnd, msg->wParam == VK_LEFT || msg->wParam == VK_UP);
+                if (n && n != msg->hwnd) {
+                    SetFocus(n);
+                    if (SendMessageA(n, WM_GETDLGCODE, 0, 0) & DLGC_RADIOBUTTON)
+                        SendMessageA(n, BM_CLICK, 0, 0);
+                }
+            }
+            return TRUE;
+        }
+    }
+    TranslateMessage(msg);
+    DispatchMessageA(msg);
+    return TRUE;
+}
+
+/* a modal loop for a dialog: the owner is disabled until EndDialog */
+static INT_PTR modal_loop(HWND dlg, HWND owner)
+{
+    int re_enable = owner && IsWindowEnabled(owner);
+    if (re_enable)
+        EnableWindow(owner, FALSE);
+    if (!IsWindowVisible(dlg))
+        ShowWindow(dlg, SW_SHOW);
+    MSG m;
+    while (W(dlg) && !GetWindowLongA(dlg, DWL_ENDED_)) {
+        if (!GetMessageA(&m, NULL, 0, 0)) {
+            PostQuitMessage((int)m.wParam);
+            break;
+        }
+        if (!IsDialogMessageA(dlg, &m)) {
+            TranslateMessage(&m);
+            DispatchMessageA(&m);
+        }
+    }
+    INT_PTR r = W(dlg) ? GetWindowLongA(dlg, DWL_RESULT_) : -1;
+    if (re_enable)
+        EnableWindow(owner, TRUE);
+    if (W(dlg))
+        DestroyWindow(dlg);
+    if (owner && IsWindow(owner))
+        SetActiveWindow(owner);
+    return r;
+}
+
+/* ------------------------------------------------------ dialog item helpers */
+
+EXPORT LRESULT WINAPI SendDlgItemMessageA(HWND h, int id, UINT m, WPARAM wp, LPARAM lp)
+{
+    HWND c = GetDlgItem(h, id);
+    return c ? SendMessageA(c, m, wp, lp) : 0;
+}
+EXPORT BOOL WINAPI SetDlgItemTextA(HWND h, int id, LPCSTR s) { HWND c = GetDlgItem(h, id); return c && SetWindowTextA(c, s); }
+EXPORT UINT WINAPI GetDlgItemTextA(HWND h, int id, LPSTR s, int n)
+{
+    HWND c = GetDlgItem(h, id);
+    if (!c) {
+        if (n > 0) s[0] = 0;
+        return 0;
+    }
+    return (UINT)GetWindowTextA(c, s, n);
+}
+EXPORT BOOL WINAPI SetDlgItemInt(HWND h, int id, UINT v, BOOL sign)
+{
+    char b[16];
+    snprintf_(b, sizeof b, sign ? "%d" : "%u", v);
+    return SetDlgItemTextA(h, id, b);
+}
+EXPORT UINT WINAPI GetDlgItemInt(HWND h, int id, BOOL *ok, BOOL sign)
+{
+    char b[32], *p = b;
+    GetDlgItemTextA(h, id, b, sizeof b);
+    while (*p == ' ') p++;
+    int neg = 0;
+    if (*p == '-' && sign) neg = 1, p++;
+    if (*p < '0' || *p > '9') {
+        if (ok) *ok = FALSE;
+        return 0;
+    }
+    UINT v = 0;
+    while (*p >= '0' && *p <= '9') v = v * 10 + (UINT)(*p++ - '0');
+    if (ok) *ok = TRUE;
+    return neg ? (UINT)-(int)v : v;
+}
+EXPORT BOOL WINAPI CheckDlgButton(HWND h, int id, UINT c) { SendDlgItemMessageA(h, id, BM_SETCHECK, c, 0); return TRUE; }
+EXPORT UINT WINAPI IsDlgButtonChecked(HWND h, int id) { return (UINT)SendDlgItemMessageA(h, id, BM_GETCHECK, 0, 0); }
+EXPORT BOOL WINAPI CheckRadioButton(HWND h, int first, int last, int id)
+{
+    for (int i = first; i <= last; i++)
+        SendDlgItemMessageA(h, i, BM_SETCHECK, i == id, 0);
+    return TRUE;
+}
+EXPORT LONG WINAPI GetDialogBaseUnits(void) { return MAKELONG(8, 16); }
+EXPORT BOOL WINAPI MapDialogRect(HWND h, RECT *r)
+{
+    r->left = r->left * 8 / 4; r->right = r->right * 8 / 4;
+    r->top = r->top * 16 / 8; r->bottom = r->bottom * 16 / 8;
+    return TRUE;
+}
+
+/* ------------------------------------------------------------- MessageBox */
+
+struct mbox { LPCSTR text; UINT type; int ids[3], n; };
+
+static INT_PTR CALLBACK mbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_COMMAND && HIWORD(wp) == BN_CLICKED) {
+        int id = LOWORD(wp);
+        struct mbox *b = (struct mbox *)GetWindowLongA(h, DWL_USER);
+        int ok = 0;
+        for (int i = 0; b && i < b->n; i++)
+            ok |= b->ids[i] == id;
+        if (id == IDCANCEL && !ok && b && b->n == 1 && b->ids[0] == IDOK)
+            id = IDOK, ok = 1;          /* Esc closes an OK-only box */
+        if (ok)
+            EndDialog(h, id);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static const char *btn_name(int id)
+{
+    switch (id) {
+    case IDOK: return "OK";
+    case IDCANCEL: return "Cancel";
+    case IDABORT: return "&Abort";
+    case IDRETRY: return "&Retry";
+    case IDIGNORE: return "&Ignore";
+    case IDYES: return "&Yes";
+    case IDNO: return "&No";
+    }
+    return "";
+}
+
+EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT type, WORD lang)
+{
+    wnd_init();
+    struct mbox b = { text ? text : "", type, { 0 }, 0 };
+    switch (type & MB_TYPEMASK) {
+    case MB_OKCANCEL: b.ids[0] = IDOK; b.ids[1] = IDCANCEL; b.n = 2; break;
+    case MB_ABORTRETRYIGNORE: b.ids[0] = IDABORT; b.ids[1] = IDRETRY; b.ids[2] = IDIGNORE; b.n = 3; break;
+    case MB_YESNOCANCEL: b.ids[0] = IDYES; b.ids[1] = IDNO; b.ids[2] = IDCANCEL; b.n = 3; break;
+    case MB_YESNO: b.ids[0] = IDYES; b.ids[1] = IDNO; b.n = 2; break;
+    case MB_RETRYCANCEL: b.ids[0] = IDRETRY; b.ids[1] = IDCANCEL; b.n = 2; break;
+    default: b.ids[0] = IDOK; b.n = 1; break;
+    }
+    int def = (int)((type & MB_DEFMASK) >> 8);
+    if (def >= b.n)
+        def = 0;
+    /* measure the text */
+    HDC dc = GetDC(NULL);
+    HFONT of = SelectObject(dc, GetStockObject(SYSTEM_FONT));
+    RECT tr;
+    rc_set(&tr, 0, 0, scr_w * 3 / 4, 0);
+    DrawTextA(dc, b.text, -1, &tr, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    SelectObject(dc, of);
+    ReleaseDC(NULL, dc);
+    int bw = 75, bh = 23, gap = 6;
+    int buttons_w = b.n * bw + (b.n - 1) * gap;
+    int cw = imax(tr.right - tr.left, buttons_w) + 2 * 12;
+    int ch = (tr.bottom - tr.top) + 12 + 12 + bh + 12;
+    RECT wr;
+    rc_set(&wr, 0, 0, cw, ch);
+    DWORD style = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_DLGFRAME;
+    AdjustWindowRectEx(&wr, style, FALSE, WS_EX_DLGMODALFRAME);
+    int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
+    if (!caption)
+        caption = "Error";
+    HWND dlg = CreateWindowExA(WS_EX_DLGMODALFRAME | ((type & MB_TOPMOST) ? WS_EX_TOPMOST : 0), "#32770", caption, style,
+                               (scr_w - ww) / 2, (scr_h - wh) / 2, ww, wh, owner, NULL, NULL, NULL);
+    if (!dlg)
+        return 0;
+    SetWindowLongA(dlg, DWL_DLGPROC, (LONG)mbox_proc);
+    SetWindowLongA(dlg, DWL_USER, (LONG)&b);
+    CreateWindowExA(0, "Static", b.text, WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX,
+                    12, 12, tr.right - tr.left, tr.bottom - tr.top, dlg, (HMENU)0xFFFF, NULL, NULL);
+    int x = (cw - buttons_w) / 2, y = ch - 12 - bh;
+    HWND defb = NULL;
+    for (int i = 0; i < b.n; i++) {
+        HWND c = CreateWindowExA(0, "Button", btn_name(b.ids[i]),
+                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | (i == 0 ? WS_GROUP : 0) | (i == def ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON),
+                                 x + i * (bw + gap), y, bw, bh, dlg, (HMENU)(u32)b.ids[i], NULL, NULL);
+        if (i == def)
+            defb = c;
+    }
+    SendMessageA(dlg, DM_SETDEFID, (WPARAM)b.ids[def], 0);
+    ShowWindow(dlg, SW_SHOW);
+    if (defb)
+        SetFocus(defb);
+    MessageBeep(type & MB_ICONMASK);
+    return (int)modal_loop(dlg, owner);
+}
+
+EXPORT int WINAPI MessageBoxA(HWND owner, LPCSTR text, LPCSTR caption, UINT type)
+{
+    return MessageBoxExA(owner, text, caption, type, 0);
+}
+
+EXPORT int WINAPI MessageBoxIndirectA(const MSGBOXPARAMSA *p)
+{
+    return MessageBoxExA(p->hwndOwner, p->lpszText, p->lpszCaption, p->dwStyle, (WORD)p->dwLanguageId);
+}
+
+/* --------------------------------------------------------------- the DLL */
+
+void ctl_register(void)
+{
+    register_builtin("Button", button_proc, CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW, 0, NULL);
+    register_builtin("Static", static_proc, CS_DBLCLKS, 0, NULL);
+    register_builtin("Edit", edit_proc, CS_DBLCLKS, 0, NULL);
+    register_builtin("ListBox", listbox_proc, CS_DBLCLKS, 0, NULL);
+    register_builtin("ScrollBar", scrollbar_proc, CS_DBLCLKS, 0, NULL);
+    register_builtin("#32770", DefDlgProcA, CS_DBLCLKS | CS_SAVEBITS, DLGWINDOWEXTRA, (HBRUSH)(COLOR_BTNFACE + 1));
+}
+
+EXPORT BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
+{
+    return TRUE;
+}

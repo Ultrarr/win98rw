@@ -1,0 +1,794 @@
+/* USER32.DLL for win98rw: the EDIT control, single-line and multi-line.
+ * Lines end at '\n' ("\r\n" is kept in the text, as Windows does); there
+ * is no word wrapping yet, long lines scroll sideways. The font is taken
+ * as fixed-pitch, which all our fonts are; tabs stop every 8 columns.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "user.h"
+
+struct edit {
+    char *buf;
+    int len, cap, limit;
+    int caret, anchor;              /* selection: between anchor and caret */
+    int top, left;                  /* first visible line, first visible column */
+    HFONT font;
+    int cw, lh;
+    int modified, focus;
+    char pass;
+};
+
+static struct edit *E(struct wnd *w) { return (struct edit *)w->ctl; }
+static int multi(struct wnd *w) { return (w->style & ES_MULTILINE) != 0; }
+static int sel_lo(struct edit *e) { return imin(e->caret, e->anchor); }
+static int sel_hi(struct edit *e) { return imax(e->caret, e->anchor); }
+
+/* ------------------------------------------------------------------ lines */
+
+static int line_start_at(struct edit *e, int pos)        /* start of the line holding pos */
+{
+    while (pos > 0 && e->buf[pos - 1] != '\n')
+        pos--;
+    return pos;
+}
+static int line_end_at(struct edit *e, int pos)          /* before its "\r\n" */
+{
+    while (pos < e->len && e->buf[pos] != '\n')
+        pos++;
+    if (pos > 0 && pos <= e->len && e->buf[pos - 1] == '\r' && (pos == e->len || e->buf[pos] == '\n'))
+        pos--;
+    return pos;
+}
+static int line_of(struct edit *e, int pos)
+{
+    int n = 0;
+    for (int i = 0; i < pos && i < e->len; i++)
+        n += e->buf[i] == '\n';
+    return n;
+}
+static int line_count(struct edit *e) { return line_of(e, e->len) + 1; }
+static int line_index(struct edit *e, int line)           /* -1 if there is no such line */
+{
+    if (line < 0)
+        return -1;
+    int i = 0;
+    for (int l = 0; l < line; l++) {
+        while (i < e->len && e->buf[i] != '\n') i++;
+        if (i >= e->len) return -1;
+        i++;
+    }
+    return i;
+}
+
+/* columns, with tabs expanded */
+static int col_of(struct edit *e, int pos)
+{
+    int c = 0;
+    for (int i = line_start_at(e, pos); i < pos; i++)
+        c = e->buf[i] == '\t' ? (c / 8 + 1) * 8 : c + 1;
+    return c;
+}
+static int pos_of_col(struct edit *e, int start, int col)
+{
+    int end = line_end_at(e, start), c = 0, i = start;
+    for (; i < end; i++) {
+        int n = e->buf[i] == '\t' ? (c / 8 + 1) * 8 : c + 1;
+        if (n > col)
+            break;
+        c = n;
+    }
+    return i;
+}
+
+/* ---------------------------------------------------------------- display */
+
+static void metrics(struct wnd *w)
+{
+    struct edit *e = E(w);
+    HDC dc = GetDC(w->h);
+    HFONT of = SelectObject(dc, ctl_font(e->font));
+    TEXTMETRICA tm;
+    GetTextMetricsA(dc, &tm);
+    SelectObject(dc, of);
+    ReleaseDC(w->h, dc);
+    e->cw = imax(tm.tmAveCharWidth, 1);
+    e->lh = imax(tm.tmHeight, 1);
+}
+
+static void text_rect(struct wnd *w, RECT *r)
+{
+    GetClientRect(w->h, r);
+    r->left += 1;
+    if (!multi(w)) {
+        struct edit *e = E(w);
+        int h = r->bottom - r->top;
+        if (h > e->lh)
+            r->top += (h - e->lh) / 2;
+        r->bottom = r->top + e->lh;
+    }
+}
+
+static int visible_lines(struct wnd *w)
+{
+    RECT r;
+    text_rect(w, &r);
+    return imax((r.bottom - r.top) / E(w)->lh, 1);
+}
+static int visible_cols(struct wnd *w)
+{
+    RECT r;
+    text_rect(w, &r);
+    return imax((r.right - r.left) / E(w)->cw, 1);
+}
+
+static void update_bars(struct wnd *w)
+{
+    struct edit *e = E(w);
+    if (w->style & WS_VSCROLL) {
+        SCROLLINFO si = { sizeof si, SIF_RANGE | SIF_PAGE | SIF_POS, 0, line_count(e) - 1, (UINT)visible_lines(w), e->top, 0 };
+        SetScrollInfo(w->h, SB_VERT, &si, TRUE);
+    }
+    if (w->style & WS_HSCROLL) {
+        SCROLLINFO si = { sizeof si, SIF_RANGE | SIF_PAGE | SIF_POS, 0, 1023, (UINT)visible_cols(w), e->left, 0 };
+        SetScrollInfo(w->h, SB_HORZ, &si, TRUE);
+    }
+}
+
+static void place_caret(struct wnd *w)
+{
+    struct edit *e = E(w);
+    if (!e->focus)
+        return;
+    RECT r;
+    text_rect(w, &r);
+    int line = multi(w) ? line_of(e, e->caret) : 0;
+    SetCaretPos(r.left + (col_of(e, e->caret) - e->left) * e->cw, r.top + (line - e->top) * e->lh);
+}
+
+/* scroll so the caret is visible; 1 if anything moved */
+static int show_caret_pos(struct wnd *w)
+{
+    struct edit *e = E(w);
+    int ot = e->top, ol = e->left;
+    int col = col_of(e, e->caret), vc = visible_cols(w);
+    if (col < e->left)
+        e->left = imax(col - (multi(w) ? 0 : vc / 4), 0);
+    else if (col >= e->left + vc)
+        e->left = col - vc + 1 + (multi(w) ? 0 : vc / 4);
+    if (multi(w)) {
+        int line = line_of(e, e->caret), vl = visible_lines(w);
+        if (line < e->top) e->top = line;
+        else if (line >= e->top + vl) e->top = line - vl + 1;
+    } else
+        e->top = 0;
+    return ot != e->top || ol != e->left;
+}
+
+static void refresh(struct wnd *w)
+{
+    show_caret_pos(w);
+    InvalidateRect(w->h, NULL, FALSE);
+    update_bars(w);
+    place_caret(w);
+}
+
+static void paint_run(HDC dc, struct edit *e, int x, int y, const char *s, int n, int col0)
+{
+    /* draws n characters starting at column col0, expanding tabs */
+    char tmp[256];
+    int k = 0, col = col0;
+    for (int i = 0; i < n; i++) {
+        if (s[i] == '\t') {
+            int to = (col / 8 + 1) * 8;
+            while (col < to && k < (int)sizeof tmp) tmp[k++] = ' ', col++;
+        } else if (k < (int)sizeof tmp) {
+            tmp[k++] = e->pass ? e->pass : s[i];
+            col++;
+        }
+        if (k == (int)sizeof tmp) {
+            TextOutA(dc, x, y, tmp, k);
+            x += k * e->cw;
+            k = 0;
+        }
+    }
+    if (k)
+        TextOutA(dc, x, y, tmp, k);
+}
+
+static void edit_paint(struct wnd *w, HDC dc)
+{
+    struct edit *e = E(w);
+    RECT cr, tr;
+    GetClientRect(w->h, &cr);
+    HFONT of = SelectObject(dc, ctl_font(e->font));
+    int ro = (w->style & (ES_READONLY | WS_DISABLED)) != 0;
+    HWND p = w->parent && w->parent != desktop ? w->parent->h : w->h;
+    UINT cm = ro ? WM_CTLCOLORSTATIC : WM_CTLCOLOREDIT;
+    HBRUSH bg = (HBRUSH)SendMessageA(p, cm, (WPARAM)dc, (LPARAM)w->h);
+    if (!bg)
+        bg = (HBRUSH)DefWindowProcA(w->h, cm, (WPARAM)dc, (LPARAM)w->h);
+    if (w->style & WS_DISABLED)
+        SetTextColor(dc, syscolor(COLOR_GRAYTEXT));
+    COLORREF fg = GetTextColor(dc), bk = GetBkColor(dc);
+    FillRect(dc, &cr, bg);
+    text_rect(w, &tr);
+    IntersectClipRect(dc, tr.left, cr.top, tr.right, cr.bottom);
+    SetBkMode(dc, OPAQUE);
+    int lo = sel_lo(e), hi = sel_hi(e);
+    int show_sel = lo != hi && (e->focus || (w->style & ES_NOHIDESEL));
+    int nl = multi(w) ? visible_lines(w) + 1 : 1;
+    int start = multi(w) ? line_index(e, e->top) : 0;
+    for (int l = 0; l < nl && start >= 0; l++) {
+        int end = line_end_at(e, start);
+        int y = tr.top + l * e->lh;
+        int x0 = tr.left - e->left * e->cw;
+        /* three runs: before, inside and after the selection */
+        int cuts[4] = { start, imax(imin(lo, end), start), imax(imin(hi, end), start), end };
+        for (int k = 0; k < 3; k++) {
+            int a = cuts[k], b = cuts[k + 1];
+            if (b <= a)
+                continue;
+            int sel = k == 1 && show_sel;
+            SetTextColor(dc, sel ? syscolor(COLOR_HIGHLIGHTTEXT) : fg);
+            SetBkColor(dc, sel ? syscolor(COLOR_HIGHLIGHT) : bk);
+            int col = col_of(e, a);
+            paint_run(dc, e, x0 + col * e->cw, y, e->buf + a, b - a, col);
+        }
+        if (end >= e->len)
+            break;
+        start = end;
+        while (start < e->len && e->buf[start] != '\n') start++;
+        start++;
+    }
+    SelectObject(dc, of);
+}
+
+/* ---------------------------------------------------------------- editing */
+
+static void changed(struct wnd *w)
+{
+    struct edit *e = E(w);
+    e->modified = 1;
+    HWND h = w->h;
+    notify_parent(w, EN_UPDATE);
+    if (W(h))
+        notify_parent(w, EN_CHANGE);
+}
+
+static int grow(struct edit *e, int need)
+{
+    if (need + 1 <= e->cap)
+        return 1;
+    int cap = imax(need + 1, e->cap * 2);
+    char *n = mem_alloc((unsigned)cap);
+    if (!n)
+        return 0;
+    if (e->buf)
+        memcpy(n, e->buf, (unsigned)e->len + 1);
+    mem_free(e->buf);
+    e->buf = n;
+    e->cap = cap;
+    return 1;
+}
+
+static void cut_range(struct edit *e, int a, int b)
+{
+    if (b <= a)
+        return;
+    memmove(e->buf + a, e->buf + b, (unsigned)(e->len - b + 1));
+    e->len -= b - a;
+}
+
+/* replace the selection with s; returns 0 when the limit stops it */
+static int replace_sel(struct wnd *w, const char *s, int n, int notify)
+{
+    struct edit *e = E(w);
+    if (n < 0)
+        n = (int)strlen(s);
+    if (!multi(w))
+        for (int i = 0; i < n; i++)
+            if (s[i] == '\r' || s[i] == '\n') { n = i; break; }
+    int lo = sel_lo(e), hi = sel_hi(e);
+    int room = e->limit - (e->len - (hi - lo));
+    int full = n > room;
+    if (full)
+        n = imax(room, 0);
+    if (!n && lo == hi) {
+        if (full && notify)
+            notify_parent(w, EN_MAXTEXT);
+        return 0;
+    }
+    if (!grow(e, e->len - (hi - lo) + n))
+        return 0;
+    cut_range(e, lo, hi);
+    memmove(e->buf + lo + n, e->buf + lo, (unsigned)(e->len - lo + 1));
+    memcpy(e->buf + lo, s, (unsigned)n);
+    if (w->style & (ES_UPPERCASE | ES_LOWERCASE))
+        for (int i = lo; i < lo + n; i++) {
+            char c = e->buf[i];
+            if ((w->style & ES_UPPERCASE) && c >= 'a' && c <= 'z') e->buf[i] = (char)(c - 32);
+            if ((w->style & ES_LOWERCASE) && c >= 'A' && c <= 'Z') e->buf[i] = (char)(c + 32);
+        }
+    e->len += n;
+    e->caret = e->anchor = lo + n;
+    refresh(w);
+    if (notify)
+        changed(w);
+    if (full && notify && W(w->h))
+        notify_parent(w, EN_MAXTEXT);
+    return 1;
+}
+
+static void set_text(struct wnd *w, const char *s)
+{
+    struct edit *e = E(w);
+    e->len = 0;
+    if (e->buf) e->buf[0] = 0;
+    e->caret = e->anchor = 0;
+    e->top = e->left = 0;
+    if (s && *s)
+        replace_sel(w, s, -1, 0);
+    e->caret = e->anchor = 0;
+    e->modified = 0;
+    refresh(w);
+}
+
+static void copy_sel(struct wnd *w)
+{
+    struct edit *e = E(w);
+    int lo = sel_lo(e), hi = sel_hi(e);
+    if (lo == hi || e->pass)
+        return;
+    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (SIZE_T)(hi - lo + 1));
+    if (!g)
+        return;
+    char *p = GlobalLock(g);
+    memcpy(p, e->buf + lo, (unsigned)(hi - lo));
+    p[hi - lo] = 0;
+    GlobalUnlock(g);
+    if (OpenClipboard(w->h)) {
+        EmptyClipboard();
+        SetClipboardData(CF_TEXT, g);
+        CloseClipboard();
+    } else
+        GlobalFree(g);
+}
+
+static void paste(struct wnd *w)
+{
+    if (w->style & ES_READONLY)
+        return;
+    if (!OpenClipboard(w->h))
+        return;
+    HGLOBAL g = GetClipboardData(CF_TEXT);
+    const char *p = g ? GlobalLock(g) : NULL;
+    if (p) {
+        replace_sel(w, p, -1, 1);
+        GlobalUnlock(g);
+    }
+    CloseClipboard();
+}
+
+static void clear_sel(struct wnd *w)
+{
+    struct edit *e = E(w);
+    if (sel_lo(e) != sel_hi(e) && !(w->style & ES_READONLY))
+        replace_sel(w, "", 0, 1);
+}
+
+static void move_to(struct wnd *w, int pos, int extend)
+{
+    struct edit *e = E(w);
+    int olo = sel_lo(e), ohi = sel_hi(e);
+    e->caret = imax(imin(pos, e->len), 0);
+    /* never leave the caret between '\r' and '\n' */
+    if (e->caret > 0 && e->caret < e->len && e->buf[e->caret - 1] == '\r' && e->buf[e->caret] == '\n')
+        e->caret += pos < olo ? -1 : 1;
+    if (!extend)
+        e->anchor = e->caret;
+    if (show_caret_pos(w) || olo != ohi || sel_lo(e) != sel_hi(e)) {
+        InvalidateRect(w->h, NULL, FALSE);
+        update_bars(w);
+    }
+    place_caret(w);
+}
+
+static int is_word(char c) { return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || (u8)c >= 0xC0; }
+
+static int word_left(struct edit *e, int p)
+{
+    while (p > 0 && !is_word(e->buf[p - 1])) p--;
+    while (p > 0 && is_word(e->buf[p - 1])) p--;
+    return p;
+}
+static int word_right(struct edit *e, int p)
+{
+    while (p < e->len && is_word(e->buf[p])) p++;
+    while (p < e->len && !is_word(e->buf[p]) && e->buf[p] != '\r' && e->buf[p] != '\n') p++;
+    return p;
+}
+
+static int line_move(struct wnd *w, int pos, int lines)
+{
+    struct edit *e = E(w);
+    int col = col_of(e, pos);
+    int target = imax(imin(line_of(e, pos) + lines, line_count(e) - 1), 0);
+    return pos_of_col(e, line_index(e, target), col);
+}
+
+static void key_down(struct wnd *w, int vk)
+{
+    struct edit *e = E(w);
+    int shift = (GetKeyState(VK_SHIFT) & 0x80) != 0, ctrl = (GetKeyState(VK_CONTROL) & 0x80) != 0;
+    int p = e->caret;
+    switch (vk) {
+    case VK_LEFT:
+        if (!shift && sel_lo(e) != sel_hi(e) && !ctrl) { move_to(w, sel_lo(e), 0); return; }
+        p = ctrl ? word_left(e, p) : p - 1;
+        if (p > 0 && e->buf[p] == '\n' && e->buf[p - 1] == '\r') p--;
+        move_to(w, p, shift);
+        return;
+    case VK_RIGHT:
+        if (!shift && sel_lo(e) != sel_hi(e) && !ctrl) { move_to(w, sel_hi(e), 0); return; }
+        if (ctrl) p = word_right(e, p);
+        else if (p < e->len && e->buf[p] == '\r' && p + 1 < e->len && e->buf[p + 1] == '\n') p += 2;
+        else p++;
+        move_to(w, p, shift);
+        return;
+    case VK_UP: case VK_DOWN:
+        if (!multi(w))
+            return;
+        move_to(w, line_move(w, p, vk == VK_UP ? -1 : 1), shift);
+        return;
+    case VK_PRIOR: case VK_NEXT:
+        if (!multi(w))
+            return;
+        {
+            int n = imax(visible_lines(w) - 1, 1) * (vk == VK_PRIOR ? -1 : 1);
+            e->top = imax(imin(e->top + n, line_count(e) - 1), 0);
+            move_to(w, line_move(w, p, n), shift);
+            InvalidateRect(w->h, NULL, FALSE);
+            update_bars(w);
+        }
+        return;
+    case VK_HOME:
+        move_to(w, ctrl ? 0 : line_start_at(e, p), shift);
+        return;
+    case VK_END:
+        move_to(w, ctrl ? e->len : line_end_at(e, p), shift);
+        return;
+    case VK_DELETE:
+        if (w->style & ES_READONLY)
+            return;
+        if (shift) {
+            copy_sel(w);
+            clear_sel(w);
+            return;
+        }
+        if (sel_lo(e) == sel_hi(e)) {
+            int q = p < e->len && e->buf[p] == '\r' && p + 1 < e->len && e->buf[p + 1] == '\n' ? p + 2 : p + 1;
+            if (p >= e->len)
+                return;
+            e->anchor = imin(q, e->len);
+        }
+        clear_sel(w);
+        return;
+    case VK_INSERT:
+        if (ctrl) copy_sel(w);
+        else if (shift) paste(w);
+        return;
+    }
+}
+
+static void key_char(struct wnd *w, int c)
+{
+    struct edit *e = E(w);
+    if (c == 3) { copy_sel(w); return; }                        /* Ctrl+C */
+    if (c == 1) { e->anchor = 0; move_to(w, e->len, 1); return; }   /* Ctrl+A */
+    if (w->style & ES_READONLY)
+        return;
+    switch (c) {
+    case 24: copy_sel(w); clear_sel(w); return;                  /* Ctrl+X */
+    case 22: paste(w); return;                                   /* Ctrl+V */
+    case 8:
+        if (sel_lo(e) == sel_hi(e)) {
+            int p = e->caret;
+            if (!p)
+                return;
+            e->anchor = p > 1 && e->buf[p - 1] == '\n' && e->buf[p - 2] == '\r' ? p - 2 : p - 1;
+        }
+        clear_sel(w);
+        return;
+    case '\r':
+        if (multi(w))
+            replace_sel(w, "\r\n", 2, 1);
+        return;
+    case '\t':
+        if (multi(w))
+            replace_sel(w, "\t", 1, 1);
+        return;
+    }
+    if ((u8)c < 32)
+        return;
+    if ((w->style & ES_NUMBER) && (c < '0' || c > '9')) {
+        MessageBeep(0);
+        return;
+    }
+    char s = (char)c;
+    replace_sel(w, &s, 1, 1);
+}
+
+static int pos_at(struct wnd *w, int x, int y)
+{
+    struct edit *e = E(w);
+    RECT r;
+    text_rect(w, &r);
+    int line = multi(w) ? e->top + (y < r.top ? -1 : (y - r.top) / e->lh) : 0;
+    line = imax(imin(line, line_count(e) - 1), 0);
+    int col = e->left + (x - r.left + (x >= r.left ? e->cw / 2 : 0)) / e->cw;
+    int start = line_index(e, line);
+    return pos_of_col(e, start, imax(col, 0));
+}
+
+static void scroll(struct wnd *w, int bar, int code, int pos)
+{
+    struct edit *e = E(w);
+    if (bar == SB_VERT) {
+        int vl = visible_lines(w), t = e->top;
+        switch (code) {
+        case SB_LINEUP: t--; break;
+        case SB_LINEDOWN: t++; break;
+        case SB_PAGEUP: t -= vl; break;
+        case SB_PAGEDOWN: t += vl; break;
+        case SB_THUMBTRACK: case SB_THUMBPOSITION: t = pos; break;
+        case SB_TOP: t = 0; break;
+        case SB_BOTTOM: t = line_count(e); break;
+        default: return;
+        }
+        t = imax(imin(t, line_count(e) - vl), 0);
+        if (t == e->top)
+            return;
+        e->top = t;
+    } else {
+        int vc = visible_cols(w), l = e->left;
+        switch (code) {
+        case SB_LINEUP: l--; break;
+        case SB_LINEDOWN: l++; break;
+        case SB_PAGEUP: l -= vc; break;
+        case SB_PAGEDOWN: l += vc; break;
+        case SB_THUMBTRACK: case SB_THUMBPOSITION: l = pos; break;
+        default: return;
+        }
+        l = imax(imin(l, 1023), 0);
+        if (l == e->left)
+            return;
+        e->left = l;
+    }
+    InvalidateRect(w->h, NULL, FALSE);
+    update_bars(w);
+    place_caret(w);
+}
+
+LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return 0;
+    struct edit *e = E(w);
+    switch (m) {
+    case WM_NCCREATE: {
+        e = mem_alloc(sizeof *e);
+        w->ctl = e;
+        e->limit = multi(w) ? 0x7FFFFFFE : 30000;
+        e->pass = (w->style & ES_PASSWORD) ? '*' : 0;
+        grow(e, 64);
+        metrics(w);
+        const CREATESTRUCTA *cs = (const CREATESTRUCTA *)lp;
+        if (cs && cs->lpszName && !IS_INTRESOURCE(cs->lpszName))
+            set_text(w, cs->lpszName);
+        return TRUE;
+    }
+    case WM_NCDESTROY:
+        if (e) {
+            mem_free(e->buf);
+            mem_free(e);
+        }
+        w->ctl = NULL;
+        return 0;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        edit_paint(w, dc);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_SIZE:
+        show_caret_pos(w);
+        update_bars(w);
+        InvalidateRect(h, NULL, FALSE);
+        place_caret(w);
+        return 0;
+    case WM_SETFOCUS:
+        e->focus = 1;
+        CreateCaret(h, NULL, 1, e->lh);
+        place_caret(w);
+        ShowCaret(h);
+        if (sel_lo(e) != sel_hi(e))
+            InvalidateRect(h, NULL, FALSE);
+        notify_parent(w, EN_SETFOCUS);
+        return 0;
+    case WM_KILLFOCUS:
+        e->focus = 0;
+        DestroyCaret();
+        if (sel_lo(e) != sel_hi(e) && !(w->style & ES_NOHIDESEL))
+            InvalidateRect(h, NULL, FALSE);
+        notify_parent(w, EN_KILLFOCUS);
+        return 0;
+    case WM_GETDLGCODE: {
+        LRESULT r = DLGC_WANTCHARS | DLGC_HASSETSEL | DLGC_WANTARROWS;
+        const MSG *msg = (const MSG *)lp;
+        if (multi(w) && msg && (msg->message == WM_KEYDOWN || msg->message == WM_CHAR) && msg->wParam == VK_RETURN &&
+            (w->style & ES_WANTRETURN))
+            r |= DLGC_WANTMESSAGE;
+        return r;
+    }
+    case WM_KEYDOWN:
+        key_down(w, (int)wp);
+        return 0;
+    case WM_CHAR:
+        key_char(w, (int)(u8)wp);
+        return 0;
+    case WM_LBUTTONDOWN: {
+        if (!e->focus)
+            SetFocus(h);
+        int p = pos_at(w, (short)LOWORD(lp), (short)HIWORD(lp));
+        move_to(w, p, (wp & MK_SHIFT) != 0);
+        SetCapture(h);
+        return 0;
+    }
+    case WM_LBUTTONDBLCLK: {
+        int p = pos_at(w, (short)LOWORD(lp), (short)HIWORD(lp));
+        int a = p, b = p;
+        while (a > 0 && is_word(e->buf[a - 1])) a--;
+        while (b < e->len && is_word(e->buf[b])) b++;
+        e->anchor = a;
+        move_to(w, b, 1);
+        return 0;
+    }
+    case WM_MOUSEMOVE:
+        if (GetCapture() == h)
+            move_to(w, pos_at(w, (short)LOWORD(lp), (short)HIWORD(lp)), 1);
+        return 0;
+    case WM_LBUTTONUP:
+        if (GetCapture() == h)
+            ReleaseCapture();
+        return 0;
+    case WM_VSCROLL: case WM_HSCROLL:
+        scroll(w, m == WM_VSCROLL ? SB_VERT : SB_HORZ, LOWORD(wp), (short)HIWORD(wp));
+        return 0;
+    case WM_SETTEXT:
+        set_text(w, (const char *)lp);
+        return TRUE;
+    case WM_GETTEXT: {
+        if (!wp || !lp)
+            return 0;
+        int n = imin(e->len, (int)wp - 1);
+        memcpy((char *)lp, e->buf, (unsigned)n);
+        ((char *)lp)[n] = 0;
+        return n;
+    }
+    case WM_GETTEXTLENGTH:
+        return e->len;
+    case WM_SETFONT:
+        e->font = (HFONT)wp;
+        metrics(w);
+        if (e->focus) {
+            CreateCaret(h, NULL, 1, e->lh);
+            ShowCaret(h);
+        }
+        if (lp)
+            refresh(w);
+        return 0;
+    case WM_GETFONT:
+        return (LRESULT)e->font;
+    case WM_ENABLE:
+        InvalidateRect(h, NULL, FALSE);
+        return 0;
+    case WM_CUT: copy_sel(w); clear_sel(w); return 0;
+    case WM_COPY: copy_sel(w); return 0;
+    case WM_PASTE: paste(w); return 0;
+    case WM_CLEAR: clear_sel(w); return 0;
+    case EM_GETSEL:
+        if (wp) *(DWORD *)wp = (DWORD)sel_lo(e);
+        if (lp) *(DWORD *)lp = (DWORD)sel_hi(e);
+        return MAKELONG(sel_lo(e), sel_hi(e));
+    case EM_SETSEL: {
+        int a = (int)wp, b = (int)lp;
+        if (a < 0) { a = b = e->caret; }
+        if (b < 0 || b > e->len) b = e->len;
+        if (a > e->len) a = e->len;
+        e->anchor = a;
+        move_to(w, b, 1);
+        InvalidateRect(h, NULL, FALSE);
+        return 0;
+    }
+    case EM_REPLACESEL:
+        replace_sel(w, lp ? (const char *)lp : "", -1, 1);
+        return 0;
+    case EM_GETLINECOUNT:
+        return multi(w) ? line_count(e) : 1;
+    case EM_LINEINDEX:
+        if ((int)wp < 0) return line_start_at(e, e->caret);
+        return multi(w) ? line_index(e, (int)wp) : (wp ? -1 : 0);
+    case EM_LINELENGTH: {
+        int p = (int)wp < 0 ? e->caret : imin((int)wp, e->len);
+        int s = line_start_at(e, p);
+        return line_end_at(e, s) - s;
+    }
+    case EM_LINEFROMCHAR:
+        return line_of(e, (int)wp < 0 ? e->caret : (int)wp);
+    case EM_GETLINE: {
+        int s = multi(w) ? line_index(e, (int)wp) : 0;
+        if (s < 0 || !lp) return 0;
+        int n = imin(line_end_at(e, s) - s, *(WORD *)lp);
+        memcpy((char *)lp, e->buf + s, (unsigned)n);
+        return n;
+    }
+    case EM_LIMITTEXT:
+        e->limit = wp ? (int)wp : (multi(w) ? 0x7FFFFFFE : 0x7FFFFFFE);
+        return 0;
+    case EM_GETLIMITTEXT:
+        return e->limit;
+    case EM_GETMODIFY:
+        return e->modified;
+    case EM_SETMODIFY:
+        e->modified = wp != 0;
+        return 0;
+    case EM_SETREADONLY:
+        if (wp) w->style |= ES_READONLY;
+        else w->style &= ~ES_READONLY;
+        InvalidateRect(h, NULL, FALSE);
+        return TRUE;
+    case EM_SCROLLCARET:
+        refresh(w);
+        return TRUE;
+    case EM_GETFIRSTVISIBLELINE:
+        return multi(w) ? e->top : e->left;
+    case EM_LINESCROLL:
+        if (!multi(w)) return FALSE;
+        e->left = imax(e->left + (int)wp, 0);
+        e->top = imax(imin(e->top + (int)lp, line_count(e) - 1), 0);
+        InvalidateRect(h, NULL, FALSE);
+        update_bars(w);
+        place_caret(w);
+        return TRUE;
+    case EM_SETPASSWORDCHAR:
+        e->pass = (char)wp;
+        InvalidateRect(h, NULL, FALSE);
+        return 0;
+    case EM_GETPASSWORDCHAR:
+        return (u8)e->pass;
+    case EM_GETRECT: {
+        text_rect(w, (RECT *)lp);
+        return 0;
+    }
+    case EM_CANUNDO: case EM_UNDO:
+        return 0;
+    case EM_EMPTYUNDOBUFFER: case EM_SETMARGINS: case EM_SETRECT: case EM_SETRECTNP: case EM_FMTLINES:
+        return 0;
+    case EM_GETMARGINS:
+        return MAKELONG(1, 1);
+    case EM_POSFROMCHAR: {
+        RECT r;
+        text_rect(w, &r);
+        int p = imin((int)wp, e->len);
+        int line = multi(w) ? line_of(e, p) : 0;
+        return MAKELONG(r.left + (col_of(e, p) - e->left) * e->cw, r.top + (line - e->top) * e->lh);
+    }
+    case EM_CHARFROMPOS: {
+        int p = pos_at(w, (short)LOWORD(lp), (short)HIWORD(lp));
+        return MAKELONG(p, line_of(e, p));
+    }
+    }
+    return DefWindowProcA(h, m, wp, lp);
+}

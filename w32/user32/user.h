@@ -1,0 +1,108 @@
+/* USER32.DLL for win98rw: internal declarations.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef USER_H
+#define USER_H
+#define _USER32_
+#include "../lib/mini.h"
+
+/* window classes */
+struct cls {
+    struct cls *next;
+    ATOM atom;
+    char name[64];
+    WNDCLASSEXA wc;
+    char menu[64];
+    int builtin;
+};
+struct cls *cls_find(LPCSTR name);      /* name or MAKEINTATOM */
+
+/* windows */
+#define MAX_WND 1024
+struct prop { ATOM a; HANDLE v; };
+struct wnd {
+    HWND h;
+    struct cls *cls;
+    DWORD style, exstyle;
+    RECT wr, cr;                    /* window and client rectangles, screen coordinates */
+    RECT normal;                    /* restore position (maximized), parent client coordinates */
+    struct wnd *parent, *owner, *child, *next;      /* child: topmost first */
+    char text[256];
+    WNDPROC proc;
+    HINSTANCE inst;
+    HMENU menu;                     /* or the control ID of a child */
+    LONG user;
+    u8 *extra;
+    int nextra;
+    RECT upd;                       /* invalid part, client coordinates */
+    int upd_erase, need_nc, painting, destroying, created;
+    HDC owndc;
+    struct prop props[8];
+    void *ctl;                      /* built-in control data */
+    int iconic;
+    int shell;                      /* announced to the shell hook (taskbar) */
+    SCROLLINFO sbi[2];              /* SB_HORZ, SB_VERT (a SCROLLBAR control uses [0]) */
+};
+#define SHELL_TOP(w) ((w)->parent == desktop && !(w)->owner && !((w)->exstyle & WS_EX_TOOLWINDOW))
+extern struct wnd *desktop;
+struct wnd *W(HWND h);              /* NULL if not a window */
+#define ISVIS(w) ((w)->style & WS_VISIBLE)
+int visible_chain(struct wnd *w);
+void vis_region(struct wnd *w, int client, struct rl *out);
+void expose(const RECT *r);         /* screen area to repaint everywhere */
+void invalidate(struct wnd *w, const RECT *client_rect, int erase, int children);
+struct wnd *paint_pending(struct wnd *from);
+void nc_metrics(struct wnd *w, RECT *client);   /* from wr */
+void nc_paint(struct wnd *w);
+int hit_test(struct wnd *w, int x, int y);
+void activate(struct wnd *w, int mouse);
+void wnd_init(void);
+LRESULT wsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp);
+ATOM register_builtin(const char *name, WNDPROC p, UINT style, int extra, HBRUSH bg);
+struct wnd *window_at(int x, int y);
+extern struct wnd *active_w, *focus_w, *capture_w;
+
+/* GDI32's private calls (gdi32: GetProcAddress) */
+extern HDC (WINAPI *gdi_screen_dc)(HWND);
+extern void (WINAPI *gdi_set_vis)(HDC, int, int, const RECT *, int);
+extern void (WINAPI *gdi_reset_dc)(HDC);
+extern HWND (WINAPI *gdi_dc_window)(HDC);
+extern void (WINAPI *gdi_cursor)(int, int, int);
+extern void (WINAPI *gdi_screen_size)(int *, int *);
+extern int (WINAPI *gdi_rgn_rects)(HRGN, RECT *, int);
+extern int scr_w, scr_h;
+void gdi_link(void);
+HDC dc_for(struct wnd *w, int client, const RECT *clip);   /* clip: screen coordinates or NULL */
+
+/* messages and input (msg.c) */
+void post(HWND h, UINT m, WPARAM wp, LPARAM lp);
+void input_poll(void);
+extern int mouse_x, mouse_y, mouse_ok, cursor_count;
+void track_drag(struct wnd *w, int hit, int x0, int y0);
+void kill_timers(HWND h);
+void shell_notify(int code, HWND h);
+void process_paints(void);
+int mouse_hold(int *x, int *y);
+void mouse_release(void);
+
+/* drawing helpers (draw.c) */
+COLORREF syscolor(int i);
+HBRUSH sysbrush(int i);
+void draw_edge(HDC dc, RECT *r, UINT edge, UINT flags);
+void draw_button_face(HDC dc, const RECT *r, int pressed, int focus);
+
+/* scroll bars (scroll.c) */
+void sb_paint(struct wnd *w, int bar);
+void sb_track(struct wnd *w, int bar, int x, int y);    /* screen coordinates */
+LRESULT WINAPI scrollbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
+
+/* caret (ctl.c) */
+void caret_hide_for_paint(struct wnd *w);
+void caret_show_after_paint(struct wnd *w);
+
+/* built-in controls (ctl.c, edit.c, list.c) */
+void ctl_register(void);
+LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
+LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
+void notify_parent(struct wnd *w, int code);   /* WM_COMMAND to the parent */
+HFONT ctl_font(HFONT f);                        /* f or the system font */
+#endif
