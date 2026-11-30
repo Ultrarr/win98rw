@@ -64,6 +64,7 @@ testing in 86Box and on real hardware.
 | `w32/` | Win32 layer: `W32RUN.COM`, our `KERNEL32.DLL`, `MSVCRT.DLL`, `GDI32.DLL`, `USER32.DLL` and `ADVAPI32.DLL` (MinGW), `REGEDIT.EXE` |
 | `tools/mkreg/` | Windows 98 registry files (SYSTEM.DAT, USER.DAT) from .REG text and back (host) |
 | `apps/fm/` | `FM.EXE`, the two-panel file manager used instead of Explorer |
+| `apps/dosprmpt/` | `DOSPRMPT.EXE`/`.DLL`, the MS-DOS Prompt: a DOS VM in a window, Alt+Enter full screen |
 | `tools/newvm/` | `NEWVM.COM`: start a command or shell in a new DOS VM |
 | `tools/mkvxd.py` | Turns a linked ELF file into an LE VxD (for our own VxDs) |
 | `shell/` | Desktop shell `SHELL.EXE`: desktop, taskbar, Start menu (`SHELL.INI`) |

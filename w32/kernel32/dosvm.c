@@ -66,6 +66,14 @@ EXPORT BOOL WINAPI W98RW_DosVmFullScreen(DWORD vm, BOOL full)
     return !d9(0xD908, vm, full ? 1 : 0, 0, 0, NULL, NULL, NULL, NULL);
 }
 
+/* Ask the display owner (USER32) to put a DOS window's VM full screen,
+ * as Alt+Enter does: it sees event 2, sets text mode 3 and calls
+ * W98RW_DosVmFullScreen. The VM waits until then. */
+EXPORT BOOL WINAPI W98RW_DosVmRequestFullScreen(DWORD vm)
+{
+    return !d9(0xD908, vm, 2, 0, 0, NULL, NULL, NULL, NULL);
+}
+
 /* A new DOS VM running a program (NULL: COMSPEC, the command shell) with
  * an argument line. It starts in the background; for the display owner it
  * is a DOS window. Returns its VM id, 0 on failure. The VM is a copy of
