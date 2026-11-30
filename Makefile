@@ -21,7 +21,7 @@ CFLAGS := -m32 -march=i486 -mtune=pentium -O2 -std=gnu11 -Wall -Wextra -Werror \
 KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vpicd.o configmg.o config.o regapi.o vxdcall.o console.o lib.o) \
 	$(B)/kernel/reg.o $(B)/kernel/creg.o $(B)/kernel/ini.o
 
-all: images $(B)/W32PROBE.EXE $(B)/FM.EXE $(B)/CONTROL.EXE
+all: images $(B)/W32PROBE.EXE $(B)/FM.EXE $(B)/CONTROL.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL
 
 $(B)/W98RW.COM: loader/w98rw.asm
 	@mkdir -p $(B)
@@ -227,6 +227,25 @@ $(B)/GUITEST.EXE: tests/guitest.c $(B)/guitest.res.o
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $^ -luser32 -lgdi32 -lkernel32
+
+# MS-DOS Prompt: a DOS VM in a window (KERNEL32's W98RW_DosVm* functions)
+$(B)/DOSPRMPT.EXE: apps/dosprmpt/dosprmpt.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+		-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib \
+		-fno-asynchronous-unwind-tables -e _start@0 -Wl,--subsystem,windows:4.0 \
+		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--disable-dynamicbase \
+		-Wl,--no-insert-timestamp -s -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
+# the same as a DLL, for the desktop shell: DosPromptOpen(cmd) opens a DOS
+# window in the calling program (Win32 programs cannot start others yet)
+$(B)/DOSPRMPT.DLL: apps/dosprmpt/dosprmpt.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+		-DDOSPRMPT_DLL -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib \
+		-fno-asynchronous-unwind-tables -shared -Wl,-e,_DllMain@12 -Wl,--kill-at \
+		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--disable-dynamicbase \
+		-Wl,--no-insert-timestamp -s -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
 $(B)/freedos/boot.img:
 	bash scripts/freedos.sh
