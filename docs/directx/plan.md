@@ -43,9 +43,10 @@ Background: [components.md](components.md) (what programs call),
 Not DirectX itself, but nothing below works without it. Several items are
 already next on the Win32 roadmap.
 
-- **Done (threads PR):** threads and synchronisation below, without
-  priorities (kept, not used) and with only the program's own code
-  preempted.
+- **Done (PR 49 and the SEH PR):** threads and synchronisation below,
+  without priorities (kept, not used) and with only the program's own
+  code preempted; SEH with RaiseException, RtlUnwind and the
+  unhandled-exception filter.
 - **Threads** inside a process, preemptive (games run sound and loading
   threads and expect them to run while the main thread renders), with
   `CreateThread`, `ExitThread`, `SuspendThread`/`ResumeThread`,

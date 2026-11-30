@@ -333,6 +333,7 @@ static void as_switch(u32 a);
 static void as_drop(u32 a);
 static void ct_reset(void);
 static u32 exc_eip;                 /* KERNEL32's exception dispatcher (316h) */
+static u16 exc_cs, exc_ds;          /* and its selectors */
 
 static void cleanup(void)
 {
@@ -540,6 +541,7 @@ static void as_drop(u32 a)
 enum { CT_FREE, CT_RUN, CT_SUSPENDED };
 static struct ct {
     u8 state, fpu_valid;
+    u16 fs;                         /* its TEB, for the exception dispatcher */
     u32 as;
     struct regs regs;
     u8 fpu[108];
@@ -594,6 +596,61 @@ void dpmi_preempt(struct regs *r)
         ct_switch(r, (u32)n);
 }
 
+/* ------------------------------------------------- client exceptions */
+
+/* What the host leaves on the faulting thread's stack for KERNEL32's
+ * exception dispatcher (316h), and what 317h continues from. */
+struct exc_block {
+    u32 vec, err, cr2;
+    u32 eax, ebx, ecx, edx, esi, edi, ebp, esp, eip, eflags;
+    u32 cs, ss, ds, es, fs, gs;
+};
+#define EXC_FLAGS (EFL_CF | 0x4 | 0x10 | 0x40 | 0x80 | EFL_TF | 0x400 | EFL_OF | EFL_AC)
+
+/* lin..lin+n is mapped program memory (the boot stack is in the shared arena) */
+static int user_range(uptr lin, u32 n)
+{
+    if (lin < CLIENT_LIN_BASE || lin + n < lin || lin + n > 0xC0000000u)
+        return 0;
+    for (uptr p = lin & ~0xFFFu; p < lin + n; p += 0x1000)
+        if (mm_lin2phys(p) == 0xFFFFFFFFu)
+            return 0;
+    return 1;
+}
+
+/* A fault in a thread of a Win32 program goes to KERNEL32's dispatcher,
+ * on the thread's own stack: [ESP] a zero return address, [ESP+4] the
+ * block's address, then the block. 0: not ours to deliver. */
+static int exc_deliver(struct regs *r)
+{
+    static const u8 ok[] = { 0, 4, 5, 6, 12, 13, 14, 16, 17, 19 };
+    int known = 0;
+    for (u32 i = 0; i < sizeof ok; i++)
+        known |= r->vec == ok[i];
+    if (!exc_eip || !known || depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 || !cl.bits32 ||
+        sel_base((u16)r->ss) || sel_base(exc_ds))
+        return 0;
+    u32 sp = (r->esp - sizeof(struct exc_block) - 8) & ~3u;
+    if (!user_range(sp, sizeof(struct exc_block) + 8))
+        return 0;                   /* no stack left: the whole client ends */
+    struct exc_block *b = (struct exc_block *)(sp + 8);
+    b->vec = r->vec; b->err = r->err; b->cr2 = r->vec == 14 ? read_cr2() : 0;
+    b->eax = r->eax; b->ebx = r->ebx; b->ecx = r->ecx; b->edx = r->edx;
+    b->esi = r->esi; b->edi = r->edi; b->ebp = r->ebp; b->esp = r->esp;
+    b->eip = r->eip; b->eflags = r->eflags;
+    b->cs = r->cs; b->ss = r->ss; b->ds = r->ds; b->es = r->es; b->fs = r->fs; b->gs = r->gs;
+    ((u32 *)sp)[0] = 0;
+    ((u32 *)sp)[1] = (u32)b;
+    r->esp = sp;
+    r->eip = exc_eip;
+    r->cs = exc_cs;
+    r->ds = r->es = exc_ds;
+    if (cts[ct_cur].fs)
+        r->fs = cts[ct_cur].fs;
+    r->eflags &= ~(EFL_TF | 0x400u | EFL_AC);
+    return 1;
+}
+
 /* Vendor API functions 300h and up (EAX), from KERNEL32:
  *   300h  new address space: EAX = 0 and EBX = its id, or EAX = 8
  *   301h  switch to address space EBX
@@ -612,8 +669,12 @@ void dpmi_preempt(struct regs *r)
  *   313h  EBX = the current thread
  *   314h  end thread EBX (not the current one)
  *   315h  thread EBX runs (ECX = 1) or is suspended (ECX = 0)
- *   316h  exception dispatcher: EBX = its offset in the client's CS, 0 = off
- *         (see dpmi_trap) */
+ *   316h  exception dispatcher: EBX = its offset in the caller's CS, 0 = off;
+ *         the caller's DS is its data and the caller's FS the calling
+ *         thread's (see exc_deliver)
+ *   317h  continue at the context in the struct exc_block at DS:EBX:
+ *         general registers, EIP, ESP and the arithmetic flags; the
+ *         selectors are the dispatcher's (does not return) */
 
 static void as_vendor_call(struct regs *r)
 {
@@ -632,6 +693,7 @@ static void as_vendor_call(struct regs *r)
         t->regs.eip = r->ebx;
         t->regs.esp = r->ecx;
         t->regs.fs = r->esi;
+        t->fs = (u16)r->esi;
         t->regs.gs = 0;
         t->regs.eax = r->edi;
         t->regs.ebx = t->regs.ecx = t->regs.edx = t->regs.esi = t->regs.edi = t->regs.ebp = 0;
@@ -680,8 +742,24 @@ static void as_vendor_call(struct regs *r)
         return;
     case 0x316:
         exc_eip = r->ebx;
+        exc_cs = (u16)(*(u32 *)ptr((u16)r->ss, r->esp + 4) | 3);
+        exc_ds = (u16)r->ds;
+        cts[ct_cur].fs = (u16)r->fs;
         r->eax = 0;
         return;
+    case 0x317: {
+        const struct exc_block *b = (const struct exc_block *)ptr((u16)r->ds, r->ebx);
+        if (!exc_eip || !user_range((uptr)b, sizeof *b))
+            break;
+        r->eax = b->eax; r->ebx = b->ebx; r->ecx = b->ecx; r->edx = b->edx;
+        r->esi = b->esi; r->edi = b->edi; r->ebp = b->ebp;
+        r->eip = b->eip;
+        r->esp = b->esp;
+        r->eflags = (r->eflags & ~EXC_FLAGS) | (b->eflags & EXC_FLAGS) | EFL_IF;
+        r->cs = exc_cs;
+        r->ss = r->ds = r->es = exc_ds;
+        return;
+    }
     case 0x300:
         a = as_new();
         r->eax = a ? 0 : 8;
@@ -1378,6 +1456,8 @@ int dpmi_trap(struct regs *r)
         vm_yield(r);
         return 1;
     }
+    if (exc_deliver(r))
+        return 1;
     kprintf("dpmi: client %s at %x:%p err %x\n", r->vec < 15 ? names[r->vec] : "exception",
             r->cs, r->eip, r->err);
     dump_regs(r);

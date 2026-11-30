@@ -27,7 +27,7 @@ IrfanView).
 | 1 | Стенд: сборка в контейнере, CI, тесты в QEMU, профили 86Box, эталонные замеры Windows 98 | готово |
 | 2 | Ядро вместо VMM32: V86, XMS, DPMI, несколько DOS-машин, окна DOS для GUI | основное готово |
 | 3 | Драйверы VxD: загрузчик LE, сервисы VMM, встроенные VPICD/VDMAD/VXDLDR/V86MMGR/CONFIGMG/VDD, реестр и SYSTEM.INI | основное готово |
-| 4 | Win32: KERNEL32, MSVCRT, GDI32, USER32, ADVAPI32, процессы, потоки | идёт: SEH, COMBOBOX |
+| 4 | Win32: KERNEL32, MSVCRT, GDI32, USER32, ADVAPI32, процессы, потоки, SEH | идёт: COMBOBOX |
 | 5 | Оболочка и программы: SHELL, FM, CONTROL, REGEDIT, окно DOS | первые версии готовы |
 | 6 | DirectX 1–9 и драйверы дисплея и звука ([directx/plan.md](directx/plan.md), стадии DX-0…DX-10) | начато: DX-10, DX-2, DX-3 |
 | 7 | Настоящее железо и скорость: 86Box, ноутбуки, профилирование | начато: замеры, 86Box |
@@ -39,7 +39,7 @@ IrfanView).
 
 | Направление | Что делается | Документы |
 |---|---|---|
-| Win32 | SEH и исключения, COMBOBOX | этот файл, этап 4 |
+| Win32 | COMBOBOX | этот файл, этап 4 |
 | Родные драйверы дисплея Windows 98 (DX-10) | Win16-хост, VDD, DIB engine готовы; дальше текст и курсоры в DIBENG, `Enable`, рисование GDI32 через драйвер | [directx/plan.md](directx/plan.md#stage-dx-10-hosting-native-windows-98-drivers-xl-a-decision), [cleanroom/win16-display.md](cleanroom/win16-display.md), [cleanroom/vdd.md](cleanroom/vdd.md) |
 | DirectDraw (DX-2) | DirectDraw на программном HEL | [directx/plan.md](directx/plan.md#stage-dx-2-directdraw-on-the-hel-l---first-priority) |
 | WINMM и DirectSound (DX-3) | звук для Win32-программ и игр | [directx/plan.md](directx/plan.md#stage-dx-3-directsound-l) |
@@ -196,9 +196,15 @@ Windows 98 DLL не используются.
   процессов), WaitForMultipleObjects, MsgWaitForMultipleObjects. В USER32
   окна, очереди, таймеры и WM_QUIT принадлежат потоку; SendMessage окну
   другого потока выполняется в его потоке; окна потока уничтожаются с ним
-- [ ] **В работе:** SEH и исключения, COMBOBOX
-- [ ] Сбой программы завершает только её (сейчас весь DPMI-клиент);
-  текущий каталог у каждого процесса свой
+- [x] SEH: сбой в потоке программы (плохой указатель, деление на ноль,
+  неверная инструкция) DPMI-хост возвращает в KERNEL32 на стеке того же
+  потока (вендорский API 316h/317h). KERNEL32 строит EXCEPTION_RECORD и
+  CONTEXT и обходит цепочку FS:[0]; RaiseException, RtlUnwind,
+  SetUnhandledExceptionFilter, UnhandledExceptionFilter. Исключение без
+  обработчика завершает только свой процесс (код возврата — код
+  исключения). Сообщения об ошибке на экране пока нет, только в журнал
+- [ ] **В работе:** COMBOBOX
+- [ ] Текущий каталог у каждого процесса свой
 - [ ] Запуск PE прямо из командной строки DOS (без `W32RUN`)
 - [x] Кодовые страницы 1250/1251/1252, 437/850/866 и UTF-8, локали
   0409h и 0419h, ресурсы на языке пользователя, растровые шрифты из .FON
