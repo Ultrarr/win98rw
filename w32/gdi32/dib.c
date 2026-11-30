@@ -402,3 +402,33 @@ EXPORT HBITMAP WINAPI CreateDIBitmap(HDC h, const BITMAPINFOHEADER *hd, DWORD in
         SetDIBits(h, b, 0, (UINT)ht, bits, bmi, usage);
     return b;
 }
+
+/* A bitmap on memory that someone else owns, for DirectDraw's GetDC on a
+ * surface: bmi gives the size, depth, masks and colours (biHeight is
+ * ignored: rows run top down, pitch bytes apart). screen_pal: an 8 bpp
+ * surface uses the hardware palette, like a screen-compatible bitmap.
+ * DeleteObject frees only the description. */
+EXPORT HBITMAP WINAPI W98RW_GdiWrapBits(const BITMAPINFO *bmi, void *bits, LONG pitch, BOOL screen_pal)
+{
+    disp_init();
+    struct surf t;
+    u8 dummy[4];
+    if (!bmi || !bits || !surf_from_bmi(&t, bmi, dummy, DIB_RGB_COLORS, NULL))
+        return NULL;
+    struct surf *s = mem_alloc(sizeof *s);
+    if (!s)
+        return NULL;
+    *s = t;
+    s->bits = bits;
+    s->pitch = (int)pitch;
+    s->owned = 0;
+    s->is_dib = 1;
+    s->bih = bmi->bmiHeader;
+    s->bih.biHeight = -s->h;
+    s->bih.biSizeImage = (DWORD)(iabs(s->pitch) * s->h);
+    if (s->bpp == 8 && screen_pal) {
+        s->pal_is_screen = 1;
+        s->npal = 256;
+    }
+    return bmp_handle(s);
+}
