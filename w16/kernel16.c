@@ -1,0 +1,504 @@
+/* The built-in KERNEL module: the Win16 KERNEL entry points that drivers
+ * import, by their documented ordinals, on top of DPMI and our KERNEL32
+ * and ADVAPI32. Specification: docs/cleanroom/win16-display.md, section 4.
+ * Pascal arguments: the last one is at offset 0 of the frame's args.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "w16.h"
+
+#define A(f, o) arg_w(f, o)
+#define D(f, o) arg_d(f, o)
+#define P(f, o) ((char *)w16_lin(arg_d(f, o)))
+
+/* ---------------------------------------------------------- constants */
+
+static u16 csel[16];            /* selectors for paragraphs 0000h..F000h */
+static u16 sel_0040;
+
+u16 w16_const_sel(u32 lin)
+{
+    u32 seg = lin >> 4;
+    if (seg == 0x40) {
+        if (!sel_0040)
+            sel_0040 = w16_sel_new(0x400, 0xFFFF, 0);
+        return sel_0040;
+    }
+    u32 i = seg >> 12;
+    if (seg & 0xFFF)
+        return w16_sel_new(lin, 0xFFFF, 0);
+    if (!csel[i])
+        csel[i] = w16_sel_new(lin, 0xFFFF, 0);
+    return csel[i];
+}
+
+void w16_kernel_init(void) { }
+
+/* --------------------------------------------------------- global heap */
+
+#define MAXGLOBAL 256
+static struct { u16 sel; u32 lin, size; } glob[MAXGLOBAL];
+
+static u16 galloc(u32 size, int zero)
+{
+    if (!size)
+        size = 1;
+    u32 alloc = (size + 0xFFF) & ~0xFFFu;
+    void *p = VirtualAlloc(0, alloc, MEM_COMMIT, PAGE_READWRITE);
+    if (!p)
+        return 0;
+    if (zero)
+        memset(p, 0, size);
+    for (int i = 0; i < MAXGLOBAL; i++)
+        if (!glob[i].sel) {
+            glob[i].sel = w16_sel_new((u32)p, size - 1, 0);
+            glob[i].lin = (u32)p;
+            glob[i].size = size;
+            return glob[i].sel;
+        }
+    VirtualFree(p, 0, MEM_RELEASE);
+    return 0;
+}
+
+static int gfind(u16 sel)
+{
+    for (int i = 0; i < MAXGLOBAL; i++)
+        if (glob[i].sel && glob[i].sel == (sel | 7))
+            return i;
+    return -1;
+}
+
+static u32 GlobalAlloc16(struct w16frame *f)      /* (flags, size) */
+{
+    return galloc(D(f, 0), A(f, 4) & 0x40);
+}
+
+static u32 GlobalReAlloc16(struct w16frame *f)    /* (h, size, flags) */
+{
+    int i = gfind(A(f, 6));
+    u32 size = D(f, 2);
+    if (i < 0)
+        return 0;
+    u16 n = galloc(size, A(f, 0) & 0x40);
+    int j = gfind(n);
+    if (j < 0)
+        return 0;
+    memcpy((void *)glob[j].lin, (void *)glob[i].lin, glob[i].size < size ? glob[i].size : size);
+    /* keep the old handle: point it at the new block */
+    u16 old = glob[i].sel;
+    w16_sel_set(old, glob[j].lin, size - 1);
+    VirtualFree((void *)glob[i].lin, 0, MEM_RELEASE);
+    glob[i].lin = glob[j].lin;
+    glob[i].size = size;
+    w16_sel_free(glob[j].sel);
+    glob[j].sel = 0;
+    return old;
+}
+
+static u32 GlobalFree16(struct w16frame *f)
+{
+    int i = gfind(A(f, 0));
+    if (i < 0)
+        return A(f, 0);
+    w16_sel_free(glob[i].sel);
+    VirtualFree((void *)glob[i].lin, 0, MEM_RELEASE);
+    glob[i].sel = 0;
+    return 0;
+}
+
+static u32 GlobalLock16(struct w16frame *f) { return A(f, 0) ? SEGPTR(A(f, 0), 0) : 0; }
+static u32 GlobalUnlock16(struct w16frame *f) { (void)f; return 0; }
+static u32 GlobalSize16(struct w16frame *f) { return A(f, 0) ? w16_sel_limit(A(f, 0)) + 1 : 0; }
+static u32 GlobalHandle16(struct w16frame *f) { return SEGPTR(A(f, 0), A(f, 0)); }
+static u32 ret_arg0(struct w16frame *f) { return A(f, 0); }
+static u32 ret_one(struct w16frame *f) { (void)f; return 1; }
+static u32 ret_zero(struct w16frame *f) { (void)f; return 0; }
+
+/* ------------------------------------------------------------ selectors */
+
+static u32 AllocSelector16(struct w16frame *f)
+{
+    u16 s = A(f, 0);
+    if (!s)
+        return w16_sel_new(0, 0, 0);
+    return w16_sel_new(w16_sel_base(s), w16_sel_limit(s), (w16_sel_rights(s) & 0x08) != 0);
+}
+
+static u32 FreeSelector16(struct w16frame *f) { w16_sel_free(A(f, 0)); return 0; }
+
+static u32 AllocCStoDSAlias16(struct w16frame *f)
+{
+    u16 s = A(f, 0);
+    return w16_sel_new(w16_sel_base(s), w16_sel_limit(s), 0);
+}
+
+static u32 AllocDStoCSAlias16(struct w16frame *f)
+{
+    u16 s = A(f, 0);
+    return w16_sel_new(w16_sel_base(s), w16_sel_limit(s), 1);
+}
+
+static int set_rights(u16 sel, u32 rights)
+{
+    u32 ax = 0x0009, bx = sel, cx = rights, cf;
+    __asm__ volatile("int $0x31\n setc %b0\n movzbl %b0, %0"
+                     : "=a"(cf), "+b"(bx), "+c"(cx) : "a"(ax) : "memory", "cc", "edx");
+    return cf ? -1 : 0;
+}
+
+/* (src, dst): dst gets src's base and limit, code <-> data swapped */
+static u32 PrestoChangoSelector16(struct w16frame *f)
+{
+    u16 dst = A(f, 0), src = A(f, 2);
+    int code = (w16_sel_rights(src) & 0x08) != 0;
+    set_rights(dst, code ? 0xF2 : 0xFA);
+    w16_sel_set(dst, w16_sel_base(src), w16_sel_limit(src));
+    return dst;
+}
+
+static u32 GetSelectorBase16(struct w16frame *f) { return w16_sel_base(A(f, 0)); }
+static u32 GetSelectorLimit16(struct w16frame *f) { return w16_sel_limit(A(f, 0)); }
+
+static u32 SetSelectorBase16(struct w16frame *f)  /* (sel, base) */
+{
+    u16 s = A(f, 4);
+    return w16_sel_set(s, D(f, 0), w16_sel_limit(s)) ? 0 : s;
+}
+
+static u32 SetSelectorLimit16(struct w16frame *f) /* (sel, limit) */
+{
+    u16 s = A(f, 4);
+    w16_sel_set(s, w16_sel_base(s), D(f, 0));
+    return 0;
+}
+
+/* (sel, op, rights): op 0 reads, 1 sets the type/flags (low byte access,
+ * high byte G/D/AVL nibble as DPMI 0009h takes them) */
+static u32 SelectorAccessRights16(struct w16frame *f)
+{
+    u16 sel = A(f, 4), op = A(f, 2), rights = A(f, 0);
+    if (op) {
+        set_rights(sel, (rights & 0xD0FF) | 0x60);
+        return 0;
+    }
+    return w16_sel_rights(sel);
+}
+
+/* DOS memory: DX = paragraph, AX = selector */
+static u32 GlobalDOSAlloc16(struct w16frame *f)
+{
+    u32 size = D(f, 0), ax = 0x0100, bx = (size + 15) >> 4, dx = 0, cf;
+    __asm__ volatile("int $0x31\n setc %b0\n movzbl %b0, %0"
+                     : "=c"(cf), "+a"(ax), "+b"(bx), "=d"(dx) :: "memory", "cc");
+    if (cf)
+        return 0;
+    return ((ax & 0xFFFF) << 16) | (dx & 0xFFFF);
+}
+
+static u32 GlobalDOSFree16(struct w16frame *f)
+{
+    u32 ax = 0x0101, dx = A(f, 0);
+    __asm__ volatile("int $0x31" : "+a"(ax), "+d"(dx) :: "memory", "cc", "ebx", "ecx");
+    return 0;
+}
+
+/* -------------------------------------------------------------- modules */
+
+static u16 mod_handle(struct w16mod *m) { return m->autods ? m->seg[m->autods - 1].sel : m->hmod; }
+
+static u32 GetModuleHandle16(struct w16frame *f)  /* (name) */
+{
+    segptr p = D(f, 0);
+    if (!SELOF(p)) {
+        struct w16mod *m = w16_by_handle(OFFOF(p));
+        return m ? m->hmod : 0;
+    }
+    char name[16];
+    const char *s = w16_lin(p);
+    int n = 0, start = 0;
+    for (int i = 0; s[i]; i++)
+        if (s[i] == '\\' || s[i] == ':')
+            start = i + 1;
+    for (int i = start; s[i] && s[i] != '.' && n < 15; i++)
+        name[n++] = s[i];
+    name[n] = 0;
+    struct w16mod *m = w16_find(name);
+    return m ? m->hmod : 0;
+}
+
+static u32 GetModuleFileName16(struct w16frame *f)    /* (h, buf, n) */
+{
+    struct w16mod *m = w16_by_handle(A(f, 6));
+    char *b = P(f, 2);
+    u16 n = A(f, 0);
+    if (!m || !b || !n)
+        return 0;
+    strncpy_(b, m->builtin ? m->name : m->path, n);
+    return (u32)strlen(b);
+}
+
+static u32 GetProcAddress16(struct w16frame *f)   /* (h, name) */
+{
+    struct w16mod *m = w16_by_handle(A(f, 4));
+    segptr p = D(f, 0);
+    if (!m)
+        return 0;
+    if (!SELOF(p))
+        return w16_proc(m, OFFOF(p));
+    return w16_proc_name(m, w16_lin(p));
+}
+
+static u32 LoadLibrary16(struct w16frame *f)
+{
+    struct w16mod *m = w16_load(P(f, 0));
+    return m ? mod_handle(m) : 2;
+}
+
+/* ------------------------------------------------------------ resources */
+
+#define MAXRES 64
+static struct { struct w16mod *m; u32 off, len; u16 sel; } res[MAXRES];
+
+static u32 FindResource16(struct w16frame *f)     /* (h, name, type) */
+{
+    struct w16mod *m = w16_by_handle(A(f, 8));
+    u32 off, len;
+    if (!m || !w16_resource(m, D(f, 0), D(f, 4), &off, &len))
+        return 0;
+    for (int i = 0; i < MAXRES; i++)
+        if (res[i].m == m && res[i].off == off)
+            return (u32)i + 1;
+    for (int i = 0; i < MAXRES; i++)
+        if (!res[i].m) {
+            res[i].m = m;
+            res[i].off = off;
+            res[i].len = len;
+            return (u32)i + 1;
+        }
+    return 0;
+}
+
+static u32 LoadResource16(struct w16frame *f)     /* (h, hres) */
+{
+    u16 i = A(f, 0);
+    if (!i || i > MAXRES || !res[i - 1].m)
+        return 0;
+    i--;
+    if (!res[i].sel) {
+        res[i].sel = galloc(res[i].len, 0);
+        int g = gfind(res[i].sel);
+        if (g < 0)
+            return 0;
+        memcpy((void *)glob[g].lin, res[i].m->image + res[i].off, res[i].len);
+    }
+    return res[i].sel;
+}
+
+static u32 SizeofResource16(struct w16frame *f)   /* (h, hres) */
+{
+    u16 i = A(f, 0);
+    return i && i <= MAXRES && res[i - 1].m ? res[i - 1].len : 0;
+}
+
+/* -------------------------------------------------------------- strings */
+
+static u32 lstrcpy16(struct w16frame *f)          /* (dst, src) */
+{
+    char *d = P(f, 4), *s = P(f, 0);
+    if (d && s)
+        while ((*d++ = *s++)) { }
+    return D(f, 4);
+}
+
+static u32 lstrcat16(struct w16frame *f)
+{
+    char *d = P(f, 4), *s = P(f, 0);
+    if (d && s) {
+        while (*d) d++;
+        while ((*d++ = *s++)) { }
+    }
+    return D(f, 4);
+}
+
+static u32 lstrlen16(struct w16frame *f) { char *s = P(f, 0); return s ? (u32)strlen(s) : 0; }
+
+static u32 OutputDebugString16(struct w16frame *f)
+{
+    char *s = P(f, 0);
+    if (s) {
+        char b[128];
+        int n = 0;
+        for (; *s && n < 126; s++)
+            if (*s != '\r' && *s != '\n')
+                b[n++] = *s;
+        b[n] = 0;
+        if (n)
+            w16_log("debug: %s", b);
+    }
+    return 0;
+}
+
+/* --------------------------------------------------- profiles, registry */
+
+static u32 GetPrivateProfileInt16(struct w16frame *f)     /* (app, key, def, file) */
+{
+    return (u16)GetPrivateProfileIntA(P(f, 10), P(f, 6), (s16)A(f, 4), P(f, 0));
+}
+
+static u32 GetPrivateProfileString16(struct w16frame *f)  /* (app, key, def, buf, n, file) */
+{
+    return GetPrivateProfileStringA(P(f, 18), P(f, 14), P(f, 10), P(f, 6), A(f, 4), P(f, 0));
+}
+
+static u32 WritePrivateProfileString16(struct w16frame *f) /* (app, key, s, file) */
+{
+    return WritePrivateProfileStringA(P(f, 12), P(f, 8), P(f, 4), P(f, 0));
+}
+
+static u32 GetProfileInt16(struct w16frame *f)            /* (app, key, def) */
+{
+    return (u16)GetProfileIntA(P(f, 6), P(f, 2), (s16)A(f, 0));
+}
+
+static u32 GetProfileString16(struct w16frame *f)         /* (app, key, def, buf, n) */
+{
+    return GetProfileStringA(P(f, 14), P(f, 10), P(f, 6), P(f, 2), A(f, 0));
+}
+
+static u32 GetWindowsDirectory16(struct w16frame *f) { return GetWindowsDirectoryA(P(f, 2), A(f, 0)); }
+static u32 GetSystemDirectory16(struct w16frame *f) { return GetSystemDirectoryA(P(f, 2), A(f, 0)); }
+
+/* handles are 32-bit on both sides; the predefined keys are the same */
+static u32 RegOpenKey16(struct w16frame *f)       /* (hkey, sub, phkey) */
+{
+    HKEY k = 0;
+    LONG r = RegOpenKeyA((HKEY)D(f, 8), P(f, 4), &k);
+    if (P(f, 0))
+        *(u32 *)P(f, 0) = (u32)k;
+    return (u32)r;
+}
+
+static u32 RegCreateKey16(struct w16frame *f)
+{
+    HKEY k = 0;
+    LONG r = RegCreateKeyA((HKEY)D(f, 8), P(f, 4), &k);
+    if (P(f, 0))
+        *(u32 *)P(f, 0) = (u32)k;
+    return (u32)r;
+}
+
+static u32 RegCloseKey16(struct w16frame *f) { return (u32)RegCloseKey((HKEY)D(f, 0)); }
+
+static u32 RegQueryValue16(struct w16frame *f)    /* (hkey, sub, buf, pcb) */
+{
+    LONG cb = P(f, 0) ? (LONG)*(u32 *)P(f, 0) : 0;
+    LONG r = RegQueryValueA((HKEY)D(f, 12), P(f, 8), P(f, 4), &cb);
+    if (P(f, 0))
+        *(u32 *)P(f, 0) = (u32)cb;
+    return (u32)r;
+}
+
+static u32 RegQueryValueEx16(struct w16frame *f)  /* (hkey, name, res, ptype, data, pcb) */
+{
+    DWORD cb = P(f, 0) ? *(u32 *)P(f, 0) : 0, type = 0;
+    LONG r = RegQueryValueExA((HKEY)D(f, 20), P(f, 16), 0, &type, (BYTE *)P(f, 4), P(f, 0) ? &cb : 0);
+    if (P(f, 8))
+        *(u32 *)P(f, 8) = type;
+    if (P(f, 0))
+        *(u32 *)P(f, 0) = cb;
+    return (u32)r;
+}
+
+static u32 RegSetValueEx16(struct w16frame *f)    /* (hkey, name, res, type, data, cb) */
+{
+    return (u32)RegSetValueExA((HKEY)D(f, 20), P(f, 16), 0, D(f, 8), (BYTE *)P(f, 4), D(f, 0));
+}
+
+/* ----------------------------------------------------------------- misc */
+
+static u32 GetVersion16(struct w16frame *f) { (void)f; return 0x070A5F03u; }  /* DOS 7.10, Windows 3.95 */
+
+#define WINFLAGS 0x0429         /* WF_PMODE, WF_CPU486, WF_ENHANCED, WF_80x87 */
+
+static u32 GetWinFlags16(struct w16frame *f) { (void)f; return WINFLAGS; }
+
+static const struct w16entry kernel_e[] = {
+    { 3, 0, "GetVersion", GetVersion16, 0 },
+    { 15, 6, "GlobalAlloc", GlobalAlloc16, 0 },
+    { 16, 8, "GlobalReAlloc", GlobalReAlloc16, 0 },
+    { 17, 2, "GlobalFree", GlobalFree16, 0 },
+    { 18, 2, "GlobalLock", GlobalLock16, 0 },
+    { 19, 2, "GlobalUnlock", GlobalUnlock16, 0 },
+    { 20, 2, "GlobalSize", GlobalSize16, 0 },
+    { 21, 2, "GlobalHandle", GlobalHandle16, 0 },
+    { 23, 2, "LockSegment", ret_arg0, 0 },
+    { 24, 2, "UnlockSegment", ret_arg0, 0 },
+    { 47, 4, "GetModuleHandle", GetModuleHandle16, 0 },
+    { 49, 8, "GetModuleFileName", GetModuleFileName16, 0 },
+    { 50, 6, "GetProcAddress", GetProcAddress16, 0 },
+    { 57, 10, "GetProfileInt", GetProfileInt16, 0 },
+    { 58, 18, "GetProfileString", GetProfileString16, 0 },
+    { 60, 10, "FindResource", FindResource16, 0 },
+    { 61, 4, "LoadResource", LoadResource16, 0 },
+    { 62, 2, "LockResource", GlobalLock16, 0 },
+    { 63, 2, "FreeResource", ret_zero, 0 },
+    { 65, 4, "SizeofResource", SizeofResource16, 0 },
+    { 88, 8, "lstrcpy", lstrcpy16, 0 },
+    { 89, 8, "lstrcat", lstrcat16, 0 },
+    { 90, 4, "lstrlen", lstrlen16, 0 },
+    { 95, 4, "LoadLibrary", LoadLibrary16, 0 },
+    { 96, 2, "FreeLibrary", ret_zero, 0 },
+    { 113, 0, "__AHSHIFT", 0, 3 },
+    { 114, 0, "__AHINCR", 0, 8 },
+    { 115, 4, "OutputDebugString", OutputDebugString16, 0 },
+    { 127, 14, "GetPrivateProfileInt", GetPrivateProfileInt16, 0 },
+    { 128, 22, "GetPrivateProfileString", GetPrivateProfileString16, 0 },
+    { 129, 16, "WritePrivateProfileString", WritePrivateProfileString16, 0 },
+    { 132, 0, "GetWinFlags", GetWinFlags16, 0 },
+    { 134, 6, "GetWindowsDirectory", GetWindowsDirectory16, 0 },
+    { 135, 6, "GetSystemDirectory", GetSystemDirectory16, 0 },
+    { 170, 2, "AllocCStoDSAlias", AllocCStoDSAlias16, 0 },
+    { 171, 2, "AllocDStoCSAlias", AllocDStoCSAlias16, 0 },
+    { 173, 0, "__ROMBIOS", 0, W16_SEG | 0xF000 },
+    { 174, 0, "__A000H", 0, W16_SEG | 0xA000 },
+    { 175, 2, "AllocSelector", AllocSelector16, 0 },
+    { 176, 2, "FreeSelector", FreeSelector16, 0 },
+    { 177, 4, "PrestoChangoSelector", PrestoChangoSelector16, 0 },
+    { 178, 0, "__WINFLAGS", 0, WINFLAGS },
+    { 179, 0, "__D000H", 0, W16_SEG | 0xD000 },
+    { 181, 0, "__B000H", 0, W16_SEG | 0xB000 },
+    { 182, 0, "__B800H", 0, W16_SEG | 0xB800 },
+    { 183, 0, "__0000H", 0, W16_SEG | 0x0000 },
+    { 184, 4, "GlobalDOSAlloc", GlobalDOSAlloc16, 0 },
+    { 185, 2, "GlobalDOSFree", GlobalDOSFree16, 0 },
+    { 186, 2, "GetSelectorBase", GetSelectorBase16, 0 },
+    { 187, 6, "SetSelectorBase", SetSelectorBase16, 0 },
+    { 188, 2, "GetSelectorLimit", GetSelectorLimit16, 0 },
+    { 189, 6, "SetSelectorLimit", SetSelectorLimit16, 0 },
+    { 190, 0, "__E000H", 0, W16_SEG | 0xE000 },
+    { 191, 2, "GlobalPageLock", ret_one, 0 },
+    { 192, 2, "GlobalPageUnlock", ret_zero, 0 },
+    { 193, 0, "__0040H", 0, W16_SEG | 0x0040 },
+    { 194, 0, "__F000H", 0, W16_SEG | 0xF000 },
+    { 195, 0, "__C000H", 0, W16_SEG | 0xC000 },
+    { 196, 6, "SelectorAccessRights", SelectorAccessRights16, 0 },
+    { 197, 2, "GlobalFix", ret_zero, 0 },
+    { 198, 2, "GlobalUnfix", ret_zero, 0 },
+    { 217, 12, "RegOpenKey", RegOpenKey16, 0 },
+    { 218, 12, "RegCreateKey", RegCreateKey16, 0 },
+    { 220, 4, "RegCloseKey", RegCloseKey16, 0 },
+    { 224, 16, "RegQueryValue", RegQueryValue16, 0 },
+    { 225, 24, "RegQueryValueEx", RegQueryValueEx16, 0 },
+    { 226, 24, "RegSetValueEx", RegSetValueEx16, 0 },
+    { 230, 2, "GlobalSmartPageLock", ret_one, 0 },
+    { 231, 2, "GlobalSmartPageUnlock", ret_zero, 0 },
+};
+
+const struct w16builtin w16_kernel = { "KERNEL", kernel_e, sizeof kernel_e / sizeof kernel_e[0] };
+
+const struct w16builtin *w16_builtin(const char *name)
+{
+    if (!stricmp_(name, "KERNEL"))
+        return &w16_kernel;
+    if (!stricmp_(name, "DIBENG"))
+        return &w16_dibeng;
+    return 0;
+}

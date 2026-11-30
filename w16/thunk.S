@@ -1,0 +1,154 @@
+/* Transitions between our flat 32-bit code and 16-bit Windows code, all
+ * at ring 3 in the one DPMI client (see docs/cleanroom/win16-display.md,
+ * section 3).
+ *
+ * 32 -> 16: w16_call16_asm switches to the 16-bit stack the caller has
+ * prepared (return address = the return stub in the thunk segment, then
+ * the Pascal arguments), loads the registers and jumps to the target. The
+ * callee's RETF lands on the return stub, which jumps far to w16_ret32.
+ *
+ * 16 -> 32: an imported entry point of a built-in module is a stub in the
+ * thunk segment: PUSH DWORD id ; JMP FAR w16_entry32. w16_entry32 saves
+ * the 16-bit registers on the 16-bit stack (struct w16frame), switches to
+ * the flat stack and calls w16_dispatch(sp16, ss16), which sets the
+ * results in the frame and w16_jret to the stub's RETF n.
+ *
+ * Calls nest: the flat stack pointer of the innermost 32 -> 16 call is
+ * kept in w16_saved_esp, the previous value is saved on the flat stack.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+
+        .data
+        .globl  _w16_flat_cs, _w16_flat_ds, _w16_flat_ss, _w16_flat_fs, _w16_flat_gs
+        .globl  _w16_saved_esp, _w16_jret, _w16_ret_flags
+_w16_flat_cs:   .word 0
+_w16_flat_ds:   .word 0
+_w16_flat_ss:   .word 0
+_w16_flat_fs:   .word 0
+_w16_flat_gs:   .word 0
+        .p2align 2
+_w16_saved_esp: .long 0
+_w16_target:    .long 0
+                .word 0
+        .p2align 2
+_w16_jret:      .long 0
+                .word 0
+        .p2align 2
+_w16_ret_eax:   .long 0
+_w16_ret_edx:   .long 0
+_w16_ret_ecx:   .long 0
+_w16_ret_ebx:   .long 0
+_w16_ret_esi:   .long 0
+_w16_ret_edi:   .long 0
+_w16_ret_flags: .long 0
+_w16_ret_es:    .long 0
+
+        .text
+/* u32 w16_call16_asm(u32 off, u16 sel, u16 ss, u16 sp, struct w16regs *r)
+ * r: eax 0, ebx 4, ecx 8, edx 12, esi 16, edi 20, ds 24, es 26 */
+        .globl  _w16_call16_asm
+_w16_call16_asm:
+        pushl   %ebp
+        pushl   %ebx
+        pushl   %esi
+        pushl   %edi
+        pushl   %fs
+        pushl   %gs
+        movl    28(%esp), %eax
+        movl    %eax, _w16_target
+        movl    32(%esp), %eax
+        movw    %ax, _w16_target+4
+        movl    36(%esp), %ecx          /* 16-bit SS */
+        movl    40(%esp), %edx          /* 16-bit SP */
+        movl    44(%esp), %ebx          /* registers */
+        pushl   _w16_saved_esp
+        pushl   %ebx
+        movl    %esp, _w16_saved_esp
+        movw    %ss, _w16_flat_ss
+        movw    %cx, %ss
+        movzwl  %dx, %esp
+        movl    0(%ebx), %eax
+        movl    8(%ebx), %ecx
+        movl    12(%ebx), %edx
+        movl    16(%ebx), %esi
+        movl    20(%ebx), %edi
+        movw    26(%ebx), %es
+        movl    4(%ebx), %ebp
+        movw    24(%ebx), %ds
+        movl    %ebp, %ebx
+        xorl    %ebp, %ebp
+        ljmp    *%cs:_w16_target
+
+/* reached from the return stub with the 16-bit stack still loaded */
+        .globl  _w16_ret32
+_w16_ret32:
+        movw    %cs:_w16_flat_ds, %ds
+        pushfl
+        popl    _w16_ret_flags
+        movl    %eax, _w16_ret_eax
+        movl    %edx, _w16_ret_edx
+        movl    %ecx, _w16_ret_ecx
+        movl    %ebx, _w16_ret_ebx
+        movl    %esi, _w16_ret_esi
+        movl    %edi, _w16_ret_edi
+        movw    %es, %ax
+        movw    %ax, _w16_ret_es
+        movw    %ds, %ax
+        movw    %ax, %es
+        movw    _w16_flat_ss, %ss
+        movl    _w16_saved_esp, %esp
+        cld
+        popl    %ebx                    /* registers */
+        movl    _w16_ret_eax, %eax
+        movl    %eax, 0(%ebx)
+        movl    _w16_ret_ebx, %ecx
+        movl    %ecx, 4(%ebx)
+        movl    _w16_ret_ecx, %ecx
+        movl    %ecx, 8(%ebx)
+        movl    _w16_ret_edx, %ecx
+        movl    %ecx, 12(%ebx)
+        movl    _w16_ret_esi, %ecx
+        movl    %ecx, 16(%ebx)
+        movl    _w16_ret_edi, %ecx
+        movl    %ecx, 20(%ebx)
+        movl    _w16_ret_es, %ecx
+        movw    %cx, 26(%ebx)
+        popl    _w16_saved_esp
+        popl    %gs
+        popl    %fs
+        popl    %edi
+        popl    %esi
+        popl    %ebx
+        popl    %ebp
+        ret
+
+/* entry from a 16-bit import stub: [SP] = id, then the far return address */
+        .globl  _w16_entry32
+_w16_entry32:
+        pushl   %ds
+        pushl   %es
+        pushl   %fs
+        pushl   %gs
+        pushal
+        cld
+        movw    %cs:_w16_flat_ds, %ds
+        movw    %cs:_w16_flat_ds, %es
+        movw    _w16_flat_fs, %fs
+        movw    _w16_flat_gs, %gs
+        movw    %ss, %cx
+        movzwl  %sp, %edx
+        movw    _w16_flat_ss, %ss
+        movl    _w16_saved_esp, %esp
+        pushl   %ecx
+        pushl   %edx
+        call    _w16_dispatch
+        popl    %edx
+        popl    %ecx
+        movw    %cx, %ss
+        movl    %edx, %esp
+        popal
+        popl    %gs
+        popl    %fs
+        popl    %es
+        popl    %ds
+        addl    $4, %esp
+        ljmp    *%cs:_w16_jret

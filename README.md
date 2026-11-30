@@ -62,6 +62,7 @@ testing in 86Box and on real hardware.
 | `common/` | Registry tree, its files (`SYSTEM.DAT`/`USER.DAT` as in Windows 98, REGEDIT4 text, `regstore` for the tools) and INI files, shared by the kernel and the tools |
 | `tools/control/` | `CONTROL.EXE`: control panel (display, sound, mouse, drivers) |
 | `tools/drvinst/` | `DRVINST.EXE`: installs drivers from Windows 95/98 INF files |
+| `w16/` | Win16 host for native 16-bit drivers: `W16HOST.DLL` (NE loader, KERNEL and DIBENG entry points), docs/cleanroom/win16-display.md |
 | `w32/` | Win32 layer: `W32RUN.COM`, our `KERNEL32.DLL`, `MSVCRT.DLL`, `GDI32.DLL`, `USER32.DLL` and `ADVAPI32.DLL` (MinGW), `REGEDIT.EXE` |
 | `tools/mkreg/` | Windows 98 registry files (SYSTEM.DAT, USER.DAT) from .REG text and back (host) |
 | `apps/fm/` | `FM.EXE`, the two-panel file manager used instead of Explorer |
