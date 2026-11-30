@@ -21,7 +21,7 @@ CFLAGS := -m32 -march=i486 -mtune=pentium -O2 -std=gnu11 -Wall -Wextra -Werror \
 KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vpicd.o configmg.o config.o vxdcall.o console.o lib.o) \
 	$(B)/kernel/reg.o $(B)/kernel/ini.o
 
-all: images $(B)/W32PROBE.EXE $(B)/SHELL.EXE $(B)/FM.EXE
+all: images $(B)/W32PROBE.EXE $(B)/SHELL.EXE $(B)/FM.EXE $(B)/CONTROL.EXE
 
 $(B)/W98RW.COM: loader/w98rw.asm
 	@mkdir -p $(B)
@@ -144,13 +144,21 @@ $(B)/DRVINST.EXE: $(DRVSRC) $(DRVHDR)
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
 		-Wl,--disable-dynamicbase -o $@ $(DRVSRC)
 
+# Control panel: a Win32 GUI program with the settings and installer code
+CPLSRC := tools/control/control.c tools/control/settings.c tools/drvinst/inf.c tools/drvinst/install.c common/reg.c common/ini.c
+$(B)/CONTROL.EXE: $(CPLSRC) $(DRVHDR) tools/control/settings.h
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -Wno-cast-function-type \
+		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,windows:4.0 \
+		-Wl,--disable-dynamicbase -o $@ $(CPLSRC) -luser32 -lgdi32
+
 HOSTCC ?= gcc
 HOSTCFLAGS := -O1 -g -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation
 $(B)/host/drvinst: $(DRVSRC) $(DRVHDR)
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(DRVSRC)
 
-$(B)/host/cfgtest: tests/host/cfgtest.c $(filter-out tools/drvinst/main.c,$(DRVSRC)) $(DRVHDR)
+$(B)/host/cfgtest: tests/host/cfgtest.c tools/control/settings.c tools/control/settings.h $(filter-out tools/drvinst/main.c,$(DRVSRC)) $(DRVHDR)
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter-out tools/drvinst/main.c,$(filter %.c,$^))
 
@@ -175,7 +183,7 @@ $(B)/GUITEST.EXE: tests/guitest.c
 $(B)/freedos/boot.img:
 	bash scripts/freedos.sh
 
-images: $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(B)/freedos/boot.img
+images: $(B)/CONTROL.EXE $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(B)/freedos/boot.img
 	bash scripts/mkimages.sh
 
 test: all hosttest

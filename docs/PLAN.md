@@ -179,9 +179,16 @@ drivers and games can be used as compatibility tests early.
       threads), SEH and exceptions, running a PE directly from the DOS prompt
 - [ ] DeviceIoControl to VxDs (W32_DEVICEIOCONTROL), then DirectDraw/
       DirectSound on the Windows 98 VxDs
-- [ ] Control panel (`CONTROL.EXE` on our USER32): display mode, sound,
-      mouse, drivers (DRVINST from a dialog); ADVAPI32 registry functions
-      on SYSTEM.REG
+- [x] Control panel `CONTROL.EXE` (`tools/control/`): pages Display (modes
+      from EnumDisplaySettings or the VESA list, saved to
+      `HKLM\Config\0001\Display\Settings`), Sound (installed MEDIA devices,
+      preferred playback device), Mouse (speed, double-click time, button
+      swap in `HKCU\Control Panel\Mouse`) and Drivers (installed devices,
+      install from an INF with DRVINST's code). Plain Win32 GUI with
+      standard controls only; functions a small USER32 may lack are looked
+      up at run time. Settings code has host unit tests; the window runs
+      on win98rw once USER32/GDI32 are in
+- [ ] ADVAPI32 registry functions on SYSTEM.REG; Russian labels (CP1251 font)
 
 ### Shell
 
