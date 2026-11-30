@@ -495,13 +495,8 @@ EXPORT HMENU WINAPI LoadMenuIndirectW(const MENUTEMPLATEW *t) { return LoadMenuI
 
 EXPORT HMENU WINAPI LoadMenuA(HINSTANCE inst, LPCSTR name)
 {
-    HMODULE k = GetModuleHandleA("KERNEL32.DLL");
-    HRSRC (WINAPI *fr)(HMODULE, LPCSTR, LPCSTR) = (void *)GetProcAddress(k, "FindResourceA");
-    HGLOBAL (WINAPI *lr)(HMODULE, HRSRC) = (void *)GetProcAddress(k, "LoadResource");
-    if (!fr || !lr)
-        return NULL;
-    HRSRC r = fr(inst, name, (LPCSTR)RT_MENU);
-    HGLOBAL g = r ? lr(inst, r) : NULL;
+    HRSRC r = FindResourceA(inst, name, (LPCSTR)RT_MENU);
+    HGLOBAL g = r ? LoadResource(inst, r) : NULL;
     return g ? LoadMenuIndirectA((const MENUTEMPLATEA *)g) : NULL;
 }
 

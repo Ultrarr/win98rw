@@ -172,14 +172,18 @@ drivers and games can be used as compatibility tests early.
       (INT 33h) with a software cursor, moving and sizing, scroll bars,
       caret, BUTTON/STATIC/EDIT/LISTBOX/SCROLLBAR, the dialog keyboard
       interface, MessageBox, the shell hook for a taskbar. `GUITEST.EXE`
-      (51 checks, pixels included) runs in CI; without /T it leaves a demo
+      (63 checks, pixels included) runs in CI; without /T it leaves a demo
       window open.
 - [x] Menus: menu bars in the frame, popups (TrackPopupMenu), the system
       menu (Alt+Space), F10 and Alt+letter, arrows, Enter, Esc, mnemonics,
       menu templates (LoadMenuIndirect), ExitWindowsEx. SHELL.EXE's Start
       menu works.
-- [ ] Resources (strings, icons, bitmaps, dialog templates, DialogBox),
-      COMBOBOX; then several programs at once (processes and
+- [x] Resources: FindResource/LoadResource in KERNEL32; LoadString,
+      LoadBitmap, LoadImage (also from .BMP/.ICO files), icons from the EXE
+      (colour + AND mask) and the system icons (IDI_*, drawn with GDI, shown
+      in MessageBox); dialogs from DIALOG and DIALOGEX templates
+      (CreateDialog*, DialogBox*) in dialog units of the 8x16 system font
+- [ ] COMBOBOX; then several programs at once (processes and
       threads), SEH and exceptions, running a PE directly from the DOS prompt
 - [ ] DeviceIoControl to VxDs (W32_DEVICEIOCONTROL), then DirectDraw/
       DirectSound on the Windows 98 VxDs
