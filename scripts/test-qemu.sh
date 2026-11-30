@@ -35,7 +35,7 @@ for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         ms=$(( ($(date +%s%N) - start) / 1000000 ))
         # isa-debug-exit: status = (code << 1) | 1, so loader code 0 -> 1
         ok=1
-        for want in 'RESULT: PASS' 'V86TEST: PASS' 'XMSTEST: PASS' 'PICTEST: PASS' 'DPMITEST: PASS' 'VMTEST: PASS' 'VXDTEST: PASS' 'SBTEST: PASS' 'W32TEST: PASS' 'CRTTEST: PASS' 'DRVINST: PASS' 'GUITEST: PASS' 'driver testvxd.vxd (registry)' 'config: A:\\SYSTEM.REG' 'ALL TESTS DONE'; do
+        for want in 'RESULT: PASS' 'V86TEST: PASS' 'XMSTEST: PASS' 'PICTEST: PASS' 'DPMITEST: PASS' 'VMTEST: PASS' 'VXDTEST: PASS' 'SBTEST: PASS' 'W32TEST: PASS' 'CRTTEST: PASS' 'DRVINST: PASS' 'CONTROL: PASS' 'GUITEST: PASS' 'driver testvxd.vxd (registry)' 'config: A:\\SYSTEM.REG' 'ALL TESTS DONE'; do
             grep -q "$want" "$log" || ok=0
         done
         if [[ $rc -eq 1 && $ok -eq 1 ]]; then

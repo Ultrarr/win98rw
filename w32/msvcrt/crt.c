@@ -382,6 +382,9 @@ EXPORT int CDECL toupper(int c) { return upper(c); }
 EXPORT int CDECL tolower(int c) { return lower(c); }
 EXPORT int CDECL _toupper(int c) { return c - 32; }
 EXPORT int CDECL _tolower(int c) { return c + 32; }
+/* Single-byte code pages only (CP1251, CP866): no lead bytes. MinGW's
+ * WinMain startup calls it while it splits the command line. */
+EXPORT int CDECL _ismbblead(unsigned c) { (void)c; return 0; }
 
 /* ------------------------------------------------------------- stdlib */
 
