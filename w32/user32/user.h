@@ -27,7 +27,7 @@ struct wnd {
     RECT wr, cr;                    /* window and client rectangles, screen coordinates */
     RECT normal;                    /* restore position (maximized), parent client coordinates */
     struct wnd *parent, *owner, *child, *next;      /* child: topmost first */
-    char text[256];
+    char *text;                     /* never NULL: wnd_set_text */
     WNDPROC proc;
     HINSTANCE inst;
     HMENU menu;                     /* or the control ID of a child */
@@ -50,6 +50,7 @@ extern struct wnd *desktop;
 struct wnd *W(HWND h);              /* NULL if not a window */
 #define ISVIS(w) ((w)->style & WS_VISIBLE)
 int visible_chain(struct wnd *w);
+void wnd_set_text(struct wnd *w, const char *s);
 void vis_region(struct wnd *w, int client, struct rl *out);
 void expose(const RECT *r);         /* screen area to repaint everywhere */
 void invalidate(struct wnd *w, const RECT *client_rect, int erase, int children);

@@ -1057,6 +1057,7 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
     struct wnd *w = mem_alloc(sizeof *w);
     if (!w)
         return NULL;
+    wnd_set_text(w, NULL);
     w->nextra = c->wc.cbWndExtra;
     if (w->nextra)
         w->extra = mem_alloc((unsigned)w->nextra);
@@ -1079,7 +1080,7 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
     w->inst = inst;
     w->menu = menu;
     if (title && !IS_INTRESOURCE(title))
-        strncpy_(w->text, title, sizeof w->text);
+        wnd_set_text(w, title);
     if (!(style & WS_CHILD)) {
         if (x == (int)CW_USEDEFAULT) {
             x = 16 + (cascade % 8) * 24;
@@ -1126,6 +1127,21 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
     return w->h;
 }
 
+/* the window text, any length (NULL or "": none) */
+static char no_text[1];
+void wnd_set_text(struct wnd *w, const char *s)
+{
+    unsigned n = s ? strlen(s) : 0;
+    char *t = no_text;
+    if (n) {
+        t = mem_alloc(n + 1);
+        memcpy(t, s, n + 1);
+    }
+    if (w->text && w->text != no_text)
+        mem_free(w->text);
+    w->text = t;
+}
+
 static void destroy_tree(struct wnd *w)
 {
     w->destroying = 1;
@@ -1145,6 +1161,7 @@ static void destroy_tree(struct wnd *w)
         DeleteDC(w->owndc);
     w->destroying = 2;
     wins[H2I(w->h)] = NULL;
+    wnd_set_text(w, NULL);
     mem_free(w->extra);
     mem_free(w);
 }
@@ -1797,7 +1814,7 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
     switch (m) {
     case WM_NCCREATE:
         if (lp && ((CREATESTRUCTA *)lp)->lpszName && !IS_INTRESOURCE(((CREATESTRUCTA *)lp)->lpszName))
-            strncpy_(w->text, ((CREATESTRUCTA *)lp)->lpszName, sizeof w->text);
+            wnd_set_text(w, ((CREATESTRUCTA *)lp)->lpszName);
         return TRUE;
     case WM_NCCALCSIZE:
         return 0;
@@ -1836,7 +1853,7 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_SETTEXT:
-        strncpy_(w->text, lp ? (const char *)lp : "", sizeof w->text);
+        wnd_set_text(w, (const char *)lp);
         if (has_caption(w)) {
             w->need_nc = 1;
             nc_paint(w);
@@ -1953,6 +1970,7 @@ void wnd_init(void)
     register_builtin("#32769", desktop_proc, 0, 0, NULL);
     ctl_register();
     struct wnd *w = mem_alloc(sizeof *w);
+    wnd_set_text(w, NULL);
     wins[0] = w;
     w->h = I2H(0);
     w->cls = cls_find("#32769");

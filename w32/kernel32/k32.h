@@ -47,6 +47,10 @@ int dos(struct rm *r);                      /* INT 21h; returns CF */
 void dbg(const char *fmt, ...);             /* QEMU debug console when tracing */
 void note(const char *fmt, ...);            /* debug console and stderr, always */
 
+/* file names: ANSI <-> OEM code page, in place (nls.c) */
+void nls_name_to_dos(char *s);
+void nls_name_from_dos(char *s);
+
 /* DPMI */
 u32 dpmi_alloc(u32 addr, u32 size, u32 *handle);   /* linear or 0 */
 void dpmi_free(u32 handle);

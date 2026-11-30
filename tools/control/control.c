@@ -1,19 +1,22 @@
 /* CONTROL.EXE - the win98rw control panel: display mode, sound device,
- * mouse and drivers. One window with a page per section; the settings go
+ * mouse, drivers, language and keyboard layouts. One window with a page per section; the settings go
  * to the registry (the running one, saved as SYSTEM.DAT; see settings.h) and,
  * where USER32 offers it, take effect at once. Drivers are installed from
  * Windows 95/98 INF files with the code of DRVINST.EXE.
  *
- *   CONTROL [display | sound | mouse | drivers]
+ *   CONTROL [display | sound | mouse | drivers | language]
  *   CONTROL /T    test: goes through the pages with a timer, changes the
- *                 mouse settings, installs TESTDRV.INF's second device and
+ *                 mouse settings, installs TESTDRV.INF's second device,
+ *                 changes the language settings and puts them back, and
  *                 prints CONTROL: PASS to the QEMU debug console
  *
  * An ordinary Win32 GUI program on KERNEL32, USER32, GDI32 and MSVCRT.
  * Functions a minimal USER32 may lack (EnumDisplaySettings, ChangeDisplay-
  * Settings, SystemParametersInfo, SwapMouseButton, SetDoubleClickTime) are
  * looked up at run time. Only standard controls (BUTTON, STATIC, EDIT,
- * LISTBOX) and no resources are used.
+ * LISTBOX) are used; the strings are resources in English and Russian
+ * (control.rc), picked by the user's language. The test does not look at
+ * the strings, so it works in either.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -21,24 +24,29 @@
 #include <stdlib.h>
 #include <string.h>
 #include "settings.h"
+#include "cplres.h"
 #include "../drvinst/install.h"
 
-#define W 520
-#define H 360
-#define NAV_W 110
+#define W 560
+#define H 380
+#define NAV_W 120
 #define X0 (NAV_W + 20)
+#define STATUS_H 30             /* two lines of the small font */
 
-enum { PG_DISPLAY, PG_SOUND, PG_MOUSE, PG_DRIVERS, NPAGES };
-static const char *const page_name[NPAGES] = { "Display", "Sound", "Mouse", "Drivers" };
+enum { PG_DISPLAY, PG_SOUND, PG_MOUSE, PG_DRIVERS, PG_LANG, NPAGES };
+/* the command line's page names (the window shows S_PAGE + page) */
+static const char *const page_arg[NPAGES] = { "display", "sound", "mouse", "drivers", "language" };
 
 enum {
     ID_NAV = 100,               /* + page */
     ID_LIST = 200, ID_LIST2, ID_APPLY, ID_TEST, ID_EDIT, ID_EDIT2, ID_BROWSE, ID_INSTALL, ID_SWAP,
+    ID_LANG_EN, ID_LANG_RU, ID_KEY_ALT, ID_KEY_CTRL, ID_KEY_NONE, ID_LAYOUT_RU,
 };
 
 static HINSTANCE inst;
-static HWND mainwnd, nav[NPAGES], ctl[16], status;
-static int nctl, page = -1;
+static HWND mainwnd, nav[NPAGES], ctl[24], status;
+static HFONT font;
+static int nctl, page = -1, installed;
 static char windir[MAX_PATH];
 
 /* page state */
@@ -51,6 +59,7 @@ static struct inf *cur_inf;
 static struct drv_model *models;
 static int nmodels;
 static struct drv_ctx dctx;
+static struct cpl_lang lang;
 
 /* ---------------------------------------------------------------- helpers */
 
@@ -60,10 +69,29 @@ static FARPROC user_fn(const char *name)
     return u ? GetProcAddress(u, name) : NULL;
 }
 
-static HWND add(const char *cls, const char *text, DWORD style, int x, int y, int w, int h, int id)
+/* a string of control.rc; the last few stay valid */
+static const char *T(UINT id)
+{
+    static char buf[6][256];
+    static int next;
+    char *b = buf[next++ % 6];
+    if (LoadStringA(inst, id, b, sizeof buf[0]) <= 0)
+        snprintf(b, sizeof buf[0], "#%u", id);
+    return b;
+}
+
+static HWND child(const char *cls, const char *text, DWORD style, int x, int y, int w, int h, int id)
 {
     HWND c = CreateWindowExA(0, cls, text, WS_CHILD | WS_VISIBLE | style, x, y, w, h, mainwnd,
                              (HMENU)(INT_PTR)id, inst, NULL);
+    if (c && font)
+        SendMessageA(c, WM_SETFONT, (WPARAM)font, 0);
+    return c;
+}
+
+static HWND add(const char *cls, const char *text, DWORD style, int x, int y, int w, int h, int id)
+{
+    HWND c = child(cls, text, style, x, y, w, h, id);
     if (c && nctl < (int)(sizeof ctl / sizeof ctl[0]))
         ctl[nctl++] = c;
     return c;
@@ -88,14 +116,14 @@ static void lb_clear(int id) { SendMessageA(item(id), LB_RESETCONTENT, 0, 0); }
 static int reg_begin(void)
 {
     if (cpl_load(windir) < 0)
-        say("Warning: part of the registry could not be read.");
+        say(T(S_REG_PARTLY));
     return 1;
 }
 
 static int reg_end(void)
 {
     if (cpl_save(windir)) {
-        say("Cannot write the registry.");
+        say(T(S_REG_WRITE));
         return 0;
     }
     return 1;
@@ -135,27 +163,27 @@ static void display_page(void)
             for (int k = 0; k < 3; k++)
                 add_mode(wh[i][0], wh[i][1], bpp[k]);
     }
-    label("Screen resolution and colors:", X0, 16, 300);
+    label(T(S_DSP_LABEL), X0, 16, 380);
     add("LISTBOX", "", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, X0, 38, 240, 200, ID_LIST);
     char b[64];
     int sel = -1;
     for (int i = 0; i < nmodes; i++) {
-        snprintf(b, sizeof b, "%d x %d, %d-bit color", modes[i].w, modes[i].h, modes[i].bpp);
+        snprintf(b, sizeof b, T(S_DSP_MODE), modes[i].w, modes[i].h, modes[i].bpp);
         lb_add(ID_LIST, b);
         if (modes[i].w == cur.w && modes[i].h == cur.h && modes[i].bpp == cur.bpp)
             sel = i;
     }
     lb_set(ID_LIST, sel);
-    snprintf(b, sizeof b, "Now: %d x %d, %d-bit", cur.w, cur.h, cur.bpp);
+    snprintf(b, sizeof b, T(S_DSP_NOW), cur.w, cur.h, cur.bpp);
     label(b, X0, 248, 300);
-    add("BUTTON", "Apply", BS_PUSHBUTTON, X0 + 260, 38, 90, 26, ID_APPLY);
+    add("BUTTON", T(S_APPLY), BS_PUSHBUTTON, X0 + 260, 38, 100, 26, ID_APPLY);
 }
 
 static void display_apply(void)
 {
     int i = lb_sel(ID_LIST);
     if (i < 0 || i >= nmodes) {
-        say("Choose a mode first.");
+        say(T(S_DSP_CHOOSE));
         return;
     }
     reg_begin();
@@ -172,9 +200,9 @@ static void display_apply(void)
     dm.dmBitsPerPel = (DWORD)modes[i].bpp;
     dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
     if (change && change(&dm, CDS_TEST) == DISP_CHANGE_SUCCESSFUL && change(&dm, 0) == DISP_CHANGE_SUCCESSFUL)
-        say("Display mode changed and saved.");
+        say(T(S_DSP_CHANGED));
     else
-        say("Saved. The new mode is used from the next start.");
+        say(T(S_DSP_NEXT));
 }
 
 /* ---------------------------------------------------------------- sound */
@@ -185,7 +213,7 @@ static void sound_page(void)
     ndevs = cpl_devices(devs, 64, "MEDIA");
     char pref[96], b[200];
     cpl_get_sound(pref, sizeof pref);
-    label("Sound devices (the selected one plays sounds):", X0, 16, 370);
+    label(T(S_SND_LABEL), X0, 16, 390);
     add("LISTBOX", "", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, X0, 38, 370, 140, ID_LIST);
     int sel = ndevs ? 0 : -1;
     for (int i = 0; i < ndevs; i++) {
@@ -195,26 +223,26 @@ static void sound_page(void)
             sel = i;
     }
     if (!ndevs)
-        lb_add(ID_LIST, "(none: install a driver on the Drivers page)");
+        lb_add(ID_LIST, T(S_SND_NONE));
     lb_set(ID_LIST, sel);
-    add("BUTTON", "Use this device", BS_PUSHBUTTON, X0, 188, 140, 26, ID_APPLY);
-    add("BUTTON", "Test sound", BS_PUSHBUTTON, X0 + 150, 188, 110, 26, ID_TEST);
+    add("BUTTON", T(S_SND_USE), BS_PUSHBUTTON, X0, 188, 140, 26, ID_APPLY);
+    add("BUTTON", T(S_SND_TEST), BS_PUSHBUTTON, X0 + 150, 188, 110, 26, ID_TEST);
     const char *bl = getenv("BLASTER");
-    snprintf(b, sizeof b, "BLASTER=%s", bl ? bl : "(not set: legacy cards are not detected)");
-    label(b, X0, 226, 370);
+    snprintf(b, sizeof b, "BLASTER=%s", bl ? bl : T(S_SND_NOBLASTER));
+    label(b, X0, 226, 390);
 }
 
 static void sound_apply(void)
 {
     int i = lb_sel(ID_LIST);
     if (i < 0 || i >= ndevs) {
-        say("No sound device chosen.");
+        say(T(S_SND_NOTCHOSEN));
         return;
     }
     reg_begin();
     cpl_set_sound(devs[i].desc);
     if (reg_end())
-        say("Saved.");
+        say(T(S_SAVED));
 }
 
 static void sound_test(void)
@@ -223,10 +251,10 @@ static void sound_test(void)
     BOOL (WINAPI *play)(LPCSTR, HMODULE, DWORD) =
         mm ? (BOOL (WINAPI *)(LPCSTR, HMODULE, DWORD))(void *)GetProcAddress(mm, "PlaySoundA") : NULL;
     if (play && play("SystemDefault", NULL, 0x10000 /* SND_ALIAS */ | 1 /* SND_ASYNC */))
-        say("Playing the default sound.");
+        say(T(S_SND_PLAYING));
     else {
         MessageBeep(0);
-        say("No WINMM.DLL yet: only a beep. Sound in DOS boxes: SBTEST /V.");
+        say(T(S_SND_BEEP));
     }
 }
 
@@ -234,26 +262,26 @@ static void sound_test(void)
 
 static void mouse_swap_text(void)
 {
-    SetWindowTextA(item(ID_SWAP), mouse.swap ? "Buttons: left-handed" : "Buttons: right-handed");
+    SetWindowTextA(item(ID_SWAP), T(mouse.swap ? S_MOU_LEFT : S_MOU_RIGHT));
 }
 
 static void mouse_page(void)
 {
     reg_begin();
     cpl_get_mouse(&mouse);
-    label("Pointer speed:", X0, 16, 200);
+    label(T(S_MOU_SPEED), X0, 16, 240);
     add("LISTBOX", "", WS_BORDER | LBS_NOTIFY, X0, 38, 160, 60, ID_LIST);
-    lb_add(ID_LIST, "Slow");
-    lb_add(ID_LIST, "Medium");
-    lb_add(ID_LIST, "Fast");
+    lb_add(ID_LIST, T(S_MOU_SLOW));
+    lb_add(ID_LIST, T(S_MOU_MEDIUM));
+    lb_add(ID_LIST, T(S_MOU_FAST));
     lb_set(ID_LIST, mouse.speed < 0 ? 0 : mouse.speed > 2 ? 2 : mouse.speed);
-    label("Double-click time, ms:", X0, 112, 200);
+    label(T(S_MOU_DBLCLICK), X0, 112, 240);
     char b[16];
     snprintf(b, sizeof b, "%d", mouse.dblclick);
     add("EDIT", b, WS_BORDER | ES_AUTOHSCROLL, X0, 134, 80, 22, ID_EDIT);
     add("BUTTON", "", BS_PUSHBUTTON, X0, 172, 180, 26, ID_SWAP);
     mouse_swap_text();
-    add("BUTTON", "Apply", BS_PUSHBUTTON, X0 + 260, 38, 90, 26, ID_APPLY);
+    add("BUTTON", T(S_APPLY), BS_PUSHBUTTON, X0 + 260, 38, 100, 26, ID_APPLY);
 }
 
 static void mouse_apply(void)
@@ -262,7 +290,7 @@ static void mouse_apply(void)
     GetWindowTextA(item(ID_EDIT), b, sizeof b);
     int dc = atoi(b);
     if (dc < 100 || dc > 5000) {
-        say("Double-click time: 100 to 5000 ms.");
+        say(T(S_MOU_RANGE));
         return;
     }
     int s = lb_sel(ID_LIST);
@@ -286,7 +314,7 @@ static void mouse_apply(void)
         int a[3] = { acc[mouse.speed][0], acc[mouse.speed][1], acc[mouse.speed][2] };
         spi(SPI_SETMOUSE, 0, a, 0);
     }
-    say(swap && dct ? "Saved and applied." : "Saved.");
+    say(T(swap && dct ? S_MOU_APPLIED : S_SAVED));
 }
 
 /* ---------------------------------------------------------------- drivers */
@@ -299,23 +327,23 @@ static void fill_devices(void)
     lb_clear(ID_LIST);
     for (int i = 0; i < ndevs; i++) {
         snprintf(b, sizeof b, "%s - %s [%s]", devs[i].desc[0] ? devs[i].desc : "?", devs[i].id,
-                 devs[i].file[0] ? devs[i].file : "no driver file");
+                 devs[i].file[0] ? devs[i].file : T(S_DRV_NOFILE));
         lb_add(ID_LIST, b);
     }
     if (!ndevs)
-        lb_add(ID_LIST, "(no drivers installed)");
+        lb_add(ID_LIST, T(S_DRV_NONE));
 }
 
 static void drivers_page(void)
 {
-    label("Installed devices:", X0, 10, 300);
-    add("LISTBOX", "", WS_BORDER | WS_VSCROLL | WS_HSCROLL, X0, 30, 370, 100, ID_LIST);
+    label(T(S_DRV_INSTALLED_DEVS), X0, 10, 380);
+    add("LISTBOX", "", WS_BORDER | WS_VSCROLL | WS_HSCROLL, X0, 30, 390, 100, ID_LIST);
     fill_devices();
-    label("INF file of the new driver:", X0, 140, 300);
-    add("EDIT", "", WS_BORDER | ES_AUTOHSCROLL, X0, 160, 270, 22, ID_EDIT);
-    add("BUTTON", "Read INF", BS_PUSHBUTTON, X0 + 280, 158, 90, 26, ID_BROWSE);
-    add("LISTBOX", "", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, X0, 190, 370, 64, ID_LIST2);
-    add("BUTTON", "Install", BS_PUSHBUTTON, X0 + 280, 258, 90, 26, ID_INSTALL);
+    label(T(S_DRV_INF), X0, 140, 380);
+    add("EDIT", "", WS_BORDER | ES_AUTOHSCROLL, X0, 160, 280, 22, ID_EDIT);
+    add("BUTTON", T(S_DRV_READ), BS_PUSHBUTTON, X0 + 290, 158, 100, 26, ID_BROWSE);
+    add("LISTBOX", "", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, X0, 190, 390, 64, ID_LIST2);
+    add("BUTTON", T(S_DRV_INSTALL), BS_PUSHBUTTON, X0 + 290, 262, 100, 26, ID_INSTALL);
 }
 
 static void drop_inf(void)
@@ -338,42 +366,89 @@ static void drivers_read(void)
     dctx.quiet = 1;
     dctx.sep = '\\';
     if (!path[0] || !(cur_inf = drv_open(&dctx, path))) {
-        say("Cannot read that INF file.");
+        say(T(S_DRV_CANNOT_READ));
         return;
     }
     models = drv_models(cur_inf, &nmodels);
     for (int i = 0; i < nmodels; i++) {
         snprintf(b, sizeof b, "%s: %s (%s)", models[i].mfg, models[i].desc,
-                 models[i].nids ? models[i].ids[0] : "no id");
+                 models[i].nids ? models[i].ids[0] : T(S_DRV_NOID));
         lb_add(ID_LIST2, b);
     }
     lb_set(ID_LIST2, nmodels == 1 ? 0 : -1);
-    snprintf(b, sizeof b, "%d device(s) in the INF: choose one and press Install.", nmodels);
-    say(nmodels ? b : "The INF describes no devices.");
+    snprintf(b, sizeof b, T(S_DRV_MODELS), nmodels);
+    say(nmodels ? b : T(S_DRV_NOMODELS));
 }
 
 static void drivers_install(void)
 {
     int i = lb_sel(ID_LIST2);
     if (!cur_inf || i < 0 || i >= nmodels) {
-        say("Read an INF file and choose a device first.");
+        say(T(S_DRV_CHOOSE));
         return;
     }
     char key[100], b[300];
     dctx.missing = dctx.copied = 0;
     const char *err = drv_install(&dctx, &models[i], NULL, key, sizeof key);
+    installed = !err;
     if (err)
-        snprintf(b, sizeof b, "Not installed: %s.", err);
+        snprintf(b, sizeof b, T(S_DRV_FAILED), err);
     else
-        snprintf(b, sizeof b, "Installed (%s), %d file(s) copied%s. Restart win98rw to load it.", key,
-                 dctx.copied, dctx.missing ? ", SOME FILES MISSING next to the INF" : "");
+        snprintf(b, sizeof b, T(S_DRV_DONE), key, dctx.copied, dctx.missing ? T(S_DRV_MISSING) : "");
     say(b);
     fill_devices();
+}
+
+/* ---------------------------------------------------------------- language */
+
+static void check(int id, int on) { SendMessageA(item(id), BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0); }
+static int checked(int id) { return SendMessageA(item(id), BM_GETCHECK, 0, 0) == BST_CHECKED; }
+
+static void lang_show(void)
+{
+    check(ID_LANG_EN, lang.langid != 0x419);
+    check(ID_LANG_RU, lang.langid == 0x419);
+    check(ID_KEY_ALT, lang.hotkey == CPL_ALTSHIFT);
+    check(ID_KEY_CTRL, lang.hotkey == CPL_CTRLSHIFT);
+    check(ID_KEY_NONE, lang.hotkey == CPL_NOKEY);
+    check(ID_LAYOUT_RU, lang.russian);
+}
+
+static void lang_page(void)
+{
+    char b[100];
+    reg_begin();
+    cpl_get_lang(&lang);
+    label(T(S_LNG_UI), X0, 12, 250);
+    add("BUTTON", T(S_LNG_ENGLISH), BS_AUTORADIOBUTTON | WS_GROUP, X0 + 10, 32, 200, 18, ID_LANG_EN);
+    add("BUTTON", T(S_LNG_RUSSIAN), BS_AUTORADIOBUTTON, X0 + 10, 52, 200, 18, ID_LANG_RU);
+    add("STATIC", T(S_LNG_SWITCH), SS_LEFT | WS_GROUP, X0, 84, 250, 18, -1);
+    add("BUTTON", T(S_LNG_ALTSHIFT), BS_AUTORADIOBUTTON | WS_GROUP, X0 + 10, 104, 200, 18, ID_KEY_ALT);
+    add("BUTTON", T(S_LNG_CTRLSHIFT), BS_AUTORADIOBUTTON, X0 + 10, 124, 200, 18, ID_KEY_CTRL);
+    add("BUTTON", T(S_LNG_NOKEY), BS_AUTORADIOBUTTON, X0 + 10, 144, 200, 18, ID_KEY_NONE);
+    add("BUTTON", T(S_LNG_LAYOUT), BS_AUTOCHECKBOX | WS_GROUP, X0, 176, 390, 18, ID_LAYOUT_RU);
+    snprintf(b, sizeof b, T(S_LNG_CODEPAGES), lang.acp, lang.oemcp);
+    label(b, X0, 208, 390);
+    add("STATIC", T(S_LNG_NOTE), SS_LEFT, X0, 234, 390, 32, -1);
+    add("BUTTON", T(S_APPLY), BS_PUSHBUTTON | WS_GROUP, X0 + 260, 30, 100, 26, ID_APPLY);
+    lang_show();
+}
+
+static void lang_apply(void)
+{
+    lang.langid = checked(ID_LANG_RU) ? 0x419 : 0x409;
+    lang.hotkey = checked(ID_KEY_CTRL) ? CPL_CTRLSHIFT : checked(ID_KEY_NONE) ? CPL_NOKEY : CPL_ALTSHIFT;
+    lang.russian = checked(ID_LAYOUT_RU);
+    reg_begin();
+    int cp = cpl_set_lang(&lang);
+    if (reg_end())
+        say(T(cp ? S_LNG_SAVED_CP : S_LNG_SAVED));
 }
 
 /* ---------------------------------------------------------------- test */
 
 static int test_step;
+static struct cpl_lang test_lang;      /* the language settings before the test */
 
 static void test_end(int n, const char *what)
 {
@@ -429,10 +504,34 @@ static void test_tick(void)
         lb_set(ID_LIST2, 1);
         command(ID_INSTALL);
         GetWindowTextA(status, b, sizeof b);
-        if (strncmp(b, "Installed", 9))
+        if (!installed)
             return test_end(5, b);
         if (lb_count(ID_LIST) < 2)
             return test_end(6, "installed devices");
+        break;
+    case 4:                     /* the language page: change everything */
+        show_page(PG_LANG);
+        cpl_get_lang(&test_lang);
+        if (!checked(test_lang.langid == 0x419 ? ID_LANG_RU : ID_LANG_EN) || checked(ID_LAYOUT_RU) != test_lang.russian)
+            return test_end(7, "language page shows the registry");
+        lang.langid = test_lang.langid == 0x419 ? 0x409 : 0x419;
+        lang.hotkey = test_lang.hotkey == CPL_CTRLSHIFT ? CPL_NOKEY : CPL_CTRLSHIFT;
+        lang.russian = !test_lang.russian;
+        lang_show();
+        command(ID_APPLY);
+        cpl_load(windir);
+        cpl_get_lang(&lang);
+        if (lang.langid == test_lang.langid || lang.hotkey == test_lang.hotkey || lang.russian == test_lang.russian)
+            return test_end(8, "language settings not saved");
+        break;
+    case 5:                     /* and back as they were */
+        lang = test_lang;
+        lang_show();
+        command(ID_APPLY);
+        cpl_load(windir);
+        cpl_get_lang(&lang);
+        if (lang.langid != test_lang.langid || lang.hotkey != test_lang.hotkey || lang.russian != test_lang.russian)
+            return test_end(9, "language settings not restored");
         break;
     default:
         test_end(0, "");
@@ -455,9 +554,10 @@ static void show_page(int p)
     case PG_SOUND: sound_page(); break;
     case PG_MOUSE: mouse_page(); break;
     case PG_DRIVERS: drivers_page(); break;
+    case PG_LANG: lang_page(); break;
     }
-    char t[64];
-    snprintf(t, sizeof t, "Control Panel - %s", page_name[p]);
+    char t[100];
+    snprintf(t, sizeof t, T(S_TITLE_PAGE), T(S_PAGE + p));
     SetWindowTextA(mainwnd, t);
 }
 
@@ -475,6 +575,7 @@ static void command(int id)
     case PG_MOUSE * 1000 + ID_SWAP: mouse.swap = !mouse.swap; mouse_swap_text(); break;
     case PG_DRIVERS * 1000 + ID_BROWSE: drivers_read(); break;
     case PG_DRIVERS * 1000 + ID_INSTALL: drivers_install(); break;
+    case PG_LANG * 1000 + ID_APPLY: lang_apply(); break;
     }
 }
 
@@ -514,18 +615,17 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE prev, LPSTR cmd, int show)
     wc.lpszClassName = "W98RWControl";
     if (!RegisterClassA(&wc))
         return 1;
-    mainwnd = CreateWindowExA(0, wc.lpszClassName, "Control Panel",
+    mainwnd = CreateWindowExA(0, wc.lpszClassName, T(S_TITLE),
                               WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                               CW_USEDEFAULT, CW_USEDEFAULT, W, H, NULL, NULL, hi, NULL);
     if (!mainwnd)
         return 1;
+    font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
     for (int i = 0; i < NPAGES; i++)
-        nav[i] = CreateWindowExA(0, "BUTTON", page_name[i], WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                 10, 12 + i * 36, NAV_W, 30, mainwnd, (HMENU)(INT_PTR)(ID_NAV + i), hi, NULL);
+        nav[i] = child("BUTTON", T(S_PAGE + i), BS_PUSHBUTTON, 10, 12 + i * 36, NAV_W, 30, ID_NAV + i);
     RECT rc;
     GetClientRect(mainwnd, &rc);
-    status = CreateWindowExA(0, "STATIC", "", WS_CHILD | WS_VISIBLE | SS_LEFT, 10, rc.bottom - 24,
-                             rc.right - 20, 18, mainwnd, NULL, hi, NULL);
+    status = child("STATIC", "", SS_LEFT, 10, rc.bottom - STATUS_H - 4, rc.right - 20, STATUS_H, -1);
 
     int p = PG_DISPLAY;
     while (cmd && *cmd == ' ')
@@ -533,7 +633,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE prev, LPSTR cmd, int show)
     if (cmd && (cmd[0] == '/' || cmd[0] == '-') && (cmd[1] | 0x20) == 't')
         SetTimer(mainwnd, 1, 200, NULL);
     for (int i = 0; cmd && i < NPAGES; i++)
-        if (!_strnicmp(cmd, page_name[i], strlen(page_name[i])))
+        if (!_strnicmp(cmd, page_arg[i], strlen(page_arg[i])))
             p = i;
     show_page(p);
     ShowWindow(mainwnd, show);
