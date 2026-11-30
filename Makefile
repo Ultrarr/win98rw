@@ -1,9 +1,17 @@
 # win98rw top-level build. Run inside the toolchain container (see Dockerfile)
-# or on any Linux with the packages from scripts/deps.sh.
+# or on any Linux with the packages from scripts/deps.sh and the compilers
+# from scripts/toolchain.sh.
+# The i686-elf cross compiler from scripts/toolchain.sh when it is on PATH,
+# otherwise the host's GCC with -m32.
+TC := $(if $(shell command -v i686-elf-gcc 2>/dev/null),i686-elf-,)
 NASM ?= nasm
-CC ?= gcc
-LD ?= ld
-OBJCOPY ?= objcopy
+ifeq ($(origin CC),default)
+CC := $(TC)gcc
+endif
+ifeq ($(origin LD),default)
+LD := $(TC)ld
+endif
+OBJCOPY ?= $(TC)objcopy
 B := build
 
 CFLAGS := -m32 -march=i486 -mtune=pentium -O2 -std=gnu11 -Wall -Wextra -Werror \

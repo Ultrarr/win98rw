@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  actions: write   # the toolchain layer cache
 
 concurrency:
   group: ci-${{ github.head_ref || github.ref_name }}
@@ -16,12 +17,28 @@ concurrency:
 jobs:
   build-test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
+      - uses: docker/setup-buildx-action@v3
+
+      # The compiler stage (GCC, binutils, mingw-w64, NASM from source) takes
+      # about half an hour; its layers are cached until scripts/toolchain.*
+      # or the base image change.
       - name: Build toolchain container
-        run: docker build -t win98rw-tools .
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: win98rw-tools
+          cache-from: type=gha,scope=tools
+          cache-to: type=gha,scope=tools,mode=max
+
+      - name: Compiler versions
+        run: |
+          docker run --rm win98rw-tools sh -c \
+            'i686-elf-gcc --version | head -1; i686-elf-ld --version | head -1; i686-w64-mingw32-gcc --version | head -1; nasm -v'
 
       - name: Cache FreeDOS base
         uses: actions/cache@v4
