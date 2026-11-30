@@ -536,10 +536,37 @@ EXPORT BOOL WINAPI SwapMouseButton(BOOL s) { return FALSE; }
 
 /* ------------------------------------------------------ the message loop */
 
+/* the display shared with DOS VMs (KERNEL32's W98RW_DisplayEvents) */
+static void display_poll(void)
+{
+    static int looked;
+    static DWORD (WINAPI *events)(LPDWORD, LPDWORD);
+    static BOOL (WINAPI *full)(DWORD, BOOL);
+    if (!looked) {
+        looked = 1;
+        HMODULE k = GetModuleHandleA("KERNEL32.DLL");
+        events = (void *)GetProcAddress(k, "W98RW_DisplayEvents");
+        full = (void *)GetProcAddress(k, "W98RW_DosVmFullScreen");
+    }
+    if (!events)
+        return;
+    DWORD vm = 0, focus = 0, e = events(&vm, &focus);
+    if ((e & 2) && full) {              /* a VM wants the whole screen */
+        gdi_cursor(mouse_x, mouse_y, 0);
+        struct rm r = { 0 };
+        r.eax = 0x0003;
+        bios(0x10, &r);
+        full(vm, TRUE);
+    }
+    if (e & 1)                          /* the screen is ours again */
+        W98RW_UserScreenRestored();
+}
+
 static void yield(void)
 {
     show_cursor();
     __asm__ volatile("int $0x2f" :: "a"(0x1680) : "memory", "cc");
+    display_poll();
 }
 
 static int matches(const MSG *m, HWND h, UINT lo, UINT hi)

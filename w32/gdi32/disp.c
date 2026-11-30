@@ -243,6 +243,16 @@ static int vbe_mode(int want_w, int want_h)
     return 1;
 }
 
+/* tell the kernel we own the display, so DOS windows and full-screen DOS
+ * VMs can share it (KERNEL32's W98RW_DisplayOwner, if it has one) */
+static void display_owner(int on)
+{
+    BOOL (WINAPI *owner)(BOOL, void *, DWORD) =
+        (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_DisplayOwner");
+    if (owner && mode_set)
+        owner(on, on ? screen.bits : NULL, on ? (DWORD)(screen.pitch * screen.h) : 0);
+}
+
 void disp_init(void)
 {
     if (screen_ready)
@@ -281,12 +291,14 @@ void disp_init(void)
     memcpy(screen.pal, screen_pal, sizeof screen_pal);
     dac_write(0, 256);
     memset(screen.bits, 0, (unsigned)(screen.pitch * screen.h));
+    display_owner(1);
 }
 
 void disp_exit(void)
 {
     if (!mode_set)
         return;
+    display_owner(0);
     mode_set = 0;
     struct rm r = { 0 };
     r.eax = 0x0003;
