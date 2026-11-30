@@ -1,0 +1,1040 @@
+/* DirectSound objects: IDirectSound(8), sound buffers (primary and
+ * secondary, IDirectSoundBuffer8), IDirectSound3DBuffer and
+ * IDirectSound3DListener, IDirectSoundNotify; DirectSoundCreate(8),
+ * enumeration, the class factory, and capture answering "no driver".
+ * Semantics follow the DirectX SDK documentation and Wine's dsound tests.
+ * Our choices: the primary format starts at 22.05 kHz 16-bit stereo (the
+ * documented default is 8-bit) where the card has it; deferred 3D
+ * settings apply at once; window focus does not mute buffers.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#define INITGUID
+#include "ds.h"
+
+struct dsdev *the_dev;
+struct sndapi snd;
+
+/* our device's GUID (made up for win98rw) */
+DEFINE_GUID(W98RW_DSDEV, 0x77393872, 0x7773, 0x4453, 0x8B, 0x31, 0x36, 0x00, 0x00, 0x00, 0x00, 0x01);
+DEFINE_GUID(IID_IUnknown_, 0x00000000, 0x0000, 0x0000, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46);
+DEFINE_GUID(IID_IClassFactory_, 0x00000001, 0x0000, 0x0000, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46);
+
+static const GUID ds_guid_null;
+static int same(REFGUID a, const GUID *b) { return !memcmp(a, b, sizeof(GUID)); }
+
+int snd_load(void)
+{
+    if (snd.open)
+        return 1;
+    HMODULE m = LoadLibraryA("WINMM.DLL");
+    if (!m)
+        return 0;
+    snd.supports = (void *)GetProcAddress(m, "W98RW_SndSupports");
+    snd.name = (void *)GetProcAddress(m, "W98RW_SndName");
+    snd.close = (void *)GetProcAddress(m, "W98RW_SndClose");
+    snd.played = (void *)GetProcAddress(m, "W98RW_SndPlayed");
+    snd.ring = (void *)GetProcAddress(m, "W98RW_SndRing");
+    snd.pause = (void *)GetProcAddress(m, "W98RW_SndPause");
+    snd.open = (void *)GetProcAddress(m, "W98RW_SndOpen");
+    if (!snd.supports || !snd.name || !snd.close || !snd.played || !snd.ring || !snd.pause)
+        snd.open = NULL;
+    return snd.open != NULL;
+}
+
+static void *zalloc(u32 n) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n); }
+static void zfree(void *p) { if (p) HeapFree(GetProcessHeap(), 0, p); }
+
+static void pcm(WAVEFORMATEX *f, u32 rate, int bits, int ch)
+{
+    f->wFormatTag = WAVE_FORMAT_PCM;
+    f->nChannels = (WORD)ch;
+    f->nSamplesPerSec = rate;
+    f->wBitsPerSample = (WORD)bits;
+    f->nBlockAlign = (WORD)(ch * bits / 8);
+    f->nAvgBytesPerSec = rate * f->nBlockAlign;
+    f->cbSize = 0;
+}
+
+static int fmt_ok(const WAVEFORMATEX *f)
+{
+    return f && (f->wFormatTag == WAVE_FORMAT_PCM || f->wFormatTag == WAVE_FORMAT_EXTENSIBLE) &&
+           (f->wBitsPerSample == 8 || f->wBitsPerSample == 16) && (f->nChannels == 1 || f->nChannels == 2) &&
+           f->nSamplesPerSec >= DSBFREQUENCY_MIN && f->nSamplesPerSec <= DSBFREQUENCY_MAX &&
+           f->nBlockAlign == f->nChannels * f->wBitsPerSample / 8;
+}
+
+/* the card format closest to f */
+static void nearest_hw(const WAVEFORMATEX *f, WAVEFORMATEX *o)
+{
+    static const u32 rates[] = { 44100, 22050, 11025 };
+    pcm(o, f->nSamplesPerSec, f->wBitsPerSample, f->nChannels);
+    for (int bits = o->wBitsPerSample; bits >= 8; bits -= 8)
+        for (int ch = o->nChannels; ch >= 1; ch--) {
+            pcm(o, f->nSamplesPerSec, bits, ch);
+            if (snd.supports(o))
+                return;
+            for (u32 i = 0; i < 3; i++) {
+                pcm(o, rates[i], bits, ch);
+                if (rates[i] <= f->nSamplesPerSec && snd.supports(o))
+                    return;
+            }
+        }
+    pcm(o, 22050, 8, 1);
+}
+
+static HRESULT open_card(struct dsdev *d, const WAVEFORMATEX *want)
+{
+    WAVEFORMATEX f;
+    nearest_hw(want, &f);
+    MMRESULT r = snd.open(&f, ds_pump);
+    if (r)
+        return r == MMSYSERR_ALLOCATED ? DSERR_ALLOCATED : DSERR_NODRIVER;
+    d->pfmt = f;
+    d->open = 1;
+    the_dev = d;
+    mix_init(d);
+    return DS_OK;
+}
+
+static void close_card(struct dsdev *d)
+{
+    if (!d->open)
+        return;
+    snd.close();
+    d->open = 0;
+    d->ring = NULL;
+    if (the_dev == d)
+        the_dev = NULL;
+}
+
+/* ===================================================== sound buffers */
+
+#define BUF(p) ((struct dsbuf *)(p))
+#define BUF3D(p) ((struct dsbuf *)((char *)(p) - offsetof_(vt3d)))
+#define BUFNOT(p) ((struct dsbuf *)((char *)(p) - offsetof_(vtnot)))
+#define offsetof_(f) __builtin_offsetof(struct dsbuf, f)
+
+extern const void *const buf_vt[], *const b3d_vt[], *const lis_vt[], *const not_vt[];
+static void dev_release_check(struct dsdev *d);
+
+static HRESULT WINAPI b_qi(void *self, REFIID iid, void **out)
+{
+    struct dsbuf *b = BUF(self);
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+    if (same(iid, &IID_IUnknown_) || same(iid, &IID_IDirectSoundBuffer) ||
+        (same(iid, &IID_IDirectSoundBuffer8) && !b->primary && b->dev->is8))
+        *out = &b->vt;
+    else if (same(iid, &IID_IDirectSound3DBuffer) && !b->primary && (b->flags & DSBCAPS_CTRL3D))
+        *out = &b->vt3d;
+    else if (same(iid, &IID_IDirectSound3DListener) && b->primary && (b->flags & DSBCAPS_CTRL3D))
+        *out = &b->vt3d;
+    else if (same(iid, &IID_IDirectSoundNotify) && !b->primary && (b->flags & DSBCAPS_CTRLPOSITIONNOTIFY))
+        *out = &b->vtnot;
+    if (!*out)
+        return E_NOINTERFACE;
+    InterlockedIncrement(&b->ref);
+    return S_OK;
+}
+
+static ULONG WINAPI b_addref(void *self) { return (ULONG)InterlockedIncrement(&BUF(self)->ref); }
+
+static void unlink_buf(struct dsbuf *b)
+{
+    struct dsdev *d = b->dev;
+    for (struct dsbuf **p = &d->bufs; *p; p = &(*p)->next)
+        if (*p == b) {
+            *p = b->next;
+            break;
+        }
+    if (d->primary == b)
+        d->primary = NULL;
+}
+
+static ULONG WINAPI b_release(void *self)
+{
+    struct dsbuf *b = BUF(self);
+    LONG r = InterlockedDecrement(&b->ref);
+    if (r > 0)
+        return (ULONG)r;
+    struct dsdev *d = b->dev;
+    unlink_buf(b);
+    if (b->data && --b->data->ref <= 0) {
+        zfree(b->data->mem);
+        zfree(b->data);
+    }
+    zfree(b);
+    dev_release_check(d);
+    return 0;
+}
+
+static HRESULT WINAPI b_getcaps(void *self, LPDSBCAPS c)
+{
+    struct dsbuf *b = BUF(self);
+    if (!c || c->dwSize < sizeof *c)
+        return DSERR_INVALIDPARAM;
+    c->dwFlags = b->flags | (b->primary ? 0 : DSBCAPS_LOCSOFTWARE);
+    c->dwBufferBytes = b->primary ? b->dev->ring_size : b->data->size;
+    c->dwUnlockTransferRate = 0;
+    c->dwPlayCpuOverhead = 0;
+    return DS_OK;
+}
+
+static HRESULT WINAPI b_getpos(void *self, LPDWORD play, LPDWORD write)
+{
+    struct dsbuf *b = BUF(self);
+    struct dsdev *d = b->dev;
+    if (b->primary) {
+        if (!d->open)
+            return DSERR_BUFFERLOST;
+        u32 p = snd.played();
+        mix_update(d);
+        if (play)
+            *play = p % d->ring_size;
+        if (write)
+            *write = (d->level == DSSCL_WRITEPRIMARY ? p + d->guard : d->mixed) % d->ring_size;
+        return DS_OK;
+    }
+    mix_update(d);
+    if (play)
+        *play = buf_play_cursor(b) * b->frame;
+    if (write)
+        *write = (b->playing && !b->ending ? b->pos : buf_play_cursor(b)) * b->frame;
+    return DS_OK;
+}
+
+static HRESULT WINAPI b_getformat(void *self, LPWAVEFORMATEX f, DWORD size, LPDWORD written)
+{
+    struct dsbuf *b = BUF(self);
+    const WAVEFORMATEX *src = b->primary ? &b->dev->pfmt : &b->fmt;
+    DWORD n = sizeof(WAVEFORMATEX);
+    if (!f && !written)
+        return DSERR_INVALIDPARAM;
+    if (f) {
+        if (size < 16)
+            return DSERR_INVALIDPARAM;
+        memcpy(f, src, size < n ? size : n);
+        if (size >= n)
+            f->cbSize = 0;
+        n = size < n ? size : n;
+    }
+    if (written)
+        *written = n;
+    return DS_OK;
+}
+
+static HRESULT WINAPI b_getvolume(void *self, LPLONG v)
+{
+    struct dsbuf *b = BUF(self);
+    if (!v)
+        return DSERR_INVALIDPARAM;
+    if (!(b->flags & DSBCAPS_CTRLVOLUME))
+        return DSERR_CONTROLUNAVAIL;
+    *v = b->primary ? b->dev->master : b->vol;
+    return DS_OK;
+}
+
+static HRESULT WINAPI b_getpan(void *self, LPLONG v)
+{
+    struct dsbuf *b = BUF(self);
+    if (!v)
+        return DSERR_INVALIDPARAM;
+    if (!(b->flags & DSBCAPS_CTRLPAN))
+        return DSERR_CONTROLUNAVAIL;
+    *v = b->pan;
+    return DS_OK;
+}
+
+static HRESULT WINAPI b_getfreq(void *self, LPDWORD v)
+{
+    struct dsbuf *b = BUF(self);
+    if (!v)
+        return DSERR_INVALIDPARAM;
+    if (!(b->flags & DSBCAPS_CTRLFREQUENCY))
+        return DSERR_CONTROLUNAVAIL;
+    *v = b->primary ? b->dev->pfmt.nSamplesPerSec : b->freq;
+    return DS_OK;
+}
+
+static HRESULT WINAPI b_getstatus(void *self, LPDWORD s)
+{
+    struct dsbuf *b = BUF(self);
+    if (!s)
+        return DSERR_INVALIDPARAM;
+    mix_update(b->dev);
+    *s = 0;
+    if (b->primary)
+        *s = DSBSTATUS_PLAYING | DSBSTATUS_LOOPING;
+    else if (b->playing)
+        *s = DSBSTATUS_PLAYING | (b->looping ? DSBSTATUS_LOOPING : 0);
+    if (!b->dev->open)
+        *s |= DSBSTATUS_BUFFERLOST;
+    return DS_OK;
+}
+
+static HRESULT WINAPI b_initialize(void *self, LPDIRECTSOUND ds, LPCDSBUFFERDESC desc) { return DSERR_ALREADYINITIALIZED; }
+
+static HRESULT WINAPI b_lock(void *self, DWORD off, DWORD n, LPVOID *p1, LPDWORD n1, LPVOID *p2, LPDWORD n2, DWORD flags)
+{
+    struct dsbuf *b = BUF(self);
+    struct dsdev *d = b->dev;
+    u8 *mem;
+    u32 size;
+    if (!p1 || !n1)
+        return DSERR_INVALIDPARAM;
+    if (b->primary) {
+        if (d->level != DSSCL_WRITEPRIMARY)
+            return DSERR_PRIOLEVELNEEDED;
+        if (!d->open)
+            return DSERR_BUFFERLOST;
+        mem = d->ring;
+        size = d->ring_size;
+    } else {
+        mem = b->data->mem;
+        size = b->data->size;
+    }
+    if (flags & DSBLOCK_FROMWRITECURSOR) {
+        DWORD w;
+        b_getpos(self, NULL, &w);
+        off = w;
+    }
+    if (flags & DSBLOCK_ENTIREBUFFER)
+        n = size;
+    if (off >= size || n > size || !n)
+        return DSERR_INVALIDPARAM;
+    *p1 = mem + off;
+    if (off + n <= size) {
+        *n1 = n;
+        if (p2)
+            *p2 = NULL;
+        if (n2)
+            *n2 = 0;
+    } else {
+        *n1 = size - off;
+        if (p2)
+            *p2 = mem;
+        if (n2)
+            *n2 = n - (size - off);
+    }
+    return DS_OK;
+}
+
+static HRESULT WINAPI b_play(void *self, DWORD r1, DWORD prio, DWORD flags)
+{
+    struct dsbuf *b = BUF(self);
+    struct dsdev *d = b->dev;
+    if (!d->open)
+        return DSERR_BUFFERLOST;
+    if (b->primary) {
+        snd.pause(FALSE);
+        return DS_OK;
+    }
+    if (d->level == DSSCL_WRITEPRIMARY)
+        return DSERR_INVALIDCALL;
+    mix_update(d);
+    b->looping = (flags & DSBPLAY_LOOPING) != 0;
+    if (!b->playing || b->ending) {
+        if (b->ending)
+            b->pos = 0;
+        b->ending = 0;
+        b->playing = 1;
+        b->start_pos = b->pos;
+        b->started_at = d->mixed;
+        b->last_play = b->pos * b->frame;
+        if (b->flags & DSBCAPS_CTRL3D)
+            buf_3d(b);
+    }
+    mix_update(d);
+    return DS_OK;
+}
+
+static HRESULT WINAPI b_setpos(void *self, DWORD pos)
+{
+    struct dsbuf *b = BUF(self);
+    if (b->primary)
+        return DSERR_INVALIDCALL;
+    if (pos >= b->data->size)
+        return DSERR_INVALIDPARAM;
+    mix_update(b->dev);
+    b->pos = pos / b->frame;
+    b->frac = 0;
+    b->ending = 0;
+    b->start_pos = b->pos;
+    b->started_at = b->dev->mixed;
+    b->last_play = b->pos * b->frame;
+    return DS_OK;
+}
+
+static HRESULT WINAPI b_setformat(void *self, LPCWAVEFORMATEX f)
+{
+    struct dsbuf *b = BUF(self);
+    struct dsdev *d = b->dev;
+    if (!b->primary)
+        return DSERR_INVALIDCALL;
+    if (!fmt_ok(f))
+        return DSERR_INVALIDPARAM;
+    if (d->level < DSSCL_PRIORITY)
+        return DSERR_PRIOLEVELNEEDED;
+    WAVEFORMATEX n;
+    nearest_hw(f, &n);
+    if (!memcmp(&n, &d->pfmt, sizeof n))
+        return DS_OK;
+    close_card(d);
+    HRESULT r = open_card(d, &n);
+    for (struct dsbuf *x = d->bufs; x; x = x->next)
+        x->started_at = d->mixed;
+    return r;
+}
+
+static HRESULT WINAPI b_setvolume(void *self, LONG v)
+{
+    struct dsbuf *b = BUF(self);
+    if (!(b->flags & DSBCAPS_CTRLVOLUME))
+        return DSERR_CONTROLUNAVAIL;
+    if (v > DSBVOLUME_MAX || v < DSBVOLUME_MIN)
+        return DSERR_INVALIDPARAM;
+    if (b->primary)
+        b->dev->master = v;
+    else
+        b->vol = v;
+    return DS_OK;
+}
+
+static HRESULT WINAPI b_setpan(void *self, LONG v)
+{
+    struct dsbuf *b = BUF(self);
+    if (!(b->flags & DSBCAPS_CTRLPAN))
+        return DSERR_CONTROLUNAVAIL;
+    if (v > DSBPAN_RIGHT || v < DSBPAN_LEFT)
+        return DSERR_INVALIDPARAM;
+    b->pan = v;
+    return DS_OK;
+}
+
+static HRESULT WINAPI b_setfreq(void *self, DWORD v)
+{
+    struct dsbuf *b = BUF(self);
+    if (b->primary || !(b->flags & DSBCAPS_CTRLFREQUENCY))
+        return DSERR_CONTROLUNAVAIL;
+    if (v == DSBFREQUENCY_ORIGINAL)
+        v = b->fmt.nSamplesPerSec;
+    if (v < DSBFREQUENCY_MIN || v > DSBFREQUENCY_MAX)
+        return DSERR_INVALIDPARAM;
+    mix_update(b->dev);
+    b->freq = v;
+    return DS_OK;
+}
+
+static HRESULT WINAPI b_stop(void *self)
+{
+    struct dsbuf *b = BUF(self);
+    if (b->primary) {
+        if (b->dev->level == DSSCL_WRITEPRIMARY && b->dev->open)
+            snd.pause(TRUE);
+        return DS_OK;
+    }
+    mix_update(b->dev);
+    if (b->playing) {
+        u32 p = buf_play_cursor(b);
+        b->pos = b->ending ? 0 : p;
+        b->frac = 0;
+        b->playing = b->ending = 0;
+        buf_signal_stop(b);
+    }
+    return DS_OK;
+}
+
+static HRESULT WINAPI b_unlock(void *self, LPVOID p1, DWORD n1, LPVOID p2, DWORD n2) { return DS_OK; }
+static HRESULT WINAPI b_restore(void *self) { return DS_OK; }
+static HRESULT WINAPI b_setfx(void *self, DWORD n, LPDSEFFECTDESC d, LPDWORD r)
+{
+    return n ? DSERR_CONTROLUNAVAIL : DS_OK;    /* no DMO effects */
+}
+static HRESULT WINAPI b_acquire(void *self, DWORD f, DWORD n, LPDWORD r) { return DS_OK; }
+static HRESULT WINAPI b_getobj(void *self, REFGUID g, DWORD i, REFGUID iid, LPVOID *o)
+{
+    if (o)
+        *o = NULL;
+    return DSERR_OBJECTNOTFOUND;
+}
+
+const void *const buf_vt[] = {
+    b_qi, b_addref, b_release, b_getcaps, b_getpos, b_getformat, b_getvolume, b_getpan, b_getfreq,
+    b_getstatus, b_initialize, b_lock, b_play, b_setpos, b_setformat, b_setvolume, b_setpan,
+    b_setfreq, b_stop, b_unlock, b_restore, b_setfx, b_acquire, b_getobj,
+};
+
+/* ----------------------------------------------------- IDirectSoundNotify */
+
+static HRESULT WINAPI n_qi(void *self, REFIID iid, void **out) { return b_qi(BUFNOT(self), iid, out); }
+static ULONG WINAPI n_addref(void *self) { return b_addref(BUFNOT(self)); }
+static ULONG WINAPI n_release(void *self) { return b_release(BUFNOT(self)); }
+
+static HRESULT WINAPI n_set(void *self, DWORD n, LPCDSBPOSITIONNOTIFY p)
+{
+    struct dsbuf *b = BUFNOT(self);
+    if (n > MAX_NOTIFY || (n && !p))
+        return DSERR_INVALIDPARAM;
+    if (b->playing)
+        return DSERR_INVALIDCALL;
+    for (DWORD i = 0; i < n; i++)
+        if (p[i].dwOffset != (DWORD)DSBPN_OFFSETSTOP && p[i].dwOffset >= b->data->size)
+            return DSERR_INVALIDPARAM;
+    memcpy(b->notify, p, n * sizeof *p);
+    b->nnotify = n;
+    return DS_OK;
+}
+
+const void *const not_vt[] = { n_qi, n_addref, n_release, n_set };
+
+/* ------------------------------------------------- IDirectSound3DBuffer */
+
+static HRESULT WINAPI t_qi(void *self, REFIID iid, void **out) { return b_qi(BUF3D(self), iid, out); }
+static ULONG WINAPI t_addref(void *self) { return b_addref(BUF3D(self)); }
+static ULONG WINAPI t_release(void *self) { return b_release(BUF3D(self)); }
+#define B3 (&BUF3D(self)->p3d)
+#define DONE3 do { buf_3d(BUF3D(self)); return DS_OK; } while (0)
+static HRESULT WINAPI t_getall(void *self, LPDS3DBUFFER p)
+{
+    if (!p || p->dwSize < sizeof *p)
+        return DSERR_INVALIDPARAM;
+    *p = *B3;
+    return DS_OK;
+}
+static HRESULT WINAPI t_getcone(void *self, LPDWORD i, LPDWORD o)
+{
+    if (i) *i = B3->dwInsideConeAngle;
+    if (o) *o = B3->dwOutsideConeAngle;
+    return DS_OK;
+}
+static HRESULT WINAPI t_getconeor(void *self, LPD3DVECTOR v) { if (!v) return DSERR_INVALIDPARAM; *v = B3->vConeOrientation; return DS_OK; }
+static HRESULT WINAPI t_getconevol(void *self, LPLONG v) { if (!v) return DSERR_INVALIDPARAM; *v = B3->lConeOutsideVolume; return DS_OK; }
+static HRESULT WINAPI t_getmax(void *self, LPD3DVALUE v) { if (!v) return DSERR_INVALIDPARAM; *v = B3->flMaxDistance; return DS_OK; }
+static HRESULT WINAPI t_getmin(void *self, LPD3DVALUE v) { if (!v) return DSERR_INVALIDPARAM; *v = B3->flMinDistance; return DS_OK; }
+static HRESULT WINAPI t_getmode(void *self, LPDWORD v) { if (!v) return DSERR_INVALIDPARAM; *v = B3->dwMode; return DS_OK; }
+static HRESULT WINAPI t_getpos(void *self, LPD3DVECTOR v) { if (!v) return DSERR_INVALIDPARAM; *v = B3->vPosition; return DS_OK; }
+static HRESULT WINAPI t_getvel(void *self, LPD3DVECTOR v) { if (!v) return DSERR_INVALIDPARAM; *v = B3->vVelocity; return DS_OK; }
+static HRESULT WINAPI t_setall(void *self, LPCDS3DBUFFER p, DWORD a)
+{
+    if (!p || p->dwSize < sizeof *p)
+        return DSERR_INVALIDPARAM;
+    *B3 = *p;
+    B3->dwSize = sizeof *p;
+    DONE3;
+}
+static HRESULT WINAPI t_setcone(void *self, DWORD i, DWORD o, DWORD a)
+{
+    if (i > 360 || o > 360)
+        return DSERR_INVALIDPARAM;
+    B3->dwInsideConeAngle = i;
+    B3->dwOutsideConeAngle = o;
+    DONE3;
+}
+static HRESULT WINAPI t_setconeor(void *self, D3DVALUE x, D3DVALUE y, D3DVALUE z, DWORD a)
+{
+    B3->vConeOrientation.x = x; B3->vConeOrientation.y = y; B3->vConeOrientation.z = z;
+    DONE3;
+}
+static HRESULT WINAPI t_setconevol(void *self, LONG v, DWORD a)
+{
+    if (v > 0 || v < DSBVOLUME_MIN)
+        return DSERR_INVALIDPARAM;
+    B3->lConeOutsideVolume = v;
+    DONE3;
+}
+static HRESULT WINAPI t_setmax(void *self, D3DVALUE v, DWORD a) { if (v <= 0) return DSERR_INVALIDPARAM; B3->flMaxDistance = v; DONE3; }
+static HRESULT WINAPI t_setmin(void *self, D3DVALUE v, DWORD a) { if (v <= 0) return DSERR_INVALIDPARAM; B3->flMinDistance = v; DONE3; }
+static HRESULT WINAPI t_setmode(void *self, DWORD v, DWORD a) { if (v > DS3DMODE_DISABLE) return DSERR_INVALIDPARAM; B3->dwMode = v; DONE3; }
+static HRESULT WINAPI t_setpos(void *self, D3DVALUE x, D3DVALUE y, D3DVALUE z, DWORD a)
+{
+    B3->vPosition.x = x; B3->vPosition.y = y; B3->vPosition.z = z;
+    DONE3;
+}
+static HRESULT WINAPI t_setvel(void *self, D3DVALUE x, D3DVALUE y, D3DVALUE z, DWORD a)
+{
+    B3->vVelocity.x = x; B3->vVelocity.y = y; B3->vVelocity.z = z;
+    return DS_OK;
+}
+
+const void *const b3d_vt[] = {
+    t_qi, t_addref, t_release, t_getall, t_getcone, t_getconeor, t_getconevol, t_getmax, t_getmin,
+    t_getmode, t_getpos, t_getvel, t_setall, t_setcone, t_setconeor, t_setconevol, t_setmax, t_setmin,
+    t_setmode, t_setpos, t_setvel,
+};
+
+/* ----------------------------------------------- IDirectSound3DListener */
+
+#define LIS (&BUF3D(self)->dev->lis)
+static void relisten(struct dsdev *d)
+{
+    for (struct dsbuf *b = d->bufs; b; b = b->next)
+        if (!b->primary && (b->flags & DSBCAPS_CTRL3D))
+            buf_3d(b);
+}
+#define DONEL do { relisten(BUF3D(self)->dev); return DS_OK; } while (0)
+static HRESULT WINAPI l_getall(void *self, LPDS3DLISTENER p)
+{
+    if (!p || p->dwSize < sizeof *p)
+        return DSERR_INVALIDPARAM;
+    *p = *LIS;
+    return DS_OK;
+}
+static HRESULT WINAPI l_getdist(void *self, LPD3DVALUE v) { if (!v) return DSERR_INVALIDPARAM; *v = LIS->flDistanceFactor; return DS_OK; }
+static HRESULT WINAPI l_getdop(void *self, LPD3DVALUE v) { if (!v) return DSERR_INVALIDPARAM; *v = LIS->flDopplerFactor; return DS_OK; }
+static HRESULT WINAPI l_getor(void *self, LPD3DVECTOR f, LPD3DVECTOR t)
+{
+    if (!f || !t)
+        return DSERR_INVALIDPARAM;
+    *f = LIS->vOrientFront;
+    *t = LIS->vOrientTop;
+    return DS_OK;
+}
+static HRESULT WINAPI l_getpos(void *self, LPD3DVECTOR v) { if (!v) return DSERR_INVALIDPARAM; *v = LIS->vPosition; return DS_OK; }
+static HRESULT WINAPI l_getroll(void *self, LPD3DVALUE v) { if (!v) return DSERR_INVALIDPARAM; *v = LIS->flRolloffFactor; return DS_OK; }
+static HRESULT WINAPI l_getvel(void *self, LPD3DVECTOR v) { if (!v) return DSERR_INVALIDPARAM; *v = LIS->vVelocity; return DS_OK; }
+static HRESULT WINAPI l_setall(void *self, LPCDS3DLISTENER p, DWORD a)
+{
+    if (!p || p->dwSize < sizeof *p)
+        return DSERR_INVALIDPARAM;
+    *LIS = *p;
+    LIS->dwSize = sizeof *p;
+    DONEL;
+}
+static HRESULT WINAPI l_setdist(void *self, D3DVALUE v, DWORD a) { if (v <= 0) return DSERR_INVALIDPARAM; LIS->flDistanceFactor = v; DONEL; }
+static HRESULT WINAPI l_setdop(void *self, D3DVALUE v, DWORD a) { if (v < 0 || v > 10) return DSERR_INVALIDPARAM; LIS->flDopplerFactor = v; return DS_OK; }
+static HRESULT WINAPI l_setor(void *self, D3DVALUE xf, D3DVALUE yf, D3DVALUE zf, D3DVALUE xt, D3DVALUE yt, D3DVALUE zt, DWORD a)
+{
+    LIS->vOrientFront.x = xf; LIS->vOrientFront.y = yf; LIS->vOrientFront.z = zf;
+    LIS->vOrientTop.x = xt; LIS->vOrientTop.y = yt; LIS->vOrientTop.z = zt;
+    DONEL;
+}
+static HRESULT WINAPI l_setpos(void *self, D3DVALUE x, D3DVALUE y, D3DVALUE z, DWORD a)
+{
+    LIS->vPosition.x = x; LIS->vPosition.y = y; LIS->vPosition.z = z;
+    DONEL;
+}
+static HRESULT WINAPI l_setroll(void *self, D3DVALUE v, DWORD a) { if (v < 0 || v > 10) return DSERR_INVALIDPARAM; LIS->flRolloffFactor = v; DONEL; }
+static HRESULT WINAPI l_setvel(void *self, D3DVALUE x, D3DVALUE y, D3DVALUE z, DWORD a)
+{
+    LIS->vVelocity.x = x; LIS->vVelocity.y = y; LIS->vVelocity.z = z;
+    return DS_OK;
+}
+static HRESULT WINAPI l_commit(void *self) { return DS_OK; }
+
+const void *const lis_vt[] = {
+    t_qi, t_addref, t_release, l_getall, l_getdist, l_getdop, l_getor, l_getpos, l_getroll, l_getvel,
+    l_setall, l_setdist, l_setdop, l_setor, l_setpos, l_setroll, l_setvel, l_commit,
+};
+
+/* ======================================================== IDirectSound */
+
+#define DEV(p) ((struct dsdev *)(p))
+
+static HRESULT WINAPI d_qi(void *self, REFIID iid, void **out)
+{
+    struct dsdev *d = DEV(self);
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+    if (same(iid, &IID_IUnknown_) || same(iid, &IID_IDirectSound) || (same(iid, &IID_IDirectSound8) && d->is8)) {
+        InterlockedIncrement(&d->ref);
+        *out = d;
+        return S_OK;
+    }
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI d_addref(void *self) { return (ULONG)InterlockedIncrement(&DEV(self)->ref); }
+
+static void dev_release_check(struct dsdev *d)
+{
+    if (d->ref <= 0 && !d->bufs)
+        zfree(d);
+}
+
+static ULONG WINAPI d_release(void *self)
+{
+    struct dsdev *d = DEV(self);
+    LONG r = InterlockedDecrement(&d->ref);
+    if (r > 0)
+        return (ULONG)r;
+    /* the buffers the program still holds stop working (DSERR_BUFFERLOST) */
+    for (struct dsbuf *b = d->bufs; b; b = b->next)
+        b->playing = 0;
+    close_card(d);
+    dev_release_check(d);
+    return 0;
+}
+
+static struct dsbuf *new_buf(struct dsdev *d, DWORD flags)
+{
+    struct dsbuf *b = zalloc(sizeof *b);
+    if (!b)
+        return NULL;
+    b->vt = buf_vt;
+    b->vt3d = (flags & DSBCAPS_PRIMARYBUFFER) ? lis_vt : b3d_vt;
+    b->vtnot = not_vt;
+    b->ref = 1;
+    b->dev = d;
+    b->flags = flags;
+    b->g3l = b->g3r = 32768;
+    b->p3d.dwSize = sizeof b->p3d;
+    b->p3d.flMinDistance = DS3D_DEFAULTMINDISTANCE;
+    b->p3d.flMaxDistance = DS3D_DEFAULTMAXDISTANCE;
+    b->p3d.dwInsideConeAngle = DS3D_DEFAULTCONEANGLE;
+    b->p3d.dwOutsideConeAngle = DS3D_DEFAULTCONEANGLE;
+    b->p3d.vConeOrientation.z = 1;
+    b->p3d.dwMode = DS3DMODE_NORMAL;
+    b->next = d->bufs;
+    d->bufs = b;
+    return b;
+}
+
+static HRESULT WINAPI d_create(void *self, LPCDSBUFFERDESC desc, LPLPDIRECTSOUNDBUFFER out, IUnknown *outer)
+{
+    struct dsdev *d = DEV(self);
+    if (!out || !desc || (desc->dwSize != sizeof(DSBUFFERDESC) && desc->dwSize != sizeof(DSBUFFERDESC1)) || outer)
+        return DSERR_INVALIDPARAM;
+    *out = NULL;
+    if (!d->inited)
+        return DSERR_UNINITIALIZED;
+    DWORD fl = desc->dwFlags;
+    if (fl & DSBCAPS_PRIMARYBUFFER) {
+        if (desc->dwBufferBytes || desc->lpwfxFormat || (fl & (DSBCAPS_CTRLFREQUENCY | DSBCAPS_CTRLPOSITIONNOTIFY)))
+            return DSERR_INVALIDPARAM;
+        if (!d->primary) {
+            d->primary = new_buf(d, fl & (DSBCAPS_PRIMARYBUFFER | DSBCAPS_CTRLVOLUME | DSBCAPS_CTRLPAN | DSBCAPS_CTRL3D));
+            if (!d->primary)
+                return DSERR_OUTOFMEMORY;
+            d->primary->primary = 1;
+            d->primary->frame = d->pfmt.nBlockAlign;
+            d->lis.dwSize = sizeof d->lis;
+            d->lis.flDistanceFactor = DS3D_DEFAULTDISTANCEFACTOR;
+            d->lis.flRolloffFactor = DS3D_DEFAULTROLLOFFFACTOR;
+            d->lis.flDopplerFactor = DS3D_DEFAULTDOPPLERFACTOR;
+            d->lis.vOrientFront.z = 1;
+            d->lis.vOrientTop.y = 1;
+        } else {
+            InterlockedIncrement(&d->primary->ref);
+            d->primary->flags |= fl & (DSBCAPS_CTRLVOLUME | DSBCAPS_CTRLPAN | DSBCAPS_CTRL3D);
+        }
+        *out = (LPDIRECTSOUNDBUFFER)d->primary;
+        return DS_OK;
+    }
+    const WAVEFORMATEX *f = desc->lpwfxFormat;
+    if (!fmt_ok(f) || desc->dwBufferBytes < DSBSIZE_MIN || desc->dwBufferBytes > DSBSIZE_MAX)
+        return DSERR_INVALIDPARAM;
+    if ((fl & DSBCAPS_CTRL3D) && f->nChannels != 1)
+        return DSERR_INVALIDPARAM;
+    if ((fl & DSBCAPS_CTRL3D) && (fl & DSBCAPS_CTRLPAN))
+        return DSERR_INVALIDPARAM;
+    if (fl & DSBCAPS_LOCHARDWARE)
+        return DSERR_INVALIDCALL;       /* no hardware buffers */
+    if (desc->dwSize == sizeof(DSBUFFERDESC1) && d->is8)
+        return DSERR_INVALIDPARAM;
+    struct dsbuf *b = new_buf(d, fl);
+    if (!b)
+        return DSERR_OUTOFMEMORY;
+    b->data = zalloc(sizeof *b->data);
+    u32 frame = f->nBlockAlign, size = desc->dwBufferBytes / frame * frame;
+    if (!size)
+        size = frame;
+    if (b->data)
+        b->data->mem = zalloc(size);
+    if (!b->data || !b->data->mem) {
+        b_release(b);
+        return DSERR_OUTOFMEMORY;
+    }
+    if (f->wBitsPerSample == 8)
+        memset(b->data->mem, 0x80, size);
+    b->data->ref = 1;
+    b->data->size = size;
+    memcpy(&b->fmt, f, 16);
+    b->fmt.wFormatTag = WAVE_FORMAT_PCM;
+    b->fmt.cbSize = 0;
+    b->frame = frame;
+    b->frames = size / frame;
+    b->freq = f->nSamplesPerSec;
+    /* guid3DAlgorithm: any algorithm is ours */
+    *out = (LPDIRECTSOUNDBUFFER)b;
+    return DS_OK;
+}
+
+static HRESULT WINAPI d_getcaps(void *self, LPDSCAPS c)
+{
+    struct dsdev *d = DEV(self);
+    if (!c || c->dwSize < sizeof *c)
+        return DSERR_INVALIDPARAM;
+    if (!d->inited)
+        return DSERR_UNINITIALIZED;
+    DWORD sz = c->dwSize;
+    memset(c, 0, sizeof *c);
+    c->dwSize = sz;
+    WAVEFORMATEX t;
+    DWORD fl = DSCAPS_EMULDRIVER | DSCAPS_CONTINUOUSRATE | DSCAPS_SECONDARYMONO | DSCAPS_SECONDARYSTEREO |
+               DSCAPS_SECONDARY8BIT | DSCAPS_SECONDARY16BIT;
+    pcm(&t, 22050, 8, 1);
+    if (snd.supports(&t)) fl |= DSCAPS_PRIMARYMONO | DSCAPS_PRIMARY8BIT;
+    pcm(&t, 22050, 8, 2);
+    if (snd.supports(&t)) fl |= DSCAPS_PRIMARYSTEREO;
+    pcm(&t, 22050, 16, 1);
+    if (snd.supports(&t)) fl |= DSCAPS_PRIMARY16BIT;
+    c->dwFlags = fl;
+    c->dwMinSecondarySampleRate = DSBFREQUENCY_MIN;
+    c->dwMaxSecondarySampleRate = DSBFREQUENCY_MAX;
+    c->dwPrimaryBuffers = 1;
+    return DS_OK;
+}
+
+static HRESULT WINAPI d_duplicate(void *self, LPDIRECTSOUNDBUFFER src, LPLPDIRECTSOUNDBUFFER out)
+{
+    struct dsdev *d = DEV(self);
+    struct dsbuf *s = (struct dsbuf *)src;
+    if (!src || !out)
+        return DSERR_INVALIDPARAM;
+    *out = NULL;
+    if (s->primary)
+        return DSERR_INVALIDCALL;
+    struct dsbuf *b = new_buf(d, s->flags);
+    if (!b)
+        return DSERR_OUTOFMEMORY;
+    b->data = s->data;
+    b->data->ref++;
+    b->fmt = s->fmt;
+    b->frame = s->frame;
+    b->frames = s->frames;
+    b->freq = s->freq;
+    b->vol = s->vol;
+    b->pan = s->pan;
+    b->p3d = s->p3d;
+    *out = (LPDIRECTSOUNDBUFFER)b;
+    return DS_OK;
+}
+
+static HRESULT WINAPI d_setcoop(void *self, HWND h, DWORD level)
+{
+    struct dsdev *d = DEV(self);
+    if (level < DSSCL_NORMAL || level > DSSCL_WRITEPRIMARY)
+        return DSERR_INVALIDPARAM;
+    if (!d->inited)
+        return DSERR_UNINITIALIZED;
+    if (level == DSSCL_WRITEPRIMARY && d->level != DSSCL_WRITEPRIMARY) {
+        mix_update(d);
+        for (struct dsbuf *b = d->bufs; b; b = b->next)
+            b->playing = b->ending = 0;
+    } else if (level != DSSCL_WRITEPRIMARY && d->level == DSSCL_WRITEPRIMARY && d->open) {
+        d->mixed = snd.played() + d->guard;
+        d->mixed = (d->mixed + d->hw_frame - 1) / d->hw_frame * d->hw_frame;
+    }
+    d->level = level;
+    d->hwnd = h;
+    return DS_OK;
+}
+
+static HRESULT WINAPI d_compact(void *self) { return DEV(self)->inited ? DS_OK : DSERR_UNINITIALIZED; }
+
+static HRESULT WINAPI d_getspeaker(void *self, LPDWORD v)
+{
+    if (!v)
+        return DSERR_INVALIDPARAM;
+    *v = DEV(self)->speaker;
+    return DS_OK;
+}
+
+static HRESULT WINAPI d_setspeaker(void *self, DWORD v) { DEV(self)->speaker = v; return DS_OK; }
+
+static int our_guid(LPCGUID g)
+{
+    return !g || same(g, &ds_guid_null) || same(g, &DSDEVID_DefaultPlayback) ||
+           same(g, &DSDEVID_DefaultVoicePlayback) || same(g, &W98RW_DSDEV);
+}
+
+static HRESULT WINAPI d_init(void *self, LPCGUID g)
+{
+    struct dsdev *d = DEV(self);
+    if (d->inited)
+        return DSERR_ALREADYINITIALIZED;
+    if (!our_guid(g))
+        return DSERR_NODRIVER;
+    if (!snd_load() || !snd.name())
+        return DSERR_NODRIVER;
+    WAVEFORMATEX f;
+    pcm(&f, 22050, 16, 2);
+    HRESULT r = open_card(d, &f);
+    if (r)
+        return r;
+    d->inited = 1;
+    d->speaker = DSSPEAKER_COMBINED(DSSPEAKER_STEREO, DSSPEAKER_GEOMETRY_WIDE);
+    return DS_OK;
+}
+
+static HRESULT WINAPI d_verify(void *self, LPDWORD c)
+{
+    if (!c)
+        return DSERR_INVALIDPARAM;
+    *c = DS_UNCERTIFIED;
+    return DS_OK;
+}
+
+static const void *const dev_vt[] = {
+    d_qi, d_addref, d_release, d_create, d_getcaps, d_duplicate, d_setcoop, d_compact,
+    d_getspeaker, d_setspeaker, d_init, d_verify,
+};
+
+static struct dsdev *new_dev(int is8)
+{
+    struct dsdev *d = zalloc(sizeof *d);
+    if (d) {
+        d->vt = dev_vt;
+        d->ref = 1;
+        d->is8 = (u8)is8;
+        d->level = DSSCL_NORMAL;
+    }
+    return d;
+}
+
+static HRESULT create(LPCGUID g, void **out, int is8)
+{
+    if (!out)
+        return DSERR_INVALIDPARAM;
+    *out = NULL;
+    struct dsdev *d = new_dev(is8);
+    if (!d)
+        return DSERR_OUTOFMEMORY;
+    HRESULT r = d_init(d, g);
+    if (r) {
+        zfree(d);
+        return r;
+    }
+    *out = d;
+    return DS_OK;
+}
+
+EXPORT HRESULT WINAPI DirectSoundCreate(LPCGUID g, LPDIRECTSOUND *out, LPUNKNOWN outer)
+{
+    return outer ? DSERR_NOAGGREGATION : create(g, (void **)out, 0);
+}
+
+EXPORT HRESULT WINAPI DirectSoundCreate8(LPCGUID g, LPDIRECTSOUND8 *out, LPUNKNOWN outer)
+{
+    return outer ? DSERR_NOAGGREGATION : create(g, (void **)out, 1);
+}
+
+EXPORT HRESULT WINAPI DirectSoundEnumerateA(LPDSENUMCALLBACKA cb, LPVOID ctx)
+{
+    if (!cb)
+        return DSERR_INVALIDPARAM;
+    if (!snd_load() || !snd.name())
+        return DS_OK;
+    if (cb(NULL, "Primary Sound Driver", "", ctx))
+        cb((LPGUID)&W98RW_DSDEV, snd.name(), "WINMM.DLL", ctx);
+    return DS_OK;
+}
+
+EXPORT HRESULT WINAPI DirectSoundEnumerateW(LPDSENUMCALLBACKW cb, LPVOID ctx)
+{
+    if (!cb)
+        return DSERR_INVALIDPARAM;
+    if (!snd_load() || !snd.name())
+        return DS_OK;
+    WCHAR name[64];
+    const char *n = snd.name();
+    unsigned i = 0;
+    for (; n[i] && i < 63; i++)
+        name[i] = (u8)n[i];
+    name[i] = 0;
+    if (cb(NULL, L"Primary Sound Driver", L"", ctx))
+        cb((LPGUID)&W98RW_DSDEV, name, L"WINMM.DLL", ctx);
+    return DS_OK;
+}
+
+EXPORT HRESULT WINAPI GetDeviceID(LPCGUID src, LPGUID dst)
+{
+    if (!dst)
+        return DSERR_INVALIDPARAM;
+    if (!our_guid(src))
+        return DSERR_INVALIDPARAM;
+    if (src && !same(src, &DSDEVID_DefaultPlayback) && !same(src, &DSDEVID_DefaultVoicePlayback) &&
+        !same(src, &W98RW_DSDEV))
+        return DSERR_INVALIDPARAM;
+    *dst = W98RW_DSDEV;
+    return DS_OK;
+}
+
+/* no recording yet */
+EXPORT HRESULT WINAPI DirectSoundCaptureCreate(LPCGUID g, LPDIRECTSOUNDCAPTURE *out, LPUNKNOWN outer)
+{
+    if (out)
+        *out = NULL;
+    return DSERR_NODRIVER;
+}
+EXPORT HRESULT WINAPI DirectSoundCaptureCreate8(LPCGUID g, LPDIRECTSOUNDCAPTURE8 *out, LPUNKNOWN outer)
+{
+    if (out)
+        *out = NULL;
+    return DSERR_NODRIVER;
+}
+EXPORT HRESULT WINAPI DirectSoundCaptureEnumerateA(LPDSENUMCALLBACKA cb, LPVOID ctx) { return cb ? DS_OK : DSERR_INVALIDPARAM; }
+EXPORT HRESULT WINAPI DirectSoundCaptureEnumerateW(LPDSENUMCALLBACKW cb, LPVOID ctx) { return cb ? DS_OK : DSERR_INVALIDPARAM; }
+EXPORT HRESULT WINAPI DirectSoundFullDuplexCreate(LPCGUID a, LPCGUID b, LPCDSCBUFFERDESC c, LPCDSBUFFERDESC d,
+                                                  HWND h, DWORD l, LPDIRECTSOUNDFULLDUPLEX *e,
+                                                  LPDIRECTSOUNDCAPTUREBUFFER8 *f, LPDIRECTSOUNDBUFFER8 *g, LPUNKNOWN u)
+{
+    return DSERR_NODRIVER;
+}
+
+/* ------------------------------------------------------ class factory */
+
+struct factory { const void *const *vt; int is8; };
+
+static HRESULT WINAPI f_qi(void *self, REFIID iid, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    if (same(iid, &IID_IUnknown_) || same(iid, &IID_IClassFactory_)) {
+        *out = self;
+        return S_OK;
+    }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+static ULONG WINAPI f_addref(void *self) { return 2; }
+static ULONG WINAPI f_release(void *self) { return 1; }
+static HRESULT WINAPI f_create(void *self, IUnknown *outer, REFIID iid, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+    if (outer)
+        return CLASS_E_NOAGGREGATION;
+    struct dsdev *d = new_dev(((struct factory *)self)->is8);   /* the program calls Initialize */
+    if (!d)
+        return E_OUTOFMEMORY;
+    HRESULT r = d_qi(d, iid, out);
+    d_release(d);
+    return r;
+}
+static HRESULT WINAPI f_lock(void *self, BOOL l) { return S_OK; }
+static const void *const fac_vt[] = { f_qi, f_addref, f_release, f_create, f_lock };
+static struct factory fac7 = { fac_vt, 0 }, fac8 = { fac_vt, 1 };
+
+EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID c, REFIID iid, LPVOID *out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+    if (same(c, &CLSID_DirectSound))
+        return f_qi(&fac7, iid, out);
+    if (same(c, &CLSID_DirectSound8))
+        return f_qi(&fac8, iid, out);
+    return CLASS_E_CLASSNOTAVAILABLE;
+}
+
+EXPORT HRESULT WINAPI DllCanUnloadNow(void) { return the_dev ? S_FALSE : S_OK; }
+
+EXPORT BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
+{
+    if (why == DLL_PROCESS_DETACH && the_dev)
+        close_card(the_dev);
+    return TRUE;
+}

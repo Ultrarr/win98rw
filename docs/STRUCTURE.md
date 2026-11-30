@@ -83,6 +83,7 @@ DLL, которая не помещается по своей базе, рело
 | `vpic.c`, `vtd.c`, `vdmad.c` | виртуальные PIC, таймер и DMA для каждой VM |
 | `xms.c` | XMS 3.0 |
 | `dpmi.c` | хост DPMI 0.9; адресные пространства процессов; эмуляция P6-инструкций; вендорский вход «W98RW» (INT 2Fh AX=168Ah) |
+| `kdrv.c` | службы для драйверов в ring 3 (вендорский API 400h–40Fh): часы, линейный адрес → физический, IRQ с программой подтверждения и счётчиком |
 | `le.c` | загрузчик LE (VxD) |
 | `vmm.c`, `vmmint.h`, `vmmsvc.h`, `vxdcall.asm` | сервисы VMM для VxD, динамические связи INT 20h, имена сервисов для журнала, PM API |
 | `vpicd.c` (03h), `vdmad.c` (04h), `v86mmgr.c` (06h), `vdd.c` (0Ah), `vxdldr.c` (27h), `configmg.c` (33h, и MMDEVLDR 44Ah) | VxD, встроенные в ядро |
@@ -99,6 +100,8 @@ DLL, которая не помещается по своей базе, рело
 | `gdi32/` | `GDI32.DLL` | `disp.c` экран (VBE/VGA); `obj.c` объекты и DC; `draw.c` рисование, текст и BitBlt; `font.c` растровые шрифты из .FON; `dib.c` DIB |
 | `user32/` | `USER32.DLL` | `wnd.c` окна; `msg.c` очередь, ввод, таймеры; `ctl.c` кнопки, статики, диалоги, MessageBox; `edit.c`, `list.c`, `scroll.c`, `menu.c`; `dlg.c` шаблоны диалогов; `res.c` ресурсы; `draw.c` цвета, метрики, текст, буфер обмена |
 | `advapi32/` | `ADVAPI32.DLL` | Reg*A через реестр ядра |
+| `winmm/` | `WINMM.DLL` | `core.c` насос карты, таймеры, заглушки; `sb.c` Sound Blaster (DSP, DMA, микшер); `wave.c` waveOut; `mixer.c`; `midi.c` MPU-401; `sound.c` PlaySound и mmio; `sndapi.c` карта для DSOUND (`W98RW_Snd*`) |
+| `dsound/` | `DSOUND.DLL` | `ds.c` объекты COM (устройство, буферы, 3D, уведомления); `mix.c` программный микшер; `dsound.def` ординалы |
 | `regedit/` | `REGEDIT.EXE` | `regwin.c` окно; `regtext.c` .REG; `regedit.c` командная строка и текстовый режим |
 | `lib/` | (в GDI32, USER32, W16HOST) | общие мелкие функции |
 
@@ -168,6 +171,8 @@ DLL, которая не помещается по своей базе, рело
 | `REGTEST` | `tests/regtest.c`, `tests/registry/REGTEST.REG` | реестр из Win32, импорт и экспорт REGEDIT |
 | `REGEDIT /T` | `w32/regedit/` | окно REGEDIT |
 | `W16TEST` + `W16TEST.DRV` | `tests/w16test.c`, `tests/w16drv.asm` | Win16-хост: загрузка NE, вызовы 32↔16, импорт KERNEL, рисование DIBENG |
+| `SNDTEST` | `tests/sndtest.c` | WINMM: таймеры, waveOut, PlaySound, mmio, микшер; тоны проверяет `scripts/wavcheck.py` по записи QEMU |
+| `DSTEST` | `tests/dstest.c` | DirectSound: буферы, смешивание, частота, потоковая подкачка, 3D; тоны проверяет `wavcheck.py` |
 | `cfgtest`, `cregtest` (хост) | `tests/host/` | дерево реестра, INI, DRVINST, файлы CREG |
 
 `interactive.img` — та же дискета для людей: без `/T`, тесты по очереди,

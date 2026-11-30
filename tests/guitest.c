@@ -232,7 +232,16 @@ static void CALLBACK press_n(HWND h, UINT m, UINT_PTR id, DWORD t)
     }
     ReleaseDC(NULL, dc);
     mb_buttons_seen = seen;
-    PostMessageA(GetFocus(), WM_CHAR, 'n', 0x00310001);
+    /* the No button's mnemonic, in whatever language USER32 speaks */
+    char no[32];
+    WPARAM key = 'n';
+    if (GetWindowTextA(GetDlgItem(box, IDNO), no, sizeof no))
+        for (int i = 0; no[i]; i++)
+            if (no[i] == '&' && no[i + 1]) {
+                key = (unsigned char)no[i + 1];
+                break;
+            }
+    PostMessageA(GetFocus(), WM_CHAR, (WPARAM)(unsigned char)(UINT_PTR)CharLowerA((LPSTR)key), 0x00310001);
     /* if 'n' is ignored, Enter picks Yes so the test fails instead of hanging */
     mb_fallback = SetTimer(NULL, 0, 1000, press_enter);
 }

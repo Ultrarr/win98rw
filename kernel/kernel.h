@@ -178,6 +178,7 @@ int vtd_tick(struct vm *v);                 /* 1 if the VM's timer fired */
 void vtd_recalc(void);
 extern u32 vtd_real_period;
 u32 vtd_ms(void);                           /* milliseconds since boot */
+u64 vtd_counts(void);                       /* PIT counts since boot */
 
 /* vdmad.c */
 void vdmad_init(void);
@@ -223,6 +224,13 @@ int vpicd_eoi(u32 port, u8 v);              /* 1 if the VM's EOI was virtual */
 u8 vpicd_mask_read(u32 n, u8 hw);           /* VM reads a PIC mask register */
 u8 vpicd_mask_write(u32 n, u8 v);           /* VM writes it; returns what goes to the PIC */
 void vpicd_vm_created(struct vm *v, const struct vm *parent);
+void vpicd_kernel_line(u32 irq, int on);    /* kdrv.c takes or gives back an IRQ */
+int vpicd_line_busy(u32 irq);               /* a VxD or a VM owns it */
+
+/* kdrv.c: services for ring-3 drivers (vendor API 400h-40Fh) */
+int kdrv_irq(u32 irq);                      /* 1 if a driver took the IRQ */
+void kdrv_vendor_call(struct regs *r);
+void kdrv_client_gone(void);
 
 /* xms.c */
 void xms_init(void);

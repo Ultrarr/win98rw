@@ -409,8 +409,13 @@ static struct wnd *key_target(void)
     return NULL;
 }
 
+void kbd_shift_state(u8 fl, int key);   /* kbd.c */
+u8 kbd_char(u8 scan, u8 ch, u8 fl);
+int kbd_scan_of(u8 c);
+
 static void kbd_poll(void)
 {
+    kbd_shift_state(bios_flags(), 0);
     for (int n = 0; n < 16; n++) {
         struct rm r = { 0 };
         r.eax = 0x1100;
@@ -430,6 +435,8 @@ static void kbd_poll(void)
         if (!vk)
             continue;
         u8 fl = bios_flags();
+        kbd_shift_state(fl, 1);
+        ch = kbd_char(rs, ch, fl);
         int alt = (fl & 8) != 0, ctrl = (fl & 4) != 0;
         if (vk == VK_ESCAPE && ctrl && shell_hook && W(shell_hook)) {
             post(shell_hook, WM_SYSCOMMAND, SC_TASKLIST, 0);
@@ -452,7 +459,7 @@ EXPORT BOOL WINAPI TranslateMessage(const MSG *m)
     u8 scan = (u8)(m->lParam >> 16);
     u8 ch = char_of[scan];
     if (m->message == WM_SYSKEYDOWN && !ch && m->wParam >= 'A' && m->wParam <= 'Z')
-        ch = (u8)(m->wParam + 32);
+        ch = kbd_char(scan, (u8)(m->wParam + 32), 0);     /* Alt+letter in the active layout */
     if (!ch)
         return FALSE;
     post(m->hwnd, m->message == WM_SYSKEYDOWN ? WM_SYSCHAR : WM_CHAR, ch, m->lParam);
@@ -486,7 +493,6 @@ EXPORT BOOL WINAPI GetKeyboardState(BYTE *k)
 }
 EXPORT BOOL WINAPI SetKeyboardState(BYTE *k) { memcpy(keystate, k, 256); return TRUE; }
 EXPORT int WINAPI GetKeyboardType(int t) { return t == 0 ? 4 : t == 2 ? 12 : 0; }
-EXPORT HKL WINAPI GetKeyboardLayout(DWORD t) { return (HKL)0x04090409; }
 EXPORT UINT WINAPI MapVirtualKeyA(UINT code, UINT type)
 {
     if (type == 0 || type == 3) {               /* vk -> scan */
@@ -511,6 +517,9 @@ EXPORT SHORT WINAPI VkKeyScanA(CHAR c)
     if (c == 27) return VK_ESCAPE;
     if (c == 8) return VK_BACK;
     if (c == 9) return VK_TAB;
+    int k = kbd_scan_of((u8)c);         /* the Russian layout */
+    if (k >= 0 && (k & 0xFF) < (int)sizeof scan_vk)
+        return (SHORT)((k & 0x100) | scan_vk[k & 0xFF]);
     return -1;
 }
 EXPORT int WINAPI ToAscii(UINT vk, UINT scan, const BYTE *ks, LPWORD out, UINT f)

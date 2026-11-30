@@ -101,6 +101,84 @@ void proc_init(void)
     }
 }
 
+/* The kernel's clock (vendor API 401h): ms and PIT counts since boot.
+ * Without it, the BIOS tick count at 40:6C (55 ms steps). */
+static u32 bios_ticks(void)
+{
+    u32 a = 0x46C, t;
+    __asm__ volatile("" : "+r"(a));
+    __asm__ volatile("movl (%1), %0" : "=r"(t) : "r"(a) : "memory");
+    return t;
+}
+
+static int have_clock = -1;
+
+static int kclock(u32 *ms, u64 *counts)
+{
+    if (have_clock == 0 || !have_vendor)
+        return 0;
+    u32 eax = 0x401, b = 0, c = 0, d = 0;
+    __asm__ volatile("lcall *%[ep]" : "+a"(eax), "+b"(b), "+c"(c), "+d"(d)
+                     : [ep] "m"(k32_vendor) : "memory", "cc", "esi", "edi");
+    if (eax) {
+        have_clock = 0;
+        return 0;
+    }
+    have_clock = 1;
+    *ms = b;
+    if (counts)
+        *counts = ((u64)d << 32) | c;
+    return 1;
+}
+
+u32 k32_ms(void)
+{
+    u32 ms;
+    if (kclock(&ms, NULL))
+        return ms;
+    return (u32)((u64)bios_ticks() * 54925 / 1000);
+}
+
+u64 k32_counts(void)
+{
+    u32 ms;
+    u64 c;
+    if (kclock(&ms, &c))
+        return c;
+    return (u64)bios_ticks() * 65536;
+}
+
+/* Idle hooks (W98RW_AddIdleHook): system DLLs that keep devices running
+ * from the program's own waits (WINMM mixing ahead of the sound card)
+ * until there are threads for it. Each runs in the waiting process, never
+ * nested. */
+#define MAX_HOOKS 8
+static void (WINAPI *hooks[MAX_HOOKS])(void);
+
+EXPORT BOOL WINAPI W98RW_AddIdleHook(void (WINAPI *fn)(void))
+{
+    for (u32 i = 0; i < MAX_HOOKS; i++)
+        if (hooks[i] == fn)
+            return TRUE;
+    for (u32 i = 0; i < MAX_HOOKS; i++)
+        if (!hooks[i]) {
+            hooks[i] = fn;
+            return TRUE;
+        }
+    return FALSE;
+}
+
+static void run_hooks(void)
+{
+    if (cur->in_hooks)
+        return;
+    cur->in_hooks = 1;
+    for (u32 i = 0; i < MAX_HOOKS; i++)
+        if (hooks[i])
+            hooks[i]();
+    cur->in_hooks = 0;
+}
+
 void *shared_alloc(u32 size, u32 *handle)
 {
     u32 b = size, h = 0;
@@ -155,6 +233,7 @@ void k32_yield(void)
 {
     if (!have_vendor) {
         idle();
+        run_hooks();
         return;
     }
     u32 b = 0;
@@ -162,6 +241,7 @@ void k32_yield(void)
         idle();
     proc_reap();
     take_sent();
+    run_hooks();
 }
 
 /* win98rw: for USER32's message loop and other waits */
@@ -256,6 +336,12 @@ static void proc_end(struct proc *p, u32 code)
     u32 fn = u ? pe_export(u, "W98RW_UserProcessEnd", 0) : 0;
     if (fn)
         ((void (WINAPI *)(DWORD))fn)(p->pid);
+    /* other shared DLLs that keep per-process state (WINMM's devices) */
+    for (struct module *m = shared_mods; m; m = m->next) {
+        u32 f = m->attached ? pe_export(m, "W98RW_ProcessEnd", 0) : 0;
+        if (f)
+            ((void (WINAPI *)(DWORD))f)(p->pid);
+    }
     pe_release_shared(p);
     api_proc_end(p);
     p->exit_code = code;

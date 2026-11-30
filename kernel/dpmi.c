@@ -337,6 +337,7 @@ static u32 exc_eip;                 /* KERNEL32's exception dispatcher (316h) */
 static void cleanup(void)
 {
     registry_client_gone();
+    kdrv_client_gone();
     vm_owner_gone();                /* before its frame buffer mapping goes */
     as_switch(0);
     ct_reset();
@@ -1316,6 +1317,8 @@ int dpmi_trap(struct regs *r)
                 r->eip += 2;            /* on to the RETF (before a thread switch) */
                 if (r->eax >= 0x300 && r->eax < 0x400)
                     as_vendor_call(r);
+                else if (r->eax >= 0x400 && r->eax < 0x410)
+                    kdrv_vendor_call(r);
                 else
                     registry_vendor_call(r);
                 return 1;

@@ -994,13 +994,12 @@ static void on_mouse(UINT msg, int x, int y)
 
 static int mnemonic(struct menu *m, int c)
 {
-    if (c >= 'A' && c <= 'Z') c += 32;
+    c = (u8)(UINT_PTR)CharLowerA((LPSTR)(UINT_PTR)(u8)c);
     for (int i = 0; i < m->n; i++) {
         const char *s = m->it[i].text;
         for (int k = 0; s && s[k]; k++)
             if (s[k] == '&' && s[k + 1] != '&') {
-                int d = (u8)s[k + 1];
-                if (d >= 'A' && d <= 'Z') d += 32;
+                int d = (u8)(UINT_PTR)CharLowerA((LPSTR)(UINT_PTR)(u8)s[k + 1]);
                 if (d == c)
                     return i;
                 break;
@@ -1293,13 +1292,13 @@ EXPORT HMENU WINAPI GetSystemMenu(HWND h, BOOL revert)
     if (revert || free_slot < 0)
         return NULL;
     HMENU m = CreatePopupMenu();
-    AppendMenuA(m, MF_STRING, SC_RESTORE, "&Restore");
-    AppendMenuA(m, MF_STRING, SC_MOVE, "&Move");
-    AppendMenuA(m, MF_STRING, SC_SIZE, "&Size");
-    AppendMenuA(m, MF_STRING, SC_MINIMIZE, "Mi&nimize");
-    AppendMenuA(m, MF_STRING, SC_MAXIMIZE, "Ma&ximize");
+    AppendMenuA(m, MF_STRING, SC_RESTORE, ui_text(UI_RESTORE, 0));
+    AppendMenuA(m, MF_STRING, SC_MOVE, ui_text(UI_MOVE, 0));
+    AppendMenuA(m, MF_STRING, SC_SIZE, ui_text(UI_SIZE, 0));
+    AppendMenuA(m, MF_STRING, SC_MINIMIZE, ui_text(UI_MINIMIZE, 0));
+    AppendMenuA(m, MF_STRING, SC_MAXIMIZE, ui_text(UI_MAXIMIZE, 0));
     AppendMenuA(m, MF_SEPARATOR, 0, NULL);
-    AppendMenuA(m, MF_STRING, SC_CLOSE, "&Close\tAlt+F4");
+    AppendMenuA(m, MF_STRING, SC_CLOSE, ui_text(UI_CLOSE, 0));
     sysm[free_slot].h = h;
     sysm[free_slot].m = m;
     return m;
