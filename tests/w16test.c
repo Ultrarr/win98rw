@@ -53,17 +53,20 @@ typedef u16 (WINAPI *load_fn)(const char *);
 typedef u32 (WINAPI *proc_fn)(u16, const char *);
 typedef u32 (WINAPI *call_fn)(u32, const u16 *, int, void *);
 typedef void *(WINAPI *mapsl_fn)(u32);
+typedef u32 (WINAPI *mapls_fn)(const void *, u32);
 
 void __stdcall start(void)
 {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     const char *cmd = GetCommandLineA(), *load = 0;
-    int trace = 0;
+    int trace = 0, enable = 0;
     for (const char *p = cmd; *p; p++)
         if (p[0] == '/' && (p[1] | 0x20) == 't')
             testmode = 1;
         else if (p[0] == '/' && (p[1] | 0x20) == 'v')
             trace = 1;
+        else if (p[0] == '/' && (p[1] | 0x20) == 'e')
+            enable = 1;
         else if (p[0] == '/' && (p[1] | 0x20) == 'l') {
             load = p + 2;
             while (*load == ' ')
@@ -96,6 +99,49 @@ void __stdcall start(void)
         say(m ? " loaded, handle " : " not loaded ");
         hex(m);
         say("\r\n");
+        if (m && enable) {
+            /* Enable(lpDevice, InquireInfo, "DISPLAY", 0, 0): GDIINFO */
+            mapls_fn W16_MapLS = (mapls_fn)GetProcAddress(h, "W16_MapLS");
+            static unsigned char info[256];
+            u32 pi = W16_MapLS(info, sizeof info), pt = W16_MapLS("DISPLAY", 8);
+            u16 a[9] = { (u16)(pi >> 16), (u16)pi, 1, (u16)(pt >> 16), (u16)pt, 0, 0, 0, 0 };
+            u32 r = W16_CallProc(W16_GetProcAddress(m, (const char *)5), a, 9, 0);
+            const short *gi = (const short *)info;
+            say("W16TEST: Enable(InquireInfo) returned ");
+            hex(r);
+            say(", version ");
+            hex((u16)gi[0]);
+            say(", size ");
+            hex((u16)gi[4]);
+            say("x");
+            hex((u16)gi[5]);
+            say(", bpp ");
+            hex((u16)gi[6]);
+            say(", PDEVICE size ");
+            hex((u16)gi[13]);
+            say("\r\n");
+            /* then Enable(lpDevice, EnableDevice, ...) into a PDEVICE */
+            static unsigned char pdev[8192];
+            if ((u16)gi[13] && (u16)gi[13] <= sizeof pdev) {
+                u32 pd = W16_MapLS(pdev, sizeof pdev);
+                u16 b[9] = { (u16)(pd >> 16), (u16)pd, 0, (u16)(pt >> 16), (u16)pt, 0, 0, 0, 0 };
+                r = W16_CallProc(W16_GetProcAddress(m, (const char *)5), b, 9, 0);
+                const u16 *de = (const u16 *)pdev;
+                say("W16TEST: Enable(EnableDevice) returned ");
+                hex(r);
+                say(", type ");
+                hex(de[0]);
+                say(", ");
+                hex(de[1]);
+                say("x");
+                hex(de[2]);
+                say(", pitch ");
+                hex(de[3]);
+                say(", bpp ");
+                hex(((const unsigned char *)pdev)[9]);
+                say("\r\n");
+            }
+        }
         ExitProcess(m ? 0 : 1);
     }
 
@@ -127,6 +173,22 @@ void __stdcall start(void)
     r = W16_CallProc(W16_GetProcAddress(m, (const char *)6), a6, 1, 0);
     if ((r & 0xFFFF) != 77)
         fail(11, "GetPrivateProfileInt", r);
+    /* the VDD's protected mode API, as display drivers call it: INT 2Fh
+     * AX=1684h BX=0Ah, then VDD_GET_DISPLAY_CONFIG (85h) into ES:DI */
+    u32 es = 0, di = 0;
+    __asm__ volatile("push %%es\n int $0x2f\n movw %%es, %w0\n pop %%es"
+                     : "=r"(es), "=D"(di) : "a"(0x1684), "b"(0x0A), "D"(0) : "memory", "cc");
+    es &= 0xFFFF;
+    if (!es)
+        fail(12, "no VDD protected mode entry", 0);
+    struct { u32 eax, ebx, ecx, edx, esi, edi; u16 ds, es; } rg = { 0x85, 1, 50, 0, 0, 0, 0, 0 };
+    static u16 dinfo[25];
+    mapls_fn W16_MapLS = (mapls_fn)GetProcAddress(h, "W16_MapLS");
+    rg.es = (u16)(W16_MapLS(dinfo, sizeof dinfo) >> 16);
+    W16_CallProc((es << 16) | (di & 0xFFFF), 0, 0, &rg);
+    /* DISPLAYINFO: size, flags, devnode (2 words), name (8), x, y, dpi, planes/bpp */
+    if (dinfo[0] < 50 || dinfo[12] == 0 || dinfo[13] == 0 || (dinfo[15] >> 8) == 0)
+        fail(13, "VDD_GET_DISPLAY_CONFIG", dinfo[12] | (u32)dinfo[13] << 16);
     say("W16TEST: PASS\r\n");
     ExitProcess(0);
 }

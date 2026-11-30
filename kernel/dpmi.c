@@ -22,6 +22,8 @@ const char *vmm_getenv(const char *name);   /* vmm.c */
 #define STUB_RETF 0x400             /* RETF used by save/restore state */
 #define STUB_RAW 0x500              /* raw switch protected -> real mode */
 #define STUB_PMCB 0x600             /* VxD PM callbacks: INT 30h ; RETF */
+#define STUB_PMAPI 0x740            /* VxD PM API entries, 16-bit: INT 30h ; RETF */
+#define MAX_PMAPI 8
 #define STUB_VENDOR 0x7F0           /* vendor API (registry): INT 30h ; RETF */
 #define MAX_PMCB 64
 #define CLIENT_LIN_BASE 0x00400000u
@@ -122,13 +124,17 @@ static u64 *desc(u16 sel)
     return NULL;
 }
 
+static u16 sel_host16;              /* the same stubs page as 16-bit code */
+
 static u32 sel_base(u16 sel)
 {
-    if ((sel & ~3) == (SEL_HOSTCODE & ~3))
+    if ((sel & ~3) == (SEL_HOSTCODE & ~3) || (sel_host16 && (sel & ~3) == (sel_host16 & ~3)))
         return HOST_STUB_LIN;
     u64 *d = desc(sel);
     return d ? d_base(*d) : 0;
 }
+
+u32 dpmi_sel_base(u16 sel) { return sel_base(sel); }
 
 static int sel_big(u16 sel)
 {
@@ -1140,6 +1146,14 @@ int dpmi_trap(struct regs *r)
         u8 vec = (u8)(r->err >> 3);
         uptr ip = ptr((u16)r->cs, r->eip);
         u8 op = peek8(ip);
+        if (sel_host16 && (r->cs & ~3) == (sel_host16 & ~3) && r->eip >= STUB_PMAPI &&
+            r->eip < STUB_PMAPI + MAX_PMAPI * 4 && !(r->eip & 3)) {
+            u32 cs = r->cs, eip = r->eip;
+            vmm_pm_api(r, (r->eip - STUB_PMAPI) / 4);
+            if (r->cs == cs && r->eip == eip)
+                r->eip += 2;            /* on to the 16-bit RETF */
+            return 1;
+        }
         if ((r->cs & ~3) == (SEL_HOSTCODE & ~3)) {
             if (r->eip >= STUB_PMCB && r->eip < STUB_PMCB + MAX_PMCB * 4 && !(r->eip & 3)) {
                 u32 cs = r->cs, eip = r->eip;
@@ -1182,6 +1196,16 @@ int dpmi_trap(struct regs *r)
         }
         if (vec == 0x2F && LO16(r->eax) == 0x168A && vendor_entry(r))
             return 1;
+        if (vec == 0x2F && LO16(r->eax) == 0x1684) {   /* a VxD's PM API entry */
+            int i = vmm_pm_api_slot(LO16(r->ebx));
+            r->es = i >= 0 && sel_host16 ? sel_host16 : 0;
+            SET16(r->edi, i >= 0 && sel_host16 ? STUB_PMAPI + (u32)i * 4 : 0);
+            return 1;
+        }
+        if (vec == 0x2F && LO16(r->eax) == 0x1683) {   /* current VM id */
+            SET16(r->ebx, dpmi_vm ? dpmi_vm->id : 1);
+            return 1;
+        }
         if (!is_default(vec)) {
             pm_push_int(r, pmvec_sel[vec], pmvec_off[vec]);
             return 1;
@@ -1344,7 +1368,14 @@ void dpmi_init(void)
         p[STUB_PMCB + i * 4 + 2] = 0xCB;
         p[STUB_PMCB + i * 4 + 3] = 0x90;
     }
+    for (u32 i = 0; i < MAX_PMAPI; i++) {
+        p[STUB_PMAPI + i * 4] = 0xCD;
+        p[STUB_PMAPI + i * 4 + 1] = 0x30;
+        p[STUB_PMAPI + i * 4 + 2] = 0xCB;
+        p[STUB_PMAPI + i * 4 + 3] = 0x90;
+    }
     mm_map_user(HOST_STUB_LIN, f, 0);
+    sel_host16 = gdt_alloc(seg_desc(HOST_STUB_LIN, 0xFFF, 0xFA, 0));
     gdt_set(SEL_HOSTCODE >> 3, seg_desc(HOST_STUB_LIN, 0xFFF, 0xFA, 0x4));
     gdt_set(SEL_LDT >> 3, seg_desc((u32)ldt, sizeof ldt - 1, 0x82, 0));
     __asm__ volatile("lldt %w0" :: "r"(SEL_LDT));
