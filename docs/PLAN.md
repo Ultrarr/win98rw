@@ -259,6 +259,17 @@ drivers and games can be used as compatibility tests early.
 - [ ] COMBOBOX; threads, SEH and exceptions, running a PE directly from
       the DOS prompt
 - [ ] DeviceIoControl to VxDs (W32_DEVICEIOCONTROL)
+- [x] WINMM.DLL (`w32/winmm/`, shared arena at 0BF600000h): multimedia
+      timers, `waveOut` on a Sound Blaster 2.0/Pro/16 driven from ring 3
+      (auto-init DMA ring in DOS memory; the kernel takes the IRQ for the
+      driver and counts it, `kernel/kdrv.c`), mixer on the SB mixer chip,
+      `midiOut` on an MPU-401, `PlaySound`, buffered `mmio`; stubs for MCI,
+      joystick, aux, wave/MIDI input and MIDI streams. Without threads the
+      card is fed from the program's own waits (KERNEL32's idle hooks) and
+      WINMM calls. SNDTEST in CI, its tones checked in QEMU's recording
+      (`scripts/wavcheck.py`). To do: FM synth as a MIDI device, other
+      chips (WSS/OPL3-SA, ESS, AC'97), a WINMM thread once there are
+      threads, wave input
 - [ ] DirectX 1 to 9: reference and staged plan in
       [directx/](directx/README.md) (stages DX-0 to DX-10: prerequisites,
       DirectDraw HEL, DirectSound, DirectInput, 2D HAL drivers, Direct3D 2-7
