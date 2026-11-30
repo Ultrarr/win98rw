@@ -9,6 +9,7 @@ win98rw will provide it.
 | [components.md](components.md) | Every DirectX component from 1.0 to 9.0c: versions, COM interfaces, entry points, files, registry keys, what games of the 486 to Pentium III era use |
 | [driver-model.md](driver-model.md) | HAL and HEL, the Windows 9x driver interfaces (DirectDraw and Direct3D DDI by version, the display driver and mini-VDD, the DirectSound driver interface, VJoyD), what each needs from our kernel |
 | [hardware.md](hardware.md) | The video and sound chips of the test laptops: what they can accelerate, which DirectX level they reach, which public sources document them, how to test them in emulators |
+| [ddraw.md](ddraw.md) | Our DDRAW.DLL (stage DX-2): layers, the DDHAL-shaped driver interface, display modes, memory, blitters, our choices, tests |
 | [plan.md](plan.md) | The implementation plan in stages, with priorities, prerequisites, what comes from Wine, where native Windows 98 drivers fit, and how each stage is tested |
 
 ## Summary

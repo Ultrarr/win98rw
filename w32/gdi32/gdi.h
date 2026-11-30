@@ -4,6 +4,7 @@
 #define GDI_H
 #define _GDI32_
 #include "../lib/mini.h"
+#include "../lib/w98disp.h"
 
 /* a surface: the screen, a bitmap or a DIB. Pixels are bpp 1, 4, 8, 16
  * (5-5-5, or 5-6-5 with masks), 24 or 32. pal holds the colours of 1/4/8
@@ -36,6 +37,26 @@ void disp_exit(void);
 void disp_set_pal(int first, int n, const RGBQUAD *e);
 int screen_index(COLORREF c);   /* nearest hardware palette entry */
 void cursor_hide(void);         /* before drawing on the screen */
+void dac_load(int first, int n, const RGBQUAD *pal);
+extern int dac_vga;
+
+/* real mode calls and memory (KERNEL32's W98RW_* functions) */
+struct rm {
+    u32 edi, esi, ebp, res, ebx, edx, ecx, eax;
+    u16 flags, es, ds, fs, gs, ip, cs, sp, ss;
+} __attribute__((packed));
+extern int (WINAPI *rm_int)(int, void *);
+extern void *(WINAPI *xfer)(WORD *, DWORD *);
+extern void *(WINAPI *map_phys)(DWORD, DWORD);
+
+/* the display driver part: video modes for GDI and DirectDraw (ddi.c) */
+extern struct w98rw_mode vbe_modes[];
+extern int vbe_nmodes;
+extern u16 vbe_ver;
+extern int dd_owned;            /* DirectDraw has the display: GDI draws into a shadow */
+void vbe_scan(void);
+u8 *vbe_map(const struct w98rw_mode *m);
+u32 vbe_phys(const struct w98rw_mode *m);
 
 /* objects (obj.c) */
 enum { O_FREE, O_PEN, O_BRUSH, O_FONT, O_BITMAP, O_PAL, O_RGN, O_DC, O_MEMDC };
