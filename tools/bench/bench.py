@@ -23,21 +23,21 @@ import sys
 
 # key, label, unit, digits, relative threshold, absolute threshold
 METRICS = [
-    ("boot_ms", "Загрузка до рабочего стола (от включения до StartUp)", "мс", 0, 0.05, 20),
-    ("used_kb", "Занято памяти на рабочем столе", "КБ", 0, 0.02, 64),
-    ("free_kb", None, "КБ", 0, None, None),          # shown, not judged
-    ("idle_cpu_pct", "ЦП, который забирает система в простое", "%", 1, None, 1.0),
-    ("launch_exit_ms", "Запуск и завершение Win32-программы", "мс", 1, 0.05, 1),
-    ("launch_window_ms", "Запуск программы, открывающей окно", "мс", 1, 0.05, 1),
-    ("launch_fm_ms", "Запуск FM.EXE до ответа его окна", "мс", 1, 0.05, 1),
-    ("ui_window_ms", "Создать, нарисовать и закрыть окно", "мс", 2, 0.05, 0.1),
-    ("ui_post_us", "PostMessage + GetMessage, туда и обратно", "мкс", 1, 0.05, 0.5),
-    ("ui_send_us", "SendMessage оболочке (другой процесс)", "мкс", 1, 0.05, 1),
-    ("dll_kb", "Системные Win32 DLL в памяти", "КБ", 0, 0.02, 4),
-    ("kernel_kb", "Образ ядра (VMM32.VXD / W98RW.SYS)", "КБ", 0, 0.02, 4),
+    ("boot_ms", "Boot to desktop (power-on to StartUp)", "ms", 0, 0.05, 20),
+    ("used_kb", "Memory used at the desktop", "KB", 0, 0.02, 64),
+    ("free_kb", None, "KB", 0, None, None),          # shown, not judged
+    ("idle_cpu_pct", "CPU taken by the idle system", "%", 1, None, 1.0),
+    ("launch_exit_ms", "Start and exit of a Win32 program", "ms", 1, 0.05, 1),
+    ("launch_window_ms", "Start of a program that opens a window", "ms", 1, 0.05, 1),
+    ("launch_fm_ms", "Start of FM.EXE until its window answers", "ms", 1, 0.05, 1),
+    ("ui_window_ms", "Create, paint and close a window", "ms", 2, 0.05, 0.1),
+    ("ui_post_us", "PostMessage + GetMessage round trip", "µs", 1, 0.05, 0.5),
+    ("ui_send_us", "SendMessage to the shell (another process)", "µs", 1, 0.05, 1),
+    ("dll_kb", "System Win32 DLLs in memory", "KB", 0, 0.02, 4),
+    ("kernel_kb", "Kernel image (VMM32.VXD / W98RW.SYS)", "KB", 0, 0.02, 4),
 ]
 LABELS = {k: l for k, l, *_ in METRICS}
-LABELS["free_kb"] = "Свободно памяти на рабочем столе"
+LABELS["free_kb"] = "Memory free at the desktop"
 
 
 def kv(line):
@@ -144,7 +144,7 @@ def win98rw_modules(build, roots=("SHELL.EXE", "W32PROBE.EXE")):
 def fmt(v, digits):
     if v is None:
         return "–"
-    return f"{v:,.{digits}f}".replace(",", " ")
+    return f"{v:,.{digits}f}"
 
 
 def val(v, digits, unit):
@@ -165,7 +165,7 @@ def compare_cell(key, new, old, rel, absd, judge):
     worse = judge and rel is not None and d > 0 and d > abs(old) * rel and d > absd
     if key == "idle_cpu_pct":
         worse = judge and d > absd
-        txt = f"{d:+.1f} п.п."
+        txt = f"{d:+.1f} pp"
     else:
         p = pct(new, old)
         if p is None:
@@ -227,27 +227,28 @@ def main():
     prev = json.load(open(a.prev)) if a.prev and os.path.exists(a.prev) else None
     lines, regressions = [], []
     title = "win98rw" + (f" {res['commit']}" if res.get("commit") else "")
-    lines.append(f"## Скорость и память: {title}\n")
-    lines.append("QEMU с детерминированными часами (`-icount`), см. docs/BENCH.md. "
-                 "Везде меньше — лучше, кроме свободной памяти. ✅ лучше, ❌ хуже "
-                 "Windows 98; ⚠️ хуже прошлого прогона больше порога.\n")
+    lines.append(f"## Speed and memory: {title}\n")
+    lines.append("QEMU with a deterministic clock (`-icount`), see docs/BENCH.md. "
+                 "Lower is better everywhere except free memory. ✅ better, ❌ worse "
+                 "than Windows 98; ⚠️ worse than the previous run by more than the "
+                 "threshold.\n")
     if prev:
-        lines.append(f"Прошлый прогон: {prev.get('commit') or 'более ранние результаты'}.\n")
+        lines.append(f"Previous run: {prev.get('commit') or 'earlier results'}.\n")
     for name, r in res["profiles"].items():
         bp = (base or {}).get("profiles", {}).get(name, {})
         pp = (prev or {}).get("profiles", {}).get(name, {})
         mips = 1000 / (1 << r["icount_shift"])
-        lines.append(f"### {name} ({r['ram_mb']} МБ, {mips:.0f} MIPS)\n")
+        lines.append(f"### {name} ({r['ram_mb']} MB, {mips:.0f} MIPS)\n")
         for k in r.get("hung", []):
-            lines.append(f"**{LABELS[k]}: процесс не завершился (завис).**\n")
-            regressions.append(f"{name}: {LABELS[k]}: процесс завис")
+            lines.append(f"**{LABELS[k]}: the process did not exit (hung).**\n")
+            regressions.append(f"{name}: {LABELS[k]}: the process hung")
         if r.get("incomplete"):
-            lines.append("**Проба не дошла до конца: части цифр нет.**\n")
-            regressions.append(f"{name}: проба не дошла до конца")
-        hdr = "| Метрика | Windows 98 | win98rw | к Windows 98 |"
+            lines.append("**The probe did not finish: some numbers are missing.**\n")
+            regressions.append(f"{name}: the probe did not finish")
+        hdr = "| Metric | Windows 98 | win98rw | vs Windows 98 |"
         sep = "|---|---:|---:|---:|"
         if prev:
-            hdr += " к прошлому |"
+            hdr += " vs previous |"
             sep += "---:|"
         lines += [hdr, sep]
         for key, label, unit, digits, rel, absd in METRICS:
@@ -274,18 +275,16 @@ def main():
             lines.append(row)
         lines.append("")
     if res.get("dlls"):
-        lines.append("DLL win98rw на рабочем столе: " + ", ".join(res["dlls"]) + ".\n")
+        lines.append("win98rw DLLs at the desktop: " + ", ".join(res["dlls"]) + ".\n")
     if regressions:
-        lines.append("### Регрессии\n")
+        lines.append("### Regressions\n")
         lines += [f"- {x}" for x in regressions]
         lines.append("")
-    # decimal comma in the tables, as in Russian text
-    lines = [re.sub(r"(?<=\d)\.(?=\d)", ",", x) if x.startswith("| ") else x for x in lines]
     with open(os.path.join(a.out, "report.md"), "w") as f:
         f.write("\n".join(lines))
     if os.environ.get("GITHUB_ACTIONS"):
         for x in regressions:
-            print(f"::warning title=Регрессия скорости::{x}")
+            print(f"::warning title=Speed regression::{x}")
     return 1 if regressions and a.strict else 0
 
 

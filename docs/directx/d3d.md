@@ -1,217 +1,222 @@
 # D3DIM.DLL: Direct3D Immediate Mode
 
-Стадия DX-6 из [plan.md](plan.md). Исходники: `w32/d3dim/` (ядро),
-`w32/d3dim/rast/` (программный растеризатор), общий с DDRAW заголовок
-`w32/lib/w98d3d.h`, тест `tests/d3dtest.c`. Написано по документации
-DirectX SDK (3–7), документации и заголовкам DDK для DrawPrimitives2 и по
-наблюдаемому поведению. Код Microsoft не смотрели
+Stage DX-6 of [plan.md](plan.md). Sources: `w32/d3dim/` (core),
+`w32/d3dim/rast/` (software rasterizer), the header shared with DDRAW
+`w32/lib/w98d3d.h`, the test `tests/d3dtest.c`. Written from the DirectX
+SDK documentation (3–7), the DDK documentation and headers for
+DrawPrimitives2, and observed behaviour. No Microsoft code was looked at
 ([CLEANROOM.md](../CLEANROOM.md)).
 
-## Что есть
+## What is there
 
-- Интерфейсы всех версий Direct3D до DX7: `IDirect3D`/`2`/`3`/`7`,
-  устройства `IDirect3DDevice`/`2`/`3`/`7`, execute-буферы (DX3),
-  вьюпорты 1/2/3, материалы и источники света 1/2/3, текстуры
-  `IDirect3DTexture`/`2` (хэндлы, `Load`, `PaletteChanged`), вершинные
-  буферы 1/7 (`ProcessVertices`, в том числе strided), блоки состояний
-  DX7, `Begin`/`Vertex`/`End` DX5/6.
-- Перечисления: `EnumDevices` (DX3–6: Ramp, RGB, MMX; DX7: RGB),
-  `FindDevice`, `EnumZBufferFormats` (16, 24+8, 32 бита),
+- The interfaces of every Direct3D version up to DX7: `IDirect3D`/`2`/
+  `3`/`7`, devices `IDirect3DDevice`/`2`/`3`/`7`, execute buffers (DX3),
+  viewports 1/2/3, materials and lights 1/2/3, textures
+  `IDirect3DTexture`/`2` (handles, `Load`, `PaletteChanged`), vertex
+  buffers 1/7 (`ProcessVertices`, strided too), DX7 state blocks, DX5/6
+  `Begin`/`Vertex`/`End`.
+- Enumeration: `EnumDevices` (DX3–6: Ramp, RGB, MMX; DX7: RGB),
+  `FindDevice`, `EnumZBufferFormats` (16, 24+8, 32 bits),
   `EnumTextureFormats` (565, 1555, 555, 4444, 8888, X888, PAL8).
-- Геометрия для устройств без T&L: матрицы, освещение (направленный,
-  точечный и прожекторный свет, материалы и `COLORVERTEX`, блики с
-  локальным наблюдателем), вершинный туман (линейный, EXP, EXP2, по
-  расстоянию), отсечение по пирамиде видимости.
-- Программный растеризатор: перспективно-правильные текстуры, точечная и
-  билинейная выборка, режимы адресации WRAP/MIRROR/CLAMP/BORDER, цепочка
-  из 8 стадий смешивания текстур (2 текстуры одновременно), Гуро и плоская
-  заливка, блики, туман (вершинный и табличный), Z-буфер 16 и 32 бита со
-  всеми функциями сравнения, альфа-тест, смешивание со всеми множителями,
-  цветовой ключ текстур, отсечение граней, каркас и точки, линии и точки.
-- Цели рисования: 16 (565, 555), 24 и 32 бита в системной и видеопамяти,
-  в том числе задний буфер цепочки флипа.
+- Geometry for devices without T&L: matrices, lighting (directional,
+  point and spot lights, materials and `COLORVERTEX`, specular with a
+  local viewer), vertex fog (linear, EXP, EXP2, range-based), clipping
+  to the view frustum.
+- Software rasterizer: perspective-correct textures, point and bilinear
+  sampling, WRAP/MIRROR/CLAMP/BORDER addressing, a chain of 8 texture
+  blending stages (2 textures at once), Gouraud and flat shading,
+  specular, fog (vertex and table), 16- and 32-bit Z buffer with all
+  comparison functions, alpha test, blending with all factors, texture
+  colour key, face culling, wireframe and point fill modes, lines and
+  points.
+- Render targets: 16 (565, 555), 24 and 32 bits in system and video
+  memory, including the back buffer of a flip chain.
 
-## Слои
+## Layers
 
 ```
- игра
-  |  COM: IDirect3D 1/2/3/7, устройства 1/2/3/7, вьюпорты, свет,
-  |       материалы, текстуры, вершинные и execute-буферы
+ game
+  |  COM: IDirect3D 1/2/3/7, devices 1/2/3/7, viewports, lights,
+  |       materials, textures, vertex and execute buffers
   |                                  (d3d.c, device.c, objects.c,
   |                                   texture.c, exec.c)
- ядро: состояния, перевод старых состояний в DX7, геометрия (geom.c),
-  |    построитель команд DP2 (pipe.c)
-  |  D3DHAL_DRAWPRIMITIVES2DATA: команды D3DDP2OP_* + вершины TL
- драйвер (struct d3d_driver): D3DDEVICEDESC7 и колбэки DDK
+ core: states, translating old states to DX7, geometry (geom.c),
+  |    DP2 command builder (pipe.c)
+  |  D3DHAL_DRAWPRIMITIVES2DATA: D3DDP2OP_* commands + TL vertices
+ driver (struct d3d_driver): D3DDEVICEDESC7 and DDK callbacks
   |  ContextCreate/Destroy, DrawPrimitives2, ValidateTextureStageState,
   |  CreateSurfaceEx, DestroySurface
- программный растеризатор (rast/): sw.c разбор DP2 и проверка состояния,
-    tri.c треугольники, tex.c текстуры, span.c пиксельные циклы
+ software rasterizer (rast/): sw.c DP2 parsing and state validation,
+    tri.c triangles, tex.c textures, span.c pixel loops
 ```
 
-Ядро говорит с драйвером только через структуры и колбэки DDK в той
-форме, в какой их получает драйвер видеокарты Windows 98. Поэтому
-драйверы 3D-чипов (стадия DX-7: Rage Pro M1, Radeon M6) заполнят свою
-`struct d3d_driver`, а COM-часть и геометрия не изменятся. Сейчас драйверов
-три, и все они один растеризатор с разными GUID и caps: RGB, MMX и Ramp.
+The core talks to the driver only through DDK structures and callbacks,
+in the form a Windows 98 video card driver receives them. So the 3D chip
+drivers (stage DX-7: Rage Pro M1, Radeon M6) will fill in their own
+`struct d3d_driver`, and the COM part and the geometry will not change.
+Right now there are three drivers, all of them the same rasterizer with
+different GUIDs and caps: RGB, MMX and Ramp.
 
-## Как D3DIM связан с DDRAW
+## How D3DIM is linked to DDRAW
 
-`D3DIM.DLL` — отдельная библиотека (база 6C000000h, своя у каждого
-процесса, как `DDRAW.DLL` на 6A000000h). DDRAW загружает её при первом
-`QueryInterface` на интерфейс Direct3D (`LoadLibrary("D3DIM.DLL")` и
-экспорт `W98RW_D3DHooks`); программы без Direct3D её не грузят.
+`D3DIM.DLL` is a separate library (base 6C000000h, private to each
+process, like `DDRAW.DLL` at 6A000000h). DDRAW loads it on the first
+`QueryInterface` for a Direct3D interface (`LoadLibrary("D3DIM.DLL")` and
+the `W98RW_D3DHooks` export); programs without Direct3D do not load it.
 
-- `IDirectDraw*::QueryInterface(IID_IDirect3D*)` → `ddraw_qi`: один объект
-  Direct3D на объект DirectDraw; `IDirect3D7` даётся только от
-  `IDirectDraw7`, старые — только от старых.
-- `IDirectDrawSurface*::QueryInterface` с IID текстур или GUID устройства
-  (так DX3 создаёт устройство) → `surface_qi`.
-- Уничтожение поверхности или объекта DirectDraw → `surface_gone`,
+- `IDirectDraw*::QueryInterface(IID_IDirect3D*)` → `ddraw_qi`: one
+  Direct3D object per DirectDraw object; `IDirect3D7` is given only from
+  `IDirectDraw7`, the old ones only from the old ones.
+- `IDirectDrawSurface*::QueryInterface` with a texture IID or a device
+  GUID (this is how DX3 creates a device) → `surface_qi`.
+- Destroying a surface or a DirectDraw object → `surface_gone`,
   `ddraw_gone`.
 
-В обратную сторону DDRAW экспортирует `W98RW_DDSurfaceLcl` (интерфейс →
-`DDRAWI_DDRAWSURFACE_LCL`), `W98RW_DDSurfaceStamp` (меняется при
-изменении пикселей, цветового ключа или палитры), `W98RW_DDSurfacePalette`
-и `W98RW_DDSurfaceLost`.
+In the other direction DDRAW exports `W98RW_DDSurfaceLcl` (interface →
+`DDRAWI_DDRAWSURFACE_LCL`), `W98RW_DDSurfaceStamp` (changes when the
+pixels, colour key or palette change), `W98RW_DDSurfacePalette` and
+`W98RW_DDSurfaceLost`.
 
-Поверхности (текстуры, цели, Z-буферы) драйвер знает по хэндлу DX7
-`lpSurfMore->dwSurfaceHandle`: ядро выдаёт его при первом использовании и
-сообщает драйверу через `CreateSurfaceEx`. Тот же номер служит
-`D3DTEXTUREHANDLE` в DX3/5 (наш выбор).
+The driver knows surfaces (textures, targets, Z buffers) by the DX7
+handle `lpSurfMore->dwSurfaceHandle`: the core assigns it on first use
+and tells the driver through `CreateSurfaceEx`. The same number serves as
+the `D3DTEXTUREHANDLE` in DX3/5 (our choice).
 
-## Команды DP2
+## DP2 commands
 
-Всё рисование всех версий идёт одной дорогой: состояния, вьюпорт,
-очистка и примитивы становятся командами DrawPrimitives2.
+All drawing of all versions goes one way: states, viewport, clears and
+primitives become DrawPrimitives2 commands.
 
-- Состояния: `RENDERSTATE` и `TEXTURESTAGESTATE` посылаются только когда
-  значение у драйвера другое (ядро помнит, что у драйвера, в
-  `lpdwRStates`); подряд идущие сливаются в одну команду.
-- Старые состояния (DX3/5) ядро переводит в DX7: `TEXTUREHANDLE` и
-  `TEXTUREMAPBLEND` в стадию 0 (таблица режимов DECAL, MODULATE,
-  DECALALPHA, MODULATEALPHA, COPY, ADD), `TEXTUREADDRESS`, фильтры
-  `TEXTUREMAG`/`MIN`, `WRAPU`/`V`, состояния освещения в render states.
-- Вершины TL программы (`D3DFVF_XYZRHW`) уходят драйверу как есть, из
-  памяти программы (`D3DHALDP2_USERMEMVERTICES`), с примитивом программы.
-- Нетрансформированные вершины проходят геометрию в наши TL-вершины (две
-  пары текстурных координат); треугольники целиком внутри — командой
-  `INDEXEDTRIANGLELIST2`, пересекающие границу — отсекаются.
-- Каждый вызов рисования отправляется сразу (наш выбор: программному
-  драйверу нечего выигрывать от накопления, а программа может в любой
-  момент заблокировать цель).
+- States: `RENDERSTATE` and `TEXTURESTAGESTATE` are sent only when the
+  driver has a different value (the core remembers the driver's values in
+  `lpdwRStates`); consecutive ones are merged into one command.
+- The core translates old states (DX3/5) to DX7: `TEXTUREHANDLE` and
+  `TEXTUREMAPBLEND` into stage 0 (a table for DECAL, MODULATE,
+  DECALALPHA, MODULATEALPHA, COPY, ADD), `TEXTUREADDRESS`, the
+  `TEXTUREMAG`/`MIN` filters, `WRAPU`/`V`, the lighting states into
+  render states.
+- The program's TL vertices (`D3DFVF_XYZRHW`) go to the driver as they
+  are, from the program's memory (`D3DHALDP2_USERMEMVERTICES`), with the
+  program's primitive.
+- Untransformed vertices go through the geometry into our TL vertices
+  (two pairs of texture coordinates); triangles entirely inside go as an
+  `INDEXEDTRIANGLELIST2` command, those crossing the boundary are
+  clipped.
+- Each draw call is sent right away (our choice: a software driver gains
+  nothing from batching, and the program may lock the target at any
+  moment).
 
-## Геометрия
+## Geometry
 
-- Матрицы — строки, как в D3D: `clip = v · World · View · Proj · F`, где F
-  переводит вьюпорт DX3/5 (`D3DVIEWPORT` с масштабом или `D3DVIEWPORT2`
-  с clip-прямоугольником) в общий вид.
-- Освещение в пространстве камеры, нормали через обратную
-  транспонированную матрицу. До 8 источников в одном проходе — без
-  ограничения на число включённых (`dwMaxActiveLights` = 8 в caps).
-- Отсечение: по z точно (ближняя и дальняя плоскости), по x и y — с
-  guard band: треугольник отсекается только если выходит далеко за
-  вьюпорт (растеризатор принимает координаты до ±8192), остальное режет
-  растеризатор по строкам. Алгоритм Сазерленда–Ходжмена.
-- Порядок вершин для плоской заливки: первая вершина треугольника; в
-  полосе нечётные треугольники (i, i+2, i+1); в вееере (i+1, i+2, 0).
+- Matrices are row-major, as in D3D: `clip = v · World · View · Proj ·
+  F`, where F converts the DX3/5 viewport (`D3DVIEWPORT` with a scale or
+  `D3DVIEWPORT2` with a clip rectangle) into a common form.
+- Lighting in camera space, normals through the inverse transposed
+  matrix. Up to 8 lights in one pass, with no limit on how many are
+  enabled (`dwMaxActiveLights` = 8 in the caps).
+- Clipping: exact in z (near and far planes), in x and y with a guard
+  band: a triangle is clipped only if it goes far outside the viewport
+  (the rasterizer accepts coordinates up to ±8192); the rasterizer cuts
+  the rest by scanlines. Sutherland–Hodgman algorithm.
+- Vertex order for flat shading: the first vertex of the triangle; in a
+  strip the odd triangles are (i, i+2, i+1); in a fan (i+1, i+2, 0).
 
-## Растеризатор
+## Rasterizer
 
-- Текстуры один раз переводятся в 32-битный ARGB и заново — когда меняется
-  штамп DDRAW (пиксели, ключ, палитра). Тексель цветового ключа
-  становится 0x00000000, никакой другой тексель так не выглядит, и
-  пиксельный цикл проверяет ключ одним сравнением.
-- Треугольник: уравнения плоскости для каждого нужного атрибута (z,
-  цвета, блики, туман, u/v на 1/w и 1/w), обход строк сверху вниз,
-  центры пикселей в целых координатах и правило top-left: общий край
-  двух треугольников не рисуется дважды (проверяет D3DTEST).
-- Фиксированная точка в циклах: цвета 8.16, координаты текстуры 16.16 в
-  текселях, глубина z·2³⁰. Значения в начале строки считаются в float и
-  удерживаются в допустимом диапазоне на обоих концах строки, поэтому
-  циклы не делают проверок.
-- Перспектива: точные u, v каждые 16 пикселей, между ними линейно (одно
-  деление на 16 пикселей). Треугольники с одинаковым w рисуются без
-  перспективы.
-- Пиксельные циклы: общий (`span_generic`: все стадии, альфа-тест, блики,
-  туман, все множители смешивания, все функции глубины) и 108
-  специализированных циклов из одного макроса для частых случаев: цель
-  565/555/32 бита; без Z, Z 16 бит LESS/LESSEQUAL с записью или без;
-  без текстуры, текстура × цвет вершины или только текстура (WRAP,
-  степень двойки, точечная выборка); без смешивания, альфа, сложение или
-  альфа-тест без смешивания. Цикл выбирается при изменении состояния;
-  треугольник с бликами или туманом идёт общим циклом, белый
-  треугольник с «текстура × цвет» — циклом «только текстура» (умножение
-  сделано так, что на белом результат тот же).
-- Без генерации кода во время работы (Crusoe), без SSE (ядро сохраняет
-  только x87-состояние). Управляющее слово FPU не трогаем (наш выбор):
-  округление к ближайшему, как оставляет программа.
+- Textures are converted to 32-bit ARGB once, and again when the DDRAW
+  stamp changes (pixels, key, palette). A colour-key texel becomes
+  0x00000000, no other texel looks like that, and the pixel loop checks
+  the key with one comparison.
+- Triangle: plane equations for each attribute needed (z, colours,
+  specular, fog, u/w, v/w and 1/w), scanlines from top to bottom, pixel
+  centres at integer coordinates and the top-left rule: an edge shared by
+  two triangles is not drawn twice (D3DTEST checks this).
+- Fixed point in the loops: colours 8.16, texture coordinates 16.16 in
+  texels, depth z·2³⁰. The values at the start of a scanline are
+  computed in float and clamped to the valid range at both ends of the
+  scanline, so the loops do no checks.
+- Perspective: exact u, v every 16 pixels, linear in between (one
+  division per 16 pixels). Triangles with equal w are drawn without
+  perspective.
+- Pixel loops: a generic one (`span_generic`: all stages, alpha test,
+  specular, fog, all blend factors, all depth functions) and 108
+  specialised loops from one macro for the common cases: 565/555/32-bit
+  target; no Z, or 16-bit Z LESS/LESSEQUAL with or without writes; no
+  texture, texture × vertex colour, or texture only (WRAP, power of two,
+  point sampling); no blending, alpha, additive, or alpha test without
+  blending. The loop is chosen when the state changes; a triangle with
+  specular or fog goes through the generic loop, and a white triangle
+  with "texture × colour" through the "texture only" loop (the
+  multiplication is done so that on white the result is the same).
+- No code generation at run time (Crusoe), no SSE (the kernel saves only
+  the x87 state). We do not touch the FPU control word (our choice):
+  round to nearest, as the program leaves it.
 
-## Наши решения
+## Our choices
 
-- Стадия, которой нужна текстура, а текстуры нет, пропускает цвет дальше.
-- Нет текстуры в стадии 0 у DX3/5 с `MODULATE` — цвет вершины.
-- Табличный туман считается в вершинах (по w или по z) и
-  интерполируется, а не в каждом пикселе.
-- `ValidateDevice` всегда отвечает «один проход».
-- Хэндлы текстур — номера поверхностей DX7, общие для всех устройств.
-- `GetInfo` возвращает `S_FALSE` (статистики нет).
+- A stage that needs a texture when there is none passes the colour on.
+- No texture in stage 0 in DX3/5 with `MODULATE` gives the vertex
+  colour.
+- Table fog is computed at the vertices (by w or by z) and interpolated,
+  not per pixel.
+- `ValidateDevice` always answers "one pass".
+- Texture handles are DX7 surface numbers, shared by all devices.
+- `GetInfo` returns `S_FALSE` (no statistics).
 
-## Чего пока нет
+## What is not there yet
 
-- MIP-уровни: выборка только из нулевого уровня (интерфейсы и `Load`
-  мипмапов работают).
-- Пользовательские плоскости отсечения, генерация текстурных координат,
-  матрицы текстур, смешивание вершин (vertex blending), W-буфер,
-  трафарет (stencil), цилиндрическое заворачивание `WRAPn`.
-- Цели 8 бит (Ramp-игры DX3/5 на 8-битном экране): устройство Ramp
-  есть, но рисует только в 16/24/32 бита.
-- MMX-версии циклов (MMX-устройство пока тот же код) и быстрая
-  билинейная выборка.
-- Аппаратные драйверы (стадия DX-7) и выбор «HAL»: пока программный
-  растеризатор можно показать программам как «Direct3D HAL»
-  (`W98RW_D3DHAL=1` или `HKLM\Software\win98rw\Direct3D`,
-  `SoftwareHAL`=1) — для игр, которые без HAL не запускаются.
+- MIP levels: sampling only from level zero (the interfaces and `Load`
+  of mipmaps work).
+- User clip planes, texture coordinate generation, texture matrices,
+  vertex blending, W buffer, stencil, `WRAPn` cylindrical wrapping.
+- 8-bit targets (DX3/5 Ramp games on an 8-bit screen): the Ramp device
+  exists but draws only to 16/24/32 bits.
+- MMX versions of the loops (the MMX device is the same code for now)
+  and fast bilinear sampling.
+- Hardware drivers (stage DX-7) and the choice of "HAL": for now the
+  software rasterizer can be shown to programs as a "Direct3D HAL"
+  (`W98RW_D3DHAL=1` or `HKLM\Software\win98rw\Direct3D`,
+  `SoftwareHAL`=1), for games that will not start without a HAL.
 
-## Скорость
+## Speed
 
-D3DTEST меряет в QEMU с детерминированными часами (`-icount`, как в
-[BENCH.md](../BENCH.md): 486 — около 31 MIPS, Pentium MMX — 125, Pentium
-III — 500 MIPS; кэши и конвейер не моделируются, это число инструкций).
-Цель 640x480x16 в системной памяти:
+D3DTEST measures in QEMU with a deterministic clock (`-icount`, as in
+[BENCH.md](../BENCH.md): 486 about 31 MIPS, Pentium MMX 125, Pentium III
+500 MIPS; caches and the pipeline are not modelled, this is an
+instruction count). Target 640x480x16 in system memory:
 
 | | 486 | Pentium MMX | Pentium III |
 |---|---|---|---|
-| маленькие треугольники Гуро (~50 пикселей) с Z, в секунду | 3 800 | 15 500 | 65 000 |
-| заливка перспективной текстурой 64x64, Мпикселей/с | 0,6 | 2,4 | 9,9 |
-| трансформированные и освещённые треугольники (1 источник), в секунду | 2 700 | 11 700 | 49 000 |
+| small Gouraud triangles (~50 pixels) with Z, per second | 3,800 | 15,500 | 65,000 |
+| fill with a perspective-correct 64x64 texture, Mpixels/s | 0.6 | 2.4 | 9.9 |
+| transformed and lit triangles (1 light), per second | 2,700 | 11,700 | 49,000 |
 
-Около 50 инструкций на текстурированный пиксель и 7 000 на маленький
-треугольник: дальше — MMX-циклы, текстуры в формате цели и меньше
-работы на строку. С Windows 98 на тех же профилях пока не сравнивали.
+About 50 instructions per textured pixel and 7,000 per small triangle:
+next come MMX loops, textures in the target's format and less work per
+scanline. Not yet compared with Windows 98 on the same profiles.
 
-## Отладка
+## Debugging
 
-- `W98RW_D3DTRACE=1` — журнал D3DIM в отладочную консоль (создание
-  объектов и устройств, ошибки DrawPrimitives2).
-- `W98RW_D3DSPAN=generic` — только общий пиксельный цикл (для сравнения
-  со специализированными; CI прогоняет D3DTEST дважды).
-- `W98RW_D3DCPU=486|pentium` — представиться другим процессором.
+- `W98RW_D3DTRACE=1`: D3DIM log to the debug console (object and device
+  creation, DrawPrimitives2 errors).
+- `W98RW_D3DSPAN=generic`: only the generic pixel loop (to compare with
+  the specialised ones; CI runs D3DTEST twice).
+- `W98RW_D3DCPU=486|pentium`: pretend to be another processor.
 
-## Тест
+## Test
 
-`D3DTEST /T` (в `test.img`, на трёх профилях QEMU, второй раз с
-`W98RW_D3DSPAN=generic`): около 600 проверок. Интерфейсы и
-перечисления всех версий; устройство DX7 на цели в системной памяти с
-Z-буфером: очистка, треугольник и его углы по правилу заливки, два
-треугольника с общим краем при сложении, Гуро и плоская заливка, Z-тест,
-текстура с точечной и билинейной выборкой, повтор, модуляция, цветовой
-ключ, альфа-смешивание и альфа-тест, туман, блики, проекция и отсечение
-ближней плоскостью, индексированные примитивы, освещение и фоновый свет,
-отсечение граней, цель 32 бита. DX5: вьюпорт, `D3DVT_TLVERTEX`,
-текстура по хэндлу с `TEXTUREMAPBLEND`. DX6: `IDirect3DDevice3`,
-`Clear2`, `SetTexture`. DX3: устройство из поверхности, execute-буфер.
-Потом замеры: маленькие треугольники Гуро с Z, заливка экрана 640x480
-перспективной текстурой, трансформированные и освещённые треугольники.
-Без `/T` после проверок 8 секунд крутится текстурированный куб в
-640x480x16 (полноэкранный режим, флип).
+`D3DTEST /T` (in `test.img`, on three QEMU profiles, a second time with
+`W98RW_D3DSPAN=generic`): about 600 checks. Interfaces and enumeration of
+all versions; a DX7 device on a system memory target with a Z buffer:
+clear, a triangle and its corners by the fill rule, two triangles with a
+shared edge under additive blending, Gouraud and flat shading, Z test, a
+texture with point and bilinear sampling, wrapping, modulation, colour
+key, alpha blending and alpha test, fog, specular, projection and
+near-plane clipping, indexed primitives, lighting and ambient light, face
+culling, a 32-bit target. DX5: viewport, `D3DVT_TLVERTEX`, a texture by
+handle with `TEXTUREMAPBLEND`. DX6: `IDirect3DDevice3`, `Clear2`,
+`SetTexture`. DX3: a device from a surface, an execute buffer. Then the
+measurements: small Gouraud triangles with Z, filling a 640x480 screen
+with a perspective-correct texture, transformed and lit triangles.
+Without `/T`, after the checks a textured cube spins for 8 seconds in
+640x480x16 (full screen, flip).

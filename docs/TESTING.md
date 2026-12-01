@@ -1,284 +1,296 @@
-# Ручное тестирование
+# Manual testing
 
-## Где взять образы
+## Where to get the images
 
-Каждая сборка в GitHub Actions выкладывает артефакт `win98rw-images`
-(вкладка Actions → нужный запуск → Artifacts). В нём:
+Every build in GitHub Actions publishes the `win98rw-images` artifact
+(Actions tab → the run you want → Artifacts). It contains:
 
-- `interactive.img` — загрузочная дискета 1,44 МБ: FreeDOS, FreeCOM,
-  загрузчик `W98RW.COM`, ядро `W98RW.SYS`, тестовый драйвер `TESTVXD.VXD`
-  (его загружает `W98RW TESTVXD.VXD`), Win32-часть (`W32RUN.COM`, наши
-  системные DLL), программы `SHELL`, `FM`, `CONTROL`, `REGEDIT`,
-  `DOSPRMPT`, `DRVINST`, `NEWVM` и тесты. `AUTOEXEC.BAT` по очереди
-  запускает DOS-тесты (`V86TEST` … `SBTEST`), Win32-тесты, `GUITEST` и
-  в конце оболочку `SHELL` (см. «Оболочка и программы» ниже). Что
-  проверяет каждый тест: [STRUCTURE.md](STRUCTURE.md#тесты);
-- `test.img` — дискета 2,88 МБ для автотестов (на 1,44 МБ все тесты уже
-  не помещаются), на реальном железе не нужна. На `interactive.img` нет
-  файлов, нужных только автотестам (CRTTEST, NLSTEST, W16TEST, W16HOST, REGTEST),
-  и тестов, которые не зависят от железа (CONTEST, DOSWTEST);
-- `hd.img` — жёсткий диск для автотестов (C: с `HDTEST.COM` и
-  `HDTEST.TXT`), QEMU подключает его вторым устройством;
-- `logs/` — вывод автотестов в QEMU.
+- `interactive.img`: a 1.44 MB boot floppy with FreeDOS, FreeCOM, the
+  `W98RW.COM` loader, the `W98RW.SYS` kernel, the `TESTVXD.VXD` test
+  driver (loaded by `W98RW TESTVXD.VXD`), the Win32 part (`W32RUN.COM`,
+  our system DLLs), the programs `SHELL`, `FM`, `CONTROL`, `REGEDIT`,
+  `DOSPRMPT`, `DRVINST`, `NEWVM` and the tests. `AUTOEXEC.BAT` runs the
+  DOS tests one by one (`V86TEST` … `SBTEST`), the Win32 tests,
+  `GUITEST` and finally the `SHELL` shell (see "Shell and programs"
+  below). What each test checks: [STRUCTURE.md](STRUCTURE.md#tests);
+- `test.img`: a 2.88 MB floppy for the automatic tests (all the tests no
+  longer fit on 1.44 MB); not needed on real hardware. `interactive.img`
+  lacks the files only the automatic tests need (CRTTEST, NLSTEST,
+  W16TEST, W16HOST, REGTEST) and the tests that do not depend on the
+  hardware (CONTEST, DOSWTEST);
+- `hd.img`: the hard disk for the automatic tests (C: with `HDTEST.COM`
+  and `HDTEST.TXT`); QEMU attaches it as a second drive;
+- `logs/`: output of the automatic tests in QEMU.
 
-Автотесты идут в QEMU 11.1, собранном из исходников (`scripts/qemu.env`).
-Для редких зависаний: `REPEAT=40 PROFILES=pentium3 bash scripts/test-qemu.sh`
-(`QEMU=` — другой бинарник для сравнения, `LOGS=` — папка логов).
+The automatic tests run in QEMU 11.1 built from source
+(`scripts/qemu.env`). For rare hangs:
+`REPEAT=40 PROFILES=pentium3 bash scripts/test-qemu.sh` (`QEMU=` for
+another binary to compare with, `LOGS=` for the log folder).
 
 ## 86Box
 
-1. Создайте машину с дисководом 3,5" 1,44 МБ, процессором и памятью как у
-   проверяемого ноутбука. EMM386/JemmEx не нужны.
-2. Вставьте `interactive.img` в дисковод и загрузитесь с него.
-3. Ожидаемый вывод: `RESULT: PASS` от загрузчика, затем `V86TEST: PASS`,
-   `XMSTEST: PASS`, `PICTEST: PASS`, `DPMITEST: PASS`, `VMTEST: PASS` и
-   `VXDTEST: PASS`
-   (во время VMTEST экран на секунду переключается на вторую VM и обратно).
-   `SBTEST` без переменной `BLASTER` пишет `SBTEST: SKIP`.
-   После этого DOS работает уже под нашим ядром: попробуйте `DIR`,
-   запустите пару DOS-программ, понажимайте клавиши. Если что-то зависло
-   или на экране появилась красная строка `win98rw PANIC`, пришлите фото.
+1. Create a machine with a 3.5" 1.44 MB floppy drive and the processor
+   and memory of the laptop being tested. EMM386/JemmEx are not needed.
+2. Insert `interactive.img` into the drive and boot from it.
+3. Expected output: `RESULT: PASS` from the loader, then `V86TEST: PASS`,
+   `XMSTEST: PASS`, `PICTEST: PASS`, `DPMITEST: PASS`, `VMTEST: PASS` and
+   `VXDTEST: PASS` (during VMTEST the screen switches to the second VM
+   for a second and back). Without the `BLASTER` variable `SBTEST`
+   prints `SBTEST: SKIP`. After that DOS is already running under our
+   kernel: try `DIR`, run a couple of DOS programs, press some keys. If
+   something hangs or a red `win98rw PANIC` line appears on the screen,
+   send a photo.
 
-## Несколько DOS-машин
+## Several DOS machines
 
-На дискете есть `NEWVM.COM`. `NEWVM` без параметров запускает вторую
-командную оболочку в новой VM и показывает её экран; `NEWVM команда`
-выполняет команду в новой VM в фоне. Ctrl+Alt+F1 … F8 переключают экран и
-клавиатуру между VM 1 … 8, `EXIT` во второй оболочке закрывает VM.
-Что проверить: в обеих оболочках работают `DIR`, `VER`, `TYPE`, `CD` в
-одной VM не меняет текущий каталог в другой, после `EXIT` экран
-возвращается к VM 1. Переключаться можно только между VM в текстовом
-режиме; DOS/4GW-программы пока запускаются только в VM 1.
+The floppy has `NEWVM.COM`. `NEWVM` without arguments starts a second
+command shell in a new VM and shows its screen; `NEWVM command` runs the
+command in a new VM in the background. Ctrl+Alt+F1 … F8 switch the screen
+and keyboard between VM 1 … 8; `EXIT` in the second shell closes the VM.
+What to check: `DIR`, `VER`, `TYPE` work in both shells, `CD` in one VM
+does not change the current directory in the other, after `EXIT` the
+screen returns to VM 1. Switching works only between VMs in text mode;
+DOS/4GW programs still run only in VM 1.
 
 ## Sound Blaster 16
 
-В 86Box добавьте звуковую карту Sound Blaster 16 (порт 220h, IRQ 5,
-DMA 1 и 5), загрузитесь с `interactive.img` и после тестов выполните
+In 86Box add a Sound Blaster 16 sound card (port 220h, IRQ 5, DMA 1 and
+5), boot from `interactive.img` and after the tests run
 
     SET BLASTER=A220 I5 D1 H5 P330 T6
     SBTEST
     SBTEST /V
 
-Ожидается `SBTEST: PASS` оба раза (с `/V` тест идёт в новой VM).
-SBTEST проверяет только карты, совместимые с SB16 (DSP 4.xx): на ESS
-AudioDrive и OPL3-SA ноутбуков он остановится с кодом 2.
-С драйвером Windows 98 `SB16.VXD` (только из своей копии Windows 98,
-на дискету его не кладём): `W98RW SB16.VXD`, затем `SBTEST /V`.
+Expect `SBTEST: PASS` both times (with `/V` the test runs in a new VM).
+SBTEST checks only SB16-compatible cards (DSP 4.xx): on the laptops' ESS
+AudioDrive and OPL3-SA it stops with code 2. With the Windows 98
+`SB16.VXD` driver (only from your own copy of Windows 98; we do not put
+it on the floppy): `W98RW SB16.VXD`, then `SBTEST /V`.
 
-## Звук в Win32-программах (WINMM)
+## Sound in Win32 programs (WINMM)
 
-`W32RUN SNDTEST` на `interactive.img` проверяет наш `WINMM.DLL`: таймеры
-(`timeGetTime`, `timeSetEvent`), вывод звука `waveOut`, `PlaySound`,
-микшер и `mmio`. WINMM ищет карту в таком порядке:
+`W32RUN SNDTEST` on `interactive.img` checks our `WINMM.DLL`: timers
+(`timeGetTime`, `timeSetEvent`), `waveOut` sound output, `PlaySound`, the
+mixer and `mmio`. WINMM looks for a card in this order:
 
-| Чип | Ноутбуки | Как находится | В QEMU |
+| Chip | Laptops | How it is found | In QEMU |
 |---|---|---|---|
-| AC'97 на Intel ICH, SiS 7012, nVidia nForce, AMD 768/8111 | Libretto U100, tc1100 | по PCI | `-device AC97` |
-| WSS: AD1848, CS4231, OPL3-SA2/SA3 (YMF711/715/719) | Libretto 70CT | кодек на 530h/604h/E80h/F40h (+4); IRQ и DMA находятся пробным проигрыванием или задаются `SET W98RW_WSS=A530 I5 D1` | `-device cs4231a` |
-| ESS AudioDrive ES688/ES1688/ES18xx в родном режиме | VAIO C1X (ES1879) | как Sound Blaster, плюс опознание командой E7h | нет |
-| Yamaha DS-XG (YMF724–754) в режиме SB Pro | Z505LE, C1VP | по PCI, если в BIOS включено legacy audio | нет |
-| Sound Blaster 2.0/Pro/16 | — | `BLASTER` или 220h | `-device sb16` |
+| AC'97 on Intel ICH, SiS 7012, nVidia nForce, AMD 768/8111 | Libretto U100, tc1100 | by PCI | `-device AC97` |
+| WSS: AD1848, CS4231, OPL3-SA2/SA3 (YMF711/715/719) | Libretto 70CT | codec at 530h/604h/E80h/F40h (+4); IRQ and DMA are found by a trial playback or set with `SET W98RW_WSS=A530 I5 D1` | `-device cs4231a` |
+| ESS AudioDrive ES688/ES1688/ES18xx in native mode | VAIO C1X (ES1879) | like a Sound Blaster, plus identification with command E7h | none |
+| Yamaha DS-XG (YMF724–754) in SB Pro mode | Z505LE, C1VP | by PCI, if legacy audio is enabled in the BIOS | none |
+| Sound Blaster 2.0/Pro/16 | — | `BLASTER` or 220h | `-device sb16` |
 
-`SET W98RW_SOUND=sb` (или `wss`, `ac97`, `none`) выбирает драйвер явно,
-`SET W98RW_AC97=48` запрещает кодеку AC'97 переменную частоту (если она
-у него сломана: тогда WINMM и DirectSound сами переводят всё в 48 кГц).
-В журнале ядра видно, что нашлось: `winmm: Crystal CS4231 codec at 534,
-IRQ 9, DMA 3`, `winmm: Intel ICH4 AC'97 at ...` и т. п.
+`SET W98RW_SOUND=sb` (or `wss`, `ac97`, `none`) selects the driver
+explicitly; `SET W98RW_AC97=48` forbids variable rate on the AC'97 codec
+(if it is broken there: then WINMM and DirectSound convert everything to
+48 kHz themselves). The kernel log shows what was found: `winmm: Crystal
+CS4231 codec at 534, IRQ 9, DMA 3`, `winmm: Intel ICH4 AC'97 at ...` and
+so on.
 
-Для Sound Blaster нужна переменная `BLASTER`, как выше. Программа играет подряд: 0,5 с тона
-1000 Гц, затем около 0,8 с тона 500 Гц (с паузой и повтором) и около
-0,6 с тона 750 Гц; щелчков и обрывов быть не должно. Ожидается
-`SNDTEST: PASS`, без карты — `no sound card, wave checks skipped`.
-Карта и её IRQ видны в журнале ядра строками `winmm: Sound Blaster ...`
-и `kdrv: IRQ 5 taken by a ring-3 driver`.
+A Sound Blaster needs the `BLASTER` variable, as above. The program plays
+in sequence: 0.5 s of a 1000 Hz tone, then about 0.8 s of a 500 Hz tone
+(with a pause and a repeat) and about 0.6 s of a 750 Hz tone; there must
+be no clicks or gaps. Expect `SNDTEST: PASS`; without a card,
+`no sound card, wave checks skipped`. The card and its IRQ show up in the
+kernel log as `winmm: Sound Blaster ...` and
+`kdrv: IRQ 5 taken by a ring-3 driver`.
 
-MIDI: FM-синтезатор (OPL2 или OPL3 на 388h: Sound Blaster, ESS, OPL3-SA,
-DS-XG в режиме SB) становится MIDI-устройством, MPU-401 — следующим;
-`MIDI_MAPPER` играет на первом (`SET W98RW_MIDI=mpu` ставит первым
-MPU-401). Инструменты свои: по одному на каждое из 16 семейств General
-MIDI и шесть барабанов, так что звучит это скромно. SNDTEST в конце
-играет флейтой ноту до третьей октавы (0,6 с), затем ми второй октавы,
-которая на середине поднимается колесом высоты тона на два полутона;
-в журнале будет `winmm: OPL3 FM synthesizer at 388` и `SNDTEST: FM notes
-played`, без синтезатора — `no FM synthesizer, MIDI checks skipped`.
-`SET W98RW_FM=2` считает чип OPL2 (9 голосов, моно), `SET W98RW_FM=0`
-его не трогает.
+MIDI: the FM synthesizer (OPL2 or OPL3 at 388h: Sound Blaster, ESS,
+OPL3-SA, DS-XG in SB mode) becomes a MIDI device, the MPU-401 the next
+one; `MIDI_MAPPER` plays on the first (`SET W98RW_MIDI=mpu` puts the
+MPU-401 first). The instruments are our own: one for each of the 16
+General MIDI families and six drums, so it sounds modest. At the end
+SNDTEST plays a flute C6 (0.6 s), then an E5 that is bent up two
+semitones with the pitch wheel halfway through; the log shows
+`winmm: OPL3 FM synthesizer at 388` and `SNDTEST: FM notes played`;
+without a synthesizer, `no FM synthesizer, MIDI checks skipped`.
+`SET W98RW_FM=2` treats the chip as an OPL2 (9 voices, mono),
+`SET W98RW_FM=0` leaves it alone.
 
-Затем SNDTEST проверяет музыку так, как её играют игры. Через
-MIDI-поток (`midiStream*`) звучат соль второй октавы 0,5 с и ля второй
-октавы 0,5 с в удвоенном темпе. Через MCI-секвенсор SNDTEST пишет на
-диск маленький SNDTEST.MID (формат 1, две дорожки) и играет его
-командами `open ... type sequencer alias tune`, `play tune wait`:
-нота ми третьей октавы, 0,6 с. В журнале будет `SNDTEST: MIDI stream
-and MCI sequencer played`. Секвенсор читает файлы .MID формата 0 и 1 и
-RIFF RMID; другие типы устройств MCI (CD, .WAV, видео) пока не
-установлены.
+Then SNDTEST checks music the way games play it. Through a MIDI stream
+(`midiStream*`) a G5 plays for 0.5 s and an A5 for 0.5 s at double
+tempo. Through the MCI sequencer SNDTEST writes a small SNDTEST.MID to
+disk (format 1, two tracks) and plays it with the commands
+`open ... type sequencer alias tune`, `play tune wait`: an E6, 0.6 s. The
+log shows `SNDTEST: MIDI stream and MCI sequencer played`. The sequencer
+reads .MID files of format 0 and 1 and RIFF RMID; other MCI device types
+(CD, .WAV, video) are not installed yet.
 
 ## DirectSound
 
-`W32RUN DSTEST` проверяет наш `DSOUND.DLL` на той же карте: первичный
-буфер и его формат, вторичные буферы, смешивание двух буферов, частоту,
-громкость и панораму, дубликаты, потоковую подкачку через курсор записи,
-3D-буферы и слушателя. Слышно подряд: около 0,6 с тона 440 Гц, 0,5 с
-аккорда 440 + 1500 Гц, 0,5 с тона 880 Гц (те же данные на двойной
-частоте), 0,7 с тона 2000 Гц и 0,3 с тона 1200 Гц. Ожидается
-`DSTEST: PASS`. Пока DirectSound держит карту, `waveOutOpen` другой
-программы получает `MMSYSERR_ALLOCATED`, как в Windows 98 без
-DirectSound-драйвера.
+`W32RUN DSTEST` checks our `DSOUND.DLL` on the same card: the primary
+buffer and its format, secondary buffers, mixing two buffers, frequency,
+volume and pan, duplicates, streaming through the write cursor, 3D
+buffers and the listener. You hear in sequence: about 0.6 s of a 440 Hz
+tone, 0.5 s of a 440 + 1500 Hz chord, 0.5 s of an 880 Hz tone (the same
+data at double frequency), 0.7 s of a 2000 Hz tone and 0.3 s of a
+1200 Hz tone. Expect `DSTEST: PASS`. While DirectSound holds the card,
+`waveOutOpen` from another program gets `MMSYSERR_ALLOCATED`, as in
+Windows 98 without a DirectSound driver.
 
-## Установка драйверов
+## Installing drivers
 
-Настройки лежат рядом с `W98RW.SYS`: `SYSTEM.INI` (строки `device=` в
-`[386Enh]` грузят VxD при старте) и реестр `SYSTEM.DAT`/`USER.DAT`
-(смотреть и править его — `REGEDIT`, см. ниже). На дискетах реестр уже
-содержит тестовый драйвер из `TESTDRV.INF`: при старте в журнале видно
+The settings live next to `W98RW.SYS`: `SYSTEM.INI` (`device=` lines in
+`[386Enh]` load VxDs at startup) and the `SYSTEM.DAT`/`USER.DAT`
+registry (view and edit it with `REGEDIT`, see below). On the floppies
+the registry already contains the test driver from `TESTDRV.INF`: at
+startup the log shows
 `configmg: ROOT\*PNPB003\0000: driver testvxd.vxd (registry)`.
 
-Установка драйвера из INF Windows 95/98:
+Installing a driver from a Windows 95/98 INF:
 
-    W32RUN DRVINST /L ПАПКА\ДРАЙВЕР.INF          список устройств и их id
-    W32RUN DRVINST ПАПКА\ДРАЙВЕР.INF *PNPB003    установка для устройства
+    W32RUN DRVINST /L FOLDER\DRIVER.INF          list of devices and their ids
+    W32RUN DRVINST FOLDER\DRIVER.INF *PNPB003    install for a device
 
-Файлы драйвера должны лежать рядом с INF (из CAB-архивов Windows 98 их
-нужно сначала распаковать); недостающие DRVINST перечислит. Пример со
-своей копией Windows 98: найти INF звуковой карты (`FIND "*PNPB003"
-C:\WINDOWS\INF\*.INF`), положить его вместе с `SB16.VXD` в одну папку,
-установить для `*PNPB003`, задать `BLASTER` и запустить `W98RW` без
-аргументов: CONFIGMG сам загрузит `SB16.VXD` по реестру. Ожидается
-строка `configmg: ROOT\*PNPB003\0000 started by SB16.VXD`, затем
-`SBTEST /V` даёт `SBTEST: PASS`.
+The driver files must be next to the INF (from Windows 98 CAB archives
+they need to be extracted first); DRVINST lists the missing ones. An
+example with your own copy of Windows 98: find the sound card INF
+(`FIND "*PNPB003" C:\WINDOWS\INF\*.INF`), put it together with
+`SB16.VXD` in one folder, install it for `*PNPB003`, set `BLASTER` and
+start `W98RW` without arguments: CONFIGMG loads `SB16.VXD` from the
+registry by itself. Expect the line
+`configmg: ROOT\*PNPB003\0000 started by SB16.VXD`, then `SBTEST /V`
+gives `SBTEST: PASS`.
 
-То же самое делает панель управления `CONTROL.EXE` (страница Drivers:
-путь к INF, Read INF, выбрать устройство, Install). Там же страницы
-Display (режим экрана), Sound (звуковое устройство по умолчанию) и Mouse
-(скорость, двойной щелчок, левша). Запуск: `W32RUN CONTROL` или
-«Пуск» → Control Panel в оболочке.
+The `CONTROL.EXE` control panel does the same (Drivers page: path to the
+INF, Read INF, pick the device, Install). It also has the Display
+(screen mode), Sound (default sound device) and Mouse (speed, double
+click, left-handed) pages. Start it with `W32RUN CONTROL` or Start →
+Control Panel in the shell.
 
 ## Win32
 
-После тестов на `interactive.img` выполняется `W32RUN W32TEST`: это
-консольная Win32-программа, она работает через наш `KERNEL32.DLL`
-(в том числе два процесса-потомка, потоки, события, мьютексы, семафоры,
-критические секции, вытеснение потока, который ничего не вызывает, и
-структурные исключения: обработчики, RtlUnwind, процесс-потомок со сбоем).
-Ожидается `W32TEST: PASS`. `CRTTEST` (обычная программа на C через наш
-`MSVCRT.DLL`) идёт только на `test.img`: на 1,44 МБ ему уже нет места.
-Последним идёт `W32RUN GUITEST`: оконная программа через наши `USER32.DLL`
-и `GDI32.DLL`. Экран переходит в графику 640x480 (VBE), программа делает
-85 проверок (окна, отрисовка с проверкой пикселей, сообщения, таймеры,
-элементы управления, в том числе три вида COMBOBOX, MessageBox, меню, ресурсы: строки, иконки, картинки,
-диалоги из шаблонов, второй GUITEST отдельным процессом со своим окном,
-третий, который падает, и окно о сбое с его словами,
-второй поток со своим окном и циклом сообщений), затем оставляет окно «GUITEST: all checks
-passed»: в нём можно печатать, выбирать мышью и клавишами (Tab, стрелки,
-пробел), открывать меню (Alt+буква, F10, мышью), двигать и тянуть окно
-за рамку. Кнопка Close или Esc закрывают его,
-программа печатает `GUITEST: PASS`. Другое разрешение: `SET W98RW_VIDEO=800x600`
-перед запуском (нужен такой 8-битный режим VBE у видеокарты).
-Любую свою консольную программу Win32 можно запустить так же:
-`W32RUN ПРОГРАММА.EXE аргументы` (если ей хватает KERNEL32 и MSVCRT;
-`MSVCRT.DLL` и `KERNEL32.DLL` лежат рядом с `W32RUN.COM`).
-На 486 и Pentium ядро эмулирует инструкции Pentium Pro (CMOV, FCMOV,
-FCOMI), если они встретятся в программе; CPUID при этом не меняется.
-Выключить эмуляцию: `SET W98RW_P6EMU=0` перед запуском `W98RW`.
+After the tests on `interactive.img`, `W32RUN W32TEST` runs: a console
+Win32 program that works through our `KERNEL32.DLL` (including two child
+processes, threads, events, mutexes, semaphores, critical sections,
+preemption of a thread that calls nothing, and structured exceptions:
+handlers, RtlUnwind, a child process that crashes). Expect
+`W32TEST: PASS`. `CRTTEST` (an ordinary C program through our
+`MSVCRT.DLL`) runs only on `test.img`: there is no room for it on
+1.44 MB. Last comes `W32RUN GUITEST`: a windowed program through our
+`USER32.DLL` and `GDI32.DLL`. The screen switches to 640x480 graphics
+(VBE), the program runs 85 checks (windows, drawing with pixel checks,
+messages, timers, controls including three kinds of COMBOBOX, MessageBox,
+menus, resources: strings, icons, bitmaps, dialogs from templates, a
+second GUITEST as a separate process with its own window, a third one
+that crashes and the fault box with its words, a second thread with its
+own window and message loop), then leaves a "GUITEST: all checks passed"
+window: you can type in it, select with the mouse and keys (Tab, arrows,
+space), open the menu (Alt+letter, F10, the mouse), move the window and
+resize it by its frame. The Close button or Esc closes it and the
+program prints `GUITEST: PASS`. Another resolution:
+`SET W98RW_VIDEO=800x600` before starting (the video card needs such an
+8-bit VBE mode). Any console Win32 program of your own can be started
+the same way: `W32RUN PROGRAM.EXE arguments` (if KERNEL32 and MSVCRT are
+enough for it; `MSVCRT.DLL` and `KERNEL32.DLL` are next to `W32RUN.COM`).
+On a 486 and Pentium the kernel emulates Pentium Pro instructions (CMOV,
+FCMOV, FCOMI) if a program uses them; CPUID does not change. To turn the
+emulation off: `SET W98RW_P6EMU=0` before starting `W98RW`.
 
-## Оболочка и программы
+## Shell and programs
 
-В конце `AUTOEXEC.BAT` на `interactive.img` запускается `W32RUN SHELL`:
-рабочий стол с ярлыками и панель задач с кнопкой «Пуск» (пока с
-английскими подписями). Меню и ярлыки берутся из `SHELL.INI`. Что
-проверить:
+At the end of `AUTOEXEC.BAT` on `interactive.img`, `W32RUN SHELL` starts:
+a desktop with shortcuts and a taskbar with a Start button. The menu and
+shortcuts come from `SHELL.INI`. What to check:
 
-- «Пуск» мышью и Ctrl+Esc; File Manager открывает `FM.EXE`, Control
-  Panel — `CONTROL.EXE`, MS-DOS Prompt — окно DOS;
-- кнопки задач: появляются у каждой программы, щелчок активирует окно;
-- часы в углу панели;
-- окно DOS: команды `DIR`, `VER`, Alt+Enter переводит его на весь экран и
-  обратно, `EXIT` закрывает; мышь и копирование в нём пока не работают;
-- FM: Tab — другая панель, Enter — открыть, F5/F6 — копировать/перенести,
-  F7 — новая папка, F8 — удалить, F10 — выход (все клавиши в
+- Start with the mouse and Ctrl+Esc; File Manager opens `FM.EXE`, Control
+  Panel opens `CONTROL.EXE`, MS-DOS Prompt opens a DOS window;
+- taskbar buttons: every program gets one, a click activates the window;
+- the clock in the corner of the taskbar;
+- the DOS window: `DIR`, `VER`; Alt+Enter switches it to full screen and
+  back, `EXIT` closes it; the mouse and copying do not work in it yet;
+- FM: Tab switches panels, Enter opens, F5/F6 copy/move, F7 makes a new
+  folder, F8 deletes, F10 exits (all keys in
   [../apps/fm/README.md](../apps/fm/README.md));
-- «Пуск» → Shut Down возвращает в DOS.
+- Start → Shut Down returns to DOS.
 
-Программы можно запускать и по отдельности из DOS: `W32RUN FM`,
+The programs can also be started on their own from DOS: `W32RUN FM`,
 `W32RUN CONTROL`, `W32RUN DOSPRMPT`.
 
-## Реестр и RegEdit
+## Registry and RegEdit
 
-Реестр хранится как в Windows 98: `SYSTEM.DAT` и `USER.DAT` рядом с
-`W98RW.SYS` (при старте видно `Registry: loaded A:\SYSTEM.DAT`). Реестр
-один на всех: ядро, драйверы, DRVINST, панель управления и программы
-видят одни и те же ключи. Текстовый `SYSTEM.REG` (REGEDIT4), если
-положить его рядом, читается при старте как импорт (значения из
-`SYSTEM.DAT` важнее) и удаляется после первой записи реестра. Подойдут и файлы настоящей
-Windows 98 (скрытые, из `C:\WINDOWS`): их можно скопировать рядом с
-`W98RW.SYS`, и программы и драйверы увидят её настройки.
+The registry is stored as in Windows 98: `SYSTEM.DAT` and `USER.DAT`
+next to `W98RW.SYS` (at startup you see
+`Registry: loaded A:\SYSTEM.DAT`). There is one registry for everyone:
+the kernel, drivers, DRVINST, the control panel and programs see the
+same keys. A text `SYSTEM.REG` (REGEDIT4), if placed next to it, is read
+at startup as an import (values from `SYSTEM.DAT` win) and deleted after
+the first registry write. The files of a real Windows 98 (hidden, from
+`C:\WINDOWS`) work too: copy them next to `W98RW.SYS`, and programs and
+drivers will see its settings.
 
-    W32RUN REGEDIT                               окно редактора, как в Windows 98
-    W32RUN REGEDIT /C                            редактор в текстовом режиме (HELP — команды)
-    W32RUN REGEDIT ФАЙЛ.REG                      импорт (/S — без сообщения)
-    W32RUN REGEDIT /E ФАЙЛ.REG HKEY_CURRENT_USER экспорт ветки (без ключа — всё)
+    W32RUN REGEDIT                               editor window, as in Windows 98
+    W32RUN REGEDIT /C                            text-mode editor (HELP lists the commands)
+    W32RUN REGEDIT FILE.REG                      import (/S: no message)
+    W32RUN REGEDIT /E FILE.REG HKEY_CURRENT_USER export a branch (no key: everything)
 
-В окне слева дерево ключей, справа значения. Enter или двойной щелчок
-открывает ключ или правит значение, стрелки вправо/влево открывают и
-закрывают ключи, Tab переходит между половинами, Del удаляет, F2
-переименовывает, F5 обновляет. Новые ключи и значения: меню Edit > New;
-импорт и экспорт .REG: меню Registry. Границу между половинами и
-ширину колонки Name можно тянуть мышью.
+The window has the key tree on the left and the values on the right.
+Enter or a double click opens a key or edits a value, the right and left
+arrows expand and collapse keys, Tab moves between the halves, Del
+deletes, F2 renames, F5 refreshes. New keys and values: Edit > New; .REG
+import and export: the Registry menu. The border between the halves and
+the width of the Name column can be dragged with the mouse.
 
-В текстовом режиме: `dir`, `cd Software`, `cd ..`, `set Имя Текст`,
-`set Число dword:1f`, `del Имя`, `md Ключ`, `rd Ключ`, `export`, `import`,
-`exit`. Изменения пишутся в `SYSTEM.DAT`/`USER.DAT` при выходе из
-программы (старая копия остаётся как `SYSTEM.DA0`/`USER.DA0`).
-На тестовой дискете после `W32RUN REGEDIT /S REGTEST.REG` запуск
-`W32RUN REGTEST` проверяет реестр, ожидается `REGTEST: PASS`, а
-`W32RUN REGEDIT /T` сам проходит окно редактора (ключи, значения всех
-типов, переименование, экспорт, удаление, импорт), ожидается
+In text mode: `dir`, `cd Software`, `cd ..`, `set Name Text`,
+`set Number dword:1f`, `del Name`, `md Key`, `rd Key`, `export`,
+`import`, `exit`. Changes are written to `SYSTEM.DAT`/`USER.DAT` when the
+program exits (the old copy stays as `SYSTEM.DA0`/`USER.DA0`). On the
+test floppy, after `W32RUN REGEDIT /S REGTEST.REG`, running
+`W32RUN REGTEST` checks the registry (expect `REGTEST: PASS`), and
+`W32RUN REGEDIT /T` walks through the editor window by itself (keys,
+values of all types, renaming, export, deletion, import); expect
 `REGEDIT: PASS`.
 
-## Реальное железо
+## Real hardware
 
-Запишите `interactive.img` на дискету или скопируйте `W98RW.COM` и
-`W98RW.SYS` в одну папку на загрузочном носителе с DOS и запустите `W98RW`
-(без `/T`), затем `V86TEST`. Если загружен
-EMM386 или JemmEx, загрузчик откажется работать и скажет об этом:
-загрузитесь без них.
+Write `interactive.img` to a floppy, or copy `W98RW.COM` and `W98RW.SYS`
+into one folder on a bootable DOS medium and run `W98RW` (without `/T`),
+then `V86TEST`. If EMM386 or JemmEx is loaded, the loader refuses to work
+and says so: boot without them.
 
-## Что прислать
+## What to send
 
-Фотографию или текст вывода, модель ноутбука и, если что-то пошло не так,
-что именно было на экране. Коды выхода W98RW: 0 — успех, 1 — процессор старше 386,
-2 — запущен менеджер памяти V86 (EMM386/JemmEx), 3 — не включилась A20,
-5 — загружен HIMEM, 6 — не найден или не читается W98RW.SYS,
-8 — не найден VxD-файл из командной строки (или их больше 8).
-Коды V86TEST: 1 — DOS не в V86, 2 — не тикает таймер, 3 — ошибка файлов.
-Коды HDTEST: 1 — BIOS не видит жёсткий диск, 2 — не читается MBR через
-INT 13h AH=02h, 3 — через AH=42h (LBA), 4 — не читается дискета,
-5 — не читается `C:\HDTEST.TXT`, 6 — не пишется или не читается обратно
-`C:\HDTEST.OUT`; к ошибке BIOS или DOS на экране добавляется её код.
-На ноутбуке HDTEST можно запустить и вручную: скопируйте `HDTEST.COM`
-и `HDTEST.TXT` (строка `win98rw hard disk test` и перевод строки) в
-корень C:, загрузите ядро и запустите `C:\HDTEST`.
-Коды XMSTEST, PICTEST и DPMITEST — номер проваленной проверки, текст пишется на экран.
-Коды VMTEST: 1 — нет API VM, 2 — VM не создаётся, 3 — ошибка файлов в VM 1,
-4 — ошибка во второй VM, 5 — вторая VM не завершилась, 6 — таймер общий,
-7 — общий текущий каталог, 8 — не переключился экран.
-Коды VXDTEST: 1 — TESTVXD не загружен (нет точки входа), 3 — неверные
-сообщения инициализации, 4 — не пришли Create_VM/Destroy_VM, 5 и 6 — перехват
-INT 66h, 7 — порт 1E0h, 8 — чтение памяти VM через High_Linear,
-9 — область VM в блоке управления, 10 — вложенное исполнение или вызов DOS
-из VxD, 11 — V86-callback, 12 — IRQ 8 (часы RTC) через VPICD не дошёл до VM,
-13 — V86-точка останова VxD, 14 — узел Sound Blaster из `BLASTER` в CONFIGMG
-(TESTVXD не получил узел через PNP_NEW_DEVNODE и MMDEVLDR, не пришёл
-CONFIG_START, ресурсы, имя узла или дескриптор IRQ неверны; без `BLASTER`
-проверка пропускается), 15 — сервисы VMM: VXDLDR, семафоры (в том числе
-ожидание, которое завершает IRQ 8), V86MMGR, _GetPhysPageInfo, временная
-область V86-данных или локальный перехват порта 1E0h.
-Коды SBTEST: 1 — нет DSP по адресу из `BLASTER`, 2 — DSP не версии 4,
-3 — нет IRQ после 8-битного блока, 4 — нет IRQ после 16-битного блока,
-5 — в `BLASTER` нет A, I, D или H, 6 — не создаётся VM, 7 — VM не завершилась;
-остальные — текст на экране.
-Коды W32RUN: 250 — нет 32-битного DPMI (не запущен W98RW), 251 — не найден
-или испорчен KERNEL32.DLL, 252 — нет памяти, 253 — не указана программа,
-255 — программа не загрузилась (причина на экране). Коды W32TEST,
-CONTEST, CRTTEST, GUITEST и W16TEST — номер проваленной проверки.
+A photo or the text of the output, the laptop model and, if something
+went wrong, what exactly was on the screen.
+
+- W98RW exit codes: 0 success, 1 processor older than a 386, 2 a V86
+  memory manager is running (EMM386/JemmEx), 3 A20 did not turn on,
+  5 HIMEM is loaded, 6 W98RW.SYS not found or unreadable, 8 a VxD file
+  from the command line was not found (or there are more than 8).
+- V86TEST codes: 1 DOS is not in V86, 2 the timer does not tick, 3 file
+  error.
+- HDTEST codes: 1 the BIOS does not see the hard disk, 2 the MBR cannot
+  be read through INT 13h AH=02h, 3 through AH=42h (LBA), 4 the floppy
+  cannot be read, 5 `C:\HDTEST.TXT` cannot be read, 6 `C:\HDTEST.OUT`
+  cannot be written or read back; for a BIOS or DOS error its code is
+  added on the screen. On a laptop HDTEST can also be run by hand: copy
+  `HDTEST.COM` and `HDTEST.TXT` (the line `win98rw hard disk test` and a
+  newline) to the root of C:, load the kernel and run `C:\HDTEST`.
+- XMSTEST, PICTEST and DPMITEST codes: the number of the failed check;
+  the text is printed on the screen.
+- VMTEST codes: 1 no VM API, 2 a VM cannot be created, 3 file error in
+  VM 1, 4 error in the second VM, 5 the second VM did not exit, 6 the
+  timer is shared, 7 the current directory is shared, 8 the screen did
+  not switch.
+- VXDTEST codes: 1 TESTVXD not loaded (no entry point), 3 wrong
+  initialisation messages, 4 Create_VM/Destroy_VM did not arrive, 5 and
+  6 hooking INT 66h, 7 port 1E0h, 8 reading VM memory through
+  High_Linear, 9 the VM area in the control block, 10 nested execution
+  or a DOS call from a VxD, 11 V86 callback, 12 IRQ 8 (RTC clock) did not
+  reach the VM through VPICD, 13 a VxD's V86 breakpoint, 14 the Sound
+  Blaster node from `BLASTER` in CONFIGMG (TESTVXD did not get the node
+  through PNP_NEW_DEVNODE and MMDEVLDR, CONFIG_START did not arrive, the
+  resources, node name or IRQ descriptor are wrong; without `BLASTER`
+  the check is skipped), 15 VMM services: VXDLDR, semaphores (including
+  a wait that IRQ 8 ends), V86MMGR, _GetPhysPageInfo, the temporary V86
+  data area or local trapping of port 1E0h.
+- SBTEST codes: 1 no DSP at the address from `BLASTER`, 2 the DSP is not
+  version 4, 3 no IRQ after an 8-bit block, 4 no IRQ after a 16-bit
+  block, 5 `BLASTER` lacks A, I, D or H, 6 a VM cannot be created, 7 the
+  VM did not exit; the others print text on the screen.
+- W32RUN codes: 250 no 32-bit DPMI (W98RW is not running), 251
+  KERNEL32.DLL not found or damaged, 252 out of memory, 253 no program
+  given, 255 the program did not load (the reason is on the screen).
+- W32TEST, CONTEST, CRTTEST, GUITEST and W16TEST codes: the number of
+  the failed check.

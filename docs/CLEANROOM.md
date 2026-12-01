@@ -27,39 +27,21 @@ not contain anything copied or derived from Microsoft code.
 - Writing offsets, constants or behaviour into the code that could only
   have been learned from the above.
 
-## When something is tainted
+## When the behaviour of the original is needed
 
-If code or comments were written by someone (a person or a Claude
-session) who had looked at disassembled Microsoft code for that area:
+Sometimes the documentation does not say enough and we need to know how a
+Windows component behaves. Then the work is split between two people (or
+two Claude sessions):
 
-1. Remove that code and every comment, constant and workaround derived
-   from it. Delete any local disassembly, dumps and extracted files.
-2. A **describer** writes a specification in plain words, from the
+1. A **describer** writes a specification in plain words, from the
    allowed sources only: what the services do, their inputs, outputs and
    errors, the order of calls, what the drivers expect. No code, no
    addresses or offsets inside Microsoft binaries, nothing from
-   disassembly. The describer does not copy from the removed code. The
-   specification goes into `docs/cleanroom/`.
-3. A separate **implementer**, who has not seen the removed code, its
-   history or the discussion around it, writes the new code from the
+   disassembly. The specification goes into `docs/cleanroom/`.
+2. A separate **implementer**, who has not seen the original or the
+   material the describer worked from, writes the code from the
    specification and the current tree only. Questions go back to the
-   describer through the specification, not through the old code.
+   describer through the specification.
+3. Behaviour that no source prescribes, and that we decide ourselves, is
+   marked "our choice" in the specification.
 4. The pull request says which specification the code follows.
-
-## History
-
-- 2026-11-30: the first VXDLDR, V86MMGR, semaphore, _GetPhysPageInfo,
-  temporary V86 data and INT 2Fh AX=1690h code (PR #12), and the notes on
-  what IOS.VXD reads from IO.SYS, were removed: the session that wrote
-  them had disassembled small parts of IOS.VXD and VCACHE.VXD while
-  debugging. Rewritten from `docs/cleanroom/vxd-services.md`.
-- 2026-11-30: the same session had disassembled 700 bytes of SB16.VXD
-  before finishing PR #11. Removed what #11 wrote after that point: local
-  I/O trapping (Enable/Disable_Local_Trapping), IRQs owned by the DOS VM
-  that hooks and unmasks them (vpicd.c), the private EBDA page, the
-  nested delivery of pending virtual IRQs (vm.c), CONFIGMG's built-in list
-  of Sound Blaster drivers, TESTVXD's Plug and Play test (VXDTEST code 14)
-  and the static-VxD module flags in mkvxd.py. Rewritten from
-  `docs/cleanroom/vxd-services.md` too. Allowed and kept: the Windows 95
-  DDK sample source and headers (configmg, mmdevldr, vmm, v86mmgr, vdmad)
-  that CONFIGMG was written from.

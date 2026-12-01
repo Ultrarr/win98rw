@@ -1,189 +1,194 @@
-# Скорость и память против Windows 98
+# Speed and memory against Windows 98
 
-Каждый прогон CI загружает win98rw до рабочего стола в QEMU, меряет его
-пробой [`W32PROBE /B`](../tools/w32probe/w32probe.c) и сравнивает с
-эталонной Windows 98, замеренной один раз тем же способом, и с последним
-зелёным прогоном `main`. Таблица — в summary прогона и в артефакте
-`bench-results`. Метрика, которая стала хуже, чем на `main`, больше порога,
-помечается ⚠️ и даёт предупреждение (warning) в прогоне.
+Every CI run boots win98rw to the desktop in QEMU, measures it with the
+[`W32PROBE /B`](../tools/w32probe/w32probe.c) probe and compares it with a
+reference Windows 98, measured once the same way, and with the last green
+run of `main`. The table is in the run summary and in the `bench-results`
+artifact. A metric that got worse than on `main` by more than its
+threshold is marked ⚠️ and raises a warning in the run.
 
-    make bench                      # все три профиля, build/bench/report.md
-    PROFILES=486 make bench         # один профиль
-    BENCH_PREV=old/results.json BENCH_STRICT=1 make bench   # упасть на регрессии
+    make bench                      # all three profiles, build/bench/report.md
+    PROFILES=486 make bench         # one profile
+    BENCH_PREV=old/results.json BENCH_STRICT=1 make bench   # fail on a regression
 
-## Как меряем
+## How we measure
 
-- **Детерминированные часы.** QEMU запускается с `-icount shift=N,sleep=off`:
-  каждая инструкция гостя занимает ровно 2^N нс виртуального времени, а
-  простой (HLT) проматывается. TSC гостя считает виртуальные наносекунды
-  от включения, поэтому цифры не зависят от скорости и загрузки хоста:
-  один и тот же коммит даёт одни и те же цифры на ноутбуке и в CI. Меряется
-  число выполненных инструкций и ожидание таймеров и устройств — то, чем
-  управляет ОС. Кэши, конвейер и скорость настоящих дисков не
-  моделируются; настоящее железо меряется отдельно ([HARDWARE.md](HARDWARE.md)).
-- **Профили** — как в тестах загрузки: 486 с 20 МБ, 2^5 нс на инструкцию
-  (около 31 MIPS, Libretto 20CT); Pentium MMX с 32 МБ, 2^3 нс (125 MIPS,
-  Libretto 70CT); Pentium III с 64 МБ, 2^1 нс (500 MIPS, VAIO Z505). У 486
-  включён TSC (`486,tsc=on`), чтобы проба могла читать часы. Обе системы
-  идут на одной и той же машине: Cirrus VGA, без сети, часы RTC с
-  2026-01-15 12:00. `-rtc clock=vm` не годится: с ним Windows 98 виснет
-  при загрузке.
-- **win98rw**: `build/bench.img` + `build/bench-hd.img`: FreeDOS с
-  дискеты, затем с C: `W98RW` (без `/T`) и `W32RUN SHELL`; `[Startup]`
-  оболочки запускает `W32PROBE.EXE /B /D`.
-- **Носитель.** Обе системы работают с IDE-диска: у win98rw дискета
-  `bench.img` только запускает DOS, а `W98RW`, оболочка и программы лежат
-  на `bench-hd.img` (C:), у Windows 98 всё на её диске. На одном и том же
-  коммите разница между дискетой и IDE-диском — в пределах 0,3 мс на запуск
-  программы и 20 мс на загрузку: время здесь — инструкции, а не ожидание
-  диска.
-- **Windows 98**: Windows 98 QuickInstall v1.1.0 micro + DirectX 8.1 на
-  IDE-диске, `W32PROBE.EXE` в папке «Автозагрузка» (см. ниже). Windows
-  только запускается и меряется снаружи ([CLEANROOM.md](CLEANROOM.md)); ни
-  одного файла Microsoft нет ни в репозитории, ни в CI, только цифры в
-  [`bench/win98.json`](bench/win98.json).
+- **Deterministic clock.** QEMU runs with `-icount shift=N,sleep=off`:
+  every guest instruction takes exactly 2^N ns of virtual time, and idle
+  time (HLT) is skipped. The guest TSC counts virtual nanoseconds since
+  power-on, so the numbers do not depend on the speed or load of the
+  host: the same commit gives the same numbers on a laptop and in CI. What
+  is measured is the number of instructions executed and the waiting for
+  timers and devices, which is what the OS controls. Caches, pipelines and
+  the speed of real disks are not modelled; real hardware is measured
+  separately ([HARDWARE.md](HARDWARE.md)).
+- **Profiles** are the same as in the boot tests: 486 with 20 MB, 2^5 ns
+  per instruction (about 31 MIPS, Libretto 20CT); Pentium MMX with 32 MB,
+  2^3 ns (125 MIPS, Libretto 70CT); Pentium III with 64 MB, 2^1 ns
+  (500 MIPS, VAIO Z505). The 486 has the TSC turned on (`486,tsc=on`) so
+  that the probe can read the clock. Both systems run on the same machine:
+  Cirrus VGA, no network, RTC clock starting at 2026-01-15 12:00.
+  `-rtc clock=vm` does not work: Windows 98 hangs while booting with it.
+- **win98rw**: `build/bench.img` + `build/bench-hd.img`: FreeDOS from the
+  floppy, then `W98RW` (without `/T`) and `W32RUN SHELL` from C:; the
+  shell's `[Startup]` starts `W32PROBE.EXE /B /D`.
+- **Media.** Both systems run from an IDE disk: for win98rw the
+  `bench.img` floppy only starts DOS, while `W98RW`, the shell and the
+  programs are on `bench-hd.img` (C:); Windows 98 has everything on its
+  own disk. On the same commit, the difference between the floppy and the
+  IDE disk is within 0.3 ms per program start and 20 ms per boot: time
+  here is instructions, not waiting for the disk.
+- **Windows 98**: Windows 98 QuickInstall v1.1.0 micro + DirectX 8.1 on an
+  IDE disk, `W32PROBE.EXE` in the StartUp folder (see below). Windows is
+  only run and measured from the outside ([CLEANROOM.md](CLEANROOM.md));
+  not a single Microsoft file is in the repository or in CI, only the
+  numbers in [`bench/win98.json`](bench/win98.json).
 
-## Метрики
+## Metrics
 
-Везде меньше — лучше, кроме свободной памяти.
+Lower is better everywhere except free memory.
 
-| Метрика | Как |
+| Metric | How |
 |---|---|
-| Загрузка до рабочего стола | TSC в момент, когда оболочка запускает пробу из автозагрузки: включение, BIOS, DOS, ядро, оболочка |
-| Занято памяти на рабочем столе | память машины минус доступная физическая память по `GlobalMemoryStatus`, после 10 с покоя |
-| ЦП, который забирает система в простое | проба 2 с крутит цикл известной длины и после каждых 131 072 инструкций зовёт `Sleep(0)`, как обычная программа; доля инструкций, которые виртуальный ЦП успел бы выполнить, но проба не получила, ушла системе (прерывания, планировщик, другие процессы) |
-| Запуск и завершение Win32-программы | `CreateProcess("W32PROBE /C")` до конца процесса (лучшее из 3) |
-| Запуск программы, открывающей окно | то же с `/W`: регистрирует класс, открывает, рисует и закрывает окно |
-| Запуск FM.EXE до ответа его окна | `CreateProcess("FM.EXE")`, пока `FindWindow("FMMain")` не найдёт окно и оно не ответит на `SendMessage(WM_NULL)` |
-| Создать, нарисовать и закрыть окно | в процессе пробы, среднее из 5 |
-| PostMessage + GetMessage | в одном потоке, среднее из 1000 |
-| SendMessage оболочке | `SendMessage(WM_NULL)` окну `Shell_TrayWnd` (Explorer или SHELL.EXE) в другом процессе, среднее из 200 |
-| Системные Win32 DLL в памяти | Windows 98: сумма размеров образов DLL, загруженных на рабочем столе (Toolhelp); win98rw: DLL, которые импортируют SHELL.EXE и W32PROBE.EXE, по `SizeOfImage` |
-| Образ ядра | Windows 98: размер VMM32.VXD; win98rw: W98RW.SYS |
+| Boot to desktop | the TSC at the moment the shell starts the probe from StartUp: power-on, BIOS, DOS, kernel, shell |
+| Memory used at the desktop | machine memory minus the available physical memory from `GlobalMemoryStatus`, after 10 s of rest |
+| CPU taken by the idle system | for 2 s the probe spins a loop of known length and calls `Sleep(0)` after every 131,072 instructions, like an ordinary program; the share of instructions the virtual CPU could have run but the probe did not get went to the system (interrupts, scheduler, other processes) |
+| Start and exit of a Win32 program | `CreateProcess("W32PROBE /C")` until the process ends (best of 3) |
+| Start of a program that opens a window | the same with `/W`: registers a class, opens, paints and closes a window |
+| Start of FM.EXE until its window answers | `CreateProcess("FM.EXE")` until `FindWindow("FMMain")` finds the window and it answers `SendMessage(WM_NULL)` |
+| Create, paint and close a window | inside the probe's process, average of 5 |
+| PostMessage + GetMessage | in one thread, average of 1000 |
+| SendMessage to the shell | `SendMessage(WM_NULL)` to the `Shell_TrayWnd` window (Explorer or SHELL.EXE) in another process, average of 200 |
+| System Win32 DLLs in memory | Windows 98: total image size of the DLLs loaded at the desktop (Toolhelp); win98rw: the DLLs imported by SHELL.EXE and W32PROBE.EXE, by `SizeOfImage` |
+| Kernel image | Windows 98: size of VMM32.VXD; win98rw: W98RW.SYS |
 
-Если дочерний процесс не завершился за 15 с (FM.EXE — после `WM_CLOSE` за
-10 с), проба пишет `hung`, а если проба не дошла до конца за
-`BENCH_TIMEOUT` (360 с), часть цифр пропадает; и то и другое попадает в
-список регрессий. CI от этого не краснеет (только с `BENCH_STRICT=1`):
-замер подсвечивает, а не блокирует.
+If a child process does not exit within 15 s (FM.EXE: within 10 s after
+`WM_CLOSE`), the probe writes `hung`, and if the probe does not finish
+within `BENCH_TIMEOUT` (360 s), some numbers are missing; both go into the
+list of regressions. CI does not turn red because of it (only with
+`BENCH_STRICT=1`): the measurement highlights, it does not block.
 
-Пороги регрессии к прошлому прогону (превышены должны быть оба): время
-+5 % и небольшой абсолютный шаг, память +2 % и 64 КБ, размеры DLL и ядра
-+2 % и 4 КБ, ЦП в простое +1 процентный пункт (`tools/bench/bench.py`,
+Regression thresholds against the previous run (both must be exceeded):
+time +5 % and a small absolute step, memory +2 % and 64 KB, DLL and kernel
+sizes +2 % and 4 KB, idle CPU +1 percentage point (`tools/bench/bench.py`,
 `METRICS`).
 
-## Результаты
+## Results
 
-Main 91652e2 (потоки) с ускорениями из треда «Ускорить запуск программ и
-окна», локальный QEMU 8.2.2 (в CI 11.1; под `-icount` число инструкций от
-версии QEMU не зависит). ✅ лучше Windows 98, ❌ хуже.
+Main 91652e2 (threads) with the speed-ups from the "speed up program
+start and windows" work, local QEMU 8.2.2 (CI uses 11.1; under `-icount`
+the instruction count does not depend on the QEMU version). ✅ better than
+Windows 98, ❌ worse.
 
-#### 486-20m (20 МБ, 31 MIPS)
+#### 486-20m (20 MB, 31 MIPS)
 
-| Метрика | Windows 98 | win98rw | к Windows 98 |
+| Metric | Windows 98 | win98rw | vs Windows 98 |
 |---|---:|---:|---:|
-| Загрузка до рабочего стола (от включения до StartUp) | 8 506 мс | 2 419 мс | ✅ -72 % |
-| Занято памяти на рабочем столе | 18 168 КБ | 2 712 КБ | ✅ -85 % |
-| Свободно памяти на рабочем столе | 2 312 КБ | 17 768 КБ | ✅ ×7,7 |
-| ЦП, который забирает система в простое | 1,9 % | 0,9 % | ✅ -1,0 п.п. |
-| Запуск и завершение Win32-программы | 23,6 мс | 9,8 мс | ✅ -58 % |
-| Запуск программы, открывающей окно | 33,6 мс | 25,2 мс | ✅ -25 % |
-| Запуск FM.EXE до ответа его окна | 31,9 мс | 37,5 мс | ❌ +18 % |
-| Создать, нарисовать и закрыть окно | 4,89 мс | 15,55 мс | ❌ ×3,2 |
-| PostMessage + GetMessage, туда и обратно | 97,5 мкс | 34,7 мкс | ✅ -64 % |
-| SendMessage оболочке (другой процесс) | 322,0 мкс | 279,0 мкс | ✅ -13 % |
-| Системные Win32 DLL в памяти | 3 860 КБ | 764 КБ | ✅ -80 % |
-| Образ ядра (VMM32.VXD / W98RW.SYS) | 906 КБ | 147 КБ | ✅ -84 % |
+| Boot to desktop (power-on to StartUp) | 8,506 ms | 2,419 ms | ✅ -72 % |
+| Memory used at the desktop | 18,168 KB | 2,712 KB | ✅ -85 % |
+| Memory free at the desktop | 2,312 KB | 17,768 KB | ✅ ×7.7 |
+| CPU taken by the idle system | 1.9 % | 0.9 % | ✅ -1.0 pp |
+| Start and exit of a Win32 program | 23.6 ms | 9.8 ms | ✅ -58 % |
+| Start of a program that opens a window | 33.6 ms | 25.2 ms | ✅ -25 % |
+| Start of FM.EXE until its window answers | 31.9 ms | 37.5 ms | ❌ +18 % |
+| Create, paint and close a window | 4.89 ms | 15.55 ms | ❌ ×3.2 |
+| PostMessage + GetMessage round trip | 97.5 µs | 34.7 µs | ✅ -64 % |
+| SendMessage to the shell (another process) | 322.0 µs | 279.0 µs | ✅ -13 % |
+| System Win32 DLLs in memory | 3,860 KB | 764 KB | ✅ -80 % |
+| Kernel image (VMM32.VXD / W98RW.SYS) | 906 KB | 147 KB | ✅ -84 % |
 
-#### pentium-32m (32 МБ, 125 MIPS)
+#### pentium-32m (32 MB, 125 MIPS)
 
-| Метрика | Windows 98 | win98rw | к Windows 98 |
+| Metric | Windows 98 | win98rw | vs Windows 98 |
 |---|---:|---:|---:|
-| Загрузка до рабочего стола (от включения до StartUp) | 4 121 мс | 2 103 мс | ✅ -49 % |
-| Занято памяти на рабочем столе | 18 420 КБ | 2 724 КБ | ✅ -85 % |
-| Свободно памяти на рабочем столе | 14 348 КБ | 30 044 КБ | ✅ ×2,1 |
-| ЦП, который забирает система в простое | 0,4 % | 0,6 % | ❌ +0,2 п.п. |
-| Запуск и завершение Win32-программы | 6,0 мс | 2,5 мс | ✅ -59 % |
-| Запуск программы, открывающей окно | 8,4 мс | 6,3 мс | ✅ -25 % |
-| Запуск FM.EXE до ответа его окна | 7,9 мс | 9,4 мс | ❌ +18 % |
-| Создать, нарисовать и закрыть окно | 1,03 мс | 3,88 мс | ❌ ×3,8 |
-| PostMessage + GetMessage, туда и обратно | 22,9 мкс | 8,6 мкс | ✅ -62 % |
-| SendMessage оболочке (другой процесс) | 79,4 мкс | 69,7 мкс | ✅ -12 % |
-| Системные Win32 DLL в памяти | 3 860 КБ | 764 КБ | ✅ -80 % |
-| Образ ядра (VMM32.VXD / W98RW.SYS) | 906 КБ | 147 КБ | ✅ -84 % |
+| Boot to desktop (power-on to StartUp) | 4,121 ms | 2,103 ms | ✅ -49 % |
+| Memory used at the desktop | 18,420 KB | 2,724 KB | ✅ -85 % |
+| Memory free at the desktop | 14,348 KB | 30,044 KB | ✅ ×2.1 |
+| CPU taken by the idle system | 0.4 % | 0.6 % | ❌ +0.2 pp |
+| Start and exit of a Win32 program | 6.0 ms | 2.5 ms | ✅ -59 % |
+| Start of a program that opens a window | 8.4 ms | 6.3 ms | ✅ -25 % |
+| Start of FM.EXE until its window answers | 7.9 ms | 9.4 ms | ❌ +18 % |
+| Create, paint and close a window | 1.03 ms | 3.88 ms | ❌ ×3.8 |
+| PostMessage + GetMessage round trip | 22.9 µs | 8.6 µs | ✅ -62 % |
+| SendMessage to the shell (another process) | 79.4 µs | 69.7 µs | ✅ -12 % |
+| System Win32 DLLs in memory | 3,860 KB | 764 KB | ✅ -80 % |
+| Kernel image (VMM32.VXD / W98RW.SYS) | 906 KB | 147 KB | ✅ -84 % |
 
-#### pentium3-64m (64 МБ, 500 MIPS)
+#### pentium3-64m (64 MB, 500 MIPS)
 
-| Метрика | Windows 98 | win98rw | к Windows 98 |
+| Metric | Windows 98 | win98rw | vs Windows 98 |
 |---|---:|---:|---:|
-| Загрузка до рабочего стола (от включения до StartUp) | 3 000 мс | 1 996 мс | ✅ -33 % |
-| Занято памяти на рабочем столе | 19 116 КБ | 2 756 КБ | ✅ -86 % |
-| Свободно памяти на рабочем столе | 46 420 КБ | 62 780 КБ | ✅ +35 % |
-| ЦП, который забирает система в простое | 0,3 % | 0,6 % | ❌ +0,3 п.п. |
-| Запуск и завершение Win32-программы | 1,5 мс | 0,6 мс | ✅ -59 % |
-| Запуск программы, открывающей окно | 2,1 мс | 1,6 мс | ✅ -25 % |
-| Запуск FM.EXE до ответа его окна | 2,3 мс | 2,3 мс | ❌ +2 % |
-| Создать, нарисовать и закрыть окно | 0,26 мс | 0,97 мс | ❌ ×3,7 |
-| PostMessage + GetMessage, туда и обратно | 5,2 мкс | 2,1 мкс | ✅ -60 % |
-| SendMessage оболочке (другой процесс) | 22,5 мкс | 17,4 мкс | ✅ -23 % |
-| Системные Win32 DLL в памяти | 3 860 КБ | 764 КБ | ✅ -80 % |
-| Образ ядра (VMM32.VXD / W98RW.SYS) | 906 КБ | 147 КБ | ✅ -84 % |
+| Boot to desktop (power-on to StartUp) | 3,000 ms | 1,996 ms | ✅ -33 % |
+| Memory used at the desktop | 19,116 KB | 2,756 KB | ✅ -86 % |
+| Memory free at the desktop | 46,420 KB | 62,780 KB | ✅ +35 % |
+| CPU taken by the idle system | 0.3 % | 0.6 % | ❌ +0.3 pp |
+| Start and exit of a Win32 program | 1.5 ms | 0.6 ms | ✅ -59 % |
+| Start of a program that opens a window | 2.1 ms | 1.6 ms | ✅ -25 % |
+| Start of FM.EXE until its window answers | 2.3 ms | 2.3 ms | ❌ +2 % |
+| Create, paint and close a window | 0.26 ms | 0.97 ms | ❌ ×3.7 |
+| PostMessage + GetMessage round trip | 5.2 µs | 2.1 µs | ✅ -60 % |
+| SendMessage to the shell (another process) | 22.5 µs | 17.4 µs | ✅ -23 % |
+| System Win32 DLLs in memory | 3,860 KB | 764 KB | ✅ -80 % |
+| Kernel image (VMM32.VXD / W98RW.SYS) | 906 KB | 147 KB | ✅ -84 % |
 
-win98rw доходит до рабочего стола за треть–две трети времени Windows 98 и
-занимает в шесть–семь раз меньше физической памяти. Программы запускаются
-в 2,4 раза быстрее, PostMessage и SendMessage тоже быстрее, система в
-простое забирает у занятой программы 0,6–0,9 % ЦП (у Windows 98 0,3–1,9 %).
+win98rw reaches the desktop in a third to two thirds of the time Windows
+98 needs and uses six to seven times less physical memory. Programs start
+2.4 times faster, PostMessage and SendMessage are faster too, and the idle
+system takes 0.6–0.9 % of the CPU from a busy program (Windows 98:
+0.3–1.9 %).
 
-Что было и что помогло (Pentium MMX):
+What it was and what helped (Pentium MMX):
 
-| Метрика | было | стало | что сделано |
+| Metric | before | after | what was done |
 |---|---:|---:|---|
-| Запуск и завершение программы | 68,7 мс | 2,5 мс | 95 % времени ядро обнуляло побайтно ~3 МБ на процесс (резерв стека и куча целиком сразу); теперь страницы DPMI выделяются при первом обращении, memset/memcpy по 4 байта |
-| Занято памяти | 10 000 КБ | 2 724 КБ | то же: нетронутый резерв стека и кучи не занимает память |
-| ЦП системы в простое | 14,9 % | 0,6 % | поток, ждущий в GetMessage, спит в ядре (318h/319h): его будят сообщение, таймер или прерывание, а не каждый `Sleep(0)` чужой программы; переключение адресных пространств трогает только занятые записи каталога страниц |
-| SendMessage другому процессу | 193 мкс | 70 мкс | то же, плюс отправитель ждёт ответа, не крутясь в цикле |
-| Создать, нарисовать и закрыть окно | 7,91 мс | 3,88 мс | заливки по 4 байта, текст и прямые линии без попиксельной проверки отсечения, одна перерисовка под закрытым окном вместо двух |
+| Start and exit of a program | 68.7 ms | 2.5 ms | 95 % of the time the kernel zeroed ~3 MB per process byte by byte (the whole stack reserve and heap at once); now DPMI pages are allocated on first touch, memset/memcpy work 4 bytes at a time |
+| Memory used | 10,000 KB | 2,724 KB | the same: untouched stack and heap reserve takes no memory |
+| Idle system CPU | 14.9 % | 0.6 % | a thread waiting in GetMessage sleeps in the kernel (318h/319h): a message, a timer or an interrupt wakes it, not every `Sleep(0)` of another program; switching address spaces touches only the page directory entries in use |
+| SendMessage to another process | 193 µs | 70 µs | the same, plus the sender waits for the reply without spinning |
+| Create, paint and close a window | 7.91 ms | 3.88 ms | fills 4 bytes at a time, text and straight lines without per-pixel clip checks, one repaint under the closed window instead of two |
 
-Медленнее Windows 98 осталось рисование: создание окна (в 3,7 раза) и
-запуск FM.EXE (на 18 %). Драйвер Cirrus в Windows 98 заливает и
-копирует прямоугольники аппаратным блиттером (в QEMU это ничего не
-стоит процессору), а наш GDI32 рисует процессором. Следующий шаг —
-блиттер Cirrus для сплошных заливок и копирования экрана (он есть и у
-Libretto 20CT, CL-GD7548).
+Drawing is what remains slower than Windows 98: creating a window (3.7
+times) and starting FM.EXE (18 %). The Cirrus driver in Windows 98 fills
+and copies rectangles with the hardware blitter (which costs the CPU
+nothing in QEMU), while our GDI32 draws with the CPU. The next step is the
+Cirrus blitter for solid fills and screen copies (the Libretto 20CT's
+CL-GD7548 has one too).
 
-На рабочем столе у Windows 98 6 процессов (KERNEL32, MSGSRV32, MPREXE,
-EXPLORER, SYSTRAY и проба) и 22 разные DLL, 3 860 КБ образов; у win98rw
-оболочка и проба с KERNEL32, USER32 и GDI32.
+At the desktop Windows 98 has 6 processes (KERNEL32, MSGSRV32, MPREXE,
+EXPLORER, SYSTRAY and the probe) and 22 different DLLs, 3,860 KB of
+images; win98rw has the shell and the probe with KERNEL32, USER32 and
+GDI32.
 
-## Где уходит время (профилирование)
+## Where the time goes (profiling)
 
-    scripts/qprof.sh pentium 5,7 30     # профиль, фазы, сколько строк
+    scripts/qprof.sh pentium 5,7 30     # profile, phases, number of lines
 
-`scripts/qprof.sh` загружает `build/bench.img` на одном профиле под
-`-icount` с плагином QEMU [`tools/qprof`](../tools/qprof/qprof.c),
-который считает исполненные инструкции по адресам, и печатает самые
-занятые функции в каждой фазе. Фазы отмечает сама проба
-(`PHASE(n)` в W32PROBE: `MOV EAX, 4D5250xxh`): 1 простой, 2 запуск
-программы, 3 программы с окном, 4 FM.EXE, 5 окно, 6 PostMessage, 7
-SendMessage. Символы берутся из неурезанных копий DLL и EXE, собранных
-теми же командами Makefile без `-s`, и из `build/kernel.elf`. Числа
-точные и одинаковые от прогона к прогону. Нужны QEMU с плагинами и его
-`qemu-plugin.h` (`QEMU_PLUGIN_H=каталог`), glib.
+`scripts/qprof.sh` boots `build/bench.img` on one profile under `-icount`
+with the QEMU plugin [`tools/qprof`](../tools/qprof/qprof.c), which counts
+executed instructions by address, and prints the busiest functions in
+each phase. The probe marks the phases itself (`PHASE(n)` in W32PROBE:
+`MOV EAX, 4D5250xxh`): 1 idle, 2 program start, 3 programs with a window,
+4 FM.EXE, 5 window, 6 PostMessage, 7 SendMessage. Symbols come from
+unstripped copies of the DLLs and EXEs, built with the same Makefile
+commands without `-s`, and from `build/kernel.elf`. The numbers are exact
+and identical from run to run. Needs QEMU with plugins and its
+`qemu-plugin.h` (`QEMU_PLUGIN_H=directory`), and glib.
 
-## Как заново замерить Windows 98
+## How to measure Windows 98 again
 
-Нужно, только если меняется проба или способ замера. На своей машине с
-Linux и QEMU (никогда не в CI):
+Only needed if the probe or the measuring method changes. On your own
+machine with Linux and QEMU (never in CI):
 
-1. Загрузить `win98qi_v1.1.0_micro_directx81.iso` с raw IDE-диском на 2 ГБ
-   с одним активным разделом FAT32 (запрос загрузки с CD ждёт пару секунд:
-   удобно запустить QEMU с `-S`, сделать `cont` и сразу жать Enter),
-   поставить с настройками по умолчанию, дождаться конца первой загрузки
-   (Дата/время: OK), выключить из меню «Пуск».
-2. Через mtools на разделе (`DISK.img@@32256`): `W32PROBE.EXE` в
-   `C:\WINDOWS\START MENU\PROGRAMS\STARTUP\`, `FM.EXE` и `FM.INI` в
-   `C:\BENCH\`, файлы `C:\PROBE.BEN` и `C:\PROBE.DBG` (любое содержимое),
-   `BootDelay=0` в `[Options]` файла `C:\MSDOS.SYS` (иначе Windows ждёт 2 с
-   нажатия F8, а win98rw — нет).
-3. `scripts/bench-win98.sh DISK.img VMM32_KB`, затем скопировать
-   `build/bench-win98/results.json` в `docs/bench/win98.json`.
+1. Boot `win98qi_v1.1.0_micro_directx81.iso` with a 2 GB raw IDE disk
+   holding one active FAT32 partition (the boot-from-CD prompt waits only
+   a couple of seconds: it helps to start QEMU with `-S`, type `cont` and
+   press Enter right away), install with the default settings, wait for
+   the first boot to finish (Date/Time: OK), shut down from the Start
+   menu.
+2. With mtools on the partition (`DISK.img@@32256`): `W32PROBE.EXE` into
+   `C:\WINDOWS\START MENU\PROGRAMS\STARTUP\`, `FM.EXE` and `FM.INI` into
+   `C:\BENCH\`, the files `C:\PROBE.BEN` and `C:\PROBE.DBG` (any content),
+   `BootDelay=0` in the `[Options]` of `C:\MSDOS.SYS` (otherwise Windows
+   waits 2 s for F8, and win98rw does not).
+3. `scripts/bench-win98.sh DISK.img VMM32_KB`, then copy
+   `build/bench-win98/results.json` to `docs/bench/win98.json`.
