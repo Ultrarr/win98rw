@@ -23,6 +23,7 @@
 #define C_BOTTOM 8
 #define C_FRONT 16
 #define C_BACK 32
+#define C_USER0 64                      /* user clip plane i: C_USER0 << i */
 
 static void viewport_fixup(struct device *d, D3DMATRIX *f)
 {
@@ -109,12 +110,45 @@ void geom_update(struct device *d)
     if (d->dirty & (DIRTY_XFORM | DIRTY_VP)) {
         D3DMATRIX f;
         mat_mul(&d->m_wv, &d->world, &d->view);
-        mat_mul(&d->m_clip, &d->m_wv, &d->proj);
         viewport_fixup(d, &f);
-        mat_mul(&d->m_clip, &d->m_clip, &f);
+        mat_mul(&d->m_pf, &d->proj, &f);
+        mat_mul(&d->m_clip, &d->m_wv, &d->m_pf);
         if (!mat_invert3(d->m_nrm, &d->m_wv)) {
             memset(d->m_nrm, 0, sizeof d->m_nrm);
             d->m_nrm[0][0] = d->m_nrm[1][1] = d->m_nrm[2][2] = 1;
+        }
+        /* vertex blending: one matrix more than weights (DirectX 7 only) */
+        DWORD vb = d->ver == 7 ? d->rs[D3DRENDERSTATE_VERTEXBLEND] : 0;
+        d->nblend = vb >= D3DVBLEND_1WEIGHT && vb <= D3DVBLEND_3WEIGHTS ? (int)vb + 1 : 1;
+        if (d->nblend > 1) {
+            d->m_wvn[0] = d->m_wv;
+            memcpy(d->m_nrmn[0], d->m_nrm, sizeof d->m_nrm);
+            for (int k = 1; k < d->nblend; k++) {
+                mat_mul(&d->m_wvn[k], &d->world_n[k - 1], &d->view);
+                if (!mat_invert3(d->m_nrmn[k], &d->m_wvn[k]))
+                    memcpy(d->m_nrmn[k], d->m_nrm, sizeof d->m_nrm);
+            }
+        }
+        /* user clip planes (world space) into clip space: a world point x
+         * is x_clip * inverse(view * projection * fix-up), so the plane
+         * becomes that inverse times the plane */
+        d->nuplanes = 0;
+        DWORD en = d->ver == 7 ? d->rs[D3DRENDERSTATE_CLIPPLANEENABLE] & 63 : 0;
+        if (en) {
+            D3DMATRIX vpf, inv;
+            mat_mul(&vpf, &d->view, &d->m_pf);
+            if (mat_invert4(&inv, &vpf)) {
+                const float (*mi)[4] = (const float (*)[4])&inv;
+                for (int i = 0; i < 6; i++) {
+                    if (!(en & (1u << i)))
+                        continue;
+                    const float *pl = d->clipplane[i];
+                    float *o = d->uplane[d->nuplanes];
+                    for (int j = 0; j < 4; j++)
+                        o[j] = mi[j][0] * pl[0] + mi[j][1] * pl[1] + mi[j][2] * pl[2] + mi[j][3] * pl[3];
+                    d->uplane_idx[d->nuplanes++] = i;
+                }
+            }
         }
         float hw = d->vp.dwWidth * 0.5f, hh = d->vp.dwHeight * 0.5f;
         d->vp_scale[0] = hw;
@@ -162,12 +196,107 @@ static float fog_factor(struct device *d, float dist)
     return clampf(f, 0, 1);
 }
 
-DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, BYTE *codes, int light)
+/* what one texture stage's coordinates are made of (stages 0 and 1, the
+ * two our vertices carry) */
+struct texout {
+    int set;                            /* the vertex's coordinate set, or -1 */
+    DWORD gen;                          /* D3DTSS_TCI_* (high word of TEXCOORDINDEX) */
+    const float (*m)[4];                /* texture matrix, or NULL */
+    int count, proj;                    /* TEXTURETRANSFORMFLAGS */
+};
+
+static int texout_setup(struct device *d, const struct vsrc *s, struct texout to[2])
+{
+    int need = 0;                       /* 1: camera-space position, 2: and the normal */
+    for (int st = 0; st < 2; st++) {
+        struct texout *o = &to[st];
+        DWORD tci = d->tss[st][D3DTSS_TEXCOORDINDEX];
+        o->gen = d->ver == 7 ? tci & 0xFFFF0000 : 0;
+        o->set = (int)(tci & 0xFFFF);
+        if (o->gen || o->set >= s->ntex)
+            o->set = -1;
+        DWORD f = d->ver == 7 ? d->tss[st][D3DTSS_TEXTURETRANSFORMFLAGS] : 0;
+        o->count = (int)(f & 0xFF);
+        o->proj = (f & D3DTTFF_PROJECTED) != 0;
+        o->m = o->count >= 1 && o->count <= 4 ? (const float (*)[4])&d->texm[st] : NULL;
+        if (o->gen == D3DTSS_TCI_CAMERASPACEPOSITION)
+            need |= 1;
+        else if (o->gen == D3DTSS_TCI_CAMERASPACENORMAL || o->gen == D3DTSS_TCI_CAMERASPACEREFLECTIONVECTOR)
+            need |= 3;
+    }
+    return need;
+}
+
+/* the coordinates of stage st for vertex k: from its set or generated,
+ * through the texture matrix; projected ones are divided here, per
+ * vertex (our choice: our vertices carry two coordinates) */
+static void texout_vertex(const struct texout *o, const struct vsrc *s, DWORD k, const float pc[3], const float nn[3],
+                          int local, float *u, float *v)
+{
+    float in[4] = { 0, 0, 0, 0 };
+    if (o->gen == D3DTSS_TCI_CAMERASPACEPOSITION) {
+        in[0] = pc[0]; in[1] = pc[1]; in[2] = pc[2]; in[3] = 1;
+    } else if (o->gen == D3DTSS_TCI_CAMERASPACENORMAL) {
+        in[0] = nn[0]; in[1] = nn[1]; in[2] = nn[2]; in[3] = 1;
+    } else if (o->gen == D3DTSS_TCI_CAMERASPACEREFLECTIONVECTOR) {
+        /* R = 2 (E.N) N - E, E towards the eye */
+        float e[3] = { 0, 0, -1 };
+        if (local) {
+            float l2 = pc[0] * pc[0] + pc[1] * pc[1] + pc[2] * pc[2];
+            if (l2 > 0) {
+                float il = -1.0f / sqrtf_(l2);
+                e[0] = pc[0] * il; e[1] = pc[1] * il; e[2] = pc[2] * il;
+            }
+        }
+        float en = e[0] * nn[0] + e[1] * nn[1] + e[2] * nn[2];
+        for (int j = 0; j < 3; j++)
+            in[j] = 2 * en * nn[j] - e[j];
+        in[3] = 1;
+    } else if (o->set >= 0) {
+        const float *t = (const float *)(s->tex[o->set] + k * s->tex_s[o->set]);
+        int dim = s->tex_dim[o->set];
+        for (int j = 0; j < dim; j++)
+            in[j] = t[j];
+        if (dim < 4)
+            in[dim] = 1;                /* the element after the last is 1 (2D: u v 1 0) */
+    }
+    if (!o->m) {
+        *u = in[0];
+        *v = in[1];
+        return;
+    }
+    float r[4];
+    for (int j = 0; j < 4; j++)
+        r[j] = in[0] * o->m[0][j] + in[1] * o->m[1][j] + in[2] * o->m[2][j] + in[3] * o->m[3][j];
+    *u = r[0];
+    *v = o->count > 1 ? r[1] : 0;
+    if (o->proj && o->count > 1) {
+        float q = r[o->count - 1];
+        if (q != 0) {
+            float iq = 1.0f / q;
+            *u *= iq;
+            if (o->count > 2)
+                *v *= iq;
+        }
+    }
+}
+
+DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, WORD *codes, int light)
 {
     const float (*m)[4] = (const float (*)[4])&d->m_clip;
     const float (*wv)[4] = (const float (*)[4])&d->m_wv;
     float g = d->guard;
-    DWORD and_ = 0xFF;
+    DWORD and_ = 0xFFFF;
+    struct texout to[2];
+    int tneed = texout_setup(d, s, to);
+    int plain_tex = 1;                  /* stage n takes set n as it is */
+    for (int st = 0; st < 2; st++)
+        if (to[st].gen || to[st].m || (d->tss[st][D3DTSS_TEXCOORDINDEX] & 0xFFFF) != (DWORD)st)
+            plain_tex = 0;
+    int nb = d->nblend;
+    DWORD posf = s->fvf & D3DFVF_POSITION_MASK;
+    int nw = nb > 1 && posf >= D3DFVF_XYZB1 && posf <= D3DFVF_XYZB5 ? (int)((posf - D3DFVF_XYZB1) / 2 + 1) : 0;
+    const float (*pf)[4] = (const float (*)[4])&d->m_pf;
     int fog = d->rs[D3DRENDERSTATE_FOGENABLE] && d->rs[D3DRENDERSTATE_FOGVERTEXMODE] != D3DFOG_NONE &&
               d->rs[D3DRENDERSTATE_FOGTABLEMODE] == D3DFOG_NONE;
     int range_fog = d->rs[D3DRENDERSTATE_RANGEFOGENABLE];
@@ -191,12 +320,41 @@ DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n,
         DWORD k = first + i;
         const float *p = (const float *)(s->pos + k * s->pos_s);
         float x = p[0], y = p[1], z = p[2];
-        float cx = x * m[0][0] + y * m[1][0] + z * m[2][0] + m[3][0];
-        float cy = x * m[0][1] + y * m[1][1] + z * m[2][1] + m[3][1];
-        float cz = x * m[0][2] + y * m[1][2] + z * m[2][2] + m[3][2];
-        float cw = x * m[0][3] + y * m[1][3] + z * m[2][3] + m[3][3];
+        float cx, cy, cz, cw;
+        float pc[3] = { 0, 0, 0 }, nn[3] = { 0, 0, 0 };
+        int have_pc = 0;
+        float bw[4];
+        if (nb > 1) {
+            /* blended: camera-space position, the weights' sum of each matrix's */
+            float rest = 1;
+            for (int b = 0; b < nb - 1; b++) {
+                bw[b] = b < nw ? p[3 + b] : 0;
+                rest -= bw[b];
+            }
+            bw[nb - 1] = rest;
+            for (int b = 0; b < nb; b++) {
+                const float (*w)[4] = (const float (*)[4])&d->m_wvn[b];
+                for (int j = 0; j < 3; j++)
+                    pc[j] += bw[b] * (x * w[0][j] + y * w[1][j] + z * w[2][j] + w[3][j]);
+            }
+            have_pc = 1;
+            cx = pc[0] * pf[0][0] + pc[1] * pf[1][0] + pc[2] * pf[2][0] + pf[3][0];
+            cy = pc[0] * pf[0][1] + pc[1] * pf[1][1] + pc[2] * pf[2][1] + pf[3][1];
+            cz = pc[0] * pf[0][2] + pc[1] * pf[1][2] + pc[2] * pf[2][2] + pf[3][2];
+            cw = pc[0] * pf[0][3] + pc[1] * pf[1][3] + pc[2] * pf[2][3] + pf[3][3];
+        } else {
+            cx = x * m[0][0] + y * m[1][0] + z * m[2][0] + m[3][0];
+            cy = x * m[0][1] + y * m[1][1] + z * m[2][1] + m[3][1];
+            cz = x * m[0][2] + y * m[1][2] + z * m[2][2] + m[3][2];
+            cw = x * m[0][3] + y * m[1][3] + z * m[2][3] + m[3][3];
+        }
         struct tlv *t = &out[i];
-        BYTE c = 0;
+        WORD c = 0;
+        for (int u = 0; u < d->nuplanes; u++) {
+            const float *pl = d->uplane[u];
+            if (cx * pl[0] + cy * pl[1] + cz * pl[2] + cw * pl[3] < 0)
+                c |= (WORD)(C_USER0 << u);
+        }
         float gw = g * cw;
         if (cx < -gw) c |= C_LEFT;
         if (cx > gw) c |= C_RIGHT;
@@ -212,26 +370,31 @@ DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n,
 
         DWORD vd = s->diffuse ? rd32(s->diffuse + k * s->diffuse_s) : 0xFFFFFFFF;
         DWORD vs = s->specular ? rd32(s->specular + k * s->specular_s) : 0;
-        float pc[3] = { 0, 0, 0 };
-        if (light || fog) {
+        if ((light || fog || tneed) && !have_pc) {
             pc[0] = x * wv[0][0] + y * wv[1][0] + z * wv[2][0] + wv[3][0];
             pc[1] = x * wv[0][1] + y * wv[1][1] + z * wv[2][1] + wv[3][1];
             pc[2] = x * wv[0][2] + y * wv[1][2] + z * wv[2][2] + wv[3][2];
         }
-        if (light) {
-            float nn[3] = { 0, 0, 0 };
-            if (s->normal) {
-                const float *q = (const float *)(s->normal + k * s->normal_s);
+        if ((light || (tneed & 2)) && s->normal) {
+            const float *q = (const float *)(s->normal + k * s->normal_s);
+            if (nb > 1) {
+                for (int b = 0; b < nb; b++)
+                    for (int j = 0; j < 3; j++)
+                        nn[j] += bw[b] * (q[0] * d->m_nrmn[b][0][j] + q[1] * d->m_nrmn[b][1][j] +
+                                          q[2] * d->m_nrmn[b][2][j]);
+            } else {
                 for (int j = 0; j < 3; j++)
                     nn[j] = q[0] * d->m_nrm[0][j] + q[1] * d->m_nrm[1][j] + q[2] * d->m_nrm[2][j];
-                if (norm) {
+            }
+            if (norm || (tneed & 2)) {
                     float l2 = nn[0] * nn[0] + nn[1] * nn[1] + nn[2] * nn[2];
                     if (l2 > 0) {
                         float il = 1.0f / sqrtf_(l2);
                         nn[0] *= il; nn[1] *= il; nn[2] *= il;
                     }
-                }
             }
+        }
+        if (light) {
             float cd[4], cs[4], md[4], ms[4], ma[4], me[4];
             unpack(vd, cd);
             unpack(vs, cs);
@@ -313,12 +476,18 @@ DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n,
         }
         t->diffuse = vd;
         t->specular = vs;
-        const float *t0 = s->ntex > 0 ? (const float *)(s->tex[0] + k * s->tex_s[0]) : NULL;
-        const float *t1 = s->ntex > 1 ? (const float *)(s->tex[1] + k * s->tex_s[1]) : NULL;
-        t->u0 = t0 ? t0[0] : 0;
-        t->v0 = t0 && s->tex_dim[0] > 1 ? t0[1] : 0;
-        t->u1 = t1 ? t1[0] : 0;
-        t->v1 = t1 && s->tex_dim[1] > 1 ? t1[1] : 0;
+        if (plain_tex || !s->ntex) {
+            const float *t0 = s->ntex > 0 ? (const float *)(s->tex[0] + k * s->tex_s[0]) : NULL;
+            const float *t1 = s->ntex > 1 ? (const float *)(s->tex[1] + k * s->tex_s[1]) : NULL;
+            t->u0 = t0 ? t0[0] : 0;
+            t->v0 = t0 && s->tex_dim[0] > 1 ? t0[1] : 0;
+            t->u1 = t1 ? t1[0] : 0;
+            t->v1 = t1 && s->tex_dim[1] > 1 ? t1[1] : 0;
+        }
+        if (!plain_tex) {
+            texout_vertex(&to[0], s, k, pc, nn, local, &t->u0, &t->v0);
+            texout_vertex(&to[1], s, k, pc, nn, local, &t->u1, &t->v1);
+        }
         if (!c) {
             float iw = 1.0f / cw;
             t->x = cx * iw * d->vp_scale[0] + d->vp_off[0];
@@ -339,7 +508,7 @@ struct cv {
     float u0, v0, u1, v1;
 };
 
-static void to_cv(struct device *d, const struct tlv *t, BYTE code, struct cv *o)
+static void to_cv(struct device *d, const struct tlv *t, WORD code, struct cv *o)
 {
     if (code) {
         o->x = t->x; o->y = t->y; o->z = t->z; o->w = t->rhw;
@@ -375,8 +544,12 @@ static void from_cv(struct device *d, const struct cv *c, struct tlv *t)
     t->u0 = c->u0; t->v0 = c->v0; t->u1 = c->u1; t->v1 = c->v1;
 }
 
-static float plane_dist(const struct cv *v, int p, float g)
+static float plane_dist(const struct device *d, const struct cv *v, int p, float g)
 {
+    if (p >= 6) {
+        const float *pl = d->uplane[p - 6];
+        return v->x * pl[0] + v->y * pl[1] + v->z * pl[2] + v->w * pl[3];
+    }
     switch (p) {
     case 0: return v->x + g * v->w;         /* left */
     case 1: return g * v->w - v->x;         /* right */
@@ -395,21 +568,21 @@ static void lerp(struct cv *o, const struct cv *a, const struct cv *b, float t)
         po[i] = pa[i] + (pb[i] - pa[i]) * t;
 }
 
-int geom_clip_tri(struct device *d, struct tlv *in[3], const BYTE codes[3], struct tlv *out, int max)
+int geom_clip_tri(struct device *d, struct tlv *in[3], const WORD codes[3], struct tlv *out, int max)
 {
-    struct cv buf[2][16];
+    struct cv buf[2][20];                /* 3 vertices, one more per plane */
     int n = 3, cur = 0;
     for (int i = 0; i < 3; i++)
         to_cv(d, in[i], codes[i], &buf[0][i]);
-    BYTE all = codes[0] | codes[1] | codes[2];
-    for (int p = 0; p < 6 && n >= 3; p++) {
+    WORD all = codes[0] | codes[1] | codes[2];
+    for (int p = 0; p < 6 + d->nuplanes && n >= 3; p++) {
         if (!(all & (1 << p)))
             continue;
         struct cv *src = buf[cur], *dst = buf[cur ^ 1];
         int m = 0;
-        for (int i = 0; i < n && m < 14; i++) {
+        for (int i = 0; i < n && m < 19; i++) {
             struct cv *a = &src[i], *b = &src[(i + 1) % n];
-            float da = plane_dist(a, p, d->guard), db = plane_dist(b, p, d->guard);
+            float da = plane_dist(d, a, p, d->guard), db = plane_dist(d, b, p, d->guard);
             if (da >= 0)
                 dst[m++] = *a;
             if ((da >= 0) != (db >= 0))
@@ -425,14 +598,14 @@ int geom_clip_tri(struct device *d, struct tlv *in[3], const BYTE codes[3], stru
     return n;
 }
 
-void geom_clip_line(struct device *d, struct tlv *ta, struct tlv *tb, BYTE ca, BYTE cb, struct tlv *out, int *n)
+void geom_clip_line(struct device *d, struct tlv *ta, struct tlv *tb, WORD ca, WORD cb, struct tlv *out, int *n)
 {
     struct cv a, b;
     to_cv(d, ta, ca, &a);
     to_cv(d, tb, cb, &b);
     float t0 = 0, t1 = 1;
-    for (int p = 0; p < 6; p++) {
-        float da = plane_dist(&a, p, d->guard), db = plane_dist(&b, p, d->guard);
+    for (int p = 0; p < 6 + d->nuplanes; p++) {
+        float da = plane_dist(d, &a, p, d->guard), db = plane_dist(d, &b, p, d->guard);
         if (da < 0 && db < 0) {
             *n = 0;
             return;

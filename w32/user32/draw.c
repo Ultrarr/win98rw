@@ -349,56 +349,85 @@ EXPORT BOOL WINAPI DrawFrameControl(HDC dc, RECT *r, UINT type, UINT state)
 
 /* ------------------------------------------------------------- DrawText */
 
-static int char_w(HDC dc)
+/* text is measured with the DC's font: proportional faces have a width
+ * for each character */
+static int ext(HDC dc, const char *b, int k)
 {
-    SIZE s;
-    GetTextExtentPoint32A(dc, "M", 1, &s);
-    return s.cx ? s.cx : 8;
+    SIZE z;
+    if (k <= 0 || !GetTextExtentPoint32A(dc, b, k, &z))
+        return 0;
+    return z.cx;
+}
+
+static int tab_w(HDC dc)
+{
+    TEXTMETRICA tm;
+    GetTextMetricsA(dc, &tm);
+    return 8 * (tm.tmAveCharWidth > 0 ? tm.tmAveCharWidth : 8);
+}
+
+/* the characters of s[0..n) as drawn: '&' prefixes out, "&&" one '&';
+ * *ul is the index in b of the underlined one or -1 */
+static int strip(const char *s, int n, UINT f, char *b, int cap, int *ul)
+{
+    int k = 0;
+    *ul = -1;
+    for (int i = 0; i < n && k < cap; i++) {
+        if (s[i] == '&' && !(f & DT_NOPREFIX)) {
+            if (i + 1 < n && s[i + 1] == '&') { b[k++] = '&'; i++; continue; }
+            *ul = k;
+            continue;
+        }
+        b[k++] = s[i];
+    }
+    return k;
+}
+
+/* walks b[0..k) in runs between tabs (expanded with DT_EXPANDTABS):
+ * draws them at x, y when out, gives the x offset of character j in
+ * *xj, returns the width */
+static int runs(HDC dc, const char *b, int k, UINT f, int x, int y, const RECT *clip, int out, int j, int *xj)
+{
+    int tw = (f & DT_EXPANDTABS) ? tab_w(dc) : 0, cx = 0, a = 0;
+    for (int i = 0; i <= k; i++) {
+        if (i < k && !(tw && b[i] == '\t'))
+            continue;
+        if (xj && j >= a && j < i)
+            *xj = cx + ext(dc, b + a, j - a);
+        if (out && i > a)
+            ExtTextOutA(dc, x + cx, y, (f & DT_NOCLIP) ? 0 : ETO_CLIPPED, clip, b + a, (UINT)(i - a), NULL);
+        cx += ext(dc, b + a, i - a);
+        if (i < k)
+            cx = (cx / tw + 1) * tw;
+        a = i + 1;
+    }
+    return cx;
+}
+
+static int line_w(HDC dc, const char *s, int n, UINT f)
+{
+    char b[512];
+    int ul, k = strip(s, n, f, b, sizeof b, &ul);
+    return runs(dc, b, k, f, 0, 0, NULL, 0, -1, NULL);
 }
 
 /* one line of up to n characters at x, y with '&' prefixes */
 static void out_line(HDC dc, int x, int y, const char *s, int n, UINT f, const RECT *clip)
 {
-    char b[512];
-    int k = 0, ul = -1, cw = char_w(dc);
-    for (int i = 0; i < n && k < (int)sizeof b - 8; i++) {
-        if (s[i] == '\t' && (f & DT_EXPANDTABS)) {
-            do b[k++] = ' '; while (k % 8);
-            continue;
-        }
-        if (s[i] == '&' && !(f & DT_NOPREFIX)) {
-            if (i + 1 < n && s[i + 1] == '&') { b[k++] = '&'; i++; continue; }
-            ul = k;
-            continue;
-        }
-        b[k++] = s[i];
-    }
     if (f & DT_CALCRECT)
         return;
-    ExtTextOutA(dc, x, y, (f & DT_NOCLIP) ? 0 : ETO_CLIPPED, clip, b, (UINT)k, NULL);
-    if (ul >= 0 && !(f & DT_HIDEPREFIX)) {
+    char b[512];
+    int ul, k = strip(s, n, f, b, sizeof b, &ul), ux = 0;
+    runs(dc, b, k, f, x, y, clip, 1, ul, &ux);
+    if (ul >= 0 && ul < k && !(f & DT_HIDEPREFIX)) {
         TEXTMETRICA tm;
         GetTextMetricsA(dc, &tm);
         HPEN p = CreatePen(PS_SOLID, 1, GetTextColor(dc)), o = SelectObject(dc, p);
-        MoveToEx(dc, x + ul * cw, y + tm.tmAscent + 1, NULL);
-        LineTo(dc, x + (ul + 1) * cw, y + tm.tmAscent + 1);
+        MoveToEx(dc, x + ux, y + tm.tmAscent + 1, NULL);
+        LineTo(dc, x + ux + ext(dc, b + ul, 1), y + tm.tmAscent + 1);
         SelectObject(dc, o);
         DeleteObject(p);
     }
-}
-
-static int visible_len(const char *s, int n, UINT f)
-{
-    int k = 0;
-    for (int i = 0; i < n; i++) {
-        if (s[i] == '\t' && (f & DT_EXPANDTABS)) { k = (k / 8 + 1) * 8; continue; }
-        if (s[i] == '&' && !(f & DT_NOPREFIX)) {
-            if (i + 1 < n && s[i + 1] == '&') { k++; i++; }
-            continue;
-        }
-        k++;
-    }
-    return k;
 }
 
 EXPORT int WINAPI DrawTextExA(HDC dc, LPSTR s, int n, RECT *r, UINT f, DRAWTEXTPARAMS *p)
@@ -409,7 +438,7 @@ EXPORT int WINAPI DrawTextExA(HDC dc, LPSTR s, int n, RECT *r, UINT f, DRAWTEXTP
         n = (int)strlen(s);
     TEXTMETRICA tm;
     GetTextMetricsA(dc, &tm);
-    int lh = tm.tmHeight, cw = char_w(dc);
+    int lh = tm.tmHeight;
     int width = r->right - r->left;
     int y = r->top, maxw = 0, lines = 0;
     int i = 0;
@@ -421,7 +450,7 @@ EXPORT int WINAPI DrawTextExA(HDC dc, LPSTR s, int n, RECT *r, UINT f, DRAWTEXTP
             if (!(f & DT_SINGLELINE) && (f & DT_WORDBREAK)) {
                 if (s[end] == ' ')
                     last_space = end;
-                if (visible_len(s + start, end - start + 1, f) * cw > width && end > start) {
+                if (end > start && line_w(dc, s + start, end - start + 1, f) > width) {
                     if (last_space > start) end = last_space;
                     break;
                 }
@@ -451,7 +480,7 @@ EXPORT int WINAPI DrawTextExA(HDC dc, LPSTR s, int n, RECT *r, UINT f, DRAWTEXTP
         else if (f & DT_BOTTOM) y = r->bottom - lh;
     }
     for (int k = 0; k < lines; k++) {
-        int w = visible_len(s + ln[k].a, ln[k].n, f) * cw;
+        int w = line_w(dc, s + ln[k].a, ln[k].n, f);
         maxw = imax(maxw, w);
         int x = r->left;
         if (f & DT_CENTER) x = r->left + (width - w) / 2;
@@ -478,27 +507,45 @@ EXPORT BOOL WINAPI GrayStringA(HDC dc, HBRUSH b, GRAYSTRINGPROC fn, LPARAM lp, i
     return TRUE;
 }
 
-EXPORT LONG WINAPI TabbedTextOutA(HDC dc, int x, int y, LPCSTR s, int n, int nt, const INT *tabs, int org)
+/* the next tab stop after cx (relative to org): one entry repeats, more
+ * are positions; past them, or with none, every 8 average characters */
+static int next_tab(HDC dc, int cx, int org, int nt, const INT *tabs)
 {
-    int cw = char_w(dc), cx = x;
-    for (int i = 0; i < n; i++) {
-        if (s[i] == '\t') {
-            int step = nt > 0 && tabs ? tabs[0] : 8 * cw;
-            cx = org + ((cx - org) / step + 1) * step;
+    int d = cx - org;
+    if (nt == 1 && tabs && tabs[0] > 0)
+        return org + (d / tabs[0] + 1) * tabs[0];
+    for (int i = 0; nt > 1 && tabs && i < nt; i++)
+        if (tabs[i] > d)
+            return org + tabs[i];
+    int tw = tab_w(dc);
+    return org + (d / tw + 1) * tw;
+}
+
+static LONG tabbed(HDC dc, int x, int y, LPCSTR s, int n, int nt, const INT *tabs, int org, int out)
+{
+    int cx = x, a = 0;
+    for (int i = 0; i <= n; i++) {
+        if (i < n && s[i] != '\t')
             continue;
-        }
-        TextOutA(dc, cx, y, s + i, 1);
-        cx += cw;
+        if (out && i > a)
+            TextOutA(dc, cx, y, s + a, i - a);
+        cx += ext(dc, s + a, i - a);
+        if (i < n)
+            cx = next_tab(dc, cx, org, nt, tabs);
+        a = i + 1;
     }
     TEXTMETRICA tm;
     GetTextMetricsA(dc, &tm);
     return MAKELONG(cx - x, tm.tmHeight);
 }
+
+EXPORT LONG WINAPI TabbedTextOutA(HDC dc, int x, int y, LPCSTR s, int n, int nt, const INT *tabs, int org)
+{
+    return tabbed(dc, x, y, s, n, nt, tabs, org, 1);
+}
 EXPORT DWORD WINAPI GetTabbedTextExtentA(HDC dc, LPCSTR s, int n, int nt, const INT *t)
 {
-    TEXTMETRICA tm;
-    GetTextMetricsA(dc, &tm);
-    return MAKELONG(visible_len(s, n, DT_EXPANDTABS | DT_NOPREFIX) * char_w(dc), tm.tmHeight);
+    return (DWORD)tabbed(dc, 0, 0, s, n, nt, t, 0, 0);
 }
 
 /* --------------------------------------------------------------- wsprintf */

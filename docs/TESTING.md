@@ -28,7 +28,8 @@ first line names the build. Each artifact contains:
   longer fit on 1.44 MB); not needed on real hardware. `interactive.img`
   lacks the files only the automatic tests need (CRTTEST, NLSTEST,
   W16TEST, W16HOST, REGTEST), the tests that do not depend on the
-  hardware (CONTEST, DOSWTEST) and Direct3D (`D3DIM.DLL`, D3DTEST, `D3D8.DLL`, D3D8TEST). The DLLs that Winamp and IrfanView need
+  hardware (CONTEST, DOSWTEST), Direct3D (`D3DIM.DLL`, D3DTEST, `D3D8.DLL`, D3D8TEST) and video
+  (`MSVFW32.DLL`, `AVIFIL32.DLL`, AVITEST and its `.AVI` files). The DLLs that Winamp and IrfanView need
   (`COMCTL32.DLL`, `COMDLG32.DLL`, `SHELL32.DLL`, `OLE32.DLL`,
   `VERSION.DLL`, `WSOCK32.DLL`, `WINSPOOL.DRV`) and `APPTEST.EXE` are on
   `test.img` only: to try the programs on a laptop, copy these DLLs next
@@ -171,6 +172,18 @@ monitor ([directx/dinput.md](directx/dinput.md)).
 display modes, surfaces, `Blt` with colour keys, stretching and clipping,
 `GetDC`, palettes, flipping, lost surfaces, and prints blitter speeds.
 The screen changes modes several times; expect `DXTEST: PASS`.
+
+On the laptops, check with a full-screen DirectDraw game (or `W32RUN
+DXTEST` without `/T`, which shows moving sprites):
+
+- Alt+Tab during the game: the desktop comes back in its own mode and
+  colours, the game is a button on the task bar; Alt+Tab or a click on the
+  button brings the game back with its picture.
+- A game that uses Mode X (320x240 256 colours, many 1995-1997 games ask
+  for it): the picture fills the screen, nothing is shifted or doubled.
+  `SET W98RW_MODEX=1` forces Mode X where the card also has a VESA mode
+  of that size; try both. Mode X is plain VGA and should work on every
+  laptop; note any that shows a wrong or rolling picture.
 `W32RUN D3DTEST` (`test.img` only, with `D3DIM.DLL`) checks Direct3D 3–7
 on the software rasterizer with pixel checks; expect `D3DTEST: PASS`.
 `W32RUN D3D8TEST` (`test.img` only, with `D3D8.DLL`) checks Direct3D 8
@@ -178,6 +191,18 @@ and its vertex shaders the same way; expect `D3D8TEST: PASS`.
 Switches for comparing code paths: `SET W98RW_DDCPU=486` (or `pentium`,
 `mmx`) and `SET W98RW_D3DSPAN=generic`
 ([directx/ddraw.md](directx/ddraw.md), [directx/d3d.md](directx/d3d.md)).
+
+## Video
+
+`W32RUN AVITEST` (`test.img` only, with `MSVFW32.DLL`, `AVIFIL32.DLL`,
+`CVID.AVI`, `MSVC.AVI` and `RLE.AVI`) checks Video for Windows: it decodes
+every frame of the three videos (Cinepak, Microsoft Video 1, Microsoft
+RLE) and compares them with the expected pictures, then draws an RLE
+frame twice its size and plays the Cinepak video in its window. Expect
+`AVITEST: PASS` and a `speed:` line with frames per second. To compare
+with Windows 98, copy `AVITEST.EXE` and the three `.AVI` files to the
+reference machine and run it there: it writes `AVITEST.LOG`
+([directx/video.md](directx/video.md)).
 
 ## Winamp and IrfanView
 
@@ -191,8 +216,7 @@ program, and start them from the shell or with `W32RUN WINAMP.EXE`,
 `W32RUN I_VIEW32.EXE PICTURE.JPG`. Winamp plays MP3 through WINMM (set
 `BLASTER` for a Sound Blaster) with its skin, equalizer, playlist and
 preferences; IrfanView opens BMP and JPEG. Known flaws: file names are
-8.3 only, C++ exceptions are not caught, some dialog text is clipped (our
-dialog font is wider than MS Sans Serif), the Winamp browser window stays
+8.3 only, C++ exceptions are not caught, the Winamp browser window stays
 empty. `APPTEST` on `test.img` checks the same APIs without the programs.
 A call to a function we do not have ends the program with a box and the
 line `W32RUN: called DLL!Function, which is not implemented`; send it.

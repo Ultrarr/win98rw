@@ -246,7 +246,7 @@ const struct w98rw_mode *disp_find(int w, int h, int bpp)
     vbe_scan();
     for (int i = 0; i < vbe_nmodes; i++) {
         const struct w98rw_mode *k = &vbe_modes[i];
-        if (k->bpp == bpp && k->w == w && k->h == h && !(k->flags & W98RW_MODE_13H) &&
+        if (k->bpp == bpp && k->w == w && k->h == h && !(k->flags & (W98RW_MODE_13H | W98RW_MODE_X)) &&
             (!m || k->gmask == 0x7E0))
             m = k;
     }
