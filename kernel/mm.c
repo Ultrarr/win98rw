@@ -185,6 +185,16 @@ int mm_map_user(uptr lin, u32 phys, int writable)
     return 1;
 }
 
+/* the same with the page's caching bits: 08h PWT, 10h PCD (with the PAT
+ * as kdrv.c sets it: 08h write combining, 10h uncached) */
+int mm_map_user_cache(uptr lin, u32 phys, u32 cache)
+{
+    if (!map(lin, phys, 6 | (cache & 0x18)))
+        return 0;
+    invlpg(lin);
+    return 1;
+}
+
 /* Demand-zero pages (DPMI memory blocks): the page table entry is not
  * present; the first access faults and gets a zeroed frame
  * (mm_demand_fault). Programs reserve large stacks and heaps they never

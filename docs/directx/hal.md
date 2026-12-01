@@ -121,11 +121,33 @@ GDI on the same card (`make bench`, Pentium MMX profile): creating,
 painting and closing a window 0.94 to 0.71 ms, a program that opens a
 window 2.89 to 2.52 ms, FM.EXE until it is ready 12.2 to 11.8 ms.
 
+## Kernel services
+
+A chip driver runs in ring 3 and asks the kernel (`kernel/kdrv.c`, the
+vendor entry of INT 2Fh AX=168Ah "W98RW") for what it cannot do there:
+
+| | |
+|---|---|
+| 403h, 404h, 405h | take an IRQ with a short acknowledge program, give it back, read its counter. Besides port reads and writes the program can read and write a 64 KiB window of memory-mapped registers (EDX = its physical address): op 7 reads a dword, 8 writes one, 9 writes back what it read (status registers cleared by writing ones), 10 writes the value read at one offset to another (read the status, write it to the acknowledge register) |
+| 406h | map device memory: EBX = physical address, ECX = size, EDX = 0 uncached, 1 write combining, 2 the default caching; returns EBX = linear address in the shared arena (every process sees it) and ECX = the caching it got |
+| 407h | physically contiguous memory for a bus master: ECX = size (at most 4 MiB), EDX = the highest address the device reaches (0: 4 GiB); returns EBX = linear address, ECX = physical address, zeroed |
+| 408h | free what 406h or 407h gave |
+
+Write combining uses the PAT where the CPU has one (Pentium III, Pentium M
+and later): the kernel makes entry 1 write combining the first time a
+driver asks, so only pages asked for it get it. Without a PAT (Pentium
+Pro, Pentium II) it takes a free variable MTRR for the range rounded up to
+a power of two, which the start must be aligned to (frame buffers are).
+With neither (486, Pentium, Pentium MMX), or with no free MTRR, the memory
+is mapped uncached and 406h says so.
+
+KDRVTEST checks all of it in CI: the Cirrus card's frame buffer in the
+three cachings, and on the Pentium III profile QEMU's `edu` test device
+(an interrupt it raises, acknowledged by the kernel through its registers,
+and 4 KiB copied by its DMA engine into the device and back).
+
 ## Not yet
 
-- Kernel services for chips that need them: frame buffer write combining
-  (MTRR/PAT), interrupts acknowledged through memory-mapped registers
-  (vertical blank), physically contiguous memory for bus masters.
 - C&T 65550/69000, NeoMagic NM2200, ATI Mach64/Rage Pro 2D; overlays
   (YUY2/UYVY); a hardware cursor.
 - Text through the blitter's colour expansion for GDI.
