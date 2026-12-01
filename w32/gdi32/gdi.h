@@ -49,6 +49,29 @@ struct face;
 int drv_text(const RECT *clip, int x, int y, const char *s, int n, const short *adv, u32 index,
              const struct face *f, int bold);   /* 0: draw it yourself */
 #define DRV_TEXT_MAX 256
+/* our own drivers for the chips' 2D accelerators (accel.c; DX-5) */
+extern int accel_on;
+void accel_init(void);
+void accel_sync(void);                       /* before the CPU touches the card's memory */
+int accel_fill(const RECT *r, u32 v);        /* a screen rectangle; 0: draw it yourself */
+int accel_copy(int dx, int dy, int sx, int sy, int w, int h);   /* screen to screen */
+struct pci_dev {
+    int bus, dev, fn;
+    u16 vendor, device;
+    u8 rev, irq;
+    u32 bar[6];
+};
+u32 pci_read(int bus, int dev, int fn, int reg);
+void pci_write(int bus, int dev, int fn, int reg, u32 v);
+/* what a chip file provides: register programming only, called under the
+ * lock with rectangles accel.c has checked */
+struct accel_ops {
+    BOOL (*fill)(DWORD off, DWORD pitch, int bypp, int w, int h, DWORD color);
+    BOOL (*copy)(DWORD doff, DWORD dpitch, DWORD soff, DWORD spitch, int bypp, int w, int h, DWORD flags, DWORD key);
+    int (*busy)(void);
+    void (*ready)(u8 *vram);    /* optional: the memory is mapped now */
+};
+int cirrus_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
 void dac_load(int first, int n, const RGBQUAD *pal);
 extern int dac_vga;
 
@@ -69,6 +92,8 @@ extern int dd_owned;            /* DirectDraw has the display: GDI draws into a 
 void vbe_scan(void);
 u8 *vbe_map(const struct w98rw_mode *m);
 u32 vbe_phys(const struct w98rw_mode *m);
+u32 vbe_vram_bytes(void);       /* the card's memory (VBE 4F00h) */
+void vbe_set_vram_bytes(u32 n); /* less: a chip driver keeps the end for itself */
 
 /* objects (obj.c) */
 enum { O_FREE, O_PEN, O_BRUSH, O_FONT, O_BITMAP, O_PAL, O_RGN, O_DC, O_MEMDC };

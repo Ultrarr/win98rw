@@ -150,6 +150,7 @@ EXPORT const PALETTEENTRY *WINAPI W98RW_DDSurfacePalette(LPDDRAWI_DDRAWSURFACE_L
 
 EXPORT BOOL WINAPI W98RW_DDSurfaceLost(LPDDRAWI_DDRAWSURFACE_LCL l)
 {
+    dd_sync();                          /* D3DIM asks before its rasterizer touches the pixels */
     return surf_is_lost(of_lcl(l));
 }
 
@@ -241,6 +242,8 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
         /* a program that ends without releasing gets the desktop back */
         for (struct ddraw *d = all_dd; d; d = d->next)
             dd_restore_mode(d);
+        if (hal_name())
+            dbgout("ddraw: %s did %u copies and %u fills\n", hal_name(), hal_blts, hal_fills);
     }
     return TRUE;
 }

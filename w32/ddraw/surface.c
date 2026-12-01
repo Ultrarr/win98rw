@@ -122,6 +122,7 @@ static HRESULT mem_place(struct surface *s, int vram, int want_vram)
             s->in_vram = 1;
             s->vram_off = off;
             s->bits = disp.fb + off;
+            dd_sync();
             memset(s->bits, 0, size);
         } else if (vram)
             return DDERR_OUTOFVIDEOMEMORY;
@@ -655,6 +656,7 @@ static HDC make_dc(struct surface *s, HBITMAP *bmp, HBITMAP *old)
         wrap = (WRAPBITS)(void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiWrapBits");
     if (!wrap)
         return NULL;
+    dd_sync();                          /* GDI draws (or reads) with the CPU */
     struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } bi;
     memset(&bi, 0, sizeof bi);
     const DDPIXELFORMAT *f = &s->desc.ddpfPixelFormat;
@@ -994,6 +996,7 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
             hel_vblank(0);
         struct bsurf ds = { f->bits, f->desc.lPitch, bytes_pp((int)f->desc.ddpfPixelFormat.dwRGBBitCount), 1 };
         struct bsurf ss = { back->bits, back->desc.lPitch, ds.bpp, back->in_vram };
+        dd_sync();
         blt_copy(&ds, 0, 0, &ss, 0, 0, (int)f->desc.dwWidth, (int)f->desc.dwHeight);
         if (!t)
             rotate(ring + 1, n - 1, 0);     /* the back buffers keep turning */
