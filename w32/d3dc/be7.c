@@ -610,8 +610,11 @@ HRESULT be_copy(be_surf *dst, const RECT *dr, be_surf *src, const RECT *sr, int 
     if (rc_empty(&d) || rc_empty(&s) || d.left < 0 || d.top < 0 || d.right > (LONG)dw || d.bottom > (LONG)dh ||
         s.left < 0 || s.top < 0 || s.right > (LONG)sw || s.bottom > (LONG)sh)
         return DC_INVALIDCALL;
-    if (df == sf || (fmt_find(df) && fmt_find(sf) && fmt_find(df)->bpp == fmt_find(sf)->bpp &&
-                     fmt_find(df)->r == fmt_find(sf)->r && fmt_find(df)->g == fmt_find(sf)->g)) {
+    int same_size = d.right - d.left == s.right - s.left && d.bottom - d.top == s.bottom - s.top;
+    if (filter && same_size)
+        filter = 0;
+    if (!filter && (df == sf || (fmt_find(df) && fmt_find(sf) && fmt_find(df)->bpp == fmt_find(sf)->bpp &&
+                                 fmt_find(df)->r == fmt_find(sf)->r && fmt_find(df)->g == fmt_find(sf)->g))) {
         HRESULT hr = IDirectDrawSurface7_Blt((IDirectDrawSurface7 *)dst, &d, (IDirectDrawSurface7 *)src, &s,
                                             DDBLT_WAIT, NULL);
         return map_hr(hr);
@@ -636,6 +639,20 @@ HRESULT be_copy(be_surf *dst, const RECT *dr, be_surf *src, const RECT *sr, int 
         int yy = s.top + y * hs / h;
         BYTE *o = (BYTE *)db + (d.top + y) * dp + d.left * bd;
         const BYTE *i = (const BYTE *)sb + yy * sp;
+        if (filter) {
+            /* a 2x2 box around the sample (the mip chain's filter) */
+            const BYTE *i2 = yy + 1 < s.bottom && hs > h ? i + sp : i;
+            for (int x = 0; x < w; x++, o += bd) {
+                int xx = s.left + x * ws / w, x2 = xx + 1 < s.right && ws > w ? xx + 1 : xx;
+                DWORD c[4] = { to_argb(fs, get_px(i + xx * bs, fs->bpp)), to_argb(fs, get_px(i + x2 * bs, fs->bpp)),
+                               to_argb(fs, get_px(i2 + xx * bs, fs->bpp)), to_argb(fs, get_px(i2 + x2 * bs, fs->bpp)) };
+                DWORD r = 0;
+                for (int k = 0; k < 32; k += 8)
+                    r |= ((((c[0] >> k) & 255) + ((c[1] >> k) & 255) + ((c[2] >> k) & 255) + ((c[3] >> k) & 255) + 2) >> 2) << k;
+                put_px(o, fd->bpp, from_argb(fd, r));
+            }
+            continue;
+        }
         for (int x = 0; x < w; x++, o += bd)
             put_px(o, fd->bpp, from_argb(fd, to_argb(fs, get_px(i + (s.left + x * ws / w) * bs, fs->bpp))));
     }
@@ -643,6 +660,13 @@ HRESULT be_copy(be_surf *dst, const RECT *dr, be_surf *src, const RECT *sr, int 
     be_unlock(src);
     return DC_OK;
 }
+
+HRESULT be_getdc(be_surf *s, HDC *dc)
+{
+    return map_hr(IDirectDrawSurface7_GetDC((IDirectDrawSurface7 *)s, dc));
+}
+
+void be_releasedc(be_surf *s, HDC dc) { IDirectDrawSurface7_ReleaseDC((IDirectDrawSurface7 *)s, dc); }
 
 HRESULT be_fill(be_surf *dst, const RECT *r, DWORD argb)
 {

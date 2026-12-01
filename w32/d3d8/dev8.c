@@ -442,7 +442,7 @@ static HRESULT WINAPI GetRenderTarget(IDirect3DDevice8 *This, IDirect3DSurface8 
     *out = (IDirect3DSurface8 *)d->rt;
     if (*out)
         IDirect3DSurface8_AddRef(*out);
-    return d->rt ? D3D_OK : D3DERR_NOTFOUND_;
+    return d->rt ? D3D_OK : DC_NOTFOUND;
 }
 
 static HRESULT WINAPI GetDepthStencilSurface(IDirect3DDevice8 *This, IDirect3DSurface8 **out)
@@ -453,7 +453,7 @@ static HRESULT WINAPI GetDepthStencilSurface(IDirect3DDevice8 *This, IDirect3DSu
     *out = (IDirect3DSurface8 *)d->ds;
     if (*out)
         IDirect3DSurface8_AddRef(*out);
-    return d->ds ? D3D_OK : D3DERR_NOTFOUND_;
+    return d->ds ? D3D_OK : DC_NOTFOUND;
 }
 
 static HRESULT WINAPI BeginScene(IDirect3DDevice8 *This)
@@ -836,7 +836,7 @@ static HRESULT WINAPI SetCurrentTexturePalette(IDirect3DDevice8 *This, UINT n)
 {
     if (!palette(DEV(This), n, 0))
         return D3DERR_INVALIDCALL;
-    DEV(This)->dc.st.palette = n;
+    dc_set_palette(&DEV(This)->dc, n);
     return D3D_OK;
 }
 

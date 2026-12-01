@@ -375,8 +375,26 @@ static void decl_ref(struct dc_decl *x, int add)
         return;
     if (add)
         x->ref++;
-    else if (--x->ref <= 0)
+    else if (--x->ref <= 0) {
+        mem_free(x->obj);
         mem_free(x);
+    }
+}
+
+void dc_decl_unref(struct dc_decl *x) { decl_ref(x, 0); }
+
+void dc_set_scissor(struct dc_dev *d, const DWORD *r)
+{
+    memcpy(target(d)->scissor, r, sizeof d->st.scissor);
+    if (d->recording)
+        d->recording->m.scissor = 1;
+}
+
+void dc_set_palette(struct dc_dev *d, DWORD n)
+{
+    target(d)->palette = n;
+    if (d->recording)
+        d->recording->m.palette = 1;
 }
 
 void dc_set_decl(struct dc_dev *d, struct dc_decl *decl)
@@ -398,9 +416,12 @@ static void vs_ref(struct dc_vs *v, int add)
     } else if (--v->ref <= 0) {
         vs_free(v);
         decl_ref(v->decl, 0);
+        mem_free(v->obj);
         mem_free(v);
     }
 }
+
+void dc_vs_unref(struct dc_vs *v) { vs_ref(v, 0); }
 
 void dc_set_vs(struct dc_dev *d, struct dc_vs *vs)
 {

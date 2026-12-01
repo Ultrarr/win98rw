@@ -78,7 +78,7 @@ mk() { # image autoexec-lines...  (files: $only if set, else the tests)
         { echo "${img##*/} does not fit" >&2; exit 1; }
 }
 only=()
-mk "$b/test.img" '@ECHO OFF' 'SET BLASTER=A220 I5 D1 H5 P330 T6' 'W98RW /T TESTVXD.VXD' 'V86TEST /T' 'C:\HDTEST /T' 'XMSTEST /T' 'PICTEST /T' 'DPMITEST /T' 'DPMITEST /T /B' 'DPMITEST /T /K' 'VMTEST /T' 'DOSWTEST /T' 'VXDTEST /T' 'SBTEST /T' 'SBTEST /T /V' 'W32RUN W32TEST /T' 'W32RUN CONTEST /T' 'W32RUN CRTTEST /T' 'W32RUN NLSTEST /T' 'W32RUN DRVINST /T /Q TESTDRV.INF ROOT\W98RW0001' 'W32RUN GUITEST /T' 'W32RUN DOSPRMPT /T' 'W32RUN CONTROL /T' 'W32RUN SHELL /T' 'W32RUN REGEDIT /S REGTEST.REG' 'W32RUN REGEDIT /E REGOUT.REG HKEY_LOCAL_MACHINE\Software\win98rw\Imported' 'W32RUN REGTEST /T' 'W32RUN APPTEST /T' 'W32RUN COMTEST /T' 'W32RUN REGEDIT /T' 'W32RUN W16TEST /T' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'W32RUN DITEST /T' 'W32RUN DXTEST /T' 'SET W98RW_DDCPU=pentium' 'W32RUN DXTEST /T' 'SET W98RW_DDCPU=' 'W32RUN D3DTEST /T' 'SET W98RW_D3DSPAN=generic' 'W32RUN D3DTEST /T' 'SET W98RW_D3DSPAN=' 'W32RUN D3D8TEST /T' 'W32RUN AVITEST /T' 'DONE'
+mk "$b/test.img" '@ECHO OFF' 'SET BLASTER=A220 I5 D1 H5 P330 T6' 'W98RW /T TESTVXD.VXD' 'V86TEST /T' 'C:\HDTEST /T' 'XMSTEST /T' 'PICTEST /T' 'DPMITEST /T' 'DPMITEST /T /B' 'DPMITEST /T /K' 'VMTEST /T' 'DOSWTEST /T' 'VXDTEST /T' 'SBTEST /T' 'SBTEST /T /V' 'W32RUN W32TEST /T' 'W32RUN CONTEST /T' 'W32RUN CRTTEST /T' 'W32RUN NLSTEST /T' 'W32RUN DRVINST /T /Q TESTDRV.INF ROOT\W98RW0001' 'W32RUN GUITEST /T' 'W32RUN DOSPRMPT /T' 'W32RUN CONTROL /T' 'W32RUN SHELL /T' 'W32RUN REGEDIT /S REGTEST.REG' 'W32RUN REGEDIT /E REGOUT.REG HKEY_LOCAL_MACHINE\Software\win98rw\Imported' 'W32RUN REGTEST /T' 'W32RUN APPTEST /T' 'W32RUN COMTEST /T' 'W32RUN REGEDIT /T' 'W32RUN W16TEST /T' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'W32RUN DITEST /T' 'W32RUN DXTEST /T' 'SET W98RW_DDCPU=pentium' 'W32RUN DXTEST /T' 'SET W98RW_DDCPU=' 'W32RUN D3DTEST /T' 'SET W98RW_D3DSPAN=generic' 'W32RUN D3DTEST /T' 'SET W98RW_D3DSPAN=' 'W32RUN D3D8TEST /T' 'W32RUN C:\D3D9\D3D9TEST /T' 'W32RUN AVITEST /T' 'DONE'
 mcopy -o -i "$b/test.img" "$b/DONE.COM" ::/
 # The hard disk: an MBR with one FAT16 partition from sector 63, CHS fields
 # for the 16 heads x 63 sectors geometry the BIOS reports for it (so
@@ -135,5 +135,12 @@ mcopy -o -i "$b/bench-hd.img@@32256" \
 # the folder the probe starts FM.EXE in: the same two files as on Windows 98
 mmd -i "$b/bench-hd.img@@32256" ::/BENCH
 mcopy -o -i "$b/bench-hd.img@@32256" "$b/FM.EXE" "$root/apps/fm/FM.INI" ::/BENCH/
+
+# Direct3D 9 (D3D9.DLL, D3D9TEST) goes on the test run's IDE disk, as
+# test.img has little room left; it is added after bench-hd.img is copied,
+# so the measured disk does not change. W32RUN C:\D3D9\D3D9TEST finds the
+# DLL in the program's directory.
+mmd -i "$hd@@32256" ::/D3D9
+mcopy -o -i "$hd@@32256" "$b/D3D9.DLL" "$b/D3D9TEST.EXE" ::/D3D9/
 
 mdir -i "$b/interactive.img" ::/

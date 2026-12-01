@@ -45,6 +45,7 @@ how everything is built and tested. Status and plans: [PLAN.md](PLAN.md).
 | 6A000000, 6B000000, 6C000000 | DDRAW.DLL, DSOUND.DLL, D3DIM.DLL (in process memory, a copy for each process) |
 | 6D000000, 6D200000 | DINPUT.DLL, DINPUT8.DLL (in process memory, a copy for each process) |
 | 6F000000 | D3D8.DLL (in process memory, a copy for each process) |
+| 6F800000 | D3D9.DLL (in process memory, a copy for each process) |
 | 70000000, 70200000 | MSVFW32.DLL, AVIFIL32.DLL (in process memory, a copy for each process) |
 | 78000000 | MSVCRT.DLL (in process memory) |
 | B8000000–BFFFFFFF | shared area of the system DLLs, one copy for all processes; shared heap and shared memory blocks from B8000000, the DLLs at the top |
@@ -117,8 +118,9 @@ is no longer shared.
 | `advapi32/` | `ADVAPI32.DLL` | Reg*A through the kernel registry; writes the changed hives two seconds after the last change (ten after the first at most), when a program ends and on RegFlushKey |
 | `winmm/` | `WINMM.DLL` | `core.c` card pump, timers, stubs; `card.c` driver selection, ring buffer, ISA DMA, PCI; `sb.c` Sound Blaster, ESS, DS-XG in SB Pro mode; `wss.c` WSS codecs and OPL3-SA; `ac97.c` AC'97; `wave.c` waveOut with format and rate conversion; `mixer.c`; `midi.c` midiOut on FM and MPU-401; `fm.c` FM synthesis on OPL2/OPL3; `mstream.c` MIDI streams; `mciseq.c` MCI sequencer (.MID); `sound.c` PlaySound and mmio; `sndapi.c` the card for DSOUND (`W98RW_Snd*`) |
 | `d3dim/` | `D3DIM.DLL` | Direct3D 3–7 ([directx/d3d.md](directx/d3d.md)), loaded by DDRAW, 6C000000h: `main.c` link to DDRAW, x87 maths; `d3d.c` IDirect3D 1–7, enumeration; `device.c` devices 1–7, states; `objects.c` materials, lights, viewports, vertex buffers; `texture.c` textures and handles; `exec.c` execute buffers; `geom.c` transformation, lighting, clipping; `pipe.c` DP2 commands; `rast/` software rasterizer (`sw.c` driver and DP2 parsing, `tri.c` triangles, `tex.c` textures, `span.c` pixel loops) |
-| `d3dc/` | (linked into `D3D8.DLL`) | the core of Direct3D 8 and 9 ([directx/d3d8.md](directx/d3d8.md)): `d3dc.h` its interface; `dc.c` device state in D3D9 numbering, state blocks, draw paths, clipping and batching of shader output; `decl.c` formats, vertex declarations and FVF; `vs.c` vertex shader 1.x/2.x parser and x87 interpreter; `be7.c` the back end on DirectDraw 7 and `IDirect3DDevice7` (the only file with the DX7 headers) |
+| `d3dc/` | (linked into `D3D8.DLL` and `D3D9.DLL`) | the core of Direct3D 8 and 9 ([directx/d3d8.md](directx/d3d8.md)): `d3dc.h` its interface; `dc.c` device state in D3D9 numbering, state blocks, draw paths, clipping and batching of shader output; `decl.c` formats, vertex declarations and FVF; `vs.c` vertex shader 1.x/2.x parser and x87 interpreter; `be7.c` the back end on DirectDraw 7 and `IDirect3DDevice7` (the only file with the DX7 headers) |
 | `d3d8/` | `D3D8.DLL` | Direct3D 8 ([directx/d3d8.md](directx/d3d8.md)), 6F000000h: `d3d8.c` `Direct3DCreate8`, IDirect3D8, caps; `dev8.c` IDirect3DDevice8, declarations and shader handles; `res8.c` surfaces, textures, buffers, swap chains, private data |
+| `d3d9/` | `D3D9.DLL` | Direct3D 9 ([directx/d3d8.md](directx/d3d8.md)), 6F800000h: `d3d9.c` `Direct3DCreate9`, IDirect3D9, caps; `dev9.c` IDirect3DDevice9; `res9.c` surfaces, textures (with generated mipmaps), buffers, swap chains; `obj9.c` vertex declarations, vertex shaders, state blocks, queries |
 | `dsound/` | `DSOUND.DLL` | `ds.c` COM objects (device, buffers, 3D, notifications); `mix.c` software mixer; `dsound.def` ordinals |
 | `dinput/` | `DINPUT.DLL`, `DINPUT8.DLL` | DirectInput 3–7 and 8 ([directx/dinput.md](directx/dinput.md)), one source for both (`DI8BUILD`): `main.c` DirectInput objects, creation, COM; `dev.c` devices: data formats, state, buffer, properties, cooperation; `kbm.c` keyboard and mouse on the kernel's input queue; `action.c` DirectInput 8 action maps; `fmt.c` the predefined data formats |
 | `msvfw32/` | `MSVFW32.DLL` | Video for Windows ([directx/video.md](directx/video.md)), 70000000h: `icm.c` the compression manager (ICOpen, ICLocate, codec DLLs from `[drivers32]`); `drawdib.c` DrawDib; `codec.c` the ICM messages of our decompressors and the 8-bit dither palette; `cvid.c` Cinepak, `msvc.c` Microsoft Video 1, `rle.c` Microsoft RLE |
@@ -214,6 +216,7 @@ sound devices and an `adlib` for FM, on the 486 and Pentium III profiles.
 | `DXTEST` | `tests/dxtest.c` | DirectDraw: interfaces, modes, surfaces, Blt with colour keys, stretching and clipping, GetDC, palettes, flip, lost surfaces, Alt+Tab, Mode X, speed; a second run with `W98RW_DDCPU=pentium` |
 | `D3DTEST` | `tests/d3dtest.c` | Direct3D 3–7: interfaces and enumeration, devices on 16- and 32-bit targets, pixel checks (fill, fill rule, Gouraud, Z, textures, colour key, blending, fog, lighting, clipping), execute buffers, speed; a second run with `W98RW_D3DSPAN=generic` |
 | `D3D8TEST` | `tests/d3d8test.c` | Direct3D 8: adapter, caps and formats, a full-screen device, pixel checks (clears, buffers, depth, lights, mipmapped textures), vertex shaders 1.1 (arithmetic, swizzles, relative addressing, clipping), state blocks, `Reset`, reference counts, speed of fixed function against shaders |
+| `C:\D3D9\D3D9TEST` | `tests/d3d9test.c` (on `hd.img`, with `D3D9.DLL`) | Direct3D 9: as D3D8TEST, plus the implicit swap chain, declarations with two streams, samplers, generated mipmaps, surface copies (`ColorFill`, `StretchRect`, `UpdateSurface`, `GetRenderTargetData`, `GetDC`), vertex shaders 2.0 with loops and branches, state block objects, queries |
 | `AVITEST` | `tests/avitest.c` | Video for Windows: AVI files and streams, every frame of the Cinepak, Video 1 and RLE videos in `tests/video/` against FFmpeg's decoding (`frames.h`, made by `scripts/mkvideo.sh`), seeking, output formats, audio reads, the compression manager, DrawDib |
 | `SNDTEST` | `tests/sndtest.c` | WINMM: timers, waveOut, PlaySound, mmio, mixer; the tones are checked by `scripts/wavcheck.py` from QEMU's recording |
 | `DSTEST` | `tests/dstest.c` | DirectSound: buffers, mixing, frequency, streaming, 3D; the tones are checked by `wavcheck.py` |
@@ -260,7 +263,7 @@ DOS environment variables the system reads (`SET NAME=value` before
 | `W98RW_SOUND=sb\|wss\|ac97\|none`, `W98RW_WSS=A530 I5 D1`, `W98RW_AC97=48`, `W98RW_MIDI=mpu`, `W98RW_FM=0\|2` | WINMM | sound driver choice and settings ([TESTING.md](TESTING.md#sound-in-win32-programs-winmm)) |
 | `W98RW_DDCPU=486\|pentium\|mmx`, `W98RW_DDTRACE=1` | DDRAW | blitter choice; call log ([directx/ddraw.md](directx/ddraw.md)) |
 | `W98RW_MODEX=1` | GDI32 | VGA Mode X in place of VBE modes of 320x240, 320x400, 360x240, 360x480 at 8 bpp |
-| `W98RW_D3DSPAN=generic`, `W98RW_D3DCPU=486\|pentium`, `W98RW_D3DHAL=1`, `W98RW_D3DTRACE=1` | D3DIM, D3D8 | rasterizer choice and log ([directx/d3d.md](directx/d3d.md)) |
+| `W98RW_D3DSPAN=generic`, `W98RW_D3DCPU=486\|pentium`, `W98RW_D3DHAL=1`, `W98RW_D3DTRACE=1` | D3DIM, D3D8, D3D9 | rasterizer choice and log ([directx/d3d.md](directx/d3d.md)) |
 
 ## CI
 

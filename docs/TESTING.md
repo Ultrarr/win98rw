@@ -39,7 +39,7 @@ first line names the build. Each artifact contains:
   report a memory hole from 15 to 16 MiB, as some BIOSes have, and the
   log must say `mm: no memory from 00f00000 to 16 MiB`;
 - `hd.img`: the hard disk for the automatic tests (C: with `HDTEST.COM`
-  and `HDTEST.TXT`); QEMU attaches it as a second drive;
+  and `HDTEST.TXT`, and `D3D9\` with `D3D9.DLL` and `D3D9TEST.EXE`); QEMU attaches it as a second drive;
 - `bench.img` and `bench-hd.img`: the floppy and the IDE disk of the
   speed measurements ([BENCH.md](BENCH.md)): DOS from the floppy, then
   `W98RW` and the shell from C:. Also the easiest pair to try programs of
@@ -188,6 +188,8 @@ DXTEST` without `/T`, which shows moving sprites):
 on the software rasterizer with pixel checks; expect `D3DTEST: PASS`.
 `W32RUN D3D8TEST` (`test.img` only, with `D3D8.DLL`) checks Direct3D 8
 and its vertex shaders the same way; expect `D3D8TEST: PASS`.
+`W32RUN C:\D3D9\D3D9TEST` (on the `hd.img` disk, with `D3D9.DLL` next to
+it) checks Direct3D 9; expect `D3D9TEST: PASS`.
 Switches for comparing code paths: `SET W98RW_DDCPU=486` (or `pentium`,
 `mmx`) and `SET W98RW_D3DSPAN=generic`
 ([directx/ddraw.md](directx/ddraw.md), [directx/d3d.md](directx/d3d.md)).

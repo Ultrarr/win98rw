@@ -36,6 +36,8 @@
 #define DC_UNSUPPORTEDTEXTUREFILTER DC_HR(2082)
 #define DC_TOOMANYOPERATIONS DC_HR(2077)
 #define DC_DRIVERINTERNALERROR DC_HR(2087)
+#define DC_NOTFOUND DC_HR(2150)
+#define DC_MOREDATA DC_HR(2151)
 #define DC_OUTOFMEMORY ((HRESULT)0x8007000Eu)
 
 extern int dc_trace;
@@ -128,8 +130,11 @@ void be_surf_release(be_surf *s);
 be_surf *be_surf_level(be_surf *top, int level);    /* a mip level (no reference) */
 HRESULT be_lock(be_surf *s, const RECT *r, int readonly, void **bits, int *pitch);
 void be_unlock(be_surf *s);
-HRESULT be_copy(be_surf *dst, const RECT *dr, be_surf *src, const RECT *sr, int filter);   /* sizes may differ */
+/* sizes may differ; filter: a 2x2 box instead of the nearest pixel (mip levels, StretchRect LINEAR) */
+HRESULT be_copy(be_surf *dst, const RECT *dr, be_surf *src, const RECT *sr, int filter);
 HRESULT be_fill(be_surf *dst, const RECT *r, DWORD argb);
+HRESULT be_getdc(be_surf *s, HDC *dc);
+void be_releasedc(be_surf *s, HDC dc);
 /* a 32-bit ARGB cursor image onto a surface (alpha >= 128 is drawn) */
 void be_draw_cursor(be_surf *s, const DWORD *argb, int w, int h, int x, int y);
 void be_surf_palette(struct be *b, be_surf *s, const PALETTEENTRY *pal);   /* P8 textures */
@@ -193,6 +198,7 @@ struct dc_decl {
     DWORD fvf_mask;             /* the FVF it describes as far as fixed function goes */
     float defconst[16][4];      /* D3D8 D3DVSD_CONST: constants it loads */
     int nconst, const_base;
+    void *obj;                  /* D3D9: its COM object, freed with it */
 };
 int decl_size(DWORD type);
 int decl_from_fvf(struct dc_decl *d, DWORD fvf);
@@ -221,6 +227,7 @@ struct dc_vs {
     int ndef;                   /* constants the shader defines (def), applied before running */
     struct vs_def { WORD reg; BYTE kind; float v[4]; } *defs;  /* kind 0 float, 1 int, 2 bool */
     struct dc_decl *decl;       /* D3D8: the declaration it was created with */
+    void *obj;                  /* D3D9: its COM object, freed with it */
 };
 /* 0 on success; err (if not NULL) gets a short reason */
 int vs_create(struct dc_vs *vs, const DWORD *code, DWORD maxver, const char **err);
@@ -366,6 +373,23 @@ void dc_set_vs(struct dc_dev *d, struct dc_vs *vs);
 HRESULT dc_set_vsc(struct dc_dev *d, int kind, DWORD reg, const void *v, DWORD count);   /* kind 0 f, 1 i, 2 b */
 HRESULT dc_get_vsc(struct dc_dev *d, int kind, DWORD reg, void *v, DWORD count);
 void dc_release_all(struct dc_dev *d);              /* drop the references state holds */
+/* drop a reference to a declaration or a shader (freed, with its COM object, at 0) */
+void dc_decl_unref(struct dc_decl *x);
+void dc_set_scissor(struct dc_dev *d, const DWORD *rect);   /* left, top, right, bottom (kept, not applied) */
+void dc_set_palette(struct dc_dev *d, DWORD n);
+void dc_vs_unref(struct dc_vs *v);
+
+/* private data of a resource (SetPrivateData), the same in D3D8 and D3D9 */
+struct priv {
+    GUID g;
+    DWORD size, flags;
+    struct priv *next;
+    BYTE data[];
+};
+HRESULT priv_set(struct priv **l, REFGUID g, const void *data, DWORD size, DWORD flags);
+HRESULT priv_get(struct priv **l, REFGUID g, void *data, DWORD *size);
+HRESULT priv_free(struct priv **l, REFGUID g);
+void priv_clear(struct priv **l);
 
 /* state blocks */
 struct dc_block *dc_block_new(struct dc_dev *d, int type);     /* D3DSBT_*: 1 all, 2 pixel, 3 vertex; 0 empty */

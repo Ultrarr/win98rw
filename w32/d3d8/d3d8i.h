@@ -10,18 +10,6 @@
 
 struct dev8;
 
-/* private data of a resource (SetPrivateData) */
-struct priv {
-    GUID g;
-    DWORD size, flags;
-    struct priv *next;
-    BYTE data[];
-};
-HRESULT priv_set(struct priv **l, REFGUID g, const void *data, DWORD size, DWORD flags);
-HRESULT priv_get(struct priv **l, REFGUID g, void *data, DWORD *size);
-HRESULT priv_free(struct priv **l, REFGUID g);
-void priv_clear(struct priv **l);
-
 /* every resource object starts like this; the core finds its dc_res */
 struct obj8 {
     const void *vtbl;
@@ -118,5 +106,4 @@ HRESULT swap8_create(struct dev8 *d, D3DPRESENT_PARAMETERS *pp, IDirect3DSwapCha
 int depth_ok(DWORD fmt);
 static inline struct surf8 *surf8_from(IDirect3DSurface8 *i) { return (struct surf8 *)i; }
 
-#define D3DERR_NOTFOUND_ MAKE_D3DHRESULT(2150)
 #endif
