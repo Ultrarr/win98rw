@@ -441,6 +441,16 @@ int mm_selftest(void)
     return ok;
 }
 
+/* 1 if ring 3 may read (write: and write) the page at lin; a demand-zero
+ * page gets its frame first */
+int mm_user_access(uptr lin, int write)
+{
+    u32 *pte = pte_of(lin), need = write ? 7 : 5;
+    if (pte && !(*pte & 1))
+        mm_demand_fault(lin);
+    return pte && (pd[lin >> 22] & need) == need && (*pte & need) == need;
+}
+
 /* Physical address behind a linear one in the current address space, or
  * 0xFFFFFFFF if it is not mapped. */
 u32 mm_lin2phys(uptr lin)

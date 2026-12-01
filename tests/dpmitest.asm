@@ -14,6 +14,20 @@
 start:
         cld
         call    parse_args
+        mov     si, 81h                 ; /B: end with a broken stack (see .bad)
+        movzx   cx, byte [80h]
+.sw:    jcxz    .sw_done
+        lodsb
+        dec     cx
+        cmp     al, '/'
+        jne     .sw
+        jcxz    .sw_done
+        mov     al, [si]
+        or      al, 20h
+        cmp     al, 'b'
+        jne     .sw
+        mov     byte [badstack], 1
+.sw_done:
         mov     si, msg_banner
         call    print
         mov     [rmseg], cs
@@ -162,7 +176,9 @@ pm32:
         mov     esi, msg_f7
         jmp     fail32
 
-.t8:    mov     ah, 30h                 ; 8: INT 21h reflected from 32-bit PM
+.t8:    cmp     byte [badstack], 0
+        jne     .bad
+        mov     ah, 30h                 ; 8: INT 21h reflected from 32-bit PM
         int     21h
         cmp     al, 3
         jae     .t9
@@ -229,6 +245,30 @@ pm32:
         mov     esi, msg_f11
         jmp     fail32
 
+; DPMITEST /B: a client whose stack pointer is garbage when an interrupt
+; arrives for its protected-mode handler, and that hands the host a
+; pointer into the kernel. The host must end the client (a fault report
+; in the log) and DOS must go on; getting past either is a failure.
+.bad:   mov     esi, msg_bad
+        call    print32
+        mov     ax, 0204h
+        mov     bl, 08h
+        int     31h
+        mov     [old8], edx
+        mov     [old8+4], cx
+        mov     ax, 0205h
+        mov     bl, 08h
+        mov     cx, [code32]
+        mov     edx, timer32
+        int     31h
+        mov     esp, 0B0000100h         ; nothing is mapped there
+        sti
+        mov     ecx, 40000000h
+.spin:  loop    .spin
+        mov     al, 12
+        out     0F4h, al
+        jmp     $
+
 timer32:
         push    ds
         mov     ds, [cs:pm_ds]
@@ -265,6 +305,8 @@ fail32: call    print32
 %include "common.inc"
 
 msg_banner db 'DPMITEST', 13, 10, 0
+msg_bad    db 'DPMITEST: breaking the stack, the host must end this program', 13, 10, 0
+badstack   db 0
 msg_pm     db 'Protected mode: entered, INT 21h reflection works', 13, 10, 0
 msg_dollar db 'Real-mode call through INT 31h/0300h works', 13, 10, '$'
 msg_32     db '32-bit code segment running', 13, 10, 0

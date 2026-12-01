@@ -125,6 +125,18 @@ void dump_regs(const struct regs *r)
 
 volatile u32 irq_events;
 
+/* Kernel code that serves the protected-mode client (INT 31h, the vendor
+ * API, an interrupt pushed on its stack) reads and writes the client's
+ * memory through the pointers and the stack the client has. When such an
+ * access faults, the client is at fault, not the kernel: the work for it
+ * is dropped where it was and the client gets the page fault
+ * (dpmi_kernel_fault). client_armed: the client's frame while that work
+ * goes on. */
+static struct jbuf client_jb;
+static struct regs *client_armed;
+static u32 client_cr2, client_err, client_keip;
+extern char _kernel_end[];
+
 static void dispatch(struct regs *r)
 {
     int from_v86 = (r->eflags & EFL_VM) != 0;
@@ -188,6 +200,13 @@ static void dispatch(struct regs *r)
             return;
         }
     }
+    if (!from_v86 && !from_client && r->vec == 14 && client_armed && client_armed == vm_frame &&
+        !vmm_nesting() && r->eip >= KBASE && r->eip < (u32)_kernel_end) {
+        client_cr2 = read_cr2();
+        client_err = r->err;
+        client_keip = r->eip;
+        k_longjmp(&client_jb, 1);
+    }
     dump_regs(r);
     panic("%s %s (vector %u)", from_v86 ? "V86" : "kernel",
           r->vec < 20 ? exc_name[r->vec] : "interrupt", r->vec);
@@ -205,7 +224,18 @@ int isr_dispatch(struct regs *r)
         vm_frame = r;
         vmm_client_enter(r);
     }
-    dispatch(r);
+    if (to_vm && !(r->eflags & EFL_VM)) {
+        if (!k_setjmp(&client_jb)) {
+            client_armed = r;
+            dispatch(r);
+            client_armed = NULL;
+        } else {
+            client_armed = NULL;
+            dpmi_kernel_fault(r, client_cr2, client_err, client_keip);
+        }
+    } else {
+        dispatch(r);
+    }
     if (!((r->eflags & EFL_VM) || (r->cs & 3) == 3))
         return 0;                   /* back to ring 0 (VxD code) */
     vm_deliver_pending(r);

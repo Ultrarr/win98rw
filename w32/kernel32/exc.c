@@ -43,6 +43,10 @@ struct xreg {                           /* a frame on the FS:[0] chain */
 #define EXC_EXIT_UNWIND 4
 #define EXC_STACK_INVALID 8
 #define MAX_NESTED 4
+#define EXC_NO_STACK 0x100              /* in the block's vec: see exc_entry */
+#ifndef EXCEPTION_STACK_OVERFLOW
+#define EXCEPTION_STACK_OVERFLOW 0xC00000FD
+#endif
 
 /* handler(rec, frame, ctx, dc), cdecl; whatever registers it uses come back */
 DWORD exc_call(void *fn, void *rec, void *frame, void *ctx, void *dc);
@@ -223,6 +227,14 @@ static void __attribute__((noreturn, used, cdecl)) exc_entry(struct exc_block *b
     ctx.SegEs = b->es; ctx.SegFs = b->fs; ctx.SegGs = b->gs;
     __asm__ volatile("fnsave %0\n\tfrstor %0" : "=m"(ctx.FloatSave));
     rec.ExceptionAddress = (PVOID)b->eip;
+    if (b->vec & EXC_NO_STACK) {
+        /* the thread's stack could not take the exception (it ran out,
+         * or ESP is garbage): we are on the spare stack, the handlers
+         * cannot be reached, and the process ends without a box */
+        note("%s: exception at %x with no stack left (ESP %x), the program ends\n",
+             cur->exe ? cur->exe->name : "program", b->eip, b->esp);
+        proc_exit(EXCEPTION_STACK_OVERFLOW);
+    }
     switch (b->vec) {
     case 0: rec.ExceptionCode = EXCEPTION_INT_DIVIDE_BY_ZERO; break;
     case 4: rec.ExceptionCode = EXCEPTION_INT_OVERFLOW; break;
@@ -250,10 +262,14 @@ static void __attribute__((noreturn, used, cdecl)) exc_entry(struct exc_block *b
     resume(&ctx);
 }
 
+/* where the host delivers an exception of a thread whose own stack is
+ * unusable; in our image, so in memory that is always there */
+static u8 spare_stack[0x4000] __attribute__((aligned(16)));
+
 void exc_init(void)
 {
-    u32 ebx = (u32)exc_entry;
-    k32_vcall(0x316, &ebx, NULL, NULL, NULL, NULL);
+    u32 ebx = (u32)exc_entry, ecx = (u32)spare_stack + sizeof spare_stack;
+    k32_vcall(0x316, &ebx, &ecx, NULL, NULL, NULL);
 }
 
 /* ------------------------------------------------------ RaiseException */

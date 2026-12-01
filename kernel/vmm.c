@@ -919,9 +919,6 @@ void vmm_vm_destroyed(struct vm *v)
  * the kernel stack below the VxD's frames becomes the stack for traps from
  * that code (TSS esp0 moves down), and a return stub (an ARPL callback)
  * jumps back to the VxD. VMs are not switched meanwhile. */
-struct jbuf { u32 ebx, esi, edi, ebp, esp, eip; };
-int k_setjmp(struct jbuf *j);
-NORETURN void k_longjmp(struct jbuf *j, int v);
 NORETURN void isr_resume(struct regs *r);
 
 #define MAX_NEST 8
