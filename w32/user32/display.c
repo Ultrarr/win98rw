@@ -1,0 +1,226 @@
+/* USER32.DLL for win98rw: display settings. EnumDisplaySettings lists the
+ * desktop modes of GDI32's display driver part (the card's VESA modes from
+ * 640x480 up, one 16 bpp mode per size), the current one and the one in the
+ * registry; ChangeDisplaySettings sets a mode at once (GDI32's
+ * W98RW_GdiSetMode), tells every top-level window with WM_DISPLAYCHANGE
+ * and repaints the desktop, and with CDS_UPDATEREGISTRY keeps it in
+ * HKLM\Config\0001\Display\Settings (Resolution "640,480", BitsPerPixel
+ * "16"), where Windows 98 keeps it and GDI32 reads it at start.
+ * Written from the Win32 SDK documentation of these functions.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "user.h"
+#include "../lib/w98disp.h"
+
+#define MAX_DMODES 64
+static struct { WORD w, h, bpp; } dmodes[MAX_DMODES];
+static int ndmodes = -1;
+
+static void list_modes(void)
+{
+    if (ndmodes >= 0)
+        return;
+    ndmodes = 0;
+    W98RW_DISPMODES get = (W98RW_DISPMODES)(void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_DispModes");
+    static struct w98rw_mode m[96];
+    int n = get ? get(m, 96) : 0;
+    if (n > 96)
+        n = 96;
+    for (int i = 0; i < n; i++) {
+        if (m[i].w < 640 || m[i].h < 480 || (m[i].flags & W98RW_MODE_13H))
+            continue;
+        int dup = 0;
+        for (int k = 0; k < ndmodes; k++)
+            if (dmodes[k].w == m[i].w && dmodes[k].h == m[i].h && dmodes[k].bpp == m[i].bpp)
+                dup = 1;            /* 5-5-5 and 5-6-5: one 16 bpp mode */
+        if (!dup && ndmodes < MAX_DMODES) {
+            dmodes[ndmodes].w = m[i].w; dmodes[ndmodes].h = m[i].h; dmodes[ndmodes].bpp = m[i].bpp;
+            ndmodes++;
+        }
+    }
+}
+
+static HKEY settings_key(int create)
+{
+    HMODULE a = LoadLibraryA("ADVAPI32.DLL");
+    LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY) = a ? (void *)GetProcAddress(a, "RegOpenKeyExA") : NULL;
+    LONG (WINAPI *mk)(HKEY, LPCSTR, PHKEY) = a ? (void *)GetProcAddress(a, "RegCreateKeyA") : NULL;
+    HKEY k = NULL;
+    const char *path = "Config\\0001\\Display\\Settings";
+    if (create ? !mk || mk(HKEY_LOCAL_MACHINE, path, &k) : !open || open(HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &k))
+        return NULL;
+    return k;
+}
+
+static void reg_close(HKEY k)
+{
+    LONG (WINAPI *close)(HKEY) = (void *)GetProcAddress(GetModuleHandleA("ADVAPI32.DLL"), "RegCloseKey");
+    if (close)
+        close(k);
+}
+
+static int reg_get(HKEY k, const char *name, char *out, DWORD n)
+{
+    LONG (WINAPI *query)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD) =
+        (void *)GetProcAddress(GetModuleHandleA("ADVAPI32.DLL"), "RegQueryValueExA");
+    DWORD type = 0, cb = n - 1;
+    if (!query || query(k, name, NULL, &type, (BYTE *)out, &cb) || type != REG_SZ)
+        return 0;
+    out[cb < n ? cb : n - 1] = 0;
+    return 1;
+}
+
+static int reg_put(HKEY k, const char *name, const char *v)
+{
+    LONG (WINAPI *set)(HKEY, LPCSTR, DWORD, DWORD, const BYTE *, DWORD) =
+        (void *)GetProcAddress(GetModuleHandleA("ADVAPI32.DLL"), "RegSetValueExA");
+    return set && !set(k, name, 0, REG_SZ, (const BYTE *)v, (DWORD)strlen(v) + 1);
+}
+
+static int num(const char **p)
+{
+    int v = 0;
+    while (**p == ' ') (*p)++;
+    while (**p >= '0' && **p <= '9') v = v * 10 + *(*p)++ - '0';
+    return v;
+}
+
+/* the mode the registry names; 640x480x8 where it says nothing */
+static void registry_mode(int *w, int *h, int *bpp)
+{
+    *w = 640; *h = 480; *bpp = 8;
+    HKEY k = settings_key(0);
+    if (!k)
+        return;
+    char b[32];
+    if (reg_get(k, "Resolution", b, sizeof b)) {
+        const char *p = b;
+        int a = num(&p), c = 0;
+        if (*p == ',') { p++; c = num(&p); }
+        if (a >= 320 && c >= 200) { *w = a; *h = c; }
+    }
+    if (reg_get(k, "BitsPerPixel", b, sizeof b)) {
+        const char *p = b;
+        int v = num(&p);
+        if (v == 8 || v == 16 || v == 24 || v == 32) *bpp = v;
+    }
+    reg_close(k);
+}
+
+static int screen_bpp(void)
+{
+    HDC dc = GetDC(NULL);
+    int b = GetDeviceCaps(dc, BITSPIXEL) * GetDeviceCaps(dc, PLANES);
+    ReleaseDC(NULL, dc);
+    return b;
+}
+
+static void fill_dm(DEVMODEA *dm, int w, int h, int bpp)
+{
+    WORD size = dm->dmSize >= sizeof(DEVMODEA) - 8 ? dm->dmSize : sizeof(DEVMODEA) - 8;
+    WORD extra = dm->dmDriverExtra;
+    memset(dm, 0, size);
+    dm->dmSize = size;
+    dm->dmDriverExtra = extra;
+    dm->dmSpecVersion = DM_SPECVERSION;
+    strncpy_((char *)dm->dmDeviceName, "DISPLAY", sizeof dm->dmDeviceName);
+    dm->dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFLAGS | DM_DISPLAYFREQUENCY;
+    dm->dmBitsPerPel = (DWORD)bpp;
+    dm->dmPelsWidth = (DWORD)w;
+    dm->dmPelsHeight = (DWORD)h;
+    dm->dmDisplayFrequency = 60;
+}
+
+/* modes 0, 1, ... of the card; ENUM_CURRENT_SETTINGS the screen now,
+ * ENUM_REGISTRY_SETTINGS what the registry says */
+EXPORT BOOL WINAPI EnumDisplaySettingsA(LPCSTR dev, DWORD mode, DEVMODEA *dm)
+{
+    if (!dm)
+        return FALSE;
+    wnd_init();
+    if (mode == ENUM_CURRENT_SETTINGS) {
+        fill_dm(dm, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), screen_bpp());
+        return TRUE;
+    }
+    if (mode == ENUM_REGISTRY_SETTINGS) {
+        int w, h, bpp;
+        registry_mode(&w, &h, &bpp);
+        fill_dm(dm, w, h, bpp);
+        return TRUE;
+    }
+    list_modes();
+    if (!ndmodes && mode == 0) {        /* no VESA list (13h, a native driver): the screen's mode */
+        fill_dm(dm, scr_w, scr_h, screen_bpp());
+        return TRUE;
+    }
+    if (mode >= (DWORD)ndmodes)
+        return FALSE;
+    fill_dm(dm, dmodes[mode].w, dmodes[mode].h, dmodes[mode].bpp);
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI EnumDisplaySettingsExA(LPCSTR dev, DWORD mode, DEVMODEA *dm, DWORD flags)
+{
+    return EnumDisplaySettingsA(dev, mode, dm);
+}
+
+/* the one display adapter */
+EXPORT BOOL WINAPI EnumDisplayDevicesA(LPCSTR unused, DWORD i, PDISPLAY_DEVICEA d, DWORD flags)
+{
+    if (i || !d || d->cb < sizeof *d - 2 * 128)
+        return FALSE;
+    DWORD cb = d->cb;
+    memset(d, 0, cb);
+    d->cb = cb;
+    strncpy_(d->DeviceName, "\\\\.\\DISPLAY1", sizeof d->DeviceName);
+    strncpy_(d->DeviceString, "VESA display", sizeof d->DeviceString);
+    d->StateFlags = DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE;
+    return TRUE;
+}
+
+EXPORT LONG WINAPI ChangeDisplaySettingsA(DEVMODEA *dm, DWORD flags)
+{
+    wnd_init();
+    int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN), bpp = screen_bpp();
+    if (!dm || !dm->dmSize) {
+        registry_mode(&w, &h, &bpp);    /* back to the registry's mode */
+        flags &= ~CDS_UPDATEREGISTRY;
+    } else {
+        if (dm->dmFields & DM_PELSWIDTH) w = (int)dm->dmPelsWidth;
+        if (dm->dmFields & DM_PELSHEIGHT) h = (int)dm->dmPelsHeight;
+        if ((dm->dmFields & DM_BITSPERPEL) && dm->dmBitsPerPel) bpp = (int)dm->dmBitsPerPel;
+    }
+    if ((flags & CDS_UPDATEREGISTRY) && (flags & CDS_FULLSCREEN))
+        return DISP_CHANGE_BADFLAGS;
+    LONG (WINAPI *set)(int, int, int, BOOL) =
+        (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiSetMode");
+    if (!set)
+        return DISP_CHANGE_FAILED;
+    if (!scr_bpp)
+        scr_bpp = screen_bpp();         /* the depth before the change */
+    LONG r = set(w, h, bpp, (flags & CDS_TEST) != 0);
+    if (r != DISP_CHANGE_SUCCESSFUL || (flags & CDS_TEST))
+        return r;
+    if (flags & CDS_UPDATEREGISTRY) {
+        HKEY k = settings_key(1);
+        char b[32];
+        int ok = k != NULL;
+        if (k) {
+            wsprintfA(b, "%d,%d", w, h);
+            ok = reg_put(k, "Resolution", b);
+            wsprintfA(b, "%d", bpp);
+            ok = reg_put(k, "BitsPerPixel", b) && ok;
+            reg_close(k);
+        }
+        if (!ok)
+            r = DISP_CHANGE_NOTUPDATED;
+    }
+    W98RW_UserDisplayChange(w, h, bpp);
+    mouse_restore();
+    RedrawWindow(GetDesktopWindow(), NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    return r;
+}
+
+EXPORT LONG WINAPI ChangeDisplaySettingsExA(LPCSTR dev, DEVMODEA *dm, HWND hwnd, DWORD flags, LPVOID lp)
+{
+    return ChangeDisplaySettingsA(dm, flags);
+}

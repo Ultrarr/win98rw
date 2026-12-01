@@ -308,7 +308,8 @@ reference: [directx/README.md](directx/README.md). In short:
 
 - [ ] DX-0 prerequisites in Win32 and the kernel (threads,
   synchronisation, timers, SEH, OLE32, WINMM, 16/32-bit modes in GDI):
-  partly in progress
+  partly in progress; the GDI desktop runs in 8, 16, 24 and 32 bpp with
+  `ChangeDisplaySettings` and `WM_DISPLAYCHANGE`
 - [ ] DX-1 identity and stubs (the DirectX Version key, dsetup, dplay)
 - [ ] DX-2 DirectDraw: the HEL is done (`DDRAW.DLL`, DirectDraw 1–7,
   `DXTEST`, #46, [directx/ddraw.md](directx/ddraw.md)); next: the
