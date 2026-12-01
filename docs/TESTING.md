@@ -48,7 +48,8 @@ first line names the build. Each artifact contains:
   (`W98RW_ACCEL=compat`) and DirectDraw on the HEL (`W98RW_DDHAL=0`)
   ([directx/hal.md](directx/hal.md));
 - `hd.img`: the hard disk for the automatic tests (C: with `HDTEST.COM`
-  and `HDTEST.TXT`, and `D3D9\` with `D3D9.DLL` and `D3D9TEST.EXE`); QEMU attaches it as a second drive;
+  and `HDTEST.TXT`, `C:\D3D9` with `D3D9.DLL` and `D3D9TEST.EXE`, and `C:\RM` with `D3DRM.DLL`, `D3DXOF.DLL` and
+  `RMTEST.EXE`, too big for `test.img`); QEMU attaches it as a second drive;
 - `bench.img` and `bench-hd.img`: the floppy and the IDE disk of the
   speed measurements ([BENCH.md](BENCH.md)): DOS from the floppy, then
   `W98RW` and the shell from C:. Also the easiest pair to try programs of
@@ -297,6 +298,10 @@ on the software rasterizer with pixel checks; expect `D3DTEST: PASS`.
 and its vertex shaders the same way; expect `D3D8TEST: PASS`.
 `W32RUN C:\D3D9\D3D9TEST` (on the `hd.img` disk, with `D3D9.DLL` next to
 it) checks Direct3D 9; expect `D3D9TEST: PASS`.
+`W32RUN C:\RM\RMTEST` (`test.img` with `hd.img`) checks Direct3D Retained
+Mode on top of it ([directx/d3drm.md](directx/d3drm.md)); expect
+`RMTEST: PASS`. Without `/T` it also shows a turning cube in a window
+for a few seconds.
 Switches for comparing code paths: `SET W98RW_DDCPU=486` (or `pentium`,
 `mmx`) and `SET W98RW_D3DSPAN=generic`
 ([directx/ddraw.md](directx/ddraw.md), [directx/d3d.md](directx/d3d.md)).

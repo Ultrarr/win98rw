@@ -416,6 +416,10 @@ D3DX9 redistributables and DX8 games on the laptops.
   the laptops.
 - **Direct3D retained mode** (`D3DRM.DLL`) on our immediate mode, and
   `D3DXOF.DLL`.
+  Status (2026-12-01): first part done, see [d3drm.md](d3drm.md): Wine's
+  `d3drm` and `d3dxof` with our frame movement, drawing through D3DIM,
+  `Tick`, devices on surfaces and windows; RMTEST in CI. Animations and
+  animation sets, picking, shadows, user visuals and saving are not done.
 - Driven by Egor's game list: implement only what a game on it needs.
 
 Status (video, 2026-12-01): Video for Windows first, see
