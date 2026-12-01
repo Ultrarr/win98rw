@@ -126,6 +126,12 @@ static DWORD PASCAL sw_ContextCreate(LPD3DHAL_CONTEXTCREATEDATA d)
     c->rs[D3DRENDERSTATE_ZWRITEENABLE] = TRUE;
     c->rs[D3DRENDERSTATE_TEXTUREPERSPECTIVE] = TRUE;
     c->rs[D3DRENDERSTATE_LASTPIXEL] = TRUE;
+    c->rs[D3DRENDERSTATE_STENCILFUNC] = D3DCMP_ALWAYS;
+    c->rs[D3DRENDERSTATE_STENCILMASK] = c->rs[D3DRENDERSTATE_STENCILWRITEMASK] = 0xFFFFFFFF;
+    c->rs[D3DRENDERSTATE_STENCILFAIL] = c->rs[D3DRENDERSTATE_STENCILZFAIL] = c->rs[D3DRENDERSTATE_STENCILPASS] =
+        D3DSTENCILOP_KEEP;
+    c->wnear = 0;
+    c->wfar = 1;
     c->dirty = 1;
     c->next = contexts;
     contexts = c;
@@ -205,7 +211,7 @@ static int set_target(struct target *t, LPDDRAWI_DDRAWSURFACE_LCL l)
 
 /* a depth buffer's layout; 0 if it is not one we can use */
 static int depth_layout(LPDDRAWI_DDRAWSURFACE_LCL z, BYTE **bitsp, LONG *pitch, int *bytes, DWORD *mask, int *nbits,
-                        int *lo)
+                        int *lo, DWORD *smask)
 {
     if (!z || !z->lpGbl->fpVidMem)
         return 0;
@@ -216,6 +222,7 @@ static int depth_layout(LPDDRAWI_DDRAWSURFACE_LCL z, BYTE **bitsp, LONG *pitch, 
     DWORD m = f->dwZBitMask;
     if (!m)
         m = b == 2 ? 0xFFFF : 0xFFFFFFFF;
+    *smask = (f->dwFlags & DDPF_STENCILBUFFER) ? f->dwStencilBitMask & ~m : 0;
     *bitsp = (BYTE *)z->lpGbl->fpVidMem;
     *pitch = z->lpGbl->lPitch;
     *bytes = b;
@@ -241,13 +248,28 @@ static int validate(struct swctx *c)
     c->zdepth = c->zlo = 0;
     c->zmask = 0;
     int zw = 0, zh = 0;
-    if (rs[D3DRENDERSTATE_ZENABLE] && c->zb && !dd_lost(c->zb) &&
-        depth_layout(c->zb, &c->zbits, &c->zpitch, &c->zbytes, &c->zmask, &c->zdepth, &c->zlo)) {
+    DWORD smask = 0;
+    c->stencil = 0;
+    c->smask = 0;
+    c->slo = 0;
+    if ((rs[D3DRENDERSTATE_ZENABLE] || rs[D3DRENDERSTATE_STENCILENABLE]) && c->zb && !dd_lost(c->zb) &&
+        depth_layout(c->zb, &c->zbits, &c->zpitch, &c->zbytes, &c->zmask, &c->zdepth, &c->zlo, &smask)) {
         zw = c->zb->lpGbl->wWidth;
         zh = c->zb->lpGbl->wHeight;
+        if (rs[D3DRENDERSTATE_STENCILENABLE] && smask) {
+            c->stencil = 1;
+            c->smask = smask;
+            c->slo = trailing(smask);
+        }
+        if (!rs[D3DRENDERSTATE_ZENABLE] && !c->stencil) {
+            c->zbits = NULL;
+            c->zbytes = 0;
+        }
     }
-    c->ztest = 1;
-    c->zwrite = rs[D3DRENDERSTATE_ZWRITEENABLE] != 0;
+    c->ztest = rs[D3DRENDERSTATE_ZENABLE] != 0;
+    c->zwrite = c->ztest && rs[D3DRENDERSTATE_ZWRITEENABLE] != 0;
+    c->wbuf = rs[D3DRENDERSTATE_ZENABLE] == D3DZB_USEW && c->zbytes;
+    c->wscale = c->wfar > c->wnear ? 1.0f / (c->wfar - c->wnear) : 1.0f;
 
     /* where pixels may go: the viewport, the target, the depth buffer */
     RECT tr = { 0, 0, c->t.w, c->t.h };
@@ -272,8 +294,16 @@ static int validate(struct swctx *c)
         c->nstages++;
     c->ntex = 0;
     for (int st = 0; st < 2; st++) {
+        const DWORD *t = c->tss[st];
         c->tex[st] = NULL;
-        c->texset[st] = (int)(c->tss[st][D3DTSS_TEXCOORDINDEX] & 0xFFFF);
+        c->texset[st] = (int)(t[D3DTSS_TEXCOORDINDEX] & 0xFFFF);
+        c->wrap[st] = c->texset[st] < 8 ? rs[D3DRENDERSTATE_WRAP0 + c->texset[st]] : 0;
+        c->maglin[st] = t[D3DTSS_MAGFILTER] != D3DTFG_POINT;
+        c->minlin[st] = t[D3DTSS_MINFILTER] != D3DTFN_POINT;
+        c->mip[st] = t[D3DTSS_MIPFILTER] == D3DTFP_POINT ? 1 : t[D3DTSS_MIPFILTER] == D3DTFP_LINEAR ? 2 : 0;
+        c->base[st] = (int)(t[D3DTSS_MAXMIPLEVEL] < MAXLEV ? t[D3DTSS_MAXMIPLEVEL] : MAXLEV - 1);
+        union { DWORD u; float f; } bias = { t[D3DTSS_MIPMAPLODBIAS] };
+        c->lodbias[st] = clampf(bias.f, -16, 16);
         if (st < c->nstages && c->tss[st][D3DTSS_TEXTUREMAP]) {
             struct swsurf *s = sw_surf(c->tss[st][D3DTSS_TEXTUREMAP]);
             if (s && s->lcl && !dd_lost(s->lcl))
@@ -319,6 +349,10 @@ static void fill_rect(BYTE *bits, LONG pitch, int bpp, const RECT *r, DWORD v, D
         switch (bpp) {
         case 2: {
             WORD *q = (WORD *)p, w = (WORD)v;
+            if (keep) {
+                while (n--) { *q = (WORD)((*q & keep) | w); q++; }
+                break;
+            }
             if ((DWORD)n >= 2 && !((ULONG_PTR)q & 2)) {
                 DWORD dd = (DWORD)w * 0x10001u, *q4 = (DWORD *)q;
                 int k = n / 2;
@@ -373,12 +407,12 @@ static void clear(struct swctx *c, const D3DHAL_DP2CLEAR *cl, int n)
     LONG zp;
     int zbytes, zn, zlo;
     DWORD zm;
+    DWORD sm;
     if ((cl->dwFlags & (D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL)) && c->zb && !dd_lost(c->zb) &&
-        depth_layout(c->zb, &zb, &zp, &zbytes, &zm, &zn, &zlo)) {
+        depth_layout(c->zb, &zb, &zp, &zbytes, &zm, &zn, &zlo, &sm)) {
         float z = cl->dvFillDepth;
         DWORD z30 = (DWORD)f2i(clampf(z, 0, 1) * 1073741760.0f);    /* just under 2^30 (as a float) */
         DWORD zv = zn <= 30 ? (z30 >> (30 - zn)) << zlo : (z30 << (zn - 30)) & zm;
-        DWORD sm = zbytes == 4 ? c->zb->lpGbl->ddpfSurface.dwStencilBitMask : 0;
         DWORD v = 0, keep = 0;
         if (cl->dwFlags & D3DCLEAR_ZBUFFER)
             v |= zv;
@@ -388,10 +422,7 @@ static void clear(struct swctx *c, const D3DHAL_DP2CLEAR *cl, int n)
             v |= (cl->dwFillStencil << trailing(sm)) & sm;
         else
             keep |= sm;
-        if (zbytes == 4)
-            keep |= ~(zm | sm);
-        if (zbytes == 2 && !(cl->dwFlags & D3DCLEAR_ZBUFFER))
-            return;
+        keep |= ~(zm | sm) & (zbytes == 2 ? 0xFFFF : 0xFFFFFFFF);
         for (int i = 0; i < n; i++) {
             RECT r;
             if (rect_cut(&r, &cl->Rects[i], c->zb->lpGbl->wWidth, c->zb->lpGbl->wHeight))
@@ -577,6 +608,14 @@ static DWORD PASCAL sw_DrawPrimitives2(LPD3DHAL_DRAWPRIMITIVES2DATA d)
         }
         case D3DDP2OP_WINFO:
             len = n * sizeof(D3DHAL_DP2WINFO);
+            if (q + len > end)
+                goto bad;
+            if (n) {
+                const D3DHAL_DP2WINFO *w = (const D3DHAL_DP2WINFO *)q + (n - 1);
+                c->wnear = w->dwWNear;
+                c->wfar = w->dwWFar;
+            }
+            c->dirty = 1;
             break;
         case D3DDP2OP_ZRANGE:
             len = n * sizeof(D3DHAL_DP2ZRANGE);     /* z arrives in 0..1 already */
@@ -765,7 +804,8 @@ bad:
         .dwSize = sizeof(D3DPRIMCAPS),                                                                             \
         .dwMiscCaps = D3DPMISCCAPS_MASKZ | D3DPMISCCAPS_CULLNONE | D3DPMISCCAPS_CULLCW | D3DPMISCCAPS_CULLCCW,      \
         .dwRasterCaps = D3DPRASTERCAPS_ZTEST | D3DPRASTERCAPS_SUBPIXEL | D3DPRASTERCAPS_FOGVERTEX |                 \
-                        D3DPRASTERCAPS_FOGTABLE | D3DPRASTERCAPS_ZFOG | D3DPRASTERCAPS_WFOG,                        \
+                        D3DPRASTERCAPS_FOGTABLE | D3DPRASTERCAPS_ZFOG | D3DPRASTERCAPS_WFOG |                       \
+                        D3DPRASTERCAPS_WBUFFER | D3DPRASTERCAPS_MIPMAPLODBIAS,                                     \
         .dwZCmpCaps = D3DPCMPCAPS_NEVER | D3DPCMPCAPS_LESS | D3DPCMPCAPS_EQUAL | D3DPCMPCAPS_LESSEQUAL |            \
                       D3DPCMPCAPS_GREATER | D3DPCMPCAPS_NOTEQUAL | D3DPCMPCAPS_GREATEREQUAL | D3DPCMPCAPS_ALWAYS,  \
         .dwSrcBlendCaps = D3DPBLENDCAPS_ZERO | D3DPBLENDCAPS_ONE | D3DPBLENDCAPS_SRCCOLOR |                        \
@@ -786,7 +826,10 @@ bad:
         .dwTextureCaps = D3DPTEXTURECAPS_PERSPECTIVE | D3DPTEXTURECAPS_ALPHA | D3DPTEXTURECAPS_TRANSPARENCY |      \
                          D3DPTEXTURECAPS_BORDER,                                                                   \
         .dwTextureFilterCaps = D3DPTFILTERCAPS_NEAREST | D3DPTFILTERCAPS_LINEAR | D3DPTFILTERCAPS_MINFPOINT |      \
-                               D3DPTFILTERCAPS_MINFLINEAR | D3DPTFILTERCAPS_MAGFPOINT | D3DPTFILTERCAPS_MAGFLINEAR, \
+                               D3DPTFILTERCAPS_MINFLINEAR | D3DPTFILTERCAPS_MAGFPOINT | D3DPTFILTERCAPS_MAGFLINEAR | \
+                               D3DPTFILTERCAPS_MIPNEAREST | D3DPTFILTERCAPS_MIPLINEAR |                            \
+                               D3DPTFILTERCAPS_LINEARMIPNEAREST | D3DPTFILTERCAPS_LINEARMIPLINEAR |                \
+                               D3DPTFILTERCAPS_MIPFPOINT | D3DPTFILTERCAPS_MIPFLINEAR,                             \
         .dwTextureBlendCaps = D3DPTBLENDCAPS_DECAL | D3DPTBLENDCAPS_MODULATE | D3DPTBLENDCAPS_DECALALPHA |         \
                               D3DPTBLENDCAPS_MODULATEALPHA | D3DPTBLENDCAPS_COPY | D3DPTBLENDCAPS_ADD,             \
         .dwTextureAddressCaps = D3DPTADDRESSCAPS_WRAP | D3DPTADDRESSCAPS_MIRROR | D3DPTADDRESSCAPS_CLAMP |         \
@@ -807,6 +850,9 @@ bad:
         .dwMaxTextureRepeat = 1024, .dwMaxTextureAspectRatio = 2048, .dwMaxAnisotropy = 1,                         \
         .dvGuardBandLeft = -8192, .dvGuardBandTop = -8192, .dvGuardBandRight = 8191, .dvGuardBandBottom = 8191,    \
         .dwFVFCaps = 8,                                                                                            \
+        .dwStencilCaps = D3DSTENCILCAPS_KEEP | D3DSTENCILCAPS_ZERO | D3DSTENCILCAPS_REPLACE |                      \
+                         D3DSTENCILCAPS_INCRSAT | D3DSTENCILCAPS_DECRSAT | D3DSTENCILCAPS_INVERT |                 \
+                         D3DSTENCILCAPS_INCR | D3DSTENCILCAPS_DECR,                                                \
         .dwTextureOpCaps = D3DTEXOPCAPS_DISABLE | D3DTEXOPCAPS_SELECTARG1 | D3DTEXOPCAPS_SELECTARG2 |              \
                            D3DTEXOPCAPS_MODULATE | D3DTEXOPCAPS_MODULATE2X | D3DTEXOPCAPS_MODULATE4X |             \
                            D3DTEXOPCAPS_ADD | D3DTEXOPCAPS_ADDSIGNED | D3DTEXOPCAPS_ADDSIGNED2X |                  \
