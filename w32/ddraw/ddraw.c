@@ -279,7 +279,7 @@ void dd_restore_mode(struct ddraw *dd)
     if (!disp_owned)
         return;
     DDHAL_SETMODEDATA m = { &dd_gbl, HEL_MODE_DESKTOP, DD_OK, NULL, FALSE, FALSE };
-    hel.cb.SetMode(&m);
+    ddrv->cb.SetMode(&m);
     TRACE("display mode restored\n");
 }
 
@@ -304,7 +304,7 @@ static HRESULT set_mode(struct ddraw *dd, DWORD w, DWORD h, DWORD bpp, DWORD ref
             /* the desktop's mode already: nothing to change */
         } else {
             DDHAL_SETMODEDATA m = { &dd_gbl, (DWORD)i, DD_OK, NULL, (dd->coop & DDSCL_EXCLUSIVE) != 0, FALSE };
-            hel.cb.SetMode(&m);
+            ddrv->cb.SetMode(&m);
             if (FAILED(m.ddRVal))
                 return m.ddRVal;
             dd->set_mode = 1;
@@ -379,9 +379,8 @@ static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
 
 /* --------------------------------------------------------------- caps */
 
-static void fill_caps(DDCAPS_DX7 *c)
+static void fill_caps(DDCAPS_DX7 *c, const DDCORECAPS *k)
 {
-    const DDCORECAPS *k = &hel.caps;
     memset(c, 0, sizeof *c);
     c->dwSize = sizeof *c;
     c->dwCaps = k->dwCaps;
@@ -416,14 +415,15 @@ static HRESULT WINAPI dd_GetCaps(void *This, DDCAPS *drv, DDCAPS *helc)
     if ((drv && !caps_size_ok(drv->dwSize)) || (helc && !caps_size_ok(helc->dwSize)))
         return DDERR_INVALIDPARAMS;
     DDCAPS_DX7 c;
-    fill_caps(&c);
-    if (drv) {
+    if (drv) {                          /* the driver: a chip's, or the HEL when there is none */
         DWORD n = drv->dwSize;
+        fill_caps(&c, &ddrv->caps);
         memcpy(drv, &c, n);
         drv->dwSize = n;
     }
     if (helc) {
         DWORD n = helc->dwSize;
+        fill_caps(&c, &hel.caps);
         memcpy(helc, &c, n);
         helc->dwSize = n;
     }
@@ -474,7 +474,7 @@ static HRESULT WINAPI dd_FlipToGDISurface(void *This)
             p->gbl.fpVidMem = (FLATPTR)p->bits;
             c->gbl.fpVidMem = (FLATPTR)c->bits;
             DDHAL_FLIPDATA f = { &dd_gbl, &c->lcl, &p->lcl, 0, DD_OK, NULL, NULL, NULL };
-            hel.surf.Flip(&f);
+            ddrv->surf.Flip(&f);
             break;
         }
     return DD_OK;
@@ -495,7 +495,7 @@ static HRESULT WINAPI dd_GetScanLine(void *This, DWORD *line)
     if (!line)
         return DDERR_INVALIDPARAMS;
     DDHAL_GETSCANLINEDATA d = { &dd_gbl, 0, DD_OK, NULL };
-    hel.cb.GetScanLine(&d);
+    ddrv->cb.GetScanLine(&d);
     *line = d.dwScanLine;
     return d.ddRVal;
 }
@@ -506,7 +506,7 @@ static HRESULT WINAPI dd_GetVerticalBlankStatus(void *This, WINBOOL *in)
     if (!in)
         return DDERR_INVALIDPARAMS;
     DDHAL_WAITFORVERTICALBLANKDATA d = { &dd_gbl, DDWAITVB_I_TESTVB, 0, 0, DD_OK, NULL };
-    hel.cb.WaitForVerticalBlank(&d);
+    ddrv->cb.WaitForVerticalBlank(&d);
     *in = d.bIsInVB != 0;
     return DD_OK;
 }
@@ -517,7 +517,7 @@ static HRESULT WINAPI dd_WaitForVerticalBlank(void *This, DWORD flags, HANDLE ev
     if (flags != DDWAITVB_BLOCKBEGIN && flags != DDWAITVB_BLOCKEND && flags != DDWAITVB_BLOCKBEGINEVENT)
         return DDERR_INVALIDPARAMS;
     DDHAL_WAITFORVERTICALBLANKDATA d = { &dd_gbl, flags, 0, (ULONG_PTR)ev, DD_OK, NULL };
-    hel.cb.WaitForVerticalBlank(&d);
+    ddrv->cb.WaitForVerticalBlank(&d);
     return d.ddRVal;
 }
 
