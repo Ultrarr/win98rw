@@ -311,6 +311,10 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
     root->desc.ddckCKSrcOverlay = d.ddckCKSrcOverlay;
     root->lcl.ddckCKDestBlt = d.ddckCKDestBlt;
     root->lcl.ddckCKSrcBlt = d.ddckCKSrcBlt;
+    if (d.dwFlags & DDSD_CKSRCBLT)
+        root->lcl.dwFlags |= DDRAWISURF_HASCKEYSRCBLT;
+    if (d.dwFlags & DDSD_CKDESTBLT)
+        root->lcl.dwFlags |= DDRAWISURF_HASCKEYDESTBLT;
     root->desc.ddsCaps = d.ddsCaps;
     root->desc.ddsCaps.dwCaps = caps;
     if (nback) {
@@ -432,6 +436,10 @@ static void dc_release(struct surface *s);
 
 static void surf_free_parts(struct surface *s)
 {
+    if ((s->d3d || s->more.dwSurfaceHandle) && d3d_hooks())
+        d3d_hooks()->surface_gone(s->d3d, &s->lcl);
+    s->d3d = NULL;
+    s->more.dwSurfaceHandle = 0;
     if (s->dc)
         dc_release(s);
     if (s->pal) {
@@ -523,7 +531,11 @@ static HRESULT WINAPI s_QueryInterface(void *This, REFIID riid, void **out)
     else if (IsEqualGUID(riid, &IID_IDirectDrawSurface3)) want = SF3;
     else if (IsEqualGUID(riid, &IID_IDirectDrawSurface4)) want = SF4;
     else if (IsEqualGUID(riid, &IID_IDirectDrawSurface7)) want = SF7;
-    else if (IsEqualGUID(riid, &IID_IDirectDrawGammaControl)) {
+    else if (d3d_iid(riid) == 2 && s->dd) {
+        const struct w98rw_d3dhooks *h = d3d_hooks();
+        if (h)
+            return h->surface_qi(This, &s->d3d, riid, out);
+    } else if (IsEqualGUID(riid, &IID_IDirectDrawGammaControl)) {
         s->gamma_ref++;
         *out = &s->gamma;
         return S_OK;
@@ -629,7 +641,7 @@ static HRESULT WINAPI s_Unlock(void *This, void *p)
     DDHAL_UNLOCKDATA u = { &dd_gbl, &s->lcl, DD_OK, NULL };
     hel.surf.Unlock(&u);
     s->locked = 0;
-    s->uniq++;
+    TOUCH(s);
     return u.ddRVal;
 }
 
@@ -736,7 +748,7 @@ static HRESULT WINAPI s_ReleaseDC(void *This, HDC dc)
         return DDERR_INVALIDPARAMS;
     dc_release(s);
     s->lcl.dwFlags &= ~DDRAWISURF_HASDC;
-    s->uniq++;
+    TOUCH(s);
     return DD_OK;
 }
 
@@ -845,7 +857,7 @@ static HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srec
     if ((flags & DDBLT_KEYDEST) && !(d->desc.dwFlags & DDSD_CKDESTBLT))
         flags &= ~DDBLT_KEYDEST;
     flags &= BLT_KNOWN;
-    d->uniq++;
+    TOUCH(d);
     if (!d->clip) {
         if (!rect_ok(&dr, d))
             return DDERR_INVALIDRECT;
@@ -909,7 +921,7 @@ static HRESULT WINAPI s_BltFast(void *This, DWORD x, DWORD y, void *src_iface, R
         flags |= DDBLT_KEYSRC;
     if ((trans & DDBLTFAST_DESTCOLORKEY) && (d->desc.dwFlags & DDSD_CKDESTBLT))
         flags |= DDBLT_KEYDEST;
-    d->uniq++;
+    TOUCH(d);
     return hal_blt(d, &dr, s, &sr, flags, NULL);
 }
 
@@ -985,7 +997,7 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
         blt_copy(&ds, 0, 0, &ss, 0, 0, (int)f->desc.dwWidth, (int)f->desc.dwHeight);
         if (!t)
             rotate(ring + 1, n - 1, 0);     /* the back buffers keep turning */
-        f->uniq++;
+        TOUCH(f);
         return DD_OK;
     }
     if (t)
@@ -1004,7 +1016,7 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
             return s_Flip(This, target_iface, flags);
         }
     }
-    f->uniq++;
+    TOUCH(f);
     return DD_OK;
 }
 
@@ -1183,7 +1195,7 @@ static HRESULT WINAPI s_SetSurfaceDesc(void *This, void *desc, DWORD flags)
     s->bits = d.lpSurface;
     s->gbl.fpVidMem = (FLATPTR)s->bits;
     s->desc.lpSurface = d.lpSurface;
-    s->uniq++;
+    TOUCH(s);
     return DD_OK;
 }
 
@@ -1218,6 +1230,12 @@ static HRESULT WINAPI s_SetColorKey(void *This, DWORD flags, DDCOLORKEY *key)
     }
     s->lcl.ddckCKSrcBlt = s->desc.ddckCKSrcBlt;
     s->lcl.ddckCKDestBlt = s->desc.ddckCKDestBlt;
+    s->lcl.dwFlags &= ~(DDRAWISURF_HASCKEYSRCBLT | DDRAWISURF_HASCKEYDESTBLT);
+    if (s->desc.dwFlags & DDSD_CKSRCBLT)
+        s->lcl.dwFlags |= DDRAWISURF_HASCKEYSRCBLT;
+    if (s->desc.dwFlags & DDSD_CKDESTBLT)
+        s->lcl.dwFlags |= DDRAWISURF_HASCKEYDESTBLT;
+    TOUCH(s);                           /* 3D drivers convert keyed textures again */
     return DD_OK;
 }
 
@@ -1490,7 +1508,7 @@ static HRESULT WINAPI s_GetUniquenessValue(void *This, DWORD *v)
 
 static HRESULT WINAPI s_ChangeUniquenessValue(void *This)
 {
-    surf_from(This, NULL)->uniq++;
+    TOUCH(surf_from(This, NULL));
     return DD_OK;
 }
 

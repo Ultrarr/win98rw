@@ -48,6 +48,8 @@
 | [directx/driver-model.md](directx/driver-model.md) | HAL и HEL, интерфейсы драйверов Windows 9x |
 | [directx/hardware.md](directx/hardware.md) | видео- и звуковые чипы ноутбуков: что умеют, какой уровень DirectX |
 | [directx/plan.md](directx/plan.md) | план по стадиям, порядок, что берём из Wine |
+| [directx/ddraw.md](directx/ddraw.md) | наш DDRAW.DLL (DX-2): слои, интерфейс драйвера, режимы, память, блиттеры (англ.) |
+| [directx/d3d.md](directx/d3d.md) | наш D3DIM.DLL (DX-6): Direct3D 3–7, DrawPrimitives2, геометрия, программный растеризатор |
 
 ## Программы
 

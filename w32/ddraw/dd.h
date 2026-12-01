@@ -18,6 +18,7 @@
 #include <ddraw.h>
 #include <ddrawi.h>
 #include "../lib/w98disp.h"
+#include "../lib/w98d3d.h"
 
 /* DDK structures that mingw-w64's ddrawi.h leaves out, as the DDK
  * documentation describes them */
@@ -124,6 +125,7 @@ struct ddraw {
     HWND hwnd;
     int set_mode;                   /* this object changed the display mode */
     struct surface *surfaces;       /* every surface it made */
+    void *d3d;                      /* D3DIM.DLL's Direct3D object */
     struct ddraw *next;
 };
 
@@ -177,6 +179,7 @@ struct surface {
     struct privdata *priv;
     DDGAMMARAMP ramp;
     int has_ramp;
+    void *d3d;                      /* D3DIM.DLL's texture interface */
 };
 
 struct palette {
@@ -229,6 +232,12 @@ void pal_to_dac(struct palette *p, const DDGAMMARAMP *ramp);
 HRESULT clip_create(DWORD flags, IDirectDrawClipper **out, int init);
 struct clipper *clip_from(IDirectDrawClipper *c);
 int clip_rects(struct clipper *c, const RECT *bound, RECT *out, int max);   /* screen coordinates */
+
+/* Direct3D (main.c): D3DIM.DLL, loaded on first use; NULL without it */
+const struct w98rw_d3dhooks *d3d_hooks(void);
+int d3d_iid(REFIID riid);               /* 1: a Direct3D interface of DirectDraw, 2: of a surface */
+extern DWORD pal_gen;                   /* palette entries changed */
+#define TOUCH(s) ((s)->uniq++)
 
 /* class factory (main.c) */
 HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **out);
