@@ -196,14 +196,15 @@ primitives become DrawPrimitives2 commands.
   `PASS`) through `STENCILWRITEMASK`; without it the depth test comes
   first (cheaper).
 - Pixel loops: a generic one (`span_generic`: all stages, alpha test,
-  specular, fog, all blend factors, all depth functions) and 222
+  specular, fog, all blend factors, all depth functions) and 198
   specialised loops from one macro for the common cases: 565/555/32-bit
   or 8-bit palettized target; no Z, or 16-bit Z LESS/LESSEQUAL with or
   without writes; no texture, texture × vertex colour, or texture only
   (WRAP, power of two, point or bilinear sampling with both filters
   alike, nearest mipmap level); no blending, alpha, additive, or alpha
-  test without blending. Bilinear loops exist for the 16- and 32-bit
-  targets (8-bit targets take the generic loop for it). The loop is
+  test without blending. Bilinear loops exist for the 565 and 32-bit
+  targets (555 and 8-bit targets take the generic loop for it, to keep
+  the DLL smaller). The loop is
   chosen when the state changes; a triangle with specular or fog goes
   through the generic loop, and a white triangle with "texture × colour"
   through the "texture only" loop (the multiplication is done so that on
@@ -300,15 +301,23 @@ D3DTEST measures in QEMU with a deterministic clock (`-icount`, as in
 500 MIPS; caches and the pipeline are not modelled, this is an
 instruction count). Target 640x480x16 in system memory:
 
-| | 486 | Pentium MMX | Pentium III |
-|---|---|---|---|
-| small Gouraud triangles (~50 pixels) with Z, per second | 3,800 | 15,500 | 65,000 |
-| fill with a perspective-correct 64x64 texture, Mpixels/s | 0.6 | 2.4 | 9.9 |
-| transformed and lit triangles (1 light), per second | 2,700 | 11,700 | 49,000 |
+Each profile runs its own build (`CPU=486`, `pmmx`, `p2`; the last
+column is the 486 build on the Pentium III, without MMX code):
 
-About 50 instructions per textured pixel and 7,000 per small triangle:
-next come MMX loops, textures in the target's format and less work per
-scanline. Not yet compared with Windows 98 on the same profiles.
+| | 486 | Pentium MMX | Pentium III | PIII, 486 build |
+|---|---|---|---|---|
+| small Gouraud triangles (~50 pixels) with Z, per second | 3,900 | 15,400 | 66,000 | 67,700 |
+| fill with a perspective-correct 64x64 texture, Mpixels/s | 0.8 | 3.1 | 12.8 | 13.0 |
+| the same, bilinear, Mpixels/s | 0.2 | 1.1 | 5.1 | 3.7 |
+| transformed and lit triangles (1 light), per second | 2,900 | 11,600 | 50,900 | 51,800 |
+
+Before the 16-bit texture copies the fill was 0.6 / 2.4 / 9.9 Mpixels/s,
+and before the bilinear loops the bilinear fill was 0.5 Mpixels/s on the
+Pentium III (the generic loop). MMX makes the bilinear fill 38 % faster
+on the Pentium III. The fill numbers move in steps of one frame (a
+640x480 frame is 0.3 Mpixels in a 400 ms window), so small differences
+between the columns are not significant. The same measurement of
+Windows 98's own software devices is still to be made.
 
 ## Debugging
 

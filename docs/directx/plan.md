@@ -290,8 +290,10 @@ planes, texture coordinate generation, texture matrices and vertex
 blending. 8-bit palettized targets work
 with all three devices, and the Ramp device lights in grey. Managed
 textures (priorities, `SetLOD`, `PreLoad`, eviction) keep the
-rasterizer's texture copies under a memory budget. Still to do: MMX
-spans, the comparison with the reference image.
+rasterizer's texture copies under a memory budget. The specialised
+pixel loops do bilinear filtering (MMX in the MMX builds), and opaque
+textures on 16-bit targets are copied in the target's format. Still to
+do: the speed comparison with the reference image.
 
 - Front end in `DDRAW.DLL`: `IDirect3D` 1/2/3/7, devices 1/2/3/7,
   execute buffers, viewports, materials, lights, textures, vertex buffers,

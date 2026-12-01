@@ -516,9 +516,9 @@ static void NAME(struct span *s)                                                
 #define FAST_Z(P, TG) FAST_TX(P##_zn, TG, Z_NONE) FAST_TX(P##_zw, TG, Z_TW) FAST_TX(P##_zt, TG, Z_T)
 #define FAST_ZL(P, TG) FAST_TXL(P##_zn, TG, Z_NONE) FAST_TXL(P##_zw, TG, Z_TW) FAST_TXL(P##_zt, TG, Z_T)
 FAST_ZL(f565, TG_565)
-FAST_ZL(f555, TG_555)
+FAST_Z(f555, TG_555)                    /* 555 and 8 bits: bilinear goes to the generic loop (size) */
 FAST_ZL(f32, TG_32)
-FAST_Z(f8, TG_8)                        /* 8 bits: bilinear goes to the generic loop */
+FAST_Z(f8, TG_8)
 
 #define L_BL(P) { P##_n, P##_a, P##_d, P##_t }
 #define L_TX(P) { L_BL(P##_0), L_BL(P##_m), L_BL(P##_s) }
@@ -529,10 +529,10 @@ FAST(c565_zn, TG_565, Z_NONE, TX_S16, BL_NONE, 0) FAST(c565_zw, TG_565, Z_TW, TX
 FAST(c565_zt, TG_565, Z_T, TX_S16, BL_NONE, 0) FAST(c555_zn, TG_555, Z_NONE, TX_S16, BL_NONE, 0)
 FAST(c555_zw, TG_555, Z_TW, TX_S16, BL_NONE, 0) FAST(c555_zt, TG_555, Z_T, TX_S16, BL_NONE, 0)
 static const span_fn s16_table[2][3] = { { c565_zn, c565_zw, c565_zt }, { c555_zn, c555_zw, c555_zt } };
-/* bilinear: [target, not 8 bits][depth][TX_MOD - 1, TX_SEL - 1][blend] */
+/* bilinear: [565, 32][depth][TX_MOD - 1, TX_SEL - 1][blend] */
 #define LL_TX(P) { L_BL(P##_lm), L_BL(P##_ls) }
 #define LL_Z(P) { LL_TX(P##_zn), LL_TX(P##_zw), LL_TX(P##_zt) }
-static const span_fn lin_table[3][3][2][4] = { LL_Z(f565), LL_Z(f555), LL_Z(f32) };
+static const span_fn lin_table[2][3][2][4] = { LL_Z(f565), LL_Z(f32) };
 
 /* -------------------------------------------------------------- choice */
 
@@ -638,11 +638,11 @@ span_fn span_pick(struct swctx *c, int *fast)
     c->fp_amin = amin;
     *fast = 1;
     if (lin && tx != TX_NONE) {
-        if (tg == TG_8)
+        if (tg != TG_565 && tg != TG_32)
             return span_generic;
         if (tx == TX_MOD)
-            c->span_white = lin_table[tg][zm][TX_SEL - 1][bl];
-        return lin_table[tg][zm][tx - 1][bl];
+            c->span_white = lin_table[tg == TG_32][zm][TX_SEL - 1][bl];
+        return lin_table[tg == TG_32][zm][tx - 1][bl];
     }
     /* an opaque texture alone on a 16-bit target: copied in its format */
     span_fn s16 = NULL;
