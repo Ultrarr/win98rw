@@ -427,8 +427,12 @@ Steps:
    `INFO` key, but `EnableDevice` still fails with its error code 1Eh
    (its `INFO\Linear` is 0, cause open). Windows 98 ships drivers for the
    Cirrus 7548 (`CIRRUSMM.DRV`) and the C&T 65550 (`CHIPS.DRV`); the
-   NeoMagic NM2200 and the Rage Mobility M1 need the vendors' drivers.
-   The hardware check for the laptops: [../TESTING.md](../TESTING.md).
+   NeoMagic NM2200 and the Rage Mobility M1 need the vendors' drivers
+   (`NMGC5.DRV`; ATI's `ATI2DRAE.DRV` with its `ATI2I9AE.DLL`). For ATI's
+   driver W16HOST has CallProc32W, GetVersionEx, DOS3Call and LoadLibrary
+   next to the caller, and the kernel VMM's LDT selector services; on
+   86Box's Rage Pro it gets as far as its DLL's chip detection, which
+   refuses. The hardware check for the laptops: [../TESTING.md](../TESTING.md).
 
 ## Order and dependencies
 

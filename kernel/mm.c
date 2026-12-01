@@ -459,6 +459,26 @@ int mm_selftest(void)
 
 /* 1 if ring 3 may read (write: and write) the page at lin; a demand-zero
  * page gets its frame first */
+/* Lets ring 3 use mapped system pages, as Windows 9x does for its shared
+ * system arena: a mini-VDD may point a display driver's selector at its
+ * own data. Returns the pages it opened. */
+u32 mm_user_share(uptr lin, u32 len)
+{
+    u32 n = 0;
+    for (uptr p = lin & ~0xFFFu; len && p < lin + len; p += 0x1000) {
+        u32 *pte = pte_of(p);
+        if (!pte || !(*pte & 1))
+            continue;
+        pd[p >> 22] |= 4;
+        if (!(*pte & 4)) {
+            *pte |= 4;
+            invlpg(p);
+            n++;
+        }
+    }
+    return n;
+}
+
 int mm_user_access(uptr lin, int write)
 {
     u32 *pte = pte_of(lin), need = write ? 7 : 5;
