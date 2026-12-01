@@ -138,8 +138,12 @@ tempo. Through the MCI sequencer SNDTEST writes a small SNDTEST.MID to
 disk (format 1, two tracks) and plays it with the commands
 `open ... type sequencer alias tune`, `play tune wait`: an E6, 0.6 s. The
 log shows `SNDTEST: MIDI stream and MCI sequencer played`. The sequencer
-reads .MID files of format 0 and 1 and RIFF RMID; other MCI device types
-(CD, .WAV, video) are not installed yet.
+reads .MID files of format 0 and 1 and RIFF RMID. MCI `waveaudio` plays
+PCM .WAV files: after PlaySound SNDTEST writes SNDTEST.WAV and plays it
+with `play SNDTEST.WAV wait` (the command opens the file itself), then
+again from the middle: 0.4 s and 0.2 s of a 1400 Hz tone, and the log
+shows `SNDTEST: MCI wave audio played`. Other MCI device types (CD audio,
+video) are not installed yet.
 
 ## DirectSound
 

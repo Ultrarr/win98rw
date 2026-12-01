@@ -57,7 +57,7 @@ for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         done
         # the tones SNDTEST played, in QEMU's recording of the card
         wav="${log%.log}.wav"
-        python3 "$root/scripts/wavcheck.py" "$wav" 1000:400 500:500 750:400 440:400 440+1500:300 880:300 2000:450 1200:200 >> "$log" 2>&1 || ok=0
+        python3 "$root/scripts/wavcheck.py" "$wav" 1000:400 500:500 750:400 440:400 440+1500:300 880:300 2000:450 1200:200 1400:400 >> "$log" 2>&1 || ok=0
         if [[ $rc -eq 1 && $ok -eq 1 ]]; then
             echo "PASS $name (${ms} ms)"; passed=$((passed + 1))
         else
@@ -99,7 +99,7 @@ for snd in cs4231a AC97; do
         grep -q 'DMTEST: PASS' "$log" && grep -q 'DMTEST: FM notes played' "$log" || ok=0
         grep -q 'ALL TESTS DONE' "$log" || ok=0
         grep -q 'mm: no memory from 00f00000 to 16 MiB' "$log" || ok=0    # W98RW /H
-        python3 "$root/scripts/wavcheck.py" "$wav" 1000:800 500:1000 750:800 440:800 440+1500:600 880:600 2000:900 1200:400 587:450 1837:450 >> "$log" 2>&1 || ok=0
+        python3 "$root/scripts/wavcheck.py" "$wav" 1000:800 500:1000 750:800 440:800 440+1500:600 880:600 2000:900 1200:400 587:450 1837:450 1400:800 >> "$log" 2>&1 || ok=0
         python3 "$root/scripts/wavcheck.py" "${wav%.wav}-fm.wav" 1047:800 660:500 740:500 784:700 880:700 1320:1000 587:450 >> "$log" 2>&1 || ok=0
         if [[ $rc -eq 1 && $ok -eq 1 ]]; then
             echo "PASS $name"
@@ -117,7 +117,9 @@ done
 # output to ALSA's null device would drive the input too fast), and ALSA
 # converts the rate (QEMU's own converter breaks the tone every 128
 # samples). Without ALSA in this QEMU the run is skipped.
-if [[ -z $profiles || " $profiles " == *" pentium3 "* ]] && "$qemu" -audiodev help 2>/dev/null | grep -qx alsa; then
+if [[ -n $profiles && " $profiles " != *" pentium3 "* ]]; then
+    :
+elif "$qemu" -audiodev help 2>/dev/null | grep -qx alsa; then
     name=rec-ac97-pentium3-64m log="$logs/rec-ac97-pentium3-64m.log" home="$logs/rec-home"
     mkdir -p "$home"
     # 150 s of 1000 Hz, 48 kHz stereo, 16-bit, half amplitude
