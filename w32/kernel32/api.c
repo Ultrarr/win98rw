@@ -904,7 +904,13 @@ static struct blk *arena_new(struct heap *hp, u32 need)
     u32 h, a = heap_mem(hp->flags, len, &h, 1);
     if (!a)
         return NULL;
-    u32 have = k32_have_vendor() ? ARENA_FIRST : len;
+    /* committed at once: what the request that made the arena needs, so
+     * that an arena no memory can back does not stay behind */
+    u32 have = (need + sizeof(struct blk) * 2 + 0xFFF) & ~0xFFFu;
+    if (have < ARENA_FIRST)
+        have = ARENA_FIRST;
+    if (have > len || !k32_have_vendor())
+        have = len;
     if (!k32_commit(a, have, 1)) {
         dpmi_free(h);
         return NULL;
@@ -1030,7 +1036,7 @@ EXPORT LPVOID WINAPI HeapAlloc(HANDLE h, DWORD flags, SIZE_T n)
                 memset(b + 1, 0, b->size);
             return b + 1;
         }
-        if (!arena_new(hp, need))
+        if (pass || !arena_new(hp, need))
             break;
     }
     SETERR(ERROR_NOT_ENOUGH_MEMORY);
@@ -1259,7 +1265,11 @@ EXPORT HMODULE WINAPI GetModuleHandleW(LPCWSTR name)
 EXPORT HMODULE WINAPI LoadLibraryA(LPCSTR name)
 {
     DWORD err = 0;
+    /* one thread of a process at a time: a DllMain can be preempted, and
+     * a load that fails takes back what it loaded */
+    EnterCriticalSection(&cur->loader);
     struct module *m = name ? pe_load(name, &err) : NULL;
+    LeaveCriticalSection(&cur->loader);
     if (!m) {
         SETERR(err ? err : ERROR_MOD_NOT_FOUND);
         return NULL;
@@ -1277,8 +1287,10 @@ EXPORT BOOL WINAPI FreeLibrary(HMODULE h)
     /* a DLL that only LoadLibrary holds goes when its last reference
      * does; the DLLs other modules import, and the shared system DLLs,
      * stay until the process ends */
+    EnterCriticalSection(&cur->loader);
     if (!pe_unload(m) && m->refs > 1 && (m->shared || m->pinned))
         m->refs--;
+    LeaveCriticalSection(&cur->loader);
     return TRUE;
 }
 

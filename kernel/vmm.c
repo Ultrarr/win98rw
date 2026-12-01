@@ -584,7 +584,7 @@ static u32 c_map_phys(u32 phys, u32 n, u32 flags)
     (void)flags;
     if (vmm_trace)
         kprintf("vmm: _MapPhysToLinear(%x, %x)\n", phys, n);
-    if (phys + n > mm_total_frames() * 4096u || phys + n < phys)
+    if (phys + n > mm_top_frame() * 4096u || phys + n < phys)
         return mm_map_device(phys, n);
     return (u32)P2V(phys);
 }
@@ -1368,7 +1368,7 @@ struct sem { u32 magic; s32 tokens; };
 static struct sem *sem_of(u32 h)
 {
     struct sem *s = (struct sem *)h;
-    if (h < KBASE + 16 || h >= KBASE + mm_total_frames() * 4096u || heap_size(s) < sizeof *s ||
+    if (h < KBASE + 16 || h >= KBASE + mm_top_frame() * 4096u || heap_size(s) < sizeof *s ||
         s->magic != SEM_MAGIC)
         return NULL;
     return s;
@@ -1577,12 +1577,12 @@ static u32 c_free_temp_v86(void)
 static u32 c_phys_info(u32 page, u32 n, u32 flags)
 {
     (void)flags;
-    u32 conv = boot.conv_kb / 4, top = mm_total_frames(), have = 0;
+    u32 conv = boot.conv_kb / 4, top = mm_top_frame(), have = 0;
     for (u32 i = 0; i < n; i++) {
         u32 p = page + i;
         if (p < page)
             break;                  /* past 4 GiB */
-        have += p < conv || (p >= 0x100 && p < top);
+        have += p < conv || (p >= 0x100 && p < top && mm_frame_is_ram(p));
     }
     return !n || have == n ? 2 : have ? 1 : 0;
 }

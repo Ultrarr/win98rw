@@ -66,6 +66,8 @@ u32 frame_must(void);                       /* boot code: panics instead */
 void frame_free(u32 phys);
 u32 mm_free_frames(void);
 u32 mm_total_frames(void);
+u32 mm_top_frame(void);
+int mm_frame_is_ram(u32 f);
 u32 frame_alloc_contig(u32 n);              /* 0 if no run of n frames */
 void frame_free_contig(u32 phys, u32 n);
 u32 mm_largest_free_run(void);

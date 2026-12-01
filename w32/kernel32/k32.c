@@ -265,8 +265,26 @@ static void cwd_switch(void)
     r.eax = 0x3B00;
     r.edx = xb_off(xb + CWD_AT);
     r.ds = r.es = boot.rmseg;
-    rm_int(0x21, &r);               /* a directory that is gone: DOS stays where it was */
+    rm_int(0x21, &r);
+    if (r.flags & 1) {
+        /* its directory is gone (another process removed it): the root
+         * of its drive, not wherever DOS happens to be */
+        cur->cwd[3] = 0;
+        strcpy_((char *)xb + CWD_AT, cur->cwd);
+        memset(&r, 0, sizeof r);
+        r.eax = 0x3B00;
+        r.edx = xb_off(xb + CWD_AT);
+        r.ds = r.es = boot.rmseg;
+        rm_int(0x21, &r);
+    }
     memcpy(xb + CWD_AT, keep, sizeof keep);
+}
+
+/* before a DOS call that does not go through dos() */
+void cwd_sync(void)
+{
+    if (cwd_on && cwd_owner != cur)
+        cwd_switch();
 }
 
 int dos(struct rm *r)

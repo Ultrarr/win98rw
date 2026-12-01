@@ -199,7 +199,7 @@ static void xms_entry(struct regs *r)
     case 0x88:
         r->eax = largest_kb();
         r->edx = free_kb();
-        r->ecx = mm_total_frames() * 4096 - 1;
+        r->ecx = mm_top_frame() * 4096 - 1;
         break;
     case 0x09:                      /* allocate DX KiB */
     case 0x89: {                    /* allocate EDX KiB */

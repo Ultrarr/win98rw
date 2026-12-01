@@ -402,7 +402,8 @@ went wrong, what exactly was on the screen.
   breaks on purpose (its stack pointer is garbage when the timer
   interrupt arrives): the kernel log shows `dpmi: bad client memory at
   ...` and the fault report, the program ends and the DOS prompt comes
-  back. A `win98rw PANIC` or a hang there is the failure.
+  back. `DPMITEST /K` does the same with a stack that points into the
+  kernel. A `win98rw PANIC` or a hang there is the failure.
 - VMTEST codes: 1 no VM API, 2 a VM cannot be created, 3 file error in
   VM 1, 4 error in the second VM, 5 the second VM did not exit, 6 the
   timer is shared, 7 the current directory is shared, 8 the screen did

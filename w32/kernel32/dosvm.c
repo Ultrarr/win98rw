@@ -103,6 +103,7 @@ EXPORT DWORD WINAPI W98RW_DosVmCreate(LPCSTR program, LPCSTR args)
         0xCB,                       /* .ret: retf */
     };
     char path[128];
+    cwd_sync();                     /* the new machine starts in the caller's directory */
     if (!program || !*program) {
         if (!GetEnvironmentVariableA("COMSPEC", path, sizeof path))
             strcpy_(path, "C:\\COMMAND.COM");

@@ -138,7 +138,10 @@ u32 mm_largest_free_run(void)
     }
     return best;
 }
-u32 mm_total_frames(void) { return nframes - nhole; }
+u32 mm_total_frames(void) { return nframes - nhole; }   /* how much memory */
+u32 mm_top_frame(void) { return nframes; }              /* where it ends */
+static u32 hole_first, hole_end;
+int mm_frame_is_ram(u32 f) { return f < nframes && !(f >= hole_first && f < hole_end); }
 
 /* bit i: pd[i] may be set (see mm_swap_pdes) */
 static u32 pd_used[32];
@@ -410,6 +413,10 @@ void mm_init(void)
         if (!used)
             nfree++;
         nhole += (u32)absent;
+    }
+    if (nhole) {
+        hole_first = hole;
+        hole_end = 0x1000;
     }
 
     pd = (u32 *)P2V(frame_must());
