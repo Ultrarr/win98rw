@@ -44,6 +44,7 @@ int clip_rects(struct clipper *c, const RECT *bound, RECT *out, int max)
 
 static HRESULT WINAPI c_QueryInterface(void *This, REFIID riid, void **out)
 {
+    DD_LOCK();
     if (!out)
         return E_POINTER;
     *out = NULL;
@@ -54,10 +55,15 @@ static HRESULT WINAPI c_QueryInterface(void *This, REFIID riid, void **out)
     return S_OK;
 }
 
-static ULONG WINAPI c_AddRef(void *This) { return (ULONG)++C(This)->ref; }
+static ULONG WINAPI c_AddRef(void *This)
+{
+    DD_LOCK();
+    return (ULONG)++C(This)->ref;
+}
 
 static ULONG WINAPI c_Release(void *This)
 {
+    DD_LOCK();
     struct clipper *c = C(This);
     if (c->ref <= 0)
         return 0;
@@ -73,6 +79,7 @@ static ULONG WINAPI c_Release(void *This)
 
 static HRESULT WINAPI c_GetClipList(void *This, RECT *rect, RGNDATA *rgn, DWORD *size)
 {
+    DD_LOCK();
     struct clipper *c = C(This);
     if (!size)
         return DDERR_INVALIDPARAMS;
@@ -107,6 +114,7 @@ static HRESULT WINAPI c_GetClipList(void *This, RECT *rect, RGNDATA *rgn, DWORD 
 
 static HRESULT WINAPI c_GetHWnd(void *This, HWND *h)
 {
+    DD_LOCK();
     if (!h)
         return DDERR_INVALIDPARAMS;
     *h = C(This)->hwnd;
@@ -115,6 +123,7 @@ static HRESULT WINAPI c_GetHWnd(void *This, HWND *h)
 
 static HRESULT WINAPI c_Initialize(void *This, IDirectDraw *dd, DWORD flags)
 {
+    DD_LOCK();
     struct clipper *c = C(This);
     if (flags)
         return DDERR_INVALIDPARAMS;
@@ -126,6 +135,7 @@ static HRESULT WINAPI c_Initialize(void *This, IDirectDraw *dd, DWORD flags)
 
 static HRESULT WINAPI c_IsClipListChanged(void *This, WINBOOL *changed)
 {
+    DD_LOCK();
     if (!changed)
         return DDERR_INVALIDPARAMS;
     *changed = FALSE;
@@ -134,6 +144,7 @@ static HRESULT WINAPI c_IsClipListChanged(void *This, WINBOOL *changed)
 
 static HRESULT WINAPI c_SetClipList(void *This, RGNDATA *rgn, DWORD flags)
 {
+    DD_LOCK();
     struct clipper *c = C(This);
     if (flags)
         return DDERR_INVALIDPARAMS;
@@ -156,6 +167,7 @@ static HRESULT WINAPI c_SetClipList(void *This, RGNDATA *rgn, DWORD flags)
 
 static HRESULT WINAPI c_SetHWnd(void *This, DWORD flags, HWND h)
 {
+    DD_LOCK();
     struct clipper *c = C(This);
     if (h && !IsWindow(h))
         return DDERR_INVALIDPARAMS;

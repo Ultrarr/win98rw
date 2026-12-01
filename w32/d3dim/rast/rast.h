@@ -18,14 +18,26 @@
 #define RAST_H
 #include "../d3di.h"
 
-struct swtex {
-    LPDDRAWI_DDRAWSURFACE_LCL lcl;
-    DWORD stamp;                        /* dd_stamp when converted */
-    int valid;
+/* one mipmap level of a texture, converted */
+struct swlevel {
+    const DWORD *argb;                  /* w * h texels */
     int w, h;
     int wmask, hmask;                   /* w - 1, h - 1 when powers of two, else 0 */
-    int lw;                             /* log2(w), -1 if not a power of two */
-    DWORD *argb;                        /* w * h texels */
+    int lw;                             /* log2(w) when w and h are powers of two, else -1 */
+};
+
+#define MAXLEV 12                       /* 2048 x 2048 down to 1 x 1 */
+
+struct swtex {
+    LPDDRAWI_DDRAWSURFACE_LCL lcl;
+    int valid;
+    int nlev;                           /* levels: the top one and its mipmap sublevels */
+    struct swlevel lev[MAXLEV];
+    LPDDRAWI_DDRAWSURFACE_LCL llcl[MAXLEV];
+    DWORD stamp[MAXLEV];                /* dd_stamp of each level when converted */
+    DWORD *mem;                         /* all levels */
+    unsigned memsize;                   /* texels allocated */
+    int pow2;                           /* every level has lw >= 0 */
     int alpha;                          /* some texel is not opaque */
     int keyed;                          /* converted with the colour key */
 };
@@ -60,7 +72,11 @@ struct span {
     int dz;
     int r, g, b, a, dr, dg, db, da;
     int sr, sg, sb, f, dsr, dsg, dsb, df;
-    int u[2], v[2], du[2], dv[2];
+    int u[2], v[2], du[2], dv[2];       /* texels of lv[], 16.16 */
+    const struct swlevel *lv[2];        /* the level each texture is sampled from */
+    const struct swlevel *lv2[2];       /* linear mipmap filter: the next smaller level, or NULL */
+    int mipf[2];                        /* its weight, 0..256 */
+    int lin[2];                         /* bilinear (the magnification or minification filter) */
 };
 typedef void (*span_fn)(struct span *s);
 
@@ -80,9 +96,19 @@ struct swctx {
     DWORD zmask;
     int zdepth, zlo;                    /* depth bits and the lowest one's position */
     int ztest, zwrite;
+    int wbuf;                           /* the depth is w (D3DZB_USEW) */
+    float wnear, wfar, wscale;          /* D3DDP2OP_WINFO; wscale = 1 / (wfar - wnear) */
+    int stencil;                        /* stencil test and operations */
+    DWORD smask;                        /* the stencil bits in the depth word */
+    int slo;                            /* the lowest one's position */
     RECT clip;                          /* viewport and target */
     struct swtex *tex[2];               /* the textures of stages 0 and 1 (NULL: none) */
     int texset[2];                      /* their coordinate sets */
+    DWORD wrap[2];                      /* D3DWRAP_U/V of those sets (D3DRENDERSTATE_WRAPn) */
+    int mip[2];                         /* MIPFILTER: 0 none, 1 point, 2 linear */
+    int base[2];                        /* MAXMIPLEVEL: the largest level used */
+    float lodbias[2];
+    int maglin[2], minlin[2];           /* the magnification and minification filters are bilinear */
     int nstages;                        /* stages before the first COLOROP DISABLE */
     int ntex;                           /* textures to interpolate: 0, 1 or 2 */
     int persp;
@@ -109,7 +135,15 @@ struct swctx {
  * NULL if the format is unknown */
 struct swtex *tex_get(struct swsurf *s, int usekey);
 void tex_drop(struct swtex *t);
-void tex_sample(const struct swtex *t, const DWORD *tss, int u, int v, int out[4]);
+/* one texel (point or bilinear) of a level at u, v (16.16 texels) as
+ * r g b a; a is -1 for a keyed texel */
+void tex_sample(const struct swlevel *l, const DWORD *tss, int keyed, int lin, int u, int v, int out[4]);
+/* log2 of a positive float, roughly (mipmap level selection) */
+static inline float log2_approx(float f)
+{
+    union { float f; DWORD i; } x = { f };
+    return (float)(int)((x.i >> 23) & 255) - 127.0f + (float)(int)(x.i & 0x7FFFFF) * (1.0f / 8388608.0f);
+}
 
 /* span.c */
 void span_generic(struct span *s);

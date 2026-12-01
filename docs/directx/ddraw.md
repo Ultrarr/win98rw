@@ -34,6 +34,10 @@ COM side does not change. The front end calls the driver `ddrv` points at
 driver's and the HEL's as the emulation's, and `GetBltStatus`/
 `GetFlipStatus` ask the driver. The chip driver (`hal.c`, [hal.md](hal.md))
 is the HEL's table with the blits the chip can do in hardware.
+Attachments (flip chains, mipmap levels, an attached depth buffer) are
+also listed the DDK's way, in each surface's `lpAttachList`
+(`DDAL_IMPLICIT` for those created with it), so drivers walk them as
+they would on Windows 98; D3DIM's rasterizer finds mipmap levels there.
 
 ## Display
 
@@ -64,6 +68,41 @@ writes (`make bench`, Pentium MMX profile: create, paint and close a
 window 0.94 ms at 8 bpp, 1.37 ms at 16 bpp; FM.EXE ready 12.2 / 14.4 ms).
 A Windows 98 display driver hosted by W16HOST (`W98RW_DISPLAY`) keeps its
 own single 8 bpp mode.
+
+Mode X: where the card has no 8 bpp VBE mode of 320x240, 320x400, 360x240
+or 360x480, `ddi.c` lists the unchained VGA mode (mode 13h with chain-4
+off, the CRTC values for 240/480 lines and 360 columns from the VGA
+register documentation). `SET W98RW_MODEX=1` uses Mode X even where a VBE
+mode of that size exists. DirectDraw lists and sets these modes only after
+`SetCooperativeLevel` with `DDSCL_ALLOWMODEX`; the primary then has
+`DDSCAPS_MODEX`. Programs lock a linear system memory copy
+(`W98RW_DISP_SHADOW`), and `Unlock`, `Blt` to the primary, `ReleaseDC`
+and the flip copy hand the changed rectangle to `W98RW_DispUpdate`, which
+writes it to the four planes (one plane per pass, the map mask at 3C4h
+index 2). There is no page flipping in Mode X: back buffers are in system
+memory and a flip is a copy.
+
+## Threads, Alt+Tab and lost surfaces
+
+One recursive critical section guards every method of every interface and
+the exports (`DD_LOCK()` in `dd.h`, released on every return path by the
+compiler's cleanup attribute). `AcquireDDThreadLock` and
+`ReleaseDDThreadLock` take and release the same section.
+
+USER32 sends `WM_ACTIVATEAPP` when activation moves to a window of another
+thread: `FALSE` to the windows of the thread that loses it, `TRUE` to the
+windows of the thread that gains it (sent to the caller's own thread,
+posted to others). Alt+Tab (and the BIOS scan code A5h for Alt+Tab) walks
+the top-level windows in Z order and restores a minimized one.
+
+`SetCooperativeLevel` with `DDSCL_EXCLUSIVE` subclasses the window. On
+`WM_ACTIVATEAPP FALSE` DirectDraw gives the screen back to GDI (the
+desktop mode comes back and is repainted), every surface reports
+`DDERR_SURFACELOST`, `TestCooperativeLevel` answers
+`DDERR_NOEXCLUSIVEMODE`, and the window is minimized and loses
+`WS_EX_TOPMOST`. On `WM_ACTIVATEAPP TRUE` it sets the game's mode again,
+restores the window full screen and topmost, and then calls the program's
+window procedure, which restores its surfaces as on Windows.
 
 ## Surfaces and memory
 
@@ -124,8 +163,7 @@ rasterizer knows when to convert a texture again. See [d3d.md](d3d.md).
 
 ## Not yet
 
-Mode X (320x240 and friends), checks of 24 bpp modes in DXTEST,
-overlays, Alt+Tab out of a full-screen game, the SSE blitters, Wine's
+Checks of 24 bpp modes in DXTEST, overlays, the SSE blitters, Wine's
 ddraw tests in CI, and the speed comparison with the reference image.
 
 ## Tests
@@ -135,7 +173,11 @@ blitters and once with `W98RW_DDCPU=pentium`): interfaces and reference
 counts, cooperative levels, mode list, modes 640x480x8/16, 320x200x8 and
 a 32 bpp mode, Lock/Unlock, colour fills, copies, overlapping copies,
 colour keys, stretching, mirroring, clipping, GetDC, palettes read back
-from the DAC, flip chains of one and two back buffers, lost surfaces,
+from the DAC, flip chains of one and two back buffers, lost surfaces, Alt+Tab to a
+window of another thread and back (`WM_ACTIVATEAPP`, the desktop mode,
+`DDERR_SURFACELOST`, `TestCooperativeLevel`, minimizing, `Restore`), the
+Mode X modes (hidden without `DDSCL_ALLOWMODEX`, the four planes read
+back through the graphics controller after Lock, Blt, flip and GetDC),
 the desktop and GDI working again, and speed numbers. Without `/T` it
 also shows eight seconds of moving sprites at 640x480x16 and prints the
 speed lines and the result on the console at the end. On Windows 98 it

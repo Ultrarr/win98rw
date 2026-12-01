@@ -120,6 +120,29 @@ void vbe_scan(void)
         struct w98rw_mode m = { 320, 200, 8, 0x13, 320, 0, 0, 0, W98RW_MODE_13H, 0xA0000 };
         add_mode(&m);
     }
+    /* Mode X: the unchained VGA modes, where the card has no VESA mode of
+     * that size (W98RW_MODEX=1: always, in place of the VESA one) */
+    char mx[4];
+    DWORD n = GetEnvironmentVariableA("W98RW_MODEX", mx, sizeof mx);
+    int force = n && n < sizeof mx && mx[0] == '1';
+    static const WORD xm[4][2] = { { 320, 240 }, { 320, 400 }, { 360, 240 }, { 360, 480 } };
+    for (int k = 0; k < 4; k++) {
+        int have = 0;
+        for (int i = 0; i < vbe_nmodes; i++)
+            if (vbe_modes[i].w == xm[k][0] && vbe_modes[i].h == xm[k][1] && vbe_modes[i].bpp == 8) {
+                if (force) {
+                    for (int j = i; j + 1 < vbe_nmodes; j++)
+                        vbe_modes[j] = vbe_modes[j + 1];
+                    vbe_nmodes--;
+                } else
+                    have = 1;
+                break;
+            }
+        if (!have) {
+            struct w98rw_mode m = { xm[k][0], xm[k][1], 8, 0x13, xm[k][0], 0, 0, 0, W98RW_MODE_X, 0xA0000 };
+            add_mode(&m);
+        }
+    }
     dbgout("gdi: %d video modes, %u KiB of video memory\n", vbe_nmodes, vram_bytes >> 10);
     accel_init();                   /* our chip driver, if we have one for the card */
 }
@@ -127,7 +150,7 @@ void vbe_scan(void)
 /* the card's memory, mapped once for all processes */
 u8 *vbe_map(const struct w98rw_mode *m)
 {
-    if (m->flags & W98RW_MODE_13H)
+    if (m->flags & (W98RW_MODE_13H | W98RW_MODE_X))
         return (u8 *)0xA0000;
     for (int i = 0; i < 2; i++)
         if (maps[i].lin && maps[i].phys == m->phys)
@@ -152,12 +175,89 @@ void vbe_set_vram_bytes(u32 n) { vram_bytes = n; }
 
 static u32 vram_of(const struct w98rw_mode *m)
 {
+    if (m->flags & W98RW_MODE_X)
+        return (u32)m->w * m->h;                /* the shadow: no room for more */
     if (m->flags & W98RW_MODE_13H)
         return 65536;
     u32 v = vram_bytes;
     if (v < m->pitch * m->h)
         v = m->pitch * m->h;
     return v > 64u << 20 ? 64u << 20 : v;
+}
+
+/* ---------------------------------------------------------------- Mode X
+ * Mode 13h with chain-4 off: every pixel x of a row lies in plane x & 3 at
+ * byte x / 4, the sequencer's map mask picks the planes a write goes to.
+ * The CRTC values for 240 and 480 lines and 360 columns are the ones the
+ * VGA register documentation gives for these modes. DirectDraw sees a
+ * linear system memory copy (W98RW_DISP_SHADOW); W98RW_DispUpdate copies
+ * a rectangle of it to the planes, four passes of one plane each. */
+static u8 *mx_shadow;
+static int mx_w, mx_h;
+
+static inline void outb_(u16 port, u8 v) { __asm__ volatile("outb %b0, %w1" :: "a"(v), "d"(port)); }
+static inline u8 inb_(u16 port) { u8 v; __asm__ volatile("inb %w1, %b0" : "=a"(v) : "d"(port)); return v; }
+static void crtc(u8 i, u8 v) { outb_(0x3D4, i); outb_(0x3D5, v); }
+
+static void modex_set(const struct w98rw_mode *m)
+{
+    struct rm r = { 0 };
+    r.eax = 0x0013;
+    rm_int(0x10, &r);
+    outb_(0x3C4, 4); outb_(0x3C5, 0x06);        /* chain-4 and odd/even off */
+    outb_(0x3D4, 0x11); outb_(0x3D5, inb_(0x3D5) & 0x7F);  /* unlock CRTC 0-7 */
+    crtc(0x14, 0x00);                           /* no doubleword addressing */
+    crtc(0x17, 0xE3);                           /* byte mode */
+    int lines480 = m->h == 240 || m->h == 480;
+    if (m->w == 360 || lines480) {
+        outb_(0x3C4, 0); outb_(0x3C5, 0x01);    /* synchronous reset for the clock change */
+        outb_(0x3C2, (u8)((lines480 ? 0xE3 : 0x63) | (m->w == 360 ? 0x04 : 0x00)));
+        outb_(0x3C4, 0); outb_(0x3C5, 0x03);
+    }
+    if (m->w == 360) {
+        static const u8 hv[6] = { 0x6B, 0x59, 0x5A, 0x8E, 0x5E, 0x8A };
+        for (int i = 0; i < 6; i++)
+            crtc((u8)i, hv[i]);
+    }
+    if (lines480) {
+        crtc(0x06, 0x0D); crtc(0x07, 0x3E); crtc(0x10, 0xEA); crtc(0x11, 0xAC);
+        crtc(0x12, 0xDF); crtc(0x15, 0xE7); crtc(0x16, 0x06);
+    }
+    crtc(0x09, (u8)(m->h == 240 ? 0x41 : 0x40));   /* 240: each line twice; 400/480: once */
+    crtc(0x13, (u8)(m->w / 8));                 /* offset: words of a row */
+    outb_(0x3C4, 2); outb_(0x3C5, 0x0F);        /* all planes: clear the memory */
+    memset((void *)0xA0000, 0, 65536);
+    mx_w = m->w; mx_h = m->h;
+}
+
+static void modex_update(const RECT *rc)
+{
+    if (!mx_shadow)
+        return;
+    int x0 = 0, y0 = 0, x1 = mx_w, y1 = mx_h;
+    if (rc) {
+        x0 = imax(rc->left, 0) & ~3; y0 = imax(rc->top, 0);
+        x1 = imin(rc->right, mx_w); y1 = imin(rc->bottom, mx_h);
+    }
+    if (x0 >= x1 || y0 >= y1)
+        return;
+    int bpl = mx_w / 4;                         /* bytes of a row in each plane */
+    for (int p = 0; p < 4; p++) {
+        outb_(0x3C4, 2); outb_(0x3C5, (u8)(1 << p));
+        for (int y = y0; y < y1; y++) {
+            const u8 *s = mx_shadow + y * mx_w + x0 + p;
+            u8 *d = (u8 *)0xA0000 + y * bpl + x0 / 4;
+            int n = (x1 - x0 - p + 3) / 4;
+            for (int i = 0; i < n; i++, s += 4)
+                d[i] = *s;
+        }
+    }
+}
+
+EXPORT void WINAPI W98RW_DispUpdate(const RECT *r)
+{
+    if (dd_owned && cur_mode && (cur_mode->flags & W98RW_MODE_X))
+        modex_update(r);
 }
 
 EXPORT int WINAPI W98RW_DispModes(struct w98rw_mode *out, int max)
@@ -199,6 +299,8 @@ EXPORT BOOL WINAPI W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_di
         screen.bits = desk_bits;
         mem_free(shadow);
         shadow = NULL;
+        mem_free(mx_shadow);
+        mx_shadow = NULL;
         dd_owned = 0;
         cur_mode = NULL;
         return TRUE;                /* USER32's W98RW_UserScreenRestored sets GDI's mode */
@@ -227,10 +329,24 @@ EXPORT BOOL WINAPI W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_di
         dd_owned = 1;
     }
     struct rm r = { 0 };
-    if (k->flags & W98RW_MODE_13H) {
+    if (k->flags & W98RW_MODE_X) {
+        if (!mx_shadow || mx_w * mx_h != k->w * k->h) {
+            mem_free(mx_shadow);
+            mx_shadow = mem_alloc((unsigned)(k->w * k->h));
+            if (!mx_shadow)
+                return FALSE;
+        }
+        memset(mx_shadow, 0, (unsigned)(k->w * k->h));
+        modex_set(k);
+        fb = mx_shadow;
+    } else if (k->flags & W98RW_MODE_13H) {
+        mem_free(mx_shadow);
+        mx_shadow = NULL;
         r.eax = 0x0013;
         rm_int(0x10, &r);
     } else {
+        mem_free(mx_shadow);
+        mx_shadow = NULL;
         r.eax = 0x4F02; r.ebx = (u32)k->num | 0x4000;
         if (rm_int(0x10, &r) || (r.eax & 0xFFFF) != 0x004F) {
             dbgout("gdi: DirectDraw mode %x failed (%x)\n", k->num, r.eax & 0xFFFF);
@@ -245,7 +361,9 @@ EXPORT BOOL WINAPI W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_di
     cur.fb = fb;
     cur.vram_size = vram_of(k);
     cur.flags = W98RW_DISP_DD;
-    if (!(k->flags & W98RW_MODE_13H) && can_pan != 0)
+    if (k->flags & W98RW_MODE_X)
+        cur.flags |= W98RW_DISP_SHADOW;
+    else if (!(k->flags & W98RW_MODE_13H) && can_pan != 0)
         cur.flags |= W98RW_DISP_PAN;
     dbgout("gdi: DirectDraw mode %x %dx%dx%d\n", k->num, k->w, k->h, k->bpp);
     if (d)
@@ -256,7 +374,7 @@ EXPORT BOOL WINAPI W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_di
 /* the display start, offset bytes into the frame buffer (page flipping) */
 EXPORT BOOL WINAPI W98RW_DispSetStart(DWORD offset)
 {
-    if (!dd_owned || !cur_mode || (cur_mode->flags & W98RW_MODE_13H) || !can_pan)
+    if (!dd_owned || !cur_mode || (cur_mode->flags & (W98RW_MODE_13H | W98RW_MODE_X)) || !can_pan)
         return FALSE;
     u32 bpp = (cur_mode->bpp + 7) / 8;
     struct rm r = { 0 };

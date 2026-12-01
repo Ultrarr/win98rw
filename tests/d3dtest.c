@@ -631,6 +631,428 @@ static void t_dx7(void)
     note("Direct3D 7 checks done");
 }
 
+/* ------------------------------------------- Direct3D 7: more features */
+
+/* a depth buffer of a given format */
+static IDirectDrawSurface7 *mk_zf(IDirectDraw7 *dd, IDirectDrawSurface7 *rt, int w, int h, int bits, DWORD zmask,
+                                  int sbits, DWORD smask)
+{
+    DDSURFACEDESC2 d;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+    d.ddsCaps.dwCaps = DDSCAPS_ZBUFFER | DDSCAPS_SYSTEMMEMORY;
+    d.dwWidth = (DWORD)w;
+    d.dwHeight = (DWORD)h;
+    d.ddpfPixelFormat.dwSize = sizeof d.ddpfPixelFormat;
+    d.ddpfPixelFormat.dwFlags = DDPF_ZBUFFER | (sbits ? DDPF_STENCILBUFFER : 0);
+    d.ddpfPixelFormat.dwZBufferBitDepth = (DWORD)bits;
+    d.ddpfPixelFormat.dwStencilBitDepth = (DWORD)sbits;
+    d.ddpfPixelFormat.dwZBitMask = zmask;
+    d.ddpfPixelFormat.dwStencilBitMask = smask;
+    IDirectDrawSurface7 *z = NULL;
+    HR(IDirectDraw7_CreateSurface(dd, &d, &z, NULL), DD_OK);
+    HR(IDirectDrawSurface7_AddAttachedSurface(rt, z), DD_OK);
+    return z;
+}
+
+static DWORD z_at(IDirectDrawSurface7 *z, int x, int y, int bytes)
+{
+    LONG pitch;
+    BYTE *p = lock7(z, &pitch);
+    DWORD v = bytes == 2 ? ((WORD *)(p + y * pitch))[x] : ((DWORD *)(p + y * pitch))[x];
+    IDirectDrawSurface7_Unlock(z, NULL);
+    return v;
+}
+
+static int stencil24_seen;
+static HRESULT WINAPI zfmt_st_cb(DDPIXELFORMAT *f, void *ctx)
+{
+    if ((f->dwFlags & DDPF_STENCILBUFFER) && f->dwZBufferBitDepth == 32 && f->dwStencilBitMask == 0xFF &&
+        f->dwZBitMask == 0xFFFFFF00)
+        stencil24_seen = 1;
+    return D3DENUMRET_OK;
+}
+
+static void fill7(IDirectDrawSurface7 *s, int w, int h, WORD c)
+{
+    LONG pitch;
+    BYTE *p = lock7(s, &pitch);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            ((WORD *)(p + y * pitch))[x] = c;
+    HR(IDirectDrawSurface7_Unlock(s, NULL), DD_OK);
+}
+
+static void tss(IDirect3DDevice7 *dev, DWORD st, D3DTEXTURESTAGESTATETYPE t, DWORD v)
+{
+    HR(IDirect3DDevice7_SetTextureStageState(dev, st, t, v), D3D_OK);
+}
+
+static DWORD fbits(float f) { union { float f; DWORD d; } u = { f }; return u.d; }
+
+static void t_dx7_more(void)
+{
+    IDirectDraw7 *dd = NULL;
+    HR(DirectDrawCreateEx(NULL, (void **)&dd, &IID_IDirectDraw7, NULL), DD_OK);
+    HR(IDirectDraw7_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+    IDirect3D7 *d3d = NULL;
+    HR(IDirectDraw7_QueryInterface(dd, &IID_IDirect3D7, (void **)&d3d), DD_OK);
+    const int W = 64, H = 64;
+    IDirectDrawSurface7 *rt = mk7(dd, W, H, 16, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE);
+    IDirectDrawSurface7 *z = mk_z7(dd, rt, W, H);
+    IDirect3DDevice7 *dev = NULL;
+    HR(IDirect3D7_CreateDevice(d3d, &IID_IDirect3DRGBDevice, rt, &dev), D3D_OK);
+    D3DDEVICEDESC7 caps;
+    HR(IDirect3DDevice7_GetCaps(dev, &caps), D3D_OK);
+    DWORD fc = caps.dpcTriCaps.dwTextureFilterCaps, rc = caps.dpcTriCaps.dwRasterCaps;
+    int have_mip = (fc & D3DPTFILTERCAPS_MIPFPOINT) && (fc & D3DPTFILTERCAPS_MIPFLINEAR);
+    int have_w = (rc & D3DPRASTERCAPS_WBUFFER) != 0;
+    int have_stencil = (caps.dwStencilCaps & (D3DSTENCILCAPS_REPLACE | D3DSTENCILCAPS_INCRSAT | D3DSTENCILCAPS_ZERO)) ==
+                       (D3DSTENCILCAPS_REPLACE | D3DSTENCILCAPS_INCRSAT | D3DSTENCILCAPS_ZERO);
+    HR(IDirect3D7_EnumZBufferFormats(d3d, &IID_IDirect3DRGBDevice, zfmt_st_cb, NULL), D3D_OK);
+    if (on_w98rw)
+        CHECK(have_mip && have_w && have_stencil && stencil24_seen, "caps: mip %d, W buffer %d, stencil %d, 24+8 %d",
+              have_mip, have_w, have_stencil, stencil24_seen);
+    else
+        note("caps: mip %d, W buffer %d, stencil %d, 24+8 %d", have_mip, have_w, have_stencil, stencil24_seen);
+    HR(IDirect3DDevice7_BeginScene(dev), D3D_OK);
+    rs(dev, D3DRENDERSTATE_CULLMODE, D3DCULL_NONE);
+    struct tl v[6];
+
+    /* mipmaps: 16x16 red, 8x8 green, 4x4 blue */
+    if (have_mip) {
+        DDSURFACEDESC2 d;
+        memset(&d, 0, sizeof d);
+        d.dwSize = sizeof d;
+        d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT | DDSD_MIPMAPCOUNT;
+        d.ddsCaps.dwCaps = DDSCAPS_TEXTURE | DDSCAPS_MIPMAP | DDSCAPS_COMPLEX | DDSCAPS_SYSTEMMEMORY;
+        d.dwWidth = d.dwHeight = 16;
+        d.dwMipMapCount = 3;
+        pf565(&d.ddpfPixelFormat);
+        IDirectDrawSurface7 *mt = NULL, *lv = NULL, *nx;
+        HR(IDirectDraw7_CreateSurface(dd, &d, &mt, NULL), DD_OK);
+        static const WORD col[3] = { 0xF800, 0x07E0, 0x001F };
+        lv = mt;
+        IDirectDrawSurface7_AddRef(lv);
+        for (int i = 0; i < 3; i++) {
+            fill7(lv, 16 >> i, 16 >> i, col[i]);
+            if (i == 2)
+                break;
+            DDSCAPS2 mc = { DDSCAPS_TEXTURE | DDSCAPS_MIPMAP, 0, 0, { 0 } };
+            HR(IDirectDrawSurface7_GetAttachedSurface(lv, &mc, &nx), DD_OK);
+            IDirectDrawSurface7_Release(lv);
+            lv = nx;
+        }
+        IDirectDrawSurface7_Release(lv);
+        HR(IDirect3DDevice7_SetTexture(dev, 0, mt), D3D_OK);
+        clear(dev, 0);
+        /* no mipmap filter: always the top level */
+        quad(v, 0, 0, 4, 4, 0.5f, 0xFFFFFFFF);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 2, 2, 0xFF0000, 0);
+        /* nearest level: 16 texels on 64, 8 and 4 pixels */
+        tss(dev, 0, D3DTSS_MIPFILTER, D3DTFP_POINT);
+        quad(v, 0, 0, 64, 32, 0.5f, 0xFFFFFFFF);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 30, 10, 0xFF0000, 0);
+        quad(v, 0, 40, 8, 48, 0.5f, 0xFFFFFFFF);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 4, 44, 0x00FF00, 0);
+        quad(v, 16, 40, 20, 44, 0.5f, 0xFFFFFFFF);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 18, 42, 0x0000FF, 0);
+        /* the bias moves a level down; MAXMIPLEVEL keeps the larger ones away */
+        tss(dev, 0, D3DTSS_MIPMAPLODBIAS, fbits(1.0f));
+        quad(v, 0, 40, 8, 48, 0.5f, 0xFFFFFFFF);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 4, 44, 0x0000FF, 0);
+        tss(dev, 0, D3DTSS_MIPMAPLODBIAS, 0);
+        tss(dev, 0, D3DTSS_MAXMIPLEVEL, 1);
+        quad(v, 0, 0, 64, 32, 0.5f, 0xFFFFFFFF);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 30, 10, 0x00FF00, 0);
+        tss(dev, 0, D3DTSS_MAXMIPLEVEL, 0);
+        /* linear between the levels: 16 texels on 6 pixels is level 1.4 */
+        tss(dev, 0, D3DTSS_MIPFILTER, D3DTFP_LINEAR);
+        quad(v, 32, 40, 38, 46, 0.5f, 0xFFFFFFFF);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        {
+            DWORD c = rgb_at(rt, 35, 43, 16);
+            int r = (int)(c >> 16), g = (int)((c >> 8) & 255), b = (int)(c & 255);
+            CHECK(r < 16 && g > 90 && g < 210 && b > 50 && b < 170, "linear mipmap filter: %06x", (unsigned)c);
+        }
+        /* perspective: the far end of a receding quad takes a smaller level */
+        tss(dev, 0, D3DTSS_MIPFILTER, D3DTFP_POINT);
+        clear(dev, 0);
+        quad(v, 0, 0, 64, 64, 0.5f, 0xFFFFFFFF);
+        for (int i = 0; i < 6; i++)
+            if (v[i].y > 32)
+                v[i].rhw = 1.0f / 16;
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 30, 2, 0xFF0000, 0);
+        PIX(rt, 30, 62, 0x00FF00, 0);
+        tss(dev, 0, D3DTSS_MIPFILTER, D3DTFP_NONE);
+        HR(IDirect3DDevice7_SetTexture(dev, 0, NULL), D3D_OK);
+        IDirectDrawSurface7_Release(mt);
+    }
+
+    /* cylindrical wrapping: u from 0.9 to 0.1 goes across the seam */
+    {
+        IDirectDrawSurface7 *t = mk7(dd, 8, 8, 16, DDSCAPS_TEXTURE);
+        LONG pitch;
+        BYTE *p = lock7(t, &pitch);
+        for (int y = 0; y < 8; y++)
+            for (int x = 0; x < 8; x++)
+                ((WORD *)(p + y * pitch))[x] = x == 0 ? 0x07E0 : 0xF800;
+        HR(IDirectDrawSurface7_Unlock(t, NULL), DD_OK);
+        HR(IDirect3DDevice7_SetTexture(dev, 0, t), D3D_OK);
+        clear(dev, 0);
+        quad(v, 0, 0, 32, 32, 0.5f, 0xFFFFFFFF);
+        for (int i = 0; i < 6; i++)
+            v[i].u = v[i].u ? 0.1f : 0.9f;
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 20, 16, 0xFF0000, 0);
+        rs(dev, D3DRENDERSTATE_WRAP0, D3DWRAP_U);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 20, 16, 0x00FF00, 0);           /* u = 1.025: texel 0 */
+        PIX(rt, 10, 16, 0xFF0000, 0);           /* u = 0.96: texel 7 */
+        rs(dev, D3DRENDERSTATE_WRAP0, 0);
+        HR(IDirect3DDevice7_SetTexture(dev, 0, NULL), D3D_OK);
+        IDirectDrawSurface7_Release(t);
+    }
+
+    /* W buffer: the depth stored is w between the projection's near (1) and far (100) */
+    if (have_w) {
+        D3DMATRIX m;
+        persp(&m);
+        HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_PROJECTION, &m), D3D_OK);
+        rs(dev, D3DRENDERSTATE_ZENABLE, D3DZB_USEW);
+        rs(dev, D3DRENDERSTATE_ZFUNC, D3DCMP_LESSEQUAL);
+        clear(dev, 0);
+        quad(v, 0, 0, 32, 32, 0.9f, 0xFF00FF00);           /* z says far, w says 10 */
+        for (int i = 0; i < 6; i++)
+            v[i].rhw = 0.1f;
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        quad(v, 0, 0, 32, 32, 0.1f, 0xFFFF0000);           /* z says near, w says 50 */
+        for (int i = 0; i < 6; i++)
+            v[i].rhw = 0.02f;
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 10, 10, 0x00FF00, 0);
+        DWORD zv = z_at(z, 10, 10, 2), want = 65535 * 9 / 99;
+        CHECK(iabs((int)zv - (int)want) < 200, "W buffer depth %u, want about %u", (unsigned)zv, (unsigned)want);
+        for (int i = 0; i < 6; i++)
+            v[i].rhw = 0.2f;
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 10, 10, 0xFF0000, 0);
+        rs(dev, D3DRENDERSTATE_ZENABLE, D3DZB_TRUE);
+    }
+    /* the geometry pipeline: user clip planes, texture matrices, texture
+     * coordinate generation, vertex blending (a quad at z = 2 covers
+     * pixels 16..48) */
+    {
+        D3DMATRIX m, tm;
+        ident(&m);
+        HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_WORLD, &m), D3D_OK);
+        HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_VIEW, &m), D3D_OK);
+        persp(&m);
+        HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_PROJECTION, &m), D3D_OK);
+        D3DVIEWPORT7 vp = { 0, 0, (DWORD)W, (DWORD)H, 0, 1 };
+        HR(IDirect3DDevice7_SetViewport(dev, &vp), D3D_OK);
+        rs(dev, D3DRENDERSTATE_LIGHTING, FALSE);
+        rs(dev, D3DRENDERSTATE_ZENABLE, D3DZB_FALSE);
+        struct xyzc q4[4] = { { -1, 1, 2, 0xFFFFFFFF }, { 1, 1, 2, 0xFFFFFFFF }, { -1, -1, 2, 0xFFFFFFFF },
+                              { 1, -1, 2, 0xFFFFFFFF } };
+        const DWORD XC = D3DFVF_XYZ | D3DFVF_DIFFUSE;
+        /* a clip plane keeps x >= 0 */
+        D3DVALUE pl[4] = { 1, 0, 0, 0 };
+        HR(IDirect3DDevice7_SetClipPlane(dev, 0, pl), D3D_OK);
+        rs(dev, D3DRENDERSTATE_CLIPPLANEENABLE, 1);
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, XC, q4, 4, 0), D3D_OK);
+        PIX(rt, 20, 32, 0x000000, 0);
+        PIX(rt, 30, 32, 0x000000, 0);
+        PIX(rt, 34, 32, 0xFFFFFF, 0);
+        PIX(rt, 44, 32, 0xFFFFFF, 0);
+        /* and a second one y <= 0.5 (world): rows above 24 go */
+        D3DVALUE p2[4] = { 0, -1, 0, 0.5f };
+        HR(IDirect3DDevice7_SetClipPlane(dev, 3, p2), D3D_OK);
+        rs(dev, D3DRENDERSTATE_CLIPPLANEENABLE, 1 | 8);
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, XC, q4, 4, 0), D3D_OK);
+        PIX(rt, 44, 20, 0x000000, 0);
+        PIX(rt, 44, 28, 0xFFFFFF, 0);
+        PIX(rt, 20, 40, 0x000000, 0);
+        rs(dev, D3DRENDERSTATE_CLIPPLANEENABLE, 0);
+
+        /* a texture: left half red, right half green */
+        IDirectDrawSurface7 *t = mk7(dd, 8, 8, 16, DDSCAPS_TEXTURE);
+        LONG pitch;
+        BYTE *pp = lock7(t, &pitch);
+        for (int y = 0; y < 8; y++)
+            for (int x = 0; x < 8; x++)
+                ((WORD *)(pp + y * pitch))[x] = x < 4 ? 0xF800 : 0x07E0;
+        HR(IDirectDrawSurface7_Unlock(t, NULL), D3D_OK);
+        HR(IDirect3DDevice7_SetTexture(dev, 0, t), D3D_OK);
+        struct { float x, y, z; DWORD c; float u, v; } t4[4] = {
+            { -1, 1, 2, 0xFFFFFFFF, 0, 0 }, { 1, 1, 2, 0xFFFFFFFF, 1, 0 },
+            { -1, -1, 2, 0xFFFFFFFF, 0, 1 }, { 1, -1, 2, 0xFFFFFFFF, 1, 1 } };
+        const DWORD XCT = D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1;
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, XCT, t4, 4, 0), D3D_OK);
+        PIX(rt, 20, 32, 0xFF0000, 0);
+        PIX(rt, 44, 32, 0x00FF00, 0);
+        /* the texture matrix: u' = 1 - u (2D coordinates are u v 1 0) */
+        ident(&tm);
+        tm._11 = -1;
+        tm._31 = 1;
+        HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_TEXTURE0, &tm), D3D_OK);
+        tss(dev, 0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, XCT, t4, 4, 0), D3D_OK);
+        PIX(rt, 20, 32, 0x00FF00, 0);
+        PIX(rt, 44, 32, 0xFF0000, 0);
+        /* projected: q = 2, so u' = u / 2 is all red */
+        ident(&tm);
+        tm._33 = 2;
+        HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_TEXTURE0, &tm), D3D_OK);
+        tss(dev, 0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT3 | D3DTTFF_PROJECTED);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, XCT, t4, 4, 0), D3D_OK);
+        PIX(rt, 44, 32, 0xFF0000, 0);
+        /* the camera-space position as coordinates: u = x / 2 + 1/2 */
+        ident(&tm);
+        tm._11 = 0.5f;
+        tm._41 = 0.5f;
+        HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_TEXTURE0, &tm), D3D_OK);
+        tss(dev, 0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
+        tss(dev, 0, D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_CAMERASPACEPOSITION);
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, XC, q4, 4, 0), D3D_OK);
+        PIX(rt, 20, 32, 0xFF0000, 0);
+        PIX(rt, 44, 32, 0x00FF00, 0);
+        /* the normal: u = nx / 4 + 1/2; the reflection of a facing normal is -z */
+        struct xyzn nl[4] = { { -1, 1, 2, -1, 0, 0 }, { 0, 1, 2, -1, 0, 0 }, { -1, -1, 2, -1, 0, 0 }, { 0, -1, 2, -1, 0, 0 } };
+        struct xyzn nr[4] = { { 0, 1, 2, 1, 0, 0 }, { 1, 1, 2, 1, 0, 0 }, { 0, -1, 2, 1, 0, 0 }, { 1, -1, 2, 1, 0, 0 } };
+        tm._11 = 0.25f;
+        HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_TEXTURE0, &tm), D3D_OK);
+        tss(dev, 0, D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_CAMERASPACENORMAL);
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, D3DFVF_XYZ | D3DFVF_NORMAL, nl, 4, 0), D3D_OK);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, D3DFVF_XYZ | D3DFVF_NORMAL, nr, 4, 0), D3D_OK);
+        PIX(rt, 20, 32, 0xFF0000, 0);
+        PIX(rt, 44, 32, 0x00FF00, 0);
+        for (int i = 0; i < 4; i++) {
+            nr[i].nx = 0;
+            nr[i].nz = -1;
+        }
+        ident(&tm);
+        tm._31 = 0.25f;                 /* u = Rz / 4 + 1/2 */
+        tm._11 = 0;
+        tm._41 = 0.5f;
+        HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_TEXTURE0, &tm), D3D_OK);
+        tss(dev, 0, D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_CAMERASPACEREFLECTIONVECTOR);
+        rs(dev, D3DRENDERSTATE_LOCALVIEWER, FALSE);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, D3DFVF_XYZ | D3DFVF_NORMAL, nr, 4, 0), D3D_OK);
+        PIX(rt, 44, 32, 0xFF0000, 0);
+        rs(dev, D3DRENDERSTATE_LOCALVIEWER, TRUE);
+        tss(dev, 0, D3DTSS_TEXCOORDINDEX, 0);
+        tss(dev, 0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+        HR(IDirect3DDevice7_SetTexture(dev, 0, NULL), D3D_OK);
+        IDirectDrawSurface7_Release(t);
+
+        /* vertex blending: weight 1 is WORLD, weight 0 WORLD1 (0.5 to the right: 8 pixels) */
+        ident(&m);
+        m._41 = 0.5f;
+        HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_WORLD1, &m), D3D_OK);
+        rs(dev, D3DRENDERSTATE_VERTEXBLEND, D3DVBLEND_1WEIGHT);
+        struct { float x, y, z, b; DWORD c; } b4[4] = {
+            { -1, 1, 2, 1, 0xFFFFFFFF }, { 1, 1, 2, 1, 0xFFFFFFFF }, { -1, -1, 2, 1, 0xFFFFFFFF }, { 1, -1, 2, 1, 0xFFFFFFFF } };
+        const DWORD XB = D3DFVF_XYZB1 | D3DFVF_DIFFUSE;
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, XB, b4, 4, 0), D3D_OK);
+        PIX(rt, 18, 32, 0xFFFFFF, 0);
+        PIX(rt, 52, 32, 0x000000, 0);
+        for (int i = 0; i < 4; i++)
+            b4[i].b = 0;
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, XB, b4, 4, 0), D3D_OK);
+        PIX(rt, 18, 32, 0x000000, 0);
+        PIX(rt, 52, 32, 0xFFFFFF, 0);
+        /* half and half: 4 pixels to the right */
+        for (int i = 0; i < 4; i++)
+            b4[i].b = 0.5f;
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, XB, b4, 4, 0), D3D_OK);
+        PIX(rt, 18, 32, 0x000000, 0);
+        PIX(rt, 21, 32, 0xFFFFFF, 0);
+        PIX(rt, 51, 32, 0xFFFFFF, 0);
+        PIX(rt, 53, 32, 0x000000, 0);
+        rs(dev, D3DRENDERSTATE_VERTEXBLEND, D3DVBLEND_DISABLE);
+        rs(dev, D3DRENDERSTATE_ZENABLE, D3DZB_TRUE);
+    }
+    HR(IDirect3DDevice7_EndScene(dev), D3D_OK);
+    CHECK(IDirect3DDevice7_Release(dev) == 0, "device still referenced");
+    HR(IDirectDrawSurface7_DeleteAttachedSurface(rt, 0, z), DD_OK);
+    IDirectDrawSurface7_Release(z);
+
+    /* stencil, with a 24+8 depth buffer */
+    if (have_stencil && stencil24_seen) {
+        z = mk_zf(dd, rt, W, H, 32, 0xFFFFFF00, 8, 0xFF);
+        HR(IDirect3D7_CreateDevice(d3d, &IID_IDirect3DRGBDevice, rt, &dev), D3D_OK);
+        HR(IDirect3DDevice7_BeginScene(dev), D3D_OK);
+        rs(dev, D3DRENDERSTATE_CULLMODE, D3DCULL_NONE);
+        HR(IDirect3DDevice7_Clear(dev, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, 0, 1.0f, 3),
+           D3D_OK);
+        CHECK(z_at(z, 5, 5, 4) == 0xFFFFFF03, "depth and stencil clear: %x", (unsigned)z_at(z, 5, 5, 4));
+        HR(IDirect3DDevice7_Clear(dev, 0, NULL, D3DCLEAR_STENCIL, 0, 1.0f, 0), D3D_OK);
+        CHECK(z_at(z, 5, 5, 4) == 0xFFFFFF00, "stencil clear keeps the depth: %x", (unsigned)z_at(z, 5, 5, 4));
+        /* mark a square with 1 */
+        rs(dev, D3DRENDERSTATE_STENCILENABLE, TRUE);
+        rs(dev, D3DRENDERSTATE_STENCILFUNC, D3DCMP_ALWAYS);
+        rs(dev, D3DRENDERSTATE_STENCILPASS, D3DSTENCILOP_REPLACE);
+        rs(dev, D3DRENDERSTATE_STENCILREF, 1);
+        quad(v, 8, 8, 24, 24, 0.5f, 0xFFFF0000);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        CHECK((z_at(z, 10, 10, 4) & 0xFF) == 1 && (z_at(z, 30, 30, 4) & 0xFF) == 0, "stencil replace: %x %x",
+              (unsigned)z_at(z, 10, 10, 4), (unsigned)z_at(z, 30, 30, 4));
+        /* only where it is 1: green over everything */
+        rs(dev, D3DRENDERSTATE_STENCILFUNC, D3DCMP_EQUAL);
+        rs(dev, D3DRENDERSTATE_STENCILPASS, D3DSTENCILOP_INCRSAT);
+        rs(dev, D3DRENDERSTATE_ZFUNC, D3DCMP_ALWAYS);
+        quad(v, 0, 0, 64, 64, 0.5f, 0xFF00FF00);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 10, 10, 0x00FF00, 0);
+        PIX(rt, 30, 30, 0x000000, 0);
+        CHECK((z_at(z, 10, 10, 4) & 0xFF) == 2, "stencil incrsat: %x", (unsigned)z_at(z, 10, 10, 4));
+        /* the depth test fails behind: ZFAIL's operation */
+        rs(dev, D3DRENDERSTATE_ZFUNC, D3DCMP_LESS);
+        rs(dev, D3DRENDERSTATE_STENCILFUNC, D3DCMP_ALWAYS);
+        rs(dev, D3DRENDERSTATE_STENCILZFAIL, D3DSTENCILOP_REPLACE);
+        rs(dev, D3DRENDERSTATE_STENCILPASS, D3DSTENCILOP_KEEP);
+        rs(dev, D3DRENDERSTATE_STENCILREF, 7);
+        quad(v, 0, 0, 16, 16, 0.9f, 0xFF0000FF);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 10, 10, 0x00FF00, 0);
+        PIX(rt, 4, 4, 0x0000FF, 0);
+        CHECK((z_at(z, 10, 10, 4) & 0xFF) == 7 && (z_at(z, 4, 4, 4) & 0xFF) == 0, "stencil zfail: %x %x",
+              (unsigned)z_at(z, 10, 10, 4), (unsigned)z_at(z, 4, 4, 4));
+        /* the write mask keeps bits */
+        rs(dev, D3DRENDERSTATE_STENCILZFAIL, D3DSTENCILOP_KEEP);
+        rs(dev, D3DRENDERSTATE_STENCILPASS, D3DSTENCILOP_ZERO);
+        rs(dev, D3DRENDERSTATE_STENCILWRITEMASK, 0xFE);
+        rs(dev, D3DRENDERSTATE_ZFUNC, D3DCMP_ALWAYS);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        CHECK((z_at(z, 10, 10, 4) & 0xFF) == 1, "stencil write mask: %x", (unsigned)z_at(z, 10, 10, 4));
+        rs(dev, D3DRENDERSTATE_STENCILENABLE, FALSE);
+        HR(IDirect3DDevice7_EndScene(dev), D3D_OK);
+        CHECK(IDirect3DDevice7_Release(dev) == 0, "stencil device still referenced");
+        IDirectDrawSurface7_Release(z);
+    }
+    IDirectDrawSurface7_Release(rt);
+    IDirect3D7_Release(d3d);
+    CHECK(IDirectDraw7_Release(dd) == 0, "DirectDraw 7 object still referenced");
+    note("Direct3D 7 feature checks done");
+}
+
 /* ------------------------------------------------------ Direct3D 2 and 3 */
 
 static IDirectDrawSurface *mk1(IDirectDraw *dd, int w, int h, DWORD caps)
@@ -1086,6 +1508,7 @@ void __stdcall start(void)
     pump();
 
     t_dx7();
+    t_dx7_more();
     t_dx3_5_6();
     t_speed();
     if (!test_mode)

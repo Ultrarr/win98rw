@@ -131,7 +131,8 @@ FONTDEPS := tools/mkfon.py tools/mkcp.py fonts/ter-u16b.bdf fonts/ter-u16n.bdf f
 $(B)/SYS%.FON: $(FONTDEPS)
 	@mkdir -p $(B)
 	python3 tools/mkfon.py $@ $* W98SYS "W98RW System:fonts/ter-u16b.bdf:700:2" \
-		"W98RW Fixed:fonts/ter-u16n.bdf:400:2" "W98RW Small:fonts/ter-u12n.bdf:400:1"
+		"W98RW Fixed:fonts/ter-u16n.bdf:400:2" "W98RW Small:fonts/ter-u12n.bdf:400:1" \
+		"W98RW Sans:fonts/ter-u12n.bdf:400:1:prop:pad=1"
 $(B)/OEM%.FON: $(FONTDEPS)
 	@mkdir -p $(B)
 	python3 tools/mkfon.py $@ $* W98OEM "W98RW Terminal:fonts/ter-u16n.bdf:400:2" \
@@ -196,13 +197,14 @@ $(B)/WINMM.DLL: $(WINMMSRC) w32/winmm/winmm.h w32/lib/mini.h
 	$(MINGW) $(GUIFLAGS) -Os -D_WINMM_ -Wl,--image-base,0xBF600000 -Wl,-e,_DllMain@12 -o $@ $(WINMMSRC) -lkernel32 -lgcc
 
 # Small system DLLs that programs of the Windows 98 era link (Winamp,
-# IrfanView): OLE32 (task allocator, GUID strings, no COM classes),
+# IrfanView): OLE32 (COM activation of in-process servers, task allocator,
+# GUID strings),
 # VERSION (file version resources), WSOCK32 (sockets without a network,
 # WinSock 1.1 ordinals), WINSPOOL.DRV (no printers). All in the shared
 # arena below WINMM.
-$(B)/OLE32.DLL: w32/ole32/ole32.c w32/lib/mini.c w32/lib/mini.h
+$(B)/OLE32.DLL: w32/ole32/ole32.c w32/ole32/com.c w32/lib/mini.c w32/lib/mini.h
 	@mkdir -p $(B)
-	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3C0000 -Wl,-e,_DllMain@12 -o $@ w32/ole32/ole32.c w32/lib/mini.c -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3C0000 -Wl,-e,_DllMain@12 -o $@ w32/ole32/ole32.c w32/ole32/com.c w32/lib/mini.c -ladvapi32 -luser32 -lgdi32 -lkernel32 -luuid -lgcc
 $(B)/VERSION.DLL: w32/version/version.c w32/lib/mini.c w32/lib/mini.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3E0000 -Wl,-e,_DllMain@12 -o $@ w32/version/version.c w32/lib/mini.c -lkernel32 -lgcc
@@ -426,6 +428,16 @@ $(B)/APPTEST.EXE: tests/apptest.c $(B)/apptest.res.o
 		-Wl,--disable-dynamicbase -o $@ $^ -lcomctl32 -lcomdlg32 -lshell32 -lole32 -luuid -lversion -lwsock32 \
 		-lwinspool -luser32 -lgdi32
 
+# COMTEST.EXE: COM activation in OLE32, with COMTDLL.DLL as the server
+$(B)/COMTDLL.DLL: tests/comtdll.c tests/comtest.h
+	@mkdir -p $(B)
+	$(MINGW) $(TDLLFLAGS) -Wl,--kill-at -o $@ $< -ladvapi32 -lkernel32 -luuid
+$(B)/COMTEST.EXE: tests/comtest.c tests/comtest.h
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
+		-Wl,--disable-dynamicbase -o $@ $< -lole32 -luuid
+
 $(B)/REGTEST.EXE: tests/regtest.c
 	@mkdir -p $(B)
 	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation \
@@ -495,6 +507,31 @@ $(B)/DOSPRMPT.EXE: apps/dosprmpt/dosprmpt.c apps/dosprmpt/dosprmptres.h $(B)/dos
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--disable-dynamicbase \
 		-Wl,--no-insert-timestamp -s -o $@ $< $(B)/dosprmpt.res.o -lkernel32 -luser32 -lgdi32 -lgcc
 
+# Video for Windows (docs/directx/video.md, stage DX-9): MSVFW32.DLL (the
+# compression manager, DrawDib, our Cinepak / Video 1 / RLE decompressors)
+# and AVIFIL32.DLL (reading AVI files), private to each process at
+# 070000000h and 070200000h. The decompressors are built for speed.
+# AVITEST.EXE checks them on the AVI files in tests/video.
+VFWSRC := w32/msvfw32/icm.c w32/msvfw32/drawdib.c w32/msvfw32/codec.c w32/lib/mini.c
+VFWDEC := $(patsubst w32/msvfw32/%.c,$(B)/obj/vfw_%.o,w32/msvfw32/cvid.c w32/msvfw32/msvc.c w32/msvfw32/rle.c)
+$(B)/obj/vfw_%.o: w32/msvfw32/%.c w32/msvfw32/msvfw.h w32/lib/mini.h
+	@mkdir -p $(B)/obj
+	$(MINGW) $(GUIFLAGS) -c -o $@ $<
+$(B)/MSVFW32.DLL: $(VFWSRC) $(VFWDEC) w32/msvfw32/msvfw.h w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x70000000 -Wl,-e,_DllMain@12 -o $@ $(VFWSRC) $(VFWDEC) \
+		-luser32 -lgdi32 -lkernel32 -lgcc
+AVISRC := $(wildcard w32/avifil32/*.c) w32/lib/mini.c
+$(B)/AVIFIL32.DLL: $(AVISRC) w32/avifil32/avi.h w32/lib/mini.h $(B)/MSVFW32.DLL
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x70200000 -Wl,-e,_DllMain@12 -o $@ $(AVISRC) \
+		-lmsvfw32 -lkernel32 -luuid -lgcc
+$(B)/AVITEST.EXE: tests/avitest.c tests/video/frames.h
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lavifil32 -lmsvfw32 -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+
 # the same as a DLL, for the desktop shell: DosPromptOpen(cmd) opens a DOS
 # window in the calling program (Win32 programs cannot start others yet)
 $(B)/DOSPRMPT.DLL: apps/dosprmpt/dosprmpt.c apps/dosprmpt/dosprmptres.h $(B)/dosprmpt.res.o
@@ -508,7 +545,7 @@ $(B)/DOSPRMPT.DLL: apps/dosprmpt/dosprmpt.c apps/dosprmpt/dosprmptres.h $(B)/dos
 $(FD)/boot.img:
 	bash scripts/freedos.sh
 
-images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(FD)/boot.img
+images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(FD)/boot.img
 	B=$(B) bash scripts/mkimages.sh
 
 test: all hosttest
