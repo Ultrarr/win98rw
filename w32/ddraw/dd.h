@@ -85,6 +85,10 @@ int hel_init(void);
 void hel_use_heap(DWORD start, DWORD end);  /* the video memory heap: offsets from disp.fb */
 int native_init(void);                  /* native.c: the display driver's own HAL, if any */
 void native_resume(void);
+void hal_init(void);                    /* hal.c: the chip driver, if GDI32 has an accelerator */
+const char *hal_name(void);             /* its chip, NULL without one */
+extern DWORD hal_blts, hal_fills;       /* what the chip did */
+void dd_sync(void);                     /* before the CPU touches video memory: the blitter is done */
 void hel_vblank(int end);               /* wait for the start (end: the end) of vertical blank */
 int hel_in_vblank(void);
 DWORD vram_alloc(DWORD size);           /* offset from disp.fb, 0 when full */
