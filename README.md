@@ -7,6 +7,10 @@ memory and CPU use. Target machines: 486 to Pentium III (Intel, AMD,
 Transmeta Crusoe); it is tested on a collection of old laptops
 ([docs/HARDWARE.md](docs/HARDWARE.md)).
 
+> **Independent project.** win98rw is not affiliated with, endorsed by or
+> sponsored by Microsoft Corporation, and it contains no Microsoft code.
+> See [Trademarks and affiliation](#trademarks-and-affiliation).
+
 ## What works today
 
 The system starts from DOS, like Windows 98 from `WIN.COM`:
@@ -99,6 +103,31 @@ in the run summary. How to try them in 86Box and on a real laptop:
   against ([docs/BENCH.md](docs/BENCH.md); only the numbers are in the
   repository) and as a source of drivers to test with.
 - **Toolchain:** always the latest stable releases.
+
+## Trademarks and affiliation
+
+win98rw is an independent, community-written project. It is not affiliated
+with, endorsed by, sponsored by or otherwise connected to Microsoft
+Corporation.
+
+- Microsoft, Windows, Windows 95, Windows 98, MS-DOS, DirectX, Direct3D,
+  DirectDraw, DirectSound, DirectInput, DirectMusic, Win32 and other
+  Microsoft product names are trademarks or registered trademarks of
+  Microsoft Corporation in the United States and/or other countries. Other
+  product and company names (Winamp, IrfanView, Sound Blaster, Pentium,
+  Crusoe and so on) belong to their respective owners.
+- These names are used only to describe what win98rw is compatible with.
+  Such use does not imply any endorsement or connection.
+- The repository and its build artifacts contain no Microsoft code or
+  files. Everything is written from public documentation, open projects and
+  observed behaviour under the clean-room rules in
+  [docs/CLEANROOM.md](docs/CLEANROOM.md). File and DLL names such as
+  `KERNEL32.DLL` are kept only because programs look them up by name.
+- win98rw does not ship any part of Windows 98. Where a real Windows 98
+  driver or other file is wanted (for example `SB16.VXD`), users supply it
+  from their own licensed copy of Windows.
+- Third-party programs mentioned here (Winamp, IrfanView) are not part of
+  win98rw and are distributed under their own licenses.
 
 ## License
 
