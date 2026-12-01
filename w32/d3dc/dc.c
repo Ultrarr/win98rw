@@ -1212,7 +1212,7 @@ static int input_map(const struct dc_vs *vs, const struct dc_decl *dl, BYTE *reg
 {
     for (int i = 0; i < dl->n; i++) {
         reg[i] = 0xFF;
-        if ((vs->version & 0xFFFF) < 0x200) {
+        if (vs->decl) {                 /* D3D8: the declaration names the registers */
             reg[i] = dl->e[i].reg;
             continue;
         }
