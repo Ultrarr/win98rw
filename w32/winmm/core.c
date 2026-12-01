@@ -1,6 +1,6 @@
 /* WINMM core: the DLL, the kernel vendor API, the pump, callbacks,
  * multimedia timers (timeGetTime, timeSetEvent ...), error texts and the
- * stubs for the parts we do not have (joystick, aux, wave input, MIDI input,
+ * stubs for the parts we do not have (joystick, aux, MIDI input,
  * installable drivers).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
@@ -100,6 +100,7 @@ void pump(void)
     in_pump[slot] = pid;
     last_pump = now_ms();
     wave_pump();
+    wavein_pump();
     extern void (WINAPI *ext_pump)(void);
     extern DWORD ext_pid;
     if (ext_pump && ext_pid == pid)
@@ -115,7 +116,7 @@ void pump(void)
 static void WINAPI idle_hook(void)
 {
     extern DWORD ext_pid;
-    if (want && (wave_busy() || timers_busy() || sound_busy() || streams_busy() || ext_pid == me()))
+    if (want && (wave_busy() || wavein_busy() || timers_busy() || sound_busy() || streams_busy() || ext_pid == me()))
         pump();
 }
 
@@ -349,28 +350,6 @@ EXPORT MMRESULT WINAPI midiOutGetErrorTextA(MMRESULT e, LPSTR b, UINT n) { retur
 EXPORT MMRESULT WINAPI midiOutGetErrorTextW(MMRESULT e, LPWSTR b, UINT n) { return err_textw(e, b, n, 0); }
 EXPORT MMRESULT WINAPI midiInGetErrorTextA(MMRESULT e, LPSTR b, UINT n) { return err_text(e, b, n, 0); }
 EXPORT MMRESULT WINAPI midiInGetErrorTextW(MMRESULT e, LPWSTR b, UINT n) { return err_textw(e, b, n, 0); }
-
-/* ------------------------------------------------- wave input: none yet */
-
-EXPORT UINT WINAPI waveInGetNumDevs(void) { return 0; }
-EXPORT MMRESULT WINAPI waveInGetDevCapsA(UINT_PTR d, LPWAVEINCAPSA c, UINT n) { return MMSYSERR_BADDEVICEID; }
-EXPORT MMRESULT WINAPI waveInGetDevCapsW(UINT_PTR d, LPWAVEINCAPSW c, UINT n) { return MMSYSERR_BADDEVICEID; }
-EXPORT MMRESULT WINAPI waveInOpen(LPHWAVEIN h, UINT d, LPCWAVEFORMATEX f, DWORD_PTR cb, DWORD_PTR i, DWORD fl)
-{
-    if (h)
-        *h = NULL;
-    return MMSYSERR_BADDEVICEID;
-}
-EXPORT MMRESULT WINAPI waveInClose(HWAVEIN h) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI waveInPrepareHeader(HWAVEIN h, LPWAVEHDR p, UINT n) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI waveInUnprepareHeader(HWAVEIN h, LPWAVEHDR p, UINT n) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI waveInAddBuffer(HWAVEIN h, LPWAVEHDR p, UINT n) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI waveInStart(HWAVEIN h) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI waveInStop(HWAVEIN h) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI waveInReset(HWAVEIN h) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI waveInGetPosition(HWAVEIN h, LPMMTIME t, UINT n) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI waveInGetID(HWAVEIN h, LPUINT id) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI waveInMessage(HWAVEIN h, UINT m, DWORD_PTR a, DWORD_PTR b) { return MMSYSERR_INVALHANDLE; }
 
 /* ---------------------------------------------------- MIDI input: none */
 

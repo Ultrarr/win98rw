@@ -8,6 +8,9 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include <dsound.h>
+#ifndef E_PROP_ID_UNSUPPORTED
+#define E_PROP_ID_UNSUPPORTED ((HRESULT)0x80070490)
+#endif
 #ifndef WAVE_FORMAT_EXTENSIBLE
 #define WAVE_FORMAT_EXTENSIBLE 0xFFFE
 #endif
@@ -27,6 +30,7 @@ struct dsbuf {
     const void *const *vt;              /* IDirectSoundBuffer8 */
     const void *const *vt3d;            /* IDirectSound3DBuffer or IDirectSound3DListener */
     const void *const *vtnot;           /* IDirectSoundNotify */
+    const void *const *vtks;            /* IKsPropertySet: no property sets */
     LONG ref;
     struct dsdev *dev;
     struct dsbuf *next;
@@ -74,6 +78,12 @@ extern struct dsdev *the_dev;
 extern CRITICAL_SECTION ds_cs;
 static inline void ds_lock(void) { EnterCriticalSection(&ds_cs); }
 static inline void ds_unlock(void) { LeaveCriticalSection(&ds_cs); }
+
+/* capture.c */
+int cap_guid_ours(LPCGUID g);
+const GUID *cap_device_guid(void);
+HRESULT cap_new(REFIID iid, void **out, int is8);
+HRESULT duplex_new(REFIID iid, void **out);
 
 /* mix.c */
 void mix_init(struct dsdev *d);
