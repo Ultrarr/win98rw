@@ -15,7 +15,7 @@ u8 *xb;
 static int trace;
 
 /* k32_entry(struct w32boot *) from W32RUN (far call; returns with RETF).
- * k32_exit_to_dos(code) unwinds to it from anywhere (ExitProcess). */
+ * k32_unwind(code) unwinds to it from anywhere (k32_exit_to_dos). */
 __asm__(
     ".globl _k32_entry\n"
     "_k32_entry:\n"
@@ -27,8 +27,8 @@ __asm__(
     "k32_back:\n"
     "  popl %edi\n  popl %esi\n  popl %ebx\n  popl %ebp\n"
     "  lret\n"
-    ".globl _k32_exit_to_dos\n"
-    "_k32_exit_to_dos:\n"
+    ".globl _k32_unwind\n"
+    "_k32_unwind:\n"
     "  movl 4(%esp), %eax\n"
     "  movl _k32_boot_esp, %esp\n"
     "  jmp k32_back\n"
@@ -213,6 +213,22 @@ int rm_int(u8 vec, struct rm *r)
 
 int dos(struct rm *r)
 {
+    /* a call that changes files, or starts a DOS program that may */
+    switch ((r->eax >> 8) & 0xFF) {
+    case 0x3D:
+        if (!(r->eax & 3))
+            break;
+        ini_changed();
+        break;
+    case 0x6C:
+        if (!(r->ebx & 3) && (r->edx & 0xFFFF) == 1)
+            break;
+        ini_changed();
+        break;
+    case 0x3C: case 0x40: case 0x41: case 0x4B: case 0x56: case 0x5A: case 0x5B:
+        ini_changed();
+        break;
+    }
     if (!r->ds) r->ds = boot.rmseg;
     if (!r->es) r->es = boot.rmseg;
     r->flags = 0;
@@ -297,9 +313,12 @@ u32 k32_main(struct w32boot *b)
     if (!m) {
         note("W32RUN: cannot load %s%s\r\n", prog,
              err == ERROR_FILE_NOT_FOUND ? " (not found)" : err == ERROR_BAD_EXE_FORMAT ? " (not a Win32 program)" : " (a DLL or function is missing)");
+        k32_break_restore();
         return 255;
     }
-    return k32_run_exe(m);
+    u32 code = k32_run_exe(m);
+    k32_break_restore();
+    return code;
 }
 
 /* ------------------------------------------------- for USER32 and GDI32 */

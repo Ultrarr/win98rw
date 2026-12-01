@@ -55,12 +55,23 @@ Lower is better everywhere except free memory.
 | CPU taken by the idle system | for 2 s the probe spins a loop of known length and calls `Sleep(0)` after every 131,072 instructions, like an ordinary program; the share of instructions the virtual CPU could have run but the probe did not get went to the system (interrupts, scheduler, other processes) |
 | Start and exit of a Win32 program | `CreateProcess("W32PROBE /C")` until the process ends (best of 3) |
 | Start of a program that opens a window | the same with `/W`: registers a class, opens, paints and closes a window |
-| Start of FM.EXE until its window answers | `CreateProcess("FM.EXE")` until `FindWindow("FMMain")` finds the window and it answers `SendMessage(WM_NULL)` |
+| Start of FM.EXE until it is ready for input | the file manager in `C:\BENCH`, both panels on that folder with 30 files: `CreateProcess` until `WaitForInputIdle` returns, `FindWindow("FMMain")` finds the window and it answers `SendMessage(WM_NULL)` (best of 3) |
 | Create, paint and close a window | inside the probe's process, average of 5 |
 | PostMessage + GetMessage | in one thread, average of 1000 |
 | SendMessage to the shell | `SendMessage(WM_NULL)` to the `Shell_TrayWnd` window (Explorer or SHELL.EXE) in another process, average of 200 |
 | System Win32 DLLs in memory | Windows 98: total image size of the DLLs loaded at the desktop (Toolhelp); win98rw: the DLLs imported by SHELL.EXE and W32PROBE.EXE, by `SizeOfImage` |
 | Kernel image | Windows 98: size of VMM32.VXD; win98rw: W98RW.SYS |
+
+The FM.EXE row is the whole start: the program is loaded, has read its
+settings and the folder for both panels, has painted its window and waits
+for a message. It is not "until the window exists": how early another
+program sees a new window depends on when the scheduler lets it look, not
+on how long the start takes. The probe makes the workload the same on both
+systems: it creates `FILE01.TXT`..`FILE30.TXT` in `C:\BENCH` and writes
+both panels' folder into `C:\BENCH\FM.INI` before it measures. The first
+of the three starts reads the program from the disk; later ones find it in
+memory on both systems (Windows 98: its file cache; win98rw: the copy
+KERNEL32 keeps of a program that is started again).
 
 If a child process does not exit within 15 s (FM.EXE: within 10 s after
 `WM_CLOSE`), the probe writes `hung`, and if the probe does not finish
@@ -168,7 +179,9 @@ with the QEMU plugin [`tools/qprof`](../tools/qprof/qprof.c), which counts
 executed instructions by address, and prints the busiest functions in
 each phase. The probe marks the phases itself (`PHASE(n)` in W32PROBE:
 `MOV EAX, 4D5250xxh`): 1 idle, 2 program start, 3 programs with a window,
-4 FM.EXE, 5 window, 6 PostMessage, 7 SendMessage. Symbols come from
+4 FM.EXE, 5 window, 6 PostMessage, 7 SendMessage; phases 2 to 4 mark the
+last of the three starts, the one like the best that is reported, and
+phase 4 ends when FM.EXE is ready. Symbols come from
 unstripped copies of the DLLs and EXEs, built with the same Makefile
 commands without `-s`, and from `build/kernel.elf`. The numbers are exact
 and identical from run to run. Needs QEMU with plugins and its
@@ -189,6 +202,8 @@ machine with Linux and QEMU (never in CI):
    `C:\WINDOWS\START MENU\PROGRAMS\STARTUP\`, `FM.EXE` and `FM.INI` into
    `C:\BENCH\`, the files `C:\PROBE.BEN` and `C:\PROBE.DBG` (any content),
    `BootDelay=0` in the `[Options]` of `C:\MSDOS.SYS` (otherwise Windows
-   waits 2 s for F8, and win98rw does not).
+   waits 2 s for F8, and win98rw does not). The probe adds its 30 files
+   and the `[Panels]` of `FM.INI` itself. Keep the installed disk as it is
+   and measure on a copy: the run leaves the disk changed.
 3. `scripts/bench-win98.sh DISK.img VMM32_KB`, then copy
    `build/bench-win98/results.json` to `docs/bench/win98.json`.

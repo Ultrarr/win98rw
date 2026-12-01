@@ -15,6 +15,9 @@
 #include "k32.h"
 
 struct thread threads[MAX_THREADS];
+/* One more than the highest slot ever used: the table is memory on demand,
+ * and a scan of all of it would take all its pages for good. */
+u32 threads_top;
 static u32 tgen;
 static u8 zero_peb[0x200];              /* NT programs may look at fs:[30h] */
 
@@ -33,8 +36,10 @@ struct thread *thread_new(struct proc *p)
             t = &threads[i];
     if (!t)
         return NULL;
+    if ((u32)(t - threads) >= threads_top)
+        threads_top = (u32)(t - threads) + 1;
     int first = 1;
-    for (u32 i = 0; i < MAX_THREADS; i++)
+    for (u32 i = 0; i < threads_top; i++)
         if (&threads[i] != t && threads[i].state != T_FREE && threads[i].proc == p)
             first = 0;
     memset(t, 0, sizeof *t);
@@ -61,7 +66,7 @@ _Static_assert(__builtin_offsetof(struct teb, thread) == TEB_THREAD, "TEB layout
 void thread_reap(void)
 {
     struct thread *me = k32_self();
-    for (u32 i = 0; i < MAX_THREADS; i++) {
+    for (u32 i = 0; i < threads_top; i++) {
         struct thread *t = &threads[i];
         if (t->state != T_DONE || t == me)
             continue;
@@ -90,7 +95,7 @@ static void kill_kernel_thread(struct thread *t)
 void thread_kill_others(struct proc *p, u32 code)
 {
     struct thread *me = k32_self();
-    for (u32 i = 0; i < MAX_THREADS; i++) {
+    for (u32 i = 0; i < threads_top; i++) {
         struct thread *t = &threads[i];
         if (t->state == T_RUN && t->proc == p && t != me) {
             kill_kernel_thread(t);
@@ -201,7 +206,7 @@ EXPORT DECLSPEC_NORETURN VOID WINAPI ExitThread(DWORD code)
 {
     struct thread *me = k32_self();
     int others = 0;
-    for (u32 i = 0; i < MAX_THREADS; i++)
+    for (u32 i = 0; i < threads_top; i++)
         if (&threads[i] != me && threads[i].state == T_RUN && threads[i].proc == me->proc)
             others = 1;
     if (!others)
@@ -226,7 +231,7 @@ EXPORT BOOL WINAPI TerminateThread(HANDLE h, DWORD code)
     if (t->state != T_RUN)
         return TRUE;
     int others = 0;
-    for (u32 i = 0; i < MAX_THREADS; i++)
+    for (u32 i = 0; i < threads_top; i++)
         if (&threads[i] != t && threads[i].state == T_RUN && threads[i].proc == t->proc)
             others = 1;
     if (!others) {                      /* its process's last thread */
@@ -317,7 +322,7 @@ EXPORT DWORD WINAPI TlsAlloc(void)
     for (u32 i = 0; i < TLS_SLOTS; i++)
         if (!p->tls_used[i]) {
             p->tls_used[i] = 1;
-            for (u32 k = 0; k < MAX_THREADS; k++)
+            for (u32 k = 0; k < threads_top; k++)
                 if (threads[k].state != T_FREE && threads[k].proc == p)
                     threads[k].tls[i] = NULL;
             return i;
@@ -377,7 +382,7 @@ EXPORT LONG WINAPI InterlockedCompareExchange(LONG volatile *p, LONG v, LONG cmp
 
 static int thread_alive(DWORD tid)
 {
-    for (u32 i = 0; i < MAX_THREADS; i++)
+    for (u32 i = 0; i < threads_top; i++)
         if (threads[i].state == T_RUN && threads[i].tid == tid)
             return 1;
     return 0;

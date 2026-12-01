@@ -614,7 +614,19 @@ EXPORT BOOL WINAPI EnumSystemCodePagesA(CODEPAGE_ENUMPROCA fn, DWORD f)
 static int fmt_put(char *out, int n, int *k, const char *s)
 {
     char b[64];
-    int len = put_str(s, b, sizeof b);
+    int len = 0;
+    while (s[len] && (u8)s[len] < 0x80)
+        len++;
+    if (!s[len]) {                      /* ASCII is the same in every code page */
+        for (int i = 0; i < len; i++) {
+            if (n && *k >= n - 1)
+                return 0;
+            if (n) out[*k] = s[i];
+            (*k)++;
+        }
+        return 1;
+    }
+    len = put_str(s, b, sizeof b);
     for (int i = 0; i < len - 1; i++) {
         if (n && *k >= n - 1)
             return 0;
@@ -861,26 +873,36 @@ EXPORT int WINAPI CompareStringA(LCID l, DWORD f, LPCSTR a, int na, LPCSTR b, in
         return 0;
     }
     nls_load();
-    if (na < 0) na = (int)strlen(a);
-    if (nb < 0) nb = (int)strlen(b);
+    /* a negative length: up to the NUL, found on the way */
+    int za = na < 0, zb = nb < 0;
     int nocase = (f & NORM_IGNORECASE) != 0;
-    int i = 0, j = 0;
+    /* the weights of the ANSI code page's 256 bytes, worked out once */
+    static u32 wt[2][256];
+    static u8 wt_ok[2];
+    if (!wt_ok[nocase]) {
+        for (u32 c = 0; c < 256; c++)
+            wt[nocase][c] = weight(to_w((u8)c), nocase);
+        wt_ok[nocase] = 1;
+    }
+    int i = 0, j = 0, ea = 0, eb = 0;
     for (;;) {
         if (f & NORM_IGNORESYMBOLS) {
-            while (i < na && (ansi.ctype[(u8)a[i]] & (C1_PUNCT | C1_SPACE))) i++;
-            while (j < nb && (ansi.ctype[(u8)b[j]] & (C1_PUNCT | C1_SPACE))) j++;
+            while ((za ? a[i] : i < na) && (ansi.ctype[(u8)a[i]] & (C1_PUNCT | C1_SPACE))) i++;
+            while ((zb ? b[j] : j < nb) && (ansi.ctype[(u8)b[j]] & (C1_PUNCT | C1_SPACE))) j++;
         }
-        if (i >= na || j >= nb)
+        ea = za ? !a[i] : i >= na;
+        eb = zb ? !b[j] : j >= nb;
+        if (ea || eb)
             break;
         if (a[i] != b[j]) {
-            u32 x = weight(to_w((u8)a[i]), nocase), y = weight(to_w((u8)b[j]), nocase);
+            u32 x = wt[nocase][(u8)a[i]], y = wt[nocase][(u8)b[j]];
             if (x != y)
                 return x < y ? CSTR_LESS_THAN : CSTR_GREATER_THAN;
         }
         i++, j++;
     }
-    if (i < na) return CSTR_GREATER_THAN;
-    if (j < nb) return CSTR_LESS_THAN;
+    if (!ea) return CSTR_GREATER_THAN;
+    if (!eb) return CSTR_LESS_THAN;
     return CSTR_EQUAL;
 }
 

@@ -402,11 +402,16 @@ static void terminate(struct regs *r, u8 code)
 
 /* ------------------------------------------------------ memory blocks */
 
+static int blocks_top;          /* no block in use from here on */
+
 static int block_new(void)
 {
     for (int i = 0; i < MAX_BLOCKS; i++)
-        if (!blocks[i].used)
+        if (!blocks[i].used) {
+            if (i >= blocks_top)
+                blocks_top = i + 1;
             return i;
+        }
     return -1;
 }
 
@@ -414,7 +419,7 @@ static int block_new(void)
  * blocks of other address spaces do not count. */
 static int block_at(u32 lin, u32 npages)
 {
-    for (int b = 0; b < MAX_BLOCKS; b++)
+    for (int b = 0; b < blocks_top; b++)
         if (blocks[b].used && (blocks[b].as == AS_SHARED || blocks[b].as == cur_as) &&
             lin < blocks[b].lin + (blocks[b].npages + 1) * 4096 &&
             blocks[b].lin < lin + npages * 4096)

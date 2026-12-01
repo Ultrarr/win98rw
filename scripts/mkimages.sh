@@ -130,5 +130,8 @@ mcopy -o -i "$b/bench-hd.img@@32256" \
     "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/MSVCRT.DLL" "$b/SHELL.EXE" "$tmp/SHELL.INI" \
     "$b/DOSPRMPT.DLL" "$b/FM.EXE" "$root/apps/fm/FM.INI" "$b/W32PROBE.EXE" \
     "$b/SYS1251.FON" "$b/SYS1252.FON" "$b/OEM866.FON" "$b/OEM437.FON" "${config[@]}" ::/
+# the folder the probe starts FM.EXE in: the same two files as on Windows 98
+mmd -i "$b/bench-hd.img@@32256" ::/BENCH
+mcopy -o -i "$b/bench-hd.img@@32256" "$b/FM.EXE" "$root/apps/fm/FM.INI" ::/BENCH/
 
 mdir -i "$b/interactive.img" ::/

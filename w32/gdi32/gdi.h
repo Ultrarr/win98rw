@@ -84,13 +84,19 @@ struct face {
     int removed;                /* RemoveFontResource */
     char name[LF_FACESIZE];
     u32 drv_font[2];            /* drv.c: the realized font for the display driver, normal and bold */
-    u8 *cw;                     /* font.c: the width of each of the 256 characters, made on first use */
+    struct gtab *gt;            /* font.c: where each of the 256 characters is, made on first use */
+};
+/* a face's characters, looked up once: width, the rows that have ink
+ * (top to bot - 1; equal: none) and the bits (NULL: none) */
+struct gtab {
+    u8 w[256], top[256], bot[256];
+    const u8 *bits[256];
 };
 struct font { LOGFONTA lf; const struct face *face; int bold; };   /* bold: made up from a normal face */
 void font_init(void);
 const struct face *font_match(const LOGFONTA *lf);
 int glyph(const struct face *f, u8 c, const u8 **bits);  /* width; bits: columns of 8 pixels, h bytes each */
-const u8 *face_widths(const struct face *f);            /* 256 widths; NULL: ask glyph() */
+const struct gtab *face_glyphs(const struct face *f);   /* NULL (a width over 255): ask glyph() */
 void face_metrics(const struct face *f, const struct font *ft, TEXTMETRICA *tm);
 struct gpal { int n; PALETTEENTRY e[256]; };
 struct gobj {

@@ -215,7 +215,7 @@ void proc_reap(void)
     for (u32 i = 1; i < MAX_PROCS; i++)
         if (procs[i].state == P_DONE && procs[i].as_live)
             k32_reap_due = 1;
-    for (u32 i = 0; i < MAX_THREADS; i++)
+    for (u32 i = 0; i < threads_top; i++)
         if (threads[i].state == T_DONE && (threads[i].fs || threads[i].stack_h))
             k32_reap_due = 1;
 }
@@ -300,7 +300,7 @@ static struct thread *thread_of(u32 tid)
         struct thread *t = &threads[tid & (MAX_THREADS - 1)];
         return t->state == T_RUN && t->tid == tid ? t : NULL;
     }
-    for (u32 i = 0; i < MAX_THREADS; i++)
+    for (u32 i = 0; i < threads_top; i++)
         if (threads[i].state == T_RUN && threads[i].tid == tid)
             return &threads[i];
     return NULL;
@@ -319,7 +319,7 @@ void k32_wake(u32 tid)
         }
         return;
     }
-    for (u32 i = 0; i < MAX_THREADS; i++) {
+    for (u32 i = 0; i < threads_top; i++) {
         struct thread *t = &threads[i];
         if (t->state == T_RUN && t->waiting && (!tid || t->tid == tid)) {
             u32 k = t->kid;
