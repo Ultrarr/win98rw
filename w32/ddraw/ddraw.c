@@ -76,6 +76,11 @@ static HRESULT WINAPI dd_QueryInterface(void *This, REFIID riid, void **out)
     else if (IsEqualGUID(riid, &IID_IDirectDraw2)) want = DD2;
     else if (IsEqualGUID(riid, &IID_IDirectDraw4)) want = DD4;
     else if (IsEqualGUID(riid, &IID_IDirectDraw7)) want = DD7;
+    else if (d3d_iid(riid) == 1) {
+        const struct w98rw_d3dhooks *h = d3d_hooks();
+        if (h)
+            return h->ddraw_qi(This, ddver_number(ver), &dd->d3d, riid, out);
+    }
     if (want < 0) {
         TRACE("QueryInterface for an interface we do not have\n");
         return E_NOINTERFACE;
@@ -97,6 +102,8 @@ static void dd_destroy(struct ddraw *dd)
     TRACE("DirectDraw object %p goes\n", dd);
     if (excl_owner == dd)
         excl_owner = NULL;
+    if (dd->d3d && d3d_hooks())
+        d3d_hooks()->ddraw_gone(dd->d3d);
     dd_restore_mode(dd);
     while (dd->surfaces) {
         struct surface *s = dd->surfaces;

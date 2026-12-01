@@ -29,7 +29,7 @@ IrfanView).
 | 3 | Драйверы VxD: загрузчик LE, сервисы VMM, встроенные VPICD/VDMAD/VXDLDR/V86MMGR/CONFIGMG/VDD, реестр и SYSTEM.INI | основное готово |
 | 4 | Win32: KERNEL32, MSVCRT, GDI32, USER32, ADVAPI32, процессы, потоки, SEH | идёт: каталог у каждого процесса, WM_ACTIVATEAPP |
 | 5 | Оболочка и программы: SHELL, FM, CONTROL, REGEDIT, окно DOS | первые версии готовы |
-| 6 | DirectX 1–9 и драйверы дисплея и звука ([directx/plan.md](directx/plan.md), стадии DX-0…DX-10) | начато: DX-10, DX-2, DX-3 |
+| 6 | DirectX 1–9 и драйверы дисплея и звука ([directx/plan.md](directx/plan.md), стадии DX-0…DX-10) | начато: DX-10, DX-2, DX-3, DX-6 |
 | 7 | Настоящее железо и скорость: 86Box, ноутбуки, профилирование | начато: замеры, 86Box |
 
 ## Сейчас в работе
@@ -42,6 +42,7 @@ IrfanView).
 | Win32 | текущий каталог у каждого процесса, WM_ACTIVATEAPP, ожидающие таймеры | этот файл, этап 4 |
 | Родные драйверы дисплея Windows 98 (DX-10) | Win16-хост, VDD, DIB engine готовы; дальше текст и курсоры в DIBENG, `Enable`, рисование GDI32 через драйвер | [directx/plan.md](directx/plan.md#stage-dx-10-hosting-native-windows-98-drivers-xl-a-decision), [cleanroom/win16-display.md](cleanroom/win16-display.md), [cleanroom/vdd.md](cleanroom/vdd.md) |
 | DirectDraw (DX-2) | DirectDraw на программном HEL | [directx/plan.md](directx/plan.md#stage-dx-2-directdraw-on-the-hel-l---first-priority) |
+| Direct3D (DX-6) | Direct3D 3–7 с программным растеризатором готов; дальше MIP-уровни, MMX-циклы, 8-битные цели Ramp, сравнение с Windows 98 | [directx/d3d.md](directx/d3d.md) |
 | WINMM и DirectSound (DX-3) | звук для Win32-программ и игр | [directx/plan.md](directx/plan.md#stage-dx-3-directsound-l) |
 | Скорость | замеры на каждом CI и профайлер готовы; запуск программ, SendMessage, простой и память быстрее Windows 98; дальше рисование (блиттер Cirrus) | [BENCH.md](BENCH.md) |
 | Кириллица | кодовые страницы, шрифты, раскладка и русские подписи в программах готовы; дальше DOS-шрифт 866 и KEYB | [NLS.md](NLS.md) |
@@ -271,9 +272,23 @@ Windows 98 DLL не используются.
 - [ ] DX-2 DirectDraw на HEL — **в работе**
 - [ ] DX-3 DirectSound — HEL готов (`DSOUND.DLL`, `DSTEST`); дальше события
   уведомлений, MMX, драйверы других чипов
-- [ ] DX-4 DirectInput; DX-5 2D-драйверы чипов (первым Cirrus);
-  DX-6 Direct3D 2–7 с программным устройством; DX-7 3D-драйверы
-  (Rage Pro M1, Radeon M6); DX-8 Direct3D 8/9; DX-9 остальное по запросу
+- [ ] DX-4 DirectInput; DX-5 2D-драйверы чипов (первым Cirrus)
+- [ ] DX-6 Direct3D — программное устройство готово:
+  - [x] `D3DIM.DLL` (`w32/d3dim/`, грузится из DDRAW при первом запросе
+    Direct3D, 6C000000h): IDirect3D 1/2/3/7, устройства 1/2/3/7,
+    execute-буферы, вьюпорты, свет, материалы, текстуры, вершинные
+    буферы, блоки состояний; геометрия (преобразования, освещение,
+    туман, отсечение); всё рисование — командами DrawPrimitives2 в
+    драйвер с интерфейсом DDK, к которому потом подключатся 3D-чипы
+  - [x] программный растеризатор (устройства RGB, MMX, Ramp):
+    перспективные текстуры, точечная и билинейная выборка, 8 стадий,
+    Z 16/32, смешивание, туман, цветовой ключ; 108 специализированных
+    пиксельных циклов. `D3DTEST /T` в CI, ~600 проверок пикселей
+  - [ ] MIP-уровни, MMX-циклы, цели 8 бит (Ramp), пользовательские
+    плоскости отсечения, генерация координат текстур, сравнение скорости
+    с Windows 98
+- [ ] DX-7 3D-драйверы (Rage Pro M1, Radeon M6); DX-8 Direct3D 8/9;
+  DX-9 остальное по запросу
 - [ ] DX-10 родные драйверы Windows 98 — **в работе**, начато по решению
   Егора 30.11 параллельно с остальным:
   - [x] Win16-хост `W16HOST.DLL` (`w16/`): загрузчик NE, переходы
