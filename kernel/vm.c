@@ -263,6 +263,8 @@ void vm_deliver_pending(struct regs *r)
     struct vm *v = vm_cur;
     if (!(r->eflags & EFL_IF))
         return;
+    if (!held && !v->virr && !v->tick_pending && !v->kbd_pending)
+        return;                     /* the common case: nothing requested */
     if (held) {                     /* already in service at the real PIC */
         u32 irq = most_urgent(held);
         held &= (u16)~(1u << irq);
@@ -271,7 +273,7 @@ void vm_deliver_pending(struct regs *r)
     }
     u16 lines = deliverable(v);
     if (!lines)
-        return;                     /* the common case */
+        return;
     u32 best = most_urgent(lines);
     if (best == 0 && v->tick_last && (lines & ~1u))
         best = most_urgent(lines & ~1u);

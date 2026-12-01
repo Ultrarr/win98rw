@@ -189,6 +189,18 @@ void vtd_recalc(void);
 extern u32 vtd_real_period;
 u32 vtd_ms(void);                           /* milliseconds since boot */
 u32 vtd_ms_seen(void);                      /* vtd_ms's last value: no PIT read */
+u32 vtd_ms_slack(void);                     /* how far vtd_ms() can be past vtd_ms_seen() */
+/* The scheduler's hint page (vendor API 31Ch): one kernel page that
+ * KERNEL32 may read, not write, so that Sleep(0) and other yields skip
+ * the trip into the kernel when no other thread can run (dpmi.c). */
+struct sched_hint {
+    volatile u32 ms;                        /* vtd_ms_seen() */
+    volatile u32 slack;                     /* vtd_ms_slack() */
+    volatile u32 alone;                     /* thread id + 1 that has nothing to yield to, or 0 */
+    volatile u32 due;                       /* then: the first time a waiting thread wakes, or ~0 */
+    u8 rest[4096 - 16];                     /* the page holds nothing else */
+};
+extern struct sched_hint sched_hint;
 u64 vtd_counts(void);                       /* PIT counts since boot */
 
 /* vdmad.c */

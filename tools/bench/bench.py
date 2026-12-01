@@ -37,6 +37,8 @@ METRICS = [
     ("kernel_kb", "Kernel image (VMM32.VXD / W98RW.SYS)", "KB", 0, 0.02, 4),
 ]
 LABELS = {k: l for k, l, *_ in METRICS}
+# the builds of the Makefile's CPU=
+CPU_BUILDS = {"486": "486", "pmmx": "Pentium MMX", "p2": "Pentium II/Crusoe"}
 LABELS["free_kb"] = "Memory free at the desktop"
 
 
@@ -202,6 +204,7 @@ def main():
         sha = os.environ.get("GITHUB_SHA") or os.popen(
             "git -C '%s' rev-parse --short HEAD 2>/dev/null" % a.build).read().strip()
         res["commit"] = sha[:7]
+        res["cpu"] = os.environ.get("CPU") or "486"      # the build (Makefile CPU=)
     else:
         dll_kb, kernel_kb = None, a.kernel_kb
     res["qemu"] = os.popen("${QEMU:-qemu-system-i386} --version").readline().strip()
@@ -227,13 +230,17 @@ def main():
     prev = json.load(open(a.prev)) if a.prev and os.path.exists(a.prev) else None
     lines, regressions = [], []
     title = "win98rw" + (f" {res['commit']}" if res.get("commit") else "")
+    if res.get("cpu"):
+        title += f", {CPU_BUILDS.get(res['cpu'], res['cpu'])} build"
     lines.append(f"## Speed and memory: {title}\n")
     lines.append("QEMU with a deterministic clock (`-icount`), see docs/BENCH.md. "
                  "Lower is better everywhere except free memory. ✅ better, ❌ worse "
                  "than Windows 98; ⚠️ worse than the previous run by more than the "
                  "threshold.\n")
     if prev:
-        lines.append(f"Previous run: {prev.get('commit') or 'earlier results'}.\n")
+        pcpu = prev.get("cpu") or "486"
+        lines.append(f"Previous run: {prev.get('commit') or 'earlier results'}, "
+                     f"{CPU_BUILDS.get(pcpu, pcpu)} build.\n")
     for name, r in res["profiles"].items():
         bp = (base or {}).get("profiles", {}).get(name, {})
         pp = (prev or {}).get("profiles", {}).get(name, {})

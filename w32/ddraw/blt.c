@@ -9,6 +9,9 @@
  * reading is slow, the keyed copy only writes the pixels it keeps.
  * No code is generated at run time (the Crusoe retranslates it at a high
  * cost; docs/directx/plan.md).
+ * The Pentium MMX and Pentium II builds (Makefile CPU=pmmx|p2) only start
+ * on a CPU with MMX, so they leave out the x87 copy; W98RW_DDCPU=pentium
+ * then picks the 486 loops.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 /* the blitters are the hot path: full optimisation here, the rest of
@@ -118,6 +121,7 @@ static void key32_c(BYTE *d0, const BYTE *s0, unsigned n, DWORD key, DWORD mask)
             *d = *s;
 }
 
+#ifndef __MMX__     /* the 486 build: also for the Pentium without MMX */
 /* ------------------------------------------------------------ Pentium */
 
 /* 64-bit moves through the x87: fild/fistp of a qword is exact */
@@ -147,6 +151,7 @@ static void copy_fpu(BYTE *d, const BYTE *s, unsigned n)
                      : "+r"(d), "+r"(s), "+r"(blocks) : : "memory", "cc");
     copy_movsd(d, s, n & 31);
 }
+#endif
 
 /* ---------------------------------------------------------------- MMX */
 
@@ -309,10 +314,13 @@ void blt_init(void)
         row_key8 = key8_mmx;
         row_key16 = key16_mmx;
         row_key32 = key32_mmx;
-    } else if (is_pentium) {
+    }
+#ifndef __MMX__
+    else if (is_pentium) {
         cpu_name = "Pentium";
         row_copy = copy_fpu;
     }
+#endif
 }
 
 /* ------------------------------------------------------------ the blits */

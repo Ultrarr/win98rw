@@ -12,7 +12,11 @@
 #include "kernel.h"
 
 u32 vtd_real_period = 65536;
-static u32 clock_ms, clock_frac;    /* time since boot: ms, and PIT counts * 1000 */
+/* clock_ms is the hint page's ms: time since boot in ms; clock_frac: PIT
+ * counts * 1000 not yet in it */
+struct sched_hint sched_hint __attribute__((aligned(4096), section(".bss.pagealigned")));
+#define clock_ms sched_hint.ms
+static u32 clock_frac;
 static u32 clock_last;
 static u64 clock_counts;            /* PIT counts since boot */
 
@@ -23,6 +27,9 @@ static void program_real(u32 p)
     outb(0x40, (u8)(p >> 8));       /* 65536 is written as 0 */
     vtd_real_period = p;
     clock_last = 0;                 /* the counter starts over */
+    /* vtd_ms() runs at least once per period (IRQ 0), and each call adds
+     * less than a period: so it is never more than this past clock_ms */
+    sched_hint.slack = (p * 1000 + 1193181) / 1193182 + 1;
 }
 
 static u32 real_count(void)
@@ -38,6 +45,7 @@ static u32 real_count(void)
 /* the time vtd_ms last saw, without reading the PIT: for bookkeeping
  * that can be a PIT period late (a thread's quantum) */
 u32 vtd_ms_seen(void) { return clock_ms; }
+u32 vtd_ms_slack(void) { return sched_hint.slack; }
 
 u32 vtd_ms(void)
 {

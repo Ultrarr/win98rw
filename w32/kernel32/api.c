@@ -1718,7 +1718,8 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
     } else {
         ok = dos_exec(path, tail, &code);
     }
-    pe_probe_end();
+    if (!child)
+        pe_probe_end();         /* else the child's loader takes the open file */
     if (cd) {
         DWORD e = last_error;
         SetCurrentDirectoryA(olddir);

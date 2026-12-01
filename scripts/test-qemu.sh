@@ -11,13 +11,16 @@
 # QEMU=path picks the emulator binary, LOGS=dir the log folder, REPEAT=n
 # boots every profile n times (for rare hangs), PROFILES="486 pentium3"
 # limits the profiles; SUMMARY counts the passes.
+# CPU=pmmx or CPU=p2 tests those builds (B=dir, scripts/cpu.sh): only on
+# the profiles whose CPU can run them, and once more on the CPU just below,
+# where the loader must refuse to start (exit code 9).
 set -uo pipefail
 qemu=${QEMU:-qemu-system-i386}
 repeat=${REPEAT:-1}
 profiles=${PROFILES:-}
 "$qemu" --version | head -1
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-b="$root/build"
+source "$root/scripts/cpu.sh"
 logs=${LOGS:-$b/logs}
 mkdir -p "$logs"
 fail=0
@@ -26,6 +29,7 @@ for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
     set -- $p
     cpu=$1 ram=$2 name="${1%%,*}-${2}m" passed=0
     [[ -n $profiles && " $profiles " != *" ${1%%,*} "* ]] && continue
+    (( $(qemu_level "$cpu") < cpu_level )) && continue
     for ((run = 1; run <= repeat; run++)); do
         log="$logs/$name.log"; [[ $repeat -gt 1 ]] && log="$logs/$name-$run.log"
         rm -f "${log%.log}.wav"
@@ -68,6 +72,7 @@ for snd in cs4231a AC97; do
         set -- $p
         cpu=$1 ram=$2 name="${snd,,}-${1%%,*}-${2}m"
         [[ -n $profiles && " $profiles " != *" ${1%%,*} "* ]] && continue
+        (( $(qemu_level "$cpu") < cpu_level )) && continue
         log="$logs/$name.log" wav="$logs/$name.wav"
         rm -f "$wav" "${wav%.wav}-fm.wav"
         timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot \
@@ -95,5 +100,25 @@ for snd in cs4231a AC97; do
         fi
     done
 done
+# A build for a newer CPU on the CPU just below it: the loader must say so
+# and stop (exit code 9) before the kernel runs
+older=
+(( cpu_level == 5 )) && older="486 20"
+(( cpu_level == 6 )) && older="pentium,mmx=on 32"
+if [[ -n $older ]]; then
+    set -- $older
+    name="refuse-${1%%,*}-${2}m" log="$logs/refuse-${1%%,*}-${2}m.log"
+    timeout 60 "$qemu" -cpu "$1" -m "$2" -display none -no-reboot \
+        -nic none -monitor none -serial none \
+        -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+        -drive "file=$b/test.img,format=raw,if=floppy,snapshot=on" -boot a
+    rc=$?
+    if [[ $rc -eq 19 ]] && grep -q 'This build of win98rw needs' "$log" && ! grep -q 'Kernel: starting' "$log"; then
+        echo "PASS $name: the loader refuses the ${1%%,*}"; summary+="$name 1/1  "
+    else
+        echo "FAIL $name (qemu exit $rc, want 19 = loader exit code 9)"; fail=1; summary+="$name 0/1  "
+        sed 's/^/    /' "$log"
+    fi
+fi
 echo "SUMMARY: $summary"
 exit $fail

@@ -3,7 +3,18 @@
 ## Where to get the images
 
 Every build in GitHub Actions publishes the `win98rw-images` artifact
-(Actions tab → the run you want → Artifacts). It contains:
+(Actions tab → the run you want → Artifacts), and the same for the two
+other CPU builds ([BUILD.md](BUILD.md)):
+
+| Artifact | Build | Laptops |
+|---|---|---|
+| `win98rw-images` | 486 | Libretto 20CT; runs on all of them |
+| `win98rw-images-pmmx` | Pentium MMX | Libretto 70CT, VAIO C1X |
+| `win98rw-images-p2` | Pentium II/Crusoe | VAIO Z505, VAIO C1VP, C1MW, Flybook A33i; the secondary tier |
+
+A build started on a CPU that is too old for it stops in the loader with
+`This build of win98rw needs a CPU with ...` (exit code 9). The loader's
+first line names the build. Each artifact contains:
 
 - `interactive.img`: a 1.44 MB boot floppy with FreeDOS, FreeCOM, the
   `W98RW.COM` loader, the `W98RW.SYS` kernel, the `TESTVXD.VXD` test
