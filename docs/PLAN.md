@@ -350,8 +350,15 @@ reference: [directx/README.md](directx/README.md). In short:
     ~600 pixel checks
   - [ ] MIP levels, MMX loops, 8-bit targets (Ramp), user clip planes,
     texture coordinate generation, speed comparison with Windows 98
-- [ ] DX-7 3D drivers (Rage Pro M1, Radeon M6); DX-8 Direct3D 8/9; DX-9
-  the rest on demand
+- [ ] DX-7 3D drivers (Rage Pro M1, Radeon M6)
+- [ ] DX-8 Direct3D 8/9 ([directx/d3d8.md](directx/d3d8.md)):
+  - [x] `D3D8.DLL` (6F000000h) and `D3D9.DLL` (6F800000h) on one core
+    (`w32/d3dc/`) over `D3DIM.DLL`'s `IDirect3DDevice7`: all device
+    methods, resources, swap chains, state blocks, declarations, event
+    queries, generated mipmaps; vertex shaders 1.1 and 2.0 in an x87
+    interpreter; `D3D8TEST` and `D3D9TEST` in CI (#92)
+  - [ ] pixel shaders, hardware vertex processing, cube and volume
+    textures, Wine's d3d8/d3d9 tests, games on the laptops
 - [ ] DX-9 video ([directx/video.md](directx/video.md)):
   - [x] Video for Windows: `MSVFW32.DLL` (compression manager, DrawDib,
     Cinepak, Video 1, RLE) and `AVIFIL32.DLL`; `AVITEST /T` in CI, frames
