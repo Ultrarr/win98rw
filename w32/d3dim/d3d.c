@@ -447,7 +447,15 @@ static HRESULT WINAPI d3d_EnumZBufferFormats(void *This, REFCLSID dev, LPD3DENUM
     return D3D_OK;
 }
 
-static HRESULT WINAPI d3d_EvictManagedTextures(void *This) { return D3D_OK; }
+static HRESULT WINAPI d3d_EvictManagedTextures(void *This)
+{
+    const struct d3d_driver *l[4];
+    int n = list_devices(7, l);
+    for (int i = 0; i < n; i++)
+        if (l[i]->EvictManaged)
+            l[i]->EvictManaged();
+    return D3D_OK;
+}
 
 /* --------------------------------------------------------------- tables */
 
