@@ -41,12 +41,19 @@ static inline int zcmp(DWORD f, DWORD a, DWORD b)
 DWORD pack_color(const struct target *t, DWORD argb)
 {
     DWORD r = (argb >> 16) & 255, g = (argb >> 8) & 255, b = argb & 255;
+    if (t->is8)
+        return pal8_index(t->pal, (int)r, (int)g, (int)b);
     return (r >> (8 - t->r_bits)) << t->r_sh | (g >> (8 - t->g_bits)) << t->g_sh | (b >> (8 - t->b_bits)) << t->b_sh |
            t->amask;
 }
 
 static inline void unpack_dst(const struct target *t, const BYTE *p, int o[4])
 {
+    if (t->is8) {
+        DWORD c = t->pal->argb[*p];
+        o[0] = (int)((c >> 16) & 255); o[1] = (int)((c >> 8) & 255); o[2] = (int)(c & 255); o[3] = 255;
+        return;
+    }
     DWORD v = t->bpp == 2 ? *(const WORD *)p : t->bpp == 3 ? (DWORD)p[0] | (DWORD)p[1] << 8 | (DWORD)p[2] << 16
                                                             : *(const DWORD *)p;
     int r = (int)((v >> t->r_sh) & ((1u << t->r_bits) - 1)) << (8 - t->r_bits);
@@ -62,6 +69,10 @@ static inline void unpack_dst(const struct target *t, const BYTE *p, int o[4])
 void pixel_write(struct swctx *c, BYTE *p, const int col[4])
 {
     const struct target *t = &c->t;
+    if (t->is8) {
+        *p = pal8_index(t->pal, col[0], col[1], col[2]);
+        return;
+    }
     DWORD v = (DWORD)(col[0] >> (8 - t->r_bits)) << t->r_sh | (DWORD)(col[1] >> (8 - t->g_bits)) << t->g_sh |
               (DWORD)(col[2] >> (8 - t->b_bits)) << t->b_sh | t->amask;
     switch (t->bpp) {
@@ -312,7 +323,7 @@ void span_generic(struct span *in)
 
 /* ---------------------------------------------------- specialised loops */
 
-enum { TG_565, TG_555, TG_32 };
+enum { TG_565, TG_555, TG_32, TG_8 };
 enum { Z_NONE, Z_TW, Z_T };             /* 16-bit depth: none, test and write, test only */
 enum { TX_NONE, TX_MOD, TX_SEL };
 enum { BL_NONE, BL_ALPHA, BL_ADD, BL_TEST };    /* TEST: no blending, alpha test */
@@ -334,7 +345,9 @@ static void NAME(struct span *s)                                                
     const struct swlevel *t = s->lv[0];                                                         \
     const DWORD *tx = TX ? t->argb : 0;                                                         \
     int lw = TX ? t->lw : 0, wm = TX ? t->wmask : 0, hm = TX ? t->hmask : 0;                   \
-    BYTE *d = s->dst, *zp = s->zp, *end = d + s->n * (TG == TG_32 ? 4 : 2);                    \
+    enum { BPP = TG == TG_32 ? 4 : TG == TG_8 ? 1 : 2 };                                        \
+    struct pal8 *pal = c->t.pal; (void)pal;                                                     \
+    BYTE *d = s->dst, *zp = s->zp, *end = d + s->n * BPP;                                       \
     DWORD z = s->z; int dz = s->dz;                                                             \
     int r = s->r, g = s->g, b = s->b, a = s->a, dr = s->dr, dg = s->dg, db = s->db, da = s->da; \
     int u = s->u[0], v = s->v[0], du = s->du[0], dv = s->dv[0];                                 \
@@ -342,7 +355,7 @@ static void NAME(struct span *s)                                                
     (void)tx; (void)lw; (void)wm; (void)hm; (void)u; (void)v; (void)du; (void)dv;               \
     (void)amode; (void)amin; (void)zl; (void)zp; (void)z; (void)dz; (void)a; (void)da;          \
     (void)r; (void)g; (void)b; (void)dr; (void)dg; (void)db;                                    \
-    for (; d != end; d += TG == TG_32 ? 4 : 2) {                                                \
+    for (; d != end; d += BPP) {                                                                \
         DWORD zz = 0; (void)zz;                                                                 \
         if (ZM) {                                                                               \
             zz = z >> 14;                                                                       \
@@ -375,8 +388,8 @@ static void NAME(struct span *s)                                                
         }                                                                                       \
         if (BL == BL_ALPHA || BL == BL_ADD) {                                                   \
             int pr, pg, pb;                                                                     \
-            if (TG == TG_32) {                                                                  \
-                DWORD p = *(DWORD *)d;                                                          \
+            if (TG == TG_32 || TG == TG_8) {                                                    \
+                DWORD p = TG == TG_8 ? pal->argb[*d] : *(DWORD *)d;                             \
                 pr = (int)((p >> 16) & 255); pg = (int)((p >> 8) & 255); pb = (int)(p & 255);   \
             } else if (TG == TG_565) {                                                          \
                 DWORD p = *(WORD *)d;                                                           \
@@ -396,7 +409,9 @@ static void NAME(struct span *s)                                                
                 if (cb > 255) cb = 255;                                                         \
             }                                                                                   \
         }                                                                                       \
-        if (TG == TG_32)                                                                        \
+        if (TG == TG_8)                                                                         \
+            *d = pal8_index(pal, cr, cg, cb);                                                   \
+        else if (TG == TG_32)                                                                   \
             *(DWORD *)d = (DWORD)cr << 16 | (DWORD)cg << 8 | (DWORD)cb;                         \
         else if (TG == TG_565)                                                                  \
             *(WORD *)d = (WORD)((cr >> 3) << 11 | (cg >> 2) << 5 | cb >> 3);                    \
@@ -420,11 +435,12 @@ static void NAME(struct span *s)                                                
 FAST_Z(f565, TG_565)
 FAST_Z(f555, TG_555)
 FAST_Z(f32, TG_32)
+FAST_Z(f8, TG_8)
 
 #define L_BL(P) { P##_n, P##_a, P##_d, P##_t }
 #define L_TX(P) { L_BL(P##_0), L_BL(P##_m), L_BL(P##_s) }
 #define L_Z(P) { L_TX(P##_zn), L_TX(P##_zw), L_TX(P##_zt) }
-static const span_fn fast_table[3][3][3][4] = { L_Z(f565), L_Z(f555), L_Z(f32) };
+static const span_fn fast_table[4][3][3][4] = { L_Z(f565), L_Z(f555), L_Z(f32), L_Z(f8) };
 
 /* -------------------------------------------------------------- choice */
 
@@ -483,6 +499,7 @@ span_fn span_pick(struct swctx *c, int *fast)
     if (c->t.is32) tg = TG_32;
     else if (c->t.is565) tg = TG_565;
     else if (c->t.is555) tg = TG_555;
+    else if (c->t.is8) tg = TG_8;
     else return span_generic;
     if (c->stencil)
         return span_generic;
