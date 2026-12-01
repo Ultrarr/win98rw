@@ -153,8 +153,10 @@ priorities.
 **Status:** first part done, see [ddraw.md](ddraw.md): `DDRAW.DLL` with
 all interfaces, VBE and 13h modes, video memory surfaces, page flips,
 HEL blitters for 486/Pentium/MMX, palettes, clippers, gamma, `DXTEST`
-in CI. Left: Mode X, the SSE blitters, Alt+Tab, Wine's tests, the speed
-comparison with the reference image, 16/32 bpp GDI desktops.
+in CI, 16/24/32 bpp GDI desktops with `ChangeDisplaySettings`, Mode X,
+Alt+Tab out of exclusive mode, one lock over all entry points. Left: the
+SSE blitters, 24 bpp checks, Wine's tests, the speed comparison with the
+reference image.
 
 The largest single win: almost every Windows game of 1996 to 2000 needs
 DirectDraw, and most 2D games need nothing else from video.
@@ -294,10 +296,10 @@ Status (2026-12-01): the runtime and the software device work, see
 [d3d.md](d3d.md). The front end lives in its own `D3DIM.DLL`, which
 `DDRAW.DLL` loads on the first Direct3D request (programs without 3D do
 not pay for it), instead of inside `DDRAW.DLL`. Mipmaps, `WRAPn`, the W
-buffer and the stencil buffer are in. Still to do: MMX spans, 8-bit Ramp
-targets, user clip planes, texture coordinate generation and texture
-matrices, vertex blending, the texture manager, the comparison with the
-reference image.
+buffer and the stencil buffer are in, and in the geometry user clip
+planes, texture coordinate generation, texture matrices and vertex
+blending. Still to do: MMX spans, 8-bit Ramp targets, the texture
+manager, the comparison with the reference image.
 
 - Front end in `DDRAW.DLL`: `IDirect3D` 1/2/3/7, devices 1/2/3/7,
   execute buffers, viewports, materials, lights, textures, vertex buffers,
@@ -372,6 +374,15 @@ C1MW, with FPS against Windows 98 on the same laptop.
 - **Direct3D retained mode** (`D3DRM.DLL`) on our immediate mode, and
   `D3DXOF.DLL`.
 - Driven by Egor's game list: implement only what a game on it needs.
+
+Status (video, 2026-12-01): Video for Windows first, see
+[video.md](video.md). `MSVFW32.DLL` (70000000h: the compression manager
+with codec DLLs from `[drivers32]`, DrawDib, our Cinepak, Microsoft
+Video 1 and RLE decompressors, bit-exact with FFmpeg's) and `AVIFIL32.DLL`
+(70200000h: AVI files, streams, IGetFrame) work; `AVITEST` in CI. Next:
+`MSACM32.DLL` (IMA and MS ADPCM), the MCI `avivideo` driver and `MCIWnd`,
+then `QUARTZ.DLL` and `AMSTREAM.DLL` once COM activation is in (bases
+70400000h, 70800000h, 70C00000h), MPEG-1 later.
 
 ## Stage DX-10: hosting native Windows 98 drivers (XL, a decision)
 

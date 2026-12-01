@@ -13,6 +13,7 @@ win98rw will provide it.
 | [d3d.md](d3d.md) | Our D3DIM.DLL (stage DX-6, in Russian): Direct3D 3 to 7 over a DrawPrimitives2 driver interface, geometry, the software rasterizer, our choices, what is missing, tests |
 | [dinput.md](dinput.md) | Our DINPUT.DLL and DINPUT8.DLL (stage DX-4): the kernel's input queue and PS/2 mouse driver, devices, data formats, buffered data, cooperative levels, action maps, our choices, tests |
 | [files.md](files.md) | DirectX identity (DX-1): the reference image's files, versions, registry keys and COM classes, and what win98rw reports |
+| [video.md](video.md) | Video (stage DX-9): how games play video, MSVFW32 (compression manager, DrawDib, our Cinepak, Video 1 and RLE decompressors), AVIFIL32, tests, what is next |
 | [plan.md](plan.md) | The implementation plan in stages, with priorities, prerequisites, what comes from Wine, where native Windows 98 drivers fit, and how each stage is tested |
 
 ## Summary

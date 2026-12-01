@@ -865,7 +865,9 @@ bad:
         .wMaxTextureBlendStages = 8, .wMaxSimultaneousTextures = 2,                                                \
         .dwMaxActiveLights = 8, .dvMaxVertexW = 1e10f,                                                             \
         .dwVertexProcessingCaps = D3DVTXPCAPS_DIRECTIONALLIGHTS | D3DVTXPCAPS_POSITIONALLIGHTS |                   \
-                                  D3DVTXPCAPS_LOCALVIEWER | D3DVTXPCAPS_MATERIALSOURCE7 | D3DVTXPCAPS_VERTEXFOG,   \
+                                  D3DVTXPCAPS_LOCALVIEWER | D3DVTXPCAPS_MATERIALSOURCE7 | D3DVTXPCAPS_VERTEXFOG |  \
+                                  D3DVTXPCAPS_TEXGEN,                                                              \
+        .wMaxUserClipPlanes = 6, .wMaxVertexBlendMatrices = 4,                                                     \
     }
 
 #define CALLBACKS                                                                                                  \

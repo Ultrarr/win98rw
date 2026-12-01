@@ -449,7 +449,7 @@ static int bios_vk(u8 scan, u8 ch, int *ext, u8 *rscan)
     case 0x91: *rscan = 0x50; *ext = 1; return VK_DOWN;
     case 0x92: *rscan = 0x52; *ext = 1; return VK_INSERT;
     case 0x93: *rscan = 0x53; *ext = 1; return VK_DELETE;
-    case 0x94: *rscan = 0x0F; return VK_TAB;
+    case 0x94: case 0xA5: *rscan = 0x0F; return VK_TAB;        /* Ctrl+Tab, Alt+Tab */
     case 0x97: *rscan = 0x47; *ext = 1; return VK_HOME;
     case 0x98: *rscan = 0x48; *ext = 1; return VK_UP;
     case 0x99: *rscan = 0x49; *ext = 1; return VK_PRIOR;
@@ -481,9 +481,39 @@ void kbd_shift_state(u8 fl, int key);   /* kbd.c */
 u8 kbd_char(u8 scan, u8 ch, u8 fl);
 int kbd_scan_of(u8 c);
 
+/* Alt+Tab (Shift+Alt+Tab back) goes to the next task window: the windows
+ * of the taskbar in Z order when Alt went down, so that tapping Alt+Tab
+ * goes back and forth between the last two and holding Alt walks the list;
+ * a minimized window is restored. There is no switcher box (yet). */
+static HWND tab_list[32];
+static int tab_n, tab_i, tab_seq;
+static void alt_tab(int back)
+{
+    if (!tab_seq) {
+        tab_n = tab_i = 0;
+        for (struct wnd *s = desktop->child; s && tab_n < 32; s = s->next)
+            if (SHELL_TOP(s) && (s->style & WS_VISIBLE) && !(s->style & WS_DISABLED))
+                tab_list[tab_n++] = s->h;
+        tab_seq = 1;
+    }
+    if (tab_n < 2)
+        return;
+    tab_i = (tab_i + (back ? tab_n - 1 : 1)) % tab_n;
+    struct wnd *t = W(tab_list[tab_i]);
+    if (!t)
+        return;
+    if (t->iconic)
+        ShowWindow(t->h, SW_RESTORE);
+    else
+        activate(t, 0);
+}
+
 static void kbd_poll(void)
 {
-    kbd_shift_state(bios_flags(), 0);
+    u8 f0 = bios_flags();
+    if (!(f0 & 8))
+        tab_seq = 0;                    /* Alt is up: the next Alt+Tab starts over */
+    kbd_shift_state(f0, 0);
     for (int n = 0; n < 16; n++) {
         struct rm r = { 0 };
         r.eax = 0x1100;
@@ -506,6 +536,10 @@ static void kbd_poll(void)
         kbd_shift_state(fl, 1);
         ch = kbd_char(rs, ch, fl);
         int alt = (fl & 8) != 0, ctrl = (fl & 4) != 0;
+        if (vk == VK_TAB && alt && !ctrl) {
+            alt_tab((fl & 3) != 0);
+            continue;
+        }
         if (vk == VK_ESCAPE && ctrl && shell_hook && W(shell_hook)) {
             post(shell_hook, WM_SYSCOMMAND, SC_TASKLIST, 0);
             continue;
