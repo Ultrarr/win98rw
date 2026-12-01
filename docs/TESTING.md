@@ -27,8 +27,8 @@ first line names the build. Each artifact contains:
 - `test.img`: a 2.88 MB floppy for the automatic tests (all the tests no
   longer fit on 1.44 MB); not needed on real hardware. `interactive.img`
   lacks the files only the automatic tests need (CRTTEST, NLSTEST,
-  W16TEST, W16HOST, REGTEST), the tests that do not depend on the
-  hardware (CONTEST, DOSWTEST), Direct3D (`D3DIM.DLL`, D3DTEST) and video
+  W16TEST, W16HOST, REGTEST, RECTEST), the tests that do not depend on
+  the hardware (CONTEST, DOSWTEST), Direct3D (`D3DIM.DLL`, D3DTEST) and video
   (`MSVFW32.DLL`, `AVIFIL32.DLL`, AVITEST and its `.AVI` files). The DLLs that Winamp and IrfanView need
   (`COMCTL32.DLL`, `COMDLG32.DLL`, `SHELL32.DLL`, `OLE32.DLL`,
   `VERSION.DLL`, `WSOCK32.DLL`, `WINSPOOL.DRV`) and `APPTEST.EXE` are on
@@ -40,7 +40,7 @@ first line names the build. Each artifact contains:
   then the control panel's game controllers page (see "DirectInput and
   joysticks" below);
 - `sound.img`: the sound tests alone, for the other sound chips QEMU
-  has. It starts the kernel with `W98RW /T /H`: `/H` makes the loader
+  has, and `rec.img`: `RECTEST /R`, recording from QEMU's AC'97 input. It starts the kernel with `W98RW /T /H`: `/H` makes the loader
   report a memory hole from 15 to 16 MiB, as some BIOSes have, and the
   log must say `mm: no memory from 00f00000 to 16 MiB`;
 - `video.img`: GUITEST, DXTEST and D3DTEST for QEMU's Cirrus Logic card
@@ -174,6 +174,27 @@ On real hardware (70CT, Z505LE, C1VP/C1MW, 20CT), please send the
 `DSTEST: mixer` lines: they show what the MMX kernels gain on a real
 Pentium MMX and Crusoe, which `-icount` in QEMU does not model
 ([directx/dsound.md](directx/dsound.md)).
+
+## Recording
+
+QEMU can only record through AC'97, so the other chips need the laptops.
+`RECTEST.EXE` is on `test.img` only: copy it with mtools
+(`mcopy -i test.img ::RECTEST.EXE .`) next to `KERNEL32.DLL` on a disk
+the laptop sees. Then:
+
+- `W32RUN RECTEST` checks the input device, a `waveIn` stream and a
+  DirectSound capture buffer without recording; expect `RECTEST: PASS`
+  and a line `RECTEST: input <chip> Wave In`.
+- `W32RUN RECTEST /P` records 3 seconds from the microphone (say
+  something) and plays them back; you should hear yourself. The line
+  `peak (of 32767)` says how loud the recording was: near 0 means the
+  input was silent (a muted or other input on that chip).
+
+Please send the log and whether you heard the recording, for each laptop
+with sound: 70CT (OPL3-SA, WSS), C1X (ESS), Z505LE and C1VP/C1MW (DS-XG
+in SB mode), U100, tc1100 and the other AC'97 ones. The Sound Blaster,
+ESS and WSS chips cannot play and record at once: on them a recording
+while something plays gets `MMSYSERR_ALLOCATED`.
 
 ## DirectMusic
 

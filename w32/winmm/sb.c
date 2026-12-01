@@ -13,6 +13,10 @@
  *
  * The kernel takes the card's IRQ and counts it (one per half ring); the
  * position comes from the DMA controller's count register.
+ *
+ * Recording goes the same way the other direction (DSP commands for
+ * input, the DMA channel writing memory), one direction at a time: the
+ * DSP of these chips plays or records.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
 
@@ -221,8 +225,9 @@ static int sb_supports(const struct pcm *f)
 
 /* ----------------------------------------------------------- stream */
 
-/* ESS Audio 1: rate, filter, format, count, then the DMA starts */
-static void ess_start(const struct pcm *f, u32 half)
+/* ESS Audio 1: rate, filter, format, count, then the DMA starts; in:
+ * as the ADC (B8h bit 3) with the DMA writing memory (bit 1) */
+static void ess_start(const struct pcm *f, u32 half, int in)
 {
     u32 rate = f->rate, v;
     if (ess_new_rate()) {               /* 793.8 kHz / (128 - v) or 768 kHz / (256 - v) */
@@ -244,7 +249,7 @@ static void ess_start(const struct pcm *f, u32 half)
     u32 filt = 256 - 143200000u / (656 * rate);   /* the low-pass filter clock */
     u32 count = 0x10000 - half;
     int st = f->ch == 2, w16 = f->bits == 16;
-    ess_write(0xB8, 0x04);              /* auto-init, DAC direction, stopped */
+    ess_write(0xB8, in ? 0x0E : 0x04);  /* auto-init, direction, stopped */
     ess_write(0xA8, (u8)((ess_read(0xA8) & ~3u) | (st ? 1 : 2)));
     ess_write(0xB9, 2);                 /* demand transfer, 4 bytes per request */
     ess_write(0xA1, (u8)v);
@@ -263,8 +268,8 @@ static void ess_start(const struct pcm *f, u32 half)
         ess_write(0xB1, (u8)((ess_read(0xB1) & 0x0F) | 0x50));
         ess_write(0xB2, (u8)((ess_read(0xB2) & 0x0F) | 0x50));
     }
-    dsp_write(0xD1);                    /* DAC on */
-    ess_write(0xB8, 0x05);              /* go */
+    dsp_write(in ? 0xD3 : 0xD1);        /* DAC on (off while recording) */
+    ess_write(0xB8, in ? 0x0F : 0x05);  /* go */
 }
 
 static int sb_start(const struct pcm *f)
@@ -284,7 +289,7 @@ static int sb_start(const struct pcm *f)
     dsp_reset();
     dma_program(card.dma, card.ring_phys, card.ring_size);
     if (card.ess) {
-        ess_start(f, half);
+        ess_start(f, half, 0);
     } else if (card.dsp_major >= 4) {
         dsp_write(0x41);                /* output rate */
         dsp_write((u8)(f->rate >> 8));
@@ -384,6 +389,96 @@ static void sb_mixer(void)
     }
 }
 
+/* ---------------------------------------------------------- recording */
+
+static int sb_rec_supports(const struct pcm *f)
+{
+    if (card.ess)
+        return f->rate <= 48000;
+    if (card.dsp_major >= 4)
+        return f->rate >= 5000 && f->rate <= 44100;
+    if (f->bits != 8)
+        return 0;
+    if (card.dsp_major == 3)            /* SB Pro: stereo input up to 22.05 kHz */
+        return f->ch == 1 ? f->rate <= 44100 : f->rate >= 11025 && f->rate <= 22050;
+    return f->ch == 1 && f->rate <= (card.dsp_minor ? 44100u : 13000u);
+}
+
+static int sb_rec_start(const struct pcm *f)
+{
+    int use16 = f->bits == 16 && !card.ess;
+    rec.dma = use16 ? card.dma16 : card.dma8;
+    static const struct ackop ack_template[2] = { { 1, 0, 0xE, 0 }, { 1, 0, 0xF, 0 } };
+    struct ackop ack[2] = { ack_template[0], ack_template[1] };
+    ack[0].port = (u16)(card.base + 0xE);
+    ack[1].port = (u16)(card.base + 0xF);
+    rec.have_irq = (u8)irq_take(card.irq, ack, card.dsp_major >= 4 ? 2 : 1);
+    rec.irqs_at_start = rec.have_irq ? irq_count(card.irq) : 0;
+
+    u32 half = rec.ring_size / 2;
+    dsp_reset();
+    dma_program_in(rec.dma, rec.ring_phys, rec.ring_size);
+    if (card.ess) {
+        ess_start(f, half, 1);
+    } else if (card.dsp_major >= 4) {
+        /* input from microphone, CD and line on both sides */
+        mix_write(0x3D, 0x15);
+        mix_write(0x3E, 0x0B);
+        dsp_write(0x42);                /* input rate */
+        dsp_write((u8)(f->rate >> 8));
+        dsp_write((u8)f->rate);
+        u32 n = (use16 ? half / 2 : half) - 1;
+        dsp_write(use16 ? 0xBE : 0xCE); /* A/D, auto-init, FIFO on */
+        dsp_write((u8)((f->ch == 2 ? 0x20 : 0) | (use16 ? 0x10 : 0)));
+        dsp_write((u8)n);
+        dsp_write((u8)(n >> 8));
+    } else {
+        dsp_write(0xD3);                /* speaker off while recording */
+        if (card.dsp_major == 3) {
+            mix_write(0x0C, (u8)(mix_read(0x0C) & ~0x06u));     /* source: microphone */
+            dsp_write(f->ch == 2 ? 0xA8 : 0xA0);                /* stereo or mono input */
+        }
+        u32 tc = 256 - 1000000 / (f->ch * f->rate);
+        dsp_write(0x40);
+        dsp_write((u8)tc);
+        dsp_write(0x48);
+        dsp_write((u8)(half - 1));
+        dsp_write((u8)((half - 1) >> 8));
+        dsp_write(f->ch * f->rate > 13000 ? 0x98 : 0x2C);  /* high speed or normal auto-init input */
+    }
+    return MMSYSERR_NOERROR;
+}
+
+static void sb_rec_stop(void)
+{
+    int use16 = rec.dma != card.dma8;
+    if (card.ess) {
+        ess_write(0xB8, 0x0E);          /* the DMA stops */
+    } else if (card.dsp_major >= 4) {
+        dsp_write(use16 ? 0xD5 : 0xD0);
+        dsp_write(use16 ? 0xD9 : 0xDA);
+    }
+    dsp_reset();
+    if (card.dsp_major == 3 && !card.ess)
+        dsp_write(0xA0);                /* back to mono input */
+    dma_mask(rec.dma);
+    if (rec.have_irq) {
+        irq_give(card.irq);
+        rec.have_irq = 0;
+    }
+}
+
+static u32 sb_rec_pos(void) { return dma_off_in(rec.dma, rec.ring_size); }
+
+static int sb_rec_halves(u32 *n)
+{
+    if (!rec.have_irq)
+        return 0;
+    *n = irq_count(card.irq) - rec.irqs_at_start;
+    return 1;
+}
+
 const struct drv sb_drv = {
     "sb", sb_probe, sb_supports, sb_start, sb_stop, sb_pause, sb_pos, sb_halves, sb_mixer,
+    sb_rec_supports, sb_rec_start, sb_rec_stop, sb_rec_pos, sb_rec_halves, 0,
 };

@@ -10,7 +10,10 @@
  * of the current one (CIV); every position read moves LVI along. CIV also
  * counts the halves, so no IRQ is needed. PCM out is 16-bit stereo; the
  * codec plays 48 kHz, or any rate from 8 kHz up if it has variable rate
- * audio (VRA).
+ * audio (VRA). Recording is the PCM in engine (registers at NABM + 0)
+ * the same way, on its own descriptors and ring, at the same time as
+ * playing: 16-bit stereo from the codec's record select (microphone by
+ * default, as on a notebook).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
 
@@ -35,9 +38,16 @@ static const u32 ids[] = {
 #define GLOB_STA (NABM + 0x30)
 #define CAS (NABM + 0x34)
 
+/* PCM in box */
+#define I_BDBAR (NABM + 0x00)
+#define I_CIV (NABM + 0x04)
+#define I_LVI (NABM + 0x05)
+#define I_CR (NABM + 0x0B)
+
 static u8 sis;                          /* SiS 7012: SR and PICB swapped, PICB in bytes */
 static u8 vra;
 static u32 civ_last, halves_done;
+static u32 in_civ_last, in_halves;
 
 static u16 sr_port(void) { return (u16)(NABM + (sis ? 0x18 : 0x16)); }
 static u16 picb_port(void) { return (u16)(NABM + (sis ? 0x16 : 0x18)); }
@@ -235,6 +245,79 @@ static void ac97_mixer(void)
     cwrite(0x10, gain(card.vol_line, card.mute >> 4 & 1));
 }
 
+/* ---------------------------------------------------------- recording */
+
+static u16 in_sr(void) { return (u16)(NABM + (sis ? 0x08 : 0x06)); }
+static u16 in_picb(void) { return (u16)(NABM + (sis ? 0x06 : 0x08)); }
+
+static int ac97_rec_start(const struct pcm *f)
+{
+    u32 half = rec.ring_size / 2, tphys;
+    u32 *bdl = (u32 *)(card_table(&tphys) + 512);
+    tphys += 512;
+    for (u32 i = 0; i < 32; i++) {
+        bdl[i * 2] = rec.ring_phys + (i & 1) * half;
+        bdl[i * 2 + 1] = sis ? half : half / 2;
+    }
+    if (vra) {
+        cwrite(0x32, (u16)f->rate);     /* the ADC's rate */
+        if (cread(0x32) != f->rate)
+            return WAVERR_BADFORMAT;
+    }
+    cwrite(0x1A, 0x0000);               /* record select: microphone, both sides */
+    /* record gain +12 dB, not muted (a notebook microphone is quiet; QEMU
+     * takes the gain as a volume where 0 is silence) */
+    cwrite(0x1C, 0x0808);
+    cwrite(0x0E, (u16)(cread(0x0E) & ~0x8000u));    /* microphone on */
+    outb(I_CR, 0);
+    outb(I_CR, 2);
+    for (u32 i = 0; i < 1000 && (inb(I_CR) & 2); i++)
+        ;
+    outl(I_BDBAR, tphys);
+    in_civ_last = inb(I_CIV) & 31;
+    in_halves = 0;
+    outb(I_LVI, (u8)((in_civ_last - 1) & 31));
+    outw(in_sr(), 0x1C);
+    outb(I_CR, 1);
+    return MMSYSERR_NOERROR;
+}
+
+static void ac97_rec_stop(void)
+{
+    outb(I_CR, 0);
+    outb(I_CR, 2);
+}
+
+static u32 ac97_rec_pos(void)
+{
+    u32 civ, picb;
+    for (int i = 0; i < 3; i++) {
+        civ = inb(I_CIV) & 31;
+        picb = inw(in_picb());
+        if ((inb(I_CIV) & 31) == civ)
+            break;
+    }
+    in_halves += (civ - in_civ_last) & 31;
+    in_civ_last = civ;
+    outb(I_LVI, (u8)((civ - 1) & 31));
+    if (inw(in_sr()) & 1) {             /* stopped at LVI (nobody looked for 31 halves) */
+        outw(in_sr(), 0x1C);
+        outb(I_CR, 1);
+    }
+    u32 half = rec.ring_size / 2, left = sis ? picb : picb * 2;
+    if (left > half)
+        left = half;
+    return (civ & 1) * half + (half - left);
+}
+
+static int ac97_rec_halves(u32 *n)
+{
+    (void)ac97_rec_pos();
+    *n = in_halves;
+    return 1;
+}
+
 const struct drv ac97_drv = {
     "ac97", ac97_probe, ac97_supports, ac97_start, ac97_stop, ac97_pause, ac97_pos, ac97_halves, ac97_mixer,
+    ac97_supports, ac97_rec_start, ac97_rec_stop, ac97_rec_pos, ac97_rec_halves, 1,
 };
