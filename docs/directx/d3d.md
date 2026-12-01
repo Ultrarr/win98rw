@@ -21,7 +21,10 @@ DrawPrimitives2, and observed behaviour. No Microsoft code was looked at
 - Geometry for devices without T&L: matrices, lighting (directional,
   point and spot lights, materials and `COLORVERTEX`, specular with a
   local viewer), vertex fog (linear, EXP, EXP2, range-based), clipping
-  to the view frustum.
+  to the view frustum and up to 6 user clip planes, vertex blending with
+  up to 4 matrices, texture coordinate generation (camera-space normal,
+  position and reflection vector) and texture matrices (`COUNT1`–`4`,
+  `PROJECTED`).
 - Software rasterizer: perspective-correct textures, point and bilinear
   sampling, mipmaps (nearest and linear between levels, LOD bias,
   `MAXMIPLEVEL`), WRAP/MIRROR/CLAMP/BORDER addressing, cylindrical
@@ -123,6 +126,25 @@ primitives become DrawPrimitives2 commands.
   the rest by scanlines. Sutherland–Hodgman algorithm.
 - Vertex order for flat shading: the first vertex of the triangle; in a
   strip the odd triangles are (i, i+2, i+1); in a fan (i+1, i+2, 0).
+- User clip planes (`SetClipPlane`, `CLIPPLANEENABLE`, DirectX 7) are
+  given in world space; the core turns them into clip space once per
+  change (the inverse of view · projection · fix-up times the plane), so
+  each vertex costs one dot product per plane. A vertex outside plane i
+  gets clip code bit 6 + i (the codes are 16 bits wide), and the
+  Sutherland–Hodgman pass cuts against those planes like the frustum's.
+- Vertex blending (`VERTEXBLEND` 1–3 weights, `WORLD1`–`3`): the
+  position and the normal are the weighted sums of each matrix's
+  (world_k · view, its inverse transpose), the last weight is 1 minus
+  the others; weights missing from the vertex count as 0.
+- Texture coordinates: for stage 0 and 1 the core makes the coordinates
+  from the set `TEXCOORDINDEX` names, or generates them (camera-space
+  normal, position, reflection vector R = 2(E·N)N − E with E towards the
+  eye, (0, 0, −1) without a local viewer), as the vector (x, y, z, 1) or
+  (u, v, 1, 0); `TEXTURETRANSFORMFLAGS` multiplies it by `TEXTUREn` and
+  keeps `COUNTn` elements. Our vertices then carry stage n's
+  coordinates in set n, and the core tells the driver so
+  (`TEXCOORDINDEX` = n for our vertices, the program's own value for its
+  transformed vertices).
 
 ## Rasterizer
 
@@ -191,6 +213,9 @@ primitives become DrawPrimitives2 commands.
 - `ValidateDevice` always answers "one pass".
 - Texture handles are DX7 surface numbers, shared by all devices.
 - `GetInfo` returns `S_FALSE` (no statistics).
+- `D3DTTFF_PROJECTED` divides by the last element at the vertex, not per
+  pixel: our vertices carry two coordinates per stage. Projected
+  textures on big triangles are therefore not exact.
 - The colour key of a mipmapped texture is the top level's, for all
   levels; a palettized level without a palette of its own uses the top
   level's palette.
@@ -200,8 +225,6 @@ primitives become DrawPrimitives2 commands.
 
 ## What is not there yet
 
-- User clip planes, texture coordinate generation, texture matrices,
-  vertex blending.
 - 8-bit targets (DX3/5 Ramp games on an 8-bit screen): the Ramp device
   exists but draws only to 16/24/32 bits.
 - MMX versions of the loops (the MMX device is the same code for now)
@@ -253,7 +276,11 @@ with no, nearest and linear mipmap filter, the LOD bias and
 `MAXMIPLEVEL`, a smaller level at the far end of a receding quad,
 `WRAP0` across the seam, a W buffer (w decides, not z, and the stored
 value), and on a 24+8 depth buffer: the stencil clear, `REPLACE`,
-`EQUAL`, `INCRSAT`, `ZFAIL` and the write mask. DX5: viewport, `D3DVT_TLVERTEX`, a texture by
+`EQUAL`, `INCRSAT`, `ZFAIL` and the write mask. The geometry checks
+draw a quad of untransformed vertices: one and two user clip planes, a
+texture matrix that mirrors u, a projected coordinate, the camera-space
+position, normal and reflection vector as coordinates, vertex blending
+with weights 1, 0 and ½. DX5: viewport, `D3DVT_TLVERTEX`, a texture by
 handle with `TEXTUREMAPBLEND`. DX6: `IDirect3DDevice3`, `Clear2`,
 `SetTexture`. DX3: a device from a surface, an execute buffer. Then the
 measurements: small Gouraud triangles with Z, filling a 640x480 screen

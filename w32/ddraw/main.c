@@ -6,6 +6,11 @@
 #include <d3d.h>
 
 int dd_trace;
+CRITICAL_SECTION dd_cs;
+
+/* the DirectDraw lock for drivers and helper DLLs (Direct3D) */
+EXPORT void WINAPI AcquireDDThreadLock(void) { EnterCriticalSection(&dd_cs); }
+EXPORT void WINAPI ReleaseDDThreadLock(void) { LeaveCriticalSection(&dd_cs); }
 
 static int guid_ok(GUID *g)
 {
@@ -16,6 +21,7 @@ static int guid_ok(GUID *g)
 
 EXPORT HRESULT WINAPI DirectDrawCreate(GUID *guid, LPDIRECTDRAW *out, IUnknown *outer)
 {
+    DD_LOCK();
     TRACE("DirectDrawCreate\n");
     if (!out)
         return DDERR_INVALIDPARAMS;
@@ -29,6 +35,7 @@ EXPORT HRESULT WINAPI DirectDrawCreate(GUID *guid, LPDIRECTDRAW *out, IUnknown *
 
 EXPORT HRESULT WINAPI DirectDrawCreateEx(GUID *guid, void **out, REFIID iid, IUnknown *outer)
 {
+    DD_LOCK();
     TRACE("DirectDrawCreateEx\n");
     if (!out)
         return DDERR_INVALIDPARAMS;
@@ -44,6 +51,7 @@ EXPORT HRESULT WINAPI DirectDrawCreateEx(GUID *guid, void **out, REFIID iid, IUn
 
 EXPORT HRESULT WINAPI DirectDrawCreateClipper(DWORD flags, LPDIRECTDRAWCLIPPER *out, IUnknown *outer)
 {
+    DD_LOCK();
     if (outer)
         return CLASS_E_NOAGGREGATION;
     return clip_create(flags, out, 1);
@@ -54,6 +62,7 @@ static const WCHAR desc_w[] = L"Primary Display Driver", name_w[] = L"display";
 
 EXPORT HRESULT WINAPI DirectDrawEnumerateA(LPDDENUMCALLBACKA cb, void *ctx)
 {
+    DD_LOCK();
     if (!cb)
         return DDERR_INVALIDPARAMS;
     cb(NULL, (char *)desc_a, (char *)name_a, ctx);
@@ -62,6 +71,7 @@ EXPORT HRESULT WINAPI DirectDrawEnumerateA(LPDDENUMCALLBACKA cb, void *ctx)
 
 EXPORT HRESULT WINAPI DirectDrawEnumerateW(LPDDENUMCALLBACKW cb, void *ctx)
 {
+    DD_LOCK();
     if (!cb)
         return DDERR_INVALIDPARAMS;
     cb(NULL, (WCHAR *)desc_w, (WCHAR *)name_w, ctx);
@@ -70,6 +80,7 @@ EXPORT HRESULT WINAPI DirectDrawEnumerateW(LPDDENUMCALLBACKW cb, void *ctx)
 
 EXPORT HRESULT WINAPI DirectDrawEnumerateExA(LPDDENUMCALLBACKEXA cb, void *ctx, DWORD flags)
 {
+    DD_LOCK();
     if (!cb)
         return DDERR_INVALIDPARAMS;
     cb(NULL, (char *)desc_a, (char *)name_a, ctx, NULL);
@@ -78,15 +89,13 @@ EXPORT HRESULT WINAPI DirectDrawEnumerateExA(LPDDENUMCALLBACKEXA cb, void *ctx, 
 
 EXPORT HRESULT WINAPI DirectDrawEnumerateExW(LPDDENUMCALLBACKEXW cb, void *ctx, DWORD flags)
 {
+    DD_LOCK();
     if (!cb)
         return DDERR_INVALIDPARAMS;
     cb(NULL, (WCHAR *)desc_w, (WCHAR *)name_w, ctx, NULL);
     return DD_OK;
 }
 
-/* there are no threads yet: the lock has nothing to do */
-EXPORT void WINAPI AcquireDDThreadLock(void) {}
-EXPORT void WINAPI ReleaseDDThreadLock(void) {}
 
 /* ------------------------------------------------------------ Direct3D */
 
@@ -209,6 +218,7 @@ static IClassFactoryVtbl cf_vt = { cf_QueryInterface, cf_AddRef, cf_Release, cf_
 
 EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **out)
 {
+    DD_LOCK();
     if (!out)
         return E_POINTER;
     *out = NULL;
@@ -233,12 +243,14 @@ EXPORT HRESULT WINAPI DllCanUnloadNow(void) { return all_dd ? S_FALSE : S_OK; }
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
 {
     if (why == DLL_PROCESS_ATTACH) {
+        InitializeCriticalSection(&dd_cs);
         char v[8];
         DWORD n = GetEnvironmentVariableA("W98RW_DDTRACE", v, sizeof v);
         dd_trace = n && n < sizeof v && v[0] != '0';
         blt_init();
     } else if (why == DLL_PROCESS_DETACH) {
         /* a program that ends without releasing gets the desktop back */
+        DD_LOCK();
         for (struct ddraw *d = all_dd; d; d = d->next)
             dd_restore_mode(d);
     }
