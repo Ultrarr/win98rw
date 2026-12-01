@@ -152,6 +152,19 @@ data at double frequency), 0.7 s of a 2000 Hz tone and 0.3 s of a
 `waveOutOpen` from another program gets `MMSYSERR_ALLOCATED`, as in
 Windows 98 without a DirectSound driver.
 
+## DirectInput
+
+`W32RUN DITEST` (`test.img` only, with `DINPUT.DLL` and `DINPUT8.DLL`)
+runs the DirectInput checks that need no input, then shows the keys held
+down (DirectInput key codes in hex) and the mouse movement, wheel and
+buttons live in its window until Esc. Press a few keys, also the grey
+arrows, Right Ctrl and Pause, move the mouse and turn the wheel: each key
+must appear while held and go when released, and the numbers follow the
+mouse. Without a DOS mouse driver the kernel drives the PS/2 mouse itself
+(the log says `input: PS/2 mouse on`); with one (CuteMouse) DirectInput
+reads it through INT 33h. In CI the keys and the mouse come from the QEMU
+monitor ([directx/dinput.md](directx/dinput.md)).
+
 ## DirectDraw and Direct3D
 
 `W32RUN DXTEST` (on both floppies) checks our `DDRAW.DLL`: interfaces,

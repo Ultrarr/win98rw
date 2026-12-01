@@ -148,6 +148,7 @@ HFONT ctl_font(HFONT f);
 #define DWL_BASE_ 24                /* the dialog's base units, MAKELONG(x, y); 0: the system font's */
 INT_PTR modal_loop(HWND dlg, HWND owner);
 void mouse_restore(void);                       /* after a DOS program */
+void input_process_end(DWORD pid);              /* msg.c: DirectInput exclusive use ends */
 void WINAPI W98RW_UserScreenRestored(void);
 void WINAPI W98RW_UserDisplayChange(int w, int h, int bpp);
 void draw_stock_icon(HDC dc, int x, int y, int id);   /* IDI_* at 32x32 */                        /* f or the system font */

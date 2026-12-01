@@ -256,6 +256,13 @@ int vpicd_line_busy(u32 irq);               /* a VxD or a VM owns it */
 int kdrv_irq(u32 irq);                      /* 1 if a driver took the IRQ */
 void kdrv_vendor_call(struct regs *r);
 void kdrv_client_gone(void);
+/* input.c: keyboard and mouse queues for DirectInput (vendor API 410h-41Fh) */
+void input_kbd_byte(u8 b);                  /* a keyboard byte the focused VM gets */
+int input_irq12(void);                      /* 1 if the kernel's mouse driver took it */
+int input_mouse_on(void);
+u16 kdrv_lines(void);                       /* the IRQs ring-3 drivers took */
+void input_vendor_call(struct regs *r);
+void input_client_gone(void);
 
 /* xms.c */
 void xms_init(void);
