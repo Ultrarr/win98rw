@@ -393,7 +393,9 @@ Steps:
    creation, colour info, pens and brushes, BitBlt with every ROP3,
    Output, pixels, DibToDevice, palettes (W16TEST checks them on a
    memory DIB), text (`ExtTextOut`, `ExtTextOutExt` with the driver's
-   colour expansion callbacks). Stretching and cursors are next.
+   colour expansion callbacks), `StretchBlt` and `StretchDIBits`, the
+   software cursor with exclusion (`DIB_SetCursorExt`, `DIB_MoveCursorExt`,
+   `DIB_CheckCursorExt`, `DIB_BeginAccess`/`DIB_EndAccess`).
 5. **Enable**: GDI32 calls the driver's `Enable` (inquire, then enable)
    and draws through `BitBlt`/`Output`/`ExtTextOut` of the driver as a
    display provider; mode changes, `Disable` for full screen DOS boxes.

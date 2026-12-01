@@ -264,7 +264,7 @@ void __stdcall start(void)
     static u32 bmi[10] = { 40, 16, 8, 0x00200001, 0 };
     static u32 bits[16 * 8], phys;
     static unsigned char de[0x30], logbr[8] = { 0, 0, 0xFF, 0, 0, 0 }, pbr[512];
-    static short rect[4] = { 2, 1, 6, 4 }, dm[16] = { 13 };
+    static short rect[4] = { 2, 1, 6, 4 }, dm[24] = { 13 };   /* DRAWMODE with StretchBltMode */
     u32 pb = W16_MapLS(bmi, sizeof bmi), pd = W16_MapLS(de, sizeof de);
     u32 pbits = W16_MapLS(bits, sizeof bits);
     u16 c[7] = { (u16)(pb >> 16), (u16)pb, (u16)(pd >> 16), (u16)pd, (u16)(pbits >> 16), (u16)pbits, 0 };
@@ -315,6 +315,84 @@ void __stdcall start(void)
     if (r != 0x00040005 || PX(10, 0) != 0x123456 || PX(9, 0) || PX(10, 1) || PX(11, 1) != 0x123456 ||
         PX(12, 0) != 0x123456 || PX(12, 1) || PX(13, 2) != 0x123456 || PX(14, 0))
         fail(20, "DIB_ExtTextOut", r);
+    /* DIB_StretchBlt on a second 16x8 32 bpp DIB: a 2x2 block made 4x4,
+     * mirrored, then shrunk again with a clip rectangle */
+    static u32 bits2[16 * 8], bits3[16 * 8];
+    static unsigned char de2[0x30], de3[0x30];
+#define P2(x, y) bits2[(7 - (y)) * 16 + (x)]
+#define P3(x, y) bits3[(7 - (y)) * 16 + (x)]
+    P2(0, 0) = 1; P2(1, 0) = 2; P2(0, 1) = 3; P2(1, 1) = 4;
+    u32 pd2 = W16_MapLS(de2, sizeof de2), pd3 = W16_MapLS(de3, sizeof de3);
+    u32 pbits2 = W16_MapLS(bits2, sizeof bits2), pbits3 = W16_MapLS(bits3, sizeof bits3);
+    u16 c2[7] = { (u16)(pb >> 16), (u16)pb, (u16)(pd2 >> 16), (u16)pd2, (u16)(pbits2 >> 16), (u16)pbits2, 0 };
+    u16 c3[7] = { (u16)(pb >> 16), (u16)pb, (u16)(pd3 >> 16), (u16)pd3, (u16)(pbits3 >> 16), (u16)pbits3, 0 };
+    if (W16_CallProc(W16_GetProcAddress(dib, "CreateDIBPDevice"), c2, 7, 0) != 0x30 ||
+        W16_CallProc(W16_GetProcAddress(dib, "CreateDIBPDevice"), c3, 7, 0) != 0x30)
+        fail(21, "CreateDIBPDevice (second and third DIB)", 0);
+    u32 stretchblt = W16_GetProcAddress(dib, (const char *)27);
+    u16 sb[20] = { (u16)(pd2 >> 16), (u16)pd2, 4, 0, 4, 4, (u16)(pd2 >> 16), (u16)pd2, 0, 0, 2, 2,
+                   0x00CC, 0x0020, 0, 0, (u16)(pm >> 16), (u16)pm, 0, 0 };
+    r = W16_CallProc(stretchblt, sb, 20, 0);
+    if ((r & 0xFFFF) != 1 || P2(4, 0) != 1 || P2(5, 1) != 1 || P2(6, 0) != 2 || P2(7, 3) != 4 ||
+        P2(4, 2) != 3 || P2(8, 0) || P2(4, 4))
+        fail(22, "DIB_StretchBlt (2x)", P2(6, 0));
+    u16 sm[20] = { (u16)(pd2 >> 16), (u16)pd2, 12, 0, (u16)-2, 1, (u16)(pd2 >> 16), (u16)pd2, 0, 0, 2, 1,
+                   0x00CC, 0x0020, 0, 0, (u16)(pm >> 16), (u16)pm, 0, 0 };
+    W16_CallProc(stretchblt, sm, 20, 0);
+    static short sclip[4] = { 0, 4, 1, 8 };
+    u32 psc = W16_MapLS(sclip, sizeof sclip);
+    u16 ss[20] = { (u16)(pd2 >> 16), (u16)pd2, 0, 4, 2, 2, (u16)(pd2 >> 16), (u16)pd2, 4, 0, 4, 4,
+                   0x00CC, 0x0020, 0, 0, (u16)(pm >> 16), (u16)pm, (u16)(psc >> 16), (u16)psc };
+    W16_CallProc(stretchblt, ss, 20, 0);
+    if (P2(10, 0) != 2 || P2(11, 0) != 1 || P2(12, 0) || P2(9, 0) ||
+        P2(0, 4) != 1 || P2(0, 5) != 3 || P2(1, 4) || P2(1, 5))
+        fail(23, "DIB_StretchBlt (mirrored, shrunk, clipped)", P2(10, 0) | P2(0, 5) << 8);
+    /* DIB_StretchDIBits: a bottom-up 2x2 8 bpp DIB (red, blue) made 4x4 */
+    static u32 bmi8[12] = { 40, 2, 2, 0x00080001, 0, 0, 0, 0, 2, 0, 0x00FF0000, 0x000000FF };
+    static unsigned char dib8[8] = { 1, 0, 0, 0, 0, 1, 0, 0 };     /* bottom line first */
+    u32 pi8 = W16_MapLS(bmi8, sizeof bmi8), pb8 = W16_MapLS(dib8, sizeof dib8);
+    u16 sd[25] = { (u16)(pd2 >> 16), (u16)pd2, 0, 12, 4, 4, 4, 0, 0, 2, 2,
+                   (u16)(pb8 >> 16), (u16)pb8, (u16)(pi8 >> 16), (u16)pi8, 0, 0, 0x00CC, 0x0020, 0, 0,
+                   (u16)(pm >> 16), (u16)pm, 0, 0 };
+    r = W16_CallProc(W16_GetProcAddress(dib, (const char *)28), sd, 25, 0);
+    if ((r & 0xFFFF) != 1 || P2(12, 4) != 0xFF0000 || P2(13, 5) != 0xFF0000 || P2(14, 4) != 0xFF ||
+        P2(12, 6) != 0xFF || P2(15, 7) != 0xFF0000 || P2(11, 4))
+        fail(24, "DIB_StretchDIBits", P2(12, 4));
+    /* the software cursor on the third DIB: an 8x2 monochrome shape with
+     * its hot spot at (1, 1): white, black, screen, inverted pixels */
+    for (int i = 0; i < 16 * 8; i++)
+        bits3[i] = 0x112233;
+    static unsigned char shape[12 + 8] = { 1, 0, 1, 0, 8, 0, 2, 0, 2, 0, 1, 1,
+                                           0x0F, 0xFF, 0xFF, 0xFF,           /* AND */
+                                           0xC4, 0x00, 0x80, 0x00 };         /* XOR */
+    u32 psh = W16_MapLS(shape, sizeof shape);
+    u16 sc[4] = { (u16)(psh >> 16), (u16)psh, (u16)(pd3 >> 16), (u16)pd3 };
+    W16_CallProc(W16_GetProcAddress(dib, (const char *)102), sc, 4, 0);
+    u16 mc[4] = { 5, 3, (u16)(pd3 >> 16), (u16)pd3 };
+    W16_CallProc(W16_GetProcAddress(dib, (const char *)103), mc, 4, 0);
+    if (P3(4, 2) != 0xFFFFFF || P3(5, 2) != 0xFFFFFF || P3(6, 2) || P3(7, 2) || P3(8, 2) != 0x112233 ||
+        P3(9, 2) != 0xEEDDCC || P3(4, 3) != 0xEEDDCC || P3(5, 3) != 0x112233 || P3(0, 0) != 0x112233)
+        fail(25, "DIB_SetCursorExt, DIB_MoveCursorExt", P3(4, 2));
+    /* drawing over it takes it off and puts it back on the new pixels */
+    u16 bc[16] = { (u16)(pd3 >> 16), (u16)pd3, 0, 0, 0, 0, 0, 0, 16, 8,
+                   0x00F0, 0x0021, (u16)(pr >> 16), (u16)pr, (u16)(pm >> 16), (u16)pm };
+    W16_CallProc(W16_GetProcAddress(dib, (const char *)1), bc, 16, 0);
+    if (P3(4, 2) != 0xFFFFFF || P3(8, 2) != 0xFF0000 || P3(9, 2) != 0x00FFFF || P3(0, 0) != 0xFF0000 ||
+        P3(6, 2))
+        fail(26, "cursor exclusion around BitBlt", P3(9, 2));
+    u16 mc2[4] = { 12, 6, (u16)(pd3 >> 16), (u16)pd3 };
+    W16_CallProc(W16_GetProcAddress(dib, (const char *)103), mc2, 4, 0);
+    u16 ba[7] = { (u16)(pd3 >> 16), (u16)pd3, 10, 4, 14, 8, 0x0009 };
+    W16_CallProc(W16_GetProcAddress(dib, (const char *)105), ba, 7, 0);
+    u32 during = P3(11, 5);
+    u16 ea[3] = { (u16)(pd3 >> 16), (u16)pd3, 0x0009 };
+    W16_CallProc(W16_GetProcAddress(dib, (const char *)106), ea, 3, 0);
+    if (P3(4, 2) != 0xFF0000 || P3(6, 2) != 0xFF0000 || during != 0xFF0000 || P3(11, 5) != 0xFFFFFF)
+        fail(27, "DIB_BeginAccess/DIB_EndAccess (CURSOREXCLUDE)", during);
+    u16 hc[4] = { 0, 0, (u16)(pd3 >> 16), (u16)pd3 };
+    W16_CallProc(W16_GetProcAddress(dib, (const char *)102), hc, 4, 0);
+    if (P3(11, 5) != 0xFF0000 || P3(12, 5) != 0xFF0000)
+        fail(28, "DIB_SetCursorExt (hide)", P3(11, 5));
     say("W16TEST: PASS\r\n");
     ExitProcess(0);
 }

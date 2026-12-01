@@ -276,8 +276,54 @@ our choice). What it does so far:
 - Every access to a minidriver's surface goes between its
   `deBeginAccess` and `deEndAccess`.
 - Text: `DIB_ExtTextOut` and `DIB_ExtTextOutExt` (below).
-- Not yet: `StrBlt`, `GetCharWidth`, `DibBlt`, stretching, `BitmapBits`,
-  the software cursor.
+- Stretching: `DIB_StretchBlt(lpDestDev, x, y, cx, cy, lpSrcDev, sx, sy,
+  scx, scy, dwRop3, lpPBrush, lpDrawMode, lpClipRect)` (ordinal 27, 40
+  bytes) and `DIB_StretchDIBits(lpDestDev, fGet, x, y, cx, cy, sx, sy,
+  scx, scy, lpBits, lpBitmapInfo, lpTranslate, dwRop3, lpPBrush,
+  lpDrawMode, lpClipRect)` (ordinal 28, 50 bytes), from the prototypes in
+  `dibeng.h`. A negative extent mirrors that axis (the rectangle then
+  ends at the given coordinate, as in GDI). Every ROP3, brushes and the
+  same colour conversions as `BitBlt`; a DIB's colours come from its
+  colour table, or from `lpTranslate` (an index -> physical colour table
+  of WORDs) when given. The source rectangle of a bottom-up DIB is
+  counted from its bottom line, as GDI's `StretchDIBits` counts it. The
+  pixel is the nearest one (`STRETCH_DELETESCANS`); when the DRAWMODE's
+  `StretchBltMode` (offset 36) is `STRETCH_ANDSCANS` (1) or
+  `STRETCH_ORSCANS` (2) and the image shrinks, the source pixels that
+  fall on one destination pixel are ANDed or ORed (our choice: the
+  halftone mode is treated as deleting scans). `fGet` (reading bits
+  back) and RLE or unknown DIB formats return -1 so that GDI does them
+  itself (our choice; our GDI32 never asks the driver for those).
+- The software cursor, for minidrivers without a hardware one, which
+  forward `SetCursor`, `MoveCursor` and `CheckCursor` to
+  `DIB_SetCursorExt(lpCursorShape, lpDevice)` (102),
+  `DIB_MoveCursorExt(absX, absY, lpDevice)` (103) and
+  `DIB_CheckCursorExt(lpDevice)` (104). The shape is GDI's `CURSORSHAPE`
+  (Wine's `CURSORICONINFO`): hot spot x and y, width, height, width
+  bytes (WORDs), planes and bits per pixel (BYTEs), then the AND mask
+  and the XOR mask. A monochrome cursor has both masks with the width
+  bytes given; a colour cursor (bits per pixel equal to the screen's) has
+  a 1 bpp AND mask with word aligned rows and the XOR mask in the
+  screen's format (our reading of the layout; a colour cursor of another
+  depth is refused and nothing is shown). AND 0 / XOR 0 is black, 0 / 1
+  white, 1 / 0 the screen, 1 / 1 the screen inverted (32 bpp: the top
+  byte stays). The engine draws the cursor into the surface and keeps
+  the pixels under it; a null shape takes it off. At most 64x64 (our
+  choice).
+- Cursor exclusion: every access of the engine to the cursor's surface
+  whose rectangle touches the cursor takes it off, and the last matching
+  end of access draws it again (with the new position, if it moved in
+  between). `DIB_BeginAccess(lpDevice, left, top, right, bottom, wFlags)`
+  (105) and `DIB_EndAccess(lpDevice, wFlags)` (106) do the same for a
+  minidriver's own drawing when `wFlags` has `CURSOREXCLUDE` (8);
+  `FB_ACCESS` is 1. A minidriver may use them as its `deBeginAccess` /
+  `deEndAccess`. The engine still calls the minidriver's callbacks with
+  `FB_ACCESS` only (our choice: what Windows 98's engine passes is not
+  documented; drivers with a hardware cursor have nothing to exclude).
+  `DIB_CheckCursorExt` draws a cursor that an access or a BUSY surface
+  kept off. The cursor's state is per process (our choice, until our
+  USER32 moves the cursor through the driver).
+- Not yet: `StrBlt`, `GetCharWidth`, `DibBlt`, `BitmapBits`.
 
 ### Text
 
@@ -323,8 +369,11 @@ out only the visible columns and rows, from the clipped left edge at that
 alignment, and passes a clip equal to the bitmap. The callbacks run with
 the DS the minidriver called the engine with.
 
-`W16TEST` checks CreateDIBPDevice, ColorInfo, RealizeObject, Output and
-BitBlt on a memory DIB.
+`W16TEST` checks CreateDIBPDevice, ColorInfo, RealizeObject, Output,
+BitBlt, ExtTextOut, StretchBlt (enlarged, mirrored, shrunk and clipped),
+StretchDIBits (an 8 bpp bottom-up DIB), the software cursor (shape,
+move, exclusion by BitBlt and by `DIB_BeginAccess`, hiding) on memory
+DIBs.
 
 ## 6. The display driver's entry points
 
