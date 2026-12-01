@@ -29,7 +29,11 @@ enum { AZ, AR, AG, AB, AA, ASR, ASG, ASB, AF, AU0, AV0, AU1, AV1, AQ, NATTR };
 struct setup {
     span_fn fn;
     unsigned mask;                              /* attributes in use (1 << A*) */
-    int persp;
+    int persp;                                  /* texture coordinates divided by w */
+    int wbuf;                                   /* depth from w */
+    int pieces;                                 /* spans in pieces of PERSP_STEP (persp or wbuf) */
+    int lod_need[2];                            /* the texture's level or filter depends on the LOD */
+    float lod[2];                               /* affine triangles: the LOD of the whole triangle */
     float a[3][NATTR];                          /* per vertex */
     float dx[NATTR], dy[NATTR];
     int fdx[NATTR];                             /* dx in fixed point (affine attributes) */
@@ -59,8 +63,10 @@ static float table_fog(const struct swctx *c, const struct rv *v, int use_w)
     return clampf(f, 0, 1) * 255.0f;
 }
 
-/* the attributes of one vertex as the planes use them */
-static void load(const struct swctx *c, struct setup *S, int i, const struct rv *v, const struct rv *flat, int fogw)
+/* the attributes of one vertex as the planes use them; uv: its texture
+ * coordinates after cylindrical wrapping */
+static void load(const struct swctx *c, struct setup *S, int i, const struct rv *v, const struct rv *flat, int fogw,
+                 const float uv[2][2])
 {
     float *a = S->a[i];
     const struct rv *cv = flat ? flat : v;
@@ -73,10 +79,32 @@ static void load(const struct swctx *c, struct setup *S, int i, const struct rv 
         const struct swtex *t = c->tex[st];
         if (!t)
             continue;
-        a[AU0 + st * 2] = v->u[st] * (float)t->w * q;
-        a[AV0 + st * 2] = v->v[st] * (float)t->h * q;
+        a[AU0 + st * 2] = uv[st][0] * (float)t->lev[0].w * q;
+        a[AV0 + st * 2] = uv[st][1] * (float)t->lev[0].h * q;
     }
-    a[AQ] = q;
+    a[AQ] = S->pieces ? v->w : 1.0f;
+}
+
+/* D3DRENDERSTATE_WRAPn: the coordinate goes the short way round the
+ * cylinder, so vertices 1 and 2 move by whole turns to within half a turn
+ * of vertex 0 */
+static void wrap_coords(const struct swctx *c, const struct rv *v[3], float uv[3][2][2])
+{
+    for (int i = 0; i < 3; i++)
+        for (int st = 0; st < 2; st++) {
+            uv[i][st][0] = v[i]->u[st];
+            uv[i][st][1] = v[i]->v[st];
+        }
+    for (int st = 0; st < 2; st++) {
+        DWORD w = c->tex[st] ? c->wrap[st] : 0;
+        for (int k = 0; k < 2; k++) {
+            if (!(w & (k ? D3DWRAP_V : D3DWRAP_U)))
+                continue;
+            float r = uv[0][st][k];
+            for (int i = 1; i < 3; i++)
+                uv[i][st][k] -= (float)ifloor(uv[i][st][k] - r + 0.5f);
+        }
+    }
 }
 
 /* what the three vertices need: attributes, loop, perspective */
@@ -102,18 +130,30 @@ static int prepare(struct swctx *c, struct setup *S, const struct rv *v[3], cons
             m |= 3u << (AU0 + st * 2);
     /* perspective only when the vertices differ in w and all have one */
     S->persp = 0;
-    int fogw = 0;
-    if (v[0]->w > 1e-20f && v[1]->w > 1e-20f && v[2]->w > 1e-20f &&
-        (v[0]->w != v[1]->w || v[0]->w != v[2]->w)) {
+    S->wbuf = 0;
+    int fogw = 0, have_w = v[0]->w > 1e-20f && v[1]->w > 1e-20f && v[2]->w > 1e-20f;
+    if (have_w && (v[0]->w != v[1]->w || v[0]->w != v[2]->w)) {
         fogw = 1;
-        if (c->persp && (m & (15u << AU0))) {
+        if (c->persp && (m & (15u << AU0)))
             S->persp = 1;
-            m |= 1u << AQ;
-        }
     }
+    if (c->wbuf && have_w) {
+        S->wbuf = 1;
+        m &= ~(1u << AZ);
+    }
+    S->pieces = S->persp || S->wbuf;
+    if (S->pieces)
+        m |= 1u << AQ;
     S->mask = m;
+    float uv[3][2][2];
+    wrap_coords(c, v, uv);
     for (int i = 0; i < 3; i++)
-        load(c, S, i, v[i], flat, fogw);
+        load(c, S, i, v[i], flat, fogw, uv[i]);
+    for (int st = 0; st < 2; st++) {
+        const struct swtex *t = c->tex[st];
+        S->lod_need[st] = t && (t->nlev > 1 && c->mip[st] ? 1 : c->maglin[st] != c->minlin[st]);
+        S->lod[st] = 0;
+    }
     if (use_fog && !c->tablefog && S->a[0][AF] >= 255 && S->a[1][AF] >= 255 && S->a[2][AF] >= 255) {
         use_fog = 0;                            /* no fog on these vertices */
         S->mask &= ~(1u << AF);
@@ -162,6 +202,58 @@ static inline void span_attr(const struct setup *S, int k, float fx, float fy, i
     *val = f2i(vs);
 }
 
+/* the level a texture is sampled from at a level of detail (log2 of
+ * level-0 texels per pixel), its filter and, for the linear mipmap
+ * filter, the next level and its weight; returns the level */
+static int pick_level(const struct swctx *c, int st, float lod, struct span *s)
+{
+    const struct swtex *t = c->tex[st];
+    lod += c->lodbias[st];
+    s->lin[st] = lod > 0 ? c->minlin[st] : c->maglin[st];
+    s->lv2[st] = NULL;
+    s->mipf[st] = 0;
+    int k = 0;
+    if (c->mip[st] && t->nlev > 1) {
+        int last = t->nlev - 1, base = c->base[st] > last ? last : c->base[st];
+        if (c->mip[st] == 1) {
+            k = ifloor(lod + 0.5f);
+            if (k < base) k = base;
+            if (k > last) k = last;
+        } else {
+            k = ifloor(lod);
+            if (k < base) {
+                k = base;
+            } else if (k >= last) {
+                k = last;
+            } else {
+                int f = f2i((lod - (float)k) * 256.0f);
+                if (f > 0) {
+                    s->lv2[st] = &t->lev[k + 1];
+                    s->mipf[st] = f > 256 ? 256 : f;
+                }
+            }
+        }
+    }
+    s->lv[st] = &t->lev[k];
+    return k;
+}
+
+/* the LOD from the derivatives of u and v (level-0 texels) */
+static inline float lod_of(float dudx, float dvdx, float dudy, float dvdy)
+{
+    float x = dudx * dudx + dvdx * dvdx, y = dudy * dudy + dvdy * dvdy;
+    float r = x > y ? x : y;
+    return r > 1e-12f ? 0.5f * log2_approx(r) : -20.0f;
+}
+
+/* a W-buffer depth (z * 2^30) for 1/w = q */
+static inline DWORD wdepth(const struct swctx *c, float q)
+{
+    float w = q > 1e-20f ? 1.0f / q : 1e20f;
+    float z = (w - c->wnear) * c->wscale;
+    return (DWORD)f2i(clampf(z * Z_ONE, Z_LO, Z_HI));
+}
+
 static void draw_span(struct swctx *c, const struct setup *S, int y, int xs, int n)
 {
     struct span s;
@@ -192,51 +284,97 @@ static void draw_span(struct swctx *c, const struct setup *S, int y, int xs, int
     else
         s.f = 255 << 16, s.df = 0;
     s.u[0] = s.v[0] = s.u[1] = s.v[1] = s.du[0] = s.dv[0] = s.du[1] = s.dv[1] = 0;
-    if (!S->persp) {
-        for (int st = 0; st < 2; st++)
-            if (m & (1u << (AU0 + st * 2))) {
-                span_attr(S, AU0 + st * 2, fx, fy, n, &s.u[st], &s.du[st]);
-                span_attr(S, AV0 + st * 2, fx, fy, n, &s.v[st], &s.dv[st]);
-            }
+    s.lv[0] = s.lv[1] = s.lv2[0] = s.lv2[1] = NULL;
+    s.mipf[0] = s.mipf[1] = s.lin[0] = s.lin[1] = 0;
+    int ntex = 0;
+    for (int st = 0; st < 2; st++)
+        if (m & (1u << (AU0 + st * 2)))
+            ntex = st + 1;
+    if (!S->pieces) {
+        for (int st = 0; st < ntex; st++) {
+            int k = pick_level(c, st, S->lod[st], &s);
+            span_attr(S, AU0 + st * 2, fx, fy, n, &s.u[st], &s.du[st]);
+            span_attr(S, AV0 + st * 2, fx, fy, n, &s.v[st], &s.dv[st]);
+            s.u[st] >>= k; s.v[st] >>= k; s.du[st] >>= k; s.dv[st] >>= k;
+        }
         S->fn(&s);
         return;
     }
-    /* perspective: exact u, v every PERSP_STEP pixels */
+    /* perspective or W buffer: exact u, v and depth every PERSP_STEP pixels */
     float uq[4], duq[4], q = S->v0[AQ] + fx * S->dx[AQ] + fy * S->dy[AQ];
     for (int k = 0; k < 4; k++) {
         uq[k] = S->v0[AU0 + k] + fx * S->dx[AU0 + k] + fy * S->dy[AU0 + k];
         duq[k] = S->dx[AU0 + k];
     }
     float dq = S->dx[AQ];
-    float iq = q > 1e-20f ? 65536.0f / q : 0;
-    int cur[4];
-    for (int k = 0; k < 4; k++)
+    float tq = S->persp ? q : 1.0f;             /* what u and v are divided by */
+    float iq = tq > 1e-20f ? 65536.0f / tq : 0;
+    int cur[4], nk = ntex * 2;
+    for (int k = 0; k < nk; k++)
         cur[k] = f2i(clampf(uq[k] * iq, -UV_MAX * 65536.0f, UV_MAX * 65536.0f));
-    int has1 = (m & (1u << AU1)) != 0;
+    for (int k = nk; k < 4; k++)
+        cur[k] = 0;
+    DWORD zs = S->wbuf ? wdepth(c, q) : 0;
+    /* the level changes along the span only with perspective and mipmaps
+     * (or different filters for magnification and minification) */
+    int lk[2] = { 0, 0 }, vary = 0;
+    for (int st = 0; st < ntex; st++) {
+        if (S->lod_need[st] && S->persp)
+            vary = 1;
+        else
+            lk[st] = pick_level(c, st, S->lod[st], &s);
+    }
     while (n > 0) {
         int len = n > PERSP_STEP ? PERSP_STEP : n;
         float fl = (float)len;
+        /* the level of detail at the start of the piece */
+        if (vary)
+            for (int st = 0; st < ntex; st++) {
+                if (!S->lod_need[st])
+                    continue;
+                float iw = 1.0f / tq;
+                float u = uq[st * 2] * iw, v = uq[st * 2 + 1] * iw;
+                int ku = AU0 + st * 2, kv = ku + 1;
+                float lod = lod_of((S->dx[ku] - u * S->dx[AQ]) * iw, (S->dx[kv] - v * S->dx[AQ]) * iw,
+                                   (S->dy[ku] - u * S->dy[AQ]) * iw, (S->dy[kv] - v * S->dy[AQ]) * iw);
+                lk[st] = pick_level(c, st, lod, &s);
+            }
         q += dq * fl;
-        for (int k = 0; k < 4; k++)
-            uq[k] += duq[k] * fl;
-        iq = q > 1e-20f ? 65536.0f / q : 0;
-        int nxt[4];
-        nxt[0] = f2i(clampf(uq[0] * iq, -UV_MAX * 65536.0f, UV_MAX * 65536.0f));
-        nxt[1] = f2i(clampf(uq[1] * iq, -UV_MAX * 65536.0f, UV_MAX * 65536.0f));
-        if (has1) {
-            nxt[2] = f2i(clampf(uq[2] * iq, -UV_MAX * 65536.0f, UV_MAX * 65536.0f));
-            nxt[3] = f2i(clampf(uq[3] * iq, -UV_MAX * 65536.0f, UV_MAX * 65536.0f));
-        } else {
-            nxt[2] = nxt[3] = 0;
+        int nxt[4] = { 0, 0, 0, 0 };
+        if (ntex) {
+            if (S->persp)
+                tq = q;
+            iq = tq > 1e-20f ? 65536.0f / tq : 0;
+            uq[0] += duq[0] * fl;
+            uq[1] += duq[1] * fl;
+            nxt[0] = f2i(clampf(uq[0] * iq, -UV_MAX * 65536.0f, UV_MAX * 65536.0f));
+            nxt[1] = f2i(clampf(uq[1] * iq, -UV_MAX * 65536.0f, UV_MAX * 65536.0f));
+            if (ntex > 1) {
+                uq[2] += duq[2] * fl;
+                uq[3] += duq[3] * fl;
+                nxt[2] = f2i(clampf(uq[2] * iq, -UV_MAX * 65536.0f, UV_MAX * 65536.0f));
+                nxt[3] = f2i(clampf(uq[3] * iq, -UV_MAX * 65536.0f, UV_MAX * 65536.0f));
+            }
         }
         s.n = len;
-        s.u[0] = cur[0]; s.v[0] = cur[1]; s.u[1] = cur[2]; s.v[1] = cur[3];
-        if (len == PERSP_STEP) {
+        if (len == PERSP_STEP) {                    /* a constant: no division */
             s.du[0] = (nxt[0] - cur[0]) / PERSP_STEP; s.dv[0] = (nxt[1] - cur[1]) / PERSP_STEP;
             s.du[1] = (nxt[2] - cur[2]) / PERSP_STEP; s.dv[1] = (nxt[3] - cur[3]) / PERSP_STEP;
         } else {
             s.du[0] = (nxt[0] - cur[0]) / len; s.dv[0] = (nxt[1] - cur[1]) / len;
             s.du[1] = (nxt[2] - cur[2]) / len; s.dv[1] = (nxt[3] - cur[3]) / len;
+        }
+        s.u[0] = cur[0]; s.v[0] = cur[1]; s.u[1] = cur[2]; s.v[1] = cur[3];
+        if (lk[0] | lk[1])
+            for (int st = 0; st < ntex; st++) {
+                int k = lk[st];
+                s.u[st] >>= k; s.v[st] >>= k; s.du[st] >>= k; s.dv[st] >>= k;
+            }
+        if (S->wbuf) {
+            DWORD ze = wdepth(c, q);
+            s.z = zs;
+            s.dz = len == PERSP_STEP ? ((int)ze - (int)zs) / PERSP_STEP : ((int)ze - (int)zs) / len;
+            zs = ze;
         }
         S->fn(&s);
         n -= len;
@@ -298,6 +436,13 @@ static int planes(struct setup *S, const struct rv *p[3])
                 S->safe |= 1u << k;
         }
     }
+    /* without perspective the level of detail is the same everywhere */
+    if (!S->persp)
+        for (int st = 0; st < 2; st++)
+            if (S->lod_need[st]) {
+                int ku = AU0 + st * 2, kv = ku + 1;
+                S->lod[st] = lod_of(S->dx[ku], S->dx[kv], S->dy[ku], S->dy[kv]);
+            }
     return 1;
 }
 
@@ -393,7 +538,7 @@ static void line_pixel(struct swctx *c, struct setup *S, int x, int y, float t)
     s.n = 1;
     s.dst = c->t.bits + y * c->t.pitch + x * c->t.bpp;
     s.zp = c->zbits ? c->zbits + y * c->zpitch + x * c->zbytes : NULL;
-    s.z = (DWORD)f2i(clampf(val[AZ] * Z_ONE, Z_LO, Z_HI));
+    s.z = S->wbuf ? wdepth(c, val[AQ]) : (DWORD)f2i(clampf(val[AZ] * Z_ONE, Z_LO, Z_HI));
     int *col[] = { &s.r, &s.g, &s.b, &s.a, &s.sr, &s.sg, &s.sb, &s.f };
     for (int k = AR; k <= AF; k++)
         *col[k - AR] = f2i(clampf(val[k] * 65536.0f + 32768.0f, COL_LO, COL_HI));
@@ -401,8 +546,11 @@ static void line_pixel(struct swctx *c, struct setup *S, int x, int y, float t)
         s.f = 255 << 16;
     float iq = S->persp && val[AQ] > 1e-20f ? 1.0f / val[AQ] : 1.0f;
     for (int st = 0; st < 2; st++) {
-        s.u[st] = f2i(clampf(val[AU0 + st * 2] * iq, -UV_MAX, UV_MAX) * 65536.0f);
-        s.v[st] = f2i(clampf(val[AV0 + st * 2] * iq, -UV_MAX, UV_MAX) * 65536.0f);
+        if (!c->tex[st])
+            continue;
+        int k = pick_level(c, st, 0, &s);
+        s.u[st] = f2i(clampf(val[AU0 + st * 2] * iq, -UV_MAX, UV_MAX) * 65536.0f) >> k;
+        s.v[st] = f2i(clampf(val[AV0 + st * 2] * iq, -UV_MAX, UV_MAX) * 65536.0f) >> k;
     }
     S->fn(&s);
 }
