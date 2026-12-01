@@ -8,7 +8,7 @@ static HRESULT hr8_(const char *f, HRESULT h)
 {
     if (SUCCEEDED(h))
         return D3D_OK;
-    DC_TRACE("d3d8: %s failed (%x)\n", f, (unsigned)h);
+    DCTRACE("%s failed (%x)\n", f, (unsigned)h);
     return h;
 }
 #define hr8(h) hr8_(__func__, h)
@@ -852,7 +852,7 @@ static HRESULT draw_hr_(const char *f, HRESULT h)
 {
     if (SUCCEEDED(h))
         return D3D_OK;
-    DC_TRACE("d3d8: %s failed (%x)\n", f, (unsigned)h);
+    DCTRACE("%s failed (%x)\n", f, (unsigned)h);
     return h == DC_OUTOFMEMORY ? E_OUTOFMEMORY : D3DERR_INVALIDCALL;
 }
 #define draw_hr(h) draw_hr_(__func__, h)

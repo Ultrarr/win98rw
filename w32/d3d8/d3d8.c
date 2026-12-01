@@ -344,7 +344,7 @@ static HRESULT WINAPI d_CreateDevice(IDirect3D8 *This, UINT a, D3DDEVTYPE t, HWN
     }
     HRESULT hr = dev8_create(D3D8(This), focus, flags, pp, out);
     if (FAILED(hr))
-        DC_TRACE("d3d8: CreateDevice %ux%u format %u flags %x failed (%x)\n", (unsigned)pp->BackBufferWidth,
+        DCTRACE("CreateDevice %ux%u format %u flags %x failed (%x)\n", (unsigned)pp->BackBufferWidth,
                  (unsigned)pp->BackBufferHeight, (unsigned)pp->BackBufferFormat, (unsigned)flags, (unsigned)hr);
     return hr;
 }
