@@ -10,20 +10,24 @@ Every build in GitHub Actions publishes the `win98rw-images` artifact
   driver (loaded by `W98RW TESTVXD.VXD`), the Win32 part (`W32RUN.COM`,
   our system DLLs), the programs `SHELL`, `FM`, `CONTROL`, `REGEDIT`,
   `DOSPRMPT`, `DRVINST`, `NEWVM` and the tests. `AUTOEXEC.BAT` runs the
-  DOS tests one by one (`V86TEST` … `SBTEST`), the Win32 tests,
-  `GUITEST` and finally the `SHELL` shell (see "Shell and programs"
+  DOS tests one by one (`V86TEST` … `SBTEST`), `W32TEST`, `GUITEST`,
+  `SNDTEST`, `DSTEST`, `DXTEST` and finally the `SHELL` shell (see "Shell and programs"
   below). What each test checks: [STRUCTURE.md](STRUCTURE.md#tests);
 - `test.img`: a 2.88 MB floppy for the automatic tests (all the tests no
   longer fit on 1.44 MB); not needed on real hardware. `interactive.img`
   lacks the files only the automatic tests need (CRTTEST, NLSTEST,
-  W16TEST, W16HOST, REGTEST) and the tests that do not depend on the
-  hardware (CONTEST, DOSWTEST). The DLLs that Winamp and IrfanView need
+  W16TEST, W16HOST, REGTEST), the tests that do not depend on the
+  hardware (CONTEST, DOSWTEST) and Direct3D (`D3DIM.DLL`, D3DTEST). The DLLs that Winamp and IrfanView need
   (`COMCTL32.DLL`, `COMDLG32.DLL`, `SHELL32.DLL`, `OLE32.DLL`,
   `VERSION.DLL`, `WSOCK32.DLL`, `WINSPOOL.DRV`) and `APPTEST.EXE` are on
   `test.img` only: to try the programs on a laptop, copy these DLLs next
   to `KERNEL32.DLL` (or next to the program);
 - `hd.img`: the hard disk for the automatic tests (C: with `HDTEST.COM`
   and `HDTEST.TXT`); QEMU attaches it as a second drive;
+- `bench.img` and `bench-hd.img`: the floppy and the IDE disk of the
+  speed measurements ([BENCH.md](BENCH.md)): DOS from the floppy, then
+  `W98RW` and the shell from C:. Also the easiest pair to try programs of
+  your own on: copy them to `bench-hd.img`;
 - `logs/`: output of the automatic tests in QEMU.
 
 The automatic tests run in QEMU 11.1 built from source
@@ -133,6 +137,36 @@ data at double frequency), 0.7 s of a 2000 Hz tone and 0.3 s of a
 `waveOutOpen` from another program gets `MMSYSERR_ALLOCATED`, as in
 Windows 98 without a DirectSound driver.
 
+## DirectDraw and Direct3D
+
+`W32RUN DXTEST` (on both floppies) checks our `DDRAW.DLL`: interfaces,
+display modes, surfaces, `Blt` with colour keys, stretching and clipping,
+`GetDC`, palettes, flipping, lost surfaces, and prints blitter speeds.
+The screen changes modes several times; expect `DXTEST: PASS`.
+`W32RUN D3DTEST` (`test.img` only, with `D3DIM.DLL`) checks Direct3D 3–7
+on the software rasterizer with pixel checks; expect `D3DTEST: PASS`.
+Switches for comparing code paths: `SET W98RW_DDCPU=486` (or `pentium`,
+`mmx`) and `SET W98RW_D3DSPAN=generic`
+([directx/ddraw.md](directx/ddraw.md), [directx/d3d.md](directx/d3d.md)).
+
+## Winamp and IrfanView
+
+The programs are not part of the project: take them from your own
+copies (Winamp 2.9x with `IN_MP3.DLL` and `OUT_WAVE.DLL`, IrfanView 4.44
+`i_view32.exe`). Put them on a disk the system sees (for QEMU:
+`bench-hd.img`) together with `COMCTL32.DLL`, `COMDLG32.DLL`,
+`SHELL32.DLL`, `OLE32.DLL`, `VERSION.DLL`, `WSOCK32.DLL` and
+`WINSPOOL.DRV` from the build, next to `KERNEL32.DLL` or next to the
+program, and start them from the shell or with `W32RUN WINAMP.EXE`,
+`W32RUN I_VIEW32.EXE PICTURE.JPG`. Winamp plays MP3 through WINMM (set
+`BLASTER` for a Sound Blaster) with its skin, equalizer, playlist and
+preferences; IrfanView opens BMP and JPEG. Known flaws: file names are
+8.3 only, C++ exceptions are not caught, some dialog text is clipped (our
+dialog font is wider than MS Sans Serif), the Winamp browser window stays
+empty. `APPTEST` on `test.img` checks the same APIs without the programs.
+A call to a function we do not have ends the program with a box and the
+line `W32RUN: called DLL!Function, which is not implemented`; send it.
+
 ## Installing drivers
 
 The settings live next to `W98RW.SYS`: `SYSTEM.INI` (`device=` lines in
@@ -174,7 +208,7 @@ handlers, RtlUnwind, a child process that crashes). Expect
 `MSVCRT.DLL`) runs only on `test.img`: there is no room for it on
 1.44 MB. Last comes `W32RUN GUITEST`: a windowed program through our
 `USER32.DLL` and `GDI32.DLL`. The screen switches to 640x480 graphics
-(VBE), the program runs 85 checks (windows, drawing with pixel checks,
+(VBE), the program runs its checks (windows, drawing with pixel checks,
 messages, timers, controls including three kinds of COMBOBOX, MessageBox,
 menus, resources: strings, icons, bitmaps, dialogs from templates, a
 second GUITEST as a separate process with its own window, a third one
@@ -316,6 +350,22 @@ Mobility) take the INF and the id from the package: `W32RUN DRVINST /L
 C:\W98RW\INF\NAME.INF` lists the INF's devices with their ids, and the
 names of the mini-VDD (`.VXD`) and the driver (`.DRV`) are in its
 `MiniVDD=` and `drv=` lines.
+
+### The desktop on the Windows 98 driver
+
+GDI32 can use such a driver as the screen instead of a VESA mode
+(`w32/gdi32/drv.c`; checked with the Cirrus driver in QEMU
+`-vga cirrus`). With `W16HOST.DLL` next to `KERNEL32.DLL` and the driver
+installed in the registry as above:
+
+    W98RW C:\WINDOWS\SYSTEM\CIRRUS.VXD
+    SET W98RW_DISPLAY=C:\WINDOWS\SYSTEM\CIRRUSMM.DRV
+    W32RUN SHELL
+
+The driver sets the mode and does solid fills, screen to screen copies
+and plain text; GDI32 draws the rest into the frame buffer. Without the
+variable, or if the driver does not load, GDI32 uses VESA as before.
+`SET W98RW_W16TRACE=1` logs the driver's calls to the debug console.
 
 ## What to send
 

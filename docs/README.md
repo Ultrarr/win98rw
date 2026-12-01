@@ -15,7 +15,7 @@ All documentation is written in English.
 
 | Document | What it is for |
 |---|---|
-| [CLEANROOM.md](CLEANROOM.md) | what may and may not be taken from Windows; how behaviour of the original is described and reimplemented |
+| [CLEANROOM.md](CLEANROOM.md) | what code may be written from; how behaviour of the original is described in a specification and reimplemented from it; fault reports |
 | [cleanroom/](cleanroom/) | word-only specifications for clean-room implementations: code is written from them, change them only together with the code |
 
 Clean-room specifications:
@@ -66,9 +66,9 @@ Reference and the plan for stages DX-0…DX-10:
 - A detailed plan for one direction lives in its own document (like
   `directx/plan.md`); `PLAN.md` has only a short status and a link.
 - A new way of testing by hand goes into [TESTING.md](TESTING.md).
-- Specifications in `cleanroom/` are written by someone who has not seen
-  the implementation, from the allowed sources only
-  ([CLEANROOM.md](CLEANROOM.md)).
+- Specifications in `cleanroom/` may be written from any material; the
+  code is written from the specification only, without disassembling the
+  original ([CLEANROOM.md](CLEANROOM.md)).
 - Documentation, code comments and commit messages are in English. The
   Russian text of the user interface (resources, NLS tables) is product
   localisation and stays as it is.

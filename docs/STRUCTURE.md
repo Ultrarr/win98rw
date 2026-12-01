@@ -41,14 +41,23 @@ how everything is built and tested. Status and plans: [PLAN.md](PLAN.md).
 |---|---|
 | 00000000–0010FFFF | VM 1 (DOS): 1 MiB identity mapped + HMA |
 | 00400000–AFFFFFFF | memory of a Win32 process; each process has its own (DPMI, vendor API 300h–304h; threads 310h–315h, exceptions 316h/317h, waiting for messages 318h/319h); pages are allocated on first touch |
+| 6A000000, 6B000000, 6C000000 | DDRAW.DLL, DSOUND.DLL, D3DIM.DLL (in process memory, a copy for each process) |
 | 78000000 | MSVCRT.DLL (in process memory) |
-| B8000000–BFFFFFFF | shared area of the system DLLs, one copy for all processes, shared heap |
+| B8000000–BFFFFFFF | shared area of the system DLLs, one copy for all processes; shared heap and shared memory blocks from B8000000, the DLLs at the top |
+| BF3C0000, BF3D0000, BF3E0000, BF3F0000 | OLE32.DLL, WINSPOOL.DRV, VERSION.DLL, WSOCK32.DLL |
+| BF400000 | SHELL32.DLL |
+| BF480000 | COMDLG32.DLL |
+| BF500000 | COMCTL32.DLL |
+| BF600000 | WINMM.DLL |
 | BF700000 | W16HOST.DLL |
 | BF800000 | GDI32.DLL |
 | BF900000 | USER32.DLL |
 | BFE80000 | ADVAPI32.DLL |
 | BFF70000 | KERNEL32.DLL (the W32RUN boot stack right below it) |
 | C0000000– | all physical memory; the kernel from C0100000 |
+| F0000000–FF7FFFFF | device memory mapped by the kernel (frame buffers) |
+
+The bases are set in the `Makefile` (`--image-base`).
 
 A DLL that does not fit at its base is relocated into process memory and
 is no longer shared.
@@ -59,12 +68,12 @@ is no longer shared.
 |---|---|---|
 | `loader/` | `W98RW.COM`, the loader started from DOS | NASM |
 | `kernel/` | `W98RW.SYS`, the kernel that replaces VMM32 | C + NASM, `i686-elf-gcc`, `-march=i486` |
-| `common/` | registry (tree, REGEDIT4 text, CREG files), INI; shared by the kernel, Win32 and the host tools | C |
+| `common/` | shared by the kernel, Win32 and the host tools: `reg.c` registry tree and REGEDIT4 text, `creg.c` CREG hive files, `ini.c` INI files, `regstore.c` the registry for the tools (the live one or hive files) | C |
 | `w32/` | the Win32 layer: `W32RUN.COM` and the system DLLs | C, `i686-w64-mingw32-gcc` |
 | `w16/` | `W16HOST.DLL`: Win16 host for native 16-bit drivers | C + GAS |
-| `shell/` | `SHELL.EXE` and `SHELL.INI` | C (MinGW) |
-| `apps/` | `FM.EXE`, `DOSPRMPT.EXE/.DLL` | C (MinGW) |
-| `tools/` | system utilities (`CONTROL`, `DRVINST`, `NEWVM`, `W32PROBE`) and build tools (`bench/bench.py` measurement table, `qprof` profiler for QEMU, `mkreg`, `mkvxd.py`, `mkres.py`, `mkcp.py` code page tables, `mkfon.py` .FON fonts) | C, NASM, Python |
+| `shell/` | `SHELL.EXE` (`shell.c`, `shell.rc`) and `SHELL.INI` | C (MinGW) |
+| `apps/` | `fm/` `FM.EXE` and `FM.INI`; `dosprmpt/` `DOSPRMPT.EXE/.DLL` | C (MinGW) |
+| `tools/` | system utilities: `control/` `CONTROL.EXE` (`control.c` window, `settings.c` settings in the registry), `drvinst/` `DRVINST.EXE` (`inf.c` INF parser, `install.c` installer, `main.c` command line; also built for the host), `newvm/` `NEWVM.COM`, `w32probe/` `W32PROBE.EXE` (measurements). Build tools: `bench/bench.py` measurement table, `qprof/` profiler for QEMU (`qprof.c` plugin, `qprof.py` report), `mkreg/` hives from a .REG file, `mkvxd.py` ELF to LE, `mkres.py` resource compiler, `mkcp.py` code page tables, `mkfon.py` .FON fonts, `bdfsubset.py` cuts the BDF fonts to our code pages | C, NASM, Python |
 | `tests/` | DOS and Win32 test programs, `TESTVXD.VXD`, host tests, test INFs and registry | NASM, C |
 | `fonts/` | sources of the screen fonts (Terminus Font, SIL OFL 1.1), see [NLS.md](NLS.md) | BDF |
 | `scripts/` | toolchain, QEMU, FreeDOS, floppy images, running tests, measurements and the profiler (`qprof.sh`) | bash |
@@ -82,7 +91,7 @@ is no longer shared.
 | `vm.c` | several VMs: memory, scheduler, shared DOS, screens, keyboard, DOS windows for the GUI (INT 2Fh AH=D9h) |
 | `vpic.c`, `vtd.c`, `vdmad.c` | virtual PIC, timer and DMA for each VM |
 | `xms.c` | XMS 3.0 |
-| `dpmi.c` | DPMI 0.9 host; process address spaces; P6 instruction emulation; the "W98RW" vendor entry (INT 2Fh AX=168Ah) |
+| `dpmi.c` | DPMI 0.9 host; process address spaces; P6 instruction emulation; the "W98RW" vendor entry (INT 2Fh AX=168Ah); client threads and address spaces (vendor API 300h–319h) |
 | `kdrv.c` | services for ring-3 drivers (vendor API 400h–40Fh): clock, linear to physical address, IRQs with an acknowledge program and a counter |
 | `le.c` | LE (VxD) loader |
 | `vmm.c`, `vmmint.h`, `vmmsvc.h`, `vxdcall.asm` | VMM services for VxDs, INT 20h dynamic links, service names for the log, PM API |
@@ -95,24 +104,24 @@ is no longer shared.
 | Directory | Result | What is inside |
 |---|---|---|
 | `w32run.asm` | `W32RUN.COM` | becomes a 32-bit DPMI client, maps KERNEL32 |
-| `kernel32/` | `KERNEL32.DLL` | `k32.c` entry and DOS/DPMI calls; `pe.c` PE loader; `proc.c` processes and switching; `api.c` the main API (files, memory, modules, synchronisation, CreateProcess); `console.c` console; `res.c` resources; `profile.c` INI; `dosvm.c` DOS windows (`W98RW_*`); `nls.c` code pages and locales |
-| `msvcrt/` | `MSVCRT.DLL` | `crt.c` startup, memory, strings, maths; `stdio.c` descriptors, FILE, printf/scanf |
-| `gdi32/` | `GDI32.DLL` | `disp.c` screen (VBE/VGA); `ddi.c` VBE mode list and mode switching for DirectDraw (`W98RW_Disp*`, `w32/lib/w98disp.h`); `obj.c` objects and DCs; `draw.c` drawing, text and BitBlt; `font.c` bitmap fonts from .FON; `dib.c` DIBs |
-| `user32/` | `USER32.DLL` | `wnd.c` windows; `msg.c` queue, input, timers; `ctl.c` buttons, statics, dialogs, MessageBox; `edit.c`, `list.c`, `scroll.c`, `menu.c`; `dlg.c` dialog templates; `res.c` resources; `draw.c` colours, metrics, text, clipboard |
+| `kernel32/` | `KERNEL32.DLL` | `k32.c` entry and DOS/DPMI calls; `pe.c` PE loader; `proc.c` processes, switching and waiting; `thread.c` threads and synchronisation objects; `exc.c` structured exceptions; `api.c` the main API (files, memory, heaps, modules, CreateProcess); `compat.c` what programs of the Windows 98 era need on top (file mappings, 16-bit file calls, temporary files, profile structures); `console.c` console; `res.c` resources; `profile.c` INI; `dosvm.c` DOS windows (`W98RW_*`); `nls.c` code pages and locales |
+| `msvcrt/` | `MSVCRT.DLL` | `crt.c` startup, memory, strings, maths; `stdio.c` descriptors, FILE, printf/scanf; `eh.c` Visual C++ exception support (`_except_handler3`, `_CxxThrowException`, operator new/delete) |
+| `gdi32/` | `GDI32.DLL` | `disp.c` screen (VBE/VGA); `ddi.c` VBE mode list and mode switching for DirectDraw (`W98RW_Disp*`, `w32/lib/w98disp.h`); `drv.c` a Windows 98 display driver as the screen (`W98RW_DISPLAY`, through W16HOST); `obj.c` objects and DCs; `draw.c` drawing, text and BitBlt; `font.c` bitmap fonts from .FON; `dib.c` DIBs; `compat.c` polygon regions, region data, metafile and printing calls that find nothing |
+| `user32/` | `USER32.DLL` | `wnd.c` windows; `msg.c` queue, input, timers; `ctl.c` buttons, statics, dialogs, MessageBox; `edit.c`, `list.c`, `combo.c`, `scroll.c`, `menu.c`; `dlg.c` dialog templates; `res.c` resources; `draw.c` colours, metrics, text, clipboard; `hook.c` accelerators, hooks, window regions; `kbd.c` keyboard layouts; `lang.c` USER's own words in English and Russian; `fault.c` the "illegal operation" box |
 | `ddraw/` | `DDRAW.DLL` | DirectDraw ([directx/ddraw.md](directx/ddraw.md)): `main.c` exports; `ddraw.c` IDirectDraw 1–7; `surface.c` surfaces 1–7; `palette.c`, `clipper.c`; `hel.c` the software driver in DDHAL form; `blt.c` 486/Pentium/MMX blitters |
 | `advapi32/` | `ADVAPI32.DLL` | Reg*A through the kernel registry |
 | `winmm/` | `WINMM.DLL` | `core.c` card pump, timers, stubs; `card.c` driver selection, ring buffer, ISA DMA, PCI; `sb.c` Sound Blaster, ESS, DS-XG in SB Pro mode; `wss.c` WSS codecs and OPL3-SA; `ac97.c` AC'97; `wave.c` waveOut with format and rate conversion; `mixer.c`; `midi.c` midiOut on FM and MPU-401; `fm.c` FM synthesis on OPL2/OPL3; `mstream.c` MIDI streams; `mciseq.c` MCI sequencer (.MID); `sound.c` PlaySound and mmio; `sndapi.c` the card for DSOUND (`W98RW_Snd*`) |
 | `d3dim/` | `D3DIM.DLL` | Direct3D 3–7 ([directx/d3d.md](directx/d3d.md)), loaded by DDRAW, 6C000000h: `main.c` link to DDRAW, x87 maths; `d3d.c` IDirect3D 1–7, enumeration; `device.c` devices 1–7, states; `objects.c` materials, lights, viewports, vertex buffers; `texture.c` textures and handles; `exec.c` execute buffers; `geom.c` transformation, lighting, clipping; `pipe.c` DP2 commands; `rast/` software rasterizer (`sw.c` driver and DP2 parsing, `tri.c` triangles, `tex.c` textures, `span.c` pixel loops) |
 | `dsound/` | `DSOUND.DLL` | `ds.c` COM objects (device, buffers, 3D, notifications); `mix.c` software mixer; `dsound.def` ordinals |
 | `comctl32/` | `COMCTL32.DLL` | common controls, 0BF500000h: `main.c` classes, InitCommonControls, DllGetVersion; `imagelist.c`; `status.c`; `toolbar.c`; `tooltip.c`; `trackbar.c`; `progress.c` progress, up-down, hot key; `tab.c`; `header.c`; `listview.c`; `treeview.c`; `propsheet.c` property sheets (template in `comctl32.rc`); `comctl32.def` ordinals |
-| `comdlg32/` | `COMDLG32.DLL` | open and save dialogs, colour, font, find and replace; printing dialogs that cancel |
-| `shell32/` | `SHELL32.DLL` | ShellExecute, SHGetFileInfo and the shell's icons, SHFileOperation, SHBrowseForFolder, drag and drop of files, special folders, ID lists, Shell_NotifyIcon (accepted) |
+| `comdlg32/` | `COMDLG32.DLL` | 0BF480000h: `filedlg.c` open and save dialogs; `color.c` colour and font; `main.c` error code, find and replace, printing dialogs that report no printer |
+| `shell32/` | `SHELL32.DLL` | 0BF400000h: `shell32.c` ShellExecute, drag and drop of files, special folders, ID lists, Shell_NotifyIcon (accepted); `fileinfo.c` SHGetFileInfo and the shell's icons; `fileop.c` SHFileOperation, SHBrowseForFolder |
 | `ole32/` | `OLE32.DLL` | COM without registered classes: CoCreateInstance fails as documented, the task allocator, GUID strings, HGLOBAL streams, drag and drop registration |
 | `version/` | `VERSION.DLL` | version resources: GetFileVersionInfo, VerQueryValue |
 | `wsock32/` | `WSOCK32.DLL` | WinSock 1.1 without a network (ordinals in `wsock32.def`) |
 | `winspool/` | `WINSPOOL.DRV` | the spooler without printers |
 | `regedit/` | `REGEDIT.EXE` | `regwin.c` window; `regtext.c` .REG; `regedit.c` command line and text mode |
-| `lib/` | (in GDI32, USER32, W16HOST) | small shared functions |
+| `lib/` | (linked into each system DLL) | `mini.c` small shared functions (memory, strings, rectangle lists); `w98disp.h` the display interface between GDI32 and DDRAW; `w98d3d.h` the Direct3D driver interface between DDRAW and D3DIM |
 
 ### w16/
 
@@ -131,9 +140,10 @@ with these packages and compilers in `PATH`.
 | `make` target | What it does |
 |---|---|
 | `all` (default) | all programs and floppy images |
-| `images` | `build/test.img`, `build/interactive.img` and the `build/hd.img` hard disk (`scripts/mkimages.sh`) |
+| `images` | `build/test.img`, `build/interactive.img`, `build/sound.img`, `build/bench.img` with `build/bench-hd.img`, and the `build/hd.img` hard disk (`scripts/mkimages.sh`) |
 | `test` | `all` + `hosttest` + running `test.img` in QEMU (`scripts/test-qemu.sh`) |
 | `hosttest` | unit tests on the host under ASan/UBSan |
+| `bench` | `images` + speed and memory in QEMU against Windows 98 (`scripts/bench.sh`, [BENCH.md](BENCH.md)); `scripts/bench-win98.sh` measures a local Windows 98 the same way |
 | `clean`, `distclean` | remove build output (`distclean`: all of `build/`, including FreeDOS) |
 
 How the parts are built:
@@ -159,7 +169,9 @@ QEMU debug console (port E9h) or powers the machine off with an error
 code. `scripts/test-qemu.sh` boots the floppy in three profiles
 (486/20 MiB, Pentium MMX/32 MiB, Pentium III/64 MiB, with an SB16 sound
 card and the `hd.img` IDE disk: 16 MiB, one FAT16 partition, which is C:)
-and checks that the log has all the PASS lines.
+and checks that the log has all the PASS lines. Then it boots `sound.img`
+(only `SNDTEST` and `DSTEST`, each twice) with QEMU's `cs4231a` and `AC97`
+sound devices and an `adlib` for FM, on the 486 and Pentium III profiles.
 
 | Test | Source | What it checks |
 |---|---|---|
@@ -176,6 +188,7 @@ and checks that the log has all the PASS lines.
 | `W32TEST` | `tests/w32test.c` | KERNEL32: console, memory, files, modules, child processes |
 | `CONTEST` | `tests/contest.c` | the Win32 console |
 | `CRTTEST` | `tests/crttest.c` | an ordinary C program through MSVCRT |
+| `NLSTEST` | `tests/nlstest.c`, `nlstest.rc` | code pages, locales, resources by language, Cyrillic fonts, the Russian keyboard layout, ANSI and OEM file names |
 | `DRVINST /T` | `tools/drvinst/` | installing a driver from an INF |
 | `GUITEST` | `tests/guitest.c`, `guitest.rc` | USER32/GDI32: windows, drawing with pixel checks, messages, controls, menus, resources, a process with a window |
 | `DOSPRMPT /T` | `apps/dosprmpt/` | the DOS window |
@@ -191,11 +204,18 @@ and checks that the log has all the PASS lines.
 | `DSTEST` | `tests/dstest.c` | DirectSound: buffers, mixing, frequency, streaming, 3D; the tones are checked by `wavcheck.py` |
 | `cfgtest`, `cregtest` (host) | `tests/host/` | registry tree, INI, DRVINST, CREG files |
 
-`interactive.img` is the same floppy for people: without `/T`, the tests
-one by one, then `GUITEST` (the window stays open), `DXTEST` and `SHELL`;
-the programs only the automatic tests need (`NLSTEST`, `CRTTEST`,
-`W16TEST`, `REGTEST`) do not fit on 1.44 MB. Plus `NEWVM.COM` and
+`interactive.img` is the same floppy for people: without `/T`, the DOS
+tests and `W32TEST` one by one, then `GUITEST` (the window stays open),
+`SNDTEST`, `DSTEST`, `DXTEST` and `SHELL`. What only the automatic tests
+need or what does not depend on the hardware does not fit on 1.44 MB and
+is on `test.img` only: `NLSTEST`, `CRTTEST`, `CONTEST`, `DOSWTEST`,
+`REGTEST`, `APPTEST`, `W16TEST` with `W16HOST.DLL`, `D3DTEST` with
+`D3DIM.DLL`, the DLLs for Winamp and IrfanView (`COMCTL32` …
+`WINSPOOL.DRV`) and the 1252 and 437 fonts. Plus `NEWVM.COM` and
 `FM.EXE`. How to use it: [TESTING.md](TESTING.md).
+
+`bench.img` only starts DOS; `W98RW`, the shell and `W32PROBE /B` run
+from `bench-hd.img` ([BENCH.md](BENCH.md)).
 
 Useful when debugging:
 
@@ -206,9 +226,22 @@ Useful when debugging:
 - in `/T` mode the kernel log goes to the QEMU debug console
   (`-debugcon file:...`); do not use `/T` on real hardware.
 
-DOS environment variables the system reads: `BLASTER` (the Sound Blaster
-node for CONFIGMG), `W98RW_VIDEO=WxH|off` (GDI32 mode), `W98RW_P6EMU=0`
-(turn off P6 instruction emulation).
+DOS environment variables the system reads (`SET NAME=value` before
+`W98RW` for the kernel's, before `W32RUN` for the others):
+
+| Variable | Read by | What it does |
+|---|---|---|
+| `BLASTER` | kernel, WINMM | the Sound Blaster node for CONFIGMG; the card's address, IRQ and DMA |
+| `W98RW_P6EMU=0` | kernel | turns off P6 instruction emulation |
+| `W98RW_LINKS` (any value) | kernel | logs every VMM/VxD service a VxD links to, in order |
+| `W98RW_TRACE=1` | KERNEL32 | loader messages on the debug console |
+| `W98RW_IMPORTS=strict` | KERNEL32 | refuses to load a program with a missing import (by default the import fails only when called) |
+| `W98RW_VIDEO=WxH\|off` | GDI32 | screen mode, or no graphics |
+| `W98RW_DISPLAY=NAME.DRV` | GDI32 | a Windows 98 display driver as the screen ([cleanroom/win16-display.md](cleanroom/win16-display.md)) |
+| `W98RW_W16TRACE=1` | GDI32, W16HOST | logs the 16-bit driver's calls |
+| `W98RW_SOUND=sb\|wss\|ac97\|none`, `W98RW_WSS=A530 I5 D1`, `W98RW_AC97=48`, `W98RW_MIDI=mpu`, `W98RW_FM=0\|2` | WINMM | sound driver choice and settings ([TESTING.md](TESTING.md#sound-in-win32-programs-winmm)) |
+| `W98RW_DDCPU=486\|pentium\|mmx`, `W98RW_DDTRACE=1` | DDRAW | blitter choice; call log ([directx/ddraw.md](directx/ddraw.md)) |
+| `W98RW_D3DSPAN=generic`, `W98RW_D3DCPU=486\|pentium`, `W98RW_D3DHAL=1`, `W98RW_D3DTRACE=1` | D3DIM | rasterizer choice and log ([directx/d3d.md](directx/d3d.md)) |
 
 ## CI
 

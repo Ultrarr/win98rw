@@ -42,8 +42,8 @@ The system starts from DOS, like Windows 98 from `WIN.COM`:
   Sound Blaster, ESS, WSS, AC'97 and DS-XG.
 - **Native Windows 98 display drivers (first steps).** `W16HOST.DLL`
   loads 16-bit NE drivers, with built-in KERNEL and DIBENG; the VDD in the
-  kernel accepts mini-VDDs. First target: the Cirrus driver from
-  Windows 98.
+  kernel accepts mini-VDDs. With the Cirrus driver from Windows 98 the
+  driver sets the mode and GDI32 draws fills, copies and text through it.
 
 Detailed status, current work and plans: [docs/PLAN.md](docs/PLAN.md).
 How the code is organised: [docs/STRUCTURE.md](docs/STRUCTURE.md). All
@@ -83,8 +83,8 @@ summary. How to try them in 86Box and on a real laptop:
 
 ## Rules
 
-- **Clean-room.** Not a byte of Microsoft code: no disassembly,
-  decompilation or dumps of their files. DDK/SDK documentation, open
+- **Clean-room.** Not a byte of Microsoft code: the code is never
+  written from disassembled or decompiled files. DDK/SDK documentation, open
   projects and observed behaviour are allowed. Details:
   [docs/CLEANROOM.md](docs/CLEANROOM.md).
 - **No Microsoft files are stored**, neither in the repository nor in CI

@@ -1,8 +1,8 @@
 /* KERNEL32.DLL for win98rw: the Win32 API.
  *
- * Processes with one thread each (proc.c). Files are DOS handles behind
- * Win32 handles, the console is console.c; memory comes from the DPMI host (INT 31h/
- * 0504h), heaps are first-fit lists inside it.
+ * Processes are in proc.c, threads in thread.c. Files are DOS handles
+ * behind Win32 handles, the console is console.c; memory comes from the
+ * DPMI host (INT 31h/0504h), heaps are first-fit lists inside it.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
