@@ -91,9 +91,10 @@ directory: installers bring their own.
   `DirectPlay8\Service Providers`, all empty: no compatibility entries,
   no network service providers.
 - The classes our DLLs serve: the three DirectDraw classes, DirectSound
-  and DirectSound 8, DirectPlay and DirectPlayLobby (`dplayx.dll`),
+  and DirectSound 8, DirectInput and DirectInputDevice (`dinput.dll`),
+  DirectInput8 and DirectInputDevice8 (`dinput8.dll`), DirectPlay and DirectPlayLobby (`dplayx.dll`),
   DirectPlay8 client, server and peer (`dpnet.dll`). Other threads add
-  their classes to this INF (DirectInput, DirectMusic, DirectShow,
+  their classes to this INF (DirectMusic, DirectShow,
   Direct3DRM) when their DLLs serve them.
 
 Every DirectX DLL of ours carries a version resource built from
