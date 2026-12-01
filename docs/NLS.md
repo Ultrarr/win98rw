@@ -1,19 +1,19 @@
-# Кириллица и русский интерфейс
+# Cyrillic and the Russian user interface
 
-Как win98rw работает с языками: кодовые страницы, локали, шрифты,
-раскладка клавиатуры и переводы программ.
+How win98rw handles languages: code pages, locales, fonts, keyboard
+layouts and translations of the programs.
 
-## Кодовые страницы и локаль
+## Code pages and locale
 
-`w32/kernel32/nls.c`. Таблицы делает `tools/mkcp.py` при сборке (из
-открытых таблиц Unicode, которые есть в Python).
+`w32/kernel32/nls.c`. The tables are made by `tools/mkcp.py` at build
+time (from the open Unicode tables that ship with Python).
 
 - ANSI: 1250, 1251, 1252; OEM: 437, 850, 866; UTF-8 (65001).
-- `MultiByteToWideChar`, `WideCharToMultiByte` (с заменой похожим
-  символом: «» в ", — в -; флаги `MB_USEGLYPHCHARS`, `WC_NO_BEST_FIT_CHARS`),
-  `GetCPInfo`, `IsValidCodePage`.
-- Системные кодовые страницы и локаль берутся там же, где их держит
-  Windows 98:
+- `MultiByteToWideChar`, `WideCharToMultiByte` (with best-fit
+  replacement: « » to ", — to -; flags `MB_USEGLYPHCHARS`,
+  `WC_NO_BEST_FIT_CHARS`), `GetCPInfo`, `IsValidCodePage`.
+- The system code pages and locale are read from where Windows 98 keeps
+  them:
 
   ```
   [HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\Nls\CodePage]
@@ -24,62 +24,65 @@
   "Locale"="00000419"
   ```
 
-  Без этих ключей система американская (1252/437, 0409h). Тестовый реестр
-  (`tests/registry/base.reg`) русский.
-- Локали 0409h и 0419h: `GetLocaleInfoA`, `GetDateFormatA` (родительный
-  падеж месяца после числа: «30 ноября 2026 г.»), `GetTimeFormatA`,
-  `CompareStringA/W` (Ё после Е), `LCMapStringA/W`, `GetStringTypeA/W`,
-  `lstrcmpiA/W`, `GetUserDefaultLangID` и соседи.
-- `FindResource` выбирает ресурс на языке пользователя, затем того же
-  основного языка, нейтральный, английский.
-- USER32: `CharUpper`, `CharLower`, `IsCharAlpha` по таблицам кодовой
-  страницы ANSI (`W98RW_NlsTables` из KERNEL32), `CharToOem`/`OemToChar`
-  переводят 1251 ↔ 866.
+  Without these keys the system is US English (1252/437, 0409h). The test
+  registry (`tests/registry/base.reg`) is Russian.
+- Locales 0409h and 0419h: `GetLocaleInfoA`, `GetDateFormatA` (genitive
+  month name after the day number: «30 ноября 2026 г.»),
+  `GetTimeFormatA`, `CompareStringA/W` (Ё after Е), `LCMapStringA/W`,
+  `GetStringTypeA/W`, `lstrcmpiA/W`, `GetUserDefaultLangID` and friends.
+- `FindResource` picks the resource in the user's language, then the same
+  primary language, neutral, English.
+- USER32: `CharUpper`, `CharLower`, `IsCharAlpha` use the tables of the
+  ANSI code page (`W98RW_NlsTables` from KERNEL32); `CharToOem`/`OemToChar`
+  convert 1251 ↔ 866.
 
-## Шрифты
+## Fonts
 
-`w32/gdi32/font.c`. GDI32 читает растровые шрифты Windows: файлы `.FON`
-(NE-модуль с ресурсами FONT в формате Windows 3.0, версии 2.0 и 3.0;
-формат описан в Windows SDK).
+`w32/gdi32/font.c`. GDI32 reads Windows bitmap fonts: `.FON` files (an NE
+module with FONT resources in the Windows 3.0 format, versions 2.0 and
+3.0; the format is described in the Windows SDK).
 
-- При старте грузятся файлы из SYSTEM.INI `[boot]` `fonts.fon`,
-  `fixedfon.fon`, `oemfonts.fon`; если их нет, то наши
-  `SYS<ANSI>.FON` и `OEM<OEM>.FON` (например `SYS1251.FON`, `OEM866.FON`),
-  при их отсутствии 1252/437, затем 1251/866. На дискете 1,44 МБ
-  (`interactive.img`, реестр русский) лежат только 1251 и 866: места мало.
-  Имя без пути ищется рядом с GDI32.DLL, в каталоге Windows, в его `FONTS`
-  и в системном каталоге. `AddFontResourceA` добавляет файлы.
-- Подбор шрифта в `CreateFont`: набор символов (OEM или нет), имя (и
-  обычные имена Windows: System, Fixedsys, Courier, Terminal, Small Fonts),
-  высота (положительная или отрицательная, как в Windows), насыщенность,
-  шаг. Жирный дорисовывается из обычного, если жирного нет. Ширины
-  символов свои у каждого (пропорциональные шрифты тоже работают).
-- Если файлов нет совсем, остаются шрифты BIOS 8x16 и 8x8, как раньше.
-- `ExtTextOutW`, `TextOutW`, `GetTextExtentPoint32W` есть (через ANSI,
-  как в Windows 98).
+- At startup it loads the files named in SYSTEM.INI `[boot]` `fonts.fon`,
+  `fixedfon.fon`, `oemfonts.fon`; if there are none, our own
+  `SYS<ANSI>.FON` and `OEM<OEM>.FON` (for example `SYS1251.FON`,
+  `OEM866.FON`); if those are missing, 1252/437, then 1251/866. The
+  1.44 MB floppy (`interactive.img`, Russian registry) carries only 1251
+  and 866: space is tight. A name without a path is looked up next to
+  GDI32.DLL, in the Windows directory, in its `FONTS` and in the system
+  directory. `AddFontResourceA` adds files.
+- Font matching in `CreateFont`: character set (OEM or not), face name
+  (and the usual Windows names: System, Fixedsys, Courier, Terminal, Small
+  Fonts), height (positive or negative, as in Windows), weight, pitch.
+  Bold is synthesised from the regular face if there is no bold one. Each
+  character has its own width (proportional fonts work too).
+- If there are no font files at all, the BIOS 8x16 and 8x8 fonts remain,
+  as before.
+- `ExtTextOutW`, `TextOutW`, `GetTextExtentPoint32W` exist (through ANSI,
+  as in Windows 98).
 
-Наши шрифты собирает `tools/mkfon.py` из **Terminus Font**
-(`fonts/*.bdf`, лицензия SIL OFL 1.1, см. [../fonts/README.md](../fonts/README.md)):
+Our fonts are built by `tools/mkfon.py` from the **Terminus Font**
+(`fonts/*.bdf`, SIL OFL 1.1 license, see
+[../fonts/README.md](../fonts/README.md)):
 
-| Начертание | Размер | Где используется |
+| Face | Size | Where it is used |
 |---|---|---|
-| W98RW System | 8x16, жирный | `SYSTEM_FONT`: заголовки, кнопки, меню |
-| W98RW Fixed | 8x16 | `ANSI_FIXED_FONT`, высота 13 и больше |
-| W98RW Small | 6x12 | `DEFAULT_GUI_FONT` (высота -11): оболочка, FM |
-| W98RW Terminal | 8x16 и 6x12, OEM | `OEM_FIXED_FONT`: окно DOS |
+| W98RW System | 8x16, bold | `SYSTEM_FONT`: captions, buttons, menus |
+| W98RW Fixed | 8x16 | `ANSI_FIXED_FONT`, height 13 and more |
+| W98RW Small | 6x12 | `DEFAULT_GUI_FONT` (height -11): shell, FM |
+| W98RW Terminal | 8x16 and 6x12, OEM | `OEM_FIXED_FONT`: DOS window |
 
-Шрифты Microsoft мы не берём (clean-room, [CLEANROOM.md](CLEANROOM.md)).
-Пользователь может положить свои `.FON` из своей копии Windows и указать
-их в SYSTEM.INI.
+We do not take Microsoft fonts (clean-room, [CLEANROOM.md](CLEANROOM.md)).
+Users may put their own `.FON` files from their own copy of Windows and
+name them in SYSTEM.INI.
 
-## Раскладка клавиатуры
+## Keyboard layout
 
-`w32/user32/kbd.c`. Клавиши приходят от BIOS (там только US); при
-активной русской раскладке символы клавиш берутся из таблицы ЙЦУКЕН
-(кодовая страница 1251), виртуальные коды остаются прежними, как в
-Windows.
+`w32/user32/kbd.c`. Keys come from the BIOS (which only knows US); while
+the Russian layout is active, the characters of the keys come from the
+ЙЦУКЕН table (code page 1251), and the virtual key codes stay the same, as
+in Windows.
 
-- Раскладки и клавиши переключения там же, где у Windows 98:
+- Layouts and the switching hotkey are kept where Windows 98 keeps them:
 
   ```
   [HKEY_CURRENT_USER\Keyboard Layout\Preload]
@@ -87,83 +90,86 @@ Windows.
   "2"="00000419"
 
   [HKEY_CURRENT_USER\Keyboard Layout\Toggle]
-  "Hotkey"="1"        ; 1 Alt+Shift, 2 Ctrl+Shift, 3 нет
+  "Hotkey"="1"        ; 1 Alt+Shift, 2 Ctrl+Shift, 3 none
   ```
 
-  Без них: английская, и русская, если кодовая страница ANSI 1251.
-- Переключение срабатывает, когда отпущены клавиши сочетания и между
-  ними ничего не нажималось. Раскладка одна на все программы. Окно с
-  фокусом получает `WM_INPUTLANGCHANGE`, оболочка `HSHELL_LANGUAGE`.
+  Without them: English, plus Russian if the ANSI code page is 1251.
+- The switch happens when the hotkey's keys are released and nothing else
+  was pressed in between. There is one layout for all programs. The window
+  with the focus gets `WM_INPUTLANGCHANGE`, the shell gets
+  `HSHELL_LANGUAGE`.
 - `GetKeyboardLayout`, `GetKeyboardLayoutList`, `ActivateKeyboardLayout`
-  (в том числе `HKL_NEXT`/`HKL_PREV`), `LoadKeyboardLayoutA`,
-  `GetKeyboardLayoutNameA`; `VkKeyScanA` знает русские буквы; Alt+буква
-  даёт букву активной раскладки (для мнемоник «&Файл»).
-- SHELL показывает En/Ru возле часов, щелчок переключает.
+  (including `HKL_NEXT`/`HKL_PREV`), `LoadKeyboardLayoutA`,
+  `GetKeyboardLayoutNameA`; `VkKeyScanA` knows the Russian letters;
+  Alt+letter gives the letter of the active layout (for mnemonics such as
+  «&Файл»).
+- SHELL shows En/Ru next to the clock; a click switches.
 
-## Слова самого USER32
+## USER32's own words
 
-`w32/user32/lang.c`: кнопки MessageBox (ОК, Отмена, Да, Нет, Прервать,
-Повторить, Пропустить), заголовок «Ошибка», системное меню окна
-(Восстановить, Переместить, Размер, Свернуть, Развернуть, Закрыть) на
-языке пользователя или на том, что передан в `MessageBoxExA`.
+`w32/user32/lang.c`: the MessageBox buttons (OK, Cancel, Yes, No, Abort,
+Retry, Ignore), the "Error" caption and the window's system menu (Restore,
+Move, Size, Minimize, Maximize, Close), in the user's language or the one
+passed to `MessageBoxExA`.
 
-## Имена файлов
+## File names
 
-Программы видят имена файлов в кодовой странице ANSI (1251), а на диске
-DOS они лежат в OEM (866), как в Windows 98. KERNEL32 переводит имена в
-обе стороны: при открытии, создании, поиске (`FindFirstFileA`), в
-`GetCurrentDirectoryA` и `GetFullPathNameA`. Символ, которого нет в OEM,
-становится «_». `SetFileApisToOEM` переключает процесс на OEM-имена,
-`AreFileApisANSI` сообщает, что выбрано.
+Programs see file names in the ANSI code page (1251), while on the DOS
+disk they are stored in OEM (866), as in Windows 98. KERNEL32 converts
+names both ways: when opening, creating, searching (`FindFirstFileA`), in
+`GetCurrentDirectoryA` and `GetFullPathNameA`. A character that does not
+exist in OEM becomes "_". `SetFileApisToOEM` switches the process to OEM
+names, `AreFileApisANSI` reports which is selected.
 
-У FreeDOS своя таблица заглавных букв (cp437), поэтому строчные русские
-буквы в именах пока могут испортиться; надёжнее заглавные. Исправит
-`COUNTRY=007,866` в FreeDOS.
+FreeDOS has its own upper-case table (cp437), so lower-case Russian
+letters in file names may still get mangled; upper case is safer.
+`COUNTRY=007,866` in FreeDOS will fix it.
 
-## Программы на двух языках
+## Programs in two languages
 
-Строки, меню и диалоги лежат в ресурсах дважды: `LANGUAGE 0x09, 0x01`
-и `LANGUAGE 0x19, 0x01` (файлы `.rc` в UTF-8 с
-`#pragma code_page(65001)`, windres переводит их в Unicode), а
-`FindResource` выбирает язык пользователя. USER32 переводит текст меню и
-диалогов из шаблона в кодовую страницу ANSI.
+Strings, menus and dialogs are in the resources twice: `LANGUAGE 0x09,
+0x01` and `LANGUAGE 0x19, 0x01` (the `.rc` files are UTF-8 with
+`#pragma code_page(65001)`, windres converts them to Unicode), and
+`FindResource` picks the user's language. USER32 converts menu and dialog
+text from the template to the ANSI code page.
 
-- SHELL (`shell/shell.rc`): кнопка «Пуск», окно «Выполнить», вопрос о
-  выходе. Пункты меню «Пуск» берутся из `SHELL.INI`: секция
-  `[Name.LLLL]` (`[Programs.0419]`) заменяет `[Name]` для пользователя
-  этого языка. Файл в кодировке 1251.
-- FM (`apps/fm/fm.rc`): меню, колонки, вопросы, справка; даты файлов
-  в формате локали.
-- Окно MS-DOS (`apps/dosprmpt/dosprmpt.rc`): заголовок и меню.
-- CONTROL (`tools/control/control.rc`): все страницы. Командная строка
-  остаётся английской (`CONTROL display|sound|mouse|drivers|language`).
-- REGEDIT (`w32/regedit/regedit.rc`): меню, диалоги, «(по умолчанию)».
-  Командная строка и сообщения в текстовом режиме английские.
+- SHELL (`shell/shell.rc`): the Start button, the Run window, the exit
+  question. The Start menu items come from `SHELL.INI`: a `[Name.LLLL]`
+  section (`[Programs.0419]`) replaces `[Name]` for users of that
+  language. The file is in code page 1251.
+- FM (`apps/fm/fm.rc`): menus, columns, questions, help; file dates in
+  the locale's format.
+- MS-DOS window (`apps/dosprmpt/dosprmpt.rc`): caption and menu.
+- CONTROL (`tools/control/control.rc`): all pages. The command line stays
+  English (`CONTROL display|sound|mouse|drivers|language`).
+- REGEDIT (`w32/regedit/regedit.rc`): menus, dialogs, "(Default)". The
+  command line and the text-mode messages are English.
 
-## Выбор языка
+## Choosing the language
 
-Страница «Язык и раскладка» в панели управления (`CONTROL language`):
+The "Language and layout" page of the control panel (`CONTROL language`):
 
-- язык интерфейса: английский или русский (`Locale` = 00000409 или
+- user interface language: English or Russian (`Locale` = 00000409 or
   00000419);
-- переключение раскладок: Alt+Shift, Ctrl+Shift или нет (`Toggle\Hotkey`);
-- установлена ли русская раскладка (список `Preload`).
+- layout switching: Alt+Shift, Ctrl+Shift or none (`Toggle\Hotkey`);
+- whether the Russian layout is installed (the `Preload` list).
 
-Если выбран русский, а кодовая страница ANSI не 1251, страница ставит
-ACP=1251 и OEMCP=866, иначе кириллица была бы «?». Настройки действуют
-для программ, запущенных после изменения. Логика в
-`tools/control/settings.c`, тесты в `tests/host/cfgtest.c`.
+If Russian is selected and the ANSI code page is not 1251, the page sets
+ACP=1251 and OEMCP=866, otherwise Cyrillic would show as "?". The settings
+apply to programs started after the change. The logic is in
+`tools/control/settings.c`, the tests in `tests/host/cfgtest.c`.
 
-## Проверка
+## Testing
 
-`NLSTEST.EXE` (`tests/nlstest.c`, в CI `W32RUN NLSTEST /T`): кодовые
-страницы туда и обратно, UTF-8, замена символов, локаль, даты, сравнение
-строк, регистр и раскладки в USER32, ресурсы на двух языках, шрифты и отрисовка
-кириллической буквы.
+`NLSTEST.EXE` (`tests/nlstest.c`, in CI `W32RUN NLSTEST /T`): code pages
+both ways, UTF-8, best-fit replacement, locale, dates, string comparison,
+case and layouts in USER32, resources in two languages, fonts and drawing
+a Cyrillic letter.
 
-## Дальше
+## Next
 
-- DOS: шрифт 866 для полноэкранного текстового режима и драйвер
-  клавиатуры для DOS-машин (FreeDOS DISPLAY и KEYB).
-- FreeDOS `COUNTRY=007,866`: верные заглавные буквы 866 в именах файлов.
-- Сообщения DRVINST (ошибки установки драйвера) пока английские.
+- DOS: a code page 866 font for the full-screen text mode and a keyboard
+  driver for the DOS machines (FreeDOS DISPLAY and KEYB).
+- FreeDOS `COUNTRY=007,866`: correct 866 upper-case letters in file
+  names.
+- DRVINST messages (driver installation errors) are still English only.

@@ -1,91 +1,95 @@
 # win98rw
 
-Открытая операционная система, совместимая с Windows 95/98 на уровне
-двоичных файлов: драйверов (VxD, 16-битных драйверов дисплея) и
-приложений (DOS, Win32). Собирается из исходников целиком. Главное
-отличие от оригинала: меньше расход памяти и процессора. Целевые машины:
-от 486 до Pentium III (Intel, AMD, Transmeta Crusoe); проверяется на
-коллекции старых ноутбуков ([docs/HARDWARE.md](docs/HARDWARE.md)).
+An open operating system that is binary compatible with Windows 95/98:
+drivers (VxDs, 16-bit display drivers) and applications (DOS, Win32). It
+builds entirely from source. The main difference from the original: lower
+memory and CPU use. Target machines: 486 to Pentium III (Intel, AMD,
+Transmeta Crusoe); it is tested on a collection of old laptops
+([docs/HARDWARE.md](docs/HARDWARE.md)).
 
-## Что уже работает
+## What works today
 
-Система стартует из DOS, как Windows 98 из `WIN.COM`:
+The system starts from DOS, like Windows 98 from `WIN.COM`:
 
-- **Ядро вместо VMM32.** `W98RW.COM` загружает ядро `W98RW.SYS` на 1 МиБ.
-  Ядро включает страничную память (ядро в 0xC0100000, как в 9x) и
-  продолжает DOS в VM 1 в режиме V86. Встроены XMS 3.0 (HIMEM.SYS не
-  нужен), хост DPMI 0.9 (работают программы на DOS/4GW), несколько DOS-машин
-  со своими таймером, контроллером прерываний, клавиатурой и экраном.
-- **Драйверы VxD Windows 98.** Загрузчик LE, сервисы VMM, встроенные VPICD,
-  VDMAD, VXDLDR, V86MMGR, CONFIGMG, MMDEVLDR и VDD. Настоящий `SB16.VXD`
-  из Windows 98 получает карту как устройство Plug and Play, и DOS-игры
-  в DOS-окне играют звук через него.
-- **Реестр как в Windows 98.** Файлы `SYSTEM.DAT`/`USER.DAT` в формате 98,
-  один реестр на ядро, драйверы и программы; `SYSTEM.INI`; установка
-  драйверов из INF (`DRVINST.EXE`); `REGEDIT.EXE` с окном как в 98.
-- **Win32.** Свои `KERNEL32.DLL`, `MSVCRT.DLL`, `GDI32.DLL`, `USER32.DLL`,
-  `ADVAPI32.DLL`: процессы со своими адресными пространствами, консоль,
-  окна, меню, диалоги, ресурсы, стандартные элементы управления,
-  8-битная графика через VBE.
-- **Оболочка и программы.** `SHELL.EXE` (рабочий стол, панель задач,
-  меню «Пуск»), файловый менеджер `FM.EXE`, панель управления
-  `CONTROL.EXE`, окно MS-DOS `DOSPRMPT.EXE`.
-- **DirectX (начало).** `DDRAW.DLL` (DirectDraw 1–7 на программном HEL),
-  `DSOUND.DLL` (DirectSound на программном микшере), `D3DIM.DLL`
-  (Direct3D 3–7 с программным растеризатором), `WINMM.DLL` со звуком на
-  Sound Blaster, ESS, WSS, AC'97 и DS-XG.
-- **Родные драйверы дисплея Windows 98 (начало).** `W16HOST.DLL`
-  загружает 16-битные NE-драйверы, встроенные KERNEL и DIBENG; VDD в
-  ядре принимает mini-VDD. Первая цель: драйвер Cirrus из Windows 98.
+- **Our kernel instead of VMM32.** `W98RW.COM` loads the `W98RW.SYS`
+  kernel at 1 MiB. The kernel turns on paging (kernel at 0xC0100000, as in
+  9x) and continues DOS in VM 1 in V86 mode. Built in: XMS 3.0 (no
+  HIMEM.SYS needed), a DPMI 0.9 host (DOS/4GW programs run), several DOS
+  machines, each with its own timer, interrupt controller, keyboard and
+  screen.
+- **Windows 98 VxD drivers.** LE loader, VMM services, built-in VPICD,
+  VDMAD, VXDLDR, V86MMGR, CONFIGMG, MMDEVLDR and VDD. The real `SB16.VXD`
+  from Windows 98 gets the card as a Plug and Play device, and DOS games
+  in a DOS window play sound through it.
+- **A Windows 98 registry.** `SYSTEM.DAT`/`USER.DAT` in the 98 format, one
+  registry shared by the kernel, drivers and programs; `SYSTEM.INI`; driver
+  installation from INF files (`DRVINST.EXE`); `REGEDIT.EXE` with a window
+  like the one in 98.
+- **Win32.** Our own `KERNEL32.DLL`, `MSVCRT.DLL`, `GDI32.DLL`,
+  `USER32.DLL`, `ADVAPI32.DLL`: processes with their own address spaces,
+  console, windows, menus, dialogs, resources, standard controls, 8-bit
+  graphics through VBE.
+- **Shell and programs.** `SHELL.EXE` (desktop, taskbar, Start menu), the
+  `FM.EXE` file manager, the `CONTROL.EXE` control panel, the
+  `DOSPRMPT.EXE` MS-DOS window.
+- **DirectX (first steps).** `DDRAW.DLL` (DirectDraw 1–7 on a software
+  HEL), `DSOUND.DLL` (DirectSound on a software mixer), `D3DIM.DLL`
+  (Direct3D 3–7 with a software rasterizer), `WINMM.DLL` with sound on
+  Sound Blaster, ESS, WSS, AC'97 and DS-XG.
+- **Native Windows 98 display drivers (first steps).** `W16HOST.DLL`
+  loads 16-bit NE drivers, with built-in KERNEL and DIBENG; the VDD in the
+  kernel accepts mini-VDDs. First target: the Cirrus driver from
+  Windows 98.
 
-Подробный статус, текущие работы и планы: [docs/PLAN.md](docs/PLAN.md).
-Устройство кода: [docs/STRUCTURE.md](docs/STRUCTURE.md). Все документы:
-[docs/README.md](docs/README.md).
+Detailed status, current work and plans: [docs/PLAN.md](docs/PLAN.md).
+How the code is organised: [docs/STRUCTURE.md](docs/STRUCTURE.md). All
+documents: [docs/README.md](docs/README.md).
 
-## Сборка и тесты
+## Building and testing
 
-На своём компьютере нужен только Docker:
+All you need on your own computer is Docker:
 
     docker build -t win98rw-tools .
     docker run --rm -v "$PWD:/src" -w /src win98rw-tools make test
 
-При первой сборке образ собирает компиляторы из исходников (около
-получаса; версии в `scripts/toolchain.env` и `scripts/qemu.env`):
-GCC 16.2 и binutils 2.47 для `i686-elf` (ядро, VxD) и для
-`i686-w64-mingw32` с mingw-w64 14.0 (Win32, по умолчанию `-march=i486`),
-NASM 3.02 и QEMU 11.1 для тестов.
+On the first build the image compiles the toolchain from source (about
+half an hour; versions are in `scripts/toolchain.env` and
+`scripts/qemu.env`): GCC 16.2 and binutils 2.47 for `i686-elf` (kernel,
+VxDs) and for `i686-w64-mingw32` with mingw-w64 14.0 (Win32, `-march=i486`
+by default), NASM 3.02 and QEMU 11.1 for the tests.
 
-`make test` собирает FreeDOS из
-[freedos-libretto](https://github.com/RabbitRu/freedos-libretto),
-загрузчик, ядро, Win32-часть и программы, делает две загрузочные дискеты
-и тестовый жёсткий диск в `build/` и запускает `test.img` (с IDE-диском)
-в QEMU в трёх конфигурациях:
-486/20 МиБ, Pentium MMX/32 МиБ, Pentium III/64 МиБ. `make hosttest`
-отдельно гоняет модульные тесты реестра, INI и установщика драйверов на
-хосте. Что проверяет каждый тест: [docs/STRUCTURE.md](docs/STRUCTURE.md#тесты).
+`make test` builds FreeDOS from
+[freedos-libretto](https://github.com/RabbitRu/freedos-libretto), the
+loader, the kernel, the Win32 part and the programs, makes two boot
+floppies and a test hard disk in `build/`, and runs `test.img` (with the
+IDE disk) in QEMU in three configurations: 486/20 MiB, Pentium MMX/32 MiB,
+Pentium III/64 MiB. `make hosttest` separately runs the unit tests of the
+registry, INI and driver installer on the host. What each test checks:
+[docs/STRUCTURE.md](docs/STRUCTURE.md#tests).
 
-`make bench` загружает `bench.img` до рабочего стола на тех же трёх
-машинах с детерминированными часами QEMU и сравнивает время загрузки,
-память, нагрузку ЦП в простое и время запуска программ с Windows 98
+`make bench` boots `bench.img` to the desktop on the same three machines
+with QEMU's deterministic clock and compares boot time, memory, idle CPU
+load and program start times with Windows 98
 ([docs/BENCH.md](docs/BENCH.md)).
 
-GitHub Actions делает и то и другое на каждый push и PR, выкладывает
-дискеты артефактом `win98rw-images` и показывает таблицу скорости в
-summary прогона. Как попробовать их в 86Box и на настоящем
-ноутбуке: [docs/TESTING.md](docs/TESTING.md).
+GitHub Actions does both on every push and PR, publishes the floppies as
+the `win98rw-images` artifact and shows the speed table in the run
+summary. How to try them in 86Box and on a real laptop:
+[docs/TESTING.md](docs/TESTING.md).
 
-## Правила
+## Rules
 
-- **Clean-room.** Ни байта кода Microsoft: никакого дизассемблирования,
-  декомпиляции или дампов их файлов. Можно документацию DDK/SDK,
-  открытые проекты и наблюдаемое поведение. Подробно:
+- **Clean-room.** Not a byte of Microsoft code: no disassembly,
+  decompilation or dumps of their files. DDK/SDK documentation, open
+  projects and observed behaviour are allowed. Details:
   [docs/CLEANROOM.md](docs/CLEANROOM.md).
-- **Файлы Microsoft не хранятся** ни в репозитории, ни в артефактах CI.
-  Windows 98 используется только локально, как эталон для сравнения
-  ([docs/BENCH.md](docs/BENCH.md), в репозитории только цифры) и источник драйверов для проверки.
-- **Тулчейн** всегда самых свежих релизных версий.
+- **No Microsoft files are stored**, neither in the repository nor in CI
+  artifacts. Windows 98 is used only locally, as a reference to compare
+  against ([docs/BENCH.md](docs/BENCH.md); only the numbers are in the
+  repository) and as a source of drivers to test with.
+- **Toolchain:** always the latest stable releases.
 
-## Лицензия
+## License
 
-GPL-2.0-or-later (см. `LICENSE`). Код, взятый из FreeDOS, Wine или ReactOS,
-сохраняет свои уведомления об авторстве.
+GPL-2.0-or-later (see `LICENSE`). Code taken from FreeDOS, Wine or ReactOS
+keeps its copyright notices.
