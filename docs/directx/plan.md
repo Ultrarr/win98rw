@@ -220,8 +220,13 @@ QEMU's recording. Notification events are set through KERNEL32's
 `SetEvent`, and a critical section guards the buffers and the mixer
 now that threads preempt. WINMM drives Sound Blaster and ESS AudioDrive,
 Windows Sound System (AD1848/CS4231, OPL3-SA), AC'97 and Yamaha DS-XG
-in its SB legacy mode, so DirectSound plays on all of them. Still to
-do: the MMX path, capture, `IKsPropertySet`.
+in its SB legacy mode, so DirectSound plays on all of them. The mixer's
+inner loops are kernels picked at load: integer ones for every CPU and
+MMX ones (Pentium MMX, Pentium II/III, Crusoe) that give the same bits,
+checked by a host test and by DSTEST; with them 16 voices at 22 kHz take
+6 % of a Pentium MMX instead of 17 %, and 28 % of the 486 instead of 44 %
+(instructions under `-icount`, [dsound.md](dsound.md)). Still to do:
+capture, `IKsPropertySet`.
 
 ## Stage DX-4: DirectInput and joysticks (M)
 
@@ -287,8 +292,11 @@ Status (2026-12-01): the runtime and the software device work, see
 not pay for it), instead of inside `DDRAW.DLL`. Mipmaps, `WRAPn`, the W
 buffer and the stencil buffer are in, and in the geometry user clip
 planes, texture coordinate generation, texture matrices and vertex
-blending. Still to do: MMX spans, 8-bit Ramp targets, the texture
-manager, the comparison with the reference image.
+blending. 8-bit palettized targets work
+with all three devices, and the Ramp device lights in grey. Managed
+textures (priorities, `SetLOD`, `PreLoad`, eviction) keep the
+rasterizer's texture copies under a memory budget. Still to do: MMX
+spans, the comparison with the reference image.
 
 - Front end in `DDRAW.DLL`: `IDirect3D` 1/2/3/7, devices 1/2/3/7,
   execute buffers, viewports, materials, lights, textures, vertex buffers,
