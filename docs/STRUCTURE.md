@@ -117,7 +117,7 @@ is no longer shared.
 | `advapi32/` | `ADVAPI32.DLL` | Reg*A through the kernel registry; writes the changed hives two seconds after the last change (ten after the first at most), when a program ends and on RegFlushKey |
 | `winmm/` | `WINMM.DLL` | `core.c` card pump, timers, stubs; `card.c` driver selection, ring buffer, ISA DMA, PCI; `sb.c` Sound Blaster, ESS, DS-XG in SB Pro mode; `wss.c` WSS codecs and OPL3-SA; `ac97.c` AC'97; `wave.c` waveOut with format and rate conversion; `mixer.c`; `midi.c` midiOut on FM and MPU-401; `fm.c` FM synthesis on OPL2/OPL3; `mstream.c` MIDI streams; `mciseq.c` MCI sequencer (.MID); `sound.c` PlaySound and mmio; `sndapi.c` the card for DSOUND (`W98RW_Snd*`) |
 | `d3dim/` | `D3DIM.DLL` | Direct3D 3–7 ([directx/d3d.md](directx/d3d.md)), loaded by DDRAW, 6C000000h: `main.c` link to DDRAW, x87 maths; `d3d.c` IDirect3D 1–7, enumeration; `device.c` devices 1–7, states; `objects.c` materials, lights, viewports, vertex buffers; `texture.c` textures and handles; `exec.c` execute buffers; `geom.c` transformation, lighting, clipping; `pipe.c` DP2 commands; `rast/` software rasterizer (`sw.c` driver and DP2 parsing, `tri.c` triangles, `tex.c` textures, `span.c` pixel loops) |
-| `dsound/` | `DSOUND.DLL` | `ds.c` COM objects (device, buffers, 3D, notifications); `mix.c` software mixer; `dsound.def` ordinals |
+| `dsound/` | `DSOUND.DLL` | `ds.c` COM objects (device, buffers, 3D, notifications); `mix.c` software mixer; `mixk.c` and `mixmmx.c` its integer and MMX kernels; `dsound.def` ordinals ([directx/dsound.md](directx/dsound.md)) |
 | `dinput/` | `DINPUT.DLL`, `DINPUT8.DLL` | DirectInput 3–7 and 8 ([directx/dinput.md](directx/dinput.md)), one source for both (`DI8BUILD`): `main.c` DirectInput objects, creation, COM; `dev.c` devices: data formats, state, buffer, properties, cooperation; `kbm.c` keyboard and mouse on the kernel's input queue; `action.c` DirectInput 8 action maps; `fmt.c` the predefined data formats |
 | `msvfw32/` | `MSVFW32.DLL` | Video for Windows ([directx/video.md](directx/video.md)), 70000000h: `icm.c` the compression manager (ICOpen, ICLocate, codec DLLs from `[drivers32]`); `drawdib.c` DrawDib; `codec.c` the ICM messages of our decompressors and the 8-bit dither palette; `cvid.c` Cinepak, `msvc.c` Microsoft Video 1, `rle.c` Microsoft RLE |
 | `avifil32/` | `AVIFIL32.DLL` | reading AVI files, 70200000h: `avifile.c` RIFF parser, index, IAVIFile and IAVIStream, the AVIFile/AVIStream functions; `getframe.c` IGetFrame |
@@ -221,10 +221,10 @@ sound devices and an `adlib` for FM, on the 486 and Pentium III profiles.
 | `cfgtest`, `cregtest` (host) | `tests/host/` | registry tree, INI, DRVINST, CREG files |
 
 `interactive.img` is the same floppy for people: without `/T`, the DOS
-tests and `W32TEST` one by one, then `GUITEST` (the window stays open),
+tests one by one, then
 `SNDTEST`, `DSTEST`, `DXTEST` and `SHELL`. What only the automatic tests
 need or what does not depend on the hardware does not fit on 1.44 MB and
-is on `test.img` only: `NLSTEST`, `CRTTEST`, `CONTEST`, `DOSWTEST`,
+is on `test.img` only: `W32TEST`, `GUITEST`, `NLSTEST`, `CRTTEST`, `CONTEST`, `DOSWTEST`,
 `REGTEST`, `APPTEST`, `COMTEST` with `COMTDLL.DLL`, `W16TEST` with `W16HOST.DLL`, `D3DTEST` with
 `D3DIM.DLL`, `DITEST` with `DINPUT.DLL` and `DINPUT8.DLL`, `AVITEST` with
 `MSVFW32.DLL`, `AVIFIL32.DLL` and its videos, the DLLs for

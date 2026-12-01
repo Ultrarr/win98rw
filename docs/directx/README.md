@@ -11,6 +11,7 @@ win98rw will provide it.
 | [hardware.md](hardware.md) | The video and sound chips of the test laptops: what they can accelerate, which DirectX level they reach, which public sources document them, how to test them in emulators |
 | [ddraw.md](ddraw.md) | Our DDRAW.DLL (stage DX-2): layers, the DDHAL-shaped driver interface, display modes, memory, blitters, our choices, tests |
 | [d3d.md](d3d.md) | Our D3DIM.DLL (stage DX-6, in Russian): Direct3D 3 to 7 over a DrawPrimitives2 driver interface, geometry, the software rasterizer, our choices, what is missing, tests |
+| [dsound.md](dsound.md) | Our DSOUND.DLL (stage DX-3): the software mixer, its integer and MMX kernels, CPU load per voice count and rate, tests |
 | [dinput.md](dinput.md) | Our DINPUT.DLL and DINPUT8.DLL (stage DX-4): the kernel's input queue and PS/2 mouse driver, devices, data formats, buffered data, cooperative levels, action maps, our choices, tests |
 | [files.md](files.md) | DirectX identity (DX-1): the reference image's files, versions, registry keys and COM classes, and what win98rw reports |
 | [video.md](video.md) | Video (stage DX-9): how games play video, MSVFW32 (compression manager, DrawDib, our Cinepak, Video 1 and RLE decompressors), AVIFIL32, tests, what is next |

@@ -50,8 +50,10 @@ config=("$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT")
 # D3DTEST) does not fit on it any more, nor does video (MSVFW32,
 # AVIFIL32, AVITEST and its AVI files): test.img has them, and the DLLs
 # that Winamp and IrfanView need (COMCTL32 ... WINSPOOL.DRV) with APPTEST,
-# and DirectInput (DINPUT, DINPUT8, DITEST).
-testonly=("$b/W32TDLL.DLL" "$b/W32TDL2.DLL" "$b/SYS1252.FON" "$b/OEM437.FON" "$b/CRTTEST.EXE" "$b/NLSTEST.EXE" "$b/W16HOST.DLL" "$b/W16TEST.EXE" "$b/W16TEST.DRV" "$b/REGTEST.EXE" "$root/tests/registry/REGTEST.REG" "$b/CONTEST.EXE" "$b/DOSWTEST.COM" "$b/D3DIM.DLL" "$b/D3DTEST.EXE" "$b/MSVFW32.DLL" "$b/AVIFIL32.DLL" "$b/AVITEST.EXE" "$root/tests/video/CVID.AVI" "$root/tests/video/MSVC.AVI" "$root/tests/video/RLE.AVI" "$b/COMCTL32.DLL" "$b/COMDLG32.DLL" "$b/SHELL32.DLL" "$b/OLE32.DLL" "$b/VERSION.DLL" "$b/WSOCK32.DLL" "$b/WINSPOOL.DRV" "$b/APPTEST.EXE" "$b/COMTEST.EXE" "$b/COMTDLL.DLL" "$b/DSETUP.DLL" "$b/DPLAYX.DLL" "$b/DPLAY.DLL" "$b/DPNET.DLL" "$b/DINPUT.DLL" "$b/DINPUT8.DLL" "$b/DITEST.EXE")
+# and DirectInput (DINPUT, DINPUT8, DITEST). W32TEST and GUITEST went
+# there too when the system DLLs outgrew the floppy: run them from a
+# disk of your own (docs/TESTING.md).
+testonly=("$b/W32TDLL.DLL" "$b/W32TDL2.DLL" "$b/SYS1252.FON" "$b/OEM437.FON" "$b/CRTTEST.EXE" "$b/NLSTEST.EXE" "$b/W16HOST.DLL" "$b/W16TEST.EXE" "$b/W16TEST.DRV" "$b/REGTEST.EXE" "$root/tests/registry/REGTEST.REG" "$b/CONTEST.EXE" "$b/DOSWTEST.COM" "$b/D3DIM.DLL" "$b/D3DTEST.EXE" "$b/MSVFW32.DLL" "$b/AVIFIL32.DLL" "$b/AVITEST.EXE" "$root/tests/video/CVID.AVI" "$root/tests/video/MSVC.AVI" "$root/tests/video/RLE.AVI" "$b/COMCTL32.DLL" "$b/COMDLG32.DLL" "$b/SHELL32.DLL" "$b/OLE32.DLL" "$b/VERSION.DLL" "$b/WSOCK32.DLL" "$b/WINSPOOL.DRV" "$b/APPTEST.EXE" "$b/COMTEST.EXE" "$b/COMTDLL.DLL" "$b/DSETUP.DLL" "$b/DPLAYX.DLL" "$b/DPLAY.DLL" "$b/DPNET.DLL" "$b/DINPUT.DLL" "$b/DINPUT8.DLL" "$b/DITEST.EXE" "$b/W32TEST.EXE" "$b/GUITEST.EXE")
 dd if="$fd/boot.img" of="$tmp/BOOT.BIN" bs=512 count=1 status=none
 mk() { # image autoexec-lines...  (files: $only if set, else the tests)
     local img=$1; shift
@@ -80,7 +82,7 @@ mk() { # image autoexec-lines...  (files: $only if set, else the tests)
         { echo "${img##*/} does not fit" >&2; exit 1; }
 }
 only=()
-mk "$b/test.img" '@ECHO OFF' 'SET BLASTER=A220 I5 D1 H5 P330 T6' 'W98RW /T TESTVXD.VXD' 'V86TEST /T' 'C:\HDTEST /T' 'XMSTEST /T' 'PICTEST /T' 'DPMITEST /T' 'DPMITEST /T /B' 'DPMITEST /T /K' 'VMTEST /T' 'DOSWTEST /T' 'VXDTEST /T' 'SBTEST /T' 'SBTEST /T /V' 'W32RUN W32TEST /T' 'W32RUN CONTEST /T' 'W32RUN CRTTEST /T' 'W32RUN NLSTEST /T' 'W32RUN DRVINST /T /Q TESTDRV.INF ROOT\W98RW0001' 'W32RUN GUITEST /T' 'W32RUN DOSPRMPT /T' 'W32RUN CONTROL /T' 'W32RUN SHELL /T' 'W32RUN REGEDIT /S REGTEST.REG' 'W32RUN REGEDIT /E REGOUT.REG HKEY_LOCAL_MACHINE\Software\win98rw\Imported' 'W32RUN REGTEST /T' 'W32RUN APPTEST /T' 'W32RUN COMTEST /T' 'W32RUN REGEDIT /T' 'W32RUN W16TEST /T' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'W32RUN DITEST /T' 'W32RUN DXTEST /T' 'SET W98RW_DDCPU=pentium' 'W32RUN DXTEST /T' 'SET W98RW_DDCPU=' 'W32RUN D3DTEST /T' 'SET W98RW_D3DSPAN=generic' 'W32RUN D3DTEST /T' 'SET W98RW_D3DSPAN=' 'W32RUN AVITEST /T' 'DONE'
+mk "$b/test.img" '@ECHO OFF' 'SET BLASTER=A220 I5 D1 H5 P330 T6' 'W98RW /T TESTVXD.VXD' 'V86TEST /T' 'C:\HDTEST /T' 'XMSTEST /T' 'PICTEST /T' 'DPMITEST /T' 'DPMITEST /T /B' 'DPMITEST /T /K' 'VMTEST /T' 'DOSWTEST /T' 'VXDTEST /T' 'SBTEST /T' 'SBTEST /T /V' 'W32RUN W32TEST /T' 'W32RUN CONTEST /T' 'W32RUN CRTTEST /T' 'W32RUN NLSTEST /T' 'W32RUN DRVINST /T /Q TESTDRV.INF ROOT\W98RW0001' 'W32RUN GUITEST /T' 'W32RUN DOSPRMPT /T' 'W32RUN CONTROL /T' 'W32RUN SHELL /T' 'W32RUN REGEDIT /S REGTEST.REG' 'W32RUN REGEDIT /E REGOUT.REG HKEY_LOCAL_MACHINE\Software\win98rw\Imported' 'W32RUN REGTEST /T' 'W32RUN APPTEST /T' 'W32RUN COMTEST /T' 'W32RUN REGEDIT /T' 'W32RUN W16TEST /T' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'SET W98RW_DSCPU=pentium' 'W32RUN DSTEST /T' 'SET W98RW_DSCPU=' 'W32RUN DITEST /T' 'W32RUN DXTEST /T' 'SET W98RW_DDCPU=pentium' 'W32RUN DXTEST /T' 'SET W98RW_DDCPU=' 'W32RUN D3DTEST /T' 'SET W98RW_D3DSPAN=generic' 'W32RUN D3DTEST /T' 'SET W98RW_D3DSPAN=' 'W32RUN AVITEST /T' 'DONE'
 mcopy -o -i "$b/test.img" "$b/DONE.COM" ::/
 # The hard disk: an MBR with one FAT16 partition from sector 63, CHS fields
 # for the 16 heads x 63 sectors geometry the BIOS reports for it (so
@@ -105,7 +107,7 @@ PY
 mkfs.fat -F 16 -n W98RW-HD -g 16/63 -h 63 --offset 63 "$hd" $(( (16 << 10) - 63 / 2 - 1 )) >/dev/null
 printf 'win98rw hard disk test\r\n' > "$tmp/HDTEST.TXT"
 mcopy -o -i "$hd@@32256" "$b/HDTEST.COM" "$tmp/HDTEST.TXT" ::/
-mk "$b/interactive.img" '@ECHO OFF' 'W98RW TESTVXD.VXD' 'IF ERRORLEVEL 1 GOTO END' 'V86TEST' 'XMSTEST' 'PICTEST' 'DPMITEST' 'VMTEST' 'VXDTEST' 'SBTEST' 'W32RUN W32TEST' 'W32RUN DRVINST /L TESTDRV.INF' 'W32RUN GUITEST' 'W32RUN SNDTEST' 'W32RUN DSTEST' 'W32RUN DXTEST' 'W32RUN SHELL' ':END'
+mk "$b/interactive.img" '@ECHO OFF' 'W98RW TESTVXD.VXD' 'IF ERRORLEVEL 1 GOTO END' 'V86TEST' 'XMSTEST' 'PICTEST' 'DPMITEST' 'VMTEST' 'VXDTEST' 'SBTEST' 'W32RUN DRVINST /L TESTDRV.INF' 'W32RUN SNDTEST' 'W32RUN DSTEST' 'W32RUN DXTEST' 'W32RUN SHELL' ':END'
 mcopy -o -i "$b/interactive.img" "$b/NEWVM.COM" "$b/FM.EXE" "$root/apps/fm/FM.INI" ::/ ||
     { echo "interactive.img does not fit" >&2; exit 1; }
 # sound.img: only the sound tests, for QEMU's other sound chips (WSS,

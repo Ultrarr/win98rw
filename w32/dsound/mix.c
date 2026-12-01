@@ -3,9 +3,11 @@
  * gains in Q15 fixed point, summed in 32 bits and written into the card's
  * ring a little ahead of its play position ("the lead", which grows when
  * the program lets the mixer run late). It runs from WINMM's pump and
- * from our own calls.
+ * from our own calls. The loops over the samples are the kernels of
+ * mixk.c (integer) and mixmmx.c (MMX), picked here when DSOUND loads.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "ds.h"
+#include "mixk.h"
 
 #define BLOCK 256                       /* frames mixed at a time */
 #define LEAD_MS 40
@@ -33,20 +35,53 @@ s32 db_gain(LONG mb)
     return (s32)((dbtab[x % 602] >> (x / 602)) >> 15);
 }
 
-static int is_486(void)
+/* CPUID leaf 1: family and feature bits; 0 without CPUID (a 486) */
+static int cpu_info(u32 *family, u32 *features)
 {
-#ifdef __MMX__
-    return 0;                           /* the Pentium MMX and Pentium II builds */
-#endif
     u32 a, b;
     __asm__ volatile("pushfl\n\tpopl %0\n\tmovl %0, %1\n\txorl $0x200000, %0\n\t"
                      "pushl %0\n\tpopfl\n\tpushfl\n\tpopl %0\n\tpushl %1\n\tpopfl"
                      : "=&r"(a), "=&r"(b) :: "cc");
     if (!((a ^ b) & 0x200000))
-        return 1;                       /* no CPUID */
+        return 0;
     u32 eax = 1, ebx, ecx, edx;
     __asm__ volatile("cpuid" : "+a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx));
-    return ((eax >> 8) & 15) == 4;
+    *family = (eax >> 8) & 15;
+    *features = edx;
+    return 1;
+}
+
+/* The kernels for this CPU: a 486 mixes without interpolation (nearest
+ * frame), the Pentium interpolates, and with MMX the MMX kernels do it.
+ * W98RW_DSCPU=486 or =pentium picks the smaller ones (for tests and
+ * comparisons). */
+static mixk_fn kern = mixk_c;
+static putk_fn putk = putk_c;
+static u8 nearest, have_mmx;
+static const char *kern_name = "integer";
+
+static void pick_kernels(void)
+{
+    u32 fam = 4, feat = 0;
+    if (!cpu_info(&fam, &feat))
+        fam = 4;
+    nearest = fam <= 4;
+    have_mmx = (feat >> 23) & 1;
+    char e[16];
+    DWORD n = GetEnvironmentVariableA("W98RW_DSCPU", e, sizeof e);
+    int force = n && n < sizeof e;
+    if (force && !stricmp_(e, "486"))
+        nearest = 1, have_mmx = 0;
+    else if (force && !stricmp_(e, "pentium"))
+        nearest = 0, have_mmx = 0;
+    kern = mixk_c;
+    putk = putk_c;
+    kern_name = nearest ? "integer, nearest frame" : "integer";
+    if (have_mmx) {
+        kern = mixk_mmx;
+        putk = putk_mmx;
+        kern_name = "MMX";
+    }
 }
 
 void mix_init(struct dsdev *d)
@@ -54,6 +89,8 @@ void mix_init(struct dsdev *d)
     static int once;
     if (!once) {
         dbtab_init();
+        pick_kernels();
+        dbgout("dsound: mixer %s\n", kern_name);
         once = 1;
     }
     d->ring = snd.ring(&d->ring_size, &d->guard);
@@ -61,7 +98,7 @@ void mix_init(struct dsdev *d)
     u32 p = snd.played() + d->guard;
     d->mixed = (p + d->hw_frame - 1) / d->hw_frame * d->hw_frame;
     d->lead = d->pfmt.nAvgBytesPerSec * LEAD_MS / 1000 / d->hw_frame * d->hw_frame;
-    d->nearest = (u8)is_486();
+    d->nearest = nearest;
     /* silence from here on */
     memset(d->ring, d->pfmt.wBitsPerSample == 8 ? 0x80 : 0, d->ring_size);
 }
@@ -69,18 +106,6 @@ void mix_init(struct dsdev *d)
 static u32 step_of(struct dsbuf *b, struct dsdev *d)
 {
     return (u32)((u64)b->freq * 65536 / d->pfmt.nSamplesPerSec);
-}
-
-static void sample(const struct dsbuf *b, u32 i, int *l, int *r)
-{
-    const u8 *p = b->data->mem + i * b->frame;
-    if (b->fmt.wBitsPerSample == 8) {
-        *l = (p[0] - 128) << 8;
-        *r = b->fmt.nChannels == 2 ? (p[1] - 128) << 8 : *l;
-    } else {
-        *l = ((const short *)p)[0];
-        *r = b->fmt.nChannels == 2 ? ((const short *)p)[1] : *l;
-    }
 }
 
 /* the buffer reached its end while mixing: it plays out until the card
@@ -102,33 +127,25 @@ static void mix_one(struct dsdev *d, struct dsbuf *b, s32 *acc, u32 n, u32 at)
         gl = gl * b->g3l >> 15;
         gr = gr * b->g3r >> 15;
     }
-    u32 step = step_of(b, d), idx = b->pos, frac = b->frac, nf = b->frames;
-    int lerp = !d->nearest && step != 65536;
-    for (u32 i = 0; i < n; i++) {
-        int l, r;
-        sample(b, idx, &l, &r);
-        if (lerp && frac) {
-            u32 j = idx + 1 < nf ? idx + 1 : b->looping ? 0 : idx;
-            int l2, r2;
-            sample(b, j, &l2, &r2);
-            l += (int)((s32)(l2 - l) * (s32)(frac >> 2) >> 14);
-            r += (int)((s32)(r2 - r) * (s32)(frac >> 2) >> 14);
-        }
-        acc[2 * i] += l * gl >> 15;
-        acc[2 * i + 1] += r * gr >> 15;
-        frac += step;
-        idx += frac >> 16;
-        frac &= 0xFFFF;
-        if (idx >= nf) {
-            if (!b->looping) {
-                ended(b, at + (i + 1) * d->hw_frame);
-                return;
-            }
-            idx %= nf;
-        }
+    struct mixsrc s;
+    s.mem = b->data->mem;
+    s.frames = b->frames;
+    s.idx = b->pos;
+    s.frac = b->frac;
+    s.step = step_of(b, d);
+    s.gl = gl;
+    s.gr = gr;
+    s.bits = (u8)b->fmt.wBitsPerSample;
+    s.ch = (u8)b->fmt.nChannels;
+    s.looping = b->looping;
+    s.lerp = !d->nearest && s.step != 65536;
+    u32 done = kern(&s, acc, n);
+    if (s.ended) {
+        ended(b, at + done * d->hw_frame);
+        return;
     }
-    b->pos = idx;
-    b->frac = frac;
+    b->pos = s.idx;
+    b->frac = s.frac;
 }
 
 /* the card went on without us: playing buffers move on by n frames */
@@ -147,34 +164,24 @@ static void skip(struct dsdev *d, struct dsbuf *b, u32 n, u32 at)
     b->pos = (u32)idx;
 }
 
-static void put(struct dsdev *d, const s32 *acc, u32 n)
+static void put(struct dsdev *d, s32 *acc, u32 n)
 {
     s32 g = db_gain(d->master);
-    u32 r = d->ring_size, o = d->mixed % r;
+    if (g != 32768)
+        for (u32 i = 0; i < 2 * n; i++)
+            acc[i] = (s32)((s64)acc[i] * g >> 15);
+    u32 r = d->ring_size, o = d->mixed % r, f = d->hw_frame;
+    d->mixed += n * f;
     int bits = d->pfmt.wBitsPerSample, ch = d->pfmt.nChannels;
-    for (u32 i = 0; i < n; i++) {
-        s32 l = acc[2 * i], rr = acc[2 * i + 1];
-        if (g != 32768) {
-            l = l * g >> 15;
-            rr = rr * g >> 15;
-        }
-        if (ch == 1)
-            l = (l + rr) >> 1;
-        for (int c = 0; c < ch; c++) {
-            s32 v = c ? rr : l;
-            v = v > 32767 ? 32767 : v < -32768 ? -32768 : v;
-            if (bits == 8) {
-                d->ring[o] = (u8)((v >> 8) + 128);
-                o++;
-            } else {
-                *(short *)(d->ring + o) = (short)v;
-                o += 2;
-            }
-            if (o >= r)
-                o = 0;
-        }
+    while (n) {                         /* up to the end of the ring, then from its start */
+        u32 k = (r - o) / f;
+        if (k > n)
+            k = n;
+        putk(acc, d->ring + o, k, bits, ch);
+        acc += 2 * k;
+        n -= k;
+        o = (o + k * f) % r;
     }
-    d->mixed += n * d->hw_frame;
 }
 
 static void check_notify(struct dsbuf *b, u32 now)
@@ -270,6 +277,90 @@ void mix_update(struct dsdev *d)
     for (struct dsbuf *b = d->bufs; b; b = b->next)
         if (b->playing && !b->primary)
             check_notify(b, buf_play_cursor(b));
+}
+
+/* DSTEST's measure of the mixer (exported): ms of sound of `voices`
+ * buffers mixed into a 16-bit stereo ring at `rate` by the kernels of
+ * `mode`: 0 the ones picked for this CPU, 1 integer without
+ * interpolation (the 486's), 2 integer, 3 MMX. The buffers are of all
+ * four formats, at rates that need resampling (every third at the
+ * ring's), with volumes and pans. Returns the microseconds it took, or
+ * 0FFFFFFFFh if this CPU has no such kernels; *sum gets a checksum of
+ * the sound, the same for modes 2 and 3. */
+static void bench_run(struct mixsrc *src, u32 voices, mixk_fn k, putk_fn pk, u32 frames, u32 *sum)
+{
+    static s32 acc[2 * BLOCK];
+    static u8 out[BLOCK * 4];
+    for (u32 done = 0; done < frames;) {
+        u32 n = frames - done < BLOCK ? frames - done : BLOCK;
+        memset(acc, 0, n * 8);
+        for (u32 v = 0; v < voices; v++)
+            k(&src[v], acc, n);
+        pk(acc, out, n, 16, 2);
+        for (u32 i = 0; sum && i < n * 4; i += 4)
+            *sum = *sum * 31 + *(u32 *)(out + i);
+        done += n;
+    }
+}
+
+EXPORT DWORD WINAPI W98RW_DsMixBench(DWORD voices, DWORD rate, DWORD ms, DWORD mode, LPDWORD sum)
+{
+    static int once;
+    if (!once) {
+        dbtab_init();
+        pick_kernels();
+        once = 1;
+    }
+    if (mode == 3 && !have_mmx)
+        return 0xFFFFFFFFu;
+    if (voices > 64 || !rate || mode > 3)
+        return 0xFFFFFFFFu;
+    mixk_fn k = mode == 0 ? kern : mode == 3 ? mixk_mmx : mixk_c;
+    putk_fn pk = mode == 0 ? putk : mode == 3 ? putk_mmx : putk_c;
+    int lerp = mode == 0 ? !nearest : mode != 1;
+    struct mixsrc src[64];
+    u8 *mem[64];
+    u32 seed = 1;
+    for (u32 v = 0; v < voices; v++) {
+        struct mixsrc *s = &src[v];
+        memset(s, 0, sizeof *s);
+        s->bits = v & 1 ? 16 : 8;
+        s->ch = v & 2 ? 2 : 1;
+        s->frames = 2205 + 7 * v;
+        u32 bytes = s->frames * s->bits / 8 * s->ch;
+        mem[v] = HeapAlloc(GetProcessHeap(), 0, bytes);
+        if (!mem[v]) {
+            while (v--)
+                HeapFree(GetProcessHeap(), 0, mem[v]);
+            return 0xFFFFFFFFu;
+        }
+        for (u32 i = 0; i < bytes; i++) {
+            seed = seed * 1103515245u + 12345u;
+            mem[v][i] = (u8)(seed >> 16);
+        }
+        s->mem = mem[v];
+        u32 freq = v % 3 == 0 ? rate : 11025 + 997 * v;
+        s->step = (u32)((u64)freq * 65536 / rate);
+        s->lerp = (u8)(lerp && s->step != 65536);
+        s->looping = 1;
+        LONG vol = -(LONG)(v * 150 % 2000), pan = (LONG)(v * 733 % 4000) - 2000;
+        s->gl = db_gain(vol + (pan > 0 ? -pan : 0));
+        s->gr = db_gain(vol + (pan < 0 ? pan : 0));
+    }
+    struct mixsrc start[64];
+    memcpy(start, src, voices * sizeof src[0]);
+    LARGE_INTEGER f, t0, t1;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&t0);
+    bench_run(src, voices, k, pk, rate * ms / 1000, NULL);
+    QueryPerformanceCounter(&t1);
+    u32 h = 0;                          /* then the first 0.1 s again, for the checksum */
+    bench_run(start, voices, k, pk, rate / 10, &h);
+    for (u32 v = 0; v < voices; v++)
+        HeapFree(GetProcessHeap(), 0, mem[v]);
+    if (sum)
+        *sum = h;
+    return (DWORD)((u64)(t1.QuadPart - t0.QuadPart) * 1000000 / (u64)f.QuadPart);
 }
 
 CRITICAL_SECTION ds_cs;
