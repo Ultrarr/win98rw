@@ -168,11 +168,20 @@ DirectX 8.1 and Wine's tests):
 `DDRAW.DLL` has no 3D code. The first `QueryInterface` for a Direct3D
 interface (on the DirectDraw object, or a texture or device GUID on a
 surface) loads `D3DIM.DLL` and hands the call to its hooks
-(`w32/lib/w98d3d.h`); `D3DIM.DLL` reads surfaces through four private
+(`w32/lib/w98d3d.h`); `D3DIM.DLL` reads surfaces through five private
 exports (`W98RW_DDSurfaceLcl`, `W98RW_DDSurfaceStamp`,
-`W98RW_DDSurfacePalette`, `W98RW_DDSurfaceLost`). The stamp changes with
+`W98RW_DDSurfacePalette`, `W98RW_DDSurfaceLost`,
+`W98RW_DDSurfaceManaged`). The stamp changes with
 the pixels (Unlock, Blt, GetDC), the colour key and the palette, so the
 rasterizer knows when to convert a texture again. See [d3d.md](d3d.md).
+
+A managed texture (`DDSCAPS2_TEXTUREMANAGE` or `D3DTEXTUREMANAGE`) must
+be a texture and must not ask for system or video memory
+(`DDERR_INVALIDCAPS` otherwise, as Wine does); it is placed in system
+memory. `SetPriority`/`SetLOD` work only on managed textures
+(`DDERR_INVALIDOBJECT` otherwise) and are read by Direct3D through
+`W98RW_DDSurfaceManaged` (a mipmap sublevel answers with its top level's
+values).
 
 ## Not yet
 

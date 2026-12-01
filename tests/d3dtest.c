@@ -691,6 +691,38 @@ static void tss(IDirect3DDevice7 *dev, DWORD st, D3DTEXTURESTAGESTATETYPE t, DWO
 
 static DWORD fbits(float f) { union { float f; DWORD d; } u = { f }; return u.d; }
 
+/* a 16x16 texture with two mipmap levels, each filled with one colour */
+static IDirectDrawSurface7 *mk_mip3(IDirectDraw7 *dd, DWORD caps, DWORD caps2, WORD c0, WORD c1, WORD c2)
+{
+    DDSURFACEDESC2 d;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT | DDSD_MIPMAPCOUNT;
+    d.ddsCaps.dwCaps = DDSCAPS_TEXTURE | DDSCAPS_MIPMAP | DDSCAPS_COMPLEX | caps;
+    d.ddsCaps.dwCaps2 = caps2;
+    d.dwWidth = d.dwHeight = 16;
+    d.dwMipMapCount = 3;
+    pf565(&d.ddpfPixelFormat);
+    IDirectDrawSurface7 *mt = NULL, *lv, *nx;
+    HR(IDirectDraw7_CreateSurface(dd, &d, &mt, NULL), DD_OK);
+    if (!mt)
+        return NULL;
+    const WORD col[3] = { c0, c1, c2 };
+    lv = mt;
+    IDirectDrawSurface7_AddRef(lv);
+    for (int i = 0; i < 3; i++) {
+        fill7(lv, 16 >> i, 16 >> i, col[i]);
+        if (i == 2)
+            break;
+        DDSCAPS2 mc = { DDSCAPS_TEXTURE | DDSCAPS_MIPMAP, 0, 0, { 0 } };
+        HR(IDirectDrawSurface7_GetAttachedSurface(lv, &mc, &nx), DD_OK);
+        IDirectDrawSurface7_Release(lv);
+        lv = nx;
+    }
+    IDirectDrawSurface7_Release(lv);
+    return mt;
+}
+
 static void t_dx7_more(void)
 {
     IDirectDraw7 *dd = NULL;
@@ -722,29 +754,7 @@ static void t_dx7_more(void)
 
     /* mipmaps: 16x16 red, 8x8 green, 4x4 blue */
     if (have_mip) {
-        DDSURFACEDESC2 d;
-        memset(&d, 0, sizeof d);
-        d.dwSize = sizeof d;
-        d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT | DDSD_MIPMAPCOUNT;
-        d.ddsCaps.dwCaps = DDSCAPS_TEXTURE | DDSCAPS_MIPMAP | DDSCAPS_COMPLEX | DDSCAPS_SYSTEMMEMORY;
-        d.dwWidth = d.dwHeight = 16;
-        d.dwMipMapCount = 3;
-        pf565(&d.ddpfPixelFormat);
-        IDirectDrawSurface7 *mt = NULL, *lv = NULL, *nx;
-        HR(IDirectDraw7_CreateSurface(dd, &d, &mt, NULL), DD_OK);
-        static const WORD col[3] = { 0xF800, 0x07E0, 0x001F };
-        lv = mt;
-        IDirectDrawSurface7_AddRef(lv);
-        for (int i = 0; i < 3; i++) {
-            fill7(lv, 16 >> i, 16 >> i, col[i]);
-            if (i == 2)
-                break;
-            DDSCAPS2 mc = { DDSCAPS_TEXTURE | DDSCAPS_MIPMAP, 0, 0, { 0 } };
-            HR(IDirectDrawSurface7_GetAttachedSurface(lv, &mc, &nx), DD_OK);
-            IDirectDrawSurface7_Release(lv);
-            lv = nx;
-        }
-        IDirectDrawSurface7_Release(lv);
+        IDirectDrawSurface7 *mt = mk_mip3(dd, DDSCAPS_SYSTEMMEMORY, 0, 0xF800, 0x07E0, 0x001F);
         HR(IDirect3DDevice7_SetTexture(dev, 0, mt), D3D_OK);
         clear(dev, 0);
         /* no mipmap filter: always the top level */
@@ -794,6 +804,92 @@ static void t_dx7_more(void)
         PIX(rt, 30, 62, 0x00FF00, 0);
         tss(dev, 0, D3DTSS_MIPFILTER, D3DTFP_NONE);
         HR(IDirect3DDevice7_SetTexture(dev, 0, NULL), D3D_OK);
+        IDirectDrawSurface7_Release(mt);
+    }
+
+    /* managed textures: where they live is the runtime's business */
+    {
+        DDSURFACEDESC2 d;
+        memset(&d, 0, sizeof d);
+        d.dwSize = sizeof d;
+        d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        d.dwWidth = d.dwHeight = 16;
+        pf565(&d.ddpfPixelFormat);
+        IDirectDrawSurface7 *s = NULL;
+        d.ddsCaps.dwCaps = DDSCAPS_TEXTURE | DDSCAPS_SYSTEMMEMORY;
+        d.ddsCaps.dwCaps2 = DDSCAPS2_TEXTUREMANAGE;
+        HR(IDirectDraw7_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDCAPS);
+        d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+        HR(IDirectDraw7_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDCAPS);
+        d.ddsCaps.dwCaps = DDSCAPS_TEXTURE | DDSCAPS_SYSTEMMEMORY;
+        d.ddsCaps.dwCaps2 = 0;
+        HR(IDirectDraw7_CreateSurface(dd, &d, &s, NULL), DD_OK);
+        if (s) {
+            HR(IDirectDrawSurface7_SetPriority(s, 1), DDERR_INVALIDOBJECT);
+            HR(IDirectDrawSurface7_SetLOD(s, 1), DDERR_INVALIDOBJECT);
+            IDirectDrawSurface7_Release(s);
+        }
+    }
+    if (have_mip) {
+        IDirectDrawSurface7 *mt = mk_mip3(dd, 0, DDSCAPS2_TEXTUREMANAGE, 0xF800, 0x07E0, 0x001F);
+        IDirectDrawSurface7 *m2 = mk_mip3(dd, 0, DDSCAPS2_TEXTUREMANAGE, 0xFFE0, 0x07FF, 0xF81F);
+        DWORD pr = 0;
+        HR(IDirectDrawSurface7_SetPriority(mt, 5), DD_OK);
+        HR(IDirectDrawSurface7_GetPriority(mt, &pr), DD_OK);
+        CHECK(pr == 5, "managed texture priority %u", (unsigned)pr);
+        HR(IDirect3DDevice7_PreLoad(dev, mt), D3D_OK);
+        HR(IDirect3DDevice7_SetTexture(dev, 0, mt), D3D_OK);
+        tss(dev, 0, D3DTSS_MIPFILTER, D3DTFP_POINT);
+        clear(dev, 0);
+        /* SetLOD: the levels above it are not used */
+        static const DWORD want[3] = { 0xFF0000, 0x00FF00, 0x0000FF };
+        for (DWORD l = 0; l < 3; l++) {
+            HR(IDirectDrawSurface7_SetLOD(mt, l), DD_OK);
+            quad(v, 0, 0, 64, 32, 0.5f, 0xFFFFFFFF);
+            draw(dev, D3DPT_TRIANGLELIST, v, 6);
+            PIX(rt, 30, 10, want[l], 0);
+        }
+        DWORD lod = 9;
+        HR(IDirectDrawSurface7_GetLOD(mt, &lod), DD_OK);
+        CHECK(lod == 2, "managed texture LOD %u", (unsigned)lod);
+        HR(IDirectDrawSurface7_SetLOD(mt, 0), D3D_OK);
+        /* MAXMIPLEVEL with a LOD counts from the full-size level */
+        HR(IDirectDrawSurface7_SetLOD(mt, 1), D3D_OK);
+        tss(dev, 0, D3DTSS_MAXMIPLEVEL, 2);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 30, 10, 0x0000FF, 0);
+        tss(dev, 0, D3DTSS_MAXMIPLEVEL, 0);
+        HR(IDirectDrawSurface7_SetLOD(mt, 0), D3D_OK);
+        /* evicted textures come back on their next use */
+        HR(IDirect3D7_EvictManagedTextures(d3d), D3D_OK);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 30, 10, 0xFF0000, 0);
+        /* a texture budget smaller than one texture: every switch evicts */
+        if (on_w98rw) {
+            SetEnvironmentVariableA("W98RW_D3DTEXMEM", "1");
+            for (int i = 0; i < 4; i++) {
+                HR(IDirect3DDevice7_SetTexture(dev, 0, i & 1 ? m2 : mt), D3D_OK);
+                quad(v, 0, 0, 64, 32, 0.5f, 0xFFFFFFFF);
+                draw(dev, D3DPT_TRIANGLELIST, v, 6);
+                PIX(rt, 30, 10, i & 1 ? 0xFFFF00 : 0xFF0000, 0);
+            }
+            /* two stages at once stay, over the budget */
+            HR(IDirect3DDevice7_SetTexture(dev, 0, mt), D3D_OK);
+            HR(IDirect3DDevice7_SetTexture(dev, 1, m2), D3D_OK);
+            tss(dev, 1, D3DTSS_MIPFILTER, D3DTFP_POINT);
+            tss(dev, 1, D3DTSS_COLOROP, D3DTOP_ADD);
+            tss(dev, 1, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+            tss(dev, 1, D3DTSS_COLORARG2, D3DTA_CURRENT);
+            draw(dev, D3DPT_TRIANGLELIST, v, 6);
+            PIX(rt, 30, 10, 0xFFFF00, 0);
+            tss(dev, 1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+            tss(dev, 1, D3DTSS_MIPFILTER, D3DTFP_NONE);
+            HR(IDirect3DDevice7_SetTexture(dev, 1, NULL), D3D_OK);
+            SetEnvironmentVariableA("W98RW_D3DTEXMEM", NULL);
+        }
+        tss(dev, 0, D3DTSS_MIPFILTER, D3DTFP_NONE);
+        HR(IDirect3DDevice7_SetTexture(dev, 0, NULL), D3D_OK);
+        IDirectDrawSurface7_Release(m2);
         IDirectDrawSurface7_Release(mt);
     }
 
@@ -1250,6 +1346,136 @@ static void t_dx3_5_6(void)
     note("Direct3D 3, 5 and 6 checks done");
 }
 
+/* ------------------------------------------------------------------ 8-bit */
+
+static PALETTEENTRY pal8[256];
+
+static DWORD idx_rgb(IDirectDrawSurface *s, int x, int y)
+{
+    IDirectDrawSurface7 *s7 = NULL;
+    HR(IDirectDrawSurface_QueryInterface(s, &IID_IDirectDrawSurface7, (void **)&s7), DD_OK);
+    LONG pitch;
+    BYTE *p = lock7(s7, &pitch);
+    BYTE i = p[y * pitch + x];
+    IDirectDrawSurface7_Unlock(s7, NULL);
+    IDirectDrawSurface7_Release(s7);
+    return (DWORD)pal8[i].peRed << 16 | (DWORD)pal8[i].peGreen << 8 | pal8[i].peBlue;
+}
+
+#define PIX8(s, x, y, want, tol) do { DWORD got_ = idx_rgb(s, x, y); \
+    CHECK(near_rgb(got_, want, tol), "8-bit pixel (%d,%d) is %06x, want %06x", x, y, (unsigned)got_, (unsigned)(want)); } while (0)
+
+/* An 8-bit palettized target with the Ramp device and the RGB device
+   (Direct3D 5 interfaces): colours go to the nearest palette entry and
+   the Ramp device lights in grey. */
+static void t_ramp8(void)
+{
+    IDirectDraw *dd = NULL;
+    HR(DirectDrawCreate(NULL, &dd, NULL), DD_OK);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+    IDirect3D2 *d2 = NULL;
+    HR(IDirectDraw_QueryInterface(dd, &IID_IDirect3D2, (void **)&d2), DD_OK);
+
+    memset(pal8, 0, sizeof pal8);
+    static const DWORD fixed[6] = { 0x000000, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00, 0xFFFFFF };
+    for (int i = 0; i < 256; i++) {
+        DWORD c = i < 6 ? fixed[i] : (DWORD)((i - 6) * 255 / 249) * 0x010101;
+        pal8[i].peRed = (BYTE)(c >> 16);
+        pal8[i].peGreen = (BYTE)(c >> 8);
+        pal8[i].peBlue = (BYTE)c;
+    }
+    IDirectDrawPalette *pal = NULL;
+    HR(IDirectDraw_CreatePalette(dd, DDPCAPS_8BIT | DDPCAPS_ALLOW256, pal8, &pal, NULL), DD_OK);
+
+    DDSURFACEDESC sd;
+    memset(&sd, 0, sizeof sd);
+    sd.dwSize = sizeof sd;
+    sd.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+    sd.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE | DDSCAPS_SYSTEMMEMORY;
+    sd.dwWidth = sd.dwHeight = 64;
+    sd.ddpfPixelFormat.dwSize = sizeof sd.ddpfPixelFormat;
+    sd.ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
+    sd.ddpfPixelFormat.dwRGBBitCount = 8;
+    IDirectDrawSurface *rt = NULL;
+    HR(IDirectDraw_CreateSurface(dd, &sd, &rt, NULL), DD_OK);
+    HR(IDirectDrawSurface_SetPalette(rt, pal), DD_OK);
+
+    static const GUID *const devs[2] = { &IID_IDirect3DRampDevice, &IID_IDirect3DRGBDevice };
+    for (int k = 0; k < 2; k++) {
+        IDirect3DDevice2 *dev = NULL;
+        HR(IDirect3D2_CreateDevice(d2, devs[k], rt, &dev), D3D_OK);
+        if (!dev)
+            continue;
+        IDirect3DViewport2 *vp = NULL;
+        HR(IDirect3D2_CreateViewport(d2, &vp, NULL), D3D_OK);
+        HR(IDirect3DDevice2_AddViewport(dev, vp), D3D_OK);
+        D3DVIEWPORT2 v2 = { sizeof v2, 0, 0, 64, 64, -1.0f, 1.0f, 2.0f, 2.0f, 0.0f, 1.0f };
+        HR(IDirect3DViewport2_SetViewport2(vp, &v2), D3D_OK);
+        HR(IDirect3DDevice2_SetCurrentViewport(dev, vp), D3D_OK);
+        D3DRECT r = { { 0 }, { 0 }, { 64 }, { 64 } };
+        HR(IDirect3DViewport2_Clear(vp, 1, &r, D3DCLEAR_TARGET), D3D_OK);
+        PIX8(rt, 10, 10, 0x000000, 0);
+
+        HR(IDirect3DDevice2_BeginScene(dev), D3D_OK);
+        struct tl v[6];
+        v[0] = tv(0, 0, 0.5f, 0xFF00FF00, 0, 0);
+        v[1] = tv(32, 0, 0.5f, 0xFF00FF00, 0, 0);
+        v[2] = tv(0, 32, 0.5f, 0xFF00FF00, 0, 0);
+        HR(IDirect3DDevice2_DrawPrimitive(dev, D3DPT_TRIANGLELIST, D3DVT_TLVERTEX, v, 3, D3DDP_WAIT), D3D_OK);
+        PIX8(rt, 4, 4, 0x00FF00, 0);
+        /* a colour between entries goes to the nearest one */
+        quad(v, 32, 0, 64, 32, 0.5f, 0xFFF0E010);
+        HR(IDirect3DDevice2_DrawPrimitive(dev, D3DPT_TRIANGLELIST, D3DVT_TLVERTEX, v, 6, D3DDP_WAIT), D3D_OK);
+        PIX8(rt, 40, 10, 0xFFFF00, 0);
+        /* blending reads the palette back: half white over black is mid grey
+           (the entry is found from 15-bit RGB, so allow its rounding) */
+        HR(IDirect3DDevice2_SetRenderState(dev, D3DRENDERSTATE_ALPHABLENDENABLE, TRUE), D3D_OK);
+        HR(IDirect3DDevice2_SetRenderState(dev, D3DRENDERSTATE_SRCBLEND, D3DBLEND_SRCALPHA), D3D_OK);
+        HR(IDirect3DDevice2_SetRenderState(dev, D3DRENDERSTATE_DESTBLEND, D3DBLEND_INVSRCALPHA), D3D_OK);
+        quad(v, 0, 32, 32, 64, 0.5f, 0x80FFFFFF);
+        HR(IDirect3DDevice2_DrawPrimitive(dev, D3DPT_TRIANGLELIST, D3DVT_TLVERTEX, v, 6, D3DDP_WAIT), D3D_OK);
+        PIX8(rt, 10, 50, 0x808080, 5);
+        HR(IDirect3DDevice2_SetRenderState(dev, D3DRENDERSTATE_ALPHABLENDENABLE, FALSE), D3D_OK);
+
+        /* lighting: red ambient light on a white material */
+        IDirect3DMaterial2 *mat = NULL;
+        HR(IDirect3D2_CreateMaterial(d2, &mat, NULL), D3D_OK);
+        D3DMATERIAL m;
+        memset(&m, 0, sizeof m);
+        m.dwSize = sizeof m;
+        m.diffuse.r = m.diffuse.g = m.diffuse.b = m.diffuse.a = 1.0f;
+        m.ambient.r = m.ambient.g = m.ambient.b = m.ambient.a = 1.0f;
+        HR(IDirect3DMaterial2_SetMaterial(mat, &m), D3D_OK);
+        D3DMATERIALHANDLE mh = 0;
+        HR(IDirect3DMaterial2_GetHandle(mat, dev, &mh), D3D_OK);
+        HR(IDirect3DDevice2_SetLightState(dev, D3DLIGHTSTATE_MATERIAL, mh), D3D_OK);
+        HR(IDirect3DDevice2_SetLightState(dev, D3DLIGHTSTATE_AMBIENT, 0x00FF0000), D3D_OK);
+        D3DVERTEX lv[3];
+        memset(lv, 0, sizeof lv);
+        lv[0].x = 0.0f; lv[0].y = 0.0f;
+        lv[1].x = 1.0f; lv[1].y = 0.0f;
+        lv[2].x = 0.0f; lv[2].y = -1.0f;
+        for (int i = 0; i < 3; i++) {
+            lv[i].z = 0.5f;
+            lv[i].nz = -1.0f;
+        }
+        HR(IDirect3DDevice2_DrawPrimitive(dev, D3DPT_TRIANGLELIST, D3DVT_VERTEX, lv, 3, D3DDP_WAIT), D3D_OK);
+        /* Ramp: the light's intensity is the luminance of red (0.299) */
+        PIX8(rt, 36, 36, k == 0 ? 0x4C4C4C : 0xFF0000, k == 0 ? 5 : 0);
+        HR(IDirect3DDevice2_EndScene(dev), D3D_OK);
+        HR(IDirect3DDevice2_SetLightState(dev, D3DLIGHTSTATE_MATERIAL, 0), D3D_OK);
+        IDirect3DMaterial2_Release(mat);
+        HR(IDirect3DDevice2_DeleteViewport(dev, vp), D3D_OK);
+        IDirect3DViewport2_Release(vp);
+        CHECK(IDirect3DDevice2_Release(dev) == 0, "8-bit device still referenced");
+    }
+    IDirectDrawSurface_Release(rt);
+    IDirectDrawPalette_Release(pal);
+    IDirect3D2_Release(d2);
+    CHECK(IDirectDraw_Release(dd) == 0, "DirectDraw object still referenced");
+    note("8-bit target checks done (Ramp and RGB)");
+}
+
 /* ------------------------------------------------------------------ speed */
 
 static DWORD rnd_state = 12345;
@@ -1510,6 +1736,7 @@ void __stdcall start(void)
     t_dx7();
     t_dx7_more();
     t_dx3_5_6();
+    t_ramp8();
     t_speed();
     if (!test_mode)
         t_demo();

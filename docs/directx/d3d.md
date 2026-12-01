@@ -35,8 +35,13 @@ DrawPrimitives2, and observed behaviour. No Microsoft code was looked at
   all eight operations, masks), alpha test, blending with all factors, texture
   colour key, face culling, wireframe and point fill modes, lines and
   points.
-- Render targets: 16 (565, 555), 24 and 32 bits in system and video
-  memory, including the back buffer of a flip chain.
+- Managed textures (`DDSCAPS2_TEXTUREMANAGE`): priorities, `SetLOD`,
+  `PreLoad`, `EvictManagedTextures`, see "Texture memory" below.
+- Render targets: 8 bits with a palette (all three devices), 16 (565,
+  555), 24 and 32 bits in system and video memory, including the back
+  buffer of a flip chain.
+- The Ramp device lights in grey (`D3DLIGHTINGMODEL_MONO`): a light's
+  intensity is the luminance of its colour, which scales the material.
 
 ## Layers
 
@@ -80,8 +85,9 @@ the `W98RW_D3DHooks` export); programs without Direct3D do not load it.
 
 In the other direction DDRAW exports `W98RW_DDSurfaceLcl` (interface →
 `DDRAWI_DDRAWSURFACE_LCL`), `W98RW_DDSurfaceStamp` (changes when the
-pixels, colour key or palette change), `W98RW_DDSurfacePalette` and
-`W98RW_DDSurfaceLost`.
+pixels, colour key or palette change), `W98RW_DDSurfacePalette`,
+`W98RW_DDSurfaceLost` and `W98RW_DDSurfaceManaged` (priority and level
+of detail of a managed texture).
 
 The driver knows surfaces (textures, targets, Z buffers) by the DX7
 handle `lpSurfMore->dwSurfaceHandle`: the core assigns it on first use
@@ -190,18 +196,51 @@ primitives become DrawPrimitives2 commands.
   `PASS`) through `STENCILWRITEMASK`; without it the depth test comes
   first (cheaper).
 - Pixel loops: a generic one (`span_generic`: all stages, alpha test,
-  specular, fog, all blend factors, all depth functions) and 108
+  specular, fog, all blend factors, all depth functions) and 144
   specialised loops from one macro for the common cases: 565/555/32-bit
-  target; no Z, or 16-bit Z LESS/LESSEQUAL with or without writes; no
+  or 8-bit palettized target; no Z, or 16-bit Z LESS/LESSEQUAL with or without writes; no
   texture, texture × vertex colour, or texture only (WRAP, power of two,
   point sampling); no blending, alpha, additive, or alpha test without
   blending. The loop is chosen when the state changes; a triangle with
   specular or fog goes through the generic loop, and a white triangle
   with "texture × colour" through the "texture only" loop (the
   multiplication is done so that on white the result is the same).
+- 8-bit targets: the loops work in RGB as for the other targets. A
+  pixel is written as the nearest palette entry (distance weighted
+  3:4:2 for red, green, blue) of its colour cut to 15 bits; a table of
+  32768 entries remembers the answers and is emptied when the palette
+  changes. Blending and the "read the target" paths take the entry's
+  RGB. The 8-bit specialised loops are the same macro with a palette
+  write.
 - No code generation at run time (Crusoe), no SSE (the kernel saves only
   the x87 state). We do not touch the FPU control word (our choice):
   round to nearest, as the program leaves it.
+
+## Texture memory
+
+The software devices need no video memory for textures: a managed
+texture lives in system memory, like any texture they draw from. What
+they keep besides is the rasterizer's converted copy (32-bit ARGB, all
+mipmap levels) of every texture used; the copies are a cache that can be
+dropped at any time and is rebuilt on the next use.
+
+- Budget: a quarter of the physical memory, at least 1 MB
+  (`W98RW_D3DTEXMEM`, in KB, sets it; read when a copy is made). When a
+  new copy does not fit, other copies go first by priority (`SetPriority`
+  of managed textures; 0 for the rest), then by last use. Textures the
+  drawing being prepared uses are never dropped: two stages of textures
+  larger than the budget go over it.
+- `SetLOD(n)`: the n largest levels are neither used nor converted
+  (memory saved); `MAXMIPLEVEL` still counts from the full-size level.
+- `PreLoad`: the core sends `D3DDP2OP_TEXBLT` with no destination (the
+  DDK's preload form) and the rasterizer converts the texture then.
+- `EvictManagedTextures`: every driver's `EvictManaged` (our field in
+  `struct d3d_driver`, may be NULL) drops its copies of managed textures.
+- `D3DDP2OP_SETPRIORITY`/`SETTEXLOD` are accepted and ignored: the
+  rasterizer reads both from the surface when it needs them.
+- A hardware driver (stage DX-7) that keeps textures in video memory will
+  need the runtime to make and fill its video memory copies; this is
+  where that goes.
 
 ## Our choices
 
@@ -219,14 +258,16 @@ primitives become DrawPrimitives2 commands.
 - The colour key of a mipmapped texture is the top level's, for all
   levels; a palettized level without a palette of its own uses the top
   level's palette.
+- Ramp is not the DX5 ramp shader with its own palette slots: it is
+  the RGB rasterizer with grey lighting, drawing to whatever palette the
+  surface has (nearest entry). Programs that set up the palette from
+  their materials and textures get the colours they chose.
 - The level of detail is computed per 16-pixel piece, not per pixel;
   log2 is approximated from the float's exponent and mantissa (an error
   under 0.09 of a level).
 
 ## What is not there yet
 
-- 8-bit targets (DX3/5 Ramp games on an 8-bit screen): the Ramp device
-  exists but draws only to 16/24/32 bits.
 - MMX versions of the loops (the MMX device is the same code for now)
   and fast bilinear sampling.
 - Hardware drivers (stage DX-7) and the choice of "HAL": for now the
@@ -262,7 +303,7 @@ scanline. Not yet compared with Windows 98 on the same profiles.
 ## Test
 
 `D3DTEST /T` (in `test.img`, on three QEMU profiles, a second time with
-`W98RW_D3DSPAN=generic`): about 600 checks. Interfaces and enumeration of
+`W98RW_D3DSPAN=generic`): about 800 checks. Interfaces and enumeration of
 all versions; a DX7 device on a system memory target with a Z buffer:
 clear, a triangle and its corners by the fill rule, two triangles with a
 shared edge under additive blending, Gouraud and flat shading, Z test, a
@@ -282,7 +323,14 @@ texture matrix that mirrors u, a projected coordinate, the camera-space
 position, normal and reflection vector as coordinates, vertex blending
 with weights 1, 0 and ½. DX5: viewport, `D3DVT_TLVERTEX`, a texture by
 handle with `TEXTUREMAPBLEND`. DX6: `IDirect3DDevice3`, `Clear2`,
-`SetTexture`. DX3: a device from a surface, an execute buffer. Then the
+`SetTexture`. DX3: a device from a surface, an execute buffer. An 8-bit
+target with a palette, for the Ramp and the RGB device (DX5
+interfaces): clear, a flat triangle, a colour that goes to the nearest
+entry, half-transparent white over black, and a red ambient light on a
+white material (grey on Ramp, red on RGB). Managed textures: the
+creation rules, priority, `SetLOD` 0 to 2 and with `MAXMIPLEVEL`,
+`PreLoad`, `EvictManagedTextures`, and a budget of 1 KB with textures
+switched between draws and two at once. Then the
 measurements: small Gouraud triangles with Z, filling a 640x480 screen
 with a perspective-correct texture, transformed and lit triangles.
 Without `/T`, after the checks a textured cube spins for 8 seconds in
