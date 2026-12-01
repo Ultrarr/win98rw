@@ -124,10 +124,24 @@ Chosen once at load (`blt_init`) from CPUID:
 | 486 (and anything without CPUID) | `rep movsd` | `rep stosd` | C, 4 pixels per test in 8 bpp |
 | Pentium (x87) | `fild`/`fistp` qword | `rep stosd` | C |
 | MMX (Pentium MMX, Crusoe, Pentium II/III, M) | `movq` | `movq` | `pcmpeqb/w/d` merge (system memory destination) |
+| SSE (Pentium III, Pentium M), into video memory | `prefetchnta` + `movntq`, `sfence` | `movntq` | `pcmpeq` + `maskmovq` |
 
 Writes to video memory use write-only loops (no read-modify-write over the
-bus). There is no run-time code generation (Crusoe). `W98RW_DDCPU=486` or
-`pentium` forces the slower paths for tests. An SSE path is still to do.
+bus). With SSE they use the SSE additions on MMX registers, which need no
+operating system support for the XMM state (the kernel does not set
+CR4.OSFXSR): non-temporal stores that leave the cache alone and reach the
+bus as whole lines, and `maskmovq`, which writes the bytes of the kept
+pixels of 8 source bytes at once without reading the frame buffer.
+Destinations in system memory keep the MMX loops (the program reads them
+again soon, so they should stay in the cache). There is no run-time code
+generation (Crusoe). `W98RW_DDCPU=486`, `pentium` or `mmx` forces the
+slower paths for tests. In QEMU the SSE loops are slower than the MMX
+ones (it emulates `maskmovq` a byte at a time); their speed counts only on
+the laptops (docs/TESTING.md).
+
+24 bpp surfaces fill with three-byte stores (one `rep stosd` run when the
+three bytes are equal), copy as bytes like the other depths, and use the
+per-pixel loop for colour keys.
 
 Stretching is nearest-neighbour in 16.16 fixed point; mirroring, source
 and destination colour keys and both together work at every depth.
@@ -158,8 +172,8 @@ rasterizer knows when to convert a texture again. See [d3d.md](d3d.md).
 
 ## Not yet
 
-Checks of 24 bpp modes in DXTEST, overlays, the SSE blitters, Wine's
-ddraw tests in CI, and the speed comparison with the reference image.
+Overlays, Wine's ddraw tests in CI, and the speed comparison with the
+reference image.
 
 ## Tests
 
@@ -173,6 +187,9 @@ window of another thread and back (`WM_ACTIVATEAPP`, the desktop mode,
 `DDERR_SURFACELOST`, `TestCooperativeLevel`, minimizing, `Restore`), the
 Mode X modes (hidden without `DDSCL_ALLOWMODEX`, the four planes read
 back through the graphics controller after Lock, Blt, flip and GetDC),
+640x480x24 (fills, copies, keys, GetDC, flips), copies, fills and keyed
+copies into video memory at 8, 16 and 32 bpp with unaligned starts and
+tails,
 the desktop and GDI working again, and speed numbers. Without `/T` it
 also shows eight seconds of moving sprites at 640x480x16 and prints the
 speed lines and the result on the console at the end. On Windows 98 it
