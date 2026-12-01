@@ -506,7 +506,7 @@ EXPORT BOOL WINAPI DeleteObject(HGDIOBJ h)
         return TRUE;
     switch (o->type) {
     case O_BITMAP: surf_free(o->u.bmp); break;
-    case O_PAL: mem_free(o->u.pal); break;
+    case O_PAL: mem_free(o->u.pal->map15); mem_free(o->u.pal); break;
     case O_RGN: mem_free(o->u.rgn); break;
     }
     obj_free(o);
@@ -813,6 +813,51 @@ EXPORT HPALETTE WINAPI SelectPalette(HDC h, HPALETTE p, BOOL bg)
 
 static int nostatic;
 
+static void pal_changed(struct gpal *p)
+{
+    mem_free(p->map15);
+    p->map15 = NULL;
+}
+
+/* The screen index colour c has in a DC with palette hp selected, as if hp
+ * were realized: the nearest of the static colours and of hp's entries
+ * where RealizePalette puts them. Windows matches the colours of a DIB to
+ * the DC's logical palette this way, so a program that converts its
+ * bitmaps before it realizes its palette (Winamp) gets them right. ~0 for
+ * the default palette. */
+u32 pal_screen_index(HGDIOBJ hp, COLORREF c)
+{
+    struct gpal *p = hp && hp != stock(DEFAULT_PALETTE) ? pal(hp) : NULL;
+    if (!p || !p->n)
+        return ~0u;
+    int first = nostatic ? 0 : 10, n = imin(p->n, nostatic ? 256 : 236);
+    if (c & 0x01000000)                     /* PALETTEINDEX */
+        return (u32)((int)(c & 0xFFFF) < n ? first + (int)(c & 0xFFFF) : 0);
+    int r = GetRValue(c), g = GetGValue(c), b = GetBValue(c);
+    u32 key = (u32)(r >> 3) << 10 | (u32)(g >> 3) << 5 | (u32)(b >> 3);
+    if (!p->map15 && !(p->map15 = mem_alloc(32768 + 4096)))
+        return (u32)screen_index(c & 0xFFFFFF);
+    u8 *ok = p->map15 + 32768;
+    if (ok[key >> 3] & (1 << (key & 7)))
+        return p->map15[key];
+    u32 bd = ~0u;
+    int best = 0;
+    for (int i = 0; i < n && bd; i++) {
+        int dr = r - p->e[i].peRed, dg = g - p->e[i].peGreen, db = b - p->e[i].peBlue;
+        u32 d = (u32)(dr * dr * 3 + dg * dg * 4 + db * db * 2);
+        if (d < bd) { bd = d; best = first + i; }
+    }
+    for (int k = 0; k < 20 && !nostatic && bd; k++) {
+        int i = k < 10 ? k : 236 + k;
+        int dr = r - screen_pal[i].rgbRed, dg = g - screen_pal[i].rgbGreen, db = b - screen_pal[i].rgbBlue;
+        u32 d = (u32)(dr * dr * 3 + dg * dg * 4 + db * db * 2);
+        if (d < bd) { bd = d; best = i; }
+    }
+    p->map15[key] = (u8)best;
+    ok[key >> 3] |= (u8)(1 << (key & 7));
+    return (u32)best;
+}
+
 /* the selected palette goes into the hardware palette: entries 10-245
  * (0-255 after SetSystemPaletteUse(SYSPAL_NOSTATIC)), or where an entry
  * is already, as Windows does for the foreground window */
@@ -828,7 +873,10 @@ EXPORT UINT WINAPI RealizePalette(HDC h)
     for (int i = 0; i < n; i++) {
         q[i].rgbRed = p->e[i].peRed; q[i].rgbGreen = p->e[i].peGreen; q[i].rgbBlue = p->e[i].peBlue; q[i].rgbReserved = 0;
     }
-    disp_set_pal(first, n, q);
+    /* programs realize their palette at every paint: the DAC and the
+     * colour caches stay as they are when nothing changes */
+    if (memcmp(&screen_pal[first], q, (unsigned)n * sizeof q[0]))
+        disp_set_pal(first, n, q);
     return (UINT)n;
 }
 EXPORT UINT WINAPI SetSystemPaletteUse(HDC h, UINT u)
@@ -868,6 +916,7 @@ EXPORT UINT WINAPI SetPaletteEntries(HPALETTE h, UINT first, UINT n, const PALET
     UINT k = 0;
     for (; k < n && first + k < (UINT)p->n; k++)
         p->e[first + k] = e[k];
+    pal_changed(p);
     return k;
 }
 EXPORT BOOL WINAPI ResizePalette(HPALETTE h, UINT n)
@@ -878,6 +927,7 @@ EXPORT BOOL WINAPI ResizePalette(HPALETTE h, UINT n)
     for (UINT i = (UINT)p->n; i < n; i++)
         memset(&p->e[i], 0, sizeof p->e[i]);
     p->n = (int)n;
+    pal_changed(p);
     return TRUE;
 }
 /* AnimatePalette changes realized entries in place, for palette effects */

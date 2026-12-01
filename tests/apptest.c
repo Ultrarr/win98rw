@@ -666,6 +666,123 @@ static void others(void)
           GetProcAddress(crt, "__CxxFrameHandler") && GetProcAddress(crt, "_adjust_fdiv"), "exception exports", 0);
 }
 
+/* ------------------------------------- what Winamp and IrfanView need */
+
+/* takes the whole window as client area, as skinned windows do */
+static LRESULT CALLBACK full_client(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_NCCALCSIZE)
+        return 0;
+    return DefWindowProcA(h, m, wp, lp);
+}
+
+static DWORD seen_tid;
+static INT_PTR CALLBACK tid_dlg(HWND d, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_APP)
+        seen_tid = GetCurrentThreadId();
+    return m == WM_INITDIALOG;
+}
+static DWORD WINAPI send_from_thread(LPVOID d)
+{
+    SendMessageA((HWND)d, WM_APP, 0, 0);
+    return 0;
+}
+
+static void apps(void)
+{
+    HINSTANCE inst = GetModuleHandleA(NULL);
+    WNDCLASSA wc;
+    memset(&wc, 0, sizeof wc);
+    wc.lpfnWndProc = full_client;
+    wc.hInstance = inst;
+    wc.lpszClassName = "AppFull";
+    RegisterClassA(&wc);
+    HWND f = CreateWindowExA(0, "AppFull", "full", WS_OVERLAPPEDWINDOW, 10, 10, 200, 100, NULL, NULL, inst, NULL);
+    RECT r;
+    GetClientRect(f, &r);
+    CHECK(47, f && r.right == 200 && r.bottom == 100, "WM_NCCALCSIZE at creation", r.right);
+    SetWindowPos(f, NULL, 0, 0, 150, 80, SWP_NOMOVE | SWP_NOZORDER);
+    GetClientRect(f, &r);
+    CHECK(47, r.right == 150 && r.bottom == 80, "WM_NCCALCSIZE on resize", r.bottom);
+    POINT o = { 0, 0 };
+    ClientToScreen(f, &o);
+    GetWindowRect(f, &r);
+    CHECK(47, o.x == r.left && o.y == r.top, "client at the window corner", o.x - r.left);
+    GetClientRect(mainw, &r);
+    CHECK(47, r.right < 320 && r.bottom < 200, "standard frame", r.bottom);
+
+    wc.lpfnWndProc = DefWindowProcA;
+    wc.lpszClassName = "AppMenu";
+    wc.lpszMenuName = MAKEINTRESOURCEA(100);
+    RegisterClassA(&wc);
+    HWND mw = CreateWindowExA(0, "AppMenu", "menu", WS_OVERLAPPEDWINDOW, 0, 0, 200, 100, NULL, NULL, inst, NULL);
+    HMENU mn = GetMenu(mw);
+    CHECK(48, mn && GetMenuItemCount(mn) == 1 && GetMenuItemID(GetSubMenu(mn, 0), 0) == 101, "class menu", 0);
+
+    /* an owned window stays above its owner */
+    HWND own = CreateWindowExA(0, "AppFull", "owned", WS_POPUP, 0, 0, 50, 50, f, NULL, inst, NULL);
+    SetWindowPos(f, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+    CHECK(49, own && GetWindow(own, GW_HWNDNEXT) == f, "owned window above its owner", 0);
+    DestroyWindow(own);
+    DestroyWindow(mw);
+    DestroyWindow(f);
+
+    /* the colours of a screen-compatible bitmap on a palette screen */
+    HDC scr = GetDC(NULL), dc = CreateCompatibleDC(scr);
+    HBITMAP bm = CreateCompatibleBitmap(scr, 4, 4);
+    HGDIOBJ ob = SelectObject(dc, bm);
+    RGBQUAD q[256];
+    UINT n = GetDIBColorTable(dc, 0, 256, q);
+    if (GetDeviceCaps(scr, BITSPIXEL) == 8) {
+        PALETTEENTRY pe[256];
+        GetSystemPaletteEntries(scr, 0, 256, pe);
+        CHECK(50, n == 256 && q[255].rgbRed == pe[255].peRed && q[9].rgbBlue == pe[9].peBlue,
+              "GetDIBColorTable: screen palette", n);
+    } else
+        CHECK(50, n == 0, "GetDIBColorTable: no table", n);
+    SelectObject(dc, ob);
+    DeleteObject(bm);
+    DeleteDC(dc);
+
+    /* the dialog face is proportional: text is measured by its letters */
+    HGDIOBJ of = SelectObject(scr, GetStockObject(DEFAULT_GUI_FONT));
+    RECT a = { 0, 0, 1000, 100 }, b = a, c = { 0, 0, 40, 100 };
+    DrawTextA(scr, "iiii", -1, &a, DT_CALCRECT | DT_SINGLELINE);
+    DrawTextA(scr, "WWWW", -1, &b, DT_CALCRECT | DT_SINGLELINE);
+    CHECK(51, a.right > 0 && a.right < b.right, "DrawText widths", a.right);
+    SIZE sz;
+    GetTextExtentPoint32A(scr, "iiii", 4, &sz);
+    CHECK(51, a.right == sz.cx, "DrawText as GetTextExtentPoint32", sz.cx);
+    SIZE ww;
+    GetTextExtentPoint32A(scr, "WWWW", 4, &ww);
+    DrawTextA(scr, "iiii WWWW iiii", -1, &c, DT_CALCRECT | DT_WORDBREAK);
+    CHECK(51, c.bottom > a.bottom, "DT_WORDBREAK by width", c.bottom);
+    SelectObject(scr, of);
+    ReleaseDC(NULL, scr);
+    HWND ed = CreateWindowExA(0, "EDIT", "iiiiWWWW", WS_CHILD, 0, 0, 200, 20, mainw, NULL, inst, NULL);
+    SendMessageA(ed, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), 0);
+    int x4 = LOWORD(SendMessageA(ed, EM_POSFROMCHAR, 4, 0)), x8 = LOWORD(SendMessageA(ed, EM_POSFROMCHAR, 8, 0));
+    CHECK(52, x4 > 0 && x8 - x4 == ww.cx, "EDIT positions by letter width", x8 - x4);
+    CHECK(52, LOWORD(SendMessageA(ed, EM_CHARFROMPOS, 0, MAKELPARAM(x4 + 1, 2))) == 4, "EM_CHARFROMPOS", x4);
+    DestroyWindow(ed);
+
+    /* SendMessage from another thread runs the procedure in the window's
+     * thread, ours too (DefDlgProc) */
+    HWND dl = CreateDialogIndirectParamA(inst, make_tmpl(WS_POPUP, 0), NULL, tid_dlg, 0);
+    HANDLE th = CreateThread(NULL, 0, send_from_thread, dl, 0, NULL);
+    DWORD t0 = GetTickCount();
+    MSG mm;
+    while (WaitForSingleObject(th, 0) == WAIT_TIMEOUT && GetTickCount() - t0 < 3000)
+        if (PeekMessageA(&mm, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageA(&mm);
+        else
+            Sleep(1);
+    CHECK(53, seen_tid == GetCurrentThreadId(), "SendMessage between threads", seen_tid);
+    CloseHandle(th);
+    DestroyWindow(dl);
+}
+
 int main(int argc, char **argv)
 {
     for (int i = 1; i < argc; i++)
@@ -683,6 +800,7 @@ int main(int argc, char **argv)
     mainw = CreateWindowExA(0, "AppTest", "APPTEST", WS_OVERLAPPEDWINDOW, 0, 0, 320, 200, NULL, NULL, wc.hInstance, NULL);
     CHECK(19, mainw != NULL, "main window", 0);
     user();
+    apps();
     comctl();
     pump();
     others();
