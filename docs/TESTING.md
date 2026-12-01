@@ -201,8 +201,7 @@ program, and start them from the shell or with `W32RUN WINAMP.EXE`,
 `W32RUN I_VIEW32.EXE PICTURE.JPG`. Winamp plays MP3 through WINMM (set
 `BLASTER` for a Sound Blaster) with its skin, equalizer, playlist and
 preferences; IrfanView opens BMP and JPEG. Known flaws: file names are
-8.3 only, C++ exceptions are not caught, some dialog text is clipped (our
-dialog font is wider than MS Sans Serif), the Winamp browser window stays
+8.3 only, C++ exceptions are not caught, the Winamp browser window stays
 empty. `APPTEST` on `test.img` checks the same APIs without the programs.
 A call to a function we do not have ends the program with a box and the
 line `W32RUN: called DLL!Function, which is not implemented`; send it.
