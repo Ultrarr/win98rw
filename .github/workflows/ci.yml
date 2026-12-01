@@ -98,6 +98,8 @@ jobs:
             build/FM.EXE
             apps/fm/FM.INI
             build/kernel.map
+            build/W16HOST.DLL
+            build/W16TEST.EXE
             build/interactive.img
             build/test.img
             build/bench.img
