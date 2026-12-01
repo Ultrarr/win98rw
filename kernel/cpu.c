@@ -151,8 +151,10 @@ static void dispatch(struct regs *r)
     }
     if (r->vec >= IRQ_BASE && r->vec < IRQ_BASE + 16) {
         u32 irq = r->vec - IRQ_BASE;
-        if (irq)
+        if (irq) {
             irq_events++;           /* wakes threads waiting for input (dpmi.c) */
+            sched_hint.alone = 0;
+        }
         if (irq > 2 && vpicd_hw_int(irq, from_v86 || from_client))
             return;                 /* a VxD owns it, or a VM that does not run */
         if ((from_v86 || from_client) && irq <= 1) {
