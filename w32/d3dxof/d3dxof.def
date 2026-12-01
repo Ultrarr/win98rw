@@ -1,0 +1,6 @@
+; D3DXOF.DLL exports
+LIBRARY D3DXOF.DLL
+EXPORTS
+DirectXFileCreate @1
+DllCanUnloadNow @2 PRIVATE
+DllGetClassObject @3 PRIVATE
