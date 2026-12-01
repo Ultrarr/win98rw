@@ -61,6 +61,17 @@ struct w16mod *w16_by_handle(u16 h)
     return 0;
 }
 
+/* the module one of whose segments sel is */
+struct w16mod *w16_by_sel(u16 sel)
+{
+    for (int i = 0; i < W16_MAXMOD; i++)
+        if (w16_mods[i].name[0] && !w16_mods[i].builtin)
+            for (int k = 0; k < w16_mods[i].nseg; k++)
+                if ((w16_mods[i].seg[k].sel | 3) == (sel | 3))
+                    return &w16_mods[i];
+    return 0;
+}
+
 static struct w16mod *slot(void)
 {
     for (int i = 0; i < W16_MAXMOD; i++)
