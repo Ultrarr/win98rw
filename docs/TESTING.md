@@ -22,6 +22,10 @@ Every build in GitHub Actions publishes the `win98rw-images` artifact
   `VERSION.DLL`, `WSOCK32.DLL`, `WINSPOOL.DRV`) and `APPTEST.EXE` are on
   `test.img` only: to try the programs on a laptop, copy these DLLs next
   to `KERNEL32.DLL` (or next to the program);
+- `sound.img`: the sound tests alone, for the other sound chips QEMU
+  has. It starts the kernel with `W98RW /T /H`: `/H` makes the loader
+  report a memory hole from 15 to 16 MiB, as some BIOSes have, and the
+  log must say `mm: no memory from 00f00000 to 16 MiB`;
 - `hd.img`: the hard disk for the automatic tests (C: with `HDTEST.COM`
   and `HDTEST.TXT`); QEMU attaches it as a second drive;
 - `bench.img` and `bench-hd.img`: the floppy and the IDE disk of the
@@ -207,7 +211,9 @@ handlers, RtlUnwind, a child process that crashes). Expect
 `W32TEST: PASS`. The loader checks (a DLL that refuses to load, one
 whose import is missing, unloading by `FreeLibrary`) need `W32TDLL.DLL`
 and `W32TDL2.DLL`, which are only on `test.img`; without them W32TEST
-says `no W32TDLL.DLL, loader checks skipped`. `CRTTEST` (an ordinary C program through our
+says `no W32TDLL.DLL, loader checks skipped`. W32TEST opens 30 files at
+once: on a disk of your own, `FDCONFIG.SYS` (or `CONFIG.SYS`) needs
+`FILES=40` or more, as on our floppies, or it stops with `FAIL 72`. `CRTTEST` (an ordinary C program through our
 `MSVCRT.DLL`) runs only on `test.img`: there is no room for it on
 1.44 MB. Last comes `W32RUN GUITEST`: a windowed program through our
 `USER32.DLL` and `GDI32.DLL`. The screen switches to 640x480 graphics

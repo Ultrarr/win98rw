@@ -472,6 +472,57 @@ static void loader_test(void)
     FreeLibrary(h);
 }
 
+/* --- limits: files open at once, heaps made and destroyed */
+static void limits_test(void)
+{
+    char me[MAX_PATH];
+    HANDLE f[30];
+    GetModuleFileNameA(NULL, me, sizeof me);
+    for (int i = 0; i < 30; i++) {
+        f[i] = CreateFileA(me, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        if (f[i] == INVALID_HANDLE_VALUE)
+            fail(72, "30 files open at once (FILES=40 in CONFIG.SYS)");
+    }
+    for (int i = 0; i < 30; i++)
+        CloseHandle(f[i]);
+    /* more heaps, one after another, than the host has memory blocks */
+    for (int i = 0; i < 600; i++) {
+        HANDLE h = HeapCreate(0, 0, 0);
+        char *p = h ? HeapAlloc(h, 0, 100000) : NULL;
+        if (!p)
+            fail(73, "HeapDestroy must give the heap's memory back");
+        p[0] = p[99999] = 1;
+        if (!HeapDestroy(h))
+            fail(74, "HeapDestroy");
+    }
+    if (HeapDestroy(GetProcessHeap()))
+        fail(74, "the process heap is not destroyed");
+
+    /* every process has a current directory of its own */
+    char was[MAX_PATH], now[MAX_PATH], c5[24] = "W32TEST.EXE /C5";
+    STARTUPINFOA si = { sizeof si };
+    PROCESS_INFORMATION pi;
+    DWORD code = 99;
+    GetModuleFileNameA(NULL, me, sizeof me);
+    if (lstrcmpiA(me, "A:\\W32TEST.EXE") || GetFileAttributesA("A:\\SYSTEM") == INVALID_FILE_ATTRIBUTES ||
+        GetFileAttributesA("A:\\INF") == INVALID_FILE_ATTRIBUTES)
+        return;                     /* not on the test floppy */
+    if (!GetCurrentDirectoryA(sizeof was, was) ||
+        !CreateProcessA(me, c5, NULL, NULL, FALSE, 0, NULL, "A:\\SYSTEM", &si, &pi))
+        fail(75, "a child process in another directory");
+    if (!GetCurrentDirectoryA(sizeof now, now) || lstrcmpiA(now, was) ||
+        !SetCurrentDirectoryA("A:\\INF"))
+        fail(75, "the parent stays in its directory");
+    if (WaitForSingleObject(pi.hProcess, 10000) != WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(pi.hProcess, &code) || code != 0)
+        fail(76, "the child keeps its directory while the parent moves");
+    if (!GetCurrentDirectoryA(sizeof now, now) || lstrcmpiA(now, "A:\\INF") || !SetCurrentDirectoryA(was))
+        fail(76, "the parent keeps its directory after the child");
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    say("W32TEST: a current directory for each process\r\n");
+}
+
 void __stdcall start(void)
 {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -490,6 +541,14 @@ void __stdcall start(void)
     if (child == 5) {               /* /C4: a thread whose stack is gone */
         __asm__ volatile("movl $0xA0000100, %esp\n\tpushl %eax");   /* nothing is mapped there */
         ExitProcess(98);
+    }
+    if (child == 6) {               /* /C5: started in a directory of its own */
+        char d[MAX_PATH];
+        int bad = !GetCurrentDirectoryA(sizeof d, d) || lstrcmpiA(d, "A:\\SYSTEM");
+        Sleep(300);                 /* the parent moves meanwhile */
+        bad |= !GetCurrentDirectoryA(sizeof d, d) || lstrcmpiA(d, "A:\\SYSTEM");
+        bad |= GetFileAttributesA("..\\W32TEST.EXE") == INVALID_FILE_ATTRIBUTES;
+        ExitProcess(bad ? 1 : 0);
     }
     if (child) {
         /* a child process: its own image at the same base, its own data */
@@ -627,6 +686,7 @@ void __stdcall start(void)
     seh_test();
     memory_test();
     loader_test();
+    limits_test();
 
     /* a fault nobody takes ends only that process */
     char c3[24] = "W32TEST.EXE /C3";

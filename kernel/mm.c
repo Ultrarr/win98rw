@@ -11,7 +11,7 @@
 
 #define MAX_FRAMES (512u * 1024 * 1024 / 4096)
 static u32 bitmap[MAX_FRAMES / 32];
-static u32 nframes, nfree;
+static u32 nframes, nfree, nhole;
 /* Frames promised to committed demand-zero pages that have not been
  * touched yet. Nobody else may take them: every allocation below leaves
  * nreserved frames free, so the first touch of a committed page always
@@ -138,7 +138,7 @@ u32 mm_largest_free_run(void)
     }
     return best;
 }
-u32 mm_total_frames(void) { return nframes; }
+u32 mm_total_frames(void) { return nframes - nhole; }
 
 /* bit i: pd[i] may be set (see mm_swap_pdes) */
 static u32 pd_used[32];
@@ -398,11 +398,18 @@ void mm_init(void)
     u32 used_to = (V2P(_kernel_end) + 4095) / 4096;
     if (boot.load_end > V2P(_kernel_end))
         used_to = (boot.load_end + 4095) / 4096;    /* VxD files from the loader */
+    /* a hole below 16 MiB (a BIOS setting for ISA cards): its frames are
+     * never handed out */
+    u32 hole = 0x1000, hole_end = 0x1000;
+    if (boot.low_kb && boot.low_kb < 15 * 1024 && nframes > 0x1000)
+        hole = 0x100 + boot.low_kb / 4;
     for (u32 f = 0; f < nframes; f++) {
-        int used = f < used_to;
+        int absent = f >= hole && f < hole_end;
+        int used = f < used_to || absent;
         mark(f, used);
         if (!used)
             nfree++;
+        nhole += (u32)absent;
     }
 
     pd = (u32 *)P2V(frame_must());
@@ -420,7 +427,9 @@ void mm_init(void)
     write_cr3(V2P(pd));
     write_cr0(read_cr0() | 0x10000);    /* WP: honour read-only pages in ring 0 */
     kprintf("mm: %u KiB total, %u KiB free, kernel ends at %p\n",
-            total / 1024, nfree * 4, V2P(_kernel_end));
+            (nframes - nhole) * 4, nfree * 4, V2P(_kernel_end));
+    if (nhole)
+        kprintf("mm: no memory from %p to 16 MiB\n", hole * 4096);
 }
 
 int mm_selftest(void)

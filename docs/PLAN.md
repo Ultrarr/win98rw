@@ -43,7 +43,7 @@ only the links.
 | Direct3D (DX-6) | Direct3D 3–7 with a software rasterizer done; next: MIP levels, MMX loops, 8-bit Ramp targets, comparison with Windows 98 | [directx/d3d.md](directx/d3d.md) |
 | WINMM and DirectSound (DX-3) | `WINMM.DLL` with five chip drivers, FM MIDI and the MCI sequencer, `DSOUND.DLL` on a software mixer done; next: MCI for .WAV and CD audio, recording, native DS-XG | [directx/plan.md](directx/plan.md#stage-dx-3-directsound-l) |
 | Speed | measurements on every CI run and the profiler done; boot, memory, program start, windows and messages beat Windows 98 on all three profiles; next: a cheaper `Sleep(0)` (the idle row), file calls without a trip through DOS for each | [BENCH.md](BENCH.md) |
-| Reliability | running out of memory fails one request instead of stopping the kernel, memory is charged when it is committed, bad pointers and stacks of a client fault the client; a failed DLL load is undone, the registry is written soon after a change; next: limits | this file, "Reliability" |
+| Reliability | running out of memory fails one request instead of stopping the kernel, memory is charged when it is committed, bad pointers and stacks of a client fault the client; a failed DLL load is undone, the registry is written soon after a change, open files, a current directory for each process, the memory hole at 15 MiB; next: the fixed tables | this file, "Reliability" |
 | Cyrillic | code pages, fonts, keyboard layout and Russian text in the programs done; next: the 866 DOS font and KEYB | [NLS.md](NLS.md) |
 | 86Box | test machines close to the laptops | [../86box/README.md](../86box/README.md), [TESTING.md](TESTING.md) |
 
@@ -445,9 +445,25 @@ registry, one program stopping the others.
   fails is tried again after 30 seconds. Key and value names longer than
   255 characters and values over 65535 bytes are refused with error 87:
   the hive file has 16-bit lengths, and they used to corrupt it
-- [ ] Limits: one PSP and about 15 open files for all Win32 processes,
-  512 memory blocks, 256 handles, 16 processes; `HeapDestroy` frees
-  nothing
+- [x] Open files: all Win32 processes are one DOS program, and DOS gave
+  it 20 handles, five of them taken. KERNEL32 asks for a table of 100
+  (INT 21h AH=67h); how many files can really be open is `FILES=` in
+  `FDCONFIG.SYS`/`CONFIG.SYS` (our floppies say `FILES=40`)
+- [x] `HeapDestroy` gives the heap's memory back
+- [x] A current directory for each Win32 process: DOS has one, so
+  KERNEL32 keeps each process's own and moves DOS before a DOS call of
+  another process (nothing to do while they are in the same directory).
+  A child starts in its parent's directory or in `lpCurrentDirectory`;
+  `SetCurrentDirectory` with a drive letter changes the drive too
+- [x] A memory hole below 16 MiB (the BIOS setting for ISA cards,
+  reported by INT 15h AX=E801h as less than 15 MiB below and more above)
+  is left alone; it used to be counted as memory. `W98RW /H` pretends
+  there is one, for the tests
+- [ ] Limits that are still fixed tables: 512 memory blocks and 256
+  handles for all Win32 processes together, 512 `VirtualAlloc` regions,
+  16 processes
+- [ ] A Win32 program that hangs while the others wait for it (a
+  `SendMessage` to its window) stops them too
 
 ## Known problems
 
@@ -457,10 +473,6 @@ registry, one program stopping the others.
   there: a write through a null pointer changes the interrupt table
   instead of faulting. Protecting page 0 means switching its protection
   at every change between the program and V86 mode
-- The current directory is DOS's, one for all Win32 processes: a child
-  started with `lpCurrentDirectory` has that directory only while
-  `CreateProcess` runs, and a `SetCurrentDirectory` of one program moves
-  the others
 - In VM 1 `SB16.VXD` takes the program for Windows (the system VM) and
   keeps the IRQ to itself: DOS games with the sound VxD must be run in a
   DOS window

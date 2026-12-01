@@ -45,6 +45,8 @@ static struct region { u32 base, size, handle; struct proc *owner; } regions[MAX
 /* p ends: its handles are closed, its memory goes with its address space */
 void api_proc_end(struct proc *p)
 {
+    if (cwd_owner == p)
+        cwd_owner = NULL;           /* DOS stays in a directory nobody claims */
     for (u32 i = 0; i < MAX_REGIONS; i++)
         if (regions[i].owner == p)
             regions[i].size = 0, regions[i].owner = NULL;
@@ -386,7 +388,19 @@ static BOOL path_call(u32 ax, LPCSTR name)
 EXPORT BOOL WINAPI DeleteFileA(LPCSTR n) { return path_call(0x4100, n); }
 EXPORT BOOL WINAPI CreateDirectoryA(LPCSTR n, LPSECURITY_ATTRIBUTES sa) { (void)sa; return path_call(0x3900, n); }
 EXPORT BOOL WINAPI RemoveDirectoryA(LPCSTR n) { return path_call(0x3A00, n); }
-EXPORT BOOL WINAPI SetCurrentDirectoryA(LPCSTR n) { return path_call(0x3B00, n); }
+EXPORT BOOL WINAPI SetCurrentDirectoryA(LPCSTR n)
+{
+    if (!path_call(0x3B00, n))
+        return FALSE;
+    if (n[0] && n[1] == ':') {      /* the drive too, as in Win32 */
+        struct rm r = { 0 };
+        r.eax = 0x0E00;
+        r.edx = (u32)((n[0] | 0x20) - 'a');
+        dos(&r);
+    }
+    cwd_read(cur);                  /* this process's directory from now on */
+    return TRUE;
+}
 
 EXPORT DWORD WINAPI GetFileAttributesA(LPCSTR name)
 {
@@ -859,7 +873,13 @@ EXPORT SIZE_T WINAPI VirtualQuery(LPCVOID a, PMEMORY_BASIC_INFORMATION mi, SIZE_
  * are always committed. A free block's `used` is BLK_FREE plus how many
  * bytes at the start of its body are committed. */
 struct blk { u32 size; u32 used; struct blk *next, *prev; };  /* size without header */
-struct heap { u32 magic, flags; struct blk *first; struct heap *next; };
+struct heap {                       /* at the start of a page of its own */
+    u32 magic, flags;
+    struct blk *first;
+    u32 handle;                     /* of this page */
+    u32 narenas, arenas[];          /* the arenas' handles, for HeapDestroy */
+};
+#define HEAP_ARENAS ((0x1000 - sizeof(struct heap)) / sizeof(u32))
 #define HEAP_MAGIC 0x50414548u
 #define ARENA (1u << 20)
 #define BLK_FREE 0x80000000u
@@ -879,6 +899,8 @@ static u32 heap_mem(u32 flags, u32 len, u32 *h, int reserve)
 static struct blk *arena_new(struct heap *hp, u32 need)
 {
     u32 len = need + sizeof(struct blk) * 2 > ARENA ? (need + sizeof(struct blk) * 2 + 0xFFFF) & ~0xFFFFu : ARENA;
+    if (hp->narenas >= HEAP_ARENAS)
+        return NULL;
     u32 h, a = heap_mem(hp->flags, len, &h, 1);
     if (!a)
         return NULL;
@@ -887,6 +909,7 @@ static struct blk *arena_new(struct heap *hp, u32 need)
         dpmi_free(h);
         return NULL;
     }
+    hp->arenas[hp->narenas++] = h;
     struct blk *b = (struct blk *)a;
     b->size = len - sizeof *b;
     b->used = BLK_FREE | (have - sizeof *b);
@@ -920,6 +943,8 @@ EXPORT HANDLE WINAPI HeapCreate(DWORD flags, SIZE_T init, SIZE_T max)
     hp->magic = HEAP_MAGIC;
     hp->flags = flags;
     hp->first = NULL;
+    hp->handle = h;
+    hp->narenas = 0;
     return (HANDLE)hp;
 }
 
@@ -928,7 +953,14 @@ EXPORT BOOL WINAPI HeapDestroy(HANDLE h)
     struct heap *hp = heap_of(h);
     if (!hp)
         return FALSE;
-    hp->magic = 0;                  /* the memory stays with the process */
+    if (hp == (struct heap *)proc_heap || (hp->flags & HEAP_SHARED_)) {
+        SETERR(ERROR_INVALID_HANDLE);   /* the process's own heap and the system's stay */
+        return FALSE;
+    }
+    hp->magic = 0;
+    for (u32 i = 0; i < hp->narenas; i++)
+        dpmi_free(hp->arenas[i]);
+    dpmi_free(hp->handle);
     return TRUE;
 }
 
@@ -1820,10 +1852,21 @@ void k32_exit_to_dos(u32 code)
     k32_unwind(code);
 }
 
+/* DOS gives a program 20 file handles, five of them taken, and all Win32
+ * processes are one DOS program: ask for a larger table (INT 21h AH=67h).
+ * How many files can really be open is still FILES= in CONFIG.SYS. */
+#define DOS_HANDLES 100
+
 void k32_init_api(void)
 {
     break_off();
+    struct rm r = {0};
+    r.eax = 0x6700;
+    r.ebx = DOS_HANDLES;
+    dos(&r);                        /* refused: the 20 stay */
     proc_init();
+    cwd_owner = procs;              /* DOS is where the first process starts */
+    cwd_on = 1;
     pe_init_self();
     for (u32 i = 0; i < 3; i++) {
         handles[i + 1].type = H_FILE;

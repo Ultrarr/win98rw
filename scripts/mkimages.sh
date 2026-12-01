@@ -66,7 +66,7 @@ mk() { # image autoexec-lines...  (files: $only if set, else the tests)
         files=()
         for f in "${tests[@]}"; do [[ " ${testonly[*]} " == *" $f "* ]] || files+=("$f"); done
     fi
-    printf 'SHELL=A:\\COMMAND.COM A:\\ /E:512 /P\r\n' > "$tmp/FDCONFIG.SYS"
+    printf 'FILES=40\r\nSHELL=A:\\COMMAND.COM A:\\ /E:512 /P\r\n' > "$tmp/FDCONFIG.SYS"
     : > "$tmp/AUTOEXEC.BAT"
     for l in "$@"; do printf '%s\r\n' "$l" >> "$tmp/AUTOEXEC.BAT"; done
     mcopy -o -i "$img" "$tmp/FDCONFIG.SYS" "$tmp/AUTOEXEC.BAT" "$fd/COMMAND.COM" \
@@ -108,7 +108,7 @@ mcopy -o -i "$b/interactive.img" "$b/NEWVM.COM" "$b/FM.EXE" "$root/apps/fm/FM.IN
 # AC'97), where SBTEST and the rest would fail; the second round makes
 # AC'97 play 48 kHz only, so waveOut and DirectSound convert the rate
 only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/WINMM.DLL" "$b/DSOUND.DLL" "$b/SNDTEST.EXE" "$b/DSTEST.EXE" "$b/TESTVXD.VXD")
-mk "$b/sound.img" '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'SET W98RW_AC97=48' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'DONE'
+mk "$b/sound.img" '@ECHO OFF' 'W98RW /T /H TESTVXD.VXD' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'SET W98RW_AC97=48' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'DONE'
 mcopy -o -i "$b/sound.img" "$b/DONE.COM" ::/
 only=()
 
@@ -118,7 +118,7 @@ only=()
 # are on an IDE disk (C:), as Windows 98 is when it is measured.
 cp "$fd/boot.img" "$b/bench.img"
 for f in TEST.COM RESULT.TXT FDCONFIG.SYS; do mdel -i "$b/bench.img" "::/$f" 2>/dev/null || true; done
-printf 'SHELL=A:\\COMMAND.COM A:\\ /E:512 /P\r\n' > "$tmp/FDCONFIG.SYS"
+printf 'FILES=40\r\nSHELL=A:\\COMMAND.COM A:\\ /E:512 /P\r\n' > "$tmp/FDCONFIG.SYS"
 printf '@ECHO OFF\r\nC:\r\nW98RW\r\nW32RUN SHELL\r\n' > "$tmp/AUTOEXEC.BAT"
 mcopy -o -i "$b/bench.img" "$tmp/FDCONFIG.SYS" "$tmp/AUTOEXEC.BAT" "$fd/COMMAND.COM" ::/
 sed 's/^\[Startup\]/[Startup]\r\nProbe=W32PROBE.EXE \/B \/D\r/' "$b/SHELL.INI" > "$tmp/SHELL.INI"

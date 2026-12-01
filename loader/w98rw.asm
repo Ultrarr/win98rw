@@ -50,7 +50,7 @@ VXD_ENTRY      equ 24               ; struct bootvxd
 
 start:
         cld
-        ; ---- command line: /T, and VxD file names ----
+        ; ---- command line: /T, /H, and VxD file names ----
         mov     si, 81h
         movzx   cx, byte [80h]
 .arg:   jcxz    .argdone
@@ -64,6 +64,11 @@ start:
         lodsb
         dec     cx
         or      al, 20h
+        cmp     al, 'h'                 ; /H: test with a memory hole at 15 MiB
+        jne     .nohole
+        mov     byte [hole_test], 1
+        jmp     .arg
+.nohole:
         cmp     al, 't'
         jne     .arg
         mov     byte [testmode], 1
@@ -214,7 +219,21 @@ cpu_done:
         mov     bx, dx
 .e801:  movzx   eax, ax                 ; KiB between 1 and 16 MiB
         movzx   ebx, bx                 ; 64 KiB blocks above 16 MiB
-        shl     ebx, 6
+        test    ebx, ebx
+        jz      .memok                  ; nothing above: one piece
+        cmp     byte [hole_test], 0
+        je      .real
+        cmp     eax, 3800h
+        jbe     .real
+        mov     eax, 3800h              ; /H: as if 15 to 16 MiB were not memory
+.real:  cmp     eax, 3C00h
+        jae     .whole
+        ; less than 15 MiB below 16 MiB and more above: a hole (the BIOS
+        ; setting "memory hole at 15M" for ISA cards). The kernel gets the
+        ; end of memory and where the first piece stops.
+        mov     [bi_low_kb], eax
+        mov     eax, 3C00h
+.whole: shl     ebx, 6
         add     eax, ebx
         jmp     .memok
 .mem88: mov     ah, 88h
@@ -784,6 +803,7 @@ regname_usr  db 'USER.DAT', 0
 msg_reg      db 'Registry: loaded ', 0
 
 testmode     db 0
+hole_test    db 0
 has_cpuid    db 0
              align 4
 vendor       times 12 db 0
@@ -849,6 +869,7 @@ bi_xlat_off     dw xlat_buf
 bi_xlat_len     dw XLAT_BUF_LEN
 bi_reg_phys     dd 0, 0                 ; SYSTEM.DAT, USER.DAT
 bi_reg_size     dd 0, 0
+bi_low_kb       dd 0                    ; KiB of memory from 1 MiB up to a hole (0: no hole)
 
 ; INT 15h/87h block move descriptor table
              align 8
