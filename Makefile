@@ -115,9 +115,11 @@ $(B)/cptab.h: tools/mkcp.py
 	@mkdir -p $(B)
 	python3 tools/mkcp.py $@
 
+# -Os like USER32: about a quarter smaller than -O2, so interactive.img
+# (1.44 MB) keeps room
 $(B)/KERNEL32.DLL: $(K32SRC) w32/kernel32/k32.h common/ini.h $(B)/cptab.h
 	@mkdir -p $(B)
-	$(MINGW) -O2 -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+	$(MINGW) -Os -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 		-ffreestanding -fno-builtin -nostdlib -shared -fno-asynchronous-unwind-tables -Icommon -I$(B) \
 		-Wl,--image-base,0xBFF70000 -Wl,--kill-at -Wl,-e,_k32_entry -Wl,--disable-dynamicbase \
 		-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s \
