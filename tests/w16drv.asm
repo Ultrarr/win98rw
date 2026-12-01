@@ -2,7 +2,9 @@
 ; for W16TEST.EXE: it exercises W16HOST.DLL's NE loader (segments,
 ; relocations of each kind, a fixup chain, imports by ordinal and by name,
 ; constants such as __A000H, prologue patching, LibMain) and the calls
-; between 32-bit and 16-bit code.
+; between 32-bit and 16-bit code. Its Control (ordinal 7) answers the
+; DirectDraw escapes as a display driver with a HAL does
+; (docs/cleanroom/ddhal.md): the 32-bit half is W16THAL.DLL.
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
         cpu     386
@@ -10,8 +12,8 @@
 
 ; file layout: fixed places for the segments (16-byte sectors)
 CODE_AT equ     200h
-DATA_AT equ     600h
-NONRES_AT equ   700h
+DATA_AT equ     800h
+NONRES_AT equ   0C00h
 
 ; ---------------------------------------------------------------- header
         section hdr start=0
@@ -45,6 +47,8 @@ resnames:
         dw      1
         db      7, 'GETINIT'
         dw      2
+        db      7, 'CONTROL'
+        dw      7
         db      0
 
 modref: dw      kernel_name - impnames
@@ -55,7 +59,7 @@ kernel_name:
 winflags_name:
         db      11, 'GETWINFLAGS'
 
-enttab: db      6, 0FFh
+enttab: db      7, 0FFh
         db      3, 0CDh, 3Fh, 1
         dw      test1
         db      3, 0CDh, 3Fh, 1
@@ -68,6 +72,8 @@ enttab: db      6, 0FFh
         dw      strtest
         db      3, 0CDh, 3Fh, 1
         dw      proftest
+        db      3, 0CDh, 3Fh, 1
+        dw      control
         db      0
 enttab_end:
 
@@ -217,6 +223,98 @@ proftest:
         call    0:0FFFFh
 fix_prof equ $ - 4
         epilogue 2
+; WORD FAR PASCAL Control(lpDevice, wFunction, lpInput, lpOutput): the
+; DirectDraw escapes. QUERYESCSUPPORT(DCICOMMAND) and DCICOMMAND with
+; DDGET32BITDRIVERNAME, DDNEWCALLBACKFNS and DDCREATEDRIVEROBJECT;
+; DDVERSIONINFO is refused (-1), as the Cirrus driver does
+control:
+        prologue
+        push    si
+        push    di
+        mov     ax, [bp + 14]           ; wFunction
+        cmp     ax, 8                   ; QUERYESCSUPPORT
+        jne     .dci
+        les     bx, [bp + 10]
+        xor     ax, ax
+        cmp     word [es:bx], 3075
+        jne     .out
+        mov     ax, 1
+        jmp     .out
+.dci:   cmp     ax, 3075                ; DCICOMMAND
+        jne     .zero
+        les     bx, [bp + 10]           ; DCICMD
+        cmp     word [es:bx + 12], 200h ; dwVersion: DD_VERSION
+        jne     .zero
+        mov     ax, [es:bx]             ; dwCommand
+        cmp     ax, 11
+        je      .name
+        cmp     ax, 12
+        je      .fns
+        cmp     ax, 10
+        je      .create
+        mov     ax, -1
+        mov     dx, ax
+        jmp     .ret
+.name:  les     di, [bp + 6]            ; DD32BITDRIVERDATA
+        mov     si, s_hal
+        call    copystr
+        les     di, [bp + 6]
+        add     di, 260
+        mov     si, s_entry
+        call    copystr
+        les     di, [bp + 6]
+        mov     word [es:di + 324], shared      ; dwContext: 16:16 to the shared block
+        mov     [es:di + 326], ds
+        mov     ax, 1
+        jmp     .out
+.fns:   les     bx, [es:bx + 4]         ; dwParam1: DDHALDDRAWFNS
+        mov     ax, [es:bx + 4]         ; lpSetInfo
+        mov     [setinfo], ax
+        mov     ax, [es:bx + 6]
+        mov     [setinfo + 2], ax
+        mov     ax, 1
+        jmp     .out
+.create:
+        xor     ax, ax
+        cmp     word [setinfo + 2], 0
+        je      .out
+        mov     ax, [shared]            ; the DLL's CreateSurface and Blt
+        mov     [ddcb + 12], ax
+        mov     ax, [shared + 2]
+        mov     [ddcb + 14], ax
+        mov     ax, [shared + 4]
+        mov     [surfcb + 28], ax
+        mov     ax, [shared + 6]
+        mov     [surfcb + 30], ax
+        mov     word [ddcb + 8], control        ; DestroyDriver: 16-bit, flag clear
+        mov     [ddcb + 10], cs
+        mov     [halinfo + 6], ds       ; the 16:16 pointers
+        mov     [halinfo + 10], ds
+        mov     [halinfo + 94], ds
+        mov     [halinfo + 426], ds
+        mov     [halinfo + 434], ds
+        push    ds                      ; DDHAL_SetInfo(&halinfo, FALSE)
+        push    word halinfo
+        push    word 0
+        call    far [setinfo]
+        les     bx, [bp + 6]
+        mov     cx, [hinst]
+        mov     [es:bx], cx             ; hInstance
+        mov     word [es:bx + 2], 0
+        jmp     .out
+.zero:  xor     ax, ax
+.out:   xor     dx, dx
+.ret:   pop     di
+        pop     si
+        epilogue 14
+
+; copy the string at DS:SI to ES:DI
+copystr:
+        lodsb
+        stosb
+        or      al, al
+        jnz     copystr
+        ret
 code_end:
 
         section codereloc follows=code align=1 vstart=0
@@ -255,6 +353,33 @@ hello:  db      'hello from 16 bits', 0
 s_app:  db      'w16test', 0
 s_key:  db      'nokey', 0
 s_file: db      'W16TEST.INI', 0
+s_hal:  db      'W16THAL.DLL', 0
+s_entry: db     'DriverInit', 0
+        align   4
+setinfo: dd     0
+shared: times 4 dd 0                    ; the 32-bit DLL writes its functions here
+ddcb:   dd      48, 2                   ; DDHAL_DDCALLBACKS: CreateSurface is 32-bit
+        times 10 dd 0
+surfcb: dd      64, 20h                 ; DDHAL_DDSURFACECALLBACKS: Blt
+        times 14 dd 0
+heap:   dd      1, 20000000h, 2000FFFFh, 0, 0, 0        ; VIDMEM: linear, 64 KiB
+mode:   dd      320, 200, 320, 8
+        dw      1, 70                   ; DDMODEINFO_PALETTIZED, 70 Hz
+        dd      0, 0, 0, 0
+fourcc: db      'YUY2'
+halinfo:                                ; DDHALINFO
+        dd      460, ddcb, surfcb, 0    ; size, callbacks (selectors set at run time)
+        dd      12340000h, 0, 320, 200, 320     ; vmiData: fpPrimary, flags, size, pitch
+        times 8 dd 0                    ; ddpfDisplay
+        times 5 dd 0                    ; alignments
+        dd      1, heap                 ; dwNumHeaps, pvmList
+        dd      316, 1, 2               ; ddCaps: dwSize, dwCaps, dwCaps2
+        times 16 dd 0
+        dd      1                       ; dwNumFourCCCodes
+        times 59 dd 0
+        dd      60                      ; dwMonitorFrequency
+        dd      0, 0, fourcc, 1, mode   ; GetDriverInfo, mode index, FOURCCs, modes
+        dd      1, 0, 0, 0, 0, 0        ; flags (primary display), PDEVICE ... exe buffers
 data_end:
 
         section nonres start=NONRES_AT vstart=0

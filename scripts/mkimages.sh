@@ -9,6 +9,9 @@
 #                         for QEMU with other sound chips (WSS, AC'97)
 #   build/rec.img         (1.44 MB) W98RW /T and RECTEST /R: recording from
 #                         QEMU's AC'97 input
+#   build/input.img       (1.44 MB) W98RW, then DITEST showing the keyboard,
+#                         the mouse and the joystick live, and the control
+#                         panel's game controllers page (86Box, real hardware)
 #   build/video.img       (1.44 MB) GUITEST, DXTEST and D3DTEST on QEMU's
 #                         Cirrus Logic card, with our chip driver
 #   build/ati.img         (1.44 MB) ACCTEST and D3DTEST on QEMU's ATI
@@ -24,6 +27,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$root/scripts/cpu.sh"
 fd="$root/build/freedos"
 tests=("$b/SYS1251.FON" "$b/SYS1252.FON" "$b/OEM866.FON" "$b/OEM437.FON" "$b/NLSTEST.EXE" "$b/WINMM.DLL" "$b/SNDTEST.EXE" "$b/DSOUND.DLL" "$b/DSTEST.EXE" "$b/RECTEST.EXE" "$b/DINPUT.DLL" "$b/DINPUT8.DLL" "$b/DITEST.EXE" "$b/W16HOST.DLL" "$b/W16TEST.EXE" "$b/W16TEST.DRV" "$b/ADVAPI32.DLL" "$b/REGEDIT.EXE" "$b/REGTEST.EXE" "$root/tests/registry/REGTEST.REG" "$b/SHELL.EXE" "$b/SHELL.INI" "$b/CONTROL.EXE" "$b/DRVINST.EXE" "$root/tests/drivers/TESTDRV.INF" "$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/W32TEST.EXE" "$b/W32TDLL.DLL" "$b/W32TDL2.DLL" "$b/CONTEST.EXE" "$b/MSVCRT.DLL" "$b/CRTTEST.EXE" "$b/GDI32.DLL" "$b/USER32.DLL" "$b/GUITEST.EXE" "$b/DDRAW.DLL" "$b/DXTEST.EXE" "$b/D3DIM.DLL" "$b/D3DTEST.EXE" "$b/MSVFW32.DLL" "$b/AVIFIL32.DLL" "$b/AVITEST.EXE" "$root/tests/video/CVID.AVI" "$root/tests/video/MSVC.AVI" "$root/tests/video/RLE.AVI" "$b/COMCTL32.DLL" "$b/COMDLG32.DLL" "$b/SHELL32.DLL" "$b/OLE32.DLL" "$b/VERSION.DLL" "$b/WSOCK32.DLL" "$b/WINSPOOL.DRV" "$b/APPTEST.EXE" "$b/COMTEST.EXE" "$b/COMTDLL.DLL" "$b/DOSPRMPT.EXE" "$b/DOSPRMPT.DLL" "$b/V86TEST.COM" "$b/XMSTEST.COM" "$b/PICTEST.COM" "$b/DPMITEST.COM" "$b/VMTEST.COM" "$b/DOSWTEST.COM" "$b/VXDTEST.COM" "$b/SBTEST.COM" "$b/TESTVXD.VXD")
+tests+=("$b/W16THAL.DLL")       # the test drivers' DirectDraw HAL (DX-10)
 for f in "$b/W32PROBE.EXE" "$b/HDTEST.COM" "$b/CONTROL.EXE" "$b/host/drvinst" "$fd/boot.img" "$fd/KERNEL.SYS" "$fd/COMMAND.COM" "$b/W98RW.COM" "$b/W98RW.SYS" "$b/DONE.COM" "$b/NEWVM.COM" "${tests[@]}"; do
     [[ -f "$f" ]] || { echo "Missing $f" >&2; exit 1; }
 done
@@ -58,6 +62,7 @@ config=("$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT")
 # there too when the system DLLs outgrew the floppy: run them from a
 # disk of your own (docs/TESTING.md).
 testonly=("$b/W32TDLL.DLL" "$b/W32TDL2.DLL" "$b/SYS1252.FON" "$b/OEM437.FON" "$b/CRTTEST.EXE" "$b/NLSTEST.EXE" "$b/W16HOST.DLL" "$b/W16TEST.EXE" "$b/W16TEST.DRV" "$b/REGTEST.EXE" "$root/tests/registry/REGTEST.REG" "$b/CONTEST.EXE" "$b/DOSWTEST.COM" "$b/D3DIM.DLL" "$b/D3DTEST.EXE" "$b/MSVFW32.DLL" "$b/AVIFIL32.DLL" "$b/AVITEST.EXE" "$root/tests/video/CVID.AVI" "$root/tests/video/MSVC.AVI" "$root/tests/video/RLE.AVI" "$b/COMCTL32.DLL" "$b/COMDLG32.DLL" "$b/SHELL32.DLL" "$b/OLE32.DLL" "$b/VERSION.DLL" "$b/WSOCK32.DLL" "$b/WINSPOOL.DRV" "$b/APPTEST.EXE" "$b/COMTEST.EXE" "$b/COMTDLL.DLL" "$b/DINPUT.DLL" "$b/DINPUT8.DLL" "$b/DITEST.EXE" "$b/W32TEST.EXE" "$b/GUITEST.EXE" "$b/RECTEST.EXE")
+testonly+=("$b/W16THAL.DLL")
 dd if="$fd/boot.img" of="$tmp/BOOT.BIN" bs=512 count=1 status=none
 mk() { # image autoexec-lines...  (files: $only if set, else the tests)
     local img=$1; shift
@@ -127,6 +132,11 @@ mcopy -o -i "$b/sound.img" "$b/DONE.COM" ::/
 # scripts/test-qemu.sh), the second time with the codec at 48 kHz only
 mk "$b/rec.img" '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'W32RUN RECTEST /T /R' 'SET W98RW_AC97=48' 'W32RUN RECTEST /T /R' 'DONE'
 mcopy -o -i "$b/rec.img" "$b/DONE.COM" ::/
+# input.img: DirectInput and the joystick on hardware (DITEST and its DLLs
+# do not fit on interactive.img)
+only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/MSVCRT.DLL"
+      "$b/SYS1251.FON" "$b/OEM866.FON" "$b/WINMM.DLL" "$b/DINPUT.DLL" "$b/DINPUT8.DLL" "$b/DITEST.EXE" "$b/CONTROL.EXE")
+mk "$b/input.img" '@ECHO OFF' 'W98RW' 'IF ERRORLEVEL 1 GOTO END' 'W32RUN DITEST' 'W32RUN CONTROL joystick' ':END'
 # video.img: GDI and DirectDraw on our chip driver, with QEMU's Cirrus
 # Logic CL-GD5446 (-vga cirrus): as it is, as the older Cirrus chips
 # (W98RW_ACCEL=compat: pattern fills, no colour keys), and DirectDraw

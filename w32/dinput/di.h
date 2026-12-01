@@ -94,6 +94,7 @@ struct didev {
     DWORD mbtn;
     int msrc;                       /* mouse: 1 kernel, 2 INT 33h (USER32), 0 none */
     DWORD jraw[8];                  /* joystick: last values from WINMM */
+    int dropped;                    /* the device stopped answering: lose it */
 };
 
 /* main.c */
@@ -123,6 +124,10 @@ extern const struct dikind kind_keyboard, kind_mouse;
 u32 kin(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, void *esi);  /* kernel vendor API, EAX */
 DWORD di_seq(void);                 /* the next sequence number for input made here */
 void kbm_init(void);
+
+/* joy.c: the game port joysticks (through WINMM) */
+int joy_kinds(const struct dikind **list, int max);
+const struct dikind *joy_by_guid(REFGUID guid);
 
 /* action.c: DirectInput 8 action maps */
 HRESULT dev_build_action_map(struct didev *d, void *af, const void *user, DWORD flags, int wide);

@@ -41,6 +41,7 @@ void cursor_hide(void);         /* before drawing on the screen */
 /* a Windows 98 display driver as the screen (drv.c) */
 extern int drv_on;
 int drv_init(void);
+int drv_escape(int code, int n, const void *in, int no, void *out);
 void drv_exit(void);
 void drv_sync(void);            /* before the CPU touches the screen */
 void drv_fill(const RECT *r, u32 index);
