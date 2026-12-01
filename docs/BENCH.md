@@ -10,6 +10,14 @@ threshold is marked ⚠️ and raises a warning in the run.
     make bench                      # all three profiles, build/bench/report.md
     PROFILES=486 make bench         # one profile
     BENCH_PREV=old/results.json BENCH_STRICT=1 make bench   # fail on a regression
+    make CPU=p2 bench               # the Pentium II/Crusoe build (docs/BUILD.md)
+
+Each CPU build ([BUILD.md](BUILD.md)) is measured on the profiles its CPU
+can run: the 486 build on all three, the Pentium MMX build on the Pentium
+MMX and Pentium III, the Pentium II build on the Pentium III. Its
+"previous" column is the last `main` run of the same build. The
+`compare-cpus` job of CI compares the two newer builds with the 486 build
+of the same commit.
 
 ## How we measure
 

@@ -76,9 +76,16 @@ with QEMU's deterministic clock and compares boot time, memory, idle CPU
 load and program start times with Windows 98
 ([docs/BENCH.md](docs/BENCH.md)).
 
-GitHub Actions does both on every push and PR, publishes the floppies as
-the `win98rw-images` artifact and shows the speed table in the run
-summary. How to try them in 86Box and on a real laptop:
+There are three builds, one per class of processor: `make` for the 486
+(runs everywhere, `build/`), `make CPU=pmmx` for the Pentium MMX
+(`build/pmmx/`) and `make CPU=p2` for the Pentium II/III and the Crusoe
+(`build/p2/`); `make cpus` makes the images of all three. Each loader
+refuses a CPU older than its build ([docs/BUILD.md](docs/BUILD.md)).
+
+GitHub Actions does both for each of the three builds on every push and
+PR, publishes the floppies as the `win98rw-images` artifact (486 build),
+`win98rw-images-pmmx` and `win98rw-images-p2`, and shows the speed tables
+in the run summary. How to try them in 86Box and on a real laptop:
 [docs/TESTING.md](docs/TESTING.md).
 
 ## Rules

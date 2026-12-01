@@ -8,18 +8,18 @@
 #
 # Needs QEMU with plugins and its qemu-plugin.h (QEMU_PLUGIN_H=dir if not
 # next to the QEMU binary or in /usr/include), glib, and the build (make
-# images). Unstripped copies of the Win32 binaries are linked for the
+# images; CPU=pmmx or CPU=p2 for those builds). Unstripped copies of the Win32 binaries are linked for the
 # symbols with the same commands as the Makefile, minus -s.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-b="$root/build"
+source "$root/scripts/cpu.sh"
 out=${QPROF_OUT:-$b/qprof}
 qemu=${QEMU:-qemu-system-i386}
 mkdir -p "$out/sym"
 inc=${QEMU_PLUGIN_H:-}
 if [[ -z $inc ]]; then
     for d in "$(dirname "$(command -v "$qemu")")/../include" /usr/include /usr/include/qemu \
-             "$b/freedos-src/scripts/libretto/qemu"; do
+             "$root/build/freedos-src/scripts/libretto/qemu"; do
         [[ -f $d/qemu-plugin.h ]] && { inc=$d; break; }
     done
 fi
@@ -29,8 +29,8 @@ cc -O2 -shared -fPIC -I"$inc" $(pkg-config --cflags glib-2.0) -o "$out/qprof.so"
 # symbols: the Makefile's own commands without -s, into $out/sym
 cd "$root"
 for t in KERNEL32.DLL USER32.DLL GDI32.DLL SHELL.EXE W32PROBE.EXE FM.EXE; do
-    make -B -n "build/$t" 2>/dev/null | sed -e :a -e '/\\$/N; s/\\\n//; ta' | grep -E 'gcc' |
-        sed -e 's/ -s / /' -e "s#[[:space:]]-o build/$t # -o $out/sym/$t #" -e "s# -o \\\$@ # -o $out/sym/$t #" |
+    make -B -n CPU="$build_cpu" B="$b" "$b/$t" 2>/dev/null | sed -e :a -e '/\\$/N; s/\\\n//; ta' | grep -E 'gcc' |
+        sed -e 's/ -s / /' -e "s#[[:space:]]-o $b/$t # -o $out/sym/$t #" -e "s# -o \\\$@ # -o $out/sym/$t #" |
         bash >/dev/null 2>&1 || echo "no symbols for $t" >&2
     [[ -f $out/sym/$t ]] && ${MINGW_NM:-i686-w64-mingw32-nm} -n "$out/sym/$t" > "$out/sym/$t.nm"
 done
@@ -38,14 +38,14 @@ nm -n "$b/kernel.elf" > "$out/sym/kernel.nm"
 
 p=${1:-pentium}
 case $p in
-    486) cpu=486,tsc=on ram=20 shift=5 ;;
-    pentium) cpu=pentium,mmx=on ram=32 shift=3 ;;
-    pentium3) cpu=pentium3 ram=64 shift=1 ;;
+    486) qcpu=486,tsc=on ram=20 shift=5 ;;
+    pentium) qcpu=pentium,mmx=on ram=32 shift=3 ;;
+    pentium3) qcpu=pentium3 ram=64 shift=1 ;;
     *) echo "profile: 486, pentium or pentium3" >&2; exit 1 ;;
 esac
 log="$out/$p.log"
 rm -f "$log" "$out/$p.out"
-"$qemu" -cpu "$cpu" -m "$ram" -icount "shift=$shift,sleep=off" \
+"$qemu" -cpu "$qcpu" -m "$ram" -icount "shift=$shift,sleep=off" \
     -rtc base=2026-01-15T12:00:00 -vga cirrus -display none -no-reboot \
     -nic none -monitor none -serial none -debugcon "file:$log" \
     -drive "file=$b/bench.img,format=raw,if=floppy,snapshot=on" -boot a \

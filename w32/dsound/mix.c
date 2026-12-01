@@ -35,6 +35,9 @@ s32 db_gain(LONG mb)
 
 static int is_486(void)
 {
+#ifdef __MMX__
+    return 0;                           /* the Pentium MMX and Pentium II builds */
+#endif
     u32 a, b;
     __asm__ volatile("pushfl\n\tpopl %0\n\tmovl %0, %1\n\txorl $0x200000, %0\n\t"
                      "pushl %0\n\tpopfl\n\tpushfl\n\tpopl %0\n\tpushl %1\n\tpopfl"

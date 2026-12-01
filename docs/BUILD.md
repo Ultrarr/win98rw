@@ -1,0 +1,148 @@
+# CPU builds
+
+win98rw is built three times, once for each class of processor in the main
+tier ([HARDWARE.md](HARDWARE.md)). The source is the same; the compiler
+flags of the kernel, the system DLLs and the system programs differ, and
+the loader of each build refuses to start on a processor that is too old
+for it.
+
+| Build | `make` | Output | Compiler flags | Needs | For |
+|---|---|---|---|---|---|
+| 486 | `make` (`CPU=486`) | `build/` | `-march=i486 -mtune=i486` | a 486 | Libretto 20CT; any supported CPU (Pentium without MMX, AMD 5x86, Cyrix) |
+| Pentium MMX | `make CPU=pmmx` | `build/pmmx/` | `-march=pentium-mmx -mtune=pentium-mmx` | CPUID with MMX | Libretto 70CT, VAIO C1X; AMD K6 |
+| Pentium II/Crusoe | `make CPU=p2` | `build/p2/` | `-march=pentium2 -mtune=pentium2`, string moves from 64 bytes (see below) | CPUID with MMX, CMOV and an FPU | VAIO Z505 (Pentium III), the three Crusoe laptops, the secondary tier (Pentium M, Core, Atom) |
+
+`make cpus` builds the images of all three. `make CPU=p2 test` and
+`make CPU=p2 bench` test and measure one build; the scripts take the same
+`CPU=` (and `B=` for another build folder, see `scripts/cpu.sh`).
+
+## What changes
+
+- **The kernel, the system DLLs and the system programs** (`W98RW.SYS`,
+  KERNEL32, USER32, GDI32, ADVAPI32, MSVCRT, WINMM, DSOUND, DDRAW, D3DIM,
+  the shell DLLs, SHELL, FM, CONTROL, REGEDIT, DOSPRMPT, DRVINST) are
+  compiled with the build's `-march`/`-mtune`. The Pentium II build may
+  use CMOV, and FCMOV/FCOMI in floating point code (the Direct3D
+  geometry and rasterizer setup).
+- **What does not change:** the hand-written assembly (loader, `W32RUN`,
+  the kernel's entry code) and the toolchain's libraries (`libgcc` and the
+  mingw-w64 runtime are built for the 486, `scripts/toolchain.sh`).
+  `W32PROBE.EXE` (the benchmark probe) and the test programs are i486
+  programs in every build, so the code that measures and checks the
+  system is the same on all three.
+- **Code chosen at run time stays.** The DirectDraw blitters, the
+  DirectSound mixer and the Direct3D rasterizer still pick their loops by
+  CPUID when they load (`W98RW_DDCPU`, `W98RW_D3DCPU` still force a
+  slower path for tests). A build may leave out what can never be picked:
+  the Pentium MMX and Pentium II builds have no x87 copy loop in
+  DDRAW.DLL (with MMX guaranteed, the MMX loop is always used;
+  `W98RW_DDCPU=pentium` then picks the 486 loop), and the DirectSound
+  mixer does not check for a 486.
+- **MMX in compiled code.** GCC does not use MMX registers for ordinary
+  C code, so `-march=pentium-mmx` gives the same instructions as the old
+  `-march=i486 -mtune=pentium` build: the Pentium MMX build is that build
+  plus the two variants left out above. Its value is the guarantee of MMX
+  for hand-written code (blitters, mixer, rasterizer spans), which then
+  need no fallback.
+- No SSE anywhere: the Crusoe has none, and the Pentium III is the only
+  main-tier CPU with it.
+
+## The loader's check
+
+`W98RW.COM` is assembled with `-DMIN_CPU=4|5|6` and checks the CPU before
+anything else (exit code 9, `loader/w98rw.asm`):
+
+| Build | Refuses | Message |
+|---|---|---|
+| 486 | a 386 | `win98rw needs a 486 or newer CPU.` |
+| Pentium MMX | no CPUID, or no MMX | `This build of win98rw needs a CPU with MMX (Pentium MMX, K6 or newer).` |
+| Pentium II/Crusoe | no CPUID, or no MMX, CMOV or FPU | `This build of win98rw needs a CPU with MMX and CMOV (Pentium II/III, Crusoe).` |
+
+The check uses the CPUID feature bits, not the family: the Crusoe reports
+family 5 (like a Pentium) but has CMOV. The banner names the build
+(`win98rw loader, Pentium MMX build`).
+
+## Tests and measurements
+
+CI runs one job per build (`.github/workflows/ci.yml`):
+
+| Build | Tests (`test.img`, `sound.img`) | Must be refused on | Benchmark profiles |
+|---|---|---|---|
+| 486 | 486, Pentium MMX, Pentium III | – | all three |
+| Pentium MMX | Pentium MMX, Pentium III | 486 | Pentium MMX, Pentium III |
+| Pentium II/Crusoe | Pentium III (QEMU has no Crusoe) | Pentium MMX | Pentium III |
+
+Each job publishes its own artifacts: `win98rw-images` and
+`bench-results` for the 486 build, `win98rw-images-pmmx`,
+`bench-results-pmmx`, `win98rw-images-p2`, `bench-results-p2` for the
+others. The `compare-cpus` job puts a table of the Pentium MMX and
+Pentium II builds against the 486 build of the same commit into the run
+summary (`tools/bench/cpucmp.py`).
+
+What QEMU can show: under `-icount` every instruction takes the same time
+([BENCH.md](BENCH.md)), so the comparison counts instructions. Fewer
+instructions (CMOV instead of a branch, FCOMI instead of
+FCOM+FNSTSW+SAHF) show; better scheduling for the pipelines of the
+Pentium or the P6 (`-mtune`), fewer branch mispredictions and the Crusoe's
+code morphing do not. Those can only be measured on the laptops.
+
+## Measured gain
+
+Local run (QEMU 8.2, mingw-w64 GCC 13, commit of the CPU builds), the
+same numbers CI produces with its own compiler up to a few per cent.
+`main` is the build before this change: one build for all CPUs,
+`-march=i486 -mtune=pentium`.
+
+Lower is better; the change is against `main` on the same profile.
+
+| Metric | 486 build on the 486 | Pentium MMX build on the Pentium MMX and III | Pentium II build on the Pentium III |
+|---|---:|---:|---:|
+| Boot to desktop | +0.2 % | 0.0 % | +0.1 % |
+| Memory used at the desktop | +8 KB | 0 | +4 KB |
+| Start and exit of a Win32 program | -1.3 % | 0.0 % | -2.1 % |
+| Start of a program that opens a window | -0.9 % | 0.0 % | -1.9 % |
+| Start of FM.EXE until it is ready for input | -1.3 % | 0.0 % | -3.0 % |
+| Create, paint and close a window | -0.8 % | 0.0 % | -1.7 % |
+| PostMessage + GetMessage round trip | -0.9 % | 0.0 % | -5.0 % |
+| SendMessage to the shell (another process) | -1.2 % | 0.0 % | -2.2 % |
+| Kernel image (`W98RW.SYS`) | +5.5 KB | 0 | +3.3 KB |
+
+Direct3D (`D3DTEST` under `-icount`, Pentium III profile, 500 MIPS,
+640x480x16), where the floating point setup gains from FCOMI and FCMOV:
+
+| D3DTEST | `main` | Pentium II build | change |
+|---|---:|---:|---:|
+| small Gouraud triangles with depth | 64,500/s | 67,830/s | +5.2 % |
+| textured perspective fill | 9.9 Mpixels/s | 10.5 Mpixels/s | +6 % |
+| transformed and lit triangles | 49,182/s | 52,218/s | +6.2 % |
+| the same with the generic pixel loop: small triangles | 17,412/s | 19,900/s | +14.3 % |
+| generic pixel loop: lit triangles | 15,772/s | 19,009/s | +20.5 % |
+
+The DirectDraw blitters are hand-written MMX and do not change (within
+±3 % from how the surrounding C code is laid out).
+
+What this says:
+
+- **Pentium MMX build:** the same code as `main` (byte for byte except
+  DDRAW.DLL and DSOUND.DLL), so no gain from the compiler. It is kept as
+  its own build for code written for the Pentium MMX that needs no
+  fallback.
+- **Pentium II build:** 2-5 % fewer instructions for the system (program
+  start, windows, messages) and 5-20 % in Direct3D. On the real Pentium
+  III and Crusoe the gain should be larger: CMOV also saves branch
+  mispredictions, which cost 10-15 cycles on the P6 and which QEMU does
+  not model.
+- **486 build:** `-mtune=i486` instead of `-mtune=pentium` gives about 1 %
+  fewer instructions and a 5.5 KB larger kernel; on the real 486 it also
+  orders instructions for its pipeline.
+- **Inline copies on the P6.** With plain `-mtune=pentium2`, GCC copies
+  structures (the 92-byte register frame of a thread switch) with a
+  load/store loop at every size; under `-icount` that made SendMessage
+  15 % slower. The Pentium II build uses `rep movsd`/`rep stosd` from
+  64 bytes on (`-mmemcpy-strategy`, `-mmemset-strategy` in the
+  Makefile), as the P6 and the Crusoe move strings fast from about that
+  size.
+
+To be measured on the laptops (TESTING.md): the same programs on the 486
+and Pentium II builds on the VAIO Z505 and a Crusoe, and the 486 and
+Pentium MMX builds on the Libretto 70CT.

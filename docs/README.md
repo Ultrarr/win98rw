@@ -9,6 +9,7 @@ All documentation is written in English.
 | [../README.md](../README.md) | what the project is, what already works, how to build it |
 | [PLAN.md](PLAN.md) | stages, what is done, what is in progress, what comes next, known problems, decisions |
 | [STRUCTURE.md](STRUCTURE.md) | how the code is organised: boot, address space, directories and modules, build, tests, CI |
+| [BUILD.md](BUILD.md) | the three CPU builds (486, Pentium MMX, Pentium II/Crusoe): flags, the loader's CPU check, tests, measured gain |
 | [TESTING.md](TESTING.md) | manual testing: floppies, 86Box, real hardware, test error codes |
 
 ## Rules
