@@ -190,6 +190,8 @@ static struct hook {
 
 #define HOOK_H(i) ((HHOOK)(u32)(0x6800 + (i)))
 int callwnd_hooks;              /* WH_CALLWNDPROC hooks set, for msg.c */
+static int queue_hooks;         /* WH_KEYBOARD and WH_GETMESSAGE hooks set */
+#define QUEUE_HOOK(id) ((id) == WH_KEYBOARD || (id) == WH_GETMESSAGE)
 
 EXPORT HHOOK WINAPI SetWindowsHookExA(int id, HOOKPROC fn, HINSTANCE mod, DWORD tid)
 {
@@ -204,6 +206,7 @@ EXPORT HHOOK WINAPI SetWindowsHookExA(int id, HOOKPROC fn, HINSTANCE mod, DWORD 
             hooks[i].tid = tid ? tid : MET();   /* a system-wide hook acts on the caller's thread */
             hooks[i].pid = ME();
             callwnd_hooks += id == WH_CALLWNDPROC;
+            queue_hooks += QUEUE_HOOK(id);
             return HOOK_H(i);
         }
     SetLastError(ERROR_NOT_ENOUGH_MEMORY);
@@ -218,6 +221,7 @@ EXPORT BOOL WINAPI UnhookWindowsHookEx(HHOOK h)
     if (i >= MAX_HOOKS || !hooks[i].fn)
         return FALSE;
     callwnd_hooks -= hooks[i].id == WH_CALLWNDPROC;
+    queue_hooks -= QUEUE_HOOK(hooks[i].id);
     hooks[i].fn = NULL;
     return TRUE;
 }
@@ -227,6 +231,7 @@ EXPORT BOOL WINAPI UnhookWindowsHook(int id, HOOKPROC fn)
     for (int i = 0; i < MAX_HOOKS; i++)
         if (hooks[i].fn == fn && hooks[i].id == id && hooks[i].tid == MET()) {
             callwnd_hooks -= id == WH_CALLWNDPROC;
+            queue_hooks -= QUEUE_HOOK(id);
             hooks[i].fn = NULL;
             return TRUE;
         }
@@ -273,6 +278,8 @@ EXPORT BOOL WINAPI CallMsgFilterA(LPMSG m, int code)
 /* msg.c: a message leaves the queue; 0 if a keyboard hook ate it */
 int hooks_filter(MSG *m, int remove)
 {
+    if (!queue_hooks)
+        return 1;
     if (m->message >= WM_KEYFIRST && m->message <= WM_KEYLAST &&
         m->message != WM_CHAR && m->message != WM_SYSCHAR) {
         int i = hook_next(WH_KEYBOARD, -1);
@@ -300,6 +307,7 @@ void hooks_thread_end(DWORD pid, DWORD tid)
     for (int i = 0; i < MAX_HOOKS; i++)
         if (hooks[i].fn && (tid ? hooks[i].tid == tid : hooks[i].pid == pid)) {
             callwnd_hooks -= hooks[i].id == WH_CALLWNDPROC;
+            queue_hooks -= QUEUE_HOOK(hooks[i].id);
             hooks[i].fn = NULL;
         }
 }
