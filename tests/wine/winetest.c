@@ -16,6 +16,7 @@
  *     WINETEST [/T] [/A] [list]      /A: all output, not the first lines
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
+#include <io.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -97,9 +98,14 @@ static int run(const char *exe, const char *test, int allowed, int secs)
     sa.nLength = sizeof sa;
     sa.lpSecurityDescriptor = NULL;
     sa.bInheritHandle = TRUE;
-    HANDLE f = CreateFileA("WT.OUT", GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, 0, NULL);
+    /* a file of its own for each test: on Windows 98 a child's handles
+     * can outlive it for a while */
+    static int seq;
+    char outname[16];
+    snprintf(outname, sizeof outname, "WT%03d.OUT", ++seq % 1000);
+    HANDLE f = CreateFileA(outname, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, CREATE_ALWAYS, 0, NULL);
     if (f == INVALID_HANDLE_VALUE) {
-        outf("WINETEST: %s: cannot make WT.OUT (%lu)\r\n", name, GetLastError());
+        outf("WINETEST: %s: cannot make %s (%lu)\r\n", name, outname, GetLastError());
         return 0;
     }
     /* the child takes the file as its output: by STARTUPINFO on Windows,
@@ -141,7 +147,12 @@ static int run(const char *exe, const char *test, int allowed, int secs)
     DWORD ms = GetTickCount() - t0;
 
     int tests = -1, fails = -1, skips = 0, lines = 0, shown = 0, noload = 0;
-    FILE *r = fopen("WT.OUT", "r");
+    /* read while the child's handle may still be open */
+    FILE *r = NULL;
+    HANDLE rh = CreateFileA(outname, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    int fd = rh != INVALID_HANDLE_VALUE ? _open_osfhandle((intptr_t)rh, 0) : -1;
+    if (fd >= 0)
+        r = _fdopen(fd, "r");
     while (r && fgets(line, sizeof line, r)) {
         lines++;
         int t, fl, sk;
@@ -161,6 +172,7 @@ static int run(const char *exe, const char *test, int allowed, int secs)
     }
     if (r)
         fclose(r);
+    DeleteFileA(outname);
     if (lines > shown)
         outf("  ... %d more lines\r\n", lines - shown);
 

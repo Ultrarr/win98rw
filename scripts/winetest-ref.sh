@@ -11,7 +11,8 @@
 # OUT.LST   where the results go, in tests/wine/winetest.lst's format
 #           (default $b/wine/win98.lst); the log is $b/logs/winetest-ref.log
 # Needs `scripts/winetest.sh fetch build` first. The tests go to
-# C:\WINETEST with the list, WIN.INI's run= starts WINETEST.EXE /T, and the
+# C:\WINETEST with the list, a batch file in the StartUp folder starts
+# WINETEST.EXE /T, and the
 # runner writes its results to port E9h (QEMU's debug console), which
 # Win32 programs reach on Windows 98. QEMU stops at the runner's last line.
 set -euo pipefail
@@ -33,34 +34,13 @@ p="$img@@$((start * 512))"
 mmd -i "$p" ::/WINETEST 2>/dev/null || true
 cp "$root/tests/wine/winetest.lst" "$w/tmp/WINETEST.LST"
 mcopy -o -i "$p" "$w"/*_T.EXE "$w/WINETEST.EXE" "$w/tmp/WINETEST.LST" ::/WINETEST/
-# WIN.INI: [windows] run=C:\WINETEST\WINETEST.EXE /T
-mcopy -o -i "$p" ::/WINDOWS/WIN.INI "$w/tmp/WIN.INI"
-python3 - "$w/tmp/WIN.INI" <<'PY'
-import sys
-path = sys.argv[1]
-lines = open(path, 'rb').read().decode('latin-1').split('\r\n')
-run = 'run=C:\\WINETEST\\WINETEST.EXE /T'
-out, section, done = [], None, False
-for l in lines:
-    s = l.strip()
-    if s.startswith('['):
-        if section == 'windows' and not done:
-            out.append(run); done = True
-        section = s[1:-1].lower()
-    elif section == 'windows' and s.lower().startswith('run='):
-        l = run; done = True
-    out.append(l)
-if not done:
-    if section != 'windows':
-        out.append('[windows]')
-    out.append(run)
-open(path, 'wb').write('\r\n'.join(out).encode('latin-1'))
-PY
-mcopy -o -i "$p" "$w/tmp/WIN.INI" ::/WINDOWS/WIN.INI
+# started from the StartUp folder (WIN.INI's run= takes no arguments)
+printf '@ECHO OFF\r\nC:\\WINETEST\\WINETEST.EXE /T\r\n' > "$w/tmp/WINETEST.BAT"
+mcopy -o -i "$p" "$w/tmp/WINETEST.BAT" "::/WINDOWS/Start Menu/Programs/StartUp/"
 
 rm -f "$log"
 qemu=${QEMU:-qemu-system-i386}
-"$qemu" -cpu pentium3 -m 64 -vga cirrus -display none -nic none -monitor none -serial none \
+"$qemu" -cpu pentium3 -m 64 -vga cirrus -display none -nic none -monitor "${WINETEST_MONITOR:-none}" -serial none \
     -audiodev none,id=snd -device sb16,audiodev=snd -debugcon "file:$log" \
     -drive "file=$img,format=raw,if=ide,index=0" -boot c &
 pid=$!
