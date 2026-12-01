@@ -1786,6 +1786,40 @@ static u64 c_alloc_gdt(u32 hi, u32 lo, u32 flags)
 
 static u32 c_free_gdt(u32 sel, u32 flags) { (void)flags; return (u32)gdt_free((u16)sel); }
 
+/* _Allocate_LDT_Selector(VM, high dword, low dword, count, flags) -> EAX
+ * first selector, EDX = LDT selector | LDT size in selectors << 16 */
+#define ALDTSpecSel 1
+static u64 c_alloc_ldt(u32 vm, u32 hi, u32 lo, u32 count, u32 flags)
+{
+    (void)vm;
+    u16 sel = dpmi_vxd_ldt_alloc((u64)hi << 32 | lo, count, flags & ALDTSpecSel);
+    u32 n = 0;
+    u16 alias = sel ? dpmi_ldt_alias(&n) : 0;
+    if (vmm_trace)
+        kprintf("vmm: _Allocate_LDT_Selector(%x:%x, %u, %x) -> %x\n", hi, lo, count, flags, sel);
+    return sel ? ((u64)(n << 16 | alias) << 32) | sel : 0;
+}
+
+static u32 c_free_ldt(u32 vm, u32 sel, u32 flags) { (void)vm; (void)flags; return (u32)dpmi_vxd_ldt_free((u16)sel); }
+
+/* _GetDescriptor(sel, VM, flags) -> EDX:EAX, 0 if invalid */
+static u64 c_get_desc(u32 sel, u32 vm, u32 flags)
+{
+    (void)vm; (void)flags;
+    u64 d = 0;
+    return dpmi_vxd_desc((u16)sel, &d, 0) ? d : 0;
+}
+
+/* _SetDescriptor(sel, VM, high dword, low dword, flags) -> nonzero */
+static u32 c_set_desc(u32 sel, u32 vm, u32 hi, u32 lo, u32 flags)
+{
+    (void)vm; (void)flags;
+    u64 d = (u64)hi << 32 | lo;
+    if (vmm_trace)
+        kprintf("vmm: _SetDescriptor(%x, %x:%x)\n", sel, hi, lo);
+    return (u32)dpmi_vxd_desc((u16)sel, &d, 1);
+}
+
 static u32 c_lstrlen(const char *s) { return s ? strlen(s) : 0; }
 
 /* _lstrcpyn(dst, src, n): at most n - 1 characters and a zero */
@@ -1962,6 +1996,10 @@ static void register_more(void)
     creg(0x7A, c_build_desc);
     creg(0x76, c_alloc_gdt);
     creg(0x77, c_free_gdt);
+    creg(0x78, c_alloc_ldt);
+    creg(0x79, c_free_ldt);
+    creg(0x7B, c_get_desc);
+    creg(0x7C, c_set_desc);
     creg(0x17C, c_lstrlen);
     creg(0x17B, c_lstrcpyn);
     creg(0x174, c_sprintf);

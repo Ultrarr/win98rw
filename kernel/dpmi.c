@@ -169,6 +169,85 @@ static int ldt_alloc(u32 n)
     return -1;
 }
 
+/* For VxDs: count contiguous LDT selectors with one descriptor, or with
+ * specific the selector named by count; the RPL is the descriptor's DPL */
+u16 dpmi_vxd_ldt_alloc(u64 desc, u32 count, int specific)
+{
+    u16 rpl = (u16)((desc >> 45) & 3);
+    if (specific) {
+        u32 i = LDT_IDX(count);
+        if (!(count & 4) || !i || i >= LDT_ENTRIES || ldt_used[i])
+            return 0;
+        ldt_used[i] = 1;
+        ldt[i] = desc;
+        return (u16)(LDT_SEL(i) & ~3u) | rpl;
+    }
+    if (!count)
+        return 0;
+    int i = ldt_alloc(count);
+    if (i < 0)
+        return 0;
+    for (u32 k = 0; k < count; k++)
+        ldt[i + k] = desc;
+    return (u16)(LDT_SEL((u32)i) & ~3u) | rpl;
+}
+
+int dpmi_vxd_ldt_free(u16 sel)
+{
+    u32 i = LDT_IDX(sel);
+    if (!(sel & 4) || !i || i >= LDT_ENTRIES || !ldt_used[i])
+        return 0;
+    ldt_used[i] = 0;
+    ldt[i] = 0;
+    return 1;
+}
+
+/* _GetDescriptor / _SetDescriptor on a GDT or LDT selector */
+int dpmi_vxd_desc(u16 sel, u64 *d, int set)
+{
+    if (sel & 4) {
+        u32 i = LDT_IDX(sel);
+        if (!i || i >= LDT_ENTRIES || !ldt_used[i])
+            return 0;
+        if (set) {
+            ldt[i] = *d;
+            /* a ring 3 segment on system memory: open its pages to ring 3 */
+            u32 base = d_base(*d), lim = (u32)((*d & 0xFFFF) | ((*d >> 32) & 0xF0000));
+            if (*d >> 55 & 1)
+                lim = lim << 12 | 0xFFF;
+            if ((*d >> 47 & 1) && ((*d >> 45) & 3) == 3 && base >= 0xC0000000u && lim < 0x400000u) {
+                u32 n = mm_user_share(base, lim + 1);
+                if (n)
+                    kprintf("dpmi: LDT %x on system memory %x, %u pages opened to ring 3\n", sel, base, n);
+            }
+        } else
+            *d = ldt[i];
+        return 1;
+    }
+    if ((sel >> 3) < GDT_FIRST_FREE && set)
+        return 0;                   /* the kernel's own selectors */
+    u64 g = gdt_get(sel);
+    if (!g)
+        return 0;
+    if (set)
+        gdt_set(sel >> 3, *d);
+    else
+        *d = g;
+    return 1;
+}
+
+/* a ring 0 data selector for the LDT itself (the "LDT selector" VMM
+ * returns from _Allocate_LDT_Selector) */
+u16 dpmi_ldt_alias(u32 *entries)
+{
+    static u16 alias;
+    if (!alias)
+        alias = gdt_alloc(seg_desc((u32)ldt, sizeof ldt - 1, 0x92, 0x4));
+    if (entries)
+        *entries = LDT_ENTRIES;
+    return alias;
+}
+
 static u16 new_sel(u32 base, u32 limit, u8 access, u8 flags)
 {
     int i = ldt_alloc(1);
@@ -1821,6 +1900,15 @@ static void client_fault(struct regs *r)
     /* the usual fault report: selectors, the top of the stack and the
      * code bytes at the fault address (docs/CLEANROOM.md, "Fault reports") */
     kprintf("sregs: ds=%x es=%x fs=%x gs=%x ss:esp=%x:%p\n", r->ds, r->es, r->fs, r->gs, r->ss, r->esp);
+    {
+        u16 ss_[4] = { (u16)r->ds, (u16)r->es, (u16)r->fs, (u16)r->gs };
+        for (int i = 0; i < 4; i++) {
+            u64 *d = desc(ss_[i]);
+            if (d)
+                kprintf("  %x: base %x limit %x attr %x\n", ss_[i], d_base(*d),
+                        (u32)((*d & 0xFFFF) | ((*d >> 32) & 0xF0000)), (u32)((*d >> 40) & 0xF0FF));
+        }
+    }
     uptr sp = ptr((u16)r->ss, r->esp);
     for (u32 i = 0; i < (dpmi_trace ? 64u : 8u) && readable(sp + 2 * i, 16); i += 8)
         kprintf("stack: %x %x %x %x %x %x %x %x\n", peek16(sp + 2 * i), peek16(sp + 2 * i + 2),

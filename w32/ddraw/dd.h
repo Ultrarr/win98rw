@@ -93,6 +93,8 @@ void vram_free(DWORD off);
 DWORD vram_free_bytes(void);
 DWORD vram_total(void);
 void hel_set_palette(int first, int n, const PALETTEENTRY *e);
+void hel_shown(const RECT *r);          /* Mode X: the primary's copy changed in r (NULL: all) */
+#define SHOWN(s, r) do { if ((s)->is_primary && (disp.flags & W98RW_DISP_SHADOW)) hel_shown(r); } while (0)
 int hel_find_mode(DWORD w, DWORD h, DWORD bpp);
 int hel_nmodes(void);
 const DDHALMODEINFO *hel_mode(int i);
@@ -139,6 +141,8 @@ struct ddraw {
     DWORD coop;
     HWND hwnd;
     int set_mode;                   /* this object changed the display mode */
+    int away;                       /* exclusive, but deactivated (Alt+Tab): the desktop is back */
+    DWORD away_mode;                /* the mode index to set again on reactivation */
     struct surface *surfaces;       /* every surface it made */
     void *d3d;                      /* D3DIM.DLL's Direct3D object */
     struct ddraw *next;
@@ -171,6 +175,7 @@ struct surface {
     struct surface *att[8];         /* attached (GetAttachedSurface finds them) */
     int natt;
     int att_explicit[8];            /* AddAttachedSurface: holds a reference */
+    ATTACHLIST att_node[8];         /* lcl.lpAttachList: att[] as the DDK lists it */
 
     DDSURFACEDESC2 desc;            /* caps, size, pitch, pixel format, keys */
     DDRAWI_DDRAWSURFACE_LCL lcl;    /* what drivers see */
@@ -225,6 +230,9 @@ struct ddraw *dd_from(void *iface, int *ver);
 void dd_restore_mode(struct ddraw *dd);
 void dd_fill_format(DDPIXELFORMAT *pf, int bpp, DWORD r, DWORD g, DWORD b);
 
+/* ddraw.c: the exclusive window's procedure is hooked for WM_ACTIVATEAPP */
+void dd_unhook(struct ddraw *dd);
+
 /* surface.c */
 HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct surface **out);
 struct surface *surf_from(void *iface, int *slot);
@@ -258,4 +266,14 @@ extern DWORD pal_gen;                   /* palette entries changed */
 HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **out);
 
 static inline int bytes_pp(int bits) { return (bits + 7) / 8; }
+
+/* One lock over DirectDraw (main.c), as in Windows: every method of every
+ * interface holds it, so that threads of a program can share objects;
+ * AcquireDDThreadLock/ReleaseDDThreadLock take the same one. Recursive
+ * (a method may call another, a callback may call back in). DD_LOCK() at
+ * the top of a function holds it until the function returns. */
+extern CRITICAL_SECTION dd_cs;
+static inline int dd_lock_(void) { EnterCriticalSection(&dd_cs); return 1; }
+static inline void dd_unlock_(int *p) { (void)p; LeaveCriticalSection(&dd_cs); }
+#define DD_LOCK() int dd_lk_ __attribute__((cleanup(dd_unlock_), unused)) = dd_lock_()
 #endif

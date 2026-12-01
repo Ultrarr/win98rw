@@ -11,7 +11,7 @@ struct tss {
 } PACKED;
 
 static struct tss tss __attribute__((aligned(16)));
-#define GDT_FIRST_FREE 16           /* entries from here are for VxDs */
+
 static u64 gdt[64];
 static u64 idt[256];
 extern const u32 isr_table[256];
@@ -47,6 +47,12 @@ u16 gdt_alloc(u64 desc)
             return (u16)(i << 3 | ((desc >> 45) & 3));
         }
     return 0;
+}
+
+u64 gdt_get(u16 sel)
+{
+    u32 i = sel >> 3;
+    return (sel & 4) || i >= sizeof gdt / sizeof gdt[0] ? 0 : gdt[i];
 }
 
 int gdt_free(u16 sel)

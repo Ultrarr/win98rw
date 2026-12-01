@@ -391,7 +391,7 @@ static HRESULT WINAPI v_TransformVertices(void *This, DWORD n, D3DTRANSFORMDATA 
         s.pos = (const BYTE *)in;
         s.pos_s = 12;
         struct tlv t;
-        BYTE code;
+        WORD code;
         geom_process(d, &s, 0, 1, &t, &code, 0);
         and_ &= code;
         or_ |= code;
@@ -687,7 +687,7 @@ static HRESULT process(struct vbuf *dst, DWORD op, DWORD di, DWORD n, const stru
     int light = (op & D3DVOP_LIGHT) && (src->fvf & D3DFVF_NORMAL) && d->rs[D3DRENDERSTATE_LIGHTING];
     for (DWORD i = 0; i < n; i++) {
         struct tlv t;
-        BYTE code;
+        WORD code;
         geom_process(d, src, si + i, 1, &t, &code, light);
         if (!light && !(src->fvf & D3DFVF_DIFFUSE))
             t.diffuse = 0xFFFFFFFF;

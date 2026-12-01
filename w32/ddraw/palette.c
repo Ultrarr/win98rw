@@ -65,6 +65,7 @@ static struct surface *screen_of(struct palette *p)
 
 static HRESULT WINAPI p_QueryInterface(void *This, REFIID riid, void **out)
 {
+    DD_LOCK();
     if (!out)
         return E_POINTER;
     *out = NULL;
@@ -75,10 +76,15 @@ static HRESULT WINAPI p_QueryInterface(void *This, REFIID riid, void **out)
     return S_OK;
 }
 
-static ULONG WINAPI p_AddRef(void *This) { return (ULONG)++P(This)->ref; }
+static ULONG WINAPI p_AddRef(void *This)
+{
+    DD_LOCK();
+    return (ULONG)++P(This)->ref;
+}
 
 static ULONG WINAPI p_Release(void *This)
 {
+    DD_LOCK();
     struct palette *p = P(This);
     if (p->ref <= 0)
         return 0;
@@ -95,6 +101,7 @@ static ULONG WINAPI p_Release(void *This)
 
 static HRESULT WINAPI p_GetCaps(void *This, DWORD *caps)
 {
+    DD_LOCK();
     if (!caps)
         return DDERR_INVALIDPARAMS;
     *caps = P(This)->caps;
@@ -103,6 +110,7 @@ static HRESULT WINAPI p_GetCaps(void *This, DWORD *caps)
 
 static HRESULT WINAPI p_GetEntries(void *This, DWORD flags, DWORD base, DWORD n, PALETTEENTRY *out)
 {
+    DD_LOCK();
     struct palette *p = P(This);
     if (flags || !out || base + n > (DWORD)p->n || base + n < base)
         return DDERR_INVALIDPARAMS;
@@ -116,6 +124,7 @@ static HRESULT WINAPI p_GetEntries(void *This, DWORD flags, DWORD base, DWORD n,
 
 static HRESULT WINAPI p_SetEntries(void *This, DWORD flags, DWORD base, DWORD n, PALETTEENTRY *in)
 {
+    DD_LOCK();
     struct palette *p = P(This);
     if (flags || !in || base + n > (DWORD)p->n || base + n < base)
         return DDERR_INVALIDPARAMS;
@@ -134,6 +143,7 @@ static HRESULT WINAPI p_SetEntries(void *This, DWORD flags, DWORD base, DWORD n,
 
 static HRESULT WINAPI p_Initialize(void *This, IDirectDraw *dd, DWORD flags, PALETTEENTRY *e)
 {
+    DD_LOCK();
     return DDERR_ALREADYINITIALIZED;
 }
 

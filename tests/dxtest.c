@@ -578,6 +578,94 @@ static void t_32(IDirectDraw *dd)
     IDirectDrawSurface_Release(b);
 }
 
+static int mx_n, mx_360, mx_wh[8][2];
+static HRESULT WINAPI modex_cb(DDSURFACEDESC *d, void *ctx __attribute__((unused)))
+{
+    int w = (int)d->dwWidth, h = (int)d->dwHeight;
+    if (d->ddpfPixelFormat.dwRGBBitCount == 8 && (w == 320 || w == 360) && (h == 240 || h == 400 || h == 480)) {
+        if (w == 360 && h == 240)
+            mx_360 = 1;
+        if (mx_n < 8) {
+            mx_wh[mx_n][0] = w;
+            mx_wh[mx_n++][1] = h;
+        }
+    }
+    return DDENUMRET_OK;
+}
+
+static BYTE plane_read(int x, int y, int w)
+{
+    __asm__ volatile("outb %b0, %w1" :: "a"((BYTE)4), "d"(0x3CE));
+    __asm__ volatile("outb %b0, %w1" :: "a"((BYTE)(x & 3)), "d"(0x3CF));
+    return ((volatile BYTE *)0xA0000)[y * (w / 4) + x / 4];
+}
+
+static void t_modex1(IDirectDraw *dd, int w, int h)
+{
+    HR(IDirectDraw_SetDisplayMode(dd, (DWORD)w, (DWORD)h, 8), DD_OK);
+    CHECK(GetSystemMetrics(SM_CXSCREEN) == w, "screen width %d in %dx%d", GetSystemMetrics(SM_CXSCREEN), w, h);
+    IDirectDrawSurface *f = mk_primary(dd, 1), *b = NULL;
+    DDSCAPS caps = { DDSCAPS_BACKBUFFER };
+    HR(IDirectDrawSurface_GetAttachedSurface(f, &caps, &b), DD_OK);
+    DDSURFACEDESC d;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    HR(IDirectDrawSurface_GetSurfaceDesc(f, &d), DD_OK);
+    int modex = on_w98rw && (d.ddsCaps.dwCaps & DDSCAPS_MODEX);
+    note("%dx%dx8 %s", w, h, d.ddsCaps.dwCaps & DDSCAPS_MODEX ? "Mode X" : "linear");
+    LONG pitch;
+    BYTE *p = lock(f, &pitch);
+    CHECK(pitch >= w, "pitch %d", (int)pitch);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            p[y * pitch + x] = (BYTE)(x + y * 3);
+    unlock(f);
+    if (modex) {
+        int ok = 1;
+        for (int i = 0; i < 64 && ok; i++) {
+            int x = (i * 37) % w, y = (i * 53) % h;
+            ok = plane_read(x, y, w) == (BYTE)(x + y * 3);
+        }
+        CHECK(ok, "Mode X planes do not match the locked copy");
+    }
+    fill(b, NULL, 7);
+    RECT r = { 10, 10, 30, 20 };
+    fill(b, &r, 9);
+    HR(IDirectDrawSurface_Flip(f, NULL, DDFLIP_WAIT), DD_OK);
+    CHECK(px(f, 5, 5, 1) == 7 && px(f, 12, 12, 1) == 9, "Mode X flip shows %u %u",
+          (unsigned)px(f, 5, 5, 1), (unsigned)px(f, 12, 12, 1));
+    if (modex)
+        CHECK(plane_read(5, 5, w) == 7 && plane_read(13, 12, w) == 9 && plane_read(w - 1, h - 1, w) == 7,
+              "Mode X planes after the flip: %u %u", plane_read(5, 5, w), plane_read(13, 12, w));
+    fill(f, &r, 11);
+    if (modex)
+        CHECK(plane_read(10, 10, w) == 11 && plane_read(29, 19, w) == 11 && plane_read(30, 19, w) == 7,
+              "Mode X Blt on the primary");
+    HDC dc;
+    HR(IDirectDrawSurface_GetDC(f, &dc), DD_OK);
+    SetPixel(dc, 2, 2, PALETTEINDEX(0));
+    HR(IDirectDrawSurface_ReleaseDC(f, dc), DD_OK);
+    if (modex)
+        CHECK(plane_read(2, 2, w) == px(f, 2, 2, 1), "Mode X GetDC");
+    IDirectDrawSurface_Release(b);
+    CHECK(IDirectDrawSurface_Release(f) == 0, "Mode X front buffer still referenced");
+}
+
+/* Mode X: the unchained VGA modes. A program sees them only with
+ * DDSCL_ALLOWMODEX; the primary is a linear copy that Unlock shows. */
+static void t_modex(IDirectDraw *dd)
+{
+    HR(IDirectDraw_EnumDisplayModes(dd, 0, NULL, NULL, modex_cb), DD_OK);
+    if (!mx_360)        /* a Mode X mode is not there without DDSCL_ALLOWMODEX */
+        HR(IDirectDraw_SetDisplayMode(dd, 360, 240, 8), DDERR_INVALIDMODE);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN | DDSCL_ALLOWMODEX), DD_OK);
+    mx_n = 0;
+    HR(IDirectDraw_EnumDisplayModes(dd, 0, NULL, NULL, modex_cb), DD_OK);
+    for (int i = 0; i < mx_n; i++)
+        t_modex1(dd, mx_wh[i][0], mx_wh[i][1]);
+    note(mx_n ? "Mode X checks done" : "no Mode X modes");
+}
+
 /* -------------------------------------------------------------- the demo */
 
 static void demo(IDirectDraw *dd)
@@ -602,7 +690,13 @@ static void demo(IDirectDraw *dd)
     }
     DWORD t0 = GetTickCount(), frames = 0, fps = 0;
     char txt[64] = "";
+    note("demo starts");
     while (GetTickCount() - t0 < 8000 && !(GetAsyncKeyState(VK_ESCAPE) & 0x8000)) {
+        if (IDirectDrawSurface_IsLost(f) == DDERR_SURFACELOST && IDirectDrawSurface_Restore(f) != DD_OK) {
+            Sleep(50);                  /* Alt+Tab: away until the window is active again */
+            pump();
+            continue;
+        }
         fill(b, NULL, (DWORD)rgb16(0, 0, 64));
         for (int i = 0; i < 40; i++) {
             x[i] += vx[i]; y[i] += vy[i];
@@ -634,7 +728,97 @@ static void demo(IDirectDraw *dd)
 
 /* ------------------------------------------------------------------- main */
 
-static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) { return DefWindowProcA(h, m, wp, lp); }
+static int got_activateapp = -1;
+static IDirectDrawSurface *app_primary;
+static HRESULT app_restore = 1;
+static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_ACTIVATEAPP && h == win) {
+        got_activateapp = (int)wp;
+        /* as games do: restore the surfaces when the program comes back;
+         * the mode must be back already */
+        if (wp && app_primary)
+            app_restore = IDirectDrawSurface_Restore(app_primary);
+    }
+    return DefWindowProcA(h, m, wp, lp);
+}
+
+/* Alt+Tab out of full screen and back, with another thread's window taking
+ * the focus: WM_ACTIVATEAPP, the desktop's mode while away, lost surfaces,
+ * TestCooperativeLevel, the window minimized; then the program's mode
+ * again, Restore in WM_ACTIVATEAPP, the primary drawable */
+static HWND other;
+static DWORD WINAPI other_thread(LPVOID ev)
+{
+    other = CreateWindowExA(0, "dxtest", "other", WS_OVERLAPPEDWINDOW, 60, 60, 200, 120,
+                            NULL, NULL, GetModuleHandleA(NULL), NULL);
+    ShowWindow(other, SW_SHOWNOACTIVATE);
+    SetEvent((HANDLE)ev);
+    MSG m;
+    while (GetMessageA(&m, NULL, 0, 0))
+        DispatchMessageA(&m);
+    DestroyWindow(other);
+    return 0;
+}
+
+static void t_alttab(IDirectDraw *dd, DWORD desk_w, DWORD desk_bpp)
+{
+    IDirectDrawSurface *p = mk_primary(dd, 0);
+    IDirectDraw4 *dd4 = NULL;
+    HR(IDirectDraw_QueryInterface(dd, &IID_IDirectDraw4, (void **)&dd4), DD_OK);
+    HR(IDirectDraw4_TestCooperativeLevel(dd4), DD_OK);
+    HANDLE ev = CreateEventA(NULL, FALSE, FALSE, NULL);
+    DWORD tid;
+    HANDLE t = CreateThread(NULL, 0, other_thread, ev, 0, &tid);
+    CHECK(t && WaitForSingleObject(ev, 5000) == WAIT_OBJECT_0 && other, "the other thread's window");
+    pump();
+    got_activateapp = -1;
+    SetForegroundWindow(other);         /* what Alt+Tab does */
+    pump();
+    CHECK(got_activateapp == 0, "WM_ACTIVATEAPP(FALSE) when another program is activated: %d", got_activateapp);
+    DDSURFACEDESC d;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    HR(IDirectDraw_GetDisplayMode(dd, &d), DD_OK);
+    CHECK(d.dwWidth == desk_w && d.ddpfPixelFormat.dwRGBBitCount == desk_bpp, "the desktop's mode while away: %ux%u",
+          (unsigned)d.dwWidth, (unsigned)d.ddpfPixelFormat.dwRGBBitCount);
+    HR(IDirectDrawSurface_IsLost(p), DDERR_SURFACELOST);
+    HR(IDirectDraw4_TestCooperativeLevel(dd4), DDERR_NOEXCLUSIVEMODE);
+    CHECK(IsIconic(win), "the full-screen window is minimized while away");
+    app_primary = p;
+    app_restore = 1;
+    got_activateapp = -1;
+    ShowWindow(win, SW_RESTORE);        /* the taskbar button, or Alt+Tab back */
+    SetForegroundWindow(win);
+    pump();
+    CHECK(got_activateapp == 1, "WM_ACTIVATEAPP(TRUE) when it comes back: %d", got_activateapp);
+    CHECK(app_restore == DD_OK, "Restore in WM_ACTIVATEAPP: %x", (unsigned)app_restore);
+    app_primary = NULL;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    HR(IDirectDraw_GetDisplayMode(dd, &d), DD_OK);
+    CHECK(d.dwWidth == 640 && d.ddpfPixelFormat.dwRGBBitCount == 16, "the program's mode again: %ux%u",
+          (unsigned)d.dwWidth, (unsigned)d.ddpfPixelFormat.dwRGBBitCount);
+    HR(IDirectDraw4_TestCooperativeLevel(dd4), DD_OK);
+    HR(IDirectDrawSurface_IsLost(p), DD_OK);
+    DDBLTFX fx;
+    memset(&fx, 0, sizeof fx);
+    fx.dwSize = sizeof fx;
+    fx.dwFillColor = 0x1F;
+    HR(IDirectDrawSurface_Blt(p, NULL, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fx), DD_OK);
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    HR(IDirectDrawSurface_Lock(p, NULL, &d, DDLOCK_WAIT, NULL), DD_OK);
+    CHECK(*(WORD *)d.lpSurface == 0x1F, "the primary after coming back: %x", *(WORD *)d.lpSurface);
+    IDirectDrawSurface_Unlock(p, NULL);
+    PostThreadMessageA(tid, WM_QUIT, 0, 0);
+    WaitForSingleObject(t, 5000);
+    CloseHandle(t);
+    CloseHandle(ev);
+    IDirectDraw4_Release(dd4);
+    IDirectDrawSurface_Release(p);
+    note("Alt+Tab checks done");
+}
 
 void __stdcall start(void)
 {
@@ -715,6 +899,7 @@ void __stdcall start(void)
          (unsigned)d.ddpfPixelFormat.dwBBitMask);
     t_flip(dd, 1);
     t_flip(dd, 2);
+    t_alttab(dd, desk_w, desk_bpp);
     if (has_640_16) {
         t_speed(dd, 640, 480, 16);
         t_vram16(dd);
@@ -735,6 +920,7 @@ void __stdcall start(void)
     }
     HR(IDirectDraw_SetDisplayMode(dd, 640, 480, 8), DD_OK);
     t_speed(dd, 640, 480, 8);
+    t_modex(dd);
 
     HR(IDirectDraw_RestoreDisplayMode(dd), DD_OK);
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);

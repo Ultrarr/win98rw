@@ -95,6 +95,20 @@ MCI CD audio and MCI wave audio are stubs for now.
 
 ## Stage DX-1: infrastructure, identity, stubs (S)
 
+**Status:** COM activation is in `OLE32.DLL` (`w32/ole32/com.c`):
+`CoInitialize(Ex)` counted per thread (`S_FALSE` again,
+`RPC_E_CHANGED_MODE` for the other model), `CoGetClassObject` and
+`CoCreateInstance(Ex)` through the class objects the process registered
+with `CoRegisterClassObject` and then
+`HKCR\CLSID\{...}\InprocServer32`/`InprocHandler32`, `TreatAs`, each
+server DLL loaded once per process, `CoFreeUnusedLibraries` with
+`DllCanUnloadNow`, `CLSIDFromProgID`/`ProgIDFromCLSID`, a ProgID in
+`CLSIDFromString`. Our choices: a thread may use COM once any thread of its
+process has called `CoInitialize` (one implicit apartment); the last
+`CoUninitialize` frees only the servers that say they can go; there are no
+local (EXE) servers. `COMTEST` with its server `COMTDLL.DLL` checks it in
+CI. The rest of this stage is next.
+
 - `docs/directx/files.txt`: the file list and versions of the reference
   runtime (directory listing of the reference image), and the registry keys
   DirectX 8.1 creates (exported with REGEDIT from the reference image;
@@ -128,8 +142,10 @@ MCI CD audio and MCI wave audio are stubs for now.
 **Status:** first part done, see [ddraw.md](ddraw.md): `DDRAW.DLL` with
 all interfaces, VBE and 13h modes, video memory surfaces, page flips,
 HEL blitters for 486/Pentium/MMX, palettes, clippers, gamma, `DXTEST`
-in CI. Left: Mode X, the SSE blitters, Alt+Tab, Wine's tests, the speed
-comparison with the reference image, 16/32 bpp GDI desktops.
+in CI, 16/24/32 bpp GDI desktops with `ChangeDisplaySettings`, Mode X,
+Alt+Tab out of exclusive mode, one lock over all entry points. Left: the
+SSE blitters, 24 bpp checks, Wine's tests, the speed comparison with the
+reference image.
 
 The largest single win: almost every Windows game of 1996 to 2000 needs
 DirectDraw, and most 2D games need nothing else from video.
@@ -276,10 +292,11 @@ cirrus`; speed comparison HEL against HAL.
 Status (2026-12-01): the runtime and the software device work, see
 [d3d.md](d3d.md). The front end lives in its own `D3DIM.DLL`, which
 `DDRAW.DLL` loads on the first Direct3D request (programs without 3D do
-not pay for it), instead of inside `DDRAW.DLL`. Still to do: mipmap
-sampling, MMX spans, 8-bit Ramp targets, user clip planes, texture
-coordinate generation, the texture manager, the comparison with the
-reference image.
+not pay for it), instead of inside `DDRAW.DLL`. Mipmaps, `WRAPn`, the W
+buffer and the stencil buffer are in, and in the geometry user clip
+planes, texture coordinate generation, texture matrices and vertex
+blending. Still to do: MMX spans, 8-bit Ramp targets, the texture
+manager, the comparison with the reference image.
 
 - Front end in `DDRAW.DLL`: `IDirect3D` 1/2/3/7, devices 1/2/3/7,
   execute buffers, viewports, materials, lights, textures, vertex buffers,
@@ -354,6 +371,15 @@ C1MW, with FPS against Windows 98 on the same laptop.
 - **Direct3D retained mode** (`D3DRM.DLL`) on our immediate mode, and
   `D3DXOF.DLL`.
 - Driven by Egor's game list: implement only what a game on it needs.
+
+Status (video, 2026-12-01): Video for Windows first, see
+[video.md](video.md). `MSVFW32.DLL` (70000000h: the compression manager
+with codec DLLs from `[drivers32]`, DrawDib, our Cinepak, Microsoft
+Video 1 and RLE decompressors, bit-exact with FFmpeg's) and `AVIFIL32.DLL`
+(70200000h: AVI files, streams, IGetFrame) work; `AVITEST` in CI. Next:
+`MSACM32.DLL` (IMA and MS ADPCM), the MCI `avivideo` driver and `MCIWnd`,
+then `QUARTZ.DLL` and `AMSTREAM.DLL` once COM activation is in (bases
+70400000h, 70800000h, 70C00000h), MPEG-1 later.
 
 ## Stage DX-10: hosting native Windows 98 drivers (XL, a decision)
 
@@ -435,8 +461,12 @@ Steps:
    `INFO` key, but `EnableDevice` still fails with its error code 1Eh
    (its `INFO\Linear` is 0, cause open). Windows 98 ships drivers for the
    Cirrus 7548 (`CIRRUSMM.DRV`) and the C&T 65550 (`CHIPS.DRV`); the
-   NeoMagic NM2200 and the Rage Mobility M1 need the vendors' drivers.
-   The hardware check for the laptops: [../TESTING.md](../TESTING.md).
+   NeoMagic NM2200 and the Rage Mobility M1 need the vendors' drivers
+   (`NMGC5.DRV`; ATI's `ATI2DRAE.DRV` with its `ATI2I9AE.DLL`). For ATI's
+   driver W16HOST has CallProc32W, GetVersionEx, DOS3Call and LoadLibrary
+   next to the caller, and the kernel VMM's LDT selector services; on
+   86Box's Rage Pro it gets as far as its DLL's chip detection, which
+   refuses. The hardware check for the laptops: [../TESTING.md](../TESTING.md).
 
 ## Order and dependencies
 

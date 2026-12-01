@@ -28,7 +28,8 @@ first line names the build. Each artifact contains:
   longer fit on 1.44 MB); not needed on real hardware. `interactive.img`
   lacks the files only the automatic tests need (CRTTEST, NLSTEST,
   W16TEST, W16HOST, REGTEST), the tests that do not depend on the
-  hardware (CONTEST, DOSWTEST) and Direct3D (`D3DIM.DLL`, D3DTEST). The DLLs that Winamp and IrfanView need
+  hardware (CONTEST, DOSWTEST), Direct3D (`D3DIM.DLL`, D3DTEST) and video
+  (`MSVFW32.DLL`, `AVIFIL32.DLL`, AVITEST and its `.AVI` files). The DLLs that Winamp and IrfanView need
   (`COMCTL32.DLL`, `COMDLG32.DLL`, `SHELL32.DLL`, `OLE32.DLL`,
   `VERSION.DLL`, `WSOCK32.DLL`, `WINSPOOL.DRV`) and `APPTEST.EXE` are on
   `test.img` only: to try the programs on a laptop, copy these DLLs next
@@ -175,11 +176,35 @@ monitor ([directx/dinput.md](directx/dinput.md)).
 display modes, surfaces, `Blt` with colour keys, stretching and clipping,
 `GetDC`, palettes, flipping, lost surfaces, and prints blitter speeds.
 The screen changes modes several times; expect `DXTEST: PASS`.
+
+On the laptops, check with a full-screen DirectDraw game (or `W32RUN
+DXTEST` without `/T`, which shows moving sprites):
+
+- Alt+Tab during the game: the desktop comes back in its own mode and
+  colours, the game is a button on the task bar; Alt+Tab or a click on the
+  button brings the game back with its picture.
+- A game that uses Mode X (320x240 256 colours, many 1995-1997 games ask
+  for it): the picture fills the screen, nothing is shifted or doubled.
+  `SET W98RW_MODEX=1` forces Mode X where the card also has a VESA mode
+  of that size; try both. Mode X is plain VGA and should work on every
+  laptop; note any that shows a wrong or rolling picture.
 `W32RUN D3DTEST` (`test.img` only, with `D3DIM.DLL`) checks Direct3D 3–7
 on the software rasterizer with pixel checks; expect `D3DTEST: PASS`.
 Switches for comparing code paths: `SET W98RW_DDCPU=486` (or `pentium`,
 `mmx`) and `SET W98RW_D3DSPAN=generic`
 ([directx/ddraw.md](directx/ddraw.md), [directx/d3d.md](directx/d3d.md)).
+
+## Video
+
+`W32RUN AVITEST` (`test.img` only, with `MSVFW32.DLL`, `AVIFIL32.DLL`,
+`CVID.AVI`, `MSVC.AVI` and `RLE.AVI`) checks Video for Windows: it decodes
+every frame of the three videos (Cinepak, Microsoft Video 1, Microsoft
+RLE) and compares them with the expected pictures, then draws an RLE
+frame twice its size and plays the Cinepak video in its window. Expect
+`AVITEST: PASS` and a `speed:` line with frames per second. To compare
+with Windows 98, copy `AVITEST.EXE` and the three `.AVI` files to the
+reference machine and run it there: it writes `AVITEST.LOG`
+([directx/video.md](directx/video.md)).
 
 ## Winamp and IrfanView
 
@@ -193,8 +218,7 @@ program, and start them from the shell or with `W32RUN WINAMP.EXE`,
 `W32RUN I_VIEW32.EXE PICTURE.JPG`. Winamp plays MP3 through WINMM (set
 `BLASTER` for a Sound Blaster) with its skin, equalizer, playlist and
 preferences; IrfanView opens BMP and JPEG. Known flaws: file names are
-8.3 only, C++ exceptions are not caught, some dialog text is clipped (our
-dialog font is wider than MS Sans Serif), the Winamp browser window stays
+8.3 only, C++ exceptions are not caught, the Winamp browser window stays
 empty. `APPTEST` on `test.img` checks the same APIs without the programs.
 A call to a function we do not have ends the program with a box and the
 line `W32RUN: called DLL!Function, which is not implemented`; send it.
@@ -369,15 +393,36 @@ them from your own copy.
 |---|---|---|---|
 | Libretto 20CT | Cirrus CL-GD7548 | `CIRRUSMM.DRV`, `CIRRUS.VXD` | `DXCIRRUS.INF`, `PCI\VEN_1013&DEV_0038` |
 | Libretto 70CT | C&T 65550 | `CHIPS.DRV`, `CHIPS.VXD` | `DXCHIPS.INF`, `PCI\VEN_102C&DEV_00E0` |
-| VAIO C1X | NeoMagic NM2200 | none in Windows 98 (it has only MagicGraph 128/128V/128ZV); needs the Sony or NeoMagic driver | from the vendor package, `PCI\VEN_10C8&DEV_0005` |
-| VAIO Z505LE, C1VP | ATI Rage Mobility M1 | none in Windows 98 (`DXATI.INF` knows Rage Pro and Rage LT, not Mobility); needs the Sony or ATI driver | from the vendor package, `PCI\VEN_1002&DEV_4C4D` (or `4C52`) |
+| VAIO C1X | NeoMagic NM2200 | vendor driver: `NMGC5.DRV`, `NMGC5VDD.VXD` | `NMGC5.INF`, `PCI\VEN_10C8&DEV_0005` |
+| VAIO Z505LE, C1VP | ATI Rage Mobility M1 | vendor driver: `ATI2DRAE.DRV`, `ATI2VXAE.VXD`, `ATI2I9AE.DLL` | `ATII9XAE.INF`, `PCI\VEN_1002&DEV_4C4D` |
 
-The files are in `C:\WINDOWS\SYSTEM` and `C:\WINDOWS\INF` of an installed
+Windows 98 has no driver for the NeoMagic NM2200 or the Rage Mobility;
+the vendors' Windows 98 packages have them:
+
+- NeoMagic (Sony's `VCD_NM_41015203.EXE`, a ZIP): the files lie in
+  `Video\` uncompressed. Use `NMGC5VDD.VXD` only (the INF also names a
+  second mini-VDD, `NMGC5VD2.VXD`, which is not needed here).
+- ATI (`wme-j5-30-1-b02.exe`, ATI's Mach64 package for Rage Pro to Rage
+  Mobility): unpack it with 7-Zip on another computer; in `ATIDrive\`
+  the files are compressed (`ATI2DRAE.DR_`, `ATI2VXAE.VX_`,
+  `ATI2I9AE.DL_`), and 7-Zip unpacks those too (rename the last letter
+  back: `.DRV`, `.VXD`, `.DLL`). `ATI2I9AE.DLL` must lie next to
+  `ATI2DRAE.DRV`: the driver loads it at `Enable`. The other ATI package
+  (`i37vid01.exe`, `Mobile9x\ATIDrive\`) has an older driver for the
+  M1 only, `ATI2DRAB.DRV` with `ATI2VXAB.VXD`, `ATI2I9AB.DLL` and
+  `ATII9XAB.INF`: try it if the first one fails. If DRVINST says the
+  INF has no device with id `4C4D`, the laptop's chip is another
+  Mobility (`4C52`): send the line with `PCI\VEN_1002` that win98rw
+  prints at boot with `W98RW /T`.
+
+The Windows 98 files are in `C:\WINDOWS\SYSTEM` and `C:\WINDOWS\INF` of an installed
 Windows 98, or in the CAB archives of the CD (`EXTRACT /A D:\WIN98\BASE4.CAB
 CHIPS.DRV` walks the whole archive set). Checked in emulators: the Cirrus
 5446 in QEMU works (the same `CIRRUSMM.DRV` as for the 7548); the ATI
-Rage Pro driver in 86Box loads but its `Enable` still fails; there is no
-emulation of the C&T, NeoMagic or Rage Mobility chips.
+Rage Pro drivers (Windows 98's `ATIR3.DRV` and ATI's `ATI2DRAE.DRV`) load
+in 86Box but their `Enable` still fails; there is no emulation of the
+C&T, NeoMagic or Rage Mobility chips (the NeoMagic driver loads in QEMU,
+its mini-VDD wants the chip's BIOS).
 
 Preparation (once): put `W16HOST.DLL` and `W16TEST.EXE` from the build
 artifact (next to the images) into `C:\W98RW` on the laptop's disk, and
@@ -415,11 +460,17 @@ What happens:
 - `win98rw PANIC` in red: a photo of the screen.
 
 For another laptop the INF, the device id and the `.VXD`/`.DRV` names in
-the commands change as in the table. For vendor drivers (NeoMagic, Rage
-Mobility) take the INF and the id from the package: `W32RUN DRVINST /L
-C:\W98RW\INF\NAME.INF` lists the INF's devices with their ids, and the
-names of the mini-VDD (`.VXD`) and the driver (`.DRV`) are in its
-`MiniVDD=` and `drv=` lines.
+the commands change as in the table, for example on the VAIO Z505LE
+with the ATI files in `C:\W98RW\ATI`:
+
+    W32RUN DRVINST C:\W98RW\INF\ATII9XAE.INF PCI\VEN_1002&DEV_4C4D
+    (reboot, F5)
+    W98RW C:\W98RW\ATI\ATI2VXAE.VXD
+    W32RUN C:\W98RW\W16TEST /V /F C:\W98RW\ATI.LOG /L C:\W98RW\ATI\ATI2DRAE.DRV /E
+
+`W32RUN DRVINST /L C:\W98RW\INF\NAME.INF` lists an INF's devices with
+their ids; the mini-VDD (`.VXD`) and the driver (`.DRV`) are in its
+`minivdd` and `drv` lines.
 
 ### The desktop on the Windows 98 driver
 

@@ -1248,6 +1248,34 @@ kernel if IOS.VXD and VCACHE.VXD are ever to be loaded:
 
 ---
 
+## 13. LDT selectors and descriptors for VxDs
+
+From [DDK31: _Allocate_LDT_Selector], [DDK31: _GetDescriptor],
+[DDK31: _SetDescriptor] and [DDK31: _Allocate_GDT_Selector], with
+[DDK95: _Allocate_LDT_Selector] and [DDK95: _GetDescriptor]. In every one, the
+"DescDWORD1" argument is the high doubleword of a descriptor and
+"DescDWORD2" the low one; `_GetDescriptor` returns the low doubleword in
+EAX and the high one in EDX.
+
+| VMM service | Arguments (C convention) | Result |
+|---|---|---|
+| 78h `_Allocate_LDT_Selector` | VM, high, low, count, flags | EAX = first selector (the others follow at +8), RPL = the descriptor's DPL; EDX = LDT selector in the low word, LDT size in selectors in the high word; both 0 on failure. Flag ALDTSpecSel (1): count is the selector wanted |
+| 79h `_Free_LDT_Selector` | VM, selector, flags | nonzero on success |
+| 7Bh `_GetDescriptor` | selector, VM, flags | EDX:EAX = descriptor, 0 if invalid |
+| 7Ch `_SetDescriptor` | selector, VM, high, low, flags | EAX nonzero on success |
+
+Our choices: there is one LDT (the DPMI host's), so the VM argument is
+not looked at; the "LDT selector" is a ring 0 data selector in the GDT
+over the LDT, made on first use; `_SetDescriptor` refuses the kernel's
+own GDT entries.
+
+Windows 9x lets ring 3 code use the shared system arena above C0000000h.
+`ATI2VXAE.VXD` relies on it: it points the display driver's data selector
+(DPL 3) at its own data. Our choice: when `_SetDescriptor` gives an LDT
+selector of DPL 3 a base at or above C0000000h, the mapped pages it
+covers (up to 4 MB) are opened to ring 3, and the kernel logs it; other
+system pages stay closed.
+
 ## Summary of points marked "not documented"
 
 1. VXDLDR_GetVersion value in Windows 98 (and the V86 API's DX value).
