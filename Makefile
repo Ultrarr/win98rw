@@ -339,6 +339,22 @@ $(B)/D3DTEST.EXE: tests/d3dtest.c
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lddraw -luser32 -lgdi32 -lkernel32 -luuid -lgcc
 
+# Direct3D 8 (docs/directx/d3d8.md, stage DX-8): D3D8.DLL, private to each
+# process at 06F000000h, on the core shared with D3D9 (w32/d3dc): DirectDraw 7
+# surfaces and D3DIM's IDirect3DDevice7 underneath, vertex shaders
+# interpreted. D3D8TEST.EXE checks it.
+D3DCSRC := $(wildcard w32/d3dc/*.c)
+D3D8SRC := $(wildcard w32/d3d8/*.c) $(D3DCSRC) w32/lib/mini.c
+$(B)/D3D8.DLL: $(D3D8SRC) w32/d3d8/d3d8i.h w32/d3dc/d3dc.h w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6F000000 -Wl,-e,_DllMain@12 -o $@ $(D3D8SRC) \
+		-lddraw -luser32 -lkernel32 -luuid -lgcc
+$(B)/D3D8TEST.EXE: tests/d3d8test.c
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -Wno-unused-parameter \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -ld3d8 -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+
 # Win16 subsystem for 16-bit Windows 98 drivers (native display drivers,
 # docs/directx/plan.md stage DX-10): W16HOST.DLL in the shared arena at
 # 0BF700000h, and its test: W16TEST.EXE loads the hand-made NE DLL
@@ -491,7 +507,7 @@ $(B)/DOSPRMPT.DLL: apps/dosprmpt/dosprmpt.c apps/dosprmpt/dosprmptres.h $(B)/dos
 $(FD)/boot.img:
 	bash scripts/freedos.sh
 
-images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(FD)/boot.img
+images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/D3D8.DLL $(B)/D3D8TEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(FD)/boot.img
 	B=$(B) bash scripts/mkimages.sh
 
 test: all hosttest
