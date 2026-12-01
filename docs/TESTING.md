@@ -172,6 +172,36 @@ On real hardware (70CT, Z505LE, C1VP/C1MW, 20CT), please send the
 `DSTEST: mixer` lines: they show what the MMX kernels gain on a real
 Pentium MMX and Crusoe, which `-icount` in QEMU does not model
 ([directx/dsound.md](directx/dsound.md)).
+
+## DirectMusic
+
+`W32RUN DMTEST` (`sound.img`, with `DMUSIC.DLL`, `DMSYNTH.DLL`,
+`DMIME.DLL`, `DMLOADER.DLL`) lists the DirectMusic ports, loads a MIDI
+file and a DLS collection from memory and plays them through the
+performance ([directx/dmusic.md](directx/dmusic.md)). You hear: about
+0.6 s of D5 on a flute-like tone (587 Hz) from the software synthesizer,
+0.6 s of a 1837 Hz sine (the DLS instrument), then 0.6 s of D5 on the FM
+chip. It prints the length of the first segment (about 8496000, in
+100 ns units: 0.6 s at 120 beats a minute and 0.25 s at 240) and the
+synthesizer's CPU load in tenths of a per cent. Expect `DMTEST: PASS`;
+without an FM chip it says its FM checks were skipped.
+
+`SET W98RW_DMPORT=synth` (or `fm`, `mpu`) chooses the default port;
+without it the synthesizer is the default on CPUs with MMX and the FM
+chip below. `SET W98RW_DMLATENCY=80` sets how far ahead (20–400 ms) the
+synthesizer writes into its DirectSound buffer.
+
+On the laptops (not testable in QEMU, whose CPU speed says nothing):
+
+- [ ] Libretto 70CT, VAIO C1X, Z505 (and the 20CT for the FM part): copy
+  the four DLLs and `DMTEST.EXE` next to `KERNEL32.DLL`, run
+  `W32RUN DMTEST`, and send the `CPU load` line. You should hear both
+  synthesizer notes clean (no crackle) and the FM note.
+- [ ] The same with `SET W98RW_DMLATENCY=40`: still no crackle?
+- [ ] If Windows 98's `GM.DLS` is on the disk and the registry's
+  `GMFilePath` names it, a game's MIDI music should sound with those
+  instruments, not the built-in set.
+
 ## DirectInput
 
 `W32RUN DITEST` (`test.img` only, with `DINPUT.DLL` and `DINPUT8.DLL`)

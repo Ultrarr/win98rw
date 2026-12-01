@@ -5,7 +5,7 @@
 #   build/interactive.img (1.44 MB) AUTOEXEC runs W98RW and V86TEST, then the
 #                         FreeCOM prompt keeps running inside VM 1 (86Box, real
 #                         hardware)
-#   build/sound.img       (1.44 MB) W98RW /T, SNDTEST and DSTEST only, for QEMU
+#   build/sound.img       (1.44 MB) W98RW /T, SNDTEST, DSTEST and DMTEST only, for QEMU
 #                         with other sound chips (WSS, AC'97)
 #   build/video.img       (1.44 MB) GUITEST, DXTEST and D3DTEST on QEMU's
 #                         Cirrus Logic card, with our chip driver
@@ -114,9 +114,12 @@ mcopy -o -i "$b/interactive.img" "$b/NEWVM.COM" "$b/FM.EXE" "$root/apps/fm/FM.IN
     { echo "interactive.img does not fit" >&2; exit 1; }
 # sound.img: only the sound tests, for QEMU's other sound chips (WSS,
 # AC'97), where SBTEST and the rest would fail; the second round makes
-# AC'97 play 48 kHz only, so waveOut and DirectSound convert the rate
-only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/WINMM.DLL" "$b/DSOUND.DLL" "$b/SNDTEST.EXE" "$b/DSTEST.EXE" "$b/TESTVXD.VXD")
-mk "$b/sound.img" '@ECHO OFF' 'W98RW /T /H TESTVXD.VXD' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'SET W98RW_AC97=48' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'DONE'
+# AC'97 play 48 kHz only, so waveOut and DirectSound convert the rate.
+# DMTEST plays DirectMusic on the codec (the software synthesizer) and on
+# the AdLib (the FM port).
+only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/WINMM.DLL" "$b/DSOUND.DLL" "$b/SNDTEST.EXE" "$b/DSTEST.EXE" "$b/TESTVXD.VXD"
+      "$b/ADVAPI32.DLL" "$b/OLE32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/DMUSIC.DLL" "$b/DMSYNTH.DLL" "$b/DMIME.DLL" "$b/DMLOADER.DLL" "$b/DMTEST.EXE")
+mk "$b/sound.img" '@ECHO OFF' 'W98RW /T /H TESTVXD.VXD' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'W32RUN DMTEST /T' 'SET W98RW_AC97=48' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'DONE'
 mcopy -o -i "$b/sound.img" "$b/DONE.COM" ::/
 # video.img: GDI and DirectDraw on our chip driver, with QEMU's Cirrus
 # Logic CL-GD5446 (-vga cirrus): as it is, as the older Cirrus chips
