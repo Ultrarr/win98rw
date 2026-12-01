@@ -252,14 +252,14 @@ $(B)/COMCTL32.DLL: $(CCSRC) $(B)/comctl32.res.o w32/comctl32/cc.h w32/comctl32/r
 # DLL at 6B000000h on WINMM's card. The COM side is built for size, the
 # mixer (mix.c and its kernels) for speed; the MMX kernels are built with
 # MMX in every CPU build and used when the CPU has it.
-DSSRC := w32/dsound/ds.c w32/lib/mini.c
+DSSRC := w32/dsound/ds.c w32/dsound/capture.c w32/lib/mini.c
 DSMIX := $(B)/obj/dsmix.o $(B)/obj/dsmixk.o $(B)/obj/dsmmx.o
 $(B)/DSOUND.DLL: $(DSSRC) w32/dsound/mix.c w32/dsound/mixk.c w32/dsound/mixmmx.c w32/dsound/mixk.h w32/dsound/ds.h w32/dsound/dsound.def w32/lib/mini.h
 	@mkdir -p $(B)/obj
 	$(MINGW) $(GUIFLAGS) -fno-math-errno -c -o $(B)/obj/dsmix.o w32/dsound/mix.c
 	$(MINGW) $(GUIFLAGS) -c -o $(B)/obj/dsmixk.o w32/dsound/mixk.c
 	$(MINGW) $(GUIFLAGS) -mmmx -c -o $(B)/obj/dsmmx.o w32/dsound/mixmmx.c
-	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6B000000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(DSSRC) $(DSMIX) w32/dsound/dsound.def -lkernel32 -lgcc
+	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6B000000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(DSSRC) $(DSMIX) w32/dsound/dsound.def -lwinmm -lkernel32 -lgcc
 
 # DirectInput (docs/directx/dinput.md, stage DX-4): DINPUT.DLL (3 to 7) and
 # DINPUT8.DLL, private to each process at 06D000000h and 06D200000h, both
@@ -279,6 +279,13 @@ $(B)/DITEST.EXE: tests/ditest.c
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -ldinput8 -ldinput -luser32 -lgdi32 -lkernel32 -ldxguid -luuid -lgcc
 
 $(B)/DSTEST.EXE: tests/dstest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -ldsound -lwinmm -lkernel32 -lgcc
+
+# RECTEST.EXE: waveIn and DirectSound capture; /R records QEMU's input
+$(B)/RECTEST.EXE: tests/rectest.c
 	@mkdir -p $(B)
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
