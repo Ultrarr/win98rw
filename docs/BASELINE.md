@@ -39,7 +39,7 @@ the same QEMU profile.
 
 ## win98rw today
 
-The kernel image is 9 KB; with its page tables, frame bitmap and stacks it
-reserves 64 KB above 1 MiB plus 4 KB of page table per 4 MB of RAM
-(about 92 KB on a 20 MB machine). Everything else stays free for DOS and,
-later, for Windows applications.
+Current numbers for both systems, measured on every CI run, are in
+[BENCH.md](BENCH.md): at the desktop win98rw uses about 2.7 MB against
+about 18 MB, and its kernel image is 147 KB against 906 KB for
+`VMM32.VXD`.

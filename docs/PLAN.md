@@ -1,6 +1,6 @@
 # Plan and status
 
-Status as of 2026-11-30, after PR #40. PR numbers are given so that the
+Status as of 2026-12-01, after PR #66. PR numbers are given so that the
 discussions can be found on GitHub.
 
 ## Goal and approach
@@ -27,8 +27,8 @@ third-party (Winamp, IrfanView).
 | 3 | VxD drivers: LE loader, VMM services, built-in VPICD/VDMAD/VXDLDR/V86MMGR/CONFIGMG/VDD, registry and SYSTEM.INI | mostly done |
 | 4 | Win32: KERNEL32, MSVCRT, GDI32, USER32, ADVAPI32, COMCTL32, COMDLG32, SHELL32, processes, threads, SEH; Winamp and IrfanView | in progress: per-process current directory, WM_ACTIVATEAPP |
 | 5 | Shell and programs: SHELL, FM, CONTROL, REGEDIT, DOS window | first versions done |
-| 6 | DirectX 1–9 and display and sound drivers ([directx/plan.md](directx/plan.md), stages DX-0…DX-10) | started: DX-10, DX-2, DX-3, DX-6 |
-| 7 | Real hardware and speed: 86Box, laptops, profiling | started: measurements, 86Box |
+| 6 | DirectX 1–9 and display and sound drivers ([directx/plan.md](directx/plan.md), stages DX-0…DX-10) | in progress: software DirectDraw, DirectSound and Direct3D 3–7 work; native display drivers (DX-10) draw the desktop on Cirrus |
+| 7 | Real hardware and speed: 86Box, laptops, profiling | started: measurements on every CI run, profiler, 86Box profiles |
 
 ## In progress now
 
@@ -38,10 +38,10 @@ only the links.
 | Direction | What is being done | Documents |
 |---|---|---|
 | Win32 | per-process current directory, WM_ACTIVATEAPP, waitable timers | this file, stage 4 |
-| Native Windows 98 display drivers (DX-10) | Win16 host, VDD, DIB engine done; next: text and cursors in DIBENG, `Enable`, GDI32 drawing through the driver | [directx/plan.md](directx/plan.md#stage-dx-10-hosting-native-windows-98-drivers-xl-a-decision), [cleanroom/win16-display.md](cleanroom/win16-display.md), [cleanroom/vdd.md](cleanroom/vdd.md) |
-| DirectDraw (DX-2) | DirectDraw on the software HEL | [directx/plan.md](directx/plan.md#stage-dx-2-directdraw-on-the-hel-l---first-priority) |
+| Native Windows 98 display drivers (DX-10) | Win16 host, VDD and DIB engine done; the Cirrus driver sets the mode and GDI32 hands it fills, screen copies and text (`W98RW_DISPLAY`); next: stretching and cursors, DirectDraw through the driver's HAL, the laptops' other chips | [directx/plan.md](directx/plan.md#stage-dx-10-hosting-native-windows-98-drivers-xl-a-decision), [cleanroom/win16-display.md](cleanroom/win16-display.md), [cleanroom/vdd.md](cleanroom/vdd.md) |
+| DirectDraw (DX-2) | DirectDraw 1–7 on the software HEL done (`DDRAW.DLL`, `DXTEST`); next: the driver's HAL | [directx/plan.md](directx/plan.md#stage-dx-2-directdraw-on-the-hel-l---first-priority) |
 | Direct3D (DX-6) | Direct3D 3–7 with a software rasterizer done; next: MIP levels, MMX loops, 8-bit Ramp targets, comparison with Windows 98 | [directx/d3d.md](directx/d3d.md) |
-| WINMM and DirectSound (DX-3) | sound for Win32 programs and games | [directx/plan.md](directx/plan.md#stage-dx-3-directsound-l) |
+| WINMM and DirectSound (DX-3) | `WINMM.DLL` with five chip drivers, FM MIDI and the MCI sequencer, `DSOUND.DLL` on a software mixer done; next: MCI for .WAV and CD audio, recording, native DS-XG | [directx/plan.md](directx/plan.md#stage-dx-3-directsound-l) |
 | Speed | measurements on every CI run and the profiler done; program start, SendMessage, idle and memory beat Windows 98; next: drawing (Cirrus blitter) | [BENCH.md](BENCH.md) |
 | Cyrillic | code pages, fonts, keyboard layout and Russian text in the programs done; next: the 866 DOS font and KEYB | [NLS.md](NLS.md) |
 | 86Box | test machines close to the laptops | [../86box/README.md](../86box/README.md), [TESTING.md](TESTING.md) |
@@ -185,7 +185,7 @@ other. No Windows 98 DLLs are used.
   WaitForSingleObject. `CreateProcessA` for Win32 and DOS, waiting and
   the exit code, TerminateProcess, SendMessage between processes with
   copying of pointer parameters, the clipboard in the shared heap
-- [x] WINMM.DLL (`w32/winmm/`, shared area, 0BF600000h): multimedia
+- [x] WINMM.DLL (#43, #53, #55, #60; `w32/winmm/`, shared area, 0BF600000h): multimedia
   timers, `waveOut` on Sound Blaster 2.0/Pro/16 from ring 3 (an auto-init
   DMA ring in DOS memory; the kernel takes and counts the IRQ for the
   driver, `kernel/kdrv.c`), a mixer on the SB mixer, `midiOut` on OPL2/OPL3
@@ -200,11 +200,11 @@ other. No Windows 98 DLLs are used.
   `cs4231a` and `AC97` (`sound.img`), FM, MIDI streams and the sequencer
   on `adlib`. Next: MCI for .WAV and CD audio, native DS-XG mode, ISA PnP
   (ES1869/OPL3-SA3 without BIOS setup), a WINMM thread, sound recording
-- [x] DSOUND.DLL (`w32/dsound/`, private to each process, 6B000000h):
+- [x] DSOUND.DLL (#47; `w32/dsound/`, private to each process, 6B000000h):
   DirectSound 1–8 on a software mixer (HEL) over the WINMM card,
   secondary buffers, 3D, notifications, export ordinals as in Windows 98.
   `DSTEST /T` in CI, the sound is checked from QEMU's recording
-- [x] Threads: each Win32 thread is a DPMI host thread (vendor API
+- [x] Threads (#49): each Win32 thread is a DPMI host thread (vendor API
   310h–316h) with its own registers, FPU and TEB. Threads of one process
   preempt each other on the timer (20 ms quantum), but only in program
   code: the system DLLs are not interrupted and need no locks. Between
@@ -215,7 +215,7 @@ other. No Windows 98 DLLs are used.
   queues, timers and WM_QUIT belong to a thread; SendMessage to a window
   of another thread runs in that thread; a thread's windows are destroyed
   with it
-- [x] SEH: the DPMI host returns a fault in a program thread (bad
+- [x] SEH (#50, failure box #59): the DPMI host returns a fault in a program thread (bad
   pointer, division by zero, invalid instruction) to KERNEL32 on the same
   thread's stack (vendor API 316h/317h). KERNEL32 builds the
   EXCEPTION_RECORD and CONTEXT and walks the FS:[0] chain; RaiseException,
@@ -227,10 +227,10 @@ other. No Windows 98 DLLs are used.
   (in Russian or English, by the user's language); the process ends when
   the box is closed. SetErrorMode(SEM_NOGPFAULTERRORBOX) turns the box
   off; the log entry stays
-- [x] COMBOBOX: CBS_SIMPLE, CBS_DROPDOWN and CBS_DROPDOWNLIST, sorting,
+- [x] COMBOBOX (#52): CBS_SIMPLE, CBS_DROPDOWN and CBS_DROPDOWNLIST, sorting,
   owner-draw, the drop-down list with the mouse and keyboard (F4,
   Alt+arrows, Enter, Esc), CB_* messages and CBN_* notifications
-- [x] Programs of other vendors: Winamp 2.9x and IrfanView 4.44 run with
+- [x] Programs of other vendors (#65): Winamp 2.9x and IrfanView 4.44 run with
   their own plug-ins (`IN_MP3.DLL`, `OUT_WAVE.DLL`). For them:
   `COMCTL32.DLL` (0BF500000h; image lists, status bar, toolbar, tooltips,
   trackbar, progress, up-down, hot key, tabs, header, list view in all
@@ -263,12 +263,13 @@ other. No Windows 98 DLLs are used.
 - [ ] Starting a PE straight from the DOS command line (without `W32RUN`)
 - [x] Code pages 1250/1251/1252, 437/850/866 and UTF-8, locales 0409h
   and 0419h, resources in the user's language, bitmap fonts from .FON
-  with Cyrillic ([NLS.md](NLS.md)); `NLSTEST /T` in CI
+  with Cyrillic ([NLS.md](NLS.md), #42); `NLSTEST /T` in CI
 - [x] Russian keyboard layout, Alt+Shift/Ctrl+Shift switching, an En/Ru
   indicator on the taskbar; MessageBox buttons and the system menu in
-  Russian
+  Russian (#44)
 - [x] Russian text in SHELL, FM, CONTROL, REGEDIT and the DOS window, the
-  "Language and layout" page, ANSI ↔ OEM file names ([NLS.md](NLS.md))
+  "Language and layout" page, ANSI ↔ OEM file names ([NLS.md](NLS.md),
+  #48)
 - [ ] A more compact registry tree (a full 1 MB SYSTEM.DAT takes about as
   much heap)
 
@@ -308,11 +309,13 @@ reference: [directx/README.md](directx/README.md). In short:
   synchronisation, timers, SEH, OLE32, WINMM, 16/32-bit modes in GDI):
   partly in progress
 - [ ] DX-1 identity and stubs (the DirectX Version key, dsetup, dplay)
-- [ ] DX-2 DirectDraw on the HEL: **in progress**
-- [ ] DX-3 DirectSound: the HEL is done (`DSOUND.DLL`, `DSTEST`); next:
+- [ ] DX-2 DirectDraw: the HEL is done (`DDRAW.DLL`, DirectDraw 1–7,
+  `DXTEST`, #46, [directx/ddraw.md](directx/ddraw.md)); next: the
+  driver's HAL, more blitters
+- [ ] DX-3 DirectSound: the HEL is done (`DSOUND.DLL`, `DSTEST`, #47); next:
   notification events, MMX, drivers for other chips
 - [ ] DX-4 DirectInput; DX-5 2D chip drivers (Cirrus first)
-- [ ] DX-6 Direct3D: the software device is done:
+- [ ] DX-6 Direct3D: the software device is done (#61):
   - [x] `D3DIM.DLL` (`w32/d3dim/`, loaded by DDRAW on the first Direct3D
     request, 6C000000h): IDirect3D 1/2/3/7, devices 1/2/3/7, execute
     buffers, viewports, lights, materials, textures, vertex buffers,
@@ -336,8 +339,21 @@ reference: [directx/README.md](directx/README.md). In short:
     API for the 16-bit driver (#39); `CIRRUS.VXD` registers its functions
   - [x] DIB engine (DIBENG): devices, colours, pens and brushes, BitBlt
     with all ROP3s, Output, pixels, palettes at 1–32 bits (#40)
-  - [ ] Text, stretching and cursors in DIBENG; the driver's `Enable` and
-    GDI32 drawing through it; DirectDraw through the driver's HAL
+  - [x] The driver's `Enable`: `CIRRUSMM.DRV` sets the mode and blits
+    (#58)
+  - [x] GDI32 draws through the driver (`w32/gdi32/drv.c`, #62, #66):
+    with `SET W98RW_DISPLAY=CIRRUSMM.DRV` and the mini-VDD on the `W98RW`
+    command line the driver sets the mode, and GDI32 hands it solid
+    fills, screen to screen copies and plain text; the rest is drawn into
+    the frame buffer. The desktop, the shell and the benchmark programs
+    run so
+  - [x] CONFIGMG for display drivers: the PCI display devnode and the
+    16-bit protected mode API (#64,
+    [cleanroom/configmg.md](cleanroom/configmg.md)); how to check a
+    laptop's own driver: [TESTING.md](TESTING.md#native-windows-98-display-drivers-on-the-laptops)
+  - [ ] Stretching and cursors in DIBENG; DirectDraw through the
+    driver's HAL; the drivers of the other laptops (C&T, NeoMagic, ATI:
+    the Rage Pro driver loads in 86Box, its `Enable` still fails)
 
 ## Stage 7. Real hardware and speed
 
@@ -349,14 +365,18 @@ reference: [directx/README.md](directx/README.md). In short:
   independent of the host), `W32PROBE /B`: boot, memory, idle CPU,
   program start, windows and messages; Windows 98 was measured once the
   same way (`docs/bench/win98.json`); regressions against the last
-  `main` are flagged. First results: boot 1.5–2.8 times faster, half the
-  memory; program start ~10 times and opening a window 6–8 times slower,
-  the idle system took 15 % of the CPU against <2 %
+  `main` are flagged. Results after the speed work (#54, #57): boot 1.5–3.5
+  times faster, six to seven times less memory, program start 2.4 times
+  faster, PostMessage and SendMessage faster, the idle system at 0.6–0.9 %
+  of the CPU; creating and painting a window is still 3–4 times slower
+- [x] Profiler for QEMU (`scripts/qprof.sh`, `tools/qprof/`,
+  [BENCH.md](BENCH.md))
 - [ ] **In progress:** 86Box test machines
   ([../86box/README.md](../86box/README.md))
 - [ ] Running on the laptops ([HARDWARE.md](HARDWARE.md)), the main tier
   first (486…Pentium III and Crusoe)
-- [ ] Profiling, comparison with the reference
+- [ ] Drawing speed (hardware blitter through the native driver),
+  measurements on 86Box and the laptops
 
 ## Known problems
 
