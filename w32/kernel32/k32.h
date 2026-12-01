@@ -133,6 +133,7 @@ struct proc {
     char *env;                  /* the variables: DOS's block, or a copy in the shared heap */
     u8 env_own;                 /* the copy is this process's, freed with it */
     char cmdline[300];
+    char cwd[68];               /* its current directory, as DOS names it ("": not asked yet) */
     char path[MAX_PATH];
     u8 tls_used[TLS_SLOTS];
     u8 in_hooks;                /* running the idle hooks */
@@ -141,6 +142,9 @@ struct proc {
     u32 kstack[256];            /* first steps of a new process */
 };
 extern struct proc procs[MAX_PROCS];
+extern struct proc *cwd_owner;      /* whose current directory DOS has now */
+extern int cwd_on;
+void cwd_read(struct proc *p);
 
 /* threads (thread.c): one kernel thread each (vendor API 310h-316h) */
 #define MAX_THREADS 64

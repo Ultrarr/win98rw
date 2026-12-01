@@ -470,6 +470,9 @@ struct proc *proc_spawn(const char *path, const char *cmd)
     for (u32 i = 0; i < 3; i++)
         p->std_h[i] = me->std_h[i];     /* inherited: the same handles */
     p->env = env;
+    if (!me->cwd[0] && cwd_owner == me)
+        cwd_read(me);
+    strcpy_(p->cwd, me->cwd);      /* starts in its parent's directory */
     p->env_own = me->env_own;
     strcpy_(p->path, path);
     u32 n = strlen(cmd);

@@ -6,7 +6,7 @@ how everything is built and tested. Status and plans: [PLAN.md](PLAN.md).
 ## How it works
 
 ```
- DOS (FreeDOS)  ──  W98RW.COM [/T] [file.VXD ...]          loader/
+ DOS (FreeDOS)  ──  W98RW.COM [/T] [/H] [file.VXD ...]     loader/
                       │ checks the CPU, A20, EMM386/HIMEM,
                       │ reads W98RW.SYS, SYSTEM.DAT, USER.DAT
                       ▼
@@ -22,8 +22,9 @@ how everything is built and tested. Status and plans: [PLAN.md](PLAN.md).
 ```
 
 1. `W98RW.COM` (`loader/w98rw.asm`) starts from DOS, like `WIN.COM`: it
-   detects the processor, refuses to run under EMM386/JemmEx and HIMEM,
-   turns on A20, reads the kernel and the registry hives, switches to
+   detects the processor and the memory (INT 15h AX=E801h, with the
+   hole some BIOSes leave at 15 MiB; `/H` pretends there is one),
+   refuses to run under EMM386/JemmEx and HIMEM, turns on A20, reads the kernel and the registry hives, switches to
    protected mode and jumps to the kernel at 1 MiB. A small part stays
    resident: the stubs for calls from V86 and the V86MMGR buffer.
 2. The kernel turns on paging, maps all physical memory at 0xC0000000 and
@@ -104,7 +105,7 @@ is no longer shared.
 | Directory | Result | What is inside |
 |---|---|---|
 | `w32run.asm` | `W32RUN.COM` | becomes a 32-bit DPMI client, maps KERNEL32 |
-| `kernel32/` | `KERNEL32.DLL` | `k32.c` entry and DOS/DPMI calls; `pe.c` PE loader (a failed load is undone, `FreeLibrary` unloads), with the copies of programs that are started again; `proc.c` processes, switching and waiting; `thread.c` threads and synchronisation objects; `exc.c` structured exceptions; `api.c` the main API (files, memory, heaps, modules, CreateProcess); `compat.c` what programs of the Windows 98 era need on top (file mappings, 16-bit file calls, temporary files, profile structures); `console.c` console; `res.c` resources; `profile.c` INI (the file used last stays in memory); `dosvm.c` DOS windows (`W98RW_*`); `nls.c` code pages and locales |
+| `kernel32/` | `KERNEL32.DLL` | `k32.c` entry and DOS/DPMI calls, the current directory of each process; `pe.c` PE loader (a failed load is undone, `FreeLibrary` unloads), with the copies of programs that are started again; `proc.c` processes, switching and waiting; `thread.c` threads and synchronisation objects; `exc.c` structured exceptions; `api.c` the main API (files, memory, heaps, modules, CreateProcess); `compat.c` what programs of the Windows 98 era need on top (file mappings, 16-bit file calls, temporary files, profile structures); `console.c` console; `res.c` resources; `profile.c` INI (the file used last stays in memory); `dosvm.c` DOS windows (`W98RW_*`); `nls.c` code pages and locales |
 | `msvcrt/` | `MSVCRT.DLL` | `crt.c` startup, memory, strings, maths; `stdio.c` descriptors, FILE, printf/scanf; `eh.c` Visual C++ exception support (`_except_handler3`, `_CxxThrowException`, operator new/delete) |
 | `gdi32/` | `GDI32.DLL` | `disp.c` screen (VBE/VGA); `ddi.c` VBE mode list and mode switching for DirectDraw (`W98RW_Disp*`, `w32/lib/w98disp.h`); `drv.c` a Windows 98 display driver as the screen (`W98RW_DISPLAY`, through W16HOST); `obj.c` objects and DCs; `draw.c` drawing, text and BitBlt; `font.c` bitmap fonts from .FON; `dib.c` DIBs; `compat.c` polygon regions, region data, metafile and printing calls that find nothing |
 | `user32/` | `USER32.DLL` | `wnd.c` windows; `msg.c` queue, input, timers; `ctl.c` buttons, statics, dialogs, MessageBox; `edit.c`, `list.c`, `combo.c`, `scroll.c`, `menu.c`; `dlg.c` dialog templates; `res.c` resources; `draw.c` colours, metrics, text, clipboard; `hook.c` accelerators, hooks, window regions; `kbd.c` keyboard layouts; `lang.c` USER's own words in English and Russian; `fault.c` the "illegal operation" box |
@@ -185,7 +186,7 @@ sound devices and an `adlib` for FM, on the 486 and Pentium III profiles.
 | `DOSWTEST` | `tests/doswtest.asm` | DOS windows for the GUI (INT 2Fh AH=D9h) |
 | `VXDTEST` + `TESTVXD.VXD` | `tests/vxdtest.asm`, `tests/testvxd.asm` | VMM services, V86 API, INT and port trapping, VPICD, the Sound Blaster node in CONFIGMG, VXDLDR, semaphores, V86MMGR |
 | `SBTEST`, `SBTEST /V` | `tests/sbtest.asm` | SB16 sound through DMA and IRQ, in VM 1 and in a new VM |
-| `W32TEST` | `tests/w32test.c` | KERNEL32: console, memory (reserving, committing, running out of it), files, modules (with `W32TDLL.DLL` and `W32TDL2.DLL` from `tests/w32tdll.c`: a `DllMain` that refuses, a missing import, unloading), child processes, threads, exceptions, host calls with bad pointers, a thread without a stack |
+| `W32TEST` | `tests/w32test.c` | KERNEL32: console, memory (reserving, committing, running out of it), files, modules (with `W32TDLL.DLL` and `W32TDL2.DLL` from `tests/w32tdll.c`: a `DllMain` that refuses, a missing import, unloading), child processes, threads, exceptions, host calls with bad pointers, a thread without a stack, 30 files open at once, heaps made and destroyed, a current directory for each process |
 | `CONTEST` | `tests/contest.c` | the Win32 console |
 | `CRTTEST` | `tests/crttest.c` | an ordinary C program through MSVCRT |
 | `NLSTEST` | `tests/nlstest.c`, `nlstest.rc` | code pages, locales, resources by language, Cyrillic fonts, the Russian keyboard layout, ANSI and OEM file names |

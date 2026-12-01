@@ -211,8 +211,68 @@ int rm_int(u8 vec, struct rm *r)
     return 0;
 }
 
+/* The current directory. DOS has one (per drive), and all Win32 processes
+ * are one DOS program, so each process keeps its own in p->cwd and DOS is
+ * moved there before a call of a process other than the one whose
+ * directory it has. Processes in the same directory cost nothing. */
+struct proc *cwd_owner;              /* set when the processes are (k32_init_api) */
+int cwd_on;
+#define CWD_AT (XB_DATA - 96)       /* a corner of the transfer buffer, put back after use */
+
+/* p's directory from DOS, which has it now */
+void cwd_read(struct proc *p)
+{
+    u8 keep[96];
+    memcpy(keep, xb + CWD_AT, sizeof keep);
+    struct rm r = { 0 };
+    r.eax = 0x1900;
+    rm_int(0x21, &r);
+    xb[CWD_AT] = (u8)('A' + (r.eax & 0xFF));
+    xb[CWD_AT + 1] = ':';
+    xb[CWD_AT + 2] = '\\';
+    xb[CWD_AT + 3] = 0;
+    memset(&r, 0, sizeof r);
+    r.eax = 0x4700;
+    r.esi = xb_off(xb + CWD_AT + 3);
+    r.ds = r.es = boot.rmseg;
+    rm_int(0x21, &r);
+    xb[CWD_AT + sizeof p->cwd - 1] = 0;
+    strcpy_(p->cwd, (char *)xb + CWD_AT);
+    memcpy(xb + CWD_AT, keep, sizeof keep);
+}
+
+static void cwd_switch(void)
+{
+    struct proc *was = cwd_owner;
+    if (was && !was->cwd[0])
+        cwd_read(was);
+    cwd_owner = cur;
+    if (!cur->cwd[0]) {             /* never told: it stays where DOS is */
+        if (was)
+            strcpy_(cur->cwd, was->cwd);
+        return;
+    }
+    if (was && !stricmp_(was->cwd, cur->cwd))
+        return;
+    u8 keep[96];
+    memcpy(keep, xb + CWD_AT, sizeof keep);
+    struct rm r = { 0 };
+    r.eax = 0x0E00;
+    r.edx = (u32)((cur->cwd[0] | 0x20) - 'a');
+    rm_int(0x21, &r);
+    strcpy_((char *)xb + CWD_AT, cur->cwd);
+    memset(&r, 0, sizeof r);
+    r.eax = 0x3B00;
+    r.edx = xb_off(xb + CWD_AT);
+    r.ds = r.es = boot.rmseg;
+    rm_int(0x21, &r);               /* a directory that is gone: DOS stays where it was */
+    memcpy(xb + CWD_AT, keep, sizeof keep);
+}
+
 int dos(struct rm *r)
 {
+    if (cwd_on && cwd_owner != cur)
+        cwd_switch();
     /* a call that changes files, or starts a DOS program that may */
     switch ((r->eax >> 8) & 0xFF) {
     case 0x3D:
@@ -232,8 +292,11 @@ int dos(struct rm *r)
     if (!r->ds) r->ds = boot.rmseg;
     if (!r->es) r->es = boot.rmseg;
     r->flags = 0;
+    u32 ah = (r->eax >> 8) & 0xFF;
     if (rm_int(0x21, r))
         return 1;
+    if (ah == 0x4B)
+        cur->cwd[0] = 0;            /* a DOS program may have moved */
     return r->flags & 1;
 }
 

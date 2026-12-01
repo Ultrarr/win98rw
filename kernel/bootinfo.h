@@ -7,7 +7,7 @@
 #define BOOT_MAX_VXD 8
 struct bootinfo {
     u32 magic;
-    u32 ext_kb;         /* extended memory above 1 MiB, KiB */
+    u32 ext_kb;         /* where memory ends, KiB above 1 MiB */
     u32 conv_kb;        /* conventional memory, KiB (INT 12h) */
     u32 kernel_phys;
     u32 kernel_size;
@@ -35,6 +35,8 @@ struct bootinfo {
     u16 kpath_seg, kpath_off;           /* full path of W98RW.SYS (loader memory) */
     u16 xlat_seg, xlat_off, xlat_len;   /* resident V86MMGR translation buffer */
     u32 reg_phys[2], reg_size[2];       /* SYSTEM.DAT, USER.DAT (size 0: none) */
+    u32 low_kb;                         /* not 0: memory stops this many KiB above 1 MiB
+                                         * and goes on at 16 MiB (INT 15h E801h) */
 } PACKED;
 extern struct bootinfo boot;
 #endif
