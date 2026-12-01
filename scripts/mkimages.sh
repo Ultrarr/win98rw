@@ -9,6 +9,8 @@
 #                         for QEMU with other sound chips (WSS, AC'97)
 #   build/rec.img         (1.44 MB) W98RW /T and RECTEST /R: recording from
 #                         QEMU's AC'97 input
+#   build/video.img       (1.44 MB) GUITEST, DXTEST and D3DTEST on QEMU's
+#                         Cirrus Logic card, with our chip driver
 #   build/bench.img       starts DOS, then W98RW and the desktop shell from
 #   build/bench-hd.img    this IDE disk, with W32PROBE /B in the shell's
 #                         [Startup] (scripts/bench.sh, docs/BENCH.md)
@@ -123,6 +125,13 @@ mcopy -o -i "$b/sound.img" "$b/DONE.COM" ::/
 # scripts/test-qemu.sh), the second time with the codec at 48 kHz only
 mk "$b/rec.img" '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'W32RUN RECTEST /T /R' 'SET W98RW_AC97=48' 'W32RUN RECTEST /T /R' 'DONE'
 mcopy -o -i "$b/rec.img" "$b/DONE.COM" ::/
+# video.img: GDI and DirectDraw on our chip driver, with QEMU's Cirrus
+# Logic CL-GD5446 (-vga cirrus): as it is, as the older Cirrus chips
+# (W98RW_ACCEL=compat: pattern fills, no colour keys), and DirectDraw
+# without it (W98RW_DDHAL=0) for the HEL's speed on the same card
+only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/SYS1251.FON" "$b/SYS1252.FON" "$b/OEM866.FON" "$b/OEM437.FON" "$b/GUITEST.EXE" "$b/DDRAW.DLL" "$b/DXTEST.EXE" "$b/D3DIM.DLL" "$b/D3DTEST.EXE" "$b/TESTVXD.VXD")
+mk "$b/video.img" '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'W32RUN GUITEST /T' 'W32RUN DXTEST /T' 'W32RUN D3DTEST /T' 'SET W98RW_ACCEL=compat' 'W32RUN GUITEST /T' 'W32RUN DXTEST /T' 'SET W98RW_ACCEL=' 'SET W98RW_DDHAL=0' 'W32RUN DXTEST /T' 'SET W98RW_DDHAL=' 'DONE'
+mcopy -o -i "$b/video.img" "$b/DONE.COM" ::/
 only=()
 
 # build/bench.img + build/bench-hd.img: boot like a user's machine (no

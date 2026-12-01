@@ -38,6 +38,10 @@ first line names the build. Each artifact contains:
   has, and `rec.img`: `RECTEST /R`, recording from QEMU's AC'97 input. It starts the kernel with `W98RW /T /H`: `/H` makes the loader
   report a memory hole from 15 to 16 MiB, as some BIOSes have, and the
   log must say `mm: no memory from 00f00000 to 16 MiB`;
+- `video.img`: GUITEST, DXTEST and D3DTEST for QEMU's Cirrus Logic card
+  (`-vga cirrus`), with our chip driver, as the older Cirrus chips
+  (`W98RW_ACCEL=compat`) and DirectDraw on the HEL (`W98RW_DDHAL=0`)
+  ([directx/hal.md](directx/hal.md));
 - `hd.img`: the hard disk for the automatic tests (C: with `HDTEST.COM`
   and `HDTEST.TXT`); QEMU attaches it as a second drive;
 - `bench.img` and `bench-hd.img`: the floppy and the IDE disk of the
@@ -420,6 +424,28 @@ Write `interactive.img` to a floppy, or copy `W98RW.COM` and `W98RW.SYS`
 into one folder on a bootable DOS medium and run `W98RW` (without `/T`),
 then `V86TEST`. If EMM386 or JemmEx is loaded, the loader refuses to work
 and says so: boot without them.
+
+## Chip drivers on the laptops
+
+Our own drivers for the display chips' blitters ([directx/hal.md](directx/hal.md))
+are tested in CI on QEMU's Cirrus Logic 5446 only. On a laptop with a
+chip we have a driver for (today: the Libretto 20CT, Cirrus Logic
+CL-GD7548), from `interactive.img`:
+
+1. `W32RUN DXTEST`. It shows moving sprites for eight seconds, then the
+   summary. Expect `DXTEST: device Cirrus Logic CL-GD7548` (on a chip we
+   have no driver for: `win98rw DirectDraw HEL`), the speed lines, and
+   `DXTEST: PASS`. Note any garbage on the screen during the sprites.
+2. `SET W98RW_DDHAL=0`, then `W32RUN DXTEST` again: the same test with
+   the CPU doing all blits, for comparison. `SET W98RW_DDHAL=` afterwards.
+3. `W32RUN GUITEST` (expect `GUITEST: PASS` and a normal window), then
+   `W32RUN SHELL`: open the Start menu and a few windows, drag them
+   around and over each other, open and close the DOS window. Look for
+   areas that are not redrawn, wrong colours or stripes.
+4. If something is wrong: `SET W98RW_ACCEL=0` turns the chip driver off
+   everywhere; repeat the step that failed, to see whether it is ours.
+5. On Windows 98 on the same laptop, DXTEST writes `DXTEST.LOG` next to
+   itself: send it with the win98rw summary lines, for the comparison.
 
 ## Native Windows 98 display drivers on the laptops
 

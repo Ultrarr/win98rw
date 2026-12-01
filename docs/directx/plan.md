@@ -271,6 +271,13 @@ tests once stage DX-1 has the harness.
 
 Acceleration for the 2D chips, through the DDHAL-style interface.
 
+Status (2026-12-01): the Cirrus Logic driver works (fills, copies,
+source colour keys; GDI and DirectDraw share the blitter), tested in CI
+on QEMU's 5446, see [hal.md](hal.md). Still to do: the kernel services
+(write combining, memory-mapped interrupt acknowledge, DMA memory), the
+other chips, overlays, the hardware cursor, the check on the Libretto
+20CT.
+
 1. **Cirrus BitBLT** (QEMU `cirrus-vga`, Libretto 20CT): video-to-video
    blits, fills, transparent blits; the first driver, testable in CI.
 2. **C&T HiQV** (Libretto 70CT; 86Box 69000): blits, overlay.
