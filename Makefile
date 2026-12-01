@@ -328,7 +328,7 @@ DRVSRC := tools/drvinst/main.c tools/drvinst/inf.c tools/drvinst/install.c commo
 DRVHDR := $(wildcard tools/drvinst/*.h common/*.h)
 $(B)/DRVINST.EXE: $(DRVSRC) $(DRVHDR)
 	@mkdir -p $(B)
-	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation \
+	$(MINGW) -Os -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation \
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
 		-Wl,--disable-dynamicbase -o $@ $(DRVSRC)
 
@@ -339,7 +339,7 @@ $(B)/control.res.o: tools/control/control.rc tools/control/cplres.h
 	$(WINDRES) -o $@ $<
 $(B)/CONTROL.EXE: $(CPLSRC) $(B)/control.res.o $(DRVHDR) tools/control/settings.h tools/control/cplres.h
 	@mkdir -p $(B)
-	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -Wno-cast-function-type \
+	$(MINGW) -Os -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -Wno-cast-function-type \
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,windows:4.0 \
 		-Wl,--disable-dynamicbase -o $@ $(CPLSRC) $(B)/control.res.o -luser32 -lgdi32
 
@@ -360,7 +360,7 @@ $(B)/regedit.res.o: w32/regedit/regedit.rc w32/regedit/regwin.h
 
 $(B)/REGEDIT.EXE: $(REGEDITSRC) $(B)/regedit.res.o w32/regedit/regtext.h w32/regedit/regwin.h
 	@mkdir -p $(B)
-	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation \
+	$(MINGW) -Os -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation \
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
 		-Wl,--disable-dynamicbase -o $@ $(REGEDITSRC) $(B)/regedit.res.o -ladvapi32 -luser32 -lgdi32
 
