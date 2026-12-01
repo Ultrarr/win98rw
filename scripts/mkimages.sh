@@ -7,6 +7,9 @@
 #                         hardware)
 #   build/sound.img       (1.44 MB) W98RW /T, SNDTEST and DSTEST only, for QEMU
 #                         with other sound chips (WSS, AC'97)
+#   build/input.img       (1.44 MB) W98RW, then DITEST showing the keyboard,
+#                         the mouse and the joystick live, and the control
+#                         panel's game controllers page (86Box, real hardware)
 #   build/bench.img       starts DOS, then W98RW and the desktop shell from
 #   build/bench-hd.img    this IDE disk, with W32PROBE /B in the shell's
 #                         [Startup] (scripts/bench.sh, docs/BENCH.md)
@@ -111,6 +114,11 @@ mcopy -o -i "$b/interactive.img" "$b/NEWVM.COM" "$b/FM.EXE" "$root/apps/fm/FM.IN
 only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/WINMM.DLL" "$b/DSOUND.DLL" "$b/SNDTEST.EXE" "$b/DSTEST.EXE" "$b/TESTVXD.VXD")
 mk "$b/sound.img" '@ECHO OFF' 'W98RW /T /H TESTVXD.VXD' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'SET W98RW_AC97=48' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'DONE'
 mcopy -o -i "$b/sound.img" "$b/DONE.COM" ::/
+# input.img: DirectInput and the joystick on hardware (DITEST and its DLLs
+# do not fit on interactive.img)
+only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/MSVCRT.DLL"
+      "$b/SYS1251.FON" "$b/OEM866.FON" "$b/WINMM.DLL" "$b/DINPUT.DLL" "$b/DINPUT8.DLL" "$b/DITEST.EXE" "$b/CONTROL.EXE")
+mk "$b/input.img" '@ECHO OFF' 'W98RW' 'IF ERRORLEVEL 1 GOTO END' 'W32RUN DITEST' 'W32RUN CONTROL joystick' ':END'
 only=()
 
 # build/bench.img + build/bench-hd.img: boot like a user's machine (no

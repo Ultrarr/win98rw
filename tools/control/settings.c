@@ -6,6 +6,7 @@
 #include "settings.h"
 #include "../drvinst/install.h"
 #include "../../common/reg.h"
+#include "../../common/joy.h"
 
 #define DISPLAY_KEY "HKLM\\Config\\0001\\Display\\Settings"
 #define MOUSE_KEY "HKCU\\Control Panel\\Mouse"
@@ -192,4 +193,31 @@ int cpl_set_lang(const struct cpl_lang *l)
     reg_set_str(cp, "ACP", "1251");
     reg_set_str(cp, "OEMCP", "866");
     return 1;
+}
+
+/* ---------------------------------------------------------- joysticks */
+
+int cpl_get_joy(int n, struct joy_hwconfig *c)
+{
+    char v[32];
+    snprintf(v, sizeof v, "Joystick%dConfiguration", n);
+    struct rval *r = reg_value(reg_open_path("HKLM\\" JOY_REG_CURRENT, 0), v);
+    memset(c, 0, sizeof *c);
+    if (!r || r->len != sizeof *c)
+        return 0;
+    memcpy(c, r->data, sizeof *c);
+    return 1;
+}
+
+void cpl_set_joy(int n, const struct joy_hwconfig *c)
+{
+    char v[32];
+    snprintf(v, sizeof v, "Joystick%dConfiguration", n);
+    struct rkey *k = reg_open_path("HKLM\\" JOY_REG_CURRENT, c != 0);
+    if (!k)
+        return;
+    if (c)
+        reg_set(k, v, 3 /* REG_BINARY */, c, sizeof *c);
+    else
+        reg_delete_value(k, v);
 }

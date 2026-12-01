@@ -41,9 +41,18 @@
  *   413h  EBX = 1: start the kernel's PS/2 mouse driver. EAX = 0, or
  *         5 when the port is in use (a DOS driver), 21 when no mouse
  *         answers. EBX = 0: stop it.
+ *   414h  read the game port (port 201h, common/joy.h): EBX = the axes
+ *         wanted (bits 0-3: joystick 1 X, Y, joystick 2 X, Y; 0 = all).
+ *         -> ECX = time of axis 0 | axis 1 << 16, EDX = axis 2 | axis 3
+ *         << 16, in PIT counts, FFFFh for an axis that did not answer;
+ *         EBX = the port's byte at the end (bits 4-7: buttons, 0 = down).
+ *         Interrupts are off during the read (at most 2.5 ms). When none
+ *         of the wanted axes answered, the next second's reads of them
+ *         answer the same at once (no game port: no cost).
  * Errors: EAX = 87 (bad argument). The mouse driver stops when the client
  * ends. */
 #include "kernel.h"
+#include "../common/joy.h"
 
 typedef signed short s16;
 
@@ -287,6 +296,60 @@ int input_irq12(void)
     return 1;
 }
 
+/* ----------------------------------------------------------- game port */
+
+static u32 joy_dead_ms;
+static u8 joy_dead;                 /* axes that did not answer at joy_dead_ms */
+
+static void joy_read(struct regs *r)
+{
+    unsigned mask = r->ebx & 0xF ? r->ebx & 0xF : 0xF;
+    u16 t[4];
+    u8 port;
+    if (joy_dead && !(mask & ~joy_dead) && vtd_ms() - joy_dead_ms < 1000) {
+        t[0] = t[1] = t[2] = t[3] = JOY_NOAXIS;
+        port = inb(0x201);
+    } else {
+        struct joy_edge e[JOY_MAXEDGES];
+        int n = 0;
+        u32 f = irq_off();
+        u64 t0 = vtd_counts();
+        u16 last = 0;
+        outb(0x201, 0xFF);
+        for (;;) {
+            u8 v = inb(0x201) & 0xF;
+            u32 dt = (u32)(vtd_counts() - t0);
+            u16 t16 = (u16)(dt < 0xFFFE ? dt : 0xFFFE);
+            if (!n || v != e[n - 1].bits) {
+                if (n == JOY_MAXEDGES)
+                    n--;            /* a noisy port: keep the latest */
+                e[n].t = t16;
+                e[n].before = n ? last : 0;
+                e[n].bits = v;
+                n++;
+            }
+            last = t16;
+            if (!(v & mask) || dt > JOY_TIMEOUT)
+                break;
+        }
+        port = inb(0x201);
+        irq_restore(f);
+        joy_decode(e, n, t);
+        u8 dead = 0;
+        for (int i = 0; i < 4; i++)
+            if (t[i] == JOY_NOAXIS || t[i] > JOY_TIMEOUT) {
+                t[i] = JOY_NOAXIS;
+                dead |= (u8)(1u << i);
+            }
+        joy_dead = (mask & ~dead) ? 0 : dead;
+        joy_dead_ms = vtd_ms();
+    }
+    r->ecx = t[0] | (u32)t[1] << 16;
+    r->edx = t[2] | (u32)t[3] << 16;
+    r->ebx = port;
+    r->eax = 0;
+}
+
 /* ---------------------------------------------------------- vendor API */
 
 static int umem(u32 p, u32 n)
@@ -355,6 +418,9 @@ void input_vendor_call(struct regs *r)
             mouse_stop();
             r->eax = 0;
         }
+        return;
+    case 0x414:
+        joy_read(r);
         return;
     }
     r->eax = 87;
