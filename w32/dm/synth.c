@@ -979,7 +979,8 @@ static HRESULT WINAPI lc_time(IReferenceClock *t, REFERENCE_TIME *p)
 static HRESULT WINAPI lc_advise(IReferenceClock *t, REFERENCE_TIME b, REFERENCE_TIME s, HANDLE h, DWORD *c) { return E_NOTIMPL; }
 static HRESULT WINAPI lc_periodic(IReferenceClock *t, REFERENCE_TIME b, REFERENCE_TIME p, HANDLE h, DWORD *c) { return E_NOTIMPL; }
 static HRESULT WINAPI lc_unadvise(IReferenceClock *t, DWORD c) { return S_FALSE; }
-static const IReferenceClockVtbl latclock_vt = { lc_qi, lc_addref, lc_release, lc_time, lc_advise, lc_periodic, lc_unadvise };
+/* (void *): see ck_vt in dmcom.c */
+static const IReferenceClockVtbl latclock_vt = { lc_qi, lc_addref, lc_release, lc_time, (void *)lc_advise, (void *)lc_periodic, lc_unadvise };
 
 static HRESULT WINAPI kks_qi(IKsControl *t, REFIID r, void **o) { return k_qi(&sk_ks(t)->iface, r, o); }
 static ULONG WINAPI kks_addref(IKsControl *t) { return k_addref(&sk_ks(t)->iface); }

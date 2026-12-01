@@ -202,7 +202,9 @@ static HRESULT WINAPI ck_periodic(IReferenceClock *t, REFERENCE_TIME b, REFERENC
     return E_NOTIMPL;
 }
 static HRESULT WINAPI ck_unadvise(IReferenceClock *t, DWORD c) { return S_FALSE; }
-static const IReferenceClockVtbl ck_vt = { ck_qi, ck_addref, ck_release, ck_time, ck_advise, ck_periodic, ck_unadvise };
+/* (void *): newer mingw-w64 headers declare the advise handles and cookies
+   as DWORD_PTR (strmif.h), older ones as HANDLE and DWORD (dmusicc.h). */
+static const IReferenceClockVtbl ck_vt = { ck_qi, ck_addref, ck_release, ck_time, (void *)ck_advise, (void *)ck_periodic, ck_unadvise };
 
 IReferenceClock *dm_new_sysclock(void)
 {
