@@ -6,11 +6,14 @@
  * moves the mouse through the QEMU monitor (sendkey, mouse_move,
  * mouse_button). Checked: immediate and buffered data, sequence numbers
  * and times, event notification, a DirectInput 8 action map, the
- * exclusive mouse, losing the foreground.
+ * exclusive mouse, losing the foreground. Joysticks: QEMU has no game
+ * port, so a joystick is configured in the registry as the control panel
+ * does it and must show in WINMM and DirectInput as not plugged in.
  *
  * "DITEST /T" runs the checks and exits (code = failed check, 0 = pass);
  * the input steps wait at most 20 s each. Without /T (interactive.img,
- * real hardware) it shows the keys and the mouse live until Esc.
+ * real hardware) it shows the keys, the mouse and the first joystick live
+ * until Esc.
  * On Windows 98 it writes DITEST.LOG instead of the debug console.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
@@ -18,6 +21,9 @@
 #define DIRECTINPUT_VERSION 0x0800
 #include <windows.h>
 #include <dinput.h>
+#include <mmsystem.h>
+#include <mmddk.h>
+#include "../common/joy.h"
 
 /* dinput.h declares these only for DIRECTINPUT_VERSION < 0x0800 */
 HRESULT WINAPI DirectInputCreateA(HINSTANCE, DWORD, LPDIRECTINPUTA *, LPUNKNOWN);
@@ -498,17 +504,156 @@ static void t_release(void)
     CHECK(IDirectInput_Release(di) == 0, "DirectInput release");
 }
 
+/* ---------------------------------------------------------- joysticks */
+
+static int n_joy;
+static GUID joy_guid;
+static DWORD joy_type;
+
+static BOOL CALLBACK on_joy(LPCDIDEVICEINSTANCEA d, LPVOID ref)
+{
+    (void)ref;
+    if (!n_joy++) {
+        joy_guid = d->guidInstance;
+        joy_type = d->dwDevType;
+    }
+    return DIENUM_CONTINUE;
+}
+
+static int count_joys(IDirectInputA *d, DWORD flags)
+{
+    n_joy = 0;
+    HR(IDirectInput_EnumDevices(d, DIDEVTYPE_JOYSTICK, on_joy, NULL, flags), DI_OK);
+    return n_joy;
+}
+
+static int joy_reg(const JOYREGHWCONFIG *c)
+{
+    HKEY k;
+    if (RegCreateKeyExA(HKEY_LOCAL_MACHINE, JOY_REG_CURRENT, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &k, NULL))
+        return 0;
+    LONG r = c ? RegSetValueExA(k, "Joystick1Configuration", 0, REG_BINARY, (const BYTE *)c, sizeof *c)
+               : RegDeleteValueA(k, "Joystick1Configuration");
+    RegCloseKey(k);
+    joyConfigChanged(0);
+    return r == 0;
+}
+
+static void t_joystick(void)
+{
+    JOYCAPSA jc;
+    JOYINFOEX ji;
+    CHECK(joyGetNumDevs() == 16, "joyGetNumDevs %u", joyGetNumDevs());
+    memset(&ji, 0, sizeof ji);
+    ji.dwSize = sizeof ji;
+    ji.dwFlags = JOY_RETURNALL;
+    MMRESULT pos = joyGetPosEx(0, &ji);
+    if (!on_w98rw || pos == JOYERR_NOERROR) {
+        /* Windows 98, or a game port with a stick (86Box, real hardware) */
+        note("joystick 1: %u, %d DirectInput joysticks attached", pos, count_joys(di, DIEDFL_ATTACHEDONLY));
+        return;
+    }
+    CHECK(pos == JOYERR_PARMS, "no joystick configured, no port: %u", pos);
+    CHECK(joyGetDevCapsA(0, &jc, sizeof jc) == JOYERR_PARMS, "caps without a joystick");
+    CHECK(joyGetDevCapsA((UINT_PTR)-1, &jc, sizeof jc) == JOYERR_NOERROR && !lstrcmpA(jc.szRegKey, JOY_REG_DRIVER),
+          "registry key %s", jc.szRegKey);
+    CHECK(count_joys(di, DIEDFL_ALLDEVICES) == 0, "DirectInput joysticks without one: %d", n_joy);
+
+    /* a 3-axis, 4-button joystick as the control panel writes it */
+    JOYREGHWCONFIG c;
+    memset(&c, 0, sizeof c);
+    c.hws.dwFlags = JOY_HWS_HASZ;
+    c.hws.dwNumButtons = 4;
+    c.dwUsageSettings = JOY_US_PRESENT;
+    c.dwType = JOY_HW_3A_4B_GENERIC;
+    c.hwv.dwCalFlags = JOY_ISCAL_XY | JOY_ISCAL_Z;
+    CHECK(joy_reg(&c), "write the configuration");
+    memset(&jc, 0, sizeof jc);
+    HR(joyGetDevCapsA(0, &jc, sizeof jc), JOYERR_NOERROR);
+    CHECK(jc.wNumAxes == 3 && jc.wNumButtons == 4 && (jc.wCaps & JOYCAPS_HASZ) && !(jc.wCaps & JOYCAPS_HASR) &&
+          jc.wXmax == 65535 && !lstrcmpA(jc.szPname, "3-axis, 4-button joystick"),
+          "caps %u axes %u buttons %x %s", jc.wNumAxes, jc.wNumButtons, jc.wCaps, jc.szPname);
+    JOYCAPSW jw;
+    HR(joyGetDevCapsW(0, &jw, sizeof jw), JOYERR_NOERROR);
+    CHECK(jw.wNumAxes == 3 && jw.szPname[0] == '3' && jw.szRegKey[0] == 'm', "caps W");
+    CHECK(joyGetDevCapsA(1, &jc, sizeof jc) == JOYERR_PARMS, "joystick 2 (the port's second stick is used)");
+    CHECK(joyGetPosEx(0, &ji) == JOYERR_UNPLUGGED, "configured, not plugged in");
+    JOYINFO jo;
+    CHECK(joyGetPos(0, &jo) == JOYERR_UNPLUGGED, "joyGetPos unplugged");
+    ji.dwSize = 20;
+    CHECK(joyGetPosEx(0, &ji) == JOYERR_PARMS, "JOYINFOEX size");
+    ji.dwSize = sizeof ji;
+    CHECK(joyGetPosEx(16, &ji) == JOYERR_PARMS, "joystick 17");
+    UINT th = 0;
+    CHECK(joySetThreshold(0, 500) == JOYERR_NOERROR && joyGetThreshold(0, &th) == JOYERR_NOERROR && th == 500,
+          "threshold %u", th);
+    CHECK(joySetCapture(win, 0, 50, TRUE) == JOYERR_UNPLUGGED, "capture unplugged");
+
+    /* DirectInput sees it, not attached */
+    CHECK(count_joys(di, DIEDFL_ALLDEVICES) == 1, "DirectInput joysticks %d", n_joy);
+    CHECK(GET_DIDEVICE_SUBTYPE(joy_type) == DIDEVTYPEJOYSTICK_TRADITIONAL && joy_guid.Data1 == GUID_Joystick.Data1,
+          "joystick type %x", (unsigned)joy_type);
+    CHECK(count_joys(di, DIEDFL_ATTACHEDONLY) == 0, "attached joysticks %d", n_joy);
+    HR(IDirectInput_GetDeviceStatus(di, &joy_guid), DI_NOTATTACHED);
+    IDirectInputDeviceA *j = NULL;
+    HR(IDirectInput_CreateDevice(di, &joy_guid, &j, NULL), DI_OK);
+    if (!j)
+        return;
+    DIDEVCAPS dc;
+    memset(&dc, 0, sizeof dc);
+    dc.dwSize = sizeof dc;
+    HR(IDirectInputDevice_GetCapabilities(j, &dc), DI_OK);
+    CHECK(dc.dwAxes == 3 && dc.dwButtons == 4 && !dc.dwPOVs && (dc.dwFlags & DIDC_POLLEDDEVICE) &&
+          !(dc.dwFlags & DIDC_ATTACHED), "joystick caps %u %u %x", (unsigned)dc.dwAxes, (unsigned)dc.dwButtons,
+          (unsigned)dc.dwFlags);
+    n_objs = n_axes = n_buttons = 0;
+    HR(IDirectInputDevice_EnumObjects(j, on_obj, NULL, DIDFT_ALL), DI_OK);
+    CHECK(n_objs == 7 && n_axes == 3 && n_buttons == 4, "joystick objects %d %d %d", n_objs, n_axes, n_buttons);
+    HR(IDirectInputDevice_SetDataFormat(j, &c_dfDIJoystick), DI_OK);
+    DIPROPRANGE r = { { sizeof r, sizeof(DIPROPHEADER), DIJOFS_X, DIPH_BYOFFSET }, -1000, 1000 };
+    HR(IDirectInputDevice_SetProperty(j, DIPROP_RANGE, &r.diph), DI_OK);
+    r.lMin = r.lMax = 0;
+    HR(IDirectInputDevice_GetProperty(j, DIPROP_RANGE, &r.diph), DI_OK);
+    CHECK(r.lMin == -1000 && r.lMax == 1000, "range %d %d", (int)r.lMin, (int)r.lMax);
+    DIPROPDWORD p = { { sizeof p, sizeof(DIPROPHEADER), 0, DIPH_DEVICE }, 0 };
+    HR(IDirectInputDevice_GetProperty(j, DIPROP_JOYSTICKID, &p.diph), DI_OK);
+    CHECK(p.dwData == 0, "joystick id %u", (unsigned)p.dwData);
+    HR(IDirectInputDevice_SetCooperativeLevel(j, win, DISCL_EXCLUSIVE | DISCL_BACKGROUND), DI_OK);
+    HR(IDirectInputDevice_Acquire(j), (HRESULT)DIERR_UNPLUGGED);
+    CHECK(IDirectInputDevice_Release(j) == 0, "joystick release");
+    HR(IDirectInput_CreateDevice(di, &GUID_Joystick, &j, NULL), DI_OK);
+    if (j)
+        IDirectInputDevice_Release(j);
+    n_joy = 0;
+    HR(IDirectInput8_EnumDevices(di8, DI8DEVCLASS_GAMECTRL, on_joy, NULL, DIEDFL_ALLDEVICES), DI_OK);
+    CHECK(n_joy == 1 && GET_DIDEVICE_TYPE(joy_type) == DI8DEVTYPE_JOYSTICK, "DI8 game controllers %d type %x", n_joy,
+          (unsigned)joy_type);
+
+    CHECK(joy_reg(NULL), "remove the configuration");
+    CHECK(joyGetDevCapsA(0, &jc, sizeof jc) == JOYERR_PARMS, "removed");
+    note("joysticks (no game port): ok");
+}
+
 /* ------------------------------------------------------ interactive */
 
-static char line1[128], line2[128];
+static char line1[128], line2[128], line3[128];
 
 static void live(void)
 {
+    IDirectInputDevice_Unacquire(kbd);  /* the checks leave them acquired */
+    IDirectInputDevice_Unacquire(mouse);
     HR(IDirectInputDevice_SetCooperativeLevel(kbd, win, DISCL_NONEXCLUSIVE | DISCL_BACKGROUND), DI_OK);
     HR(IDirectInputDevice_Acquire(kbd), DI_OK);
     IDirectInputDevice_SetCooperativeLevel(mouse, win, DISCL_NONEXCLUSIVE | DISCL_BACKGROUND);
     IDirectInputDevice_Acquire(mouse);
     LONG x = 0, y = 0, z = 0;
+    IDirectInputDeviceA *j = NULL;
+    IDirectInputDevice2A *j2 = NULL;
+    if (count_joys(di, DIEDFL_ATTACHEDONLY) && SUCCEEDED(IDirectInput_CreateDevice(di, &joy_guid, &j, NULL))) {
+        IDirectInputDevice_SetDataFormat(j, &c_dfDIJoystick);
+        IDirectInputDevice_Acquire(j);
+        IDirectInputDevice_QueryInterface(j, &IID_IDirectInputDevice2A, (void **)&j2);
+    }
     for (;;) {
         pump();
         Sleep(30);
@@ -527,13 +672,27 @@ static void live(void)
                 n += wsprintfA(line1 + n, " %02X", i);
         wsprintfA(line2, "Mouse x %d y %d wheel %d buttons %d%d%d  (Esc ends)", (int)x, (int)y, (int)z,
                   ms.rgbButtons[0] ? 1 : 0, ms.rgbButtons[1] ? 1 : 0, ms.rgbButtons[2] ? 1 : 0);
+        DIJOYSTATE js;
+        memset(&js, 0, sizeof js);
+        if (j2 && SUCCEEDED(IDirectInputDevice2_Poll(j2)) &&
+            SUCCEEDED(IDirectInputDevice_GetDeviceState(j, sizeof js, &js)))
+            wsprintfA(line3, "Joystick x %d y %d z %d rz %d buttons %d%d%d%d", (int)js.lX, (int)js.lY, (int)js.lZ,
+                      (int)js.lRz, js.rgbButtons[0] ? 1 : 0, js.rgbButtons[1] ? 1 : 0, js.rgbButtons[2] ? 1 : 0,
+                      js.rgbButtons[3] ? 1 : 0);
+        else
+            wsprintfA(line3, "No joystick (Control Panel, Game controllers)");
         HDC dc = GetDC(win);
-        RECT rc = { 0, 0, 480, 60 };
+        RECT rc = { 0, 0, 480, 66 };
         FillRect(dc, &rc, GetStockObject(WHITE_BRUSH));
         TextOutA(dc, 4, 4, line1, lstrlenA(line1));
         TextOutA(dc, 4, 24, line2, lstrlenA(line2));
+        TextOutA(dc, 4, 44, line3, lstrlenA(line3));
         ReleaseDC(win, dc);
     }
+    if (j2)
+        IDirectInputDevice2_Release(j2);
+    if (j)
+        IDirectInputDevice_Release(j);
 }
 
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) { return DefWindowProcA(h, m, wp, lp); }
@@ -554,7 +713,7 @@ void __stdcall start(void)
     wc.lpszClassName = "ditest";
     wc.hbrBackground = GetStockObject(WHITE_BRUSH);
     RegisterClassA(&wc);
-    win = CreateWindowExA(0, "ditest", "DITEST", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 40, 40, 500, 120, NULL, NULL,
+    win = CreateWindowExA(0, "ditest", "DITEST", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 40, 40, 500, 140, NULL, NULL,
                           inst, NULL);
     CHECK(win != NULL, "CreateWindow");
     SetForegroundWindow(win);
@@ -563,6 +722,7 @@ void __stdcall start(void)
     t_enum();
     t_keyboard();
     t_mouse_static();
+    t_joystick();
     if (!test_mode) {
         live();
         t_release();

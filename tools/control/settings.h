@@ -11,6 +11,9 @@
  *            HKCU\Keyboard Layout\Preload  "1"="00000409", "2"="00000419"
  *            HKCU\Keyboard Layout\Toggle  Hotkey="1" (see docs/NLS.md)
  *            HKLM\System\CurrentControlSet\Control\Nls\CodePage  ACP, OEMCP
+ *   joystick HKLM\System\CurrentControlSet\Control\MediaResources\Joystick\
+ *            <driver>\CurrentJoystickSettings  Joystick1Configuration
+ *            (binary JOYREGHWCONFIG, common/joy.h)
  * No user interface here: the code is shared by CONTROL.EXE and the host
  * unit tests. */
 #ifndef CONTROL_SETTINGS_H
@@ -53,6 +56,11 @@ void cpl_set_sound(const char *desc);
  * start. */
 void cpl_get_lang(struct cpl_lang *l);
 int cpl_set_lang(const struct cpl_lang *l);
+/* Joystick n's configuration (n 1 or 2): get returns 0 when there is
+ * none; set with c 0 removes it. */
+struct joy_hwconfig;
+int cpl_get_joy(int n, struct joy_hwconfig *c);
+void cpl_set_joy(int n, const struct joy_hwconfig *c);
 /* Installed devices (with a Driver= key), of one class or all (cls 0). */
 int cpl_devices(struct cpl_dev *out, int max, const char *cls);
 
