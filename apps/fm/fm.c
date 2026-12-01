@@ -157,6 +157,7 @@ static char cmd[MAX_PATH];
 static char status[MAX_PATH + 64];
 static char ini[MAX_PATH];
 static int busy, cancel, drive_mode = -1;
+static int fresh = 1;           /* the panels were read at the start and nothing ran since */
 static DWORD drives_mask;
 
 static int add_entry(PANEL *p, const char *name, DWORD attr, DWORD size,
@@ -1645,6 +1646,10 @@ static LRESULT CALLBACK wnd_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_ACTIVATE:
+        if (LOWORD(wp) != WA_INACTIVE && fresh) {
+            fresh = 0;                  /* the first time: read a moment ago */
+            break;
+        }
         if (LOWORD(wp) != WA_INACTIVE && !busy) {
             /* files may have changed while another program ran */
             DWORD m = GetLogicalDrives();

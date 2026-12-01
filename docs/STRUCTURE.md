@@ -40,7 +40,7 @@ how everything is built and tested. Status and plans: [PLAN.md](PLAN.md).
 | Range | What is there |
 |---|---|
 | 00000000–0010FFFF | VM 1 (DOS): 1 MiB identity mapped + HMA |
-| 00400000–AFFFFFFF | memory of a Win32 process; each process has its own (DPMI, vendor API 300h–304h; threads 310h–315h, exceptions 316h/317h, waiting for messages 318h/319h); pages are allocated on first touch |
+| 00400000–AFFFFFFF | memory of a Win32 process; each process has its own (DPMI, vendor API 300h–304h; threads 310h–315h, exceptions 316h/317h, waiting for messages 318h/319h, handing the CPU to the receiver of a message and back 31Ah/31Bh); pages are allocated on first touch |
 | 6A000000, 6B000000, 6C000000 | DDRAW.DLL, DSOUND.DLL, D3DIM.DLL (in process memory, a copy for each process) |
 | 78000000 | MSVCRT.DLL (in process memory) |
 | B8000000–BFFFFFFF | shared area of the system DLLs, one copy for all processes; shared heap and shared memory blocks from B8000000, the DLLs at the top |
@@ -91,7 +91,7 @@ is no longer shared.
 | `vm.c` | several VMs: memory, scheduler, shared DOS, screens, keyboard, DOS windows for the GUI (INT 2Fh AH=D9h) |
 | `vpic.c`, `vtd.c`, `vdmad.c` | virtual PIC, timer and DMA for each VM |
 | `xms.c` | XMS 3.0 |
-| `dpmi.c` | DPMI 0.9 host; process address spaces; P6 instruction emulation; the "W98RW" vendor entry (INT 2Fh AX=168Ah); client threads and address spaces (vendor API 300h–319h) |
+| `dpmi.c` | DPMI 0.9 host; process address spaces; P6 instruction emulation; the "W98RW" vendor entry (INT 2Fh AX=168Ah); client threads and address spaces (vendor API 300h–31Bh) |
 | `kdrv.c` | services for ring-3 drivers (vendor API 400h–40Fh): clock, linear to physical address, IRQs with an acknowledge program and a counter |
 | `le.c` | LE (VxD) loader |
 | `vmm.c`, `vmmint.h`, `vmmsvc.h`, `vxdcall.asm` | VMM services for VxDs, INT 20h dynamic links, service names for the log, PM API |
@@ -104,7 +104,7 @@ is no longer shared.
 | Directory | Result | What is inside |
 |---|---|---|
 | `w32run.asm` | `W32RUN.COM` | becomes a 32-bit DPMI client, maps KERNEL32 |
-| `kernel32/` | `KERNEL32.DLL` | `k32.c` entry and DOS/DPMI calls; `pe.c` PE loader; `proc.c` processes, switching and waiting; `thread.c` threads and synchronisation objects; `exc.c` structured exceptions; `api.c` the main API (files, memory, heaps, modules, CreateProcess); `compat.c` what programs of the Windows 98 era need on top (file mappings, 16-bit file calls, temporary files, profile structures); `console.c` console; `res.c` resources; `profile.c` INI; `dosvm.c` DOS windows (`W98RW_*`); `nls.c` code pages and locales |
+| `kernel32/` | `KERNEL32.DLL` | `k32.c` entry and DOS/DPMI calls; `pe.c` PE loader, with the copies of programs that are started again; `proc.c` processes, switching and waiting; `thread.c` threads and synchronisation objects; `exc.c` structured exceptions; `api.c` the main API (files, memory, heaps, modules, CreateProcess); `compat.c` what programs of the Windows 98 era need on top (file mappings, 16-bit file calls, temporary files, profile structures); `console.c` console; `res.c` resources; `profile.c` INI (the file used last stays in memory); `dosvm.c` DOS windows (`W98RW_*`); `nls.c` code pages and locales |
 | `msvcrt/` | `MSVCRT.DLL` | `crt.c` startup, memory, strings, maths; `stdio.c` descriptors, FILE, printf/scanf; `eh.c` Visual C++ exception support (`_except_handler3`, `_CxxThrowException`, operator new/delete) |
 | `gdi32/` | `GDI32.DLL` | `disp.c` screen (VBE/VGA); `ddi.c` VBE mode list and mode switching for DirectDraw (`W98RW_Disp*`, `w32/lib/w98disp.h`); `drv.c` a Windows 98 display driver as the screen (`W98RW_DISPLAY`, through W16HOST); `obj.c` objects and DCs; `draw.c` drawing, text and BitBlt; `font.c` bitmap fonts from .FON; `dib.c` DIBs; `compat.c` polygon regions, region data, metafile and printing calls that find nothing |
 | `user32/` | `USER32.DLL` | `wnd.c` windows; `msg.c` queue, input, timers; `ctl.c` buttons, statics, dialogs, MessageBox; `edit.c`, `list.c`, `combo.c`, `scroll.c`, `menu.c`; `dlg.c` dialog templates; `res.c` resources; `draw.c` colours, metrics, text, clipboard; `hook.c` accelerators, hooks, window regions; `kbd.c` keyboard layouts; `lang.c` USER's own words in English and Russian; `fault.c` the "illegal operation" box |

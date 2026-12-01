@@ -84,11 +84,19 @@ struct face {
     int removed;                /* RemoveFontResource */
     char name[LF_FACESIZE];
     u32 drv_font[2];            /* drv.c: the realized font for the display driver, normal and bold */
+    struct gtab *gt;            /* font.c: where each of the 256 characters is, made on first use */
+};
+/* a face's characters, looked up once: width, the rows that have ink
+ * (top to bot - 1; equal: none) and the bits (NULL: none) */
+struct gtab {
+    u8 w[256], top[256], bot[256];
+    const u8 *bits[256];
 };
 struct font { LOGFONTA lf; const struct face *face; int bold; };   /* bold: made up from a normal face */
 void font_init(void);
 const struct face *font_match(const LOGFONTA *lf);
 int glyph(const struct face *f, u8 c, const u8 **bits);  /* width; bits: columns of 8 pixels, h bytes each */
+const struct gtab *face_glyphs(const struct face *f);   /* NULL (a width over 255): ask glyph() */
 void face_metrics(const struct face *f, const struct font *ft, TEXTMETRICA *tm);
 struct gpal { int n; PALETTEENTRY e[256]; };
 struct gobj {
@@ -117,10 +125,7 @@ struct dc {
     HBITMAP def_bitmap;
     int org_x, org_y;           /* surface position of device (0,0) */
     int vp_x, vp_y, win_x, win_y; /* viewport and window origins */
-    struct rl vis;              /* visible part, surface coordinates */
-    struct rl clip;             /* the application's clip region (device coordinates) */
     int has_clip;
-    struct rl eff;              /* vis & clip: what drawing may touch */
     COLORREF text, bk;
     int bkmode, rop2, align, stretch, mapmode, relabs, polyfill;
     POINT cur;
@@ -129,6 +134,10 @@ struct dc {
     HWND hwnd;                  /* set by USER32 */
     int saved;                  /* SaveDC level */
     struct dc *save_next;
+    /* the lists stay last: obj.c zeroes and copies a DC only up to here */
+    struct rl vis;              /* visible part, surface coordinates */
+    struct rl clip;             /* the application's clip region (device coordinates) */
+    struct rl eff;              /* vis & clip: what drawing may touch */
 };
 struct dc *dc_get(HDC h);
 void dc_update(struct dc *d);           /* recompute eff */

@@ -66,6 +66,8 @@ static u8 bios_flags(void)
  * windows invalidated, a timer set. */
 static void (WINAPI *k32_wake)(DWORD);
 static DWORD (WINAPI *k32_waitmsg)(DWORD);
+static DWORD (WINAPI *k32_sendwait)(DWORD, DWORD);  /* W98RW_SendWait: wake, switch to it, wait */
+static void (WINAPI *k32_reply)(DWORD);             /* W98RW_Reply: wake and switch to it */
 static void link_wait(void)
 {
     static int looked;
@@ -75,6 +77,8 @@ static void link_wait(void)
     HMODULE k = GetModuleHandleA("KERNEL32.DLL");
     k32_wake = (void *)GetProcAddress(k, "W98RW_Wake");
     k32_waitmsg = (void *)GetProcAddress(k, "W98RW_WaitMessage");
+    k32_sendwait = (void *)GetProcAddress(k, "W98RW_SendWait");
+    k32_reply = (void *)GetProcAddress(k, "W98RW_Reply");
 }
 
 void wake(DWORD tid)
@@ -206,6 +210,9 @@ static struct xmsg {
 } xq[MAX_XMSG];
 static void yield(void);
 static void wait_for(int use_timers);
+static void show_cursor(void);
+static void display_poll(void);
+static void input_idle(void);
 
 /* a copy in the shared heap of what lp points to, for the messages whose
  * lParam is a pointer; copied back after the call */
@@ -268,22 +275,39 @@ static void unmarshal(UINT m, WPARAM wp, LPARAM lp, LPARAM copy, int n)
     mem_free((void *)copy);
 }
 
-/* messages other processes sent to this one: called where it waits */
+/* messages other processes sent to this one: called where it waits. The
+ * sender goes on as soon as its answer is there (W98RW_Reply switches to
+ * it): what this thread has left to do, such as painting, comes after. */
+static int xwaiting;                /* messages in xq nobody has taken yet */
 static void take_sent(void)
 {
+    if (!xwaiting)
+        return;
     DWORD me = MET();
     for (int i = 0; i < MAX_XMSG; i++) {
         struct xmsg *x = &xq[i];
         if (x->state != X_WAIT || x->to != me)
             continue;
         x->state = X_TAKEN;
+        xwaiting--;
         struct wnd *w = W(x->h);
         in_send++;
         LRESULT r = w && w->proc ? w->proc(x->h, x->m, x->wp, x->lp) : 0;
         in_send--;
         x->r = r;
-        x->state = x->orphan ? X_FREE : X_DONE;
-        wake(x->from);
+        if (x->orphan) {
+            x->state = X_FREE;
+            continue;
+        }
+        x->state = X_DONE;
+        link_wait();
+        if (k32_reply)
+            k32_reply(x->from);
+        else
+            wake(x->from);
+        if (!xwaiting)
+            return;
+        i = -1;                     /* others may have come meanwhile */
     }
 }
 
@@ -319,9 +343,21 @@ LRESULT xsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp)
     x->r = 0;
     x->orphan = 0;
     x->state = X_WAIT;
-    wake(x->to);
-    while (x->state != X_DONE)
-        wait_for(0);                /* takes messages sent to us meanwhile */
+    xwaiting++;
+    link_wait();
+    if (k32_sendwait) {
+        /* straight to the receiver and, with its answer, straight back */
+        show_cursor();
+        for (int first = 1; x->state != X_DONE; first = 0) {
+            if (first ? k32_sendwait(x->to, 100) : k32_waitmsg(100))
+                display_poll();
+            take_sent();            /* messages sent to us meanwhile */
+        }
+    } else {
+        wake(x->to);
+        while (x->state != X_DONE)
+            wait_for(0);            /* takes messages sent to us meanwhile */
+    }
     LRESULT r = x->r;
     x->state = X_FREE;
     if (copy)
@@ -958,6 +994,7 @@ EXPORT BOOL WINAPI PeekMessageA(MSG *m, HWND h, UINT lo, UINT hi, UINT flags)
 {
     if (peek(m, h, lo, hi, flags))
         return TRUE;
+    input_idle();
     if (!(flags & PM_NOYIELD))
         yield();
     return FALSE;
@@ -965,16 +1002,20 @@ EXPORT BOOL WINAPI PeekMessageA(MSG *m, HWND h, UINT lo, UINT hi, UINT flags)
 
 EXPORT BOOL WINAPI GetMessageA(MSG *m, HWND h, UINT lo, UINT hi)
 {
-    while (!peek(m, h, lo, hi, PM_REMOVE))
+    while (!peek(m, h, lo, hi, PM_REMOVE)) {
+        input_idle();
         wait_for(1);
+    }
     return m->message != WM_QUIT;
 }
 
 EXPORT BOOL WINAPI WaitMessage(void)
 {
     MSG m;
-    while (!peek(&m, NULL, 0, 0, PM_NOREMOVE))
+    while (!peek(&m, NULL, 0, 0, PM_NOREMOVE)) {
+        input_idle();
         wait_for(1);
+    }
     return TRUE;
 }
 
@@ -1001,7 +1042,55 @@ EXPORT DWORD WINAPI MsgWaitForMultipleObjectsEx(DWORD n, const HANDLE *h, DWORD 
 {
     return MsgWaitForMultipleObjects(n, h, FALSE, ms, mask);
 }
-EXPORT DWORD WINAPI WaitForInputIdle(HANDLE h, DWORD ms) { return 0; }
+
+/* Processes that have looked for a message and found none: they are
+ * through with their start and wait for input (WaitForInputIdle) */
+#define MAX_IDLE 16                 /* KERNEL32 runs no more processes */
+static DWORD idle_pids[MAX_IDLE];
+static DWORD idle_last;             /* the one that went idle last: nothing to note */
+
+static void input_idle(void)
+{
+    DWORD p = ME();
+    if (p == idle_last)
+        return;
+    idle_last = p;
+    int free_i = -1;
+    for (int i = 0; i < MAX_IDLE; i++) {
+        if (idle_pids[i] == p)
+            return;
+        if (!idle_pids[i] && free_i < 0)
+            free_i = i;
+    }
+    if (free_i >= 0)
+        idle_pids[free_i] = p;
+    wake(0);                        /* whoever waits for it looks again */
+}
+
+EXPORT DWORD WINAPI WaitForInputIdle(HANDLE h, DWORD ms)
+{
+    static DWORD (WINAPI *pid_of)(HANDLE);
+    if (!pid_of)
+        pid_of = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_ProcessId");
+    DWORD end = GetTickCount() + ms;
+    for (;;) {
+        DWORD p = pid_of ? pid_of(h) : 0;
+        if (!p || p == ME())
+            return WAIT_FAILED;
+        for (int i = 0; i < MAX_IDLE; i++)
+            if (idle_pids[i] == p)
+                return 0;
+        int left = ms == INFINITE ? 100 : (int)(end - GetTickCount());
+        if (left <= 0)
+            return WAIT_TIMEOUT;
+        link_wait();
+        if (k32_waitmsg)
+            k32_waitmsg(left < 100 ? (DWORD)left : 100);
+        else
+            yield();
+        take_sent();
+    }
+}
 
 EXPORT LRESULT WINAPI DispatchMessageA(const MSG *m)
 {
@@ -1153,6 +1242,13 @@ void mouse_release(void) { mouse_btn &= ~1; }
 void msg_end(DWORD pid, DWORD tid)
 {
     hooks_thread_end(pid, tid);
+    if (!tid) {
+        for (int i = 0; i < MAX_IDLE; i++)
+            if (idle_pids[i] == pid)
+                idle_pids[i] = 0;
+        if (idle_last == pid)
+            idle_last = 0;
+    }
     for (int i = 0; i < qlen; i++)
         if (ENDED(qpid[(qhead + i) % QLEN], qtid[(qhead + i) % QLEN]))
             q[(qhead + i) % QLEN].hwnd = (HWND)1, qpid[(qhead + i) % QLEN] = qtid[(qhead + i) % QLEN] = 0;
@@ -1163,13 +1259,19 @@ void msg_end(DWORD pid, DWORD tid)
         if (ENDED(quits[i].pid, quits[i].tid))
             quits[i].pid = quits[i].tid = 0;
     for (int i = 0; i < MAX_XMSG; i++) {
-        if ((xq[i].state == X_WAIT || xq[i].state == X_TAKEN) && ENDED(xq[i].to_p, xq[i].to))
+        if ((xq[i].state == X_WAIT || xq[i].state == X_TAKEN) && ENDED(xq[i].to_p, xq[i].to)) {
+            if (xq[i].state == X_WAIT)
+                xwaiting--;
             xq[i].r = 0, xq[i].state = X_DONE;
+        }
         if (xq[i].state != X_FREE && ENDED(xq[i].from_p, xq[i].from)) {
             if (xq[i].state == X_TAKEN)
                 xq[i].orphan = 1;   /* the receiver frees it */
-            else
+            else {
+                if (xq[i].state == X_WAIT)
+                    xwaiting--;
                 xq[i].state = X_FREE;
+            }
         }
     }
 }

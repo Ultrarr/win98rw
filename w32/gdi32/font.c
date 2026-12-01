@@ -261,6 +261,45 @@ int glyph(const struct face *f, u8 c, const u8 **bits)
     return (int)w;
 }
 
+/* The table of a face's 256 characters, made when text in it is first
+ * measured or drawn: a character is then a few table looks, and the
+ * rows above and below its ink are never walked. NULL when a width does
+ * not fit a byte. */
+const struct gtab *face_glyphs(const struct face *cf)
+{
+    struct face *f = (struct face *)cf;
+    static struct gtab none;
+    if (f->gt)
+        return f->gt == &none ? NULL : f->gt;
+    struct gtab *t = mem_alloc(sizeof *t);
+    if (!t)
+        return NULL;
+    for (int c = 0; c < 256; c++) {
+        const u8 *g;
+        int w = glyph(f, (u8)c, &g);
+        if (w > 255) {
+            mem_free(t);
+            f->gt = &none;
+            return NULL;
+        }
+        t->w[c] = (u8)w;
+        t->bits[c] = g;
+        int top = f->h, bot = 0;
+        for (int k = 0; g && k < (w + 7) / 8; k++)
+            for (int r = 0; r < f->h && r < 255; r++)
+                if (g[k * f->h + r]) {
+                    if (r < top) top = r;
+                    if (r + 1 > bot) bot = r + 1;
+                }
+        if (top > bot)
+            top = bot = 0;
+        t->top[c] = (u8)top;
+        t->bot[c] = (u8)bot;
+    }
+    f->gt = t;
+    return t;
+}
+
 /* ----------------------------------------------------------- matching */
 
 static const char *const aliases[][2] = {

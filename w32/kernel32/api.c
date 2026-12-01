@@ -544,26 +544,76 @@ EXPORT BOOL WINAPI SetFileAttributesA(LPCSTR name, DWORD attr)
     return TRUE;
 }
 
-/* A: and B: only when the BIOS reports floppies; C: to Z: when DOS knows
- * the drive (INT 21h/4408h answers for it, also for CD-ROM and network) */
-EXPORT DWORD WINAPI GetLogicalDrives(void)
+/* a byte of the DOS VM's memory, which is ours too, by segment and offset */
+static const u8 *rm_ptr(u32 seg, u32 off)
 {
-    struct rm r = { 0 };
+    u32 a = ((seg & 0xFFFF) << 4) + (off & 0xFFFF);
+    __asm__ volatile("" : "+r"(a));     /* not a null pointer, whatever the compiler thinks */
+    return (const u8 *)a;
+}
+
+/* C: to Z: as DOS answers for each (INT 21h/4408h: 0Fh is "invalid
+ * drive"; other errors, 1 from a network or CD-ROM redirector, still mean
+ * the drive is there): 24 calls */
+static DWORD drives_ioctl(void)
+{
     DWORD mask = 0;
-    rm_int(0x11, &r);
-    if (r.eax & 1) {
-        u32 n = (r.eax >> 6 & 3) + 1;
-        mask |= n > 1 ? 3 : 1;
-    }
     for (u32 d = 3; d <= 26; d++) {
-        memset(&r, 0, sizeof r);
+        struct rm r = { 0 };
         r.eax = 0x4408; r.ebx = d;
-        /* 0Fh is "invalid drive"; other errors (1 from a network or CD-ROM
-         * redirector) still mean the drive is there */
         if (!dos(&r) || (r.eax & 0xFFFF) != 0x0F)
             mask |= 1u << (d - 1);
     }
     return mask;
+}
+
+/* The same from DOS's own table of drives, without a call: the current
+ * directory structures (the array at offset 16h of the list of lists,
+ * INT 21h AH=52h; LASTDRIVE entries of 58h bytes) have a flags word at
+ * 43h whose top two bits say that the drive is a disk or a redirector's.
+ * ~0 when the table is not where DOS 4 and later keep it. */
+static DWORD drives_cds(void)
+{
+    static const u8 *lol;
+    static int asked;
+    if (!asked) {
+        asked = 1;
+        struct rm r = { 0 };
+        r.eax = 0x5200;
+        if (!rm_int(0x21, &r) && ((r.es << 4) + (r.ebx & 0xFFFF)))
+            lol = rm_ptr(r.es, r.ebx);
+    }
+    if (!lol)
+        return ~0u;
+    u32 off = *(const u16 *)(lol + 0x16), seg = *(const u16 *)(lol + 0x18), last = lol[0x21];
+    if ((!seg && !off) || last < 3 || last > 26)
+        return ~0u;
+    const u8 *cds = rm_ptr(seg, off);
+    DWORD mask = 0;
+    for (u32 d = 2; d < last; d++)
+        if (*(const u16 *)(cds + d * 0x58 + 0x43) & 0xC000)
+            mask |= 1u << d;
+    return mask;
+}
+
+/* A: and B: only when the BIOS reports floppies (the equipment word at
+ * 0040:0010, what INT 11h returns); C: to Z: when DOS knows the drive.
+ * The first time both ways of asking DOS are compared: where they agree
+ * the table is read from then on, which needs no call at all. */
+EXPORT DWORD WINAPI GetLogicalDrives(void)
+{
+    static int cds_ok;                  /* 1: the table agrees with the calls, -1: it does not */
+    DWORD mask = 0;
+    u32 equip = *(const u16 *)rm_ptr(0x40, 0x10);
+    if (equip & 1)
+        mask |= (equip >> 6 & 3) ? 3 : 1;
+    DWORD c = cds_ok >= 0 ? drives_cds() : ~0u;
+    if (cds_ok > 0 && c != ~0u)
+        return mask | c;
+    DWORD m = drives_ioctl();
+    if (!cds_ok)
+        cds_ok = c == m ? 1 : -1;
+    return mask | m;
 }
 
 EXPORT BOOL WINAPI GetDiskFreeSpaceA(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPDWORD totc)
@@ -599,15 +649,42 @@ static void dta_to_find(const u8 *dta, LPWIN32_FIND_DATAA fd)
 
 static struct find *finds[MAX_HANDLES];     /* the DTA is at xb + 400h during a call */
 
+/* DOS finds files into its disk transfer area, which has to be ours at
+ * every call (a DOS program run from here leaves its own). DOS keeps the
+ * DTA's address in its swappable data area (INT 21h AX=5D06h, offset
+ * 0Ch): where a look there shows what was set, the DTA is only set again
+ * when it has changed, and listing a folder is one DOS call per file
+ * instead of two. */
+static void find_dta(void)
+{
+    static const u8 *sda;
+    static int sda_ok;                  /* 1: the address is seen there, -1: it is not */
+    u32 want = (u32)boot.rmseg << 16 | xb_off(xb + 0x400);
+    if (sda_ok > 0 && *(const u32 *)(sda + 0x0C) == want)
+        return;
+    struct rm r = { 0 };
+    r.eax = 0x1A00; r.edx = xb_off(xb + 0x400);
+    dos(&r);
+    if (!sda_ok) {
+        memset(&r, 0, sizeof r);
+        r.eax = 0x5D06;
+        sda_ok = -1;
+        if (!rm_int(0x21, &r) && !(r.flags & 1) && ((r.ds << 4) + (r.esi & 0xFFFF))) {
+            sda = rm_ptr(r.ds, r.esi);
+            if (*(const u32 *)(sda + 0x0C) == want)
+                sda_ok = 1;
+        }
+    }
+}
+
 EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN32_FIND_DATAA fd)
 {
     if (!pat || !put_str(pat, 0)) {
         SETERR(ERROR_INVALID_PARAMETER);
         return INVALID_HANDLE_VALUE;
     }
+    find_dta();
     struct rm r = { 0 };
-    r.eax = 0x1A00; r.edx = xb_off(xb + 0x400);
-    dos(&r);
     r.eax = 0x4E00; r.ecx = 0x37; r.edx = xb_off(xb);
     if (dos(&r)) {
         SETERR(dos_err(r.eax) == ERROR_NO_MORE_FILES ? ERROR_FILE_NOT_FOUND : dos_err(r.eax));
@@ -629,9 +706,8 @@ EXPORT BOOL WINAPI FindNextFileA(HANDLE h, LPWIN32_FIND_DATAA fd)
         return FALSE;
     struct find *f = finds[(u32)h / 4];
     memcpy(xb + 0x400, f->dta, 43);
+    find_dta();
     struct rm r = { 0 };
-    r.eax = 0x1A00; r.edx = xb_off(xb + 0x400);
-    dos(&r);
     r.eax = 0x4F00;
     if (dos(&r)) {
         SETERR(ERROR_NO_MORE_FILES);
@@ -1032,6 +1108,16 @@ EXPORT HANDLE WINAPI GetCurrentProcess(void) { return (HANDLE)0x7FFFFFFF; }
 EXPORT DWORD WINAPI GetCurrentProcessId(void) { return cur->pid; }
 
 
+/* win98rw, for USER32's WaitForInputIdle: the id of the running process
+ * behind a handle, 0 if it has ended or is no Win32 process */
+EXPORT DWORD WINAPI W98RW_ProcessId(HANDLE p)
+{
+    if (p == GetCurrentProcess())
+        return cur->pid;
+    struct proc *q = h_get(p, H_PROC) ? proc_of(p) : NULL;
+    return q && q->state == P_RUN ? q->pid : 0;
+}
+
 EXPORT BOOL WINAPI GetExitCodeProcess(HANDLE p, LPDWORD c)
 {
     if (p == GetCurrentProcess()) {
@@ -1290,10 +1376,14 @@ static const char *ext_of(const char *p)
     return e;
 }
 
+/* What find_program found: 1 a Win32 program, which pe_probe has left open
+ * for the loader, 2 another file */
+static int prog_kind;
+
 static int is_file(const char *p)
 {
-    DWORD a = GetFileAttributesA(p);
-    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+    prog_kind = pe_probe(p);
+    return prog_kind != 0;
 }
 
 /* Looks for name (with .COM, .EXE, .BAT when it has no extension) in dir */
@@ -1350,26 +1440,6 @@ static int find_program(char *out, const char *name)
     return 0;
 }
 
-/* MZ with a PE header at e_lfanew? */
-static int is_pe(const char *path)
-{
-    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (h == INVALID_HANDLE_VALUE)
-        return 0;
-    u8 mz[64];
-    DWORD got = 0;
-    int pe = 0;
-    if (ReadFile(h, mz, sizeof mz, &got, NULL) && got == sizeof mz && mz[0] == 'M' && mz[1] == 'Z') {
-        u32 off = *(u32 *)(mz + 0x3C);
-        u8 sig[4];
-        if (off >= 64 && SetFilePointer(h, (LONG)off, NULL, FILE_BEGIN) == off &&
-            ReadFile(h, sig, 4, &got, NULL) && got == 4 && !memcmp(sig, "PE\0\0", 4))
-            pe = 1;
-    }
-    CloseHandle(h);
-    return pe;
-}
-
 /* Hands the screen to a DOS program and takes it back, if USER32 has it */
 static void dos_screen(int to_dos)
 {
@@ -1386,6 +1456,9 @@ static void dos_screen(int to_dos)
     if (fn)
         ((void (WINAPI *)(void))fn)();
 }
+
+static u8 user_break;
+static void break_set(u32 on);
 
 /* INT 21h AX=4B00h: path and command tail in the transfer buffer */
 static int dos_exec(const char *path, const char *tail, DWORD *code)
@@ -1413,6 +1486,7 @@ static int dos_exec(const char *path, const char *tail, DWORD *code)
     *(u16 *)(blk + 10) = 0xFFFF;
     *(u16 *)(blk + 12) = 0xFFFF;
     dos_screen(1);
+    k32_break_restore();
     struct rm r = { 0 };
     r.eax = 0x4B00; r.edx = xb_off(p); r.ebx = xb_off(blk);
     int fail = dos(&r);
@@ -1423,6 +1497,8 @@ static int dos_exec(const char *path, const char *tail, DWORD *code)
         dos(&c);
         *code = c.eax & 0xFF;
     }
+    if (user_break)
+        break_set(0);
     dos_screen(0);
     if (fail) {
         SETERR(dos_err(err));
@@ -1482,6 +1558,7 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
         SETERR(ERROR_FILE_NOT_FOUND);
     } else if (!stricmp_(ext_of(path), ".BAT")) {
         static char comspec[MAX_PATH], args[260];
+        pe_probe_end();
         if (!GetEnvironmentVariableA("COMSPEC", comspec, sizeof comspec))
             strcpy_(comspec, "COMMAND.COM");
         u32 pl = strlen(path), tl = strlen(tail);
@@ -1493,7 +1570,7 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
             if (tl) { args[3 + pl] = ' '; strcpy_(args + 4 + pl, tail); }
             ok = dos_exec(comspec, args, &code);
         }
-    } else if (is_pe(path)) {
+    } else if (prog_kind == 1) {
         /* its command line as given, or the program's name */
         const char *line = cmd && *cmd ? cmd : app;
         while (*line == ' ' || *line == '\t')
@@ -1503,6 +1580,7 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
     } else {
         ok = dos_exec(path, tail, &code);
     }
+    pe_probe_end();
     if (cd) {
         DWORD e = last_error;
         SetCurrentDirectoryA(olddir);
@@ -1613,8 +1691,44 @@ EXPORT BOOL WINAPI IsProcessorFeaturePresent(DWORD f) { (void)f; return FALSE; }
 
 /* ----------------------------------------------------- process start */
 
+/* DOS's extended break checking (BREAK ON, which FreeDOS starts with) has
+ * DOS ask the BIOS for a key on every call, and that costs more than most
+ * of the calls themselves. Win32 programs get Ctrl+C from the console, not
+ * from DOS, so it is off while we run; DOS programs and the DOS we return
+ * to get the user's setting back. */
+static void break_set(u32 on)
+{
+    struct rm r = {0};
+    r.eax = 0x3301;
+    r.edx = on;
+    dos(&r);
+}
+
+static void break_off(void)
+{
+    struct rm r = {0};
+    r.eax = 0x3300;
+    dos(&r);
+    user_break = r.edx & 1;
+    if (user_break)
+        break_set(0);
+}
+
+void k32_break_restore(void)
+{
+    if (user_break)
+        break_set(1);
+}
+
+void k32_exit_to_dos(u32 code)
+{
+    k32_break_restore();
+    k32_unwind(code);
+}
+
 void k32_init_api(void)
 {
+    break_off();
     proc_init();
     pe_init_self();
     for (u32 i = 0; i < 3; i++) {

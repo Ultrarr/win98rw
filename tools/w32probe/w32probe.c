@@ -191,9 +191,44 @@ static void launch_text(char *buf, unsigned long long t)
         us_text(buf, t);
 }
 
-/* FM.EXE (the win98rw file manager, also a plain Win95/98 program): from
- * CreateProcess until its main window exists and answers a message */
-static unsigned long long run_fm(const char *dir)
+/* The folder FM.EXE is measured in, C:\BENCH: FM.EXE and FM.INI are there
+ * (scripts/mkimages.sh; on Windows 98 by hand, docs/BENCH.md), and 30
+ * files made here; FM.INI puts both panels on it. So FM lists and paints
+ * the same on both systems. */
+#define BENCH_DIR "C:\\BENCH"
+#define BENCH_FILES 30
+
+static void bench_files(void)
+{
+    char path[64], data[64];
+    DWORD n;
+    int i;
+    for (i = 0; i < (int)sizeof data; i++)
+        data[i] = (char)('A' + i % 26);
+    for (i = 1; i <= BENCH_FILES; i++) {
+        HANDLE h;
+        int k;
+        wsprintfA(path, BENCH_DIR "\\FILE%02d.TXT", i);
+        h = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (h == INVALID_HANDLE_VALUE)
+            continue;                   /* there already */
+        for (k = 0; k < i; k++)
+            WriteFile(h, data, sizeof data, &n, NULL);
+        CloseHandle(h);
+    }
+    /* both panels there, whatever folder FM is started from */
+    WritePrivateProfileStringA("Panels", "left", BENCH_DIR, BENCH_DIR "\\FM.INI");
+    WritePrivateProfileStringA("Panels", "right", BENCH_DIR, BENCH_DIR "\\FM.INI");
+    WritePrivateProfileStringA("Panels", "active", "0", BENCH_DIR "\\FM.INI");
+}
+
+/* FM.EXE (the win98rw file manager, also a plain Win95/98 program) in
+ * C:\BENCH, both panels on that folder: from CreateProcess until it has
+ * started, painted its window and waits for input (WaitForInputIdle), and
+ * the window answers a message. Not "until the window exists": how early
+ * another program sees a new window depends on when the scheduler lets it
+ * look, not on how long the start takes. */
+static unsigned long long run_fm(void)
 {
     char line[MAX_PATH + 16];
     STARTUPINFOA si;
@@ -202,21 +237,22 @@ static unsigned long long run_fm(const char *dir)
     HWND w = NULL;
     zero(&si, sizeof si);
     si.cb = sizeof si;
-    wsprintfA(line, "%sFM.EXE", dir);
-    if (GetFileAttributesA(line) == 0xFFFFFFFF)
-        lstrcpyA(line, "C:\\BENCH\\FM.EXE");   /* Windows 98: not in StartUp */
+    lstrcpyA(line, BENCH_DIR "\\FM.EXE");
     if (GetFileAttributesA(line) == 0xFFFFFFFF)
         return 0;
     t0 = now_ns();
     if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
         return 0;
+    WaitForInputIdle(pi.hProcess, 30000);
     while (!w && now_ns() - t0 < 30000000000ull) {
-        Sleep(0);
         w = FindWindowA("FMMain", NULL);
+        if (!w)
+            Sleep(0);
     }
     if (w)
         SendMessageA(w, WM_NULL, 0, 0);
     t1 = now_ns();
+    PHASE(0);                   /* the profile is of the start, not of the end */
     if (w)
         PostMessageA(w, WM_CLOSE, 0, 0);
     if (WaitForSingleObject(pi.hProcess, 10000) != WAIT_OBJECT_0) {
@@ -228,27 +264,30 @@ static unsigned long long run_fm(const char *dir)
     return w ? t1 - t0 : 0;
 }
 
-static void bench_launch(const char *self, const char *dir)
+static void bench_launch(const char *self)
 {
     char buf[160], a[24], b[24], c[24];
     unsigned long long con = ~0ull, gui = ~0ull, fm = ~0ull, t;
     int i;
-    for (i = 0; i < 3; i++) {   /* best of three: the first run fills caches */
-        PHASE(2);
+    bench_files();
+    /* best of three: the first run fills caches. The profiler's phases
+     * mark the last run only, which is like the one that counts. */
+    for (i = 0; i < 3; i++) {
+        if (i == 2) PHASE(2);
         t = run_child(self, "/C");
-        PHASE(3);
+        if (i == 2) PHASE(3);
         if (t && t < con) con = t;
         t = run_child(self, "/W");
         if (t && t < gui) gui = t;
-        PHASE(4);
-        t = run_fm(dir);
+        if (i == 2) PHASE(4);
+        t = run_fm();
         PHASE(0);
         if (t && t < fm) fm = t;
     }
     launch_text(a, con);
     launch_text(b, gui);
     launch_text(c, fm);
-    wsprintfA(buf, "LAUNCH exit_us=%s window_us=%s fm_us=%s\r\n", a, b, c);
+    wsprintfA(buf, "LAUNCH exit_us=%s window_us=%s fm_ready_us=%s\r\n", a, b, c);
     emit(buf);
 }
 
@@ -307,7 +346,7 @@ typedef BOOL (WINAPI *m32_t)(HANDLE, LPMODULEENTRY32);
 
 void __stdcall start(void)
 {
-    char buf[512], self[MAX_PATH], dir[MAX_PATH];
+    char buf[512], self[MAX_PATH];
     const char *cmd = GetCommandLineA();
     unsigned long long tsc0;
     DWORD t0;
@@ -317,7 +356,6 @@ void __stdcall start(void)
     snap_t snap;
     p32_t pfirst, pnext;
     m32_t mfirst, mnext;
-    int i, slash = 0;
 
     has_tsc = cpu_has_tsc();
     tsc0 = now_ns();
@@ -334,11 +372,6 @@ void __stdcall start(void)
     }
 
     GetModuleFileNameA(NULL, self, sizeof self);
-    for (i = 0; self[i]; i++) {
-        dir[i] = self[i];
-        if (self[i] == '\\') slash = i + 1;
-    }
-    dir[slash] = 0;
 
     debugcon = has_arg(cmd, 'd') ||
                GetFileAttributesA("C:\\PROBE.DBG") != 0xFFFFFFFF;
@@ -365,7 +398,7 @@ void __stdcall start(void)
 
     if (has_arg(cmd, 'b') || GetFileAttributesA("C:\\PROBE.BEN") != 0xFFFFFFFF) {
         bench_idle();
-        bench_launch(self, dir);
+        bench_launch(self);
         bench_ui(inst);
     }
 

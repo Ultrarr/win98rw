@@ -472,7 +472,12 @@ static int clock_text(const SYSTEMTIME *st, char *c, int n)
     return 5;
 }
 
-static void bar_layout(HDC dc)
+/* The fixed part of the layout: the widths of the Start button, the clock
+ * and the keyboard layout indicator. Measured once (bar_metrics_ok) and
+ * again when the language or a setting changes. */
+static int bar_metrics_ok;
+
+static void bar_metrics(HDC dc)
 {
     SIZE sz;
     HGDIOBJ old = SelectObject(dc, boldfont);
@@ -501,42 +506,61 @@ static void bar_layout(HDC dc)
     }
     SelectObject(dc, old);
     task_x = 2 + start_w + 4;
+    bar_metrics_ok = 1;
+}
+
+/* the task buttons share the room between the Start button and the clock */
+static void bar_layout(void)
+{
     int avail = scr_w - task_x - clock_w - 6;
     task_slot = ntasks ? avail / ntasks : avail;
     if (task_slot > 160) task_slot = 160;
     task_w = task_slot - 3;
 }
 
-static void bar_paint(HDC dc)
+/* Only what lies in the update rectangle is drawn: a task button that
+ * appears or changes does not redraw the Start button and the clock, the
+ * clock's minute does not redraw the buttons. */
+static int touches(const RECT *clip, int x, int w)
+{
+    return x < clip->right && x + w > clip->left;
+}
+
+static void bar_paint(HDC dc, const RECT *clip)
 {
     RECT rc;
     GetClientRect(bar, &rc);
     int w = rc.right, h = rc.bottom;
-    fill(dc, 0, 0, w, h, COLOR_3DFACE);
-    fill(dc, 0, 0, w, 1, COLOR_3DLIGHT);
-    fill(dc, 0, 1, w, 1, COLOR_3DHILIGHT);
+    if (!bar_metrics_ok) bar_metrics(dc);
+    bar_layout();
+    fill(dc, clip->left, 2, clip->right - clip->left, h - 2, COLOR_3DFACE);
+    fill(dc, clip->left, 0, clip->right - clip->left, 1, COLOR_3DLIGHT);
+    fill(dc, clip->left, 1, clip->right - clip->left, 1, COLOR_3DHILIGHT);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
-    bar_layout(dc);
+    HGDIOBJ old = SelectObject(dc, font);
 
     /* Start button with a small four-colour flag */
     int y = 4, bh = h - 6;
-    edge3d(dc, 2, y, start_w, bh, start_down, 0);
-    int d = start_down ? 1 : 0, fx = 6 + d, fy = y + (bh - 12) / 2 + d;
-    static const COLORREF flag[4] = { RGB(255, 0, 0), RGB(0, 160, 0), RGB(0, 0, 255), RGB(255, 200, 0) };
-    for (int q = 0; q < 4; q++) {
-        RECT r = { fx + (q & 1) * 6, fy + (q >> 1) * 6, fx + (q & 1) * 6 + 5, fy + (q >> 1) * 6 + 5 };
-        HBRUSH b = CreateSolidBrush(flag[q]);
-        FillRect(dc, &r, b);
-        DeleteObject(b);
+    if (touches(clip, 2, start_w)) {
+        edge3d(dc, 2, y, start_w, bh, start_down, 0);
+        int d = start_down ? 1 : 0, fx = 6 + d, fy = y + (bh - 12) / 2 + d;
+        static const COLORREF flag[4] = { RGB(255, 0, 0), RGB(0, 160, 0), RGB(0, 0, 255), RGB(255, 200, 0) };
+        for (int q = 0; q < 4; q++) {
+            RECT r = { fx + (q & 1) * 6, fy + (q >> 1) * 6, fx + (q & 1) * 6 + 5, fy + (q >> 1) * 6 + 5 };
+            HBRUSH b = CreateSolidBrush(flag[q]);
+            FillRect(dc, &r, b);
+            DeleteObject(b);
+        }
+        SelectObject(dc, boldfont);
+        text(dc, start_label, 20 + d, y + d, start_w - 22, bh, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+        SelectObject(dc, font);
     }
-    HGDIOBJ old = SelectObject(dc, boldfont);
-    text(dc, start_label, 20 + d, y + d, start_w - 22, bh, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
-    SelectObject(dc, font);
 
     /* Task buttons */
     for (int i = 0; i < ntasks; i++) {
         int x = task_x + i * task_slot;
+        if (!touches(clip, x, task_w)) continue;
         int down = tasks[i] == active && !IsIconic(tasks[i]);
         if (down) {
             /* pressed task: dithered light face in Windows 98; plain here */
@@ -551,24 +575,50 @@ static void bar_paint(HDC dc)
     }
 
     /* Clock */
-    SYSTEMTIME st;
-    GetLocalTime(&st);
-    char c[32];
-    clock_text(&st, c, sizeof c);
     int cx = w - clock_w - 2;
-    edge3d(dc, cx, y, clock_w, bh, 1, 1);
-    text(dc, c, cx + lang_w, y, clock_w - lang_w, bh, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
-    if (lang_w) {
-        int lang = LOWORD((DWORD)(UINT_PTR)GetKeyboardLayout(0)) & 0x3FF;
-        RECT r = { cx + 5, y + 3, cx + lang_w, y + bh - 3 };
-        HBRUSH b = CreateSolidBrush(RGB(0, 0, 128));
-        FillRect(dc, &r, b);
-        DeleteObject(b);
-        SetTextColor(dc, RGB(255, 255, 255));
-        text(dc, lang == LANG_RUSSIAN ? "Ru" : "En", r.left, y, r.right - r.left, bh, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
-        SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
+    if (touches(clip, cx, clock_w)) {
+        SYSTEMTIME st;
+        GetLocalTime(&st);
+        char c[32];
+        clock_text(&st, c, sizeof c);
+        edge3d(dc, cx, y, clock_w, bh, 1, 1);
+        text(dc, c, cx + lang_w, y, clock_w - lang_w, bh, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        if (lang_w) {
+            int lang = LOWORD((DWORD)(UINT_PTR)GetKeyboardLayout(0)) & 0x3FF;
+            RECT r = { cx + 5, y + 3, cx + lang_w, y + bh - 3 };
+            HBRUSH b = CreateSolidBrush(RGB(0, 0, 128));
+            FillRect(dc, &r, b);
+            DeleteObject(b);
+            SetTextColor(dc, RGB(255, 255, 255));
+            text(dc, lang == LANG_RUSSIAN ? "Ru" : "En", r.left, y, r.right - r.left, bh, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+            SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
+        }
     }
     SelectObject(dc, old);
+}
+
+/* the task buttons need painting: all of them, or from button i on */
+static void tasks_changed(int from)
+{
+    RECT r;
+    GetClientRect(bar, &r);
+    r.left = task_x + (from > 0 ? from * task_slot : 0);
+    r.right -= clock_w + 2;
+    if (!bar_metrics_ok) r.left = 0;
+    InvalidateRect(bar, &r, FALSE);
+}
+
+/* one task button */
+static void task_changed(HWND t)
+{
+    for (int i = 0; i < ntasks; i++)
+        if (tasks[i] == t) {
+            RECT r;
+            GetClientRect(bar, &r);
+            r.left = task_x + i * task_slot;
+            r.right = r.left + task_slot;
+            InvalidateRect(bar, &r, FALSE);
+        }
 }
 
 static void clock_arm(void)
@@ -582,8 +632,9 @@ static void clock_arm(void)
 static void open_start(void)
 {
     if (start_down) return;
+    RECT sr = { 0, 0, 2 + start_w + 2, BAR_H };
     start_down = 1;
-    InvalidateRect(bar, NULL, FALSE);
+    InvalidateRect(bar, &sr, FALSE);
     UpdateWindow(bar);
     RECT r;
     GetWindowRect(bar, &r);
@@ -592,7 +643,7 @@ static void open_start(void)
                             r.left + 2, r.top + 2, 0, bar, NULL);
     PostMessageA(bar, WM_NULL, 0, 0);
     start_down = 0;
-    InvalidateRect(bar, NULL, FALSE);
+    InvalidateRect(bar, &sr, FALSE);
     UpdateWindow(bar);
     if (id >= IDM_FIRST && id < IDM_FIRST + ncmds) launch(cmds[id - IDM_FIRST]);
 }
@@ -608,7 +659,7 @@ static void task_click(int i)
         SetForegroundWindow(w);
         active = w;
     }
-    InvalidateRect(bar, NULL, FALSE);
+    tasks_changed(0);
 }
 
 /* ---- SHELL /T: self test for CI ---------------------------------------- */
@@ -780,27 +831,42 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
     if (shellhook_msg && m == shellhook_msg) {
         HWND t = (HWND)lp;
+        int n = ntasks, slot = task_slot;
+        HWND was = active;
         switch (wp & 0x7fff) {
         case HSHELL_WINDOWCREATED: task_add(t); break;
         case HSHELL_WINDOWDESTROYED: task_remove(t); if (active == t) active = NULL; break;
         case HSHELL_WINDOWACTIVATED & 0x7fff: active = t; task_add(t); break;
-        case HSHELL_REDRAW: break;
-        case HSHELL_LANGUAGE: break;
+        case HSHELL_REDRAW: task_changed(t); return 0;
+        case HSHELL_LANGUAGE: bar_metrics_ok = 0; InvalidateRect(w, NULL, FALSE); return 0;
         default: return 0;
         }
-        InvalidateRect(w, NULL, FALSE);
+        /* repaint what changed: every button when their number changed
+         * their width or one went away, else the new one and the two that
+         * swapped the pressed look */
+        bar_layout();
+        if (task_slot != slot || ntasks < n)
+            tasks_changed(0);
+        else {
+            if (ntasks > n) tasks_changed(n);
+            if (was != active) { task_changed(was); task_changed(active); }
+        }
         return 0;
     }
     switch (m) {
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(w, &ps);
-        bar_paint(dc);
+        bar_paint(dc, &ps.rcPaint);
         EndPaint(w, &ps);
         return 0;
     }
     case WM_ERASEBKGND:
         return 1;
+    case WM_SETTINGCHANGE:      /* the time format may be another one */
+        bar_metrics_ok = 0;
+        InvalidateRect(w, NULL, FALSE);
+        break;
     case WM_MOUSEACTIVATE:      /* clicking the bar leaves the active task active */
         return MA_NOACTIVATE;
     case WM_LBUTTONDOWN: {
@@ -811,6 +877,7 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         int lx = cr.right - 2 - clock_w;
         if (lang_w && x >= lx && x < lx + lang_w) {
             ActivateKeyboardLayout((HKL)HKL_NEXT, 0);
+            bar_metrics_ok = 0;
             InvalidateRect(w, NULL, FALSE);
             return 0;
         }
@@ -830,7 +897,7 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         } else if (wp == TIMER_TEST) {
             test_tick();
         } else if (wp == TIMER_POLL && poll_tasks()) {
-            InvalidateRect(w, NULL, FALSE);
+            tasks_changed(0);
         }
         return 0;
     case WM_SYSCOMMAND:         /* Ctrl+Esc: USER sends SC_TASKLIST to the shell */

@@ -84,6 +84,8 @@ struct module *mod_first(void);
 struct module *mod_next(struct module *m);
 #define exe_mod (cur->exe)
 struct module *pe_load(const char *name, DWORD *err);
+int pe_probe(const char *path);             /* 0 no file, 1 a PE image (kept open for pe_load), 2 another file */
+void pe_probe_end(void);
 u32 pe_export(struct module *m, const char *name, u32 ordinal);
 struct module *mod_by_base(u32 base);
 struct module *mod_by_name(const char *name);
@@ -152,6 +154,7 @@ struct thread {
     struct teb teb __attribute__((aligned(16)));
 };
 extern struct thread threads[MAX_THREADS];
+extern u32 threads_top;                     /* slots in use end here */
 static inline struct thread *k32_self(void)
 {
     struct thread *t;
@@ -208,6 +211,9 @@ void con_exit(void);
 
 /* entry.S */
 void k32_exit_to_dos(u32 code) __attribute__((noreturn));
+void k32_unwind(u32 code) __attribute__((noreturn));
+void k32_break_restore(void);
+void ini_changed(void);                     /* profile.c: drops the cached INI file */
 u32 k32_call_on_stack(u32 fn, u32 sp);
 u32 k32_run_exe(struct module *m);      /* api.c: TEB, stack, entry point */
 #endif

@@ -53,6 +53,12 @@ int v86_trap(struct regs *r)
         r->eip = (u16)(r->eip + 2);
         if (vmm_v86_int(r, vec))    /* a VxD's Hook_V86_Int_Chain took it */
             return 1;
+        /* A handler that is a bare IRET does nothing: no need to enter it
+         * and to trap again on its IRET. DOS calls INT 2Ah (critical
+         * sections, which nobody hooks here) several times in every
+         * INT 21h call. */
+        if (peek8(lin(peek16(vec * 4u + 2), peek16(vec * 4u))) == 0xCF)
+            return 1;
         v86_reflect(r, vec);
         return 1;
     }

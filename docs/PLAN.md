@@ -42,7 +42,7 @@ only the links.
 | DirectDraw (DX-2) | DirectDraw 1–7 on the software HEL done (`DDRAW.DLL`, `DXTEST`); next: the driver's HAL | [directx/plan.md](directx/plan.md#stage-dx-2-directdraw-on-the-hel-l---first-priority) |
 | Direct3D (DX-6) | Direct3D 3–7 with a software rasterizer done; next: MIP levels, MMX loops, 8-bit Ramp targets, comparison with Windows 98 | [directx/d3d.md](directx/d3d.md) |
 | WINMM and DirectSound (DX-3) | `WINMM.DLL` with five chip drivers, FM MIDI and the MCI sequencer, `DSOUND.DLL` on a software mixer done; next: MCI for .WAV and CD audio, recording, native DS-XG | [directx/plan.md](directx/plan.md#stage-dx-3-directsound-l) |
-| Speed | measurements on every CI run and the profiler done; program start, SendMessage, idle and memory beat Windows 98; next: drawing (Cirrus blitter) | [BENCH.md](BENCH.md) |
+| Speed | measurements on every CI run and the profiler done; boot, memory, program start, windows and messages beat Windows 98 on all three profiles; next: a cheaper `Sleep(0)` (the idle row), file calls without a trip through DOS for each | [BENCH.md](BENCH.md) |
 | Cyrillic | code pages, fonts, keyboard layout and Russian text in the programs done; next: the 866 DOS font and KEYB | [NLS.md](NLS.md) |
 | 86Box | test machines close to the laptops | [../86box/README.md](../86box/README.md), [TESTING.md](TESTING.md) |
 
@@ -207,8 +207,8 @@ other. No Windows 98 DLLs are used.
 - [x] Threads (#49): each Win32 thread is a DPMI host thread (vendor API
   310h–316h) with its own registers, FPU and TEB. Threads of one process
   preempt each other on the timer (20 ms quantum), but only in program
-  code: the system DLLs are not interrupted and need no locks. Between
-  processes switching is still cooperative. CreateThread, ExitThread,
+  code: the system DLLs are not interrupted and need no locks. Threads of
+  different processes preempt each other the same way. CreateThread, ExitThread,
   Suspend/ResumeThread, TLS, Interlocked*, critical sections, events,
   mutexes and semaphores (named, shared by all processes),
   WaitForMultipleObjects, MsgWaitForMultipleObjects. In USER32, windows,
@@ -368,7 +368,23 @@ reference: [directx/README.md](directx/README.md). In short:
   `main` are flagged. Results after the speed work (#54, #57): boot 1.5–3.5
   times faster, six to seven times less memory, program start 2.4 times
   faster, PostMessage and SendMessage faster, the idle system at 0.6–0.9 %
-  of the CPU; creating and painting a window is still 3–4 times slower
+  of the CPU
+- [x] Windows and program start ahead of Windows 98 on all three
+  profiles: a window is created, painted and closed 8–36 % faster,
+  programs start 2.7–3.8 times faster, FM.EXE is ready for input 9–16 %
+  sooner, SendMessage to another process takes a quarter of the time.
+  Messages between processes hand the CPU to the receiver and back
+  (vendor API 31Ah/31Bh), processes preempt each other on the timer,
+  `WaitForInputIdle` is real, the taskbar and the windows under a moved
+  window repaint only what changed, text is drawn glyph by glyph over the
+  rows with ink, a program started again comes from memory, the last INI
+  file is cached, DOS break checking is off under Win32
+- [ ] The idle row: `Sleep(0)` costs about 690 instructions against about
+  400 on Windows 98 (a clock that needs no PIT read, less work on the way
+  out of the kernel)
+- [ ] File calls: every `FindNext`, read and open is a trip to DOS in V86
+  mode (1,500 instructions before DOS does anything) and a disk read
+  through the BIOS; a disk cache or a file system driver of our own
 - [x] Profiler for QEMU (`scripts/qprof.sh`, `tools/qprof/`,
   [BENCH.md](BENCH.md))
 - [ ] **In progress:** 86Box test machines
@@ -383,6 +399,10 @@ reference: [directx/README.md](directx/README.md). In short:
 - A rare VMTEST hang on the Pentium III (about 1 in 50–100 boots): the VM
   spins in SeaBIOS's stack switch (F000:D3D2, IF=0)
 - Kernel PANIC (page fault) when a DPMI client corrupts its own stack
+- The current directory is DOS's, one for all Win32 processes: a child
+  started with `lpCurrentDirectory` has that directory only while
+  `CreateProcess` runs, and a `SetCurrentDirectory` of one program moves
+  the others
 - In VM 1 `SB16.VXD` takes the program for Windows (the system VM) and
   keeps the IRQ to itself: DOS games with the sound VxD must be run in a
   DOS window

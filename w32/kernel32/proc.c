@@ -215,7 +215,7 @@ void proc_reap(void)
     for (u32 i = 1; i < MAX_PROCS; i++)
         if (procs[i].state == P_DONE && procs[i].as_live)
             k32_reap_due = 1;
-    for (u32 i = 0; i < MAX_THREADS; i++)
+    for (u32 i = 0; i < threads_top; i++)
         if (threads[i].state == T_DONE && (threads[i].fs || threads[i].stack_h))
             k32_reap_due = 1;
 }
@@ -294,12 +294,32 @@ u32 k32_wait(u32 ms, int input)
     return e ? 1 : 0;
 }
 
+static struct thread *thread_of(u32 tid)
+{
+    if (tid & 0x80000000u) {            /* not a process's first: its slot is in the id */
+        struct thread *t = &threads[tid & (MAX_THREADS - 1)];
+        return t->state == T_RUN && t->tid == tid ? t : NULL;
+    }
+    for (u32 i = 0; i < threads_top; i++)
+        if (threads[i].state == T_RUN && threads[i].tid == tid)
+            return &threads[i];
+    return NULL;
+}
+
 /* tid's thread (0: every thread) goes on if it waits in k32_wait */
 void k32_wake(u32 tid)
 {
     if (!nwaiting)
         return;
-    for (u32 i = 0; i < MAX_THREADS; i++) {
+    if (tid) {
+        struct thread *t = thread_of(tid);
+        if (t && t->waiting) {
+            u32 k = t->kid;
+            k32_vcall(0x319, &k, NULL, NULL, NULL, NULL);
+        }
+        return;
+    }
+    for (u32 i = 0; i < threads_top; i++) {
         struct thread *t = &threads[i];
         if (t->state == T_RUN && t->waiting && (!tid || t->tid == tid)) {
             u32 k = t->kid;
@@ -310,6 +330,46 @@ void k32_wake(u32 tid)
     }
 }
 
+/* For a message sent to a thread of another process (USER32's xsend):
+ * wakes tid's thread, gives it the CPU at once and waits as k32_wait does
+ * until a thread wakes this one (k32_reply) or ms have passed. One trip
+ * to the kernel, and the thread that answers is the next to run, not the
+ * next in the round. 0: woken by a thread, 1: the time came. */
+u32 k32_send_wait(u32 tid, u32 ms)
+{
+    struct thread *t = k32_self(), *to = thread_of(tid);
+    if (!have_vendor || !to || to == t) {
+        k32_wake(tid);
+        return k32_wait(ms, 0);
+    }
+    t->waiting = 1;
+    nwaiting++;
+    u32 b = to->kid, c = 0, d = ms, e;
+    e = k32_vcall(0x31A, &b, NULL, &d, NULL, NULL);
+    while (e == 1) {
+        idle();                     /* nothing runs: other VMs may */
+        run_hooks();
+        b = ms;
+        c = 2;                      /* the same wait goes on */
+        e = k32_vcall(0x318, &b, &c, NULL, NULL, NULL);
+    }
+    t->waiting = 0;
+    nwaiting--;
+    return e ? 1 : 0;
+}
+
+/* The answer to it: tid's thread, if it waits, goes on at once; this one
+ * runs again when its turn comes (what it has left to do, such as
+ * painting, does not hold the sender up) */
+void k32_reply(u32 tid)
+{
+    struct thread *to = nwaiting ? thread_of(tid) : NULL;
+    if (to && to->waiting && to != k32_self()) {
+        u32 k = to->kid;
+        k32_vcall(0x31B, &k, NULL, NULL, NULL, NULL);
+    }
+}
+
 /* win98rw, for USER32: GetMessage with nothing to do waits here for at
  * most ms (its next timer; INFINITE: no limit) or until something happens
  * for it: 0 when another thread woke it, 1 for its time or an interrupt.
@@ -317,6 +377,8 @@ void k32_wake(u32 tid)
  * invalidating its windows (0: all threads) */
 EXPORT DWORD WINAPI W98RW_WaitMessage(DWORD ms) { return k32_wait(ms, 1); }
 EXPORT VOID WINAPI W98RW_Wake(DWORD tid) { k32_wake(tid); }
+EXPORT DWORD WINAPI W98RW_SendWait(DWORD tid, DWORD ms) { return k32_send_wait(tid, ms); }
+EXPORT VOID WINAPI W98RW_Reply(DWORD tid) { k32_reply(tid); }
 
 /* Sleep: Sleep(0) only lets the threads that can run go first; a longer
  * sleep waits without being run until its time */

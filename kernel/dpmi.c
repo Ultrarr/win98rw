@@ -402,11 +402,16 @@ static void terminate(struct regs *r, u8 code)
 
 /* ------------------------------------------------------ memory blocks */
 
+static int blocks_top;          /* no block in use from here on */
+
 static int block_new(void)
 {
     for (int i = 0; i < MAX_BLOCKS; i++)
-        if (!blocks[i].used)
+        if (!blocks[i].used) {
+            if (i >= blocks_top)
+                blocks_top = i + 1;
             return i;
+        }
     return -1;
 }
 
@@ -414,7 +419,7 @@ static int block_new(void)
  * blocks of other address spaces do not count. */
 static int block_at(u32 lin, u32 npages)
 {
-    for (int b = 0; b < MAX_BLOCKS; b++)
+    for (int b = 0; b < blocks_top; b++)
         if (blocks[b].used && (blocks[b].as == AS_SHARED || blocks[b].as == cur_as) &&
             lin < blocks[b].lin + (blocks[b].npages + 1) * 4096 &&
             blocks[b].lin < lin + npages * 4096)
@@ -547,10 +552,10 @@ static void as_drop(u32 a)
  * is a saved ring-3 protected-mode context with its own FPU state, in one
  * of the address spaces. Thread 0 is the client as it entered protected
  * mode. KERNEL32 switches between them when one waits (312h, round robin
- * over all of them); the timer switches between the threads of the
- * running address space while one runs the program's own code (from
- * CLIENT_LIN_BASE to the shared arena), so the system DLLs above it are
- * never interrupted and need no locks (our choice). */
+ * over all of them); the timer switches to the next one while a thread
+ * runs the program's own code (from CLIENT_LIN_BASE to the shared arena),
+ * so the system DLLs above it are never interrupted and need no locks
+ * (our choice). */
 #define MAX_CT 64
 #define CT_QUANTUM 20               /* ms */
 enum { CT_FREE, CT_RUN, CT_SUSPENDED, CT_WAIT };
@@ -577,8 +582,10 @@ static void ct_reset(void)
     ct_top = 1;
 }
 
-/* r (the frame we return to) becomes thread n's context */
-static void ct_switch(struct regs *r, u32 n)
+/* r (the frame we return to) becomes thread n's context. The quantum
+ * goes on: for a thread that hands the CPU to the one it waits for (31Ah,
+ * 31Bh), which works on its behalf. */
+static void ct_handoff(struct regs *r, u32 n)
 {
     struct ct *o = &cts[ct_cur], *t = &cts[n];
     o->regs = *r;
@@ -586,6 +593,12 @@ static void ct_switch(struct regs *r, u32 n)
     as_switch(t->as);
     *r = t->regs;
     ct_cur = n;
+}
+
+/* the same, and thread n gets a quantum of its own */
+static void ct_switch(struct regs *r, u32 n)
+{
+    ct_handoff(r, n);
     ct_since = vtd_ms_seen();
 }
 
@@ -649,15 +662,18 @@ static int ct_next_any(int same_as, int *wrapped, int any)
 
 static int ct_next(int same_as, int *wrapped) { return ct_next_any(same_as, wrapped, 0); }
 
-/* the timer, while the client's VM runs: another thread of the same
- * process gets the CPU after a quantum in the program's own code */
+/* the timer, while the client's VM runs: another thread, of any process,
+ * gets the CPU after a quantum in the program's own code. So a program
+ * that computes without waiting for messages does not stop the others,
+ * and the work a thread has left after answering a message (31Bh) is
+ * done at the latest then. */
 void dpmi_preempt(struct regs *r)
 {
     if (!dpmi_active || vm_cur != dpmi_vm || depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 ||
         !(r->eflags & EFL_IF) || r->eip < CLIENT_LIN_BASE || r->eip >= SHARED_LIN_BASE ||
         vtd_ms() - ct_since < CT_QUANTUM)
         return;
-    int n = ct_next(1, NULL);
+    int n = ct_next(0, NULL);
     if (n >= 0)
         ct_switch(r, (u32)n);
 }
@@ -742,7 +758,9 @@ static int exc_deliver(struct regs *r)
  *         general registers, EIP, ESP and the arithmetic flags; the
  *         selectors are the dispatcher's (does not return)
  *   318h  wait for messages until woken, a time or an interrupt (see there)
- *   319h  wake waiting thread EBX (-1: all) */
+ *   319h  wake waiting thread EBX (-1: all)
+ *   31Ah  wake thread EBX, switch to it and wait (EDX = ms) as 318h
+ *   31Bh  wake waiting thread EBX and switch to it; the caller stays ready */
 
 static void as_vendor_call(struct regs *r)
 {
@@ -818,6 +836,45 @@ static void as_vendor_call(struct regs *r)
             ct_switch(r, (u32)n);       /* back here once it is woken */
         return;
     }
+    case 0x31A: {
+        /* send: wake thread EBX, give it the CPU at once and wait as 318h
+         * does (EDX = ms, by the clock as last seen: a guard, not a
+         * timer) until a thread wakes this one. With 31Bh a message sent
+         * to another process and its answer cost one trip each, and the
+         * receiver's other work waits its turn. */
+        struct ct *t = &cts[ct_cur];
+        int n = -1;
+        t->wake_irqs = irq_events;
+        t->wake_ms = r->edx == NO_DUE ? NO_DUE : vtd_ms_seen() + r->edx;
+        t->wake_input = 0;
+        t->state = CT_WAIT;
+        if (a < MAX_CT && a != ct_cur) {
+            if (cts[a].state == CT_WAIT) {
+                cts[a].state = CT_RUN;
+                cts[a].woke = 0;
+                cts[a].regs.eax = 0;
+            }
+            if (cts[a].state == CT_RUN)
+                n = (int)a;
+        }
+        if (n < 0)
+            n = ct_next(0, NULL);
+        r->eax = 1;                     /* as 318h: nothing else runs */
+        if (n >= 0)
+            ct_handoff(r, (u32)n);
+        return;
+    }
+    case 0x31B:
+        /* reply: wake thread EBX if it waits and give it the CPU at once;
+         * this one stays ready to run */
+        r->eax = 0;
+        if (a < MAX_CT && a != ct_cur && cts[a].state == CT_WAIT) {
+            cts[a].state = CT_RUN;
+            cts[a].woke = 0;
+            cts[a].regs.eax = 0;
+            ct_handoff(r, a);
+        }
+        return;
     case 0x319:                     /* wake thread EBX, or every waiting one (-1) */
         for (u32 i = 0; i < MAX_CT; i++)
             if ((a == 0xFFFFFFFFu || a == i) && cts[i].state == CT_WAIT) {

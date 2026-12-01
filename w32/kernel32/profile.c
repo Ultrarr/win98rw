@@ -69,28 +69,86 @@ static void ini_path(const char *file, char *out)
         strcpy_(out, file);
 }
 
-/* The whole file, prepared for lookups (or not); 0 if it is not there */
-static char *load(const char *file, u32 *len, int prepare)
+/* The file used last stays in memory, as it does in Windows 9x: a program
+ * that reads its settings key by key reads the file once. The copy goes
+ * when KERNEL32 writes, creates, deletes or renames any file or starts a
+ * DOS program (ini_changed, from dos()), on the flush request, and after
+ * INI_CACHE_MS, which bounds how long a change made by a DOS program in
+ * another virtual machine can stay unseen. Only files named with a full
+ * path are kept (a relative name depends on the current directory). */
+#define INI_CACHE_MAX 8192
+#define INI_CACHE_MS 2000
+HANDLE WINAPI W98RW_SharedHeap(void);
+static struct {
+    char path[MAX_PATH];
+    char *raw, *prep;           /* as in the file; prepared for lookups */
+    u32 len;
+    DWORD tick;
+} ic;
+
+void ini_changed(void)
+{
+    if (!ic.raw)
+        return;
+    HeapFree(W98RW_SharedHeap(), 0, ic.raw);
+    ic.raw = ic.prep = 0;
+}
+
+static void ic_set(const char *path, const char *text, u32 n)
+{
+    ini_changed();
+    if (n > INI_CACHE_MAX || !(path[0] && path[1] == ':' && (path[2] == '\\' || path[2] == '/')))
+        return;
+    char *b = HeapAlloc(W98RW_SharedHeap(), 0, 2 * (n + 1));
+    if (!b)
+        return;
+    memcpy(b, text, n);
+    b[n] = 0;
+    memcpy(b + n + 1, b, n + 1);
+    ini_prepare(b + n + 1, n);
+    strcpy_(ic.path, path);
+    ic.len = n;
+    ic.tick = GetTickCount();
+    ic.prep = b + n + 1;
+    ic.raw = b;
+}
+
+/* The whole file, prepared for lookups (or not); 0 if it is not there.
+ * *own: the caller frees it (else it is the cached copy, which stays good
+ * until the next call here or the next DOS call). */
+static char *load(const char *file, u32 *len, int prepare, int *own)
 {
     char path[MAX_PATH];
     ini_path(file, path);
-    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (h == INVALID_HANDLE_VALUE)
-        return 0;
-    DWORD n = GetFileSize(h, NULL), got = 0;
-    char *b = cfg_alloc(n + 1);
-    if (b && (!ReadFile(h, b, n, &got, NULL) || got != n)) {
+    *own = 0;
+    if (ic.raw && GetTickCount() - ic.tick >= INI_CACHE_MS)
+        ini_changed();
+    if (!ic.raw || stricmp_(ic.path, path)) {
+        HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        if (h == INVALID_HANDLE_VALUE)
+            return 0;
+        DWORD n = GetFileSize(h, NULL), got = 0;
+        char *b = cfg_alloc(n + 1);
+        if (b && (!ReadFile(h, b, n, &got, NULL) || got != n)) {
+            cfg_free(b);
+            b = 0;
+        }
+        CloseHandle(h);
+        if (!b)
+            return 0;
+        b[n] = 0;
+        ic_set(path, b, n);
+        if (!ic.raw) {          /* too large for the cache, or not a full path */
+            if (prepare)
+                ini_prepare(b, n);
+            *len = n;
+            *own = 1;
+            return b;
+        }
         cfg_free(b);
-        b = 0;
     }
-    CloseHandle(h);
-    if (!b)
-        return 0;
-    b[n] = 0;
-    if (prepare)
-        ini_prepare(b, n);
-    *len = n;
-    return b;
+    *len = ic.len;
+    return prepare ? ic.prep : ic.raw;
 }
 
 static DWORD copy_out(LPSTR out, DWORD size, const char *s, u32 n)
@@ -154,7 +212,8 @@ EXPORT DWORD WINAPI GetPrivateProfileStringA(LPCSTR sec, LPCSTR key, LPCSTR def,
                                              LPSTR out, DWORD size, LPCSTR file)
 {
     u32 len = 0;
-    char *b = file ? load(file, &len, 1) : 0;
+    int own = 0;
+    char *b = file ? load(file, &len, 1, &own) : 0;
     DWORD r;
     if (!def)
         def = "";
@@ -181,7 +240,8 @@ EXPORT DWORD WINAPI GetPrivateProfileStringA(LPCSTR sec, LPCSTR key, LPCSTR def,
             r = copy_out(out, size, def, n);
         }
     }
-    cfg_free(b);
+    if (own)
+        cfg_free(b);
     return r;
 }
 
@@ -206,8 +266,10 @@ EXPORT BOOL WINAPI WritePrivateProfileStringA(LPCSTR sec, LPCSTR key, LPCSTR val
 {
     char path[MAX_PATH], old[300], nw[600];
     u32 len = 0, outlen = 0;
-    if (!sec || !file)
-        return TRUE;            /* flush request: we never cache */
+    if (!sec || !file) {
+        ini_changed();          /* the flush request */
+        return TRUE;
+    }
     if (!key) {
         SETERR(ERROR_NOT_SUPPORTED);   /* deleting a whole section */
         return FALSE;
@@ -216,7 +278,8 @@ EXPORT BOOL WINAPI WritePrivateProfileStringA(LPCSTR sec, LPCSTR key, LPCSTR val
         SETERR(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    char *b = load(file, &len, 0);
+    int own = 0;
+    char *b = load(file, &len, 0, &own);
     strcpy_(old, key);
     strcpy_(old + strlen(old), "=*");
     if (val) {
@@ -225,7 +288,8 @@ EXPORT BOOL WINAPI WritePrivateProfileStringA(LPCSTR sec, LPCSTR key, LPCSTR val
         strcpy_(nw + strlen(nw), val);
     }
     char *t = ini_update(b ? b : "", len, sec, old, val ? nw : 0, &outlen);
-    cfg_free(b);
+    if (own)
+        cfg_free(b);
     if (!t) {
         SETERR(ERROR_NOT_ENOUGH_MEMORY);
         return FALSE;
@@ -236,6 +300,8 @@ EXPORT BOOL WINAPI WritePrivateProfileStringA(LPCSTR sec, LPCSTR key, LPCSTR val
     BOOL ok = h != INVALID_HANDLE_VALUE && WriteFile(h, t, outlen, &put, NULL) && put == outlen;
     if (h != INVALID_HANDLE_VALUE)
         CloseHandle(h);
+    if (ok)
+        ic_set(path, t, outlen);    /* writing dropped the old copy */
     cfg_free(t);
     return ok;
 }

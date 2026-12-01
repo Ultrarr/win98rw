@@ -55,12 +55,23 @@ Lower is better everywhere except free memory.
 | CPU taken by the idle system | for 2 s the probe spins a loop of known length and calls `Sleep(0)` after every 131,072 instructions, like an ordinary program; the share of instructions the virtual CPU could have run but the probe did not get went to the system (interrupts, scheduler, other processes) |
 | Start and exit of a Win32 program | `CreateProcess("W32PROBE /C")` until the process ends (best of 3) |
 | Start of a program that opens a window | the same with `/W`: registers a class, opens, paints and closes a window |
-| Start of FM.EXE until its window answers | `CreateProcess("FM.EXE")` until `FindWindow("FMMain")` finds the window and it answers `SendMessage(WM_NULL)` |
+| Start of FM.EXE until it is ready for input | the file manager in `C:\BENCH`, both panels on that folder with 30 files: `CreateProcess` until `WaitForInputIdle` returns, `FindWindow("FMMain")` finds the window and it answers `SendMessage(WM_NULL)` (best of 3) |
 | Create, paint and close a window | inside the probe's process, average of 5 |
 | PostMessage + GetMessage | in one thread, average of 1000 |
 | SendMessage to the shell | `SendMessage(WM_NULL)` to the `Shell_TrayWnd` window (Explorer or SHELL.EXE) in another process, average of 200 |
 | System Win32 DLLs in memory | Windows 98: total image size of the DLLs loaded at the desktop (Toolhelp); win98rw: the DLLs imported by SHELL.EXE and W32PROBE.EXE, by `SizeOfImage` |
 | Kernel image | Windows 98: size of VMM32.VXD; win98rw: W98RW.SYS |
+
+The FM.EXE row is the whole start: the program is loaded, has read its
+settings and the folder for both panels, has painted its window and waits
+for a message. It is not "until the window exists": how early another
+program sees a new window depends on when the scheduler lets it look, not
+on how long the start takes. The probe makes the workload the same on both
+systems: it creates `FILE01.TXT`..`FILE30.TXT` in `C:\BENCH` and writes
+both panels' folder into `C:\BENCH\FM.INI` before it measures. The first
+of the three starts reads the program from the disk; later ones find it in
+memory on both systems (Windows 98: its file cache; win98rw: the copy
+KERNEL32 keeps of a program that is started again).
 
 If a child process does not exit within 15 s (FM.EXE: within 10 s after
 `WM_CLOSE`), the probe writes `hung`, and if the probe does not finish
@@ -75,84 +86,102 @@ sizes +2 % and 4 KB, idle CPU +1 percentage point (`tools/bench/bench.py`,
 
 ## Results
 
-Main 91652e2 (threads) with the speed-ups from the "speed up program
-start and windows" work, local QEMU 8.2.2 (CI uses 11.1; under `-icount`
-the instruction count does not depend on the QEMU version). ✅ better than
+The branch of the "speed up window creation and program start" work on
+main e0fe9e6, both systems measured on 2026-12-01 with the same probe and
+the same FM.EXE, local QEMU 8.2.2 (CI uses 11.1; under `-icount` the
+instruction count does not depend on the QEMU version). ✅ better than
 Windows 98, ❌ worse.
 
 #### 486-20m (20 MB, 31 MIPS)
 
 | Metric | Windows 98 | win98rw | vs Windows 98 |
 |---|---:|---:|---:|
-| Boot to desktop (power-on to StartUp) | 8,506 ms | 2,419 ms | ✅ -72 % |
-| Memory used at the desktop | 18,168 KB | 2,712 KB | ✅ -85 % |
-| Memory free at the desktop | 2,312 KB | 17,768 KB | ✅ ×7.7 |
-| CPU taken by the idle system | 1.9 % | 0.9 % | ✅ -1.0 pp |
-| Start and exit of a Win32 program | 23.6 ms | 9.8 ms | ✅ -58 % |
-| Start of a program that opens a window | 33.6 ms | 25.2 ms | ✅ -25 % |
-| Start of FM.EXE until its window answers | 31.9 ms | 37.5 ms | ❌ +18 % |
-| Create, paint and close a window | 4.89 ms | 15.55 ms | ❌ ×3.2 |
-| PostMessage + GetMessage round trip | 97.5 µs | 34.7 µs | ✅ -64 % |
-| SendMessage to the shell (another process) | 322.0 µs | 279.0 µs | ✅ -13 % |
-| System Win32 DLLs in memory | 3,860 KB | 764 KB | ✅ -80 % |
-| Kernel image (VMM32.VXD / W98RW.SYS) | 906 KB | 147 KB | ✅ -84 % |
+| Boot to desktop (power-on to StartUp) | 8,935 ms | 2,418 ms | ✅ -73 % |
+| Memory used at the desktop | 18,180 KB | 2,692 KB | ✅ -85 % |
+| Memory free at the desktop | 2,300 KB | 17,788 KB | ✅ ×7.7 |
+| CPU taken by the idle system | 0.8 % | 0.8 % | ✅ -0.0 pp |
+| Start and exit of a Win32 program | 23.7 ms | 6.3 ms | ✅ -73 % |
+| Start of a program that opens a window | 32.6 ms | 12.2 ms | ✅ -63 % |
+| Start of FM.EXE until it is ready for input | 55.2 ms | 50.0 ms | ✅ -9 % |
+| Create, paint and close a window | 5.90 ms | 3.79 ms | ✅ -36 % |
+| PostMessage + GetMessage round trip | 88.0 µs | 31.4 µs | ✅ -64 % |
+| SendMessage to the shell (another process) | 322.1 µs | 72.4 µs | ✅ -78 % |
+| System Win32 DLLs in memory | 3,860 KB | 756 KB | ✅ -80 % |
+| Kernel image (VMM32.VXD / W98RW.SYS) | 906 KB | 156 KB | ✅ -83 % |
 
 #### pentium-32m (32 MB, 125 MIPS)
 
 | Metric | Windows 98 | win98rw | vs Windows 98 |
 |---|---:|---:|---:|
-| Boot to desktop (power-on to StartUp) | 4,121 ms | 2,103 ms | ✅ -49 % |
-| Memory used at the desktop | 18,420 KB | 2,724 KB | ✅ -85 % |
-| Memory free at the desktop | 14,348 KB | 30,044 KB | ✅ ×2.1 |
+| Boot to desktop (power-on to StartUp) | 4,261 ms | 2,121 ms | ✅ -50 % |
+| Memory used at the desktop | 18,424 KB | 2,704 KB | ✅ -85 % |
+| Memory free at the desktop | 14,344 KB | 30,064 KB | ✅ ×2.1 |
 | CPU taken by the idle system | 0.4 % | 0.6 % | ❌ +0.2 pp |
-| Start and exit of a Win32 program | 6.0 ms | 2.5 ms | ✅ -59 % |
-| Start of a program that opens a window | 8.4 ms | 6.3 ms | ✅ -25 % |
-| Start of FM.EXE until its window answers | 7.9 ms | 9.4 ms | ❌ +18 % |
-| Create, paint and close a window | 1.03 ms | 3.88 ms | ❌ ×3.8 |
-| PostMessage + GetMessage round trip | 22.9 µs | 8.6 µs | ✅ -62 % |
-| SendMessage to the shell (another process) | 79.4 µs | 69.7 µs | ✅ -12 % |
-| System Win32 DLLs in memory | 3,860 KB | 764 KB | ✅ -80 % |
-| Kernel image (VMM32.VXD / W98RW.SYS) | 906 KB | 147 KB | ✅ -84 % |
+| Start and exit of a Win32 program | 6.0 ms | 1.6 ms | ✅ -74 % |
+| Start of a program that opens a window | 8.5 ms | 3.1 ms | ✅ -64 % |
+| Start of FM.EXE until it is ready for input | 14.9 ms | 12.5 ms | ✅ -16 % |
+| Create, paint and close a window | 1.03 ms | 0.95 ms | ✅ -8 % |
+| PostMessage + GetMessage round trip | 23.0 µs | 7.8 µs | ✅ -66 % |
+| SendMessage to the shell (another process) | 79.2 µs | 18.1 µs | ✅ -77 % |
+| System Win32 DLLs in memory | 3,860 KB | 756 KB | ✅ -80 % |
+| Kernel image (VMM32.VXD / W98RW.SYS) | 906 KB | 156 KB | ✅ -83 % |
 
 #### pentium3-64m (64 MB, 500 MIPS)
 
 | Metric | Windows 98 | win98rw | vs Windows 98 |
 |---|---:|---:|---:|
-| Boot to desktop (power-on to StartUp) | 3,000 ms | 1,996 ms | ✅ -33 % |
-| Memory used at the desktop | 19,116 KB | 2,756 KB | ✅ -86 % |
-| Memory free at the desktop | 46,420 KB | 62,780 KB | ✅ +35 % |
-| CPU taken by the idle system | 0.3 % | 0.6 % | ❌ +0.3 pp |
-| Start and exit of a Win32 program | 1.5 ms | 0.6 ms | ✅ -59 % |
-| Start of a program that opens a window | 2.1 ms | 1.6 ms | ✅ -25 % |
-| Start of FM.EXE until its window answers | 2.3 ms | 2.3 ms | ❌ +2 % |
-| Create, paint and close a window | 0.26 ms | 0.97 ms | ❌ ×3.7 |
-| PostMessage + GetMessage round trip | 5.2 µs | 2.1 µs | ✅ -60 % |
-| SendMessage to the shell (another process) | 22.5 µs | 17.4 µs | ✅ -23 % |
-| System Win32 DLLs in memory | 3,860 KB | 764 KB | ✅ -80 % |
-| Kernel image (VMM32.VXD / W98RW.SYS) | 906 KB | 147 KB | ✅ -84 % |
+| Boot to desktop (power-on to StartUp) | 3,007 ms | 2,000 ms | ✅ -34 % |
+| Memory used at the desktop | 19,120 KB | 2,736 KB | ✅ -86 % |
+| Memory free at the desktop | 46,416 KB | 62,800 KB | ✅ +35 % |
+| CPU taken by the idle system | 0.3 % | 0.5 % | ❌ +0.2 pp |
+| Start and exit of a Win32 program | 1.5 ms | 0.4 ms | ✅ -74 % |
+| Start of a program that opens a window | 2.1 ms | 0.8 ms | ✅ -64 % |
+| Start of FM.EXE until it is ready for input | 3.7 ms | 3.1 ms | ✅ -16 % |
+| Create, paint and close a window | 0.26 ms | 0.24 ms | ✅ -8 % |
+| PostMessage + GetMessage round trip | 5.2 µs | 1.9 µs | ✅ -63 % |
+| SendMessage to the shell (another process) | 22.5 µs | 4.5 µs | ✅ -80 % |
+| System Win32 DLLs in memory | 3,860 KB | 756 KB | ✅ -80 % |
+| Kernel image (VMM32.VXD / W98RW.SYS) | 906 KB | 156 KB | ✅ -83 % |
 
-win98rw reaches the desktop in a third to two thirds of the time Windows
-98 needs and uses six to seven times less physical memory. Programs start
-2.4 times faster, PostMessage and SendMessage are faster too, and the idle
-system takes 0.6–0.9 % of the CPU from a busy program (Windows 98:
-0.3–1.9 %).
+win98rw reaches the desktop in a third to a half of the time Windows 98
+needs and uses six to seven times less physical memory. Programs start
+2.7 to 3.8 times faster, a window is created, painted and closed 8 %
+faster on the Pentiums and a third faster on the 486, and a message to
+another process takes less than a quarter of the time.
+
+Windows 98's own numbers move between runs where a timer or the disk is
+involved: on the Pentium profile its FM.EXE row came out between 13.6 and
+14.9 ms, its idle row on the 486 between 0.8 and 2.5 %. The reference
+holds one whole run.
+
+The idle row is mostly the price of the probe's own `Sleep(0)`: about 690
+instructions for the trip through the kernel's scheduler on win98rw, about
+400 on Windows 98. Nothing else runs: the shell wakes ten times a second
+for a few hundred instructions.
 
 What it was and what helped (Pentium MMX):
 
 | Metric | before | after | what was done |
 |---|---:|---:|---|
 | Start and exit of a program | 68.7 ms | 2.5 ms | 95 % of the time the kernel zeroed ~3 MB per process byte by byte (the whole stack reserve and heap at once); now DPMI pages are allocated on first touch, memset/memcpy work 4 bytes at a time |
-| Memory used | 10,000 KB | 2,724 KB | the same: untouched stack and heap reserve takes no memory |
+| | 2.5 ms | 1.6 ms | the program file is opened once instead of three times; a program that is started again comes from the copy KERNEL32 keeps in memory, with no disk read; DOS no longer asks the BIOS for a key on every call (BREAK is off while Win32 programs run) |
+| Memory used | 10,000 KB | 2,724 KB | untouched stack and heap reserve takes no memory |
+| | 2,724 KB | 2,704 KB | KERNEL32's thread table is scanned up to the highest slot in use, not to its end: a scan of all of it took all its pages |
 | Idle system CPU | 14.9 % | 0.6 % | a thread waiting in GetMessage sleeps in the kernel (318h/319h): a message, a timer or an interrupt wakes it, not every `Sleep(0)` of another program; switching address spaces touches only the page directory entries in use |
 | SendMessage to another process | 193 µs | 70 µs | the same, plus the sender waits for the reply without spinning |
+| | 70 µs | 18 µs | the sender hands the CPU straight to the receiver and gets it back with the reply (31Ah/31Bh), without a round through the other threads |
 | Create, paint and close a window | 7.91 ms | 3.88 ms | fills 4 bytes at a time, text and straight lines without per-pixel clip checks, one repaint under the closed window instead of two |
+| | 3.88 ms | 0.95 ms | the taskbar repaints only the button that changed; what the receiver of a message has left to do (the shell painting its new button) waits until the sender waits, as on Windows 98; only the windows under a moved or closed window are repainted, and only where they show; fills and clip lists cost fewer instructions |
+| Start of FM.EXE until ready | 27.6 ms | 12.5 ms | all of the above for program start; text is drawn glyph by glyph in one loop over the rows that have ink; the last INI file stays in memory; the drive list comes from the DOS drive table instead of one DOS call per letter; the first activation does not read both folders again |
 
-Drawing is what remains slower than Windows 98: creating a window (3.7
-times) and starting FM.EXE (18 %). The Cirrus driver in Windows 98 fills
-and copies rectangles with the hardware blitter (which costs the CPU
-nothing in QEMU), while our GDI32 draws with the CPU. The next step is the
-Cirrus blitter for solid fills and screen copies (the Libretto 20CT's
-CL-GD7548 has one too).
+Where the start of FM.EXE goes now (1.6 million instructions): 45 % GDI32
+(nearly half of it the text of the two file lists), 23 % KERNEL32 (formatting
+dates and numbers, binding imports, sorting), 14 % the kernel, 10 % DOS in
+V86 mode (68 `FindNext` calls at about 2,700 instructions each).
+
+With the native Cirrus driver of Windows 98 (run locally, `W98RW_DISPLAY`)
+a window takes 0.87 ms and FM.EXE 17.6 ms: fills go to the blitter, but
+every string is a call into the 16-bit driver.
 
 At the desktop Windows 98 has 6 processes (KERNEL32, MSGSRV32, MPREXE,
 EXPLORER, SYSTRAY and the probe) and 22 different DLLs, 3,860 KB of
@@ -168,7 +197,9 @@ with the QEMU plugin [`tools/qprof`](../tools/qprof/qprof.c), which counts
 executed instructions by address, and prints the busiest functions in
 each phase. The probe marks the phases itself (`PHASE(n)` in W32PROBE:
 `MOV EAX, 4D5250xxh`): 1 idle, 2 program start, 3 programs with a window,
-4 FM.EXE, 5 window, 6 PostMessage, 7 SendMessage. Symbols come from
+4 FM.EXE, 5 window, 6 PostMessage, 7 SendMessage; phases 2 to 4 mark the
+last of the three starts, the one like the best that is reported, and
+phase 4 ends when FM.EXE is ready. Symbols come from
 unstripped copies of the DLLs and EXEs, built with the same Makefile
 commands without `-s`, and from `build/kernel.elf`. The numbers are exact
 and identical from run to run. Needs QEMU with plugins and its
@@ -189,6 +220,8 @@ machine with Linux and QEMU (never in CI):
    `C:\WINDOWS\START MENU\PROGRAMS\STARTUP\`, `FM.EXE` and `FM.INI` into
    `C:\BENCH\`, the files `C:\PROBE.BEN` and `C:\PROBE.DBG` (any content),
    `BootDelay=0` in the `[Options]` of `C:\MSDOS.SYS` (otherwise Windows
-   waits 2 s for F8, and win98rw does not).
+   waits 2 s for F8, and win98rw does not). The probe adds its 30 files
+   and the `[Panels]` of `FM.INI` itself. Keep the installed disk as it is
+   and measure on a copy: the run leaves the disk changed.
 3. `scripts/bench-win98.sh DISK.img VMM32_KB`, then copy
    `build/bench-win98/results.json` to `docs/bench/win98.json`.

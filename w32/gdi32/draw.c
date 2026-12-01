@@ -112,6 +112,48 @@ static void begin(struct dc *d)
     }
 }
 
+/* A solid w x h block of an 8-bit surface. Columns one or two pixels
+ * wide (the sides of frames and 3D edges) are a store per row; wider rows
+ * are REP STOSD, started at a dword boundary when the row is long, with
+ * the last 1-3 bytes covered by one overlapping dword store. */
+static void fill8(u8 *p, int pitch, int w, int h, u32 v)
+{
+    u32 v4 = (u8)v * 0x01010101u;
+    if (w <= 0 || h <= 0)
+        return;
+    if (w == 1) {
+        do { *p = (u8)v4; p += pitch; } while (--h);
+        return;
+    }
+    if (w < 4) {
+        do { *(u16 *)p = (u16)v4; p[w - 1] = (u8)v4; p += pitch; } while (--h);
+        return;
+    }
+    if (w < 12) {
+        do {
+            *(u32 *)p = v4;
+            if (w > 8)
+                *(u32 *)(p + 4) = v4;
+            *(u32 *)(p + w - 4) = v4;
+            p += pitch;
+        } while (--h);
+        return;
+    }
+    do {
+        u8 *q = p;
+        unsigned n = (unsigned)w, a, c;
+        if (w >= 32 && ((u32)p & 3)) {
+            *(u32 *)p = v4;
+            q = (u8 *)(((u32)p + 3) & ~3u);
+            n -= (unsigned)(q - p);
+        }
+        __asm__ volatile("rep stosl" : "=&D"(a), "=&c"(c) : "0"(q), "1"(n >> 2), "a"(v4) : "memory");
+        if (n & 3)
+            *(u32 *)(p + w - 4) = v4;
+        p += pitch;
+    } while (--h);
+}
+
 void fill_span(struct dc *d, int x0, int x1, int y, u32 v, int rop2)
 {
     struct surf *s = d->s;
@@ -126,7 +168,7 @@ void fill_span(struct dc *d, int x0, int x1, int y, u32 v, int rop2)
         if (a >= b)
             continue;
         if (rop2 == R2_COPYPEN && s->bpp == 8) {
-            memset(row(s, y) + a, (int)v, (unsigned)(b - a));
+            fill8(row(s, y) + a, s->pitch, b - a, 1, v);
             continue;
         }
         for (int x = a; x < b; x++) {
@@ -138,11 +180,16 @@ void fill_span(struct dc *d, int x0, int x1, int y, u32 v, int rop2)
 
 void fill_rect(struct dc *d, const RECT *rc, u32 v, int rop2)
 {
-    int hw = drv_on && d->s->is_screen && rop2 == R2_COPYPEN && d->s->bpp == 8;
+    struct surf *s = d->s;
+    int copy8 = rop2 == R2_COPYPEN && s->bpp == 8;
+    int hw = drv_on && s->is_screen && copy8;
+    if (rop2 == R2_NOP)
+        return;
     if (hw)
         cursor_hide();              /* the CPU waits for the blitter only when it draws */
     else
         begin(d);
+    u32 m = bpp_mask(s->bpp);
     for (int i = 0; i < d->eff.n; i++) {
         RECT x;
         if (!rc_and(&x, &d->eff.r[i], rc))
@@ -151,17 +198,15 @@ void fill_rect(struct dc *d, const RECT *rc, u32 v, int rop2)
             drv_fill(&x, v);
             continue;
         }
-        drv_sync();
-        if (rop2 == R2_COPYPEN && d->s->bpp == 8) {
-            for (int y = x.top; y < x.bottom; y++)
-                memset(row(d->s, y) + x.left, (int)v, (unsigned)(x.right - x.left));
+        if (hw)
+            drv_sync();
+        if (copy8) {
+            fill8(row(s, x.top) + x.left, s->pitch, x.right - x.left, x.bottom - x.top, v);
             continue;
         }
-        struct rl save = d->eff;
-        rl_set(&d->eff, &x);
         for (int y = x.top; y < x.bottom; y++)
-            fill_span(d, x.left, x.right, y, v, rop2);
-        d->eff = save;
+            for (int xx = x.left; xx < x.right; xx++)
+                px_put(s, xx, y, rop2 == R2_COPYPEN ? v : rop2_apply(rop2, v, px_get(s, xx, y)) & m);
     }
 }
 
@@ -485,6 +530,21 @@ EXPORT BOOL WINAPI PatBlt(HDC h, int x, int y, int w, int hh, DWORD rop)
     return TRUE;
 }
 
+/* USER32's FillRect and FrameRect: a rectangle (logical coordinates) in
+ * brush b, without selecting the brush into the DC and back */
+EXPORT BOOL WINAPI W98RW_GdiFill(HDC h, const RECT *rc, HBRUSH b)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    RECT r;
+    rc_set(&r, lx(d, rc->left), ly(d, rc->top), lx(d, rc->right), ly(d, rc->bottom));
+    if (r.left > r.right) { int t = r.left; r.left = r.right; r.right = t; }
+    if (r.top > r.bottom) { int t = r.top; r.top = r.bottom; r.bottom = t; }
+    brush_rect(d, &r, b, PATCOPY);
+    return TRUE;
+}
+
 /* FillRect and FrameRect are in USER32; these are GDI's region fills */
 static int rgn_rects(HRGN r, RECT *out)
 {
@@ -563,11 +623,31 @@ static void xm_init(void)
     xm_ok = 1;
 }
 
+static int char_w(const struct face *fc, u8 c)
+{
+    const struct gtab *gt = face_glyphs(fc);
+    const u8 *g;
+    return gt ? gt->w[c] : glyph(fc, c, &g);
+}
+
+static int text_width(struct dc *d, const struct face *fc, const char *s, int n, const INT *dx)
+{
+    const struct gtab *gt = dx ? NULL : face_glyphs(fc);
+    int w = 0;
+    if (gt) {
+        for (int i = 0; i < n; i++)
+            w += gt->w[(u8)s[i]];
+        return w + n * d->extra;
+    }
+    for (int i = 0; i < n; i++)
+        w += dx ? dx[i] : char_w(fc, (u8)s[i]) + d->extra;
+    return w;
+}
+
 /* the display driver draws a string with its accelerator: a plain string
  * on the screen, through at most a few visible rectangles */
-static int drv_draw_text(struct dc *d, int x, int y, const char *s, int n, const INT *dx)
+static int drv_draw_text(struct dc *d, struct font *f, int x, int y, const char *s, int n, const INT *dx, const RECT *clip)
 {
-    struct font *f = cur_font(d);
     const struct face *fc = f->face;
     if (!drv_on || !d->s->is_screen || d->s->bpp != 8 || d->rop2 != R2_COPYPEN || !fc->fnt ||
         n <= 0 || n > DRV_TEXT_MAX || f->lf.lfUnderline || f->lf.lfStrikeOut)
@@ -575,8 +655,7 @@ static int drv_draw_text(struct dc *d, int x, int y, const char *s, int n, const
     short adv[DRV_TEXT_MAX];
     int x1 = x, right = x;
     for (int i = 0; i < n; i++) {
-        const u8 *g;
-        int gw = glyph(fc, (u8)s[i], &g);
+        int gw = char_w(fc, (u8)s[i]);
         adv[i] = (short)(dx ? dx[i] : gw + d->extra);
         right = imax(right, x1 + gw);
         x1 += adv[i];
@@ -586,7 +665,7 @@ static int drv_draw_text(struct dc *d, int x, int y, const char *s, int n, const
     rc_set(&box, x, y, right, y + fc->h);
     int np = 0;
     for (int k = 0; k < d->eff.n; k++)
-        if (rc_and(&v, &d->eff.r[k], &box)) {
+        if (rc_and(&v, &d->eff.r[k], &box) && (!clip || rc_and(&v, &v, clip))) {
             if (np == 4)
                 return 0;
             part[np++] = v;
@@ -598,108 +677,209 @@ static int drv_draw_text(struct dc *d, int x, int y, const char *s, int n, const
     return 1;
 }
 
-static void draw_text(struct dc *d, int x, int y, const char *s, int n, const INT *dx, const RECT *clip)
+/* one pixel of text or of an underline, already inside the clip */
+static inline void text_px(struct dc *d, int x, int y, u32 v)
 {
-    struct font *f = cur_font(d);
-    const struct face *fc = f->face;
-    struct rl save = d->eff;
-    if (clip)
-        rl_and(&d->eff, clip);
-    if (drv_draw_text(d, x, y, s, n, dx)) {
-        d->eff = save;
-        return;
+    struct surf *s = d->s;
+    px_put(s, x, y, d->rop2 == R2_COPYPEN ? v : rop2_apply(d->rop2, v, px_get(s, x, y)) & bpp_mask(s->bpp));
+}
+
+/* n rows of eight glyph pixels (one byte of col each, cut to the columns
+ * in cm) in the color f4 on an 8-bit surface: two masked dword writes
+ * per row, xm turns the glyph bits into byte masks */
+static __attribute__((noinline)) void glyph8(u8 *o, int pitch, const u8 *col, int n, u32 cm, u32 f4)
+{
+    do {
+        u32 bits = *col++ & cm;
+        if (bits) {
+            u32 a = *(u32 *)o, b = *(u32 *)(o + 4);
+            *(u32 *)o = a ^ ((a ^ f4) & xm[bits][0]);
+            *(u32 *)(o + 4) = b ^ ((b ^ f4) & xm[bits][1]);
+        }
+        o += pitch;
+    } while (--n);
+}
+
+/* What text8 needs of a string and of where it goes */
+struct t8 {
+    u8 *org;                    /* the pixel (0, y) of the surface */
+    const struct gtab *gt;
+    int pitch, extra, left, right, wide, r0, r1;
+    u32 f4;
+};
+
+/* The usual text: characters of at most eight columns that lie whole
+ * between the columns left and right of an 8-bit surface, with the face's
+ * own spacing. Draws those of s it can, only the rows that have ink (the
+ * loop of glyph8), and returns their number; *px goes along. */
+static __attribute__((noinline)) int text8(const struct t8 *t, const u8 *s, int n, int *px)
+{
+    const struct gtab *gt = t->gt;
+    int x = *px, i;
+    for (i = 0; i < n; i++) {
+        u32 c = s[i];
+        int w = gt->w[c];
+        if (x < t->left || x + w > t->right || x > t->wide || w > 8)
+            break;
+        int a = gt->top[c], b = gt->bot[c];
+        if (a < t->r0) a = t->r0;
+        if (b > t->r1) b = t->r1;
+        if (a < b) {
+            const u8 *col = gt->bits[c] + a;
+            u8 *o = t->org + a * t->pitch + x;
+            u32 cm = (0xFF00u >> w) & 0xFF, f4 = t->f4;
+            int k = b - a, pitch = t->pitch;
+            do {
+                u32 bits = *col++ & cm;
+                if (bits) {
+                    u32 p0 = *(u32 *)o, p1 = *(u32 *)(o + 4);
+                    *(u32 *)o = p0 ^ ((p0 ^ f4) & xm[bits][0]);
+                    *(u32 *)(o + 4) = p1 ^ ((p1 ^ f4) & xm[bits][1]);
+                }
+                o += pitch;
+            } while (--k);
+        }
+        x += w + t->extra;
     }
-    begin(d);
-    u32 fg = px_color(d->s, d->text);
-    int h = fc->h, asc = fc->ascent;
-    /* Fast path: rows that lie inside one visible rectangle are written
-     * straight to the surface instead of testing each pixel against the
-     * clip region. The rectangle that held the last glyph is tried first. */
-    int fast = d->rop2 == R2_COPYPEN && d->eff.n > 0, bpp8 = d->s->bpp == 8;
-    const RECT *in = fast ? &d->eff.r[0] : NULL;
+    *px = x;
+    return i;
+}
+
+/* The rows r0..r1 of one glyph at (gx, y), cut to the columns e->left to
+ * e->right: where the surface is 8 bits per pixel and the eight pixels of
+ * a glyph byte lie on it, glyph8 or (bold: made up by smearing each row
+ * one pixel to the right) the same here; elsewhere pixel by pixel. */
+static void glyph_rows(struct dc *d, const u8 *g, int w, int h, int gx, int y, int r0, int r1,
+                       const RECT *e, u32 fg, int fast, int bold)
+{
+    struct surf *sf = d->s;
     u32 f4 = (u8)fg * 0x01010101u;
-    if (!xm_ok)
-        xm_init();
-    for (int i = 0; i < n; i++) {
-        const u8 *g;
-        int w = glyph(fc, (u8)s[i], &g);
-        if (fast && !(x >= in->left && x + w <= in->right && y >= in->top && y + h <= in->bottom))
-            for (int k = 0; k < d->eff.n; k++) {
-                const RECT *e = &d->eff.r[k];
-                if (x >= e->left && x + w <= e->right && y >= e->top && y + h <= e->bottom) {
-                    in = e;
-                    break;
-                }
+    for (int c0 = 0; c0 < w; c0 += 8) {
+        int px = gx + c0, cw = imin(8, w - c0);
+        u32 cm = (0xFF00u >> cw) & 0xFF;
+        if (px < e->left) {
+            if (e->left - px >= 8)
+                continue;
+            cm &= 0xFFu >> (e->left - px);
+        }
+        if (px + 8 > e->right) {
+            if (px >= e->right)
+                break;
+            cm &= 0xFFu << (px + 8 - e->right);
+        }
+        const u8 *col = g + (c0 / 8) * h;
+        if (fast && px >= 0 && px + 8 <= sf->w) {
+            u8 *o = row(sf, y + r0) + px;
+            if (!bold) {
+                glyph8(o, sf->pitch, col + r0, r1 - r0, cm, f4);
+                continue;
             }
-        int whole = fast && x >= in->left && x + w <= in->right && y >= in->top && y + h <= in->bottom;
-        for (int c0 = 0; g && c0 < w; c0 += 8) {
-            const u8 *col = g + (c0 / 8) * h;
-            int cw = imin(8, w - c0);
-            for (int r = 0; r < h; r++) {
+            for (int r = r0; r < r1; r++, o += sf->pitch) {
                 u32 bits = col[r];
-                if (f->bold) {
-                    bits |= bits >> 1;
-                    if (c0 && (g[(c0 / 8 - 1) * h + r] & 1))
-                        bits |= 0x80;
-                }
-                bits &= 0xFF00u >> cw;
+                bits |= bits >> 1;
+                if (c0 && (col[r - h] & 1))
+                    bits |= 0x80;
+                bits &= cm;
                 if (!bits)
                     continue;
-                int px = x + c0, py = y + r;
-                if (whole && bpp8 && (px + 8 <= d->s->pitch || py + 1 < d->s->h)) {
-                    /* the glyph is wholly visible on an 8-bit surface: its
-                     * eight pixels in two masked dword writes */
-                    u8 *o = row(d->s, py) + px;
-                    u32 m0 = xm[bits][0], m1 = xm[bits][1];
-                    if (m0)
-                        *(u32 *)o = (*(u32 *)o & ~m0) | (f4 & m0);
-                    if (m1)
-                        *(u32 *)(o + 4) = (*(u32 *)(o + 4) & ~m1) | (f4 & m1);
-                    continue;
-                }
-                if (fast && px >= in->left && px + cw <= in->right && py >= in->top && py < in->bottom) {
-                    /* the whole row of this glyph column is visible */
-                    if (bpp8) {
-                        u8 *o = row(d->s, py) + px;
-                        for (; bits; bits = (bits << 1) & 0xFF, o++)
-                            if (bits & 0x80)
-                                *o = (u8)fg;
-                    } else
-                        for (int c = 0; bits; bits = (bits << 1) & 0xFF, c++)
-                            if (bits & 0x80)
-                                px_put(d->s, px + c, py, fg);
-                    continue;
-                }
-                for (int c = 0; c < 8; c++)
-                    if (bits & (0x80u >> c))
-                        plot(d, px + c, py, fg);
+                u32 m0 = xm[bits][0], m1 = xm[bits][1];
+                if (m0)
+                    *(u32 *)o ^= (*(u32 *)o ^ f4) & m0;
+                if (m1)
+                    *(u32 *)(o + 4) ^= (*(u32 *)(o + 4) ^ f4) & m1;
             }
+            continue;
         }
-        int adv = dx ? dx[i] : w + d->extra;
-        if (f->lf.lfUnderline)
-            for (int c = 0; c < adv; c++)
-                plot(d, x + c, y + asc + 1, fg);
-        if (f->lf.lfStrikeOut)
-            for (int c = 0; c < adv; c++)
-                plot(d, x + c, y + asc / 2 + 1, fg);
+        for (int r = r0; r < r1; r++) {
+            u32 bits = col[r];
+            if (bold) {
+                bits |= bits >> 1;
+                if (c0 && (col[r - h] & 1))
+                    bits |= 0x80;
+            }
+            bits &= cm;
+            for (int c = 0; bits; bits = (bits << 1) & 0xFF, c++)
+                if (bits & 0x80)
+                    text_px(d, px + c, y + r, fg);
+        }
+    }
+}
+
+/* the part of a string inside e, one rectangle of the clip */
+static void text_part(struct dc *d, struct font *f, int x, int y, const char *s, int n, const INT *dx, const RECT *e, u32 fg)
+{
+    const struct face *fc = f->face;
+    const struct gtab *gt = face_glyphs(fc);
+    struct surf *sf = d->s;
+    int h = fc->h, fast = d->rop2 == R2_COPYPEN && sf->bpp == 8;
+    int r0 = imax(0, e->top - y), r1 = imin(h, e->bottom - y);
+    int uy = f->lf.lfUnderline ? y + fc->ascent + 1 : -1, sy = f->lf.lfStrikeOut ? y + fc->ascent / 2 + 1 : -1;
+    int lines = (uy >= e->top && uy < e->bottom) || (sy >= e->top && sy < e->bottom);
+    int extra = d->extra;
+    if (gt && fast && !f->bold && !lines && !dx && r0 < r1) {
+        /* text8 draws what it can; a character cut by e or wider than
+         * eight columns goes through glyph_rows */
+        struct t8 t = { sf->bits + y * sf->pitch, gt, sf->pitch, extra, e->left, e->right, sf->w - 8, r0, r1,
+                        (u8)fg * 0x01010101u };
+        for (int i = 0; i < n && x < e->right; i++) {
+            i += text8(&t, (const u8 *)s + i, n - i, &x);
+            if (i >= n)
+                break;
+            u8 c = (u8)s[i];
+            int w = gt->w[c], a = imax(r0, gt->top[c]), b = imin(r1, gt->bot[c]);
+            if (a < b && x + w > e->left && x < e->right)
+                glyph_rows(d, gt->bits[c], w, h, x, y, a, b, e, fg, 1, 0);
+            x += w + extra;
+        }
+        return;
+    }
+    for (int i = 0; i < n && x < e->right; i++) {
+        u8 c = (u8)s[i];
+        const u8 *g;
+        int w = glyph(fc, c, &g);
+        int adv = dx ? dx[i] : w + extra;
+        if (g && r0 < r1 && x + w > e->left)
+            glyph_rows(d, g, w, h, x, y, r0, r1, e, fg, fast, f->bold);
+        for (int k = 0; k < 2; k++) {
+            int ly_ = k ? sy : uy;
+            if (ly_ >= e->top && ly_ < e->bottom)
+                for (int cc = imax(x, e->left); cc < imin(x + adv, e->right); cc++)
+                    text_px(d, cc, ly_, fg);
+        }
         x += adv;
     }
-    d->eff = save;
 }
 
-static int char_w(const struct face *fc, u8 c)
+/* The string (w: its width) is drawn once for each rectangle of the
+ * visible region it touches, cut to that rectangle (and to clip): rows
+ * and columns are clipped per glyph, never pixel by pixel. */
+static void draw_text(struct dc *d, struct font *f, int x, int y, const char *s, int n, const INT *dx, int w, const RECT *clip)
 {
-    const u8 *g;
-    return glyph(fc, c, &g);
-}
-
-static int text_width(struct dc *d, const char *s, int n, const INT *dx)
-{
-    struct font *f = cur_font(d);
-    int w = 0;
-    for (int i = 0; i < n; i++)
-        w += dx ? dx[i] : char_w(f->face, (u8)s[i]) + d->extra;
-    return w;
+    const struct face *fc = f->face;
+    if (n <= 0)
+        return;
+    if (drv_draw_text(d, f, x, y, s, n, dx, clip))
+        return;
+    begin(d);
+    if (!xm_ok)
+        xm_init();
+    u32 fg = px_color(d->s, d->text);
+    int right = x + w;
+    if (dx || d->extra < 0) {           /* a glyph may reach past the next one's start */
+        int x1 = x;
+        right = x;
+        for (int i = 0; i < n; i++) {
+            int gw = char_w(fc, (u8)s[i]);
+            right = imax(right, x1 + gw);
+            x1 += dx ? dx[i] : gw + d->extra;
+            right = imax(right, x1);
+        }
+    }
+    RECT box, e;
+    rc_set(&box, x, y, right, y + imax(fc->h, fc->ascent + 2));
+    for (int k = 0; k < d->eff.n; k++)
+        if (rc_and(&e, &d->eff.r[k], &box) && (!clip || rc_and(&e, &e, clip)))
+            text_part(d, f, x, y, s, n, dx, &e, fg);
 }
 
 EXPORT BOOL WINAPI ExtTextOutA(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UINT n, const INT *dx)
@@ -711,7 +891,7 @@ EXPORT BOOL WINAPI ExtTextOutA(HDC h, int x, int y, UINT opt, const RECT *rc, LP
     if (!s)
         n = 0;
     if (d->align & TA_UPDATECP) { x = d->cur.x; y = d->cur.y; }
-    int w = text_width(d, s, (int)n, dx);
+    int w = text_width(d, f->face, s, (int)n, dx);
     int X = lx(d, x), Y = ly(d, y);
     switch (d->align & (TA_LEFT | TA_RIGHT | TA_CENTER)) {
     case TA_RIGHT: X -= w; break;
@@ -730,7 +910,7 @@ EXPORT BOOL WINAPI ExtTextOutA(HDC h, int x, int y, UINT opt, const RECT *rc, LP
             rc_and(&box, &box, &cl);
         fill_rect(d, &box, px_color(d->s, d->bk), R2_COPYPEN);
     }
-    draw_text(d, X, Y, s, (int)n, dx, rc && (opt & ETO_CLIPPED) ? &cl : NULL);
+    draw_text(d, f, X, Y, s, (int)n, dx, w, rc && (opt & ETO_CLIPPED) ? &cl : NULL);
     if (d->align & TA_UPDATECP) {
         if ((d->align & (TA_LEFT | TA_RIGHT | TA_CENTER)) == TA_LEFT)
             d->cur.x += w;
@@ -747,7 +927,7 @@ EXPORT BOOL WINAPI GetTextExtentPoint32A(HDC h, LPCSTR s, int n, SIZE *sz)
     struct dc *d = dc_get(h);
     if (!d || !sz || n < 0 || (n && !s))
         return FALSE;
-    sz->cx = text_width(d, s, n, NULL);
+    sz->cx = text_width(d, cur_font(d)->face, s, n, NULL);
     sz->cy = cur_font(d)->face->h;
     return TRUE;
 }

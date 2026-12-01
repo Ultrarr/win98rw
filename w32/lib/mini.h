@@ -25,6 +25,7 @@ int strcmp_(const char *a, const char *b);
 int snprintf_(char *b, unsigned n, const char *fmt, ...);
 int vsnprintf_(char *b, unsigned n, const char *fmt, __builtin_va_list ap);
 void *mem_alloc(unsigned n);                            /* zeroed, process heap */
+void *mem_alloc_raw(unsigned n);                        /* the same, not zeroed */
 void mem_free(void *p);
 void dbgout(const char *fmt, ...);                      /* QEMU debug console */
 
@@ -34,7 +35,19 @@ static inline int iabs(int a) { return a < 0 ? -a : a; }
 
 /* rectangles: right and bottom are exclusive, as in Windows */
 static inline int rc_empty(const RECT *r) { return r->left >= r->right || r->top >= r->bottom; }
-int rc_and(RECT *d, const RECT *a, const RECT *b);      /* 0 if empty */
+/* d = a & b; 0 (and d all zero) if that is empty. Inline: every fill and
+ * every clip test goes through it. */
+static inline int rc_and(RECT *d, const RECT *a, const RECT *b)
+{
+    int l = a->left > b->left ? a->left : b->left, t = a->top > b->top ? a->top : b->top;
+    int r = a->right < b->right ? a->right : b->right, bt = a->bottom < b->bottom ? a->bottom : b->bottom;
+    if (l >= r || t >= bt) {
+        d->left = d->top = d->right = d->bottom = 0;
+        return 0;
+    }
+    d->left = l; d->top = t; d->right = r; d->bottom = bt;
+    return 1;
+}
 void rc_union(RECT *d, const RECT *a, const RECT *b);
 static inline void rc_set(RECT *r, int l, int t, int ri, int b) { r->left = l; r->top = t; r->right = ri; r->bottom = b; }
 static inline void rc_off(RECT *r, int dx, int dy) { r->left += dx; r->right += dx; r->top += dy; r->bottom += dy; }
@@ -46,6 +59,12 @@ struct rl {
     int n;
     RECT r[RL_MAX];
 };
+/* d = s: only the rectangles in use, not all RL_MAX of them */
+static inline void rl_copy(struct rl *d, const struct rl *s)
+{
+    d->n = s->n;
+    memcpy(d->r, s->r, (unsigned)s->n * sizeof(RECT));
+}
 void rl_set(struct rl *l, const RECT *r);               /* one rectangle (or none) */
 void rl_and(struct rl *l, const RECT *r);               /* clip to r */
 void rl_sub(struct rl *l, const RECT *r);               /* cut r out */

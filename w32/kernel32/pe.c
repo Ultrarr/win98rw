@@ -286,22 +286,244 @@ static void relocate(u32 base, IMAGE_NT_HEADERS32 *nt)
     nt->OptionalHeader.ImageBase = base;
 }
 
+/* ------------------------------------------- program files kept in memory
+ *
+ * A program that is started a second time is likely to be started again:
+ * from that start on, what the loader reads of its file stays in shared
+ * memory, and later starts read nothing from the disk. A copy is used only
+ * while the file has the size and the time it had, and only for files
+ * named by a full path. All copies together take at most 1/32 of the
+ * memory; the one used longest ago goes first. */
+#define IMG_SLOTS 4
+struct img {
+    char path[128];
+    u32 size, time;             /* of the file: bytes, DOS date << 16 | time */
+    u8 *data;                   /* NULL: seen once, nothing kept yet */
+    u32 handle, seq;
+};
+static struct img imgs[IMG_SLOTS];
+static u32 img_seq;
+
+/* An open program file: the DOS handle, or the copy in memory */
+struct src {
+    int h;                      /* -1: closed, or mem is used */
+    u32 dpos, pos, size;        /* where DOS is, where we read next */
+    const u8 *mem;              /* the copy to read from */
+    u8 *keep;                   /* the copy being made */
+    u32 keep_h;
+    struct img *im;
+};
+
+static void img_drop(struct img *im)
+{
+    if (im->data)
+        dpmi_free(im->handle);
+    im->data = NULL;
+}
+
+/* room for a copy of size bytes: 0 if that is more than the cache may take */
+static int img_room(struct img *im, u32 size)
+{
+    static u32 budget;
+    if (!budget) {
+        MEMORYSTATUS ms;
+        GlobalMemoryStatus(&ms);
+        budget = ms.dwTotalPhys / 32;
+    }
+    if (size > budget)
+        return 0;
+    for (;;) {
+        u32 total = size;
+        struct img *old = NULL;
+        for (struct img *i = imgs; i < imgs + IMG_SLOTS; i++)
+            if (i->data && i != im) {
+                total += i->size;
+                if (!old || i->seq < old->seq)
+                    old = i;
+            }
+        if (total <= budget)
+            return 1;
+        img_drop(old);
+    }
+}
+
+static int full_path(const char *p)
+{
+    if (!p[0] || p[1] != ':' || p[2] != '\\' || strlen(p) >= sizeof imgs[0].path)
+        return 0;
+    for (p += 2; *p; p++)
+        if (*p == '/' || (*p == '\\' && (p[1] == '.' || p[1] == '\\')))
+            return 0;
+    return 1;
+}
+
+static void src_close(struct src *s, int ok)
+{
+    if (s->h >= 0)
+        f_close(s->h);
+    s->h = -1;
+    if (s->keep) {
+        if (ok && !s->im->data) {
+            s->im->data = s->keep;
+            s->im->handle = s->keep_h;
+        } else
+            dpmi_free(s->keep_h);
+        s->keep = NULL;
+    }
+}
+
+static int src_open(struct src *s, const char *path)
+{
+    memset(s, 0, sizeof *s);
+    s->h = f_open(path);
+    if (s->h < 0)
+        return 0;
+    if (!full_path(path))
+        return 1;
+    struct rm r = { 0 };
+    r.eax = 0x5700;             /* the file's time and date */
+    r.ebx = (u32)s->h;
+    if (dos(&r))
+        return 1;
+    u32 time = (r.edx & 0xFFFF) << 16 | (r.ecx & 0xFFFF);
+    memset(&r, 0, sizeof r);
+    r.eax = 0x4202;             /* and its size */
+    r.ebx = (u32)s->h;
+    if (dos(&r))
+        return 1;
+    s->size = s->dpos = (r.edx & 0xFFFF) << 16 | (r.eax & 0xFFFF);
+    struct img *im = NULL, *old = imgs;
+    for (struct img *i = imgs; i < imgs + IMG_SLOTS; i++) {
+        if (!stricmp_(i->path, path))
+            im = i;
+        if (i->seq < old->seq)
+            old = i;
+    }
+    if (im && (im->size != s->size || im->time != time)) {
+        img_drop(im);           /* another file by now */
+        old = im;
+        im = NULL;
+    }
+    if (!im) {                  /* the first time: only remember it */
+        img_drop(old);
+        strcpy_(old->path, path);
+        old->size = s->size;
+        old->time = time;
+        old->seq = ++img_seq;
+        return 1;
+    }
+    im->seq = ++img_seq;
+    s->im = im;
+    if (im->data) {
+        s->mem = im->data;
+        f_close(s->h);
+        s->h = -1;
+    } else if (s->size && img_room(im, s->size)) {
+        s->keep = shared_alloc(s->size, &s->keep_h);
+    }
+    return 1;
+}
+
+/* reads n bytes at s->pos to dst; returns bytes read */
+static u32 src_read(struct src *s, void *dst, u32 n)
+{
+    if (s->mem) {
+        u32 left = s->pos < s->size ? s->size - s->pos : 0;
+        if (n > left)
+            n = left;
+        memcpy(dst, s->mem + s->pos, n);
+        s->pos += n;
+        return n;
+    }
+    if (s->dpos != s->pos && f_seek(s->h, s->pos))
+        return 0;
+    u32 got = f_read(s->h, dst, n);
+    if (s->keep && s->pos + got <= s->size)
+        memcpy(s->keep + s->pos, dst, got);
+    s->pos += got;
+    s->dpos = s->pos;
+    return got;
+}
+
+/* The first 4096 bytes of the file being loaded, and the file CreateProcess
+ * has looked at (pe_probe): it stays open with its headers read, so the
+ * loader does not find and open it again. */
+static u8 hdr[4096];
+static struct src probe = { .h = -1 };
+static int probe_on;
+static u32 probe_n;
+static char probe_path[MAX_PATH];
+
+void pe_probe_end(void)
+{
+    if (probe_on)
+        src_close(&probe, 0);
+    probe_on = 0;
+}
+
+static int pe_headers(u32 n)
+{
+    IMAGE_DOS_HEADER *mz = (IMAGE_DOS_HEADER *)hdr;
+    if (n < 512 || mz->e_magic != IMAGE_DOS_SIGNATURE || (u32)mz->e_lfanew > n - sizeof(IMAGE_NT_HEADERS32))
+        return 0;
+    IMAGE_NT_HEADERS32 *nt = (IMAGE_NT_HEADERS32 *)(hdr + mz->e_lfanew);
+    return nt->Signature == IMAGE_NT_SIGNATURE;
+}
+
+/* What path is: 0 no file, 1 a PE image (it stays open for the pe_load of
+ * the same path that follows, or until pe_probe_end), 2 another file */
+int pe_probe(const char *path)
+{
+    pe_probe_end();
+    if (strlen(path) >= sizeof probe_path || !src_open(&probe, path))
+        return 0;
+    probe_n = src_read(&probe, hdr, sizeof hdr);
+    if (!pe_headers(probe_n)) {
+        src_close(&probe, 0);
+        return 2;
+    }
+    strcpy_(probe_path, path);
+    probe_on = 1;
+    return 1;
+}
+
+/* X:\DIR\NAME in plain upper-case ASCII without . and .. is what DOS
+ * (INT 21h/60h) would make of it too */
+static int canonical(const char *p)
+{
+    if (!((p[0] >= 'A' && p[0] <= 'Z') && p[1] == ':' && p[2] == '\\'))
+        return 0;
+    for (p += 2; *p; p++) {
+        u8 c = (u8)*p;
+        if (c >= 0x80 || c < 0x21 || c == '/' || c == '*' || c == '?' || (c >= 'a' && c <= 'z') ||
+            (c == '\\' && (p[1] == '.' || p[1] == '\\' || !p[1])))
+            return 0;
+    }
+    return 1;
+}
+
 static struct module *load_file(const char *path, DWORD *err)
 {
-    int h = f_open(path);
-    if (h < 0) {
-        *err = ERROR_FILE_NOT_FOUND;
-        return NULL;
+    struct src f;
+    u32 n;
+    if (probe_on && !stricmp_(path, probe_path)) {
+        f = probe;
+        n = probe_n;
+        probe_on = 0;
+    } else {
+        pe_probe_end();         /* its headers are about to be overwritten */
+        if (!src_open(&f, path)) {
+            *err = ERROR_FILE_NOT_FOUND;
+            return NULL;
+        }
+        n = src_read(&f, hdr, sizeof hdr);
     }
-    static u8 hdr[4096];
     *err = ERROR_BAD_EXE_FORMAT;
-    u32 n = f_read(h, hdr, sizeof hdr);
     IMAGE_DOS_HEADER *mz = (IMAGE_DOS_HEADER *)hdr;
     IMAGE_NT_HEADERS32 *nt = (IMAGE_NT_HEADERS32 *)(hdr + mz->e_lfanew);
-    if (n < 512 || mz->e_magic != IMAGE_DOS_SIGNATURE || (u32)mz->e_lfanew > n - sizeof *nt ||
-        nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386 ||
+    if (!pe_headers(n) || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386 ||
         nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR32_MAGIC) {
-        f_close(h);
+        src_close(&f, 0);
         return NULL;
     }
     u32 size = nt->OptionalHeader.SizeOfImage, hsize = nt->OptionalHeader.SizeOfHeaders;
@@ -313,7 +535,7 @@ static struct module *load_file(const char *path, DWORD *err)
     if (!base) {
         dbg("k32: %s: no memory at %x (%u bytes)\n", path, nt->OptionalHeader.ImageBase, size);
         *err = ERROR_NOT_ENOUGH_MEMORY;
-        f_close(h);
+        src_close(&f, 0);
         return NULL;
     }
     memcpy((void *)base, hdr, hsize < n ? hsize : n);
@@ -325,14 +547,14 @@ static struct module *load_file(const char *path, DWORD *err)
             len = s->Misc.VirtualSize;
         if (!len || !s->PointerToRawData)
             continue;
-        if (s->VirtualAddress + len > size || f_seek(h, s->PointerToRawData) ||
-            f_read(h, (void *)(base + s->VirtualAddress), len) != len) {
-            f_close(h);
+        f.pos = s->PointerToRawData;
+        if (s->VirtualAddress + len > size || src_read(&f, (void *)(base + s->VirtualAddress), len) != len) {
+            src_close(&f, 0);
             dpmi_free(handle);
             return NULL;
         }
     }
-    f_close(h);
+    src_close(&f, 1);
     if (base != nt->OptionalHeader.ImageBase)
         relocate(base, nt);
     /* a module in the shared arena is one copy for every process: its
@@ -345,17 +567,21 @@ static struct module *load_file(const char *path, DWORD *err)
     m->entry = nt->OptionalHeader.AddressOfEntryPoint ? base + nt->OptionalHeader.AddressOfEntryPoint : 0;
     m->is_dll = (nt->FileHeader.Characteristics & IMAGE_FILE_DLL) != 0;
     m->refs = 1;
-    /* the full path, from DOS (INT 21h/60h) */
+    /* the full path, from DOS (INT 21h/60h) unless it is one already */
     struct rm r = { 0 };
     u32 pl = strlen(path);
-    memcpy(xb, path, pl + 1);
-    r.eax = 0x6000;
-    r.esi = xb_off(xb);
-    r.edi = xb_off(xb + 256);
-    if (!dos(&r) && strlen((char *)xb + 256) < sizeof m->path)
-        strcpy_(m->path, (char *)xb + 256);
-    else
+    if (pl < sizeof m->path && canonical(path)) {
         strcpy_(m->path, path);
+    } else {
+        memcpy(xb, path, pl + 1);
+        r.eax = 0x6000;
+        r.esi = xb_off(xb);
+        r.edi = xb_off(xb + 256);
+        if (!dos(&r) && strlen((char *)xb + 256) < sizeof m->path)
+            strcpy_(m->path, (char *)xb + 256);
+        else
+            strcpy_(m->path, path);
+    }
     m->name = base_of(m->path);
     if (shared) {
         m->next = shared_mods;
