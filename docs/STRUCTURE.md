@@ -43,8 +43,11 @@ how everything is built and tested. Status and plans: [PLAN.md](PLAN.md).
 | 00000000–0010FFFF | VM 1 (DOS): 1 MiB identity mapped + HMA |
 | 00400000–AFFFFFFF | memory of a Win32 process; each process has its own (DPMI, vendor API 300h–304h; committing memory 305h; threads 310h–315h, exceptions 316h/317h, waiting for messages 318h/319h, handing the CPU to the receiver of a message and back 31Ah/31Bh, the scheduler's read-only hint page 31Ch, thread priorities 31Dh); pages get memory on first touch: committed pages are sure to, reserved ones (stacks, heap arenas, `MEM_RESERVE`) while there is some |
 | 6A000000, 6B000000, 6C000000 | DDRAW.DLL, DSOUND.DLL, D3DIM.DLL (in process memory, a copy for each process) |
+| 72000000, 72800000 | D3DRM.DLL, D3DXOF.DLL (in process memory, a copy for each process) |
 | 6D000000, 6D200000 | DINPUT.DLL, DINPUT8.DLL (in process memory, a copy for each process) |
 | 6E000000, 6E100000, 6E200000, 6E300000 | DSETUP.DLL, DPLAYX.DLL, DPLAY.DLL, DPNET.DLL (in process memory) |
+| 6F000000 | D3D8.DLL (in process memory, a copy for each process) |
+| 6F800000 | D3D9.DLL (in process memory, a copy for each process) |
 | 70000000, 70200000 | MSVFW32.DLL, AVIFIL32.DLL (in process memory, a copy for each process) |
 | 71000000, 71200000, 71400000, 71600000 | DMUSIC.DLL, DMSYNTH.DLL, DMIME.DLL, DMLOADER.DLL (in process memory, a copy for each process; 71800000–71E00000 kept for the other DirectMusic DLLs) |
 | 78000000 | MSVCRT.DLL (in process memory) |
@@ -73,7 +76,7 @@ is no longer shared.
 |---|---|---|
 | `loader/` | `W98RW.COM`, the loader started from DOS | NASM |
 | `kernel/` | `W98RW.SYS`, the kernel that replaces VMM32 | C + NASM, `i686-elf-gcc`, `-march=i486` |
-| `common/` | shared by the kernel, Win32 and the host tools: `reg.c` registry tree and REGEDIT4 text, `creg.c` CREG hive files, `ini.c` INI files, `regstore.c` the registry for the tools (the live one or hive files) | C |
+| `common/` | shared by the kernel, Win32 and the host tools: `reg.c` registry tree and REGEDIT4 text, `creg.c` CREG hive files, `ini.c` INI files, `regstore.c` the registry for the tools (the live one or hive files), `joy.c` decoding the game port's timing, `joymap.c` the axes of each joystick type, scaling with the calibration | C |
 | `w32/` | the Win32 layer: `W32RUN.COM` and the system DLLs | C, `i686-w64-mingw32-gcc` |
 | `w16/` | `W16HOST.DLL`: Win16 host for native 16-bit drivers | C + GAS |
 | `shell/` | `SHELL.EXE` (`shell.c`, `shell.rc`) and `SHELL.INI` | C (MinGW) |
@@ -98,7 +101,7 @@ is no longer shared.
 | `xms.c` | XMS 3.0 |
 | `dpmi.c` | DPMI 0.9 host; process address spaces; P6 instruction emulation; the "W98RW" vendor entry (INT 2Fh AX=168Ah); client threads and address spaces (vendor API 300h–31Dh); the scheduler runs the ready thread of the highest priority when a quantum ends |
 | `kdrv.c` | services for ring-3 drivers (vendor API 400h–40Fh): clock, linear to physical address, IRQs with an acknowledge program and a counter |
-| `input.c` | the input queue for DirectInput (vendor API 410h–413h): keys with their time from port 60h, the kernel's PS/2 mouse driver on IRQ 12 |
+| `input.c` | the input queue for DirectInput (vendor API 410h–414h): keys with their time from port 60h, the kernel's PS/2 mouse driver on IRQ 12, the game port read (port 201h) |
 | `le.c` | LE (VxD) loader |
 | `vmm.c`, `vmmint.h`, `vmmsvc.h`, `vxdcall.asm` | VMM services for VxDs, INT 20h dynamic links, service names for the log, PM API |
 | `vpicd.c` (03h), `vdmad.c` (04h), `v86mmgr.c` (06h), `vdd.c` (0Ah), `vxdldr.c` (27h), `configmg.c` (33h, and MMDEVLDR 44Ah) | VxDs built into the kernel |
@@ -116,11 +119,16 @@ is no longer shared.
 | `user32/` | `USER32.DLL` | `wnd.c` windows; `msg.c` queue, input, timers; `ctl.c` buttons, statics, dialogs, MessageBox; `edit.c`, `list.c`, `combo.c`, `scroll.c`, `menu.c`; `dlg.c` dialog templates; `res.c` resources; `draw.c` colours, metrics, text, clipboard; `hook.c` accelerators, hooks, window regions; `kbd.c` keyboard layouts; `lang.c` USER's own words in English and Russian; `fault.c` the "illegal operation" box |
 | `ddraw/` | `DDRAW.DLL` | DirectDraw ([directx/ddraw.md](directx/ddraw.md)): `main.c` exports; `ddraw.c` IDirectDraw 1–7; `surface.c` surfaces 1–7; `palette.c`, `clipper.c`; `hel.c` the software driver in DDHAL form; `hal.c` the chip driver (the HEL's table with GDI32's accelerator, [directx/hal.md](directx/hal.md)); `blt.c` 486/Pentium/MMX blitters |
 | `advapi32/` | `ADVAPI32.DLL` | Reg*A through the kernel registry; writes the changed hives two seconds after the last change (ten after the first at most), when a program ends and on RegFlushKey |
-| `winmm/` | `WINMM.DLL` | `core.c` card pump, timers, stubs; `card.c` driver selection, ring buffer, ISA DMA, PCI; `sb.c` Sound Blaster, ESS, DS-XG in SB Pro mode; `wss.c` WSS codecs and OPL3-SA; `ac97.c` AC'97; `wave.c` waveOut with format and rate conversion; `wavein.c` waveIn; `mixer.c`; `midi.c` midiOut on FM and MPU-401; `fm.c` FM synthesis on OPL2/OPL3; `mstream.c` MIDI streams; `mciseq.c` MCI sequencer (.MID); `sound.c` PlaySound and mmio; `sndapi.c` the card for DSOUND (`W98RW_Snd*`) |
+| `winmm/` | `WINMM.DLL` | `core.c` card pump, timers, stubs; `card.c` driver selection, ring buffer, ISA DMA, PCI; `sb.c` Sound Blaster, ESS, DS-XG in SB Pro mode; `wss.c` WSS codecs and OPL3-SA; `ac97.c` AC'97; `wave.c` waveOut with format and rate conversion; `wavein.c` waveIn; `mixer.c`; `midi.c` midiOut on FM and MPU-401; `fm.c` FM synthesis on OPL2/OPL3; `mstream.c` MIDI streams; `mciseq.c` MCI sequencer (.MID); `sound.c` PlaySound and mmio; `sndapi.c` the card for DSOUND (`W98RW_Snd*`); `joy.c` the joystick API on the game port |
 | `d3dim/` | `D3DIM.DLL` | Direct3D 3–7 ([directx/d3d.md](directx/d3d.md)), loaded by DDRAW, 6C000000h: `main.c` link to DDRAW, x87 maths; `d3d.c` IDirect3D 1–7, enumeration; `device.c` devices 1–7, states; `objects.c` materials, lights, viewports, vertex buffers; `texture.c` textures and handles; `exec.c` execute buffers; `geom.c` transformation, lighting, clipping; `pipe.c` DP2 commands; `rast/` software rasterizer (`sw.c` driver and DP2 parsing, `tri.c` triangles, `tex.c` textures, `span.c` pixel loops) |
+| `d3dc/` | (linked into `D3D8.DLL` and `D3D9.DLL`) | the core of Direct3D 8 and 9 ([directx/d3d8.md](directx/d3d8.md)): `d3dc.h` its interface; `dc.c` device state in D3D9 numbering, state blocks, draw paths, clipping and batching of shader output; `decl.c` formats, vertex declarations and FVF; `vs.c` vertex shader 1.x/2.x parser and x87 interpreter; `be7.c` the back end on DirectDraw 7 and `IDirect3DDevice7` (the only file with the DX7 headers) |
+| `d3d8/` | `D3D8.DLL` | Direct3D 8 ([directx/d3d8.md](directx/d3d8.md)), 6F000000h: `d3d8.c` `Direct3DCreate8`, IDirect3D8, caps; `dev8.c` IDirect3DDevice8, declarations and shader handles; `res8.c` surfaces, textures, buffers, swap chains, private data |
+| `d3d9/` | `D3D9.DLL` | Direct3D 9 ([directx/d3d8.md](directx/d3d8.md)), 6F800000h: `d3d9.c` `Direct3DCreate9`, IDirect3D9, caps; `dev9.c` IDirect3DDevice9; `res9.c` surfaces, textures (with generated mipmaps), buffers, swap chains; `obj9.c` vertex declarations, vertex shaders, state blocks, queries |
 | `dm/` | `DMUSIC.DLL`, `DMSYNTH.DLL`, `DMIME.DLL`, `DMLOADER.DLL` | DirectMusic ([directx/dmusic.md](directx/dmusic.md)): `dmcom.c` COM, RIFF and strings shared by all four, `stream.c` file and memory streams; DMUSIC: `dmusic.c` IDirectMusic8, buffers, default port, `port.c` synthesizer and WINMM MIDI ports, `dls.c` DLS collections and download buffers; DMSYNTH: `synth.c` IDirectMusicSynth8 and the DirectSound sink, `syneng.c` voices, envelopes, LFO, mixing, `syndl.c` downloads, `syngm.c` the built-in GM set, `syntab.c` tables; DMIME: `perf.c` performance, message queue, tempo map, output, audiopaths, `seg.c` segments and segment states, `track.c` sequence, tempo, time signature and sysex tracks, `smf.c` standard MIDI files, `graph.c` tool graphs; DMLOADER: `loader.c` |
 | `dsound/` | `DSOUND.DLL` | `ds.c` COM objects (device, buffers, 3D, notifications, IKsPropertySet); `capture.c` capture and full duplex on waveIn; `mix.c` software mixer; `mixk.c` and `mixmmx.c` its integer and MMX kernels; `dsound.def` ordinals ([directx/dsound.md](directx/dsound.md)) |
-| `dinput/` | `DINPUT.DLL`, `DINPUT8.DLL` | DirectInput 3–7 and 8 ([directx/dinput.md](directx/dinput.md)), one source for both (`DI8BUILD`): `main.c` DirectInput objects, creation, COM; `dev.c` devices: data formats, state, buffer, properties, cooperation; `kbm.c` keyboard and mouse on the kernel's input queue; `action.c` DirectInput 8 action maps; `fmt.c` the predefined data formats |
+| `dinput/` | `DINPUT.DLL`, `DINPUT8.DLL` | DirectInput 3–7 and 8 ([directx/dinput.md](directx/dinput.md)), one source for both (`DI8BUILD`): `main.c` DirectInput objects, creation, COM; `dev.c` devices: data formats, state, buffer, properties, cooperation; `kbm.c` keyboard and mouse on the kernel's input queue; `joy.c` joysticks through WINMM; `action.c` DirectInput 8 action maps; `fmt.c` the predefined data formats |
+| `d3drm/` | `D3DRM.DLL` | Direct3D Retained Mode ([directx/d3drm.md](directx/d3drm.md)), 72000000h: Wine's `d3drm.c`, `frame.c`, `meshbuilder.c`, `device.c`, `viewport.c`, `texture.c`, `light.c`, `material.c`, `face.c`, `math.c` (LGPL) with our additions; `render.c` (ours) drawing through D3DIM; `rmlib.c` (ours) the C library and debug output of both DLLs; `wine/` stand-ins for Wine's headers |
+| `d3dxof/` | `D3DXOF.DLL` | the DirectX file format (.X), 72800000h: Wine's `d3dxof.c`, `parsing.c`, `mszip.c` (LGPL) |
 | `msvfw32/` | `MSVFW32.DLL` | Video for Windows ([directx/video.md](directx/video.md)), 70000000h: `icm.c` the compression manager (ICOpen, ICLocate, codec DLLs from `[drivers32]`); `drawdib.c` DrawDib; `codec.c` the ICM messages of our decompressors and the 8-bit dither palette; `cvid.c` Cinepak, `msvc.c` Microsoft Video 1, `rle.c` Microsoft RLE |
 | `avifil32/` | `AVIFIL32.DLL` | reading AVI files, 70200000h: `avifile.c` RIFF parser, index, IAVIFile and IAVIStream, the AVIFile/AVIStream functions; `getframe.c` IGetFrame |
 | `comctl32/` | `COMCTL32.DLL` | common controls, 0BF500000h: `main.c` classes, InitCommonControls, DllGetVersion; `imagelist.c`; `status.c`; `toolbar.c`; `tooltip.c`; `trackbar.c`; `progress.c` progress, up-down, hot key; `tab.c`; `header.c`; `listview.c`; `treeview.c`; `propsheet.c` property sheets (template in `comctl32.rc`); `comctl32.def` ordinals |
@@ -140,8 +148,11 @@ is no longer shared.
 
 `W16HOST.DLL`: `ne.c` NE loader, `thunk.S` and `host.c` transitions
 between 32- and 16-bit code and selectors, `kernel16.c` the built-in
-KERNEL module, `dibeng.c` the built-in DIBENG. Specification:
-[cleanroom/win16-display.md](cleanroom/win16-display.md).
+KERNEL module, `dibeng.c` the built-in DIBENG, `ddhal16.c` the 16-bit
+side of DirectDraw a display driver calls (`W16DDHAL`: `DDHAL_SetInfo`,
+`DDHAL_VidMemAlloc`/`Free`). Specifications:
+[cleanroom/win16-display.md](cleanroom/win16-display.md),
+[cleanroom/ddhal.md](cleanroom/ddhal.md).
 
 ## Build
 
@@ -154,7 +165,7 @@ with these packages and compilers in `PATH`.
 |---|---|
 | `all` (default) | all programs and floppy images; `CPU=pmmx` or `CPU=p2` for the Pentium MMX or Pentium II/Crusoe build in `build/pmmx/` or `build/p2/` ([BUILD.md](BUILD.md)); every target takes `CPU=` |
 | `cpus` | `images` of all three CPU builds |
-| `images` | `build/test.img`, `build/interactive.img`, `build/sound.img`, `build/rec.img`, `build/bench.img` with `build/bench-hd.img`, and the `build/hd.img` hard disk (`scripts/mkimages.sh`) |
+| `images` | `build/test.img`, `build/interactive.img`, `build/sound.img`, `build/rec.img`, `build/input.img`, `build/bench.img` with `build/bench-hd.img`, and the `build/hd.img` hard disk (`scripts/mkimages.sh`) |
 | `test` | `all` + `hosttest` + running `test.img` in QEMU (`scripts/test-qemu.sh`) |
 | `hosttest` | unit tests on the host under ASan/UBSan |
 | `dxlog` | the DirectX call logger in `build/dxlog/` (`tools/dxlog/`, [directx/dxlog.md](directx/dxlog.md)): `DDRAW`, `DSOUND`, `DINPUT`, `DINPUT8` that log a program's calls and pass them on, to put next to a game |
@@ -211,22 +222,25 @@ ALSA's file plugin, when QEMU has ALSA.
 | `DRVINST /T` | `tools/drvinst/` | installing a driver from an INF |
 | `GUITEST` | `tests/guitest.c`, `guitest.rc` | USER32/GDI32: windows, drawing with pixel checks, messages, controls, menus, resources, a process with a window, the desktop in 16/24/32 bpp through ChangeDisplaySettings |
 | `DOSPRMPT /T` | `apps/dosprmpt/` | the DOS window |
-| `CONTROL /T` | `tools/control/` | the control panel |
+| `CONTROL /T` | `tools/control/` | the control panel (each page, the joystick type saved and put back) |
 | `SHELL /T` | `shell/` | taskbar buttons, Ctrl+Esc, the Start menu, starting DOS and Win32 programs |
 | `REGTEST` | `tests/regtest.c`, `tests/registry/REGTEST.REG` | the registry from Win32, REGEDIT import and export, the limits of names and values, the write to `SYSTEM.DAT` after a change |
 | `APPTEST` | `tests/apptest.c`, `apptest.rc` | what Winamp and IrfanView need: file mappings, profile structures, 16-bit file calls, polygon regions, RLE DIBs, hooks, dialog fonts, the common controls and a property sheet that runs itself, COMDLG32, SHELL32, OLE32, VERSION, WSOCK32, WINSPOOL, MSVCRT C++ exports, WM_NCCALCSIZE, class menus, owned window order, GetDIBColorTable, text measured in a proportional face, SendMessage between threads |
 | `COMTEST` + `COMTDLL.DLL` | `tests/comtest.c`, `tests/comtdll.c` | COM activation: a server that registers itself, loaded once and unloaded when unused, errors for classes without a server, ProgIDs, TreatAs, CoCreateInstanceEx, class objects of the program, a second thread; the DirectX version (registry, DSETUP, version resources) and DirectDraw, DirectSound, DirectPlay, DirectPlay 8 by CLSID |
 | `REGEDIT /T` | `w32/regedit/` | the REGEDIT window |
-| `W16TEST` + `W16TEST.DRV` | `tests/w16test.c`, `tests/w16drv.asm` | Win16 host: loading NE, 32↔16 calls, KERNEL imports, DIBENG drawing |
+| `W16TEST` + `W16TEST.DRV` + `W16THAL.DLL` | `tests/w16test.c`, `tests/w16drv.asm`, `tests/w16thal.c` | Win16 host: loading NE, 32↔16 calls, KERNEL imports, DIBENG drawing, the DirectDraw escapes and a HAL DLL |
 | `DXTEST` | `tests/dxtest.c` | DirectDraw: interfaces, modes, surfaces, Blt with colour keys, stretching and clipping, GetDC, palettes, flip, lost surfaces, Alt+Tab, Mode X, speed; a second run with `W98RW_DDCPU=pentium` |
+| `RMTEST` | `tests/rmtest.c` | Direct3D Retained Mode: frames (positions, orientation, rotation, velocity, move callbacks, LookAt), .X loading (mesh builder and frames), pixel checks (lit and ambient-only face, texture, depth, a cube with two materials), Tick, a device on a window; runs from `C:\RM` |
 | `D3DTEST` | `tests/d3dtest.c` | Direct3D 3–7: interfaces and enumeration, devices on 16- and 32-bit targets, pixel checks (fill, fill rule, Gouraud, Z, textures, colour key, blending, fog, lighting, clipping), execute buffers, speed; a second run with `W98RW_D3DSPAN=generic` |
+| `D3D8TEST` | `tests/d3d8test.c` | Direct3D 8: adapter, caps and formats, a full-screen device, pixel checks (clears, buffers, depth, lights, mipmapped textures), vertex shaders 1.1 (arithmetic, swizzles, relative addressing, clipping), state blocks, `Reset`, reference counts, speed of fixed function against shaders |
+| `C:\D3D9\D3D9TEST` | `tests/d3d9test.c` (on `hd.img`, with `D3D9.DLL`) | Direct3D 9: as D3D8TEST, plus the implicit swap chain, declarations with two streams, samplers, generated mipmaps, surface copies (`ColorFill`, `StretchRect`, `UpdateSurface`, `GetRenderTargetData`, `GetDC`), vertex shaders 2.0 with loops and branches, state block objects, queries |
 | `AVITEST` | `tests/avitest.c` | Video for Windows: AVI files and streams, every frame of the Cinepak, Video 1 and RLE videos in `tests/video/` against FFmpeg's decoding (`frames.h`, made by `scripts/mkvideo.sh`), seeking, output formats, audio reads, the compression manager, DrawDib |
 | `SNDTEST` | `tests/sndtest.c` | WINMM: timers, waveOut, PlaySound, mmio, mixer; the tones are checked by `scripts/wavcheck.py` from QEMU's recording |
 | `DSTEST` | `tests/dstest.c` | DirectSound: buffers, mixing, frequency, streaming, 3D, IKsPropertySet, the mixer's kernels; the tones are checked by `wavcheck.py` |
 | `RECTEST` | `tests/rectest.c` | recording: waveIn and DirectSound capture devices and buffers; with `/R` it records a 1000 Hz tone through waveIn, a capture buffer and full duplex; `/P` records 3 s and plays them back (by hand) |
 | `DMTEST` | `tests/dmtest.c` | DirectMusic: ports, the loader with a MIDI file and a DLS collection from memory, segments played by the performance on the software synthesizer and on the FM port, notifications, a tempo change, a DLS download; `sound.img` only, the tones checked by `wavcheck.py` |
-| `DITEST` | `tests/ditest.c` | DirectInput 3–8: versions, interfaces, enumeration, objects, data formats, properties, cooperative levels; keys and mouse typed through the QEMU monitor by `scripts/qemu-input.py`: buffered and immediate data, notification, a DI8 action map, exclusive mouse, losing the foreground |
-| `cfgtest`, `cregtest` (host) | `tests/host/` | registry tree, INI, DRVINST, CREG files |
+| `DITEST` | `tests/ditest.c` | DirectInput 3–8: versions, interfaces, enumeration, objects, data formats, properties, cooperative levels; keys and mouse typed through the QEMU monitor by `scripts/qemu-input.py`: buffered and immediate data, notification, a DI8 action map, exclusive mouse, losing the foreground; a joystick configured in the registry but not plugged in, through WINMM and DirectInput |
+| `cfgtest`, `cregtest`, `joytest` (host) | `tests/host/` | registry tree, INI, DRVINST, CREG files; the game port decode on simulated reads, joystick types, scaling |
 
 `interactive.img` is the same floppy for people: without `/T`, the DOS
 tests one by one, then
@@ -234,7 +248,9 @@ tests one by one, then
 need or what does not depend on the hardware does not fit on 1.44 MB and
 is on `test.img` only: `W32TEST`, `GUITEST`, `NLSTEST`, `CRTTEST`, `CONTEST`, `DOSWTEST`,
 `REGTEST`, `APPTEST`, `COMTEST` with `COMTDLL.DLL`, `W16TEST` with `W16HOST.DLL`, `D3DTEST` with
-`D3DIM.DLL`, `DITEST` with `DINPUT.DLL` and `DINPUT8.DLL`, `AVITEST` with
+`D3DIM.DLL`, `D3D8TEST` with `D3D8.DLL`, `DITEST` with `DINPUT.DLL` and `DINPUT8.DLL` (also on `input.img`, a
+1.44 MB floppy that starts `DITEST` and the control panel's game
+controllers page for 86Box and the laptops), `AVITEST` with
 `MSVFW32.DLL`, `AVIFIL32.DLL` and its videos, `RECTEST`, the DLLs for
 Winamp and IrfanView (`COMCTL32` …
 `WINSPOOL.DRV`) and the 1252 and 437 fonts. Plus `NEWVM.COM` and
@@ -269,7 +285,8 @@ DOS environment variables the system reads (`SET NAME=value` before
 | `W98RW_DDCPU=486\|pentium\|mmx`, `W98RW_DDTRACE=1` | DDRAW | blitter choice; call log ([directx/ddraw.md](directx/ddraw.md)) |
 | `W98RW_ACCEL=0\|compat`, `W98RW_DDHAL=0` | GDI32, DDRAW | no chip driver at all, the older Cirrus chips' subset; DirectDraw without the chip driver ([directx/hal.md](directx/hal.md)) |
 | `W98RW_MODEX=1` | GDI32 | VGA Mode X in place of VBE modes of 320x240, 320x400, 360x240, 360x480 at 8 bpp |
-| `W98RW_D3DSPAN=generic`, `W98RW_D3DCPU=486\|pentium`, `W98RW_D3DHAL=1`, `W98RW_D3DTRACE=1` | D3DIM | rasterizer choice and log ([directx/d3d.md](directx/d3d.md)) |
+| `W98RW_D3DSPAN=generic`, `W98RW_D3DCPU=486\|pentium`, `W98RW_D3DHAL=1`, `W98RW_D3DTRACE=1` | D3DIM, D3D8, D3D9 | rasterizer choice and log ([directx/d3d.md](directx/d3d.md)) |
+| `W98RW_D3DRMTRACE=1\|2` | D3DRM, D3DXOF | Wine's messages: 1 FIXME/WARN/ERR, 2 TRACE as well ([directx/d3drm.md](directx/d3drm.md)) |
 
 ## CI
 

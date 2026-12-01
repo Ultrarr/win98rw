@@ -141,6 +141,7 @@ jobs:
             ${{ matrix.dir }}/DINPUT8.DLL
             ${{ matrix.dir }}/DITEST.EXE
             ${{ matrix.dir }}/interactive.img
+            ${{ matrix.dir }}/input.img
             ${{ matrix.dir }}/test.img
             ${{ matrix.dir }}/bench.img
             ${{ matrix.dir }}/bench-hd.img

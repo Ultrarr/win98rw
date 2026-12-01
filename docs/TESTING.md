@@ -28,12 +28,17 @@ first line names the build. Each artifact contains:
   longer fit on 1.44 MB); not needed on real hardware. `interactive.img`
   lacks the files only the automatic tests need (CRTTEST, NLSTEST,
   W16TEST, W16HOST, REGTEST, RECTEST), the tests that do not depend on
-  the hardware (CONTEST, DOSWTEST), Direct3D (`D3DIM.DLL`, D3DTEST) and video
+  the hardware (CONTEST, DOSWTEST), Direct3D (`D3DIM.DLL`, D3DTEST, `D3D8.DLL`, D3D8TEST) and video
   (`MSVFW32.DLL`, `AVIFIL32.DLL`, AVITEST and its `.AVI` files). The DLLs that Winamp and IrfanView need
   (`COMCTL32.DLL`, `COMDLG32.DLL`, `SHELL32.DLL`, `OLE32.DLL`,
   `VERSION.DLL`, `WSOCK32.DLL`, `WINSPOOL.DRV`) and `APPTEST.EXE` are on
   `test.img` only: to try the programs on a laptop, copy these DLLs next
   to `KERNEL32.DLL` (or next to the program);
+- `input.img`: DirectInput and the joystick on 86Box and real hardware
+  (`DITEST` and its DLLs do not fit on `interactive.img`): `W98RW`, then
+  `DITEST` showing the keys, the mouse and the joystick live until Esc,
+  then the control panel's game controllers page (see "DirectInput and
+  joysticks" below);
 - `sound.img`: the sound tests alone, for the other sound chips QEMU
   has, and `rec.img`: `RECTEST /R`, recording from QEMU's AC'97 input. It starts the kernel with `W98RW /T /H`: `/H` makes the loader
   report a memory hole from 15 to 16 MiB, as some BIOSes have, and the
@@ -43,7 +48,8 @@ first line names the build. Each artifact contains:
   (`W98RW_ACCEL=compat`) and DirectDraw on the HEL (`W98RW_DDHAL=0`)
   ([directx/hal.md](directx/hal.md));
 - `hd.img`: the hard disk for the automatic tests (C: with `HDTEST.COM`
-  and `HDTEST.TXT`); QEMU attaches it as a second drive;
+  and `HDTEST.TXT`, `C:\D3D9` with `D3D9.DLL` and `D3D9TEST.EXE`, and `C:\RM` with `D3DRM.DLL`, `D3DXOF.DLL` and
+  `RMTEST.EXE`, too big for `test.img`); QEMU attaches it as a second drive;
 - `bench.img` and `bench-hd.img`: the floppy and the IDE disk of the
   speed measurements ([BENCH.md](BENCH.md)): DOS from the floppy, then
   `W98RW` and the shell from C:. Also the easiest pair to try programs of
@@ -220,18 +226,53 @@ On the laptops (not testable in QEMU, whose CPU speed says nothing):
   `GMFilePath` names it, a game's MIDI music should sound with those
   instruments, not the built-in set.
 
-## DirectInput
+## DirectInput and joysticks
 
-`W32RUN DITEST` (`test.img` only, with `DINPUT.DLL` and `DINPUT8.DLL`)
-runs the DirectInput checks that need no input, then shows the keys held
-down (DirectInput key codes in hex) and the mouse movement, wheel and
-buttons live in its window until Esc. Press a few keys, also the grey
+`W32RUN DITEST` (on `test.img` and `input.img`, with `DINPUT.DLL` and
+`DINPUT8.DLL`) runs the DirectInput checks that need no input, then shows
+the keys held down (DirectInput key codes in hex), the mouse movement,
+wheel and buttons, and the first joystick live in its window until Esc. Press a few keys, also the grey
 arrows, Right Ctrl and Pause, move the mouse and turn the wheel: each key
 must appear while held and go when released, and the numbers follow the
 mouse. Without a DOS mouse driver the kernel drives the PS/2 mouse itself
 (the log says `input: PS/2 mouse on`); with one (CuteMouse) DirectInput
 reads it through INT 33h. In CI the keys and the mouse come from the QEMU
 monitor ([directx/dinput.md](directx/dinput.md)).
+
+### The joystick in 86Box and on a laptop
+
+QEMU has no game port, so only 86Box and real machines test a joystick.
+In 86Box choose a sound card with a game port (Sound Blaster 16 or AWE32)
+and under Settings > Input devices a joystick type ("2-axis, 4-button
+joystick" first, then "4-axis, 4-button joystick" or a "CH Flightstick
+Pro"), and map a host gamepad or the keyboard to it. On a laptop the
+game port is on the docking station or the port replicator (Libretto
+70CT, VAIO Z505 dock) or a sound card in the dock. Boot `input.img`:
+
+1. `DITEST` starts. Without a configured joystick the line under the
+   mouse says `No joystick` unless the port answers on X and Y: then
+   joystick 1 works as a 2-axis, 4-button joystick by itself. Move the
+   stick: x and y go from 0 to 65535, about 32767 in the middle (the
+   first reading is taken as the middle until it is calibrated). Press
+   the buttons: 1 to 4 show. Note what the line says and press Esc.
+2. The control panel opens on "Game controllers". Choose the type that
+   matches the 86Box setting, tick "Rudder or pedals" for a 4-axis
+   stick, press Apply. The line under the list shows the axes (X, Y,
+   Z for the throttle, R for the rudder) and the buttons held, ten times
+   a second; with no stick it says the joystick does not answer.
+3. Press Calibrate, center the stick and press Next, move every axis to
+   both ends and press Next. "Calibrated and saved" must appear, then
+   the centred stick reads about 32767 and the ends 0 and 65535.
+4. Close the control panel, run `W32RUN DITEST` again: the joystick line
+   must follow the stick and the buttons, with the throttle in z and the
+   rudder in rz. Unplug the joystick in 86Box (type None) while it runs:
+   the line must say `No joystick` and come back when it is plugged in
+   again and DITEST is started again.
+
+What to report when something is off: the 86Box sound card and joystick
+type (or the laptop and its dock), the readings at the centre and at both
+ends of each axis before and after calibrating, and whether the buttons
+show the right numbers.
 
 ## DirectDraw and Direct3D
 
@@ -253,6 +294,14 @@ DXTEST` without `/T`, which shows moving sprites):
   laptop; note any that shows a wrong or rolling picture.
 `W32RUN D3DTEST` (`test.img` only, with `D3DIM.DLL`) checks Direct3D 3–7
 on the software rasterizer with pixel checks; expect `D3DTEST: PASS`.
+`W32RUN D3D8TEST` (`test.img` only, with `D3D8.DLL`) checks Direct3D 8
+and its vertex shaders the same way; expect `D3D8TEST: PASS`.
+`W32RUN C:\D3D9\D3D9TEST` (on the `hd.img` disk, with `D3D9.DLL` next to
+it) checks Direct3D 9; expect `D3D9TEST: PASS`.
+`W32RUN C:\RM\RMTEST` (`test.img` with `hd.img`) checks Direct3D Retained
+Mode on top of it ([directx/d3drm.md](directx/d3drm.md)); expect
+`RMTEST: PASS`. Without `/T` it also shows a turning cube in a window
+for a few seconds.
 Switches for comparing code paths: `SET W98RW_DDCPU=486` (or `pentium`,
 `mmx`) and `SET W98RW_D3DSPAN=generic`
 ([directx/ddraw.md](directx/ddraw.md), [directx/d3d.md](directx/d3d.md)).
@@ -553,6 +602,18 @@ The driver sets the mode and does solid fills, screen to screen copies
 and plain text; GDI32 draws the rest into the frame buffer. Without the
 variable, or if the driver does not load, GDI32 uses VESA as before.
 `SET W98RW_W16TRACE=1` logs the driver's calls to the debug console.
+
+The driver's DirectDraw HAL ([cleanroom/ddhal.md](cleanroom/ddhal.md))
+can be looked at without the desktop: with `CIRRUSMM.DLL` in
+`C:\WINDOWS\SYSTEM` next to the driver,
+
+    W98RW C:\WINDOWS\SYSTEM\CIRRUS.VXD
+    W32RUN W16TEST /V /L C:\WINDOWS\SYSTEM\CIRRUSMM.DRV /N /D
+
+enables the driver, makes the DirectDraw escapes, loads the HAL DLL,
+calls its `DriverInit` and prints the `DDHALINFO` the driver hands over
+(callback tables, heaps, caps). Nothing is checked; for a laptop's
+driver send the output (or `/F` file) as above.
 
 ## What to send
 
