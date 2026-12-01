@@ -209,6 +209,39 @@ int vmm_v86_int(struct regs *r, u8 vec)
     return 0;
 }
 
+/* Map_Flat: AH, AL = offsets in the client register structure of a
+ * segment register and an offset register (AL = -1: offset 0). EAX = the
+ * linear address, -1 if the selector is not valid. */
+static void s_map_flat(struct sregs *f)
+{
+    struct regs *r = client_of(vm_cur);
+    const u8 *cr = (const u8 *)&r->edi;
+    u8 so = (u8)(f->eax >> 8), oo = (u8)f->eax;
+    u32 off = oo == 0xFF ? 0 : *(const u32 *)(cr + oo);
+    u16 seg;
+    if (r->eflags & EFL_VM) {
+        seg = *(const u16 *)(cr + so);
+        f->eax = ((u32)seg << 4) + (off & 0xFFFF);
+        return;
+    }
+    /* protected mode: Client_ES..GS (38h-44h) are the frame's selectors */
+    switch (so) {
+    case 0x28: seg = (u16)r->cs; break;
+    case 0x34: seg = (u16)r->ss; break;
+    case 0x38: seg = (u16)r->es; break;
+    case 0x3C: seg = (u16)r->ds; break;
+    case 0x40: seg = (u16)r->fs; break;
+    case 0x44: seg = (u16)r->gs; break;
+    default: f->eax = (u32)-1; return;
+    }
+    u32 base = dpmi_sel_base(seg);
+    if (!base && seg < 4) {
+        f->eax = (u32)-1;
+        return;
+    }
+    f->eax = base + (dpmi_ss_big(seg) ? off : off & 0xFFFF);
+}
+
 static void s_get_v86_vec(struct sregs *f)
 {
     u32 v = f->eax & 0xFF;
@@ -564,6 +597,7 @@ static void build_services(void)
     reg(0x3B, s_next_vm);
     reg(0x41, s_hook_v86_int);
     reg(0x42, s_get_v86_vec);
+    reg(0x1C, s_map_flat);
     reg(0x43, s_set_v86_vec);
     reg(0x46, s_simulate_int);
     reg(0x47, s_simulate_iret);
@@ -872,9 +906,8 @@ static void nest_return(struct regs *r)
     k_longjmp(&nest[nest_depth - 1].jb, 1);
 }
 
-static void resume_exec(void)
+static void resume_exec_on(struct regs *c)
 {
-    struct regs *c = client_of(vm_cur);
     if (!(c->eflags & EFL_VM)) {
         kprintf("vmm: nested execution of a protected-mode client is not supported\n");
         return;
@@ -902,6 +935,8 @@ static void resume_exec(void)
     vm_frame = save_vmf;
 }
 
+static void resume_exec(void) { resume_exec_on(client_of(vm_cur)); }
+
 static void s_begin_nest(struct sregs *f)
 {
     (void)f;
@@ -914,14 +949,46 @@ static void s_begin_nest(struct sregs *f)
 
 static void s_end_nest(struct sregs *f) { (void)f; }
 
+/* A V86 frame for an interrupt the VxD runs while the VM's client is in
+ * protected mode (the display driver calling the VDD, which calls the
+ * mini-VDD, which sets a mode with INT 10h): the client registers go to
+ * the V86 code and back, segment registers excepted. */
+static int pm_v86_frame(struct regs *v, const struct regs *c)
+{
+    if (!dpmi_v86_frame(v))
+        return 0;
+    v->eax = c->eax; v->ebx = c->ebx; v->ecx = c->ecx; v->edx = c->edx;
+    v->esi = c->esi; v->edi = c->edi; v->ebp = c->ebp;
+    v->cs = nest_seg;
+    v->eip = nest_off;
+    return 1;
+}
+
+static void pm_v86_back(struct regs *c, const struct regs *v)
+{
+    c->eax = v->eax; c->ebx = v->ebx; c->ecx = v->ecx; c->edx = v->edx;
+    c->esi = v->esi; c->edi = v->edi; c->ebp = v->ebp;
+    c->eflags = (c->eflags & ~0x8D5u) | (v->eflags & 0x8D5u);
+}
+
 static void s_exec_int(struct sregs *f)
 {
-    struct regs *r = v86_client("Exec_Int");
-    if (!r)
+    struct regs *c = client_of(vm_cur), v;
+    if (!(c->eflags & EFL_VM)) {
+        if (!pm_v86_frame(&v, c)) {
+            kprintf("vmm: Exec_Int %x: no V86 stack for the protected-mode client\n", f->eax & 0xFF);
+            return;
+        }
+        if (!vmm_v86_int(&v, (u8)f->eax)) {
+            v86_reflect(&v, (u8)f->eax);
+            resume_exec_on(&v);
+        }
+        pm_v86_back(c, &v);
         return;
-    if (vmm_v86_int(r, (u8)f->eax))
+    }
+    if (vmm_v86_int(c, (u8)f->eax))
         return;
-    v86_reflect(r, (u8)f->eax);
+    v86_reflect(c, (u8)f->eax);
     resume_exec();
 }
 
@@ -1567,6 +1634,27 @@ static void str_in(uptr dst, const char *s)
 static void s_exec_vxd_int(struct sregs *f)
 {
     u32 vec = *(&f->ret + 1) & 0xFF;
+    struct regs *c = client_of(vm_cur), v;
+    if (!(c->eflags & EFL_VM) && vec != 0x21) {
+        /* no pointers to copy: the registers only */
+        if (!pm_v86_frame(&v, c)) {
+            kprintf("vmm: Exec_VxD_Int %x: no V86 stack for the protected-mode client\n", vec);
+            f->eflags |= EFL_CF;
+            return;
+        }
+        v.eax = f->eax; v.ebx = f->ebx; v.ecx = f->ecx; v.edx = f->edx;
+        v.esi = f->esi; v.edi = f->edi; v.ebp = f->ebp;
+        if (!vmm_v86_int(&v, (u8)vec)) {
+            v86_reflect(&v, (u8)vec);
+            resume_exec_on(&v);
+        }
+        f->eax = v.eax; f->ebx = v.ebx; f->ecx = v.ecx; f->edx = v.edx;
+        f->esi = v.esi; f->edi = v.edi;
+        f->eflags = (f->eflags & ~0x8D5u) | (v.eflags & 0x8D5u);
+        if (vmm_trace)
+            kprintf("vmm: Exec_VxD_Int %x (protected-mode client) -> ax=%x\n", vec, f->eax);
+        return;
+    }
     struct regs *r = v86_client("Exec_VxD_Int");
     if (!r || !boot.temp_seg || !boot_io) {
         kprintf("vmm: Exec_VxD_Int %x not possible now\n", vec);
