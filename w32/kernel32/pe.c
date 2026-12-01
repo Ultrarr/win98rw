@@ -661,6 +661,13 @@ void pe_release_shared(struct proc *p)
             m->users = 0;
             m->attached = 0;
             ((dllmain_t)m->entry)((HINSTANCE)m->base, DLL_PROCESS_DETACH, NULL);
+        } else if (m->users > 0) {
+            /* others still use it, so its DllMain hears nothing: a DLL of
+             * ours that has work to do when a process ends (ADVAPI32
+             * writes the changed registry) exports this */
+            u32 fn = pe_export(m, "W98RW_ProcessEnd", 0);
+            if (fn)
+                ((void (WINAPI *)(void))fn)();
         }
     }
 }

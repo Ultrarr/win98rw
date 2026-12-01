@@ -51,8 +51,17 @@ struct rkey *reg_open_path(const char *path, int create);
 struct rkey *reg_subkey(struct rkey *k, uint32_t index);
 struct rval *reg_value(struct rkey *k, const char *name);
 struct rval *reg_value_at(struct rkey *k, uint32_t index);
+/* What a hive file (common/creg.c) can hold, as in Windows 98: key and
+ * value names of up to 255 characters, value data of up to 65535 bytes
+ * (a string's terminating NUL is not stored). Longer ones are refused
+ * when they are set, so the tree can always be saved. */
+#define REG_MAX_NAME 255u
+#define REG_MAX_DATA 0xFFFFu
+/* 1 if every key name in path is short enough to be created */
+int reg_path_ok(const char *path);
 /* Sets a value; for REG_SZ/REG_EXPAND_SZ a missing NUL is added. 0 on
- * success, -1 when out of memory. */
+ * success, -1 when out of memory, -2 when the name or the data is too
+ * long. */
 int reg_set(struct rkey *k, const char *name, uint32_t type, const void *data, uint32_t len);
 int reg_set_str(struct rkey *k, const char *name, const char *s);
 int reg_set_dword(struct rkey *k, const char *name, uint32_t v);

@@ -59,7 +59,7 @@ static struct rkey *child(struct rkey *k, const char *name, uint32_t n, int crea
     for (; *pp; pp = &(*pp)->next)
         if (!cfg_strnicmp((*pp)->name, name, n) && !(*pp)->name[n])
             return *pp;
-    if (!create)
+    if (!create || n > REG_MAX_NAME)
         return 0;
     struct rkey *c = cfg_alloc(sizeof *c);
     if (!c)
@@ -84,6 +84,17 @@ struct rkey *reg_root(void)
         hkdd = child(&root, "HKEY_DYN_DATA", 13, 1);
     }
     return &root;
+}
+
+int reg_path_ok(const char *path)
+{
+    uint32_t n = 0;
+    for (; path && *path; path++) {
+        n = *path == '\\' ? 0 : n + 1;
+        if (n > REG_MAX_NAME)
+            return 0;
+    }
+    return 1;
 }
 
 struct rkey *reg_open(struct rkey *k, const char *path, int create)
@@ -173,6 +184,8 @@ int reg_set(struct rkey *k, const char *name, uint32_t type, const void *data, u
     int sz = type == REG_SZ || type == REG_EXPAND_SZ;
     const uint8_t *d = data;
     uint32_t add = sz && (!len || d[len - 1]) ? 1 : 0;
+    if (cfg_strlen(name) > REG_MAX_NAME || len > REG_MAX_DATA + (sz && !add ? 1u : 0u))
+        return -2;
     uint8_t *copy = cfg_alloc(len + add + 1);
     if (!copy)
         return -1;

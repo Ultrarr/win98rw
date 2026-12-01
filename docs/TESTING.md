@@ -275,8 +275,11 @@ the width of the Name column can be dragged with the mouse.
 
 In text mode: `dir`, `cd Software`, `cd ..`, `set Name Text`,
 `set Number dword:1f`, `del Name`, `md Key`, `rd Key`, `export`,
-`import`, `exit`. Changes are written to `SYSTEM.DAT`/`USER.DAT` when the
-program exits (the old copy stays as `SYSTEM.DA0`/`USER.DA0`). On the
+`import`, `exit`. Changes are written to `SYSTEM.DAT`/`USER.DAT` two seconds
+after the last one in a windowed program, and when a program exits (the
+old copy stays as `SYSTEM.DA0`/`USER.DA0`): change a setting in Control
+Panel, wait for the floppy light, switch the power off, and the setting
+must be there after the next boot. On the
 test floppy, after `W32RUN REGEDIT /S REGTEST.REG`, running
 `W32RUN REGTEST` checks the registry (expect `REGTEST: PASS`), and
 `W32RUN REGEDIT /T` walks through the editor window by itself (keys,
