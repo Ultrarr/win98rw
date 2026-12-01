@@ -1,0 +1,27 @@
+# Wine's conformance tests on win98rw (scripts/winetest.sh, WINETEST.EXE):
+# program, test, what it gives today (the most failures, or crash, timeout,
+# nostart: see tests/wine/winetest.c), time limit in seconds. A run that
+# does better passes and says "better": then lower the record here.
+DDRAW_T.EXE d3d 4 300
+DDRAW_T.EXE ddraw1 crash 300
+DDRAW_T.EXE ddraw2 crash 300
+DDRAW_T.EXE ddraw4 crash 300
+DDRAW_T.EXE ddraw7 crash 300
+DDRAW_T.EXE ddrawmodes crash 300
+DDRAW_T.EXE dsurface crash 300
+DDRAW_T.EXE refcount 16 300
+DDRAW_T.EXE visual 0 300
+DSOUND_T.EXE capture 4 120
+DSOUND_T.EXE ds3d crash 300
+DSOUND_T.EXE ds3d8 26 300
+DSOUND_T.EXE dsound crash 300
+DSOUND_T.EXE dsound8 crash 300
+DSOUND_T.EXE duplex crash 120
+DSOUND_T.EXE propset 3 120
+D3D8_T.EXE device nostart 300
+D3D8_T.EXE stateblock nostart 300
+D3D8_T.EXE visual nostart 300
+D3D9_T.EXE d3d9ex nostart 300
+D3D9_T.EXE device nostart 300
+D3D9_T.EXE stateblock nostart 300
+D3D9_T.EXE visual nostart 300

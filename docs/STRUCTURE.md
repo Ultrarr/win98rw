@@ -77,7 +77,7 @@ is no longer shared.
 | `shell/` | `SHELL.EXE` (`shell.c`, `shell.rc`) and `SHELL.INI` | C (MinGW) |
 | `apps/` | `fm/` `FM.EXE` and `FM.INI`; `dosprmpt/` `DOSPRMPT.EXE/.DLL` | C (MinGW) |
 | `tools/` | system utilities: `control/` `CONTROL.EXE` (`control.c` window, `settings.c` settings in the registry), `drvinst/` `DRVINST.EXE` (`inf.c` INF parser, `install.c` installer, `main.c` command line; also built for the host), `newvm/` `NEWVM.COM`, `w32probe/` `W32PROBE.EXE` (measurements). Build tools: `bench/bench.py` measurement table, `qprof/` profiler for QEMU (`qprof.c` plugin, `qprof.py` report), `mkreg/` hives from a .REG file, `mkvxd.py` ELF to LE, `mkres.py` resource compiler, `mkcp.py` code page tables, `mkfon.py` .FON fonts, `bdfsubset.py` cuts the BDF fonts to our code pages | C, NASM, Python |
-| `tests/` | DOS and Win32 test programs, `TESTVXD.VXD`, host tests, test INFs and registry | NASM, C |
+| `tests/` | DOS and Win32 test programs, `TESTVXD.VXD`, host tests, test INFs and registry; `tests/wine/`: the runner and build support for Wine's conformance tests | NASM, C |
 | `fonts/` | sources of the screen fonts (Terminus Font, SIL OFL 1.1), see [NLS.md](NLS.md) | BDF |
 | `scripts/` | toolchain, QEMU, FreeDOS, floppy images, running tests, measurements and the profiler (`qprof.sh`) | bash |
 | `86box/` | 86Box profiles for the main laptops | cfg |
@@ -152,6 +152,7 @@ with these packages and compilers in `PATH`.
 | `images` | `build/test.img`, `build/interactive.img`, `build/sound.img`, `build/bench.img` with `build/bench-hd.img`, and the `build/hd.img` hard disk (`scripts/mkimages.sh`) |
 | `test` | `all` + `hosttest` + running `test.img` in QEMU (`scripts/test-qemu.sh`) |
 | `hosttest` | unit tests on the host under ASan/UBSan |
+| `winetest` | `images` + Wine's conformance tests for DirectX in QEMU (`scripts/winetest.sh`, [directx/winetest.md](directx/winetest.md)); `scripts/winetest-ref.sh` runs them on a local Windows 98 |
 | `bench` | `images` + speed and memory in QEMU against Windows 98 (`scripts/bench.sh`, [BENCH.md](BENCH.md)); `scripts/bench-win98.sh` measures a local Windows 98 the same way |
 | `clean`, `distclean` | remove build output (`distclean`: all of `build/`, including FreeDOS) |
 
@@ -261,7 +262,7 @@ DOS environment variables the system reads (`SET NAME=value` before
 `.github/workflows/ci.yml`: on every push to `main` and every PR it
 builds the container (the compiler and QEMU layers are cached in GitHub
 Actions; the first build takes about half an hour), caches FreeDOS, runs
-`make test` and publishes the `win98rw-images` artifact (floppies,
+`make test` (and `make winetest` for the 486 build) and publishes the `win98rw-images` artifact (floppies,
 `W98RW.COM/.SYS`, programs, `kernel.map`, test logs). Then it downloads
 `bench-results` of the last green `main` run, runs `scripts/bench.sh`,
 puts the table against Windows 98 and the previous run into the summary

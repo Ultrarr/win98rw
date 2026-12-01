@@ -1,0 +1,239 @@
+/* WINETEST.EXE - runs Wine's conformance tests (built by
+ * scripts/winetest.sh) and compares their failure counts with the ones
+ * recorded for win98rw. Each line of the list file (WINETEST.LST by
+ * default) names a test program, a test in it, the most failures that test
+ * may have and, optionally, a time limit in seconds:
+ *     DSOUND_T.EXE dsound8 12 120
+ * A test runs as a child process whose output goes to a file; the runner
+ * copies it to port E9h (with /T: QEMU's debug console, also on Windows 98
+ * where Win32 programs reach that port), then reads the summary line the
+ * test prints at its end. A test passes when it ends by itself with no more
+ * failures than the list allows, or ends no worse than the list records
+ * (nostart, then timeout, then crash, then any count of failures). WINETEST.TXT gets one line per test in
+ * the list's format, with the failures counted (and port E9h the same
+ * lines after "WINETEST-LST: "), so a run on another system (Windows 98,
+ * scripts/winetest-ref.sh) gives its own list.
+ *     WINETEST [/T] [/A] [list]      /A: all output, not the first lines
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int testmode, alllines;
+static FILE *report;
+
+static void out(const char *s)
+{
+    fputs(s, stdout);
+    if (testmode)
+        for (; *s; s++)
+            __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
+}
+
+static void outf(const char *fmt, ...)
+{
+    char b[600];
+    va_list a;
+    va_start(a, fmt);
+    vsnprintf(b, sizeof b, fmt, a);
+    va_end(a);
+    out(b);
+}
+
+/* the summary run_test() in Wine's test.h prints:
+ * "%04x:%s:%s %d tests executed (%d marked as todo, %d as flaky, %d failures), %d skipped." */
+static int summary(const char *line, const char *test, int *run, int *fails, int *skips)
+{
+    const char *p = strchr(line, ':');
+    size_t n = strlen(test);
+    if (!p || strncmp(p + 1, test, n) || p[1 + n] != ':')
+        return 0;
+    p = strchr(p + 2 + n, ' ');
+    int todo, flaky;
+    return p && sscanf(p, " %d tests executed (%d marked as todo, %d as flaky, %d failure%*[s]), %d skipped",
+                       run, &todo, &flaky, fails, skips) == 5;
+}
+
+/* how a test ended, from worst to best: NOSTART < TIMEOUT < CRASH < a count */
+enum { NOSTART = -3, TIMEOUT = -2, CRASH = -1 };
+static const char *const endings[] = { "nostart", "timeout", "crash" };
+
+static int ending(const char *s)
+{
+    for (int i = 0; i < 3; i++)
+        if (!strcmp(s, endings[i]))
+            return NOSTART + i;
+    return atoi(s);
+}
+
+/* how the list's record and this run compare: 1 when the run is no worse */
+static int no_worse(int got, int allowed)
+{
+    if (allowed < 0 || got < 0)
+        return got >= allowed;
+    return got <= allowed;
+}
+
+static const char *say(int v, char *b)
+{
+    if (v < 0)
+        return endings[v - NOSTART];
+    sprintf(b, "%d", v);
+    return b;
+}
+
+/* runs one test; returns 1 when it passed */
+static int run(const char *exe, const char *test, int allowed, int secs)
+{
+    /* "dsound:dsound8" for DSOUND_T.EXE dsound8 */
+    char name[200];
+    size_t k = strcspn(exe, "_.");
+    snprintf(name, sizeof name, "%.*s:%s", (int)k, exe, test);
+    CharLowerA(name);
+    char cmd[300], line[1024];
+    snprintf(cmd, sizeof cmd, "%s %s", exe, test);
+    SECURITY_ATTRIBUTES sa;
+    sa.nLength = sizeof sa;
+    sa.lpSecurityDescriptor = NULL;
+    sa.bInheritHandle = TRUE;
+    HANDLE f = CreateFileA("WT.OUT", GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) {
+        outf("WINETEST: %s: cannot make WT.OUT (%lu)\r\n", name, GetLastError());
+        return 0;
+    }
+    /* the child takes the file as its output: by STARTUPINFO on Windows,
+     * by inheriting the standard handles on win98rw */
+    HANDLE o = GetStdHandle(STD_OUTPUT_HANDLE), e = GetStdHandle(STD_ERROR_HANDLE);
+    SetStdHandle(STD_OUTPUT_HANDLE, f);
+    SetStdHandle(STD_ERROR_HANDLE, f);
+    STARTUPINFOA si;
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    si.hStdOutput = si.hStdError = f;
+    PROCESS_INFORMATION pi;
+    DWORD t0 = GetTickCount();
+    outf("WINETEST: %s %s\r\n", exe, test);
+    BOOL ok = CreateProcessA(NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
+    DWORD err = GetLastError();
+    SetStdHandle(STD_OUTPUT_HANDLE, o);
+    SetStdHandle(STD_ERROR_HANDLE, e);
+    if (!ok) {
+        CloseHandle(f);
+        outf("WINETEST: %s: does not start (error %lu) (list: %s)\r\n", name, err, say(allowed, line));
+        fprintf(report, "%s %s nostart %d\n", exe, test, secs);
+        outf("WINETEST-LST: %s %s nostart %d\r\n", exe, test, secs);
+        return allowed == NOSTART;
+    }
+    int timedout = 0;
+    if (WaitForSingleObject(pi.hProcess, secs * 1000) == WAIT_TIMEOUT) {
+        TerminateProcess(pi.hProcess, 0xDEAD);
+        WaitForSingleObject(pi.hProcess, 5000);
+        timedout = 1;
+    }
+    DWORD code = 0;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    CloseHandle(f);
+    DWORD ms = GetTickCount() - t0;
+
+    int tests = -1, fails = -1, skips = 0, lines = 0, shown = 0, noload = 0;
+    FILE *r = fopen("WT.OUT", "r");
+    while (r && fgets(line, sizeof line, r)) {
+        lines++;
+        int t, fl, sk;
+        if (summary(line, test, &t, &fl, &sk)) {
+            tests = t;
+            fails = fl;
+            skips = sk;
+        }
+        if (strstr(line, "W32RUN: cannot load "))      /* win98rw's loader */
+            noload = 1;
+        if (alllines || shown < 200) {
+            size_t n = strcspn(line, "\r\n");
+            line[n] = 0;
+            outf("  %s\r\n", line);
+            shown++;
+        }
+    }
+    if (r)
+        fclose(r);
+    if (lines > shown)
+        outf("  ... %d more lines\r\n", lines - shown);
+
+    int got = fails;
+    if (timedout) {
+        outf("WINETEST: %s: still running after %d s, ended\r\n", name, secs);
+        got = TIMEOUT;
+    } else if (fails < 0 && (noload || code == 0xC0000135 || code == 0xC0000142)) {
+        /* Windows: a DLL is not found or does not start */
+        got = NOSTART;
+    } else if (fails < 0) {
+        outf("WINETEST: %s: ended without a summary (exit code %lx)\r\n", name, code);
+        got = CRASH;
+    }
+    int pass = no_worse(got, allowed);
+    char b1[16], b2[16];
+    if (got >= 0)
+        outf("WINETEST: %s: %d tests, %d failures, %d skipped, %lu ms", name, tests, fails, skips, ms);
+    else
+        outf("WINETEST: %s: %s", name, say(got, b1));
+    outf(" (list: %s): %s\r\n", say(allowed, b2), !pass ? "WORSE" : got != allowed ? "better" : "same");
+    fprintf(report, "%s %s %s %d\n", exe, test, say(got, b1), secs);
+    outf("WINETEST-LST: %s %s %s %d\r\n", exe, test, say(got, b1), secs);
+    fflush(report);
+    return pass;
+}
+
+int main(int argc, char **argv)
+{
+    const char *list = "WINETEST.LST";
+    /* the tests and the list are next to the runner (Windows 98 starts it
+     * from WIN.INI's run= in another folder) */
+    char dir[MAX_PATH];
+    DWORD n = GetModuleFileNameA(NULL, dir, sizeof dir);
+    while (n && dir[n - 1] != '\\' && dir[n - 1] != ':')
+        n--;
+    if (n > 1 && dir[n - 1] == '\\') {
+        dir[n - 1] = 0;
+        SetCurrentDirectoryA(dir);
+    }
+    for (int i = 1; i < argc; i++) {
+        if (!stricmp(argv[i], "/T"))
+            testmode = 1;
+        else if (!stricmp(argv[i], "/A"))
+            alllines = 1;
+        else
+            list = argv[i];
+    }
+    FILE *l = fopen(list, "r");
+    if (!l) {
+        outf("WINETEST: FAIL: no %s\r\n", list);
+        return 1;
+    }
+    report = fopen("WINETEST.TXT", "w");
+    if (!report)
+        report = stderr;
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    char line[300], exe[100], test[100], rec[20];
+    int failed = 0, count = 0;
+    while (fgets(line, sizeof line, l)) {
+        int secs = 120;
+        if (line[0] == '#' || sscanf(line, "%99s %99s %19s %d", exe, test, rec, &secs) < 3)
+            continue;
+        count++;
+        if (!run(exe, test, ending(rec), secs))
+            failed++;
+    }
+    fclose(l);
+    if (report != stderr)
+        fclose(report);
+    if (failed)
+        outf("WINETEST: FAIL: %d of %d tests\r\n", failed, count);
+    else
+        outf("WINETEST: PASS (%d tests)\r\n", count);
+    return failed;
+}

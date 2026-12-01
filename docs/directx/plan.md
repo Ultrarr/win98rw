@@ -117,8 +117,11 @@ classes of DDRAW, DSOUND, DPLAYX and DPNET; every DirectX DLL has a
 version resource with the same number (`w32/lib/dxver.rc`). `DSETUP.DLL`,
 `DPLAYX.DLL`, `DPLAY.DLL` and `DPNET.DLL` are in, without a network.
 `COMTEST` creates DirectDraw, DirectSound, DirectPlay and DirectPlay 8
-objects by CLSID. Next: the Wine test harness, the call logger, thread
-priorities.
+objects by CLSID. Wine's conformance tests for ddraw, dsound, d3d8 and
+d3d9 run in CI against a record of how far each gets
+([winetest.md](winetest.md), `make winetest`), and
+`scripts/winetest-ref.sh` runs them on Windows 98. Next: the call logger,
+thread priorities.
 
 - `docs/directx/files.txt`: the file list and versions of the reference
   runtime (directory listing of the reference image), and the registry keys

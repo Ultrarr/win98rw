@@ -551,6 +551,10 @@ images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.
 test: all hosttest
 	B=$(B) CPU=$(CPU) bash scripts/test-qemu.sh
 
+# Wine's conformance tests for DirectX (docs/directx/winetest.md)
+winetest: images
+	B=$(B) CPU=$(CPU) bash scripts/winetest.sh
+
 # Speed and memory against Windows 98 in QEMU (docs/BENCH.md)
 bench: images
 	B=$(B) CPU=$(CPU) bash scripts/bench.sh
@@ -569,4 +573,4 @@ clean:
 distclean:
 	rm -rf build
 
-.PHONY: all images cpus test hosttest bench clean distclean
+.PHONY: all images cpus test hosttest winetest bench clean distclean

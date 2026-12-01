@@ -1,0 +1,105 @@
+# Wine's conformance tests
+
+Wine's test suite checks the DirectX DLLs against what Windows does, test
+by test. win98rw runs the tests for DirectDraw, Direct3D 1–7 (`ddraw`),
+DirectSound (`dsound`), Direct3D 8 (`d3d8`) and Direct3D 9 (`d3d9`) and
+records how far each gets, so a change that breaks something that worked
+shows up in CI, and a change that fixes something shows up as "better".
+The tests are Wine's source code (LGPL), fetched when they are built and
+not kept in the repository; they are run as programs, so nothing of
+Windows is looked into.
+
+## Running them
+
+```
+make images
+make winetest                    # or: scripts/winetest.sh [fetch|build|run]
+```
+
+`scripts/winetest.sh`:
+
+- **fetch** downloads the test files of the Wine release it names
+  (`wine-11.0`) into `build/wine/src` and checks them against
+  `tests/wine/SHA256SUMS`. A new release means new sums and new records.
+- **build** compiles one program per DLL with MinGW, as Wine builds its
+  tests: `DDRAW_T.EXE`, `DSOUND_T.EXE`, `D3D8_T.EXE`, `D3D9_T.EXE`, each
+  with all the test files of its DLL and a generated test list. MinGW's
+  headers stand in for Wine's: `tests/wine/compat.h` (forced in before
+  every file) adds what they lack, `tests/wine/include/d3d9on12.h` the
+  Direct3D 9 on 12 declarations, and `tests/wine/support.c` Wine's debug
+  string helpers and the few functions newer than Windows 98 the tests
+  import (`IsWow64Process`, `CoGetApartmentType`, `_strtoi64`,
+  `_strtoui64`), looked up when they are called so that the programs load
+  on Windows 98 too. Then it makes `build/wine-hd.img` (C:, everything on
+  `test.img` plus the programs, `WINETEST.EXE` and the list) and
+  `build/wine.img`, a floppy that starts DOS, then `W98RW /T` and
+  `WINETEST /T` from C:.
+- **run** boots them in QEMU (Pentium III, 64 MiB, Sound Blaster 16) and
+  passes when the log (`build/logs/winetest.log`) has `WINETEST: PASS`. The
+  whole run takes about 15 seconds.
+
+CI runs `make winetest` on the 486 build after `make test`; the sources
+are cached by the hash of `SHA256SUMS`.
+
+## The runner and the records
+
+`WINETEST.EXE` (`tests/wine/winetest.c`) reads `WINETEST.LST`, a copy of
+`tests/wine/winetest.lst`. Each line names a program, one of its tests,
+the record and a time limit:
+
+```
+DSOUND_T.EXE ds3d8 26 300
+DDRAW_T.EXE ddraw7 crash 300
+D3D8_T.EXE device nostart 300
+```
+
+The record is the most failures the test may have, or how it ends today
+when it gives no count: `crash` (it ends without the summary line Wine's
+tests print, by an exception or by calling a function we do not have),
+`timeout` (still running at the limit; the runner ends it) or `nostart`
+(a DLL it needs is not there). From worst to best: nostart, timeout,
+crash, then any count of failures, fewer being better. A test passes when
+it does no worse than its record; the log says `same`, `better` or
+`WORSE` for each. When a change makes a test better, lower its record in
+the same change, so it cannot slip back unnoticed.
+
+Each test runs as a child process with its output in a file, which the
+runner copies to port E9h (QEMU's debug console), the first 200 lines of
+each test (`/A`: all of them). The summary line per test is
+`WINETEST: dsound:ds3d8: 757 tests, 26 failures, 0 skipped, 100 ms (list:
+26): same`. The runner also writes `WINETEST.TXT` and, on port E9h,
+`WINETEST-LST:` lines: the results in the list's format.
+
+## On Windows 98
+
+`scripts/winetest-ref.sh DISK.IMG` runs the same programs on Windows 98 in
+QEMU and writes its results as a list (`build/wine/win98.lst`), so the
+records can be read against what Windows 98 itself gives. DISK.IMG is a
+raw disk image with Windows 98 installed that boots to the desktop, such as
+the reference image of [../BASELINE.md](../BASELINE.md) after its first
+boot; the script works on a copy, puts the tests in `C:\WINETEST`, starts
+the runner from `WIN.INI`'s `run=` and stops QEMU at the runner's last
+line. Win32 programs reach port E9h on Windows 98, so the log comes out the
+same way. This runs locally only: the Windows image is never part of the
+repository or of CI.
+
+Wine's tests are written for Windows XP and later. On Windows 98 a
+number of them fail too (Unicode window functions are stubs there, for
+one), so a failure on win98rw is a lead, not a verdict: what counts is
+what Windows 98 with DirectX 8.1 does, and where the two differ the
+record follows win98rw's own documented choices.
+
+## What they find today
+
+At the time of writing (Wine 11.0, `winetest.lst`):
+
+| DLL | Tests that run to the end | Tests that crash | Not started |
+|---|---|---|---|
+| ddraw | `d3d` (4 failures), `refcount` (16), `visual` (0) | `ddraw1`, `ddraw2`, `ddraw4`, `ddraw7` (functions we lack: `CreateWindowExW` and other Unicode USER32 calls, `GetSurfaceFromDC`, the pixel format calls of GDI32), `ddrawmodes`, `dsurface` | |
+| dsound | `capture` (4), `ds3d8` (26), `propset` (3) | `ds3d`, `dsound`, `dsound8`, `duplex` (`PropVariantClear`, `PeekMessageW`, `DispatchMessageW` missing; `DirectSoundFullDuplexCreate` not served) | |
+| d3d8 | | | all: no `D3D8.DLL` yet (DX-8) |
+| d3d9 | | | all: no `D3D9.DLL` yet (DX-8) |
+
+DirectInput's tests are not built: most of them need a HID driver stack
+(Wine's test drivers, `hid.dll`, `setupapi`) that Windows 98 does not
+have.
