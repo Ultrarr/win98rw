@@ -77,7 +77,7 @@ HRESULT smf_parse(const u8 *mem, u32 size, struct smf *out)
     int smpte = 0;
     if (div & 0x8000) {
         /* SMPTE frames: ticks per second, played as quarter notes at 120 */
-        u32 fps = (u32)(-(s8)(div >> 8)), tpf = div & 0xFF;
+        u32 fps = (u32)(-(signed char)(div >> 8)), tpf = div & 0xFF;
         ppq = fps * tpf / 2;
         smpte = 1;
     }

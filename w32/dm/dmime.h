@@ -118,7 +118,8 @@ struct pm {
     struct pm *next;
     struct segstate *ss;                /* sent by its tracks: flushed when it stops */
     u32 magic;
-    u32 pad;
+    u16 pad;                            /* a curve: started */
+    u16 tagged;                         /* ss and the audiopath's channels applied */
 };
 #define PM_MAGIC 0x4D505744u
 static inline struct pm *pm_of(DMUS_PMSG *m) { return (struct pm *)m - 1; }

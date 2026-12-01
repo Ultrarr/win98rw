@@ -128,7 +128,7 @@ static HRESULT WINAPI t_endplay(IDirectMusicTrack8 *t, void *data)
 
 /* ------------------------------------------------------------ playing */
 
-static void send(IDirectMusicPerformance *p, IDirectMusicGraph *g, DMUS_PMSG *m, MUSIC_TIME mt, u32 pch, DWORD vid,
+static void tk_send(IDirectMusicPerformance *p, IDirectMusicGraph *g, DMUS_PMSG *m, MUSIC_TIME mt, u32 pch, DWORD vid,
                  DWORD type)
 {
     m->mtTime = mt;
@@ -177,7 +177,7 @@ static void play_seq(struct track *t, IDirectMusicPerformance *p, IDirectMusicGr
             m->byInstrument = e->b1;
             m->byMSB = e->msb;
             m->byLSB = e->lsb;
-            send(p, g, (DMUS_PMSG *)m, at, e->pch, vid, DMUS_PMSGT_PATCH);
+            tk_send(p, g, (DMUS_PMSG *)m, at, e->pch, vid, DMUS_PMSGT_PATCH);
         } else if (kind == 0x90) {
             DMUS_NOTE_PMSG *m = alloc(p, sizeof *m);
             if (!m)
@@ -189,7 +189,7 @@ static void play_seq(struct track *t, IDirectMusicPerformance *p, IDirectMusicGr
             m->bFlags = DMUS_NOTEF_NOTEON;
             m->bPlayModeFlags = DMUS_PLAYMODE_FIXED;
             m->nOffset = e->off;
-            send(p, g, (DMUS_PMSG *)m, at, e->pch, vid, DMUS_PMSGT_NOTE);
+            tk_send(p, g, (DMUS_PMSG *)m, at, e->pch, vid, DMUS_PMSGT_NOTE);
         } else {
             DMUS_MIDI_PMSG *m = alloc(p, sizeof *m);
             if (!m)
@@ -197,7 +197,7 @@ static void play_seq(struct track *t, IDirectMusicPerformance *p, IDirectMusicGr
             m->bStatus = kind;
             m->bByte1 = e->b1;
             m->bByte2 = e->b2;
-            send(p, g, (DMUS_PMSG *)m, at, e->pch, vid, DMUS_PMSGT_MIDI);
+            tk_send(p, g, (DMUS_PMSG *)m, at, e->pch, vid, DMUS_PMSGT_MIDI);
         }
     }
     for (u32 i = first_at(t->cv, t->ncv, sizeof *t->cv, a); i < t->ncv && t->cv[i].mtStart < b; i++) {
@@ -217,7 +217,7 @@ static void play_seq(struct track *t, IDirectMusicPerformance *p, IDirectMusicGr
         m->bFlags = c->bFlags;
         m->wParamType = c->wParamType;
         m->wMergeIndex = c->wMergeIndex;
-        send(p, g, (DMUS_PMSG *)m, c->mtStart + c->nOffset + o, c->dwPChannel, vid, DMUS_PMSGT_CURVE);
+        tk_send(p, g, (DMUS_PMSG *)m, c->mtStart + c->nOffset + o, c->dwPChannel, vid, DMUS_PMSGT_CURVE);
     }
 }
 
@@ -228,7 +228,7 @@ static void tempo_msg(IDirectMusicPerformance *p, IDirectMusicGraph *g, const DM
     if (!m)
         return;
     m->dblTempo = e->dblTempo;
-    send(p, g, (DMUS_PMSG *)m, at, DMUS_PCHANNEL_BROADCAST_PERFORMANCE, vid, DMUS_PMSGT_TEMPO);
+    tk_send(p, g, (DMUS_PMSG *)m, at, DMUS_PCHANNEL_BROADCAST_PERFORMANCE, vid, DMUS_PMSGT_TEMPO);
 }
 static void sig_msg(IDirectMusicPerformance *p, IDirectMusicGraph *g, const DMUS_IO_TIMESIGNATURE_ITEM *e,
                     MUSIC_TIME at, DWORD vid)
@@ -239,7 +239,7 @@ static void sig_msg(IDirectMusicPerformance *p, IDirectMusicGraph *g, const DMUS
     m->bBeatsPerMeasure = e->bBeatsPerMeasure;
     m->bBeat = e->bBeat;
     m->wGridsPerBeat = e->wGridsPerBeat;
-    send(p, g, (DMUS_PMSG *)m, at, DMUS_PCHANNEL_BROADCAST_PERFORMANCE, vid, DMUS_PMSGT_TIMESIG);
+    tk_send(p, g, (DMUS_PMSG *)m, at, DMUS_PCHANNEL_BROADCAST_PERFORMANCE, vid, DMUS_PMSGT_TIMESIG);
 }
 
 static HRESULT WINAPI t_play(IDirectMusicTrack8 *t, void *data, MUSIC_TIME a, MUSIC_TIME b, MUSIC_TIME o, DWORD flags,
@@ -284,7 +284,7 @@ static HRESULT WINAPI t_play(IDirectMusicTrack8 *t, void *data, MUSIC_TIME a, MU
                 break;
             m->dwLen = k->sx[i].len;
             memcpy(m->abData, k->sx[i].data, k->sx[i].len);
-            send(p, g, (DMUS_PMSG *)m, k->sx[i].mt + o, k->sx[i].pch, vid, DMUS_PMSGT_SYSEX);
+            tk_send(p, g, (DMUS_PMSG *)m, k->sx[i].mt + o, k->sx[i].pch, vid, DMUS_PMSGT_SYSEX);
         }
         break;
     }
