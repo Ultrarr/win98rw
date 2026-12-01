@@ -203,6 +203,10 @@ void dev_set_rs(struct device *d, DWORD rs, DWORD v)
         pipe_rs(d, D3DRENDERSTATE_WRAP0, w);
         return;
     }
+    case D3DRENDERSTATE_CLIPPLANEENABLE:
+    case D3DRENDERSTATE_VERTEXBLEND:
+        d->dirty |= DIRTY_XFORM;
+        break;
     case D3DRENDERSTATE_AMBIENT:
     case D3DRENDERSTATE_LIGHTING:
     case D3DRENDERSTATE_COLORVERTEX:
@@ -472,6 +476,10 @@ HRESULT dev_create(struct d3d *d3d, int ver, IUnknown *d3d_iface, REFCLSID guid,
     mat_identity(&d->world);
     mat_identity(&d->view);
     mat_identity(&d->proj);
+    for (int i = 0; i < 3; i++)
+        mat_identity(&d->world_n[i]);
+    for (int i = 0; i < 8; i++)
+        mat_identity(&d->texm[i]);
     d->mat.power = 0;
     /* everything to the driver once */
     for (DWORD i = 1; i < RS_MAX; i++)
@@ -726,7 +734,12 @@ static D3DMATRIX *transform_of(struct device *d, D3DTRANSFORMSTATETYPE t)
     case D3DTRANSFORMSTATE_WORLD: return &d->world;
     case D3DTRANSFORMSTATE_VIEW: return &d->view;
     case D3DTRANSFORMSTATE_PROJECTION: return &d->proj;
-    default: return NULL;
+    case D3DTRANSFORMSTATE_WORLD1: case D3DTRANSFORMSTATE_WORLD2: case D3DTRANSFORMSTATE_WORLD3:
+        return &d->world_n[t - D3DTRANSFORMSTATE_WORLD1];
+    default:
+        if (t >= D3DTRANSFORMSTATE_TEXTURE0 && t <= D3DTRANSFORMSTATE_TEXTURE7)
+            return &d->texm[t - D3DTRANSFORMSTATE_TEXTURE0];
+        return NULL;
     }
 }
 
@@ -739,7 +752,7 @@ static HRESULT WINAPI d_SetTransform(void *This, D3DTRANSFORMSTATETYPE t, D3DMAT
     if (!dst)
         return t >= D3DTRANSFORMSTATE_TEXTURE0 && t <= D3DTRANSFORMSTATE_TEXTURE7 ? D3D_OK : DDERR_INVALIDPARAMS;
     *dst = *m;
-    if (d->recording && t < 16) {
+    if (d->recording && t < 24) {
         d->recording->trans[t] = *m;
         d->recording->trans_mask |= 1u << t;
     }
@@ -1400,6 +1413,7 @@ static HRESULT WINAPI d7_SetClipPlane(IDirect3DDevice7 *This, DWORD i, D3DVALUE 
     if (!p || i >= 6)
         return DDERR_INVALIDPARAMS;
     memcpy(d->clipplane[i], p, sizeof d->clipplane[i]);
+    d->dirty |= DIRTY_XFORM;
     return D3D_OK;
 }
 
@@ -1511,7 +1525,7 @@ static void apply_block(struct device *d, struct stateblock *b)
         for (DWORD t = 0; t < TSS_MAX; t++)
             if (b->tss_mask[s] & (1u << t))
                 dev_set_tss(d, s, t, b->tss[s][t]);
-    for (DWORD t = 0; t < 16; t++)
+    for (DWORD t = 0; t < 24; t++)
         if (b->trans_mask & (1u << t))
             d_SetTransform(&d->i7, t, &b->trans[t]);
     if (b->has_mat) {
@@ -1531,7 +1545,7 @@ static void capture_block(struct device *d, struct stateblock *b)
         for (DWORD t = 0; t < TSS_MAX; t++)
             if (b->tss_mask[s] & (1u << t))
                 b->tss[s][t] = d->tss[s][t];
-    for (DWORD t = 0; t < 16; t++)
+    for (DWORD t = 0; t < 24; t++)
         if (b->trans_mask & (1u << t))
             d_GetTransform(&d->i7, t, &b->trans[t]);
     if (b->has_mat)
@@ -1604,7 +1618,8 @@ static HRESULT WINAPI d7_CreateStateBlock(IDirect3DDevice7 *This, D3DSTATEBLOCKT
     for (int s = 0; s < STAGES; s++)
         b->tss_mask[s] &= ~(1u | 1u << D3DTSS_ADDRESS);
     if (type != D3DSBT_PIXELSTATE) {
-        b->trans_mask = 1u << D3DTRANSFORMSTATE_WORLD | 1u << D3DTRANSFORMSTATE_VIEW | 1u << D3DTRANSFORMSTATE_PROJECTION;
+        b->trans_mask = 1u << D3DTRANSFORMSTATE_WORLD | 1u << D3DTRANSFORMSTATE_VIEW | 1u << D3DTRANSFORMSTATE_PROJECTION |
+                        7u << D3DTRANSFORMSTATE_WORLD1 | 0xFFu << D3DTRANSFORMSTATE_TEXTURE0;
         b->has_mat = b->has_vp = 1;
     }
     capture_block(d, b);
