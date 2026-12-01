@@ -170,7 +170,11 @@ void __stdcall start(void)
     SelectObject(dc, GetStockObject(OEM_FIXED_FONT));
     CHECK(39, GetTextMetricsA(dc, &tm) && tm.tmCharSet == OEM_CHARSET && tm.tmHeight == 16, "OEM font");
     SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
-    CHECK(40, GetTextMetricsA(dc, &tm) && tm.tmHeight == 12 && tm.tmAveCharWidth == 6, "GUI font 6x12");
+    SIZE si, sw;
+    CHECK(40, GetTextFaceA(dc, 300, a) && same(a, "W98RW Sans") && GetTextMetricsA(dc, &tm) && tm.tmHeight == 13 &&
+              tm.tmAscent == 11 && tm.tmAveCharWidth == 6 && (tm.tmPitchAndFamily & 1) &&
+              GetTextExtentPoint32A(dc, "i", 1, &si) && GetTextExtentPoint32A(dc, "W", 1, &sw) && si.cx < sw.cx,
+          "GUI font: MS Sans Serif 8 as the proportional W98RW Sans, 13 high");
     HFONT f = CreateFontA(-14, 0, 0, 0, FW_NORMAL, 0, 0, 0, OEM_CHARSET, 0, 0, 0, FIXED_PITCH, "Terminal");
     SelectObject(dc, f);
     CHECK(41, GetTextFaceA(dc, 300, a) && same(a, "W98RW Terminal") && GetTextMetricsA(dc, &tm) && tm.tmHeight == 16,
