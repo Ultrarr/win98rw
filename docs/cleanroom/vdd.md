@@ -63,7 +63,7 @@ returned in BX). Functions (numbers in `minivdd.h`):
 
 | EAX | Function | Behaviour |
 |---|---|---|
-| 80h | VDD_DRIVER_REGISTER | ECX = bytes in the visible screen, EDX = 0 to let the VDD virtualise (windowed DOS boxes), ES:DI = the driver's routine for restoring its mode. Out: EAX = bytes of video memory the VDD keeps for itself after the screen (our choice 0: we save DOS screens in system memory), or 80h if it fails |
+| 80h | VDD_DRIVER_REGISTER | ECX = bytes in the visible screen, EDX = 0 to let the VDD virtualise (windowed DOS boxes), ES:DI = the driver's routine for restoring its mode. Out: EAX = the visible screen's bytes plus the video memory the VDD keeps for itself after it, that is where the driver may start its own off-screen areas (we keep none, so EAX = ECX: DOS screens are saved in system memory), or 80h if it fails. Observed: `CIRRUSMM.DRV` puts its text staging area at EAX + D00h; answering 0 put it on the visible screen |
 | 81h | VDD_DRIVER_UNREGISTER | the driver gives the display up (exit, or switching to VGA); the main VDD calls the mini-VDD's DISPLAY_DRIVER_DISABLING (26) |
 | 82h | VDD_SAVE_DRIVER_STATE | after the driver set its mode: the VDD records the hardware state (mini-VDD SAVE_REGISTERS (8)) |
 | 83h | VDD_REGISTER_DISPLAY_DRIVER_INFO | forwarded to the mini-VDD's REGISTER_DISPLAY_DRIVER (0) with the caller's client registers; what goes in and out is agreed between the two vendor pieces |

@@ -20,6 +20,10 @@ Sources, all allowed by [../CLEANROOM.md](../CLEANROOM.md):
 - Open source display minidrivers built on the DIB engine (VMDisp9x and
   Michal Necasek's boxv9x it is based on): how a minidriver uses DIBENG,
   KERNEL and the VDD, from the driver's side.
+- Velocity9x (github.com/michaeldale/velocity9x, GPL), an open source
+  Windows 98 display driver: its notes on `DIB_ExtTextOutExt` and the two
+  callbacks a minidriver hands it (section 5, text). Only the interface is
+  taken from it, no code.
 - Observed behaviour: our loader's log of what the Windows 98 drivers
   `CIRRUSMM.DRV` and `FRAMEBUF.DRV` import and call (section 8). Their
   code is never read; fault reports from them are logged without code
@@ -255,8 +259,53 @@ our choice). What it does so far:
   `DIB_DibToDevice`, palette and palette translate functions.
 - Every access to a minidriver's surface goes between its
   `deBeginAccess` and `deEndAccess`.
-- Not yet: text (`ExtTextOut`, `StrBlt`, `GetCharWidth`), `DibBlt`,
-  stretching, `BitmapBits`, the software cursor.
+- Text: `DIB_ExtTextOut` and `DIB_ExtTextOutExt` (below).
+- Not yet: `StrBlt`, `GetCharWidth`, `DibBlt`, stretching, `BitmapBits`,
+  the software cursor.
+
+### Text
+
+`ExtTextOut(lpDevice, x, y, lpClipRect, lpString, nCount, lpFontInfo,
+lpDrawMode, lpTextXForm, lpCharWidths, lpOpaqueRect, wOptions)` (ordinal
+14, 40 bytes of arguments) draws a string with the top left corner of its
+first character cell at (x, y), clipped to `lpClipRect` (RECT of 16-bit
+coordinates, right and bottom exclusive). A negative `nCount` only
+measures: DX:AX = height:width of the string. `lpCharWidths`, when given,
+holds the advance of each character; otherwise it is the glyph width plus
+the DRAWMODE's `CharExtra` (and `TBreakExtra` for the break character).
+`ETO_OPAQUE` (2) with `lpOpaqueRect` fills that rectangle (clipped) with
+the background colour first; DRAWMODE `bkMode` OPAQUE (2) also paints the
+cells' background. Colours are the DRAWMODE's physical `TextColor` and
+`bkColor`. Returns the extent as for a negative count.
+
+`lpFontInfo` is GDI's realized raster font, `FONTINFO` in `gdidefs.h`:
+the `.FNT` header from `dfType` on (`dfType` bit 0 clear: raster). Our
+GDI32 hands it in the 3.0 layout (our choice): `dfFlags` .. `dfReserved1`
+present, so the character table starts 82 bytes in, entries of 6 bytes
+(width, 32-bit offset of the glyph from the start of the FONTINFO), one
+per character from `dfFirstChar` to `dfLastChar` and one after; a glyph
+is columns of 8 pixels, `dfPixHeight` bytes each; `dfBitsOffset` and
+`dfBitsPointer` locate the glyphs.
+
+`DIB_ExtTextOutExt` (ordinal 403, 48 bytes) takes the same twelve
+arguments and two far procedures of the minidriver, so that its
+accelerator draws while the engine lays the string out (Velocity9x's
+notes):
+
+- `DrawTextBitmap(lpDevice, lpBits, wFlags, dwBkColor, dwFgColor, x, y,
+  wWidthBytes, wHeight, lpClipRect)`, Pascal: a 1 bit per pixel bitmap
+  of the string, `wHeight` rows of `wWidthBytes` bytes, the leftmost pixel
+  in bit 7. `wFlags` bit 0: transparent (0 bits leave the screen alone).
+- `DrawOpaqueRect(lpDevice, dwBkColor, x, y, cx, cy)`: the opaque
+  rectangle, already clipped.
+
+Observed with `CIRRUSMM.DRV` (section 8): its `ExtTextOut` calls
+`DIB_ExtTextOutExt`; its bitmap callback expects the first pixel of the
+bitmap at bit 7 - (x & 7) of the first byte (the alignment of the chip's
+colour expansion), and draws a clipped bitmap wrongly. So our engine lays
+out only the visible columns and rows, from the clipped left edge at that
+alignment, and passes a clip equal to the bitmap. The callbacks run with
+the DS the minidriver called the engine with.
 
 `W16TEST` checks CreateDIBPDevice, ColorInfo, RealizeObject, Output and
 BitBlt on a memory DIB.
@@ -380,4 +429,19 @@ copy, kept outside the repository:
   it realized) and screen to screen copies, and draws the rest into the
   frame buffer after the driver's `deBeginAccess`. The desktop, the
   shell and every benchmark program run so.
+- Text through the driver: GDI32 calls `CIRRUSMM.DRV`'s `ExtTextOut` for
+  plain strings on the screen (8 bpp, R2_COPYPEN, no underline or strike
+  out, at most four visible rectangles, one call each); the driver calls
+  `DIB_ExtTextOutExt`, and its bitmap callback copies the bitmap into
+  video memory after the screen (at the address `VDD_DRIVER_REGISTER`
+  answered, plus D00h) and colour-expands it from there with the blitter.
+  It never sets the blitter's source pitch for that; real chips ignore it
+  in colour expansion, but QEMU's Cirrus refuses any blit from video
+  memory whose source pitch is 0. GDI32 therefore makes one screen to
+  screen copy at start (a pixel of the black screen onto its neighbour),
+  which leaves the pitch set. The result is pixel for pixel what our
+  software path draws.
+- W16HOST keeps the bases of the selectors it makes, so a 16:16 pointer
+  becomes flat without an INT 31h call; asking the DPMI host for every
+  pointer made a text call cost more than drawing the string itself.
 

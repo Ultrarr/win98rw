@@ -2,8 +2,9 @@
  * W98RW_DISPLAY=CIRRUSMM.DRV (any 16-bit display minidriver, loaded with
  * W16HOST.DLL; its mini-VDD goes on the W98RW command line) makes GDI32
  * enable that driver instead of setting a VESA mode: the driver sets the
- * mode, and GDI32 hands it solid fills and screen to screen copies, which
- * a driver does with the chip's blitter. Everything else GDI32 still
+ * mode, and GDI32 hands it solid fills, screen to screen copies and plain
+ * strings (ExtTextOut with a FONTINFO made from our .FON fonts), which a
+ * driver does with the chip's blitter. Everything else GDI32 still
  * draws into the frame buffer itself, after the driver's BeginAccess has
  * waited for the accelerator. W98RW_W16TRACE=1 logs the driver's calls.
  * The driver's memory is in the shared arena (W16HOST allocates there),
@@ -19,7 +20,7 @@ static int in_call;
 static u32 (WINAPI *call16)(u32, const u16 *, int, void *);
 static u32 (WINAPI *map_ls)(const void *, u32);
 static void *(WINAPI *map_sl)(u32);
-static u32 fn_bitblt, fn_realize, fn_disable;
+static u32 fn_bitblt, fn_realize, fn_disable, fn_text;
 static u32 pdev, dmode, begin_acc;
 static u8 *pdev_mem;
 
@@ -92,6 +93,115 @@ void drv_copy(int dx, int dy, int sx, int sy, int w, int h)
     bitblt(dx, dy, pdev, sx, sy, w, h, 0x00CC0020, 0);
 }
 
+/* GDI's realized raster font (FONTINFO) for a face: the .FNT header from
+ * dfType on in the 3.0 layout, the character table of 6-byte entries with
+ * offsets from the start of the FONTINFO, then the glyphs (made bold the
+ * way draw_text makes them, when bold) */
+#define FI_HEAD 82
+static u32 font_for(struct face *f, int bold)
+{
+    if (f->drv_font[bold])
+        return f->drv_font[bold] == 1 ? 0 : f->drv_font[bold];
+    f->drv_font[bold] = 1;
+    if (!f->fnt)
+        return 0;
+    int nc = f->last - f->first + 1, h = f->h;
+    u32 size = FI_HEAD + (u32)(nc + 1) * 6;
+    for (int c = f->first; c <= f->last; c++) {
+        const u8 *g;
+        size += (u32)((glyph(f, (u8)c, &g) + 7) / 8 * h);
+    }
+    if (size > 0xFFF0)
+        return 0;
+    u8 *fi = mem_alloc(size);
+    memcpy(fi, f->fnt + 66, f->ver == 0x300 ? FI_HEAD : 52);
+    if (f->ver != 0x300)
+        *(u32 *)(fi + 52) = (f->pixw ? 0x0001 : 0x0002) | 0x0010;   /* DFF_FIXED/PROPORTIONAL, DFF_1COLOR */
+    *(u32 *)(fi + 35) = 0;                                          /* dfDevice */
+    *(u32 *)(fi + 39) = 0;                                          /* dfFace */
+    u32 pf = map_ls(fi, size), off = FI_HEAD + (u32)(nc + 1) * 6;
+    *(u32 *)(fi + 47) = off;                                        /* dfBitsOffset */
+    *(u32 *)(fi + 43) = pf + off;                                   /* dfBitsPointer */
+    for (int c = f->first; c <= f->last; c++) {
+        const u8 *g;
+        int w = glyph(f, (u8)c, &g), cols = (w + 7) / 8;
+        u8 *e = fi + FI_HEAD + (c - f->first) * 6;
+        *(u16 *)e = (u16)w;
+        *(u32 *)(e + 2) = off;
+        if (g)
+            memcpy(fi + off, g, (u32)(cols * h));
+        if (g && bold)
+            for (int k = cols - 1; k >= 0; k--)
+                for (int r = 0; r < h; r++) {
+                    u8 *b = fi + off + k * h + r;
+                    *b |= (u8)(*b >> 1);
+                    if (k && (g[(k - 1) * h + r] & 1))
+                        *b |= 0x80;
+                    if (k == cols - 1)
+                        *b &= (u8)(0xFF00u >> (w - k * 8));
+                }
+        off += (u32)(cols * h);
+    }
+    *(u32 *)(fi + FI_HEAD + nc * 6 + 2) = off;
+    f->drv_font[bold] = pf;
+    return pf;
+}
+
+/* the arguments of a text call, where the driver can reach them */
+static struct textargs {
+    u8 s[DRV_TEXT_MAX];
+    short adv[DRV_TEXT_MAX];
+    short clip[4];
+    struct {
+        short rop2, bkmode;
+        u32 bkcolor, textcolor;
+        short tbreakextra, breakextra, breakerr, breakrem, breakcount, charextra;
+        u32 lbkcolor, ltextcolor, icm;
+        short stretchmode;
+        u32 miter;
+    } __attribute__((packed)) dm;
+    short xform[16];
+} *ta;
+static u32 ta16;
+
+int drv_text(const RECT *clip, int x, int y, const char *s, int n, const short *adv, u32 index,
+             const struct face *cf, int bold)
+{
+    struct face *f = (struct face *)cf;
+    if (!fn_text || n <= 0 || n > DRV_TEXT_MAX)
+        return 0;
+    u32 font = font_for(f, bold);
+    if (!font)
+        return 0;
+    if (!ta) {
+        ta = mem_alloc(sizeof *ta);
+        ta16 = map_ls(ta, sizeof *ta);
+    }
+    memcpy(ta->s, s, (u32)n);
+    memcpy(ta->adv, adv, (u32)n * 2);
+    ta->clip[0] = (short)clip->left;
+    ta->clip[1] = (short)clip->top;
+    ta->clip[2] = (short)clip->right;
+    ta->clip[3] = (short)clip->bottom;
+    memset(&ta->dm, 0, sizeof ta->dm);
+    ta->dm.rop2 = R2_COPYPEN;
+    ta->dm.bkmode = TRANSPARENT;
+    ta->dm.textcolor = ta->dm.ltextcolor = index & 0xFF;
+    ta->xform[0] = (short)f->h;
+    ta->xform[1] = (short)f->avgw;
+    ta->xform[4] = (short)(bold ? FW_BOLD : f->weight);
+    u32 ps = ta16 + (u32)__builtin_offsetof(struct textargs, s), pa = ta16 + (u32)__builtin_offsetof(struct textargs, adv);
+    u32 pc = ta16 + (u32)__builtin_offsetof(struct textargs, clip), pd = ta16 + (u32)__builtin_offsetof(struct textargs, dm);
+    u32 px = ta16 + (u32)__builtin_offsetof(struct textargs, xform);
+    u16 a[20] = { hi(pdev), lo(pdev), (u16)x, (u16)y, hi(pc), lo(pc), hi(ps), lo(ps), (u16)n,
+                  hi(font), lo(font), hi(pd), lo(pd), hi(px), lo(px), hi(pa), lo(pa), 0, 0, 0 };
+    in_call++;
+    call16(fn_text, a, 20, NULL);
+    in_call--;
+    busy = 1;
+    return 1;
+}
+
 int drv_init(void)
 {
     char name[64], tr[8];
@@ -118,6 +228,7 @@ int drv_init(void)
     fn_bitblt = proc(m, (const char *)1);
     fn_disable = proc(m, (const char *)4);
     fn_realize = proc(m, (const char *)10);
+    fn_text = proc(m, (const char *)14);
     if (!fn_enable || !fn_bitblt || !fn_realize)
         return 0;
     /* Enable(lpDevice, InquireInfo, "DISPLAY", NULL, NULL): GDIINFO, then
@@ -149,6 +260,12 @@ int drv_init(void)
     screen.bits = (u8 *)map_sl((u32)sel << 16) + off;
     begin_acc = *(const u32 *)(pdev_mem + DE_BEGIN);
     drv_on = 1;
+    /* One screen to screen copy (a pixel of the fresh, black screen onto
+     * its neighbour) leaves the blitter's source pitch set. A driver that
+     * colour-expands text from video memory does not set it, as the chip
+     * ignores it then, but QEMU's Cirrus refuses any blit from video
+     * memory with a source pitch of 0. */
+    drv_copy(0, 0, 1, 0, 1, 1);
     dbgout("gdi: display driver %s, %dx%dx8, frame buffer at %x\n", name, screen.w, screen.h, (u32)screen.bits);
     return 1;
 }

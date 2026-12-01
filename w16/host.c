@@ -47,11 +47,18 @@ static int dpmi(u32 ax, u32 *bx, u32 *cx, u32 *dx)
     return cf ? -1 : 0;
 }
 
+/* the bases of the selectors made or set here, so that a 16:16 pointer
+ * becomes flat without asking the DPMI host every time: base + 1, or 0
+ * for a selector made elsewhere (asked for each time) */
+static u32 base_cache[8192];
+
 int w16_sel_set(u16 sel, u32 base, u32 limit)
 {
     u32 s = sel, hi = base >> 16, lo = base & 0xFFFF;
+    base_cache[sel >> 3] = 0;
     if (dpmi(0x0007, &s, &hi, &lo))
         return -1;
+    base_cache[sel >> 3] = base + 1;
     if (limit > 0xFFFFF)
         limit |= 0xFFF;
     hi = limit >> 16;
@@ -78,6 +85,7 @@ u16 w16_sel_new(u32 base, u32 limit, int code)
 void w16_sel_free(u16 sel)
 {
     u32 bx = sel;
+    base_cache[sel >> 3] = 0;
     if (sel)
         dpmi(0x0001, &bx, 0, 0);
 }
@@ -85,6 +93,8 @@ void w16_sel_free(u16 sel)
 u32 w16_sel_base(u16 sel)
 {
     u32 bx = sel, cx = 0, dx = 0;
+    if (base_cache[sel >> 3])
+        return base_cache[sel >> 3] - 1;
     if (sel == w16_stack_sel)
         return w16_stack_lin;
     if (dpmi(0x0006, &bx, &cx, &dx))
