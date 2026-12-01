@@ -19,7 +19,16 @@
 void *memset(void *d, int c, size_t n) { char *p = d; while (n--) *p++ = (char)c; return d; }
 void *memcpy(void *d, const void *s, size_t n) { char *p = d; const char *q = s; while (n--) *p++ = *q++; return d; }
 
-static int on_w98rw, test_mode, hal_mode, hal_seen;
+/* HALTEST.EXE is this file built with DXTEST_HAL: only the display
+ * driver's HAL checks (t_hal), on test.img; DXTEST.EXE leaves them out */
+#ifdef DXTEST_HAL
+#define PROG "HALTEST"
+#else
+#define PROG "DXTEST"
+#endif
+#define P ((int)sizeof PROG + 1)       /* the message after "PROG: " */
+
+static int on_w98rw, test_mode;
 static HANDLE logf = INVALID_HANDLE_VALUE;
 static HWND win;
 
@@ -53,12 +62,12 @@ static void note(const char *fmt, ...)
     char b[256];
     va_list ap;
     va_start(ap, fmt);
-    lstrcpyA(b, "DXTEST: ");
-    wvsprintfA(b + 8, fmt, ap);
+    lstrcpyA(b, PROG ": ");
+    wvsprintfA(b + P, fmt, ap);
     va_end(ap);
     lstrcatA(b, "\r\n");
     out(b);
-    if (b[8] == 's' || b[8] == 'F' || b[8] == 'P' || (b[8] == 'd' && b[9] == 'e' && b[10] == 'v'))  /* speed, FAIL, PASS, device */
+    if (b[P] == 's' || b[P] == 'F' || b[P] == 'P' || (b[P] == 'd' && b[P + 1] == 'e' && b[P + 2] == 'v'))  /* speed, FAIL, PASS, device */
         keep(b);
 }
 
@@ -726,7 +735,10 @@ static void demo(IDirectDraw *dd)
     IDirectDrawSurface_Release(f);
 }
 
-/* "DXTEST /T /H": the display driver's own HAL (stage DX-10, step 6),
+#ifdef DXTEST_HAL
+static int hal_seen;
+
+/* "HALTEST /T": the display driver's own HAL (stage DX-10, step 6),
  * with W98RW_DISPLAY=W16DISP.DRV (a 640x480x8 screen and 512 KiB of
  * video memory after it, all of the card's memory as dwVidMemTotal, as
  * the HEL counts it): the hand-made driver's 32-bit half
@@ -851,6 +863,8 @@ static void t_hal(IDirectDraw *dd)
     IDirectDrawSurface_Release(a);
 }
 
+#endif
+
 /* ------------------------------------------------------------------- main */
 
 static int got_activateapp = -1;
@@ -952,10 +966,8 @@ void __stdcall start(void)
     for (const char *p = cmd; *p; p++)
         if (p[0] == '/' && (p[1] == 'T' || p[1] == 't'))
             test_mode = 1;
-        else if (p[0] == '/' && (p[1] == 'H' || p[1] == 'h'))
-            hal_mode = 1;
     if (!on_w98rw)
-        logf = CreateFileA("DXTEST.LOG", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+        logf = CreateFileA(PROG ".LOG", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     WNDCLASSA wc;
     memset(&wc, 0, sizeof wc);
     wc.lpfnWndProc = proc;
@@ -969,7 +981,8 @@ void __stdcall start(void)
     pump();
 
     IDirectDraw *dd = NULL;
-    if (hal_mode) {
+#ifdef DXTEST_HAL
+    {
         HR(DirectDrawCreate(NULL, &dd, NULL), DD_OK);
         t_hal(dd);
         CHECK(IDirectDraw_Release(dd) == 0, "DirectDraw object still referenced");
@@ -977,6 +990,7 @@ void __stdcall start(void)
         note("%s, %d checks: PASS", hal_seen ? "HAL of the display driver" : "no HAL of the display driver", check_no);
         finish(0);
     }
+#endif
     t_objects();
     HR(DirectDrawCreate(NULL, &dd, NULL), DD_OK);
     DDSURFACEDESC d;

@@ -610,7 +610,7 @@ With the variable set, DirectDraw programs use the driver's HAL for
 surfaces in video memory at the desktop's mode:
 
     SET W98RW_DISPLAY=C:\WINDOWS\SYSTEM\CIRRUSMM.DRV
-    W32RUN DXTEST /T /H
+    W32RUN HALTEST /T
 
 prints `ddraw: HAL of the display driver: ...` and the speed of blits in
 video memory through it (`SET W98RW_DDHAL=0` for the same numbers by our

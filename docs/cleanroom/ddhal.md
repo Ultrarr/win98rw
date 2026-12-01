@@ -181,7 +181,7 @@ QEMU `-vga cirrus`, 640x480x8, the driver enabled by `W16TEST /N /D`
 - With our DDRAW over these tables (section 7) the whole `DXTEST /T`
   passes on the driver; surfaces in video memory are filled and copied
   by `CIRRUSMM.DLL`'s Blt (every call HANDLED). Speed in QEMU, 256x256x8
-  between two surfaces in video memory (`DXTEST /T /H`): 14 500 copies
+  between two surfaces in video memory (`HALTEST /T`): 14 500 copies
   and 14 900 fills per second through the HAL, 22 500 and 30 200 by our
   HEL on the same card through VESA. QEMU emulates the blitter on the
   CPU, so there it is slower than our blitters; on real hardware the
@@ -227,5 +227,5 @@ the system folder) and its entry point with dwContext,
 - CI: the hand-made `W16DISP.DRV` (`tests/w16disp.asm`) is GDI32's
   screen, 640x480x8 in memory with 512 KiB of "video memory" after it,
   and `W16THAL.DLL` its 32-bit half, which fills and copies 8-bit
-  surfaces and counts its calls; `DXTEST /T /H` checks which operations
+  surfaces and counts its calls; `HALTEST /T` (DXTEST's HAL checks, built on their own) checks which operations
   reach it.

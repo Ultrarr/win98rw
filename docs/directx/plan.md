@@ -489,7 +489,7 @@ Steps:
    `struct dd_driver` over the driver's tables (blits, locks, vertical
    blank in video memory; the HEL does the rest). With `CIRRUSMM.DRV`
    `CIRRUSMM.DLL` blits DirectDraw surfaces and `DXTEST /T` passes. CI:
-   W16TEST checks the escapes with `W16TEST.DRV`, `DXTEST /T /H` the HAL
+   W16TEST checks the escapes with `W16TEST.DRV`, `HALTEST /T` the HAL
    path with the hand-made screen driver `W16DISP.DRV` and `W16THAL.DLL`.
    Open: mode changes through the driver (until then the HAL is off
    outside the desktop's mode), the driver's CreateSurface, overlays.
