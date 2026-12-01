@@ -29,7 +29,7 @@ first line names the build. Each artifact contains:
   lacks the files only the automatic tests need (CRTTEST, NLSTEST,
   W16TEST, W16HOST, REGTEST), the tests that do not depend on the
   hardware (CONTEST, DOSWTEST), Direct3D (`D3DIM.DLL`, D3DTEST) and video
-  (`MSVFW32.DLL`, `AVIFIL32.DLL`, `MSACM32.DLL`, `MCIAVI32.DLL`, `QUARTZ.DLL`, AVITEST, QZTEST and the `.AVI` files). The DLLs that Winamp and IrfanView need
+  (`MSVFW32.DLL`, `AVIFIL32.DLL`, `MSACM32.DLL`, `MCIAVI32.DLL`, `QUARTZ.DLL`, `AMSTREAM.DLL`, AVITEST, QZTEST and the `.AVI` files). The DLLs that Winamp and IrfanView need
   (`COMCTL32.DLL`, `COMDLG32.DLL`, `SHELL32.DLL`, `OLE32.DLL`,
   `VERSION.DLL`, `WSOCK32.DLL`, `WINSPOOL.DRV`) and `APPTEST.EXE` are on
   `test.img` only: to try the programs on a laptop, copy these DLLs next
@@ -208,11 +208,13 @@ with Windows 98, copy `AVITEST.EXE` and the three `.AVI` files to the
 reference machine and run it there: it writes `AVITEST.LOG`
 ([directx/video.md](directx/video.md)).
 
-`W32RUN QZTEST` (after AVITEST, with `QUARTZ.DLL`) plays the same videos
+`W32RUN QZTEST` (after AVITEST, with `QUARTZ.DLL` and `AMSTREAM.DLL`) plays the same videos
 through DirectShow: the filter graph from `CoCreateInstance`, `CVID.AVI`
 in a child window (to the end, to a stop position, paused with a seek,
 full screen), the picture checked by CRC, then `MSVC.AVI` in the graph's
-own "ActiveMovie Window" and `RLE.AVI` stopped part way. Expect
+own "ActiveMovie Window" and `RLE.AVI` stopped part way; then, with
+`AMSTREAM.DLL`, `CVID.AVI` streamed frame by frame into a DirectDraw
+surface. Expect
 `QZTEST: PASS`; on Windows 98 with DirectX Media it writes `QZTEST.LOG`.
 
 ## Winamp and IrfanView

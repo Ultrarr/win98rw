@@ -6,11 +6,14 @@
  * positions, a run to a stop position, seeking while paused),
  * IBasicVideo (sizes, rectangles, the picture after a run by CRC against
  * DrawDib's decoding), IVideoWindow (an owned child window, full screen
- * mode, the window going away with the graph) and IBasicAudio. The sound
- * of its runs is in QEMU's recording with AVITEST's.
+ * mode, the window going away with the graph) and IBasicAudio. Then
+ * AMSTREAM.DLL: CVID.AVI as a multimedia stream into a DirectDraw surface
+ * frame by frame (IDirectDrawStreamSample::Update), its sound played,
+ * the end of the stream, a seek, the pictures by CRC. The sound of its
+ * runs is in QEMU's recording with AVITEST's.
  *
- * Imports QUARTZ only through OLE32, and AVIFIL32, MSVFW32, USER32, GDI32
- * and KERNEL32; runs on Windows 98 with DirectX Media too (there QUARTZ
+ * Imports QUARTZ and AMSTREAM only through OLE32, and DDRAW, AVIFIL32,
+ * MSVFW32, USER32, GDI32 and KERNEL32; runs on Windows 98 with DirectX Media too (there QUARTZ
  * is registered already and it writes QZTEST.LOG). "QZTEST /T" runs the
  * checks and exits. The exit code is the failed check, 0 = pass.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -19,6 +22,10 @@
 #include <windows.h>
 #include <vfw.h>
 #include <dshow.h>
+#include <ddraw.h>
+#include <mmstream.h>
+#include <amstream.h>
+#include <ddstream.h>
 
 void *memset(void *d, int c, size_t n) { char *p = d; while (n--) *p++ = (char)c; return d; }
 void *memcpy(void *d, const void *s, size_t n) { char *p = d; const char *q = s; while (n--) *p++ = *q++; return d; }
@@ -130,6 +137,43 @@ static unsigned expected_crc(LONG k)
     DeleteObject(bm);
     DrawDibClose(dd);
     HeapFree(GetProcessHeap(), 0, buf);
+    AVIStreamRelease(s);
+    return c;
+}
+
+/* frame k of CVID.AVI as IGetFrame gives it, drawn by DrawDib into a
+ * 32-bit DIB: what AMSTREAM must put in a 32-bit surface */
+static unsigned getframe_crc(LONG k)
+{
+    PAVISTREAM s;
+    if (AVIStreamOpenFromFileA(&s, "CVID.AVI", streamtypeVIDEO, 0, OF_READ, NULL))
+        return 0;
+    PGETFRAME gf = AVIStreamGetFrameOpen(s, NULL);
+    BITMAPINFOHEADER *bi = gf ? AVIStreamGetFrame(gf, k) : NULL;
+    unsigned c = 0;
+    if (bi) {
+        BITMAPINFO b;
+        void *bits;
+        memset(&b, 0, sizeof b);
+        b.bmiHeader.biSize = sizeof b.bmiHeader;
+        b.bmiHeader.biWidth = 160;
+        b.bmiHeader.biHeight = 120;
+        b.bmiHeader.biPlanes = 1;
+        b.bmiHeader.biBitCount = 32;
+        HDC mem = CreateCompatibleDC(NULL);
+        HBITMAP bm = CreateDIBSection(mem, &b, DIB_RGB_COLORS, &bits, NULL, 0);
+        SelectObject(mem, bm);
+        HDRAWDIB dd = DrawDibOpen();
+        DrawDibDraw(dd, mem, 0, 0, 160, 120, bi, (BYTE *)bi + bi->biSize + bi->biClrUsed * sizeof(RGBQUAD), 0, 0,
+                    160, 120, 0);
+        GdiFlush();
+        c = crc32(bits, 160 * 120 * 4);
+        DrawDibClose(dd);
+        DeleteDC(mem);
+        DeleteObject(bm);
+    }
+    if (gf)
+        AVIStreamGetFrameClose(gf);
     AVIStreamRelease(s);
     return c;
 }
@@ -348,6 +392,121 @@ static void test_own_window(void)
     graph_free(&q);
 }
 
+/* the surface's 160x120 32-bit picture, rows bottom up as in a DIB */
+static unsigned surface_crc(IDirectDrawSurface *s)
+{
+    DDSURFACEDESC d;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    if (FAILED(IDirectDrawSurface_Lock(s, NULL, &d, DDLOCK_WAIT | DDLOCK_READONLY, NULL)))
+        return 0;
+    unsigned c = 0xFFFFFFFFu;
+    if (!crc_tab[1])
+        crc32("", 0);
+    for (int y = 119; y >= 0; y--) {
+        const unsigned char *b = (const unsigned char *)d.lpSurface + y * d.lPitch;
+        for (int n = 0; n < 160 * 4; n++)
+            c = crc_tab[(c ^ *b++) & 0xFF] ^ (c >> 8);
+    }
+    IDirectDrawSurface_Unlock(s, NULL);
+    return ~c;
+}
+
+/* CVID.AVI through AMSTREAM into a 32-bit surface of ours */
+static void test_amstream(void)
+{
+    IAMMultiMediaStream *mm;
+    HRESULT r = CoCreateInstance(&CLSID_AMMultiMediaStream, NULL, CLSCTX_INPROC_SERVER, &IID_IAMMultiMediaStream,
+                                 (void **)&mm);
+    CHECK(r == S_OK && mm, "CoCreateInstance(CLSID_AMMultiMediaStream): %x", r);
+    IDirectDraw *dd;
+    CHECK(DirectDrawCreate(NULL, &dd, NULL) == DD_OK && IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL) == DD_OK,
+          "DirectDraw");
+    CHECK(IAMMultiMediaStream_Initialize(mm, STREAMTYPE_READ, 0, NULL) == S_OK, "Initialize");
+    CHECK(IAMMultiMediaStream_AddMediaStream(mm, (IUnknown *)dd, &MSPID_PrimaryVideo, 0, NULL) == S_OK,
+          "AddMediaStream(video)");
+    CHECK(IAMMultiMediaStream_AddMediaStream(mm, NULL, &MSPID_PrimaryAudio, AMMSF_ADDDEFAULTRENDERER, NULL) == S_OK,
+          "AddMediaStream(audio, default renderer)");
+    CHECK(IAMMultiMediaStream_AddMediaStream(mm, NULL, &MSPID_PrimaryVideo, 0, NULL) == MS_E_PURPOSEID,
+          "a second video stream");
+    CHECK(FAILED(IAMMultiMediaStream_OpenFile(mm, L"NOFILE.AVI", 0)), "OpenFile of a file that is not there");
+    r = IAMMultiMediaStream_OpenFile(mm, L"CVID.AVI", 0);
+    CHECK(r == S_OK, "OpenFile(CVID.AVI): %x", r);
+    STREAM_TIME t = 0;
+    CHECK(IAMMultiMediaStream_GetDuration(mm, &t) == S_OK && t == 10000000, "duration %d", (int)t);
+    IMediaStream *ms;
+    IDirectDrawMediaStream *vs;
+    CHECK(IAMMultiMediaStream_GetMediaStream(mm, &MSPID_PrimaryVideo, &ms) == S_OK, "GetMediaStream(video)");
+    CHECK(IMediaStream_QueryInterface(ms, &IID_IDirectDrawMediaStream, (void **)&vs) == S_OK, "IDirectDrawMediaStream");
+    IMediaStream_Release(ms);
+    CHECK(IAMMultiMediaStream_GetMediaStream(mm, &MSPID_PrimaryAudio, &ms) == MS_E_NOSTREAM,
+          "no audio media stream with the default renderer");
+    DDSURFACEDESC d;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    CHECK(IDirectDrawMediaStream_GetFormat(vs, &d, NULL, NULL, NULL) == S_OK && d.dwWidth == 160 && d.dwHeight == 120,
+          "GetFormat: %dx%d", (int)d.dwWidth, (int)d.dwHeight);
+    CHECK(IDirectDrawMediaStream_GetTimePerFrame(vs, &t) == S_OK && t == 1000000, "time per frame");
+
+    /* a 32-bit surface in system memory */
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+    d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY;
+    d.dwWidth = 160, d.dwHeight = 120;
+    d.ddpfPixelFormat.dwSize = sizeof d.ddpfPixelFormat;
+    d.ddpfPixelFormat.dwFlags = DDPF_RGB;
+    d.ddpfPixelFormat.dwRGBBitCount = 32;
+    d.ddpfPixelFormat.dwRBitMask = 0xff0000, d.ddpfPixelFormat.dwGBitMask = 0xff00;
+    d.ddpfPixelFormat.dwBBitMask = 0xff;
+    IDirectDrawSurface *surf;
+    r = IDirectDraw_CreateSurface(dd, &d, &surf, NULL);
+    CHECK(r == DD_OK, "a 32-bit surface: %x", r);
+    IDirectDrawStreamSample *smp, *own;
+    CHECK(IDirectDrawMediaStream_CreateSample(vs, surf, NULL, 0, &smp) == S_OK, "CreateSample");
+    CHECK(IDirectDrawStreamSample_Update(smp, 0, NULL, NULL, 0) == MS_E_NOTRUNNING, "Update before the run");
+
+    /* the run: each Update waits for its frame */
+    HANDLE eos;
+    CHECK(IAMMultiMediaStream_GetEndOfStreamEventHandle(mm, &eos) == S_OK && eos, "end of stream event");
+    DWORD t0 = GetTickCount();
+    CHECK(IAMMultiMediaStream_SetState(mm, STREAMSTATE_RUN) == S_OK, "SetState(RUN)");
+    int n = 0;
+    STREAM_TIME a = -1, b = -1;
+    while ((r = IDirectDrawStreamSample_Update(smp, 0, NULL, NULL, 0)) == S_OK && n < 50)
+        n++, IDirectDrawStreamSample_GetSampleTimes(smp, &a, &b, NULL);
+    DWORD took = GetTickCount() - t0;
+    CHECK(r == MS_S_ENDOFSTREAM, "the end of the stream: %x", r);
+    CHECK(n >= 5 && n <= 10 && a == 9000000 && b == 10000000, "%d frames, the last at %d", n, (int)(a / 10000));
+    CHECK(took >= 850 && took < 8000, "the stream took %d ms", (int)took);
+    CHECK(WaitForSingleObject(eos, 0) == WAIT_OBJECT_0, "the end of stream event is set");
+    unsigned got = surface_crc(surf), want = getframe_crc(9);
+    CHECK(got == want && want != getframe_crc(5), "frame 9 in the surface: crc %x, want %x", got, want);
+    note("AMSTREAM: CVID.AVI streamed into a surface, %d frames in %d ms", n, (int)took);
+
+    /* a seek to 0.5 s: frame 5 */
+    CHECK(IAMMultiMediaStream_Seek(mm, 5000000) == S_OK, "Seek");
+    CHECK(IDirectDrawStreamSample_Update(smp, 0, NULL, NULL, 0) == S_OK &&
+          IDirectDrawStreamSample_GetSampleTimes(smp, &a, &b, NULL) == S_OK && a == 5000000, "the frame after the seek");
+    got = surface_crc(surf), want = getframe_crc(5);
+    CHECK(got == want, "frame 5 in the surface: crc %x, want %x", got, want);
+    CHECK(IAMMultiMediaStream_SetState(mm, STREAMSTATE_STOP) == S_OK, "SetState(STOP)");
+
+    /* a sample with a surface of the stream's own */
+    IDirectDrawSurface *os = NULL;
+    RECT rc;
+    CHECK(IDirectDrawMediaStream_CreateSample(vs, NULL, NULL, 0, &own) == S_OK &&
+          IDirectDrawStreamSample_GetSurface(own, &os, &rc) == S_OK && os && rc.right == 160 && rc.bottom == 120,
+          "a sample on a surface of its own");
+    IDirectDrawSurface_Release(os);
+    IDirectDrawStreamSample_Release(own);
+    IDirectDrawStreamSample_Release(smp);
+    IDirectDrawSurface_Release(surf);
+    IDirectDrawMediaStream_Release(vs);
+    CHECK(IAMMultiMediaStream_Release(mm) == 0, "the last Release of the stream");
+    IDirectDraw_Release(dd);
+}
+
 void WINAPI start(void)
 {
     const char *cmd = GetCommandLineA();
@@ -372,11 +531,16 @@ void WINAPI start(void)
         HMODULE h = LoadLibraryA("QUARTZ.DLL");
         HRESULT (WINAPI *reg)(void) = (HRESULT (WINAPI *)(void))(void *)GetProcAddress(h, "DllRegisterServer");
         CHECK(reg && reg() == S_OK, "QUARTZ DllRegisterServer");
+        h = LoadLibraryA("AMSTREAM.DLL");
+        reg = (HRESULT (WINAPI *)(void))(void *)GetProcAddress(h, "DllRegisterServer");
+        CHECK(reg && reg() == S_OK, "AMSTREAM DllRegisterServer");
     }
     AVIFileInit();
     test_cvid();
     pump();
     test_own_window();
+    pump();
+    test_amstream();
     pump();
     AVIFileExit();
     CoUninitialize();

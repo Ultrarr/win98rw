@@ -4,7 +4,8 @@ Stage DX-9 of [plan.md](plan.md), the video part: what games need to play
 their intro and cutscene videos. Sources: `w32/msvfw32/` (MSVFW32.DLL),
 `w32/avifil32/` (AVIFIL32.DLL), `w32/msacm32/` (MSACM32.DLL), `w32/mciavi32/` (MCIAVI32.DLL, the MCI
 `avivideo` driver) with WINMM's MCI driver support, `w32/quartz/`
-(QUARTZ.DLL, the DirectShow filter graph manager), the tests
+(QUARTZ.DLL, the DirectShow filter graph manager), `w32/amstream/`
+(AMSTREAM.DLL, multimedia streams), the tests
 `tests/avitest.c` and `tests/qztest.c` with their videos in `tests/video/`. Written from the Video for Windows SDK and DDK
 documentation (ICM messages, DrawDib, AVIFile, the ACM, MCI commands and
 MCI drivers), the DirectX Media and DirectShow documentation of the filter
@@ -43,7 +44,7 @@ looked at ([CLEANROOM.md](../CLEANROOM.md)).
 
 The DLLs are private (a copy per process): MSVFW32 at 70000000h,
 AVIFIL32 at 70200000h, MSACM32 at 70400000h, MCIAVI32 at 70600000h,
-QUARTZ at 70800000h. They export by name, like Windows 98's.
+QUARTZ at 70800000h, AMSTREAM at 70C00000h. They export by name, like Windows 98's.
 
 ## The compression manager
 
@@ -195,6 +196,9 @@ frames it is late for are decompressed but not drawn. Without sound the
 tick count is the clock. The default time format is frames; after a play
 to the end the position is the last frame, as in Wine.
 
+With `set video off` a play decodes no frames: only the sound plays,
+with the position moving on by the sound's clock (AMSTREAM uses this).
+
 Our choices: full screen is a black topmost window over the whole screen
 with the picture scaled to fit (whole times its size when it can be), in
 the screen's own mode; a key or a mouse click there stops the play. No
@@ -270,6 +274,37 @@ Our choices:
   (a BSTR needs OLEAUT32's allocator); the balance is kept but not
   applied; no type library behind the `IDispatch` methods.
 
+### AMSTREAM: multimedia streams into DirectDraw surfaces
+
+DirectDraw games that show a video in their own surfaces use the
+multimedia streaming interfaces (AMSTREAM.DLL, `w32/amstream/`):
+`CoCreateInstance(CLSID_AMMultiMediaStream)`, `Initialize`,
+`AddMediaStream(ddraw, MSPID_PrimaryVideo)` and
+`AddMediaStream(NULL, MSPID_PrimaryAudio, AMMSF_ADDDEFAULTRENDERER)`,
+`OpenFile("intro.avi")`, then from the video stream's
+`IDirectDrawMediaStream` a sample on their surface (`CreateSample`),
+`SetState(STREAMSTATE_RUN)` and `IDirectDrawStreamSample::Update` in their
+loop, blitting the surface after each. Update waits for the next frame's
+time, draws the frame into the sample's rectangle and returns S_OK, or
+`MS_S_ENDOFSTREAM` after the last frame (and sets the end of stream
+event). Frames whose time has gone by are left out.
+
+The frames come from AVIFIL32's `IGetFrame` and go into the surface
+through the surface's DC with DrawDib, so any surface format the DC can
+take works, stretched to the sample's rectangle. The sound plays on the
+file's MCI `avivideo` device with its video off (the driver then decodes
+no frames). `GetFormat` gives the video's size in the display's pixel
+format unless `SetFormat` set another; a sample made without a surface
+gets a system memory surface of that format.
+
+Our choices: the clock is the tick count from `SetState(RUN)`, the sound
+started with it; reading only (`STREAMTYPE_READ`); no audio media stream
+to read sound samples from (only the default renderer); no filter graph
+behind the stream (`GetFilterGraph`, `GetFilter` and `OpenMoniker` say
+`E_NOTIMPL`); `Update` is done when it returns, also with
+`SSUPDATE_ASYNC` (it then sets the event too), and APC completion is not
+supported.
+
 ## Tests
 
 `AVITEST /T` (on `test.img`, after D3DTEST) opens the three files of
@@ -314,15 +349,20 @@ the notify window message; the picture it ends on against frame 9 by CRC
 paused and frame 5; destination rectangles; full screen mode for the rest
 of the file and back; the window going away with the graph. Then
 `MSVC.AVI` in the graph's own window, and `RLE.AVI` stopped part way (no
-`EC_COMPLETE`). It runs on Windows 98 with DirectX Media too (`QZTEST.LOG`).
+`EC_COMPLETE`). Then AMSTREAM: `CVID.AVI` as a multimedia stream with
+its sound, into a 32-bit surface of the test's, `Update` frame by frame
+to the end of the stream (timed, the end of stream event), the picture
+against `IGetFrame`'s frame drawn by DrawDib, a seek to frame 5, and a
+sample on a surface of the stream's own. It runs on Windows 98 with
+DirectX Media too (`QZTEST.LOG`).
 
 ## Not yet
 
 - The wave mapper: `waveOutOpen(WAVE_MAPPER)` with an ADPCM format should
   convert through MSACM32, as Windows' mapper does; WINMM takes PCM only
   today.
-- AMSTREAM.DLL (multimedia streams into DirectDraw surfaces); in QUARTZ,
-  filters a program can see and connect, WAV files (WINMM has no
+- In AMSTREAM, audio media streams (`IAudioMediaStream`) and write
+  streams; in QUARTZ, filters a program can see and connect, WAV files (WINMM has no
   `waveaudio` MCI device yet), and the `IFilterGraph2` and `IVideoFrameStep`
   interfaces.
 - MPEG-1 video and MPEG audio layer 2 decoders. Indeo is out (no free

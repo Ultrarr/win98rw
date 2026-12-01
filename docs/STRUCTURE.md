@@ -44,7 +44,7 @@ how everything is built and tested. Status and plans: [PLAN.md](PLAN.md).
 | 00400000–AFFFFFFF | memory of a Win32 process; each process has its own (DPMI, vendor API 300h–304h; committing memory 305h; threads 310h–315h, exceptions 316h/317h, waiting for messages 318h/319h, handing the CPU to the receiver of a message and back 31Ah/31Bh, the scheduler's read-only hint page 31Ch); pages get memory on first touch: committed pages are sure to, reserved ones (stacks, heap arenas, `MEM_RESERVE`) while there is some |
 | 6A000000, 6B000000, 6C000000 | DDRAW.DLL, DSOUND.DLL, D3DIM.DLL (in process memory, a copy for each process) |
 | 6D000000, 6D200000 | DINPUT.DLL, DINPUT8.DLL (in process memory, a copy for each process) |
-| 70000000, 70200000, 70400000, 70600000, 70800000 | MSVFW32.DLL, AVIFIL32.DLL, MSACM32.DLL, MCIAVI32.DLL, QUARTZ.DLL (in process memory, a copy for each process) |
+| 70000000, 70200000, 70400000, 70600000, 70800000, 70C00000 | MSVFW32.DLL, AVIFIL32.DLL, MSACM32.DLL, MCIAVI32.DLL, QUARTZ.DLL, AMSTREAM.DLL (in process memory, a copy for each process) |
 | 78000000 | MSVCRT.DLL (in process memory) |
 | B8000000–BFFFFFFF | shared area of the system DLLs, one copy for all processes; shared heap and shared memory blocks from B8000000, the DLLs at the top |
 | BF3C0000, BF3D0000, BF3E0000, BF3F0000 | OLE32.DLL, WINSPOOL.DRV, VERSION.DLL, WSOCK32.DLL |
@@ -123,6 +123,7 @@ is no longer shared.
 | `msacm32/` | `MSACM32.DLL` | the audio compression manager, 70400000h: `acm.c` drivers, format tags, formats, suggestions, streams; `codecs.c` our built-in drivers (PCM converter, IMA ADPCM and Microsoft ADPCM decoders) and their standard formats |
 | `mciavi32/` | `MCIAVI32.DLL` | the MCI `avivideo` driver, 70600000h: `mciavi.c` DriverProc and the commands; `play.c` windows, drawing, the play loop with the sound as the clock |
 | `quartz/` | `QUARTZ.DLL` | DirectShow's filter graph manager, 70800000h, a COM server: `graph.c` the graph over one MCI device (RenderFile, states, events, seeking, audio), `window.c` the video window (IVideoWindow, IBasicVideo), `main.c` class factory, registration, AMGetErrorText |
+| `amstream/` | `AMSTREAM.DLL` | DirectShow's multimedia streams, 70C00000h, a COM server: `amstream.c` the multimedia stream, the DirectDraw video stream and its samples (frames from IGetFrame into a surface's DC, the sound on MCI with the video off) |
 | `comctl32/` | `COMCTL32.DLL` | common controls, 0BF500000h: `main.c` classes, InitCommonControls, DllGetVersion; `imagelist.c`; `status.c`; `toolbar.c`; `tooltip.c`; `trackbar.c`; `progress.c` progress, up-down, hot key; `tab.c`; `header.c`; `listview.c`; `treeview.c`; `propsheet.c` property sheets (template in `comctl32.rc`); `comctl32.def` ordinals |
 | `comdlg32/` | `COMDLG32.DLL` | 0BF480000h: `filedlg.c` open and save dialogs; `color.c` colour and font; `main.c` error code, find and replace, printing dialogs that report no printer |
 | `shell32/` | `SHELL32.DLL` | 0BF400000h: `shell32.c` ShellExecute, drag and drop of files, special folders, ID lists, Shell_NotifyIcon (accepted); `fileinfo.c` SHGetFileInfo and the shell's icons; `fileop.c` SHFileOperation, SHBrowseForFolder |
@@ -214,7 +215,7 @@ sound devices and an `adlib` for FM, on the 486 and Pentium III profiles.
 | `DXTEST` | `tests/dxtest.c` | DirectDraw: interfaces, modes, surfaces, Blt with colour keys, stretching and clipping, GetDC, palettes, flip, lost surfaces, Alt+Tab, Mode X, speed; a second run with `W98RW_DDCPU=pentium` |
 | `D3DTEST` | `tests/d3dtest.c` | Direct3D 3–7: interfaces and enumeration, devices on 16- and 32-bit targets, pixel checks (fill, fill rule, Gouraud, Z, textures, colour key, blending, fog, lighting, clipping), execute buffers, speed; a second run with `W98RW_D3DSPAN=generic` |
 | `AVITEST` | `tests/avitest.c` | Video for Windows: AVI files and streams, every frame of the Cinepak, Video 1 and RLE videos in `tests/video/` against FFmpeg's decoding (`frames.h`, made by `scripts/mkvideo.sh`), seeking, output formats, audio reads, the compression manager, DrawDib; MSACM32: each video's sound to PCM against the expected samples, PCM rate and channel conversion; MCI `avivideo`: status, plays in a window, full screen and with `mciSendCommand`, the picture after a play, notifications; MCIWnd |
-| `QZTEST` | `tests/qztest.c` | DirectShow: the filter graph through COM, RenderFile of the test videos, runs to the end and to a stop position, events, seeking, the picture by CRC, the video window owned and full screen |
+| `QZTEST` | `tests/qztest.c` | DirectShow: the filter graph through COM, RenderFile of the test videos, runs to the end and to a stop position, events, seeking, the picture by CRC, the video window owned and full screen; AMSTREAM: a video streamed frame by frame into a DirectDraw surface |
 | `SNDTEST` | `tests/sndtest.c` | WINMM: timers, waveOut, PlaySound, mmio, mixer; the tones are checked by `scripts/wavcheck.py` from QEMU's recording |
 | `DSTEST` | `tests/dstest.c` | DirectSound: buffers, mixing, frequency, streaming, 3D; the tones are checked by `wavcheck.py` |
 | `DITEST` | `tests/ditest.c` | DirectInput 3–8: versions, interfaces, enumeration, objects, data formats, properties, cooperative levels; keys and mouse typed through the QEMU monitor by `scripts/qemu-input.py`: buffered and immediate data, notification, a DI8 action map, exclusive mouse, losing the foreground |
@@ -228,7 +229,7 @@ is on `test.img` only: `NLSTEST`, `CRTTEST`, `CONTEST`, `DOSWTEST`,
 `REGTEST`, `APPTEST`, `COMTEST` with `COMTDLL.DLL`, `W16TEST` with `W16HOST.DLL`, `D3DTEST` with
 `D3DIM.DLL`, `DITEST` with `DINPUT.DLL` and `DINPUT8.DLL`, `AVITEST` with
 `MSVFW32.DLL`, `AVIFIL32.DLL`, `MSACM32.DLL`, `MCIAVI32.DLL` and its videos, `QZTEST` with
-`QUARTZ.DLL`, the DLLs for
+`QUARTZ.DLL` and `AMSTREAM.DLL`, the DLLs for
 Winamp and IrfanView (`COMCTL32` …
 `WINSPOOL.DRV`) and the 1252 and 437 fonts. Plus `NEWVM.COM` and
 `FM.EXE`. How to use it: [TESTING.md](TESTING.md).
