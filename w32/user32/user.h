@@ -76,6 +76,7 @@ extern void (WINAPI *gdi_screen_size)(int *, int *);
 extern int (WINAPI *gdi_rgn_rects)(HRGN, RECT *, int);
 extern BOOL (WINAPI *gdi_fill)(HDC, const RECT *, HBRUSH);
 extern int scr_w, scr_h;
+extern int scr_bpp;                      /* msg.c: the depth WM_DISPLAYCHANGE last told (0: not yet) */
 void gdi_link(void);
 HDC dc_for(struct wnd *w, int client, const RECT *clip);   /* clip: screen coordinates or NULL */
 
@@ -148,7 +149,9 @@ HFONT ctl_font(HFONT f);
 #define DWL_BASE_ 24                /* the dialog's base units, MAKELONG(x, y); 0: the system font's */
 INT_PTR modal_loop(HWND dlg, HWND owner);
 void mouse_restore(void);                       /* after a DOS program */
+void input_process_end(DWORD pid);              /* msg.c: DirectInput exclusive use ends */
 void WINAPI W98RW_UserScreenRestored(void);
+void WINAPI W98RW_UserDisplayChange(int w, int h, int bpp);
 void draw_stock_icon(HDC dc, int x, int y, int id);   /* IDI_* at 32x32 */                        /* f or the system font */
 /* USER's own words in the user's language (lang.c); lang 0: the user's */
 enum { UI_OK, UI_CANCEL, UI_ABORT, UI_RETRY, UI_IGNORE, UI_YES, UI_NO, UI_ERROR,

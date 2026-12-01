@@ -152,6 +152,19 @@ data at double frequency), 0.7 s of a 2000 Hz tone and 0.3 s of a
 `waveOutOpen` from another program gets `MMSYSERR_ALLOCATED`, as in
 Windows 98 without a DirectSound driver.
 
+## DirectInput
+
+`W32RUN DITEST` (`test.img` only, with `DINPUT.DLL` and `DINPUT8.DLL`)
+runs the DirectInput checks that need no input, then shows the keys held
+down (DirectInput key codes in hex) and the mouse movement, wheel and
+buttons live in its window until Esc. Press a few keys, also the grey
+arrows, Right Ctrl and Pause, move the mouse and turn the wheel: each key
+must appear while held and go when released, and the numbers follow the
+mouse. Without a DOS mouse driver the kernel drives the PS/2 mouse itself
+(the log says `input: PS/2 mouse on`); with one (CuteMouse) DirectInput
+reads it through INT 33h. In CI the keys and the mouse come from the QEMU
+monitor ([directx/dinput.md](directx/dinput.md)).
+
 ## DirectDraw and Direct3D
 
 `W32RUN DXTEST` (on both floppies) checks our `DDRAW.DLL`: interfaces,
@@ -236,9 +249,10 @@ own window and message loop), then leaves a "GUITEST: all checks passed"
 window: you can type in it, select with the mouse and keys (Tab, arrows,
 space), open the menu (Alt+letter, F10, the mouse), move the window and
 resize it by its frame. The Close button or Esc closes it and the
-program prints `GUITEST: PASS`. Another resolution:
-`SET W98RW_VIDEO=800x600` before starting (the video card needs such an
-8-bit VBE mode). Any console Win32 program of your own can be started
+program prints `GUITEST: PASS`. Another resolution or depth:
+`SET W98RW_VIDEO=800x600` or `SET W98RW_VIDEO=800x600x16` before
+starting (the video card needs such a VBE mode; without the variable the
+mode of the control panel's display page is used, 640x480x8 at first). Any console Win32 program of your own can be started
 the same way: `W32RUN PROGRAM.EXE arguments` (if KERNEL32 and MSVCRT are
 enough for it; `MSVCRT.DLL` and `KERNEL32.DLL` are next to `W32RUN.COM`).
 On a 486 and Pentium the kernel emulates Pentium Pro instructions (CMOV,
@@ -260,7 +274,14 @@ shortcuts come from `SHELL.INI`. What to check:
 - FM: Tab switches panels, Enter opens, F5/F6 copy/move, F7 makes a new
   folder, F8 deletes, F10 exits (all keys in
   [../apps/fm/README.md](../apps/fm/README.md));
-- Start → Shut Down returns to DOS.
+- Start → Shut Down returns to DOS;
+- colour depth: Control Panel → Display, pick 640x480 (or the screen's
+  size) with 16 bits, then 32 (or 24) bits, Apply. The screen changes at
+  once, the taskbar and windows are repainted in true colour, FM and the
+  DOS window still work; then back to 8 bits. A mode the BIOS of a laptop
+  lacks is not in the list. Please note which depths each laptop offers
+  and whether any of them leaves a garbled or black screen (photo). The
+  next start uses the mode last applied (it is in the registry).
 
 The programs can also be started on their own from DOS: `W32RUN FM`,
 `W32RUN CONTROL`, `W32RUN DOSPRMPT`.

@@ -150,6 +150,9 @@ EXPORT HBITMAP WINAPI CreateBitmap(int w, int h, UINT planes, UINT bpp, const vo
         bpp = bpp > 1 ? 8 : 1;
     if (!w || !h) { w = 1; h = 1; bpp = 1; }
     struct surf *s = surf_new(iabs(w), iabs(h), (int)bpp, NULL, 0);
+    if (s && bpp == 16 && screen.bpp == 16) {   /* a device bitmap: the screen's format */
+        s->rmask = screen.rmask; s->gmask = screen.gmask; s->bmask = screen.bmask;
+    }
     if (s && bits)
         ddb_copy(s, (void *)bits, 0x7FFFFFFF, 1);
     return bmp_handle(s);
@@ -421,6 +424,9 @@ EXPORT HBITMAP WINAPI CreateDIBitmap(HDC h, const BITMAPINFOHEADER *hd, DWORD in
         b = CreateBitmap(w, ht, 1, 1, NULL);
     else {
         struct surf *s = surf_new(w, ht, screen.bpp, NULL, 0);
+        if (s && screen.bpp == 16) {
+            s->rmask = screen.rmask; s->gmask = screen.gmask; s->bmask = screen.bmask;
+        }
         b = bmp_handle(s);
     }
     if (b && (init & CBM_INIT) && bits && bmi)

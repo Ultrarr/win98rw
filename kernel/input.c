@@ -1,0 +1,366 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Input queues for DirectInput: the keyboard's scan codes and the PS/2
+ * mouse's movements with the time they came, read by DINPUT.DLL without
+ * window messages (docs/directx/dinput.md). Vendor API 410h-41Fh
+ * (INT 2Fh AX=168Ah "W98RW", kernel/dpmi.c, next to kdrv.c's 400h-40Fh).
+ *
+ * Keyboard: every byte the keyboard controller hands to the focused VM
+ * (port 60h, read by the BIOS's INT 9 handler in V86 mode, or by the
+ * kernel when several VMs run) goes through input_kbd_byte. Set 1 scan
+ * codes become DirectInput key codes (DIK_*): the code itself, with 80h
+ * for keys after an E0h prefix; E1h 1Dh 45h (Pause) is DIK_PAUSE (C5h).
+ * The fake shifts some keyboards send around the grey keys (E0h 2Ah,
+ * E0h 36h) and the keyboard's own answers (FAh, FEh ...) are dropped,
+ * and so are the repeats of a held key: an event is a change.
+ *
+ * Mouse: when nobody uses the PS/2 auxiliary port (no DOS mouse driver
+ * turned it on), function 413h starts the kernel's own driver: the
+ * kernel takes IRQ 12 (the line never reaches a VM), switches the mouse
+ * to the IntelliMouse wheel protocol where it has one, and turns each
+ * packet into an event. With a DOS mouse driver DINPUT reads INT 33h
+ * instead (our choice: the two would fight over the port).
+ *
+ * One ring of the last 256 events is shared by all readers; each reader
+ * keeps the sequence number it wants next, so several programs read the
+ * same events. Running sums of the mouse movement let a reader that fell
+ * behind still compute the state exactly.
+ *
+ *   410h  version: EAX = 0, EBX = 1, ECX = the next sequence number
+ *   411h  read: EBX = first sequence number wanted (0: from now on),
+ *         ESI = buffer, ECX = room in events of 16 bytes:
+ *         u32 seq, u32 ms, u8 type, u8 code, s16 dx, s16 dy, s16 dz.
+ *         Types: 1 key down, 2 key up (code = DIK), 3 mouse (code =
+ *         buttons, bit 0 left, 1 right, 2 middle; dx, dy in counts, y
+ *         down; dz in wheel units, 120 a notch, away from the user
+ *         positive). -> ECX = events copied, EBX = the next sequence
+ *         number to ask for, EDX = 1 if events were lost (overwritten)
+ *   412h  state: ESI = buffer of 52 bytes: u8 keys[32] (bit n = DIK n
+ *         down), u32 next seq, s32 sum dx, s32 sum dy, s32 sum dz,
+ *         u8 buttons, u8 flags (1 kernel mouse on, 2 it has a wheel),
+ *         u16 0
+ *   413h  EBX = 1: start the kernel's PS/2 mouse driver. EAX = 0, or
+ *         5 when the port is in use (a DOS driver), 21 when no mouse
+ *         answers. EBX = 0: stop it.
+ * Errors: EAX = 87 (bad argument). The mouse driver stops when the client
+ * ends. */
+#include "kernel.h"
+
+typedef signed short s16;
+
+#define RING 256u
+
+struct kin_ev { u32 seq, ms; u8 type, code; s16 dx, dy, dz; };
+
+static struct kin_ev ring[RING];
+static volatile u32 next_seq = 1;
+static u8 keys[32];
+static u8 pfx_e0, pfx_e1;
+static s32 sum_x, sum_y, sum_z;
+static u8 buttons;
+static int mouse_on, wheel;
+static u8 pkt[4], npkt, pktlen = 3;
+static u32 pkt_ms;
+static u8 saved_cb;
+
+static u32 irq_off(void)
+{
+    u32 f;
+    __asm__ volatile("pushf\n\tpop %0\n\tcli" : "=r"(f) :: "memory");
+    return f;
+}
+
+static void irq_restore(u32 f)
+{
+    if (f & EFL_IF)
+        __asm__ volatile("sti" ::: "memory");
+}
+
+static void push(u8 type, u8 code, s32 dx, s32 dy, s32 dz)
+{
+    struct kin_ev *e = &ring[next_seq % RING];
+    e->seq = next_seq;
+    e->ms = vtd_ms();
+    e->type = type;
+    e->code = code;
+    e->dx = (s16)dx;
+    e->dy = (s16)dy;
+    e->dz = (s16)dz;
+    next_seq++;
+}
+
+static void key(u8 code, int down)
+{
+    u8 bit = (u8)(1u << (code & 7)), *k = &keys[code >> 3];
+    if (!!(*k & bit) == down)
+        return;                     /* a typematic repeat */
+    *k = down ? *k | bit : *k & (u8)~bit;
+    push(down ? 1 : 2, code, 0, 0, 0);
+}
+
+/* a byte from the keyboard (not the mouse) as the focused VM gets it */
+void input_kbd_byte(u8 b)
+{
+    if (b == 0xE0) {
+        pfx_e0 = 1;
+        return;
+    }
+    if (b == 0xE1) {
+        pfx_e1 = 2;
+        return;
+    }
+    if (pfx_e1) {                   /* E1 1D 45 (make), E1 9D C5 (break) */
+        if (--pfx_e1 == 0 && (b & 0x7F) == 0x45)
+            key(0xC5, !(b & 0x80));
+        return;
+    }
+    if (b == 0x00 || b == 0xFF || b == 0xFA || b == 0xFE || b == 0xEE) {
+        pfx_e0 = 0;                 /* overrun, ACK, resend, echo */
+        return;
+    }
+    u8 code = b & 0x7F;
+    int down = !(b & 0x80);
+    if (pfx_e0) {
+        pfx_e0 = 0;
+        if (code == 0x2A || code == 0x36)
+            return;                 /* the fake shifts around grey keys */
+        code = code == 0x46 ? 0xC5 : (u8)(code | 0x80);    /* Ctrl+Pause */
+    }
+    key(code, down);
+}
+
+/* ---------------------------------------------------------- PS/2 mouse */
+
+static int wait_write(void)
+{
+    u32 t = vtd_ms();
+    while (inb(0x64) & 2)
+        if (vtd_ms() - t > 50)
+            return 0;
+    return 1;
+}
+
+/* the next byte from the controller: from the mouse (aux) or not; a key
+ * that comes meanwhile is kept as an event (the BIOS does not see it) */
+static int read_byte(int aux, u32 ms)
+{
+    u32 t = vtd_ms();
+    for (;;) {
+        u8 s = inb(0x64);
+        if (s & 1) {
+            u8 b = inb(0x60);
+            if (!!(s & 0x20) == aux)
+                return b;
+            if (!(s & 0x20))
+                input_kbd_byte(b);
+        }
+        if (vtd_ms() - t > ms)
+            return -1;
+    }
+}
+
+static int ctl_cmd(u8 c)
+{
+    if (!wait_write())
+        return 0;
+    outb(0x64, c);
+    return 1;
+}
+
+static int aux_cmd(u8 c)
+{
+    if (!ctl_cmd(0xD4) || !wait_write())
+        return 0;
+    outb(0x60, c);
+    return read_byte(1, 100) == 0xFA;
+}
+
+static int set_cb(u8 cb)
+{
+    if (!ctl_cmd(0x60) || !wait_write())
+        return 0;
+    outb(0x60, cb);
+    return 1;
+}
+
+static int mouse_start(void)
+{
+    if (mouse_on)
+        return 0;
+    if (vpicd_line_busy(12) || (kdrv_lines() & 0x1000))
+        return 5;
+    u32 f = irq_off();
+    int rc = 21;
+    while (inb(0x64) & 1)           /* what was waiting goes where it belongs */
+        if (read_byte(!!(inb(0x64) & 0x20), 1) < 0)
+            break;
+    int cb = ctl_cmd(0x20) ? read_byte(0, 50) : -1;
+    if (cb < 0)
+        goto out;
+    if ((cb & 0x22) == 0x02) {      /* the aux IRQ is on: somebody's mouse */
+        rc = 5;
+        goto out;
+    }
+    saved_cb = (u8)cb;
+    if (!ctl_cmd(0xA8) || !set_cb((u8)(cb & ~0x22)))    /* aux clock on, its IRQ still off */
+        goto out;
+    if (!aux_cmd(0xF6)) {           /* defaults: 100 Hz, 4 counts/mm, stream mode */
+        set_cb(saved_cb);
+        goto out;
+    }
+    /* IntelliMouse: sample rates 200, 100, 80, then the ID says 3 */
+    wheel = 0;
+    if (aux_cmd(0xF3) && aux_cmd(200) && aux_cmd(0xF3) && aux_cmd(100) && aux_cmd(0xF3) && aux_cmd(80) &&
+        aux_cmd(0xF2))
+        wheel = read_byte(1, 50) == 3;
+    pktlen = wheel ? 4 : 3;
+    aux_cmd(0xF3);
+    aux_cmd(100);
+    npkt = 0;
+    if (!aux_cmd(0xF4) || !set_cb((u8)((cb & ~0x20) | 0x02))) {
+        set_cb(saved_cb);
+        goto out;
+    }
+    mouse_on = 1;
+    vpicd_kernel_line(12, 1);
+    rc = 0;
+out:
+    irq_restore(f);
+    kprintf("input: PS/2 mouse %s%s\n", rc == 0 ? "on" : rc == 5 ? "in use" : "does not answer",
+            rc == 0 && wheel ? ", with a wheel" : "");
+    return rc;
+}
+
+static void mouse_stop(void)
+{
+    if (!mouse_on)
+        return;
+    u32 f = irq_off();
+    mouse_on = 0;
+    aux_cmd(0xF5);
+    set_cb(saved_cb);
+    vpicd_kernel_line(12, 0);
+    irq_restore(f);
+    kprintf("input: PS/2 mouse off\n");
+}
+
+static void packet(void)
+{
+    u8 b0 = pkt[0], nb = b0 & 7;
+    s32 dx = (s32)pkt[1] - ((b0 << 4) & 0x100);
+    s32 dy = -((s32)pkt[2] - ((b0 << 3) & 0x100));
+    s32 dz = pktlen == 4 ? -(s32)(signed char)pkt[3] * 120 : 0;
+    if (b0 & 0xC0)
+        dx = dy = 0;                /* overflow: the counts are not usable */
+    if (!dx && !dy && !dz && nb == buttons)
+        return;
+    sum_x += dx;
+    sum_y += dy;
+    sum_z += dz;
+    buttons = nb;
+    push(3, nb, dx, dy, dz);
+}
+
+int input_mouse_on(void) { return mouse_on; }
+
+/* IRQ 12 with the kernel's driver on: 1 (the IRQ is ours) */
+int input_irq12(void)
+{
+    if (!mouse_on)
+        return 0;
+    for (int n = 0; n < 8; n++) {
+        u8 s = inb(0x64);
+        if ((s & 0x21) != 0x21)
+            break;
+        u8 b = inb(0x60);
+        u32 now = vtd_ms();
+        if (npkt && now - pkt_ms > 40)
+            npkt = 0;               /* a lost byte: start again */
+        if (!npkt && !(b & 0x08))
+            continue;               /* not a first byte */
+        pkt_ms = now;
+        pkt[npkt++] = b;
+        if (npkt == pktlen) {
+            npkt = 0;
+            packet();
+        }
+    }
+    return 1;
+}
+
+/* ---------------------------------------------------------- vendor API */
+
+static int umem(u32 p, u32 n)
+{
+    if (!p || p >= KBASE || n > KBASE - p)
+        return 0;
+    for (u32 a = p & ~0xFFFu; a < p + n; a += 4096)
+        if (!mm_user_access(a, 1))
+            return 0;
+    return 1;
+}
+
+void input_vendor_call(struct regs *r)
+{
+    uptr buf = dpmi_sel_base((u16)r->ds) + r->esi;
+    switch (r->eax) {
+    case 0x410:
+        r->ebx = 1;
+        r->ecx = next_seq;
+        r->eax = 0;
+        return;
+    case 0x411: {
+        u32 room = r->ecx;
+        if (room > 4096 || (room && !umem((u32)buf, room * sizeof(struct kin_ev))))
+            break;
+        u32 f = irq_off();
+        u32 from = r->ebx, end = next_seq, lost = 0, n = 0;
+        if (!from || (int)(from - end) > 0)
+            from = end;
+        if (end - from > RING) {
+            from = end - RING;
+            lost = 1;
+        }
+        for (; from != end && n < room; from++, n++)
+            memcpy((void *)(buf + n * sizeof(struct kin_ev)), &ring[from % RING], sizeof(struct kin_ev));
+        irq_restore(f);
+        r->ecx = n;
+        r->ebx = from;
+        r->edx = lost;
+        r->eax = 0;
+        return;
+    }
+    case 0x412: {
+        if (!umem((u32)buf, 52))
+            break;
+        u32 f = irq_off();
+        u8 *d = (u8 *)buf;
+        memcpy(d, keys, 32);
+        memcpy(d + 32, (const void *)&next_seq, 4);
+        memcpy(d + 36, &sum_x, 4);
+        memcpy(d + 40, &sum_y, 4);
+        memcpy(d + 44, &sum_z, 4);
+        d[48] = buttons;
+        d[49] = (u8)((mouse_on ? 1 : 0) | (mouse_on && wheel ? 2 : 0));
+        d[50] = d[51] = 0;
+        irq_restore(f);
+        r->eax = 0;
+        return;
+    }
+    case 0x413:
+        if (r->ebx > 1)
+            break;
+        if (r->ebx) {
+            r->eax = (u32)mouse_start();
+        } else {
+            mouse_stop();
+            r->eax = 0;
+        }
+        return;
+    }
+    r->eax = 87;
+}
+
+void input_client_gone(void)
+{
+    mouse_stop();
+}

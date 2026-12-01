@@ -2213,6 +2213,7 @@ EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
     if (!desktop)
         return;
     wake(0);                        /* its senders and receivers go on */
+    input_process_end(pid);         /* DirectInput's exclusive keyboard or mouse */
     end_windows(pid, 0);
     for (struct cls **pp = &classes; *pp; ) {
         struct cls *c = *pp;
