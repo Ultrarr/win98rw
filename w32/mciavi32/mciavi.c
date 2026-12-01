@@ -15,6 +15,7 @@
  * speed" takes only the normal speed (1000).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "mciavi.h"
+#include "../winmm/mcistr.h"
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { return TRUE; }
 
@@ -532,6 +533,8 @@ EXPORT LRESULT WINAPI DriverProc(DWORD_PTR id, HDRVR h, UINT m, LPARAM p1, LPARA
     case DRV_CONFIGURE:
         return DRVCNF_OK;
     }
+    if (m == MCI_DRV_STRING)
+        return id > 1 ? (LRESULT)mciavi_string(a->id, (struct mci_string *)p2) : MCIERR_INVALID_DEVICE_ID;
     if (m >= DRV_MCI_FIRST && m <= DRV_MCI_LAST)
         return id > 1 ? (LRESULT)command(a, m, (DWORD)p1, (DWORD_PTR)p2) : MCIERR_INVALID_DEVICE_ID;
     return DefDriverProc(id, h, m, p1, p2);

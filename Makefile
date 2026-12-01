@@ -192,7 +192,7 @@ $(B)/USER32.DLL: $(USERSRC) w32/user32/user.h w32/lib/mini.h
 # WINMM.DLL: multimedia timers, waveOut on the Sound Blaster, mixer, MIDI
 # (w32/winmm), in the shared arena at 0BF600000h
 WINMMSRC := $(wildcard w32/winmm/*.c) w32/lib/mini.c common/joy.c common/joymap.c
-$(B)/WINMM.DLL: $(WINMMSRC) w32/winmm/winmm.h w32/lib/mini.h common/joy.h
+$(B)/WINMM.DLL: $(WINMMSRC) w32/winmm/winmm.h w32/winmm/mcistr.h w32/lib/mini.h common/joy.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -D_WINMM_ -Wl,--image-base,0xBF600000 -Wl,-e,_DllMain@12 -o $@ $(WINMMSRC) -lkernel32 -lgcc
 
@@ -589,7 +589,7 @@ $(B)/MSACM32.DLL: $(ACMSRC) w32/msacm32/acm.h w32/lib/mini.h
 # MCIAVI32.DLL: the MCI "avivideo" driver WINMM loads for AVI files,
 # private at 070600000h.
 MCIAVISRC := $(wildcard w32/mciavi32/*.c) w32/lib/mini.c
-$(B)/MCIAVI32.DLL: $(MCIAVISRC) w32/mciavi32/mciavi.h w32/lib/mini.h
+$(B)/MCIAVI32.DLL: $(MCIAVISRC) w32/mciavi32/mciavi.h w32/winmm/mcistr.h w32/lib/mini.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x70600000 -Wl,-e,_DllMain@12 -o $@ $(MCIAVISRC) \
 		-lavifil32 -lmsvfw32 -lmsacm32 -lwinmm -luser32 -lgdi32 -lkernel32 -lgcc
