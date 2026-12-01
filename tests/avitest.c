@@ -6,9 +6,12 @@
  * back to key frames, other output formats (8, 16, 32 bits per pixel),
  * the compression manager (ICInfo, ICOpen, ICLocate, ICGetInfo,
  * ICImageDecompress, ICGetDisplayFormat) and DrawDib into a DIB section
- * and onto the screen; then decoding speed in frames per second.
+ * and onto the screen; MSACM32: drivers, formats, and each file's sound
+ * converted to 16-bit PCM against FFmpeg's decoding (IMA ADPCM, MS ADPCM,
+ * 8-bit PCM), in pieces as a player feeds it, and PCM rate and channel
+ * conversion; then decoding speed in frames per second.
  *
- * Imports only AVIFIL32, MSVFW32, USER32, GDI32 and KERNEL32 and runs on
+ * Imports only AVIFIL32, MSVFW32, MSACM32, USER32, GDI32 and KERNEL32 and runs on
  * Windows 98 too, for comparison: there it writes AVITEST.LOG instead of
  * the debug console. "AVITEST /T" runs the checks and exits; without /T
  * the last video stays on the screen a little longer.
@@ -17,6 +20,8 @@
 #define COBJMACROS
 #include <windows.h>
 #include <vfw.h>
+#include <mmreg.h>
+#include <msacm.h>
 #include "video/frames.h"
 
 void *memset(void *d, int c, size_t n) { char *p = d; while (n--) *p++ = (char)c; return d; }
@@ -259,6 +264,182 @@ static void test_file(const struct vidcheck *v)
     note("%s: %d frames, %d-bit, audio %d bytes", v->file, (int)v->frames, v->bpp, (int)v->audio_bytes);
 }
 
+/* MSACM32: the file's sound to 16-bit PCM, fed in pieces of 1500 bytes as
+ * a player would, leftovers carried to the next piece */
+typedef union { WAVEFORMATEX w; unsigned char b[128]; } wfx_t;
+static void test_acm(const struct vidcheck *v)
+{
+    PAVISTREAM as;
+    CHECK(AVIStreamOpenFromFileA(&as, v->file, streamtypeAUDIO, 0, OF_READ, NULL) == 0, "%s: audio stream", v->file);
+    wfx_t src, dst;
+    LONG n = sizeof src, bytes, samples;
+    CHECK(AVIStreamReadFormat(as, 0, &src, &n) == 0, "%s: audio format", v->file);
+    unsigned char *in = HeapAlloc(GetProcessHeap(), 0, v->audio_bytes);
+    CHECK(AVIStreamRead(as, 0, AVIStreamLength(as), in, (LONG)v->audio_bytes, &bytes, &samples) == 0 &&
+          (unsigned)bytes == v->audio_bytes, "%s: audio read", v->file);
+    AVIStreamRelease(as);
+
+    memset(&dst, 0, sizeof dst);
+    dst.w.wBitsPerSample = 16;
+    CHECK(acmFormatSuggest(NULL, &src.w, &dst.w, sizeof dst, ACM_FORMATSUGGESTF_WBITSPERSAMPLE) == 0 &&
+          dst.w.wFormatTag == WAVE_FORMAT_PCM && dst.w.wBitsPerSample == 16 && dst.w.nChannels == src.w.nChannels &&
+          dst.w.nSamplesPerSec == src.w.nSamplesPerSec && dst.w.nBlockAlign == 2 * src.w.nChannels,
+          "%s: acmFormatSuggest", v->file);
+    HACMSTREAM h;
+    CHECK(acmStreamOpen(NULL, NULL, &src.w, &dst.w, NULL, 0, 0, ACM_STREAMOPENF_QUERY) == 0, "%s: query", v->file);
+    CHECK(acmStreamOpen(&h, NULL, &src.w, &dst.w, NULL, 0, 0, 0) == 0, "%s: acmStreamOpen", v->file);
+    DWORD piece = 1500, outn = 0;
+    CHECK(acmStreamSize(h, piece, &outn, ACM_STREAMSIZEF_SOURCE) == 0 && outn >= piece, "%s: acmStreamSize %d", v->file, (int)outn);
+    unsigned char *buf = HeapAlloc(GetProcessHeap(), 0, piece), *pcm = HeapAlloc(GetProcessHeap(), 0, v->pcm_bytes + outn);
+    ACMSTREAMHEADER a;
+    memset(&a, 0, sizeof a);
+    a.cbStruct = sizeof a;
+    a.pbSrc = buf;
+    a.cbSrcLength = piece;
+    a.pbDst = HeapAlloc(GetProcessHeap(), 0, outn);
+    a.cbDstLength = outn;
+    CHECK(acmStreamPrepareHeader(h, &a, 0) == 0 && a.fdwStatus & ACMSTREAMHEADER_STATUSF_PREPARED, "%s: prepare", v->file);
+    unsigned at = 0, left = 0, made = 0;
+    DWORD flags = ACM_STREAMCONVERTF_START | ACM_STREAMCONVERTF_BLOCKALIGN;
+    for (int guard = 0; guard < 1000; guard++) {
+        unsigned take = v->audio_bytes - at < piece - left ? v->audio_bytes - at : piece - left;
+        memcpy(buf + left, in + at, take);
+        at += take;
+        a.cbSrcLength = left + take;
+        if (at == v->audio_bytes)
+            flags = (flags & ~ACM_STREAMCONVERTF_BLOCKALIGN) | ACM_STREAMCONVERTF_END;
+        CHECK(acmStreamConvert(h, &a, flags) == 0 && a.fdwStatus & ACMSTREAMHEADER_STATUSF_DONE &&
+              a.cbSrcLengthUsed <= a.cbSrcLength && a.cbDstLengthUsed <= outn, "%s: convert at %d", v->file, (int)at);
+        flags &= ~ACM_STREAMCONVERTF_START;
+        CHECK(made + a.cbDstLengthUsed <= v->pcm_bytes, "%s: too much PCM", v->file);
+        memcpy(pcm + made, a.pbDst, a.cbDstLengthUsed);
+        made += a.cbDstLengthUsed;
+        left = a.cbSrcLength - a.cbSrcLengthUsed;
+        for (unsigned i = 0; i < left; i++)
+            buf[i] = buf[a.cbSrcLengthUsed + i];
+        if (at == v->audio_bytes && (!left || !a.cbSrcLengthUsed))
+            break;
+    }
+    a.cbSrcLength = piece;
+    CHECK(acmStreamUnprepareHeader(h, &a, 0) == 0 && !(a.fdwStatus & ACMSTREAMHEADER_STATUSF_PREPARED), "%s: unprepare", v->file);
+    CHECK(acmStreamClose(h, 0) == 0, "%s: acmStreamClose", v->file);
+    CHECK(made == v->pcm_bytes && crc32(pcm, made) == v->pcm_crc, "%s: PCM %d bytes crc %x, want %d %x", v->file,
+          (int)made, crc32(pcm, made), (int)v->pcm_bytes, v->pcm_crc);
+    HeapFree(GetProcessHeap(), 0, a.pbDst);
+    HeapFree(GetProcessHeap(), 0, buf);
+    HeapFree(GetProcessHeap(), 0, in);
+
+    /* the PCM converter on what came out: twice the rate in stereo, and
+     * back to the rate as 8 bits mono */
+    if (dst.w.nChannels == 1) {
+        wfx_t up = dst, down;
+        up.w.nChannels = 2;
+        up.w.nSamplesPerSec = dst.w.nSamplesPerSec * 2;
+        up.w.nBlockAlign = 4;
+        up.w.nAvgBytesPerSec = up.w.nSamplesPerSec * 4;
+        DWORD frames = made / 2, un = 0;
+        CHECK(acmStreamOpen(&h, NULL, &dst.w, &up.w, NULL, 0, 0, 0) == 0, "%s: PCM up", v->file);
+        CHECK(acmStreamSize(h, made, &un, ACM_STREAMSIZEF_SOURCE) == 0 && un >= frames * 8, "%s: PCM up size", v->file);
+        short *u = HeapAlloc(GetProcessHeap(), 0, un);
+        ACMSTREAMHEADER b;
+        memset(&b, 0, sizeof b);
+        b.cbStruct = sizeof b;
+        b.pbSrc = pcm;
+        b.cbSrcLength = made;
+        b.pbDst = (BYTE *)u;
+        b.cbDstLength = un;
+        CHECK(acmStreamPrepareHeader(h, &b, 0) == 0 && acmStreamConvert(h, &b, ACM_STREAMCONVERTF_START | ACM_STREAMCONVERTF_END) == 0,
+              "%s: PCM up convert", v->file);
+        DWORD got = b.cbDstLengthUsed / 4;
+        CHECK(got + 2 >= 2 * frames && got <= 2 * frames, "%s: PCM up made %d frames of %d", v->file, (int)got, (int)frames);
+        const short *p = (const short *)pcm;
+        int bad = 0;
+        for (DWORD k = 0; 2 * k + 1 < got; k++) {
+            int mid = p[k] + (p[k + 1] - p[k]) / 2;
+            if (u[4 * k] != p[k] || u[4 * k + 1] != p[k] || iabs(u[4 * k + 2] - mid) > 1 || u[4 * k + 3] != u[4 * k + 2])
+                bad++;
+        }
+        CHECK(!bad, "%s: PCM up: %d frames wrong", v->file, bad);
+        acmStreamUnprepareHeader(h, &b, 0);
+        acmStreamClose(h, 0);
+
+        down.w = dst.w;
+        down.w.wBitsPerSample = 8;
+        down.w.nBlockAlign = 1;
+        down.w.nAvgBytesPerSec = down.w.nSamplesPerSec;
+        CHECK(acmStreamOpen(&h, NULL, &up.w, &down.w, NULL, 0, 0, 0) == 0, "%s: PCM down", v->file);
+        unsigned char *d8 = HeapAlloc(GetProcessHeap(), 0, frames + 16);
+        memset(&b, 0, sizeof b);
+        b.cbStruct = sizeof b;
+        b.pbSrc = (BYTE *)u;
+        b.cbSrcLength = got * 4;
+        b.pbDst = d8;
+        b.cbDstLength = frames + 16;
+        CHECK(acmStreamPrepareHeader(h, &b, 0) == 0 && acmStreamConvert(h, &b, ACM_STREAMCONVERTF_START | ACM_STREAMCONVERTF_END) == 0 &&
+              b.cbDstLengthUsed + 2 >= frames && b.cbDstLengthUsed <= frames, "%s: PCM down made %d of %d", v->file,
+              (int)b.cbDstLengthUsed, (int)frames);
+        bad = 0;
+        for (DWORD k = 0; k < b.cbDstLengthUsed; k++)
+            if (d8[k] != (unsigned char)((p[k] >> 8) + 128))
+                bad++;
+        CHECK(!bad, "%s: PCM down: %d samples wrong", v->file, bad);
+        acmStreamUnprepareHeader(h, &b, 0);
+        acmStreamClose(h, 0);
+        HeapFree(GetProcessHeap(), 0, d8);
+        HeapFree(GetProcessHeap(), 0, u);
+    }
+    HeapFree(GetProcessHeap(), 0, pcm);
+    note("%s: sound to PCM, %d bytes", v->file, (int)made);
+}
+
+static BOOL CALLBACK count_driver(HACMDRIVERID id, DWORD_PTR n, DWORD support)
+{
+    (void)support;
+    ACMDRIVERDETAILSA d;
+    d.cbStruct = sizeof d;
+    if (acmDriverDetailsA(id, &d, 0) == 0 && d.szShortName[0])
+        ++*(int *)n;
+    return TRUE;
+}
+
+static BOOL CALLBACK count_format(HACMDRIVERID id, LPACMFORMATDETAILSA f, DWORD_PTR n, DWORD support)
+{
+    (void)id, (void)support;
+    if (f->pwfx->wFormatTag == WAVE_FORMAT_PCM && f->szFormat[0])
+        ++*(int *)n;
+    return TRUE;
+}
+
+/* MSACM32's drivers and formats */
+static void test_acm_info(void)
+{
+    DWORD n = 0;
+    CHECK(HIWORD(acmGetVersion()) >= 0x0300, "acmGetVersion %x", (unsigned)acmGetVersion());
+    CHECK(acmMetrics(NULL, ACM_METRIC_COUNT_DRIVERS, &n) == 0 && n >= 3, "ACM drivers: %d", (int)n);
+    int drivers = 0;
+    CHECK(acmDriverEnum(count_driver, (DWORD_PTR)&drivers, 0) == 0 && drivers >= 3, "acmDriverEnum: %d", drivers);
+    union { WAVEFORMATEX w; unsigned char b[64]; } wf;
+    ACMFORMATDETAILSA fd;
+    memset(&fd, 0, sizeof fd);
+    memset(&wf, 0, sizeof wf);
+    fd.cbStruct = sizeof fd;
+    fd.pwfx = &wf.w;
+    fd.cbwfx = sizeof wf;
+    wf.w.wFormatTag = WAVE_FORMAT_PCM;
+    fd.dwFormatTag = WAVE_FORMAT_PCM;
+    int pcm = 0;
+    CHECK(acmFormatEnumA(NULL, &fd, count_format, (DWORD_PTR)&pcm, ACM_FORMATENUMF_WFORMATTAG) == 0 && pcm >= 16,
+          "acmFormatEnum PCM: %d", pcm);
+    ACMFORMATTAGDETAILSA td;
+    memset(&td, 0, sizeof td);
+    td.cbStruct = sizeof td;
+    td.dwFormatTag = WAVE_FORMAT_IMA_ADPCM;
+    CHECK(acmFormatTagDetailsA(NULL, &td, ACM_FORMATTAGDETAILSF_FORMATTAG) == 0 && td.cStandardFormats > 0 &&
+          td.szFormatTag[0], "IMA ADPCM tag");
+    n = 0;
+    CHECK(acmMetrics(NULL, ACM_METRIC_MAX_SIZE_FORMAT, &n) == 0 && n >= sizeof(WAVEFORMATEX) + 32, "max format size %d", (int)n);
+}
+
 /* the compression manager directly */
 static void test_icm(void)
 {
@@ -414,6 +595,9 @@ void WINAPI start(void)
         test_file(&vidchecks[i]);
     test_icm();
     test_drawdib();
+    test_acm_info();
+    for (unsigned i = 0; i < sizeof vidchecks / sizeof *vidchecks; i++)
+        test_acm(&vidchecks[i]);
     pump();
     play_speed();
     pump();

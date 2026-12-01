@@ -356,7 +356,9 @@ reference: [directx/README.md](directx/README.md). In short:
   - [x] Video for Windows: `MSVFW32.DLL` (compression manager, DrawDib,
     Cinepak, Video 1, RLE) and `AVIFIL32.DLL`; `AVITEST /T` in CI, frames
     bit-exact with FFmpeg (#84)
-  - [ ] `MSACM32.DLL`, MCI `avivideo` and `MCIWnd`; `QUARTZ.DLL`,
+  - [x] `MSACM32.DLL`: PCM converter, IMA ADPCM and MS ADPCM decoders,
+    checked in `AVITEST`
+  - [ ] MCI `avivideo` and `MCIWnd`; `QUARTZ.DLL`,
     `AMSTREAM.DLL`; MPEG-1
 - [ ] DX-10 native Windows 98 drivers: **in progress**, started by
   Egor's decision on 30.11 in parallel with the rest:

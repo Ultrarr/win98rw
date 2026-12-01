@@ -11,7 +11,11 @@
 # FFmpeg's own decoders give the expected frames: Cinepak as 24-bit BGR,
 # Video 1 as RGB 5-5-5 (bit 15 cleared), RLE as palette indices, all
 # bottom-up as DIBs store them; AVITEST checksums its frames the same way.
-# The audio checksum is over the stream's chunks as stored.
+# The audio checksum is over the stream's chunks as stored; the PCM one is
+# over its decoding to 16-bit PCM (what MSACM32 must make): FFmpeg's for MS
+# ADPCM and 8-bit PCM; for IMA ADPCM the decoder below, which follows the
+# IMA / Microsoft description (the step added up from its bits; FFmpeg
+# multiplies, (2d+1)*step/8, and differs by a few steps).
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 out="$root/tests/video"
@@ -28,6 +32,9 @@ trap 'rm -rf "$tmp"' EXIT
 ff -i "$out/CVID.AVI" -map 0:v -fps_mode passthrough -vf vflip -f rawvideo -pix_fmt bgr24 "$tmp/cvid.raw"
 ff -i "$out/MSVC.AVI" -map 0:v -fps_mode passthrough -vf vflip -f rawvideo -pix_fmt rgb555le "$tmp/msvc.raw"
 ff -i "$out/RLE.AVI" -map 0:v -fps_mode passthrough -vf vflip -f rawvideo -pix_fmt pal8 "$tmp/rle.raw"
+for v in msvc rle; do
+    ff -i "$out/${v^^}.AVI" -map 0:a -f s16le -c:a pcm_s16le "$tmp/$v.pcm"
+done
 python3 - "$out" "$tmp" <<'PY'
 import struct, sys, zlib
 out, tmp = sys.argv[1], sys.argv[2]
@@ -40,10 +47,32 @@ def audio(path):
         cid, fl, off, sz = struct.unpack('<4sIII', d[i+8+16*k:i+24+16*k])
         if cid[2:] == b'wb':
             data += d[movi + off + 8:movi + off + 8 + sz]
-    return len(data), zlib.crc32(data)
+    f = d.index(b'strf', d.index(b'auds'))
+    return data, struct.unpack('<H', d[f+20:f+22])[0]
+IMA_INDEX = [-1, -1, -1, -1, 2, 4, 6, 8] * 2
+IMA_STEP = [7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80,
+            88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598,
+            658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327,
+            3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289,
+            16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767]
+def ima_mono(data, align):
+    out = []
+    for b in range(0, len(data), align):
+        blk = data[b:b+align]
+        pred, idx = struct.unpack('<h', blk[0:2])[0], min(blk[2], 88)
+        out.append(pred)
+        for v in blk[4:]:
+            for nib in (v & 15, v >> 4):
+                st = IMA_STEP[idx]
+                diff = (st >> 3) + (st if nib & 4 else 0) + (st >> 1 if nib & 2 else 0) + (st >> 2 if nib & 1 else 0)
+                pred = max(-32768, min(32767, pred - diff if nib & 8 else pred + diff))
+                idx = max(0, min(88, idx + IMA_INDEX[nib]))
+                out.append(pred)
+    return struct.pack('<%dh' % len(out), *out)
 lines = ['/* Made by scripts/mkvideo.sh from FFmpeg\'s decoding of the AVI files in tests/video:',
-         ' * CRC-32 of each frame (DIB rows, bottom up) and of the audio chunks. */',
-         'struct vidcheck { const char *file; int w, h, bpp; unsigned frames; unsigned audio_bytes, audio_crc; unsigned crc[16]; };',
+         ' * CRC-32 of each frame (DIB rows, bottom up), of the audio chunks and of',
+         ' * the audio decoded to 16-bit PCM. */',
+         'struct vidcheck { const char *file; int w, h, bpp; unsigned frames; unsigned audio_bytes, audio_crc, pcm_bytes, pcm_crc; unsigned crc[16]; };',
          'static const struct vidcheck vidchecks[] = {']
 for name, raw, w, h, bpp in (('CVID.AVI', 'cvid', 160, 120, 24), ('MSVC.AVI', 'msvc', 128, 96, 16), ('RLE.AVI', 'rle', 128, 96, 8)):
     d = open(f'{tmp}/{raw}.raw', 'rb').read()
@@ -54,8 +83,10 @@ for name, raw, w, h, bpp in (('CVID.AVI', 'cvid', 160, 120, 24), ('MSVC.AVI', 'm
         if bpp == 16:
             f = b''.join(struct.pack('<H', v & 0x7FFF) for (v,) in struct.iter_unpack('<H', f))
         crcs.append(zlib.crc32(f))
-    ab, ac = audio(f'{out}/{name}')
-    lines.append('    { "%s", %d, %d, %d, %d, %du, 0x%08xu, { %s } },' % (name, w, h, bpp, len(crcs), ab, ac,
+    a, align = audio(f'{out}/{name}')
+    pcm = ima_mono(a, align) if raw == 'cvid' else open(f'{tmp}/{raw}.pcm', 'rb').read()
+    lines.append('    { "%s", %d, %d, %d, %d, %du, 0x%08xu, %du, 0x%08xu, { %s } },' % (name, w, h, bpp, len(crcs), len(a), zlib.crc32(a),
+                 len(pcm), zlib.crc32(pcm),
                  ', '.join('0x%08xu' % c for c in crcs)))
 lines.append('};')
 open(f'{out}/frames.h', 'w').write('\n'.join(lines) + '\n')

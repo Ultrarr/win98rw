@@ -2,10 +2,11 @@
 
 Stage DX-9 of [plan.md](plan.md), the video part: what games need to play
 their intro and cutscene videos. Sources: `w32/msvfw32/` (MSVFW32.DLL),
-`w32/avifil32/` (AVIFIL32.DLL), the test `tests/avitest.c` with its videos
+`w32/avifil32/` (AVIFIL32.DLL), `w32/msacm32/` (MSACM32.DLL), the test `tests/avitest.c` with its videos
 in `tests/video/`. Written from the Video for Windows SDK and DDK
-documentation (ICM messages, DrawDib, AVIFile), Microsoft's AVI RIFF
-reference, and public descriptions of the codecs (MultimediaWiki; FFmpeg,
+documentation (ICM messages, DrawDib, AVIFile, the ACM), Microsoft's AVI RIFF
+reference, the IMA ADPCM and Microsoft ADPCM descriptions (IMA's
+"Recommended Practices", Microsoft's multimedia data type documents), and public descriptions of the codecs (MultimediaWiki; FFmpeg,
 LGPL-2.1-or-later, as a reference for details). No Microsoft code was
 looked at ([CLEANROOM.md](../CLEANROOM.md)).
 
@@ -36,8 +37,8 @@ looked at ([CLEANROOM.md](../CLEANROOM.md)).
     draws with SetDIBitsToDevice / StretchDIBits
 ```
 
-Both DLLs are private (a copy per process): MSVFW32 at 70000000h,
-AVIFIL32 at 70200000h. They export by name, like Windows 98's.
+The DLLs are private (a copy per process): MSVFW32 at 70000000h,
+AVIFIL32 at 70200000h, MSACM32 at 70400000h. They export by name, like Windows 98's.
 
 ## The compression manager
 
@@ -121,6 +122,42 @@ stored, other output formats for it are refused; `CLSID_AVIFile` has a
 class factory for COM, but objects made through it cannot open a file
 (no `IPersistFile`).
 
+## MSACM32: the audio compression manager
+
+Games hand the sound of their videos (and of their own streamed sound
+files) to the ACM to get PCM for `waveOut` or DirectSound:
+`acmFormatSuggest`, `acmStreamOpen`, `acmStreamSize`,
+`acmStreamPrepareHeader`, `acmStreamConvert` in a loop. Our MSACM32 has
+three drivers built in, enumerated in this order:
+
+| Driver | Converts |
+|---|---|
+| Microsoft ADPCM | `WAVE_FORMAT_ADPCM` to 8- or 16-bit PCM, same rate and channels; coefficients from the format |
+| IMA ADPCM | `WAVE_FORMAT_IMA_ADPCM` to 8- or 16-bit PCM, same rate and channels |
+| PCM converter | PCM to PCM: 8/16 bits, mono/stereo, any rate (linear interpolation) |
+
+A driver ID (`HACMDRIVERID`) is one of them; `acmDriverOpen` gives a
+small object pointing at it. Format tags, standard formats (8000, 11025,
+22050, 44100 Hz; ADPCM blocks of 256, 512, 1024 bytes per channel by
+rate) and their names come from the drivers, so `acmFormatEnum`,
+`acmFormatTagDetails` and `acmFormatDetails` work as programs expect.
+ADPCM is converted in whole blocks; with `ACM_STREAMCONVERTF_END` a short
+last block is converted too. The rate converter keeps its place between
+calls, so a stream can be fed in pieces of any size.
+
+The IMA decoder adds the step up from the code's bits, as IMA and
+Microsoft describe it. FFmpeg's decoder multiplies instead
+((2d+1)·step/8) and differs by a few steps, so the expected IMA samples
+come from the described algorithm (`scripts/mkvideo.sh`). The MS ADPCM
+samples match FFmpeg's bit for bit.
+
+Our choices: no encoding (the ADPCM drivers decode only); conversions run
+at once inside `acmStreamConvert`, also on `ACM_STREAMOPENF_ASYNC`
+streams, which then get `MM_ACM_DONE` straight away; no filters; the
+format and filter choosers report a cancel; installable ACM drivers
+(`SYSTEM.INI` `msacm.xxxx`) are not loaded; `acmGetVersion` returns
+04000000h.
+
 ## Tests
 
 `AVITEST /T` (on `test.img`, after D3DTEST) opens the three files of
@@ -141,15 +178,20 @@ dithered) against the native one within what they can hold, audio read in
 pieces across chunks against the stored bytes, the compression manager
 (`ICInfo`, `ICOpen`, `ICGetInfo`, `ICLocate`, `ICGetDisplayFormat`,
 `ICImageDecompress`) and DrawDib into a 32-bit DIB section and stretched
-onto the screen. It prints a speed line (Cinepak 160x120 decoded and
+onto the screen. With MSACM32 it converts each file's sound to 16-bit
+PCM, fed in pieces of 1500 bytes as a player would, against the expected
+samples (`frames.h`), and runs the PCM converter on the result (twice the
+rate in stereo, then back as 8-bit mono, checked sample by sample). It prints a speed line (Cinepak 160x120 decoded and
 drawn on the 8-bit desktop, frames per second; QEMU's numbers do not mean
 much). It runs on Windows 98 too and writes `AVITEST.LOG` there.
 
 ## Not yet
 
-- MSACM32.DLL (IMA ADPCM, MS ADPCM, PCM conversion) and the MCI
-  `avivideo` driver with `MCIWnd`: `play intro.avi` in a window and full
+- The MCI `avivideo` driver with `MCIWnd`: `play intro.avi` in a window and full
   screen, sound through WINMM.
+- The wave mapper: `waveOutOpen(WAVE_MAPPER)` with an ADPCM format should
+  convert through MSACM32, as Windows' mapper does; WINMM takes PCM only
+  today.
 - QUARTZ.DLL (filter graph for AVI and MPEG-1, DirectSound and DirectDraw
   renderers) and AMSTREAM.DLL, once COM activation is in.
 - MPEG-1 video and MPEG audio layer 2 decoders. Indeo is out (no free

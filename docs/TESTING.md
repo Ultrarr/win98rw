@@ -29,7 +29,7 @@ first line names the build. Each artifact contains:
   lacks the files only the automatic tests need (CRTTEST, NLSTEST,
   W16TEST, W16HOST, REGTEST), the tests that do not depend on the
   hardware (CONTEST, DOSWTEST), Direct3D (`D3DIM.DLL`, D3DTEST) and video
-  (`MSVFW32.DLL`, `AVIFIL32.DLL`, AVITEST and its `.AVI` files). The DLLs that Winamp and IrfanView need
+  (`MSVFW32.DLL`, `AVIFIL32.DLL`, `MSACM32.DLL`, AVITEST and its `.AVI` files). The DLLs that Winamp and IrfanView need
   (`COMCTL32.DLL`, `COMDLG32.DLL`, `SHELL32.DLL`, `OLE32.DLL`,
   `VERSION.DLL`, `WSOCK32.DLL`, `WINSPOOL.DRV`) and `APPTEST.EXE` are on
   `test.img` only: to try the programs on a laptop, copy these DLLs next
@@ -193,10 +193,12 @@ Switches for comparing code paths: `SET W98RW_DDCPU=486` (or `pentium`,
 ## Video
 
 `W32RUN AVITEST` (`test.img` only, with `MSVFW32.DLL`, `AVIFIL32.DLL`,
-`CVID.AVI`, `MSVC.AVI` and `RLE.AVI`) checks Video for Windows: it decodes
+`MSACM32.DLL`, `CVID.AVI`, `MSVC.AVI` and `RLE.AVI`) checks Video for Windows: it decodes
 every frame of the three videos (Cinepak, Microsoft Video 1, Microsoft
 RLE) and compares them with the expected pictures, then draws an RLE
-frame twice its size and plays the Cinepak video in its window. Expect
+frame twice its size and plays the Cinepak video in its window; it also
+converts each video's sound (IMA ADPCM, Microsoft ADPCM, 8-bit PCM) to
+16-bit PCM with `MSACM32.DLL` and compares the samples. Expect
 `AVITEST: PASS` and a `speed:` line with frames per second. To compare
 with Windows 98, copy `AVITEST.EXE` and the three `.AVI` files to the
 reference machine and run it there: it writes `AVITEST.LOG`
