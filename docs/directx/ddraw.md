@@ -33,6 +33,10 @@ COM side does not change. The front end calls the driver `ddrv` points at
 (`&hel` when there is no other); `GetCaps` reports `ddrv`'s caps as the
 driver's and the HEL's as the emulation's, and `GetBltStatus`/
 `GetFlipStatus` ask the driver. The HEL is the only driver today.
+Attachments (flip chains, mipmap levels, an attached depth buffer) are
+also listed the DDK's way, in each surface's `lpAttachList`
+(`DDAL_IMPLICIT` for those created with it), so drivers walk them as
+they would on Windows 98; D3DIM's rasterizer finds mipmap levels there.
 
 ## Display
 

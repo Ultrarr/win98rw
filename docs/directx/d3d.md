@@ -23,10 +23,13 @@ DrawPrimitives2, and observed behaviour. No Microsoft code was looked at
   local viewer), vertex fog (linear, EXP, EXP2, range-based), clipping
   to the view frustum.
 - Software rasterizer: perspective-correct textures, point and bilinear
-  sampling, WRAP/MIRROR/CLAMP/BORDER addressing, a chain of 8 texture
+  sampling, mipmaps (nearest and linear between levels, LOD bias,
+  `MAXMIPLEVEL`), WRAP/MIRROR/CLAMP/BORDER addressing, cylindrical
+  wrapping (`WRAPn`), a chain of 8 texture
   blending stages (2 textures at once), Gouraud and flat shading,
   specular, fog (vertex and table), 16- and 32-bit Z buffer with all
-  comparison functions, alpha test, blending with all factors, texture
+  comparison functions, W buffer, stencil (15+1 and 24+8 depth surfaces,
+  all eight operations, masks), alpha test, blending with all factors, texture
   colour key, face culling, wireframe and point fill modes, lines and
   points.
 - Render targets: 16 (565, 555), 24 and 32 bits in system and video
@@ -138,6 +141,32 @@ primitives become DrawPrimitives2 commands.
 - Perspective: exact u, v every 16 pixels, linear in between (one
   division per 16 pixels). Triangles with equal w are drawn without
   perspective.
+- Mipmaps: the levels are the surfaces attached with `DDSCAPS_MIPMAP`
+  (`lpAttachList` of the surface, the way the DDK gives them to a
+  driver); all of them are converted together and again when any of
+  them changes. The level of detail is log2 of the larger of the two
+  texel gradients (along x and along y) plus `MIPMAPLODBIAS`; at or
+  below 0 the magnification filter applies, above 0 the minification
+  filter. `D3DTFP_POINT` takes the nearest level, `D3DTFP_LINEAR` the
+  two around it and blends them (generic loop only), `MAXMIPLEVEL` is
+  the largest level used. Without perspective the level of detail is
+  the same for the whole triangle; with perspective it is computed at
+  the start of every 16-pixel piece (our choice), so the specialised
+  loops work with the point mipmap filter too.
+- `WRAPn` (cylindrical wrapping of coordinate set n): before the planes
+  are computed, the coordinate of the second and third vertex moves by
+  whole turns to within half a turn of the first vertex's.
+- W buffer (`ZENABLE` = `D3DZB_USEW`): the depth stored is
+  (w − wnear) / (wfar − wnear), exact at the ends of each 16-pixel piece
+  and linear in between, like the texture coordinates; the specialised
+  depth loops need no change. The core sends wnear and wfar
+  (`D3DDP2OP_WINFO`) from the projection matrix: w where z/w is 0 and
+  where it is 1.
+- Stencil: only the generic loop. With the stencil on, the order is the
+  one the SDK describes: texture stages, alpha test, stencil test, depth
+  test, then the operation for the outcome (`STENCILFAIL`, `ZFAIL` or
+  `PASS`) through `STENCILWRITEMASK`; without it the depth test comes
+  first (cheaper).
 - Pixel loops: a generic one (`span_generic`: all stages, alpha test,
   specular, fog, all blend factors, all depth functions) and 108
   specialised loops from one macro for the common cases: 565/555/32-bit
@@ -162,13 +191,17 @@ primitives become DrawPrimitives2 commands.
 - `ValidateDevice` always answers "one pass".
 - Texture handles are DX7 surface numbers, shared by all devices.
 - `GetInfo` returns `S_FALSE` (no statistics).
+- The colour key of a mipmapped texture is the top level's, for all
+  levels; a palettized level without a palette of its own uses the top
+  level's palette.
+- The level of detail is computed per 16-pixel piece, not per pixel;
+  log2 is approximated from the float's exponent and mantissa (an error
+  under 0.09 of a level).
 
 ## What is not there yet
 
-- MIP levels: sampling only from level zero (the interfaces and `Load`
-  of mipmaps work).
 - User clip planes, texture coordinate generation, texture matrices,
-  vertex blending, W buffer, stencil, `WRAPn` cylindrical wrapping.
+  vertex blending.
 - 8-bit targets (DX3/5 Ramp games on an 8-bit screen): the Ramp device
   exists but draws only to 16/24/32 bits.
 - MMX versions of the loops (the MMX device is the same code for now)
@@ -213,7 +246,14 @@ shared edge under additive blending, Gouraud and flat shading, Z test, a
 texture with point and bilinear sampling, wrapping, modulation, colour
 key, alpha blending and alpha test, fog, specular, projection and
 near-plane clipping, indexed primitives, lighting and ambient light, face
-culling, a 32-bit target. DX5: viewport, `D3DVT_TLVERTEX`, a texture by
+culling, a 32-bit target. Then the newer rasterizer features (each
+skipped with a note on a device whose caps do not report it, as on
+Windows 98): the mipmap levels a quad of 64, 8, 6 and 4 pixels takes
+with no, nearest and linear mipmap filter, the LOD bias and
+`MAXMIPLEVEL`, a smaller level at the far end of a receding quad,
+`WRAP0` across the seam, a W buffer (w decides, not z, and the stored
+value), and on a 24+8 depth buffer: the stencil clear, `REPLACE`,
+`EQUAL`, `INCRSAT`, `ZFAIL` and the write mask. DX5: viewport, `D3DVT_TLVERTEX`, a texture by
 handle with `TEXTUREMAPBLEND`. DX6: `IDirect3DDevice3`, `Clear2`,
 `SetTexture`. DX3: a device from a surface, an execute buffer. Then the
 measurements: small Gouraud triangles with Z, filling a 640x480 screen

@@ -210,11 +210,28 @@ static int format_ok(const DDPIXELFORMAT *f)
     return 0;
 }
 
+/* lcl.lpAttachList from att[]: drivers (the 3D ones walk mipmap chains)
+ * read attachments the DDK's way */
+static void att_sync(struct surface *s)
+{
+    LPATTACHLIST next = NULL;
+    for (int i = s->natt - 1; i >= 0; i--) {
+        ATTACHLIST *n = &s->att_node[i];
+        n->dwFlags = s->att_explicit[i] ? 0 : DDAL_IMPLICIT;
+        n->lpLink = next;
+        n->lpAttached = &s->att[i]->lcl;
+        n->lpIAttached = NULL;
+        next = n;
+    }
+    s->lcl.lpAttachList = next;
+}
+
 static void attach(struct surface *to, struct surface *s, int expl)
 {
     if (to->natt < 8) {
         to->att_explicit[to->natt] = expl;
         to->att[to->natt++] = s;
+        att_sync(to);
     }
 }
 
@@ -457,6 +474,7 @@ static void surf_free_parts(struct surface *s)
             IDirectDrawSurface7_Release(&a->i7);
         }
     s->natt = 0;
+    att_sync(s);
     if (!s->client_mem)
         mem_release(s);
     s->bits = NULL;
@@ -1109,6 +1127,7 @@ static HRESULT WINAPI s_DeleteAttachedSurface(void *This, DWORD flags, void *oth
             s->att_explicit[j] = s->att_explicit[j + 1];
         }
         s->natt--;
+        att_sync(s);
         i--;
         found = 1;
         IDirectDrawSurface7_Release(&x->i7);

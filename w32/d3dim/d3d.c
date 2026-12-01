@@ -427,15 +427,20 @@ static HRESULT WINAPI d3d_EnumZBufferFormats(void *This, REFCLSID dev, LPD3DENUM
         return DDERR_INVALIDPARAMS;
     if (!dev || !drv_find(dev, ver))
         return DDERR_INVALIDPARAMS;
-    /* 16 bits; 24 bits in 32; 32 bits */
-    static const DWORD masks[3] = { 0xFFFF, 0xFFFFFF00, 0xFFFFFFFF };
-    for (int i = 0; i < 3; i++) {
+    /* 16 bits; 24 bits in 32; 32 bits; with a stencil: 15 + 1, 24 + 8 */
+    static const struct { BYTE bits, sbits; DWORD z, s; } fmt[5] = {
+        { 16, 0, 0xFFFF, 0 }, { 32, 0, 0xFFFFFF00, 0 }, { 32, 0, 0xFFFFFFFF, 0 },
+        { 16, 1, 0xFFFE, 0x0001 }, { 32, 8, 0xFFFFFF00, 0xFF },
+    };
+    for (int i = 0; i < 5; i++) {
         DDPIXELFORMAT f;
         memset(&f, 0, sizeof f);
         f.dwSize = sizeof f;
-        f.dwFlags = DDPF_ZBUFFER;
-        f.dwZBufferBitDepth = i ? 32 : 16;
-        f.dwZBitMask = masks[i];
+        f.dwFlags = DDPF_ZBUFFER | (fmt[i].sbits ? DDPF_STENCILBUFFER : 0);
+        f.dwZBufferBitDepth = fmt[i].bits;
+        f.dwStencilBitDepth = fmt[i].sbits;
+        f.dwZBitMask = fmt[i].z;
+        f.dwStencilBitMask = fmt[i].s;
         if (cb(&f, ctx) != D3DENUMRET_OK)
             break;
     }
