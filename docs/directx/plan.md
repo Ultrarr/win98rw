@@ -225,8 +225,13 @@ inner loops are kernels picked at load: integer ones for every CPU and
 MMX ones (Pentium MMX, Pentium II/III, Crusoe) that give the same bits,
 checked by a host test and by DSTEST; with them 16 voices at 22 kHz take
 6 % of a Pentium MMX instead of 17 %, and 28 % of the 486 instead of 44 %
-(instructions under `-icount`, [dsound.md](dsound.md)). Still to do:
-capture, `IKsPropertySet`.
+(instructions under `-icount`, [dsound.md](dsound.md)). Capture works
+as Windows 98 emulates it on `waveIn`: `IDirectSoundCapture`/`8`, capture
+buffers with notifications and `IDirectSoundFullDuplex`; WINMM records
+on all the chips above (full duplex on AC'97 only), and RECTEST in CI
+records a tone fed into QEMU's AC'97. `IKsPropertySet` on the buffers
+answers that there are no property sets. Still to do: MCI `waveaudio`,
+and recording checked on the laptops.
 
 ## Stage DX-4: DirectInput and joysticks (M)
 
