@@ -352,6 +352,12 @@ reference: [directx/README.md](directx/README.md). In short:
     texture coordinate generation, speed comparison with Windows 98
 - [ ] DX-7 3D drivers (Rage Pro M1, Radeon M6); DX-8 Direct3D 8/9; DX-9
   the rest on demand
+- [ ] DX-9 video ([directx/video.md](directx/video.md)):
+  - [x] Video for Windows: `MSVFW32.DLL` (compression manager, DrawDib,
+    Cinepak, Video 1, RLE) and `AVIFIL32.DLL`; `AVITEST /T` in CI, frames
+    bit-exact with FFmpeg (#84)
+  - [ ] `MSACM32.DLL`, MCI `avivideo` and `MCIWnd`; `QUARTZ.DLL`,
+    `AMSTREAM.DLL`; MPEG-1
 - [ ] DX-10 native Windows 98 drivers: **in progress**, started by
   Egor's decision on 30.11 in parallel with the rest:
   - [x] Win16 host `W16HOST.DLL` (`w16/`): NE loader, 32↔16-bit
