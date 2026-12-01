@@ -123,6 +123,9 @@ jobs:
             ${{ matrix.dir }}/kernel.map
             ${{ matrix.dir }}/W16HOST.DLL
             ${{ matrix.dir }}/W16TEST.EXE
+            ${{ matrix.dir }}/DINPUT.DLL
+            ${{ matrix.dir }}/DINPUT8.DLL
+            ${{ matrix.dir }}/DITEST.EXE
             ${{ matrix.dir }}/interactive.img
             ${{ matrix.dir }}/test.img
             ${{ matrix.dir }}/bench.img
