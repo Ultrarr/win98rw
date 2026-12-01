@@ -191,7 +191,7 @@ $(B)/USER32.DLL: $(USERSRC) w32/user32/user.h w32/lib/mini.h
 
 # WINMM.DLL: multimedia timers, waveOut on the Sound Blaster, mixer, MIDI
 # (w32/winmm), in the shared arena at 0BF600000h
-WINMMSRC := $(wildcard w32/winmm/*.c) w32/lib/mini.c common/joy.c
+WINMMSRC := $(wildcard w32/winmm/*.c) w32/lib/mini.c common/joy.c common/joymap.c
 $(B)/WINMM.DLL: $(WINMMSRC) w32/winmm/winmm.h w32/lib/mini.h common/joy.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -D_WINMM_ -Wl,--image-base,0xBF600000 -Wl,-e,_DllMain@12 -o $@ $(WINMMSRC) -lkernel32 -lgcc
@@ -385,7 +385,7 @@ $(B)/DRVINST.EXE: $(DRVSRC) $(DRVHDR)
 		-Wl,--disable-dynamicbase -o $@ $(DRVSRC)
 
 # Control panel: a Win32 GUI program with the settings and installer code
-CPLSRC := tools/control/control.c tools/control/settings.c tools/drvinst/inf.c tools/drvinst/install.c common/reg.c common/ini.c common/creg.c common/regstore.c common/joy.c
+CPLSRC := tools/control/control.c tools/control/settings.c tools/drvinst/inf.c tools/drvinst/install.c common/reg.c common/ini.c common/creg.c common/regstore.c common/joymap.c
 $(B)/control.res.o: tools/control/control.rc tools/control/cplres.h
 	@mkdir -p $(B)
 	$(WINDRES) -o $@ $<
@@ -463,7 +463,7 @@ $(B)/host/cregtest: tests/host/cregtest.c common/reg.c common/creg.c common/reg.
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter %.c,$^)
 
-$(B)/host/joytest: tests/host/joytest.c common/joy.c common/joy.h
+$(B)/host/joytest: tests/host/joytest.c common/joy.c common/joymap.c common/joy.h
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter %.c,$^)
 
