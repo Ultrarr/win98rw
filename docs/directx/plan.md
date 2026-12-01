@@ -263,9 +263,15 @@ keys from port 60h with their time, and its own PS/2 mouse driver on
 IRQ 12 with the IntelliMouse wheel when no DOS mouse driver uses the
 port (with one, DINPUT reads INT 33h through USER32). An exclusive mouse
 hides the cursor in USER32. DITEST in CI gets its keys and mouse from the
-QEMU monitor (`scripts/qemu-input.py`). Still to do: joysticks (game port
-driver, calibration, WINMM `joy*`, the control panel page), Wine's dinput
-tests once stage DX-1 has the harness.
+QEMU monitor (`scripts/qemu-input.py`). Joysticks: the kernel reads the
+game port (vendor function 414h, the timing decoded by `common/joy.c`,
+host test `joytest`), WINMM has `joy*` with the calibration in the
+registry as Windows 98 keeps it (`JOYREGHWCONFIG`), DirectInput has a
+device for each configured joystick, and CONTROL.EXE a game controllers
+page (type, live test, calibration). QEMU has no game port, so CI checks
+a configured joystick that is not plugged in; `input.img` is for 86Box
+and the laptops. Still to do: the joystick checked in 86Box and on
+hardware, Wine's dinput tests once stage DX-1 has the harness.
 
 ## Stage DX-5: DirectDraw HAL drivers for the chips (M per chip)
 

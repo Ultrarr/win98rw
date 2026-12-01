@@ -9,6 +9,9 @@
 #                         for QEMU with other sound chips (WSS, AC'97)
 #   build/rec.img         (1.44 MB) W98RW /T and RECTEST /R: recording from
 #                         QEMU's AC'97 input
+#   build/input.img       (1.44 MB) W98RW, then DITEST showing the keyboard,
+#                         the mouse and the joystick live, and the control
+#                         panel's game controllers page (86Box, real hardware)
 #   build/video.img       (1.44 MB) GUITEST, DXTEST and D3DTEST on QEMU's
 #                         Cirrus Logic card, with our chip driver
 #   build/bench.img       starts DOS, then W98RW and the desktop shell from
@@ -125,6 +128,11 @@ mcopy -o -i "$b/sound.img" "$b/DONE.COM" ::/
 # scripts/test-qemu.sh), the second time with the codec at 48 kHz only
 mk "$b/rec.img" '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'W32RUN RECTEST /T /R' 'SET W98RW_AC97=48' 'W32RUN RECTEST /T /R' 'DONE'
 mcopy -o -i "$b/rec.img" "$b/DONE.COM" ::/
+# input.img: DirectInput and the joystick on hardware (DITEST and its DLLs
+# do not fit on interactive.img)
+only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/MSVCRT.DLL"
+      "$b/SYS1251.FON" "$b/OEM866.FON" "$b/WINMM.DLL" "$b/DINPUT.DLL" "$b/DINPUT8.DLL" "$b/DITEST.EXE" "$b/CONTROL.EXE")
+mk "$b/input.img" '@ECHO OFF' 'W98RW' 'IF ERRORLEVEL 1 GOTO END' 'W32RUN DITEST' 'W32RUN CONTROL joystick' ':END'
 # video.img: GDI and DirectDraw on our chip driver, with QEMU's Cirrus
 # Logic CL-GD5446 (-vga cirrus): as it is, as the older Cirrus chips
 # (W98RW_ACCEL=compat: pattern fills, no colour keys), and DirectDraw
