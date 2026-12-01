@@ -225,8 +225,13 @@ inner loops are kernels picked at load: integer ones for every CPU and
 MMX ones (Pentium MMX, Pentium II/III, Crusoe) that give the same bits,
 checked by a host test and by DSTEST; with them 16 voices at 22 kHz take
 6 % of a Pentium MMX instead of 17 %, and 28 % of the 486 instead of 44 %
-(instructions under `-icount`, [dsound.md](dsound.md)). Still to do:
-capture, `IKsPropertySet`.
+(instructions under `-icount`, [dsound.md](dsound.md)). Capture works
+as Windows 98 emulates it on `waveIn`: `IDirectSoundCapture`/`8`, capture
+buffers with notifications and `IDirectSoundFullDuplex`; WINMM records
+on all the chips above (full duplex on AC'97 only), and RECTEST in CI
+records a tone fed into QEMU's AC'97. `IKsPropertySet` on the buffers
+answers that there are no property sets. Still to do: MCI `waveaudio`,
+and recording checked on the laptops.
 
 ## Stage DX-4: DirectInput and joysticks (M)
 
@@ -258,13 +263,26 @@ keys from port 60h with their time, and its own PS/2 mouse driver on
 IRQ 12 with the IntelliMouse wheel when no DOS mouse driver uses the
 port (with one, DINPUT reads INT 33h through USER32). An exclusive mouse
 hides the cursor in USER32. DITEST in CI gets its keys and mouse from the
-QEMU monitor (`scripts/qemu-input.py`). Still to do: joysticks (game port
-driver, calibration, WINMM `joy*`, the control panel page), Wine's dinput
-tests once stage DX-1 has the harness.
+QEMU monitor (`scripts/qemu-input.py`). Joysticks: the kernel reads the
+game port (vendor function 414h, the timing decoded by `common/joy.c`,
+host test `joytest`), WINMM has `joy*` with the calibration in the
+registry as Windows 98 keeps it (`JOYREGHWCONFIG`), DirectInput has a
+device for each configured joystick, and CONTROL.EXE a game controllers
+page (type, live test, calibration). QEMU has no game port, so CI checks
+a configured joystick that is not plugged in; `input.img` is for 86Box
+and the laptops. Still to do: the joystick checked in 86Box and on
+hardware, Wine's dinput tests once stage DX-1 has the harness.
 
 ## Stage DX-5: DirectDraw HAL drivers for the chips (M per chip)
 
 Acceleration for the 2D chips, through the DDHAL-style interface.
+
+Status (2026-12-01): the Cirrus Logic driver works (fills, copies,
+source colour keys; GDI and DirectDraw share the blitter), tested in CI
+on QEMU's 5446, see [hal.md](hal.md). Still to do: the kernel services
+(write combining, memory-mapped interrupt acknowledge, DMA memory), the
+other chips, overlays, the hardware cursor, the check on the Libretto
+20CT.
 
 1. **Cirrus BitBLT** (QEMU `cirrus-vga`, Libretto 20CT): video-to-video
    blits, fills, transparent blits; the first driver, testable in CI.

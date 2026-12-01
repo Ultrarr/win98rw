@@ -723,7 +723,7 @@ static HRESULT WINAPI dd_GetDeviceIdentifier(void *This, void *id, DWORD flags)
     DDDEVICEIDENTIFIER2 d;
     memset(&d, 0, sizeof d);
     strncpy_(d.szDriver, "display", sizeof d.szDriver);
-    strncpy_(d.szDescription, "win98rw DirectDraw HEL", sizeof d.szDescription);
+    strncpy_(d.szDescription, hal_name() ? hal_name() : "win98rw DirectDraw HEL", sizeof d.szDescription);
     d.liDriverVersion.QuadPart = ((u64)4 << 48) | ((u64)10 << 32) | 1;
     memcpy(id, &d, ver == DD7 ? sizeof(DDDEVICEIDENTIFIER2) : sizeof(DDDEVICEIDENTIFIER));
     return DD_OK;

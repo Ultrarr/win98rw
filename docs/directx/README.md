@@ -10,6 +10,7 @@ win98rw will provide it.
 | [driver-model.md](driver-model.md) | HAL and HEL, the Windows 9x driver interfaces (DirectDraw and Direct3D DDI by version, the display driver and mini-VDD, the DirectSound driver interface, VJoyD), what each needs from our kernel |
 | [hardware.md](hardware.md) | The video and sound chips of the test laptops: what they can accelerate, which DirectX level they reach, which public sources document them, how to test them in emulators |
 | [ddraw.md](ddraw.md) | Our DDRAW.DLL (stage DX-2): layers, the DDHAL-shaped driver interface, display modes, memory, blitters, our choices, tests |
+| [hal.md](hal.md) | Our own chip drivers (stages DX-5, DX-7): the accelerator in GDI32 shared with DDRAW's chip driver, Cirrus Logic, speed, what is next |
 | [d3d.md](d3d.md) | Our D3DIM.DLL (stage DX-6, in Russian): Direct3D 3 to 7 over a DrawPrimitives2 driver interface, geometry, the software rasterizer, our choices, what is missing, tests |
 | [dsound.md](dsound.md) | Our DSOUND.DLL (stage DX-3): the software mixer, its integer and MMX kernels, CPU load per voice count and rate, tests |
 | [d3drm.md](d3drm.md) | Our D3DRM.DLL and D3DXOF.DLL (Direct3D Retained Mode, stage DX-9): what comes from Wine, what is ours, drawing on D3DIM, our choices, what is missing, tests |
