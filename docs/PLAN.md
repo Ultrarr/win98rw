@@ -43,7 +43,7 @@ only the links.
 | Direct3D (DX-6) | Direct3D 3–7 with a software rasterizer done; next: MIP levels, MMX loops, 8-bit Ramp targets, comparison with Windows 98 | [directx/d3d.md](directx/d3d.md) |
 | WINMM and DirectSound (DX-3) | `WINMM.DLL` with five chip drivers, FM MIDI and the MCI sequencer, `DSOUND.DLL` on a software mixer done; next: MCI for .WAV and CD audio, recording, native DS-XG | [directx/plan.md](directx/plan.md#stage-dx-3-directsound-l) |
 | Speed | measurements on every CI run and the profiler done; boot, memory, program start, windows and messages beat Windows 98 on all three profiles; next: a cheaper `Sleep(0)` (the idle row), file calls without a trip through DOS for each | [BENCH.md](BENCH.md) |
-| Reliability | running out of memory fails one request instead of stopping the kernel, memory is charged when it is committed, bad pointers and stacks of a client fault the client; next: a failed DLL load, registry flushing and limits | this file, "Reliability" |
+| Reliability | running out of memory fails one request instead of stopping the kernel, memory is charged when it is committed, bad pointers and stacks of a client fault the client; a failed DLL load is undone, the registry is written soon after a change; next: limits | this file, "Reliability" |
 | Cyrillic | code pages, fonts, keyboard layout and Russian text in the programs done; next: the 866 DOS font and KEYB | [NLS.md](NLS.md) |
 | 86Box | test machines close to the laptops | [../86box/README.md](../86box/README.md), [TESTING.md](TESTING.md) |
 
@@ -435,8 +435,16 @@ registry, one program stopping the others.
   DLLs other modules import and the shared system DLLs stay until the
   process ends. `SetEnvironmentVariable` keeps the variable, and a child
   process inherits it
-- [ ] The registry must reach the disk when it changes, and refuse values
-  and names its file format cannot hold
+- [x] The registry reaches the disk soon after it changes: two seconds
+  after the last change (from the first program that waits for messages
+  then), whenever a program that uses the registry ends, and on
+  `RegFlushKey`. Before, the hives were written only when the last such
+  program ended, so with the shell running a setting was lost with the
+  power. A call that changes nothing (`RegCreateKey` on a key that
+  exists, a value set to what it holds) writes nothing; a write that
+  fails is tried again after 30 seconds. Key and value names longer than
+  255 characters and values over 65535 bytes are refused with error 87:
+  the hive file has 16-bit lengths, and they used to corrupt it
 - [ ] Limits: one PSP and about 15 open files for all Win32 processes,
   512 memory blocks, 256 handles, 16 processes; `HeapDestroy` frees
   nothing

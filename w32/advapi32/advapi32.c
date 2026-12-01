@@ -4,9 +4,12 @@
  * The registry itself is in the kernel (kernel/regapi.c), shared with the
  * VxDs; it is reached through the DPMI host's vendor entry point
  * (INT 2Fh AX=168Ah, "W98RW"). A changed hive is written back to
- * SYSTEM.DAT or USER.DAT by RegFlushKey and when the program ends: the
- * kernel hands over the file image, this DLL writes it (the old file is
- * kept as SYSTEM.DA0 / USER.DA0, like Windows 98's backup).
+ * SYSTEM.DAT or USER.DAT two seconds after the last change (from the
+ * first program that waits for messages then), when a program that uses
+ * the registry ends, and by RegFlushKey: the kernel hands over the file
+ * image, this DLL writes it (the old file is kept as SYSTEM.DA0 /
+ * USER.DA0, like Windows 98's backup). So a setting survives the power
+ * switch soon after it was made, not only an orderly exit.
  *
  * The Unicode registry calls and the NT security calls fail with
  * ERROR_CALL_NOT_IMPLEMENTED, as they do on Windows 98.
@@ -148,6 +151,64 @@ static LONG save_changed(void)
     return r2;
 }
 
+/* Changes made through this DLL wait to be written: `changed` since
+ * changed_at (GetTickCount). All of this is one copy for every process
+ * (the DLL is in the shared arena). */
+#define SAVE_DELAY 2000u            /* ms of quiet before the hives are written */
+#define SAVE_RETRY 30000u           /* after a write that failed (a full or read-only disk) */
+static int changed, saving;
+static DWORD changed_at, failed_at;
+
+static void save_now(void)
+{
+    if (saving)
+        return;
+    saving = 1;
+    changed = 0;
+    if (save_changed()) {
+        changed = 1;
+        failed_at = GetTickCount() | 1;
+    } else {
+        failed_at = 0;
+    }
+    saving = 0;
+}
+
+/* KERNEL32 calls this from every wait for messages */
+static void WINAPI idle_save(void)
+{
+    if (!changed)
+        return;
+    DWORD now = GetTickCount();
+    if (now - changed_at >= SAVE_DELAY && (!failed_at || now - failed_at >= SAVE_RETRY))
+        save_now();
+}
+
+/* KERNEL32 calls this when a process that used us ends and others go on */
+EXPORT void WINAPI W98RW_ProcessEnd(void)
+{
+    if (changed)
+        save_now();
+}
+
+/* r: the result of a call that changes the registry */
+static LONG wrote(LONG r)
+{
+    static int hooked;
+    if (r != ERROR_SUCCESS)
+        return r;
+    changed = 1;
+    changed_at = GetTickCount();
+    if (!hooked) {
+        BOOL (WINAPI *add)(void (WINAPI *)(void)) =
+            (BOOL (WINAPI *)(void (WINAPI *)(void)))(void *)GetProcAddress(GetModuleHandleA("KERNEL32"), "W98RW_AddIdleHook");
+        hooked = 1;
+        if (add)
+            add(idle_save);
+    }
+    return r;
+}
+
 /* The CREG image of a hive (0 HKEY_LOCAL_MACHINE, 1 HKEY_USERS) as the
  * kernel has it now; buf NULL: *len gets the size. For the win98rw tools
  * that edit the registry as a whole (common/regstore.c). */
@@ -179,7 +240,7 @@ EXPORT LONG WINAPI RegCreateKeyA(HKEY k, LPCSTR sub, PHKEY out)
     if (!out)
         return ERROR_INVALID_PARAMETER;
     *out = NULL;
-    return K(0x14A, k, sub, out);
+    return wrote(K(0x14A, k, sub, out));
 }
 
 EXPORT LONG WINAPI RegCreateKeyExA(HKEY k, LPCSTR sub, DWORD res, LPSTR cls, DWORD opt, REGSAM sam,
@@ -208,10 +269,10 @@ EXPORT LONG WINAPI RegDeleteKeyA(HKEY k, LPCSTR sub)
 {
     if (!sub || !*sub)
         return ERROR_BADKEY;        /* the key itself: not on 9x */
-    return K(0x14B, k, sub);
+    return wrote(K(0x14B, k, sub));
 }
 
-EXPORT LONG WINAPI RegDeleteValueA(HKEY k, LPCSTR name) { return K(0x14F, k, name ? name : ""); }
+EXPORT LONG WINAPI RegDeleteValueA(HKEY k, LPCSTR name) { return wrote(K(0x14F, k, name ? name : "")); }
 
 EXPORT LONG WINAPI RegEnumKeyA(HKEY k, DWORD i, LPSTR name, DWORD cch)
 {
@@ -264,7 +325,7 @@ EXPORT LONG WINAPI RegSetValueA(HKEY k, LPCSTR sub, DWORD type, LPCSTR data, DWO
 {
     if (type != REG_SZ || !data)
         return ERROR_INVALID_PARAMETER;
-    return K(0x14E, k, sub, type, data, cb);
+    return wrote(K(0x14E, k, sub, type, data, cb));
 }
 
 EXPORT LONG WINAPI RegSetValueExA(HKEY k, LPCSTR name, DWORD res, DWORD type, const BYTE *data, DWORD cb)
@@ -272,7 +333,7 @@ EXPORT LONG WINAPI RegSetValueExA(HKEY k, LPCSTR name, DWORD res, DWORD type, co
     (void)res;
     if (cb && !data)
         return ERROR_INVALID_PARAMETER;
-    return K(0x152, k, name ? name : "", 0, type, data, cb);
+    return wrote(K(0x152, k, name ? name : "", 0, type, data, cb));
 }
 
 EXPORT LONG WINAPI RegQueryInfoKeyA(HKEY k, LPSTR cls, LPDWORD ccls, LPDWORD res, LPDWORD subkeys,
@@ -286,7 +347,13 @@ EXPORT LONG WINAPI RegQueryInfoKeyA(HKEY k, LPSTR cls, LPDWORD ccls, LPDWORD res
 EXPORT LONG WINAPI RegFlushKey(HKEY k)
 {
     LONG r = K(0x155, k);
-    return r ? r : save_changed();
+    if (r)
+        return r;
+    changed = 0;
+    r = save_changed();
+    if (r)
+        changed = 1;
+    return r;
 }
 
 EXPORT LONG WINAPI RegNotifyChangeKeyValue(HKEY k, BOOL sub, DWORD filter, HANDLE ev, BOOL async)

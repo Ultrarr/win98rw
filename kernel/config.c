@@ -198,9 +198,11 @@ static u32 c_open(u32 h, const char *sub, u32 *res)
 
 static u32 c_create(u32 h, const char *sub, u32 *res)
 {
-    struct rkey *k = reg_open(key_of(h), sub, 1);
+    struct rkey *k = reg_path_ok(sub) ? reg_open(key_of(h), sub, 1) : NULL;
     if (res)
         *res = k ? (u32)k : 0;
+    if (!reg_path_ok(sub))
+        return 87;                  /* ERROR_INVALID_PARAMETER: a name over 255 characters */
     return k ? ERROR_SUCCESS : key_of(h) ? ERROR_OUTOFMEMORY : ERROR_BADKEY;
 }
 
@@ -261,10 +263,13 @@ static u32 c_query_value(u32 h, const char *sub, char *data, u32 *len)
 static u32 c_set_value(u32 h, const char *sub, u32 type, const char *data, u32 len)
 {
     (void)len;
+    if (!reg_path_ok(sub))
+        return 87;                      /* ERROR_INVALID_PARAMETER */
     struct rkey *k = reg_open(key_of(h), sub, 1);
     if (!k || type != REG_SZ || !data)
-        return k ? 87 : ERROR_BADKEY;   /* ERROR_INVALID_PARAMETER */
-    return reg_set_str(k, "", data) ? ERROR_OUTOFMEMORY : ERROR_SUCCESS;
+        return k ? 87 : ERROR_BADKEY;
+    int e = reg_set_str(k, "", data);
+    return e == -2 ? 87 : e ? ERROR_OUTOFMEMORY : ERROR_SUCCESS;
 }
 
 static u32 c_delete_value(u32 h, const char *name)
@@ -302,7 +307,9 @@ static u32 c_set_value_ex(u32 h, const char *name, u32 res, u32 type, const void
     struct rkey *k = key_of(h);
     if (!k)
         return ERROR_BADKEY;
-    return reg_set(k, name, type, data, len) ? ERROR_OUTOFMEMORY : ERROR_SUCCESS;
+    /* a name or data the hive file cannot hold: ERROR_INVALID_PARAMETER */
+    int e = reg_set(k, name, type, data, len);
+    return e == -2 ? 87 : e ? ERROR_OUTOFMEMORY : ERROR_SUCCESS;
 }
 
 static u32 c_query_info(u32 h, char *cls, u32 *clslen, u32 *res, u32 *nsub, u32 *maxsub, u32 *maxcls,

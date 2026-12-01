@@ -97,6 +97,23 @@ int main(int argc, char **argv)
         reg_set_str(k, "S", val);
         reg_set_dword(k, "D", (uint32_t)i);
     }
+    /* what the file format cannot hold is refused, and the largest things
+     * it can hold survive the round trip below */
+    struct rkey *lim = reg_open(reg_predef(HKEY_LOCAL_MACHINE), "Limits", 1);
+    static char longname[300], data[0x10002];
+    memset(longname, 'n', 256);
+    memset(data, 'd', sizeof data);
+    CHECK(reg_set(lim, longname, REG_BINARY, data, 4) == -2, "a value name of 256 characters");
+    CHECK(!reg_open(lim, longname, 1) && !reg_path_ok(longname), "a key name of 256 characters");
+    CHECK(reg_set(lim, "TooBig", REG_BINARY, data, 0x10000) == -2, "65536 bytes of data");
+    data[0x10000] = 0;
+    CHECK(reg_set(lim, "TooLong", REG_SZ, data, 0x10001) == -2, "a string of 65536 characters");
+    CHECK(!reg_value(lim, "TooBig") && !reg_value(lim, "TooLong"), "refused values leave nothing");
+    longname[255] = 0;
+    CHECK(reg_path_ok(longname) && reg_open(lim, longname, 1), "a key name of 255 characters");
+    CHECK(reg_set(lim, longname, REG_BINARY, data, 0xFFFF) == 0, "255 characters and 65535 bytes");
+    data[0xFFFF] = 0;
+    CHECK(reg_set(lim, "Str", REG_SZ, data, 0x10000) == 0, "a string of 65535 characters");
     uint32_t n;
     uint8_t *img = image(HKEY_LOCAL_MACHINE, &n);
     CHECK(img[0x10] > 1, "more than one RGDB block");

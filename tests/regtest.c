@@ -210,6 +210,48 @@ int main(int argc, char **argv)
     f = fopen("SYSTEM.REG", "rb");
     CHECK(55, f == NULL, "no SYSTEM.REG next to the hives", 0);
 
+    /* 56-58: what the hive file cannot hold is refused; what it can hold
+     * comes back after a flush */
+    static char longname[300];
+    static BYTE big[0x10000], back[0x10000];
+    memset(longname, 'n', 256);
+    for (v = 0; v < sizeof big; v++)
+        big[v] = (BYTE)(v * 7 + 1);
+    r = RegCreateKeyA(HKEY_LOCAL_MACHINE, "Software\\win98rw\\Limits", &k);
+    CHECK(56, !r, "a key for the limits", r);
+    r = RegSetValueExA(k, longname, 0, REG_BINARY, big, 4);
+    CHECK(56, r == ERROR_INVALID_PARAMETER, "a value name of 256 characters", r);
+    r = RegCreateKeyA(k, longname, &k2);
+    CHECK(56, r == ERROR_INVALID_PARAMETER, "a key name of 256 characters", r);
+    r = RegSetValueExA(k, "TooBig", 0, REG_BINARY, big, 0x10000);
+    CHECK(56, r == ERROR_INVALID_PARAMETER, "65536 bytes of data", r);
+    r = RegSetValueExA(k, "Big", 0, REG_BINARY, big, 60000);
+    r = r ? r : RegFlushKey(k);
+    CHECK(57, !r, "60000 bytes of data, flushed", r);
+    n = sizeof back;
+    r = RegQueryValueExA(k, "Big", NULL, &type, back, &n);
+    CHECK(58, !r && type == REG_BINARY && n == 60000 && !memcmp(big, back, n), "the large value read back", r);
+    r = RegDeleteValueA(k, "Big");
+    CHECK(58, !r, "delete the large value", r);
+
+    /* 59: a change reaches the disk by itself, a few seconds later */
+    r = RegSetValueExA(k, "Lazy", 0, REG_SZ, (const BYTE *)"written-without-a-flush", 24);
+    CHECK(59, !r, "set a value", r);
+    RegCloseKey(k);
+    int found = 0;
+    for (int tries = 0; tries < 80 && !found; tries++) {
+        Sleep(100);
+        f = fopen("SYSTEM.DAT", "rb");
+        if (!f)
+            continue;
+        static char img[0x40000];
+        n = (DWORD)fread(img, 1, sizeof img, f);
+        fclose(f);
+        for (v = 0; v + 23 <= n && !found; v++)
+            found = img[v] == 'w' && !memcmp(img + v, "written-without-a-flush", 23);
+    }
+    CHECK(59, found, "a changed value written to SYSTEM.DAT without RegFlushKey", 0);
+
     const char *ok = "REGTEST: PASS\r\n";
     fputs(ok, stdout);
     dbgcon(ok);

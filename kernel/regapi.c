@@ -239,12 +239,26 @@ void registry_vendor_call(struct regs *r)
             forget_tree(k);
         mark(a[0]);
     }
+    /* a call that changes nothing (RegCreateKey on a key that is there,
+     * a value set to what it holds) does not make the hive due for
+     * writing: programs do both all the time */
+    int same = 0;
+    if (fn == 0x14A) {
+        same = reg_open(key(a[0]), (const char *)a[1], 0) != NULL;
+    } else if (fn == 0x152) {
+        struct rval *v = reg_value(key(a[0]), a[1] ? (const char *)a[1] : "");
+        int sz = a[3] == REG_SZ || a[3] == REG_EXPAND_SZ;
+        u32 len = a[5] + (sz && (!a[5] || ((const u8 *)a[4])[a[5] - 1]) ? 1 : 0);
+        same = v && v->type == a[3] && v->len == len && a[5] <= len;
+        for (u32 i = 0; same && i < a[5]; i++)
+            same = v->data[i] == ((const u8 *)a[4])[i];
+    }
     e = config_reg_call(fn, a);
     if (!e && (fn == 0x148 || fn == 0x14A))
         remember(*(u32 *)a[2]);
     if (!e && fn == 0x149)
         forget(a[0]);
-    if (!e && (fn == 0x14A || fn == 0x14E || fn == 0x14F || fn == 0x152))
+    if (!e && !same && (fn == 0x14A || fn == 0x14E || fn == 0x14F || fn == 0x152))
         mark(fn == 0x14A ? *(u32 *)a[2] : a[0]);
 out:
     r->eax = e;
