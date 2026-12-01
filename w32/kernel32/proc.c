@@ -30,6 +30,13 @@ static u32 gen;
 struct { u32 off; u16 sel; } __attribute__((packed)) k32_vendor;
 static int have_vendor;
 
+/* The kernel's scheduler hint (vendor API 31Ch), read only: when it says
+ * that no other thread can run and none wakes soon, a yield would come
+ * straight back, so it is not made (k32_alone). */
+static const volatile struct {
+    u32 ms, slack, alone, due;
+} *hint;
+
 #define LOADER_STACK 0xAFFE0000u    /* 64 KiB at the top of a new process */
 
 int k32_have_vendor(void) { return have_vendor; }
@@ -98,6 +105,9 @@ void proc_init(void)
         procs[0].as_live = 1;
         t->kid = kid;
         have_vendor = 1;
+        u32 h = 0;
+        if (vcall(0x31C, &h, NULL) == 0)
+            hint = (void *)h;
         exc_init();
     }
 }
@@ -155,6 +165,7 @@ u64 k32_counts(void)
  * nested. */
 #define MAX_HOOKS 8
 static void (WINAPI *hooks[MAX_HOOKS])(void);
+static u32 nhooks;
 
 EXPORT BOOL WINAPI W98RW_AddIdleHook(void (WINAPI *fn)(void))
 {
@@ -164,6 +175,7 @@ EXPORT BOOL WINAPI W98RW_AddIdleHook(void (WINAPI *fn)(void))
     for (u32 i = 0; i < MAX_HOOKS; i++)
         if (!hooks[i]) {
             hooks[i] = fn;
+            nhooks = i + 1 > nhooks ? i + 1 : nhooks;
             return TRUE;
         }
     return FALSE;
@@ -171,10 +183,10 @@ EXPORT BOOL WINAPI W98RW_AddIdleHook(void (WINAPI *fn)(void))
 
 static void run_hooks(void)
 {
-    if (cur->in_hooks)
+    if (!nhooks || cur->in_hooks)
         return;
     cur->in_hooks = 1;
-    for (u32 i = 0; i < MAX_HOOKS; i++)
+    for (u32 i = 0; i < nhooks; i++)
         if (hooks[i])
             hooks[i]();
     cur->in_hooks = 0;
@@ -242,6 +254,17 @@ static void take_sent(void)
     fn();
 }
 
+/* the kernel's 312h would find no other thread to run: it was the last
+ * vendor call that touched threads, and no waiting thread can be due yet
+ * (ms lags the kernel's clock by at most slack) */
+static int k32_alone(void)
+{
+    if (!hint || hint->alone != k32_self()->kid + 1)
+        return 0;
+    u32 due = hint->due;
+    return due == 0xFFFFFFFFu || (int)(due - hint->ms) > (int)hint->slack;
+}
+
 /* Gives the CPU to the next thread that runs; once per round (and when
  * no other runs) the CPU rests until the next interrupt. Then the
  * messages sent to this thread meanwhile are taken. */
@@ -253,7 +276,7 @@ void k32_yield(void)
         return;
     }
     u32 b = 0;
-    if (vcall(0x312, &b, NULL))
+    if (k32_alone() || vcall(0x312, &b, NULL))
         idle();
     proc_reap();
     take_sent();
@@ -389,7 +412,7 @@ void k32_sleep(u32 ms)
 {
     if (!ms) {
         u32 b = 0;
-        if (have_vendor)
+        if (have_vendor && !k32_alone())
             vcall(0x312, &b, NULL);
         proc_reap();
         take_sent();

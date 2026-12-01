@@ -687,6 +687,7 @@ static void ct_reset(void)
     cts[0].state = CT_RUN;
     ct_cur = 0;
     ct_top = 1;
+    sched_hint.alone = 0;
 }
 
 /* r (the frame we return to) becomes thread n's context. The quantum
@@ -724,8 +725,12 @@ static int ct_ready(struct ct *t, u32 *now)
     if (t->wake_input && t->wake_irqs != irq_events)
         goto wake;
     if (t->wake_ms != NO_DUE) {
-        if (*now == NO_DUE)
+        if (*now == NO_DUE) {
+            /* not yet, whatever the PIT says: no port I/O */
+            if ((int)(t->wake_ms - vtd_ms_seen()) > (int)vtd_ms_slack())
+                return 0;
             *now = vtd_ms();
+        }
         if ((int)(*now - t->wake_ms) >= 0)
             goto wake;
     }
@@ -768,6 +773,17 @@ static int ct_next_any(int same_as, int *wrapped, int any)
 }
 
 static int ct_next(int same_as, int *wrapped) { return ct_next_any(same_as, wrapped, 0); }
+
+/* The earliest time a waiting thread wakes, NO_DUE if none has one. */
+static u32 ct_first_due(void)
+{
+    u32 due = NO_DUE, now = vtd_ms_seen();
+    for (u32 i = 0; i < ct_top; i++)
+        if (cts[i].state == CT_WAIT && cts[i].wake_ms != NO_DUE &&
+            (due == NO_DUE || (int)(cts[i].wake_ms - now) < (int)(due - now)))
+            due = cts[i].wake_ms;
+    return due;
+}
 
 /* the timer, while the client's VM runs: another thread, of any process,
  * gets the CPU after a quantum in the program's own code. So a program
@@ -895,11 +911,24 @@ static int exc_deliver(struct regs *r)
  *   318h  wait for messages until woken, a time or an interrupt (see there)
  *   319h  wake waiting thread EBX (-1: all)
  *   31Ah  wake thread EBX, switch to it and wait (EDX = ms) as 318h
- *   31Bh  wake waiting thread EBX and switch to it; the caller stays ready */
+ *   31Bh  wake waiting thread EBX and switch to it; the caller stays ready
+ *   31Ch  EBX = the address of the scheduler's hint page (struct
+ *         sched_hint, read only), shared by all address spaces. When
+ *         312h finds no other thread that can run, it leaves the caller's
+ *         id + 1 in alone and the first wake time of the waiting threads
+ *         in due. Until something else happens (another vendor call that
+ *         changes threads, a hardware interrupt but the timer) the
+ *         caller's next 312h would find the same as long as due is more
+ *         than slack ms after ms: KERNEL32 does not make it then. */
+
+/* vendor calls that change no thread: the hint stays */
+#define HINT_KEEPS(fn) ((fn) == 0x312 || (fn) == 0x313 || (fn) == 0x31C)
 
 static void as_vendor_call(struct regs *r)
 {
     u32 a = r->ebx;
+    if (!HINT_KEEPS(r->eax))
+        sched_hint.alone = 0;
     switch (r->eax) {
     case 0x310: {
         u32 as = r->edx == 0xFFFFFFFFu ? cur_as : r->edx;
@@ -940,8 +969,22 @@ static void as_vendor_call(struct regs *r)
     case 0x312: {
         int w = 1, n = ct_next(0, &w);
         r->eax = (u32)w;
-        if (n >= 0)
+        if (n >= 0) {
             ct_switch(r, (u32)n);
+            return;
+        }
+        sched_hint.due = ct_first_due();
+        sched_hint.alone = ct_cur + 1;
+        return;
+    }
+    case 0x31C: {
+        int b = block_new();
+        u32 lin = b < 0 ? 0 : shared_take(1);
+        if (!lin || !mm_map_user(lin, V2P(&sched_hint), 0)) { r->eax = 8; return; }
+        blocks[b].lin = lin; blocks[b].size = 4096; blocks[b].npages = 1;
+        blocks[b].used = 1; blocks[b].phys_map = 1; blocks[b].as = AS_SHARED;
+        r->ebx = lin;
+        r->eax = 0;
         return;
     }
     case 0x318: {
@@ -1157,13 +1200,12 @@ static void rm_call(struct regs *r, u32 fn)
         return;
     }
     u16 cs = 0, ip = 0;
-    struct regs save = *r;
+    u32 fl = r->eflags;
     if (fn == 0x0300) {
         cs = peek16(vec * 4u + 2);
         ip = peek16(vec * 4u);
     }
-    if (!to_rm(r, done_rmcs, 0, 0, fn != 0x0301)) {
-        *r = save;
+    if (!to_rm(r, done_rmcs, 0, 0, fn != 0x0301)) {     /* r as it was */
         err(r, 0x8016);
         return;
     }
@@ -1176,10 +1218,10 @@ static void rm_call(struct regs *r, u32 fn)
     }
     r->cs = cs;
     r->eip = ip;
-    r->eflags = (r->eflags & ~(EFL_IF | EFL_TF)) | (fn == 0x0300 ? 0 : (save.eflags & EFL_IF));
+    r->eflags = (r->eflags & ~(EFL_IF | EFL_TF)) | (fn == 0x0300 ? 0 : (fl & EFL_IF));
     if (r->ss != cl.privseg) {      /* caller's own stack: push the return frame there */
         if (fn != 0x0301)
-            v86_push16(r, (u16)save.eflags);
+            v86_push16(r, (u16)fl);
         v86_push16(r, ret_seg);
         v86_push16(r, ret_off);
     }
@@ -1270,7 +1312,7 @@ static void int31(struct regs *r)
     if (fn >= 0x0100 && fn <= 0x0102 &&
         vm_dos_gate(r, fn == 0x0100 ? 0x48 : fn == 0x0101 ? 0x49 : 0x4A, 2))
         return;
-    if (fn == 0x0300 && (u8)r->ebx == 0x21 &&
+    if (fn == 0x0300 && (u8)r->ebx == 0x21 && vm_count > 1 &&
         vm_dos_gate(r, peek8(ptr((u16)r->es, rd(r, r->edi)) + 29), 2))
         return;
     if (dpmi_trace)
@@ -1769,8 +1811,6 @@ int dpmi_trap(struct regs *r)
     }
     if (r->vec == 13 && (r->err & 2)) { /* INT n hit a DPL-0 gate */
         u8 vec = (u8)(r->err >> 3);
-        uptr ip = ptr((u16)r->cs, r->eip);
-        u8 op = peek8(ip);
         if (sel_host16 && (r->cs & ~3) == (sel_host16 & ~3) && r->eip >= STUB_PMAPI &&
             r->eip < STUB_PMAPI + MAX_PMAPI * 4 && !(r->eip & 3)) {
             u32 cs = r->cs, eip = r->eip;
@@ -1812,7 +1852,8 @@ int dpmi_trap(struct regs *r)
         }
         if (vec == 0x21 && is_default(0x21) && vm_dos_gate(r, (u8)(r->eax >> 8), 0))
             return 1;
-        r->eip += op == 0xCD ? 2 : 1;
+        /* INT n is two bytes; only INT3 (CCh) and INTO (CEh) are one */
+        r->eip += (vec == 3 || vec == 4) && peek8(ptr((u16)r->cs, r->eip)) != 0xCD ? 1 : 2;
         if (dpmi_trace && vec != 0x31)
             kprintf("dpmi: INT %x ax=%x bx=%x cx=%x dx=%x es:di=%x:%x\n", vec, LO16(r->eax), LO16(r->ebx), LO16(r->ecx), LO16(r->edx), LO16(r->es), LO16(r->edi));
         if (vec == 0x31) {

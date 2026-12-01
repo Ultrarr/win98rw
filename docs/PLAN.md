@@ -42,7 +42,7 @@ only the links.
 | DirectDraw (DX-2) | DirectDraw 1–7 on the software HEL done (`DDRAW.DLL`, `DXTEST`); next: the driver's HAL | [directx/plan.md](directx/plan.md#stage-dx-2-directdraw-on-the-hel-l---first-priority) |
 | Direct3D (DX-6) | Direct3D 3–7 with a software rasterizer done; next: MIP levels, MMX loops, 8-bit Ramp targets, comparison with Windows 98 | [directx/d3d.md](directx/d3d.md) |
 | WINMM and DirectSound (DX-3) | `WINMM.DLL` with five chip drivers, FM MIDI and the MCI sequencer, `DSOUND.DLL` on a software mixer done; next: MCI for .WAV and CD audio, recording, native DS-XG | [directx/plan.md](directx/plan.md#stage-dx-3-directsound-l) |
-| Speed | measurements on every CI run and the profiler done; boot, memory, program start, windows and messages beat Windows 98 on all three profiles; next: a cheaper `Sleep(0)` (the idle row), file calls without a trip through DOS for each | [BENCH.md](BENCH.md) |
+| Speed | measurements on every CI run and the profiler done; every row, the idle CPU too, beats Windows 98 on all three profiles; next: file calls without a trip through DOS for each | [BENCH.md](BENCH.md) |
 | Reliability | running out of memory fails one request instead of stopping the kernel, memory is charged when it is committed, bad pointers and stacks of a client fault the client; a failed DLL load is undone, the registry is written soon after a change, open files, a current directory for each process, the memory hole at 15 MiB; next: the fixed tables | this file, "Reliability" |
 | Cyrillic | code pages, fonts, keyboard layout and Russian text in the programs done; next: the 866 DOS font and KEYB | [NLS.md](NLS.md) |
 | 86Box | test machines close to the laptops | [../86box/README.md](../86box/README.md), [TESTING.md](TESTING.md) |
@@ -380,12 +380,17 @@ reference: [directx/README.md](directx/README.md). In short:
   window repaint only what changed, text is drawn glyph by glyph over the
   rows with ink, a program started again comes from memory, the last INI
   file is cached, DOS break checking is off under Win32
-- [ ] The idle row: `Sleep(0)` costs about 690 instructions against about
-  400 on Windows 98 (a clock that needs no PIT read, less work on the way
-  out of the kernel)
-- [ ] File calls: every `FindNext`, read and open is a trip to DOS in V86
-  mode (1,500 instructions before DOS does anything) and a disk read
-  through the BIOS; a disk cache or a file system driver of our own
+- [x] The idle row ahead of Windows 98 on all three profiles: `Sleep(0)`
+  and other yields skip the kernel when its scheduler hint page (vendor
+  API 31Ch) says no other thread can run; the scheduler reads the PIT
+  only for a thread whose wake time may have come. A DOS call costs
+  about 1,900 instructions instead of 2,200, and a new process loads its
+  program from the file CreateProcess has already opened
+- [ ] File calls: every `FindNext`, read and open is still a trip to DOS
+  in V86 mode (about 1,550 instructions before DOS does anything, three
+  traps, one of them DOS's INT 2Ah) and a disk read through the BIOS; an
+  open by name is about 16,000 instructions in FreeDOS; a disk cache or
+  a file system driver of our own
 - [x] Profiler for QEMU (`scripts/qprof.sh`, `tools/qprof/`,
   [BENCH.md](BENCH.md))
 - [ ] **In progress:** 86Box test machines
