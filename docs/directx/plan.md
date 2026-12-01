@@ -95,6 +95,20 @@ MCI CD audio and MCI wave audio are stubs for now.
 
 ## Stage DX-1: infrastructure, identity, stubs (S)
 
+**Status:** COM activation is in `OLE32.DLL` (`w32/ole32/com.c`):
+`CoInitialize(Ex)` counted per thread (`S_FALSE` again,
+`RPC_E_CHANGED_MODE` for the other model), `CoGetClassObject` and
+`CoCreateInstance(Ex)` through the class objects the process registered
+with `CoRegisterClassObject` and then
+`HKCR\CLSID\{...}\InprocServer32`/`InprocHandler32`, `TreatAs`, each
+server DLL loaded once per process, `CoFreeUnusedLibraries` with
+`DllCanUnloadNow`, `CLSIDFromProgID`/`ProgIDFromCLSID`, a ProgID in
+`CLSIDFromString`. Our choices: a thread may use COM once any thread of its
+process has called `CoInitialize` (one implicit apartment); the last
+`CoUninitialize` frees only the servers that say they can go; there are no
+local (EXE) servers. `COMTEST` with its server `COMTDLL.DLL` checks it in
+CI. The rest of this stage is next.
+
 - `docs/directx/files.txt`: the file list and versions of the reference
   runtime (directory listing of the reference image), and the registry keys
   DirectX 8.1 creates (exported with REGEDIT from the reference image;
