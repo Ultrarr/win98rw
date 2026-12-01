@@ -332,8 +332,10 @@ reference: [directx/README.md](directx/README.md). In short:
 - [ ] DX-2 DirectDraw: the HEL is done (`DDRAW.DLL`, DirectDraw 1–7,
   `DXTEST`, #46, [directx/ddraw.md](directx/ddraw.md)); next: the
   driver's HAL, more blitters
-- [ ] DX-3 DirectSound: the HEL is done (`DSOUND.DLL`, `DSTEST`, #47); next:
-  notification events, MMX, drivers for other chips
+- [ ] DX-3 DirectSound: the HEL is done (`DSOUND.DLL`, `DSTEST`, #47),
+  notification events, drivers for the other chips, the MMX mixer
+  ([directx/dsound.md](directx/dsound.md)); next: capture,
+  `IKsPropertySet`
 - [ ] DX-4 DirectInput: keyboard, mouse and game port joysticks done
   (`DINPUT.DLL`, `DINPUT8.DLL`, WINMM `joy*`, the control panel's game
   controllers page, `DITEST`, [directx/dinput.md](directx/dinput.md));

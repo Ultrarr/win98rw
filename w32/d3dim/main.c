@@ -12,6 +12,7 @@ W98RW_DDSURFACELCL dd_lcl;
 W98RW_DDSURFACESTAMP dd_stamp;
 W98RW_DDSURFACEPALETTE dd_palette;
 W98RW_DDSURFACELOST dd_lost;
+W98RW_DDSURFACEMANAGED dd_managed;
 
 /* ---------------------------------------------------------------- math */
 
@@ -273,7 +274,8 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
         dd_stamp = (W98RW_DDSURFACESTAMP)(void *)GetProcAddress(dd, "W98RW_DDSurfaceStamp");
         dd_palette = (W98RW_DDSURFACEPALETTE)(void *)GetProcAddress(dd, "W98RW_DDSurfacePalette");
         dd_lost = (W98RW_DDSURFACELOST)(void *)GetProcAddress(dd, "W98RW_DDSurfaceLost");
-        if (!dd_lcl || !dd_stamp || !dd_palette || !dd_lost)
+        dd_managed = (W98RW_DDSURFACEMANAGED)(void *)GetProcAddress(dd, "W98RW_DDSurfaceManaged");
+        if (!dd_lcl || !dd_stamp || !dd_palette || !dd_lost || !dd_managed)
             return FALSE;           /* another DDRAW.DLL */
         cpu_detect();
         sw_init();
