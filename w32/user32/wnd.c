@@ -26,6 +26,7 @@ HWND (WINAPI *gdi_dc_window)(HDC);
 void (WINAPI *gdi_cursor)(int, int, int);
 void (WINAPI *gdi_screen_size)(int *, int *);
 int (WINAPI *gdi_rgn_rects)(HRGN, RECT *, int);
+BOOL (WINAPI *gdi_fill)(HDC, const RECT *, HBRUSH);
 int scr_w = 640, scr_h = 480;
 
 #define H2I(h) ((((u32)(h)) - 0x4000) >> 2)
@@ -1962,6 +1963,7 @@ void gdi_link(void)
     gdi_cursor = (void *)GetProcAddress(g, "W98RW_GdiCursor");
     gdi_screen_size = (void *)GetProcAddress(g, "W98RW_GdiScreenSize");
     gdi_rgn_rects = (void *)GetProcAddress(g, "W98RW_GdiRgnRects");
+    gdi_fill = (void *)GetProcAddress(g, "W98RW_GdiFill");
 }
 
 /* the screen, the desktop window and the built-in classes come on first use */

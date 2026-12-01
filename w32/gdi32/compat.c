@@ -14,7 +14,7 @@ static HRGN rgn_from_rl(const struct rl *l)
     HRGN h = CreateRectRgn(0, 0, 0, 0);
     struct gobj *o = h ? obj_get(h, O_RGN) : NULL;
     if (o)
-        *o->u.rgn = *l;
+        rl_copy(o->u.rgn, l);
     return h;
 }
 

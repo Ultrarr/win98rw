@@ -73,6 +73,7 @@ extern HWND (WINAPI *gdi_dc_window)(HDC);
 extern void (WINAPI *gdi_cursor)(int, int, int);
 extern void (WINAPI *gdi_screen_size)(int *, int *);
 extern int (WINAPI *gdi_rgn_rects)(HRGN, RECT *, int);
+extern BOOL (WINAPI *gdi_fill)(HDC, const RECT *, HBRUSH);
 extern int scr_w, scr_h;
 void gdi_link(void);
 HDC dc_for(struct wnd *w, int client, const RECT *clip);   /* clip: screen coordinates or NULL */

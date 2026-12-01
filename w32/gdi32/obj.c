@@ -20,16 +20,28 @@ struct gobj *obj_get(HGDIOBJ h, int type)
     return &objs[i];
 }
 
+/* no slot below this one is free: a new object takes the lowest free
+ * slot without looking at the used ones before it */
+static int obj_low = 1;
+
 HGDIOBJ obj_new(int type)
 {
-    for (int i = 1; i < MAX_OBJ; i++)
+    for (int i = obj_low; i < MAX_OBJ; i++)
         if (objs[i].type == O_FREE) {
             memset(&objs[i], 0, sizeof objs[i]);
             objs[i].type = (u8)type;
+            obj_low = i + 1;
             return I2H(i);
         }
     SetLastError(ERROR_NOT_ENOUGH_MEMORY);
     return NULL;
+}
+
+static void obj_free(struct gobj *o)
+{
+    o->type = O_FREE;
+    if (o - objs < obj_low)
+        obj_low = (int)(o - objs);
 }
 
 static HPEN new_pen(int style, int width, COLORREF c)
@@ -194,7 +206,11 @@ EXPORT HRGN WINAPI CreateRectRgn(int l, int t, int r, int b)
     HGDIOBJ h = obj_new(O_RGN);
     if (!h)
         return NULL;
-    struct rl *x = mem_alloc(sizeof *x);
+    struct rl *x = mem_alloc_raw(sizeof *x);    /* rl_set: only the rectangles in use matter */
+    if (!x) {
+        obj_free(obj_get(h, 0));
+        return NULL;
+    }
     RECT rc;
     rc_set(&rc, imin(l, r), imin(t, b), imax(l, r), imax(t, b));
     rl_set(x, &rc);
@@ -220,13 +236,15 @@ EXPORT int WINAPI CombineRgn(HRGN d, HRGN a, HRGN b, int mode)
     struct rl *xd = rgn(d), *xa = rgn(a), *xb = rgn(b);
     if (!xd || !xa || (mode != RGN_COPY && !xb))
         return ERROR;
-    struct rl r = *xa;
+    struct rl r;
+    rl_copy(&r, xa);
     switch (mode) {
     case RGN_AND: rl_and_rl(&r, xb); break;
     case RGN_OR: rl_add(&r, xb); break;
     case RGN_DIFF: for (int i = 0; i < xb->n; i++) rl_sub(&r, &xb->r[i]); break;
     case RGN_XOR: {
-        struct rl t = *xb;
+        struct rl t;
+        rl_copy(&t, xb);
         for (int i = 0; i < xa->n; i++) rl_sub(&t, &xa->r[i]);
         for (int i = 0; i < xb->n; i++) rl_sub(&r, &xb->r[i]);
         rl_add(&r, &t);
@@ -235,7 +253,7 @@ EXPORT int WINAPI CombineRgn(HRGN d, HRGN a, HRGN b, int mode)
     case RGN_COPY: break;
     default: return ERROR;
     }
-    *xd = r;
+    rl_copy(xd, &r);
     return rgn_kind(xd);
 }
 EXPORT int WINAPI OffsetRgn(HRGN h, int dx, int dy) { struct rl *x = rgn(h); if (!x) return ERROR; rl_off(x, dx, dy); return rgn_kind(x); }
@@ -258,10 +276,11 @@ EXPORT BOOL WINAPI EqualRgn(HRGN a, HRGN b)
     struct rl *x = rgn(a), *y = rgn(b);
     if (!x || !y)
         return FALSE;
-    struct rl t = *x;
+    struct rl t;
+    rl_copy(&t, x);
     for (int i = 0; i < y->n; i++) rl_sub(&t, &y->r[i]);
     if (t.n) return FALSE;
-    t = *y;
+    rl_copy(&t, y);
     for (int i = 0; i < x->n; i++) rl_sub(&t, &x->r[i]);
     return !t.n;
 }
@@ -287,12 +306,39 @@ struct dc *dc_get(HDC h)
 
 void dc_update(struct dc *d)
 {
-    d->eff = d->vis;
+    rl_copy(&d->eff, &d->vis);
     if (d->has_clip) {
-        struct rl c = d->clip;
+        struct rl c;
+        rl_copy(&c, &d->clip);
         rl_off(&c, d->org_x, d->org_y);
         rl_and_rl(&d->eff, &c);
     }
+}
+
+/* A DC is mostly its three lists of rectangles, which are filled as far
+ * as they are used: only what is before them is zeroed, and a few freed
+ * DCs are kept for the next GetDC or BeginPaint (there is one of those
+ * per message that paints). */
+#define DC_SPARE 4
+static struct dc *dc_spare[DC_SPARE];
+static int dc_nspare;
+
+static void dc_copy(struct dc *d, const struct dc *s)
+{
+    memcpy(d, s, __builtin_offsetof(struct dc, vis));
+    rl_copy(&d->vis, &s->vis);
+    rl_copy(&d->clip, &s->clip);
+    rl_copy(&d->eff, &s->eff);
+}
+
+static struct dc *dc_alloc(void)
+{
+    struct dc *d = dc_nspare ? dc_spare[--dc_nspare] : mem_alloc_raw(sizeof *d);
+    if (!d)
+        return NULL;
+    memset(d, 0, __builtin_offsetof(struct dc, vis));
+    d->vis.n = d->clip.n = d->eff.n = 0;
+    return d;
 }
 
 static void dc_defaults(struct dc *d)
@@ -318,7 +364,11 @@ static HDC dc_new(struct surf *s, int type)
     HGDIOBJ h = obj_new(type);
     if (!h)
         return NULL;
-    struct dc *d = mem_alloc(sizeof *d);
+    struct dc *d = dc_alloc();
+    if (!d) {
+        obj_free(obj_get(h, 0));
+        return NULL;
+    }
     obj_get(h, 0)->u.dc = d;
     d->self = h;
     d->s = s;
@@ -366,9 +416,12 @@ EXPORT BOOL WINAPI DeleteDC(HDC h)
         mem_free(n);
     }
     if (d->def_bitmap)
-        obj_get(d->def_bitmap, 0)->type = O_FREE;
-    mem_free(d);
-    o->type = O_FREE;
+        obj_free(obj_get(d->def_bitmap, 0));
+    if (dc_nspare < DC_SPARE)
+        dc_spare[dc_nspare++] = d;
+    else
+        mem_free(d);
+    obj_free(o);
     return TRUE;
 }
 
@@ -456,7 +509,7 @@ EXPORT BOOL WINAPI DeleteObject(HGDIOBJ h)
     case O_PAL: mem_free(o->u.pal); break;
     case O_RGN: mem_free(o->u.rgn); break;
     }
-    o->type = O_FREE;
+    obj_free(o);
     return TRUE;
 }
 
@@ -616,7 +669,7 @@ EXPORT int WINAPI SaveDC(HDC h)
     struct dc *c = mem_alloc(sizeof *c);
     if (!c)
         return 0;
-    *c = *d;
+    dc_copy(c, d);
     d->save_next = c;
     return ++d->saved;
 }
@@ -630,11 +683,12 @@ EXPORT BOOL WINAPI RestoreDC(HDC h, int level)
         return FALSE;
     while (d->saved >= level && d->save_next) {
         struct dc *c = d->save_next;
-        struct rl vis = d->vis;
+        struct rl vis;
+        rl_copy(&vis, &d->vis);
         int ox = d->org_x, oy = d->org_y;
         HWND w = d->hwnd;
-        *d = *c;                        /* the visible region stays USER's */
-        d->vis = vis; d->org_x = ox; d->org_y = oy; d->hwnd = w;
+        dc_copy(d, c);                  /* the visible region stays USER's */
+        rl_copy(&d->vis, &vis); d->org_x = ox; d->org_y = oy; d->hwnd = w;
         struct gobj *b = obj_get(d->bitmap, O_BITMAP);
         if (b && d->def_bitmap)
             d->s = b->u.bmp;
@@ -681,7 +735,7 @@ static void clip_all(struct dc *d)
     if (d->has_clip)
         return;
     /* no clip region yet: start from the whole visible area, in device coordinates */
-    d->clip = d->vis;
+    rl_copy(&d->clip, &d->vis);
     rl_off(&d->clip, -d->org_x, -d->org_y);
     d->has_clip = 1;
 }
@@ -722,7 +776,7 @@ EXPORT int WINAPI GetClipRgn(HDC h, HRGN r)
         return -1;
     if (!d->has_clip)
         return 0;
-    *x = d->clip;
+    rl_copy(x, &d->clip);
     return 1;
 }
 EXPORT BOOL WINAPI PtVisible(HDC h, int x, int y) { DC_OR(FALSE); return rl_hit(&d->eff, lx(d, x), ly(d, y)); }

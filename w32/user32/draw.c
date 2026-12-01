@@ -200,7 +200,10 @@ static HBRUSH real_brush(HBRUSH b)
 
 EXPORT int WINAPI FillRect(HDC dc, const RECT *r, HBRUSH b)
 {
-    HBRUSH o = SelectObject(dc, real_brush(b));
+    b = real_brush(b);
+    if (gdi_fill)
+        return gdi_fill(dc, r, b);
+    HBRUSH o = SelectObject(dc, b);
     PatBlt(dc, r->left, r->top, r->right - r->left, r->bottom - r->top, PATCOPY);
     SelectObject(dc, o);
     return 1;
@@ -210,13 +213,13 @@ EXPORT int WINAPI FrameRect(HDC dc, const RECT *r, HBRUSH b)
 {
     if (rc_empty(r))
         return 0;
-    HBRUSH o = SelectObject(dc, real_brush(b));
-    int w = r->right - r->left, h = r->bottom - r->top;
-    PatBlt(dc, r->left, r->top, w, 1, PATCOPY);
-    PatBlt(dc, r->left, r->bottom - 1, w, 1, PATCOPY);
-    PatBlt(dc, r->left, r->top, 1, h, PATCOPY);
-    PatBlt(dc, r->right - 1, r->top, 1, h, PATCOPY);
-    SelectObject(dc, o);
+    RECT e[4];
+    rc_set(&e[0], r->left, r->top, r->right, r->top + 1);
+    rc_set(&e[1], r->left, r->bottom - 1, r->right, r->bottom);
+    rc_set(&e[2], r->left, r->top, r->left + 1, r->bottom);
+    rc_set(&e[3], r->right - 1, r->top, r->right, r->bottom);
+    for (int i = 0; i < 4; i++)
+        FillRect(dc, &e[i], b);
     return 1;
 }
 

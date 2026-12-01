@@ -167,6 +167,11 @@ void *mem_alloc(unsigned n)
     return HeapAlloc(heap(), HEAP_ZERO_MEMORY, n ? n : 1);
 }
 
+void *mem_alloc_raw(unsigned n)
+{
+    return HeapAlloc(heap(), 0, n ? n : 1);
+}
+
 void mem_free(void *p)
 {
     if (p)
@@ -185,21 +190,6 @@ void dbgout(const char *fmt, ...)
 }
 
 /* ------------------------------------------------------------ rectangles */
-
-int rc_and(RECT *d, const RECT *a, const RECT *b)
-{
-    RECT r;
-    r.left = imax(a->left, b->left);
-    r.top = imax(a->top, b->top);
-    r.right = imin(a->right, b->right);
-    r.bottom = imin(a->bottom, b->bottom);
-    if (rc_empty(&r)) {
-        rc_set(d, 0, 0, 0, 0);
-        return 0;
-    }
-    *d = r;
-    return 1;
-}
 
 void rc_union(RECT *d, const RECT *a, const RECT *b)
 {
@@ -262,7 +252,7 @@ void rl_sub(struct rl *l, const RECT *c)
         rl_push(&out, a.left, x.top, x.left, x.bottom);         /* left */
         rl_push(&out, x.right, x.top, a.right, x.bottom);       /* right */
     }
-    *l = out;
+    rl_copy(l, &out);
 }
 
 void rl_and_rl(struct rl *l, const struct rl *m)
@@ -275,7 +265,7 @@ void rl_and_rl(struct rl *l, const struct rl *m)
             if (rc_and(&x, &l->r[i], &m->r[j]))
                 rl_push(&out, x.left, x.top, x.right, x.bottom);
         }
-    *l = out;
+    rl_copy(l, &out);
 }
 
 void rl_add(struct rl *l, const struct rl *m)

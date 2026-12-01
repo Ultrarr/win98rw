@@ -261,6 +261,32 @@ int glyph(const struct face *f, u8 c, const u8 **bits)
     return (int)w;
 }
 
+/* The widths of all 256 characters of a face, made when text in it is
+ * first measured: measuring a string is then one table look per
+ * character. NULL when a width does not fit a byte. */
+const u8 *face_widths(const struct face *cf)
+{
+    struct face *f = (struct face *)cf;
+    static u8 none;
+    if (f->cw)
+        return f->cw == &none ? NULL : f->cw;
+    u8 *t = mem_alloc(256);
+    if (!t)
+        return NULL;
+    for (int c = 0; c < 256; c++) {
+        const u8 *g;
+        int w = glyph(f, (u8)c, &g);
+        if (w > 255) {
+            mem_free(t);
+            f->cw = &none;
+            return NULL;
+        }
+        t[c] = (u8)w;
+    }
+    f->cw = t;
+    return t;
+}
+
 /* ----------------------------------------------------------- matching */
 
 static const char *const aliases[][2] = {

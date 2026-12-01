@@ -53,14 +53,23 @@ def main():
             return 'EXE ' + '|'.join(r)
         return '?%08x' % (pc & ~0xFFF)
 
+    entries = set()
+    for lo, hi, tag, a, n in mods:
+        entries.update(a)
     ph = collections.defaultdict(collections.Counter)
+    calls = collections.defaultdict(collections.Counter)
     tot = {}
     for line in open(out):
         p = line.split()
         if p[0] == 'T':
             tot[int(p[1])] = tuple(int(x) for x in p[2:5])
         else:
-            ph[int(p[0])][sym(int(p[1], 16))] += int(p[2])
+            pc = int(p[1], 16)
+            ph[int(p[0])][sym(pc)] += int(p[2])
+            # a block that starts at a function's first instruction ran
+            # once per call (or per jump back to the entry)
+            if pc in entries:
+                calls[int(p[0])][sym(pc)] += int(p[2]) // int(p[3])
     sel = [int(x) for x in sys.argv[3].split(',')] if len(sys.argv) > 3 else sorted(tot)
     top = int(sys.argv[4]) if len(sys.argv) > 4 else 25
     for p in sel:
@@ -72,8 +81,10 @@ def main():
         for s, c in ph[p].items():
             mc[s.split(':')[0].split(' ')[0]] += c
         print('   ' + ', '.join('%s %.1f%%' % (m, 100 * c / t[0]) for m, c in mc.most_common()))
+        print('%12s %6s %8s  %s' % ('instr', '', 'calls', 'function'))
         for s, c in ph[p].most_common(top):
-            print('%12d %5.1f%%  %s' % (c, 100 * c / t[0], s[:100]))
+            n = calls[p].get(s)
+            print('%12d %5.1f%% %8s  %s' % (c, 100 * c / t[0], n if n else '', s[:100]))
 
 
 if __name__ == '__main__':

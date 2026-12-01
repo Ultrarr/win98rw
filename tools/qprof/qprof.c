@@ -40,7 +40,28 @@ static void tb_exec(unsigned int cpu, void *u)
     }
 }
 
-static void set_phase(unsigned int cpu, void *u) { (void)cpu; phase = (unsigned)(uintptr_t)u; }
+/* 1-31 start a phase, 0 stops. 41h-5Fh start sub-phase 33-63 only while a
+ * phase is counting (for code other processes run meanwhile, like the
+ * shell's painting) and 40h returns to the phase it interrupted. */
+static unsigned outer;
+static void set_phase(unsigned int cpu, void *u)
+{
+    unsigned v = (unsigned)(uintptr_t)u;
+    (void)cpu;
+    if (v < 0x40) {
+        phase = v % 32;
+        outer = 0;
+    } else if (v == 0x40) {
+        if (outer) {
+            phase = outer;
+            outer = 0;
+        }
+    } else if (phase) {
+        if (!outer)
+            outer = phase;
+        phase = 32 + (v & 31);
+    }
+}
 static void on_hlt(unsigned int cpu, void *u) { (void)cpu; (void)u; if (phase) hlts[phase]++; }
 static void on_int(unsigned int cpu, void *u) { (void)cpu; (void)u; if (phase) ints[phase]++; }
 
@@ -79,7 +100,7 @@ static void translate(qemu_plugin_id_t id, struct qemu_plugin_tb *tb)
         size_t sz = insn_bytes(insn, b, sizeof b);
         if (sz == 5 && b[0] == 0xB8 && b[2] == 0x50 && b[3] == 0x52 && b[4] == 0x4D)
             qemu_plugin_register_vcpu_insn_exec_cb(insn, set_phase, QEMU_PLUGIN_CB_NO_REGS,
-                                                   (void *)(uintptr_t)(b[1] % NPH));
+                                                   (void *)(uintptr_t)(b[1] & 0x7F));
         else if (sz == 1 && b[0] == 0xF4)
             qemu_plugin_register_vcpu_insn_exec_cb(insn, on_hlt, QEMU_PLUGIN_CB_NO_REGS, NULL);
         else if (sz == 2 && b[0] == 0xCD)
