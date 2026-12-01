@@ -963,7 +963,7 @@ static int hit(int x, int y, int *item)
 
 static void on_mouse(UINT msg, int x, int y)
 {
-    int item, lv = hit(x, y, &item);
+    int item = -1, lv = hit(x, y, &item);
     int down = msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_LBUTTONDBLCLK;
     int up = msg == WM_LBUTTONUP || msg == WM_RBUTTONUP;
     if (lv < 0) {

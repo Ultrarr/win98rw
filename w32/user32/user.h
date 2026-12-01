@@ -116,6 +116,7 @@ void menu_register(void);
 /* scroll bars (scroll.c) */
 void sb_paint(struct wnd *w, int bar);
 void sb_track(struct wnd *w, int bar, int x, int y);    /* screen coordinates */
+void sb_arrow(HDC dc, const RECT *r, int dir, int enabled, int pressed);  /* 0 up 1 down 2 left 3 right */
 LRESULT WINAPI scrollbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
 
 /* caret (ctl.c) */
@@ -126,6 +127,7 @@ void caret_show_after_paint(struct wnd *w);
 void ctl_register(void);
 LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
 LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
+LRESULT WINAPI combo_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);   /* combo.c */
 void notify_parent(struct wnd *w, int code);   /* WM_COMMAND to the parent */
 HFONT ctl_font(HFONT f);
 /* dialogs: private words in the extra bytes after DWL_USER */

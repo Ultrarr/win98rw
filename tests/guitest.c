@@ -1,8 +1,8 @@
 /* GUITEST.EXE - a Win32 GUI program for win98rw's USER32.DLL and GDI32.DLL:
  * the screen device, windows and their messages, painting and clipping
  * (checked pixel by pixel), DIB sections and StretchDIBits, posted and
- * sent messages, timers, the shell hook, scroll bars, the EDIT, BUTTON
- * and LISTBOX controls, MessageBox closed by a timer pressing Enter, and
+ * sent messages, timers, the shell hook, scroll bars, the EDIT, BUTTON,
+ * LISTBOX and COMBOBOX controls, MessageBox closed by a timer pressing Enter, and
  * menus (a menu bar, popups, the keyboard, templates, the system menu),
  * a second GUITEST as a child process (/P) with a window of its own, and
  * a second thread with a window and a message loop.
@@ -70,6 +70,7 @@ static void pump(void)
 #define GREEN RGB(0, 255, 0)
 
 static int got_create, got_size, got_paint, got_destroy, got_user, got_timer, got_command, cmd_code;
+static int cb_log[32], cb_n;            /* COMBOBOX notifications, in order */
 static int size_cx, size_cy;
 static UINT shell_msg;
 static int shell_created;
@@ -117,6 +118,8 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_COMMAND:
         got_command = LOWORD(wp);
         cmd_code = HIWORD(wp);
+        if (LOWORD(wp) >= 13 && LOWORD(wp) <= 15 && cb_n < 32)
+            cb_log[cb_n++] = HIWORD(wp);
         return 0;
     case WM_DESTROY:
         got_destroy++;
@@ -452,6 +455,117 @@ static void test_threads(HINSTANCE inst, HWND mine)
     CloseHandle(thr_ready);
 }
 
+static int cb_saw(int code)
+{
+    for (int i = 0; i < cb_n; i++)
+        if (cb_log[i] == code)
+            return 1;
+    return 0;
+}
+
+/* the three COMBOBOX styles, with the keyboard and a mouse on the list */
+static void test_combo(HWND w, HINSTANCE inst)
+{
+    char tx[32];
+    HWND cl = CreateWindowExA(0, "ComboBox", NULL, WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL,
+                              270, 10, 100, 120, w, (HMENU)13, inst, NULL);
+    RECT wr;
+    GetWindowRect(cl, &wr);
+    SendMessageA(cl, CB_ADDSTRING, 0, (LPARAM)"pear");
+    SendMessageA(cl, CB_ADDSTRING, 0, (LPARAM)"apple");
+    SendMessageA(cl, CB_ADDSTRING, 0, (LPARAM)"plum");
+    SendMessageA(cl, CB_GETLBTEXT, 0, (LPARAM)tx);
+    if (!cl || SendMessageA(cl, CB_GETCOUNT, 0, 0) != 3 || !same(tx, "apple") || wr.bottom - wr.top > 40 ||
+        SendMessageA(cl, CB_GETCURSEL, 0, 0) != CB_ERR)
+        fail(75, "COMBOBOX (CBS_DROPDOWNLIST) items");
+    SendMessageA(cl, CB_SETCURSEL, 1, 0);
+    if (GetWindowTextA(cl, tx, sizeof tx) != 4 || !same(tx, "pear"))
+        fail(75, "COMBOBOX selection text");
+    SetFocus(cl);
+    cb_n = 0;
+    SendMessageA(cl, WM_KEYDOWN, VK_DOWN, 0);
+    int down = (int)SendMessageA(cl, CB_GETCURSEL, 0, 0);
+    SendMessageA(cl, WM_CHAR, 'a', 0);
+    if (down != 2 || !cb_saw(CBN_SELCHANGE) || SendMessageA(cl, CB_GETCURSEL, 0, 0) != 0)
+        fail(76, "COMBOBOX keyboard");
+
+    /* the button press drops the list, the release on an item takes it */
+    cb_n = 0;
+    POINT f = { (wr.right - wr.left) / 2, (wr.bottom - wr.top) / 2 };
+    SendMessageA(cl, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(f.x, f.y));
+    SendMessageA(cl, WM_LBUTTONUP, 0, MAKELPARAM(f.x, f.y));
+    RECT dr;
+    SendMessageA(cl, CB_GETDROPPEDCONTROLRECT, 0, (LPARAM)&dr);
+    if (!SendMessageA(cl, CB_GETDROPPEDSTATE, 0, 0) || !cb_saw(CBN_DROPDOWN) || GetCapture() != cl)
+        fail(77, "COMBOBOX drop-down");
+    int ih = (int)SendMessageA(cl, CB_GETITEMHEIGHT, 0, 0);
+    POINT it = { wr.left + 10, wr.bottom + 1 + ih + ih / 2 };     /* item 1 on the screen */
+    ScreenToClient(cl, &it);
+    SendMessageA(cl, WM_MOUSEMOVE, 0, MAKELPARAM(it.x, it.y));
+    SendMessageA(cl, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(it.x, it.y));
+    SendMessageA(cl, WM_LBUTTONUP, 0, MAKELPARAM(it.x, it.y));
+    if (SendMessageA(cl, CB_GETDROPPEDSTATE, 0, 0) || SendMessageA(cl, CB_GETCURSEL, 0, 0) != 1 ||
+        !cb_saw(CBN_SELENDOK) || !cb_saw(CBN_SELCHANGE) || cb_log[cb_n - 1] != CBN_CLOSEUP || GetCapture() == cl)
+        fail(77, "COMBOBOX choosing from the list");
+    cb_n = 0;
+    SendMessageA(cl, CB_SHOWDROPDOWN, TRUE, 0);
+    SendMessageA(cl, WM_KEYDOWN, VK_DOWN, 0);
+    int moved = (int)SendMessageA(cl, CB_GETCURSEL, 0, 0);
+    SendMessageA(cl, WM_KEYDOWN, VK_ESCAPE, 0);
+    if (moved != 2 || SendMessageA(cl, CB_GETDROPPEDSTATE, 0, 0) || SendMessageA(cl, CB_GETCURSEL, 0, 0) != 1 ||
+        !cb_saw(CBN_SELENDCANCEL) || cb_saw(CBN_SELCHANGE))
+        fail(78, "COMBOBOX cancelled with Esc");
+    pump();
+
+    /* CBS_DROPDOWN: an EDIT that the arrows fill from the list */
+    HWND cd = CreateWindowExA(0, "ComboBox", "start", WS_CHILD | WS_VISIBLE | CBS_DROPDOWN | CBS_AUTOHSCROLL,
+                              270, 40, 100, 100, w, (HMENU)14, inst, NULL);
+    HWND ed = GetWindow(cd, GW_CHILD);
+    SendMessageA(cd, CB_ADDSTRING, 0, (LPARAM)"one");
+    SendMessageA(cd, CB_ADDSTRING, 0, (LPARAM)"two");
+    GetWindowTextA(cd, tx, sizeof tx);
+    if (!ed || !same(tx, "start"))
+        fail(79, "COMBOBOX (CBS_DROPDOWN) text");
+    SendMessageA(cd, CB_SETCURSEL, 1, 0);
+    GetWindowTextA(ed, tx, sizeof tx);
+    if (!same(tx, "two"))
+        fail(79, "COMBOBOX edit follows the selection");
+    SetFocus(cd);
+    cb_n = 0;
+    SendMessageA(ed, WM_KEYDOWN, VK_UP, 0);
+    GetWindowTextA(cd, tx, sizeof tx);
+    int up = (int)SendMessageA(cd, CB_GETCURSEL, 0, 0);
+    SendMessageA(ed, WM_KEYDOWN, VK_END, 0);
+    SendMessageA(ed, WM_CHAR, 's', 0);
+    char t2[32];
+    GetWindowTextA(cd, t2, sizeof t2);
+    if (GetFocus() != ed || up != 0 || !same(tx, "one") || !cb_saw(CBN_SELCHANGE) || !cb_saw(CBN_EDITCHANGE) ||
+        !same(t2, "ones")) {
+        char b[96];
+        wsprintfA(b, "COMBOBOX edit and arrows: focus %d up %d '%s' '%s' sel %d edit %d", GetFocus() == ed, up, tx, t2,
+                  cb_saw(CBN_SELCHANGE), cb_saw(CBN_EDITCHANGE));
+        fail(80, b);
+    }
+
+    /* CBS_SIMPLE: the list is always there */
+    HWND cs = CreateWindowExA(0, "ComboBox", NULL, WS_CHILD | WS_VISIBLE | CBS_SIMPLE,
+                              380, 10, 100, 100, w, (HMENU)15, inst, NULL);
+    SendMessageA(cs, CB_ADDSTRING, 0, (LPARAM)"alpha");
+    SendMessageA(cs, CB_ADDSTRING, 0, (LPARAM)"beta");
+    GetWindowRect(cs, &wr);
+    int sel = (int)SendMessageA(cs, CB_SELECTSTRING, (WPARAM)-1, (LPARAM)"b");
+    GetWindowTextA(cs, tx, sizeof tx);
+    SendMessageA(cs, CB_SHOWDROPDOWN, TRUE, 0);
+    if (sel != 1 || !same(tx, "beta") || wr.bottom - wr.top != 100 || SendMessageA(cs, CB_GETDROPPEDSTATE, 0, 0))
+        fail(81, "COMBOBOX (CBS_SIMPLE)");
+    pump();
+    DestroyWindow(cl);
+    DestroyWindow(cd);
+    DestroyWindow(cs);
+    if (IsWindow(ed))
+        fail(81, "COMBOBOX destroyed with its parts");
+}
+
 void __stdcall start(void)
 {
     for (const char *c = GetCommandLineA(); *c; c++)
@@ -649,6 +763,7 @@ void __stdcall start(void)
     if (SendMessageA(lb, LB_GETCURSEL, 0, 0) != 2 || got_command != 12 || cmd_code != LBN_SELCHANGE)
         fail(37, "LISTBOX keyboard");
     pump();
+    test_combo(w, inst);
 
     /* MessageBox: a timer presses Enter on the focused (second) button */
     SetTimer(NULL, 0, 100, press_enter);
