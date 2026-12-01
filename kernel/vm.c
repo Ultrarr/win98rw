@@ -626,6 +626,7 @@ void vm_irq_kernel(u32 irq)
         const struct regs *fr = f == vm_cur ? vm_frame : &f->regs;
         if (vm_count > 1 && fr && (fr->eflags & EFL_VM)) {
             u8 b = inb(0x60);       /* the VMs read their keys from queues */
+            input_kbd_byte(b);
             if (f->kq_n < 16) {
                 f->kq[(f->kq_r + f->kq_n) & 15] = b;
                 f->kq_n++;
@@ -868,7 +869,7 @@ static void kbd_traps(int on)
     if (on == kbd_trapped)
         return;
     kbd_trapped = on;
-    io_trap(0x60, on);
+    io_trap(0x60, 1);               /* always: the keys for DirectInput (input.c) */
     io_trap(0x64, on);
     mod_ctrl = mod_alt = 0;
     if (!on)
@@ -894,7 +895,12 @@ static u32 kbd_in(u16 port, int size)
             v->kbd_pending = 1;
         return b;
     }
-    return v == vm_focus ? inb(0x60) : v->klast;
+    if (v != vm_focus)
+        return v->klast;
+    u8 st = inb(0x64), b = inb(0x60);
+    if ((st & 0x21) == 0x01)        /* a new byte from the keyboard */
+        input_kbd_byte(b);
+    return b;
 }
 
 static void kbd_out(u16 port, u32 val, int size)
@@ -955,6 +961,7 @@ void vm_irq1(struct regs *r)
     }
     u8 b = inb(0x60);
     outb(0x20, 0x61);
+    input_kbd_byte(b);
     if (hotkey(b))
         return;
     if (f->kq_n < 16) {

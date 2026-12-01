@@ -414,6 +414,7 @@ static void cleanup(void)
 {
     registry_client_gone();
     kdrv_client_gone();
+    input_client_gone();
     vm_owner_gone();                /* before its frame buffer mapping goes */
     as_switch(0);
     ct_reset();
@@ -1803,7 +1804,7 @@ int dpmi_trap(struct regs *r)
         r->eip += 2;                /* the vendor API, KERNEL32's way in: first */
         if (r->eax >= 0x300 && r->eax < 0x400)
             as_vendor_call(r);
-        else if (r->eax >= 0x400 && r->eax < 0x410)
+        else if (r->eax >= 0x400 && r->eax < 0x420)
             kdrv_vendor_call(r);
         else
             registry_vendor_call(r);
@@ -1831,7 +1832,7 @@ int dpmi_trap(struct regs *r)
                 r->eip += 2;            /* on to the RETF (before a thread switch) */
                 if (r->eax >= 0x300 && r->eax < 0x400)
                     as_vendor_call(r);
-                else if (r->eax >= 0x400 && r->eax < 0x410)
+                else if (r->eax >= 0x400 && r->eax < 0x420)
                     kdrv_vendor_call(r);
                 else
                     registry_vendor_call(r);
