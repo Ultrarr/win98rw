@@ -17,7 +17,7 @@ looked at ([CLEANROOM.md](../CLEANROOM.md)).
 | Way | Used by | Where in win98rw |
 |---|---|---|
 | `AVIFileOpen` / `AVIStreamGetFrame` + DrawDib or DirectDraw, `waveOut` or DirectSound for the sound | many DirectX 3-6 games with their own player loop | AVIFIL32 + MSVFW32 (done) |
-| `mciSendString("play intro.avi fullscreen")`, `MCIWndCreate` | simple intros, many 1995-1998 games | MCI `avivideo` driver MCIAVI32 (done), `MCIWnd` (next) |
+| `mciSendString("play intro.avi fullscreen")`, `MCIWndCreate` | simple intros, many 1995-1998 games | MCI `avivideo` driver MCIAVI32, `MCIWnd` in MSVFW32 (done) |
 | DirectShow: `IGraphBuilder::RenderFile` | DirectX 6+ games, MPEG-1 videos | QUARTZ.DLL (after COM activation) |
 | their own codec (Smacker, Bink, Duck TrueMotion) | many games | nothing to do: the game decodes and draws through DirectDraw/GDI itself |
 
@@ -198,6 +198,24 @@ the screen's own mode; a key or a mouse click there stops the play. No
 reverse play, recording, saving, freezing or signals; `set speed` takes
 only the normal speed.
 
+### MCIWnd
+
+`MCIWndCreate(parent, inst, style, "intro.avi")` (MSVFW32, `mciwnd.c`)
+makes a window of the class `MCIWndClass` that opens the file through MCI
+under an alias of its own, puts the device's video into itself (`window
+handle`, `put destination`) and keeps a play bar below it: a play/stop
+button and a position bar to click or drag. The `MCIWND*` macros of
+`vfw.h` send the MCI command messages (`MCI_PLAY`, `MCI_SEEK`, ...) and
+the `MCIWNDM_*` messages, A and W; `MCIWndSendString` sends a command with
+the device name left out. The `MCIWNDF_*` flags sit in the low word of
+the window style; the window sizes itself to the video unless told not
+to, and tells its owner of mode, position, size, media and errors when the
+`MCIWNDF_NOTIFY*` flags ask for it.
+
+Our choices: no menu button and no error message boxes (MCIWndGetError
+gives the error); `MCIWndOpenDialog`, `MCIWndNew`, recording, saving and
+reverse play are refused.
+
 ## Tests
 
 `AVITEST /T` (on `test.img`, after D3DTEST) opens the three files of
@@ -226,15 +244,15 @@ MCI it opens `CVID.AVI`, checks status, capability and where, plays it into
 its own window and compares the picture it ends on with frame 9 as
 DrawDib draws it, seeks and plays a part in milliseconds with a
 notification, stops a play (aborted notification), then plays `MSVC.AVI`
-full screen and `RLE.AVI` through `mciSendCommand`. `test-qemu.sh` finds
+full screen and `RLE.AVI` through `mciSendCommand`, then `RLE.AVI` again
+in an MCIWnd (length, device, size, a play to its end, home, ms, a
+command string, a step). `test-qemu.sh` finds
 their tones (660, 880 and 550 Hz) in QEMU's recording of the card. It prints a speed line (Cinepak 160x120 decoded and
 drawn on the 8-bit desktop, frames per second; QEMU's numbers do not mean
 much). It runs on Windows 98 too and writes `AVITEST.LOG` there.
 
 ## Not yet
 
-- `MCIWnd` (`MCIWndCreate` and its messages, the window with a play
-  button and a trackbar) in MSVFW32.
 - The wave mapper: `waveOutOpen(WAVE_MAPPER)` with an ADPCM format should
   convert through MSACM32, as Windows' mapper does; WINMM takes PCM only
   today.

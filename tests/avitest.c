@@ -12,7 +12,7 @@
  * conversion; MCI "avivideo" (MCIAVI32 through WINMM): status, the
  * picture after a play, positions, notifications, a play full screen and
  * one through mciSendCommand (their sound is checked from QEMU's
- * recording); then decoding speed in frames per second.
+ * recording); MCIWnd with RLE.AVI; then decoding speed in frames per second.
  *
  * Imports only AVIFIL32, MSVFW32, MSACM32, WINMM, USER32, GDI32 and KERNEL32 and runs on
  * Windows 98 too, for comparison: there it writes AVITEST.LOG instead of
@@ -693,6 +693,48 @@ static void test_mci(void)
     note("MCI: played CVID.AVI in %d ms, MSVC.AVI full screen, RLE.AVI", (int)took);
 }
 
+/* MCIWnd: RLE.AVI in a child window with its play bar */
+static void test_mciwnd(void)
+{
+    HWND w = MCIWndCreateA(win, NULL, WS_CHILD | WS_VISIBLE | MCIWNDF_NOMENU | MCIWNDF_NOTIFYMODE, "RLE.AVI");
+    CHECK(w != NULL, "MCIWndCreate");
+    char b[64];
+    CHECK(GetClassNameA(w, b, sizeof b) && is(b, "MCIWndClass"), "MCIWnd class %s", b);
+    CHECK(MCIWndGetDeviceID(w) != 0 && MCIWndCanPlay(w) && MCIWndCanWindow(w), "MCIWnd device");
+    CHECK(MCIWndGetLength(w) == 8 && MCIWndGetStart(w) == 0 && MCIWndGetEnd(w) == 8, "MCIWnd length %d", (int)MCIWndGetLength(w));
+    MCIWndGetDevice(w, b, sizeof b);
+    CHECK(is(b, "digitalvideo"), "MCIWnd device type %s", b);
+    MCIWndGetFileName(w, b, sizeof b);
+    CHECK(is(b, "RLE.AVI"), "MCIWnd file %s", b);
+    RECT r;
+    GetClientRect(w, &r);
+    CHECK(r.right == 128 && r.bottom > 96, "MCIWnd client %dx%d", (int)r.right, (int)r.bottom);
+    CHECK(MCIWndGetDest(w, &r) == 0 && r.right - r.left == 128 && r.bottom - r.top == 96, "MCIWnd destination");
+    CHECK(MCIWndGetMode(w, b, sizeof b) == MCI_MODE_STOP && is(b, "stopped"), "MCIWnd mode %s", b);
+    CHECK(MCIWndPlay(w) == 0, "MCIWndPlay");
+    DWORD t0 = GetTickCount();
+    int saw_play = 0;
+    while (GetTickCount() - t0 < 8000) {
+        pump();
+        LONG mode = MCIWndGetMode(w, NULL, 0);
+        if (mode == MCI_MODE_PLAY)
+            saw_play = 1;
+        else if (saw_play)
+            break;
+        Sleep(20);
+    }
+    CHECK(saw_play && MCIWndGetMode(w, NULL, 0) == MCI_MODE_STOP, "MCIWnd play did not end");
+    CHECK(MCIWndGetPosition(w) == 7, "MCIWnd position %d", (int)MCIWndGetPosition(w));
+    CHECK(MCIWndHome(w) == 0 && MCIWndGetPosition(w) == 0, "MCIWndHome");
+    CHECK(MCIWndUseTime(w) == 0 && MCIWndGetLength(w) == 800, "MCIWnd length in ms %d", (int)MCIWndGetLength(w));
+    CHECK(MCIWndSendString(w, "seek to 400") == 0 && MCIWndGetPositionString(w, b, sizeof b) == 400 && is(b, "400"),
+          "MCIWndSendString seek: %s", b);
+    CHECK(MCIWndStep(w, 1) == 0, "MCIWndStep");
+    MCIWndDestroy(w);
+    CHECK(!IsWindow(w), "MCIWndDestroy");
+    note("MCIWnd: played RLE.AVI");
+}
+
 /* all frames of CVID.AVI into the window, as a player would */
 static void play_speed(void)
 {
@@ -749,6 +791,7 @@ void WINAPI start(void)
         test_acm(&vidchecks[i]);
     pump();
     test_mci();
+    test_mciwnd();
     pump();
     play_speed();
     pump();

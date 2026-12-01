@@ -512,7 +512,7 @@ $(B)/DOSPRMPT.EXE: apps/dosprmpt/dosprmpt.c apps/dosprmpt/dosprmptres.h $(B)/dos
 # and AVIFIL32.DLL (reading AVI files), private to each process at
 # 070000000h and 070200000h. The decompressors are built for speed.
 # AVITEST.EXE checks them on the AVI files in tests/video.
-VFWSRC := w32/msvfw32/icm.c w32/msvfw32/drawdib.c w32/msvfw32/codec.c w32/lib/mini.c
+VFWSRC := w32/msvfw32/icm.c w32/msvfw32/drawdib.c w32/msvfw32/codec.c w32/msvfw32/mciwnd.c w32/lib/mini.c
 VFWDEC := $(patsubst w32/msvfw32/%.c,$(B)/obj/vfw_%.o,w32/msvfw32/cvid.c w32/msvfw32/msvc.c w32/msvfw32/rle.c)
 $(B)/obj/vfw_%.o: w32/msvfw32/%.c w32/msvfw32/msvfw.h w32/lib/mini.h
 	@mkdir -p $(B)/obj
@@ -520,7 +520,7 @@ $(B)/obj/vfw_%.o: w32/msvfw32/%.c w32/msvfw32/msvfw.h w32/lib/mini.h
 $(B)/MSVFW32.DLL: $(VFWSRC) $(VFWDEC) w32/msvfw32/msvfw.h w32/lib/mini.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x70000000 -Wl,-e,_DllMain@12 -o $@ $(VFWSRC) $(VFWDEC) \
-		-luser32 -lgdi32 -lkernel32 -lgcc
+		-lwinmm -luser32 -lgdi32 -lkernel32 -lgcc
 AVISRC := $(wildcard w32/avifil32/*.c) w32/lib/mini.c
 $(B)/AVIFIL32.DLL: $(AVISRC) w32/avifil32/avi.h w32/lib/mini.h $(B)/MSVFW32.DLL
 	@mkdir -p $(B)

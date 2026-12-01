@@ -367,12 +367,12 @@ C1MW, with FPS against Windows 98 on the same laptop.
 Status (video, 2026-12-01): Video for Windows first, see
 [video.md](video.md). `MSVFW32.DLL` (70000000h: the compression manager
 with codec DLLs from `[drivers32]`, DrawDib, our Cinepak, Microsoft
-Video 1 and RLE decompressors, bit-exact with FFmpeg's) and `AVIFIL32.DLL`
-(70200000h: AVI files, streams, IGetFrame) and `MSACM32.DLL` (70400000h:
-PCM conversion, IMA and MS ADPCM decoding) and the MCI `avivideo` driver
-`MCIAVI32.DLL` (70600000h) work; `AVITEST` in CI. Next: `MCIWnd`, then `QUARTZ.DLL` and
-`AMSTREAM.DLL` once COM activation is in (bases 70800000h, 70C00000h),
-MPEG-1 later.
+Video 1 and RLE decompressors, bit-exact with FFmpeg's, and MCIWnd),
+`AVIFIL32.DLL` (70200000h: AVI files, streams, IGetFrame), `MSACM32.DLL`
+(70400000h: PCM conversion, IMA and MS ADPCM decoding) and the MCI
+`avivideo` driver `MCIAVI32.DLL` (70600000h) work; `AVITEST` in CI.
+Next: `QUARTZ.DLL` and `AMSTREAM.DLL` on the COM activation now in OLE32
+(bases 70800000h, 70C00000h), MPEG-1 later.
 
 ## Stage DX-10: hosting native Windows 98 drivers (XL, a decision)
 

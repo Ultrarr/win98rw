@@ -201,8 +201,8 @@ frame twice its size and plays the Cinepak video in its window; it also
 converts each video's sound (IMA ADPCM, Microsoft ADPCM, 8-bit PCM) to
 16-bit PCM with `MSACM32.DLL` and compares the samples, and plays the
 videos through MCI: `CVID.AVI` in its window (a 660 Hz tone), `MSVC.AVI`
-full screen (880 Hz) and `RLE.AVI` (550 Hz); `test-qemu.sh` looks for the
-three tones in the recording. Expect
+full screen (880 Hz) and `RLE.AVI` (550 Hz), then `RLE.AVI` again in an
+MCIWnd window; `test-qemu.sh` looks for the three tones in the recording. Expect
 `AVITEST: PASS` and a `speed:` line with frames per second. To compare
 with Windows 98, copy `AVITEST.EXE` and the three `.AVI` files to the
 reference machine and run it there: it writes `AVITEST.LOG`
