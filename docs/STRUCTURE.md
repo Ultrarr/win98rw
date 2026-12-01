@@ -140,7 +140,8 @@ with these packages and compilers in `PATH`.
 
 | `make` target | What it does |
 |---|---|
-| `all` (default) | all programs and floppy images |
+| `all` (default) | all programs and floppy images; `CPU=pmmx` or `CPU=p2` for the Pentium MMX or Pentium II/Crusoe build in `build/pmmx/` or `build/p2/` ([BUILD.md](BUILD.md)); every target takes `CPU=` |
+| `cpus` | `images` of all three CPU builds |
 | `images` | `build/test.img`, `build/interactive.img`, `build/sound.img`, `build/bench.img` with `build/bench-hd.img`, and the `build/hd.img` hard disk (`scripts/mkimages.sh`) |
 | `test` | `all` + `hosttest` + running `test.img` in QEMU (`scripts/test-qemu.sh`) |
 | `hosttest` | unit tests on the host under ASan/UBSan |
@@ -253,4 +254,8 @@ Actions; the first build takes about half an hour), caches FreeDOS, runs
 `W98RW.COM/.SYS`, programs, `kernel.map`, test logs). Then it downloads
 `bench-results` of the last green `main` run, runs `scripts/bench.sh`,
 puts the table against Windows 98 and the previous run into the summary
-and publishes `bench-results` ([BENCH.md](BENCH.md)).
+and publishes `bench-results` ([BENCH.md](BENCH.md)). It does this in one
+job per CPU build (486, `pmmx`, `p2`), with the artifacts of the other two
+named `win98rw-images-pmmx`, `bench-results-pmmx` and so on; the
+`compare-cpus` job then compares the Pentium MMX and Pentium II builds
+with the 486 build ([BUILD.md](BUILD.md)).

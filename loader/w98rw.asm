@@ -19,11 +19,30 @@
 ; Exit codes: 0 ok, 1 CPU older than 386, 2 already in V86 mode,
 ;             3 A20 could not be enabled, 5 XMS driver loaded,
 ;             6 kernel missing or unreadable, 7 not in V86 after the kernel,
-;             8 a VxD file is missing or there are too many.
+;             8 a VxD file is missing or there are too many,
+;             9 the CPU is older than the one this build is compiled for.
+;
+; MIN_CPU (nasm -DMIN_CPU=n, Makefile CPU=...) is the processor the kernel
+; and the system DLLs of this build are compiled for (docs/BUILD.md):
+;   4  CPU=486   a 486 (EFLAGS.AC)
+;   5  CPU=pmmx  CPUID with MMX
+;   6  CPU=p2    CPUID with MMX, CMOV and an FPU (so FCMOV and FCOMI too)
+; The check uses the CPUID feature bits, not the family: the Crusoe
+; reports family 5 but has CMOV.
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
         cpu     686             ; CPUID/RDTSC are only executed after detection
+%ifndef MIN_CPU
+%define MIN_CPU 4
+%endif
+%if MIN_CPU == 6
+NEED_FEATURES equ (1 << 23) | (1 << 15) | 1     ; MMX, CMOV, FPU
+%elif MIN_CPU == 5
+NEED_FEATURES equ 1 << 23                       ; MMX
+%elif MIN_CPU != 4
+%error MIN_CPU must be 4, 5 or 6
+%endif
         bits    16
         org     100h
         jmp     near start
@@ -145,7 +164,7 @@ cpu_is_386:
         jnz     .is486
         mov     si, msg_cpu386
         call    print
-        jmp     cpu_done
+        jmp     cpu_old                 ; every build needs at least a 486
 .is486:
         ; ---- CPUID available if EFLAGS.ID (bit 21) toggles ----
         pushfd
@@ -198,6 +217,22 @@ cpu_is_386:
         mov     si, msg_crlf
         call    print
 cpu_done:
+%if MIN_CPU > 4
+        cmp     byte [has_cpuid], 0
+        je      cpu_old
+        mov     eax, [cpu_features]
+        and     eax, NEED_FEATURES
+        cmp     eax, NEED_FEATURES
+        je      cpu_ok
+%else
+        jmp     cpu_ok
+%endif
+cpu_old:
+        mov     si, msg_oldcpu
+        call    print
+        mov     al, 9
+        jmp     finish
+cpu_ok:
 
         ; ---- refuse to run under a V86 monitor ----
         smsw    ax
@@ -771,7 +806,18 @@ print_hex32:
 
 
 ; ---------------------------------------------------------------- data
-msg_banner   db 'win98rw loader', 13, 10, 0
+%if MIN_CPU == 6
+msg_banner   db 'win98rw loader, Pentium II/III and Crusoe build', 13, 10, 0
+msg_oldcpu   db 'This build of win98rw needs a CPU with MMX and CMOV (Pentium II/III, Crusoe).', 13, 10
+             db 'Use the Pentium MMX or the 486 build on this computer.', 13, 10, 0
+%elif MIN_CPU == 5
+msg_banner   db 'win98rw loader, Pentium MMX build', 13, 10, 0
+msg_oldcpu   db 'This build of win98rw needs a CPU with MMX (Pentium MMX, K6 or newer).', 13, 10
+             db 'Use the 486 build on this computer.', 13, 10, 0
+%else
+msg_banner   db 'win98rw loader, 486 build', 13, 10, 0
+msg_oldcpu   db 'win98rw needs a 486 or newer CPU.', 13, 10, 0
+%endif
 msg_need386  db 'CPU: 8086/286, a 386 or newer is required', 13, 10, 0
 msg_cpu386   db 'CPU: 386 class', 13, 10, 0
 msg_cpu486   db 'CPU: 486 class, no CPUID', 13, 10, 0

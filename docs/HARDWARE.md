@@ -17,6 +17,10 @@
 | 10 | Sony VAIO P VPCP11S1R | Atom Z540 | 2 GB | Intel GMA 500 | Realtek ALC275 | secondary |
 | 14 | Apple iBook G4 | PowerPC G4 | 512 MB | Radeon 9550 | Apple I2S | out of scope (not x86) |
 
+**Builds** ([BUILD.md](BUILD.md)): the 486 build for #1 (it runs on all
+of them), the Pentium MMX build for #2 and #4, the Pentium II/Crusoe
+build for #7, #5, #6, #13 and the secondary tier.
+
 **Main tier:** 486 to Pentium III and Transmeta Crusoe. The Libretto 20CT
 (486, 20 MB, no sound) sets the lower bound for speed and memory.
 

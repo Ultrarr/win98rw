@@ -12,10 +12,43 @@ ifeq ($(origin LD),default)
 LD := $(TC)ld
 endif
 OBJCOPY ?= $(TC)objcopy
-B := build
 comma := ,
 
-CFLAGS := -m32 -march=i486 -mtune=pentium -O2 -std=gnu11 -Wall -Wextra -Werror \
+# Target CPU. Each build is compiled for one class of processor and its
+# loader refuses to start on an older one (docs/BUILD.md):
+#   CPU=486   (default) i486 instructions, tuned for the 486; runs on every
+#             supported CPU. Output in build/.
+#   CPU=pmmx  Pentium MMX (and AMD K6): Pentium scheduling, MMX guaranteed.
+#             Output in build/pmmx/.
+#   CPU=p2    Pentium II/III and Transmeta Crusoe: i686 with CMOV, FCMOV and
+#             FCOMI, MMX, no SSE. Output in build/p2/.
+# `make cpus` builds the images of all three.
+# W32PROBE.EXE (the benchmark probe) and the test programs stay i486
+# programs in every build, so that what measures and what checks the
+# system is the same code on all three.
+CPU ?= 486
+ifeq ($(CPU),486)
+ARCH := -march=i486 -mtune=i486
+CPULEVEL := 4
+else ifeq ($(CPU),pmmx)
+ARCH := -march=pentium-mmx -mtune=pentium-mmx
+CPULEVEL := 5
+else ifeq ($(CPU),p2)
+# Inline copies and fills (struct assignments, memset of a structure): GCC's
+# Pentium Pro tuning uses a load/store loop at every size; the P6 and the
+# Crusoe move strings fast from about 64 bytes on, so rep movsd/stosd there
+P6STRING := -mmemcpy-strategy=unrolled_loop:64:noalign,rep_4byte:-1:noalign \
+	-mmemset-strategy=unrolled_loop:64:noalign,rep_4byte:-1:noalign
+ARCH := -march=pentium2 -mtune=pentium2 $(P6STRING)
+CPULEVEL := 6
+else
+$(error CPU must be 486, pmmx or p2)
+endif
+B ?= $(if $(filter 486,$(CPU)),build,build/$(CPU))
+# FreeDOS (scripts/freedos.sh) does not depend on the target CPU
+FD := build/freedos
+
+CFLAGS := -m32 $(ARCH) -O2 -std=gnu11 -Wall -Wextra -Werror \
 	-ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin \
 	-fno-asynchronous-unwind-tables -fno-omit-frame-pointer -mgeneral-regs-only \
 	-fno-delete-null-pointer-checks
@@ -26,7 +59,7 @@ all: images $(B)/W32PROBE.EXE $(B)/FM.EXE $(B)/CONTROL.EXE $(B)/DOSPRMPT.EXE $(B
 
 $(B)/W98RW.COM: loader/w98rw.asm
 	@mkdir -p $(B)
-	$(NASM) -f bin -w+all -o $@ $<
+	$(NASM) -f bin -w+all -DMIN_CPU=$(CPULEVEL) -o $@ $<
 
 # DOS test programs: tests/foo.asm -> build/FOO.COM
 TESTS := v86test xmstest pictest dpmitest vmtest doswtest vxdtest sbtest hdtest done
@@ -85,7 +118,7 @@ $(B)/fm.res.o: apps/fm/fm.rc apps/fm/fmres.h
 	$(WINDRES) -o $@ $<
 $(B)/FM.EXE: apps/fm/fm.c apps/fm/fmres.h $(B)/fm.res.o
 	@mkdir -p $(B)
-	$(MINGW) -Os -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+	$(MINGW) -Os $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 		-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib \
 		-fno-asynchronous-unwind-tables -e _start@0 -Wl,--subsystem,windows:4.0 \
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--disable-dynamicbase \
@@ -119,7 +152,7 @@ $(B)/cptab.h: tools/mkcp.py
 # (1.44 MB) keeps room
 $(B)/KERNEL32.DLL: $(K32SRC) w32/kernel32/k32.h common/ini.h $(B)/cptab.h
 	@mkdir -p $(B)
-	$(MINGW) -Os -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+	$(MINGW) -Os $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 		-ffreestanding -fno-builtin -nostdlib -shared -fno-asynchronous-unwind-tables -Icommon -I$(B) \
 		-Wl,--image-base,0xBFF70000 -Wl,--kill-at -Wl,-e,_k32_entry -Wl,--disable-dynamicbase \
 		-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s \
@@ -128,7 +161,7 @@ $(B)/KERNEL32.DLL: $(K32SRC) w32/kernel32/k32.h common/ini.h $(B)/cptab.h
 CRTSRC := $(wildcard w32/msvcrt/*.c)
 $(B)/MSVCRT.DLL: $(CRTSRC) w32/msvcrt/crt.h
 	@mkdir -p $(B)
-	$(MINGW) -O2 -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+	$(MINGW) -O2 $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 		-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib -shared \
 		-fno-asynchronous-unwind-tables -Wl,--image-base,0x78000000 -Wl,-e,_DllMain@12 \
 		-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s \
@@ -141,7 +174,7 @@ $(B)/MSVCRT.DLL: $(CRTSRC) w32/msvcrt/crt.h
 # KERNEL32 at 0BFF70000h with W32RUN's boot stack just below it. A DLL
 # that does not fit at its base is relocated into the process's own
 # memory instead and is no longer shared.
-GUIFLAGS := -O2 -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+GUIFLAGS := -O2 $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 	-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib -shared \
 	-fno-asynchronous-unwind-tables -Wl,--kill-at -Wl,--disable-dynamicbase \
 	-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s
@@ -328,7 +361,7 @@ DRVSRC := tools/drvinst/main.c tools/drvinst/inf.c tools/drvinst/install.c commo
 DRVHDR := $(wildcard tools/drvinst/*.h common/*.h)
 $(B)/DRVINST.EXE: $(DRVSRC) $(DRVHDR)
 	@mkdir -p $(B)
-	$(MINGW) -Os -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation \
+	$(MINGW) -Os $(ARCH) -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation \
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
 		-Wl,--disable-dynamicbase -o $@ $(DRVSRC)
 
@@ -339,7 +372,7 @@ $(B)/control.res.o: tools/control/control.rc tools/control/cplres.h
 	$(WINDRES) -o $@ $<
 $(B)/CONTROL.EXE: $(CPLSRC) $(B)/control.res.o $(DRVHDR) tools/control/settings.h tools/control/cplres.h
 	@mkdir -p $(B)
-	$(MINGW) -Os -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -Wno-cast-function-type \
+	$(MINGW) -Os $(ARCH) -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -Wno-cast-function-type \
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,windows:4.0 \
 		-Wl,--disable-dynamicbase -o $@ $(CPLSRC) $(B)/control.res.o -luser32 -lgdi32
 
@@ -347,7 +380,7 @@ $(B)/CONTROL.EXE: $(CPLSRC) $(B)/control.res.o $(DRVHDR) tools/control/settings.
 # REGEDIT.EXE and the REGTEST.EXE program (MinGW C on our MSVCRT.DLL)
 $(B)/ADVAPI32.DLL: w32/advapi32/advapi32.c
 	@mkdir -p $(B)
-	$(MINGW) -O2 -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror \
+	$(MINGW) -O2 $(ARCH) -std=gnu11 -Wall -Wextra -Werror \
 		-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib -shared \
 		-fno-asynchronous-unwind-tables -Wl,--image-base,0xBFE80000 -Wl,--kill-at -Wl,-e,_DllMain@12 \
 		-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s \
@@ -360,7 +393,7 @@ $(B)/regedit.res.o: w32/regedit/regedit.rc w32/regedit/regwin.h
 
 $(B)/REGEDIT.EXE: $(REGEDITSRC) $(B)/regedit.res.o w32/regedit/regtext.h w32/regedit/regwin.h
 	@mkdir -p $(B)
-	$(MINGW) -Os -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation \
+	$(MINGW) -Os $(ARCH) -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation \
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
 		-Wl,--disable-dynamicbase -o $@ $(REGEDITSRC) $(B)/regedit.res.o -ladvapi32 -luser32 -lgdi32
 
@@ -415,7 +448,7 @@ $(B)/shell.res.o: shell/shell.rc shell/shellres.h
 	$(WINDRES) -o $@ $<
 $(B)/SHELL.EXE: shell/shell.c shell/shellres.h apps/dosprmpt/dosprmptres.h $(B)/shell.res.o shell/SHELL.INI
 	@mkdir -p $(B)
-	$(MINGW) -Os -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -s -nostdlib \
+	$(MINGW) -Os $(ARCH) -std=gnu11 -Wall -Wextra -Werror -s -nostdlib \
 		-ffreestanding -fno-builtin -fno-asynchronous-unwind-tables -e _start@0 \
 		-Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 -Wl,--minor-os-version,0 \
 		-Wl,--disable-dynamicbase -Wl,--no-insert-timestamp -o $@ $< $(B)/shell.res.o -lkernel32 -luser32 -lgdi32
@@ -439,7 +472,7 @@ $(B)/dosprmpt.res.o: apps/dosprmpt/dosprmpt.rc apps/dosprmpt/dosprmptres.h
 	$(WINDRES) -o $@ $<
 $(B)/DOSPRMPT.EXE: apps/dosprmpt/dosprmpt.c apps/dosprmpt/dosprmptres.h $(B)/dosprmpt.res.o
 	@mkdir -p $(B)
-	$(MINGW) -Os -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+	$(MINGW) -Os $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 		-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib \
 		-fno-asynchronous-unwind-tables -e _start@0 -Wl,--subsystem,windows:4.0 \
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--disable-dynamicbase \
@@ -449,24 +482,30 @@ $(B)/DOSPRMPT.EXE: apps/dosprmpt/dosprmpt.c apps/dosprmpt/dosprmptres.h $(B)/dos
 # window in the calling program (Win32 programs cannot start others yet)
 $(B)/DOSPRMPT.DLL: apps/dosprmpt/dosprmpt.c apps/dosprmpt/dosprmptres.h $(B)/dosprmpt.res.o
 	@mkdir -p $(B)
-	$(MINGW) -Os -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+	$(MINGW) -Os $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 		-DDOSPRMPT_DLL -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib \
 		-fno-asynchronous-unwind-tables -shared -Wl,-e,_DllMain@12 -Wl,--kill-at \
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--disable-dynamicbase \
 		-Wl,--no-insert-timestamp -s -o $@ $< $(B)/dosprmpt.res.o -lkernel32 -luser32 -lgdi32 -lgcc
 
-$(B)/freedos/boot.img:
+$(FD)/boot.img:
 	bash scripts/freedos.sh
 
-images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(B)/freedos/boot.img
-	bash scripts/mkimages.sh
+images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(FD)/boot.img
+	B=$(B) bash scripts/mkimages.sh
 
 test: all hosttest
-	bash scripts/test-qemu.sh
+	B=$(B) CPU=$(CPU) bash scripts/test-qemu.sh
 
 # Speed and memory against Windows 98 in QEMU (docs/BENCH.md)
 bench: images
-	bash scripts/bench.sh
+	B=$(B) CPU=$(CPU) bash scripts/bench.sh
+
+# The images of all three CPU builds: build/, build/pmmx/, build/p2/
+cpus:
+	$(MAKE) CPU=486 B=build images
+	$(MAKE) CPU=pmmx B=build/pmmx images
+	$(MAKE) CPU=p2 B=build/p2 images
 
 clean:
 	rm -rf $(B)/kernel $(B)/kernel.elf $(B)/kernel.map
@@ -474,6 +513,6 @@ clean:
 	rm -rf $(B)/logs $(B)/host
 
 distclean:
-	rm -rf $(B)
+	rm -rf build
 
-.PHONY: all images test hosttest bench clean distclean
+.PHONY: all images cpus test hosttest bench clean distclean

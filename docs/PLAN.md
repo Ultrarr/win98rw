@@ -388,6 +388,12 @@ reference: [directx/README.md](directx/README.md). In short:
   through the BIOS; a disk cache or a file system driver of our own
 - [x] Profiler for QEMU (`scripts/qprof.sh`, `tools/qprof/`,
   [BENCH.md](BENCH.md))
+- [x] Three CPU builds ([BUILD.md](BUILD.md)): 486, Pentium MMX and
+  Pentium II/Crusoe (`make CPU=pmmx|p2`, `make cpus`), each tested and
+  measured in CI and refused by its loader on an older CPU. Under
+  `-icount` the Pentium II build runs the system 2-5 % and Direct3D
+  5-20 % faster than the single i486 build; the Pentium MMX build is the
+  same code (GCC does not use MMX on its own)
 - [ ] **In progress:** 86Box test machines
   ([../86box/README.md](../86box/README.md))
 - [ ] Running on the laptops ([HARDWARE.md](HARDWARE.md)), the main tier
