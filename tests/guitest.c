@@ -79,6 +79,8 @@ static UINT shell_msg;
 static int shell_created;
 static HWND shell_hwnd;
 
+static int got_dispchange, dispchange_w;
+
 static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     switch (m) {
@@ -111,6 +113,10 @@ static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     case WM_USER + 1:
         got_user = (int)wp;
+        return 0;
+    case WM_DISPLAYCHANGE:
+        got_dispchange = (int)wp;
+        dispchange_w = LOWORD(lp);
         return 0;
     case WM_USER + 2:
         return 42;
@@ -502,6 +508,136 @@ static void test_threads(HINSTANCE inst, HWND mine)
         fail(74, "the windows of a thread that ended");
     CloseHandle(th);
     CloseHandle(thr_ready);
+}
+
+/* The Bochs VBE registers of QEMU's VGA (index 3: bits per pixel), to see
+ * the mode the card is really in */
+static int vbe_dispi(int index)
+{
+    unsigned short v;
+    __asm__ volatile("outw %w0, %w1" :: "a"((unsigned short)index), "d"(0x1CE));
+    __asm__ volatile("inw %w1, %w0" : "=a"(v) : "d"(0x1CF));
+    return v;
+}
+
+/* The desktop in 16, 24 and 32 bits per pixel through ChangeDisplaySettings
+ * and back to the registry's mode: the mode list, WM_DISPLAYCHANGE, the
+ * card's mode, the window repainted in the new depth, colours, a DIB and a
+ * screen-compatible bitmap, and the palette back in the DAC at 8 bpp */
+static void test_depths(HWND w, int testmode)
+{
+    static const int depth[3] = { 16, 32, 24 };
+    DEVMODEA dm;
+    int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
+    char b[96];
+    for (int k = 0; k < 3; k++) {
+        int found = 0;
+        for (DWORD i = 0; i < 200; i++) {
+            dm.dmSize = sizeof dm;
+            dm.dmDriverExtra = 0;
+            if (!EnumDisplaySettingsA(NULL, i, &dm))
+                break;
+            if ((int)dm.dmPelsWidth == sw && (int)dm.dmPelsHeight == sh && (int)dm.dmBitsPerPel == depth[k])
+                found = 1;
+        }
+        if (!found) {
+            if (depth[k] == 24)
+                continue;           /* not every card has 24 bpp */
+            wsprintfA(b, "EnumDisplaySettingsA: no %dx%dx%d", sw, sh, depth[k]);
+            fail(86, b);
+        }
+        dm.dmSize = sizeof dm;
+        dm.dmDriverExtra = 0;
+        dm.dmFields = DM_BITSPERPEL;
+        dm.dmBitsPerPel = (DWORD)depth[k];
+        if (ChangeDisplaySettingsA(&dm, CDS_TEST) != DISP_CHANGE_SUCCESSFUL)
+            fail(87, "ChangeDisplaySettingsA CDS_TEST");
+        got_dispchange = 0;
+        got_paint = 0;
+        LONG r = ChangeDisplaySettingsA(&dm, 0);
+        if (r != DISP_CHANGE_SUCCESSFUL) {
+            wsprintfA(b, "ChangeDisplaySettingsA to %d bpp: %d", depth[k], (int)r);
+            fail(88, b);
+        }
+        pump();
+        HDC sdc = GetDC(NULL);
+        int bpp = GetDeviceCaps(sdc, BITSPIXEL);
+        if (bpp != depth[k] || (GetDeviceCaps(sdc, RASTERCAPS) & RC_PALETTE) || GetDeviceCaps(sdc, HORZRES) != sw)
+            fail(89, "GetDeviceCaps after a depth change");
+        if (testmode && vbe_dispi(3) != depth[k]) {
+            wsprintfA(b, "the card is at %d bpp, want %d", vbe_dispi(3), depth[k]);
+            fail(90, b);
+        }
+        if (got_dispchange != depth[k] || dispchange_w != sw)
+            fail(91, "WM_DISPLAYCHANGE");
+        if (!EnumDisplaySettingsA(NULL, ENUM_CURRENT_SETTINGS, &dm) || (int)dm.dmBitsPerPel != depth[k])
+            fail(92, "EnumDisplaySettingsA ENUM_CURRENT_SETTINGS");
+        if (!got_paint)
+            fail(93, "no repaint after a depth change");
+        HDC dc = GetDC(w);
+        check_pixel(94, dc, 5, 5, RED, "client in a deeper mode");
+        check_pixel(94, dc, 30, 30, BLUE, "rectangle in a deeper mode");
+        /* a colour off the 8-bit palette keeps its value (16 bpp: 5 or 6 bits) */
+        SetPixel(dc, 3, 3, RGB(200, 104, 48));
+        COLORREF c = GetPixel(dc, 3, 3);
+        int dr = GetRValue(c) - 200, dg = GetGValue(c) - 104, db = GetBValue(c) - 48;
+        if (dr < -8 || dr > 8 || dg < -4 || dg > 4 || db < -8 || db > 8) {
+            wsprintfA(b, "SetPixel at %d bpp: %06x", depth[k], (unsigned)c);
+            fail(95, b);
+        }
+        /* a screen-compatible bitmap and BitBlt back */
+        HDC mdc = CreateCompatibleDC(dc);
+        HBITMAP cb = CreateCompatibleBitmap(dc, 16, 16);
+        HGDIOBJ old = SelectObject(mdc, cb);
+        BitBlt(mdc, 0, 0, 16, 16, dc, 24, 24, SRCCOPY);
+        BitBlt(dc, 70, 10, 16, 16, mdc, 0, 0, SRCCOPY);
+        check_pixel(96, dc, 75, 15, BLUE, "a compatible bitmap");
+        SelectObject(mdc, old);
+        DeleteObject(cb);
+        DeleteDC(mdc);
+        /* text, drawn in black on white */
+        RECT tr = { 100, 40, 160, 60 };
+        FillRect(dc, &tr, (HBRUSH)GetStockObject(WHITE_BRUSH));
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, RGB(0, 0, 0));
+        TextOutA(dc, 100, 40, "MW", 2);
+        int ink = 0;
+        for (int y = 40; y < 56; y++)
+            for (int x = 100; x < 120; x++)
+                ink += GetPixel(dc, x, y) == RGB(0, 0, 0);
+        if (ink < 10)
+            fail(97, "text in a deeper mode");
+        ReleaseDC(w, dc);
+        ReleaseDC(NULL, sdc);
+        wsprintfA(b, "desktop at %dx%dx%d", sw, sh, depth[k]);
+        note(b);
+    }
+    dm.dmSize = sizeof dm;
+    dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+    dm.dmPelsWidth = 123;
+    dm.dmPelsHeight = 45;
+    if (ChangeDisplaySettingsA(&dm, CDS_TEST) != DISP_CHANGE_BADMODE)
+        fail(98, "ChangeDisplaySettingsA of a mode the card lacks");
+    got_dispchange = 0;
+    if (ChangeDisplaySettingsA(NULL, 0) != DISP_CHANGE_SUCCESSFUL)
+        fail(99, "ChangeDisplaySettingsA(NULL) back to the registry's mode");
+    pump();
+    HDC sdc = GetDC(NULL);
+    if (GetDeviceCaps(sdc, BITSPIXEL) != 8 || got_dispchange != 8)
+        fail(99, "back at 8 bpp");
+    ReleaseDC(NULL, sdc);
+    if (testmode) {
+        unsigned char r, g, bl;
+        __asm__ volatile("outb %b0, %w1" :: "a"((unsigned char)6), "d"(0x3C7));
+        __asm__ volatile("inb %w1, %b0" : "=a"(r) : "d"(0x3C9));
+        __asm__ volatile("inb %w1, %b0" : "=a"(g) : "d"(0x3C9));
+        __asm__ volatile("inb %w1, %b0" : "=a"(bl) : "d"(0x3C9));
+        if (r != 0 || g != 32 || bl != 32 || vbe_dispi(3) != 8)
+            fail(99, "palette not in the DAC after the depth changes");
+    }
+    HDC dc = GetDC(w);
+    check_pixel(99, dc, 5, 5, RED, "client back at 8 bpp");
+    ReleaseDC(w, dc);
 }
 
 static int cb_saw(int code)
@@ -938,6 +1074,7 @@ void __stdcall start(void)
     test_processes(inst);
     test_fault();
     test_threads(inst, w);
+    test_depths(w, testmode);
 
     /* the end: destroy and quit */
     int destroyed = got_destroy;

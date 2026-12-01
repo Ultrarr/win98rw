@@ -226,6 +226,21 @@ do: the MMX path, capture, `IKsPropertySet`.
 - **Tests:** QEMU `sendkey` and mouse commands driving a DITEST program;
   Wine dinput tests; joystick in 86Box by Egor.
 
+Status (2026-12-01): keyboard and mouse done, see [dinput.md](dinput.md).
+`DINPUT.DLL` (6D000000h) and `DINPUT8.DLL` (6D200000h) from `w32/dinput/`
+have `IDirectInput` 1/2/7/8 and devices 1/2/7/8 in ANSI and Unicode, data
+formats, immediate and buffered data, cooperative levels, event
+notification, properties, COM class objects, and DI8 action maps for the
+keyboard and mouse semantics (`ConfigureDevices` is `DIERR_UNSUPPORTED`).
+The kernel keeps an input queue (vendor API 410h-413h, `kernel/input.c`):
+keys from port 60h with their time, and its own PS/2 mouse driver on
+IRQ 12 with the IntelliMouse wheel when no DOS mouse driver uses the
+port (with one, DINPUT reads INT 33h through USER32). An exclusive mouse
+hides the cursor in USER32. DITEST in CI gets its keys and mouse from the
+QEMU monitor (`scripts/qemu-input.py`). Still to do: joysticks (game port
+driver, calibration, WINMM `joy*`, the control panel page), Wine's dinput
+tests once stage DX-1 has the harness.
+
 ## Stage DX-5: DirectDraw HAL drivers for the chips (M per chip)
 
 Acceleration for the 2D chips, through the DDHAL-style interface.

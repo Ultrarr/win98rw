@@ -154,6 +154,40 @@ static void fill8(u8 *p, int pitch, int w, int h, u32 v)
     } while (--h);
 }
 
+/* A solid w x h block at (x, y) of a 16, 24 or 32-bit surface: REP STOSD
+ * of pixel pairs (16 bpp) or pixels (32 bpp); 24 bpp byte by byte. */
+static void fill_wide(struct surf *s, int x, int y, int w, int h, u32 v)
+{
+    if (w <= 0 || h <= 0)
+        return;
+    u8 *p = row(s, y);
+    unsigned a, c;
+    if (s->bpp == 16) {
+        u32 v2 = (v & 0xFFFF) * 0x10001u;
+        do {
+            u16 *q = (u16 *)p + x;
+            int n = w;
+            if ((u32)q & 2) { *q++ = (u16)v; n--; }
+            __asm__ volatile("rep stosl" : "=&D"(a), "=&c"(c) : "0"(q), "1"(n >> 1), "a"(v2) : "memory");
+            if (n & 1) q[n - 1] = (u16)v;
+            p += s->pitch;
+        } while (--h);
+    } else if (s->bpp == 32) {
+        do {
+            __asm__ volatile("rep stosl" : "=&D"(a), "=&c"(c) : "0"((u32 *)p + x), "1"(w), "a"(v) : "memory");
+            p += s->pitch;
+        } while (--h);
+    } else {
+        do {
+            u8 *q = p + x * 3;
+            for (int i = 0; i < w; i++, q += 3) {
+                q[0] = (u8)v; q[1] = (u8)(v >> 8); q[2] = (u8)(v >> 16);
+            }
+            p += s->pitch;
+        } while (--h);
+    }
+}
+
 void fill_span(struct dc *d, int x0, int x1, int y, u32 v, int rop2)
 {
     struct surf *s = d->s;
@@ -169,6 +203,10 @@ void fill_span(struct dc *d, int x0, int x1, int y, u32 v, int rop2)
             continue;
         if (rop2 == R2_COPYPEN && s->bpp == 8) {
             fill8(row(s, y) + a, s->pitch, b - a, 1, v);
+            continue;
+        }
+        if (rop2 == R2_COPYPEN && s->bpp >= 16) {
+            fill_wide(s, a, y, b - a, 1, v);
             continue;
         }
         for (int x = a; x < b; x++) {
@@ -206,6 +244,10 @@ void fill_rect(struct dc *d, const RECT *rc, u32 v, int rop2)
             drv_sync();
         if (copy8) {
             fill8(row(s, x.top) + x.left, s->pitch, x.right - x.left, x.bottom - x.top, v);
+            continue;
+        }
+        if (rop2 == R2_COPYPEN && s->bpp >= 16) {
+            fill_wide(s, x.left, x.top, x.right - x.left, x.bottom - x.top, v);
             continue;
         }
         for (int y = x.top; y < x.bottom; y++)
@@ -704,6 +746,32 @@ static __attribute__((noinline)) void glyph8(u8 *o, int pitch, const u8 *col, in
     } while (--n);
 }
 
+/* The pixels of a glyph byte (bit 7 leftmost) at q in the colour f on a 16
+ * or 32-bit surface: a store for each pixel with ink, no read (reading the
+ * frame buffer is slow), four pixels per switch. */
+#define NIB(T, q, n, f) do { switch (n) { \
+    case 1: q[3] = f; break; case 2: q[2] = f; break; case 3: q[2] = f; q[3] = f; break; \
+    case 4: q[1] = f; break; case 5: q[1] = f; q[3] = f; break; case 6: q[1] = f; q[2] = f; break; \
+    case 7: q[1] = f; q[2] = f; q[3] = f; break; case 8: q[0] = f; break; case 9: q[0] = f; q[3] = f; break; \
+    case 10: q[0] = f; q[2] = f; break; case 11: q[0] = f; q[2] = f; q[3] = f; break; \
+    case 12: q[0] = f; q[1] = f; break; case 13: q[0] = f; q[1] = f; q[3] = f; break; \
+    case 14: q[0] = f; q[1] = f; q[2] = f; break; case 15: q[0] = f; q[1] = f; q[2] = f; q[3] = f; break; \
+    } } while (0)
+static inline __attribute__((always_inline)) void put_bits(u8 *o, int bpp, u32 bits, u32 f)
+{
+    if (bpp == 16) {
+        u16 *q = (u16 *)o, v = (u16)f;
+        NIB(u16, q, bits >> 4, v);
+        q += 4;
+        NIB(u16, q, bits & 15, v);
+    } else {
+        u32 *q = (u32 *)o;
+        NIB(u32, q, bits >> 4, f);
+        q += 4;
+        NIB(u32, q, bits & 15, f);
+    }
+}
+
 /* What text8 needs of a string and of where it goes */
 struct t8 {
     u8 *org;                    /* the pixel (0, y) of the surface */
@@ -740,6 +808,37 @@ static __attribute__((noinline)) int text8(const struct t8 *t, const u8 *s, int 
                     *(u32 *)o = p0 ^ ((p0 ^ f4) & xm[bits][0]);
                     *(u32 *)(o + 4) = p1 ^ ((p1 ^ f4) & xm[bits][1]);
                 }
+                o += pitch;
+            } while (--k);
+        }
+        x += w + t->extra;
+    }
+    *px = x;
+    return i;
+}
+
+/* text8 for 16 and 32-bit surfaces (t->f4 is the colour) */
+static __attribute__((noinline)) int textw(const struct t8 *t, int bpp, const u8 *s, int n, int *px)
+{
+    const struct gtab *gt = t->gt;
+    int x = *px, i, sh = bpp == 16 ? 1 : 2;
+    for (i = 0; i < n; i++) {
+        u32 c = s[i];
+        int w = gt->w[c];
+        if (x < t->left || x + w > t->right || x > t->wide || w > 8)
+            break;
+        int a = gt->top[c], b = gt->bot[c];
+        if (a < t->r0) a = t->r0;
+        if (b > t->r1) b = t->r1;
+        if (a < b) {
+            const u8 *col = gt->bits[c] + a;
+            u8 *o = t->org + a * t->pitch + (x << sh);
+            u32 cm = (0xFF00u >> w) & 0xFF;
+            int k = b - a, pitch = t->pitch;
+            do {
+                u32 bits = *col++ & cm;
+                if (bits)
+                    put_bits(o, bpp, bits, t->f4);
                 o += pitch;
             } while (--k);
         }
@@ -794,6 +893,7 @@ static void glyph_rows(struct dc *d, const u8 *g, int w, int h, int gx, int y, i
             }
             continue;
         }
+        int wide = d->rop2 == R2_COPYPEN && (sf->bpp == 16 || sf->bpp == 32);
         for (int r = r0; r < r1; r++) {
             u32 bits = col[r];
             if (bold) {
@@ -802,6 +902,10 @@ static void glyph_rows(struct dc *d, const u8 *g, int w, int h, int gx, int y, i
                     bits |= 0x80;
             }
             bits &= cm;
+            if (wide && bits) {             /* 16 and 32 bpp: stores, no read */
+                put_bits(row(sf, y + r) + px * (sf->bpp / 8), sf->bpp, bits, fg);
+                continue;
+            }
             for (int c = 0; bits; bits = (bits << 1) & 0xFF, c++)
                 if (bits & 0x80)
                     text_px(d, px + c, y + r, fg);
@@ -816,23 +920,24 @@ static void text_part(struct dc *d, struct font *f, int x, int y, const char *s,
     const struct gtab *gt = face_glyphs(fc);
     struct surf *sf = d->s;
     int h = fc->h, fast = d->rop2 == R2_COPYPEN && sf->bpp == 8;
+    int wide = d->rop2 == R2_COPYPEN && (sf->bpp == 16 || sf->bpp == 32);
     int r0 = imax(0, e->top - y), r1 = imin(h, e->bottom - y);
     int uy = f->lf.lfUnderline ? y + fc->ascent + 1 : -1, sy = f->lf.lfStrikeOut ? y + fc->ascent / 2 + 1 : -1;
     int lines = (uy >= e->top && uy < e->bottom) || (sy >= e->top && sy < e->bottom);
     int extra = d->extra;
-    if (gt && fast && !f->bold && !lines && !dx && r0 < r1) {
-        /* text8 draws what it can; a character cut by e or wider than
-         * eight columns goes through glyph_rows */
+    if (gt && (fast || wide) && !f->bold && !lines && !dx && r0 < r1) {
+        /* text8 (textw) draws what it can; a character cut by e or wider
+         * than eight columns goes through glyph_rows */
         struct t8 t = { sf->bits + y * sf->pitch, gt, sf->pitch, extra, e->left, e->right, sf->w - 8, r0, r1,
-                        (u8)fg * 0x01010101u };
+                        fast ? (u8)fg * 0x01010101u : fg };
         for (int i = 0; i < n && x < e->right; i++) {
-            i += text8(&t, (const u8 *)s + i, n - i, &x);
+            i += fast ? text8(&t, (const u8 *)s + i, n - i, &x) : textw(&t, sf->bpp, (const u8 *)s + i, n - i, &x);
             if (i >= n)
                 break;
             u8 c = (u8)s[i];
             int w = gt->w[c], a = imax(r0, gt->top[c]), b = imin(r1, gt->bot[c]);
             if (a < b && x + w > e->left && x < e->right)
-                glyph_rows(d, gt->bits[c], w, h, x, y, a, b, e, fg, 1, 0);
+                glyph_rows(d, gt->bits[c], w, h, x, y, a, b, e, fg, fast, 0);
             x += w + extra;
         }
         return;
