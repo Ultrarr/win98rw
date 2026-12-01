@@ -847,6 +847,148 @@ static void t_dx7_more(void)
         PIX(rt, 10, 10, 0xFF0000, 0);
         rs(dev, D3DRENDERSTATE_ZENABLE, D3DZB_TRUE);
     }
+    /* the geometry pipeline: user clip planes, texture matrices, texture
+     * coordinate generation, vertex blending (a quad at z = 2 covers
+     * pixels 16..48) */
+    {
+        D3DMATRIX m, tm;
+        ident(&m);
+        HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_WORLD, &m), D3D_OK);
+        HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_VIEW, &m), D3D_OK);
+        persp(&m);
+        HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_PROJECTION, &m), D3D_OK);
+        D3DVIEWPORT7 vp = { 0, 0, (DWORD)W, (DWORD)H, 0, 1 };
+        HR(IDirect3DDevice7_SetViewport(dev, &vp), D3D_OK);
+        rs(dev, D3DRENDERSTATE_LIGHTING, FALSE);
+        rs(dev, D3DRENDERSTATE_ZENABLE, D3DZB_FALSE);
+        struct xyzc q4[4] = { { -1, 1, 2, 0xFFFFFFFF }, { 1, 1, 2, 0xFFFFFFFF }, { -1, -1, 2, 0xFFFFFFFF },
+                              { 1, -1, 2, 0xFFFFFFFF } };
+        const DWORD XC = D3DFVF_XYZ | D3DFVF_DIFFUSE;
+        /* a clip plane keeps x >= 0 */
+        D3DVALUE pl[4] = { 1, 0, 0, 0 };
+        HR(IDirect3DDevice7_SetClipPlane(dev, 0, pl), D3D_OK);
+        rs(dev, D3DRENDERSTATE_CLIPPLANEENABLE, 1);
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, XC, q4, 4, 0), D3D_OK);
+        PIX(rt, 20, 32, 0x000000, 0);
+        PIX(rt, 30, 32, 0x000000, 0);
+        PIX(rt, 34, 32, 0xFFFFFF, 0);
+        PIX(rt, 44, 32, 0xFFFFFF, 0);
+        /* and a second one y <= 0.5 (world): rows above 24 go */
+        D3DVALUE p2[4] = { 0, -1, 0, 0.5f };
+        HR(IDirect3DDevice7_SetClipPlane(dev, 3, p2), D3D_OK);
+        rs(dev, D3DRENDERSTATE_CLIPPLANEENABLE, 1 | 8);
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, XC, q4, 4, 0), D3D_OK);
+        PIX(rt, 44, 20, 0x000000, 0);
+        PIX(rt, 44, 28, 0xFFFFFF, 0);
+        PIX(rt, 20, 40, 0x000000, 0);
+        rs(dev, D3DRENDERSTATE_CLIPPLANEENABLE, 0);
+
+        /* a texture: left half red, right half green */
+        IDirectDrawSurface7 *t = mk7(dd, 8, 8, 16, DDSCAPS_TEXTURE);
+        LONG pitch;
+        BYTE *pp = lock7(t, &pitch);
+        for (int y = 0; y < 8; y++)
+            for (int x = 0; x < 8; x++)
+                ((WORD *)(pp + y * pitch))[x] = x < 4 ? 0xF800 : 0x07E0;
+        HR(IDirectDrawSurface7_Unlock(t, NULL), D3D_OK);
+        HR(IDirect3DDevice7_SetTexture(dev, 0, t), D3D_OK);
+        struct { float x, y, z; DWORD c; float u, v; } t4[4] = {
+            { -1, 1, 2, 0xFFFFFFFF, 0, 0 }, { 1, 1, 2, 0xFFFFFFFF, 1, 0 },
+            { -1, -1, 2, 0xFFFFFFFF, 0, 1 }, { 1, -1, 2, 0xFFFFFFFF, 1, 1 } };
+        const DWORD XCT = D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1;
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, XCT, t4, 4, 0), D3D_OK);
+        PIX(rt, 20, 32, 0xFF0000, 0);
+        PIX(rt, 44, 32, 0x00FF00, 0);
+        /* the texture matrix: u' = 1 - u (2D coordinates are u v 1 0) */
+        ident(&tm);
+        tm._11 = -1;
+        tm._31 = 1;
+        HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_TEXTURE0, &tm), D3D_OK);
+        tss(dev, 0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, XCT, t4, 4, 0), D3D_OK);
+        PIX(rt, 20, 32, 0x00FF00, 0);
+        PIX(rt, 44, 32, 0xFF0000, 0);
+        /* projected: q = 2, so u' = u / 2 is all red */
+        ident(&tm);
+        tm._33 = 2;
+        HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_TEXTURE0, &tm), D3D_OK);
+        tss(dev, 0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT3 | D3DTTFF_PROJECTED);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, XCT, t4, 4, 0), D3D_OK);
+        PIX(rt, 44, 32, 0xFF0000, 0);
+        /* the camera-space position as coordinates: u = x / 2 + 1/2 */
+        ident(&tm);
+        tm._11 = 0.5f;
+        tm._41 = 0.5f;
+        HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_TEXTURE0, &tm), D3D_OK);
+        tss(dev, 0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT2);
+        tss(dev, 0, D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_CAMERASPACEPOSITION);
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, XC, q4, 4, 0), D3D_OK);
+        PIX(rt, 20, 32, 0xFF0000, 0);
+        PIX(rt, 44, 32, 0x00FF00, 0);
+        /* the normal: u = nx / 4 + 1/2; the reflection of a facing normal is -z */
+        struct xyzn nl[4] = { { -1, 1, 2, -1, 0, 0 }, { 0, 1, 2, -1, 0, 0 }, { -1, -1, 2, -1, 0, 0 }, { 0, -1, 2, -1, 0, 0 } };
+        struct xyzn nr[4] = { { 0, 1, 2, 1, 0, 0 }, { 1, 1, 2, 1, 0, 0 }, { 0, -1, 2, 1, 0, 0 }, { 1, -1, 2, 1, 0, 0 } };
+        tm._11 = 0.25f;
+        HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_TEXTURE0, &tm), D3D_OK);
+        tss(dev, 0, D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_CAMERASPACENORMAL);
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, D3DFVF_XYZ | D3DFVF_NORMAL, nl, 4, 0), D3D_OK);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, D3DFVF_XYZ | D3DFVF_NORMAL, nr, 4, 0), D3D_OK);
+        PIX(rt, 20, 32, 0xFF0000, 0);
+        PIX(rt, 44, 32, 0x00FF00, 0);
+        for (int i = 0; i < 4; i++) {
+            nr[i].nx = 0;
+            nr[i].nz = -1;
+        }
+        ident(&tm);
+        tm._31 = 0.25f;                 /* u = Rz / 4 + 1/2 */
+        tm._11 = 0;
+        tm._41 = 0.5f;
+        HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_TEXTURE0, &tm), D3D_OK);
+        tss(dev, 0, D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_CAMERASPACEREFLECTIONVECTOR);
+        rs(dev, D3DRENDERSTATE_LOCALVIEWER, FALSE);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, D3DFVF_XYZ | D3DFVF_NORMAL, nr, 4, 0), D3D_OK);
+        PIX(rt, 44, 32, 0xFF0000, 0);
+        rs(dev, D3DRENDERSTATE_LOCALVIEWER, TRUE);
+        tss(dev, 0, D3DTSS_TEXCOORDINDEX, 0);
+        tss(dev, 0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+        HR(IDirect3DDevice7_SetTexture(dev, 0, NULL), D3D_OK);
+        IDirectDrawSurface7_Release(t);
+
+        /* vertex blending: weight 1 is WORLD, weight 0 WORLD1 (0.5 to the right: 8 pixels) */
+        ident(&m);
+        m._41 = 0.5f;
+        HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_WORLD1, &m), D3D_OK);
+        rs(dev, D3DRENDERSTATE_VERTEXBLEND, D3DVBLEND_1WEIGHT);
+        struct { float x, y, z, b; DWORD c; } b4[4] = {
+            { -1, 1, 2, 1, 0xFFFFFFFF }, { 1, 1, 2, 1, 0xFFFFFFFF }, { -1, -1, 2, 1, 0xFFFFFFFF }, { 1, -1, 2, 1, 0xFFFFFFFF } };
+        const DWORD XB = D3DFVF_XYZB1 | D3DFVF_DIFFUSE;
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, XB, b4, 4, 0), D3D_OK);
+        PIX(rt, 18, 32, 0xFFFFFF, 0);
+        PIX(rt, 52, 32, 0x000000, 0);
+        for (int i = 0; i < 4; i++)
+            b4[i].b = 0;
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, XB, b4, 4, 0), D3D_OK);
+        PIX(rt, 18, 32, 0x000000, 0);
+        PIX(rt, 52, 32, 0xFFFFFF, 0);
+        /* half and half: 4 pixels to the right */
+        for (int i = 0; i < 4; i++)
+            b4[i].b = 0.5f;
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, XB, b4, 4, 0), D3D_OK);
+        PIX(rt, 18, 32, 0x000000, 0);
+        PIX(rt, 21, 32, 0xFFFFFF, 0);
+        PIX(rt, 51, 32, 0xFFFFFF, 0);
+        PIX(rt, 53, 32, 0x000000, 0);
+        rs(dev, D3DRENDERSTATE_VERTEXBLEND, D3DVBLEND_DISABLE);
+        rs(dev, D3DRENDERSTATE_ZENABLE, D3DZB_TRUE);
+    }
     HR(IDirect3DDevice7_EndScene(dev), D3D_OK);
     CHECK(IDirect3DDevice7_Release(dev) == 0, "device still referenced");
     HR(IDirectDrawSurface7_DeleteAttachedSurface(rt, 0, z), DD_OK);
