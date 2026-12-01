@@ -41,7 +41,7 @@ how everything is built and tested. Status and plans: [PLAN.md](PLAN.md).
 | Range | What is there |
 |---|---|
 | 00000000–0010FFFF | VM 1 (DOS): 1 MiB identity mapped + HMA |
-| 00400000–AFFFFFFF | memory of a Win32 process; each process has its own (DPMI, vendor API 300h–304h; committing memory 305h; threads 310h–315h, exceptions 316h/317h, waiting for messages 318h/319h, handing the CPU to the receiver of a message and back 31Ah/31Bh, the scheduler's read-only hint page 31Ch); pages get memory on first touch: committed pages are sure to, reserved ones (stacks, heap arenas, `MEM_RESERVE`) while there is some |
+| 00400000–AFFFFFFF | memory of a Win32 process; each process has its own (DPMI, vendor API 300h–304h; committing memory 305h; threads 310h–315h, exceptions 316h/317h, waiting for messages 318h/319h, handing the CPU to the receiver of a message and back 31Ah/31Bh, the scheduler's read-only hint page 31Ch, thread priorities 31Dh); pages get memory on first touch: committed pages are sure to, reserved ones (stacks, heap arenas, `MEM_RESERVE`) while there is some |
 | 6A000000, 6B000000, 6C000000 | DDRAW.DLL, DSOUND.DLL, D3DIM.DLL (in process memory, a copy for each process) |
 | 6D000000, 6D200000 | DINPUT.DLL, DINPUT8.DLL (in process memory, a copy for each process) |
 | 6E000000, 6E100000, 6E200000, 6E300000 | DSETUP.DLL, DPLAYX.DLL, DPLAY.DLL, DPNET.DLL (in process memory) |
@@ -94,7 +94,7 @@ is no longer shared.
 | `vm.c` | several VMs: memory, scheduler, shared DOS, screens, keyboard, DOS windows for the GUI (INT 2Fh AH=D9h) |
 | `vpic.c`, `vtd.c`, `vdmad.c` | virtual PIC, timer and DMA for each VM |
 | `xms.c` | XMS 3.0 |
-| `dpmi.c` | DPMI 0.9 host; process address spaces; P6 instruction emulation; the "W98RW" vendor entry (INT 2Fh AX=168Ah); client threads and address spaces (vendor API 300h–31Ch) |
+| `dpmi.c` | DPMI 0.9 host; process address spaces; P6 instruction emulation; the "W98RW" vendor entry (INT 2Fh AX=168Ah); client threads and address spaces (vendor API 300h–31Dh); the scheduler runs the ready thread of the highest priority when a quantum ends |
 | `kdrv.c` | services for ring-3 drivers (vendor API 400h–40Fh): clock, linear to physical address, IRQs with an acknowledge program and a counter |
 | `input.c` | the input queue for DirectInput (vendor API 410h–413h): keys with their time from port 60h, the kernel's PS/2 mouse driver on IRQ 12 |
 | `le.c` | LE (VxD) loader |
@@ -197,7 +197,7 @@ sound devices and an `adlib` for FM, on the 486 and Pentium III profiles.
 | `DOSWTEST` | `tests/doswtest.asm` | DOS windows for the GUI (INT 2Fh AH=D9h) |
 | `VXDTEST` + `TESTVXD.VXD` | `tests/vxdtest.asm`, `tests/testvxd.asm` | VMM services, V86 API, INT and port trapping, VPICD, the Sound Blaster node in CONFIGMG, VXDLDR, semaphores, V86MMGR |
 | `SBTEST`, `SBTEST /V` | `tests/sbtest.asm` | SB16 sound through DMA and IRQ, in VM 1 and in a new VM |
-| `W32TEST` | `tests/w32test.c` | KERNEL32: console, memory (reserving, committing, running out of it), files, modules (with `W32TDLL.DLL` and `W32TDL2.DLL` from `tests/w32tdll.c`: a `DllMain` that refuses, a missing import, unloading), child processes, threads, exceptions, host calls with bad pointers, a thread without a stack, 30 files open at once, heaps made and destroyed, a current directory for each process |
+| `W32TEST` | `tests/w32test.c` | KERNEL32: console, memory (reserving, committing, running out of it), files, modules (with `W32TDLL.DLL` and `W32TDL2.DLL` from `tests/w32tdll.c`: a `DllMain` that refuses, a missing import, unloading), child processes, threads (also priorities: a busy thread above normal leaves one below normal little), exceptions, host calls with bad pointers, a thread without a stack, 30 files open at once, heaps made and destroyed, a current directory for each process |
 | `CONTEST` | `tests/contest.c` | the Win32 console |
 | `CRTTEST` | `tests/crttest.c` | an ordinary C program through MSVCRT |
 | `NLSTEST` | `tests/nlstest.c`, `nlstest.rc` | code pages, locales, resources by language, Cyrillic fonts, the Russian keyboard layout, ANSI and OEM file names |
