@@ -30,6 +30,10 @@
 - **Оболочка и программы.** `SHELL.EXE` (рабочий стол, панель задач,
   меню «Пуск»), файловый менеджер `FM.EXE`, панель управления
   `CONTROL.EXE`, окно MS-DOS `DOSPRMPT.EXE`.
+- **DirectX (начало).** `DDRAW.DLL` (DirectDraw 1–7 на программном HEL),
+  `DSOUND.DLL` (DirectSound на программном микшере), `D3DIM.DLL`
+  (Direct3D 3–7 с программным растеризатором), `WINMM.DLL` со звуком на
+  Sound Blaster, ESS, WSS, AC'97 и DS-XG.
 - **Родные драйверы дисплея Windows 98 (начало).** `W16HOST.DLL`
   загружает 16-битные NE-драйверы, встроенные KERNEL и DIBENG; VDD в
   ядре принимает mini-VDD. Первая цель: драйвер Cirrus из Windows 98.

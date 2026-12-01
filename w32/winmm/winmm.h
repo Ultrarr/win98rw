@@ -135,6 +135,14 @@ void sound_pump(void);
 int sound_busy(void);
 /* ------------------------------------------------------------ midi.c */
 int mpu_probe(void);
+void midi_long(HMIDIOUT h, const u8 *d, u32 n);     /* a system exclusive, at once */
+/* ------------------------------------------------------------ mstream.c */
+struct mstrm;
+struct mstrm *mstream_of(HANDLE h);     /* a MIDI stream's handle, else NULL */
+HMIDIOUT mstream_out(struct mstrm *s);
+int streams_busy(void);
+void stream_pump(void);
+void streams_process_end(DWORD pid);
 /* ------------------------------------------------------------ fm.c */
 int fm_probe(void);
 int fm_voices(void);

@@ -4,8 +4,9 @@
  * sent messages, timers, the shell hook, scroll bars, the EDIT, BUTTON,
  * LISTBOX and COMBOBOX controls, MessageBox closed by a timer pressing Enter, and
  * menus (a menu bar, popups, the keyboard, templates, the system menu),
- * a second GUITEST as a child process (/P) with a window of its own, and
- * a second thread with a window and a message loop.
+ * a second GUITEST as a child process (/P) with a window of its own, a
+ * failing one (/F) and the box that says so, and a second thread with a
+ * window and a message loop.
  * Built with -nostdlib: imports only KERNEL32, USER32 and GDI32.
  * Prints "GUITEST: PASS" to the QEMU debug console (port E9h) and, at the
  * end, to standard output; the exit code is the failed check, 0 = pass.
@@ -15,6 +16,8 @@
 static int imin_(int a, int b) { return a < b ? a : b; }
 static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
 static int same(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
+static int same_prefix(const char *s, const char *p) { while (*p && *p == *s) p++, s++; return !*p; }
+static int contains(const char *s, const char *p) { for (; *s; s++) if (same_prefix(s, p)) return 1; return 0; }
 
 static void e9(const char *s)
 {
@@ -403,6 +406,52 @@ static void test_processes(HINSTANCE inst)
     pump();
 }
 
+/* GUITEST /F fails: the box that says so appears, is closed, the child ends */
+static void test_fault(void)
+{
+    char line[] = "GUITEST.EXE /F";
+    STARTUPINFOA si = { sizeof si };
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        fail(82, "CreateProcessA of a failing program");
+    HWND box = NULL;
+    for (int i = 0; i < 300 && !box; i++) {
+        pump();
+        Sleep(10);
+        box = FindWindowA("#32770", "GUITEST.EXE");
+    }
+    if (!box)
+        fail(82, "no box for the failed program");
+    DWORD bpid = 0;
+    GetWindowThreadProcessId(box, &bpid);
+    char t[400];
+    HWND st = GetDlgItem(box, 0xFFFF);
+    /* the words are the user's language: Russian in 1251 ("Программа") */
+    int ru = PRIMARYLANGID(GetUserDefaultLangID()) == LANG_RUSSIAN && GetACP() == 1251;
+    if (bpid != pi.dwProcessId || !st || !GetWindowTextA(st, t, sizeof t) ||
+        !same_prefix(t, ru ? "\xCF\xF0\xEE\xE3\xF0\xE0\xEC\xEC\xE0 " : "This program has performed an illegal operation") ||
+        !contains(t, ru ? " GUITEST.EXE " : "GUITEST.EXE caused an invalid page fault in") ||
+        !contains(t, ru ? "GUITEST.EXE \xEF\xEE \xE0\xE4\xF0\xE5\xF1\xF3 " : "module GUITEST.EXE at ")) {
+        e9(t);
+        fail(83, "the failure box and its words");
+    }
+    if (WaitForSingleObject(pi.hProcess, 0) != WAIT_TIMEOUT)
+        fail(84, "the failed program ended before its box was closed");
+    PostMessageA(box, WM_CLOSE, 0, 0);
+    for (int i = 0; i < 300 && WaitForSingleObject(pi.hProcess, 0) == WAIT_TIMEOUT; i++) {
+        pump();
+        Sleep(10);
+    }
+    DWORD code = 0;
+    if (!GetExitCodeProcess(pi.hProcess, &code) || code != EXCEPTION_ACCESS_VIOLATION || IsWindow(box)) {
+        char b[64];
+        wsprintfA(b, "the failed program's end: exit code %x", (unsigned)code);
+        fail(85, b);
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+}
+
 /* a second thread of this process with a window and a message loop */
 static HANDLE thr_ready;
 static volatile int thr_got_post;
@@ -571,6 +620,9 @@ void __stdcall start(void)
     for (const char *c = GetCommandLineA(); *c; c++)
         if (c[0] == '/' && (c[1] | 0x20) == 'p')
             child_main(GetModuleHandleA(NULL));
+    for (const char *c = GetCommandLineA(); *c; c++)
+        if (c[0] == '/' && (c[1] | 0x20) == 'f')
+            *(volatile int *)0xB0000010 = 1;     /* no handler: the failure box */
     note("Win32 GUI program running");
     HINSTANCE inst = GetModuleHandleA(NULL);
     int testmode = 0;
@@ -884,6 +936,7 @@ void __stdcall start(void)
         fail(63, "a missing dialog");
     pump();
     test_processes(inst);
+    test_fault();
     test_threads(inst, w);
 
     /* the end: destroy and quit */

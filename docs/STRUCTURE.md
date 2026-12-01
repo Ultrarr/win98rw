@@ -101,7 +101,8 @@ DLL, которая не помещается по своей базе, рело
 | `user32/` | `USER32.DLL` | `wnd.c` окна; `msg.c` очередь, ввод, таймеры; `ctl.c` кнопки, статики, диалоги, MessageBox; `edit.c`, `list.c`, `scroll.c`, `menu.c`; `dlg.c` шаблоны диалогов; `res.c` ресурсы; `draw.c` цвета, метрики, текст, буфер обмена |
 | `ddraw/` | `DDRAW.DLL` | DirectDraw ([directx/ddraw.md](directx/ddraw.md)): `main.c` экспорты; `ddraw.c` IDirectDraw 1–7; `surface.c` поверхности 1–7; `palette.c`, `clipper.c`; `hel.c` программный драйвер в форме DDHAL; `blt.c` блиттеры 486/Pentium/MMX |
 | `advapi32/` | `ADVAPI32.DLL` | Reg*A через реестр ядра |
-| `winmm/` | `WINMM.DLL` | `core.c` насос карты, таймеры, заглушки; `card.c` выбор драйвера, кольцевой буфер, ISA DMA, PCI; `sb.c` Sound Blaster, ESS, DS-XG в режиме SB Pro; `wss.c` WSS-кодеки и OPL3-SA; `ac97.c` AC'97; `wave.c` waveOut с переводом формата и частоты; `mixer.c`; `midi.c` midiOut на FM и MPU-401; `fm.c` FM-синтез на OPL2/OPL3; `sound.c` PlaySound и mmio; `sndapi.c` карта для DSOUND (`W98RW_Snd*`) |
+| `winmm/` | `WINMM.DLL` | `core.c` насос карты, таймеры, заглушки; `card.c` выбор драйвера, кольцевой буфер, ISA DMA, PCI; `sb.c` Sound Blaster, ESS, DS-XG в режиме SB Pro; `wss.c` WSS-кодеки и OPL3-SA; `ac97.c` AC'97; `wave.c` waveOut с переводом формата и частоты; `mixer.c`; `midi.c` midiOut на FM и MPU-401; `fm.c` FM-синтез на OPL2/OPL3; `mstream.c` MIDI-потоки; `mciseq.c` MCI-секвенсор (.MID); `sound.c` PlaySound и mmio; `sndapi.c` карта для DSOUND (`W98RW_Snd*`) |
+| `d3dim/` | `D3DIM.DLL` | Direct3D 3–7 ([directx/d3d.md](directx/d3d.md)), грузится из DDRAW, 6C000000h: `main.c` связь с DDRAW, x87-математика; `d3d.c` IDirect3D 1–7, перечисления; `device.c` устройства 1–7, состояния; `objects.c` материалы, свет, вьюпорты, вершинные буферы; `texture.c` текстуры и хэндлы; `exec.c` execute-буферы; `geom.c` преобразования, освещение, отсечение; `pipe.c` команды DP2; `rast/` программный растеризатор (`sw.c` драйвер и разбор DP2, `tri.c` треугольники, `tex.c` текстуры, `span.c` пиксельные циклы) |
 | `dsound/` | `DSOUND.DLL` | `ds.c` объекты COM (устройство, буферы, 3D, уведомления); `mix.c` программный микшер; `dsound.def` ординалы |
 | `regedit/` | `REGEDIT.EXE` | `regwin.c` окно; `regtext.c` .REG; `regedit.c` командная строка и текстовый режим |
 | `lib/` | (в GDI32, USER32, W16HOST) | общие мелкие функции |
@@ -175,6 +176,7 @@ DLL, которая не помещается по своей базе, рело
 | `REGEDIT /T` | `w32/regedit/` | окно REGEDIT |
 | `W16TEST` + `W16TEST.DRV` | `tests/w16test.c`, `tests/w16drv.asm` | Win16-хост: загрузка NE, вызовы 32↔16, импорт KERNEL, рисование DIBENG |
 | `DXTEST` | `tests/dxtest.c` | DirectDraw: интерфейсы, режимы, поверхности, Blt с цветовыми ключами, растяжением и отсечением, GetDC, палитры, flip, потерянные поверхности, скорость; второй прогон с `W98RW_DDCPU=pentium` |
+| `D3DTEST` | `tests/d3dtest.c` | Direct3D 3–7: интерфейсы и перечисления, устройства на целях 16 и 32 бит, проверка пикселей (заливка, правило заливки, Гуро, Z, текстуры, цветовой ключ, смешивание, туман, освещение, отсечение), execute-буферы, скорость; второй прогон с `W98RW_D3DSPAN=generic` |
 | `SNDTEST` | `tests/sndtest.c` | WINMM: таймеры, waveOut, PlaySound, mmio, микшер; тоны проверяет `scripts/wavcheck.py` по записи QEMU |
 | `DSTEST` | `tests/dstest.c` | DirectSound: буферы, смешивание, частота, потоковая подкачка, 3D; тоны проверяет `wavcheck.py` |
 | `cfgtest`, `cregtest` (хост) | `tests/host/` | дерево реестра, INI, DRVINST, файлы CREG |

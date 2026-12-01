@@ -87,11 +87,11 @@ Tests: extend W32TEST (threads, events, timers, SEH), a COM test DLL,
 WINMM tests with QEMU's wav capture.
 
 Status: WINMM's timers, `waveOut` (Sound Blaster 2.0/Pro/16), mixer,
-`midiOut` on the OPL2/OPL3 FM synthesizer and the MPU-401, `PlaySound`
-and `mmio` are in (`w32/winmm/`, SNDTEST
+`midiOut` on the OPL2/OPL3 FM synthesizer and the MPU-401, MIDI streams,
+the MCI sequencer for .MID files, `PlaySound` and `mmio` are in (`w32/winmm/`, SNDTEST
 with `scripts/wavcheck.py`); KERNEL32's `GetTickCount` counts in 1 ms
-steps and `QueryPerformanceCounter` in PIT counts (1193182 Hz). Joystick
-and MCI are stubs for now.
+steps and `QueryPerformanceCounter` in PIT counts (1193182 Hz). Joystick,
+MCI CD audio and MCI wave audio are stubs for now.
 
 ## Stage DX-1: infrastructure, identity, stubs (S)
 
@@ -249,6 +249,14 @@ Tests: the stage DX-2 tests repeated with `EmulationOnly=0` on `-vga
 cirrus`; speed comparison HEL against HAL.
 
 ## Stage DX-6: Direct3D 2 to 7 runtime with a software device (XL)
+
+Status (2026-12-01): the runtime and the software device work, see
+[d3d.md](d3d.md). The front end lives in its own `D3DIM.DLL`, which
+`DDRAW.DLL` loads on the first Direct3D request (programs without 3D do
+not pay for it), instead of inside `DDRAW.DLL`. Still to do: mipmap
+sampling, MMX spans, 8-bit Ramp targets, user clip planes, texture
+coordinate generation, the texture manager, the comparison with the
+reference image.
 
 - Front end in `DDRAW.DLL`: `IDirect3D` 1/2/3/7, devices 1/2/3/7,
   execute buffers, viewports, materials, lights, textures, vertex buffers,

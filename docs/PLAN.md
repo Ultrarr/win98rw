@@ -29,7 +29,7 @@ IrfanView).
 | 3 | Драйверы VxD: загрузчик LE, сервисы VMM, встроенные VPICD/VDMAD/VXDLDR/V86MMGR/CONFIGMG/VDD, реестр и SYSTEM.INI | основное готово |
 | 4 | Win32: KERNEL32, MSVCRT, GDI32, USER32, ADVAPI32, процессы, потоки, SEH | идёт: каталог у каждого процесса, WM_ACTIVATEAPP |
 | 5 | Оболочка и программы: SHELL, FM, CONTROL, REGEDIT, окно DOS | первые версии готовы |
-| 6 | DirectX 1–9 и драйверы дисплея и звука ([directx/plan.md](directx/plan.md), стадии DX-0…DX-10) | начато: DX-10, DX-2, DX-3 |
+| 6 | DirectX 1–9 и драйверы дисплея и звука ([directx/plan.md](directx/plan.md), стадии DX-0…DX-10) | начато: DX-10, DX-2, DX-3, DX-6 |
 | 7 | Настоящее железо и скорость: 86Box, ноутбуки, профилирование | начато: замеры, 86Box |
 
 ## Сейчас в работе
@@ -42,6 +42,7 @@ IrfanView).
 | Win32 | текущий каталог у каждого процесса, WM_ACTIVATEAPP, ожидающие таймеры | этот файл, этап 4 |
 | Родные драйверы дисплея Windows 98 (DX-10) | Win16-хост, VDD, DIB engine готовы; дальше текст и курсоры в DIBENG, `Enable`, рисование GDI32 через драйвер | [directx/plan.md](directx/plan.md#stage-dx-10-hosting-native-windows-98-drivers-xl-a-decision), [cleanroom/win16-display.md](cleanroom/win16-display.md), [cleanroom/vdd.md](cleanroom/vdd.md) |
 | DirectDraw (DX-2) | DirectDraw на программном HEL | [directx/plan.md](directx/plan.md#stage-dx-2-directdraw-on-the-hel-l---first-priority) |
+| Direct3D (DX-6) | Direct3D 3–7 с программным растеризатором готов; дальше MIP-уровни, MMX-циклы, 8-битные цели Ramp, сравнение с Windows 98 | [directx/d3d.md](directx/d3d.md) |
 | WINMM и DirectSound (DX-3) | звук для Win32-программ и игр | [directx/plan.md](directx/plan.md#stage-dx-3-directsound-l) |
 | Скорость | замеры на каждом CI и профайлер готовы; запуск программ, SendMessage, простой и память быстрее Windows 98; дальше рисование (блиттер Cirrus) | [BENCH.md](BENCH.md) |
 | Кириллица | кодовые страницы, шрифты, раскладка и русские подписи в программах готовы; дальше DOS-шрифт 866 и KEYB | [NLS.md](NLS.md) |
@@ -184,14 +185,15 @@ Windows 98 DLL не используются.
   мультимедиа, `waveOut` на Sound Blaster 2.0/Pro/16 из ring 3 (кольцо
   auto-init DMA в памяти DOS; IRQ для драйвера принимает и считает ядро,
   `kernel/kdrv.c`), микшер на микшере SB, `midiOut` на FM-синтезе OPL2/OPL3 и MPU-401,
-  `PlaySound`, буферизованный `mmio`; заглушки MCI, джойстика, aux, ввода
-  и MIDI-потоков. Карту подкармливают ожидания самой программы
+  `PlaySound`, буферизованный `mmio`, MIDI-потоки (`midiStream*`) и
+  MCI-секвенсор для файлов .MID (`mciSendCommand`, `mciSendString`);
+  заглушки джойстика, aux и ввода. Карту подкармливают ожидания самой программы
   (idle-хуки KERNEL32) и вызовы WINMM. `SNDTEST /T` в CI, тоны
   проверяются по записи QEMU (`scripts/wavcheck.py`). Драйверы чипов
   ноутбуков: AC'97 (ICH, SiS, nForce, AMD), WSS и OPL3-SA, ESS AudioDrive в
   родном режиме, DS-XG в режиме SB Pro; WSS и AC'97 проверяются в CI на
-  `cs4231a` и `AC97` из QEMU (`sound.img`), FM — на `adlib`. Дальше:
-  MIDI-потоки и MCI-секвенсор, родной режим DS-XG, ISA PnP (ES1869/OPL3-SA3 без
+  `cs4231a` и `AC97` из QEMU (`sound.img`), FM, MIDI-потоки и
+  секвенсор — на `adlib`. Дальше: MCI для звука из .WAV и CD, родной режим DS-XG, ISA PnP (ES1869/OPL3-SA3 без
   настройки BIOS), поток WINMM, запись звука
 - [x] DSOUND.DLL (`w32/dsound/`, свой у каждого процесса, 6B000000h):
   DirectSound 1–8 на программном микшере (HEL) поверх карты WINMM,
@@ -213,7 +215,12 @@ Windows 98 DLL не используются.
   CONTEXT и обходит цепочку FS:[0]; RaiseException, RtlUnwind,
   SetUnhandledExceptionFilter, UnhandledExceptionFilter. Исключение без
   обработчика завершает только свой процесс (код возврата — код
-  исключения). Сообщения об ошибке на экране пока нет, только в журнал
+  исключения). У программы с USER32 при этом, как в Windows 98, выходит
+  окно «Программа выполнила недопустимую операцию и будет закрыта» с
+  видом ошибки, модулем и адресом (по-русски или по-английски, по языку
+  пользователя); процесс завершается, когда окно закрыли.
+  SetErrorMode(SEM_NOGPFAULTERRORBOX) окно отключает, запись в журнал
+  остаётся
 - [x] COMBOBOX: CBS_SIMPLE, CBS_DROPDOWN и CBS_DROPDOWNLIST, сортировка,
   owner-draw, выпадающий список мышью и с клавиатуры (F4, Alt+стрелки,
   Enter, Esc), сообщения CB_* и уведомления CBN_*
@@ -265,9 +272,23 @@ Windows 98 DLL не используются.
 - [ ] DX-2 DirectDraw на HEL — **в работе**
 - [ ] DX-3 DirectSound — HEL готов (`DSOUND.DLL`, `DSTEST`); дальше события
   уведомлений, MMX, драйверы других чипов
-- [ ] DX-4 DirectInput; DX-5 2D-драйверы чипов (первым Cirrus);
-  DX-6 Direct3D 2–7 с программным устройством; DX-7 3D-драйверы
-  (Rage Pro M1, Radeon M6); DX-8 Direct3D 8/9; DX-9 остальное по запросу
+- [ ] DX-4 DirectInput; DX-5 2D-драйверы чипов (первым Cirrus)
+- [ ] DX-6 Direct3D — программное устройство готово:
+  - [x] `D3DIM.DLL` (`w32/d3dim/`, грузится из DDRAW при первом запросе
+    Direct3D, 6C000000h): IDirect3D 1/2/3/7, устройства 1/2/3/7,
+    execute-буферы, вьюпорты, свет, материалы, текстуры, вершинные
+    буферы, блоки состояний; геометрия (преобразования, освещение,
+    туман, отсечение); всё рисование — командами DrawPrimitives2 в
+    драйвер с интерфейсом DDK, к которому потом подключатся 3D-чипы
+  - [x] программный растеризатор (устройства RGB, MMX, Ramp):
+    перспективные текстуры, точечная и билинейная выборка, 8 стадий,
+    Z 16/32, смешивание, туман, цветовой ключ; 108 специализированных
+    пиксельных циклов. `D3DTEST /T` в CI, ~600 проверок пикселей
+  - [ ] MIP-уровни, MMX-циклы, цели 8 бит (Ramp), пользовательские
+    плоскости отсечения, генерация координат текстур, сравнение скорости
+    с Windows 98
+- [ ] DX-7 3D-драйверы (Rage Pro M1, Radeon M6); DX-8 Direct3D 8/9;
+  DX-9 остальное по запросу
 - [ ] DX-10 родные драйверы Windows 98 — **в работе**, начато по решению
   Егора 30.11 параллельно с остальным:
   - [x] Win16-хост `W16HOST.DLL` (`w16/`): загрузчик NE, переходы

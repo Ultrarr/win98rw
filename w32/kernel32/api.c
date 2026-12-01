@@ -1152,7 +1152,7 @@ EXPORT BOOL WINAPI SetEnvironmentVariableA(LPCSTR name, LPCSTR val)
 
 EXPORT DWORD WINAPI GetLastError(void) { return last_error; }
 EXPORT VOID WINAPI SetLastError(DWORD e) { last_error = e; }
-EXPORT UINT WINAPI SetErrorMode(UINT m) { static UINT mode; UINT o = mode; mode = m; return o; }
+EXPORT UINT WINAPI SetErrorMode(UINT m) { UINT o = cur->error_mode; cur->error_mode = m; return o; }
 
 EXPORT DWORD WINAPI GetVersion(void) { return 0xC0000A04; }   /* 4.10, Windows 9x */
 

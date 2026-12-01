@@ -125,6 +125,7 @@ static HRESULT WINAPI p_SetEntries(void *This, DWORD flags, DWORD base, DWORD n,
     } else
         memcpy(&p->e[base], in, n * sizeof *in);
     reserve(p);
+    pal_gen++;
     struct surface *s = screen_of(p);
     if (s && n && !(p->caps & DDPCAPS_8BITENTRIES))
         to_dac(p, (int)base, (int)n, s->has_ramp ? &s->ramp : NULL);
