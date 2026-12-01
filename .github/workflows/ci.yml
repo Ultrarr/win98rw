@@ -69,7 +69,8 @@ jobs:
         run: docker run --rm -v "$PWD:/src" -w /src win98rw-tools make CPU=${{ matrix.cpu }} test
 
       # Wine's conformance tests for DirectX (docs/directx/winetest.md), on
-      # the 486 build: the sources of the pinned Wine release are cached.
+      # the 486 build (the sources of the pinned Wine release are cached),
+      # and the call logger is built (docs/directx/dxlog.md).
       - name: Cache Wine test sources
         if: matrix.cpu == '486'
         uses: actions/cache@v4
@@ -79,7 +80,7 @@ jobs:
 
       - name: Wine conformance tests
         if: matrix.cpu == '486'
-        run: docker run --rm -v "$PWD:/src" -w /src win98rw-tools make winetest
+        run: docker run --rm -v "$PWD:/src" -w /src win98rw-tools make winetest dxlog
 
       # Speed and memory against Windows 98 (docs/BENCH.md): the numbers of
       # the last green run on main for the same CPU build are the "previous"

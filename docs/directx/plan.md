@@ -120,7 +120,9 @@ version resource with the same number (`w32/lib/dxver.rc`). `DSETUP.DLL`,
 objects by CLSID. Wine's conformance tests for ddraw, dsound, d3d8 and
 d3d9 run in CI against a record of how far each gets
 ([winetest.md](winetest.md), `make winetest`), and
-`scripts/winetest-ref.sh` runs them on Windows 98. Next: the call logger,
+`scripts/winetest-ref.sh` runs them on Windows 98. The call logger
+([dxlog.md](dxlog.md), `make dxlog`) logs what a game asks of DirectDraw,
+Direct3D, DirectSound and DirectInput on Windows 98 or win98rw. Next:
 thread priorities.
 
 - `docs/directx/files.txt`: the file list and versions of the reference

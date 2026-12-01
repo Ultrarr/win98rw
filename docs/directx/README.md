@@ -12,6 +12,7 @@ win98rw will provide it.
 | [ddraw.md](ddraw.md) | Our DDRAW.DLL (stage DX-2): layers, the DDHAL-shaped driver interface, display modes, memory, blitters, our choices, tests |
 | [d3d.md](d3d.md) | Our D3DIM.DLL (stage DX-6, in Russian): Direct3D 3 to 7 over a DrawPrimitives2 driver interface, geometry, the software rasterizer, our choices, what is missing, tests |
 | [dinput.md](dinput.md) | Our DINPUT.DLL and DINPUT8.DLL (stage DX-4): the kernel's input queue and PS/2 mouse driver, devices, data formats, buffered data, cooperative levels, action maps, our choices, tests |
+| [dxlog.md](dxlog.md) | The DirectX call logger (DX-1): stand-in DDRAW, DSOUND, DINPUT, DINPUT8 that log a game's calls, how to use it on Windows 98, how it is made |
 | [winetest.md](winetest.md) | Wine's conformance tests for ddraw, dsound, d3d8, d3d9 (DX-1): building them, the runner and the records, running them on Windows 98, what they find |
 | [files.md](files.md) | DirectX identity (DX-1): the reference image's files, versions, registry keys and COM classes, and what win98rw reports |
 | [plan.md](plan.md) | The implementation plan in stages, with priorities, prerequisites, what comes from Wine, where native Windows 98 drivers fit, and how each stage is tested |
