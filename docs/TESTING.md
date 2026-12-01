@@ -183,6 +183,13 @@ DXTEST` without `/T`, which shows moving sprites):
   `SET W98RW_MODEX=1` forces Mode X where the card also has a VESA mode
   of that size; try both. Mode X is plain VGA and should work on every
   laptop; note any that shows a wrong or rolling picture.
+- On the Pentium III and Pentium M laptops (VAIO Z505LE, Libretto U100,
+  tc1100): `W32RUN DXTEST` prints `SSE blitters` in its first lines and
+  speed lines at the end. Run it once more after `SET W98RW_DDCPU=mmx`
+  and send both sets of speed lines: the SSE loops (non-temporal stores,
+  `maskmovq` for sprites) should be at least as fast as the MMX ones.
+  If a program stops with an invalid opcode on one of these laptops, try
+  again with `W98RW_DDCPU=mmx` and send the crash line.
 `W32RUN D3DTEST` (`test.img` only, with `D3DIM.DLL`) checks Direct3D 3–7
 on the software rasterizer with pixel checks; expect `D3DTEST: PASS`.
 Switches for comparing code paths: `SET W98RW_DDCPU=486` (or `pentium`,

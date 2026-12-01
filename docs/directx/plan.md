@@ -141,11 +141,11 @@ CI. The rest of this stage is next.
 
 **Status:** first part done, see [ddraw.md](ddraw.md): `DDRAW.DLL` with
 all interfaces, VBE and 13h modes, video memory surfaces, page flips,
-HEL blitters for 486/Pentium/MMX, palettes, clippers, gamma, `DXTEST`
-in CI, 16/24/32 bpp GDI desktops with `ChangeDisplaySettings`, Mode X,
-Alt+Tab out of exclusive mode, one lock over all entry points. Left: the
-SSE blitters, 24 bpp checks, Wine's tests, the speed comparison with the
-reference image.
+HEL blitters for 486/Pentium/MMX/SSE, palettes, clippers, gamma, `DXTEST`
+in CI (with 24 bpp), 16/24/32 bpp GDI desktops with
+`ChangeDisplaySettings`, Mode X, Alt+Tab out of exclusive mode, one lock
+over all entry points. Left: Wine's tests, overlays, the speed comparison
+with the reference image, SSE speed on the laptops.
 
 The largest single win: almost every Windows game of 1996 to 2000 needs
 DirectDraw, and most 2D games need nothing else from video.
