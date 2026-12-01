@@ -330,6 +330,9 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
     if (primary) {
         root->is_primary = 1;
         root->desc.ddsCaps.dwCaps |= DDSCAPS_VISIBLE | (nback ? DDSCAPS_FRONTBUFFER : 0);
+        if (disp_owned && dd_gbl.dwModeIndex < (DWORD)hel_nmodes() &&
+            (hel_mode((int)dd_gbl.dwModeIndex)->wFlags & DDMODEINFO_MODEX))
+            root->desc.ddsCaps.dwCaps |= DDSCAPS_MODEX;
         set_geometry(root, w, h, &pf, disp.pitch);
         root->bits = disp.fb;
         root->gbl.fpVidMem = (FLATPTR)disp.fb;
@@ -519,6 +522,7 @@ void surf_kill(struct surface *s)
 
 static HRESULT WINAPI s_QueryInterface(void *This, REFIID riid, void **out)
 {
+    DD_LOCK();
     int slot = SF7;
     struct surface *s = surf_from(This, &slot);
     if (!out)
@@ -549,6 +553,7 @@ static HRESULT WINAPI s_QueryInterface(void *This, REFIID riid, void **out)
 
 static ULONG WINAPI s_AddRef(void *This)
 {
+    DD_LOCK();
     int slot = SF7;
     struct surface *s = surf_from(This, &slot);
     return (ULONG)++s->ref[slot];
@@ -580,6 +585,7 @@ static ULONG release_any(struct surface *s, LONG *ref)
 
 static ULONG WINAPI s_Release(void *This)
 {
+    DD_LOCK();
     int slot = SF7;
     struct surface *s = surf_from(This, &slot);
     return release_any(s, &s->ref[slot]);
@@ -597,6 +603,7 @@ static int rect_ok(const RECT *r, struct surface *s)
 
 static HRESULT WINAPI s_Lock(void *This, RECT *rect, void *desc, DWORD flags, HANDLE ev)
 {
+    DD_LOCK();
     int slot = SF7;
     struct surface *s = surf_from(This, &slot);
     if (!desc)
@@ -634,6 +641,7 @@ static HRESULT WINAPI s_Lock(void *This, RECT *rect, void *desc, DWORD flags, HA
 
 static HRESULT WINAPI s_Unlock(void *This, void *p)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     ALIVE(s);
     if (!s->locked)
@@ -642,6 +650,7 @@ static HRESULT WINAPI s_Unlock(void *This, void *p)
     ddrv->surf.Unlock(&u);
     s->locked = 0;
     TOUCH(s);
+    SHOWN(s, NULL);
     return u.ddRVal;
 }
 
@@ -716,6 +725,7 @@ static void dc_release(struct surface *s)
 
 static HRESULT WINAPI s_GetDC(void *This, HDC *out)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     if (!out)
         return DDERR_INVALIDPARAMS;
@@ -740,6 +750,7 @@ static HRESULT WINAPI s_GetDC(void *This, HDC *out)
 
 static HRESULT WINAPI s_ReleaseDC(void *This, HDC dc)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     ALIVE(s);
     if (!s->dc)
@@ -749,6 +760,7 @@ static HRESULT WINAPI s_ReleaseDC(void *This, HDC dc)
     dc_release(s);
     s->lcl.dwFlags &= ~DDRAWISURF_HASDC;
     TOUCH(s);
+    SHOWN(s, NULL);
     return DD_OK;
 }
 
@@ -780,6 +792,7 @@ static HRESULT hal_blt(struct surface *d, const RECT *dr, struct surface *s, con
     b.rOrigDest = b.rDest;
     b.rOrigSrc = b.rSrc;
     ddrv->surf.Blt(&b);
+    SHOWN(d, dr);
     return b.ddRVal;
 }
 
@@ -813,6 +826,7 @@ static int gdi_blt(struct surface *d, const RECT *dr, struct surface *s, const R
 
 static HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srect, DWORD flags, DDBLTFX *fx)
 {
+    DD_LOCK();
     struct surface *d = surf_from(This, NULL);
     struct surface *s = src_iface ? surf_from(src_iface, NULL) : NULL;
     ALIVE(d);
@@ -893,6 +907,7 @@ static HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srec
 
 static HRESULT WINAPI s_BltFast(void *This, DWORD x, DWORD y, void *src_iface, RECT *srect, DWORD trans)
 {
+    DD_LOCK();
     struct surface *d = surf_from(This, NULL);
     struct surface *s = surf_from(src_iface, NULL);
     ALIVE(d);
@@ -965,6 +980,7 @@ static int ring_of(struct surface *front, struct surface **ring)
 
 static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
 {
+    DD_LOCK();
     struct surface *f = surf_from(This, NULL);
     ALIVE(f);
     if (!(f->desc.ddsCaps.dwCaps & DDSCAPS_FLIP) || !f->chain || f->root)
@@ -995,6 +1011,7 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
         struct bsurf ds = { f->bits, f->desc.lPitch, bytes_pp((int)f->desc.ddpfPixelFormat.dwRGBBitCount), 1 };
         struct bsurf ss = { back->bits, back->desc.lPitch, ds.bpp, back->in_vram };
         blt_copy(&ds, 0, 0, &ss, 0, 0, (int)f->desc.dwWidth, (int)f->desc.dwHeight);
+        SHOWN(f, NULL);
         if (!t)
             rotate(ring + 1, n - 1, 0);     /* the back buffers keep turning */
         TOUCH(f);
@@ -1029,6 +1046,7 @@ static int caps_match(struct surface *s, DWORD caps, DWORD caps2)
 
 static HRESULT WINAPI s_GetAttachedSurface(void *This, void *caps, void **out)
 {
+    DD_LOCK();
     int slot = SF7;
     struct surface *s = surf_from(This, &slot);
     if (!caps || !out)
@@ -1047,6 +1065,7 @@ static HRESULT WINAPI s_GetAttachedSurface(void *This, void *caps, void **out)
 
 static HRESULT WINAPI s_EnumAttachedSurfaces(void *This, void *ctx, void *cb)
 {
+    DD_LOCK();
     int slot = SF7;
     struct surface *s = surf_from(This, &slot);
     if (!cb)
@@ -1072,6 +1091,7 @@ static HRESULT WINAPI s_EnumAttachedSurfaces(void *This, void *ctx, void *cb)
 
 static HRESULT WINAPI s_AddAttachedSurface(void *This, void *other)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     struct surface *a = surf_from(other, NULL);
     if (!a || a == s)
@@ -1091,6 +1111,7 @@ static HRESULT WINAPI s_AddAttachedSurface(void *This, void *other)
 
 static HRESULT WINAPI s_DeleteAttachedSurface(void *This, DWORD flags, void *other)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     struct surface *a = other ? surf_from(other, NULL) : NULL;
     ALIVE(s);
@@ -1122,6 +1143,7 @@ static HRESULT WINAPI s_DeleteAttachedSurface(void *This, DWORD flags, void *oth
 
 static HRESULT WINAPI s_GetCaps(void *This, void *caps)
 {
+    DD_LOCK();
     int slot = SF7;
     struct surface *s = surf_from(This, &slot);
     if (!caps)
@@ -1135,6 +1157,7 @@ static HRESULT WINAPI s_GetCaps(void *This, void *caps)
 
 static HRESULT WINAPI s_GetSurfaceDesc(void *This, void *desc)
 {
+    DD_LOCK();
     int slot = SF7;
     struct surface *s = surf_from(This, &slot);
     if (!desc)
@@ -1151,6 +1174,7 @@ static HRESULT WINAPI s_GetSurfaceDesc(void *This, void *desc)
 
 static HRESULT WINAPI s_GetPixelFormat(void *This, DDPIXELFORMAT *pf)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     if (!pf)
         return DDERR_INVALIDPARAMS;
@@ -1160,6 +1184,7 @@ static HRESULT WINAPI s_GetPixelFormat(void *This, DDPIXELFORMAT *pf)
 
 static HRESULT WINAPI s_SetSurfaceDesc(void *This, void *desc, DWORD flags)
 {
+    DD_LOCK();
     int slot = SF7;
     struct surface *s = surf_from(This, &slot);
     if (!desc || flags)
@@ -1214,6 +1239,7 @@ static DDCOLORKEY *key_slot(struct surface *s, DWORD which, DWORD *flag)
 
 static HRESULT WINAPI s_SetColorKey(void *This, DWORD flags, DDCOLORKEY *key)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     ALIVE(s);
     DWORD f;
@@ -1241,6 +1267,7 @@ static HRESULT WINAPI s_SetColorKey(void *This, DWORD flags, DDCOLORKEY *key)
 
 static HRESULT WINAPI s_GetColorKey(void *This, DWORD flags, DDCOLORKEY *key)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     if (!key)
         return DDERR_INVALIDPARAMS;
@@ -1263,6 +1290,7 @@ static int on_screen(struct surface *s)
 
 static HRESULT WINAPI s_SetPalette(void *This, IDirectDrawPalette *pi)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     ALIVE(s);
     struct palette *p = pi ? pal_from(pi) : NULL;
@@ -1284,6 +1312,7 @@ static HRESULT WINAPI s_SetPalette(void *This, IDirectDrawPalette *pi)
 
 static HRESULT WINAPI s_GetPalette(void *This, IDirectDrawPalette **out)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     if (!out)
         return DDERR_INVALIDPARAMS;
@@ -1298,6 +1327,7 @@ static HRESULT WINAPI s_GetPalette(void *This, IDirectDrawPalette **out)
 
 static HRESULT WINAPI s_SetClipper(void *This, IDirectDrawClipper *ci)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     ALIVE(s);
     struct clipper *c = ci ? clip_from(ci) : NULL;
@@ -1313,6 +1343,7 @@ static HRESULT WINAPI s_SetClipper(void *This, IDirectDrawClipper *ci)
 
 static HRESULT WINAPI s_GetClipper(void *This, IDirectDrawClipper **out)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     if (!out)
         return DDERR_INVALIDPARAMS;
@@ -1328,12 +1359,14 @@ static HRESULT WINAPI s_GetClipper(void *This, IDirectDrawClipper **out)
 
 static HRESULT WINAPI s_IsLost(void *This)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     return surf_is_lost(s) ? DDERR_SURFACELOST : DD_OK;
 }
 
 static HRESULT WINAPI s_Restore(void *This)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     ALIVE(s);
     struct surface *r = chain_root(s);
@@ -1383,6 +1416,7 @@ static HRESULT WINAPI s_Restore(void *This)
 
 static HRESULT WINAPI s_GetBltStatus(void *This, DWORD flags)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     ALIVE(s);
     if (flags != DDGBS_CANBLT && flags != DDGBS_ISBLTDONE)
@@ -1395,6 +1429,7 @@ static HRESULT WINAPI s_GetBltStatus(void *This, DWORD flags)
 
 static HRESULT WINAPI s_GetFlipStatus(void *This, DWORD flags)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     ALIVE(s);
     if (flags != DDGFS_CANFLIP && flags != DDGFS_ISFLIPDONE)
@@ -1420,6 +1455,7 @@ static HRESULT WINAPI s_PageUnlock(void *This, DWORD f) { return DD_OK; }
 
 static HRESULT WINAPI s_GetDDInterface(void *This, void **out)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     if (!out)
         return DDERR_INVALIDPARAMS;
@@ -1446,6 +1482,7 @@ static struct privdata *priv_find(struct surface *s, REFGUID tag, struct privdat
 
 static HRESULT WINAPI s_FreePrivateData(void *This, REFGUID tag)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     struct privdata **link, *p = priv_find(s, tag, &link);
     if (!p)
@@ -1459,6 +1496,7 @@ static HRESULT WINAPI s_FreePrivateData(void *This, REFGUID tag)
 
 static HRESULT WINAPI s_SetPrivateData(void *This, REFGUID tag, void *data, DWORD size, DWORD flags)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     if (!tag || (!data && size))
         return DDERR_INVALIDPARAMS;
@@ -1484,6 +1522,7 @@ static HRESULT WINAPI s_SetPrivateData(void *This, REFGUID tag, void *data, DWOR
 
 static HRESULT WINAPI s_GetPrivateData(void *This, REFGUID tag, void *buf, DWORD *size)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     if (!tag || !size)
         return DDERR_INVALIDPARAMS;
@@ -1505,6 +1544,7 @@ static HRESULT WINAPI s_GetPrivateData(void *This, REFGUID tag, void *buf, DWORD
 
 static HRESULT WINAPI s_GetUniquenessValue(void *This, DWORD *v)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     if (!v)
         return DDERR_INVALIDPARAMS;
@@ -1514,12 +1554,14 @@ static HRESULT WINAPI s_GetUniquenessValue(void *This, DWORD *v)
 
 static HRESULT WINAPI s_ChangeUniquenessValue(void *This)
 {
+    DD_LOCK();
     TOUCH(surf_from(This, NULL));
     return DD_OK;
 }
 
 static HRESULT WINAPI s_SetPriority(void *This, DWORD p)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     if (!(s->desc.ddsCaps.dwCaps2 & (DDSCAPS2_TEXTUREMANAGE | DDSCAPS2_D3DTEXTUREMANAGE)))
         return DDERR_INVALIDOBJECT;
@@ -1529,6 +1571,7 @@ static HRESULT WINAPI s_SetPriority(void *This, DWORD p)
 
 static HRESULT WINAPI s_GetPriority(void *This, DWORD *p)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     if (!p)
         return DDERR_INVALIDPARAMS;
@@ -1540,6 +1583,7 @@ static HRESULT WINAPI s_GetPriority(void *This, DWORD *p)
 
 static HRESULT WINAPI s_SetLOD(void *This, DWORD lod)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     if (!(s->desc.ddsCaps.dwCaps2 & (DDSCAPS2_TEXTUREMANAGE | DDSCAPS2_D3DTEXTUREMANAGE)))
         return DDERR_INVALIDOBJECT;
@@ -1549,6 +1593,7 @@ static HRESULT WINAPI s_SetLOD(void *This, DWORD lod)
 
 static HRESULT WINAPI s_GetLOD(void *This, DWORD *lod)
 {
+    DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     if (!lod)
         return DDERR_INVALIDPARAMS;
@@ -1564,17 +1609,24 @@ static struct surface *of_gamma(void *This) { return CONTAINING_RECORD(This, str
 
 static HRESULT WINAPI g_QueryInterface(void *This, REFIID riid, void **out)
 {
+    DD_LOCK();
     return s_QueryInterface(&of_gamma(This)->i7, riid, out);
 }
-static ULONG WINAPI g_AddRef(void *This) { return (ULONG)++of_gamma(This)->gamma_ref; }
+static ULONG WINAPI g_AddRef(void *This)
+{
+    DD_LOCK();
+    return (ULONG)++of_gamma(This)->gamma_ref;
+}
 static ULONG WINAPI g_Release(void *This)
 {
+    DD_LOCK();
     struct surface *s = of_gamma(This);
     return release_any(s, &s->gamma_ref);
 }
 
 static HRESULT WINAPI g_GetGammaRamp(void *This, DWORD flags, DDGAMMARAMP *r)
 {
+    DD_LOCK();
     struct surface *s = of_gamma(This);
     if (!r)
         return DDERR_INVALIDPARAMS;
@@ -1590,6 +1642,7 @@ static HRESULT WINAPI g_GetGammaRamp(void *This, DWORD flags, DDGAMMARAMP *r)
  * depths have no hardware gamma here, the ramp is only kept (our choice) */
 static HRESULT WINAPI g_SetGammaRamp(void *This, DWORD flags, DDGAMMARAMP *r)
 {
+    DD_LOCK();
     struct surface *s = of_gamma(This);
     if (!s->is_primary)
         return DDERR_INVALIDPARAMS;

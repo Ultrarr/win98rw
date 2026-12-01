@@ -964,6 +964,32 @@ EXPORT BOOL WINAPI EndDeferWindowPos(HDWP d) { return TRUE; }
 
 /* ------------------------------------------------------------- activation */
 
+/* WM_ACTIVATEAPP when the active window moves to another thread: FALSE to
+ * the top-level windows of the thread that had it (lParam: the new
+ * thread), TRUE to those of the new one (lParam: the old thread). Windows
+ * of the calling thread get it sent; those of other threads get it posted
+ * (our choice: no cross-process round trip for every activation, the
+ * other thread sees it in order with its other messages). */
+static DWORD app_tid;                   /* the thread that has the active window (0: none yet) */
+static void activate_app(DWORD tid, BOOL on, DWORD other)
+{
+    HWND list[64];
+    int n = 0;
+    if (!tid)
+        return;
+    for (struct wnd *s = desktop->child; s && n < 64; s = s->next)
+        if (s->tid == tid)
+            list[n++] = s->h;
+    for (int i = 0; i < n; i++) {
+        if (!W(list[i]))
+            continue;                   /* gone under an earlier call */
+        if (tid == MET())
+            SendMessageA(list[i], WM_ACTIVATEAPP, on, (LPARAM)other);
+        else
+            post(list[i], WM_ACTIVATEAPP, on, (LPARAM)other);
+    }
+}
+
 void activate(struct wnd *w, int mouse)
 {
     while (w && (w->style & WS_CHILD))
@@ -978,6 +1004,13 @@ void activate(struct wnd *w, int mouse)
         SendMessageA(old->h, WM_ACTIVATE, WA_INACTIVE, (LPARAM)(w ? w->h : NULL));
     }
     active_w = w;
+    DWORD ntid = w ? w->tid : 0;
+    if (ntid != app_tid) {
+        DWORD otid = app_tid;
+        app_tid = ntid;
+        activate_app(otid, FALSE, ntid);
+        activate_app(ntid, TRUE, otid);
+    }
     if (!w) {
         if (focus_w) {
             struct wnd *f = focus_w;
@@ -987,8 +1020,6 @@ void activate(struct wnd *w, int mouse)
         }
         return;
     }
-    if (!old)
-        SendMessageA(w->h, WM_ACTIVATEAPP, TRUE, 0);
     if (w != desktop->child && ISVIS(w))
         SetWindowPos(w->h, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     SendMessageA(w->h, WM_NCACTIVATE, TRUE, 0);

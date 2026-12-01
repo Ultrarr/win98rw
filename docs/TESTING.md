@@ -158,6 +158,18 @@ Windows 98 without a DirectSound driver.
 display modes, surfaces, `Blt` with colour keys, stretching and clipping,
 `GetDC`, palettes, flipping, lost surfaces, and prints blitter speeds.
 The screen changes modes several times; expect `DXTEST: PASS`.
+
+On the laptops, check with a full-screen DirectDraw game (or `W32RUN
+DXTEST` without `/T`, which shows moving sprites):
+
+- Alt+Tab during the game: the desktop comes back in its own mode and
+  colours, the game is a button on the task bar; Alt+Tab or a click on the
+  button brings the game back with its picture.
+- A game that uses Mode X (320x240 256 colours, many 1995-1997 games ask
+  for it): the picture fills the screen, nothing is shifted or doubled.
+  `SET W98RW_MODEX=1` forces Mode X where the card also has a VESA mode
+  of that size; try both. Mode X is plain VGA and should work on every
+  laptop; note any that shows a wrong or rolling picture.
 `W32RUN D3DTEST` (`test.img` only, with `D3DIM.DLL`) checks Direct3D 3–7
 on the software rasterizer with pixel checks; expect `D3DTEST: PASS`.
 Switches for comparing code paths: `SET W98RW_DDCPU=486` (or `pentium`,
