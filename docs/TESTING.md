@@ -17,7 +17,11 @@ Every build in GitHub Actions publishes the `win98rw-images` artifact
   longer fit on 1.44 MB); not needed on real hardware. `interactive.img`
   lacks the files only the automatic tests need (CRTTEST, NLSTEST,
   W16TEST, W16HOST, REGTEST) and the tests that do not depend on the
-  hardware (CONTEST, DOSWTEST);
+  hardware (CONTEST, DOSWTEST). The DLLs that Winamp and IrfanView need
+  (`COMCTL32.DLL`, `COMDLG32.DLL`, `SHELL32.DLL`, `OLE32.DLL`,
+  `VERSION.DLL`, `WSOCK32.DLL`, `WINSPOOL.DRV`) and `APPTEST.EXE` are on
+  `test.img` only: to try the programs on a laptop, copy these DLLs next
+  to `KERNEL32.DLL` (or next to the program);
 - `hd.img`: the hard disk for the automatic tests (C: with `HDTEST.COM`
   and `HDTEST.TXT`); QEMU attaches it as a second drive;
 - `logs/`: output of the automatic tests in QEMU.

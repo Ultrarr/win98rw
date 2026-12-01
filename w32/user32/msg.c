@@ -169,6 +169,8 @@ EXPORT LRESULT WINAPI SendMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return 0;
     }
+    if (callwnd_hooks && (!w->tid || w->tid == MET()))
+        hooks_callwnd(h, m, wp, lp);
     return wsend(w, m, wp, lp);
 }
 EXPORT LRESULT WINAPI SendMessageTimeoutA(HWND h, UINT m, WPARAM wp, LPARAM lp, UINT f, UINT t, PDWORD_PTR r)

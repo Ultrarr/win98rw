@@ -108,6 +108,8 @@ void draw_button_face(HDC dc, const RECT *r, int pressed, int focus);
 /* hooks, window regions, mouse tracking (hook.c) */
 int hooks_filter(MSG *m, int remove);   /* 0: a keyboard hook ate it */
 void hooks_thread_end(DWORD pid, DWORD tid);
+extern int callwnd_hooks;
+void hooks_callwnd(HWND h, UINT m, WPARAM wp, LPARAM lp);
 int rgn_excludes(struct wnd *w, int x, int y);
 void rgn_window_gone(HWND h);
 void track_mouse(struct wnd *w, int hit);

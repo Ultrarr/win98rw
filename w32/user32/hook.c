@@ -10,8 +10,9 @@
  * window's menu.
  *
  * Hooks are kept per thread: WH_KEYBOARD and WH_GETMESSAGE are called from
- * the message queue (msg.c), WH_MSGFILTER/WH_CALLWNDPROC/WH_CBT and the
- * others are accepted and never called. A window region (SetWindowRgn) is
+ * the message queue (msg.c), WH_CALLWNDPROC from SendMessage before the
+ * window procedure runs in the sending thread, WH_MSGFILTER from
+ * CallMsgFilter; WH_CBT and the others are accepted and never called. A window region (SetWindowRgn) is
  * kept for GetWindowRgn and hit testing.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -188,6 +189,7 @@ static struct hook {
 } hooks[MAX_HOOKS];
 
 #define HOOK_H(i) ((HHOOK)(u32)(0x6800 + (i)))
+int callwnd_hooks;              /* WH_CALLWNDPROC hooks set, for msg.c */
 
 EXPORT HHOOK WINAPI SetWindowsHookExA(int id, HOOKPROC fn, HINSTANCE mod, DWORD tid)
 {
@@ -201,6 +203,7 @@ EXPORT HHOOK WINAPI SetWindowsHookExA(int id, HOOKPROC fn, HINSTANCE mod, DWORD 
             hooks[i].fn = fn;
             hooks[i].tid = tid ? tid : MET();   /* a system-wide hook acts on the caller's thread */
             hooks[i].pid = ME();
+            callwnd_hooks += id == WH_CALLWNDPROC;
             return HOOK_H(i);
         }
     SetLastError(ERROR_NOT_ENOUGH_MEMORY);
@@ -214,6 +217,7 @@ EXPORT BOOL WINAPI UnhookWindowsHookEx(HHOOK h)
     u32 i = (u32)h - 0x6800;
     if (i >= MAX_HOOKS || !hooks[i].fn)
         return FALSE;
+    callwnd_hooks -= hooks[i].id == WH_CALLWNDPROC;
     hooks[i].fn = NULL;
     return TRUE;
 }
@@ -222,6 +226,7 @@ EXPORT BOOL WINAPI UnhookWindowsHook(int id, HOOKPROC fn)
 {
     for (int i = 0; i < MAX_HOOKS; i++)
         if (hooks[i].fn == fn && hooks[i].id == id && hooks[i].tid == MET()) {
+            callwnd_hooks -= id == WH_CALLWNDPROC;
             hooks[i].fn = NULL;
             return TRUE;
         }
@@ -280,11 +285,23 @@ int hooks_filter(MSG *m, int remove)
     return 1;
 }
 
+/* msg.c: SendMessage is about to call a window procedure in this thread */
+void hooks_callwnd(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    int i = hook_next(WH_CALLWNDPROC, -1);
+    if (i >= 0) {
+        CWPSTRUCT c = { lp, wp, m, h };
+        hook_call(i, HC_ACTION, 1, (LPARAM)&c);     /* 1: sent by this thread */
+    }
+}
+
 void hooks_thread_end(DWORD pid, DWORD tid)
 {
     for (int i = 0; i < MAX_HOOKS; i++)
-        if (hooks[i].fn && (tid ? hooks[i].tid == tid : hooks[i].pid == pid))
+        if (hooks[i].fn && (tid ? hooks[i].tid == tid : hooks[i].pid == pid)) {
+            callwnd_hooks -= hooks[i].id == WH_CALLWNDPROC;
             hooks[i].fn = NULL;
+        }
 }
 
 /* ---------------------------------------------------- window regions */
