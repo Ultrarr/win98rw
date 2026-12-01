@@ -82,7 +82,7 @@ build() {
         done
         $mingw "${cflags[@]}" -o "$w/${up}_T.EXE" "$list" "${objs[@]}" "$w/obj/support.o" "${libs[@]}"
     done
-    $mingw -Os -s -std=gnu11 -march=i486 -Wall -Wextra -Werror -o "$w/WINETEST.EXE" "$root/tests/wine/winetest.c"
+    $mingw -Os -s -std=gnu11 -march=i486 -Wall -Wextra -Werror -o "$w/WINETEST.EXE" "$root/tests/wine/winetest.c" "$w/obj/support.o"
 
     # the hard disk: test.img's files and the tests
     local hd="$b/wine-hd.img" t="$w/tmp/img"

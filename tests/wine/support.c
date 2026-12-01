@@ -61,7 +61,8 @@ LATE(BOOL, WINAPI, IsWow64Process, "__imp__IsWow64Process@8", (HANDLE p, BOOL *w
 LATE(HRESULT, WINAPI, CoGetApartmentType, "__imp__CoGetApartmentType@8", (APTTYPE *t, APTTYPEQUALIFIER *q),
      (t, q), { return E_NOTIMPL; })
 
-/* MSVCRT of Windows 98 has no _strtoi64 and _strtoui64 */
+/* MSVCRT of Windows 98 has no _strtoi64 and _strtoui64 (MinGW's strtoll
+ * and sscanf call them, also as strtoll and strtoull) */
 static unsigned long long strtou64(const char *s, char **end, int base, int *neg)
 {
     unsigned long long v = 0;
@@ -87,17 +88,21 @@ static unsigned long long strtou64(const char *s, char **end, int base, int *neg
         *end = (char *)(p == digits ? s : p);
     return v;
 }
-static long long __cdecl my_strtoi64(const char *s, char **end, int base)
+long long __cdecl my_strtoi64(const char *s, char **end, int base) __asm__("__strtoi64");
+long long __cdecl my_strtoi64(const char *s, char **end, int base)
 {
     int neg;
     unsigned long long v = strtou64(s, end, base, &neg);
     return neg ? -(long long)v : (long long)v;
 }
-static unsigned long long __cdecl my_strtoui64(const char *s, char **end, int base)
+unsigned long long __cdecl my_strtoui64(const char *s, char **end, int base) __asm__("__strtoui64");
+unsigned long long __cdecl my_strtoui64(const char *s, char **end, int base)
 {
     int neg;
     unsigned long long v = strtou64(s, end, base, &neg);
     return neg ? -v : v;
 }
+long long __cdecl strtoll(const char *restrict s, char **restrict end, int base) { return my_strtoi64(s, end, base); }
+unsigned long long __cdecl strtoull(const char *restrict s, char **restrict end, int base) { return my_strtoui64(s, end, base); }
 void *imp_strtoi64 __asm__("__imp___strtoi64") = (void *)my_strtoi64;
 void *imp_strtoui64 __asm__("__imp___strtoui64") = (void *)my_strtoui64;
