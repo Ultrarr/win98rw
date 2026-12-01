@@ -47,6 +47,7 @@ how everything is built and tested. Status and plans: [PLAN.md](PLAN.md).
 | 6F000000 | D3D8.DLL (in process memory, a copy for each process) |
 | 6F800000 | D3D9.DLL (in process memory, a copy for each process) |
 | 70000000, 70200000 | MSVFW32.DLL, AVIFIL32.DLL (in process memory, a copy for each process) |
+| 71000000, 71200000, 71400000, 71600000 | DMUSIC.DLL, DMSYNTH.DLL, DMIME.DLL, DMLOADER.DLL (in process memory, a copy for each process; 71800000–71E00000 kept for the other DirectMusic DLLs) |
 | 78000000 | MSVCRT.DLL (in process memory) |
 | B8000000–BFFFFFFF | shared area of the system DLLs, one copy for all processes; shared heap and shared memory blocks from B8000000, the DLLs at the top |
 | BF3C0000, BF3D0000, BF3E0000, BF3F0000 | OLE32.DLL, WINSPOOL.DRV, VERSION.DLL, WSOCK32.DLL |
@@ -121,6 +122,7 @@ is no longer shared.
 | `d3dc/` | (linked into `D3D8.DLL` and `D3D9.DLL`) | the core of Direct3D 8 and 9 ([directx/d3d8.md](directx/d3d8.md)): `d3dc.h` its interface; `dc.c` device state in D3D9 numbering, state blocks, draw paths, clipping and batching of shader output; `decl.c` formats, vertex declarations and FVF; `vs.c` vertex shader 1.x/2.x parser and x87 interpreter; `be7.c` the back end on DirectDraw 7 and `IDirect3DDevice7` (the only file with the DX7 headers) |
 | `d3d8/` | `D3D8.DLL` | Direct3D 8 ([directx/d3d8.md](directx/d3d8.md)), 6F000000h: `d3d8.c` `Direct3DCreate8`, IDirect3D8, caps; `dev8.c` IDirect3DDevice8, declarations and shader handles; `res8.c` surfaces, textures, buffers, swap chains, private data |
 | `d3d9/` | `D3D9.DLL` | Direct3D 9 ([directx/d3d8.md](directx/d3d8.md)), 6F800000h: `d3d9.c` `Direct3DCreate9`, IDirect3D9, caps; `dev9.c` IDirect3DDevice9; `res9.c` surfaces, textures (with generated mipmaps), buffers, swap chains; `obj9.c` vertex declarations, vertex shaders, state blocks, queries |
+| `dm/` | `DMUSIC.DLL`, `DMSYNTH.DLL`, `DMIME.DLL`, `DMLOADER.DLL` | DirectMusic ([directx/dmusic.md](directx/dmusic.md)): `dmcom.c` COM, RIFF and strings shared by all four, `stream.c` file and memory streams; DMUSIC: `dmusic.c` IDirectMusic8, buffers, default port, `port.c` synthesizer and WINMM MIDI ports, `dls.c` DLS collections and download buffers; DMSYNTH: `synth.c` IDirectMusicSynth8 and the DirectSound sink, `syneng.c` voices, envelopes, LFO, mixing, `syndl.c` downloads, `syngm.c` the built-in GM set, `syntab.c` tables; DMIME: `perf.c` performance, message queue, tempo map, output, audiopaths, `seg.c` segments and segment states, `track.c` sequence, tempo, time signature and sysex tracks, `smf.c` standard MIDI files, `graph.c` tool graphs; DMLOADER: `loader.c` |
 | `dsound/` | `DSOUND.DLL` | `ds.c` COM objects (device, buffers, 3D, notifications); `mix.c` software mixer; `mixk.c` and `mixmmx.c` its integer and MMX kernels; `dsound.def` ordinals ([directx/dsound.md](directx/dsound.md)) |
 | `dinput/` | `DINPUT.DLL`, `DINPUT8.DLL` | DirectInput 3–7 and 8 ([directx/dinput.md](directx/dinput.md)), one source for both (`DI8BUILD`): `main.c` DirectInput objects, creation, COM; `dev.c` devices: data formats, state, buffer, properties, cooperation; `kbm.c` keyboard and mouse on the kernel's input queue; `action.c` DirectInput 8 action maps; `fmt.c` the predefined data formats |
 | `msvfw32/` | `MSVFW32.DLL` | Video for Windows ([directx/video.md](directx/video.md)), 70000000h: `icm.c` the compression manager (ICOpen, ICLocate, codec DLLs from `[drivers32]`); `drawdib.c` DrawDib; `codec.c` the ICM messages of our decompressors and the 8-bit dither palette; `cvid.c` Cinepak, `msvc.c` Microsoft Video 1, `rle.c` Microsoft RLE |
@@ -184,7 +186,7 @@ code. `scripts/test-qemu.sh` boots the floppy in three profiles
 card and the `hd.img` IDE disk: 16 MiB, one FAT16 partition, which is C:)
 and checks that the log has all the PASS lines; `scripts/qemu-input.py`
 types DITEST's keys and moves its mouse through the QEMU monitor. Then it boots `sound.img`
-(only `SNDTEST` and `DSTEST`, each twice) with QEMU's `cs4231a` and `AC97`
+(`SNDTEST` and `DSTEST`, each twice, and `DMTEST`) with QEMU's `cs4231a` and `AC97`
 sound devices and an `adlib` for FM, on the 486 and Pentium III profiles.
 
 | Test | Source | What it checks |
@@ -220,6 +222,7 @@ sound devices and an `adlib` for FM, on the 486 and Pentium III profiles.
 | `AVITEST` | `tests/avitest.c` | Video for Windows: AVI files and streams, every frame of the Cinepak, Video 1 and RLE videos in `tests/video/` against FFmpeg's decoding (`frames.h`, made by `scripts/mkvideo.sh`), seeking, output formats, audio reads, the compression manager, DrawDib |
 | `SNDTEST` | `tests/sndtest.c` | WINMM: timers, waveOut, PlaySound, mmio, mixer; the tones are checked by `scripts/wavcheck.py` from QEMU's recording |
 | `DSTEST` | `tests/dstest.c` | DirectSound: buffers, mixing, frequency, streaming, 3D; the tones are checked by `wavcheck.py` |
+| `DMTEST` | `tests/dmtest.c` | DirectMusic: ports, the loader with a MIDI file and a DLS collection from memory, segments played by the performance on the software synthesizer and on the FM port, notifications, a tempo change, a DLS download; `sound.img` only, the tones checked by `wavcheck.py` |
 | `DITEST` | `tests/ditest.c` | DirectInput 3–8: versions, interfaces, enumeration, objects, data formats, properties, cooperative levels; keys and mouse typed through the QEMU monitor by `scripts/qemu-input.py`: buffered and immediate data, notification, a DI8 action map, exclusive mouse, losing the foreground |
 | `cfgtest`, `cregtest` (host) | `tests/host/` | registry tree, INI, DRVINST, CREG files |
 
