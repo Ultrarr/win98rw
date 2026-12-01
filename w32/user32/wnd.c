@@ -2162,13 +2162,14 @@ LRESULT wsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp)
 {
     if (!w->proc)
         return 0;
-    /* a procedure in program memory runs in the window's own thread. So
-     * does one of ours for a window of another process when the message
-     * carries no pointer xsend could not copy: our procedures may call
-     * that process's code (the dialog procedure from DefDlgProc, the old
-     * procedure from a subclass), which is not in this address space. */
+    /* a window's procedure runs in the window's own thread, as in Windows.
+     * One of ours for a window of another process does when the message
+     * carries no pointer xsend could not copy (else it runs here): our
+     * procedures may call that process's code (the dialog procedure from
+     * DefDlgProc, the old procedure from a subclass), which is not in this
+     * address space. */
     if (w->tid && w->tid != MET() &&
-        (IS_PRIVATE(w->proc) || (w->pid != ME() && xsend_ok(m))))
+        (IS_PRIVATE(w->proc) || w->pid == ME() || xsend_ok(m)))
         return xsend(w, m, wp, lp);
     return w->proc(w->h, m, wp, lp);
 }

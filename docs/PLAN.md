@@ -267,9 +267,14 @@ other. No Windows 98 DLLs are used.
   bitmaps and blits into a DC with its own palette map through that
   palette (the Winamp skin colours at 8 bpp); class menus
   (`lpszMenuName`); owned windows stay above their owner; the
-  proportional `W98RW Sans` for MS Sans Serif, so dialog text fits.
-  Left: menus use the 8x16 System font (IrfanView's long File menu does
-  not fit in 480 lines), the Winamp browser window stays empty
+  proportional `W98RW Sans` for MS Sans Serif, so dialog text fits;
+  menus in that face (IrfanView's long File menu fits in 480 lines);
+  DrawText, tabbed text and the EDIT control measure each character
+  instead of taking the font as fixed-pitch; SendMessage from another
+  thread of the same process runs our procedures (DefDlgProc, controls)
+  in the window's thread, as in Windows. Left: the Winamp browser window
+  stays empty (it hosts Internet Explorer; its frame has no background
+  brush, so it shows what was on the screen before)
 - [ ] A current directory for each process
 - [ ] Starting a PE straight from the DOS command line (without `W32RUN`)
 - [x] Code pages 1250/1251/1252, 437/850/866 and UTF-8, locales 0409h

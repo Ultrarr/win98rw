@@ -676,6 +676,19 @@ static LRESULT CALLBACK full_client(HWND h, UINT m, WPARAM wp, LPARAM lp)
     return DefWindowProcA(h, m, wp, lp);
 }
 
+static DWORD seen_tid;
+static INT_PTR CALLBACK tid_dlg(HWND d, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_APP)
+        seen_tid = GetCurrentThreadId();
+    return m == WM_INITDIALOG;
+}
+static DWORD WINAPI send_from_thread(LPVOID d)
+{
+    SendMessageA((HWND)d, WM_APP, 0, 0);
+    return 0;
+}
+
 static void apps(void)
 {
     HINSTANCE inst = GetModuleHandleA(NULL);
@@ -731,7 +744,43 @@ static void apps(void)
     SelectObject(dc, ob);
     DeleteObject(bm);
     DeleteDC(dc);
+
+    /* the dialog face is proportional: text is measured by its letters */
+    HGDIOBJ of = SelectObject(scr, GetStockObject(DEFAULT_GUI_FONT));
+    RECT a = { 0, 0, 1000, 100 }, b = a, c = { 0, 0, 40, 100 };
+    DrawTextA(scr, "iiii", -1, &a, DT_CALCRECT | DT_SINGLELINE);
+    DrawTextA(scr, "WWWW", -1, &b, DT_CALCRECT | DT_SINGLELINE);
+    CHECK(51, a.right > 0 && a.right < b.right, "DrawText widths", a.right);
+    SIZE sz;
+    GetTextExtentPoint32A(scr, "iiii", 4, &sz);
+    CHECK(51, a.right == sz.cx, "DrawText as GetTextExtentPoint32", sz.cx);
+    SIZE ww;
+    GetTextExtentPoint32A(scr, "WWWW", 4, &ww);
+    DrawTextA(scr, "iiii WWWW iiii", -1, &c, DT_CALCRECT | DT_WORDBREAK);
+    CHECK(51, c.bottom > a.bottom, "DT_WORDBREAK by width", c.bottom);
+    SelectObject(scr, of);
     ReleaseDC(NULL, scr);
+    HWND ed = CreateWindowExA(0, "EDIT", "iiiiWWWW", WS_CHILD, 0, 0, 200, 20, mainw, NULL, inst, NULL);
+    SendMessageA(ed, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), 0);
+    int x4 = LOWORD(SendMessageA(ed, EM_POSFROMCHAR, 4, 0)), x8 = LOWORD(SendMessageA(ed, EM_POSFROMCHAR, 8, 0));
+    CHECK(52, x4 > 0 && x8 - x4 == ww.cx, "EDIT positions by letter width", x8 - x4);
+    CHECK(52, LOWORD(SendMessageA(ed, EM_CHARFROMPOS, 0, MAKELPARAM(x4 + 1, 2))) == 4, "EM_CHARFROMPOS", x4);
+    DestroyWindow(ed);
+
+    /* SendMessage from another thread runs the procedure in the window's
+     * thread, ours too (DefDlgProc) */
+    HWND dl = CreateDialogIndirectParamA(inst, make_tmpl(WS_POPUP, 0), NULL, tid_dlg, 0);
+    HANDLE th = CreateThread(NULL, 0, send_from_thread, dl, 0, NULL);
+    DWORD t0 = GetTickCount();
+    MSG mm;
+    while (WaitForSingleObject(th, 0) == WAIT_TIMEOUT && GetTickCount() - t0 < 3000)
+        if (PeekMessageA(&mm, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageA(&mm);
+        else
+            Sleep(1);
+    CHECK(53, seen_tid == GetCurrentThreadId(), "SendMessage between threads", seen_tid);
+    CloseHandle(th);
+    DestroyWindow(dl);
 }
 
 int main(int argc, char **argv)
