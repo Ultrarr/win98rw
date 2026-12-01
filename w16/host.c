@@ -215,6 +215,27 @@ u16 w16_stub(const struct w16builtin *b, int idx)
 
 u16 w16_thunk_sel(void) { return thunk_sel; }
 
+/* RETF n for entries that pop a count only known when called
+ * (CallProc32W): the handler sets w16_pop */
+int w16_pop = -1;
+static u16 retf_at[128];
+
+static u16 retf_stub(u16 n)
+{
+    if (n & 3 || n / 4 >= 128)
+        return 0;
+    if (!retf_at[n / 4]) {
+        if (thunk_next + 4 > THUNK_SIZE)
+            return 0;
+        u8 *p = thunk + thunk_next;
+        p[0] = 0xCA;
+        put16(p + 1, n);
+        retf_at[n / 4] = (u16)thunk_next;
+        thunk_next += 4;
+    }
+    return retf_at[n / 4];
+}
+
 void w16_dispatch(u32 sp, u32 ss)
 {
     u32 base = (u16)ss == w16_stack_sel ? w16_stack_lin : w16_sel_base((u16)ss);
@@ -234,6 +255,12 @@ void w16_dispatch(u32 sp, u32 ss)
     sp_top = saved;
     w16_jret[0] = stubs[f->id >> 16][f->id & 0xFFFF] + 14;
     w16_jret[1] = thunk_sel;
+    if (w16_pop >= 0) {             /* a variable argument count */
+        u16 r2 = retf_stub((u16)w16_pop);
+        if (r2)
+            w16_jret[0] = r2;
+        w16_pop = -1;
+    }
 }
 
 u32 w16_call(segptr fn, struct w16regs *r, const u16 *args, int n)

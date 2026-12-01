@@ -79,6 +79,7 @@ struct w16mod *w16_load(const char *path);
 struct w16mod *w16_open(const char *path);
 struct w16mod *w16_find(const char *name);
 struct w16mod *w16_by_handle(u16 h);
+struct w16mod *w16_by_sel(u16 sel);            /* the module owning a segment selector */
 segptr w16_proc(struct w16mod *m, u16 ord);
 segptr w16_proc_name(struct w16mod *m, const char *name);
 int w16_resource(struct w16mod *m, segptr type, segptr name, u32 *off, u32 *len);
@@ -112,6 +113,7 @@ struct w16builtin {
 
 extern const struct w16builtin w16_kernel, w16_dibeng, w16_user, w16_ddhal;
 const struct w16builtin *w16_builtin(const char *name);
+extern int w16_pop;              /* bytes the current entry pops, if not argbytes */
 
 /* Pascal argument helpers: argument i of n, counted from the first */
 static inline u16 arg_w(struct w16frame *f, int off) { return *(u16 *)(f->args + off); }

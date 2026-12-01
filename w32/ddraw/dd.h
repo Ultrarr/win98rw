@@ -170,6 +170,7 @@ struct surface {
     struct surface *att[8];         /* attached (GetAttachedSurface finds them) */
     int natt;
     int att_explicit[8];            /* AddAttachedSurface: holds a reference */
+    ATTACHLIST att_node[8];         /* lcl.lpAttachList: att[] as the DDK lists it */
 
     DDSURFACEDESC2 desc;            /* caps, size, pitch, pixel format, keys */
     DDRAWI_DDRAWSURFACE_LCL lcl;    /* what drivers see */

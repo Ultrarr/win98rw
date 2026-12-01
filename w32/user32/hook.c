@@ -562,25 +562,6 @@ EXPORT BOOL WINAPI AnimateWindow(HWND h, DWORD t, DWORD f)
 
 /* ------------------------------------------------- odds and ends */
 
-/* one mode: the one the screen is in */
-EXPORT BOOL WINAPI EnumDisplaySettingsA(LPCSTR dev, DWORD mode, DEVMODEA *dm)
-{
-    if (!dm || (mode != ENUM_CURRENT_SETTINGS && mode != ENUM_REGISTRY_SETTINGS && mode != 0))
-        return FALSE;
-    HDC dc = GetDC(NULL);
-    WORD size = dm->dmSize >= sizeof(DEVMODEA) - 8 ? dm->dmSize : sizeof(DEVMODEA) - 8;
-    memset(dm, 0, size);
-    dm->dmSize = size;
-    dm->dmSpecVersion = DM_SPECVERSION;
-    dm->dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
-    dm->dmBitsPerPel = (DWORD)GetDeviceCaps(dc, BITSPIXEL) * (DWORD)GetDeviceCaps(dc, PLANES);
-    dm->dmPelsWidth = (DWORD)GetSystemMetrics(SM_CXSCREEN);
-    dm->dmPelsHeight = (DWORD)GetSystemMetrics(SM_CYSCREEN);
-    dm->dmDisplayFrequency = 60;
-    ReleaseDC(NULL, dc);
-    return TRUE;
-}
-
 EXPORT int WINAPI DrawTextW(HDC dc, LPCWSTR s, int n, LPRECT r, UINT fmt)
 {
     if (!s)
