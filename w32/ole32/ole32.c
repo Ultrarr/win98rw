@@ -1,9 +1,7 @@
-/* OLE32.DLL for win98rw: the part of COM that programs without COM
- * servers of their own touch. COM itself is not here: no class is
- * registered, so CoCreateInstance and CoGetClassObject answer
- * REGDB_E_CLASSNOTREG, and the program takes its fallback path (IrfanView
- * and Winamp both do). The task allocator, GUID strings, drag and drop
- * registration and the clipboard calls behave as documented in the SDK.
+/* OLE32.DLL for win98rw: the task allocator, GUID strings, drag and drop
+ * registration and the clipboard calls, as documented in the SDK. COM
+ * activation (CoInitialize, CoCreateInstance, the server registry) is in
+ * com.c.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
@@ -51,44 +49,15 @@ EXPORT HRESULT WINAPI CoGetMalloc(DWORD ctx, LPMALLOC *m)
     return S_OK;
 }
 
-/* ------------------------------------------------------ initialization */
+/* ------------------------------------------------------------ versions */
 
-EXPORT HRESULT WINAPI CoInitializeEx(LPVOID r, DWORD f) { return S_OK; }
-EXPORT HRESULT WINAPI CoInitialize(LPVOID r) { return S_OK; }
-EXPORT void WINAPI CoUninitialize(void) { }
-EXPORT HRESULT WINAPI OleInitialize(LPVOID r) { return S_OK; }
-EXPORT void WINAPI OleUninitialize(void) { }
 EXPORT DWORD WINAPI CoBuildVersion(void) { return MAKELONG(23, 4); }
 EXPORT DWORD WINAPI OleBuildVersion(void) { return MAKELONG(23, 4); }
-EXPORT void WINAPI CoFreeUnusedLibraries(void) { }
-EXPORT void WINAPI CoFreeAllLibraries(void) { }
 EXPORT HRESULT WINAPI CoLockObjectExternal(LPUNKNOWN u, BOOL l, BOOL last) { return S_OK; }
 EXPORT HRESULT WINAPI CoDisconnectObject(LPUNKNOWN u, DWORD r) { return S_OK; }
 EXPORT DWORD WINAPI CoGetCurrentProcess(void) { return GetCurrentProcessId(); }
 
-/* ------------------------------------------------------------ classes */
 
-EXPORT HRESULT WINAPI CoCreateInstance(REFCLSID c, LPUNKNOWN outer, DWORD ctx, REFIID r, LPVOID *o)
-{
-    if (o)
-        *o = NULL;
-    return REGDB_E_CLASSNOTREG;
-}
-EXPORT HRESULT WINAPI CoGetClassObject(REFCLSID c, DWORD ctx, LPVOID info, REFIID r, LPVOID *o)
-{
-    if (o)
-        *o = NULL;
-    return REGDB_E_CLASSNOTREG;
-}
-EXPORT HRESULT WINAPI CoRegisterClassObject(REFCLSID c, LPUNKNOWN u, DWORD ctx, DWORD f, LPDWORD reg)
-{
-    if (reg)
-        *reg = 1;
-    return S_OK;
-}
-EXPORT HRESULT WINAPI CoRevokeClassObject(DWORD reg) { return S_OK; }
-EXPORT HRESULT WINAPI CLSIDFromProgID(LPCOLESTR p, LPCLSID c) { return CO_E_CLASSSTRING; }
-EXPORT HRESULT WINAPI ProgIDFromCLSID(REFCLSID c, LPOLESTR *p) { return REGDB_E_CLASSNOTREG; }
 EXPORT HRESULT WINAPI CoCreateGuid(GUID *g)
 {
     static DWORD n;
@@ -147,8 +116,14 @@ static int hexval(WCHAR c)
 
 EXPORT HRESULT WINAPI CLSIDFromString(LPCOLESTR s, LPCLSID g)
 {
-    if (!s || !g)
+    if (!g)
         return E_INVALIDARG;
+    if (!s || !*s) {            /* as Wine's tests show Windows doing */
+        *g = CLSID_NULL;
+        return S_OK;
+    }
+    if (*s != '{')              /* a ProgID */
+        return CLSIDFromProgID(s, g) == S_OK ? S_OK : CO_E_CLASSSTRING;
     u8 b[16];
     int k = 0;
     if (*s++ != '{')
