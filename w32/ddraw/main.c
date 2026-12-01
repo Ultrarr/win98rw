@@ -153,6 +153,18 @@ EXPORT BOOL WINAPI W98RW_DDSurfaceLost(LPDDRAWI_DDRAWSURFACE_LCL l)
     return surf_is_lost(of_lcl(l));
 }
 
+EXPORT BOOL WINAPI W98RW_DDSurfaceManaged(LPDDRAWI_DDRAWSURFACE_LCL l, DWORD *priority, DWORD *lod)
+{
+    struct surface *s = of_lcl(l);
+    if (s->root)
+        s = s->root;                    /* a mipmap sublevel: the top level's settings */
+    if (!(s->desc.ddsCaps.dwCaps2 & (DDSCAPS2_TEXTUREMANAGE | DDSCAPS2_D3DTEXTUREMANAGE)))
+        return FALSE;
+    *priority = s->priority;
+    *lod = s->lod;
+    return TRUE;
+}
+
 /* ------------------------------------------------- class factory (COM) */
 
 struct factory {

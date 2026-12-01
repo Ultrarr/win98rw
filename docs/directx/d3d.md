@@ -35,6 +35,8 @@ DrawPrimitives2, and observed behaviour. No Microsoft code was looked at
   all eight operations, masks), alpha test, blending with all factors, texture
   colour key, face culling, wireframe and point fill modes, lines and
   points.
+- Managed textures (`DDSCAPS2_TEXTUREMANAGE`): priorities, `SetLOD`,
+  `PreLoad`, `EvictManagedTextures`, see "Texture memory" below.
 - Render targets: 8 bits with a palette (all three devices), 16 (565,
   555), 24 and 32 bits in system and video memory, including the back
   buffer of a flip chain.
@@ -83,8 +85,9 @@ the `W98RW_D3DHooks` export); programs without Direct3D do not load it.
 
 In the other direction DDRAW exports `W98RW_DDSurfaceLcl` (interface →
 `DDRAWI_DDRAWSURFACE_LCL`), `W98RW_DDSurfaceStamp` (changes when the
-pixels, colour key or palette change), `W98RW_DDSurfacePalette` and
-`W98RW_DDSurfaceLost`.
+pixels, colour key or palette change), `W98RW_DDSurfacePalette`,
+`W98RW_DDSurfaceLost` and `W98RW_DDSurfaceManaged` (priority and level
+of detail of a managed texture).
 
 The driver knows surfaces (textures, targets, Z buffers) by the DX7
 handle `lpSurfMore->dwSurfaceHandle`: the core assigns it on first use
@@ -213,6 +216,32 @@ primitives become DrawPrimitives2 commands.
   the x87 state). We do not touch the FPU control word (our choice):
   round to nearest, as the program leaves it.
 
+## Texture memory
+
+The software devices need no video memory for textures: a managed
+texture lives in system memory, like any texture they draw from. What
+they keep besides is the rasterizer's converted copy (32-bit ARGB, all
+mipmap levels) of every texture used; the copies are a cache that can be
+dropped at any time and is rebuilt on the next use.
+
+- Budget: a quarter of the physical memory, at least 1 MB
+  (`W98RW_D3DTEXMEM`, in KB, sets it; read when a copy is made). When a
+  new copy does not fit, other copies go first by priority (`SetPriority`
+  of managed textures; 0 for the rest), then by last use. Textures the
+  drawing being prepared uses are never dropped: two stages of textures
+  larger than the budget go over it.
+- `SetLOD(n)`: the n largest levels are neither used nor converted
+  (memory saved); `MAXMIPLEVEL` still counts from the full-size level.
+- `PreLoad`: the core sends `D3DDP2OP_TEXBLT` with no destination (the
+  DDK's preload form) and the rasterizer converts the texture then.
+- `EvictManagedTextures`: every driver's `EvictManaged` (our field in
+  `struct d3d_driver`, may be NULL) drops its copies of managed textures.
+- `D3DDP2OP_SETPRIORITY`/`SETTEXLOD` are accepted and ignored: the
+  rasterizer reads both from the surface when it needs them.
+- A hardware driver (stage DX-7) that keeps textures in video memory will
+  need the runtime to make and fill its video memory copies; this is
+  where that goes.
+
 ## Our choices
 
 - A stage that needs a texture when there is none passes the colour on.
@@ -298,7 +327,10 @@ handle with `TEXTUREMAPBLEND`. DX6: `IDirect3DDevice3`, `Clear2`,
 target with a palette, for the Ramp and the RGB device (DX5
 interfaces): clear, a flat triangle, a colour that goes to the nearest
 entry, half-transparent white over black, and a red ambient light on a
-white material (grey on Ramp, red on RGB). Then the
+white material (grey on Ramp, red on RGB). Managed textures: the
+creation rules, priority, `SetLOD` 0 to 2 and with `MAXMIPLEVEL`,
+`PreLoad`, `EvictManagedTextures`, and a budget of 1 KB with textures
+switched between draws and two at once. Then the
 measurements: small Gouraud triangles with Z, filling a 640x480 screen
 with a perspective-correct texture, transformed and lit triangles.
 Without `/T`, after the checks a textured cube spins for 8 seconds in

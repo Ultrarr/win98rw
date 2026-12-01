@@ -40,6 +40,8 @@ struct swtex {
     int pow2;                           /* every level has lw >= 0 */
     int alpha;                          /* some texel is not opaque */
     int keyed;                          /* converted with the colour key */
+    int skip;                           /* top levels left out (SetLOD of a managed texture) */
+    DWORD used;                         /* sw_tick when last drawn with */
 };
 
 /* one surface the runtime told us about (CreateSurfaceEx) */
@@ -152,6 +154,10 @@ struct swctx {
  * NULL if the format is unknown */
 struct swtex *tex_get(struct swsurf *s, int usekey);
 void tex_drop(struct swtex *t);
+extern DWORD sw_tick;                   /* counts validations: textures used now have used == sw_tick */
+extern unsigned sw_texbytes;            /* converted texels held, in bytes */
+void sw_room(unsigned bytes, const struct swtex *keep);
+void sw_evict_managed(void);
 /* one texel (point or bilinear) of a level at u, v (16.16 texels) as
  * r g b a; a is -1 for a keyed texel */
 void tex_sample(const struct swlevel *l, const DWORD *tss, int keyed, int lin, int u, int v, int out[4]);

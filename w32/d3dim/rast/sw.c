@@ -24,6 +24,77 @@ struct swsurf *sw_surf(DWORD h)
     return h && h <= nsurfs ? surfs[h - 1] : NULL;
 }
 
+/* ------------------------------------------------- texture memory */
+
+/* The converted copies of textures (32-bit ARGB) are a cache: they can be
+ * dropped at any time and are made again on the next use. They are kept
+ * under a budget, by default a quarter of the physical memory (at least
+ * 1 MB), W98RW_D3DTEXMEM (KB) to set it. When a new copy does not fit,
+ * copies not used by the drawing being validated go first: the lowest
+ * priority (SetPriority; 0 for textures that are not managed), then the
+ * one used longest ago. */
+DWORD sw_tick;
+unsigned sw_texbytes;
+
+static unsigned tex_budget(void)
+{
+    char v[16];
+    DWORD n = GetEnvironmentVariableA("W98RW_D3DTEXMEM", v, sizeof v);
+    if (n && n < sizeof v) {
+        unsigned kb = 0;
+        for (DWORD i = 0; i < n && v[i] >= '0' && v[i] <= '9'; i++)
+            kb = kb * 10 + (unsigned)(v[i] - '0');
+        if (kb)
+            return kb * 1024;
+    }
+    MEMORYSTATUS ms;
+    ms.dwLength = sizeof ms;
+    GlobalMemoryStatus(&ms);
+    unsigned b = (unsigned)(ms.dwTotalPhys / 4);
+    return b < 1024 * 1024 ? 1024 * 1024 : b;
+}
+
+void sw_room(unsigned bytes, const struct swtex *keep)
+{
+    unsigned budget = tex_budget();
+    while (sw_texbytes + bytes > budget) {
+        struct swtex *best = NULL;
+        DWORD bprio = 0, bage = 0;
+        for (DWORD i = 0; i < nsurfs; i++) {
+            struct swsurf *s = surfs[i];
+            if (!s || !s->tex.mem || &s->tex == keep || s->tex.used == sw_tick)
+                continue;
+            DWORD prio = 0, lod;
+            if (s->lcl && !dd_managed(s->lcl, &prio, &lod))
+                prio = 0;
+            DWORD age = sw_tick - s->tex.used;
+            if (!best || prio < bprio || (prio == bprio && age > bage)) {
+                best = &s->tex;
+                bprio = prio;
+                bage = age;
+            }
+        }
+        if (!best)
+            return;                             /* all in use: go over the budget */
+        TRACE("texture memory: %u + %u > %u, dropping a copy of %u bytes\n", sw_texbytes, bytes, budget,
+              best->memsize * 4);
+        tex_drop(best);
+    }
+}
+
+/* IDirect3D7::EvictManagedTextures: drop the copies of managed textures */
+void sw_evict_managed(void)
+{
+    for (DWORD i = 0; i < nsurfs; i++) {
+        struct swsurf *s = surfs[i];
+        DWORD prio, lod;
+        if (s && s->tex.mem && s->lcl && dd_managed(s->lcl, &prio, &lod))
+            tex_drop(&s->tex);
+    }
+    for (struct swctx *c = contexts; c; c = c->next)
+        c->dirty = 1;
+}
+
 static void all_dirty(void)
 {
     for (struct swctx *c = contexts; c; c = c->next)
@@ -364,6 +435,7 @@ static int validate(struct swctx *c)
     while (c->nstages < STAGES && c->tss[c->nstages][D3DTSS_COLOROP] != D3DTOP_DISABLE)
         c->nstages++;
     c->ntex = 0;
+    sw_tick++;
     for (int st = 0; st < 2; st++) {
         const DWORD *t = c->tss[st];
         c->tex[st] = NULL;
@@ -379,8 +451,11 @@ static int validate(struct swctx *c)
             struct swsurf *s = sw_surf(c->tss[st][D3DTSS_TEXTUREMAP]);
             if (s && s->lcl && !dd_lost(s->lcl))
                 c->tex[st] = tex_get(s, c->ck);
-            if (c->tex[st])
+            if (c->tex[st]) {
                 c->ntex = st + 1;
+                /* MAXMIPLEVEL counts from the full-size level */
+                c->base[st] = c->base[st] > c->tex[st]->skip ? c->base[st] - c->tex[st]->skip : 0;
+            }
         }
     }
     c->persp = rs[D3DRENDERSTATE_TEXTUREPERSPECTIVE] != 0;
@@ -635,7 +710,8 @@ static DWORD PASCAL sw_DrawPrimitives2(LPD3DHAL_DRAWPRIMITIVES2DATA d)
         int draws = cmd->bCommand != D3DDP2OP_RENDERSTATE && cmd->bCommand != D3DDP2OP_TEXTURESTAGESTATE &&
                     cmd->bCommand != D3DDP2OP_VIEWPORTINFO && cmd->bCommand != D3DDP2OP_WINFO &&
                     cmd->bCommand != D3DDP2OP_ZRANGE && cmd->bCommand != D3DDP2OP_SETRENDERTARGET &&
-                    cmd->bCommand != D3DDP2OP_CLEAR;
+                    cmd->bCommand != D3DDP2OP_CLEAR && cmd->bCommand != D3DDP2OP_TEXBLT &&
+                    cmd->bCommand != D3DDP2OP_SETPRIORITY && cmd->bCommand != D3DDP2OP_SETTEXLOD;
         int ok = draws && validate(c) && have_v;
         last = c->rs[D3DRENDERSTATE_LASTPIXEL] != 0;
         switch (cmd->bCommand) {
@@ -690,6 +766,25 @@ static DWORD PASCAL sw_DrawPrimitives2(LPD3DHAL_DRAWPRIMITIVES2DATA d)
                 c->wfar = w->dwWFar;
             }
             c->dirty = 1;
+            break;
+        case D3DDP2OP_TEXBLT: {
+            /* only the preload form (no destination): convert the texture now */
+            len = n * sizeof(D3DHAL_DP2TEXBLT);
+            if (q + len > end)
+                goto bad;
+            for (DWORD i = 0; i < n; i++) {
+                const D3DHAL_DP2TEXBLT *b = (const D3DHAL_DP2TEXBLT *)q + i;
+                struct swsurf *s = b->dwDDDestSurface ? NULL : sw_surf(b->dwDDSrcSurface);
+                if (s && s->lcl && !dd_lost(s->lcl))
+                    tex_get(s, c->rs[D3DRENDERSTATE_COLORKEYENABLE] != 0);
+            }
+            break;
+        }
+        case D3DDP2OP_SETPRIORITY:                  /* read from the surface when needed */
+            len = n * sizeof(D3DHAL_DP2SETPRIORITY);
+            break;
+        case D3DDP2OP_SETTEXLOD:
+            len = n * sizeof(D3DHAL_DP2SETTEXLOD);
             break;
         case D3DDP2OP_ZRANGE:
             len = n * sizeof(D3DHAL_DP2ZRANGE);     /* z arrives in 0..1 already */
@@ -947,7 +1042,7 @@ bad:
 #define CALLBACKS                                                                                                  \
     .ContextCreate = sw_ContextCreate, .ContextDestroy = sw_ContextDestroy, .DrawPrimitives2 = sw_DrawPrimitives2, \
     .ValidateTextureStageState = sw_ValidateTextureStageState, .CreateSurfaceEx = sw_CreateSurfaceEx,              \
-    .DestroySurface = sw_DestroySurface
+    .DestroySurface = sw_DestroySurface, .EvictManaged = sw_evict_managed
 
 #define RGB_SHADE (D3DPSHADECAPS_COLORFLATRGB | D3DPSHADECAPS_COLORGOURAUDRGB)
 #define MONO_SHADE (D3DPSHADECAPS_COLORFLATMONO | D3DPSHADECAPS_COLORGOURAUDMONO)
