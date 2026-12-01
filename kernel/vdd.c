@@ -190,7 +190,9 @@ void vdd_pm_api(struct regs *r)
         drv.cb_sel = r->es & 0xFFFF;
         drv.cb_off = r->edi & 0xFFFF;
         drv.registered = 1;
-        r->eax = 0;
+        /* the visible screen plus what the VDD keeps below it (nothing):
+         * the driver puts its off-screen areas after this */
+        r->eax = r->ecx;
         break;
     case 0x81:                      /* VDD_DRIVER_UNREGISTER */
         c.eax = r->eax;

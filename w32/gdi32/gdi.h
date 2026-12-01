@@ -45,6 +45,10 @@ void drv_exit(void);
 void drv_sync(void);            /* before the CPU touches the screen */
 void drv_fill(const RECT *r, u32 index);
 void drv_copy(int dx, int dy, int sx, int sy, int w, int h);
+struct face;
+int drv_text(const RECT *clip, int x, int y, const char *s, int n, const short *adv, u32 index,
+             const struct face *f, int bold);   /* 0: draw it yourself */
+#define DRV_TEXT_MAX 256
 void dac_load(int first, int n, const RGBQUAD *pal);
 extern int dac_vga;
 
@@ -79,6 +83,7 @@ struct face {
     int first, last, defch, brk;
     int removed;                /* RemoveFontResource */
     char name[LF_FACESIZE];
+    u32 drv_font[2];            /* drv.c: the realized font for the display driver, normal and bold */
 };
 struct font { LOGFONTA lf; const struct face *face; int bold; };   /* bold: made up from a normal face */
 void font_init(void);

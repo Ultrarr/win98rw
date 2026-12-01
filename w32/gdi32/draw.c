@@ -563,14 +563,53 @@ static void xm_init(void)
     xm_ok = 1;
 }
 
+/* the display driver draws a string with its accelerator: a plain string
+ * on the screen, through at most a few visible rectangles */
+static int drv_draw_text(struct dc *d, int x, int y, const char *s, int n, const INT *dx)
+{
+    struct font *f = cur_font(d);
+    const struct face *fc = f->face;
+    if (!drv_on || !d->s->is_screen || d->s->bpp != 8 || d->rop2 != R2_COPYPEN || !fc->fnt ||
+        n <= 0 || n > DRV_TEXT_MAX || f->lf.lfUnderline || f->lf.lfStrikeOut)
+        return 0;
+    short adv[DRV_TEXT_MAX];
+    int x1 = x, right = x;
+    for (int i = 0; i < n; i++) {
+        const u8 *g;
+        int gw = glyph(fc, (u8)s[i], &g);
+        adv[i] = (short)(dx ? dx[i] : gw + d->extra);
+        right = imax(right, x1 + gw);
+        x1 += adv[i];
+        right = imax(right, x1);
+    }
+    RECT box, part[4], v;
+    rc_set(&box, x, y, right, y + fc->h);
+    int np = 0;
+    for (int k = 0; k < d->eff.n; k++)
+        if (rc_and(&v, &d->eff.r[k], &box)) {
+            if (np == 4)
+                return 0;
+            part[np++] = v;
+        }
+    cursor_hide();
+    for (int k = 0; k < np; k++)
+        if (!drv_text(&part[k], x, y, s, n, adv, px_color(d->s, d->text), fc, f->bold))
+            return 0;           /* the font or the string, so the first call */
+    return 1;
+}
+
 static void draw_text(struct dc *d, int x, int y, const char *s, int n, const INT *dx, const RECT *clip)
 {
     struct font *f = cur_font(d);
     const struct face *fc = f->face;
-    begin(d);
     struct rl save = d->eff;
     if (clip)
         rl_and(&d->eff, clip);
+    if (drv_draw_text(d, x, y, s, n, dx)) {
+        d->eff = save;
+        return;
+    }
+    begin(d);
     u32 fg = px_color(d->s, d->text);
     int h = fc->h, asc = fc->ascent;
     /* Fast path: rows that lie inside one visible rectangle are written

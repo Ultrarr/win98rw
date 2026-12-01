@@ -781,6 +781,231 @@ static u32 dib_create_pdev(struct w16frame *f)
     return sizeof *de;
 }
 
+/* ----------------------------------------------------------------- text */
+
+/* GDI's realized raster font (FONTINFO): the .FNT header from dfType on,
+ * in the 3.0 layout (dfFlags .. dfReserved1 present), then the character
+ * table of 6-byte entries (width, 32-bit offset of the glyph from the
+ * start of the FONTINFO), one per character and one more after the last.
+ * A glyph is columns of 8 pixels, dfPixHeight bytes each. */
+#define FI_ASCENT 8
+#define FI_HEIGHT 22
+#define FI_FIRST 29
+#define FI_LAST 30
+#define FI_DEFAULT 31
+#define FI_BREAK 32
+#define FI_TABLE 82
+
+#define ETO_OPAQUE_ 0x0002
+#define TEXT_TRANSPARENT 0x0001     /* the string bitmap callback's flags */
+
+struct rect16 { s16 left, top, right, bottom; } __attribute__((packed));
+
+static u8 *mono_buf;                /* the laid out string, for the driver */
+static segptr mono_ptr;
+#define MONO_SIZE 0x8000
+
+struct text {
+    const u8 *fi;
+    const u8 *s;
+    const s16 *widths;
+    int n, h, extra, brk_extra, brk;
+    int width;                      /* the bitmap's width in pixels */
+};
+
+static int text_init(struct text *t, segptr font, segptr str, int n, segptr widths, const struct drawmode *dm)
+{
+    memset(t, 0, sizeof *t);
+    t->fi = w16_lin(font);
+    t->s = w16_lin(str);
+    t->widths = widths ? w16_lin(widths) : 0;
+    if (!t->fi || (n && !t->s) || (*(const u16 *)t->fi & 1))
+        return 0;
+    t->n = n;
+    t->h = *(const u16 *)(t->fi + FI_HEIGHT);
+    t->extra = dm ? dm->charextra : 0;
+    t->brk_extra = dm ? dm->tbreakextra : 0;
+    t->brk = t->fi[FI_BREAK] + t->fi[FI_FIRST];
+    int x = 0, right = 0;
+    for (int i = 0; i < n; i++) {
+        int w = 0;
+        u32 c = t->s[i];
+        if (c < t->fi[FI_FIRST] || c > t->fi[FI_LAST])
+            c = (u32)t->fi[FI_DEFAULT] + t->fi[FI_FIRST];
+        if (c >= t->fi[FI_FIRST] && c <= t->fi[FI_LAST])
+            w = *(const u16 *)(t->fi + FI_TABLE + (c - t->fi[FI_FIRST]) * 6);
+        if (x + w > right)
+            right = x + w;
+        x += t->widths ? t->widths[i] : w + t->extra + (t->s[i] == t->brk ? t->brk_extra : 0);
+        if (x > right)
+            right = x;
+    }
+    t->width = right;
+    return 1;
+}
+
+/* the string as a 1 bpp bitmap of h rows of wb bytes, leftmost pixel in
+ * bit 7: the string's first pixel at bit start (negative: that many
+ * pixels are cut off on the left), anything past wb bytes cut off */
+static void text_layout(const struct text *t, u8 *out, int wb, int start)
+{
+    memset(out, 0, (u32)(wb * t->h));
+    int x = start, h = t->h, end = wb * 8;
+    for (int i = 0; i < t->n && x < end; i++) {
+        u32 c = t->s[i];
+        if (c < t->fi[FI_FIRST] || c > t->fi[FI_LAST])
+            c = (u32)t->fi[FI_DEFAULT] + t->fi[FI_FIRST];
+        int w = 0;
+        if (c >= t->fi[FI_FIRST] && c <= t->fi[FI_LAST]) {
+            const u8 *e = t->fi + FI_TABLE + (c - t->fi[FI_FIRST]) * 6;
+            w = *(const u16 *)e;
+            const u8 *g = t->fi + *(const u32 *)(e + 2);
+            for (int c0 = 0; c0 < w; c0 += 8, g += h) {
+                int px = x + c0, cw = w - c0 < 8 ? w - c0 : 8;
+                if (px <= -8 || px >= end)
+                    continue;
+                u8 keep = (u8)(0xFF00u >> cw);
+                if (px < 0) {           /* only its right part is in */
+                    u8 *o = out;
+                    for (int r = 0; r < h; r++, o += wb)
+                        o[0] |= (u8)((g[r] & keep) << -px);
+                    continue;
+                }
+                int sh = px & 7, two = sh && (px >> 3) + 1 < wb;
+                u8 *o = out + (px >> 3);
+                for (int r = 0; r < h; r++, o += wb) {
+                    u8 v = g[r] & keep;
+                    o[0] |= (u8)(v >> sh);
+                    if (two)
+                        o[1] |= (u8)(v << (8 - sh));
+                }
+            }
+        }
+        x += t->widths ? t->widths[i] : w + t->extra + (t->s[i] == t->brk ? t->brk_extra : 0);
+    }
+}
+
+/* the visible part of the string's box: clip, opaque rectangle and surface */
+static int text_clip(const struct surf *d, int x, int y, int w, int h, const struct rect16 *clip, int *r)
+{
+    r[0] = x; r[1] = y; r[2] = x + w; r[3] = y + h;
+    if (clip) {
+        if (clip->left > r[0]) r[0] = clip->left;
+        if (clip->top > r[1]) r[1] = clip->top;
+        if (clip->right < r[2]) r[2] = clip->right;
+        if (clip->bottom < r[3]) r[3] = clip->bottom;
+    }
+    if (r[0] < 0) r[0] = 0;
+    if (r[1] < 0) r[1] = 0;
+    if (r[2] > d->w) r[2] = d->w;
+    if (r[3] > d->h) r[3] = d->h;
+    return r[0] < r[2] && r[1] < r[3];
+}
+
+/* the driver's callbacks run with the data segment it called us with */
+static struct w16regs *cb_regs(struct w16regs *r, const struct w16frame *f)
+{
+    memset(r, 0, sizeof *r);
+    r->ds = (u16)f->ds;
+    r->es = (u16)f->es;
+    return r;
+}
+
+static u32 text_out(struct w16frame *f, int ext)
+{
+    struct w16regs cr_regs;
+    int o = ext ? 8 : 0;
+    segptr cb_opaque = ext ? D(f, 0) : 0, cb_text = ext ? D(f, 4) : 0;
+    u16 options = A(f, o);
+    segptr opaque = D(f, o + 2), widths = D(f, o + 6), dmp = D(f, o + 14), font = D(f, o + 18);
+    s16 count = (s16)A(f, o + 22);
+    segptr str = D(f, o + 24), clipp = D(f, o + 28);
+    int y = (s16)A(f, o + 32), x = (s16)A(f, o + 34);
+    segptr dev = D(f, o + 36);
+    const struct drawmode *dm = dmp ? w16_lin(dmp) : 0;
+    const struct rect16 *clip = clipp ? w16_lin(clipp) : 0;
+    struct text t;
+    int n = count < 0 ? -count : count;
+    if (!text_init(&t, font, str, n, widths, dm))
+        return 0;
+    u32 extent = (u32)(u16)t.h << 16 | (u16)t.width;
+    if (w16_trace)
+        w16_log("text at %d,%d n=%d %dx%d opt=%x clip=%d,%d-%d,%d cb=%x,%x", x, y, count, t.width, t.h, options,
+                clip ? clip->left : -1, clip ? clip->top : -1, clip ? clip->right : -1, clip ? clip->bottom : -1,
+                cb_text, cb_opaque);
+    if (count < 0)
+        return extent;
+    struct surf d;
+    if (!get_surf(dev, &d))
+        return 0;
+    u32 m = pxmask(d.bpp);
+    u32 fg = dm ? dm->textcolor & m : 0, bg = dm ? dm->bkcolor & m : m;
+    int r[4];
+    if (opaque && (options & ETO_OPAQUE_)) {
+        const struct rect16 *op = w16_lin(opaque);
+        if (op && text_clip(&d, op->left, op->top, op->right - op->left, op->bottom - op->top, clip, r)) {
+            if (cb_opaque) {
+                u16 a[8] = { SELOF(dev), OFFOF(dev), (u16)(bg >> 16), (u16)bg,
+                             (u16)r[0], (u16)r[1], (u16)(r[2] - r[0]), (u16)(r[3] - r[1]) };
+                w16_call(cb_opaque, cb_regs(&cr_regs, f), a, 8);
+            } else {
+                struct physbrush b;
+                memset(&b, 0, sizeof b);
+                b.flags = BR_SOLID;
+                b.fg = bg;
+                begin_access(&d, r[0], r[1], r[2], r[3]);
+                fill(&d, r[0], r[1], r[2] - r[0], r[3] - r[1], 0xF0, &b);
+                end_access(&d);
+            }
+        }
+    }
+    if (!n || !t.width || !text_clip(&d, x, y, t.width, t.h, clip, r))
+        return extent;
+    /* The bitmap holds the visible columns only, from r[0], whose screen
+     * x & 7 is where in the first byte they start: a minidriver's colour
+     * expansion takes the bitmap so, and is never handed one to clip. */
+    int phase = r[0] & 7, wb = ((phase + r[2] - r[0] + 15) >> 4) << 1;
+    if (!mono_buf) {
+        mono_buf = mem_alloc(MONO_SIZE);
+        mono_ptr = SEGPTR(w16_sel_new((u32)mono_buf, MONO_SIZE - 1, 0), 0);
+    }
+    if ((u32)(wb * t.h) > MONO_SIZE)
+        return 0;
+    text_layout(&t, mono_buf, wb, x - r[0] + phase);
+    int transparent = !dm || dm->bkmode != 2;   /* OPAQUE */
+    int top = r[1] - y;
+    if (cb_text) {
+        static struct rect16 cr;
+        static segptr crp;
+        if (!crp)
+            crp = SEGPTR(w16_sel_new((u32)&cr, sizeof cr - 1, 0), 0);
+        cr.left = (s16)r[0]; cr.top = (s16)r[1]; cr.right = (s16)r[2]; cr.bottom = (s16)r[3];
+        segptr bm = mono_ptr + (u32)(top * wb);
+        u16 a[15] = { SELOF(dev), OFFOF(dev), SELOF(bm), OFFOF(bm),
+                      (u16)(transparent ? TEXT_TRANSPARENT : 0), (u16)(bg >> 16), (u16)bg,
+                      (u16)(fg >> 16), (u16)fg, (u16)r[0], (u16)r[1], (u16)wb, (u16)(r[3] - r[1]),
+                      SELOF(crp), OFFOF(crp) };
+        w16_call(cb_text, cb_regs(&cr_regs, f), a, 15);
+        return extent;
+    }
+    begin_access(&d, r[0], r[1], r[2], r[3]);
+    for (int j = r[1]; j < r[3]; j++) {
+        const u8 *src = mono_buf + (j - y) * wb;
+        for (int i = r[0]; i < r[2]; i++) {
+            int b = i - r[0] + phase, on = (src[b >> 3] >> (7 - (b & 7))) & 1;
+            if (on)
+                putpx(&d, i, j, fg);
+            else if (!transparent)
+                putpx(&d, i, j, bg);
+        }
+    }
+    end_access(&d);
+    return extent;
+}
+
+static u32 dib_exttextout(struct w16frame *f) { return text_out(f, 0); }
+static u32 dib_exttextout_ext(struct w16frame *f) { return text_out(f, 1); }
+
 static u32 ret_one(struct w16frame *f) { (void)f; return 1; }
 static u32 ret_zero(struct w16frame *f) { (void)f; return 0; }
 
@@ -806,7 +1031,7 @@ static const struct w16entry dib_e[] = {
     E(11, 30, "DIB_StrBlt", unimpl),
     E(12, 14, "DIB_ScanLR", unimpl),
     E(13, 12, "DIB_DeviceMode", ret_one),
-    E(14, 40, "DIB_ExtTextOut", unimpl),
+    E(14, 40, "DIB_ExtTextOut", dib_exttextout),
     E(15, 24, "DIB_GetCharWidth", unimpl),
     E(16, 14, "DIB_DeviceBitmap", ret_zero),
     E(17, 28, "DIB_FastBorder", ret_zero),
@@ -833,7 +1058,7 @@ static const struct w16entry dib_e[] = {
     E(400, 22, "DIB_RealizeObjectExt", dib_realize_ext),
     E(401, 30, "DIB_DibBltExt", unimpl),
     E(402, 18, "DIB_EnumObjExt", ret_one),
-    E(403, 48, "DIB_ExtTextOutExt", unimpl),
+    E(403, 48, "DIB_ExtTextOutExt", dib_exttextout_ext),
     E(404, 16, "DIB_UpdateColorsExt", ret_zero),
     E(405, 12, "DIB_SetPaletteExt", dib_setpal_ext),
     E(406, 12, "DIB_GetPaletteExt", dib_getpal_ext),

@@ -294,6 +294,27 @@ void __stdcall start(void)
     r = W16_CallProc(W16_GetProcAddress(dib, (const char *)1), bb, 16, 0);
     if (PX(10, 4) != 0xFF0000 || PX(13, 6) != 0xFF0000 || PX(14, 6) || PX(10, 7) || PX(9, 4))
         fail(19, "DIB_BitBlt (SRCCOPY)", PX(10, 4));
+    /* DIB_ExtTextOut: "AB" in a two character font 4 pixels high (A 3
+     * wide, B 2 wide) at (9, 0), clipped from x = 10 */
+    static unsigned char fi[112];
+    static short tdm[16] = { 13, 1, 0, 0, 0x3456, 0x0012 }, clip[4] = { 10, 0, 16, 8 };
+    static char ab[2] = { 'A', 'B' };
+    fi[22] = 4;                                 /* dfPixHeight */
+    fi[29] = 'A';                               /* dfFirstChar, dfLastChar */
+    fi[30] = 'B';
+    fi[82] = 3; fi[84] = 100;                   /* A: width, glyph offset */
+    fi[88] = 2; fi[90] = 104;                   /* B */
+    fi[96] = 106;                               /* the entry after the last */
+    fi[100] = 0xE0; fi[101] = 0xA0; fi[102] = 0xE0; fi[103] = 0xA0;
+    fi[104] = 0xC0; fi[106] = 0xC0;
+    u32 pf = W16_MapLS(fi, sizeof fi), ps = W16_MapLS(ab, 2), pc = W16_MapLS(clip, sizeof clip);
+    u32 ptd = W16_MapLS(tdm, sizeof tdm);
+    u16 et[20] = { (u16)(pd >> 16), (u16)pd, 9, 0, (u16)(pc >> 16), (u16)pc, (u16)(ps >> 16), (u16)ps, 2,
+                   (u16)(pf >> 16), (u16)pf, (u16)(ptd >> 16), (u16)ptd, 0, 0, 0, 0, 0, 0, 0 };
+    r = W16_CallProc(W16_GetProcAddress(dib, (const char *)14), et, 20, 0);
+    if (r != 0x00040005 || PX(10, 0) != 0x123456 || PX(9, 0) || PX(10, 1) || PX(11, 1) != 0x123456 ||
+        PX(12, 0) != 0x123456 || PX(12, 1) || PX(13, 2) != 0x123456 || PX(14, 0))
+        fail(20, "DIB_ExtTextOut", r);
     say("W16TEST: PASS\r\n");
     ExitProcess(0);
 }

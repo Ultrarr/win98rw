@@ -392,10 +392,14 @@ Steps:
    cursors, colour info, on 8, 16, 24 and 32 bpp. Done: device
    creation, colour info, pens and brushes, BitBlt with every ROP3,
    Output, pixels, DibToDevice, palettes (W16TEST checks them on a
-   memory DIB). Text, stretching and cursors are next.
+   memory DIB), text (`ExtTextOut`, `ExtTextOutExt` with the driver's
+   colour expansion callbacks). Stretching and cursors are next.
 5. **Enable**: GDI32 calls the driver's `Enable` (inquire, then enable)
    and draws through `BitBlt`/`Output`/`ExtTextOut` of the driver as a
    display provider; mode changes, `Disable` for full screen DOS boxes.
+   Done for `CIRRUSMM.DRV`: the driver sets the mode; solid fills, screen
+   to screen copies and text go to its blitter, the rest GDI32 draws into
+   the frame buffer.
 6. **DirectDraw**: the DCI/DirectDraw escapes, `ddrawi.h` structures laid
    out exactly, the 32-bit HAL DLL (`CIRRUSMM.DLL`) behind our DDRAW.
 7. Other chips' Windows 98 drivers (C&T, NeoMagic, ATI Rage, S3 in 86Box)
