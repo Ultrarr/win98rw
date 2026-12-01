@@ -121,7 +121,7 @@ is no longer shared.
 | `comctl32/` | `COMCTL32.DLL` | common controls, 0BF500000h: `main.c` classes, InitCommonControls, DllGetVersion; `imagelist.c`; `status.c`; `toolbar.c`; `tooltip.c`; `trackbar.c`; `progress.c` progress, up-down, hot key; `tab.c`; `header.c`; `listview.c`; `treeview.c`; `propsheet.c` property sheets (template in `comctl32.rc`); `comctl32.def` ordinals |
 | `comdlg32/` | `COMDLG32.DLL` | 0BF480000h: `filedlg.c` open and save dialogs; `color.c` colour and font; `main.c` error code, find and replace, printing dialogs that report no printer |
 | `shell32/` | `SHELL32.DLL` | 0BF400000h: `shell32.c` ShellExecute, drag and drop of files, special folders, ID lists, Shell_NotifyIcon (accepted); `fileinfo.c` SHGetFileInfo and the shell's icons; `fileop.c` SHFileOperation, SHBrowseForFolder |
-| `ole32/` | `OLE32.DLL` | COM without registered classes: CoCreateInstance fails as documented, the task allocator, GUID strings, HGLOBAL streams, drag and drop registration |
+| `ole32/` | `OLE32.DLL` | `com.c` COM activation: CoInitialize(Ex) counts per thread, CoCreateInstance(Ex)/CoGetClassObject through the class objects a process registered and `HKCR\CLSID\{...}\InprocServer32`, a table of loaded servers per process, CoFreeUnusedLibraries, ProgIDs, TreatAs; `ole32.c` the task allocator, GUID strings, drag and drop registration |
 | `version/` | `VERSION.DLL` | version resources: GetFileVersionInfo, VerQueryValue |
 | `wsock32/` | `WSOCK32.DLL` | WinSock 1.1 without a network (ordinals in `wsock32.def`) |
 | `winspool/` | `WINSPOOL.DRV` | the spooler without printers |
@@ -204,10 +204,11 @@ come back from QEMU's trace of the PIT's ports (`scripts/pcspk2wav.py`).
 | `CONTROL /T` | `tools/control/` | the control panel |
 | `SHELL /T` | `shell/` | taskbar buttons, Ctrl+Esc, the Start menu, starting DOS and Win32 programs |
 | `REGTEST` | `tests/regtest.c`, `tests/registry/REGTEST.REG` | the registry from Win32, REGEDIT import and export, the limits of names and values, the write to `SYSTEM.DAT` after a change |
-| `APPTEST` | `tests/apptest.c`, `apptest.rc` | what Winamp and IrfanView need: file mappings, profile structures, 16-bit file calls, polygon regions, RLE DIBs, hooks, dialog fonts, the common controls and a property sheet that runs itself, COMDLG32, SHELL32, OLE32, VERSION, WSOCK32, WINSPOOL, MSVCRT C++ exports |
+| `APPTEST` | `tests/apptest.c`, `apptest.rc` | what Winamp and IrfanView need: file mappings, profile structures, 16-bit file calls, polygon regions, RLE DIBs, hooks, dialog fonts, the common controls and a property sheet that runs itself, COMDLG32, SHELL32, OLE32, VERSION, WSOCK32, WINSPOOL, MSVCRT C++ exports, WM_NCCALCSIZE, class menus, owned window order, GetDIBColorTable, text measured in a proportional face, SendMessage between threads |
+| `COMTEST` + `COMTDLL.DLL` | `tests/comtest.c`, `tests/comtdll.c` | COM activation: a server that registers itself, loaded once and unloaded when unused, errors for classes without a server, ProgIDs, TreatAs, CoCreateInstanceEx, class objects of the program, a second thread |
 | `REGEDIT /T` | `w32/regedit/` | the REGEDIT window |
 | `W16TEST` + `W16TEST.DRV` | `tests/w16test.c`, `tests/w16drv.asm` | Win16 host: loading NE, 32↔16 calls, KERNEL imports, DIBENG drawing |
-| `DXTEST` | `tests/dxtest.c` | DirectDraw: interfaces, modes, surfaces, Blt with colour keys, stretching and clipping, GetDC, palettes, flip, lost surfaces, speed; a second run with `W98RW_DDCPU=pentium` |
+| `DXTEST` | `tests/dxtest.c` | DirectDraw: interfaces, modes, surfaces, Blt with colour keys, stretching and clipping, GetDC, palettes, flip, lost surfaces, Alt+Tab, Mode X, speed; a second run with `W98RW_DDCPU=pentium` |
 | `D3DTEST` | `tests/d3dtest.c` | Direct3D 3–7: interfaces and enumeration, devices on 16- and 32-bit targets, pixel checks (fill, fill rule, Gouraud, Z, textures, colour key, blending, fog, lighting, clipping), execute buffers, speed; a second run with `W98RW_D3DSPAN=generic` |
 | `SNDTEST` | `tests/sndtest.c` | WINMM: timers, waveOut, PlaySound, mmio, mixer; on the PC speaker also the clock against the RTC, Beep and its MIDI notes; the tones are checked by `scripts/wavcheck.py` from QEMU's recording |
 | `DSTEST` | `tests/dstest.c` | DirectSound: buffers, mixing, frequency, streaming, 3D; the tones are checked by `wavcheck.py` |
@@ -219,7 +220,7 @@ tests and `W32TEST` one by one, then `GUITEST` (the window stays open),
 `SNDTEST`, `DSTEST`, `DXTEST` and `SHELL`. What only the automatic tests
 need or what does not depend on the hardware does not fit on 1.44 MB and
 is on `test.img` only: `NLSTEST`, `CRTTEST`, `CONTEST`, `DOSWTEST`,
-`REGTEST`, `APPTEST`, `W16TEST` with `W16HOST.DLL`, `D3DTEST` with
+`REGTEST`, `APPTEST`, `COMTEST` with `COMTDLL.DLL`, `W16TEST` with `W16HOST.DLL`, `D3DTEST` with
 `D3DIM.DLL`, `DITEST` with `DINPUT.DLL` and `DINPUT8.DLL`, the DLLs for
 Winamp and IrfanView (`COMCTL32` …
 `WINSPOOL.DRV`) and the 1252 and 437 fonts. Plus `NEWVM.COM` and
@@ -252,6 +253,7 @@ DOS environment variables the system reads (`SET NAME=value` before
 | `W98RW_W16TRACE=1` | GDI32, W16HOST | logs the 16-bit driver's calls |
 | `W98RW_SOUND=sb\|wss\|ac97\|spk\|none`, `W98RW_WSS=A530 I5 D1`, `W98RW_AC97=48`, `W98RW_MIDI=mpu`, `W98RW_FM=0\|2`, `W98RW_PCSPK=0\|40-149` | WINMM | sound driver choice and settings ([TESTING.md](TESTING.md#sound-in-win32-programs-winmm)) |
 | `W98RW_DDCPU=486\|pentium\|mmx`, `W98RW_DDTRACE=1` | DDRAW | blitter choice; call log ([directx/ddraw.md](directx/ddraw.md)) |
+| `W98RW_MODEX=1` | GDI32 | VGA Mode X in place of VBE modes of 320x240, 320x400, 360x240, 360x480 at 8 bpp |
 | `W98RW_D3DSPAN=generic`, `W98RW_D3DCPU=486\|pentium`, `W98RW_D3DHAL=1`, `W98RW_D3DTRACE=1` | D3DIM | rasterizer choice and log ([directx/d3d.md](directx/d3d.md)) |
 
 ## CI

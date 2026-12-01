@@ -209,6 +209,18 @@ monitor ([directx/dinput.md](directx/dinput.md)).
 display modes, surfaces, `Blt` with colour keys, stretching and clipping,
 `GetDC`, palettes, flipping, lost surfaces, and prints blitter speeds.
 The screen changes modes several times; expect `DXTEST: PASS`.
+
+On the laptops, check with a full-screen DirectDraw game (or `W32RUN
+DXTEST` without `/T`, which shows moving sprites):
+
+- Alt+Tab during the game: the desktop comes back in its own mode and
+  colours, the game is a button on the task bar; Alt+Tab or a click on the
+  button brings the game back with its picture.
+- A game that uses Mode X (320x240 256 colours, many 1995-1997 games ask
+  for it): the picture fills the screen, nothing is shifted or doubled.
+  `SET W98RW_MODEX=1` forces Mode X where the card also has a VESA mode
+  of that size; try both. Mode X is plain VGA and should work on every
+  laptop; note any that shows a wrong or rolling picture.
 `W32RUN D3DTEST` (`test.img` only, with `D3DIM.DLL`) checks Direct3D 3–7
 on the software rasterizer with pixel checks; expect `D3DTEST: PASS`.
 Switches for comparing code paths: `SET W98RW_DDCPU=486` (or `pentium`,
@@ -227,8 +239,7 @@ program, and start them from the shell or with `W32RUN WINAMP.EXE`,
 `W32RUN I_VIEW32.EXE PICTURE.JPG`. Winamp plays MP3 through WINMM (set
 `BLASTER` for a Sound Blaster) with its skin, equalizer, playlist and
 preferences; IrfanView opens BMP and JPEG. Known flaws: file names are
-8.3 only, C++ exceptions are not caught, some dialog text is clipped (our
-dialog font is wider than MS Sans Serif), the Winamp browser window stays
+8.3 only, C++ exceptions are not caught, the Winamp browser window stays
 empty. `APPTEST` on `test.img` checks the same APIs without the programs.
 A call to a function we do not have ends the program with a box and the
 line `W32RUN: called DLL!Function, which is not implemented`; send it.

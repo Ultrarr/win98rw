@@ -147,7 +147,7 @@ static void process(struct device *d, const BYTE *verts, DWORD nverts, const D3D
         *ntl = pv->wDest + n;
     const BYTE *src = verts + pv->wStart * 32;
     struct tlv *out = d->tl + pv->wDest;
-    BYTE *codes = d->clipc + pv->wDest;
+    WORD *codes = d->clipc + pv->wDest;
     if (op == D3DPROCESSVERTICES_COPY) {
         for (DWORD i = 0; i < n; i++) {
             const D3DTLVERTEX *t = (const D3DTLVERTEX *)(src + i * 32);
@@ -230,7 +230,7 @@ HRESULT exe_execute(struct device *d, IDirect3DExecuteBuffer *ebi, struct viewpo
                 ix[k++] = t->v1; ix[k++] = t->v2; ix[k++] = t->v3;
             }
             if (!clip)
-                memset(d->clipc, 0, ntl);
+                memset(d->clipc, 0, ntl * sizeof *d->clipc);
             if (k)
                 hr = pipe_draw_processed(d, D3DPT_TRIANGLELIST, ntl, ix, k);
             d->stats.dwTrianglesDrawn += k / 3;

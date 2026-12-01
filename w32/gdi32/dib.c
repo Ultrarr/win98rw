@@ -231,14 +231,19 @@ EXPORT HBITMAP WINAPI CreateDIBSection(HDC h, const BITMAPINFO *bmi, UINT usage,
     return bmp_handle(s);
 }
 
+/* The colours of the DC's bitmap. Windows answers only for a DIB
+ * section; for a screen-compatible bitmap we give the hardware palette
+ * (our choice): Winamp builds its palette with this call from the
+ * bitmaps it loaded and would otherwise realize what was on its stack. */
 EXPORT UINT WINAPI GetDIBColorTable(HDC h, UINT first, UINT n, RGBQUAD *c)
 {
     struct dc *d = dc_get(h);
-    if (!d || !d->s->is_dib || d->s->bpp > 8)
+    if (!d || !c || d->s->bpp > 8 || d->s->is_screen)
         return 0;
+    const RGBQUAD *p = d->s->pal_is_screen ? screen_pal : d->s->pal;
     UINT k = 0;
     for (; k < n && first + k < (UINT)d->s->npal; k++)
-        c[k] = d->s->pal[first + k];
+        c[k] = p[first + k];
     return k;
 }
 
