@@ -148,6 +148,38 @@ for p in "486 20" "pentium3 64"; do
     fi
     sed 's/^/    /' "$logs/$name-pwm.txt"
 done
+# Our chip driver (w32/gdi32/accel.c, w32/ddraw/hal.c) on QEMU's Cirrus
+# Logic CL-GD5446, with video.img: GDI and DirectDraw through the
+# blitter, then as the older Cirrus chips, then DirectDraw on the HEL
+for p in "486 20" "pentium3 64"; do
+    set -- $p
+    cpu=$1 ram=$2 name="cirrus-${1%%,*}-${2}m"
+    [[ -n $profiles && " $profiles " != *" ${1%%,*} "* ]] && continue
+    (( $(qemu_level "$cpu") < cpu_level )) && continue
+    log="$logs/$name.log"
+    timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot -vga cirrus \
+        -nic none -monitor none -serial none \
+        -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+        -drive "file=$b/video.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
+    rc=$?
+    ok=1
+    for want in 'gdi: accelerator Cirrus Logic CL-GD5446' 'ddraw: chip driver for Cirrus Logic CL-GD5446' \
+        'DXTEST: device Cirrus Logic CL-GD5446' 'DXTEST: PASS' 'D3DTEST: PASS' \
+        'DXTEST: accelerator set by W98RW_ACCEL=compat: PASS' 'DXTEST: chip driver set by W98RW_DDHAL=0: PASS' \
+        'ddraw: Cirrus Logic CL-GD5446 not used (emulation only)' 'ALL TESTS DONE'; do
+        grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }
+    done
+    [[ $(grep -c 'GUITEST: PASS' "$log") -eq 2 ]] || ok=0
+    # the blitter did the work: copies and fills in both DXTEST runs that use it
+    [[ $(grep -cE 'ddraw: Cirrus Logic CL-GD5446 did [1-9][0-9]* copies and [1-9][0-9]* fills' "$log") -ge 2 ]] || ok=0
+    if [[ $rc -eq 1 && $ok -eq 1 ]]; then
+        echo "PASS $name"; summary+="$name 1/1  "
+        grep -E 'DXTEST: (speed|device)' "$log" | sed 's/^/    /'
+    else
+        echo "FAIL $name (qemu exit $rc)"; fail=1; summary+="$name 0/1  "
+        sed 's/^/    /' "$log"
+    fi
+done
 # A build for a newer CPU on the CPU just below it: the loader must say so
 # and stop (exit code 9) before the kernel runs
 older=
