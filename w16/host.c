@@ -20,7 +20,7 @@ static u32 thunk_next = STUB0;
 static int inited;
 
 /* built-in modules by index (the high word of a stub id) */
-static const struct w16builtin *const builtins[] = { &w16_kernel, &w16_dibeng, &w16_user };
+static const struct w16builtin *const builtins[] = { &w16_kernel, &w16_dibeng, &w16_user, &w16_ddhal };
 #define NBUILTIN (int)(sizeof builtins / sizeof builtins[0])
 static u16 *stubs[NBUILTIN];    /* per entry: offset of its stub, 0 none */
 

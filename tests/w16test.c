@@ -7,7 +7,8 @@
  * host. "W16TEST /L file.drv" only loads a driver and reports (local
  * experiments with real drivers; nothing is checked). "/F file" also
  * writes what it printed and the host's trace (/V) to that file when it
- * is done: the log on real hardware.
+ * is done: the log on real hardware. "/D" after an enable also makes the
+ * DirectDraw escapes and loads the driver's 32-bit HAL DLL (observation).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 
@@ -86,11 +87,153 @@ static void write_log(HMODULE h)
     CloseHandle(f);
 }
 
+/* /D: the DirectDraw escapes of a display driver (docs/cleanroom/ddhal.md),
+ * as DDRAW.DLL makes them: observation only, nothing is checked */
+typedef u32 *(WINAPI *halinfo_fn)(void);
+static void dd_escapes(HMODULE h, u16 m, u32 pd)
+{
+    proc_fn W16_GetProcAddress = (proc_fn)GetProcAddress(h, "W16_GetProcAddress");
+    call_fn W16_CallProc = (call_fn)GetProcAddress(h, "W16_CallProc");
+    mapls_fn W16_MapLS = (mapls_fn)GetProcAddress(h, "W16_MapLS");
+    load_fn W16_LoadModule = (load_fn)GetProcAddress(h, "W16_LoadModule");
+    halinfo_fn W16_DDHalInfo = (halinfo_fn)GetProcAddress(h, "W16_DDHalInfo");
+    u32 control = W16_GetProcAddress(m, (const char *)3);
+    static u16 qin = 3075;                  /* QUERYESCSUPPORT(DCICOMMAND) */
+    static u32 cmd[5], out[128];
+    u32 pq = W16_MapLS(&qin, 2), pc = W16_MapLS(cmd, sizeof cmd), po = W16_MapLS(out, sizeof out);
+    u16 a[7] = { (u16)(pd >> 16), (u16)pd, 8, (u16)(pq >> 16), (u16)pq, 0, 0 };
+    u32 r = W16_CallProc(control, a, 7, 0);
+    say("W16TEST: QUERYESCSUPPORT(DCICOMMAND) ");
+    hex(r);
+    say("\r\n");
+    /* DCICMD: dwCommand, dwParam1, dwParam2, dwVersion (DD_VERSION), dwReserved */
+    u16 e[7] = { (u16)(pd >> 16), (u16)pd, 3075, (u16)(pc >> 16), (u16)pc, (u16)(po >> 16), (u16)po };
+    cmd[0] = 13; cmd[1] = 0x0700; cmd[3] = 0x200;  /* DDVERSIONINFO */
+    r = W16_CallProc(control, e, 7, 0);
+    say("W16TEST: DDVERSIONINFO ");
+    hex(r);
+    say(" HAL version ");
+    hex(out[0]);
+    say("\r\n");
+    for (int i = 0; i < 128; i++)
+        out[i] = 0;
+    cmd[0] = 11; cmd[1] = 0;                      /* DDGET32BITDRIVERNAME */
+    r = W16_CallProc(control, e, 7, 0);
+    const char *name = (const char *)out, *entry = (const char *)out + 260;
+    u32 context = out[(260 + 64) / 4];
+    say("W16TEST: DDGET32BITDRIVERNAME ");
+    hex(r);
+    say(" ");
+    say(name);
+    say(" ");
+    say(entry);
+    say(" context ");
+    hex(context);
+    say("\r\n");
+    if ((u16)r && name[0]) {
+        HMODULE d = LoadLibraryA(name);
+        if (!d) {                   /* DDRAW.DLL looks in the system folder too */
+            char path[300];
+            UINT n = GetSystemDirectoryA(path, 260);
+            if (n && n < 260) {
+                path[n++] = '\\';
+                for (int i = 0; name[i] && n < sizeof path - 1; i++)
+                    path[n++] = name[i];
+                path[n] = 0;
+                d = LoadLibraryA(path);
+            }
+        }
+        typedef u32 (WINAPI *init32)(u32);
+        init32 fn = d ? (init32)GetProcAddress(d, entry) : 0;
+        say("W16TEST: DriverInit ");
+        hex((u32)fn);
+        if (fn) {
+            say(" returned ");
+            hex(fn(context));
+        }
+        say("\r\n");
+    }
+    u16 dh = W16_LoadModule("W16DDHAL");
+    static u32 fns[4];
+    fns[0] = 16;
+    for (int i = 1; i <= 3; i++)
+        fns[i] = W16_GetProcAddress(dh, (const char *)(u32)i);
+    cmd[0] = 12; cmd[1] = W16_MapLS(fns, sizeof fns);   /* DDNEWCALLBACKFNS */
+    r = W16_CallProc(control, e, 7, 0);
+    say("W16TEST: DDNEWCALLBACKFNS ");
+    hex(r);
+    say("\r\n");
+    out[0] = 0;
+    cmd[0] = 10; cmd[1] = 0;                      /* DDCREATEDRIVEROBJECT */
+    r = W16_CallProc(control, e, 7, 0);
+    say("W16TEST: DDCREATEDRIVEROBJECT ");
+    hex(r);
+    say(" hInstance ");
+    hex(out[0]);
+    say("\r\n");
+    u32 *hi = W16_DDHalInfo ? W16_DDHalInfo() : 0;
+    if (!hi) {
+        say("W16TEST: no DDHAL_SetInfo call\r\n");
+        return;
+    }
+    const u32 *info = hi + 2;                     /* after calls and reset */
+    static const char *const names[] = { "size", "ddcb", "surfcb", "palcb", "fpPrimary", "vmi flags",
+                                         "width", "height", "pitch" };
+    for (int i = 0; i < 9; i++) {
+        say(i ? ", " : "W16TEST: DDHALINFO ");
+        say(names[i]);
+        say(" ");
+        hex(info[i]);
+    }
+    say("\r\nW16TEST: heaps ");
+    hex(info[(16 + 72) / 4]);
+    say(", caps ");
+    hex(info[(96 + 4) / 4]);
+    say(" ");
+    hex(info[(96 + 8) / 4]);
+    say(", ckey ");
+    hex(info[(96 + 12) / 4]);
+    say(", fx ");
+    hex(info[(96 + 16) / 4]);
+    say(", vidmem ");
+    hex(info[(96 + 60) / 4]);
+    say(", modes ");
+    hex(info[428 / 4]);
+    say(", mode index ");
+    hex(info[420 / 4]);
+    say(", flags ");
+    hex(info[436 / 4]);
+    say(", GetDriverInfo ");
+    hex(info[416 / 4]);
+    say("\r\n");
+    const u32 *cb = (const u32 *)info[1], *sc = (const u32 *)info[2];
+    say("W16TEST: DD callbacks");
+    for (int i = 0; cb && i < (int)(cb[0] / 4); i++) {
+        say(" ");
+        hex(cb[i]);
+    }
+    say("\r\nW16TEST: surface callbacks");
+    for (int i = 0; sc && i < (int)(sc[0] / 4); i++) {
+        say(" ");
+        hex(sc[i]);
+    }
+    say("\r\n");
+    const u32 *vm = (const u32 *)info[(16 + 76) / 4];
+    for (u32 i = 0; vm && i < info[(16 + 72) / 4]; i++, vm += 6) {
+        say("W16TEST: heap ");
+        for (int k = 0; k < 6; k++) {
+            hex(vm[k]);
+            say(" ");
+        }
+        say("\r\n");
+    }
+}
+
 void __stdcall start(void)
 {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     const char *cmd = GetCommandLineA(), *load = 0;
-    int trace = 0, enable = 0;
+    int trace = 0, enable = 0, ddesc = 0;
     for (const char *p = cmd; *p; p++)
         if (p[0] == '/' && (p[1] | 0x20) == 't')
             testmode = 1;
@@ -102,6 +245,8 @@ void __stdcall start(void)
             enable = 2;             /* InquireInfo only */
         else if (p[0] == '/' && (p[1] | 0x20) == 'n')
             enable = 3;             /* enable, but do not draw */
+        else if (p[0] == '/' && (p[1] | 0x20) == 'd')
+            ddesc = 1;              /* then the DirectDraw escapes */
         else if (p[0] == '/' && (p[1] | 0x20) == 'f') {
             const char *q = p + 2;
             int n = 0;
@@ -205,6 +350,8 @@ void __stdcall start(void)
                     hex(r);
                     say("\r\n");
                 }
+                if ((u16)r && ddesc)
+                    dd_escapes(h, m, pd);
             }
         }
         write_log(h);
@@ -393,6 +540,67 @@ void __stdcall start(void)
     W16_CallProc(W16_GetProcAddress(dib, (const char *)102), hc, 4, 0);
     if (P3(11, 5) != 0xFF0000 || P3(12, 5) != 0xFF0000)
         fail(28, "DIB_SetCursorExt (hide)", P3(11, 5));
+    /* the DirectDraw escapes (docs/cleanroom/ddhal.md) of W16TEST.DRV's
+     * Control, its 32-bit HAL W16THAL.DLL and W16HOST's DDHAL_SetInfo */
+    typedef u16 (WINAPI *modds_fn)(u16);
+    modds_fn W16_ModuleDS = (modds_fn)GetProcAddress(h, "W16_ModuleDS");
+    u32 control = W16_GetProcAddress(m, "CONTROL");
+    static u16 qin = 3075;
+    static u32 dcmd[5] = { 13, 0x700, 0, 0x200, 0 }, out[96];
+    u32 pq = W16_MapLS(&qin, 2), pdc = W16_MapLS(dcmd, sizeof dcmd), po = W16_MapLS(out, sizeof out);
+    u16 q[7] = { 0, 0, 8, (u16)(pq >> 16), (u16)pq, 0, 0 };
+    u16 e[7] = { 0, 0, 3075, (u16)(pdc >> 16), (u16)pdc, (u16)(po >> 16), (u16)po };
+    r = W16_CallProc(control, q, 7, 0);
+    u32 r2 = W16_CallProc(control, e, 7, 0);
+    if (r != 1 || r2 != 0xFFFFFFFF)
+        fail(29, "QUERYESCSUPPORT(DCICOMMAND), DDVERSIONINFO", r | r2 << 16);
+    dcmd[0] = 11;                                /* DDGET32BITDRIVERNAME */
+    r = W16_CallProc(control, e, 7, 0);
+    const char *hn = (const char *)out, *he = (const char *)out + 260, *wn = "W16THAL.DLL", *we = "DriverInit";
+    for (int i = 0; wn[i] || hn[i]; i++)
+        if (hn[i] != wn[i])
+            fail(30, "DDGET32BITDRIVERNAME (name)", r);
+    for (int i = 0; we[i] || he[i]; i++)
+        if (he[i] != we[i])
+            fail(30, "DDGET32BITDRIVERNAME (entry)", r);
+    u32 context = out[81];
+    HMODULE hal = LoadLibraryA(hn);
+    typedef u32 (WINAPI *init32)(u32);
+    typedef u32 (WINAPI *cb32)(void *);
+    typedef u32 (WINAPI *calls_fn)(void);
+    init32 dinit = hal ? (init32)GetProcAddress(hal, he) : 0;
+    calls_fn hcalls = hal ? (calls_fn)GetProcAddress(hal, "W16THAL_Calls") : 0;
+    if ((u16)r != 1 || (context >> 16) != W16_ModuleDS(m) || !dinit || !hcalls)
+        fail(31, "DDGET32BITDRIVERNAME (context), W16THAL.DLL", context);
+    r = dinit(context);
+    if (r != 1)
+        fail(32, "DriverInit (KERNEL32 MapSL)", r);
+    u16 dh = W16_LoadModule("W16DDHAL");
+    static u32 fns[4] = { 16 };
+    for (int i = 1; i <= 3; i++)
+        fns[i] = W16_GetProcAddress(dh, (const char *)(u32)i);
+    dcmd[0] = 12;                                /* DDNEWCALLBACKFNS */
+    dcmd[1] = W16_MapLS(fns, sizeof fns);
+    r = W16_CallProc(control, e, 7, 0);
+    dcmd[0] = 10;                                /* DDCREATEDRIVEROBJECT */
+    dcmd[1] = 0;
+    out[0] = 0;
+    r2 = W16_CallProc(control, e, 7, 0);
+    halinfo_fn W16_DDHalInfo = (halinfo_fn)GetProcAddress(h, "W16_DDHalInfo");
+    u32 *hb = W16_DDHalInfo ? W16_DDHalInfo() : 0;
+    if (!fns[1] || r != 1 || (u16)r2 != 1 || out[0] != W16_ModuleDS(m) || !hb || hb[0] != 1)
+        fail(33, "DDNEWCALLBACKFNS, DDCREATEDRIVEROBJECT, DDHAL_SetInfo", r2);
+    const u32 *hi = hb + 2;                     /* DDHALINFO with flat pointers */
+    const u32 *cb = (const u32 *)hi[1], *scb = (const u32 *)hi[2];
+    static u32 csd[6];
+    if (hi[0] != 460 || !cb || cb[0] != 48 || cb[1] != 2 || (cb[2] >> 16) == 0 || !scb || scb[1] != 0x20 ||
+        hi[3] || ((cb32)cb[3])(csd) != 1 || ((cb32)scb[7])(csd) != 1 || hcalls() != 0x101)
+        fail(34, "DDHALINFO callbacks", hcalls());
+    const u32 *heap = (const u32 *)hi[23], *modes = (const u32 *)hi[108], *fcc = (const u32 *)hi[106];
+    if (hi[4] != 0x12340000 || hi[6] != 320 || hi[7] != 200 || hi[22] != 1 || !heap || heap[0] != 1 ||
+        heap[1] != 0x20000000 || heap[2] != 0x2000FFFF || hi[107] != 1 || !modes || modes[0] != 320 ||
+        modes[3] != 8 || hi[43] != 1 || !fcc || fcc[0] != 0x32595559 || hi[25] != 1 || hi[109] != 1)
+        fail(35, "DDHALINFO heaps, modes, FOURCCs, caps", hi[22]);
     say("W16TEST: PASS\r\n");
     ExitProcess(0);
 }

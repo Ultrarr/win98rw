@@ -321,8 +321,8 @@ our choice). What it does so far:
   `FB_ACCESS` only (our choice: what Windows 98's engine passes is not
   documented; drivers with a hardware cursor have nothing to exclude).
   `DIB_CheckCursorExt` draws a cursor that an access or a BUSY surface
-  kept off. The cursor's state is per process (our choice, until our
-  USER32 moves the cursor through the driver).
+  kept off. There is one cursor (our choice), on the surface of the
+  last `DIB_SetCursorExt`.
 - Not yet: `StrBlt`, `GetCharWidth`, `DibBlt`, `BitmapBits`.
 
 ### Text

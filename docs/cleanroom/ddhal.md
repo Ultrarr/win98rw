@@ -1,0 +1,180 @@
+# DirectDraw HAL of a Windows 98 display driver: specification
+
+How DirectDraw finds and uses the hardware abstraction layer (HAL) of a
+Windows 95/98 display driver: the escapes of the 16-bit driver, the
+32-bit HAL DLL it names, the `DDHALINFO` it hands over and the 16-bit
+DirectDraw functions it calls. Stage DX-10, step 6
+([../directx/plan.md](../directx/plan.md)).
+
+Sources: the DirectX DDK headers `ddrawi.h` and `dciddi.h` (the 16-bit
+adaptation in the MIT-licensed vmdisp9x project, `ddk/ddrawi.h`), the
+DirectX 5 DDK documentation on HAL initialization, vmdisp9x's own
+16-bit driver (`control.c`, `dddrv.c`, MIT), which implements the driver
+side of this protocol, mingw-w64's `ddrawi.h` (the 32-bit layouts), and
+observation of the Windows 98 Cirrus Logic driver (`CIRRUSMM.DRV` with
+`CIRRUSMM.DLL`) under W16HOST in QEMU `-vga cirrus` (section 6). No
+Microsoft code was read.
+
+## 1. The picture
+
+```
+DDRAW.DLL (32-bit) --ExtEscape(DCICOMMAND)--> GDI --Control--> display .DRV (16-bit)
+     |                                                             |
+     |  LoadLibrary + DriverInit(dwContext)                        | DDHAL_SetInfo(lpDDHALInfo)
+     v                                                             v
+HAL DLL (32-bit, e.g. CIRRUSMM.DLL) <--shared memory--> DDRAW16 (16-bit functions)
+```
+
+The 16-bit driver knows the mode, the frame buffer and the video memory;
+the 32-bit HAL DLL holds the functions DirectDraw calls per operation
+(create surface, blit, flip, lock, wait for vertical blank ...). The two
+halves share a block of memory: the 16-bit driver gives DirectDraw a
+16:16 pointer to it (`dwContext`), DirectDraw hands it to the DLL's entry
+point, which converts it with `MapSL` and writes its function addresses
+there. When the 16-bit driver then builds its `DDHALINFO`, it puts those
+32-bit addresses into the callback tables.
+
+On Windows 98 the 16-bit half of DirectDraw is `DDRAW16.DLL`. On
+win98rw it is a built-in module of W16HOST, `W16DDHAL` (private name,
+our choice), and the DirectDraw side is our `DDRAW.DLL`.
+
+## 2. The escapes
+
+`Control(lpDevice, wFunction, lpInput, lpOutput)` (the driver's ordinal
+3; Pascal, 14 bytes of arguments; returns a 16-bit value in AX, DX:AX
+read as a 32-bit value).
+
+- `QUERYESCSUPPORT` (8), `lpInput` -> WORD 3075 (`DCICOMMAND`): nonzero
+  when the driver has DirectDraw. (`dciddi.h` says the driver returns its
+  HAL version, `DD_HAL_VERSION` 0100h; `CIRRUSMM.DRV` returns 00FFh.
+  Treat any nonzero value as "supported".)
+- `DCICOMMAND` (3075, 0C03h), `lpInput` -> `DCICMD`:
+
+  | Offset | Field | |
+  |---|---|---|
+  | 0 | dwCommand | the DirectDraw command below |
+  | 4 | dwParam1 | |
+  | 8 | dwParam2 | |
+  | 12 | dwVersion | `DD_VERSION` (0200h) for DirectDraw commands; `DCI_VERSION` (0100h) for DCI's own |
+  | 16 | dwReserved | 0 |
+
+  | dwCommand | Name | Input / output |
+  |---|---|---|
+  | 10 | DDCREATEDRIVEROBJECT | the driver builds its `DDHALINFO` and calls `DDHAL_SetInfo` with it (section 4); `lpOutput` -> DWORD: the driver's hInstance. Returns nonzero on success |
+  | 11 | DDGET32BITDRIVERNAME | `lpOutput` -> `DD32BITDRIVERDATA`: `char szName[260]` (the DLL), `char szEntryPoint[64]` (its init function), `DWORD dwContext` (16:16 pointer to the shared block) |
+  | 12 | DDNEWCALLBACKFNS | `dwParam1` = 16:16 pointer to `DDHALDDRAWFNS`: `DWORD dwSize` (16), then 16:16 pointers to `DDHAL_SetInfo`, `DDHAL_VidMemAlloc`, `DDHAL_VidMemFree`; the driver keeps them |
+  | 13 | DDVERSIONINFO | `dwParam1` = DirectDraw's runtime version; `lpOutput` -> `DDVERSIONDATA` (`dwHALVersion`, two reserved DWORDs). Optional: `CIRRUSMM.DRV` answers -1 (not supported) |
+
+  A `DCICMD` with another `dwVersion` is DCI's (create primary surface
+  and so on); not used by DirectDraw here.
+
+Order (DDK documentation, and what vmdisp9x's driver expects: create
+needs the callbacks first; our choice where the DDK is silent):
+
+1. `QUERYESCSUPPORT(DCICOMMAND)`; zero: no HAL, DirectDraw uses its own
+   drivers or the HEL.
+2. `DDVERSIONINFO` (its failure is not an error).
+3. `DDGET32BITDRIVERNAME`; load the DLL (by name, then from the system
+   folder), call `DWORD WINAPI szEntryPoint(DWORD dwContext)`. A zero
+   result means the DLL refuses: no HAL. `CIRRUSMM.DLL` returns a nonzero
+   (flat) address.
+4. `DDNEWCALLBACKFNS`.
+5. `DDCREATEDRIVEROBJECT`: during this escape the driver calls
+   `DDHAL_SetInfo` once.
+
+The sequence is repeated after every mode change (the driver then calls
+`DDHAL_SetInfo` with `reset` = TRUE) and in every process that uses the
+HAL (our choice: the DLL's addresses are per process, so each DDRAW.DLL
+instance loads its own copy and asks again).
+
+## 3. The 16-bit DirectDraw functions
+
+Far Pascal (`DDAPI` is `WINAPI` in the 16-bit header):
+
+- `BOOL DDHAL_SetInfo(LPDDHALINFO lpDDHalInfo, BOOL reset)`: 6 bytes of
+  arguments. DirectDraw copies the `DDHALINFO` and everything it points
+  to; the driver may reuse its memory afterwards. Returns TRUE.
+- `FLATPTR DDHAL_VidMemAlloc(LPDDRAWI_DIRECTDRAW_GBL lpDD, int heap,
+  DWORD dwWidth, DWORD dwHeight)`: 14 bytes; allocates from heap
+  `heap` (index into `vmiData.pvmList`) a block of dwWidth bytes by
+  dwHeight lines (a linear heap: dwWidth * dwHeight bytes), returns its
+  flat address or 0 (DX:AX, also EAX).
+- `void DDHAL_VidMemFree(LPDDRAWI_DIRECTDRAW_GBL lpDD, int heap, FLATPTR
+  fpMem)`: 10 bytes.
+
+## 4. DDHALINFO
+
+As the 16-bit driver builds it: the 32-bit layout of mingw-w64's
+`ddrawi.h`, with every pointer to a structure a 16:16 far pointer, and
+the function pointers inside the callback tables flat 32-bit addresses
+(the HAL DLL's), except where a table's flags say otherwise (section 6).
+
+| Offset | Field | |
+|---|---|---|
+| 0 | dwSize | 460 (DirectX 5+ layout); at least 436 is accepted (our choice: earlier sizes end before `lpD3D...`) |
+| 4 | lpDDCallbacks | 16:16 -> `DDHAL_DDCALLBACKS` (dwSize 48, dwFlags, DestroyDriver, CreateSurface, SetColorKey, SetMode, WaitForVerticalBlank, CanCreateSurface, CreatePalette, GetScanLine, SetExclusiveMode, FlipToGDISurface) |
+| 8 | lpDDSurfaceCallbacks | 16:16 -> `DDHAL_DDSURFACECALLBACKS` (dwSize 64, dwFlags, DestroySurface, Flip, SetClipList, Lock, Unlock, Blt, SetColorKey, AddAttachedSurface, GetBltStatus, GetFlipStatus, UpdateOverlay, SetOverlayPosition, reserved, SetPalette) |
+| 12 | lpDDPaletteCallbacks | 16:16 -> `DDHAL_DDPALETTECALLBACKS` (dwSize 16, dwFlags, DestroyPalette, SetEntries) |
+| 16 | vmiData | `VIDMEMINFO`, 80 bytes: fpPrimary (flat), dwFlags, dwDisplayWidth, dwDisplayHeight, lDisplayPitch, ddpfDisplay (32), dwOffscreenAlign, dwOverlayAlign, dwTextureAlign, dwZBufferAlign, dwAlphaAlign, dwNumHeaps (+72), pvmList (+76, 16:16 -> `VIDMEM` array) |
+| 96 | ddCaps | `DDCORECAPS`, 316 bytes (dwNumFourCCCodes at +76) |
+| 412 | dwMonitorFrequency | |
+| 416 | GetDriverInfo | flat 32-bit function, valid when dwFlags has `DDHALINFO_GETDRIVERINFOSET` (4) |
+| 420 | dwModeIndex | the current mode in lpModeInfo |
+| 424 | lpdwFourCC | 16:16 -> dwNumFourCCCodes DWORDs |
+| 428 | dwNumModes | |
+| 432 | lpModeInfo | 16:16 -> `DDHALMODEINFO` array (36 bytes each: width, height, pitch, bpp, WORD flags, WORD refresh rate, R, G, B, alpha masks) |
+| 436 | dwFlags | `DDHALINFO_ISPRIMARYDISPLAY` 1, `MODEXILLEGAL` 2, `GETDRIVERINFOSET` 4 |
+| 440 | lpPDevice | 16:16 -> the driver's PDEVICE |
+| 444 | hInstance | |
+| 448, 452 | lpD3DGlobalDriverData, lpD3DHALCallbacks | Direct3D HAL (not used yet) |
+| 456 | lpDDExeBufCallbacks | 16:16 -> execute buffer callbacks |
+
+`VIDMEM` (24 bytes): dwFlags (`VIDMEM_ISLINEAR` 1, `VIDMEM_ISRECTANGULAR`
+2, `VIDMEM_ISHEAP` 4, `VIDMEM_ISNONLOCAL` 8, `VIDMEM_ISWC` 10h),
+fpStart (flat), fpEnd (flat, inclusive) or dwWidth for a rectangular
+heap, dwHeight, ddsCaps (surfaces that must not go there), ddsCapsAlt.
+
+A table's `dwFlags` bit n says entry n is a 32-bit function to call. An
+entry whose bit is clear may hold the driver's 16-bit function
+(observed: `DestroyDriver`), which a 32-bit DirectDraw does not call
+(our choice).
+
+## 5. The 32-bit callbacks
+
+DirectDraw calls the HAL DLL's functions as on Windows 98 (stdcall, one
+argument: a pointer to the operation's `DDHAL_*DATA` structure; returns
+`DDHAL_DRIVER_HANDLED` 1 or `NOTHANDLED` 0, the result in its `ddRVal`)
+with the 32-bit structures of `ddrawi.h`: `DDRAWI_DIRECTDRAW_GBL` (the
+device; the driver reads `vmiData`, `dwReserved1..3` are its own),
+`DDRAWI_DDRAWSURFACE_LCL` / `_GBL` / `_MORE` (`fpVidMem`, `lPitch`,
+`wWidth`, `wHeight`, `ddpfSurface`, `ddsCaps`, `dwReserved1`). These are
+the structures our DDRAW.DLL already fills for its drivers
+([../directx/ddraw.md](../directx/ddraw.md)); their layouts are those of
+mingw-w64's `ddrawi.h`. Video memory: when CreateSurface returns
+NOTHANDLED (or HANDLED with `fpVidMem` 0) for a surface in video memory,
+DirectDraw allocates it from the heaps of `vmiData` itself (DDK).
+
+## 6. Observed: CIRRUSMM.DRV and CIRRUSMM.DLL
+
+QEMU `-vga cirrus`, 640x480x8, the driver enabled by `W16TEST /N /D`
+(Windows files from a licensed copy, never committed):
+
+- `QUERYESCSUPPORT(DCICOMMAND)` returns 00FFh; `DDVERSIONINFO` returns
+  -1.
+- `DDGET32BITDRIVERNAME`: `cirrusmm.dll`, `DriverInit`, dwContext a
+  16:16 pointer into the driver's data segment. The DLL imports only
+  KERNEL32 (`MapSL`, `GlobalAlloc`/`Lock`/`Unlock`/`Free`/`Handle`,
+  `QueryPerformanceCounter`/`Frequency`, `Get`/`SetPriorityClass`,
+  `GetCurrentProcess`, `DisableThreadLibraryCalls`) and exports only
+  `DriverInit`, which returns nonzero.
+- `DDCREATEDRIVEROBJECT` returns 1, the output DWORD is the driver's
+  module handle, and `DDHAL_SetInfo` is called once with dwSize 460
+  (01CCh): fpPrimary the frame buffer, 640x480, pitch 640; one linear
+  heap from the end of the visible screen to the end of video memory;
+  23 modes; GetDriverInfo set. `DDHAL_DDCALLBACKS` flags B2h
+  (CreateSurface, WaitForVerticalBlank, CanCreateSurface, GetScanLine:
+  32-bit); its DestroyDriver entry is a 16:16 address (flag clear).
+  Surface callbacks flags F7Bh (DestroySurface, Flip, Lock, Unlock, Blt,
+  SetColorKey, GetBltStatus, GetFlipStatus, UpdateOverlay,
+  SetOverlayPosition). Without `DriverInit` first the 32-bit entries are
+  0 and the flags say so.

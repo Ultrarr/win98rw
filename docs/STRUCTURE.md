@@ -128,8 +128,11 @@ is no longer shared.
 
 `W16HOST.DLL`: `ne.c` NE loader, `thunk.S` and `host.c` transitions
 between 32- and 16-bit code and selectors, `kernel16.c` the built-in
-KERNEL module, `dibeng.c` the built-in DIBENG. Specification:
-[cleanroom/win16-display.md](cleanroom/win16-display.md).
+KERNEL module, `dibeng.c` the built-in DIBENG, `ddhal16.c` the 16-bit
+side of DirectDraw a display driver calls (`W16DDHAL`: `DDHAL_SetInfo`,
+`DDHAL_VidMemAlloc`/`Free`). Specifications:
+[cleanroom/win16-display.md](cleanroom/win16-display.md),
+[cleanroom/ddhal.md](cleanroom/ddhal.md).
 
 ## Build
 
@@ -199,7 +202,7 @@ sound devices and an `adlib` for FM, on the 486 and Pentium III profiles.
 | `REGTEST` | `tests/regtest.c`, `tests/registry/REGTEST.REG` | the registry from Win32, REGEDIT import and export, the limits of names and values, the write to `SYSTEM.DAT` after a change |
 | `APPTEST` | `tests/apptest.c`, `apptest.rc` | what Winamp and IrfanView need: file mappings, profile structures, 16-bit file calls, polygon regions, RLE DIBs, hooks, dialog fonts, the common controls and a property sheet that runs itself, COMDLG32, SHELL32, OLE32, VERSION, WSOCK32, WINSPOOL, MSVCRT C++ exports |
 | `REGEDIT /T` | `w32/regedit/` | the REGEDIT window |
-| `W16TEST` + `W16TEST.DRV` | `tests/w16test.c`, `tests/w16drv.asm` | Win16 host: loading NE, 32↔16 calls, KERNEL imports, DIBENG drawing |
+| `W16TEST` + `W16TEST.DRV` + `W16THAL.DLL` | `tests/w16test.c`, `tests/w16drv.asm`, `tests/w16thal.c` | Win16 host: loading NE, 32↔16 calls, KERNEL imports, DIBENG drawing, the DirectDraw escapes and a HAL DLL |
 | `DXTEST` | `tests/dxtest.c` | DirectDraw: interfaces, modes, surfaces, Blt with colour keys, stretching and clipping, GetDC, palettes, flip, lost surfaces, speed; a second run with `W98RW_DDCPU=pentium` |
 | `D3DTEST` | `tests/d3dtest.c` | Direct3D 3–7: interfaces and enumeration, devices on 16- and 32-bit targets, pixel checks (fill, fill rule, Gouraud, Z, textures, colour key, blending, fog, lighting, clipping), execute buffers, speed; a second run with `W98RW_D3DSPAN=generic` |
 | `SNDTEST` | `tests/sndtest.c` | WINMM: timers, waveOut, PlaySound, mmio, mixer; the tones are checked by `scripts/wavcheck.py` from QEMU's recording |

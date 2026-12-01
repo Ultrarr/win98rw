@@ -110,7 +110,7 @@ struct w16builtin {
     int n;
 };
 
-extern const struct w16builtin w16_kernel, w16_dibeng, w16_user;
+extern const struct w16builtin w16_kernel, w16_dibeng, w16_user, w16_ddhal;
 const struct w16builtin *w16_builtin(const char *name);
 
 /* Pascal argument helpers: argument i of n, counted from the first */

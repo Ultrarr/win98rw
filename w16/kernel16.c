@@ -678,5 +678,7 @@ const struct w16builtin *w16_builtin(const char *name)
         return &w16_kernel;
     if (!stricmp_(name, "DIBENG"))
         return &w16_dibeng;
+    if (!stricmp_(name, "W16DDHAL"))
+        return &w16_ddhal;
     return 0;
 }
