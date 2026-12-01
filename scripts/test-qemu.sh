@@ -5,7 +5,8 @@
 # machine has a Sound Blaster 16 at 220h, IRQ 5, DMA 1 and 5 for SBTEST and
 # SNDTEST and DSTEST; QEMU records what the card plays (logs/*.wav) and
 # wavcheck.py looks for their tones in it. An IDE hard disk (build/hd.img,
-# C:) is attached for HDTEST, as the laptops have one.
+# C:) is attached for HDTEST, as the laptops have one. scripts/qemu-input.py
+# types DITEST's keys and moves its mouse through the QEMU monitor.
 # Profiles follow the core laptops: 486 with 20 MiB (Libretto 20CT),
 # Pentium MMX with 32 MiB (Libretto 70CT), Pentium III class with 64 MiB.
 # QEMU=path picks the emulator binary, LOGS=dir the log folder, REPEAT=n
@@ -34,17 +35,24 @@ for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         log="$logs/$name.log"; [[ $repeat -gt 1 ]] && log="$logs/$name-$run.log"
         rm -f "${log%.log}.wav"
         start=$(date +%s%N)
-        timeout 60 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot \
-            -nic none -monitor none -serial none \
+        # DITEST's keys and mouse come through the monitor (qemu-input.py)
+        mon="$logs/$name.mon"
+        rm -f "$log" "$mon"
+        python3 "$root/scripts/qemu-input.py" "$log" "$mon" &
+        input=$!
+        timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot \
+            -nic none -monitor "unix:$mon,server,nowait" -serial none \
             -audiodev wav,id=snd,path="${log%.log}.wav" -device sb16,audiodev=snd \
             -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
             -drive "file=$b/test.img,format=raw,if=floppy,snapshot=on" \
             -drive "file=$b/hd.img,format=raw,if=ide,snapshot=on" -boot a
         rc=$?
+        wait "$input"
+        rm -f "$mon"
         ms=$(( ($(date +%s%N) - start) / 1000000 ))
         # isa-debug-exit: status = (code << 1) | 1, so loader code 0 -> 1
         ok=1
-        for want in 'RESULT: PASS' 'V86TEST: PASS' 'HDTEST: PASS' 'XMSTEST: PASS' 'PICTEST: PASS' 'DPMITEST: PASS' 'dpmi: bad client memory' 'dpmi: bad client memory at c0100ff4 (to be written' 'VMTEST: PASS' 'DOSWTEST: PASS' 'VXDTEST: PASS' 'SBTEST: PASS' 'W32TEST: PASS' 'CONTEST: PASS' 'CRTTEST: PASS' 'NLSTEST: PASS' 'DRVINST: PASS' 'CONTROL: PASS' 'GUITEST: PASS' 'DOSPRMPT: PASS' 'driver testvxd.vxd (registry)' 'SHELL: PASS' 'REGTEST: PASS' 'APPTEST: PASS' 'REGEDIT: PASS' 'W16TEST: PASS' 'SNDTEST: PASS' 'DSTEST: PASS' 'DXTEST: PASS' 'DXTEST: blitters forced by W98RW_DDCPU=pentium: PASS' 'D3DTEST: PASS' 'D3DTEST: pixel loops forced by W98RW_D3DSPAN=generic: PASS' 'AVITEST: PASS' 'registry: SYSTEM.DAT' 'ALL TESTS DONE'; do
+        for want in 'RESULT: PASS' 'V86TEST: PASS' 'HDTEST: PASS' 'XMSTEST: PASS' 'PICTEST: PASS' 'DPMITEST: PASS' 'dpmi: bad client memory' 'dpmi: bad client memory at c0100ff4 (to be written' 'VMTEST: PASS' 'DOSWTEST: PASS' 'VXDTEST: PASS' 'SBTEST: PASS' 'W32TEST: PASS' 'CONTEST: PASS' 'CRTTEST: PASS' 'NLSTEST: PASS' 'DRVINST: PASS' 'CONTROL: PASS' 'GUITEST: PASS' 'DOSPRMPT: PASS' 'driver testvxd.vxd (registry)' 'SHELL: PASS' 'REGTEST: PASS' 'APPTEST: PASS' 'REGEDIT: PASS' 'W16TEST: PASS' 'SNDTEST: PASS' 'DSTEST: PASS' 'DITEST: PASS' 'DXTEST: PASS' 'DXTEST: blitters forced by W98RW_DDCPU=pentium: PASS' 'D3DTEST: PASS' 'D3DTEST: pixel loops forced by W98RW_D3DSPAN=generic: PASS' 'AVITEST: PASS' 'registry: SYSTEM.DAT' 'ALL TESTS DONE'; do
             grep -q "$want" "$log" || ok=0
         done
         # the tones SNDTEST played, in QEMU's recording of the card
