@@ -2,9 +2,11 @@
 
 Stage DX-9 of [plan.md](plan.md), the video part: what games need to play
 their intro and cutscene videos. Sources: `w32/msvfw32/` (MSVFW32.DLL),
-`w32/avifil32/` (AVIFIL32.DLL), `w32/msacm32/` (MSACM32.DLL), the test `tests/avitest.c` with its videos
+`w32/avifil32/` (AVIFIL32.DLL), `w32/msacm32/` (MSACM32.DLL), `w32/mciavi32/` (MCIAVI32.DLL, the MCI
+`avivideo` driver) with WINMM's MCI driver support, the test `tests/avitest.c` with its videos
 in `tests/video/`. Written from the Video for Windows SDK and DDK
-documentation (ICM messages, DrawDib, AVIFile, the ACM), Microsoft's AVI RIFF
+documentation (ICM messages, DrawDib, AVIFile, the ACM, MCI commands and
+MCI drivers), Microsoft's AVI RIFF
 reference, the IMA ADPCM and Microsoft ADPCM descriptions (IMA's
 "Recommended Practices", Microsoft's multimedia data type documents), and public descriptions of the codecs (MultimediaWiki; FFmpeg,
 LGPL-2.1-or-later, as a reference for details). No Microsoft code was
@@ -15,7 +17,7 @@ looked at ([CLEANROOM.md](../CLEANROOM.md)).
 | Way | Used by | Where in win98rw |
 |---|---|---|
 | `AVIFileOpen` / `AVIStreamGetFrame` + DrawDib or DirectDraw, `waveOut` or DirectSound for the sound | many DirectX 3-6 games with their own player loop | AVIFIL32 + MSVFW32 (done) |
-| `mciSendString("play intro.avi fullscreen")`, `MCIWndCreate` | simple intros, many 1995-1998 games | MCI `avivideo` driver (next) |
+| `mciSendString("play intro.avi fullscreen")`, `MCIWndCreate` | simple intros, many 1995-1998 games | MCI `avivideo` driver MCIAVI32 (done), `MCIWnd` (next) |
 | DirectShow: `IGraphBuilder::RenderFile` | DirectX 6+ games, MPEG-1 videos | QUARTZ.DLL (after COM activation) |
 | their own codec (Smacker, Bink, Duck TrueMotion) | many games | nothing to do: the game decodes and draws through DirectDraw/GDI itself |
 
@@ -38,7 +40,7 @@ looked at ([CLEANROOM.md](../CLEANROOM.md)).
 ```
 
 The DLLs are private (a copy per process): MSVFW32 at 70000000h,
-AVIFIL32 at 70200000h, MSACM32 at 70400000h. They export by name, like Windows 98's.
+AVIFIL32 at 70200000h, MSACM32 at 70400000h, MCIAVI32 at 70600000h. They export by name, like Windows 98's.
 
 ## The compression manager
 
@@ -158,6 +160,44 @@ format and filter choosers report a cancel; installable ACM drivers
 (`SYSTEM.INI` `msacm.xxxx`) are not loaded; `acmGetVersion` returns
 04000000h.
 
+## MCI: the avivideo driver
+
+`mciSendString("open intro.avi alias v")`, `"play v fullscreen wait"`,
+`"close v"`: WINMM finds the device type from the extension (WIN.INI
+`[mci extensions]`, else `avi` = `avivideo`), opens the driver named in
+SYSTEM.INI `[mci32]` (else our MCIAVI32.DLL) with `OpenDriver`, and talks
+to it as the MCI driver documentation describes: `DRV_OPEN` with an
+`MCI_OPEN_DRIVER_PARMS` where the driver puts its device type,
+`MCI_OPEN_DRIVER`, the commands with their Unicode parameter blocks,
+`MCI_CLOSE_DRIVER`, `DRV_CLOSE`. Drivers notify with `mciDriverNotify`
+and keep their data with `mciSetDriverData`. So an MCI driver from
+elsewhere (one for MPEG or QuickTime, say) is used when SYSTEM.INI names
+it. `OpenDriver`, `SendDriverMessage` and `CloseDriver` work for any
+installable driver (`w32/winmm/driver.c`). The command strings of the
+digital video device are parsed in WINMM (`mcidrv.c`): `play` with
+`from`, `to`, `fullscreen`, `window`, `repeat`; `seek`, `step`, `pause`,
+`resume`, `stop`; `set` time format, audio, video; `setaudio volume`;
+`status` (length, position, mode, window handle, frame rate...);
+`capability`, `info`, `window` (handle, state, text), `put` and `where`
+(source, destination, window), `update hdc`, `realize`.
+
+MCIAVI32 reads the file with AVIFIL32 and draws with DrawDib (MSVFW32).
+It opens a window of its own, hidden until the first play (`window v
+handle` puts the video into the program's window instead). A play runs
+in a thread of its own, or in the caller with `wait`. The sound is the
+clock: four quarter-second buffers stay queued on the wave mapper
+(converted to PCM by MSACM32 when the file's sound is compressed), and
+the frame shown is the one at the position `waveOutGetPosition` reports;
+frames it is late for are decompressed but not drawn. Without sound the
+tick count is the clock. The default time format is frames; after a play
+to the end the position is the last frame, as in Wine.
+
+Our choices: full screen is a black topmost window over the whole screen
+with the picture scaled to fit (whole times its size when it can be), in
+the screen's own mode; a key or a mouse click there stops the play. No
+reverse play, recording, saving, freezing or signals; `set speed` takes
+only the normal speed.
+
 ## Tests
 
 `AVITEST /T` (on `test.img`, after D3DTEST) opens the three files of
@@ -181,14 +221,20 @@ pieces across chunks against the stored bytes, the compression manager
 onto the screen. With MSACM32 it converts each file's sound to 16-bit
 PCM, fed in pieces of 1500 bytes as a player would, against the expected
 samples (`frames.h`), and runs the PCM converter on the result (twice the
-rate in stereo, then back as 8-bit mono, checked sample by sample). It prints a speed line (Cinepak 160x120 decoded and
+rate in stereo, then back as 8-bit mono, checked sample by sample). Through
+MCI it opens `CVID.AVI`, checks status, capability and where, plays it into
+its own window and compares the picture it ends on with frame 9 as
+DrawDib draws it, seeks and plays a part in milliseconds with a
+notification, stops a play (aborted notification), then plays `MSVC.AVI`
+full screen and `RLE.AVI` through `mciSendCommand`. `test-qemu.sh` finds
+their tones (660, 880 and 550 Hz) in QEMU's recording of the card. It prints a speed line (Cinepak 160x120 decoded and
 drawn on the 8-bit desktop, frames per second; QEMU's numbers do not mean
 much). It runs on Windows 98 too and writes `AVITEST.LOG` there.
 
 ## Not yet
 
-- The MCI `avivideo` driver with `MCIWnd`: `play intro.avi` in a window and full
-  screen, sound through WINMM.
+- `MCIWnd` (`MCIWndCreate` and its messages, the window with a play
+  button and a trackbar) in MSVFW32.
 - The wave mapper: `waveOutOpen(WAVE_MAPPER)` with an ADPCM format should
   convert through MSACM32, as Windows' mapper does; WINMM takes PCM only
   today.

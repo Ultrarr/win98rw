@@ -1,0 +1,17 @@
+/* MCI inside WINMM: the sequencer (mciseq.c) and devices of installable
+ * MCI drivers (mcidrv.c); installable drivers (driver.c).
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef MCI_H
+#define MCI_H
+#define MDEV_BASE 0x20                  /* device IDs of driver devices */
+HDRVR driver_open(const char *name, const char *section, LPARAM lp);
+int mcidrv_owns(MCIDEVICEID id);
+MCIDEVICEID mcidrv_by_name(const char *n);
+void mcidrv_process_end(DWORD pid);
+void mcidrv_close_all(void);
+const char *mci_type_name(UINT type);
+void mci_open_type(DWORD f, const MCI_OPEN_PARMSA *o, char *type, u32 n);
+MCIERROR mcidrv_open(DWORD f, MCI_OPEN_PARMSA *o, const char *type);
+MCIERROR mcidrv_cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p, int wide);
+MCIERROR mcidrv_string(MCIDEVICEID id, char **t, u32 n, DWORD f, char *out, u32 on, HWND cbw);
+#endif

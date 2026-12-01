@@ -9,9 +9,12 @@
  * and onto the screen; MSACM32: drivers, formats, and each file's sound
  * converted to 16-bit PCM against FFmpeg's decoding (IMA ADPCM, MS ADPCM,
  * 8-bit PCM), in pieces as a player feeds it, and PCM rate and channel
- * conversion; then decoding speed in frames per second.
+ * conversion; MCI "avivideo" (MCIAVI32 through WINMM): status, the
+ * picture after a play, positions, notifications, a play full screen and
+ * one through mciSendCommand (their sound is checked from QEMU's
+ * recording); then decoding speed in frames per second.
  *
- * Imports only AVIFIL32, MSVFW32, MSACM32, USER32, GDI32 and KERNEL32 and runs on
+ * Imports only AVIFIL32, MSVFW32, MSACM32, WINMM, USER32, GDI32 and KERNEL32 and runs on
  * Windows 98 too, for comparison: there it writes AVITEST.LOG instead of
  * the debug console. "AVITEST /T" runs the checks and exits; without /T
  * the last video stays on the screen a little longer.
@@ -22,6 +25,7 @@
 #include <vfw.h>
 #include <mmreg.h>
 #include <msacm.h>
+#include <digitalv.h>
 #include "video/frames.h"
 
 void *memset(void *d, int c, size_t n) { char *p = d; while (n--) *p++ = (char)c; return d; }
@@ -544,6 +548,151 @@ static void test_drawdib(void)
     AVIStreamRelease(s);
 }
 
+/* MCI */
+static char mci_out[260];
+static MCIERROR mci(const char *fmt, ...)
+{
+    char cmd[200];
+    va_list ap;
+    va_start(ap, fmt);
+    wvsprintfA(cmd, fmt, ap);
+    va_end(ap);
+    mci_out[0] = 0;
+    return mciSendStringA(cmd, mci_out, sizeof mci_out, win);
+}
+static int is(const char *a, const char *b) { return lstrcmpiA(a, b) == 0; }
+static unsigned atoi_(const char *s)
+{
+    unsigned v = 0;
+    while (*s >= '0' && *s <= '9')
+        v = v * 10 + (unsigned)(*s++ - '0');
+    return v;
+}
+
+/* a 32-bit DIB section the size of CVID.AVI, selected into a memory DC */
+static HDC dib_dc(void **bits, HBITMAP *bm)
+{
+    BITMAPINFO bi;
+    memset(&bi, 0, sizeof bi);
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = 160;
+    bi.bmiHeader.biHeight = 120;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    HDC mem = CreateCompatibleDC(NULL);
+    *bm = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, bits, NULL, 0);
+    SelectObject(mem, *bm);
+    memset(*bits, 0, 160 * 120 * 4);
+    return mem;
+}
+
+/* frame k of CVID.AVI as DrawDib gives it for the screen: what the MCI
+ * device must show after playing to k */
+static unsigned expected_crc(LONG k)
+{
+    PAVISTREAM s;
+    if (AVIStreamOpenFromFileA(&s, "CVID.AVI", streamtypeVIDEO, 0, OF_READ, NULL))
+        return 0;
+    struct { BITMAPINFOHEADER h; RGBQUAD p[256]; } in;
+    LONG n = sizeof in, bytes, samples;
+    AVIStreamReadFormat(s, 0, &in, &n);
+    HDRAWDIB dd = DrawDibOpen();
+    HDC dc = GetDC(win);
+    void *buf = HeapAlloc(GetProcessHeap(), 0, 65536), *bits;
+    for (LONG i = 0; i <= k; i++) {
+        AVIStreamRead(s, i, 1, buf, 65536, &bytes, &samples);
+        in.h.biSizeImage = (DWORD)bytes;
+        DrawDibDraw(dd, dc, 0, 0, -1, -1, &in.h, buf, 0, 0, -1, -1, (i ? DDF_NOTKEYFRAME : 0) | DDF_HURRYUP);
+    }
+    ReleaseDC(win, dc);
+    HBITMAP bm;
+    HDC mem = dib_dc(&bits, &bm);
+    DrawDibDraw(dd, mem, 0, 0, -1, -1, &in.h, NULL, 0, 0, -1, -1, DDF_UPDATE);
+    GdiFlush();
+    unsigned c = crc32(bits, 160 * 120 * 4);
+    DeleteDC(mem);
+    DeleteObject(bm);
+    DrawDibClose(dd);
+    HeapFree(GetProcessHeap(), 0, buf);
+    AVIStreamRelease(s);
+    return c;
+}
+
+static int wait_notify(MCIDEVICEID id, DWORD ms)
+{
+    MSG m;
+    DWORD t0 = GetTickCount();
+    while (GetTickCount() - t0 < ms) {
+        while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) {
+            if (m.message == MM_MCINOTIFY && m.lParam == (LPARAM)id)
+                return (int)m.wParam;
+            DispatchMessageA(&m);
+        }
+        Sleep(10);
+    }
+    return -1;
+}
+
+static void test_mci(void)
+{
+    CHECK(mci("open CVID.AVI alias v") == 0, "MCI open CVID.AVI: error %d", (int)mci("open CVID.AVI alias v"));
+    MCIDEVICEID id = (MCIDEVICEID)atoi_(mci_out);
+    CHECK(id && mciGetDeviceIDA("v") == id, "MCI device ID %d", (int)id);
+    CHECK(mci("capability v device type") == 0 && is(mci_out, "digitalvideo"), "device type %s", mci_out);
+    CHECK(mci("status v time format") == 0 && is(mci_out, "frames"), "time format %s", mci_out);
+    CHECK(mci("status v length") == 0 && is(mci_out, "10"), "length %s", mci_out);
+    CHECK(mci("status v mode") == 0 && is(mci_out, "stopped"), "mode %s", mci_out);
+    CHECK(mci("where v source") == 0 && is(mci_out, "0 0 160 120"), "source %s", mci_out);
+    CHECK(mci("status v frame rate") == 0 && is(mci_out, "10000"), "frame rate %s", mci_out);
+    CHECK(mci("status v window handle") == 0 && IsWindow((HWND)(DWORD_PTR)atoi_(mci_out)), "window %s", mci_out);
+    CHECK(mci("open CVID.AVI alias v") == MCIERR_DUPLICATE_ALIAS, "a second alias v");
+    /* into our window, at 200,10 */
+    CHECK(mci("window v handle %u", (unsigned)(DWORD_PTR)win) == 0, "window handle");
+    CHECK(mci("put v destination at 200 10 160 120") == 0 && mci("where v destination") == 0 &&
+          is(mci_out, "200 10 160 120"), "destination %s", mci_out);
+    DWORD t0 = GetTickCount();
+    CHECK(mci("play v wait") == 0, "play wait");
+    DWORD took = GetTickCount() - t0;
+    CHECK(took >= 800 && took < 8000, "a play of 1 s took %d ms", (int)took);
+    CHECK(mci("status v position") == 0 && is(mci_out, "9"), "position after the play %s", mci_out);
+    CHECK(mci("status v mode") == 0 && is(mci_out, "stopped"), "mode after the play %s", mci_out);
+    /* the picture it ends on */
+    void *bits;
+    HBITMAP bm;
+    HDC mem = dib_dc(&bits, &bm);
+    CHECK(mci("update v hdc %u at 0 0 160 120", (unsigned)(DWORD_PTR)mem) == 0, "update hdc");
+    GdiFlush();
+    unsigned got = crc32(bits, 160 * 120 * 4), want = expected_crc(9);
+    CHECK(got == want && want != expected_crc(0), "the picture after the play: crc %x, want %x", got, want);
+    DeleteDC(mem);
+    DeleteObject(bm);
+    /* milliseconds, seek, a part with a notification */
+    CHECK(mci("set v time format ms") == 0 && mci("status v length") == 0 && is(mci_out, "1000"), "length in ms %s", mci_out);
+    CHECK(mci("seek v to 500") == 0 && mci("status v position") == 0 && is(mci_out, "500"), "seek: position %s", mci_out);
+    CHECK(mci("play v from 0 to 300 notify") == 0, "play notify");
+    CHECK(wait_notify(id, 8000) == MCI_NOTIFY_SUCCESSFUL, "no MCI_NOTIFY_SUCCESSFUL");
+    CHECK(mci("status v position") == 0 && is(mci_out, "300"), "position after the part %s", mci_out);
+    CHECK(mci("play v notify") == 0 && mci("stop v") == 0, "play and stop");
+    CHECK(wait_notify(id, 2000) == MCI_NOTIFY_ABORTED, "no MCI_NOTIFY_ABORTED");
+    CHECK(mci("close v") == 0 && mciGetDeviceIDA("v") == 0, "close");
+    CHECK(mci("open NOFILE.AVI") == MCIERR_FILE_NOT_FOUND, "a file that is not there");
+    CHECK(mci("open CVID.XYZ") == MCIERR_EXTENSION_NOT_FOUND, "an unknown extension");
+    /* full screen, then mciSendCommand */
+    CHECK(mci("open avivideo!MSVC.AVI alias m") == 0 && mci("play m fullscreen wait") == 0 && mci("close m") == 0,
+          "MSVC.AVI full screen");
+    MCI_DGV_OPEN_PARMSA o;
+    memset(&o, 0, sizeof o);
+    o.lpstrElementName = "RLE.AVI";
+    CHECK(mciSendCommandA(0, MCI_OPEN, MCI_OPEN_ELEMENT, (DWORD_PTR)&o) == 0 && o.wDeviceID, "MCI_OPEN RLE.AVI");
+    MCI_PLAY_PARMS pp = { 0, 0, 0 };
+    CHECK(mciSendCommandA(o.wDeviceID, MCI_PLAY, MCI_WAIT, (DWORD_PTR)&pp) == 0, "MCI_PLAY RLE.AVI");
+    MCI_STATUS_PARMS sp = { 0, 0, MCI_STATUS_POSITION, 0 };
+    CHECK(mciSendCommandA(o.wDeviceID, MCI_STATUS, MCI_STATUS_ITEM, (DWORD_PTR)&sp) == 0 && sp.dwReturn == 7, "RLE position %d",
+          (int)sp.dwReturn);
+    CHECK(mciSendCommandA(o.wDeviceID, MCI_CLOSE, 0, 0) == 0, "MCI_CLOSE");
+    note("MCI: played CVID.AVI in %d ms, MSVC.AVI full screen, RLE.AVI", (int)took);
+}
+
 /* all frames of CVID.AVI into the window, as a player would */
 static void play_speed(void)
 {
@@ -598,6 +747,8 @@ void WINAPI start(void)
     test_acm_info();
     for (unsigned i = 0; i < sizeof vidchecks / sizeof *vidchecks; i++)
         test_acm(&vidchecks[i]);
+    pump();
+    test_mci();
     pump();
     play_speed();
     pump();
