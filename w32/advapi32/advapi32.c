@@ -4,7 +4,8 @@
  * The registry itself is in the kernel (kernel/regapi.c), shared with the
  * VxDs; it is reached through the DPMI host's vendor entry point
  * (INT 2Fh AX=168Ah, "W98RW"). A changed hive is written back to
- * SYSTEM.DAT or USER.DAT two seconds after the last change (from the
+ * SYSTEM.DAT or USER.DAT two seconds after the last change, or ten after
+ * the first when a program keeps writing (from the
  * first program that waits for messages then), when a program that uses
  * the registry ends, and by RegFlushKey: the kernel hands over the file
  * image, this DLL writes it (the old file is kept as SYSTEM.DA0 /
@@ -155,9 +156,10 @@ static LONG save_changed(void)
  * changed_at (GetTickCount). All of this is one copy for every process
  * (the DLL is in the shared arena). */
 #define SAVE_DELAY 2000u            /* ms of quiet before the hives are written */
+#define SAVE_LATEST 10000u          /* or since the first change, when a program keeps writing */
 #define SAVE_RETRY 30000u           /* after a write that failed (a full or read-only disk) */
-static int changed, saving;
-static DWORD changed_at, failed_at;
+static int changed, saving, failed;
+static DWORD changed_at, first_at, failed_at;   /* the last change, the first one not written */
 
 static void save_now(void)
 {
@@ -166,10 +168,13 @@ static void save_now(void)
     saving = 1;
     changed = 0;
     if (save_changed()) {
+        if (!changed)
+            first_at = changed_at = GetTickCount();
         changed = 1;
-        failed_at = GetTickCount() | 1;
+        failed = 1;
+        failed_at = GetTickCount();
     } else {
-        failed_at = 0;
+        failed = 0;
     }
     saving = 0;
 }
@@ -180,13 +185,15 @@ static void WINAPI idle_save(void)
     if (!changed)
         return;
     DWORD now = GetTickCount();
-    if (now - changed_at >= SAVE_DELAY && (!failed_at || now - failed_at >= SAVE_RETRY))
+    if ((now - changed_at >= SAVE_DELAY || now - first_at >= SAVE_LATEST) &&
+        (!failed || now - failed_at >= SAVE_RETRY))
         save_now();
 }
 
-/* KERNEL32 calls this when a process that used us ends and others go on */
-EXPORT void WINAPI W98RW_ProcessEnd(void)
+/* KERNEL32 calls this in every shared DLL when a process ends */
+EXPORT void WINAPI W98RW_ProcessEnd(DWORD pid)
 {
+    (void)pid;
     if (changed)
         save_now();
 }
@@ -197,8 +204,10 @@ static LONG wrote(LONG r)
     static int hooked;
     if (r != ERROR_SUCCESS)
         return r;
-    changed = 1;
     changed_at = GetTickCount();
+    if (!changed)
+        first_at = changed_at;
+    changed = 1;
     if (!hooked) {
         BOOL (WINAPI *add)(void (WINAPI *)(void)) =
             (BOOL (WINAPI *)(void (WINAPI *)(void)))(void *)GetProcAddress(GetModuleHandleA("KERNEL32"), "W98RW_AddIdleHook");
@@ -352,7 +361,9 @@ EXPORT LONG WINAPI RegFlushKey(HKEY k)
     changed = 0;
     r = save_changed();
     if (r)
-        changed = 1;
+        changed = 1, first_at = changed_at = GetTickCount();
+    else
+        failed = 0;
     return r;
 }
 

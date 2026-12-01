@@ -483,6 +483,8 @@ struct proc *proc_spawn(const char *path, const char *cmd)
     struct thread *t = thread_new(p);
     if (!t) {
         vcall(0x302, &as, NULL);
+        if (p->env_own)
+            HeapFree(W98RW_SharedHeap(), 0, p->env);
         p->state = P_FREE;
         SETERR(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
@@ -493,6 +495,8 @@ struct proc *proc_spawn(const char *path, const char *cmd)
     if (k32_vcall(0x310, &eip, &esp, &edx, &esi, &edi)) {
         t->state = T_FREE;
         vcall(0x302, &as, NULL);
+        if (p->env_own)
+            HeapFree(W98RW_SharedHeap(), 0, p->env);
         p->state = P_FREE;
         SETERR(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;

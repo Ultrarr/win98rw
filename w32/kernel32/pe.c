@@ -661,13 +661,6 @@ void pe_release_shared(struct proc *p)
             m->users = 0;
             m->attached = 0;
             ((dllmain_t)m->entry)((HINSTANCE)m->base, DLL_PROCESS_DETACH, NULL);
-        } else if (m->users > 0) {
-            /* others still use it, so its DllMain hears nothing: a DLL of
-             * ours that has work to do when a process ends (ADVAPI32
-             * writes the changed registry) exports this */
-            u32 fn = pe_export(m, "W98RW_ProcessEnd", 0);
-            if (fn)
-                ((void (WINAPI *)(void))fn)();
         }
     }
 }
@@ -719,14 +712,17 @@ static void load_undo(struct module *own_was, struct module *shared_was)
         mod_detach(cur->mods);
         mod_drop(cur->mods);
     }
-    /* shared ones only if no other process has taken them meanwhile */
-    for (struct module *m = shared_mods, *next; m && m != shared_was; m = next) {
-        next = m->next;
+    /* shared ones only if no other process has taken any of them
+     * meanwhile: one that stays may import the others */
+    for (struct module *m = shared_mods; m && m != shared_was; m = m->next) {
         int ours = 0;
         for (u32 i = 0; i < cur->nuses; i++)
             ours |= cur->uses[i] == m;
         if (m->users > (ours ? 1 : 0))
-            continue;
+            return;
+    }
+    for (struct module *m = shared_mods, *next; m && m != shared_was; m = next) {
+        next = m->next;
         mod_detach(m);
         mod_drop(m);
     }

@@ -276,6 +276,13 @@ static void host_call(void *p)
     after = 1;                              /* never gets here */
 }
 
+/* INT 31h AX=0300h: a real-mode interrupt with the registers at ES:EDI */
+static void rm_call_at(void *p)
+{
+    __asm__ volatile("int $0x31" : : "a"(0x0300), "b"(0x12), "c"(0), "D"(p) : "memory", "cc");
+    after = 1;
+}
+
 static void div_zero(void *p)
 {
     DWORD q;
@@ -379,6 +386,19 @@ static void memory_test(void)
     VirtualFree(c, mb, MEM_DECOMMIT);
     if (VirtualAlloc(NULL, big, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) || HeapAlloc(ph, 0, big))
         fail(55, "allocating more than memory must fail");
+    /* sizes that wrap around 4 GiB when added to an address */
+    if (VirtualAlloc(NULL, 0xFFC00000u, MEM_RESERVE, PAGE_READWRITE) ||
+        VirtualAlloc((void *)0x60000000, 0xB0000000u, MEM_RESERVE, PAGE_READWRITE) ||
+        VirtualAlloc(NULL, 0xC0000000u, MEM_RESERVE, PAGE_READWRITE))
+        fail(77, "a reservation larger than the address space must fail");
+    /* a heap request that fails leaves nothing behind: 300 of them would
+     * use up the address space and the host's memory blocks */
+    for (int i = 0; i < 300; i++)
+        if (HeapAlloc(ph, 0, big))
+            fail(78, "a heap block larger than memory");
+    void *after = VirtualAlloc(NULL, 64 * mb, MEM_RESERVE, PAGE_READWRITE);
+    if (!after || !VirtualFree(after, 0, MEM_RELEASE))
+        fail(78, "address space after failed heap requests");
 
     /* take all memory: megabytes, then pages */
     u_long n = 0;
@@ -711,6 +731,15 @@ void __stdcall start(void)
     if (guarded(host_call, (void *)0xC0101000, catch_it) != 1 || after ||
         seen.ExceptionCode != EXCEPTION_ACCESS_VIOLATION)
         fail(64, "a host call with a kernel pointer must fault the caller");
+    /* the structure of a real-mode call: read before the call, written
+     * after it */
+    after = 0;
+    if (guarded(rm_call_at, (void *)0xA0000000, catch_it) != 1 || after ||
+        seen.ExceptionCode != EXCEPTION_ACCESS_VIOLATION)
+        fail(79, "a real-mode call with an unmapped structure must fault the caller");
+    if (guarded(rm_call_at, (void *)0xC0101000, catch_it) != 1 || after ||
+        seen.ExceptionCode != EXCEPTION_ACCESS_VIOLATION)
+        fail(79, "a real-mode call with its structure in the kernel must fault the caller");
     /* a thread with no usable stack ends its process, nobody else */
     char c4[24] = "W32TEST.EXE /C4";
     if (!CreateProcessA(NULL, c4, NULL, NULL, FALSE, 0, NULL, NULL, &si, &p3) ||

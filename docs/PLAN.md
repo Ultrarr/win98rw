@@ -436,7 +436,8 @@ registry, one program stopping the others.
   process ends. `SetEnvironmentVariable` keeps the variable, and a child
   process inherits it
 - [x] The registry reaches the disk soon after it changes: two seconds
-  after the last change (from the first program that waits for messages
+  after the last change, or ten after the first while a program keeps
+  writing (from the first program that waits for messages
   then), whenever a program that uses the registry ends, and on
   `RegFlushKey`. Before, the hives were written only when the last such
   program ended, so with the shell running a setting was lost with the
@@ -459,6 +460,19 @@ registry, one program stopping the others.
   reported by INT 15h AX=E801h as less than 15 MiB below and more above)
   is left alone; it used to be counted as memory. `W98RW /H` pretends
   there is one, for the tests
+- [x] Found by a review of the changes above: a reservation larger than
+  the address space wrapped around 4 GiB and was mapped over the shared
+  arena and the kernel (sizes are now checked without wrap); a heap
+  request that could not get memory left its arena behind each time;
+  address ranges of freed blocks were never used again (the allocator
+  now starts over from the bottom, and the block taken last gives its
+  range back at once); an interrupt for a client whose stack selector
+  points into the kernel was written there, and a bad stack or
+  real-mode call structure met outside a trap of the client (at a VM
+  switch, on return from real mode) stopped the kernel: stacks and
+  structures are now checked before the host touches them (`DPMITEST
+  /K`); a process's loads, unloads and thread notifications are one at a
+  time (a loader lock, as in Windows)
 - [ ] Limits that are still fixed tables: 512 memory blocks and 256
   handles for all Win32 processes together, 512 `VirtualAlloc` regions,
   16 processes

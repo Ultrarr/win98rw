@@ -24,7 +24,11 @@ start:
         jcxz    .sw_done
         mov     al, [si]
         or      al, 20h
-        cmp     al, 'b'
+        cmp     al, 'k'                 ; /K: the same with a stack in the kernel
+        jne     .notk
+        mov     byte [badstack], 2
+        jmp     .sw_done
+.notk:  cmp     al, 'b'
         jne     .sw
         mov     byte [badstack], 1
 .sw_done:
@@ -245,7 +249,8 @@ pm32:
         mov     esi, msg_f11
         jmp     fail32
 
-; DPMITEST /B: a client whose stack pointer is garbage when an interrupt
+; DPMITEST /B and /K: a client whose stack pointer is garbage (/B: unmapped
+; memory, /K: the kernel's own) when an interrupt
 ; arrives for its protected-mode handler, and that hands the host a
 ; pointer into the kernel. The host must end the client (a fault report
 ; in the log) and DOS must go on; getting past either is a failure.
@@ -261,9 +266,19 @@ pm32:
         mov     cx, [code32]
         mov     edx, timer32
         int     31h
-        mov     ss, [mem_sel]           ; the 1 MiB block, as a 32-bit stack
+        cmp     byte [badstack], 2
+        jne     .nomap
+        mov     ax, 0007h               ; /K: the block's selector now points into
+        mov     bx, [mem_sel]           ; the kernel, and the stack at its code
+        mov     cx, 0C001h              ; (C0010000h + F1000h = C0101000h)
+        xor     dx, dx
+        int     31h
+        mov     ss, [mem_sel]
+        mov     esp, 000F1000h
+        jmp     .go
+.nomap: mov     ss, [mem_sel]           ; the 1 MiB block, as a 32-bit stack
         mov     esp, 80000000h          ; far past its end: nothing is mapped there
-        sti
+.go:    sti
         mov     ecx, 40000000h
 .spin:  loop    .spin
         mov     al, 12

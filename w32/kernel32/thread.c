@@ -122,9 +122,12 @@ static struct thread *thread_of(HANDLE h)
 /* DllMain(DLL_THREAD_ATTACH/DETACH) of the process's own DLLs */
 static void dll_notify(DWORD why)
 {
-    for (struct module *m = cur->mods; m; m = m->next)
+    struct proc *p = cur;
+    EnterCriticalSection(&p->loader);   /* no FreeLibrary of another thread meanwhile */
+    for (struct module *m = p->mods; m; m = m->next)
         if (m->is_dll && m->entry)
             ((BOOL (WINAPI *)(HINSTANCE, DWORD, LPVOID))m->entry)((HINSTANCE)m->base, why, NULL);
+    LeaveCriticalSection(&p->loader);
 }
 
 static void user_thread_end(DWORD tid)

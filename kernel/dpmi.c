@@ -68,6 +68,13 @@ static struct { u8 used; u32 lin_next; u32 *pdes; } as_tab[MAX_AS] = { { 1, CLIE
 static u32 cur_as;
 #define LIN_NEXT (as_tab[cur_as].lin_next)
 
+/* npages pages from lin end at or before `end` (no 32-bit wrap: a client
+ * can ask for any size) */
+static int fits(u32 lin, u32 npages, u32 end)
+{
+    return lin <= end && npages <= (end - lin) / 4096;
+}
+
 /* Blocks at a fixed address (INT 31h/0504h): the client range, or the
  * 9x shared arena below the kernel (where KERNEL32 lives in Windows 98). */
 #define SHARED_LIN_BASE 0xB8000000u
@@ -295,12 +302,48 @@ static void done_irq(struct regs *r, const struct regs *v, struct ctx *c)
     (void)r; (void)v; (void)c;
 }
 
-/* Pushes an interrupt frame on the client stack and enters sel:off. */
-static void pm_push_int(struct regs *r, u32 sel, u32 off)
+static void client_fault(struct regs *r);
+static u32 fault_addr;              /* CR2 of the page fault being delivered */
+
+/* n bytes at lin are the client's to read (or write): below the kernel,
+ * not the VxDs' views of the VMs, and mapped for ring 3. Checked before
+ * the host touches a client stack or structure on paths where a fault of
+ * the host itself could not be turned into the client's (an interrupt
+ * delivered at a VM switch, the return from a real-mode call). */
+static int client_mem(uptr lin, u32 n, int write)
+{
+    if (lin + n < lin || lin + n > KBASE - 0x100 ||
+        (lin + n > CLIENT_LIN_END && lin < SHARED_LIN_BASE))
+        return 0;
+    for (uptr p = lin & ~0xFFFu; p < lin + n; p += 0x1000)
+        if (!mm_user_access(p, write))
+            return 0;
+    return 1;
+}
+
+/* The client's stack or structure at lin cannot be used: its page fault */
+static void client_bad_mem(struct regs *r, uptr lin, int write)
+{
+    kprintf("dpmi: bad client memory at %p (to be %s by the host, for the client at %x:%p)\n",
+            lin, write ? "written" : "read", r->cs, r->eip);
+    r->vec = 14;
+    r->err = write ? 6 : 4;
+    fault_addr = lin;
+    client_fault(r);
+}
+
+/* Pushes an interrupt frame on the client stack and enters sel:off.
+ * 0: the stack cannot take it, and the client got a page fault instead. */
+static int pm_push_int(struct regs *r, u32 sel, u32 off)
 {
     uptr base = sel_base((u16)r->ss);
     int big = sel_big((u16)r->ss);
     u32 sp = big ? r->esp : LO16(r->esp);
+    u32 n = cl.bits32 ? 12 : 6, low = big ? sp - n : LO16(sp - n);
+    if ((!big && low > 0x10000 - n) || !client_mem(base + low, n, 1)) {
+        client_bad_mem(r, base + low, 1);
+        return 0;
+    }
     if (cl.bits32) {
         sp -= 12;
         poke32(base + sp, r->eip);
@@ -316,6 +359,7 @@ static void pm_push_int(struct regs *r, u32 sel, u32 off)
     r->eflags &= ~(EFL_IF | EFL_TF);
     r->cs = sel;
     r->eip = off;
+    return 1;
 }
 
 /* IRET from the client stack (used after a default host vector stub). */
@@ -325,6 +369,11 @@ static void pm_pop_iret(struct regs *r)
     int big = sel_big((u16)r->ss);
     u32 sp = big ? r->esp : LO16(r->esp);
     u32 keep = r->eflags & FLAG_MASK;
+    u32 n = cl.bits32 ? 12 : 6;
+    if ((!big && sp > 0x10000 - n) || !client_mem(base + sp, n, 0)) {
+        client_bad_mem(r, base + sp, 0);
+        return;
+    }
     if (cl.bits32) {
         r->eip = peek32(base + sp);
         r->cs = peek32(base + sp + 4) & 0xFFFF;
@@ -434,7 +483,7 @@ static int block_at(u32 lin, u32 npages)
     for (int b = 0; b < blocks_top; b++)
         if (blocks[b].used && (blocks[b].as == AS_SHARED || blocks[b].as == cur_as) &&
             lin < blocks[b].lin + (blocks[b].npages + 1) * 4096 &&
-            blocks[b].lin < lin + npages * 4096)
+            blocks[b].lin < (u64)lin + (u64)npages * 4096)
             return b;
     return -1;
 }
@@ -442,29 +491,34 @@ static int block_at(u32 lin, u32 npages)
 /* Blocks at a fixed address (INT 31h/0504h): the client range, or the
  * 9x shared arena below the kernel (where KERNEL32 lives in Windows 98). */
 
+/* The next free range of npages pages and an unmapped guard page in
+ * [base, end): upwards from *next, and once more from the base when the
+ * end is reached, so that freed ranges are used again. */
+static u32 range_take(u32 *next, u32 base, u32 end, u32 npages)
+{
+    for (int pass = 0; pass < 2; pass++) {
+        int o;
+        while (*next < end && (o = block_at(*next, npages + 1)) >= 0)
+            *next = blocks[o].lin + (blocks[o].npages + 1) * 4096;
+        if (fits(*next, npages, end)) {
+            u32 lin = *next;
+            *next += (npages + 1) * 4096;
+            return lin;
+        }
+        *next = base;
+    }
+    return 0;
+}
+
 static u32 shared_take(u32 npages)
 {
-    int o;
-    while ((o = block_at(shared_next, npages + 1)) >= 0)
-        shared_next = blocks[o].lin + (blocks[o].npages + 1) * 4096;
-    if (shared_next + npages * 4096 > SHARED_DYN_END)
-        return 0;
-    u32 lin = shared_next;
-    shared_next += (npages + 1) * 4096;
-    return lin;
+    return range_take(&shared_next, SHARED_DYN_BASE, SHARED_DYN_END, npages);
 }
 
 /* Next free client range of npages pages, with an unmapped guard page. */
 static u32 lin_take(u32 npages)
 {
-    int o;
-    while ((o = block_at(LIN_NEXT, npages + 1)) >= 0)
-        LIN_NEXT = blocks[o].lin + (blocks[o].npages + 1) * 4096;
-    if (LIN_NEXT + npages * 4096 > CLIENT_LIN_END)
-        return 0;
-    u32 lin = LIN_NEXT;
-    LIN_NEXT += (npages + 1) * 4096;
-    return lin;
+    return range_take(&LIN_NEXT, CLIENT_LIN_BASE, CLIENT_LIN_END, npages);
 }
 
 /* Frames a new block leaves for the kernel's own needs (page tables,
@@ -479,13 +533,13 @@ static int mem_alloc_at(u32 size, u32 want, int committed, u32 *lin)
 {
     u32 npages = (size + 4095) / 4096;
     int b = block_new();
-    if (b < 0 || !npages || size > 0xFFFFF000u ||
+    if (b < 0 || !npages || size > CLIENT_LIN_END - CLIENT_LIN_BASE ||
         (committed && npages + KERNEL_SPARE > mm_free_frames()))
         return 0;
     if (want > 1) {
         if ((want & 0xFFF) ||
-            !((want >= CLIENT_LIN_BASE && want + npages * 4096 <= CLIENT_LIN_END) ||
-              (want >= SHARED_LIN_BASE && want + npages * 4096 <= SHARED_LIN_END)) ||
+            !((want >= CLIENT_LIN_BASE && fits(want, npages, CLIENT_LIN_END)) ||
+              (want >= SHARED_LIN_BASE && fits(want, npages, SHARED_LIN_END))) ||
             block_at(want, npages) >= 0)
             return 0;
     } else if (!(want = want ? shared_take(npages) : lin_take(npages)))
@@ -528,6 +582,16 @@ static void mem_free(int b)
             frame_free(f);
     }
     blocks[b].used = 0;
+    /* the block taken last gives its range back at once (a reservation
+     * that could not be committed, a temporary buffer): the same page
+     * tables serve the next one */
+    u32 end = blocks[b].lin + (blocks[b].npages + 1) * 4096;
+    if (blocks[b].as == AS_SHARED) {
+        if (shared_next == end && blocks[b].lin >= SHARED_DYN_BASE)
+            shared_next = blocks[b].lin;
+    } else if (blocks[b].as == cur_as && LIN_NEXT == end) {
+        LIN_NEXT = blocks[b].lin;
+    }
 }
 
 static int handle_ok(u32 h)
@@ -732,7 +796,6 @@ struct exc_block {
 };
 #define EXC_FLAGS (EFL_CF | 0x4 | 0x10 | 0x40 | 0x80 | EFL_TF | 0x400 | EFL_OF | EFL_AC)
 
-static u32 fault_addr;              /* CR2 of the page fault being delivered */
 static int user_writable(uptr lin, u32 n);
 
 /* lin..lin+n is mapped program memory (the boot stack is in the shared arena) */
@@ -1065,6 +1128,10 @@ static void rmcs_load(struct regs *r, uptr s, u16 *cs, u16 *ip)
 static void done_rmcs(struct regs *r, const struct regs *v, struct ctx *c)
 {
     uptr s = c->rmcs;
+    if (!client_mem(s, 50, 1)) {    /* it was there when the call began */
+        client_bad_mem(r, s, 1);
+        return;
+    }
     poke32(s, v->edi); poke32(s + 4, v->esi); poke32(s + 8, v->ebp);
     poke32(s + 16, v->ebx); poke32(s + 20, v->edx);
     poke32(s + 24, v->ecx); poke32(s + 28, v->eax);
@@ -1080,6 +1147,13 @@ static void rm_call(struct regs *r, u32 fn)
     u8 vec = (u8)r->ebx;
     if (LO16(r->ecx)) {             /* copying stack words is not supported */
         err(r, 0x8021);
+        return;
+    }
+    /* the structure is read now and written when the call returns: a
+     * bad pointer is the caller's fault here, while its frame is still
+     * the protected-mode one */
+    if (!client_mem(s, 50, 1)) {
+        client_bad_mem(r, s, 1);
         return;
     }
     u16 cs = 0, ip = 0;
@@ -1446,7 +1520,12 @@ static void int31(struct regs *r)
 int dpmi_irq(struct regs *r, u8 vec)
 {
     if (!is_default(vec)) {
-        pm_push_int(r, pmvec_sel[vec], pmvec_off[vec]);
+        /* a client that ended on its bad stack leaves the interrupt to
+         * the real-mode handler (its EOI); the keyboard's was answered
+         * in vm.c */
+        if (!pm_push_int(r, pmvec_sel[vec], pmvec_off[vec]) && (r->eflags & EFL_VM) &&
+            vec != vpic_vector(1))
+            v86_reflect(r, vec);
         return 1;
     }
     if (!reflect(r, vec, done_irq))
