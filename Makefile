@@ -338,6 +338,12 @@ $(B)/DXTEST.EXE: tests/dxtest.c
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lddraw -luser32 -lgdi32 -lkernel32 -luuid -lgcc
 
+# ACCTEST.EXE: our chip drivers' 2D accelerator (w32/gdi32/accel.c)
+$(B)/ACCTEST.EXE: tests/acctest.c w32/lib/w98disp.h
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lgdi32 -luser32 -lkernel32 -lgcc
 # KDRVTEST.EXE: the kernel's services for ring-3 chip drivers (kernel/kdrv.c)
 $(B)/KDRVTEST.EXE: tests/kdrvtest.c
 	@mkdir -p $(B)
@@ -552,7 +558,7 @@ $(B)/DOSPRMPT.DLL: apps/dosprmpt/dosprmpt.c apps/dosprmpt/dosprmptres.h $(B)/dos
 $(FD)/boot.img:
 	bash scripts/freedos.sh
 
-images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/KDRVTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(FD)/boot.img
+images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/KDRVTEST.EXE $(B)/ACCTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(FD)/boot.img
 	B=$(B) bash scripts/mkimages.sh
 
 test: all hosttest

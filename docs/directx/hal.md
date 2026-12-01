@@ -2,7 +2,7 @@
 
 Stages DX-5 (2D) and DX-7 (3D) of [plan.md](plan.md). Sources:
 `w32/gdi32/accel.c` (the common part, PCI, the lock), one file per chip
-family (`w32/gdi32/cirrus.c`), `w32/ddraw/hal.c` (the DirectDraw side),
+family (`w32/gdi32/cirrus.c`, `radeon.c`), `w32/ddraw/hal.c` (the DirectDraw side),
 the interface `struct w98rw_accel` in `w32/lib/w98disp.h`. Written from
 the chip makers' public documentation and from emulators' and free
 drivers' sources as descriptions of the hardware (QEMU, 86Box, XFree86 /
@@ -93,6 +93,44 @@ address. `W98RW_ACCEL=compat` makes a 5446 use the older chips' subset,
 so CI tests that path too. Whether the 7548 has everything the 5430
 subset assumes is still to be checked on the Libretto 20CT
 ([TESTING.md](../TESTING.md#chip-drivers-on-the-laptops)).
+
+## The start-up check
+
+Before the first blit (and before DirectDraw gets the accelerator), with
+the desktop's graphics mode set, `accel.c` makes the chip fill, copy and
+copy with a source key 16-bit pixels in the last 4 KiB of the memory it
+reaches, and reads them back. What does not come out as it should is not
+used, and the log says so (`gdi: <chip>: fills do not work`, `copies do
+not work`, `no source colour key`). So a chip that differs from what its
+driver expects falls back to the CPU instead of drawing garbage; for the
+chips we have no emulator for, that is the first line of defence.
+
+## ATI Radeon
+
+`radeon.c`: the 2D engine of the Radeon R100 family: the Radeon (R100),
+the Radeon 7000/VE (RV100, QEMU's `ati-vga` model `rv100`, so it is
+tested in CI), the Radeon 7500 (RV200) and the Mobility M6 and M7 (the
+VAIO PCG-C1MW and the Flybook A33i have an M6). Its registers are
+memory-mapped (PCI BAR 2), mapped uncached with the kernel's 406h.
+
+| | |
+|---|---|
+| fills | 8, 16, 32 bpp (the engine has no 24-bit fill) |
+| copies | any depth (as bytes), both directions |
+| source colour key | 8, 16, 32 bpp (`CLR_CMP_CNTL`), where the start-up check passes |
+| limits | pitches that are multiples of 64 bytes up to 16,320; 16,383 pixels a side |
+
+Offsets in the engine are in 1 KiB units, so a rectangle is given as (x,
+y) from the 1 KiB boundary below it. QEMU has no colour compare, so in CI
+the start-up check (below) takes the source key away and keyed copies go
+to the CPU.
+
+QEMU's VGA BIOS for this card has no 8-bit VBE modes, so GDI32 starts the
+desktop at 16 bits there, and it clears the frame buffer with the BIOS
+block move (INT 15h AH=87h), which V86 code cannot do: the kernel does
+it (`kernel/v86.c`), for the first megabyte and device memory only.
+`ati.img` runs ACCTEST (the accelerator against the CPU at 8 to 32 bpp,
+and GDI on the 16-bit desktop) and D3DTEST on it.
 
 ## Speed
 

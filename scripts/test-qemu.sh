@@ -146,6 +146,30 @@ for p in "486 20" "pentium3 64"; do
         sed 's/^/    /' "$log"
     fi
 done
+# The Radeon driver (w32/gdi32/radeon.c) on QEMU's ATI card, model rv100
+# (a Radeon 7000), with ati.img; its VGA BIOS clears the frame buffer with
+# INT 15h AH=87h, which the kernel does for V86 code
+if [[ -z $profiles || " $profiles " == *" pentium3 "* ]] && (( $(qemu_level pentium3) >= cpu_level )); then
+    name=ati-pentium3-64m log="$logs/$name.log"
+    timeout 90 "$qemu" -cpu pentium3 -m 64 -display none -no-reboot -vga none -device ati-vga,model=rv100 \
+        -nic none -monitor none -serial none \
+        -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+        -drive "file=$b/ati.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
+    rc=$?
+    ok=1
+    for want in 'gdi: accelerator ATI Radeon 7000 (RV100)' 'ACCTEST: 8 bpp: ' 'ACCTEST: 32 bpp: ' \
+        'ACCTEST: GDI fills and copies at 16 bpp' 'ACCTEST: PASS' 'ddraw: chip driver for ATI Radeon 7000' \
+        'D3DTEST: PASS' 'ALL TESTS DONE'; do
+        grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }
+    done
+    if [[ $rc -eq 1 && $ok -eq 1 ]]; then
+        echo "PASS $name"; summary+="$name 1/1  "
+        grep -E 'ACCTEST: ' "$log" | grep -v PASS | sed 's/^/    /'
+    else
+        echo "FAIL $name (qemu exit $rc)"; fail=1; summary+="$name 0/1  "
+        sed 's/^/    /' "$log"
+    fi
+fi
 # A build for a newer CPU on the CPU just below it: the loader must say so
 # and stop (exit code 9) before the kernel runs
 older=

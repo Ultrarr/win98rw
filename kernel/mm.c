@@ -326,6 +326,41 @@ u32 mm_map_device(u32 phys, u32 len)
     return lin + off;
 }
 
+/* INT 15h AH=87h from V86 code (the VGA BIOS clearing a linear frame
+ * buffer, say): n bytes from src to dst, each either in VM 1's first
+ * megabyte and HMA (its own linear addresses) or device memory (not RAM,
+ * through a window of two pages); RAM above that is the kernel's and is
+ * refused. */
+static u8 *side(u32 a, u32 n, int slot)
+{
+    static u32 win;
+    if (a + n >= a && a + n <= 0x110000u)
+        return (u8 *)a;
+    if (mm_frame_is_ram(a >> 12) || ((a & 0xFFF) + n > 4096))
+        return NULL;
+    if (!win && !(win = mm_map_device(0, 8192)))
+        return NULL;
+    uptr l = win + (u32)slot * 4096;
+    map(l, a, 2 | 0x10);
+    invlpg(l);
+    return (u8 *)l + (a & 0xFFF);
+}
+
+int mm_block_move(u32 dst, u32 src, u32 n)
+{
+    while (n) {
+        u32 c = n, ds = 4096 - (dst & 0xFFF), ss = 4096 - (src & 0xFFF);
+        if (c > ds) c = ds;
+        if (c > ss) c = ss;
+        u8 *d = side(dst, c, 0), *s = side(src, c, 1);
+        if (!d || !s)
+            return 0;
+        memcpy(d, s, c);
+        dst += c; src += c; n -= c;
+    }
+    return 1;
+}
+
 /* Address spaces of the DPMI client (dpmi.c): page directory entries
  * [first, first + n) are saved to save and loaded from load (either may be
  * NULL: not saved / cleared). A saved set is a page: the n <= PDSET_LIST

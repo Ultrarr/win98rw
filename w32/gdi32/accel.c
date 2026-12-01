@@ -6,7 +6,7 @@
  * use the same blitter. GDI32's data is shared by every process, so one
  * lock serialises the users.
  *
- * A chip file (cirrus.c, ...) only programs registers; this file checks
+ * A chip file (cirrus.c, radeon.c) only programs registers; this file checks
  * the rectangles against the card's memory and what the chip can do, and
  * keeps track of whether the blitter may still be working (sync).
  * Not used while a Windows 98 display driver has the screen (drv.c), nor
@@ -66,6 +66,24 @@ static int pci_display(struct pci_dev *p)
     return 0;
 }
 
+/* device memory (a chip's registers) mapped by the kernel into the shared
+ * arena, so every process sees it (vendor API 406h, kernel/kdrv.c);
+ * cache: 0 uncached, 1 write combining */
+void *kdrv_map(u32 phys, u32 size, u32 cache)
+{
+    u32 eax = 0x168A, edi = 0;
+    u16 es = 0;
+    __asm__ volatile("push %%es\n\tint $0x2f\n\tmovw %%es, %w1\n\tpop %%es"
+                     : "+a"(eax), "=r"(es), "+D"(edi) : "S"("W98RW") : "memory", "cc");
+    if ((eax & 0xFF) || !es)
+        return NULL;
+    struct { u32 off; u16 sel; } __attribute__((packed)) ep = { edi, es };
+    u32 a = 0x406, b = phys, c = size, d = cache;
+    __asm__ volatile("lcall *%[ep]" : "+a"(a), "+b"(b), "+c"(c), "+d"(d)
+                     : [ep] "m"(ep) : "memory", "cc", "esi", "edi");
+    return a ? NULL : (void *)b;
+}
+
 /* ------------------------------------------------------------- lock */
 
 static void lock(void)
@@ -87,8 +105,16 @@ static int fits(DWORD off, DWORD pitch, int wbytes, int h)
     return end <= acc.vram_size;
 }
 
+static int tested;                  /* selftest done */
+static void selftest(void);
+
 static BOOL WINAPI a_fill(DWORD off, DWORD pitch, int bypp, int w, int h, DWORD color)
 {
+    if (!tested) {
+        lock();
+        selftest();
+        unlock();
+    }
     if (bypp < 1 || bypp > 4 || !(acc.fill_bpp & (1u << bypp)) || !fits(off, pitch, w * bypp, h))
         return FALSE;
     lock();
@@ -102,6 +128,11 @@ static BOOL WINAPI a_fill(DWORD off, DWORD pitch, int bypp, int w, int h, DWORD 
 static BOOL WINAPI a_copy(DWORD doff, DWORD dpitch, DWORD soff, DWORD spitch, int bypp, int w, int h,
                           DWORD flags, DWORD key)
 {
+    if (!tested) {
+        lock();
+        selftest();
+        unlock();
+    }
     DWORD can = (flags & W98RW_ACCEL_SRCKEY) ? acc.srckey_bpp : acc.copy_bpp;
     if (bypp < 1 || bypp > 4 || !(can & (1u << bypp)) || !fits(doff, dpitch, w * bypp, h) ||
         !fits(soff, spitch, w * bypp, h))
@@ -139,6 +170,53 @@ static void WINAPI a_sync(void)
     unlock();
 }
 
+static void idle(void)
+{
+    for (int n = 0; n < 10000000 && ops.busy(); n++)
+        ;
+}
+
+/* the chip on the last 4 KiB it reaches: a fill, a copy and a keyed copy
+ * of 16-bit pixels with a pitch of 64 bytes, read back; what does not draw
+ * what it should is not used. The chips we have no emulator for are
+ * checked this way on every start, and QEMU's Radeon has no colour
+ * compare. Done before the first blit, in the desktop's graphics mode
+ * (some chips' blitters do nothing in text mode) and before DirectDraw
+ * has put surfaces anywhere. */
+static void selftest(void)
+{
+    if (tested || !screen.is_screen || screen.bits < acc.vram || screen.bits >= acc.vram + acc.vram_size)
+        return;
+    tested = 1;
+    if (acc.vram_size < 65536)
+        return;
+    DWORD t = (acc.vram_size - 4096) & ~1023u;
+    u16 *p = (u16 *)(acc.vram + t);
+    for (int i = 0; i < 1024; i++)
+        p[i] = 0x1111;
+    int ok = (acc.fill_bpp & 4) && ops.fill(t, 64, 2, 8, 2, 0xA5C3);
+    idle();
+    if (ok && !(p[0] == 0xA5C3 && p[7] == 0xA5C3 && p[32 + 7] == 0xA5C3 && p[8] == 0x1111 && p[64] == 0x1111)) {
+        dbgout("gdi: %s: fills do not work\n", acc.name);
+        acc.fill_bpp = 0;
+    }
+    /* row 4: 0 1 2 ... 15, copied to row 8 and, with key 5, to row 12 */
+    for (int i = 0; i < 16; i++)
+        p[128 + i] = (u16)i;
+    ok = (acc.copy_bpp & 4) && ops.copy(t + 512, 64, t + 256, 64, 2, 16, 1, 0, 0);
+    idle();
+    if (ok && !(p[256] == 0 && p[256 + 15] == 15 && p[256 + 16] == 0x1111 && p[255] == 0x1111)) {
+        dbgout("gdi: %s: copies do not work\n", acc.name);
+        acc.copy_bpp = acc.srckey_bpp = 0;
+    }
+    ok = (acc.srckey_bpp & 4) && ops.copy(t + 768, 64, t + 256, 64, 2, 16, 1, W98RW_ACCEL_SRCKEY, 5);
+    idle();
+    if (ok && !(p[384 + 5] == 0x1111 && p[384 + 4] == 4 && p[384 + 6] == 6 && p[384 + 16] == 0x1111)) {
+        dbgout("gdi: %s: no source colour key\n", acc.name);
+        acc.srckey_bpp = 0;
+    }
+}
+
 static void probe(void)
 {
     if (probed)
@@ -156,7 +234,7 @@ static void probe(void)
     acc.size = sizeof acc;
     acc.vendor = p.vendor;
     acc.device = p.device;
-    if (!cirrus_probe(&p, &acc, &ops))
+    if (!cirrus_probe(&p, &acc, &ops) && !radeon_probe(&p, &acc, &ops))
         return;
     /* the whole memory, through the frame buffers' own mapping */
     struct w98rw_mode m = { 0 };
@@ -194,7 +272,12 @@ EXPORT const struct w98rw_accel *WINAPI W98RW_DispAccel(void)
 {
     disp_init();
     accel_init();
-    return accel_on && !drv_on ? &acc : NULL;
+    if (!accel_on || drv_on)
+        return NULL;
+    lock();
+    selftest();
+    unlock();
+    return &acc;
 }
 
 /* ------------------------------------------------- GDI's own drawing */

@@ -266,8 +266,10 @@ source colour keys; GDI and DirectDraw share the blitter), tested in CI
 on QEMU's 5446, see [hal.md](hal.md). The kernel services the other chips
 need are in (device memory with write combining, interrupts acknowledged
 through memory-mapped registers, contiguous memory for bus masters;
-KDRVTEST on QEMU's edu device). Still to do: the other chips, overlays,
-the hardware cursor, the check on the Libretto 20CT.
+KDRVTEST on QEMU's edu device). The Radeon R100 family (Mobility M6 of
+the C1MW and the Flybook) has a 2D driver too, tested in CI on QEMU's
+Radeon 7000. Still to do: C&T, NeoMagic, Mach64/Rage Pro, overlays, the
+hardware cursor, the checks on the laptops.
 
 1. **Cirrus BitBLT** (QEMU `cirrus-vga`, Libretto 20CT): video-to-video
    blits, fills, transparent blits; the first driver, testable in CI.

@@ -27,6 +27,23 @@ void v86_reflect(struct regs *r, u8 vec)
     r->cs = peek16(vec * 4u + 2);
 }
 
+/* INT 15h AH=87h, the BIOS's block move: CX words between the source and
+ * destination descriptors of the table at ES:SI (bases at 12h and 1Ah,
+ * high bytes at 17h and 1Fh). The BIOS would switch to protected mode,
+ * which V86 code cannot; SeaBIOS's VGA BIOS for QEMU's ATI card clears the
+ * frame buffer with it. */
+static void block_move(struct regs *r)
+{
+    uptr g = lin(r->es, r->esi);
+    u32 src = peek16(g + 0x12) | (u32)peek8(g + 0x14) << 16 | (u32)peek8(g + 0x17) << 24;
+    u32 dst = peek16(g + 0x1A) | (u32)peek8(g + 0x1C) << 16 | (u32)peek8(g + 0x1F) << 24;
+    u32 n = (r->ecx & 0xFFFF) * 2;
+    int ok = n <= 0x10000 && mm_block_move(dst, src, n);
+    r->eax = (r->eax & ~0xFF00u) | (ok ? 0 : 0x0200u);  /* AH: 0, or 2 (exception) */
+    r->eflags = ok ? (r->eflags & ~EFL_CF) | 0x40u : (r->eflags | EFL_CF) & ~0x40u;   /* CF, ZF */
+    r->eip = (u16)(r->eip + 2);
+}
+
 /* #GP from V86 mode. Returns 1 if handled. */
 int v86_trap(struct regs *r)
 {
@@ -49,6 +66,10 @@ int v86_trap(struct regs *r)
             return 1;
         if (vec == 0x10 && vm_int10(r))
             return 1;
+        if (vec == 0x15 && (u8)(r->eax >> 8) == 0x87) {
+            block_move(r);
+            return 1;
+        }
         dpmi_v86_int(r, vec);
         r->eip = (u16)(r->eip + 2);
         if (vmm_v86_int(r, vec))    /* a VxD's Hook_V86_Int_Chain took it */
