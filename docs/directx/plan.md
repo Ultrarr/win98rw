@@ -268,9 +268,10 @@ cirrus`; speed comparison HEL against HAL.
 Status (2026-12-01): the runtime and the software device work, see
 [d3d.md](d3d.md). The front end lives in its own `D3DIM.DLL`, which
 `DDRAW.DLL` loads on the first Direct3D request (programs without 3D do
-not pay for it), instead of inside `DDRAW.DLL`. Still to do: mipmap
-sampling, MMX spans, 8-bit Ramp targets, user clip planes, texture
-coordinate generation, the texture manager, the comparison with the
+not pay for it), instead of inside `DDRAW.DLL`. Mipmaps, `WRAPn`, the W
+buffer and the stencil buffer are in. Still to do: MMX spans, 8-bit Ramp
+targets, user clip planes, texture coordinate generation and texture
+matrices, vertex blending, the texture manager, the comparison with the
 reference image.
 
 - Front end in `DDRAW.DLL`: `IDirect3D` 1/2/3/7, devices 1/2/3/7,
