@@ -8,6 +8,7 @@
 #include "dd.h"
 
 struct dd_driver hel;
+struct dd_driver *ddrv = &hel;
 DDRAWI_DIRECTDRAW_GBL dd_gbl;
 struct w98rw_disp disp;
 DWORD mode_gen = 1;
@@ -355,6 +356,12 @@ static DWORD PASCAL hel_Status(LPDDHAL_GETBLTSTATUSDATA d)
     return DDHAL_DRIVER_HANDLED;
 }
 
+static DWORD PASCAL hel_FlipStatus(LPDDHAL_GETFLIPSTATUSDATA d)
+{
+    d->ddRVal = DD_OK;                      /* Flip waited for the vertical blank itself */
+    return DDHAL_DRIVER_HANDLED;
+}
+
 /* --------------------------------------------------------------- setup */
 
 int hel_init(void)
@@ -429,7 +436,7 @@ int hel_init(void)
     hel.surf.Unlock = hel_Unlock;
     hel.surf.Blt = hel_Blt;
     hel.surf.GetBltStatus = hel_Status;
-    hel.surf.GetFlipStatus = (LPDDHALSURFCB_GETFLIPSTATUS)hel_Status;
+    hel.surf.GetFlipStatus = hel_FlipStatus;
     dbgout("ddraw: HEL on %dx%dx%d, %d modes, %u KiB video memory, %s blitters\n",
            disp.w, disp.h, disp.bpp, nmodes, disp.vram_size >> 10, cpu_name);
     return 1;
