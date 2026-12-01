@@ -13,7 +13,8 @@
  * (wall clock here; docs/directx/dsound.md has the numbers under
  * -icount), and on a CPU with MMX the MMX and integer kernels must make
  * the same sound. SET W98RW_DSCPU=pentium (or 486) plays everything with
- * the integer kernels.
+ * the integer kernels. IKsPropertySet on a buffer answers that it has no
+ * property sets. Capture is RECTEST's.
  * Prints "DSTEST: PASS"; the exit code is the number of the failed check.
  * With /T the output also goes to the QEMU debug console (port E9h).
  * Without a sound card the checks that play are skipped.
@@ -22,6 +23,9 @@
 #include <mmsystem.h>
 #include <initguid.h>              /* the dsound.h GUIDs only */
 #include <dsound.h>
+#ifndef E_PROP_ID_UNSUPPORTED
+#define E_PROP_ID_UNSUPPORTED ((HRESULT)0x80070490)
+#endif
 
 static int testmode;
 static HANDLE out;
@@ -397,6 +401,17 @@ static void check_3d(void)
     OK(58, IDirectSoundBuffer_Play(b, 0, 0, 0), "Play of a 3D buffer");
     Sleep(30);
     CHECK(58, status(b) & DSBSTATUS_PLAYING, "a 3D buffer plays");
+    /* no property sets (an EAX program asks this and goes on without) */
+    static const GUID eax20 = { 0x0306A6A8, 0xB224, 0x11D2, { 0x99, 0xE5, 0x00, 0x00, 0xE8, 0xD8, 0xC7, 0x22 } };
+    LPKSPROPERTYSET ks = NULL;
+    ULONG sup = 1;
+    OK(45, IDirectSoundBuffer_QueryInterface(b, &IID_IKsPropertySet, (void **)&ks), "IKsPropertySet of a 3D buffer");
+    CHECK(45, IKsPropertySet_QuerySupport(ks, &eax20, 1, &sup) == E_PROP_ID_UNSUPPORTED && sup == 0,
+          "IKsPropertySet QuerySupport");
+    CHECK(45, IKsPropertySet_Set(ks, &eax20, 1, NULL, 0, &sup, 4) == E_PROP_ID_UNSUPPORTED, "IKsPropertySet Set");
+    IKsPropertySet_Release(ks);
+    CHECK(45, IDirectSoundBuffer_QueryInterface(prim, &IID_IKsPropertySet, (void **)&ks) == E_NOINTERFACE,
+          "IKsPropertySet of the primary buffer");
     IDirectSoundBuffer_Stop(b);
     IDirectSound3DListener_Release(l);
     IDirectSound3DBuffer_Release(b3);
