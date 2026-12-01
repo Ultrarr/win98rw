@@ -284,6 +284,33 @@ $(B)/DSTEST.EXE: tests/dstest.c
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -ldsound -lwinmm -lkernel32 -lgcc
 
+# DirectMusic (w32/dm, docs/directx/dmusic.md), private DLLs from
+# 71000000h up: DMUSIC (ports, buffers, DLS collections), DMSYNTH (the
+# software synthesizer; its engine syneng.c built for speed), DMIME (the
+# performance, segments, tracks), DMLOADER. Each links dmcom.c.
+DMFLAGS = $(GUIFLAGS) -Os -fdata-sections -ffunction-sections -Wl,--gc-sections -Wl,-e,_DllMain@12
+DMDEP := w32/dm/dm.h w32/dm/dmcom.c w32/lib/mini.h w32/lib/mini.c
+$(B)/DMUSIC.DLL: w32/dm/dmusic.c w32/dm/port.c w32/dm/dls.c w32/dm/dmusic.h $(DMDEP)
+	@mkdir -p $(B)
+	$(MINGW) $(DMFLAGS) -Wl,--image-base,0x71000000 -o $@ $(filter %.c,$^) -lwinmm -ladvapi32 -lole32 -lkernel32 -lgcc
+$(B)/DMSYNTH.DLL: w32/dm/synth.c w32/dm/syngm.c w32/dm/syndl.c w32/dm/syntab.c w32/dm/syneng.c w32/dm/synth.h $(DMDEP)
+	@mkdir -p $(B)/obj
+	$(MINGW) $(GUIFLAGS) -c -o $(B)/obj/syneng.o w32/dm/syneng.c
+	$(MINGW) $(DMFLAGS) -Wl,--image-base,0x71200000 -o $@ $(filter-out %syneng.c,$(filter %.c,$^)) $(B)/obj/syneng.o -lole32 -lkernel32 -lgcc
+$(B)/DMIME.DLL: w32/dm/perf.c w32/dm/seg.c w32/dm/track.c w32/dm/smf.c w32/dm/graph.c w32/dm/stream.c w32/dm/dmime.h $(DMDEP)
+	@mkdir -p $(B)
+	$(MINGW) $(DMFLAGS) -Wl,--image-base,0x71400000 -o $@ $(filter %.c,$^) -lole32 -lkernel32 -lgcc
+$(B)/DMLOADER.DLL: w32/dm/loader.c w32/dm/stream.c $(DMDEP)
+	@mkdir -p $(B)
+	$(MINGW) $(DMFLAGS) -Wl,--image-base,0x71600000 -o $@ $(filter %.c,$^) -ladvapi32 -lole32 -lkernel32 -lgcc
+DMDLLS := $(B)/DMUSIC.DLL $(B)/DMSYNTH.DLL $(B)/DMIME.DLL $(B)/DMLOADER.DLL
+
+$(B)/DMTEST.EXE: tests/dmtest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lole32 -luuid -lwinmm -lkernel32 -lgcc
+
 $(B)/CRTTEST.EXE: tests/crttest.c
 	@mkdir -p $(B)
 	$(MINGW) -O2 -march=i486 -s -Wall -Wl,--major-os-version,4 -Wl,--minor-os-version,0 \
@@ -569,7 +596,7 @@ $(B)/DOSPRMPT.DLL: apps/dosprmpt/dosprmpt.c apps/dosprmpt/dosprmptres.h $(B)/dos
 $(FD)/boot.img:
 	bash scripts/freedos.sh
 
-images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/MSACM32.DLL $(B)/MCIAVI32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(FD)/boot.img
+images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/MSACM32.DLL $(B)/MCIAVI32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(FD)/boot.img
 	B=$(B) bash scripts/mkimages.sh
 
 test: all hosttest
