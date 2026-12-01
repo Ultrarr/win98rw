@@ -43,8 +43,10 @@ struct regs {
 void gdt_init(void);
 u64 seg_desc(u32 base, u32 limit, u8 access, u8 flags);
 void gdt_set(int idx, u64 desc);
+#define GDT_FIRST_FREE 16                       /* GDT entries from here are for VxDs */
 u16 gdt_alloc(u64 desc);                   /* 0 if the GDT is full */
 int gdt_free(u16 sel);
+u64 gdt_get(u16 sel);                     /* 0 for an LDT or unused selector */
 #define SEL_KCODE 0x08
 #define SEL_KDATA 0x10
 #define SEL_LDT 0x30
@@ -88,6 +90,7 @@ void mm_swap_pdes(u32 *save, const u32 *load, u32 first, u32 n);
 void mm_free_pdes(u32 *pdes, u32 n);
 u32 mm_lin2phys(uptr lin);                  /* 0xFFFFFFFF if not mapped */
 int mm_user_access(uptr lin, int write);    /* a mapped page ring 3 may read (write) */
+u32 mm_user_share(uptr lin, u32 len);       /* system pages ring 3 may use (Win9x arena) */
 
 /* heap.c */
 void *heap_alloc(u32 n, int zero);
@@ -213,6 +216,11 @@ void dpmi_vm_gone(void);
 int dpmi_rm_vector_orig(u8 v, u16 *seg, u16 *off);  /* RM vector before the client hooked it */
 int dpmi_pm_callback_addr(u32 i, u16 *sel, u32 *off);
 u32 dpmi_sel_base(u16 sel);
+/* VMM's LDT selector services (_Allocate_LDT_Selector and friends) */
+u16 dpmi_vxd_ldt_alloc(u64 desc, u32 count, int specific);
+int dpmi_vxd_ldt_free(u16 sel);
+int dpmi_vxd_desc(u16 sel, u64 *desc, int set);
+u16 dpmi_ldt_alias(u32 *entries);
 int dpmi_v86_frame(struct regs *v);
 int dpmi_ss_big(u16 sel);
 void vdd_pm_api(struct regs *r);                /* vdd.c */
@@ -256,6 +264,13 @@ int vpicd_line_busy(u32 irq);               /* a VxD or a VM owns it */
 int kdrv_irq(u32 irq);                      /* 1 if a driver took the IRQ */
 void kdrv_vendor_call(struct regs *r);
 void kdrv_client_gone(void);
+/* input.c: keyboard and mouse queues for DirectInput (vendor API 410h-41Fh) */
+void input_kbd_byte(u8 b);                  /* a keyboard byte the focused VM gets */
+int input_irq12(void);                      /* 1 if the kernel's mouse driver took it */
+int input_mouse_on(void);
+u16 kdrv_lines(void);                       /* the IRQs ring-3 drivers took */
+void input_vendor_call(struct regs *r);
+void input_client_gone(void);
 
 /* xms.c */
 void xms_init(void);

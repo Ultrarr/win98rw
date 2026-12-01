@@ -177,6 +177,14 @@ client's real mode stack, registers in and out, segment registers not
 passed. Map_Flat on a protected mode client uses the selectors of the
 client frame (Client_ES..GS hold them during the VDD API).
 
+`ATI2VXAE.VXD` (ATI's Mach64 mini-VDD for Rage Pro to Rage Mobility)
+answers API 83h with ECX = 475C0000h + n as a set of queries from its
+display driver (see [win16-display.md](win16-display.md) section 8). It
+uses `_GetDescriptor`, `_SetDescriptor` and `_Allocate_LDT_Selector` for
+them, and SHELL service 11h (not served; it goes on). `NMGC5VDD.VXD`
+(NeoMagic) calls INT 10h AX=4F14h in its Sys_Dynamic_Device_Init and
+fails it when the BIOS does not answer.
+
 ## 6. VFLATD
 
 `VFLATD.VXD` makes a banked frame buffer look linear: a range of linear

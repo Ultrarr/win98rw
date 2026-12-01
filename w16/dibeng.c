@@ -75,6 +75,8 @@ struct surf {
     int ncolors;
     struct dibengine *de;           /* 0 for a GDI bitmap */
     segptr pdev;
+    int dib;                        /* a packed DIB's bits: colours from pal */
+    const u16 *xlat;                /* a DIB's colour indices -> physical, or 0 */
 };
 
 static segptr screen_pdev;          /* the last enabled display PDEVICE */
@@ -287,9 +289,15 @@ static u32 brush_px(const struct physbrush *b, int bpp, int x, int y)
     }
 }
 
-/* the surface's own cursor/accelerator exclusion callbacks */
+static void cur_exclude(const struct surf *d, int l, int t, int r, int b);
+static void cur_unexclude(const struct surf *d);
+
+/* around every access: the engine's software cursor is taken off the
+ * rectangle, then the minidriver's own callbacks (hardware cursor,
+ * accelerator) are called with FB_ACCESS */
 static void begin_access(const struct surf *s, int l, int t, int r, int b)
 {
+    cur_exclude(s, l, t, r, b);
     if (!s->de || !s->de->begin_access || !(s->de->flags & DE_MINIDRIVER))
         return;
     u16 a[7] = { (u16)(s->pdev >> 16), (u16)s->pdev, (u16)l, (u16)t, (u16)r, (u16)b, 0x0001 };
@@ -298,10 +306,11 @@ static void begin_access(const struct surf *s, int l, int t, int r, int b)
 
 static void end_access(const struct surf *s)
 {
-    if (!s->de || !s->de->end_access || !(s->de->flags & DE_MINIDRIVER))
-        return;
-    u16 a[3] = { (u16)(s->pdev >> 16), (u16)s->pdev, 0x0001 };
-    w16_call(s->de->end_access, 0, a, 3);
+    if (s->de && s->de->end_access && (s->de->flags & DE_MINIDRIVER)) {
+        u16 a[3] = { (u16)(s->pdev >> 16), (u16)s->pdev, 0x0001 };
+        w16_call(s->de->end_access, 0, a, 3);
+    }
+    cur_unexclude(s);
 }
 
 static void clip_to(int *x, int *y, int *w, int *h, int *sx, int *sy, int W, int H)
@@ -350,19 +359,22 @@ static int blt(segptr dst, int dx, int dy, segptr src, int sx, int sy, int w, in
     clip_to(&dx, &dy, &w, &h, &sx, &sy, d.w, d.h);
     if (w <= 0 || h <= 0)
         return 1;
-    begin_access(&d, dx, dy, dx + w, dy + h);
+    int same = need_src && d.bits == s.bits && d.pitch == s.pitch;
+    if (same)                       /* one access over source and destination */
+        begin_access(&d, dx < sx ? dx : sx, dy < sy ? dy : sy, (dx > sx ? dx : sx) + w, (dy > sy ? dy : sy) + h);
+    else
+        begin_access(&d, dx, dy, dx + w, dy + h);
     if (!need_src) {
         fill(&d, dx, dy, w, h, rop, b);
         end_access(&d);
         return 1;
     }
-    if (s.de && s.de != d.de)
+    if (!same)
         begin_access(&s, sx, sy, sx + w, sy + h);
     u32 m = pxmask(d.bpp);
     /* mono <-> colour: 1 = background colour, 0 = text colour */
     u32 mono_bg = mode ? mode->bkcolor : m, mono_fg = mode ? mode->textcolor : 0;
     int convert = s.bpp != d.bpp;
-    int same = d.bits == s.bits && d.pitch == s.pitch;
     int ystep = 1, y0 = 0, y1 = h, xrev = 0;
     if (same && (dy > sy || (dy == sy && dx > sx))) {
         if (dy > sy) { ystep = -1; y0 = h - 1; y1 = -1; }
@@ -389,7 +401,7 @@ static int blt(segptr dst, int dx, int dy, segptr src, int sx, int sy, int w, in
             putpx(&d, dx + i, dy + j, rop3(rop, pv, sv, getpx(&d, dx + i, dy + j)) & m);
         }
     }
-    if (s.de && s.de != d.de)
+    if (!same)
         end_access(&s);
     end_access(&d);
     return 1;
@@ -682,6 +694,397 @@ static u32 dib_dibtodevice(struct w16frame *f)
     }
     end_access(&d);
     return (u32)cnt;
+}
+
+/* ----------------------------------------------------------- stretching */
+
+/* DRAWMODE's StretchBltMode (gdidefs.h), after ICMCXform */
+#define DM_STRETCHMODE 36
+#define SBM_AND 1
+#define SBM_OR 2
+
+/* a source pixel in the destination's format: DIB colour tables (or the
+ * caller's translate table) for DIBs, the DRAWMODE's colours for mono to
+ * colour as in BitBlt */
+static u32 src_to_dst(const struct surf *d, const struct surf *s, u32 v, const struct drawmode *mode)
+{
+    if (s->xlat && s->bpp <= 8)
+        return s->xlat[v & 0xFF] & pxmask(d->bpp);
+    if (s->dib) {
+        u32 rgb;
+        if (s->bpp <= 8)
+            rgb = (int)v < s->ncolors ? s->pal[v * 4 + 2] | (u32)s->pal[v * 4 + 1] << 8 | (u32)s->pal[v * 4] << 16 : 0;
+        else
+            rgb = phys_to_rgb(s, v);
+        return rgb_to_phys(d, rgb);
+    }
+    if (s->bpp == d->bpp)
+        return v;
+    if (s->bpp == 1)
+        return v ? (mode ? mode->bkcolor : pxmask(d->bpp)) : (mode ? mode->textcolor : 0);
+    if (d->bpp == 1)
+        return v == (mode ? mode->bkcolor : 0) ? 1 : 0;
+    return rgb_to_phys(d, phys_to_rgb(s, v));
+}
+
+/* the source index of destination index i of n, for a source of sn */
+static int map_px(int i, int n, int sn) { return (2 * i + 1) * sn / (2 * n); }
+
+/* StretchBlt and StretchDIBits on surfaces: destination (dx, dy, dw, dh),
+ * source (sx, sy, sw, sh), negative extents mirror; clip in destination
+ * coordinates (right and bottom exclusive). Nearest pixel; when the
+ * DRAWMODE asks for STRETCH_ANDSCANS (1) or STRETCH_ORSCANS (2), the source
+ * pixels that fall on one destination pixel are ANDed or ORed. */
+static int stretch(const struct surf *d, int dx, int dy, int dw, int dh, const struct surf *s,
+                   int sx, int sy, int sw, int sh, u8 rop, const struct physbrush *b,
+                   const struct drawmode *mode, const s16 *clip)
+{
+    if (!dw || !dh || !sw || !sh)
+        return 1;
+    int flipx = (dw < 0) != (sw < 0), flipy = (dh < 0) != (sh < 0);
+    if (dw < 0) { dx += dw; dw = -dw; }
+    if (dh < 0) { dy += dh; dh = -dh; }
+    if (sw < 0) { sx += sw; sw = -sw; }
+    if (sh < 0) { sy += sh; sh = -sh; }
+    int r[4] = { dx, dy, dx + dw, dy + dh };
+    if (clip) {
+        if (clip[0] > r[0]) r[0] = clip[0];
+        if (clip[1] > r[1]) r[1] = clip[1];
+        if (clip[2] < r[2]) r[2] = clip[2];
+        if (clip[3] < r[3]) r[3] = clip[3];
+    }
+    if (r[0] < 0) r[0] = 0;
+    if (r[1] < 0) r[1] = 0;
+    if (r[2] > d->w) r[2] = d->w;
+    if (r[3] > d->h) r[3] = d->h;
+    if (r[0] >= r[2] || r[1] >= r[3])
+        return 1;
+    int need_src = uses_src(rop), need_pat = uses_pat(rop);
+    int smode = mode ? *(const s16 *)((const u8 *)mode + DM_STRETCHMODE) : 0;
+    int combine = (smode == SBM_AND || smode == SBM_OR) && (sw > dw || sh > dh);
+    u32 m = pxmask(d->bpp);
+    static int xs[4096];            /* source column of each destination column */
+    int cols = r[2] - r[0];
+    if (cols > (int)(sizeof xs / sizeof xs[0]))
+        return 0;
+    for (int i = 0; i < cols; i++) {
+        int k = r[0] + i - dx;
+        xs[i] = sx + map_px(flipx ? dw - 1 - k : k, dw, sw);
+    }
+    int same = need_src && s->bits == d->bits;
+    if (same)                       /* source and destination: all of it */
+        begin_access(d, 0, 0, d->w, d->h);
+    else
+        begin_access(d, r[0], r[1], r[2], r[3]);
+    if (need_src && !same)
+        begin_access(s, sx, sy, sx + sw, sy + sh);
+    for (int j = r[1]; j < r[3]; j++) {
+        int k = j - dy;
+        if (flipy)
+            k = dh - 1 - k;
+        int ys = sy + map_px(k, dh, sh), ye = ys + 1;
+        if (combine && sh > dh) {
+            ys = sy + k * sh / dh;
+            ye = sy + (k + 1) * sh / dh;
+            if (ye <= ys)
+                ye = ys + 1;
+        }
+        for (int i = 0; i < cols; i++) {
+            int x = r[0] + i;
+            u32 sv = 0;
+            if (need_src) {
+                int xa = xs[i], xe = xa + 1;
+                if (combine && sw > dw) {
+                    int kk = x - dx;
+                    if (flipx)
+                        kk = dw - 1 - kk;
+                    xa = sx + kk * sw / dw;
+                    xe = sx + (kk + 1) * sw / dw;
+                    if (xe <= xa)
+                        xe = xa + 1;
+                }
+                if (xe - xa == 1 && ye - ys == 1) {
+                    sv = (xa >= 0 && ys >= 0 && xa < s->w && ys < s->h) ? getpx(s, xa, ys) : 0;
+                } else {
+                    sv = smode == SBM_AND ? 0xFFFFFFFFu : 0;
+                    for (int yy = ys; yy < ye; yy++)
+                        for (int xx = xa; xx < xe; xx++) {
+                            u32 v = (xx >= 0 && yy >= 0 && xx < s->w && yy < s->h) ? getpx(s, xx, yy) : 0;
+                            sv = smode == SBM_AND ? sv & v : sv | v;
+                        }
+                    sv &= pxmask(s->bpp);
+                }
+                sv = src_to_dst(d, s, sv, mode);
+            }
+            u32 pv = need_pat ? brush_px(b, d->bpp, x, j) : 0;
+            putpx(d, x, j, rop3(rop, pv, sv, getpx(d, x, j)) & m);
+        }
+    }
+    if (need_src && !same)
+        end_access(s);
+    end_access(d);
+    return 1;
+}
+
+/* DIB_StretchBlt(lpDestDev, wDestX, wDestY, wDestWidth, wDestHeight,
+ * lpSrcDev, wSrcX, wSrcY, wSrcWidth, wSrcHeight, dwRop3, lpPBrush,
+ * lpDrawMode, lpClipRect) */
+static u32 dib_stretchblt(struct w16frame *f)
+{
+    struct surf d, s;
+    u8 rop = (u8)(D(f, 12) >> 16);
+    if (!get_surf(D(f, 36), &d))
+        return 0;
+    if (uses_src(rop) && !get_surf(D(f, 24), &s))
+        return 0;
+    if (!uses_src(rop))
+        memset(&s, 0, sizeof s);
+    return (u32)stretch(&d, (s16)A(f, 34), (s16)A(f, 32), (s16)A(f, 30), (s16)A(f, 28), &s,
+                        (s16)A(f, 22), (s16)A(f, 20), (s16)A(f, 18), (s16)A(f, 16), rop,
+                        D(f, 8) ? w16_lin(D(f, 8)) : 0, D(f, 4) ? w16_lin(D(f, 4)) : 0,
+                        D(f, 0) ? w16_lin(D(f, 0)) : 0);
+}
+
+/* a packed DIB (BITMAPINFO + bits) as a source surface, top line first;
+ * 0 for formats the engine leaves to GDI (RLE, unknown depths) */
+static int dib_surf(struct surf *s, const u8 *bi, const u8 *bits, const u16 *xlat)
+{
+    memset(s, 0, sizeof *s);
+    s32 w = *(const s32 *)(bi + 4), h = *(const s32 *)(bi + 8);
+    int bpp = *(const u16 *)(bi + 14);
+    u32 comp = *(const u32 *)(bi + 16), hsize = *(const u32 *)bi;
+    if (w <= 0 || !h || (comp != 0 && comp != 3) || (comp == 3 && bpp != 16 && bpp != 32))
+        return 0;
+    if (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)
+        return 0;
+    s->bpp = bpp;
+    s->w = w;
+    s->h = h < 0 ? -h : h;
+    s->pitch = ((w * bpp + 31) / 32) * 4;
+    s->bits = (u8 *)bits;
+    if (h > 0) {                    /* bottom-up */
+        s->bits += (s32)(s->h - 1) * s->pitch;
+        s->pitch = -s->pitch;
+    }
+    s->dib = 1;
+    if (bpp <= 8) {
+        u32 used = hsize >= 36 ? *(const u32 *)(bi + 32) : 0;
+        s->ncolors = used && used < (1u << bpp) ? (int)used : 1 << bpp;
+        s->pal = bi + hsize;
+        s->xlat = xlat;
+    } else if (bpp == 16 && comp == 3) {
+        s->is565 = *(const u32 *)(bi + hsize) == 0xF800;
+    }
+    return 1;
+}
+
+/* DIB_StretchDIBits(lpDestDev, fGet, wDestX, wDestY, wDestWidth,
+ * wDestHeight, wSrcX, wSrcY, wSrcWidth, wSrcHeight, lpBits, lpInfo,
+ * lpTranslate, dwRop3, lpPBrush, lpDrawMode, lpClipRect). The source
+ * rectangle of a bottom-up DIB is counted from its bottom line, as in
+ * GDI's StretchDIBits. Getting bits (fGet) and RLE DIBs return -1: GDI
+ * does them itself (our choice). */
+static u32 dib_stretchdibits(struct w16frame *f)
+{
+    struct surf d, s;
+    if (A(f, 44))
+        return (u32)-1;
+    if (!get_surf(D(f, 46), &d))
+        return 0;
+    const u8 *bi = D(f, 20) ? w16_lin(D(f, 20)) : 0, *bits = D(f, 24) ? w16_lin(D(f, 24)) : 0;
+    u8 rop = (u8)(D(f, 12) >> 16);
+    if (!bi || !bits || !dib_surf(&s, bi, bits, D(f, 16) ? w16_lin(D(f, 16)) : 0))
+        return (u32)-1;
+    int sx = (s16)A(f, 34), sy = (s16)A(f, 32), sw = (s16)A(f, 30), sh = (s16)A(f, 28);
+    if (*(const s32 *)(bi + 8) > 0) /* bottom-up: from the bottom line */
+        sy = s.h - sy - sh;
+    return (u32)stretch(&d, (s16)A(f, 42), (s16)A(f, 40), (s16)A(f, 38), (s16)A(f, 36), &s,
+                        sx, sy, sw, sh, rop, D(f, 8) ? w16_lin(D(f, 8)) : 0,
+                        D(f, 4) ? w16_lin(D(f, 4)) : 0, D(f, 0) ? w16_lin(D(f, 0)) : 0);
+}
+
+/* ------------------------------------------------------ software cursor */
+
+/* The engine's own cursor, for minidrivers without a hardware one (they
+ * forward SetCursor/MoveCursor/CheckCursor to the ...Ext functions). The
+ * shape is GDI's CURSORSHAPE (Wine's CURSORICONINFO): hot spot x and y,
+ * width, height, width bytes, planes and bits per pixel (bytes), then
+ * the AND mask (1 bpp, rows of ((width + 15) / 16) * 2 bytes) and the XOR
+ * mask (rows of width bytes: 1 bpp, or the screen's depth for a colour
+ * cursor). The cursor is drawn into the surface with the pixels under it
+ * saved; every access to that surface through the engine (and
+ * DIB_BeginAccess with CURSOREXCLUDE) that touches its rectangle takes
+ * it off until the last matching end. */
+#define CUR_MAX 64
+#define FB_ACCESS 0x0001
+#define CURSOREXCLUDE 0x0008
+
+static struct cursor {
+    segptr pdev;                    /* the surface it is on */
+    int set;                        /* a shape is set */
+    int x, y;                       /* the hot spot's position */
+    int hotx, hoty, w, h, bpp;      /* bpp 1: a monochrome XOR mask */
+    int and_wb, xor_wb;
+    int drawn, rx, ry, rw, rh;      /* drawn: where, the pixels under it saved */
+    int excl;                       /* nesting of accesses */
+    u8 and_[CUR_MAX * 8], xor_[CUR_MAX * CUR_MAX * 4];
+    u8 save[CUR_MAX * CUR_MAX * 4];
+} *cur;
+
+static void cur_erase(const struct surf *d)
+{
+    if (!cur->drawn)
+        return;
+    struct surf sv = *d;
+    sv.bits = cur->save;
+    sv.pitch = CUR_MAX * 4;
+    for (int j = 0; j < cur->rh; j++)
+        for (int i = 0; i < cur->rw; i++)
+            putpx(d, cur->rx + i, cur->ry + j, getpx(&sv, i, j));
+    cur->drawn = 0;
+}
+
+static void cur_draw(const struct surf *d)
+{
+    if (!cur->set || cur->drawn || cur->excl || (d->de && (d->de->flags & DE_BUSY)))
+        return;
+    int x0 = cur->x - cur->hotx, y0 = cur->y - cur->hoty;
+    int l = x0 < 0 ? 0 : x0, t = y0 < 0 ? 0 : y0;
+    int r = x0 + cur->w > d->w ? d->w : x0 + cur->w, b = y0 + cur->h > d->h ? d->h : y0 + cur->h;
+    if (l >= r || t >= b)
+        return;
+    struct surf sv = *d;
+    sv.bits = cur->save;
+    sv.pitch = CUR_MAX * 4;
+    u32 m = pxmask(d->bpp), black = rgb_to_phys(d, 0), white = rgb_to_phys(d, 0xFFFFFF);
+    u32 inv = d->bpp == 32 ? 0xFFFFFF : m;      /* inverting leaves 32 bpp's top byte */
+    struct surf xs = *d;            /* the colour XOR mask, in the screen's format */
+    xs.bits = cur->xor_;
+    xs.pitch = cur->xor_wb;
+    for (int j = t; j < b; j++)
+        for (int i = l; i < r; i++) {
+            int cx = i - x0, cy = j - y0;
+            u32 old = getpx(d, i, j), v;
+            putpx(&sv, i - l, j - t, old);
+            int a = (cur->and_[cy * cur->and_wb + (cx >> 3)] >> (7 - (cx & 7))) & 1;
+            if (cur->bpp == 1) {
+                int xb = (cur->xor_[cy * cur->xor_wb + (cx >> 3)] >> (7 - (cx & 7))) & 1;
+                v = a ? (xb ? old ^ inv : old) : (xb ? white : black);
+            } else {
+                u32 xv = getpx(&xs, cx, cy);
+                v = a ? old ^ xv : xv;
+            }
+            putpx(d, i, j, v & m);
+        }
+    cur->rx = l;
+    cur->ry = t;
+    cur->rw = r - l;
+    cur->rh = b - t;
+    cur->drawn = 1;
+}
+
+static int cur_on(const struct surf *d) { return cur && cur->pdev && cur->pdev == d->pdev; }
+
+static void cur_exclude(const struct surf *d, int l, int t, int r, int b)
+{
+    if (!cur_on(d))
+        return;
+    cur->excl++;
+    if (cur->drawn && l < cur->rx + cur->rw && r > cur->rx && t < cur->ry + cur->rh && b > cur->ry)
+        cur_erase(d);
+}
+
+static void cur_unexclude(const struct surf *d)
+{
+    if (!cur_on(d) || !cur->excl)
+        return;
+    if (!--cur->excl && !cur->drawn)
+        cur_draw(d);
+}
+
+/* DIB_SetCursorExt(lpCursorShape, lpDevice): a null shape hides it */
+static u32 dib_setcursor(struct w16frame *f)
+{
+    struct surf d;
+    if (!get_surf(D(f, 0), &d))
+        return 0;
+    if (!cur && !(cur = mem_alloc(sizeof *cur)))
+        return 0;
+    if (cur->pdev && cur->pdev != d.pdev) {
+        struct surf o;
+        if (get_surf(cur->pdev, &o))
+            cur_erase(&o);
+        cur->drawn = 0;
+        cur->excl = 0;
+    }
+    cur_erase(&d);
+    cur->pdev = d.pdev;
+    const u8 *cs = D(f, 4) ? w16_lin(D(f, 4)) : 0;
+    cur->set = 0;
+    if (!cs)
+        return 0;
+    int w = *(const s16 *)(cs + 4), h = *(const s16 *)(cs + 6), wb = *(const s16 *)(cs + 8);
+    int bpp = cs[10] * cs[11];
+    if (bpp != 1 && bpp != d.bpp)
+        return 0;                   /* a colour cursor of another depth: none */
+    if (w <= 0 || h <= 0 || w > CUR_MAX || h > CUR_MAX || wb <= 0 || wb > CUR_MAX * 4)
+        return 0;
+    cur->hotx = *(const s16 *)cs;
+    cur->hoty = *(const s16 *)(cs + 2);
+    cur->w = w;
+    cur->h = h;
+    cur->bpp = bpp;
+    cur->and_wb = bpp == 1 ? wb : ((w + 15) / 16) * 2;
+    cur->xor_wb = wb;
+    memcpy(cur->and_, cs + 12, (u32)(cur->and_wb * h));
+    memcpy(cur->xor_, cs + 12 + cur->and_wb * h, (u32)(wb * h));
+    cur->set = 1;
+    cur_draw(&d);
+    return 0;
+}
+
+/* DIB_MoveCursorExt(absX, absY, lpDevice): the hot spot's new position */
+static u32 dib_movecursor(struct w16frame *f)
+{
+    struct surf d;
+    if (!cur || !get_surf(D(f, 0), &d) || cur->pdev != d.pdev)
+        return 0;
+    cur->x = (s16)A(f, 6);
+    cur->y = (s16)A(f, 4);
+    if (cur->excl)                  /* drawn again at the last end of access */
+        return 0;
+    cur_erase(&d);
+    cur_draw(&d);
+    return 0;
+}
+
+/* DIB_CheckCursorExt(lpDevice): GDI's timer; draws a cursor that an
+ * access or a busy surface kept off */
+static u32 dib_checkcursor(struct w16frame *f)
+{
+    struct surf d;
+    if (cur && get_surf(D(f, 0), &d) && cur->pdev == d.pdev && !cur->excl)
+        cur_draw(&d);
+    return 0;
+}
+
+/* DIB_BeginAccess(lpDevice, left, top, right, bottom, flags) and
+ * DIB_EndAccess(lpDevice, flags): minidrivers call them around their
+ * own drawing, or use them as deBeginAccess/deEndAccess */
+static u32 dib_beginaccess(struct w16frame *f)
+{
+    struct surf d;
+    if ((A(f, 0) & CURSOREXCLUDE) && get_surf(D(f, 10), &d))
+        cur_exclude(&d, (s16)A(f, 8), (s16)A(f, 6), (s16)A(f, 4), (s16)A(f, 2));
+    return 0;
+}
+
+static u32 dib_endaccess(struct w16frame *f)
+{
+    struct surf d;
+    if ((A(f, 0) & CURSOREXCLUDE) && get_surf(D(f, 2), &d))
+        cur_unexclude(&d);
+    return 0;
 }
 
 /* palette: the colour table of the screen's DIBENGINE (RGBQUADs) */
@@ -1044,16 +1447,16 @@ static const struct w16entry dib_e[] = {
     E(24, 4, "DIB_SetPaletteTranslate", dib_setxlat),
     E(25, 4, "DIB_GetPaletteTranslate", dib_getxlat),
     E(26, 12, "DIB_UpdateColors", ret_zero),
-    E(27, 40, "DIB_StretchBlt", unimpl),
-    E(28, 50, "DIB_StretchDIBits", unimpl),
+    E(27, 40, "DIB_StretchBlt", dib_stretchblt),
+    E(28, 50, "DIB_StretchDIBits", dib_stretchdibits),
     E(29, 16, "DIB_SelectBitmap", ret_one),
     E(30, 16, "DIB_BitmapBits", unimpl),
     E(101, 4, "DIB_Inquire", dib_inquire),
-    E(102, 8, "DIB_SetCursorExt", ret_zero),
-    E(103, 8, "DIB_MoveCursorExt", ret_zero),
-    E(104, 4, "DIB_CheckCursorExt", ret_zero),
-    E(105, 14, "DIB_BeginAccess", ret_zero),
-    E(106, 6, "DIB_EndAccess", ret_zero),
+    E(102, 8, "DIB_SetCursorExt", dib_setcursor),
+    E(103, 8, "DIB_MoveCursorExt", dib_movecursor),
+    E(104, 4, "DIB_CheckCursorExt", dib_checkcursor),
+    E(105, 14, "DIB_BeginAccess", dib_beginaccess),
+    E(106, 6, "DIB_EndAccess", dib_endaccess),
     E(300, 14, "CreateDIBPDevice", dib_create_pdev),
     E(400, 22, "DIB_RealizeObjectExt", dib_realize_ext),
     E(401, 30, "DIB_DibBltExt", unimpl),

@@ -152,7 +152,16 @@ static int stages(struct swctx *c, const struct span *s, const int dif[4], const
         if (uses_tex) {
             if (!has_tex)
                 continue;                       /* a stage without its texture passes the colour on (our choice) */
-            tex_sample(c->tex[st], t, s->u[st], s->v[st], tex);
+            const struct swtex *tx = c->tex[st];
+            tex_sample(s->lv[st], t, tx->keyed, s->lin[st], s->u[st], s->v[st], tex);
+            if (s->lv2[st] && tex[3] >= 0) {
+                /* linear mipmap filter: the next level, weighted */
+                int t2[4], f = s->mipf[st];
+                tex_sample(s->lv2[st], t, tx->keyed, s->lin[st], s->u[st] >> 1, s->v[st] >> 1, t2);
+                if (t2[3] >= 0)
+                    for (int i = 0; i < 4; i++)
+                        tex[i] += ((t2[i] - tex[i]) * f) >> 8;
+            }
             if (tex[3] < 0) {
                 if (c->ck)
                     return 0;
@@ -201,6 +210,21 @@ static inline int blend_factor(DWORD f, int i, const int src[4], const int dst[4
 
 /* ------------------------------------------------------- generic loop */
 
+/* a stencil operation on the value v (bits: the stencil's mask) */
+static inline DWORD stencil_op(DWORD op, DWORD v, DWORD ref, DWORD bits)
+{
+    switch (op) {
+    case D3DSTENCILOP_ZERO: return 0;
+    case D3DSTENCILOP_REPLACE: return ref & bits;
+    case D3DSTENCILOP_INCRSAT: return v < bits ? v + 1 : bits;
+    case D3DSTENCILOP_DECRSAT: return v ? v - 1 : 0;
+    case D3DSTENCILOP_INVERT: return ~v & bits;
+    case D3DSTENCILOP_INCR: return (v + 1) & bits;
+    case D3DSTENCILOP_DECR: return (v - 1) & bits;
+    default: return v;
+    }
+}
+
 void span_generic(struct span *in)
 {
     struct span l = *in, *s = &l;       /* the caller steps the span itself */
@@ -213,12 +237,22 @@ void span_generic(struct span *in)
     DWORD sb = c->srcblend, db = c->dstblend;
     if (sb == D3DBLEND_BOTHSRCALPHA) { sb = D3DBLEND_SRCALPHA; db = D3DBLEND_INVSRCALPHA; }
     else if (sb == D3DBLEND_BOTHINVSRCALPHA) { sb = D3DBLEND_INVSRCALPHA; db = D3DBLEND_SRCALPHA; }
+    /* stencil: the test and the operations work on the value shifted down */
+    int st_on = c->stencil;
+    DWORD sbits = c->smask >> c->slo;
+    DWORD sref = c->rs[D3DRENDERSTATE_STENCILREF] & sbits, smsk = c->rs[D3DRENDERSTATE_STENCILMASK] & sbits;
+    DWORD swm = (c->rs[D3DRENDERSTATE_STENCILWRITEMASK] & sbits) << c->slo;
+    DWORD sfunc = c->rs[D3DRENDERSTATE_STENCILFUNC];
     for (int i = 0; i < s->n; i++, d += bpp, zp += zb) {
-        DWORD zv = 0;
+        DWORD zv = 0, word = 0;
+        int zpass = 1;
         if (zb) {
             zv = z_value(c, s->z);
-            DWORD old = zb == 2 ? *(WORD *)zp : *(DWORD *)zp & c->zmask;
-            if (c->ztest && !zcmp(zf, zv, old))
+            word = zb == 2 ? *(WORD *)zp : *(DWORD *)zp;
+            if (c->ztest)
+                zpass = zcmp(zf, zv, word & c->zmask);
+            /* without the stencil the depth test comes first: cheaper */
+            if (!zpass && !st_on)
                 goto next;
         }
         int dif[4] = { clamp255(s->r >> 16), clamp255(s->g >> 16), clamp255(s->b >> 16), clamp255(s->a >> 16) };
@@ -228,6 +262,19 @@ void span_generic(struct span *in)
             goto next;
         if (c->atest && !zcmp(c->afunc, (DWORD)col[3], c->aref))
             goto next;
+        if (st_on) {
+            /* stencil test, then the depth test; each outcome has its operation */
+            DWORD sv = (word & c->smask) >> c->slo, op;
+            int spass = zcmp(sfunc, sref & smsk, sv & smsk);
+            op = !spass ? c->rs[D3DRENDERSTATE_STENCILFAIL] : !zpass ? c->rs[D3DRENDERSTATE_STENCILZFAIL]
+                                                                    : c->rs[D3DRENDERSTATE_STENCILPASS];
+            DWORD nv = stencil_op(op, sv, sref, sbits) << c->slo;
+            word = (word & ~swm) | (nv & swm);
+            if (!spass || !zpass) {
+                if (zb == 2) *(WORD *)zp = (WORD)word; else *(DWORD *)zp = word;
+                goto next;
+            }
+        }
         if (c->spec) {
             col[0] = clamp255(col[0] + spc[0]);
             col[1] = clamp255(col[1] + spc[1]);
@@ -246,11 +293,13 @@ void span_generic(struct span *in)
                 col[k] = clamp255(MUL(col[k], blend_factor(sb, k, col, dst)) + MUL(dst[k], blend_factor(db, k, col, dst)));
         }
         pixel_write(c, d, col);
-        if (zb && c->zwrite) {
+        if (zb && (c->zwrite || st_on)) {
+            if (c->zwrite)
+                word = (word & ~c->zmask) | zv;
             if (zb == 2)
-                *(WORD *)zp = (WORD)zv;
+                *(WORD *)zp = (WORD)word;
             else
-                *(DWORD *)zp = (*(DWORD *)zp & ~c->zmask) | zv;
+                *(DWORD *)zp = word;
         }
     next:
         s->z += (DWORD)s->dz;
@@ -282,7 +331,7 @@ static void NAME(struct span *s)                                                
 {                                                                                               \
     enum { AL = BL == BL_ALPHA || BL == BL_TEST, CL = TX != TX_SEL };                           \
     struct swctx *c = s->c;                                                                     \
-    const struct swtex *t = c->tex[0];                                                          \
+    const struct swlevel *t = s->lv[0];                                                         \
     const DWORD *tx = TX ? t->argb : 0;                                                         \
     int lw = TX ? t->lw : 0, wm = TX ? t->wmask : 0, hm = TX ? t->hmask : 0;                   \
     BYTE *d = s->dst, *zp = s->zp, *end = d + s->n * (TG == TG_32 ? 4 : 2);                    \
@@ -410,8 +459,8 @@ static int stage_form(struct swctx *c, int *amode)
             return am == 1 ? TX_NONE : -1;
         return -1;
     }
-    if (c->tex[0]->lw < 0 || t[D3DTSS_ADDRESSU] != D3DTADDRESS_WRAP || t[D3DTSS_ADDRESSV] != D3DTADDRESS_WRAP ||
-        t[D3DTSS_MAGFILTER] != D3DTFG_POINT || t[D3DTSS_MINFILTER] != D3DTFN_POINT)
+    if (!c->tex[0]->pow2 || t[D3DTSS_ADDRESSU] != D3DTADDRESS_WRAP || t[D3DTSS_ADDRESSV] != D3DTADDRESS_WRAP ||
+        c->maglin[0] || c->minlin[0] || c->mip[0] == 2)
         return -1;
     *amode = am;
     if (cop == D3DTOP_MODULATE && ((c1 == D3DTA_TEXTURE && IS_DIF(c2)) || (c2 == D3DTA_TEXTURE && IS_DIF(c1))))
@@ -435,6 +484,8 @@ span_fn span_pick(struct swctx *c, int *fast)
     else if (c->t.is565) tg = TG_565;
     else if (c->t.is555) tg = TG_555;
     else return span_generic;
+    if (c->stencil)
+        return span_generic;
     int zm;
     if (!c->zbytes) zm = Z_NONE;
     else if (c->zbytes == 2 && c->zmask == 0xFFFF && c->ztest &&

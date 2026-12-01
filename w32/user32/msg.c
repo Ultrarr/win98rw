@@ -727,10 +727,72 @@ static void mouse_event_at(int x, int y, int ev, int buttons)
         post(t->h, m - WM_LBUTTONDOWN + WM_NCLBUTTONDOWN, (WPARAM)hit, MAKELPARAM(x, y));
 }
 
-static void mouse_poll(void)
+/* DirectInput (DINPUT.DLL) takes the keyboard (0) or the mouse (1) for one
+ * process. While the mouse is taken the cursor is hidden and no mouse
+ * messages are made; given back, the cursor is where it was. */
+static DWORD excl_pid[2];
+static LONG raw_x, raw_y;
+
+static void show_cursor(void);
+
+EXPORT BOOL WINAPI W98RW_InputExclusive(int dev, BOOL on)
+{
+    DWORD pid = GetCurrentProcessId();
+    if (dev < 0 || dev > 1)
+        return FALSE;
+    if (on) {
+        if (excl_pid[dev] && excl_pid[dev] != pid)
+            return FALSE;
+        excl_pid[dev] = pid;
+    } else if (excl_pid[dev] == pid) {
+        excl_pid[dev] = 0;
+        if (dev == 1)
+            mouse_restore();        /* the DOS driver's position back to ours */
+    }
+    if (dev == 1)
+        show_cursor();
+    return TRUE;
+}
+
+void input_process_end(DWORD pid)
+{
+    for (int i = 0; i < 2; i++)
+        if (excl_pid[i] == pid) {
+            excl_pid[i] = 0;
+            if (i == 1) {
+                mouse_restore();
+                show_cursor();
+            }
+        }
+}
+
+/* The DOS mouse driver's movement for DirectInput: running sums of its
+ * motion counters (INT 33h AX=0Bh, mickeys) and the buttons. FALSE
+ * without a DOS mouse driver (DINPUT then has the kernel's). */
+EXPORT BOOL WINAPI W98RW_MouseRaw(LONG *sum, DWORD *buttons)
 {
     mouse_init();
     if (!mouse_ok)
+        return FALSE;
+    struct rm r = { 0 };
+    r.eax = 0x0B;
+    bios(0x33, &r);
+    raw_x += (short)r.ecx;
+    raw_y += (short)r.edx;
+    memset(&r, 0, sizeof r);
+    r.eax = 3;
+    bios(0x33, &r);
+    sum[0] = raw_x;
+    sum[1] = raw_y;
+    sum[2] = 0;
+    *buttons = r.ebx & 7;
+    return TRUE;
+}
+
+static void mouse_poll(void)
+{
+    mouse_init();
+    if (!mouse_ok || excl_pid[1])
         return;
     int x, y, b = mouse_read(&x, &y);
     if (clip_on) {
@@ -756,7 +818,7 @@ void input_poll(void)
 static void show_cursor(void)
 {
     if (desktop)
-        gdi_cursor(mouse_x, mouse_y, mouse_ok && cursor_count >= 0);
+        gdi_cursor(mouse_x, mouse_y, mouse_ok && cursor_count >= 0 && !excl_pid[1]);
 }
 
 EXPORT BOOL WINAPI GetCursorPos(POINT *p) { mouse_init(); p->x = mouse_x; p->y = mouse_y; return TRUE; }
@@ -1277,19 +1339,28 @@ void msg_end(DWORD pid, DWORD tid)
 }
 
 /* DirectDraw set a display mode of w x h at bpp bits, or gave the display
- * back to GDI (w 0; W98RW_UserScreenRestored follows): the screen size for
+ * back to GDI (w 0; W98RW_UserScreenRestored follows), or
+ * ChangeDisplaySettings set another desktop mode: the screen size for
  * metrics, the desktop window and the mouse, and WM_DISPLAYCHANGE for the
  * top-level windows, as Windows does on a mode change */
+int scr_bpp;
 EXPORT void WINAPI W98RW_UserDisplayChange(int w, int h, int bpp)
 {
     wnd_init();
+    if (!scr_bpp) {
+        HDC dc = GetDC(NULL);
+        scr_bpp = GetDeviceCaps(dc, BITSPIXEL);
+        ReleaseDC(NULL, dc);
+    }
     if (w <= 0 || h <= 0) {
         gdi_screen_size(&w, &h);
-        bpp = 8;
+        HDC dc = GetDC(NULL);
+        bpp = GetDeviceCaps(dc, BITSPIXEL);
+        ReleaseDC(NULL, dc);
     }
-    if (w == scr_w && h == scr_h)
+    if (w == scr_w && h == scr_h && bpp == scr_bpp)
         return;
-    scr_w = w; scr_h = h;
+    scr_w = w; scr_h = h; scr_bpp = bpp;
     rc_set(&desktop->wr, 0, 0, w, h);
     desktop->cr = desktop->wr;
     if (mouse_x >= w) mouse_x = w - 1;

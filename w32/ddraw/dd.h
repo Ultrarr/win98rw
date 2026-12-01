@@ -4,7 +4,7 @@
  * COM interfaces programs see. Below it is one driver interface shaped like
  * the DDK's DirectDraw HAL (ddrawi.h): the front end fills DDHAL_*DATA
  * structures that point at DDRAWI_* surface structures and calls the
- * callbacks of a driver. Today the only driver is the HEL (hel.c, software
+ * callbacks of a driver (ddrv). Today the only driver is the HEL (hel.c, software
  * on the frame buffer, with the blitters in blt.c); chip drivers and a
  * hosted Windows 98 HAL (docs/directx/plan.md, DX-5 and DX-10) fill the
  * same tables later.
@@ -46,6 +46,13 @@ typedef struct _DDHAL_GETBLTSTATUSDATA {
     HRESULT ddRVal;
     LPDDHALSURFCB_GETBLTSTATUS GetBltStatus;
 } DDHAL_GETBLTSTATUSDATA;
+typedef struct _DDHAL_GETFLIPSTATUSDATA {
+    LPDDRAWI_DIRECTDRAW_GBL lpDD;
+    LPDDRAWI_DDRAWSURFACE_LCL lpDDSurface;
+    DWORD dwFlags;
+    HRESULT ddRVal;
+    LPDDHALSURFCB_GETFLIPSTATUS GetFlipStatus;
+} DDHAL_GETFLIPSTATUSDATA;
 #endif
 
 #define TRACE(...) do { if (dd_trace) dbgout("ddraw: " __VA_ARGS__); } while (0)
@@ -65,6 +72,10 @@ struct dd_driver {
     DDHAL_DDPALETTECALLBACKS pal;
 };
 extern struct dd_driver hel;
+/* the driver the front end calls: a chip driver's table (DX-5) or a hosted
+ * Windows 98 HAL's (DX-10), &hel when there is none. A chip driver fills
+ * in what its hardware does and leaves the rest to the HEL's callbacks. */
+extern struct dd_driver *ddrv;
 extern DDRAWI_DIRECTDRAW_GBL dd_gbl;    /* the display device: modes, vmiData */
 extern struct w98rw_disp disp;          /* the mode on the screen */
 extern DWORD mode_gen;                  /* counts mode changes (lost surfaces) */
@@ -156,6 +167,7 @@ struct surface {
     struct surface *att[8];         /* attached (GetAttachedSurface finds them) */
     int natt;
     int att_explicit[8];            /* AddAttachedSurface: holds a reference */
+    ATTACHLIST att_node[8];         /* lcl.lpAttachList: att[] as the DDK lists it */
 
     DDSURFACEDESC2 desc;            /* caps, size, pitch, pixel format, keys */
     DDRAWI_DDRAWSURFACE_LCL lcl;    /* what drivers see */

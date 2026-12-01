@@ -154,21 +154,31 @@ Pascal `RETF`. Those imported by the observed drivers are marked *.
 | Ord | Name | Args | Behaviour |
 |---|---|---|---|
 | 3 | GetVersion | 0 | AX = 5F03h (Windows 3.95), DX = DOS version 070Ah |
+| 1, 137 | FatalExit, FatalAppExit | 2, 6 | logged, then the process ends |
+| 4 | LocalInit | 6 | returns 1; there is no local heap of ours |
 | 15 | GlobalAlloc | 6 | (flags, size) -> handle; our handle is a data selector over the block; 40h = zero it |
 | 16 | GlobalReAlloc | 8 | (handle, size, flags) -> same handle, contents kept |
 | 17 | GlobalFree | 2 | 0 on success |
 | 18 | GlobalLock | 2 | DX:AX = handle:0 |
 | 19, 20, 21 | GlobalUnlock, GlobalSize, GlobalHandle | 2 | size = limit + 1 |
 | 47* | GetModuleHandle | 4 | name (or 0:handle) -> module handle |
+| 48 | GetModuleUsage | 2 | the module's reference count |
 | 49 | GetModuleFileName | 8 | (handle, buffer, size) |
 | 50* | GetProcAddress | 6 | (handle, name or 0:ordinal) -> 16:16 |
 | 57, 58 | GetProfileInt/String | 10/18 | WIN.INI |
 | 60*, 61*, 62* | FindResource, LoadResource, LockResource | 10, 4, 2 | section 2; the loaded resource is a global block |
+| 81, 85 | _lclose, _lopen | 2, 6 | through CreateFile; the Win32 handle is the HFILE (they fit 16 bits here), FFFFh on failure |
 | 88* | lstrcpy | 8 | returns the destination |
+| 91 | InitTask | 0 | returns 1 (DLLs that link a C startup import it) |
+| 95 | LoadLibrary | 4 | an NE module. A name without a directory is tried as given, then in the directory of the module whose code calls, then in the system directory (`ATI2DRAE.DRV` loads its `ATI2I9AE.DLL` so) |
+| 102 | DOS3Call | 0 | register based, as INT 21h. Our choice: AH=30h answers 7.10 (AX=0A07h, BX=FF00h); other functions are logged and not served |
 | 115* | OutputDebugString | 4 | to our debug log |
 | 127* | GetPrivateProfileInt | 14 | (section, key, default, file) |
 | 128, 129 | Get/WritePrivateProfileString | 22, 16 | |
+| 131 | GetDOSEnvironment | 0 | DX:AX = an empty environment |
 | 132, 178 | GetWinFlags, `__WINFLAGS` | 0, constant | WF_PMODE, WF_CPU486, WF_ENHANCED, WF_80x87 (our choice of CPU bit) |
+| 149 | GetVersionEx | 4 | fills an OSVERSIONINFO of the size it states: 4.10, build 040A07CEh, platform 1 (Windows) |
+| 166 | WinExec | 6 | refused (returns 2) |
 | 170* | AllocCStoDSAlias | 2 | a data selector with the same base and limit |
 | 171 | AllocDStoCSAlias | 2 | the reverse |
 | 174*, 181, 182, 190*, 195*, 179, 194, 183, 193 | `__A000H`, `__B000H`, `__B800H`, `__E000H`, `__C000H`, `__D000H`, `__F000H`, `__0000H`, `__0040H` | constants | selectors (64 KiB) for those real-mode segments, written by offset or selector fixups |
@@ -181,6 +191,7 @@ Pascal `RETF`. Those imported by the observed drivers are marked *.
 | 217*, 218, 220*, 224*, 225*, 226* | RegOpenKey, RegCreateKey, RegCloseKey, RegQueryValue, RegQueryValueEx, RegSetValueEx | 12, 12, 4, 16, 24, 24 | the registry through ADVAPI32; keys are 32-bit on both sides |
 | 216*, 219*, 221, 222, 223*, 227 | RegEnumKey, RegDeleteKey, RegSetValue, RegDeleteValue, RegEnumValue, RegFlushKey | 16, 8, 20, 8, 32, 4 | as above. Names and data come back through a buffer of ours and only the bytes they take are written to the caller: drivers pass a size larger than what is left of their stack segment (our 32-bit API checks the whole buffer and would answer 87) |
 | 513, 514, 515, 516 | LoadLibraryEx32W, FreeLibrary32W, GetProcAddress32W, GetVDMPointer32W | 12, 4, 8, 6 | the generic thunk entry points: a 32-bit DLL's handle and procedures, a 16:16 pointer's flat address |
+| 517 | CallProc32W | variable | (p1, ..., pn, proc, convert, n), Pascal: calls the 32-bit stdcall `proc(p1, ..., pn)`; bit i of `convert` marks parameter n - i as a 16:16 pointer to translate; the caller's 12 + 4n bytes are popped |
 | 230*, 231, 191, 192, 197, 198, 23, 24 | page locks, fixing, segment locks | 2 | nothing to do: nothing moves or swaps |
 
 USER (built in, ordinals as Windows exports them):
@@ -276,8 +287,54 @@ our choice). What it does so far:
 - Every access to a minidriver's surface goes between its
   `deBeginAccess` and `deEndAccess`.
 - Text: `DIB_ExtTextOut` and `DIB_ExtTextOutExt` (below).
-- Not yet: `StrBlt`, `GetCharWidth`, `DibBlt`, stretching, `BitmapBits`,
-  the software cursor.
+- Stretching: `DIB_StretchBlt(lpDestDev, x, y, cx, cy, lpSrcDev, sx, sy,
+  scx, scy, dwRop3, lpPBrush, lpDrawMode, lpClipRect)` (ordinal 27, 40
+  bytes) and `DIB_StretchDIBits(lpDestDev, fGet, x, y, cx, cy, sx, sy,
+  scx, scy, lpBits, lpBitmapInfo, lpTranslate, dwRop3, lpPBrush,
+  lpDrawMode, lpClipRect)` (ordinal 28, 50 bytes), from the prototypes in
+  `dibeng.h`. A negative extent mirrors that axis (the rectangle then
+  ends at the given coordinate, as in GDI). Every ROP3, brushes and the
+  same colour conversions as `BitBlt`; a DIB's colours come from its
+  colour table, or from `lpTranslate` (an index -> physical colour table
+  of WORDs) when given. The source rectangle of a bottom-up DIB is
+  counted from its bottom line, as GDI's `StretchDIBits` counts it. The
+  pixel is the nearest one (`STRETCH_DELETESCANS`); when the DRAWMODE's
+  `StretchBltMode` (offset 36) is `STRETCH_ANDSCANS` (1) or
+  `STRETCH_ORSCANS` (2) and the image shrinks, the source pixels that
+  fall on one destination pixel are ANDed or ORed (our choice: the
+  halftone mode is treated as deleting scans). `fGet` (reading bits
+  back) and RLE or unknown DIB formats return -1 so that GDI does them
+  itself (our choice; our GDI32 never asks the driver for those).
+- The software cursor, for minidrivers without a hardware one, which
+  forward `SetCursor`, `MoveCursor` and `CheckCursor` to
+  `DIB_SetCursorExt(lpCursorShape, lpDevice)` (102),
+  `DIB_MoveCursorExt(absX, absY, lpDevice)` (103) and
+  `DIB_CheckCursorExt(lpDevice)` (104). The shape is GDI's `CURSORSHAPE`
+  (Wine's `CURSORICONINFO`): hot spot x and y, width, height, width
+  bytes (WORDs), planes and bits per pixel (BYTEs), then the AND mask
+  and the XOR mask. A monochrome cursor has both masks with the width
+  bytes given; a colour cursor (bits per pixel equal to the screen's) has
+  a 1 bpp AND mask with word aligned rows and the XOR mask in the
+  screen's format (our reading of the layout; a colour cursor of another
+  depth is refused and nothing is shown). AND 0 / XOR 0 is black, 0 / 1
+  white, 1 / 0 the screen, 1 / 1 the screen inverted (32 bpp: the top
+  byte stays). The engine draws the cursor into the surface and keeps
+  the pixels under it; a null shape takes it off. At most 64x64 (our
+  choice).
+- Cursor exclusion: every access of the engine to the cursor's surface
+  whose rectangle touches the cursor takes it off, and the last matching
+  end of access draws it again (with the new position, if it moved in
+  between). `DIB_BeginAccess(lpDevice, left, top, right, bottom, wFlags)`
+  (105) and `DIB_EndAccess(lpDevice, wFlags)` (106) do the same for a
+  minidriver's own drawing when `wFlags` has `CURSOREXCLUDE` (8);
+  `FB_ACCESS` is 1. A minidriver may use them as its `deBeginAccess` /
+  `deEndAccess`. The engine still calls the minidriver's callbacks with
+  `FB_ACCESS` only (our choice: what Windows 98's engine passes is not
+  documented; drivers with a hardware cursor have nothing to exclude).
+  `DIB_CheckCursorExt` draws a cursor that an access or a BUSY surface
+  kept off. The cursor's state is per process (our choice, until our
+  USER32 moves the cursor through the driver).
+- Not yet: `StrBlt`, `GetCharWidth`, `DibBlt`, `BitmapBits`.
 
 ### Text
 
@@ -323,8 +380,11 @@ out only the visible columns and rows, from the clipped left edge at that
 alignment, and passes a clip equal to the bitmap. The callbacks run with
 the DS the minidriver called the engine with.
 
-`W16TEST` checks CreateDIBPDevice, ColorInfo, RealizeObject, Output and
-BitBlt on a memory DIB.
+`W16TEST` checks CreateDIBPDevice, ColorInfo, RealizeObject, Output,
+BitBlt, ExtTextOut, StretchBlt (enlarged, mirrored, shrunk and clipped),
+StretchDIBits (an 8 bpp bottom-up DIB), the software cursor (shape,
+move, exclusion by BitBlt and by `DIB_BeginAccess`, hiding) on memory
+DIBs.
 
 ## 6. The display driver's entry points
 
@@ -495,3 +555,43 @@ copy, kept outside the repository:
   driver did not find the linear frame buffer usable. What it needs for
   that is still open (none of: DPMI 0800h, VDD API calls beyond 83h,
   PCI configuration ports, DISPLAYINFO flags changes it).
+
+ATI's own Windows 9x Mach64 driver (`ATI2DRAE.DRV` with `ATI2VXAE.VXD`
+and `ATI2I9AE.DLL`, from ATI's package for Rage Pro, LT Pro, XL and Rage
+Mobility), on 86Box's Rage Pro:
+
+- An unprovided import points to 0:0, so calling it faults with a
+  general protection error at the call. `ATI2DRAE.DRV` calls KERNEL 149
+  (GetVersionEx) at the start of `Enable`; with it provided the driver
+  goes on.
+- `Enable(InquireInfo)` reads its devnode and keys as `ATIR3.DRV` does,
+  about 70 tuning values, writes `ErrorMessage`, calls DIB_Enable, makes
+  a selector of its own (AllocSelector, PrestoChangoSelector,
+  SetSelectorBase/Limit) and then calls VDD API 83h several times with
+  ECX = 475C0000h + n (n = 0 to 3) and EDX = devnode, then with ECX = 15h.
+  For these the mini-VDD reports the frame buffer (ESI = E2000000h, EDI =
+  800000h), allocates two flat LDT selectors (data, then code, base 0,
+  4 GB) and returns them in ECX and EDX, and re-bases the driver's data
+  selector onto its own memory with `_SetDescriptor` (see
+  [vxd-services.md](vxd-services.md) section 13).
+- It then loads `ATI2I9AE.DLL` (an NE DLL, module name `ATI2I9AB`; KERNEL
+  imports only), whose startup calls LocalInit, LockSegment, GetVersion,
+  DOS3Call AH=30h and GetDOSEnvironment. The driver gets
+  `IDC_EnableCRTController` from it by name. The DLL reads the video BIOS
+  through selectors at C0000h and B0000h, reads the chip's
+  CONFIG_CHIP_ID, MEM_CNTL, CONFIG_STAT0 and CONFIG_CNTL registers
+  through block I/O, looks for per-device keys
+  `Display\Settings\<device id with \ as _>` (and `..._0001`) under
+  HKEY_CURRENT_USER and HKEY_CURRENT_CONFIG and its own options under
+  `HKLM\Software\ATI Technologies\Driver\0000\Dal`, then the driver
+  frees the DLL and `Enable(InquireInfo)` returns 0. On the laptops'
+  Rage Mobility the same code finds its chip; whether the desktop Rage
+  Pro of 86Box is simply not one of its chips is open.
+
+NeoMagic's Windows 98 driver (`NMGC5.DRV`, mini-VDD `NMGC5VDD.VXD`): the
+driver imports only KERNEL and DIBENG entry points we provide and its
+LibMain succeeds. Without the chip (QEMU) the mini-VDD fails its
+Sys_Dynamic_Device_Init after mapping A0000h and calling INT 10h
+AX=4F14h (a NeoMagic VBE OEM function; QEMU's BIOS answers 100h), and
+`Enable(InquireInfo)` fails.
+
