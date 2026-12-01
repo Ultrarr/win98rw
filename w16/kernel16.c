@@ -42,7 +42,7 @@ static u16 galloc(u32 size, int zero)
     if (!size)
         size = 1;
     u32 alloc = (size + 0xFFF) & ~0xFFFu;
-    void *p = VirtualAlloc(0, alloc, MEM_COMMIT, PAGE_READWRITE);
+    void *p = mem_alloc(alloc);
     if (!p)
         return 0;
     if (zero)
@@ -54,7 +54,7 @@ static u16 galloc(u32 size, int zero)
             glob[i].size = size;
             return glob[i].sel;
         }
-    VirtualFree(p, 0, MEM_RELEASE);
+    mem_free(p);
     return 0;
 }
 
@@ -85,7 +85,7 @@ static u32 GlobalReAlloc16(struct w16frame *f)    /* (h, size, flags) */
     /* keep the old handle: point it at the new block */
     u16 old = glob[i].sel;
     w16_sel_set(old, glob[j].lin, size - 1);
-    VirtualFree((void *)glob[i].lin, 0, MEM_RELEASE);
+    mem_free((void *)glob[i].lin);
     glob[i].lin = glob[j].lin;
     glob[i].size = size;
     w16_sel_free(glob[j].sel);
@@ -99,7 +99,7 @@ static u32 GlobalFree16(struct w16frame *f)
     if (i < 0)
         return A(f, 0);
     w16_sel_free(glob[i].sel);
-    VirtualFree((void *)glob[i].lin, 0, MEM_RELEASE);
+    mem_free((void *)glob[i].lin);
     glob[i].sel = 0;
     return 0;
 }
@@ -221,6 +221,8 @@ static u32 GetModuleHandle16(struct w16frame *f)  /* (name) */
         name[n++] = s[i];
     name[n] = 0;
     struct w16mod *m = w16_find(name);
+    if (w16_trace)
+        w16_log("  GetModuleHandle(%s) -> %x", name, m ? m->hmod : 0);
     return m ? m->hmod : 0;
 }
 
@@ -241,8 +243,13 @@ static u32 GetProcAddress16(struct w16frame *f)   /* (h, name) */
     segptr p = D(f, 0);
     if (!m)
         return 0;
-    if (!SELOF(p))
+    if (!SELOF(p)) {
+        if (w16_trace)
+            w16_log("  GetProcAddress(%s, %u)", m->name, OFFOF(p));
         return w16_proc(m, OFFOF(p));
+    }
+    if (w16_trace)
+        w16_log("  GetProcAddress(%s, %s)", m->name, (const char *)w16_lin(p));
     return w16_proc_name(m, w16_lin(p));
 }
 

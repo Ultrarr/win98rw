@@ -106,8 +106,10 @@ static inline u32 rop3_apply(u32 code, u32 p, u32 s, u32 d)
 
 static void begin(struct dc *d)
 {
-    if (d->s->is_screen)
+    if (d->s->is_screen) {
         cursor_hide();
+        drv_sync();
+    }
 }
 
 void fill_span(struct dc *d, int x0, int x1, int y, u32 v, int rop2)
@@ -136,11 +138,20 @@ void fill_span(struct dc *d, int x0, int x1, int y, u32 v, int rop2)
 
 void fill_rect(struct dc *d, const RECT *rc, u32 v, int rop2)
 {
-    begin(d);
+    int hw = drv_on && d->s->is_screen && rop2 == R2_COPYPEN && d->s->bpp == 8;
+    if (hw)
+        cursor_hide();              /* the CPU waits for the blitter only when it draws */
+    else
+        begin(d);
     for (int i = 0; i < d->eff.n; i++) {
         RECT x;
         if (!rc_and(&x, &d->eff.r[i], rc))
             continue;
+        if (hw && (x.bottom - x.top >= 4 || (x.right - x.left) * (x.bottom - x.top) >= 64)) {
+            drv_fill(&x, v);
+            continue;
+        }
+        drv_sync();
         if (rop2 == R2_COPYPEN && d->s->bpp == 8) {
             for (int y = x.top; y < x.bottom; y++)
                 memset(row(d->s, y) + x.left, (int)v, (unsigned)(x.right - x.left));
@@ -821,9 +832,23 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
     if (sw < 0) { sx += sw; sw = -sw; }
     if (sh < 0) { sy += sh; sh = -sh; }
     struct surf *ds = dd->s;
+    if (drv_on && src == ds && ds->is_screen && code == 0xCC && dw == sw && dh == sh && !fx && !fy &&
+        dd->eff.n == 1) {
+        RECT x, full;
+        rc_set(&full, dx, dy, dx + dw, dy + dh);
+        if (rc_and(&x, &dd->eff.r[0], &full)) {
+            cursor_hide();
+            int ax = sx + (x.left - dx), ay = sy + (x.top - dy);
+            if (ax >= 0 && ay >= 0 && ax + (x.right - x.left) <= ds->w && ay + (x.bottom - x.top) <= ds->h) {
+                drv_copy(x.left, x.top, ax, ay, x.right - x.left, x.bottom - x.top);
+                return;
+            }
+        }
+    }
     begin(dd);
     if (src->is_screen && !ds->is_screen)
         cursor_hide();
+    drv_sync();
     /* the source pixel -> destination pixel table for palette sources */
     u32 map[256];
     int use_map = src->bpp <= 8;

@@ -309,6 +309,7 @@ EXPORT int WINAPI SetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, const voi
         return 0;
     if (b->is_screen)
         cursor_hide();
+    drv_sync();
     int full = s.h;
     if (bmi->bmiHeader.biHeight > 0) {
         /* bottom-up: bits hold rows full-start-lines .. full-start-1 */
@@ -363,6 +364,7 @@ EXPORT int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void *bit
         return 0;
     if (b->is_screen)
         cursor_hide();
+    drv_sync();
     int full = s.h;
     struct surf t = s;
     t.w = imin(s.w, b->w);

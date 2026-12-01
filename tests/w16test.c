@@ -67,6 +67,10 @@ void __stdcall start(void)
             trace = 1;
         else if (p[0] == '/' && (p[1] | 0x20) == 'e')
             enable = 1;
+        else if (p[0] == '/' && (p[1] | 0x20) == 'i')
+            enable = 2;             /* InquireInfo only */
+        else if (p[0] == '/' && (p[1] | 0x20) == 'n')
+            enable = 3;             /* enable, but do not draw */
         else if (p[0] == '/' && (p[1] | 0x20) == 'l') {
             load = p + 2;
             while (*load == ' ')
@@ -122,7 +126,7 @@ void __stdcall start(void)
             say("\r\n");
             /* then Enable(lpDevice, EnableDevice, ...) into a PDEVICE */
             static unsigned char pdev[8192];
-            if ((u16)gi[13] && (u16)gi[13] <= sizeof pdev) {
+            if (enable != 2 && (u16)gi[13] && (u16)gi[13] <= sizeof pdev) {
                 u32 pd = W16_MapLS(pdev, sizeof pdev);
                 u16 b[9] = { (u16)(pd >> 16), (u16)pd, 0, (u16)(pt >> 16), (u16)pt, 0, 0, 0, 0 };
                 r = W16_CallProc(W16_GetProcAddress(m, (const char *)5), b, 9, 0);
@@ -140,7 +144,7 @@ void __stdcall start(void)
                 say(", bpp ");
                 hex(((const unsigned char *)pdev)[9]);
                 say("\r\n");
-                if ((u16)r) {
+                if ((u16)r && enable == 1) {
                     /* draw through the driver: a red brush, PATCOPY, then
                      * a screen to screen copy */
                     static unsigned char lb[8] = { 0, 0, 0xFF, 0, 0, 0 }, pb[1024];

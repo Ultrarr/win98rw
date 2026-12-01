@@ -247,7 +247,9 @@ void disp_init(void)
         get_font(3, font8, 128 * 8);
         get_font(4, font8 + 128 * 8, 128 * 8);
     }
-    if (on && rm_int && xfer && map_phys && vbe_mode(w, h)) {
+    if (on && drv_init()) {
+        mode_set = 1;
+    } else if (on && rm_int && xfer && map_phys && vbe_mode(w, h)) {
         mode_set = 1;
     } else if (on && rm_int) {
         struct rm r = { 0 };
@@ -275,6 +277,7 @@ void disp_exit(void)
         return;
     display_owner(0);
     mode_set = 0;
+    drv_exit();
     struct rm r = { 0 };
     r.eax = 0x0003;
     rm_int(0x10, &r);
@@ -285,7 +288,7 @@ void disp_exit(void)
 static void cursor_forget(void);
 EXPORT void WINAPI W98RW_GdiRestoreMode(void)
 {
-    if (!mode_set || dd_owned)
+    if (!mode_set || dd_owned || drv_on)    /* a driver: not yet */
         return;
     struct rm r = { 0 };
     if (vbe_num >= 0) {
@@ -317,6 +320,7 @@ void cursor_hide(void)
 {
     if (!cur_drawn)
         return;
+    drv_sync();
     cur_drawn = 0;
     for (int y = 0; y < CUR_H; y++)
         for (int x = 0; x < CUR_W; x++) {
@@ -330,6 +334,7 @@ static void cursor_draw(void)
 {
     if (cur_drawn || !cur_on || !screen.is_screen)
         return;
+    drv_sync();
     cur_drawn = 1;
     for (int y = 0; y < CUR_H; y++) {
         int n = (int)strlen(arrow[y]);
