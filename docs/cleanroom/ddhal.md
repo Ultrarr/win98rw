@@ -178,3 +178,54 @@ QEMU `-vga cirrus`, 640x480x8, the driver enabled by `W16TEST /N /D`
   SetColorKey, GetBltStatus, GetFlipStatus, UpdateOverlay,
   SetOverlayPosition). Without `DriverInit` first the 32-bit entries are
   0 and the flags say so.
+- With our DDRAW over these tables (section 7) the whole `DXTEST /T`
+  passes on the driver; surfaces in video memory are filled and copied
+  by `CIRRUSMM.DLL`'s Blt (every call HANDLED). Speed in QEMU, 256x256x8
+  between two surfaces in video memory (`DXTEST /T /H`): 14 500 copies
+  and 14 900 fills per second through the HAL, 22 500 and 30 200 by our
+  HEL on the same card through VESA. QEMU emulates the blitter on the
+  CPU, so there it is slower than our blitters; on real hardware the
+  chip blits while the CPU goes on.
+
+## 7. DDRAW.DLL over the HAL (our design)
+
+`w32/ddraw/native.c`. After the HEL has started, DDRAW looks for the HAL
+when GDI32 runs the screen on a hosted display driver (W16HOST.DLL is
+loaded and the driver answers `QUERYESCSUPPORT(DCICOMMAND)`), and makes
+the escapes of section 2 in that order: `DDVERSIONINFO`,
+`DDGET32BITDRIVERNAME`, LoadLibrary of the named DLL (its own name, then
+the system folder) and its entry point with dwContext,
+`DDNEWCALLBACKFNS` with W16DDHAL's three functions, then
+`DDCREATEDRIVEROBJECT`, which must call `DDHAL_SetInfo`.
+`W98RW_DDHAL=0` skips all of it (the HEL only).
+
+- **Video memory.** The driver's `fpPrimary` must be GDI32's frame
+  buffer and its mode the desktop's, or DDRAW stays on the HEL. The
+  first linear heap becomes the HEL's heap: DDRAW allocates surfaces
+  itself, as the DDK allows when CreateSurface returns NOTHANDLED; the
+  driver's CreateSurface and DestroySurface are not called (our choice
+  for this version: neither the Cirrus driver nor the test driver needs
+  them for plain surfaces).
+- **Callbacks used**, each only when its flag says it is 32-bit:
+  Blt, when the destination (and the source, if any) are in video
+  memory and the driver's own caps cover the operation (`DDCAPS_BLT`,
+  `DDCAPS_BLTCOLORFILL` for fills, `DDCAPS_COLORKEY` for colour keys,
+  `DDCAPS_BLTSTRETCH` for different sizes; DDFX, depth, alpha and
+  rotation never); a copy without a raster operation is passed as
+  `DDBLT_ROP` with `SRCCOPY`. Lock: HANDLED with `lpSurfData` is the
+  driver's pointer, NOTHANDLED (the driver only waited for its blitter)
+  lets DDRAW compute it, an error other than `DDERR_UNSUPPORTED` is the
+  program's. Unlock, GetBltStatus, GetFlipStatus, GetScanLine,
+  WaitForVerticalBlank (not `DDWAITVB_BLOCKBEGINEVENT`). What the
+  driver does not handle, the HEL does.
+- **Caps** programs see: the HEL's, with the driver's `dwCaps`,
+  `dwCaps2`, `dwCKeyCaps` and `dwFXCaps` added; `dwVidMemTotal` counts
+  the card's memory as the HEL does (screen and heap).
+- **Mode changes** go through the HEL (VESA). The driver's state then no
+  longer matches the screen, so the HAL is off until the desktop's mode
+  is back (our choice until GDI32 changes modes through the driver).
+- CI: the hand-made `W16DISP.DRV` (`tests/w16disp.asm`) is GDI32's
+  screen, 640x480x8 in memory with 512 KiB of "video memory" after it,
+  and `W16THAL.DLL` its 32-bit half, which fills and copies 8-bit
+  surfaces and counts its calls; `DXTEST /T /H` checks which operations
+  reach it.

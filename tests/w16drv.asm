@@ -357,7 +357,7 @@ s_hal:  db      'W16THAL.DLL', 0
 s_entry: db     'DriverInit', 0
         align   4
 setinfo: dd     0
-shared: times 4 dd 0                    ; the 32-bit DLL writes its functions here
+shared: times 8 dd 0                    ; the 32-bit DLL writes its functions here
 ddcb:   dd      48, 2                   ; DDHAL_DDCALLBACKS: CreateSurface is 32-bit
         times 10 dd 0
 surfcb: dd      64, 20h                 ; DDHAL_DDSURFACECALLBACKS: Blt
