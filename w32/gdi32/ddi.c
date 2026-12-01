@@ -144,6 +144,7 @@ void vbe_scan(void)
         }
     }
     dbgout("gdi: %d video modes, %u KiB of video memory\n", vbe_nmodes, vram_bytes >> 10);
+    accel_init();                   /* our chip driver, if we have one for the card */
 }
 
 /* the card's memory, mapped once for all processes */
@@ -169,6 +170,8 @@ u8 *vbe_map(const struct w98rw_mode *m)
 }
 
 u32 vbe_phys(const struct w98rw_mode *m) { return m->phys; }
+u32 vbe_vram_bytes(void) { return vram_bytes; }
+void vbe_set_vram_bytes(u32 n) { vram_bytes = n; }
 
 static u32 vram_of(const struct w98rw_mode *m)
 {

@@ -520,6 +520,13 @@ static int vbe_dispi(int index)
     return v;
 }
 
+/* the card's own mode register, on QEMU's standard VGA (Bochs DISPI, id B0Cxh)
+ * only: other cards (-vga cirrus) answer -1 */
+static int dispi_bpp(void)
+{
+    return (vbe_dispi(0) & 0xFFF0) == 0xB0C0 ? vbe_dispi(3) : -1;
+}
+
 /* The desktop in 16, 24 and 32 bits per pixel through ChangeDisplaySettings
  * and back to the registry's mode: the mode list, WM_DISPLAYCHANGE, the
  * card's mode, the window repainted in the new depth, colours, a DIB and a
@@ -541,8 +548,8 @@ static void test_depths(HWND w, int testmode)
                 found = 1;
         }
         if (!found) {
-            if (depth[k] == 24)
-                continue;           /* not every card has 24 bpp */
+            if (depth[k] != 16)
+                continue;           /* not every card has 24 or 32 bpp (QEMU's Cirrus has no 32) */
             wsprintfA(b, "EnumDisplaySettingsA: no %dx%dx%d", sw, sh, depth[k]);
             fail(86, b);
         }
@@ -564,8 +571,8 @@ static void test_depths(HWND w, int testmode)
         int bpp = GetDeviceCaps(sdc, BITSPIXEL);
         if (bpp != depth[k] || (GetDeviceCaps(sdc, RASTERCAPS) & RC_PALETTE) || GetDeviceCaps(sdc, HORZRES) != sw)
             fail(89, "GetDeviceCaps after a depth change");
-        if (testmode && vbe_dispi(3) != depth[k]) {
-            wsprintfA(b, "the card is at %d bpp, want %d", vbe_dispi(3), depth[k]);
+        if (testmode && dispi_bpp() >= 0 && dispi_bpp() != depth[k]) {
+            wsprintfA(b, "the card is at %d bpp, want %d", dispi_bpp(), depth[k]);
             fail(90, b);
         }
         if (got_dispchange != depth[k] || dispchange_w != sw)
@@ -632,7 +639,7 @@ static void test_depths(HWND w, int testmode)
         __asm__ volatile("inb %w1, %b0" : "=a"(r) : "d"(0x3C9));
         __asm__ volatile("inb %w1, %b0" : "=a"(g) : "d"(0x3C9));
         __asm__ volatile("inb %w1, %b0" : "=a"(bl) : "d"(0x3C9));
-        if (r != 0 || g != 32 || bl != 32 || vbe_dispi(3) != 8)
+        if (r != 0 || g != 32 || bl != 32 || (dispi_bpp() >= 0 && dispi_bpp() != 8))
             fail(99, "palette not in the DAC after the depth changes");
     }
     HDC dc = GetDC(w);
