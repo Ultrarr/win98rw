@@ -8,10 +8,16 @@
  * target; no depth buffer or a 16-bit one tested with LESS/LESSEQUAL,
  * written or not; no texture, a texture modulated with the vertex colour
  * or a texture alone (wrapped power-of-two textures, point sampled); no
- * blending, alpha blending or adding.
+ * blending, alpha blending or adding. The textured loops come in a
+ * point-sampled and a bilinear version; with MMX (the Pentium MMX and
+ * Pentium II builds) the bilinear filter works on all four channels of a
+ * texel at once, with the same arithmetic and results as the C version.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "rast.h"
+#ifdef __MMX__
+#include <mmintrin.h>
+#endif
 
 /* ------------------------------------------------------------- helpers */
 
@@ -325,7 +331,7 @@ void span_generic(struct span *in)
 
 enum { TG_565, TG_555, TG_32, TG_8 };
 enum { Z_NONE, Z_TW, Z_T };             /* 16-bit depth: none, test and write, test only */
-enum { TX_NONE, TX_MOD, TX_SEL };
+enum { TX_NONE, TX_MOD, TX_SEL, TX_S16 };   /* S16: the texture alone, copied in the target's format */
 enum { BL_NONE, BL_ALPHA, BL_ADD, BL_TEST };    /* TEST: no blending, alpha test */
 
 /* fast-path parameters that are not worth a loop of their own (swctx):
@@ -337,13 +343,70 @@ enum { BL_NONE, BL_ALPHA, BL_ADD, BL_TEST };    /* TEST: no blending, alpha test
  * (t * (c + 1)) >> 8: exact for white, so a white triangle can use the
  * texture-only loop (tri.c) and look the same. */
 
-#define FAST(NAME, TG, ZM, TX, BL)                                                              \
+/* the bilinear filter of the fast loops: a wrapped power-of-two level;
+ * the same arithmetic as tex_sample (9-bit weights, rounding down) */
+#ifdef __MMX__
+/* weight w and 256 - w in all four words */
+static __m64 wtab[256][2];
+
+static void wtab_init(void)
+{
+    for (int f = 0; f < 256; f++) {
+        wtab[f][0] = _mm_set1_pi16((short)f);
+        wtab[f][1] = _mm_set1_pi16((short)(256 - f));
+    }
+    _mm_empty();
+}
+
+static inline DWORD bilin(const DWORD *tx, int lw, int wm, int hm, int u, int v)
+{
+    int uu = u - 0x8000, vv = v - 0x8000;
+    DWORD x0 = ((DWORD)uu >> 16) & (DWORD)wm, x1 = (x0 + 1) & (DWORD)wm;
+    DWORD y = (DWORD)vv >> 16;
+    DWORD r0 = (y & (DWORD)hm) << lw, r1 = ((y + 1) & (DWORD)hm) << lw;
+    const __m64 *fx = wtab[(uu >> 8) & 255], *fy = wtab[(vv >> 8) & 255];
+    __m64 z = _mm_setzero_si64();
+    __m64 wx = fx[0], iwx = fx[1], wy = fy[0], iwy = fy[1];
+    __m64 a = _mm_unpacklo_pi8(_mm_cvtsi32_si64((int)tx[r0 + x0]), z);
+    __m64 b = _mm_unpacklo_pi8(_mm_cvtsi32_si64((int)tx[r0 + x1]), z);
+    __m64 c = _mm_unpacklo_pi8(_mm_cvtsi32_si64((int)tx[r1 + x0]), z);
+    __m64 d = _mm_unpacklo_pi8(_mm_cvtsi32_si64((int)tx[r1 + x1]), z);
+    /* products stay under 65536: words, added without carry out */
+    __m64 top = _mm_srli_pi16(_mm_add_pi16(_mm_mullo_pi16(a, iwx), _mm_mullo_pi16(b, wx)), 8);
+    __m64 bot = _mm_srli_pi16(_mm_add_pi16(_mm_mullo_pi16(c, iwx), _mm_mullo_pi16(d, wx)), 8);
+    __m64 r = _mm_srli_pi16(_mm_add_pi16(_mm_mullo_pi16(top, iwy), _mm_mullo_pi16(bot, wy)), 8);
+    return (DWORD)_mm_cvtsi64_si32(_mm_packs_pu16(r, z));
+}
+#define BILIN_END() _mm_empty()
+#else
+static void wtab_init(void) {}
+static inline DWORD bilin(const DWORD *tx, int lw, int wm, int hm, int u, int v)
+{
+    int uu = u - 0x8000, vv = v - 0x8000;
+    DWORD x0 = ((DWORD)uu >> 16) & (DWORD)wm, x1 = (x0 + 1) & (DWORD)wm;
+    DWORD y = (DWORD)vv >> 16;
+    DWORD r0 = (y & (DWORD)hm) << lw, r1 = ((y + 1) & (DWORD)hm) << lw;
+    DWORD fx = ((DWORD)uu >> 8) & 255, fy = ((DWORD)vv >> 8) & 255, ifx = 256 - fx, ify = 256 - fy;
+    DWORD c00 = tx[r0 + x0], c10 = tx[r0 + x1], c01 = tx[r1 + x0], c11 = tx[r1 + x1];
+    /* two channels at a time: 0x00RR00BB and 0x00AA00GG */
+    DWORD rbt = ((c00 & 0xFF00FF) * ifx + (c10 & 0xFF00FF) * fx) >> 8 & 0xFF00FF;
+    DWORD rbb = ((c01 & 0xFF00FF) * ifx + (c11 & 0xFF00FF) * fx) >> 8 & 0xFF00FF;
+    DWORD agt = (((c00 >> 8) & 0xFF00FF) * ifx + ((c10 >> 8) & 0xFF00FF) * fx) >> 8 & 0xFF00FF;
+    DWORD agb = (((c01 >> 8) & 0xFF00FF) * ifx + ((c11 >> 8) & 0xFF00FF) * fx) >> 8 & 0xFF00FF;
+    DWORD rb = (rbt * ify + rbb * fy) >> 8 & 0xFF00FF, ag = (agt * ify + agb * fy) >> 8 & 0xFF00FF;
+    return rb | ag << 8;
+}
+#define BILIN_END() ((void)0)
+#endif
+
+#define FAST(NAME, TG, ZM, TX, BL, LN)                                                          \
 static void NAME(struct span *s)                                                                \
 {                                                                                               \
-    enum { AL = BL == BL_ALPHA || BL == BL_TEST, CL = TX != TX_SEL };                           \
+    enum { AL = BL == BL_ALPHA || BL == BL_TEST, CL = TX != TX_SEL && TX != TX_S16 };           \
     struct swctx *c = s->c;                                                                     \
     const struct swlevel *t = s->lv[0];                                                         \
     const DWORD *tx = TX ? t->argb : 0;                                                         \
+    const WORD *t16 = TX == TX_S16 ? c->tex16 + (t->argb - c->tex[0]->mem) : 0; (void)t16;       \
     int lw = TX ? t->lw : 0, wm = TX ? t->wmask : 0, hm = TX ? t->hmask : 0;                   \
     enum { BPP = TG == TG_32 ? 4 : TG == TG_8 ? 1 : 2 };                                        \
     struct pal8 *pal = c->t.pal; (void)pal;                                                     \
@@ -352,6 +415,7 @@ static void NAME(struct span *s)                                                
     int r = s->r, g = s->g, b = s->b, a = s->a, dr = s->dr, dg = s->dg, db = s->db, da = s->da; \
     int u = s->u[0], v = s->v[0], du = s->du[0], dv = s->dv[0];                                 \
     int amode = AL ? c->fp_amode : 0, amin = AL ? c->fp_amin : 0, zl = ZM ? c->fp_zless : 0;    \
+    int ck = LN ? c->tex[0]->keyed : 0; (void)ck;                                               \
     (void)tx; (void)lw; (void)wm; (void)hm; (void)u; (void)v; (void)du; (void)dv;               \
     (void)amode; (void)amin; (void)zl; (void)zp; (void)z; (void)dz; (void)a; (void)da;          \
     (void)r; (void)g; (void)b; (void)dr; (void)dg; (void)db;                                    \
@@ -362,11 +426,25 @@ static void NAME(struct span *s)                                                
             if (zz + (DWORD)zl > *(WORD *)zp)                                                   \
                 goto skip;                                                                      \
         }                                                                                       \
+        if (TX == TX_S16) {                                                                     \
+            *(WORD *)d = t16[((((DWORD)v >> 16) & hm) << lw) + (((DWORD)u >> 16) & wm)];          \
+            if (ZM == Z_TW)                                                                     \
+                *(WORD *)zp = (WORD)zz;                                                         \
+            goto skip;                                                                          \
+        }                                                                                       \
         int cr, cg, cb, ca = 255; (void)ca;                                                     \
         if (TX) {                                                                               \
-            DWORD tc = tx[((((DWORD)v >> 16) & hm) << lw) + (((DWORD)u >> 16) & wm)];           \
-            if (!tc)                                                                            \
-                goto skip;                                                                      \
+            DWORD tc;                                                                           \
+            if (LN) {                                                                           \
+                /* keyed: the nearest texel decides, so the key keeps sharp edges */            \
+                if (ck && !tx[((((DWORD)v >> 16) & hm) << lw) + (((DWORD)u >> 16) & wm)])       \
+                    goto skip;                                                                  \
+                tc = bilin(tx, lw, wm, hm, u, v);                                               \
+            } else {                                                                            \
+                tc = tx[((((DWORD)v >> 16) & hm) << lw) + (((DWORD)u >> 16) & wm)];             \
+                if (!tc)                                                                        \
+                    goto skip;                                                                  \
+            }                                                                                   \
             if (TX == TX_MOD) {                                                                 \
                 cr = (int)(((tc >> 16) & 255) * (DWORD)((r >> 16) + 1)) >> 8;                   \
                 cg = (int)(((tc >> 8) & 255) * (DWORD)((g >> 16) + 1)) >> 8;                    \
@@ -425,27 +503,41 @@ static void NAME(struct span *s)                                                
         if (AL && (TX != TX_SEL ? 1 : amode)) a += da;                                          \
         if (TX) { u += du; v += dv; }                                                           \
     }                                                                                           \
+    if (LN)                                                                                     \
+        BILIN_END();                                                                            \
 }
 
-#define FAST_BL(P, TG, ZM, TX) \
-    FAST(P##_n, TG, ZM, TX, BL_NONE) FAST(P##_a, TG, ZM, TX, BL_ALPHA) FAST(P##_d, TG, ZM, TX, BL_ADD) \
-    FAST(P##_t, TG, ZM, TX, BL_TEST)
-#define FAST_TX(P, TG, ZM) FAST_BL(P##_0, TG, ZM, TX_NONE) FAST_BL(P##_m, TG, ZM, TX_MOD) FAST_BL(P##_s, TG, ZM, TX_SEL)
+#define FAST_BL(P, TG, ZM, TX, LN) \
+    FAST(P##_n, TG, ZM, TX, BL_NONE, LN) FAST(P##_a, TG, ZM, TX, BL_ALPHA, LN) FAST(P##_d, TG, ZM, TX, BL_ADD, LN) \
+    FAST(P##_t, TG, ZM, TX, BL_TEST, LN)
+#define FAST_TX(P, TG, ZM) FAST_BL(P##_0, TG, ZM, TX_NONE, 0) FAST_BL(P##_m, TG, ZM, TX_MOD, 0) \
+    FAST_BL(P##_s, TG, ZM, TX_SEL, 0)
+#define FAST_TXL(P, TG, ZM) FAST_TX(P, TG, ZM) FAST_BL(P##_lm, TG, ZM, TX_MOD, 1) FAST_BL(P##_ls, TG, ZM, TX_SEL, 1)
 #define FAST_Z(P, TG) FAST_TX(P##_zn, TG, Z_NONE) FAST_TX(P##_zw, TG, Z_TW) FAST_TX(P##_zt, TG, Z_T)
-FAST_Z(f565, TG_565)
-FAST_Z(f555, TG_555)
-FAST_Z(f32, TG_32)
-FAST_Z(f8, TG_8)
+#define FAST_ZL(P, TG) FAST_TXL(P##_zn, TG, Z_NONE) FAST_TXL(P##_zw, TG, Z_TW) FAST_TXL(P##_zt, TG, Z_T)
+FAST_ZL(f565, TG_565)
+FAST_ZL(f555, TG_555)
+FAST_ZL(f32, TG_32)
+FAST_Z(f8, TG_8)                        /* 8 bits: bilinear goes to the generic loop */
 
 #define L_BL(P) { P##_n, P##_a, P##_d, P##_t }
 #define L_TX(P) { L_BL(P##_0), L_BL(P##_m), L_BL(P##_s) }
 #define L_Z(P) { L_TX(P##_zn), L_TX(P##_zw), L_TX(P##_zt) }
 static const span_fn fast_table[4][3][3][4] = { L_Z(f565), L_Z(f555), L_Z(f32), L_Z(f8) };
+/* the texture alone in the target's format: 565 or 555, no blending */
+FAST(c565_zn, TG_565, Z_NONE, TX_S16, BL_NONE, 0) FAST(c565_zw, TG_565, Z_TW, TX_S16, BL_NONE, 0)
+FAST(c565_zt, TG_565, Z_T, TX_S16, BL_NONE, 0) FAST(c555_zn, TG_555, Z_NONE, TX_S16, BL_NONE, 0)
+FAST(c555_zw, TG_555, Z_TW, TX_S16, BL_NONE, 0) FAST(c555_zt, TG_555, Z_T, TX_S16, BL_NONE, 0)
+static const span_fn s16_table[2][3] = { { c565_zn, c565_zw, c565_zt }, { c555_zn, c555_zw, c555_zt } };
+/* bilinear: [target, not 8 bits][depth][TX_MOD - 1, TX_SEL - 1][blend] */
+#define LL_TX(P) { L_BL(P##_lm), L_BL(P##_ls) }
+#define LL_Z(P) { LL_TX(P##_zn), LL_TX(P##_zw), LL_TX(P##_zt) }
+static const span_fn lin_table[3][3][2][4] = { LL_Z(f565), LL_Z(f555), LL_Z(f32) };
 
 /* -------------------------------------------------------------- choice */
 
 /* what stage 0 does if it reduces to one of the fast forms; -1 if not */
-static int stage_form(struct swctx *c, int *amode)
+static int stage_form(struct swctx *c, int *amode, int *lin)
 {
     const DWORD *t = c->tss[0];
     DWORD cop = t[D3DTSS_COLOROP], aop = t[D3DTSS_ALPHAOP];
@@ -475,9 +567,11 @@ static int stage_form(struct swctx *c, int *amode)
             return am == 1 ? TX_NONE : -1;
         return -1;
     }
+    /* bilinear loops when both filters are linear; one of each is the generic loop's */
     if (!c->tex[0]->pow2 || t[D3DTSS_ADDRESSU] != D3DTADDRESS_WRAP || t[D3DTSS_ADDRESSV] != D3DTADDRESS_WRAP ||
-        c->maglin[0] || c->minlin[0] || c->mip[0] == 2)
+        c->maglin[0] != c->minlin[0] || c->mip[0] == 2)
         return -1;
+    *lin = c->maglin[0];
     *amode = am;
     if (cop == D3DTOP_MODULATE && ((c1 == D3DTA_TEXTURE && IS_DIF(c2)) || (c2 == D3DTA_TEXTURE && IS_DIF(c1))))
         return TX_MOD;
@@ -491,6 +585,8 @@ static int stage_form(struct swctx *c, int *amode)
 
 /* the loop for the context's states, without specular and fog (the
  * triangle code uses the generic loop when a triangle needs them) */
+void span_init(void) { wtab_init(); }
+
 span_fn span_pick(struct swctx *c, int *fast)
 {
     *fast = 0;
@@ -509,8 +605,8 @@ span_fn span_pick(struct swctx *c, int *fast)
              (c->rs[D3DRENDERSTATE_ZFUNC] == D3DCMP_LESSEQUAL || c->rs[D3DRENDERSTATE_ZFUNC] == D3DCMP_LESS))
         zm = c->zwrite ? Z_TW : Z_T;
     else return span_generic;
-    int amode = 1;
-    int tx = stage_form(c, &amode);
+    int amode = 1, lin = 0;
+    int tx = stage_form(c, &amode, &lin);
     if (tx < 0)
         return span_generic;
     if (tx == TX_NONE)
@@ -541,7 +637,21 @@ span_fn span_pick(struct swctx *c, int *fast)
     c->fp_amode = amode;
     c->fp_amin = amin;
     *fast = 1;
+    if (lin && tx != TX_NONE) {
+        if (tg == TG_8)
+            return span_generic;
+        if (tx == TX_MOD)
+            c->span_white = lin_table[tg][zm][TX_SEL - 1][bl];
+        return lin_table[tg][zm][tx - 1][bl];
+    }
+    /* an opaque texture alone on a 16-bit target: copied in its format */
+    span_fn s16 = NULL;
+    if ((tg == TG_565 || tg == TG_555) && bl == BL_NONE && (tx == TX_SEL || tx == TX_MOD) && !c->tex[0]->keyed &&
+        (c->tex16 = tex_get16(c->tex[0], tg == TG_555)) != NULL)
+        s16 = s16_table[tg == TG_555][zm];
     if (tx == TX_MOD)
-        c->span_white = fast_table[tg][zm][TX_SEL][bl];
+        c->span_white = s16 ? s16 : fast_table[tg][zm][TX_SEL][bl];
+    if (tx == TX_SEL && s16)
+        return s16;
     return fast_table[tg][zm][tx][bl];
 }

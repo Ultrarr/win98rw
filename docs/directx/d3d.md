@@ -196,15 +196,33 @@ primitives become DrawPrimitives2 commands.
   `PASS`) through `STENCILWRITEMASK`; without it the depth test comes
   first (cheaper).
 - Pixel loops: a generic one (`span_generic`: all stages, alpha test,
-  specular, fog, all blend factors, all depth functions) and 144
+  specular, fog, all blend factors, all depth functions) and 222
   specialised loops from one macro for the common cases: 565/555/32-bit
-  or 8-bit palettized target; no Z, or 16-bit Z LESS/LESSEQUAL with or without writes; no
-  texture, texture × vertex colour, or texture only (WRAP, power of two,
-  point sampling); no blending, alpha, additive, or alpha test without
-  blending. The loop is chosen when the state changes; a triangle with
-  specular or fog goes through the generic loop, and a white triangle
-  with "texture × colour" through the "texture only" loop (the
-  multiplication is done so that on white the result is the same).
+  or 8-bit palettized target; no Z, or 16-bit Z LESS/LESSEQUAL with or
+  without writes; no texture, texture × vertex colour, or texture only
+  (WRAP, power of two, point or bilinear sampling with both filters
+  alike, nearest mipmap level); no blending, alpha, additive, or alpha
+  test without blending. Bilinear loops exist for the 16- and 32-bit
+  targets (8-bit targets take the generic loop for it). The loop is
+  chosen when the state changes; a triangle with specular or fog goes
+  through the generic loop, and a white triangle with "texture × colour"
+  through the "texture only" loop (the multiplication is done so that on
+  white the result is the same).
+- Bilinear filtering in the specialised loops uses the generic loop's
+  arithmetic (9-bit weights, two channels per 32-bit multiply), so both
+  give the same pixels. In the Pentium MMX and Pentium II builds
+  (`CPU=pmmx`, `CPU=p2`, see [BUILD.md](../BUILD.md)) it is MMX code
+  instead: the four texels unpacked to words, weights from a 256-entry
+  table, the same results again; `EMMS` at the end of each scanline. The
+  486 build has no MMX code (our choice: one build runs everywhere, the
+  others are for CPUs that have it). The other loops stay scalar: with
+  colours kept at 8.16 precision, packing them for MMX costs what the
+  three multiplications it would save do.
+- Textures in the target's format: an opaque texture (no colour key)
+  drawn alone with no blending on a 565 or 555 target is also kept as
+  16-bit texels, so the loop copies a word per pixel. The copy is made on
+  first use and again after the texture changes, and counts against the
+  texture budget.
 - 8-bit targets: the loops work in RGB as for the other targets. A
   pixel is written as the nearest palette entry (distance weighted
   3:4:2 for red, green, blue) of its colour cut to 15 bits; a table of
@@ -268,8 +286,8 @@ dropped at any time and is rebuilt on the next use.
 
 ## What is not there yet
 
-- MMX versions of the loops (the MMX device is the same code for now)
-  and fast bilinear sampling.
+- MMX in the loops other than the bilinear filter (see above), and the
+  linear mipmap filter in specialised loops.
 - Hardware drivers (stage DX-7) and the choice of "HAL": for now the
   software rasterizer can be shown to programs as a "Direct3D HAL"
   (`W98RW_D3DHAL=1` or `HKLM\Software\win98rw\Direct3D`,

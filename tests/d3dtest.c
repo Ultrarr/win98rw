@@ -807,6 +807,30 @@ static void t_dx7_more(void)
         IDirectDrawSurface7_Release(mt);
     }
 
+    /* a texture drawn alone on a 16-bit target is copied in its format:
+       the copy follows changes to the texture, and the colour key */
+    {
+        IDirectDrawSurface7 *t = mk7(dd, 8, 8, 16, DDSCAPS_TEXTURE);
+        fill7(t, 8, 8, 0xF800);
+        HR(IDirect3DDevice7_SetTexture(dev, 0, t), D3D_OK);
+        clear(dev, 0);
+        quad(v, 0, 0, 16, 16, 0.5f, 0xFFFFFFFF);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 8, 8, 0xFF0000, 0);
+        fill7(t, 8, 8, 0x001F);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 8, 8, 0x0000FF, 0);
+        DDCOLORKEY ck = { 0x001F, 0x001F };
+        HR(IDirectDrawSurface7_SetColorKey(t, DDCKEY_SRCBLT, &ck), DD_OK);
+        rs(dev, D3DRENDERSTATE_COLORKEYENABLE, TRUE);
+        clear(dev, 0x00FF00);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 8, 8, 0x00FF00, 0);
+        rs(dev, D3DRENDERSTATE_COLORKEYENABLE, FALSE);
+        HR(IDirect3DDevice7_SetTexture(dev, 0, NULL), D3D_OK);
+        IDirectDrawSurface7_Release(t);
+    }
+
     /* managed textures: where they live is the runtime's business */
     {
         DDSURFACEDESC2 d;
@@ -1543,6 +1567,20 @@ static void t_speed(void)
     DWORD kpix = (DWORD)((unsigned long long)n * W * H * 1000 / (ms ? ms : 1) / 1000);
     note("speed textured perspective fill: %u.%u Mpixels/s (%u frames 640x480 in %u ms)", (unsigned)(kpix / 1000),
          (unsigned)(kpix % 1000 / 100), (unsigned)n, (unsigned)ms);
+    /* the same with the bilinear filter */
+    tss(dev, 0, D3DTSS_MAGFILTER, D3DTFG_LINEAR);
+    tss(dev, 0, D3DTSS_MINFILTER, D3DTFN_LINEAR);
+    t0 = GetTickCount();
+    n = 0;
+    do {
+        draw(dev, D3DPT_TRIANGLELIST, q, 6);
+        n++;
+    } while ((ms = GetTickCount() - t0) < 400);
+    kpix = (DWORD)((unsigned long long)n * W * H * 1000 / (ms ? ms : 1) / 1000);
+    note("speed bilinear textured fill: %u.%u Mpixels/s (%u frames 640x480 in %u ms)", (unsigned)(kpix / 1000),
+         (unsigned)(kpix % 1000 / 100), (unsigned)n, (unsigned)ms);
+    tss(dev, 0, D3DTSS_MAGFILTER, D3DTFG_POINT);
+    tss(dev, 0, D3DTSS_MINFILTER, D3DTFN_POINT);
     HR(IDirect3DDevice7_SetTexture(dev, 0, NULL), D3D_OK);
     rs(dev, D3DRENDERSTATE_ZENABLE, D3DZB_TRUE);
 
