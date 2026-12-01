@@ -4,12 +4,14 @@
 
 #define DEV(i) ((struct dev8 *)(i))
 
-static HRESULT hr8(HRESULT h)
+static HRESULT hr8_(const char *f, HRESULT h)
 {
     if (SUCCEEDED(h))
         return D3D_OK;
+    DC_TRACE("d3d8: %s failed (%x)\n", f, (unsigned)h);
     return h;
 }
+#define hr8(h) hr8_(__func__, h)
 
 /* ------------------------------------------------------------ core glue */
 
@@ -846,12 +848,14 @@ static HRESULT WINAPI GetCurrentTexturePalette(IDirect3DDevice8 *This, UINT *n)
     return D3D_OK;
 }
 
-static HRESULT draw_hr(HRESULT h)
+static HRESULT draw_hr_(const char *f, HRESULT h)
 {
     if (SUCCEEDED(h))
         return D3D_OK;
+    DC_TRACE("d3d8: %s failed (%x)\n", f, (unsigned)h);
     return h == DC_OUTOFMEMORY ? E_OUTOFMEMORY : D3DERR_INVALIDCALL;
 }
+#define draw_hr(h) draw_hr_(__func__, h)
 
 static HRESULT WINAPI DrawPrimitive(IDirect3DDevice8 *This, D3DPRIMITIVETYPE pt, UINT start, UINT n)
 {

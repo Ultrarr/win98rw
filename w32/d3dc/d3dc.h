@@ -23,6 +23,10 @@
 #define D3DC_H
 #include "../lib/mini.h"
 
+/* W98RW_D3DTRACE=1: the front ends log failed calls on the debug console */
+extern int dc_trace;
+#define DC_TRACE(...) do { if (dc_trace) dbgout(__VA_ARGS__); } while (0)
+
 /* HRESULTs, the same numbers in DirectX 7, 8 and 9 (facility 876h) */
 #define DC_HR(c) ((HRESULT)(0x88760000u | (c)))
 #define DC_OK 0

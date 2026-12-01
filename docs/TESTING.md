@@ -28,7 +28,7 @@ first line names the build. Each artifact contains:
   longer fit on 1.44 MB); not needed on real hardware. `interactive.img`
   lacks the files only the automatic tests need (CRTTEST, NLSTEST,
   W16TEST, W16HOST, REGTEST), the tests that do not depend on the
-  hardware (CONTEST, DOSWTEST) and Direct3D (`D3DIM.DLL`, D3DTEST). The DLLs that Winamp and IrfanView need
+  hardware (CONTEST, DOSWTEST) and Direct3D (`D3DIM.DLL`, D3DTEST, `D3D8.DLL`, D3D8TEST). The DLLs that Winamp and IrfanView need
   (`COMCTL32.DLL`, `COMDLG32.DLL`, `SHELL32.DLL`, `OLE32.DLL`,
   `VERSION.DLL`, `WSOCK32.DLL`, `WINSPOOL.DRV`) and `APPTEST.EXE` are on
   `test.img` only: to try the programs on a laptop, copy these DLLs next
@@ -173,6 +173,8 @@ display modes, surfaces, `Blt` with colour keys, stretching and clipping,
 The screen changes modes several times; expect `DXTEST: PASS`.
 `W32RUN D3DTEST` (`test.img` only, with `D3DIM.DLL`) checks Direct3D 3–7
 on the software rasterizer with pixel checks; expect `D3DTEST: PASS`.
+`W32RUN D3D8TEST` (`test.img` only, with `D3D8.DLL`) checks Direct3D 8
+and its vertex shaders the same way; expect `D3D8TEST: PASS`.
 Switches for comparing code paths: `SET W98RW_DDCPU=486` (or `pentium`,
 `mmx`) and `SET W98RW_D3DSPAN=generic`
 ([directx/ddraw.md](directx/ddraw.md), [directx/d3d.md](directx/d3d.md)).

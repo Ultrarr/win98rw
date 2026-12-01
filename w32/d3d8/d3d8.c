@@ -342,7 +342,11 @@ static HRESULT WINAPI d_CreateDevice(IDirect3D8 *This, UINT a, D3DDEVTYPE t, HWN
         if (!be_get_caps(&c) || !(c.dev_caps & D3DDEVCAPS_HWTRANSFORMANDLIGHT))
             return D3DERR_INVALIDCALL;  /* no T&L on this device, as on Windows 98 */
     }
-    return dev8_create(D3D8(This), focus, flags, pp, out);
+    HRESULT hr = dev8_create(D3D8(This), focus, flags, pp, out);
+    if (FAILED(hr))
+        DC_TRACE("d3d8: CreateDevice %ux%u format %u flags %x failed (%x)\n", (unsigned)pp->BackBufferWidth,
+                 (unsigned)pp->BackBufferHeight, (unsigned)pp->BackBufferFormat, (unsigned)flags, (unsigned)hr);
+    return hr;
 }
 
 const IDirect3D8Vtbl d3d8_vt = {
