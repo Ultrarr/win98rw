@@ -43,5 +43,11 @@ struct accel_ops {
 void *kdrv_map(u32 phys, u32 size, u32 cache);
 u32 vbe_vram_bytes(void);
 void vbe_set_vram_bytes(u32 n);
+/* port I/O and the engine, modelled by chiptest: chip_written after each
+ * register write of a chip file that starts several blits at a time */
+#define CHIP_HOST
+void outb_(u16 p, u8 v);
+u8 inb_(u16 p);
+void chip_written(u32 r);
 static inline char *strncpy_(char *d, const char *s, unsigned n) { strncpy(d, s, n - 1); d[n - 1] = 0; return d; }
 #endif

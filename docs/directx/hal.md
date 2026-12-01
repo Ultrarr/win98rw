@@ -158,6 +158,46 @@ arithmetic (offsets, pitches, coordinates, the direction of overlapping
 copies, the key). Whether the chip agrees, the start-up check finds on
 the laptop ([TESTING.md](../TESTING.md#chip-drivers-on-the-laptops)).
 
+## C&T HiQV (65550, 69000)
+
+`ct.c`: the BitBLT engine of the Chips and Technologies HiQV chips: the
+65550 (Libretto 70CT), 65554, 65555, 68554, 69000 and 69030. Its
+registers are memory-mapped 4 MiB after the start of the frame buffer
+(PCI BAR 0 + 400000h) and are only written: some chips before the 69000
+lock up when they are read, so those report busy through the extension
+register XR20 (ports 3D6h/3D7h), which also holds the engine's depth. The
+driver sets that depth for each blit: the pixels' for a fill or a keyed
+copy, 8 bpp for a plain copy, which it does as bytes.
+
+| | |
+|---|---|
+| fills | 8, 16 bpp (a solid pattern in the foreground colour) |
+| copies | any depth (as bytes), both directions |
+| source colour key | 8, 16 bpp; overlapping keyed copies that must run backwards go to the CPU |
+| limits | 65,535 bytes wide and high, pitches up to 65,535 bytes; the first 8 MiB |
+
+## NeoMagic (NM2200)
+
+`neomagic.c`: the BitBLT engine of the NeoMagic MagicMedia chips: the
+NM2200 (VAIO PCG-C1X), NM2230, NM2360 and NM2380. The registers are
+memory-mapped at PCI BAR 1, after the extended registers are unlocked
+(GR09 = 26h); the engine takes linear byte addresses, one pitch for both
+sides and widths in pixels. X.org's driver found that it copies some
+rectangles wider than 64 pixels wrong near the ends of the lines, so
+copies are done in strips of 64 pixels, in the order that reads each
+strip before another overwrites it.
+
+| | |
+|---|---|
+| fills | 8, 16 bpp |
+| copies | 8, 16 bpp; 24 bpp as bytes; both directions; the same pitch on both sides |
+| source colour key | 8, 16 bpp (`SRC_TRANS`: whether the engine compares colour sources too, the start-up check finds out) |
+| limits | 65,535 pixels wide and high, pitches up to 65,535 bytes |
+
+`chiptest` has models of both engines too, and checks the ports and
+registers each driver leaves (XR20's depth, GR09's unlock, NeoMagic's
+strips of at most 64 pixels).
+
 ## Speed
 
 CI runs `video.img` on QEMU's 5446 (`scripts/test-qemu.sh`, 486 and
@@ -212,8 +252,7 @@ and 4 KiB copied by its DMA engine into the device and back).
 
 ## Not yet
 
-- C&T 65550/69000, NeoMagic NM2200, ATI Mach64/Rage Pro 2D; overlays
-  (YUY2/UYVY); a hardware cursor.
+- Overlays (YUY2/UYVY); a hardware cursor.
 - Text through the blitter's colour expansion for GDI.
 - 3D: the Rage Pro / Rage Mobility M1 and the Radeon M6 as Direct3D
   DrawPrimitives2 drivers (DX-7).

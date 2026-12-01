@@ -6,9 +6,10 @@
  * use the same blitter. GDI32's data is shared by every process, so one
  * lock serialises the users.
  *
- * A chip file (cirrus.c, radeon.c, mach64.c) only programs registers; this file checks
- * the rectangles against the card's memory and what the chip can do, and
- * keeps track of whether the blitter may still be working (sync).
+ * A chip file (cirrus.c, radeon.c, mach64.c, ct.c, neomagic.c) only
+ * programs registers; this file checks the rectangles against the card's
+ * memory and what the chip can do, and keeps track of whether the blitter
+ * may still be working (sync).
  * Not used while a Windows 98 display driver has the screen (drv.c), nor
  * when W98RW_ACCEL=0.
  *
@@ -170,10 +171,19 @@ static void WINAPI a_sync(void)
     unlock();
 }
 
-static void idle(void)
+/* 0 if the blitter is still busy after about a second */
+static int idle(void)
 {
-    for (int n = 0; n < 10000000 && ops.busy(); n++)
-        ;
+    for (int n = 0; n < 1000000; n++)
+        if (!ops.busy())
+            return 1;
+    return 0;
+}
+
+static void hung(void)
+{
+    dbgout("gdi: %s never finishes a blit: not used\n", acc.name);
+    acc.fill_bpp = acc.copy_bpp = acc.srckey_bpp = 0;
 }
 
 /* the chip on the last 4 KiB it reaches: a fill, a copy and a keyed copy
@@ -195,7 +205,8 @@ static void selftest(void)
     for (int i = 0; i < 1024; i++)
         p[i] = 0x1111;
     int ok = (acc.fill_bpp & 4) && ops.fill(t, 64, 2, 8, 2, 0xA5C3);
-    idle();
+    if (!idle())
+        return hung();
     if (ok && !(p[0] == 0xA5C3 && p[7] == 0xA5C3 && p[32 + 7] == 0xA5C3 && p[8] == 0x1111 && p[64] == 0x1111)) {
         dbgout("gdi: %s: fills do not work\n", acc.name);
         acc.fill_bpp = 0;
@@ -204,13 +215,15 @@ static void selftest(void)
     for (int i = 0; i < 16; i++)
         p[128 + i] = (u16)i;
     ok = (acc.copy_bpp & 4) && ops.copy(t + 512, 64, t + 256, 64, 2, 16, 1, 0, 0);
-    idle();
+    if (!idle())
+        return hung();
     if (ok && !(p[256] == 0 && p[256 + 15] == 15 && p[256 + 16] == 0x1111 && p[255] == 0x1111)) {
         dbgout("gdi: %s: copies do not work\n", acc.name);
         acc.copy_bpp = acc.srckey_bpp = 0;
     }
     ok = (acc.srckey_bpp & 4) && ops.copy(t + 768, 64, t + 256, 64, 2, 16, 1, W98RW_ACCEL_SRCKEY, 5);
-    idle();
+    if (!idle())
+        return hung();
     if (ok && !(p[384 + 5] == 0x1111 && p[384 + 4] == 4 && p[384 + 6] == 6 && p[384 + 16] == 0x1111)) {
         dbgout("gdi: %s: no source colour key\n", acc.name);
         acc.srckey_bpp = 0;
@@ -234,7 +247,8 @@ static void probe(void)
     acc.size = sizeof acc;
     acc.vendor = p.vendor;
     acc.device = p.device;
-    if (!cirrus_probe(&p, &acc, &ops) && !radeon_probe(&p, &acc, &ops) && !mach64_probe(&p, &acc, &ops))
+    if (!cirrus_probe(&p, &acc, &ops) && !radeon_probe(&p, &acc, &ops) && !mach64_probe(&p, &acc, &ops) &&
+        !ct_probe(&p, &acc, &ops) && !neomagic_probe(&p, &acc, &ops))
         return;
     /* the whole memory, through the frame buffers' own mapping */
     struct w98rw_mode m = { 0 };

@@ -1,6 +1,7 @@
 /* chiptest: the chip files of our 2D accelerator drivers that no emulator
- * in CI has (w32/gdi32/mach64.c), on the build machine, against a model
- * of the chip's blitter written from the same public register
+ * in CI has (w32/gdi32/mach64.c, ct.c,
+ * neomagic.c), on the build machine, against a
+ * model of the chip's blitter written from the same public register
  * descriptions: the registers a fill or a copy leaves behind are carried
  * out pixel by pixel in the order the chip walks them (so overlapping
  * copies show whether the driver chose the direction right), and the
@@ -14,6 +15,8 @@
 #include "chip/gdi.h"
 
 int mach64_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
+int ct_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
+int neomagic_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
 
 #define VRAM (4u << 20)
 static u8 vram[VRAM], ref[VRAM];
@@ -27,6 +30,29 @@ void *kdrv_map(u32 phys, u32 size, u32 cache)
 }
 u32 vbe_vram_bytes(void) { return vram_bytes; }
 void vbe_set_vram_bytes(u32 n) { vram_bytes = n; }
+
+/* the extension registers of C&T (index 3D6h, data 3D7h), the VGA
+ * graphics controller's (3CEh, 3CFh) */
+static u8 xr_index, xrs[256], gr_index, grs[256];
+void outb_(u16 p, u8 v)
+{
+    if (p == 0x3CE)
+        gr_index = v;
+    else if (p == 0x3CF)
+        grs[gr_index] = v;
+    else if (p == 0x3D6)
+        xr_index = v;
+    else if (p == 0x3D7)
+        xrs[xr_index] = v;
+    else
+        printf("chiptest: out %x\n", p), exit(1);
+}
+u8 inb_(u16 p)
+{
+    if (p == 0x3D7)
+        return xrs[xr_index];
+    printf("chiptest: in %x\n", p), exit(1);
+}
 
 static uint32_t seed = 4242;
 static uint32_t rnd(uint32_t n)
@@ -92,6 +118,91 @@ static void mach64_run(void)
             putpx(vram, dbase + (u32)y * dpitch + (u32)x * (u32)bypp, bypp, v);
         }
 }
+
+/* ------------------------------------------------ the C&T HiQV model */
+
+static u32 br(int n) { return regs[n]; }
+
+static void ct_run(void)
+{
+    u32 cmd = br(4), rop = cmd & 0xFF, xr20 = xrs[0x20];
+    int bypp = (int)((xr20 >> 4) & 3) + 1;
+    EXPECT(!(xr20 & 2) && bypp <= 3, "C&T: XR20 %x", xr20);
+    EXPECT(br(3) == 0, "C&T: BR03 %x", br(3));
+    EXPECT(!(cmd & ~0xC43FFu), "C&T: BR04 %x", cmd);
+    u32 dpitch = br(0) >> 16, spitch = br(0) & 0xFFFF, src = br(6) & 0x7FFFFF, dst = br(7) & 0x7FFFFF;
+    u32 h = br(8) >> 16, wb = br(8) & 0xFFFF;
+    EXPECT(wb % (u32)bypp == 0, "C&T: %u bytes at %d bytes a pixel", wb, bypp);
+    u32 mask = bypp == 3 ? 0xFFFFFF : bypp == 2 ? 0xFFFF : 0xFF;
+    if (rop == 0xF0) {
+        EXPECT((cmd & 0xC0000) == 0xC0000 && !(cmd & 0x4300), "C&T: fill %x", cmd);
+        for (u32 j = 0; j < h; j++)
+            for (u32 i = 0; i < wb; i += (u32)bypp)
+                putpx(vram, dst + j * dpitch + i, bypp, br(2) & mask);
+        return;
+    }
+    EXPECT(rop == 0xCC && !(cmd & 0xC0000), "C&T: ROP %x", cmd);
+    int back = (cmd & 0x100) != 0, up = (cmd & 0x200) != 0, keyed = (cmd & 0x4000) != 0;
+    EXPECT(!(keyed && back), "C&T: keyed right to left");
+    /* right to left the addresses are of the last byte: walk the bytes */
+    for (u32 j = 0; j < h; j++) {
+        u32 s = up ? src - j * spitch : src + j * spitch, d = up ? dst - j * dpitch : dst + j * dpitch;
+        if (back) {
+            for (u32 i = 0; i < wb; i++)
+                vram[d - i] = vram[s - i];
+            continue;
+        }
+        for (u32 i = 0; i < wb; i += (u32)bypp) {
+            u32 v = getpx(vram, s + i, bypp);
+            if (!keyed || v != (br(1) & mask))
+                putpx(vram, d + i, bypp, v);
+        }
+    }
+}
+
+/* ---------------------------------------------- the NeoMagic model */
+
+static void neo_run(void)
+{
+    u32 stat = regs[0], cntl = regs[1], xp = regs[2], fg = regs[3], pitch = regs[5];
+    int bypp = (int)(stat >> 24 & 3);
+    EXPECT(grs[9] == 0x26, "NeoMagic: locked");
+    EXPECT(bypp && !(stat & 0xFCFFFFFFu), "NeoMagic: BLTSTAT %x", stat);
+    EXPECT((pitch >> 16) == (pitch & 0xFFFF), "NeoMagic: pitch %x", pitch);
+    EXPECT((cntl & 0xFFFF0000u) == 0x800C0000u && !(cntl & ~0x800C001Fu), "NeoMagic: BLTCNTL %x", cntl);
+    if (!bypp)
+        return;
+    pitch &= 0xFFFF;
+    u32 src = regs[0x24 / 4], dst = regs[0x2C / 4], h = regs[0x30 / 4] >> 16, w = regs[0x30 / 4] & 0xFFFF;
+    u32 mask = bypp == 3 ? 0xFFFFFF : bypp == 2 ? 0xFFFF : 0xFF;
+    if (cntl & 8) {
+        EXPECT(!(cntl & 0x17), "NeoMagic: fill %x", cntl);
+        for (u32 j = 0; j < h; j++)
+            for (u32 i = 0; i < w; i++)
+                putpx(vram, dst + j * pitch + i * (u32)bypp, bypp, fg & mask);
+        return;
+    }
+    int dec = (cntl & 0x13) != 0, keyed = (cntl & 4) != 0;
+    EXPECT(!dec || (cntl & 0x13) == 0x13, "NeoMagic: directions %x", cntl);
+    EXPECT(w <= 64, "NeoMagic: a copy %u pixels wide", w);
+    for (u32 j = 0; j < h; j++)
+        for (u32 i = 0; i < w; i++) {
+            u32 o = dec ? (u32)bypp * i + pitch * j : 0, s = dec ? src - o : src + (u32)bypp * i + pitch * j;
+            u32 d = dec ? dst - o : dst + (u32)bypp * i + pitch * j;
+            u32 v = getpx(vram, s, bypp);
+            if (!keyed || v != (xp & mask))
+                putpx(vram, d, bypp, v);
+        }
+}
+
+/* the NeoMagic engine starts on XYEXT */
+void chip_written(u32 r)
+{
+    if (r == 0x30)
+        neo_run();
+}
+
+static void nothing(void) { }
 
 /* ---------------------------------------------------------- the test */
 
@@ -177,6 +288,29 @@ int main(void)
     }
     regs[(0x400 + 0x310) / 4] = 0;   /* FIFO empty, engine idle */
     run(a.name, &o, &a, mach64_run);
+
+    /* the 65550 of the Libretto 70CT, its BitBLT engine left at 16 bpp */
+    struct pci_dev c = { .vendor = 0x102C, .device = 0x00E0, .bar = { 0xE0000000u } };
+    memset(regs, 0, sizeof regs);
+    memset(&a, 0, sizeof a);
+    memset(&o, 0, sizeof o);
+    xrs[0x20] = 0x10;
+    if (!ct_probe(&c, &a, &o)) {
+        printf("chiptest: ct_probe failed\n");
+        return 1;
+    }
+    run(a.name, &o, &a, ct_run);
+
+    /* the NM2200 of the VAIO PCG-C1X */
+    struct pci_dev n = { .vendor = 0x10C8, .device = 0x0005, .bar = { 0xE0000000u, 0xE1000000u } };
+    memset(regs, 0, sizeof regs);
+    memset(&a, 0, sizeof a);
+    memset(&o, 0, sizeof o);
+    if (!neomagic_probe(&n, &a, &o)) {
+        printf("chiptest: neomagic_probe failed\n");
+        return 1;
+    }
+    run(a.name, &o, &a, nothing);
     if (fails)
         return 1;
     printf("chiptest: PASS\n");

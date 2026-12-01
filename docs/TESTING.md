@@ -412,13 +412,16 @@ and says so: boot without them.
 Our own drivers for the display chips' blitters ([directx/hal.md](directx/hal.md))
 are tested in CI on QEMU's Cirrus Logic 5446 and Radeon 7000. On a laptop
 with a chip we have a driver for (today: the Libretto 20CT, Cirrus Logic
-CL-GD7548; the VAIO PCG-C1MW and the Flybook A33i, ATI Radeon Mobility
-M6; the VAIO PCG-C1VP and PCG-Z505LE, ATI Rage Mobility M1), from
+CL-GD7548; the Libretto 70CT, C&T 65550; the VAIO PCG-C1X, NeoMagic
+NM2200; the VAIO PCG-C1MW and the Flybook A33i, ATI Radeon Mobility M6;
+the VAIO PCG-C1VP and PCG-Z505LE, ATI Rage Mobility M1), from
 `interactive.img`:
 
 1. `W32RUN DXTEST`. It shows moving sprites for eight seconds, then the
-   summary. Expect `DXTEST: device Cirrus Logic CL-GD7548` (on a chip we
-   have no driver for: `win98rw DirectDraw HEL`), the speed lines, and
+   summary. Expect `DXTEST: device` with the chip's name (`Cirrus Logic
+   CL-GD7548`, `C&T 65550`, `NeoMagic MagicMedia 256AV (NM2200)`, ...;
+   on a chip we have no driver for: `win98rw DirectDraw HEL`), the speed
+   lines, and
    `DXTEST: PASS`. Note any garbage on the screen during the sprites.
    Look in the log for `gdi: ... fills do not work`, `copies do not
    work` or `no source colour key`: the check at start-up found the chip

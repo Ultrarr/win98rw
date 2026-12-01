@@ -516,9 +516,9 @@ $(B)/host/mixtest: tests/host/mixtest.c w32/dsound/mixk.c w32/dsound/mixmmx.c w3
 	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter %.c,$^)
 
 # the chip files no emulator in CI has, against models of their blitters
-$(B)/host/chiptest: tests/host/chiptest.c tests/host/chip/gdi.h w32/gdi32/mach64.c
+$(B)/host/chiptest: tests/host/chiptest.c tests/host/chip/gdi.h w32/gdi32/mach64.c w32/gdi32/ct.c w32/gdi32/neomagic.c
 	@mkdir -p $(B)/host
-	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -include tests/host/chip/gdi.h -o $@ tests/host/chiptest.c w32/gdi32/mach64.c
+	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -include tests/host/chip/gdi.h -o $@ tests/host/chiptest.c w32/gdi32/mach64.c w32/gdi32/ct.c w32/gdi32/neomagic.c
 
 hosttest: $(B)/host/cfgtest $(B)/host/cregtest $(B)/host/mixtest $(B)/host/chiptest $(B)/TESTVXD.VXD
 	$(B)/host/cfgtest $(B)/host/scratch tests/drivers/TESTDRV.INF $(B)/TESTVXD.VXD
