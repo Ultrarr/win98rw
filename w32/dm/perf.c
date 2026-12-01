@@ -2214,7 +2214,7 @@ static ULONG WINAPI a_release(IDirectMusicAudioPath *t)
     }
     return (ULONG)r;
 }
-static HRESULT WINAPI a_object(IDirectMusicAudioPath *t, DWORD pch, DWORD stage, DWORD buf, REFGUID g, WORD i,
+static HRESULT WINAPI a_object(IDirectMusicAudioPath *t, DWORD pch, DWORD stage, DWORD buf, REFGUID g, DWORD i,
                                REFIID r, void **o)
 {
     struct apath *a = ap_(t);
@@ -2288,7 +2288,9 @@ static HRESULT WINAPI a_convert(IDirectMusicAudioPath *t, DWORD in, DWORD *out)
     *out = in < a->count ? a->base + in : in;
     return S_OK;
 }
-static const IDirectMusicAudioPathVtbl path_vt = { a_qi, a_addref, a_release, a_object, a_activate, a_volume, a_convert };
+/* (void *): older mingw-w64 headers declare the index of the audiopath's
+   GetObjectInPath as a WORD, newer ones (and the SDK) as a DWORD. */
+static const IDirectMusicAudioPathVtbl path_vt = { a_qi, a_addref, a_release, (void *)a_object, a_activate, a_volume, a_convert };
 
 static struct apath *path_new(struct perf *p, DWORD pchs)
 {
