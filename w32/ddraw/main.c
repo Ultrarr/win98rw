@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define INITGUID
 #include "dd.h"
+#include <d3d.h>
 
 int dd_trace;
 
@@ -86,6 +87,71 @@ EXPORT HRESULT WINAPI DirectDrawEnumerateExW(LPDDENUMCALLBACKEXW cb, void *ctx, 
 /* there are no threads yet: the lock has nothing to do */
 EXPORT void WINAPI AcquireDDThreadLock(void) {}
 EXPORT void WINAPI ReleaseDDThreadLock(void) {}
+
+/* ------------------------------------------------------------ Direct3D */
+
+DWORD pal_gen;
+
+int d3d_iid(REFIID riid)
+{
+    static const GUID *const dd[] = { &IID_IDirect3D, &IID_IDirect3D2, &IID_IDirect3D3, &IID_IDirect3D7 };
+    static const GUID *const surf[] = { &IID_IDirect3DTexture, &IID_IDirect3DTexture2,
+        &IID_IDirect3DRGBDevice, &IID_IDirect3DMMXDevice, &IID_IDirect3DRampDevice, &IID_IDirect3DHALDevice,
+        &IID_IDirect3DRefDevice, &IID_IDirect3DNullDevice, &IID_IDirect3DTnLHalDevice };
+    for (unsigned i = 0; i < sizeof dd / sizeof *dd; i++)
+        if (IsEqualGUID(riid, dd[i]))
+            return 1;
+    for (unsigned i = 0; i < sizeof surf / sizeof *surf; i++)
+        if (IsEqualGUID(riid, surf[i]))
+            return 2;
+    return 0;
+}
+
+/* D3DIM.DLL is loaded the first time a program asks for Direct3D, and
+ * stays (our choice: Windows 98 keeps D3DIM loaded with DDRAW too) */
+const struct w98rw_d3dhooks *d3d_hooks(void)
+{
+    static const struct w98rw_d3dhooks *h;
+    static int tried;
+    if (!tried) {
+        tried = 1;
+        HMODULE m = LoadLibraryA("D3DIM.DLL");
+        W98RW_D3DHOOKS f = m ? (W98RW_D3DHOOKS)(void *)GetProcAddress(m, "W98RW_D3DHooks") : NULL;
+        h = f ? f() : NULL;
+        TRACE("D3DIM.DLL %s\n", h ? "loaded" : "not found");
+    }
+    return h;
+}
+
+EXPORT LPDDRAWI_DDRAWSURFACE_LCL WINAPI W98RW_DDSurfaceLcl(void *iface)
+{
+    struct surface *s = surf_from(iface, NULL);
+    return s && s->dd ? &s->lcl : NULL;
+}
+
+static struct surface *of_lcl(LPDDRAWI_DDRAWSURFACE_LCL l)
+{
+    return CONTAINING_RECORD(l, struct surface, lcl);
+}
+
+EXPORT DWORD WINAPI W98RW_DDSurfaceStamp(LPDDRAWI_DDRAWSURFACE_LCL l)
+{
+    struct surface *s = of_lcl(l);
+    return s->uniq + (s->pal ? pal_gen * 0x10001u + (DWORD)(ULONG_PTR)s->pal : 0);
+}
+
+EXPORT const PALETTEENTRY *WINAPI W98RW_DDSurfacePalette(LPDDRAWI_DDRAWSURFACE_LCL l)
+{
+    struct surface *s = of_lcl(l);
+    if (!s->pal && s->root)
+        s = s->root;
+    return s->pal ? s->pal->e : NULL;
+}
+
+EXPORT BOOL WINAPI W98RW_DDSurfaceLost(LPDDRAWI_DDRAWSURFACE_LCL l)
+{
+    return surf_is_lost(of_lcl(l));
+}
 
 /* ------------------------------------------------- class factory (COM) */
 

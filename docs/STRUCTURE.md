@@ -1,209 +1,214 @@
-# Устройство кода
+# How the code is organised
 
-Карта репозитория: как система загружается, где какой модуль, как всё
-собирается и проверяется. Статус и планы: [PLAN.md](PLAN.md).
+A map of the repository: how the system boots, where each module lives,
+how everything is built and tested. Status and plans: [PLAN.md](PLAN.md).
 
-## Как это работает
+## How it works
 
 ```
  DOS (FreeDOS)  ──  W98RW.COM [/T] [file.VXD ...]          loader/
-                      │ проверяет CPU, A20, нет ли EMM386/HIMEM,
-                      │ читает W98RW.SYS, SYSTEM.DAT, USER.DAT
+                      │ checks the CPU, A20, EMM386/HIMEM,
+                      │ reads W98RW.SYS, SYSTEM.DAT, USER.DAT
                       ▼
- ядро W98RW.SYS  (кольцо 0, 0xC0100000)                     kernel/
-   ├─ VM 1: тот же DOS в V86 (тождественно отображён)
-   ├─ VM 2..8: DOS-машины (NEWVM, окна DOS)
-   ├─ VxD: свои встроенные + загруженные из Windows 98 (LE)
-   └─ хост DPMI ── один 32-битный клиент в VM 1:
+ kernel W98RW.SYS  (ring 0, 0xC0100000)                     kernel/
+   ├─ VM 1: the same DOS in V86 (identity mapped)
+   ├─ VM 2..8: DOS machines (NEWVM, DOS windows)
+   ├─ VxDs: our built-in ones + ones loaded from Windows 98 (LE)
+   └─ DPMI host ── one 32-bit client in VM 1:
                       W32RUN.COM PROG.EXE                   w32/w32run.asm
-                        └─ KERNEL32.DLL ── процессы Win32  w32/
+                        └─ KERNEL32.DLL ── Win32 processes  w32/
                              USER32, GDI32, ADVAPI32, MSVCRT, W16HOST
                              SHELL.EXE, FM.EXE, CONTROL.EXE, ...
 ```
 
-1. `W98RW.COM` (`loader/w98rw.asm`) запускается из DOS, как `WIN.COM`:
-   определяет процессор, отказывается работать под EMM386/JemmEx и
-   HIMEM, включает A20, читает ядро и ульи реестра, переходит в
-   защищённый режим и прыгает в ядро на 1 МиБ. Небольшая часть остаётся
-   резидентной: заглушки вызовов из V86 и буфер V86MMGR.
-2. Ядро включает страничную память, отображает всю физическую память с
-   0xC0000000 и продолжает DOS в VM 1 в режиме V86. Программные
-   прерывания и IRQ отражаются в VM; XMS, DPMI, вызовы VxD и API самого
-   ядра (INT 2Fh) обрабатываются в ядре.
-3. Win32-программы работают внутри одного DPMI-клиента, как в Windows 9x
-   они работают внутри системной VM. `W32RUN.COM` становится этим
-   клиентом и отображает наш `KERNEL32.DLL`; дальше KERNEL32 сам грузит
-   программу, её DLL и дочерние процессы.
+1. `W98RW.COM` (`loader/w98rw.asm`) starts from DOS, like `WIN.COM`: it
+   detects the processor, refuses to run under EMM386/JemmEx and HIMEM,
+   turns on A20, reads the kernel and the registry hives, switches to
+   protected mode and jumps to the kernel at 1 MiB. A small part stays
+   resident: the stubs for calls from V86 and the V86MMGR buffer.
+2. The kernel turns on paging, maps all physical memory at 0xC0000000 and
+   continues DOS in VM 1 in V86 mode. Software interrupts and IRQs are
+   reflected into the VM; XMS, DPMI, VxD calls and the kernel's own API
+   (INT 2Fh) are handled in the kernel.
+3. Win32 programs run inside one DPMI client, just as in Windows 9x they
+   run inside the system VM. `W32RUN.COM` becomes that client and maps our
+   `KERNEL32.DLL`; from there KERNEL32 loads the program, its DLLs and
+   child processes itself.
 
-### Адресное пространство
+### Address space
 
-| Диапазон | Что там |
+| Range | What is there |
 |---|---|
-| 00000000–0010FFFF | VM 1 (DOS): 1 МиБ тождественно + HMA |
-| 00400000–AFFFFFFF | память Win32-процесса; у каждого процесса своя (DPMI, вендорский API 300h–304h; потоки 310h–315h, исключения 316h/317h, ожидание сообщений 318h/319h); страницы выделяются при первом обращении |
-| 78000000 | MSVCRT.DLL (в памяти процесса) |
-| B8000000–BFFFFFFF | общая область системных DLL, одна копия на все процессы, общая куча |
+| 00000000–0010FFFF | VM 1 (DOS): 1 MiB identity mapped + HMA |
+| 00400000–AFFFFFFF | memory of a Win32 process; each process has its own (DPMI, vendor API 300h–304h; threads 310h–315h, exceptions 316h/317h, waiting for messages 318h/319h); pages are allocated on first touch |
+| 78000000 | MSVCRT.DLL (in process memory) |
+| B8000000–BFFFFFFF | shared area of the system DLLs, one copy for all processes, shared heap |
 | BF700000 | W16HOST.DLL |
 | BF800000 | GDI32.DLL |
 | BF900000 | USER32.DLL |
 | BFE80000 | ADVAPI32.DLL |
-| BFF70000 | KERNEL32.DLL (стек загрузки W32RUN прямо под ним) |
-| C0000000– | вся физическая память; ядро с C0100000 |
+| BFF70000 | KERNEL32.DLL (the W32RUN boot stack right below it) |
+| C0000000– | all physical memory; the kernel from C0100000 |
 
-DLL, которая не помещается по своей базе, релоцируется в память процесса
-и перестаёт быть общей.
+A DLL that does not fit at its base is relocated into process memory and
+is no longer shared.
 
-## Каталоги
+## Directories
 
-| Путь | Что | Язык, компилятор |
+| Path | What | Language, compiler |
 |---|---|---|
-| `loader/` | `W98RW.COM`, загрузчик из DOS | NASM |
-| `kernel/` | `W98RW.SYS`, ядро вместо VMM32 | C + NASM, `i686-elf-gcc`, `-march=i486` |
-| `common/` | реестр (дерево, текст REGEDIT4, файлы CREG), INI; общий для ядра, Win32 и хост-утилит | C |
-| `w32/` | Win32-слой: `W32RUN.COM` и системные DLL | C, `i686-w64-mingw32-gcc` |
-| `w16/` | `W16HOST.DLL`: Win16-хост для родных 16-битных драйверов | C + GAS |
-| `shell/` | `SHELL.EXE` и `SHELL.INI` | C (MinGW) |
+| `loader/` | `W98RW.COM`, the loader started from DOS | NASM |
+| `kernel/` | `W98RW.SYS`, the kernel that replaces VMM32 | C + NASM, `i686-elf-gcc`, `-march=i486` |
+| `common/` | registry (tree, REGEDIT4 text, CREG files), INI; shared by the kernel, Win32 and the host tools | C |
+| `w32/` | the Win32 layer: `W32RUN.COM` and the system DLLs | C, `i686-w64-mingw32-gcc` |
+| `w16/` | `W16HOST.DLL`: Win16 host for native 16-bit drivers | C + GAS |
+| `shell/` | `SHELL.EXE` and `SHELL.INI` | C (MinGW) |
 | `apps/` | `FM.EXE`, `DOSPRMPT.EXE/.DLL` | C (MinGW) |
-| `tools/` | системные утилиты (`CONTROL`, `DRVINST`, `NEWVM`, `W32PROBE`) и утилиты сборки (`bench/bench.py` таблица замеров, `qprof` профайлер для QEMU, `mkreg`, `mkvxd.py`, `mkres.py`, `mkcp.py` таблицы кодовых страниц, `mkfon.py` шрифты .FON) | C, NASM, Python |
-| `tests/` | тестовые программы DOS и Win32, `TESTVXD.VXD`, хост-тесты, тестовые INF и реестр | NASM, C |
-| `fonts/` | исходники экранных шрифтов (Terminus Font, SIL OFL 1.1), см. [NLS.md](NLS.md) | BDF |
-| `scripts/` | тулчейн, QEMU, FreeDOS, образы дискет, прогон тестов, замеров и профиля (`qprof.sh`) | bash |
-| `86box/` | профили 86Box для основных ноутбуков | cfg |
-| `docs/` | документация, см. [README.md](README.md) | |
+| `tools/` | system utilities (`CONTROL`, `DRVINST`, `NEWVM`, `W32PROBE`) and build tools (`bench/bench.py` measurement table, `qprof` profiler for QEMU, `mkreg`, `mkvxd.py`, `mkres.py`, `mkcp.py` code page tables, `mkfon.py` .FON fonts) | C, NASM, Python |
+| `tests/` | DOS and Win32 test programs, `TESTVXD.VXD`, host tests, test INFs and registry | NASM, C |
+| `fonts/` | sources of the screen fonts (Terminus Font, SIL OFL 1.1), see [NLS.md](NLS.md) | BDF |
+| `scripts/` | toolchain, QEMU, FreeDOS, floppy images, running tests, measurements and the profiler (`qprof.sh`) | bash |
+| `86box/` | 86Box profiles for the main laptops | cfg |
+| `docs/` | documentation, see [README.md](README.md) | |
 
 ### kernel/
 
-| Файл | Что делает |
+| File | What it does |
 |---|---|
-| `entry.asm`, `main.c` | вход из загрузчика, переход в верхнюю половину, порядок инициализации |
-| `cpu.c`, `pic.c`, `isr.asm` | GDT, TSS с полной картой портов, IDT; PIC на 50h; заглушки прерываний |
-| `mm.c`, `heap.c` | физические страницы, таблицы страниц, куча ядра (_HeapAllocate) |
-| `v86.c` | монитор V86 для VM 1: отражение INT n и IRQ |
-| `vm.c` | несколько VM: память, планировщик, общий DOS, экраны, клавиатура, окна DOS для GUI (INT 2Fh AH=D9h) |
-| `vpic.c`, `vtd.c`, `vdmad.c` | виртуальные PIC, таймер и DMA для каждой VM |
+| `entry.asm`, `main.c` | entry from the loader, move to the upper half, initialisation order |
+| `cpu.c`, `pic.c`, `isr.asm` | GDT, TSS with a full I/O permission map, IDT; PIC at 50h; interrupt stubs |
+| `mm.c`, `heap.c` | physical pages, page tables, kernel heap (_HeapAllocate) |
+| `v86.c` | V86 monitor for VM 1: reflecting INT n and IRQs |
+| `vm.c` | several VMs: memory, scheduler, shared DOS, screens, keyboard, DOS windows for the GUI (INT 2Fh AH=D9h) |
+| `vpic.c`, `vtd.c`, `vdmad.c` | virtual PIC, timer and DMA for each VM |
 | `xms.c` | XMS 3.0 |
-| `dpmi.c` | хост DPMI 0.9; адресные пространства процессов; эмуляция P6-инструкций; вендорский вход «W98RW» (INT 2Fh AX=168Ah) |
-| `kdrv.c` | службы для драйверов в ring 3 (вендорский API 400h–40Fh): часы, линейный адрес → физический, IRQ с программой подтверждения и счётчиком |
-| `le.c` | загрузчик LE (VxD) |
-| `vmm.c`, `vmmint.h`, `vmmsvc.h`, `vxdcall.asm` | сервисы VMM для VxD, динамические связи INT 20h, имена сервисов для журнала, PM API |
-| `vpicd.c` (03h), `vdmad.c` (04h), `v86mmgr.c` (06h), `vdd.c` (0Ah), `vxdldr.c` (27h), `configmg.c` (33h, и MMDEVLDR 44Ah) | VxD, встроенные в ядро |
-| `config.c`, `regapi.c` | SYSTEM.INI и реестр для VxD; ульи SYSTEM.DAT/USER.DAT и реестр для Win32 |
-| `console.c`, `lib.c` | журнал ядра (порт E9h в режиме `/T`, кольцо в памяти, `panic`), мелкая libc |
+| `dpmi.c` | DPMI 0.9 host; process address spaces; P6 instruction emulation; the "W98RW" vendor entry (INT 2Fh AX=168Ah) |
+| `kdrv.c` | services for ring-3 drivers (vendor API 400h–40Fh): clock, linear to physical address, IRQs with an acknowledge program and a counter |
+| `le.c` | LE (VxD) loader |
+| `vmm.c`, `vmmint.h`, `vmmsvc.h`, `vxdcall.asm` | VMM services for VxDs, INT 20h dynamic links, service names for the log, PM API |
+| `vpicd.c` (03h), `vdmad.c` (04h), `v86mmgr.c` (06h), `vdd.c` (0Ah), `vxdldr.c` (27h), `configmg.c` (33h, and MMDEVLDR 44Ah) | VxDs built into the kernel |
+| `config.c`, `regapi.c` | SYSTEM.INI and the registry for VxDs; the SYSTEM.DAT/USER.DAT hives and the registry for Win32 |
+| `console.c`, `lib.c` | kernel log (port E9h in `/T` mode, a ring in memory, `panic`), a small libc |
 
 ### w32/
 
-| Каталог | Результат | Что внутри |
+| Directory | Result | What is inside |
 |---|---|---|
-| `w32run.asm` | `W32RUN.COM` | становится 32-битным DPMI-клиентом, отображает KERNEL32 |
-| `kernel32/` | `KERNEL32.DLL` | `k32.c` вход и вызовы DOS/DPMI; `pe.c` загрузчик PE; `proc.c` процессы и переключение; `api.c` основной API (файлы, память, модули, синхронизация, CreateProcess); `console.c` консоль; `res.c` ресурсы; `profile.c` INI; `dosvm.c` окна DOS (`W98RW_*`); `nls.c` кодовые страницы и локали |
-| `msvcrt/` | `MSVCRT.DLL` | `crt.c` запуск, память, строки, математика; `stdio.c` дескрипторы, FILE, printf/scanf |
-| `gdi32/` | `GDI32.DLL` | `disp.c` экран (VBE/VGA); `ddi.c` список режимов VBE и смена режимов для DirectDraw (`W98RW_Disp*`, `w32/lib/w98disp.h`); `obj.c` объекты и DC; `draw.c` рисование, текст и BitBlt; `font.c` растровые шрифты из .FON; `dib.c` DIB |
-| `user32/` | `USER32.DLL` | `wnd.c` окна; `msg.c` очередь, ввод, таймеры; `ctl.c` кнопки, статики, диалоги, MessageBox; `edit.c`, `list.c`, `scroll.c`, `menu.c`; `dlg.c` шаблоны диалогов; `res.c` ресурсы; `draw.c` цвета, метрики, текст, буфер обмена |
-| `ddraw/` | `DDRAW.DLL` | DirectDraw ([directx/ddraw.md](directx/ddraw.md)): `main.c` экспорты; `ddraw.c` IDirectDraw 1–7; `surface.c` поверхности 1–7; `palette.c`, `clipper.c`; `hel.c` программный драйвер в форме DDHAL; `blt.c` блиттеры 486/Pentium/MMX |
-| `advapi32/` | `ADVAPI32.DLL` | Reg*A через реестр ядра |
-| `winmm/` | `WINMM.DLL` | `core.c` насос карты, таймеры, заглушки; `card.c` выбор драйвера, кольцевой буфер, ISA DMA, PCI; `sb.c` Sound Blaster, ESS, DS-XG в режиме SB Pro; `wss.c` WSS-кодеки и OPL3-SA; `ac97.c` AC'97; `wave.c` waveOut с переводом формата и частоты; `mixer.c`; `midi.c` midiOut на FM и MPU-401; `fm.c` FM-синтез на OPL2/OPL3; `mstream.c` MIDI-потоки; `mciseq.c` MCI-секвенсор (.MID); `sound.c` PlaySound и mmio; `sndapi.c` карта для DSOUND (`W98RW_Snd*`) |
-| `dsound/` | `DSOUND.DLL` | `ds.c` объекты COM (устройство, буферы, 3D, уведомления); `mix.c` программный микшер; `dsound.def` ординалы |
-| `regedit/` | `REGEDIT.EXE` | `regwin.c` окно; `regtext.c` .REG; `regedit.c` командная строка и текстовый режим |
-| `lib/` | (в GDI32, USER32, W16HOST) | общие мелкие функции |
+| `w32run.asm` | `W32RUN.COM` | becomes a 32-bit DPMI client, maps KERNEL32 |
+| `kernel32/` | `KERNEL32.DLL` | `k32.c` entry and DOS/DPMI calls; `pe.c` PE loader; `proc.c` processes and switching; `api.c` the main API (files, memory, modules, synchronisation, CreateProcess); `console.c` console; `res.c` resources; `profile.c` INI; `dosvm.c` DOS windows (`W98RW_*`); `nls.c` code pages and locales |
+| `msvcrt/` | `MSVCRT.DLL` | `crt.c` startup, memory, strings, maths; `stdio.c` descriptors, FILE, printf/scanf |
+| `gdi32/` | `GDI32.DLL` | `disp.c` screen (VBE/VGA); `ddi.c` VBE mode list and mode switching for DirectDraw (`W98RW_Disp*`, `w32/lib/w98disp.h`); `obj.c` objects and DCs; `draw.c` drawing, text and BitBlt; `font.c` bitmap fonts from .FON; `dib.c` DIBs |
+| `user32/` | `USER32.DLL` | `wnd.c` windows; `msg.c` queue, input, timers; `ctl.c` buttons, statics, dialogs, MessageBox; `edit.c`, `list.c`, `scroll.c`, `menu.c`; `dlg.c` dialog templates; `res.c` resources; `draw.c` colours, metrics, text, clipboard |
+| `ddraw/` | `DDRAW.DLL` | DirectDraw ([directx/ddraw.md](directx/ddraw.md)): `main.c` exports; `ddraw.c` IDirectDraw 1–7; `surface.c` surfaces 1–7; `palette.c`, `clipper.c`; `hel.c` the software driver in DDHAL form; `blt.c` 486/Pentium/MMX blitters |
+| `advapi32/` | `ADVAPI32.DLL` | Reg*A through the kernel registry |
+| `winmm/` | `WINMM.DLL` | `core.c` card pump, timers, stubs; `card.c` driver selection, ring buffer, ISA DMA, PCI; `sb.c` Sound Blaster, ESS, DS-XG in SB Pro mode; `wss.c` WSS codecs and OPL3-SA; `ac97.c` AC'97; `wave.c` waveOut with format and rate conversion; `mixer.c`; `midi.c` midiOut on FM and MPU-401; `fm.c` FM synthesis on OPL2/OPL3; `mstream.c` MIDI streams; `mciseq.c` MCI sequencer (.MID); `sound.c` PlaySound and mmio; `sndapi.c` the card for DSOUND (`W98RW_Snd*`) |
+| `d3dim/` | `D3DIM.DLL` | Direct3D 3–7 ([directx/d3d.md](directx/d3d.md)), loaded by DDRAW, 6C000000h: `main.c` link to DDRAW, x87 maths; `d3d.c` IDirect3D 1–7, enumeration; `device.c` devices 1–7, states; `objects.c` materials, lights, viewports, vertex buffers; `texture.c` textures and handles; `exec.c` execute buffers; `geom.c` transformation, lighting, clipping; `pipe.c` DP2 commands; `rast/` software rasterizer (`sw.c` driver and DP2 parsing, `tri.c` triangles, `tex.c` textures, `span.c` pixel loops) |
+| `dsound/` | `DSOUND.DLL` | `ds.c` COM objects (device, buffers, 3D, notifications); `mix.c` software mixer; `dsound.def` ordinals |
+| `regedit/` | `REGEDIT.EXE` | `regwin.c` window; `regtext.c` .REG; `regedit.c` command line and text mode |
+| `lib/` | (in GDI32, USER32, W16HOST) | small shared functions |
 
 ### w16/
 
-`W16HOST.DLL`: `ne.c` загрузчик NE, `thunk.S` и `host.c` переходы между
-32- и 16-битным кодом и селекторы, `kernel16.c` встроенный модуль KERNEL,
-`dibeng.c` встроенный DIBENG. Спецификация:
+`W16HOST.DLL`: `ne.c` NE loader, `thunk.S` and `host.c` transitions
+between 32- and 16-bit code and selectors, `kernel16.c` the built-in
+KERNEL module, `dibeng.c` the built-in DIBENG. Specification:
 [cleanroom/win16-display.md](cleanroom/win16-display.md).
 
-## Сборка
+## Build
 
-Всё собирается в контейнере из `Dockerfile` (тулчейн:
-`scripts/toolchain.sh` и `.env`, QEMU: `scripts/qemu.sh` и `.env`,
-пакеты хоста: `scripts/deps.sh`). Без контейнера нужен Linux с этими
-пакетами и компиляторами в `PATH`.
+Everything is built in a container from the `Dockerfile` (toolchain:
+`scripts/toolchain.sh` and `.env`, QEMU: `scripts/qemu.sh` and `.env`,
+host packages: `scripts/deps.sh`). Without the container you need Linux
+with these packages and compilers in `PATH`.
 
-| Цель `make` | Что делает |
+| `make` target | What it does |
 |---|---|
-| `all` (по умолчанию) | все программы и образы дискет |
-| `images` | `build/test.img`, `build/interactive.img` и жёсткий диск `build/hd.img` (`scripts/mkimages.sh`) |
-| `test` | `all` + `hosttest` + прогон `test.img` в QEMU (`scripts/test-qemu.sh`) |
-| `hosttest` | модульные тесты на хосте под ASan/UBSan |
-| `clean`, `distclean` | удалить собранное (`distclean` — весь `build/`, включая FreeDOS) |
+| `all` (default) | all programs and floppy images |
+| `images` | `build/test.img`, `build/interactive.img` and the `build/hd.img` hard disk (`scripts/mkimages.sh`) |
+| `test` | `all` + `hosttest` + running `test.img` in QEMU (`scripts/test-qemu.sh`) |
+| `hosttest` | unit tests on the host under ASan/UBSan |
+| `clean`, `distclean` | remove build output (`distclean`: all of `build/`, including FreeDOS) |
 
-Как собираются части:
+How the parts are built:
 
-- ядро: объекты C и NASM, линковка по `kernel/kernel.ld`, `kernel.map`
-  рядом;
-- свои VxD (`TESTVXD.VXD`): объект ELF, линковка по `tools/vxd.ld`,
-  `tools/mkvxd.py` превращает его в LE;
-- Win32: MinGW с `-nostdlib`, системные DLL импортируют только друг друга,
-  программы — только наши DLL; ресурсы `.rc` собирает `tools/mkres.py`;
-- реестр тестовых дискет: `tests/registry/base.reg` → `tools/mkreg` →
-  `SYSTEM.DAT`/`USER.DAT`, затем хостовый `drvinst` ставит
-  `tests/drivers/TESTDRV.INF`;
-- FreeDOS: `scripts/freedos.sh` собирает ядро из freedos-libretto
-  (версия в `scripts/freedos.env`) и берёт FreeCOM.
+- kernel: C and NASM objects, linked with `kernel/kernel.ld`,
+  `kernel.map` next to it;
+- our own VxDs (`TESTVXD.VXD`): an ELF object, linked with
+  `tools/vxd.ld`; `tools/mkvxd.py` turns it into LE;
+- Win32: MinGW with `-nostdlib`; the system DLLs import only each other,
+  programs import only our DLLs; `.rc` resources are built by
+  `tools/mkres.py`;
+- the registry of the test floppies: `tests/registry/base.reg` →
+  `tools/mkreg` → `SYSTEM.DAT`/`USER.DAT`, then the host `drvinst`
+  installs `tests/drivers/TESTDRV.INF`;
+- FreeDOS: `scripts/freedos.sh` builds the kernel from freedos-libretto
+  (version in `scripts/freedos.env`) and takes FreeCOM.
 
-## Тесты
+## Tests
 
-`test.img` (дискета 2,88 МБ, только для QEMU) выполняет программы по очереди из `AUTOEXEC.BAT` с ключом `/T`;
-каждая пишет `ИМЯ: PASS` в отладочную консоль QEMU (порт E9h) или
-выключает машину с кодом ошибки. `scripts/test-qemu.sh` грузит дискету в
-трёх профилях (486/20 МиБ, Pentium MMX/32 МиБ, Pentium III/64 МиБ, со
-звуковой картой SB16 и IDE-диском `hd.img`: 16 МиБ, один раздел FAT16,
-это C:) и проверяет, что в журнале есть все строки PASS.
+`test.img` (a 2.88 MB floppy, QEMU only) runs the programs one by one
+from `AUTOEXEC.BAT` with the `/T` switch; each writes `NAME: PASS` to the
+QEMU debug console (port E9h) or powers the machine off with an error
+code. `scripts/test-qemu.sh` boots the floppy in three profiles
+(486/20 MiB, Pentium MMX/32 MiB, Pentium III/64 MiB, with an SB16 sound
+card and the `hd.img` IDE disk: 16 MiB, one FAT16 partition, which is C:)
+and checks that the log has all the PASS lines.
 
-| Тест | Исходник | Что проверяет |
+| Test | Source | What it checks |
 |---|---|---|
-| загрузчик | `loader/` | `RESULT: PASS`: ядро запущено |
-| `V86TEST` | `tests/v86test.asm` | DOS в V86, тикает таймер, файлы DOS |
-| `C:\HDTEST` | `tests/hdtest.asm` (лежит на `hd.img`) | жёсткий диск из VM 1: INT 13h (CHS и LBA) для диска и дискеты, программа с C: запускается, файлы на C: читаются и пишутся |
-| `XMSTEST` | `tests/xmstest.asm` | XMS: блоки, перенос, блокировка, HMA, A20 |
-| `PICTEST` | `tests/pictest.asm` | перенос базы PIC на 50h и обратно |
-| `DPMITEST` | `tests/dpmitest.asm` | 32-битный DPMI-клиент: дескрипторы, память, IRQ, вызовы реального режима |
-| `VMTEST` | `tests/vmtest.asm` | две VM: общий DOS, свои таймеры и текущие каталоги, переключение экрана |
-| `DOSWTEST` | `tests/doswtest.asm` | окна DOS для GUI (INT 2Fh AH=D9h) |
-| `VXDTEST` + `TESTVXD.VXD` | `tests/vxdtest.asm`, `tests/testvxd.asm` | сервисы VMM, V86 API, перехват INT и портов, VPICD, узел Sound Blaster в CONFIGMG, VXDLDR, семафоры, V86MMGR |
-| `SBTEST`, `SBTEST /V` | `tests/sbtest.asm` | звук SB16 через DMA и IRQ, в VM 1 и в новой VM |
-| `W32TEST` | `tests/w32test.c` | KERNEL32: консоль, память, файлы, модули, дочерние процессы |
-| `CONTEST` | `tests/contest.c` | консоль Win32 |
-| `CRTTEST` | `tests/crttest.c` | обычная программа на C через MSVCRT |
-| `DRVINST /T` | `tools/drvinst/` | установка драйвера из INF |
-| `GUITEST` | `tests/guitest.c`, `guitest.rc` | USER32/GDI32: окна, рисование с проверкой пикселей, сообщения, элементы, меню, ресурсы, процесс с окном |
-| `DOSPRMPT /T` | `apps/dosprmpt/` | окно DOS |
-| `CONTROL /T` | `tools/control/` | панель управления |
-| `SHELL /T` | `shell/` | кнопки задач, Ctrl+Esc, меню «Пуск», запуск программ DOS и Win32 |
-| `REGTEST` | `tests/regtest.c`, `tests/registry/REGTEST.REG` | реестр из Win32, импорт и экспорт REGEDIT |
-| `REGEDIT /T` | `w32/regedit/` | окно REGEDIT |
-| `W16TEST` + `W16TEST.DRV` | `tests/w16test.c`, `tests/w16drv.asm` | Win16-хост: загрузка NE, вызовы 32↔16, импорт KERNEL, рисование DIBENG |
-| `DXTEST` | `tests/dxtest.c` | DirectDraw: интерфейсы, режимы, поверхности, Blt с цветовыми ключами, растяжением и отсечением, GetDC, палитры, flip, потерянные поверхности, скорость; второй прогон с `W98RW_DDCPU=pentium` |
-| `SNDTEST` | `tests/sndtest.c` | WINMM: таймеры, waveOut, PlaySound, mmio, микшер; тоны проверяет `scripts/wavcheck.py` по записи QEMU |
-| `DSTEST` | `tests/dstest.c` | DirectSound: буферы, смешивание, частота, потоковая подкачка, 3D; тоны проверяет `wavcheck.py` |
-| `cfgtest`, `cregtest` (хост) | `tests/host/` | дерево реестра, INI, DRVINST, файлы CREG |
+| loader | `loader/` | `RESULT: PASS`: the kernel is running |
+| `V86TEST` | `tests/v86test.asm` | DOS in V86, the timer ticks, DOS files |
+| `C:\HDTEST` | `tests/hdtest.asm` (on `hd.img`) | the hard disk from VM 1: INT 13h (CHS and LBA) for the disk and the floppy, a program on C: starts, files on C: can be read and written |
+| `XMSTEST` | `tests/xmstest.asm` | XMS: blocks, moves, locking, HMA, A20 |
+| `PICTEST` | `tests/pictest.asm` | moving the PIC base to 50h and back |
+| `DPMITEST` | `tests/dpmitest.asm` | 32-bit DPMI client: descriptors, memory, IRQs, real-mode calls |
+| `VMTEST` | `tests/vmtest.asm` | two VMs: shared DOS, separate timers and current directories, screen switching |
+| `DOSWTEST` | `tests/doswtest.asm` | DOS windows for the GUI (INT 2Fh AH=D9h) |
+| `VXDTEST` + `TESTVXD.VXD` | `tests/vxdtest.asm`, `tests/testvxd.asm` | VMM services, V86 API, INT and port trapping, VPICD, the Sound Blaster node in CONFIGMG, VXDLDR, semaphores, V86MMGR |
+| `SBTEST`, `SBTEST /V` | `tests/sbtest.asm` | SB16 sound through DMA and IRQ, in VM 1 and in a new VM |
+| `W32TEST` | `tests/w32test.c` | KERNEL32: console, memory, files, modules, child processes |
+| `CONTEST` | `tests/contest.c` | the Win32 console |
+| `CRTTEST` | `tests/crttest.c` | an ordinary C program through MSVCRT |
+| `DRVINST /T` | `tools/drvinst/` | installing a driver from an INF |
+| `GUITEST` | `tests/guitest.c`, `guitest.rc` | USER32/GDI32: windows, drawing with pixel checks, messages, controls, menus, resources, a process with a window |
+| `DOSPRMPT /T` | `apps/dosprmpt/` | the DOS window |
+| `CONTROL /T` | `tools/control/` | the control panel |
+| `SHELL /T` | `shell/` | taskbar buttons, Ctrl+Esc, the Start menu, starting DOS and Win32 programs |
+| `REGTEST` | `tests/regtest.c`, `tests/registry/REGTEST.REG` | the registry from Win32, REGEDIT import and export |
+| `REGEDIT /T` | `w32/regedit/` | the REGEDIT window |
+| `W16TEST` + `W16TEST.DRV` | `tests/w16test.c`, `tests/w16drv.asm` | Win16 host: loading NE, 32↔16 calls, KERNEL imports, DIBENG drawing |
+| `DXTEST` | `tests/dxtest.c` | DirectDraw: interfaces, modes, surfaces, Blt with colour keys, stretching and clipping, GetDC, palettes, flip, lost surfaces, speed; a second run with `W98RW_DDCPU=pentium` |
+| `D3DTEST` | `tests/d3dtest.c` | Direct3D 3–7: interfaces and enumeration, devices on 16- and 32-bit targets, pixel checks (fill, fill rule, Gouraud, Z, textures, colour key, blending, fog, lighting, clipping), execute buffers, speed; a second run with `W98RW_D3DSPAN=generic` |
+| `SNDTEST` | `tests/sndtest.c` | WINMM: timers, waveOut, PlaySound, mmio, mixer; the tones are checked by `scripts/wavcheck.py` from QEMU's recording |
+| `DSTEST` | `tests/dstest.c` | DirectSound: buffers, mixing, frequency, streaming, 3D; the tones are checked by `wavcheck.py` |
+| `cfgtest`, `cregtest` (host) | `tests/host/` | registry tree, INI, DRVINST, CREG files |
 
-`interactive.img` — та же дискета для людей: без `/T`, тесты по очереди,
-затем `GUITEST` (окно остаётся открытым), `DXTEST` и `SHELL`; на 1,44 МБ
-не кладутся программы, нужные только автотестам (`NLSTEST`, `CRTTEST`, `W16TEST`, `REGTEST`). Плюс `NEWVM.COM` и
-`FM.EXE`. Как с ней работать: [TESTING.md](TESTING.md).
+`interactive.img` is the same floppy for people: without `/T`, the tests
+one by one, then `GUITEST` (the window stays open), `DXTEST` and `SHELL`;
+the programs only the automatic tests need (`NLSTEST`, `CRTTEST`,
+`W16TEST`, `REGTEST`) do not fit on 1.44 MB. Plus `NEWVM.COM` and
+`FM.EXE`. How to use it: [TESTING.md](TESTING.md).
 
-Полезное при отладке:
+Useful when debugging:
 
-- `REPEAT=40 PROFILES=pentium3 bash scripts/test-qemu.sh` — ловить редкие
-  зависания; `QEMU=` другой бинарник, `LOGS=` папка журналов;
-- `scripts/vxd-survey.sh DIR` — прогнать каждый VxD из папки (локальная
-  Windows 98) и посмотреть, какие сервисы ему не хватает;
-- журнал ядра в режиме `/T` идёт в отладочную консоль QEMU
-  (`-debugcon file:...`); на настоящем железе `/T` не использовать.
+- `REPEAT=40 PROFILES=pentium3 bash scripts/test-qemu.sh`: catch rare
+  hangs; `QEMU=` another binary, `LOGS=` the log folder;
+- `scripts/vxd-survey.sh DIR`: run each VxD from a folder (a local
+  Windows 98) and see which services it is missing;
+- in `/T` mode the kernel log goes to the QEMU debug console
+  (`-debugcon file:...`); do not use `/T` on real hardware.
 
-Переменные окружения DOS, которые читает система: `BLASTER` (узел Sound
-Blaster для CONFIGMG), `W98RW_VIDEO=WxH|off` (режим GDI32),
-`W98RW_P6EMU=0` (выключить эмуляцию P6-инструкций).
+DOS environment variables the system reads: `BLASTER` (the Sound Blaster
+node for CONFIGMG), `W98RW_VIDEO=WxH|off` (GDI32 mode), `W98RW_P6EMU=0`
+(turn off P6 instruction emulation).
 
 ## CI
 
-`.github/workflows/ci.yml`: на каждый push в `main` и каждый PR собирает
-контейнер (слои компиляторов и QEMU кэшируются в GitHub Actions, первая
-сборка около получаса), кэширует FreeDOS, запускает `make test` и
-выкладывает артефакт `win98rw-images` (дискеты, `W98RW.COM/.SYS`,
-программы, `kernel.map`, журналы тестов). Потом скачивает `bench-results`
-последнего зелёного прогона `main`, запускает `scripts/bench.sh`, кладёт
-таблицу против Windows 98 и прошлого прогона в summary и выкладывает
-`bench-results` ([BENCH.md](BENCH.md)).
+`.github/workflows/ci.yml`: on every push to `main` and every PR it
+builds the container (the compiler and QEMU layers are cached in GitHub
+Actions; the first build takes about half an hour), caches FreeDOS, runs
+`make test` and publishes the `win98rw-images` artifact (floppies,
+`W98RW.COM/.SYS`, programs, `kernel.map`, test logs). Then it downloads
+`bench-results` of the last green `main` run, runs `scripts/bench.sh`,
+puts the table against Windows 98 and the previous run into the summary
+and publishes `bench-results` ([BENCH.md](BENCH.md)).

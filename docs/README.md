@@ -1,67 +1,73 @@
-# Документация
+# Documentation
 
-Новые документы пишутся по-русски, термины можно по-английски. Часть
-старых и технических документов (DirectX, спецификации clean-room) на
-английском.
+All documentation is written in English.
 
-## С чего начать
+## Where to start
 
-| Документ | Для чего |
+| Document | What it is for |
 |---|---|
-| [../README.md](../README.md) | что это за проект, что уже работает, как собрать |
-| [PLAN.md](PLAN.md) | этапы, что сделано, что сейчас в работе, что дальше, известные проблемы, принятые решения |
-| [STRUCTURE.md](STRUCTURE.md) | устройство кода: загрузка, адресное пространство, каталоги и модули, сборка, тесты, CI |
-| [TESTING.md](TESTING.md) | ручная проверка: дискеты, 86Box, настоящее железо, коды ошибок тестов |
+| [../README.md](../README.md) | what the project is, what already works, how to build it |
+| [PLAN.md](PLAN.md) | stages, what is done, what is in progress, what comes next, known problems, decisions |
+| [STRUCTURE.md](STRUCTURE.md) | how the code is organised: boot, address space, directories and modules, build, tests, CI |
+| [TESTING.md](TESTING.md) | manual testing: floppies, 86Box, real hardware, test error codes |
 
-## Правила
+## Rules
 
-| Документ | Для чего |
+| Document | What it is for |
 |---|---|
-| [CLEANROOM.md](CLEANROOM.md) | что можно и чего нельзя брать из Windows; что делать с «загрязнённым» кодом (англ.) |
-| [cleanroom/](cleanroom/) | спецификации словами для clean-room реализаций (англ.): по ним пишется код, менять их только вместе с кодом |
+| [CLEANROOM.md](CLEANROOM.md) | what may and may not be taken from Windows; how behaviour of the original is described and reimplemented |
+| [cleanroom/](cleanroom/) | word-only specifications for clean-room implementations: code is written from them, change them only together with the code |
 
-Спецификации clean-room:
+Clean-room specifications:
 
-| Файл | По нему написано |
+| File | What is written from it |
 |---|---|
-| [cleanroom/vxd-services.md](cleanroom/vxd-services.md) | VXDLDR, V86MMGR, семафоры, перехват портов, владение IRQ, EBDA (`kernel/vxdldr.c`, `v86mmgr.c`, части `vmm.c`, `vpicd.c`, `vm.c`) |
-| [cleanroom/win16-display.md](cleanroom/win16-display.md) | Win16-хост для драйверов дисплея: NE, переходы 32↔16, KERNEL, DIBENG (`w16/`) |
+| [cleanroom/vxd-services.md](cleanroom/vxd-services.md) | VXDLDR, V86MMGR, semaphores, port trapping, IRQ ownership, EBDA (`kernel/vxdldr.c`, `v86mmgr.c`, parts of `vmm.c`, `vpicd.c`, `vm.c`) |
+| [cleanroom/win16-display.md](cleanroom/win16-display.md) | Win16 host for display drivers: NE, 32↔16 transitions, KERNEL, DIBENG (`w16/`) |
 | [cleanroom/vdd.md](cleanroom/vdd.md) | VDD, mini-VDD, VFLATD (`kernel/vdd.c`) |
 
-## Железо и замеры
+## Hardware and measurements
 
-| Документ | Для чего |
+| Document | What it is for |
 |---|---|
-| [HARDWARE.md](HARDWARE.md) | проверочные ноутбуки, их чипы и ряды (основной, дополнительный) |
-| [BENCH.md](BENCH.md) | скорость и память против Windows 98 на каждом прогоне CI: метод, метрики, результаты |
-| [BASELINE.md](BASELINE.md) | эталонные замеры Windows 98 SE: память, время загрузки; цели для win98rw (англ.) |
-| [../86box/README.md](../86box/README.md) | профили 86Box для ноутбуков и чем они отличаются от настоящих |
+| [HARDWARE.md](HARDWARE.md) | test laptops, their chips and tiers (main, secondary) |
+| [BENCH.md](BENCH.md) | speed and memory against Windows 98 on every CI run: method, metrics, results |
+| [BASELINE.md](BASELINE.md) | first reference measurements of Windows 98 SE: memory, boot time; targets for win98rw |
+| [../86box/README.md](../86box/README.md) | 86Box profiles for the laptops and how they differ from the real ones |
 
-## DirectX и драйверы
+## DirectX and drivers
 
-Справочник и план стадий DX-0…DX-10 (англ.):
+Reference and the plan for stages DX-0…DX-10:
 
-| Документ | Для чего |
+| Document | What it is for |
 |---|---|
-| [directx/README.md](directx/README.md) | обзор и правила clean-room для DirectX |
-| [directx/components.md](directx/components.md) | все компоненты DirectX 1.0–9.0c: интерфейсы, файлы, ключи реестра |
-| [directx/driver-model.md](directx/driver-model.md) | HAL и HEL, интерфейсы драйверов Windows 9x |
-| [directx/hardware.md](directx/hardware.md) | видео- и звуковые чипы ноутбуков: что умеют, какой уровень DirectX |
-| [directx/plan.md](directx/plan.md) | план по стадиям, порядок, что берём из Wine |
+| [directx/README.md](directx/README.md) | overview and clean-room rules for DirectX |
+| [directx/components.md](directx/components.md) | all DirectX 1.0–9.0c components: interfaces, files, registry keys |
+| [directx/driver-model.md](directx/driver-model.md) | HAL and HEL, Windows 9x driver interfaces |
+| [directx/hardware.md](directx/hardware.md) | the laptops' video and sound chips: what they can do, which DirectX level |
+| [directx/plan.md](directx/plan.md) | plan by stage, order, what we take from Wine |
+| [directx/ddraw.md](directx/ddraw.md) | our DDRAW.DLL (DX-2): layers, driver interface, modes, memory, blitters |
+| [directx/d3d.md](directx/d3d.md) | our D3DIM.DLL (DX-6): Direct3D 3–7, DrawPrimitives2, geometry, software rasterizer |
 
-## Программы
+## Programs and localisation
 
-| Документ | Для чего |
+| Document | What it is for |
 |---|---|
-| [../apps/fm/README.md](../apps/fm/README.md) | файловый менеджер FM: клавиши, FM.INI (англ.) |
+| [../apps/fm/README.md](../apps/fm/README.md) | the FM file manager: keys, FM.INI |
+| [NLS.md](NLS.md) | code pages, fonts, keyboard layouts, Russian and English user interface |
+| [../fonts/README.md](../fonts/README.md) | where the bitmap fonts come from and their license |
 
-## Как вести документацию
+## Keeping the documentation current
 
-- Сделал заметную часть — отметь в [PLAN.md](PLAN.md) (с номером PR) и,
-  если появились новые каталоги, модули или тесты, в
-  [STRUCTURE.md](STRUCTURE.md).
-- Подробный план отдельного направления живёт в своём документе
-  (как `directx/plan.md`), а в `PLAN.md` — только краткий статус и ссылка.
-- Новый способ ручной проверки — в [TESTING.md](TESTING.md).
-- Спецификации в `cleanroom/` пишет тот, кто не видел реализацию, и
-  только из разрешённых источников ([CLEANROOM.md](CLEANROOM.md)).
+- When you finish a notable piece of work, tick it in [PLAN.md](PLAN.md)
+  (with the PR number) and, if new directories, modules or tests
+  appeared, add them to [STRUCTURE.md](STRUCTURE.md).
+- A detailed plan for one direction lives in its own document (like
+  `directx/plan.md`); `PLAN.md` has only a short status and a link.
+- A new way of testing by hand goes into [TESTING.md](TESTING.md).
+- Specifications in `cleanroom/` are written by someone who has not seen
+  the implementation, from the allowed sources only
+  ([CLEANROOM.md](CLEANROOM.md)).
+- Documentation, code comments and commit messages are in English. The
+  Russian text of the user interface (resources, NLS tables) is product
+  localisation and stays as it is.

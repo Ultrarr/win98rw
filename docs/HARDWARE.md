@@ -1,32 +1,32 @@
-# Проверочное железо
+# Test hardware
 
-| # | Ноутбук | Процессор | ОЗУ | Видео | Звук | Ряд |
+| # | Laptop | Processor | RAM | Video | Sound | Tier |
 |---|---|---|---|---|---|---|
-| 1 | Toshiba Libretto 20CT | AMD 486 DX4 75 | 20 МБ | Cirrus Logic CL-GD7548 | нет | основной |
-| 2 | Toshiba Libretto 70CT | Pentium MMX 120 (166) | 32 МБ | C&T F65550 | Yamaha YMF711 | основной |
-| 4 | Sony VAIO PCG-C1X | Pentium MMX 266 | 64 МБ | NeoMagic NM2200 | ESS ES1879 | основной |
-| 7 | Sony VAIO PCG-Z505LE | Pentium III 650 | 64 МБ | ATI Rage Mobility M1 | Yamaha YMF744 | основной |
-| 5 | Sony VAIO PCG-C1VP | Crusoe TM5600 667 | 128 МБ | ATI Rage Mobility M1 | Yamaha YMF754 | основной, только на железе |
-| 6 | Sony VAIO PCG-C1MW | Crusoe TM5800 867 | 256 МБ | ATI Mobility Radeon M6 | Yamaha YMF753 | основной, только на железе |
-| 13 | Dialogue Flybook A33i | Crusoe TM5800 1 ГГц | 512 МБ | ATI Mobility Radeon M6 | ALi AC'97 | основной, только на железе |
-| 3 | Toshiba Libretto U100 | Pentium M 753 | 1 ГБ | Intel Extreme Graphics 2 | AD1981B | дополнительный |
-| 12 | HP Compaq tc1100 | Pentium M ULV | 512 МБ | GeForce4 420 Go | Conexant CX20468 | дополнительный |
-| 8 | Sony VAIO VGN-UX50 | Core Solo U1300 | 512 МБ | Intel GMA 950 | Realtek ALC262 | дополнительный |
-| 11 | Fujitsu LOOX U50X/V | Intel A110 | 1 ГБ | Intel GMA 950 | Realtek ALC262 | дополнительный |
-| 9 | Sony VAIO VGN-TT2WRN | Core 2 Duo SU9400 | 4 ГБ | Intel GMA 4500MHD | Realtek HDA | дополнительный |
-| 10 | Sony VAIO P VPCP11S1R | Atom Z540 | 2 ГБ | Intel GMA 500 | Realtek ALC275 | дополнительный |
-| 14 | Apple iBook G4 | PowerPC G4 | 512 МБ | Radeon 9550 | Apple I2S | вне проекта (не x86) |
+| 1 | Toshiba Libretto 20CT | AMD 486 DX4 75 | 20 MB | Cirrus Logic CL-GD7548 | none | main |
+| 2 | Toshiba Libretto 70CT | Pentium MMX 120 (166) | 32 MB | C&T F65550 | Yamaha YMF711 | main |
+| 4 | Sony VAIO PCG-C1X | Pentium MMX 266 | 64 MB | NeoMagic NM2200 | ESS ES1879 | main |
+| 7 | Sony VAIO PCG-Z505LE | Pentium III 650 | 64 MB | ATI Rage Mobility M1 | Yamaha YMF744 | main |
+| 5 | Sony VAIO PCG-C1VP | Crusoe TM5600 667 | 128 MB | ATI Rage Mobility M1 | Yamaha YMF754 | main, real hardware only |
+| 6 | Sony VAIO PCG-C1MW | Crusoe TM5800 867 | 256 MB | ATI Mobility Radeon M6 | Yamaha YMF753 | main, real hardware only |
+| 13 | Dialogue Flybook A33i | Crusoe TM5800 1 GHz | 512 MB | ATI Mobility Radeon M6 | ALi AC'97 | main, real hardware only |
+| 3 | Toshiba Libretto U100 | Pentium M 753 | 1 GB | Intel Extreme Graphics 2 | AD1981B | secondary |
+| 12 | HP Compaq tc1100 | Pentium M ULV | 512 MB | GeForce4 420 Go | Conexant CX20468 | secondary |
+| 8 | Sony VAIO VGN-UX50 | Core Solo U1300 | 512 MB | Intel GMA 950 | Realtek ALC262 | secondary |
+| 11 | Fujitsu LOOX U50X/V | Intel A110 | 1 GB | Intel GMA 950 | Realtek ALC262 | secondary |
+| 9 | Sony VAIO VGN-TT2WRN | Core 2 Duo SU9400 | 4 GB | Intel GMA 4500MHD | Realtek HDA | secondary |
+| 10 | Sony VAIO P VPCP11S1R | Atom Z540 | 2 GB | Intel GMA 500 | Realtek ALC275 | secondary |
+| 14 | Apple iBook G4 | PowerPC G4 | 512 MB | Radeon 9550 | Apple I2S | out of scope (not x86) |
 
-**Основной ряд:** от 486 до Pentium III и Transmeta Crusoe. Libretto 20CT
-(486, 20 МБ, без звука) задаёт нижнюю планку по скорости и памяти.
+**Main tier:** 486 to Pentium III and Transmeta Crusoe. The Libretto 20CT
+(486, 20 MB, no sound) sets the lower bound for speed and memory.
 
-**Дополнительный ряд:** процессоры выполняют тот же код, но для ACPI,
-SATA, USB 2.0 и HD Audio нет хороших VxD Windows 98; отложено до этапа 7
-([PLAN.md](PLAN.md)).
+**Secondary tier:** the processors run the same code, but there are no
+good Windows 98 VxDs for ACPI, SATA, USB 2.0 and HD Audio; postponed to
+stage 7 ([PLAN.md](PLAN.md)).
 
-86Box не эмулирует ни Crusoe, ни сами эти ноутбуки. Профили в `86box/`
-([../86box/README.md](../86box/README.md)) берут машины того же поколения
-процессора и чипсета и самые близкие видео- и звуковые карты.
-Автоматические профили QEMU в `scripts/test-qemu.sh` повторяют только
-класс процессора и объём памяти. Какие чипы какой уровень DirectX
-получат: [directx/hardware.md](directx/hardware.md).
+86Box emulates neither the Crusoe nor these laptops. The profiles in
+`86box/` ([../86box/README.md](../86box/README.md)) use machines with the
+same generation of processor and chipset and the closest video and sound
+cards. The automatic QEMU profiles in `scripts/test-qemu.sh` match only
+the processor class and the amount of memory. Which chips get which
+DirectX level: [directx/hardware.md](directx/hardware.md).

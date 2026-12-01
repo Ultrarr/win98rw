@@ -83,7 +83,7 @@ static struct w16mod *builtin_mod(const char *name)
     m->bi = b;
     m->flags = NEF_DLL;
     /* a module handle that is a valid selector: a small data segment */
-    void *db = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 64);
+    void *db = mem_alloc(64);
     m->hmod = w16_sel_new((u32)db, 63, 0);
     return m;
 }
@@ -394,7 +394,7 @@ static u8 *read_file(const char *path, u32 *len)
     if (h == INVALID_HANDLE_VALUE)
         return 0;
     u32 n = GetFileSize(h, 0);
-    u8 *b = HeapAlloc(GetProcessHeap(), 0, n + 16);
+    u8 *b = mem_alloc(n + 16);
     DWORD got = 0;
     if (!b || !ReadFile(h, b, n, &got, 0) || got != n) {
         CloseHandle(h);
@@ -500,7 +500,7 @@ struct w16mod *w16_load(const char *path)
         if (size > 0x10000 || !size)
             size = 0x10000;
         sg->size = size;
-        sg->lin = (u32)VirtualAlloc(0, size, MEM_COMMIT, PAGE_READWRITE);
+        sg->lin = (u32)mem_alloc(size);
         if (!sg->lin || foff + flen > len)
             return 0;
         memcpy((void *)sg->lin, img + foff, flen);

@@ -213,6 +213,7 @@ EXPORT BOOL WINAPI W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_di
     if (!dd_owned) {
         if (screen.is_screen) {
             cursor_hide();
+            drv_sync();
             shadow = mem_alloc((unsigned)(screen.pitch * screen.h));
             if (!shadow)
                 return FALSE;

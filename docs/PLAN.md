@@ -1,327 +1,356 @@
-# План и статус
+# Plan and status
 
-Состояние на 30.11.2026, после PR #40. Номера PR указаны для поиска
-обсуждений на GitHub. Внимание: история `main` с PR #11 по #32 сжата в один
-коммит `8bf6c0b` при переходе на строгий clean-room (PR #33), поэтому
-коммитов этих PR в `main` нет, сами PR и их описания остались.
+Status as of 2026-11-30, after PR #40. PR numbers are given so that the
+discussions can be found on GitHub.
 
-## Цель и подход
+## Goal and approach
 
-Windows 98 стоит на двух слоях: ядро VMM32 со своими драйверами VxD и
-DOS реального режима под ним. win98rw сначала заменяет VMM32, оставляя
-DOS (FreeDOS), чтобы настоящие драйверы Windows 98 и DOS-игры как можно
-раньше служили тестами совместимости. Затем поверх ядра строится свой
-Win32-слой, своя оболочка и свои системные программы, после этого
-DirectX и драйверы под конкретное железо. Скорость и память сравниваются
-с эталонной Windows 98 ([BASELINE.md](BASELINE.md)).
+Windows 98 stands on two layers: the VMM32 kernel with its VxD drivers,
+and real-mode DOS underneath. win98rw first replaces VMM32 and keeps DOS
+(FreeDOS), so that real Windows 98 drivers and DOS games serve as
+compatibility tests as early as possible. On top of the kernel come our
+own Win32 layer, our own shell and our own system programs, then DirectX
+and drivers for specific hardware. Speed and memory are compared with a
+reference Windows 98 ([BASELINE.md](BASELINE.md)).
 
-Чего в системе не будет: Internet Explorer, справки, сети, мастеров.
-Свои программы: оболочка с панелью задач, файловый менеджер, панель
-управления, окно DOS. Плеер и просмотр картинок сторонние (Winamp,
-IrfanView).
+What the system will not have: Internet Explorer, help, networking,
+wizards. Our own programs: a shell with a taskbar, a file manager, a
+control panel, a DOS window. The media player and the image viewer are
+third-party (Winamp, IrfanView).
 
-## Этапы
+## Stages
 
-| # | Этап | Статус |
+| # | Stage | Status |
 |---|---|---|
-| 1 | Стенд: сборка в контейнере, CI, тесты в QEMU, профили 86Box, эталонные замеры Windows 98 | готово |
-| 2 | Ядро вместо VMM32: V86, XMS, DPMI, несколько DOS-машин, окна DOS для GUI | основное готово |
-| 3 | Драйверы VxD: загрузчик LE, сервисы VMM, встроенные VPICD/VDMAD/VXDLDR/V86MMGR/CONFIGMG/VDD, реестр и SYSTEM.INI | основное готово |
-| 4 | Win32: KERNEL32, MSVCRT, GDI32, USER32, ADVAPI32, процессы, потоки, SEH | идёт: каталог у каждого процесса, WM_ACTIVATEAPP |
-| 5 | Оболочка и программы: SHELL, FM, CONTROL, REGEDIT, окно DOS | первые версии готовы |
-| 6 | DirectX 1–9 и драйверы дисплея и звука ([directx/plan.md](directx/plan.md), стадии DX-0…DX-10) | начато: DX-10, DX-2, DX-3 |
-| 7 | Настоящее железо и скорость: 86Box, ноутбуки, профилирование | начато: замеры, 86Box |
+| 1 | Test bench: container build, CI, tests in QEMU, 86Box profiles, reference Windows 98 measurements | done |
+| 2 | Kernel instead of VMM32: V86, XMS, DPMI, several DOS machines, DOS windows for the GUI | mostly done |
+| 3 | VxD drivers: LE loader, VMM services, built-in VPICD/VDMAD/VXDLDR/V86MMGR/CONFIGMG/VDD, registry and SYSTEM.INI | mostly done |
+| 4 | Win32: KERNEL32, MSVCRT, GDI32, USER32, ADVAPI32, processes, threads, SEH | in progress: per-process current directory, WM_ACTIVATEAPP |
+| 5 | Shell and programs: SHELL, FM, CONTROL, REGEDIT, DOS window | first versions done |
+| 6 | DirectX 1–9 and display and sound drivers ([directx/plan.md](directx/plan.md), stages DX-0…DX-10) | started: DX-10, DX-2, DX-3, DX-6 |
+| 7 | Real hardware and speed: 86Box, laptops, profiling | started: measurements, 86Box |
 
-## Сейчас в работе
+## In progress now
 
-Эти направления ведутся параллельно, у каждого свои документы; здесь
-только ссылки.
+These directions run in parallel, each with its own documents; here are
+only the links.
 
-| Направление | Что делается | Документы |
+| Direction | What is being done | Documents |
 |---|---|---|
-| Win32 | текущий каталог у каждого процесса, WM_ACTIVATEAPP, ожидающие таймеры | этот файл, этап 4 |
-| Родные драйверы дисплея Windows 98 (DX-10) | Win16-хост, VDD, DIB engine готовы; дальше текст и курсоры в DIBENG, `Enable`, рисование GDI32 через драйвер | [directx/plan.md](directx/plan.md#stage-dx-10-hosting-native-windows-98-drivers-xl-a-decision), [cleanroom/win16-display.md](cleanroom/win16-display.md), [cleanroom/vdd.md](cleanroom/vdd.md) |
-| DirectDraw (DX-2) | DirectDraw на программном HEL | [directx/plan.md](directx/plan.md#stage-dx-2-directdraw-on-the-hel-l---first-priority) |
-| WINMM и DirectSound (DX-3) | звук для Win32-программ и игр | [directx/plan.md](directx/plan.md#stage-dx-3-directsound-l) |
-| Скорость | замеры на каждом CI и профайлер готовы; запуск программ, SendMessage, простой и память быстрее Windows 98; дальше рисование (блиттер Cirrus) | [BENCH.md](BENCH.md) |
-| Кириллица | кодовые страницы, шрифты, раскладка и русские подписи в программах готовы; дальше DOS-шрифт 866 и KEYB | [NLS.md](NLS.md) |
-| 86Box | проверочные машины, близкие к ноутбукам | [../86box/README.md](../86box/README.md), [TESTING.md](TESTING.md) |
+| Win32 | per-process current directory, WM_ACTIVATEAPP, waitable timers | this file, stage 4 |
+| Native Windows 98 display drivers (DX-10) | Win16 host, VDD, DIB engine done; next: text and cursors in DIBENG, `Enable`, GDI32 drawing through the driver | [directx/plan.md](directx/plan.md#stage-dx-10-hosting-native-windows-98-drivers-xl-a-decision), [cleanroom/win16-display.md](cleanroom/win16-display.md), [cleanroom/vdd.md](cleanroom/vdd.md) |
+| DirectDraw (DX-2) | DirectDraw on the software HEL | [directx/plan.md](directx/plan.md#stage-dx-2-directdraw-on-the-hel-l---first-priority) |
+| Direct3D (DX-6) | Direct3D 3–7 with a software rasterizer done; next: MIP levels, MMX loops, 8-bit Ramp targets, comparison with Windows 98 | [directx/d3d.md](directx/d3d.md) |
+| WINMM and DirectSound (DX-3) | sound for Win32 programs and games | [directx/plan.md](directx/plan.md#stage-dx-3-directsound-l) |
+| Speed | measurements on every CI run and the profiler done; program start, SendMessage, idle and memory beat Windows 98; next: drawing (Cirrus blitter) | [BENCH.md](BENCH.md) |
+| Cyrillic | code pages, fonts, keyboard layout and Russian text in the programs done; next: the 866 DOS font and KEYB | [NLS.md](NLS.md) |
+| 86Box | test machines close to the laptops | [../86box/README.md](../86box/README.md), [TESTING.md](TESTING.md) |
 
-## Этап 1. Стенд
+## Stage 1. Test bench
 
-- [x] Тулчейн в контейнере, `Makefile`, CI с образами дискет (#1).
-  С #16 компиляторы и QEMU собираются из исходников самых свежих релизов:
-  GCC 16.2, binutils 2.47, mingw-w64 14.0, NASM 3.02, QEMU 11.1
-- [x] Зафиксированная версия FreeDOS из freedos-libretto; FreeCOM в
-  релизной сборке (с XMS swap), отладочная падала во вторичной оболочке
-- [x] Загрузчик: определение процессора, A20, проверка защищённого режима
-- [x] Профили 86Box для основных ноутбуков (`86box/`, #2)
-- [x] Эталонные замеры Windows 98 SE ([BASELINE.md](BASELINE.md))
-- [x] Замеры скорости и памяти против Windows 98 на каждом прогоне CI
+- [x] Toolchain in a container, `Makefile`, CI with floppy images (#1).
+  Since #16 the compilers and QEMU are built from source of the latest
+  releases: GCC 16.2, binutils 2.47, mingw-w64 14.0, NASM 3.02, QEMU 11.1
+- [x] A pinned FreeDOS version from freedos-libretto; FreeCOM in the
+  release build (with XMS swap), the debug build crashed in a secondary
+  shell
+- [x] Loader: processor detection, A20, protected mode check
+- [x] 86Box profiles for the main laptops (`86box/`, #2)
+- [x] Reference Windows 98 SE measurements ([BASELINE.md](BASELINE.md))
+- [x] Speed and memory measured against Windows 98 on every CI run
   ([BENCH.md](BENCH.md), #45)
 
-## Этап 2. Ядро вместо VMM32
+## Stage 2. Kernel instead of VMM32
 
-- [x] `W98RW.COM` читает `W98RW.SYS` и запускает его на 1 МиБ, как WIN.COM
-  запускает VMM32 (#3)
-- [x] Ядро в верхней половине (0xC0100000), GDT/TSS/IDT, PIC, распределитель
-  страниц, страничная память
-- [x] DOS продолжает работать в VM 1 в режиме V86: INT n и аппаратные IRQ
-  отражаются через таблицу векторов; вызовы из V86 в ядро через ARPL
-- [x] Виртуальный PIC (DOS может перенести базу векторов IRQ), XMS 3.0 в
-  ядре (EMB, HMA, виртуальная A20) (#4)
-- [x] Хост DPMI 0.9: один клиент в VM 1, программы на DOS/4GW работают (#5).
-  С #35 у клиента несколько адресных пространств (для процессов Win32)
-- [x] Несколько VM, планировщик, общий доступ к DOS как в DOSMGR, VTD
-  (свой таймер в каждой VM, тики идут в реальном времени) и VDMAD
-  (DMA из VM переводится в её память), `NEWVM`, Ctrl+Alt+F1…F8 (#6)
-- [x] Окна DOS для GUI (INT 2Fh AH=D9h, `kernel/vm.c`, #30): GUI
-  регистрируется владельцем экрана, создаёт DOS-машины (в том числе из
-  DPMI-клиента), читает их текстовый экран по грязным страницам, передаёт
-  им скан-коды, переводит в полноэкранный режим и обратно (Alt+Enter);
-  VM в окне, включившая графику, ждёт, пока её не сделают полноэкранной.
-  Тест `DOSWTEST`
-- [x] Эмуляция инструкций Pentium Pro (CMOV, FCMOV, FCOMI) по #UD для
-  программ, собранных под i686, на 486 и Pentium; CPUID не меняется.
-  Выключается `SET W98RW_P6EMU=0` (#14, #15)
-- [x] Жёсткий диск под ядром (#51): вход в ядро клал 4 байта на стек
-  загрузчика по плоскому адресу 0000:FFFA, то есть в память DOS; с
-  IDE-диском там оказывался код FreeDOS (разбор имён файлов), и после
-  старта ядра DOS не находил файлы ни на C:, ни на A:. Теперь загрузчик
-  передаёт настоящий линейный адрес своего стека, а ядро сразу берёт
-  свой. Автотесты идут с IDE-диском, тест `C:\HDTEST`
-- [ ] VCPI; DPMI в VM кроме VM 1 (нужны клиенты с IOPL 0, чтобы
-  виртуализировать их ввод-вывод); несколько DPMI-клиентов
-- [ ] Графические VM в фоне (полное сохранение состояния VGA)
+- [x] `W98RW.COM` reads `W98RW.SYS` and starts it at 1 MiB, as WIN.COM
+  starts VMM32 (#3)
+- [x] Kernel in the upper half (0xC0100000), GDT/TSS/IDT, PIC, page
+  allocator, paging
+- [x] DOS keeps running in VM 1 in V86 mode: INT n and hardware IRQs are
+  reflected through the vector table; calls from V86 into the kernel go
+  through ARPL
+- [x] Virtual PIC (DOS may move the IRQ vector base), XMS 3.0 in the
+  kernel (EMBs, HMA, virtual A20) (#4)
+- [x] DPMI 0.9 host: one client in VM 1, DOS/4GW programs work (#5).
+  Since #35 the client has several address spaces (for Win32 processes)
+- [x] Several VMs, a scheduler, shared access to DOS as in DOSMGR, VTD
+  (each VM has its own timer, ticks run in real time) and VDMAD (DMA
+  from a VM is translated into its memory), `NEWVM`, Ctrl+Alt+F1…F8 (#6)
+- [x] DOS windows for the GUI (INT 2Fh AH=D9h, `kernel/vm.c`, #30): the
+  GUI registers as the screen owner, creates DOS machines (also from a
+  DPMI client), reads their text screen by dirty pages, passes them scan
+  codes, switches them to full screen and back (Alt+Enter); a windowed VM
+  that turns on graphics waits until it is made full screen. Test
+  `DOSWTEST`
+- [x] Emulation of Pentium Pro instructions (CMOV, FCMOV, FCOMI) on #UD
+  for programs built for i686, on 486 and Pentium; CPUID does not change.
+  Turned off with `SET W98RW_P6EMU=0` (#14, #15)
+- [x] Hard disk under the kernel (#51): the entry into the kernel put 4
+  bytes on the loader's stack at the flat address 0000:FFFA, which is in
+  DOS memory; with an IDE disk FreeDOS code (file name parsing) was
+  there, and after the kernel started DOS found no files on C: or A:. Now
+  the loader passes the real linear address of its stack, and the kernel
+  switches to its own right away. The automatic tests run with an IDE
+  disk, test `C:\HDTEST`
+- [ ] VCPI; DPMI in VMs other than VM 1 (needs clients at IOPL 0 to
+  virtualise their I/O); several DPMI clients
+- [ ] Graphics VMs in the background (full VGA state save)
 
-## Этап 3. Драйверы VxD
+## Stage 3. VxD drivers
 
-- [x] PIC на векторе 50h как в 9x (INT 20h — вызов VxD), кадр прерывания
-  в формате Client_Reg_Struc
-- [x] Загрузчик LE (`kernel/le.c`): фиксапы, таблица входов, DDB; страницы
-  по 512 байт; `W98RW file.VXD` грузит статические VxD,
-  `tools/mkvxd.py` собирает свои VxD из ELF (#7)
-- [x] Динамические связи INT 20h (VMMCall/VxDCall патчатся на месте),
-  таблица сервисов VMM с нумерацией Windows 98; неизвестный сервис
-  пишется в журнал по имени и возвращает CF
-- [x] Блоки управления VM, сообщения инициализации и жизни VM,
-  Hook_V86_Int_Chain, Install_IO_Handler, куча, _PageAllocate, V86 API
-  (INT 2Fh AX=1684h), вложенное исполнение V86, V86-callback, списки,
-  мьютексы, точки останова V86, PM callback, Hook_Device_Service (#8, #10)
-- [x] PM API VxD для DPMI-клиентов (INT 2Fh AX=1684h из защищённого
-  режима, #39)
-- [x] Встроены в ядро: VPICD (3) и VDMAD (4) (#9), CONFIGMG (33h) и
-  MMDEVLDR (44Ah) (#11), VXDLDR (27h) и V86MMGR (6) (#33), VDD (0Ah) с
-  таблицей mini-VDD (#39). Эти VxD из Windows 98 не грузятся
-- [x] Plug and Play для звука: узел Sound Blaster из `BLASTER` уходит
-  драйверу из реестра; Windows 98 `SB16.VXD` 4.37 получает IRQ 5 и
-  DMA 1/5, и `SBTEST /V` проходит в DOS-окне через него. Динамические
-  VxD получают Sys_Dynamic_Device_Init
-- [x] Переписано по clean-room (#33) по спецификации
-  [cleanroom/vxd-services.md](cleanroom/vxd-services.md): VXDLDR,
-  V86MMGR, семафоры, _GetPhysPageInfo, временная область V86-данных,
-  локальный и глобальный перехват портов; IRQ, которые не взял ни один
-  VxD, принадлежат VM, которая их размаскировала; страница с EBDA своя у
-  каждой VM (COMMAND.COM хранит в ней своё состояние, байты EBDA
-  переносятся при переключении VM); отложенные виртуальные IRQ
-  доставляются в порядке приоритетов 8259 вперемешку с пропущенными тиками
-- [x] Настройка как в Windows 98: `SYSTEM.INI` (Get_Profile_*,
-  `[386Enh] device=`) и реестр для VxD (_RegOpenKey и др.). CONFIGMG
-  находит драйвер устройства через `HKLM\Enum\<id>\Driver` и при
-  необходимости грузит его через VXDLDR (#17)
-- [x] `scripts/vxd-survey.sh DIR`: прогон каждого VxD из локальной
-  Windows 98 по отдельности. Последний прогон (после #11): 26 работают,
-  39 не проходят инициализацию (большинству нужен IOS), падают IFSMGR,
-  RMMBADRM, RMMFLRM, VRTWD, зависает VCACHE
-- [ ] IOS.VXD не поддерживается: диски остаются за DOS и BIOS в V86, этого
-  хватает DOS-играм. Свой IOS позже и только по clean-room
-- [ ] MSSBLST.VXD отвечает CR_FAILURE на CONFIG_START на SB16; дочерние
-  драйверы SB16 (msopl, msmpu401)
-- [ ] События, таймауты, инициализация в реальном режиме, пул глобальных
-  V86-данных побольше (NDIS2SUP и RMM хотят 4–8 КиБ)
-- [ ] Селекторы как в 9x (плоский код 28h, данные 30h), если какой-то VxD
-  на них полагается
-- [ ] DeviceIoControl из Win32 к VxD (W32_DEVICEIOCONTROL)
+- [x] PIC at vector 50h as in 9x (INT 20h is the VxD call), interrupt
+  frame in the Client_Reg_Struc format
+- [x] LE loader (`kernel/le.c`): fixups, entry table, DDB; 512-byte
+  pages; `W98RW file.VXD` loads static VxDs, `tools/mkvxd.py` builds our
+  own VxDs from ELF (#7)
+- [x] INT 20h dynamic links (VMMCall/VxDCall are patched in place), the
+  VMM service table with Windows 98 numbering; an unknown service is
+  logged by name and returns CF
+- [x] VM control blocks, initialisation and VM life cycle messages,
+  Hook_V86_Int_Chain, Install_IO_Handler, heap, _PageAllocate, V86 API
+  (INT 2Fh AX=1684h), nested V86 execution, V86 callbacks, lists,
+  mutexes, V86 breakpoints, PM callbacks, Hook_Device_Service (#8, #10)
+- [x] VxD PM API for DPMI clients (INT 2Fh AX=1684h from protected mode,
+  #39)
+- [x] Built into the kernel: VPICD (3) and VDMAD (4) (#9), CONFIGMG (33h)
+  and MMDEVLDR (44Ah) (#11), VXDLDR (27h) and V86MMGR (6) (#33), VDD
+  (0Ah) with the mini-VDD table (#39). These VxDs are not loaded from
+  Windows 98
+- [x] Plug and Play for sound: the Sound Blaster node from `BLASTER` goes
+  to the driver from the registry; the Windows 98 `SB16.VXD` 4.37 gets
+  IRQ 5 and DMA 1/5, and `SBTEST /V` passes through it in a DOS window.
+  Dynamic VxDs get Sys_Dynamic_Device_Init
+- [x] Written from the clean-room specification
+  [cleanroom/vxd-services.md](cleanroom/vxd-services.md) (#33): VXDLDR,
+  V86MMGR, semaphores, _GetPhysPageInfo, the temporary V86 data area,
+  local and global port trapping; IRQs that no VxD took belong to the VM
+  that unmasked them; each VM has its own EBDA page (COMMAND.COM keeps
+  its state there, the EBDA bytes are moved when VMs switch); pending
+  virtual IRQs are delivered in 8259 priority order, interleaved with
+  missed ticks
+- [x] Configuration as in Windows 98: `SYSTEM.INI` (Get_Profile_*,
+  `[386Enh] device=`) and the registry for VxDs (_RegOpenKey and
+  others). CONFIGMG finds a device's driver through
+  `HKLM\Enum\<id>\Driver` and loads it through VXDLDR if needed (#17)
+- [x] `scripts/vxd-survey.sh DIR`: runs each VxD from a local Windows 98
+  on its own. Last run (after #11): 26 work, 39 fail initialisation (most
+  need IOS), IFSMGR, RMMBADRM, RMMFLRM, VRTWD crash, VCACHE hangs
+- [ ] IOS.VXD is not supported: disks stay with DOS and the BIOS in V86,
+  which is enough for DOS games. Our own IOS later, and only clean-room
+- [ ] MSSBLST.VXD answers CR_FAILURE to CONFIG_START on an SB16; the
+  SB16 child drivers (msopl, msmpu401)
+- [ ] Events, timeouts, real-mode initialisation, a bigger global V86
+  data pool (NDIS2SUP and RMM want 4–8 KiB)
+- [ ] Selectors as in 9x (flat code 28h, data 30h), if some VxD relies on
+  them
+- [ ] DeviceIoControl from Win32 to VxDs (W32_DEVICEIOCONTROL)
 
-## Этап 4. Win32
+## Stage 4. Win32
 
-Все системные DLL свои, собраны MinGW и импортируют только друг друга.
-Windows 98 DLL не используются.
+All system DLLs are our own, built with MinGW, and import only each
+other. No Windows 98 DLLs are used.
 
-- [x] `W32RUN.COM PROG.EXE`: 32-битный DPMI-клиент, отображает наш
-  `KERNEL32.DLL` на 0BFF70000h (как в Windows 98), загрузчик PE (база или
-  релокация, импорт по имени и ординалу, форвардеры, DllMain), TIB в FS (#13)
-- [x] KERNEL32: файлы и каталоги через DOS, память (VirtualAlloc, кучи,
-  Global/Local), модули, окружение, время, TLS, версия 4.10, INI-файлы,
-  ресурсы, диски (#13, #21, #29). Консоль на текстовом экране VM с
-  вводом с клавиатуры и мыши, кодовые страницы 437/866 (#30). Обёртки
-  над окнами DOS для GUI (`W98RW_DosVm*`, `W98RW_DisplayOwner`)
-- [x] MSVCRT: запуск, куча, строки, stdio с раскладкой `_iob` как у
-  Microsoft, printf/scanf, математика x87, помощники Visual C++ (#14)
-- [x] GDI32 и USER32 (#20, #24, #27, #29, #31): 8-битный экран через
-  линейный буфер VBE 2.0+ (640x480, `W98RW_VIDEO=WxH` или `off`; без VBE
-  режим 13h), палитра Windows, перья, кисти, шрифты BIOS, регионы, ROP,
-  BitBlt/StretchBlt, DIB и DIB-секции. Окна с рамками Windows 98,
-  z-order, отсечение, очередь сообщений, таймеры, клавиатура, мышь,
-  полосы прокрутки, каретка, BUTTON/STATIC/EDIT/LISTBOX/SCROLLBAR/COMBOBOX,
-  диалоги и их клавиатура, MessageBox, меню (полосы, всплывающие,
-  системное, клавиатура), ресурсы (строки, картинки, иконки, шаблоны
-  диалогов), shell hook для панели задач, общий экран с DOS-машинами
-- [x] Реестр для программ: наш `ADVAPI32.DLL` (Reg*A как в Windows 98)
-  ходит в реестр ядра, так что у VxD и программ он один. Ульи — файлы
-  Windows 98 `SYSTEM.DAT`/`USER.DAT` (формат CREG, `common/creg.c`;
-  настоящий SYSTEM.DAT из 6921 ключа читается и пишется без изменений).
-  `SYSTEM.REG` читается только как импорт (#23)
-- [x] Процессы (#35): у каждой программы своё адресное пространство в
-  диапазоне 400000h–0B0000000h (DPMI-хост, вендорский API 300h–304h),
-  системные DLL один раз в общей области 0B8000000h–0C0000000h с общей
-  кучей. Планирование кооперативное, как у задач Win16: процесс отдаёт
-  процессор в GetMessage, PeekMessage, Sleep, WaitForSingleObject.
-  `CreateProcessA` для Win32 и DOS, ожидание и код возврата,
-  TerminateProcess, SendMessage между процессами с копированием
-  указательных параметров, буфер обмена в общей куче
-- [x] WINMM.DLL (`w32/winmm/`, общая область, 0BF600000h): таймеры
-  мультимедиа, `waveOut` на Sound Blaster 2.0/Pro/16 из ring 3 (кольцо
-  auto-init DMA в памяти DOS; IRQ для драйвера принимает и считает ядро,
-  `kernel/kdrv.c`), микшер на микшере SB, `midiOut` на FM-синтезе OPL2/OPL3 и MPU-401,
-  `PlaySound`, буферизованный `mmio`, MIDI-потоки (`midiStream*`) и
-  MCI-секвенсор для файлов .MID (`mciSendCommand`, `mciSendString`);
-  заглушки джойстика, aux и ввода. Карту подкармливают ожидания самой программы
-  (idle-хуки KERNEL32) и вызовы WINMM. `SNDTEST /T` в CI, тоны
-  проверяются по записи QEMU (`scripts/wavcheck.py`). Драйверы чипов
-  ноутбуков: AC'97 (ICH, SiS, nForce, AMD), WSS и OPL3-SA, ESS AudioDrive в
-  родном режиме, DS-XG в режиме SB Pro; WSS и AC'97 проверяются в CI на
-  `cs4231a` и `AC97` из QEMU (`sound.img`), FM, MIDI-потоки и
-  секвенсор — на `adlib`. Дальше: MCI для звука из .WAV и CD, родной режим DS-XG, ISA PnP (ES1869/OPL3-SA3 без
-  настройки BIOS), поток WINMM, запись звука
-- [x] DSOUND.DLL (`w32/dsound/`, свой у каждого процесса, 6B000000h):
-  DirectSound 1–8 на программном микшере (HEL) поверх карты WINMM,
-  вторичные буферы, 3D, уведомления, ординалы экспорта как в Windows 98.
-  `DSTEST /T` в CI, звук проверяется по записи QEMU
-- [x] Потоки: каждый поток Win32 — поток DPMI-хоста (вендорский API
-  310h–316h) со своими регистрами, FPU и TEB. Потоки одного процесса
-  вытесняют друг друга по таймеру (квант 20 мс), но только в коде
-  программы: системные DLL не прерываются и обходятся без блокировок.
-  Между процессами переключение по-прежнему кооперативное. CreateThread,
-  ExitThread, Suspend/ResumeThread, TLS, Interlocked*, критические
-  секции, события, мьютексы и семафоры (с именами, общие для всех
-  процессов), WaitForMultipleObjects, MsgWaitForMultipleObjects. В USER32
-  окна, очереди, таймеры и WM_QUIT принадлежат потоку; SendMessage окну
-  другого потока выполняется в его потоке; окна потока уничтожаются с ним
-- [x] SEH: сбой в потоке программы (плохой указатель, деление на ноль,
-  неверная инструкция) DPMI-хост возвращает в KERNEL32 на стеке того же
-  потока (вендорский API 316h/317h). KERNEL32 строит EXCEPTION_RECORD и
-  CONTEXT и обходит цепочку FS:[0]; RaiseException, RtlUnwind,
-  SetUnhandledExceptionFilter, UnhandledExceptionFilter. Исключение без
-  обработчика завершает только свой процесс (код возврата — код
-  исключения). У программы с USER32 при этом, как в Windows 98, выходит
-  окно «Программа выполнила недопустимую операцию и будет закрыта» с
-  видом ошибки, модулем и адресом (по-русски или по-английски, по языку
-  пользователя); процесс завершается, когда окно закрыли.
-  SetErrorMode(SEM_NOGPFAULTERRORBOX) окно отключает, запись в журнал
-  остаётся
-- [x] COMBOBOX: CBS_SIMPLE, CBS_DROPDOWN и CBS_DROPDOWNLIST, сортировка,
-  owner-draw, выпадающий список мышью и с клавиатуры (F4, Alt+стрелки,
-  Enter, Esc), сообщения CB_* и уведомления CBN_*
-- [ ] Текущий каталог у каждого процесса свой
-- [ ] Запуск PE прямо из командной строки DOS (без `W32RUN`)
-- [x] Кодовые страницы 1250/1251/1252, 437/850/866 и UTF-8, локали
-  0409h и 0419h, ресурсы на языке пользователя, растровые шрифты из .FON
-  с кириллицей ([NLS.md](NLS.md)); `NLSTEST /T` в CI
-- [x] Русская раскладка, переключение Alt+Shift/Ctrl+Shift, индикатор
-  En/Ru на панели задач; кнопки MessageBox и системное меню по-русски
-- [x] Русские подписи в SHELL, FM, CONTROL, REGEDIT и окне DOS, страница
-  «Язык и раскладка», имена файлов ANSI ↔ OEM ([NLS.md](NLS.md))
-- [ ] Более компактное дерево реестра (полный SYSTEM.DAT на 1 МБ занимает
-  примерно столько же кучи)
+- [x] `W32RUN.COM PROG.EXE`: a 32-bit DPMI client that maps our
+  `KERNEL32.DLL` at 0BFF70000h (as in Windows 98), PE loader (base or
+  relocation, imports by name and ordinal, forwarders, DllMain), TIB at
+  FS (#13)
+- [x] KERNEL32: files and directories through DOS, memory (VirtualAlloc,
+  heaps, Global/Local), modules, environment, time, TLS, version 4.10,
+  INI files, resources, drives (#13, #21, #29). A console on the VM's
+  text screen with keyboard and mouse input, code pages 437/866 (#30).
+  Wrappers over the DOS windows for the GUI (`W98RW_DosVm*`,
+  `W98RW_DisplayOwner`)
+- [x] MSVCRT: startup, heap, strings, stdio with the `_iob` layout of
+  Microsoft's, printf/scanf, x87 maths, Visual C++ helpers (#14)
+- [x] GDI32 and USER32 (#20, #24, #27, #29, #31): an 8-bit screen through
+  the VBE 2.0+ linear frame buffer (640x480, `W98RW_VIDEO=WxH` or `off`;
+  mode 13h without VBE), the Windows palette, pens, brushes, BIOS fonts,
+  regions, ROPs, BitBlt/StretchBlt, DIBs and DIB sections. Windows with
+  Windows 98 frames, z-order, clipping, a message queue, timers,
+  keyboard, mouse, scroll bars, caret,
+  BUTTON/STATIC/EDIT/LISTBOX/SCROLLBAR/COMBOBOX, dialogs and their
+  keyboard handling, MessageBox, menus (bars, popups, the system menu,
+  keyboard), resources (strings, bitmaps, icons, dialog templates), a
+  shell hook for the taskbar, a screen shared with the DOS machines
+- [x] Registry for programs: our `ADVAPI32.DLL` (Reg*A as in Windows 98)
+  goes to the kernel registry, so VxDs and programs share one. The hives
+  are the Windows 98 `SYSTEM.DAT`/`USER.DAT` files (CREG format,
+  `common/creg.c`; a real SYSTEM.DAT with 6921 keys is read and written
+  back unchanged). `SYSTEM.REG` is read only as an import (#23)
+- [x] Processes (#35): each program has its own address space in the
+  range 400000h–0B0000000h (DPMI host, vendor API 300h–304h), the system
+  DLLs live once in the shared area 0B8000000h–0C0000000h with a shared
+  heap. Scheduling between processes is cooperative, like Win16 tasks: a
+  process yields the CPU in GetMessage, PeekMessage, Sleep,
+  WaitForSingleObject. `CreateProcessA` for Win32 and DOS, waiting and
+  the exit code, TerminateProcess, SendMessage between processes with
+  copying of pointer parameters, the clipboard in the shared heap
+- [x] WINMM.DLL (`w32/winmm/`, shared area, 0BF600000h): multimedia
+  timers, `waveOut` on Sound Blaster 2.0/Pro/16 from ring 3 (an auto-init
+  DMA ring in DOS memory; the kernel takes and counts the IRQ for the
+  driver, `kernel/kdrv.c`), a mixer on the SB mixer, `midiOut` on OPL2/OPL3
+  FM synthesis and MPU-401, `PlaySound`, buffered `mmio`, MIDI streams
+  (`midiStream*`) and an MCI sequencer for .MID files (`mciSendCommand`,
+  `mciSendString`); joystick, aux and input stubs. The card is fed by the
+  program's own waits (KERNEL32 idle hooks) and by WINMM calls.
+  `SNDTEST /T` in CI, the tones are checked from QEMU's recording
+  (`scripts/wavcheck.py`). Drivers for the laptops' chips: AC'97 (ICH,
+  SiS, nForce, AMD), WSS and OPL3-SA, ESS AudioDrive in native mode,
+  DS-XG in SB Pro mode; WSS and AC'97 are tested in CI on QEMU's
+  `cs4231a` and `AC97` (`sound.img`), FM, MIDI streams and the sequencer
+  on `adlib`. Next: MCI for .WAV and CD audio, native DS-XG mode, ISA PnP
+  (ES1869/OPL3-SA3 without BIOS setup), a WINMM thread, sound recording
+- [x] DSOUND.DLL (`w32/dsound/`, private to each process, 6B000000h):
+  DirectSound 1–8 on a software mixer (HEL) over the WINMM card,
+  secondary buffers, 3D, notifications, export ordinals as in Windows 98.
+  `DSTEST /T` in CI, the sound is checked from QEMU's recording
+- [x] Threads: each Win32 thread is a DPMI host thread (vendor API
+  310h–316h) with its own registers, FPU and TEB. Threads of one process
+  preempt each other on the timer (20 ms quantum), but only in program
+  code: the system DLLs are not interrupted and need no locks. Between
+  processes switching is still cooperative. CreateThread, ExitThread,
+  Suspend/ResumeThread, TLS, Interlocked*, critical sections, events,
+  mutexes and semaphores (named, shared by all processes),
+  WaitForMultipleObjects, MsgWaitForMultipleObjects. In USER32, windows,
+  queues, timers and WM_QUIT belong to a thread; SendMessage to a window
+  of another thread runs in that thread; a thread's windows are destroyed
+  with it
+- [x] SEH: the DPMI host returns a fault in a program thread (bad
+  pointer, division by zero, invalid instruction) to KERNEL32 on the same
+  thread's stack (vendor API 316h/317h). KERNEL32 builds the
+  EXCEPTION_RECORD and CONTEXT and walks the FS:[0] chain; RaiseException,
+  RtlUnwind, SetUnhandledExceptionFilter, UnhandledExceptionFilter. An
+  unhandled exception ends only its own process (the exit code is the
+  exception code). For a program with USER32, as in Windows 98, a
+  "This program has performed an illegal operation and will be shut
+  down" box appears with the kind of fault, the module and the address
+  (in Russian or English, by the user's language); the process ends when
+  the box is closed. SetErrorMode(SEM_NOGPFAULTERRORBOX) turns the box
+  off; the log entry stays
+- [x] COMBOBOX: CBS_SIMPLE, CBS_DROPDOWN and CBS_DROPDOWNLIST, sorting,
+  owner-draw, the drop-down list with the mouse and keyboard (F4,
+  Alt+arrows, Enter, Esc), CB_* messages and CBN_* notifications
+- [ ] A current directory for each process
+- [ ] Starting a PE straight from the DOS command line (without `W32RUN`)
+- [x] Code pages 1250/1251/1252, 437/850/866 and UTF-8, locales 0409h
+  and 0419h, resources in the user's language, bitmap fonts from .FON
+  with Cyrillic ([NLS.md](NLS.md)); `NLSTEST /T` in CI
+- [x] Russian keyboard layout, Alt+Shift/Ctrl+Shift switching, an En/Ru
+  indicator on the taskbar; MessageBox buttons and the system menu in
+  Russian
+- [x] Russian text in SHELL, FM, CONTROL, REGEDIT and the DOS window, the
+  "Language and layout" page, ANSI ↔ OEM file names ([NLS.md](NLS.md))
+- [ ] A more compact registry tree (a full 1 MB SYSTEM.DAT takes about as
+  much heap)
 
-## Этап 5. Оболочка и программы
+## Stage 5. Shell and programs
 
-- [x] `SHELL.EXE` (`shell/`, #18, #28): рабочий стол с ярлыками, панель
-  задач с кнопкой «Пуск», кнопками задач и часами; меню, ярлыки и
-  автозапуск из `SHELL.INI`. Около 17 КБ, без C-рантайма, в простое не
-  тратит процессор (кнопки задач по shell hook, часы раз в минуту).
-  Классы окон `Progman` и `Shell_TrayWnd`, как в 95/98. Интерактивная
-  дискета заканчивается в ней
-- [x] `FM.EXE` (`apps/fm/`, #19, #26): двухпанельный файловый менеджер
-  вместо окон Проводника, 28 КиБ ([../apps/fm/README.md](../apps/fm/README.md))
-- [x] `CONTROL.EXE` (`tools/control/`, #22, #25): страницы Экран, Звук,
-  Мышь, Драйверы; настройки в реестре, установка драйверов кодом DRVINST
-- [x] `DRVINST.EXE` (`tools/drvinst/`, #17): установка драйвера из INF
-  Windows 95/98 так же, как это делает установщик устройств Windows 98
-- [x] `REGEDIT.EXE` (`w32/regedit/`, #23, #34): окно как в Windows 98
-  (дерево ключей, значения, переименование, импорт и экспорт .REG),
-  текстовый режим `/C`, командная строка Windows 98 (`/S`, `/E`)
-- [x] `DOSPRMPT.EXE` (`apps/dosprmpt/`, #32): окно MS-DOS, Alt+Enter на
-  весь экран и обратно; в меню «Пуск» это `@dos` в `SHELL.INI`
-- [ ] Окно DOS: мышь, копирование и вставка, эмуляция вывода INT 10h для
-  BIOS со своим состоянием режима
-- [ ] Иконки программ из ресурсов EXE, область уведомлений
-  (Shell_NotifyIcon, нужна Winamp)
-- [ ] REGEDIT: контекстные меню, поиск по первым буквам
+- [x] `SHELL.EXE` (`shell/`, #18, #28): a desktop with shortcuts, a
+  taskbar with the Start button, task buttons and a clock; menu,
+  shortcuts and autostart from `SHELL.INI`. About 17 KB, no C runtime,
+  uses no CPU when idle (task buttons through the shell hook, the clock
+  once a minute). Window classes `Progman` and `Shell_TrayWnd`, as in
+  95/98. The interactive floppy ends in it
+- [x] `FM.EXE` (`apps/fm/`, #19, #26): a two-panel file manager instead
+  of Explorer windows, 28 KiB ([../apps/fm/README.md](../apps/fm/README.md))
+- [x] `CONTROL.EXE` (`tools/control/`, #22, #25): Display, Sound, Mouse
+  and Drivers pages; settings in the registry, driver installation with
+  the DRVINST code
+- [x] `DRVINST.EXE` (`tools/drvinst/`, #17): installs a driver from a
+  Windows 95/98 INF the same way the Windows 98 device installer does
+- [x] `REGEDIT.EXE` (`w32/regedit/`, #23, #34): a window as in Windows 98
+  (key tree, values, renaming, .REG import and export), a `/C` text mode,
+  the Windows 98 command line (`/S`, `/E`)
+- [x] `DOSPRMPT.EXE` (`apps/dosprmpt/`, #32): the MS-DOS window, Alt+Enter
+  to full screen and back; in the Start menu it is `@dos` in `SHELL.INI`
+- [ ] DOS window: mouse, copy and paste, emulation of INT 10h output for
+  BIOSes with their own mode state
+- [ ] Program icons from EXE resources, the notification area
+  (Shell_NotifyIcon, Winamp needs it)
+- [ ] REGEDIT: context menus, search by first letters
 
-## Этап 6. DirectX и драйверы
+## Stage 6. DirectX and drivers
 
-Полный план со стадиями DX-0…DX-10: [directx/plan.md](directx/plan.md),
-справочник: [directx/README.md](directx/README.md). Кратко:
+The full plan with stages DX-0…DX-10: [directx/plan.md](directx/plan.md),
+reference: [directx/README.md](directx/README.md). In short:
 
-- [ ] DX-0 предпосылки в Win32 и ядре (потоки, синхронизация, таймеры,
-  SEH, OLE32, WINMM, режимы 16/32 бит в GDI) — частично в работе
-- [ ] DX-1 идентичность и заглушки (ключ DirectX Version, dsetup, dplay)
-- [ ] DX-2 DirectDraw на HEL — **в работе**
-- [ ] DX-3 DirectSound — HEL готов (`DSOUND.DLL`, `DSTEST`); дальше события
-  уведомлений, MMX, драйверы других чипов
-- [ ] DX-4 DirectInput; DX-5 2D-драйверы чипов (первым Cirrus);
-  DX-6 Direct3D 2–7 с программным устройством; DX-7 3D-драйверы
-  (Rage Pro M1, Radeon M6); DX-8 Direct3D 8/9; DX-9 остальное по запросу
-- [ ] DX-10 родные драйверы Windows 98 — **в работе**, начато по решению
-  Егора 30.11 параллельно с остальным:
-  - [x] Win16-хост `W16HOST.DLL` (`w16/`): загрузчик NE, переходы
-    32↔16 бит, встроенный KERNEL (#38); драйвер Cirrus из Windows 98
-    грузится, его LibMain выполняется
-  - [x] VDD в ядре: сервисы для mini-VDD, таблица mini-VDD, PM API для
-    16-битного драйвера (#39); `CIRRUS.VXD` регистрирует свои функции
-  - [x] DIB engine (DIBENG): устройства, цвета, перья и кисти, BitBlt со
-    всеми ROP3, Output, пиксели, палитры на 1–32 бит (#40)
-  - [ ] Текст, растяжение и курсоры в DIBENG; `Enable` драйвера и
-    рисование GDI32 через него; DirectDraw через HAL драйвера
+- [ ] DX-0 prerequisites in Win32 and the kernel (threads,
+  synchronisation, timers, SEH, OLE32, WINMM, 16/32-bit modes in GDI):
+  partly in progress
+- [ ] DX-1 identity and stubs (the DirectX Version key, dsetup, dplay)
+- [ ] DX-2 DirectDraw on the HEL: **in progress**
+- [ ] DX-3 DirectSound: the HEL is done (`DSOUND.DLL`, `DSTEST`); next:
+  notification events, MMX, drivers for other chips
+- [ ] DX-4 DirectInput; DX-5 2D chip drivers (Cirrus first)
+- [ ] DX-6 Direct3D: the software device is done:
+  - [x] `D3DIM.DLL` (`w32/d3dim/`, loaded by DDRAW on the first Direct3D
+    request, 6C000000h): IDirect3D 1/2/3/7, devices 1/2/3/7, execute
+    buffers, viewports, lights, materials, textures, vertex buffers,
+    state blocks; geometry (transformation, lighting, fog, clipping); all
+    drawing goes as DrawPrimitives2 commands to a driver with the DDK
+    interface, which 3D chips will plug into later
+  - [x] software rasterizer (RGB, MMX, Ramp devices): perspective-correct
+    textures, point and bilinear sampling, 8 stages, Z 16/32, blending,
+    fog, colour key; 108 specialised pixel loops. `D3DTEST /T` in CI,
+    ~600 pixel checks
+  - [ ] MIP levels, MMX loops, 8-bit targets (Ramp), user clip planes,
+    texture coordinate generation, speed comparison with Windows 98
+- [ ] DX-7 3D drivers (Rage Pro M1, Radeon M6); DX-8 Direct3D 8/9; DX-9
+  the rest on demand
+- [ ] DX-10 native Windows 98 drivers: **in progress**, started by
+  Egor's decision on 30.11 in parallel with the rest:
+  - [x] Win16 host `W16HOST.DLL` (`w16/`): NE loader, 32↔16-bit
+    transitions, built-in KERNEL (#38); the Cirrus driver from Windows 98
+    loads and its LibMain runs
+  - [x] VDD in the kernel: services for mini-VDDs, the mini-VDD table, PM
+    API for the 16-bit driver (#39); `CIRRUS.VXD` registers its functions
+  - [x] DIB engine (DIBENG): devices, colours, pens and brushes, BitBlt
+    with all ROP3s, Output, pixels, palettes at 1–32 bits (#40)
+  - [ ] Text, stretching and cursors in DIBENG; the driver's `Enable` and
+    GDI32 drawing through it; DirectDraw through the driver's HAL
 
-## Этап 7. Настоящее железо и скорость
+## Stage 7. Real hardware and speed
 
-- [x] Эталон Windows 98 в QEMU: память на рабочем столе и время загрузки
-  ([BASELINE.md](BASELINE.md)). Цель: на машине с 20 МБ занимать заметно
-  меньше 17,6 МБ и доходить до оболочки быстрее 11 с
-- [x] Замер win98rw против Windows 98 на тех же профилях, на каждом
-  прогоне CI ([BENCH.md](BENCH.md)): QEMU с `-icount` (детерминированно,
-  от хоста не зависит), `W32PROBE /B` — загрузка, память, ЦП в простое,
-  запуск программ, окна и сообщения; Windows 98 замерена один раз так же
-  (`docs/bench/win98.json`); регрессии к последнему `main` помечаются.
-  Первые итоги: загрузка в 1,5–2,8 раза быстрее, памяти вдвое меньше;
-  запуск программ в ~10 раз и открытие окна в 6–8 раз медленнее, система
-  забирает 15 % ЦП в простое против <2 %
-- [ ] **В работе:** проверочные машины 86Box ([../86box/README.md](../86box/README.md))
-- [ ] Запуск на ноутбуках ([HARDWARE.md](HARDWARE.md)), сначала основной
-  ряд (486…Pentium III и Crusoe)
-- [ ] Профилирование, сравнение с эталоном
+- [x] Windows 98 reference in QEMU: memory at the desktop and boot time
+  ([BASELINE.md](BASELINE.md)). Target: on a 20 MB machine use clearly
+  less than 17.6 MB and reach the shell faster than 11 s
+- [x] win98rw measured against Windows 98 on the same profiles on every
+  CI run ([BENCH.md](BENCH.md)): QEMU with `-icount` (deterministic,
+  independent of the host), `W32PROBE /B`: boot, memory, idle CPU,
+  program start, windows and messages; Windows 98 was measured once the
+  same way (`docs/bench/win98.json`); regressions against the last
+  `main` are flagged. First results: boot 1.5–2.8 times faster, half the
+  memory; program start ~10 times and opening a window 6–8 times slower,
+  the idle system took 15 % of the CPU against <2 %
+- [ ] **In progress:** 86Box test machines
+  ([../86box/README.md](../86box/README.md))
+- [ ] Running on the laptops ([HARDWARE.md](HARDWARE.md)), the main tier
+  first (486…Pentium III and Crusoe)
+- [ ] Profiling, comparison with the reference
 
-## Известные проблемы
+## Known problems
 
-- Редкое зависание VMTEST на Pentium III (около 1 из 50–100 загрузок): VM
-  крутится в переключении стека SeaBIOS (F000:D3D2, IF=0)
-- PANIC ядра (page fault), когда DPMI-клиент портит собственный стек
-- В VM 1 `SB16.VXD` считает программу Windows (системной VM) и держит IRQ
-  у себя: DOS-игры со звуковым VxD нужно запускать в DOS-окне
+- A rare VMTEST hang on the Pentium III (about 1 in 50–100 boots): the VM
+  spins in SeaBIOS's stack switch (F000:D3D2, IF=0)
+- Kernel PANIC (page fault) when a DPMI client corrupts its own stack
+- In VM 1 `SB16.VXD` takes the program for Windows (the system VM) and
+  keeps the IRQ to itself: DOS games with the sound VxD must be run in a
+  DOS window
 
-## Принятые решения
+## Decisions
 
-- Clean-room строгий (30.11.2026): никакого дизассемблирования кода
-  Microsoft; при необходимости — спецификация словами одним участником и
-  реализация другим ([CLEANROOM.md](CLEANROOM.md)). То же правило для
-  драйверов производителей (ATI, Yamaha и др.)
-- Тулчейн и QEMU — всегда самые свежие релизы
-- Эмуляция P6-инструкций только выключается переключателем, без
-  автоматического отключения
-- Диски остаются за DOS/BIOS, IOS.VXD не поддерживается
-- Родные драйверы дисплея Windows 98 (DX-10) делаются сейчас, параллельно
-  со своими драйверами, первая цель — Cirrus в QEMU `-vga cirrus`
-- Wine — источник семантики API и тестов совместимости, но не бэкенд
+- Clean-room: no disassembly, decompilation or hex dumps of Microsoft
+  code; only DDK/SDK documentation and observed behaviour. When the
+  behaviour of the original has to be analysed, one participant writes a
+  specification in words and another, who has not seen the original,
+  implements it ([CLEANROOM.md](CLEANROOM.md)). The same rule applies to
+  vendor drivers (ATI, Yamaha and others)
+- Toolchain and QEMU: always the latest releases
+- P6 instruction emulation is only turned off by a switch, never
+  automatically
+- Disks stay with DOS/BIOS; IOS.VXD is not supported
+- Native Windows 98 display drivers (DX-10) are being done now, in
+  parallel with our own drivers; the first target is Cirrus in QEMU
+  `-vga cirrus`
+- Wine is a source of API semantics and compatibility tests, not a
+  backend

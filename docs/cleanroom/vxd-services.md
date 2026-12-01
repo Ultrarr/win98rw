@@ -4,8 +4,7 @@ This file describes, in words, how a set of Windows 95/98 services behave
 as a VxD sees them. It is written under [CLEANROOM.md](../CLEANROOM.md)
 from published documentation, published headers, open-source projects
 and Ralf Brown's Interrupt List only. No Microsoft binary was
-disassembled, dumped or read for it, and no earlier code or history of
-this repository was consulted. Nothing in this file was learned by
+disassembled, dumped or read for it. Nothing in this file was learned by
 running Windows drivers: no behaviour was observed for it (there are no
 Windows 98 VxDs in this environment), except one note taken from
 `docs/PLAN.md` of the current tree, marked as such.

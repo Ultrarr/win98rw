@@ -1,0 +1,47 @@
+/* The private interface between DDRAW.DLL and D3DIM.DLL (win98rw).
+ *
+ * Direct3D (docs/directx/d3d.md) lives in its own DLL, loaded by DDRAW.DLL
+ * the first time a program asks a DirectDraw object or a surface for a
+ * Direct3D interface, so programs that only blit never load it.
+ *
+ *   DDRAW -> D3DIM: D3DIM.DLL exports W98RW_D3DHooks, which returns the
+ *                   table below.
+ *   D3DIM -> DDRAW: DDRAW.DLL exports the W98RW_DDSurface* functions; D3DIM
+ *                   finds them with GetProcAddress.
+ *
+ * Surfaces cross the boundary as the DDK's DDRAWI_DDRAWSURFACE_LCL, the
+ * structure 3D drivers get, so the software rasterizer and later hardware
+ * drivers read the same thing.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef W98D3D_H
+#define W98D3D_H
+#include <ddraw.h>
+#include <ddrawi.h>
+
+struct w98rw_d3dhooks {
+    /* QueryInterface on a DirectDraw object for IID_IDirect3D, 2, 3 or 7.
+     * dd is the interface the call came through (ddver 1, 2, 4 or 7);
+     * *slot is the object's Direct3D pointer, kept by DDRAW for D3DIM */
+    HRESULT (*ddraw_qi)(IUnknown *dd, int ddver, void **slot, REFIID riid, void **out);
+    /* QueryInterface on a surface for a texture or device interface:
+     * surf is the interface the call came through, *slot the surface's
+     * Direct3D pointer */
+    HRESULT (*surface_qi)(IUnknown *surf, void **slot, REFIID riid, void **out);
+    /* a surface goes away (its memory is freed after this) */
+    void (*surface_gone)(void *slot, LPDDRAWI_DDRAWSURFACE_LCL lcl);
+    /* a DirectDraw object goes away before its Direct3D object */
+    void (*ddraw_gone)(void *slot);
+};
+typedef const struct w98rw_d3dhooks *(WINAPI *W98RW_D3DHOOKS)(void);
+
+/* DDRAW.DLL exports, for D3DIM */
+typedef LPDDRAWI_DDRAWSURFACE_LCL (WINAPI *W98RW_DDSURFACELCL)(void *iface);   /* NULL if not a surface */
+/* changes whenever the surface's pixels may have changed (Unlock, Blt to
+ * it, ReleaseDC, a new palette or palette entries) */
+typedef DWORD (WINAPI *W98RW_DDSURFACESTAMP)(LPDDRAWI_DDRAWSURFACE_LCL lcl);
+/* the entries of the palette attached to a surface, NULL without one */
+typedef const PALETTEENTRY *(WINAPI *W98RW_DDSURFACEPALETTE)(LPDDRAWI_DDRAWSURFACE_LCL lcl);
+/* the surface is gone or lost (mode change) */
+typedef BOOL (WINAPI *W98RW_DDSURFACELOST)(LPDDRAWI_DDRAWSURFACE_LCL lcl);
+#endif
