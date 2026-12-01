@@ -1,0 +1,210 @@
+# DirectMusic in win98rw
+
+DirectMusic (DirectX 6.1 to 8 interfaces), part of stage DX-9 of
+[plan.md](plan.md). It is built from `w32/dm/` into private DLLs, a copy
+in each process:
+
+| DLL | Base | What it holds | Sources |
+|---|---|---|---|
+| `DMUSIC.DLL` | 71000000h | `IDirectMusic8`, ports, music buffers, the master clock, DLS collections and their instruments | `dmusic.c`, `port.c`, `dls.c` |
+| `DMSYNTH.DLL` | 71200000h | the software synthesizer (`IDirectMusicSynth8`) and its sink into DirectSound (`IDirectMusicSynthSink`) | `synth.c`, `syneng.c`, `syndl.c`, `syngm.c`, `syntab.c` |
+| `DMIME.DLL` | 71400000h | the performance, audiopaths, segments and segment states, tool graphs, the sequence, tempo, time signature and system exclusive tracks, standard MIDI files | `perf.c`, `seg.c`, `track.c`, `smf.c`, `graph.c` |
+| `DMLOADER.DLL` | 71600000h | the loader with its file and memory streams | `loader.c`, `stream.c` |
+
+Every DLL links `dmcom.c` (class factory, `DllGetClassObject`, RIFF
+chunks in memory, wide strings, object descriptors). The bases 71800000h
+(DMBAND), 71A00000h (DMSTYLE), 71C00000h (DSWAVE) and 71E00000h
+(DMCOMPOS) are kept for the DLLs still to come.
+
+Sources of the behaviour: the DirectX SDK documentation (the DirectMusic
+reference, "DirectMusic File Format", the DirectMusic DDK pages on
+synthesizers and sinks), the SDK headers as mingw-w64 ships them
+(`dmusici.h`, `dmusicc.h`, `dmusicf.h`, `dmusics.h`, `dmdls.h`,
+`dmplugin.h`), the MMA's DLS Level 1 and Level 2 specifications and the
+Standard MIDI File specification. No Microsoft code was looked at.
+Undocumented choices are marked "our choice" here and in the code.
+
+## Layers
+
+```
+ game ── IDirectMusicPerformance8 ── segment states ── tracks (seq, tempo, ...)   DMIME
+              │  performance messages, stamped through
+              │  segment graph → performance graph → output tool
+              │  queued by reference time, delivered at latency + bumper
+              ▼
+         IDirectMusicPort ─┬─ software synthesizer ── synth sink ── DSOUND       DMUSIC, DMSYNTH
+                           └─ WINMM midiOut: OPL3 FM, MPU-401                    DMUSIC → WINMM
+ IDirectMusicLoader8 ── streams ── objects by class (IPersistStream::Load)       DMLOADER
+```
+
+COM: until the classes are registered (`DIRECTX.INF`, a later PR), one
+DLL of ours creates another's objects through `dm_create`: first
+`CoCreateInstance`, then, when OLE32 does not know the class, the DLL that
+serves it (`LoadLibrary` + `DllGetClassObject`), found in a table in
+`dmcom.c`. Programs that call `CoCreateInstance` themselves need the
+registry entries.
+
+## Ports
+
+`EnumPort` lists the software synthesizer first, then every WINMM MIDI
+output (on our WINMM: "OPL3 FM Synth" and "MPU-401"). A MIDI port gets a
+GUID of ours, `GUID_W98RW_MidiPortBase` with the last byte the device
+number plus one. Its events wait in a queue sorted by time; a thread of
+the port hands them to `midiOutShortMsg`/`midiOutLongMsg` when due (to
+0.5 ms, waking every 1–20 ms).
+
+The default port (`GUID_NULL`, `GUID_Synth_Default`, `AddPort(NULL)`),
+our choice:
+
+1. the registry's `HKLM\Software\Microsoft\DirectMusic\Defaults\DefaultOutputPort`, as on Windows;
+2. else `SET W98RW_DMPORT=synth` (or `fm`, `mpu`);
+3. else the software synthesizer on a CPU with MMX, and the first FM
+   port on a 486 or a Pentium without MMX, where the synthesizer would
+   take too much of the CPU.
+
+## The software synthesizer
+
+DLS Level 1 and the DLS Level 2 articulation the DirectMusic download
+format carries (`DMUS_ARTICULATION2` connection lists): volume and pitch
+envelopes, one LFO for vibrato and tremolo, modulation wheel depth,
+velocity to attack, key to decay, key groups, the sample loop and the
+release loop. Integer arithmetic, in blocks of 32 samples: the envelopes,
+LFO, volume and pan are worked out once a block and ramped across it.
+Linear interpolation between samples (nearest sample on a 486). The
+output goes through the sink into a looping DirectSound buffer of 0.5 s,
+written 80 ms ahead (`SET W98RW_DMLATENCY=` 20 to 400 ms) by a thread
+every 10 ms.
+
+Limits, our choice: up to 64 voices (32 by default), 64 channel groups,
+22050 Hz by default (up to 48000 Hz); no filter, no reverb or chorus
+(the flags are accepted). 8-bit and 16-bit PCM waves; of a stereo wave
+the first channel.
+
+GM.DLS cannot be shipped. A patch nothing was downloaded for plays from a
+built-in GM set of ours: 16 families of generated single-cycle waves with
+envelopes of their own, drums made of noise and swept sines (`syngm.c`).
+The loader's default collection (`GUID_DefaultGMCollection`) is the
+registry's `GMFilePath` (normally `%SystemRoot%\SYSTEM32\DRIVERS\GM.DLS`)
+if that file is there, else an empty built-in collection whose
+instruments download as nothing, so the built-in set plays them.
+
+`GetRunningStats` gives `dwTotalCPU` in tenths of a per cent, measured
+with `QueryPerformanceCounter` around `Render`.
+
+## The loader
+
+Search directories per class (`SetSearchDirectory`, `GUID_DirectMusicAllTypes`
+for all), `ScanDirectory`, objects found by GUID, then file name, then
+name and category, the cache (`CacheObject`, `ReleaseObject`,
+`ClearCache`, `EnableCache`), `LoadObjectFromFile`. Objects are loaded
+from a file or from memory (`DMUS_OBJ_MEMORY`) through `IPersistStream`;
+the stream also gives the loader (`IDirectMusicGetLoader`) to objects
+that refer to others. Windows 98 has no wide file calls, so file names go
+through the ANSI code page. `CollectGarbage` does nothing.
+
+## The performance
+
+A thread of the performance wakes every 10 ms (our choice). It
+
+1. plays each segment state up to the prepare time ahead (1000 ms by
+   default, `SetPrepareTime`): its tracks' `Play` for the next stretch of
+   the segment, with loops and repeats; the tempo track of a segment is
+   played first;
+2. hands the queued messages to their tools: immediate tools at once,
+   queue tools once the message is inside the ports' latency plus the
+   bumper (50 ms by default), at-time tools on time;
+3. ramps audiopath volumes and drops the states that are over.
+
+Each message goes through the segment's graph, then the performance's
+graph (`SetGraph`, or the tools inserted through the performance's
+`IDirectMusicGraph`), then the output tool, which is the performance
+itself. The output tool turns notes into note on and, after the
+duration, note off; MIDI messages, patch changes (bank select and program
+change), curves (sent in steps of a 32nd note: linear, exponential,
+logarithmic, sine, instant), system exclusive messages, and
+notifications, which wait for `GetNotificationPMsg` (at most 64, each
+kept `rtMinimum` of `SetNotificationHandle`, 2 s by default).
+
+Music time follows a tempo map: points of music time, reference time and
+tempo. A tempo message adds a point when it is sent, so the messages the
+other tracks send after it are timed with the new tempo.
+`GUID_PerfMasterTempo` adds a point now and moves the later ones.
+
+`PlaySegment(Ex)`: the start is the queue time at the earliest, moved to
+the next grid, beat or measure of the primary segment playing
+(`DMUS_SEGF_GRID`/`BEAT`/`MEASURE`, `DMUS_SEGF_DEFAULT` takes the
+segment's resolution), or to its end (`DMUS_SEGF_QUEUE`,
+`DMUS_SEGF_SEGMENTEND`). A primary segment stops the primary segment
+playing at that time; secondary segments (`DMUS_SEGF_SECONDARY`) play
+alongside. `Stop` and `StopEx` take back the messages of the state from
+the stop time on; notes already sounding end then.
+
+Notifications: `GUID_NOTIFICATION_SEGMENT` (start, almost end, end,
+loop, abort), `GUID_NOTIFICATION_PERFORMANCE` (music started, almost
+ended, stopped) and `GUID_NOTIFICATION_MEASUREANDBEAT` (each beat of the
+primary segment: `dwField1` the beat in the measure, `dwField2` the
+measure), for the types the performance or the segment asked for.
+
+`GUID_PerfMasterVolume` and the default audiopath's volume (with its
+fade, `SetVolume`) reach the ports as `GUID_DMUS_PROP_Volume`; the FM and
+MPU-401 ports do not take it. `GUID_PerfAutoDownload` makes
+`PlaySegment` download the segment's instruments.
+
+DirectX 8: `InitAudio` makes the DirectSound object if asked for one and
+the default audiopath; `CreateStandardAudioPath` gives each audiopath a
+block of performance channels of its own on the default port (more
+channel groups as needed), and a segment played on an audiopath sends on
+its channels. Our choice, for now: all audiopaths share the default
+port and its output, an audiopath has no DirectSound buffer of its own
+(`GetObjectInPath` finds the performance, the port, the graph and the
+audiopath itself), and `CreateAudioPath` from a configuration makes a
+standard stereo path.
+
+`MIDIToMusic`, `MusicToMIDI` and `Invalidate` are not done yet (chord
+maps and styles are not either).
+
+## Segments
+
+A segment loads from a segment file (`RIFF DMSG`: the header with
+length, repeats, start and loop points and resolution, and the tracks,
+each made from its class and loaded from its own chunk; tracks of
+classes we do not have yet, such as the band, style and chord tracks, are
+left out and the segment plays without them) or from a standard MIDI
+file (format 0 or 1).
+
+A MIDI file becomes up to four tracks (our choices where the
+documentation leaves it open):
+
+- **sequence:** notes (a note on with its note off; a note left on ends
+  at the end of its track), controllers, pitch bend and aftertouch as
+  MIDI messages, and program changes with the bank selected before them
+  on the channel. A channel that plays a note before any program change
+  gets program 0 at the start, as a GM band would set it. Channel n is
+  performance channel n.
+- **tempo** from the tempo meta events, **time signature** from the time
+  signature meta events (4 grids a beat), **system exclusive** from the
+  F0/F7 events.
+
+Ticks become music time (768 a quarter note). A file in SMPTE time plays
+its ticks as quarter notes at 120 beats a minute. The segment's length is
+the end of its longest track.
+
+Such a sequence track does what the band track does for MIDI segments
+on Windows: `GUID_Download` (to a performance or an audiopath) sends the
+instruments its programs need to the ports their channels play on, from
+the collection given with `GUID_ConnectToDLSCollection` or else the
+default GM collection; `GUID_Unload` takes them back.
+
+## Testing
+
+`W32RUN DMTEST` (on `sound.img`, which QEMU runs with the WSS codec and
+with AC'97, each with an AdLib) checks the ports, loads a MIDI file and a
+DLS collection from memory through the loader, and plays: a D5 on the
+flute (587 Hz, the built-in GM set) on the software synthesizer, with a
+tempo change in the segment that the measured length of the segment
+shows; a C4 of the DLS collection's sine instrument (1837 Hz), downloaded
+through the segment, on the synthesizer; the D5 again on the FM port.
+`scripts/test-qemu.sh` finds 587 Hz and 1837 Hz in the codec's recording
+and 587 Hz in the AdLib's. DMTEST prints the synthesizer's CPU load.
+
+On the laptops: see "DirectMusic" in [../TESTING.md](../TESTING.md).

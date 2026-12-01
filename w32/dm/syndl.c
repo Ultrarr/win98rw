@@ -271,9 +271,7 @@ HRESULT syn_unload(struct syn *s, HANDLE h)
         if (*p == (struct sinst *)h) {
             struct sinst *i = *p;
             *p = i->next;
-            s->gen++;
-            for (u32 v = 0; v < SYN_MAX_VOICES; v++)   /* regions are copied into voices: nothing points at i */
-                (void)v;
+            s->gen++;                   /* voices keep copies: nothing playing points at i */
             dm_free(i->reg);
             dm_free(i);
             return S_OK;
