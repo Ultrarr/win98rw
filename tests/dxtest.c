@@ -73,7 +73,7 @@ static void finish(int code)
     ExitProcess((UINT)code);
 }
 
-static int check_no;
+static int check_no, fails, first_fail;
 #define CHECK(cond, ...) do { check_no++; if (!(cond)) fail_at(check_no, __LINE__, __VA_ARGS__); } while (0)
 #define HR(call, want) do { HRESULT hr_ = (call); check_no++; if (hr_ != (want)) fail_hr(check_no, __LINE__, #call, hr_, want); } while (0)
 
@@ -85,7 +85,12 @@ static void fail_at(int n, int line, const char *fmt, ...)
     wvsprintfA(b, fmt, ap);
     va_end(ap);
     note("FAIL %d (line %d): %s", n, line, b);
-    finish(n);
+    /* on Windows 98 go on: the log then records every difference from
+     * our DirectDraw and the speed lines (at most 50 differences) */
+    if (on_w98rw || ++fails >= 50)
+        finish(n);
+    if (!first_fail)
+        first_fail = n;
 }
 
 static void fail_hr(int n, int line, const char *what, HRESULT got, HRESULT want)
@@ -1054,6 +1059,6 @@ void __stdcall start(void)
     else if (na && na < sizeof acc)
         note("accelerator set by W98RW_ACCEL=%s: PASS", acc);
     else
-        note("PASS");
-    finish(0);
+        note(first_fail ? "%d differences" : "PASS", fails);
+    finish(first_fail);
 }
