@@ -249,6 +249,71 @@ into one folder on a bootable DOS medium and run `W98RW` (without `/T`),
 then `V86TEST`. If EMM386 or JemmEx is loaded, the loader refuses to work
 and says so: boot without them.
 
+## Native Windows 98 display drivers on the laptops
+
+This checks whether a display driver of Windows 98 itself runs under
+win98rw: `W16TEST` loads the 16-bit driver (`.DRV`) through our
+`W16HOST.DLL`, calls its `Enable` and draws a red rectangle and a copy of
+it through the driver. Windows 98 files are not part of the project: take
+them from your own copy.
+
+| Laptop | Chip | Windows 98 files | INF and device id |
+|---|---|---|---|
+| Libretto 20CT | Cirrus CL-GD7548 | `CIRRUSMM.DRV`, `CIRRUS.VXD` | `DXCIRRUS.INF`, `PCI\VEN_1013&DEV_0038` |
+| Libretto 70CT | C&T 65550 | `CHIPS.DRV`, `CHIPS.VXD` | `DXCHIPS.INF`, `PCI\VEN_102C&DEV_00E0` |
+| VAIO C1X | NeoMagic NM2200 | none in Windows 98 (it has only MagicGraph 128/128V/128ZV); needs the Sony or NeoMagic driver | from the vendor package, `PCI\VEN_10C8&DEV_0005` |
+| VAIO Z505LE, C1VP | ATI Rage Mobility M1 | none in Windows 98 (`DXATI.INF` knows Rage Pro and Rage LT, not Mobility); needs the Sony or ATI driver | from the vendor package, `PCI\VEN_1002&DEV_4C4D` (or `4C52`) |
+
+The files are in `C:\WINDOWS\SYSTEM` and `C:\WINDOWS\INF` of an installed
+Windows 98, or in the CAB archives of the CD (`EXTRACT /A D:\WIN98\BASE4.CAB
+CHIPS.DRV` walks the whole archive set). Checked in emulators: the Cirrus
+5446 in QEMU works (the same `CIRRUSMM.DRV` as for the 7548); the ATI
+Rage Pro driver in 86Box loads but its `Enable` still fails; there is no
+emulation of the C&T, NeoMagic or Rage Mobility chips.
+
+Preparation (once): put `W16HOST.DLL` and `W16TEST.EXE` from the build
+artifact (next to the images) into `C:\W98RW` on the laptop's disk, and
+only the driver's INF file into `C:\W98RW\INF` (without the `.DRV` and
+`.VXD`, or DRVINST copies them to the floppy, which has no room). The
+`.DRV` and `.VXD` stay in `C:\WINDOWS\SYSTEM` (or any folder on C:, then
+the paths below change).
+
+1. Boot `interactive.img` and press F5 when FreeDOS says `Starting`
+   (skips `AUTOEXEC.BAT`).
+2. Write the driver into the floppy's registry (example for the
+   Libretto 70CT):
+
+       W98RW
+       W32RUN DRVINST C:\W98RW\INF\DXCHIPS.INF PCI\VEN_102C&DEV_00E0
+
+   Expect `Installed: driver key Display\0000`; `source file not found`
+   lines for the driver's files are fine.
+3. Reboot, press F5 again, and run:
+
+       W98RW C:\WINDOWS\SYSTEM\CHIPS.VXD
+       W32RUN C:\W98RW\W16TEST /V /F C:\W98RW\CHIPS.LOG /L C:\WINDOWS\SYSTEM\CHIPS.DRV /E
+
+What happens:
+
+- **Success**: the screen switches to 640x480 and shows a red rectangle
+  and its copy to the right and below. Send a photo. No log is written
+  in this case (after the driver takes the screen, DOS file access still
+  hangs, a known kernel bug); reboot after the photo.
+- **Failure**: `W16TEST: ...` lines on the screen, for example
+  `Enable(EnableDevice) returned 0x00000000`. Send them and the file
+  `C:\W98RW\CHIPS.LOG`: it holds the driver's whole conversation with our
+  KERNEL, the registry and the VDD, and if the driver reports an error
+  itself, the lines `RegSetValueEx(..., ErrorCode ...)` and
+  `ErrorMessage` with its text.
+- `win98rw PANIC` in red: a photo of the screen.
+
+For another laptop the INF, the device id and the `.VXD`/`.DRV` names in
+the commands change as in the table. For vendor drivers (NeoMagic, Rage
+Mobility) take the INF and the id from the package: `W32RUN DRVINST /L
+C:\W98RW\INF\NAME.INF` lists the INF's devices with their ids, and the
+names of the mini-VDD (`.VXD`) and the driver (`.DRV`) are in its
+`MiniVDD=` and `drv=` lines.
+
 ## What to send
 
 A photo or the text of the output, the laptop model and, if something

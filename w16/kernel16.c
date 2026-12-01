@@ -119,7 +119,8 @@ static u32 AllocSelector16(struct w16frame *f)
     u16 s = A(f, 0);
     if (!s)
         return w16_sel_new(0, 0, 0);
-    return w16_sel_new(w16_sel_base(s), w16_sel_limit(s), (w16_sel_rights(s) & 0x08) != 0);
+    u16 ar = w16_sel_rights(s);
+    return w16_sel_new(w16_sel_base(s), w16_sel_limit(s), ((ar & 0x08) != 0) | (ar & 0x4000 ? 2 : 0));
 }
 
 static u32 FreeSelector16(struct w16frame *f) { w16_sel_free(A(f, 0)); return 0; }
@@ -127,13 +128,13 @@ static u32 FreeSelector16(struct w16frame *f) { w16_sel_free(A(f, 0)); return 0;
 static u32 AllocCStoDSAlias16(struct w16frame *f)
 {
     u16 s = A(f, 0);
-    return w16_sel_new(w16_sel_base(s), w16_sel_limit(s), 0);
+    return w16_sel_new(w16_sel_base(s), w16_sel_limit(s), w16_sel_rights(s) & 0x4000 ? 2 : 0);
 }
 
 static u32 AllocDStoCSAlias16(struct w16frame *f)
 {
     u16 s = A(f, 0);
-    return w16_sel_new(w16_sel_base(s), w16_sel_limit(s), 1);
+    return w16_sel_new(w16_sel_base(s), w16_sel_limit(s), 1 | (w16_sel_rights(s) & 0x4000 ? 2 : 0));
 }
 
 static int set_rights(u16 sel, u32 rights)
@@ -221,6 +222,10 @@ static u32 GetModuleHandle16(struct w16frame *f)  /* (name) */
         name[n++] = s[i];
     name[n] = 0;
     struct w16mod *m = w16_find(name);
+    if (!m && w16_builtin(name))    /* ours are always loaded */
+        m = w16_open(name);
+    if (w16_trace)
+        w16_log("GetModuleHandle(%x \"%s\") -> %x", p, s, m ? m->hmod : 0);
     return m ? m->hmod : 0;
 }
 
@@ -239,11 +244,14 @@ static u32 GetProcAddress16(struct w16frame *f)   /* (h, name) */
 {
     struct w16mod *m = w16_by_handle(A(f, 4));
     segptr p = D(f, 0);
-    if (!m)
-        return 0;
-    if (!SELOF(p))
-        return w16_proc(m, OFFOF(p));
-    return w16_proc_name(m, w16_lin(p));
+    u32 r = !m ? 0 : !SELOF(p) ? w16_proc(m, OFFOF(p)) : w16_proc_name(m, w16_lin(p));
+    if (w16_trace) {
+        if (SELOF(p))
+            w16_log("GetProcAddress(%x, %s) -> %x", A(f, 4), w16_lin(p), r);
+        else
+            w16_log("GetProcAddress(%x, #%d) -> %x", A(f, 4), OFFOF(p), r);
+    }
+    return r;
 }
 
 static u32 LoadLibrary16(struct w16frame *f)
@@ -340,7 +348,11 @@ static u32 OutputDebugString16(struct w16frame *f)
 
 static u32 GetPrivateProfileInt16(struct w16frame *f)     /* (app, key, def, file) */
 {
-    return (u16)GetPrivateProfileIntA(P(f, 10), P(f, 6), (s16)A(f, 4), P(f, 0));
+    u32 r = (u16)GetPrivateProfileIntA(P(f, 10), P(f, 6), (s16)A(f, 4), P(f, 0));
+    if (w16_trace)
+        w16_log("GetPrivateProfileInt([%s] %s, %d, %s) -> %d", P(f, 10) ? P(f, 10) : "", P(f, 6) ? P(f, 6) : "",
+                (s16)A(f, 4), P(f, 0) ? P(f, 0) : "", (int)r);
+    return r;
 }
 
 static u32 GetPrivateProfileString16(struct w16frame *f)  /* (app, key, def, buf, n, file) */
@@ -355,7 +367,10 @@ static u32 WritePrivateProfileString16(struct w16frame *f) /* (app, key, s, file
 
 static u32 GetProfileInt16(struct w16frame *f)            /* (app, key, def) */
 {
-    return (u16)GetProfileIntA(P(f, 6), P(f, 2), (s16)A(f, 0));
+    u32 r = (u16)GetProfileIntA(P(f, 6), P(f, 2), (s16)A(f, 0));
+    if (w16_trace)
+        w16_log("GetProfileInt([%s] %s, %d) -> %d", P(f, 6) ? P(f, 6) : "", P(f, 2) ? P(f, 2) : "", (s16)A(f, 0), (int)r);
+    return r;
 }
 
 static u32 GetProfileString16(struct w16frame *f)         /* (app, key, def, buf, n) */
@@ -373,6 +388,8 @@ static u32 RegOpenKey16(struct w16frame *f)       /* (hkey, sub, phkey) */
     LONG r = RegOpenKeyA((HKEY)D(f, 8), P(f, 4), &k);
     if (P(f, 0))
         *(u32 *)P(f, 0) = (u32)k;
+    if (w16_trace)
+        w16_log("RegOpenKey(%x, %s) -> %d, %x", D(f, 8), P(f, 4) ? P(f, 4) : "", (int)r, (u32)k);
     return (u32)r;
 }
 
@@ -382,6 +399,8 @@ static u32 RegCreateKey16(struct w16frame *f)
     LONG r = RegCreateKeyA((HKEY)D(f, 8), P(f, 4), &k);
     if (P(f, 0))
         *(u32 *)P(f, 0) = (u32)k;
+    if (w16_trace)
+        w16_log("RegCreateKey(%x, %s) -> %d, %x", D(f, 8), P(f, 4) ? P(f, 4) : "", (int)r, (u32)k);
     return (u32)r;
 }
 
@@ -389,27 +408,139 @@ static u32 RegCloseKey16(struct w16frame *f) { return (u32)RegCloseKey((HKEY)D(f
 
 static u32 RegQueryValue16(struct w16frame *f)    /* (hkey, sub, buf, pcb) */
 {
-    LONG cb = P(f, 0) ? (LONG)*(u32 *)P(f, 0) : 0;
-    LONG r = RegQueryValueA((HKEY)D(f, 12), P(f, 8), P(f, 4), &cb);
-    if (P(f, 0))
-        *(u32 *)P(f, 0) = (u32)cb;
+    /* data goes through our own buffer: only what the value holds is
+     * written back, whatever *pcb claims (see RegEnumKey16) */
+    static char data[4096];
+    u32 *pcb = (u32 *)P(f, 0);
+    LONG cb = sizeof data;
+    LONG r = RegQueryValueA((HKEY)D(f, 12), P(f, 8), data, &cb);
+    if (!r && P(f, 4)) {
+        if (!pcb || (u32)cb > *pcb)
+            r = 234;                /* ERROR_MORE_DATA */
+        else
+            memcpy(P(f, 4), data, (u32)cb);
+    }
+    if (pcb)
+        *pcb = (u32)cb;
     return (u32)r;
 }
 
 static u32 RegQueryValueEx16(struct w16frame *f)  /* (hkey, name, res, ptype, data, pcb) */
 {
-    DWORD cb = P(f, 0) ? *(u32 *)P(f, 0) : 0, type = 0;
-    LONG r = RegQueryValueExA((HKEY)D(f, 20), P(f, 16), 0, &type, (BYTE *)P(f, 4), P(f, 0) ? &cb : 0);
-    if (P(f, 8))
-        *(u32 *)P(f, 8) = type;
-    if (P(f, 0))
-        *(u32 *)P(f, 0) = cb;
+    static BYTE data[4096];
+    u32 *pcb = (u32 *)P(f, 0);
+    DWORD cb = sizeof data, type = 0;
+    LONG r = RegQueryValueExA((HKEY)D(f, 20), P(f, 16), 0, &type, data, &cb);
+    if (!r && P(f, 4)) {
+        if (!pcb || cb > *pcb)
+            r = 234;                /* ERROR_MORE_DATA */
+        else
+            memcpy(P(f, 4), data, cb);
+    }
+    if (w16_trace)
+        w16_log("RegQueryValueEx(%x, %s) -> %d", D(f, 20), P(f, 16) ? P(f, 16) : "", (int)r);
+    if (!r || r == 234) {
+        if (P(f, 8))
+            *(u32 *)P(f, 8) = type;
+        if (pcb)
+            *pcb = cb;
+    }
     return (u32)r;
 }
 
 static u32 RegSetValueEx16(struct w16frame *f)    /* (hkey, name, res, type, data, cb) */
 {
+    if (w16_trace)
+        w16_log("RegSetValueEx(%x, %s, type %d, %d bytes%s%s)", D(f, 20), P(f, 16) ? P(f, 16) : "", D(f, 8), D(f, 0),
+                D(f, 8) == 1 ? ": " : "", D(f, 8) == 1 && P(f, 4) ? P(f, 4) : "");
+    if (w16_trace && D(f, 8) == 4 && P(f, 4))
+        w16_log("  = %x", *(u32 *)P(f, 4));
     return (u32)RegSetValueExA((HKEY)D(f, 20), P(f, 16), 0, D(f, 8), (BYTE *)P(f, 4), D(f, 0));
+}
+
+static u32 RegEnumKey16(struct w16frame *f)       /* (hkey, index, buf, cb) */
+{
+    /* through our own buffer: a driver may pass cb larger than what is
+     * left of its stack segment, and only the name is written back */
+    char name[260];
+    char *buf = P(f, 4);
+    u32 cb = D(f, 0);
+    u32 r = (u32)RegEnumKeyA((HKEY)D(f, 12), D(f, 8), name, sizeof name);
+    if (!r) {
+        u32 n = (u32)strlen(name) + 1;
+        if (!buf || n > cb)
+            r = 234;                /* ERROR_MORE_DATA */
+        else
+            memcpy(buf, name, n);
+    }
+    if (w16_trace)
+        w16_log("RegEnumKey(%x, %u) -> %d %s", D(f, 12), D(f, 8), (int)r, r ? "" : name);
+    return r;
+}
+
+static u32 RegDeleteKey16(struct w16frame *f) { return (u32)RegDeleteKeyA((HKEY)D(f, 4), P(f, 0)); }
+static u32 RegDeleteValue16(struct w16frame *f) { return (u32)RegDeleteValueA((HKEY)D(f, 4), P(f, 0)); }
+static u32 RegFlushKey16(struct w16frame *f) { return (u32)RegFlushKey((HKEY)D(f, 0)); }
+
+static u32 RegSetValue16(struct w16frame *f)      /* (hkey, sub, type, data, cb) */
+{
+    return (u32)RegSetValueA((HKEY)D(f, 16), P(f, 12), D(f, 8), P(f, 4), D(f, 0));
+}
+
+/* (hkey, index, name, pcbname, reserved, ptype, data, pcbdata) */
+static u32 RegEnumValue16(struct w16frame *f)
+{
+    static char name[260];
+    static BYTE data[4096];
+    u32 *pcn = (u32 *)P(f, 16), *pcd = (u32 *)P(f, 0);
+    DWORD cn = sizeof name, cd = sizeof data, type = 0;
+    LONG r = RegEnumValueA((HKEY)D(f, 28), D(f, 24), name, &cn, 0, &type, data, &cd);
+    if (!r) {
+        if (!P(f, 20) || !pcn || cn + 1 > *pcn || (P(f, 4) && (!pcd || cd > *pcd)))
+            r = 234;                /* ERROR_MORE_DATA */
+        else {
+            memcpy(P(f, 20), name, cn + 1);
+            if (P(f, 4))
+                memcpy(P(f, 4), data, cd);
+        }
+    }
+    if (!r || r == 234) {
+        if (pcn)
+            *pcn = cn;
+        if (P(f, 8))
+            *(u32 *)P(f, 8) = type;
+        if (pcd)
+            *pcd = cd;
+    }
+    return (u32)r;
+}
+
+/* ------------------------------------------------ 32-bit DLLs (WOW32) */
+
+/* The generic thunk entry points: a 16-bit driver loads its 32-bit
+ * companion DLL (DirectDraw HAL, helpers) into the process W16HOST runs
+ * in. Handles are the Win32 module handles. */
+static u32 LoadLibraryEx32W16(struct w16frame *f)  /* (name, hfile, flags) */
+{
+    char *n = P(f, 8);
+    HMODULE h = n ? LoadLibraryA(n) : 0;
+    if (w16_trace)
+        w16_log("LoadLibraryEx32W(%s) -> %x", n ? n : "?", (u32)h);
+    return (u32)h;
+}
+
+static u32 FreeLibrary32W16(struct w16frame *f) { return FreeLibrary((HMODULE)D(f, 0)); }
+
+static u32 GetProcAddress32W16(struct w16frame *f) /* (hmod, name) */
+{
+    segptr p = D(f, 0);
+    const char *n = SELOF(p) ? (const char *)w16_lin(p) : (const char *)(u32)OFFOF(p);
+    return (u32)GetProcAddress((HMODULE)D(f, 4), n);
+}
+
+static u32 GetVDMPointer32W16(struct w16frame *f)  /* (segptr, mode): flat address */
+{
+    return (u32)w16_lin(D(f, 2));
 }
 
 /* ----------------------------------------------------------------- misc */
@@ -482,20 +613,67 @@ static const struct w16entry kernel_e[] = {
     { 196, 6, "SelectorAccessRights", SelectorAccessRights16, 0 },
     { 197, 2, "GlobalFix", ret_zero, 0 },
     { 198, 2, "GlobalUnfix", ret_zero, 0 },
+    { 216, 16, "RegEnumKey", RegEnumKey16, 0 },
     { 217, 12, "RegOpenKey", RegOpenKey16, 0 },
     { 218, 12, "RegCreateKey", RegCreateKey16, 0 },
+    { 219, 8, "RegDeleteKey", RegDeleteKey16, 0 },
     { 220, 4, "RegCloseKey", RegCloseKey16, 0 },
+    { 221, 20, "RegSetValue", RegSetValue16, 0 },
+    { 222, 8, "RegDeleteValue", RegDeleteValue16, 0 },
+    { 223, 32, "RegEnumValue", RegEnumValue16, 0 },
     { 224, 16, "RegQueryValue", RegQueryValue16, 0 },
     { 225, 24, "RegQueryValueEx", RegQueryValueEx16, 0 },
     { 226, 24, "RegSetValueEx", RegSetValueEx16, 0 },
+    { 227, 4, "RegFlushKey", RegFlushKey16, 0 },
     { 230, 2, "GlobalSmartPageLock", ret_one, 0 },
     { 231, 2, "GlobalSmartPageUnlock", ret_zero, 0 },
+    { 513, 12, "LoadLibraryEx32W", LoadLibraryEx32W16, 0 },
+    { 514, 4, "FreeLibrary32W", FreeLibrary32W16, 0 },
+    { 515, 8, "GetProcAddress32W", GetProcAddress32W16, 0 },
+    { 516, 6, "GetVDMPointer32W", GetVDMPointer32W16, 0 },
 };
 
 const struct w16builtin w16_kernel = { "KERNEL", kernel_e, sizeof kernel_e / sizeof kernel_e[0] };
 
+/* USER: always there for a display driver (it is USER that loads it) */
+
+/* LoadString(h, id, buf, max): string id is entry id % 16 of the RT_STRING
+ * block id / 16 + 1, each entry a length byte and the characters */
+static u32 LoadString16(struct w16frame *f)
+{
+    struct w16mod *m = w16_by_handle(A(f, 8));
+    u16 id = A(f, 6), max = A(f, 0);
+    char *buf = P(f, 2);
+    u32 off, len, n = 0;
+    if (w16_trace)
+        w16_log("LoadString(%x, %u) in %s", A(f, 8), id, m ? m->name : "?");
+    if (!m || !buf || !max ||
+        !w16_resource(m, SEGPTR(0, 6), SEGPTR(0, (u16)((id >> 4) + 1)), &off, &len))
+        return 0;
+    const u8 *p = m->image + off, *end = p + len;
+    for (u32 i = 0; i < (id & 15u) && p < end; i++)
+        p += 1 + *p;
+    if (p < end) {
+        n = *p++;
+        if (n > max - 1u)
+            n = max - 1u;
+        if (p + n > end)
+            n = (u32)(end - p);
+        memcpy(buf, p, n);
+    }
+    buf[n] = 0;
+    return n;
+}
+
+static const struct w16entry user_e[] = {
+    { 176, 10, "LoadString", LoadString16, 0 },
+};
+const struct w16builtin w16_user = { "USER", user_e, sizeof user_e / sizeof user_e[0] };
+
 const struct w16builtin *w16_builtin(const char *name)
 {
+    if (!stricmp_(name, "USER"))
+        return &w16_user;
     if (!stricmp_(name, "KERNEL"))
         return &w16_kernel;
     if (!stricmp_(name, "DIBENG"))

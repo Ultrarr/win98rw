@@ -87,7 +87,7 @@ struct logconf {
 
 struct devnode {
     struct devnode *parent, *child, *sibling;
-    char id[64];
+    char id[96];
     struct logconf *lc;
     u32 handler, refdata, drflags, enumh, private_dw;
     struct ddb *driver;
@@ -239,6 +239,18 @@ static void add_io(struct logconf *l, u16 base, u16 n)
     } io = { 1, 12, base, (u16)(base + n - 1), 0, 4, 3,
              0xFFFF, n, base, (u16)(base + n - 1), 0, 4, 3 };
     rd_add(l, ResType_IO, &io, sizeof io);
+}
+
+static void add_mem(struct logconf *l, u32 base, u32 n)
+{
+    struct __attribute__((packed)) {
+        u16 count, type;
+        u32 base, end;
+        u16 flags, res;
+        u32 align, nbytes, min, max;
+        u16 rflags, rres;
+    } m = { 1, 32, base, base + n - 1, 0, 0, ~(n - 1), n, base, base + n - 1, 0, 0 };
+    rd_add(l, ResType_Mem, &m, sizeof m);
 }
 
 static void add_irq(struct logconf *l, u8 irq)
@@ -596,6 +608,9 @@ static u32 cm_write_reg(u32 dn, const char *sub, const char *name, u32 type, voi
     if (!d)
         return CR_INVALID_DEVNODE;
     struct rkey *k = config_dev_key(d->id, fl & 1, sub, 1);
+    if (vmm_trace)
+        kprintf("configmg: %s writes %s\\%s type %u, %u bytes: %x\n", d->id, sub ? sub : "", name ? name : "",
+                type, len, buf && len >= 4 ? *(u32 *)buf : buf && len ? *(u8 *)buf : 0);
     if (!k || reg_set(k, name, type, buf, len))
         return CR_FAILURE;
     return CR_SUCCESS;
@@ -664,6 +679,7 @@ void configmg_services(void)
     static u32 cm_tab[0x60], mm_tab[8];
     static const struct builtin_svc cms[] = { { 0, cm_version } };
     vmm_builtin(&configmg_ddb, cm_tab, 0x60, cms, 1);
+    configmg_ddb.pm_api = 1;        /* served by configmg_pm_api */
     for (u32 i = 0; i < 0x60; i++)
         cm_tab[i] = vmm_thunk(0x330000 | i, cm_unimpl);
     cm_tab[0] = vmm_thunk(0x330000, cm_version);
@@ -694,6 +710,157 @@ void configmg_services(void)
 
     root = dn_new("HTREE\\ROOT\\0", NULL);
 }
+
+/* ------------------------------------------------- PCI display adapter */
+
+/* The display adapter on the PCI bus gets a node as Windows 98's PCI
+ * enumerator names it, PCI\VEN_v&DEV_d&SUBSYS_s&REV_r\BUS_b&DEV_d&FUNC_f,
+ * with its address ranges, I/O ranges and IRQ as the boot configuration,
+ * and the dynamic key HKEY_DYN_DATA\Config Manager\Enum\<node handle>
+ * (HardWareKey, Problem, Status) through which a display minidriver finds
+ * its registry keys from the node in DISPLAYINFO. Only bus 0 and the
+ * buses right behind its PCI-to-PCI (AGP) bridges are looked at. */
+static struct devnode *display_dn;
+
+static u32 pci_rd(u32 bus, u32 dev, u32 fn, u32 reg)
+{
+    u32 v, a = 0x80000000u | bus << 16 | dev << 11 | fn << 8 | (reg & 0xFC);
+    __asm__ volatile("outl %0, %w1" :: "a"(a), "Nd"((u16)0xCF8));
+    __asm__ volatile("inl %w1, %0" : "=a"(v) : "Nd"((u16)0xCFC));
+    return v;
+}
+
+static void pci_wr(u32 bus, u32 dev, u32 fn, u32 reg, u32 v)
+{
+    u32 a = 0x80000000u | bus << 16 | dev << 11 | fn << 8 | (reg & 0xFC);
+    __asm__ volatile("outl %0, %w1" :: "a"(a), "Nd"((u16)0xCF8));
+    __asm__ volatile("outl %0, %w1" :: "a"(v), "Nd"((u16)0xCFC));
+}
+
+static void hex_to(char *o, u32 v, int digits)
+{
+    for (int i = digits - 1; i >= 0; i--, v >>= 4)
+        o[i] = "0123456789ABCDEF"[v & 15];
+    o[digits] = 0;
+}
+
+/* Plug and Play's driver match, in its simplest form: a node with no
+ * HKLM\Enum key of its own takes the values (Driver=, DeviceDesc= ...) of
+ * a device DRVINST installed for its hardware id PCI\VEN_v&DEV_d. */
+static void pnp_match(struct devnode *d, u32 id)
+{
+    struct rkey *e = reg_open(reg_predef(HKEY_LOCAL_MACHINE), "Enum", 0);
+    if (!e || reg_str(reg_open(e, d->id, 0), "Driver"))
+        return;
+    char hw[24] = "PCI\\VEN_";
+    hex_to(hw + 8, id & 0xFFFF, 4);
+    cpy(hw + 12, sizeof hw - 12, "&DEV_");
+    hex_to(hw + 17, id >> 16, 4);
+    struct rkey *hk = reg_open(e, hw, 0), *sub;
+    for (u32 i = 0; hk && (sub = reg_subkey(hk, i)); i++) {
+        if (!reg_str(sub, "Driver"))
+            continue;
+        struct rkey *nk = reg_open(e, d->id, 1);
+        struct rval *v;
+        for (u32 j = 0; nk && (v = reg_value_at(sub, j)); j++)
+            reg_set(nk, v->name, v->type, v->data, v->len);
+        kprintf("configmg: %s: driver %s (installed for %s)\n", d->id, reg_str(sub, "Driver"), hw);
+        return;
+    }
+}
+
+static void pci_display_node(u32 bus, u32 dev, u32 fn)
+{
+    u32 id = pci_rd(bus, dev, fn, 0), sub = pci_rd(bus, dev, fn, 0x2C);
+    u32 rev = pci_rd(bus, dev, fn, 8) & 0xFF, irq = pci_rd(bus, dev, fn, 0x3C) & 0xFF;
+    char n[96], h[12];
+    u32 k = 0;
+    const char *parts[] = { "PCI\\VEN_", 0, "&DEV_", 0, "&SUBSYS_", 0, "&REV_", 0,
+                            "\\BUS_", 0, "&DEV_", 0, "&FUNC_", 0 };
+    u32 vals[] = { id & 0xFFFF, id >> 16, sub, rev, bus, dev, fn };
+    int digs[] = { 4, 4, 8, 2, 2, 2, 2 };
+    for (u32 i = 0; i < 14; i++) {
+        const char *t = parts[i];
+        if (!t) {
+            hex_to(h, vals[i / 2], digs[i / 2]);
+            t = h;
+        }
+        while (*t && k < sizeof n - 1)
+            n[k++] = *t++;
+    }
+    n[k] = 0;
+    struct devnode *d = dn_new(n, root);
+    if (!d)
+        return;
+    struct logconf *l = lc_add(d, BOOT_LOG_CONF, 1);
+    for (u32 b = 0; l && b < 6; b++) {
+        u32 reg = 0x10 + 4 * b, v = pci_rd(bus, dev, fn, reg);
+        if (!v || v == ~0u)
+            continue;
+        /* the size: write all ones, read the mask back, restore */
+        pci_wr(bus, dev, fn, reg, ~0u);
+        u32 m = pci_rd(bus, dev, fn, reg);
+        pci_wr(bus, dev, fn, reg, v);
+        if (vmm_trace)
+            kprintf("configmg: BAR%u %x, mask %x\n", b, v, m);
+        if (v & 1) {
+            m = (m | 0xFFFF0000u) & ~3u;
+            if (m && (v & ~3u))
+                add_io(l, (u16)(v & ~3u), (u16)(~m + 1));
+        } else {
+            m &= ~15u;
+            if (m && (v & ~15u))
+                add_mem(l, v & ~15u, ~m + 1);
+            if ((v & 6) == 4)       /* 64-bit BAR: skip its high half */
+                b++;
+        }
+    }
+    if (l && irq && irq < 16)
+        add_irq(l, (u8)irq);
+    char key[48] = "Config Manager\\Enum\\";
+    hex_to(key + slen(key), (u32)d, 8);
+    struct rkey *dk = reg_open(reg_predef(HKEY_DYN_DATA), key, 1);
+    if (dk) {
+        reg_set_str(dk, "HardWareKey", d->id);
+        reg_set_dword(dk, "Problem", 0);
+        reg_set_dword(dk, "Status", 0x0000600Au); /* DN_DRIVER_LOADED|DN_STARTED|DN_HAS_PROBLEM clear */
+    }
+    pnp_match(d, id);
+    if (!display_dn)
+        display_dn = d;
+    kprintf("configmg: %s (node %x), IRQ %u\n", d->id, (u32)d, irq);
+}
+
+/* After the registry is loaded: the PCI display adapters. */
+void configmg_pci(void)
+{
+    u32 old;
+    __asm__ volatile("inl %w1, %0" : "=a"(old) : "Nd"((u16)0xCF8));
+    pci_wr(0, 0, 0, 0, pci_rd(0, 0, 0, 0)); /* any configuration cycle: is there a host bridge? */
+    if ((pci_rd(0, 0, 0, 0) & 0xFFFF) == 0xFFFF)
+        return;
+    u32 buses[8] = { 0 }, nb = 1;
+    for (u32 bi = 0; bi < nb; bi++) {
+        u32 bus = buses[bi];
+        for (u32 dev = 0; dev < 32; dev++) {
+            u32 nf = (pci_rd(bus, dev, 0, 0x0C) >> 16 & 0x80) ? 8 : 1;
+            for (u32 fn = 0; fn < nf; fn++) {
+                u32 id = pci_rd(bus, dev, fn, 0);
+                if ((id & 0xFFFF) == 0xFFFF)
+                    continue;
+                u32 cls = pci_rd(bus, dev, fn, 8) >> 16;
+                if (cls == 0x0604 && nb < 8)        /* PCI-to-PCI bridge */
+                    buses[nb++] = pci_rd(bus, dev, fn, 0x18) >> 8 & 0xFF;
+                else if ((cls >> 8) == 0x03)        /* display controller */
+                    pci_display_node(bus, dev, fn);
+            }
+        }
+    }
+    __asm__ volatile("outl %0, %w1" :: "a"(old), "Nd"((u16)0xCF8));
+}
+
+/* The display adapter's node (for DISPLAYINFO), 0 if there is none. */
+u32 configmg_display_node(void) { return (u32)display_dn; }
 
 /* BLASTER=A220 I5 D1 H5 P330 T6 */
 static int parse_blaster(const char *s, u32 *a, u32 *irq, u32 *d8, u32 *d16, u32 *mpu, u32 *t)
@@ -800,4 +967,55 @@ void configmg_boot(struct ddb *const *devs, const char *const *files, u32 n)
         if (dd)
             start_node(d, dd, rdrv);
     }
+}
+
+/* ------------------------------------------------------------- PM API */
+
+/* INT 2Fh AX=1684h BX=33h from a DPMI client (a display driver): AX =
+ * the function, numbered as the VxD services; the CM_ call's arguments
+ * are those of the VxD service, cdecl on the client's 16-bit stack at
+ * SS:BP+4 (the CM_ wrapper's own frame, near return), pointers as 16:16
+ * far pointers. Answer in AX. Observed with Windows 98's ATI driver; the
+ * frame position is our choice (see docs/cleanroom/configmg.md). */
+static const struct { u8 fn; const char *args; } pm_fns[] = {
+    { 0x02, "ppd" }, { 0x03, "pdd" }, { 0x04, "pdd" }, { 0x05, "pdd" },
+    { 0x06, "pdd" }, { 0x07, "dpdd" }, { 0x08, "pdd" }, { 0x09, "pddd" },
+    { 0x0A, "dddd" }, { 0x1A, "pdd" }, { 0x1B, "pdd" }, { 0x1F, "pddpd" },
+    { 0x21, "pdd" }, { 0x22, "dpdd" }, { 0x36, "ppdd" }, { 0x3B, "pdd" },
+    { 0x3C, "pdpd" }, { 0x3D, "dppdd" }, { 0x3E, "dppdppd" }, { 0x3F, "dppdpdd" },
+    { 0x44, "dppd" },
+};
+
+void configmg_pm_api(struct regs *r)
+{
+    static u8 told[0x100 / 8];
+    const u32 *tab = (const u32 *)configmg_ddb.svc_table;
+    u32 fn = r->eax & 0xFFFF;
+    u32 res = CR_FAILURE;
+    if (fn == 0) {
+        res = 0x0400;               /* version 4.00 */
+    } else {
+        const char *a = NULL;
+        for (u32 i = 0; i < sizeof pm_fns / sizeof pm_fns[0]; i++)
+            if (pm_fns[i].fn == fn)
+                a = pm_fns[i].args;
+        if (a) {
+            u32 v[8] = { 0 }, n = 0;
+            uptr sp = dpmi_sel_base((u16)r->ss) + (r->ebp & 0xFFFF) + 4;
+            for (; a[n]; n++) {
+                u32 x = *(const u32 *)sp;
+                sp += 4;
+                v[n] = a[n] == 'p' && x ? dpmi_sel_base((u16)(x >> 16)) + (x & 0xFFFF) : x;
+            }
+            res = ((u32 (*)(u32, u32, u32, u32, u32, u32, u32, u32))tab[fn])(
+                    v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
+        } else if (fn < 0x100 && !(told[fn / 8] & (1u << (fn % 8)))) {
+            told[fn / 8] |= (u8)(1u << (fn % 8));
+            kprintf("configmg: PM API function %x not provided\n", fn);
+        }
+    }
+    if (vmm_trace)
+        kprintf("configmg: PM API %x -> %x\n", fn, res);
+    r->eax = (r->eax & 0xFFFF0000u) | (res & 0xFFFF);
+    r->eflags &= ~EFL_CF;
 }

@@ -157,23 +157,46 @@ void v86_iret(struct regs *r)
 }
 
 /* ---- trapped I/O ports (see io_trap) ---- */
-#define MAX_PORT_HOOKS 128
+/* port -> hook index + 1, in pages of 256 ports: the ISA page 0-3FFh is
+ * static, the others (PCI chips' I/O blocks a mini-VDD traps, often a
+ * whole block of 256 ports) come from the heap when first used. Equal
+ * handler pairs share one hook. */
+#define MAX_PORT_HOOKS 255
 static struct { port_in_fn in; port_out_fn out; } hooks[MAX_PORT_HOOKS];
-static u8 hook_of[0x400];           /* port -> hook index + 1 */
+static u8 low_hooks[0x400];
+static u8 *hook_page[256];
 static u32 nhooks;
+
+static u32 hook_index(u16 port)     /* hook index + 1, 0 none */
+{
+    const u8 *pg = port < 0x400 ? low_hooks + (port & 0x300) : hook_page[port >> 8];
+    return pg ? pg[port & 0xFF] : 0;
+}
 
 int v86_port_hooked(u16 port)
 {
-    return port < 0x400 && hook_of[port];
+    return hook_index(port) != 0;
 }
 
 void v86_port_hook_off(u16 port, port_in_fn in, port_out_fn out)
 {
-    if (nhooks >= MAX_PORT_HOOKS || port >= 0x400)
-        panic("too many port hooks");
-    hooks[nhooks].in = in;
-    hooks[nhooks].out = out;
-    hook_of[port] = (u8)++nhooks;
+    u32 i;
+    for (i = 0; i < nhooks; i++)
+        if (hooks[i].in == in && hooks[i].out == out)
+            break;
+    if (i == nhooks) {
+        if (nhooks >= MAX_PORT_HOOKS)
+            panic("too many port hooks (port %x)", port);
+        hooks[nhooks].in = in;
+        hooks[nhooks++].out = out;
+    }
+    u8 *pg = port < 0x400 ? low_hooks + (port & 0x300) : hook_page[port >> 8];
+    if (!pg) {
+        pg = hook_page[port >> 8] = heap_alloc(256, 1);
+        if (!pg)
+            panic("no memory for port hooks");
+    }
+    pg[port & 0xFF] = (u8)(i + 1);
 }
 
 void v86_port_hook(u16 port, port_in_fn in, port_out_fn out)
@@ -184,9 +207,10 @@ void v86_port_hook(u16 port, port_in_fn in, port_out_fn out)
 
 static int port_io(struct regs *r, u16 port, int size, int out)
 {
-    if (port >= 0x400 || !hook_of[port])
+    u32 i = hook_index(port);
+    if (!i)
         return 0;
-    u32 i = hook_of[port] - 1u;
+    i--;
     if (out) {
         u32 v = size == 1 ? (r->eax & 0xFF) : size == 2 ? (r->eax & 0xFFFF) : r->eax;
         hooks[i].out(port, v, size);

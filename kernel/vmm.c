@@ -42,7 +42,7 @@ static u32 svc_tab[NSVC];           /* VMM service entry points */
 static u8 svc_seen[(NSVC + 7) / 8];
 
 #define MAX_VXDS 64
-#define MAX_PORT_HANDLERS 64
+#define MAX_PORT_HANDLERS 512
 static struct ddb *devs[MAX_VXDS];
 static u32 ndevs;
 int vmm_active;
@@ -345,35 +345,46 @@ static void s_pop(struct sregs *f)
 
 /* --------------------------------------------------------- I/O traps */
 
-static u32 io_proc[0x400];
+/* One slot per port a VxD installed a handler for (any port, 0-FFFFh). */
+static u32 io_proc[MAX_PORT_HANDLERS];
+static u16 io_ports[MAX_PORT_HANDLERS];
+static u32 nio_ports;
 
-/* Trapping state per VM and port (Enable/Disable_Global/Local_Trapping):
+/* Trapping state per VM and slot (Enable/Disable_Global/Local_Trapping):
  * a set bit means "not trapped", so the zeroed default is trapped, as for
  * a port that just got a handler. The calls are plain switches, not
  * counts, and a global call sets every existing VM (our choice; neither
  * is documented). The VM that runs gets its bits in the TSS I/O
  * permission map on every switch to it (vmm_io_traps). */
-#define IO_BITS (0x400 / 8)
+#define IO_BITS ((MAX_PORT_HANDLERS + 7) / 8)
 static u8 io_off[MAX_VMS][IO_BITS], io_off_new[IO_BITS];
-static u16 io_ports[MAX_PORT_HANDLERS];
-static u32 nio_ports;
 
-static int io_is_off(const u8 *b, u32 port) { return b[port / 8] >> (port % 8) & 1; }
-static void io_set_off(u8 *b, u32 port, int off)
+static u16 *slot_page[256];         /* port -> slot + 1, 256 ports a page */
+
+static int io_slot(u32 port)        /* slot of a port with a handler, or -1 */
 {
-    b[port / 8] = off ? (u8)(b[port / 8] | 1u << (port % 8)) : (u8)(b[port / 8] & ~(1u << (port % 8)));
+    const u16 *pg = slot_page[port >> 8 & 0xFF];
+    return pg ? (int)pg[port & 0xFF] - 1 : -1;
+}
+
+static int io_is_off(const u8 *b, u32 slot) { return b[slot / 8] >> (slot % 8) & 1; }
+static void io_set_off(u8 *b, u32 slot, int off)
+{
+    b[slot / 8] = off ? (u8)(b[slot / 8] | 1u << (slot % 8)) : (u8)(b[slot / 8] & ~(1u << (slot % 8)));
 }
 
 void vmm_io_traps(struct vm *v)
 {
     for (u32 i = 0; i < nio_ports; i++)
-        io_trap(io_ports[i], !io_is_off(io_off[v->id - 1], io_ports[i]));
+        io_trap(io_ports[i], !io_is_off(io_off[v->id - 1], i));
 }
 
 static u32 io_call(u16 port, u32 type, u32 val)
 {
     struct cregs c = { val, handle(vm_cur), type, port, 0, 0, (u32)&cur_frame->edi };
-    call(io_proc[port], &c);
+    int i = io_slot(port);
+    if (i >= 0)
+        call(io_proc[i], &c);
     return c.eax;
 }
 
@@ -390,7 +401,7 @@ static void io_out(u16 port, u32 val, int size)
 static void s_install_io(struct sregs *f)
 {
     u32 port = f->edx & 0xFFFF;
-    if (port >= 0x400 || io_proc[port] || v86_port_hooked((u16)port)) {
+    if (io_slot(port) >= 0 || v86_port_hooked((u16)port)) {
         kprintf("vmm: Install_IO_Handler: port %x is taken\n", port);
         f->eflags |= EFL_CF;
         return;
@@ -400,56 +411,64 @@ static void s_install_io(struct sregs *f)
         f->eflags |= EFL_CF;
         return;
     }
-    io_proc[port] = f->esi;
-    io_ports[nio_ports++] = (u16)port;
-    for (u32 i = 0; i < MAX_VMS; i++)
-        io_set_off(io_off[i], port, 0);
-    io_set_off(io_off_new, port, 0);
+    u16 *pg = slot_page[port >> 8];
+    if (!pg && !(pg = slot_page[port >> 8] = heap_alloc(512, 1))) {
+        f->eflags |= EFL_CF;
+        return;
+    }
+    u32 i = nio_ports++;
+    io_proc[i] = f->esi;
+    io_ports[i] = (u16)port;
+    pg[port & 0xFF] = (u16)(i + 1);
+    for (u32 v = 0; v < MAX_VMS; v++)
+        io_set_off(io_off[v], i, 0);
+    io_set_off(io_off_new, i, 0);
     v86_port_hook((u16)port, io_in, io_out);
     f->eflags &= ~EFL_CF;
 }
 
 /* EDX = port (and EBX = VM for the local ones). Only for a port with a
  * handler: anything else is ignored, so a driver cannot untrap a port the
- * kernel itself virtualises (our choice). */
+ * kernel itself virtualises (our choice). Returns the slot. */
 static int trap_port(struct sregs *f, const char *what)
 {
     u32 port = f->edx & 0xFFFF;
-    if (port < 0x400 && io_proc[port])
-        return (int)port;
+    int i = io_slot(port);
+    if (i >= 0)
+        return i;
     kprintf("vmm: %s: port %x has no I/O handler, ignored\n", what, port);
     return -1;
 }
 
-static void set_trapping(struct vm *v, u32 port, int on)
+static void set_trapping(struct vm *v, u32 slot, int on)
 {
-    io_set_off(io_off[v->id - 1], port, !on);
+    io_set_off(io_off[v->id - 1], slot, !on);
     if (v == vm_cur)
-        io_trap((u16)port, on);     /* the running VM: at once */
+        io_trap(io_ports[slot], on); /* the running VM: at once */
 }
 
 static void global_trapping(struct sregs *f, int on)
 {
-    int port = trap_port(f, on ? "Enable_Global_Trapping" : "Disable_Global_Trapping");
-    if (port < 0)
+    int slot = trap_port(f, on ? "Enable_Global_Trapping" : "Disable_Global_Trapping");
+    if (slot < 0)
         return;
-    io_set_off(io_off_new, (u32)port, !on);
+    io_set_off(io_off_new, (u32)slot, !on);
     for (u32 i = 0; i < MAX_VMS; i++)
         if (alive(&vms[i]))
-            set_trapping(&vms[i], (u32)port, on);
+            set_trapping(&vms[i], (u32)slot, on);
 }
 
 static void local_trapping(struct sregs *f, int on)
 {
-    int port = trap_port(f, on ? "Enable_Local_Trapping" : "Disable_Local_Trapping");
+    int slot = trap_port(f, on ? "Enable_Local_Trapping" : "Disable_Local_Trapping");
     struct vm *v = vm_of(f->ebx);
-    if (port < 0)
+    if (slot < 0)
         return;
     if (!v) {
         kprintf("vmm: %s_Local_Trapping: bad VM handle %p\n", on ? "Enable" : "Disable", f->ebx);
         return;
     }
-    set_trapping(v, (u32)port, on);
+    set_trapping(v, (u32)slot, on);
 }
 
 static void s_enable_global_trap(struct sregs *f) { global_trapping(f, 1); }
@@ -561,6 +580,8 @@ static u32 c_page_free(u32 hmem, u32 flags)
 static u32 c_map_phys(u32 phys, u32 n, u32 flags)
 {
     (void)flags;
+    if (vmm_trace)
+        kprintf("vmm: _MapPhysToLinear(%x, %x)\n", phys, n);
     if (phys + n > mm_total_frames() * 4096u || phys + n < phys)
         return mm_map_device(phys, n);
     return (u32)P2V(phys);
@@ -701,6 +722,16 @@ void vmm_int20(struct regs *r)
     if (at < KBASE || peek8(at) != 0xCD || peek8(at + 1) != 0x20)
         panic("vmm: INT 20h at %p is not a dynalink", at);
     u32 *slot = service_slot(id);
+    static int links = -1;
+    if (links < 0)
+        links = vmm_getenv("W98RW_LINKS") != NULL;
+    if (links) {                    /* which services a VxD asks for, in order */
+        u32 dev = id >> 16, n = id & 0x7FFF;
+        if (dev == 1 && n < NSVC)
+            kprintf("vmm: link %s from %p\n", vmm_svc_name[n], at);
+        else
+            kprintf("vmm: link %x:%x from %p\n", dev, n, at);
+    }
     poke8(at, 0xFF);
     poke8(at + 1, (id & 0x8000) ? 0x25 : 0x15);
     poke32(at + 2, (u32)slot);
@@ -823,6 +854,10 @@ int vmm_pm_api(struct regs *r, u32 i)
         return 0;
     if (pmapi[i] == &vdd_ddb) {
         vdd_pm_api(r);
+        return 1;
+    }
+    if (pmapi[i] == &configmg_ddb) {
+        configmg_pm_api(r);
         return 1;
     }
     struct cregs c = { r->eax, handle(vm_cur), r->ecx, r->edx, r->esi, r->edi, (u32)&r->edi };
@@ -2068,6 +2103,7 @@ void vmm_init(struct regs *init)
     vm_cb_init(&vms[0]);
     vmm_active = 1;
     config_load(config_dir);
+    configmg_pci();
     for (u32 i = 0; i < n && i < MAX_VXDS; i++) {
         src[i].phys = boot.vxd[i].phys;
         src[i].size = boot.vxd[i].size;

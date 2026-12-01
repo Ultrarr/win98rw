@@ -62,8 +62,11 @@ by the alignment), the length in the file (0 = 64 KiB), flags (0001h data,
 0100h has relocations; others: moveable, preload, discardable, privilege
 level) and the size to allocate (0 = 64 KiB). The automatic data segment
 grows by the heap and stack sizes. Each segment gets its own memory and
-one LDT selector: code is execute/read, data read/write, DPL 3, 16-bit,
-byte granular. Our choice: nothing is discarded or moved, all segments
+one LDT selector: code is execute/read, data read/write, DPL 3,
+byte granular, 16-bit unless the segment flags have bit 2000h set: then
+the selector is 32-bit (D bit). Windows 98 drivers such as `ATIR3.DRV`
+have 32-bit code segments called through 16:32 pointers (source type
+11); loaded as 16-bit they fault at their first 32-bit prologue. Our choice: nothing is discarded or moved, all segments
 are loaded at once, the memory is never swapped.
 
 Relocations follow the segment's data in the file: a word count, then 8
@@ -102,8 +105,10 @@ selector), DS = its data segment, CX = heap size, ES:SI = command line
 (we pass 0:0). AX = 0 on return means the library refuses to load.
 
 Imported modules are looked up among the loaded ones, then our built-in
-modules (KERNEL, DIBENG; later GDI, USER as needed), then `name.DLL` and
-`name.DRV` next to the importing module.
+modules (KERNEL, DIBENG, USER; later GDI as needed), then `name.DLL` and
+`name.DRV` next to the importing module. `GetModuleHandle` of a built-in
+module's name finds it even when no module imports it: USER and KERNEL
+are always loaded in Windows, and drivers look them up by name.
 
 Resources: the resource table starts with the alignment shift, then type
 entries (type id, count, a reserved dword) each followed by 12-byte name
@@ -170,7 +175,18 @@ Pascal `RETF`. Those imported by the observed drivers are marked *.
 | 186*, 187*, 188, 189* | Get/SetSelectorBase, Get/SetSelectorLimit | 2, 6, 2, 6 | |
 | 196 | SelectorAccessRights | 6 | (selector, 0 get / 1 set, rights) |
 | 217*, 218, 220*, 224*, 225*, 226* | RegOpenKey, RegCreateKey, RegCloseKey, RegQueryValue, RegQueryValueEx, RegSetValueEx | 12, 12, 4, 16, 24, 24 | the registry through ADVAPI32; keys are 32-bit on both sides |
+| 216*, 219*, 221, 222, 223*, 227 | RegEnumKey, RegDeleteKey, RegSetValue, RegDeleteValue, RegEnumValue, RegFlushKey | 16, 8, 20, 8, 32, 4 | as above. Names and data come back through a buffer of ours and only the bytes they take are written to the caller: drivers pass a size larger than what is left of their stack segment (our 32-bit API checks the whole buffer and would answer 87) |
+| 513, 514, 515, 516 | LoadLibraryEx32W, FreeLibrary32W, GetProcAddress32W, GetVDMPointer32W | 12, 4, 8, 6 | the generic thunk entry points: a 32-bit DLL's handle and procedures, a 16:16 pointer's flat address |
 | 230*, 231, 191, 192, 197, 198, 23, 24 | page locks, fixing, segment locks | 2 | nothing to do: nothing moves or swaps |
+
+USER (built in, ordinals as Windows exports them):
+
+| Ord | Name | Args | Behaviour |
+|---|---|---|---|
+| 176 | LoadString | 10 | (instance, id, buffer, size): string id % 16 of the RT_STRING (6) block id / 16 + 1, each string a length byte and the characters; copied with a terminating zero, the length returned; 0 if absent |
+
+AllocSelector, AllocCStoDSAlias and AllocDStoCSAlias keep the 32-bit (D)
+bit of the source selector.
 
 Still missing and to add when a driver asks: `DOS3Call` (102,
 register-based), `GetCurrentTask`, `LocalAlloc` and the local heap of the
@@ -367,3 +383,38 @@ copy, kept outside the repository:
   On QEMU's standard VGA BIOS neither answers. What it expects to find
   is to be learnt (**(verify)**: the DDK's notes on the generic frame
   buffer driver).
+
+86Box (`mach64_ragepro`, AGP, 8 MB; Windows 98 `ATIR3.DRV` with
+`ATIR3.VXD`, installed with `DRVINST DXATI.INF PCI\VEN_1002&DEV_4742`):
+
+- `ATIR3.DRV` has 32 segments, 17 of them 32-bit code; it imports
+  KERNEL 15, 17-19, 114, 127, 128, 170, 174-178, 183, 186, 187, 189,
+  191, 192, 195, 216-220, 223-226, 230 and DIBENG 1-3, 5, 8, 9, 12, 14,
+  15, 17, 20, 21, 27, 28, 30, 101-106, 300, 400-404, 407, 408. One
+  relocation has source type 9 (DIBENG.8 in a 32-bit segment), unknown
+  to the format descriptions we have; it is logged and skipped.
+- LibMain and Enable read about 70 tuning values: first
+  `GetPrivateProfileInt([display] name, 99, system.ini)`, then the same
+  name with RegQueryValueEx; 99 / "not found" means "default". It finds
+  its devnode through VDD API 85h and the registry ([configmg.md](configmg.md)),
+  gets KERNEL's GetSelectorBase by `GetProcAddress(GetModuleHandle(...), 186)`
+  (the name pointer it passes lies past its code segment's end, so the
+  lookup fails and it carries on), calls INT 10h AX=A006h and A012h (ATI
+  BIOS: aperture 8 MB at E2000000h, block I/O at D800h), tests the
+  chip's two scratch registers through block I/O, and writes its
+  findings under the software key's `INFO` with CONFIGMG's protected
+  mode API.
+- `Enable(InquireInfo)` returns 6Eh with a GDIINFO for 640x480x8
+  (version 400h, PDEVICE 458h bytes). It looks for `ATIR3HAL.DLL` (its
+  16-bit DirectDraw HAL) and goes on without it.
+- Errors are reported through the registry: under
+  `Class\Display\0000\DEFAULT`, `ErrorCode` (dword) and `ErrorMessage`
+  (text built with USER's LoadString from the driver's resources plus
+  the selected mode). InquireInfo leaves ErrorCode FFh.
+- `Enable(EnableDevice)` sets VGA mode 12h through INT 10h, page-locks
+  its data, then writes ErrorCode 1Eh and returns 0 without touching
+  the chip's registers or calling anything else. During InquireInfo it
+  wrote `INFO\Linear` = 0 although the BIOS reports the aperture: the
+  driver did not find the linear frame buffer usable. What it needs for
+  that is still open (none of: DPMI 0800h, VDD API calls beyond 83h,
+  PCI configuration ports, DISPLAYINFO flags changes it).

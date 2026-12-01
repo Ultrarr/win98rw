@@ -25,6 +25,7 @@ Clean-room specifications:
 | [cleanroom/vxd-services.md](cleanroom/vxd-services.md) | VXDLDR, V86MMGR, semaphores, port trapping, IRQ ownership, EBDA (`kernel/vxdldr.c`, `v86mmgr.c`, parts of `vmm.c`, `vpicd.c`, `vm.c`) |
 | [cleanroom/win16-display.md](cleanroom/win16-display.md) | Win16 host for display drivers: NE, 32↔16 transitions, KERNEL, DIBENG (`w16/`) |
 | [cleanroom/vdd.md](cleanroom/vdd.md) | VDD, mini-VDD, VFLATD (`kernel/vdd.c`) |
+| [cleanroom/configmg.md](cleanroom/configmg.md) | CONFIGMG for display drivers: the PCI display devnode, the 16-bit protected mode API (`kernel/configmg.c`) |
 
 ## Hardware and measurements
 

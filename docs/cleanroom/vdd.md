@@ -68,7 +68,7 @@ returned in BX). Functions (numbers in `minivdd.h`):
 | 82h | VDD_SAVE_DRIVER_STATE | after the driver set its mode: the VDD records the hardware state (mini-VDD SAVE_REGISTERS (8)) |
 | 83h | VDD_REGISTER_DISPLAY_DRIVER_INFO | forwarded to the mini-VDD's REGISTER_DISPLAY_DRIVER (0) with the caller's client registers; what goes in and out is agreed between the two vendor pieces |
 | 84h | VDD_REGISTER_SSB_FLAGS | |
-| 85h | VDD_GET_DISPLAY_CONFIG | ES:DI = `DISPLAYINFO` buffer, ECX = its size **(verify)**; filled from the registry (resolution, bits per pixel, DPI, refresh limits); flags in `diInfoFlags` say which parts are not valid |
+| 85h | VDD_GET_DISPLAY_CONFIG | ES:DI = `DISPLAYINFO` buffer, ECX = its size (observed: drivers pass 4Ah with a 32h-byte buffer, section 5); filled from the registry (resolution, bits per pixel, DPI, refresh limits); flags in `diInfoFlags` say which parts are not valid |
 | 86h, 87h | VDD_PRE_MODE_CHANGE, VDD_POST_MODE_CHANGE | around the driver's own mode set: the mini-VDD gets PRE/POST_CRTC_MODE_CHANGE (28, 29) |
 | 88h | VDD_SET_USER_FLAGS | |
 | 89h | VDD_SET_BUSY_FLAG_ADDR | where the driver's busy flag lives, so the VDD waits for the accelerator before saving the screen |
@@ -137,8 +137,29 @@ I/O handlers for its ports.
   Windows 95 DDK's "VDD Functions" page counts ten functions a display
   driver can call (80h-89h), so 8Dh is a Windows 98 addition. Black box
   answers: EAX unchanged, 0 or FFFFFFFFh make Enable fail; EAX = 1 lets
-  it go on (our choice: 1). Its meaning is still to be found
+  it go on (our choice: 1). `ATIR3.DRV` calls it too. With EAX = n > 1
+  it then calls API **8Bh** with EBX = n and EDX = FFh, so 8Dh reports a
+  count of something and 8Bh asks about the units after the first; 1
+  means one unit and no 8Bh call. The exact meaning is still to be found
   (**(verify)**: Windows 98 DDK `minivdd.h`).
+- API 85h: `ATIR3.DRV` and `CIRRUSMM.DRV` pass ECX = 4Ah but a 50-byte
+  (32h) buffer on their stack; writing 4Ah bytes overwrites the caller's
+  return address. Our choice: never more than `DISPLAYINFO`'s 50 bytes
+  are written, whatever ECX says. `diDevNodeHandle` must be the display
+  adapter's devnode: the ATI driver finds all its registry keys from it
+  ([configmg.md](configmg.md)).
+- `ATIR3.VXD` (Windows 98 ATI Rage mini-VDD, "dynamic") on 86Box's Rage
+  Pro links to VDD services 14h and 0Eh, Exec_VxD_Int,
+  _Allocate_Device_CB_Area, Get_VMM_Version, Install_IO_Handler (about
+  200 ports of its chip, many above 400h) and Disable_Global_Trapping.
+  It runs INT 10h AX=A012h and AX=A006h through Exec_VxD_Int, fills 29
+  of 62 dispatch entries, answers GET_CHIP_ID with 64h and
+  GET_TOTAL_VRAM_SIZE with ECX = 0, CF set.
+- `ATIR3.DRV` calls API 83h with ECX = 5, EDX = 570000h (its code
+  selector and an offset). The mini-VDD answers through the client
+  registers: Client_EDX = 1FFFh and Client_EDI = the linear address of
+  the system VM's LDT (our LDT has limit 1FFFh); the driver has made a
+  flat selector (AllocSelector, base 0, limit FFFFFFFFh) just before.
 - With that, `CIRRUSMM.DRV`'s Enable(EnableDevice) goes: API 86h
   (PRE_MODE_CHANGE: the mini-VDD runs INT 10h twice through
   Exec_VxD_Int, with the VM's client in protected mode), API 80h with

@@ -277,6 +277,8 @@ static void done_int(struct regs *r, const struct regs *v, struct ctx *c)
     r->eax = v->eax; r->ebx = v->ebx; r->ecx = v->ecx; r->edx = v->edx;
     r->esi = v->esi; r->edi = v->edi; r->ebp = v->ebp;
     r->eflags = (r->eflags & ~FLAG_MASK) | (v->eflags & FLAG_MASK);
+    if (dpmi_trace)
+        kprintf("dpmi:  -> ax=%x bx=%x cx=%x dx=%x si=%x di=%x es=%x cf=%u\n", v->eax, v->ebx, v->ecx, v->edx, v->esi, v->edi, v->v86_es, v->eflags & 1);
 }
 
 static void done_irq(struct regs *r, const struct regs *v, struct ctx *c)
@@ -1028,6 +1030,8 @@ static int vendor_entry(struct regs *r)
 {
     static const char name[] = "W98RW";
     uptr p = ptr((u16)r->ds, r->esi);
+    if (dpmi_trace)
+        kprintf("dpmi: vendor API %c%c%c%c%c%c\n", peek8(p), peek8(p + 1), peek8(p + 2), peek8(p + 3), peek8(p + 4), peek8(p + 5));
     for (u32 i = 0; i < sizeof name; i++)
         if (peek8(p + i) != (u8)name[i])
             return 0;
@@ -1535,6 +1539,8 @@ int dpmi_trap(struct regs *r)
         if (vec == 0x21 && is_default(0x21) && vm_dos_gate(r, (u8)(r->eax >> 8), 0))
             return 1;
         r->eip += op == 0xCD ? 2 : 1;
+        if (dpmi_trace && vec != 0x31)
+            kprintf("dpmi: INT %x ax=%x bx=%x cx=%x dx=%x es:di=%x:%x\n", vec, LO16(r->eax), LO16(r->ebx), LO16(r->ecx), LO16(r->edx), LO16(r->es), LO16(r->edi));
         if (vec == 0x31) {
             int31(r);
             return 1;
@@ -1547,6 +1553,8 @@ int dpmi_trap(struct regs *r)
             return 1;
         if (vec == 0x2F && LO16(r->eax) == 0x1684) {   /* a VxD's PM API entry */
             int i = vmm_pm_api_slot(LO16(r->ebx));
+            if (dpmi_trace)
+                kprintf("dpmi: PM API entry of VxD %x: %s\n", LO16(r->ebx), i >= 0 ? "yes" : "none");
             r->es = i >= 0 && sel_host16 ? sel_host16 : 0;
             SET16(r->edi, i >= 0 && sel_host16 ? STUB_PMAPI + (u32)i * 4 : 0);
             return 1;
@@ -1580,9 +1588,16 @@ int dpmi_trap(struct regs *r)
             r->cs, r->eip, r->err);
     dump_regs(r);
     uptr ip = ptr((u16)r->cs, r->eip);
-    kprintf("code: %x %x %x %x %x %x %x %x  ds=%x es=%x fs=%x gs=%x ss:esp=%x:%p\n",
-            peek8(ip), peek8(ip + 1), peek8(ip + 2), peek8(ip + 3), peek8(ip + 4),
-            peek8(ip + 5), peek8(ip + 6), peek8(ip + 7), r->ds, r->es, r->fs, r->gs, r->ss, r->esp);
+    /* selectors and stack on lines of their own: a log of a Microsoft
+     * driver's fault is read without its "code:" line (docs/CLEANROOM.md) */
+    kprintf("sregs: ds=%x es=%x fs=%x gs=%x ss:esp=%x:%p\n", r->ds, r->es, r->fs, r->gs, r->ss, r->esp);
+    uptr sp = ptr((u16)r->ss, r->esp);
+    for (u32 i = 0; i < (dpmi_trace ? 64u : 8u); i += 8)
+        kprintf("stack: %x %x %x %x %x %x %x %x\n", peek16(sp + 2 * i), peek16(sp + 2 * i + 2),
+                peek16(sp + 2 * i + 4), peek16(sp + 2 * i + 6), peek16(sp + 2 * i + 8),
+                peek16(sp + 2 * i + 10), peek16(sp + 2 * i + 12), peek16(sp + 2 * i + 14));
+    kprintf("code: %x %x %x %x %x %x %x %x\n", peek8(ip), peek8(ip + 1), peek8(ip + 2), peek8(ip + 3),
+            peek8(ip + 4), peek8(ip + 5), peek8(ip + 6), peek8(ip + 7));
     terminate(r, 0xFF);
     return 1;
 }
