@@ -361,7 +361,10 @@ reference: [directx/README.md](directx/README.md). In short:
   - [x] MCI `avivideo` (`MCIAVI32.DLL`, installable MCI drivers in WINMM),
     played in AVITEST with its sound checked
   - [x] `MCIWnd` in `MSVFW32.DLL`
-  - [ ] `QUARTZ.DLL`, `AMSTREAM.DLL`; MPEG-1
+  - [x] `QUARTZ.DLL`: the filter graph manager over the MCI devices
+    (RenderFile, IMediaControl, IMediaEventEx, IMediaSeeking, IVideoWindow,
+    IBasicVideo), `QZTEST /T` in CI
+  - [ ] `AMSTREAM.DLL`; MPEG-1
 - [ ] DX-10 native Windows 98 drivers: **in progress**, started by
   Egor's decision on 30.11 in parallel with the rest:
   - [x] Win16 host `W16HOST.DLL` (`w16/`): NE loader, 32↔16-bit

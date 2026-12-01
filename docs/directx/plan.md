@@ -371,8 +371,9 @@ Video 1 and RLE decompressors, bit-exact with FFmpeg's, and MCIWnd),
 `AVIFIL32.DLL` (70200000h: AVI files, streams, IGetFrame), `MSACM32.DLL`
 (70400000h: PCM conversion, IMA and MS ADPCM decoding) and the MCI
 `avivideo` driver `MCIAVI32.DLL` (70600000h) work; `AVITEST` in CI.
-Next: `QUARTZ.DLL` and `AMSTREAM.DLL` on the COM activation now in OLE32
-(bases 70800000h, 70C00000h), MPEG-1 later.
+`QUARTZ.DLL` (70800000h: the DirectShow filter graph manager over the MCI
+devices, RenderFile, the video window, events and seeking) works through
+COM; `QZTEST` in CI. Next: `AMSTREAM.DLL` (70C00000h), MPEG-1 later.
 
 ## Stage DX-10: hosting native Windows 98 drivers (XL, a decision)
 

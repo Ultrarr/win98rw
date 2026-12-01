@@ -3,10 +3,12 @@
 Stage DX-9 of [plan.md](plan.md), the video part: what games need to play
 their intro and cutscene videos. Sources: `w32/msvfw32/` (MSVFW32.DLL),
 `w32/avifil32/` (AVIFIL32.DLL), `w32/msacm32/` (MSACM32.DLL), `w32/mciavi32/` (MCIAVI32.DLL, the MCI
-`avivideo` driver) with WINMM's MCI driver support, the test `tests/avitest.c` with its videos
-in `tests/video/`. Written from the Video for Windows SDK and DDK
+`avivideo` driver) with WINMM's MCI driver support, `w32/quartz/`
+(QUARTZ.DLL, the DirectShow filter graph manager), the tests
+`tests/avitest.c` and `tests/qztest.c` with their videos in `tests/video/`. Written from the Video for Windows SDK and DDK
 documentation (ICM messages, DrawDib, AVIFile, the ACM, MCI commands and
-MCI drivers), Microsoft's AVI RIFF
+MCI drivers), the DirectX Media and DirectShow documentation of the filter
+graph interfaces, Microsoft's AVI RIFF
 reference, the IMA ADPCM and Microsoft ADPCM descriptions (IMA's
 "Recommended Practices", Microsoft's multimedia data type documents), and public descriptions of the codecs (MultimediaWiki; FFmpeg,
 LGPL-2.1-or-later, as a reference for details). No Microsoft code was
@@ -18,7 +20,7 @@ looked at ([CLEANROOM.md](../CLEANROOM.md)).
 |---|---|---|
 | `AVIFileOpen` / `AVIStreamGetFrame` + DrawDib or DirectDraw, `waveOut` or DirectSound for the sound | many DirectX 3-6 games with their own player loop | AVIFIL32 + MSVFW32 (done) |
 | `mciSendString("play intro.avi fullscreen")`, `MCIWndCreate` | simple intros, many 1995-1998 games | MCI `avivideo` driver MCIAVI32, `MCIWnd` in MSVFW32 (done) |
-| DirectShow: `IGraphBuilder::RenderFile` | DirectX 6+ games, MPEG-1 videos | QUARTZ.DLL (after COM activation) |
+| DirectShow: `IGraphBuilder::RenderFile` | DirectX 6+ games, MPEG-1 videos | QUARTZ.DLL over the MCI devices (done for AVI and MIDI) |
 | their own codec (Smacker, Bink, Duck TrueMotion) | many games | nothing to do: the game decodes and draws through DirectDraw/GDI itself |
 
 ## Layers
@@ -40,7 +42,8 @@ looked at ([CLEANROOM.md](../CLEANROOM.md)).
 ```
 
 The DLLs are private (a copy per process): MSVFW32 at 70000000h,
-AVIFIL32 at 70200000h, MSACM32 at 70400000h, MCIAVI32 at 70600000h. They export by name, like Windows 98's.
+AVIFIL32 at 70200000h, MSACM32 at 70400000h, MCIAVI32 at 70600000h,
+QUARTZ at 70800000h. They export by name, like Windows 98's.
 
 ## The compression manager
 
@@ -216,6 +219,57 @@ Our choices: no menu button and no error message boxes (MCIWndGetError
 gives the error); `MCIWndOpenDialog`, `MCIWndNew`, recording, saving and
 reverse play are refused.
 
+## QUARTZ: DirectShow's filter graph manager
+
+A game makes `CLSID_FilterGraph` with `CoCreateInstance` (OLE32 finds
+QUARTZ.DLL under `HKCR\CLSID\{...}\InprocServer32`; `DllRegisterServer`
+writes the keys for `CLSID_FilterGraph` and `CLSID_FilterGraphNoThread`),
+calls `IGraphBuilder::RenderFile("intro.avi")`, places the video window
+with `IVideoWindow`, `IMediaControl::Run`s the graph and waits for
+`EC_COMPLETE` from `IMediaEventEx` (`GetEvent` in its message loop, the
+event handle, `WaitForCompletion` or a notify window). That is what
+QUARTZ.DLL (`w32/quartz/`) gives:
+
+```
+ game: IGraphBuilder IMediaControl IMediaEventEx IMediaSeeking IMediaPosition
+       IVideoWindow IBasicVideo IBasicAudio IMediaFilter   (graph.c, window.c)
+  |  mciSendCommand on one device, times in ms
+ WINMM MCI: avivideo (MCIAVI32) for AVI files, sequencer for MIDI
+```
+
+The graph is one MCI device: RenderFile opens the file by its extension
+(any other extension as `avivideo`), so a DirectShow video plays the same
+way as `play intro.avi`: the sound card's clock, late frames skipped,
+compressed sound through the ACM. Run plays from the current position to
+the stop position with a notification; a thread of the graph's own takes
+MCI's notifications and queues `EC_COMPLETE`, so the event handle is set
+even when the program waits on it without taking messages. As documented,
+the graph stays running after the end, Stop keeps the position, and a
+seek while running carries on playing from the new place.
+
+The video window is what a video renderer would make: an overlapped
+window "ActiveMovie Window" (class `VideoRenderer`) sized to the picture,
+hidden until the graph pauses or runs (AutoShow). The MCI device draws
+into it; `put_Owner` and `put_WindowStyle(WS_CHILD)` make it a child of
+the game's window, `put_MessageDrain` forwards its mouse and keys, closing
+it sends `EC_USERABORT`. `IBasicVideo` sets the source and destination
+rectangles and gives the current picture (`GetCurrentImage`).
+
+Our choices:
+
+- There are no filters a program can see: `EnumFilters` lists none, and
+  `AddFilter`, `Connect`, `Render` and `AddSourceFilter` say `E_NOTIMPL`.
+  One file per graph; a second `RenderFile` gives `VFW_E_CANNOT_RENDER`.
+  The sound and the picture go through waveOut and DrawDib (the MCI
+  device's own way), not through DirectSound and DirectDraw renderers.
+- Times are media time (100 ns) only; the rate is 1.0 only; the
+  sound card is the clock whatever `SetSyncSource` is given.
+- Full screen mode is a topmost popup over the whole screen with the
+  picture scaled to fit, in the screen's own mode.
+- `GetCurrentImage` gives a 32-bit DIB; `get_Caption` says `E_NOTIMPL`
+  (a BSTR needs OLEAUT32's allocator); the balance is kept but not
+  applied; no type library behind the `IDispatch` methods.
+
 ## Tests
 
 `AVITEST /T` (on `test.img`, after D3DTEST) opens the three files of
@@ -251,13 +305,26 @@ their tones (660, 880 and 550 Hz) in QEMU's recording of the card. It prints a s
 drawn on the 8-bit desktop, frames per second; QEMU's numbers do not mean
 much). It runs on Windows 98 too and writes `AVITEST.LOG` there.
 
+`QZTEST /T` (after AVITEST) registers QUARTZ.DLL as setup would, makes
+the graph through `CoCreateInstance` and renders `CVID.AVI` into a child
+window: sizes, duration, states, the window's position, volume; a run to
+the end timed, with the event handle, `WaitForCompletion`, `GetEvent` and
+the notify window message; the picture it ends on against frame 9 by CRC
+(`GetCurrentImage`); a run to a stop position of 0.3 s; a seek while
+paused and frame 5; destination rectangles; full screen mode for the rest
+of the file and back; the window going away with the graph. Then
+`MSVC.AVI` in the graph's own window, and `RLE.AVI` stopped part way (no
+`EC_COMPLETE`). It runs on Windows 98 with DirectX Media too (`QZTEST.LOG`).
+
 ## Not yet
 
 - The wave mapper: `waveOutOpen(WAVE_MAPPER)` with an ADPCM format should
   convert through MSACM32, as Windows' mapper does; WINMM takes PCM only
   today.
-- QUARTZ.DLL (filter graph for AVI and MPEG-1, DirectSound and DirectDraw
-  renderers) and AMSTREAM.DLL, once COM activation is in.
+- AMSTREAM.DLL (multimedia streams into DirectDraw surfaces); in QUARTZ,
+  filters a program can see and connect, WAV files (WINMM has no
+  `waveaudio` MCI device yet), and the `IFilterGraph2` and `IVideoFrameStep`
+  interfaces.
 - MPEG-1 video and MPEG audio layer 2 decoders. Indeo is out (no free
   decoder); a user's own Indeo codec works through `[drivers32]`.
 - Speed: MMX paths, a direct 8-bit path for Microsoft Video 1 at 16 bits,
