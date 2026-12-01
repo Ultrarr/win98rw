@@ -98,7 +98,7 @@ At the time of writing (Wine 11.0, `winetest.lst`):
 
 | DLL | Tests that run to the end | Tests that crash | Not started |
 |---|---|---|---|
-| ddraw | `d3d` (4 failures), `refcount` (16), `visual` (0) | `ddraw1`, `ddraw2`, `ddraw4`, `ddraw7` (functions we lack: `CreateWindowExW` and other Unicode USER32 calls, `GetSurfaceFromDC`, the pixel format calls of GDI32), `ddrawmodes`, `dsurface` | |
+| ddraw | `refcount` (16), `visual` (0) | `d3d` (now that Direct3D devices are made it goes further, to a viewport that does not answer `QueryInterface` for `IDirect3DViewport2` and `3`; the test then uses the null pointer), `ddraw1`, `ddraw2`, `ddraw4`, `ddraw7` (functions we lack: `CreateWindowExW` and other Unicode USER32 calls, `GetSurfaceFromDC`, the pixel format calls of GDI32), `ddrawmodes`, `dsurface` | |
 | dsound | `capture` (4), `ds3d8` (26), `propset` (3) | `ds3d`, `dsound`, `dsound8`, `duplex` (`PropVariantClear`, `PeekMessageW`, `DispatchMessageW` missing; `DirectSoundFullDuplexCreate` not served) | |
 | d3d8 | | | all: no `D3D8.DLL` yet (DX-8) |
 | d3d9 | | | all: no `D3D9.DLL` yet (DX-8) |
