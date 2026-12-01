@@ -313,8 +313,10 @@ reference: [directx/README.md](directx/README.md). In short:
 - [ ] DX-2 DirectDraw: the HEL is done (`DDRAW.DLL`, DirectDraw 1–7,
   `DXTEST`, #46, [directx/ddraw.md](directx/ddraw.md)); next: the
   driver's HAL, more blitters
-- [ ] DX-3 DirectSound: the HEL is done (`DSOUND.DLL`, `DSTEST`, #47); next:
-  notification events, MMX, drivers for other chips
+- [ ] DX-3 DirectSound: the HEL is done (`DSOUND.DLL`, `DSTEST`, #47),
+  notification events, drivers for the other chips, the MMX mixer
+  ([directx/dsound.md](directx/dsound.md)); next: capture,
+  `IKsPropertySet`
 - [ ] DX-4 DirectInput; DX-5 2D chip drivers (Cirrus first)
 - [ ] DX-6 Direct3D: the software device is done (#61):
   - [x] `D3DIM.DLL` (`w32/d3dim/`, loaded by DDRAW on the first Direct3D

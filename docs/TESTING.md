@@ -152,6 +152,19 @@ data at double frequency), 0.7 s of a 2000 Hz tone and 0.3 s of a
 `waveOutOpen` from another program gets `MMSYSERR_ALLOCATED`, as in
 Windows 98 without a DirectSound driver.
 
+At the end DSTEST measures the mixer (no card needed): lines
+`DSTEST: mixer, 16 voices at 22050 Hz, ms per s N` for 16 and 32 voices
+at 22 and 44 kHz give the milliseconds of CPU one second of sound takes
+(100 is 10 % of the CPU). On a CPU with MMX each line is followed by
+`the same with the integer kernels`, and both kernels must make the same
+sound. `SET W98RW_DSCPU=pentium` (or `486`) forces the integer kernels;
+the log shows the choice as `dsound: mixer MMX`.
+
+On real hardware (70CT, Z505LE, C1VP/C1MW, 20CT), please send the
+`DSTEST: mixer` lines: they show what the MMX kernels gain on a real
+Pentium MMX and Crusoe, which `-icount` in QEMU does not model
+([directx/dsound.md](directx/dsound.md)).
+
 ## DirectDraw and Direct3D
 
 `W32RUN DXTEST` (on both floppies) checks our `DDRAW.DLL`: interfaces,
