@@ -51,6 +51,8 @@ static inline void outl(u16 p, u32 v) { __asm__ volatile("outl %0,%1" :: "a"(v),
 int kdrv_irq(u32 irq)
 {
     struct kirq *k = &kirqs[irq];
+    if (irq == 12 && input_irq12())
+        return 1;                   /* the kernel's own mouse driver */
     if (!k->on)
         return 0;
     for (u32 i = 0; i < k->nops; i++) {
@@ -88,6 +90,10 @@ static void give_back(u32 irq)
 void kdrv_vendor_call(struct regs *r)
 {
     u32 irq = r->ebx;
+    if (r->eax >= 0x410) {
+        input_vendor_call(r);       /* input.c */
+        return;
+    }
     switch (r->eax) {
     case 0x400:
         r->ebx = 1;
@@ -112,7 +118,7 @@ void kdrv_vendor_call(struct regs *r)
     case 0x403: {
         if (irq < 3 || irq > 15 || r->ecx > KIRQ_OPS)
             break;
-        if (kirqs[irq].on || vpicd_line_busy(irq)) {
+        if (kirqs[irq].on || vpicd_line_busy(irq) || (irq == 12 && input_mouse_on())) {
             r->eax = 5;
             return;
         }

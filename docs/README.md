@@ -50,6 +50,7 @@ Reference and the plan for stages DX-0…DX-10:
 | [directx/plan.md](directx/plan.md) | plan by stage, order, what we take from Wine |
 | [directx/ddraw.md](directx/ddraw.md) | our DDRAW.DLL (DX-2): layers, driver interface, modes, memory, blitters |
 | [directx/d3d.md](directx/d3d.md) | our D3DIM.DLL (DX-6): Direct3D 3–7, DrawPrimitives2, geometry, software rasterizer |
+| [directx/dinput.md](directx/dinput.md) | our DINPUT.DLL and DINPUT8.DLL (DX-4): the kernel's input queue, devices, data formats, cooperation, action maps |
 
 ## Programs and localisation
 
