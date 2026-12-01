@@ -28,7 +28,11 @@ The system starts from DOS, like Windows 98 from `WIN.COM`:
 - **Win32.** Our own `KERNEL32.DLL`, `MSVCRT.DLL`, `GDI32.DLL`,
   `USER32.DLL`, `ADVAPI32.DLL`: processes with their own address spaces,
   console, windows, menus, dialogs, resources, standard controls, 8-bit
-  graphics through VBE.
+  graphics through VBE. `COMCTL32.DLL` (common controls and property
+  sheets), `COMDLG32.DLL` (open/save dialogs), `SHELL32.DLL`, `OLE32.DLL`,
+  `VERSION.DLL`, `WSOCK32.DLL` and `WINSPOOL.DRV` are enough for Winamp
+  2.9x and IrfanView 4.44 to run: Winamp plays MP3 with its skin and
+  preferences, IrfanView opens BMP and JPEG.
 - **Shell and programs.** `SHELL.EXE` (desktop, taskbar, Start menu), the
   `FM.EXE` file manager, the `CONTROL.EXE` control panel, the
   `DOSPRMPT.EXE` MS-DOS window.

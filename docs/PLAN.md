@@ -25,7 +25,7 @@ third-party (Winamp, IrfanView).
 | 1 | Test bench: container build, CI, tests in QEMU, 86Box profiles, reference Windows 98 measurements | done |
 | 2 | Kernel instead of VMM32: V86, XMS, DPMI, several DOS machines, DOS windows for the GUI | mostly done |
 | 3 | VxD drivers: LE loader, VMM services, built-in VPICD/VDMAD/VXDLDR/V86MMGR/CONFIGMG/VDD, registry and SYSTEM.INI | mostly done |
-| 4 | Win32: KERNEL32, MSVCRT, GDI32, USER32, ADVAPI32, processes, threads, SEH | in progress: per-process current directory, WM_ACTIVATEAPP |
+| 4 | Win32: KERNEL32, MSVCRT, GDI32, USER32, ADVAPI32, COMCTL32, COMDLG32, SHELL32, processes, threads, SEH; Winamp and IrfanView | in progress: per-process current directory, WM_ACTIVATEAPP |
 | 5 | Shell and programs: SHELL, FM, CONTROL, REGEDIT, DOS window | first versions done |
 | 6 | DirectX 1–9 and display and sound drivers ([directx/plan.md](directx/plan.md), stages DX-0…DX-10) | started: DX-10, DX-2, DX-3, DX-6 |
 | 7 | Real hardware and speed: 86Box, laptops, profiling | started: measurements, 86Box |
@@ -230,6 +230,35 @@ other. No Windows 98 DLLs are used.
 - [x] COMBOBOX: CBS_SIMPLE, CBS_DROPDOWN and CBS_DROPDOWNLIST, sorting,
   owner-draw, the drop-down list with the mouse and keyboard (F4,
   Alt+arrows, Enter, Esc), CB_* messages and CBN_* notifications
+- [x] Programs of other vendors: Winamp 2.9x and IrfanView 4.44 run with
+  their own plug-ins (`IN_MP3.DLL`, `OUT_WAVE.DLL`). For them:
+  `COMCTL32.DLL` (0BF500000h; image lists, status bar, toolbar, tooltips,
+  trackbar, progress, up-down, hot key, tabs, header, list view in all
+  four views, tree view, property sheets; version 4.72 by DllGetVersion),
+  `COMDLG32.DLL` (0BF480000h; open and save dialogs of our own design,
+  colour and font choosers, find and replace; printing answers "cancel"),
+  `SHELL32.DLL` (0BF400000h; ShellExecute of Win32 programs, file
+  information, drag and drop of files, special folders, ID lists of
+  paths), `OLE32.DLL` (0BF3C0000h; no classes are registered, so
+  CoCreateInstance answers REGDB_E_CLASSNOTREG; the task allocator, GUID
+  strings, streams on HGLOBAL), `VERSION.DLL` (0BF3E0000h), `WSOCK32.DLL`
+  (0BF3F0000h; no network: WSAStartup succeeds, everything else fails
+  with WSAENETDOWN), `WINSPOOL.DRV` (0BF3D0000h; no printers). In
+  KERNEL32: file mappings, profile structures, the 16-bit file calls
+  (`_lopen`, `OpenFile`), temporary files, the drive type through MSCDEX,
+  heap pointers checked on free; imports that are not found no longer stop
+  the program, they fail with 0C0000139h only when called (`pe.c`). In
+  USER32: hooks (WH_KEYBOARD, WH_GETMESSAGE, WH_CALLWNDPROC), the dialog
+  font of DS_SETFONT (MS Sans Serif 8 becomes the 6x12 `W98RW Small`) and
+  dialog units from it, WS_EX_CONTROLPARENT tab order, RLE bitmaps in
+  resources. In GDI32: polygon regions, region data, RLE8/RLE4 DIBs; no
+  metafiles, no printing. In MSVCRT: Visual C++ SEH (`_except_handler3`),
+  `operator new/delete`, FPU control. `APPTEST /T` in CI checks all of
+  this without the programs themselves. Limits: C++ exceptions are thrown
+  but never caught (`__CxxFrameHandler` passes them on), 8.3 file names
+  only, no Explorer or Internet Explorer (the Winamp browser window stays
+  empty), skinned text clipped where our dialog font is wider than MS
+  Sans Serif
 - [ ] A current directory for each process
 - [ ] Starting a PE straight from the DOS command line (without `W32RUN`)
 - [x] Code pages 1250/1251/1252, 437/850/866 and UTF-8, locales 0409h
@@ -266,7 +295,8 @@ other. No Windows 98 DLLs are used.
 - [ ] DOS window: mouse, copy and paste, emulation of INT 10h output for
   BIOSes with their own mode state
 - [ ] Program icons from EXE resources, the notification area
-  (Shell_NotifyIcon, Winamp needs it)
+  (Shell_NotifyIcon: Winamp calls it, SHELL32 accepts it, the taskbar
+  shows nothing yet)
 - [ ] REGEDIT: context menus, search by first letters
 
 ## Stage 6. DirectX and drivers

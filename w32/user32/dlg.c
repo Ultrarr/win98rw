@@ -36,8 +36,55 @@ static const char *ctl_class(u32 ord)
     return "Static";
 }
 
-static int dlu_x(int x) { return x * LOWORD(GetDialogBaseUnits()) / 4; }
-static int dlu_y(int y) { return y * HIWORD(GetDialogBaseUnits()) / 8; }
+static int base_x = 8, base_y = 16;     /* of the dialog being made */
+static int dlu_x(int x) { return x * base_x / 4; }
+static int dlu_y(int y) { return y * base_y / 8; }
+
+/* the template's font (DS_SETFONT): point size, weight, italic and face;
+ * the same request gives the same font, kept for later dialogs. Its
+ * average width and height are the dialog's base units. */
+static HFONT dlg_font(const WORD *p, int ex, const WORD **after)
+{
+    static struct { int pt, weight, italic; char face[32]; HFONT f; int bx, by; } cache[8];
+    static int ncache;
+    int pt = (short)p[0], weight = ex ? p[1] : FW_NORMAL, italic = ex ? (p[2] & 0xFF) : 0;
+    char face[32];
+    u32 ord;
+    *after = sz_or_ord(p + (ex ? 3 : 1), face, sizeof face, &ord);
+    for (int i = 0; i < ncache; i++)
+        if (cache[i].pt == pt && cache[i].weight == weight && cache[i].italic == italic &&
+            !stricmp_(cache[i].face, face)) {
+            base_x = cache[i].bx;
+            base_y = cache[i].by;
+            return cache[i].f;
+        }
+    HFONT f = CreateFontA(-(pt * 96 + 36) / 72, 0, 0, 0, weight ? weight : FW_NORMAL, (DWORD)italic, 0, 0,
+                          DEFAULT_CHARSET, 0, 0, 0, 0, face);
+    if (!f)
+        return NULL;
+    HDC dc = GetDC(NULL);
+    HGDIOBJ o = SelectObject(dc, f);
+    TEXTMETRICA tm;
+    SIZE sz;
+    static const char abc[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    GetTextMetricsA(dc, &tm);
+    GetTextExtentPoint32A(dc, abc, 52, &sz);
+    SelectObject(dc, o);
+    ReleaseDC(NULL, dc);
+    base_x = imax((sz.cx / 26 + 1) / 2, 1);
+    base_y = imax(tm.tmHeight, 1);
+    if (ncache < 8) {
+        cache[ncache].pt = pt;
+        cache[ncache].weight = weight;
+        cache[ncache].italic = italic;
+        strncpy_(cache[ncache].face, face, sizeof cache[ncache].face);
+        cache[ncache].f = f;
+        cache[ncache].bx = base_x;
+        cache[ncache].by = base_y;
+        ncache++;
+    }
+    return f;
+}
 
 static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, LPARAM lp, int modal)
 {
@@ -66,11 +113,14 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
     p = sz_or_ord(p, menu, sizeof menu, &menu_id);
     p = sz_or_ord(p, cls, sizeof cls, &cls_id);
     p = sz_or_ord(p, title, sizeof title, &title_id);
-    if (style & DS_SETFONT) {           /* one font for now: the system font */
-        p += ex ? 3 : 1;
-        while (*p++)
-            ;
-    }
+    HFONT font = NULL;
+    base_x = 8;
+    base_y = 16;
+    if (style & DS_SETFONT)
+        font = dlg_font(p, ex, &p);
+    if (!font)
+        font = (HFONT)GetStockObject(SYSTEM_FONT), base_x = 8, base_y = 16;
+    int bx = base_x, by = base_y;
     HMENU hm = menu_id ? LoadMenuA(inst, MAKEINTRESOURCEA(menu_id)) : menu[0] ? LoadMenuA(inst, menu) : NULL;
 
     /* the window: the template's size is the client area */
@@ -79,6 +129,8 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
     DWORD ws = style & ~WS_VISIBLE, wex = exstyle;
     if (style & DS_MODALFRAME)
         wex |= WS_EX_DLGMODALFRAME;
+    if (style & DS_CONTROL)             /* a dialog inside a dialog: tab into it */
+        wex = (wex | WS_EX_CONTROLPARENT) & ~WS_EX_DLGMODALFRAME, ws &= ~(WS_CAPTION | WS_SYSMENU | WS_THICKFRAME);
     if (modal)
         ws &= ~WS_CHILD, ws |= WS_POPUP;
     RECT r = { 0, 0, dlu_x(cx), dlu_y(cy) };
@@ -103,11 +155,13 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
     if (!d)
         return NULL;
     SetWindowLongA(d, DWL_DLGPROC, (LONG)proc);
-    HFONT font = (HFONT)GetStockObject(SYSTEM_FONT);
+    SetWindowLongA(d, DWL_BASE_, MAKELONG(bx, by));
     SendMessageA(d, WM_SETFONT, (WPARAM)font, 0);
 
     /* the controls, each on a DWORD boundary */
     for (int i = 0; i < n && IsWindow(d); i++) {
+        base_x = bx;                    /* a control may have made a dialog of its own */
+        base_y = by;
         p = (const WORD *)(((u32)p + 3) & ~3u);
         DWORD cs, cex;
         u32 id;

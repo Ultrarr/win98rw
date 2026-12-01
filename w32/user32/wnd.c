@@ -1154,6 +1154,7 @@ static void destroy_tree(struct wnd *w)
     }
     SendMessageA(w->h, WM_NCDESTROY, 0, 0);
     menu_window_gone(w);
+    rgn_window_gone(w->h);
     kill_timers(w->h);
     if (focus_w == w) focus_w = NULL;
     if (capture_w == w) capture_w = NULL;
@@ -1473,7 +1474,7 @@ EXPORT HWND WINAPI FindWindowA(LPCSTR cname, LPCSTR title) { return FindWindowEx
 static struct wnd *from_point(struct wnd *w, POINT p, int skip_disabled)
 {
     for (struct wnd *c = w->child; c; c = c->next) {
-        if (!ISVIS(c) || c->iconic || !PtInRect(&c->wr, p))
+        if (!ISVIS(c) || c->iconic || !PtInRect(&c->wr, p) || rgn_excludes(c, p.x, p.y))
             continue;
         if (c->style & WS_CHILD) {
             if (!PtInRect(&w->cr, p))

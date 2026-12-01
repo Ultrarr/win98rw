@@ -105,6 +105,15 @@ HBRUSH sysbrush(int i);
 void draw_edge(HDC dc, RECT *r, UINT edge, UINT flags);
 void draw_button_face(HDC dc, const RECT *r, int pressed, int focus);
 
+/* hooks, window regions, mouse tracking (hook.c) */
+int hooks_filter(MSG *m, int remove);   /* 0: a keyboard hook ate it */
+void hooks_thread_end(DWORD pid, DWORD tid);
+extern int callwnd_hooks;
+void hooks_callwnd(HWND h, UINT m, WPARAM wp, LPARAM lp);
+int rgn_excludes(struct wnd *w, int x, int y);
+void rgn_window_gone(HWND h);
+void track_mouse(struct wnd *w, int hit);
+
 /* menus (menu.c) */
 void frame_metrics(struct wnd *w, int *border, int *caption);
 int menu_bar_height(struct wnd *w, int width);
@@ -134,6 +143,7 @@ HFONT ctl_font(HFONT f);
 #define DWL_RESULT_ 12
 #define DWL_ENDED_ 16
 #define DWL_DEFID_ 20
+#define DWL_BASE_ 24                /* the dialog's base units, MAKELONG(x, y); 0: the system font's */
 INT_PTR modal_loop(HWND dlg, HWND owner);
 void mouse_restore(void);                       /* after a DOS program */
 void WINAPI W98RW_UserScreenRestored(void);

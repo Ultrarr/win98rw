@@ -71,7 +71,18 @@ static HBITMAP packed_dib(const BITMAPINFOHEADER *bh, int dibsection)
     const BYTE *bits = (const BYTE *)bh + bh->biSize + dib_colors(bh) * 4;
     HDC dc = GetDC(NULL);
     HBITMAP b;
-    if (dibsection) {
+    if (dibsection && (bh->biCompression == BI_RLE8 || bh->biCompression == BI_RLE4)) {
+        /* an uncompressed section, filled by GDI32's RLE decoder */
+        struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } bi;
+        memcpy(&bi, bh, sizeof bi.h + (unsigned)dib_colors(bh) * 4);
+        bi.h.biCompression = BI_RGB;
+        bi.h.biSizeImage = 0;
+        void *p = NULL;
+        b = CreateDIBSection(dc, (const BITMAPINFO *)&bi, DIB_RGB_COLORS, &p, NULL, 0);
+        if (b)
+            SetDIBits(dc, b, 0, (UINT)(bh->biHeight < 0 ? -bh->biHeight : bh->biHeight), bits,
+                      (const BITMAPINFO *)bh, DIB_RGB_COLORS);
+    } else if (dibsection) {
         void *p = NULL;
         b = CreateDIBSection(dc, (const BITMAPINFO *)bh, DIB_RGB_COLORS, &p, NULL, 0);
         int h = bh->biHeight < 0 ? -bh->biHeight : bh->biHeight;

@@ -1,0 +1,694 @@
+/* APPTEST.EXE - the calls that programs of the Windows 98 era (Winamp 2,
+ * IrfanView 4) need beyond the core: KERNEL32 file mappings, profile
+ * structures and the 16-bit file calls; GDI32 polygon regions, region data
+ * and RLE bitmaps; USER32 hooks and dialog fonts; the common controls
+ * (list view, tree view, tabs, status bar, toolbar, trackbar, progress,
+ * up-down, header, image lists, property sheets); COMDLG32, SHELL32,
+ * OLE32, VERSION, WSOCK32, WINSPOOL.DRV and a few MSVCRT exports.
+ * Everything runs without a person: windows stay hidden, the property
+ * sheet presses its own buttons. Prints "APPTEST: PASS"; the exit code is
+ * the number of the failed check. /T also sends the result line to the
+ * QEMU debug console.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <commctrl.h>
+#include <commdlg.h>
+#include <shellapi.h>
+#include <objbase.h>
+#include <winsock.h>
+#include <winspool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int testmode;
+
+static void dbgcon(const char *s)
+{
+    if (testmode)
+        for (; *s; s++)
+            __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
+}
+
+static void fail(int n, const char *what, long got)
+{
+    char b[200];
+    snprintf(b, sizeof b, "APPTEST: FAIL %d: %s (got %ld)\r\n", n, what, got);
+    fputs(b, stdout);
+    dbgcon(b);
+    exit(n);
+}
+
+#define CHECK(n, cond, what, got) do { if (!(cond)) fail(n, what, (long)(got)); } while (0)
+
+static void pump(void)
+{
+    MSG m;
+    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&m);
+        DispatchMessageA(&m);
+    }
+}
+
+/* ------------------------------------------------------------ KERNEL32 */
+
+static char tmpdir[MAX_PATH];
+
+static void kernel(void)
+{
+    CHECK(1, MulDiv(7, 3, 2) == 11, "MulDiv rounds half up", MulDiv(7, 3, 2));
+    CHECK(1, MulDiv(-7, 3, 2) == -11, "MulDiv rounds half away from zero", MulDiv(-7, 3, 2));
+    CHECK(1, MulDiv(5, 5, 0) == -1, "MulDiv by zero", MulDiv(5, 5, 0));
+    CHECK(1, MulDiv(0x40000000, 8, 16) == 0x20000000, "MulDiv keeps 64 bits", MulDiv(0x40000000, 8, 16));
+
+    DWORD n = GetTempPathA(sizeof tmpdir, tmpdir);
+    CHECK(2, n > 0 && n < sizeof tmpdir && tmpdir[n - 1] == '\\', "GetTempPathA", n);
+    char tf[MAX_PATH];
+    UINT u = GetTempFileNameA(tmpdir, "APT", 0, tf);
+    CHECK(2, u != 0, "GetTempFileNameA", u);
+    CHECK(2, GetFileAttributesA(tf) != INVALID_FILE_ATTRIBUTES, "temporary file made", GetLastError());
+
+    /* a mapping of a file: views read it and write changes back */
+    HANDLE f = CreateFileA(tf, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    CHECK(3, f != INVALID_HANDLE_VALUE, "CreateFileA", GetLastError());
+    DWORD put;
+    WriteFile(f, "hello, mapping", 14, &put, NULL);
+    HANDLE m = CreateFileMappingA(f, NULL, PAGE_READWRITE, 0, 0, NULL);
+    CHECK(3, m != NULL, "CreateFileMappingA of a file", GetLastError());
+    char *v = MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, 0);
+    CHECK(3, v && !memcmp(v, "hello, mapping", 14), "view shows the file", v ? v[0] : 0);
+    char *v2 = MapViewOfFile(m, FILE_MAP_READ, 0, 7, 7);
+    CHECK(3, v2 && !memcmp(v2, "mapping", 7), "view at an offset", v2 ? v2[0] : 0);
+    v[0] = 'J';
+    CHECK(3, FlushViewOfFile(v, 0), "FlushViewOfFile", GetLastError());
+    CHECK(3, UnmapViewOfFile(v2) && UnmapViewOfFile(v), "UnmapViewOfFile", GetLastError());
+    CHECK(3, !UnmapViewOfFile(v), "second UnmapViewOfFile fails", 1);
+    CloseHandle(m);
+    char back[16] = "";
+    SetFilePointer(f, 0, NULL, FILE_BEGIN);
+    DWORD got = 0;
+    ReadFile(f, back, 14, &got, NULL);
+    CHECK(3, got == 14 && !memcmp(back, "Jello, mapping", 14), "change written back", back[0]);
+    CloseHandle(f);
+
+    /* a named mapping without a file, opened again by name */
+    HANDLE a = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 4096, "APPTEST.MAP");
+    CHECK(4, a && GetLastError() == 0, "named mapping", GetLastError());
+    HANDLE b = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 4096, "APPTEST.MAP");
+    CHECK(4, b && GetLastError() == ERROR_ALREADY_EXISTS, "same name: ERROR_ALREADY_EXISTS", GetLastError());
+    HANDLE c = OpenFileMappingA(FILE_MAP_ALL_ACCESS, FALSE, "APPTEST.MAP");
+    CHECK(4, c != NULL, "OpenFileMappingA", GetLastError());
+    char *pa = MapViewOfFile(a, FILE_MAP_WRITE, 0, 0, 0), *pc = MapViewOfFile(c, FILE_MAP_READ, 0, 0, 0);
+    CHECK(4, pa && pc && pa[100] == 0, "zeroed views", pa ? pa[100] : -1);
+    strcpy(pa + 100, "shared");
+    CHECK(4, !strcmp(pc + 100, "shared"), "views agree", pc[100]);
+    UnmapViewOfFile(pa);
+    UnmapViewOfFile(pc);
+    CloseHandle(a);
+    CloseHandle(b);
+    CloseHandle(c);
+    CHECK(4, !OpenFileMappingA(FILE_MAP_READ, FALSE, "APPTEST.MAP"), "gone with its last handle", 1);
+
+    /* the 16-bit file calls */
+    HFILE h = _lcreat(tf, 0);
+    CHECK(5, h != HFILE_ERROR, "_lcreat", h);
+    CHECK(5, _lwrite(h, "0123456789", 10) == 10, "_lwrite", 0);
+    CHECK(5, _llseek(h, 4, 0) == 4, "_llseek", 0);
+    char buf[16] = "";
+    CHECK(5, _lread(h, buf, 3) == 3 && !memcmp(buf, "456", 3), "_lread", buf[0]);
+    CHECK(5, _llseek(h, 0, 2) == 10, "_llseek to the end", 0);
+    _lclose(h);
+    OFSTRUCT of;
+    CHECK(5, OpenFile(tf, &of, OF_EXIST) != HFILE_ERROR, "OpenFile OF_EXIST", of.nErrCode);
+    char cp[MAX_PATH];
+    snprintf(cp, sizeof cp, "%sAPTCOPY.TMP", tmpdir);
+    CHECK(5, CopyFileA(tf, cp, FALSE), "CopyFileA", GetLastError());
+    CHECK(5, !CopyFileA(tf, cp, TRUE), "CopyFileA refuses to overwrite", 1);
+    DeleteFileA(cp);
+    DeleteFileA(tf);
+    CHECK(5, OpenFile(tf, &of, OF_EXIST) == HFILE_ERROR, "deleted", 1);
+
+    /* a structure in a profile, with its checksum */
+    char ini[MAX_PATH];
+    snprintf(ini, sizeof ini, "%sAPPTEST.INI", tmpdir);
+    struct { int a, b; char s[6]; } st = { 1234, -5, "abc" }, rd;
+    CHECK(6, WritePrivateProfileStructA("S", "K", &st, sizeof st, ini), "WritePrivateProfileStructA", 0);
+    memset(&rd, 0, sizeof rd);
+    CHECK(6, GetPrivateProfileStructA("S", "K", &rd, sizeof rd, ini), "GetPrivateProfileStructA", 0);
+    CHECK(6, !memcmp(&st, &rd, sizeof st), "structure back", rd.a);
+    CHECK(6, !GetPrivateProfileStructA("S", "K", &rd, sizeof rd - 1, ini), "wrong size refused", 1);
+    WritePrivateProfileStringA("S", "K", "0102030405", ini);
+    CHECK(6, !GetPrivateProfileStructA("S", "K", &rd, 4, ini), "bad checksum refused", 1);
+    DeleteFileA(ini);
+
+    CHECK(7, GetDriveTypeA("C:\\") == DRIVE_FIXED, "GetDriveTypeA C:", GetDriveTypeA("C:\\"));
+    CHECK(7, GetDriveTypeA("Q:\\") == DRIVE_NO_ROOT_DIR, "GetDriveTypeA Q:", GetDriveTypeA("Q:\\"));
+    char found[MAX_PATH], *fp = NULL;
+    n = SearchPathA(NULL, "APPTEST", ".EXE", sizeof found, found, &fp);
+    CHECK(7, n && fp && !_stricmp(fp, "APPTEST.EXE"), "SearchPathA", n);
+    char sp[MAX_PATH];
+    CHECK(7, GetShortPathNameA(found, sp, sizeof sp) && !_stricmp(sp, found), "GetShortPathNameA", 0);
+
+    FILETIME t1 = { 100, 5 }, t2 = { 200, 5 }, t3 = { 0, 6 };
+    CHECK(8, CompareFileTime(&t1, &t2) == -1 && CompareFileTime(&t3, &t2) == 1 && !CompareFileTime(&t1, &t1),
+          "CompareFileTime", CompareFileTime(&t1, &t2));
+    SYSTEMTIME s = { 2001, 7, 0, 24, 13, 45, 30, 0 };
+    FILETIME ft;
+    WORD dd, dt;
+    SystemTimeToFileTime(&s, &ft);
+    CHECK(8, FileTimeToDosDateTime(&ft, &dd, &dt), "FileTimeToDosDateTime", 0);
+    CHECK(8, dd == ((21 << 9) | (7 << 5) | 24) && dt == ((13 << 11) | (45 << 5) | 15), "DOS date and time", dd);
+
+    HANDLE heap = GetProcessHeap();
+    char *hp = HeapAlloc(heap, 0, 64);
+    CHECK(9, hp && !HeapFree(heap, 0, hp + 4), "HeapFree of an inner pointer fails", 1);
+    CHECK(9, HeapFree(heap, 0, hp), "HeapFree", GetLastError());
+    HGLOBAL g = GlobalAlloc(GMEM_FIXED, 32);
+    CHECK(9, GlobalFree((HGLOBAL)((char *)g + 8)) != NULL, "GlobalFree of a bad pointer returns it", 0);
+    CHECK(9, GlobalFree(g) == NULL, "GlobalFree", 0);
+}
+
+/* ------------------------------------------------------------- GDI32 */
+
+static void gdi(void)
+{
+    static const POINT tri[] = { { 0, 0 }, { 20, 0 }, { 0, 20 } };
+    HRGN r = CreatePolygonRgn(tri, 3, ALTERNATE);
+    CHECK(10, r != NULL, "CreatePolygonRgn", 0);
+    CHECK(10, PtInRegion(r, 1, 1) && PtInRegion(r, 15, 2) && !PtInRegion(r, 15, 15) && !PtInRegion(r, 25, 1),
+          "triangle", 0);
+    RECT box;
+    GetRgnBox(r, &box);
+    CHECK(10, box.left == 0 && box.top == 0 && box.right >= 19 && box.right <= 20 && box.bottom >= 19 && box.bottom <= 20, "triangle box", box.bottom);
+
+    static const POINT sq[] = { { 2, 2 }, { 12, 2 }, { 12, 9 }, { 2, 9 } };
+    HRGN q = CreatePolygonRgn(sq, 4, WINDING);
+    GetRgnBox(q, &box);
+    CHECK(11, box.left == 2 && box.top == 2 && box.right == 12 && box.bottom == 9, "square box", box.right);
+    HRGN cmp = CreateRectRgn(2, 2, 12, 9);
+    CHECK(11, EqualRgn(q, cmp), "square is a rectangle", 0);
+
+    /* two squares, one inside the other: WINDING fills the hole, ALTERNATE not */
+    static const POINT two[] = { { 0, 0 }, { 30, 0 }, { 30, 30 }, { 0, 30 }, { 10, 10 }, { 20, 10 }, { 20, 20 }, { 10, 20 } };
+    static const INT cnt[] = { 4, 4 };
+    HRGN w = CreatePolyPolygonRgn(two, cnt, 2, WINDING), al = CreatePolyPolygonRgn(two, cnt, 2, ALTERNATE);
+    CHECK(11, PtInRegion(w, 15, 15) && !PtInRegion(al, 15, 15) && PtInRegion(al, 5, 15), "fill modes", 0);
+
+    DWORD need = GetRegionData(al, 0, NULL);
+    CHECK(12, need > sizeof(RGNDATAHEADER), "GetRegionData size", need);
+    RGNDATA *d = malloc(need);
+    CHECK(12, GetRegionData(al, need, d) == need && d->rdh.iType == RDH_RECTANGLES && d->rdh.nCount >= 4,
+          "GetRegionData", d->rdh.nCount);
+    HRGN copy = ExtCreateRegion(NULL, need, d);
+    CHECK(12, copy && EqualRgn(copy, al), "ExtCreateRegion", 0);
+    free(d);
+    DeleteObject(r); DeleteObject(q); DeleteObject(cmp); DeleteObject(w); DeleteObject(al); DeleteObject(copy);
+
+    /* an RLE8 picture: lines from the bottom, a run, then absolute pixels */
+    static const BYTE rle[] = { 4, 1, 0, 0,  0, 4, 2, 3, 2, 3,  0, 1 };
+    struct { BITMAPINFOHEADER h; RGBQUAD c[4]; } bi;
+    memset(&bi, 0, sizeof bi);
+    bi.h.biSize = sizeof bi.h;
+    bi.h.biWidth = 4;
+    bi.h.biHeight = 2;
+    bi.h.biPlanes = 1;
+    bi.h.biBitCount = 8;
+    bi.h.biCompression = BI_RLE8;
+    bi.h.biSizeImage = sizeof rle;
+    bi.h.biClrUsed = 4;
+    bi.c[1].rgbRed = 255;
+    bi.c[2].rgbRed = bi.c[2].rgbGreen = bi.c[2].rgbBlue = 255;
+    bi.c[3].rgbBlue = 255;
+    HDC scr = GetDC(NULL), dc = CreateCompatibleDC(scr);
+    HBITMAP bm = CreateCompatibleBitmap(scr, 8, 8);
+    HGDIOBJ ob = SelectObject(dc, bm);
+    PatBlt(dc, 0, 0, 8, 8, BLACKNESS);
+    int lines = SetDIBitsToDevice(dc, 0, 0, 4, 2, 0, 0, 0, 2, rle, (BITMAPINFO *)&bi, DIB_RGB_COLORS);
+    CHECK(13, lines == 2, "SetDIBitsToDevice RLE8", lines);
+    CHECK(13, GetPixel(dc, 0, 1) == RGB(255, 0, 0) && GetPixel(dc, 3, 1) == RGB(255, 0, 0), "RLE8 run", GetPixel(dc, 0, 1));
+    CHECK(13, GetPixel(dc, 0, 0) == RGB(255, 255, 255) && GetPixel(dc, 1, 0) == RGB(0, 0, 255), "RLE8 absolute",
+          GetPixel(dc, 1, 0));
+    /* RLE4: two colours taken in turn */
+    static const BYTE rle4[] = { 4, 0x13, 0, 0,  0, 4, 0x23, 0x21, 0, 1 };
+    bi.h.biBitCount = 4;
+    bi.h.biCompression = BI_RLE4;
+    bi.h.biSizeImage = sizeof rle4;
+    PatBlt(dc, 0, 0, 8, 8, BLACKNESS);
+    lines = StretchDIBits(dc, 0, 0, 4, 2, 0, 0, 4, 2, rle4, (BITMAPINFO *)&bi, DIB_RGB_COLORS, SRCCOPY);
+    CHECK(14, lines == 2, "StretchDIBits RLE4", lines);
+    CHECK(14, GetPixel(dc, 0, 1) == RGB(255, 0, 0) && GetPixel(dc, 1, 1) == RGB(0, 0, 255), "RLE4 run", GetPixel(dc, 1, 1));
+    CHECK(14, GetPixel(dc, 0, 0) == RGB(255, 255, 255) && GetPixel(dc, 3, 0) == RGB(255, 0, 0), "RLE4 absolute",
+          GetPixel(dc, 3, 0));
+    SelectObject(dc, ob);
+    DeleteObject(bm);
+    DeleteDC(dc);
+    ReleaseDC(NULL, scr);
+}
+
+/* ------------------------------------------------------------ USER32 */
+
+static HWND mainw;
+static int hook_seen, nnotes;
+static UINT notes[8];
+static LPARAM sel_lp, selling_lp;
+
+static LRESULT CALLBACK main_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_NOTIFY) {
+        NMHDR *n = (NMHDR *)lp;
+        if (n->code == TVN_SELCHANGINGA)
+            selling_lp = ((NMTREEVIEWA *)lp)->itemNew.lParam;
+        if (n->code == TVN_SELCHANGEDA)
+            sel_lp = ((NMTREEVIEWA *)lp)->itemNew.lParam;
+        if (nnotes < 8)
+            notes[nnotes++] = n->code;
+        return 0;
+    }
+    return DefWindowProcA(h, m, wp, lp);
+}
+
+static LRESULT CALLBACK callwnd_hook(int code, WPARAM wp, LPARAM lp)
+{
+    const CWPSTRUCT *c = (const CWPSTRUCT *)lp;
+    if (code == HC_ACTION && c->message == WM_USER + 5 && c->wParam == 77)
+        hook_seen++;
+    return CallNextHookEx(NULL, code, wp, lp);
+}
+
+static LRESULT CALLBACK getmsg_hook(int code, WPARAM wp, LPARAM lp)
+{
+    MSG *m = (MSG *)lp;
+    if (code == HC_ACTION && m->message == WM_USER + 6) {
+        hook_seen += 10;
+        m->wParam = 99;             /* the hook may change the message */
+    }
+    return CallNextHookEx(NULL, code, wp, lp);
+}
+
+/* a dialog template in memory: no controls, optionally a font */
+static WORD tmpl[64];
+static DLGTEMPLATE *make_tmpl(DWORD style, int font)
+{
+    memset(tmpl, 0, sizeof tmpl);
+    DLGTEMPLATE *t = (DLGTEMPLATE *)tmpl;
+    t->style = style | (font ? DS_SETFONT : 0);
+    t->cx = 100;
+    t->cy = 50;
+    WORD *p = (WORD *)(t + 1);
+    p += 3;                         /* no menu, the default class, no title */
+    if (font) {
+        *p++ = 8;
+        for (const char *s = "MS Sans Serif"; ; s++) {
+            *p++ = (WORD)*s;
+            if (!*s)
+                break;
+        }
+    }
+    return t;
+}
+
+static INT_PTR CALLBACK empty_dlg(HWND d, UINT m, WPARAM wp, LPARAM lp) { return m == WM_INITDIALOG; }
+
+static void user(void)
+{
+    HHOOK h1 = SetWindowsHookExA(WH_CALLWNDPROC, callwnd_hook, NULL, GetCurrentThreadId());
+    HHOOK h2 = SetWindowsHookExA(WH_GETMESSAGE, getmsg_hook, NULL, GetCurrentThreadId());
+    CHECK(20, h1 && h2, "SetWindowsHookExA", 0);
+    SendMessageA(mainw, WM_USER + 5, 77, 0);
+    CHECK(20, hook_seen == 1, "WH_CALLWNDPROC", hook_seen);
+    PostMessageA(mainw, WM_USER + 6, 1, 0);
+    MSG m;
+    BOOL got = PeekMessageA(&m, mainw, WM_USER + 6, WM_USER + 6, PM_REMOVE);
+    CHECK(20, got && hook_seen == 11 && m.wParam == 99, "WH_GETMESSAGE", hook_seen);
+    CHECK(20, UnhookWindowsHookEx(h1) && UnhookWindowsHookEx(h2), "UnhookWindowsHookEx", 0);
+    SendMessageA(mainw, WM_USER + 5, 77, 0);
+    CHECK(20, hook_seen == 11, "unhooked", hook_seen);
+
+    /* DS_SETFONT: dialog units come from the dialog's own font */
+    HWND sys = CreateDialogIndirectParamA(NULL, make_tmpl(WS_POPUP, 0), NULL, empty_dlg, 0);
+    HWND sml = CreateDialogIndirectParamA(NULL, make_tmpl(WS_POPUP, 1), NULL, empty_dlg, 0);
+    CHECK(21, sys && sml, "CreateDialogIndirectParamA", 0);
+    RECT a = { 0, 0, 4, 8 }, b = { 0, 0, 4, 8 };
+    MapDialogRect(sys, &a);
+    MapDialogRect(sml, &b);
+    CHECK(21, b.right > 0 && b.bottom > 0 && b.right <= a.right && b.bottom < a.bottom, "dialog font units", b.bottom);
+    RECT wa, wb;
+    GetClientRect(sys, &wa);
+    GetClientRect(sml, &wb);
+    CHECK(21, wb.right < wa.right || wb.bottom < wa.bottom, "smaller dialog", wb.right);
+    DestroyWindow(sys);
+    DestroyWindow(sml);
+
+    DEVMODEA dm;
+    memset(&dm, 0, sizeof dm);
+    dm.dmSize = sizeof dm;
+    CHECK(22, EnumDisplaySettingsA(NULL, ENUM_CURRENT_SETTINGS, &dm) && dm.dmPelsWidth == (DWORD)GetSystemMetrics(SM_CXSCREEN),
+          "EnumDisplaySettingsA", dm.dmPelsWidth);
+}
+
+/* ---------------------------------------------------------- COMCTL32 */
+
+static int CALLBACK by_lparam(LPARAM a, LPARAM b, LPARAM s) { return (int)(a - b) * (int)s; }
+
+static int pages_active[2], applied;
+
+static INT_PTR CALLBACK page_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_INITDIALOG) {
+        SetWindowLongA(d, DWL_USER, ((PROPSHEETPAGEA *)lp)->lParam);
+        return TRUE;
+    }
+    if (m == WM_NOTIFY) {
+        int i = (int)GetWindowLongA(d, DWL_USER);
+        switch (((NMHDR *)lp)->code) {
+        case PSN_SETACTIVE:
+            if (pages_active[i]++ == 0) {
+                HWND sheet = GetParent(d);
+                if (i == 0)
+                    PostMessageA(sheet, PSM_SETCURSEL, 1, 0);
+                else
+                    PostMessageA(sheet, PSM_PRESSBUTTON, PSBTN_OK, 0);
+            }
+            SetWindowLongA(d, DWL_MSGRESULT, 0);
+            return TRUE;
+        case PSN_APPLY:
+            applied++;
+            SetWindowLongA(d, DWL_MSGRESULT, PSNRET_NOERROR);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static void comctl(void)
+{
+    INITCOMMONCONTROLSEX icc = { sizeof icc, ICC_WIN95_CLASSES };
+    CHECK(30, InitCommonControlsEx(&icc), "InitCommonControlsEx", 0);
+    HINSTANCE cc = GetModuleHandleA("COMCTL32.DLL");
+    struct { DWORD cbSize, dwMajorVersion, dwMinorVersion, dwBuildNumber, dwPlatformID; } dv = { sizeof dv, 0, 0, 0, 0 };
+    HRESULT (WINAPI *ver)(void *) = (void *)GetProcAddress(cc, "DllGetVersion");
+    CHECK(30, ver && ver(&dv) == S_OK && dv.dwMajorVersion >= 4, "DllGetVersion", dv.dwMajorVersion);
+
+    HIMAGELIST il = ImageList_Create(16, 16, ILC_COLOR, 2, 2);
+    HDC scr = GetDC(NULL);
+    HBITMAP bm = CreateCompatibleBitmap(scr, 32, 16);
+    ReleaseDC(NULL, scr);
+    CHECK(31, il && ImageList_Add(il, bm, NULL) == 0 && ImageList_GetImageCount(il) == 2, "ImageList_Add",
+          ImageList_GetImageCount(il));
+    int cx, cy;
+    CHECK(31, ImageList_GetIconSize(il, &cx, &cy) && cx == 16 && cy == 16, "ImageList_GetIconSize", cx);
+    CHECK(31, ImageList_Remove(il, 0) && ImageList_GetImageCount(il) == 1, "ImageList_Remove", 0);
+    ImageList_Destroy(il);
+    DeleteObject(bm);
+
+    /* list view: columns, items, sorting, finding */
+    HWND lv = CreateWindowExA(0, WC_LISTVIEWA, "", WS_CHILD | LVS_REPORT, 0, 0, 200, 100, mainw, (HMENU)1, NULL, NULL);
+    CHECK(32, lv != NULL, "list view", 0);
+    LVCOLUMNA col = { .mask = LVCF_TEXT | LVCF_WIDTH, .cx = 80, .pszText = (char *)"Name" };
+    CHECK(32, SendMessageA(lv, LVM_INSERTCOLUMNA, 0, (LPARAM)&col) == 0, "LVM_INSERTCOLUMNA", 0);
+    col.pszText = (char *)"Size";
+    CHECK(32, SendMessageA(lv, LVM_INSERTCOLUMNA, 1, (LPARAM)&col) == 1, "second column", 0);
+    static const char *names[] = { "beta", "alpha", "gamma" };
+    for (int i = 0; i < 3; i++) {
+        LVITEMA it = { .mask = LVIF_TEXT | LVIF_PARAM, .iItem = i, .pszText = (char *)names[i],
+                       .lParam = (LPARAM)names[i][0] };
+        CHECK(32, SendMessageA(lv, LVM_INSERTITEMA, 0, (LPARAM)&it) == i, "LVM_INSERTITEMA", i);
+        it.mask = LVIF_TEXT;
+        it.iSubItem = 1;
+        it.pszText = (char *)"1";
+        SendMessageA(lv, LVM_SETITEMA, 0, (LPARAM)&it);
+    }
+    CHECK(32, SendMessageA(lv, LVM_GETITEMCOUNT, 0, 0) == 3, "LVM_GETITEMCOUNT", 0);
+    CHECK(32, SendMessageA(lv, LVM_SORTITEMS, 1, (LPARAM)by_lparam), "LVM_SORTITEMS", 0);
+    char t[32];
+    LVITEMA gt = { .pszText = t, .cchTextMax = sizeof t };
+    SendMessageA(lv, LVM_GETITEMTEXTA, 0, (LPARAM)&gt);
+    CHECK(32, !strcmp(t, "alpha"), "sorted first", t[0]);
+    SendMessageA(lv, LVM_GETITEMTEXTA, 2, (LPARAM)&gt);
+    CHECK(32, !strcmp(t, "gamma"), "sorted last", t[0]);
+    gt.iSubItem = 1;
+    SendMessageA(lv, LVM_GETITEMTEXTA, 2, (LPARAM)&gt);
+    CHECK(32, !strcmp(t, "1"), "subitem", t[0]);
+    LVFINDINFOA fi = { .flags = LVFI_STRING, .psz = "beta" };
+    CHECK(32, SendMessageA(lv, LVM_FINDITEMA, (WPARAM)-1, (LPARAM)&fi) == 1, "LVM_FINDITEMA", 0);
+    CHECK(32, SendMessageA(lv, LVM_DELETEITEM, 0, 0) && SendMessageA(lv, LVM_GETITEMCOUNT, 0, 0) == 2, "LVM_DELETEITEM", 0);
+    DestroyWindow(lv);
+
+    /* tree view: the parent sees the selection change; TVM_GETITEM gives
+     * the lParam even with TVIF_HANDLE alone, as Winamp's preferences expect */
+    HWND tv = CreateWindowExA(0, WC_TREEVIEWA, "", WS_CHILD | TVS_HASLINES | TVS_HASBUTTONS, 0, 0, 200, 100, mainw,
+                              (HMENU)2, NULL, NULL);
+    CHECK(33, tv != NULL, "tree view", 0);
+    TVINSERTSTRUCTA is;
+    memset(&is, 0, sizeof is);
+    is.hParent = TVI_ROOT;
+    is.hInsertAfter = TVI_LAST;
+    is.item.mask = TVIF_TEXT | TVIF_PARAM;
+    is.item.pszText = (char *)"Setup";
+    is.item.lParam = 5;
+    HTREEITEM root = (HTREEITEM)SendMessageA(tv, TVM_INSERTITEMA, 0, (LPARAM)&is);
+    is.hParent = root;
+    is.item.pszText = (char *)"File types";
+    is.item.lParam = 7;
+    HTREEITEM kid = (HTREEITEM)SendMessageA(tv, TVM_INSERTITEMA, 0, (LPARAM)&is);
+    CHECK(33, root && kid && SendMessageA(tv, TVM_GETCOUNT, 0, 0) == 2, "TVM_INSERTITEMA", 0);
+    CHECK(33, (HTREEITEM)SendMessageA(tv, TVM_GETNEXTITEM, TVGN_CHILD, (LPARAM)root) == kid, "TVGN_CHILD", 0);
+    CHECK(33, (HTREEITEM)SendMessageA(tv, TVM_GETNEXTITEM, TVGN_PARENT, (LPARAM)kid) == root, "TVGN_PARENT", 0);
+    nnotes = 0;
+    SendMessageA(tv, TVM_EXPAND, TVE_EXPAND, (LPARAM)root);
+    CHECK(33, nnotes == 2 && notes[0] == TVN_ITEMEXPANDINGA && notes[1] == TVN_ITEMEXPANDEDA, "expand notifications", nnotes);
+    nnotes = 0;
+    CHECK(33, SendMessageA(tv, TVM_SELECTITEM, TVGN_CARET, (LPARAM)kid), "TVM_SELECTITEM", 0);
+    CHECK(33, nnotes == 2 && notes[0] == TVN_SELCHANGINGA && notes[1] == TVN_SELCHANGEDA, "selection notifications", nnotes);
+    CHECK(33, selling_lp == 7 && sel_lp == 7, "itemNew.lParam", sel_lp);
+    HTREEITEM cur = (HTREEITEM)SendMessageA(tv, TVM_GETNEXTITEM, TVGN_CARET, 0);
+    TVITEMA ti;
+    memset(&ti, 0, sizeof ti);
+    ti.mask = TVIF_HANDLE;
+    ti.hItem = cur;
+    CHECK(33, cur == kid && SendMessageA(tv, TVM_GETITEMA, 0, (LPARAM)&ti) && ti.lParam == 7, "TVM_GETITEMA lParam",
+          ti.lParam);
+    ti.mask = TVIF_TEXT;
+    ti.pszText = t;
+    ti.cchTextMax = sizeof t;
+    SendMessageA(tv, TVM_GETITEMA, 0, (LPARAM)&ti);
+    CHECK(33, !strcmp(t, "File types"), "TVM_GETITEMA text", t[0]);
+    CHECK(33, SendMessageA(tv, TVM_DELETEITEM, 0, (LPARAM)root) && SendMessageA(tv, TVM_GETCOUNT, 0, 0) == 0,
+          "TVM_DELETEITEM", 0);
+    DestroyWindow(tv);
+
+    /* tabs */
+    HWND tab = CreateWindowExA(0, WC_TABCONTROLA, "", WS_CHILD, 0, 0, 200, 100, mainw, (HMENU)3, NULL, NULL);
+    TCITEMA tc = { .mask = TCIF_TEXT, .pszText = (char *)"One" };
+    for (int i = 0; i < 3; i++)
+        SendMessageA(tab, TCM_INSERTITEMA, i, (LPARAM)&tc);
+    CHECK(34, SendMessageA(tab, TCM_GETITEMCOUNT, 0, 0) == 3, "TCM_GETITEMCOUNT", 0);
+    CHECK(34, SendMessageA(tab, TCM_SETCURSEL, 2, 0) == 0 && SendMessageA(tab, TCM_GETCURSEL, 0, 0) == 2, "TCM_SETCURSEL", 0);
+    RECT rc = { 0, 0, 200, 100 };
+    SendMessageA(tab, TCM_ADJUSTRECT, FALSE, (LPARAM)&rc);
+    CHECK(34, rc.top > 10 && rc.left > 0 && rc.right < 200 && rc.bottom < 100, "TCM_ADJUSTRECT", rc.top);
+    SendMessageA(tab, TCM_ADJUSTRECT, TRUE, (LPARAM)&rc);
+    CHECK(34, rc.left == 0 && rc.top == 0 && rc.right == 200 && rc.bottom == 100, "TCM_ADJUSTRECT back", rc.top);
+    DestroyWindow(tab);
+
+    /* status bar */
+    HWND sb = CreateStatusWindowA(WS_CHILD, "ready", mainw, 4);
+    int parts[] = { 50, -1 };
+    CHECK(35, sb && SendMessageA(sb, SB_SETPARTS, 2, (LPARAM)parts), "SB_SETPARTS", 0);
+    SendMessageA(sb, SB_SETTEXTA, 1, (LPARAM)"xyz");
+    LRESULT lr = SendMessageA(sb, SB_GETTEXTA, 1, (LPARAM)t);
+    CHECK(35, LOWORD(lr) == 3 && !strcmp(t, "xyz"), "SB_GETTEXTA", lr);
+    CHECK(35, SendMessageA(sb, SB_GETPARTS, 0, 0) == 2, "SB_GETPARTS", 0);
+    DestroyWindow(sb);
+
+    /* toolbar */
+    HWND tb = CreateWindowExA(0, TOOLBARCLASSNAMEA, "", WS_CHILD, 0, 0, 0, 0, mainw, (HMENU)5, NULL, NULL);
+    SendMessageA(tb, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
+    TBBUTTON btn[2];
+    memset(btn, 0, sizeof btn);
+    btn[0].idCommand = 101; btn[0].fsState = TBSTATE_ENABLED; btn[0].fsStyle = TBSTYLE_CHECK;
+    btn[1].idCommand = 102; btn[1].fsState = TBSTATE_ENABLED; btn[1].fsStyle = TBSTYLE_BUTTON;
+    CHECK(36, SendMessageA(tb, TB_ADDBUTTONSA, 2, (LPARAM)btn) && SendMessageA(tb, TB_BUTTONCOUNT, 0, 0) == 2,
+          "TB_ADDBUTTONS", 0);
+    SendMessageA(tb, TB_CHECKBUTTON, 101, TRUE);
+    CHECK(36, SendMessageA(tb, TB_ISBUTTONCHECKED, 101, 0), "TB_CHECKBUTTON", 0);
+    SendMessageA(tb, TB_ENABLEBUTTON, 102, FALSE);
+    CHECK(36, !SendMessageA(tb, TB_ISBUTTONENABLED, 102, 0), "TB_ENABLEBUTTON", 0);
+    CHECK(36, SendMessageA(tb, TB_COMMANDTOINDEX, 102, 0) == 1, "TB_COMMANDTOINDEX", 0);
+    DestroyWindow(tb);
+
+    /* trackbar, progress bar, up-down */
+    HWND tk = CreateWindowExA(0, TRACKBAR_CLASSA, "", WS_CHILD, 0, 0, 100, 30, mainw, (HMENU)6, NULL, NULL);
+    SendMessageA(tk, TBM_SETRANGE, FALSE, MAKELPARAM(0, 100));
+    SendMessageA(tk, TBM_SETPOS, TRUE, 40);
+    CHECK(37, SendMessageA(tk, TBM_GETPOS, 0, 0) == 40, "TBM_GETPOS", SendMessageA(tk, TBM_GETPOS, 0, 0));
+    SendMessageA(tk, TBM_SETPOS, TRUE, 150);
+    CHECK(37, SendMessageA(tk, TBM_GETPOS, 0, 0) == 100, "trackbar clamps", SendMessageA(tk, TBM_GETPOS, 0, 0));
+    DestroyWindow(tk);
+    HWND pb = CreateWindowExA(0, PROGRESS_CLASSA, "", WS_CHILD, 0, 0, 100, 20, mainw, (HMENU)7, NULL, NULL);
+    SendMessageA(pb, PBM_SETRANGE32, 10, 20);
+    SendMessageA(pb, PBM_SETPOS, 15, 0);
+    SendMessageA(pb, PBM_SETSTEP, 2, 0);
+    SendMessageA(pb, PBM_STEPIT, 0, 0);
+    CHECK(37, SendMessageA(pb, PBM_GETPOS, 0, 0) == 17, "PBM_STEPIT", SendMessageA(pb, PBM_GETPOS, 0, 0));
+    DestroyWindow(pb);
+    HWND ud = CreateWindowExA(0, UPDOWN_CLASSA, "", WS_CHILD, 0, 0, 20, 20, mainw, (HMENU)8, NULL, NULL);
+    SendMessageA(ud, UDM_SETRANGE, 0, MAKELPARAM(9, 1));
+    SendMessageA(ud, UDM_SETPOS, 0, MAKELPARAM(5, 0));
+    CHECK(37, LOWORD(SendMessageA(ud, UDM_GETPOS, 0, 0)) == 5, "UDM_GETPOS", SendMessageA(ud, UDM_GETPOS, 0, 0));
+    DestroyWindow(ud);
+
+    /* header */
+    HWND hd = CreateWindowExA(0, WC_HEADERA, "", WS_CHILD, 0, 0, 200, 20, mainw, (HMENU)9, NULL, NULL);
+    HDITEMA hi = { .mask = HDI_TEXT | HDI_WIDTH, .cxy = 60, .pszText = (char *)"A" };
+    SendMessageA(hd, HDM_INSERTITEMA, 0, (LPARAM)&hi);
+    SendMessageA(hd, HDM_INSERTITEMA, 1, (LPARAM)&hi);
+    CHECK(38, SendMessageA(hd, HDM_GETITEMCOUNT, 0, 0) == 2, "HDM_GETITEMCOUNT", 0);
+    RECT ir;
+    CHECK(38, SendMessageA(hd, HDM_GETITEMRECT, 1, (LPARAM)&ir) && ir.left == 60 && ir.right == 120, "HDM_GETITEMRECT", ir.left);
+    DestroyWindow(hd);
+
+    /* a modal property sheet of two pages that runs itself: page 1 moves
+     * on to page 2, page 2 presses OK, both apply */
+    PROPSHEETPAGEA pg[2];
+    memset(pg, 0, sizeof pg);
+    for (int i = 0; i < 2; i++) {
+        pg[i].dwSize = sizeof pg[i];
+        pg[i].dwFlags = PSP_DLGINDIRECT | PSP_USETITLE;
+        pg[i].pResource = make_tmpl(WS_CHILD, 1);
+        pg[i].pfnDlgProc = page_proc;
+        pg[i].pszTitle = i ? "Second" : "First";
+        pg[i].lParam = i;
+    }
+    /* both pages share the template buffer, which stays as it is */
+    PROPSHEETHEADERA ph;
+    memset(&ph, 0, sizeof ph);
+    ph.dwSize = sizeof ph;
+    ph.dwFlags = PSH_PROPSHEETPAGE | PSH_NOAPPLYNOW;
+    ph.hwndParent = mainw;
+    ph.pszCaption = "APPTEST";
+    ph.nPages = 2;
+    ph.ppsp = pg;
+    INT_PTR res = PropertySheetA(&ph);
+    CHECK(39, pages_active[0] == 1 && pages_active[1] == 1, "pages activated", pages_active[0] * 10 + pages_active[1]);
+    CHECK(39, applied == 2 && res == 1, "PropertySheetA applied", res);
+}
+
+/* ------------------------------------------------- the other libraries */
+
+static void others(void)
+{
+    char t[MAX_PATH];
+    CHECK(40, CommDlgExtendedError() == 0, "CommDlgExtendedError", CommDlgExtendedError());
+    CHECK(40, GetFileTitleA("C:\\WINAMP\\DEMO.MP3", t, sizeof t) == 0 && !strcmp(t, "DEMO.MP3"), "GetFileTitleA", t[0]);
+
+    int argc = 0;
+    LPWSTR *av = CommandLineToArgvW(L"prog \"two words\" three", &argc);
+    CHECK(41, av && argc == 3 && !wcscmp(av[1], L"two words") && !wcscmp(av[2], L"three"), "CommandLineToArgvW", argc);
+    LocalFree(av);
+    SHFILEINFOA sfi;
+    memset(&sfi, 0, sizeof sfi);
+    CHECK(41, SHGetFileInfoA("C:\\", 0, &sfi, sizeof sfi, SHGFI_ATTRIBUTES | SHGFI_DISPLAYNAME), "SHGetFileInfoA", 0);
+    CHECK(41, (INT_PTR)ShellExecuteA(NULL, "open", "C:\\NOFILE.XYZ", NULL, NULL, SW_SHOW) <= 32, "ShellExecuteA fails", 0);
+
+    CHECK(42, SUCCEEDED(CoInitialize(NULL)), "CoInitialize", 0);
+    static const GUID g = { 0x12345678, 0x9abc, 0xdef0, { 1, 2, 3, 4, 5, 6, 7, 8 } };
+    WCHAR ws[40];
+    CHECK(42, StringFromGUID2(&g, ws, 40) == 39 && !wcscmp(ws, L"{12345678-9ABC-DEF0-0102-030405060708}"), "StringFromGUID2", 0);
+    GUID back;
+    CHECK(42, CLSIDFromString(ws, &back) == S_OK && !memcmp(&back, &g, sizeof g), "CLSIDFromString", 0);
+    void *obj = (void *)1;
+    HRESULT hr = CoCreateInstance(&g, NULL, CLSCTX_INPROC_SERVER, &IID_IUnknown, &obj);
+    CHECK(42, hr == REGDB_E_CLASSNOTREG && obj == NULL, "CoCreateInstance", hr);
+    void *p = CoTaskMemAlloc(100);
+    CHECK(42, p != NULL, "CoTaskMemAlloc", 0);
+    p = CoTaskMemRealloc(p, 200);
+    CHECK(42, p != NULL, "CoTaskMemRealloc", 0);
+    CoTaskMemFree(p);
+    CoUninitialize();
+
+    /* this program's own version resource */
+    char me[MAX_PATH];
+    GetModuleFileNameA(NULL, me, sizeof me);
+    DWORD hnd = 1, n = GetFileVersionInfoSizeA(me, &hnd);
+    CHECK(43, n > sizeof(VS_FIXEDFILEINFO) && hnd == 0, "GetFileVersionInfoSizeA", n);
+    void *vi = malloc(n);
+    CHECK(43, GetFileVersionInfoA(me, 0, n, vi), "GetFileVersionInfoA", 0);
+    VS_FIXEDFILEINFO *ff;
+    UINT len;
+    CHECK(43, VerQueryValueA(vi, "\\", (void **)&ff, &len) && len == sizeof *ff && ff->dwSignature == 0xFEEF04BD,
+          "VerQueryValueA root", len);
+    CHECK(43, ff->dwFileVersionMS == MAKELONG(2, 1) && ff->dwFileVersionLS == MAKELONG(4, 3), "file version",
+          ff->dwFileVersionMS);
+    char *s;
+    CHECK(43, VerQueryValueA(vi, "\\StringFileInfo\\040904E4\\ProductName", (void **)&s, &len) && !strcmp(s, "APPTEST"),
+          "VerQueryValueA string", len);
+    WORD *tr;
+    CHECK(43, VerQueryValueA(vi, "\\VarFileInfo\\Translation", (void **)&tr, &len) && len == 4 && tr[0] == 0x409 &&
+          tr[1] == 1252, "VerQueryValueA translation", len);
+    free(vi);
+    CHECK(43, GetFileVersionInfoSizeA("C:\\NOFILE.DLL", &hnd) == 0, "no file, no version", 0);
+
+    WSADATA wd;
+    CHECK(44, WSAStartup(MAKEWORD(1, 1), &wd) == 0 && wd.wVersion == MAKEWORD(1, 1), "WSAStartup", wd.wVersion);
+    CHECK(44, htons(0x1234) == 0x3412 && ntohl(0x01020304) == 0x04030201, "byte order", htons(0x1234));
+    CHECK(44, inet_addr("10.1.2.3") == 0x0302010A, "inet_addr", inet_addr("10.1.2.3"));
+    struct in_addr ia;
+    ia.s_addr = 0x0302010A;
+    CHECK(44, !strcmp(inet_ntoa(ia), "10.1.2.3"), "inet_ntoa", 0);
+    CHECK(44, gethostbyname("example.com") == NULL, "no name lookups", 0);
+    WSACleanup();
+
+    DWORD need = 1, cnt = 1;
+    CHECK(45, EnumPrintersA(PRINTER_ENUM_LOCAL, NULL, 2, NULL, 0, &need, &cnt) && cnt == 0, "EnumPrintersA: none", cnt);
+    HANDLE pr;
+    CHECK(45, !OpenPrinterA((char *)"Printer", &pr, NULL), "OpenPrinterA fails", 0);
+
+    /* MSVCRT exports that C and C++ programs of the time import */
+    HMODULE crt = GetModuleHandleA("MSVCRT.DLL");
+    CHECK(46, crt != NULL, "MSVCRT.DLL", 0);
+    void *(__cdecl *nw)(size_t) = (void *)GetProcAddress(crt, "??2@YAPAXI@Z");
+    void (__cdecl *dl)(void *) = (void *)GetProcAddress(crt, "??3@YAXPAX@Z");
+    CHECK(46, nw && dl, "operator new and delete", 0);
+    void *q = nw(16);
+    CHECK(46, q != NULL, "operator new", 0);
+    dl(q);
+    unsigned (__cdecl *cfp)(unsigned, unsigned) = (void *)GetProcAddress(crt, "_controlfp");
+    CHECK(46, cfp && (cfp(0, 0) & 0x0008001F) == 0x0008001F, "_controlfp: exceptions masked", cfp ? cfp(0, 0) : 0);
+    size_t (__cdecl *m2w)(wchar_t *, const char *, size_t) = (void *)GetProcAddress(crt, "mbstowcs");
+    wchar_t wb[8];
+    CHECK(46, m2w && m2w(wb, "abc", 8) == 3 && !wcscmp(wb, L"abc"), "mbstowcs", 0);
+    unsigned char *(__cdecl *mss)(const unsigned char *, const unsigned char *) = (void *)GetProcAddress(crt, "_mbsstr");
+    const unsigned char hay[] = "winamp skin";
+    CHECK(46, mss && mss(hay, (const unsigned char *)"skin") == hay + 7, "_mbsstr", 0);
+    CHECK(46, GetProcAddress(crt, "_except_handler3") && GetProcAddress(crt, "_CxxThrowException") &&
+          GetProcAddress(crt, "__CxxFrameHandler") && GetProcAddress(crt, "_adjust_fdiv"), "exception exports", 0);
+}
+
+int main(int argc, char **argv)
+{
+    for (int i = 1; i < argc; i++)
+        if (!strcmp(argv[i], "/T") || !strcmp(argv[i], "/t"))
+            testmode = 1;
+    printf("APPTEST: application support test running\n");
+    kernel();
+    gdi();
+    WNDCLASSA wc;
+    memset(&wc, 0, sizeof wc);
+    wc.lpfnWndProc = main_proc;
+    wc.hInstance = GetModuleHandleA(NULL);
+    wc.lpszClassName = "AppTest";
+    RegisterClassA(&wc);
+    mainw = CreateWindowExA(0, "AppTest", "APPTEST", WS_OVERLAPPEDWINDOW, 0, 0, 320, 200, NULL, NULL, wc.hInstance, NULL);
+    CHECK(19, mainw != NULL, "main window", 0);
+    user();
+    comctl();
+    pump();
+    others();
+    DestroyWindow(mainw);
+    const char *ok = "APPTEST: PASS\r\n";
+    fputs(ok, stdout);
+    dbgcon(ok);
+    return 0;
+}

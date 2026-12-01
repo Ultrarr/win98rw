@@ -13,6 +13,7 @@ LD := $(TC)ld
 endif
 OBJCOPY ?= $(TC)objcopy
 B := build
+comma := ,
 
 CFLAGS := -m32 -march=i486 -mtune=pentium -O2 -std=gnu11 -Wall -Wextra -Werror \
 	-ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin \
@@ -114,9 +115,11 @@ $(B)/cptab.h: tools/mkcp.py
 	@mkdir -p $(B)
 	python3 tools/mkcp.py $@
 
+# -Os like USER32: about a quarter smaller than -O2, so interactive.img
+# (1.44 MB) keeps room
 $(B)/KERNEL32.DLL: $(K32SRC) w32/kernel32/k32.h common/ini.h $(B)/cptab.h
 	@mkdir -p $(B)
-	$(MINGW) -O2 -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+	$(MINGW) -Os -march=i486 -mtune=pentium -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 		-ffreestanding -fno-builtin -nostdlib -shared -fno-asynchronous-unwind-tables -Icommon -I$(B) \
 		-Wl,--image-base,0xBFF70000 -Wl,--kill-at -Wl,-e,_k32_entry -Wl,--disable-dynamicbase \
 		-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s \
@@ -158,6 +161,57 @@ WINMMSRC := $(wildcard w32/winmm/*.c) w32/lib/mini.c
 $(B)/WINMM.DLL: $(WINMMSRC) w32/winmm/winmm.h w32/lib/mini.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -D_WINMM_ -Wl,--image-base,0xBF600000 -Wl,-e,_DllMain@12 -o $@ $(WINMMSRC) -lkernel32 -lgcc
+
+# Small system DLLs that programs of the Windows 98 era link (Winamp,
+# IrfanView): OLE32 (task allocator, GUID strings, no COM classes),
+# VERSION (file version resources), WSOCK32 (sockets without a network,
+# WinSock 1.1 ordinals), WINSPOOL.DRV (no printers). All in the shared
+# arena below WINMM.
+$(B)/OLE32.DLL: w32/ole32/ole32.c w32/lib/mini.c w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3C0000 -Wl,-e,_DllMain@12 -o $@ w32/ole32/ole32.c w32/lib/mini.c -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+$(B)/VERSION.DLL: w32/version/version.c w32/lib/mini.c w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3E0000 -Wl,-e,_DllMain@12 -o $@ w32/version/version.c w32/lib/mini.c -lkernel32 -lgcc
+$(B)/WSOCK32.DLL: w32/wsock32/wsock32.c w32/wsock32/wsock32.def w32/lib/mini.c w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(filter-out -Wl$(comma)--kill-at,$(GUIFLAGS)) -Os -Wl,--image-base,0xBF3F0000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ w32/wsock32/wsock32.c w32/lib/mini.c w32/wsock32/wsock32.def -lkernel32 -lgcc
+$(B)/WINSPOOL.DRV: w32/winspool/winspool.c w32/lib/mini.c w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3D0000 -Wl,-e,_DllMain@12 -o $@ w32/winspool/winspool.c w32/lib/mini.c -lkernel32 -lgcc
+
+# SHELL32.DLL (w32/shell32): ShellExecute, drag and drop, special
+# folders, item ID lists, SHGetFileInfo, SHFileOperation, the folder
+# browser, Shell_NotifyIcon; shared at 0BF400000h
+SHELLSRC := $(wildcard w32/shell32/*.c) w32/lib/mini.c
+$(B)/shell32.res.o: w32/shell32/shell32.rc w32/shell32/shell.h
+	@mkdir -p $(B)
+	$(WINDRES) -o $@ $<
+$(B)/SHELL32.DLL: $(SHELLSRC) $(B)/shell32.res.o w32/shell32/shell.h w32/shell32/shell32.def w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF400000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(SHELLSRC) $(B)/shell32.res.o w32/shell32/shell32.def -ladvapi32 -luser32 -lgdi32 -lkernel32 -lgcc
+
+# COMDLG32.DLL (w32/comdlg32): Open/Save As, ChooseColor, ChooseFont,
+# no printers; shared at 0BF480000h
+CDLGSRC := $(wildcard w32/comdlg32/*.c) w32/lib/mini.c
+$(B)/comdlg32.res.o: w32/comdlg32/comdlg32.rc w32/comdlg32/cdlg.h
+	@mkdir -p $(B)
+	$(WINDRES) -o $@ $<
+$(B)/COMDLG32.DLL: $(CDLGSRC) $(B)/comdlg32.res.o w32/comdlg32/cdlg.h w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF480000 -Wl,-e,_DllMain@12 -o $@ $(CDLGSRC) $(B)/comdlg32.res.o -luser32 -lgdi32 -lkernel32 -lgcc
+
+# COMCTL32.DLL (w32/comctl32): the common controls of version 4.72
+# (status bar, toolbar, trackbar, progress, up-down, hot key, tabs,
+# tooltips, list view, header, tree view, image lists, property sheets);
+# shared at 0BF500000h
+CCSRC := $(wildcard w32/comctl32/*.c) w32/lib/mini.c
+$(B)/comctl32.res.o: w32/comctl32/comctl32.rc w32/comctl32/res.h
+	@mkdir -p $(B)
+	$(WINDRES) -o $@ $<
+$(B)/COMCTL32.DLL: $(CCSRC) $(B)/comctl32.res.o w32/comctl32/cc.h w32/comctl32/res.h w32/comctl32/comctl32.def w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF500000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(CCSRC) $(B)/comctl32.res.o w32/comctl32/comctl32.def -luser32 -lgdi32 -lkernel32 -lgcc
 
 # DSOUND.DLL: DirectSound with the software mixer (w32/dsound), a private
 # DLL at 6B000000h on WINMM's card. The COM side is built for size, the
@@ -299,6 +353,18 @@ $(B)/REGEDIT.EXE: $(REGEDITSRC) $(B)/regedit.res.o w32/regedit/regtext.h w32/reg
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
 		-Wl,--disable-dynamicbase -o $@ $(REGEDITSRC) $(B)/regedit.res.o -ladvapi32 -luser32 -lgdi32
 
+# APPTEST.EXE: the calls Winamp 2 and IrfanView need, on all the new DLLs
+$(B)/apptest.res.o: tests/apptest.rc
+	@mkdir -p $(B)
+	$(WINDRES) -o $@ $<
+
+$(B)/APPTEST.EXE: tests/apptest.c $(B)/apptest.res.o
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -Wno-unused-parameter \
+		-Wno-cast-function-type -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
+		-Wl,--disable-dynamicbase -o $@ $^ -lcomctl32 -lcomdlg32 -lshell32 -lole32 -luuid -lversion -lwsock32 \
+		-lwinspool -luser32 -lgdi32
+
 $(B)/REGTEST.EXE: tests/regtest.c
 	@mkdir -p $(B)
 	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation \
@@ -381,7 +447,7 @@ $(B)/DOSPRMPT.DLL: apps/dosprmpt/dosprmpt.c apps/dosprmpt/dosprmptres.h $(B)/dos
 $(B)/freedos/boot.img:
 	bash scripts/freedos.sh
 
-images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(B)/freedos/boot.img
+images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(B)/freedos/boot.img
 	bash scripts/mkimages.sh
 
 test: all hosttest

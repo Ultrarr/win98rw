@@ -1,0 +1,23 @@
+/* APPTEST's resources: a version resource for VERSION.DLL to read */
+#include <windows.h>
+
+1 VERSIONINFO
+FILEVERSION 1, 2, 3, 4
+PRODUCTVERSION 1, 2, 3, 4
+FILEOS VOS__WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904E4"
+        BEGIN
+            VALUE "FileDescription", "win98rw application support test"
+            VALUE "ProductName", "APPTEST"
+            VALUE "FileVersion", "1.2.3.4"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1252
+    END
+END

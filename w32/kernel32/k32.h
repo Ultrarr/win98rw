@@ -183,13 +183,15 @@ void proc_reap(void);
 #define HEAP_SHARED_ 0x04000000u    /* HEAP_SHARED of Windows 9x */
 
 /* handles (api.c) */
-enum { H_FREE, H_FILE, H_FIND, H_PROC, H_CON, H_THREAD, H_EVENT, H_MUTEX, H_SEM };
+enum { H_FREE, H_FILE, H_FIND, H_PROC, H_CON, H_THREAD, H_EVENT, H_MUTEX, H_SEM, H_MAP };
 HANDLE h_new(u8 type, u16 ref);
 int h_ref(HANDLE h, u8 type);               /* its reference, or -1 */
 HANDLE h_dup(HANDLE h, struct proc *owner);
 struct proc *proc_of(HANDLE h);             /* a Win32 child's process handle */
 void obj_addref(u8 type, u16 ref);          /* thread.c: threads and sync objects */
 void obj_release(u8 type, u16 ref);
+void map_addref(u16 ref);                  /* compat.c: file mappings */
+void map_release(u16 ref);
 void k32_init_api(void);
 void api_proc_end(struct proc *p);  /* its handles and memory regions */
 

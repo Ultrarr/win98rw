@@ -145,4 +145,17 @@ static inline int ly(struct dc *d, int y) { return y - d->win_y + d->vp_y + d->o
 struct surf *surf_new(int w, int h, int bpp, const RGBQUAD *pal, int npal);
 void surf_free(struct surf *s);
 int surf_from_bmi(struct surf *s, const BITMAPINFO *bmi, const void *bits, UINT usage, struct dc *d);
+
+/* RLE4 and RLE8 DIBs (compat.c): expanded to an 8-bit BI_RGB copy */
+struct rle_dib {
+    struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } bi;
+    u8 *bits;
+};
+static inline int rle_is(const BITMAPINFO *b)
+{
+    return b && b->bmiHeader.biSize >= sizeof(BITMAPINFOHEADER) &&
+           (b->bmiHeader.biCompression == BI_RLE8 || b->bmiHeader.biCompression == BI_RLE4);
+}
+int rle_expand(struct rle_dib *r, const BITMAPINFO *bmi, const void *bits, UINT usage);   /* 0: bad */
+void rle_free(struct rle_dib *r);
 #endif
