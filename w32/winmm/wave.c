@@ -182,35 +182,37 @@ void wave_pump(void)
 /* the card format for the app's: the same if the card plays it, else
  * the nearest the card plays (more bits and channels before fewer; the
  * lowest rate above the app's before the highest below) */
-static int pick_at(const struct pcm *a, u32 rate, struct pcm *hw)
+static int pick_at(const struct pcm *a, u32 rate, struct pcm *hw, int (*ok)(const struct pcm *))
 {
     static const u16 bc[][2] = { { 0, 0 }, { 16, 0 }, { 16, 2 }, { 8, 0 }, { 8, 2 }, { 16, 1 }, { 8, 1 } };
     for (u32 j = 0; j < sizeof bc / sizeof bc[0]; j++) {
         hw->rate = rate;
         hw->bits = bc[j][0] ? bc[j][0] : a->bits;
         hw->ch = bc[j][1] ? bc[j][1] : a->ch;
-        if (card_supports(hw))
+        if (ok(hw))
             return 1;
     }
     return 0;
 }
 
-static int pick_hw(const struct pcm *a, struct pcm *hw)
+int pick_format(const struct pcm *a, struct pcm *hw, int (*ok)(const struct pcm *))
 {
     static const u32 rates[] = { 8000, 11025, 16000, 22050, 32000, 44100, 48000 };
     const u32 n = sizeof rates / sizeof rates[0];
-    if (pick_at(a, a->rate, hw))
+    if (pick_at(a, a->rate, hw, ok))
         return 1;
     for (u32 i = 0; i < n; i++)
-        if (rates[i] > a->rate && pick_at(a, rates[i], hw))
+        if (rates[i] > a->rate && pick_at(a, rates[i], hw, ok))
             return 1;
     for (u32 i = n; i--;)
-        if (rates[i] < a->rate && pick_at(a, rates[i], hw))
+        if (rates[i] < a->rate && pick_at(a, rates[i], hw, ok))
             return 1;
     return 0;
 }
 
-static int pcm_of(const WAVEFORMATEX *f, struct pcm *p)
+static int pick_hw(const struct pcm *a, struct pcm *hw) { return pick_format(a, hw, card_supports); }
+
+int pcm_of(const WAVEFORMATEX *f, struct pcm *p)
 {
     if (!f)
         return 0;
@@ -363,6 +365,7 @@ EXPORT VOID WINAPI W98RW_ProcessEnd(DWORD pid)
         drop(open_w);
     extern void timers_process_end(DWORD pid), sound_process_end(DWORD pid), ext_process_end(DWORD pid);
     ext_process_end(pid);
+    wavein_process_end(pid);
     timers_process_end(pid);
     sound_process_end(pid);
 }
