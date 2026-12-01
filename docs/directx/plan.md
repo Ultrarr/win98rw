@@ -263,9 +263,15 @@ keys from port 60h with their time, and its own PS/2 mouse driver on
 IRQ 12 with the IntelliMouse wheel when no DOS mouse driver uses the
 port (with one, DINPUT reads INT 33h through USER32). An exclusive mouse
 hides the cursor in USER32. DITEST in CI gets its keys and mouse from the
-QEMU monitor (`scripts/qemu-input.py`). Still to do: joysticks (game port
-driver, calibration, WINMM `joy*`, the control panel page), Wine's dinput
-tests once stage DX-1 has the harness.
+QEMU monitor (`scripts/qemu-input.py`). Joysticks: the kernel reads the
+game port (vendor function 414h, the timing decoded by `common/joy.c`,
+host test `joytest`), WINMM has `joy*` with the calibration in the
+registry as Windows 98 keeps it (`JOYREGHWCONFIG`), DirectInput has a
+device for each configured joystick, and CONTROL.EXE a game controllers
+page (type, live test, calibration). QEMU has no game port, so CI checks
+a configured joystick that is not plugged in; `input.img` is for 86Box
+and the laptops. Still to do: the joystick checked in 86Box and on
+hardware, Wine's dinput tests once stage DX-1 has the harness.
 
 ## Stage DX-5: DirectDraw HAL drivers for the chips (M per chip)
 
@@ -476,6 +482,14 @@ Steps:
    the frame buffer.
 6. **DirectDraw**: the DCI/DirectDraw escapes, `ddrawi.h` structures laid
    out exactly, the 32-bit HAL DLL (`CIRRUSMM.DLL`) behind our DDRAW.
+   Specification: [../cleanroom/ddhal.md](../cleanroom/ddhal.md). In
+   progress: GDI32's `ExtEscape` goes to the driver's `Control`, W16HOST
+   has the 16-bit DirectDraw functions (`DDHAL_SetInfo`,
+   `DDHAL_VidMemAlloc`/`Free`), KERNEL32 has `MapSL`/`MapLS`; with
+   `CIRRUSMM.DRV` the whole escape sequence works, `CIRRUSMM.DLL` loads
+   and its `DriverInit` fills the HAL tables (W16TEST `/D`). W16TEST
+   checks the sequence in CI with the hand-made driver and `W16THAL.DLL`.
+   Next: a `struct dd_driver` in DDRAW over those tables.
 7. Other chips' Windows 98 drivers (C&T, NeoMagic, ATI Rage, S3 in 86Box)
    as Egor tests them. In progress: CONFIGMG has the PCI display devnode
    and the 16-bit protected mode API ([../cleanroom/configmg.md](../cleanroom/configmg.md)),
