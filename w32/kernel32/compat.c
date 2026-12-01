@@ -898,3 +898,37 @@ EXPORT DWORD WINAPI SearchPathA(LPCSTR path, LPCSTR file, LPCSTR ext, DWORD n, L
     }
     return len;
 }
+
+/* ------------------------------------------------- 16:16 <-> flat (thunks) */
+
+/* MapSL: a 16:16 pointer (selector in the high word) as a flat one;
+ * Windows 98 display drivers' 32-bit DirectDraw HAL DLLs use it on the
+ * context their 16-bit half hands them */
+EXPORT void *WINAPI MapSL(DWORD p)
+{
+    u32 sel = p >> 16, hi = 0, lo = 0, cf;
+    if (!sel)
+        return NULL;
+    __asm__ volatile("int $0x31\n setc %%al\n movzbl %%al, %0"
+                     : "=a"(cf), "=c"(hi), "=d"(lo) : "a"(0x0006), "b"(sel) : "memory", "cc");
+    if (cf)
+        return NULL;
+    return (void *)(((hi & 0xFFFF) << 16 | (lo & 0xFFFF)) + (p & 0xFFFF));
+}
+
+/* MapLS: a 16:16 alias of flat memory (a 64 KiB data selector); UnMapLS
+ * frees it */
+EXPORT DWORD WINAPI MapLS(const void *p)
+{
+    if (!p)
+        return 0;
+    u16 sel = dpmi_sel((u32)p, 0xFFFF, 0x00F2);
+    return sel ? (DWORD)sel << 16 : 0;
+}
+
+EXPORT void WINAPI UnMapLS(DWORD p)
+{
+    u32 sel = p >> 16, ax = 0x0001;
+    if (sel)
+        __asm__ volatile("int $0x31" : "+a"(ax) : "b"(sel) : "memory", "cc");
+}

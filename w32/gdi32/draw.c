@@ -1277,5 +1277,10 @@ EXPORT BOOL WINAPI MaskBlt(HDC hd, int x, int y, int w, int h, HDC hs, int sx, i
 
 EXPORT BOOL WINAPI FloodFill(HDC h, int x, int y, COLORREF c) { return FALSE; }
 EXPORT BOOL WINAPI ExtFloodFill(HDC h, int x, int y, COLORREF c, UINT t) { return FALSE; }
-EXPORT int WINAPI Escape(HDC h, int code, int n, LPCSTR in, void *out) { return 0; }
-EXPORT int WINAPI ExtEscape(HDC h, int code, int n, LPCSTR in, int no, LPSTR out) { return 0; }
+/* escapes go to the display driver's Control when one is loaded (the
+ * DirectDraw escapes, docs/cleanroom/ddhal.md); otherwise none is known */
+EXPORT int WINAPI ExtEscape(HDC h, int code, int n, LPCSTR in, int no, LPSTR out)
+{
+    return drv_on ? drv_escape(code, n, in, no, out) : 0;
+}
+EXPORT int WINAPI Escape(HDC h, int code, int n, LPCSTR in, void *out) { return ExtEscape(h, code, n, in, 0, out); }
