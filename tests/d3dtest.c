@@ -30,13 +30,13 @@ int memcmp(const void *a, const void *b, size_t n)
     return 0;
 }
 
-static int on_w98rw, test_mode;
+static int on_w98rw, test_mode, debugcon;
 static HANDLE logf = INVALID_HANDLE_VALUE;
 static HWND win;
 
 static void out(const char *s)
 {
-    if (on_w98rw)
+    if (on_w98rw || debugcon)
         for (const char *p = s; *p; p++)
             __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
     if (logf != INVALID_HANDLE_VALUE) {
@@ -1759,6 +1759,8 @@ void __stdcall start(void)
             test_mode = 1;
     if (!on_w98rw)
         logf = CreateFileA("D3DTEST.LOG", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    /* Windows 98 in QEMU: also to the debug console, as W32PROBE does */
+    debugcon = !on_w98rw && GetFileAttributesA("C:\\PROBE.DBG") != 0xFFFFFFFF;
     WNDCLASSA wc;
     memset(&wc, 0, sizeof wc);
     wc.lpfnWndProc = proc;
