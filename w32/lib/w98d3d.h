@@ -44,4 +44,7 @@ typedef DWORD (WINAPI *W98RW_DDSURFACESTAMP)(LPDDRAWI_DDRAWSURFACE_LCL lcl);
 typedef const PALETTEENTRY *(WINAPI *W98RW_DDSURFACEPALETTE)(LPDDRAWI_DDRAWSURFACE_LCL lcl);
 /* the surface is gone or lost (mode change) */
 typedef BOOL (WINAPI *W98RW_DDSURFACELOST)(LPDDRAWI_DDRAWSURFACE_LCL lcl);
+/* a managed texture (DDSCAPS2_TEXTUREMANAGE or D3DTEXTUREMANAGE): its
+ * priority and level of detail (SetPriority, SetLOD); FALSE if not managed */
+typedef BOOL (WINAPI *W98RW_DDSURFACEMANAGED)(LPDDRAWI_DDRAWSURFACE_LCL lcl, DWORD *priority, DWORD *lod);
 #endif

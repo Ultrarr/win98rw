@@ -58,6 +58,14 @@ static void viewport_fixup(struct device *d, D3DMATRIX *f)
 
 static void color3(float o[3], const D3DCOLORVALUE *c) { o[0] = c->r; o[1] = c->g; o[2] = c->b; }
 
+/* The Ramp device lights in one channel: a light only has an intensity,
+   taken as the luminance of its colour, which then scales the material. */
+static void mono3(float o[3])
+{
+    float y = o[0] * 0.299f + o[1] * 0.587f + o[2] * 0.114f;
+    o[0] = o[1] = o[2] = y;
+}
+
 static void lights_update(struct device *d)
 {
     int n = 0;
@@ -90,6 +98,11 @@ static void lights_update(struct device *d)
         color3(a->diffuse, &l->dcvDiffuse);
         color3(a->specular, &l->dcvSpecular);
         color3(a->ambient, &l->dcvAmbient);
+        if (d->drv->color_model == D3DCOLOR_MONO) {
+            mono3(a->diffuse);
+            mono3(a->specular);
+            mono3(a->ambient);
+        }
         a->range2 = l->dvRange * l->dvRange;
         a->att0 = l->dvAttenuation0;
         a->att1 = l->dvAttenuation1;
@@ -315,6 +328,8 @@ DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n,
     int norm = d->rs[D3DRENDERSTATE_NORMALIZENORMALS];
     float amb[4];
     unpack(d->rs[D3DRENDERSTATE_AMBIENT], amb);
+    if (d->drv->color_model == D3DCOLOR_MONO)
+        mono3(amb);
 
     for (DWORD i = 0; i < n; i++) {
         DWORD k = first + i;
