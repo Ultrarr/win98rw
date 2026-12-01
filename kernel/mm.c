@@ -12,8 +12,10 @@
 #define MAX_FRAMES (512u * 1024 * 1024 / 4096)
 static u32 bitmap[MAX_FRAMES / 32];
 static u32 nframes, nfree;
-/* frames promised to demand-zero pages that have not been touched yet:
- * they cannot be given to anyone else (mm_free_frames leaves them out) */
+/* Frames promised to committed demand-zero pages that have not been
+ * touched yet. Nobody else may take them: every allocation below leaves
+ * nreserved frames free, so the first touch of a committed page always
+ * finds one (nfree >= nreserved at all times). */
 static u32 nreserved;
 static u32 *pd;
 
@@ -31,7 +33,8 @@ static void mark(u32 f, int used)
 
 static int is_used(u32 f) { return (bitmap[f / 32] >> (f % 32)) & 1; }
 
-u32 frame_alloc(void)
+/* any free frame, zeroed; the caller has checked that one may be taken */
+static u32 frame_take(void)
 {
     static u32 hint;
     for (u32 n = 0; n < nframes; n++) {
@@ -44,7 +47,23 @@ u32 frame_alloc(void)
             return f * 4096;
         }
     }
-    panic("out of physical memory");
+    panic("mm: frame accounting is broken (%u free, %u promised)", nfree, nreserved);
+}
+
+/* A zeroed frame, or 0 when all free frames are promised: the caller
+ * fails its own request. */
+u32 frame_alloc(void)
+{
+    return nfree > nreserved ? frame_take() : 0;
+}
+
+/* The same for boot code that cannot go on without it. */
+u32 frame_must(void)
+{
+    u32 f = frame_alloc();
+    if (!f)
+        panic("not enough memory to start");
+    return f;
 }
 
 void frame_free(u32 phys)
@@ -66,7 +85,7 @@ u32 mm_phys_free_frames(void) { return nfree; }
 u32 frame_alloc_contig(u32 n)
 {
     u32 run = 0;
-    if (!n)
+    if (!n || n > mm_free_frames())
         return 0;
     for (u32 f = nframes; f-- > 0;) {
         run = is_used(f) ? 0 : run + 1;
@@ -91,7 +110,7 @@ void frame_free_contig(u32 phys, u32 n)
 u32 frame_alloc_aligned(u32 n, u32 align, u32 phase, u32 limit)
 {
     u32 top = limit / 4096 < nframes ? limit / 4096 : nframes;
-    if (!n || n > top)
+    if (!n || n > top || n > mm_free_frames())
         return 0;
     for (u32 f = top - n + 1; f-- > 0;) {
         if (f % align != phase % align)
@@ -124,45 +143,70 @@ u32 mm_total_frames(void) { return nframes; }
 /* bit i: pd[i] may be set (see mm_swap_pdes) */
 static u32 pd_used[32];
 
+/* the page table for lin, made if need be; NULL if there is no frame for it */
 static u32 *pt_for(uptr lin)
 {
     u32 *pde = &pd[lin >> 22];
     if (!(*pde & 1)) {
-        *pde = frame_alloc() | 7;   /* U/W/P; restrictions are per page */
+        u32 f = frame_alloc();
+        if (!f)
+            return NULL;
+        *pde = f | 7;               /* U/W/P; restrictions are per page */
         pd_used[lin >> 27] |= 1u << ((lin >> 22) & 31);
     }
     return (u32 *)P2V(*pde & ~0xFFFu);
 }
 
-static void map(uptr lin, u32 phys, u32 flags)
+static int map(uptr lin, u32 phys, u32 flags)
 {
-    pt_for(lin)[(lin >> 12) & 1023] = (phys & ~0xFFFu) | flags | 1;
+    u32 *pt = pt_for(lin);
+    if (!pt)
+        return 0;
+    pt[(lin >> 12) & 1023] = (phys & ~0xFFFu) | flags | 1;
+    return 1;
 }
 
-/* Remap one page of VM 1 (user accessible). */
+/* Remap one page of VM 1 (user accessible); its page table always exists. */
 void mm_map_vm(uptr lin, u32 phys)
 {
     map(lin, phys, 6);
     invlpg(lin);
 }
 
-void mm_map_user(uptr lin, u32 phys, int writable)
+/* 0: no memory for a page table */
+int mm_map_user(uptr lin, u32 phys, int writable)
 {
-    map(lin, phys, writable ? 6 : 4);
+    if (!map(lin, phys, writable ? 6 : 4))
+        return 0;
     invlpg(lin);
+    return 1;
 }
 
 /* Demand-zero pages (DPMI memory blocks): the page table entry is not
- * present and has PTE_DEMAND set; the first access faults and gets a
- * zeroed frame (mm_demand_fault). Programs reserve large stacks and heaps
- * they never touch: those cost neither memory nor the time to clear it. */
-#define PTE_DEMAND 0x200u           /* one of the bits the CPU leaves to us */
+ * present; the first access faults and gets a zeroed frame
+ * (mm_demand_fault). Programs reserve large stacks and heaps they never
+ * touch: those cost neither memory nor the time to clear it.
+ *
+ * A committed page (PTE_DEMAND) has a frame promised to it, so its first
+ * touch cannot fail. An uncommitted one (PTE_LAZY: address space a
+ * program reserved, a stack below what it committed) has not: it gets a
+ * frame on first touch while memory lasts, and when none is left the
+ * access is an ordinary page fault of the program. */
+#define PTE_DEMAND 0x200u           /* two of the bits the CPU leaves to us */
+#define PTE_LAZY 0x400u
+#define LAZY_SPARE 64u              /* frames an uncommitted page does not take */
 
-void mm_map_demand(uptr lin, int writable)
+/* 0: no memory for a page table */
+int mm_map_demand(uptr lin, int writable, int committed)
 {
-    pt_for(lin)[(lin >> 12) & 1023] = PTE_DEMAND | (writable ? 6 : 4);
-    nreserved++;
+    u32 *pt = pt_for(lin);
+    if (!pt || (committed && nfree <= nreserved))
+        return 0;
+    pt[(lin >> 12) & 1023] = (committed ? PTE_DEMAND : PTE_LAZY) | (writable ? 6 : 4);
+    if (committed)
+        nreserved++;
     invlpg(lin);
+    return 1;
 }
 
 static u32 *pte_of(uptr lin)
@@ -177,12 +221,56 @@ static u32 *pte_of(uptr lin)
 int mm_demand_fault(uptr lin)
 {
     u32 *pte = pte_of(lin);
-    if (!pte || (*pte & 1) || !(*pte & PTE_DEMAND))
+    if (!pte || (*pte & 1))
         return 0;
-    nreserved--;
-    *pte = frame_alloc() | (*pte & 6) | 1;
+    if (*pte & PTE_DEMAND)
+        nreserved--;
+    else if (!(*pte & PTE_LAZY) || mm_free_frames() <= LAZY_SPARE)
+        return 0;
+    *pte = frame_take() | (*pte & 6) | 1;
     invlpg(lin);
     return 1;
+}
+
+/* Commits n pages from lin (pages of one memory block): each uncommitted
+ * page gets a frame promised. 0 and nothing changed if fewer than
+ * `spare` frames would be left. */
+int mm_commit(uptr lin, u32 n, u32 spare)
+{
+    u32 need = 0;
+    for (u32 i = 0; i < n; i++) {
+        u32 *pte = pte_of(lin + i * 4096);
+        if (pte && !(*pte & 1) && (*pte & PTE_LAZY))
+            need++;
+    }
+    if (need + spare > mm_free_frames())
+        return 0;
+    for (u32 i = 0; i < n; i++) {
+        u32 *pte = pte_of(lin + i * 4096);
+        if (pte && !(*pte & 1) && (*pte & PTE_LAZY))
+            *pte = (*pte & ~PTE_LAZY) | PTE_DEMAND;
+    }
+    nreserved += need;
+    return 1;
+}
+
+/* The opposite: the pages give their frames and promises back and read
+ * as zero when touched again. */
+void mm_decommit(uptr lin, u32 n)
+{
+    for (u32 i = 0; i < n; i++) {
+        u32 *pte = pte_of(lin + i * 4096);
+        if (!pte)
+            continue;
+        if (*pte & 1)
+            frame_free(*pte & ~0xFFFu);
+        else if (*pte & PTE_DEMAND)
+            nreserved--;
+        else
+            continue;
+        *pte = PTE_LAZY | (*pte & 6);
+        invlpg(lin + i * 4096);
+    }
 }
 
 u32 mm_unmap(uptr lin)
@@ -218,7 +306,8 @@ u32 mm_map_device(u32 phys, u32 len)
         return 0;
     u32 lin = next;
     for (u32 i = 0; i < n; i++)
-        map(lin + i * 4096, (phys & ~0xFFFu) + i * 4096, 2 | 0x10);
+        if (!map(lin + i * 4096, (phys & ~0xFFFu) + i * 4096, 2 | 0x10))
+            return 0;
     next += n * 4096;
     write_cr3(V2P(pd));
     return lin + off;
@@ -316,15 +405,18 @@ void mm_init(void)
             nfree++;
     }
 
-    pd = (u32 *)P2V(frame_alloc());
+    pd = (u32 *)P2V(frame_must());
     /* kernel: every physical page at KBASE + phys, supervisor only */
+    int ok = 1;
     for (u32 p = 0; p < total; p += 4096)
-        map(KBASE + p, p, 2);
+        ok &= map(KBASE + p, p, 2);
     /* VM 1: real-mode memory, user accessible (V86 runs at CPL 3) */
     for (u32 p = 0; p < 0x100000; p += 4096)
-        map(p, p, 6);
+        ok &= map(p, p, 6);
     for (u32 p = 0; p < 0x10000; p += 4096)
-        map(0x100000 + p, p, 6);    /* HMA wraps to 0: A20 virtually off */
+        ok &= map(0x100000 + p, p, 6);  /* HMA wraps to 0: A20 virtually off */
+    if (!ok)
+        panic("not enough memory for the page tables");
     write_cr3(V2P(pd));
     write_cr0(read_cr0() | 0x10000);    /* WP: honour read-only pages in ring 0 */
     kprintf("mm: %u KiB total, %u KiB free, kernel ends at %p\n",
@@ -339,7 +431,7 @@ int mm_selftest(void)
     int wrap = peek8(0x100500) == 0x5A;     /* FFFF:0510 == 0000:0500 */
     *low = save;
     u32 before = nfree;
-    u32 a = frame_alloc(), b = frame_alloc();
+    u32 a = frame_must(), b = frame_must();
     int distinct = a != b && a >= V2P(_kernel_end);
     frame_free(a);
     frame_free(b);
@@ -359,7 +451,7 @@ u32 mm_lin2phys(uptr lin)
     if (pde & 0x80)
         return (pde & 0xFFC00000u) | (lin & 0x3FFFFFu);
     u32 pte = ((u32 *)P2V(pde & ~0xFFFu))[(lin >> 12) & 1023];
-    if (!(pte & 1) && (pte & PTE_DEMAND) && mm_demand_fault(lin))
+    if (!(pte & 1) && mm_demand_fault(lin))
         pte = ((u32 *)P2V(pde & ~0xFFFu))[(lin >> 12) & 1023];  /* DMA, checks */
     return (pte & 1) ? (pte & ~0xFFFu) | (lin & 0xFFF) : 0xFFFFFFFFu;
 }

@@ -43,7 +43,10 @@ void *heap_alloc(u32 n, int zero)
         h->pages = pages;
     } else {
         if (!freelist[c]) {
-            u8 *page = P2V(frame_alloc());
+            u32 phys = frame_alloc();
+            if (!phys)
+                return 0;
+            u8 *page = P2V(phys);
             u32 sz = 16u << c;
             for (u32 o = 0; o + sz <= 4096; o += sz) {
                 *(void **)(page + o) = freelist[c];

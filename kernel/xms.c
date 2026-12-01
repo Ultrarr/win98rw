@@ -103,7 +103,9 @@ static int resize(struct regs *r, struct emb *e, u32 kb)
         e->kb = kb;
         return 1;
     }
-    u32 phys = want ? frame_alloc_contig(want) : 0;
+    /* the old run is held until the copy is done: the new one must fit
+     * beside it, and leave the kernel its reserve as a new block does */
+    u32 phys = want && want * 4 <= free_kb() ? frame_alloc_contig(want) : 0;
     if (want && !phys) {
         fail(r, 0xA0);
         return 0;
@@ -279,7 +281,7 @@ void xms_init(void)
 {
     u16 s, o;
     for (u32 i = 0; i < 16; i++)
-        hma_frames[i] = frame_alloc();
+        hma_frames[i] = frame_must();
     set_a20();
     v86_callback_alloc(xms_entry, &xms_seg, &xms_off);
     v86_callback_alloc(int2f_hook, &s, &o);

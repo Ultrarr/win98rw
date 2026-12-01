@@ -332,6 +332,101 @@ static void seh_test(void)
         fail(48, "SetUnhandledExceptionFilter");
 }
 
+
+/* ------------------------------------------------------------- memory */
+
+#define MAX_HOLD 600
+
+/* Address space is not memory: a reservation larger than the machine's
+ * memory works, committing it does not, and running out of memory fails
+ * the requests one by one while everything else goes on. */
+static void memory_test(void)
+{
+    static void *hold[MAX_HOLD];
+    MEMORYSTATUS m0, m1, m2;
+    HANDLE ph = GetProcessHeap();
+    GlobalMemoryStatus(&m0);
+    SIZE_T big = m0.dwTotalPhys * 2, mb = 0x100000;
+    char *v = VirtualAlloc(NULL, big, MEM_RESERVE, PAGE_READWRITE);
+    if (!v)
+        fail(50, "a reservation larger than memory");
+    SetLastError(0);
+    if (VirtualAlloc(v, big, MEM_COMMIT, PAGE_READWRITE) || GetLastError() != ERROR_NOT_ENOUGH_MEMORY)
+        fail(51, "committing more than memory must fail");
+    char *c = VirtualAlloc(v + 16 * mb, mb, MEM_COMMIT, PAGE_READWRITE);
+    if (c != v + 16 * mb)
+        fail(52, "commit inside a large reservation");
+    for (SIZE_T i = 0; i < mb; i += 0x1000) {
+        if (c[i])
+            fail(52, "committed pages are zero");
+        c[i] = 1;
+    }
+    GlobalMemoryStatus(&m1);
+    if (!VirtualFree(c, mb, MEM_DECOMMIT))
+        fail(53, "MEM_DECOMMIT");
+    GlobalMemoryStatus(&m2);
+    if (m1.dwAvailPhys + mb / 2 > m0.dwAvailPhys || m2.dwAvailPhys < m1.dwAvailPhys + mb / 2)
+        fail(53, "decommitted pages give their memory back");
+    if (VirtualAlloc(c, mb, MEM_COMMIT, PAGE_READWRITE) != c || c[0] || c[mb - 0x1000])
+        fail(54, "pages committed again are zero");
+    VirtualFree(c, mb, MEM_DECOMMIT);
+    if (VirtualAlloc(NULL, big, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) || HeapAlloc(ph, 0, big))
+        fail(55, "allocating more than memory must fail");
+
+    /* take all memory: megabytes, then pages */
+    u_long n = 0;
+    while (n < MAX_HOLD && (hold[n] = VirtualAlloc(NULL, mb, MEM_COMMIT, PAGE_READWRITE)))
+        n++;
+    u_long big_n = n;
+    while (n < MAX_HOLD && (hold[n] = VirtualAlloc(NULL, 0x1000, MEM_COMMIT, PAGE_READWRITE)))
+        n++;
+    if (!big_n || n == MAX_HOLD)
+        fail(56, "memory never runs out");
+    *(volatile char *)hold[0] = 1;              /* promised: must still work */
+    *(volatile char *)hold[n - 1] = 1;
+    /* a page that was only reserved finds no memory now: a fault of ours */
+    after = 0;
+    if (guarded(bad_write, v + 32 * mb, catch_it) != 1 || after ||
+        seen.ExceptionCode != EXCEPTION_ACCESS_VIOLATION)
+        fail(57, "a reserved page without memory must fault");
+    /* requests fail; nothing breaks */
+    DWORD id;
+    HANDLE t = CreateThread(NULL, 0, th_exit, (LPVOID)5, 0, &id);
+    if (t) {
+        WaitForSingleObject(t, INFINITE);
+        CloseHandle(t);
+    }
+    STARTUPINFOA si = { sizeof si };
+    PROCESS_INFORMATION pi;
+    char cl[24] = "W32TEST.EXE /C0";
+    if (CreateProcessA(NULL, cl, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    void *h1 = HeapAlloc(ph, 0, 3 * mb);
+    if (h1)
+        fail(58, "a heap block larger than what is left");
+    while (n)
+        if (!VirtualFree(hold[--n], 0, MEM_RELEASE))
+            fail(59, "VirtualFree after running out");
+    VirtualFree(v, 0, MEM_RELEASE);
+    /* and all of it is back */
+    DWORD code = 0;
+    if (!CreateProcessA(NULL, cl, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi) ||
+        WaitForSingleObject(pi.hProcess, 10000) != WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(pi.hProcess, &code) || code != 41)
+        fail(60, "a child process after memory came back");
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    h1 = HeapAlloc(ph, HEAP_ZERO_MEMORY, 3 * mb);
+    if (!h1 || !HeapFree(ph, 0, h1))
+        fail(61, "the heap after memory came back");
+    GlobalMemoryStatus(&m2);
+    if (m2.dwAvailPhys + 4 * mb < m0.dwAvailPhys)
+        fail(62, "memory lost");
+}
+
 void __stdcall start(void)
 {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -481,6 +576,7 @@ void __stdcall start(void)
 
     threads_test();
     seh_test();
+    memory_test();
 
     /* a fault nobody takes ends only that process */
     char c3[24] = "W32TEST.EXE /C3";

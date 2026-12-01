@@ -40,7 +40,7 @@ how everything is built and tested. Status and plans: [PLAN.md](PLAN.md).
 | Range | What is there |
 |---|---|
 | 00000000–0010FFFF | VM 1 (DOS): 1 MiB identity mapped + HMA |
-| 00400000–AFFFFFFF | memory of a Win32 process; each process has its own (DPMI, vendor API 300h–304h; threads 310h–315h, exceptions 316h/317h, waiting for messages 318h/319h, handing the CPU to the receiver of a message and back 31Ah/31Bh); pages are allocated on first touch |
+| 00400000–AFFFFFFF | memory of a Win32 process; each process has its own (DPMI, vendor API 300h–304h; committing memory 305h; threads 310h–315h, exceptions 316h/317h, waiting for messages 318h/319h, handing the CPU to the receiver of a message and back 31Ah/31Bh); pages get memory on first touch: committed pages are sure to, reserved ones (stacks, heap arenas, `MEM_RESERVE`) while there is some |
 | 6A000000, 6B000000, 6C000000 | DDRAW.DLL, DSOUND.DLL, D3DIM.DLL (in process memory, a copy for each process) |
 | 78000000 | MSVCRT.DLL (in process memory) |
 | B8000000–BFFFFFFF | shared area of the system DLLs, one copy for all processes; shared heap and shared memory blocks from B8000000, the DLLs at the top |
@@ -86,7 +86,7 @@ is no longer shared.
 |---|---|
 | `entry.asm`, `main.c` | entry from the loader, move to the upper half, initialisation order |
 | `cpu.c`, `pic.c`, `isr.asm` | GDT, TSS with a full I/O permission map, IDT; PIC at 50h; interrupt stubs |
-| `mm.c`, `heap.c` | physical pages, page tables, kernel heap (_HeapAllocate) |
+| `mm.c`, `heap.c` | physical pages and the count of those promised to committed pages, page tables, kernel heap (_HeapAllocate) |
 | `v86.c` | V86 monitor for VM 1: reflecting INT n and IRQs |
 | `vm.c` | several VMs: memory, scheduler, shared DOS, screens, keyboard, DOS windows for the GUI (INT 2Fh AH=D9h) |
 | `vpic.c`, `vtd.c`, `vdmad.c` | virtual PIC, timer and DMA for each VM |
@@ -178,14 +178,14 @@ sound devices and an `adlib` for FM, on the 486 and Pentium III profiles.
 | loader | `loader/` | `RESULT: PASS`: the kernel is running |
 | `V86TEST` | `tests/v86test.asm` | DOS in V86, the timer ticks, DOS files |
 | `C:\HDTEST` | `tests/hdtest.asm` (on `hd.img`) | the hard disk from VM 1: INT 13h (CHS and LBA) for the disk and the floppy, a program on C: starts, files on C: can be read and written |
-| `XMSTEST` | `tests/xmstest.asm` | XMS: blocks, moves, locking, HMA, A20 |
+| `XMSTEST` | `tests/xmstest.asm` | XMS: blocks, moves, locking, resizing past free memory, HMA, A20 |
 | `PICTEST` | `tests/pictest.asm` | moving the PIC base to 50h and back |
 | `DPMITEST` | `tests/dpmitest.asm` | 32-bit DPMI client: descriptors, memory, IRQs, real-mode calls |
 | `VMTEST` | `tests/vmtest.asm` | two VMs: shared DOS, separate timers and current directories, screen switching |
 | `DOSWTEST` | `tests/doswtest.asm` | DOS windows for the GUI (INT 2Fh AH=D9h) |
 | `VXDTEST` + `TESTVXD.VXD` | `tests/vxdtest.asm`, `tests/testvxd.asm` | VMM services, V86 API, INT and port trapping, VPICD, the Sound Blaster node in CONFIGMG, VXDLDR, semaphores, V86MMGR |
 | `SBTEST`, `SBTEST /V` | `tests/sbtest.asm` | SB16 sound through DMA and IRQ, in VM 1 and in a new VM |
-| `W32TEST` | `tests/w32test.c` | KERNEL32: console, memory, files, modules, child processes |
+| `W32TEST` | `tests/w32test.c` | KERNEL32: console, memory (reserving, committing, running out of it), files, modules, child processes |
 | `CONTEST` | `tests/contest.c` | the Win32 console |
 | `CRTTEST` | `tests/crttest.c` | an ordinary C program through MSVCRT |
 | `NLSTEST` | `tests/nlstest.c`, `nlstest.rc` | code pages, locales, resources by language, Cyrillic fonts, the Russian keyboard layout, ANSI and OEM file names |

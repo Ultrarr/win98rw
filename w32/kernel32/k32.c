@@ -237,18 +237,41 @@ int dos(struct rm *r)
     return r->flags & 1;
 }
 
-u32 dpmi_alloc(u32 addr, u32 size, u32 *handle)
+static u32 dpmi_alloc_as(u32 addr, u32 size, u32 *handle, u32 committed)
 {
     u32 cf, lin, h;
     __asm__ volatile("int $0x31\n setc %b0\n movzbl %b0, %0"
                      : "=a"(cf), "=b"(lin), "=S"(h)
-                     : "a"(0x0504), "b"(addr), "c"(size), "d"(1)
+                     : "a"(0x0504), "b"(addr), "c"(size), "d"(committed)
                      : "memory", "cc", "edi");
     if (cf)
         return 0;
     if (handle)
         *handle = h;
     return lin;
+}
+
+/* committed memory: every page is sure to get memory when it is touched */
+u32 dpmi_alloc(u32 addr, u32 size, u32 *handle)
+{
+    return dpmi_alloc_as(addr, size, handle, 1);
+}
+
+/* Address space only (a stack, a heap arena, a MEM_RESERVE region): it
+ * takes nothing from free memory until k32_commit commits pages of it.
+ * Under a host without our vendor API it is committed like any block. */
+u32 dpmi_reserve(u32 addr, u32 size, u32 *handle)
+{
+    return dpmi_alloc_as(addr, size, handle, !k32_have_vendor());
+}
+
+/* commit (on) or decommit the pages of [lin, lin + size); 0: no memory */
+int k32_commit(u32 lin, u32 size, int on)
+{
+    u32 b = lin, c = size, d = (u32)on;
+    if (!k32_have_vendor() || !size)
+        return 1;
+    return k32_vcall(0x305, &b, &c, &d, NULL, NULL) != 8;
 }
 
 void dpmi_free(u32 h)

@@ -61,7 +61,8 @@ void pic_init(void);
 
 /* mm.c */
 void mm_init(void);
-u32 frame_alloc(void);
+u32 frame_alloc(void);                      /* 0 if no frame may be taken */
+u32 frame_must(void);                       /* boot code: panics instead */
 void frame_free(u32 phys);
 u32 mm_free_frames(void);
 u32 mm_total_frames(void);
@@ -69,9 +70,11 @@ u32 frame_alloc_contig(u32 n);              /* 0 if no run of n frames */
 void frame_free_contig(u32 phys, u32 n);
 u32 mm_largest_free_run(void);
 void mm_map_vm(uptr lin, u32 phys);
-void mm_map_user(uptr lin, u32 phys, int writable);
+int mm_map_user(uptr lin, u32 phys, int writable);  /* 0 if no memory */
 u32 mm_unmap(uptr lin);                     /* returns the frame, or 0 */
-void mm_map_demand(uptr lin, int writable); /* a zero page on first touch */
+int mm_map_demand(uptr lin, int writable, int committed);   /* a zero page on first touch */
+int mm_commit(uptr lin, u32 n, u32 spare);  /* promise frames to n pages; 0 if short */
+void mm_decommit(uptr lin, u32 n);          /* frames and promises back */
 int mm_demand_fault(uptr lin);              /* #PF: 1 if handled */
 extern volatile u32 irq_events;            /* hardware interrupts but the timer (cpu.c) */
 u32 mm_phys_free_frames(void);              /* holding nothing now (with promised ones) */

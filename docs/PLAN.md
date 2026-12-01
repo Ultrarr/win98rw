@@ -43,6 +43,7 @@ only the links.
 | Direct3D (DX-6) | Direct3D 3–7 with a software rasterizer done; next: MIP levels, MMX loops, 8-bit Ramp targets, comparison with Windows 98 | [directx/d3d.md](directx/d3d.md) |
 | WINMM and DirectSound (DX-3) | `WINMM.DLL` with five chip drivers, FM MIDI and the MCI sequencer, `DSOUND.DLL` on a software mixer done; next: MCI for .WAV and CD audio, recording, native DS-XG | [directx/plan.md](directx/plan.md#stage-dx-3-directsound-l) |
 | Speed | measurements on every CI run and the profiler done; boot, memory, program start, windows and messages beat Windows 98 on all three profiles; next: a cheaper `Sleep(0)` (the idle row), file calls without a trip through DOS for each | [BENCH.md](BENCH.md) |
+| Reliability | running out of memory fails one request instead of stopping the kernel, and memory is charged when it is committed, not when address space is reserved; next: bad pointers of a client, a failed DLL load, registry flushing and limits | this file, "Reliability" |
 | Cyrillic | code pages, fonts, keyboard layout and Russian text in the programs done; next: the 866 DOS font and KEYB | [NLS.md](NLS.md) |
 | 86Box | test machines close to the laptops | [../86box/README.md](../86box/README.md), [TESTING.md](TESTING.md) |
 
@@ -393,6 +394,35 @@ reference: [directx/README.md](directx/README.md). In short:
   first (486…Pentium III and Crusoe)
 - [ ] Drawing speed (hardware blitter through the native driver),
   measurements on 86Box and the laptops
+
+## Reliability
+
+What must not happen whatever a program does: a kernel PANIC, a lost
+registry, one program stopping the others.
+
+- [x] Running out of memory: every frame the kernel hands out is counted
+  against the frames promised to committed pages, so a request that does
+  not fit fails (a DPMI or XMS error, a new DOS VM that does not start, a
+  VxD allocation that returns 0) and nothing that was promised is taken
+  away. Before, XMS resizing, new VMs, VxD pages and the kernel heap took
+  frames that DPMI blocks had been promised, and the first touch of such
+  a block stopped the kernel
+- [x] Memory is charged when it is committed: a stack beyond what the
+  program commits, a heap arena beyond the blocks handed out and a
+  `MEM_RESERVE` region are address space only (vendor API 305h, INT 31h
+  AX=0504h with EDX bit 0). Before, every process paid in advance for its
+  whole stack reservation and a megabyte of heap, and a 20 MB machine ran
+  out of "memory" with most of it free. `MEM_DECOMMIT` gives memory back.
+  A page that was only reserved still gets memory when touched while
+  there is some; when there is none the program gets an access violation
+- [ ] Bad pointers and stacks of a DPMI client must fault the client, not
+  the kernel
+- [ ] A failed DLL load must leave nothing behind
+- [ ] The registry must reach the disk when it changes, and refuse values
+  and names its file format cannot hold
+- [ ] Limits: one PSP and about 15 open files for all Win32 processes,
+  512 memory blocks, 256 handles, 16 processes; `FreeLibrary` and
+  `HeapDestroy` free nothing
 
 ## Known problems
 
