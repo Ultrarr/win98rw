@@ -1,0 +1,168 @@
+/* GDI32.DLL for win98rw: the BitBLT engine of the Cirrus Logic chips
+ * (CL-GD5446 in QEMU's cirrus-vga and in many PCI cards, CL-GD5430/5434/
+ * 5436, and the CL-GD7548 of the Libretto 20CT), for accel.c.
+ *
+ * Written from Cirrus Logic's public descriptions of the BitBLT engine
+ * (the CL-GD543x/544x technical reference manuals: graphics controller
+ * registers GR20-GR39) and from QEMU's emulation of it
+ * (hw/display/cirrus_vga.c, GPL-2.0-or-later) as a description of the
+ * behaviour; no vendor driver code was looked at.
+ *
+ * The engine is programmed through the graphics controller registers
+ * (port 3CEh index, 3CFh data; one OUTW per register), which every chip
+ * of the family has: no memory-mapped I/O, so nothing in the video memory
+ * or at B8000h is taken away. Registers:
+ *   GR00/GR10/GR12/GR14  background colour, bytes 0-3
+ *   GR01/GR11/GR13/GR15  foreground colour, bytes 0-3
+ *   GR20-21 width in bytes - 1      GR22-23 height - 1
+ *   GR24-25 destination pitch       GR26-27 source pitch
+ *   GR28-2A destination address     GR2C-2E source address
+ *   GR30 mode: 01 backwards (addresses are the last byte), 08 transparent
+ *        compare with GR34-35, 30h pixel width (0 8, 10h 16, 20h 24,
+ *        30h 32 bits), 40h pattern source, 80h colour expansion
+ *   GR31 status/start: 01 busy, 02 start, 04 reset
+ *   GR32 raster operation (0Dh = source)
+ *   GR33 mode extensions (5436 and later): 04 solid fill
+ *   GR34-35 transparent colour, GR38-39 its mask
+ * The CL-GD5436/5446 fill with the solid fill mode. Older chips (5430,
+ * 5434, the 7548) fill by expanding an 8x8 pattern of ones in the
+ * foreground colour; the pattern lives in the last 64 bytes of the video
+ * memory, which then are not given out. Transparent copies need the
+ * 5436 or later as well (and 8 or 16 bits per pixel).
+ * W98RW_ACCEL=compat makes a 5446 behave like the older chips (tests).
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "gdi.h"
+#pragma GCC optimize("Os")        /* waits on port I/O: size matters, not speed */
+
+static inline void outw_(u16 p, u16 v) { __asm__ volatile("outw %0, %w1" :: "a"(v), "Nd"(p)); }
+static inline void outb_(u16 p, u8 v) { __asm__ volatile("outb %0, %w1" :: "a"(v), "Nd"(p)); }
+static inline u8 inb_(u16 p) { u8 v; __asm__ volatile("inb %w1, %0" : "=a"(v) : "Nd"(p)); return v; }
+
+static void gr(u8 idx, u32 v) { outw_(0x3CE, (u16)(idx | (v & 0xFF) << 8)); }
+static u8 gr_get(u8 idx) { outb_(0x3CE, idx); return inb_(0x3CF); }
+
+static int solid;                   /* GR33 solid fill (5436 and later) */
+static DWORD pattern;               /* older chips: 8 bytes of FFh for pattern fills */
+
+static int c_busy(void) { return gr_get(0x31) & 1; }
+
+static void wait_idle(void)
+{
+    for (int n = 0; n < 10000000 && (gr_get(0x31) & 1); n++)
+        ;
+}
+
+static void geometry(int wbytes, int h, DWORD dpitch, DWORD spitch, DWORD dst, DWORD src)
+{
+    gr(0x20, (u32)(wbytes - 1)); gr(0x21, (u32)(wbytes - 1) >> 8);
+    gr(0x22, (u32)(h - 1)); gr(0x23, (u32)(h - 1) >> 8);
+    gr(0x24, dpitch); gr(0x25, dpitch >> 8);
+    gr(0x26, spitch); gr(0x27, spitch >> 8);
+    gr(0x2C, src); gr(0x2D, src >> 8); gr(0x2E, src >> 16);
+    gr(0x28, dst); gr(0x29, dst >> 8); gr(0x2A, dst >> 16);
+}
+
+static void c_ready(u8 *vram);
+
+static const u8 pw_bits[5] = { 0, 0x00, 0x10, 0x20, 0x30 };
+
+static BOOL c_fill(DWORD off, DWORD pitch, int bypp, int w, int h, DWORD color)
+{
+    wait_idle();
+    gr(0x01, color); gr(0x11, color >> 8); gr(0x13, color >> 16); gr(0x15, color >> 24);
+    gr(0x32, 0x0D);
+    if (solid) {
+        gr(0x30, 0xC0u | pw_bits[bypp]);
+        gr(0x33, 0x04);
+        geometry(w * bypp, h, pitch, pitch, off, 0);
+    } else {
+        gr(0x00, color); gr(0x10, color >> 8); gr(0x12, color >> 16); gr(0x14, color >> 24);
+        gr(0x30, 0xC0u | pw_bits[bypp]);
+        geometry(w * bypp, h, pitch, 8, off, pattern);
+    }
+    gr(0x31, 0x02);
+    if (solid)
+        gr(0x33, 0x00);             /* leave the extensions as the BIOS expects them */
+    return TRUE;
+}
+
+static BOOL c_copy(DWORD doff, DWORD dpitch, DWORD soff, DWORD spitch, int bypp, int w, int h,
+                   DWORD flags, DWORD key)
+{
+    int wb = w * bypp;
+    u8 mode = 0;
+    /* overlapping, with the destination after the source: from the end */
+    if (doff > soff && doff <= soff + (DWORD)(h - 1) * spitch + (DWORD)wb) {
+        mode |= 0x01;
+        doff += (DWORD)(h - 1) * dpitch + (DWORD)wb - 1;
+        soff += (DWORD)(h - 1) * spitch + (DWORD)wb - 1;
+    }
+    wait_idle();
+    if (flags & W98RW_ACCEL_SRCKEY) {
+        mode |= 0x08 | pw_bits[bypp];
+        gr(0x34, key); gr(0x35, key >> 8);
+        gr(0x38, 0); gr(0x39, 0);
+    }
+    gr(0x30, mode);
+    gr(0x32, 0x0D);
+    if (solid)
+        gr(0x33, 0x00);
+    geometry(wb, h, dpitch, spitch, doff, soff);
+    gr(0x31, 0x02);
+    return TRUE;
+}
+
+int cirrus_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o)
+{
+    if (p->vendor != 0x1013)
+        return 0;
+    const char *name;
+    int newer = 0;
+    switch (p->device) {
+    case 0x00B8: name = "Cirrus Logic CL-GD5446"; newer = 1; break;
+    case 0x00AC: name = "Cirrus Logic CL-GD5436"; newer = 1; break;
+    case 0x00A8: name = "Cirrus Logic CL-GD5434"; break;
+    case 0x00A0: name = "Cirrus Logic CL-GD5430"; break;
+    case 0x0038: name = "Cirrus Logic CL-GD7548"; break;
+    default: return 0;
+    }
+    char v[16];
+    if (GetEnvironmentVariableA("W98RW_ACCEL", v, sizeof v) && !stricmp_(v, "compat"))
+        newer = 0;
+    u32 vram = vbe_vram_bytes();
+    if (!vram)
+        return 0;
+    if (vram > (4u << 20))
+        vram = 4u << 20;            /* 22 address bits */
+    outw_(0x3C4, 0x1206);           /* SR6 = 12h: the extended registers */
+    gr(0x31, 0x04);                 /* reset the engine */
+    gr(0x31, 0x00);
+    strncpy_(a->name, name, sizeof a->name);
+    solid = newer;
+    a->fill_bpp = newer ? 0x1E : 0x06;
+    a->copy_bpp = 0x1E;
+    a->srckey_bpp = newer ? 0x06 : 0;
+    a->max_wbytes = 8192;
+    a->max_h = 2048;
+    a->max_pitch = 8191;
+    if (!newer) {
+        /* the fill pattern: the last 64 bytes, not given out */
+        vram -= 64;
+        pattern = vram;
+        vbe_set_vram_bytes(vram);
+    }
+    a->vram_size = vram;
+    o->fill = c_fill;
+    o->copy = c_copy;
+    o->busy = c_busy;
+    o->ready = c_ready;
+    return 1;
+}
+
+/* after accel.c mapped the memory: write the fill pattern */
+static void c_ready(u8 *vram)
+{
+    if (!solid)
+        memset(vram + pattern, 0xFF, 8);
+}

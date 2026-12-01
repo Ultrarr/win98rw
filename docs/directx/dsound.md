@@ -11,7 +11,8 @@ its SB mode) therefore serve both `waveOut` and DirectSound.
 
 | File | What it holds |
 |---|---|
-| `ds.c` | the COM objects: device, primary and secondary buffers, 3D buffer and listener, notifications, the class factory |
+| `ds.c` | the COM objects: device, primary and secondary buffers, 3D buffer and listener, notifications, `IKsPropertySet`, the class factory |
+| `capture.c` | capture: `IDirectSoundCapture`/`8`, capture buffers with notifications, `IDirectSoundFullDuplex`, on WINMM's `waveIn` |
 | `mix.c` | the mixer around the kernels: gains, positions, the lead ahead of the card, 3D gains, notifications; kernel choice; `W98RW_DsMixBench` |
 | `mixk.h`, `mixk.c` | the integer kernels: one buffer into the accumulator, the accumulator into the ring |
 | `mixmmx.c` | the MMX kernels, the same results |
@@ -102,10 +103,70 @@ so the 486 numbers are optimistic; a table of gains per 8-bit buffer
 would remove the multiplies there (not done yet). DSTEST prints the same
 measure on real hardware (see [TESTING.md](../TESTING.md)).
 
+## Capture
+
+Windows 98 records through DirectSound on a card without a DirectSound
+capture driver by emulating it on `waveIn`, and so do we
+(`DSCCAPS_EMULDRIVER`). `DirectSoundCaptureEnumerate` lists the primary
+capture driver (NULL GUID) and the card's wave input, `GetDeviceID` maps
+`DSDEVID_DefaultCapture` and `DSDEVID_DefaultVoiceCapture` to it, and
+the class factory makes `CLSID_DirectSoundCapture`/`8` and
+`CLSID_DirectSoundFullDuplex` objects for `CoCreateInstance`.
+
+A capture buffer is cut into slices of about 10 ms (at most 64); each is
+a wave header pointing into the buffer's own memory, so WINMM records
+straight into it, and each slice that comes back full is queued again
+while the buffer loops. The read cursor is the end of the data in the
+memory (the slice being filled counts up to its `dwBytesRecorded`), the
+capture cursor is WINMM's position, ahead of it by what the card has
+recorded and the pump has not copied yet. Notifications are checked as
+each slice comes back; `DSBPN_OFFSETSTOP` fires on `Stop` and when a
+buffer without `DSCBSTART_LOOPING` is full. One capture buffer at a time
+(one `waveIn` stream). `IDirectSoundFullDuplex` opens a DirectSound
+device and a capture device together and fails with `DSERR_ALLOCATED`
+on a card that cannot play and record at once.
+
+WINMM's `waveIn` (`w32/winmm/wavein.c`) records into a ring of 16 KB in
+DOS memory, with the same pump as `waveOut`, and converts to the
+program's format (8 to 16 bits, stereo to mono, the rate by linear
+interpolation) when the card records another one. The chips:
+
+| Chip | Input | Duplex |
+|---|---|---|
+| Sound Blaster 16 | DSP 4 commands `BEh`/`CEh`, the input mixer set to the microphone, line and CD | half: playing or recording |
+| Sound Blaster Pro, 2.0 | the time constant and high speed input; Pro: the microphone | half |
+| ESS AudioDrive | its extended mode with DMA towards memory | half |
+| WSS (AD1848, CS4231, OPL3-SA) | the codec's capture, the microphone with +20 dB | half |
+| AC'97 | the PCM-in box of the ICH (and the SiS, nVidia and AMD controllers like it), the ADC rate with VRA, the microphone | full |
+| DS-XG | in its SB Pro mode | half |
+
+On a half-duplex card `waveInOpen` gets `MMSYSERR_ALLOCATED` while
+something plays, and `waveOutOpen` (or DirectSound) while something
+records.
+
+## Property sets
+
+`IKsPropertySet` is on every secondary buffer: a program asks it for EAX
+or I3DL2 and gets `E_PROP_ID_UNSUPPORTED` from `QuerySupport`, `Get` and
+`Set`, as on a card whose driver has no property sets, and goes on
+without them. The primary buffer does not have it.
+
 ## Tests
 
 `DSTEST` (`tests/dstest.c`) in CI on QEMU's Sound Blaster 16, WSS codec
 and AC'97 plays looping, mixed, re-pitched, streamed and one-shot
 buffers that `scripts/wavcheck.py` finds in QEMU's recording, checks
 positions, notifications, 3D buffers and the listener, DirectSound 8,
-then the mixer measure and the MMX/integer comparison.
+`IKsPropertySet`, then the mixer measure and the MMX/integer comparison.
+
+`RECTEST` (`tests/rectest.c`) checks recording. On `test.img` and
+`sound.img` it checks the devices and buffers without recording (SB16,
+WSS, AC'97). On `rec.img`, `RECTEST /R` records QEMU's AC'97 input, a
+1000 Hz tone that `scripts/test-qemu.sh` feeds in through ALSA's file
+plugin: `waveIn` at 22 kHz 16-bit mono and 11 kHz 8-bit stereo, a
+looping capture buffer with notifications, and a full duplex object
+that plays while it records, each time with the codec's own rates and
+then at 48 kHz only. Each recording must be at least half the tone's
+energy (Goertzel); in CI it is 99 %. QEMU's other chips have no input,
+so recording on the Sound Blaster, ESS and WSS is checked on the laptops
+(`RECTEST /P`, [TESTING.md](../TESTING.md)).

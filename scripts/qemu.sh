@@ -20,7 +20,7 @@ mkdir build && cd build
 "../qemu-$QEMU_VER/configure" --prefix="$prefix" --target-list=i386-softmmu \
     --disable-docs --disable-tools --disable-guest-agent --disable-werror \
     --disable-debug-info --disable-rust --disable-gtk --disable-sdl \
-    --disable-vnc --disable-spice --disable-opengl --disable-curses >/dev/null
+    --disable-vnc --disable-spice --disable-opengl --disable-curses --enable-alsa >/dev/null
 make -j"${JOBS:-$(nproc)}" >/dev/null
 make install >/dev/null
 rm -rf "$prefix/share/doc" "$prefix/share/man" "$prefix/share/applications" "$prefix/share/icons"

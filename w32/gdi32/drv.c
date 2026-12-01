@@ -62,6 +62,7 @@ static u32 brush_for(u32 index)
 /* before the CPU touches the frame buffer */
 void drv_sync(void)
 {
+    accel_sync();                   /* our own chip driver's blitter (accel.c) */
     if (!busy || in_call)
         return;
     busy = 0;
