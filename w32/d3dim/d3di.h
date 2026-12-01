@@ -57,6 +57,7 @@ extern W98RW_DDSURFACELCL dd_lcl;
 extern W98RW_DDSURFACESTAMP dd_stamp;
 extern W98RW_DDSURFACEPALETTE dd_palette;
 extern W98RW_DDSURFACELOST dd_lost;
+extern W98RW_DDSURFACEMANAGED dd_managed;
 
 /* CPU features (main.c) */
 extern int cpu_mmx, cpu_level;          /* level: 4 = 486, 5 = Pentium, 6 = P6 class */
@@ -98,6 +99,9 @@ struct d3d_driver {
     LPD3DHAL_VALIDATETEXTURESTAGESTATECB ValidateTextureStageState;
     LPDDHAL_CREATESURFACEEX CreateSurfaceEx;
     LPDDHALSURFCB_DESTROYSURFACE DestroySurface;
+    /* ours, may be NULL: drop the driver's copies of managed textures
+       (IDirect3D7::EvictManagedTextures) */
+    void (*EvictManaged)(void);
 };
 extern struct d3d_driver sw_rgb, sw_mmx, sw_ramp;
 void sw_init(void);                     /* rast/sw.c: before the first use */
