@@ -247,7 +247,7 @@ static HRESULT WINAPI s_play(IDirectMusicSynth8 *t, REFERENCE_TIME rt, LPBYTE bu
     if (!buf && cb)
         return E_POINTER;
     /* times to samples first, without our lock (the sink takes its own) */
-    u32 pos = 0, n = 0;
+    u32 pos = 0;
     struct ev *list = NULL, **tail = &list;
     while (pos + sizeof(DMUS_EVENTHEADER) <= cb) {
         const DMUS_EVENTHEADER *h = (const DMUS_EVENTHEADER *)(buf + pos);
@@ -278,7 +278,6 @@ static HRESULT WINAPI s_play(IDirectMusicSynth8 *t, REFERENCE_TIME rt, LPBYTE bu
         *tail = e;
         tail = &e->next;
         pos = next;
-        n++;
     }
     /* into our queue, sorted by time, after equal times (order kept) */
     EnterCriticalSection(&s->cs);
