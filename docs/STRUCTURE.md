@@ -45,6 +45,7 @@ how everything is built and tested. Status and plans: [PLAN.md](PLAN.md).
 | 6A000000, 6B000000, 6C000000 | DDRAW.DLL, DSOUND.DLL, D3DIM.DLL (in process memory, a copy for each process) |
 | 6D000000, 6D200000 | DINPUT.DLL, DINPUT8.DLL (in process memory, a copy for each process) |
 | 70000000, 70200000 | MSVFW32.DLL, AVIFIL32.DLL (in process memory, a copy for each process) |
+| 71000000, 71200000, 71400000, 71600000 | DMUSIC.DLL, DMSYNTH.DLL, DMIME.DLL, DMLOADER.DLL (in process memory, a copy for each process; 71800000–71E00000 kept for the other DirectMusic DLLs) |
 | 78000000 | MSVCRT.DLL (in process memory) |
 | B8000000–BFFFFFFF | shared area of the system DLLs, one copy for all processes; shared heap and shared memory blocks from B8000000, the DLLs at the top |
 | BF3C0000, BF3D0000, BF3E0000, BF3F0000 | OLE32.DLL, WINSPOOL.DRV, VERSION.DLL, WSOCK32.DLL |
@@ -116,6 +117,7 @@ is no longer shared.
 | `advapi32/` | `ADVAPI32.DLL` | Reg*A through the kernel registry; writes the changed hives two seconds after the last change (ten after the first at most), when a program ends and on RegFlushKey |
 | `winmm/` | `WINMM.DLL` | `core.c` card pump, timers, stubs; `card.c` driver selection, ring buffer, ISA DMA, PCI; `sb.c` Sound Blaster, ESS, DS-XG in SB Pro mode; `wss.c` WSS codecs and OPL3-SA; `ac97.c` AC'97; `wave.c` waveOut with format and rate conversion; `wavein.c` waveIn; `mixer.c`; `midi.c` midiOut on FM and MPU-401; `fm.c` FM synthesis on OPL2/OPL3; `mstream.c` MIDI streams; `mciseq.c` MCI sequencer (.MID); `sound.c` PlaySound and mmio; `sndapi.c` the card for DSOUND (`W98RW_Snd*`) |
 | `d3dim/` | `D3DIM.DLL` | Direct3D 3–7 ([directx/d3d.md](directx/d3d.md)), loaded by DDRAW, 6C000000h: `main.c` link to DDRAW, x87 maths; `d3d.c` IDirect3D 1–7, enumeration; `device.c` devices 1–7, states; `objects.c` materials, lights, viewports, vertex buffers; `texture.c` textures and handles; `exec.c` execute buffers; `geom.c` transformation, lighting, clipping; `pipe.c` DP2 commands; `rast/` software rasterizer (`sw.c` driver and DP2 parsing, `tri.c` triangles, `tex.c` textures, `span.c` pixel loops) |
+| `dm/` | `DMUSIC.DLL`, `DMSYNTH.DLL`, `DMIME.DLL`, `DMLOADER.DLL` | DirectMusic ([directx/dmusic.md](directx/dmusic.md)): `dmcom.c` COM, RIFF and strings shared by all four, `stream.c` file and memory streams; DMUSIC: `dmusic.c` IDirectMusic8, buffers, default port, `port.c` synthesizer and WINMM MIDI ports, `dls.c` DLS collections and download buffers; DMSYNTH: `synth.c` IDirectMusicSynth8 and the DirectSound sink, `syneng.c` voices, envelopes, LFO, mixing, `syndl.c` downloads, `syngm.c` the built-in GM set, `syntab.c` tables; DMIME: `perf.c` performance, message queue, tempo map, output, audiopaths, `seg.c` segments and segment states, `track.c` sequence, tempo, time signature and sysex tracks, `smf.c` standard MIDI files, `graph.c` tool graphs; DMLOADER: `loader.c` |
 | `dsound/` | `DSOUND.DLL` | `ds.c` COM objects (device, buffers, 3D, notifications, IKsPropertySet); `capture.c` capture and full duplex on waveIn; `mix.c` software mixer; `mixk.c` and `mixmmx.c` its integer and MMX kernels; `dsound.def` ordinals ([directx/dsound.md](directx/dsound.md)) |
 | `dinput/` | `DINPUT.DLL`, `DINPUT8.DLL` | DirectInput 3–7 and 8 ([directx/dinput.md](directx/dinput.md)), one source for both (`DI8BUILD`): `main.c` DirectInput objects, creation, COM; `dev.c` devices: data formats, state, buffer, properties, cooperation; `kbm.c` keyboard and mouse on the kernel's input queue; `action.c` DirectInput 8 action maps; `fmt.c` the predefined data formats |
 | `msvfw32/` | `MSVFW32.DLL` | Video for Windows ([directx/video.md](directx/video.md)), 70000000h: `icm.c` the compression manager (ICOpen, ICLocate, codec DLLs from `[drivers32]`); `drawdib.c` DrawDib; `codec.c` the ICM messages of our decompressors and the 8-bit dither palette; `cvid.c` Cinepak, `msvc.c` Microsoft Video 1, `rle.c` Microsoft RLE |
@@ -179,9 +181,9 @@ code. `scripts/test-qemu.sh` boots the floppy in three profiles
 card and the `hd.img` IDE disk: 16 MiB, one FAT16 partition, which is C:)
 and checks that the log has all the PASS lines; `scripts/qemu-input.py`
 types DITEST's keys and moves its mouse through the QEMU monitor. Then it boots `sound.img`
-(only `SNDTEST`, `DSTEST` and `RECTEST`, each twice) with QEMU's `cs4231a`
-and `AC97` sound devices and an `adlib` for FM, on the 486 and Pentium III
-profiles, and `rec.img` (`RECTEST /R`) with `AC97` recording a tone from
+(`SNDTEST`, `DSTEST` and `RECTEST`, each twice, and `DMTEST`) with QEMU's `cs4231a` and `AC97`
+sound devices and an `adlib` for FM, on the 486 and Pentium III profiles,
+and `rec.img` (`RECTEST /R`) with `AC97` recording a tone from
 ALSA's file plugin, when QEMU has ALSA.
 
 | Test | Source | What it checks |
@@ -216,6 +218,7 @@ ALSA's file plugin, when QEMU has ALSA.
 | `SNDTEST` | `tests/sndtest.c` | WINMM: timers, waveOut, PlaySound, mmio, mixer; the tones are checked by `scripts/wavcheck.py` from QEMU's recording |
 | `DSTEST` | `tests/dstest.c` | DirectSound: buffers, mixing, frequency, streaming, 3D, IKsPropertySet, the mixer's kernels; the tones are checked by `wavcheck.py` |
 | `RECTEST` | `tests/rectest.c` | recording: waveIn and DirectSound capture devices and buffers; with `/R` it records a 1000 Hz tone through waveIn, a capture buffer and full duplex; `/P` records 3 s and plays them back (by hand) |
+| `DMTEST` | `tests/dmtest.c` | DirectMusic: ports, the loader with a MIDI file and a DLS collection from memory, segments played by the performance on the software synthesizer and on the FM port, notifications, a tempo change, a DLS download; `sound.img` only, the tones checked by `wavcheck.py` |
 | `DITEST` | `tests/ditest.c` | DirectInput 3–8: versions, interfaces, enumeration, objects, data formats, properties, cooperative levels; keys and mouse typed through the QEMU monitor by `scripts/qemu-input.py`: buffered and immediate data, notification, a DI8 action map, exclusive mouse, losing the foreground |
 | `cfgtest`, `cregtest` (host) | `tests/host/` | registry tree, INI, DRVINST, CREG files |
 

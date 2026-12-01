@@ -69,7 +69,8 @@ for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
     summary+="$name $passed/$repeat  "
 done
 # The other sound chips QEMU has, with sound.img (SNDTEST, DSTEST and
-# RECTEST twice: the second time AC'97 plays only 48 kHz): the WSS codec of the
+# RECTEST twice: the second time AC'97 plays only 48 kHz; DMTEST once, its
+# synthesizer's notes on the codec, its FM notes on the AdLib): the WSS codec of the
 # OPL3-SA family (cs4231a; its IRQ and DMA are found by playing) and
 # AC'97 on an Intel ICH; with an AdLib (OPL2 at 388h) for the FM
 # synthesizer's notes, recorded to a file of its own (on the codec's
@@ -95,10 +96,11 @@ for snd in cs4231a AC97; do
         [[ $(grep -c 'RECTEST: PASS' "$log") -eq 2 ]] || ok=0
         [[ $(grep -c 'SNDTEST: FM notes played' "$log") -eq 2 ]] || ok=0
         [[ $(grep -c 'SNDTEST: MIDI stream and MCI sequencer played' "$log") -eq 2 ]] || ok=0
+        grep -q 'DMTEST: PASS' "$log" && grep -q 'DMTEST: FM notes played' "$log" || ok=0
         grep -q 'ALL TESTS DONE' "$log" || ok=0
         grep -q 'mm: no memory from 00f00000 to 16 MiB' "$log" || ok=0    # W98RW /H
-        python3 "$root/scripts/wavcheck.py" "$wav" 1000:800 500:1000 750:800 440:800 440+1500:600 880:600 2000:900 1200:400 >> "$log" 2>&1 || ok=0
-        python3 "$root/scripts/wavcheck.py" "${wav%.wav}-fm.wav" 1047:800 660:500 740:500 784:700 880:700 1320:1000 >> "$log" 2>&1 || ok=0
+        python3 "$root/scripts/wavcheck.py" "$wav" 1000:800 500:1000 750:800 440:800 440+1500:600 880:600 2000:900 1200:400 587:450 1837:450 >> "$log" 2>&1 || ok=0
+        python3 "$root/scripts/wavcheck.py" "${wav%.wav}-fm.wav" 1047:800 660:500 740:500 784:700 880:700 1320:1000 587:450 >> "$log" 2>&1 || ok=0
         if [[ $rc -eq 1 && $ok -eq 1 ]]; then
             echo "PASS $name"
             summary+="$name 1/1  "
