@@ -52,7 +52,7 @@ for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         ms=$(( ($(date +%s%N) - start) / 1000000 ))
         # isa-debug-exit: status = (code << 1) | 1, so loader code 0 -> 1
         ok=1
-        for want in 'RESULT: PASS' 'V86TEST: PASS' 'HDTEST: PASS' 'XMSTEST: PASS' 'PICTEST: PASS' 'DPMITEST: PASS' 'dpmi: bad client memory' 'dpmi: bad client memory at c0100ff4 (to be written' 'VMTEST: PASS' 'DOSWTEST: PASS' 'VXDTEST: PASS' 'SBTEST: PASS' 'W32TEST: PASS' 'CONTEST: PASS' 'CRTTEST: PASS' 'NLSTEST: PASS' 'DRVINST: PASS' 'CONTROL: PASS' 'GUITEST: PASS' 'DOSPRMPT: PASS' 'driver testvxd.vxd (registry)' 'SHELL: PASS' 'REGTEST: PASS' 'APPTEST: PASS' 'COMTEST: PASS' 'REGEDIT: PASS' 'W16TEST: PASS' 'SNDTEST: PASS' 'DSTEST: PASS' 'DSTEST: mixer forced by W98RW_DSCPU=pentium: PASS' 'DITEST: PASS' 'DXTEST: PASS' 'DXTEST: blitters forced by W98RW_DDCPU=pentium: PASS' 'DXTEST: HAL of the display driver, [0-9]* checks: PASS' 'D3DTEST: PASS' 'D3DTEST: pixel loops forced by W98RW_D3DSPAN=generic: PASS' 'AVITEST: PASS' 'registry: SYSTEM.DAT' 'ALL TESTS DONE'; do
+        for want in 'RESULT: PASS' 'V86TEST: PASS' 'HDTEST: PASS' 'XMSTEST: PASS' 'PICTEST: PASS' 'DPMITEST: PASS' 'dpmi: bad client memory' 'dpmi: bad client memory at c0100ff4 (to be written' 'VMTEST: PASS' 'DOSWTEST: PASS' 'VXDTEST: PASS' 'SBTEST: PASS' 'W32TEST: PASS' 'CONTEST: PASS' 'CRTTEST: PASS' 'NLSTEST: PASS' 'DRVINST: PASS' 'CONTROL: PASS' 'GUITEST: PASS' 'DOSPRMPT: PASS' 'driver testvxd.vxd (registry)' 'SHELL: PASS' 'REGTEST: PASS' 'APPTEST: PASS' 'COMTEST: PASS' 'REGEDIT: PASS' 'W16TEST: PASS' 'SNDTEST: PASS' 'DSTEST: PASS' 'DSTEST: mixer forced by W98RW_DSCPU=pentium: PASS' 'RECTEST: PASS' 'DITEST: PASS' 'DXTEST: PASS' 'DXTEST: blitters forced by W98RW_DDCPU=pentium: PASS' 'DXTEST: HAL of the display driver, [0-9]* checks: PASS' 'D3DTEST: PASS' 'D3DTEST: pixel loops forced by W98RW_D3DSPAN=generic: PASS' 'AVITEST: PASS' 'registry: SYSTEM.DAT' 'ALL TESTS DONE'; do
             grep -q "$want" "$log" || ok=0
         done
         # the tones SNDTEST played, in QEMU's recording of the card
@@ -68,8 +68,8 @@ for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
     done
     summary+="$name $passed/$repeat  "
 done
-# The other sound chips QEMU has, with sound.img (SNDTEST and DSTEST
-# twice: the second time AC'97 plays only 48 kHz; DMTEST once, its
+# The other sound chips QEMU has, with sound.img (SNDTEST, DSTEST and
+# RECTEST twice: the second time AC'97 plays only 48 kHz; DMTEST once, its
 # synthesizer's notes on the codec, its FM notes on the AdLib): the WSS codec of the
 # OPL3-SA family (cs4231a; its IRQ and DMA are found by playing) and
 # AC'97 on an Intel ICH; with an AdLib (OPL2 at 388h) for the FM
@@ -93,6 +93,7 @@ for snd in cs4231a AC97; do
         rc=$?
         ok=1
         [[ $(grep -c 'SNDTEST: PASS' "$log") -eq 2 && $(grep -c 'DSTEST: PASS' "$log") -eq 2 ]] || ok=0
+        [[ $(grep -c 'RECTEST: PASS' "$log") -eq 2 ]] || ok=0
         [[ $(grep -c 'SNDTEST: FM notes played' "$log") -eq 2 ]] || ok=0
         [[ $(grep -c 'SNDTEST: MIDI stream and MCI sequencer played' "$log") -eq 2 ]] || ok=0
         grep -q 'DMTEST: PASS' "$log" && grep -q 'DMTEST: FM notes played' "$log" || ok=0
@@ -142,6 +143,45 @@ for p in "486 20" "pentium3 64"; do
         sed 's/^/    /' "$log"
     fi
 done
+# Recording (rec.img, RECTEST /R): AC'97 records QEMU's ALSA input, a
+# 1000 Hz tone read from a file through ALSA's file plugin (an .asoundrc
+# in HOME). Both directions are paced by QEMU's timer (with polling, the
+# output to ALSA's null device would drive the input too fast), and ALSA
+# converts the rate (QEMU's own converter breaks the tone every 128
+# samples). Without ALSA in this QEMU the run is skipped.
+if [[ -z $profiles || " $profiles " == *" pentium3 "* ]] && "$qemu" -audiodev help 2>/dev/null | grep -qx alsa; then
+    name=rec-ac97-pentium3-64m log="$logs/rec-ac97-pentium3-64m.log" home="$logs/rec-home"
+    mkdir -p "$home"
+    # 150 s of 1000 Hz, 48 kHz stereo, 16-bit, half amplitude
+    python3 -c '
+import math, struct, sys
+one = b"".join(struct.pack("<hh", v, v) for v in (int(16383 * math.sin(2 * math.pi * i / 48)) for i in range(48)))
+open(sys.argv[1], "wb").write(one * 1000 * 150)' "$home/tone.raw"
+    printf '%s\n' 'pcm.w98in {' '    type plug' '    slave { pcm "w98file"; rate 48000; channels 2; format S16_LE }' '}' \
+        'pcm.w98file {' '    type file' '    slave.pcm "null"' '    file "/dev/null"' "    infile \"$home/tone.raw\"" \
+        '    format "raw"' '}' > "$home/.asoundrc"
+    HOME="$home" timeout 120 "$qemu" -cpu pentium3 -m 64 -display none -no-reboot \
+        -nic none -monitor none -serial none \
+        -audiodev alsa,id=snd,in.dev=w98in,out.dev=null,in.try-poll=off,out.try-poll=off,in.buffer-length=40000,timer-period=40000,in.fixed-settings=off \
+        -device AC97,audiodev=snd \
+        -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+        -drive "file=$b/rec.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
+    rc=$?
+    rm -f "$home/tone.raw"
+    ok=1
+    [[ $(grep -c 'RECTEST: PASS' "$log") -eq 2 ]] || ok=0
+    [[ $(grep -c 'RECTEST: full duplex played and recorded' "$log") -eq 2 ]] || ok=0
+    grep -q 'ALL TESTS DONE' "$log" || ok=0
+    if [[ $rc -eq 1 && $ok -eq 1 ]]; then
+        echo "PASS $name"; summary+="$name 1/1  "
+        sed 's/^/    /' "$log"
+    else
+        echo "FAIL $name (qemu exit $rc)"; fail=1; summary+="$name 0/1  "
+        sed 's/^/    /' "$log"
+    fi
+else
+    echo "SKIP rec-ac97: no ALSA in $qemu"
+fi
 # A build for a newer CPU on the CPU just below it: the loader must say so
 # and stop (exit code 9) before the kernel runs
 older=

@@ -87,12 +87,14 @@ u32 irq_count(u8 irq)
 
 static const u8 page_port[8] = { 0x87, 0x83, 0x81, 0x82, 0x8F, 0x8B, 0x89, 0x8A };
 
-void dma_program(int ch, u32 phys, u32 len)
+/* mode: 58h single, auto-init, memory to device (playing); 54h the same
+ * device to memory (recording) */
+static void dma_set(int ch, u32 phys, u32 len, u8 mode)
 {
     if (ch < 4) {
         outb(0x0A, (u8)(4 | ch));
         outb(0x0C, 0);
-        outb(0x0B, (u8)(0x58 | ch));    /* single, auto-init, memory to device */
+        outb(0x0B, (u8)(mode | ch));
         outb((u16)(ch * 2), (u8)phys);
         outb((u16)(ch * 2), (u8)(phys >> 8));
         outb(page_port[ch], (u8)(phys >> 16));
@@ -104,7 +106,7 @@ void dma_program(int ch, u32 phys, u32 len)
         u32 w = (phys >> 1) & 0xFFFF, n = len / 2 - 1;
         outb(0xD4, (u8)(4 | c));
         outb(0xD8, 0);
-        outb(0xD6, (u8)(0x58 | c));
+        outb(0xD6, (u8)(mode | c));
         outb((u16)(0xC0 + c * 4), (u8)w);
         outb((u16)(0xC0 + c * 4), (u8)(w >> 8));
         outb(page_port[ch], (u8)((phys >> 16) & 0xFE));
@@ -113,6 +115,9 @@ void dma_program(int ch, u32 phys, u32 len)
         outb(0xD4, (u8)c);
     }
 }
+
+void dma_program(int ch, u32 phys, u32 len) { dma_set(ch, phys, len, 0x58); }
+void dma_program_in(int ch, u32 phys, u32 len) { dma_set(ch, phys, len, 0x54); }
 
 void dma_mask(int ch) { outb(ch < 4 ? 0x0A : 0xD4, (u8)(4 | (ch & 3))); }
 void dma_unmask(int ch) { outb(ch < 4 ? 0x0A : 0xD4, (u8)(ch & 3)); }
@@ -133,9 +138,11 @@ static u32 dma_count(int ch)            /* the channel's count register */
     return prev;
 }
 
-u32 dma_off(int ch)
+u32 dma_off(int ch) { return dma_off_in(ch, card.ring_size); }
+
+u32 dma_off_in(int ch, u32 size)
 {
-    u32 c = dma_count(ch), units = ch >= 4 ? card.ring_size / 2 : card.ring_size;
+    u32 c = dma_count(ch), units = ch >= 4 ? size / 2 : size;
     u32 left = (c + 1) & 0xFFFF;        /* 0FFFFh at terminal count: wraps to 0 */
     u32 pos = left > units ? 0 : units - left;
     if (pos >= units)
@@ -282,7 +289,7 @@ int card_open(const struct pcm *f)
 {
     if (!card_probe())
         return MMSYSERR_NODRIVER;
-    if (card.open)
+    if (card.open || (rec.open && !card.drv->duplex))
         return MMSYSERR_ALLOCATED;
     if (!card_supports(f))
         return WAVERR_BADFORMAT;
@@ -400,4 +407,117 @@ u32 ring_resync(void)
     if ((int)(card.written - card.silenced) > 0)
         card.silenced = card.written;   /* the slots behind it play anyway */
     return gap;
+}
+
+/* ----------------------------------------------------------- recording */
+
+struct rec rec;
+
+#define REC_RING 16384u                 /* bytes; two halves */
+
+int rec_card_supports(const struct pcm *f)
+{
+    if ((f->bits != 8 && f->bits != 16) || (f->ch != 1 && f->ch != 2) || f->rate < 4000)
+        return 0;
+    return card_probe() && card.drv->rec_start && card.drv->rec_supports(f);
+}
+
+/* DOS memory for the recording ring, not across 64 KiB, kept for the
+ * life of the client like the playing ring */
+static int rec_ring_ready(void)
+{
+    if (rec.ring)
+        return 1;
+    u16 seg, sel;
+    if (!dos_alloc(REC_RING, &seg, &sel))
+        return 0;
+    u8 *p = (u8 *)((u32)seg << 4);
+    if (crosses(phys_of(p), REC_RING)) {
+        if (!dos_alloc(REC_RING * 2, &seg, &sel))   /* twice the size holds an aligned ring */
+            return 0;
+        p = (u8 *)((u32)seg << 4);
+        if (crosses(phys_of(p), REC_RING))
+            p += REC_RING - (phys_of(p) & (REC_RING - 1));
+    }
+    rec.ring = p;
+    rec.ring_phys = phys_of(p);
+    rec.ring_size = REC_RING;
+    return 1;
+}
+
+/* A chip that cannot play and record at once gives the recording side to
+ * one process while nothing plays, as a half-duplex card does on
+ * Windows 98. */
+int rec_claim(void)
+{
+    if (!card_probe() || !card.drv->rec_start)
+        return MMSYSERR_NODRIVER;
+    if (rec.open)
+        return MMSYSERR_ALLOCATED;
+    if (card.open && !card.drv->duplex)
+        return MMSYSERR_ALLOCATED;
+    if (!card_ring_ready() || !rec_ring_ready())
+        return MMSYSERR_NOMEM;
+    rec.open = 1;
+    rec.owner = me();
+    return MMSYSERR_NOERROR;
+}
+
+void rec_release(void)
+{
+    rec_card_stop();
+    rec.open = 0;
+    rec.owner = 0;
+}
+
+int rec_card_start(const struct pcm *f)
+{
+    if (!rec.open)
+        return MMSYSERR_ERROR;
+    if (rec.running)
+        return MMSYSERR_NOERROR;
+    if (!rec_card_supports(f))
+        return WAVERR_BADFORMAT;
+    rec.hw = *f;
+    u32 frame = pcm_frame(f);
+    rec.ring_size = REC_RING / (frame * 4) * (frame * 4);
+    memset(rec.ring, f->bits == 8 ? 0x80 : 0, REC_RING);
+    rec.got = rec.last_off = 0;
+    int r = card.drv->rec_start(f);
+    if (r)
+        return r;
+    rec.running = 1;
+    return MMSYSERR_NOERROR;
+}
+
+void rec_card_stop(void)
+{
+    if (!rec.running)
+        return;
+    rec_update();
+    card.drv->rec_stop();
+    rec.running = 0;
+}
+
+/* as card_update(), for the recording ring */
+void rec_update(void)
+{
+    if (!rec.running)
+        return;
+    u32 r = rec.ring_size, half = r / 2, h;
+    int counted = card.drv->rec_halves && card.drv->rec_halves(&h);
+    u32 off = card.drv->rec_pos();
+    u32 np;
+    if (counted) {
+        u32 base = h * half, bo = (h & 1) * half;
+        u32 d = (off + r - bo) % r;
+        if (d > r - r / 8)
+            d = 0;
+        np = base + d;
+    } else {
+        np = rec.got + (off + r - rec.last_off) % r;
+    }
+    if ((int)(np - rec.got) > 0)
+        rec.got = np;
+    rec.last_off = off;
 }
