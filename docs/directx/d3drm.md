@@ -1,0 +1,111 @@
+# Direct3D Retained Mode: D3DRM.DLL and D3DXOF.DLL
+
+Stage DX-9 of [plan.md](plan.md). Retained Mode is the scene graph API of
+DirectX 2 to 6: frames in a hierarchy, meshes and mesh builders as their
+visuals, lights, textures, and viewports on devices that draw with
+Direct3D Immediate Mode. `D3DXOF.DLL` reads the DirectX file format
+(`.X`) for it.
+
+| DLL | Base | Sources |
+|---|---|---|
+| `D3DRM.DLL` | 72000000h | `w32/d3drm/` |
+| `D3DXOF.DLL` | 72800000h | `w32/d3dxof/` |
+
+Both are private DLLs (a copy in each process that loads them), like
+`DDRAW.DLL` and `D3DIM.DLL`. `D3DRM.DLL` imports `D3DXOF`, `DDRAW`,
+`GDI32`, `USER32` and `KERNEL32`, `D3DXOF.DLL` only `KERNEL32`; neither
+needs a C runtime.
+
+## What comes from Wine, what is ours
+
+Most of the code is Wine's `dlls/d3drm` and `dlls/d3dxof` (LGPL 2.1, the
+copyright notices kept in each file):
+
+- `d3dxof/`: the whole `.X` reader (text, binary, MSZIP compressed),
+  templates, data objects, references.
+- `d3drm/`: the COM objects and their interfaces (IDirect3DRM 1–3,
+  frames 1–3, mesh builders 2–3, meshes, faces, lights, materials,
+  textures 1–3, viewports 1–2, devices 1–3, wraps, the arrays), object
+  names and destroy callbacks, `.X` loading of meshes and frames,
+  `math.c` (vectors, quaternions, colours).
+
+Wine has no drawing and leaves much of the frame and device behaviour
+as stubs. Ours, written from the DirectX documentation:
+
+- `render.c` draws a scene through IDirect3DDevice2 of our D3DIM: frame
+  hierarchy with world matrices, mesh builders (cached as indexed
+  triangle batches, one per material, rebuilt when the builder changes),
+  meshes (groups), frames used as visuals, lights (ambient summed, the
+  others as D3D lights at the frame's world position and z axis), render
+  quality (shade, lighting, fill), material modes, textures with colour
+  key, scene background and fog, Z-buffer mode, and the viewport
+  projection (front clip plane window, uniform scaling, perspective or
+  orthographic, left- or right-handed). Also `Viewport::Transform` and
+  `InverseTransform`, and `Device::Update` to the window.
+- `frame.c` (additions): position, orientation, rotation, velocity,
+  quaternions, transforms relative to any reference frame, `Move` with
+  move callbacks, `LookAt`, `InverseTransform`, colour, material mode,
+  texture, material, scene background, fog and sort/Z-buffer settings,
+  `Load`, `GetVisuals`.
+- `meshbuilder.c` (additions): `AddFaces`, `GenerateNormals`,
+  `SetVertex`, `SetNormal`, `Translate`, `GetBox`, perspective and colour
+  source; colours, materials and textures given to the whole builder
+  apply to every face group; textures named in a `.X` file are loaded.
+- `texture.c`, `device.c`, `viewport.c`, `light.c`, `d3drm.c`
+  (additions): images converted to texture surfaces, decal transparency,
+  `Tick` (moves every scene once, then clears, renders and updates every
+  viewport of every device), update callbacks, triangle counts, texture
+  quality, viewport sizes and uniform scaling.
+- `rmlib.c`: the C library the Wine sources use (heap, strings, a
+  `printf` formatter with floating point, the `sscanf` formats of the
+  parser, x87 maths) and the debug output behind `wine/debug.h`.
+
+## Our choices
+
+- **Reference frames:** a NULL reference means world (scene) coordinates
+  for positions, orientations, rotations and velocities. Version 3
+  `GetTransform` with a NULL reference returns the frame's own matrix
+  relative to its parent.
+- **Devices:** every device is a version 1–3 D3DIM device made through
+  IDirect3D2 or IDirect3D3 (RGB unless the program asks for another
+  GUID), and drawing always uses its IDirect3DDevice2. D3DIM's devices
+  answer `QueryInterface` for the older device interfaces for this, as
+  on Windows.
+- **Windows:** a device on a clipper draws into an off-screen surface;
+  `Update` blits it to the window. On a palette (8-bit) desktop the RGB
+  device cannot draw in the desktop's format, so the surface is 16-bit in
+  system memory and `Update` copies it with `StretchDIBits`, which maps
+  the colours. There is no Ramp device.
+- **Textures:** a `D3DRMIMAGE` (RGB of 8 to 32 bits, or a palette of 1
+  to 8 bits) becomes a 32-bit X888 system memory texture; with decal
+  transparency the transparent colour becomes a source colour key.
+- **Lights:** a parallel point light is drawn as a point light without
+  attenuation. Light range 0 means no limit.
+- **Mesh builder `.X` files** must start with a version 1.0 `Header`, as
+  Wine's tests show for Windows.
+- Vertex colours (`SetVertexColor`) are not used when drawing.
+
+## Not done yet
+
+Animations and animation sets (`CreateAnimationSet` is a stub, the
+`.X` animation templates are read but not applied), picking
+(`Viewport::Pick`, `Frame::RayPick`), shadows, user and clipped
+visuals, progressive meshes, `Clone` and `Save` everywhere, frame
+bounding boxes, material override, decal scale, search paths and
+loading from resources, and many mesh builder editing methods
+(`AddFace`, `DeleteFace`, `AddMesh`, submeshes, `Optimize`). Calling one
+of them returns `E_NOTIMPL` and, with tracing on, prints a FIXME line.
+
+## Tests and debugging
+
+`RMTEST.EXE` (`tests/rmtest.c`) runs in CI from `C:\RM` on the test hard
+disk (the three files do not fit on `test.img`): interfaces, frames,
+`.X` loading from memory, pixels rendered on a 16-bit surface (scene
+background, a lit face, ambient light only, a texture, the depth test, a
+cube with two materials from both sides and through a child frame),
+`Tick`, and a device on a window. It prints `RMTEST: PASS`. It runs on
+Windows 98 too, writing `RMTEST.LOG`. Without `/T` it shows a turning
+cube in a window for five seconds.
+
+`SET W98RW_D3DRMTRACE=1` prints Wine's FIXME, WARN and ERR messages of
+both DLLs on the debug console; `2` adds every TRACE line (very many).
