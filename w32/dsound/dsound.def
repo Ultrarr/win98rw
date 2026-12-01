@@ -14,3 +14,4 @@ GetDeviceID @9
 DirectSoundFullDuplexCreate @10
 DirectSoundCreate8 @11
 DirectSoundCaptureCreate8 @12
+W98RW_DsMixBench
