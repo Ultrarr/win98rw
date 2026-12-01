@@ -287,8 +287,11 @@ Status (2026-12-01): the runtime and the software device work, see
 not pay for it), instead of inside `DDRAW.DLL`. Mipmaps, `WRAPn`, the W
 buffer and the stencil buffer are in, and in the geometry user clip
 planes, texture coordinate generation, texture matrices and vertex
-blending. Still to do: MMX spans, 8-bit Ramp targets, the texture
-manager, the comparison with the reference image.
+blending. 8-bit palettized targets work
+with all three devices, and the Ramp device lights in grey. Managed
+textures (priorities, `SetLOD`, `PreLoad`, eviction) keep the
+rasterizer's texture copies under a memory budget. Still to do: MMX
+spans, the comparison with the reference image.
 
 - Front end in `DDRAW.DLL`: `IDirect3D` 1/2/3/7, devices 1/2/3/7,
   execute buffers, viewports, materials, lights, textures, vertex buffers,
