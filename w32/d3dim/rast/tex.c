@@ -47,6 +47,7 @@ static inline DWORD widen(DWORD v, int b)
 
 void tex_drop(struct swtex *t)
 {
+    sw_texbytes -= t->memsize * 4;
     mem_free(t->mem);
     t->mem = NULL;
     t->memsize = 0;
@@ -175,6 +176,17 @@ struct swtex *tex_get(struct swsurf *s, int usekey)
     int n = 0;
     for (LPDDRAWI_DDRAWSURFACE_LCL m = l; m && n < MAXLEV; m = next_level(m))
         chain[n++] = m;
+    /* a managed texture's level of detail: the levels above it are not
+       used, and not converted either */
+    DWORD prio, lod;
+    int skip = 0;
+    if (n > 1 && dd_managed(l, &prio, &lod) && lod)
+        skip = lod < (DWORD)n ? (int)lod : n - 1;
+    if (skip) {
+        n -= skip;
+        memmove(chain, chain + skip, (size_t)n * sizeof chain[0]);
+    }
+    t->used = sw_tick;
     if (t->valid && t->keyed == keyed && t->nlev == n) {
         int same = 1;
         for (int i = 0; i < n && same; i++)
@@ -189,9 +201,11 @@ struct swtex *tex_get(struct swsurf *s, int usekey)
         need += (unsigned)chain[i]->lpGbl->wWidth * chain[i]->lpGbl->wHeight;
     }
     if (!t->mem || t->memsize != need) {
-        mem_free(t->mem);
+        tex_drop(t);
+        sw_room(need * 4, t);
         t->mem = mem_alloc(need * 4);
         t->memsize = t->mem ? need : 0;
+        sw_texbytes += t->memsize * 4;
         if (!t->mem) {
             t->valid = 0;
             return NULL;
@@ -221,6 +235,7 @@ struct swtex *tex_get(struct swsurf *s, int usekey)
         o += v->w * v->h;
     }
     t->nlev = n;
+    t->skip = skip;
     t->alpha = alpha || keyed;
     t->keyed = keyed;
     t->valid = 1;

@@ -267,6 +267,10 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
     *out = NULL;
     if ((caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY)) == (DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY))
         return DDERR_INVALIDCAPS;
+    /* a managed texture: the runtime decides where it lives */
+    if ((d.dwFlags & DDSD_CAPS) && (d.ddsCaps.dwCaps2 & (DDSCAPS2_TEXTUREMANAGE | DDSCAPS2_D3DTEXTUREMANAGE)) &&
+        (!(caps & DDSCAPS_TEXTURE) || (caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY))))
+        return DDERR_INVALIDCAPS;
     if (caps & DDSCAPS_FLIP) {
         if (!(caps & DDSCAPS_COMPLEX) || nback < 1)
             return DDERR_INVALIDCAPS;

@@ -21,7 +21,7 @@ first line names the build. Each artifact contains:
   driver (loaded by `W98RW TESTVXD.VXD`), the Win32 part (`W32RUN.COM`,
   our system DLLs), the programs `SHELL`, `FM`, `CONTROL`, `REGEDIT`,
   `DOSPRMPT`, `DRVINST`, `NEWVM` and the tests. `AUTOEXEC.BAT` runs the
-  DOS tests one by one (`V86TEST` … `SBTEST`), `W32TEST`, `GUITEST`,
+  DOS tests one by one (`V86TEST` … `SBTEST`),
   `SNDTEST`, `DSTEST`, `DXTEST` and finally the `SHELL` shell (see "Shell and programs"
   below). What each test checks: [STRUCTURE.md](STRUCTURE.md#tests);
 - `test.img`: a 2.88 MB floppy for the automatic tests (all the tests no
@@ -157,6 +157,18 @@ data at double frequency), 0.7 s of a 2000 Hz tone and 0.3 s of a
 `waveOutOpen` from another program gets `MMSYSERR_ALLOCATED`, as in
 Windows 98 without a DirectSound driver.
 
+At the end DSTEST measures the mixer (no card needed): lines
+`DSTEST: mixer, 16 voices at 22050 Hz, ms per s N` for 16 and 32 voices
+at 22 and 44 kHz give the milliseconds of CPU one second of sound takes
+(100 is 10 % of the CPU). On a CPU with MMX each line is followed by
+`the same with the integer kernels`, and both kernels must make the same
+sound. `SET W98RW_DSCPU=pentium` (or `486`) forces the integer kernels;
+the log shows the choice as `dsound: mixer MMX`.
+
+On real hardware (70CT, Z505LE, C1VP/C1MW, 20CT), please send the
+`DSTEST: mixer` lines: they show what the MMX kernels gain on a real
+Pentium MMX and Crusoe, which `-icount` in QEMU does not model
+([directx/dsound.md](directx/dsound.md)).
 ## DirectInput
 
 `W32RUN DITEST` (`test.img` only, with `DINPUT.DLL` and `DINPUT8.DLL`)
@@ -255,7 +267,10 @@ Control Panel in the shell.
 
 ## Win32
 
-After the tests on `interactive.img`, `W32RUN W32TEST` runs: a console
+`W32TEST` and `GUITEST` are on `test.img` only now (the system DLLs
+outgrew `interactive.img`): copy them with mtools (`mcopy -i test.img
+::W32TEST.EXE ::GUITEST.EXE .`) next to `KERNEL32.DLL` on a disk the
+laptop sees. `W32RUN W32TEST` is a console
 Win32 program that works through our `KERNEL32.DLL` (including two child
 processes, threads, events, mutexes, semaphores, critical sections,
 preemption of a thread that calls nothing, and structured exceptions:
@@ -267,7 +282,7 @@ says `no W32TDLL.DLL, loader checks skipped`. W32TEST opens 30 files at
 once: on a disk of your own, `FDCONFIG.SYS` (or `CONFIG.SYS`) needs
 `FILES=40` or more, as on our floppies, or it stops with `FAIL 72`. `CRTTEST` (an ordinary C program through our
 `MSVCRT.DLL`) runs only on `test.img`: there is no room for it on
-1.44 MB. Last comes `W32RUN GUITEST`: a windowed program through our
+1.44 MB. `W32RUN GUITEST` is a windowed program through our
 `USER32.DLL` and `GDI32.DLL`. The screen switches to 640x480 graphics
 (VBE), the program runs its checks (windows, drawing with pixel checks,
 messages, timers, controls including three kinds of COMBOBOX, MessageBox,

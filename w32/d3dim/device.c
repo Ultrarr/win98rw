@@ -404,9 +404,11 @@ HRESULT dev_clear(struct device *d, DWORD n, const D3DRECT *r, DWORD flags, DWOR
 static int target_ok(IUnknown *surf, LPDDRAWI_DDRAWSURFACE_LCL l, int ver)
 {
     DDPIXELFORMAT *f = &l->lpGbl->ddpfSurface;
-    if (!(f->dwFlags & DDPF_RGB) || (f->dwFlags & DDPF_PALETTEINDEXED8))
-        return 0;
-    if (f->dwRGBBitCount != 16 && f->dwRGBBitCount != 24 && f->dwRGBBitCount != 32)
+    if (f->dwFlags & DDPF_PALETTEINDEXED8) {
+        if (f->dwRGBBitCount != 8)          /* 8-bit palettized: Ramp and the software devices */
+            return 0;
+    } else if (!(f->dwFlags & DDPF_RGB) ||
+               (f->dwRGBBitCount != 16 && f->dwRGBBitCount != 24 && f->dwRGBBitCount != 32))
         return 0;
     if (ver == 7 && !(l->ddsCaps.dwCaps & DDSCAPS_3DDEVICE))
         return 0;
@@ -1426,9 +1428,24 @@ static HRESULT WINAPI d7_GetClipPlane(IDirect3DDevice7 *This, DWORD i, D3DVALUE 
     return D3D_OK;
 }
 
+/* a managed texture: have the driver make it ready now (a texture blit
+   with no destination, as the DDK describes it) */
 static HRESULT WINAPI d7_PreLoad(IDirect3DDevice7 *This, IDirectDrawSurface7 *s)
 {
-    return s ? D3D_OK : DDERR_INVALIDPARAMS;
+    struct device *d = dev_from(This);
+    LPDDRAWI_DDRAWSURFACE_LCL l = s ? dd_lcl(s) : NULL;
+    if (!l)
+        return DDERR_INVALIDPARAMS;
+    DWORD prio, lod;
+    if (!dd_managed(l, &prio, &lod))
+        return D3D_OK;
+    D3DHAL_DP2TEXBLT b;
+    memset(&b, 0, sizeof b);
+    b.dwDDSrcSurface = tex_handle(l);
+    b.rSrc.right = l->lpGbl->wWidth;
+    b.rSrc.bottom = l->lpGbl->wHeight;
+    pipe_cmd(d, D3DDP2OP_TEXBLT, 1, &b, sizeof b);
+    return pipe_flush(d, NULL, 0, 0);
 }
 
 static HRESULT WINAPI d7_Load(IDirect3DDevice7 *This, IDirectDrawSurface7 *dst, POINT *dp, IDirectDrawSurface7 *src,
