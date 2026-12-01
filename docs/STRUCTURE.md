@@ -192,7 +192,7 @@ sound devices and an `adlib` for FM, on the 486 and Pentium III profiles.
 | `CRTTEST` | `tests/crttest.c` | an ordinary C program through MSVCRT |
 | `NLSTEST` | `tests/nlstest.c`, `nlstest.rc` | code pages, locales, resources by language, Cyrillic fonts, the Russian keyboard layout, ANSI and OEM file names |
 | `DRVINST /T` | `tools/drvinst/` | installing a driver from an INF |
-| `GUITEST` | `tests/guitest.c`, `guitest.rc` | USER32/GDI32: windows, drawing with pixel checks, messages, controls, menus, resources, a process with a window |
+| `GUITEST` | `tests/guitest.c`, `guitest.rc` | USER32/GDI32: windows, drawing with pixel checks, messages, controls, menus, resources, a process with a window, the desktop in 16/24/32 bpp through ChangeDisplaySettings |
 | `DOSPRMPT /T` | `apps/dosprmpt/` | the DOS window |
 | `CONTROL /T` | `tools/control/` | the control panel |
 | `SHELL /T` | `shell/` | taskbar buttons, Ctrl+Esc, the Start menu, starting DOS and Win32 programs |
@@ -238,7 +238,7 @@ DOS environment variables the system reads (`SET NAME=value` before
 | `W98RW_LINKS` (any value) | kernel | logs every VMM/VxD service a VxD links to, in order |
 | `W98RW_TRACE=1` | KERNEL32 | loader messages on the debug console |
 | `W98RW_IMPORTS=strict` | KERNEL32 | refuses to load a program with a missing import (by default the import fails only when called) |
-| `W98RW_VIDEO=WxH\|off` | GDI32 | screen mode, or no graphics |
+| `W98RW_VIDEO=WxH\|WxHxBPP\|off` | GDI32 | desktop mode instead of the registry's (`HKLM\Config\0001\Display\Settings`), or no graphics |
 | `W98RW_DISPLAY=NAME.DRV` | GDI32 | a Windows 98 display driver as the screen ([cleanroom/win16-display.md](cleanroom/win16-display.md)) |
 | `W98RW_W16TRACE=1` | GDI32, W16HOST | logs the 16-bit driver's calls |
 | `W98RW_SOUND=sb\|wss\|ac97\|none`, `W98RW_WSS=A530 I5 D1`, `W98RW_AC97=48`, `W98RW_MIDI=mpu`, `W98RW_FM=0\|2` | WINMM | sound driver choice and settings ([TESTING.md](TESTING.md#sound-in-win32-programs-winmm)) |
