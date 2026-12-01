@@ -240,6 +240,8 @@ static void s_map_flat(struct sregs *f)
         return;
     }
     f->eax = base + (dpmi_ss_big(seg) ? off : off & 0xFFFF);
+    if (vmm_trace)
+        kprintf("vmm: Map_Flat %x/%x: %x:%x -> %x\n", so, oo, seg, off, f->eax);
 }
 
 static void s_get_v86_vec(struct sregs *f)
@@ -1679,6 +1681,9 @@ static void s_exec_vxd_int(struct sregs *f)
         }
         v.eax = f->eax; v.ebx = f->ebx; v.ecx = f->ecx; v.edx = f->edx;
         v.esi = f->esi; v.edi = f->edi; v.ebp = f->ebp;
+        if (vmm_trace)
+            kprintf("vmm: Exec_VxD_Int %x in: ax=%x bx=%x cx=%x dx=%x si=%x di=%x bp=%x\n",
+                    vec, f->eax, f->ebx, f->ecx, f->edx, f->esi, f->edi, f->ebp);
         if (!vmm_v86_int(&v, (u8)vec)) {
             v86_reflect(&v, (u8)vec);
             resume_exec_on(&v);
@@ -1687,7 +1692,8 @@ static void s_exec_vxd_int(struct sregs *f)
         f->esi = v.esi; f->edi = v.edi;
         f->eflags = (f->eflags & ~0x8D5u) | (v.eflags & 0x8D5u);
         if (vmm_trace)
-            kprintf("vmm: Exec_VxD_Int %x (protected-mode client) -> ax=%x\n", vec, f->eax);
+            kprintf("vmm: Exec_VxD_Int %x (protected-mode client) ax=%x bx=%x cx=%x dx=%x si=%x di=%x -> ax=%x\n",
+                    vec, v.eax, f->ebx, f->ecx, f->edx, f->esi, f->edi, f->eax);
         return;
     }
     struct regs *r = v86_client("Exec_VxD_Int");

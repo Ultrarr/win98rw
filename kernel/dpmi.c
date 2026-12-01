@@ -1567,6 +1567,18 @@ int dpmi_trap(struct regs *r)
             pm_push_int(r, pmvec_sel[vec], pmvec_off[vec]);
             return 1;
         }
+        /* DPMI: in protected mode INT 21h AH=25h/35h set and get the
+         * protected mode vectors (display drivers hook INT 2Fh so) */
+        if (vec == 0x21 && ((r->eax >> 8) & 0xFF) == 0x25) {
+            pmvec_sel[r->eax & 0xFF] = LO16(r->ds) | 3;
+            pmvec_off[r->eax & 0xFF] = sel_big((u16)r->ds) ? r->edx : LO16(r->edx);
+            return 1;
+        }
+        if (vec == 0x21 && ((r->eax >> 8) & 0xFF) == 0x35) {
+            r->es = pmvec_sel[r->eax & 0xFF];
+            r->ebx = sel_big((u16)r->cs) ? pmvec_off[r->eax & 0xFF] : (r->ebx & 0xFFFF0000u) | LO16(pmvec_off[r->eax & 0xFF]);
+            return 1;
+        }
         if (vec == 0x21 && ((r->eax >> 8) & 0xFF) == 0x4C) {
             terminate(r, (u8)r->eax);
             return 1;

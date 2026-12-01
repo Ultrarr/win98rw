@@ -296,9 +296,8 @@ the paths below change).
 What happens:
 
 - **Success**: the screen switches to 640x480 and shows a red rectangle
-  and its copy to the right and below. Send a photo. No log is written
-  in this case (after the driver takes the screen, DOS file access still
-  hangs, a known kernel bug); reboot after the photo.
+  and its copy to the right and below. Send a photo and the file
+  `C:\W98RW\CHIPS.LOG`; reboot after the photo.
 - **Failure**: `W16TEST: ...` lines on the screen, for example
   `Enable(EnableDevice) returned 0x00000000`. Send them and the file
   `C:\W98RW\CHIPS.LOG`: it holds the driver's whole conversation with our

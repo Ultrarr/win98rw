@@ -63,14 +63,11 @@ typedef u32 (WINAPI *mapls_fn)(const void *, u32);
 typedef const char *(WINAPI *getlog_fn)(u32 *);
 
 static char logpath[128];
-static int screen_taken;            /* a driver's Enable succeeded */
 
 /* /F: the output and the host's trace into the file */
 static void write_log(HMODULE h)
 {
-    /* once a driver owns the screen, DOS file calls stall (kernel issue
-     * to fix); its picture on the screen is then the result */
-    if (!logpath[0] || screen_taken)
+    if (!logpath[0])
         return;
     HANDLE f = CreateFileA(logpath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f == INVALID_HANDLE_VALUE) {
@@ -101,6 +98,10 @@ void __stdcall start(void)
             trace = 1;
         else if (p[0] == '/' && (p[1] | 0x20) == 'e')
             enable = 1;
+        else if (p[0] == '/' && (p[1] | 0x20) == 'i')
+            enable = 2;             /* InquireInfo only */
+        else if (p[0] == '/' && (p[1] | 0x20) == 'n')
+            enable = 3;             /* enable, but do not draw */
         else if (p[0] == '/' && (p[1] | 0x20) == 'f') {
             const char *q = p + 2;
             int n = 0;
@@ -164,7 +165,7 @@ void __stdcall start(void)
             say("\r\n");
             /* then Enable(lpDevice, EnableDevice, ...) into a PDEVICE */
             static unsigned char pdev[8192];
-            if ((u16)gi[13] && (u16)gi[13] <= sizeof pdev) {
+            if (enable != 2 && (u16)gi[13] && (u16)gi[13] <= sizeof pdev) {
                 u32 pd = W16_MapLS(pdev, sizeof pdev);
                 u16 b[9] = { (u16)(pd >> 16), (u16)pd, 0, (u16)(pt >> 16), (u16)pt, 0, 0, 0, 0 };
                 r = W16_CallProc(W16_GetProcAddress(m, (const char *)5), b, 9, 0);
@@ -182,8 +183,7 @@ void __stdcall start(void)
                 say(", bpp ");
                 hex(((const unsigned char *)pdev)[9]);
                 say("\r\n");
-                if ((u16)r) {
-                    screen_taken = 1;
+                if ((u16)r && enable == 1) {
                     /* draw through the driver: a red brush, PATCOPY, then
                      * a screen to screen copy */
                     static unsigned char lb[8] = { 0, 0, 0xFF, 0, 0, 0 }, pb[1024];

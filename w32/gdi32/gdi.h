@@ -37,6 +37,14 @@ void disp_exit(void);
 void disp_set_pal(int first, int n, const RGBQUAD *e);
 int screen_index(COLORREF c);   /* nearest hardware palette entry */
 void cursor_hide(void);         /* before drawing on the screen */
+
+/* a Windows 98 display driver as the screen (drv.c) */
+extern int drv_on;
+int drv_init(void);
+void drv_exit(void);
+void drv_sync(void);            /* before the CPU touches the screen */
+void drv_fill(const RECT *r, u32 index);
+void drv_copy(int dx, int dy, int sx, int sy, int w, int h);
 void dac_load(int first, int n, const RGBQUAD *pal);
 extern int dac_vga;
 

@@ -155,8 +155,8 @@ static int init(void)
     __asm__ volatile("movw %%ss, %0" : "=m"(w16_flat_ss));
     __asm__ volatile("movw %%fs, %0" : "=m"(w16_flat_fs));
     __asm__ volatile("movw %%gs, %0" : "=m"(w16_flat_gs));
-    w16_stack_lin = (u32)VirtualAlloc(0, STACK_SIZE, MEM_COMMIT, PAGE_READWRITE);
-    thunk = VirtualAlloc(0, THUNK_SIZE, MEM_COMMIT, PAGE_READWRITE);
+    w16_stack_lin = (u32)mem_alloc(STACK_SIZE);
+    thunk = mem_alloc(THUNK_SIZE);
     if (!w16_stack_lin || !thunk)
         return -1;
     w16_stack_sel = w16_sel_new(w16_stack_lin, STACK_SIZE - 1, 0);
@@ -170,7 +170,7 @@ static int init(void)
     put32(thunk + RETSTUB + 2, (u32)w16_ret32);
     put16(thunk + RETSTUB + 6, w16_flat_cs);
     for (int i = 0; i < NBUILTIN; i++)
-        stubs[i] = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, (u32)builtins[i]->n * 2);
+        stubs[i] = mem_alloc((u32)builtins[i]->n * 2);
     w16_kernel_init();
     inited = 1;
     if (w16_trace)

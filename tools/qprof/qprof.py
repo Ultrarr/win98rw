@@ -17,7 +17,8 @@ PHASE_NAMES = {1: 'idle (Sleep(0) loop)', 2: 'start and end a program (/C)',
 MODS = [('kernel.nm', 'K', 0xC0000000, 0xC1000000),
         ('KERNEL32.DLL.nm', 'K32', 0xBFF70000, 0xC0000000),
         ('USER32.DLL.nm', 'U32', 0xBF900000, 0xBFA00000),
-        ('GDI32.DLL.nm', 'G32', 0xBF800000, 0xBF900000)]
+        ('GDI32.DLL.nm', 'G32', 0xBF800000, 0xBF900000),
+        ('W16HOST.DLL.nm', 'W16', 0xBF700000, 0xBF800000)]
 
 
 def load(path):
