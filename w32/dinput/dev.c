@@ -21,7 +21,7 @@ int dev_kinds(const struct dikind **list, int max)
     int n = 0;
     if (n < max) list[n++] = &kind_mouse;
     if (n < max) list[n++] = &kind_keyboard;
-    return n;
+    return n + joy_kinds(list + n, max - n);
 }
 
 const struct dikind *dev_kind(REFGUID g)
@@ -31,7 +31,7 @@ const struct dikind *dev_kind(REFGUID g)
     for (int i = 0; i < n; i++)
         if (same_guid(g, list[i]->guid))
             return list[i];
-    return NULL;
+    return joy_by_guid(g);
 }
 
 static DWORD inst_of(DWORD t) { return DIDFT_GETINSTANCE(t); }
@@ -303,6 +303,13 @@ static void poll_dev(struct didev *d)
         return;
     }
     d->k->poll(d);
+    if (d->dropped) {
+        d->dropped = 0;
+        unacquire(d);
+        d->lost = 1;
+        if (d->event)
+            SetEvent(d->event);
+    }
 }
 
 /* the error a call gets on an unacquired device: input lost once, then

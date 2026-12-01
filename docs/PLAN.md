@@ -42,7 +42,7 @@ only the links.
 | DirectDraw (DX-2) | DirectDraw 1–7 on the software HEL done (`DDRAW.DLL`, `DXTEST`); next: the driver's HAL | [directx/plan.md](directx/plan.md#stage-dx-2-directdraw-on-the-hel-l---first-priority) |
 | Direct3D (DX-6) | Direct3D 3–7 with a software rasterizer done; next: MIP levels, MMX loops, 8-bit Ramp targets, comparison with Windows 98 | [directx/d3d.md](directx/d3d.md) |
 | WINMM and DirectSound (DX-3) | `WINMM.DLL` with five chip drivers, FM MIDI and the MCI sequencer, `DSOUND.DLL` on a software mixer done; next: MCI for .WAV and CD audio, recording, native DS-XG | [directx/plan.md](directx/plan.md#stage-dx-3-directsound-l) |
-| DirectInput (DX-4) | `DINPUT.DLL`/`DINPUT8.DLL` with the keyboard and mouse on the kernel's input queue done (`DITEST` driven through the QEMU monitor); next: joysticks on the game port, WINMM `joy*` | [directx/dinput.md](directx/dinput.md) |
+| DirectInput (DX-4) | `DINPUT.DLL`/`DINPUT8.DLL` with the keyboard and mouse on the kernel's input queue and game port joysticks (WINMM `joy*`, calibration in the registry, a control panel page) done (`DITEST` driven through the QEMU monitor); next: the joystick in 86Box and on hardware | [directx/dinput.md](directx/dinput.md) |
 | Speed | measurements on every CI run and the profiler done; every row, the idle CPU too, beats Windows 98 on all three profiles; next: file calls without a trip through DOS for each | [BENCH.md](BENCH.md) |
 | Reliability | running out of memory fails one request instead of stopping the kernel, memory is charged when it is committed, bad pointers and stacks of a client fault the client; a failed DLL load is undone, the registry is written soon after a change, open files, a current directory for each process, the memory hole at 15 MiB; next: the fixed tables | this file, "Reliability" |
 | Cyrillic | code pages, fonts, keyboard layout and Russian text in the programs done; next: the 866 DOS font and KEYB | [NLS.md](NLS.md) |
@@ -193,7 +193,8 @@ other. No Windows 98 DLLs are used.
   driver, `kernel/kdrv.c`), a mixer on the SB mixer, `midiOut` on OPL2/OPL3
   FM synthesis and MPU-401, `PlaySound`, buffered `mmio`, MIDI streams
   (`midiStream*`) and an MCI sequencer for .MID files (`mciSendCommand`,
-  `mciSendString`); joystick, aux and input stubs. The card is fed by the
+  `mciSendString`), the joystick API on the game port; aux and input
+  stubs. The card is fed by the
   program's own waits (KERNEL32 idle hooks) and by WINMM calls.
   `SNDTEST /T` in CI, the tones are checked from QEMU's recording
   (`scripts/wavcheck.py`). Drivers for the laptops' chips: AC'97 (ICH,
@@ -335,9 +336,10 @@ reference: [directx/README.md](directx/README.md). In short:
   notification events, drivers for the other chips, the MMX mixer,
   capture and full duplex on `waveIn`, `IKsPropertySet`
   ([directx/dsound.md](directx/dsound.md)); next: MCI `waveaudio`
-- [ ] DX-4 DirectInput: keyboard and mouse done (`DINPUT.DLL`,
-  `DINPUT8.DLL`, `DITEST`, [directx/dinput.md](directx/dinput.md)); next:
-  joysticks
+- [ ] DX-4 DirectInput: keyboard, mouse and game port joysticks done
+  (`DINPUT.DLL`, `DINPUT8.DLL`, WINMM `joy*`, the control panel's game
+  controllers page, `DITEST`, [directx/dinput.md](directx/dinput.md));
+  next: the joystick checked in 86Box and on hardware, Wine's dinput tests
 - [ ] DX-5 2D chip drivers (Cirrus first)
 - [ ] DX-6 Direct3D: the software device is done (#61):
   - [x] `D3DIM.DLL` (`w32/d3dim/`, loaded by DDRAW on the first Direct3D

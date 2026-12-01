@@ -1,13 +1,14 @@
 /* CONTROL.EXE - the win98rw control panel: display mode, sound device,
- * mouse, drivers, language and keyboard layouts. One window with a page per section; the settings go
+ * mouse, drivers, language and keyboard layouts, game controllers. One window with a page per section; the settings go
  * to the registry (the running one, saved as SYSTEM.DAT; see settings.h) and,
  * where USER32 offers it, take effect at once. Drivers are installed from
  * Windows 95/98 INF files with the code of DRVINST.EXE.
  *
- *   CONTROL [display | sound | mouse | drivers | language]
+ *   CONTROL [display | sound | mouse | drivers | language | joystick]
  *   CONTROL /T    test: goes through the pages with a timer, changes the
  *                 mouse settings, installs TESTDRV.INF's second device,
- *                 changes the language settings and puts them back, and
+ *                 changes the language and the joystick settings and
+ *                 puts them back, and
  *                 prints CONTROL: PASS to the QEMU debug console
  *
  * An ordinary Win32 GUI program on KERNEL32, USER32, GDI32 and MSVCRT.
@@ -20,12 +21,15 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <mmsystem.h>
+#include <mmddk.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "settings.h"
 #include "cplres.h"
 #include "../drvinst/install.h"
+#include "../../common/joy.h"
 
 #define W 560
 #define H 380
@@ -33,15 +37,17 @@
 #define X0 (NAV_W + 20)
 #define STATUS_H 30             /* two lines of the small font */
 
-enum { PG_DISPLAY, PG_SOUND, PG_MOUSE, PG_DRIVERS, PG_LANG, NPAGES };
+enum { PG_DISPLAY, PG_SOUND, PG_MOUSE, PG_DRIVERS, PG_LANG, PG_JOY, NPAGES };
 /* the command line's page names (the window shows S_PAGE + page) */
-static const char *const page_arg[NPAGES] = { "display", "sound", "mouse", "drivers", "language" };
+static const char *const page_arg[NPAGES] = { "display", "sound", "mouse", "drivers", "language", "joystick" };
 
 enum {
     ID_NAV = 100,               /* + page */
     ID_LIST = 200, ID_LIST2, ID_APPLY, ID_TEST, ID_EDIT, ID_EDIT2, ID_BROWSE, ID_INSTALL, ID_SWAP,
-    ID_LANG_EN, ID_LANG_RU, ID_KEY_ALT, ID_KEY_CTRL, ID_KEY_NONE, ID_LAYOUT_RU,
+    ID_LANG_EN, ID_LANG_RU, ID_KEY_ALT, ID_KEY_CTRL, ID_KEY_NONE, ID_LAYOUT_RU, ID_RUDDER, ID_JOYSTATE,
+    ID_JOYCAL,
 };
+enum { TIMER_TEST = 1, TIMER_JOY = 2 };
 
 static HINSTANCE inst;
 static HWND mainwnd, nav[NPAGES], ctl[24], status;
@@ -452,10 +458,169 @@ static void lang_apply(void)
         say(T(cp ? S_LNG_SAVED_CP : S_LNG_SAVED));
 }
 
+/* ---------------------------------------------------------------- joystick */
+
+/* joystick 1 of WINMM (looked up at run time: WINMM reads the registry
+ * again after joyConfigChanged) */
+static MMRESULT (WINAPI *j_pos)(UINT, LPJOYINFOEX);
+static MMRESULT (WINAPI *j_changed)(DWORD);
+static struct joy_hwconfig joycfg;
+static int joycal;                      /* calibration step: 0 none, 1 center, 2 limits */
+static DWORD cal_min[4], cal_max[4], cal_center[4];
+
+static void joy_winmm(void)
+{
+    HMODULE m = LoadLibraryA("WINMM.DLL");
+    if (m) {
+        j_pos = (MMRESULT (WINAPI *)(UINT, LPJOYINFOEX))(void *)GetProcAddress(m, "joyGetPosEx");
+        j_changed = (MMRESULT (WINAPI *)(DWORD))(void *)GetProcAddress(m, "joyConfigChanged");
+    }
+}
+
+static int joy_read(JOYINFOEX *e, DWORD flags)
+{
+    memset(e, 0, sizeof *e);
+    e->dwSize = sizeof *e;
+    e->dwFlags = flags;
+    return j_pos && j_pos(0, e) == JOYERR_NOERROR;
+}
+
+static void joy_page(void)
+{
+    reg_begin();
+    if (!cpl_get_joy(1, &joycfg))
+        memset(&joycfg, 0, sizeof joycfg);
+    joycal = 0;
+    joy_winmm();
+    label(T(S_JOY_LABEL), X0, 12, 250);
+    add("LISTBOX", "", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, X0, 32, 250, 132, ID_LIST);
+    lb_add(ID_LIST, T(S_JOY_NONE));
+    for (int t = JOY_HW_2A_2B_GENERIC; t <= JOY_HW_4B_FLIGHTYOKETHROTTLE; t++)
+        lb_add(ID_LIST, T(S_JOY_TYPE + t - JOY_HW_2A_2B_GENERIC));
+    int sel = 0;
+    if ((joycfg.usage & JOY_US_PRESENT) && joycfg.type >= JOY_HW_2A_2B_GENERIC &&
+        joycfg.type <= JOY_HW_4B_FLIGHTYOKETHROTTLE)
+        sel = (int)joycfg.type - JOY_HW_2A_2B_GENERIC + 1;
+    lb_set(ID_LIST, sel);
+    add("BUTTON", T(S_JOY_RUDDER), BS_AUTOCHECKBOX, X0, 172, 250, 18, ID_RUDDER);
+    check(ID_RUDDER, (joycfg.usage & JOY_US_HASRUDDER) != 0);
+    add("BUTTON", T(S_APPLY), BS_PUSHBUTTON, X0 + 270, 32, 120, 26, ID_APPLY);
+    add("BUTTON", T(S_JOY_CAL), BS_PUSHBUTTON, X0 + 270, 66, 120, 26, ID_JOYCAL);
+    add("STATIC", "", SS_LEFT, X0, 200, 390, 18, ID_JOYSTATE);
+    add("STATIC", "", SS_LEFT, X0, 224, 390, 34, ID_TEST);
+    SetTimer(mainwnd, TIMER_JOY, 100, NULL);
+}
+
+static void joy_apply(void)
+{
+    int s = lb_sel(ID_LIST);
+    reg_begin();
+    if (!cpl_get_joy(1, &joycfg))
+        memset(&joycfg, 0, sizeof joycfg);
+    if (s <= 0) {
+        cpl_set_joy(1, NULL);
+        memset(&joycfg, 0, sizeof joycfg);
+    } else {
+        uint32_t old = joycfg.type;
+        joy_config_type(&joycfg, (uint32_t)(JOY_HW_2A_2B_GENERIC + s - 1), checked(ID_RUDDER));
+        if (old != joycfg.type)
+            joycfg.calflags = 0;        /* another stick: calibrate again */
+        cpl_set_joy(1, &joycfg);
+    }
+    if (!reg_end())
+        return;
+    if (j_changed)
+        j_changed(0);
+    say(T(s <= 0 ? S_SAVED : S_JOY_SAVED));
+}
+
+/* the calibration button: start, then Next for each step */
+static void joy_calibrate(void)
+{
+    JOYINFOEX e;
+    if (!(joycfg.usage & JOY_US_PRESENT)) {
+        say(T(S_JOY_NOTSET));
+        return;
+    }
+    if (!joy_read(&e, JOY_RETURNALL | JOY_RETURNRAWDATA)) {
+        say(T(S_JOY_UNPLUGGED));
+        joycal = 0;
+        SetWindowTextA(item(ID_JOYCAL), T(S_JOY_CAL));
+        return;
+    }
+    const DWORD *raw = &e.dwXpos;
+    if (joycal == 0) {
+        joycal = 1;
+        SetWindowTextA(item(ID_TEST), T(S_JOY_CENTER));
+        SetWindowTextA(item(ID_JOYCAL), T(S_JOY_NEXT));
+        return;
+    }
+    if (joycal == 1) {
+        for (int i = 0; i < 4; i++)
+            cal_center[i] = cal_min[i] = cal_max[i] = raw[i];
+        joycal = 2;
+        SetWindowTextA(item(ID_TEST), T(S_JOY_MOVE));
+        return;
+    }
+    /* the limits seen (the timer widened them) */
+    joycal = 0;
+    reg_begin();
+    cpl_get_joy(1, &joycfg);
+    for (int i = 0; i < 4; i++) {
+        joycfg.min[i] = cal_min[i];
+        joycfg.max[i] = cal_max[i];
+        joycfg.center[i] = cal_center[i];
+    }
+    joycfg.calflags = JOY_ISCAL_XY | ((joycfg.flags & JOY_HWS_HASZ) ? JOY_ISCAL_Z : 0) |
+                      ((joycfg.usage & JOY_US_HASRUDDER) || (joycfg.flags & JOY_HWS_HASR) ? JOY_ISCAL_R : 0);
+    cpl_set_joy(1, &joycfg);
+    SetWindowTextA(item(ID_TEST), "");
+    SetWindowTextA(item(ID_JOYCAL), T(S_JOY_CAL));
+    if (!reg_end())
+        return;
+    if (j_changed)
+        j_changed(0);
+    say(T(S_JOY_DONE));
+}
+
+/* the live reading, every 100 ms while the page is shown */
+static void joy_tick(void)
+{
+    JOYINFOEX e;
+    char b[160], bt[40];
+    if (!(joycfg.usage & JOY_US_PRESENT)) {
+        SetWindowTextA(item(ID_JOYSTATE), "");
+        return;
+    }
+    if (!joy_read(&e, JOY_RETURNALL | (joycal ? JOY_RETURNRAWDATA : 0))) {
+        SetWindowTextA(item(ID_JOYSTATE), T(S_JOY_UNPLUGGED));
+        return;
+    }
+    if (joycal == 2) {
+        const DWORD *raw = &e.dwXpos;
+        for (int i = 0; i < 4; i++) {
+            if (raw[i] < cal_min[i])
+                cal_min[i] = raw[i];
+            if (raw[i] > cal_max[i])
+                cal_max[i] = raw[i];
+        }
+    }
+    int n = 0;
+    bt[0] = 0;
+    for (int i = 0; i < 4; i++)
+        if (e.dwButtons & (1u << i))
+            n += snprintf(bt + n, sizeof bt - (size_t)n, "%d ", i + 1);
+    snprintf(b, sizeof b, T(S_JOY_STATE), (unsigned)e.dwXpos, (unsigned)e.dwYpos, (unsigned)e.dwZpos,
+             (unsigned)e.dwRpos, n ? bt : T(S_JOY_NOBUTTON));
+    SetWindowTextA(item(ID_JOYSTATE), b);
+}
+
 /* ---------------------------------------------------------------- test */
 
 static int test_step;
 static struct cpl_lang test_lang;      /* the language settings before the test */
+static struct joy_hwconfig test_joy;   /* the joystick before the test */
+static int test_had_joy;
 
 static void test_end(int n, const char *what)
 {
@@ -540,6 +705,35 @@ static void test_tick(void)
         if (lang.langid != test_lang.langid || lang.hotkey != test_lang.hotkey || lang.russian != test_lang.russian)
             return test_end(9, "language settings not restored");
         break;
+    case 6:                     /* the joystick: a 2-axis, 2-button one with a rudder */
+        show_page(PG_JOY);
+        test_had_joy = cpl_get_joy(1, &test_joy);
+        if (lb_count(ID_LIST) != 11)
+            return test_end(10, "joystick types");
+        lb_set(ID_LIST, 1);
+        check(ID_RUDDER, 1);
+        command(ID_APPLY);
+        cpl_load(windir);
+        {
+            struct joy_hwconfig c;
+            if (!cpl_get_joy(1, &c) || c.type != JOY_HW_2A_2B_GENERIC || c.nbuttons != 2 ||
+                c.usage != (JOY_US_PRESENT | JOY_US_HASRUDDER))
+                return test_end(11, "joystick settings not saved");
+        }
+        break;
+    case 7:                     /* and back */
+        reg_begin();
+        cpl_set_joy(1, test_had_joy ? &test_joy : NULL);
+        reg_end();
+        if (j_changed)
+            j_changed(0);
+        cpl_load(windir);
+        {
+            struct joy_hwconfig c;
+            if (cpl_get_joy(1, &c) != test_had_joy)
+                return test_end(12, "joystick settings not restored");
+        }
+        break;
     default:
         test_end(0, "");
     }
@@ -554,6 +748,8 @@ static void show_page(int p)
     for (int i = 0; i < nctl; i++)
         DestroyWindow(ctl[i]);
     nctl = 0;
+    if (page == PG_JOY)
+        KillTimer(mainwnd, TIMER_JOY);
     page = p;
     say("");
     switch (p) {
@@ -562,6 +758,7 @@ static void show_page(int p)
     case PG_MOUSE: mouse_page(); break;
     case PG_DRIVERS: drivers_page(); break;
     case PG_LANG: lang_page(); break;
+    case PG_JOY: joy_page(); break;
     }
     char t[100];
     snprintf(t, sizeof t, T(S_TITLE_PAGE), T(S_PAGE + p));
@@ -583,6 +780,8 @@ static void command(int id)
     case PG_DRIVERS * 1000 + ID_BROWSE: drivers_read(); break;
     case PG_DRIVERS * 1000 + ID_INSTALL: drivers_install(); break;
     case PG_LANG * 1000 + ID_APPLY: lang_apply(); break;
+    case PG_JOY * 1000 + ID_APPLY: joy_apply(); break;
+    case PG_JOY * 1000 + ID_JOYCAL: joy_calibrate(); break;
     }
 }
 
@@ -593,7 +792,10 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         command(LOWORD(wp));
         return 0;
     case WM_TIMER:
-        test_tick();
+        if (wp == TIMER_JOY)
+            joy_tick();
+        else
+            test_tick();
         return 0;
     case WM_DESTROY:
         PostQuitMessage(0);
@@ -638,7 +840,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE prev, LPSTR cmd, int show)
     while (cmd && *cmd == ' ')
         cmd++;
     if (cmd && (cmd[0] == '/' || cmd[0] == '-') && (cmd[1] | 0x20) == 't')
-        SetTimer(mainwnd, 1, 200, NULL);
+        SetTimer(mainwnd, TIMER_TEST, 200, NULL);
     for (int i = 0; cmd && i < NPAGES; i++)
         if (!_strnicmp(cmd, page_arg[i], strlen(page_arg[i])))
             p = i;

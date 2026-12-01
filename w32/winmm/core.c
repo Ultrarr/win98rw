@@ -1,6 +1,6 @@
 /* WINMM core: the DLL, the kernel vendor API, the pump, callbacks,
  * multimedia timers (timeGetTime, timeSetEvent ...), error texts and the
- * stubs for the parts we do not have (joystick, aux, MIDI input,
+ * stubs for the parts we do not have (aux, MIDI input,
  * installable drivers).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
@@ -384,18 +384,7 @@ EXPORT MMRESULT WINAPI auxGetVolume(UINT d, LPDWORD v) { return MMSYSERR_BADDEVI
 EXPORT MMRESULT WINAPI auxSetVolume(UINT d, DWORD v) { return MMSYSERR_BADDEVICEID; }
 EXPORT MMRESULT WINAPI auxOutMessage(UINT d, UINT m, DWORD_PTR a, DWORD_PTR b) { return MMSYSERR_BADDEVICEID; }
 
-/* ------------------------- joysticks: stage DX-4 (docs/directx/plan.md) */
-
-EXPORT UINT WINAPI joyGetNumDevs(void) { return 0; }
-EXPORT MMRESULT WINAPI joyGetDevCapsA(UINT_PTR d, LPJOYCAPSA c, UINT n) { return MMSYSERR_NODRIVER; }
-EXPORT MMRESULT WINAPI joyGetDevCapsW(UINT_PTR d, LPJOYCAPSW c, UINT n) { return MMSYSERR_NODRIVER; }
-EXPORT MMRESULT WINAPI joyGetPos(UINT d, LPJOYINFO j) { return MMSYSERR_NODRIVER; }
-EXPORT MMRESULT WINAPI joyGetPosEx(UINT d, LPJOYINFOEX j) { return MMSYSERR_NODRIVER; }
-EXPORT MMRESULT WINAPI joyGetThreshold(UINT d, LPUINT t) { return MMSYSERR_NODRIVER; }
-EXPORT MMRESULT WINAPI joySetThreshold(UINT d, UINT t) { return MMSYSERR_NODRIVER; }
-EXPORT MMRESULT WINAPI joySetCapture(HWND h, UINT d, UINT p, BOOL c) { return MMSYSERR_NODRIVER; }
-EXPORT MMRESULT WINAPI joyReleaseCapture(UINT d) { return MMSYSERR_NODRIVER; }
-EXPORT MMRESULT WINAPI joyConfigChanged(DWORD f) { return MMSYSERR_NOERROR; }
+/* joysticks: joy.c */
 
 /* ------------------------------------- MCI: the sequencer is mciseq.c */
 

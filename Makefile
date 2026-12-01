@@ -53,7 +53,7 @@ CFLAGS := -m32 $(ARCH) -O2 -std=gnu11 -Wall -Wextra -Werror \
 	-fno-asynchronous-unwind-tables -fno-omit-frame-pointer -mgeneral-regs-only \
 	-fno-delete-null-pointer-checks
 KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vpicd.o configmg.o vxdldr.o v86mmgr.o config.o regapi.o vxdcall.o console.o vdd.o kdrv.o input.o lib.o) \
-	$(B)/kernel/reg.o $(B)/kernel/creg.o $(B)/kernel/ini.o
+	$(B)/kernel/reg.o $(B)/kernel/creg.o $(B)/kernel/ini.o $(B)/kernel/joy.o
 
 all: images $(B)/W32PROBE.EXE $(B)/FM.EXE $(B)/CONTROL.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL
 
@@ -191,8 +191,8 @@ $(B)/USER32.DLL: $(USERSRC) w32/user32/user.h w32/lib/mini.h
 
 # WINMM.DLL: multimedia timers, waveOut on the Sound Blaster, mixer, MIDI
 # (w32/winmm), in the shared arena at 0BF600000h
-WINMMSRC := $(wildcard w32/winmm/*.c) w32/lib/mini.c
-$(B)/WINMM.DLL: $(WINMMSRC) w32/winmm/winmm.h w32/lib/mini.h
+WINMMSRC := $(wildcard w32/winmm/*.c) w32/lib/mini.c common/joy.c common/joymap.c
+$(B)/WINMM.DLL: $(WINMMSRC) w32/winmm/winmm.h w32/lib/mini.h common/joy.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -D_WINMM_ -Wl,--image-base,0xBF600000 -Wl,-e,_DllMain@12 -o $@ $(WINMMSRC) -lkernel32 -lgcc
 
@@ -272,11 +272,11 @@ $(B)/DINPUT.DLL: $(DISRC) w32/dinput/di.h w32/dinput/dinput.def w32/lib/mini.h
 $(B)/DINPUT8.DLL: $(DISRC) w32/dinput/di.h w32/dinput/dinput8.def w32/lib/mini.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -DDI8BUILD -Wl,--image-base,0x6D200000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(DISRC) w32/dinput/dinput8.def -ladvapi32 -luser32 -lkernel32 -lgcc
-$(B)/DITEST.EXE: tests/ditest.c
+$(B)/DITEST.EXE: tests/ditest.c common/joy.h
 	@mkdir -p $(B)
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -Wno-unused-parameter \
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
-		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -ldinput8 -ldinput -luser32 -lgdi32 -lkernel32 -ldxguid -luuid -lgcc
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -ldinput8 -ldinput -lwinmm -ladvapi32 -luser32 -lgdi32 -lkernel32 -ldxguid -luuid -lgcc
 
 $(B)/DSTEST.EXE: tests/dstest.c
 	@mkdir -p $(B)
@@ -409,6 +409,10 @@ $(B)/W16TEST.EXE: tests/w16test.c
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lkernel32
+$(B)/W16THAL.DLL: tests/w16thal.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -shared \
+		-Wl,--kill-at -Wl,-e,_DllMain@12 -Wl,--disable-dynamicbase -o $@ $< -lkernel32
 $(B)/W16TEST.DRV: tests/w16drv.asm
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -o $@ $<
@@ -423,7 +427,7 @@ $(B)/DRVINST.EXE: $(DRVSRC) $(DRVHDR)
 		-Wl,--disable-dynamicbase -o $@ $(DRVSRC)
 
 # Control panel: a Win32 GUI program with the settings and installer code
-CPLSRC := tools/control/control.c tools/control/settings.c tools/drvinst/inf.c tools/drvinst/install.c common/reg.c common/ini.c common/creg.c common/regstore.c
+CPLSRC := tools/control/control.c tools/control/settings.c tools/drvinst/inf.c tools/drvinst/install.c common/reg.c common/ini.c common/creg.c common/regstore.c common/joymap.c
 $(B)/control.res.o: tools/control/control.rc tools/control/cplres.h
 	@mkdir -p $(B)
 	$(WINDRES) -o $@ $<
@@ -501,6 +505,10 @@ $(B)/host/cregtest: tests/host/cregtest.c common/reg.c common/creg.c common/reg.
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter %.c,$^)
 
+$(B)/host/joytest: tests/host/joytest.c common/joy.c common/joymap.c common/joy.h
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter %.c,$^)
+
 $(B)/SYSTEM.DAT: tests/registry/base.reg $(B)/host/mkreg
 	$(B)/host/mkreg -s $@ -u $(B)/USER.DAT $<
 
@@ -509,10 +517,11 @@ $(B)/host/mixtest: tests/host/mixtest.c w32/dsound/mixk.c w32/dsound/mixmmx.c w3
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter %.c,$^)
 
-hosttest: $(B)/host/cfgtest $(B)/host/cregtest $(B)/host/mixtest $(B)/TESTVXD.VXD
+hosttest: $(B)/host/cfgtest $(B)/host/cregtest $(B)/host/mixtest $(B)/host/joytest $(B)/TESTVXD.VXD
 	$(B)/host/cfgtest $(B)/host/scratch tests/drivers/TESTDRV.INF $(B)/TESTVXD.VXD
 	$(B)/host/cregtest
 	$(B)/host/mixtest
+	$(B)/host/joytest
 
 # Desktop shell: an ordinary Win32 GUI program, no C runtime (shell/);
 # its strings in English and Russian are resources (shell/shell.rc)
@@ -603,6 +612,8 @@ $(B)/DOSPRMPT.DLL: apps/dosprmpt/dosprmpt.c apps/dosprmpt/dosprmptres.h $(B)/dos
 $(FD)/boot.img:
 	bash scripts/freedos.sh
 
+# the DirectDraw HAL DLL of the test drivers (DX-10)
+images: $(B)/W16THAL.DLL
 images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/RECTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/MSACM32.DLL $(B)/MCIAVI32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(FD)/boot.img
 	B=$(B) bash scripts/mkimages.sh
 
