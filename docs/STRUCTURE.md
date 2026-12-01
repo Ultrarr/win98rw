@@ -136,8 +136,11 @@ is no longer shared.
 
 `W16HOST.DLL`: `ne.c` NE loader, `thunk.S` and `host.c` transitions
 between 32- and 16-bit code and selectors, `kernel16.c` the built-in
-KERNEL module, `dibeng.c` the built-in DIBENG. Specification:
-[cleanroom/win16-display.md](cleanroom/win16-display.md).
+KERNEL module, `dibeng.c` the built-in DIBENG, `ddhal16.c` the 16-bit
+side of DirectDraw a display driver calls (`W16DDHAL`: `DDHAL_SetInfo`,
+`DDHAL_VidMemAlloc`/`Free`). Specifications:
+[cleanroom/win16-display.md](cleanroom/win16-display.md),
+[cleanroom/ddhal.md](cleanroom/ddhal.md).
 
 ## Build
 
@@ -211,7 +214,7 @@ ALSA's file plugin, when QEMU has ALSA.
 | `APPTEST` | `tests/apptest.c`, `apptest.rc` | what Winamp and IrfanView need: file mappings, profile structures, 16-bit file calls, polygon regions, RLE DIBs, hooks, dialog fonts, the common controls and a property sheet that runs itself, COMDLG32, SHELL32, OLE32, VERSION, WSOCK32, WINSPOOL, MSVCRT C++ exports, WM_NCCALCSIZE, class menus, owned window order, GetDIBColorTable, text measured in a proportional face, SendMessage between threads |
 | `COMTEST` + `COMTDLL.DLL` | `tests/comtest.c`, `tests/comtdll.c` | COM activation: a server that registers itself, loaded once and unloaded when unused, errors for classes without a server, ProgIDs, TreatAs, CoCreateInstanceEx, class objects of the program, a second thread |
 | `REGEDIT /T` | `w32/regedit/` | the REGEDIT window |
-| `W16TEST` + `W16TEST.DRV` | `tests/w16test.c`, `tests/w16drv.asm` | Win16 host: loading NE, 32↔16 calls, KERNEL imports, DIBENG drawing |
+| `W16TEST` + `W16TEST.DRV` + `W16THAL.DLL` | `tests/w16test.c`, `tests/w16drv.asm`, `tests/w16thal.c` | Win16 host: loading NE, 32↔16 calls, KERNEL imports, DIBENG drawing, the DirectDraw escapes and a HAL DLL |
 | `DXTEST` | `tests/dxtest.c` | DirectDraw: interfaces, modes, surfaces, Blt with colour keys, stretching and clipping, GetDC, palettes, flip, lost surfaces, Alt+Tab, Mode X, speed; a second run with `W98RW_DDCPU=pentium` |
 | `D3DTEST` | `tests/d3dtest.c` | Direct3D 3–7: interfaces and enumeration, devices on 16- and 32-bit targets, pixel checks (fill, fill rule, Gouraud, Z, textures, colour key, blending, fog, lighting, clipping), execute buffers, speed; a second run with `W98RW_D3DSPAN=generic` |
 | `AVITEST` | `tests/avitest.c` | Video for Windows: AVI files and streams, every frame of the Cinepak, Video 1 and RLE videos in `tests/video/` against FFmpeg's decoding (`frames.h`, made by `scripts/mkvideo.sh`), seeking, output formats, audio reads, the compression manager, DrawDib |
