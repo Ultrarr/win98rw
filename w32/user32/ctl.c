@@ -638,17 +638,29 @@ static int tabbable(struct wnd *c)
     return (c->style & WS_TABSTOP) && ISVIS(c) && !(c->style & WS_DISABLED);
 }
 
+/* the controls in tab order; a visible child with WS_EX_CONTROLPARENT
+ * (a property sheet page) stands for its own controls */
+static int tab_list(struct wnd *d, struct wnd **list, int n)
+{
+    for (struct wnd *s = d->child; s && n < 256; s = s->next) {
+        if ((s->exstyle & WS_EX_CONTROLPARENT) && ISVIS(s) && !(s->style & WS_DISABLED) && s->child)
+            n = tab_list(s, list, n);
+        else
+            list[n++] = s;
+    }
+    return n;
+}
+
 EXPORT HWND WINAPI GetNextDlgTabItem(HWND dlg, HWND ctl, BOOL prev)
 {
     struct wnd *d = W(dlg), *c = W(ctl);
     if (!d || !d->child)
         return NULL;
     struct wnd *list[256];
-    int n = 0, at = -1;
-    for (struct wnd *s = d->child; s && n < 256; s = s->next) {
-        if (s == c) at = n;
-        list[n++] = s;
-    }
+    int n = tab_list(d, list, 0), at = -1;
+    for (int i = 0; i < n; i++)
+        if (list[i] == c)
+            at = i;
     for (int k = 1; k <= n; k++) {
         int i = at < 0 ? (prev ? n - k : k - 1) : ((at + (prev ? -k : k)) % n + n) % n;
         if (tabbable(list[i]))
@@ -660,8 +672,9 @@ EXPORT HWND WINAPI GetNextDlgTabItem(HWND dlg, HWND ctl, BOOL prev)
 EXPORT HWND WINAPI GetNextDlgGroupItem(HWND dlg, HWND ctl, BOOL prev)
 {
     struct wnd *d = W(dlg), *c = W(ctl);
-    if (!d || !c || c->parent != d)
+    if (!d || !c || (c->parent != d && !IsChild(dlg, ctl)))
         return NULL;
+    d = c->parent;                      /* the group is among ctl's siblings */
     /* the group: from the last WS_GROUP at or before ctl to the next one */
     struct wnd *first = d->child;
     for (struct wnd *s = d->child; s; s = s->next) {
@@ -696,6 +709,12 @@ static HWND dlg_mnemonic(struct wnd *d, int ch)
     for (struct wnd *c = d->child; c; c = c->next) {
         if (!ISVIS(c) || (c->style & WS_DISABLED))
             continue;
+        if (c->exstyle & WS_EX_CONTROLPARENT) {
+            HWND r = dlg_mnemonic(c, ch);
+            if (r)
+                return r;
+            continue;
+        }
         if (c->cls->wc.lpfnWndProc == edit_proc || c->cls->wc.lpfnWndProc == listbox_proc ||
             c->cls->wc.lpfnWndProc == combo_proc)
             continue;
@@ -876,8 +895,11 @@ EXPORT BOOL WINAPI CheckRadioButton(HWND h, int first, int last, int id)
 EXPORT LONG WINAPI GetDialogBaseUnits(void) { return MAKELONG(8, 16); }
 EXPORT BOOL WINAPI MapDialogRect(HWND h, RECT *r)
 {
-    r->left = r->left * 8 / 4; r->right = r->right * 8 / 4;
-    r->top = r->top * 16 / 8; r->bottom = r->bottom * 16 / 8;
+    /* the dialog's own base units (its template font), else the system font's */
+    LONG b = W(h) && W(h)->nextra >= DWL_BASE_ + 4 ? GetWindowLongA(h, DWL_BASE_) : 0;
+    int bx = LOWORD(b) ? LOWORD(b) : 8, by = HIWORD(b) ? HIWORD(b) : 16;
+    r->left = r->left * bx / 4; r->right = r->right * bx / 4;
+    r->top = r->top * by / 8; r->bottom = r->bottom * by / 8;
     return TRUE;
 }
 

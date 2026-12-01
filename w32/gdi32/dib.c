@@ -254,6 +254,12 @@ EXPORT UINT WINAPI SetDIBColorTable(HDC h, UINT first, UINT n, const RGBQUAD *c)
 EXPORT int WINAPI StretchDIBits(HDC h, int x, int y, int w, int ht, int sx, int sy, int sw, int sh,
                                 const void *bits, const BITMAPINFO *bmi, UINT usage, DWORD rop)
 {
+    if (rle_is(bmi)) {
+        struct rle_dib r;
+        int n = rle_expand(&r, bmi, bits, usage) ? StretchDIBits(h, x, y, w, ht, sx, sy, sw, sh, r.bits, (BITMAPINFO *)&r.bi, usage, rop) : 0;
+        rle_free(&r);
+        return n;
+    }
     struct dc *d = dc_get(h);
     struct surf s;
     if (!d || !bits || !bmi || !surf_from_bmi(&s, bmi, bits, usage, d))
@@ -268,6 +274,12 @@ EXPORT int WINAPI StretchDIBits(HDC h, int x, int y, int w, int ht, int sx, int 
 EXPORT int WINAPI SetDIBitsToDevice(HDC h, int x, int y, DWORD w, DWORD ht, int sx, int sy, UINT start, UINT lines,
                                     const void *bits, const BITMAPINFO *bmi, UINT usage)
 {
+    if (rle_is(bmi)) {
+        struct rle_dib r;
+        int n = rle_expand(&r, bmi, bits, usage) ? SetDIBitsToDevice(h, x, y, w, ht, sx, sy, start, lines, r.bits, (BITMAPINFO *)&r.bi, usage) : 0;
+        rle_free(&r);
+        return n;
+    }
     struct dc *d = dc_get(h);
     struct surf s;
     if (!d || !bits || !bmi || !surf_from_bmi(&s, bmi, bits, usage, d))
@@ -304,6 +316,12 @@ static void convert_rows(struct surf *dst, int dy0, struct surf *src, int sy0, i
 
 EXPORT int WINAPI SetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, const void *bits, const BITMAPINFO *bmi, UINT usage)
 {
+    if (rle_is(bmi)) {
+        struct rle_dib r;
+        int n = rle_expand(&r, bmi, bits, usage) ? SetDIBits(h, hb, start, lines, r.bits, (BITMAPINFO *)&r.bi, usage) : 0;
+        rle_free(&r);
+        return n;
+    }
     struct surf *b = bmp(hb), s;
     if (!b || !bits || !surf_from_bmi(&s, bmi, bits, usage, dc_get(h)))
         return 0;

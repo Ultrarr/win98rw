@@ -439,7 +439,9 @@ void obj_addref(u8 type, u16 ref)
 {
     if (!ref)
         return;
-    if (type == H_THREAD)
+    if (type == H_MAP)
+        map_addref(ref);
+    else if (type == H_THREAD)
         threads[ref - 1].refs++;
     else
         objs[ref - 1].refs++;
@@ -449,6 +451,10 @@ void obj_release(u8 type, u16 ref)
 {
     if (!ref)
         return;
+    if (type == H_MAP) {
+        map_release(ref);
+        return;
+    }
     if (type == H_THREAD) {
         struct thread *t = &threads[ref - 1];
         if (t->refs)

@@ -13,6 +13,7 @@ LD := $(TC)ld
 endif
 OBJCOPY ?= $(TC)objcopy
 B := build
+comma := ,
 
 CFLAGS := -m32 -march=i486 -mtune=pentium -O2 -std=gnu11 -Wall -Wextra -Werror \
 	-ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin \
@@ -158,6 +159,57 @@ WINMMSRC := $(wildcard w32/winmm/*.c) w32/lib/mini.c
 $(B)/WINMM.DLL: $(WINMMSRC) w32/winmm/winmm.h w32/lib/mini.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -D_WINMM_ -Wl,--image-base,0xBF600000 -Wl,-e,_DllMain@12 -o $@ $(WINMMSRC) -lkernel32 -lgcc
+
+# Small system DLLs that programs of the Windows 98 era link (Winamp,
+# IrfanView): OLE32 (task allocator, GUID strings, no COM classes),
+# VERSION (file version resources), WSOCK32 (sockets without a network,
+# WinSock 1.1 ordinals), WINSPOOL.DRV (no printers). All in the shared
+# arena below WINMM.
+$(B)/OLE32.DLL: w32/ole32/ole32.c w32/lib/mini.c w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3C0000 -Wl,-e,_DllMain@12 -o $@ w32/ole32/ole32.c w32/lib/mini.c -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+$(B)/VERSION.DLL: w32/version/version.c w32/lib/mini.c w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3E0000 -Wl,-e,_DllMain@12 -o $@ w32/version/version.c w32/lib/mini.c -lkernel32 -lgcc
+$(B)/WSOCK32.DLL: w32/wsock32/wsock32.c w32/wsock32/wsock32.def w32/lib/mini.c w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(filter-out -Wl$(comma)--kill-at,$(GUIFLAGS)) -Os -Wl,--image-base,0xBF3F0000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ w32/wsock32/wsock32.c w32/lib/mini.c w32/wsock32/wsock32.def -lkernel32 -lgcc
+$(B)/WINSPOOL.DRV: w32/winspool/winspool.c w32/lib/mini.c w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3D0000 -Wl,-e,_DllMain@12 -o $@ w32/winspool/winspool.c w32/lib/mini.c -lkernel32 -lgcc
+
+# SHELL32.DLL (w32/shell32): ShellExecute, drag and drop, special
+# folders, item ID lists, SHGetFileInfo, SHFileOperation, the folder
+# browser, Shell_NotifyIcon; shared at 0BF400000h
+SHELLSRC := $(wildcard w32/shell32/*.c) w32/lib/mini.c
+$(B)/shell32.res.o: w32/shell32/shell32.rc w32/shell32/shell.h
+	@mkdir -p $(B)
+	$(WINDRES) -o $@ $<
+$(B)/SHELL32.DLL: $(SHELLSRC) $(B)/shell32.res.o w32/shell32/shell.h w32/shell32/shell32.def w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF400000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(SHELLSRC) $(B)/shell32.res.o w32/shell32/shell32.def -ladvapi32 -luser32 -lgdi32 -lkernel32 -lgcc
+
+# COMDLG32.DLL (w32/comdlg32): Open/Save As, ChooseColor, ChooseFont,
+# no printers; shared at 0BF480000h
+CDLGSRC := $(wildcard w32/comdlg32/*.c) w32/lib/mini.c
+$(B)/comdlg32.res.o: w32/comdlg32/comdlg32.rc w32/comdlg32/cdlg.h
+	@mkdir -p $(B)
+	$(WINDRES) -o $@ $<
+$(B)/COMDLG32.DLL: $(CDLGSRC) $(B)/comdlg32.res.o w32/comdlg32/cdlg.h w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF480000 -Wl,-e,_DllMain@12 -o $@ $(CDLGSRC) $(B)/comdlg32.res.o -luser32 -lgdi32 -lkernel32 -lgcc
+
+# COMCTL32.DLL (w32/comctl32): the common controls of version 4.72
+# (status bar, toolbar, trackbar, progress, up-down, hot key, tabs,
+# tooltips, list view, header, tree view, image lists, property sheets);
+# shared at 0BF500000h
+CCSRC := $(wildcard w32/comctl32/*.c) w32/lib/mini.c
+$(B)/comctl32.res.o: w32/comctl32/comctl32.rc w32/comctl32/res.h
+	@mkdir -p $(B)
+	$(WINDRES) -o $@ $<
+$(B)/COMCTL32.DLL: $(CCSRC) $(B)/comctl32.res.o w32/comctl32/cc.h w32/comctl32/res.h w32/comctl32/comctl32.def w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF500000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(CCSRC) $(B)/comctl32.res.o w32/comctl32/comctl32.def -luser32 -lgdi32 -lkernel32 -lgcc
 
 # DSOUND.DLL: DirectSound with the software mixer (w32/dsound), a private
 # DLL at 6B000000h on WINMM's card. The COM side is built for size, the

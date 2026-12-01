@@ -1,0 +1,900 @@
+/* KERNEL32.DLL for win98rw: calls that Win32 programs of the Windows 98
+ * era (Winamp 2, IrfanView) use on top of the core: MulDiv, copying and
+ * temporary files, the drive type, structures in profiles, the 16-bit
+ * file calls (_lopen, OpenFile), file mappings, the time zone (none: the
+ * clock is local time), number formats and a few wide-character and
+ * process calls. All are built on the documented calls of the other
+ * files, as the SDK describes them.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "k32.h"
+
+typedef signed long long s64;
+
+static void *alloc(u32 n) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n); }
+static void release(void *p) { if (p) HeapFree(GetProcessHeap(), 0, p); }
+
+/* a * b / c rounded to the nearest integer (halves away from zero);
+ * -1 when c is 0 or the result does not fit, as documented */
+EXPORT int WINAPI MulDiv(int a, int b, int c)
+{
+    if (!c)
+        return -1;
+    s64 p = (s64)a * b;
+    int neg = (p < 0) != (c < 0);
+    u64 up = (u64)(p < 0 ? -p : p), uc = (u64)(c < 0 ? -(s64)c : c);
+    u64 q = (up + uc / 2) / uc;
+    if (q > 0x7FFFFFFFull + (u64)neg)
+        return -1;
+    return neg ? -(int)(s64)q : (int)q;
+}
+
+/* ------------------------------------------------------------- files */
+
+EXPORT BOOL WINAPI CopyFileA(LPCSTR from, LPCSTR to, BOOL fail_if_exists)
+{
+    HANDLE s = CreateFileA(from, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (s == INVALID_HANDLE_VALUE)
+        return FALSE;
+    DWORD attr = GetFileAttributesA(from);
+    HANDLE d = CreateFileA(to, GENERIC_WRITE, 0, NULL, fail_if_exists ? CREATE_NEW : CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    if (d == INVALID_HANDLE_VALUE) {
+        CloseHandle(s);
+        return FALSE;
+    }
+    u8 *buf = alloc(32768);
+    BOOL ok = buf != NULL;
+    DWORD got, put;
+    while (ok && ReadFile(s, buf, 32768, &got, NULL) && got) {
+        if (!WriteFile(d, buf, got, &put, NULL) || put != got)
+            ok = FALSE;
+    }
+    release(buf);
+    FILETIME ft;
+    if (ok && GetFileTime(s, NULL, NULL, &ft))
+        SetFileTime(d, NULL, NULL, &ft);
+    CloseHandle(s);
+    CloseHandle(d);
+    if (!ok) {
+        DeleteFileA(to);
+        return FALSE;
+    }
+    if (attr != INVALID_FILE_ATTRIBUTES)
+        SetFileAttributesA(to, attr & ~FILE_ATTRIBUTE_DIRECTORY);
+    return TRUE;
+}
+
+/* TMP, then TEMP, then the current directory; always ends with '\' */
+EXPORT DWORD WINAPI GetTempPathA(DWORD n, LPSTR buf)
+{
+    char p[MAX_PATH];
+    DWORD len = GetEnvironmentVariableA("TMP", p, sizeof p);
+    if (!len || len >= sizeof p || GetFileAttributesA(p) == INVALID_FILE_ATTRIBUTES)
+        len = GetEnvironmentVariableA("TEMP", p, sizeof p);
+    if (!len || len >= sizeof p || GetFileAttributesA(p) == INVALID_FILE_ATTRIBUTES)
+        len = GetCurrentDirectoryA(sizeof p, p);
+    if (!len || len >= sizeof p - 1)
+        return 0;
+    char full[MAX_PATH];
+    len = GetFullPathNameA(p, sizeof full, full, NULL);
+    if (!len || len >= sizeof full - 1)
+        return 0;
+    if (full[len - 1] != '\\') {
+        full[len++] = '\\';
+        full[len] = 0;
+    }
+    if (n <= len)
+        return len + 1;
+    memcpy(buf, full, len + 1);
+    return len;
+}
+
+static void hex4(char *d, u32 v)
+{
+    for (int i = 3; i >= 0; i--, v >>= 4)
+        d[i] = "0123456789ABCDEF"[v & 15];
+}
+
+/* path\preXXXX.TMP; with unique 0 the first number that makes a new file */
+EXPORT UINT WINAPI GetTempFileNameA(LPCSTR path, LPCSTR prefix, UINT unique, LPSTR out)
+{
+    char b[MAX_PATH];
+    u32 n = strlen(path);
+    if (n > MAX_PATH - 14) {
+        SETERR(ERROR_BUFFER_OVERFLOW);
+        return 0;
+    }
+    memcpy(b, path, n);
+    if (n && b[n - 1] != '\\' && b[n - 1] != ':')
+        b[n++] = '\\';
+    for (int i = 0; i < 3 && prefix && prefix[i]; i++)
+        b[n++] = prefix[i];
+    u32 num = unique & 0xFFFF;
+    u32 start = num ? num : (GetTickCount() & 0xFFFF);
+    if (!start)
+        start = 1;
+    for (u32 k = 0; k < 0x10000; k++) {
+        u32 v = num ? num : ((start + k - 1) & 0xFFFF) + 1;
+        if (v > 0xFFFF)
+            v = 1;
+        hex4(b + n, v);
+        memcpy(b + n + 4, ".TMP", 5);
+        if (num) {
+            strcpy_(out, b);
+            return num;
+        }
+        HANDLE h = CreateFileA(b, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (h != INVALID_HANDLE_VALUE) {
+            CloseHandle(h);
+            strcpy_(out, b);
+            return v;
+        }
+        if (GetLastError() != ERROR_FILE_EXISTS && GetLastError() != ERROR_ALREADY_EXISTS &&
+            GetLastError() != ERROR_ACCESS_DENIED)
+            return 0;
+    }
+    return 0;
+}
+
+/* removable (A:, B: and DOS says so), CD-ROM (MSCDEX knows it), remote
+ * (DOS says so), fixed; no drive: DRIVE_NO_ROOT_DIR */
+EXPORT UINT WINAPI GetDriveTypeA(LPCSTR root)
+{
+    char here[MAX_PATH];
+    if (!root || !root[0]) {
+        if (!GetCurrentDirectoryA(sizeof here, here))
+            return DRIVE_UNKNOWN;
+        root = here;
+    }
+    if (root[1] != ':')
+        return DRIVE_NO_ROOT_DIR;
+    u32 d = (u32)((root[0] | 0x20) - 'a');
+    if (d >= 26 || !(GetLogicalDrives() & (1u << d)))
+        return DRIVE_NO_ROOT_DIR;
+    struct rm r = { 0 };
+    r.eax = 0x150B;                 /* MSCDEX: is this a CD-ROM drive? */
+    r.ecx = d;
+    if (!rm_int(0x2F, &r) && (r.ebx & 0xFFFF) == 0xADAD && (r.eax & 0xFFFF))
+        return DRIVE_CDROM;
+    memset(&r, 0, sizeof r);
+    r.eax = 0x4409;                 /* remote? (bit 12 of DX) */
+    r.ebx = d + 1;
+    if (!dos(&r) && (r.edx & 0x1000))
+        return DRIVE_REMOTE;
+    if (d < 2)
+        return DRIVE_REMOVABLE;
+    memset(&r, 0, sizeof r);
+    r.eax = 0x4408;                 /* removable media? (AX 0) */
+    r.ebx = d + 1;
+    if (!dos(&r) && !(r.eax & 0xFFFF))
+        return DRIVE_REMOVABLE;
+    return DRIVE_FIXED;
+}
+
+EXPORT UINT WINAPI GetDriveTypeW(LPCWSTR root)
+{
+    char b[4] = "";
+    if (root && root[0] && root[0] < 128) {
+        b[0] = (char)root[0];
+        b[1] = root[1] == ':' ? ':' : 0;
+        b[2] = 0;
+    }
+    return GetDriveTypeA(root ? b : NULL);
+}
+
+/* our file system has only 8.3 names: the short name is the name */
+EXPORT DWORD WINAPI GetShortPathNameA(LPCSTR in, LPSTR out, DWORD n)
+{
+    if (!in) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (GetFileAttributesA(in) == INVALID_FILE_ATTRIBUTES)
+        return 0;
+    u32 len = strlen(in);
+    if (n <= len)
+        return len + 1;
+    memmove(out, in, len + 1);
+    return len;
+}
+
+EXPORT DWORD WINAPI GetLongPathNameA(LPCSTR in, LPSTR out, DWORD n) { return GetShortPathNameA(in, out, n); }
+
+/* there are no wide-character names to find */
+EXPORT BOOL WINAPI FindNextFileW(HANDLE h, LPWIN32_FIND_DATAW fd)
+{
+    SETERR(ERROR_NO_MORE_FILES);
+    return FALSE;
+}
+
+EXPORT LONG WINAPI CompareFileTime(const FILETIME *a, const FILETIME *b)
+{
+    u64 x = (u64)a->dwHighDateTime << 32 | a->dwLowDateTime;
+    u64 y = (u64)b->dwHighDateTime << 32 | b->dwLowDateTime;
+    return x < y ? -1 : x > y ? 1 : 0;
+}
+
+/* ------------------------------------------- structures in profiles */
+
+/* the bytes in hexadecimal, then their sum modulo 256 as a check */
+EXPORT BOOL WINAPI WritePrivateProfileStructA(LPCSTR sec, LPCSTR key, LPVOID data, UINT size, LPCSTR file)
+{
+    if (!data)
+        return WritePrivateProfileStringA(sec, key, NULL, file);
+    char *s = alloc(size * 2 + 3);
+    if (!s)
+        return FALSE;
+    u8 sum = 0;
+    const u8 *p = data;
+    for (UINT i = 0; i < size; i++) {
+        s[2 * i] = "0123456789ABCDEF"[p[i] >> 4];
+        s[2 * i + 1] = "0123456789ABCDEF"[p[i] & 15];
+        sum = (u8)(sum + p[i]);
+    }
+    s[2 * size] = "0123456789ABCDEF"[sum >> 4];
+    s[2 * size + 1] = "0123456789ABCDEF"[sum & 15];
+    BOOL r = file ? WritePrivateProfileStringA(sec, key, s, file) : WriteProfileStringA(sec, key, s);
+    release(s);
+    return r;
+}
+
+static int hexval(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    c |= 0x20;
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+
+EXPORT BOOL WINAPI GetPrivateProfileStructA(LPCSTR sec, LPCSTR key, LPVOID data, UINT size, LPCSTR file)
+{
+    u32 need = size * 2 + 2;
+    char *s = alloc(need + 2);
+    if (!s)
+        return FALSE;
+    DWORD n = file ? GetPrivateProfileStringA(sec, key, "", s, need + 2, file)
+                   : GetProfileStringA(sec, key, "", s, need + 2);
+    BOOL ok = n == need;
+    u8 sum = 0, *p = data;
+    for (UINT i = 0; ok && i <= size; i++) {
+        int hi = hexval(s[2 * i]), lo = hexval(s[2 * i + 1]);
+        if (hi < 0 || lo < 0) {
+            ok = FALSE;
+            break;
+        }
+        u8 b = (u8)(hi << 4 | lo);
+        if (i < size) {
+            sum = (u8)(sum + b);
+        } else if (b != sum) {
+            ok = FALSE;
+        }
+    }
+    if (ok)
+        for (UINT i = 0; i < size; i++)
+            p[i] = (u8)(hexval(s[2 * i]) << 4 | hexval(s[2 * i + 1]));
+    release(s);
+    if (!ok)
+        SETERR(ERROR_INVALID_DATA);
+    return ok;
+}
+
+/* ----------------------------------------------- the 16-bit file calls */
+
+static DWORD of_access(UINT mode)
+{
+    switch (mode & 3) {
+    case OF_WRITE: return GENERIC_WRITE;
+    case OF_READWRITE: return GENERIC_READ | GENERIC_WRITE;
+    }
+    return GENERIC_READ;
+}
+
+static DWORD of_share(UINT mode)
+{
+    switch (mode & 0x70) {
+    case OF_SHARE_EXCLUSIVE: return 0;
+    case OF_SHARE_DENY_WRITE: return FILE_SHARE_READ;
+    case OF_SHARE_DENY_READ: return FILE_SHARE_WRITE;
+    }
+    return FILE_SHARE_READ | FILE_SHARE_WRITE;
+}
+
+EXPORT HFILE WINAPI _lopen(LPCSTR name, int mode)
+{
+    HANDLE h = CreateFileA(name, of_access((UINT)mode), of_share((UINT)mode), NULL, OPEN_EXISTING, 0, NULL);
+    return h == INVALID_HANDLE_VALUE ? HFILE_ERROR : (HFILE)(UINT_PTR)h;
+}
+
+EXPORT HFILE WINAPI _lcreat(LPCSTR name, int attr)
+{
+    HANDLE h = CreateFileA(name, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                           CREATE_ALWAYS, attr ? (DWORD)attr : FILE_ATTRIBUTE_NORMAL, NULL);
+    return h == INVALID_HANDLE_VALUE ? HFILE_ERROR : (HFILE)(UINT_PTR)h;
+}
+
+EXPORT LONG WINAPI _llseek(HFILE h, LONG off, int origin)
+{
+    DWORD r = SetFilePointer((HANDLE)(UINT_PTR)h, off, NULL, (DWORD)origin);
+    return r == INVALID_SET_FILE_POINTER ? HFILE_ERROR : (LONG)r;
+}
+
+EXPORT long WINAPI _hread(HFILE h, LPVOID buf, long n)
+{
+    DWORD got;
+    return ReadFile((HANDLE)(UINT_PTR)h, buf, (DWORD)n, &got, NULL) ? (long)got : HFILE_ERROR;
+}
+
+EXPORT UINT WINAPI _lread(HFILE h, LPVOID buf, UINT n) { return (UINT)_hread(h, buf, (long)n); }
+
+EXPORT long WINAPI _hwrite(HFILE h, LPCCH buf, long n)
+{
+    DWORD put;
+    if (!n)     /* a zero-length write sets the end of the file */
+        return SetEndOfFile((HANDLE)(UINT_PTR)h) ? 0 : HFILE_ERROR;
+    return WriteFile((HANDLE)(UINT_PTR)h, buf, (DWORD)n, &put, NULL) ? (long)put : HFILE_ERROR;
+}
+
+EXPORT UINT WINAPI _lwrite(HFILE h, LPCCH buf, UINT n) { return (UINT)_hwrite(h, buf, (long)n); }
+
+EXPORT HFILE WINAPI _lclose(HFILE h) { return CloseHandle((HANDLE)(UINT_PTR)h) ? 0 : HFILE_ERROR; }
+
+EXPORT HFILE WINAPI OpenFile(LPCSTR name, LPOFSTRUCT of, UINT style)
+{
+    char full[MAX_PATH];
+    if (!of)
+        return HFILE_ERROR;
+    if (style & OF_REOPEN)
+        name = of->szPathName;
+    if (!GetFullPathNameA(name, sizeof full, full, NULL))
+        strcpy_(full, name);
+    of->cBytes = sizeof *of;
+    of->fFixedDisk = 1;
+    of->nErrCode = 0;
+    u32 n = strlen(full);
+    if (n >= sizeof of->szPathName)
+        n = sizeof of->szPathName - 1;
+    memcpy(of->szPathName, full, n);
+    of->szPathName[n] = 0;
+    if (style & OF_PARSE)
+        return 0;
+    if (style & OF_DELETE) {
+        if (DeleteFileA(full))
+            return 1;
+        of->nErrCode = (WORD)GetLastError();
+        return HFILE_ERROR;
+    }
+    HANDLE h;
+    if (style & OF_CREATE)
+        h = CreateFileA(full, GENERIC_READ | GENERIC_WRITE, of_share(style), NULL, CREATE_ALWAYS,
+                        FILE_ATTRIBUTE_NORMAL, NULL);
+    else
+        h = CreateFileA(full, of_access(style), of_share(style), NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        of->nErrCode = (WORD)GetLastError();
+        return HFILE_ERROR;
+    }
+    FILETIME ft, lt;
+    WORD dd, dt;
+    if (GetFileTime(h, NULL, NULL, &ft) && FileTimeToLocalFileTime(&ft, &lt) && FileTimeToDosDateTime(&lt, &dd, &dt)) {
+        of->Reserved1 = dd;
+        of->Reserved2 = dt;
+    }
+    if (style & OF_EXIST) {     /* only asks: the file is closed again */
+        CloseHandle(h);
+        return 1;
+    }
+    return (HFILE)(UINT_PTR)h;
+}
+
+/* ------------------------------------------------------ file mappings
+ * A mapping holds one copy of its bytes; every view of it is a pointer
+ * into that copy, so views agree with each other. A mapping of a file
+ * reads the file when first viewed and writes the bytes back when a
+ * writable view is unmapped or flushed; a mapping without a file is
+ * memory in the shared arena, found by name from any process. */
+#define MAX_MAPS 32
+static struct map {
+    int refs;               /* handles and views */
+    HANDLE file;            /* a duplicate, or INVALID_HANDLE_VALUE */
+    u32 size, loaded;
+    u8 *mem;
+    int writable, shared;
+    u32 mem_h;
+    char name[64];
+} maps[MAX_MAPS];
+#define MAX_VIEWS 64
+static struct view { u8 *addr; int map; } views[MAX_VIEWS];
+
+void map_addref(u16 ref)
+{
+    if (ref && ref <= MAX_MAPS)
+        maps[ref - 1].refs++;
+}
+
+static void map_flush(struct map *m)
+{
+    if (m->file == INVALID_HANDLE_VALUE || !m->writable || !m->mem || !m->loaded)
+        return;
+    DWORD put;
+    SetFilePointer(m->file, 0, NULL, FILE_BEGIN);
+    WriteFile(m->file, m->mem, m->size, &put, NULL);
+}
+
+void map_release(u16 ref)
+{
+    if (!ref || ref > MAX_MAPS)
+        return;
+    struct map *m = &maps[ref - 1];
+    if (m->refs && --m->refs)
+        return;
+    map_flush(m);
+    if (m->file != INVALID_HANDLE_VALUE)
+        CloseHandle(m->file);
+    if (m->mem && !m->shared)
+        VirtualFree(m->mem, 0, MEM_RELEASE);
+    /* shared memory stays in the arena: other processes may still look */
+    memset(m, 0, sizeof *m);
+}
+
+EXPORT HANDLE WINAPI CreateFileMappingA(HANDLE file, LPSECURITY_ATTRIBUTES sa, DWORD protect, DWORD hi, DWORD lo,
+                                       LPCSTR name)
+{
+    if (name && *name)
+        for (int i = 0; i < MAX_MAPS; i++)
+            if (maps[i].refs && !stricmp_(maps[i].name, name)) {
+                maps[i].refs++;
+                HANDLE h = h_new(H_MAP, (u16)(i + 1));
+                SETERR(ERROR_ALREADY_EXISTS);
+                return h;
+            }
+    int i = 0;
+    while (i < MAX_MAPS && maps[i].refs)
+        i++;
+    if (i == MAX_MAPS || hi) {
+        SETERR(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    struct map *m = &maps[i];
+    memset(m, 0, sizeof *m);
+    m->file = INVALID_HANDLE_VALUE;
+    m->writable = (protect & 0xFF) == PAGE_READWRITE || (protect & 0xFF) == PAGE_WRITECOPY ||
+                  (protect & 0xFF) == PAGE_EXECUTE_READWRITE;
+    if (file && file != INVALID_HANDLE_VALUE) {
+        u32 fs = GetFileSize(file, NULL);
+        if (fs == INVALID_FILE_SIZE)
+            return NULL;
+        if (!lo)
+            lo = fs;
+        if (!lo) {
+            SETERR(ERROR_FILE_INVALID);
+            return NULL;
+        }
+        if (!DuplicateHandle(GetCurrentProcess(), file, GetCurrentProcess(), &m->file, 0, FALSE,
+                             DUPLICATE_SAME_ACCESS))
+            return NULL;
+        if ((protect & 0xFF) == PAGE_WRITECOPY)
+            m->writable = 0;            /* changes stay in memory */
+    } else {
+        if (!lo) {
+            SETERR(ERROR_INVALID_PARAMETER);
+            return NULL;
+        }
+        m->mem = shared_alloc(lo, &m->mem_h);
+        if (!m->mem) {
+            SETERR(ERROR_NOT_ENOUGH_MEMORY);
+            return NULL;
+        }
+        memset(m->mem, 0, lo);
+        m->shared = 1;
+        m->loaded = 1;
+    }
+    m->size = lo;
+    if (name) {
+        u32 n = strlen(name);
+        if (n >= sizeof m->name)
+            n = sizeof m->name - 1;
+        memcpy(m->name, name, n);
+    }
+    m->refs = 1;
+    HANDLE h = h_new(H_MAP, (u16)(i + 1));
+    if (h == INVALID_HANDLE_VALUE) {
+        map_release((u16)(i + 1));
+        return NULL;
+    }
+    SETERR(0);
+    return h;
+}
+
+EXPORT HANDLE WINAPI OpenFileMappingA(DWORD access, BOOL inherit, LPCSTR name)
+{
+    for (int i = 0; name && i < MAX_MAPS; i++)
+        if (maps[i].refs && !stricmp_(maps[i].name, name)) {
+            maps[i].refs++;
+            return h_new(H_MAP, (u16)(i + 1));
+        }
+    SETERR(ERROR_FILE_NOT_FOUND);
+    return NULL;
+}
+
+EXPORT LPVOID WINAPI MapViewOfFileEx(HANDLE h, DWORD access, DWORD hi, DWORD lo, SIZE_T n, LPVOID want)
+{
+    int r = h_ref(h, H_MAP);
+    if (r <= 0 || r > MAX_MAPS || hi) {
+        SETERR(ERROR_INVALID_HANDLE);
+        return NULL;
+    }
+    struct map *m = &maps[r - 1];
+    if (lo > m->size || (n && lo + n > m->size)) {
+        SETERR(ERROR_ACCESS_DENIED);
+        return NULL;
+    }
+    if (!m->mem) {
+        m->mem = VirtualAlloc(NULL, m->size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (!m->mem) {
+            SETERR(ERROR_NOT_ENOUGH_MEMORY);
+            return NULL;
+        }
+    }
+    if (!m->loaded) {
+        DWORD got = 0;
+        SetFilePointer(m->file, 0, NULL, FILE_BEGIN);
+        ReadFile(m->file, m->mem, m->size, &got, NULL);
+        m->loaded = 1;
+    }
+    int v = 0;
+    while (v < MAX_VIEWS && views[v].addr)
+        v++;
+    if (v == MAX_VIEWS) {
+        SETERR(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    views[v].addr = m->mem + lo;
+    views[v].map = r;
+    m->refs++;
+    return views[v].addr;
+}
+
+EXPORT LPVOID WINAPI MapViewOfFile(HANDLE h, DWORD access, DWORD hi, DWORD lo, SIZE_T n)
+{
+    return MapViewOfFileEx(h, access, hi, lo, n, NULL);
+}
+
+EXPORT BOOL WINAPI UnmapViewOfFile(LPCVOID p)
+{
+    for (int v = 0; v < MAX_VIEWS; v++)
+        if (views[v].addr && views[v].addr == p) {
+            int r = views[v].map;
+            views[v].addr = NULL;
+            map_flush(&maps[r - 1]);
+            map_release((u16)r);
+            return TRUE;
+        }
+    SETERR(ERROR_INVALID_ADDRESS);
+    return FALSE;
+}
+
+EXPORT BOOL WINAPI FlushViewOfFile(LPCVOID p, SIZE_T n)
+{
+    for (int v = 0; v < MAX_VIEWS; v++)
+        if (views[v].addr && (const u8 *)p >= maps[views[v].map - 1].mem &&
+            (const u8 *)p < maps[views[v].map - 1].mem + maps[views[v].map - 1].size) {
+            map_flush(&maps[views[v].map - 1]);
+            return TRUE;
+        }
+    return FALSE;
+}
+
+/* ------------------------------------------------------------ time */
+
+/* the clock keeps local time and no zone is known: UTC is local time */
+EXPORT DWORD WINAPI GetTimeZoneInformation(LPTIME_ZONE_INFORMATION tz)
+{
+    if (tz)
+        memset(tz, 0, sizeof *tz);
+    return TIME_ZONE_ID_UNKNOWN;
+}
+
+EXPORT BOOL WINAPI SetTimeZoneInformation(const TIME_ZONE_INFORMATION *tz) { return TRUE; }
+
+EXPORT BOOL WINAPI SystemTimeToTzSpecificLocalTime(const TIME_ZONE_INFORMATION *tz, const SYSTEMTIME *in, LPSYSTEMTIME out)
+{
+    if (!in || !out)
+        return FALSE;
+    FILETIME ft;
+    if (!SystemTimeToFileTime(in, &ft))
+        return FALSE;
+    u64 t = (u64)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
+    if (tz)
+        t -= (u64)(s64)tz->Bias * 600000000ll;
+    ft.dwLowDateTime = (DWORD)t;
+    ft.dwHighDateTime = (DWORD)(t >> 32);
+    return FileTimeToSystemTime(&ft, out);
+}
+
+/* -------------------------------------------------------- processes */
+
+EXPORT UINT WINAPI SetHandleCount(UINT n) { return n; }
+
+EXPORT BOOL WINAPI GetProcessAffinityMask(HANDLE p, PDWORD_PTR proc, PDWORD_PTR sys)
+{
+    if (proc)
+        *proc = 1;
+    if (sys)
+        *sys = 1;
+    return TRUE;
+}
+
+EXPORT HGLOBAL WINAPI GlobalHandle(LPCVOID p) { return (HGLOBAL)p; }
+
+EXPORT LPWCH WINAPI GetEnvironmentStringsW(void)
+{
+    const char *e = GetEnvironmentStrings();
+    u32 n = 0;
+    while (e[n] || e[n + 1])
+        n++;
+    n += 2;
+    WCHAR *w = alloc(n * sizeof(WCHAR));
+    if (!w)
+        return NULL;
+    MultiByteToWideChar(CP_ACP, 0, e, (int)n, w, (int)n);
+    return w;
+}
+
+EXPORT BOOL WINAPI FreeEnvironmentStringsW(LPWCH p)
+{
+    release(p);
+    return TRUE;
+}
+
+/* ---------------------------------------------------------- locales */
+
+EXPORT int WINAPI GetLocaleInfoW(LCID lcid, LCTYPE t, LPWSTR out, int n)
+{
+    char b[256];
+    int r = GetLocaleInfoA(lcid, t, b, sizeof b);
+    if (!r)
+        return 0;
+    int need = MultiByteToWideChar(CP_ACP, 0, b, -1, NULL, 0);
+    if (!n)
+        return need;
+    if (n < need) {
+        SETERR(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
+    return MultiByteToWideChar(CP_ACP, 0, b, -1, out, n);
+}
+
+static UINT loc_int(LCID lcid, LCTYPE t, UINT def)
+{
+    char b[16];
+    if (!GetLocaleInfoA(lcid, t, b, sizeof b))
+        return def;
+    UINT v = 0;
+    for (char *p = b; *p >= '0' && *p <= '9'; p++)
+        v = v * 10 + (UINT)(*p - '0');
+    return v;
+}
+
+/* "1234567.891" -> "1 234 567,89" by the locale or the caller's format */
+EXPORT int WINAPI GetNumberFormatA(LCID lcid, DWORD flags, LPCSTR value, const NUMBERFMTA *f, LPSTR out, int n)
+{
+    char dec[8], thou[8], grp[16];
+    NUMBERFMTA lf;
+    if (!value) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (!f) {
+        lf.NumDigits = loc_int(lcid, LOCALE_IDIGITS, 2);
+        lf.LeadingZero = loc_int(lcid, LOCALE_ILZERO, 1);
+        if (!GetLocaleInfoA(lcid, LOCALE_SGROUPING, grp, sizeof grp))
+            strcpy_(grp, "3;0");
+        lf.Grouping = (UINT)(grp[0] >= '0' && grp[0] <= '9' ? grp[0] - '0' : 3);
+        if (!GetLocaleInfoA(lcid, LOCALE_SDECIMAL, dec, sizeof dec))
+            strcpy_(dec, ".");
+        if (!GetLocaleInfoA(lcid, LOCALE_STHOUSAND, thou, sizeof thou))
+            strcpy_(thou, ",");
+        lf.lpDecimalSep = dec;
+        lf.lpThousandSep = thou;
+        lf.NegativeOrder = loc_int(lcid, LOCALE_INEGNUMBER, 1);
+        f = &lf;
+    }
+    /* the value: [-]digits[.digits] */
+    const char *p = value;
+    int neg = *p == '-';
+    if (neg)
+        p++;
+    char ip[64], fp[64];
+    u32 ni = 0, nf = 0;
+    while (*p >= '0' && *p <= '9' && ni < sizeof ip - 1)
+        ip[ni++] = *p++;
+    if (*p == '.') {
+        p++;
+        while (*p >= '0' && *p <= '9' && nf < sizeof fp - 1)
+            fp[nf++] = *p++;
+    }
+    if (*p || (!ni && !nf)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    u32 nd = f->NumDigits < 9 ? f->NumDigits : 9;
+    /* round to nd decimals */
+    if (nf > nd && fp[nd] >= '5') {
+        int i = (int)nd - 1, carry = 1;
+        for (; i >= 0 && carry; i--) {
+            if (fp[i] == '9')
+                fp[i] = '0';
+            else
+                fp[i]++, carry = 0;
+        }
+        for (i = (int)ni - 1; i >= 0 && carry; i--) {
+            if (ip[i] == '9')
+                ip[i] = '0';
+            else
+                ip[i]++, carry = 0;
+        }
+        if (carry && ni < sizeof ip - 1) {
+            memmove(ip + 1, ip, ni++);
+            ip[0] = '1';
+        }
+    }
+    while (nf < nd)
+        fp[nf++] = '0';
+    nf = nd;
+    /* strip leading zeros of the integer part */
+    u32 s = 0;
+    while (s + 1 < ni && ip[s] == '0')
+        s++;
+    char num[160];
+    u32 k = 0;
+    if (ni - s == 1 && ip[s] == '0' && !f->LeadingZero && nf)
+        s = ni;             /* ".5" */
+    if (!ni)
+        s = 0;
+    u32 digits = ni - s, g = f->Grouping % 10 ? f->Grouping % 10 : 0;
+    u32 tl = strlen(f->lpThousandSep ? f->lpThousandSep : "");
+    for (u32 i = 0; i < digits && k < sizeof num - 8; i++) {
+        num[k++] = ip[s + i];
+        u32 left = digits - i - 1;
+        if (g && left && left % g == 0 && k + tl < sizeof num - 8) {
+            memcpy(num + k, f->lpThousandSep, tl);
+            k += tl;
+        }
+    }
+    if (!digits && f->LeadingZero)
+        num[k++] = '0';
+    if (nf) {
+        u32 dl = strlen(f->lpDecimalSep ? f->lpDecimalSep : "");
+        memcpy(num + k, f->lpDecimalSep, dl);
+        k += dl;
+        memcpy(num + k, fp, nf);
+        k += nf;
+    }
+    num[k] = 0;
+    /* zero is never negative */
+    int allzero = 1;
+    for (u32 i = 0; i < k; i++)
+        if (num[i] >= '1' && num[i] <= '9')
+            allzero = 0;
+    if (allzero)
+        neg = 0;
+    char res[180];
+    const char *pre = "", *post = "";
+    if (neg) {
+        static const char *const pres[] = { "(", "-", "- ", "", "" }, *const posts[] = { ")", "", "", "-", " -" };
+        UINT o = f->NegativeOrder < 5 ? f->NegativeOrder : 1;
+        pre = pres[o];
+        post = posts[o];
+    }
+    u32 rl = 0;
+    for (const char *q = pre; *q; q++) res[rl++] = *q;
+    memcpy(res + rl, num, k);
+    rl += k;
+    for (const char *q = post; *q; q++) res[rl++] = *q;
+    res[rl] = 0;
+    if (!n)
+        return (int)rl + 1;
+    if ((u32)n <= rl) {
+        SETERR(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
+    memcpy(out, res, rl + 1);
+    return (int)rl + 1;
+}
+
+EXPORT BOOL WINAPI FileTimeToDosDateTime(const FILETIME *ft, LPWORD date, LPWORD time)
+{
+    SYSTEMTIME st;
+    if (!ft || !date || !time || !FileTimeToSystemTime(ft, &st) || st.wYear < 1980 || st.wYear > 2107)
+        return FALSE;
+    *date = (WORD)((st.wYear - 1980) << 9 | st.wMonth << 5 | st.wDay);
+    *time = (WORD)(st.wHour << 11 | st.wMinute << 5 | st.wSecond / 2);
+    return TRUE;
+}
+
+static int try_path(const char *dir, const char *file, const char *ext, char *out)
+{
+    char b[MAX_PATH];
+    u32 n = dir ? strlen(dir) : 0, f = strlen(file), e = ext ? strlen(ext) : 0;
+    if (n + f + e + 2 > sizeof b)
+        return 0;
+    memcpy(b, dir, n);
+    if (n && b[n - 1] != '\\' && b[n - 1] != ':')
+        b[n++] = '\\';
+    memcpy(b + n, file, f + 1);
+    if (e) {
+        int has = 0;
+        for (const char *p = file; *p; p++)
+            has = *p == '.' ? 1 : (*p == '\\' ? 0 : has);
+        if (!has)
+            memcpy(b + n + f, ext, e + 1);
+    }
+    DWORD a = GetFileAttributesA(b);
+    if (a == INVALID_FILE_ATTRIBUTES || (a & FILE_ATTRIBUTE_DIRECTORY))
+        return 0;
+    return GetFullPathNameA(b, MAX_PATH, out, NULL) != 0;
+}
+
+/* the program's directory, the current one, the Windows directories, PATH */
+EXPORT DWORD WINAPI SearchPathA(LPCSTR path, LPCSTR file, LPCSTR ext, DWORD n, LPSTR buf, LPSTR *part)
+{
+    char found[MAX_PATH], dir[MAX_PATH];
+    int ok = 0;
+    if (!file || !*file) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    int qualified = 0;
+    for (const char *p = file; *p; p++)
+        if (*p == '\\' || *p == ':')
+            qualified = 1;
+    if (qualified)
+        ok = try_path(NULL, file, ext, found);
+    else if (path) {
+        for (const char *p = path; *p && !ok;) {
+            u32 k = 0;
+            while (p[k] && p[k] != ';')
+                k++;
+            if (k && k < sizeof dir) {
+                memcpy(dir, p, k);
+                dir[k] = 0;
+                ok = try_path(dir, file, ext, found);
+            }
+            p += k + (p[k] == ';');
+        }
+    } else {
+        if (GetModuleFileNameA(NULL, dir, sizeof dir)) {
+            char *s = dir + strlen(dir);
+            while (s > dir && s[-1] != '\\')
+                s--;
+            *s = 0;
+            ok = try_path(dir, file, ext, found);
+        }
+        if (!ok && GetCurrentDirectoryA(sizeof dir, dir))
+            ok = try_path(dir, file, ext, found);
+        if (!ok && GetSystemDirectoryA(dir, sizeof dir))
+            ok = try_path(dir, file, ext, found);
+        if (!ok && GetWindowsDirectoryA(dir, sizeof dir))
+            ok = try_path(dir, file, ext, found);
+        char env[1024];
+        DWORD el = ok ? 0 : GetEnvironmentVariableA("PATH", env, sizeof env);
+        if (el && el < sizeof env)
+            return SearchPathA(env, file, ext, n, buf, part);
+    }
+    if (!ok) {
+        SETERR(ERROR_FILE_NOT_FOUND);
+        return 0;
+    }
+    u32 len = strlen(found);
+    if (n <= len)
+        return len + 1;
+    memcpy(buf, found, len + 1);
+    if (part) {
+        char *s = buf + len;
+        while (s > buf && s[-1] != '\\')
+            s--;
+        *part = s;
+    }
+    return len;
+}

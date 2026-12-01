@@ -1,0 +1,17 @@
+; COMCTL32.DLL: the calls Windows 95/98 export with fixed ordinals (the
+; ordinals in the SDK documentation, which programs import by number);
+; the rest are exported by name from the sources
+LIBRARY COMCTL32.DLL
+EXPORTS
+MenuHelp @2
+ShowHideMenuCtl @3
+GetEffectiveClientRect @4
+DrawStatusTextA @5
+CreateStatusWindowA @6
+CreateToolbar @7
+CreateMappedBitmap @8
+MakeDragList @13
+LBItemFromPt @14
+DrawInsert @15
+CreateUpDownControl @16
+InitCommonControls @17

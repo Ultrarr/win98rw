@@ -1,0 +1,145 @@
+// COMDLG32.DLL's dialogs and strings in English and in Russian.
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma code_page(65001)
+#include <windows.h>
+#include "cdlg.h"
+
+LANGUAGE 0x09, 0x01
+IDD_OPEN DIALOG 0, 0, 260, 186
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Open"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT "Look in:", -1, 7, 8, 34, 9
+    COMBOBOX IDC_FD_DRIVES, 42, 6, 34, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "", IDC_FD_DIR, 82, 8, 171, 9, SS_NOPREFIX
+    LISTBOX IDC_FD_LIST, 7, 22, 246, 104, LBS_NOTIFY | LBS_EXTENDEDSEL | WS_VSCROLL | WS_BORDER | WS_TABSTOP
+    LTEXT "File &name:", -1, 7, 134, 50, 9
+    EDITTEXT IDC_FD_NAME, 60, 132, 136, 12, ES_AUTOHSCROLL
+    LTEXT "Files of &type:", -1, 7, 151, 50, 9
+    COMBOBOX IDC_FD_TYPE, 60, 149, 136, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX "Open as &read-only", IDC_FD_RO, 60, 168, 100, 10
+    DEFPUSHBUTTON "OK", IDOK, 203, 131, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 203, 148, 50, 14
+END
+
+IDD_COLOR DIALOG 0, 0, 228, 186
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Color"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT "&Basic colors:", -1, 7, 5, 120, 9
+    CONTROL "", IDC_CC_GRID, "Static", SS_OWNERDRAW | SS_NOTIFY, 7, 15, 140, 84
+    LTEXT "&Custom colors:", -1, 7, 103, 120, 9
+    CONTROL "", IDC_CC_CUSTOM, "Static", SS_OWNERDRAW | SS_NOTIFY, 7, 113, 140, 28
+    CONTROL "", IDC_CC_SAMPLE, "Static", SS_OWNERDRAW, 156, 15, 65, 40
+    LTEXT "&Red:", -1, 156, 63, 26, 9
+    EDITTEXT IDC_CC_R, 186, 61, 35, 12, ES_NUMBER
+    LTEXT "&Green:", -1, 156, 79, 26, 9
+    EDITTEXT IDC_CC_G, 186, 77, 35, 12, ES_NUMBER
+    LTEXT "Bl&ue:", -1, 156, 95, 26, 9
+    EDITTEXT IDC_CC_B, 186, 93, 35, 12, ES_NUMBER
+    PUSHBUTTON "&Add to Custom Colors", IDC_CC_ADD, 7, 146, 140, 14
+    DEFPUSHBUTTON "OK", IDOK, 7, 166, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 62, 166, 50, 14
+END
+
+IDD_FONT DIALOG 0, 0, 236, 150
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Font"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT "&Font:", -1, 7, 6, 90, 9
+    COMBOBOX IDC_CF_FACE, 7, 16, 100, 90, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
+    LTEXT "F&ont style:", -1, 113, 6, 60, 9
+    COMBOBOX IDC_CF_STYLE, 113, 16, 64, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "&Size:", -1, 183, 6, 40, 9
+    COMBOBOX IDC_CF_SIZE, 183, 16, 46, 90, CBS_DROPDOWN | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX "&Underline", IDC_CF_UNDER, 7, 40, 70, 10
+    AUTOCHECKBOX "Stri&keout", IDC_CF_STRIKE, 7, 54, 70, 10
+    LTEXT "Sample:", -1, 86, 40, 60, 9
+    CONTROL "", IDC_CF_SAMPLE, "Static", SS_OWNERDRAW, 86, 50, 143, 50
+    DEFPUSHBUTTON "OK", IDOK, 124, 128, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 179, 128, 50, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_SAVE, "Save As"
+    IDS_OPEN, "Open"
+    IDS_NOTFOUND, "%s\nFile not found.\nCheck the file name and try again."
+    IDS_REPLACE, "%s already exists.\nDo you want to replace it?"
+    IDS_BADNAME, "%s\nThe path does not exist."
+    IDS_NODRIVE, "Drive %s is not ready."
+    IDS_ALLFILES, "All files (*.*)"
+END
+
+LANGUAGE 0x19, 0x01
+IDD_OPEN DIALOG 0, 0, 260, 186
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Открытие"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT "Папка:", -1, 7, 8, 34, 9
+    COMBOBOX IDC_FD_DRIVES, 42, 6, 34, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "", IDC_FD_DIR, 82, 8, 171, 9, SS_NOPREFIX
+    LISTBOX IDC_FD_LIST, 7, 22, 246, 104, LBS_NOTIFY | LBS_EXTENDEDSEL | WS_VSCROLL | WS_BORDER | WS_TABSTOP
+    LTEXT "&Имя файла:", -1, 7, 134, 50, 9
+    EDITTEXT IDC_FD_NAME, 60, 132, 136, 12, ES_AUTOHSCROLL
+    LTEXT "&Тип файлов:", -1, 7, 151, 50, 9
+    COMBOBOX IDC_FD_TYPE, 60, 149, 136, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX "Только для &чтения", IDC_FD_RO, 60, 168, 100, 10
+    DEFPUSHBUTTON "ОК", IDOK, 203, 131, 50, 14
+    PUSHBUTTON "Отмена", IDCANCEL, 203, 148, 50, 14
+END
+
+IDD_COLOR DIALOG 0, 0, 228, 186
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Цвет"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT "&Основные цвета:", -1, 7, 5, 120, 9
+    CONTROL "", IDC_CC_GRID, "Static", SS_OWNERDRAW | SS_NOTIFY, 7, 15, 140, 84
+    LTEXT "&Дополнительные цвета:", -1, 7, 103, 120, 9
+    CONTROL "", IDC_CC_CUSTOM, "Static", SS_OWNERDRAW | SS_NOTIFY, 7, 113, 140, 28
+    CONTROL "", IDC_CC_SAMPLE, "Static", SS_OWNERDRAW, 156, 15, 65, 40
+    LTEXT "&Красный:", -1, 156, 63, 30, 9
+    EDITTEXT IDC_CC_R, 188, 61, 33, 12, ES_NUMBER
+    LTEXT "&Зелёный:", -1, 156, 79, 30, 9
+    EDITTEXT IDC_CC_G, 188, 77, 33, 12, ES_NUMBER
+    LTEXT "&Синий:", -1, 156, 95, 30, 9
+    EDITTEXT IDC_CC_B, 188, 93, 33, 12, ES_NUMBER
+    PUSHBUTTON "Добавить в &набор", IDC_CC_ADD, 7, 146, 140, 14
+    DEFPUSHBUTTON "ОК", IDOK, 7, 166, 50, 14
+    PUSHBUTTON "Отмена", IDCANCEL, 62, 166, 50, 14
+END
+
+IDD_FONT DIALOG 0, 0, 236, 150
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Шрифт"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT "&Шрифт:", -1, 7, 6, 90, 9
+    COMBOBOX IDC_CF_FACE, 7, 16, 100, 90, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
+    LTEXT "&Начертание:", -1, 113, 6, 60, 9
+    COMBOBOX IDC_CF_STYLE, 113, 16, 64, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "&Размер:", -1, 183, 6, 40, 9
+    COMBOBOX IDC_CF_SIZE, 183, 16, 46, 90, CBS_DROPDOWN | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX "&Подчёркнутый", IDC_CF_UNDER, 7, 40, 75, 10
+    AUTOCHECKBOX "&Зачёркнутый", IDC_CF_STRIKE, 7, 54, 75, 10
+    LTEXT "Образец:", -1, 86, 40, 60, 9
+    CONTROL "", IDC_CF_SAMPLE, "Static", SS_OWNERDRAW, 86, 50, 143, 50
+    DEFPUSHBUTTON "ОК", IDOK, 124, 128, 50, 14
+    PUSHBUTTON "Отмена", IDCANCEL, 179, 128, 50, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_SAVE, "Сохранение"
+    IDS_OPEN, "Открытие"
+    IDS_NOTFOUND, "%s\nФайл не найден.\nПроверьте имя файла и повторите попытку."
+    IDS_REPLACE, "%s уже существует.\nЗаменить его?"
+    IDS_BADNAME, "%s\nПуть не существует."
+    IDS_NODRIVE, "Диск %s не готов."
+    IDS_ALLFILES, "Все файлы (*.*)"
+END

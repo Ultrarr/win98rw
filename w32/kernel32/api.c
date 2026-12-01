@@ -879,6 +879,15 @@ EXPORT LPVOID WINAPI HeapAlloc(HANDLE h, DWORD flags, SIZE_T n)
 
 static struct blk *blk_of(LPCVOID p) { return p ? (struct blk *)p - 1 : NULL; }
 
+/* a block we handed out: blocks are 16-byte aligned and linked to aligned
+ * neighbours. Programs pass other pointers (Windows fails the call, it
+ * does not fault), and a freed block is not freed twice. */
+static int heap_block(const struct blk *b)
+{
+    return !((u32)b & 15) && b->used && !((u32)b->next & 15) && !((u32)b->prev & 15) &&
+           (!b->next || b->next->prev == b) && (!b->prev || b->prev->next == b);
+}
+
 EXPORT BOOL WINAPI HeapFree(HANDLE h, DWORD flags, LPVOID p)
 {
     (void)flags;
@@ -887,6 +896,10 @@ EXPORT BOOL WINAPI HeapFree(HANDLE h, DWORD flags, LPVOID p)
     if (!heap_of(h))
         return FALSE;
     struct blk *b = blk_of(p);
+    if (!heap_block(b)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
     b->used = 0;
     /* merge with free neighbours that are adjacent in memory */
     if (b->next && !b->next->used && (u8 *)(b + 1) + b->size == (u8 *)b->next) {
@@ -941,13 +954,13 @@ EXPORT BOOL WINAPI HeapValidate(HANDLE h, DWORD f, LPCVOID p) { (void)f; (void)p
 EXPORT SIZE_T WINAPI HeapCompact(HANDLE h, DWORD f) { (void)h; (void)f; return 0x100000; }
 
 EXPORT HGLOBAL WINAPI GlobalAlloc(UINT f, SIZE_T n) { return HeapAlloc(GetProcessHeap(), (f & GMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, n); }
-EXPORT HGLOBAL WINAPI GlobalFree(HGLOBAL p) { HeapFree(GetProcessHeap(), 0, p); return NULL; }
+EXPORT HGLOBAL WINAPI GlobalFree(HGLOBAL p) { return HeapFree(GetProcessHeap(), 0, p) ? NULL : p; }
 EXPORT LPVOID WINAPI GlobalLock(HGLOBAL p) { return p; }
 EXPORT BOOL WINAPI GlobalUnlock(HGLOBAL p) { (void)p; return TRUE; }
 EXPORT SIZE_T WINAPI GlobalSize(HGLOBAL p) { return HeapSize(GetProcessHeap(), 0, p); }
 EXPORT HGLOBAL WINAPI GlobalReAlloc(HGLOBAL p, SIZE_T n, UINT f) { return HeapReAlloc(GetProcessHeap(), (f & GMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, p, n); }
 EXPORT HLOCAL WINAPI LocalAlloc(UINT f, SIZE_T n) { return HeapAlloc(GetProcessHeap(), (f & LMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, n); }
-EXPORT HLOCAL WINAPI LocalFree(HLOCAL p) { HeapFree(GetProcessHeap(), 0, p); return NULL; }
+EXPORT HLOCAL WINAPI LocalFree(HLOCAL p) { return HeapFree(GetProcessHeap(), 0, p) ? NULL : p; }
 EXPORT LPVOID WINAPI LocalLock(HLOCAL p) { return p; }
 EXPORT BOOL WINAPI LocalUnlock(HLOCAL p) { (void)p; return TRUE; }
 EXPORT SIZE_T WINAPI LocalSize(HLOCAL p) { return HeapSize(GetProcessHeap(), 0, p); }

@@ -6,6 +6,12 @@
  * directory, then next to KERNEL32.DLL, then as given (current directory).
  * DllMain(DLL_PROCESS_ATTACH) runs once a DLL's own imports are bound.
  *
+ * A function a DLL does not export is bound to a small stub, so that a
+ * program whose rarely used imports we lack still starts; the stub raises
+ * STATUS_ENTRYPOINT_NOT_FOUND (the failure box names the function in the
+ * log) only if it is called. SET W98RW_IMPORTS=strict refuses to load such
+ * a program, as Windows 98 does. A missing DLL always fails the load.
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
 
@@ -170,6 +176,47 @@ u32 pe_export(struct module *m, const char *name, u32 ord)
 
 /* ------------------------------------------------------------ loading */
 
+/* the stub for one missing import: mov eax, imm32 / jmp missing_called */
+struct missing {
+    u8 code[12];
+    const char *dll, *fn;
+    u32 ord;
+};
+
+static __attribute__((regparm(1), noreturn, used)) void missing_called(struct missing *ms)
+{
+    if (ms->fn)
+        note("W32RUN: called %s!%s, which is not implemented\r\n", ms->dll, ms->fn);
+    else
+        note("W32RUN: called %s!#%u, which is not implemented\r\n", ms->dll, ms->ord);
+    ULONG_PTR a[2] = { (ULONG_PTR)ms->dll, ms->fn ? (ULONG_PTR)ms->fn : ms->ord };
+    RaiseException(0xC0000139 /* STATUS_ENTRYPOINT_NOT_FOUND */, EXCEPTION_NONCONTINUABLE, 2, a);
+    ExitProcess(0xC0000139);
+}
+
+static int lax_imports(void)
+{
+    char v[16];
+    DWORD n = GetEnvironmentVariableA("W98RW_IMPORTS", v, sizeof v);
+    return !(n && n < sizeof v && !stricmp_(v, "strict"));
+}
+
+static u32 missing_stub(struct module *m, const char *dll, const char *fn, u32 ord)
+{
+    struct missing *ms = HeapAlloc(m->shared ? W98RW_SharedHeap() : GetProcessHeap(), 0, sizeof *ms);
+    if (!ms)
+        return 0;
+    ms->dll = dll;
+    ms->fn = fn;
+    ms->ord = ord;
+    ms->code[0] = 0xB8;                         /* mov eax, ms */
+    *(u32 *)(ms->code + 1) = (u32)ms;
+    ms->code[5] = 0xE9;                         /* jmp missing_called */
+    *(u32 *)(ms->code + 6) = (u32)missing_called - (u32)(ms->code + 10);
+    ms->code[10] = ms->code[11] = 0xCC;
+    return (u32)ms->code;
+}
+
 static int bind_imports(struct module *m, DWORD *err)
 {
     IMAGE_NT_HEADERS32 *nt = nt_of(m->base);
@@ -177,12 +224,13 @@ static int bind_imports(struct module *m, DWORD *err)
     if (!dd->VirtualAddress)
         return 1;
     int ok = 1;                         /* report every missing import */
+    int lax = lax_imports();
     for (IMAGE_IMPORT_DESCRIPTOR *d = (IMAGE_IMPORT_DESCRIPTOR *)(m->base + dd->VirtualAddress);
          d->Name; d++) {
         const char *dll = (const char *)(m->base + d->Name);
         struct module *t = pe_load(dll, err);
         if (!t) {
-            dbg("k32: %s needs %s\n", m->name, dll);
+            note("W32RUN: %s needs %s (error %u)\r\n", m->name, dll, (unsigned)*err);
             return 0;
         }
         u32 *iat = (u32 *)(m->base + d->FirstThunk);
@@ -201,8 +249,12 @@ static int bind_imports(struct module *m, DWORD *err)
                     note("W32RUN: %s: %s!%s is missing\r\n", m->name, t->name, fn);
                 else
                     note("W32RUN: %s: %s!#%u is missing\r\n", m->name, t->name, *ilt & 0xFFFF);
-                *err = ERROR_PROC_NOT_FOUND;
-                ok = 0;
+                if (lax)
+                    a = missing_stub(m, t->name, fn, *ilt & 0xFFFF);
+                if (!a) {
+                    *err = ERROR_PROC_NOT_FOUND;
+                    ok = 0;
+                }
             }
             *iat = a;
         }

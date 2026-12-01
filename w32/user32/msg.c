@@ -650,6 +650,7 @@ static void mouse_event_at(int x, int y, int ev, int buttons)
             hit = HTNOWHERE;
     }
     if (ev < 0) {
+        track_mouse(t, hit);
         SendMessageA(t->h, WM_SETCURSOR, (WPARAM)t->h, MAKELPARAM(hit, WM_MOUSEMOVE));
         if (hit == HTCLIENT)
             post(t->h, WM_MOUSEMOVE, (WPARAM)mk_flags(buttons), MAKELPARAM(x - t->cr.left, y - t->cr.top));
@@ -885,6 +886,10 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
                 qhead = (qhead + 1) % QLEN;
                 qlen--;
                 note_keys(out);
+                if (!hooks_filter(out, 1)) {
+                    i--;
+                    continue;
+                }
             }
             return 1;
         }
@@ -1145,6 +1150,7 @@ void mouse_release(void) { mouse_btn &= ~1; }
 #define ENDED(p, t) (tid ? (t) == tid : (p) == pid)
 void msg_end(DWORD pid, DWORD tid)
 {
+    hooks_thread_end(pid, tid);
     for (int i = 0; i < qlen; i++)
         if (ENDED(qpid[(qhead + i) % QLEN], qtid[(qhead + i) % QLEN]))
             q[(qhead + i) % QLEN].hwnd = (HWND)1, qpid[(qhead + i) % QLEN] = qtid[(qhead + i) % QLEN] = 0;

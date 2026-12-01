@@ -1,0 +1,15 @@
+; SHELL32.DLL: the item ID list and allocator calls Windows 95/98 export
+; by ordinal only (the ordinals in the SDK documentation); the rest are
+; exported by name from the sources
+LIBRARY SHELL32.DLL
+EXPORTS
+ILFindLastID @16
+ILRemoveLastID @17
+ILClone @18
+ILIsEqual @21
+ILCombine @25
+ILGetSize @152
+ILFree @155
+ILCreateFromPathA @189
+SHFree @195
+SHAlloc @196
