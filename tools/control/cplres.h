@@ -6,7 +6,7 @@
 /* the window and the pages (in the order of the page numbers) */
 #define S_TITLE 1               /* Control Panel */
 #define S_TITLE_PAGE 2          /* Control Panel - %s */
-#define S_PAGE 10               /* + page: Display, Sound, Mouse, Drivers, Language */
+#define S_PAGE 10               /* + page: Display, Sound, Mouse, Drivers, Language, Game controllers */
 
 #define S_REG_PARTLY 20
 #define S_REG_WRITE 21
@@ -66,5 +66,20 @@
 #define S_LNG_CODEPAGES 89
 #define S_LNG_SAVED 90
 #define S_LNG_SAVED_CP 91
+
+#define S_JOY_LABEL 100
+#define S_JOY_NONE 101
+#define S_JOY_RUDDER 102
+#define S_JOY_CAL 103
+#define S_JOY_NEXT 104
+#define S_JOY_STATE 105
+#define S_JOY_UNPLUGGED 106
+#define S_JOY_NOTSET 107
+#define S_JOY_CENTER 108
+#define S_JOY_MOVE 109
+#define S_JOY_DONE 110
+#define S_JOY_SAVED 111
+#define S_JOY_NOBUTTON 112
+#define S_JOY_TYPE 120          /* + JOY_HW_* - 2: the predefined types */
 
 #endif
