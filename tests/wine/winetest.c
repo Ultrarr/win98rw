@@ -52,8 +52,10 @@ static int summary(const char *line, const char *test, int *run, int *fails, int
         return 0;
     p = strchr(p + 2 + n, ' ');
     int todo, flaky;
-    return p && sscanf(p, " %d tests executed (%d marked as todo, %d as flaky, %d failure%*[s]), %d skipped",
-                       run, &todo, &flaky, fails, skips) == 5;
+    if (!p || sscanf(p, " %d tests executed (%d marked as todo, %d as flaky, %d failure", run, &todo, &flaky, fails) != 4)
+        return 0;
+    p = strstr(p, "), ");           /* "1 failure), " or "2 failures), " */
+    return p && sscanf(p + 3, "%d skipped", skips) == 1;
 }
 
 /* how a test ended, from worst to best: NOSTART < TIMEOUT < CRASH < a count */
