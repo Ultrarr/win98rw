@@ -261,7 +261,8 @@ pm32:
         mov     cx, [code32]
         mov     edx, timer32
         int     31h
-        mov     esp, 0B0000100h         ; nothing is mapped there
+        mov     ss, [mem_sel]           ; the 1 MiB block, as a 32-bit stack
+        mov     esp, 80000000h          ; far past its end: nothing is mapped there
         sti
         mov     ecx, 40000000h
 .spin:  loop    .spin
