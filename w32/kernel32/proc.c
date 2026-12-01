@@ -180,15 +180,18 @@ static void run_hooks(void)
     cur->in_hooks = 0;
 }
 
-void *shared_alloc(u32 size, u32 *handle)
+/* reserve: address space only, for k32_commit (see dpmi_reserve) */
+void *shared_alloc_as(u32 size, u32 *handle, int reserve)
 {
-    u32 b = size, h = 0;
-    if (!have_vendor || vcall(0x304, &b, &h))
+    u32 b = size, c = (u32)reserve, h = 0;
+    if (!have_vendor || k32_vcall(0x304, &b, &c, NULL, &h, NULL))
         return NULL;
     if (handle)
         *handle = h;
     return (void *)b;
 }
+
+void *shared_alloc(u32 size, u32 *handle) { return shared_alloc_as(size, handle, 0); }
 
 /* address spaces of processes that have ended (not the running one) */
 u32 k32_reap_due;                   /* a process or thread has ended since the last reap */

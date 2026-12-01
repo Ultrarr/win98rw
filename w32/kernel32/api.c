@@ -750,9 +750,13 @@ EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD pr
     u32 a = (u32)addr & ~0xFFFu;
     if (a) {
         struct region *g = region_of(a);
-        if (g) {                        /* commit inside a reservation: all committed */
-            if (a + size > g->base + g->size) {
+        if (g) {                        /* inside a reservation */
+            if (size > g->base + g->size - a) {
                 SETERR(ERROR_INVALID_ADDRESS);
+                return NULL;
+            }
+            if ((type & MEM_COMMIT) && !k32_commit(a, (u32)addr - a + size, 1)) {
+                SETERR(ERROR_NOT_ENOUGH_MEMORY);
                 return NULL;
             }
             if (type & MEM_COMMIT)
@@ -774,7 +778,10 @@ EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD pr
         return NULL;
     }
     u32 len = ((u32)addr - a + size + 0xFFF) & ~0xFFFu;
-    u32 h, b = dpmi_alloc(a, len, &h);
+    /* a reservation alone takes address space; its pages get memory as
+     * they are committed (they can be touched before that, as before, but
+     * only committed ones are sure to find memory) */
+    u32 h, b = (type & MEM_COMMIT) ? dpmi_alloc(a, len, &h) : dpmi_reserve(a, len, &h);
     if (!b) {
         SETERR(a ? ERROR_INVALID_ADDRESS : ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
@@ -788,7 +795,6 @@ EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD pr
 
 EXPORT BOOL WINAPI VirtualFree(LPVOID addr, SIZE_T size, DWORD type)
 {
-    (void)size;
     struct region *g = region_of((u32)addr);
     if (!g) {
         SETERR(ERROR_INVALID_ADDRESS);
@@ -797,8 +803,17 @@ EXPORT BOOL WINAPI VirtualFree(LPVOID addr, SIZE_T size, DWORD type)
     if (type & MEM_RELEASE) {
         dpmi_free(g->handle);
         g->size = 0;
+    } else if (type & MEM_DECOMMIT) {   /* the pages give their memory back */
+        u32 a = (u32)addr & ~0xFFFu;
+        if (!size && a == g->base)
+            size = g->size;
+        if (size > g->base + g->size - a) {
+            SETERR(ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
+        k32_commit(a, (u32)addr - a + size, 0);
     }
-    return TRUE;                        /* MEM_DECOMMIT: stays committed */
+    return TRUE;
 }
 
 EXPORT BOOL WINAPI VirtualProtect(LPVOID a, SIZE_T n, DWORD prot, PDWORD old)
@@ -836,27 +851,45 @@ EXPORT SIZE_T WINAPI VirtualQuery(LPCVOID a, PMEMORY_BASIC_INFORMATION mi, SIZE_
     return sizeof *mi;
 }
 
-/* Heaps: a list of arenas, each a list of blocks with a 16-byte header. */
+/* Heaps: a list of arenas, each a list of blocks with a 16-byte header.
+ *
+ * An arena is address space (dpmi_reserve); memory is committed to it as
+ * blocks are handed out, so a heap costs what the program uses of it and
+ * not the megabyte of the arena. Headers and the bodies of used blocks
+ * are always committed. A free block's `used` is BLK_FREE plus how many
+ * bytes at the start of its body are committed. */
 struct blk { u32 size; u32 used; struct blk *next, *prev; };  /* size without header */
 struct heap { u32 magic, flags; struct blk *first; struct heap *next; };
 #define HEAP_MAGIC 0x50414548u
 #define ARENA (1u << 20)
+#define BLK_FREE 0x80000000u
+#define ARENA_FIRST 0x4000u         /* committed with a new arena */
+#define ARENA_STEP 0x10000u         /* and at least this much more when it runs out */
+#define blk_free(b) (((b)->used & BLK_FREE) != 0)
+#define blk_have(b) ((b)->used & ~BLK_FREE)
 
 /* HEAP_SHARED_: in the shared arena, for every process */
-static u32 heap_mem(u32 flags, u32 len, u32 *h)
+static u32 heap_mem(u32 flags, u32 len, u32 *h, int reserve)
 {
-    return flags & HEAP_SHARED_ ? (u32)shared_alloc(len, h) : dpmi_alloc(0, len, h);
+    if (flags & HEAP_SHARED_)
+        return (u32)shared_alloc_as(len, h, reserve);
+    return reserve ? dpmi_reserve(0, len, h) : dpmi_alloc(0, len, h);
 }
 
 static struct blk *arena_new(struct heap *hp, u32 need)
 {
     u32 len = need + sizeof(struct blk) * 2 > ARENA ? (need + sizeof(struct blk) * 2 + 0xFFFF) & ~0xFFFFu : ARENA;
-    u32 h, a = heap_mem(hp->flags, len, &h);
+    u32 h, a = heap_mem(hp->flags, len, &h, 1);
     if (!a)
         return NULL;
+    u32 have = k32_have_vendor() ? ARENA_FIRST : len;
+    if (!k32_commit(a, have, 1)) {
+        dpmi_free(h);
+        return NULL;
+    }
     struct blk *b = (struct blk *)a;
     b->size = len - sizeof *b;
-    b->used = 0;
+    b->used = BLK_FREE | (have - sizeof *b);
     b->prev = NULL;
     b->next = hp->first;          /* arenas are not merged with each other */
     if (hp->first)
@@ -878,7 +911,7 @@ static struct heap *heap_of(HANDLE h)
 EXPORT HANDLE WINAPI HeapCreate(DWORD flags, SIZE_T init, SIZE_T max)
 {
     (void)init; (void)max;
-    u32 h, a = heap_mem(flags, 0x1000, &h);
+    u32 h, a = heap_mem(flags, 0x1000, &h, 0);
     if (!a) {
         SETERR(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
@@ -926,14 +959,33 @@ EXPORT LPVOID WINAPI HeapAlloc(HANDLE h, DWORD flags, SIZE_T n)
     u32 need = (n + 15) & ~15u;
     if (!need)
         need = 16;
+    if (n >= BLK_FREE) {
+        SETERR(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
     for (int pass = 0; pass < 2; pass++) {
         for (struct blk *b = hp->first; b; b = b->next) {
-            if (b->used || b->size < need)
+            if (!blk_free(b) || b->size < need)
                 continue;
-            if (b->size >= need + sizeof *b + 32) {     /* split */
+            int split = b->size >= need + sizeof *b + 32;
+            /* what must be committed: the body, or the part handed out
+             * and the header of the rest */
+            u32 have = blk_have(b), want = split ? need + sizeof *b : b->size;
+            if (want > have) {
+                u32 to = (want + ARENA_STEP - 1) & ~(ARENA_STEP - 1);
+                if (to > b->size)
+                    to = b->size;
+                if (!k32_commit((u32)(b + 1) + have, to - have, 1)) {
+                    to = want;          /* no room to grow ahead: just this block */
+                    if (!k32_commit((u32)(b + 1) + have, to - have, 1))
+                        continue;       /* no memory: another block may have some */
+                }
+                have = to;
+            }
+            if (split) {
                 struct blk *r = (struct blk *)((u8 *)(b + 1) + need);
                 r->size = b->size - need - sizeof *b;
-                r->used = 0;
+                r->used = BLK_FREE | (have - need - sizeof *b);
                 r->next = b->next;
                 r->prev = b;
                 if (b->next)
@@ -960,7 +1012,7 @@ static struct blk *blk_of(LPCVOID p) { return p ? (struct blk *)p - 1 : NULL; }
  * does not fault), and a freed block is not freed twice. */
 static int heap_block(const struct blk *b)
 {
-    return !((u32)b & 15) && b->used && !((u32)b->next & 15) && !((u32)b->prev & 15) &&
+    return !((u32)b & 15) && b->used && !blk_free(b) && !((u32)b->next & 15) && !((u32)b->prev & 15) &&
            (!b->next || b->next->prev == b) && (!b->prev || b->prev->next == b);
 }
 
@@ -976,17 +1028,20 @@ EXPORT BOOL WINAPI HeapFree(HANDLE h, DWORD flags, LPVOID p)
         SETERR(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    b->used = 0;
+    b->used = BLK_FREE | b->size;       /* its body stays committed */
     /* merge with free neighbours that are adjacent in memory */
-    if (b->next && !b->next->used && (u8 *)(b + 1) + b->size == (u8 *)b->next) {
+    if (b->next && blk_free(b->next) && (u8 *)(b + 1) + b->size == (u8 *)b->next) {
         struct blk *n = b->next;
+        b->used += sizeof *n + blk_have(n);
         b->size += n->size + sizeof *n;
         b->next = n->next;
         if (n->next)
             n->next->prev = b;
     }
-    if (b->prev && !b->prev->used && (u8 *)(b->prev + 1) + b->prev->size == (u8 *)b) {
+    if (b->prev && blk_free(b->prev) && (u8 *)(b->prev + 1) + b->prev->size == (u8 *)b) {
         struct blk *pv = b->prev;
+        if (blk_have(pv) == pv->size)
+            pv->used += sizeof *b + blk_have(b);
         pv->size += b->size + sizeof *b;
         pv->next = b->next;
         if (b->next)
@@ -1759,10 +1814,19 @@ u32 k32_run_exe(struct module *m)
     if (nt->OptionalHeader.Subsystem != IMAGE_SUBSYSTEM_WINDOWS_CUI &&
         nt->OptionalHeader.Subsystem != IMAGE_SUBSYSTEM_WINDOWS_GUI)
         return 254;
-    u32 ss = nt->OptionalHeader.SizeOfStackReserve;
+    /* the stack is address space of the size the program reserves; the
+     * part it commits (at least 64 KiB) is sure to have memory */
+    u32 ss = (nt->OptionalHeader.SizeOfStackReserve + 0xFFF) & ~0xFFFu;
     if (ss < 0x10000) ss = 0x10000;
     if (ss > 0x400000) ss = 0x400000;
-    u32 h, st = dpmi_alloc(0, ss, &h);
+    u32 sc = (nt->OptionalHeader.SizeOfStackCommit + 0xFFF) & ~0xFFFu;
+    if (sc < 0x10000) sc = 0x10000;
+    if (sc > ss) sc = ss;
+    u32 h, st = dpmi_reserve(0, ss, &h);
+    if (st && !k32_commit(st + ss - sc, sc, 1)) {
+        dpmi_free(h);
+        st = 0;
+    }
     if (!st)
         return 252;
     struct teb *t = &k32_self()->teb;

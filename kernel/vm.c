@@ -968,13 +968,26 @@ void vm_irq1(struct regs *r)
 
 /* ------------------------------------------------------ create / exit */
 
+/* The instance data page and the screen copy of a VM that shares the
+ * CPU with others; 0 (and nothing kept) if there is no memory. */
 static int ensure_extra(struct vm *v)
 {
+    if (v->inst && v->shadow[0])
+        return 1;
+    u32 f[9], n = 0;
+    while (n < 9 && (f[n] = frame_alloc()))
+        n++;
+    if (n < 9) {
+        while (n)
+            frame_free(f[--n]);
+        return 0;
+    }
     if (!v->inst)
-        v->inst = P2V(frame_alloc());
-    if (!v->shadow[0])
-        for (u32 i = 0; i < 8; i++)
-            v->shadow[i] = frame_alloc();
+        v->inst = P2V(f[8]);
+    else
+        frame_free(f[8]);
+    for (u32 i = 0; i < 8; i++)
+        v->shadow[i] = f[i];
     return 1;
 }
 
@@ -1028,9 +1041,18 @@ static void vm_fork(struct regs *r)
     u32 id = c->id;
     memset(c, 0, sizeof *c);
     c->id = id;
-    ensure_extra(p);
-    ensure_extra(c);
-    c->pt = frame_alloc();
+    if (!ensure_extra(p) || !ensure_extra(c) || !(c->pt = frame_alloc())) {
+        if (c->inst) {              /* no memory: the caller gets an error */
+            frame_free(V2P(c->inst));
+            for (u32 i = 0; i < 8; i++)
+                frame_free(c->shadow[i]);
+        }
+        frame_free_contig(phys, n);
+        memset(c, 0, sizeof *c);
+        c->id = id;
+        api_fail(r, 5);
+        return;
+    }
     memcpy(P2V(c->pt), P2V(p->pt), 4096);
     u32 *pt = P2V(c->pt);
     for (u32 i = 0; i < n; i++) {
@@ -1492,7 +1514,7 @@ void vm_init(void)
     v->vbase[1] = 0x70;
     vm_cur = vm_focus = v;
     vm_count = 1;
-    scratch = frame_alloc();
+    scratch = frame_must();
     inst_init();
     ebda_init();
     fpu_init();

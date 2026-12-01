@@ -152,6 +152,36 @@ start:
         cmp     ax, 1
         CHECK   ne, 9
 
+        mov     ah, 09h                 ; 10: growing a block past free memory fails
+        mov     dx, 64
+        call    far [xms]
+        cmp     ax, 1
+        CHECK   ne, 10
+        mov     [hnd], dx
+        mov     ah, 0Fh
+        mov     bx, [free0]
+        inc     bx
+        call    far [xms]
+        test    ax, ax
+        CHECK   nz, 10
+        cmp     bl, 0A0h
+        CHECK   ne, 10
+        mov     ah, 0Fh                 ; the block is as it was and can still grow
+        mov     bx, 128
+        mov     dx, [hnd]
+        call    far [xms]
+        cmp     ax, 1
+        CHECK   ne, 10
+        mov     ah, 0Ah
+        mov     dx, [hnd]
+        call    far [xms]
+        cmp     ax, 1
+        CHECK   ne, 10
+        mov     ah, 08h
+        call    far [xms]
+        cmp     dx, [free0]
+        CHECK   ne, 10
+
         mov     si, msg_pass
         call    print
         xor     al, al
@@ -169,6 +199,7 @@ msg_f6     db 'FAIL 6: lock/unlock failed', 13, 10, 0
 msg_f7     db 'FAIL 7: free failed or leaked', 13, 10, 0
 msg_f8     db 'FAIL 8: A20/HMA switching wrong', 13, 10, 0
 msg_f9     db 'FAIL 9: HMA request/release failed', 13, 10, 0
+msg_f10    db 'FAIL 10: resize past free memory', 13, 10, 0
 msg_pass   db 'XMSTEST: PASS', 13, 10, 0
            align 4
 xms        dd 0

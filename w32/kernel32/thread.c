@@ -157,9 +157,14 @@ EXPORT HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES sa, SIZE_T size, LPTHREA
         return NULL;
     }
     if (!size)
-        size = 0x40000;                 /* committed at once: kept small (our choice) */
+        size = 0x40000;
     size = (size + 0xFFFF) & ~0xFFFFu;
-    u32 h, st = dpmi_alloc(0, size, &h);
+    /* address space; the top 64 KiB are sure to have memory */
+    u32 h, st = size > 0x7FFF0000u ? 0 : dpmi_reserve(0, size, &h);
+    if (st && !k32_commit(st + size - 0x10000, 0x10000, 1)) {
+        dpmi_free(h);
+        st = 0;
+    }
     if (!st) {
         SETERR(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;

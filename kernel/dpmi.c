@@ -455,12 +455,20 @@ static u32 lin_take(u32 npages)
     return lin;
 }
 
-/* want: a fixed address, 0 for any private one, 1 for any shared one */
-static int mem_alloc_at(u32 size, u32 want, u32 *lin)
+/* Frames a new block leaves for the kernel's own needs (page tables,
+ * its heap, new address spaces). */
+#define KERNEL_SPARE 64u
+
+/* want: a fixed address, 0 for any private one, 1 for any shared one.
+ * committed: every page has a frame promised, so the block must fit in
+ * free memory; else it is address space whose pages get frames when they
+ * are committed (vendor API 305h) or, while memory lasts, touched. */
+static int mem_alloc_at(u32 size, u32 want, int committed, u32 *lin)
 {
     u32 npages = (size + 4095) / 4096;
     int b = block_new();
-    if (b < 0 || !npages || npages + 64 > mm_free_frames())
+    if (b < 0 || !npages || size > 0xFFFFF000u ||
+        (committed && npages + KERNEL_SPARE > mm_free_frames()))
         return 0;
     if (want > 1) {
         if ((want & 0xFFF) ||
@@ -471,7 +479,11 @@ static int mem_alloc_at(u32 size, u32 want, u32 *lin)
     } else if (!(want = want ? shared_take(npages) : lin_take(npages)))
         return 0;
     for (u32 p = 0; p < npages; p++)
-        mm_map_demand(want + p * 4096, 1);
+        if (!mm_map_demand(want + p * 4096, 1, committed)) {
+            while (p)               /* no memory for the page tables */
+                mm_unmap(want + --p * 4096);
+            return 0;
+        }
     blocks[b].lin = want;
     blocks[b].size = size;
     blocks[b].npages = npages;
@@ -482,7 +494,19 @@ static int mem_alloc_at(u32 size, u32 want, u32 *lin)
     return b + 1;
 }
 
-static int mem_alloc(u32 size, u32 *lin) { return mem_alloc_at(size, 0, lin); }
+/* [lin, lin + npages pages) lies in one block of memory the caller owns */
+static int block_holds(u32 lin, u32 npages)
+{
+    for (int b = 0; b < blocks_top; b++)
+        if (blocks[b].used && !blocks[b].phys_map &&
+            (blocks[b].as == AS_SHARED || blocks[b].as == cur_as) &&
+            lin >= blocks[b].lin && npages <= blocks[b].npages &&
+            (lin - blocks[b].lin) / 4096 <= blocks[b].npages - npages)
+            return 1;
+    return 0;
+}
+
+static int mem_alloc(u32 size, u32 *lin) { return mem_alloc_at(size, 0, 1, lin); }
 
 static void mem_free(int b)
 {
@@ -510,15 +534,22 @@ static void as_switch(u32 a)
     cur_as = a;
 }
 
+/* 0: none free, or no memory */
 static u32 as_new(void)
 {
-    if (!as_tab[0].pdes)
-        as_tab[0].pdes = P2V(frame_alloc());
+    u32 f;
+    if (!as_tab[0].pdes) {
+        if (!(f = frame_alloc()))
+            return 0;
+        as_tab[0].pdes = P2V(f);
+    }
     for (u32 a = 1; a < MAX_AS; a++)
         if (!as_tab[a].used) {
+            if (!(f = frame_alloc()))
+                return 0;
             as_tab[a].used = 1;
             as_tab[a].lin_next = CLIENT_LIN_BASE;
-            as_tab[a].pdes = P2V(frame_alloc());    /* zeroed: nothing mapped */
+            as_tab[a].pdes = P2V(f);    /* zeroed: nothing mapped */
             return a;
         }
     return 0;
@@ -739,7 +770,14 @@ static int exc_deliver(struct regs *r)
  *   302h  free address space EBX (not the current one)
  *   303h  EBX = the current address space
  *   304h  shared memory of EBX bytes: EBX = address, ESI = DPMI handle
- *         (free it with INT 31h AX=0502h)
+ *         (free it with INT 31h AX=0502h); ECX bit 0 = not committed
+ *   305h  commit (EDX = 1) or decommit (EDX = 0) the pages of ECX bytes
+ *         at EBX, inside one memory block: EAX = 0, or 8 when there is
+ *         no memory to commit them. A block of INT 31h AX=0504h with EDX
+ *         bit 0 clear, or of 304h with ECX bit 0 set, starts uncommitted:
+ *         its pages still read as zero when touched, but only committed
+ *         ones are sure to get memory; a touch that finds none is a page
+ *         fault of the program. Decommitted pages give their memory back.
  * and threads (r is the caller's frame just after the vendor stub's INT):
  *   310h  new thread in address space EDX (-1: the current one), running:
  *         CS:EIP = the caller's CS:EBX, ESP = ECX, FS = ESI, EAX = EDI,
@@ -946,10 +984,19 @@ static void as_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     case 0x304: {
-        u32 lin, h = (u32)mem_alloc_at(a, 1, &lin);
+        u32 lin, h = (u32)mem_alloc_at(a, 1, !(r->ecx & 1), &lin);
         if (!h) { r->eax = 8; return; }
         r->ebx = lin;
         r->esi = h;
+        r->eax = 0;
+        return;
+    }
+    case 0x305: {
+        u32 lin = a & ~0xFFFu, n = ((a & 0xFFF) + r->ecx + 4095) / 4096;
+        if (!r->ecx || (a & 0xFFF) + r->ecx < r->ecx || !block_holds(lin, n)) break;
+        if (!(r->edx & 1))
+            mm_decommit(lin, n);
+        else if (!mm_commit(lin, n, KERNEL_SPARE)) { r->eax = 8; return; }
         r->eax = 0;
         return;
     }
@@ -1280,7 +1327,8 @@ static void int31(struct regs *r)
         break;
     }
     case 0x0504: {                  /* DPMI 1.0: allocate linear block, EBX = address or 0 */
-        u32 lin, h = r->ebx == 1 ? 0 : (u32)mem_alloc_at(r->ecx, r->ebx, &lin);
+        /* EDX bit 0: committed, as DPMI 1.0 has it */
+        u32 lin, h = r->ebx == 1 ? 0 : (u32)mem_alloc_at(r->ecx, r->ebx, r->edx & 1, &lin);
         if (!h) { err(r, r->ebx ? 0x8012 : 0x8013); break; }
         r->ebx = lin;
         r->esi = h;
@@ -1316,8 +1364,15 @@ static void int31(struct regs *r)
         int b = block_new();
         u32 lin = b < 0 || !size ? 0 : shared_take(npages);
         if (!lin) { err(r, 0x8021); break; }
-        for (u32 p = 0; p < npages; p++)
-            mm_map_user(lin + p * 4096, (phys & ~0xFFFu) + p * 4096, 1);
+        u32 p = 0;
+        while (p < npages && mm_map_user(lin + p * 4096, (phys & ~0xFFFu) + p * 4096, 1))
+            p++;
+        if (p < npages) {           /* no memory for the page tables */
+            while (p)
+                mm_unmap(lin + --p * 4096);
+            err(r, 0x8013);
+            break;
+        }
         blocks[b].lin = lin; blocks[b].size = size; blocks[b].npages = npages;
         blocks[b].used = 1; blocks[b].phys_map = 1; blocks[b].as = AS_SHARED;
         v = lin + off;
@@ -1785,7 +1840,7 @@ int dpmi_int2f(struct regs *r)
 
 void dpmi_init(void)
 {
-    u32 f = frame_alloc();
+    u32 f = frame_must();
     u8 *p = P2V(f);
     for (u32 v = 0; v < 256; v++) {     /* default PM vectors: INT 30h -> #GP */
         p[v * 4] = 0xCD;

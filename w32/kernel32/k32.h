@@ -53,6 +53,8 @@ void nls_name_from_dos(char *s);
 
 /* DPMI */
 u32 dpmi_alloc(u32 addr, u32 size, u32 *handle);   /* linear or 0 */
+u32 dpmi_reserve(u32 addr, u32 size, u32 *handle); /* not committed */
+int k32_commit(u32 lin, u32 size, int on);          /* 0 if no memory */
 void dpmi_free(u32 handle);
 u16 dpmi_sel(u32 base, u32 limit, u16 rights);
 
@@ -176,6 +178,7 @@ void proc_exit(u32 code) __attribute__((noreturn));
 void proc_kill(struct proc *p, u32 code);
 void proc_release(struct proc *p);  /* a handle to it is closed */
 void *shared_alloc(u32 size, u32 *handle);
+void *shared_alloc_as(u32 size, u32 *handle, int reserve);
 u32 k32_ms(void);                   /* milliseconds since boot (kernel clock) */
 u64 k32_counts(void);               /* PIT counts since boot */
 void k32_yield(void);
