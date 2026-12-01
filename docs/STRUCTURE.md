@@ -71,7 +71,7 @@ is no longer shared.
 |---|---|---|
 | `loader/` | `W98RW.COM`, the loader started from DOS | NASM |
 | `kernel/` | `W98RW.SYS`, the kernel that replaces VMM32 | C + NASM, `i686-elf-gcc`, `-march=i486` |
-| `common/` | shared by the kernel, Win32 and the host tools: `reg.c` registry tree and REGEDIT4 text, `creg.c` CREG hive files, `ini.c` INI files, `regstore.c` the registry for the tools (the live one or hive files), `joy.c` game port joysticks: decoding the port's timing, the axes of each joystick type, scaling with the calibration | C |
+| `common/` | shared by the kernel, Win32 and the host tools: `reg.c` registry tree and REGEDIT4 text, `creg.c` CREG hive files, `ini.c` INI files, `regstore.c` the registry for the tools (the live one or hive files), `joy.c` decoding the game port's timing, `joymap.c` the axes of each joystick type, scaling with the calibration | C |
 | `w32/` | the Win32 layer: `W32RUN.COM` and the system DLLs | C, `i686-w64-mingw32-gcc` |
 | `w16/` | `W16HOST.DLL`: Win16 host for native 16-bit drivers | C + GAS |
 | `shell/` | `SHELL.EXE` (`shell.c`, `shell.rc`) and `SHELL.INI` | C (MinGW) |

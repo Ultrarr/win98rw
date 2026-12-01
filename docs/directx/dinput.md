@@ -27,7 +27,7 @@ choice" in the code and listed below.
               joysticks ─────────────────┤                               joy.c
                                          │
  WINMM joy*: configuration and calibration from the registry     w32/winmm/joy.c
-   decode, joystick types, scaling                                       common/joy.c
+   decode, joystick types, scaling                          common/joy.c, joymap.c
                                          │
  kernel: input queue (vendor API 410h-414h)                              kernel/input.c
    keys from port 60h as the focused VM gets them (VKD's trap)
@@ -72,7 +72,7 @@ port and DINPUT reads the driver's motion counters (INT 33h AX=0Bh,
 mickeys) and buttons through USER32's `W98RW_MouseRaw`, at each poll
 (our choice: two PS/2 drivers would fight over the port).
 
-### Joysticks (`kernel/input.c`, `common/joy.c`, `w32/winmm/joy.c`, `joy.c`)
+### Joysticks (`kernel/input.c`, `common/joy.c` and `joymap.c`, `w32/winmm/joy.c`, `joy.c`)
 
 - **The game port.** Writing to port 201h starts one timer per axis; bits
   0 to 3 read 1 until the timer of joystick 1 X, 1 Y, 2 X, 2 Y runs out,
