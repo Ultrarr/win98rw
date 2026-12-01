@@ -204,7 +204,10 @@ Win32 program that works through our `KERNEL32.DLL` (including two child
 processes, threads, events, mutexes, semaphores, critical sections,
 preemption of a thread that calls nothing, and structured exceptions:
 handlers, RtlUnwind, a child process that crashes). Expect
-`W32TEST: PASS`. `CRTTEST` (an ordinary C program through our
+`W32TEST: PASS`. The loader checks (a DLL that refuses to load, one
+whose import is missing, unloading by `FreeLibrary`) need `W32TDLL.DLL`
+and `W32TDL2.DLL`, which are only on `test.img`; without them W32TEST
+says `no W32TDLL.DLL, loader checks skipped`. `CRTTEST` (an ordinary C program through our
 `MSVCRT.DLL`) runs only on `test.img`: there is no room for it on
 1.44 MB. Last comes `W32RUN GUITEST`: a windowed program through our
 `USER32.DLL` and `GDI32.DLL`. The screen switches to 640x480 graphics

@@ -434,6 +434,44 @@ static void memory_test(void)
         fail(62, "memory lost");
 }
 
+/* ------------------------------------------------------------- loader */
+
+/* A load that fails leaves nothing behind (the next one fails the same
+ * way instead of finding half a module), and FreeLibrary unloads. The
+ * DLLs are on the test image only. */
+static void loader_test(void)
+{
+    typedef int (*count_t)(void);
+    if (GetFileAttributesA("W32TDLL.DLL") == INVALID_FILE_ATTRIBUTES) {
+        say("W32TEST: no W32TDLL.DLL, loader checks skipped\r\n");
+        return;
+    }
+    SetEnvironmentVariableA("W32TDLL", "1");    /* its DllMain returns FALSE */
+    for (int i = 0; i < 2; i++) {
+        SetLastError(0);
+        if (LoadLibraryA("W32TDLL.DLL") || GetLastError() != ERROR_DLL_INIT_FAILED ||
+            GetModuleHandleA("W32TDLL.DLL"))
+            fail(66, "a DLL whose DllMain fails must not stay loaded");
+    }
+    SetEnvironmentVariableA("W32TDLL", NULL);
+    for (int i = 0; i < 2; i++)
+        if (LoadLibraryA("W32TDL2.DLL") || GetModuleHandleA("W32TDL2.DLL"))
+            fail(67, "a DLL whose import is missing must not stay loaded");
+    HMODULE h = LoadLibraryA("W32TDLL.DLL");
+    count_t c = h ? (count_t)GetProcAddress(h, "TdllCount") : NULL;
+    if (!c || c() != 1 || c() != 2)
+        fail(68, "LoadLibrary after failed loads");
+    if (LoadLibraryA("W32TDLL.DLL") != h || !FreeLibrary(h) || GetModuleHandleA("W32TDLL.DLL") != h || c() != 3)
+        fail(69, "a DLL loaded twice stays after one FreeLibrary");
+    if (!FreeLibrary(h) || GetModuleHandleA("W32TDLL.DLL"))
+        fail(70, "the last FreeLibrary unloads");
+    h = LoadLibraryA("W32TDLL.DLL");
+    c = h ? (count_t)GetProcAddress(h, "TdllCount") : NULL;
+    if (!c || c() != 1)
+        fail(71, "a DLL loaded again starts fresh");
+    FreeLibrary(h);
+}
+
 void __stdcall start(void)
 {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -588,6 +626,7 @@ void __stdcall start(void)
     threads_test();
     seh_test();
     memory_test();
+    loader_test();
 
     /* a fault nobody takes ends only that process */
     char c3[24] = "W32TEST.EXE /C3";
