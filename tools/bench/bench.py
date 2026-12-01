@@ -29,7 +29,7 @@ METRICS = [
     ("idle_cpu_pct", "CPU taken by the idle system", "%", 1, None, 1.0),
     ("launch_exit_ms", "Start and exit of a Win32 program", "ms", 1, 0.05, 1),
     ("launch_window_ms", "Start of a program that opens a window", "ms", 1, 0.05, 1),
-    ("launch_fm_ms", "Start of FM.EXE until its window answers", "ms", 1, 0.05, 1),
+    ("launch_fm_ready_ms", "Start of FM.EXE until it is ready for input", "ms", 1, 0.05, 1),
     ("ui_window_ms", "Create, paint and close a window", "ms", 2, 0.05, 0.1),
     ("ui_post_us", "PostMessage + GetMessage round trip", "µs", 1, 0.05, 0.5),
     ("ui_send_us", "SendMessage to the shell (another process)", "µs", 1, 0.05, 1),
@@ -67,7 +67,7 @@ def parse_log(path, shift, ram_mb):
         elif line.startswith("LAUNCH "):
             d = kv(line)
             for k, v in (("exit_us", "launch_exit_ms"), ("window_us", "launch_window_ms"),
-                         ("fm_us", "launch_fm_ms")):
+                         ("fm_ready_us", "launch_fm_ready_ms")):
                 if d.get(k) == "hung":
                     r.setdefault("hung", []).append(v)
                 elif float(d.get(k, 0)) > 0:

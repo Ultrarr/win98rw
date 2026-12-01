@@ -192,7 +192,10 @@ static void launch_text(char *buf, unsigned long long t)
 }
 
 /* FM.EXE (the win98rw file manager, also a plain Win95/98 program): from
- * CreateProcess until its main window exists and answers a message */
+ * CreateProcess until it has started, painted its window and waits for
+ * input (WaitForInputIdle), and the window answers a message. Not "until
+ * the window exists": how early another program sees a new window depends
+ * on when the scheduler lets it look, not on how long the start takes. */
 static unsigned long long run_fm(const char *dir)
 {
     char line[MAX_PATH + 16];
@@ -210,9 +213,11 @@ static unsigned long long run_fm(const char *dir)
     t0 = now_ns();
     if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
         return 0;
+    WaitForInputIdle(pi.hProcess, 30000);
     while (!w && now_ns() - t0 < 30000000000ull) {
-        Sleep(0);
         w = FindWindowA("FMMain", NULL);
+        if (!w)
+            Sleep(0);
     }
     if (w)
         SendMessageA(w, WM_NULL, 0, 0);
@@ -248,7 +253,7 @@ static void bench_launch(const char *self, const char *dir)
     launch_text(a, con);
     launch_text(b, gui);
     launch_text(c, fm);
-    wsprintfA(buf, "LAUNCH exit_us=%s window_us=%s fm_us=%s\r\n", a, b, c);
+    wsprintfA(buf, "LAUNCH exit_us=%s window_us=%s fm_ready_us=%s\r\n", a, b, c);
     emit(buf);
 }
 

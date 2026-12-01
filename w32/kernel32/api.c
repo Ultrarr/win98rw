@@ -1032,6 +1032,16 @@ EXPORT HANDLE WINAPI GetCurrentProcess(void) { return (HANDLE)0x7FFFFFFF; }
 EXPORT DWORD WINAPI GetCurrentProcessId(void) { return cur->pid; }
 
 
+/* win98rw, for USER32's WaitForInputIdle: the id of the running process
+ * behind a handle, 0 if it has ended or is no Win32 process */
+EXPORT DWORD WINAPI W98RW_ProcessId(HANDLE p)
+{
+    if (p == GetCurrentProcess())
+        return cur->pid;
+    struct proc *q = h_get(p, H_PROC) ? proc_of(p) : NULL;
+    return q && q->state == P_RUN ? q->pid : 0;
+}
+
 EXPORT BOOL WINAPI GetExitCodeProcess(HANDLE p, LPDWORD c)
 {
     if (p == GetCurrentProcess()) {

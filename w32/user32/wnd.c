@@ -13,6 +13,7 @@
 #include "user.h"
 
 static struct wnd *wins[MAX_WND];
+static int wins_top = 1;        /* no slot from here on was ever used: scans stop here */
 struct wnd *desktop;
 struct wnd *active_w, *focus_w, *capture_w;
 static struct cls *classes;
@@ -343,13 +344,14 @@ void invalidate(struct wnd *w, const RECT *cl, int erase, int children)
     }
 }
 
-static void expose_w(struct wnd *w, const RECT *r)
+/* w itself, without its children, has to repaint what of r is its own */
+static int expose_self(struct wnd *w, const RECT *r)
 {
     if (!ISVIS(w) || w->iconic)
-        return;
+        return 0;
     RECT x;
     if (!rc_and(&x, r, &w->wr))
-        return;
+        return 0;
     if (x.left < w->cr.left || x.top < w->cr.top || x.right > w->cr.right || x.bottom > w->cr.bottom)
         w->need_nc = 1;
     RECT c;
@@ -361,6 +363,13 @@ static void expose_w(struct wnd *w, const RECT *r)
         rc_union(&w->upd, &w->upd, &c);
         w->upd_erase = 1;
     }
+    return 1;
+}
+
+static void expose_w(struct wnd *w, const RECT *r)
+{
+    if (!expose_self(w, r))
+        return;
     for (struct wnd *ch = w->child; ch; ch = ch->next)
         expose_w(ch, r);
 }
@@ -370,6 +379,28 @@ void expose(const RECT *r)
     wake(0);                        /* whoever has windows there paints */
     if (desktop)
         expose_w(desktop, r);
+}
+
+/* w no longer covers r (it moved, shrank or was hidden): its parent and the
+ * windows under it repaint there. The windows above it never showed
+ * through, so they are left alone: closing a window does not repaint the
+ * taskbar. all: w also changed its place in the Z order, so any of its
+ * siblings may have been under it. */
+static void expose_under(struct wnd *w, const RECT *r, int all)
+{
+    struct wnd *p = w->parent;
+    if (!p) {
+        expose(r);
+        return;
+    }
+    wake(0);
+    for (struct wnd *a = p; a; a = a->parent)       /* a hidden parent shows nothing */
+        if (!ISVIS(a) || a->iconic)
+            return;
+    expose_self(p, r);
+    for (struct wnd *s = all ? p->child : w->next; s; s = s->next)
+        if (s != w)
+            expose_w(s, r);
 }
 
 /* a window of this process (or the desktop) that needs painting */
@@ -894,7 +925,7 @@ EXPORT BOOL WINAPI SetWindowPos(HWND h, HWND after, int x, int y, int cx, int cy
     int now_vis = visible_chain(w);
     if (!(f & SWP_NOREDRAW)) {
         if (was_vis && (moved || sized || !now_vis || (f & SWP_FRAMECHANGED)))
-            expose(&old);
+            expose_under(w, &old, zchanged);
         if (now_vis && (moved || sized || !was_vis || zchanged || (f & SWP_FRAMECHANGED)))
             repaint_whole(w);
     }
@@ -1065,6 +1096,8 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
     if (w->nextra)
         w->extra = mem_alloc((unsigned)w->nextra);
     wins[i] = w;
+    if (i >= wins_top)
+        wins_top = i + 1;
     w->h = I2H(i);
     w->cls = c;
     w->pid = ME();
@@ -1176,7 +1209,7 @@ EXPORT BOOL WINAPI DestroyWindow(HWND h)
     if (!w || w == desktop || w->destroying)
         return FALSE;
     /* owned windows go first */
-    for (int i = 1; i < MAX_WND; i++)
+    for (int i = 1; i < wins_top; i++)
         if (wins[i] && wins[i]->owner == w && !wins[i]->destroying)
             DestroyWindow(wins[i]->h);
     int was_vis = visible_chain(w);
@@ -1222,7 +1255,7 @@ EXPORT BOOL WINAPI ShowWindow(HWND h, int cmd)
             RECT r = w->wr;
             w->iconic = 1;
             w->style |= WS_MINIMIZE | WS_VISIBLE;
-            expose(&r);
+            expose_under(w, &r, 0);
             if (w == active_w) {
                 struct wnd *n = NULL;
                 for (struct wnd *s = desktop->child; s; s = s->next)
@@ -1271,7 +1304,11 @@ EXPORT BOOL WINAPI ShowWindow(HWND h, int cmd)
         SendMessageA(h, WM_SHOWWINDOW, TRUE, 0);
         int noact = cmd == SW_SHOWNA || cmd == SW_SHOWNOACTIVATE || cmd == SW_SHOWMINNOACTIVE ||
                     (w->style & WS_CHILD) || (w->exstyle & WS_EX_NOACTIVATE);
-        SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | (noact ? SWP_NOACTIVATE : 0));
+        /* shown first and activated below, so that the shell hears of the
+         * new window before it hears that it is the active one */
+        SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        if (!W(h))
+            return was;
         if (SHELL_TOP(w) && !w->shell) {
             w->shell = 1;
             shell_notify(HSHELL_WINDOWCREATED, h);
@@ -1671,7 +1708,7 @@ EXPORT LONG WINAPI SetWindowLongA(HWND h, int i, LONG v)
         SendMessageA(h, WM_STYLECHANGED, GWL_STYLE, (LPARAM)&ss);
         if (vis) {
             if (w->style & WS_VISIBLE) repaint_whole(w);
-            else expose(&w->wr);
+            else expose_under(w, &w->wr, 0);
         }
         return o;
     }
@@ -2007,7 +2044,7 @@ LRESULT wsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp)
 static void end_windows(DWORD pid, DWORD tid)
 {
     u8 doomed[MAX_WND];
-    for (int i = 1; i < MAX_WND; i++) {
+    for (int i = 1; i < wins_top; i++) {
         struct wnd *w = wins[i];
         doomed[i] = w && GONE(w);
         if (!doomed[i])
@@ -2019,7 +2056,7 @@ static void end_windows(DWORD pid, DWORD tid)
     msg_end(pid, tid);
     for (int again = 1; again; ) {
         again = 0;
-        for (int i = 1; i < MAX_WND; i++) {
+        for (int i = 1; i < wins_top; i++) {
             struct wnd *w = wins[i];
             if (w && doomed[i] && !w->destroying &&
                 (w->parent == desktop || !doomed[H2I(w->parent->h)])) {
