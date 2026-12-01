@@ -727,10 +727,72 @@ static void mouse_event_at(int x, int y, int ev, int buttons)
         post(t->h, m - WM_LBUTTONDOWN + WM_NCLBUTTONDOWN, (WPARAM)hit, MAKELPARAM(x, y));
 }
 
-static void mouse_poll(void)
+/* DirectInput (DINPUT.DLL) takes the keyboard (0) or the mouse (1) for one
+ * process. While the mouse is taken the cursor is hidden and no mouse
+ * messages are made; given back, the cursor is where it was. */
+static DWORD excl_pid[2];
+static LONG raw_x, raw_y;
+
+static void show_cursor(void);
+
+EXPORT BOOL WINAPI W98RW_InputExclusive(int dev, BOOL on)
+{
+    DWORD pid = GetCurrentProcessId();
+    if (dev < 0 || dev > 1)
+        return FALSE;
+    if (on) {
+        if (excl_pid[dev] && excl_pid[dev] != pid)
+            return FALSE;
+        excl_pid[dev] = pid;
+    } else if (excl_pid[dev] == pid) {
+        excl_pid[dev] = 0;
+        if (dev == 1)
+            mouse_restore();        /* the DOS driver's position back to ours */
+    }
+    if (dev == 1)
+        show_cursor();
+    return TRUE;
+}
+
+void input_process_end(DWORD pid)
+{
+    for (int i = 0; i < 2; i++)
+        if (excl_pid[i] == pid) {
+            excl_pid[i] = 0;
+            if (i == 1) {
+                mouse_restore();
+                show_cursor();
+            }
+        }
+}
+
+/* The DOS mouse driver's movement for DirectInput: running sums of its
+ * motion counters (INT 33h AX=0Bh, mickeys) and the buttons. FALSE
+ * without a DOS mouse driver (DINPUT then has the kernel's). */
+EXPORT BOOL WINAPI W98RW_MouseRaw(LONG *sum, DWORD *buttons)
 {
     mouse_init();
     if (!mouse_ok)
+        return FALSE;
+    struct rm r = { 0 };
+    r.eax = 0x0B;
+    bios(0x33, &r);
+    raw_x += (short)r.ecx;
+    raw_y += (short)r.edx;
+    memset(&r, 0, sizeof r);
+    r.eax = 3;
+    bios(0x33, &r);
+    sum[0] = raw_x;
+    sum[1] = raw_y;
+    sum[2] = 0;
+    *buttons = r.ebx & 7;
+    return TRUE;
+}
+
+static void mouse_poll(void)
+{
+    mouse_init();
+    if (!mouse_ok || excl_pid[1])
         return;
     int x, y, b = mouse_read(&x, &y);
     if (clip_on) {
@@ -756,7 +818,7 @@ void input_poll(void)
 static void show_cursor(void)
 {
     if (desktop)
-        gdi_cursor(mouse_x, mouse_y, mouse_ok && cursor_count >= 0);
+        gdi_cursor(mouse_x, mouse_y, mouse_ok && cursor_count >= 0 && !excl_pid[1]);
 }
 
 EXPORT BOOL WINAPI GetCursorPos(POINT *p) { mouse_init(); p->x = mouse_x; p->y = mouse_y; return TRUE; }
