@@ -61,6 +61,14 @@ struct drv {
     u32 (*pos)(void);                   /* byte offset in the ring the card is at */
     int (*halves)(u32 *n);              /* halves finished since start, if the chip counts them */
     void (*mixer)(void);                /* card.vol_* and mute to the chip */
+    /* recording into rec.ring, the same way (NULL rec_start: the chip
+     * does not record); duplex: it records while it plays */
+    int (*rec_supports)(const struct pcm *f);
+    int (*rec_start)(const struct pcm *f);
+    void (*rec_stop)(void);
+    u32 (*rec_pos)(void);
+    int (*rec_halves)(u32 *n);
+    u8 duplex;
 };
 extern const struct drv sb_drv, wss_drv, ac97_drv, spk_drv;
 
@@ -94,6 +102,19 @@ struct card {
 };
 extern struct card card;
 
+/* The recording side: a ring of its own the chip writes over and over. */
+struct rec {
+    u8 open, running;
+    DWORD owner;
+    struct pcm hw;
+    u8 *ring;
+    u32 ring_phys, ring_size;
+    u32 got;                            /* ring bytes the chip wrote since the start */
+    u32 last_off, irqs_at_start;
+    u8 dma, have_irq;
+};
+extern struct rec rec;
+
 int card_probe(void);                   /* 1 if a card answers */
 int card_supports(const struct pcm *f); /* plays this format natively */
 int card_open(const struct pcm *f);     /* starts the ring playing silence; 0 = MMSYSERR_NOERROR */
@@ -105,6 +126,12 @@ u32 ring_space(void);                   /* bytes that may be written after card.
 void ring_put(const void *src, u32 n);  /* at card.written, wraps; advances it */
 void ring_fill_silence(void);           /* silence ahead of written, up to the guard */
 u32 ring_resync(void);                  /* after an underrun: written = played + guard; returns the gap */
+int rec_card_supports(const struct pcm *f);    /* records this format natively */
+int rec_claim(void);                    /* the recording side for this process; MMSYSERR_* */
+void rec_release(void);
+int rec_card_start(const struct pcm *f);    /* the chip records into rec.ring from its start */
+void rec_card_stop(void);
+void rec_update(void);                  /* rec.got from the chip's position */
 
 /* for the drivers */
 u32 env_field(const char *s, char key, int hex, u32 def);   /* "A220 I5 D1" style */
@@ -114,6 +141,8 @@ int irq_take(u8 irq, const struct ackop *ops, u32 n);       /* the kernel counts
 void irq_give(u8 irq);
 u32 irq_count(u8 irq);
 void dma_program(int ch, u32 phys, u32 len);                /* ISA, auto-init, memory to device */
+void dma_program_in(int ch, u32 phys, u32 len);             /* ISA, auto-init, device to memory */
+u32 dma_off_in(int ch, u32 size);       /* byte offset in a ring of size bytes */
 void dma_mask(int ch);
 void dma_unmask(int ch);
 u32 dma_off(int ch);                    /* byte offset in the ring */
@@ -128,6 +157,12 @@ void delay_ms(u32 ms);
 /* -------------------------------------------------------------- wave.c */
 void wave_pump(void);
 int wave_busy(void);                    /* this process has a wave device open */
+int pick_format(const struct pcm *a, struct pcm *hw, int (*ok)(const struct pcm *));  /* nearest the card has */
+int pcm_of(const WAVEFORMATEX *f, struct pcm *p);
+/* ------------------------------------------------------------ wavein.c */
+void wavein_pump(void);
+int wavein_busy(void);
+void wavein_process_end(DWORD pid);
 /* ------------------------------------------------------------ timers (core.c) */
 int timers_busy(void);
 /* ------------------------------------------------------------ sound.c */

@@ -121,9 +121,10 @@ static void close_card(struct dsdev *d)
 #define BUF(p) ((struct dsbuf *)(p))
 #define BUF3D(p) ((struct dsbuf *)((char *)(p) - offsetof_(vt3d)))
 #define BUFNOT(p) ((struct dsbuf *)((char *)(p) - offsetof_(vtnot)))
+#define BUFKS(p) ((struct dsbuf *)((char *)(p) - offsetof_(vtks)))
 #define offsetof_(f) __builtin_offsetof(struct dsbuf, f)
 
-extern const void *const buf_vt[], *const b3d_vt[], *const lis_vt[], *const not_vt[];
+extern const void *const buf_vt[], *const b3d_vt[], *const lis_vt[], *const not_vt[], *const ks_vt[];
 static void dev_release_check(struct dsdev *d);
 
 static HRESULT WINAPI b_qi(void *self, REFIID iid, void **out)
@@ -141,6 +142,8 @@ static HRESULT WINAPI b_qi(void *self, REFIID iid, void **out)
         *out = &b->vt3d;
     else if (same(iid, &IID_IDirectSoundNotify) && !b->primary && (b->flags & DSBCAPS_CTRLPOSITIONNOTIFY))
         *out = &b->vtnot;
+    else if (same(iid, &IID_IKsPropertySet) && !b->primary)
+        *out = &b->vtks;
     if (!*out)
         return E_NOINTERFACE;
     InterlockedIncrement(&b->ref);
@@ -567,6 +570,32 @@ static HRESULT WINAPI n_set(void *self, DWORD n, LPCDSBPOSITIONNOTIFY p)
 
 const void *const not_vt[] = { n_qi, n_addref, n_release, n_set };
 
+/* ------------------------------------------------------ IKsPropertySet */
+
+/* No driver property sets (EAX, I3DL2, ...): a program asks and goes on
+ * without them, as on a card whose driver has none. */
+static HRESULT WINAPI k_qi(void *self, REFIID iid, void **out) { return b_qi(BUFKS(self), iid, out); }
+static ULONG WINAPI k_addref(void *self) { return b_addref(BUFKS(self)); }
+static ULONG WINAPI k_release(void *self) { return b_release(BUFKS(self)); }
+static HRESULT WINAPI k_get(void *self, REFGUID set, ULONG id, LPVOID inst, ULONG ninst, LPVOID data, ULONG n,
+                            ULONG *got)
+{
+    if (got)
+        *got = 0;
+    return E_PROP_ID_UNSUPPORTED;
+}
+static HRESULT WINAPI k_set(void *self, REFGUID set, ULONG id, LPVOID inst, ULONG ninst, LPVOID data, ULONG n)
+{
+    return E_PROP_ID_UNSUPPORTED;
+}
+static HRESULT WINAPI k_query(void *self, REFGUID set, ULONG id, ULONG *support)
+{
+    if (support)
+        *support = 0;
+    return E_PROP_ID_UNSUPPORTED;
+}
+const void *const ks_vt[] = { k_qi, k_addref, k_release, k_get, k_set, k_query };
+
 /* ------------------------------------------------- IDirectSound3DBuffer */
 
 static HRESULT WINAPI t_qi(void *self, REFIID iid, void **out) { return b_qi(BUF3D(self), iid, out); }
@@ -761,6 +790,7 @@ static struct dsbuf *new_buf(struct dsdev *d, DWORD flags)
     b->vt = buf_vt;
     b->vt3d = (flags & DSBCAPS_PRIMARYBUFFER) ? lis_vt : b3d_vt;
     b->vtnot = not_vt;
+    b->vtks = ks_vt;
     b->ref = 1;
     b->dev = d;
     b->flags = flags;
@@ -1063,6 +1093,11 @@ EXPORT HRESULT WINAPI GetDeviceID(LPCGUID src, LPGUID dst)
 {
     if (!dst)
         return DSERR_INVALIDPARAM;
+    if (src && (same(src, &DSDEVID_DefaultCapture) || same(src, &DSDEVID_DefaultVoiceCapture) ||
+                cap_guid_ours(src))) {
+        *dst = *cap_device_guid();
+        return DS_OK;
+    }
     if (!our_guid(src))
         return DSERR_INVALIDPARAM;
     if (src && !same(src, &DSDEVID_DefaultPlayback) && !same(src, &DSDEVID_DefaultVoicePlayback) &&
@@ -1072,31 +1107,9 @@ EXPORT HRESULT WINAPI GetDeviceID(LPCGUID src, LPGUID dst)
     return DS_OK;
 }
 
-/* no recording yet */
-EXPORT HRESULT WINAPI DirectSoundCaptureCreate(LPCGUID g, LPDIRECTSOUNDCAPTURE *out, LPUNKNOWN outer)
-{
-    if (out)
-        *out = NULL;
-    return DSERR_NODRIVER;
-}
-EXPORT HRESULT WINAPI DirectSoundCaptureCreate8(LPCGUID g, LPDIRECTSOUNDCAPTURE8 *out, LPUNKNOWN outer)
-{
-    if (out)
-        *out = NULL;
-    return DSERR_NODRIVER;
-}
-EXPORT HRESULT WINAPI DirectSoundCaptureEnumerateA(LPDSENUMCALLBACKA cb, LPVOID ctx) { return cb ? DS_OK : DSERR_INVALIDPARAM; }
-EXPORT HRESULT WINAPI DirectSoundCaptureEnumerateW(LPDSENUMCALLBACKW cb, LPVOID ctx) { return cb ? DS_OK : DSERR_INVALIDPARAM; }
-EXPORT HRESULT WINAPI DirectSoundFullDuplexCreate(LPCGUID a, LPCGUID b, LPCDSCBUFFERDESC c, LPCDSBUFFERDESC d,
-                                                  HWND h, DWORD l, LPDIRECTSOUNDFULLDUPLEX *e,
-                                                  LPDIRECTSOUNDCAPTUREBUFFER8 *f, LPDIRECTSOUNDBUFFER8 *g, LPUNKNOWN u)
-{
-    return DSERR_NODRIVER;
-}
-
 /* ------------------------------------------------------ class factory */
 
-struct factory { const void *const *vt; int is8; };
+struct factory { const void *const *vt; int kind; };   /* 0, 8: DirectSound; 1, 9: capture; 2: full duplex */
 
 static HRESULT WINAPI f_qi(void *self, REFIID iid, void **out)
 {
@@ -1118,7 +1131,12 @@ static HRESULT WINAPI f_create(void *self, IUnknown *outer, REFIID iid, void **o
     *out = NULL;
     if (outer)
         return CLASS_E_NOAGGREGATION;
-    struct dsdev *d = new_dev(((struct factory *)self)->is8);   /* the program calls Initialize */
+    int kind = ((struct factory *)self)->kind;
+    if (kind & 1)
+        return cap_new(iid, out, kind == 9);
+    if (kind == 2)
+        return duplex_new(iid, out);
+    struct dsdev *d = new_dev(kind == 8);   /* the program calls Initialize */
     if (!d)
         return E_OUTOFMEMORY;
     HRESULT r = d_qi(d, iid, out);
@@ -1127,7 +1145,8 @@ static HRESULT WINAPI f_create(void *self, IUnknown *outer, REFIID iid, void **o
 }
 static HRESULT WINAPI f_lock(void *self, BOOL l) { return S_OK; }
 static const void *const fac_vt[] = { f_qi, f_addref, f_release, f_create, f_lock };
-static struct factory fac7 = { fac_vt, 0 }, fac8 = { fac_vt, 1 };
+static struct factory fac7 = { fac_vt, 0 }, fac8 = { fac_vt, 8 }, facc = { fac_vt, 1 }, facc8 = { fac_vt, 9 },
+                      facfd = { fac_vt, 2 };
 
 EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID c, REFIID iid, LPVOID *out)
 {
@@ -1138,6 +1157,12 @@ EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID c, REFIID iid, LPVOID *out)
         return f_qi(&fac7, iid, out);
     if (same(c, &CLSID_DirectSound8))
         return f_qi(&fac8, iid, out);
+    if (same(c, &CLSID_DirectSoundCapture))
+        return f_qi(&facc, iid, out);
+    if (same(c, &CLSID_DirectSoundCapture8))
+        return f_qi(&facc8, iid, out);
+    if (same(c, &CLSID_DirectSoundFullDuplex))
+        return f_qi(&facfd, iid, out);
     return CLASS_E_CLASSNOTAVAILABLE;
 }
 

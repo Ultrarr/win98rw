@@ -12,6 +12,11 @@
  * runs out. The count is set to half the ring, so the kernel counts one
  * IRQ per half, as with the Sound Blaster.
  *
+ * Recording uses the same DMA channel (single DMA mode), so the codec
+ * plays or records: capture on (I9 bit 1) with the capture format (I28
+ * on the CS4231, the shared I8 on the AD1848) and count (I30/I31 on the
+ * CS4231), from the microphone input (I0/I1).
+ *
  * Plug and Play hands out the codec's IRQ and DMA (on the OPL3-SA too),
  * and nothing in the codec tells them, so W98RW_WSS=A530 I9 D3 names them,
  * or they are found by playing a little silence: the DMA channel whose
@@ -342,6 +347,63 @@ static void wss_mixer(void)
     }
 }
 
+/* ---------------------------------------------------------- recording */
+
+static int wss_rec_start(const struct pcm *f)
+{
+    u32 frames = rec.ring_size / 2 / pcm_frame(f) - 1;
+    u8 fmt = (u8)(rate_bits(f->rate) | (f->ch == 2 ? 0x10 : 0) | (f->bits == 16 ? 0x40 : 0));
+    rec.dma = card.dma8;
+    wr(9, 0);
+    wr_mce(8, fmt);                     /* the rate is I8's on both chips */
+    if (mode2)
+        wr_mce(28, (u8)(fmt & 0xF0));
+    wr_mce(9, 0x0C);
+    mce_off();
+    if (mode2) {
+        wr(31, (u8)frames);
+        wr(30, (u8)(frames >> 8));
+    } else {
+        wr(15, (u8)frames);
+        wr(14, (u8)(frames >> 8));
+    }
+    wr(0, 0xA0);                        /* microphone, +20 dB, gain 0 */
+    wr(1, 0xA0);
+    struct ackop ack = { 4, 0, (u16)STATUS, 0 };
+    rec.have_irq = (u8)irq_take(card.irq, &ack, 1);
+    rec.irqs_at_start = rec.have_irq ? irq_count(card.irq) : 0;
+    outb(STATUS, 0);
+    if (mode2)
+        wr(24, 0);
+    wr(10, (u8)(rd(10) | 2));
+    dma_program_in(rec.dma, rec.ring_phys, rec.ring_size);
+    wr(9, 0x0E);                        /* single DMA, autocalibrate, capture on */
+    return MMSYSERR_NOERROR;
+}
+
+static void wss_rec_stop(void)
+{
+    wr(9, (u8)(rd(9) & ~2u));
+    wr(10, (u8)(rd(10) & ~2u));
+    dma_mask(rec.dma);
+    outb(STATUS, 0);
+    if (rec.have_irq) {
+        irq_give(card.irq);
+        rec.have_irq = 0;
+    }
+}
+
+static u32 wss_rec_pos(void) { return dma_off_in(rec.dma, rec.ring_size); }
+
+static int wss_rec_halves(u32 *n)
+{
+    if (!rec.have_irq)
+        return 0;
+    *n = irq_count(card.irq) - rec.irqs_at_start;
+    return 1;
+}
+
 const struct drv wss_drv = {
     "wss", wss_probe, wss_supports, wss_start, wss_stop, wss_pause, wss_pos, wss_halves, wss_mixer,
+    wss_supports, wss_rec_start, wss_rec_stop, wss_rec_pos, wss_rec_halves, 0,
 };
