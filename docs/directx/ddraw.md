@@ -32,7 +32,8 @@ Windows 98 driver (DX-10) fills in a `struct dd_driver` of its own and the
 COM side does not change. The front end calls the driver `ddrv` points at
 (`&hel` when there is no other); `GetCaps` reports `ddrv`'s caps as the
 driver's and the HEL's as the emulation's, and `GetBltStatus`/
-`GetFlipStatus` ask the driver. The HEL is the only driver today.
+`GetFlipStatus` ask the driver. The chip driver (`hal.c`, [hal.md](hal.md))
+is the HEL's table with the blits the chip can do in hardware.
 Attachments (flip chains, mipmap levels, an attached depth buffer) are
 also listed the DDK's way, in each surface's `lpAttachList`
 (`DDAL_IMPLICIT` for those created with it), so drivers walk them as

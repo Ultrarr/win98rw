@@ -1,0 +1,133 @@
+# Chip drivers: our own HAL for the display chips
+
+Stages DX-5 (2D) and DX-7 (3D) of [plan.md](plan.md). Sources:
+`w32/gdi32/accel.c` (the common part, PCI, the lock), one file per chip
+family (`w32/gdi32/cirrus.c`), `w32/ddraw/hal.c` (the DirectDraw side),
+the interface `struct w98rw_accel` in `w32/lib/w98disp.h`. Written from
+the chip makers' public documentation and from emulators' and free
+drivers' sources as descriptions of the hardware (QEMU, 86Box, XFree86 /
+X.org, Mesa); no vendor driver was looked at
+([CLEANROOM.md](../CLEANROOM.md)).
+
+## Where the drivers live
+
+```
+ game                      GDI drawing (USER32, programs)
+  |                           |
+ DDRAW.DLL front end          |
+  |  struct dd_driver *ddrv   |
+ hal.c: the chip driver       |
+  |  (the HEL's table, with   |
+  |   Blt/Lock/Flip/           |
+  |   GetBltStatus of its own) |
+  |                           |
+  +----- W98RW_DispAccel ---> GDI32.DLL accel.c: struct w98rw_accel
+                                |  fill, copy (+ source key), busy, sync
+                                |  one lock for every process
+                              cirrus.c (...): registers only
+```
+
+As on Windows 98, the display driver owns the chip: GDI32 is our display
+driver, so the 2D accelerator is driven from GDI32, whose data every
+process shares. GDI's own solid fills and screen to screen copies
+(`fill_rect`, `blit` in `draw.c`, the same places where a hosted
+Windows 98 driver draws, `drv.c`) and DirectDraw's blits go to the same
+blitter, serialised by one lock. A chip file only programs registers:
+`accel.c` checks every rectangle against the card's memory and the
+chip's limits, and refuses what the chip cannot do, so the caller draws
+with the CPU instead.
+
+The blitter works while the CPU goes on. Whoever touches the card's
+memory with the CPU first calls `sync`: GDI32 in `drv_sync` (which it
+already calls before drawing on the screen), DDRAW in `dd_sync` before
+`Lock`, `GetDC`, a flip, a flip by copying, the clearing of a new video
+memory surface and before Direct3D's software rasterizer draws (it asks
+`W98RW_DDSurfaceLost` first). The chips have no command queue, so each
+blit waits for the one before it; `GetBltStatus` answers
+`DDERR_WASSTILLDRAWING` while the blitter is busy.
+
+## DirectDraw
+
+`hal.c` starts from the HEL's table (`struct dd_driver chip = hel`) and
+replaces `Blt`, `Lock`, `Flip` and `GetBltStatus`. In hardware:
+
+- colour and depth fills (`DDBLT_COLORFILL`, `DDBLT_DEPTHFILL`) of video
+  memory surfaces;
+- copies from video memory to video memory of the same size, overlapping
+  in either direction, with a source colour key (`DDBLT_KEYSRC`,
+  `DDBLT_KEYSRCOVERRIDE`, `DDBLTFAST_SRCCOLORKEY`) where the chip has one.
+
+Stretching, mirroring, destination keys, raster operations other than
+`SRCCOPY`, and anything in system memory go to the HEL's callbacks after
+`sync`. Mode setting, flipping (the display start) and palettes stay
+with the HEL and GDI32's VBE code; chip drivers that set modes from
+registers come with the chips that need them.
+
+`GetDeviceIdentifier` names the chip. `HKLM\Software\Microsoft\DirectDraw`
+`EmulationOnly` = 1 (as on Windows 98) or `W98RW_DDHAL=0` leaves the chip
+driver out of DirectDraw (GDI still uses the blitter); `W98RW_ACCEL=0`
+leaves it out of the whole system. The choice is made once per process;
+`DirectDrawCreate` with `DDCREATE_EMULATIONONLY` does not change it yet.
+
+## Cirrus Logic
+
+`cirrus.c`: the BitBLT engine of the CL-GD5446 (QEMU's `-vga cirrus`, so
+the whole path is tested in CI), the CL-GD5430/5434/5436 and the
+CL-GD7548 of the Libretto 20CT. Found by PCI id (vendor 1013h, devices
+00B8h, 00ACh, 00A8h, 00A0h, 0038h); the frame buffer is BAR 0.
+
+The engine is programmed through the graphics controller registers
+(GR20-GR39 through port 3CEh, one `OUTW` per register), which the whole
+family has; memory-mapped I/O would take away the last 256 bytes of the
+frame buffer or the B8000h window, which DOS programs in windows may
+still write, so it is not used.
+
+| | 5436, 5446 | 5430, 5434, 7548 |
+|---|---|---|
+| fills | solid fill mode (GR33 bit 2), 8/16/24/32 bpp | an 8x8 pattern of ones expanded in the foreground colour, 8/16 bpp; the pattern takes the last 64 bytes of the video memory |
+| copies | any depth (byte wide), both directions | the same |
+| source colour key | 8 and 16 bpp (GR34-35) | not used |
+
+Limits: 8192 bytes per row, 2048 rows, pitches below 8192, 4 MiB of
+address. `W98RW_ACCEL=compat` makes a 5446 use the older chips' subset,
+so CI tests that path too. Whether the 7548 has everything the 5430
+subset assumes is still to be checked on the Libretto 20CT
+([TESTING.md](../TESTING.md#chip-drivers-on-the-laptops)).
+
+## Speed
+
+CI runs `video.img` on QEMU's 5446 (`scripts/test-qemu.sh`, 486 and
+Pentium III profiles): GUITEST, DXTEST and D3DTEST with the chip driver,
+GUITEST and DXTEST as the older chips, and DXTEST on the HEL.
+
+DXTEST on the Pentium MMX profile with the benchmark's deterministic
+clock (`-icount shift=3`, 125 million instructions per second), 640x480
+at 16 bits:
+
+| | HEL (`W98RW_DDHAL=0`) | 5446 |
+|---|---:|---:|
+| fills of the back buffer | 816/s | 70,000/s |
+| whole-screen copies from video memory | 540/s | 95,000/s |
+| 32x32 keyed sprites from video memory | 15,600/s | 134,000/s |
+| 32x32 keyed sprites, older chips' subset (no key: the CPU) | 15,600/s | 15,300/s |
+
+QEMU does a blit at once and counts no time for it, so the right column
+is the cost of programming the blitter only; on a real chip the blit
+itself takes time as well (numbers from real hardware are still to be
+measured). The left column is the real cost of the same work with the CPU on
+that profile.
+
+GDI on the same card (`make bench`, Pentium MMX profile): creating,
+painting and closing a window 0.94 to 0.71 ms, a program that opens a
+window 2.89 to 2.52 ms, FM.EXE until it is ready 12.2 to 11.8 ms.
+
+## Not yet
+
+- Kernel services for chips that need them: frame buffer write combining
+  (MTRR/PAT), interrupts acknowledged through memory-mapped registers
+  (vertical blank), physically contiguous memory for bus masters.
+- C&T 65550/69000, NeoMagic NM2200, ATI Mach64/Rage Pro 2D; overlays
+  (YUY2/UYVY); a hardware cursor.
+- Text through the blitter's colour expansion for GDI.
+- 3D: the Rage Pro / Rage Mobility M1 and the Radeon M6 as Direct3D
+  DrawPrimitives2 drivers (DX-7).
