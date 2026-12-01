@@ -26,8 +26,8 @@ Sources, all allowed by [../CLEANROOM.md](../CLEANROOM.md):
   taken from it, no code.
 - Observed behaviour: our loader's log of what the Windows 98 drivers
   `CIRRUSMM.DRV` and `FRAMEBUF.DRV` import and call (section 8). Their
-  code is never read; fault reports from them are logged without code
-  bytes.
+  code is never disassembled; a fault in them gives the usual fault
+  report ([../CLEANROOM.md](../CLEANROOM.md), "Fault reports").
 
 "Our choice" marks decisions that no source dictates. "(verify)" marks
 facts to be confirmed by observation before code depends on them.

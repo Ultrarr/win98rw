@@ -2,7 +2,14 @@
  * Windows 95/98 registry files (CREG: SYSTEM.DAT, USER.DAT) to and from
  * the registry tree of reg.c.
  *
- * Layout, as Windows 98 writes it (checked against a real SYSTEM.DAT):
+ * The format is that of a data file (docs/CLEANROOM.md, "Formats of data
+ * files"). Public descriptions: "The Windows 95 Registry File Format" by
+ * B.D. (WinReg.txt) and the Windows 95 registry loader of Wine
+ * (misc/registry.c in the Wine releases of 1998-2002, LGPL). Our reader
+ * and writer were checked by loading a real SYSTEM.DAT and writing it
+ * back unchanged; no such file is in the repository.
+ *
+ * Layout:
  *   0x00  "CREG", version 0x00010000, offset of the first RGDB block,
  *         checksum, number of RGDB blocks (word), flags (word)
  *   0x20  "RGKN", size, offset of the root entry (from "RGKN"), ...,
