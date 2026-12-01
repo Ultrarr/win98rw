@@ -26,7 +26,7 @@ static void list_modes(void)
     if (n > 96)
         n = 96;
     for (int i = 0; i < n; i++) {
-        if (m[i].w < 640 || m[i].h < 480 || (m[i].flags & W98RW_MODE_13H))
+        if (m[i].w < 640 || m[i].h < 480 || (m[i].flags & (W98RW_MODE_13H | W98RW_MODE_X)))
             continue;
         int dup = 0;
         for (int k = 0; k < ndmodes; k++)

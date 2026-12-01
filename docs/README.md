@@ -52,6 +52,7 @@ Reference and the plan for stages DX-0…DX-10:
 | [directx/d3d.md](directx/d3d.md) | our D3DIM.DLL (DX-6): Direct3D 3–7, DrawPrimitives2, geometry, software rasterizer |
 | [directx/dinput.md](directx/dinput.md) | our DINPUT.DLL and DINPUT8.DLL (DX-4): the kernel's input queue, devices, data formats, cooperation, action maps |
 | [directx/dmusic.md](directx/dmusic.md) | our DirectMusic DLLs (DX-9): ports, the software synthesizer, the loader, the performance, segments and MIDI files |
+| [directx/video.md](directx/video.md) | video (DX-9): MSVFW32 (compression manager, DrawDib, Cinepak / Video 1 / RLE), AVIFIL32, what comes next |
 
 ## Programs and localisation
 

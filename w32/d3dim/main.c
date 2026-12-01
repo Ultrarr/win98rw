@@ -110,6 +110,45 @@ int mat_invert3(float o[3][3], const D3DMATRIX *mm)
     return 1;
 }
 
+/* the inverse of a 4x4 matrix (Gauss-Jordan with partial pivoting) */
+int mat_invert4(D3DMATRIX *out, const D3DMATRIX *in)
+{
+    float a[4][8];
+    const float (*m)[4] = (const float (*)[4])in;
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) {
+            a[i][j] = m[i][j];
+            a[i][j + 4] = i == j ? 1.0f : 0.0f;
+        }
+    for (int c = 0; c < 4; c++) {
+        int p = c;
+        for (int r = c + 1; r < 4; r++)
+            if (fabsf_(a[r][c]) > fabsf_(a[p][c]))
+                p = r;
+        if (fabsf_(a[p][c]) < 1e-20f)
+            return 0;
+        if (p != c)
+            for (int j = 0; j < 8; j++) {
+                float t = a[c][j]; a[c][j] = a[p][j]; a[p][j] = t;
+            }
+        float iv = 1.0f / a[c][c];
+        for (int j = 0; j < 8; j++)
+            a[c][j] *= iv;
+        for (int r = 0; r < 4; r++) {
+            if (r == c || a[r][c] == 0)
+                continue;
+            float f = a[r][c];
+            for (int j = 0; j < 8; j++)
+                a[r][j] -= f * a[c][j];
+        }
+    }
+    float (*o)[4] = (float (*)[4])out;
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++)
+            o[i][j] = a[i][j + 4];
+    return 1;
+}
+
 /* ----------------------------------------------------------------- CPU */
 
 static void cpu_detect(void)
