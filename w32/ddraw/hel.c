@@ -19,6 +19,7 @@ static W98RW_DISPINFO disp_info;
 static W98RW_DISPSETMODE disp_setmode;
 static W98RW_DISPSETSTART disp_setstart;
 static W98RW_DISPSETPALETTE disp_setpal;
+static W98RW_DISPUPDATE disp_update;
 
 #define MAX_MODES 96
 static struct w98rw_mode modes[MAX_MODES];
@@ -165,6 +166,12 @@ static void fill_vmi(void)
             mode_info[i].dwBPP == (DWORD)disp.bpp && (disp.bpp == 8 || mode_info[i].dwRBitMask == disp.rmask))
             dd_gbl.dwModeIndex = (DWORD)i;
     heap_reset();
+}
+
+void hel_shown(const RECT *r)
+{
+    if (disp_update)
+        disp_update(r);
 }
 
 void hel_set_palette(int first, int n, const PALETTEENTRY *e)
@@ -395,6 +402,7 @@ int hel_init(void)
     disp_setmode = (W98RW_DISPSETMODE)(void *)GetProcAddress(g, "W98RW_DispSetMode");
     disp_setstart = (W98RW_DISPSETSTART)(void *)GetProcAddress(g, "W98RW_DispSetStart");
     disp_setpal = (W98RW_DISPSETPALETTE)(void *)GetProcAddress(g, "W98RW_DispSetPalette");
+    disp_update = (W98RW_DISPUPDATE)(void *)GetProcAddress(g, "W98RW_DispUpdate");
     W98RW_DISPINFO info = (W98RW_DISPINFO)(void *)GetProcAddress(g, "W98RW_DispInfo");
     if (!disp_modes || !disp_setmode || !disp_setstart || !info) {
         dbgout("ddraw: GDI32 has no display driver interface\n");
@@ -410,6 +418,8 @@ int hel_init(void)
         m->wFlags = modes[i].bpp == 8 ? DDMODEINFO_PALETTIZED : 0;
         if (modes[i].flags & W98RW_MODE_13H)
             m->wFlags |= DDMODEINFO_STANDARDVGA;
+        if (modes[i].flags & W98RW_MODE_X)
+            m->wFlags |= DDMODEINFO_MODEX;
         m->dwRBitMask = modes[i].rmask; m->dwGBitMask = modes[i].gmask; m->dwBBitMask = modes[i].bmask;
     }
     dd_gbl.dwNumModes = (DWORD)nmodes;

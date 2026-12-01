@@ -57,6 +57,7 @@ extern W98RW_DDSURFACELCL dd_lcl;
 extern W98RW_DDSURFACESTAMP dd_stamp;
 extern W98RW_DDSURFACEPALETTE dd_palette;
 extern W98RW_DDSURFACELOST dd_lost;
+extern W98RW_DDSURFACEMANAGED dd_managed;
 
 /* CPU features (main.c) */
 extern int cpu_mmx, cpu_level;          /* level: 4 = 486, 5 = Pentium, 6 = P6 class */
@@ -76,6 +77,7 @@ int iceil(float f);
 void mat_mul(D3DMATRIX *d, const D3DMATRIX *a, const D3DMATRIX *b);   /* d = a * b (d may be a or b) */
 void mat_identity(D3DMATRIX *m);
 int mat_invert3(float out[3][3], const D3DMATRIX *m);                 /* inverse transpose of the 3x3 part */
+int mat_invert4(D3DMATRIX *out, const D3DMATRIX *m);                  /* 0 if singular */
 static inline float clampf(float f, float lo, float hi) { return f < lo ? lo : f > hi ? hi : f; }
 
 /* -------------------------------------------------------------- driver */
@@ -97,6 +99,9 @@ struct d3d_driver {
     LPD3DHAL_VALIDATETEXTURESTAGESTATECB ValidateTextureStageState;
     LPDDHAL_CREATESURFACEEX CreateSurfaceEx;
     LPDDHALSURFCB_DESTROYSURFACE DestroySurface;
+    /* ours, may be NULL: drop the driver's copies of managed textures
+       (IDirect3D7::EvictManagedTextures) */
+    void (*EvictManaged)(void);
 };
 extern struct d3d_driver sw_rgb, sw_mmx, sw_ramp;
 void sw_init(void);                     /* rast/sw.c: before the first use */
@@ -217,7 +222,7 @@ struct stateblock {
     D3DMATERIAL7 mat;
     D3DVIEWPORT7 vp;
     DWORD trans_mask;                   /* bit n: transform state n */
-    D3DMATRIX trans[16];
+    D3DMATRIX trans[24];                /* by D3DTRANSFORMSTATETYPE (TEXTURE7 is 23) */
     struct stateblock *next;
 };
 
@@ -262,6 +267,8 @@ struct device {
     DWORD tss[STAGES][TSS_MAX];
     IUnknown *tex[STAGES];              /* SetTexture (a reference) */
     D3DMATRIX world, view, proj;
+    D3DMATRIX world_n[3];               /* WORLD1..3: vertex blending */
+    D3DMATRIX texm[8];                  /* TEXTURE0..7 */
     D3DVIEWPORT7 vp;
     D3DMATERIAL7 mat;
     struct light7 *lights;
@@ -302,6 +309,13 @@ struct device {
     D3DMATRIX m_clip;                   /* world * view * projection * viewport fix-up */
     D3DMATRIX m_wv;                     /* world * view */
     float m_nrm[3][3];                  /* normals to camera space */
+    D3DMATRIX m_pf;                     /* projection * viewport fix-up */
+    int nblend;                         /* vertex blending: matrices (1: off) */
+    D3DMATRIX m_wvn[4];                 /* world_k * view, k = 0..3 (WORLD, WORLD1..3) */
+    float m_nrmn[4][3][3];              /* their normal matrices */
+    int nuplanes;                       /* user clip planes enabled */
+    float uplane[6][4];                 /* in clip space */
+    int uplane_idx[6];                  /* which of clipplane[] */
     float vp_scale[3], vp_off[3];       /* clip space -> screen */
     float guard;                        /* guard band in clip space units */
     int nactive;                        /* enabled lights, in camera space: */
@@ -313,7 +327,7 @@ struct device {
         float cos_theta, cos_phi, falloff;
     } *alights;
     struct tlv *tl;                     /* transformed vertices */
-    BYTE *clipc;                        /* their clip codes */
+    WORD *clipc;                        /* their clip codes (geom.c: C_*) */
     DWORD tl_max;
     WORD *idx;
     DWORD idx_max;
@@ -360,10 +374,10 @@ DWORD prim_vertices(D3DPRIMITIVETYPE pt, DWORD count);      /* vertices for coun
 void geom_update(struct device *d);
 /* transform (and light) n vertices into d->tl from first; returns the AND
  * of the clip codes (non-zero: all outside one plane) */
-DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, BYTE *codes,
+DWORD geom_process(struct device *d, const struct vsrc *s, DWORD first, DWORD n, struct tlv *out, WORD *codes,
                    int light);
-int geom_clip_tri(struct device *d, struct tlv *in[3], const BYTE codes[3], struct tlv *out, int max);
-void geom_clip_line(struct device *d, struct tlv *a, struct tlv *b, BYTE ca, BYTE cb, struct tlv *out, int *n);
+int geom_clip_tri(struct device *d, struct tlv *in[3], const WORD codes[3], struct tlv *out, int max);
+void geom_clip_line(struct device *d, struct tlv *a, struct tlv *b, WORD ca, WORD cb, struct tlv *out, int *n);
 
 /* exec.c */
 HRESULT exe_create(struct device *d, D3DEXECUTEBUFFERDESC *desc, IDirect3DExecuteBuffer **out);

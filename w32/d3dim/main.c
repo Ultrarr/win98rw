@@ -12,6 +12,7 @@ W98RW_DDSURFACELCL dd_lcl;
 W98RW_DDSURFACESTAMP dd_stamp;
 W98RW_DDSURFACEPALETTE dd_palette;
 W98RW_DDSURFACELOST dd_lost;
+W98RW_DDSURFACEMANAGED dd_managed;
 
 /* ---------------------------------------------------------------- math */
 
@@ -107,6 +108,45 @@ int mat_invert3(float o[3][3], const D3DMATRIX *mm)
     o[2][0] = (m[0][1] * m[1][2] - m[0][2] * m[1][1]) * id;
     o[2][1] = (m[0][2] * m[1][0] - m[0][0] * m[1][2]) * id;
     o[2][2] = (m[0][0] * m[1][1] - m[0][1] * m[1][0]) * id;
+    return 1;
+}
+
+/* the inverse of a 4x4 matrix (Gauss-Jordan with partial pivoting) */
+int mat_invert4(D3DMATRIX *out, const D3DMATRIX *in)
+{
+    float a[4][8];
+    const float (*m)[4] = (const float (*)[4])in;
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) {
+            a[i][j] = m[i][j];
+            a[i][j + 4] = i == j ? 1.0f : 0.0f;
+        }
+    for (int c = 0; c < 4; c++) {
+        int p = c;
+        for (int r = c + 1; r < 4; r++)
+            if (fabsf_(a[r][c]) > fabsf_(a[p][c]))
+                p = r;
+        if (fabsf_(a[p][c]) < 1e-20f)
+            return 0;
+        if (p != c)
+            for (int j = 0; j < 8; j++) {
+                float t = a[c][j]; a[c][j] = a[p][j]; a[p][j] = t;
+            }
+        float iv = 1.0f / a[c][c];
+        for (int j = 0; j < 8; j++)
+            a[c][j] *= iv;
+        for (int r = 0; r < 4; r++) {
+            if (r == c || a[r][c] == 0)
+                continue;
+            float f = a[r][c];
+            for (int j = 0; j < 8; j++)
+                a[r][j] -= f * a[c][j];
+        }
+    }
+    float (*o)[4] = (float (*)[4])out;
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++)
+            o[i][j] = a[i][j + 4];
     return 1;
 }
 
@@ -234,7 +274,8 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
         dd_stamp = (W98RW_DDSURFACESTAMP)(void *)GetProcAddress(dd, "W98RW_DDSurfaceStamp");
         dd_palette = (W98RW_DDSURFACEPALETTE)(void *)GetProcAddress(dd, "W98RW_DDSurfacePalette");
         dd_lost = (W98RW_DDSURFACELOST)(void *)GetProcAddress(dd, "W98RW_DDSurfaceLost");
-        if (!dd_lcl || !dd_stamp || !dd_palette || !dd_lost)
+        dd_managed = (W98RW_DDSURFACEMANAGED)(void *)GetProcAddress(dd, "W98RW_DDSurfaceManaged");
+        if (!dd_lcl || !dd_stamp || !dd_palette || !dd_lost || !dd_managed)
             return FALSE;           /* another DDRAW.DLL */
         cpu_detect();
         sw_init();

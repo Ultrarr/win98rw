@@ -34,7 +34,7 @@ static struct menu *M(HMENU h)
     return menus[i];
 }
 
-#define ITEM_H 18
+#define ITEM_H 17
 #define SEP_H 9
 #define BAR_H 18
 
@@ -518,28 +518,32 @@ EXPORT HMENU WINAPI LoadMenuA(HINSTANCE inst, LPCSTR name)
 
 /* ------------------------------------------------------- measuring, drawing */
 
+/* menus are in the dialog face (MS Sans Serif 8 in Windows 98) */
+static HGDIOBJ menu_font(void) { return GetStockObject(DEFAULT_GUI_FONT); }
+
 static HDC measure_dc;
 static HDC mdc(void)
 {
     if (!measure_dc) {
         measure_dc = CreateCompatibleDC(NULL);
-        SelectObject(measure_dc, GetStockObject(SYSTEM_FONT));
+        SelectObject(measure_dc, menu_font());
     }
     return measure_dc;
 }
 
 static int text_w(const char *s, int n)
 {
+    char b[256];
     int k = 0;
-    for (int i = 0; i < n; i++) {
-        if (s[i] == '&' && i + 1 < n && s[i + 1] != '&')
-            continue;
-        if (s[i] == '&') i++;
-        k++;
+    for (int i = 0; i < n && k < (int)sizeof b; i++) {
+        if (s[i] == '&' && i + 1 < n)
+            i++;                            /* "&x" draws x underlined, "&&" one & */
+        b[k++] = s[i];
     }
     SIZE sz;
-    GetTextExtentPoint32A(mdc(), "M", 1, &sz);
-    return k * sz.cx;
+    if (!GetTextExtentPoint32A(mdc(), b, k, &sz))
+        return k * 8;
+    return sz.cx;
 }
 
 static int tab_at(const char *s)
@@ -667,7 +671,7 @@ void menu_bar_draw(struct wnd *w, HDC dc, const RECT *br)
     RECT rects[64];
     int n = imin(m->n, 64);
     bar_layout(m, r.right - r.left, rects);
-    HFONT of = SelectObject(dc, GetStockObject(SYSTEM_FONT));
+    HFONT of = SelectObject(dc, menu_font());
     for (int i = 0; i < n; i++) {
         RECT ir = rects[i];
         rc_off(&ir, r.left, r.top);
@@ -735,7 +739,7 @@ static void popup_paint(struct level *l, HDC dc)
     FillRect(dc, &cr, sysbrush(COLOR_MENU));
     if (!m)
         return;
-    HFONT of = SelectObject(dc, GetStockObject(SYSTEM_FONT));
+    HFONT of = SelectObject(dc, menu_font());
     for (int i = 0; i < m->n; i++) {
         struct mitem *it = &m->it[i];
         RECT r;

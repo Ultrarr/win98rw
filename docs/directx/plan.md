@@ -95,6 +95,20 @@ MCI CD audio and MCI wave audio are stubs for now.
 
 ## Stage DX-1: infrastructure, identity, stubs (S)
 
+**Status:** COM activation is in `OLE32.DLL` (`w32/ole32/com.c`):
+`CoInitialize(Ex)` counted per thread (`S_FALSE` again,
+`RPC_E_CHANGED_MODE` for the other model), `CoGetClassObject` and
+`CoCreateInstance(Ex)` through the class objects the process registered
+with `CoRegisterClassObject` and then
+`HKCR\CLSID\{...}\InprocServer32`/`InprocHandler32`, `TreatAs`, each
+server DLL loaded once per process, `CoFreeUnusedLibraries` with
+`DllCanUnloadNow`, `CLSIDFromProgID`/`ProgIDFromCLSID`, a ProgID in
+`CLSIDFromString`. Our choices: a thread may use COM once any thread of its
+process has called `CoInitialize` (one implicit apartment); the last
+`CoUninitialize` frees only the servers that say they can go; there are no
+local (EXE) servers. `COMTEST` with its server `COMTDLL.DLL` checks it in
+CI. The rest of this stage is next.
+
 - `docs/directx/files.txt`: the file list and versions of the reference
   runtime (directory listing of the reference image), and the registry keys
   DirectX 8.1 creates (exported with REGEDIT from the reference image;
@@ -128,8 +142,10 @@ MCI CD audio and MCI wave audio are stubs for now.
 **Status:** first part done, see [ddraw.md](ddraw.md): `DDRAW.DLL` with
 all interfaces, VBE and 13h modes, video memory surfaces, page flips,
 HEL blitters for 486/Pentium/MMX, palettes, clippers, gamma, `DXTEST`
-in CI. Left: Mode X, the SSE blitters, Alt+Tab, Wine's tests, the speed
-comparison with the reference image, 16/32 bpp GDI desktops.
+in CI, 16/24/32 bpp GDI desktops with `ChangeDisplaySettings`, Mode X,
+Alt+Tab out of exclusive mode, one lock over all entry points. Left: the
+SSE blitters, 24 bpp checks, Wine's tests, the speed comparison with the
+reference image.
 
 The largest single win: almost every Windows game of 1996 to 2000 needs
 DirectDraw, and most 2D games need nothing else from video.
@@ -204,8 +220,13 @@ QEMU's recording. Notification events are set through KERNEL32's
 `SetEvent`, and a critical section guards the buffers and the mixer
 now that threads preempt. WINMM drives Sound Blaster and ESS AudioDrive,
 Windows Sound System (AD1848/CS4231, OPL3-SA), AC'97 and Yamaha DS-XG
-in its SB legacy mode, so DirectSound plays on all of them. Still to
-do: the MMX path, capture, `IKsPropertySet`.
+in its SB legacy mode, so DirectSound plays on all of them. The mixer's
+inner loops are kernels picked at load: integer ones for every CPU and
+MMX ones (Pentium MMX, Pentium II/III, Crusoe) that give the same bits,
+checked by a host test and by DSTEST; with them 16 voices at 22 kHz take
+6 % of a Pentium MMX instead of 17 %, and 28 % of the 486 instead of 44 %
+(instructions under `-icount`, [dsound.md](dsound.md)). Still to do:
+capture, `IKsPropertySet`.
 
 ## Stage DX-4: DirectInput and joysticks (M)
 
@@ -269,10 +290,13 @@ Status (2026-12-01): the runtime and the software device work, see
 [d3d.md](d3d.md). The front end lives in its own `D3DIM.DLL`, which
 `DDRAW.DLL` loads on the first Direct3D request (programs without 3D do
 not pay for it), instead of inside `DDRAW.DLL`. Mipmaps, `WRAPn`, the W
-buffer and the stencil buffer are in. Still to do: MMX spans, 8-bit Ramp
-targets, user clip planes, texture coordinate generation and texture
-matrices, vertex blending, the texture manager, the comparison with the
-reference image.
+buffer and the stencil buffer are in, and in the geometry user clip
+planes, texture coordinate generation, texture matrices and vertex
+blending. 8-bit palettized targets work
+with all three devices, and the Ramp device lights in grey. Managed
+textures (priorities, `SetLOD`, `PreLoad`, eviction) keep the
+rasterizer's texture copies under a memory budget. Still to do: MMX
+spans, the comparison with the reference image.
 
 - Front end in `DDRAW.DLL`: `IDirect3D` 1/2/3/7, devices 1/2/3/7,
   execute buffers, viewports, materials, lights, textures, vertex buffers,
@@ -344,9 +368,29 @@ C1MW, with FPS against Windows 98 on the same laptop.
 - **DirectMusic:** loader and performance playing MIDI-based segments
   through WINMM to OPL3/MPU-401 or through a small software synth on
   Pentium III-class machines; DLS synthesis last.
+
+  Status (2026-12-01): first part done, see [dmusic.md](dmusic.md):
+  `DMUSIC.DLL` (ports: the software synthesizer and WINMM's FM and
+  MPU-401 outputs, DLS collections), `DMSYNTH.DLL` (DLS 1/2 wavetable
+  synthesizer with a built-in GM set, into DirectSound), `DMLOADER.DLL`
+  and `DMIME.DLL` (performance, segments from MIDI and segment files,
+  sequence, tempo, time signature and sysex tracks, tool graphs,
+  notifications, standard audiopaths), checked by DMTEST on `sound.img`.
+  Next: bands and styles (DMBAND, DMSTYLE), wave tracks (DSWAVE), COM
+  registration in `DIRECTX.INF`, an MMX mixing loop and CPU numbers from
+  the laptops.
 - **Direct3D retained mode** (`D3DRM.DLL`) on our immediate mode, and
   `D3DXOF.DLL`.
 - Driven by Egor's game list: implement only what a game on it needs.
+
+Status (video, 2026-12-01): Video for Windows first, see
+[video.md](video.md). `MSVFW32.DLL` (70000000h: the compression manager
+with codec DLLs from `[drivers32]`, DrawDib, our Cinepak, Microsoft
+Video 1 and RLE decompressors, bit-exact with FFmpeg's) and `AVIFIL32.DLL`
+(70200000h: AVI files, streams, IGetFrame) work; `AVITEST` in CI. Next:
+`MSACM32.DLL` (IMA and MS ADPCM), the MCI `avivideo` driver and `MCIWnd`,
+then `QUARTZ.DLL` and `AMSTREAM.DLL` once COM activation is in (bases
+70400000h, 70800000h, 70C00000h), MPEG-1 later.
 
 ## Stage DX-10: hosting native Windows 98 drivers (XL, a decision)
 
