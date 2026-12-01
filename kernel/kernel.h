@@ -223,6 +223,8 @@ struct pcspk_fast {
     volatile u32 slow;                      /* slow interrupts (vtd.c's clock) */
     volatile u32 pass;                      /* 1: this IRQ 0 only leaves through the C path */
     u8 table[256];                          /* sample -> PIT count of channel 2 */
+    u8 *tap;                                /* the tests: the counts written go here, */
+    volatile u32 tap_left;                  /* this many more (vendor API 40Bh) */
 };
 extern struct pcspk_fast pcspk;
 extern u32 pcspk_div;                       /* PIT counts a sample while playing, else 0 */

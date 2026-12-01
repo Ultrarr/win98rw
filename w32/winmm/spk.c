@@ -1,13 +1,15 @@
 /* The PC speaker as a wave device, for machines without a sound chip (the
  * Libretto 20CT): 8-bit mono up to the carrier's rate (18643 Hz), played
  * by pulse width from the kernel's IRQ 0 (kernel/pcspk.c, vendor API
- * 406h-409h). It is the last driver card.c tries, so it is picked only
+ * 406h-40Bh). It is the last driver card.c tries, so it is picked only
  * when no sound chip answers; W98RW_SOUND=spk picks it anyway.
  *
  * W98RW_PCSPK=n sets the PIT counts of a carrier tick (40-149, default
  * 64): a larger n is a lower carrier and fewer interrupts (less work for a
  * slow processor), with a lower top rate and a carrier more likely to be
  * heard. W98RW_PCSPK=0 turns the speaker off as a wave device.
+ * W98RW_PCSPKTAP=n (the tests) copies the first n counts of each sound to
+ * the kernel log (vendor API 40Bh).
  *
  * The MIDI side (spk_note) plays one note at a time as a square wave
  * (vendor API 40Ah), while no samples play.
@@ -58,7 +60,17 @@ static int spk_start(const struct pcm *f)
 {
     u32 b = card.ring_phys, c = card.ring_size, d = f->rate | volume() << 16;
     played = fresh = 0;
-    return vendor(0x406, &b, &c, &d, pdiv) ? MMSYSERR_NODRIVER : MMSYSERR_NOERROR;
+    if (vendor(0x406, &b, &c, &d, pdiv))
+        return MMSYSERR_NODRIVER;
+    char e[16];
+    if (env_get("W98RW_PCSPKTAP", e, sizeof e)) {  /* the tests: the counts to the kernel log */
+        u32 n = 0;
+        for (const char *p = e; *p >= '0' && *p <= '9'; p++)
+            n = n * 10 + (u32)(*p - '0');
+        if (n)
+            vendor(0x40B, &n, NULL, NULL, 0);   /* after 406h, which ends a tap still going */
+    }
+    return MMSYSERR_NOERROR;
 }
 
 static void spk_stop(void) { vendor(0x407, NULL, NULL, NULL, 0); }

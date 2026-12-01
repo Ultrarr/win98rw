@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * The PC speaker: tones, and 8-bit samples by pulse width modulation, for
  * the machines without a sound chip (the Libretto 20CT). Vendor API
- * functions 406h-40Ah (INT 2Fh AX=168Ah "W98RW", see kdrv.c); WINMM's
+ * functions 406h-40Bh (INT 2Fh AX=168Ah "W98RW", see kdrv.c); WINMM's
  * speaker driver (w32/winmm/spk.c) and KERNEL32's Beep use them.
  *
  * The speaker is either on or off: it has no levels. A level is made by
@@ -32,6 +32,11 @@
  *   409h  EBX = volume 0-256, ECX = 1 to pause, 0 to go on
  *   40Ah  tone: EBX = Hz (0 ends it), ECX = ms (0FFFFFFFFh: until ended).
  *         EAX = 5 while samples play (the speaker is taken).
+ *   40Bh  for the tests: the next EBX counts written to channel 2 (at
+ *         most 65536) go to the kernel log as "pcspk tap:" lines in hex
+ *         once they are all there or the samples stop; scripts/pcspk2wav.py
+ *         makes a WAVE file of them. In QEMU, whose speaker does not play
+ *         them, that is how the tests hear the samples.
  * Errors: EAX = 87 (bad argument).
  *
  * A tick that comes while interrupts are off for longer than a tick (or
@@ -45,6 +50,10 @@
 #include "kernel.h"
 
 struct pcspk_fast pcspk = { .k = 1 };
+/* isr.asm's PS_* offsets */
+_Static_assert(__builtin_offsetof(struct pcspk_fast, pass) == 40 &&
+               __builtin_offsetof(struct pcspk_fast, table) == 44 &&
+               __builtin_offsetof(struct pcspk_fast, tap_left) == 304, "struct pcspk_fast and isr.asm");
 u32 pcspk_div;
 static u32 vol = 256;
 static u8 tone_on;
@@ -52,6 +61,8 @@ static u32 tone_end;                    /* vtd_ms() at its end, 0: none */
 static u8 cmos_hooked, cmos_index;      /* the RTC index the VMs chose last */
 static int rtc_last = -1;               /* the RTC's second at the last look, -1: none yet */
 static u8 anchored;
+static u8 *tapbuf;
+static u32 tap_n;                       /* counts asked of the tap, 0: none */
 static u32 anchor_ms, edges;            /* the clock at a second's start, and seconds since */
 
 static u32 cmos_in(u16 port, int size)
@@ -139,8 +150,29 @@ static void tone_off(void)
     speaker(0);
 }
 
+static void tap_dump(void)
+{
+    u32 n = tap_n - pcspk.tap_left;
+    static const char hex[] = "0123456789abcdef";
+    pcspk.tap_left = 0;
+    tap_n = 0;
+    kprintf("pcspk tap: %u counts of %u\n", n, pcspk_div);
+    for (u32 i = 0; i < n; i += 96) {
+        char line[2 * 96 + 1];
+        u32 k = n - i < 96 ? n - i : 96;
+        for (u32 j = 0; j < k; j++) {
+            line[2 * j] = hex[tapbuf[i + j] >> 4];
+            line[2 * j + 1] = hex[tapbuf[i + j] & 15];
+        }
+        line[2 * k] = 0;
+        kprintf("pcspk tap: %s\n", line);
+    }
+}
+
 static void stop(void)
 {
+    if (tap_n)
+        tap_dump();
     tone_off();
     if (!pcspk.on)
         return;
@@ -153,6 +185,8 @@ static void stop(void)
 
 void pcspk_timer(void)
 {
+    if (tap_n && !pcspk.tap_left)
+        tap_dump();
     if (pcspk.on)
         rtc_check();
     if (tone_on && tone_end && (int)(vtd_ms() - tone_end) >= 0)
@@ -215,6 +249,16 @@ void pcspk_vendor_call(struct regs *r)
             make_table();
             pcspk.on = r->ecx ? 2 : 1;  /* paused: channel 2 ran out, the speaker stays put */
         }
+        r->eax = 0;
+        return;
+    case 0x40B:
+        if (!r->ebx || r->ebx > 65536 || tap_n)
+            break;
+        if (!tapbuf && !(tapbuf = heap_alloc(65536, 0)))
+            break;
+        pcspk.tap = tapbuf;
+        tap_n = r->ebx;
+        pcspk.tap_left = r->ebx;
         r->eax = 0;
         return;
     case 0x40A: {

@@ -28,7 +28,7 @@
  *         dword and write it back. EAX = 0, or 5 when the IRQ is taken.
  *   404h  give IRQ EBX back (masked at the PIC again)
  *   405h  EBX = IRQ -> EBX = interrupts counted, ECX = ms at the last one
- *   406h-40Ah  the PC speaker (pcspk.c)
+ *   406h-40Bh  the PC speaker (pcspk.c)
  * Errors: EAX = 87 (bad argument). IRQs still taken when the client ends
  * are given back. */
 #include "kernel.h"
@@ -95,7 +95,7 @@ void kdrv_vendor_call(struct regs *r)
         input_vendor_call(r);       /* input.c */
         return;
     }
-    if (r->eax >= 0x406 && r->eax <= 0x40A) {
+    if (r->eax >= 0x406 && r->eax <= 0x40B) {
         pcspk_vendor_call(r);       /* pcspk.c */
         return;
     }

@@ -111,54 +111,40 @@ done
 # The PC speaker alone, without a sound chip (sound.img): WINMM picks its
 # speaker driver, the wave checks play by pulse width from the kernel's
 # IRQ 0 (kernel/pcspk.c) and SNDTEST adds its speaker checks. QEMU's pcspk
-# plays only square waves, so it records Beep and the MIDI notes; on the
-# Pentium III the samples come back from QEMU's trace of the PIT's ports
-# (scripts/pcspk2wav.py), filtered as they come (the whole trace is
-# hundreds of MB). The trace slows QEMU so much on the 486 that it drops
-# a fifth of the ticks and the streaming checks run short: not there.
+# plays only square waves, so it records Beep and the MIDI notes; the
+# samples come back from the counts the kernel wrote to channel 2, which
+# sound.img's W98RW_PCSPKTAP puts in the log (scripts/pcspk2wav.py): the
+# first half second of each sound.
 for p in "486 20" "pentium3 64"; do
     set -- $p
     cpu=$1 ram=$2 name="pcspk-${1%%,*}-${2}m"
     [[ -n $profiles && " $profiles " != *" ${1%%,*} "* ]] && continue
     (( $(qemu_level "$cpu") < cpu_level )) && continue
-    log="$logs/$name.log" wav="$logs/$name.wav" pit="$logs/$name-pit.trace" fifo="$logs/$name.fifo"
-    rm -f "$wav" "$pit" "$fifo"
-    trace=()
-    if [[ $cpu == pentium3 ]]; then
-        mkfifo "$fifo"
-        grep -a "name 'pit'" < "$fifo" | grep -a 'addr 0x4[23] ' > "$pit" &
-        filter=$!
-        trace=(-trace enable=memory_region_ops_write -D "$fifo")
-    fi
-    timeout 150 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot \
+    log="$logs/$name.log" wav="$logs/$name.wav"
+    rm -f "$wav" "${wav%.wav}-pwm.wav"
+    timeout 120 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot \
         -nic none -monitor none -serial none \
-        -audiodev wav,id=spk,path="$wav" -machine pcspk-audiodev=spk "${trace[@]}" \
+        -audiodev wav,id=spk,path="$wav" -machine pcspk-audiodev=spk \
         -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
         -drive "file=$b/sound.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
     rc=$?
-    if [[ ${#trace[@]} -gt 0 ]]; then
-        wait "$filter"
-        rm -f "$fifo"
-    fi
     ok=1
     for want in 'SNDTEST: PASS' 'DSTEST: PASS' 'SNDTEST: speaker notes played' 'SNDTEST: MIDI stream and MCI sequencer played'; do
         [[ $(grep -c "$want" "$log") -eq 2 ]] || ok=0
     done
     grep -q 'ALL TESTS DONE' "$log" || ok=0
-    if [[ ${#trace[@]} -gt 0 ]]; then
-        python3 "$root/scripts/pcspk2wav.py" "$pit" "${wav%.wav}-pwm.wav" >> "$log" 2>&1 || ok=0
-        python3 "$root/scripts/wavcheck.py" "${wav%.wav}-pwm.wav" 1000:800 500:1000 750:800 440:800 440+1500:600 880:600 2000:900 1200:400 >> "$log" 2>&1 || ok=0
-    fi
-    python3 "$root/scripts/wavcheck.py" "$wav" 1500:400 440:1000 1047:500 784:500 880:500 1320:600 >> "$log" 2>&1 || ok=0
-    rm -f "$pit"
+    python3 "$root/scripts/pcspk2wav.py" "$log" "${wav%.wav}-pwm.wav" > "$logs/$name-pwm.txt" 2>&1 || ok=0
+    python3 "$root/scripts/wavcheck.py" "${wav%.wav}-pwm.wav" 1000:500 500:500 750:500 440:500 >> "$logs/$name-pwm.txt" 2>&1 || ok=0
+    python3 "$root/scripts/wavcheck.py" "$wav" 1500:400 440:1000 1047:500 784:500 880:500 1320:600 >> "$logs/$name-pwm.txt" 2>&1 || ok=0
     if [[ $rc -eq 1 && $ok -eq 1 ]]; then
         echo "PASS $name"
         summary+="$name 1/1  "
     else
         echo "FAIL $name (qemu exit $rc)"; fail=1
         summary+="$name 0/1  "
-        sed 's/^/    /' "$log"
+        grep -v 'pcspk tap: [0-9a-f]*$' "$log" | sed 's/^/    /'
     fi
+    sed 's/^/    /' "$logs/$name-pwm.txt"
 done
 # A build for a newer CPU on the CPU just below it: the loader must say so
 # and stop (exit code 9) before the kernel runs

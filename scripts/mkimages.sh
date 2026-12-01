@@ -108,9 +108,12 @@ mcopy -o -i "$b/interactive.img" "$b/NEWVM.COM" "$b/FM.EXE" "$root/apps/fm/FM.IN
     { echo "interactive.img does not fit" >&2; exit 1; }
 # sound.img: only the sound tests, for QEMU's other sound chips (WSS,
 # AC'97), where SBTEST and the rest would fail; the second round makes
-# AC'97 play 48 kHz only, so waveOut and DirectSound convert the rate
+# AC'97 play 48 kHz only, so waveOut and DirectSound convert the rate.
+# Without a chip it plays on the PC speaker: W98RW_PCSPKTAP puts the
+# first half second of each sound's pulse widths in the log (QEMU's
+# speaker does not play them; scripts/pcspk2wav.py)
 only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/WINMM.DLL" "$b/DSOUND.DLL" "$b/SNDTEST.EXE" "$b/DSTEST.EXE" "$b/TESTVXD.VXD")
-mk "$b/sound.img" '@ECHO OFF' 'W98RW /T /H TESTVXD.VXD' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'SET W98RW_AC97=48' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'DONE'
+mk "$b/sound.img" '@ECHO OFF' 'SET W98RW_PCSPKTAP=9000' 'W98RW /T /H TESTVXD.VXD' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'SET W98RW_AC97=48' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'DONE'
 mcopy -o -i "$b/sound.img" "$b/DONE.COM" ::/
 only=()
 

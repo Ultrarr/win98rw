@@ -40,6 +40,8 @@ PS_K      equ 32
 PS_SLOW   equ 36
 PS_PASS   equ 40
 PS_TABLE  equ 44
+PS_TAP    equ 300
+PS_TAPN   equ 304
 
 ; IRQ 0 while the PC speaker plays samples (pcspk.c): the next sample's
 ; count to channel 2, and only every PS_K-th tick on to the kernel's timer
@@ -59,7 +61,9 @@ irq0_fast:
         movzx   eax, byte [ss:eax + edx]
         mov     al, [ss:pcspk + PS_TABLE + eax]
         out     42h, al
-        mov     eax, [ss:pcspk + PS_STEP]
+        cmp     dword [ss:pcspk + PS_TAPN], 0
+        jne     .tap
+.step:  mov     eax, [ss:pcspk + PS_STEP]
         add     [ss:pcspk + PS_FRAC], ax
         jnc     .tick                   ; the same sample again
         inc     edx
@@ -95,6 +99,14 @@ irq0_fast:
         pop     edx
         pop     eax
         jmp     isr_common
+.tap:   dec     dword [ss:pcspk + PS_TAPN]   ; the tests' copy of the counts
+        push    ecx
+        mov     ecx, [ss:pcspk + PS_TAP]
+        mov     [ss:ecx], al
+        inc     ecx
+        mov     [ss:pcspk + PS_TAP], ecx
+        pop     ecx
+        jmp     .step
 .slow:  mov     dword [ss:pcspk + PS_SUB], 0
         inc     dword [ss:pcspk + PS_SLOW]
         pop     edx

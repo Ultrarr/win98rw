@@ -172,12 +172,14 @@ again on the MIDI device, and the MIDI stream and sequencer tunes.
 
 In QEMU the speaker (`pcspk`) plays only square waves, so the samples
 cannot be heard there. `scripts/test-qemu.sh` boots `sound.img` without
-a sound chip and, on the Pentium III profile, rebuilds the samples from
-QEMU's trace of the PIT's ports (`scripts/pcspk2wav.py`), which
-`wavcheck.py` then checks; QEMU's own recording has the Beep and the
-MIDI notes. QEMU drops some of the 18643 ticks a second (more while it
-traces), so there the speaker plays a little slow. In 86Box the samples can
-be heard: it emulates the speaker's output as it is.
+a sound chip on the 486 and Pentium III profiles. `sound.img` sets
+`W98RW_PCSPKTAP=9000`, so the kernel copies the first 9000 counts of each
+sound (about half a second) to its log as `pcspk tap:` lines (vendor API
+40Bh); `scripts/pcspk2wav.py` makes a WAVE file of them and `wavcheck.py`
+checks it. QEMU's own recording has the Beep and the MIDI notes. QEMU
+drops some of the 18643 ticks a second, so there the speaker plays a
+little slow (the clock is kept right by the RTC). In 86Box the samples
+can be heard: it emulates the speaker's output as it is.
 
 ## DirectSound
 
