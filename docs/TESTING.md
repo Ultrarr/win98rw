@@ -599,6 +599,18 @@ and plain text; GDI32 draws the rest into the frame buffer. Without the
 variable, or if the driver does not load, GDI32 uses VESA as before.
 `SET W98RW_W16TRACE=1` logs the driver's calls to the debug console.
 
+The driver's DirectDraw HAL ([cleanroom/ddhal.md](cleanroom/ddhal.md))
+can be looked at without the desktop: with `CIRRUSMM.DLL` in
+`C:\WINDOWS\SYSTEM` next to the driver,
+
+    W98RW C:\WINDOWS\SYSTEM\CIRRUS.VXD
+    W32RUN W16TEST /V /L C:\WINDOWS\SYSTEM\CIRRUSMM.DRV /N /D
+
+enables the driver, makes the DirectDraw escapes, loads the HAL DLL,
+calls its `DriverInit` and prints the `DDHALINFO` the driver hands over
+(callback tables, heaps, caps). Nothing is checked; for a laptop's
+driver send the output (or `/F` file) as above.
+
 ## What to send
 
 A photo or the text of the output, the laptop model and, if something
