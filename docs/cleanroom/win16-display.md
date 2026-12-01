@@ -367,3 +367,17 @@ copy, kept outside the repository:
   On QEMU's standard VGA BIOS neither answers. What it expects to find
   is to be learnt (**(verify)**: the DDK's notes on the generic frame
   buffer driver).
+- `CIRRUSMM.DRV`'s Enable(EnableDevice) also asks KERNEL for USER and GDI
+  (`GetModuleHandle`, then `GetProcAddress`; it goes on when they are
+  missing), calls `INT 2Fh` AX=4000h, and hooks the protected mode
+  `INT 2Fh` with `INT 21h` AH=35h/25h from its 16-bit code. In protected
+  mode those two DOS functions get and set the protected mode vector
+  (DPMI specification); a host that passes them to DOS points the real
+  mode vector into the driver's segment, and DOS hangs once the program
+  that loaded the driver ends.
+- GDI32 with `W98RW_DISPLAY=CIRRUSMM.DRV` (`w32/gdi32/drv.c`): the
+  driver sets the mode, GDI32 hands it solid fills (PATCOPY with a brush
+  it realized) and screen to screen copies, and draws the rest into the
+  frame buffer after the driver's `deBeginAccess`. The desktop, the
+  shell and every benchmark program run so.
+
