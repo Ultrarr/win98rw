@@ -52,7 +52,7 @@ CFLAGS := -m32 $(ARCH) -O2 -std=gnu11 -Wall -Wextra -Werror \
 	-ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin \
 	-fno-asynchronous-unwind-tables -fno-omit-frame-pointer -mgeneral-regs-only \
 	-fno-delete-null-pointer-checks
-KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vpicd.o configmg.o vxdldr.o v86mmgr.o config.o regapi.o vxdcall.o console.o vdd.o kdrv.o lib.o) \
+KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vpicd.o configmg.o vxdldr.o v86mmgr.o config.o regapi.o vxdcall.o console.o vdd.o kdrv.o input.o lib.o) \
 	$(B)/kernel/reg.o $(B)/kernel/creg.o $(B)/kernel/ini.o
 
 all: images $(B)/W32PROBE.EXE $(B)/FM.EXE $(B)/CONTROL.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL
@@ -258,6 +258,23 @@ $(B)/DSOUND.DLL: $(DSSRC) w32/dsound/mix.c w32/dsound/mixk.c w32/dsound/mixmmx.c
 	$(MINGW) $(GUIFLAGS) -c -o $(B)/obj/dsmixk.o w32/dsound/mixk.c
 	$(MINGW) $(GUIFLAGS) -mmmx -c -o $(B)/obj/dsmmx.o w32/dsound/mixmmx.c
 	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6B000000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(DSSRC) $(DSMIX) w32/dsound/dsound.def -lkernel32 -lgcc
+
+# DirectInput (docs/directx/dinput.md, stage DX-4): DINPUT.DLL (3 to 7) and
+# DINPUT8.DLL, private to each process at 06D000000h and 06D200000h, both
+# from w32/dinput (DI8BUILD makes the second); on the kernel's input queue
+# (vendor API 410h-413h, kernel/input.c). DITEST.EXE checks them.
+DISRC := $(wildcard w32/dinput/*.c) w32/lib/mini.c
+$(B)/DINPUT.DLL: $(DISRC) w32/dinput/di.h w32/dinput/dinput.def w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x6D000000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(DISRC) w32/dinput/dinput.def -ladvapi32 -luser32 -lkernel32 -lgcc
+$(B)/DINPUT8.DLL: $(DISRC) w32/dinput/di.h w32/dinput/dinput8.def w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -DDI8BUILD -Wl,--image-base,0x6D200000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(DISRC) w32/dinput/dinput8.def -ladvapi32 -luser32 -lkernel32 -lgcc
+$(B)/DITEST.EXE: tests/ditest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -Wno-unused-parameter \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -ldinput8 -ldinput -luser32 -lgdi32 -lkernel32 -ldxguid -luuid -lgcc
 
 $(B)/DSTEST.EXE: tests/dstest.c
 	@mkdir -p $(B)
@@ -501,7 +518,7 @@ $(B)/DOSPRMPT.DLL: apps/dosprmpt/dosprmpt.c apps/dosprmpt/dosprmptres.h $(B)/dos
 $(FD)/boot.img:
 	bash scripts/freedos.sh
 
-images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(FD)/boot.img
+images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(FD)/boot.img
 	B=$(B) bash scripts/mkimages.sh
 
 test: all hosttest

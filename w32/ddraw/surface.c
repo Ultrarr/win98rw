@@ -423,7 +423,7 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
 
     LPDDRAWI_DDRAWSURFACE_LCL list[1] = { &root->lcl };
     DDHAL_CREATESURFACEDATA cs = { &dd_gbl, (LPDDSURFACEDESC)&root->desc, list, 1, DD_OK, NULL };
-    hel.cb.CreateSurface(&cs);
+    ddrv->cb.CreateSurface(&cs);
     TRACE("surface %p %ux%u %u bits caps %x%s%s\n", root, w, h, pf.dwRGBBitCount, root->desc.ddsCaps.dwCaps,
           root->in_vram ? " (video memory)" : "", nback ? " with back buffers" : "");
     *out = root;
@@ -485,7 +485,7 @@ static void surf_destroy(struct surface *s)
 {
     if (s->dd) {
         DDHAL_DESTROYSURFACEDATA d = { &dd_gbl, &s->lcl, DD_OK, NULL };
-        hel.surf.DestroySurface(&d);
+        ddrv->surf.DestroySurface(&d);
     }
     /* the implicit surfaces (in the same object's list, root == s) */
     if (s->dd)
@@ -618,7 +618,7 @@ static HRESULT WINAPI s_Lock(void *This, RECT *rect, void *desc, DWORD flags, HA
         l.rArea.left = rect->left; l.rArea.top = rect->top;
         l.rArea.right = rect->right; l.rArea.bottom = rect->bottom;
     }
-    hel.surf.Lock(&l);
+    ddrv->surf.Lock(&l);
     if (FAILED(l.ddRVal))
         return l.ddRVal;
     s->locked = 1;
@@ -639,7 +639,7 @@ static HRESULT WINAPI s_Unlock(void *This, void *p)
     if (!s->locked)
         return DDERR_NOTLOCKED;
     DDHAL_UNLOCKDATA u = { &dd_gbl, &s->lcl, DD_OK, NULL };
-    hel.surf.Unlock(&u);
+    ddrv->surf.Unlock(&u);
     s->locked = 0;
     TOUCH(s);
     return u.ddRVal;
@@ -779,7 +779,7 @@ static HRESULT hal_blt(struct surface *d, const RECT *dr, struct surface *s, con
         b.bltFX = *fx;
     b.rOrigDest = b.rDest;
     b.rOrigSrc = b.rSrc;
-    hel.surf.Blt(&b);
+    ddrv->surf.Blt(&b);
     return b.ddRVal;
 }
 
@@ -1008,7 +1008,7 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
         DDHAL_FLIPDATA d = { &dd_gbl, &back->lcl, &f->lcl, flags | (waits ? 0 : DDFLIP_NOVSYNC), DD_OK, NULL, NULL, NULL };
         for (int i = 1; i < waits; i++)
             hel_vblank(0);
-        hel.surf.Flip(&d);
+        ddrv->surf.Flip(&d);
         if (FAILED(d.ddRVal)) {
             /* the card cannot pan after all: undo, then copy from now on */
             if (t) swap_mem(f, t);
@@ -1387,7 +1387,10 @@ static HRESULT WINAPI s_GetBltStatus(void *This, DWORD flags)
     ALIVE(s);
     if (flags != DDGBS_CANBLT && flags != DDGBS_ISBLTDONE)
         return DDERR_INVALIDPARAMS;
-    return DD_OK;
+    DDHAL_GETBLTSTATUSDATA d = { &dd_gbl, &s->lcl, flags, DD_OK, NULL };
+    if (ddrv->surf.GetBltStatus)
+        ddrv->surf.GetBltStatus((void *)&d);
+    return d.ddRVal;
 }
 
 static HRESULT WINAPI s_GetFlipStatus(void *This, DWORD flags)
@@ -1398,7 +1401,10 @@ static HRESULT WINAPI s_GetFlipStatus(void *This, DWORD flags)
         return DDERR_INVALIDPARAMS;
     if (!(s->desc.ddsCaps.dwCaps & DDSCAPS_FLIP))
         return DDERR_INVALIDSURFACETYPE;
-    return DD_OK;
+    DDHAL_GETFLIPSTATUSDATA d = { &dd_gbl, &s->lcl, flags, DD_OK, NULL };
+    if (ddrv->surf.GetFlipStatus)
+        ddrv->surf.GetFlipStatus(&d);
+    return d.ddRVal;
 }
 
 static HRESULT WINAPI s_Initialize(void *This, void *dd, void *desc) { return DDERR_ALREADYINITIALIZED; }
