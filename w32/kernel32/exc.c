@@ -100,6 +100,33 @@ static void __attribute__((noreturn)) resume(CONTEXT *ctx)
     ExitProcess(255);
 }
 
+/* the module that holds lin, by name */
+static const char *module_at(u32 lin)
+{
+    for (struct module *m = mod_first(); m; m = mod_next(m))
+        if (lin >= m->base && lin - m->base < m->size)
+            return m->name;
+    return "<unknown>";
+}
+
+/* a program with USER32 gets the box Windows 98 shows, unless it said
+ * SEM_NOGPFAULTERRORBOX */
+static void fault_box(const char *name, const EXCEPTION_RECORD *rec, const CONTEXT *ctx)
+{
+    if (cur->error_mode & SEM_NOGPFAULTERRORBOX)
+        return;
+    for (u32 i = 0; i < cur->nuses; i++)
+        if (!stricmp_(cur->uses[i]->name, "USER32.DLL")) {
+            u32 fn = pe_export(cur->uses[i], "W98RW_UserFaultBox", 0);
+            if (fn)
+                ((void (WINAPI *)(LPCSTR, LPCSTR, DWORD, DWORD, WORD, DWORD))fn)(
+                    name, module_at((u32)rec->ExceptionAddress), rec->ExceptionCode,
+                    rec->NumberParameters >= 2 ? rec->ExceptionInformation[1] : 0,
+                    (WORD)ctx->SegCs, (u32)rec->ExceptionAddress);
+            return;
+        }
+}
+
 /* the exception has no taker: the process ends */
 static void report(const EXCEPTION_RECORD *rec, const CONTEXT *ctx)
 {
@@ -110,6 +137,7 @@ static void report(const EXCEPTION_RECORD *rec, const CONTEXT *ctx)
     else
         note("%s: exception %x at %x, the program ends\n", name, rec->ExceptionCode,
              (u32)rec->ExceptionAddress);
+    fault_box(name, rec, ctx);
 }
 
 EXPORT LONG WINAPI UnhandledExceptionFilter(EXCEPTION_POINTERS *ep)

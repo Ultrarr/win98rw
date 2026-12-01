@@ -129,6 +129,7 @@ struct proc {
     u8 tls_used[TLS_SLOTS];
     u8 in_hooks;                /* running the idle hooks */
     LPTOP_LEVEL_EXCEPTION_FILTER filter;    /* SetUnhandledExceptionFilter */
+    UINT error_mode;            /* SetErrorMode */
     u32 kstack[256];            /* first steps of a new process */
 };
 extern struct proc procs[MAX_PROCS];
