@@ -37,6 +37,10 @@ const struct drv_model *drv_find(struct drv_model *m, int n, const char *hwid);
 const char *drv_install(struct drv_ctx *c, const struct drv_model *m, const char *hwid,
                         char *key, int keycap);
 
+/* Installs an install section that is not for a device (DefaultInstall);
+ * returns 0 on success, else a message. */
+const char *drv_install_section(struct drv_ctx *c, const char *section);
+
 /* The registry into reg.c's tree and back (common/regstore.h): under
  * win98rw the live one, elsewhere SYSTEM.DAT/USER.DAT in windir. */
 int drv_reg_load(const char *windir);

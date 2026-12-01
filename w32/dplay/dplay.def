@@ -1,0 +1,5 @@
+; DPLAY.DLL, the first DirectPlay DLL: its two functions are DPLAYX's
+LIBRARY DPLAY.DLL
+EXPORTS
+DirectPlayCreate = DPLAYX.DirectPlayCreate
+DirectPlayEnumerate = DPLAYX.DirectPlayEnumerate

@@ -1,0 +1,71 @@
+; DIRECTX.INF - the registry entries of the DirectX runtime in win98rw:
+; the version programs read, the keys of each component and the COM
+; classes our DLLs serve. Installed with "DRVINST /S DefaultInstall
+; DIRECTX.INF" (scripts/mkimages.sh does it for the floppies' registry).
+; Key and value names as Windows 98 with DirectX 8.1 has them (observed in
+; the reference image's registry, see docs/directx/files.md); the version
+; is DirectX 9.0c's, as Direct3D 9 is coming. The DLLs' version
+; resources carry the same number (w32/lib/dxver.rc).
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+Class=DirectX
+Provider=%W98RW%
+
+[DefaultInstall]
+AddReg=DX.Version, DX.Keys, DX.DirectDraw, DX.DirectSound, DX.DirectPlay, DX.DirectPlay8
+
+[DX.Version]
+HKLM,Software\Microsoft\DirectX,Version,,"4.09.00.0904"
+HKLM,Software\Microsoft\DirectX,InstalledVersion,1,00,00,00,09,00,00,00,00
+
+[DX.Keys]
+HKLM,Software\Microsoft\DirectDraw
+HKLM,Software\Microsoft\Direct3D
+HKLM,Software\Microsoft\DirectSound
+HKLM,Software\Microsoft\DirectInput
+HKLM,Software\Microsoft\DirectPlay\Service Providers
+HKLM,Software\Microsoft\DirectPlay\Applications
+HKLM,Software\Microsoft\DirectPlay8\Service Providers
+
+[DX.DirectDraw]
+HKCR,CLSID\{D7B70EE0-4340-11CF-B063-0020AFC2CD35},,,"DirectDraw Object"
+HKCR,CLSID\{D7B70EE0-4340-11CF-B063-0020AFC2CD35}\InprocServer32,,,"ddraw.dll"
+HKCR,CLSID\{D7B70EE0-4340-11CF-B063-0020AFC2CD35}\InprocServer32,ThreadingModel,,"Both"
+HKCR,CLSID\{3C305196-50DB-11D3-9CFE-00C04FD930C5},,,"DirectDraw7 Object"
+HKCR,CLSID\{3C305196-50DB-11D3-9CFE-00C04FD930C5}\InprocServer32,,,"ddraw.dll"
+HKCR,CLSID\{3C305196-50DB-11D3-9CFE-00C04FD930C5}\InprocServer32,ThreadingModel,,"Both"
+HKCR,CLSID\{593817A0-7DB3-11CF-A2DE-00AA00B93356},,,"DirectDraw Clipper Object"
+HKCR,CLSID\{593817A0-7DB3-11CF-A2DE-00AA00B93356}\InprocServer32,,,"ddraw.dll"
+HKCR,CLSID\{593817A0-7DB3-11CF-A2DE-00AA00B93356}\InprocServer32,ThreadingModel,,"Both"
+
+[DX.DirectSound]
+HKCR,CLSID\{47D4D946-62E8-11CF-93BC-444553540000},,,"DirectSound Object"
+HKCR,CLSID\{47D4D946-62E8-11CF-93BC-444553540000}\InprocServer32,,,"dsound.dll"
+HKCR,CLSID\{47D4D946-62E8-11CF-93BC-444553540000}\InprocServer32,ThreadingModel,,"Both"
+HKCR,CLSID\{3901CC3F-84B5-4FA4-BA35-AA8172B8A09B},,,"DirectSound 8.0 Object"
+HKCR,CLSID\{3901CC3F-84B5-4FA4-BA35-AA8172B8A09B}\InprocServer32,,,"dsound.dll"
+HKCR,CLSID\{3901CC3F-84B5-4FA4-BA35-AA8172B8A09B}\InprocServer32,ThreadingModel,,"Both"
+
+[DX.DirectPlay]
+HKCR,CLSID\{D1EB6D20-8923-11D0-9D97-00A0C90A43CB},,,"DirectPlay Object"
+HKCR,CLSID\{D1EB6D20-8923-11D0-9D97-00A0C90A43CB}\InprocServer32,,,"dplayx.dll"
+HKCR,CLSID\{D1EB6D20-8923-11D0-9D97-00A0C90A43CB}\InprocServer32,ThreadingModel,,"Both"
+HKCR,CLSID\{2FE8F810-B2A5-11D0-A787-0000F803ABFC},,,"DirectPlayLobby Object"
+HKCR,CLSID\{2FE8F810-B2A5-11D0-A787-0000F803ABFC}\InprocServer32,,,"dplayx.dll"
+HKCR,CLSID\{2FE8F810-B2A5-11D0-A787-0000F803ABFC}\InprocServer32,ThreadingModel,,"Both"
+
+[DX.DirectPlay8]
+HKCR,CLSID\{743F1DC6-5ABA-429F-8BDF-C54D03253DC2},,,"DirectPlay8Client Object"
+HKCR,CLSID\{743F1DC6-5ABA-429F-8BDF-C54D03253DC2}\InprocServer32,,,"dpnet.dll"
+HKCR,CLSID\{743F1DC6-5ABA-429F-8BDF-C54D03253DC2}\InprocServer32,ThreadingModel,,"Both"
+HKCR,CLSID\{DA825E1B-6830-43D7-835D-0B5AD82956A2},,,"DirectPlay8Server Object"
+HKCR,CLSID\{DA825E1B-6830-43D7-835D-0B5AD82956A2}\InprocServer32,,,"dpnet.dll"
+HKCR,CLSID\{DA825E1B-6830-43D7-835D-0B5AD82956A2}\InprocServer32,ThreadingModel,,"Both"
+HKCR,CLSID\{286F484D-375E-4458-A272-B138E2F80A6A},,,"DirectPlay8Peer Object"
+HKCR,CLSID\{286F484D-375E-4458-A272-B138E2F80A6A}\InprocServer32,,,"dpnet.dll"
+HKCR,CLSID\{286F484D-375E-4458-A272-B138E2F80A6A}\InprocServer32,ThreadingModel,,"Both"
+
+[Strings]
+W98RW="win98rw"
