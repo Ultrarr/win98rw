@@ -177,6 +177,12 @@ void vdd_pm_api(struct regs *r)
     memset(&c, 0, sizeof c);
     if (vmm_trace)
         kprintf("vdd: PM API %x ebx=%x ecx=%x edx=%x\n", fn, r->ebx, r->ecx, r->edx);
+    if (!(r->eflags & EFL_VM)) {    /* Client_ES..GS hold the selectors */
+        r->v86_es = r->es & 0xFFFF;
+        r->v86_ds = r->ds & 0xFFFF;
+        r->v86_fs = r->fs & 0xFFFF;
+        r->v86_gs = r->gs & 0xFFFF;
+    }
     switch (fn) {
     case 0x80:                      /* VDD_DRIVER_REGISTER */
         drv.screen_bytes = r->ecx;
@@ -222,6 +228,9 @@ void vdd_pm_api(struct regs *r)
         drv.busy_addr = r->edx;
         break;
     case 0x84: case 0x88:
+        break;
+    case 0x8D:                      /* Windows 98, meaning unknown: see vdd.md */
+        r->eax = 1;
         break;
     default:
         kprintf("vdd: PM API function %x not supported\n", fn);

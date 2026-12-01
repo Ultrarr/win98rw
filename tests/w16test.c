@@ -140,6 +140,28 @@ void __stdcall start(void)
                 say(", bpp ");
                 hex(((const unsigned char *)pdev)[9]);
                 say("\r\n");
+                if ((u16)r) {
+                    /* draw through the driver: a red brush, PATCOPY, then
+                     * a screen to screen copy */
+                    static unsigned char lb[8] = { 0, 0, 0xFF, 0, 0, 0 }, pb[1024];
+                    static short dm[16] = { 13 };
+                    u32 pl = W16_MapLS(lb, sizeof lb), pp = W16_MapLS(pb, sizeof pb), pm = W16_MapLS(dm, sizeof dm);
+                    u16 ro[9] = { (u16)(pd >> 16), (u16)pd, 2, (u16)(pl >> 16), (u16)pl, (u16)(pp >> 16), (u16)pp, 0, 0 };
+                    r = W16_CallProc(W16_GetProcAddress(m, (const char *)10), ro, 9, 0);
+                    say("W16TEST: RealizeObject returned ");
+                    hex(r);
+                    u16 bb[16] = { (u16)(pd >> 16), (u16)pd, 40, 40, 0, 0, 0, 0, 200, 120,
+                                   0x00F0, 0x0021, (u16)(pp >> 16), (u16)pp, (u16)(pm >> 16), (u16)pm };
+                    r = W16_CallProc(W16_GetProcAddress(m, (const char *)1), bb, 16, 0);
+                    say(", BitBlt(PATCOPY) ");
+                    hex(r);
+                    u16 cc[16] = { (u16)(pd >> 16), (u16)pd, 300, 200, (u16)(pd >> 16), (u16)pd, 40, 40, 200, 120,
+                                   0x00CC, 0x0020, 0, 0, (u16)(pm >> 16), (u16)pm };
+                    r = W16_CallProc(W16_GetProcAddress(m, (const char *)1), cc, 16, 0);
+                    say(", BitBlt(SRCCOPY) ");
+                    hex(r);
+                    say("\r\n");
+                }
             }
         }
         ExitProcess(m ? 0 : 1);

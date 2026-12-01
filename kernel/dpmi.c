@@ -215,6 +215,19 @@ static void v86_push16(struct regs *r, u16 v)
     r->esp = (r->esp & 0xFFFF0000u) | sp;
 }
 
+/* A V86 frame for running real mode code on behalf of the protected mode
+ * client (a VxD's Exec_Int while the client is in protected mode): the
+ * client's private stack below the levels in use. 0 if there is none. */
+int dpmi_v86_frame(struct regs *v)
+{
+    if (!cl.privseg || depth >= MAX_DEPTH)
+        return 0;
+    memset(v, 0, sizeof *v);
+    v->eflags = EFL_IF;
+    go_v86(v, 0, 0, cl.privseg, (u16)(PRIV_PARAS * 16 - depth * 0x100), cl.privseg, cl.privseg);
+    return 1;
+}
+
 /* Saves the client state and continues in V86 at cs:ip with an IRET (or,
  * if far, RETF) frame that leads back to our return stub. */
 static int to_rm(struct regs *r, done_fn done, u16 cs, u16 ip, int iret)

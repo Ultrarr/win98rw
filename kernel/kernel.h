@@ -188,6 +188,8 @@ void dpmi_vm_gone(void);
 int dpmi_rm_vector_orig(u8 v, u16 *seg, u16 *off);  /* RM vector before the client hooked it */
 int dpmi_pm_callback_addr(u32 i, u16 *sel, u32 *off);
 u32 dpmi_sel_base(u16 sel);
+int dpmi_v86_frame(struct regs *v);
+int dpmi_ss_big(u16 sel);
 void vdd_pm_api(struct regs *r);                /* vdd.c */
 int vmm_pm_api(struct regs *r, u32 i);          /* vmm.c: PM API stub i */
 int vmm_pm_api_slot(u32 dev);                   /* -1 if the device has no PM API */
@@ -199,7 +201,6 @@ void dpmi_init(void);
 int dpmi_trap(struct regs *r);              /* fault/INT from a ring 3 client */
 int dpmi_irq(struct regs *r, u8 vec);       /* IRQ while the client runs */
 int dpmi_int2f(struct regs *r);             /* INT 2Fh AX=1687h */
-int dpmi_ss_big(u16 sel);
 void dpmi_v86_int(struct regs *r, u8 vec);  /* INT n from V86 code */
 extern int dpmi_active;
 int mm_selftest(void);

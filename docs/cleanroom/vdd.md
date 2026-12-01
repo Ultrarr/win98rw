@@ -133,9 +133,28 @@ I/O handlers for its ports.
   with ECX = 4Ah, the size of `DISPLAYINFO`; its `Enable(InquireInfo)`
   then returns a GDIINFO for 640x480x8 (version 400h, PDEVICE 428h bytes).
 - `CIRRUSMM.DRV`'s `Enable(InquireInfo)` calls API **8Dh**, a Windows 98
-  function beyond `minivdd.h`'s list, with EBX = ECX = EDX = 0, and fails
-  (DX:AX = FFFF0000h when EAX comes back unchanged, 0 when EAX = 0).
-  Its meaning is to be found (**(verify)**: Windows 98 DDK `minivdd.h`).
+  function beyond `minivdd.h`'s list, with EBX = ECX = EDX = 0. The
+  Windows 95 DDK's "VDD Functions" page counts ten functions a display
+  driver can call (80h-89h), so 8Dh is a Windows 98 addition. Black box
+  answers: EAX unchanged, 0 or FFFFFFFFh make Enable fail; EAX = 1 lets
+  it go on (our choice: 1). Its meaning is still to be found
+  (**(verify)**: Windows 98 DDK `minivdd.h`).
+- With that, `CIRRUSMM.DRV`'s Enable(EnableDevice) goes: API 86h
+  (PRE_MODE_CHANGE: the mini-VDD runs INT 10h twice through
+  Exec_VxD_Int, with the VM's client in protected mode), API 80h with
+  ECX = 4B000h (640x480 bytes), API 83h (the mini-VDD calls Map_Flat),
+  API 87h (POST_MODE_CHANGE, INT 10h again), API 82h (SAVE_REGISTERS),
+  DIB_Enable, DIB_SetPaletteTranslateExt, then returns 1 with a
+  DIBENGINE for 640x480x8. The screen is in that mode (QEMU screendump).
+- The driver's `BitBlt` with PATCOPY and a screen to screen SRCCOPY
+  draw without calling DIBENG: the chip's blitter does them.
+  `RealizeObject` for a brush goes to DIB_RealizeObjectExt.
+
+So the VMM must let a VxD run V86 interrupts (Exec_Int, Exec_VxD_Int)
+while the VM's client is in protected mode: we run them on the DPMI
+client's real mode stack, registers in and out, segment registers not
+passed. Map_Flat on a protected mode client uses the selectors of the
+client frame (Client_ES..GS hold them during the VDD API).
 
 ## 6. VFLATD
 
