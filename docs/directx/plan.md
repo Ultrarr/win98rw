@@ -220,8 +220,13 @@ QEMU's recording. Notification events are set through KERNEL32's
 `SetEvent`, and a critical section guards the buffers and the mixer
 now that threads preempt. WINMM drives Sound Blaster and ESS AudioDrive,
 Windows Sound System (AD1848/CS4231, OPL3-SA), AC'97 and Yamaha DS-XG
-in its SB legacy mode, so DirectSound plays on all of them. Still to
-do: the MMX path, capture, `IKsPropertySet`.
+in its SB legacy mode, so DirectSound plays on all of them. The mixer's
+inner loops are kernels picked at load: integer ones for every CPU and
+MMX ones (Pentium MMX, Pentium II/III, Crusoe) that give the same bits,
+checked by a host test and by DSTEST; with them 16 voices at 22 kHz take
+6 % of a Pentium MMX instead of 17 %, and 28 % of the 486 instead of 44 %
+(instructions under `-icount`, [dsound.md](dsound.md)). Still to do:
+capture, `IKsPropertySet`.
 
 ## Stage DX-4: DirectInput and joysticks (M)
 
