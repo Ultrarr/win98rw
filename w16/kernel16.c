@@ -155,12 +155,20 @@ static u32 PrestoChangoSelector16(struct w16frame *f)
     return dst;
 }
 
-static u32 GetSelectorBase16(struct w16frame *f) { return w16_sel_base(A(f, 0)); }
+static u32 GetSelectorBase16(struct w16frame *f)
+{
+    u32 b = w16_sel_base(A(f, 0));
+    if (w16_trace)
+        w16_log("GetSelectorBase(%x) -> %x, limit %x", A(f, 0), b, w16_sel_limit(A(f, 0)));
+    return b;
+}
 static u32 GetSelectorLimit16(struct w16frame *f) { return w16_sel_limit(A(f, 0)); }
 
 static u32 SetSelectorBase16(struct w16frame *f)  /* (sel, base) */
 {
     u16 s = A(f, 4);
+    if (w16_trace)
+        w16_log("SetSelectorBase(%x, %x)", s, D(f, 0));
     return w16_sel_set(s, D(f, 0), w16_sel_limit(s)) ? 0 : s;
 }
 
@@ -254,9 +262,43 @@ static u32 GetProcAddress16(struct w16frame *f)   /* (h, name) */
     return r;
 }
 
+/* LoadLibrary(name): a name without a directory is looked for as given,
+ * then next to the calling module, then in the system directory */
 static u32 LoadLibrary16(struct w16frame *f)
 {
-    struct w16mod *m = w16_load(P(f, 0));
+    const char *name = P(f, 0);
+    if (!name)
+        return 2;
+    struct w16mod *m = 0;
+    int bare = 1;
+    for (const char *p = name; *p; p++)
+        if (*p == '\\' || *p == '/' || *p == ':')
+            bare = 0;
+    if (!m)
+        m = w16_load(name);
+    char path[160];
+    struct w16mod *caller = bare && !m ? w16_by_sel(f->cs) : 0;
+    if (caller) {
+        strncpy_(path, caller->path, sizeof path - 16);
+        int cut = 0;
+        for (int i = 0; path[i]; i++)
+            if (path[i] == '\\' || path[i] == '/' || path[i] == ':')
+                cut = i + 1;
+        path[cut] = 0;
+        if (cut && strlen(path) + strlen(name) < sizeof path) {
+            strncpy_(path + cut, name, sizeof path - (unsigned)cut);
+            m = w16_load(path);
+        }
+    }
+    if (!m && bare) {
+        UINT n = GetSystemDirectoryA(path, sizeof path - 16);
+        if (n && n + 1 + strlen(name) < sizeof path) {
+            if (path[n - 1] != '\\')
+                path[n++] = '\\', path[n] = 0;
+            strncpy_(path + n, name, sizeof path - n);
+            m = w16_load(path);
+        }
+    }
     return m ? mod_handle(m) : 2;
 }
 
@@ -543,7 +585,137 @@ static u32 GetVDMPointer32W16(struct w16frame *f)  /* (segptr, mode): flat addre
     return (u32)w16_lin(D(f, 2));
 }
 
+/* CallProc32W(p1, ..., pn, proc, convert, n), Pascal, so the 16-bit caller
+ * pushes p1 first: calls the 32-bit proc(p1, ..., pn); bit i of convert
+ * marks parameter n - i as a 16:16 pointer to translate */
+static u32 CallProc32W16(struct w16frame *f)
+{
+    u32 n = D(f, 0), conv = D(f, 4), proc = D(f, 8);
+    if (n > 32)
+        n = 32;
+    u32 a[32];
+    for (u32 i = 0; i < n; i++) {
+        u32 v = D(f, 12 + 4 * (n - 1 - i));            /* parameter i + 1 */
+        if (conv & (1u << (n - 1 - i)))
+            v = (u32)w16_lin(v);
+        a[i] = v;
+    }
+    w16_pop = (int)(12 + 4 * n);
+    if (w16_trace)
+        w16_log("CallProc32W(%x, %u params, convert %x)", proc, n, conv);
+    if (!proc)
+        return 0;
+    u32 r;
+    /* stdcall: push the parameters last to first */
+    __asm__ volatile(
+        "movl %%esp, %%esi\n\t"
+        "1: testl %%ecx, %%ecx\n\t"
+        "jz 2f\n\t"
+        "decl %%ecx\n\t"
+        "pushl (%%edx,%%ecx,4)\n\t"
+        "jmp 1b\n\t"
+        "2: call *%%ebx\n\t"
+        "movl %%esi, %%esp"
+        : "=a"(r)
+        : "c"(n), "d"(a), "b"(proc)
+        : "esi", "edi", "memory", "cc");
+    return r;
+}
+
 /* ----------------------------------------------------------------- misc */
+
+/* FatalExit(code) and FatalAppExit(flags, msg): the program cannot go on */
+static u32 FatalExit16(struct w16frame *f)
+{
+    w16_log("FatalExit(%x)", A(f, 0));
+    ExitProcess(0xFF);
+    return 0;
+}
+
+static u32 FatalAppExit16(struct w16frame *f)
+{
+    const char *m = P(f, 0);
+    w16_log("FatalAppExit(%x, %s)", A(f, 4), m ? m : "");
+    ExitProcess(0xFF);
+    return 0;
+}
+
+/* GetDOSEnvironment(): an empty environment */
+static u32 GetDOSEnvironment16(struct w16frame *f)
+{
+    (void)f;
+    static u16 sel;
+    static char env[4];
+    if (!sel)
+        sel = w16_const_sel((u32)env);
+    return (u32)sel << 16;
+}
+
+static u32 GetModuleUsage16(struct w16frame *f)
+{
+    struct w16mod *m = w16_by_handle(A(f, 0));
+    return m ? m->refs : 0;
+}
+
+/* WinExec(cmd, show): no programs are started from a driver here */
+static u32 WinExec16(struct w16frame *f)
+{
+    const char *c = P(f, 2);
+    w16_log("WinExec(%s) refused", c ? c : "");
+    return 2;
+}
+
+/* DOS3Call: INT 21h with the caller's registers. Only AH=30h (DOS
+ * version: 7.10, as Windows 98 reports) is served; others are logged */
+static u32 DOS3Call16(struct w16frame *f)
+{
+    u16 ax = (u16)f->eax;
+    if (ax >> 8 == 0x30) {
+        f->ebx = (f->ebx & 0xFFFF0000u) | 0xFF00;
+        f->ecx &= 0xFFFF0000u;
+        return 0x0A07 | (f->edx << 16);
+    }
+    w16_log("DOS3Call ax=%x bx=%x cx=%x dx=%x ds=%x not served", ax, f->ebx & 0xFFFF, f->ecx & 0xFFFF, f->edx & 0xFFFF, f->ds);
+    return f->eax | (f->edx << 16);
+}
+
+/* GetVersionEx(lpInfo): OSVERSIONINFO of Windows 98 (4.10.1998) */
+static u32 GetVersionEx16(struct w16frame *f)
+{
+    u32 *v = (u32 *)P(f, 0);
+    if (!v || v[0] < 20)
+        return 0;
+    v[1] = 4;
+    v[2] = 10;
+    v[3] = 0x040A07CEu;
+    v[4] = 1;                       /* VER_PLATFORM_WIN32_WINDOWS */
+    if (v[0] >= 21)
+        ((char *)v)[20] = 0;
+    return 1;
+}
+
+/* _lopen(path, mode) and _lclose(h): Win32 handles fit 16 bits here */
+static u32 lopen16(struct w16frame *f)
+{
+    const char *path = P(f, 2);
+    u16 mode = A(f, 0);
+    DWORD acc = (mode & 3) == 0 ? GENERIC_READ : (mode & 3) == 1 ? GENERIC_WRITE : GENERIC_READ | GENERIC_WRITE;
+    HANDLE h = path ? CreateFileA(path, acc, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL)
+                    : INVALID_HANDLE_VALUE;
+    if (w16_trace)
+        w16_log("_lopen(%s, %x) -> %x", path ? path : "", mode, (u32)h);
+    if (h == INVALID_HANDLE_VALUE || (u32)h > 0xFFFE) {
+        if (h != INVALID_HANDLE_VALUE)
+            CloseHandle(h);
+        return 0xFFFF;
+    }
+    return (u32)h;
+}
+
+static u32 lclose16(struct w16frame *f)
+{
+    return CloseHandle((HANDLE)(u32)A(f, 0)) ? 0 : 0xFFFF;
+}
 
 static u32 GetVersion16(struct w16frame *f) { (void)f; return 0x070A5F03u; }  /* DOS 7.10, Windows 3.95 */
 
@@ -552,7 +724,9 @@ static u32 GetVersion16(struct w16frame *f) { (void)f; return 0x070A5F03u; }  /*
 static u32 GetWinFlags16(struct w16frame *f) { (void)f; return WINFLAGS; }
 
 static const struct w16entry kernel_e[] = {
+    { 1, 2, "FatalExit", FatalExit16, 0 },
     { 3, 0, "GetVersion", GetVersion16, 0 },
+    { 4, 6, "LocalInit", ret_one, 0 },
     { 15, 6, "GlobalAlloc", GlobalAlloc16, 0 },
     { 16, 8, "GlobalReAlloc", GlobalReAlloc16, 0 },
     { 17, 2, "GlobalFree", GlobalFree16, 0 },
@@ -564,6 +738,7 @@ static const struct w16entry kernel_e[] = {
     { 24, 2, "UnlockSegment", ret_arg0, 0 },
     { 47, 4, "GetModuleHandle", GetModuleHandle16, 0 },
     { 49, 8, "GetModuleFileName", GetModuleFileName16, 0 },
+    { 48, 2, "GetModuleUsage", GetModuleUsage16, 0 },
     { 50, 6, "GetProcAddress", GetProcAddress16, 0 },
     { 57, 10, "GetProfileInt", GetProfileInt16, 0 },
     { 58, 18, "GetProfileString", GetProfileString16, 0 },
@@ -572,20 +747,28 @@ static const struct w16entry kernel_e[] = {
     { 62, 2, "LockResource", GlobalLock16, 0 },
     { 63, 2, "FreeResource", ret_zero, 0 },
     { 65, 4, "SizeofResource", SizeofResource16, 0 },
+    { 81, 2, "_lclose", lclose16, 0 },
+    { 85, 6, "_lopen", lopen16, 0 },
     { 88, 8, "lstrcpy", lstrcpy16, 0 },
     { 89, 8, "lstrcat", lstrcat16, 0 },
     { 90, 4, "lstrlen", lstrlen16, 0 },
+    { 91, 0, "InitTask", ret_one, 0 },
     { 95, 4, "LoadLibrary", LoadLibrary16, 0 },
     { 96, 2, "FreeLibrary", ret_zero, 0 },
+    { 102, 0, "DOS3Call", DOS3Call16, 0 },
     { 113, 0, "__AHSHIFT", 0, 3 },
     { 114, 0, "__AHINCR", 0, 8 },
     { 115, 4, "OutputDebugString", OutputDebugString16, 0 },
     { 127, 14, "GetPrivateProfileInt", GetPrivateProfileInt16, 0 },
     { 128, 22, "GetPrivateProfileString", GetPrivateProfileString16, 0 },
     { 129, 16, "WritePrivateProfileString", WritePrivateProfileString16, 0 },
+    { 131, 0, "GetDOSEnvironment", GetDOSEnvironment16, 0 },
     { 132, 0, "GetWinFlags", GetWinFlags16, 0 },
     { 134, 6, "GetWindowsDirectory", GetWindowsDirectory16, 0 },
     { 135, 6, "GetSystemDirectory", GetSystemDirectory16, 0 },
+    { 137, 6, "FatalAppExit", FatalAppExit16, 0 },
+    { 149, 4, "GetVersionEx", GetVersionEx16, 0 },
+    { 166, 6, "WinExec", WinExec16, 0 },
     { 170, 2, "AllocCStoDSAlias", AllocCStoDSAlias16, 0 },
     { 171, 2, "AllocDStoCSAlias", AllocDStoCSAlias16, 0 },
     { 173, 0, "__ROMBIOS", 0, W16_SEG | 0xF000 },
@@ -631,6 +814,7 @@ static const struct w16entry kernel_e[] = {
     { 514, 4, "FreeLibrary32W", FreeLibrary32W16, 0 },
     { 515, 8, "GetProcAddress32W", GetProcAddress32W16, 0 },
     { 516, 6, "GetVDMPointer32W", GetVDMPointer32W16, 0 },
+    { 517, 0, "CallProc32W", CallProc32W16, 0 },
 };
 
 const struct w16builtin w16_kernel = { "KERNEL", kernel_e, sizeof kernel_e / sizeof kernel_e[0] };

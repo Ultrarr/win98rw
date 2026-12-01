@@ -242,8 +242,8 @@ other. No Windows 98 DLLs are used.
   colour and font choosers, find and replace; printing answers "cancel"),
   `SHELL32.DLL` (0BF400000h; ShellExecute of Win32 programs, file
   information, drag and drop of files, special folders, ID lists of
-  paths), `OLE32.DLL` (0BF3C0000h; no classes are registered, so
-  CoCreateInstance answers REGDB_E_CLASSNOTREG; the task allocator, GUID
+  paths), `OLE32.DLL` (0BF3C0000h; COM activation of in-process
+  servers from the registry, see DX-1 below; the task allocator, GUID
   strings, streams on HGLOBAL), `VERSION.DLL` (0BF3E0000h), `WSOCK32.DLL`
   (0BF3F0000h; no network: WSAStartup succeeds, everything else fails
   with WSAENETDOWN), `WINSPOOL.DRV` (0BF3D0000h; no printers). In
@@ -312,7 +312,8 @@ reference: [directx/README.md](directx/README.md). In short:
   synchronisation, timers, SEH, OLE32, WINMM, 16/32-bit modes in GDI):
   partly in progress; the GDI desktop runs in 8, 16, 24 and 32 bpp with
   `ChangeDisplaySettings` and `WM_DISPLAYCHANGE`
-- [ ] DX-1 identity and stubs (the DirectX Version key, dsetup, dplay)
+- [ ] DX-1 identity and stubs (the DirectX Version key, dsetup, dplay):
+  COM activation in OLE32 is done (`COMTEST`)
 - [ ] DX-2 DirectDraw: the HEL is done (`DDRAW.DLL`, DirectDraw 1–7,
   `DXTEST`, #46, [directx/ddraw.md](directx/ddraw.md)); next: the
   driver's HAL, more blitters

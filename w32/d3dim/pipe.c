@@ -32,6 +32,7 @@ void pipe_init(struct device *d)
     d->last_cmd = ~0u;
     memset(d->drs, 0xFF, sizeof d->drs);        /* nothing known: everything is sent once */
     memset(d->dtss, 0xFF, sizeof d->dtss);
+    d->winfo[0] = d->winfo[1] = -1;
 }
 
 void pipe_free(struct device *d)
@@ -369,8 +370,33 @@ static void emit_points(struct device *d, const WORD *ix, DWORD n)
 
 /* ------------------------------------------------------- material, etc */
 
+/* the W buffer's range from the projection matrix (as the SDK describes
+ * it: w where z/w is 0 and where it is 1), for the driver */
+static void send_winfo(struct device *d)
+{
+    const D3DMATRIX *p = &d->proj;
+    float wn = 0, wf = 1;
+    if (p->_33 != 0 && p->_33 != p->_34) {
+        float zn = -p->_43 / p->_33, zf = (p->_44 - p->_43) / (p->_33 - p->_34);
+        wn = zn * p->_34 + p->_44;
+        wf = zf * p->_34 + p->_44;
+    }
+    if (!(wf > wn)) {
+        wn = 0;
+        wf = 1;
+    }
+    if (wn == d->winfo[0] && wf == d->winfo[1])
+        return;
+    d->winfo[0] = wn;
+    d->winfo[1] = wf;
+    D3DHAL_DP2WINFO w = { wn, wf };
+    pipe_cmd(d, D3DDP2OP_WINFO, 1, &w, sizeof w);
+}
+
 static void before_draw(struct device *d)
 {
+    if (d->rs[D3DRENDERSTATE_ZENABLE] == D3DZB_USEW)
+        send_winfo(d);
     if (d->ver < 7) {
         /* the material of the light state handle (it may have changed) */
         struct material *m = d->lightstate[D3DLIGHTSTATE_MATERIAL] ? mat_by_handle(d->lightstate[D3DLIGHTSTATE_MATERIAL]) : NULL;
