@@ -21,7 +21,7 @@ first line names the build. Each artifact contains:
   driver (loaded by `W98RW TESTVXD.VXD`), the Win32 part (`W32RUN.COM`,
   our system DLLs), the programs `SHELL`, `FM`, `CONTROL`, `REGEDIT`,
   `DOSPRMPT`, `DRVINST`, `NEWVM` and the tests. `AUTOEXEC.BAT` runs the
-  DOS tests one by one (`V86TEST` … `SBTEST`), `W32TEST`, `GUITEST`,
+  DOS tests one by one (`V86TEST` … `SBTEST`),
   `SNDTEST`, `DSTEST`, `DXTEST` and finally the `SHELL` shell (see "Shell and programs"
   below). What each test checks: [STRUCTURE.md](STRUCTURE.md#tests);
 - `test.img`: a 2.88 MB floppy for the automatic tests (all the tests no
@@ -38,6 +38,10 @@ first line names the build. Each artifact contains:
   has. It starts the kernel with `W98RW /T /H`: `/H` makes the loader
   report a memory hole from 15 to 16 MiB, as some BIOSes have, and the
   log must say `mm: no memory from 00f00000 to 16 MiB`;
+- `video.img`: GUITEST, DXTEST and D3DTEST for QEMU's Cirrus Logic card
+  (`-vga cirrus`), with our chip driver, as the older Cirrus chips
+  (`W98RW_ACCEL=compat`) and DirectDraw on the HEL (`W98RW_DDHAL=0`)
+  ([directx/hal.md](directx/hal.md));
 - `hd.img`: the hard disk for the automatic tests (C: with `HDTEST.COM`
   and `HDTEST.TXT`); QEMU attaches it as a second drive;
 - `bench.img` and `bench-hd.img`: the floppy and the IDE disk of the
@@ -153,6 +157,48 @@ data at double frequency), 0.7 s of a 2000 Hz tone and 0.3 s of a
 `waveOutOpen` from another program gets `MMSYSERR_ALLOCATED`, as in
 Windows 98 without a DirectSound driver.
 
+At the end DSTEST measures the mixer (no card needed): lines
+`DSTEST: mixer, 16 voices at 22050 Hz, ms per s N` for 16 and 32 voices
+at 22 and 44 kHz give the milliseconds of CPU one second of sound takes
+(100 is 10 % of the CPU). On a CPU with MMX each line is followed by
+`the same with the integer kernels`, and both kernels must make the same
+sound. `SET W98RW_DSCPU=pentium` (or `486`) forces the integer kernels;
+the log shows the choice as `dsound: mixer MMX`.
+
+On real hardware (70CT, Z505LE, C1VP/C1MW, 20CT), please send the
+`DSTEST: mixer` lines: they show what the MMX kernels gain on a real
+Pentium MMX and Crusoe, which `-icount` in QEMU does not model
+([directx/dsound.md](directx/dsound.md)).
+
+## DirectMusic
+
+`W32RUN DMTEST` (`sound.img`, with `DMUSIC.DLL`, `DMSYNTH.DLL`,
+`DMIME.DLL`, `DMLOADER.DLL`) lists the DirectMusic ports, loads a MIDI
+file and a DLS collection from memory and plays them through the
+performance ([directx/dmusic.md](directx/dmusic.md)). You hear: about
+0.6 s of D5 on a flute-like tone (587 Hz) from the software synthesizer,
+0.6 s of a 1837 Hz sine (the DLS instrument), then 0.6 s of D5 on the FM
+chip. It prints the length of the first segment (about 8496000, in
+100 ns units: 0.6 s at 120 beats a minute and 0.25 s at 240) and the
+synthesizer's CPU load in tenths of a per cent. Expect `DMTEST: PASS`;
+without an FM chip it says its FM checks were skipped.
+
+`SET W98RW_DMPORT=synth` (or `fm`, `mpu`) chooses the default port;
+without it the synthesizer is the default on CPUs with MMX and the FM
+chip below. `SET W98RW_DMLATENCY=80` sets how far ahead (20–400 ms) the
+synthesizer writes into its DirectSound buffer.
+
+On the laptops (not testable in QEMU, whose CPU speed says nothing):
+
+- [ ] Libretto 70CT, VAIO C1X, Z505 (and the 20CT for the FM part): copy
+  the four DLLs and `DMTEST.EXE` next to `KERNEL32.DLL`, run
+  `W32RUN DMTEST`, and send the `CPU load` line. You should hear both
+  synthesizer notes clean (no crackle) and the FM note.
+- [ ] The same with `SET W98RW_DMLATENCY=40`: still no crackle?
+- [ ] If Windows 98's `GM.DLS` is on the disk and the registry's
+  `GMFilePath` names it, a game's MIDI music should sound with those
+  instruments, not the built-in set.
+
 ## DirectInput
 
 `W32RUN DITEST` (`test.img` only, with `DINPUT.DLL` and `DINPUT8.DLL`)
@@ -251,7 +297,10 @@ Control Panel in the shell.
 
 ## Win32
 
-After the tests on `interactive.img`, `W32RUN W32TEST` runs: a console
+`W32TEST` and `GUITEST` are on `test.img` only now (the system DLLs
+outgrew `interactive.img`): copy them with mtools (`mcopy -i test.img
+::W32TEST.EXE ::GUITEST.EXE .`) next to `KERNEL32.DLL` on a disk the
+laptop sees. `W32RUN W32TEST` is a console
 Win32 program that works through our `KERNEL32.DLL` (including two child
 processes, threads, events, mutexes, semaphores, critical sections,
 preemption of a thread that calls nothing, and structured exceptions:
@@ -263,7 +312,7 @@ says `no W32TDLL.DLL, loader checks skipped`. W32TEST opens 30 files at
 once: on a disk of your own, `FDCONFIG.SYS` (or `CONFIG.SYS`) needs
 `FILES=40` or more, as on our floppies, or it stops with `FAIL 72`. `CRTTEST` (an ordinary C program through our
 `MSVCRT.DLL`) runs only on `test.img`: there is no room for it on
-1.44 MB. Last comes `W32RUN GUITEST`: a windowed program through our
+1.44 MB. `W32RUN GUITEST` is a windowed program through our
 `USER32.DLL` and `GDI32.DLL`. The screen switches to 640x480 graphics
 (VBE), the program runs its checks (windows, drawing with pixel checks,
 messages, timers, controls including three kinds of COMBOBOX, MessageBox,
@@ -354,6 +403,28 @@ Write `interactive.img` to a floppy, or copy `W98RW.COM` and `W98RW.SYS`
 into one folder on a bootable DOS medium and run `W98RW` (without `/T`),
 then `V86TEST`. If EMM386 or JemmEx is loaded, the loader refuses to work
 and says so: boot without them.
+
+## Chip drivers on the laptops
+
+Our own drivers for the display chips' blitters ([directx/hal.md](directx/hal.md))
+are tested in CI on QEMU's Cirrus Logic 5446 only. On a laptop with a
+chip we have a driver for (today: the Libretto 20CT, Cirrus Logic
+CL-GD7548), from `interactive.img`:
+
+1. `W32RUN DXTEST`. It shows moving sprites for eight seconds, then the
+   summary. Expect `DXTEST: device Cirrus Logic CL-GD7548` (on a chip we
+   have no driver for: `win98rw DirectDraw HEL`), the speed lines, and
+   `DXTEST: PASS`. Note any garbage on the screen during the sprites.
+2. `SET W98RW_DDHAL=0`, then `W32RUN DXTEST` again: the same test with
+   the CPU doing all blits, for comparison. `SET W98RW_DDHAL=` afterwards.
+3. `W32RUN GUITEST` (expect `GUITEST: PASS` and a normal window), then
+   `W32RUN SHELL`: open the Start menu and a few windows, drag them
+   around and over each other, open and close the DOS window. Look for
+   areas that are not redrawn, wrong colours or stripes.
+4. If something is wrong: `SET W98RW_ACCEL=0` turns the chip driver off
+   everywhere; repeat the step that failed, to see whether it is ours.
+5. On Windows 98 on the same laptop, DXTEST writes `DXTEST.LOG` next to
+   itself: send it with the win98rw summary lines, for the comparison.
 
 ## Native Windows 98 display drivers on the laptops
 

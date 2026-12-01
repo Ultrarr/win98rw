@@ -8,6 +8,12 @@
  *   440 Hz looping 0.6 s, 440 + 1500 Hz mixed 0.5 s, 880 Hz (440 Hz data
  *   played at twice the rate) 0.5 s, 2000 Hz streamed 0.7 s, 1200 Hz
  *   one-shot 0.3 s.
+ * Then the mixer measures itself (W98RW_DsMixBench, no card needed): 16
+ * and 32 buffers at 22050 and 44100 Hz, in ms of CPU per second of sound
+ * (wall clock here; docs/directx/dsound.md has the numbers under
+ * -icount), and on a CPU with MMX the MMX and integer kernels must make
+ * the same sound. SET W98RW_DSCPU=pentium (or 486) plays everything with
+ * the integer kernels.
  * Prints "DSTEST: PASS"; the exit code is the number of the failed check.
  * With /T the output also goes to the QEMU debug console (port E9h).
  * Without a sound card the checks that play are skipped.
@@ -430,6 +436,32 @@ static void check_release(void)
     CHECK(65, DirectSoundCreate((LPCGUID)&IID_IDirectSound, &u, NULL) == DSERR_NODRIVER, "a GUID that is no device");
 }
 
+/* The mixer's own measure (W98RW_DsMixBench): 16 and 32 buffers mixed
+ * at 22050 and 44100 Hz, with the kernels this CPU uses; with MMX also
+ * the integer ones, which must make the same sound. The time is per
+ * second of sound, so 100 ms is 10 % of the CPU. */
+static void check_mixer(void)
+{
+    typedef DWORD (WINAPI *bench_fn)(DWORD, DWORD, DWORD, DWORD, LPDWORD);
+    bench_fn bench = (bench_fn)GetProcAddress(GetModuleHandleA("DSOUND.DLL"), "W98RW_DsMixBench");
+    CHECK(70, bench != NULL, "W98RW_DsMixBench");
+    static const DWORD voices[2] = { 16, 32 }, rates[2] = { 22050, 44100 };
+    for (int i = 0; i < 4; i++) {
+        DWORD v = voices[i / 2], r = rates[i % 2], s3 = 0, s2 = 0;
+        DWORD us = bench(v, r, 250, 0, NULL);
+        DWORD mmx = bench(v, r, 250, 3, &s3);
+        num(v == 16 ? (r == 22050 ? "mixer, 16 voices at 22050 Hz, ms per s" : "mixer, 16 voices at 44100 Hz, ms per s")
+                    : (r == 22050 ? "mixer, 32 voices at 22050 Hz, ms per s" : "mixer, 32 voices at 44100 Hz, ms per s"),
+            (long)(us * 4 / 1000));
+        if (mmx != 0xFFFFFFFFu) {
+            DWORD in = bench(v, r, 250, 2, &s2);
+            num("  the same with the integer kernels", (long)(in * 4 / 1000));
+            CHECK(71, s2 == s3, "the MMX mixer makes other sound than the integer one");
+        }
+    }
+    say("DSTEST: mixer kernels checked\r\n");
+}
+
 void __stdcall start(void)
 {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -446,6 +478,14 @@ void __stdcall start(void)
         check_oneshot();
         check_3d();
         check_release();
+    }
+    check_mixer();
+    char e[16];
+    DWORD n = GetEnvironmentVariableA("W98RW_DSCPU", e, sizeof e);
+    if (n && n < sizeof e) {
+        say("DSTEST: mixer forced by W98RW_DSCPU=");
+        say(e);
+        say(": PASS\r\n");
     }
     say("DSTEST: PASS\r\n");
     ExitProcess(0);

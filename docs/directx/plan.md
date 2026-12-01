@@ -220,8 +220,13 @@ QEMU's recording. Notification events are set through KERNEL32's
 `SetEvent`, and a critical section guards the buffers and the mixer
 now that threads preempt. WINMM drives Sound Blaster and ESS AudioDrive,
 Windows Sound System (AD1848/CS4231, OPL3-SA), AC'97 and Yamaha DS-XG
-in its SB legacy mode, so DirectSound plays on all of them. Still to
-do: the MMX path, capture, `IKsPropertySet`.
+in its SB legacy mode, so DirectSound plays on all of them. The mixer's
+inner loops are kernels picked at load: integer ones for every CPU and
+MMX ones (Pentium MMX, Pentium II/III, Crusoe) that give the same bits,
+checked by a host test and by DSTEST; with them 16 voices at 22 kHz take
+6 % of a Pentium MMX instead of 17 %, and 28 % of the 486 instead of 44 %
+(instructions under `-icount`, [dsound.md](dsound.md)). Still to do:
+capture, `IKsPropertySet`.
 
 ## Stage DX-4: DirectInput and joysticks (M)
 
@@ -260,6 +265,13 @@ tests once stage DX-1 has the harness.
 ## Stage DX-5: DirectDraw HAL drivers for the chips (M per chip)
 
 Acceleration for the 2D chips, through the DDHAL-style interface.
+
+Status (2026-12-01): the Cirrus Logic driver works (fills, copies,
+source colour keys; GDI and DirectDraw share the blitter), tested in CI
+on QEMU's 5446, see [hal.md](hal.md). Still to do: the kernel services
+(write combining, memory-mapped interrupt acknowledge, DMA memory), the
+other chips, overlays, the hardware cursor, the check on the Libretto
+20CT.
 
 1. **Cirrus BitBLT** (QEMU `cirrus-vga`, Libretto 20CT): video-to-video
    blits, fills, transparent blits; the first driver, testable in CI.
@@ -365,6 +377,17 @@ C1MW, with FPS against Windows 98 on the same laptop.
 - **DirectMusic:** loader and performance playing MIDI-based segments
   through WINMM to OPL3/MPU-401 or through a small software synth on
   Pentium III-class machines; DLS synthesis last.
+
+  Status (2026-12-01): first part done, see [dmusic.md](dmusic.md):
+  `DMUSIC.DLL` (ports: the software synthesizer and WINMM's FM and
+  MPU-401 outputs, DLS collections), `DMSYNTH.DLL` (DLS 1/2 wavetable
+  synthesizer with a built-in GM set, into DirectSound), `DMLOADER.DLL`
+  and `DMIME.DLL` (performance, segments from MIDI and segment files,
+  sequence, tempo, time signature and sysex tracks, tool graphs,
+  notifications, standard audiopaths), checked by DMTEST on `sound.img`.
+  Next: bands and styles (DMBAND, DMSTYLE), wave tracks (DSWAVE), COM
+  registration in `DIRECTX.INF`, an MMX mixing loop and CPU numbers from
+  the laptops.
 - **Direct3D retained mode** (`D3DRM.DLL`) on our immediate mode, and
   `D3DXOF.DLL`.
 - Driven by Egor's game list: implement only what a game on it needs.
