@@ -217,10 +217,10 @@ sound devices and an `adlib` for FM, on the 486 and Pentium III profiles.
 | `cfgtest`, `cregtest` (host) | `tests/host/` | registry tree, INI, DRVINST, CREG files |
 
 `interactive.img` is the same floppy for people: without `/T`, the DOS
-tests and `W32TEST` one by one, then `GUITEST` (the window stays open),
+tests one by one, then
 `SNDTEST`, `DSTEST`, `DXTEST` and `SHELL`. What only the automatic tests
 need or what does not depend on the hardware does not fit on 1.44 MB and
-is on `test.img` only: `NLSTEST`, `CRTTEST`, `CONTEST`, `DOSWTEST`,
+is on `test.img` only: `W32TEST`, `GUITEST`, `NLSTEST`, `CRTTEST`, `CONTEST`, `DOSWTEST`,
 `REGTEST`, `APPTEST`, `COMTEST` with `COMTDLL.DLL`, `W16TEST` with `W16HOST.DLL`, `D3DTEST` with
 `D3DIM.DLL`, `DITEST` with `DINPUT.DLL` and `DINPUT8.DLL`, `AVITEST` with
 `MSVFW32.DLL`, `AVIFIL32.DLL` and its videos, the DLLs for

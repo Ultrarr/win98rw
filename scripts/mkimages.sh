@@ -48,8 +48,10 @@ config=("$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT")
 # D3DTEST) does not fit on it any more, nor does video (MSVFW32,
 # AVIFIL32, AVITEST and its AVI files): test.img has them, and the DLLs
 # that Winamp and IrfanView need (COMCTL32 ... WINSPOOL.DRV) with APPTEST,
-# and DirectInput (DINPUT, DINPUT8, DITEST).
-testonly=("$b/W32TDLL.DLL" "$b/W32TDL2.DLL" "$b/SYS1252.FON" "$b/OEM437.FON" "$b/CRTTEST.EXE" "$b/NLSTEST.EXE" "$b/W16HOST.DLL" "$b/W16TEST.EXE" "$b/W16TEST.DRV" "$b/REGTEST.EXE" "$root/tests/registry/REGTEST.REG" "$b/CONTEST.EXE" "$b/DOSWTEST.COM" "$b/D3DIM.DLL" "$b/D3DTEST.EXE" "$b/MSVFW32.DLL" "$b/AVIFIL32.DLL" "$b/AVITEST.EXE" "$root/tests/video/CVID.AVI" "$root/tests/video/MSVC.AVI" "$root/tests/video/RLE.AVI" "$b/COMCTL32.DLL" "$b/COMDLG32.DLL" "$b/SHELL32.DLL" "$b/OLE32.DLL" "$b/VERSION.DLL" "$b/WSOCK32.DLL" "$b/WINSPOOL.DRV" "$b/APPTEST.EXE" "$b/COMTEST.EXE" "$b/COMTDLL.DLL" "$b/DINPUT.DLL" "$b/DINPUT8.DLL" "$b/DITEST.EXE")
+# and DirectInput (DINPUT, DINPUT8, DITEST). W32TEST and GUITEST went
+# there too when the system DLLs outgrew the floppy: run them from a
+# disk of your own (docs/TESTING.md).
+testonly=("$b/W32TDLL.DLL" "$b/W32TDL2.DLL" "$b/SYS1252.FON" "$b/OEM437.FON" "$b/CRTTEST.EXE" "$b/NLSTEST.EXE" "$b/W16HOST.DLL" "$b/W16TEST.EXE" "$b/W16TEST.DRV" "$b/REGTEST.EXE" "$root/tests/registry/REGTEST.REG" "$b/CONTEST.EXE" "$b/DOSWTEST.COM" "$b/D3DIM.DLL" "$b/D3DTEST.EXE" "$b/MSVFW32.DLL" "$b/AVIFIL32.DLL" "$b/AVITEST.EXE" "$root/tests/video/CVID.AVI" "$root/tests/video/MSVC.AVI" "$root/tests/video/RLE.AVI" "$b/COMCTL32.DLL" "$b/COMDLG32.DLL" "$b/SHELL32.DLL" "$b/OLE32.DLL" "$b/VERSION.DLL" "$b/WSOCK32.DLL" "$b/WINSPOOL.DRV" "$b/APPTEST.EXE" "$b/COMTEST.EXE" "$b/COMTDLL.DLL" "$b/DINPUT.DLL" "$b/DINPUT8.DLL" "$b/DITEST.EXE" "$b/W32TEST.EXE" "$b/GUITEST.EXE")
 dd if="$fd/boot.img" of="$tmp/BOOT.BIN" bs=512 count=1 status=none
 mk() { # image autoexec-lines...  (files: $only if set, else the tests)
     local img=$1; shift
@@ -103,7 +105,7 @@ PY
 mkfs.fat -F 16 -n W98RW-HD -g 16/63 -h 63 --offset 63 "$hd" $(( (16 << 10) - 63 / 2 - 1 )) >/dev/null
 printf 'win98rw hard disk test\r\n' > "$tmp/HDTEST.TXT"
 mcopy -o -i "$hd@@32256" "$b/HDTEST.COM" "$tmp/HDTEST.TXT" ::/
-mk "$b/interactive.img" '@ECHO OFF' 'W98RW TESTVXD.VXD' 'IF ERRORLEVEL 1 GOTO END' 'V86TEST' 'XMSTEST' 'PICTEST' 'DPMITEST' 'VMTEST' 'VXDTEST' 'SBTEST' 'W32RUN W32TEST' 'W32RUN DRVINST /L TESTDRV.INF' 'W32RUN GUITEST' 'W32RUN SNDTEST' 'W32RUN DSTEST' 'W32RUN DXTEST' 'W32RUN SHELL' ':END'
+mk "$b/interactive.img" '@ECHO OFF' 'W98RW TESTVXD.VXD' 'IF ERRORLEVEL 1 GOTO END' 'V86TEST' 'XMSTEST' 'PICTEST' 'DPMITEST' 'VMTEST' 'VXDTEST' 'SBTEST' 'W32RUN DRVINST /L TESTDRV.INF' 'W32RUN SNDTEST' 'W32RUN DSTEST' 'W32RUN DXTEST' 'W32RUN SHELL' ':END'
 mcopy -o -i "$b/interactive.img" "$b/NEWVM.COM" "$b/FM.EXE" "$root/apps/fm/FM.INI" ::/ ||
     { echo "interactive.img does not fit" >&2; exit 1; }
 # sound.img: only the sound tests, for QEMU's other sound chips (WSS,
