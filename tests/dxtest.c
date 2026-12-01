@@ -584,6 +584,11 @@ void __stdcall start(void)
     DDSURFACEDESC d;
     memset(&d, 0, sizeof d);
     d.dwSize = sizeof d;
+    HR(IDirectDraw_GetDisplayMode(dd, &d), DD_OK);
+    DWORD desk_w = d.dwWidth, desk_h = d.dwHeight, desk_bpp = d.ddpfPixelFormat.dwRGBBitCount;
+    note("desktop %ux%ux%u", (unsigned)desk_w, (unsigned)desk_h, (unsigned)desk_bpp);
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
     d.dwFlags = DDSD_CAPS;
     d.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE;
     IDirectDrawSurface *s = NULL;
@@ -608,8 +613,10 @@ void __stdcall start(void)
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN), DD_OK);
     IDirectDrawSurface *old = mk_primary(dd, 0);
     HR(IDirectDraw_SetDisplayMode(dd, 640, 480, 16), DD_OK);
-    HR(IDirectDrawSurface_IsLost(old), DDERR_SURFACELOST);
-    HR(IDirectDrawSurface_Restore(old), DDERR_WRONGMODE);
+    if (desk_w != 640 || desk_h != 480 || desk_bpp != 16) {
+        HR(IDirectDrawSurface_IsLost(old), DDERR_SURFACELOST);
+        HR(IDirectDrawSurface_Restore(old), DDERR_WRONGMODE);
+    }
     IDirectDrawSurface_Release(old);
     memset(&d, 0, sizeof d);
     d.dwSize = sizeof d;
@@ -644,7 +651,8 @@ void __stdcall start(void)
     memset(&d, 0, sizeof d);
     d.dwSize = sizeof d;
     HR(IDirectDraw_GetDisplayMode(dd, &d), DD_OK);
-    CHECK(d.ddpfPixelFormat.dwRGBBitCount == 8 || !on_w98rw, "desktop is back at %u bits",
+    CHECK(d.ddpfPixelFormat.dwRGBBitCount == desk_bpp && d.dwWidth == desk_w && d.dwHeight == desk_h,
+          "desktop is back at %ux%ux%u", (unsigned)d.dwWidth, (unsigned)d.dwHeight,
           (unsigned)d.ddpfPixelFormat.dwRGBBitCount);
     CHECK(IDirectDraw_Release(dd) == 0, "DirectDraw object still referenced");
     /* GDI draws on the screen again */

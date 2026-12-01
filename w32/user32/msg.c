@@ -1277,19 +1277,28 @@ void msg_end(DWORD pid, DWORD tid)
 }
 
 /* DirectDraw set a display mode of w x h at bpp bits, or gave the display
- * back to GDI (w 0; W98RW_UserScreenRestored follows): the screen size for
+ * back to GDI (w 0; W98RW_UserScreenRestored follows), or
+ * ChangeDisplaySettings set another desktop mode: the screen size for
  * metrics, the desktop window and the mouse, and WM_DISPLAYCHANGE for the
  * top-level windows, as Windows does on a mode change */
+int scr_bpp;
 EXPORT void WINAPI W98RW_UserDisplayChange(int w, int h, int bpp)
 {
     wnd_init();
+    if (!scr_bpp) {
+        HDC dc = GetDC(NULL);
+        scr_bpp = GetDeviceCaps(dc, BITSPIXEL);
+        ReleaseDC(NULL, dc);
+    }
     if (w <= 0 || h <= 0) {
         gdi_screen_size(&w, &h);
-        bpp = 8;
+        HDC dc = GetDC(NULL);
+        bpp = GetDeviceCaps(dc, BITSPIXEL);
+        ReleaseDC(NULL, dc);
     }
-    if (w == scr_w && h == scr_h)
+    if (w == scr_w && h == scr_h && bpp == scr_bpp)
         return;
-    scr_w = w; scr_h = h;
+    scr_w = w; scr_h = h; scr_bpp = bpp;
     rc_set(&desktop->wr, 0, 0, w, h);
     desktop->cr = desktop->wr;
     if (mouse_x >= w) mouse_x = w - 1;

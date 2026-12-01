@@ -867,6 +867,19 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         bar_metrics_ok = 0;
         InvalidateRect(w, NULL, FALSE);
         break;
+    case WM_DISPLAYCHANGE: {    /* another screen size: the desktop, the bar and the work area follow */
+        scr_w = LOWORD(lp);
+        scr_h = HIWORD(lp);
+        if (scr_w <= 0 || scr_h <= 0) break;
+        SetWindowPos(desk, HWND_BOTTOM, 0, 0, scr_w, scr_h, SWP_NOACTIVATE);
+        SetWindowPos(w, NULL, 0, scr_h - BAR_H, scr_w, BAR_H, SWP_NOACTIVATE | SWP_NOZORDER);
+        RECT work = { 0, 0, scr_w, scr_h - BAR_H };
+        SystemParametersInfoA(SPI_SETWORKAREA, 0, &work, 0);
+        bar_metrics_ok = 0;
+        InvalidateRect(w, NULL, TRUE);
+        InvalidateRect(desk, NULL, TRUE);
+        break;
+    }
     case WM_MOUSEACTIVATE:      /* clicking the bar leaves the active task active */
         return MA_NOACTIVATE;
     case WM_LBUTTONDOWN: {
