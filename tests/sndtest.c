@@ -307,13 +307,18 @@ static DWORD next_sec(void)                 /* waits for the RTC's next second: 
     return timeGetTime();
 }
 
-static unsigned spin(DWORD ms)              /* loop rounds in ms: the processor left to us */
+static unsigned spin(void)                  /* loop rounds in 100 ms, the best of five: the processor left to us */
 {
-    unsigned n = 0;
-    DWORD t0 = timeGetTime();
-    while (timeGetTime() - t0 < ms)
-        n++;
-    return n;
+    unsigned best = 0;
+    for (int i = 0; i < 5; i++) {
+        unsigned n = 0;
+        DWORD t0 = timeGetTime();
+        while (timeGetTime() - t0 < 100)
+            n++;
+        if (n > best)
+            best = n;
+    }
+    return best;
 }
 
 static void check_speaker(void)
@@ -322,7 +327,7 @@ static void check_speaker(void)
     WAVEFORMATEX f;
     HWAVEOUT h;
     fmt(&f, 11025, 8, 1);
-    unsigned before = spin(300);
+    unsigned before = spin();
     CHECK(110, waveOutOpen(&h, 0, &f, 0, 0, 0) == 0, "waveOutOpen on the speaker");
     WAVEHDR hd = { 0 };
     for (unsigned i = 0; i < 11025 * 7; i++)
@@ -331,7 +336,7 @@ static void check_speaker(void)
     hd.dwBufferLength = 11025 * 7;
     waveOutPrepareHeader(h, &hd, sizeof hd);
     waveOutWrite(h, &hd, sizeof hd);
-    unsigned during = spin(300);
+    unsigned during = spin();
     long cost = before ? 100 - (long)((unsigned long long)during * 100 / before) : 0;
     num("processor taken by the speaker's samples, percent", cost);
     /* the clock while every tick is a sample: five RTC seconds. Ticks

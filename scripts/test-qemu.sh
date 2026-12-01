@@ -111,10 +111,11 @@ done
 # The PC speaker alone, without a sound chip (sound.img): WINMM picks its
 # speaker driver, the wave checks play by pulse width from the kernel's
 # IRQ 0 (kernel/pcspk.c) and SNDTEST adds its speaker checks. QEMU's pcspk
-# plays only square waves, so it records Beep and the MIDI notes; the
-# samples come back from QEMU's trace of the PIT's ports
+# plays only square waves, so it records Beep and the MIDI notes; on the
+# Pentium III the samples come back from QEMU's trace of the PIT's ports
 # (scripts/pcspk2wav.py), filtered as they come (the whole trace is
-# hundreds of MB).
+# hundreds of MB). The trace slows QEMU so much on the 486 that it drops
+# a fifth of the ticks and the streaming checks run short: not there.
 for p in "486 20" "pentium3 64"; do
     set -- $p
     cpu=$1 ram=$2 name="pcspk-${1%%,*}-${2}m"
@@ -122,25 +123,32 @@ for p in "486 20" "pentium3 64"; do
     (( $(qemu_level "$cpu") < cpu_level )) && continue
     log="$logs/$name.log" wav="$logs/$name.wav" pit="$logs/$name-pit.trace" fifo="$logs/$name.fifo"
     rm -f "$wav" "$pit" "$fifo"
-    mkfifo "$fifo"
-    grep -a "name 'pit'" < "$fifo" | grep -a 'addr 0x4[23] ' > "$pit" &
-    filter=$!
+    trace=()
+    if [[ $cpu == pentium3 ]]; then
+        mkfifo "$fifo"
+        grep -a "name 'pit'" < "$fifo" | grep -a 'addr 0x4[23] ' > "$pit" &
+        filter=$!
+        trace=(-trace enable=memory_region_ops_write -D "$fifo")
+    fi
     timeout 150 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot \
         -nic none -monitor none -serial none \
-        -audiodev wav,id=spk,path="$wav" -machine pcspk-audiodev=spk \
-        -trace enable=memory_region_ops_write -D "$fifo" \
+        -audiodev wav,id=spk,path="$wav" -machine pcspk-audiodev=spk "${trace[@]}" \
         -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
         -drive "file=$b/sound.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
     rc=$?
-    wait "$filter"
-    rm -f "$fifo"
+    if [[ ${#trace[@]} -gt 0 ]]; then
+        wait "$filter"
+        rm -f "$fifo"
+    fi
     ok=1
     for want in 'SNDTEST: PASS' 'DSTEST: PASS' 'SNDTEST: speaker notes played' 'SNDTEST: MIDI stream and MCI sequencer played'; do
         [[ $(grep -c "$want" "$log") -eq 2 ]] || ok=0
     done
     grep -q 'ALL TESTS DONE' "$log" || ok=0
-    python3 "$root/scripts/pcspk2wav.py" "$pit" "${wav%.wav}-pwm.wav" >> "$log" 2>&1 || ok=0
-    python3 "$root/scripts/wavcheck.py" "${wav%.wav}-pwm.wav" 1000:800 500:1000 750:800 440:800 440+1500:600 880:600 2000:900 1200:400 >> "$log" 2>&1 || ok=0
+    if [[ ${#trace[@]} -gt 0 ]]; then
+        python3 "$root/scripts/pcspk2wav.py" "$pit" "${wav%.wav}-pwm.wav" >> "$log" 2>&1 || ok=0
+        python3 "$root/scripts/wavcheck.py" "${wav%.wav}-pwm.wav" 1000:800 500:1000 750:800 440:800 440+1500:600 880:600 2000:900 1200:400 >> "$log" 2>&1 || ok=0
+    fi
     python3 "$root/scripts/wavcheck.py" "$wav" 1500:400 440:1000 1047:500 784:500 880:500 1320:600 >> "$log" 2>&1 || ok=0
     rm -f "$pit"
     if [[ $rc -eq 1 && $ok -eq 1 ]]; then
