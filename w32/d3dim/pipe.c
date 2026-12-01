@@ -260,7 +260,7 @@ int pipe_tl_reserve(struct device *d, DWORD n)
         return 1;
     DWORD m = n + 1024;
     struct tlv *t = mem_alloc(m * sizeof *t);
-    BYTE *c = mem_alloc(m);
+    WORD *c = mem_alloc(m * sizeof *c);
     if (!t || !c) {
         mem_free(t);
         mem_free(c);
@@ -268,7 +268,7 @@ int pipe_tl_reserve(struct device *d, DWORD n)
     }
     if (d->tl) {
         memcpy(t, d->tl, d->tl_max * sizeof *t);
-        memcpy(c, d->clipc, d->tl_max);
+        memcpy(c, d->clipc, d->tl_max * sizeof *c);
         mem_free(d->tl);
         mem_free(d->clipc);
     }
@@ -420,9 +420,18 @@ static void before_draw(struct device *d)
 
 /* ------------------------------------------------------------- drawing */
 
+/* TEXCOORDINDEX for the driver: the program's own for its transformed
+ * vertices; for ours, stage n's coordinates are set n (geom.c made them) */
+static void route_tci(struct device *d, int ours)
+{
+    for (DWORD st = 0; st < 2; st++)
+        pipe_tss(d, st, D3DTSS_TEXCOORDINDEX, ours ? st : d->tss[st][D3DTSS_TEXCOORDINDEX]);
+}
+
 static HRESULT draw_tl(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, DWORD nv,
                        const WORD *idx, DWORD ni)
 {
+    route_tci(d, 0);
     DWORD np = prim_count(pt, idx ? ni : nv);
     if (!np)
         return D3D_OK;
@@ -498,10 +507,10 @@ static HRESULT draw_tl(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc 
  * of the first vertex */
 static DWORD clip_tri(struct device *d, DWORD v[3], DWORD *ntl, WORD *out)
 {
-    struct tlv poly[12];
+    struct tlv poly[20];
     struct tlv *in[3] = { &d->tl[v[0]], &d->tl[v[1]], &d->tl[v[2]] };
-    BYTE codes[3] = { d->clipc[v[0]], d->clipc[v[1]], d->clipc[v[2]] };
-    int n = geom_clip_tri(d, in, codes, poly, 12);
+    WORD codes[3] = { d->clipc[v[0]], d->clipc[v[1]], d->clipc[v[2]] };
+    int n = geom_clip_tri(d, in, codes, poly, 20);
     DWORD fd = in[0]->diffuse, fs = in[0]->specular;
     if (n < 3 || *ntl + (DWORD)n > 65535 || !pipe_tl_reserve(d, *ntl + (DWORD)n))
         return 0;
@@ -526,6 +535,7 @@ static DWORD clip_tri(struct device *d, DWORD v[3], DWORD *ntl, WORD *out)
 
 static HRESULT draw_tlv(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const WORD *idx, DWORD ni)
 {
+    route_tci(d, 1);
     DWORD np = prim_count(pt, idx ? ni : nv);
     DWORD ntl = nv;
     if (pt == D3DPT_POINTLIST) {
@@ -545,7 +555,7 @@ static HRESULT draw_tlv(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const W
         for (DWORD l = 0; l < np; l++) {
             DWORD v[2];
             line_of(pt, idx, l, v);
-            BYTE ca = d->clipc[v[0]], cb = d->clipc[v[1]];
+            WORD ca = d->clipc[v[0]], cb = d->clipc[v[1]];
             if (ca & cb)
                 continue;
             if (ca | cb) {
@@ -571,12 +581,12 @@ static HRESULT draw_tlv(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const W
         for (DWORD t = 0; t < np; t++) {
             DWORD v[3];
             tri_of(pt, idx, t, v);
-            BYTE c0 = d->clipc[v[0]], c1 = d->clipc[v[1]], c2 = d->clipc[v[2]];
+            WORD c0 = d->clipc[v[0]], c1 = d->clipc[v[1]], c2 = d->clipc[v[2]];
             if (c0 & c1 & c2)
                 continue;
             if (c0 | c1 | c2) {
-                /* room for up to 10 triangles of the clipped polygon */
-                if (!grow_idx(d, k + 32))
+                /* room for up to 18 triangles of the clipped polygon */
+                if (!grow_idx(d, k + 64))
                     break;
                 k += clip_tri(d, v, &ntl, d->idx + k) * 3;
                 continue;
@@ -642,7 +652,7 @@ HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, D
     if (all && !(flags & D3DDP_DONOTCLIP))
         return D3D_OK;                              /* all outside one plane */
     if (flags & D3DDP_DONOTCLIP || !d->rs[D3DRENDERSTATE_CLIPPING])
-        memset(d->clipc, 0, nv);
+        memset(d->clipc, 0, nv * sizeof *d->clipc);
     return draw_tlv(d, pt, nv, idx, ni);
 }
 

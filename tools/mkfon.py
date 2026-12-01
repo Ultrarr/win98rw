@@ -12,8 +12,11 @@ page, the glyphs taken from a Unicode BDF font (fonts/*.bdf) through the
 code page tables of tools/mkcp.py. Bytes the code page leaves undefined get
 a hollow box.
 
-usage: mkfon.py OUT.FON CODEPAGE MODULE FACE:BDF:WEIGHT:LEADING [...]
+usage: mkfon.py OUT.FON CODEPAGE MODULE FACE:BDF:WEIGHT:LEADING[:prop][:pad=N] [...]
   e.g. mkfon.py SYS1251.FON 1251 W98SYS "W98RW System:fonts/ter-u16b.bdf:700:2"
+  prop: variable pitch, each glyph as wide as its ink (lowercase letters a
+  column narrower where that loses nothing), as MS Sans Serif is; pad=N: N
+  blank rows on top
 SPDX-License-Identifier: GPL-2.0-or-later
 """
 import os
@@ -76,7 +79,33 @@ def box(w, h, asc):
     return cell
 
 
-def fnt(cp, face, bdf, weight, leading):
+# Proportional faces: glyphs that keep their full five columns (wide
+# letters whose middle would suffer, and digits, which stay one width so
+# that numbers line up)
+KEEP_WIDE = set('mwMWЖжШшЩщЮюФфЫыЪъЬь%@#&0123456789')
+
+
+def narrow(cell, ch, h):
+    """a fixed-cell glyph as a proportional one: its inked columns, a
+    lowercase five-column letter one column narrower where two neighbouring
+    columns are the same, and one blank column after it"""
+    cols = [[cell[y][x] for y in range(h)] for x in range(len(cell[0]))]
+    ink = [i for i, c in enumerate(cols) if any(c)]
+    if not ink:
+        return None
+    cols = cols[ink[0]:ink[-1] + 1]
+    if len(cols) == 5 and ch not in KEEP_WIDE and not ch.isupper():
+        for i in (2, 1, 3):
+            if cols[i] == cols[i - 1] or cols[i] == cols[i + 1]:
+                cols = cols[:i] + cols[i + 1:]
+                break
+    cols.append([0] * h)
+    return [[cols[x][y] for x in range(len(cols))] for y in range(h)]
+
+
+def fnt(cp, face, bdf, weight, leading, prop=False, pad=0):
+    """one font resource. prop: variable pitch (narrow()); pad: blank rows
+    added on top, which become internal leading"""
     glyphs, w, h, asc = read_bdf(bdf)
     oem = cp in mkcp.OEM
     first = 0 if oem else 0x20
@@ -95,38 +124,52 @@ def fnt(cp, face, bdf, weight, leading):
         g = glyphs.get(u)
         if g is None or (u < 0x20 and not oem) or 0x7F <= u < 0xA0:
             g = box(w, h, asc) if b else [[0] * w for _ in range(h)]
-        cells.append(g)
+        elif prop:
+            g = narrow(g, chr(u), h) or [[0] * (w // 2) for _ in range(h)]
+        cells.append([[0] * len(g[0]) for _ in range(pad)] + g)
+    h += pad
+    asc += pad
+    leading += pad
     n = len(cells)
     hdr_size = 118
     table = hdr_size
     bits = table + (n + 1) * 4
-    cols = (w + 7) // 8
     data = b''
     offsets = []
     for g in cells:
         offsets.append(bits + len(data))
-        for c in range(cols):
+        gw = len(g[0])
+        for c in range((gw + 7) // 8):
             for r in range(h):
                 v = 0
                 for k in range(8):
                     x = c * 8 + k
-                    if x < w and g[r][x]:
+                    if x < gw and g[r][x]:
                         v |= 0x80 >> k
                 data += bytes([v])
+    widths = [len(g[0]) for g in cells]
+    cols = (w + 7) // 8
     # the absolute space ("sentinel") after the last character
     sentinel = bits + len(data)
     data += bytes(cols * h)
     face_off = bits + len(data)
     body = data + face.encode('ascii') + b'\0'
     size = bits + len(body)
+    assert size < 0x10000, 'version 2.0 fonts keep offsets in 16 bits'
     default = ord('?') - first
+    # pixel width 0 and bit 0 of the family byte: variable pitch
+    pixw = 0 if prop else w
+    family = 0x21 if prop else 0x30         # FF_SWISS or FF_MODERN
+    avg = widths[ord('x') - first] if prop else w
+    maxw = max(widths)
+    width_bytes = sum((x + 7) // 8 for x in widths)
     hdr = struct.pack('<HI60sHHHHHHHBBBHBHHBHHBBBBHIIIIB',
                       0x200, size, COPYRIGHT, 0, (h * 72 + 48) // 96, 96, 96, asc, leading, 0,
-                      0, 0, 0, weight, CHARSETS[cp], w, h, 0x30, w, w,
-                      first, last, default, ord(' ') - first, cols * n,
+                      0, 0, 0, weight, CHARSETS[cp], pixw, h, family, avg, maxw,
+                      first, last, default, ord(' ') - first, width_bytes,
                       0, face_off, 0, bits, 0)
     assert len(hdr) == hdr_size, len(hdr)
-    tab = b''.join(struct.pack('<HH', w, o) for o in offsets) + struct.pack('<HH', w, sentinel)
+    tab = b''.join(struct.pack('<HH', x, o) for x, o in zip(widths, offsets)) + struct.pack('<HH', w, sentinel)
     out = hdr + tab + body
     assert len(out) == size
     return out, face
@@ -205,8 +248,10 @@ def main():
     out, cp, module = sys.argv[1], int(sys.argv[2]), sys.argv[3]
     fonts = []
     for spec in sys.argv[4:]:
-        face, bdf, weight, leading = spec.split(':')
-        fonts.append(fnt(cp, face, bdf, int(weight), int(leading)))
+        face, bdf, weight, leading, *opt = spec.split(':')
+        prop = 'prop' in opt
+        pad = sum(int(o[4:]) for o in opt if o.startswith('pad='))
+        fonts.append(fnt(cp, face, bdf, int(weight), int(leading), prop, pad))
     fdir = struct.pack('<H', len(fonts))
     for i, (f, face) in enumerate(fonts):
         fdir += struct.pack('<H', i + 1) + fontdir_entry(f, face)

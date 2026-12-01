@@ -68,7 +68,8 @@ Our fonts are built by `tools/mkfon.py` from the **Terminus Font**
 |---|---|---|
 | W98RW System | 8x16, bold | `SYSTEM_FONT`: captions, buttons, menus |
 | W98RW Fixed | 8x16 | `ANSI_FIXED_FONT`, height 13 and more |
-| W98RW Small | 6x12 | `DEFAULT_GUI_FONT` (height -11): shell, FM |
+| W98RW Sans | 13 high, proportional | MS Sans Serif, MS Shell Dlg, Arial, Tahoma: `DEFAULT_GUI_FONT`, dialogs (DS_SETFONT), shell, FM |
+| W98RW Small | 6x12 | Small Fonts |
 | W98RW Terminal | 8x16 and 6x12, OEM | `OEM_FIXED_FONT`: DOS window |
 
 We do not take Microsoft fonts (clean-room, [CLEANROOM.md](CLEANROOM.md)).

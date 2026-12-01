@@ -53,7 +53,9 @@ Reference and the plan for stages DX-0…DX-10:
 | [directx/winetest.md](directx/winetest.md) | Wine's conformance tests for DirectX: running them, the records, Windows 98 runs |
 | [directx/ddraw.md](directx/ddraw.md) | our DDRAW.DLL (DX-2): layers, driver interface, modes, memory, blitters |
 | [directx/d3d.md](directx/d3d.md) | our D3DIM.DLL (DX-6): Direct3D 3–7, DrawPrimitives2, geometry, software rasterizer |
+| [directx/dsound.md](directx/dsound.md) | our DSOUND.DLL (DX-3): the mixer, its integer and MMX kernels, CPU load |
 | [directx/dinput.md](directx/dinput.md) | our DINPUT.DLL and DINPUT8.DLL (DX-4): the kernel's input queue, devices, data formats, cooperation, action maps |
+| [directx/video.md](directx/video.md) | video (DX-9): MSVFW32 (compression manager, DrawDib, Cinepak / Video 1 / RLE), AVIFIL32, what comes next |
 
 ## Programs and localisation
 

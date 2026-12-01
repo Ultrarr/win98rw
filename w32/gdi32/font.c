@@ -305,7 +305,9 @@ const struct gtab *face_glyphs(const struct face *cf)
 static const char *const aliases[][2] = {
     { "System", "W98RW System" }, { "Fixedsys", "W98RW Fixed" }, { "Courier", "W98RW Fixed" },
     { "Courier New", "W98RW Fixed" }, { "Lucida Console", "W98RW Fixed" }, { "Terminal", "W98RW Terminal" },
-    { "Small Fonts", "W98RW Small" },
+    { "Small Fonts", "W98RW Small" }, { "MS Sans Serif", "W98RW Sans" }, { "MS Shell Dlg", "W98RW Sans" },
+    { "MS Shell Dlg 2", "W98RW Sans" }, { "Microsoft Sans Serif", "W98RW Sans" }, { "Helv", "W98RW Sans" },
+    { "Arial", "W98RW Sans" }, { "Tahoma", "W98RW Sans" },
 };
 
 static int face_score(const struct face *f, const LOGFONTA *lf)
