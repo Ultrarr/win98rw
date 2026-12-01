@@ -399,7 +399,15 @@ Steps:
 6. **DirectDraw**: the DCI/DirectDraw escapes, `ddrawi.h` structures laid
    out exactly, the 32-bit HAL DLL (`CIRRUSMM.DLL`) behind our DDRAW.
 7. Other chips' Windows 98 drivers (C&T, NeoMagic, ATI Rage, S3 in 86Box)
-   as Egor tests them.
+   as Egor tests them. In progress: CONFIGMG has the PCI display devnode
+   and the 16-bit protected mode API ([../cleanroom/configmg.md](../cleanroom/configmg.md)),
+   W16HOST has USER `LoadString`. The ATI Rage Pro driver (`ATIR3.DRV`,
+   86Box) loads, answers `Enable(InquireInfo)` and fills its registry
+   `INFO` key, but `EnableDevice` still fails with its error code 1Eh
+   (its `INFO\Linear` is 0, cause open). Windows 98 ships drivers for the
+   Cirrus 7548 (`CIRRUSMM.DRV`) and the C&T 65550 (`CHIPS.DRV`); the
+   NeoMagic NM2200 and the Rage Mobility M1 need the vendors' drivers.
+   The hardware check for the laptops: [../TESTING.md](../TESTING.md).
 
 ## Order and dependencies
 

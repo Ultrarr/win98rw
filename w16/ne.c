@@ -290,7 +290,7 @@ static int reloc_segment(struct w16mod *m, int s)
                 put16_(mem + off + 2, 0);
                 break;
             default:
-                w16_log("%s: relocation type %u", m->name, stype);
+                w16_log("%s: relocation type %u (fixup %x, %s.%u, seg %d at %x)", m->name, stype, ftype, (ftype & 3) == 1 && modref(m, a) ? modref(m, a)->name : "?", b, s + 1, off);
             }
             if ((ftype & 4) || next == 0xFFFF)
                 break;
@@ -504,9 +504,10 @@ struct w16mod *w16_load(const char *path)
         if (!sg->lin || foff + flen > len)
             return 0;
         memcpy((void *)sg->lin, img + foff, flen);
-        sg->sel = w16_sel_new(sg->lin, size - 1, !(sg->flags & SEGF_DATA));
+        /* NE segment flag 2000h: a USE32 segment (Windows 98's ATI drivers have them) */
+        sg->sel = w16_sel_new(sg->lin, size - 1, (sg->flags & SEGF_DATA ? 0 : 1) | (sg->flags & 0x2000 ? 2 : 0));
         if (w16_trace)
-            w16_log("  segment %u: %s, %x bytes, selector %x", s + 1,
+            w16_log("  segment %u: %s%s, %x bytes, selector %x", s + 1, sg->flags & 0x2000 ? "32-bit " : "",
                     sg->flags & SEGF_DATA ? "data" : "code", size, sg->sel);
     }
     /* module handle: a selector over the NE header */

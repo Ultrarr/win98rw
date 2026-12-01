@@ -29,3 +29,11 @@ REGEDIT4
 
 [HKEY_USERS\.DEFAULT\Keyboard Layout\Toggle]
 "Hotkey"="1"
+
+[HKEY_LOCAL_MACHINE\Config\0001\Display\Settings]
+"Resolution"="640,480"
+"BitsPerPixel"="8"
+"DPILogicalX"="96"
+"DPILogicalY"="96"
+"DPIPhysicalX"="96"
+"DPIPhysicalY"="96"

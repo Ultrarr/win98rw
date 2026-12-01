@@ -20,9 +20,16 @@ static u32 thunk_next = STUB0;
 static int inited;
 
 /* built-in modules by index (the high word of a stub id) */
-static const struct w16builtin *const builtins[] = { &w16_kernel, &w16_dibeng };
+static const struct w16builtin *const builtins[] = { &w16_kernel, &w16_dibeng, &w16_user };
 #define NBUILTIN (int)(sizeof builtins / sizeof builtins[0])
 static u16 *stubs[NBUILTIN];    /* per entry: offset of its stub, 0 none */
+
+/* The trace goes to the QEMU debug console and into a memory buffer
+ * that W16_GetLog hands out (W16TEST /F writes it to a file on real
+ * hardware, from plain 32-bit code after the driver's calls). */
+#define LOG_SIZE 0x10000
+static char *log_buf;
+static u32 log_len;
 
 void w16_log(const char *fmt, ...)
 {
@@ -32,6 +39,22 @@ void w16_log(const char *fmt, ...)
     vsnprintf_(b, sizeof b, fmt, ap);
     __builtin_va_end(ap);
     dbgout("w16: %s\n", b);
+    if (!log_buf)
+        log_buf = HeapAlloc(GetProcessHeap(), 0, LOG_SIZE);
+    for (u32 n = 0; log_buf && b[n] && log_len < LOG_SIZE - 2; n++)
+        log_buf[log_len++] = b[n];
+    if (log_buf && log_len <= LOG_SIZE - 2) {
+        log_buf[log_len++] = '\r';
+        log_buf[log_len++] = '\n';
+    }
+}
+
+/* the trace so far: its address, *len its length in bytes */
+EXPORT const char *WINAPI W16_GetLog(u32 *len)
+{
+    if (len)
+        *len = log_len;
+    return log_buf;
 }
 
 /* ------------------------------------------------------------ selectors */
@@ -59,7 +82,8 @@ int w16_sel_set(u16 sel, u32 base, u32 limit)
     return dpmi(0x0008, &s, &hi, &lo);
 }
 
-/* a new 16-bit selector (code: execute/read, else read/write data) */
+/* a new selector: code bit 0 = execute/read, else read/write data;
+ * bit 1 = a USE32 segment (D/B bit set), else 16-bit */
 u16 w16_sel_new(u32 base, u32 limit, int code)
 {
     u32 ax, cx = 1, bx;
@@ -69,7 +93,7 @@ u16 w16_sel_new(u32 base, u32 limit, int code)
     if (!sel)
         return 0;
     bx = sel;
-    cx = code ? 0xFA : 0xF2;    /* present, DPL 3; CH = 0: 16-bit */
+    cx = (code & 1 ? 0xFA : 0xF2) | (code & 2 ? 0x4000 : 0); /* present, DPL 3; CH: D/B bit */
     dpmi(0x0009, &bx, &cx, 0);
     w16_sel_set(sel, base, limit);
     return sel;

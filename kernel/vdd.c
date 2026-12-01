@@ -126,6 +126,7 @@ static void fill_displayinfo(void *buf, u32 size)
     memset(&d, 0, sizeof d);
     d.hdr_size = sizeof d;
     d.info_flags = DI_MONITOR_NOT_VALID;
+    d.devnode = configmg_display_node();
     memcpy(d.driver, "DISPLAY", 8);
     d.xres = 640;
     d.yres = 480;
@@ -209,12 +210,17 @@ void vdd_pm_api(struct regs *r)
         u32 fl;
         if (mini_call(MV_REGISTER_DISPLAY_DRIVER, &c, &fl))
             r->eflags = (r->eflags & ~EFL_CF) | (fl & EFL_CF);
+        if (vmm_trace)
+            kprintf("vdd: client after 83: eax=%x ebx=%x ecx=%x edx=%x esi=%x edi=%x\n", r->eax, r->ebx, r->ecx, r->edx, r->esi, r->edi);
         break;
     }
     case 0x85: {                    /* VDD_GET_DISPLAY_CONFIG: ES:DI, ECX */
+        /* Windows 98's ATI and Cirrus drivers pass ECX = 4Ah with a
+         * 50-byte buffer on their stack: never more than DISPLAYINFO's
+         * 50 bytes are written (our choice, see vdd.md) */
         u32 p = lin_of((u16)r->es, r->edi & 0xFFFF);
         if (p)
-            fill_displayinfo((void *)p, r->ecx ? r->ecx : sizeof(struct displayinfo));
+            fill_displayinfo((void *)p, r->ecx && r->ecx < sizeof(struct displayinfo) ? r->ecx : sizeof(struct displayinfo));
         r->eax = 0;
         break;
     }
@@ -229,7 +235,7 @@ void vdd_pm_api(struct regs *r)
         break;
     case 0x84: case 0x88:
         break;
-    case 0x8D:                      /* Windows 98, meaning unknown: see vdd.md */
+    case 0x8D:                      /* Windows 98: a count, see vdd.md */
         r->eax = 1;
         break;
     default:

@@ -51,6 +51,9 @@ void configmg_services(void);
 void v86mmgr_services(void);
 void vxdldr_services(void);
 void configmg_boot(struct ddb *const *devs, const char *const *files, u32 n);
+void configmg_pci(void);
+void configmg_pm_api(struct regs *r);
+u32 configmg_display_node(void);
 u32 vmm_read_file(const char *path, u32 *len);  /* through DOS into frames */
 /* The same; on failure *err = 1 not opened, 2 read error, 3 no memory. */
 u32 vmm_load_file(const char *path, u32 *len, u32 *err);

@@ -5,7 +5,9 @@
  * "W16TEST: PASS"; the exit code is the number of the failed check.
  * With /T the output also goes to the QEMU debug console, /V traces the
  * host. "W16TEST /L file.drv" only loads a driver and reports (local
- * experiments with real drivers; nothing is checked).
+ * experiments with real drivers; nothing is checked). "/F file" also
+ * writes what it printed and the host's trace (/V) to that file when it
+ * is done: the log on real hardware.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 
@@ -14,6 +16,8 @@ typedef unsigned int u32;
 
 static int testmode;
 static HANDLE out;
+static char said[4096];
+static int nsaid;
 
 static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
 
@@ -21,6 +25,8 @@ static void say(const char *s)
 {
     DWORD w;
     WriteFile(out, s, (DWORD)len(s), &w, NULL);
+    for (const char *q = s; *q && nsaid < (int)sizeof said; q++)
+        said[nsaid++] = *q;
     if (testmode)
         for (; *s; s++)
             __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
@@ -54,6 +60,31 @@ typedef u32 (WINAPI *proc_fn)(u16, const char *);
 typedef u32 (WINAPI *call_fn)(u32, const u16 *, int, void *);
 typedef void *(WINAPI *mapsl_fn)(u32);
 typedef u32 (WINAPI *mapls_fn)(const void *, u32);
+typedef const char *(WINAPI *getlog_fn)(u32 *);
+
+static char logpath[128];
+
+/* /F: the output and the host's trace into the file */
+static void write_log(HMODULE h)
+{
+    if (!logpath[0])
+        return;
+    HANDLE f = CreateFileA(logpath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) {
+        say("W16TEST: cannot create the log file\r\n");
+        return;
+    }
+    DWORD w;
+    WriteFile(f, said, (DWORD)nsaid, &w, NULL);
+    getlog_fn W16_GetLog = h ? (getlog_fn)GetProcAddress(h, "W16_GetLog") : 0;
+    u32 n = 0;
+    const char *t = W16_GetLog ? W16_GetLog(&n) : 0;
+    if (t && n) {
+        WriteFile(f, "--- trace ---\r\n", 15, &w, NULL);
+        WriteFile(f, t, n, &w, NULL);
+    }
+    CloseHandle(f);
+}
 
 void __stdcall start(void)
 {
@@ -71,7 +102,15 @@ void __stdcall start(void)
             enable = 2;             /* InquireInfo only */
         else if (p[0] == '/' && (p[1] | 0x20) == 'n')
             enable = 3;             /* enable, but do not draw */
-        else if (p[0] == '/' && (p[1] | 0x20) == 'l') {
+        else if (p[0] == '/' && (p[1] | 0x20) == 'f') {
+            const char *q = p + 2;
+            int n = 0;
+            while (*q == ' ')
+                q++;
+            while (*q && *q != ' ' && n < (int)sizeof logpath - 1)
+                logpath[n++] = *q++;
+            logpath[n] = 0;
+        } else if (p[0] == '/' && (p[1] | 0x20) == 'l') {
             load = p + 2;
             while (*load == ' ')
                 load++;
@@ -168,6 +207,7 @@ void __stdcall start(void)
                 }
             }
         }
+        write_log(h);
         ExitProcess(m ? 0 : 1);
     }
 
