@@ -5,7 +5,7 @@
 #   build/interactive.img (1.44 MB) AUTOEXEC runs W98RW and V86TEST, then the
 #                         FreeCOM prompt keeps running inside VM 1 (86Box, real
 #                         hardware)
-#   build/sound.img       (1.44 MB) W98RW /T, SNDTEST and DSTEST only, for QEMU
+#   build/sound.img       (1.44 MB) W98RW /T, SNDTEST, DSTEST and DMTEST only, for QEMU
 #                         with other sound chips (WSS, AC'97)
 #   build/bench.img       starts DOS, then W98RW and the desktop shell from
 #   build/bench-hd.img    this IDE disk, with W32PROBE /B in the shell's
@@ -17,7 +17,8 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$root/scripts/cpu.sh"
 fd="$root/build/freedos"
-tests=("$b/SYS1251.FON" "$b/SYS1252.FON" "$b/OEM866.FON" "$b/OEM437.FON" "$b/NLSTEST.EXE" "$b/WINMM.DLL" "$b/SNDTEST.EXE" "$b/DSOUND.DLL" "$b/DSTEST.EXE" "$b/DINPUT.DLL" "$b/DINPUT8.DLL" "$b/DITEST.EXE" "$b/W16HOST.DLL" "$b/W16TEST.EXE" "$b/W16TEST.DRV" "$b/W16THAL.DLL" "$b/ADVAPI32.DLL" "$b/REGEDIT.EXE" "$b/REGTEST.EXE" "$root/tests/registry/REGTEST.REG" "$b/SHELL.EXE" "$b/SHELL.INI" "$b/CONTROL.EXE" "$b/DRVINST.EXE" "$root/tests/drivers/TESTDRV.INF" "$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/W32TEST.EXE" "$b/W32TDLL.DLL" "$b/W32TDL2.DLL" "$b/CONTEST.EXE" "$b/MSVCRT.DLL" "$b/CRTTEST.EXE" "$b/GDI32.DLL" "$b/USER32.DLL" "$b/GUITEST.EXE" "$b/DDRAW.DLL" "$b/DXTEST.EXE" "$b/D3DIM.DLL" "$b/D3DTEST.EXE" "$b/MSVFW32.DLL" "$b/AVIFIL32.DLL" "$b/AVITEST.EXE" "$root/tests/video/CVID.AVI" "$root/tests/video/MSVC.AVI" "$root/tests/video/RLE.AVI" "$b/COMCTL32.DLL" "$b/COMDLG32.DLL" "$b/SHELL32.DLL" "$b/OLE32.DLL" "$b/VERSION.DLL" "$b/WSOCK32.DLL" "$b/WINSPOOL.DRV" "$b/APPTEST.EXE" "$b/COMTEST.EXE" "$b/COMTDLL.DLL" "$b/DOSPRMPT.EXE" "$b/DOSPRMPT.DLL" "$b/V86TEST.COM" "$b/XMSTEST.COM" "$b/PICTEST.COM" "$b/DPMITEST.COM" "$b/VMTEST.COM" "$b/DOSWTEST.COM" "$b/VXDTEST.COM" "$b/SBTEST.COM" "$b/TESTVXD.VXD")
+tests=("$b/SYS1251.FON" "$b/SYS1252.FON" "$b/OEM866.FON" "$b/OEM437.FON" "$b/NLSTEST.EXE" "$b/WINMM.DLL" "$b/SNDTEST.EXE" "$b/DSOUND.DLL" "$b/DSTEST.EXE" "$b/DINPUT.DLL" "$b/DINPUT8.DLL" "$b/DITEST.EXE" "$b/W16HOST.DLL" "$b/W16TEST.EXE" "$b/W16TEST.DRV" "$b/ADVAPI32.DLL" "$b/REGEDIT.EXE" "$b/REGTEST.EXE" "$root/tests/registry/REGTEST.REG" "$b/SHELL.EXE" "$b/SHELL.INI" "$b/CONTROL.EXE" "$b/DRVINST.EXE" "$root/tests/drivers/TESTDRV.INF" "$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/W32TEST.EXE" "$b/W32TDLL.DLL" "$b/W32TDL2.DLL" "$b/CONTEST.EXE" "$b/MSVCRT.DLL" "$b/CRTTEST.EXE" "$b/GDI32.DLL" "$b/USER32.DLL" "$b/GUITEST.EXE" "$b/DDRAW.DLL" "$b/DXTEST.EXE" "$b/D3DIM.DLL" "$b/D3DTEST.EXE" "$b/MSVFW32.DLL" "$b/AVIFIL32.DLL" "$b/AVITEST.EXE" "$root/tests/video/CVID.AVI" "$root/tests/video/MSVC.AVI" "$root/tests/video/RLE.AVI" "$b/COMCTL32.DLL" "$b/COMDLG32.DLL" "$b/SHELL32.DLL" "$b/OLE32.DLL" "$b/VERSION.DLL" "$b/WSOCK32.DLL" "$b/WINSPOOL.DRV" "$b/APPTEST.EXE" "$b/COMTEST.EXE" "$b/COMTDLL.DLL" "$b/DOSPRMPT.EXE" "$b/DOSPRMPT.DLL" "$b/V86TEST.COM" "$b/XMSTEST.COM" "$b/PICTEST.COM" "$b/DPMITEST.COM" "$b/VMTEST.COM" "$b/DOSWTEST.COM" "$b/VXDTEST.COM" "$b/SBTEST.COM" "$b/TESTVXD.VXD")
+tests+=("$b/W16THAL.DLL")       # the test drivers' DirectDraw HAL (DX-10)
 for f in "$b/W32PROBE.EXE" "$b/HDTEST.COM" "$b/CONTROL.EXE" "$b/host/drvinst" "$fd/boot.img" "$fd/KERNEL.SYS" "$fd/COMMAND.COM" "$b/W98RW.COM" "$b/W98RW.SYS" "$b/DONE.COM" "$b/NEWVM.COM" "${tests[@]}"; do
     [[ -f "$f" ]] || { echo "Missing $f" >&2; exit 1; }
 done
@@ -51,7 +52,8 @@ config=("$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT")
 # and DirectInput (DINPUT, DINPUT8, DITEST). W32TEST and GUITEST went
 # there too when the system DLLs outgrew the floppy: run them from a
 # disk of your own (docs/TESTING.md).
-testonly=("$b/W32TDLL.DLL" "$b/W32TDL2.DLL" "$b/SYS1252.FON" "$b/OEM437.FON" "$b/CRTTEST.EXE" "$b/NLSTEST.EXE" "$b/W16HOST.DLL" "$b/W16TEST.EXE" "$b/W16TEST.DRV" "$b/W16THAL.DLL" "$b/REGTEST.EXE" "$root/tests/registry/REGTEST.REG" "$b/CONTEST.EXE" "$b/DOSWTEST.COM" "$b/D3DIM.DLL" "$b/D3DTEST.EXE" "$b/MSVFW32.DLL" "$b/AVIFIL32.DLL" "$b/AVITEST.EXE" "$root/tests/video/CVID.AVI" "$root/tests/video/MSVC.AVI" "$root/tests/video/RLE.AVI" "$b/COMCTL32.DLL" "$b/COMDLG32.DLL" "$b/SHELL32.DLL" "$b/OLE32.DLL" "$b/VERSION.DLL" "$b/WSOCK32.DLL" "$b/WINSPOOL.DRV" "$b/APPTEST.EXE" "$b/COMTEST.EXE" "$b/COMTDLL.DLL" "$b/DINPUT.DLL" "$b/DINPUT8.DLL" "$b/DITEST.EXE" "$b/W32TEST.EXE" "$b/GUITEST.EXE")
+testonly=("$b/W32TDLL.DLL" "$b/W32TDL2.DLL" "$b/SYS1252.FON" "$b/OEM437.FON" "$b/CRTTEST.EXE" "$b/NLSTEST.EXE" "$b/W16HOST.DLL" "$b/W16TEST.EXE" "$b/W16TEST.DRV" "$b/REGTEST.EXE" "$root/tests/registry/REGTEST.REG" "$b/CONTEST.EXE" "$b/DOSWTEST.COM" "$b/D3DIM.DLL" "$b/D3DTEST.EXE" "$b/MSVFW32.DLL" "$b/AVIFIL32.DLL" "$b/AVITEST.EXE" "$root/tests/video/CVID.AVI" "$root/tests/video/MSVC.AVI" "$root/tests/video/RLE.AVI" "$b/COMCTL32.DLL" "$b/COMDLG32.DLL" "$b/SHELL32.DLL" "$b/OLE32.DLL" "$b/VERSION.DLL" "$b/WSOCK32.DLL" "$b/WINSPOOL.DRV" "$b/APPTEST.EXE" "$b/COMTEST.EXE" "$b/COMTDLL.DLL" "$b/DINPUT.DLL" "$b/DINPUT8.DLL" "$b/DITEST.EXE" "$b/W32TEST.EXE" "$b/GUITEST.EXE")
+testonly+=("$b/W16THAL.DLL")
 dd if="$fd/boot.img" of="$tmp/BOOT.BIN" bs=512 count=1 status=none
 mk() { # image autoexec-lines...  (files: $only if set, else the tests)
     local img=$1; shift
@@ -110,9 +112,12 @@ mcopy -o -i "$b/interactive.img" "$b/NEWVM.COM" "$b/FM.EXE" "$root/apps/fm/FM.IN
     { echo "interactive.img does not fit" >&2; exit 1; }
 # sound.img: only the sound tests, for QEMU's other sound chips (WSS,
 # AC'97), where SBTEST and the rest would fail; the second round makes
-# AC'97 play 48 kHz only, so waveOut and DirectSound convert the rate
-only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/WINMM.DLL" "$b/DSOUND.DLL" "$b/SNDTEST.EXE" "$b/DSTEST.EXE" "$b/TESTVXD.VXD")
-mk "$b/sound.img" '@ECHO OFF' 'W98RW /T /H TESTVXD.VXD' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'SET W98RW_AC97=48' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'DONE'
+# AC'97 play 48 kHz only, so waveOut and DirectSound convert the rate.
+# DMTEST plays DirectMusic on the codec (the software synthesizer) and on
+# the AdLib (the FM port).
+only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/WINMM.DLL" "$b/DSOUND.DLL" "$b/SNDTEST.EXE" "$b/DSTEST.EXE" "$b/TESTVXD.VXD"
+      "$b/ADVAPI32.DLL" "$b/OLE32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/DMUSIC.DLL" "$b/DMSYNTH.DLL" "$b/DMIME.DLL" "$b/DMLOADER.DLL" "$b/DMTEST.EXE")
+mk "$b/sound.img" '@ECHO OFF' 'W98RW /T /H TESTVXD.VXD' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'W32RUN DMTEST /T' 'SET W98RW_AC97=48' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'DONE'
 mcopy -o -i "$b/sound.img" "$b/DONE.COM" ::/
 only=()
 

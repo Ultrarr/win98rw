@@ -368,6 +368,17 @@ C1MW, with FPS against Windows 98 on the same laptop.
 - **DirectMusic:** loader and performance playing MIDI-based segments
   through WINMM to OPL3/MPU-401 or through a small software synth on
   Pentium III-class machines; DLS synthesis last.
+
+  Status (2026-12-01): first part done, see [dmusic.md](dmusic.md):
+  `DMUSIC.DLL` (ports: the software synthesizer and WINMM's FM and
+  MPU-401 outputs, DLS collections), `DMSYNTH.DLL` (DLS 1/2 wavetable
+  synthesizer with a built-in GM set, into DirectSound), `DMLOADER.DLL`
+  and `DMIME.DLL` (performance, segments from MIDI and segment files,
+  sequence, tempo, time signature and sysex tracks, tool graphs,
+  notifications, standard audiopaths), checked by DMTEST on `sound.img`.
+  Next: bands and styles (DMBAND, DMSTYLE), wave tracks (DSWAVE), COM
+  registration in `DIRECTX.INF`, an MMX mixing loop and CPU numbers from
+  the laptops.
 - **Direct3D retained mode** (`D3DRM.DLL`) on our immediate mode, and
   `D3DXOF.DLL`.
 - Driven by Egor's game list: implement only what a game on it needs.
