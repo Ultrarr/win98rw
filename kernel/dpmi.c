@@ -183,7 +183,16 @@ static int desc_ok(u64 d)
 }
 
 static u32 rd(struct regs *r, u32 v) { (void)r; return cl.bits32 ? v : LO16(v); }
-static uptr ptr(u16 sel, u32 off) { return sel_base(sel) + off; }
+/* The linear address of sel:off in the client. One that reaches into the
+ * kernel's memory, or the VxDs' views of the VMs below the shared arena,
+ * becomes an address that is never mapped: the access faults, and the
+ * fault is the client's (cpu.c, dpmi_kernel_fault). */
+#define BAD_PTR 0xFFC00000u
+static uptr ptr(u16 sel, u32 off)
+{
+    uptr p = sel_base(sel) + off;
+    return p < CLIENT_LIN_END || (p >= SHARED_LIN_BASE && p <= KBASE - 0x100) ? p : BAD_PTR;
+}
 
 static u16 cur_psp(void)
 {
@@ -349,6 +358,8 @@ static void as_drop(u32 a);
 static void ct_reset(void);
 static u32 exc_eip;                 /* KERNEL32's exception dispatcher (316h) */
 static u16 exc_cs, exc_ds;          /* and its selectors */
+static u32 exc_spare;               /* top of its stack for a thread whose own is unusable */
+static int exc_spare_ct = -1;       /* the thread on it now */
 
 static void cleanup(void)
 {
@@ -357,7 +368,8 @@ static void cleanup(void)
     vm_owner_gone();                /* before its frame buffer mapping goes */
     as_switch(0);
     ct_reset();
-    exc_eip = 0;
+    exc_eip = exc_spare = 0;
+    exc_spare_ct = -1;
     for (u32 a = 1; a < MAX_AS; a++)
         if (as_tab[a].used)
             as_drop(a);
@@ -720,20 +732,37 @@ struct exc_block {
 };
 #define EXC_FLAGS (EFL_CF | 0x4 | 0x10 | 0x40 | 0x80 | EFL_TF | 0x400 | EFL_OF | EFL_AC)
 
+static u32 fault_addr;              /* CR2 of the page fault being delivered */
+static int user_writable(uptr lin, u32 n);
+
 /* lin..lin+n is mapped program memory (the boot stack is in the shared arena) */
 static int user_range(uptr lin, u32 n)
 {
     if (lin < CLIENT_LIN_BASE || lin + n < lin || lin + n > 0xC0000000u)
         return 0;
     for (uptr p = lin & ~0xFFFu; p < lin + n; p += 0x1000)
-        if (mm_lin2phys(p) == 0xFFFFFFFFu)
+        if (!mm_user_access(p, 0))
             return 0;
     return 1;
 }
 
+/* the mapped range (user_range) can be written by the program */
+static int user_writable(uptr lin, u32 n)
+{
+    for (uptr p = lin & ~0xFFFu; p < lin + n; p += 0x1000)
+        if (!mm_user_access(p, 1))
+            return 0;
+    return 1;
+}
+
+#define EXC_NO_STACK 0x100u         /* in vec: delivered on the spare stack */
+
 /* A fault in a thread of a Win32 program goes to KERNEL32's dispatcher,
  * on the thread's own stack: [ESP] a zero return address, [ESP+4] the
- * block's address, then the block. 0: not ours to deliver. */
+ * block's address, then the block. A thread whose stack cannot take it
+ * (ESP is garbage, or the stack ran out) gets it on KERNEL32's spare
+ * stack with EXC_NO_STACK set, and KERNEL32 ends its process there; one
+ * thread at a time, until that thread has ended. 0: not ours to deliver. */
 static int exc_deliver(struct regs *r)
 {
     static const u8 ok[] = { 0, 4, 5, 6, 12, 13, 14, 16, 17, 19 };
@@ -743,11 +772,16 @@ static int exc_deliver(struct regs *r)
     if (!exc_eip || !known || depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 || !cl.bits32 ||
         sel_base((u16)r->ss) || sel_base(exc_ds))
         return 0;
-    u32 sp = (r->esp - sizeof(struct exc_block) - 8) & ~3u;
-    if (!user_range(sp, sizeof(struct exc_block) + 8))
-        return 0;                   /* no stack left: the whole client ends */
+    u32 sp = (r->esp - sizeof(struct exc_block) - 8) & ~3u, flag = 0;
+    if (!user_range(sp, sizeof(struct exc_block) + 8) || !user_writable(sp, sizeof(struct exc_block) + 8)) {
+        sp = (exc_spare - sizeof(struct exc_block) - 8) & ~3u;
+        if (!exc_spare || exc_spare_ct >= 0 || !user_range(sp, sizeof(struct exc_block) + 8))
+            return 0;               /* nowhere to deliver: the whole client ends */
+        exc_spare_ct = (int)ct_cur;
+        flag = EXC_NO_STACK;
+    }
     struct exc_block *b = (struct exc_block *)(sp + 8);
-    b->vec = r->vec; b->err = r->err; b->cr2 = r->vec == 14 ? read_cr2() : 0;
+    b->vec = r->vec | flag; b->err = r->err; b->cr2 = r->vec == 14 ? fault_addr : 0;
     b->eax = r->eax; b->ebx = r->ebx; b->ecx = r->ecx; b->edx = r->edx;
     b->esi = r->esi; b->edi = r->edi; b->ebp = r->ebp; b->esp = r->esp;
     b->eip = r->eip; b->eflags = r->eflags;
@@ -791,7 +825,7 @@ static int exc_deliver(struct regs *r)
  *   315h  thread EBX runs (ECX = 1) or is suspended (ECX = 0)
  *   316h  exception dispatcher: EBX = its offset in the caller's CS, 0 = off;
  *         the caller's DS is its data and the caller's FS the calling
- *         thread's (see exc_deliver)
+ *         thread's; ECX = the top of a spare stack, or 0 (see exc_deliver)
  *   317h  continue at the context in the struct exc_block at DS:EBX:
  *         general registers, EIP, ESP and the arithmetic flags; the
  *         selectors are the dispatcher's (does not return)
@@ -833,6 +867,8 @@ static void as_vendor_call(struct regs *r)
     case 0x311: {
         int n = ct_next_any(0, NULL, 1);
         if (n < 0) break;               /* the last one ends with the client */
+        if (exc_spare_ct == (int)ct_cur)
+            exc_spare_ct = -1;
         cts[ct_cur].state = CT_FREE;
         cts[ct_cur].regs = *r;          /* ct_switch saves it; nobody loads it */
         ct_switch(r, (u32)n);
@@ -929,6 +965,8 @@ static void as_vendor_call(struct regs *r)
         return;
     case 0x314:
         if (a >= MAX_CT || a == ct_cur || cts[a].state == CT_FREE) break;
+        if (exc_spare_ct == (int)a)
+            exc_spare_ct = -1;
         cts[a].state = CT_FREE;
         r->eax = 0;
         return;
@@ -945,6 +983,7 @@ static void as_vendor_call(struct regs *r)
         }
         return;
     case 0x316:
+        exc_spare = r->ecx;
         exc_eip = r->ebx;
         exc_cs = (u16)(*(u32 *)ptr((u16)r->ss, r->esp + 4) | 3);
         exc_ds = (u16)r->ds;
@@ -1169,8 +1208,16 @@ static void int31(struct regs *r)
         break;
     }
     case 0x0001:
-        if (!(d = desc((u16)r->ebx))) err(r, 0x8022);
-        else ldt_used[LDT_IDX(r->ebx & 0xFFFF)] = 0;
+        if (!(d = desc((u16)r->ebx))) { err(r, 0x8022); break; }
+        ldt_used[LDT_IDX(r->ebx & 0xFFFF)] = 0;
+        /* a descriptor of 0002h is not meant to be freed; when one is,
+         * 0002h must not hand the freed selector out again */
+        for (u32 i = 0; i < nseg_cache; i++)
+            if (LDT_IDX(seg_cache_sel[i]) == LDT_IDX(r->ebx & 0xFFFF)) {
+                seg_cache_seg[i] = seg_cache_seg[nseg_cache - 1];
+                seg_cache_sel[i] = seg_cache_sel[--nseg_cache];
+                break;
+            }
         break;
     case 0x0002: {                  /* real-mode segment to descriptor */
         u16 seg = (u16)r->ebx, sel = 0;
@@ -1586,12 +1633,48 @@ static int emulate_cmov(struct regs *r)
     return 1;
 }
 
-int dpmi_trap(struct regs *r)
+/* mapped memory below the kernel, for the fault report */
+static int readable(uptr lin, u32 n)
+{
+    if (lin >= KBASE || n > KBASE - lin)
+        return 0;
+    for (uptr p = lin & ~0xFFFu; p < lin + n; p += 0x1000)
+        if (mm_lin2phys(p) == 0xFFFFFFFFu)
+            return 0;
+    return 1;
+}
+
+/* A fault of the client that nothing above took: KERNEL32's exception
+ * dispatcher gets it (a Win32 program: its process ends, or its handler
+ * goes on); any other client ends with the usual report. */
+static void client_fault(struct regs *r)
 {
     static const char *const names[] = { "divide error", "debug", "NMI", "breakpoint",
         "overflow", "bound", "invalid opcode", "no FPU", "double fault", "?",
         "invalid TSS", "segment not present", "stack fault", "general protection",
         "page fault" };
+    if (exc_deliver(r))
+        return;
+    kprintf("dpmi: client %s at %x:%p err %x\n", r->vec < 15 ? names[r->vec] : "exception",
+            r->cs, r->eip, r->err);
+    dump_regs(r);
+    uptr ip = ptr((u16)r->cs, r->eip);
+    /* the usual fault report: selectors, the top of the stack and the
+     * code bytes at the fault address (docs/CLEANROOM.md, "Fault reports") */
+    kprintf("sregs: ds=%x es=%x fs=%x gs=%x ss:esp=%x:%p\n", r->ds, r->es, r->fs, r->gs, r->ss, r->esp);
+    uptr sp = ptr((u16)r->ss, r->esp);
+    for (u32 i = 0; i < (dpmi_trace ? 64u : 8u) && readable(sp + 2 * i, 16); i += 8)
+        kprintf("stack: %x %x %x %x %x %x %x %x\n", peek16(sp + 2 * i), peek16(sp + 2 * i + 2),
+                peek16(sp + 2 * i + 4), peek16(sp + 2 * i + 6), peek16(sp + 2 * i + 8),
+                peek16(sp + 2 * i + 10), peek16(sp + 2 * i + 12), peek16(sp + 2 * i + 14));
+    if (readable(ip, 8))
+        kprintf("code: %x %x %x %x %x %x %x %x\n", peek8(ip), peek8(ip + 1), peek8(ip + 2), peek8(ip + 3),
+                peek8(ip + 4), peek8(ip + 5), peek8(ip + 6), peek8(ip + 7));
+    terminate(r, 0xFF);
+}
+
+int dpmi_trap(struct regs *r)
+{
     if (!dpmi_active)
         return 0;
     if (r->vec == 13 && (r->err & 2) && r->eip == STUB_VENDOR &&
@@ -1706,24 +1789,28 @@ int dpmi_trap(struct regs *r)
         vm_yield(r);
         return 1;
     }
-    if (exc_deliver(r))
-        return 1;
-    kprintf("dpmi: client %s at %x:%p err %x\n", r->vec < 15 ? names[r->vec] : "exception",
-            r->cs, r->eip, r->err);
-    dump_regs(r);
-    uptr ip = ptr((u16)r->cs, r->eip);
-    /* the usual fault report: selectors, the top of the stack and the
-     * code bytes at the fault address (docs/CLEANROOM.md, "Fault reports") */
-    kprintf("sregs: ds=%x es=%x fs=%x gs=%x ss:esp=%x:%p\n", r->ds, r->es, r->fs, r->gs, r->ss, r->esp);
-    uptr sp = ptr((u16)r->ss, r->esp);
-    for (u32 i = 0; i < (dpmi_trace ? 64u : 8u); i += 8)
-        kprintf("stack: %x %x %x %x %x %x %x %x\n", peek16(sp + 2 * i), peek16(sp + 2 * i + 2),
-                peek16(sp + 2 * i + 4), peek16(sp + 2 * i + 6), peek16(sp + 2 * i + 8),
-                peek16(sp + 2 * i + 10), peek16(sp + 2 * i + 12), peek16(sp + 2 * i + 14));
-    kprintf("code: %x %x %x %x %x %x %x %x\n", peek8(ip), peek8(ip + 1), peek8(ip + 2), peek8(ip + 3),
-            peek8(ip + 4), peek8(ip + 5), peek8(ip + 6), peek8(ip + 7));
-    terminate(r, 0xFF);
+    fault_addr = read_cr2();
+    client_fault(r);
     return 1;
+}
+
+/* A page fault of kernel code at keip that worked for the client (r: the
+ * client's frame, as it was when the work stopped): a bad pointer or
+ * stack of the client. The client gets the fault. */
+void dpmi_kernel_fault(struct regs *r, u32 cr2, u32 err, u32 keip)
+{
+    u32 vec = r->vec;
+    kprintf("dpmi: bad client memory at %p (%s by the host at %p, for the client at %x:%p)\n",
+            cr2, (err & 2) ? "written" : "read", keip, r->cs, r->eip);
+    r->vec = 14;
+    r->err = (err & 3) | 4;
+    fault_addr = cr2;
+    client_fault(r);
+    /* a hardware interrupt that was on its way to the client's handler
+     * still has to be answered (its EOI): by the real-mode handler, now
+     * that the client has ended. The keyboard's was answered in vm.c. */
+    if (vec >= IRQ_BASE && vec < IRQ_BASE + 16 && vec != IRQ_BASE + 1 && (r->eflags & EFL_VM))
+        v86_reflect(r, vpic_vector(vec - IRQ_BASE));
 }
 
 /* --------------------------------------------- entering protected mode */

@@ -85,7 +85,7 @@ is no longer shared.
 | File | What it does |
 |---|---|
 | `entry.asm`, `main.c` | entry from the loader, move to the upper half, initialisation order |
-| `cpu.c`, `pic.c`, `isr.asm` | GDT, TSS with a full I/O permission map, IDT; PIC at 50h; interrupt stubs |
+| `cpu.c`, `pic.c`, `isr.asm` | GDT, TSS with a full I/O permission map, IDT; PIC at 50h; interrupt stubs; a page fault of kernel code working for the DPMI client becomes the client's |
 | `mm.c`, `heap.c` | physical pages and the count of those promised to committed pages, page tables, kernel heap (_HeapAllocate) |
 | `v86.c` | V86 monitor for VM 1: reflecting INT n and IRQs |
 | `vm.c` | several VMs: memory, scheduler, shared DOS, screens, keyboard, DOS windows for the GUI (INT 2Fh AH=D9h) |
@@ -180,12 +180,12 @@ sound devices and an `adlib` for FM, on the 486 and Pentium III profiles.
 | `C:\HDTEST` | `tests/hdtest.asm` (on `hd.img`) | the hard disk from VM 1: INT 13h (CHS and LBA) for the disk and the floppy, a program on C: starts, files on C: can be read and written |
 | `XMSTEST` | `tests/xmstest.asm` | XMS: blocks, moves, locking, resizing past free memory, HMA, A20 |
 | `PICTEST` | `tests/pictest.asm` | moving the PIC base to 50h and back |
-| `DPMITEST` | `tests/dpmitest.asm` | 32-bit DPMI client: descriptors, memory, IRQs, real-mode calls |
+| `DPMITEST` | `tests/dpmitest.asm` | 32-bit DPMI client: descriptors, memory, IRQs, real-mode calls; `DPMITEST /B` breaks its own stack and must be ended by the host with DOS going on |
 | `VMTEST` | `tests/vmtest.asm` | two VMs: shared DOS, separate timers and current directories, screen switching |
 | `DOSWTEST` | `tests/doswtest.asm` | DOS windows for the GUI (INT 2Fh AH=D9h) |
 | `VXDTEST` + `TESTVXD.VXD` | `tests/vxdtest.asm`, `tests/testvxd.asm` | VMM services, V86 API, INT and port trapping, VPICD, the Sound Blaster node in CONFIGMG, VXDLDR, semaphores, V86MMGR |
 | `SBTEST`, `SBTEST /V` | `tests/sbtest.asm` | SB16 sound through DMA and IRQ, in VM 1 and in a new VM |
-| `W32TEST` | `tests/w32test.c` | KERNEL32: console, memory (reserving, committing, running out of it), files, modules, child processes |
+| `W32TEST` | `tests/w32test.c` | KERNEL32: console, memory (reserving, committing, running out of it), files, modules, child processes, threads, exceptions, host calls with bad pointers, a thread without a stack |
 | `CONTEST` | `tests/contest.c` | the Win32 console |
 | `CRTTEST` | `tests/crttest.c` | an ordinary C program through MSVCRT |
 | `NLSTEST` | `tests/nlstest.c`, `nlstest.rc` | code pages, locales, resources by language, Cyrillic fonts, the Russian keyboard layout, ANSI and OEM file names |

@@ -43,7 +43,7 @@ only the links.
 | Direct3D (DX-6) | Direct3D 3–7 with a software rasterizer done; next: MIP levels, MMX loops, 8-bit Ramp targets, comparison with Windows 98 | [directx/d3d.md](directx/d3d.md) |
 | WINMM and DirectSound (DX-3) | `WINMM.DLL` with five chip drivers, FM MIDI and the MCI sequencer, `DSOUND.DLL` on a software mixer done; next: MCI for .WAV and CD audio, recording, native DS-XG | [directx/plan.md](directx/plan.md#stage-dx-3-directsound-l) |
 | Speed | measurements on every CI run and the profiler done; boot, memory, program start, windows and messages beat Windows 98 on all three profiles; next: a cheaper `Sleep(0)` (the idle row), file calls without a trip through DOS for each | [BENCH.md](BENCH.md) |
-| Reliability | running out of memory fails one request instead of stopping the kernel, and memory is charged when it is committed, not when address space is reserved; next: bad pointers of a client, a failed DLL load, registry flushing and limits | this file, "Reliability" |
+| Reliability | running out of memory fails one request instead of stopping the kernel, memory is charged when it is committed, bad pointers and stacks of a client fault the client; next: a failed DLL load, registry flushing and limits | this file, "Reliability" |
 | Cyrillic | code pages, fonts, keyboard layout and Russian text in the programs done; next: the 866 DOS font and KEYB | [NLS.md](NLS.md) |
 | 86Box | test machines close to the laptops | [../86box/README.md](../86box/README.md), [TESTING.md](TESTING.md) |
 
@@ -415,8 +415,16 @@ registry, one program stopping the others.
   out of "memory" with most of it free. `MEM_DECOMMIT` gives memory back.
   A page that was only reserved still gets memory when touched while
   there is some; when there is none the program gets an access violation
-- [ ] Bad pointers and stacks of a DPMI client must fault the client, not
-  the kernel
+- [x] Bad pointers and stacks of a DPMI client fault the client, not the
+  kernel: a page fault of kernel code that works for the client (INT 31h,
+  the vendor API, an interrupt being pushed on its stack) drops that work
+  and becomes the client's page fault. A Win32 program gets an access
+  violation it can handle; a thread whose stack cannot take the exception
+  gets it on KERNEL32's spare stack and only its process ends; another
+  DPMI client ends with the usual report, and the pending hardware
+  interrupt is answered by the real-mode handler. Pointers into the
+  kernel or into the VxDs' views of the VMs never reach memory.
+  INT 31h AX=0001h takes a freed selector out of the 0002h cache
 - [ ] A failed DLL load must leave nothing behind
 - [ ] The registry must reach the disk when it changes, and refuse values
   and names its file format cannot hold
@@ -428,7 +436,10 @@ registry, one program stopping the others.
 
 - A rare VMTEST hang on the Pentium III (about 1 in 50–100 boots): the VM
   spins in SeaBIOS's stack switch (F000:D3D2, IF=0)
-- Kernel PANIC (page fault) when a DPMI client corrupts its own stack
+- The first megabyte is the DOS VM's and a Win32 program can write
+  there: a write through a null pointer changes the interrupt table
+  instead of faulting. Protecting page 0 means switching its protection
+  at every change between the program and V86 mode
 - The current directory is DOS's, one for all Win32 processes: a child
   started with `lpCurrentDirectory` has that directory only while
   `CreateProcess` runs, and a `SetCurrentDirectory` of one program moves

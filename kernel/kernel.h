@@ -85,6 +85,7 @@ u32 mm_map_device(u32 phys, u32 len);       /* memory-mapped I/O; 0 if no room *
 void mm_swap_pdes(u32 *save, const u32 *load, u32 first, u32 n);
 void mm_free_pdes(u32 *pdes, u32 n);
 u32 mm_lin2phys(uptr lin);                  /* 0xFFFFFFFF if not mapped */
+int mm_user_access(uptr lin, int write);    /* a mapped page ring 3 may read (write) */
 
 /* heap.c */
 void *heap_alloc(u32 n, int zero);
@@ -209,6 +210,7 @@ void vmm_pm_callback(struct regs *r, u32 i);    /* vmm.c */
 int vmm_v86_break(struct regs *r);              /* vmm.c: 1 if a VxD breakpoint */
 void dpmi_init(void);
 int dpmi_trap(struct regs *r);              /* fault/INT from a ring 3 client */
+void dpmi_kernel_fault(struct regs *r, u32 cr2, u32 err, u32 keip);    /* see cpu.c */
 int dpmi_irq(struct regs *r, u8 vec);       /* IRQ while the client runs */
 void dpmi_preempt(struct regs *r);          /* timer: switch client threads */
 int dpmi_int2f(struct regs *r);             /* INT 2Fh AX=1687h */
@@ -263,4 +265,7 @@ extern u32 v86_stats_int, v86_stats_irq, v86_stats_gp;
 
 /* asm */
 NORETURN void enter_v86_frame(u32 *frame);
+struct jbuf { u32 ebx, esi, edi, ebp, esp, eip; };
+int k_setjmp(struct jbuf *j) __attribute__((returns_twice));
+NORETURN void k_longjmp(struct jbuf *j, int v);
 #endif

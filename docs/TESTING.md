@@ -386,7 +386,11 @@ went wrong, what exactly was on the screen.
   `HDTEST.COM` and `HDTEST.TXT` (the line `win98rw hard disk test` and a
   newline) to the root of C:, load the kernel and run `C:\HDTEST`.
 - XMSTEST, PICTEST and DPMITEST codes: the number of the failed check;
-  the text is printed on the screen.
+  the text is printed on the screen. `DPMITEST /B` is a program that
+  breaks on purpose (its stack pointer is garbage when the timer
+  interrupt arrives): the kernel log shows `dpmi: bad client memory at
+  ...` and the fault report, the program ends and the DOS prompt comes
+  back. A `win98rw PANIC` or a hang there is the failure.
 - VMTEST codes: 1 no VM API, 2 a VM cannot be created, 3 file error in
   VM 1, 4 error in the second VM, 5 the second VM did not exit, 6 the
   timer is shared, 7 the current directory is shared, 8 the screen did

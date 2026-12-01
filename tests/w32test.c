@@ -269,6 +269,13 @@ static void bad_write(void *p)
     after = 1;                              /* never gets here */
 }
 
+/* INT 31h AX=0500h: the host writes 48 bytes of memory information to ES:EDI */
+static void host_call(void *p)
+{
+    __asm__ volatile("int $0x31" : : "a"(0x0500), "D"(p) : "memory", "cc");
+    after = 1;                              /* never gets here */
+}
+
 static void div_zero(void *p)
 {
     DWORD q;
@@ -442,6 +449,10 @@ void __stdcall start(void)
         *(volatile int *)0xB0000010 = 1;
         ExitProcess(98);
     }
+    if (child == 5) {               /* /C4: a thread whose stack is gone */
+        __asm__ volatile("movl $0xA0000100, %esp\n\tpushl %eax");   /* nothing is mapped there */
+        ExitProcess(98);
+    }
     if (child) {
         /* a child process: its own image at the same base, its own data */
         char m[] = "W32TEST: child 0 running\r\n";
@@ -585,6 +596,28 @@ void __stdcall start(void)
         WaitForSingleObject(p3.hProcess, 10000) != WAIT_OBJECT_0 ||
         !GetExitCodeProcess(p3.hProcess, &code) || code != EXCEPTION_ACCESS_VIOLATION)
         fail(47, "an unhandled exception ends its process");
+    CloseHandle(p3.hThread);
+    CloseHandle(p3.hProcess);
+
+    /* the host's calls with pointers that are not the program's memory
+     * (unmapped, or the kernel's): a fault of the caller, which it can
+     * handle like any other */
+    after = 0;
+    if (guarded(host_call, (void *)0xA0000000, catch_it) != 1 || after ||
+        seen.ExceptionCode != EXCEPTION_ACCESS_VIOLATION)
+        fail(63, "a host call with an unmapped pointer must fault the caller");
+    if (guarded(host_call, NOWHERE, catch_it) != 1 || after ||
+        seen.ExceptionCode != EXCEPTION_ACCESS_VIOLATION)
+        fail(63, "a host call with a pointer to the host's own mappings must fault the caller");
+    if (guarded(host_call, (void *)0xC0101000, catch_it) != 1 || after ||
+        seen.ExceptionCode != EXCEPTION_ACCESS_VIOLATION)
+        fail(64, "a host call with a kernel pointer must fault the caller");
+    /* a thread with no usable stack ends its process, nobody else */
+    char c4[24] = "W32TEST.EXE /C4";
+    if (!CreateProcessA(NULL, c4, NULL, NULL, FALSE, 0, NULL, NULL, &si, &p3) ||
+        WaitForSingleObject(p3.hProcess, 10000) != WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(p3.hProcess, &code) || code != 0xC00000FD)
+        fail(65, "a thread without a stack ends its process");
     CloseHandle(p3.hThread);
     CloseHandle(p3.hProcess);
 
