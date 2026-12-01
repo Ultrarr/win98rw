@@ -142,8 +142,10 @@ CI. The rest of this stage is next.
 **Status:** first part done, see [ddraw.md](ddraw.md): `DDRAW.DLL` with
 all interfaces, VBE and 13h modes, video memory surfaces, page flips,
 HEL blitters for 486/Pentium/MMX, palettes, clippers, gamma, `DXTEST`
-in CI. Left: Mode X, the SSE blitters, Alt+Tab, Wine's tests, the speed
-comparison with the reference image, 16/32 bpp GDI desktops.
+in CI, 16/24/32 bpp GDI desktops with `ChangeDisplaySettings`, Mode X,
+Alt+Tab out of exclusive mode, one lock over all entry points. Left: the
+SSE blitters, 24 bpp checks, Wine's tests, the speed comparison with the
+reference image.
 
 The largest single win: almost every Windows game of 1996 to 2000 needs
 DirectDraw, and most 2D games need nothing else from video.
@@ -283,10 +285,10 @@ Status (2026-12-01): the runtime and the software device work, see
 [d3d.md](d3d.md). The front end lives in its own `D3DIM.DLL`, which
 `DDRAW.DLL` loads on the first Direct3D request (programs without 3D do
 not pay for it), instead of inside `DDRAW.DLL`. Mipmaps, `WRAPn`, the W
-buffer and the stencil buffer are in. Still to do: MMX spans, 8-bit Ramp
-targets, user clip planes, texture coordinate generation and texture
-matrices, vertex blending, the texture manager, the comparison with the
-reference image.
+buffer and the stencil buffer are in, and in the geometry user clip
+planes, texture coordinate generation, texture matrices and vertex
+blending. Still to do: MMX spans, 8-bit Ramp targets, the texture
+manager, the comparison with the reference image.
 
 - Front end in `DDRAW.DLL`: `IDirect3D` 1/2/3/7, devices 1/2/3/7,
   execute buffers, viewports, materials, lights, textures, vertex buffers,
