@@ -383,15 +383,17 @@ Our own drivers for the display chips' blitters ([directx/hal.md](directx/hal.md
 are tested in CI on QEMU's Cirrus Logic 5446 and Radeon 7000. On a laptop
 with a chip we have a driver for (today: the Libretto 20CT, Cirrus Logic
 CL-GD7548; the VAIO PCG-C1MW and the Flybook A33i, ATI Radeon Mobility
-M6), from `interactive.img`:
+M6; the VAIO PCG-C1VP and PCG-Z505LE, ATI Rage Mobility M1), from
+`interactive.img`:
 
 1. `W32RUN DXTEST`. It shows moving sprites for eight seconds, then the
    summary. Expect `DXTEST: device Cirrus Logic CL-GD7548` (on a chip we
    have no driver for: `win98rw DirectDraw HEL`), the speed lines, and
    `DXTEST: PASS`. Note any garbage on the screen during the sprites.
-   On the Radeon, look in the log for `gdi: ... no source colour key` or
-   `does not draw as it should`: the driver's own check at start-up
-   found the chip drawing something else than it should.
+   Look in the log for `gdi: ... fills do not work`, `copies do not
+   work` or `no source colour key`: the check at start-up found the chip
+   drawing something else than the driver expects, and the CPU does that
+   part. Send those lines: they say what to fix.
 2. `SET W98RW_DDHAL=0`, then `W32RUN DXTEST` again: the same test with
    the CPU doing all blits, for comparison. `SET W98RW_DDHAL=` afterwards.
 3. `W32RUN GUITEST` (expect `GUITEST: PASS` and a normal window), then

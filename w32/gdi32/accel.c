@@ -6,7 +6,7 @@
  * use the same blitter. GDI32's data is shared by every process, so one
  * lock serialises the users.
  *
- * A chip file (cirrus.c, radeon.c) only programs registers; this file checks
+ * A chip file (cirrus.c, radeon.c, mach64.c) only programs registers; this file checks
  * the rectangles against the card's memory and what the chip can do, and
  * keeps track of whether the blitter may still be working (sync).
  * Not used while a Windows 98 display driver has the screen (drv.c), nor
@@ -234,7 +234,7 @@ static void probe(void)
     acc.size = sizeof acc;
     acc.vendor = p.vendor;
     acc.device = p.device;
-    if (!cirrus_probe(&p, &acc, &ops) && !radeon_probe(&p, &acc, &ops))
+    if (!cirrus_probe(&p, &acc, &ops) && !radeon_probe(&p, &acc, &ops) && !mach64_probe(&p, &acc, &ops))
         return;
     /* the whole memory, through the frame buffers' own mapping */
     struct w98rw_mode m = { 0 };

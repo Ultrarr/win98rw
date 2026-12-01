@@ -273,8 +273,10 @@ need are in (device memory with write combining, interrupts acknowledged
 through memory-mapped registers, contiguous memory for bus masters;
 KDRVTEST on QEMU's edu device). The Radeon R100 family (Mobility M6 of
 the C1MW and the Flybook) has a 2D driver too, tested in CI on QEMU's
-Radeon 7000. Still to do: C&T, NeoMagic, Mach64/Rage Pro, overlays, the
-hardware cursor, the checks on the laptops.
+Radeon 7000; the Mach64 GT family (Rage Mobility M1 of the C1VP and the
+Z505LE) has one, checked on the build machine against a model of its
+blitter. Still to do: C&T, NeoMagic, overlays, the hardware cursor, the
+checks on the laptops.
 
 1. **Cirrus BitBLT** (QEMU `cirrus-vga`, Libretto 20CT): video-to-video
    blits, fills, transparent blits; the first driver, testable in CI.

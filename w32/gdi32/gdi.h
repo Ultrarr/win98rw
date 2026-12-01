@@ -73,6 +73,7 @@ struct accel_ops {
 };
 int cirrus_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
 int radeon_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
+int mach64_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
 void *kdrv_map(u32 phys, u32 size, u32 cache);   /* device memory (vendor API 406h); cache 0 uncached */
 void dac_load(int first, int n, const RGBQUAD *pal);
 extern int dac_vga;

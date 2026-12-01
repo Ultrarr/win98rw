@@ -2,7 +2,7 @@
 
 Stages DX-5 (2D) and DX-7 (3D) of [plan.md](plan.md). Sources:
 `w32/gdi32/accel.c` (the common part, PCI, the lock), one file per chip
-family (`w32/gdi32/cirrus.c`, `radeon.c`), `w32/ddraw/hal.c` (the DirectDraw side),
+family (`w32/gdi32/cirrus.c`, `radeon.c`, `mach64.c`), `w32/ddraw/hal.c` (the DirectDraw side),
 the interface `struct w98rw_accel` in `w32/lib/w98disp.h`. Written from
 the chip makers' public documentation and from emulators' and free
 drivers' sources as descriptions of the hardware (QEMU, 86Box, XFree86 /
@@ -131,6 +131,32 @@ block move (INT 15h AH=87h), which V86 code cannot do: the kernel does
 it (`kernel/v86.c`), for the first megabyte and device memory only.
 `ati.img` runs ACCTEST (the accelerator against the CPU at 8 to 32 bpp,
 and GDI on the 16-bit desktop) and D3DTEST on it.
+
+## ATI Mach64 (Rage Pro, Rage Mobility)
+
+`mach64.c`: the 2D engine of the Mach64 GT family: the 3D Rage Pro, Rage
+LT Pro, Rage XL and Rage Mobility M1/P/L (the VAIO PCG-C1VP and
+PCG-Z505LE have a Rage Mobility M1). The registers are memory-mapped: in
+the auxiliary register aperture (PCI BAR 2) where the card has one, else
+in the last kilobyte of the first 8 MiB of the frame buffer aperture.
+The driver resets the engine (`GEN_TEST_CNTL`) and sets the scissors,
+the write mask and no colour compare once, then programs each blit
+whole.
+
+| | |
+|---|---|
+| fills | 8, 16, 32 bpp (24 would need the engine's rotation) |
+| copies | any depth (as bytes), both directions |
+| source colour key | 8, 16, 32 bpp (`CLR_CMP_CNTL`, function "equal" on the source) |
+| limits | pitches that are multiples of 8 pixels; 8,176 bytes wide; the first 8 MiB |
+
+No emulator in CI has these chips. The host test `chiptest` (`make
+hosttest`) runs the driver against a model of the blitter written from
+the same register descriptions, pixel by pixel in the order the chip
+walks a rectangle, and compares with the CPU: that checks the driver's
+arithmetic (offsets, pitches, coordinates, the direction of overlapping
+copies, the key). Whether the chip agrees, the start-up check finds on
+the laptop ([TESTING.md](../TESTING.md#chip-drivers-on-the-laptops)).
 
 ## Speed
 
