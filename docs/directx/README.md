@@ -12,6 +12,7 @@ win98rw will provide it.
 | [ddraw.md](ddraw.md) | Our DDRAW.DLL (stage DX-2): layers, the DDHAL-shaped driver interface, display modes, memory, blitters, our choices, tests |
 | [hal.md](hal.md) | Our own chip drivers (stages DX-5, DX-7): the accelerator in GDI32 shared with DDRAW's chip driver, Cirrus Logic, speed, what is next |
 | [d3d.md](d3d.md) | Our D3DIM.DLL (stage DX-6, in Russian): Direct3D 3 to 7 over a DrawPrimitives2 driver interface, geometry, the software rasterizer, our choices, what is missing, tests |
+| [d3d8.md](d3d8.md) | Our D3D8.DLL and D3D9.DLL (stage DX-8): the core shared by Direct3D 8 and 9 over Direct3D 7, the vertex shader interpreter, caps, our choices, what is missing, tests |
 | [dsound.md](dsound.md) | Our DSOUND.DLL (stage DX-3): the software mixer, its integer and MMX kernels, CPU load per voice count and rate, tests |
 | [d3drm.md](d3drm.md) | Our D3DRM.DLL and D3DXOF.DLL (Direct3D Retained Mode, stage DX-9): what comes from Wine, what is ours, drawing on D3DIM, our choices, what is missing, tests |
 | [dinput.md](dinput.md) | Our DINPUT.DLL and DINPUT8.DLL (stage DX-4): the kernel's input queue and PS/2 mouse driver, devices, data formats, buffered data, cooperative levels, action maps, our choices, tests |
