@@ -7,7 +7,8 @@
 #                         hardware)
 #   build/sound.img       (1.44 MB) W98RW /T, SNDTEST and DSTEST only, for QEMU
 #                         with other sound chips (WSS, AC'97)
-#   build/bench.img       W98RW and the desktop shell with W32PROBE /B in its
+#   build/bench.img       starts DOS, then W98RW and the desktop shell from
+#   build/bench-hd.img    this IDE disk, with W32PROBE /B in the shell's
 #                         [Startup] (scripts/bench.sh, docs/BENCH.md)
 #   build/hd.img          16 MiB IDE disk, one FAT16 partition (C:) with
 #                         HDTEST.COM and HDTEST.TXT; test.img runs C:\HDTEST
@@ -109,17 +110,20 @@ mk "$b/sound.img" '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'W32RUN SNDTEST /T' 'W32RUN
 mcopy -o -i "$b/sound.img" "$b/DONE.COM" ::/
 only=()
 
-# build/bench.img: boots like a user's machine (no /T, no tests) into the
-# desktop shell, whose [Startup] runs W32PROBE /B (scripts/bench.sh).
-# A floppy, like the other images: under QEMU, BIOS disk calls for an IDE
-# disk do not work from VM 1 yet (docs/BENCH.md).
+# build/bench.img + build/bench-hd.img: boot like a user's machine (no
+# /T, no tests) into the desktop shell, whose [Startup] runs W32PROBE /B
+# (scripts/bench.sh). The floppy only starts DOS; win98rw and the programs
+# are on an IDE disk (C:), as Windows 98 is when it is measured.
 cp "$fd/boot.img" "$b/bench.img"
 for f in TEST.COM RESULT.TXT FDCONFIG.SYS; do mdel -i "$b/bench.img" "::/$f" 2>/dev/null || true; done
 printf 'SHELL=A:\\COMMAND.COM A:\\ /E:512 /P\r\n' > "$tmp/FDCONFIG.SYS"
-printf '@ECHO OFF\r\nW98RW\r\nW32RUN SHELL\r\n' > "$tmp/AUTOEXEC.BAT"
+printf '@ECHO OFF\r\nC:\r\nW98RW\r\nW32RUN SHELL\r\n' > "$tmp/AUTOEXEC.BAT"
+mcopy -o -i "$b/bench.img" "$tmp/FDCONFIG.SYS" "$tmp/AUTOEXEC.BAT" "$fd/COMMAND.COM" ::/
 sed 's/^\[Startup\]/[Startup]\r\nProbe=W32PROBE.EXE \/B \/D\r/' "$b/SHELL.INI" > "$tmp/SHELL.INI"
 grep -q 'W32PROBE' "$tmp/SHELL.INI" || { echo 'SHELL.INI has no [Startup]' >&2; exit 1; }
-mcopy -o -i "$b/bench.img" "$tmp/FDCONFIG.SYS" "$tmp/AUTOEXEC.BAT" "$fd/COMMAND.COM" \
+cp "$hd" "$b/bench-hd.img"
+mdel -i "$b/bench-hd.img@@32256" ::/HDTEST.COM ::/HDTEST.TXT 2>/dev/null || true
+mcopy -o -i "$b/bench-hd.img@@32256" \
     "$b/W98RW.COM" "$b/W98RW.SYS" "$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" \
     "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/MSVCRT.DLL" "$b/SHELL.EXE" "$tmp/SHELL.INI" \
     "$b/DOSPRMPT.DLL" "$b/FM.EXE" "$root/apps/fm/FM.INI" "$b/W32PROBE.EXE" \
