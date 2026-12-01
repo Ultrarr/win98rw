@@ -74,7 +74,7 @@ static void geometry(struct wnd *w, int bar, struct geo *g, int pos)
     g->t1 = g->t0 + th;
 }
 
-static void arrow_glyph(HDC dc, const RECT *r, int dir, int enabled, int pressed)
+void sb_arrow(HDC dc, const RECT *r, int dir, int enabled, int pressed)
 {
     /* dir: 0 up, 1 down, 2 left, 3 right; a triangle of 4 rows */
     int cx = (r->left + r->right) / 2 + pressed, cy = (r->top + r->bottom) / 2 + pressed;
@@ -112,11 +112,11 @@ static void paint_geo(struct wnd *w, int bar, HDC dc, struct geo *g, int ox, int
     FillRect(dc, &tr, sysbrush(COLOR_SCROLLBAR));
     if (!rc_empty(&a1)) {
         draw_button_face(dc, &a1, pp == SB_LINEUP, 0);
-        arrow_glyph(dc, &a1, g->vert ? 0 : 2, en, pp == SB_LINEUP);
+        sb_arrow(dc, &a1, g->vert ? 0 : 2, en, pp == SB_LINEUP);
     }
     if (!rc_empty(&a2)) {
         draw_button_face(dc, &a2, pp == SB_LINEDOWN, 0);
-        arrow_glyph(dc, &a2, g->vert ? 1 : 3, en, pp == SB_LINEDOWN);
+        sb_arrow(dc, &a2, g->vert ? 1 : 3, en, pp == SB_LINEDOWN);
     }
     if (en)
         draw_button_face(dc, &th, 0, 0);

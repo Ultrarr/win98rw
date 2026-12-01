@@ -477,6 +477,13 @@ pm32_entry:
         mov     fs, ax
         mov     gs, ax
         mov     ss, ax
+        ; SS is flat now: turn SP into the linear address of our own stack
+        ; (CS * 16 + SP = EBX - bootinfo + SP). With ESP = SP alone, a push
+        ; would land at 0000:FFxx, in the middle of whatever DOS keeps
+        ; there (FreeDOS's code, with a hard disk attached).
+        movzx   esp, sp
+        add     esp, ebx
+        sub     esp, bootinfo
         mov     eax, BOOTINFO_MAGIC     ; EBX = linear address of bootinfo
         jmp     SEL_CODE32:KERNEL_PHYS
 

@@ -427,6 +427,26 @@ EXPORT LONG WINAPI GetMenuCheckMarkDimensions(void) { return MAKELONG(13, 13); }
 EXPORT BOOL WINAPI SetMenuItemBitmaps(HMENU h, UINT p, UINT f, HBITMAP u, HBITMAP c) { return M(h) != NULL; }
 
 /* menu templates (MENUITEMTEMPLATE, version 0; MENUEX_TEMPLATE, version 1) */
+static int wcslen_(const WCHAR *s)
+{
+    int n = 0;
+    while (s[n])
+        n++;
+    return n;
+}
+
+/* the text of an item, Unicode in the template, in the ANSI code page */
+static int item_text(const WCHAR *ws, char *s, int cb)
+{
+    int n = wcslen_(ws) ? WideCharToMultiByte(CP_ACP, 0, ws, -1, s, cb, NULL, NULL) : 0;
+    if (n <= 0) {
+        s[0] = 0;
+        return 0;
+    }
+    s[cb - 1] = 0;
+    return (int)strlen(s);
+}
+
 static const BYTE *parse(HMENU h, const BYTE *p, int ex)
 {
     for (;;) {
@@ -436,10 +456,8 @@ static const BYTE *parse(HMENU h, const BYTE *p, int ex)
             WORD res = *(const WORD *)(p + 12);
             const WCHAR *ws = (const WCHAR *)(p + 14);
             char s[256];
-            int n = 0;
-            while (*ws) { if (n < 255) s[n++] = (char)(*ws < 256 ? *ws : '?'); ws++; }
-            s[n] = 0;
-            p = (const BYTE *)(ws + 1);
+            int n = item_text(ws, s, sizeof s);
+            p = (const BYTE *)(ws + wcslen_(ws) + 1);
             HMENU sub = NULL;
             if (res & 1) {
                 p = (const BYTE *)(((u32)p + 3) & ~3u) + 4;     /* dwHelpId */
@@ -461,10 +479,8 @@ static const BYTE *parse(HMENU h, const BYTE *p, int ex)
             }
             const WCHAR *ws = (const WCHAR *)p;
             char s[256];
-            int n = 0;
-            while (*ws) { if (n < 255) s[n++] = (char)(*ws < 256 ? *ws : '?'); ws++; }
-            s[n] = 0;
-            p = (const BYTE *)(ws + 1);
+            int n = item_text(ws, s, sizeof s);
+            p = (const BYTE *)(ws + wcslen_(ws) + 1);
             if (f & MF_POPUP) {
                 HMENU sub = CreatePopupMenu();
                 p = parse(sub, p, 0);
@@ -947,7 +963,7 @@ static int hit(int x, int y, int *item)
 
 static void on_mouse(UINT msg, int x, int y)
 {
-    int item, lv = hit(x, y, &item);
+    int item = -1, lv = hit(x, y, &item);
     int down = msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_LBUTTONDBLCLK;
     int up = msg == WM_LBUTTONUP || msg == WM_RBUTTONUP;
     if (lv < 0) {
@@ -994,13 +1010,12 @@ static void on_mouse(UINT msg, int x, int y)
 
 static int mnemonic(struct menu *m, int c)
 {
-    if (c >= 'A' && c <= 'Z') c += 32;
+    c = (u8)(UINT_PTR)CharLowerA((LPSTR)(UINT_PTR)(u8)c);
     for (int i = 0; i < m->n; i++) {
         const char *s = m->it[i].text;
         for (int k = 0; s && s[k]; k++)
             if (s[k] == '&' && s[k + 1] != '&') {
-                int d = (u8)s[k + 1];
-                if (d >= 'A' && d <= 'Z') d += 32;
+                int d = (u8)(UINT_PTR)CharLowerA((LPSTR)(UINT_PTR)(u8)s[k + 1]);
                 if (d == c)
                     return i;
                 break;
@@ -1293,13 +1308,13 @@ EXPORT HMENU WINAPI GetSystemMenu(HWND h, BOOL revert)
     if (revert || free_slot < 0)
         return NULL;
     HMENU m = CreatePopupMenu();
-    AppendMenuA(m, MF_STRING, SC_RESTORE, "&Restore");
-    AppendMenuA(m, MF_STRING, SC_MOVE, "&Move");
-    AppendMenuA(m, MF_STRING, SC_SIZE, "&Size");
-    AppendMenuA(m, MF_STRING, SC_MINIMIZE, "Mi&nimize");
-    AppendMenuA(m, MF_STRING, SC_MAXIMIZE, "Ma&ximize");
+    AppendMenuA(m, MF_STRING, SC_RESTORE, ui_text(UI_RESTORE, 0));
+    AppendMenuA(m, MF_STRING, SC_MOVE, ui_text(UI_MOVE, 0));
+    AppendMenuA(m, MF_STRING, SC_SIZE, ui_text(UI_SIZE, 0));
+    AppendMenuA(m, MF_STRING, SC_MINIMIZE, ui_text(UI_MINIMIZE, 0));
+    AppendMenuA(m, MF_STRING, SC_MAXIMIZE, ui_text(UI_MAXIMIZE, 0));
     AppendMenuA(m, MF_SEPARATOR, 0, NULL);
-    AppendMenuA(m, MF_STRING, SC_CLOSE, "&Close\tAlt+F4");
+    AppendMenuA(m, MF_STRING, SC_CLOSE, ui_text(UI_CLOSE, 0));
     sysm[free_slot].h = h;
     sysm[free_slot].m = m;
     return m;

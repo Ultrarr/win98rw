@@ -1,0 +1,348 @@
+/* midiOut: the FM synthesizer (fm.c) and an MPU-401 in UART mode (the
+ * Sound Blaster 16's MIDI port and the wave table daughterboards on it).
+ * The FM synthesizer comes first, when there is one, and the MIDI mapper
+ * (MIDI_MAPPER) plays on the first device; W98RW_MIDI=mpu puts the port
+ * first.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "winmm.h"
+
+
+#define MOUT_MAGIC 0x54554F4Du          /* "MOUT" */
+static struct mout {
+    u32 magic;
+    DWORD pid, cbflags;
+    DWORD_PTR cb, inst;
+    u8 running;                         /* running status */
+    u8 kind;                            /* K_FM or K_MPU */
+} mo[2];
+enum { K_FM = 1, K_MPU };
+static u8 kinds[2], ndev, listed;
+
+static void list_devices(void)
+{
+    if (listed)
+        return;
+    listed = 1;
+    char e[8];
+    int mpu_first = env_get("W98RW_MIDI", e, sizeof e) && (e[0] | 0x20) == 'm';
+    int f = fm_probe(), m = mpu_probe();
+    if (mpu_first && m)
+        kinds[ndev++] = K_MPU;
+    if (f)
+        kinds[ndev++] = K_FM;
+    if (!mpu_first && m)
+        kinds[ndev++] = K_MPU;
+}
+
+static int dev_kind(UINT id)            /* 0: no such device */
+{
+    list_devices();
+    if (id == MIDI_MAPPER || id == (UINT)-1)
+        id = 0;
+    return id < ndev ? kinds[id] : 0;
+}
+static u8 mpu_state;                    /* 0 not probed, 1 present, 2 absent */
+static u16 mpu;
+
+static int mpu_ready(void)              /* may write: DRR (bit 6) clear */
+{
+    for (u32 i = 0; i < 30000; i++) {
+        u8 s = inb((u16)(mpu + 1));
+        if (!(s & 0x80))
+            (void)inb(mpu);             /* drop incoming data, or the port stalls */
+        if (!(s & 0x40))
+            return 1;
+    }
+    return 0;
+}
+
+static int mpu_cmd(u8 c)
+{
+    if (!mpu_ready())
+        return 0;
+    outb((u16)(mpu + 1), c);
+    for (u32 i = 0; i < 30000; i++)
+        if (!(inb((u16)(mpu + 1)) & 0x80) && inb(mpu) == 0xFE)
+            return 1;
+    return 0;
+}
+
+int mpu_probe(void)
+{
+    if (mpu_state)
+        return mpu_state == 1;
+    mpu_state = 2;
+    card_probe();                         /* BLASTER's P field, or 330h */
+    mpu = card.mpu ? card.mpu : 0x330;
+    if (!mpu_cmd(0xFF) && !mpu_cmd(0xFF))   /* reset (a port in UART mode ignores the first) */
+        return 0;
+    mpu_cmd(0x3F);                      /* UART mode */
+    mpu_state = 1;
+    dbgout("winmm: MPU-401 at %x\n", mpu);
+    return 1;
+}
+
+static void put(u8 b)
+{
+    if (mpu_ready())
+        outb(mpu, b);
+}
+
+static struct mout *mh(HMIDIOUT h)
+{
+    for (int i = 0; i < 2; i++)
+        if ((struct mout *)h == &mo[i] && mo[i].magic == MOUT_MAGIC)
+            return &mo[i];
+    return NULL;
+}
+
+EXPORT UINT WINAPI midiOutGetNumDevs(void)
+{
+    list_devices();
+    return ndev;
+}
+
+EXPORT MMRESULT WINAPI midiOutGetDevCapsA(UINT_PTR id, LPMIDIOUTCAPSA c, UINT n)
+{
+    if (!c)
+        return MMSYSERR_INVALPARAM;
+    struct mout *h = mh((HMIDIOUT)id);
+    int k = h ? h->kind : dev_kind((UINT)id);
+    if (!k)
+        return MMSYSERR_BADDEVICEID;
+    int map = !h && (UINT)id == MIDI_MAPPER;
+    MIDIOUTCAPSA m;
+    memset(&m, 0, sizeof m);
+    m.wMid = MM_CREATIVE;
+    m.wPid = k == K_FM ? (fm_opl3() ? MM_CREATIVE_FMSYNTH_STEREO : MM_CREATIVE_FMSYNTH_MONO) : MM_CREATIVE_MIDIOUT;
+    m.vDriverVersion = 0x0400;
+    strncpy_(m.szPname, map ? "MIDI Mapper" : k == K_FM ? (fm_opl3() ? "OPL3 FM Synth" : "OPL2 FM Synth") : "MPU-401",
+             sizeof m.szPname);
+    m.wTechnology = map ? MOD_MAPPER : k == K_FM ? MOD_FMSYNTH : MOD_MIDIPORT;
+    if (k == K_FM) {
+        m.wVoices = m.wNotes = (WORD)fm_voices();
+        m.dwSupport = MIDICAPS_VOLUME | (fm_opl3() ? MIDICAPS_LRVOLUME : 0);
+    }
+    m.wChannelMask = 0xFFFF;
+    memcpy(c, &m, n < sizeof m ? n : sizeof m);
+    return MMSYSERR_NOERROR;
+}
+
+EXPORT MMRESULT WINAPI midiOutGetDevCapsW(UINT_PTR id, LPMIDIOUTCAPSW c, UINT n)
+{
+    MIDIOUTCAPSA a;
+    MMRESULT r = midiOutGetDevCapsA(id, &a, sizeof a);
+    if (r)
+        return r;
+    MIDIOUTCAPSW w;
+    memset(&w, 0, sizeof w);
+    w.wMid = a.wMid;
+    w.wPid = a.wPid;
+    w.vDriverVersion = a.vDriverVersion;
+    wide_from(w.szPname, a.szPname, MAXPNAMELEN);
+    w.wTechnology = a.wTechnology;
+    w.wChannelMask = a.wChannelMask;
+    memcpy(c, &w, n < sizeof w ? n : sizeof w);
+    return MMSYSERR_NOERROR;
+}
+
+EXPORT MMRESULT WINAPI midiOutOpen(LPHMIDIOUT ph, UINT id, DWORD_PTR cb, DWORD_PTR inst, DWORD flags)
+{
+    if (ph)
+        *ph = NULL;
+    int k = dev_kind(id);
+    if (!k)
+        return ndev ? MMSYSERR_BADDEVICEID : MIDIERR_NODEVICE;
+    if (!ph)
+        return MMSYSERR_INVALPARAM;
+    struct mout *m = &mo[k - 1];
+    if (m->magic)
+        return MMSYSERR_ALLOCATED;
+    m->magic = MOUT_MAGIC;
+    m->kind = (u8)k;
+    m->pid = me();
+    m->cbflags = flags;
+    m->cb = cb;
+    m->inst = inst;
+    m->running = 0;
+    if (k == K_FM)
+        fm_reset();
+    *ph = (HMIDIOUT)m;
+    notify(flags, cb, inst, (HANDLE)m, MOM_OPEN, 0, 0);
+    return MMSYSERR_NOERROR;
+}
+
+EXPORT MMRESULT WINAPI midiOutClose(HMIDIOUT h)
+{
+    struct mout *m = mh(h);
+    if (!m)
+        return MMSYSERR_INVALHANDLE;
+    m->magic = 0;
+    if (m->kind == K_FM)
+        fm_all_off();
+    notify(m->cbflags, m->cb, m->inst, (HANDLE)h, MOM_CLOSE, 0, 0);
+    return MMSYSERR_NOERROR;
+}
+
+void midi_process_end(DWORD pid)
+{
+    for (int i = 0; i < 2; i++)
+        if (mo[i].magic && mo[i].pid == pid) {
+            mo[i].magic = 0;
+            if (mo[i].kind == K_FM)
+                fm_all_off();
+        }
+}
+
+static u32 msg_len(u8 s)
+{
+    if (s < 0xF0)
+        return (s & 0xE0) == 0xC0 ? 2 : 3;
+    if (s == 0xF1 || s == 0xF3)
+        return 2;
+    return s == 0xF2 ? 3 : 1;
+}
+
+EXPORT MMRESULT WINAPI midiOutShortMsg(HMIDIOUT h, DWORD msg)
+{
+    struct mout *m = mh(h);
+    if (!m)
+        return MMSYSERR_INVALHANDLE;
+    u8 b[3] = { (u8)msg, (u8)(msg >> 8), (u8)(msg >> 16) };
+    u32 n, i = 0;
+    if (b[0] & 0x80) {
+        n = msg_len(b[0]);
+        if (b[0] < 0xF0)
+            m->running = b[0];
+        else if (b[0] < 0xF8)
+            m->running = 0;
+    } else {                            /* running status: the data bytes only */
+        if (!m->running)
+            return MMSYSERR_INVALPARAM;
+        n = msg_len(m->running) - 1;
+    }
+    if (m->kind == K_FM) {
+        if (b[0] & 0x80)
+            fm_msg(b[0], b[1], b[2]);
+        else
+            fm_msg(m->running, b[0], b[1]);
+        return MMSYSERR_NOERROR;
+    }
+    for (; i < n; i++)
+        put(b[i]);
+    return MMSYSERR_NOERROR;
+}
+
+EXPORT MMRESULT WINAPI midiOutPrepareHeader(HMIDIOUT h, LPMIDIHDR p, UINT n)
+{
+    if (!mh(h))
+        return MMSYSERR_INVALHANDLE;
+    if (!p || n < 4 * sizeof(DWORD) + sizeof(void *) * 2 || !p->lpData)
+        return MMSYSERR_INVALPARAM;
+    p->dwFlags |= MHDR_PREPARED;
+    return MMSYSERR_NOERROR;
+}
+
+EXPORT MMRESULT WINAPI midiOutUnprepareHeader(HMIDIOUT h, LPMIDIHDR p, UINT n)
+{
+    if (!mh(h))
+        return MMSYSERR_INVALHANDLE;
+    if (!p)
+        return MMSYSERR_INVALPARAM;
+    if (p->dwFlags & MHDR_INQUEUE)
+        return MIDIERR_STILLPLAYING;
+    p->dwFlags &= ~MHDR_PREPARED;
+    return MMSYSERR_NOERROR;
+}
+
+/* System exclusive and other long messages: sent at once */
+EXPORT MMRESULT WINAPI midiOutLongMsg(HMIDIOUT h, LPMIDIHDR p, UINT n)
+{
+    struct mout *m = mh(h);
+    if (!m)
+        return MMSYSERR_INVALHANDLE;
+    if (!p || !p->lpData)
+        return MMSYSERR_INVALPARAM;
+    if (!(p->dwFlags & MHDR_PREPARED))
+        return MIDIERR_UNPREPARED;
+    p->dwFlags &= ~MHDR_DONE;
+    const u8 *d = (const u8 *)p->lpData;
+    if (m->kind == K_FM) {              /* of the system exclusives, GM System On resets */
+        static const u8 gm_on[6] = { 0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7 };
+        if (p->dwBufferLength >= 6 && !memcmp(d, gm_on, 5))
+            fm_reset();
+    } else {
+        for (DWORD i = 0; i < p->dwBufferLength; i++)
+            put(d[i]);
+    }
+    m->running = 0;
+    p->dwFlags |= MHDR_DONE;
+    notify(m->cbflags, m->cb, m->inst, (HANDLE)h, MOM_DONE, (DWORD_PTR)p, 0);
+    return MMSYSERR_NOERROR;
+}
+
+EXPORT MMRESULT WINAPI midiOutReset(HMIDIOUT h)
+{
+    struct mout *m = mh(h);
+    if (!m)
+        return MMSYSERR_INVALHANDLE;
+    for (u8 c = 0; c < 16; c++) {       /* all notes off, sustain off */
+        if (m->kind == K_FM) {
+            fm_msg((u8)(0xB0 | c), 64, 0);
+            fm_msg((u8)(0xB0 | c), 123, 0);
+            continue;
+        }
+        put((u8)(0xB0 | c)); put(123); put(0);
+        put((u8)(0xB0 | c)); put(64); put(0);
+    }
+    m->running = 0;
+    return MMSYSERR_NOERROR;
+}
+
+/* the FM synthesizer has a volume; a handle or a device ID */
+static int vol_kind(HMIDIOUT h)
+{
+    struct mout *m = mh(h);
+    return m ? m->kind : dev_kind((UINT)(UINT_PTR)h);
+}
+
+EXPORT MMRESULT WINAPI midiOutGetVolume(HMIDIOUT h, LPDWORD v)
+{
+    int k = vol_kind(h);
+    if (!k)
+        return MMSYSERR_INVALHANDLE;
+    if (k != K_FM)
+        return MMSYSERR_NOTSUPPORTED;
+    if (!v)
+        return MMSYSERR_INVALPARAM;
+    *v = fm_get_volume();
+    return MMSYSERR_NOERROR;
+}
+
+EXPORT MMRESULT WINAPI midiOutSetVolume(HMIDIOUT h, DWORD v)
+{
+    int k = vol_kind(h);
+    if (!k)
+        return MMSYSERR_INVALHANDLE;
+    if (k != K_FM)
+        return MMSYSERR_NOTSUPPORTED;
+    fm_set_volume(fm_opl3() ? v : (v & 0xFFFF) | v << 16);
+    return MMSYSERR_NOERROR;
+}
+EXPORT MMRESULT WINAPI midiOutCachePatches(HMIDIOUT h, UINT b, LPWORD p, UINT f) { return MMSYSERR_NOTSUPPORTED; }
+EXPORT MMRESULT WINAPI midiOutCacheDrumPatches(HMIDIOUT h, UINT b, LPWORD p, UINT f) { return MMSYSERR_NOTSUPPORTED; }
+EXPORT MMRESULT WINAPI midiOutMessage(HMIDIOUT h, UINT m, DWORD_PTR a, DWORD_PTR b) { return MMSYSERR_NOTSUPPORTED; }
+
+EXPORT MMRESULT WINAPI midiOutGetID(HMIDIOUT h, LPUINT id)
+{
+    struct mout *m = mh(h);
+    if (!m)
+        return MMSYSERR_INVALHANDLE;
+    if (!id)
+        return MMSYSERR_INVALPARAM;
+    *id = 0;
+    for (UINT i = 0; i < ndev; i++)
+        if (kinds[i] == m->kind)
+            *id = i;
+    return MMSYSERR_NOERROR;
+}

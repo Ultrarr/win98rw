@@ -1,7 +1,14 @@
-/* REGEDIT.EXE's resources: the menu and the dialogs of the window version.
+/* REGEDIT.EXE's resources: the menu, the dialogs and the strings of the
+ * window version, in English and in Russian (FindResource takes the
+ * user's language). The text-mode editor and the command line stay in
+ * English.
  * SPDX-License-Identifier: GPL-2.0-or-later */
+#pragma code_page(65001)
 #include <windows.h>
 #include "regwin.h"
+
+/* ---------------------------------------------------------------- English */
+LANGUAGE 0x09, 0x01
 
 IDR_MENU MENU
 BEGIN
@@ -75,4 +82,169 @@ BEGIN
     EDITTEXT IDC_DATA, 8, 18, 184, 13, ES_AUTOHSCROLL
     DEFPUSHBUTTON "OK", IDOK, 86, 42, 50, 14
     PUSHBUTTON "Cancel", IDCANCEL, 142, 42, 50, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_TITLE, "Registry Editor"
+    IDS_MYCOMPUTER, "My Computer"
+    IDS_DEFAULT, "(Default)"
+    IDS_NOTSET, "(value not set)"
+    IDS_ZEROBIN, "(zero-length binary value)"
+    IDS_COL_NAME, "Name"
+    IDS_COL_DATA, "Data"
+    IDS_CONFIRM, "Confirm Delete"
+    IDS_ABOUT, "win98rw Registry Editor\n\nThe registry is in SYSTEM.DAT and USER.DAT\nnext to W98RW.SYS."
+    IDS_EDIT_STRING, "Edit String"
+    IDS_EDIT_BINARY, "Edit Binary Value"
+    IDS_BINARY_LABEL, "Value data (hex bytes):"
+    IDS_NOT_NUMBER, "The value data is not a number."
+    IDS_NOT_HEX, "The value data must be hex bytes like 01 02 ff."
+    IDS_CANNOT_EDIT, "Cannot edit the value: error writing the value's contents."
+    IDS_RENAME_VALUE, "Rename Value"
+    IDS_RENAME_KEY, "Rename Key"
+    IDS_NEW_NAME, "New name:"
+    IDS_VALUE_EXISTS, "Cannot rename the value: a value with that name already exists."
+    IDS_CANNOT_RENAME_VALUE, "Cannot rename the value."
+    IDS_KEY_BACKSLASH, "Cannot rename the key: a key name cannot contain a backslash."
+    IDS_KEY_EXISTS, "Cannot rename the key: a key with that name already exists."
+    IDS_CANNOT_RENAME_KEY, "Cannot rename the key."
+    IDS_DELETE_VALUE, "Are you sure you want to delete this value?"
+    IDS_CANNOT_DELETE_VALUE, "Cannot delete the value."
+    IDS_DELETE_KEY, "Are you sure you want to delete this key and all of its subkeys?"
+    IDS_CANNOT_DELETE_KEY, "Cannot delete the key."
+    IDS_NEW_KEY, "New Key #%d"
+    IDS_CANNOT_CREATE_KEY, "Cannot create the key."
+    IDS_NEW_VALUE, "New Value #%d"
+    IDS_CANNOT_CREATE_VALUE, "Cannot create the value."
+    IDS_EXPORT, "Export Registry File"
+    IDS_EXPORT_BRANCH, "Export the selected branch to the file:"
+    IDS_EXPORT_ALL, "Export the whole registry to the file:"
+    IDS_CANNOT_CREATE_FILE, "Cannot create %s."
+    IDS_CANNOT_EXPORT, "Cannot export to %s (error %ld)."
+    IDS_IMPORT, "Import Registry File"
+    IDS_IMPORT_LABEL, "Import the .REG file:"
+    IDS_CANNOT_OPEN, "Cannot import %s: error opening the file."
+    IDS_IMPORT_ERRORS, "Cannot import %s: %d error(s), the first in line %u."
+    IDS_IMPORTED, "The information in %s has been successfully entered into the registry."
+END
+
+/* ---------------------------------------------------------------- Russian */
+LANGUAGE 0x19, 0x01
+
+IDR_MENU MENU
+BEGIN
+    POPUP "&Реестр"
+    BEGIN
+        MENUITEM "&Импорт файла реестра...", IDM_IMPORT
+        MENUITEM "&Экспорт файла реестра...", IDM_EXPORT
+        MENUITEM SEPARATOR
+        MENUITEM "В&ыход", IDM_EXIT
+    END
+    POPUP "&Правка"
+    BEGIN
+        MENUITEM "&Изменить\tEnter", IDM_MODIFY
+        MENUITEM SEPARATOR
+        POPUP "&Создать"
+        BEGIN
+            MENUITEM "&Раздел", IDM_NEWKEY
+            MENUITEM SEPARATOR
+            MENUITEM "&Строковый параметр", IDM_NEWSTR
+            MENUITEM "&Двоичный параметр", IDM_NEWBIN
+            MENUITEM "Параметр D&WORD", IDM_NEWDWORD
+        END
+        MENUITEM SEPARATOR
+        MENUITEM "&Удалить\tDel", IDM_DELETE
+        MENUITEM "&Переименовать\tF2", IDM_RENAME
+    END
+    POPUP "&Вид"
+    BEGIN
+        MENUITEM "&Обновить\tF5", IDM_REFRESH
+    END
+    POPUP "&Справка"
+    BEGIN
+        MENUITEM "&О программе", IDM_ABOUT
+    END
+END
+
+IDD_EDIT DIALOG 0, 0, 200, 92
+STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Изменение строкового параметра"
+BEGIN
+    LTEXT "&Параметр:", -1, 8, 6, 184, 9
+    EDITTEXT IDC_NAME, 8, 16, 184, 13, ES_AUTOHSCROLL | ES_READONLY
+    LTEXT "&Значение:", IDC_DATALABEL, 8, 36, 184, 9
+    EDITTEXT IDC_DATA, 8, 46, 184, 13, ES_AUTOHSCROLL
+    DEFPUSHBUTTON "ОК", IDOK, 86, 70, 50, 14
+    PUSHBUTTON "Отмена", IDCANCEL, 142, 70, 50, 14
+END
+
+IDD_DWORD DIALOG 0, 0, 200, 104
+STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Изменение параметра DWORD"
+BEGIN
+    LTEXT "&Параметр:", -1, 8, 6, 184, 9
+    EDITTEXT IDC_NAME, 8, 16, 184, 13, ES_AUTOHSCROLL | ES_READONLY
+    LTEXT "&Значение:", -1, 8, 36, 90, 9
+    EDITTEXT IDC_DATA, 8, 46, 90, 13, ES_AUTOHSCROLL
+    LTEXT "Система счисления", -1, 108, 36, 88, 9
+    AUTORADIOBUTTON "&Шестнадцатеричная", IDC_HEX, 108, 46, 88, 10, WS_GROUP
+    AUTORADIOBUTTON "&Десятичная", IDC_DEC, 108, 58, 88, 10
+    DEFPUSHBUTTON "ОК", IDOK, 86, 82, 50, 14, WS_GROUP
+    PUSHBUTTON "Отмена", IDCANCEL, 142, 82, 50, 14
+END
+
+IDD_ASK DIALOG 0, 0, 200, 64
+STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Редактор реестра"
+BEGIN
+    LTEXT "", IDC_DATALABEL, 8, 6, 184, 9
+    EDITTEXT IDC_DATA, 8, 18, 184, 13, ES_AUTOHSCROLL
+    DEFPUSHBUTTON "ОК", IDOK, 86, 42, 50, 14
+    PUSHBUTTON "Отмена", IDCANCEL, 142, 42, 50, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_TITLE, "Редактор реестра"
+    IDS_MYCOMPUTER, "Мой компьютер"
+    IDS_DEFAULT, "(по умолчанию)"
+    IDS_NOTSET, "(значение не присвоено)"
+    IDS_ZEROBIN, "(двоичное значение нулевой длины)"
+    IDS_COL_NAME, "Имя"
+    IDS_COL_DATA, "Значение"
+    IDS_CONFIRM, "Подтверждение удаления"
+    IDS_ABOUT, "Редактор реестра win98rw\n\nРеестр хранится в файлах SYSTEM.DAT и USER.DAT\nрядом с W98RW.SYS."
+    IDS_EDIT_STRING, "Изменение строкового параметра"
+    IDS_EDIT_BINARY, "Изменение двоичного параметра"
+    IDS_BINARY_LABEL, "Значение (байты в шестнадцатеричном виде):"
+    IDS_NOT_NUMBER, "Значение параметра не является числом."
+    IDS_NOT_HEX, "Значение должно состоять из шестнадцатеричных байтов, например 01 02 ff."
+    IDS_CANNOT_EDIT, "Не удается изменить параметр: ошибка при записи значения."
+    IDS_RENAME_VALUE, "Переименование параметра"
+    IDS_RENAME_KEY, "Переименование раздела"
+    IDS_NEW_NAME, "Новое имя:"
+    IDS_VALUE_EXISTS, "Не удается переименовать параметр: параметр с таким именем уже существует."
+    IDS_CANNOT_RENAME_VALUE, "Не удается переименовать параметр."
+    IDS_KEY_BACKSLASH, "Не удается переименовать раздел: имя раздела не может содержать обратную косую черту."
+    IDS_KEY_EXISTS, "Не удается переименовать раздел: раздел с таким именем уже существует."
+    IDS_CANNOT_RENAME_KEY, "Не удается переименовать раздел."
+    IDS_DELETE_VALUE, "Вы действительно хотите удалить этот параметр?"
+    IDS_CANNOT_DELETE_VALUE, "Не удается удалить параметр."
+    IDS_DELETE_KEY, "Вы действительно хотите удалить этот раздел со всеми подразделами?"
+    IDS_CANNOT_DELETE_KEY, "Не удается удалить раздел."
+    IDS_NEW_KEY, "Новый раздел #%d"
+    IDS_CANNOT_CREATE_KEY, "Не удается создать раздел."
+    IDS_NEW_VALUE, "Новый параметр #%d"
+    IDS_CANNOT_CREATE_VALUE, "Не удается создать параметр."
+    IDS_EXPORT, "Экспорт файла реестра"
+    IDS_EXPORT_BRANCH, "Экспортировать выбранную ветвь в файл:"
+    IDS_EXPORT_ALL, "Экспортировать весь реестр в файл:"
+    IDS_CANNOT_CREATE_FILE, "Не удается создать файл %s."
+    IDS_CANNOT_EXPORT, "Не удается экспортировать в %s (ошибка %ld)."
+    IDS_IMPORT, "Импорт файла реестра"
+    IDS_IMPORT_LABEL, "Импортировать REG-файл:"
+    IDS_CANNOT_OPEN, "Не удается импортировать %s: ошибка при открытии файла."
+    IDS_IMPORT_ERRORS, "Не удается импортировать %s: ошибок: %d, первая в строке %u."
+    IDS_IMPORTED, "Данные из %s успешно внесены в реестр."
 END

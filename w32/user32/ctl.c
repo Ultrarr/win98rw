@@ -1,6 +1,6 @@
 /* USER32.DLL for win98rw: the caret, the BUTTON and STATIC controls, the
  * dialog class with its keyboard interface (IsDialogMessage), the dialog
- * item helpers, MessageBox, and the DLL entry point.
+ * item helpers, MessageBox, and the DLL entry point. COMBOBOX: combo.c.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "user.h"
 
@@ -512,6 +512,8 @@ static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             SetBkMode(dc, TRANSPARENT);
             UINT f = t == SS_CENTER ? DT_CENTER | DT_WORDBREAK : t == SS_RIGHT ? DT_RIGHT | DT_WORDBREAK :
                      t == SS_SIMPLE || t == SS_LEFTNOWORDWRAP ? DT_LEFT | DT_SINGLELINE : DT_LEFT | DT_WORDBREAK;
+            if (t != SS_SIMPLE)
+                f |= DT_EXPANDTABS;
             if (w->style & SS_NOPREFIX)
                 f |= DT_NOPREFIX;
             if ((w->style & SS_CENTERIMAGE) && !(f & DT_WORDBREAK))
@@ -690,18 +692,18 @@ static HWND default_button(HWND dlg, int *id)
 
 static HWND dlg_mnemonic(struct wnd *d, int ch)
 {
-    if (ch >= 'A' && ch <= 'Z') ch += 32;
+    ch = (u8)(UINT_PTR)CharLowerA((LPSTR)(UINT_PTR)(u8)ch);
     for (struct wnd *c = d->child; c; c = c->next) {
         if (!ISVIS(c) || (c->style & WS_DISABLED))
             continue;
-        if (c->cls->wc.lpfnWndProc == edit_proc || c->cls->wc.lpfnWndProc == listbox_proc)
+        if (c->cls->wc.lpfnWndProc == edit_proc || c->cls->wc.lpfnWndProc == listbox_proc ||
+            c->cls->wc.lpfnWndProc == combo_proc)
             continue;
         if ((c->style & SS_NOPREFIX) && c->cls->wc.lpfnWndProc == static_proc)
             continue;
         for (const char *s = c->text; *s; s++)
             if (s[0] == '&' && s[1] != '&') {
-                int k = (u8)s[1];
-                if (k >= 'A' && k <= 'Z') k += 32;
+                int k = (u8)(UINT_PTR)CharLowerA((LPSTR)(UINT_PTR)(u8)s[1]);
                 if (k == ch)
                     return c->h;
                 break;
@@ -900,16 +902,16 @@ static INT_PTR CALLBACK mbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     return FALSE;
 }
 
-static const char *btn_name(int id)
+static const char *btn_name(int id, WORD lang)
 {
     switch (id) {
-    case IDOK: return "OK";
-    case IDCANCEL: return "Cancel";
-    case IDABORT: return "&Abort";
-    case IDRETRY: return "&Retry";
-    case IDIGNORE: return "&Ignore";
-    case IDYES: return "&Yes";
-    case IDNO: return "&No";
+    case IDOK: return ui_text(UI_OK, lang);
+    case IDCANCEL: return ui_text(UI_CANCEL, lang);
+    case IDABORT: return ui_text(UI_ABORT, lang);
+    case IDRETRY: return ui_text(UI_RETRY, lang);
+    case IDIGNORE: return ui_text(UI_IGNORE, lang);
+    case IDYES: return ui_text(UI_YES, lang);
+    case IDNO: return ui_text(UI_NO, lang);
     }
     return "";
 }
@@ -934,7 +936,7 @@ EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT ty
     HFONT of = SelectObject(dc, GetStockObject(SYSTEM_FONT));
     RECT tr;
     rc_set(&tr, 0, 0, scr_w * 3 / 4, 0);
-    DrawTextA(dc, b.text, -1, &tr, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    DrawTextA(dc, b.text, -1, &tr, DT_CALCRECT | DT_WORDBREAK | DT_EXPANDTABS | DT_NOPREFIX);
     SelectObject(dc, of);
     ReleaseDC(NULL, dc);
     int bw = 75, bh = 23, gap = 6;
@@ -951,7 +953,7 @@ EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT ty
     AdjustWindowRectEx(&wr, style, FALSE, WS_EX_DLGMODALFRAME);
     int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
     if (!caption)
-        caption = "Error";
+        caption = ui_text(UI_ERROR, lang);
     HWND dlg = CreateWindowExA(WS_EX_DLGMODALFRAME | ((type & MB_TOPMOST) ? WS_EX_TOPMOST : 0), "#32770", caption, style,
                                (scr_w - ww) / 2, (scr_h - wh) / 2, ww, wh, owner, NULL, NULL, NULL);
     if (!dlg)
@@ -968,7 +970,7 @@ EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT ty
     int x = (cw - buttons_w) / 2, y = ch - 12 - bh;
     HWND defb = NULL;
     for (int i = 0; i < b.n; i++) {
-        HWND c = CreateWindowExA(0, "Button", btn_name(b.ids[i]),
+        HWND c = CreateWindowExA(0, "Button", btn_name(b.ids[i], lang),
                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | (i == 0 ? WS_GROUP : 0) | (i == def ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON),
                                  x + i * (bw + gap), y, bw, bh, dlg, (HMENU)(u32)b.ids[i], NULL, NULL);
         if (i == def)
@@ -1000,6 +1002,7 @@ void ctl_register(void)
     register_builtin("Static", static_proc, CS_DBLCLKS, 0, NULL);
     register_builtin("Edit", edit_proc, CS_DBLCLKS, 0, NULL);
     register_builtin("ListBox", listbox_proc, CS_DBLCLKS, 0, NULL);
+    register_builtin("ComboBox", combo_proc, CS_DBLCLKS | CS_PARENTDC, 0, NULL);
     register_builtin("ScrollBar", scrollbar_proc, CS_DBLCLKS, 0, NULL);
     menu_register();
     register_builtin("#32770", DefDlgProcA, CS_DBLCLKS | CS_SAVEBITS, DLGWINDOWEXTRA, (HBRUSH)(COLOR_BTNFACE + 1));

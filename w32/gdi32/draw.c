@@ -247,6 +247,19 @@ static void line(struct dc *d, int x0, int y0, int x1, int y1, int last)
     begin(d);
     u32 v = px_color(d->s, p->color);
     int w = p->width > 1 ? p->width : 1, h0 = w / 2;
+    if (w == 1 && p->style != PS_DASH && p->style != PS_DOT && p->style != PS_ALTERNATE &&
+        p->style != PS_DASHDOT && (x0 == x1 || y0 == y1) && (x0 != x1 || y0 != y1 || last)) {
+        /* horizontal or vertical solid line: a one pixel high or wide
+         * rectangle (the end point only when last) */
+        RECT r;
+        int e = last ? 1 : 0;
+        if (y0 == y1)
+            rc_set(&r, x0 < x1 ? x0 : x1 + 1 - e, y0, x0 < x1 ? x1 + e : x0 + 1, y0 + 1);
+        else
+            rc_set(&r, x0, y0 < y1 ? y0 : y1 + 1 - e, x0 + 1, y0 < y1 ? y1 + e : y0 + 1);
+        fill_rect(d, &r, v, d->rop2);
+        return;
+    }
     int dx = iabs(x1 - x0), dy = -iabs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, e = dx + dy;
     int dash = 0;
     for (;;) {
@@ -527,48 +540,115 @@ static struct font *cur_font(struct dc *d)
     return &o->u.font;
 }
 
-static int ascent(const struct font *f) { return f->ch == 16 ? 12 : 7; }
+/* glyph row bits (MSB = leftmost pixel) -> byte masks of 8 pixels */
+static u32 xm[256][2];
+static int xm_ok;
+static void xm_init(void)
+{
+    for (u32 v = 0; v < 256; v++)
+        for (u32 b = 0; b < 8; b++)
+            if (v & (0x80u >> b))
+                xm[v][b / 4] |= 0xFFu << (b % 4 * 8);
+    xm_ok = 1;
+}
 
 static void draw_text(struct dc *d, int x, int y, const char *s, int n, const INT *dx, const RECT *clip)
 {
     struct font *f = cur_font(d);
+    const struct face *fc = f->face;
     begin(d);
     struct rl save = d->eff;
     if (clip)
         rl_and(&d->eff, clip);
     u32 fg = px_color(d->s, d->text);
-    int bold = f->lf.lfWeight >= FW_BOLD;
+    int h = fc->h, asc = fc->ascent;
+    /* Fast path: rows that lie inside one visible rectangle are written
+     * straight to the surface instead of testing each pixel against the
+     * clip region. The rectangle that held the last glyph is tried first. */
+    int fast = d->rop2 == R2_COPYPEN && d->eff.n > 0, bpp8 = d->s->bpp == 8;
+    const RECT *in = fast ? &d->eff.r[0] : NULL;
+    u32 f4 = (u8)fg * 0x01010101u;
+    if (!xm_ok)
+        xm_init();
     for (int i = 0; i < n; i++) {
-        const u8 *g = f->glyphs + (u8)s[i] * f->ch;
-        for (int r = 0; r < f->ch; r++) {
-            u8 bits = g[r];
-            if (bold)
-                bits |= bits >> 1;
-            if (!bits)
-                continue;
-            for (int c = 0; c < 8; c++)
-                if (bits & (0x80 >> c))
-                    plot(d, x + c, y + r, fg);
+        const u8 *g;
+        int w = glyph(fc, (u8)s[i], &g);
+        if (fast && !(x >= in->left && x + w <= in->right && y >= in->top && y + h <= in->bottom))
+            for (int k = 0; k < d->eff.n; k++) {
+                const RECT *e = &d->eff.r[k];
+                if (x >= e->left && x + w <= e->right && y >= e->top && y + h <= e->bottom) {
+                    in = e;
+                    break;
+                }
+            }
+        int whole = fast && x >= in->left && x + w <= in->right && y >= in->top && y + h <= in->bottom;
+        for (int c0 = 0; g && c0 < w; c0 += 8) {
+            const u8 *col = g + (c0 / 8) * h;
+            int cw = imin(8, w - c0);
+            for (int r = 0; r < h; r++) {
+                u32 bits = col[r];
+                if (f->bold) {
+                    bits |= bits >> 1;
+                    if (c0 && (g[(c0 / 8 - 1) * h + r] & 1))
+                        bits |= 0x80;
+                }
+                bits &= 0xFF00u >> cw;
+                if (!bits)
+                    continue;
+                int px = x + c0, py = y + r;
+                if (whole && bpp8 && (px + 8 <= d->s->pitch || py + 1 < d->s->h)) {
+                    /* the glyph is wholly visible on an 8-bit surface: its
+                     * eight pixels in two masked dword writes */
+                    u8 *o = row(d->s, py) + px;
+                    u32 m0 = xm[bits][0], m1 = xm[bits][1];
+                    if (m0)
+                        *(u32 *)o = (*(u32 *)o & ~m0) | (f4 & m0);
+                    if (m1)
+                        *(u32 *)(o + 4) = (*(u32 *)(o + 4) & ~m1) | (f4 & m1);
+                    continue;
+                }
+                if (fast && px >= in->left && px + cw <= in->right && py >= in->top && py < in->bottom) {
+                    /* the whole row of this glyph column is visible */
+                    if (bpp8) {
+                        u8 *o = row(d->s, py) + px;
+                        for (; bits; bits = (bits << 1) & 0xFF, o++)
+                            if (bits & 0x80)
+                                *o = (u8)fg;
+                    } else
+                        for (int c = 0; bits; bits = (bits << 1) & 0xFF, c++)
+                            if (bits & 0x80)
+                                px_put(d->s, px + c, py, fg);
+                    continue;
+                }
+                for (int c = 0; c < 8; c++)
+                    if (bits & (0x80u >> c))
+                        plot(d, px + c, py, fg);
+            }
         }
+        int adv = dx ? dx[i] : w + d->extra;
         if (f->lf.lfUnderline)
-            for (int c = 0; c < f->cw; c++)
-                plot(d, x + c, y + ascent(f) + 1, fg);
+            for (int c = 0; c < adv; c++)
+                plot(d, x + c, y + asc + 1, fg);
         if (f->lf.lfStrikeOut)
-            for (int c = 0; c < f->cw; c++)
-                plot(d, x + c, y + ascent(f) / 2 + 1, fg);
-        x += dx ? dx[i] : f->cw + d->extra;
+            for (int c = 0; c < adv; c++)
+                plot(d, x + c, y + asc / 2 + 1, fg);
+        x += adv;
     }
     d->eff = save;
 }
 
-static int text_width(struct dc *d, int n, const INT *dx)
+static int char_w(const struct face *fc, u8 c)
+{
+    const u8 *g;
+    return glyph(fc, c, &g);
+}
+
+static int text_width(struct dc *d, const char *s, int n, const INT *dx)
 {
     struct font *f = cur_font(d);
-    if (!dx)
-        return n * (f->cw + d->extra);
     int w = 0;
     for (int i = 0; i < n; i++)
-        w += dx[i];
+        w += dx ? dx[i] : char_w(f->face, (u8)s[i]) + d->extra;
     return w;
 }
 
@@ -578,22 +658,24 @@ EXPORT BOOL WINAPI ExtTextOutA(HDC h, int x, int y, UINT opt, const RECT *rc, LP
     if (!d)
         return FALSE;
     struct font *f = cur_font(d);
+    if (!s)
+        n = 0;
     if (d->align & TA_UPDATECP) { x = d->cur.x; y = d->cur.y; }
-    int w = text_width(d, (int)n, dx);
+    int w = text_width(d, s, (int)n, dx);
     int X = lx(d, x), Y = ly(d, y);
     switch (d->align & (TA_LEFT | TA_RIGHT | TA_CENTER)) {
     case TA_RIGHT: X -= w; break;
     case TA_CENTER: X -= w / 2; break;
     }
-    if ((d->align & TA_BASELINE) == TA_BASELINE) Y -= ascent(f);
-    else if (d->align & TA_BOTTOM) Y -= f->ch;
+    if ((d->align & TA_BASELINE) == TA_BASELINE) Y -= f->face->ascent;
+    else if (d->align & TA_BOTTOM) Y -= f->face->h;
     RECT box, cl;
     if (rc)
         rc_set(&cl, lx(d, rc->left), ly(d, rc->top), lx(d, rc->right), ly(d, rc->bottom));
     if (rc && (opt & ETO_OPAQUE))
         fill_rect(d, &cl, px_color(d->s, d->bk), R2_COPYPEN);
     if (d->bkmode == OPAQUE && !(opt & ETO_OPAQUE)) {
-        rc_set(&box, X, Y, X + w, Y + f->ch);
+        rc_set(&box, X, Y, X + w, Y + f->face->h);
         if (rc && (opt & ETO_CLIPPED))
             rc_and(&box, &box, &cl);
         fill_rect(d, &box, px_color(d->s, d->bk), R2_COPYPEN);
@@ -613,23 +695,56 @@ EXPORT BOOL WINAPI TextOutA(HDC h, int x, int y, LPCSTR s, int n) { return ExtTe
 EXPORT BOOL WINAPI GetTextExtentPoint32A(HDC h, LPCSTR s, int n, SIZE *sz)
 {
     struct dc *d = dc_get(h);
-    if (!d || !sz)
+    if (!d || !sz || n < 0 || (n && !s))
         return FALSE;
-    sz->cx = text_width(d, n, NULL);
-    sz->cy = cur_font(d)->ch;
+    sz->cx = text_width(d, s, n, NULL);
+    sz->cy = cur_font(d)->face->h;
     return TRUE;
 }
 EXPORT BOOL WINAPI GetTextExtentPointA(HDC h, LPCSTR s, int n, SIZE *sz) { return GetTextExtentPoint32A(h, s, n, sz); }
 EXPORT BOOL WINAPI GetTextExtentExPointA(HDC h, LPCSTR s, int n, int max, int *fit, int *dx, SIZE *sz)
 {
     struct dc *d = dc_get(h);
-    if (!d)
+    if (!d || n < 0 || (n && !s))
         return FALSE;
-    int cw = cur_font(d)->cw + d->extra;
-    if (fit) *fit = cw ? imin(n, max / cw) : n;
-    if (dx) for (int i = 0; i < n; i++) dx[i] = (i + 1) * cw;
+    const struct face *fc = cur_font(d)->face;
+    int x = 0, k = 0;
+    for (int i = 0; i < n; i++) {
+        x += char_w(fc, (u8)s[i]) + d->extra;
+        if (x <= max)
+            k = i + 1;
+        if (dx)
+            dx[i] = x;
+    }
+    if (fit)
+        *fit = k;
     return GetTextExtentPoint32A(h, s, n, sz);
 }
+
+/* the Unicode ones of Windows 98: through the ANSI code page */
+static char *w_to_a(LPCWSTR s, int n, char *buf, int size)
+{
+    if (n <= 0 || !s)
+        return buf;
+    if (n > size)
+        n = size;
+    WideCharToMultiByte(CP_ACP, 0, s, n, buf, n, NULL, NULL);
+    return buf;
+}
+EXPORT BOOL WINAPI ExtTextOutW(HDC h, int x, int y, UINT opt, const RECT *rc, LPCWSTR s, UINT n, const INT *dx)
+{
+    char b[512];
+    if (n > sizeof b) n = sizeof b;
+    return ExtTextOutA(h, x, y, opt, rc, w_to_a(s, (int)n, b, sizeof b), n, dx);
+}
+EXPORT BOOL WINAPI TextOutW(HDC h, int x, int y, LPCWSTR s, int n) { return ExtTextOutW(h, x, y, 0, NULL, s, (UINT)n, NULL); }
+EXPORT BOOL WINAPI GetTextExtentPoint32W(HDC h, LPCWSTR s, int n, SIZE *sz)
+{
+    char b[512];
+    if (n > (int)sizeof b) n = sizeof b;
+    return GetTextExtentPoint32A(h, w_to_a(s, n, b, sizeof b), n, sz);
+}
+EXPORT BOOL WINAPI GetTextExtentPointW(HDC h, LPCWSTR s, int n, SIZE *sz) { return GetTextExtentPoint32W(h, s, n, sz); }
 
 EXPORT BOOL WINAPI GetTextMetricsA(HDC h, TEXTMETRICA *tm)
 {
@@ -637,39 +752,27 @@ EXPORT BOOL WINAPI GetTextMetricsA(HDC h, TEXTMETRICA *tm)
     if (!d || !tm)
         return FALSE;
     struct font *f = cur_font(d);
-    memset(tm, 0, sizeof *tm);
-    tm->tmHeight = f->ch;
-    tm->tmAscent = ascent(f);
-    tm->tmDescent = f->ch - ascent(f);
-    tm->tmAveCharWidth = tm->tmMaxCharWidth = f->cw;
-    tm->tmWeight = f->lf.lfWeight ? f->lf.lfWeight : FW_NORMAL;
-    tm->tmItalic = f->lf.lfItalic;
-    tm->tmUnderlined = f->lf.lfUnderline;
-    tm->tmStruckOut = f->lf.lfStrikeOut;
-    tm->tmFirstChar = 0x20; tm->tmLastChar = (char)0xFF; tm->tmDefaultChar = '?'; tm->tmBreakChar = ' ';
-    tm->tmPitchAndFamily = (BYTE)(f->lf.lfPitchAndFamily & 0xF0) | TMPF_DEVICE;   /* fixed pitch: bit 0 clear */
-    tm->tmCharSet = f->lf.lfCharSet;
-    tm->tmDigitizedAspectX = tm->tmDigitizedAspectY = 96;
+    face_metrics(f->face, f, tm);
     return TRUE;
 }
 
 EXPORT BOOL WINAPI GetCharWidthA(HDC h, UINT a, UINT b, INT *w)
 {
     struct dc *d = dc_get(h);
-    if (!d)
+    if (!d || !w || b < a)
         return FALSE;
     for (UINT i = a; i <= b; i++)
-        w[i - a] = cur_font(d)->cw;
+        w[i - a] = char_w(cur_font(d)->face, (u8)i);
     return TRUE;
 }
 EXPORT BOOL WINAPI GetCharWidth32A(HDC h, UINT a, UINT b, INT *w) { return GetCharWidthA(h, a, b, w); }
 EXPORT BOOL WINAPI GetCharABCWidthsA(HDC h, UINT a, UINT b, ABC *w)
 {
     struct dc *d = dc_get(h);
-    if (!d)
+    if (!d || !w || b < a)
         return FALSE;
     for (UINT i = a; i <= b; i++) {
-        w[i - a].abcA = 0; w[i - a].abcB = (UINT)cur_font(d)->cw; w[i - a].abcC = 0;
+        w[i - a].abcA = 0; w[i - a].abcB = (UINT)char_w(cur_font(d)->face, (u8)i); w[i - a].abcC = 0;
     }
     return TRUE;
 }
@@ -678,44 +781,21 @@ EXPORT int WINAPI GetTextFaceA(HDC h, int n, LPSTR s)
     struct dc *d = dc_get(h);
     if (!d)
         return 0;
-    const char *f = cur_font(d)->lf.lfFaceName;
+    const char *f = cur_font(d)->face->name;
     if (!s)
         return (int)strlen(f) + 1;
     strncpy_(s, f, (unsigned)n);
     return (int)strlen(s);
 }
+EXPORT int WINAPI GetTextCharset(HDC h)
+{
+    struct dc *d = dc_get(h);
+    return d ? cur_font(d)->face->charset : DEFAULT_CHARSET;
+}
 EXPORT DWORD WINAPI GetFontData(HDC h, DWORD t, DWORD o, void *b, DWORD n) { return GDI_ERROR; }
 EXPORT UINT WINAPI GetOutlineTextMetricsA(HDC h, UINT n, LPOUTLINETEXTMETRICA m) { return 0; }
-EXPORT int WINAPI AddFontResourceA(LPCSTR f) { return 0; }
-EXPORT BOOL WINAPI RemoveFontResourceA(LPCSTR f) { return FALSE; }
 EXPORT DWORD WINAPI GetFontLanguageInfo(HDC h) { return 0; }
 EXPORT DWORD WINAPI SetMapperFlags(HDC h, DWORD f) { return 0; }
-
-/* one face: what we have */
-static int enum_fonts(HDC h, LPCSTR face, FONTENUMPROCA fn, LPARAM lp)
-{
-    disp_init();
-    struct gobj *o = obj_get(stock(SYSTEM_FONT), O_FONT);
-    if (face && *face && stricmp_(face, "System"))
-        return 1;
-    ENUMLOGFONTA elf;
-    NEWTEXTMETRICA tm;
-    memset(&elf, 0, sizeof elf);
-    memset(&tm, 0, sizeof tm);
-    elf.elfLogFont = o->u.font.lf;
-    memcpy(elf.elfFullName, "System", 7);
-    memcpy(elf.elfStyle, "Bold", 5);
-    tm.tmHeight = 16; tm.tmAscent = 12; tm.tmDescent = 4; tm.tmAveCharWidth = tm.tmMaxCharWidth = 8;
-    tm.tmWeight = FW_BOLD; tm.tmFirstChar = 0x20; tm.tmLastChar = (char)0xFF; tm.tmDefaultChar = '?';
-    tm.tmBreakChar = ' '; tm.tmPitchAndFamily = FF_SWISS; tm.tmCharSet = ANSI_CHARSET;
-    return fn(&elf.elfLogFont, (TEXTMETRICA *)&tm, RASTER_FONTTYPE, lp);
-}
-EXPORT int WINAPI EnumFontFamiliesA(HDC h, LPCSTR face, FONTENUMPROCA fn, LPARAM lp) { return enum_fonts(h, face, fn, lp); }
-EXPORT int WINAPI EnumFontsA(HDC h, LPCSTR face, FONTENUMPROCA fn, LPARAM lp) { return enum_fonts(h, face, fn, lp); }
-EXPORT int WINAPI EnumFontFamiliesExA(HDC h, LOGFONTA *lf, FONTENUMPROCA fn, LPARAM lp, DWORD f)
-{
-    return enum_fonts(h, lf ? lf->lfFaceName : NULL, fn, lp);
-}
 
 /* ------------------------------------------------------------------ blits */
 

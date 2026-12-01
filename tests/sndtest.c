@@ -1,0 +1,450 @@
+/* SNDTEST.EXE - checks our WINMM.DLL on QEMU's Sound Blaster 16: the
+ * multimedia timers, waveOut (formats, callbacks, position, pause, reset,
+ * loops), PlaySound, mmio and the mixer. Each tone it plays is a sine of
+ * its own frequency; scripts/wavcheck.py finds them in QEMU's recording
+ * (-audiodev wav) afterwards. Prints "SNDTEST: PASS"; the exit code is the
+ * number of the failed check. With /T the output also goes to the QEMU
+ * debug console (port E9h). Without a sound card (no BLASTER) the wave
+ * checks are skipped.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include <windows.h>
+#include <mmsystem.h>
+
+static int testmode;
+static HANDLE out;
+
+static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
+
+static void say(const char *s)
+{
+    DWORD w;
+    WriteFile(out, s, (DWORD)len(s), &w, NULL);
+    if (testmode)
+        for (; *s; s++)
+            __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
+}
+
+static void num(const char *what, long v)
+{
+    char b[64], t[16];
+    int n = 0, i = 0, neg = v < 0;
+    unsigned long u = neg ? -(unsigned long)v : (unsigned long)v;
+    do t[n++] = (char)('0' + u % 10); while (u /= 10);
+    for (const char *p = what; *p; p++) b[i++] = *p;
+    b[i++] = ' ';
+    if (neg) b[i++] = '-';
+    while (n) b[i++] = t[--n];
+    b[i++] = '\r'; b[i++] = '\n'; b[i] = 0;
+    say("SNDTEST: ");
+    say(b);
+}
+
+static void fail(int n, const char *what)
+{
+    char b[8] = { 'F', 'A', 'I', 'L', ' ', (char)('0' + n / 10), (char)('0' + n % 10), 0 };
+    say("SNDTEST: ");
+    say(b);
+    say(": ");
+    say(what);
+    say("\r\n");
+    ExitProcess((UINT)n);
+}
+
+#define CHECK(n, c, what) do { if (!(c)) fail(n, what); } while (0)
+
+/* sine from a 64-entry quarter table, no FPU needed */
+static const short q[65] = {
+    0, 804, 1608, 2410, 3212, 4011, 4808, 5602, 6393, 7179, 7962, 8739, 9512, 10278, 11039,
+    11793, 12539, 13279, 14010, 14732, 15446, 16151, 16846, 17530, 18204, 18868, 19519, 20159,
+    20787, 21403, 22005, 22594, 23170, 23731, 24279, 24811, 25329, 25832, 26319, 26790, 27245,
+    27683, 28105, 28510, 28898, 29268, 29621, 29956, 30273, 30571, 30852, 31113, 31356, 31580,
+    31785, 31971, 32137, 32285, 32412, 32521, 32609, 32678, 32728, 32757, 32767 };
+
+static int sine(unsigned ph)                /* ph: 0..65535 is one period */
+{
+    unsigned i = (ph >> 8) & 255, k = i & 63;
+    int v = (i & 64) ? q[64 - k] : q[k];
+    return i & 128 ? -v : v;
+}
+
+/* n frames of a tone at hz into buf, in the given format */
+static void tone(void *buf, unsigned n, unsigned rate, unsigned hz, int bits, int ch, unsigned *ph)
+{
+    unsigned step = (unsigned)((unsigned long long)hz * 65536 / rate);
+    unsigned char *b = buf;
+    short *s = buf;
+    for (unsigned i = 0; i < n; i++, *ph += step) {
+        int v = sine(*ph & 0xFFFF) / 2;
+        for (int c = 0; c < ch; c++) {
+            if (bits == 8)
+                *b++ = (unsigned char)((v >> 8) + 128);
+            else
+                *s++ = (short)v;
+        }
+    }
+}
+
+static void fmt(WAVEFORMATEX *f, unsigned rate, int bits, int ch)
+{
+    f->wFormatTag = WAVE_FORMAT_PCM;
+    f->nChannels = (WORD)ch;
+    f->nSamplesPerSec = rate;
+    f->wBitsPerSample = (WORD)bits;
+    f->nBlockAlign = (WORD)(ch * bits / 8);
+    f->nAvgBytesPerSec = rate * f->nBlockAlign;
+    f->cbSize = 0;
+}
+
+static volatile int tick_count, opens, dones, closes;
+
+static void CALLBACK on_timer(UINT id, UINT m, DWORD_PTR user, DWORD_PTR a, DWORD_PTR b)
+{
+    (void)id; (void)m; (void)a; (void)b;
+    tick_count += (int)user;
+}
+
+static void CALLBACK on_wave(HWAVEOUT h, UINT msg, DWORD_PTR inst, DWORD_PTR p1, DWORD_PTR p2)
+{
+    (void)h; (void)p2;
+    if (inst != 0x1234)
+        return;
+    if (msg == WOM_OPEN) opens++;
+    if (msg == WOM_DONE && (((WAVEHDR *)p1)->dwFlags & WHDR_DONE)) dones++;
+    if (msg == WOM_CLOSE) closes++;
+}
+
+static char big[176400];                    /* one second of 44.1 kHz 16-bit stereo */
+
+static void check_timers(void)
+{
+    DWORD t0 = timeGetTime(), t = t0, steps = 0, maxstep = 0;
+    while (t - t0 < 60) {                   /* 1 ms resolution */
+        DWORD u = timeGetTime();
+        if (u != t) {
+            if (u - t > maxstep)
+                maxstep = u - t;
+            steps++;
+            t = u;
+        }
+    }
+    CHECK(1, steps >= 20 && maxstep <= 3, "timeGetTime does not count milliseconds");
+    LARGE_INTEGER f, c0, c1;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&c0);
+    t0 = timeGetTime();
+    Sleep(100);
+    t = timeGetTime() - t0;
+    QueryPerformanceCounter(&c1);
+    num("Sleep(100) ms", (long)t);
+    CHECK(2, t >= 99 && t < 250, "Sleep(100) took the wrong time");
+    long qms = (long)((c1.QuadPart - c0.QuadPart) * 1000 / f.QuadPart);
+    CHECK(3, f.QuadPart > 1000 && qms >= (long)t - 3 && qms <= (long)t + 3, "QueryPerformanceCounter disagrees with timeGetTime");
+    TIMECAPS tc;
+    CHECK(4, timeGetDevCaps(&tc, sizeof tc) == 0 && tc.wPeriodMin == 1, "timeGetDevCaps");
+    timeBeginPeriod(1);
+    UINT id = timeSetEvent(10, 1, on_timer, 1, TIME_PERIODIC);
+    UINT one = timeSetEvent(50, 1, on_timer, 1000, TIME_ONESHOT);
+    CHECK(5, id && one, "timeSetEvent");
+    t0 = timeGetTime();
+    while (timeGetTime() - t0 < 300)
+        Sleep(1);
+    CHECK(6, timeKillEvent(id) == 0, "timeKillEvent");
+    int n = tick_count;
+    num("timer ticks in 300 ms", n);
+    CHECK(7, n >= 1000 + 25 && n <= 1000 + 32, "periodic 10 ms timer or one-shot timer");
+    Sleep(30);
+    CHECK(8, tick_count == n, "a killed timer still fires");
+    CHECK(9, timeKillEvent(one) != 0, "a one-shot timer is still alive");
+    timeEndPeriod(1);
+}
+
+/* 0.5 s of 1000 Hz, 22.05 kHz 16-bit mono, five buffers, function callback */
+static void check_play16(void)
+{
+    WAVEFORMATEX f;
+    HWAVEOUT h;
+    fmt(&f, 22050, 16, 1);
+    CHECK(20, waveOutOpen(NULL, WAVE_MAPPER, &f, 0, 0, WAVE_FORMAT_QUERY) == 0, "format query");
+    WAVEFORMATEX bad = f;
+    bad.wFormatTag = 0x55;
+    CHECK(21, waveOutOpen(&h, WAVE_MAPPER, &bad, 0, 0, 0) == WAVERR_BADFORMAT, "an MP3 format is accepted");
+    CHECK(22, waveOutOpen(&h, WAVE_MAPPER, &f, (DWORD_PTR)on_wave, 0x1234, CALLBACK_FUNCTION) == 0, "waveOutOpen");
+    HWAVEOUT h2;
+    CHECK(23, waveOutOpen(&h2, 0, &f, 0, 0, 0) == MMSYSERR_ALLOCATED, "a second open of the device");
+    CHECK(24, opens == 1, "WOM_OPEN");
+    WAVEHDR hd[5];
+    unsigned ph = 0, per = 22050 / 10;
+    for (int i = 0; i < 5; i++) {
+        tone(big + i * per * 2, per, 22050, 1000, 16, 1, &ph);
+        hd[i].lpData = big + i * per * 2;
+        hd[i].dwBufferLength = per * 2;
+        hd[i].dwFlags = 0;
+        hd[i].dwLoops = 0;
+        CHECK(25, waveOutPrepareHeader(h, &hd[i], sizeof hd[i]) == 0, "waveOutPrepareHeader");
+    }
+    WAVEHDR raw = { 0 };
+    raw.lpData = big;
+    raw.dwBufferLength = 2;
+    CHECK(26, waveOutWrite(h, &raw, sizeof raw) == WAVERR_UNPREPARED, "an unprepared header is accepted");
+    DWORD t0 = timeGetTime();
+    for (int i = 0; i < 5; i++)
+        CHECK(27, waveOutWrite(h, &hd[i], sizeof hd[i]) == 0, "waveOutWrite");
+    CHECK(28, waveOutClose(h) == WAVERR_STILLPLAYING, "close while playing");
+    while (dones < 5 && timeGetTime() - t0 < 3000)
+        Sleep(5);
+    DWORD t = timeGetTime() - t0;
+    num("0.5 s of 16-bit mono played in ms", (long)t);
+    CHECK(29, dones == 5, "not all buffers came back");
+    CHECK(30, t >= 450 && t <= 800, "playing took the wrong time");
+    MMTIME mt;
+    mt.wType = TIME_BYTES;
+    CHECK(31, waveOutGetPosition(h, &mt, sizeof mt) == 0 && mt.wType == TIME_BYTES, "waveOutGetPosition");
+    num("position in bytes", (long)mt.u.cb);
+    CHECK(32, mt.u.cb == per * 2 * 5, "the position is not the end of the data");
+    mt.wType = TIME_MS;
+    waveOutGetPosition(h, &mt, sizeof mt);
+    CHECK(33, mt.u.ms == 500, "the position in ms");
+    for (int i = 0; i < 5; i++)
+        CHECK(34, waveOutUnprepareHeader(h, &hd[i], sizeof hd[i]) == 0, "waveOutUnprepareHeader");
+    CHECK(35, waveOutClose(h) == 0 && closes == 1, "waveOutClose, WOM_CLOSE");
+}
+
+/* 0.3 s of 500 Hz, 11.025 kHz 8-bit stereo, polling, then pause, reset, loops */
+static void check_play8(void)
+{
+    WAVEFORMATEX f;
+    HWAVEOUT h;
+    fmt(&f, 11025, 8, 2);
+    CHECK(40, waveOutOpen(&h, 0, &f, 0, 0, CALLBACK_NULL) == 0, "waveOutOpen 8-bit stereo");
+    WAVEHDR hd = { 0 };
+    unsigned ph = 0, n = 11025 * 3 / 10;
+    tone(big, n, 11025, 500, 8, 2, &ph);
+    hd.lpData = big;
+    hd.dwBufferLength = n * 2;
+    waveOutPrepareHeader(h, &hd, sizeof hd);
+    DWORD t0 = timeGetTime();
+    waveOutWrite(h, &hd, sizeof hd);
+    while (!(hd.dwFlags & WHDR_DONE) && timeGetTime() - t0 < 3000)
+        Sleep(2);
+    DWORD t = timeGetTime() - t0;
+    num("0.3 s of 8-bit stereo played in ms", (long)t);
+    CHECK(41, (hd.dwFlags & WHDR_DONE) && t >= 270 && t <= 600, "8-bit stereo playing time");
+
+    /* pause holds the position, restart goes on */
+    tone(big, 11025, 11025, 500, 8, 2, &ph);    /* 1 s */
+    hd.dwBufferLength = 11025 * 2;
+    waveOutWrite(h, &hd, sizeof hd);
+    Sleep(100);
+    CHECK(42, waveOutPause(h) == 0, "waveOutPause");
+    MMTIME a, b;
+    a.wType = b.wType = TIME_SAMPLES;
+    waveOutGetPosition(h, &a, sizeof a);
+    Sleep(150);
+    waveOutGetPosition(h, &b, sizeof b);
+    num("samples played before the pause", (long)a.u.sample);
+    CHECK(43, a.u.sample == b.u.sample && a.u.sample > 300 * 11025 / 1000 + 11025 / 20, "the position moved while paused");
+    waveOutRestart(h);
+    Sleep(60);
+    waveOutGetPosition(h, &b, sizeof b);
+    CHECK(44, b.u.sample > a.u.sample, "the position did not move after waveOutRestart");
+    /* reset returns the buffer at once and the position starts over */
+    CHECK(45, waveOutReset(h) == 0 && (hd.dwFlags & WHDR_DONE) && !(hd.dwFlags & WHDR_INQUEUE), "waveOutReset");
+    waveOutGetPosition(h, &b, sizeof b);
+    CHECK(46, b.u.sample == 0, "the position after waveOutReset");
+    /* a buffer played three times */
+    hd.dwBufferLength = 11025 / 10 * 2;
+    hd.dwFlags |= WHDR_BEGINLOOP | WHDR_ENDLOOP;
+    hd.dwLoops = 3;
+    t0 = timeGetTime();
+    waveOutWrite(h, &hd, sizeof hd);
+    while (!(hd.dwFlags & WHDR_DONE) && timeGetTime() - t0 < 3000)
+        Sleep(2);
+    waveOutGetPosition(h, &b, sizeof b);
+    num("samples played by a 3-loop buffer", (long)b.u.sample);
+    CHECK(47, b.u.sample == 3 * (11025 / 10), "loops");
+    waveOutUnprepareHeader(h, &hd, sizeof hd);
+    CHECK(48, waveOutClose(h) == 0, "waveOutClose");
+}
+
+/* The FM synthesizer as a MIDI device: a flute at C6 (1047 Hz on the
+ * chip's clock) for 0.6 s, then E5 (660 Hz) bent up two semitones to F#5
+ * (740 Hz) halfway through. Skipped without one. */
+static void check_fm(void)
+{
+    UINT n = midiOutGetNumDevs(), id = n;
+    MIDIOUTCAPSA c;
+    for (UINT i = 0; i < n; i++)
+        if (midiOutGetDevCapsA(i, &c, sizeof c) == 0 && c.wTechnology == MOD_FMSYNTH)
+            id = i;
+    if (id == n) {
+        say("SNDTEST: no FM synthesizer, MIDI checks skipped\r\n");
+        return;
+    }
+    midiOutGetDevCapsA(id, &c, sizeof c);
+    say("SNDTEST: MIDI device ");
+    say(c.szPname);
+    say("\r\n");
+    CHECK(80, (c.wVoices == 9 || c.wVoices == 18) && (c.dwSupport & MIDICAPS_VOLUME), "FM synthesizer caps");
+    HMIDIOUT h;
+    CHECK(81, midiOutOpen(&h, id, 0, 0, 0) == 0, "midiOutOpen of the FM synthesizer");
+    UINT got = 99;
+    CHECK(82, midiOutGetID(h, &got) == 0 && got == id, "midiOutGetID");
+    DWORD v = 0;
+    CHECK(83, midiOutSetVolume(h, 0xFFFFFFFF) == 0 && midiOutGetVolume(h, &v) == 0 && (v & 0xFFFF) == 0xFFFF,
+          "the FM volume");
+    midiOutShortMsg(h, 0x49C0);         /* channel 1: flute */
+    midiOutShortMsg(h, 0x7F5490);       /* C6 */
+    Sleep(600);
+    midiOutShortMsg(h, 0x005490);       /* off (velocity 0) */
+    Sleep(150);
+    midiOutShortMsg(h, 0x49C1);         /* channel 2: flute */
+    midiOutShortMsg(h, 0x7F4C91);       /* E5 */
+    Sleep(400);
+    midiOutShortMsg(h, 0x7F7FE1);       /* bend all the way up: two semitones */
+    Sleep(400);
+    midiOutShortMsg(h, 0x404C81);
+    midiOutShortMsg(h, 0x4000E1);
+    Sleep(150);
+    CHECK(84, midiOutReset(h) == 0 && midiOutClose(h) == 0, "midiOutClose");
+    say("SNDTEST: FM notes played\r\n");
+}
+
+/* 0.25 s of 750 Hz through PlaySound from memory, synchronous and looped */
+static void check_playsound(void)
+{
+    static char wav[44 + 22050 / 4 * 2];
+    unsigned n = 22050 / 4, ph = 0;
+    DWORD *d = (DWORD *)wav;
+    d[0] = 0x46464952; d[1] = 36 + n * 2; d[2] = 0x45564157;    /* RIFF size WAVE */
+    d[3] = 0x20746D66; d[4] = 16;                               /* "fmt " */
+    fmt((WAVEFORMATEX *)(wav + 20), 22050, 16, 1);
+    d[9] = 0x61746164; d[10] = n * 2;                           /* data */
+    tone(wav + 44, n, 22050, 750, 16, 1, &ph);
+    DWORD t0 = timeGetTime();
+    CHECK(50, PlaySoundA(wav, NULL, SND_MEMORY | SND_SYNC | SND_NODEFAULT), "PlaySound");
+    DWORD t = timeGetTime() - t0;
+    num("PlaySound of 0.25 s took ms", (long)t);
+    CHECK(51, t >= 230 && t <= 600, "PlaySound returned too early or too late");
+    CHECK(52, !PlaySoundA("NOSUCH.WAV", NULL, SND_FILENAME | SND_NODEFAULT), "PlaySound of a missing file");
+    CHECK(53, PlaySoundA(wav, NULL, SND_MEMORY | SND_ASYNC | SND_LOOP), "PlaySound looped");
+    Sleep(400);
+    HWAVEOUT h;
+    WAVEFORMATEX f;
+    fmt(&f, 22050, 16, 1);
+    CHECK(54, waveOutOpen(&h, 0, &f, 0, 0, 0) == MMSYSERR_ALLOCATED, "PlaySound does not hold the device");
+    CHECK(55, PlaySoundA(NULL, NULL, 0), "PlaySound(NULL) stops the sound");
+    CHECK(56, waveOutOpen(&h, 0, &f, 0, 0, 0) == 0, "the device after PlaySound stopped");
+    waveOutClose(h);
+}
+
+static void check_mmio(void)
+{
+    HMMIO m = mmioOpenA("SNDTEST.TMP", NULL, MMIO_CREATE | MMIO_WRITE);
+    CHECK(60, m != NULL, "mmioOpen to write");
+    MMCKINFO riff = { 0 }, ck = { 0 };
+    riff.fccType = mmioFOURCC('W', 'A', 'V', 'E');
+    CHECK(61, mmioCreateChunk(m, &riff, MMIO_CREATERIFF) == 0, "mmioCreateChunk RIFF");
+    ck.ckid = mmioFOURCC('f', 'm', 't', ' ');
+    mmioCreateChunk(m, &ck, 0);
+    WAVEFORMATEX f;
+    fmt(&f, 8000, 8, 1);
+    mmioWrite(m, (char *)&f, 16);
+    mmioAscend(m, &ck, 0);
+    ck.ckid = mmioFOURCC('d', 'a', 't', 'a');
+    mmioCreateChunk(m, &ck, 0);
+    for (int i = 0; i < 1001; i++)
+        big[i] = (char)i;
+    mmioWrite(m, big, 1001);
+    mmioAscend(m, &ck, 0);
+    mmioAscend(m, &riff, 0);
+    mmioClose(m, 0);
+
+    m = mmioOpenA("SNDTEST.TMP", NULL, MMIO_READ);
+    CHECK(62, m != NULL, "mmioOpen to read");
+    MMCKINFO r2 = { 0 }, c2 = { 0 };
+    r2.fccType = mmioFOURCC('W', 'A', 'V', 'E');
+    CHECK(63, mmioDescend(m, &r2, NULL, MMIO_FINDRIFF) == 0 && r2.cksize == 4 + 8 + 16 + 8 + 1002, "mmioDescend RIFF");
+    c2.ckid = mmioFOURCC('d', 'a', 't', 'a');
+    CHECK(64, mmioDescend(m, &c2, &r2, MMIO_FINDCHUNK) == 0 && c2.cksize == 1001, "mmioDescend data");
+    MMIOINFO in;
+    mmioGetInfo(m, &in, 0);
+    int ok = 1;
+    for (int i = 0; i < 1001; i++) {        /* the way the DirectX samples read */
+        if (in.pchNext == in.pchEndRead) {
+            mmioAdvance(m, &in, MMIO_READ);
+            if (in.pchNext == in.pchEndRead) { ok = 0; break; }
+        }
+        if (*in.pchNext++ != (char)i) ok = 0;
+    }
+    mmioSetInfo(m, &in, 0);
+    CHECK(65, ok, "mmioGetInfo/mmioAdvance data");
+    c2.ckid = mmioFOURCC('f', 'm', 't', ' ');
+    mmioSeek(m, (LONG)r2.dwDataOffset + 4, SEEK_SET);
+    WAVEFORMATEX g;
+    CHECK(66, mmioDescend(m, &c2, &r2, MMIO_FINDCHUNK) == 0 && mmioRead(m, (char *)&g, 16) == 16 &&
+              g.nSamplesPerSec == 8000, "mmioDescend fmt, mmioRead");
+    mmioClose(m, 0);
+    DeleteFileA("SNDTEST.TMP");
+}
+
+static void check_mixer(void)
+{
+    CHECK(70, mixerGetNumDevs() == 1, "mixerGetNumDevs");
+    HMIXER mx;
+    CHECK(71, mixerOpen(&mx, 0, 0, 0, MIXER_OBJECTF_MIXER) == 0, "mixerOpen");
+    MIXERLINEA l = { 0 };
+    l.cbStruct = sizeof l;
+    l.dwComponentType = MIXERLINE_COMPONENTTYPE_SRC_WAVEOUT;
+    CHECK(72, mixerGetLineInfoA((HMIXEROBJ)mx, &l, MIXER_OBJECTF_HMIXER | MIXER_GETLINEINFOF_COMPONENTTYPE) == 0 &&
+              l.cControls == 2, "mixerGetLineInfo wave");
+    MIXERCONTROLA c;
+    MIXERLINECONTROLSA lc = { 0 };
+    lc.cbStruct = sizeof lc;
+    lc.dwLineID = l.dwLineID;
+    lc.dwControlType = MIXERCONTROL_CONTROLTYPE_VOLUME;
+    lc.cControls = 1;
+    lc.cbmxctrl = sizeof c;
+    lc.pamxctrl = &c;
+    CHECK(73, mixerGetLineControlsA((HMIXEROBJ)mx, &lc, MIXER_OBJECTF_HMIXER | MIXER_GETLINECONTROLSF_ONEBYTYPE) == 0 &&
+              c.Bounds.dwMaximum == 0xFFFF, "mixerGetLineControls");
+    MIXERCONTROLDETAILS_UNSIGNED v[2] = { { 0x8000 }, { 0x4000 } };
+    MIXERCONTROLDETAILS d = { 0 };
+    d.cbStruct = sizeof d;
+    d.dwControlID = c.dwControlID;
+    d.cChannels = 2;
+    d.cbDetails = sizeof v[0];
+    d.paDetails = v;
+    CHECK(74, mixerSetControlDetails((HMIXEROBJ)mx, &d, MIXER_OBJECTF_HMIXER) == 0, "mixerSetControlDetails");
+    DWORD vol = 0;
+    waveOutGetVolume((HWAVEOUT)0, &vol);
+    CHECK(75, vol == 0x40008000, "the wave volume after mixerSetControlDetails");
+    waveOutSetVolume((HWAVEOUT)0, 0xFFFFFFFF);
+    mixerClose(mx);
+}
+
+void __stdcall start(void)
+{
+    out = GetStdHandle(STD_OUTPUT_HANDLE);
+    for (const char *p = GetCommandLineA(); *p; p++)
+        if (p[0] == '/' && (p[1] | 0x20) == 't')
+            testmode = 1;
+    check_timers();
+    if (waveOutGetNumDevs() == 0) {
+        say("SNDTEST: no sound card, wave checks skipped\r\n");
+    } else {
+        WAVEOUTCAPSA wc;
+        CHECK(10, waveOutGetDevCapsA(0, &wc, sizeof wc) == 0 && (wc.dwFormats & WAVE_FORMAT_4S16), "waveOutGetDevCaps");
+        say("SNDTEST: device ");
+        say(wc.szPname);
+        say("\r\n");
+        check_mixer();
+        check_play16();
+        check_play8();
+        check_playsound();
+    }
+    check_mmio();
+    num("MIDI ports", (long)midiOutGetNumDevs());
+    check_fm();
+    say("SNDTEST: PASS\r\n");
+    ExitProcess(0);
+}

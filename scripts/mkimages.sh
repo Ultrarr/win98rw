@@ -1,15 +1,24 @@
 #!/usr/bin/env bash
-# Makes two 1.44 MB boot floppies from the FreeDOS base:
-#   build/test.img        AUTOEXEC runs W98RW /T and the tests with /T (QEMU
-#                         only, with a Sound Blaster 16: BLASTER is set)
-#   build/interactive.img AUTOEXEC runs W98RW and V86TEST, then the FreeCOM
-#                         prompt keeps running inside VM 1 (86Box, real hardware)
+# Makes boot floppies from the FreeDOS base, and a hard disk:
+#   build/test.img        (2.88 MB) AUTOEXEC runs W98RW /T and the tests with
+#                         /T (QEMU only, with a Sound Blaster 16: BLASTER is set)
+#   build/interactive.img (1.44 MB) AUTOEXEC runs W98RW and V86TEST, then the
+#                         FreeCOM prompt keeps running inside VM 1 (86Box, real
+#                         hardware)
+#   build/sound.img       (1.44 MB) W98RW /T, SNDTEST and DSTEST only, for QEMU
+#                         with other sound chips (WSS, AC'97)
+#   build/bench.img       starts DOS, then W98RW and the desktop shell from
+#   build/bench-hd.img    this IDE disk, with W32PROBE /B in the shell's
+#                         [Startup] (scripts/bench.sh, docs/BENCH.md)
+#   build/hd.img          16 MiB IDE disk, one FAT16 partition (C:) with
+#                         HDTEST.COM and HDTEST.TXT; test.img runs C:\HDTEST
+#                         once the kernel is up (scripts/test-qemu.sh attaches it)
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 b="$root/build"
 fd="$b/freedos"
-tests=("$b/W16HOST.DLL" "$b/W16TEST.EXE" "$b/W16TEST.DRV" "$b/ADVAPI32.DLL" "$b/REGEDIT.EXE" "$b/REGTEST.EXE" "$root/tests/registry/REGTEST.REG" "$b/SHELL.EXE" "$b/SHELL.INI" "$b/CONTROL.EXE" "$b/DRVINST.EXE" "$root/tests/drivers/TESTDRV.INF" "$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/W32TEST.EXE" "$b/CONTEST.EXE" "$b/MSVCRT.DLL" "$b/CRTTEST.EXE" "$b/GDI32.DLL" "$b/USER32.DLL" "$b/GUITEST.EXE" "$b/DOSPRMPT.EXE" "$b/DOSPRMPT.DLL" "$b/V86TEST.COM" "$b/XMSTEST.COM" "$b/PICTEST.COM" "$b/DPMITEST.COM" "$b/VMTEST.COM" "$b/DOSWTEST.COM" "$b/VXDTEST.COM" "$b/SBTEST.COM" "$b/TESTVXD.VXD")
-for f in "$b/CONTROL.EXE" "$b/host/drvinst" "$fd/boot.img" "$fd/COMMAND.COM" "$b/W98RW.COM" "$b/W98RW.SYS" "$b/DONE.COM" "$b/NEWVM.COM" "${tests[@]}"; do
+tests=("$b/SYS1251.FON" "$b/SYS1252.FON" "$b/OEM866.FON" "$b/OEM437.FON" "$b/NLSTEST.EXE" "$b/WINMM.DLL" "$b/SNDTEST.EXE" "$b/DSOUND.DLL" "$b/DSTEST.EXE" "$b/W16HOST.DLL" "$b/W16TEST.EXE" "$b/W16TEST.DRV" "$b/ADVAPI32.DLL" "$b/REGEDIT.EXE" "$b/REGTEST.EXE" "$root/tests/registry/REGTEST.REG" "$b/SHELL.EXE" "$b/SHELL.INI" "$b/CONTROL.EXE" "$b/DRVINST.EXE" "$root/tests/drivers/TESTDRV.INF" "$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/W32TEST.EXE" "$b/CONTEST.EXE" "$b/MSVCRT.DLL" "$b/CRTTEST.EXE" "$b/GDI32.DLL" "$b/USER32.DLL" "$b/GUITEST.EXE" "$b/DDRAW.DLL" "$b/DXTEST.EXE" "$b/DOSPRMPT.EXE" "$b/DOSPRMPT.DLL" "$b/V86TEST.COM" "$b/XMSTEST.COM" "$b/PICTEST.COM" "$b/DPMITEST.COM" "$b/VMTEST.COM" "$b/DOSWTEST.COM" "$b/VXDTEST.COM" "$b/SBTEST.COM" "$b/TESTVXD.VXD")
+for f in "$b/W32PROBE.EXE" "$b/HDTEST.COM" "$b/CONTROL.EXE" "$b/host/drvinst" "$fd/boot.img" "$fd/KERNEL.SYS" "$fd/COMMAND.COM" "$b/W98RW.COM" "$b/W98RW.SYS" "$b/DONE.COM" "$b/NEWVM.COM" "${tests[@]}"; do
     [[ -f "$f" ]] || { echo "Missing $f" >&2; exit 1; }
 done
 tmp=$(mktemp -d)
@@ -28,19 +37,96 @@ cp "$b/SYSTEM.DAT" "$b/USER.DAT" "$win/"
 "$b/host/drvinst" /Q /D "$win" "$src/TESTDRV.INF" '*PNPB003'
 config=("$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT")
 
-mk() { # image autoexec-lines...
+# test.img is a 2.88 MB floppy (QEMU takes it; 1.44 MB no longer holds all
+# the tests): FreeDOS's boot sector from its 1.44 MB image with a 2.88 MB
+# BPB, then KERNEL.SYS as the first file. interactive.img stays a 1.44 MB
+# floppy, as it goes on real floppies for the notebooks, without the files
+# only the automatic tests use. Its registry is Russian (1251/866), so it
+# takes the 1251 and 866 fonts only (GDI32 falls back to them on another
+# code page; they hold ASCII too). CONTEST and DOSWTEST do not depend on
+# the hardware, so the automatic tests cover them.
+testonly=("$b/SYS1252.FON" "$b/OEM437.FON" "$b/CRTTEST.EXE" "$b/NLSTEST.EXE" "$b/W16HOST.DLL" "$b/W16TEST.EXE" "$b/W16TEST.DRV" "$b/REGTEST.EXE" "$root/tests/registry/REGTEST.REG" "$b/CONTEST.EXE" "$b/DOSWTEST.COM")
+dd if="$fd/boot.img" of="$tmp/BOOT.BIN" bs=512 count=1 status=none
+mk() { # image autoexec-lines...  (files: $only if set, else the tests)
     local img=$1; shift
-    cp "$fd/boot.img" "$img"
-    for f in TEST.COM RESULT.TXT FDCONFIG.SYS; do mdel -i "$img" "::/$f" 2>/dev/null || true; done
+    local files=("${tests[@]}")
+    if [[ ${#only[@]} -gt 0 ]]; then
+        cp "$fd/boot.img" "$img"
+        for f in TEST.COM RESULT.TXT FDCONFIG.SYS; do mdel -i "$img" "::/$f" 2>/dev/null || true; done
+        files=("${only[@]}")
+    elif [[ $img == */test.img ]]; then
+        rm -f "$img"
+        mformat -C -i "$img" -f 2880 -B "$tmp/BOOT.BIN" ::
+        mcopy -i "$img" "$fd/KERNEL.SYS" ::/
+    else
+        cp "$fd/boot.img" "$img"
+        for f in TEST.COM RESULT.TXT FDCONFIG.SYS; do mdel -i "$img" "::/$f" 2>/dev/null || true; done
+        files=()
+        for f in "${tests[@]}"; do [[ " ${testonly[*]} " == *" $f "* ]] || files+=("$f"); done
+    fi
     printf 'SHELL=A:\\COMMAND.COM A:\\ /E:512 /P\r\n' > "$tmp/FDCONFIG.SYS"
     : > "$tmp/AUTOEXEC.BAT"
     for l in "$@"; do printf '%s\r\n' "$l" >> "$tmp/AUTOEXEC.BAT"; done
     mcopy -o -i "$img" "$tmp/FDCONFIG.SYS" "$tmp/AUTOEXEC.BAT" "$fd/COMMAND.COM" \
-        "$b/W98RW.COM" "$b/W98RW.SYS" "${tests[@]}" "${config[@]}" ::/
-    mcopy -o -s -i "$img" "$win/SYSTEM" "$win/INF" ::/
+        "$b/W98RW.COM" "$b/W98RW.SYS" "${files[@]}" "${config[@]}" ::/ ||
+        { echo "${img##*/} does not fit" >&2; exit 1; }
+    mcopy -o -s -i "$img" "$win/SYSTEM" "$win/INF" ::/ ||
+        { echo "${img##*/} does not fit" >&2; exit 1; }
 }
-mk "$b/test.img" '@ECHO OFF' 'SET BLASTER=A220 I5 D1 H5 P330 T6' 'W98RW /T TESTVXD.VXD' 'V86TEST /T' 'XMSTEST /T' 'PICTEST /T' 'DPMITEST /T' 'VMTEST /T' 'DOSWTEST /T' 'VXDTEST /T' 'SBTEST /T' 'SBTEST /T /V' 'W32RUN W32TEST /T' 'W32RUN CONTEST /T' 'W32RUN CRTTEST /T' 'W32RUN DRVINST /T /Q TESTDRV.INF ROOT\W98RW0001' 'W32RUN GUITEST /T' 'W32RUN DOSPRMPT /T' 'W32RUN CONTROL /T' 'W32RUN SHELL /T' 'W32RUN REGEDIT /S REGTEST.REG' 'W32RUN REGEDIT /E REGOUT.REG HKEY_LOCAL_MACHINE\Software\win98rw\Imported' 'W32RUN REGTEST /T' 'W32RUN REGEDIT /T' 'W32RUN W16TEST /T' 'DONE'
+only=()
+mk "$b/test.img" '@ECHO OFF' 'SET BLASTER=A220 I5 D1 H5 P330 T6' 'W98RW /T TESTVXD.VXD' 'V86TEST /T' 'C:\HDTEST /T' 'XMSTEST /T' 'PICTEST /T' 'DPMITEST /T' 'VMTEST /T' 'DOSWTEST /T' 'VXDTEST /T' 'SBTEST /T' 'SBTEST /T /V' 'W32RUN W32TEST /T' 'W32RUN CONTEST /T' 'W32RUN CRTTEST /T' 'W32RUN NLSTEST /T' 'W32RUN DRVINST /T /Q TESTDRV.INF ROOT\W98RW0001' 'W32RUN GUITEST /T' 'W32RUN DOSPRMPT /T' 'W32RUN CONTROL /T' 'W32RUN SHELL /T' 'W32RUN REGEDIT /S REGTEST.REG' 'W32RUN REGEDIT /E REGOUT.REG HKEY_LOCAL_MACHINE\Software\win98rw\Imported' 'W32RUN REGTEST /T' 'W32RUN REGEDIT /T' 'W32RUN W16TEST /T' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'W32RUN DXTEST /T' 'SET W98RW_DDCPU=pentium' 'W32RUN DXTEST /T' 'SET W98RW_DDCPU=' 'DONE'
 mcopy -o -i "$b/test.img" "$b/DONE.COM" ::/
-mk "$b/interactive.img" '@ECHO OFF' 'W98RW TESTVXD.VXD' 'IF ERRORLEVEL 1 GOTO END' 'V86TEST' 'XMSTEST' 'PICTEST' 'DPMITEST' 'VMTEST' 'DOSWTEST' 'VXDTEST' 'SBTEST' 'W32RUN W32TEST' 'W32RUN CONTEST' 'W32RUN CRTTEST' 'W32RUN DRVINST /L TESTDRV.INF' 'W32RUN GUITEST' 'W32RUN SHELL' ':END'
-mcopy -o -i "$b/interactive.img" "$b/NEWVM.COM" "$b/FM.EXE" "$root/apps/fm/FM.INI" ::/
+# The hard disk: an MBR with one FAT16 partition from sector 63, CHS fields
+# for the 16 heads x 63 sectors geometry the BIOS reports for it (so
+# FreeDOS takes the partition as it is), formatted by mkfs.fat.
+hd="$b/hd.img"
+rm -f "$hd"
+truncate -s 16M "$hd"
+python3 - "$hd" <<'PY'
+import struct, sys
+heads, spt = 16, 63
+def chs(lba):
+    c, r = divmod(lba, heads * spt)
+    h, s = divmod(r, spt)
+    return bytes([h, ((c >> 2) & 0xC0) | (s + 1), c & 0xFF])
+size = 16 << 11                         # sectors
+start, count = 63, size - 63
+entry = bytes([0x80]) + chs(start) + bytes([0x04]) + chs(start + count - 1) + struct.pack('<II', start, count)
+with open(sys.argv[1], 'r+b') as f:
+    f.seek(446); f.write(entry)
+    f.seek(510); f.write(b'\x55\xaa')
+PY
+mkfs.fat -F 16 -n W98RW-HD -g 16/63 -h 63 --offset 63 "$hd" $(( (16 << 10) - 63 / 2 - 1 )) >/dev/null
+printf 'win98rw hard disk test\r\n' > "$tmp/HDTEST.TXT"
+mcopy -o -i "$hd@@32256" "$b/HDTEST.COM" "$tmp/HDTEST.TXT" ::/
+mk "$b/interactive.img" '@ECHO OFF' 'W98RW TESTVXD.VXD' 'IF ERRORLEVEL 1 GOTO END' 'V86TEST' 'XMSTEST' 'PICTEST' 'DPMITEST' 'VMTEST' 'VXDTEST' 'SBTEST' 'W32RUN W32TEST' 'W32RUN DRVINST /L TESTDRV.INF' 'W32RUN GUITEST' 'W32RUN SNDTEST' 'W32RUN DSTEST' 'W32RUN DXTEST' 'W32RUN SHELL' ':END'
+mcopy -o -i "$b/interactive.img" "$b/NEWVM.COM" "$b/FM.EXE" "$root/apps/fm/FM.INI" ::/ ||
+    { echo "interactive.img does not fit" >&2; exit 1; }
+# sound.img: only the sound tests, for QEMU's other sound chips (WSS,
+# AC'97), where SBTEST and the rest would fail; the second round makes
+# AC'97 play 48 kHz only, so waveOut and DirectSound convert the rate
+only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/WINMM.DLL" "$b/DSOUND.DLL" "$b/SNDTEST.EXE" "$b/DSTEST.EXE" "$b/TESTVXD.VXD")
+mk "$b/sound.img" '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'SET W98RW_AC97=48' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'DONE'
+mcopy -o -i "$b/sound.img" "$b/DONE.COM" ::/
+only=()
+
+# build/bench.img + build/bench-hd.img: boot like a user's machine (no
+# /T, no tests) into the desktop shell, whose [Startup] runs W32PROBE /B
+# (scripts/bench.sh). The floppy only starts DOS; win98rw and the programs
+# are on an IDE disk (C:), as Windows 98 is when it is measured.
+cp "$fd/boot.img" "$b/bench.img"
+for f in TEST.COM RESULT.TXT FDCONFIG.SYS; do mdel -i "$b/bench.img" "::/$f" 2>/dev/null || true; done
+printf 'SHELL=A:\\COMMAND.COM A:\\ /E:512 /P\r\n' > "$tmp/FDCONFIG.SYS"
+printf '@ECHO OFF\r\nC:\r\nW98RW\r\nW32RUN SHELL\r\n' > "$tmp/AUTOEXEC.BAT"
+mcopy -o -i "$b/bench.img" "$tmp/FDCONFIG.SYS" "$tmp/AUTOEXEC.BAT" "$fd/COMMAND.COM" ::/
+sed 's/^\[Startup\]/[Startup]\r\nProbe=W32PROBE.EXE \/B \/D\r/' "$b/SHELL.INI" > "$tmp/SHELL.INI"
+grep -q 'W32PROBE' "$tmp/SHELL.INI" || { echo 'SHELL.INI has no [Startup]' >&2; exit 1; }
+cp "$hd" "$b/bench-hd.img"
+mdel -i "$b/bench-hd.img@@32256" ::/HDTEST.COM ::/HDTEST.TXT 2>/dev/null || true
+mcopy -o -i "$b/bench-hd.img@@32256" \
+    "$b/W98RW.COM" "$b/W98RW.SYS" "$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" \
+    "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/MSVCRT.DLL" "$b/SHELL.EXE" "$tmp/SHELL.INI" \
+    "$b/DOSPRMPT.DLL" "$b/FM.EXE" "$root/apps/fm/FM.INI" "$b/W32PROBE.EXE" \
+    "$b/SYS1251.FON" "$b/SYS1252.FON" "$b/OEM866.FON" "$b/OEM437.FON" "${config[@]}" ::/
+
 mdir -i "$b/interactive.img" ::/

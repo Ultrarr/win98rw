@@ -2,7 +2,10 @@
 # Boots build/test.img in QEMU for each CPU/RAM profile and checks the log:
 # the loader starts the kernel, DOS continues in VM 1 and the DOS tests in
 # tests/ pass (each powers QEMU off on failure; DONE.COM on success). The
-# machine has a Sound Blaster 16 at 220h, IRQ 5, DMA 1 and 5 for SBTEST.
+# machine has a Sound Blaster 16 at 220h, IRQ 5, DMA 1 and 5 for SBTEST and
+# SNDTEST and DSTEST; QEMU records what the card plays (logs/*.wav) and
+# wavcheck.py looks for their tones in it. An IDE hard disk (build/hd.img,
+# C:) is attached for HDTEST, as the laptops have one.
 # Profiles follow the core laptops: 486 with 20 MiB (Libretto 20CT),
 # Pentium MMX with 32 MiB (Libretto 70CT), Pentium III class with 64 MiB.
 # QEMU=path picks the emulator binary, LOGS=dir the log folder, REPEAT=n
@@ -25,19 +28,24 @@ for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
     [[ -n $profiles && " $profiles " != *" ${1%%,*} "* ]] && continue
     for ((run = 1; run <= repeat; run++)); do
         log="$logs/$name.log"; [[ $repeat -gt 1 ]] && log="$logs/$name-$run.log"
+        rm -f "${log%.log}.wav"
         start=$(date +%s%N)
         timeout 60 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot \
             -nic none -monitor none -serial none \
-            -audiodev none,id=snd -device sb16,audiodev=snd \
+            -audiodev wav,id=snd,path="${log%.log}.wav" -device sb16,audiodev=snd \
             -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
-            -drive "file=$b/test.img,format=raw,if=floppy,snapshot=on" -boot a
+            -drive "file=$b/test.img,format=raw,if=floppy,snapshot=on" \
+            -drive "file=$b/hd.img,format=raw,if=ide,snapshot=on" -boot a
         rc=$?
         ms=$(( ($(date +%s%N) - start) / 1000000 ))
         # isa-debug-exit: status = (code << 1) | 1, so loader code 0 -> 1
         ok=1
-        for want in 'RESULT: PASS' 'V86TEST: PASS' 'XMSTEST: PASS' 'PICTEST: PASS' 'DPMITEST: PASS' 'VMTEST: PASS' 'DOSWTEST: PASS' 'VXDTEST: PASS' 'SBTEST: PASS' 'W32TEST: PASS' 'CONTEST: PASS' 'CRTTEST: PASS' 'DRVINST: PASS' 'CONTROL: PASS' 'GUITEST: PASS' 'DOSPRMPT: PASS' 'driver testvxd.vxd (registry)' 'SHELL: PASS' 'REGTEST: PASS' 'REGEDIT: PASS' 'W16TEST: PASS' 'registry: SYSTEM.DAT' 'ALL TESTS DONE'; do
+        for want in 'RESULT: PASS' 'V86TEST: PASS' 'HDTEST: PASS' 'XMSTEST: PASS' 'PICTEST: PASS' 'DPMITEST: PASS' 'VMTEST: PASS' 'DOSWTEST: PASS' 'VXDTEST: PASS' 'SBTEST: PASS' 'W32TEST: PASS' 'CONTEST: PASS' 'CRTTEST: PASS' 'NLSTEST: PASS' 'DRVINST: PASS' 'CONTROL: PASS' 'GUITEST: PASS' 'DOSPRMPT: PASS' 'driver testvxd.vxd (registry)' 'SHELL: PASS' 'REGTEST: PASS' 'REGEDIT: PASS' 'W16TEST: PASS' 'SNDTEST: PASS' 'DSTEST: PASS' 'DXTEST: PASS' 'DXTEST: blitters forced by W98RW_DDCPU=pentium: PASS' 'registry: SYSTEM.DAT' 'ALL TESTS DONE'; do
             grep -q "$want" "$log" || ok=0
         done
+        # the tones SNDTEST played, in QEMU's recording of the card
+        wav="${log%.log}.wav"
+        python3 "$root/scripts/wavcheck.py" "$wav" 1000:400 500:500 750:400 440:400 440+1500:300 880:300 2000:450 1200:200 >> "$log" 2>&1 || ok=0
         if [[ $rc -eq 1 && $ok -eq 1 ]]; then
             echo "PASS $name (${ms} ms)"; passed=$((passed + 1))
         else
@@ -47,6 +55,43 @@ for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         [[ $repeat -eq 1 && $ok -eq 1 ]] && sed 's/^/    /' "$log"
     done
     summary+="$name $passed/$repeat  "
+done
+# The other sound chips QEMU has, with sound.img (SNDTEST and DSTEST
+# twice: the second time AC'97 plays only 48 kHz): the WSS codec of the
+# OPL3-SA family (cs4231a; its IRQ and DMA are found by playing) and
+# AC'97 on an Intel ICH; with an AdLib (OPL2 at 388h) for the FM
+# synthesizer's notes, recorded to a file of its own (on the codec's
+# audiodev QEMU would mix it in, and the codec's DMA would run ahead after
+# its pauses).
+for snd in cs4231a AC97; do
+    for p in "486 20" "pentium3 64"; do
+        set -- $p
+        cpu=$1 ram=$2 name="${snd,,}-${1%%,*}-${2}m"
+        [[ -n $profiles && " $profiles " != *" ${1%%,*} "* ]] && continue
+        log="$logs/$name.log" wav="$logs/$name.wav"
+        rm -f "$wav" "${wav%.wav}-fm.wav"
+        timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot \
+            -nic none -monitor none -serial none \
+            -audiodev wav,id=snd,path="$wav" -device "$snd",audiodev=snd \
+            -audiodev wav,id=fm,path="${wav%.wav}-fm.wav" -device adlib,audiodev=fm \
+            -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+            -drive "file=$b/sound.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
+        rc=$?
+        ok=1
+        [[ $(grep -c 'SNDTEST: PASS' "$log") -eq 2 && $(grep -c 'DSTEST: PASS' "$log") -eq 2 ]] || ok=0
+        [[ $(grep -c 'SNDTEST: FM notes played' "$log") -eq 2 ]] || ok=0
+        grep -q 'ALL TESTS DONE' "$log" || ok=0
+        python3 "$root/scripts/wavcheck.py" "$wav" 1000:800 500:1000 750:800 440:800 440+1500:600 880:600 2000:900 1200:400 >> "$log" 2>&1 || ok=0
+        python3 "$root/scripts/wavcheck.py" "${wav%.wav}-fm.wav" 1047:800 660:500 740:500 >> "$log" 2>&1 || ok=0
+        if [[ $rc -eq 1 && $ok -eq 1 ]]; then
+            echo "PASS $name"
+            summary+="$name 1/1  "
+        else
+            echo "FAIL $name (qemu exit $rc)"; fail=1
+            summary+="$name 0/1  "
+            sed 's/^/    /' "$log"
+        fi
+    done
 done
 echo "SUMMARY: $summary"
 exit $fail

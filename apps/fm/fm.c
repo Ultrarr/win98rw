@@ -14,10 +14,14 @@
  * Typing goes to the command line: Enter runs it in the panel's folder
  * ("cd dir" changes the panel's folder).
  *
+ * The texts are in fm.rc, in English and in Russian; LoadStringA picks the
+ * user's language. Dates and times are formatted for the user's locale.
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "fmres.h"
 
 #ifndef WM_MOUSEWHEEL
 #define WM_MOUSEWHEEL 0x020A
@@ -62,6 +66,27 @@ static void lcopy(char *d, const char *s, int n)
 static int lupper(int c)
 {
     return c >= 'a' && c <= 'z' ? c - 32 : c;
+}
+
+/* ---- strings from the STRINGTABLE, loaded once each ---- */
+
+static char *strs[IDS_COUNT];
+
+static const char *str(UINT id)
+{
+    char b[2048];
+    int n;
+    if (id >= IDS_COUNT)
+        return "";
+    if (strs[id])
+        return strs[id];
+    n = LoadStringA(GetModuleHandleA(0), id, b, sizeof b);
+    if (n <= 0)
+        n = wsprintfA(b, "#%u", id);    /* missing: show which one */
+    if (!(strs[id] = xalloc(n + 1)))
+        return "";
+    lstrcpyA(strs[id], b);
+    return strs[id];
 }
 
 /* d = dir + '\' + name, at most MAX_PATH */
@@ -322,14 +347,37 @@ static void reload(PANEL *p)
 
 /* ---- drawing ---- */
 
+/* b: at least 32 bytes */
 static void fmt_size(char *b, DWORD s)
 {
     if (s == 0xFFFFFFFF)
-        lstrcpyA(b, ">4G");
+        lcopy(b, str(IDS_SIZE_HUGE), 32);
     else if (s < 10000000)
         wsprintfA(b, "%lu", s);
-    else if (s < 0xFFFFFFFF - 1023)
-        wsprintfA(b, "%luK", (s + 1023) >> 10);
+    else
+        wsprintfA(b, str(IDS_SIZE_KB), (s >> 10) + !!(s & 1023));
+}
+
+/* kilobytes for the footer: "123 KB", "45 MB" */
+static void fmt_kb(char *b, DWORD kb)
+{
+    if (kb < 10000)
+        wsprintfA(b, str(IDS_KB), kb);
+    else
+        wsprintfA(b, str(IDS_MB), (kb + 512) >> 10);
+}
+
+/* date and time in the user's format; b: at least 32 bytes */
+static void fmt_systime(char *b, const SYSTEMTIME *st)
+{
+    int n = GetDateFormatA(LOCALE_USER_DEFAULT, DATE_SHORTDATE, st, 0, b, 20);
+    if (n > 0 && n < 20) {
+        b[n - 1] = ' ';
+        if (GetTimeFormatA(LOCALE_USER_DEFAULT, TIME_NOSECONDS, st, 0, b + n, 32 - n) > 0)
+            return;
+    }
+    wsprintfA(b, "%02u.%02u.%02u %02u:%02u", st->wDay, st->wMonth,
+              st->wYear % 100, st->wHour, st->wMinute);
 }
 
 static void fmt_time(char *b, const FILETIME *t)
@@ -340,8 +388,7 @@ static void fmt_time(char *b, const FILETIME *t)
     if (!t->dwLowDateTime && !t->dwHighDateTime)
         return;
     if (FileTimeToLocalFileTime(t, &lt) && FileTimeToSystemTime(&lt, &st))
-        wsprintfA(b, "%02u.%02u.%02u %02u:%02u", st.wDay, st.wMonth,
-                  st.wYear % 100, st.wHour, st.wMinute);
+        fmt_systime(b, &st);
 }
 
 static void text(HDC dc, const RECT *r, int x, const char *s, int len)
@@ -394,9 +441,9 @@ static void draw_row(HDC dc, PANEL *p, int i, int y, int act)
     c.left = c.right;
     c.right = c.left + size_w;
     if (ISUP(p, i))
-        lstrcpyA(b, "<UP>");
+        lcopy(b, str(IDS_UP), sizeof b);
     else if (ISDIR(p, i))
-        lstrcpyA(b, "<DIR>");
+        lcopy(b, str(IDS_DIR), sizeof b);
     else
         fmt_size(b, p->e[i].size);
     text_right(dc, &c, b);
@@ -429,7 +476,7 @@ static void draw_panel(HDC dc, int k)
 {
     PANEL *p = &panel[k];
     int act = k == active;
-    char b[MAX_PATH + 64], s1[32], s2[32];
+    char b[MAX_PATH + 160], s1[32], s2[32], s3[64];
     RECT r = p->drives;
     int d, x = r.left;
 
@@ -468,11 +515,12 @@ static void draw_panel(HDC dc, int k)
     /* footer: marked files or the current one, free space */
     SetBkColor(dc, GetSysColor(COLOR_BTNFACE));
     SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
-    if (p->nmarked)
-        wsprintfA(b, "Marked %d, %lu K", p->nmarked, p->marked_kb);
-    else if (p->cur < p->n && !ISUP(p, p->cur)) {
+    if (p->nmarked) {
+        fmt_kb(s1, p->marked_kb);
+        wsprintfA(b, str(IDS_MARKED), p->nmarked, s1);
+    } else if (p->cur < p->n && !ISUP(p, p->cur)) {
         if (ISDIR(p, p->cur))
-            lstrcpyA(s1, "<DIR>");
+            lcopy(s1, str(IDS_DIR), sizeof s1);
         else
             fmt_size(s1, p->e[p->cur].size);
         fmt_time(s2, &p->e[p->cur].time);
@@ -480,20 +528,14 @@ static void draw_panel(HDC dc, int k)
     } else
         b[0] = 0;
     if (p->free_kb != 0xFFFFFFFF) {
-        wsprintfA(s1, b[0] ? "  |  %lu K free" : "%lu K free", p->free_kb);
-        lstrcatA(b, s1);
+        fmt_kb(s1, p->free_kb);
+        lcopy(s3, str(IDS_FREE), sizeof s3);
+        if (b[0])
+            lstrcatA(b, "  |  ");
+        wsprintfA(b + lstrlenA(b), s3, s1);
     }
     text(dc, &p->foot, p->foot.left + cw / 2, b, lstrlenA(b));
 }
-
-static const char *const shortnames[10] = {
-    "Help", "Ren", "View", "Edit", "Copy", "Move", "MkDir", "Del", "Ini", "Quit"
-};
-
-static const char *const keynames[10] = {
-    "Help", "Rename", "View", "Edit", "Copy", "Move", "MkDir", "Delete",
-    "Setup", "Quit"
-};
 
 static void draw_bottom(HDC dc)
 {
@@ -514,11 +556,11 @@ static void draw_bottom(HDC dc)
                    k == 9 ? keys_rc.right : keys_rc.left + (k + 1) * w,
                    keys_rc.bottom };
         SIZE sz;
-        wsprintfA(b, "%d %s", k + 1, keynames[k]);
+        wsprintfA(b, "%d %s", k + 1, str(IDS_KEY1 + k));
         /* narrow screens and wide fonts (the BIOS 8x16 one) */
         GetTextExtentPoint32A(dc, b, lstrlenA(b), &sz);
         if (sz.cx + cw > c.right - c.left)
-            wsprintfA(b, "%d %s", k + 1, shortnames[k]);
+            wsprintfA(b, "%d %s", k + 1, str(IDS_KEYSHORT1 + k));
         SetBkColor(dc, GetSysColor(COLOR_BTNFACE));
         SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
         text(dc, &c, c.left + cw / 2, b, lstrlenA(b));
@@ -576,7 +618,11 @@ static void progress(const char *what, const char *name)
 {
     MSG m;
     HDC dc;
-    wsprintfA(status, "%s %s  (Esc - stop)", what, name);
+    char f[128];
+    lcopy(f, str(IDS_PROGRESS), sizeof f);
+    if (lstrlenA(f) + lstrlenA(what) + lstrlenA(name) >= (int)sizeof status)
+        name = basename(name);
+    wsprintfA(status, f, what, name);
     dc = GetDC(hwnd);
     SelectObject(dc, font);
     draw_bottom(dc);
@@ -637,12 +683,12 @@ static int input_box(const char *title, const char *prompt, char *buf, int len)
                            cw, lh * 2, W - 2 * cw, lh + 6, w, 0, 0, 0);
     SendMessageA(edit, WM_SETFONT, (WPARAM)font, 0);
     SendMessageA(edit, EM_LIMITTEXT, len - 1, 0);
-    SendMessageA(CreateWindowA("BUTTON", "OK",
+    SendMessageA(CreateWindowA("BUTTON", str(IDS_OK),
                                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
                                W - 26 * cw, lh * 4, 12 * cw, lh + 8, w,
                                (HMENU)IDOK, 0, 0),
                  WM_SETFONT, (WPARAM)font, 0);
-    SendMessageA(CreateWindowA("BUTTON", "Cancel",
+    SendMessageA(CreateWindowA("BUTTON", str(IDS_CANCEL),
                                WS_CHILD | WS_VISIBLE | WS_TABSTOP,
                                W - 13 * cw, lh * 4, 12 * cw, lh + 8, w,
                                (HMENU)IDCANCEL, 0, 0),
@@ -679,10 +725,11 @@ static int ask(const char *text, UINT flags)
     return MessageBoxA(hwnd, text, "FM", flags);
 }
 
-static void error_box(const char *what, const char *name)
+static void error_box(UINT what, const char *name)
 {
-    char b[MAX_PATH + 128];
-    wsprintfA(b, "%s\n%s\n(error %lu)", what, name, GetLastError());
+    char b[MAX_PATH * 2 + 160];
+    DWORD err = GetLastError();     /* before str() allocates */
+    wsprintfA(b, str(IDS_ERROR), str(what), name, err);
     ask(b, MB_OK | MB_ICONEXCLAMATION);
 }
 
@@ -790,14 +837,14 @@ static void open_file(const char *dir, const char *name, const char *how)
         if (!lstrcmpiA(ext, "exe") || !lstrcmpiA(ext, "com")) {
             wsprintfA(line, "\"%s\"", path);
             if (!spawn(line, dir))
-                error_box("Cannot run", path);
+                error_box(IDS_ERR_RUN, path);
             return;
         }
         if (!lstrcmpiA(ext, "bat") || !lstrcmpiA(ext, "pif")) {
             comspec(prog, MAX_PATH);
             wsprintfA(line, "%s /C \"%s\"", prog, path);
             if (!spawn(line, dir))
-                error_box("Cannot run", path);
+                error_box(IDS_ERR_RUN, path);
             return;
         }
         /* FM.INI [Open] ext=program, then the registry */
@@ -807,9 +854,7 @@ static void open_file(const char *dir, const char *name, const char *how)
         else if (reg_assoc(ext, b, sizeof b))
             subst(line, b, path);
         else {
-            wsprintfA(b, "No program opens .%s files.\n"
-                         "Add a line %s=PROGRAM.EXE to the [Open] section of\n%s",
-                      ext, ext, ini);
+            wsprintfA(b, str(IDS_NO_PROGRAM), ext, ext, ini);
             ask(b, MB_OK | MB_ICONINFORMATION);
             return;
         }
@@ -822,7 +867,7 @@ static void open_file(const char *dir, const char *name, const char *how)
         subst(line, prog, path);
     }
     if (!spawn(line, dir))
-        error_box("Cannot start", line);
+        error_box(IDS_ERR_START, line);
 }
 
 static void run_command(void)
@@ -855,7 +900,7 @@ static void run_command(void)
             cmd[0] = 0;
             set_title();
         } else
-            error_box("No such folder", np);
+            error_box(IDS_ERR_NOFOLDER, np);
         redraw();
         return;
     }
@@ -865,7 +910,7 @@ static void run_command(void)
         comspec(prog, MAX_PATH);
         wsprintfA(line, "%s /K %s", prog, a);
         if (!spawn(line, p->path)) {
-            error_box("Cannot run", a);
+            error_box(IDS_ERR_RUN, a);
             return;
         }
     }
@@ -890,9 +935,8 @@ static int copy_file(const char *src, const char *dst)
     attr = GetFileAttributesA(dst);
     if (attr != 0xFFFFFFFF) {
         if (!overwrite) {
-            char b[MAX_PATH + 160];
-            wsprintfA(b, "%s already exists.\n\nYes: overwrite all existing files\n"
-                         "No: skip existing files\nCancel: stop", dst);
+            char b[MAX_PATH + 512];
+            wsprintfA(b, str(IDS_EXISTS), dst);
             switch (ask(b, MB_YESNOCANCEL | MB_ICONQUESTION)) {
             case IDYES: overwrite = 1; break;
             case IDNO: overwrite = 2; break;
@@ -903,7 +947,7 @@ static int copy_file(const char *src, const char *dst)
             return 1;
         SetFileAttributesA(dst, FILE_ATTRIBUTE_NORMAL);
     }
-    progress("Copying", src);
+    progress(str(IDS_COPYING), src);
     in = CreateFileA(src, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING,
                      FILE_FLAG_SEQUENTIAL_SCAN, 0);
     if (in == INVALID_HANDLE_VALUE)
@@ -926,7 +970,7 @@ static int copy_file(const char *src, const char *dst)
             break;
         }
         if (n == 65536)
-            progress("Copying", src);
+            progress(str(IDS_COPYING), src);
         if (cancel) {
             ok = 0;
             break;
@@ -962,7 +1006,7 @@ static int copy_tree(const char *src, const char *dst)
         return 0;
     if (!(attr & FILE_ATTRIBUTE_DIRECTORY))
         return copy_file(src, dst);
-    progress("Copying", src);
+    progress(str(IDS_COPYING), src);
     if (!CreateDirectoryA(dst, 0) && GetFileAttributesA(dst) == 0xFFFFFFFF)
         return 0;
     if (!join(mask, src, "*.*"))
@@ -980,7 +1024,7 @@ static int copy_tree(const char *src, const char *dst)
         }
         if (!copy_tree(s, d)) {
             if (!cancel)
-                error_box("Cannot copy", s);
+                error_box(IDS_ERR_COPY, s);
             ok = 0;
         }
     } while (!cancel && FindNextFileA(h, &fd));
@@ -1000,7 +1044,7 @@ static int delete_tree(const char *path)
 
     if (attr == 0xFFFFFFFF)
         return 0;
-    progress("Deleting", path);
+    progress(str(IDS_DELETING), path);
     if (attr & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))
         SetFileAttributesA(path, attr & FILE_ATTRIBUTE_DIRECTORY ? FILE_ATTRIBUTE_DIRECTORY
                                                                    : FILE_ATTRIBUTE_NORMAL);
@@ -1072,7 +1116,7 @@ static int *sel_buf(PANEL *p)
 static void copy_move(int move)
 {
     PANEL *p = &panel[active], *o = &panel[!active];
-    char dest[MAX_PATH], b[MAX_PATH + 64], s[MAX_PATH], d[MAX_PATH];
+    char dest[MAX_PATH], b[MAX_PATH + 256], s[MAX_PATH], d[MAX_PATH];
     int *list = sel_buf(p), n, i, single;
 
     if (!list)
@@ -1084,11 +1128,11 @@ static void copy_move(int move)
     }
     single = n == 1;
     if (single)
-        wsprintfA(b, "%s \"%s\" to:", move ? "Move" : "Copy", NAME(p, list[0]));
+        wsprintfA(b, str(move ? IDS_MOVE_ONE : IDS_COPY_ONE), NAME(p, list[0]));
     else
-        wsprintfA(b, "%s %d items to:", move ? "Move" : "Copy", n);
+        wsprintfA(b, str(move ? IDS_MOVE_MANY : IDS_COPY_MANY), n);
     lcopy(dest, o->path, MAX_PATH);
-    if (!input_box(move ? "Move" : "Copy", b, dest, MAX_PATH)) {
+    if (!input_box(str(move ? IDS_MOVE : IDS_COPY), b, dest, MAX_PATH)) {
         HeapFree(heap, 0, list);
         return;
     }
@@ -1109,7 +1153,7 @@ static void copy_move(int move)
         int into = da != 0xFFFFFFFF && (da & FILE_ATTRIBUTE_DIRECTORY);
         if (!into && !single) {
             if (!CreateDirectoryA(dest, 0)) {
-                error_box("Cannot create folder", dest);
+                error_box(IDS_ERR_MKDIR, dest);
                 HeapFree(heap, 0, list);
                 return;
             }
@@ -1129,20 +1173,19 @@ static void copy_move(int move)
             if (!lstrcmpiA(s, d))
                 continue;
             if (inside(s, d)) {
-                char q[MAX_PATH + 64];
-                wsprintfA(q, "Cannot put a folder into itself:\n%s", s);
+                char q[MAX_PATH + 256];
+                wsprintfA(q, str(IDS_INTO_ITSELF), s);
                 ask(q, MB_OK | MB_ICONEXCLAMATION);
                 continue;
             }
             if (move) {
                 DWORD ta = GetFileAttributesA(d);
-                progress("Moving", s);
+                progress(str(IDS_MOVING), s);
                 if (ta != 0xFFFFFFFF && !(ta & FILE_ATTRIBUTE_DIRECTORY) &&
                     !(p->e[list[i]].attr & FILE_ATTRIBUTE_DIRECTORY)) {
                     if (!overwrite) {
-                        char q[MAX_PATH + 160];
-                        wsprintfA(q, "%s already exists.\n\nYes: overwrite all existing files\n"
-                                     "No: skip existing files\nCancel: stop", d);
+                        char q[MAX_PATH + 512];
+                        wsprintfA(q, str(IDS_EXISTS), d);
                         switch (ask(q, MB_YESNOCANCEL | MB_ICONQUESTION)) {
                         case IDYES: overwrite = 1; break;
                         case IDNO: overwrite = 2; break;
@@ -1162,7 +1205,7 @@ static void copy_move(int move)
             if (ok)
                 p->e[list[i]].mark = 0;
             else if (!cancel)
-                error_box(move ? "Cannot move" : "Cannot copy", s);
+                error_box(move ? IDS_ERR_MOVE : IDS_ERR_COPY, s);
         }
         end_op();
     }
@@ -1173,7 +1216,7 @@ static void copy_move(int move)
 static void delete_sel(void)
 {
     PANEL *p = &panel[active];
-    char b[MAX_PATH + 64], s[MAX_PATH];
+    char b[MAX_PATH + 256], s[MAX_PATH];
     int *list = sel_buf(p), n, i;
 
     if (!list)
@@ -1181,15 +1224,14 @@ static void delete_sel(void)
     n = selection(p, list, p->n);
     if (n) {
         if (n == 1)
-            wsprintfA(b, "Delete \"%s\"%s?", NAME(p, list[0]),
-                      ISDIR(p, list[0]) ? " with everything in it" : "");
+            wsprintfA(b, str(ISDIR(p, list[0]) ? IDS_DEL_DIR : IDS_DEL_FILE), NAME(p, list[0]));
         else
-            wsprintfA(b, "Delete %d items?", n);
+            wsprintfA(b, str(IDS_DEL_MANY), n);
         if (ask(b, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES) {
             begin_op();
             for (i = 0; i < n && !cancel; i++)
                 if (join(s, p->path, NAME(p, list[i])) && !delete_tree(s) && !cancel)
-                    error_box("Cannot delete", s);
+                    error_box(IDS_ERR_DELETE, s);
             end_op();
         }
     }
@@ -1202,10 +1244,10 @@ static void make_dir(void)
     PANEL *p = &panel[active];
     char name[MAX_PATH], path[MAX_PATH];
     name[0] = 0;
-    if (!input_box("New folder", "Create folder:", name, MAX_PATH))
+    if (!input_box(str(IDS_NEWDIR), str(IDS_NEWDIR_PROMPT), name, MAX_PATH))
         return;
     if (!join(path, p->path, name) || !CreateDirectoryA(path, 0)) {
-        error_box("Cannot create folder", name);
+        error_box(IDS_ERR_MKDIR, name);
         return;
     }
     load_dir(p, basename(name));
@@ -1221,12 +1263,12 @@ static void rename_cur(void)
     if (p->cur >= p->n || ISUP(p, p->cur))
         return;
     lcopy(name, NAME(p, p->cur), MAX_PATH);
-    if (!input_box("Rename", "New name:", name, MAX_PATH))
+    if (!input_box(str(IDS_RENAME), str(IDS_RENAME_PROMPT), name, MAX_PATH))
         return;
     if (!join(s, p->path, NAME(p, p->cur)) || !join(d, p->path, name))
         return;
     if (!MoveFileA(s, d)) {
-        error_box("Cannot rename", s);
+        error_box(IDS_ERR_RENAME, s);
         return;
     }
     load_dir(p, name);
@@ -1250,7 +1292,7 @@ static void enter(void)
         set_path(p, np, child);
     } else if (ISDIR(p, p->cur)) {
         if (join(np, p->path, NAME(p, p->cur)) && !set_path(p, np, 0))
-            error_box("Cannot open folder", np);
+            error_box(IDS_ERR_OPENDIR, np);
     } else
         open_file(p->path, NAME(p, p->cur), "open");
     fix_scroll(p);
@@ -1295,7 +1337,7 @@ static void change_drive(int k, int letter)
         GetPrivateProfileStringA("Drives", key, np, cur, MAX_PATH, ini);
     }
     if (!set_path(&panel[k], cur, 0) && !set_path(&panel[k], np, 0))
-        error_box("Drive is not ready", np);
+        error_box(IDS_ERR_DRIVE, np);
     active = k;
     fix_scroll(&panel[k]);
     set_title();
@@ -1312,23 +1354,7 @@ static void move_cursor(int to)
 
 static void show_help(void)
 {
-    ask("FM - win98rw file manager\n\n"
-        "Tab\tother panel\n"
-        "Enter\topen folder, run program, open file\n"
-        "Backspace\tfolder up\n"
-        "Insert, Space\tmark\n"
-        "F2\trename\n"
-        "F3 / F4\tview / edit (NOTEPAD unless set in FM.INI)\n"
-        "F5 / F6\tcopy / move to the other panel\n"
-        "F7\tnew folder\n"
-        "F8, Del\tdelete\n"
-        "F9\tedit FM.INI (programs for file types)\n"
-        "F10, Alt+X\tquit\n"
-        "Alt+F1 / Alt+F2\tdrive of the left / right panel\n"
-        "Ctrl+R\treread\n"
-        "Ctrl+Enter\tname to the command line\n"
-        "Typing goes to the command line; Enter runs it.",
-        MB_OK | MB_ICONINFORMATION);
+    ask(str(IDS_HELP), MB_OK | MB_ICONINFORMATION);
 }
 
 static void fkey(int k)
@@ -1353,7 +1379,7 @@ static void fkey(int k)
         GetPrivateProfileStringA("Programs", "edit", "NOTEPAD.EXE", prog, MAX_PATH, ini);
         subst(line, prog, ini);
         if (!spawn(line, 0))
-            error_box("Cannot start", line);
+            error_box(IDS_ERR_START, line);
         break;
     }
     case 10: DestroyWindow(hwnd); break;
@@ -1584,9 +1610,7 @@ static LRESULT CALLBACK wnd_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
         if ((wp == VK_F1 || wp == VK_F2) && (lp & (1 << 29))) {
             drive_mode = wp == VK_F2;
             drives_mask = GetLogicalDrives();
-            lcopy(status, drive_mode ? "Right panel drive: press a letter (Esc - cancel)"
-                                     : "Left panel drive: press a letter (Esc - cancel)",
-                  sizeof status);
+            lcopy(status, str(drive_mode ? IDS_DRIVE_RIGHT : IDS_DRIVE_LEFT), sizeof status);
             redraw();
             return 0;
         }
@@ -1652,10 +1676,28 @@ static void init_font(void)
     GetTextMetricsA(dc, &tm);
     lh = tm.tmHeight + 2;
     cw = tm.tmAveCharWidth ? tm.tmAveCharWidth : 7;
-    GetTextExtentPoint32A(dc, "99999999K", 9, &sz);
-    size_w = sz.cx + cw;
-    GetTextExtentPoint32A(dc, "00.00.00 00:00", 14, &sz);
-    date_w = sz.cx + cw;
+    /* the size column fits the widest of its texts in this language */
+    {
+        static const UINT ids[] = { IDS_UP, IDS_DIR, IDS_SIZE_HUGE };
+        static const SYSTEMTIME wide = { 2000, 12, 4, 28, 22, 58, 0, 0 };
+        char b[32];
+        int k;
+        fmt_size(b, 0xFFFFFFFE);
+        GetTextExtentPoint32A(dc, b, lstrlenA(b), &sz);
+        size_w = sz.cx;
+        GetTextExtentPoint32A(dc, "99999999", 8, &sz);
+        if (sz.cx > size_w)
+            size_w = sz.cx;
+        for (k = 0; k < 3; k++) {
+            GetTextExtentPoint32A(dc, str(ids[k]), lstrlenA(str(ids[k])), &sz);
+            if (sz.cx > size_w)
+                size_w = sz.cx;
+        }
+        size_w += cw;
+        fmt_systime(b, &wide);
+        GetTextExtentPoint32A(dc, b, lstrlenA(b), &sz);
+        date_w = sz.cx + cw;
+    }
     SelectObject(dc, old);
     ReleaseDC(0, dc);
 }

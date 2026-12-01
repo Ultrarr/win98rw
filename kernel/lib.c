@@ -1,20 +1,29 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "kernel.h"
 
+/* A dword at a time, as on every CPU from the 386 on that is the fastest
+ * simple loop (REP STOSD/MOVSD); the last 0-3 bytes one by one. */
 void *memset(void *d, int c, u32 n)
 {
-    u8 *p = d;
-    while (n--)
-        *p++ = (u8)c;
+    u32 v = (u8)c * 0x01010101u, a, b;
+    __asm__ volatile("rep stosl\n\t"
+                     "movl %4, %%ecx\n\t"
+                     "rep stosb"
+                     : "=&D"(a), "=&c"(b)
+                     : "0"(d), "1"(n >> 2), "r"(n & 3), "a"(v)
+                     : "memory");
     return d;
 }
 
 void *memcpy(void *d, const void *s, u32 n)
 {
-    u8 *p = d;
-    const u8 *q = s;
-    while (n--)
-        *p++ = *q++;
+    u32 a, b, c;
+    __asm__ volatile("rep movsl\n\t"
+                     "movl %5, %%ecx\n\t"
+                     "rep movsb"
+                     : "=&D"(a), "=&S"(b), "=&c"(c)
+                     : "0"(d), "1"(s), "r"(n & 3), "2"(n >> 2)
+                     : "memory");
     return d;
 }
 

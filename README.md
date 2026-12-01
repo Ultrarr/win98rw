@@ -1,86 +1,87 @@
 # win98rw
 
-An open, compilable operating system aiming at binary compatibility with
-Windows 95/98 applications and drivers (including VxD), while using less CPU
-and RAM than the original. Targets: 486 to Pentium III class PCs (Intel, AMD,
-Transmeta), tested on a collection of retro laptops.
+Открытая операционная система, совместимая с Windows 95/98 на уровне
+двоичных файлов: драйверов (VxD, 16-битных драйверов дисплея) и
+приложений (DOS, Win32). Собирается из исходников целиком. Главное
+отличие от оригинала: меньше расход памяти и процессора. Целевые машины:
+от 486 до Pentium III (Intel, AMD, Transmeta Crusoe); проверяется на
+коллекции старых ноутбуков ([docs/HARDWARE.md](docs/HARDWARE.md)).
 
-Status: **step 3, first VxDs load.** `W98RW.COM`
-starts from DOS like WIN.COM, loads the kernel `W98RW.SYS` to 1 MiB and
-jumps to it. The kernel sets up paging (kernel at 0xC0100000, as in 9x),
-interrupts and memory management, then lets DOS continue inside VM 1 in
-virtual 8086 mode, reflecting software interrupts and hardware IRQs. It
-provides XMS 3.0 (no HIMEM.SYS needed), a DPMI 0.9 host (DOS/4GW programs
-run), and further DOS VMs like the DOS boxes of 9x: `NEWVM` starts a
-command or a shell in a new VM, Ctrl+Alt+F1..F8 switch screens. For
-the GUI a DOS VM can run in a window (the GUI reads its text screen and
-types into it) or full screen, switched with Alt+Enter as in 9x. Each VM
-has its own timer, interrupt controller, keyboard queue and text screen;
-DOS calls are shared between VMs as DOSMGR does, and DMA from a VM is
-translated to its memory. `W98RW file.VXD ...` loads static VxDs (LE
-format): the kernel applies their fixups, links their `INT 20h` service
-calls, sends them the init messages and provides the first VMM services
-(VM handles and control blocks, V86 interrupt hooks, I/O trapping, heap,
-pages, V86 API entry points, nested V86 execution). VPICD and VDMAD are
-built into the kernel: a VxD can take over an IRQ or a DMA channel and
-pass its interrupts on to a VM. So are VXDLDR (dynamic VxDs), V86MMGR's
-translation buffer and a small CONFIGMG and MMDEVLDR: with
-`BLASTER` set, the Windows 98 Sound Blaster 16 driver (`SB16.VXD` from a
-licensed copy) gets its card as a Plug and Play device node and DOS games
-in a DOS box play sound through it.
-Windows 98 reference measurements: [docs/BASELINE.md](docs/BASELINE.md).
+## Что уже работает
 
-## Build and test
+Система стартует из DOS, как Windows 98 из `WIN.COM`:
 
-Nothing needs to be installed on your own computer except Docker:
+- **Ядро вместо VMM32.** `W98RW.COM` загружает ядро `W98RW.SYS` на 1 МиБ.
+  Ядро включает страничную память (ядро в 0xC0100000, как в 9x) и
+  продолжает DOS в VM 1 в режиме V86. Встроены XMS 3.0 (HIMEM.SYS не
+  нужен), хост DPMI 0.9 (работают программы на DOS/4GW), несколько DOS-машин
+  со своими таймером, контроллером прерываний, клавиатурой и экраном.
+- **Драйверы VxD Windows 98.** Загрузчик LE, сервисы VMM, встроенные VPICD,
+  VDMAD, VXDLDR, V86MMGR, CONFIGMG, MMDEVLDR и VDD. Настоящий `SB16.VXD`
+  из Windows 98 получает карту как устройство Plug and Play, и DOS-игры
+  в DOS-окне играют звук через него.
+- **Реестр как в Windows 98.** Файлы `SYSTEM.DAT`/`USER.DAT` в формате 98,
+  один реестр на ядро, драйверы и программы; `SYSTEM.INI`; установка
+  драйверов из INF (`DRVINST.EXE`); `REGEDIT.EXE` с окном как в 98.
+- **Win32.** Свои `KERNEL32.DLL`, `MSVCRT.DLL`, `GDI32.DLL`, `USER32.DLL`,
+  `ADVAPI32.DLL`: процессы со своими адресными пространствами, консоль,
+  окна, меню, диалоги, ресурсы, стандартные элементы управления,
+  8-битная графика через VBE.
+- **Оболочка и программы.** `SHELL.EXE` (рабочий стол, панель задач,
+  меню «Пуск»), файловый менеджер `FM.EXE`, панель управления
+  `CONTROL.EXE`, окно MS-DOS `DOSPRMPT.EXE`.
+- **Родные драйверы дисплея Windows 98 (начало).** `W16HOST.DLL`
+  загружает 16-битные NE-драйверы, встроенные KERNEL и DIBENG; VDD в
+  ядре принимает mini-VDD. Первая цель: драйвер Cirrus из Windows 98.
+
+Подробный статус, текущие работы и планы: [docs/PLAN.md](docs/PLAN.md).
+Устройство кода: [docs/STRUCTURE.md](docs/STRUCTURE.md). Все документы:
+[docs/README.md](docs/README.md).
+
+## Сборка и тесты
+
+На своём компьютере нужен только Docker:
 
     docker build -t win98rw-tools .
     docker run --rm -v "$PWD:/src" -w /src win98rw-tools make test
 
-The image builds its compilers from source the first time (about half an
-hour; versions in `scripts/toolchain.env`): GCC 16.2 and binutils 2.47 for
-`i686-elf` (kernel) and for `i686-w64-mingw32` with mingw-w64 14.0 against
-MSVCRT.DLL (Win32 side, defaulting to the 486), NASM 3.02, and QEMU 11.1
-for the tests (`scripts/qemu.env`).
+При первой сборке образ собирает компиляторы из исходников (около
+получаса; версии в `scripts/toolchain.env` и `scripts/qemu.env`):
+GCC 16.2 и binutils 2.47 для `i686-elf` (ядро, VxD) и для
+`i686-w64-mingw32` с mingw-w64 14.0 (Win32, по умолчанию `-march=i486`),
+NASM 3.02 и QEMU 11.1 для тестов.
 
-`make test` builds the pinned FreeDOS kernel from
-[freedos-libretto](https://github.com/RabbitRu/freedos-libretto), assembles
-the loader and the kernel, makes two boot floppies in `build/` and boots `test.img` in QEMU as
-a 486/20 MiB, Pentium MMX/32 MiB and Pentium III/64 MiB machine.
+`make test` собирает FreeDOS из
+[freedos-libretto](https://github.com/RabbitRu/freedos-libretto),
+загрузчик, ядро, Win32-часть и программы, делает две загрузочные дискеты
+и тестовый жёсткий диск в `build/` и запускает `test.img` (с IDE-диском)
+в QEMU в трёх конфигурациях:
+486/20 МиБ, Pentium MMX/32 МиБ, Pentium III/64 МиБ. `make hosttest`
+отдельно гоняет модульные тесты реестра, INI и установщика драйверов на
+хосте. Что проверяет каждый тест: [docs/STRUCTURE.md](docs/STRUCTURE.md#тесты).
 
-GitHub Actions does the same on every push and uploads the images as the
-`win98rw-images` artifact. See [docs/TESTING.md](docs/TESTING.md) for manual
-testing in 86Box and on real hardware.
+`make bench` загружает `bench.img` до рабочего стола на тех же трёх
+машинах с детерминированными часами QEMU и сравнивает время загрузки,
+память, нагрузку ЦП в простое и время запуска программ с Windows 98
+([docs/BENCH.md](docs/BENCH.md)).
 
-## Layout
+GitHub Actions делает и то и другое на каждый push и PR, выкладывает
+дискеты артефактом `win98rw-images` и показывает таблицу скорости в
+summary прогона. Как попробовать их в 86Box и на настоящем
+ноутбуке: [docs/TESTING.md](docs/TESTING.md).
 
-| Path | Contents |
-| --- | --- |
-| `loader/` | DOS loader (`W98RW.COM`), NASM |
-| `kernel/` | Kernel (`W98RW.SYS`): C and NASM, GCC for i486 |
-| `tests/` | DOS test programs run in QEMU (V86, XMS, PIC, DPMI, VMs, VxD, sound, Win32) and `TESTVXD.VXD`; `host/` unit tests, `drivers/` a test INF |
-| `common/` | Registry tree, its files (`SYSTEM.DAT`/`USER.DAT` as in Windows 98, REGEDIT4 text, `regstore` for the tools) and INI files, shared by the kernel and the tools |
-| `tools/control/` | `CONTROL.EXE`: control panel (display, sound, mouse, drivers) |
-| `tools/drvinst/` | `DRVINST.EXE`: installs drivers from Windows 95/98 INF files |
-| `w16/` | Win16 host for native 16-bit drivers: `W16HOST.DLL` (NE loader, KERNEL and DIBENG entry points), docs/cleanroom/win16-display.md |
-| `w32/` | Win32 layer: `W32RUN.COM`, our `KERNEL32.DLL`, `MSVCRT.DLL`, `GDI32.DLL`, `USER32.DLL` and `ADVAPI32.DLL` (MinGW), `REGEDIT.EXE` |
-| `tools/mkreg/` | Windows 98 registry files (SYSTEM.DAT, USER.DAT) from .REG text and back (host) |
-| `apps/fm/` | `FM.EXE`, the two-panel file manager used instead of Explorer |
-| `apps/dosprmpt/` | `DOSPRMPT.EXE`/`.DLL`, the MS-DOS Prompt: a DOS VM in a window, Alt+Enter full screen |
-| `tools/newvm/` | `NEWVM.COM`: start a command or shell in a new DOS VM |
-| `tools/mkvxd.py` | Turns a linked ELF file into an LE VxD (for our own VxDs) |
-| `shell/` | Desktop shell `SHELL.EXE`: desktop, taskbar, Start menu (`SHELL.INI`) |
-| `tools/w32probe/` | Win32 probe for memory and boot measurements |
-| `scripts/` | FreeDOS base, image creation, QEMU tests, host packages |
-| `docs/PLAN.md` | Project plan and progress |
-| `docs/BASELINE.md` | Windows 98 reference measurements |
-| `docs/HARDWARE.md` | Test laptops and target tiers |
-| `docs/TESTING.md` | Manual test guide |
-| `docs/directx/` | DirectX 1 to 9: components, driver model, chips, implementation plan |
+## Правила
 
-## License
+- **Clean-room.** Ни байта кода Microsoft: никакого дизассемблирования,
+  декомпиляции или дампов их файлов. Можно документацию DDK/SDK,
+  открытые проекты и наблюдаемое поведение. Подробно:
+  [docs/CLEANROOM.md](docs/CLEANROOM.md).
+- **Файлы Microsoft не хранятся** ни в репозитории, ни в артефактах CI.
+  Windows 98 используется только локально, как эталон для сравнения
+  ([docs/BENCH.md](docs/BENCH.md), в репозитории только цифры) и источник драйверов для проверки.
+- **Тулчейн** всегда самых свежих релизных версий.
 
-GPL-2.0-or-later (see `LICENSE`). Code reused from FreeDOS, Wine or ReactOS
-keeps its original notices. No Microsoft files are stored in this repository
-or published in CI artifacts; a Windows 98 installation is used only locally,
-as a reference for measurements.
+## Лицензия
+
+GPL-2.0-or-later (см. `LICENSE`). Код, взятый из FreeDOS, Wine или ReactOS,
+сохраняет свои уведомления об авторстве.

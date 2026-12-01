@@ -71,6 +71,10 @@ u32 mm_largest_free_run(void);
 void mm_map_vm(uptr lin, u32 phys);
 void mm_map_user(uptr lin, u32 phys, int writable);
 u32 mm_unmap(uptr lin);                     /* returns the frame, or 0 */
+void mm_map_demand(uptr lin, int writable); /* a zero page on first touch */
+int mm_demand_fault(uptr lin);              /* #PF: 1 if handled */
+extern volatile u32 irq_events;            /* hardware interrupts but the timer (cpu.c) */
+u32 mm_phys_free_frames(void);              /* holding nothing now (with promised ones) */
 
 /* mm.c: kernel mappings for VxDs */
 void mm_map_pt(uptr lin, u32 pt);           /* a 4 MiB alias of a page table (0: unmap) */
@@ -160,6 +164,7 @@ void vm_irq0(struct regs *r);
 void vm_irq1(struct regs *r);
 void vm_irq_kernel(u32 irq);                /* an IRQ while ring-0 code waits */
 int vm_nm(struct regs *r);                  /* #NM: lazy FPU switch */
+void vm_fpu_switch(u8 *save, u8 *save_valid, const u8 *load, u8 load_valid);
 void vm_yield(struct regs *r);
 int vm_dos_gate(struct regs *r, u8 fn, u32 rewind);
 int vm_int28(struct regs *r);
@@ -177,6 +182,8 @@ int vtd_tick(struct vm *v);                 /* 1 if the VM's timer fired */
 void vtd_recalc(void);
 extern u32 vtd_real_period;
 u32 vtd_ms(void);                           /* milliseconds since boot */
+u32 vtd_ms_seen(void);                      /* vtd_ms's last value: no PIT read */
+u64 vtd_counts(void);                       /* PIT counts since boot */
 
 /* vdmad.c */
 void vdmad_init(void);
@@ -200,6 +207,7 @@ int vmm_v86_break(struct regs *r);              /* vmm.c: 1 if a VxD breakpoint 
 void dpmi_init(void);
 int dpmi_trap(struct regs *r);              /* fault/INT from a ring 3 client */
 int dpmi_irq(struct regs *r, u8 vec);       /* IRQ while the client runs */
+void dpmi_preempt(struct regs *r);          /* timer: switch client threads */
 int dpmi_int2f(struct regs *r);             /* INT 2Fh AX=1687h */
 void dpmi_v86_int(struct regs *r, u8 vec);  /* INT n from V86 code */
 extern int dpmi_active;
@@ -222,6 +230,13 @@ int vpicd_eoi(u32 port, u8 v);              /* 1 if the VM's EOI was virtual */
 u8 vpicd_mask_read(u32 n, u8 hw);           /* VM reads a PIC mask register */
 u8 vpicd_mask_write(u32 n, u8 v);           /* VM writes it; returns what goes to the PIC */
 void vpicd_vm_created(struct vm *v, const struct vm *parent);
+void vpicd_kernel_line(u32 irq, int on);    /* kdrv.c takes or gives back an IRQ */
+int vpicd_line_busy(u32 irq);               /* a VxD or a VM owns it */
+
+/* kdrv.c: services for ring-3 drivers (vendor API 400h-40Fh) */
+int kdrv_irq(u32 irq);                      /* 1 if a driver took the IRQ */
+void kdrv_vendor_call(struct regs *r);
+void kdrv_client_gone(void);
 
 /* xms.c */
 void xms_init(void);

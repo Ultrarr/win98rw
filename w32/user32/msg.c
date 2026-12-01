@@ -23,10 +23,10 @@
 
 #define QLEN 512
 static MSG q[QLEN];
-static DWORD qpid[QLEN];            /* the process each message is for */
+static DWORD qpid[QLEN], qtid[QLEN];   /* the process and thread each message is for */
 static int qhead, qlen;
 #define MAX_QUITS 16
-static struct { DWORD pid; int code; } quits[MAX_QUITS];   /* PostQuitMessage */
+static struct { DWORD pid, tid; int code; } quits[MAX_QUITS];   /* PostQuitMessage */
 static DWORD last_time;
 static POINT last_pos;
 int mouse_x, mouse_y, mouse_ok, cursor_count;
@@ -59,16 +59,51 @@ static u8 bios_flags(void)
     return v;
 }
 
-void post(HWND h, UINT m, WPARAM wp, LPARAM lp)
+/* KERNEL32's W98RW_Wake and W98RW_WaitMessage: a thread whose GetMessage
+ * has nothing to do waits without being run until something happens for
+ * it, so it costs nothing while other threads work. Whatever makes work
+ * for another thread wakes it: a message posted or sent to it, its
+ * windows invalidated, a timer set. */
+static void (WINAPI *k32_wake)(DWORD);
+static DWORD (WINAPI *k32_waitmsg)(DWORD);
+static void link_wait(void)
+{
+    static int looked;
+    if (looked)
+        return;
+    looked = 1;
+    HMODULE k = GetModuleHandleA("KERNEL32.DLL");
+    k32_wake = (void *)GetProcAddress(k, "W98RW_Wake");
+    k32_waitmsg = (void *)GetProcAddress(k, "W98RW_WaitMessage");
+}
+
+void wake(DWORD tid)
+{
+    link_wait();
+    if (k32_wake && tid != MET())
+        k32_wake(tid);
+}
+
+static void post_to(HWND h, DWORD pid, DWORD tid, UINT m, WPARAM wp, LPARAM lp)
 {
     if (qlen == QLEN)
         return;
-    struct wnd *w = h ? W(h) : NULL;
-    qpid[(qhead + qlen) % QLEN] = w ? w->pid : ME();
+    wake(tid);
+    qpid[(qhead + qlen) % QLEN] = pid;
+    qtid[(qhead + qlen) % QLEN] = tid;
     MSG *x = &q[(qhead + qlen++) % QLEN];
     x->hwnd = h; x->message = m; x->wParam = wp; x->lParam = lp;
     x->time = GetTickCount();
     x->pt.x = mouse_x; x->pt.y = mouse_y;
+}
+
+void post(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    struct wnd *w = h ? W(h) : NULL;
+    if (w && w->tid)
+        post_to(h, w->pid, w->tid, m, wp, lp);
+    else                            /* the desktop's (or a thread message): ours */
+        post_to(h, ME(), MET(), m, wp, lp);
 }
 
 EXPORT BOOL WINAPI PostMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
@@ -86,25 +121,34 @@ EXPORT BOOL WINAPI PostMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
     post(h, m, wp, lp);
     return TRUE;
 }
-EXPORT BOOL WINAPI PostThreadMessageA(DWORD t, UINT m, WPARAM wp, LPARAM lp) { post(NULL, m, wp, lp); return TRUE; }
+EXPORT BOOL WINAPI PostThreadMessageA(DWORD t, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (qlen == QLEN) {
+        SetLastError(ERROR_NOT_ENOUGH_QUOTA);
+        return FALSE;
+    }
+    post_to(NULL, t == MET() ? ME() : 0, t, m, wp, lp);
+    return TRUE;
+}
 EXPORT void WINAPI PostQuitMessage(int code)
 {
     int k = -1;
     for (int i = 0; i < MAX_QUITS; i++)
-        if (quits[i].pid == ME() || (!quits[i].pid && k < 0))
+        if (quits[i].tid == MET() || (!quits[i].tid && k < 0))
             k = i;
     if (k >= 0) {
         quits[k].pid = ME();
+        quits[k].tid = MET();
         quits[k].code = code;
     }
 }
 
 static int in_send;                 /* inside a message from another process */
 
-static int quit_of(DWORD pid)
+static int quit_of(DWORD tid)
 {
     for (int i = 0; i < MAX_QUITS; i++)
-        if (quits[i].pid == pid)
+        if (quits[i].tid == tid)
             return i;
     return -1;
 }
@@ -149,7 +193,8 @@ EXPORT BOOL WINAPI ReplyMessage(LRESULT r) { return FALSE; }
 enum { X_FREE, X_WAIT, X_TAKEN, X_DONE };
 static struct xmsg {
     int state;
-    DWORD from, to;
+    DWORD from, to;                 /* threads */
+    DWORD from_p, to_p;             /* and their processes */
     HWND h;
     UINT m;
     WPARAM wp;
@@ -158,6 +203,7 @@ static struct xmsg {
     int orphan;                     /* the sender has ended */
 } xq[MAX_XMSG];
 static void yield(void);
+static void wait_for(int use_timers);
 
 /* a copy in the shared heap of what lp points to, for the messages whose
  * lParam is a pointer; copied back after the call */
@@ -223,7 +269,7 @@ static void unmarshal(UINT m, WPARAM wp, LPARAM lp, LPARAM copy, int n)
 /* messages other processes sent to this one: called where it waits */
 static void take_sent(void)
 {
-    DWORD me = ME();
+    DWORD me = MET();
     for (int i = 0; i < MAX_XMSG; i++) {
         struct xmsg *x = &xq[i];
         if (x->state != X_WAIT || x->to != me)
@@ -235,6 +281,7 @@ static void take_sent(void)
         in_send--;
         x->r = r;
         x->state = x->orphan ? X_FREE : X_DONE;
+        wake(x->from);
     }
 }
 
@@ -259,8 +306,10 @@ LRESULT xsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp)
     }
     int n = IS_PRIVATE(lp) ? xsize(m, wp, lp) : 0;
     LPARAM copy = n ? marshal(m, wp, lp, n) : 0;
-    x->from = ME();
-    x->to = w->pid;
+    x->from = MET();
+    x->to = w->tid;
+    x->from_p = ME();
+    x->to_p = w->pid;
     x->h = w->h;
     x->m = m;
     x->wp = wp;
@@ -268,8 +317,9 @@ LRESULT xsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp)
     x->r = 0;
     x->orphan = 0;
     x->state = X_WAIT;
+    wake(x->to);
     while (x->state != X_DONE)
-        yield();                    /* takes messages sent to us meanwhile */
+        wait_for(0);                /* takes messages sent to us meanwhile */
     LRESULT r = x->r;
     x->state = X_FREE;
     if (copy)
@@ -280,7 +330,7 @@ LRESULT xsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp)
 /* --------------------------------------------------------------- timers */
 
 #define MAX_TIMERS 64
-static struct timer { HWND h; UINT_PTR id; UINT ms; DWORD due; TIMERPROC fn; int used; DWORD pid; } timers[MAX_TIMERS];
+static struct timer { HWND h; UINT_PTR id; UINT ms; DWORD due; TIMERPROC fn; int used; DWORD pid, tid; } timers[MAX_TIMERS];
 static UINT_PTR next_tid = 0x7F00;
 
 EXPORT UINT_PTR WINAPI SetTimer(HWND h, UINT_PTR id, UINT ms, TIMERPROC fn)
@@ -303,7 +353,10 @@ EXPORT UINT_PTR WINAPI SetTimer(HWND h, UINT_PTR id, UINT ms, TIMERPROC fn)
         id = next_tid++;
     struct timer *t = &timers[free_i];
     t->h = h; t->id = id; t->ms = ms; t->fn = fn; t->used = 1; t->pid = ME();
+    struct wnd *tw = h ? W(h) : NULL;
+    t->tid = tw && tw->tid ? tw->tid : MET();
     t->due = GetTickCount() + ms;
+    wake(t->tid);                   /* its wait may end earlier now */
     return h ? (id ? id : 1) : id;
 }
 
@@ -386,8 +439,13 @@ static struct wnd *key_target(void)
     return NULL;
 }
 
+void kbd_shift_state(u8 fl, int key);   /* kbd.c */
+u8 kbd_char(u8 scan, u8 ch, u8 fl);
+int kbd_scan_of(u8 c);
+
 static void kbd_poll(void)
 {
+    kbd_shift_state(bios_flags(), 0);
     for (int n = 0; n < 16; n++) {
         struct rm r = { 0 };
         r.eax = 0x1100;
@@ -407,6 +465,8 @@ static void kbd_poll(void)
         if (!vk)
             continue;
         u8 fl = bios_flags();
+        kbd_shift_state(fl, 1);
+        ch = kbd_char(rs, ch, fl);
         int alt = (fl & 8) != 0, ctrl = (fl & 4) != 0;
         if (vk == VK_ESCAPE && ctrl && shell_hook && W(shell_hook)) {
             post(shell_hook, WM_SYSCOMMAND, SC_TASKLIST, 0);
@@ -429,7 +489,7 @@ EXPORT BOOL WINAPI TranslateMessage(const MSG *m)
     u8 scan = (u8)(m->lParam >> 16);
     u8 ch = char_of[scan];
     if (m->message == WM_SYSKEYDOWN && !ch && m->wParam >= 'A' && m->wParam <= 'Z')
-        ch = (u8)(m->wParam + 32);
+        ch = kbd_char(scan, (u8)(m->wParam + 32), 0);     /* Alt+letter in the active layout */
     if (!ch)
         return FALSE;
     post(m->hwnd, m->message == WM_SYSKEYDOWN ? WM_SYSCHAR : WM_CHAR, ch, m->lParam);
@@ -463,7 +523,6 @@ EXPORT BOOL WINAPI GetKeyboardState(BYTE *k)
 }
 EXPORT BOOL WINAPI SetKeyboardState(BYTE *k) { memcpy(keystate, k, 256); return TRUE; }
 EXPORT int WINAPI GetKeyboardType(int t) { return t == 0 ? 4 : t == 2 ? 12 : 0; }
-EXPORT HKL WINAPI GetKeyboardLayout(DWORD t) { return (HKL)0x04090409; }
 EXPORT UINT WINAPI MapVirtualKeyA(UINT code, UINT type)
 {
     if (type == 0 || type == 3) {               /* vk -> scan */
@@ -488,6 +547,9 @@ EXPORT SHORT WINAPI VkKeyScanA(CHAR c)
     if (c == 27) return VK_ESCAPE;
     if (c == 8) return VK_BACK;
     if (c == 9) return VK_TAB;
+    int k = kbd_scan_of((u8)c);         /* the Russian layout */
+    if (k >= 0 && (k & 0xFF) < (int)sizeof scan_vk)
+        return (SHORT)((k & 0x100) | scan_vk[k & 0xFF]);
     return -1;
 }
 EXPORT int WINAPI ToAscii(UINT vk, UINT scan, const BYTE *ks, LPWORD out, UINT f)
@@ -747,6 +809,34 @@ static void yield(void)
     take_sent();
 }
 
+/* nothing to do: wait until something happens for this thread, its
+ * next timer (use_timers) or, to be safe, 100 ms. Woken by another
+ * thread (a message for us), the DOS display needs no look. */
+static void wait_for(int use_timers)
+{
+    link_wait();
+    if (!k32_waitmsg) {
+        yield();
+        return;
+    }
+    show_cursor();
+    DWORD ms = 100, me = MET(), now = 0;
+    for (int i = 0; use_timers && i < MAX_TIMERS; i++)
+        if (timers[i].used && timers[i].tid == me) {
+            if (!now)
+                now = GetTickCount() | 1;
+            int left = (int)(timers[i].due - now);
+            if (left < (int)ms)
+                ms = left > 0 ? (DWORD)left : 0;
+        }
+    if (ms && !k32_waitmsg(ms))
+        take_sent();
+    else {
+        display_poll();
+        take_sent();
+    }
+}
+
 static int matches(const MSG *m, HWND h, UINT lo, UINT hi)
 {
     if (h == (HWND)-1) {
@@ -775,7 +865,7 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
     wnd_init();
     take_sent();
     int remove = flags & PM_REMOVE;
-    DWORD me = ME();
+    DWORD me = MET();
     for (int pass = 0; pass < 2; pass++) {
         for (int i = 0; i < qlen; i++) {
             MSG *m = &q[(qhead + i) % QLEN];
@@ -783,13 +873,14 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
                 if (i == 0) { qhead = (qhead + 1) % QLEN; qlen--; i--; }
                 continue;
             }
-            if (qpid[(qhead + i) % QLEN] != me || !matches(m, h, lo, hi))
+            if (qtid[(qhead + i) % QLEN] != me || !matches(m, h, lo, hi))
                 continue;
             *out = *m;
             if (remove) {
                 for (int j = i; j > 0; j--) {
                     q[(qhead + j) % QLEN] = q[(qhead + j - 1) % QLEN];
                     qpid[(qhead + j) % QLEN] = qpid[(qhead + j - 1) % QLEN];
+                    qtid[(qhead + j) % QLEN] = qtid[(qhead + j - 1) % QLEN];
                 }
                 qhead = (qhead + 1) % QLEN;
                 qlen--;
@@ -808,7 +899,7 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
         out->message = WM_QUIT;
         out->wParam = (WPARAM)quits[qi].code;
         if (remove)
-            quits[qi].pid = 0;
+            quits[qi].pid = quits[qi].tid = 0;
         return 1;
     }
     if (!lo || (lo <= WM_PAINT && hi >= WM_PAINT)) {
@@ -840,7 +931,7 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
         DWORD now = GetTickCount();
         for (int i = 0; i < MAX_TIMERS; i++) {
             struct timer *t = &timers[i];
-            if (!t->used || t->pid != me || (int)(now - t->due) < 0)
+            if (!t->used || t->tid != me || (int)(now - t->due) < 0)
                 continue;
             MSG m;
             memset(&m, 0, sizeof m);
@@ -868,7 +959,7 @@ EXPORT BOOL WINAPI PeekMessageA(MSG *m, HWND h, UINT lo, UINT hi, UINT flags)
 EXPORT BOOL WINAPI GetMessageA(MSG *m, HWND h, UINT lo, UINT hi)
 {
     while (!peek(m, h, lo, hi, PM_REMOVE))
-        yield();
+        wait_for(1);
     return m->message != WM_QUIT;
 }
 
@@ -876,7 +967,7 @@ EXPORT BOOL WINAPI WaitMessage(void)
 {
     MSG m;
     while (!peek(&m, NULL, 0, 0, PM_NOREMOVE))
-        yield();
+        wait_for(1);
     return TRUE;
 }
 
@@ -885,6 +976,11 @@ EXPORT DWORD WINAPI MsgWaitForMultipleObjects(DWORD n, const HANDLE *h, BOOL all
     DWORD end = GetTickCount() + ms;
     MSG m;
     for (;;) {
+        if (n) {
+            DWORD r = WaitForMultipleObjects(n, h, all, 0);
+            if (r != WAIT_TIMEOUT)
+                return r;
+        }
         if (peek(&m, NULL, 0, 0, PM_NOREMOVE))
             return WAIT_OBJECT_0 + n;
         if (ms != INFINITE && (int)(GetTickCount() - end) >= 0)
@@ -924,7 +1020,7 @@ EXPORT LPARAM WINAPI GetMessageExtraInfo(void) { return 0; }
 static int queued_for_me(void)
 {
     for (int i = 0; i < qlen; i++)
-        if (qpid[(qhead + i) % QLEN] == ME())
+        if (qtid[(qhead + i) % QLEN] == MET())
             return 1;
     return 0;
 }
@@ -1044,27 +1140,50 @@ int mouse_hold(int *x, int *y)
 
 void mouse_release(void) { mouse_btn &= ~1; }
 
-/* a process ended (KERNEL32 calls W98RW_UserProcessEnd): its messages,
- * timers and waits go */
-void msg_process_end(DWORD pid)
+/* a process (tid 0: W98RW_UserProcessEnd) or a thread (W98RW_UserThreadEnd)
+ * ended: its messages, timers and waits go */
+#define ENDED(p, t) (tid ? (t) == tid : (p) == pid)
+void msg_end(DWORD pid, DWORD tid)
 {
     for (int i = 0; i < qlen; i++)
-        if (qpid[(qhead + i) % QLEN] == pid)
-            q[(qhead + i) % QLEN].hwnd = (HWND)1, qpid[(qhead + i) % QLEN] = 0;
+        if (ENDED(qpid[(qhead + i) % QLEN], qtid[(qhead + i) % QLEN]))
+            q[(qhead + i) % QLEN].hwnd = (HWND)1, qpid[(qhead + i) % QLEN] = qtid[(qhead + i) % QLEN] = 0;
     for (int i = 0; i < MAX_TIMERS; i++)
-        if (timers[i].pid == pid)
+        if (ENDED(timers[i].pid, timers[i].tid))
             timers[i].used = 0;
-    int qi = quit_of(pid);
-    if (qi >= 0)
-        quits[qi].pid = 0;
+    for (int i = 0; i < MAX_QUITS; i++)
+        if (ENDED(quits[i].pid, quits[i].tid))
+            quits[i].pid = quits[i].tid = 0;
     for (int i = 0; i < MAX_XMSG; i++) {
-        if ((xq[i].state == X_WAIT || xq[i].state == X_TAKEN) && xq[i].to == pid)
+        if ((xq[i].state == X_WAIT || xq[i].state == X_TAKEN) && ENDED(xq[i].to_p, xq[i].to))
             xq[i].r = 0, xq[i].state = X_DONE;
-        if (xq[i].state != X_FREE && xq[i].from == pid) {
+        if (xq[i].state != X_FREE && ENDED(xq[i].from_p, xq[i].from)) {
             if (xq[i].state == X_TAKEN)
                 xq[i].orphan = 1;   /* the receiver frees it */
             else
                 xq[i].state = X_FREE;
         }
     }
+}
+
+/* DirectDraw set a display mode of w x h at bpp bits, or gave the display
+ * back to GDI (w 0; W98RW_UserScreenRestored follows): the screen size for
+ * metrics, the desktop window and the mouse, and WM_DISPLAYCHANGE for the
+ * top-level windows, as Windows does on a mode change */
+EXPORT void WINAPI W98RW_UserDisplayChange(int w, int h, int bpp)
+{
+    wnd_init();
+    if (w <= 0 || h <= 0) {
+        gdi_screen_size(&w, &h);
+        bpp = 8;
+    }
+    if (w == scr_w && h == scr_h)
+        return;
+    scr_w = w; scr_h = h;
+    rc_set(&desktop->wr, 0, 0, w, h);
+    desktop->cr = desktop->wr;
+    if (mouse_x >= w) mouse_x = w - 1;
+    if (mouse_y >= h) mouse_y = h - 1;
+    mouse_restore();
+    PostMessageA(HWND_BROADCAST, WM_DISPLAYCHANGE, (WPARAM)bpp, MAKELPARAM(w, h));
 }

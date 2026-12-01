@@ -1,0 +1,110 @@
+# DDRAW.DLL: DirectDraw on the HEL
+
+Stage DX-2 of [plan.md](plan.md). Sources: `w32/ddraw/`, the display side
+in `w32/gdi32/ddi.c`, the shared interface `w32/lib/w98disp.h`, the test
+`tests/dxtest.c`. Written from the DirectX SDK documentation (3 to 7), the
+DDK's `ddrawi.h` and DirectDraw driver documentation, and Wine's ddraw
+tests as a description of observed behaviour. No Microsoft code was
+looked at ([CLEANROOM.md](../CLEANROOM.md)).
+
+## Layers
+
+```
+ game
+  |  COM: IDirectDraw 1/2/4/7, IDirectDrawSurface 1/2/3/4/7, palettes,
+  |       clippers, gamma control             (ddraw.c, surface.c,
+  |                                             palette.c, clipper.c)
+ front end: validation, reference counts, attachments, flip chains,
+  |          lost surfaces, clipping, the GDI path for windowed blits
+  |  DDHAL_*DATA structures, DDRAWI_DDRAWSURFACE_LCL/GBL/MORE
+ driver (struct dd_driver): DDCORECAPS + DDHAL_DDCALLBACKS,
+  |  DDHAL_DDSURFACECALLBACKS, DDHAL_DDPALETTECALLBACKS
+ HEL (hel.c): SetMode, CreateSurface, DestroySurface, Lock, Unlock, Blt,
+  |  Flip, WaitForVerticalBlank, GetScanLine, Get*Status, palettes,
+  |  the video memory heap; blitters (blt.c)
+ GDI32 display driver (ddi.c): W98RW_DispModes / DispInfo / DispSetMode /
+    DispSetStart / DispSetPalette; VBE 4F00-4F09, mode 13h, the VGA DAC
+```
+
+The front end talks to the driver only through the DDK's structures and
+callback signatures, so a chip driver (DX-5) or a host for a vendor's
+Windows 98 driver (DX-10) fills in a `struct dd_driver` of its own and the
+COM side does not change. The HEL is the only driver today.
+
+## Display
+
+GDI32 owns the screen. `ddi.c` scans the VBE mode list once (8, 15/16,
+24 and 32 bpp linear modes; 15 bpp is reported as 16 with 555 masks) and
+adds VGA mode 13h when the BIOS has no 320x200x8 VBE mode. It maps the
+whole video memory once (the DPMI mapping is shared by all processes).
+
+While DirectDraw has a mode set, GDI draws into a shadow buffer and does
+not touch the DAC; `DispSetMode(NULL)` gives the screen back, and USER32
+(`W98RW_UserDisplayChange`, `W98RW_UserScreenRestored`) resizes the
+desktop, sends `WM_DISPLAYCHANGE` and repaints. GDI's desktop is still
+8 bpp; 16/32 bpp desktops are a later step.
+
+## Surfaces and memory
+
+- The primary is the visible page. With exclusive mode and a VBE mode the
+  back buffers of a flip chain go to video memory after it and `Flip`
+  moves the display start (4F07h) after waiting for the vertical retrace
+  (VGA status register 3DAh, bit 3; `DDFLIP_NOVSYNC` skips the wait).
+  Without 4F07h (mode 13h, some BIOSes) the back buffers are in system
+  memory and `Flip` copies. A chain is all video or all system memory.
+- Offscreen surfaces go to video memory when there is room (a first-fit
+  heap in the video memory after the visible page, reset on every mode
+  change) or system memory otherwise; `DDSCAPS_SYSTEMMEMORY` and
+  `DDSCAPS_VIDEOMEMORY` are honoured.
+- A mode change makes the primary and every video memory surface lost
+  (`DDERR_SURFACELOST`); `Restore` gives them new memory, and the primary
+  answers `DDERR_WRONGMODE` until the mode it was made in is back.
+
+## Blitters
+
+Chosen once at load (`blt_init`) from CPUID:
+
+| CPU | copy | fill | colour key |
+|---|---|---|---|
+| 486 (and anything without CPUID) | `rep movsd` | `rep stosd` | C, 4 pixels per test in 8 bpp |
+| Pentium (x87) | `fild`/`fistp` qword | `rep stosd` | C |
+| MMX (Pentium MMX, Crusoe, Pentium II/III, M) | `movq` | `movq` | `pcmpeqb/w/d` merge (system memory destination) |
+
+Writes to video memory use write-only loops (no read-modify-write over the
+bus). There is no run-time code generation (Crusoe). `W98RW_DDCPU=486` or
+`pentium` forces the slower paths for tests. An SSE path is still to do.
+
+Stretching is nearest-neighbour in 16.16 fixed point; mirroring, source
+and destination colour keys and both together work at every depth.
+
+## What our choices are
+
+Where the documentation is silent and the reference image has not been
+measured yet, these are our choices (to check against Windows 98 with
+DirectX 8.1 and Wine's tests):
+
+- `Blt`/`BltFast` with a colour key flag on a surface without a key copy
+  without the key.
+- `GetMonitorFrequency` answers 60.
+- A palette without `DDPCAPS_ALLOW256` keeps entry 0 black and 255 white.
+- Leaving exclusive mode restores the desktop mode.
+- System memory pitches are multiples of 4 bytes.
+
+## Not yet
+
+Mode X (320x240 and friends), checks of 24 bpp modes in DXTEST,
+overlays, Alt+Tab out of a full-screen game, the SSE blitters, Wine's
+ddraw tests in CI, and the speed comparison with the reference image.
+
+## Tests
+
+`DXTEST /T` (on `test.img`, three QEMU profiles, once with the CPU's
+blitters and once with `W98RW_DDCPU=pentium`): interfaces and reference
+counts, cooperative levels, mode list, modes 640x480x8/16, 320x200x8 and
+a 32 bpp mode, Lock/Unlock, colour fills, copies, overlapping copies,
+colour keys, stretching, mirroring, clipping, GetDC, palettes read back
+from the DAC, flip chains of one and two back buffers, lost surfaces,
+the desktop and GDI working again, and speed numbers. Without `/T` it
+also shows eight seconds of moving sprites at 640x480x16 and prints the
+speed lines and the result on the console at the end. On Windows 98 it
+writes `DXTEST.LOG` instead.

@@ -231,6 +231,8 @@ static u16 deliverable(struct vm *v)
         isr |= 1;
     if (v->kbd_isr)
         isr |= 2;
+    if (!ready || !isr)
+        return ready;               /* nothing to hold back */
     u32 top = 16;                   /* the most urgent line in service */
     for (u32 i = 0; i < 16; i++)
         if ((isr >> i & 1) && (top == 16 || vpic_prio(i) < vpic_prio(top)))
@@ -268,6 +270,8 @@ void vm_deliver_pending(struct regs *r)
         return;
     }
     u16 lines = deliverable(v);
+    if (!lines)
+        return;                     /* the common case */
     u32 best = most_urgent(lines);
     if (best == 0 && v->tick_last && (lines & ~1u))
         best = most_urgent(lines & ~1u);
@@ -553,6 +557,8 @@ int vm_int16(struct regs *r)
 
 void vm_irq0(struct regs *r)
 {
+    if (vm_cur == dpmi_vm)
+        dpmi_preempt(r);            /* threads of the DPMI client */
     struct vm *v = vm_cur;
     vtd_ms();                       /* keeps the system clock going */
     /* Every VM's timer runs in real time, as with VTD in 9x: a VM that is
@@ -666,6 +672,26 @@ int vm_nm(struct regs *r)
         fpu_owner = v;
     }
     return 1;
+}
+
+/* Threads of a DPMI client (dpmi.c): the running VM's FPU state goes to
+ * save, load becomes its state; the FPU follows on first use as after a
+ * VM switch. */
+void vm_fpu_switch(u8 *save, u8 *save_valid, const u8 *load, u8 load_valid)
+{
+    struct vm *v = vm_cur;
+    if (!fpu_present)
+        return;
+    if (fpu_owner == v) {
+        __asm__ volatile("clts\n fnsave %0" : "=m"(v->fpu));
+        v->fpu_valid = 1;
+        fpu_owner = NULL;
+    }
+    memcpy(save, v->fpu, sizeof v->fpu);
+    *save_valid = v->fpu_valid;
+    memcpy(v->fpu, load, sizeof v->fpu);
+    v->fpu_valid = load_valid;
+    write_cr0(read_cr0() | 8);
 }
 
 /* ------------------------------------------------- screen focus (VDD) */

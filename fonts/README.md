@@ -1,0 +1,25 @@
+# Screen fonts
+
+The `.bdf` files here are cut from the **Terminus Font** 4.48 by Dimitar
+Toshkov Zhekov (`ter-u16n`, `ter-u16b` and `ter-u12n`, Unicode builds), kept
+to the characters of the code pages we have (`tools/bdfsubset.py`). They are
+under the SIL Open Font License 1.1: see `OFL.txt`. The rest of win98rw is
+GPL; the fonts and the `.FON` files made from them stay under the OFL.
+
+`tools/mkfon.py` turns them into the Windows raster font files GDI32 loads
+(`build/SYS<code page>.FON`, `build/OEM<code page>.FON`):
+
+| File | Face | Size | From |
+|------|------|------|------|
+| SYS1251.FON, SYS1252.FON | W98RW System | 8x16 bold | ter-u16b |
+| | W98RW Fixed | 8x16 | ter-u16n |
+| | W98RW Small | 6x12 | ter-u12n |
+| OEM866.FON, OEM437.FON | W98RW Terminal | 8x16, 6x12 | ter-u16n, ter-u12n |
+
+The faces have names of their own (the OFL keeps "Terminus Font" for the
+original). GDI32 answers the usual Windows names with them: System,
+Fixedsys, Courier, Terminal, Small Fonts (`w32/gdi32/font.c`).
+
+To remake the subsets from a full Terminus BDF:
+
+    python3 tools/bdfsubset.py ter-u16n.bdf fonts/ter-u16n.bdf

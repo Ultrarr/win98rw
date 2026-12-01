@@ -1,0 +1,31 @@
+// DOSPRMPT.EXE's and DOSPRMPT.DLL's strings in English and in Russian;
+// KERNEL32 picks the user's language. UTF-8 source.
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma code_page(65001)
+#include "dosprmptres.h"
+
+LANGUAGE 0x09, 0x01
+STRINGTABLE
+BEGIN
+    IDS_DOS_TITLE,          "MS-DOS Prompt"
+    IDS_DOS_TITLE_FULL,     "MS-DOS Prompt (full screen)"
+    IDS_DOS_ENDED,          "The DOS session has ended."
+    IDS_DOS_NEEDS_FULL,     "This program needs the full screen (Alt+Enter)."
+    IDS_DOS_RUNS_FULL,      "The DOS session runs full screen. Alt+Enter brings it back."
+    IDS_DOS_STILL_RUNNING,  "The DOS session is still running. Type EXIT in it to end it?"
+    IDS_DOS_CANNOT_START,   "Could not start a DOS session."
+    IDS_DOS_NEEDS_W98RW,    "MS-DOS Prompt needs win98rw."
+END
+
+LANGUAGE 0x19, 0x01
+STRINGTABLE
+BEGIN
+    IDS_DOS_TITLE,          "Сеанс MS-DOS"
+    IDS_DOS_TITLE_FULL,     "Сеанс MS-DOS (полноэкранный режим)"
+    IDS_DOS_ENDED,          "Сеанс DOS завершен."
+    IDS_DOS_NEEDS_FULL,     "Этой программе нужен полноэкранный режим (Alt+Enter)."
+    IDS_DOS_RUNS_FULL,      "Сеанс DOS работает в полноэкранном режиме. Alt+Enter вернет его в окно."
+    IDS_DOS_STILL_RUNNING,  "Сеанс DOS еще работает. Завершить его командой EXIT?"
+    IDS_DOS_CANNOT_START,   "Не удалось запустить сеанс DOS."
+    IDS_DOS_NEEDS_W98RW,    "Для сеанса MS-DOS нужна система win98rw."
+END

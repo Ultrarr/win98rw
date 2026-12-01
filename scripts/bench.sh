@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Speed and memory measurements in QEMU (docs/BENCH.md): boots
+# build/bench.img for each CPU/RAM profile with a deterministic virtual
+# clock (-icount: every guest instruction takes 2^shift ns, idle time is
+# skipped), lets W32PROBE /B measure from the desktop shell's [Startup],
+# and compares the numbers with Windows 98 (docs/bench/win98.json) and,
+# when BENCH_PREV names an earlier results.json, with that run.
+#
+# Profiles follow the test laptops: a 486 with 20 MiB at 2^5 ns per
+# instruction (about 31 MIPS, Libretto 20CT), a Pentium MMX with 32 MiB at
+# 2^3 ns (125 MIPS, Libretto 70CT), a Pentium III with 64 MiB at 2^1 ns
+# (500 MIPS, VAIO Z505). The 486 gets a TSC so the probe can read the
+# virtual clock (QEMU's TSC counts virtual nanoseconds under -icount).
+#
+# QEMU=path picks the emulator, PROFILES="486 pentium3" limits the profiles,
+# BENCH_OUT=dir the output folder (default build/bench), BENCH_PREV=file
+# the results to compare with, BENCH_STRICT=1 fails on a regression (a
+# probe that hangs or does not finish counts as one), BENCH_TIMEOUT the
+# seconds a profile may take (default 360).
+# Output: BENCH_OUT/{PROFILE.log,results.json,report.md}.
+set -uo pipefail
+qemu=${QEMU:-qemu-system-i386}
+profiles=${PROFILES:-}
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+b="$root/build"
+out=${BENCH_OUT:-$b/bench}
+mkdir -p "$out"
+"$qemu" --version | head -1
+fail=0
+names=()
+for p in "486 486,tsc=on 20 5" "pentium pentium,mmx=on 32 3" "pentium3 pentium3 64 1"; do
+    set -- $p
+    key=$1 cpu=$2 ram=$3 shift=$4 name="$1-${3}m"
+    [[ -n $profiles && " $profiles " != *" $key "* ]] && continue
+    log="$out/$name.log"
+    rm -f "$log"
+    start=$(date +%s)
+    "$qemu" -cpu "$cpu" -m "$ram" -icount "shift=$shift,sleep=off" \
+        -rtc base=2026-01-15T12:00:00 -vga cirrus -display none -no-reboot \
+        -nic none -monitor none -serial none -debugcon "file:$log" \
+        -drive "file=$b/bench.img,format=raw,if=floppy,snapshot=on" \
+        -drive "file=$b/bench-hd.img,format=raw,if=ide,index=0,snapshot=on" -boot a &
+    pid=$!
+    # the probe ends with "PROBE done"; the shell keeps running, so stop QEMU
+    until grep -q 'PROBE done' "$log" 2>/dev/null; do
+        if ! kill -0 $pid 2>/dev/null || (( $(date +%s) - start > ${BENCH_TIMEOUT:-360} )); then
+            # reported as a regression by bench.py (fails only with BENCH_STRICT)
+            echo "FAIL $name: no PROBE done"; break
+        fi
+        sleep 1
+    done
+    kill $pid 2>/dev/null; wait $pid 2>/dev/null
+    echo "ran $name in $(( $(date +%s) - start )) s"
+    names+=("$name:$shift:$ram:$log")
+done
+args=()
+[[ -n ${BENCH_PREV:-} && -f ${BENCH_PREV:-} ]] && args+=(--prev "$BENCH_PREV")
+[[ ${BENCH_STRICT:-0} == 1 ]] && args+=(--strict)
+python3 "$root/tools/bench/bench.py" --build "$b" --baseline "$root/docs/bench/win98.json" \
+    --out "$out" "${args[@]}" "${names[@]}" || fail=1
+cat "$out/report.md"
+exit $fail

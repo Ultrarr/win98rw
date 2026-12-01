@@ -14,6 +14,9 @@ struct lb {
 };
 
 static struct lb *L(struct wnd *w) { return (struct lb *)w->ctl; }
+/* who gets WM_DRAWITEM and WM_MEASUREITEM: the parent, or a popup's owner
+ * (a COMBOBOX's drop-down list) */
+static struct wnd *drawer(struct wnd *w) { return w->parent && w->parent != desktop ? w->parent : w->owner; }
 static int multisel(struct wnd *w) { return (w->style & (LBS_MULTIPLESEL | LBS_EXTENDEDSEL)) != 0; }
 static int has_strings(struct wnd *w) { return !(w->style & (LBS_OWNERDRAWFIXED | LBS_OWNERDRAWVARIABLE)) || (w->style & LBS_HASSTRINGS); }
 
@@ -188,10 +191,10 @@ static void paint(struct wnd *w, HDC dc)
         if (r.top >= cr.bottom)
             break;
         int sel = multisel(w) ? l->it[i].sel : i == l->cur;
-        if (ownerdraw && w->parent != desktop) {
+        if (ownerdraw && drawer(w)) {
             DRAWITEMSTRUCT di = { ODT_LISTBOX, (UINT)(u32)w->menu, (UINT)i, ODA_DRAWENTIRE,
                                   (sel ? ODS_SELECTED : 0) | (l->focus && i == l->cur ? ODS_FOCUS : 0), w->h, dc, r, l->it[i].data };
-            SendMessageA(w->parent->h, WM_DRAWITEM, di.CtlID, (LPARAM)&di);
+            SendMessageA(drawer(w)->h, WM_DRAWITEM, di.CtlID, (LPARAM)&di);
             continue;
         }
         if (sel)
@@ -263,9 +266,9 @@ LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         w->ctl = l;
         l->cur = -1;
         l->lh = 16;
-        if ((w->style & (LBS_OWNERDRAWFIXED | LBS_OWNERDRAWVARIABLE)) && w->parent && w->parent != desktop) {
+        if ((w->style & (LBS_OWNERDRAWFIXED | LBS_OWNERDRAWVARIABLE)) && drawer(w)) {
             MEASUREITEMSTRUCT mi = { ODT_LISTBOX, (UINT)(u32)w->menu, 0, 0, 16, 0 };
-            SendMessageA(w->parent->h, WM_MEASUREITEM, mi.CtlID, (LPARAM)&mi);
+            SendMessageA(drawer(w)->h, WM_MEASUREITEM, mi.CtlID, (LPARAM)&mi);
             l->lh = imax((int)mi.itemHeight, 1);
         }
         break;
