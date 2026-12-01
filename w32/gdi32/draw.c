@@ -1075,9 +1075,15 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
               (src->bpp == ds->bpp && src->bpp > 8 && src->gmask == ds->gmask);
     if (use_map && !raw) {
         int n = 1 << src->bpp;
+        /* a DC with a palette of its own: the source's colours as that
+         * palette realized shows them */
+        int own = ds->bpp == 8 && ds->pal_is_screen && !src->pal_is_screen && src->bpp > 1 &&
+                  pal_screen_index(dd->pal, 0) != ~0u;
         for (int i = 0; i < n; i++) {
             if (src->bpp == 1 && ds->bpp != 1)
                 map[i] = px_color(ds, i ? dd->bk : dd->text);
+            else if (own)
+                map[i] = pal_screen_index(dd->pal, px_rgb(src, (u32)i));
             else
                 map[i] = px_color(ds, px_rgb(src, (u32)i));
         }

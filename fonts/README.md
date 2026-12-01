@@ -13,12 +13,21 @@ GPL; the fonts and the `.FON` files made from them stay under the OFL.
 |------|------|------|------|
 | SYS1251.FON, SYS1252.FON | W98RW System | 8x16 bold | ter-u16b |
 | | W98RW Fixed | 8x16 | ter-u16n |
+| | W98RW Sans | 13 high, proportional | ter-u12n, narrowed |
 | | W98RW Small | 6x12 | ter-u12n |
 | OEM866.FON, OEM437.FON | W98RW Terminal | 8x16, 6x12 | ter-u16n, ter-u12n |
 
 The faces have names of their own (the OFL keeps "Terminus Font" for the
 original). GDI32 answers the usual Windows names with them: System,
-Fixedsys, Courier, Terminal, Small Fonts (`w32/gdi32/font.c`).
+Fixedsys, Courier, Terminal, Small Fonts, and MS Sans Serif, MS Shell
+Dlg, Arial and Tahoma with W98RW Sans (`w32/gdi32/font.c`).
+
+W98RW Sans stands in for MS Sans Serif 8 in dialogs. `mkfon.py` makes it
+from the 6x12 cells: each glyph keeps its ink plus one blank column,
+five-column lowercase letters lose one repeated column (not m, w and
+wide Cyrillic), and a blank row on top gives 13 pixels with an ascent of
+11. Dialog base units come out 6x13, as with MS Sans Serif 8, so dialogs
+keep their size while text takes less room than in a fixed 6-pixel font.
 
 To remake the subsets from a full Terminus BDF:
 

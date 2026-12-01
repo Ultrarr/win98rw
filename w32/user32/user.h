@@ -56,6 +56,7 @@ void expose(const RECT *r);         /* screen area to repaint everywhere */
 void invalidate(struct wnd *w, const RECT *client_rect, int erase, int children);
 struct wnd *paint_pending(struct wnd *from);
 void nc_metrics(struct wnd *w, RECT *client);   /* from wr */
+void calc_client(struct wnd *w, const RECT *old_wr, const RECT *old_cr, WINDOWPOS *pos);  /* w->cr by WM_NCCALCSIZE */
 void nc_paint(struct wnd *w);
 int hit_test(struct wnd *w, int x, int y);
 void activate(struct wnd *w, int mouse);

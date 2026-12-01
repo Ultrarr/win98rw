@@ -230,6 +230,67 @@ void frame_metrics(struct wnd *w, int *border, int *caption)
     *caption = has_caption(w) ? cap_h(w) : 0;
 }
 
+/* the standard client area of w for the window rectangle wr (any
+ * coordinates): what DefWindowProc answers to WM_NCCALCSIZE */
+static void std_client(struct wnd *w, const RECT *wr, RECT *c)
+{
+    *c = *wr;
+    int b = border_w(w) + (w->exstyle & WS_EX_CLIENTEDGE ? 2 : 0) + (w->exstyle & WS_EX_STATICEDGE ? 1 : 0);
+    c->left += b; c->right -= b; c->top += b; c->bottom -= b;
+    if (has_caption(w))
+        c->top += cap_h(w);
+    c->top += menu_bar_height(w, wr->right - wr->left - 2 * border_w(w));
+    if (w->style & WS_VSCROLL) c->right -= GetSystemMetrics(SM_CXVSCROLL);
+    if (w->style & WS_HSCROLL) c->bottom -= GetSystemMetrics(SM_CYHSCROLL);
+    if (c->right < c->left) c->right = c->left;
+    if (c->bottom < c->top) c->bottom = c->top;
+}
+
+/* w->cr for w->wr, as the window's procedure has it (WM_NCCALCSIZE: a
+ * program may take the frame for its own, as Winamp does). old_wr/old_cr:
+ * where it was before a move or resize (NULL: it is new or only its
+ * style changed). Coordinates in the message are the parent's client
+ * area's, ours are the screen's. */
+void calc_client(struct wnd *w, const RECT *old_wr, const RECT *old_cr, WINDOWPOS *pos)
+{
+    if (w == desktop) {
+        w->cr = w->wr;
+        return;
+    }
+    int dx = w->parent ? w->parent->cr.left : 0, dy = w->parent ? w->parent->cr.top : 0;
+    if (!w->proc || w->proc == DefWindowProcA) {
+        std_client(w, &w->wr, &w->cr);
+        return;
+    }
+    if (old_wr && old_cr) {
+        NCCALCSIZE_PARAMS p;
+        WINDOWPOS wp;
+        memset(&wp, 0, sizeof wp);
+        if (pos)
+            wp = *pos;
+        p.rgrc[0] = w->wr;
+        p.rgrc[1] = *old_wr;
+        p.rgrc[2] = *old_cr;
+        for (int i = 0; i < 3; i++)
+            rc_off(&p.rgrc[i], -dx, -dy);
+        p.lppos = &wp;
+        SendMessageA(w->h, WM_NCCALCSIZE, TRUE, (LPARAM)&p);
+        if (!W(w->h))
+            return;
+        w->cr = p.rgrc[0];
+    } else {
+        RECT r = w->wr;
+        rc_off(&r, -dx, -dy);
+        SendMessageA(w->h, WM_NCCALCSIZE, FALSE, (LPARAM)&r);
+        if (!W(w->h))
+            return;
+        w->cr = r;
+    }
+    rc_off(&w->cr, dx, dy);
+    if (w->cr.right < w->cr.left) w->cr.right = w->cr.left;
+    if (w->cr.bottom < w->cr.top) w->cr.bottom = w->cr.top;
+}
+
 void nc_metrics(struct wnd *w, RECT *c)
 {
     *c = w->wr;
@@ -866,6 +927,43 @@ static void link_w(struct wnd *w, struct wnd *after, int bottom)
     *pp = w;
 }
 
+static void repaint_whole(struct wnd *w);
+static int owned_by(struct wnd *x, struct wnd *w)
+{
+    for (int n = 0; x && n < 32; n++, x = x->owner)
+        if (x->owner == w)
+            return 1;
+    return 0;
+}
+
+/* Windows w owns stay above it: those now below it go just above it, in
+ * the order they had. Returns 1 when one moved. */
+static int raise_owned(struct wnd *w)
+{
+    if (w->parent != desktop)
+        return 0;
+    int moved = 0;
+    for (int again = 1; again; ) {
+        again = 0;
+        struct wnd *below = NULL;
+        for (struct wnd *x = w->next; x; x = x->next)
+            if (owned_by(x, w))
+                below = x;                  /* the lowest one first */
+        if (!below)
+            break;
+        unlink_w(below);
+        struct wnd **pp = &desktop->child;
+        while (*pp && *pp != w)
+            pp = &(*pp)->next;
+        below->next = *pp;
+        *pp = below;
+        if (ISVIS(below))
+            repaint_whole(below);
+        moved = again = 1;
+    }
+    return moved;
+}
+
 static void move_children(struct wnd *w, int dx, int dy)
 {
     for (struct wnd *c = w->child; c; c = c->next) {
@@ -914,13 +1012,19 @@ EXPORT BOOL WINAPI SetWindowPos(HWND h, HWND after, int x, int y, int cx, int cy
             unlink_w(w);
             link_w(w, a, bottom);
             zchanged = first != w->parent->child || bottom || a;
+            raise_owned(w);
         }
     }
     if (f & SWP_SHOWWINDOW) w->style |= WS_VISIBLE;
     if (f & SWP_HIDEWINDOW) w->style &= ~WS_VISIBLE;
     rc_set(&w->wr, pr.left + wp.x, pr.top + wp.y, pr.left + wp.x + wp.cx, pr.top + wp.y + wp.cy);
     RECT oc = w->cr;
-    nc_metrics(w, &w->cr);
+    if (sized || (f & SWP_FRAMECHANGED))
+        calc_client(w, &old, &oc, &wp);
+    else                                /* only moved: the client area goes along */
+        rc_off(&w->cr, w->wr.left - old.left, w->wr.top - old.top);
+    if (!W(h))
+        return FALSE;
     move_children(w, w->cr.left - oc.left, w->cr.top - oc.top);
     int now_vis = visible_chain(w);
     if (!(f & SWP_NOREDRAW)) {
@@ -1114,6 +1218,9 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
     w->owner = owner;
     w->proc = c->wc.lpfnWndProc;
     w->inst = inst;
+    /* a top-level window without a menu of its own gets its class's */
+    if (!menu && !(style & WS_CHILD) && c->wc.lpszMenuName)
+        menu = LoadMenuA(c->wc.hInstance ? c->wc.hInstance : inst, c->wc.lpszMenuName);
     w->menu = menu;
     if (title && !IS_INTRESOURCE(title))
         wnd_set_text(w, title);
@@ -1146,7 +1253,9 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
         DestroyWindow(w->h);
         return NULL;
     }
-    nc_metrics(w, &w->cr);
+    calc_client(w, NULL, NULL, NULL);
+    if (!W(w->h))
+        return NULL;
     if (SendMessageA(w->h, WM_CREATE, 0, (LPARAM)&cs) == -1) {
         DestroyWindow(w->h);
         return NULL;
@@ -1704,7 +1813,7 @@ EXPORT LONG WINAPI SetWindowLongA(HWND h, int i, LONG v)
         SendMessageA(h, WM_STYLECHANGING, GWL_STYLE, (LPARAM)&ss);
         int vis = (w->style & WS_VISIBLE) != ((DWORD)v & WS_VISIBLE);
         w->style = ss.styleNew;
-        nc_metrics(w, &w->cr);
+        calc_client(w, NULL, NULL, NULL);
         SendMessageA(h, WM_STYLECHANGED, GWL_STYLE, (LPARAM)&ss);
         if (vis) {
             if (w->style & WS_VISIBLE) repaint_whole(w);
@@ -1716,7 +1825,7 @@ EXPORT LONG WINAPI SetWindowLongA(HWND h, int i, LONG v)
         STYLESTRUCT ss = { (DWORD)o, (DWORD)v };
         SendMessageA(h, WM_STYLECHANGING, GWL_EXSTYLE, (LPARAM)&ss);
         w->exstyle = ss.styleNew;
-        nc_metrics(w, &w->cr);
+        calc_client(w, NULL, NULL, NULL);
         SendMessageA(h, WM_STYLECHANGED, GWL_EXSTYLE, (LPARAM)&ss);
         return o;
     }
@@ -1858,8 +1967,15 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (lp && ((CREATESTRUCTA *)lp)->lpszName && !IS_INTRESOURCE(((CREATESTRUCTA *)lp)->lpszName))
             wnd_set_text(w, ((CREATESTRUCTA *)lp)->lpszName);
         return TRUE;
-    case WM_NCCALCSIZE:
+    case WM_NCCALCSIZE: {
+        RECT *r = wp ? &((NCCALCSIZE_PARAMS *)lp)->rgrc[0] : (RECT *)lp;
+        if (r) {
+            RECT c;
+            std_client(w, r, &c);
+            *r = c;
+        }
         return 0;
+    }
     case WM_NCPAINT:
         nc_draw(w);
         return 0;
@@ -2027,12 +2143,32 @@ void wnd_init(void)
     invalidate(w, NULL, 1, 0);
 }
 
+/* messages whose parameters are numbers, handles or what xsend copies:
+ * safe to hand to a thread in another address space. The others (control
+ * messages, WM_NOTIFY, owner draw, anything from WM_USER) may point into
+ * the sender's memory. */
+static int xsend_ok(UINT m)
+{
+    switch (m) {
+    case WM_CREATE: case WM_NCCREATE: case WM_DRAWITEM: case WM_MEASUREITEM: case WM_DELETEITEM:
+    case WM_COMPAREITEM: case WM_NOTIFY: case WM_HELP: case WM_NEXTMENU: case WM_SIZING: case WM_MOVING:
+    case WM_MDICREATE: case WM_GETDLGCODE: case WM_ASKCBFORMATNAME:
+        return 0;
+    }
+    return m < 0xB0 || (m >= WM_KEYFIRST && m < 0x140) || (m >= WM_MOUSEFIRST && m < WM_USER);
+}
+
 LRESULT wsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp)
 {
     if (!w->proc)
         return 0;
-    /* a procedure in program memory runs in the window's own thread */
-    if (w->tid && w->tid != MET() && IS_PRIVATE(w->proc))
+    /* a procedure in program memory runs in the window's own thread. So
+     * does one of ours for a window of another process when the message
+     * carries no pointer xsend could not copy: our procedures may call
+     * that process's code (the dialog procedure from DefDlgProc, the old
+     * procedure from a subclass), which is not in this address space. */
+    if (w->tid && w->tid != MET() &&
+        (IS_PRIVATE(w->proc) || (w->pid != ME() && xsend_ok(m))))
         return xsend(w, m, wp, lp);
     return w->proc(w->h, m, wp, lp);
 }
@@ -2051,6 +2187,8 @@ static void end_windows(DWORD pid, DWORD tid)
             continue;
         if (w->pid != ME() && IS_PRIVATE(w->proc))
             w->proc = DefWindowProcA;
+        if (w->pid != ME() && w->proc == DefDlgProcA && w->nextra >= DWL_DLGPROC + 4)
+            *(u32 *)(w->extra + DWL_DLGPROC) = 0;
         w->tid = MET();             /* nothing waits for the ended thread */
     }
     msg_end(pid, tid);

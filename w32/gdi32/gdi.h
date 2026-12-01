@@ -98,7 +98,12 @@ const struct face *font_match(const LOGFONTA *lf);
 int glyph(const struct face *f, u8 c, const u8 **bits);  /* width; bits: columns of 8 pixels, h bytes each */
 const struct gtab *face_glyphs(const struct face *f);   /* NULL (a width over 255): ask glyph() */
 void face_metrics(const struct face *f, const struct font *ft, TEXTMETRICA *tm);
-struct gpal { int n; PALETTEENTRY e[256]; };
+struct gpal {
+    int n;
+    PALETTEENTRY e[256];
+    u8 *map15;              /* 15-bit colour -> screen index as realized (32 KiB), then 4 KiB of "known" bits */
+};
+u32 pal_screen_index(HGDIOBJ hp, COLORREF c);   /* where c lands with hp realized; ~0: no own palette */
 struct gobj {
     u8 type, stock;
     u16 sel_count;

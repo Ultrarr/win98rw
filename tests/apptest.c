@@ -666,6 +666,74 @@ static void others(void)
           GetProcAddress(crt, "__CxxFrameHandler") && GetProcAddress(crt, "_adjust_fdiv"), "exception exports", 0);
 }
 
+/* ------------------------------------- what Winamp and IrfanView need */
+
+/* takes the whole window as client area, as skinned windows do */
+static LRESULT CALLBACK full_client(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_NCCALCSIZE)
+        return 0;
+    return DefWindowProcA(h, m, wp, lp);
+}
+
+static void apps(void)
+{
+    HINSTANCE inst = GetModuleHandleA(NULL);
+    WNDCLASSA wc;
+    memset(&wc, 0, sizeof wc);
+    wc.lpfnWndProc = full_client;
+    wc.hInstance = inst;
+    wc.lpszClassName = "AppFull";
+    RegisterClassA(&wc);
+    HWND f = CreateWindowExA(0, "AppFull", "full", WS_OVERLAPPEDWINDOW, 10, 10, 200, 100, NULL, NULL, inst, NULL);
+    RECT r;
+    GetClientRect(f, &r);
+    CHECK(47, f && r.right == 200 && r.bottom == 100, "WM_NCCALCSIZE at creation", r.right);
+    SetWindowPos(f, NULL, 0, 0, 150, 80, SWP_NOMOVE | SWP_NOZORDER);
+    GetClientRect(f, &r);
+    CHECK(47, r.right == 150 && r.bottom == 80, "WM_NCCALCSIZE on resize", r.bottom);
+    POINT o = { 0, 0 };
+    ClientToScreen(f, &o);
+    GetWindowRect(f, &r);
+    CHECK(47, o.x == r.left && o.y == r.top, "client at the window corner", o.x - r.left);
+    GetClientRect(mainw, &r);
+    CHECK(47, r.right < 320 && r.bottom < 200, "standard frame", r.bottom);
+
+    wc.lpfnWndProc = DefWindowProcA;
+    wc.lpszClassName = "AppMenu";
+    wc.lpszMenuName = MAKEINTRESOURCEA(100);
+    RegisterClassA(&wc);
+    HWND mw = CreateWindowExA(0, "AppMenu", "menu", WS_OVERLAPPEDWINDOW, 0, 0, 200, 100, NULL, NULL, inst, NULL);
+    HMENU mn = GetMenu(mw);
+    CHECK(48, mn && GetMenuItemCount(mn) == 1 && GetMenuItemID(GetSubMenu(mn, 0), 0) == 101, "class menu", 0);
+
+    /* an owned window stays above its owner */
+    HWND own = CreateWindowExA(0, "AppFull", "owned", WS_POPUP, 0, 0, 50, 50, f, NULL, inst, NULL);
+    SetWindowPos(f, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+    CHECK(49, own && GetWindow(own, GW_HWNDNEXT) == f, "owned window above its owner", 0);
+    DestroyWindow(own);
+    DestroyWindow(mw);
+    DestroyWindow(f);
+
+    /* the colours of a screen-compatible bitmap on a palette screen */
+    HDC scr = GetDC(NULL), dc = CreateCompatibleDC(scr);
+    HBITMAP bm = CreateCompatibleBitmap(scr, 4, 4);
+    HGDIOBJ ob = SelectObject(dc, bm);
+    RGBQUAD q[256];
+    UINT n = GetDIBColorTable(dc, 0, 256, q);
+    if (GetDeviceCaps(scr, BITSPIXEL) == 8) {
+        PALETTEENTRY pe[256];
+        GetSystemPaletteEntries(scr, 0, 256, pe);
+        CHECK(50, n == 256 && q[255].rgbRed == pe[255].peRed && q[9].rgbBlue == pe[9].peBlue,
+              "GetDIBColorTable: screen palette", n);
+    } else
+        CHECK(50, n == 0, "GetDIBColorTable: no table", n);
+    SelectObject(dc, ob);
+    DeleteObject(bm);
+    DeleteDC(dc);
+    ReleaseDC(NULL, scr);
+}
+
 int main(int argc, char **argv)
 {
     for (int i = 1; i < argc; i++)
@@ -683,6 +751,7 @@ int main(int argc, char **argv)
     mainw = CreateWindowExA(0, "AppTest", "APPTEST", WS_OVERLAPPEDWINDOW, 0, 0, 320, 200, NULL, NULL, wc.hInstance, NULL);
     CHECK(19, mainw != NULL, "main window", 0);
     user();
+    apps();
     comctl();
     pump();
     others();
