@@ -404,9 +404,11 @@ HRESULT dev_clear(struct device *d, DWORD n, const D3DRECT *r, DWORD flags, DWOR
 static int target_ok(IUnknown *surf, LPDDRAWI_DDRAWSURFACE_LCL l, int ver)
 {
     DDPIXELFORMAT *f = &l->lpGbl->ddpfSurface;
-    if (!(f->dwFlags & DDPF_RGB) || (f->dwFlags & DDPF_PALETTEINDEXED8))
-        return 0;
-    if (f->dwRGBBitCount != 16 && f->dwRGBBitCount != 24 && f->dwRGBBitCount != 32)
+    if (f->dwFlags & DDPF_PALETTEINDEXED8) {
+        if (f->dwRGBBitCount != 8)          /* 8-bit palettized: Ramp and the software devices */
+            return 0;
+    } else if (!(f->dwFlags & DDPF_RGB) ||
+               (f->dwRGBBitCount != 16 && f->dwRGBBitCount != 24 && f->dwRGBBitCount != 32))
         return 0;
     if (ver == 7 && !(l->ddsCaps.dwCaps & DDSCAPS_3DDEVICE))
         return 0;

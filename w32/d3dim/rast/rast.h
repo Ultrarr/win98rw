@@ -49,15 +49,31 @@ struct swsurf {
 };
 struct swsurf *sw_surf(DWORD handle);
 
+/* an 8-bit target's palette: its entries as ARGB and, filled as colours
+ * are asked for, the nearest entry of each 15-bit colour */
+struct pal8 {
+    PALETTEENTRY pe[256];               /* the entries the tables were made from */
+    DWORD argb[256];
+    WORD inv[32768];                    /* 0xFFFF: not looked up yet */
+};
+WORD pal8_find(struct pal8 *p, DWORD rgb15);
+static inline BYTE pal8_index(struct pal8 *p, int r, int g, int b)
+{
+    DWORD k = (DWORD)(r >> 3) << 10 | (DWORD)(g >> 3) << 5 | (DWORD)(b >> 3);
+    WORD i = p->inv[k];
+    return (BYTE)(i < 256 ? i : pal8_find(p, k));
+}
+
 /* the render target as the pixel loops see it */
 struct target {
     BYTE *bits;
     LONG pitch;
-    int bpp;                            /* bytes: 2, 3 or 4 */
+    int bpp;                            /* bytes: 1 (palettized), 2, 3 or 4 */
+    struct pal8 *pal;                   /* 8 bits: the palette */
     int w, h;
     int r_sh, g_sh, b_sh;               /* left shifts of the 8-bit values after cutting */
     int r_bits, g_bits, b_bits;
-    int is565, is555, is32;             /* 32: 8888 with red at bit 16 */
+    int is565, is555, is32, is8;        /* 32: 8888 with red at bit 16 */
     DWORD amask;
 };
 
@@ -128,6 +144,7 @@ struct swctx {
     span_fn span_white;                 /* the loop for white triangles (texture alone), or NULL */
     int fp_zless, fp_amode, fp_amin;    /* its parameters (span.c) */
     int ok;                             /* drawable (target known and not lost) */
+    struct pal8 *pal;                   /* for an 8-bit target (allocated when first needed) */
 };
 
 /* tex.c */

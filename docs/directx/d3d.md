@@ -35,8 +35,11 @@ DrawPrimitives2, and observed behaviour. No Microsoft code was looked at
   all eight operations, masks), alpha test, blending with all factors, texture
   colour key, face culling, wireframe and point fill modes, lines and
   points.
-- Render targets: 16 (565, 555), 24 and 32 bits in system and video
-  memory, including the back buffer of a flip chain.
+- Render targets: 8 bits with a palette (all three devices), 16 (565,
+  555), 24 and 32 bits in system and video memory, including the back
+  buffer of a flip chain.
+- The Ramp device lights in grey (`D3DLIGHTINGMODEL_MONO`): a light's
+  intensity is the luminance of its colour, which scales the material.
 
 ## Layers
 
@@ -190,15 +193,22 @@ primitives become DrawPrimitives2 commands.
   `PASS`) through `STENCILWRITEMASK`; without it the depth test comes
   first (cheaper).
 - Pixel loops: a generic one (`span_generic`: all stages, alpha test,
-  specular, fog, all blend factors, all depth functions) and 108
+  specular, fog, all blend factors, all depth functions) and 144
   specialised loops from one macro for the common cases: 565/555/32-bit
-  target; no Z, or 16-bit Z LESS/LESSEQUAL with or without writes; no
+  or 8-bit palettized target; no Z, or 16-bit Z LESS/LESSEQUAL with or without writes; no
   texture, texture × vertex colour, or texture only (WRAP, power of two,
   point sampling); no blending, alpha, additive, or alpha test without
   blending. The loop is chosen when the state changes; a triangle with
   specular or fog goes through the generic loop, and a white triangle
   with "texture × colour" through the "texture only" loop (the
   multiplication is done so that on white the result is the same).
+- 8-bit targets: the loops work in RGB as for the other targets. A
+  pixel is written as the nearest palette entry (distance weighted
+  3:4:2 for red, green, blue) of its colour cut to 15 bits; a table of
+  32768 entries remembers the answers and is emptied when the palette
+  changes. Blending and the "read the target" paths take the entry's
+  RGB. The 8-bit specialised loops are the same macro with a palette
+  write.
 - No code generation at run time (Crusoe), no SSE (the kernel saves only
   the x87 state). We do not touch the FPU control word (our choice):
   round to nearest, as the program leaves it.
@@ -219,14 +229,16 @@ primitives become DrawPrimitives2 commands.
 - The colour key of a mipmapped texture is the top level's, for all
   levels; a palettized level without a palette of its own uses the top
   level's palette.
+- Ramp is not the DX5 ramp shader with its own palette slots: it is
+  the RGB rasterizer with grey lighting, drawing to whatever palette the
+  surface has (nearest entry). Programs that set up the palette from
+  their materials and textures get the colours they chose.
 - The level of detail is computed per 16-pixel piece, not per pixel;
   log2 is approximated from the float's exponent and mantissa (an error
   under 0.09 of a level).
 
 ## What is not there yet
 
-- 8-bit targets (DX3/5 Ramp games on an 8-bit screen): the Ramp device
-  exists but draws only to 16/24/32 bits.
 - MMX versions of the loops (the MMX device is the same code for now)
   and fast bilinear sampling.
 - Hardware drivers (stage DX-7) and the choice of "HAL": for now the
@@ -262,7 +274,7 @@ scanline. Not yet compared with Windows 98 on the same profiles.
 ## Test
 
 `D3DTEST /T` (in `test.img`, on three QEMU profiles, a second time with
-`W98RW_D3DSPAN=generic`): about 600 checks. Interfaces and enumeration of
+`W98RW_D3DSPAN=generic`): about 800 checks. Interfaces and enumeration of
 all versions; a DX7 device on a system memory target with a Z buffer:
 clear, a triangle and its corners by the fill rule, two triangles with a
 shared edge under additive blending, Gouraud and flat shading, Z test, a
@@ -282,7 +294,11 @@ texture matrix that mirrors u, a projected coordinate, the camera-space
 position, normal and reflection vector as coordinates, vertex blending
 with weights 1, 0 and ½. DX5: viewport, `D3DVT_TLVERTEX`, a texture by
 handle with `TEXTUREMAPBLEND`. DX6: `IDirect3DDevice3`, `Clear2`,
-`SetTexture`. DX3: a device from a surface, an execute buffer. Then the
+`SetTexture`. DX3: a device from a surface, an execute buffer. An 8-bit
+target with a palette, for the Ramp and the RGB device (DX5
+interfaces): clear, a flat triangle, a colour that goes to the nearest
+entry, half-transparent white over black, and a red ambient light on a
+white material (grey on Ramp, red on RGB). Then the
 measurements: small Gouraud triangles with Z, filling a 640x480 screen
 with a perspective-correct texture, transformed and lit triangles.
 Without `/T`, after the checks a textured cube spins for 8 seconds in

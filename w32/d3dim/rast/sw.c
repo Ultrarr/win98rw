@@ -147,6 +147,7 @@ static DWORD PASCAL sw_ContextDestroy(LPD3DHAL_CONTEXTDESTROYDATA d)
         p = &(*p)->next;
     if (*p) {
         *p = c->next;
+        mem_free(c->pal);
         mem_free(c);
     }
     d->ddrval = DD_OK;
@@ -183,14 +184,84 @@ static int bits(DWORD m)
     return n;
 }
 
-static int set_target(struct target *t, LPDDRAWI_DDRAWSURFACE_LCL l)
+/* the nearest palette entry of a 15-bit colour, remembered */
+WORD pal8_find(struct pal8 *p, DWORD k)
+{
+    /* 5 bits to 8 by repeating the top bits, so black and white stay exact */
+    int r = (int)((k >> 10) & 31), g = (int)((k >> 5) & 31), b = (int)(k & 31);
+    r = r << 3 | r >> 2;
+    g = g << 3 | g >> 2;
+    b = b << 3 | b >> 2;
+    int best = 0, bd = 0x7FFFFFFF;
+    for (int i = 0; i < 256; i++) {
+        const PALETTEENTRY *e = &p->pe[i];
+        int dr = r - e->peRed, dg = g - e->peGreen, db = b - e->peBlue;
+        /* weighted a little towards green, as the eye is */
+        int dist = dr * dr * 3 + dg * dg * 4 + db * db * 2;
+        if (dist < bd) {
+            bd = dist;
+            best = i;
+            if (!dist)
+                break;
+        }
+    }
+    p->inv[k] = (WORD)best;
+    return (WORD)best;
+}
+
+/* an 8-bit target's palette tables, made again when the entries change */
+static struct pal8 *pal8_of(struct swctx *c, LPDDRAWI_DDRAWSURFACE_LCL l)
+{
+    if (!c->pal) {
+        c->pal = mem_alloc(sizeof *c->pal);
+        if (!c->pal)
+            return NULL;
+        memset(c->pal->pe, 0xFF, sizeof c->pal->pe);
+        c->pal->pe[0].peFlags = 1;              /* matches no palette: the first use fills the tables */
+    }
+    struct pal8 *p = c->pal;
+    PALETTEENTRY now[256];
+    const PALETTEENTRY *pe = dd_palette(l);
+    for (int i = 0; i < 256; i++) {
+        if (pe)
+            now[i] = pe[i];
+        else
+            now[i].peRed = now[i].peGreen = now[i].peBlue = (BYTE)i;      /* no palette: grey */
+        now[i].peFlags = 0;
+    }
+    if (memcmp(now, p->pe, sizeof now)) {
+        memcpy(p->pe, now, sizeof now);
+        for (int i = 0; i < 256; i++)
+            p->argb[i] = 0xFF000000 | (DWORD)now[i].peRed << 16 | (DWORD)now[i].peGreen << 8 | now[i].peBlue;
+        memset(p->inv, 0xFF, sizeof p->inv);
+    }
+    return p;
+}
+
+static int set_target(struct swctx *c, struct target *t, LPDDRAWI_DDRAWSURFACE_LCL l)
 {
     LPDDRAWI_DDRAWSURFACE_GBL g = l->lpGbl;
     const DDPIXELFORMAT *f = &g->ddpfSurface;
-    if (!g->fpVidMem || !(f->dwFlags & DDPF_RGB) || (f->dwFlags & DDPF_PALETTEINDEXED8))
+    if (!g->fpVidMem)
         return 0;
     t->bits = (BYTE *)g->fpVidMem;
     t->pitch = g->lPitch;
+    t->w = g->wWidth;
+    t->h = g->wHeight;
+    t->pal = NULL;
+    t->is565 = t->is555 = t->is32 = t->is8 = 0;
+    if ((f->dwFlags & DDPF_PALETTEINDEXED8) && f->dwRGBBitCount == 8) {
+        /* palettized: the loops work in RGB and look the entry up */
+        t->bpp = 1;
+        t->is8 = 1;
+        t->r_sh = 16; t->g_sh = 8; t->b_sh = 0;
+        t->r_bits = t->g_bits = t->b_bits = 8;
+        t->amask = 0;
+        t->pal = pal8_of(c, l);
+        return t->pal != NULL;
+    }
+    if (!(f->dwFlags & DDPF_RGB) || (f->dwFlags & DDPF_PALETTEINDEXED8))
+        return 0;
     t->bpp = (int)f->dwRGBBitCount / 8;
     if (t->bpp < 2 || t->bpp > 4)
         return 0;
@@ -238,7 +309,7 @@ static int validate(struct swctx *c)
         return c->ok;
     c->dirty = 0;
     c->ok = 0;
-    if (!c->rt || dd_lost(c->rt) || !set_target(&c->t, c->rt))
+    if (!c->rt || dd_lost(c->rt) || !set_target(c, &c->t, c->rt))
         return 0;
     const DWORD *rs = c->rs;
 
@@ -347,6 +418,9 @@ static void fill_rect(BYTE *bits, LONG pitch, int bpp, const RECT *r, DWORD v, D
         BYTE *p = bits + y * pitch + r->left * bpp;
         int n = r->right - r->left;
         switch (bpp) {
+        case 1:
+            memset(p, (int)v, (size_t)n);
+            break;
         case 2: {
             WORD *q = (WORD *)p, w = (WORD)v;
             if (keep) {
@@ -395,7 +469,7 @@ static int rect_cut(RECT *o, const RECT *r, LONG w, LONG h)
 static void clear(struct swctx *c, const D3DHAL_DP2CLEAR *cl, int n)
 {
     struct target t;
-    if ((cl->dwFlags & D3DCLEAR_TARGET) && c->rt && !dd_lost(c->rt) && set_target(&t, c->rt)) {
+    if ((cl->dwFlags & D3DCLEAR_TARGET) && c->rt && !dd_lost(c->rt) && set_target(c, &t, c->rt)) {
         DWORD v = pack_color(&t, cl->dwFillColor);
         for (int i = 0; i < n; i++) {
             RECT r;
@@ -843,7 +917,7 @@ bad:
                      D3DDEVCAPS_DRAWPRIMITIVES2EX,                                                                 \
         .dpcLineCaps = PRIM_CAPS(SHADE),                                                                           \
         .dpcTriCaps = PRIM_CAPS(SHADE),                                                                            \
-        .dwDeviceRenderBitDepth = DDBD_16 | DDBD_24 | DDBD_32,                                                     \
+        .dwDeviceRenderBitDepth = DDBD_8 | DDBD_16 | DDBD_24 | DDBD_32,                                            \
         .dwDeviceZBufferBitDepth = DDBD_16 | DDBD_32,                                                              \
         .dwMinTextureWidth = 1, .dwMinTextureHeight = 1,                                                           \
         .dwMaxTextureWidth = 2048, .dwMaxTextureHeight = 2048,                                                     \
