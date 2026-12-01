@@ -1,7 +1,7 @@
 /* WINMM core: the DLL, the kernel vendor API, the pump, callbacks,
  * multimedia timers (timeGetTime, timeSetEvent ...), error texts and the
- * stubs for the parts we do not have (MCI, joystick, aux, wave input, MIDI
- * input and streams, installable drivers).
+ * stubs for the parts we do not have (joystick, aux, wave input, MIDI input,
+ * installable drivers).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
 
@@ -105,6 +105,7 @@ void pump(void)
     if (ext_pump && ext_pid == pid)
         ext_pump();                     /* DirectSound's mixer */
     sound_pump();
+    stream_pump();
     /* timers last: their callbacks see the wave state up to date */
     extern void timer_pump(void);
     timer_pump();
@@ -114,7 +115,7 @@ void pump(void)
 static void WINAPI idle_hook(void)
 {
     extern DWORD ext_pid;
-    if (want && (wave_busy() || timers_busy() || sound_busy() || ext_pid == me()))
+    if (want && (wave_busy() || timers_busy() || sound_busy() || streams_busy() || ext_pid == me()))
         pump();
 }
 
@@ -250,6 +251,9 @@ void timers_process_end(DWORD pid)
         if (timers[i].pid == pid)
             timers[i].id = 0;
     extern void midi_process_end(DWORD pid);
+    extern void mci_process_end(DWORD pid);
+    mci_process_end(pid);
+    streams_process_end(pid);
     midi_process_end(pid);
 }
 
@@ -387,21 +391,6 @@ EXPORT MMRESULT WINAPI midiInAddBuffer(HMIDIIN h, LPMIDIHDR p, UINT n) { return 
 EXPORT MMRESULT WINAPI midiInGetID(HMIDIIN h, LPUINT id) { return MMSYSERR_INVALHANDLE; }
 EXPORT MMRESULT WINAPI midiInMessage(HMIDIIN h, UINT m, DWORD_PTR a, DWORD_PTR b) { return MMSYSERR_INVALHANDLE; }
 
-/* ------------------------------------------- MIDI streams: not supported */
-
-EXPORT MMRESULT WINAPI midiStreamOpen(LPHMIDISTRM h, LPUINT d, DWORD c, DWORD_PTR cb, DWORD_PTR i, DWORD fl)
-{
-    if (h)
-        *h = NULL;
-    return MMSYSERR_NODRIVER;
-}
-EXPORT MMRESULT WINAPI midiStreamClose(HMIDISTRM h) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI midiStreamOut(HMIDISTRM h, LPMIDIHDR p, UINT n) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI midiStreamPause(HMIDISTRM h) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI midiStreamRestart(HMIDISTRM h) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI midiStreamStop(HMIDISTRM h) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI midiStreamPosition(HMIDISTRM h, LPMMTIME t, UINT n) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI midiStreamProperty(HMIDISTRM h, LPBYTE p, DWORD f) { return MMSYSERR_INVALHANDLE; }
 EXPORT MMRESULT WINAPI midiConnect(HMIDI a, HMIDIOUT b, LPVOID r) { return MMSYSERR_NOTSUPPORTED; }
 EXPORT MMRESULT WINAPI midiDisconnect(HMIDI a, HMIDIOUT b, LPVOID r) { return MMSYSERR_NOTSUPPORTED; }
 
@@ -427,50 +416,11 @@ EXPORT MMRESULT WINAPI joySetCapture(HWND h, UINT d, UINT p, BOOL c) { return MM
 EXPORT MMRESULT WINAPI joyReleaseCapture(UINT d) { return MMSYSERR_NODRIVER; }
 EXPORT MMRESULT WINAPI joyConfigChanged(DWORD f) { return MMSYSERR_NOERROR; }
 
-/* ------------------- MCI: no devices (CD audio is an open question) */
+/* ------------------------------------- MCI: the sequencer is mciseq.c */
 
-EXPORT MCIERROR WINAPI mciSendCommandA(MCIDEVICEID id, UINT m, DWORD_PTR f, DWORD_PTR p)
-{
-    return m == MCI_OPEN ? MCIERR_DEVICE_NOT_INSTALLED : MCIERR_INVALID_DEVICE_ID;
-}
-EXPORT MCIERROR WINAPI mciSendCommandW(MCIDEVICEID id, UINT m, DWORD_PTR f, DWORD_PTR p)
-{
-    return mciSendCommandA(id, m, f, p);
-}
-EXPORT MCIERROR WINAPI mciSendStringA(LPCSTR cmd, LPSTR ret, UINT n, HWND cb)
-{
-    if (ret && n)
-        ret[0] = 0;
-    return MCIERR_DEVICE_NOT_INSTALLED;
-}
-EXPORT MCIERROR WINAPI mciSendStringW(LPCWSTR cmd, LPWSTR ret, UINT n, HWND cb)
-{
-    if (ret && n)
-        ret[0] = 0;
-    return MCIERR_DEVICE_NOT_INSTALLED;
-}
-EXPORT BOOL WINAPI mciGetErrorStringA(MCIERROR e, LPSTR b, UINT n)
-{
-    if (!b || !n)
-        return FALSE;
-    strncpy_(b, e == MCIERR_DEVICE_NOT_INSTALLED ? "The specified device is not installed." :
-                "The specified command failed.", n);
-    return TRUE;
-}
-EXPORT BOOL WINAPI mciGetErrorStringW(MCIERROR e, LPWSTR b, UINT n)
-{
-    char a[64];
-    if (!b || !n || !mciGetErrorStringA(e, a, sizeof a))
-        return FALSE;
-    wide_from(b, a, n);
-    return TRUE;
-}
-EXPORT MCIDEVICEID WINAPI mciGetDeviceIDA(LPCSTR n) { return 0; }
-EXPORT MCIDEVICEID WINAPI mciGetDeviceIDW(LPCWSTR n) { return 0; }
 EXPORT BOOL WINAPI mciSetYieldProc(MCIDEVICEID id, YIELDPROC p, DWORD d) { return FALSE; }
 EXPORT YIELDPROC WINAPI mciGetYieldProc(MCIDEVICEID id, LPDWORD d) { return NULL; }
 EXPORT HTASK WINAPI mciGetCreatorTask(MCIDEVICEID id) { return NULL; }
-EXPORT BOOL WINAPI mciExecute(LPCSTR cmd) { return FALSE; }
 
 /* ---------------------------------------- installable drivers: none */
 

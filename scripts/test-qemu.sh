@@ -80,9 +80,10 @@ for snd in cs4231a AC97; do
         ok=1
         [[ $(grep -c 'SNDTEST: PASS' "$log") -eq 2 && $(grep -c 'DSTEST: PASS' "$log") -eq 2 ]] || ok=0
         [[ $(grep -c 'SNDTEST: FM notes played' "$log") -eq 2 ]] || ok=0
+        [[ $(grep -c 'SNDTEST: MIDI stream and MCI sequencer played' "$log") -eq 2 ]] || ok=0
         grep -q 'ALL TESTS DONE' "$log" || ok=0
         python3 "$root/scripts/wavcheck.py" "$wav" 1000:800 500:1000 750:800 440:800 440+1500:600 880:600 2000:900 1200:400 >> "$log" 2>&1 || ok=0
-        python3 "$root/scripts/wavcheck.py" "${wav%.wav}-fm.wav" 1047:800 660:500 740:500 >> "$log" 2>&1 || ok=0
+        python3 "$root/scripts/wavcheck.py" "${wav%.wav}-fm.wav" 1047:800 660:500 740:500 784:700 880:700 1320:1000 >> "$log" 2>&1 || ok=0
         if [[ $rc -eq 1 && $ok -eq 1 ]]; then
             echo "PASS $name"
             summary+="$name 1/1  "

@@ -127,6 +127,7 @@ static void check_timers(void)
             t = u;
         }
     }
+    if (!(steps >= 20 && maxstep <= 3)) { num("steps", (long)steps); num("maxstep", (long)maxstep); }
     CHECK(1, steps >= 20 && maxstep <= 3, "timeGetTime does not count milliseconds");
     LARGE_INTEGER f, c0, c1;
     QueryPerformanceFrequency(&f);
@@ -266,6 +267,9 @@ static void check_play8(void)
     CHECK(48, waveOutClose(h) == 0, "waveOutClose");
 }
 
+static void check_stream(UINT id);
+static void check_mci(void);
+
 /* The FM synthesizer as a MIDI device: a flute at C6 (1047 Hz on the
  * chip's clock) for 0.6 s, then E5 (660 Hz) bent up two semitones to F#5
  * (740 Hz) halfway through. Skipped without one. */
@@ -307,6 +311,116 @@ static void check_fm(void)
     Sleep(150);
     CHECK(84, midiOutReset(h) == 0 && midiOutClose(h) == 0, "midiOutClose");
     say("SNDTEST: FM notes played\r\n");
+    check_stream(id);
+    check_mci();
+}
+
+static int same(const char *a, const char *b)
+{
+    while (*a && *a == *b)
+        a++, b++;
+    return *a == *b;
+}
+
+static volatile LONG strm_done, strm_pos;
+static void CALLBACK on_strm(HMIDISTRM h, UINT msg, DWORD_PTR inst, DWORD_PTR p1, DWORD_PTR p2)
+{
+    if (msg == MOM_DONE) strm_done++;
+    if (msg == MOM_POSITIONCB) strm_pos++;
+}
+
+/* A MIDI stream at 96 ticks a quarter note: G5 (784 Hz) for a quarter at
+ * 120 beats a minute (0.5 s), then a tempo of 240 and A5 (880 Hz) for two
+ * quarters (0.5 s). The note-off of G5 asks for a position callback. */
+static void check_stream(UINT id)
+{
+    static DWORD ev[] = {
+        0, 0, 0x49C2,                       /* channel 3: flute */
+        0, 0, 0x7F4F92,                     /* G5 on */
+        96, 0, 0x40000000 | 0x004F92,       /* G5 off, with a callback */
+        0, 0, 0x01000000 | 250000,          /* tempo: 250000 us a quarter */
+        0, 0, 0x7F5192,                     /* A5 on */
+        192, 0, 0x005192,                   /* A5 off */
+    };
+    HMIDISTRM hs;
+    UINT dev = id;
+    CHECK(85, midiStreamOpen(&hs, &dev, 1, (DWORD_PTR)on_strm, 0, CALLBACK_FUNCTION) == 0, "midiStreamOpen");
+    MIDIPROPTIMEDIV td = { sizeof td, 0 };
+    MIDIPROPTEMPO tp = { sizeof tp, 0 };
+    CHECK(86, midiStreamProperty(hs, (LPBYTE)&tp, MIDIPROP_GET | MIDIPROP_TEMPO) == 0 && tp.dwTempo == 500000,
+          "the stream's first tempo");
+    td.dwTimeDiv = 96;
+    CHECK(86, midiStreamProperty(hs, (LPBYTE)&td, MIDIPROP_SET | MIDIPROP_TIMEDIV) == 0, "the time division");
+    MIDIHDR mh = { 0 };
+    mh.lpData = (LPSTR)ev;
+    mh.dwBufferLength = mh.dwBytesRecorded = sizeof ev;
+    CHECK(87, midiStreamOut(hs, &mh, sizeof mh) == MIDIERR_UNPREPARED, "an unprepared stream buffer is taken");
+    CHECK(87, midiOutPrepareHeader((HMIDIOUT)hs, &mh, sizeof mh) == 0 && midiStreamOut(hs, &mh, sizeof mh) == 0,
+          "midiStreamOut");
+    Sleep(100);                             /* paused until midiStreamRestart */
+    CHECK(88, strm_pos == 0 && !(mh.dwFlags & MHDR_DONE), "a stream plays before midiStreamRestart");
+    DWORD t0 = timeGetTime();
+    CHECK(88, midiStreamRestart(hs) == 0, "midiStreamRestart");
+    while (!strm_done && timeGetTime() - t0 < 3000)
+        Sleep(5);
+    DWORD t = timeGetTime() - t0;
+    num("MIDI stream of 1 s played in ms", (long)t);
+    CHECK(89, strm_done == 1 && strm_pos == 1 && (mh.dwFlags & MHDR_DONE), "stream callbacks");
+    CHECK(90, t >= 950 && t <= 1400, "the stream's timing");
+    MMTIME mt = { TIME_TICKS };
+    CHECK(91, midiStreamPosition(hs, &mt, sizeof mt) == 0 && mt.wType == TIME_TICKS && mt.u.ticks == 288,
+          "midiStreamPosition in ticks");
+    CHECK(92, midiOutUnprepareHeader((HMIDIOUT)hs, &mh, sizeof mh) == 0 && midiStreamClose(hs) == 0,
+          "midiStreamClose");
+}
+
+/* A format 1 file of two tracks at 120 ticks a quarter note: the tempo,
+ * then a flute on E6 (1320 Hz) for 144 ticks (0.6 s) and 60 ticks of rest:
+ * 0.85 s in all. */
+static void check_mci(void)
+{
+    static const unsigned char mid[] = {
+        'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 1, 0, 2, 0, 120,
+        'M', 'T', 'r', 'k', 0, 0, 0, 11, 0, 0xFF, 0x51, 3, 0x07, 0xA1, 0x20, 0, 0xFF, 0x2F, 0,
+        'M', 'T', 'r', 'k', 0, 0, 0, 16, 0, 0xC0, 73, 0, 0x90, 88, 127, 0x81, 0x10, 88, 0, 60, 0xFF, 0x2F, 0, 0,
+    };
+    HANDLE f = CreateFileA("SNDTEST.MID", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    DWORD w = 0;
+    CHECK(93, f != INVALID_HANDLE_VALUE && WriteFile(f, mid, sizeof mid, &w, NULL) && w == sizeof mid, "writing a MIDI file");
+    CloseHandle(f);
+    char r[64];
+    CHECK(94, mciSendStringA("open cdaudio", r, sizeof r, NULL) == MCIERR_DEVICE_NOT_INSTALLED, "an MCI CD player");
+    CHECK(94, mciSendStringA("open SNDTEST.MID type sequencer alias tune", r, sizeof r, NULL) == 0, "MCI open");
+    CHECK(95, mciSendStringA("status tune time format", r, sizeof r, NULL) == 0 && same(r, "song pointer"),
+          "the sequencer's time format");
+    CHECK(95, mciSendStringA("status tune length", r, sizeof r, NULL) == 0 && same(r, "7"), "the length in sixteenths");
+    CHECK(95, mciSendStringA("set tune time format milliseconds", r, sizeof r, NULL) == 0 &&
+              mciSendStringA("status tune length", r, sizeof r, NULL) == 0 && same(r, "850"), "the length in ms");
+    DWORD t0 = timeGetTime();
+    CHECK(96, mciSendStringA("play tune wait", r, sizeof r, NULL) == 0, "MCI play");
+    DWORD t = timeGetTime() - t0;
+    num("MCI play of 0.85 s took ms", (long)t);
+    CHECK(96, t >= 800 && t <= 1300, "the MCI play's timing");
+    CHECK(97, mciSendStringA("status tune mode", r, sizeof r, NULL) == 0 && same(r, "stopped") &&
+              mciSendStringA("status tune position", r, sizeof r, NULL) == 0 && same(r, "850"), "the mode after play");
+    MCIDEVICEID id = mciGetDeviceIDA("tune");
+    MCI_PLAY_PARMS pp = { 0, 100, 400 };
+    CHECK(98, id && mciSendCommandA(id, MCI_PLAY, MCI_FROM | MCI_TO, (DWORD_PTR)&pp) == 0, "MCI_PLAY from, to");
+    MCI_STATUS_PARMS sp = { 0, 0, MCI_STATUS_MODE, 0 };
+    CHECK(98, mciSendCommandA(id, MCI_STATUS, MCI_STATUS_ITEM, (DWORD_PTR)&sp) == 0 && sp.dwReturn == MCI_MODE_PLAY,
+          "the mode while playing");
+    t0 = timeGetTime();
+    while (sp.dwReturn == MCI_MODE_PLAY && timeGetTime() - t0 < 2000) {
+        Sleep(10);
+        mciSendCommandA(id, MCI_STATUS, MCI_STATUS_ITEM, (DWORD_PTR)&sp);
+    }
+    t = timeGetTime() - t0;
+    num("MCI play of 0.3 s took ms", (long)t);
+    CHECK(99, sp.dwReturn == MCI_MODE_STOP && t >= 250 && t <= 600, "MCI play from 100 to 400");
+    CHECK(100, mciSendStringA("close tune", r, sizeof r, NULL) == 0 &&
+               mciSendStringA("status tune mode", r, sizeof r, NULL) == MCIERR_INVALID_DEVICE_NAME, "MCI close");
+    DeleteFileA("SNDTEST.MID");
+    say("SNDTEST: MIDI stream and MCI sequencer played\r\n");
 }
 
 /* 0.25 s of 750 Hz through PlaySound from memory, synchronous and looped */

@@ -87,11 +87,11 @@ Tests: extend W32TEST (threads, events, timers, SEH), a COM test DLL,
 WINMM tests with QEMU's wav capture.
 
 Status: WINMM's timers, `waveOut` (Sound Blaster 2.0/Pro/16), mixer,
-`midiOut` on the OPL2/OPL3 FM synthesizer and the MPU-401, `PlaySound`
-and `mmio` are in (`w32/winmm/`, SNDTEST
+`midiOut` on the OPL2/OPL3 FM synthesizer and the MPU-401, MIDI streams,
+the MCI sequencer for .MID files, `PlaySound` and `mmio` are in (`w32/winmm/`, SNDTEST
 with `scripts/wavcheck.py`); KERNEL32's `GetTickCount` counts in 1 ms
-steps and `QueryPerformanceCounter` in PIT counts (1193182 Hz). Joystick
-and MCI are stubs for now.
+steps and `QueryPerformanceCounter` in PIT counts (1193182 Hz). Joystick,
+MCI CD audio and MCI wave audio are stubs for now.
 
 ## Stage DX-1: infrastructure, identity, stubs (S)
 

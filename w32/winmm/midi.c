@@ -88,8 +88,12 @@ static void put(u8 b)
         outb(mpu, b);
 }
 
+/* a midiOut handle, or a stream's (mstream.c): the device it plays on */
 static struct mout *mh(HMIDIOUT h)
 {
+    struct mstrm *st = mstream_of((HANDLE)h);
+    if (st)
+        h = mstream_out(st);
     for (int i = 0; i < 2; i++)
         if ((struct mout *)h == &mo[i] && mo[i].magic == MOUT_MAGIC)
             return &mo[i];
@@ -174,6 +178,8 @@ EXPORT MMRESULT WINAPI midiOutOpen(LPHMIDIOUT ph, UINT id, DWORD_PTR cb, DWORD_P
 
 EXPORT MMRESULT WINAPI midiOutClose(HMIDIOUT h)
 {
+    if (mstream_of((HANDLE)h))
+        return midiStreamClose((HMIDISTRM)h);
     struct mout *m = mh(h);
     if (!m)
         return MMSYSERR_INVALHANDLE;
@@ -255,6 +261,24 @@ EXPORT MMRESULT WINAPI midiOutUnprepareHeader(HMIDIOUT h, LPMIDIHDR p, UINT n)
     return MMSYSERR_NOERROR;
 }
 
+/* A system exclusive: to the port as it is; of them the FM synthesizer
+ * knows GM System On, which resets it. */
+void midi_long(HMIDIOUT h, const u8 *d, u32 n)
+{
+    struct mout *m = mh(h);
+    if (!m)
+        return;
+    if (m->kind == K_FM) {
+        static const u8 gm_on[6] = { 0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7 };
+        if (n >= 6 && !memcmp(d, gm_on, 5))
+            fm_reset();
+    } else {
+        for (u32 i = 0; i < n; i++)
+            put(d[i]);
+    }
+    m->running = 0;
+}
+
 /* System exclusive and other long messages: sent at once */
 EXPORT MMRESULT WINAPI midiOutLongMsg(HMIDIOUT h, LPMIDIHDR p, UINT n)
 {
@@ -266,16 +290,7 @@ EXPORT MMRESULT WINAPI midiOutLongMsg(HMIDIOUT h, LPMIDIHDR p, UINT n)
     if (!(p->dwFlags & MHDR_PREPARED))
         return MIDIERR_UNPREPARED;
     p->dwFlags &= ~MHDR_DONE;
-    const u8 *d = (const u8 *)p->lpData;
-    if (m->kind == K_FM) {              /* of the system exclusives, GM System On resets */
-        static const u8 gm_on[6] = { 0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7 };
-        if (p->dwBufferLength >= 6 && !memcmp(d, gm_on, 5))
-            fm_reset();
-    } else {
-        for (DWORD i = 0; i < p->dwBufferLength; i++)
-            put(d[i]);
-    }
-    m->running = 0;
+    midi_long((HMIDIOUT)m, (const u8 *)p->lpData, p->dwBufferLength);
     p->dwFlags |= MHDR_DONE;
     notify(m->cbflags, m->cb, m->inst, (HANDLE)h, MOM_DONE, (DWORD_PTR)p, 0);
     return MMSYSERR_NOERROR;
@@ -283,6 +298,8 @@ EXPORT MMRESULT WINAPI midiOutLongMsg(HMIDIOUT h, LPMIDIHDR p, UINT n)
 
 EXPORT MMRESULT WINAPI midiOutReset(HMIDIOUT h)
 {
+    if (mstream_of((HANDLE)h))
+        midiStreamStop((HMIDISTRM)h);
     struct mout *m = mh(h);
     if (!m)
         return MMSYSERR_INVALHANDLE;

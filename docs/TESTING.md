@@ -104,6 +104,16 @@ played`, без синтезатора — `no FM synthesizer, MIDI checks skipp
 `SET W98RW_FM=2` считает чип OPL2 (9 голосов, моно), `SET W98RW_FM=0`
 его не трогает.
 
+Затем SNDTEST проверяет музыку так, как её играют игры. Через
+MIDI-поток (`midiStream*`) звучат соль второй октавы 0,5 с и ля второй
+октавы 0,5 с в удвоенном темпе. Через MCI-секвенсор SNDTEST пишет на
+диск маленький SNDTEST.MID (формат 1, две дорожки) и играет его
+командами `open ... type sequencer alias tune`, `play tune wait`:
+нота ми третьей октавы, 0,6 с. В журнале будет `SNDTEST: MIDI stream
+and MCI sequencer played`. Секвенсор читает файлы .MID формата 0 и 1 и
+RIFF RMID; другие типы устройств MCI (CD, .WAV, видео) пока не
+установлены.
+
 ## DirectSound
 
 `W32RUN DSTEST` проверяет наш `DSOUND.DLL` на той же карте: первичный
