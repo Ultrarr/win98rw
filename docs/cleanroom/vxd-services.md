@@ -980,7 +980,8 @@ kernel if IOS.VXD and VCACHE.VXD are ever to be loaded:
   every VM) or as instanced: **not documented**. The KB text implies
   "global" for the EBIOS approach (mapping the physical pages into VMs),
   but does not say so.
-- Recorded in this tree (observed, `docs/PLAN.md`, step 3 fixes): the
+- Recorded in this tree (observed, `docs/PLAN.md`, "Stage 3. VxD
+  drivers"): the
   page holding the EBDA is private to each VM in our kernel, because
   COMMAND.COM was seen keeping per-VM state there; the EBDA bytes are
   carried across VM switches.

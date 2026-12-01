@@ -83,8 +83,8 @@ summary. How to try them in 86Box and on a real laptop:
 
 ## Rules
 
-- **Clean-room.** Not a byte of Microsoft code: no disassembly,
-  decompilation or dumps of their files. DDK/SDK documentation, open
+- **Clean-room.** Not a byte of Microsoft code: the code is never
+  written from disassembled or decompiled files. DDK/SDK documentation, open
   projects and observed behaviour are allowed. Details:
   [docs/CLEANROOM.md](docs/CLEANROOM.md).
 - **No Microsoft files are stored**, neither in the repository nor in CI

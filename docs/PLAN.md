@@ -369,12 +369,14 @@ reference: [directx/README.md](directx/README.md). In short:
 
 ## Decisions
 
-- Clean-room: no disassembly, decompilation or hex dumps of Microsoft
-  code; only DDK/SDK documentation and observed behaviour. When the
-  behaviour of the original has to be analysed, one participant writes a
-  specification in words and another, who has not seen the original,
-  implements it ([CLEANROOM.md](CLEANROOM.md)). The same rule applies to
-  vendor drivers (ATI, Yamaha and others)
+- Clean-room: code is written from specifications, DDK/SDK documentation
+  and observed behaviour, never from disassembled or decompiled Microsoft
+  code. When the behaviour of the original has to be analysed, one
+  participant writes a specification in words (from any material) and
+  another implements it from the specification only
+  ([CLEANROOM.md](CLEANROOM.md)). The fault report with its code bytes
+  stays as it is. The same rule applies to vendor drivers (ATI, Yamaha
+  and others)
 - Toolchain and QEMU: always the latest releases
 - P6 instruction emulation is only turned off by a switch, never
   automatically

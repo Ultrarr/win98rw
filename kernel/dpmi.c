@@ -1600,8 +1600,8 @@ int dpmi_trap(struct regs *r)
             r->cs, r->eip, r->err);
     dump_regs(r);
     uptr ip = ptr((u16)r->cs, r->eip);
-    /* selectors and stack on lines of their own: a log of a Microsoft
-     * driver's fault is read without its "code:" line (docs/CLEANROOM.md) */
+    /* the usual fault report: selectors, the top of the stack and the
+     * code bytes at the fault address (docs/CLEANROOM.md, "Fault reports") */
     kprintf("sregs: ds=%x es=%x fs=%x gs=%x ss:esp=%x:%p\n", r->ds, r->es, r->fs, r->gs, r->ss, r->esp);
     uptr sp = ptr((u16)r->ss, r->esp);
     for (u32 i = 0; i < (dpmi_trace ? 64u : 8u); i += 8)
