@@ -51,4 +51,34 @@ typedef BOOL (WINAPI *W98RW_DISPSETMODE)(const struct w98rw_mode *, struct w98rw
 typedef BOOL (WINAPI *W98RW_DISPSETSTART)(DWORD);
 typedef void (WINAPI *W98RW_DISPSETPALETTE)(int, int, const PALETTEENTRY *);
 typedef void (WINAPI *W98RW_DISPUPDATE)(const RECT *);
+
+/* The chip's 2D accelerator (DX-5, w32/gdi32/accel.c): GDI32 drives it for
+ * its own drawing, and DDRAW.DLL's chip driver (w32/ddraw/hal.c) for Blt.
+ * Offsets and pitches are bytes in the card's memory; bypp is bytes per
+ * pixel (1 to 4); fill_bpp, copy_bpp and srckey_bpp have bit bypp set for
+ * each pixel size the chip does. The calls serialise the users (all
+ * processes share GDI32) and return FALSE for what the chip cannot do;
+ * the caller then draws with the CPU after sync. A copy may overlap
+ * (the chip picks the direction). Nothing waits for the blitter to finish
+ * except sync, so the CPU must call sync before it touches the card's
+ * memory. */
+#define W98RW_ACCEL_SRCKEY 1    /* copy: leave the destination where the source is key */
+struct w98rw_accel {
+    DWORD size;
+    char name[40];              /* the chip, for logs and GetDeviceIdentifier */
+    WORD vendor, device;        /* PCI ids */
+    BYTE *vram;                 /* the card's memory, the same mapping as the modes' frame buffers */
+    DWORD vram_size;            /* bytes the blitter reaches */
+    DWORD fill_bpp, copy_bpp, srckey_bpp;
+    DWORD max_wbytes, max_h, max_pitch;
+    BOOL (WINAPI *fill)(DWORD off, DWORD pitch, int bypp, int w, int h, DWORD color);
+    BOOL (WINAPI *copy)(DWORD doff, DWORD dpitch, DWORD soff, DWORD spitch, int bypp, int w, int h,
+                        DWORD flags, DWORD key);
+    BOOL (WINAPI *busy)(void);
+    void (WINAPI *sync)(void);
+};
+/* GDI32 export: const struct w98rw_accel *W98RW_DispAccel(void), NULL
+ * when there is no chip driver (or a Windows 98 display driver has the
+ * screen, W98RW_DISPLAY) */
+typedef const struct w98rw_accel *(WINAPI *W98RW_DISPACCEL)(void);
 #endif

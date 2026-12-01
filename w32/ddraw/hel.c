@@ -449,6 +449,7 @@ int hel_init(void)
     hel.surf.GetFlipStatus = hel_FlipStatus;
     dbgout("ddraw: HEL on %dx%dx%d, %d modes, %u KiB video memory, %s blitters\n",
            disp.w, disp.h, disp.bpp, nmodes, disp.vram_size >> 10, cpu_name);
+    hal_init();
     return 1;
 }
 
