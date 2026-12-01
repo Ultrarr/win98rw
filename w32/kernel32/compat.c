@@ -898,3 +898,28 @@ EXPORT DWORD WINAPI SearchPathA(LPCSTR path, LPCSTR file, LPCSTR ext, DWORD n, L
     }
     return len;
 }
+
+/* win98rw: a tone on the PC speaker (the kernel's, vendor API 40Ah:
+ * kernel/pcspk.c) for ms milliseconds (0FFFFFFFFh: until a tone of 0 Hz),
+ * without waiting for it; FALSE while the speaker plays samples (WINMM's
+ * speaker device). USER32's MessageBeep uses it. */
+EXPORT BOOL WINAPI W98RW_SpeakerTone(DWORD hz, DWORD ms)
+{
+    u32 b = hz, c = ms;
+    return k32_have_vendor() && k32_vcall(0x40A, &b, &c, NULL, NULL, NULL) == 0;
+}
+
+/* A tone for ms milliseconds; returns when it ends. Windows 98 itself
+ * ignores the arguments; we play them, as the SDK describes Beep. */
+EXPORT BOOL WINAPI Beep(DWORD hz, DWORD ms)
+{
+    if (hz < 37 || hz > 32767) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    int on = hz <= 20000 && W98RW_SpeakerTone(hz, 0xFFFFFFFFu);
+    Sleep(ms);
+    if (on)
+        W98RW_SpeakerTone(0, 0);
+    return TRUE;
+}

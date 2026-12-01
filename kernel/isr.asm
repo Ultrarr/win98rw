@@ -3,12 +3,16 @@
 
         bits    32
         section .text
-        extern  isr_dispatch, espfix_ptr
+        extern  isr_dispatch, espfix_ptr, pcspk
         global  isr_table, enter_v86_frame, isr_resume
+
+IRQ0_VEC equ 50h                        ; IRQ_BASE in kernel.h
 
 %macro STUB 1
 isr_%1:
-%if (%1 = 8) || (%1 >= 10 && %1 <= 14) || (%1 = 17)
+%if %1 = IRQ0_VEC
+        jmp     irq0_fast
+%elif (%1 = 8) || (%1 >= 10 && %1 <= 14) || (%1 = 17)
         ; CPU pushed an error code
 %else
         push    dword 0
@@ -22,6 +26,80 @@ isr_%1:
         STUB i
 %assign i i+1
 %endrep
+
+; struct pcspk_fast (kernel.h, pcspk.c)
+PS_ON     equ 0
+PS_RING   equ 4
+PS_SIZE   equ 8
+PS_POS    equ 12
+PS_FRAC   equ 16
+PS_STEP   equ 20
+PS_PLAYED equ 24
+PS_SUB    equ 28
+PS_K      equ 32
+PS_SLOW   equ 36
+PS_PASS   equ 40
+PS_TABLE  equ 44
+
+; IRQ 0 while the PC speaker plays samples (pcspk.c): the next sample's
+; count to channel 2, and only every PS_K-th tick on to the kernel's timer
+; (vtd.c, vm.c). The data segment registers hold whatever was interrupted
+; (nothing after V86 mode): the stack segment is the kernel's.
+irq0_fast:
+        push    dword 0
+        push    dword IRQ0_VEC
+        cmp     dword [ss:pcspk + PS_ON], 0
+        je      isr_common
+        push    eax
+        push    edx
+        cmp     dword [ss:pcspk + PS_ON], 1
+        jne     .tick                   ; paused
+        mov     edx, [ss:pcspk + PS_POS]
+        mov     eax, [ss:pcspk + PS_RING]
+        movzx   eax, byte [ss:eax + edx]
+        mov     al, [ss:pcspk + PS_TABLE + eax]
+        out     42h, al
+        mov     eax, [ss:pcspk + PS_STEP]
+        add     [ss:pcspk + PS_FRAC], ax
+        jnc     .tick                   ; the same sample again
+        inc     edx
+        inc     dword [ss:pcspk + PS_PLAYED]
+        cmp     edx, [ss:pcspk + PS_SIZE]
+        jb      .pos
+        xor     edx, edx
+.pos:   mov     [ss:pcspk + PS_POS], edx
+.tick:  mov     eax, [ss:pcspk + PS_SUB]
+        inc     eax
+        cmp     eax, [ss:pcspk + PS_K]
+        jae     .slow
+        mov     [ss:pcspk + PS_SUB], eax
+        ; back to a protected-mode client with a 16-bit stack: through
+        ; isr_dispatch for its ESP fix, but past the timer (PS_PASS)
+        test    dword [esp + 24], 20000h ; EFLAGS.VM
+        jnz     .done
+        test    byte [esp + 20], 3      ; CS: ring 0
+        jz      .done
+        lar     eax, word [esp + 32]         ; SS
+        jnz     .pass
+        test    eax, 400000h            ; B: 32-bit stack
+        jz      .pass
+.done:  mov     al, 60h                 ; specific EOI, IRQ 0
+        out     20h, al
+        pop     edx
+        pop     eax
+        add     esp, 8
+        iretd
+.pass:  mov     al, 60h
+        out     20h, al
+        mov     dword [ss:pcspk + PS_PASS], 1
+        pop     edx
+        pop     eax
+        jmp     isr_common
+.slow:  mov     dword [ss:pcspk + PS_SUB], 0
+        inc     dword [ss:pcspk + PS_SLOW]
+        pop     edx
+        pop     eax
+        jmp     isr_common
 
 ; Frame (struct regs): segments, vector, PUSHAD registers, error code,
 ; IRET frame. From EDI up it is the VMM's Client_Reg_Struc.

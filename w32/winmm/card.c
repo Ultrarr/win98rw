@@ -16,8 +16,9 @@ struct card card;
 #define RING 32768u                     /* bytes; two halves */
 
 /* AC'97 first (PCI, found for sure), then WSS (16-bit where an OPL3-SA or
- * a CS4231 also has SB Pro emulation), then the Sound Blaster family. */
-static const struct drv *const drivers[] = { &ac97_drv, &wss_drv, &sb_drv };
+ * a CS4231 also has SB Pro emulation), then the Sound Blaster family; the
+ * PC speaker when nothing else answers. */
+static const struct drv *const drivers[] = { &ac97_drv, &wss_drv, &sb_drv, &spk_drv };
 
 /* ------------------------------------------------------------- helpers */
 
@@ -203,7 +204,7 @@ int card_probe(void)
         return card.present;
     card.probed = 1;
     char want[16];
-    env_get("W98RW_SOUND", want, sizeof want);  /* sb, wss, ac97 or none */
+    env_get("W98RW_SOUND", want, sizeof want);  /* sb, wss, ac97, spk or none */
     for (u32 i = 0; i < sizeof drivers / sizeof drivers[0]; i++) {
         const struct drv *d = drivers[i];
         if (want[0] && stricmp_(want, d->id))

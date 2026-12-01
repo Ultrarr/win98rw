@@ -867,8 +867,8 @@ static HRESULT WINAPI d_getcaps(void *self, LPDSCAPS c)
     WAVEFORMATEX t;
     DWORD fl = DSCAPS_EMULDRIVER | DSCAPS_CONTINUOUSRATE | DSCAPS_SECONDARYMONO | DSCAPS_SECONDARYSTEREO |
                DSCAPS_SECONDARY8BIT | DSCAPS_SECONDARY16BIT;
-    static const u32 rates[] = { 22050, 44100, 48000 };
-    for (u32 i = 0; i < 3; i++)
+    static const u32 rates[] = { 11025, 22050, 44100, 48000 };     /* 11025: the PC speaker */
+    for (u32 i = 0; i < 4; i++)
         for (int bits = 8; bits <= 16; bits += 8)
             for (int ch = 1; ch <= 2; ch++) {
                 pcm(&t, rates[i], bits, ch);

@@ -95,6 +95,7 @@ is no longer shared.
 | `xms.c` | XMS 3.0 |
 | `dpmi.c` | DPMI 0.9 host; process address spaces; P6 instruction emulation; the "W98RW" vendor entry (INT 2Fh AX=168Ah); client threads and address spaces (vendor API 300h–31Ch) |
 | `kdrv.c` | services for ring-3 drivers (vendor API 400h–40Fh): clock, linear to physical address, IRQs with an acknowledge program and a counter |
+| `pcspk.c` | the PC speaker (vendor API 406h–40Ah): samples by pulse width from IRQ 0's fast path in `isr.asm` (the PIT at the carrier, the kernel's timer every k-th tick, `vtd.c`), the clock checked against the RTC while they play, tones |
 | `input.c` | the input queue for DirectInput (vendor API 410h–413h): keys with their time from port 60h, the kernel's PS/2 mouse driver on IRQ 12 |
 | `le.c` | LE (VxD) loader |
 | `vmm.c`, `vmmint.h`, `vmmsvc.h`, `vxdcall.asm` | VMM services for VxDs, INT 20h dynamic links, service names for the log, PM API |
@@ -113,7 +114,7 @@ is no longer shared.
 | `user32/` | `USER32.DLL` | `wnd.c` windows; `msg.c` queue, input, timers; `ctl.c` buttons, statics, dialogs, MessageBox; `edit.c`, `list.c`, `combo.c`, `scroll.c`, `menu.c`; `dlg.c` dialog templates; `res.c` resources; `draw.c` colours, metrics, text, clipboard; `hook.c` accelerators, hooks, window regions; `kbd.c` keyboard layouts; `lang.c` USER's own words in English and Russian; `fault.c` the "illegal operation" box |
 | `ddraw/` | `DDRAW.DLL` | DirectDraw ([directx/ddraw.md](directx/ddraw.md)): `main.c` exports; `ddraw.c` IDirectDraw 1–7; `surface.c` surfaces 1–7; `palette.c`, `clipper.c`; `hel.c` the software driver in DDHAL form; `blt.c` 486/Pentium/MMX blitters |
 | `advapi32/` | `ADVAPI32.DLL` | Reg*A through the kernel registry; writes the changed hives two seconds after the last change (ten after the first at most), when a program ends and on RegFlushKey |
-| `winmm/` | `WINMM.DLL` | `core.c` card pump, timers, stubs; `card.c` driver selection, ring buffer, ISA DMA, PCI; `sb.c` Sound Blaster, ESS, DS-XG in SB Pro mode; `wss.c` WSS codecs and OPL3-SA; `ac97.c` AC'97; `wave.c` waveOut with format and rate conversion; `mixer.c`; `midi.c` midiOut on FM and MPU-401; `fm.c` FM synthesis on OPL2/OPL3; `mstream.c` MIDI streams; `mciseq.c` MCI sequencer (.MID); `sound.c` PlaySound and mmio; `sndapi.c` the card for DSOUND (`W98RW_Snd*`) |
+| `winmm/` | `WINMM.DLL` | `core.c` card pump, timers, stubs; `card.c` driver selection, ring buffer, ISA DMA, PCI; `sb.c` Sound Blaster, ESS, DS-XG in SB Pro mode; `wss.c` WSS codecs and OPL3-SA; `ac97.c` AC'97; `spk.c` the PC speaker (samples through the kernel, one-note MIDI); `wave.c` waveOut with format and rate conversion; `mixer.c`; `midi.c` midiOut on FM, MPU-401 and the speaker; `fm.c` FM synthesis on OPL2/OPL3; `mstream.c` MIDI streams; `mciseq.c` MCI sequencer (.MID); `sound.c` PlaySound and mmio; `sndapi.c` the card for DSOUND (`W98RW_Snd*`) |
 | `d3dim/` | `D3DIM.DLL` | Direct3D 3–7 ([directx/d3d.md](directx/d3d.md)), loaded by DDRAW, 6C000000h: `main.c` link to DDRAW, x87 maths; `d3d.c` IDirect3D 1–7, enumeration; `device.c` devices 1–7, states; `objects.c` materials, lights, viewports, vertex buffers; `texture.c` textures and handles; `exec.c` execute buffers; `geom.c` transformation, lighting, clipping; `pipe.c` DP2 commands; `rast/` software rasterizer (`sw.c` driver and DP2 parsing, `tri.c` triangles, `tex.c` textures, `span.c` pixel loops) |
 | `dsound/` | `DSOUND.DLL` | `ds.c` COM objects (device, buffers, 3D, notifications); `mix.c` software mixer; `dsound.def` ordinals |
 | `dinput/` | `DINPUT.DLL`, `DINPUT8.DLL` | DirectInput 3–7 and 8 ([directx/dinput.md](directx/dinput.md)), one source for both (`DI8BUILD`): `main.c` DirectInput objects, creation, COM; `dev.c` devices: data formats, state, buffer, properties, cooperation; `kbm.c` keyboard and mouse on the kernel's input queue; `action.c` DirectInput 8 action maps; `fmt.c` the predefined data formats |
@@ -177,7 +178,9 @@ card and the `hd.img` IDE disk: 16 MiB, one FAT16 partition, which is C:)
 and checks that the log has all the PASS lines; `scripts/qemu-input.py`
 types DITEST's keys and moves its mouse through the QEMU monitor. Then it boots `sound.img`
 (only `SNDTEST` and `DSTEST`, each twice) with QEMU's `cs4231a` and `AC97`
-sound devices and an `adlib` for FM, on the 486 and Pentium III profiles.
+sound devices and an `adlib` for FM, on the 486 and Pentium III profiles,
+and once more with no sound device at all, for the PC speaker: its samples
+come back from QEMU's trace of the PIT's ports (`scripts/pcspk2wav.py`).
 
 | Test | Source | What it checks |
 |---|---|---|
@@ -206,7 +209,7 @@ sound devices and an `adlib` for FM, on the 486 and Pentium III profiles.
 | `W16TEST` + `W16TEST.DRV` | `tests/w16test.c`, `tests/w16drv.asm` | Win16 host: loading NE, 32↔16 calls, KERNEL imports, DIBENG drawing |
 | `DXTEST` | `tests/dxtest.c` | DirectDraw: interfaces, modes, surfaces, Blt with colour keys, stretching and clipping, GetDC, palettes, flip, lost surfaces, speed; a second run with `W98RW_DDCPU=pentium` |
 | `D3DTEST` | `tests/d3dtest.c` | Direct3D 3–7: interfaces and enumeration, devices on 16- and 32-bit targets, pixel checks (fill, fill rule, Gouraud, Z, textures, colour key, blending, fog, lighting, clipping), execute buffers, speed; a second run with `W98RW_D3DSPAN=generic` |
-| `SNDTEST` | `tests/sndtest.c` | WINMM: timers, waveOut, PlaySound, mmio, mixer; the tones are checked by `scripts/wavcheck.py` from QEMU's recording |
+| `SNDTEST` | `tests/sndtest.c` | WINMM: timers, waveOut, PlaySound, mmio, mixer; on the PC speaker also the clock against the RTC, Beep and its MIDI notes; the tones are checked by `scripts/wavcheck.py` from QEMU's recording |
 | `DSTEST` | `tests/dstest.c` | DirectSound: buffers, mixing, frequency, streaming, 3D; the tones are checked by `wavcheck.py` |
 | `DITEST` | `tests/ditest.c` | DirectInput 3–8: versions, interfaces, enumeration, objects, data formats, properties, cooperative levels; keys and mouse typed through the QEMU monitor by `scripts/qemu-input.py`: buffered and immediate data, notification, a DI8 action map, exclusive mouse, losing the foreground |
 | `cfgtest`, `cregtest` (host) | `tests/host/` | registry tree, INI, DRVINST, CREG files |
@@ -247,7 +250,7 @@ DOS environment variables the system reads (`SET NAME=value` before
 | `W98RW_VIDEO=WxH\|WxHxBPP\|off` | GDI32 | desktop mode instead of the registry's (`HKLM\Config\0001\Display\Settings`), or no graphics |
 | `W98RW_DISPLAY=NAME.DRV` | GDI32 | a Windows 98 display driver as the screen ([cleanroom/win16-display.md](cleanroom/win16-display.md)) |
 | `W98RW_W16TRACE=1` | GDI32, W16HOST | logs the 16-bit driver's calls |
-| `W98RW_SOUND=sb\|wss\|ac97\|none`, `W98RW_WSS=A530 I5 D1`, `W98RW_AC97=48`, `W98RW_MIDI=mpu`, `W98RW_FM=0\|2` | WINMM | sound driver choice and settings ([TESTING.md](TESTING.md#sound-in-win32-programs-winmm)) |
+| `W98RW_SOUND=sb\|wss\|ac97\|spk\|none`, `W98RW_WSS=A530 I5 D1`, `W98RW_AC97=48`, `W98RW_MIDI=mpu`, `W98RW_FM=0\|2`, `W98RW_PCSPK=0\|40-149` | WINMM | sound driver choice and settings ([TESTING.md](TESTING.md#sound-in-win32-programs-winmm)) |
 | `W98RW_DDCPU=486\|pentium\|mmx`, `W98RW_DDTRACE=1` | DDRAW | blitter choice; call log ([directx/ddraw.md](directx/ddraw.md)) |
 | `W98RW_D3DSPAN=generic`, `W98RW_D3DCPU=486\|pentium`, `W98RW_D3DHAL=1`, `W98RW_D3DTRACE=1` | D3DIM | rasterizer choice and log ([directx/d3d.md](directx/d3d.md)) |
 

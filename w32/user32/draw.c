@@ -665,7 +665,26 @@ EXPORT BOOL WINAPI OemToCharBuffA(LPCSTR s, LPSTR d, DWORD n) { if (!s || !d) re
 EXPORT BOOL WINAPI CharToOemA(LPCSTR s, LPSTR d) { return s && CharToOemBuffA(s, d, strlen(s) + 1); }
 EXPORT BOOL WINAPI OemToCharA(LPCSTR s, LPSTR d) { return s && OemToCharBuffA(s, d, strlen(s) + 1); }
 
-EXPORT BOOL WINAPI MessageBeep(UINT t) { return TRUE; }
+/* The sound of the event for t (the registry's sound scheme) through
+ * WINMM, else the default sound; when neither plays, a beep on the PC
+ * speaker (KERNEL32's W98RW_SpeakerTone), as the SDK describes it.
+ * 0FFFFFFFFh asks for the speaker beep alone. */
+EXPORT BOOL WINAPI MessageBeep(UINT t)
+{
+    if (t != 0xFFFFFFFFu) {
+        const char *a = t == MB_ICONHAND ? "SystemHand" : t == MB_ICONQUESTION ? "SystemQuestion" :
+                        t == MB_ICONEXCLAMATION ? "SystemExclamation" :
+                        t == MB_ICONASTERISK ? "SystemAsterisk" : "SystemDefault";
+        HMODULE w = LoadLibraryA("WINMM.DLL");
+        BOOL (WINAPI *play)(LPCSTR, HMODULE, DWORD) = w ? (void *)GetProcAddress(w, "PlaySoundA") : NULL;
+        if (play && play(a, NULL, 0x00010000 | 0x0001))     /* SND_ALIAS | SND_ASYNC */
+            return TRUE;
+    }
+    BOOL (WINAPI *tone)(DWORD, DWORD) = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_SpeakerTone");
+    if (tone)
+        tone(880, 150);
+    return TRUE;
+}
 
 /* ------------------------------------------------- cursors (icons: res.c) */
 

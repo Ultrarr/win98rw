@@ -103,8 +103,9 @@ mixer and `mmio`. WINMM looks for a card in this order:
 | ESS AudioDrive ES688/ES1688/ES18xx in native mode | VAIO C1X (ES1879) | like a Sound Blaster, plus identification with command E7h | none |
 | Yamaha DS-XG (YMF724–754) in SB Pro mode | Z505LE, C1VP | by PCI, if legacy audio is enabled in the BIOS | none |
 | Sound Blaster 2.0/Pro/16 | — | `BLASTER` or 220h | `-device sb16` |
+| PC speaker | Libretto 20CT (no sound chip) | always, when nothing above answers | `-machine pcspk-audiodev=...` (tones only, see below) |
 
-`SET W98RW_SOUND=sb` (or `wss`, `ac97`, `none`) selects the driver
+`SET W98RW_SOUND=sb` (or `wss`, `ac97`, `spk`, `none`) selects the driver
 explicitly; `SET W98RW_AC97=48` forbids variable rate on the AC'97 codec
 (if it is broken there: then WINMM and DirectSound convert everything to
 48 kHz themselves). The kernel log shows what was found: `winmm: Crystal
@@ -139,6 +140,41 @@ disk (format 1, two tracks) and plays it with the commands
 log shows `SNDTEST: MIDI stream and MCI sequencer played`. The sequencer
 reads .MID files of format 0 and 1 and RIFF RMID; other MCI device types
 (CD, .WAV, video) are not installed yet.
+
+### PC speaker
+
+Without a sound chip (the Libretto 20CT, or 86Box's `libretto-20ct.cfg`
+profile with `sndcard = none`) WINMM plays through the PC speaker. Wave
+sound and DirectSound play as 8-bit mono up to 18643 Hz: louder sources
+are converted down, 22 and 44 kHz to 16 kHz. The speaker is driven by
+pulse width (`kernel/pcspk.c`): while sound plays, the timer interrupts
+18643 times a second and each tick sets the speaker's duty cycle to the
+next sample. That costs processor time while something plays (on a
+486 DX4/75 we expect about a tenth) and nothing otherwise.
+`SET W98RW_PCSPK=80` lowers the carrier to 14915 Hz (fewer interrupts;
+40 to 149 PIT counts a tick, 64 by default), `SET W98RW_PCSPK=0` turns
+the speaker off as a sound device. The kernel log shows
+`pcspk: 11025 Hz samples on a 18643 Hz carrier` when a sound starts.
+
+MIDI without an FM synthesizer goes to the speaker too: one note at a
+time as a square wave (`PC Speaker MIDI`, drums left out), while no wave
+sound plays. `Beep(hz, ms)` plays its tone; `MessageBeep` plays the
+event's sound from the sound scheme if there is one, else a short beep.
+
+On the speaker SNDTEST plays the same tones as on a card (the volume is
+lower and there is some hiss), then a silent stretch of 7 s in which it
+prints `processor taken by the speaker's samples, percent N` (a rough
+measure: the share of a busy loop lost while the speaker ticks; please
+send us the number from the 20CT or from 86Box) and checks the clock
+against the RTC, then a 1500 Hz Beep (0.3 s), A4, C6 over it and A4
+again on the MIDI device, and the MIDI stream and sequencer tunes.
+
+In QEMU the speaker (`pcspk`) plays only square waves, so the samples
+cannot be heard there. `scripts/test-qemu.sh` boots `sound.img` without
+a sound chip and rebuilds the samples from QEMU's trace of the PIT's
+ports (`scripts/pcspk2wav.py`), which `wavcheck.py` then checks; QEMU's
+own recording has the Beep and the MIDI notes. In 86Box the samples can
+be heard: it emulates the speaker's output as it is.
 
 ## DirectSound
 
