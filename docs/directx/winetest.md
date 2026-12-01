@@ -78,8 +78,8 @@ records can be read against what Windows 98 itself gives. DISK.IMG is a
 raw disk image with Windows 98 installed that boots to the desktop, such as
 the reference image of [../BASELINE.md](../BASELINE.md) after its first
 boot; the script works on a copy, puts the tests in `C:\WINETEST`, starts
-the runner from `WIN.INI`'s `run=` and stops QEMU at the runner's last
-line. Win32 programs reach port E9h on Windows 98, so the log comes out the
+the runner from a batch file in the Start Menu's StartUp folder and stops
+QEMU at the runner's last line. Win32 programs reach port E9h on Windows 98, so the log comes out the
 same way. This runs locally only: the Windows image is never part of the
 repository or of CI.
 
@@ -88,6 +88,9 @@ number of them fail too (Unicode window functions are stubs there, for
 one), so a failure on win98rw is a lead, not a verdict: what counts is
 what Windows 98 with DirectX 8.1 does, and where the two differ the
 record follows win98rw's own documented choices.
+
+The last such run is kept in `tests/wine/win98.lst` (copy
+`build/wine/win98.lst` there when it is run again); it holds only results.
 
 ## What they find today
 
@@ -103,3 +106,13 @@ At the time of writing (Wine 11.0, `winetest.lst`):
 DirectInput's tests are not built: most of them need a HID driver stack
 (Wine's test drivers, `hid.dll`, `setupapi`) that Windows 98 does not
 have.
+
+What Windows 98 with DirectX 8.1 (the reference image) gives for the same
+programs (`tests/wine/win98.lst`):
+
+| DLL | Tests that run to the end | Tests that crash | Not started |
+|---|---|---|---|
+| ddraw | `d3d` (1 failure: no RGB device), `ddrawmodes` (0), `dsurface` (4), `refcount` (0), `visual` (0) | `ddraw1`, `ddraw2`, `ddraw4`, `ddraw7` (they end with exit code -1 and no summary) | |
+| dsound | `capture`, `ds3d`, `ds3d8`, `propset` (0), `dsound` (4), `dsound8` (6) | `duplex` | |
+| d3d8 | `device` (12), `stateblock` (0), `visual` (0) | | |
+| d3d9 | | | all: DirectX 8.1 has no `D3D9.DLL` |
