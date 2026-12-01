@@ -33,6 +33,10 @@ COM side does not change. The front end calls the driver `ddrv` points at
 (`&hel` when there is no other); `GetCaps` reports `ddrv`'s caps as the
 driver's and the HEL's as the emulation's, and `GetBltStatus`/
 `GetFlipStatus` ask the driver. The HEL is the only driver today.
+Attachments (flip chains, mipmap levels, an attached depth buffer) are
+also listed the DDK's way, in each surface's `lpAttachList`
+(`DDAL_IMPLICIT` for those created with it), so drivers walk them as
+they would on Windows 98; D3DIM's rasterizer finds mipmap levels there.
 
 ## Display
 
@@ -44,8 +48,25 @@ whole video memory once (the DPMI mapping is shared by all processes).
 While DirectDraw has a mode set, GDI draws into a shadow buffer and does
 not touch the DAC; `DispSetMode(NULL)` gives the screen back, and USER32
 (`W98RW_UserDisplayChange`, `W98RW_UserScreenRestored`) resizes the
-desktop, sends `WM_DISPLAYCHANGE` and repaints. GDI's desktop is still
-8 bpp; 16/32 bpp desktops are a later step.
+desktop, sends `WM_DISPLAYCHANGE` and repaints.
+
+GDI's desktop can be 8, 16, 24 or 32 bpp (`disp.c`): the mode named in
+`HKLM\Config\0001\Display\Settings` (`Resolution`, `BitsPerPixel`,
+as Windows 98 keeps them) or `W98RW_VIDEO=WxHxBPP`, 640x480x8 when the
+card lacks it. At 16 bpp the 5-6-5 mode is taken when the card has one.
+`ChangeDisplaySettings` (USER32 `display.c`, GDI32 `W98RW_GdiSetMode`)
+changes it at run time: the new VBE mode, every screen DC clipped to the
+new size, `WM_DISPLAYCHANGE` to the top-level windows, a repaint, and with
+`CDS_UPDATEREGISTRY` the registry. `EnumDisplaySettings` lists the card's
+modes from 640x480 up (one 16 bpp mode per size), `ENUM_CURRENT_SETTINGS`
+and `ENUM_REGISTRY_SETTINGS`. In windowed DirectDraw the primary has the
+desktop's format. Solid fills and text have their own loops at 16 and 32
+bpp (REP STOSD; a store per inked pixel, never a read of the frame
+buffer); a window's paint costs about as much more as the bytes it
+writes (`make bench`, Pentium MMX profile: create, paint and close a
+window 0.94 ms at 8 bpp, 1.37 ms at 16 bpp; FM.EXE ready 12.2 / 14.4 ms).
+A Windows 98 display driver hosted by W16HOST (`W98RW_DISPLAY`) keeps its
+own single 8 bpp mode.
 
 ## Surfaces and memory
 

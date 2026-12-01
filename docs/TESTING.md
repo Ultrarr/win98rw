@@ -152,6 +152,19 @@ data at double frequency), 0.7 s of a 2000 Hz tone and 0.3 s of a
 `waveOutOpen` from another program gets `MMSYSERR_ALLOCATED`, as in
 Windows 98 without a DirectSound driver.
 
+## DirectInput
+
+`W32RUN DITEST` (`test.img` only, with `DINPUT.DLL` and `DINPUT8.DLL`)
+runs the DirectInput checks that need no input, then shows the keys held
+down (DirectInput key codes in hex) and the mouse movement, wheel and
+buttons live in its window until Esc. Press a few keys, also the grey
+arrows, Right Ctrl and Pause, move the mouse and turn the wheel: each key
+must appear while held and go when released, and the numbers follow the
+mouse. Without a DOS mouse driver the kernel drives the PS/2 mouse itself
+(the log says `input: PS/2 mouse on`); with one (CuteMouse) DirectInput
+reads it through INT 33h. In CI the keys and the mouse come from the QEMU
+monitor ([directx/dinput.md](directx/dinput.md)).
+
 ## DirectDraw and Direct3D
 
 `W32RUN DXTEST` (on both floppies) checks our `DDRAW.DLL`: interfaces,
@@ -237,9 +250,10 @@ own window and message loop), then leaves a "GUITEST: all checks passed"
 window: you can type in it, select with the mouse and keys (Tab, arrows,
 space), open the menu (Alt+letter, F10, the mouse), move the window and
 resize it by its frame. The Close button or Esc closes it and the
-program prints `GUITEST: PASS`. Another resolution:
-`SET W98RW_VIDEO=800x600` before starting (the video card needs such an
-8-bit VBE mode). Any console Win32 program of your own can be started
+program prints `GUITEST: PASS`. Another resolution or depth:
+`SET W98RW_VIDEO=800x600` or `SET W98RW_VIDEO=800x600x16` before
+starting (the video card needs such a VBE mode; without the variable the
+mode of the control panel's display page is used, 640x480x8 at first). Any console Win32 program of your own can be started
 the same way: `W32RUN PROGRAM.EXE arguments` (if KERNEL32 and MSVCRT are
 enough for it; `MSVCRT.DLL` and `KERNEL32.DLL` are next to `W32RUN.COM`).
 On a 486 and Pentium the kernel emulates Pentium Pro instructions (CMOV,
@@ -261,7 +275,14 @@ shortcuts come from `SHELL.INI`. What to check:
 - FM: Tab switches panels, Enter opens, F5/F6 copy/move, F7 makes a new
   folder, F8 deletes, F10 exits (all keys in
   [../apps/fm/README.md](../apps/fm/README.md));
-- Start → Shut Down returns to DOS.
+- Start → Shut Down returns to DOS;
+- colour depth: Control Panel → Display, pick 640x480 (or the screen's
+  size) with 16 bits, then 32 (or 24) bits, Apply. The screen changes at
+  once, the taskbar and windows are repainted in true colour, FM and the
+  DOS window still work; then back to 8 bits. A mode the BIOS of a laptop
+  lacks is not in the list. Please note which depths each laptop offers
+  and whether any of them leaves a garbled or black screen (photo). The
+  next start uses the mode last applied (it is in the registry).
 
 The programs can also be started on their own from DOS: `W32RUN FM`,
 `W32RUN CONTROL`, `W32RUN DOSPRMPT`.
@@ -322,15 +343,36 @@ them from your own copy.
 |---|---|---|---|
 | Libretto 20CT | Cirrus CL-GD7548 | `CIRRUSMM.DRV`, `CIRRUS.VXD` | `DXCIRRUS.INF`, `PCI\VEN_1013&DEV_0038` |
 | Libretto 70CT | C&T 65550 | `CHIPS.DRV`, `CHIPS.VXD` | `DXCHIPS.INF`, `PCI\VEN_102C&DEV_00E0` |
-| VAIO C1X | NeoMagic NM2200 | none in Windows 98 (it has only MagicGraph 128/128V/128ZV); needs the Sony or NeoMagic driver | from the vendor package, `PCI\VEN_10C8&DEV_0005` |
-| VAIO Z505LE, C1VP | ATI Rage Mobility M1 | none in Windows 98 (`DXATI.INF` knows Rage Pro and Rage LT, not Mobility); needs the Sony or ATI driver | from the vendor package, `PCI\VEN_1002&DEV_4C4D` (or `4C52`) |
+| VAIO C1X | NeoMagic NM2200 | vendor driver: `NMGC5.DRV`, `NMGC5VDD.VXD` | `NMGC5.INF`, `PCI\VEN_10C8&DEV_0005` |
+| VAIO Z505LE, C1VP | ATI Rage Mobility M1 | vendor driver: `ATI2DRAE.DRV`, `ATI2VXAE.VXD`, `ATI2I9AE.DLL` | `ATII9XAE.INF`, `PCI\VEN_1002&DEV_4C4D` |
 
-The files are in `C:\WINDOWS\SYSTEM` and `C:\WINDOWS\INF` of an installed
+Windows 98 has no driver for the NeoMagic NM2200 or the Rage Mobility;
+the vendors' Windows 98 packages have them:
+
+- NeoMagic (Sony's `VCD_NM_41015203.EXE`, a ZIP): the files lie in
+  `Video\` uncompressed. Use `NMGC5VDD.VXD` only (the INF also names a
+  second mini-VDD, `NMGC5VD2.VXD`, which is not needed here).
+- ATI (`wme-j5-30-1-b02.exe`, ATI's Mach64 package for Rage Pro to Rage
+  Mobility): unpack it with 7-Zip on another computer; in `ATIDrive\`
+  the files are compressed (`ATI2DRAE.DR_`, `ATI2VXAE.VX_`,
+  `ATI2I9AE.DL_`), and 7-Zip unpacks those too (rename the last letter
+  back: `.DRV`, `.VXD`, `.DLL`). `ATI2I9AE.DLL` must lie next to
+  `ATI2DRAE.DRV`: the driver loads it at `Enable`. The other ATI package
+  (`i37vid01.exe`, `Mobile9x\ATIDrive\`) has an older driver for the
+  M1 only, `ATI2DRAB.DRV` with `ATI2VXAB.VXD`, `ATI2I9AB.DLL` and
+  `ATII9XAB.INF`: try it if the first one fails. If DRVINST says the
+  INF has no device with id `4C4D`, the laptop's chip is another
+  Mobility (`4C52`): send the line with `PCI\VEN_1002` that win98rw
+  prints at boot with `W98RW /T`.
+
+The Windows 98 files are in `C:\WINDOWS\SYSTEM` and `C:\WINDOWS\INF` of an installed
 Windows 98, or in the CAB archives of the CD (`EXTRACT /A D:\WIN98\BASE4.CAB
 CHIPS.DRV` walks the whole archive set). Checked in emulators: the Cirrus
 5446 in QEMU works (the same `CIRRUSMM.DRV` as for the 7548); the ATI
-Rage Pro driver in 86Box loads but its `Enable` still fails; there is no
-emulation of the C&T, NeoMagic or Rage Mobility chips.
+Rage Pro drivers (Windows 98's `ATIR3.DRV` and ATI's `ATI2DRAE.DRV`) load
+in 86Box but their `Enable` still fails; there is no emulation of the
+C&T, NeoMagic or Rage Mobility chips (the NeoMagic driver loads in QEMU,
+its mini-VDD wants the chip's BIOS).
 
 Preparation (once): put `W16HOST.DLL` and `W16TEST.EXE` from the build
 artifact (next to the images) into `C:\W98RW` on the laptop's disk, and
@@ -368,11 +410,17 @@ What happens:
 - `win98rw PANIC` in red: a photo of the screen.
 
 For another laptop the INF, the device id and the `.VXD`/`.DRV` names in
-the commands change as in the table. For vendor drivers (NeoMagic, Rage
-Mobility) take the INF and the id from the package: `W32RUN DRVINST /L
-C:\W98RW\INF\NAME.INF` lists the INF's devices with their ids, and the
-names of the mini-VDD (`.VXD`) and the driver (`.DRV`) are in its
-`MiniVDD=` and `drv=` lines.
+the commands change as in the table, for example on the VAIO Z505LE
+with the ATI files in `C:\W98RW\ATI`:
+
+    W32RUN DRVINST C:\W98RW\INF\ATII9XAE.INF PCI\VEN_1002&DEV_4C4D
+    (reboot, F5)
+    W98RW C:\W98RW\ATI\ATI2VXAE.VXD
+    W32RUN C:\W98RW\W16TEST /V /F C:\W98RW\ATI.LOG /L C:\W98RW\ATI\ATI2DRAE.DRV /E
+
+`W32RUN DRVINST /L C:\W98RW\INF\NAME.INF` lists an INF's devices with
+their ids; the mini-VDD (`.VXD`) and the driver (`.DRV`) are in its
+`minivdd` and `drv` lines.
 
 ### The desktop on the Windows 98 driver
 

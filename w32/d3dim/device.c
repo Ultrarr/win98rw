@@ -364,7 +364,7 @@ HRESULT dev_clear(struct device *d, DWORD n, const D3DRECT *r, DWORD flags, DWOR
         return DDERR_INVALIDPARAMS;
     if ((flags & (D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL)) && !d->zb)
         return D3DERR_ZBUFFER_NOTPRESENT;
-    if (flags & D3DCLEAR_STENCIL)
+    if ((flags & D3DCLEAR_STENCIL) && !(d->zb->lpGbl->ddpfSurface.dwFlags & DDPF_STENCILBUFFER))
         return D3DERR_STENCILBUFFER_NOTPRESENT;
     if (dd_lost(d->rt) || (d->zb && dd_lost(d->zb)))
         return DDERR_SURFACELOST;

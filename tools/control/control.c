@@ -149,6 +149,13 @@ static void display_page(void)
     BOOL (WINAPI *enumds)(LPCSTR, DWORD, DEVMODEA *) =
         (BOOL (WINAPI *)(LPCSTR, DWORD, DEVMODEA *))(void *)user_fn("EnumDisplaySettingsA");
     DEVMODEA dm;
+    memset(&dm, 0, sizeof dm);
+    dm.dmSize = sizeof dm;
+    if (enumds && enumds(NULL, ENUM_CURRENT_SETTINGS, &dm) && dm.dmPelsWidth && dm.dmBitsPerPel) {
+        cur.w = (int)dm.dmPelsWidth;    /* the mode on the screen, not only the registry's */
+        cur.h = (int)dm.dmPelsHeight;
+        cur.bpp = (int)dm.dmBitsPerPel;
+    }
     for (DWORD i = 0; enumds && i < 200; i++) {
         memset(&dm, 0, sizeof dm);
         dm.dmSize = sizeof dm;

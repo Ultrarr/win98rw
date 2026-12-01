@@ -68,6 +68,7 @@ extern int vbe_nmodes;
 extern u16 vbe_ver;
 extern int dd_owned;            /* DirectDraw has the display: GDI draws into a shadow */
 void vbe_scan(void);
+const struct w98rw_mode *disp_find(int w, int h, int bpp);   /* disp.c: a desktop mode */
 u8 *vbe_map(const struct w98rw_mode *m);
 u32 vbe_phys(const struct w98rw_mode *m);
 

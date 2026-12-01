@@ -1,12 +1,20 @@
 /* GDI32.DLL for win98rw: the display. On first use it looks for a VESA
- * (VBE 2.0+) mode with a linear frame buffer at 8 bits per pixel, 640x480
- * unless W98RW_VIDEO=WxH says otherwise, maps the frame buffer and draws
- * there directly, as the display drivers of Windows 98 do. Without VBE it
- * uses VGA mode 13h (320x200). W98RW_VIDEO=off keeps the text screen and
- * draws into memory (for tests and for programs that only print).
+ * (VBE 2.0+) mode with a linear frame buffer in the size and depth the
+ * registry names (HKLM\Config\0001\Display\Settings, Resolution and
+ * BitsPerPixel, where Windows 98 keeps them; W98RW_VIDEO=WxH or WxHxBPP
+ * overrides them), 640x480x8 when there is no such mode, maps the frame
+ * buffer and draws there directly, as the display drivers of Windows 98
+ * do. The desktop can be 8, 16 (5-6-5, or 5-5-5 when the card has only
+ * that), 24 or 32 bits per pixel; ChangeDisplaySettings sets another mode
+ * at run time (W98RW_GdiSetMode). Without VBE it uses VGA mode 13h
+ * (320x200). W98RW_VIDEO=off keeps the text screen and draws into memory
+ * (for tests and for programs that only print).
  *
- * The palette starts as the Windows 256-colour palette: the 20 static
- * colours at 0-9 and 246-255, a 6x6x6 colour cube and 20 greys between.
+ * The palette of 8 bpp modes starts as the Windows 256-colour palette: the
+ * 20 static colours at 0-9 and 246-255, a 6x6x6 colour cube and 20 greys
+ * between. In the deeper modes the same table stays GDI's logical palette
+ * (for 8 bpp bitmaps that use the screen's colours) and the DAC is not
+ * touched.
  * The fonts are in font.c; the BIOS 8x16 and 8x8 character sets are their
  * stand-in.
  *
@@ -18,7 +26,8 @@ RGBQUAD screen_pal[256];
 u32 screen_pal_gen = 1;
 int screen_ready;
 u8 font16[256 * 16], font8[256 * 8];
-static int mode_set, vbe_num = -1;
+static int mode_set;
+static const struct w98rw_mode *desk_mode;  /* the desktop's VBE mode; NULL: 13h or none */
 int dac_vga = 1;
 
 int (WINAPI *rm_int)(int, void *);
@@ -115,7 +124,7 @@ int screen_index(COLORREF c)
 
 static void dac_write(int first, int n)
 {
-    if (!mode_set || dd_owned)
+    if (!mode_set || dd_owned || screen.bpp != 8)
         return;
     dac_load(first, n, &screen_pal[first]);
 }
@@ -164,22 +173,59 @@ void disp_set_pal(int first, int n, const RGBQUAD *e)
     dac_write(first, n);
 }
 
-static int env_video(int *w, int *h)
+/* "640,480" (the registry) or "640x480x16" (W98RW_VIDEO) */
+static void parse_mode(const char *p, int *w, int *h, int *bpp)
+{
+    int v[3] = { 0, 0, 0 }, k = 0;
+    while (*p && k < 3) {
+        while (*p >= '0' && *p <= '9') v[k] = v[k] * 10 + *p++ - '0';
+        k++;
+        if (*p != 'x' && *p != 'X' && *p != ',')
+            break;
+        p++;
+    }
+    if (v[0] >= 320 && v[1] >= 200) { *w = v[0]; *h = v[1]; }
+    if (bpp && (v[2] == 8 || v[2] == 16 || v[2] == 24 || v[2] == 32)) *bpp = v[2];
+}
+
+/* a string of HKLM\Config\0001\Display\Settings, through ADVAPI32 (loaded
+ * by every GUI process anyway, for the keyboard layouts) */
+static int reg_display(const char *name, char *out, DWORD n)
+{
+    HMODULE a = LoadLibraryA("ADVAPI32.DLL");
+    LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY) = a ? (void *)GetProcAddress(a, "RegOpenKeyExA") : NULL;
+    LONG (WINAPI *query)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD) = a ? (void *)GetProcAddress(a, "RegQueryValueExA") : NULL;
+    LONG (WINAPI *close)(HKEY) = a ? (void *)GetProcAddress(a, "RegCloseKey") : NULL;
+    HKEY k;
+    if (!open || !query || !close || open(HKEY_LOCAL_MACHINE, "Config\\0001\\Display\\Settings", 0, KEY_READ, &k))
+        return 0;
+    DWORD type = 0, cb = n - 1;
+    LONG r = query(k, name, NULL, &type, (BYTE *)out, &cb);
+    close(k);
+    if (r || type != REG_SZ)
+        return 0;
+    out[cb < n ? cb : n - 1] = 0;
+    return 1;
+}
+
+/* the mode to start in: 0 for none (W98RW_VIDEO=off) */
+static int start_mode(int *w, int *h, int *bpp)
 {
     char v[32];
     DWORD n = GetEnvironmentVariableA("W98RW_VIDEO", v, sizeof v);
-    if (!n || n >= sizeof v)
+    if (n && n < sizeof v) {
+        if (!stricmp_(v, "off"))
+            return 0;
+        parse_mode(v, w, h, bpp);
         return 1;
-    if (!stricmp_(v, "off"))
-        return 0;
-    int a = 0, b = 0;
-    char *p = v;
-    while (*p >= '0' && *p <= '9') a = a * 10 + *p++ - '0';
-    if (*p == 'x' || *p == 'X') {
-        p++;
-        while (*p >= '0' && *p <= '9') b = b * 10 + *p++ - '0';
     }
-    if (a >= 320 && b >= 200) { *w = a; *h = b; }
+    if (reg_display("Resolution", v, sizeof v))
+        parse_mode(v, w, h, NULL);
+    if (reg_display("BitsPerPixel", v, sizeof v)) {
+        int b = 0;
+        for (char *p = v; *p >= '0' && *p <= '9'; p++) b = b * 10 + *p - '0';
+        if (b == 8 || b == 16 || b == 24 || b == 32) *bpp = b;
+    }
     return 1;
 }
 
@@ -192,29 +238,48 @@ static void get_font(int bh, u8 *dst, int bytes)
     memcpy(dst, (const void *)(((u32)r.es << 4) + (r.ebp & 0xFFFF)), (unsigned)bytes);
 }
 
-static int vbe_mode(int want_w, int want_h)
+/* the VBE mode of w x h x bpp for the desktop; at 16 bpp 5-6-5 rather
+ * than 5-5-5, as the display drivers of Windows 98 choose */
+const struct w98rw_mode *disp_find(int w, int h, int bpp)
 {
     const struct w98rw_mode *m = NULL;
     vbe_scan();
-    for (int i = 0; i < vbe_nmodes; i++)
-        if (vbe_modes[i].bpp == 8 && vbe_modes[i].num != 0x13 &&
-            vbe_modes[i].w == want_w && vbe_modes[i].h == want_h) {
-            m = &vbe_modes[i];
-            break;
-        }
-    if (!m)
-        return 0;
-    u8 *fb = vbe_map(m);
-    if (!fb)
-        return 0;
+    for (int i = 0; i < vbe_nmodes; i++) {
+        const struct w98rw_mode *k = &vbe_modes[i];
+        if (k->bpp == bpp && k->w == w && k->h == h && !(k->flags & W98RW_MODE_13H) &&
+            (!m || k->gmask == 0x7E0))
+            m = k;
+    }
+    return m;
+}
+
+/* screen describes mode m (frame buffer fb) */
+static void screen_of(const struct w98rw_mode *m, u8 *fb)
+{
+    screen.w = m->w; screen.h = m->h; screen.pitch = (int)m->pitch; screen.bits = fb;
+    screen.bpp = m->bpp;
+    screen.rmask = m->rmask; screen.gmask = m->gmask; screen.bmask = m->bmask;
+    screen.pal_is_screen = m->bpp == 8;
+    screen.npal = m->bpp == 8 ? 256 : 0;
+}
+
+static int vbe_set(const struct w98rw_mode *m)
+{
     struct rm s = { 0 };
     s.eax = 0x4F02; s.ebx = (u32)m->num | 0x4000;
-    if (rm_int(0x10, &s) || (s.eax & 0xFFFF) != 0x004F)
+    return !rm_int(0x10, &s) && (s.eax & 0xFFFF) == 0x004F;
+}
+
+static int vbe_mode(const struct w98rw_mode *m)
+{
+    u8 *fb = m ? vbe_map(m) : NULL;
+    if (!fb || !vbe_set(m))
         return 0;
-    screen.w = m->w; screen.h = m->h; screen.pitch = (int)m->pitch; screen.bits = fb;
-    vbe_num = m->num;
+    screen_of(m, fb);
+    desk_mode = m;
     dac_vga = !(m->flags & W98RW_MODE_NOVGA);
-    dbgout("gdi: VBE %x.%x mode %x %dx%dx8, frame buffer %x\n", vbe_ver >> 8, vbe_ver & 0xFF, m->num, m->w, m->h, vbe_phys(m));
+    dbgout("gdi: VBE %x.%x mode %x %dx%dx%d, frame buffer %x\n", vbe_ver >> 8, vbe_ver & 0xFF, m->num, m->w, m->h,
+           m->bpp, vbe_phys(m));
     return 1;
 }
 
@@ -241,7 +306,7 @@ void disp_init(void)
     screen.bpp = 8;
     screen.is_screen = screen.pal_is_screen = 1;
     screen.npal = 256;
-    int w = 640, h = 480, on = env_video(&w, &h);
+    int w = 640, h = 480, bpp = 8, on = start_mode(&w, &h, &bpp);
     if (rm_int && xfer) {
         get_font(6, font16, sizeof font16);
         get_font(3, font8, 128 * 8);
@@ -249,7 +314,8 @@ void disp_init(void)
     }
     if (on && drv_init()) {
         mode_set = 1;
-    } else if (on && rm_int && xfer && map_phys && vbe_mode(w, h)) {
+    } else if (on && rm_int && xfer && map_phys &&
+               (vbe_mode(disp_find(w, h, bpp)) || vbe_mode(disp_find(w, h, 8)) || vbe_mode(disp_find(640, 480, 8)))) {
         mode_set = 1;
     } else if (on && rm_int) {
         struct rm r = { 0 };
@@ -260,7 +326,7 @@ void disp_init(void)
         dac_vga = 1;
         dbgout("gdi: VGA mode 13h 320x200x8\n");
     } else {
-        screen.w = w; screen.h = h; screen.pitch = w;
+        screen.w = w; screen.h = h; screen.pitch = w;   /* 8 bpp */
         screen.bits = mem_alloc((unsigned)(w * h));
         screen.is_screen = 0;           /* plain memory: nothing to hide */
         dbgout("gdi: no video mode, drawing into memory %dx%d\n", w, h);
@@ -290,14 +356,62 @@ EXPORT void WINAPI W98RW_GdiRestoreMode(void)
 {
     if (!mode_set || dd_owned || drv_on)    /* a driver: not yet */
         return;
-    struct rm r = { 0 };
-    if (vbe_num >= 0) {
-        r.eax = 0x4F02; r.ebx = (u32)vbe_num | 0x4000;
-    } else
+    if (desk_mode)
+        vbe_set(desk_mode);
+    else {
+        struct rm r = { 0 };
         r.eax = 0x0013;
-    rm_int(0x10, &r);
+        rm_int(0x10, &r);
+    }
     dac_write(0, 256);
     cursor_forget();
+}
+
+/* every DC on the screen sees only the screen (after it got smaller) */
+static void clip_screen_dcs(void)
+{
+    RECT all;
+    rc_set(&all, 0, 0, screen.w, screen.h);
+    for (int i = 0; i < MAX_OBJ; i++)
+        if ((objs[i].type == O_DC || objs[i].type == O_MEMDC) && objs[i].u.dc && objs[i].u.dc->s == &screen) {
+            rl_and(&objs[i].u.dc->vis, &all);
+            dc_update(objs[i].u.dc);
+        }
+}
+
+/* ChangeDisplaySettings (USER32): the desktop in w x h x bpp.
+ * DISP_CHANGE_SUCCESSFUL (0), DISP_CHANGE_BADMODE (-2) when the card has no
+ * such mode, DISP_CHANGE_FAILED (-1) when it cannot be set now (DirectDraw
+ * has the display, a native display driver draws: one mode, the BIOS
+ * refused). test: only whether the mode exists. The caller repaints. */
+EXPORT LONG WINAPI W98RW_GdiSetMode(int w, int h, int bpp, BOOL test)
+{
+    disp_init();
+    if (screen.w == w && screen.h == h && screen.bpp == bpp && mode_set)
+        return 0;
+    if (!mode_set || drv_on || !rm_int || !map_phys)
+        return -2;
+    const struct w98rw_mode *m = disp_find(w, h, bpp);
+    if (!m)
+        return -2;
+    if (test)
+        return 0;
+    if (dd_owned)
+        return -1;
+    const struct w98rw_mode *old = desk_mode;
+    cursor_hide();
+    drv_sync();
+    if (!vbe_mode(m)) {
+        if (old)
+            vbe_mode(old);
+        return -1;
+    }
+    cursor_forget();
+    dac_write(0, 256);
+    memset(screen.bits, 0, (unsigned)(screen.pitch * screen.h));
+    clip_screen_dcs();
+    display_owner(1);
+    return 0;
 }
 
 /* -------------------------------------------------------- mouse cursor */
@@ -314,7 +428,8 @@ static int cur_x, cur_y, cur_drawn, cur_on;
 
 /* the screen was redrawn under the cursor: its saved pixels are stale */
 static void cursor_forget(void) { cur_drawn = 0; }
-static u8 cur_save[CUR_H][CUR_W];
+static u32 cur_save[CUR_H][CUR_W];
+static u32 cur_black, cur_white;            /* in the screen's format */
 
 void cursor_hide(void)
 {
@@ -326,7 +441,7 @@ void cursor_hide(void)
         for (int x = 0; x < CUR_W; x++) {
             int sx = cur_x + x, sy = cur_y + y;
             if (sx < screen.w && sy < screen.h && arrow[y][0] && x < (int)strlen(arrow[y]) && arrow[y][x] != ' ')
-                screen.bits[sy * screen.pitch + sx] = cur_save[y][x];
+                px_put(&screen, sx, sy, cur_save[y][x]);
         }
 }
 
@@ -336,15 +451,20 @@ static void cursor_draw(void)
         return;
     drv_sync();
     cur_drawn = 1;
+    if (screen.bpp == 8) {
+        cur_black = 0; cur_white = 255;
+    } else {
+        cur_black = 0;
+        cur_white = px_color(&screen, RGB(255, 255, 255));
+    }
     for (int y = 0; y < CUR_H; y++) {
         int n = (int)strlen(arrow[y]);
         for (int x = 0; x < n; x++) {
             int sx = cur_x + x, sy = cur_y + y;
             if (arrow[y][x] == ' ' || sx >= screen.w || sy >= screen.h)
                 continue;
-            u8 *p = &screen.bits[sy * screen.pitch + sx];
-            cur_save[y][x] = *p;
-            *p = arrow[y][x] == '#' ? 0 : 255;
+            cur_save[y][x] = px_get(&screen, sx, sy);
+            px_put(&screen, sx, sy, arrow[y][x] == '#' ? cur_black : cur_white);
         }
     }
 }

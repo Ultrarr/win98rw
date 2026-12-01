@@ -298,6 +298,7 @@ struct device {
     DDRAWI_DDRAWSURFACE_LCL cmd_lcl;    /* the command buffer as the DDK passes it */
     DDRAWI_DDRAWSURFACE_GBL cmd_gbl;
     int dirty;                          /* DIRTY_* */
+    float winfo[2];                     /* the W range the driver has (D3DDP2OP_WINFO) */
     D3DMATRIX m_clip;                   /* world * view * projection * viewport fix-up */
     D3DMATRIX m_wv;                     /* world * view */
     float m_nrm[3][3];                  /* normals to camera space */
