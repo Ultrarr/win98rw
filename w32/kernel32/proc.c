@@ -431,6 +431,8 @@ static void child_boot(void)
     proc_exit(252);
 }
 
+HANDLE WINAPI W98RW_SharedHeap(void);
+
 struct proc *proc_spawn(const char *path, const char *cmd)
 {
     if (!have_vendor) {
@@ -442,11 +444,23 @@ struct proc *proc_spawn(const char *path, const char *cmd)
         if (procs[i].state == P_FREE)
             p = &procs[i];
     u32 as = 0;
-    if (!p || strlen(path) >= sizeof p->path || vcall(0x300, &as, NULL)) {
+    struct proc *me = cur;
+    /* variables the parent has set: the child gets a copy of its own */
+    char *env = me->env;
+    if (p && me->env_own) {
+        u32 n = 1;
+        while (env[n - 1] || env[n])
+            n++;
+        env = HeapAlloc(W98RW_SharedHeap(), 0, n + 1);
+        if (env)
+            memcpy(env, me->env, n + 1);
+    }
+    if (!p || !env || strlen(path) >= sizeof p->path || vcall(0x300, &as, NULL)) {
+        if (p && env && me->env_own)
+            HeapFree(W98RW_SharedHeap(), 0, env);
         SETERR(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
-    struct proc *me = cur;
     memset(p, 0, sizeof *p);
     p->state = P_RUN;
     p->as = as;
@@ -455,7 +469,8 @@ struct proc *proc_spawn(const char *path, const char *cmd)
     p->exit_code = STILL_ACTIVE;
     for (u32 i = 0; i < 3; i++)
         p->std_h[i] = me->std_h[i];     /* inherited: the same handles */
-    p->env = me->env;
+    p->env = env;
+    p->env_own = me->env_own;
     strcpy_(p->path, path);
     u32 n = strlen(cmd);
     if (n >= sizeof p->cmdline)
@@ -504,6 +519,9 @@ static void proc_end(struct proc *p, u32 code)
     api_proc_end(p);
     p->exit_code = code;
     p->state = P_DONE;
+    if (p->env_own)
+        HeapFree(W98RW_SharedHeap(), 0, p->env);
+    p->env_own = 0;
     k32_reap_due = 1;
     dbg("k32: process %x ends with %u\n", p->pid, code);
 }

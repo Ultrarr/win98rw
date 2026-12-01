@@ -1242,9 +1242,12 @@ EXPORT BOOL WINAPI FreeLibrary(HMODULE h)
     struct module *m = mod_by_base((u32)h);
     if (!m)
         return FALSE;
-    if (m->refs > 1)
+    /* a DLL that only LoadLibrary holds goes when its last reference
+     * does; the DLLs other modules import, and the shared system DLLs,
+     * stay until the process ends */
+    if (!pe_unload(m) && m->refs > 1 && (m->shared || m->pinned))
         m->refs--;
-    return TRUE;                    /* DLLs stay mapped until the process ends */
+    return TRUE;
 }
 
 EXPORT FARPROC WINAPI GetProcAddress(HMODULE h, LPCSTR name)
@@ -1296,10 +1299,46 @@ EXPORT DWORD WINAPI GetEnvironmentVariableA(LPCSTR name, LPSTR buf, DWORD n)
     return 0;
 }
 
+/* The variables start as DOS's block; the first change moves them to a
+ * block of the process's own in the shared heap (a child is given a copy
+ * of it), rebuilt on every change. */
 EXPORT BOOL WINAPI SetEnvironmentVariableA(LPCSTR name, LPCSTR val)
 {
-    (void)name; (void)val;
-    return TRUE;                    /* not kept yet */
+    u32 l = name ? strlen(name) : 0, size = 2;
+    if (!l) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    for (const char *e = env_block; *e; e += strlen(e) + 1)
+        size += strlen(e) + 1;
+    if (val)
+        size += l + 1 + strlen(val) + 1;
+    char *nb = HeapAlloc(W98RW_SharedHeap(), 0, size), *d = nb;
+    if (!nb) {
+        SETERR(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    for (const char *e = env_block; *e; e += strlen(e) + 1) {
+        u32 i = 0, el = strlen(e);
+        while (i < l && e[i] && ((e[i] ^ name[i]) & 0xDF) == 0)
+            i++;
+        if (i == l && e[l] == '=')
+            continue;               /* the old value */
+        memcpy(d, e, el + 1);
+        d += el + 1;
+    }
+    if (val) {
+        memcpy(d, name, l);
+        d[l] = '=';
+        strcpy_(d + l + 1, val);
+        d += l + 1 + strlen(val) + 1;
+    }
+    d[0] = d[1] = 0;
+    if (cur->env_own)
+        HeapFree(W98RW_SharedHeap(), 0, cur->env);
+    cur->env = nb;
+    cur->env_own = 1;
+    return TRUE;
 }
 
 /* ------------------------------------------------------------ errors, misc */

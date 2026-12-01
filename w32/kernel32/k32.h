@@ -77,6 +77,8 @@ struct module {
     int shared;         /* in the shared arena: one copy for all processes */
     int users;          /* shared: processes that use it */
     int attached;       /* DllMain(DLL_PROCESS_ATTACH) ran (and no detach since) */
+    int pinned;         /* another module imports from it: FreeLibrary keeps it */
+    u32 handle;         /* of the image's memory */
     char path[128];
     const char *name;   /* in path */
 };
@@ -86,6 +88,7 @@ struct module *mod_first(void);
 struct module *mod_next(struct module *m);
 #define exe_mod (cur->exe)
 struct module *pe_load(const char *name, DWORD *err);
+int pe_unload(struct module *m);            /* FreeLibrary: 1 if it is gone */
 int pe_probe(const char *path);             /* 0 no file, 1 a PE image (kept open for pe_load), 2 another file */
 void pe_probe_end(void);
 u32 pe_export(struct module *m, const char *name, u32 ordinal);
@@ -127,7 +130,8 @@ struct proc {
     struct module *mods, *exe;
     struct module *uses[16];    /* shared DLLs it uses */
     u32 nuses;
-    char *env;
+    char *env;                  /* the variables: DOS's block, or a copy in the shared heap */
+    u8 env_own;                 /* the copy is this process's, freed with it */
     char cmdline[300];
     char path[MAX_PATH];
     u8 tls_used[TLS_SLOTS];

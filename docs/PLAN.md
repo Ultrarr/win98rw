@@ -425,12 +425,21 @@ registry, one program stopping the others.
   interrupt is answered by the real-mode handler. Pointers into the
   kernel or into the VxDs' views of the VMs never reach memory.
   INT 31h AX=0001h takes a freed selector out of the 0002h cache
-- [ ] A failed DLL load must leave nothing behind
+- [x] A failed DLL load leaves nothing behind: when a DLL it needs is
+  missing, or a `DllMain` returns FALSE, the DLL and everything loaded
+  for it are taken out of the module list and their memory is freed (a
+  shared system DLL only when no other process uses it), so the next
+  `LoadLibrary` fails the same way instead of returning a module with
+  unbound imports. The last `FreeLibrary` of a DLL that only
+  `LoadLibrary` holds unloads it (`DLL_PROCESS_DETACH`, memory freed);
+  DLLs other modules import and the shared system DLLs stay until the
+  process ends. `SetEnvironmentVariable` keeps the variable, and a child
+  process inherits it
 - [ ] The registry must reach the disk when it changes, and refuse values
   and names its file format cannot hold
 - [ ] Limits: one PSP and about 15 open files for all Win32 processes,
-  512 memory blocks, 256 handles, 16 processes; `FreeLibrary` and
-  `HeapDestroy` free nothing
+  512 memory blocks, 256 handles, 16 processes; `HeapDestroy` frees
+  nothing
 
 ## Known problems
 

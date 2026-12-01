@@ -169,6 +169,8 @@ u32 pe_export(struct module *m, const char *name, u32 ord)
             return 0;
         DWORD err;
         struct module *t = pe_load(dll, &err);
+        if (t)
+            t->pinned = 1;
         return t ? pe_export(t, fw + i + 1, 0) : 0;
     }
     return m->base + rva;
@@ -233,6 +235,7 @@ static int bind_imports(struct module *m, DWORD *err)
             note("W32RUN: %s needs %s (error %u)\r\n", m->name, dll, (unsigned)*err);
             return 0;
         }
+        t->pinned = 1;
         u32 *iat = (u32 *)(m->base + d->FirstThunk);
         u32 *ilt = d->OriginalFirstThunk ? (u32 *)(m->base + d->OriginalFirstThunk) : iat;
         for (; *ilt; ilt++, iat++) {
@@ -561,7 +564,13 @@ static struct module *load_file(const char *path, DWORD *err)
      * struct goes to the shared heap */
     int shared = base >= SHARED_ARENA;
     struct module *m = HeapAlloc(shared ? W98RW_SharedHeap() : GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *m);
+    if (!m) {
+        dpmi_free(handle);
+        *err = ERROR_NOT_ENOUGH_MEMORY;
+        return NULL;
+    }
     m->shared = shared;
+    m->handle = handle;
     m->base = base;
     m->size = size;
     m->entry = nt->OptionalHeader.AddressOfEntryPoint ? base + nt->OptionalHeader.AddressOfEntryPoint : 0;
@@ -656,15 +665,90 @@ void pe_release_shared(struct proc *p)
     }
 }
 
+/* this process no longer uses shared module m */
+static void unuse_shared(struct module *m)
+{
+    for (u32 i = 0; i < cur->nuses; i++)
+        if (cur->uses[i] == m) {
+            cur->uses[i] = cur->uses[--cur->nuses];
+            if (m->users)
+                m->users--;
+            return;
+        }
+}
+
+/* m leaves the module lists and its memory is freed */
+static void mod_drop(struct module *m)
+{
+    for (struct module **pp = m->shared ? &shared_mods : &cur->mods; *pp; pp = &(*pp)->next)
+        if (*pp == m) {
+            *pp = m->next;
+            break;
+        }
+    if (m->shared)
+        unuse_shared(m);
+    if (exe_mod == m)
+        exe_mod = NULL;
+    dbg("k32: %s unloaded\n", m->name);
+    dpmi_free(m->handle);
+    HeapFree(m->shared ? W98RW_SharedHeap() : GetProcessHeap(), 0, m);
+}
+
+static void mod_detach(struct module *m)
+{
+    if (m->attached && m->is_dll && m->entry) {
+        m->attached = 0;
+        ((dllmain_t)m->entry)((HINSTANCE)m->base, DLL_PROCESS_DETACH, NULL);
+    }
+}
+
+/* A load has failed: every module that came with it (the ones newer than
+ * the list heads were before it) is detached and dropped, the newest
+ * first, so nothing half loaded stays to be found by the next
+ * LoadLibrary of the same name. */
+static void load_undo(struct module *own_was, struct module *shared_was)
+{
+    while (cur->mods && cur->mods != own_was) {
+        mod_detach(cur->mods);
+        mod_drop(cur->mods);
+    }
+    /* shared ones only if no other process has taken them meanwhile */
+    for (struct module *m = shared_mods, *next; m && m != shared_was; m = next) {
+        next = m->next;
+        int ours = 0;
+        for (u32 i = 0; i < cur->nuses; i++)
+            ours |= cur->uses[i] == m;
+        if (m->users > (ours ? 1 : 0))
+            continue;
+        mod_detach(m);
+        mod_drop(m);
+    }
+}
+
+/* FreeLibrary on a DLL of the process that only LoadLibrary holds */
+int pe_unload(struct module *m)
+{
+    if (m->shared || !m->is_dll || m->pinned || m == exe_mod)
+        return 0;
+    if (--m->refs > 0)
+        return 0;
+    mod_detach(m);
+    mod_drop(m);
+    return 1;
+}
+
 struct module *pe_load(const char *name, DWORD *err)
 {
     struct module *m = mod_by_name(name);
     if (m) {
-        m->refs++;
-        if (m->shared && !use_shared(m, err))
+        if (m->shared && !use_shared(m, err)) {
+            unuse_shared(m);
             return NULL;
+        }
+        m->refs++;
         return m;
     }
+    struct module *own_was = cur->mods, *shared_was = shared_mods;
     char n2[128];
     const char *bn = base_of(name);
     int dot = 0;
@@ -683,19 +767,23 @@ struct module *pe_load(const char *name, DWORD *err)
     if (!bind_imports(m, err)) {
         if (!*err || *err == ERROR_FILE_NOT_FOUND)
             *err = ERROR_DLL_NOT_FOUND;
+        load_undo(own_was, shared_was);
         return NULL;
     }
     if (m->shared) {
         if (!use_shared(m, err)) {
             dbg("k32: %s: DllMain failed\n", m->name);
+            load_undo(own_was, shared_was);
             return NULL;
         }
     } else if (m->is_dll && m->entry) {
         if (!((dllmain_t)m->entry)((HINSTANCE)m->base, DLL_PROCESS_ATTACH, NULL)) {
             dbg("k32: %s: DllMain failed\n", m->name);
             *err = ERROR_DLL_INIT_FAILED;
+            load_undo(own_was, shared_was);
             return NULL;
         }
+        m->attached = 1;
     }
     return m;
 }
