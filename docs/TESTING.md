@@ -28,8 +28,8 @@ first line names the build. Each artifact contains:
   longer fit on 1.44 MB); not needed on real hardware. `interactive.img`
   lacks the files only the automatic tests need (CRTTEST, NLSTEST,
   W16TEST, W16HOST, REGTEST, RECTEST), the tests that do not depend on
-  the hardware (CONTEST, DOSWTEST), Direct3D (`D3DIM.DLL`, D3DTEST, `D3D8.DLL`, D3D8TEST) and video
-  (`MSVFW32.DLL`, `AVIFIL32.DLL`, `MSACM32.DLL`, `MCIAVI32.DLL`, AVITEST and its `.AVI` files). The DLLs that Winamp and IrfanView need
+  the hardware (CONTEST, DOSWTEST) and Direct3D (`D3DIM.DLL`, D3DTEST,
+  `D3D8.DLL`, D3D8TEST); video is on the test hard disk. The DLLs that Winamp and IrfanView need
   (`COMCTL32.DLL`, `COMDLG32.DLL`, `SHELL32.DLL`, `OLE32.DLL`,
   `VERSION.DLL`, `WSOCK32.DLL`, `WINSPOOL.DRV`) and `APPTEST.EXE` are on
   `test.img` only: to try the programs on a laptop, copy these DLLs next
@@ -48,7 +48,7 @@ first line names the build. Each artifact contains:
   (`W98RW_ACCEL=compat`) and DirectDraw on the HEL (`W98RW_DDHAL=0`)
   ([directx/hal.md](directx/hal.md));
 - `hd.img`: the hard disk for the automatic tests (C: with `HDTEST.COM`
-  and `HDTEST.TXT`, `C:\D3D9` with `D3D9.DLL` and `D3D9TEST.EXE`, and `C:\RM` with `D3DRM.DLL`, `D3DXOF.DLL` and
+  and `HDTEST.TXT`, `C:\D3D9` with `D3D9.DLL` and `D3D9TEST.EXE`, `C:\VIDEO` with the video DLLs, AVITEST and its `.AVI` files, and `C:\RM` with `D3DRM.DLL`, `D3DXOF.DLL` and
   `RMTEST.EXE`, too big for `test.img`); QEMU attaches it as a second drive;
 - `bench.img` and `bench-hd.img`: the floppy and the IDE disk of the
   speed measurements ([BENCH.md](BENCH.md)): DOS from the floppy, then
@@ -349,8 +349,9 @@ Switches for comparing code paths: `SET W98RW_DDCPU=486` (or `pentium`,
 
 ## Video
 
-`W32RUN AVITEST` (`test.img` only, with `MSVFW32.DLL`, `AVIFIL32.DLL`,
-`MSACM32.DLL`, `MCIAVI32.DLL`, `CVID.AVI`, `MSVC.AVI` and `RLE.AVI`) checks Video for Windows: it decodes
+`W32RUN C:\VIDEO\AVITEST` (on the `hd.img` disk, with `MSVFW32.DLL`,
+`AVIFIL32.DLL`, `MSACM32.DLL`, `MCIAVI32.DLL`, `CVID.AVI`, `MSVC.AVI` and
+`RLE.AVI` next to it; it works in its own directory) checks Video for Windows: it decodes
 every frame of the three videos (Cinepak, Microsoft Video 1, Microsoft
 RLE) and compares them with the expected pictures, then draws an RLE
 frame twice its size and plays the Cinepak video in its window; it also
