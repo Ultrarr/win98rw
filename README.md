@@ -7,6 +7,10 @@ memory and CPU use. Target machines: 486 to Pentium III (Intel, AMD,
 Transmeta Crusoe); it is tested on a collection of old laptops
 ([docs/HARDWARE.md](docs/HARDWARE.md)).
 
+> **Independent project.** win98rw is not affiliated with, endorsed by or
+> sponsored by Microsoft Corporation, and it contains no Microsoft code.
+> See [Trademarks and affiliation](#trademarks-and-affiliation).
+
 ## What works today
 
 The system starts from DOS, like Windows 98 from `WIN.COM`:
@@ -64,8 +68,8 @@ by default), NASM 3.02 and QEMU 11.1 for the tests.
 
 `make test` builds FreeDOS from
 [freedos-libretto](https://github.com/RabbitRu/freedos-libretto), the
-loader, the kernel, the Win32 part and the programs, makes two boot
-floppies and a test hard disk in `build/`, and runs `test.img` (with the
+loader, the kernel, the Win32 part and the programs, makes the boot
+floppies, a test hard disk and the system disk (`system.img`) in `build/`, and runs `test.img` (with the
 IDE disk) in QEMU in three configurations: 486/20 MiB, Pentium MMX/32 MiB,
 Pentium III/64 MiB. `make hosttest` separately runs the unit tests of the
 registry, INI and driver installer on the host. What each test checks:
@@ -85,8 +89,10 @@ refuses a CPU older than its build ([docs/BUILD.md](docs/BUILD.md)).
 GitHub Actions does both for each of the three builds on every push and
 PR, publishes the floppies as the `win98rw-images` artifact (486 build),
 `win98rw-images-pmmx` and `win98rw-images-p2`, and shows the speed tables
-in the run summary. How to try them in 86Box and on a real laptop:
-[docs/TESTING.md](docs/TESTING.md).
+in the run summary. For a real laptop, `win98rw-system` (and `-pmmx`,
+`-p2`) holds `system.img`, a disk image to write to a CF or SD card in an
+IDE adapter: it boots straight into the desktop, no install step. How to
+try them in 86Box and on a real laptop: [docs/TESTING.md](docs/TESTING.md).
 
 ## Rules
 
@@ -100,7 +106,36 @@ in the run summary. How to try them in 86Box and on a real laptop:
   repository) and as a source of drivers to test with.
 - **Toolchain:** always the latest stable releases.
 
+## Trademarks and affiliation
+
+win98rw is an independent, community-written project. It is not affiliated
+with, endorsed by, sponsored by or otherwise connected to Microsoft
+Corporation.
+
+- Microsoft, Windows, Windows 95, Windows 98, MS-DOS, DirectX, Direct3D,
+  DirectDraw, DirectSound, DirectInput, DirectMusic, Win32 and other
+  Microsoft product names are trademarks or registered trademarks of
+  Microsoft Corporation in the United States and/or other countries. Other
+  product and company names (Winamp, IrfanView, Sound Blaster, Pentium,
+  Crusoe and so on) belong to their respective owners.
+- These names are used only to describe what win98rw is compatible with.
+  Such use does not imply any endorsement or connection.
+- The repository and its build artifacts contain no Microsoft code or
+  files. Everything is written from public documentation, open projects and
+  observed behaviour under the clean-room rules in
+  [docs/CLEANROOM.md](docs/CLEANROOM.md). File and DLL names such as
+  `KERNEL32.DLL` are kept only because programs look them up by name.
+- win98rw does not ship any part of Windows 98. Where a real Windows 98
+  driver or other file is wanted (for example `SB16.VXD`), users supply it
+  from their own licensed copy of Windows.
+- Third-party programs mentioned here (Winamp, IrfanView) are not part of
+  win98rw and are distributed under their own licenses.
+
 ## License
 
-GPL-2.0-or-later (see `LICENSE`). Code taken from FreeDOS, Wine or ReactOS
-keeps its copyright notices.
+GPL-2.0-or-later (see `LICENSE`). Third-party code and data keep their
+own copyright notices and licenses: Wine's Direct3D Retained Mode code
+(LGPL-2.1-or-later, `LICENSES/LGPL-2.1.txt`) and the Terminus fonts
+(SIL OFL 1.1, `fonts/OFL.txt`). The FreeDOS kernel and FreeCOM in the disk
+images are GPL-2.0-or-later. The full list, with what is only used as a
+reference: [THIRD_PARTY.md](THIRD_PARTY.md).

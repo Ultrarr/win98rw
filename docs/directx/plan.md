@@ -10,6 +10,26 @@ Background: [components.md](components.md) (what programs call),
 [driver-model.md](driver-model.md) (how drivers are reached),
 [hardware.md](hardware.md) (the chips).
 
+## Where the plan stands (2026-12-02)
+
+Every DirectX interface a Windows 98 game calls now exists and runs on
+the software paths; what is left needs the chips' drivers, Egor's
+hardware, or a game that asks for it.
+
+| Stage | State | Left |
+|---|---|---|
+| DX-0 prerequisites | done | MCI CD audio |
+| DX-1 identity, stubs, tests | done: COM, the DirectX keys and versions, DSETUP and DirectPlay stubs, Wine's tests, the call logger | the tests' remaining failures ([winetest.md](winetest.md)) |
+| DX-2 DirectDraw | done on the HEL | overlays, Wine's test failures, speed on the laptops |
+| DX-3 DirectSound | done on the HEL, with capture | native DS-XG, recording checked on the laptops |
+| DX-4 DirectInput | done: keyboard, mouse, game port joysticks | the joystick in 86Box and on hardware, Wine's dinput tests |
+| DX-5 2D chip drivers | Cirrus done; kernel services and Radeon, Mach64, C&T and NeoMagic 2D in review (#102) | overlays, the hardware cursor, the checks on the laptops |
+| DX-6 Direct3D 2 to 7 | done on the software device | — |
+| DX-7 3D chip drivers | not started | needs DX-5's Mach64 and Radeon drivers, and 86Box or the laptops to test on (QEMU has no 3D chip) |
+| DX-8 Direct3D 8 and 9 | done on the software device | pixel shaders, cube and volume textures, hardware vertex processing (with DX-7), DX8 games on the laptops |
+| DX-9 the rest | video (Video for Windows, ACM, MCI AVI, DirectShow, MPEG-1), DirectMusic (first part) and retained mode done | DirectMusic bands, styles and wave tracks; what Egor's games need |
+| DX-10 native drivers | the Cirrus driver draws the desktop and DirectDraw through its HAL | mode changes through the driver, overlays, the other chips' drivers (ATI's stops in `EnableDevice`) |
+
 ## Principles
 
 1. **One internal driver interface**, shaped like the DDK's: DDHAL-style
@@ -90,8 +110,9 @@ Status: WINMM's timers, `waveOut` (Sound Blaster 2.0/Pro/16), mixer,
 `midiOut` on the OPL2/OPL3 FM synthesizer and the MPU-401, MIDI streams,
 the MCI sequencer for .MID files, `PlaySound` and `mmio` are in (`w32/winmm/`, SNDTEST
 with `scripts/wavcheck.py`); KERNEL32's `GetTickCount` counts in 1 ms
-steps and `QueryPerformanceCounter` in PIT counts (1193182 Hz). Joystick,
-MCI CD audio and MCI wave audio are stubs for now.
+steps and `QueryPerformanceCounter` in PIT counts (1193182 Hz). The
+joystick (DX-4) and MCI wave audio (DX-3) came later; MCI CD audio is
+still a stub.
 
 ## Stage DX-1: infrastructure, identity, stubs (S)
 
@@ -165,8 +186,9 @@ all interfaces, VBE and 13h modes, video memory surfaces, page flips,
 HEL blitters for 486/Pentium/MMX/SSE, palettes, clippers, gamma, `DXTEST`
 in CI (with 24 bpp), 16/24/32 bpp GDI desktops with
 `ChangeDisplaySettings`, Mode X, Alt+Tab out of exclusive mode, one lock
-over all entry points. Left: Wine's tests, overlays, the speed comparison
-with the reference image, SSE speed on the laptops.
+over all entry points, a first speed comparison with the reference image
+([ddraw.md](ddraw.md#against-windows-98)). Left: Wine's tests, overlays,
+the cost per flip and per call into the chip, SSE speed on the laptops.
 
 The largest single win: almost every Windows game of 1996 to 2000 needs
 DirectDraw, and most 2D games need nothing else from video.
@@ -371,6 +393,12 @@ and vertex lighting are still about 1.8 times slower on the Pentiums.
 
 ## Stage DX-7: Direct3D hardware drivers (L per chip)
 
+Status (2026-12-02): not started. It builds on DX-5's Mach64 and Radeon
+2D drivers (in review in #102). QEMU's ATI device has no 3D engine, so
+there is nothing to test a 3D driver on in CI; the first driver needs
+86Box (if its Rage Pro 3D is good enough) or Egor's Z505LE or C1MW. DX-6 and DX-8 already draw through DP2 commands,
+so a DP2 provider for a chip serves Direct3D 2 to 9 at once.
+
 DP2 providers for the 3D chips, in order of the core laptops:
 
 1. **ATI Rage Pro / Rage Mobility M1** (Z505LE, C1VP): DX6 DDI, one
@@ -403,11 +431,14 @@ event queries, `AUTOGENMIPMAP`, `StretchRect` and the other surface
 copies. Vertex shaders 1.1 (D3D8) and 2.0 (D3D9, with loops and branches)
 run in a validating parser and an x87 interpreter (no SSE path yet), at
 about 80% of fixed function speed in QEMU. Caps are honest: no hardware
-T&L, PS 0, no cube or volume textures. `D3D8TEST` (on `hd.img`) and
-`D3D9TEST` (on `hd.img`) in CI. Still to do: pixel shaders on the
-software device, an SSE path for shaders, hardware vertex processing
-with DX-7's drivers, Wine's d3d8/d3d9 tests once DX-1 has the harness,
-D3DX9 redistributables and DX8 games on the laptops.
+T&L, PS 0, no cube or volume textures. `D3D8TEST` (on `test.img`) and
+`D3D9TEST` (on `hd.img`) in CI. Wine's d3d8 and d3d9 stateblock and
+visual tests run in CI (#111, [winetest.md](winetest.md)); the device
+tests stop at the first cube texture. Still to do: pixel shaders on the
+software device, an SSE path for shaders, cube and volume textures,
+world matrices above 3 and vertex shader handles in state blocks,
+hardware vertex processing with DX-7's drivers, D3DX9 redistributables
+and DX8 games on the laptops.
 
 - `D3D8.DLL` and `D3D9.DLL` front ends (adapters, modes, formats, caps,
   devices, swap chains, resources and pools, lost devices and `Reset`,
@@ -469,7 +500,9 @@ COM, and `AMSTREAM.DLL` (70C00000h: multimedia streams into DirectDraw
 surfaces); `QZTEST` in CI. MPEG-1 (2026-12-02): `MPGFILE.DLL` (70A00000h),
 an AVIFile file handler for MPEG-1 files with our video and Layer II
 decoders, so AVIFile, MCI, QUARTZ and AMSTREAM play `.MPG`; `AVITEST` and
-the host test `mpgtest`. Next: the wave mapper with the ACM.
+the host test `mpgtest`. The wave mapper (2026-12-02): `waveOutOpen` on
+`WAVE_MAPPER` and `PlaySound` with ADPCM convert through MSACM32
+(`wodMessage`), checked in `AVITEST`.
 
 ## Stage DX-10: hosting native Windows 98 drivers (XL, a decision)
 

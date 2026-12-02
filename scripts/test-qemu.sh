@@ -255,6 +255,88 @@ open(sys.argv[1], "wb").write(one * 1000 * 150)' "$home/tone.raw"
 else
     echo "SKIP rec-ac97: no ALSA in $qemu"
 fi
+# The system disk (build/system.img, scripts/mksystem.sh) as the primary
+# IDE disk, booted from its MBR without a floppy: FreeDOS, W98RW and the
+# desktop shell from C:\WINDOWS (scripts/sysboot.py waits for the shell,
+# saves a screenshot in the logs and quits QEMU). The "chs" run gives the
+# disk a geometry of 8 heads x 32 sectors, unlike the image's 16 x 63,
+# and makes the MBR and FreeDOS's boot sector read by CHS, as on a BIOS
+# without the INT 13h extensions (the Libretto 20CT's) with a CF card.
+sysimg() { # name cpu ram image drive-options
+    local name=$1 cpu=$2 ram=$3 img=$4 dev=$5 log="$logs/$1.log" mon="$logs/$1.mon"
+    rm -f "$log" "$mon" "$logs/$name.png"
+    python3 "$root/scripts/sysboot.py" "$log" "$mon" "$logs/$name.png" 90 > "$logs/$name.txt" &
+    local watch=$!
+    timeout 120 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot \
+        -nic none -monitor "unix:$mon,server,nowait" -serial none \
+        -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+        -drive "file=$img,format=raw,if=none,id=c,snapshot=on" -device "ide-hd,drive=c$dev" -boot c 2>/dev/null
+    local rc=$?
+    wait "$watch"; local ok=$?
+    rm -f "$mon"
+    cat "$logs/$name.txt" >> "$log"
+    if [[ $rc -eq 0 && $ok -eq 0 ]]; then
+        echo "PASS $name"; summary+="$name 1/1  "
+    else
+        echo "FAIL $name (qemu exit $rc)"; fail=1; summary+="$name 0/1  "
+    fi
+    sed 's/^/    /' "$log"
+}
+for p in "486 20" "pentium3 64"; do
+    set -- $p
+    [[ -n $profiles && " $profiles " != *" ${1%%,*} "* ]] && continue
+    (( $(qemu_level "$1") < cpu_level )) && continue
+    sysimg "system-${1%%,*}-${2}m" "$1" "$2" "$b/system.img" ''
+done
+if [[ -z $profiles || " $profiles " == *" 486 "* ]] && (( cpu_level == 4 )); then
+    chs="$logs/system-chs.img"
+    cp "$b/system.img" "$chs"
+    nasm -f bin -DCHSONLY -o "$logs/MBRCHS.BIN" "$root/loader/mbr.asm"
+    python3 - "$chs" "$logs/MBRCHS.BIN" <<'PY'
+import sys
+with open(sys.argv[1], 'r+b') as f:
+    f.write(open(sys.argv[2], 'rb').read()[:446])
+    # FreeDOS's boot sector: "test dl,dl / jz read_normal_BIOS" before
+    # its INT 13h AH=41h becomes an unconditional jump
+    f.seek(63 * 512); bs = f.read(512)
+    i = bs.find(b'\xb4\x41\xbb\xaa\x55\x8a\x56\x24\x84\xd2\x74')
+    assert i > 0, 'LBA check not found in the boot sector'
+    f.seek(63 * 512 + i + 10); f.write(b'\xeb')
+PY
+    sysimg system-chs-486-20m 486 20 "$chs" ',cyls=957,heads=8,secs=32,bios-chs-trans=none'
+    rm -f "$chs" "$logs/MBRCHS.BIN"
+fi
+# The programs from the system disk's own folders: the tests in C:\TESTS
+# find the system DLLs next to KERNEL32.DLL in C:\WINDOWS (a copy of the
+# image with an AUTOEXEC.BAT that runs them with /T instead of the shell)
+if [[ -z $profiles || " $profiles " == *" pentium3 "* ]]; then
+    name=system-tests-pentium3-64m log="$logs/system-tests-pentium3-64m.log" img="$logs/system-tests.img"
+    cp "$b/system.img" "$img"
+    printf '%s\r\n' '@ECHO OFF' 'PATH C:\WINDOWS;C:\TESTS;C:\' 'SET BLASTER=A220 I5 D1 H5 P330 T6' 'C:\WINDOWS\W98RW /T' \
+        'W32RUN C:\TESTS\W32TEST /T' 'W32RUN C:\TESTS\GUITEST /T' 'W32RUN C:\TESTS\DXTEST /T' 'W32RUN C:\TESTS\D3DTEST /T' \
+        'W32RUN C:\TESTS\D3D8TEST /T' 'W32RUN C:\TESTS\D3D9TEST /T' 'W32RUN C:\TESTS\RMTEST /T' 'W32RUN C:\TESTS\AVITEST /T' \
+        'W32RUN C:\TESTS\QZTEST /T' 'W32RUN C:\TESTS\COMTEST /T' 'W32RUN C:\TESTS\APPTEST /T' 'W32RUN C:\WINDOWS\REGEDIT /T' \
+        'C:\DONE' > "$logs/AUTOEXEC.BAT"
+    mcopy -o -i "$img@@32256" "$logs/AUTOEXEC.BAT" "$b/DONE.COM" ::/
+    rm -f "$logs/AUTOEXEC.BAT"
+    timeout 200 "$qemu" -cpu pentium3 -m 64 -display none -no-reboot \
+        -nic none -monitor none -serial none \
+        -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+        -drive "file=$img,format=raw,if=ide" -boot c 2>/dev/null
+    rc=$?
+    rm -f "$img"
+    ok=1
+    for want in 'RESULT: PASS' 'W32TEST: PASS' 'GUITEST: PASS' 'DXTEST: PASS' 'D3DTEST: PASS' 'D3D8TEST: PASS' 'D3D9TEST: PASS' \
+        'RMTEST: PASS' 'AVITEST: PASS' 'QZTEST: PASS' 'COMTEST: PASS' 'APPTEST: PASS' 'REGEDIT: PASS' 'ALL TESTS DONE'; do
+        grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }
+    done
+    if [[ $rc -eq 1 && $ok -eq 1 ]]; then
+        echo "PASS $name"; summary+="$name 1/1  "
+    else
+        echo "FAIL $name (qemu exit $rc)"; fail=1; summary+="$name 0/1  "
+        sed 's/^/    /' "$log"
+    fi
+fi
 # A build for a newer CPU on the CPU just below it: the loader must say so
 # and stop (exit code 9) before the kernel runs
 older=

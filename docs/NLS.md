@@ -46,8 +46,8 @@ module with FONT resources in the Windows 3.0 format, versions 2.0 and
   `fixedfon.fon`, `oemfonts.fon`; if there are none, our own
   `SYS<ANSI>.FON` and `OEM<OEM>.FON` (for example `SYS1251.FON`,
   `OEM866.FON`); if those are missing, 1252/437, then 1251/866. The
-  1.44 MB floppy (`interactive.img`, Russian registry) carries only 1251
-  and 866: space is tight. A name without a path is looked up next to
+  `interactive.img` floppy (Russian registry) carries only 1251 and 866;
+  the system disk (`system.img`) has all four. A name without a path is looked up next to
   GDI32.DLL, in the Windows directory, in its `FONTS` and in the system
   directory. `AddFontResourceA` adds files.
 - Font matching in `CreateFont`: character set (OEM or not), face name

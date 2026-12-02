@@ -10,8 +10,13 @@
  * header (WHDR_DONE, WOM_DONE) once the card has played its last byte.
  * The position counts the program's data the card played; gaps from
  * underruns do not count.
+ * Formats that are not PCM go to the wave mapper in MSACM32.DLL (on
+ * WAVE_MAPPER or with WAVE_MAPPED, not with WAVE_FORMAT_DIRECT): a wave
+ * driver (wodMessage) that converts through the ACM onto a PCM stream of
+ * ours. Its instance is the handle the program gets.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
+#include <mmddk.h>
 
 #define WOUT_MAGIC 0x54554F57u          /* "WOUT" */
 
@@ -45,6 +50,33 @@ static struct wout *wo(HWAVEOUT h)
 }
 
 int wave_busy(void) { return open_w && open_w->pid == me(); }
+
+/* streams of the wave mapper, per process (MSACM32 is private) */
+typedef MMRESULT(WINAPI *mapper_fn)(UINT, UINT, DWORD_PTR, DWORD_PTR, DWORD_PTR);
+static struct { HWAVEOUT h; DWORD pid; mapper_fn fn; } maps[4];
+
+static __attribute__((noinline)) int mapped(HWAVEOUT h)
+{
+    for (u32 i = 0; i < 4; i++)
+        if (h && maps[i].h == h && maps[i].pid == me())
+            return (int)i + 1;
+    return 0;
+}
+
+/* our stream or a mapper stream (volume, ID and caps are the card's) */
+static __attribute__((noinline)) int any_out(HWAVEOUT h) { return wo(h) || mapped(h); }
+
+/* a handle that is not our stream: the mapper's, or a bad one */
+static __attribute__((noinline)) MMRESULT other(HWAVEOUT h, UINT m, DWORD_PTR a, DWORD_PTR b)
+{
+    int i = mapped(h);
+    if (!i--)
+        return MMSYSERR_INVALHANDLE;
+    MMRESULT r = maps[i].fn(0, m, (DWORD_PTR)h, a, b);
+    if (m == WODM_CLOSE && !r)
+        maps[i].h = NULL;
+    return r;
+}
 
 /* ------------------------------------------------------------ copying */
 
@@ -199,7 +231,7 @@ static int pick_at(const struct pcm *a, u32 rate, struct pcm *hw, int (*ok)(cons
 
 int pick_format(const struct pcm *a, struct pcm *hw, int (*ok)(const struct pcm *))
 {
-    static const u32 rates[] = { 8000, 11025, 16000, 22050, 32000, 44100, 48000 };
+    static const u16 rates[] = { 8000, 11025, 16000, 22050, 32000, 44100, 48000 };
     const u32 n = sizeof rates / sizeof rates[0];
     if (pick_at(a, a->rate, hw, ok))
         return 1;
@@ -267,8 +299,7 @@ EXPORT MMRESULT WINAPI waveOutGetDevCapsA(UINT_PTR id, LPWAVEOUTCAPSA c, UINT n)
 {
     if (!c)
         return MMSYSERR_INVALPARAM;
-    struct wout *w = wo((HWAVEOUT)id);
-    if (w)
+    if (any_out((HWAVEOUT)id))
         id = 0;
     if (!dev_ok((UINT)id))
         return MMSYSERR_BADDEVICEID;
@@ -306,7 +337,27 @@ EXPORT MMRESULT WINAPI waveOutOpen(LPHWAVEOUT ph, UINT id, LPCWAVEFORMATEX f, DW
     if (!dev_ok(id))
         return card_probe() ? MMSYSERR_BADDEVICEID : MMSYSERR_NODRIVER;
     struct pcm app, hw;
-    if (!pcm_of(f, &app) || !pick_hw(&app, &hw))
+    if (!pcm_of(f, &app)) {
+        /* not PCM: the mapper's, when it may take it */
+        HMODULE m;
+        mapper_fn fn;
+        u32 i = 0;
+        while (i < 3 && maps[i].h)
+            i++;
+        if (!f || (id != WAVE_MAPPER && !(flags & WAVE_MAPPED)) || flags & WAVE_FORMAT_DIRECT || maps[i].h ||
+            !(m = LoadLibraryA("MSACM32")) || !(fn = (mapper_fn)(void *)GetProcAddress(m, "wodMessage")))
+            return WAVERR_BADFORMAT;
+        WAVEOPENDESC d = { NULL, (LPWAVEFORMAT)f, cb, inst, id, 0 };
+        HWAVEOUT h = NULL;              /* the mapper's instance is the handle */
+        MMRESULT r = fn(0, WODM_OPEN, (DWORD_PTR)&h, (DWORD_PTR)&d, flags);
+        if (!r && h) {
+            maps[i].h = *ph = h;
+            maps[i].pid = me();
+            maps[i].fn = fn;
+        }
+        return r;
+    }
+    if (!pick_hw(&app, &hw))
         return WAVERR_BADFORMAT;
     if (flags & WAVE_FORMAT_QUERY)
         return MMSYSERR_NOERROR;
@@ -349,7 +400,7 @@ EXPORT MMRESULT WINAPI waveOutClose(HWAVEOUT h)
 {
     struct wout *w = wo(h);
     if (!w)
-        return MMSYSERR_INVALHANDLE;
+        return other(h, WODM_CLOSE, 0, 0);
     wave_pump();
     if (w->head)
         return WAVERR_STILLPLAYING;
@@ -365,6 +416,9 @@ EXPORT VOID WINAPI W98RW_ProcessEnd(DWORD pid)
 {
     if (open_w && open_w->pid == pid)
         drop(open_w);
+    for (u32 i = 0; i < 4; i++)
+        if (maps[i].pid == pid)
+            maps[i].h = NULL;
     extern void timers_process_end(DWORD pid), sound_process_end(DWORD pid), ext_process_end(DWORD pid);
     ext_process_end(pid);
     wavein_process_end(pid);
@@ -375,7 +429,7 @@ EXPORT VOID WINAPI W98RW_ProcessEnd(DWORD pid)
 EXPORT MMRESULT WINAPI waveOutPrepareHeader(HWAVEOUT h, LPWAVEHDR p, UINT n)
 {
     if (!wo(h))
-        return MMSYSERR_INVALHANDLE;
+        return other(h, WODM_PREPARE, (DWORD_PTR)p, n);
     if (!p || n < sizeof(WAVEHDR) || !p->lpData)
         return MMSYSERR_INVALPARAM;
     if (p->dwFlags & WHDR_INQUEUE)
@@ -387,7 +441,7 @@ EXPORT MMRESULT WINAPI waveOutPrepareHeader(HWAVEOUT h, LPWAVEHDR p, UINT n)
 EXPORT MMRESULT WINAPI waveOutUnprepareHeader(HWAVEOUT h, LPWAVEHDR p, UINT n)
 {
     if (!wo(h))
-        return MMSYSERR_INVALHANDLE;
+        return other(h, WODM_UNPREPARE, (DWORD_PTR)p, n);
     if (!p || n < sizeof(WAVEHDR))
         return MMSYSERR_INVALPARAM;
     if (p->dwFlags & WHDR_INQUEUE)
@@ -400,7 +454,7 @@ EXPORT MMRESULT WINAPI waveOutWrite(HWAVEOUT h, LPWAVEHDR p, UINT n)
 {
     struct wout *w = wo(h);
     if (!w)
-        return MMSYSERR_INVALHANDLE;
+        return other(h, WODM_WRITE, (DWORD_PTR)p, n);
     if (!p || n < sizeof(WAVEHDR) || !p->lpData)
         return MMSYSERR_INVALPARAM;
     if (!(p->dwFlags & WHDR_PREPARED))
@@ -428,7 +482,7 @@ EXPORT MMRESULT WINAPI waveOutPause(HWAVEOUT h)
 {
     struct wout *w = wo(h);
     if (!w)
-        return MMSYSERR_INVALHANDLE;
+        return other(h, WODM_PAUSE, 0, 0);
     card_pause(1);
     w->paused = 1;
     return MMSYSERR_NOERROR;
@@ -438,7 +492,7 @@ EXPORT MMRESULT WINAPI waveOutRestart(HWAVEOUT h)
 {
     struct wout *w = wo(h);
     if (!w)
-        return MMSYSERR_INVALHANDLE;
+        return other(h, WODM_RESTART, 0, 0);
     card_pause(0);
     w->paused = 0;
     wave_pump();
@@ -456,7 +510,7 @@ EXPORT MMRESULT WINAPI waveOutReset(HWAVEOUT h)
 {
     struct wout *w = wo(h);
     if (!w)
-        return MMSYSERR_INVALHANDLE;
+        return other(h, WODM_RESET, 0, 0);
     card_pause(0);
     w->paused = 0;
     card_update();
@@ -489,7 +543,7 @@ EXPORT MMRESULT WINAPI waveOutBreakLoop(HWAVEOUT h)
 {
     struct wout *w = wo(h);
     if (!w)
-        return MMSYSERR_INVALHANDLE;
+        return other(h, WODM_BREAKLOOP, 0, 0);
     w->loops_left = 0;
     return MMSYSERR_NOERROR;
 }
@@ -498,7 +552,7 @@ EXPORT MMRESULT WINAPI waveOutGetPosition(HWAVEOUT h, LPMMTIME t, UINT n)
 {
     struct wout *w = wo(h);
     if (!w)
-        return MMSYSERR_INVALHANDLE;
+        return other(h, WODM_GETPOS, (DWORD_PTR)t, n);
     if (!t || n < sizeof(MMTIME))
         return MMSYSERR_INVALPARAM;
     card_update();
@@ -526,7 +580,7 @@ EXPORT MMRESULT WINAPI waveOutGetVolume(HWAVEOUT h, LPDWORD v)
 {
     if (!v)
         return MMSYSERR_INVALPARAM;
-    if (!wo(h) && !dev_ok((UINT)(UINT_PTR)h))
+    if (!any_out(h) && !dev_ok((UINT)(UINT_PTR)h))
         return MMSYSERR_INVALHANDLE;
     *v = card.vol_wave;
     return MMSYSERR_NOERROR;
@@ -534,7 +588,7 @@ EXPORT MMRESULT WINAPI waveOutGetVolume(HWAVEOUT h, LPDWORD v)
 
 EXPORT MMRESULT WINAPI waveOutSetVolume(HWAVEOUT h, DWORD v)
 {
-    if (!wo(h) && !dev_ok((UINT)(UINT_PTR)h))
+    if (!any_out(h) && !dev_ok((UINT)(UINT_PTR)h))
         return MMSYSERR_INVALHANDLE;
     card.vol_wave = card.max_ch == 2 ? v : (v & 0xFFFF) * 0x10001u;
     card_mixer_apply();
@@ -543,7 +597,7 @@ EXPORT MMRESULT WINAPI waveOutSetVolume(HWAVEOUT h, DWORD v)
 
 EXPORT MMRESULT WINAPI waveOutGetID(HWAVEOUT h, LPUINT id)
 {
-    if (!wo(h))
+    if (!any_out(h))
         return MMSYSERR_INVALHANDLE;
     if (!id)
         return MMSYSERR_INVALPARAM;

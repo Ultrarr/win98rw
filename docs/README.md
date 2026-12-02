@@ -18,6 +18,8 @@ All documentation is written in English.
 |---|---|
 | [CLEANROOM.md](CLEANROOM.md) | what code may be written from; how behaviour of the original is described in a specification and reimplemented from it; fault reports |
 | [cleanroom/](cleanroom/) | word-only specifications for clean-room implementations: code is written from them, change them only together with the code |
+| [../README.md#trademarks-and-affiliation](../README.md#trademarks-and-affiliation) | independence from Microsoft, trademarks, no Microsoft files: users supply their own Windows 98 drivers where needed |
+| [../THIRD_PARTY.md](../THIRD_PARTY.md) | third-party code, fonts and downloads with their licenses; sources used only as references |
 
 Clean-room specifications:
 

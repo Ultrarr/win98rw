@@ -128,21 +128,29 @@ Chosen once at load (`blt_init`) from CPUID:
 |---|---|---|---|
 | 486 (and anything without CPUID) | `rep movsd` | `rep stosd` | C, 4 pixels per test in 8 bpp |
 | Pentium (x87) | `fild`/`fistp` qword | `rep stosd` | C |
-| MMX (Pentium MMX, Crusoe, Pentium II/III, M) | `movq` | `movq` | `pcmpeqb/w/d` merge (system memory destination) |
-| SSE (Pentium III, Pentium M), into video memory | `prefetchnta` + `movntq`, `sfence` | `movntq` | `pcmpeq` + `maskmovq` |
+| MMX (Pentium MMX, Crusoe, Pentium II/III, M) | `movq` | `movq` | system memory: `pcmpeqb/w/d` merge; video memory: 32 bytes per test, see below |
+| SSE (Pentium III, Pentium M), into video memory | `prefetchnta` + `movntq`, `sfence` | `movntq` | as MMX |
 
 Writes to video memory use write-only loops (no read-modify-write over the
 bus). With SSE they use the SSE additions on MMX registers, which need no
 operating system support for the XMM state (the kernel does not set
 CR4.OSFXSR): non-temporal stores that leave the cache alone and reach the
-bus as whole lines, and `maskmovq`, which writes the bytes of the kept
-pixels of 8 source bytes at once without reading the frame buffer.
-Destinations in system memory keep the MMX loops (the program reads them
-again soon, so they should stay in the cache). There is no run-time code
-generation (Crusoe). `W98RW_DDCPU=486`, `pentium` or `mmx` forces the
-slower paths for tests. In QEMU the SSE loops are slower than the MMX
-ones (it emulates `maskmovq` a byte at a time); their speed counts only on
-the laptops (docs/TESTING.md).
+bus as whole lines. Destinations in system memory keep the MMX loops (the
+program reads them again soon, so they should stay in the cache).
+
+Keyed copies into video memory with MMX take the whole rectangle in one
+call and test 32 source bytes at a time: four `pcmpeq` results packed by
+`packsswb` into one 32-bit word, which is 0 only when no pixel is the key
+and -1 only when all are (a word of two different bytes packs to neither).
+No key: four `movq` stores; all key: nothing; mixed: those 32 bytes by
+the C loop. A sprite's inside and its transparent border are mostly
+whole blocks, so it costs about two instructions per 16-bit pixel and
+the frame buffer is never read. Widths that are not a multiple of 32
+bytes go row by row with the C loop for the rest.
+
+There is no run-time code generation (Crusoe). `W98RW_DDCPU=486`,
+`pentium` or `mmx` forces the slower paths for tests. The speed of the
+SSE stores counts only on the laptops (docs/TESTING.md).
 
 24 bpp surfaces fill with three-byte stores (one `rep stosd` run when the
 three bytes are equal), copy as bytes like the other depths, and use the
@@ -150,6 +158,59 @@ per-pixel loop for colour keys.
 
 Stretching is nearest-neighbour in 16.16 fixed point; mirroring, source
 and destination colour keys and both together work at every depth.
+
+## Against Windows 98
+
+DXTEST runs on the reference image as well (it writes `DXTEST.LOG` there;
+on Windows it logs every difference and goes on). Observed there and
+followed here: `SetCooperativeLevel` accepts `DDSCL_NORMAL` together with
+`DDSCL_FULLSCREEN` (taken as normal) or with `DDSCL_EXCLUSIVE` (taken as
+exclusive); a second primary surface on the same object is
+`DDERR_PRIMARYSURFACEALREADYEXISTS`. Windows 98's own Cirrus Logic driver
+has 5-5-5 at 640x480x16, ours 5-6-5.
+
+Speed, the same QEMU profile for both (Pentium III, 64 MB,
+`-icount shift=1`, so a "second" is 500 million instructions;
+`-vga cirrus`, 640x480x16, DXTEST timing with `QueryPerformanceCounter`,
+measured 2 December 2026). Windows 98 uses its Cirrus Logic driver, win98rw
+its chip driver ([hal.md](hal.md)), then the HEL alone:
+
+| per second | Windows 98 | win98rw | win98rw HEL | win98rw HEL, MMX loops |
+|---|---|---|---|---|
+| copies of the screen, system to video memory | 1,070 | 2,453 | 2,456 | 2,153 |
+| colour fills of the screen | 287,140 | 255,156 | 3,256 | |
+| 32x32 keyed sprites, system to video memory | 167,333 | 180,000 | 189,000 | 180,000 |
+| flips | 342,713 | 2,470 | 2,470 | |
+| copies of the screen inside video memory | 514,143 | 334,116 | 2,460 | |
+| 32x32 keyed sprites inside video memory | 631,000 | 497,333 | 189,000 | |
+
+The Pentium MMX profile (`-cpu pentium,mmx=on`, 32 MB, `-icount shift=3`,
+125 million instructions a "second", the rest as above; the MMX loops):
+
+| per second | Windows 98 | win98rw |
+|---|---|---|
+| copies of the screen, system to video memory | 264 | 534 |
+| colour fills of the screen | 71,103 | 63,770 |
+| 32x32 keyed sprites, system to video memory | 42,192 | 45,000 |
+| flips | 85,483 | 543 |
+| copies of the screen inside video memory | 128,316 | 83,626 |
+| 32x32 keyed sprites inside video memory | 157,666 | 124,333 |
+| at 640x480x8: copies, fills, keyed sprites | 530, 71,716, 49,666 | 1,070, 63,713, 64,451 |
+
+The instruction count is all this shows: QEMU's card and bus take no time
+of their own, so a real card's speed (the blitter's own work, reads from
+video memory) is not in these numbers; the laptops decide those. Copies
+from system memory take less than half the instructions they take on
+Windows 98. Calls the chip does cost more instructions than on Windows
+98 (fills 12 %, copies inside video memory 54 %, keyed sprites inside
+video memory 27 %). Keyed sprites from system memory, which no chip
+driver does on either system, are a little faster than on Windows 98
+since the block loop above; about a quarter of their instructions is the
+work around each call (the lock, the checks, the chip driver). A flip costs
+a VBE call (4F07h) through V86 mode, about 200,000 instructions in QEMU;
+Windows 98's driver writes the CRTC start address directly. A game flips
+at most once per frame, so this matters little, but a chip driver can set
+the start address itself.
 
 ## What our choices are
 
@@ -186,8 +247,9 @@ values).
 
 ## Not yet
 
-Overlays, Wine's ddraw tests in CI, and the speed comparison with the
-reference image.
+Overlays, Wine's ddraw tests passing (they run in CI, see
+[winetest.md](winetest.md)), cheaper calls into the chip driver and
+flips without a VBE call (see "Against Windows 98").
 
 ## Tests
 
@@ -202,8 +264,8 @@ window of another thread and back (`WM_ACTIVATEAPP`, the desktop mode,
 Mode X modes (hidden without `DDSCL_ALLOWMODEX`, the four planes read
 back through the graphics controller after Lock, Blt, flip and GetDC),
 640x480x24 (fills, copies, keys, GetDC, flips), copies, fills and keyed
-copies into video memory at 8, 16 and 32 bpp with unaligned starts and
-tails,
+copies into video memory at 8, 16 and 32 bpp with unaligned starts,
+tails and whole 32-byte blocks,
 the desktop and GDI working again, and speed numbers. Without `/T` it
 also shows eight seconds of moving sprites at 640x480x16 and prints the
 speed lines and the result on the console at the end. On Windows 98 it

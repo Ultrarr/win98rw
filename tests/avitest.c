@@ -9,7 +9,8 @@
  * and onto the screen; MSACM32: drivers, formats, and each file's sound
  * converted to 16-bit PCM against FFmpeg's decoding (IMA ADPCM, MS ADPCM,
  * 8-bit PCM), in pieces as a player feeds it, and PCM rate and channel
- * conversion; MCI "avivideo" (MCIAVI32 through WINMM): status, the
+ * conversion; the wave mapper (waveOut on WAVE_MAPPER and PlaySound with
+ * the ADPCM sound of CVID.AVI and MSVC.AVI); MCI "avivideo" (MCIAVI32 through WINMM): status, the
  * picture after a play, positions, notifications, a play full screen and
  * one through mciSendCommand (their sound is checked from QEMU's
  * recording); MPEG-1 through MPGFILE.DLL (frames and sound against
@@ -400,6 +401,103 @@ static void test_acm(const struct vidcheck *v)
     }
     HeapFree(GetProcessHeap(), 0, pcm);
     note("%s: sound to PCM, %d bytes", v->file, (int)made);
+}
+
+/* the wave mapper: a file's ADPCM sound with waveOut on WAVE_MAPPER,
+ * which WINMM hands to MSACM32 to convert: queries, the formats a device
+ * opened directly refuses, three headers played to their WOM_DONE in
+ * order, the position in samples and bytes, a reset, and PlaySound of
+ * the sound as a WAVE file in memory */
+static volatile LONG wm_open, wm_close, wm_done;
+static WAVEHDR *wm_order[8];
+static void CALLBACK wm_cb(HWAVEOUT h, UINT msg, DWORD_PTR inst, DWORD_PTR p1, DWORD_PTR p2)
+{
+    (void)h, (void)inst, (void)p2;
+    if (msg == WOM_OPEN)
+        wm_open++;
+    else if (msg == WOM_CLOSE)
+        wm_close++;
+    else if (msg == WOM_DONE && wm_done < 8)
+        wm_order[wm_done++] = (WAVEHDR *)p1;
+}
+
+static void test_mapper(const struct vidcheck *v, int play_sound)
+{
+    PAVISTREAM as;
+    CHECK(AVIStreamOpenFromFileA(&as, v->file, streamtypeAUDIO, 0, OF_READ, NULL) == 0, "%s: audio stream", v->file);
+    wfx_t src;
+    LONG n = sizeof src, bytes, samples;
+    CHECK(AVIStreamReadFormat(as, 0, &src, &n) == 0, "%s: audio format", v->file);
+    unsigned char *in = HeapAlloc(GetProcessHeap(), 0, v->audio_bytes + 64);
+    CHECK(AVIStreamRead(as, 0, AVIStreamLength(as), in + 64, (LONG)v->audio_bytes, &bytes, &samples) == 0, "%s: audio read", v->file);
+    AVIStreamRelease(as);
+    WAVEFORMATEX *f = &src.w;
+    HWAVEOUT h = NULL;
+    CHECK(waveOutOpen(NULL, WAVE_MAPPER, f, 0, 0, WAVE_FORMAT_QUERY) == 0, "%s: mapper query", v->file);
+    CHECK(waveOutOpen(&h, 0, f, 0, 0, CALLBACK_NULL) == WAVERR_BADFORMAT && !h, "%s: device 0 takes ADPCM", v->file);
+    CHECK(waveOutOpen(&h, WAVE_MAPPER, f, 0, 0, WAVE_FORMAT_DIRECT) == WAVERR_BADFORMAT, "%s: WAVE_FORMAT_DIRECT", v->file);
+    wm_open = wm_close = wm_done = 0;
+    MMRESULT r = waveOutOpen(&h, WAVE_MAPPER, f, (DWORD_PTR)wm_cb, 0, CALLBACK_FUNCTION);
+    CHECK(r == 0 && h && wm_open == 1, "%s: mapper open: %d", v->file, (int)r);
+    UINT id = 0;
+    CHECK(waveOutGetID(h, &id) == 0, "%s: waveOutGetID", v->file);
+    /* three headers of whole blocks */
+    WAVEHDR wh[3];
+    unsigned blocks = v->audio_bytes / f->nBlockAlign, at = 0;
+    memset(wh, 0, sizeof wh);
+    for (int i = 0; i < 3; i++) {
+        wh[i].lpData = (LPSTR)in + 64 + at;
+        wh[i].dwBufferLength = i < 2 ? blocks / 3 * f->nBlockAlign : v->audio_bytes - at;
+        at += wh[i].dwBufferLength;
+        CHECK(waveOutPrepareHeader(h, &wh[i], sizeof wh[i]) == 0 && wh[i].dwFlags & WHDR_PREPARED, "%s: prepare", v->file);
+    }
+    DWORD t0 = GetTickCount();
+    for (int i = 0; i < 3; i++)
+        CHECK(waveOutWrite(h, &wh[i], sizeof wh[i]) == 0, "%s: write %d", v->file, i);
+    CHECK(waveOutClose(h) == WAVERR_STILLPLAYING, "%s: close while playing", v->file);
+    while (wm_done < 3 && GetTickCount() - t0 < 8000) {
+        pump();
+        Sleep(10);
+    }
+    DWORD took = GetTickCount() - t0;
+    CHECK(wm_done == 3 && wm_order[0] == &wh[0] && wm_order[1] == &wh[1] && wm_order[2] == &wh[2], "%s: %d headers done",
+          v->file, (int)wm_done);
+    CHECK(wh[2].dwFlags & WHDR_DONE && !(wh[2].dwFlags & WHDR_INQUEUE), "%s: header flags %x", v->file, (unsigned)wh[2].dwFlags);
+    unsigned want = v->pcm_bytes / 2 / f->nChannels, ms = want * 1000 / f->nSamplesPerSec;
+    CHECK(took + 100 >= ms && took < ms + 3000, "%s: %d ms of sound took %d ms", v->file, (int)ms, (int)took);
+    MMTIME t;
+    t.wType = TIME_SAMPLES;
+    CHECK(waveOutGetPosition(h, &t, sizeof t) == 0 && t.wType == TIME_SAMPLES && t.u.sample == want, "%s: position %d, want %d",
+          v->file, (int)t.u.sample, (int)want);
+    t.wType = TIME_BYTES;
+    CHECK(waveOutGetPosition(h, &t, sizeof t) == 0 && t.wType == TIME_BYTES && iabs((int)t.u.cb - (int)v->audio_bytes) <= f->nBlockAlign,
+          "%s: position %d bytes of %d", v->file, (int)t.u.cb, (int)v->audio_bytes);
+    /* a reset gives the headers back at once */
+    wm_done = 0;
+    for (int i = 0; i < 3; i++)
+        waveOutWrite(h, &wh[i], sizeof wh[i]);
+    CHECK(waveOutReset(h) == 0 && wm_done == 3 && !(wh[0].dwFlags & WHDR_INQUEUE), "%s: reset: %d done", v->file, (int)wm_done);
+    for (int i = 0; i < 3; i++)
+        CHECK(waveOutUnprepareHeader(h, &wh[i], sizeof wh[i]) == 0, "%s: unprepare", v->file);
+    CHECK(waveOutClose(h) == 0 && wm_close == 1, "%s: mapper close", v->file);
+    if (play_sound) {
+        /* a WAVE file in memory around it: RIFF, fmt, data */
+        unsigned fs = sizeof(WAVEFORMATEX) + f->cbSize, total = 20 + fs + 8 + v->audio_bytes;
+        unsigned char *img = HeapAlloc(GetProcessHeap(), 0, total);
+        unsigned *u = (unsigned *)img;
+        u[0] = fcc("RIFF"), u[1] = total - 8, u[2] = fcc("WAVE"), u[3] = fcc("fmt "), u[4] = fs;
+        memcpy(img + 20, f, fs);
+        u = (unsigned *)(img + 20 + fs);
+        u[0] = fcc("data"), u[1] = v->audio_bytes;
+        memcpy(img + 28 + fs, in + 64, v->audio_bytes);
+        t0 = GetTickCount();
+        CHECK(PlaySoundA((LPCSTR)img, NULL, SND_MEMORY | SND_SYNC), "%s: PlaySound of ADPCM", v->file);
+        took = GetTickCount() - t0;
+        CHECK(took + 100 >= ms && took < ms + 3000, "%s: PlaySound of %d ms took %d ms", v->file, (int)ms, (int)took);
+        HeapFree(GetProcessHeap(), 0, img);
+    }
+    HeapFree(GetProcessHeap(), 0, in);
+    note("wave mapper: %s (%s) played in %d ms", v->file, f->wFormatTag == WAVE_FORMAT_IMA_ADPCM ? "IMA ADPCM" : "MS ADPCM", (int)took);
 }
 
 static BOOL CALLBACK count_driver(HACMDRIVERID id, DWORD_PTR n, DWORD support)
@@ -926,6 +1024,8 @@ void WINAPI start(void)
     test_acm_info();
     for (unsigned i = 0; i < sizeof vidchecks / sizeof *vidchecks; i++)
         test_acm(&vidchecks[i]);
+    test_mapper(&vidchecks[0], 0);
+    test_mapper(&vidchecks[1], 1);
     pump();
     test_mci();
     test_mpeg();

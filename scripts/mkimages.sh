@@ -2,16 +2,16 @@
 # Makes boot floppies from the FreeDOS base, and a hard disk:
 #   build/test.img        (2.88 MB) AUTOEXEC runs W98RW /T and the tests with
 #                         /T (QEMU only, with a Sound Blaster 16: BLASTER is set)
-#   build/interactive.img (1.44 MB) AUTOEXEC runs W98RW and V86TEST, then the
-#                         FreeCOM prompt keeps running inside VM 1 (86Box, real
-#                         hardware)
+#   build/interactive.img (2.88 MB) AUTOEXEC runs W98RW and V86TEST, then the
+#                         FreeCOM prompt keeps running inside VM 1 (QEMU, 86Box;
+#                         real hardware boots build/system.img, scripts/mksystem.sh)
 #   build/sound.img       (1.44 MB) W98RW /T, SNDTEST, DSTEST, RECTEST and DMTEST only,
 #                         for QEMU with other sound chips (WSS, AC'97)
 #   build/rec.img         (1.44 MB) W98RW /T and RECTEST /R: recording from
 #                         QEMU's AC'97 input
-#   build/input.img       (1.44 MB) W98RW, then DITEST showing the keyboard,
+#   build/input.img       (2.88 MB) W98RW, then DITEST showing the keyboard,
 #                         the mouse and the joystick live, and the control
-#                         panel's game controllers page (86Box, real hardware)
+#                         panel's game controllers page (86Box)
 #   build/video.img       (1.44 MB) GUITEST, DXTEST and D3DTEST on QEMU's
 #                         Cirrus Logic card, with our chip driver
 #   build/ati.img         (1.44 MB) ACCTEST and D3DTEST on QEMU's ATI
@@ -49,11 +49,10 @@ cp "$b/SYSTEM.DAT" "$b/USER.DAT" "$win/"
 "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/directx/DIRECTX.INF"
 config=("$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT")
 
-# test.img is a 2.88 MB floppy (QEMU takes it; 1.44 MB no longer holds all
-# the tests): FreeDOS's boot sector from its 1.44 MB image with a 2.88 MB
-# BPB, then KERNEL.SYS as the first file. interactive.img stays a 1.44 MB
-# floppy, as it goes on real floppies for the notebooks, without the files
-# only the automatic tests use. Its registry is Russian (1251/866), so it
+# test.img holds all the tests. interactive.img goes without the files
+# only the automatic tests use (it was a 1.44 MB floppy for the notebooks
+# until the system disk, build/system.img, took that role; now it is a
+# 2.88 MB one for QEMU and 86Box, and the list below can shrink). Its registry is Russian (1251/866), so it
 # takes the 1251 and 866 fonts only (GDI32 falls back to them on another
 # code page; they hold ASCII too). CONTEST and DOSWTEST do not depend on
 # the hardware, so the automatic tests cover them. Direct3D (D3DIM.DLL,
@@ -66,22 +65,26 @@ config=("$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT")
 testonly=("$b/DXTEST.EXE" "$b/W32TDLL.DLL" "$b/W32TDL2.DLL" "$b/SYS1252.FON" "$b/OEM437.FON" "$b/CRTTEST.EXE" "$b/NLSTEST.EXE" "$b/W16HOST.DLL" "$b/W16TEST.EXE" "$b/W16TEST.DRV" "$b/REGTEST.EXE" "$root/tests/registry/REGTEST.REG" "$b/CONTEST.EXE" "$b/DOSWTEST.COM" "$b/D3DIM.DLL" "$b/D3DTEST.EXE" "$b/COMCTL32.DLL" "$b/COMDLG32.DLL" "$b/SHELL32.DLL" "$b/OLE32.DLL" "$b/VERSION.DLL" "$b/WSOCK32.DLL" "$b/WINSPOOL.DRV" "$b/APPTEST.EXE" "$b/DINPUT.DLL" "$b/DINPUT8.DLL" "$b/DITEST.EXE" "$b/W32TEST.EXE" "$b/GUITEST.EXE" "$b/RECTEST.EXE")
 testonly+=("$b/W16THAL.DLL" "$b/W16DISP.DRV" "$b/HALTEST.EXE")
 dd if="$fd/boot.img" of="$tmp/BOOT.BIN" bs=512 count=1 status=none
+# 2.88 MB floppies (QEMU and 86Box take them; real hardware boots the
+# system disk, build/system.img): FreeDOS's boot sector from its 1.44 MB
+# image with a 2.88 MB BPB, then KERNEL.SYS as the first file
+big=(test.img interactive.img input.img)
 mk() { # image autoexec-lines...  (files: $only if set, else the tests)
     local img=$1; shift
     local files=("${tests[@]}")
     if [[ ${#only[@]} -gt 0 ]]; then
-        cp "$fd/boot.img" "$img"
-        for f in TEST.COM RESULT.TXT FDCONFIG.SYS; do mdel -i "$img" "::/$f" 2>/dev/null || true; done
         files=("${only[@]}")
-    elif [[ $img == */test.img ]]; then
+    elif [[ $img != */test.img ]]; then
+        files=()
+        for f in "${tests[@]}"; do [[ " ${testonly[*]} " == *" $f "* ]] || files+=("$f"); done
+    fi
+    if [[ " ${big[*]} " == *" ${img##*/} "* ]]; then
         rm -f "$img"
         mformat -C -i "$img" -f 2880 -B "$tmp/BOOT.BIN" ::
         mcopy -i "$img" "$fd/KERNEL.SYS" ::/
     else
         cp "$fd/boot.img" "$img"
         for f in TEST.COM RESULT.TXT FDCONFIG.SYS; do mdel -i "$img" "::/$f" 2>/dev/null || true; done
-        files=()
-        for f in "${tests[@]}"; do [[ " ${testonly[*]} " == *" $f "* ]] || files+=("$f"); done
     fi
     printf 'FILES=40\r\nSHELL=A:\\COMMAND.COM A:\\ /E:512 /P\r\n' > "$tmp/FDCONFIG.SYS"
     : > "$tmp/AUTOEXEC.BAT"

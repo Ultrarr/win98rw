@@ -87,6 +87,7 @@ is no longer shared.
 | `scripts/` | toolchain, QEMU, FreeDOS, floppy images, running tests, measurements and the profiler (`qprof.sh`), the test videos (`mkvideo.sh`, needs FFmpeg, run by hand) | bash |
 | `86box/` | 86Box profiles for the main laptops | cfg |
 | `docs/` | documentation, see [README.md](README.md) | |
+| `LICENSES/` | license texts of third-party code other than GPL-2.0 (see [../THIRD_PARTY.md](../THIRD_PARTY.md)) | |
 
 ### kernel/
 
@@ -120,7 +121,7 @@ is no longer shared.
 | `user32/` | `USER32.DLL` | `wnd.c` windows; `msg.c` queue, input, timers; `ctl.c` buttons, statics, dialogs, MessageBox; `edit.c`, `list.c`, `combo.c`, `scroll.c`, `menu.c`; `dlg.c` dialog templates; `res.c` resources; `draw.c` colours, metrics, text, clipboard; `hook.c` accelerators, hooks, window regions; `kbd.c` keyboard layouts; `lang.c` USER's own words in English and Russian; `fault.c` the "illegal operation" box |
 | `ddraw/` | `DDRAW.DLL` | DirectDraw ([directx/ddraw.md](directx/ddraw.md)): `main.c` exports; `ddraw.c` IDirectDraw 1–7; `surface.c` surfaces 1–7; `palette.c`, `clipper.c`; `hel.c` the software driver in DDHAL form; `native.c` a display driver's own HAL over the HEL; `hal.c` the chip driver (the HEL's table with GDI32's accelerator, [directx/hal.md](directx/hal.md)); `blt.c` 486/Pentium/MMX blitters |
 | `advapi32/` | `ADVAPI32.DLL` | Reg*A through the kernel registry; writes the changed hives two seconds after the last change (ten after the first at most), when a program ends and on RegFlushKey |
-| `winmm/` | `WINMM.DLL` | `core.c` card pump, timers, stubs; `card.c` driver selection, ring buffer, ISA DMA, PCI; `sb.c` Sound Blaster, ESS, DS-XG in SB Pro mode; `wss.c` WSS codecs and OPL3-SA; `ac97.c` AC'97; `spk.c` the PC speaker (samples through the kernel, one-note MIDI); `wave.c` waveOut with format and rate conversion; `wavein.c` waveIn; `mixer.c`; `midi.c` midiOut on FM, MPU-401 and the speaker; `fm.c` FM synthesis on OPL2/OPL3; `mstream.c` MIDI streams; `mciseq.c` MCI commands and strings, the sequencer (.MID) and waveaudio (.WAV); `mcidrv.c` devices of MCI drivers, command strings handed to them (`mcistr.h`); `driver.c` installable drivers (OpenDriver); `sound.c` PlaySound and mmio; `sndapi.c` the card for DSOUND (`W98RW_Snd*`); `joy.c` the joystick API on the game port |
+| `winmm/` | `WINMM.DLL` | `core.c` card pump, timers, stubs; `card.c` driver selection, ring buffer, ISA DMA, PCI; `sb.c` Sound Blaster, ESS, DS-XG in SB Pro mode; `wss.c` WSS codecs and OPL3-SA; `ac97.c` AC'97; `spk.c` the PC speaker (samples through the kernel, one-note MIDI); `wave.c` waveOut with format and rate conversion, other formats handed to the wave mapper in MSACM32; `wavein.c` waveIn; `mixer.c`; `midi.c` midiOut on FM, MPU-401 and the speaker; `fm.c` FM synthesis on OPL2/OPL3; `mstream.c` MIDI streams; `mciseq.c` MCI commands and strings, the sequencer (.MID) and waveaudio (.WAV); `mcidrv.c` devices of MCI drivers, command strings handed to them (`mcistr.h`); `driver.c` installable drivers (OpenDriver); `sound.c` PlaySound and mmio; `sndapi.c` the card for DSOUND (`W98RW_Snd*`); `joy.c` the joystick API on the game port |
 | `d3dim/` | `D3DIM.DLL` | Direct3D 3–7 ([directx/d3d.md](directx/d3d.md)), loaded by DDRAW, 6C000000h: `main.c` link to DDRAW, x87 maths; `d3d.c` IDirect3D 1–7, enumeration; `device.c` devices 1–7, states; `objects.c` materials, lights, viewports, vertex buffers; `texture.c` textures and handles; `exec.c` execute buffers; `geom.c` transformation, lighting, clipping; `pipe.c` DP2 commands; `rast/` software rasterizer (`sw.c` driver and DP2 parsing, `tri.c` triangles, `tex.c` textures, `span.c` pixel loops) |
 | `d3dc/` | (linked into `D3D8.DLL` and `D3D9.DLL`) | the core of Direct3D 8 and 9 ([directx/d3d8.md](directx/d3d8.md)): `d3dc.h` its interface; `dc.c` device state in D3D9 numbering, state blocks, draw paths, clipping and batching of shader output; `decl.c` formats, vertex declarations and FVF; `vs.c` vertex shader 1.x/2.x parser and x87 interpreter; `be7.c` the back end on DirectDraw 7 and `IDirect3DDevice7` (the only file with the DX7 headers) |
 | `d3d8/` | `D3D8.DLL` | Direct3D 8 ([directx/d3d8.md](directx/d3d8.md)), 6F000000h: `d3d8.c` `Direct3DCreate8`, IDirect3D8, caps; `dev8.c` IDirect3DDevice8, declarations and shader handles; `res8.c` surfaces, textures, buffers, swap chains, private data |
@@ -133,7 +134,7 @@ is no longer shared.
 | `msvfw32/` | `MSVFW32.DLL` | Video for Windows ([directx/video.md](directx/video.md)), 70000000h: `icm.c` the compression manager (ICOpen, ICLocate, codec DLLs from `[drivers32]`); `drawdib.c` DrawDib; `codec.c` the ICM messages of our decompressors and the 8-bit dither palette; `cvid.c` Cinepak, `msvc.c` Microsoft Video 1, `rle.c` Microsoft RLE |
 | `avifil32/` | `AVIFIL32.DLL` | reading AVI files, 70200000h: `avifile.c` RIFF parser, index, IAVIFile and IAVIStream, the AVIFile/AVIStream functions, other file handlers from the registry; `getframe.c` IGetFrame |
 | `mpgfile/` | `MPGFILE.DLL` | the AVIFile file handler for MPEG-1, 70A00000h, a COM server: `demux.c` system streams; `video.c` the MPEG-1 video decoder; `audio.c` the Layer II decoder; `handler.c` IAVIFile, IAVIStream, IGetFrame, registration |
-| `msacm32/` | `MSACM32.DLL` | the audio compression manager, 70400000h: `acm.c` drivers, format tags, formats, suggestions, streams; `codecs.c` our built-in drivers (PCM converter, IMA ADPCM and Microsoft ADPCM decoders) and their standard formats |
+| `msacm32/` | `MSACM32.DLL` | the audio compression manager, 70400000h: `acm.c` drivers, format tags, formats, suggestions, streams; `codecs.c` our built-in drivers (PCM converter, IMA ADPCM and Microsoft ADPCM decoders) and their standard formats; `mapper.c` the wave mapper (`wodMessage`) WINMM uses for formats that are not PCM |
 | `mciavi32/` | `MCIAVI32.DLL` | the MCI `avivideo` driver, 70600000h: `mciavi.c` DriverProc and the commands; `play.c` windows, drawing, the play loop with the sound as the clock; `string.c` the digital video command strings |
 | `quartz/` | `QUARTZ.DLL` | DirectShow's filter graph manager, 70800000h, a COM server: `graph.c` the graph over one MCI device (RenderFile, states, events, seeking, audio), `window.c` the video window (IVideoWindow, IBasicVideo), `main.c` class factory, registration, AMGetErrorText |
 | `amstream/` | `AMSTREAM.DLL` | DirectShow's multimedia streams, 70C00000h, a COM server: `amstream.c` the multimedia stream, the DirectDraw video stream and its samples (frames from IGetFrame into a surface's DC, the sound on MCI with the video off) |
@@ -171,7 +172,7 @@ with these packages and compilers in `PATH`.
 |---|---|
 | `all` (default) | all programs and floppy images; `CPU=pmmx` or `CPU=p2` for the Pentium MMX or Pentium II/Crusoe build in `build/pmmx/` or `build/p2/` ([BUILD.md](BUILD.md)); every target takes `CPU=` |
 | `cpus` | `images` of all three CPU builds |
-| `images` | `build/test.img`, `build/interactive.img`, `build/sound.img`, `build/rec.img`, `build/input.img`, `build/bench.img` with `build/bench-hd.img`, and the `build/hd.img` hard disk (`scripts/mkimages.sh`) |
+| `images` | `build/test.img`, `build/interactive.img`, `build/sound.img`, `build/rec.img`, `build/input.img`, `build/bench.img` with `build/bench-hd.img`, and the `build/hd.img` hard disk (`scripts/mkimages.sh`); the `build/system.img` system disk (`scripts/mksystem.sh`) |
 | `test` | `all` + `hosttest` + running `test.img` in QEMU (`scripts/test-qemu.sh`) |
 | `hosttest` | unit tests on the host under ASan/UBSan |
 | `dxlog` | the DirectX call logger in `build/dxlog/` (`tools/dxlog/`, [directx/dxlog.md](directx/dxlog.md)): `DDRAW`, `DSOUND`, `DINPUT`, `DINPUT8` that log a program's calls and pass them on, to put next to a game |
@@ -260,16 +261,23 @@ ALSA's file plugin, when QEMU has ALSA.
 `interactive.img` is the same floppy for people: without `/T`, the DOS
 tests one by one, then
 `SNDTEST`, `DSTEST`, `DXTEST` and `SHELL`. What only the automatic tests
-need or what does not depend on the hardware does not fit on 1.44 MB and
-is on `test.img` only: `W32TEST`, `GUITEST`, `NLSTEST`, `CRTTEST`, `CONTEST`, `DOSWTEST`,
+need or what does not depend on the hardware was left off it while it was
+a 1.44 MB floppy (it is 2.88 MB now) and is on `test.img` only: `W32TEST`, `GUITEST`, `NLSTEST`, `CRTTEST`, `CONTEST`, `DOSWTEST`,
 `REGTEST`, `APPTEST`, `DXTEST`, `W16TEST` with `W16HOST.DLL`, `D3DTEST` with
 `D3DIM.DLL`, `DITEST` with `DINPUT.DLL` and `DINPUT8.DLL` (also on `input.img`, a
-1.44 MB floppy that starts `DITEST` and the control panel's game
+2.88 MB floppy that starts `DITEST` and the control panel's game
 controllers page for 86Box and the laptops), `AVITEST` with
 `MSVFW32.DLL`, `AVIFIL32.DLL`, `MSACM32.DLL`, `MCIAVI32.DLL`, `MPGFILE.DLL` and its videos, `QZTEST` with `QUARTZ.DLL` and `AMSTREAM.DLL`, `RECTEST`, the DLLs for
 Winamp and IrfanView (`COMCTL32` …
 `WINSPOOL.DRV`) and the 1252 and 437 fonts. Plus `NEWVM.COM` and
 `FM.EXE`. How to use it: [TESTING.md](TESTING.md).
+
+`system.img` is the system disk for real hardware (`scripts/mksystem.sh`):
+an MBR (`loader/mbr.asm`) and one FAT16 partition with FreeDOS, the whole
+system in `C:\WINDOWS` and the tests for laptops in `C:\TESTS`; it boots
+straight into the shell. `scripts/test-qemu.sh` boots it as the primary
+IDE disk (`system-*` runs, `scripts/sysboot.py` waits for the shell and
+takes a screenshot). See [TESTING.md](TESTING.md#the-system-disk).
 
 `bench.img` only starts DOS; `W98RW`, the shell and `W32PROBE /B` run
 from `bench-hd.img` ([BENCH.md](BENCH.md)).

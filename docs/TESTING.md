@@ -12,11 +12,17 @@ other CPU builds ([BUILD.md](BUILD.md)):
 | `win98rw-images-pmmx` | Pentium MMX | Libretto 70CT, VAIO C1X |
 | `win98rw-images-p2` | Pentium II/Crusoe | VAIO Z505, VAIO C1VP, C1MW, Flybook A33i; the secondary tier |
 
+For real hardware there is a separate, smaller artifact with the system
+disk alone: `win98rw-system`, `win98rw-system-pmmx` and
+`win98rw-system-p2` (see "The system disk" below).
+
 A build started on a CPU that is too old for it stops in the loader with
 `This build of win98rw needs a CPU with ...` (exit code 9). The loader's
 first line names the build. Each artifact contains:
 
-- `interactive.img`: a 1.44 MB boot floppy with FreeDOS, FreeCOM, the
+- `system.img`: the system disk for real hardware and 86Box (see "The
+  system disk" below);
+- `interactive.img`: a 2.88 MB boot floppy with FreeDOS, FreeCOM, the
   `W98RW.COM` loader, the `W98RW.SYS` kernel, the `TESTVXD.VXD` test
   driver (loaded by `W98RW TESTVXD.VXD`), the Win32 part (`W32RUN.COM`,
   our system DLLs), the programs `SHELL`, `FM`, `CONTROL`, `REGEDIT`,
@@ -24,8 +30,8 @@ first line names the build. Each artifact contains:
   DOS tests one by one (`V86TEST` … `SBTEST`),
   `SNDTEST`, `DSTEST` and finally the `SHELL` shell (see "Shell and programs"
   below). What each test checks: [STRUCTURE.md](STRUCTURE.md#tests);
-- `test.img`: a 2.88 MB floppy for the automatic tests (all the tests no
-  longer fit on 1.44 MB); not needed on real hardware. `interactive.img`
+- `test.img`: a 2.88 MB floppy for the automatic tests; not needed on
+  real hardware. `interactive.img`
   lacks the files only the automatic tests need (CRTTEST, NLSTEST,
   W16TEST, W16HOST, REGTEST, RECTEST), the tests that do not depend on
   the hardware (CONTEST, DOSWTEST), DXTEST (on `video.img`) and Direct3D
@@ -35,8 +41,9 @@ first line names the build. Each artifact contains:
   `VERSION.DLL`, `WSOCK32.DLL`, `WINSPOOL.DRV`) and `APPTEST.EXE` are on
   `test.img` only: to try the programs on a laptop, copy these DLLs next
   to `KERNEL32.DLL` (or next to the program);
-- `input.img`: DirectInput and the joystick on 86Box and real hardware
-  (`DITEST` and its DLLs do not fit on `interactive.img`): `W98RW`, then
+- `input.img`: a 2.88 MB floppy with DirectInput and the joystick for
+  86Box (on real hardware `C:\TESTS\DITEST` on the system disk does the
+  same): `W98RW`, then
   `DITEST` showing the keys, the mouse and the joystick live until Esc,
   then the control panel's game controllers page (see "DirectInput and
   joysticks" below);
@@ -65,10 +72,84 @@ The automatic tests run in QEMU 11.1 built from source
 `REPEAT=40 PROFILES=pentium3 bash scripts/test-qemu.sh` (`QEMU=` for
 another binary to compare with, `LOGS=` for the log folder).
 
+## The system disk
+
+`system.img` is a hard disk image with the whole system, made to be
+written to a CF or SD card in a CF/SD-to-IDE adapter (or to the laptop's
+own hard disk) and booted directly: there is no install step. FreeDOS
+starts, `AUTOEXEC.BAT` starts `W98RW` and then the desktop shell. Its
+`Shut Down` returns to the DOS prompt.
+
+Layout (one FAT16 partition, C:, label `WIN98RW`):
+
+| Path | Contents |
+|---|---|
+| `C:\` | FreeDOS (`KERNEL.SYS`, `COMMAND.COM`), `FDCONFIG.SYS`, `AUTOEXEC.BAT` |
+| `C:\WINDOWS` | `W98RW.COM`, `W98RW.SYS`, `W32RUN.COM`, `NEWVM.COM`, `KERNEL32.DLL` and all the system DLLs (DirectX, Direct3D 3 to 9, Retained Mode, DirectMusic, Video for Windows, DirectShow, the DLLs Winamp and IrfanView need), the programs `SHELL`, `FM`, `CONTROL`, `REGEDIT`, `DOSPRMPT`, `DRVINST`, the fonts, `SYSTEM.INI` and the registry (Russian, like `interactive.img`) |
+| `C:\TESTS` | the tests worth running on a laptop: the DOS tests (`V86TEST` … `SBTEST`), `SNDTEST`, `DSTEST`, `RECTEST`, `DMTEST`, `DITEST`, `DXTEST`, `HALTEST`, `GUITEST`, `D3DTEST`, `D3D8TEST`, `D3D9TEST`, `RMTEST`, `AVITEST` and `QZTEST` with their video files, `W32TEST`, `APPTEST`, `COMTEST`, `W32PROBE` |
+
+`C:\WINDOWS` and `C:\TESTS` are on the `PATH`, so a test runs from
+anywhere as `W32RUN DXTEST` (Win32 programs) or `V86TEST` (DOS
+programs); a Win32 program anywhere on the disk finds the system DLLs
+next to `KERNEL32.DLL`. Programs of your own (Winamp, IrfanView, games)
+go anywhere on C:. The shell's Start menu (`C:\WINDOWS\SHELL.INI`)
+expects Winamp in `C:\PROGRA~1\WINAMP` and IrfanView in
+`C:\PROGRA~1\IRFANV~1`.
+
+**Size.** The image is about 120 MiB (243 cylinders of 16 heads x 63
+sectors), about 116 MiB of it free. A card sold as 128 MB holds about
+122 MiB, so it fits on any card from 128 MB up; the rest of a bigger card
+stays unused. `make system SYSTEM_MB=n` makes another size (16 to 2047).
+Keep it at most 500 on the Libretto 20CT and other BIOSes without LBA
+(the INT 13h extensions): they reach only the first 504 MiB of a disk.
+
+**Writing it.** The whole card is overwritten, partition table
+included.
+
+- Windows: [Win32 Disk Imager](https://sourceforge.net/projects/win32diskimager/)
+  (pick `system.img`, the card's drive letter, Write) or
+  [Rufus](https://rufus.ie/) (Device: the card; Boot selection:
+  `system.img`, choose "DD image" if it asks). Rufus hides cards it
+  takes for fixed disks: "Show advanced drive properties", "List USB
+  hard drives".
+- Linux: `sudo dd if=system.img of=/dev/sdX bs=1M conv=fsync status=progress`
+  (`lsblk` shows which `/dev/sdX` is the card).
+- macOS: `diskutil list`, `diskutil unmountDisk /dev/diskN`, then
+  `sudo dd if=system.img of=/dev/rdiskN bs=1m`.
+
+**On the laptop.** In the BIOS setup the IDE disk type should be "Auto"
+(or "User" with the geometry the BIOS detects for the card); boot from
+the hard disk. The image does not depend on the geometry the BIOS
+chooses for the card: the boot record reads the partition by its LBA
+start and gives the FreeDOS boot sector the BIOS's own geometry, and
+FreeDOS goes by LBA too. On a BIOS whose geometry differs from 16 x 63
+FreeDOS may print a warning about the partition's CHS values at start;
+it is harmless.
+
+**If it does not start.** `No active partition`, `Disk read error` or
+`No boot sector` come from the boot record: send a photo. At FreeDOS's
+`Starting FreeDOS` F5 skips `FDCONFIG.SYS` and `AUTOEXEC.BAT` and F8
+asks about each line. If `W98RW` refuses to start (a build for a newer
+CPU, too little memory), the DOS prompt stays; `C:\WINDOWS\W98RW` can be
+started by hand.
+
+**86Box.** In the machine's settings, Storage, Hard disks: Add, Existing,
+`system.img` on IDE channel 0:0, with 63 sectors, 16 heads and 243
+cylinders (the default size; for another `SYSTEM_MB` the build prints
+the cylinders). Remove the floppy image so the BIOS boots from C:.
+
+**QEMU.** `qemu-system-i386 -cpu pentium3 -m 64 -hda build/system.img`.
+`scripts/test-qemu.sh` boots it on the 486 and Pentium III profiles and
+once with the geometry of a CF card (8 heads x 32 sectors) on a BIOS
+without the INT 13h extensions; the screenshots are in `logs/`
+(`system-*.png`). The `system-tests` run starts the tests in `C:\TESTS`
+from the disk.
+
 ## 86Box
 
-1. Create a machine with a 3.5" 1.44 MB floppy drive and the processor
-   and memory of the laptop being tested. EMM386/JemmEx are not needed.
+1. Create a machine with a 3.5" 2.88 MB floppy drive (and drive A: set
+   to 2.88 MB in the BIOS setup) and the processor and memory of the
+   laptop being tested. EMM386/JemmEx are not needed.
 2. Insert `interactive.img` into the drive and boot from it.
 3. Expected output: `RESULT: PASS` from the loader, then `V86TEST: PASS`,
    `XMSTEST: PASS`, `PICTEST: PASS`, `DPMITEST: PASS`, `VMTEST: PASS` and
@@ -374,7 +455,9 @@ every frame of the three videos (Cinepak, Microsoft Video 1, Microsoft
 RLE) and compares them with the expected pictures, then draws an RLE
 frame twice its size and plays the Cinepak video in its window; it also
 converts each video's sound (IMA ADPCM, Microsoft ADPCM, 8-bit PCM) to
-16-bit PCM with `MSACM32.DLL` and compares the samples, and plays the
+16-bit PCM with `MSACM32.DLL` and compares the samples, plays the ADPCM
+sounds of `CVID.AVI` and `MSVC.AVI` through the wave mapper (`waveOutOpen`
+on `WAVE_MAPPER`, and `PlaySound`), and plays the
 videos through MCI: `CVID.AVI` in its window (a 660 Hz tone), `MSVC.AVI`
 full screen (880 Hz) and `RLE.AVI` (550 Hz), then `RLE.AVI` again in an
 MCIWnd window; then, with `MPGFILE.DLL`, `MPEG1.MPG` and `MPEG1.REF`, it
@@ -458,8 +541,8 @@ and `W32TDL2.DLL`, which are only on `test.img`; without them W32TEST
 says `no W32TDLL.DLL, loader checks skipped`. W32TEST opens 30 files at
 once: on a disk of your own, `FDCONFIG.SYS` (or `CONFIG.SYS`) needs
 `FILES=40` or more, as on our floppies, or it stops with `FAIL 72`. `CRTTEST` (an ordinary C program through our
-`MSVCRT.DLL`) runs only on `test.img`: there is no room for it on
-1.44 MB. `W32RUN GUITEST` is a windowed program through our
+`MSVCRT.DLL`) is on `test.img` and the system disk (`C:\TESTS`), not on
+`interactive.img`. `W32RUN GUITEST` is a windowed program through our
 `USER32.DLL` and `GDI32.DLL`. The screen switches to 640x480 graphics
 (VBE), the program runs its checks (windows, drawing with pixel checks,
 messages, timers, controls including three kinds of COMBOBOX, MessageBox,
