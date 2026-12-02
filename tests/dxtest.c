@@ -571,8 +571,15 @@ static void t_palette(IDirectDraw *dd)
     b[pitch * 199 + 319] = 11;
     unlock(p);
     CHECK(px(p, 0, 0, 1) == 10 && px(p, 319, 199, 1) == 11, "8 bit primary pixels");
-    t_flip(dd, 1);
+    IDirectDrawSurface *second = NULL;
+    DDSURFACEDESC d;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    d.dwFlags = DDSD_CAPS;
+    d.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE;
+    HR(IDirectDraw_CreateSurface(dd, &d, &second, NULL), DDERR_PRIMARYSURFACEALREADYEXISTS);
     IDirectDrawSurface_Release(p);
+    t_flip(dd, 1);
     CHECK(IDirectDrawPalette_Release(pal) == 0, "palette still referenced");
 }
 
@@ -983,7 +990,7 @@ void __stdcall start(void)
     }
     t_modes(dd);
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL | DDSCL_FULLSCREEN), DD_OK);     /* as on Windows 98 */
-    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL | DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN), DDERR_INVALIDPARAMS);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL | DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN), DD_OK);   /* exclusive */
     HR(IDirectDraw_SetCooperativeLevel(dd, NULL, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN), DDERR_INVALIDPARAMS);
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
     d.dwFlags = DDSD_CAPS | DDSD_BACKBUFFERCOUNT;

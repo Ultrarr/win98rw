@@ -289,6 +289,9 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
             return DDERR_INVALIDPARAMS;
         if (nback && excl_owner != dd)
             return DDERR_NOEXCLUSIVEMODE;
+        for (struct surface *o = dd->surfaces; o; o = o->next)
+            if (o->is_primary)
+                return DDERR_PRIMARYSURFACEALREADYEXISTS;   /* one per object, as on Windows 98 */
         w = (DWORD)disp.w; h = (DWORD)disp.h;
         dd_fill_format(&pf, disp.bpp, disp.rmask, disp.gmask, disp.bmask);
     } else {
