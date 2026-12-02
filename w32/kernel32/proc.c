@@ -525,6 +525,7 @@ struct proc *proc_spawn(const char *path, const char *cmd)
         return NULL;
     }
     t->kid = eip;
+    thread_prio_apply(t);
     dbg("k32: process %x for %s, address space %u\n", p->pid, path, as);
     return p;
 }
