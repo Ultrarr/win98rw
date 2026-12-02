@@ -1,6 +1,6 @@
 /* chiptest: the chip files of our 2D accelerator drivers that no emulator
  * in CI has (w32/gdi32/mach64.c, ct.c,
- * neomagic.c), on the build machine, against a
+ * neomagic.c; and radeon.c's overlay, which QEMU's ATI card lacks), on the build machine, against a
  * model of the chip's blitter written from the same public register
  * descriptions: the registers a fill or a copy leaves behind are carried
  * out pixel by pixel in the order the chip walks them (so overlapping
@@ -23,10 +23,12 @@
 int mach64_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
 int ct_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
 int neomagic_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
+int radeon_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
 
 #define VRAM (4u << 20)
 static u8 vram[VRAM], ref[VRAM];
-static u32 regs[2048];               /* the mapped registers */
+static u32 regs[4096];               /* the mapped registers */
+static int radeon;                  /* chip_written is the Radeon's */
 static u32 vram_bytes = VRAM;
 
 void *kdrv_map(u32 phys, u32 size, u32 cache)
@@ -234,6 +236,11 @@ static void neo_run(void)
 /* the NeoMagic engine starts on XYEXT */
 void chip_written(u32 r)
 {
+    if (radeon) {                   /* the overlay's registers lock at once */
+        if (r == 0x410)
+            regs[0x410 / 4] = regs[0x410 / 4] & 1 ? 9 : 0;
+        return;
+    }
     if (r == 0x30)
         neo_run();
 }
@@ -471,6 +478,55 @@ static void ct_ovl(struct seen *s, int bpp)
     }
 }
 
+/* the Radeon M6 with its memory at E000_0000h, ECP divider 1 */
+#define RAD(r) regs[(r) / 4]
+static void radeon_ovl(struct seen *s, int bpp)
+{
+    s->on = (RAD(0x420) & 0xC0000000u) == 0x40000000u;
+    EXPECT(!s->on || ((u8 *)regs)[0x08] == 0x08, "Radeon: PLL register %x read", ((u8 *)regs)[0x08]);
+    EXPECT(!RAD(0x410), "Radeon: overlay registers left locked");
+    u32 sc = RAD(0x420);
+    if (s->on)
+        EXPECT((sc & 0x01FFF0FFu) == 0x017F9000u, "Radeon: OV0_SCALE_CNTL %x", sc);
+    s->fourcc = (sc >> 8 & 15) == 0xB ? W98RW_FOURCC_YUY2 : (sc >> 8 & 15) == 0xC ? W98RW_FOURCC_UYVY : 0;
+    s->dx = (int)(RAD(0x400) & 0xFFF) - 8; s->dy = (int)(RAD(0x400) >> 16 & 0xFFF);
+    s->dw = (int)(RAD(0x404) & 0xFFF) - 8 - s->dx; s->dh = (int)(RAD(0x404) >> 16 & 0xFFF) - s->dy;
+    u32 left = RAD(0x494) >> 16 & 0xFFF;
+    s->sw = (int)(RAD(0x494) & 0xFFF) + 1 - (int)left;
+    s->sh = (int)(RAD(0x430) >> 16 & 0xFFF) + 1;
+    u32 base = RAD(0x43C), fb = (RAD(0x148) & 0xFFFF) << 16;
+    s->off = RAD(0x440) + base - fb + left * 2;
+    EXPECT(!(RAD(0x440) & 15) && left < 8, "Radeon: overlay buffer %x, from pixel %u", RAD(0x440), left);
+    for (int i = 1; i < 6; i++)
+        EXPECT(RAD(0x440 + 4 * i) == RAD(0x440), "Radeon: overlay buffer %d %x, not %x", i, RAD(0x440 + 4 * i), RAD(0x440));
+    s->pitch = RAD(0x460);
+    EXPECT(RAD(0x464) == RAD(0x460), "Radeon: pitches %x %x", RAD(0x460), RAD(0x464));
+    u32 luv = RAD(0x498) >> 16;
+    EXPECT(luv == left / 2 && (RAD(0x498) & 0xFFF) + 1 - luv == ((u32)s->sw + 1) / 2 && RAD(0x49C) == RAD(0x498),
+           "Radeon: chroma %x %x for %d pixels from %u", RAD(0x498), RAD(0x49C), s->sw, left);
+    /* the step per screen pixel: H_INC from the ECP clock, times the pixels skipped */
+    u32 step = RAD(0x484) & 7, hinc = RAD(0x480) & 0xFFFF;
+    EXPECT(step >= 1 && RAD(0x484) >> 8 == step && hinc < 0x2000 && (RAD(0x480) >> 16) == hinc >> 1,
+           "Radeon: OV0_STEP_BY %x OV0_H_INC %x", RAD(0x484), RAD(0x480));
+    s->h = (hinc << (step - 1)) >> 1;
+    s->v = RAD(0x424) >> 8;
+    s->tolh = 1u << step;
+    s->tolv = 1;
+    u32 kc = RAD(0x4F4) & 0x133;
+    s->keyed = kc == 0x20;
+    EXPECT(s->keyed || kc == 0x10, "Radeon: OV0_KEY_CNTL %x", RAD(0x4F4));
+    u32 lo = RAD(0x4EC), r = lo >> 16 & 255, g = lo >> 8 & 255, b = lo & 255;
+    EXPECT(RAD(0x4F0) == (0xFF000000u | lo), "Radeon: key %x to %x", lo, RAD(0x4F0));
+    if (bpp == 15) {
+        s->key = (r >> 3) << 10 | (g >> 3) << 5 | b >> 3;
+        EXPECT(!(lo & 0x070707), "Radeon: key %x at 15 bpp", lo);
+    } else if (bpp == 16) {
+        s->key = (r >> 3) << 11 | (g >> 2) << 5 | b >> 3;
+        EXPECT(!(lo & 0x070307), "Radeon: key %x at 16 bpp", lo);
+    } else
+        s->key = lo;
+}
+
 static void run(const char *chip, struct accel_ops *o, const struct w98rw_accel *a, void (*exec)(void))
 {
     u32 base = 0x100000;
@@ -595,6 +651,31 @@ int main(void)
     struct w98rw_ovl nv = { 0, 1024, W98RW_FOURCC_YUY2, 64, 32, 10, 10, 64, 32, 0x10000, 0x10000, W98RW_OVL_KEY, 0, 16 };
     EXPECT(!o.ovl_set(&nv) && grs[0xB0] == 0x02, "NeoMagic: overlay shown on a stretched panel");
     grs[0x25] = 0;
+
+    /* the M6 of the VAIO C1MW: the overlay only (QEMU runs its blitter
+     * and cursor); the scaler set up once, the PLL read on each show */
+    struct pci_dev rp = { .vendor = 0x1002, .device = 0x4C59, .bar = { 0xE0000008u, 0, 0xEFFFF000u } };
+    memset(regs, 0, sizeof regs);
+    memset(&a, 0, sizeof a);
+    memset(&o, 0, sizeof o);
+    radeon = 1;
+    RAD(0x0E40) = 0x40;             /* RBBM_STATUS: 64 FIFO entries free */
+    RAD(0x0148) = 0xE3FFE000u;      /* MC_FB_LOCATION: 64 MiB at E000_0000h */
+    RAD(0x000C) = 1 << 8;           /* the PLL's VCLK_ECP_CNTL: ECP_DIV 1 */
+    if (!radeon_probe(&rp, &a, &o)) {
+        printf("chiptest: radeon_probe failed\n");
+        return 1;
+    }
+    overlay(a.name, &a, &o, radeon_ovl);
+    EXPECT(RAD(0x0D20) == 0x12A20000u && RAD(0x0D54) == 0x01000100u, "Radeon: YUV matrix %x, gamma %x",
+           RAD(0x0D20), RAD(0x0D54));
+    /* a double-scanned mode: twice the rows */
+    RAD(0x0050) = 1;
+    struct w98rw_ovl rv = { 0x1000, 640, W98RW_FOURCC_YUY2, 320, 200, 0, 10, 320, 190, 0x10000, 0x10DE5, W98RW_OVL_KEY, 0, 16 };
+    EXPECT(o.ovl_set(&rv) && (RAD(0x400) >> 16) == 20 && (RAD(0x404) >> 16) == 400 && RAD(0x424) == 0x10DE5u << 3,
+           "Radeon: double scan %x %x %x", RAD(0x400), RAD(0x404), RAD(0x424));
+    o.ovl_set(NULL);
+    radeon = 0;
     if (fails)
         return 1;
     printf("chiptest: PASS\n");

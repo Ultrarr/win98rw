@@ -676,8 +676,8 @@ the VAIO PCG-C1VP and PCG-Z505LE, ATI Rage Mobility M1), with
    the blitter against the CPU at every depth, then the mouse arrow
    over a blue square for three seconds; expect `ACCTEST: PASS` and
    an arrow that looks like the usual one.
-6. `W32RUN OVLTEST` (in `C:\TESTS`; the Rage Mobility, C&T and
-   NeoMagic laptops): the overlay checks, then for five seconds a picture moving
+6. `W32RUN OVLTEST` (in `C:\TESTS`; the Rage Mobility, Radeon M6, C&T
+   and NeoMagic laptops): the overlay checks, then for five seconds a picture moving
    from the top left corner down and right: a red left half and a white
    right half inside a black frame. Expect `OVLTEST: ... PASS`, the
    picture inside the frame (not over it), sharp halves of the right

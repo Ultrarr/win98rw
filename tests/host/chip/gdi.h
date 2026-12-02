@@ -71,5 +71,7 @@ void vbe_set_vram_bytes(u32 n);
 void outb_(u16 p, u8 v);
 u8 inb_(u16 p);
 void chip_written(u32 r);
+#define VBE_MAP_MAX (64u << 20)
+static inline void Sleep(DWORD ms) { (void)ms; }
 static inline char *strncpy_(char *d, const char *s, unsigned n) { strncpy(d, s, n - 1); d[n - 1] = 0; return d; }
 #endif
