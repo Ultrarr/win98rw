@@ -285,10 +285,35 @@ dropped at any time and is rebuilt on the next use.
   log2 is approximated from the float's exponent and mantissa (an error
   under 0.09 of a level).
 
+Where Windows 98 (DirectX 8.1 runtime, its software RGB device) was
+seen to behave otherwise:
+
+- It lists no Ramp device; we keep ours for DX3/5 programs that ask for
+  it.
+- Its RGB device draws to an 8-bit target without looking at the
+  surface's palette; ours takes the nearest palette entry.
+- Its software device refuses to draw with a managed texture
+  (`DDERR_NOTEXTUREHW`); ours draws it like any system memory texture.
+- It reports vertex blend matrices but `DrawPrimitive` with
+  `D3DFVF_XYZB1` vertices fails (`E_FAIL`); ours blends.
+- It does not report `D3DDEVCAPS_DRAWPRIMITIVES2` or a W buffer on the
+  RGB device.
+- Its texture modulation rounds down (white times a full-red texel is
+  `F70000` on a 565 target); ours gives `FF0000`.
+- Its DX7 RGB device keeps whole frames of commands and draws them
+  later (a lock of the target or the end of the buffer flushes them);
+  ours draws during the call.
+
+The rest of D3DTEST (clip planes, texgen, texture matrices, mipmaps,
+`WRAP0`, LOD bias, stencil, the DX3/5/6 interfaces) gives the same
+pixels there, apart from that rounding.
+
 ## What is not there yet
 
 - MMX in the loops other than the bilinear filter (see above), and the
-  linear mipmap filter in specialised loops.
+  linear mipmap filter in specialised loops. Gouraud triangles and
+  vertex lighting are where Windows 98 is faster on the Pentiums (see
+  "Against Windows 98").
 - Hardware drivers (stage DX-7) and the choice of "HAL": for now the
   software rasterizer can be shown to programs as a "Direct3D HAL"
   (`W98RW_D3DHAL=1` or `HKLM\Software\win98rw\Direct3D`,
@@ -316,8 +341,40 @@ and before the bilinear loops the bilinear fill was 0.5 Mpixels/s on the
 Pentium III (the generic loop). MMX makes the bilinear fill 38 % faster
 on the Pentium III. The fill numbers move in steps of one frame (a
 640x480 frame is 0.3 Mpixels in a 400 ms window), so small differences
-between the columns are not significant. The same measurement of
-Windows 98's own software devices is still to be made.
+between the columns are not significant.
+
+### Against Windows 98
+
+The same D3DTEST (`/T /S /Q`) on the reference Windows 98 image (the
+QuickInstall image with DirectX 8.1, [../BASELINE.md](../BASELINE.md)),
+installed in QEMU and run with the same three `-icount` profiles; its
+DX7 RGB device (the only software device it lists) against ours, each
+profile with its own build. Windows 98 first, ours second:
+
+| | 486 | Pentium MMX | Pentium III |
+|---|---|---|---|
+| small Gouraud triangles with Z, per second | 2,400 / 3,900 | 26,500 / 15,400 | 114,500 / 66,000 |
+| perspective-correct textured fill, Mpixels/s | 0.09 / 0.8 | 0.68 / 3.1 | 2.7 / 12.8 |
+| the same, bilinear, Mpixels/s | 0.05 / 0.2 | 0.43 / 1.1 | 1.7 / 5.1 |
+| transformed and lit triangles, per second | 1,850 / 2,900 | 22,300 / 11,600 | 94,000 / 50,900 |
+
+Texture fill is 3 to 9 times faster than Windows 98 on every profile,
+and everything is faster on the 486. On the Pentiums Windows 98 draws
+small Gouraud triangles and lights vertices about 1.8 times faster than
+we do: it has code for those processors (MMX on the Pentium MMX), and
+`-icount` counts an MMX instruction like any other, which favours packed
+code. That is where the next speed work is (see below).
+
+How it was measured: Windows 98 is installed from the reference ISO into
+a raw disk image (partitioned and formatted before setup, as its
+installer finds no partitions on an empty disk), a batch file in the
+StartUp folder runs D3DTEST and a small program that calls
+`ExitWindowsEx`, and D3DTEST's log is copied out with mtools. `/Q` times
+by the TSC because Windows 98's `GetTickCount` lags behind under load.
+Windows 98's DX7 RGB device keeps up to about 340 frames of commands and
+draws them later, so every measurement ends with a lock of the target,
+which waits for them; without it the frames still queued are counted
+but not timed. Nothing of Windows 98 is kept or committed.
 
 ## Debugging
 
@@ -330,7 +387,7 @@ Windows 98's own software devices is still to be made.
 ## Test
 
 `D3DTEST /T` (in `test.img`, on three QEMU profiles, a second time with
-`W98RW_D3DSPAN=generic`): about 800 checks. Interfaces and enumeration of
+`W98RW_D3DSPAN=generic`): about 1,300 checks. Interfaces and enumeration of
 all versions; a DX7 device on a system memory target with a Z buffer:
 clear, a triangle and its corners by the fill rule, two triangles with a
 shared edge under additive blending, Gouraud and flat shading, Z test, a
@@ -362,3 +419,12 @@ measurements: small Gouraud triangles with Z, filling a 640x480 screen
 with a perspective-correct texture, transformed and lit triangles.
 Without `/T`, after the checks a textured cube spins for 8 seconds in
 640x480x16 (full screen, flip).
+
+`/S` runs only the measurements; `/Q` times them by the TSC instead of
+`GetTickCount` (under QEMU's `-icount` the TSC counts virtual
+nanoseconds, and Windows 98's tick count lags behind under load). On
+Windows 98 D3DTEST logs a failed check and goes on (on win98rw the first
+failure ends the run), and the checks of what we chose to do differently
+become notes: the Ramp device, the 8-bit target checks, drawing with
+managed textures, vertex blending when the caps report no blend
+matrices.

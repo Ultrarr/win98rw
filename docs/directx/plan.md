@@ -327,7 +327,7 @@ cirrus`; speed comparison HEL against HAL.
 
 ## Stage DX-6: Direct3D 2 to 7 runtime with a software device (XL)
 
-Status (2026-12-01): the runtime and the software device work, see
+Status (2026-12-02): done. The runtime and the software device work, see
 [d3d.md](d3d.md). The front end lives in its own `D3DIM.DLL`, which
 `DDRAW.DLL` loads on the first Direct3D request (programs without 3D do
 not pay for it), instead of inside `DDRAW.DLL`. Mipmaps, `WRAPn`, the W
@@ -338,8 +338,10 @@ with all three devices, and the Ramp device lights in grey. Managed
 textures (priorities, `SetLOD`, `PreLoad`, eviction) keep the
 rasterizer's texture copies under a memory budget. The specialised
 pixel loops do bilinear filtering (MMX in the MMX builds), and opaque
-textures on 16-bit targets are copied in the target's format. Still to
-do: the speed comparison with the reference image.
+textures on 16-bit targets are copied in the target's format. Against
+the reference image's RGB device (d3d.md, "Against Windows 98") texture
+fill is 3 to 9 times faster on every profile; small Gouraud triangles
+and vertex lighting are still about 1.8 times slower on the Pentiums.
 
 - Front end in `DDRAW.DLL`: `IDirect3D` 1/2/3/7, devices 1/2/3/7,
   execute buffers, viewports, materials, lights, textures, vertex buffers,
@@ -532,14 +534,17 @@ Steps:
    the frame buffer.
 6. **DirectDraw**: the DCI/DirectDraw escapes, `ddrawi.h` structures laid
    out exactly, the 32-bit HAL DLL (`CIRRUSMM.DLL`) behind our DDRAW.
-   Specification: [../cleanroom/ddhal.md](../cleanroom/ddhal.md). In
-   progress: GDI32's `ExtEscape` goes to the driver's `Control`, W16HOST
-   has the 16-bit DirectDraw functions (`DDHAL_SetInfo`,
-   `DDHAL_VidMemAlloc`/`Free`), KERNEL32 has `MapSL`/`MapLS`; with
-   `CIRRUSMM.DRV` the whole escape sequence works, `CIRRUSMM.DLL` loads
-   and its `DriverInit` fills the HAL tables (W16TEST `/D`). W16TEST
-   checks the sequence in CI with the hand-made driver and `W16THAL.DLL`.
-   Next: a `struct dd_driver` in DDRAW over those tables.
+   Specification: [../cleanroom/ddhal.md](../cleanroom/ddhal.md). Done:
+   GDI32's `ExtEscape` goes to the driver's `Control`, W16HOST has the
+   16-bit DirectDraw functions (`DDHAL_SetInfo`, `DDHAL_VidMemAlloc`/
+   `Free`), KERNEL32 has `MapSL`/`MapLS`; DDRAW's `native.c` is a
+   `struct dd_driver` over the driver's tables (blits, locks, vertical
+   blank in video memory; the HEL does the rest). With `CIRRUSMM.DRV`
+   `CIRRUSMM.DLL` blits DirectDraw surfaces and `DXTEST /T` passes. CI:
+   W16TEST checks the escapes with `W16TEST.DRV`, `HALTEST /T` the HAL
+   path with the hand-made screen driver `W16DISP.DRV` and `W16THAL.DLL`.
+   Open: mode changes through the driver (until then the HAL is off
+   outside the desktop's mode), the driver's CreateSurface, overlays.
 7. Other chips' Windows 98 drivers (C&T, NeoMagic, ATI Rage, S3 in 86Box)
    as Egor tests them. In progress: CONFIGMG has the PCI display devnode
    and the 16-bit protected mode API ([../cleanroom/configmg.md](../cleanroom/configmg.md)),
