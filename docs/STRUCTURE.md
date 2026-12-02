@@ -113,7 +113,8 @@ is no longer shared.
 | `vm.c` | several VMs: memory, scheduler, shared DOS, screens, keyboard, DOS windows for the GUI (INT 2Fh AH=D9h) |
 | `vpic.c`, `vtd.c`, `vdmad.c` | virtual PIC, timer and DMA for each VM |
 | `xms.c` | XMS 3.0 |
-| `dpmi.c` | DPMI 0.9 host; process address spaces; P6 instruction emulation; the "W98RW" vendor entry (INT 2Fh AX=168Ah); client threads and address spaces (vendor API 300h–31Dh); the scheduler runs the ready thread of the highest priority when a quantum ends |
+| `dpmi.c` | DPMI 0.9 host; process address spaces; P6 instruction emulation; the "W98RW" vendor entry (INT 2Fh AX=168Ah); client threads and address spaces (vendor API 300h–31Dh); the scheduler runs the ready thread of the highest priority when a quantum ends; handing the machine to a DOS program with DPMI and bringing the desktop back (vendor API 320h/321h, [DOSRUN.md](DOSRUN.md)) |
+| `lz4.c` | LZ4 block compression for the desktop's image ([DOSRUN.md](DOSRUN.md)) |
 | `kdrv.c` | services for ring-3 drivers (vendor API 400h–405h, 40Ch–40Eh): clock, linear to physical address, IRQs with an acknowledge program (ports or memory-mapped registers) and a counter, device memory mapped uncached or write combining (PAT, else a variable MTRR), physically contiguous memory for bus masters |
 | `pcspk.c` | the PC speaker (vendor API 406h–40Bh): samples by pulse width from IRQ 0's fast path in `isr.asm` (the PIT at the carrier, the kernel's timer every k-th tick, `vtd.c`), the clock checked against the RTC while they play, tones |
 | `input.c` | the input queue for DirectInput (vendor API 410h–414h): keys with their time from port 60h, the kernel's PS/2 mouse driver on IRQ 12, the game port read (port 201h) |
@@ -247,6 +248,7 @@ line. Its runs are in groups (`TEST_GROUPS=`, all by default):
 | `NLSTEST` | `tests/nlstest.c`, `nlstest.rc` | code pages, locales, resources by language, Cyrillic fonts, the Russian keyboard layout, ANSI and OEM file names |
 | `DRVINST /T` | `tools/drvinst/` | installing a driver from an INF |
 | `GUITEST` | `tests/guitest.c`, `guitest.rc` | USER32/GDI32: windows, drawing with pixel checks, messages, controls, menus, resources, a process with a window, the desktop in 16/24/32 bpp through ChangeDisplaySettings |
+| `DRUNTEST` | `tests/druntest.c` | a DOS program with DPMI (`DPMITEST`) started from a desktop with a window, a thread and 3 MiB of memory: the handover with the image where the rule puts it, on disk and in memory, the desktop as it was afterwards; no handover without DPMI or with `W98RW_DOSRUN=OFF` ([DOSRUN.md](DOSRUN.md)) |
 | `DOSPRMPT /T` | `apps/dosprmpt/` | the DOS window |
 | `CONTROL /T` | `tools/control/` | the control panel (each page, the joystick type saved and put back) |
 | `SHELL /T` | `shell/` | taskbar buttons, Ctrl+Esc, the Start menu, starting DOS and Win32 programs |
@@ -297,6 +299,7 @@ DOS environment variables the system reads (`SET NAME=value` before
 | `BLASTER` | kernel, WINMM | the Sound Blaster node for CONFIGMG; the card's address, IRQ and DMA |
 | `W98RW_P6EMU=0` | kernel | turns off P6 instruction emulation |
 | `W98RW_DISK=BIOS` | kernel | leaves every drive to DOS and the BIOS (no kernel disk driver) |
+| `W98RW_DOSRUN=RAM`, `DISK`, `OFF` | KERNEL32 | where the desktop's image goes while a DOS program with DPMI has the machine, or no handover ([DOSRUN.md](DOSRUN.md)) |
 | `W98RW_LINKS` (any value) | kernel | logs every VMM/VxD service a VxD links to, in order |
 | `W98RW_TRACE=1` | KERNEL32 | loader messages on the debug console |
 | `W98RW_APITRACE=1` | KERNEL32 | logs every call a program or its own DLLs make to another module (`api MODULE!name from address`): slow, for finding where a program gives up |

@@ -151,5 +151,10 @@ int kfs_int2f(struct regs *r);
 int kfs_int21(struct regs *r);
 void kfs_vendor_call(struct regs *r);
 void kfs_client_gone(void);
+void *kfs_kopen(const char *full, int create);  /* the kernel's own files (dpmi.c) */
+int kfs_kio(void *h, u32 pos, void *buf, u32 n, int write);
+void kfs_kclose(void *h);
+void kfs_kdelete(const char *full);
+void kfs_flush(void);                       /* the cache onto the disks */
 struct vol *kfs_vol(u32 drive);                   /* NULL if DOS has it */
 #endif

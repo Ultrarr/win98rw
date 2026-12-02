@@ -300,6 +300,52 @@ u32 mm_unmap(uptr lin)
     return phys;
 }
 
+/* The desktop's pages going out while a DOS program has the machine
+ * (dpmi.c, docs/DOSRUN.md). pte is an entry of a page table that is not
+ * in the page directory now. A page with contents: the entry keeps its
+ * permission and caching bits with PTE_OUT, and its frame is returned for
+ * the caller to save and free. A committed page not yet touched gives
+ * its promise back and keeps PTE_DEMAND with PTE_OUT. Other entries stay
+ * as they are; 0 is returned for them. */
+#define PTE_OUT 0x800u
+u32 mm_pte_out(u32 *pte)
+{
+    u32 v = *pte;
+    if (v & 1) {
+        *pte = (v & 0x1Eu) | PTE_OUT;
+        return v & ~0xFFFu;
+    }
+    if (v & PTE_DEMAND) {
+        nreserved--;
+        *pte = v | PTE_OUT;
+    }
+    return 0;
+}
+
+/* The way back: 1 and a fresh frame in *frame for a page with contents
+ * (the caller fills it), 0 for any other entry (a committed page has its
+ * promise again). The caller has checked that the frames and promises
+ * are there (mm_free_frames). */
+int mm_pte_in(u32 *pte, u32 *frame)
+{
+    u32 v = *pte;
+    if (!(v & PTE_OUT))
+        return 0;
+    if (v & PTE_DEMAND) {
+        nreserved++;
+        *pte = v & ~PTE_OUT;
+        return 0;
+    }
+    if (nfree <= nreserved)
+        panic("mm: no frame for a page of the desktop (%u free, %u promised)", nfree, nreserved);
+    *frame = frame_take();
+    *pte = *frame | (v & 0x1Eu) | 1;
+    return 1;
+}
+
+/* what mm_pte_in will ask for: 1 for a page with contents or a promise */
+int mm_pte_is_out(u32 pte) { return (pte & PTE_OUT) != 0; }
+
 /* VxD views: a VM's first 4 MiB at its High_Linear address (vmm.c),
  * supervisor only. */
 void mm_map_pt(uptr lin, u32 pt)

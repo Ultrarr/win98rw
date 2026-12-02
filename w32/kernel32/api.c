@@ -2074,6 +2074,66 @@ static void dos_screen(int to_dos)
 static u8 user_break;
 static void break_set(u32 on);
 
+/* A DOS program that asks for DPMI gets the whole machine: the kernel
+ * puts the desktop's memory into an LZ4 image (in memory, or in a file
+ * on one of its drives when less than 20 MiB would be left free) and
+ * brings it back when the program ends (vendor API 320h/321h,
+ * docs/DOSRUN.md). SET W98RW_DOSRUN=RAM or DISK forces where the image
+ * goes, OFF refuses DPMI to DOS programs as before. */
+static void dosrun_arm(int on)
+{
+    if (!k32_have_vendor())
+        return;
+    u32 b = 0, c = 0, d = 0, si = 0;
+    static char path[128];
+    if (on) {
+        char v[8];
+        DWORD n = GetEnvironmentVariableA("W98RW_DOSRUN", v, sizeof v);
+        if (n && n < sizeof v && !stricmp_(v, "OFF"))
+            return;
+        b = 1;
+        if (n && n < sizeof v && !stricmp_(v, "RAM"))
+            b |= 2;
+        if (n && n < sizeof v && !stricmp_(v, "DISK"))
+            b |= 4;
+        /* the image file: next to the system when the kernel serves
+         * that drive, else at the root of its first drive */
+        u32 mask = kio_drives(0);
+        char w[MAX_PATH];
+        int d0 = GetWindowsDirectoryA(w, sizeof w) && w[1] == ':' ? (w[0] & ~0x20) - 'A' : -1;
+        DWORD a = d0 >= 0 ? GetFileAttributesA(w) : INVALID_FILE_ATTRIBUTES;
+        if (d0 >= 0 && d0 < 26 && (mask >> d0 & 1) && strlen(w) < 100 &&
+            a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) {
+            strcpy_(path, w);
+            u32 l = strlen(path);
+            if (path[l - 1] != '\\')
+                path[l++] = '\\';
+            strcpy_(path + l, "DOSRUN.SWP");
+            nls_name_to_dos(path);
+        } else {
+            path[0] = 0;
+            for (u32 i = 2; i < 26 && !path[0]; i++)
+                if (mask >> i & 1) {
+                    strcpy_(path, "C:\\DOSRUN.SWP");
+                    path[0] = (char)('A' + i);
+                }
+        }
+        si = path[0] ? (u32)path : 0;
+    }
+    k32_vcall(0x320, &b, &c, &d, &si, NULL);
+}
+
+/* what the last handover did, for tests and measurements: flags (1 it
+ * happened, 2 the image was on disk, 4 the file failed), the switches out
+ * and back in microseconds, the desktop's memory and its image in KiB,
+ * the memory free for the program, the count since boot, XMS memory the
+ * program left (KiB) */
+EXPORT BOOL WINAPI W98RW_DosRunInfo(DWORD info[8])
+{
+    u32 si = (u32)info;
+    return k32_have_vendor() && !k32_vcall(0x321, NULL, NULL, NULL, &si, NULL);
+}
+
 /* INT 21h AX=4B00h: path and command tail in the transfer buffer */
 static int dos_exec(const char *path, const char *tail, DWORD *code)
 {
@@ -2103,8 +2163,13 @@ static int dos_exec(const char *path, const char *tail, DWORD *code)
     k32_break_restore();
     struct rm r = { 0 };
     r.eax = 0x4B00; r.edx = xb_off(p); r.ebx = xb_off(blk);
+    u8 fpu[108];
+    __asm__ volatile("fnsave %0" : "=m"(fpu));   /* a DOS program may change the FPU's state */
+    dosrun_arm(1);
     int fail = dos(&r);
     u32 err = r.eax;
+    dosrun_arm(0);
+    __asm__ volatile("frstor %0" :: "m"(fpu));
     if (!fail) {
         struct rm c = { 0 };
         c.eax = 0x4D00;

@@ -426,6 +426,24 @@ void input_vendor_call(struct regs *r)
     r->eax = 87;
 }
 
+/* A DOS program takes the machine (dpmi.c): the kernel's mouse driver
+ * stops (the program's own driver gets the port) and starts again when
+ * the desktop returns. */
+static int mouse_was_on;
+
+void input_suspend(void)
+{
+    mouse_was_on = mouse_on;
+    mouse_stop();
+}
+
+void input_resume(void)
+{
+    if (mouse_was_on)
+        mouse_start();
+    mouse_was_on = 0;
+}
+
 void input_client_gone(void)
 {
     mouse_stop();
