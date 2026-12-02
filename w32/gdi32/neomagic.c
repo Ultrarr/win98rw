@@ -11,7 +11,7 @@
  * model on the host.
  *
  * The registers are memory-mapped at PCI BAR 1, mapped uncached with the
- * kernel's 406h, after the extended registers are unlocked (GR09 = 26h):
+ * kernel's 40Ch, after the extended registers are unlocked (GR09 = 26h):
  *   00 BLTSTAT: reading, bit 0 busy; written, the depth in bits 24-25
  *      (1 8 bpp, 2 16, 3 24)
  *   04 BLTCNTL: 1 destination bottom to top, 2 right to left, 4 source

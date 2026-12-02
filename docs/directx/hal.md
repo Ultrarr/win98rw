@@ -111,7 +111,7 @@ chips we have no emulator for, that is the first line of defence.
 the Radeon 7000/VE (RV100, QEMU's `ati-vga` model `rv100`, so it is
 tested in CI), the Radeon 7500 (RV200) and the Mobility M6 and M7 (the
 VAIO PCG-C1MW and the Flybook A33i have an M6). Its registers are
-memory-mapped (PCI BAR 2), mapped uncached with the kernel's 406h.
+memory-mapped (PCI BAR 2), mapped uncached with the kernel's 40Ch.
 
 | | |
 |---|---|
@@ -233,9 +233,9 @@ vendor entry of INT 2Fh AX=168Ah "W98RW") for what it cannot do there:
 | | |
 |---|---|
 | 403h, 404h, 405h | take an IRQ with a short acknowledge program, give it back, read its counter. Besides port reads and writes the program can read and write a 64 KiB window of memory-mapped registers (EDX = its physical address): op 7 reads a dword, 8 writes one, 9 writes back what it read (status registers cleared by writing ones), 10 writes the value read at one offset to another (read the status, write it to the acknowledge register) |
-| 406h | map device memory: EBX = physical address, ECX = size, EDX = 0 uncached, 1 write combining, 2 the default caching; returns EBX = linear address in the shared arena (every process sees it) and ECX = the caching it got |
-| 407h | physically contiguous memory for a bus master: ECX = size (at most 4 MiB), EDX = the highest address the device reaches (0: 4 GiB); returns EBX = linear address, ECX = physical address, zeroed |
-| 408h | free what 406h or 407h gave |
+| 40Ch | map device memory: EBX = physical address, ECX = size, EDX = 0 uncached, 1 write combining, 2 the default caching; returns EBX = linear address in the shared arena (every process sees it) and ECX = the caching it got |
+| 40Dh | physically contiguous memory for a bus master: ECX = size (at most 4 MiB), EDX = the highest address the device reaches (0: 4 GiB); returns EBX = linear address, ECX = physical address, zeroed |
+| 40Eh | free what 40Ch or 40Dh gave |
 
 Write combining uses the PAT where the CPU has one (Pentium III, Pentium M
 and later): the kernel makes entry 1 write combining the first time a
@@ -243,7 +243,7 @@ driver asks, so only pages asked for it get it. Without a PAT (Pentium
 Pro, Pentium II) it takes a free variable MTRR for the range rounded up to
 a power of two, which the start must be aligned to (frame buffers are).
 With neither (486, Pentium, Pentium MMX), or with no free MTRR, the memory
-is mapped uncached and 406h says so.
+is mapped uncached and 40Ch says so.
 
 KDRVTEST checks all of it in CI: the Cirrus card's frame buffer in the
 three cachings, and on the Pentium III profile QEMU's `edu` test device

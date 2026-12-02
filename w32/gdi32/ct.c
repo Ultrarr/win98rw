@@ -11,7 +11,7 @@
  *
  * The BitBLT registers are memory-mapped 4 MiB after the start of the
  * linear frame buffer (PCI BAR 0 + 400000h), mapped uncached with the
- * kernel's 406h. They are only written: some chips before the 69000 lock
+ * kernel's 40Ch. They are only written: some chips before the 69000 lock
  * up when they are read.
  *   BR00 (00h) pitches in bytes: destination in bits 16-31, source 0-15
  *   BR01 (04h) background colour: the transparent colour of a keyed copy

@@ -640,7 +640,7 @@ static int mem_alloc_at(u32 size, u32 want, int committed, u32 *lin)
     return b + 1;
 }
 
-/* For kdrv.c (vendor API 406h-408h): a block of the shared area on
+/* For kdrv.c (vendor API 40Ch-40Eh): a block of the shared area on
  * physical pages, writable, with the caching bits cache (PWT/PCD); own:
  * the frames belong to the block and are freed with it. Returns the
  * linear address of phys, 0 if there is no room. */

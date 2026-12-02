@@ -68,7 +68,7 @@ static int pci_display(struct pci_dev *p)
 }
 
 /* device memory (a chip's registers) mapped by the kernel into the shared
- * arena, so every process sees it (vendor API 406h, kernel/kdrv.c);
+ * arena, so every process sees it (vendor API 40Ch, kernel/kdrv.c);
  * cache: 0 uncached, 1 write combining */
 void *kdrv_map(u32 phys, u32 size, u32 cache)
 {
@@ -79,7 +79,7 @@ void *kdrv_map(u32 phys, u32 size, u32 cache)
     if ((eax & 0xFF) || !es)
         return NULL;
     struct { u32 off; u16 sel; } __attribute__((packed)) ep = { edi, es };
-    u32 a = 0x406, b = phys, c = size, d = cache;
+    u32 a = 0x40C, b = phys, c = size, d = cache;
     __asm__ volatile("lcall *%[ep]" : "+a"(a), "+b"(b), "+c"(c), "+d"(d)
                      : [ep] "m"(ep) : "memory", "cc", "esi", "edi");
     return a ? NULL : (void *)b;

@@ -6,9 +6,15 @@
  * back to key frames, other output formats (8, 16, 32 bits per pixel),
  * the compression manager (ICInfo, ICOpen, ICLocate, ICGetInfo,
  * ICImageDecompress, ICGetDisplayFormat) and DrawDib into a DIB section
- * and onto the screen; then decoding speed in frames per second.
+ * and onto the screen; MSACM32: drivers, formats, and each file's sound
+ * converted to 16-bit PCM against FFmpeg's decoding (IMA ADPCM, MS ADPCM,
+ * 8-bit PCM), in pieces as a player feeds it, and PCM rate and channel
+ * conversion; MCI "avivideo" (MCIAVI32 through WINMM): status, the
+ * picture after a play, positions, notifications, a play full screen and
+ * one through mciSendCommand (their sound is checked from QEMU's
+ * recording); MCIWnd with RLE.AVI; then decoding speed in frames per second.
  *
- * Imports only AVIFIL32, MSVFW32, USER32, GDI32 and KERNEL32 and runs on
+ * Imports only AVIFIL32, MSVFW32, MSACM32, WINMM, USER32, GDI32 and KERNEL32 and runs on
  * Windows 98 too, for comparison: there it writes AVITEST.LOG instead of
  * the debug console. "AVITEST /T" runs the checks and exits; without /T
  * the last video stays on the screen a little longer.
@@ -17,6 +23,9 @@
 #define COBJMACROS
 #include <windows.h>
 #include <vfw.h>
+#include <mmreg.h>
+#include <msacm.h>
+#include <digitalv.h>
 #include "video/frames.h"
 
 void *memset(void *d, int c, size_t n) { char *p = d; while (n--) *p++ = (char)c; return d; }
@@ -49,10 +58,14 @@ static void note(const char *fmt, ...)
     out(b);
 }
 
+static char home[MAX_PATH];             /* the directory we started in */
+
 static void finish(int code)
 {
     if (logf != INVALID_HANDLE_VALUE)
         CloseHandle(logf);
+    if (home[0])                        /* DOS keeps it after we exit */
+        SetCurrentDirectoryA(home);
     ExitProcess((UINT)code);
 }
 
@@ -259,6 +272,182 @@ static void test_file(const struct vidcheck *v)
     note("%s: %d frames, %d-bit, audio %d bytes", v->file, (int)v->frames, v->bpp, (int)v->audio_bytes);
 }
 
+/* MSACM32: the file's sound to 16-bit PCM, fed in pieces of 1500 bytes as
+ * a player would, leftovers carried to the next piece */
+typedef union { WAVEFORMATEX w; unsigned char b[128]; } wfx_t;
+static void test_acm(const struct vidcheck *v)
+{
+    PAVISTREAM as;
+    CHECK(AVIStreamOpenFromFileA(&as, v->file, streamtypeAUDIO, 0, OF_READ, NULL) == 0, "%s: audio stream", v->file);
+    wfx_t src, dst;
+    LONG n = sizeof src, bytes, samples;
+    CHECK(AVIStreamReadFormat(as, 0, &src, &n) == 0, "%s: audio format", v->file);
+    unsigned char *in = HeapAlloc(GetProcessHeap(), 0, v->audio_bytes);
+    CHECK(AVIStreamRead(as, 0, AVIStreamLength(as), in, (LONG)v->audio_bytes, &bytes, &samples) == 0 &&
+          (unsigned)bytes == v->audio_bytes, "%s: audio read", v->file);
+    AVIStreamRelease(as);
+
+    memset(&dst, 0, sizeof dst);
+    dst.w.wBitsPerSample = 16;
+    CHECK(acmFormatSuggest(NULL, &src.w, &dst.w, sizeof dst, ACM_FORMATSUGGESTF_WBITSPERSAMPLE) == 0 &&
+          dst.w.wFormatTag == WAVE_FORMAT_PCM && dst.w.wBitsPerSample == 16 && dst.w.nChannels == src.w.nChannels &&
+          dst.w.nSamplesPerSec == src.w.nSamplesPerSec && dst.w.nBlockAlign == 2 * src.w.nChannels,
+          "%s: acmFormatSuggest", v->file);
+    HACMSTREAM h;
+    CHECK(acmStreamOpen(NULL, NULL, &src.w, &dst.w, NULL, 0, 0, ACM_STREAMOPENF_QUERY) == 0, "%s: query", v->file);
+    CHECK(acmStreamOpen(&h, NULL, &src.w, &dst.w, NULL, 0, 0, 0) == 0, "%s: acmStreamOpen", v->file);
+    DWORD piece = 1500, outn = 0;
+    CHECK(acmStreamSize(h, piece, &outn, ACM_STREAMSIZEF_SOURCE) == 0 && outn >= piece, "%s: acmStreamSize %d", v->file, (int)outn);
+    unsigned char *buf = HeapAlloc(GetProcessHeap(), 0, piece), *pcm = HeapAlloc(GetProcessHeap(), 0, v->pcm_bytes + outn);
+    ACMSTREAMHEADER a;
+    memset(&a, 0, sizeof a);
+    a.cbStruct = sizeof a;
+    a.pbSrc = buf;
+    a.cbSrcLength = piece;
+    a.pbDst = HeapAlloc(GetProcessHeap(), 0, outn);
+    a.cbDstLength = outn;
+    CHECK(acmStreamPrepareHeader(h, &a, 0) == 0 && a.fdwStatus & ACMSTREAMHEADER_STATUSF_PREPARED, "%s: prepare", v->file);
+    unsigned at = 0, left = 0, made = 0;
+    DWORD flags = ACM_STREAMCONVERTF_START | ACM_STREAMCONVERTF_BLOCKALIGN;
+    for (int guard = 0; guard < 1000; guard++) {
+        unsigned take = v->audio_bytes - at < piece - left ? v->audio_bytes - at : piece - left;
+        memcpy(buf + left, in + at, take);
+        at += take;
+        a.cbSrcLength = left + take;
+        if (at == v->audio_bytes)
+            flags = (flags & ~ACM_STREAMCONVERTF_BLOCKALIGN) | ACM_STREAMCONVERTF_END;
+        CHECK(acmStreamConvert(h, &a, flags) == 0 && a.fdwStatus & ACMSTREAMHEADER_STATUSF_DONE &&
+              a.cbSrcLengthUsed <= a.cbSrcLength && a.cbDstLengthUsed <= outn, "%s: convert at %d", v->file, (int)at);
+        flags &= ~ACM_STREAMCONVERTF_START;
+        CHECK(made + a.cbDstLengthUsed <= v->pcm_bytes, "%s: too much PCM", v->file);
+        memcpy(pcm + made, a.pbDst, a.cbDstLengthUsed);
+        made += a.cbDstLengthUsed;
+        left = a.cbSrcLength - a.cbSrcLengthUsed;
+        for (unsigned i = 0; i < left; i++)
+            buf[i] = buf[a.cbSrcLengthUsed + i];
+        if (at == v->audio_bytes && (!left || !a.cbSrcLengthUsed))
+            break;
+    }
+    a.cbSrcLength = piece;
+    CHECK(acmStreamUnprepareHeader(h, &a, 0) == 0 && !(a.fdwStatus & ACMSTREAMHEADER_STATUSF_PREPARED), "%s: unprepare", v->file);
+    CHECK(acmStreamClose(h, 0) == 0, "%s: acmStreamClose", v->file);
+    CHECK(made == v->pcm_bytes && crc32(pcm, made) == v->pcm_crc, "%s: PCM %d bytes crc %x, want %d %x", v->file,
+          (int)made, crc32(pcm, made), (int)v->pcm_bytes, v->pcm_crc);
+    HeapFree(GetProcessHeap(), 0, a.pbDst);
+    HeapFree(GetProcessHeap(), 0, buf);
+    HeapFree(GetProcessHeap(), 0, in);
+
+    /* the PCM converter on what came out: twice the rate in stereo, and
+     * back to the rate as 8 bits mono */
+    if (dst.w.nChannels == 1) {
+        wfx_t up = dst, down;
+        up.w.nChannels = 2;
+        up.w.nSamplesPerSec = dst.w.nSamplesPerSec * 2;
+        up.w.nBlockAlign = 4;
+        up.w.nAvgBytesPerSec = up.w.nSamplesPerSec * 4;
+        DWORD frames = made / 2, un = 0;
+        CHECK(acmStreamOpen(&h, NULL, &dst.w, &up.w, NULL, 0, 0, 0) == 0, "%s: PCM up", v->file);
+        CHECK(acmStreamSize(h, made, &un, ACM_STREAMSIZEF_SOURCE) == 0 && un >= frames * 8, "%s: PCM up size", v->file);
+        short *u = HeapAlloc(GetProcessHeap(), 0, un);
+        ACMSTREAMHEADER b;
+        memset(&b, 0, sizeof b);
+        b.cbStruct = sizeof b;
+        b.pbSrc = pcm;
+        b.cbSrcLength = made;
+        b.pbDst = (BYTE *)u;
+        b.cbDstLength = un;
+        CHECK(acmStreamPrepareHeader(h, &b, 0) == 0 && acmStreamConvert(h, &b, ACM_STREAMCONVERTF_START | ACM_STREAMCONVERTF_END) == 0,
+              "%s: PCM up convert", v->file);
+        DWORD got = b.cbDstLengthUsed / 4;
+        CHECK(got + 2 >= 2 * frames && got <= 2 * frames, "%s: PCM up made %d frames of %d", v->file, (int)got, (int)frames);
+        const short *p = (const short *)pcm;
+        int bad = 0;
+        for (DWORD k = 0; 2 * k + 1 < got; k++) {
+            int mid = p[k] + (p[k + 1] - p[k]) / 2;
+            if (u[4 * k] != p[k] || u[4 * k + 1] != p[k] || iabs(u[4 * k + 2] - mid) > 1 || u[4 * k + 3] != u[4 * k + 2])
+                bad++;
+        }
+        CHECK(!bad, "%s: PCM up: %d frames wrong", v->file, bad);
+        acmStreamUnprepareHeader(h, &b, 0);
+        acmStreamClose(h, 0);
+
+        down.w = dst.w;
+        down.w.wBitsPerSample = 8;
+        down.w.nBlockAlign = 1;
+        down.w.nAvgBytesPerSec = down.w.nSamplesPerSec;
+        CHECK(acmStreamOpen(&h, NULL, &up.w, &down.w, NULL, 0, 0, 0) == 0, "%s: PCM down", v->file);
+        unsigned char *d8 = HeapAlloc(GetProcessHeap(), 0, frames + 16);
+        memset(&b, 0, sizeof b);
+        b.cbStruct = sizeof b;
+        b.pbSrc = (BYTE *)u;
+        b.cbSrcLength = got * 4;
+        b.pbDst = d8;
+        b.cbDstLength = frames + 16;
+        CHECK(acmStreamPrepareHeader(h, &b, 0) == 0 && acmStreamConvert(h, &b, ACM_STREAMCONVERTF_START | ACM_STREAMCONVERTF_END) == 0 &&
+              b.cbDstLengthUsed + 2 >= frames && b.cbDstLengthUsed <= frames, "%s: PCM down made %d of %d", v->file,
+              (int)b.cbDstLengthUsed, (int)frames);
+        bad = 0;
+        for (DWORD k = 0; k < b.cbDstLengthUsed; k++)
+            if (d8[k] != (unsigned char)((p[k] >> 8) + 128))
+                bad++;
+        CHECK(!bad, "%s: PCM down: %d samples wrong", v->file, bad);
+        acmStreamUnprepareHeader(h, &b, 0);
+        acmStreamClose(h, 0);
+        HeapFree(GetProcessHeap(), 0, d8);
+        HeapFree(GetProcessHeap(), 0, u);
+    }
+    HeapFree(GetProcessHeap(), 0, pcm);
+    note("%s: sound to PCM, %d bytes", v->file, (int)made);
+}
+
+static BOOL CALLBACK count_driver(HACMDRIVERID id, DWORD_PTR n, DWORD support)
+{
+    (void)support;
+    ACMDRIVERDETAILSA d;
+    d.cbStruct = sizeof d;
+    if (acmDriverDetailsA(id, &d, 0) == 0 && d.szShortName[0])
+        ++*(int *)n;
+    return TRUE;
+}
+
+static BOOL CALLBACK count_format(HACMDRIVERID id, LPACMFORMATDETAILSA f, DWORD_PTR n, DWORD support)
+{
+    (void)id, (void)support;
+    if (f->pwfx->wFormatTag == WAVE_FORMAT_PCM && f->szFormat[0])
+        ++*(int *)n;
+    return TRUE;
+}
+
+/* MSACM32's drivers and formats */
+static void test_acm_info(void)
+{
+    DWORD n = 0;
+    CHECK(HIWORD(acmGetVersion()) >= 0x0300, "acmGetVersion %x", (unsigned)acmGetVersion());
+    CHECK(acmMetrics(NULL, ACM_METRIC_COUNT_DRIVERS, &n) == 0 && n >= 3, "ACM drivers: %d", (int)n);
+    int drivers = 0;
+    CHECK(acmDriverEnum(count_driver, (DWORD_PTR)&drivers, 0) == 0 && drivers >= 3, "acmDriverEnum: %d", drivers);
+    union { WAVEFORMATEX w; unsigned char b[64]; } wf;
+    ACMFORMATDETAILSA fd;
+    memset(&fd, 0, sizeof fd);
+    memset(&wf, 0, sizeof wf);
+    fd.cbStruct = sizeof fd;
+    fd.pwfx = &wf.w;
+    fd.cbwfx = sizeof wf;
+    wf.w.wFormatTag = WAVE_FORMAT_PCM;
+    fd.dwFormatTag = WAVE_FORMAT_PCM;
+    int pcm = 0;
+    CHECK(acmFormatEnumA(NULL, &fd, count_format, (DWORD_PTR)&pcm, ACM_FORMATENUMF_WFORMATTAG) == 0 && pcm >= 16,
+          "acmFormatEnum PCM: %d", pcm);
+    ACMFORMATTAGDETAILSA td;
+    memset(&td, 0, sizeof td);
+    td.cbStruct = sizeof td;
+    td.dwFormatTag = WAVE_FORMAT_IMA_ADPCM;
+    CHECK(acmFormatTagDetailsA(NULL, &td, ACM_FORMATTAGDETAILSF_FORMATTAG) == 0 && td.cStandardFormats > 0 &&
+          td.szFormatTag[0], "IMA ADPCM tag");
+    n = 0;
+    CHECK(acmMetrics(NULL, ACM_METRIC_MAX_SIZE_FORMAT, &n) == 0 && n >= sizeof(WAVEFORMATEX) + 32, "max format size %d", (int)n);
+}
+
 /* the compression manager directly */
 static void test_icm(void)
 {
@@ -363,6 +552,193 @@ static void test_drawdib(void)
     AVIStreamRelease(s);
 }
 
+/* MCI */
+static char mci_out[260];
+static MCIERROR mci(const char *fmt, ...)
+{
+    char cmd[200];
+    va_list ap;
+    va_start(ap, fmt);
+    wvsprintfA(cmd, fmt, ap);
+    va_end(ap);
+    mci_out[0] = 0;
+    return mciSendStringA(cmd, mci_out, sizeof mci_out, win);
+}
+static int is(const char *a, const char *b) { return lstrcmpiA(a, b) == 0; }
+static unsigned atoi_(const char *s)
+{
+    unsigned v = 0;
+    while (*s >= '0' && *s <= '9')
+        v = v * 10 + (unsigned)(*s++ - '0');
+    return v;
+}
+
+/* a 32-bit DIB section the size of CVID.AVI, selected into a memory DC */
+static HDC dib_dc(void **bits, HBITMAP *bm)
+{
+    BITMAPINFO bi;
+    memset(&bi, 0, sizeof bi);
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = 160;
+    bi.bmiHeader.biHeight = 120;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    HDC mem = CreateCompatibleDC(NULL);
+    *bm = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, bits, NULL, 0);
+    SelectObject(mem, *bm);
+    memset(*bits, 0, 160 * 120 * 4);
+    return mem;
+}
+
+/* frame k of CVID.AVI as DrawDib gives it for the screen: what the MCI
+ * device must show after playing to k */
+static unsigned expected_crc(LONG k)
+{
+    PAVISTREAM s;
+    if (AVIStreamOpenFromFileA(&s, "CVID.AVI", streamtypeVIDEO, 0, OF_READ, NULL))
+        return 0;
+    struct { BITMAPINFOHEADER h; RGBQUAD p[256]; } in;
+    LONG n = sizeof in, bytes, samples;
+    AVIStreamReadFormat(s, 0, &in, &n);
+    HDRAWDIB dd = DrawDibOpen();
+    HDC dc = GetDC(win);
+    void *buf = HeapAlloc(GetProcessHeap(), 0, 65536), *bits;
+    for (LONG i = 0; i <= k; i++) {
+        AVIStreamRead(s, i, 1, buf, 65536, &bytes, &samples);
+        in.h.biSizeImage = (DWORD)bytes;
+        DrawDibDraw(dd, dc, 0, 0, -1, -1, &in.h, buf, 0, 0, -1, -1, (i ? DDF_NOTKEYFRAME : 0) | DDF_HURRYUP);
+    }
+    ReleaseDC(win, dc);
+    HBITMAP bm;
+    HDC mem = dib_dc(&bits, &bm);
+    DrawDibDraw(dd, mem, 0, 0, -1, -1, &in.h, NULL, 0, 0, -1, -1, DDF_UPDATE);
+    GdiFlush();
+    unsigned c = crc32(bits, 160 * 120 * 4);
+    DeleteDC(mem);
+    DeleteObject(bm);
+    DrawDibClose(dd);
+    HeapFree(GetProcessHeap(), 0, buf);
+    AVIStreamRelease(s);
+    return c;
+}
+
+static int wait_notify(MCIDEVICEID id, DWORD ms)
+{
+    MSG m;
+    DWORD t0 = GetTickCount();
+    while (GetTickCount() - t0 < ms) {
+        while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) {
+            if (m.message == MM_MCINOTIFY && m.lParam == (LPARAM)id)
+                return (int)m.wParam;
+            DispatchMessageA(&m);
+        }
+        Sleep(10);
+    }
+    return -1;
+}
+
+static void test_mci(void)
+{
+    CHECK(mci("open CVID.AVI alias v") == 0, "MCI open CVID.AVI: error %d", (int)mci("open CVID.AVI alias v"));
+    MCIDEVICEID id = (MCIDEVICEID)atoi_(mci_out);
+    CHECK(id && mciGetDeviceIDA("v") == id, "MCI device ID %d", (int)id);
+    CHECK(mci("capability v device type") == 0 && is(mci_out, "digitalvideo"), "device type %s", mci_out);
+    CHECK(mci("status v time format") == 0 && is(mci_out, "frames"), "time format %s", mci_out);
+    CHECK(mci("status v length") == 0 && is(mci_out, "10"), "length %s", mci_out);
+    CHECK(mci("status v mode") == 0 && is(mci_out, "stopped"), "mode %s", mci_out);
+    CHECK(mci("where v source") == 0 && is(mci_out, "0 0 160 120"), "source %s", mci_out);
+    CHECK(mci("status v frame rate") == 0 && is(mci_out, "10000"), "frame rate %s", mci_out);
+    CHECK(mci("status v window handle") == 0 && IsWindow((HWND)(DWORD_PTR)atoi_(mci_out)), "window %s", mci_out);
+    CHECK(mci("open CVID.AVI alias v") == MCIERR_DUPLICATE_ALIAS, "a second alias v");
+    /* into our window, at 200,10 */
+    CHECK(mci("window v handle %u", (unsigned)(DWORD_PTR)win) == 0, "window handle");
+    CHECK(mci("put v destination at 200 10 160 120") == 0 && mci("where v destination") == 0 &&
+          is(mci_out, "200 10 160 120"), "destination %s", mci_out);
+    DWORD t0 = GetTickCount();
+    CHECK(mci("play v wait") == 0, "play wait");
+    DWORD took = GetTickCount() - t0;
+    CHECK(took >= 800 && took < 8000, "a play of 1 s took %d ms", (int)took);
+    CHECK(mci("status v position") == 0 && is(mci_out, "9"), "position after the play %s", mci_out);
+    CHECK(mci("status v mode") == 0 && is(mci_out, "stopped"), "mode after the play %s", mci_out);
+    /* the picture it ends on */
+    void *bits;
+    HBITMAP bm;
+    HDC mem = dib_dc(&bits, &bm);
+    CHECK(mci("update v hdc %u at 0 0 160 120", (unsigned)(DWORD_PTR)mem) == 0, "update hdc");
+    GdiFlush();
+    unsigned got = crc32(bits, 160 * 120 * 4), want = expected_crc(9);
+    CHECK(got == want && want != expected_crc(0), "the picture after the play: crc %x, want %x", got, want);
+    DeleteDC(mem);
+    DeleteObject(bm);
+    /* milliseconds, seek, a part with a notification */
+    CHECK(mci("set v time format ms") == 0 && mci("status v length") == 0 && is(mci_out, "1000"), "length in ms %s", mci_out);
+    CHECK(mci("seek v to 500") == 0 && mci("status v position") == 0 && is(mci_out, "500"), "seek: position %s", mci_out);
+    CHECK(mci("play v from 0 to 300 notify") == 0, "play notify");
+    CHECK(wait_notify(id, 8000) == MCI_NOTIFY_SUCCESSFUL, "no MCI_NOTIFY_SUCCESSFUL");
+    CHECK(mci("status v position") == 0 && is(mci_out, "300"), "position after the part %s", mci_out);
+    CHECK(mci("play v notify") == 0 && mci("stop v") == 0, "play and stop");
+    CHECK(wait_notify(id, 2000) == MCI_NOTIFY_ABORTED, "no MCI_NOTIFY_ABORTED");
+    CHECK(mci("close v") == 0 && mciGetDeviceIDA("v") == 0, "close");
+    CHECK(mci("open NOFILE.AVI") == MCIERR_FILE_NOT_FOUND, "a file that is not there");
+    CHECK(mci("open CVID.XYZ") == MCIERR_EXTENSION_NOT_FOUND, "an unknown extension");
+    /* full screen, then mciSendCommand */
+    CHECK(mci("open avivideo!MSVC.AVI alias m") == 0 && mci("play m fullscreen wait") == 0 && mci("close m") == 0,
+          "MSVC.AVI full screen");
+    MCI_DGV_OPEN_PARMSA o;
+    memset(&o, 0, sizeof o);
+    o.lpstrElementName = "RLE.AVI";
+    CHECK(mciSendCommandA(0, MCI_OPEN, MCI_OPEN_ELEMENT, (DWORD_PTR)&o) == 0 && o.wDeviceID, "MCI_OPEN RLE.AVI");
+    MCI_PLAY_PARMS pp = { 0, 0, 0 };
+    CHECK(mciSendCommandA(o.wDeviceID, MCI_PLAY, MCI_WAIT, (DWORD_PTR)&pp) == 0, "MCI_PLAY RLE.AVI");
+    MCI_STATUS_PARMS sp = { 0, 0, MCI_STATUS_POSITION, 0 };
+    CHECK(mciSendCommandA(o.wDeviceID, MCI_STATUS, MCI_STATUS_ITEM, (DWORD_PTR)&sp) == 0 && sp.dwReturn == 7, "RLE position %d",
+          (int)sp.dwReturn);
+    CHECK(mciSendCommandA(o.wDeviceID, MCI_CLOSE, 0, 0) == 0, "MCI_CLOSE");
+    note("MCI: played CVID.AVI in %d ms, MSVC.AVI full screen, RLE.AVI", (int)took);
+}
+
+/* MCIWnd: RLE.AVI in a child window with its play bar */
+static void test_mciwnd(void)
+{
+    HWND w = MCIWndCreateA(win, NULL, WS_CHILD | WS_VISIBLE | MCIWNDF_NOMENU | MCIWNDF_NOTIFYMODE, "RLE.AVI");
+    CHECK(w != NULL, "MCIWndCreate");
+    char b[64];
+    CHECK(GetClassNameA(w, b, sizeof b) && is(b, "MCIWndClass"), "MCIWnd class %s", b);
+    CHECK(MCIWndGetDeviceID(w) != 0 && MCIWndCanPlay(w) && MCIWndCanWindow(w), "MCIWnd device");
+    CHECK(MCIWndGetLength(w) == 8 && MCIWndGetStart(w) == 0 && MCIWndGetEnd(w) == 8, "MCIWnd length %d", (int)MCIWndGetLength(w));
+    MCIWndGetDevice(w, b, sizeof b);
+    CHECK(is(b, "digitalvideo"), "MCIWnd device type %s", b);
+    MCIWndGetFileName(w, b, sizeof b);
+    CHECK(is(b, "RLE.AVI"), "MCIWnd file %s", b);
+    RECT r;
+    GetClientRect(w, &r);
+    CHECK(r.right == 128 && r.bottom > 96, "MCIWnd client %dx%d", (int)r.right, (int)r.bottom);
+    CHECK(MCIWndGetDest(w, &r) == 0 && r.right - r.left == 128 && r.bottom - r.top == 96, "MCIWnd destination");
+    CHECK(MCIWndGetMode(w, b, sizeof b) == MCI_MODE_STOP && is(b, "stopped"), "MCIWnd mode %s", b);
+    CHECK(MCIWndPlay(w) == 0, "MCIWndPlay");
+    DWORD t0 = GetTickCount();
+    int saw_play = 0;
+    while (GetTickCount() - t0 < 8000) {
+        pump();
+        LONG mode = MCIWndGetMode(w, NULL, 0);
+        if (mode == MCI_MODE_PLAY)
+            saw_play = 1;
+        else if (saw_play)
+            break;
+        Sleep(20);
+    }
+    CHECK(saw_play && MCIWndGetMode(w, NULL, 0) == MCI_MODE_STOP, "MCIWnd play did not end");
+    CHECK(MCIWndGetPosition(w) == 7, "MCIWnd position %d", (int)MCIWndGetPosition(w));
+    CHECK(MCIWndHome(w) == 0 && MCIWndGetPosition(w) == 0, "MCIWndHome");
+    CHECK(MCIWndUseTime(w) == 0 && MCIWndGetLength(w) == 800, "MCIWnd length in ms %d", (int)MCIWndGetLength(w));
+    CHECK(MCIWndSendString(w, "seek to 400") == 0 && MCIWndGetPositionString(w, b, sizeof b) == 400 && is(b, "400"),
+          "MCIWndSendString seek: %s", b);
+    CHECK(MCIWndStep(w, 1) == 0, "MCIWndStep");
+    MCIWndDestroy(w);
+    CHECK(!IsWindow(w), "MCIWndDestroy");
+    note("MCIWnd: played RLE.AVI");
+}
+
 /* all frames of CVID.AVI into the window, as a player would */
 static void play_speed(void)
 {
@@ -394,6 +770,15 @@ static void play_speed(void)
 void WINAPI start(void)
 {
     const char *cmd = GetCommandLineA();
+    /* the videos are next to the program (C:\VIDEO on the test disk) */
+    char dir[MAX_PATH];
+    DWORD dn = GetModuleFileNameA(NULL, dir, sizeof dir);
+    while (dn && dir[dn - 1] != '\\' && dir[dn - 1] != '/')
+        dn--;
+    if (dn && GetCurrentDirectoryA(sizeof home, home)) {
+        dir[dn > 3 ? dn - 1 : dn] = 0;
+        SetCurrentDirectoryA(dir);
+    }
     for (const char *p = cmd; *p; p++)
         if (p[0] == '/' && (p[1] == 'T' || p[1] == 't'))
             test_mode = 1;
@@ -414,6 +799,12 @@ void WINAPI start(void)
         test_file(&vidchecks[i]);
     test_icm();
     test_drawdib();
+    test_acm_info();
+    for (unsigned i = 0; i < sizeof vidchecks / sizeof *vidchecks; i++)
+        test_acm(&vidchecks[i]);
+    pump();
+    test_mci();
+    test_mciwnd();
     pump();
     play_speed();
     pump();

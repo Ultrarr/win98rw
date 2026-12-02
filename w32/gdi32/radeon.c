@@ -10,7 +10,7 @@
  * code was looked at.
  *
  * The registers are memory-mapped (PCI BAR 2), mapped uncached through
- * the kernel (vendor API 406h). Used:
+ * the kernel (vendor API 40Ch). Used:
  *   0E40 RBBM_STATUS         bits 0-6 free command FIFO entries, 31 busy
  *   1428 SRC_PITCH_OFFSET    \ pitch / 64 in bits 22-29, offset / 1 KiB
  *   142C DST_PITCH_OFFSET    / in bits 0-21

@@ -77,7 +77,7 @@ int radeon_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_op
 int mach64_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
 int ct_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
 int neomagic_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
-void *kdrv_map(u32 phys, u32 size, u32 cache);   /* device memory (vendor API 406h); cache 0 uncached */
+void *kdrv_map(u32 phys, u32 size, u32 cache);   /* device memory (vendor API 40Ch); cache 0 uncached */
 void dac_load(int first, int n, const RGBQUAD *pal);
 extern int dac_vga;
 

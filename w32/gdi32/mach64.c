@@ -12,7 +12,7 @@
  * Registers (block 0, memory-mapped): in the auxiliary register aperture
  * (PCI BAR 2) at 400h, else in the last 1 KiB of the first 8 MiB of the
  * frame buffer aperture (BAR 0 + 7FFC00h); mapped uncached with the
- * kernel's 406h. Used:
+ * kernel's 40Ch. Used:
  *   0A0 BUS_CNTL (error acknowledge bits 21, 23), 0D0 GEN_TEST_CNTL (bit
  *       8 enables the engine: cleared and set again, a reset)
  *   100 DST_OFF_PITCH   \ offset / 8 bytes in bits 0-19, pitch / 8

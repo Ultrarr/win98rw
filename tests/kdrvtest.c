@@ -1,5 +1,5 @@
 /* KDRVTEST.EXE - the kernel's services for ring-3 chip drivers (vendor
- * API 403h-408h, kernel/kdrv.c):
+ * API 403h-405h, 40Ch-40Eh, kernel/kdrv.c):
  *   - device memory mapped uncached, write combining and as DPMI 0800h
  *     maps it (the display card's frame buffer, PCI BAR 0);
  *   - with QEMU's "edu" test device (PCI 1234:11E8, -device edu): its
@@ -98,8 +98,8 @@ static int pci_find(u32 id)
 static u32 map(u32 phys, u32 size, u32 type, u32 *got)
 {
     u32 b = phys, c = size, d = type;
-    u32 r = vendor(0x406, &b, &c, &d, 0);
-    CHECK(r == 0, "406h failed: %x", r);
+    u32 r = vendor(0x40C, &b, &c, &d, 0);
+    CHECK(r == 0, "40Ch failed: %x", r);
     *got = c;
     return b;
 }
@@ -107,7 +107,7 @@ static u32 map(u32 phys, u32 size, u32 type, u32 *got)
 static void unmap(u32 lin)
 {
     u32 b = lin;
-    CHECK(vendor(0x408, &b, NULL, NULL, 0) == 0, "408h on %x failed", lin);
+    CHECK(vendor(0x40E, &b, NULL, NULL, 0) == 0, "40Eh on %x failed", lin);
 }
 
 static void frame_buffer(void)
@@ -189,9 +189,9 @@ static void edu(void)
     u32 lin = 0, phys = 0, limit = 1u << 28;    /* edu reaches 28 address bits */
     c = 4096;
     d = limit;
-    e = vendor(0x407, &lin, &c, &d, 0);
+    e = vendor(0x40D, &lin, &c, &d, 0);
     phys = c;
-    CHECK(e == 0 && lin && phys && phys + 4096 <= limit, "407h gave %u, %x at %x", e, lin, phys);
+    CHECK(e == 0 && lin && phys && phys + 4096 <= limit, "40Dh gave %u, %x at %x", e, lin, phys);
     u32 b2 = lin + 4095;
     CHECK(vendor(0x402, &b2, NULL, NULL, 0) == 0 && b2 == phys + 4095, "402h on the DMA block gave %x", b2);
     volatile unsigned char *buf = (volatile unsigned char *)lin;

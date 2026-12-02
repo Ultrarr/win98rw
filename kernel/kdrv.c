@@ -34,19 +34,20 @@
  *         low word (a status register and its acknowledge register).
  *   404h  give IRQ EBX back (masked at the PIC again)
  *   405h  EBX = IRQ -> EBX = interrupts counted, ECX = ms at the last one
- *   406h  map EBX = physical address, ECX bytes of device memory (a frame
+ *   406h-40Bh  the PC speaker (pcspk.c)
+ *   40Ch  map EBX = physical address, ECX bytes of device memory (a frame
  *         buffer, registers) into the shared area, EDX = caching: 0
  *         uncached, 1 write combining where the CPU can (else uncached),
  *         2 as DPMI 0800h. EBX = linear address, ECX = the caching it got
  *         (0, 1, 2). Write combining: the PAT (Pentium III, Pentium M and
  *         later: entry 1, chosen by PWT, becomes WC on first use), else a free
  *         variable MTRR (Pentium Pro, II; a power of two, aligned).
- *   407h  ECX bytes of physically contiguous memory, below EDX (0: 4 GiB),
+ *   40Dh  ECX bytes of physically contiguous memory, below EDX (0: 4 GiB),
  *         for a bus master or ISA DMA: EBX = linear address in the shared
  *         area, ECX = physical address. EAX = 8 if there is none.
- *   408h  unmap (and free, for 407h) the block at linear EBX
+ *   40Eh  unmap (and free, for 40Dh) the block at linear EBX
  * Errors: EAX = 87 (bad argument). IRQs still taken when the client ends
- * are given back; its 406h/407h blocks go with its other memory (the
+ * are given back; its 40Ch/40Dh blocks go with its other memory (the
  * DPMI host's cleanup). */
 #include "kernel.h"
 #include "bootinfo.h"
@@ -250,6 +251,10 @@ void kdrv_vendor_call(struct regs *r)
         input_vendor_call(r);       /* input.c */
         return;
     }
+    if (r->eax >= 0x406 && r->eax <= 0x40B) {
+        pcspk_vendor_call(r);       /* pcspk.c */
+        return;
+    }
     switch (r->eax) {
     case 0x400:
         r->ebx = 1;
@@ -325,7 +330,7 @@ void kdrv_vendor_call(struct regs *r)
         r->ecx = kirqs[irq].last_ms;
         r->eax = 0;
         return;
-    case 0x406: {
+    case 0x40C: {
         if (!r->ecx || r->edx > 2 || (u64)r->ebx + r->ecx > 0x100000000ull)
             break;
         u32 got = r->edx, cache = 0x18;         /* uncached: PCD and PWT */
@@ -345,7 +350,7 @@ void kdrv_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     }
-    case 0x407: {
+    case 0x40D: {
         u32 n = (r->ecx + 4095) / 4096;
         if (!n || n > 1024)
             break;
@@ -363,7 +368,7 @@ void kdrv_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     }
-    case 0x408:
+    case 0x40E:
         if (!dpmi_unmap_shared(r->ebx))
             break;
         r->eax = 0;
@@ -374,6 +379,7 @@ void kdrv_vendor_call(struct regs *r)
 
 void kdrv_client_gone(void)
 {
+    pcspk_client_gone();
     for (u32 i = 3; i < 16; i++)
         if (kirqs[i].on)
             give_back(i);
