@@ -11,6 +11,7 @@ Each fact has one home; the other documents link to it.
 | [STRUCTURE.md](STRUCTURE.md) | the code: boot, address space and DLL bases, directories and modules, build targets, automatic tests, environment variables, CI |
 | [TESTING.md](TESTING.md) | running it by hand: the images, the system disk, 86Box, checks for the laptops, test error codes |
 | [BUILD.md](BUILD.md) | the three CPU builds (486, Pentium MMX, Pentium II/Crusoe): flags, the loader's CPU check, measured gain |
+| [WIN98-COMPARISON.ru.md](WIN98-COMPARISON.ru.md) | in Russian: how our design differs from Windows 98's, its advantages, and its drawbacks, current and fundamental |
 
 ## Rules
 
@@ -68,4 +69,6 @@ together with its code.
   documents (the pull requests are the history).
 - Documentation, code comments and commit messages are in English. The
   Russian text of the user interface (resources, NLS tables) is product
-  localisation and stays as it is.
+  localisation and stays as it is. The one exception is
+  [WIN98-COMPARISON.ru.md](WIN98-COMPARISON.ru.md), kept in Russian;
+  update it in the same pull request when something it describes changes.
