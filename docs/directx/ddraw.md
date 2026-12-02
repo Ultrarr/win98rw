@@ -151,6 +151,45 @@ per-pixel loop for colour keys.
 Stretching is nearest-neighbour in 16.16 fixed point; mirroring, source
 and destination colour keys and both together work at every depth.
 
+## Against Windows 98
+
+DXTEST runs on the reference image as well (it writes `DXTEST.LOG` there;
+on Windows it logs every difference and goes on). Observed there and
+followed here: `SetCooperativeLevel` accepts `DDSCL_NORMAL` together with
+`DDSCL_FULLSCREEN` (taken as normal) or with `DDSCL_EXCLUSIVE` (taken as
+exclusive); a second primary surface on the same object is
+`DDERR_PRIMARYSURFACEALREADYEXISTS`. Windows 98's own Cirrus Logic driver
+has 5-5-5 at 640x480x16, ours 5-6-5.
+
+Speed, the same QEMU profile for both (Pentium III, 64 MB,
+`-icount shift=1`, so a "second" is 500 million instructions;
+`-vga cirrus`, 640x480x16, DXTEST timing with `QueryPerformanceCounter`,
+measured 2 December 2026). Windows 98 uses its Cirrus Logic driver, win98rw
+its chip driver ([hal.md](hal.md)), then the HEL alone:
+
+| per second | Windows 98 | win98rw | win98rw HEL | win98rw HEL, MMX loops |
+|---|---|---|---|---|
+| copies of the screen, system to video memory | 1,070 | 2,460 | 2,463 | 2,153 |
+| colour fills of the screen | 287,140 | 255,183 | 3,256 | |
+| 32x32 keyed sprites, system to video memory | 167,333 | 106,666 | 109,666 | 61,129 |
+| flips | 342,713 | 2,470 | 2,473 | |
+| copies of the screen inside video memory | 514,143 | 334,003 | 2,466 | |
+| 32x32 keyed sprites inside video memory | 631,000 | 497,333 | 109,666 | |
+
+The instruction count is all this shows: QEMU's card and bus take no time
+of their own, so a real card's speed (the blitter's own work, reads from
+video memory) is not in these numbers; the laptops decide those. Copies
+from system memory take less than half the instructions they take on
+Windows 98. Calls the chip does cost more instructions than on Windows
+98 (fills 12 %, copies inside video memory 54 %, keyed sprites inside
+video memory 27 %), and keyed sprites from system memory run at two
+thirds of Windows 98's rate: the work around each call (the
+lock, the checks, the chip driver's queue) is where to look. A flip costs
+a VBE call (4F07h) through V86 mode, about 200,000 instructions in QEMU;
+Windows 98's driver writes the CRTC start address directly. A game flips
+at most once per frame, so this matters little, but a chip driver can set
+the start address itself.
+
 ## What our choices are
 
 Where the documentation is silent and the reference image has not been
@@ -186,8 +225,9 @@ values).
 
 ## Not yet
 
-Overlays, Wine's ddraw tests in CI, and the speed comparison with the
-reference image.
+Overlays, Wine's ddraw tests passing (they run in CI, see
+[winetest.md](winetest.md)), cheaper calls into the chip driver and
+flips without a VBE call (see "Against Windows 98").
 
 ## Tests
 
