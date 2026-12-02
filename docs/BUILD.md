@@ -39,9 +39,9 @@ for it.
   `W98RW_DDCPU=pentium` then picks the 486 loop), and the DirectSound
   mixer does not check for a 486.
 - **MMX in compiled code.** GCC does not use MMX registers for ordinary
-  C code, so `-march=pentium-mmx` gives the same instructions as the old
-  `-march=i486 -mtune=pentium` build: the Pentium MMX build is that build
-  plus the two variants left out above. Its value is the guarantee of MMX
+  C code, so `-march=pentium-mmx` gives the same instructions as
+  `-march=i486 -mtune=pentium`: the Pentium MMX build is that code
+  without the two variants left out above. Its value is the guarantee of MMX
   for hand-written code (blitters, mixer, rasterizer spans), which then
   need no fallback.
 - No SSE anywhere: the Crusoe has none, and the Pentium III is the only
@@ -72,17 +72,11 @@ CI runs one job per build (`.github/workflows/ci.yml`):
 | Pentium MMX | Pentium MMX, Pentium III | 486 | Pentium MMX |
 | Pentium II/Crusoe | Pentium III (QEMU has no Crusoe) | Pentium MMX | Pentium III |
 
-The other groups of runs of `scripts/test-qemu.sh` (`TEST_GROUPS=sound`: the
-other sound chips, the PC speaker, recording; `TEST_GROUPS="video system"`:
-the chip drivers and the system disk) and Wine's tests run on the 486
-build only, in two more jobs next to these. Each build is measured on
-its own CPU only; `PROFILES=` measures it on others by hand.
-
-Each job publishes its own artifacts: `win98rw-images` and
-`bench-results` for the 486 build, `win98rw-images-pmmx`,
-`bench-results-pmmx`, `win98rw-images-p2`, `bench-results-p2` for the
-others, and `win98rw-logs-sound`, `win98rw-logs-video` the logs of the
-two other 486 jobs.
+The other groups of runs of `scripts/test-qemu.sh` (the other sound
+chips, the chip drivers, the system disk) and Wine's tests run on the 486
+build only. Each build is measured on its own CPU only; `PROFILES=`
+measures it on others by hand. The jobs and their artifacts:
+[STRUCTURE.md](STRUCTURE.md#ci).
 
 What QEMU can show: under `-icount` every instruction takes the same time
 ([BENCH.md](BENCH.md)), so the comparison counts instructions. Fewer
@@ -93,12 +87,12 @@ code morphing do not. Those can only be measured on the laptops.
 
 ## Measured gain
 
-Local run (QEMU 8.2, mingw-w64 GCC 13, commit of the CPU builds), the
-same numbers CI produces with its own compiler up to a few per cent.
-`main` is the build before this change: one build for all CPUs,
-`-march=i486 -mtune=pentium`.
+Measured locally (QEMU 8.2, mingw-w64 GCC 13); CI's compiler gives the
+same numbers up to a few per cent. The baseline is a single build for all
+CPUs, `-march=i486 -mtune=pentium`.
 
-Lower is better; the change is against `main` on the same profile.
+Lower is better; the change is against the single build on the same
+profile.
 
 | Metric | 486 build on the 486 | Pentium MMX build on the Pentium MMX and III | Pentium II build on the Pentium III |
 |---|---:|---:|---:|
@@ -115,7 +109,7 @@ Lower is better; the change is against `main` on the same profile.
 Direct3D (`D3DTEST` under `-icount`, Pentium III profile, 500 MIPS,
 640x480x16), where the floating point setup gains from FCOMI and FCMOV:
 
-| D3DTEST | `main` | Pentium II build | change |
+| D3DTEST | single build | Pentium II build | change |
 |---|---:|---:|---:|
 | small Gouraud triangles with depth | 64,500/s | 67,830/s | +5.2 % |
 | textured perspective fill | 9.9 Mpixels/s | 10.5 Mpixels/s | +6 % |
@@ -128,8 +122,8 @@ The DirectDraw blitters are hand-written MMX and do not change (within
 
 What this says:
 
-- **Pentium MMX build:** the same code as `main` (byte for byte except
-  DDRAW.DLL and DSOUND.DLL), so no gain from the compiler. It is kept as
+- **Pentium MMX build:** the same code as the single build (byte for
+  byte except DDRAW.DLL and DSOUND.DLL), so no gain from the compiler. It is kept as
   its own build for code written for the Pentium MMX that needs no
   fallback.
 - **Pentium II build:** 2-5 % fewer instructions for the system (program
@@ -148,6 +142,6 @@ What this says:
   Makefile), as the P6 and the Crusoe move strings fast from about that
   size.
 
-To be measured on the laptops (TESTING.md): the same programs on the 486
+To be measured on the laptops: the same programs on the 486
 and Pentium II builds on the VAIO Z505 and a Crusoe, and the 486 and
 Pentium MMX builds on the Libretto 70CT.

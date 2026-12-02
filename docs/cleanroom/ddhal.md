@@ -3,7 +3,7 @@
 How DirectDraw finds and uses the hardware abstraction layer (HAL) of a
 Windows 95/98 display driver: the escapes of the 16-bit driver, the
 32-bit HAL DLL it names, the `DDHALINFO` it hands over and the 16-bit
-DirectDraw functions it calls. Stage DX-10, step 6
+DirectDraw functions it calls. Stage DX-10
 ([../directx/plan.md](../directx/plan.md)).
 
 Sources: the DirectX DDK headers `ddrawi.h` and `dciddi.h` (the 16-bit

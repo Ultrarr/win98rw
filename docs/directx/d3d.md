@@ -350,7 +350,7 @@ between the columns are not significant.
 ### Against Windows 98
 
 The same D3DTEST (`/T /S /Q`) on the reference Windows 98 image (the
-QuickInstall image with DirectX 8.1, [../BASELINE.md](../BASELINE.md)),
+QuickInstall image with DirectX 8.1, [../BENCH.md](../BENCH.md#the-reference-image)),
 installed in QEMU and run with the same three `-icount` profiles; its
 DX7 RGB device (the only software device it lists) against ours, each
 profile with its own build. Windows 98 first, ours second:

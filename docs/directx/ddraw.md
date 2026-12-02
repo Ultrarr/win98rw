@@ -279,13 +279,16 @@ driver without overlays ones drawn by the CPU: each show, move, flip,
 Unlock or Blt of the overlay puts back the primary's pixels it covered
 and draws it again (BT.601 conversion, nearest-pixel stretching, the
 key). What a program draws on the primary under it meanwhile is lost,
-so it is a stand-in for the chips' overlays, which come next.
+so it is only a stand-in for the chips' overlays
+([hal.md](hal.md#video-overlays)).
 
 ## Not yet
 
-Overlays on the chips, Wine's ddraw tests passing (they run in CI, see
-[winetest.md](winetest.md)), cheaper calls into the chip driver and
-flips without a VBE call (see "Against Windows 98").
+Wine's ddraw tests passing (they run in CI, see
+[winetest.md](winetest.md)), cheaper calls into the chip driver, and
+flips without a VBE call on the chips other than Cirrus, whose driver
+sets the display start itself (see "Against Windows 98", measured before
+it did).
 
 ## Tests
 

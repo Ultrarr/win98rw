@@ -6,7 +6,9 @@ to test them without the laptop. Register-level sources are listed for
 the implementer; vendor datasheets are preferred where they exist.
 
 Facts that come from memory and need checking against a datasheet, a
-driver or the hardware are marked **(verify)**.
+driver or the hardware are marked **(verify)**. What our drivers do with
+these chips today is in [hal.md](hal.md) (video) and
+[dsound.md](dsound.md) (sound).
 
 ## 1. Video
 
@@ -88,7 +90,8 @@ partly; nouveau and Mesa are the main sources.
 
 ### Generic paths, no chip driver
 
-- **VBE 2.0+ linear frame buffer.** What our GDI32 uses today. Enough for
+- **VBE 2.0+ linear frame buffer.** What GDI32 uses on a chip without a
+  driver of ours. Enough for
   a complete DirectDraw HEL: mode set through VBE 4F02h, `Lock` on the
   linear frame buffer, flipping with VBE 4F07h (set display start, with
   the "wait for vertical retrace" subfunction 80h) when the BIOS supports
@@ -131,11 +134,9 @@ Notes:
 ### 2.1 No sound card
 
 DirectSound on a machine without a sound driver returns `DSERR_NODRIVER`
-from `DirectSoundCreate`. Most games then run silently, but some refuse
-to start. Our choice: a setting (in the control panel's Sound page) that
-enables a **null device** that accepts buffers and advances play cursors
-in real time without output. Off by default, so the default matches
-Windows 98.
+from `DirectSoundCreate`, as on Windows 98. Most games then run silently,
+but some refuse to start. The one laptop without a sound chip, the
+Libretto 20CT, plays through the PC speaker, so its games get a device.
 
 ## 3. Input
 
@@ -144,8 +145,8 @@ Windows 98.
 - **Game port:** none of the laptops has one built in; docking stations
   and port replicators of the era sometimes did **(verify for the
   Libretto and VAIO port replicators)**. USB joysticks need USB (stretch).
-  The analog game port driver is still needed for 86Box testing and for
-  desktop machines; it is small.
+  The kernel reads the analog game port ([dinput.md](dinput.md)) for
+  86Box and for desktop machines.
 
 ## 4. Testing in emulators
 

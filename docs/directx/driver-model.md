@@ -238,8 +238,8 @@ Our runtime keeps the DDK's division of work but not its 16-bit plumbing.
  providers:
    - HEL: our blitters (x86/MMX), Mode X, software rasterizer, mixer
    - our chip drivers (32-bit DLLs, register level)
-   - native driver host (later): 16-bit display driver + mini-VDD + vendor
-     HAL DLL, sound VxD with IDsDriver, VJoyD mini-drivers
+   - native driver host: 16-bit display driver + mini-VDD + vendor HAL DLL
+     (not started: sound VxD with IDsDriver, VJoyD mini-drivers)
 ```
 
 Rules for the internal interface:
@@ -261,16 +261,15 @@ Rules for the internal interface:
    PR #30). DirectDraw's exclusive mode takes the display from GDI32 and
    gives it back; DOS VM switches make surfaces lost.
 
-What the kernel and Win32 layer must give DirectX (all listed as stage
-DX-0 in [plan.md](plan.md)):
+What the kernel and Win32 layer give DirectX (the calls are in
+[hal.md](hal.md#kernel-services)):
 
 - Mapping of physical ranges (frame buffer, MMIO registers) into a
-  process with write-combining where the CPU has it (MTRR on Pentium Pro
-  and later, not on Pentium MMX/K6 **(verify for K6-2 WC)**).
-- Port I/O for our drivers in ring 3 or through a small VxD (our choice
-  to make per driver; a VxD keeps IRQ handling in the kernel).
+  process with write-combining where the CPU has it (PAT or an MTRR on
+  Pentium Pro and later, not on Pentium MMX).
+- Port I/O for our drivers in ring 3.
 - IRQ delivery to a driver (vertical blank, blitter idle, sound DMA
-  buffer half/full).
+  buffer half/full): the kernel acknowledges the interrupt and counts it.
 - Physically contiguous, below-16 MiB DMA buffers for ISA sound (exists:
   VDMAD's 64 KiB buffer) and contiguous PCI buffers for bus-master sound.
 - Threads, events and timers for DirectSound streaming and DirectInput

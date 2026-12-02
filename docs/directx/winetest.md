@@ -79,7 +79,7 @@ each test (`/A`: all of them). The summary line per test is
 QEMU and writes its results as a list (`build/wine/win98.lst`), so the
 records can be read against what Windows 98 itself gives. DISK.IMG is a
 raw disk image with Windows 98 installed that boots to the desktop, such as
-the reference image of [../BASELINE.md](../BASELINE.md) after its first
+the reference image of [../BENCH.md](../BENCH.md#the-reference-image) after its first
 boot; the script works on a copy, puts the tests in `C:\WINETEST`, starts
 the runner from a batch file in the Start Menu's StartUp folder and stops
 QEMU at the runner's last line. Win32 programs reach port E9h on Windows 98, so the log comes out the

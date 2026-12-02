@@ -44,11 +44,13 @@ the last `main` run of the same build.
   own disk. On the same commit, the difference between the floppy and the
   IDE disk is within 0.3 ms per program start and 20 ms per boot: time
   here is instructions, not waiting for the disk.
-- **Windows 98**: Windows 98 QuickInstall v1.1.0 micro + DirectX 8.1 on an
-  IDE disk, `W32PROBE.EXE` in the StartUp folder (see below). Windows is
-  only run and measured from the outside ([CLEANROOM.md](CLEANROOM.md));
-  not a single Microsoft file is in the repository or in CI, only the
-  numbers in [`bench/win98.json`](bench/win98.json).
+- **Windows 98** (the reference image): Windows 98 SE as installed by
+  Windows 98 QuickInstall v1.1.0, "micro" with DirectX 8.1, on an IDE
+  disk, with `W32PROBE.EXE` in the StartUp folder
+  ([below](#the-reference-image)). It is installed, run and measured only
+  locally and only from the outside ([CLEANROOM.md](CLEANROOM.md)); not a
+  single Microsoft file is in the repository or in CI, only the numbers
+  in [`bench/win98.json`](bench/win98.json).
 
 ## Metrics
 
@@ -93,10 +95,10 @@ sizes +2 % and 4 KB, idle CPU +1 percentage point (`tools/bench/bench.py`,
 
 ## Results
 
-The branch of the "cheaper Sleep(0) and DOS calls" work on main fd971ce,
-both systems measured on 2026-12-01 with the same probe and the same
-FM.EXE, local QEMU 8.2.2 (CI uses 11.1; under `-icount` the
-instruction count does not depend on the QEMU version). ✅ better than
+Both systems measured on 2026-12-01 (commit fd971ce) with the same probe
+and the same FM.EXE, in a local QEMU 8.2.2 (under `-icount` the
+instruction count does not depend on the QEMU version). The numbers of
+the current code are in the summary of every CI run. ✅ better than
 Windows 98, ❌ worse.
 
 #### 486-20m (20 MB, 31 MIPS)
@@ -160,12 +162,12 @@ system takes less of the CPU than on Windows 98 on all three profiles.
 ### File calls
 
 The kernel's own disk driver and FAT ([cleanroom/disk.md](cleanroom/disk.md))
-serve Win32 file calls without DOS. Measured on 2026-12-02; "before" is
-the old path, where every call goes to DOS in V86 mode and DOS reads
-through the BIOS (still used with `SET W98RW_DISK=BIOS`). The Windows 98 file numbers exist
-for the 486 and Pentium MMX profiles.
+serve Win32 file calls without DOS. Measured on 2026-12-02; "through
+DOS" is the path of `SET W98RW_DISK=BIOS`, where every call goes to DOS
+in V86 mode and DOS reads through the BIOS. The Windows 98 file numbers
+exist for the 486 and Pentium MMX profiles.
 
-| Metric | 486: before | 486: now | 486: Windows 98 | P-MMX: before | P-MMX: now | P-MMX: Windows 98 |
+| Metric | 486: through DOS | 486: own disk | 486: Windows 98 | P-MMX: through DOS | P-MMX: own disk | P-MMX: Windows 98 |
 |---|---:|---:|---:|---:|---:|---:|
 | Open and close a file by name | 864 µs | 491 µs | 475 µs | 216 µs | 123 µs | 119 µs |
 | List a folder of 32 files | 4,254 µs | 3,044 µs | 4,382 µs | 1,063 µs | 760 µs | 1,094 µs |
@@ -188,16 +190,19 @@ involved: on the Pentium profile its FM.EXE row came out between 13.6 and
 holds one whole run.
 
 The idle row is mostly the price of the probe's own `Sleep(0)`. On
-Windows 98 that is about 400 instructions. On win98rw it was about 690,
-a trip through the kernel's scheduler each time; now KERNEL32 reads the
-kernel's scheduler hint page (vendor API 31Ch) and makes the trip only
-when another thread could run: two of three `Sleep(0)` calls cost about
-60 instructions. The rest are made while the shell's next wake time
+Windows 98 that is about 400 instructions. On win98rw a trip through the
+kernel's scheduler costs about 690, but KERNEL32 reads the kernel's
+scheduler hint page (vendor API 31Ch) and makes the trip only when
+another thread could run: two of three `Sleep(0)` calls cost about 60
+instructions. The rest are made while the shell's next wake time
 (it wakes ten times a second for a few hundred instructions) is less than
 one timer period away, when only the kernel can tell from the PIT
 whether it has come.
 
-What it was and what helped (Pentium MMX):
+### What the speed comes from
+
+What each technique is worth on the Pentium MMX profile, measured when
+it went in:
 
 | Metric | before | after | what was done |
 |---|---:|---:|---|
@@ -236,8 +241,8 @@ every string is a call into the 16-bit driver.
 
 At the desktop Windows 98 has 6 processes (KERNEL32, MSGSRV32, MPREXE,
 EXPLORER, SYSTRAY and the probe) and 22 different DLLs, 3,860 KB of
-images; win98rw has the shell and the probe with KERNEL32, USER32 and
-GDI32.
+images, and its `VMM32` folder holds 13 VxDs; win98rw has the shell and the
+probe with KERNEL32, USER32 and GDI32.
 
 ## Where the time goes (profiling)
 
@@ -256,10 +261,17 @@ commands without `-s`, and from `build/kernel.elf`. The numbers are exact
 and identical from run to run. Needs QEMU with plugins and its
 `qemu-plugin.h` (`QEMU_PLUGIN_H=directory`), and glib.
 
-## How to measure Windows 98 again
+## The reference image
 
-Only needed if the probe or the measuring method changes. On your own
-machine with Linux and QEMU (never in CI):
+The same Windows 98 installation is the reference for everything that is
+compared with the original: these measurements, the DirectX test logs
+([directx/files.md](directx/files.md), [directx/winetest.md](directx/winetest.md))
+and the DirectDraw and Direct3D speed tables. It exists only on the
+machine of whoever measures; the repository holds numbers and logs of
+our own test programs, never its files.
+
+Measuring it again is only needed if the probe or the method changes. On
+your own machine with Linux and QEMU (never in CI):
 
 1. Boot `win98qi_v1.1.0_micro_directx81.iso` with a 2 GB raw IDE disk
    holding one active FAT32 partition (the boot-from-CD prompt waits only
