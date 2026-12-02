@@ -225,6 +225,32 @@ GDI on the same card (`make bench`, Pentium MMX profile): creating,
 painting and closing a window 0.94 to 0.71 ms, a program that opens a
 window 2.89 to 2.52 ms, FM.EXE until it is ready 12.2 to 11.8 ms.
 
+## Hardware cursor
+
+Where the chip driver has a hardware cursor (`cur_load` and `cur_set` in
+`struct accel_ops`), GDI32's mouse arrow is drawn by the chip, not into
+the screen: GDI no longer hides it before each drawing and puts it back
+after (`cursor_hide` has nothing to do), and moving it is two register
+writes. The image is a Windows cursor, 32x32 AND and XOR masks, which
+the chip file turns into its own format in 1 KiB of the card's memory
+(`cur_off`); `accel.c` keeps the blitter and DirectDraw below it. A
+cursor partly off the left or top edge is loaded again shifted (the chips
+take only positions from 0). After a mode change the image and the
+registers are set again, and while DirectDraw has the display the cursor
+is hidden, as GDI's own was. `W98RW_HWCURSOR=0` makes GDI draw it itself.
+
+| Chip | Registers | Image |
+|---|---|---|
+| Cirrus Logic | SR10-SR13 (sequencer), the cursor colours in the DAC's two hidden entries (SR12 bit 1) | 32x32: two planes of 128 bytes, at the memory's end - 16 KiB + SR13 x 256 (we take 2 KiB below the end) |
+| ATI Radeon | `CRTC_GEN_CNTL` bit 16, `CUR_OFFSET`, `CUR_HORZ_VERT_POSN`, `CUR_CLR0/1` | 64x64: rows of 8 bytes AND, 8 bytes XOR (16 KiB below the end, or below the 64 MiB GDI32 maps) |
+
+In CI, ACCTEST shows the arrow over a blue square on QEMU's Cirrus card
+and on its Radeon (`guest_hwcursor=true`, so that QEMU draws the cursor
+into the screen instead of handing it to the host's window), and
+`scripts/cursorshot.py` takes a screenshot through the monitor and checks
+every pixel of the 32x32 square. QEMU never draws a chip's cursor into
+the video memory, so the screenshot is the only place to see it.
+
 ## Kernel services
 
 A chip driver runs in ring 3 and asks the kernel (`kernel/kdrv.c`, the
@@ -252,7 +278,8 @@ and 4 KiB copied by its DMA engine into the device and back).
 
 ## Not yet
 
-- Overlays (YUY2/UYVY); a hardware cursor.
+- Overlays (YUY2/UYVY); the hardware cursor of the Mach64, C&T and
+  NeoMagic chips.
 - Text through the blitter's colour expansion for GDI.
 - 3D: the Rage Pro / Rage Mobility M1 and the Radeon M6 as Direct3D
   DrawPrimitives2 drivers (DX-7).

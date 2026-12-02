@@ -5,7 +5,8 @@
  *     with a source colour key in memory below the screen's, each checked
  *     against the same drawing done by the CPU, and nothing drawn outside
  *     the rectangles;
- *   - GDI's own fills and screen to screen copies, which go through it.
+ *   - GDI's own fills and screen to screen copies, which go through it;
+ *   - the hardware cursor, shown for scripts/cursorshot.py.
  * "ACCTEST /T" writes to the debug console; the exit code is the failed
  * check, 0 = pass.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -197,6 +198,31 @@ static void gdi(void)
     note("GDI fills and copies at %d bpp", bpp);
 }
 
+/* the chip's hardware cursor (or GDI's own, where there is none): GDI32's
+ * arrow over a blue square for a few seconds, which scripts/cursorshot.py
+ * looks at in a screenshot taken from outside (QEMU draws a chip's cursor
+ * only into what it shows, not into the video memory) */
+static void cursor(void)
+{
+    typedef void (WINAPI *CURSOR)(int, int, int);
+    CURSOR cur = (CURSOR)(void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiCursor");
+    CHECK(cur, "GDI32 has no W98RW_GdiCursor");
+    HDC dc = GetDC(NULL);
+    RECT r = { 300, 200, 364, 264 };
+    HBRUSH b = CreateSolidBrush(RGB(0, 0, 255));
+    FillRect(dc, &r, b);
+    DeleteObject(b);
+    GdiFlush();
+    cur(310, 210, 1);
+    note("cursor shown at 310,210");
+    Sleep(3000);
+    cur(310, 210, 0);
+    COLORREF blue = GetNearestColor(dc, RGB(0, 0, 255));
+    CHECK(GetPixel(dc, 310, 210) == blue && GetPixel(dc, 312, 213) == blue, "the screen under the cursor is %06x",
+          (unsigned)GetPixel(dc, 312, 213));
+    ReleaseDC(NULL, dc);
+}
+
 void __stdcall start(void)
 {
     HMODULE g = LoadLibraryA("GDI32.DLL");
@@ -213,6 +239,7 @@ void __stdcall start(void)
     for (int bypp = 1; bypp <= 4; bypp++)
         depth(base, bypp);
     gdi();
+    cursor();
     note("PASS");
     ExitProcess(0);
 }

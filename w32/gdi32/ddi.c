@@ -328,6 +328,7 @@ EXPORT BOOL WINAPI W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_di
         } else
             desk_bits = screen.bits;
         dd_owned = 1;
+        cursor_update();            /* the chip's cursor goes */
     }
     struct rm r = { 0 };
     if (k->flags & W98RW_MODE_X) {

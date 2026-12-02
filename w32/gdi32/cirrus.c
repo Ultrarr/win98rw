@@ -31,6 +31,18 @@
  * 5436 or later as well (and 8 or 16 bits per pixel).
  * W98RW_ACCEL=compat makes a 5446 behave like the older chips (tests).
  *
+ * The hardware cursor (every chip of the family), through the sequencer
+ * (port 3C4h index, 3C5h data):
+ *   SR10 x / 8, the low 3 bits of x in bits 5-7 of the index (10h, 30h ...
+ *   F0h); SR11 the same for y
+ *   SR12 01 shown, 02 the DAC's two hidden entries (index 0: colour 0,
+ *        index 0Fh: colour 1) take the writes to 3C8h/3C9h, 04 64x64
+ *   SR13 the 32x32 image: 256 bytes at the memory's last 16 KiB + SR13
+ *        x 256: plane 0 (4 bytes a row), then plane 1; a pixel is
+ *        transparent (0, 0), the screen inverted (1, 0), colour 0 (0, 1)
+ *        or colour 1 (1, 1)
+ * We use SR13 = 38h: 2 KiB below the end, out of the older chips' pattern.
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
 #pragma GCC optimize("Os")        /* waits on port I/O: size matters, not speed */
@@ -41,6 +53,9 @@ static inline u8 inb_(u16 p) { u8 v; __asm__ volatile("inb %w1, %0" : "=a"(v) : 
 
 static void gr(u8 idx, u32 v) { outw_(0x3CE, (u16)(idx | (v & 0xFF) << 8)); }
 static u8 gr_get(u8 idx) { outb_(0x3CE, idx); return inb_(0x3CF); }
+
+static void sr(u8 idx, u8 v) { outw_(0x3C4, (u16)(idx | v << 8)); }
+static u8 sr_get(u8 idx) { outb_(0x3C4, idx); return inb_(0x3C5); }
 
 static int solid;                   /* GR33 solid fill (5436 and later) */
 static DWORD pattern;               /* older chips: 8 bytes of FFh for pattern fills */
@@ -113,6 +128,31 @@ static BOOL c_copy(DWORD doff, DWORD dpitch, DWORD soff, DWORD spitch, int bypp,
     return TRUE;
 }
 
+/* a Windows cursor's masks as the two planes: plane 0 the XOR mask,
+ * plane 1 the AND mask inverted; colour 0 black, colour 1 white */
+static void c_cur_load(u8 *img, const u8 *andm, const u8 *xorm)
+{
+    for (int i = 0; i < 128; i++) {
+        img[i] = xorm[i];
+        img[128 + i] = (u8)~andm[i];
+    }
+    u8 a = sr_get(0x12) & ~0x07;
+    sr(0x12, a | 0x02);
+    outb_(0x3C8, 0x00);
+    outb_(0x3C9, 0); outb_(0x3C9, 0); outb_(0x3C9, 0);
+    outb_(0x3C8, 0x0F);
+    outb_(0x3C9, 0x3F); outb_(0x3C9, 0x3F); outb_(0x3C9, 0x3F);
+    sr(0x12, a);
+    sr(0x13, 0x38);
+}
+
+static void c_cur_set(int x, int y, int show)
+{
+    outw_(0x3C4, (u16)(0x10 | (x & 7) << 5 | (x >> 3) << 8));
+    outw_(0x3C4, (u16)(0x11 | (y & 7) << 5 | (y >> 3) << 8));
+    sr(0x12, (u8)((sr_get(0x12) & ~0x07) | (show ? 0x01 : 0)));
+}
+
 int cirrus_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o)
 {
     if (p->vendor != 0x1013)
@@ -146,6 +186,7 @@ int cirrus_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_op
     a->max_wbytes = 8192;
     a->max_h = 2048;
     a->max_pitch = 8191;
+    o->cur_off = vram - 16384 + 0x38 * 256;    /* from the real end */
     if (!newer) {
         /* the fill pattern: the last 64 bytes, not given out */
         vram -= 64;
@@ -153,6 +194,8 @@ int cirrus_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_op
         vbe_set_vram_bytes(vram);
     }
     a->vram_size = vram;
+    o->cur_load = c_cur_load;
+    o->cur_set = c_cur_set;
     o->fill = c_fill;
     o->copy = c_copy;
     o->busy = c_busy;
