@@ -395,7 +395,21 @@ static void t_flip(IDirectDraw *dd, int backs)
 
 static int rgb16(int r, int g, int b) { return (r >> 3) << 11 | (g >> 2) << 5 | b >> 3; }
 
-static DWORD now(void) { return GetTickCount(); }
+/* milliseconds for the speed loops: the performance counter where there
+ * is one (Windows 98's GetTickCount lags under QEMU -icount while
+ * DirectDraw works the card hard, then jumps) */
+static DWORD now(void)
+{
+    static LONGLONG freq = -1;
+    LARGE_INTEGER c;
+    if (freq < 0) {
+        LARGE_INTEGER f;
+        freq = QueryPerformanceFrequency(&f) && f.QuadPart >= 1000 ? f.QuadPart : 0;
+    }
+    if (!freq || !QueryPerformanceCounter(&c))
+        return GetTickCount();
+    return (DWORD)(c.QuadPart * 1000 / freq);
+}
 
 /* speed: whole-screen copies, fills, 32x32 keyed sprites and flips */
 static void t_speed(IDirectDraw *dd, int w, int h, int bpp)
@@ -452,8 +466,9 @@ static void t_speed(IDirectDraw *dd, int w, int h, int bpp)
  * video memory at speed */
 static void t_vram16(IDirectDraw *dd)
 {
-    IDirectDrawSurface *a = mk_surface(dd, 96, 40, 16, DDSCAPS_VIDEOMEMORY);
-    IDirectDrawSurface *b = mk_surface(dd, 96, 40, 16, DDSCAPS_VIDEOMEMORY);
+    /* the mode's own 16-bit format: 5-5-5 on some cards (Windows 98's Cirrus driver) */
+    IDirectDrawSurface *a = mk_surface(dd, 96, 40, 0, DDSCAPS_VIDEOMEMORY);
+    IDirectDrawSurface *b = mk_surface(dd, 96, 40, 0, DDSCAPS_VIDEOMEMORY);
     LONG pitch;
     BYTE *p = lock(a, &pitch);
     for (int y = 0; y < 40; y++)
@@ -967,7 +982,8 @@ void __stdcall start(void)
         IDirectDraw4_Release(dd4);
     }
     t_modes(dd);
-    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL | DDSCL_FULLSCREEN), DDERR_INVALIDPARAMS);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL | DDSCL_FULLSCREEN), DD_OK);     /* as on Windows 98 */
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL | DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN), DDERR_INVALIDPARAMS);
     HR(IDirectDraw_SetCooperativeLevel(dd, NULL, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN), DDERR_INVALIDPARAMS);
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
     d.dwFlags = DDSD_CAPS | DDSD_BACKBUFFERCOUNT;
