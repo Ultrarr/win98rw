@@ -553,6 +553,31 @@ EXPORT int CDECL ungetc(int c, FILE *f)
     return (u8)c;
 }
 
+K32 int MultiByteToWideChar(u32, u32, const char *, int, u16 *, int);
+K32 int WideCharToMultiByte(u32, u32, const u16 *, int, char *, int, const char *, int *);
+
+/* Wide characters on a byte stream: one byte of the ANSI code page each
+ * (single-byte code pages only, as in _ismbblead). */
+EXPORT u16 CDECL fgetwc(FILE *f)
+{
+    int c = fgetc(f);
+    if (c == -1)
+        return 0xFFFF;
+    char b = (char)c;
+    u16 w = (u16)c;
+    MultiByteToWideChar(0 /* CP_ACP */, 0, &b, 1, &w, 1);
+    return w;
+}
+EXPORT u16 CDECL getwc(FILE *f) { return fgetwc(f); }
+
+EXPORT u16 CDECL ungetwc(u16 w, FILE *f)
+{
+    char b;
+    if (w == 0xFFFF || WideCharToMultiByte(0, 0, &w, 1, &b, 1, NULL, NULL) != 1)
+        return 0xFFFF;
+    return ungetc((u8)b, f) == -1 ? 0xFFFF : w;
+}
+
 EXPORT size_t CDECL fwrite(const void *p, size_t sz, size_t n, FILE *f)
 {
     const char *b = p;

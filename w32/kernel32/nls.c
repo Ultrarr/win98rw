@@ -920,6 +920,21 @@ EXPORT int WINAPI lstrcmpiW(LPCWSTR a, LPCWSTR b)
     return CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE, a, -1, b, -1) - 2;
 }
 
+/* Windows 98 has these as working calls, unlike most W calls */
+EXPORT LPWSTR WINAPI lstrcpyW(LPWSTR d, LPCWSTR s)
+{
+    LPWSTR r = d;
+    while ((*d++ = *s++))
+        ;
+    return r;
+}
+
+EXPORT LPWSTR WINAPI lstrcatW(LPWSTR d, LPCWSTR s)
+{
+    lstrcpyW(d + strlen_w(d), s);
+    return d;
+}
+
 EXPORT int WINAPI LCMapStringW(LCID l, DWORD f, LPCWSTR s, int n, LPWSTR d, int dn)
 {
     if (!s || dn < 0 || (dn && !d)) {

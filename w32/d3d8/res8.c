@@ -331,7 +331,7 @@ HRESULT tex8_create(struct dev8 *d, UINT w, UINT h, UINT levels, DWORD usage, D3
         return D3DERR_INVALIDCALL;
     *out = NULL;
     const struct fmt_info *f = fmt_find(fmt);
-    if (!w || !h || !f || !(f->flags & FI_TEXTURE) || pool > D3DPOOL_SYSTEMMEM)
+    if (!w || !h || !f || !(f->flags & FI_TEXTURE) || pool > D3DPOOL_SCRATCH)
         return D3DERR_INVALIDCALL;
     if ((usage & D3DUSAGE_RENDERTARGET) && (!(f->flags & FI_TARGET) || pool != D3DPOOL_DEFAULT))
         return D3DERR_INVALIDCALL;
