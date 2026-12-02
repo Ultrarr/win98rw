@@ -185,6 +185,23 @@ static HRESULT d3drm_create_wrap_object(void **object, IDirect3DRM *d3drm)
     return hr;
 }
 
+/* win98rw */
+static HRESULT d3drm_create_animation_set_object(void **object, IDirect3DRM *d3drm)
+{
+    return d3drm_animation_set_create((IDirect3DRMAnimationSet2 **)object, d3drm);
+}
+
+static HRESULT d3drm_create_shadow_object(void **object, IDirect3DRM *d3drm)
+{
+    struct d3drm_shadow *shadow;
+    HRESULT hr;
+
+    if (FAILED(hr = d3drm_shadow_create(&shadow, d3drm)))
+        return hr;
+    *object = &shadow->IDirect3DRMShadow2_iface;
+    return hr;
+}
+
 struct d3drm
 {
     IDirect3DRM IDirect3DRM_iface;
@@ -559,14 +576,43 @@ static HRESULT WINAPI d3drm1_CreateTextureFromSurface(IDirect3DRM *iface,
     return hr;
 }
 
+/* win98rw: a shadow object (shadow.c) */
+static HRESULT create_shadow(IDirect3DRM *d3drm, IUnknown *object, IDirect3DRMLight *light,
+        D3DVALUE px, D3DVALUE py, D3DVALUE pz, D3DVALUE nx, D3DVALUE ny, D3DVALUE nz, struct d3drm_shadow **out)
+{
+    struct d3drm_shadow *shadow;
+    HRESULT hr;
+
+    if (!object || !light || !out)
+        return D3DRMERR_BADVALUE;
+    if (FAILED(hr = d3drm_shadow_create(&shadow, d3drm)))
+        return hr;
+    if (FAILED(hr = shadow->IDirect3DRMShadow2_iface.lpVtbl->Init(&shadow->IDirect3DRMShadow2_iface, object, light,
+            px, py, pz, nx, ny, nz)))
+    {
+        IDirect3DRMShadow2_Release(&shadow->IDirect3DRMShadow2_iface);
+        return hr;
+    }
+    *out = shadow;
+    return D3DRM_OK;
+}
+
 static HRESULT WINAPI d3drm1_CreateShadow(IDirect3DRM *iface, IDirect3DRMVisual *visual,
         IDirect3DRMLight *light, D3DVALUE px, D3DVALUE py, D3DVALUE pz, D3DVALUE nx, D3DVALUE ny, D3DVALUE nz,
         IDirect3DRMVisual **shadow)
 {
-    FIXME("iface %p, visual %p, light %p, px %.8e, py %.8e, pz %.8e, nx %.8e, ny %.8e, nz %.8e, shadow %p stub!\n",
+    struct d3drm *d3drm = impl_from_IDirect3DRM(iface);
+    struct d3drm_shadow *object;
+    HRESULT hr;
+
+    TRACE("iface %p, visual %p, light %p, px %.8e, py %.8e, pz %.8e, nx %.8e, ny %.8e, nz %.8e, shadow %p.\n",
             iface, visual, light, px, py, pz, nx, ny, nz, shadow);
 
-    return E_NOTIMPL;
+    if (FAILED(hr = create_shadow(&d3drm->IDirect3DRM_iface, (IUnknown *)visual, light,
+            px, py, pz, nx, ny, nz, &object)))
+        return hr;
+    *shadow = (IDirect3DRMVisual *)&object->IDirect3DRMShadow_iface;
+    return D3DRM_OK;
 }
 
 static HRESULT WINAPI d3drm1_CreateViewport(IDirect3DRM *iface, IDirect3DRMDevice *device,
@@ -1097,10 +1143,18 @@ static HRESULT WINAPI d3drm2_CreateShadow(IDirect3DRM2 *iface, IDirect3DRMVisual
         IDirect3DRMLight *light, D3DVALUE px, D3DVALUE py, D3DVALUE pz, D3DVALUE nx, D3DVALUE ny, D3DVALUE nz,
         IDirect3DRMVisual **shadow)
 {
-    FIXME("iface %p, visual %p, light %p, px %.8e, py %.8e, pz %.8e, nx %.8e, ny %.8e, nz %.8e, shadow %p stub!\n",
+    struct d3drm *d3drm = impl_from_IDirect3DRM2(iface);
+    struct d3drm_shadow *object;
+    HRESULT hr;
+
+    TRACE("iface %p, visual %p, light %p, px %.8e, py %.8e, pz %.8e, nx %.8e, ny %.8e, nz %.8e, shadow %p.\n",
             iface, visual, light, px, py, pz, nx, ny, nz, shadow);
 
-    return E_NOTIMPL;
+    if (FAILED(hr = create_shadow(&d3drm->IDirect3DRM_iface, (IUnknown *)visual, light,
+            px, py, pz, nx, ny, nz, &object)))
+        return hr;
+    *shadow = (IDirect3DRMVisual *)&object->IDirect3DRMShadow_iface;
+    return D3DRM_OK;
 }
 
 static HRESULT WINAPI d3drm2_CreateViewport(IDirect3DRM2 *iface, IDirect3DRMDevice *device,
@@ -1402,6 +1456,8 @@ static HRESULT WINAPI d3drm3_CreateObject(IDirect3DRM3 *iface,
         {&CLSID_CDirect3DRMMesh, d3drm_create_mesh_object},
         {&CLSID_CDirect3DRMAnimation, d3drm_create_animation_object},
         {&CLSID_CDirect3DRMWrap, d3drm_create_wrap_object},
+        {&CLSID_CDirect3DRMAnimationSet, d3drm_create_animation_set_object},
+        {&CLSID_CDirect3DRMShadow, d3drm_create_shadow_object},
     };
 
     TRACE("iface %p, clsid %s, outer %p, iid %s, out %p.\n",
@@ -1757,10 +1813,17 @@ static HRESULT WINAPI d3drm3_CreateDeviceFromClipper(IDirect3DRM3 *iface,
 static HRESULT WINAPI d3drm3_CreateShadow(IDirect3DRM3 *iface, IUnknown *object, IDirect3DRMLight *light,
         D3DVALUE px, D3DVALUE py, D3DVALUE pz, D3DVALUE nx, D3DVALUE ny, D3DVALUE nz, IDirect3DRMShadow2 **shadow)
 {
-    FIXME("iface %p, object %p, light %p, px %.8e, py %.8e, pz %.8e, nx %.8e, ny %.8e, nz %.8e, shadow %p stub!\n",
+    struct d3drm *d3drm = impl_from_IDirect3DRM3(iface);
+    struct d3drm_shadow *s;
+    HRESULT hr;
+
+    TRACE("iface %p, object %p, light %p, px %.8e, py %.8e, pz %.8e, nx %.8e, ny %.8e, nz %.8e, shadow %p.\n",
             iface, object, light, px, py, pz, nx, ny, nz, shadow);
 
-    return E_NOTIMPL;
+    if (FAILED(hr = create_shadow(&d3drm->IDirect3DRM_iface, object, light, px, py, pz, nx, ny, nz, &s)))
+        return hr;
+    *shadow = &s->IDirect3DRMShadow2_iface;
+    return D3DRM_OK;
 }
 
 static HRESULT WINAPI d3drm3_CreateTextureFromSurface(IDirect3DRM3 *iface,
