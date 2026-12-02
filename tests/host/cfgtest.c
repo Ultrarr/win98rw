@@ -154,6 +154,9 @@ static void test_install(const char *dir, const char *inf_src, const char *vxd)
     /* again: the same driver key is used */
     CHECK(drv_install(&c, sb, "*PNPB003", key, sizeof key) == 0);
     CHECK(streq(key, "MEDIA\\0000"));
+    /* a section that is not for a device */
+    CHECK(drv_install_section(&c, "DefaultInstall") == 0);
+    CHECK(drv_install_section(&c, "NoSuchSection") != 0);
     free(m);
     inf_free(inf);
 
@@ -194,6 +197,9 @@ static void test_install(const char *dir, const char *inf_src, const char *vxd)
     CHECK(!reg_open_path("HKLM\\Software\\win98rw\\Old", 0) && reg_open_path("HKLM\\Software\\win98rw", 0));
     CHECK(!reg_value(t, "Gone") && reg_value(t, "Value"));
     CHECK(streq(reg_str(reg_open_path("HKLM\\Enum\\ROOT\\W98RW0001\\0000", 0), "Driver"), "MEDIA\\0001"));
+    CHECK(streq(reg_str(reg_open_path("HKLM\\Software\\win98rw\\Section", 0), "Value"), "default"));
+    CHECK(streq(reg_str(reg_open_path("HKCR\\CLSID\\{B0D5A7E1-3C1F-4E9A-9A1B-77C0E4F1A0FF}\\InprocServer32", 0), ""),
+                "section.dll"));
 
     unsigned long len;
     snprintf(p, sizeof p, "%sSYSTEM/testvxd.vxd", win);
