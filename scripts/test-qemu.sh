@@ -151,10 +151,11 @@ for p in "486 20" "pentium3 64"; do
 done
 # The Radeon driver (w32/gdi32/radeon.c) on QEMU's ATI card, model rv100
 # (a Radeon 7000), with ati.img; its VGA BIOS clears the frame buffer with
-# INT 15h AH=87h, which the kernel does for V86 code
+# INT 15h AH=87h, which the kernel does for V86 code. 128 MiB of video
+# memory, more than GDI32 maps (QEMU 11's default; 8.2's is 16)
 if [[ -z $profiles || " $profiles " == *" pentium3 "* ]] && (( $(qemu_level pentium3) >= cpu_level )); then
     name=ati-pentium3-64m log="$logs/$name.log"
-    timeout 90 "$qemu" -cpu pentium3 -m 64 -display none -no-reboot -vga none -device ati-vga,model=rv100 \
+    timeout 90 "$qemu" -cpu pentium3 -m 64 -display none -no-reboot -vga none -device ati-vga,model=rv100,vgamem_mb=128 \
         -nic none -monitor none -serial none \
         -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
         -drive "file=$b/ati.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null

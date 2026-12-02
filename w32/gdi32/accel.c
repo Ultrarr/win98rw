@@ -255,6 +255,8 @@ static void probe(void)
     m.phys = p.bar[0] & ~0xFu;
     m.pitch = 1; m.h = 1;
     acc.vram = vbe_map(&m);
+    if (acc.vram_size > VBE_MAP_MAX)
+        acc.vram_size = VBE_MAP_MAX;    /* what is mapped (QEMU's ATI card has 128 MiB) */
     if (!acc.vram || !acc.vram_size) {
         dbgout("gdi: %s: cannot map its memory\n", acc.name);
         return;

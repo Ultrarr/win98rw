@@ -158,8 +158,8 @@ u8 *vbe_map(const struct w98rw_mode *m)
     u32 size = vram_bytes;
     if (size < m->pitch * m->h)
         size = m->pitch * m->h;
-    if (size > 64u << 20)
-        size = 64u << 20;
+    if (size > VBE_MAP_MAX)
+        size = VBE_MAP_MAX;
     for (int i = 0; i < 2; i++)
         if (!maps[i].lin) {
             maps[i].lin = map_phys ? map_phys(m->phys, size) : NULL;
