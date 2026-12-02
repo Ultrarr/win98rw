@@ -287,7 +287,8 @@ and 4 KiB copied by its DMA engine into the device and back).
 
 ## Not yet
 
-- Overlays (YUY2/UYVY).
+- Overlays (YUY2/UYVY) on the chips: DirectDraw's side is done
+  ([ddraw.md](ddraw.md#overlays)).
 - Cursors other than the arrow (USER32's `SetCursor` shapes).
 - Text through the blitter's colour expansion for GDI.
 - 3D: the Rage Pro / Rage Mobility M1 and the Radeon M6 as Direct3D

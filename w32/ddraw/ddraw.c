@@ -522,6 +522,13 @@ static void fill_caps(DDCAPS_DX7 *c, const DDCORECAPS *k)
     memcpy(c->dwVSBRops, k->dwVSBRops, sizeof c->dwVSBRops);
     c->dwSSBCaps = k->dwSSBCaps; c->dwSSBCKeyCaps = k->dwSSBCKeyCaps; c->dwSSBFXCaps = k->dwSSBFXCaps;
     memcpy(c->dwSSBRops, k->dwSSBRops, sizeof c->dwSSBRops);
+    c->dwMaxVisibleOverlays = k->dwMaxVisibleOverlays;
+    c->dwCurrVisibleOverlays = k->dwCurrVisibleOverlays;
+    c->dwNumFourCCCodes = k->dwNumFourCCCodes;
+    c->dwAlignBoundarySrc = k->dwAlignBoundarySrc; c->dwAlignSizeSrc = k->dwAlignSizeSrc;
+    c->dwAlignBoundaryDest = k->dwAlignBoundaryDest; c->dwAlignSizeDest = k->dwAlignSizeDest;
+    c->dwMinOverlayStretch = k->dwMinOverlayStretch;
+    c->dwMaxOverlayStretch = k->dwMaxOverlayStretch;
 }
 
 /* DDCAPS of DirectX 1 to 7: the sizes differ, the start is the same (DX1's
@@ -559,7 +566,10 @@ static HRESULT WINAPI dd_GetFourCCCodes(void *This, DWORD *n, DWORD *codes)
     CHECK_INIT(dd_from(This, NULL));
     if (!n)
         return DDERR_INVALIDPARAMS;
-    *n = 0;
+    if (codes)
+        for (DWORD i = 0; i < *n && i < ddrv->nfourcc; i++)
+            codes[i] = ddrv->fourcc[i];
+    *n = ddrv->nfourcc;
     return DD_OK;
 }
 

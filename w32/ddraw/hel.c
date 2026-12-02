@@ -182,6 +182,7 @@ void hel_set_palette(int first, int n, const PALETTEENTRY *e)
 
 static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
 {
+    ovl_hide_all();                     /* the overlay's place and the primary are gone */
     if (d->dwModeIndex == HEL_MODE_DESKTOP) {
         if (disp_owned) {
             disp_setmode(NULL, NULL);
@@ -472,6 +473,7 @@ int hel_init(void)
     /* a display driver's own HAL (native.c), else our chip driver (hal.c) */
     if (!native_init())
         hal_init();
+    ovl_soft_init();
     return 1;
 }
 

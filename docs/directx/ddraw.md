@@ -245,9 +245,45 @@ memory. `SetPriority`/`SetLOD` work only on managed textures
 Direct3D through `W98RW_DDSurfaceManaged` (a mipmap sublevel answers with its top level's
 values).
 
+## Overlays
+
+An overlay surface (`DDSCAPS_OVERLAY`) is shown by the display chip over
+the primary: scaled, converted from YUV and only where the primary has
+the destination colour key, without changing the primary's pixels. The
+front end (`overlay.c`) checks what the program asks and keeps the
+overlay's state in the surface (`rcOverlaySrc`, `rcOverlayDest` of its
+`DDRAWI_DDRAWSURFACE_LCL`); the driver gets the DDK's `UpdateOverlay`
+and `SetOverlayPosition` calls, and `UpdateOverlay` again with the new
+front buffer after an overlay chain flips.
+
+- Formats: the driver's FourCC list (`GetFourCCCodes`); YUY2 and UYVY
+  are 16 bits a pixel and need an even width. A FourCC is refused
+  (`DDERR_INVALIDPIXELFORMAT`) for surfaces that are not overlays.
+- Overlays live in video memory (`DDSCAPS_SYSTEMMEMORY` gives
+  `DDERR_INVALIDCAPS`) and may be flipping chains (the front gets
+  `DDSCAPS_FRONTBUFFER`, as any chain's front does).
+- `UpdateOverlay` shows over the visible primary only
+  (`DDERR_INVALIDSURFACETYPE` otherwise), within the driver's stretch
+  limits (`dwMinOverlayStretch`, `dwMaxOverlayStretch`, 1000 = 1:1;
+  `DDERR_INVALIDPARAMS` past them). `DDOVER_KEYDEST` needs a
+  `DDCKEY_DESTOVERLAY` key on the primary (`DDERR_NOCOLORKEY`);
+  `DDOVER_KEYDESTOVERRIDE` takes the key from the `DDOVERLAYFX`.
+- One overlay is visible at a time (`DDERR_OUTOFCAPS` for a second);
+  `Release`, a mode change and the primary going away hide it.
+- `SetOverlayPosition`/`GetOverlayPosition` on a hidden overlay give
+  `DDERR_OVERLAYNOTVISIBLE`. Z order calls succeed and change nothing.
+
+Without overlay hardware (the HEL, as on Windows 98) creating one gives
+`DDERR_NOOVERLAYHW`. For the tests, `W98RW_DDOVERLAY=soft` gives a
+driver without overlays ones drawn by the CPU: each show, move, flip,
+Unlock or Blt of the overlay puts back the primary's pixels it covered
+and draws it again (BT.601 conversion, nearest-pixel stretching, the
+key). What a program draws on the primary under it meanwhile is lost,
+so it is a stand-in for the chips' overlays, which come next.
+
 ## Not yet
 
-Overlays, Wine's ddraw tests passing (they run in CI, see
+Overlays on the chips, Wine's ddraw tests passing (they run in CI, see
 [winetest.md](winetest.md)), cheaper calls into the chip driver and
 flips without a VBE call (see "Against Windows 98").
 
@@ -270,3 +306,11 @@ the desktop and GDI working again, and speed numbers. Without `/T` it
 also shows eight seconds of moving sprites at 640x480x16 and prints the
 speed lines and the result on the console at the end. On Windows 98 it
 writes `DXTEST.LOG` instead.
+
+`OVLTEST /T` (on `video.img`, with `W98RW_DDOVERLAY=soft`): overlay caps
+and FourCC codes, the formats and caps that are refused, a YUY2 chain
+shown 4 times as large through the primary's key, moved, flipped and
+filled, a UYVY overlay with the key in `DDOVERLAYFX`, hiding, one
+visible overlay at a time and the errors of each call; it reads the
+CPU-drawn overlay back from the primary. Without overlays it checks
+`DDERR_NOOVERLAYHW`.
