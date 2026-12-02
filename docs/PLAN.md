@@ -27,7 +27,7 @@ third-party (Winamp, IrfanView).
 | 3 | VxD drivers: LE loader, VMM services, built-in VPICD/VDMAD/VXDLDR/V86MMGR/CONFIGMG/VDD, registry and SYSTEM.INI | mostly done |
 | 4 | Win32: KERNEL32, MSVCRT, GDI32, USER32, ADVAPI32, COMCTL32, COMDLG32, SHELL32, processes, threads, SEH; Winamp and IrfanView | in progress: per-process current directory, WM_ACTIVATEAPP |
 | 5 | Shell and programs: SHELL, FM, CONTROL, REGEDIT, DOS window | first versions done |
-| 6 | DirectX 1–9 and display and sound drivers ([directx/plan.md](directx/plan.md), stages DX-0…DX-10) | in progress: software DirectDraw, DirectSound and Direct3D 3–7 work; native display drivers (DX-10) draw the desktop on Cirrus |
+| 6 | DirectX 1–9 and display and sound drivers ([directx/plan.md](directx/plan.md), stages DX-0…DX-10) | in progress: every DirectX interface runs on the software paths (DirectDraw, DirectSound, DirectInput, Direct3D 3–9, DirectMusic, DirectShow, retained mode); left: chip drivers (2D in review, 3D not started), native display drivers beyond Cirrus, the laptops |
 | 7 | Real hardware and speed: 86Box, laptops, profiling | started: measurements on every CI run, profiler, 86Box profiles |
 
 ## In progress now
@@ -40,7 +40,7 @@ only the links.
 | Win32 | per-process current directory, WM_ACTIVATEAPP, waitable timers | this file, stage 4 |
 | Native Windows 98 display drivers (DX-10) | Win16 host, VDD and DIB engine done; the Cirrus driver sets the mode and GDI32 hands it fills, screen copies and text (`W98RW_DISPLAY`); next: stretching and cursors, DirectDraw through the driver's HAL, the laptops' other chips | [directx/plan.md](directx/plan.md#stage-dx-10-hosting-native-windows-98-drivers-xl-a-decision), [cleanroom/win16-display.md](cleanroom/win16-display.md), [cleanroom/vdd.md](cleanroom/vdd.md) |
 | DirectDraw (DX-2) | DirectDraw 1–7 on the software HEL done (`DDRAW.DLL`, `DXTEST`); next: the driver's HAL | [directx/plan.md](directx/plan.md#stage-dx-2-directdraw-on-the-hel-l---first-priority) |
-| Direct3D (DX-6) | Direct3D 3–7 with a software rasterizer done, with mipmaps, stencil, managed textures, 8-bit targets; compared with Windows 98 | [directx/d3d.md](directx/d3d.md) |
+| Direct3D (DX-6, DX-8) | Direct3D 3–7 with a software rasterizer done, with mipmaps, stencil, managed textures, 8-bit targets; compared with Windows 98; Direct3D 8 and 9 on the same device, with vertex shaders; next: chip drivers (DX-7), pixel shaders | [directx/d3d.md](directx/d3d.md), [directx/d3d8.md](directx/d3d8.md) |
 | WINMM and DirectSound (DX-3) | `WINMM.DLL` with five chip drivers, FM MIDI and the MCI sequencer and waveaudio, recording, `DSOUND.DLL` on a software mixer with capture done; next: MCI CD audio, native DS-XG | [directx/plan.md](directx/plan.md#stage-dx-3-directsound-l) |
 | DirectInput (DX-4) | `DINPUT.DLL`/`DINPUT8.DLL` with the keyboard and mouse on the kernel's input queue and game port joysticks (WINMM `joy*`, calibration in the registry, a control panel page) done (`DITEST` driven through the QEMU monitor); next: the joystick in 86Box and on hardware | [directx/dinput.md](directx/dinput.md) |
 | Speed | measurements on every CI run and the profiler done; every row, the idle CPU too, beats Windows 98 on all three profiles; next: file calls without a trip through DOS for each | [BENCH.md](BENCH.md) |
@@ -324,12 +324,16 @@ other. No Windows 98 DLLs are used.
 The full plan with stages DX-0…DX-10: [directx/plan.md](directx/plan.md),
 reference: [directx/README.md](directx/README.md). In short:
 
-- [ ] DX-0 prerequisites in Win32 and the kernel (threads,
-  synchronisation, timers, SEH, OLE32, WINMM, 16/32-bit modes in GDI):
-  partly in progress; the GDI desktop runs in 8, 16, 24 and 32 bpp with
-  `ChangeDisplaySettings` and `WM_DISPLAYCHANGE`
-- [ ] DX-1 identity and stubs (the DirectX Version key, dsetup, dplay):
-  COM activation in OLE32 is done (`COMTEST`)
+- [x] DX-0 prerequisites in Win32 and the kernel (threads,
+  synchronisation, timers, SEH, OLE32, WINMM, 16/32-bit modes in GDI);
+  the GDI desktop runs in 8, 16, 24 and 32 bpp with
+  `ChangeDisplaySettings` and `WM_DISPLAYCHANGE`; MCI CD audio is still a
+  stub
+- [x] DX-1 identity and stubs: COM activation in OLE32 (`COMTEST`), the
+  DirectX Version key and version resources, `DSETUP.DLL` and the
+  DirectPlay DLLs, Wine's ddraw/dsound/d3d8/d3d9 tests in CI
+  ([directx/winetest.md](directx/winetest.md)), the call logger
+  ([directx/dxlog.md](directx/dxlog.md))
 - [ ] DX-2 DirectDraw: the HEL is done (`DDRAW.DLL`, DirectDraw 1–7,
   `DXTEST`, #46, [directx/ddraw.md](directx/ddraw.md)); next: the
   driver's HAL, more blitters
@@ -342,7 +346,12 @@ reference: [directx/README.md](directx/README.md). In short:
   (`DINPUT.DLL`, `DINPUT8.DLL`, WINMM `joy*`, the control panel's game
   controllers page, `DITEST`, [directx/dinput.md](directx/dinput.md));
   next: the joystick checked in 86Box and on hardware, Wine's dinput tests
-- [ ] DX-5 2D chip drivers (Cirrus first)
+- [ ] DX-5 2D chip drivers ([directx/hal.md](directx/hal.md)):
+  - [x] Cirrus Logic: fills, copies, source keys, shared by GDI and
+    DirectDraw, in CI on QEMU's 5446 (#87)
+  - [ ] kernel services (write combining, register windows, DMA memory),
+    Radeon, Mach64, C&T and NeoMagic 2D: in review (#102)
+  - [ ] overlays, the hardware cursor, the checks on the laptops
 - [x] DX-6 Direct3D: the software device is done (#61):
   - [x] `D3DIM.DLL` (`w32/d3dim/`, loaded by DDRAW on the first Direct3D
     request, 6C000000h): IDirect3D 1/2/3/7, devices 1/2/3/7, execute
@@ -357,16 +366,18 @@ reference: [directx/README.md](directx/README.md). In short:
   - [x] MIP levels, MMX loops, 8-bit targets (Ramp), user clip planes,
     texture coordinate generation, managed textures (#86, #89, #96,
     #100), speed comparison with Windows 98 (d3d.md)
-- [ ] DX-7 3D drivers (Rage Pro M1, Radeon M6)
+- [ ] DX-7 3D drivers (Rage Pro M1, Radeon M6): not started, needs
+  DX-5's Mach64 and Radeon drivers and a machine with the chip
 - [ ] DX-8 Direct3D 8/9 ([directx/d3d8.md](directx/d3d8.md)):
   - [x] `D3D8.DLL` (6F000000h) and `D3D9.DLL` (6F800000h) on one core
     (`w32/d3dc/`) over `D3DIM.DLL`'s `IDirect3DDevice7`: all device
     methods, resources, swap chains, state blocks, declarations, event
     queries, generated mipmaps; vertex shaders 1.1 and 2.0 in an x87
     interpreter; `D3D8TEST` and `D3D9TEST` in CI (#92)
+  - [x] Wine's d3d8/d3d9 stateblock and visual tests in CI (#111)
   - [ ] pixel shaders, hardware vertex processing, cube and volume
-    textures, Wine's d3d8/d3d9 tests, games on the laptops
-- [ ] DX-9 video ([directx/video.md](directx/video.md)):
+    textures, games on the laptops
+- [ ] DX-9 the rest, on demand:
   - [x] Video for Windows: `MSVFW32.DLL` (compression manager, DrawDib,
     Cinepak, Video 1, RLE) and `AVIFIL32.DLL`; `AVITEST /T` in CI, frames
     bit-exact with FFmpeg (#84)
@@ -380,7 +391,17 @@ reference: [directx/README.md](directx/README.md). In short:
     IBasicVideo), `QZTEST /T` in CI
   - [x] `AMSTREAM.DLL`: multimedia streams into DirectDraw surfaces, in
     `QZTEST`
-  - [ ] MPEG-1
+  - [x] MPEG-1: `MPGFILE.DLL` with our video and Layer II decoders, so
+    AVIFile, MCI, QUARTZ and AMSTREAM play `.MPG` (#109); the wave mapper
+    with ADPCM through MSACM32 (#114) ([directx/video.md](directx/video.md))
+  - [x] DirectMusic, first part: `DMUSIC.DLL`, `DMSYNTH.DLL` (DLS synth
+    with a built-in GM set), `DMLOADER.DLL`, `DMIME.DLL`; `DMTEST` in CI
+    (#94, [directx/dmusic.md](directx/dmusic.md))
+  - [ ] DirectMusic bands, styles and wave tracks
+  - [x] Direct3D retained mode: `D3DRM.DLL` and `D3DXOF.DLL` on D3DIM with
+    animations, picking and shadows; `RMTEST` in CI (#90, #106,
+    [directx/d3drm.md](directx/d3drm.md))
+  - [ ] what Egor's games need
 - [ ] DX-10 native Windows 98 drivers: **in progress**, started by
   Egor's decision on 30.11 in parallel with the rest:
   - [x] Win16 host `W16HOST.DLL` (`w16/`): NE loader, 32↔16-bit
