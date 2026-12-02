@@ -649,11 +649,30 @@ $(B)/MCIAVI32.DLL: $(MCIAVISRC) w32/mciavi32/mciavi.h w32/winmm/mcistr.h w32/lib
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x70600000 -Wl,-e,_DllMain@12 -o $@ $(MCIAVISRC) \
 		-lavifil32 -lmsvfw32 -lmsacm32 -lwinmm -luser32 -lgdi32 -lkernel32 -lgcc
+# QUARTZ.DLL: the DirectShow filter graph manager over the MCI devices,
+# private at 070800000h.
+QUARTZSRC := $(wildcard w32/quartz/*.c) w32/lib/mini.c
+$(B)/QUARTZ.DLL: $(QUARTZSRC) w32/quartz/quartz.h w32/quartz/quartz.def w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x70800000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ \
+		$(QUARTZSRC) w32/quartz/quartz.def -lwinmm -ladvapi32 -luser32 -lgdi32 -lkernel32 -lgcc
+# AMSTREAM.DLL: DirectShow multimedia streams into DirectDraw surfaces,
+# private at 070C00000h.
+AMSSRC := $(wildcard w32/amstream/*.c) w32/lib/mini.c
+$(B)/AMSTREAM.DLL: $(AMSSRC) w32/amstream/amstream.def w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x70C00000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ \
+		$(AMSSRC) w32/amstream/amstream.def -lavifil32 -lmsvfw32 -lddraw -lwinmm -ladvapi32 -luser32 -lgdi32 -lkernel32 -lgcc
 $(B)/AVITEST.EXE: tests/avitest.c tests/video/frames.h
 	@mkdir -p $(B)
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lavifil32 -lmsvfw32 -lmsacm32 -lwinmm -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+$(B)/QZTEST.EXE: tests/qztest.c tests/video/frames.h
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lole32 -lddraw -lavifil32 -lmsvfw32 -luser32 -lgdi32 -lkernel32 -lstrmiids -luuid -lgcc
 
 # the same as a DLL, for the desktop shell: DosPromptOpen(cmd) opens a DOS
 # window in the calling program (Win32 programs cannot start others yet)
