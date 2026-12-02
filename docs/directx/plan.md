@@ -531,14 +531,17 @@ Steps:
    the frame buffer.
 6. **DirectDraw**: the DCI/DirectDraw escapes, `ddrawi.h` structures laid
    out exactly, the 32-bit HAL DLL (`CIRRUSMM.DLL`) behind our DDRAW.
-   Specification: [../cleanroom/ddhal.md](../cleanroom/ddhal.md). In
-   progress: GDI32's `ExtEscape` goes to the driver's `Control`, W16HOST
-   has the 16-bit DirectDraw functions (`DDHAL_SetInfo`,
-   `DDHAL_VidMemAlloc`/`Free`), KERNEL32 has `MapSL`/`MapLS`; with
-   `CIRRUSMM.DRV` the whole escape sequence works, `CIRRUSMM.DLL` loads
-   and its `DriverInit` fills the HAL tables (W16TEST `/D`). W16TEST
-   checks the sequence in CI with the hand-made driver and `W16THAL.DLL`.
-   Next: a `struct dd_driver` in DDRAW over those tables.
+   Specification: [../cleanroom/ddhal.md](../cleanroom/ddhal.md). Done:
+   GDI32's `ExtEscape` goes to the driver's `Control`, W16HOST has the
+   16-bit DirectDraw functions (`DDHAL_SetInfo`, `DDHAL_VidMemAlloc`/
+   `Free`), KERNEL32 has `MapSL`/`MapLS`; DDRAW's `native.c` is a
+   `struct dd_driver` over the driver's tables (blits, locks, vertical
+   blank in video memory; the HEL does the rest). With `CIRRUSMM.DRV`
+   `CIRRUSMM.DLL` blits DirectDraw surfaces and `DXTEST /T` passes. CI:
+   W16TEST checks the escapes with `W16TEST.DRV`, `HALTEST /T` the HAL
+   path with the hand-made screen driver `W16DISP.DRV` and `W16THAL.DLL`.
+   Open: mode changes through the driver (until then the HAL is off
+   outside the desktop's mode), the driver's CreateSurface, overlays.
 7. Other chips' Windows 98 drivers (C&T, NeoMagic, ATI Rage, S3 in 86Box)
    as Egor tests them. In progress: CONFIGMG has the PCI display devnode
    and the 16-bit protected mode API ([../cleanroom/configmg.md](../cleanroom/configmg.md)),
