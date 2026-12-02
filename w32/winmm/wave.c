@@ -29,6 +29,7 @@ struct wout {
     DWORD loops_left;
     u32 gaps, pos_base;                 /* ring bytes not of the program's data */
     u32 step, ph;                       /* rate conversion: app frames per card frame, 16.16 */
+    u32 app_fed;                        /* app frames into the ring since the open or reset */
     int prev[2];                        /* the app frame before the one being converted */
     u8 paused;
 };
@@ -122,6 +123,7 @@ static void fill(struct wout *w)
         u32 frames = (len - w->cur_off) / w->app_frame, room = ring_space() / w->hw_frame;
         u32 k = frames && room ? put_frames(w, (const u8 *)h->lpData + w->cur_off, frames, room) : 0;
         w->cur_off += k * w->app_frame;
+        w->app_fed += k;
         if (w->cur_off < len)
             break;                      /* the ring is full */
         h->reserved = card.written;     /* done once the card has played this far */
@@ -465,6 +467,7 @@ EXPORT MMRESULT WINAPI waveOutReset(HWAVEOUT h)
         ring_fill_silence();
     }
     w->pos_base = card.written - w->gaps;   /* what follows counts from zero */
+    w->app_fed = 0;
     WAVEHDR *done[MAX_DONE];
     u32 n = 0;
     while (w->head) {
@@ -500,8 +503,11 @@ EXPORT MMRESULT WINAPI waveOutGetPosition(HWAVEOUT h, LPMMTIME t, UINT n)
         return MMSYSERR_INVALPARAM;
     card_update();
     u32 frames = pos_hw(w) / w->hw_frame;
-    if (w->step != 0x10000)             /* card frames to the app's */
+    if (w->step != 0x10000) {           /* card frames to the app's */
         frames = (u32)((u64)frames * w->app.rate / w->hw.rate);
+        if (frames > w->app_fed)        /* the converter's last frame or two */
+            frames = w->app_fed;
+    }
     switch (t->wType) {
     case TIME_SAMPLES:
         t->u.sample = frames;

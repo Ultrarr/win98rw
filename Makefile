@@ -52,7 +52,7 @@ CFLAGS := -m32 $(ARCH) -O2 -std=gnu11 -Wall -Wextra -Werror \
 	-ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin \
 	-fno-asynchronous-unwind-tables -fno-omit-frame-pointer -mgeneral-regs-only \
 	-fno-delete-null-pointer-checks
-KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vpicd.o configmg.o vxdldr.o v86mmgr.o config.o regapi.o vxdcall.o console.o vdd.o kdrv.o input.o lib.o) \
+KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vpicd.o configmg.o vxdldr.o v86mmgr.o config.o regapi.o vxdcall.o console.o vdd.o kdrv.o pcspk.o input.o lib.o) \
 	$(B)/kernel/reg.o $(B)/kernel/creg.o $(B)/kernel/ini.o $(B)/kernel/joy.o
 
 all: images $(B)/W32PROBE.EXE $(B)/FM.EXE $(B)/CONTROL.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL
@@ -402,6 +402,62 @@ $(B)/D3DTEST.EXE: tests/d3dtest.c
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lddraw -luser32 -lgdi32 -lkernel32 -luuid -lgcc
 
+# Direct3D 8 (docs/directx/d3d8.md, stage DX-8): D3D8.DLL, private to each
+# process at 06F000000h, on the core shared with D3D9 (w32/d3dc): DirectDraw 7
+# surfaces and D3DIM's IDirect3DDevice7 underneath, vertex shaders
+# interpreted. D3D8TEST.EXE checks it.
+D3DCSRC := $(wildcard w32/d3dc/*.c)
+D3D8SRC := $(wildcard w32/d3d8/*.c) $(D3DCSRC) w32/lib/mini.c
+$(B)/D3D8.DLL: $(D3D8SRC) w32/d3d8/d3d8i.h w32/d3dc/d3dc.h w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6F000000 -Wl,-e,_DllMain@12 -o $@ $(D3D8SRC) \
+		-lddraw -luser32 -lkernel32 -luuid -lgcc
+$(B)/D3D8TEST.EXE: tests/d3d8test.c
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -Wno-unused-parameter \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -ld3d8 -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+
+# Direct3D 9 (the same document): D3D9.DLL at 06F800000h on the same core;
+# D3D9TEST.EXE checks it (on hd.img, as test.img is full, like C:\RM).
+D3D9SRC := $(wildcard w32/d3d9/*.c) $(D3DCSRC) w32/lib/mini.c
+$(B)/D3D9.DLL: $(D3D9SRC) w32/d3d9/d3d9i.h w32/d3dc/d3dc.h w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6F800000 -Wl,-e,_DllMain@12 -o $@ $(D3D9SRC) \
+		-lddraw -luser32 -lkernel32 -luuid -lgcc
+$(B)/D3D9TEST.EXE: tests/d3d9test.c
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -Wno-unused-parameter \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -ld3d9 -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+
+# Direct3D Retained Mode (docs/directx/d3drm.md, stage DX-9): D3DRM.DLL at
+# 072000000h and D3DXOF.DLL (the DirectX file format) at 072800000h, private
+# to each process. Most of the code is Wine's (w32/d3drm, w32/d3dxof, LGPL,
+# built with Wine's warnings allowed); frames, drawing on D3DIM (render.c)
+# and the C library (rmlib.c) are ours. RMTEST.EXE checks them; the three
+# live on the IDE test disk (C:\RM), not on the floppies.
+RMFLAGS := -Os $(ARCH) -std=gnu11 -DNDEBUG -D_CRTIMP= -D__USE_MINGW_ANSI_STDIO=0 -ffreestanding \
+	-fno-tree-loop-distribute-patterns -fno-math-errno -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+	-Wno-unused-parameter -Wno-discarded-qualifiers -Wno-sign-compare -Wno-missing-field-initializers -Wno-maybe-uninitialized -Iw32/d3drm
+RMLINK := -shared -nostdlib -s -Wl,--kill-at -Wl,--disable-dynamicbase -Wl,--no-insert-timestamp \
+	-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup
+XOFSRC := $(wildcard w32/d3dxof/*.c) w32/d3drm/rmlib.c w32/lib/mini.c
+$(B)/D3DXOF.DLL: $(XOFSRC) $(wildcard w32/d3dxof/*.h) w32/d3drm/wine/debug.h w32/d3dxof/d3dxof.def
+	@mkdir -p $(B)
+	$(MINGW) $(RMFLAGS) $(RMLINK) -Wl,--image-base,0x72800000 -o $@ $(XOFSRC) w32/d3dxof/d3dxof.def \
+		-lkernel32 -ldxguid -luuid -lgcc
+RMSRC := $(wildcard w32/d3drm/*.c) w32/lib/mini.c
+$(B)/D3DRM.DLL: $(RMSRC) $(wildcard w32/d3drm/*.h) w32/d3drm/wine/debug.h w32/d3drm/wine/list.h w32/d3drm/d3drm.def
+	@mkdir -p $(B)
+	$(MINGW) $(RMFLAGS) $(RMLINK) -Wl,--image-base,0x72000000 -o $@ $(RMSRC) w32/d3drm/d3drm.def \
+		-ld3dxof -lddraw -lgdi32 -luser32 -lkernel32 -ldxguid -luuid -lgcc
+$(B)/RMTEST.EXE: tests/rmtest.c
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -Wno-unused-parameter \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -ld3drm -lddraw -luser32 -lgdi32 -lkernel32 -ldxguid -luuid -lgcc
+
 # Win16 subsystem for 16-bit Windows 98 drivers (native display drivers,
 # docs/directx/plan.md stage DX-10): W16HOST.DLL in the shared arena at
 # 0BF700000h, and its test: W16TEST.EXE loads the hand-made NE DLL
@@ -609,7 +665,7 @@ $(FD)/boot.img:
 
 # the DirectDraw HAL DLL of the test drivers (DX-10)
 images: $(B)/W16THAL.DLL $(B)/W16DISP.DRV $(B)/HALTEST.EXE
-images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/RECTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(FD)/boot.img
+images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/RECTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/D3D8.DLL $(B)/D3D8TEST.EXE $(B)/D3D9.DLL $(B)/D3D9TEST.EXE $(B)/D3DRM.DLL $(B)/D3DXOF.DLL $(B)/RMTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(FD)/boot.img
 	B=$(B) bash scripts/mkimages.sh
 
 test: all hosttest

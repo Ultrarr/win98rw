@@ -16,7 +16,8 @@ sound cards. Device names were checked against the 86Box sources (master,
 ## How a profile differs from the laptop
 
 - **20CT:** 86Box has no CL-GD7548; the GD5428 is the closest Cirrus chip
-  on VLB.
+  on VLB. Like the laptop it has no sound card: sound comes from the PC
+  speaker (see TESTING.md, "PC speaker").
 - **70CT:** no F65550, so the later C&T 69000 is used. The YMF711
   (OPL3-SA2) is replaced by the YMF719 (OPL3-SA3) from the same family.
 - **C1X:** 86Box has no NeoMagic at all, so a plain Cirrus PCI is used.
