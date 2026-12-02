@@ -1052,6 +1052,30 @@ static HRESULT WINAPI IDirectXFileEnumObjectImpl_GetNextDataObject(IDirectXFileE
     goto error;
   }
 
+  /* win98rw: keep only the sub-objects the object has. The table is made
+   * for MAX_SUBOBJECTS (some 3 MB), and every top level object of a file
+   * stays until its enumerator goes, which a 486 with 20 MB cannot hold. */
+  {
+    xobject *old = object->pobj, *tab;
+    ULONG n = old->nb_subobjects, k, c;
+
+    if ((tab = HeapAlloc(GetProcessHeap(), 0, n * sizeof(xobject))))
+    {
+#define REBASE(p) do { if ((p) >= old && (p) < old + n) (p) = tab + ((p) - old); } while (0)
+      CopyMemory(tab, old, n * sizeof(xobject));
+      for (k = 0; k < n; k++)
+      {
+        REBASE(tab[k].ptarget);
+        REBASE(tab[k].root);
+        for (c = 0; c < tab[k].nb_children; c++)
+          REBASE(tab[k].children[c]);
+      }
+#undef REBASE
+      HeapFree(GetProcessHeap(), 0, old);
+      object->pobj = This->xobjects[This->nb_xobjects] = tab;
+    }
+  }
+
   *ppDataObj = &object->IDirectXFileData_iface;
 
   /* Get a reference to created object */
