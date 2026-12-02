@@ -230,8 +230,9 @@ as Windows 98 emulates it on `waveIn`: `IDirectSoundCapture`/`8`, capture
 buffers with notifications and `IDirectSoundFullDuplex`; WINMM records
 on all the chips above (full duplex on AC'97 only), and RECTEST in CI
 records a tone fed into QEMU's AC'97. `IKsPropertySet` on the buffers
-answers that there are no property sets. Still to do: MCI `waveaudio`,
-and recording checked on the laptops.
+answers that there are no property sets. MCI `waveaudio` plays .WAV
+files (`mciSendString("play x.wav")`, SNDTEST). Still to do: recording
+checked on the laptops.
 
 ## Stage DX-4: DirectInput and joysticks (M)
 
