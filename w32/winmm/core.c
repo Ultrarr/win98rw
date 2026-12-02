@@ -253,7 +253,9 @@ void timers_process_end(DWORD pid)
             timers[i].id = 0;
     extern void midi_process_end(DWORD pid);
     extern void mci_process_end(DWORD pid);
+    extern void driver_process_end(DWORD pid);
     mci_process_end(pid);
+    driver_process_end(pid);
     streams_process_end(pid);
     midi_process_end(pid);
 }
@@ -389,24 +391,6 @@ EXPORT MMRESULT WINAPI auxOutMessage(UINT d, UINT m, DWORD_PTR a, DWORD_PTR b) {
 EXPORT BOOL WINAPI mciSetYieldProc(MCIDEVICEID id, YIELDPROC p, DWORD d) { return FALSE; }
 EXPORT YIELDPROC WINAPI mciGetYieldProc(MCIDEVICEID id, LPDWORD d) { return NULL; }
 EXPORT HTASK WINAPI mciGetCreatorTask(MCIDEVICEID id) { return NULL; }
-
-/* ---------------------------------------- installable drivers: none */
-
-EXPORT HDRVR WINAPI OpenDriver(LPCWSTR d, LPCWSTR s, LPARAM p) { return NULL; }
-EXPORT HDRVR WINAPI OpenDriverA(LPCSTR d, LPCSTR s, LPARAM p) { return NULL; }
-EXPORT LRESULT WINAPI CloseDriver(HDRVR h, LPARAM a, LPARAM b) { return 0; }
-EXPORT LRESULT WINAPI SendDriverMessage(HDRVR h, UINT m, LPARAM a, LPARAM b) { return 0; }
-EXPORT HMODULE WINAPI DrvGetModuleHandle(HDRVR h) { return NULL; }
-EXPORT HMODULE WINAPI GetDriverModuleHandle(HDRVR h) { return NULL; }
-EXPORT LRESULT WINAPI DefDriverProc(DWORD_PTR id, HDRVR h, UINT m, LPARAM a, LPARAM b)
-{
-    switch (m) {
-    case DRV_LOAD: case DRV_FREE: case DRV_OPEN: case DRV_CLOSE:
-    case DRV_ENABLE: case DRV_DISABLE:
-        return 1;
-    }
-    return 0;
-}
 
 /* ------------------------------------------------------------- DLL */
 
