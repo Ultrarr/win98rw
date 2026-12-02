@@ -742,6 +742,24 @@ images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.
 test: all hosttest
 	B=$(B) CPU=$(CPU) bash scripts/test-qemu.sh
 
+# The DirectX call logger (docs/directx/dxlog.md): DDRAW, DSOUND, DINPUT
+# and DINPUT8 that log the program's calls and forward them, a tool to put
+# next to a game on Windows 98 or win98rw; not on the images
+DXLOG := $(B)/dxlog/DDRAW.DLL $(B)/dxlog/DSOUND.DLL $(B)/dxlog/DINPUT.DLL $(B)/dxlog/DINPUT8.DLL
+DXLOGFLAGS := -Os -s -std=gnu11 -march=i486 -Wall -Wextra -Werror -Wno-unused-parameter -shared \
+	-Wl,--kill-at -Itools/dxlog
+$(B)/dxlog/ifaces.c: tools/dxlog/gen.py
+	@mkdir -p $(B)/dxlog
+	python3 tools/dxlog/gen.py $@ $(MINGW) ddraw.h d3d.h dsound.h dinput.h
+$(B)/dxlog/%.DLL: tools/dxlog/dxlog.c tools/dxlog/dxlog.h $(B)/dxlog/ifaces.c tools/dxlog/ddraw.c tools/dxlog/dsound.c tools/dxlog/dinput.c
+	$(MINGW) $(DXLOGFLAGS) $(if $(filter DINPUT8,$*),-DDXLOG_DINPUT8) -o $@ tools/dxlog/dxlog.c $(B)/dxlog/ifaces.c \
+		tools/dxlog/$(if $(filter DINPUT%,$*),dinput,$(shell echo $* | tr A-Z a-z)).c -ldxguid -ldinput8 -luuid -lole32
+dxlog: $(DXLOG)
+
+# Wine's conformance tests for DirectX (docs/directx/winetest.md)
+winetest: images
+	B=$(B) CPU=$(CPU) bash scripts/winetest.sh
+
 # Speed and memory against Windows 98 in QEMU (docs/BENCH.md)
 bench: images
 	B=$(B) CPU=$(CPU) bash scripts/bench.sh
@@ -760,4 +778,4 @@ clean:
 distclean:
 	rm -rf build
 
-.PHONY: all images cpus test hosttest bench clean distclean
+.PHONY: all images cpus test hosttest winetest dxlog bench clean distclean

@@ -49,6 +49,8 @@ Reference and the plan for stages DX-0…DX-10:
 | [directx/hardware.md](directx/hardware.md) | the laptops' video and sound chips: what they can do, which DirectX level |
 | [directx/plan.md](directx/plan.md) | plan by stage, order, what we take from Wine |
 | [directx/files.md](directx/files.md) | DirectX identity (DX-1): version, files, registry keys, COM classes |
+| [directx/dxlog.md](directx/dxlog.md) | the DirectX call logger: what a game asks of DirectX, on Windows 98 |
+| [directx/winetest.md](directx/winetest.md) | Wine's conformance tests for DirectX: running them, the records, Windows 98 runs |
 | [directx/ddraw.md](directx/ddraw.md) | our DDRAW.DLL (DX-2): layers, driver interface, modes, memory, blitters |
 | [directx/d3d.md](directx/d3d.md) | our D3DIM.DLL (DX-6): Direct3D 3–7, DrawPrimitives2, geometry, software rasterizer |
 | [directx/dsound.md](directx/dsound.md) | our DSOUND.DLL (DX-3): the mixer, its integer and MMX kernels, CPU load |

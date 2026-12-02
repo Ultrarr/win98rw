@@ -44,8 +44,8 @@ Not DirectX itself, but nothing below works without it. Several items are
 already next on the Win32 roadmap.
 
 - **Done (PR 49 and the SEH PR):** threads and synchronisation below,
-  without priorities (kept, not used) and with only the program's own
-  code preempted; SEH with RaiseException, RtlUnwind and the
+  with only the program's own code preempted (priorities came with
+  DX-1); SEH with RaiseException, RtlUnwind and the
   unhandled-exception filter.
 - **Threads** inside a process, preemptive (games run sound and loading
   threads and expect them to run while the main thread renders), with
@@ -118,8 +118,17 @@ classes of DDRAW, DSOUND, DPLAYX and DPNET; every DirectX DLL has a
 version resource with the same number (`w32/lib/dxver.rc`). `DSETUP.DLL`,
 `DPLAYX.DLL`, `DPLAY.DLL` and `DPNET.DLL` are in, without a network.
 `COMTEST` creates DirectDraw, DirectSound, DirectPlay and DirectPlay 8
-objects by CLSID. Next: the Wine test harness, the call logger, thread
-priorities.
+objects by CLSID. Wine's conformance tests for ddraw, dsound, d3d8 and
+d3d9 run in CI against a record of how far each gets
+([winetest.md](winetest.md), `make winetest`), and
+`scripts/winetest-ref.sh` runs them on Windows 98. The call logger
+([dxlog.md](dxlog.md), `make dxlog`) logs what a game asks of DirectDraw,
+Direct3D, DirectSound and DirectInput on Windows 98 or win98rw.
+`SetThreadPriority` and `SetPriorityClass` reach the scheduler (vendor
+API 31Dh): when a quantum ends, the ready thread of the highest priority
+runs, and one that has not run for 2 s goes first once, so a busy
+high-priority thread does not stop the others for good. With these,
+DX-1 is done.
 
 - `docs/directx/files.txt`: the file list and versions of the reference
   runtime (directory listing of the reference image), and the registry keys
