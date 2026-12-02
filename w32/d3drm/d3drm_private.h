@@ -417,5 +417,29 @@ HRESULT d3drm_viewport_inverse_transform(struct d3drm_viewport *viewport, D3DVEC
 void d3drm_add_device(IDirect3DRM *d3drm, struct d3drm_device *device);
 void d3drm_remove_device(IDirect3DRM *d3drm, struct d3drm_device *device);
 HRESULT d3drm_tick(IDirect3DRM *d3drm, D3DVALUE delta);
+/* win98rw: pick.c */
+IDirect3DRMFrameArray *d3drm_frame_array_new(unsigned int count, IDirect3DRMFrame3 **frames);
+HRESULT d3drm_viewport_pick(struct d3drm_viewport *viewport, LONG x, LONG y, IDirect3DRMPickedArray **visuals);
+HRESULT d3drm_frame_ray_pick(struct d3drm_frame *frame, struct d3drm_frame *reference, D3DRMRAY *ray,
+        DWORD flags, IDirect3DRMPicked2Array **visuals);
+/* win98rw: shadow.c */
+struct d3drm_shadow
+{
+    struct d3drm_object obj;
+    IDirect3DRMShadow IDirect3DRMShadow_iface;
+    IDirect3DRMShadow2 IDirect3DRMShadow2_iface;
+    IDirect3DRM *d3drm;
+    IUnknown *visual;
+    IDirect3DRMLight *light;
+    D3DVECTOR point, normal;            /* the plane, in world coordinates */
+    DWORD options;
+};
+HRESULT d3drm_shadow_create(struct d3drm_shadow **shadow, IDirect3DRM *d3drm);
+struct d3drm_shadow *d3drm_shadow_from(IUnknown *iface);
+/* win98rw: anim.c */
+HRESULT d3drm_animation_set_time(struct d3drm_animation *animation, D3DVALUE time);
+HRESULT d3drm_animation_set_create(IDirect3DRMAnimationSet2 **set, IDirect3DRM *d3drm);
+HRESULT d3drm_animation_set_load_data(IDirect3DRMAnimationSet2 *set, IDirectXFileData *data,
+        IDirect3DRMFrame3 **roots, DWORD nroots);
 
 #endif /* __D3DRM_PRIVATE_INCLUDED__ */
