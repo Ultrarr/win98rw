@@ -180,7 +180,7 @@ for p in "486 20" "pentium3 64"; do
     rm -f "$mon"
     cat "$logs/$name-cursor.txt" >> "$log"
     for want in "${wants[@]}" 'gdi: accelerator Cirrus Logic CL-GD5446' 'gdi: hardware cursor at ' 'ddraw: chip driver for Cirrus Logic CL-GD5446' \
-        'DXTEST: device Cirrus Logic CL-GD5446' 'DXTEST: PASS' 'D3DTEST: PASS' \
+        'DXTEST: device Cirrus Logic CL-GD5446' 'DXTEST: PASS' 'D3DTEST: PASS' 'OVLTEST: .* drawn by the CPU: PASS' \
         'DXTEST: accelerator set by W98RW_ACCEL=compat: PASS' 'DXTEST: chip driver set by W98RW_DDHAL=0: PASS' \
         'ddraw: Cirrus Logic CL-GD5446 not used (emulation only)' 'ALL TESTS DONE'; do
         grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }

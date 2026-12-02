@@ -196,10 +196,18 @@ static void set_geometry(struct surface *s, DWORD w, DWORD h, const DDPIXELFORMA
     s->lcl.dwFlags |= DDRAWISURF_HASPIXELFORMAT;
 }
 
-static int format_ok(const DDPIXELFORMAT *f)
+/* f: a format a surface with these caps can have; a FourCC only for
+ * overlays the driver shows in it (YUY2 and UYVY: 16 bits a pixel) */
+static int format_ok(DDPIXELFORMAT *f, DWORD caps)
 {
-    if (f->dwFlags & DDPF_FOURCC)
-        return 0;
+    if (f->dwFlags & DDPF_FOURCC) {
+        if (!(caps & DDSCAPS_OVERLAY) || !ovl_format(f))
+            return 0;
+        f->dwFlags = DDPF_FOURCC;
+        f->dwYUVBitCount = 16;
+        f->dwYBitMask = f->dwUBitMask = f->dwVBitMask = f->dwYUVAlphaBitMask = 0;
+        return 1;
+    }
     if (f->dwFlags & DDPF_ZBUFFER)
         return f->dwZBufferBitDepth == 16 || f->dwZBufferBitDepth == 24 || f->dwZBufferBitDepth == 32;
     if (!(f->dwFlags & DDPF_RGB))
@@ -303,15 +311,23 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         if (d.dwFlags & DDSD_PIXELFORMAT) {
             pf = d.ddpfPixelFormat;
             pf.dwSize = sizeof pf;
-            if (!format_ok(&pf))
+            if (!format_ok(&pf, caps))
                 return DDERR_INVALIDPIXELFORMAT;
+            if ((pf.dwFlags & DDPF_FOURCC) && (w & 1))
+                return DDERR_INVALIDPARAMS;     /* YUY2 and UYVY pixels go in pairs */
         } else
             dd_fill_format(&pf, disp.bpp, disp.rmask, disp.gmask, disp.bmask);
         if (!(caps & (DDSCAPS_OFFSCREENPLAIN | DDSCAPS_TEXTURE | DDSCAPS_ZBUFFER | DDSCAPS_3DDEVICE |
                       DDSCAPS_OVERLAY | DDSCAPS_MIPMAP)))
             caps |= DDSCAPS_OFFSCREENPLAIN;
-        if (caps & DDSCAPS_OVERLAY)
-            return DDERR_NOOVERLAYHW;
+        if (caps & DDSCAPS_OVERLAY) {
+            /* the chip shows them from its memory */
+            if (!(ddrv->caps.dwCaps & DDCAPS_OVERLAY))
+                return DDERR_NOOVERLAYHW;
+            if (caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_TEXTURE | DDSCAPS_MIPMAP | DDSCAPS_3DDEVICE | DDSCAPS_ZBUFFER))
+                return DDERR_INVALIDCAPS;
+            caps |= DDSCAPS_VIDEOMEMORY;
+        }
     }
     int nmip = 1;
     if ((caps & DDSCAPS_MIPMAP) && (caps & DDSCAPS_COMPLEX) && !primary) {
@@ -343,6 +359,7 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
     root->desc.ddsCaps = d.ddsCaps;
     root->desc.ddsCaps.dwCaps = caps;
     if (nback) {
+        root->desc.ddsCaps.dwCaps |= DDSCAPS_FRONTBUFFER;     /* the front of any flipping chain */
         root->desc.dwFlags |= DDSD_BACKBUFFERCOUNT;
         root->desc.dwBackBufferCount = (DWORD)nback;
         root->lcl.dwBackBufferCount = (DWORD)nback;
@@ -354,7 +371,7 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
     HRESULT hr;
     if (primary) {
         root->is_primary = 1;
-        root->desc.ddsCaps.dwCaps |= DDSCAPS_VISIBLE | (nback ? DDSCAPS_FRONTBUFFER : 0);
+        root->desc.ddsCaps.dwCaps |= DDSCAPS_VISIBLE;
         if (disp_owned && dd_gbl.dwModeIndex < (DWORD)hel_nmodes() &&
             (hel_mode((int)dd_gbl.dwModeIndex)->wFlags & DDMODEINFO_MODEX))
             root->desc.ddsCaps.dwCaps |= DDSCAPS_MODEX;
@@ -464,6 +481,7 @@ static void dc_release(struct surface *s);
 
 static void surf_free_parts(struct surface *s)
 {
+    ovl_gone(s);
     if ((s->d3d || s->more.dwSurfaceHandle) && d3d_hooks())
         d3d_hooks()->surface_gone(s->d3d, &s->lcl);
     s->d3d = NULL;
@@ -677,6 +695,7 @@ static HRESULT WINAPI s_Unlock(void *This, void *p)
     s->locked = 0;
     TOUCH(s);
     SHOWN(s, NULL);
+    ovl_changed(s, 0);
     return u.ddRVal;
 }
 
@@ -820,6 +839,7 @@ static HRESULT hal_blt(struct surface *d, const RECT *dr, struct surface *s, con
     b.rOrigSrc = b.rSrc;
     ddrv->surf.Blt(&b);
     SHOWN(d, dr);
+    ovl_changed(d, 0);
     return b.ddRVal;
 }
 
@@ -1061,6 +1081,7 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
             return s_Flip(This, target_iface, flags);
         }
     }
+    ovl_changed(f, 1);                  /* an overlay chain: the chip shows the new front buffer */
     TOUCH(f);
     return DD_OK;
 }
@@ -1237,7 +1258,7 @@ static HRESULT WINAPI s_SetSurfaceDesc(void *This, void *desc, DWORD flags)
     DWORD w = (d.dwFlags & DDSD_WIDTH) ? d.dwWidth : s->desc.dwWidth;
     DWORD h = (d.dwFlags & DDSD_HEIGHT) ? d.dwHeight : s->desc.dwHeight;
     DDPIXELFORMAT pf = (d.dwFlags & DDSD_PIXELFORMAT) ? d.ddpfPixelFormat : s->desc.ddpfPixelFormat;
-    if (!w || !h || !format_ok(&pf))
+    if (!w || !h || !format_ok(&pf, 0))
         return DDERR_INVALIDPARAMS;
     LONG pitch = (d.dwFlags & DDSD_PITCH) ? d.lPitch : (LONG)((w * (DWORD)bytes_pp((int)pf.dwRGBBitCount) + 3) & ~3u);
     if (pitch < (LONG)(w * (DWORD)bytes_pp((int)pf.dwRGBBitCount)) || (pitch & 3))
@@ -1473,12 +1494,67 @@ static HRESULT WINAPI s_GetFlipStatus(void *This, DWORD flags)
 
 static HRESULT WINAPI s_Initialize(void *This, void *dd, void *desc) { return DDERR_ALREADYINITIALIZED; }
 static HRESULT WINAPI s_AddOverlayDirtyRect(void *This, RECT *r) { return DDERR_UNSUPPORTED; }
-static HRESULT WINAPI s_EnumOverlayZOrders(void *This, DWORD f, void *ctx, void *cb) { return DDERR_NOTAOVERLAYSURFACE; }
-static HRESULT WINAPI s_GetOverlayPosition(void *This, LONG *x, LONG *y) { return DDERR_NOTAOVERLAYSURFACE; }
-static HRESULT WINAPI s_SetOverlayPosition(void *This, LONG x, LONG y) { return DDERR_NOTAOVERLAYSURFACE; }
-static HRESULT WINAPI s_UpdateOverlay(void *This, RECT *sr, void *d, RECT *dr, DWORD f, DDOVERLAYFX *fx) { return DDERR_NOTAOVERLAYSURFACE; }
-static HRESULT WINAPI s_UpdateOverlayDisplay(void *This, DWORD f) { return DDERR_NOTAOVERLAYSURFACE; }
-static HRESULT WINAPI s_UpdateOverlayZOrder(void *This, DWORD f, void *ref) { return DDERR_NOTAOVERLAYSURFACE; }
+/* overlays (overlay.c); one shows at a time, so the Z order is trivial */
+static int is_overlay(struct surface *s) { return (s->desc.ddsCaps.dwCaps & DDSCAPS_OVERLAY) != 0; }
+
+static HRESULT WINAPI s_EnumOverlayZOrders(void *This, DWORD f, void *ctx, void *cb)
+{
+    DD_LOCK();
+    struct surface *s = surf_from(This, NULL);
+    ALIVE(s);
+    if (!cb)
+        return DDERR_INVALIDPARAMS;
+    return is_overlay(s) || s->is_primary ? DD_OK : DDERR_NOTAOVERLAYSURFACE;
+}
+
+static HRESULT WINAPI s_GetOverlayPosition(void *This, LONG *x, LONG *y)
+{
+    DD_LOCK();
+    struct surface *s = surf_from(This, NULL);
+    ALIVE(s);
+    return ovl_get_position(s, x, y);
+}
+
+static HRESULT WINAPI s_SetOverlayPosition(void *This, LONG x, LONG y)
+{
+    DD_LOCK();
+    struct surface *s = surf_from(This, NULL);
+    ALIVE(s);
+    if (surf_is_lost(s))
+        return DDERR_SURFACELOST;
+    return ovl_set_position(s, x, y);
+}
+
+static HRESULT WINAPI s_UpdateOverlay(void *This, RECT *sr, void *d, RECT *dr, DWORD f, DDOVERLAYFX *fx)
+{
+    DD_LOCK();
+    struct surface *s = surf_from(This, NULL), *ds = d ? surf_from(d, NULL) : NULL;
+    ALIVE(s);
+    if (d && (!ds || !ds->dd))
+        return DDERR_INVALIDPARAMS;
+    if (fx && fx->dwSize != sizeof *fx)
+        return DDERR_INVALIDPARAMS;
+    return ovl_update(s, sr, ds, dr, f, fx);
+}
+
+static HRESULT WINAPI s_UpdateOverlayDisplay(void *This, DWORD f)
+{
+    DD_LOCK();
+    struct surface *s = surf_from(This, NULL);
+    ALIVE(s);
+    if (!is_overlay(s))
+        return DDERR_NOTAOVERLAYSURFACE;
+    ovl_changed(s, 0);
+    return DD_OK;
+}
+
+static HRESULT WINAPI s_UpdateOverlayZOrder(void *This, DWORD f, void *ref)
+{
+    DD_LOCK();
+    struct surface *s = surf_from(This, NULL);
+    ALIVE(s);
+    return is_overlay(s) ? DD_OK : DDERR_NOTAOVERLAYSURFACE;
+}
 static HRESULT WINAPI s_PageLock(void *This, DWORD f) { return DD_OK; }
 static HRESULT WINAPI s_PageUnlock(void *This, DWORD f) { return DD_OK; }
 

@@ -53,6 +53,14 @@ typedef struct _DDHAL_GETFLIPSTATUSDATA {
     HRESULT ddRVal;
     LPDDHALSURFCB_GETFLIPSTATUS GetFlipStatus;
 } DDHAL_GETFLIPSTATUSDATA;
+typedef struct _DDHAL_SETOVERLAYPOSITIONDATA {
+    LPDDRAWI_DIRECTDRAW_GBL lpDD;
+    LPDDRAWI_DDRAWSURFACE_LCL lpDDSrcSurface;
+    LPDDRAWI_DDRAWSURFACE_LCL lpDDDestSurface;
+    LONG lXPos, lYPos;
+    HRESULT ddRVal;
+    LPDDHALSURFCB_SETOVERLAYPOSITION SetOverlayPosition;
+} DDHAL_SETOVERLAYPOSITIONDATA;
 #endif
 
 #define TRACE(...) do { if (dd_trace) dbgout("ddraw: " __VA_ARGS__); } while (0)
@@ -70,6 +78,8 @@ struct dd_driver {
     DDHAL_DDCALLBACKS cb;
     DDHAL_DDSURFACECALLBACKS surf;
     DDHAL_DDPALETTECALLBACKS pal;
+    const DWORD *fourcc;            /* the FourCC formats its overlays take */
+    DWORD nfourcc;
 };
 extern struct dd_driver hel;
 /* the driver the front end calls: a chip driver's table (DX-5) or a hosted
@@ -203,6 +213,10 @@ struct surface {
     DDGAMMARAMP ramp;
     int has_ramp;
     void *d3d;                      /* D3DIM.DLL's texture interface */
+    int ovl_on;                     /* an overlay being shown (overlay.c) */
+    struct surface *ovl_dest;       /* over this primary */
+    DWORD ovl_flags;                /* UpdateOverlay's DDOVER_* */
+    DDOVERLAYFX ovl_fx;
 };
 
 struct palette {
@@ -248,6 +262,17 @@ void desc_to1(DDSURFACEDESC *d, const DDSURFACEDESC2 *s);
 void desc_from1(DDSURFACEDESC2 *d, const DDSURFACEDESC *s);
 struct surface *surf_primary(void);                 /* the visible primary, if any */
 extern const void *surf_vt[SF_NIF];
+
+/* overlay.c */
+int ovl_format(const DDPIXELFORMAT *pf);            /* a FourCC the driver's overlays take */
+void ovl_soft_init(void);                           /* W98RW_DDOVERLAY=soft: the HEL's own */
+HRESULT ovl_update(struct surface *s, const RECT *sr, struct surface *d, const RECT *dr, DWORD flags,
+                   const DDOVERLAYFX *fx);
+HRESULT ovl_set_position(struct surface *s, LONG x, LONG y);
+HRESULT ovl_get_position(struct surface *s, LONG *x, LONG *y);
+void ovl_changed(struct surface *s, int flipped);   /* its pixels changed (flipped: a new front buffer) */
+void ovl_gone(struct surface *s);                   /* destroyed: hidden */
+void ovl_hide_all(void);                            /* a mode change */
 
 /* palette.c */
 HRESULT pal_create(struct ddraw *dd, int ver, DWORD flags, const PALETTEENTRY *e, IDirectDrawPalette **out);

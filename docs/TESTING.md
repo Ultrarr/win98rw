@@ -56,7 +56,8 @@ first line names the build. Each artifact contains:
   (`W98RW_ACCEL=compat`) and DirectDraw on the HEL (`W98RW_DDHAL=0`)
   ([directx/hal.md](directx/hal.md)), after KDRVTEST and ACCTEST
   (`scripts/cursorshot.py` checks the hardware cursor ACCTEST shows in
-  a screenshot taken through the QEMU monitor);
+  a screenshot taken through the QEMU monitor), and OVLTEST with
+  overlays drawn by the CPU (`W98RW_DDOVERLAY=soft`);
 - `ati.img`: ACCTEST and D3DTEST for QEMU's ATI Radeon 7000
   (`-device ati-vga,model=rv100`), whose VGA BIOS has no 8-bit modes, so
   the desktop starts at 16 bits;
