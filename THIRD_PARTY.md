@@ -1,0 +1,115 @@
+# Third-party components
+
+win98rw is GPL-2.0-or-later (see `LICENSE`). This file lists everything
+in the repository, in the build and in the CI images that comes from
+somewhere else, with its license. Third-party files keep their own
+copyright notices and license headers; do not remove or change them.
+
+When you add third-party code, data or a download to the build, add it
+here in the same pull request.
+
+## In the repository
+
+### Wine: Direct3D Retained Mode and the .X file reader
+
+| | |
+|---|---|
+| Where | `w32/d3drm/` (`D3DRM.DLL`) and `w32/d3dxof/` (`D3DXOF.DLL`) |
+| Origin | Wine, `dlls/d3drm`, `dlls/d3dxof` and the headers they use, <https://www.winehq.org/> |
+| License | LGPL-2.1-or-later, text in [`LICENSES/LGPL-2.1.txt`](LICENSES/LGPL-2.1.txt) |
+| Copyright | the Wine authors named in each file: Aaryaman Vasishta, Alexandre Julliard, André Hentschel, Christian Costa, David Adam, Gerold Jens Wucherpfennig, Greg Turner, Ivan Leo Puoti, Patrik Stridvall, Stuart Caie, Vijay Kiran Kamuju |
+
+Files from Wine (changed for win98rw where needed; the header of each
+file says who wrote it):
+
+- `w32/d3drm/`: `d3drm.c`, `d3drm_main.c`, `d3drm_private.h`,
+  `d3drmwin.h`, `device.c`, `face.c`, `frame.c`, `light.c`,
+  `material.c`, `math.c`, `meshbuilder.c`, `rmxfguid.h`, `texture.c`,
+  `viewport.c`, `wine/list.h`
+- `w32/d3dxof/`: `d3dxof.c`, `d3dxof_private.h`, `main.c`, `mszip.c`,
+  `mszip.h`, `parsing.c`
+
+Ours, GPL-2.0-or-later (marked with an SPDX line): `w32/d3drm/anim.c`,
+`pick.c`, `render.c`, `rmlib.c`, `shadow.c`, `wine/debug.h` and
+`d3drm.def`. What is Wine's and what is ours is described in
+[docs/directx/d3drm.md](docs/directx/d3drm.md).
+
+### Terminus Font
+
+| | |
+|---|---|
+| Where | `fonts/ter-u12n.bdf`, `fonts/ter-u16b.bdf`, `fonts/ter-u16n.bdf`, and the `.FON` files the build makes from them (`SYS1251.FON`, `SYS1252.FON`, `OEM866.FON`, `OEM437.FON`) |
+| Origin | Terminus Font 4.48, <https://terminus-font.sourceforge.net/>, cut to our code pages by `tools/bdfsubset.py` |
+| License | SIL Open Font License 1.1, text in [`fonts/OFL.txt`](fonts/OFL.txt) |
+| Copyright | (c) 2010-2019 Dimitar Toshkov Zhekov, Reserved Font Name "Terminus Font" |
+
+The fonts made from Terminus carry names of their own (W98RW System,
+Fixed, Sans, Small, Terminal), as the OFL asks for modified versions.
+Details: [fonts/README.md](fonts/README.md).
+
+### Test media
+
+`tests/video/` (`*.AVI`, `*.MPG`, `*.MP2`, `*.REF`) and
+`tests/video/frames.h` are ours. `scripts/mkvideo.sh` made them with
+FFmpeg's encoders from FFmpeg's built-in test pattern and tone generators;
+no FFmpeg code is in the repository.
+
+## Downloaded by the build
+
+These are not stored in the repository. The scripts fetch pinned
+versions, and some of them end up in the disk images that CI publishes.
+
+| Component | License | Fetched by | Goes into |
+|---|---|---|---|
+| FreeDOS kernel (`KERNEL.SYS`, boot sector), from the fork <https://github.com/RabbitRu/freedos-libretto> at the commit in `scripts/freedos.env` | GPL-2.0-or-later | `scripts/freedos.sh` | the boot floppies and disk images |
+| FreeCOM 0.86 (`COMMAND.COM`), <https://github.com/FDOS/freecom>, release `com086` | GPL-2.0-or-later | `scripts/freedos.sh` | the boot floppies and disk images |
+| Wine 11.0 conformance tests for ddraw, dsound, d3d8 and d3d9, plus `include/wine/test.h` and `include/wine/debug.h`, checked against `tests/wine/SHA256SUMS` | LGPL-2.1-or-later | `scripts/winetest.sh` | the test programs `*_T.EXE` and `wine-hd.img` of `make winetest` |
+
+The source of the FreeDOS kernel and FreeCOM binaries in the images is
+at the pinned commit and release above.
+
+`tests/wine/` itself (`winetest.c`, `support.c`, `compat.h`,
+`include/d3d9on12.h`, the lists) is ours, GPL-2.0-or-later.
+
+## Toolchain
+
+Built from source by `scripts/toolchain.sh` and `scripts/qemu.sh`
+(versions in `scripts/toolchain.env` and `scripts/qemu.env`). They are
+used to build and test win98rw and are not shipped, except for the
+libraries below, which are linked into our binaries.
+
+| Component | License | In our binaries |
+|---|---|---|
+| GCC | GPL-3.0-or-later | `libgcc`, in our binaries, under the GCC Runtime Library Exception 3.1 |
+| binutils | GPL-3.0-or-later | no |
+| MinGW-w64 headers and runtime | mostly public domain, some parts ZPL 2.1 and other permissive licenses (`COPYING.MinGW-w64-runtime.txt` in its sources) | import libraries and GUID libraries (`libkernel32.a`, `libuuid.a`, `libdxguid.a`, ...) in every Win32 binary; the start-up code and `libmingwex` in the programs built without `-nostdlib` (`CONTROL.EXE`, `REGEDIT.EXE`, `DRVINST.EXE`, the DirectX call logger, some test programs) |
+| NASM | BSD-2-Clause | no |
+| QEMU | GPL-2.0 | no (`tools/qprof/qprof.c` is a QEMU plugin of ours) |
+
+## Not included
+
+- No Microsoft files: no Windows 98 binaries, drivers, `GM.DLS` or
+  DirectX runtime, neither in the repository nor in CI artifacts.
+  Windows 98 and vendor drivers are used only locally, for comparison
+  and testing ([docs/CLEANROOM.md](docs/CLEANROOM.md),
+  [docs/BENCH.md](docs/BENCH.md), [docs/TESTING.md](docs/TESTING.md)).
+- Winamp and IrfanView, which win98rw runs, are not distributed with
+  it; you install your own copies ([docs/TESTING.md](docs/TESTING.md)).
+- 86Box is not included; `86box/` holds only our machine profiles.
+
+## Used as references only
+
+The following were read for how something behaves or how a format is
+laid out. None of their code is in win98rw; the code that follows them
+was written by us, and its comments name the source. The rules for
+this are in [docs/CLEANROOM.md](docs/CLEANROOM.md).
+
+| Source | License | What for |
+|---|---|---|
+| Wine conformance tests | LGPL-2.1-or-later | return codes and behaviour the documentation leaves open: DirectDraw, Direct3D, DirectSound, DirectInput, OLE32, QUARTZ, AMSTREAM, USER32 |
+| Wine `mciavi32`, `dplayx.spec`, the MCI sequencer | LGPL-2.1-or-later | details of MCIAVI32 (`w32/mciavi32/mciavi.c`), the DPLAYX exports, MCI sequencer defaults (`w32/winmm/mciseq.c`) |
+| Wine `misc/registry.c` (releases of 1998-2002), "The Windows 95 Registry File Format" by B.D. | LGPL-2.1-or-later; text | the CREG hive format (`common/creg.c`) |
+| FFmpeg decoders (Cinepak, Microsoft Video 1, MS ADPCM, IMA ADPCM, MPEG-1) | LGPL-2.1-or-later | checking our decoders (`w32/msvfw32/cvid.c`, `msvc.c`, `w32/msacm32/codecs.c`) and the expected frames of the tests |
+| Linux sound drivers (`intel8x0`, `es1688`, `es18xx`, `ymfpci`, `pcsp`) | GPL-2.0 | register details of the sound chips (`w32/winmm/ac97.c`, `sb.c`, `kernel/pcspk.c`) |
+| The MultimediaWiki | text | the Cinepak and Microsoft Video 1 formats |
+| ReactOS, Mesa, X.Org, DXVK, d3d8to9 | various | allowed reading material for DirectX ([docs/directx/README.md](docs/directx/README.md)) |

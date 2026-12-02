@@ -87,6 +87,7 @@ is no longer shared.
 | `scripts/` | toolchain, QEMU, FreeDOS, floppy images, running tests, measurements and the profiler (`qprof.sh`), the test videos (`mkvideo.sh`, needs FFmpeg, run by hand) | bash |
 | `86box/` | 86Box profiles for the main laptops | cfg |
 | `docs/` | documentation, see [README.md](README.md) | |
+| `LICENSES/` | license texts of third-party code other than GPL-2.0 (see [../THIRD_PARTY.md](../THIRD_PARTY.md)) | |
 
 ### kernel/
 
