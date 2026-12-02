@@ -55,9 +55,11 @@ for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         for want in 'RESULT: PASS' 'V86TEST: PASS' 'HDTEST: PASS' 'XMSTEST: PASS' 'PICTEST: PASS' 'DPMITEST: PASS' 'dpmi: bad client memory' 'dpmi: bad client memory at c0100ff4 (to be written' 'VMTEST: PASS' 'DOSWTEST: PASS' 'VXDTEST: PASS' 'SBTEST: PASS' 'W32TEST: PASS' 'CONTEST: PASS' 'CRTTEST: PASS' 'NLSTEST: PASS' 'DRVINST: PASS' 'CONTROL: PASS' 'GUITEST: PASS' 'DOSPRMPT: PASS' 'driver testvxd.vxd (registry)' 'SHELL: PASS' 'REGTEST: PASS' 'APPTEST: PASS' 'COMTEST: PASS' 'REGEDIT: PASS' 'W16TEST: PASS' 'SNDTEST: PASS' 'DSTEST: PASS' 'DSTEST: mixer forced by W98RW_DSCPU=pentium: PASS' 'RECTEST: PASS' 'DITEST: PASS' 'DXTEST: PASS' 'DXTEST: blitters forced by W98RW_DDCPU=pentium: PASS' 'D3DTEST: PASS' 'D3DTEST: pixel loops forced by W98RW_D3DSPAN=generic: PASS' 'D3D8TEST: PASS' 'D3D9TEST: PASS' 'RMTEST: PASS' 'AVITEST: PASS' 'registry: SYSTEM.DAT' 'ALL TESTS DONE'; do
             grep -q "$want" "$log" || ok=0
         done
-        # the tones SNDTEST played, in QEMU's recording of the card
+        # the tones SNDTEST played, in QEMU's recording of the card, and
+        # the sound of AVITEST's MCI plays (CVID.AVI 660 Hz, RLE.AVI 550 Hz;
+        # MSVC.AVI's 880 Hz adds to SNDTEST's)
         wav="${log%.log}.wav"
-        python3 "$root/scripts/wavcheck.py" "$wav" 1000:400 500:500 750:400 440:400 440+1500:300 880:300 2000:450 1200:200 1400:400 >> "$log" 2>&1 || ok=0
+        python3 "$root/scripts/wavcheck.py" "$wav" 1000:400 500:500 750:400 440:400 440+1500:300 880:300 2000:450 1200:200 660:600 550:500 1400:400 >> "$log" 2>&1 || ok=0
         if [[ $rc -eq 1 && $ok -eq 1 ]]; then
             echo "PASS $name (${ms} ms)"; passed=$((passed + 1))
         else
