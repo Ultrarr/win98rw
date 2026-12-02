@@ -293,4 +293,4 @@ Left:
   [../THIRD_PARTY.md](../THIRD_PARTY.md) lists it.
 - **Third-party benchmarks** (3DMark, PCMark) are measured on the Pentium
   MMX profile only.
-- **Documentation** is in English ([README.md](README.md)).
+- **Documentation** is in English, except the comparison with Windows 98 in Russian ([README.md](README.md)).
