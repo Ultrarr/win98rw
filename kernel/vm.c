@@ -563,6 +563,7 @@ void vm_irq0(struct regs *r)
         dpmi_preempt(r);            /* threads of the DPMI client */
     struct vm *v = vm_cur;
     vtd_ms();                       /* keeps the system clock going */
+    pcspk_timer();
     /* Every VM's timer runs in real time, as with VTD in 9x: a VM that is
      * not running collects its ticks and gets them when it runs again
      * (at most TICK_BACKLOG, so a long wait does not turn into a burst). */
@@ -615,6 +616,7 @@ void vm_irq_kernel(u32 irq)
 {
     if (irq == 0) {
         vtd_ms();
+        pcspk_timer();
         for (u32 i = 0; i < MAX_VMS; i++) {
             struct vm *w = &vms[i];
             if (alive(w) && vtd_tick(w) && w->tick_pending < TICK_BACKLOG)
