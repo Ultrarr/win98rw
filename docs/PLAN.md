@@ -78,7 +78,10 @@ Done:
 Left:
 
 - [ ] VCPI; DPMI in VMs other than VM 1 (needs clients at IOPL 0 to
-  virtualise their I/O); several DPMI clients
+  virtualise their I/O); several DPMI clients. Today the host takes one
+  client, and while the desktop runs that client is `W32RUN`: a DOS/4GW
+  game cannot start then, neither in a DOS window nor from a Win32
+  program (`enter_pm` in `kernel/dpmi.c`)
 - [ ] Graphics VMs in the background (full VGA state save)
 
 ## Stage 3. VxD drivers
@@ -86,8 +89,9 @@ Left:
 Done:
 
 - LE loader, INT 20h dynamic links patched in place, the VMM service
-  table with Windows 98 numbering (an unknown service is logged by name
-  and returns CF), VM control blocks and life cycle messages, V86 and PM
+  table with Windows 98 numbering: about 125 of its 446 numbers are
+  implemented, an unknown service is logged by name and returns CF
+  (`kernel/vmm.c`, names in `kernel/vmmsvc.h`), VM control blocks and life cycle messages, V86 and PM
   APIs; `tools/mkvxd.py` builds our own VxDs from ELF (#7, #8, #10, #39).
 - Built into the kernel instead of the Windows 98 ones: VPICD and VDMAD
   (#9), CONFIGMG and MMDEVLDR (#11), VXDLDR and V86MMGR (#33), VDD with
@@ -152,6 +156,11 @@ Left:
 
 - [ ] Starting a PE straight from the DOS command line (without `W32RUN`)
 - [ ] Waitable timers
+- [ ] Memory protection and paging: `VirtualProtect` changes nothing (all
+  pages of a program are writable, no `PAGE_GUARD`); there is no swap
+  file (`GlobalMemoryStatus` reports none); program images and file
+  mappings are read into memory whole when loaded or viewed, not paged
+  in from the file
 - [ ] PCMark2002's HDD test: it finds the disk, then stops
 - [ ] A more compact registry tree (a full 1 MB SYSTEM.DAT takes about as
   much heap)
