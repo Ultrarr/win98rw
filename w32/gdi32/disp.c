@@ -508,8 +508,8 @@ static void cursor_draw(void)
 /* USER32 moves, shows and hides the cursor through this */
 EXPORT void WINAPI W98RW_GdiCursor(int x, int y, int show)
 {
-    if (!screen_ready)
-        return;
+    if (!screen_ready || (cur_hw && x == cur_x && y == cur_y && show == cur_on))
+        return;                     /* USER32 calls this on every SendMessage */
     if (cur_drawn && (x != cur_x || y != cur_y || !show))
         cursor_hide();
     cur_x = x; cur_y = y; cur_on = show;

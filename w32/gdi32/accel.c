@@ -311,6 +311,7 @@ EXPORT const struct w98rw_accel *WINAPI W98RW_DispAccel(void)
 
 static int cur_loaded;              /* the image is in the card, shifted by cur_sx, cur_sy */
 static int cur_sx, cur_sy;
+static int cur_x, cur_y, cur_show;  /* what the chip was last told */
 
 /* masks shifted left by sx and up by sy (a cursor partly off the top or
  * left edge: the chips take only positions >= 0) */
@@ -332,6 +333,8 @@ int accel_cursor(const u8 *andm, const u8 *xorm, int x, int y, int show)
 {
     if (!accel_on || drv_on || !ops.cur_load)
         return 0;
+    if (cur_loaded && x == cur_x && y == cur_y && show == cur_show)
+        return 1;                   /* USER32 calls this often (SendMessage): no port I/O then */
     int sx = x < 0 ? -x : 0, sy = y < 0 ? -y : 0;
     if (sx > 31 || sy > 31)
         show = 0, sx = sy = 0;
@@ -347,6 +350,7 @@ int accel_cursor(const u8 *andm, const u8 *xorm, int x, int y, int show)
         cur_loaded = 1; cur_sx = sx; cur_sy = sy;
     }
     ops.cur_set(x + sx, y + sy, show);
+    cur_x = x; cur_y = y; cur_show = show;
     unlock();
     return 1;
 }
