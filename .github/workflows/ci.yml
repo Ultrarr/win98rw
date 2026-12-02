@@ -21,7 +21,7 @@ jobs:
   # below its own, where its loader must refuse to start, and is measured
   # on its own CPU's profile (486, Pentium MMX, Pentium III; QEMU has no
   # Crusoe). The 486 build's other groups of runs (scripts/test-qemu.sh
-  # TESTS=: the other sound chips, the chip drivers, the system disk) and
+  # TEST_GROUPS=: the other sound chips, the chip drivers, the system disk) and
   # Wine's tests run in jobs of their own next to it.
   build-test:
     name: build-test (${{ matrix.name }})
@@ -89,7 +89,7 @@ jobs:
           key: freedos-${{ hashFiles('scripts/freedos.env', 'scripts/freedos.sh') }}
 
       - name: Build and boot-test in QEMU
-        run: docker run --rm -v "$PWD:/src" -w /src -e "TESTS=${{ matrix.tests }}" win98rw-tools make CPU=${{ matrix.cpu }} test
+        run: docker run --rm -v "$PWD:/src" -w /src -e "TEST_GROUPS=${{ matrix.tests }}" win98rw-tools make CPU=${{ matrix.cpu }} test
 
       # Wine's conformance tests for DirectX (docs/directx/winetest.md), on
       # the 486 build (the sources of the pinned Wine release are cached),

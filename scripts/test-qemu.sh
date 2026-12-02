@@ -15,7 +15,7 @@
 # CPU=pmmx or CPU=p2 tests those builds (B=dir, scripts/cpu.sh): only on
 # the profiles whose CPU can run them, and once more on the CPU just below,
 # where the loader must refuse to start (exit code 9).
-# TESTS= picks groups of runs (default all): "main" the boot with all
+# TEST_GROUPS= picks groups of runs (default all): "main" the boot with all
 # the tests on each profile and the refusal on the CPU below, "sound" the
 # other sound chips, the PC speaker and recording, "video" the Cirrus and
 # ATI chip drivers, "system" the system disk; CI runs them in parallel jobs.
@@ -23,8 +23,8 @@ set -uo pipefail
 qemu=${QEMU:-qemu-system-i386}
 repeat=${REPEAT:-1}
 profiles=${PROFILES:-}
-groups=" ${TESTS:-main sound video system} "
-want() { [[ $groups == *" $1 "* ]]; }   # a group of TESTS
+groups=" ${TEST_GROUPS:-main sound video system} "
+want() { [[ $groups == *" $1 "* ]]; }   # a group of TEST_GROUPS
 "$qemu" --version | head -1
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$root/scripts/cpu.sh"
@@ -380,4 +380,7 @@ if [[ -n $older ]] && want main; then
     fi
 fi
 echo "SUMMARY: $summary"
+# a group name that matches nothing (or a TEST_GROUPS that lost its value)
+# must not pass with nothing run
+[[ -z ${summary// /} ]] && { echo "FAIL: no runs (TEST_GROUPS=$groups)"; fail=1; }
 exit $fail

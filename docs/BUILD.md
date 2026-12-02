@@ -72,8 +72,8 @@ CI runs one job per build (`.github/workflows/ci.yml`):
 | Pentium MMX | Pentium MMX, Pentium III | 486 | Pentium MMX |
 | Pentium II/Crusoe | Pentium III (QEMU has no Crusoe) | Pentium MMX | Pentium III |
 
-The other groups of runs of `scripts/test-qemu.sh` (`TESTS=sound`: the
-other sound chips, the PC speaker, recording; `TESTS="video system"`:
+The other groups of runs of `scripts/test-qemu.sh` (`TEST_GROUPS=sound`: the
+other sound chips, the PC speaker, recording; `TEST_GROUPS="video system"`:
 the chip drivers and the system disk) and Wine's tests run on the 486
 build only, in two more jobs next to these. Each build is measured on
 its own CPU only; `PROFILES=` measures it on others by hand.

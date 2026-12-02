@@ -325,6 +325,6 @@ and publishes `bench-results` ([BENCH.md](BENCH.md)). It does this in one
 job per CPU build (486, `pmmx`, `p2`), with the artifacts of the other two
 named `win98rw-images-pmmx`, `bench-results-pmmx` and so on
 ([BUILD.md](BUILD.md)). These jobs run only the main group of
-`scripts/test-qemu.sh` (`TESTS=main`); two more jobs build the 486 build
-and run its other groups (`TESTS=sound`, `TESTS="video system"`, the
+`scripts/test-qemu.sh` (`TEST_GROUPS=main`); two more jobs build the 486 build
+and run its other groups (`TEST_GROUPS=sound`, `TEST_GROUPS="video system"`, the
 latter with `make winetest`) in parallel.
