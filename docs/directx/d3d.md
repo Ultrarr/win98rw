@@ -285,6 +285,29 @@ dropped at any time and is rebuilt on the next use.
   log2 is approximated from the float's exponent and mantissa (an error
   under 0.09 of a level).
 
+Where Windows 98 (DirectX 8.1 runtime, its software RGB device) was
+seen to behave otherwise:
+
+- It lists no Ramp device; we keep ours for DX3/5 programs that ask for
+  it.
+- Its RGB device draws to an 8-bit target without looking at the
+  surface's palette; ours takes the nearest palette entry.
+- Its software device refuses to draw with a managed texture
+  (`DDERR_NOTEXTUREHW`); ours draws it like any system memory texture.
+- It reports vertex blend matrices but `DrawPrimitive` with
+  `D3DFVF_XYZB1` vertices fails (`E_FAIL`); ours blends.
+- It does not report `D3DDEVCAPS_DRAWPRIMITIVES2` or a W buffer on the
+  RGB device.
+- Its texture modulation rounds down (white times a full-red texel is
+  `F70000` on a 565 target); ours gives `FF0000`.
+- Its DX7 RGB device keeps whole frames of commands and draws them
+  later (a lock of the target or the end of the buffer flushes them);
+  ours draws during the call.
+
+The rest of D3DTEST (clip planes, texgen, texture matrices, mipmaps,
+`WRAP0`, LOD bias, stencil, the DX3/5/6 interfaces) gives the same
+pixels there, apart from that rounding.
+
 ## What is not there yet
 
 - MMX in the loops other than the bilinear filter (see above), and the
@@ -330,7 +353,7 @@ Windows 98's own software devices is still to be made.
 ## Test
 
 `D3DTEST /T` (in `test.img`, on three QEMU profiles, a second time with
-`W98RW_D3DSPAN=generic`): about 800 checks. Interfaces and enumeration of
+`W98RW_D3DSPAN=generic`): about 1,300 checks. Interfaces and enumeration of
 all versions; a DX7 device on a system memory target with a Z buffer:
 clear, a triangle and its corners by the fill rule, two triangles with a
 shared edge under additive blending, Gouraud and flat shading, Z test, a
@@ -362,3 +385,12 @@ measurements: small Gouraud triangles with Z, filling a 640x480 screen
 with a perspective-correct texture, transformed and lit triangles.
 Without `/T`, after the checks a textured cube spins for 8 seconds in
 640x480x16 (full screen, flip).
+
+`/S` runs only the measurements; `/Q` times them by the TSC instead of
+`GetTickCount` (under QEMU's `-icount` the TSC counts virtual
+nanoseconds, and Windows 98's tick count lags behind under load). On
+Windows 98 D3DTEST logs a failed check and goes on (on win98rw the first
+failure ends the run), and the checks of what we chose to do differently
+become notes: the Ramp device, the 8-bit target checks, drawing with
+managed textures, vertex blending when the caps report no blend
+matrices.
