@@ -4,7 +4,7 @@
  *
  * Written from the register descriptions in the free drivers (Linux
  * include/video/neomagic.h and drivers/video/fbdev/neofb.c, GPL; X.org
- * xf86-video-neomagic, neo_2200.c, MIT licence) as descriptions of the
+ * xf86-video-neomagic, neo_2200.c, neo_cursor.c, MIT licence) as descriptions of the
  * hardware; no vendor driver code was looked at. No emulator in CI has
  * these chips: accel.c's check at start-up keeps what does not draw as it
  * should away from the screen, and chiptest checks this file against a
@@ -28,12 +28,27 @@
  * found the engine copies some of those wrong near the ends of the lines.
  * Fills and copies at 8 and 16 bpp, copies at 24 bpp as bytes.
  *
+ * The hardware cursor (64x64), at 1000h in the same registers:
+ *   1000 CURSCNTL 1 shown, 1004 CURSX, 1008 CURSY
+ *   100C CURSBGCOLOR, 1010 CURSFGCOLOR: 00BBGGRRh
+ *   1014 CURSMEMPOS where the image is, in KiB: bits 0-3 in 8-11, bits
+ *        4-11 in 0-7
+ * The image: 64 rows of 16 bytes, two planes of 8 bytes, the leftmost
+ * pixel in bit 7. With A the first plane and B the second, B = 0, A = 0
+ * is transparent, B = 1 A = 0 the foreground colour (white), B = 1 A = 1
+ * the background (black); X.org never uses B = 0 A = 1, which is taken
+ * as the inverted screen (to be checked). So B = NOT AND and A = NOT
+ * (AND XOR XOR). 1 KiB below the end of the memory. The chip cannot place
+ * it on a stretched panel (GR25 bits 1-2, a 640x480 mode on the C1X's
+ * 1024x480 screen): GDI draws it then.
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
 #pragma GCC optimize("Os")
 
 #ifndef CHIP_HOST                   /* chiptest models the ports and the engine */
 static inline void outb_(u16 p, u8 v) { __asm__ volatile("outb %0, %w1" :: "a"(v), "Nd"(p)); }
+static inline u8 inb_(u16 p) { u8 v; __asm__ volatile("inb %w1, %0" : "=a"(v) : "Nd"(p)); return v; }
 #define chip_written(r) ((void)0)
 #endif
 
@@ -45,6 +60,12 @@ static inline void outb_(u16 p, u8 v) { __asm__ volatile("outb %0, %w1" :: "a"(v
 #define SRCSTART    0x24
 #define DSTSTART    0x2C
 #define XYEXT       0x30
+#define CURSCNTL    0x1000
+#define CURSX       0x1004
+#define CURSY       0x1008
+#define CURSBGCOLOR 0x100C
+#define CURSFGCOLOR 0x1010
+#define CURSMEMPOS  0x1014
 
 #define LINEAR      0x80000000u
 #define COPY        0x000C0000u
@@ -53,6 +74,7 @@ static inline void outb_(u16 p, u8 v) { __asm__ volatile("outb %0, %w1" :: "a"(v
 static volatile u32 *regs;
 
 static void wr(u32 r, u32 v) { regs[r / 4] = v; chip_written(r); }
+static u8 gr(u8 i) { outb_(0x3CE, i); return inb_(0x3CF); }
 static int n_busy(void) { return regs[BLTSTAT / 4] & 1; }
 
 static void idle(void)
@@ -128,6 +150,35 @@ static BOOL n_copy(DWORD doff, DWORD dpitch, DWORD soff, DWORD spitch, int bypp,
     return TRUE;
 }
 
+static u32 cur_at;
+
+static void n_cur_load(u8 *img, const u8 *andm, const u8 *xorm)
+{
+    for (int y = 0; y < 64; y++)
+        for (int i = 0; i < 8; i++) {
+            int in = y < 32 && i < 4;
+            u8 an = in ? andm[y * 4 + i] : 0xFF, xo = in ? xorm[y * 4 + i] : 0;
+            img[y * 16 + i] = (u8)~(an ^ xo);
+            img[y * 16 + 8 + i] = (u8)~an;
+        }
+    wr(CURSBGCOLOR, 0);
+    wr(CURSFGCOLOR, 0xFFFFFF);
+    u32 k = cur_at >> 10;
+    wr(CURSMEMPOS, (k & 0xF) << 8 | (k >> 4 & 0xFF));
+}
+
+static int n_cur_set(int x, int y, int show)
+{
+    if (show && (gr(0x25) & 0x06)) {
+        wr(CURSCNTL, 0);            /* a stretched panel */
+        return 0;
+    }
+    wr(CURSX, (u32)x);
+    wr(CURSY, (u32)y);
+    wr(CURSCNTL, show ? 1 : 0);
+    return 1;
+}
+
 int neomagic_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o)
 {
     if (p->vendor != 0x10C8)
@@ -145,7 +196,7 @@ int neomagic_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_
         return 0;
     outb_(0x3CE, 0x09);
     outb_(0x3CF, 0x26);             /* unlock the extended registers */
-    regs = kdrv_map(mmio, 4096, 0);
+    regs = kdrv_map(mmio, 8192, 0);
     if (!regs)
         return 0;
     strncpy_(a->name, name, sizeof a->name);
@@ -156,6 +207,10 @@ int neomagic_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_
     a->max_h = 0xFFFF;
     a->max_pitch = 0xFFFF;
     a->vram_size = vram;
+    cur_at = vram - 1024;
+    o->cur_off = cur_at;
+    o->cur_load = n_cur_load;
+    o->cur_set = n_cur_set;
     o->fill = n_fill;
     o->copy = n_copy;
     o->busy = n_busy;

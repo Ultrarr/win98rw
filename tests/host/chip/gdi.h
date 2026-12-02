@@ -39,6 +39,9 @@ struct accel_ops {
     BOOL (*copy)(DWORD doff, DWORD dpitch, DWORD soff, DWORD spitch, int bypp, int w, int h, DWORD flags, DWORD key);
     int (*busy)(void);
     void (*ready)(u8 *vram);
+    u32 cur_off;
+    void (*cur_load)(u8 *img, const u8 *andm, const u8 *xorm);
+    int (*cur_set)(int x, int y, int show);
 };
 void *kdrv_map(u32 phys, u32 size, u32 cache);
 u32 vbe_vram_bytes(void);

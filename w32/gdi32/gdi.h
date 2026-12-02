@@ -83,10 +83,11 @@ struct accel_ops {
      * pixel in bit 7, as a Windows cursor: AND 1 XOR 0 transparent, 1 1
      * the screen inverted, 0 0 black, 0 1 white; what the chip has past
      * 32x32 is transparent. cur_set: the image's top left (x, y >= 0) and
-     * whether it shows. */
+     * whether it shows; 0 if the chip cannot show it in this mode (GDI
+     * draws it then). */
     u32 cur_off;
     void (*cur_load)(u8 *img, const u8 *andm, const u8 *xorm);
-    void (*cur_set)(int x, int y, int show);
+    int (*cur_set)(int x, int y, int show);
 };
 int cirrus_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
 int radeon_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);

@@ -146,11 +146,12 @@ static void c_cur_load(u8 *img, const u8 *andm, const u8 *xorm)
     sr(0x13, 0x38);
 }
 
-static void c_cur_set(int x, int y, int show)
+static int c_cur_set(int x, int y, int show)
 {
     outw_(0x3C4, (u16)(0x10 | (x & 7) << 5 | (x >> 3) << 8));
     outw_(0x3C4, (u16)(0x11 | (y & 7) << 5 | (y >> 3) << 8));
     sr(0x12, (u8)((sr_get(0x12) & ~0x07) | (show ? 0x01 : 0)));
+    return 1;
 }
 
 int cirrus_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o)
