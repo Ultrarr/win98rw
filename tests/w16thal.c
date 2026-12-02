@@ -1,28 +1,115 @@
-/* W16THAL.DLL - the 32-bit half of W16TEST.DRV's DirectDraw HAL, as a
- * Windows 98 display driver's HAL DLL is made (docs/cleanroom/ddhal.md):
- * DriverInit gets a 16:16 pointer to memory shared with the 16-bit
- * driver, converts it with KERNEL32's MapSL and writes the addresses of
- * its callbacks there. The callbacks count their calls for W16TEST.
+/* W16THAL.DLL - the 32-bit half of the test drivers' DirectDraw HAL
+ * (W16TEST.DRV and W16DISP.DRV), made as a Windows 98 display driver's
+ * HAL DLL is made (docs/cleanroom/ddhal.md): DriverInit gets a 16:16
+ * pointer to memory shared with the 16-bit driver, converts it with
+ * KERNEL32's MapSL and writes the addresses of its callbacks there:
+ * CreateSurface, Blt, Lock, WaitForVerticalBlank, GetBltStatus.
+ * Blt really fills and copies 8-bit surfaces (the memory "screen" of
+ * W16DISP.DRV); every callback counts its calls for the tests.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
+#include <ddraw.h>
+#include <ddrawi.h>
 
-static DWORD calls;
+#define HANDLED 1                       /* DDHAL_DRIVER_HANDLED */
+#define NOTHANDLED 0
 
-/* DDHAL_CREATESURFACEDATA: ddRVal at 16 */
-static DWORD WINAPI create_surface(DWORD *d)
+/* calls: CreateSurface +1, Blt +0x100 (W16TEST checks the sum);
+ * fills, copies, locks, vertical blank waits, status queries */
+static DWORD calls, n_fill, n_copy, n_lock, n_vb, n_status;
+
+static DWORD WINAPI create_surface(LPDDHAL_CREATESURFACEDATA d)
 {
     calls++;
-    d[4] = 0;
-    return 1;                       /* DDHAL_DRIVER_HANDLED */
+    d->ddRVal = DD_OK;
+    return HANDLED;
 }
 
-static DWORD WINAPI blt(DWORD *d)
+static BYTE *at(LPDDRAWI_DDRAWSURFACE_LCL l, LONG x, LONG y)
+{
+    return (BYTE *)l->lpGbl->fpVidMem + y * l->lpGbl->lPitch + x;
+}
+
+/* colour fills and plain copies of the same size, nothing else */
+static DWORD WINAPI blt(LPDDHAL_BLTDATA d)
 {
     calls += 0x100;
-    return 1;
+    LPDDRAWI_DDRAWSURFACE_LCL dl = d->lpDDDestSurface, sl = d->lpDDSrcSurface;
+    if (!dl)
+        return HANDLED;                 /* W16TEST's call with empty data */
+    RECTL r = d->rDest;
+    LONG w = r.right - r.left, h = r.bottom - r.top;
+    if (w <= 0 || h <= 0)
+        return NOTHANDLED;
+    if (d->dwFlags & DDBLT_COLORFILL) {
+        BYTE c = (BYTE)d->bltFX.dwFillColor;
+        for (LONG y = 0; y < h; y++) {
+            BYTE *p = at(dl, r.left, r.top + y);
+            for (LONG x = 0; x < w; x++)
+                p[x] = c;
+        }
+        n_fill++;
+    } else if (sl && (d->dwFlags & DDBLT_ROP) && d->bltFX.dwROP == SRCCOPY &&
+               !(d->dwFlags & (DDBLT_KEYSRCOVERRIDE | DDBLT_KEYDESTOVERRIDE | DDBLT_KEYSRC | DDBLT_KEYDEST)) &&
+               d->rSrc.right - d->rSrc.left == w && d->rSrc.bottom - d->rSrc.top == h) {
+        int up = sl == dl && d->rSrc.top < r.top;   /* overlapping: bottom up */
+        for (LONG i = 0; i < h; i++) {
+            LONG y = up ? h - 1 - i : i;
+            BYTE *p = at(dl, r.left, r.top + y);
+            const BYTE *q = at(sl, d->rSrc.left, d->rSrc.top + y);
+            if (p < q)
+                for (LONG x = 0; x < w; x++)
+                    p[x] = q[x];
+            else
+                for (LONG x = w; x-- > 0;)
+                    p[x] = q[x];
+        }
+        n_copy++;
+    } else
+        return NOTHANDLED;
+    d->ddRVal = DD_OK;
+    return HANDLED;
+}
+
+/* as a real driver: waits for its accelerator (never busy here) and lets
+ * DirectDraw compute the pointer */
+static DWORD WINAPI lock(LPDDHAL_LOCKDATA d)
+{
+    n_lock++;
+    d->ddRVal = DD_OK;
+    return NOTHANDLED;
+}
+
+/* DDHAL_WAITFORVERTICALBLANKDATA (lpDD, dwFlags, bIsInVB, hEvent, ddRVal,
+ * ...), and DDHAL_GETBLTSTATUSDATA below: mingw-w64's ddrawi.h does not
+ * define them */
+static DWORD WINAPI wait_vb(DWORD *d)
+{
+    n_vb++;
+    d[2] = TRUE;
+    d[4] = DD_OK;
+    return HANDLED;
+}
+
+/* DDHAL_GETBLTSTATUSDATA (lpDD, lpDDSurface, dwFlags, ddRVal, ...) */
+static DWORD WINAPI blt_status(DWORD *d)
+{
+    n_status++;
+    d[3] = DD_OK;
+    return HANDLED;
 }
 
 __declspec(dllexport) DWORD WINAPI W16THAL_Calls(void) { return calls; }
+
+/* fills, copies, locks, vertical blank waits and status queries */
+__declspec(dllexport) void WINAPI W16THAL_Counts(DWORD *out)
+{
+    out[0] = n_fill;
+    out[1] = n_copy;
+    out[2] = n_lock;
+    out[3] = n_vb;
+    out[4] = n_status;
+}
 
 __declspec(dllexport) DWORD WINAPI DriverInit(DWORD context)
 {
@@ -33,6 +120,9 @@ __declspec(dllexport) DWORD WINAPI DriverInit(DWORD context)
         return 0;
     shared[0] = (DWORD)create_surface;
     shared[1] = (DWORD)blt;
+    shared[2] = (DWORD)lock;
+    shared[3] = (DWORD)wait_vb;
+    shared[4] = (DWORD)blt_status;
     return 1;
 }
 

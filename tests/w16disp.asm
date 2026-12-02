@@ -1,0 +1,373 @@
+; W16DISP.DRV - a minimal Windows 98 style display minidriver in NE
+; format, written by hand, for the automatic tests: GDI32 enables it as
+; the screen (W98RW_DISPLAY=W16DISP.DRV) and DDRAW.DLL finds its
+; DirectDraw HAL through the escapes (docs/cleanroom/ddhal.md). The
+; "screen" is 640x480x8 in ordinary memory (a GlobalAlloc block), with
+; 512 KiB of "video memory" after it as the HAL's heap; the drawing
+; functions jump straight to DIBENG, Enable and Control are its own.
+; The 32-bit half of the HAL is W16THAL.DLL.
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+        cpu     386
+        bits    16
+
+CODE_AT equ     200h
+DATA_AT equ     800h
+NONRES_AT equ   1000h
+
+SCREEN  equ     640 * 480
+VRAM    equ     SCREEN + 512 * 1024
+
+; ---------------------------------------------------------------- header
+        section hdr start=0
+        db      'MZ'
+        times   3Ah db 0
+        dd      ne
+ne:     db      'NE', 5, 10
+        dw      enttab - ne, enttab_end - enttab
+        dd      0
+        dw      8301h                   ; DLL, single data
+        dw      2                       ; automatic data segment
+        dw      400h, 0                 ; heap, stack
+        dw      libmain, 1              ; CS:IP
+        dd      0                       ; SS:SP
+        dw      2, 2                    ; segments, modules
+        dw      nonres_end - nonres
+        dw      segtab - ne, resnames - ne, resnames - ne
+        dw      modref - ne, impnames - ne
+        dd      NONRES_AT
+        dw      0, 4, 0
+        db      2, 0
+        dw      0, 0, 0, 030Ah
+
+segtab: dw      CODE_AT >> 4, code_end, 0D50h, code_end
+        dw      DATA_AT >> 4, data_end, 0C51h, data_end
+
+resnames:
+        db      7, 'DISPLAY'
+        dw      0
+        db      0
+
+modref: dw      kernel_name - impnames, dibeng_name - impnames
+impnames:
+        db      0
+kernel_name:
+        db      6, 'KERNEL'
+dibeng_name:
+        db      6, 'DIBENG'
+
+; entries: 1 BitBlt, 2 ColorInfo, 3 Control, 4 Disable, 5 Enable,
+; 6-9 none, 10 RealizeObject, 11-13 none, 14 ExtTextOut
+enttab: db      5, 0FFh
+        db      3, 0CDh, 3Fh, 1
+        dw      bitblt
+        db      3, 0CDh, 3Fh, 1
+        dw      colorinfo
+        db      3, 0CDh, 3Fh, 1
+        dw      control
+        db      3, 0CDh, 3Fh, 1
+        dw      disable
+        db      3, 0CDh, 3Fh, 1
+        dw      enable
+        db      4, 0
+        db      1, 0FFh
+        db      3, 0CDh, 3Fh, 1
+        dw      realize
+        db      3, 0
+        db      1, 0FFh
+        db      3, 0CDh, 3Fh, 1
+        dw      exttextout
+        db      0
+enttab_end:
+
+; --------------------------------------------------------- code segment
+        section code start=CODE_AT vstart=0
+
+%macro  prologue 0
+        mov     ax, ds
+        nop
+        inc     bp
+        push    bp
+        mov     bp, sp
+        push    ds
+        mov     ds, ax
+%endmacro
+%macro  epilogue 1
+        pop     ds
+        pop     bp
+        dec     bp
+        retf    %1
+%endmacro
+
+libmain:
+        mov     [hinst], di
+        mov     ax, 1
+        retf
+
+; the drawing functions are DIBENG's
+bitblt: jmp     0:0FFFFh
+fix_bitblt equ $ - 4
+colorinfo:
+        jmp     0:0FFFFh
+fix_colorinfo equ $ - 4
+disable:
+        jmp     0:0FFFFh
+fix_disable equ $ - 4
+realize:
+        jmp     0:0FFFFh
+fix_realize equ $ - 4
+exttextout:
+        jmp     0:0FFFFh
+fix_text equ $ - 4
+
+; UINT Enable(lpDevice, wStyle, lpDeviceType, lpOutputFile, lpData)
+enable: prologue
+        push    si
+        push    di
+        les     di, [bp + 20]           ; lpDevice
+        test    word [bp + 18], 1       ; InquireInfo: a GDIINFO
+        jz      .device
+        mov     cx, 110 / 2
+        xor     ax, ax
+        push    di
+        rep     stosw
+        pop     di
+        mov     word [es:di + 0], 400h  ; dpVersion
+        mov     word [es:di + 2], 1     ; DT_RASDISPLAY
+        mov     word [es:di + 4], 208   ; size in mm
+        mov     word [es:di + 6], 156
+        mov     word [es:di + 8], 640
+        mov     word [es:di + 10], 480
+        mov     word [es:di + 12], 8    ; bits per pixel
+        mov     word [es:di + 14], 1    ; planes
+        mov     word [es:di + 24], 256  ; colours
+        mov     word [es:di + 26], 30h  ; dpDEVICEsize: a DIBENGINE
+        mov     ax, 6Eh
+        jmp     .out
+.device:                                ; EnableDevice: the "screen"
+        push    word 40h                ; GlobalAlloc(GMEM_ZEROINIT, VRAM)
+        push    dword VRAM
+        call    0:0FFFFh
+fix_galloc equ $ - 4
+        or      ax, ax
+        jz      .out
+        mov     [fbsel], ax
+        push    ax                      ; GetSelectorBase: the flat address
+        call    0:0FFFFh
+fix_gsb equ $ - 4
+        mov     [fbbase], ax
+        mov     [fbbase + 2], dx
+        les     di, [bp + 20]
+        mov     cx, 30h / 2
+        xor     ax, ax
+        push    di
+        rep     stosw
+        pop     di
+        mov     word [es:di + 0], 5250h ; 'RP'
+        mov     word [es:di + 2], 640
+        mov     word [es:di + 4], 480
+        mov     word [es:di + 6], 640
+        mov     byte [es:di + 8], 1
+        mov     byte [es:di + 9], 8
+        mov     word [es:di + 14], 640  ; deDeltaScan
+        mov     [es:di + 18], di        ; delpPDevice
+        mov     [es:di + 20], es
+        mov     ax, [fbsel]
+        mov     [es:di + 26], ax        ; deBitsSelector (offset 0)
+        mov     word [es:di + 28], 3    ; MINIDRIVER, PALETTIZED
+        mov     word [es:di + 30], 400h
+        mov     word [es:di + 32], bmi  ; deBitmapInfo
+        mov     [es:di + 34], ds
+        mov     [pdev], di
+        mov     [pdev + 2], es
+        mov     ax, 1
+.out:   xor     dx, dx
+        pop     di
+        pop     si
+        epilogue 18
+
+; WORD Control(lpDevice, wFunction, lpInput, lpOutput): the DirectDraw
+; escapes, as tests/w16drv.asm, with a DDHALINFO for the memory screen
+control:
+        prologue
+        push    si
+        push    di
+        mov     ax, [bp + 14]
+        cmp     ax, 8                   ; QUERYESCSUPPORT
+        jne     .dci
+        les     bx, [bp + 10]
+        xor     ax, ax
+        cmp     word [es:bx], 3075
+        jne     .out
+        mov     ax, 1
+        jmp     .out
+.dci:   cmp     ax, 3075
+        jne     .zero
+        les     bx, [bp + 10]
+        cmp     word [es:bx + 12], 200h
+        jne     .zero
+        mov     ax, [es:bx]
+        cmp     ax, 11
+        je      .name
+        cmp     ax, 12
+        je      .fns
+        cmp     ax, 10
+        je      .create
+        mov     ax, -1
+        mov     dx, ax
+        jmp     .ret
+.name:  les     di, [bp + 6]
+        mov     si, s_hal
+        call    copystr
+        les     di, [bp + 6]
+        add     di, 260
+        mov     si, s_entry
+        call    copystr
+        les     di, [bp + 6]
+        mov     word [es:di + 324], shared
+        mov     [es:di + 326], ds
+        mov     ax, 1
+        jmp     .out
+.fns:   les     bx, [es:bx + 4]
+        mov     ax, [es:bx + 4]
+        mov     [setinfo], ax
+        mov     ax, [es:bx + 6]
+        mov     [setinfo + 2], ax
+        mov     ax, 1
+        jmp     .out
+.create:
+        xor     ax, ax
+        cmp     word [setinfo + 2], 0
+        je      .out
+        cmp     word [fbsel], 0
+        je      .out
+        ; the 32-bit functions W16THAL.DLL wrote into the shared block:
+        ; CreateSurface, Blt, Lock, WaitForVerticalBlank, GetBltStatus
+        mov     si, shared
+        mov     di, ddcb + 12           ; CreateSurface
+        call    copy4
+        mov     di, surfcb + 28         ; Blt
+        call    copy4
+        mov     di, surfcb + 20         ; Lock
+        call    copy4
+        mov     di, ddcb + 24           ; WaitForVerticalBlank
+        call    copy4
+        mov     di, surfcb + 40         ; GetBltStatus
+        call    copy4
+        mov     ax, [fbbase]            ; fpPrimary and the heap after the screen
+        mov     dx, [fbbase + 2]
+        mov     [halinfo + 16], ax
+        mov     [halinfo + 18], dx
+        add     ax, SCREEN & 0FFFFh
+        adc     dx, SCREEN >> 16
+        mov     [heap + 4], ax
+        mov     [heap + 6], dx
+        mov     ax, [fbbase]
+        mov     dx, [fbbase + 2]
+        add     ax, (VRAM - 1) & 0FFFFh
+        adc     dx, (VRAM - 1) >> 16
+        mov     [heap + 8], ax
+        mov     [heap + 10], dx
+        mov     ax, [pdev]
+        mov     [halinfo + 440], ax
+        mov     ax, [pdev + 2]
+        mov     [halinfo + 442], ax
+        mov     ax, [hinst]
+        mov     [halinfo + 444], ax
+        mov     [halinfo + 6], ds
+        mov     [halinfo + 10], ds
+        mov     [halinfo + 94], ds
+        push    ds                      ; DDHAL_SetInfo(&halinfo, FALSE)
+        push    word halinfo
+        push    word 0
+        call    far [setinfo]
+        les     bx, [bp + 6]
+        mov     cx, [hinst]
+        mov     [es:bx], cx
+        mov     word [es:bx + 2], 0
+        jmp     .out
+.zero:  xor     ax, ax
+.out:   xor     dx, dx
+.ret:   pop     di
+        pop     si
+        epilogue 14
+
+copystr:
+        lodsb
+        stosb
+        or      al, al
+        jnz     copystr
+        ret
+
+; a DWORD from DS:SI to DS:DI, SI moves on
+copy4:  lodsw
+        mov     [di], ax
+        lodsw
+        mov     [di + 2], ax
+        ret
+code_end:
+
+        section codereloc follows=code align=1 vstart=0
+        dw      (reloc_end - $ - 2) / 8
+        db      3, 1                    ; far pointers, import by ordinal
+        dw      fix_bitblt, 2, 1        ; DIBENG.1 DIB_BitBlt
+        db      3, 1
+        dw      fix_colorinfo, 2, 2
+        db      3, 1
+        dw      fix_disable, 2, 4
+        db      3, 1
+        dw      fix_realize, 2, 10
+        db      3, 1
+        dw      fix_text, 2, 14
+        db      3, 1
+        dw      fix_galloc, 1, 15       ; KERNEL.15 GlobalAlloc
+        db      3, 1
+        dw      fix_gsb, 1, 186         ; KERNEL.186 GetSelectorBase
+reloc_end:
+
+; --------------------------------------------------------- data segment
+        section data start=DATA_AT vstart=0
+        dw      0
+hinst:  dw      0
+fbsel:  dw      0
+        align   4
+fbbase: dd      0
+pdev:   dd      0
+setinfo: dd     0
+shared: times 8 dd 0
+s_hal:  db      'W16THAL.DLL', 0
+s_entry: db     'DriverInit', 0
+        align   4
+ddcb:   dd      48, 12h                 ; CreateSurface, WaitForVerticalBlank
+        times 10 dd 0
+surfcb: dd      64, 128h                ; Lock, Blt, GetBltStatus
+        times 14 dd 0
+heap:   dd      1, 0, 0, 0, 0, 0        ; VIDMEM: linear, set at run time
+halinfo:
+        dd      460, ddcb, surfcb, 0
+        dd      0, 0, 640, 480, 640     ; vmiData: fpPrimary set at run time
+        dd      20h, 60h, 0, 8, 0, 0, 0, 0      ; ddpfDisplay: RGB, palettized 8
+        dd      8, 8, 8, 8, 8           ; alignments
+        dd      1, heap
+        dd      316, 04000040h, 0       ; ddCaps (DDCORECAPS): DDCAPS_BLT, DDCAPS_BLTCOLORFILL
+        times 12 dd 0
+        dd      VRAM - SCREEN, VRAM - SCREEN    ; dwVidMemTotal, dwVidMemFree
+        times 62 dd 0
+        dd      60
+        dd      0, 0, 0, 0, 0           ; GetDriverInfo, mode index, FOURCCs, modes
+        dd      1, 0, 0, 0, 0, 0        ; primary display; PDEVICE, hInstance set at run time
+bmi:    dd      40, 640, -480
+        dw      1, 8
+        dd      0, 0, 0, 0, 256, 0
+%assign i 0
+%rep 256
+        db      i, i, i, 0              ; a grey ramp
+%assign i i + 1
+%endrep
+data_end:
+
+        section nonres start=NONRES_AT vstart=0
+nonres: db      13, 'DISPLAY: test'
+        dw      0
+        db      0
+nonres_end:

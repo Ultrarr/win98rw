@@ -19,6 +19,15 @@
 void *memset(void *d, int c, size_t n) { char *p = d; while (n--) *p++ = (char)c; return d; }
 void *memcpy(void *d, const void *s, size_t n) { char *p = d; const char *q = s; while (n--) *p++ = *q++; return d; }
 
+/* HALTEST.EXE is this file built with DXTEST_HAL: only the display
+ * driver's HAL checks (t_hal), on test.img; DXTEST.EXE leaves them out */
+#ifdef DXTEST_HAL
+#define PROG "HALTEST"
+#else
+#define PROG "DXTEST"
+#endif
+#define P ((int)sizeof PROG + 1)       /* the message after "PROG: " */
+
 static int on_w98rw, test_mode;
 static HANDLE logf = INVALID_HANDLE_VALUE;
 static HWND win;
@@ -53,12 +62,12 @@ static void note(const char *fmt, ...)
     char b[256];
     va_list ap;
     va_start(ap, fmt);
-    lstrcpyA(b, "DXTEST: ");
-    wvsprintfA(b + 8, fmt, ap);
+    lstrcpyA(b, PROG ": ");
+    wvsprintfA(b + P, fmt, ap);
     va_end(ap);
     lstrcatA(b, "\r\n");
     out(b);
-    if (b[8] == 's' || b[8] == 'F' || b[8] == 'P' || (b[8] == 'd' && b[9] == 'e' && b[10] == 'v'))  /* speed, FAIL, PASS, device */
+    if (b[P] == 's' || b[P] == 'F' || b[P] == 'P' || (b[P] == 'd' && b[P + 1] == 'e' && b[P + 2] == 'v'))  /* speed, FAIL, PASS, device */
         keep(b);
 }
 
@@ -843,6 +852,136 @@ static void demo(IDirectDraw *dd)
     IDirectDrawSurface_Release(f);
 }
 
+#ifdef DXTEST_HAL
+static int hal_seen;
+
+/* "HALTEST /T": the display driver's own HAL (stage DX-10, step 6),
+ * with W98RW_DISPLAY=W16DISP.DRV (a 640x480x8 screen and 512 KiB of
+ * video memory after it, all of the card's memory as dwVidMemTotal, as
+ * the HEL counts it): the hand-made driver's 32-bit half
+ * W16THAL.DLL fills and copies 8-bit video memory and counts its calls;
+ * what it does not do (system memory, colour keys) stays with the HEL */
+typedef DWORD (WINAPI *halcalls_fn)(void);
+typedef void (WINAPI *halcounts_fn)(DWORD *);
+
+/* blits between two surfaces in video memory at the desktop's mode, by
+ * the driver's HAL or (W98RW_DDHAL=0) by the HEL */
+static void t_vram_speed(IDirectDraw *dd, int hal)
+{
+    IDirectDrawSurface *a = mk_surface(dd, 256, 256, 0, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
+    IDirectDrawSurface *b = mk_surface(dd, 256, 256, 0, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
+    const int ms = test_mode ? 300 : 1000;
+    fill(a, NULL, 1);
+    DWORD t0 = now(), n = 0;
+    while (now() - t0 < (DWORD)ms) {
+        HR(IDirectDrawSurface_Blt(b, NULL, a, NULL, DDBLT_WAIT, NULL), DD_OK);
+        n++;
+    }
+    DWORD copies = n * 1000 / (now() - t0);
+    t0 = now(); n = 0;
+    while (now() - t0 < (DWORD)ms) {
+        fill(b, NULL, n);
+        n++;
+    }
+    DWORD fills = n * 1000 / (now() - t0);
+    lock(b, NULL);                      /* waits for the blitter */
+    unlock(b);
+    note("speed video memory 256x256 by the %s: %u copies/s, %u fills/s", hal ? "HAL" : "HEL", (unsigned)copies,
+         (unsigned)fills);
+    IDirectDrawSurface_Release(b);
+    IDirectDrawSurface_Release(a);
+}
+
+static void t_hal(IDirectDraw *dd)
+{
+    halcalls_fn ddcalls = (halcalls_fn)(void *)GetProcAddress(GetModuleHandleA("DDRAW.DLL"), "W98RW_DDHalCalls");
+    HMODULE th = GetModuleHandleA("W16THAL.DLL");
+    halcounts_fn counts = th ? (halcounts_fn)(void *)GetProcAddress(th, "W16THAL_Counts") : NULL;
+    int on = ddcalls && ddcalls() != (DWORD)-1;
+    hal_seen = on;
+    if (!counts) {                      /* another driver (by hand): only the speed */
+        HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+        t_vram_speed(dd, on);
+        if (on)
+            note("HAL of the display driver: %u calls", (unsigned)ddcalls());
+        return;
+    }
+    CHECK(on, "the display driver's HAL is not in use");
+    DDCAPS hw, emu;
+    memset(&hw, 0, sizeof hw);
+    memset(&emu, 0, sizeof emu);
+    hw.dwSize = emu.dwSize = sizeof hw;
+    HR(IDirectDraw_GetCaps(dd, &hw, &emu), DD_OK);
+    CHECK((hw.dwCaps & (DDCAPS_BLT | DDCAPS_BLTCOLORFILL)) == (DDCAPS_BLT | DDCAPS_BLTCOLORFILL) &&
+          hw.dwVidMemTotal == 640 * 480 + 512 * 1024, "driver caps %x, %u bytes of video memory", (unsigned)hw.dwCaps,
+          (unsigned)hw.dwVidMemTotal);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+
+    IDirectDrawSurface *a = mk_surface(dd, 64, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
+    IDirectDrawSurface *b = mk_surface(dd, 64, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
+    IDirectDrawSurface *m = mk_surface(dd, 64, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY);
+    DDSURFACEDESC d;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    HR(IDirectDrawSurface_GetSurfaceDesc(a, &d), DD_OK);
+    CHECK(d.ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY, "surface caps %x", (unsigned)d.ddsCaps.dwCaps);
+    hw.dwSize = sizeof hw;
+    HR(IDirectDraw_GetCaps(dd, &hw, NULL), DD_OK);
+    CHECK(hw.dwVidMemFree == 512 * 1024 - 2 * 64 * 32, "%u bytes of video memory free", (unsigned)hw.dwVidMemFree);
+
+    DWORD c0[5], c[5], n0 = ddcalls();
+    counts(c0);
+    RECT r = { 8, 4, 40, 20 };
+    fill(a, NULL, 0x11);
+    fill(a, &r, 0x5A);
+    counts(c);
+    CHECK(c[0] == c0[0] + 2 && ddcalls() == n0 + 2, "fills by the driver: %u, HAL calls %u", (unsigned)(c[0] - c0[0]),
+          (unsigned)(ddcalls() - n0));
+    CHECK(c[2] == c0[2], "Lock before the check");
+    CHECK(px(a, 8, 4, 1) == 0x5A && px(a, 39, 19, 1) == 0x5A && px(a, 7, 4, 1) == 0x11 && px(a, 40, 19, 1) == 0x11 &&
+          px(a, 63, 31, 1) == 0x11, "fill: %x %x %x", (unsigned)px(a, 8, 4, 1), (unsigned)px(a, 7, 4, 1),
+          (unsigned)px(a, 40, 19, 1));
+    counts(c);
+    CHECK(c[2] > c0[2], "Lock of video memory does not reach the driver");
+
+    /* a copy between video memory surfaces, then a part onto itself */
+    HR(IDirectDrawSurface_Blt(b, NULL, a, NULL, DDBLT_WAIT, NULL), DD_OK);
+    RECT s1 = { 0, 0, 32, 16 }, d1 = { 16, 8, 48, 24 };
+    HR(IDirectDrawSurface_Blt(b, &d1, b, &s1, DDBLT_WAIT, NULL), DD_OK);
+    counts(c);
+    CHECK(c[1] == c0[1] + 2, "copies by the driver: %u", (unsigned)(c[1] - c0[1]));
+    CHECK(px(b, 8, 4, 1) == 0x5A && px(b, 7, 4, 1) == 0x11 && px(b, 16, 8, 1) == 0x11 && px(b, 24, 12, 1) == 0x5A &&
+          px(b, 47, 23, 1) == 0x5A && px(b, 48, 23, 1) == 0x11, "copy: %x %x %x", (unsigned)px(b, 16, 8, 1),
+          (unsigned)px(b, 24, 12, 1), (unsigned)px(b, 47, 23, 1));
+
+    /* system memory and colour keys: the HEL */
+    DWORD before = ddcalls();
+    fill(m, NULL, 0x22);
+    HR(IDirectDrawSurface_Blt(a, NULL, m, NULL, DDBLT_WAIT, NULL), DD_OK);
+    DDCOLORKEY k = { 0x5A, 0x5A };
+    HR(IDirectDrawSurface_SetColorKey(b, DDCKEY_SRCBLT, &k), DD_OK);
+    HR(IDirectDrawSurface_Blt(a, NULL, b, NULL, DDBLT_WAIT | DDBLT_KEYSRC, NULL), DD_OK);
+    CHECK(ddcalls() == before, "HAL calls for HEL blits: %u", (unsigned)(ddcalls() - before));
+    CHECK(px(a, 0, 0, 1) == 0x11 && px(a, 24, 12, 1) == 0x22, "HEL blits: %x %x", (unsigned)px(a, 0, 0, 1),
+          (unsigned)px(a, 24, 12, 1));
+
+    /* vertical blank and blit status */
+    counts(c0);
+    HR(IDirectDraw_WaitForVerticalBlank(dd, DDWAITVB_BLOCKBEGIN, NULL), DD_OK);
+    HR(IDirectDrawSurface_GetBltStatus(a, DDGBS_CANBLT), DD_OK);
+    HR(IDirectDrawSurface_GetBltStatus(m, DDGBS_ISBLTDONE), DD_OK);
+    counts(c);
+    CHECK(c[3] == c0[3] + 1 && c[4] == c0[4] + 1, "WaitForVerticalBlank %u, GetBltStatus %u",
+          (unsigned)(c[3] - c0[3]), (unsigned)(c[4] - c0[4]));
+    note("HAL of the display driver: %u calls", (unsigned)ddcalls());
+    t_vram_speed(dd, on);
+    IDirectDrawSurface_Release(m);
+    IDirectDrawSurface_Release(b);
+    IDirectDrawSurface_Release(a);
+}
+
+#endif
+
 /* ------------------------------------------------------------------- main */
 
 static int got_activateapp = -1;
@@ -945,7 +1084,7 @@ void __stdcall start(void)
         if (p[0] == '/' && (p[1] == 'T' || p[1] == 't'))
             test_mode = 1;
     if (!on_w98rw)
-        logf = CreateFileA("DXTEST.LOG", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+        logf = CreateFileA(PROG ".LOG", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     WNDCLASSA wc;
     memset(&wc, 0, sizeof wc);
     wc.lpfnWndProc = proc;
@@ -958,8 +1097,18 @@ void __stdcall start(void)
     CHECK(win != NULL, "CreateWindow");
     pump();
 
-    t_objects();
     IDirectDraw *dd = NULL;
+#ifdef DXTEST_HAL
+    {
+        HR(DirectDrawCreate(NULL, &dd, NULL), DD_OK);
+        t_hal(dd);
+        CHECK(IDirectDraw_Release(dd) == 0, "DirectDraw object still referenced");
+        DestroyWindow(win);
+        note("%s, %d checks: PASS", hal_seen ? "HAL of the display driver" : "no HAL of the display driver", check_no);
+        finish(0);
+    }
+#endif
+    t_objects();
     HR(DirectDrawCreate(NULL, &dd, NULL), DD_OK);
     DDSURFACEDESC d;
     memset(&d, 0, sizeof d);
