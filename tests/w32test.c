@@ -86,6 +86,15 @@ static DWORD WINAPI th_busy(LPVOID p)
     return 5;
 }
 
+static volatile LONG prio_spins[2];
+
+static DWORD WINAPI th_prio(LPVOID p)
+{
+    while (!stop)                   /* busy: only priority decides who runs */
+        prio_spins[(int)p]++;
+    return 0;
+}
+
 static DWORD WINAPI th_exit(LPVOID p)
 {
     ExitThread(7);
@@ -174,6 +183,35 @@ static void threads_test(void)
         fail(40, "ResumeThread, ExitThread");
     CloseHandle(two[0]);
     CloseHandle(two[1]);
+
+    /* priorities: of two busy threads the higher one gets the CPU; the main
+       thread, time critical, still wakes from its Sleep */
+    if (GetThreadPriority(GetCurrentThread()) != THREAD_PRIORITY_NORMAL ||
+        GetPriorityClass(GetCurrentProcess()) != NORMAL_PRIORITY_CLASS ||
+        SetThreadPriority(GetCurrentThread(), 7) || GetLastError() != ERROR_INVALID_PARAMETER ||
+        SetPriorityClass(GetCurrentProcess(), 0x12345) ||
+        !SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS) ||
+        GetPriorityClass(GetCurrentProcess()) != HIGH_PRIORITY_CLASS ||
+        !SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS))
+        fail(80, "Get/SetThreadPriority, Get/SetPriorityClass");
+    stop = 0;
+    HANDLE pt[2];
+    for (int i = 0; i < 2; i++)
+        pt[i] = CreateThread(NULL, 0, th_prio, (LPVOID)i, CREATE_SUSPENDED, NULL);
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    SetThreadPriority(pt[0], THREAD_PRIORITY_ABOVE_NORMAL);
+    SetThreadPriority(pt[1], THREAD_PRIORITY_BELOW_NORMAL);
+    ResumeThread(pt[0]);
+    ResumeThread(pt[1]);
+    Sleep(300);
+    stop = 1;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+    WaitForMultipleObjects(2, pt, TRUE, 5000);
+    if (GetThreadPriority(pt[0]) != THREAD_PRIORITY_ABOVE_NORMAL || !prio_spins[0] ||
+        prio_spins[1] > prio_spins[0] / 3)
+        fail(81, "a higher priority thread runs first");
+    CloseHandle(pt[0]);
+    CloseHandle(pt[1]);
 
     LONG v = 5;
     if (InterlockedIncrement(&v) != 6 || InterlockedExchange(&v, 9) != 6 ||

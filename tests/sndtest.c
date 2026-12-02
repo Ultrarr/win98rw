@@ -6,6 +6,14 @@
  * number of the failed check. With /T the output also goes to the QEMU
  * debug console (port E9h). Without a sound card (no BLASTER) the wave
  * checks are skipped.
+ *
+ * On the PC speaker (no sound chip: QEMU's pcspk) the same wave checks run
+ * at 8 bits mono, without the mixer, and check_speaker adds: the clock
+ * against the RTC while samples play, the processor time the samples
+ * cost, Beep, and notes on the speaker's MIDI device (with the MIDI
+ * stream and MCI checks). The samples go to the speaker by pulse width,
+ * which QEMU does not play: scripts/pcspk2wav.py rebuilds them from
+ * QEMU's trace of port 42h; its recording has the square-wave tones.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <mmsystem.h>
@@ -41,7 +49,7 @@ static void num(const char *what, long v)
 
 static void fail(int n, const char *what)
 {
-    char b[8] = { 'F', 'A', 'I', 'L', ' ', (char)('0' + n / 10), (char)('0' + n % 10), 0 };
+    char b[9] = { 'F', 'A', 'I', 'L', ' ', (char)('0' + n / 100), (char)('0' + n / 10 % 10), (char)('0' + n % 10), 0 };
     say("SNDTEST: ");
     say(b);
     say(": ");
@@ -95,6 +103,7 @@ static void fmt(WAVEFORMATEX *f, unsigned rate, int bits, int ch)
     f->cbSize = 0;
 }
 
+static int spk;                             /* the wave device is the PC speaker */
 static volatile int tick_count, opens, dones, closes;
 
 static void CALLBACK on_timer(UINT id, UINT m, DWORD_PTR user, DWORD_PTR a, DWORD_PTR b)
@@ -243,7 +252,9 @@ static void check_play8(void)
     Sleep(150);
     waveOutGetPosition(h, &b, sizeof b);
     num("samples played before the pause", (long)a.u.sample);
-    CHECK(43, a.u.sample == b.u.sample && a.u.sample > 300 * 11025 / 1000 + 11025 / 20, "the position moved while paused");
+    /* (the speaker loses samples with the ticks QEMU drops) */
+    CHECK(43, a.u.sample == b.u.sample && a.u.sample > 300 * 11025 / 1000 + (spk ? 0 : 11025 / 20),
+          "the position moved while paused");
     waveOutRestart(h);
     Sleep(60);
     waveOutGetPosition(h, &b, sizeof b);
@@ -269,6 +280,111 @@ static void check_play8(void)
 
 static void check_stream(UINT id);
 static void check_mci(void);
+
+/* -------------------------------------------------------- PC speaker */
+
+
+static unsigned char cmos(unsigned char r)  /* interrupts off: the kernel looks at the RTC too */
+{
+    unsigned char v;
+    __asm__ volatile("cli\n\toutb %1, $0x70\n\tinb $0x71, %0\n\tsti" : "=a"(v) : "a"(r));
+    return v;
+}
+
+static unsigned char rtc_sec(void)          /* outside the RTC's update */
+{
+    while (cmos(0x0A) & 0x80)
+        ;
+    return cmos(0x00);
+}
+
+static DWORD next_sec(void)                 /* waits for the RTC's next second: its timeGetTime */
+{
+    unsigned char s = rtc_sec();
+    DWORD t0 = timeGetTime();
+    while (rtc_sec() == s && timeGetTime() - t0 < 3000)
+        ;
+    return timeGetTime();
+}
+
+static unsigned spin(void)                  /* loop rounds in 100 ms, the best of five: the processor left to us */
+{
+    unsigned best = 0;
+    for (int i = 0; i < 5; i++) {
+        unsigned n = 0;
+        DWORD t0 = timeGetTime();
+        while (timeGetTime() - t0 < 100)
+            n++;
+        if (n > best)
+            best = n;
+    }
+    return best;
+}
+
+static void check_speaker(void)
+{
+    /* 7 s of silence on the speaker: the PIT ticks at the carrier now */
+    WAVEFORMATEX f;
+    HWAVEOUT h;
+    fmt(&f, 11025, 8, 1);
+    unsigned before = spin();
+    CHECK(110, waveOutOpen(&h, 0, &f, 0, 0, 0) == 0, "waveOutOpen on the speaker");
+    WAVEHDR hd = { 0 };
+    for (unsigned i = 0; i < 11025 * 7; i++)
+        big[i] = (char)0x80;
+    hd.lpData = big;
+    hd.dwBufferLength = 11025 * 7;
+    waveOutPrepareHeader(h, &hd, sizeof hd);
+    waveOutWrite(h, &hd, sizeof hd);
+    unsigned during = spin();
+    long cost = before ? 100 - (long)((unsigned long long)during * 100 / before) : 0;
+    num("processor taken by the speaker's samples, percent", cost);
+    /* the clock while every tick is a sample: five RTC seconds. Ticks
+     * lost make it slow, and the kernel puts it right at each RTC second
+     * (within a slow tick, 55 ms); until then it is behind by what was
+     * lost in that second: a few percent in QEMU, up to a fifth while it
+     * traces the ports (test-qemu.sh). Without the RTC check a fifth would
+     * be a whole second. */
+    next_sec();
+    DWORD t0 = next_sec(), t = 0;
+    for (int i = 0; i < 5; i++)
+        t = next_sec();
+    t -= t0;
+    num("five RTC seconds while the speaker plays, ms", (long)t);
+    CHECK(111, t >= 4700 && t <= 5150, "the clock is wrong while the speaker plays");
+    waveOutReset(h);
+    waveOutUnprepareHeader(h, &hd, sizeof hd);
+    CHECK(112, waveOutClose(h) == 0, "waveOutClose on the speaker");
+
+    /* Beep: 1500 Hz for 0.3 s */
+    t0 = timeGetTime();
+    CHECK(113, Beep(1500, 300), "Beep");
+    t = timeGetTime() - t0;
+    CHECK(113, t >= 290 && t < 600, "Beep's time");
+    Sleep(100);
+
+    /* the speaker's MIDI device: A4 (440 Hz) 0.4 s, C6 (1047 Hz) on top
+     * of it 0.4 s, A4 again when C6 is let go 0.3 s; drums are not played */
+    UINT n = midiOutGetNumDevs(), id = n;
+    MIDIOUTCAPSA c;
+    for (UINT i = 0; i < n; i++)
+        if (midiOutGetDevCapsA(i, &c, sizeof c) == 0 && c.wTechnology == MOD_SQSYNTH)
+            id = i;
+    CHECK(114, id < n && c.wNotes == 1, "the speaker's MIDI device");
+    HMIDIOUT m;
+    CHECK(115, midiOutOpen(&m, id, 0, 0, 0) == 0, "midiOutOpen of the speaker");
+    midiOutShortMsg(m, 0x7F4590);           /* A4 */
+    Sleep(400);
+    midiOutShortMsg(m, 0x7F5490);           /* C6 */
+    midiOutShortMsg(m, 0x7F2499);           /* a bass drum: left out */
+    Sleep(400);
+    midiOutShortMsg(m, 0x005490);           /* C6 off: A4 again */
+    Sleep(300);
+    CHECK(116, midiOutReset(m) == 0 && midiOutClose(m) == 0, "midiOutClose of the speaker");
+    say("SNDTEST: speaker notes played\r\n");
+    check_stream(id);
+    check_mci();
+}
 
 /* The FM synthesizer as a MIDI device: a flute at C6 (1047 Hz on the
  * chip's clock) for 0.6 s, then E5 (660 Hz) bent up two semitones to F#5
@@ -451,6 +567,54 @@ static void check_playsound(void)
     waveOutClose(h);
 }
 
+/* 0.6 s of 1400 Hz from a .WAV file through MCI waveaudio: played by a
+ * command string that opens the file itself (0.4 s), then opened by
+ * alias, its length in each time format, and played from the middle */
+static void check_mciwave(void)
+{
+    static char wav[44 + 8820 * 2];
+    unsigned n = 8820, ph = 0;
+    DWORD *d = (DWORD *)wav;
+    d[0] = 0x46464952; d[1] = 36 + n * 2; d[2] = 0x45564157;    /* RIFF size WAVE */
+    d[3] = 0x20746D66; d[4] = 16;                               /* "fmt " */
+    fmt((WAVEFORMATEX *)(wav + 20), 22050, 16, 1);
+    d[9] = 0x61746164; d[10] = n * 2;                           /* data */
+    tone(wav + 44, n, 22050, 1400, 16, 1, &ph);
+    HANDLE f = CreateFileA("SNDTEST.WAV", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    DWORD w = 0;
+    CHECK(57, f != INVALID_HANDLE_VALUE && WriteFile(f, wav, sizeof wav, &w, NULL) && w == sizeof wav, "writing a WAV file");
+    CloseHandle(f);
+    char r[64];
+    DWORD t0 = timeGetTime();
+    CHECK(57, mciSendStringA("play SNDTEST.WAV wait", r, sizeof r, NULL) == 0, "MCI play of a WAV file");
+    DWORD t = timeGetTime() - t0;
+    num("MCI play of 0.4 s of wave audio took ms", (long)t);
+    CHECK(57, t >= 350 && t <= 900, "the MCI wave play's timing");
+    CHECK(57, mciGetDeviceIDA("SNDTEST.WAV") == 0, "the device a play opened stays open");
+    CHECK(58, mciSendStringA("open SNDTEST.WAV alias snd", r, sizeof r, NULL) == 0, "MCI open of a WAV file");
+    CHECK(58, mciSendStringA("capability snd device type", r, sizeof r, NULL) == 0 && same(r, "waveaudio"),
+          "the device type");
+    CHECK(58, mciSendStringA("status snd length", r, sizeof r, NULL) == 0 && same(r, "400"), "the length in ms");
+    CHECK(58, mciSendStringA("set snd time format samples", r, sizeof r, NULL) == 0 &&
+              mciSendStringA("status snd length", r, sizeof r, NULL) == 0 && same(r, "8820"), "the length in samples");
+    CHECK(58, mciSendStringA("set snd time format bytes", r, sizeof r, NULL) == 0 &&
+              mciSendStringA("status snd length", r, sizeof r, NULL) == 0 && same(r, "17640"), "the length in bytes");
+    CHECK(59, mciSendStringA("play snd from 8820", r, sizeof r, NULL) == 0 &&
+              mciSendStringA("status snd mode", r, sizeof r, NULL) == 0 && same(r, "playing"), "MCI wave play from");
+    t0 = timeGetTime();
+    while (!same(r, "stopped") && timeGetTime() - t0 < 2000) {
+        Sleep(10);
+        mciSendStringA("status snd mode", r, sizeof r, NULL);
+    }
+    t = timeGetTime() - t0;
+    num("MCI play of 0.2 s of wave audio took ms", (long)t);
+    CHECK(59, same(r, "stopped") && t >= 150 && t <= 600, "MCI wave play from the middle");
+    CHECK(59, mciSendStringA("status snd position", r, sizeof r, NULL) == 0 && same(r, "17640"), "the position at the end");
+    CHECK(59, mciSendStringA("close snd", r, sizeof r, NULL) == 0, "MCI close");
+    DeleteFileA("SNDTEST.WAV");
+    say("SNDTEST: MCI wave audio played\r\n");
+}
+
 static void check_mmio(void)
 {
     HMMIO m = mmioOpenA("SNDTEST.TMP", NULL, MMIO_CREATE | MMIO_WRITE);
@@ -551,14 +715,20 @@ void __stdcall start(void)
         say("SNDTEST: device ");
         say(wc.szPname);
         say("\r\n");
-        check_mixer();
+        spk = wc.szPname[0] == 'P' && wc.szPname[3] == 'S' && wc.szPname[5] == 'e';  /* "PC Speaker" */
+        if (!spk)
+            check_mixer();
         check_play16();
         check_play8();
         check_playsound();
+        check_mciwave();
+        if (spk)
+            check_speaker();
     }
     check_mmio();
     num("MIDI ports", (long)midiOutGetNumDevs());
-    check_fm();
+    if (!spk)
+        check_fm();
     say("SNDTEST: PASS\r\n");
     ExitProcess(0);
 }

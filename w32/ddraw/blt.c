@@ -6,7 +6,14 @@
  * buffer, and MMX movq on the Pentium MMX, Pentium II/III and the Crusoe.
  * Source colour keys on system memory destinations use MMX compares
  * (pcmpeq + pand/pandn/por, 8 bytes at a time); into video memory, where
- * reading is slow, the keyed copy only writes the pixels it keeps.
+ * reading is slow, the keyed copy only writes the pixels it keeps: with
+ * MMX it tests 32 source bytes at once and writes them with four movq
+ * when none is the key, which is all a sprite's inside.
+ * On the Pentium III and Pentium M (CPUID SSE) the copies and fills into
+ * video memory use the SSE additions that work on MMX registers and need
+ * no operating system support for the XMM state: prefetchnta for the
+ * source and movntq (non-temporal stores that go to the bus as whole
+ * write-combined lines instead of through the cache). sfence ends each run.
  * No code is generated at run time (the Crusoe retranslates it at a high
  * cost; docs/directx/plan.md).
  * The Pentium MMX and Pentium II builds (Makefile CPU=pmmx|p2) only start
@@ -20,13 +27,18 @@
 #include "dd.h"
 
 const char *cpu_name = "486";
-static int has_mmx, is_pentium;
+static int has_mmx, is_pentium, has_sse;
 
 static void (*row_copy)(BYTE *d, const BYTE *s, unsigned n);
 static void (*row_fill)(BYTE *d, DWORD pat, unsigned n);       /* pat: 4 bytes repeated */
 static void (*row_key8)(BYTE *d, const BYTE *s, unsigned n, DWORD key4);
 static void (*row_key16)(BYTE *d, const BYTE *s, unsigned n, DWORD key2);
 static void (*row_key32)(BYTE *d, const BYTE *s, unsigned n, DWORD key, DWORD mask);
+/* the same into video memory */
+static void (*vram_copy)(BYTE *d, const BYTE *s, unsigned n);
+static void (*vram_fill)(BYTE *d, DWORD pat, unsigned n);
+/* a whole keyed rectangle (MMX; without it key8_c, key16_c, key32_c) */
+static void (*vram_keyr)(BYTE *d, int dpitch, const BYTE *s, int spitch, unsigned n, int h, DWORD key, DWORD mask, int kind);
 
 /* ---------------------------------------------------------------- 486 */
 
@@ -268,6 +280,172 @@ static void key32_mmx(BYTE *d, const BYTE *s, unsigned n, DWORD key, DWORD mask)
         key32_c(d, s, n & 7, key, mask);
 }
 
+/* ---------------------------------------------------------------- SSE */
+
+static void copy_sse(BYTE *d, const BYTE *s, unsigned n)
+{
+    if (n < 128) {
+        copy_mmx(d, s, n);
+        return;
+    }
+    unsigned a = (0u - (unsigned)d) & 7;
+    copy_movsd(d, s, a);
+    d += a; s += a; n -= a;
+    unsigned blocks = n >> 6;
+    __asm__ volatile("1:\n\t"
+                     "prefetchnta 256(%1)\n\t"
+                     "movq (%1), %%mm0\n\t"
+                     "movq 8(%1), %%mm1\n\t"
+                     "movq 16(%1), %%mm2\n\t"
+                     "movq 24(%1), %%mm3\n\t"
+                     "movq 32(%1), %%mm4\n\t"
+                     "movq 40(%1), %%mm5\n\t"
+                     "movq 48(%1), %%mm6\n\t"
+                     "movq 56(%1), %%mm7\n\t"
+                     "movntq %%mm0, (%0)\n\t"
+                     "movntq %%mm1, 8(%0)\n\t"
+                     "movntq %%mm2, 16(%0)\n\t"
+                     "movntq %%mm3, 24(%0)\n\t"
+                     "movntq %%mm4, 32(%0)\n\t"
+                     "movntq %%mm5, 40(%0)\n\t"
+                     "movntq %%mm6, 48(%0)\n\t"
+                     "movntq %%mm7, 56(%0)\n\t"
+                     "add $64, %1\n\t"
+                     "add $64, %0\n\t"
+                     "dec %2\n\t"
+                     "jnz 1b\n\t"
+                     "sfence\n\t"
+                     "emms"
+                     : "+r"(d), "+r"(s), "+r"(blocks) : : "memory", "cc");
+    copy_movsd(d, s, n & 63);
+}
+
+static void fill_sse(BYTE *d, DWORD pat, unsigned n)
+{
+    if (n < 128) {
+        fill_mmx(d, pat, n);
+        return;
+    }
+    while ((unsigned)d & 7) {
+        *d++ = (BYTE)pat;
+        pat = pat >> 8 | pat << 24;
+        n--;
+    }
+    DWORD two[2] = { pat, pat };
+    unsigned blocks = n >> 5;
+    __asm__ volatile("movq (%3), %%mm0\n\t"
+                     "1:\n\t"
+                     "movntq %%mm0, (%0)\n\t"
+                     "movntq %%mm0, 8(%0)\n\t"
+                     "movntq %%mm0, 16(%0)\n\t"
+                     "movntq %%mm0, 24(%0)\n\t"
+                     "add $32, %0\n\t"
+                     "dec %1\n\t"
+                     "jnz 1b\n\t"
+                     "sfence\n\t"
+                     "emms"
+                     : "+r"(d), "+r"(blocks) : "m"(two), "r"(two) : "memory", "cc");
+    fill_stosd(d, pat, n & 31);
+}
+
+/* keyed copies into video memory with MMX, a whole rectangle per call.
+ * 32 source bytes are compared with the key at once (MMX) and the four
+ * compare results packed into one 32-bit mask: packsswb turns a word of
+ * two equal bytes 0 or -1 into that byte and anything else into neither,
+ * so the mask is 0 only if no pixel is the key and -1 only if all are.
+ * All kept: four 8-byte stores; all transparent: nothing; mixed: those 32
+ * bytes by the C loop. The frame buffer is never read. The loop runs over
+ * the rows too, so a small sprite costs one call. */
+#define KEY_MMXV_EQ(x, t, cmp) "movq %%" x ", %%" t "\n\t" cmp " %%mm7, %%" t "\n\t"
+#define KEY_MMXV_EQM(x, t, cmp) "movq %%" x ", %%" t "\n\tpand 8(%5), %%" t "\n\t" cmp " %%mm7, %%" t "\n\t"
+#define KEY_MMXV(name, eq, cmp, pack)                                           \
+static void name(BYTE **dp, const BYTE **sp, unsigned *qp, unsigned *hp, unsigned q0, \
+                 int dskip, int sskip, const DWORD *k)                          \
+{                                                                               \
+    DWORD m;                                                                    \
+    __asm__ volatile("movq (%5), %%mm7\n\t"                                     \
+                     "1:\n\t"                                                   \
+                     "movq (%1), %%mm0\n\t"                                     \
+                     "movq 8(%1), %%mm1\n\t"                                    \
+                     "movq 16(%1), %%mm2\n\t"                                   \
+                     "movq 24(%1), %%mm3\n\t"                                   \
+                     eq("mm0", "mm4", cmp)                                                       \
+                     eq("mm1", "mm6", cmp)                                                       \
+                     pack " %%mm6, %%mm4\n\t"                                   \
+                     eq("mm2", "mm6", cmp)                                                       \
+                     eq("mm3", "mm5", cmp)                                                       \
+                     pack " %%mm5, %%mm6\n\t"                                   \
+                     "packsswb %%mm6, %%mm4\n\t"                                \
+                     "packsswb %%mm4, %%mm4\n\t"                                \
+                     "movd %%mm4, %4\n\t"                                       \
+                     "test %4, %4\n\t"                                          \
+                     "jnz 2f\n\t"                                               \
+                     "movq %%mm0, (%0)\n\t"                                     \
+                     "movq %%mm1, 8(%0)\n\t"                                    \
+                     "movq %%mm2, 16(%0)\n\t"                                   \
+                     "movq %%mm3, 24(%0)\n\t"                                   \
+                     "3:\n\t"                                                   \
+                     "add $32, %1\n\t"                                          \
+                     "add $32, %0\n\t"                                          \
+                     "dec %2\n\t"                                               \
+                     "jnz 1b\n\t"                                               \
+                     "add %7, %0\n\t"                                           \
+                     "add %8, %1\n\t"                                           \
+                     "mov %6, %2\n\t"                                           \
+                     "decl %3\n\t"                                              \
+                     "jnz 1b\n\t"                                               \
+                     "jmp 4f\n\t"                                               \
+                     "2:\n\t"                                                   \
+                     "inc %4\n\t"                                               \
+                     "jz 3b\n\t"                                                \
+                     "4:\n\t"                                                   \
+                     "emms"                                                     \
+                     : "+r"(*dp), "+r"(*sp), "+r"(*qp), "+m"(*hp), "=&r"(m)     \
+                     : "r"(k), "m"(q0), "m"(dskip), "m"(sskip), "m"(*(const DWORD (*)[4])k) \
+                     : "memory", "cc");                                         \
+}
+KEY_MMXV(keyr8_mmx, KEY_MMXV_EQ, "pcmpeqb", "packsswb")
+KEY_MMXV(keyr16_mmx, KEY_MMXV_EQ, "pcmpeqw", "packsswb")
+KEY_MMXV(keyr32_mmx, KEY_MMXV_EQM, "pcmpeqd", "packssdw")
+
+static void key_c(int kind, BYTE *d, const BYTE *s, unsigned n, DWORD key, DWORD mask)
+{
+    if (kind == 1) key8_c(d, s, n, key);
+    else if (kind == 2) key16_c(d, s, n, key);
+    else key32_c(d, s, n, key, mask);
+}
+
+static void key_mmxv(BYTE *d, int dpitch, const BYTE *s, int spitch, unsigned n, int h, DWORD key, DWORD mask, int kind)
+{
+    DWORD k[4] = { key, key, mask, mask };
+    void (*rows)(BYTE **, const BYTE **, unsigned *, unsigned *, unsigned, int, int, const DWORD *) =
+        kind == 1 ? keyr8_mmx : kind == 2 ? keyr16_mmx : keyr32_mmx;
+    unsigned q0 = n >> 5, r = n & 31;
+    if (!q0 || r) {                     /* row by row, the rest by C */
+        for (; h > 0; h--, d += dpitch, s += spitch) {
+            if (q0)
+                key_mmxv(d, dpitch, s, spitch, q0 << 5, 1, key, mask, kind);
+            key_c(kind, d + (q0 << 5), s + (q0 << 5), r, key, mask);
+        }
+        return;
+    }
+    int dskip = dpitch - (int)n, sskip = spitch - (int)n;
+    unsigned q = q0, rows_left = (unsigned)h;
+    for (;;) {
+        rows(&d, &s, &q, &rows_left, q0, dskip, sskip, k);
+        if (!rows_left)
+            break;
+        key_c(kind, d, s, 32, key, mask);   /* a block with both kinds of pixel */
+        d += 32, s += 32;
+        if (!--q) {
+            d += dskip, s += sskip;
+            q = q0;
+            if (!--rows_left)
+                break;
+        }
+    }
+}
+
 /* ------------------------------------------------------- CPU and setup */
 
 static int cpuid_ok(void)
@@ -302,10 +480,12 @@ void blt_init(void)
         int family = (a >> 8) & 15;
         is_pentium = family >= 5 && (d & 1);
         has_mmx = (d >> 23) & 1;
+        has_sse = has_mmx && ((d >> 25) & 1);
     }
     if (force && force < sizeof env) {
-        if (!stricmp_(env, "486")) is_pentium = has_mmx = 0;
-        else if (!stricmp_(env, "pentium")) has_mmx = 0;
+        if (!stricmp_(env, "486")) is_pentium = has_mmx = has_sse = 0;
+        else if (!stricmp_(env, "pentium")) has_mmx = has_sse = 0;
+        else if (!stricmp_(env, "mmx")) has_sse = 0;
     }
     if (has_mmx) {
         cpu_name = "MMX";
@@ -321,6 +501,14 @@ void blt_init(void)
         row_copy = copy_fpu;
     }
 #endif
+    vram_copy = row_copy;
+    vram_fill = row_fill;
+    vram_keyr = has_mmx ? key_mmxv : NULL;
+    if (has_sse) {
+        cpu_name = "SSE";
+        vram_copy = copy_sse;
+        vram_fill = fill_sse;
+    }
 }
 
 /* ------------------------------------------------------------ the blits */
@@ -331,11 +519,12 @@ void blt_fill(const struct bsurf *d, int x, int y, int w, int h, DWORD c)
 {
     unsigned n = (unsigned)(w * d->bpp);
     BYTE *p = at(d, x, y);
+    void (*fill)(BYTE *, DWORD, unsigned) = d->vram ? vram_fill : row_fill;
     if (d->bpp == 3) {
         BYTE b0 = (BYTE)c, b1 = (BYTE)(c >> 8), b2 = (BYTE)(c >> 16);
         if (b0 == b1 && b1 == b2) {
             for (; h > 0; h--, p += d->pitch)
-                row_fill(p, b0 * 0x01010101u, n);
+                fill(p, b0 * 0x01010101u, n);
             return;
         }
         for (; h > 0; h--, p += d->pitch)
@@ -345,7 +534,7 @@ void blt_fill(const struct bsurf *d, int x, int y, int w, int h, DWORD c)
     }
     DWORD pat = d->bpp == 1 ? (c & 0xFF) * 0x01010101u : d->bpp == 2 ? (c & 0xFFFF) * 0x10001u : c;
     for (; h > 0; h--, p += d->pitch)
-        row_fill(p, pat, n);
+        fill(p, pat, n);
 }
 
 void blt_copy(const struct bsurf *d, int dx, int dy, const struct bsurf *s, int sx, int sy, int w, int h)
@@ -367,12 +556,13 @@ void blt_copy(const struct bsurf *d, int dx, int dy, const struct bsurf *s, int 
             return;
         }
     }
+    void (*copy)(BYTE *, const BYTE *, unsigned) = d->vram ? vram_copy : row_copy;
     if (n == (unsigned)d->pitch && d->pitch == s->pitch) {
-        row_copy(dp, sp, n * (unsigned)h);      /* whole rows: one run */
+        copy(dp, sp, n * (unsigned)h);          /* whole rows: one run */
         return;
     }
     for (; h > 0; h--, dp += d->pitch, sp += s->pitch)
-        row_copy(dp, sp, n);
+        copy(dp, sp, n);
 }
 
 static inline DWORD get_px(const BYTE *p, int bpp)
@@ -396,7 +586,8 @@ static inline void put_px(BYTE *p, int bpp, DWORD v)
 }
 
 /* keyed copies: into system memory the MMX read-merge-write, into video
- * memory (d->vram) a loop that only writes the pixels it keeps */
+ * memory (d->vram) loops that only write the pixels they keep (reading
+ * the frame buffer is slow) */
 void blt_srckey(const struct bsurf *d, int dx, int dy, const struct bsurf *s, int sx, int sy, int w, int h, DWORD key, DWORD mask)
 {
     BYTE *dp = at(d, dx, dy);
@@ -406,6 +597,20 @@ void blt_srckey(const struct bsurf *d, int dx, int dy, const struct bsurf *s, in
     void (*k16)(BYTE *, const BYTE *, unsigned, DWORD) = d->vram ? key16_c : row_key16;
     void (*k32)(BYTE *, const BYTE *, unsigned, DWORD, DWORD) = d->vram ? key32_c : row_key32;
     key &= mask;
+    if (d->vram && vram_keyr && h > 0) {
+        if (d->bpp == 1) {
+            vram_keyr(dp, d->pitch, sp, s->pitch, n, h, (key & 0xFF) * 0x01010101u, mask, 1);
+            return;
+        }
+        if (d->bpp == 2 && (mask & 0xFFFF) == 0xFFFF) {
+            vram_keyr(dp, d->pitch, sp, s->pitch, n, h, (key & 0xFFFF) * 0x10001u, mask, 2);
+            return;
+        }
+        if (d->bpp == 4) {
+            vram_keyr(dp, d->pitch, sp, s->pitch, n, h, key, mask, 4);
+            return;
+        }
+    }
     for (; h > 0; h--, dp += d->pitch, sp += s->pitch) {
         switch (d->bpp) {
         case 1: k8(dp, sp, n, (key & 0xFF) * 0x01010101u); break;

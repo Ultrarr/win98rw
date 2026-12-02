@@ -466,8 +466,12 @@ static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
     TRACE("SetCooperativeLevel %p %x\n", hwnd, flags);
     if (flags & ~COOP_ALL)
         return DDERR_INVALIDPARAMS;
-    if ((flags & DDSCL_NORMAL) && (flags & (DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN)))
-        return DDERR_INVALIDPARAMS;
+    /* Windows 98 accepts NORMAL together with FULLSCREEN or EXCLUSIVE:
+     * EXCLUSIVE wins, FULLSCREEN alone is NORMAL */
+    if (flags & DDSCL_EXCLUSIVE)
+        flags &= ~DDSCL_NORMAL;
+    else if (flags & DDSCL_NORMAL)
+        flags &= ~DDSCL_FULLSCREEN;
     if (hwnd && !IsWindow(hwnd))
         return DDERR_INVALIDPARAMS;
     if (flags & DDSCL_EXCLUSIVE) {

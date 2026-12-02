@@ -1,0 +1,41 @@
+/* dxver.rc - the version resource of our DirectX DLLs. They report the
+ * DirectX release that HKLM\Software\Microsoft\DirectX\Version names
+ * (w32/directx/DIRECTX.INF): 4.09.00.0904, DirectX 9.0c. Built once for
+ * each DLL with
+ *   windres -DDX_FILE=\"DDRAW.DLL\" -DDX_DESC=\"...\" w32/lib/dxver.rc
+ * Programs and installers compare these numbers (GetFileVersionInfo) with
+ * the version they need.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include <winver.h>
+
+#define DX_VER_BIN 4,9,0,904
+#define DX_VER_STR "4.09.00.0904"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION DX_VER_BIN
+PRODUCTVERSION DX_VER_BIN
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_DOS_WINDOWS32
+FILETYPE VFT_DLL
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "win98rw"
+            VALUE "FileDescription", DX_DESC
+            VALUE "FileVersion", DX_VER_STR
+            VALUE "InternalName", DX_FILE
+            VALUE "OriginalFilename", DX_FILE
+            VALUE "ProductName", "win98rw DirectX"
+            VALUE "ProductVersion", DX_VER_STR
+            VALUE "LegalCopyright", "GPL-2.0-or-later"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 0x04B0
+    END
+END

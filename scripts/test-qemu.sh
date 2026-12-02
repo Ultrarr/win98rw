@@ -52,12 +52,14 @@ for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         ms=$(( ($(date +%s%N) - start) / 1000000 ))
         # isa-debug-exit: status = (code << 1) | 1, so loader code 0 -> 1
         ok=1
-        for want in 'RESULT: PASS' 'V86TEST: PASS' 'HDTEST: PASS' 'XMSTEST: PASS' 'PICTEST: PASS' 'DPMITEST: PASS' 'dpmi: bad client memory' 'dpmi: bad client memory at c0100ff4 (to be written' 'VMTEST: PASS' 'DOSWTEST: PASS' 'VXDTEST: PASS' 'SBTEST: PASS' 'W32TEST: PASS' 'CONTEST: PASS' 'CRTTEST: PASS' 'NLSTEST: PASS' 'DRVINST: PASS' 'CONTROL: PASS' 'GUITEST: PASS' 'DOSPRMPT: PASS' 'driver testvxd.vxd (registry)' 'SHELL: PASS' 'REGTEST: PASS' 'APPTEST: PASS' 'COMTEST: PASS' 'REGEDIT: PASS' 'W16TEST: PASS' 'SNDTEST: PASS' 'DSTEST: PASS' 'DSTEST: mixer forced by W98RW_DSCPU=pentium: PASS' 'RECTEST: PASS' 'DITEST: PASS' 'DXTEST: PASS' 'DXTEST: blitters forced by W98RW_DDCPU=pentium: PASS' 'D3DTEST: PASS' 'D3DTEST: pixel loops forced by W98RW_D3DSPAN=generic: PASS' 'AVITEST: PASS' 'registry: SYSTEM.DAT' 'ALL TESTS DONE'; do
+        for want in 'RESULT: PASS' 'V86TEST: PASS' 'HDTEST: PASS' 'XMSTEST: PASS' 'PICTEST: PASS' 'DPMITEST: PASS' 'dpmi: bad client memory' 'dpmi: bad client memory at c0100ff4 (to be written' 'VMTEST: PASS' 'DOSWTEST: PASS' 'VXDTEST: PASS' 'SBTEST: PASS' 'W32TEST: PASS' 'CONTEST: PASS' 'CRTTEST: PASS' 'NLSTEST: PASS' 'DRVINST: PASS' 'CONTROL: PASS' 'GUITEST: PASS' 'DOSPRMPT: PASS' 'driver testvxd.vxd (registry)' 'SHELL: PASS' 'REGTEST: PASS' 'APPTEST: PASS' 'COMTEST: PASS' 'REGEDIT: PASS' 'W16TEST: PASS' 'SNDTEST: PASS' 'DSTEST: PASS' 'DSTEST: mixer forced by W98RW_DSCPU=pentium: PASS' 'RECTEST: PASS' 'DITEST: PASS' 'DXTEST: PASS' 'DXTEST: blitters forced by W98RW_DDCPU=pentium: PASS' 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' 'D3DTEST: PASS' 'D3DTEST: pixel loops forced by W98RW_D3DSPAN=generic: PASS' 'D3D8TEST: PASS' 'D3D9TEST: PASS' 'RMTEST: PASS' 'AVITEST: PASS' 'QZTEST: PASS' 'registry: SYSTEM.DAT' 'ALL TESTS DONE'; do
             grep -q "$want" "$log" || ok=0
         done
-        # the tones SNDTEST played, in QEMU's recording of the card
+        # the tones SNDTEST played, in QEMU's recording of the card, and
+        # the sound of AVITEST's MCI plays (CVID.AVI 660 Hz, RLE.AVI 550 Hz,
+        # MPEG1.MPG 1650 Hz; MSVC.AVI's 880 Hz adds to SNDTEST's)
         wav="${log%.log}.wav"
-        python3 "$root/scripts/wavcheck.py" "$wav" 1000:400 500:500 750:400 440:400 440+1500:300 880:300 2000:450 1200:200 >> "$log" 2>&1 || ok=0
+        python3 "$root/scripts/wavcheck.py" "$wav" 1000:400 500:500 750:400 440:400 440+1500:300 880:300 2000:450 1200:200 660:600 550:500 1400:400 1650:600 >> "$log" 2>&1 || ok=0
         if [[ $rc -eq 1 && $ok -eq 1 ]]; then
             echo "PASS $name (${ms} ms)"; passed=$((passed + 1))
         else
@@ -99,7 +101,7 @@ for snd in cs4231a AC97; do
         grep -q 'DMTEST: PASS' "$log" && grep -q 'DMTEST: FM notes played' "$log" || ok=0
         grep -q 'ALL TESTS DONE' "$log" || ok=0
         grep -q 'mm: no memory from 00f00000 to 16 MiB' "$log" || ok=0    # W98RW /H
-        python3 "$root/scripts/wavcheck.py" "$wav" 1000:800 500:1000 750:800 440:800 440+1500:600 880:600 2000:900 1200:400 587:450 1837:450 >> "$log" 2>&1 || ok=0
+        python3 "$root/scripts/wavcheck.py" "$wav" 1000:800 500:1000 750:800 440:800 440+1500:600 880:600 2000:900 1200:400 587:450 1837:450 1400:800 >> "$log" 2>&1 || ok=0
         python3 "$root/scripts/wavcheck.py" "${wav%.wav}-fm.wav" 1047:800 660:500 740:500 784:700 880:700 1320:1000 587:450 >> "$log" 2>&1 || ok=0
         if [[ $rc -eq 1 && $ok -eq 1 ]]; then
             echo "PASS $name"
@@ -110,6 +112,44 @@ for snd in cs4231a AC97; do
             sed 's/^/    /' "$log"
         fi
     done
+done
+# The PC speaker alone, without a sound chip (sound.img): WINMM picks its
+# speaker driver, the wave checks play by pulse width from the kernel's
+# IRQ 0 (kernel/pcspk.c) and SNDTEST adds its speaker checks. QEMU's pcspk
+# plays only square waves, so it records Beep and the MIDI notes; the
+# samples come back from the counts the kernel wrote to channel 2, which
+# sound.img's W98RW_PCSPKTAP puts in the log (scripts/pcspk2wav.py): the
+# first half second of each sound.
+for p in "486 20" "pentium3 64"; do
+    set -- $p
+    cpu=$1 ram=$2 name="pcspk-${1%%,*}-${2}m"
+    [[ -n $profiles && " $profiles " != *" ${1%%,*} "* ]] && continue
+    (( $(qemu_level "$cpu") < cpu_level )) && continue
+    log="$logs/$name.log" wav="$logs/$name.wav"
+    rm -f "$wav" "${wav%.wav}-pwm.wav"
+    timeout 120 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot \
+        -nic none -monitor none -serial none \
+        -audiodev wav,id=spk,path="$wav" -machine pcspk-audiodev=spk \
+        -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+        -drive "file=$b/sound.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
+    rc=$?
+    ok=1
+    for want in 'SNDTEST: PASS' 'DSTEST: PASS' 'RECTEST: PASS' 'SNDTEST: speaker notes played' 'SNDTEST: MIDI stream and MCI sequencer played'; do
+        [[ $(grep -c "$want" "$log") -eq 2 ]] || ok=0
+    done
+    grep -q 'ALL TESTS DONE' "$log" || ok=0
+    python3 "$root/scripts/pcspk2wav.py" "$log" "${wav%.wav}-pwm.wav" > "$logs/$name-pwm.txt" 2>&1 || ok=0
+    python3 "$root/scripts/wavcheck.py" "${wav%.wav}-pwm.wav" 1000:500 500:500 750:500 440:500 >> "$logs/$name-pwm.txt" 2>&1 || ok=0
+    python3 "$root/scripts/wavcheck.py" "$wav" 1500:400 440:1000 1047:500 784:500 880:500 1320:600 >> "$logs/$name-pwm.txt" 2>&1 || ok=0
+    if [[ $rc -eq 1 && $ok -eq 1 ]]; then
+        echo "PASS $name"
+        summary+="$name 1/1  "
+    else
+        echo "FAIL $name (qemu exit $rc)"; fail=1
+        summary+="$name 0/1  "
+        grep -v 'pcspk tap: [0-9a-f]*$' "$log" | sed 's/^/    /'
+    fi
+    sed 's/^/    /' "$logs/$name-pwm.txt"
 done
 # Our chip driver (w32/gdi32/accel.c, w32/ddraw/hal.c) on QEMU's Cirrus
 # Logic CL-GD5446, with video.img: GDI and DirectDraw through the
@@ -149,7 +189,9 @@ done
 # output to ALSA's null device would drive the input too fast), and ALSA
 # converts the rate (QEMU's own converter breaks the tone every 128
 # samples). Without ALSA in this QEMU the run is skipped.
-if [[ -z $profiles || " $profiles " == *" pentium3 "* ]] && "$qemu" -audiodev help 2>/dev/null | grep -qx alsa; then
+if [[ -n $profiles && " $profiles " != *" pentium3 "* ]]; then
+    :
+elif "$qemu" -audiodev help 2>/dev/null | grep -qx alsa; then
     name=rec-ac97-pentium3-64m log="$logs/rec-ac97-pentium3-64m.log" home="$logs/rec-home"
     mkdir -p "$home"
     # 150 s of 1000 Hz, 48 kHz stereo, 16-bit, half amplitude

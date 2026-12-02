@@ -30,13 +30,13 @@ int memcmp(const void *a, const void *b, size_t n)
     return 0;
 }
 
-static int on_w98rw, test_mode;
+static int on_w98rw, test_mode, debugcon, speed_only, nfail;
 static HANDLE logf = INVALID_HANDLE_VALUE;
 static HWND win;
 
 static void out(const char *s)
 {
-    if (on_w98rw)
+    if (on_w98rw || debugcon)
         for (const char *p = s; *p; p++)
             __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
     if (logf != INVALID_HANDLE_VALUE) {
@@ -90,7 +90,9 @@ static void fail_at(int n, int line, const char *fmt, ...)
     wvsprintfA(b, fmt, ap);
     va_end(ap);
     note("FAIL %d (line %d): %s", n, line, b);
-    finish(n);
+    /* on Windows: log up to 400 differences and go on, so the speed lines come too */
+    if (on_w98rw || ++nfail >= 400)
+        finish(n);
 }
 
 static void fail_hr(int n, int line, const char *what, HRESULT got, HRESULT want)
@@ -257,7 +259,8 @@ static HRESULT WINAPI devs7_cb(char *desc, char *name, D3DDEVICEDESC7 *d, void *
     if (IsEqualGUID(&d->deviceGUID, &IID_IDirect3DRGBDevice)) {
         dev7_rgb = 1;
         CHECK(d->wMaxTextureBlendStages >= 2, "blend stages %u", d->wMaxTextureBlendStages);
-        CHECK(d->dwDevCaps & D3DDEVCAPS_DRAWPRIMITIVES2, "no DRAWPRIMITIVES2 cap");
+        if (on_w98rw)           /* Windows 98's RGB device does not report it */
+            CHECK(d->dwDevCaps & D3DDEVCAPS_DRAWPRIMITIVES2, "no DRAWPRIMITIVES2 cap");
     }
     return D3DENUMRET_OK;
 }
@@ -807,6 +810,30 @@ static void t_dx7_more(void)
         IDirectDrawSurface7_Release(mt);
     }
 
+    /* a texture drawn alone on a 16-bit target is copied in its format:
+       the copy follows changes to the texture, and the colour key */
+    {
+        IDirectDrawSurface7 *t = mk7(dd, 8, 8, 16, DDSCAPS_TEXTURE);
+        fill7(t, 8, 8, 0xF800);
+        HR(IDirect3DDevice7_SetTexture(dev, 0, t), D3D_OK);
+        clear(dev, 0);
+        quad(v, 0, 0, 16, 16, 0.5f, 0xFFFFFFFF);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 8, 8, 0xFF0000, 0);
+        fill7(t, 8, 8, 0x001F);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 8, 8, 0x0000FF, 0);
+        DDCOLORKEY ck = { 0x001F, 0x001F };
+        HR(IDirectDrawSurface7_SetColorKey(t, DDCKEY_SRCBLT, &ck), DD_OK);
+        rs(dev, D3DRENDERSTATE_COLORKEYENABLE, TRUE);
+        clear(dev, 0x00FF00);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 8, 8, 0x00FF00, 0);
+        rs(dev, D3DRENDERSTATE_COLORKEYENABLE, FALSE);
+        HR(IDirect3DDevice7_SetTexture(dev, 0, NULL), D3D_OK);
+        IDirectDrawSurface7_Release(t);
+    }
+
     /* managed textures: where they live is the runtime's business */
     {
         DDSURFACEDESC2 d;
@@ -825,12 +852,13 @@ static void t_dx7_more(void)
         d.ddsCaps.dwCaps2 = 0;
         HR(IDirectDraw7_CreateSurface(dd, &d, &s, NULL), DD_OK);
         if (s) {
-            HR(IDirectDrawSurface7_SetPriority(s, 1), DDERR_INVALIDOBJECT);
-            HR(IDirectDrawSurface7_SetLOD(s, 1), DDERR_INVALIDOBJECT);
+            HR(IDirectDrawSurface7_SetPriority(s, 1), DDERR_INVALIDPARAMS);
+            HR(IDirectDrawSurface7_SetLOD(s, 1), DDERR_INVALIDPARAMS);
             IDirectDrawSurface7_Release(s);
         }
     }
-    if (have_mip) {
+    /* Windows 98's software devices refuse managed textures (DDERR_NOTEXTUREHW); ours draws them */
+    if (have_mip && on_w98rw) {
         IDirectDrawSurface7 *mt = mk_mip3(dd, 0, DDSCAPS2_TEXTUREMANAGE, 0xF800, 0x07E0, 0x001F);
         IDirectDrawSurface7 *m2 = mk_mip3(dd, 0, DDSCAPS2_TEXTUREMANAGE, 0xFFE0, 0x07FF, 0xF81F);
         DWORD pr = 0;
@@ -1056,33 +1084,42 @@ static void t_dx7_more(void)
         IDirectDrawSurface7_Release(t);
 
         /* vertex blending: weight 1 is WORLD, weight 0 WORLD1 (0.5 to the right: 8 pixels) */
-        ident(&m);
-        m._41 = 0.5f;
-        HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_WORLD1, &m), D3D_OK);
-        rs(dev, D3DRENDERSTATE_VERTEXBLEND, D3DVBLEND_1WEIGHT);
-        struct { float x, y, z, b; DWORD c; } b4[4] = {
-            { -1, 1, 2, 1, 0xFFFFFFFF }, { 1, 1, 2, 1, 0xFFFFFFFF }, { -1, -1, 2, 1, 0xFFFFFFFF }, { 1, -1, 2, 1, 0xFFFFFFFF } };
-        const DWORD XB = D3DFVF_XYZB1 | D3DFVF_DIFFUSE;
-        clear(dev, 0);
-        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, XB, b4, 4, 0), D3D_OK);
-        PIX(rt, 18, 32, 0xFFFFFF, 0);
-        PIX(rt, 52, 32, 0x000000, 0);
-        for (int i = 0; i < 4; i++)
-            b4[i].b = 0;
-        clear(dev, 0);
-        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, XB, b4, 4, 0), D3D_OK);
-        PIX(rt, 18, 32, 0x000000, 0);
-        PIX(rt, 52, 32, 0xFFFFFF, 0);
-        /* half and half: 4 pixels to the right */
-        for (int i = 0; i < 4; i++)
-            b4[i].b = 0.5f;
-        clear(dev, 0);
-        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, XB, b4, 4, 0), D3D_OK);
-        PIX(rt, 18, 32, 0x000000, 0);
-        PIX(rt, 21, 32, 0xFFFFFF, 0);
-        PIX(rt, 51, 32, 0xFFFFFF, 0);
-        PIX(rt, 53, 32, 0x000000, 0);
-        rs(dev, D3DRENDERSTATE_VERTEXBLEND, D3DVBLEND_DISABLE);
+        if (caps.wMaxVertexBlendMatrices >= 2) {
+            ident(&m);
+            m._41 = 0.5f;
+            HR(IDirect3DDevice7_SetTransform(dev, D3DTRANSFORMSTATE_WORLD1, &m), D3D_OK);
+            rs(dev, D3DRENDERSTATE_VERTEXBLEND, D3DVBLEND_1WEIGHT);
+            struct { float x, y, z, b; DWORD c; } b4[4] = {
+                { -1, 1, 2, 1, 0xFFFFFFFF }, { 1, 1, 2, 1, 0xFFFFFFFF }, { -1, -1, 2, 1, 0xFFFFFFFF }, { 1, -1, 2, 1, 0xFFFFFFFF } };
+            const DWORD XB = D3DFVF_XYZB1 | D3DFVF_DIFFUSE;
+            clear(dev, 0);
+            HRESULT hb = IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, XB, b4, 4, 0);
+            if (!on_w98rw && hb == E_FAIL) {
+                /* Windows 98's RGB device reports blend matrices but does not draw blended vertices */
+                note("vertex blending: DrawPrimitive returned %lx", (unsigned long)hb);
+                goto no_blend;
+            }
+            HR(hb, D3D_OK);
+            PIX(rt, 18, 32, 0xFFFFFF, 0);
+            PIX(rt, 52, 32, 0x000000, 0);
+            for (int i = 0; i < 4; i++)
+                b4[i].b = 0;
+            clear(dev, 0);
+            HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, XB, b4, 4, 0), D3D_OK);
+            PIX(rt, 18, 32, 0x000000, 0);
+            PIX(rt, 52, 32, 0xFFFFFF, 0);
+            /* half and half: 4 pixels to the right */
+            for (int i = 0; i < 4; i++)
+                b4[i].b = 0.5f;
+            clear(dev, 0);
+            HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, XB, b4, 4, 0), D3D_OK);
+            PIX(rt, 18, 32, 0x000000, 0);
+            PIX(rt, 21, 32, 0xFFFFFF, 0);
+            PIX(rt, 51, 32, 0xFFFFFF, 0);
+            PIX(rt, 53, 32, 0x000000, 0);
+        no_blend:
+            rs(dev, D3DRENDERSTATE_VERTEXBLEND, D3DVBLEND_DISABLE);
+        }
         rs(dev, D3DRENDERSTATE_ZENABLE, D3DZB_TRUE);
     }
     HR(IDirect3DDevice7_EndScene(dev), D3D_OK);
@@ -1196,7 +1233,10 @@ static void t_dx3_5_6(void)
     CHECK(d2b == d2, "IDirect3D2 from IDirect3D is another object");
     IDirect3D2_Release(d2b);
     HR(IDirect3D3_EnumDevices(d3, devs3_cb, NULL), D3D_OK);
-    CHECK(have_rgb && have_ramp, "devices: RGB %d, Ramp %d (%d devices)", have_rgb, have_ramp, dev_count);
+    if (on_w98rw)
+        CHECK(have_rgb && have_ramp, "devices: RGB %d, Ramp %d (%d devices)", have_rgb, have_ramp, dev_count);
+    else
+        note("devices: RGB %d, Ramp %d (%d devices)", have_rgb, have_ramp, dev_count);
 
     /* Direct3D 5: a device, a viewport, DrawPrimitive with D3DVT_TLVERTEX */
     IDirectDrawSurface *rt = mk1(dd, 64, 64, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE);
@@ -1481,6 +1521,32 @@ static void t_ramp8(void)
 static DWORD rnd_state = 12345;
 static DWORD rnd(void) { rnd_state = rnd_state * 1103515245u + 12345u; return rnd_state >> 16; }
 
+/* /Q (QEMU with -icount): time by the TSC, which counts virtual
+ * nanoseconds there; Windows 98's tick count can lag behind under load */
+static int qtsc;
+
+static DWORD now_ms(void)
+{
+    if (qtsc) {
+        unsigned long long t;
+        __asm__ volatile("rdtsc" : "=A"(t));
+        return (DWORD)(t / 1000000);
+    }
+    return GetTickCount();
+}
+
+/* the time since t0 once everything drawn so far is on the target: Windows 98's RGB device keeps
+   whole frames in its command buffer and draws them later (a lock of the target flushes it) */
+static DWORD drawn_ms(IDirectDrawSurface7 *rt, DWORD t0)
+{
+    DDSURFACEDESC2 d;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    if (IDirectDrawSurface7_Lock(rt, NULL, &d, DDLOCK_WAIT, NULL) == DD_OK)
+        IDirectDrawSurface7_Unlock(rt, NULL);
+    return now_ms() - t0;
+}
+
 static void t_speed(void)
 {
     const int W = 640, H = 480;
@@ -1500,7 +1566,7 @@ static void t_speed(void)
 
     /* small Gouraud triangles (about 50 pixels each) with the depth test */
     static struct tl v[600];
-    DWORD t0 = GetTickCount(), n = 0, ms;
+    DWORD t0 = now_ms(), n = 0, ms;
     do {
         for (int i = 0; i < 600; i += 3) {
             float x = (float)(rnd() % (W - 16)), y = (float)(rnd() % (H - 16)), zz = (float)(rnd() % 1000) / 1000.0f;
@@ -1510,7 +1576,8 @@ static void t_speed(void)
         }
         draw(dev, D3DPT_TRIANGLELIST, v, 600);
         n += 200;
-    } while ((ms = GetTickCount() - t0) < 400);
+    } while (now_ms() - t0 < 400);
+    ms = drawn_ms(rt, t0);
     note("speed small Gouraud triangles with depth: %u per second", (unsigned)(n * 1000 / (ms ? ms : 1)));
 
     /* fill rate: a textured (64x64, perspective) screen per frame */
@@ -1534,15 +1601,31 @@ static void t_speed(void)
         }
     }
     rs(dev, D3DRENDERSTATE_ZENABLE, D3DZB_FALSE);
-    t0 = GetTickCount();
+    t0 = now_ms();
     n = 0;
     do {
         draw(dev, D3DPT_TRIANGLELIST, q, 6);
         n++;
-    } while ((ms = GetTickCount() - t0) < 400);
+    } while (now_ms() - t0 < 400);
+    ms = drawn_ms(rt, t0);
     DWORD kpix = (DWORD)((unsigned long long)n * W * H * 1000 / (ms ? ms : 1) / 1000);
     note("speed textured perspective fill: %u.%u Mpixels/s (%u frames 640x480 in %u ms)", (unsigned)(kpix / 1000),
          (unsigned)(kpix % 1000 / 100), (unsigned)n, (unsigned)ms);
+    /* the same with the bilinear filter */
+    tss(dev, 0, D3DTSS_MAGFILTER, D3DTFG_LINEAR);
+    tss(dev, 0, D3DTSS_MINFILTER, D3DTFN_LINEAR);
+    t0 = now_ms();
+    n = 0;
+    do {
+        draw(dev, D3DPT_TRIANGLELIST, q, 6);
+        n++;
+    } while (now_ms() - t0 < 400);
+    ms = drawn_ms(rt, t0);
+    kpix = (DWORD)((unsigned long long)n * W * H * 1000 / (ms ? ms : 1) / 1000);
+    note("speed bilinear textured fill: %u.%u Mpixels/s (%u frames 640x480 in %u ms)", (unsigned)(kpix / 1000),
+         (unsigned)(kpix % 1000 / 100), (unsigned)n, (unsigned)ms);
+    tss(dev, 0, D3DTSS_MAGFILTER, D3DTFG_POINT);
+    tss(dev, 0, D3DTSS_MINFILTER, D3DTFN_POINT);
     HR(IDirect3DDevice7_SetTexture(dev, 0, NULL), D3D_OK);
     rs(dev, D3DRENDERSTATE_ZENABLE, D3DZB_TRUE);
 
@@ -1569,7 +1652,7 @@ static void t_speed(void)
     HR(IDirect3DDevice7_SetLight(dev, 0, &l), D3D_OK);
     HR(IDirect3DDevice7_LightEnable(dev, 0, TRUE), D3D_OK);
     static struct xyzn g[17 * 2];
-    t0 = GetTickCount();
+    t0 = now_ms();
     n = 0;
     do {
         for (int row = 0; row < 16; row++) {
@@ -1583,7 +1666,8 @@ static void t_speed(void)
             HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLESTRIP, D3DFVF_XYZ | D3DFVF_NORMAL, g, 34, 0), D3D_OK);
             n += 32;
         }
-    } while ((ms = GetTickCount() - t0) < 400);
+    } while (now_ms() - t0 < 400);
+    ms = drawn_ms(rt, t0);
     note("speed transformed and lit triangles (big): %u per second", (unsigned)(n * 1000 / (ms ? ms : 1)));
     HR(IDirect3DDevice7_EndScene(dev), D3D_OK);
 
@@ -1719,8 +1803,14 @@ void __stdcall start(void)
     for (const char *p = cmd; *p; p++)
         if (p[0] == '/' && (p[1] == 'T' || p[1] == 't'))
             test_mode = 1;
+        else if (p[0] == '/' && (p[1] == 'S' || p[1] == 's'))
+            speed_only = 1;                     /* the measurements alone */
+        else if (p[0] == '/' && (p[1] == 'Q' || p[1] == 'q'))
+            qtsc = 1;
     if (!on_w98rw)
         logf = CreateFileA("D3DTEST.LOG", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    /* Windows 98 in QEMU: also to the debug console, as W32PROBE does */
+    debugcon = !on_w98rw && GetFileAttributesA("C:\\PROBE.DBG") != 0xFFFFFFFF;
     WNDCLASSA wc;
     memset(&wc, 0, sizeof wc);
     wc.lpfnWndProc = proc;
@@ -1733,10 +1823,14 @@ void __stdcall start(void)
     CHECK(win != NULL, "CreateWindow");
     pump();
 
-    t_dx7();
-    t_dx7_more();
-    t_dx3_5_6();
-    t_ramp8();
+    if (!speed_only) {
+        t_dx7();
+        t_dx7_more();
+        t_dx3_5_6();
+        /* Windows 98 has no Ramp device and its RGB device does not look up the 8-bit palette */
+        if (on_w98rw)
+            t_ramp8();
+    }
     t_speed();
     if (!test_mode)
         t_demo();
@@ -1744,9 +1838,11 @@ void __stdcall start(void)
     note("%d checks", check_no);
     char sp[16];
     DWORD n = GetEnvironmentVariableA("W98RW_D3DSPAN", sp, sizeof sp);
-    if (n && n < sizeof sp)
+    if (nfail)
+        note("%d differences", nfail);
+    else if (n && n < sizeof sp)
         note("pixel loops forced by W98RW_D3DSPAN=%s: PASS", sp);
     else
         note("PASS");
-    finish(0);
+    finish(nfail ? 1 : 0);
 }

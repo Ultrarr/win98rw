@@ -52,7 +52,7 @@ CFLAGS := -m32 $(ARCH) -O2 -std=gnu11 -Wall -Wextra -Werror \
 	-ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin \
 	-fno-asynchronous-unwind-tables -fno-omit-frame-pointer -mgeneral-regs-only \
 	-fno-delete-null-pointer-checks
-KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vpicd.o configmg.o vxdldr.o v86mmgr.o config.o regapi.o vxdcall.o console.o vdd.o kdrv.o input.o lib.o) \
+KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vpicd.o configmg.o vxdldr.o v86mmgr.o config.o regapi.o vxdcall.o console.o vdd.o kdrv.o pcspk.o input.o lib.o) \
 	$(B)/kernel/reg.o $(B)/kernel/creg.o $(B)/kernel/ini.o $(B)/kernel/joy.o
 
 all: images $(B)/W32PROBE.EXE $(B)/FM.EXE $(B)/CONTROL.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL
@@ -192,7 +192,7 @@ $(B)/USER32.DLL: $(USERSRC) w32/user32/user.h w32/lib/mini.h
 # WINMM.DLL: multimedia timers, waveOut on the Sound Blaster, mixer, MIDI
 # (w32/winmm), in the shared arena at 0BF600000h
 WINMMSRC := $(wildcard w32/winmm/*.c) w32/lib/mini.c common/joy.c common/joymap.c
-$(B)/WINMM.DLL: $(WINMMSRC) w32/winmm/winmm.h w32/lib/mini.h common/joy.h
+$(B)/WINMM.DLL: $(WINMMSRC) w32/winmm/winmm.h w32/winmm/mcistr.h w32/lib/mini.h common/joy.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -D_WINMM_ -Wl,--image-base,0xBF600000 -Wl,-e,_DllMain@12 -o $@ $(WINMMSRC) -lkernel32 -lgcc
 
@@ -248,18 +248,44 @@ $(B)/COMCTL32.DLL: $(CCSRC) $(B)/comctl32.res.o w32/comctl32/cc.h w32/comctl32/r
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF500000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(CCSRC) $(B)/comctl32.res.o w32/comctl32/comctl32.def -luser32 -lgdi32 -lkernel32 -lgcc
 
+# Version resources of the DirectX DLLs: w32/lib/dxver.rc with the file
+# name and description of each (they report DirectX 9.0c, 4.09.00.0904)
+DXDESC_DDRAW := win98rw DirectDraw
+DXDESC_DSOUND := win98rw DirectSound
+DXDESC_D3DIM := win98rw Direct3D Immediate Mode
+DXDESC_DSETUP := win98rw DirectX Setup
+DXDESC_DPLAYX := win98rw DirectPlay
+DXDESC_DPLAY := win98rw DirectPlay (DirectX 1 and 2)
+DXDESC_DPNET := win98rw DirectPlay 8
+$(B)/obj/ver-%.o: w32/lib/dxver.rc
+	@mkdir -p $(B)/obj
+	printf '#define DX_FILE "%s.DLL"\n#define DX_DESC "%s"\n#include "%s"\n' $* "$(DXDESC_$*)" $(CURDIR)/w32/lib/dxver.rc > $(B)/obj/ver-$*.rc
+	$(WINDRES) -o $@ $(B)/obj/ver-$*.rc
+
+# DSETUP.DLL (DirectSetup: nothing to install) and DirectPlay without a
+# network: DPLAYX.DLL, DPLAY.DLL (forwards to DPLAYX), DPNET.DLL. Private
+# DLLs at 6E000000h, 6E100000h, 6E200000h, 6E300000h.
+$(B)/DSETUP.DLL: w32/dsetup/dsetup.c w32/lib/mini.c w32/lib/mini.h $(B)/obj/ver-DSETUP.o
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x6E000000 -Wl,-e,_DllMain@12 -o $@ w32/dsetup/dsetup.c w32/lib/mini.c $(B)/obj/ver-DSETUP.o -lkernel32 -lgcc
+$(B)/DPLAYX.DLL: w32/dplay/dplayx.c w32/dplay/dplayx.def w32/lib/mini.c w32/lib/mini.h $(B)/obj/ver-DPLAYX.o
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x6E100000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ w32/dplay/dplayx.c w32/lib/mini.c $(B)/obj/ver-DPLAYX.o w32/dplay/dplayx.def -lkernel32 -luuid -lgcc
+$(B)/DPLAY.DLL: w32/dplay/dplay.c w32/dplay/dplay.def $(B)/obj/ver-DPLAY.o
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x6E200000 -Wl,-e,_DllMain@12 -o $@ w32/dplay/dplay.c $(B)/obj/ver-DPLAY.o w32/dplay/dplay.def -lkernel32 -lgcc
+$(B)/DPNET.DLL: w32/dplay/dpnet.c w32/lib/mini.c w32/lib/mini.h $(B)/obj/ver-DPNET.o
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x6E300000 -Wl,-e,_DllMain@12 -o $@ w32/dplay/dpnet.c w32/lib/mini.c $(B)/obj/ver-DPNET.o -lkernel32 -luuid -lgcc
+
 # DSOUND.DLL: DirectSound with the software mixer (w32/dsound), a private
 # DLL at 6B000000h on WINMM's card. The COM side is built for size, the
 # mixer (mix.c and its kernels) for speed; the MMX kernels are built with
 # MMX in every CPU build and used when the CPU has it.
 DSSRC := w32/dsound/ds.c w32/dsound/capture.c w32/lib/mini.c
 DSMIX := $(B)/obj/dsmix.o $(B)/obj/dsmixk.o $(B)/obj/dsmmx.o
-$(B)/DSOUND.DLL: $(DSSRC) w32/dsound/mix.c w32/dsound/mixk.c w32/dsound/mixmmx.c w32/dsound/mixk.h w32/dsound/ds.h w32/dsound/dsound.def w32/lib/mini.h
+$(B)/DSOUND.DLL: $(DSSRC) w32/dsound/mix.c w32/dsound/mixk.c w32/dsound/mixmmx.c w32/dsound/mixk.h w32/dsound/ds.h w32/dsound/dsound.def w32/lib/mini.h $(B)/obj/ver-DSOUND.o
 	@mkdir -p $(B)/obj
 	$(MINGW) $(GUIFLAGS) -fno-math-errno -c -o $(B)/obj/dsmix.o w32/dsound/mix.c
 	$(MINGW) $(GUIFLAGS) -c -o $(B)/obj/dsmixk.o w32/dsound/mixk.c
 	$(MINGW) $(GUIFLAGS) -mmmx -c -o $(B)/obj/dsmmx.o w32/dsound/mixmmx.c
-	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6B000000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(DSSRC) $(DSMIX) w32/dsound/dsound.def -lwinmm -lkernel32 -lgcc
+	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6B000000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(DSSRC) $(DSMIX) $(B)/obj/ver-DSOUND.o w32/dsound/dsound.def -lwinmm -lkernel32 -lgcc
 
 # DirectInput (docs/directx/dinput.md, stage DX-4): DINPUT.DLL (3 to 7) and
 # DINPUT8.DLL, private to each process at 06D000000h and 06D200000h, both
@@ -367,13 +393,19 @@ $(B)/NLSTEST.EXE: tests/nlstest.c $(B)/nlstest.res.o
 # driver interface (w32/lib/w98disp.h); DXTEST.EXE checks it. Built for
 # size except the blitters (blt.c asks for -O2): the 1.44 MB floppy is full
 DDSRC := $(wildcard w32/ddraw/*.c) w32/lib/mini.c
-$(B)/DDRAW.DLL: $(DDSRC) w32/ddraw/dd.h w32/lib/mini.h w32/lib/w98disp.h
+$(B)/DDRAW.DLL: $(DDSRC) w32/ddraw/dd.h w32/lib/mini.h w32/lib/w98disp.h $(B)/obj/ver-DDRAW.o
 	@mkdir -p $(B)
-	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x6A000000 -Wl,-e,_DllMain@12 -o $@ $(DDSRC) -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x6A000000 -Wl,-e,_DllMain@12 -o $@ $(DDSRC) $(B)/obj/ver-DDRAW.o -luser32 -lgdi32 -lkernel32 -luuid -lgcc
 $(B)/DXTEST.EXE: tests/dxtest.c
 	@mkdir -p $(B)
-	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+	$(MINGW) -Os -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lddraw -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+# HALTEST.EXE: DXTEST's checks of a display driver's own HAL (test.img only)
+$(B)/HALTEST.EXE: tests/dxtest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -Wno-unused-function \
+		-DDXTEST_HAL -e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lddraw -luser32 -lgdi32 -lkernel32 -luuid -lgcc
 
 # Direct3D Immediate Mode (docs/directx/d3d.md, stage DX-6): D3DIM.DLL,
@@ -386,15 +418,71 @@ D3DRASTO := $(patsubst w32/d3dim/rast/%.c,$(B)/obj/d3d_%.o,$(D3DRAST))
 $(B)/obj/d3d_%.o: w32/d3dim/rast/%.c w32/d3dim/rast/rast.h w32/d3dim/d3di.h w32/lib/w98d3d.h w32/lib/mini.h
 	@mkdir -p $(B)/obj
 	$(MINGW) $(GUIFLAGS) -fno-math-errno -c -o $@ $<
-$(B)/D3DIM.DLL: $(D3DSRC) $(D3DRASTO) w32/d3dim/d3di.h w32/lib/w98d3d.h w32/lib/mini.h
+$(B)/D3DIM.DLL: $(D3DSRC) $(D3DRASTO) w32/d3dim/d3di.h w32/lib/w98d3d.h w32/lib/mini.h $(B)/obj/ver-D3DIM.o
 	@mkdir -p $(B)
-	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6C000000 -Wl,-e,_DllMain@12 -o $@ $(D3DSRC) $(D3DRASTO) \
+	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6C000000 -Wl,-e,_DllMain@12 -o $@ $(D3DSRC) $(D3DRASTO) $(B)/obj/ver-D3DIM.o \
 		-ladvapi32 -luser32 -lkernel32 -luuid -lgcc
 $(B)/D3DTEST.EXE: tests/d3dtest.c
 	@mkdir -p $(B)
 	$(MINGW) -O2 -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -Wno-unused-parameter \
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lddraw -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+
+# Direct3D 8 (docs/directx/d3d8.md, stage DX-8): D3D8.DLL, private to each
+# process at 06F000000h, on the core shared with D3D9 (w32/d3dc): DirectDraw 7
+# surfaces and D3DIM's IDirect3DDevice7 underneath, vertex shaders
+# interpreted. D3D8TEST.EXE checks it.
+D3DCSRC := $(wildcard w32/d3dc/*.c)
+D3D8SRC := $(wildcard w32/d3d8/*.c) $(D3DCSRC) w32/lib/mini.c
+$(B)/D3D8.DLL: $(D3D8SRC) w32/d3d8/d3d8i.h w32/d3dc/d3dc.h w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6F000000 -Wl,-e,_DllMain@12 -o $@ $(D3D8SRC) \
+		-lddraw -luser32 -lkernel32 -luuid -lgcc
+$(B)/D3D8TEST.EXE: tests/d3d8test.c
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -Wno-unused-parameter \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -ld3d8 -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+
+# Direct3D 9 (the same document): D3D9.DLL at 06F800000h on the same core;
+# D3D9TEST.EXE checks it (on hd.img, as test.img is full, like C:\RM).
+D3D9SRC := $(wildcard w32/d3d9/*.c) $(D3DCSRC) w32/lib/mini.c
+$(B)/D3D9.DLL: $(D3D9SRC) w32/d3d9/d3d9i.h w32/d3dc/d3dc.h w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6F800000 -Wl,-e,_DllMain@12 -o $@ $(D3D9SRC) \
+		-lddraw -luser32 -lkernel32 -luuid -lgcc
+$(B)/D3D9TEST.EXE: tests/d3d9test.c
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -Wno-unused-parameter \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -ld3d9 -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+
+# Direct3D Retained Mode (docs/directx/d3drm.md, stage DX-9): D3DRM.DLL at
+# 072000000h and D3DXOF.DLL (the DirectX file format) at 072800000h, private
+# to each process. Most of the code is Wine's (w32/d3drm, w32/d3dxof, LGPL,
+# built with Wine's warnings allowed); frames, drawing on D3DIM (render.c)
+# and the C library (rmlib.c) are ours. RMTEST.EXE checks them; the three
+# live on the IDE test disk (C:\RM), not on the floppies.
+RMFLAGS := -Os $(ARCH) -std=gnu11 -DNDEBUG -D_CRTIMP= -D__USE_MINGW_ANSI_STDIO=0 -ffreestanding \
+	-fno-tree-loop-distribute-patterns -fno-math-errno -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+	-Wno-unused-parameter -Wno-discarded-qualifiers -Wno-sign-compare -Wno-missing-field-initializers -Wno-maybe-uninitialized -Iw32/d3drm
+RMLINK := -shared -nostdlib -s -Wl,--kill-at -Wl,--disable-dynamicbase -Wl,--no-insert-timestamp \
+	-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup
+XOFSRC := $(wildcard w32/d3dxof/*.c) w32/d3drm/rmlib.c w32/lib/mini.c
+$(B)/D3DXOF.DLL: $(XOFSRC) $(wildcard w32/d3dxof/*.h) w32/d3drm/wine/debug.h w32/d3dxof/d3dxof.def
+	@mkdir -p $(B)
+	$(MINGW) $(RMFLAGS) $(RMLINK) -Wl,--image-base,0x72800000 -o $@ $(XOFSRC) w32/d3dxof/d3dxof.def \
+		-lkernel32 -ldxguid -luuid -lgcc
+RMSRC := $(wildcard w32/d3drm/*.c) w32/lib/mini.c
+$(B)/D3DRM.DLL: $(RMSRC) $(wildcard w32/d3drm/*.h) w32/d3drm/wine/debug.h w32/d3drm/wine/list.h w32/d3drm/d3drm.def
+	@mkdir -p $(B)
+	$(MINGW) $(RMFLAGS) $(RMLINK) -Wl,--image-base,0x72000000 -o $@ $(RMSRC) w32/d3drm/d3drm.def \
+		-ld3dxof -lddraw -lgdi32 -luser32 -lkernel32 -ldxguid -luuid -lgcc
+$(B)/RMTEST.EXE: tests/rmtest.c
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -Wno-unused-parameter \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -ld3drm -lddraw -luser32 -lgdi32 -lkernel32 -ldxguid -luuid -lgcc
 
 # Win16 subsystem for 16-bit Windows 98 drivers (native display drivers,
 # docs/directx/plan.md stage DX-10): W16HOST.DLL in the shared arena at
@@ -414,6 +502,9 @@ $(B)/W16THAL.DLL: tests/w16thal.c
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -shared \
 		-Wl,--kill-at -Wl,-e,_DllMain@12 -Wl,--disable-dynamicbase -o $@ $< -lkernel32
 $(B)/W16TEST.DRV: tests/w16drv.asm
+	@mkdir -p $(B)
+	$(NASM) -f bin -w+all -o $@ $<
+$(B)/W16DISP.DRV: tests/w16disp.asm
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -o $@ $<
 # Driver installer: a MinGW C program on our MSVCRT.DLL, and the same code
@@ -478,7 +569,7 @@ $(B)/COMTEST.EXE: tests/comtest.c tests/comtest.h
 	@mkdir -p $(B)
 	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
-		-Wl,--disable-dynamicbase -o $@ $< -lole32 -luuid
+		-Wl,--disable-dynamicbase -o $@ $< -lole32 -ladvapi32 -lversion -luuid
 
 $(B)/REGTEST.EXE: tests/regtest.c
 	@mkdir -p $(B)
@@ -517,11 +608,17 @@ $(B)/host/mixtest: tests/host/mixtest.c w32/dsound/mixk.c w32/dsound/mixmmx.c w3
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter %.c,$^)
 
-hosttest: $(B)/host/cfgtest $(B)/host/cregtest $(B)/host/mixtest $(B)/host/joytest $(B)/TESTVXD.VXD
+# MPGFILE's MPEG-1 decoders against FFmpeg's decoding of the test files
+$(B)/host/mpgtest: tests/host/mpgtest.c w32/mpgfile/video.c w32/mpgfile/audio.c w32/mpgfile/demux.c w32/mpgfile/mpg.h tests/host/mpghost.h
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) -DMPG_HOST -fsanitize=address,undefined -o $@ $(filter %.c,$^)
+
+hosttest: $(B)/host/cfgtest $(B)/host/cregtest $(B)/host/mixtest $(B)/host/joytest $(B)/host/mpgtest $(B)/TESTVXD.VXD
 	$(B)/host/cfgtest $(B)/host/scratch tests/drivers/TESTDRV.INF $(B)/TESTVXD.VXD
 	$(B)/host/cregtest
 	$(B)/host/mixtest
 	$(B)/host/joytest
+	$(B)/host/mpgtest tests/video
 
 # Desktop shell: an ordinary Win32 GUI program, no C runtime (shell/);
 # its strings in English and Russian are resources (shell/shell.rc)
@@ -565,7 +662,7 @@ $(B)/DOSPRMPT.EXE: apps/dosprmpt/dosprmpt.c apps/dosprmpt/dosprmptres.h $(B)/dos
 # and AVIFIL32.DLL (reading AVI files), private to each process at
 # 070000000h and 070200000h. The decompressors are built for speed.
 # AVITEST.EXE checks them on the AVI files in tests/video.
-VFWSRC := w32/msvfw32/icm.c w32/msvfw32/drawdib.c w32/msvfw32/codec.c w32/lib/mini.c
+VFWSRC := w32/msvfw32/icm.c w32/msvfw32/drawdib.c w32/msvfw32/codec.c w32/msvfw32/mciwnd.c w32/lib/mini.c
 VFWDEC := $(patsubst w32/msvfw32/%.c,$(B)/obj/vfw_%.o,w32/msvfw32/cvid.c w32/msvfw32/msvc.c w32/msvfw32/rle.c)
 $(B)/obj/vfw_%.o: w32/msvfw32/%.c w32/msvfw32/msvfw.h w32/lib/mini.h
 	@mkdir -p $(B)/obj
@@ -573,17 +670,63 @@ $(B)/obj/vfw_%.o: w32/msvfw32/%.c w32/msvfw32/msvfw.h w32/lib/mini.h
 $(B)/MSVFW32.DLL: $(VFWSRC) $(VFWDEC) w32/msvfw32/msvfw.h w32/lib/mini.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x70000000 -Wl,-e,_DllMain@12 -o $@ $(VFWSRC) $(VFWDEC) \
-		-luser32 -lgdi32 -lkernel32 -lgcc
+		-lwinmm -luser32 -lgdi32 -lkernel32 -lgcc
 AVISRC := $(wildcard w32/avifil32/*.c) w32/lib/mini.c
 $(B)/AVIFIL32.DLL: $(AVISRC) w32/avifil32/avi.h w32/lib/mini.h $(B)/MSVFW32.DLL
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x70200000 -Wl,-e,_DllMain@12 -o $@ $(AVISRC) \
-		-lmsvfw32 -lkernel32 -luuid -lgcc
+		-lmsvfw32 -ladvapi32 -lkernel32 -luuid -lgcc
+# MSACM32.DLL: the audio compression manager with built-in PCM, IMA ADPCM
+# and Microsoft ADPCM drivers, and the wave mapper WINMM loads for formats
+# the card cannot take, private at 070400000h.
+ACMSRC := $(wildcard w32/msacm32/*.c) w32/lib/mini.c
+$(B)/MSACM32.DLL: $(ACMSRC) w32/msacm32/acm.h w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x70400000 -Wl,-e,_DllMain@12 -o $@ $(ACMSRC) \
+		-lwinmm -luser32 -lkernel32 -lgcc
+# MCIAVI32.DLL: the MCI "avivideo" driver WINMM loads for AVI files,
+# private at 070600000h.
+MCIAVISRC := $(wildcard w32/mciavi32/*.c) w32/lib/mini.c
+$(B)/MCIAVI32.DLL: $(MCIAVISRC) w32/mciavi32/mciavi.h w32/winmm/mcistr.h w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x70600000 -Wl,-e,_DllMain@12 -o $@ $(MCIAVISRC) \
+		-lavifil32 -lmsvfw32 -lmsacm32 -lwinmm -luser32 -lgdi32 -lkernel32 -lgcc
+# QUARTZ.DLL: the DirectShow filter graph manager over the MCI devices,
+# private at 070800000h.
+QUARTZSRC := $(wildcard w32/quartz/*.c) w32/lib/mini.c
+$(B)/QUARTZ.DLL: $(QUARTZSRC) w32/quartz/quartz.h w32/quartz/quartz.def w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x70800000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ \
+		$(QUARTZSRC) w32/quartz/quartz.def -lwinmm -ladvapi32 -luser32 -lgdi32 -lkernel32 -lgcc
+# AMSTREAM.DLL: DirectShow multimedia streams into DirectDraw surfaces,
+# private at 070C00000h.
+AMSSRC := $(wildcard w32/amstream/*.c) w32/lib/mini.c
+$(B)/AMSTREAM.DLL: $(AMSSRC) w32/amstream/amstream.def w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x70C00000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ \
+		$(AMSSRC) w32/amstream/amstream.def -lavifil32 -lmsvfw32 -lddraw -lwinmm -ladvapi32 -luser32 -lgdi32 -lkernel32 -lgcc
+# MPGFILE.DLL: the AVIFile file handler for MPEG-1 (system streams, video
+# and Layer II audio elementary streams), private at 070A00000h. AVIFIL32
+# finds it through HKCR\AVIFile\Extensions; the decoders are built for speed.
+MPGSRC := w32/mpgfile/handler.c w32/mpgfile/demux.c w32/lib/mini.c
+MPGDEC := $(B)/obj/mpg_video.o $(B)/obj/mpg_audio.o
+$(B)/obj/mpg_%.o: w32/mpgfile/%.c w32/mpgfile/mpg.h w32/lib/mini.h
+	@mkdir -p $(B)/obj
+	$(MINGW) $(GUIFLAGS) -c -o $@ $<
+$(B)/MPGFILE.DLL: $(MPGSRC) $(MPGDEC) w32/mpgfile/mpg.h w32/mpgfile/mpgfile.def w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x70A00000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ \
+		$(MPGSRC) $(MPGDEC) w32/mpgfile/mpgfile.def -ladvapi32 -lkernel32 -lgcc
 $(B)/AVITEST.EXE: tests/avitest.c tests/video/frames.h
 	@mkdir -p $(B)
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
-		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lavifil32 -lmsvfw32 -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lavifil32 -lmsvfw32 -lmsacm32 -lwinmm -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+$(B)/QZTEST.EXE: tests/qztest.c tests/video/frames.h
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lole32 -lddraw -lavifil32 -lmsvfw32 -luser32 -lgdi32 -lkernel32 -lstrmiids -luuid -lgcc
 
 # the same as a DLL, for the desktop shell: DosPromptOpen(cmd) opens a DOS
 # window in the calling program (Win32 programs cannot start others yet)
@@ -599,12 +742,30 @@ $(FD)/boot.img:
 	bash scripts/freedos.sh
 
 # the DirectDraw HAL DLL of the test drivers (DX-10)
-images: $(B)/W16THAL.DLL
-images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/RECTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(FD)/boot.img
+images: $(B)/W16THAL.DLL $(B)/W16DISP.DRV $(B)/HALTEST.EXE
+images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/RECTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/D3D8.DLL $(B)/D3D8TEST.EXE $(B)/D3D9.DLL $(B)/D3D9TEST.EXE $(B)/D3DRM.DLL $(B)/D3DXOF.DLL $(B)/RMTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/DSETUP.DLL $(B)/DPLAYX.DLL $(B)/DPLAY.DLL $(B)/DPNET.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(FD)/boot.img $(B)/MSACM32.DLL $(B)/MCIAVI32.DLL $(B)/QUARTZ.DLL $(B)/AMSTREAM.DLL $(B)/QZTEST.EXE $(B)/MPGFILE.DLL
 	B=$(B) bash scripts/mkimages.sh
 
 test: all hosttest
 	B=$(B) CPU=$(CPU) bash scripts/test-qemu.sh
+
+# The DirectX call logger (docs/directx/dxlog.md): DDRAW, DSOUND, DINPUT
+# and DINPUT8 that log the program's calls and forward them, a tool to put
+# next to a game on Windows 98 or win98rw; not on the images
+DXLOG := $(B)/dxlog/DDRAW.DLL $(B)/dxlog/DSOUND.DLL $(B)/dxlog/DINPUT.DLL $(B)/dxlog/DINPUT8.DLL
+DXLOGFLAGS := -Os -s -std=gnu11 -march=i486 -Wall -Wextra -Werror -Wno-unused-parameter -shared \
+	-Wl,--kill-at -Itools/dxlog
+$(B)/dxlog/ifaces.c: tools/dxlog/gen.py
+	@mkdir -p $(B)/dxlog
+	python3 tools/dxlog/gen.py $@ $(MINGW) ddraw.h d3d.h dsound.h dinput.h
+$(B)/dxlog/%.DLL: tools/dxlog/dxlog.c tools/dxlog/dxlog.h $(B)/dxlog/ifaces.c tools/dxlog/ddraw.c tools/dxlog/dsound.c tools/dxlog/dinput.c
+	$(MINGW) $(DXLOGFLAGS) $(if $(filter DINPUT8,$*),-DDXLOG_DINPUT8) -o $@ tools/dxlog/dxlog.c $(B)/dxlog/ifaces.c \
+		tools/dxlog/$(if $(filter DINPUT%,$*),dinput,$(shell echo $* | tr A-Z a-z)).c -ldxguid -ldinput8 -luuid -lole32
+dxlog: $(DXLOG)
+
+# Wine's conformance tests for DirectX (docs/directx/winetest.md)
+winetest: images
+	B=$(B) CPU=$(CPU) bash scripts/winetest.sh
 
 # Speed and memory against Windows 98 in QEMU (docs/BENCH.md)
 bench: images
@@ -624,4 +785,4 @@ clean:
 distclean:
 	rm -rf build
 
-.PHONY: all images cpus test hosttest bench clean distclean
+.PHONY: all images cpus test hosttest winetest dxlog bench clean distclean

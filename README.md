@@ -131,5 +131,9 @@ Corporation.
 
 ## License
 
-GPL-2.0-or-later (see `LICENSE`). Code taken from FreeDOS, Wine or ReactOS
-keeps its copyright notices.
+GPL-2.0-or-later (see `LICENSE`). Third-party code and data keep their
+own copyright notices and licenses: Wine's Direct3D Retained Mode code
+(LGPL-2.1-or-later, `LICENSES/LGPL-2.1.txt`) and the Terminus fonts
+(SIL OFL 1.1, `fonts/OFL.txt`). The FreeDOS kernel and FreeCOM in the disk
+images are GPL-2.0-or-later. The full list, with what is only used as a
+reference: [THIRD_PARTY.md](THIRD_PARTY.md).

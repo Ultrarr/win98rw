@@ -742,9 +742,16 @@ static void as_drop(u32 a)
  * over all of them); the timer switches to the next one while a thread
  * runs the program's own code (from CLIENT_LIN_BASE to the shared arena),
  * so the system DLLs above it are never interrupted and need no locks
- * (our choice). */
+ * (our choice). When a quantum ends, the ready thread of the highest
+ * priority (31Dh, 1-31 as Win32 counts them, 8 normal) runs next, round
+ * robin among equals; one that has waited CT_STARVED ms runs before them
+ * all, once. Yields and waits go round robin, whatever the priority: a
+ * thread waiting for an object polls with 312h and must let the others
+ * run (our choice). */
 #define MAX_CT 64
 #define CT_QUANTUM 20               /* ms */
+#define CT_PRIO_NORMAL 8
+#define CT_STARVED 2000             /* ms */
 enum { CT_FREE, CT_RUN, CT_SUSPENDED, CT_WAIT };
 static struct ct {
     u8 state, fpu_valid;
@@ -753,6 +760,8 @@ static struct ct {
     u32 wake_ms;                    /* CT_WAIT: vtd_ms() when it wakes, or NO_DUE */
     u32 wake_irqs;                  /* irq_events when it began to wait */
     u16 fs;                         /* its TEB, for the exception dispatcher */
+    u8 prio;                        /* 1-31, CT_PRIO_NORMAL by default */
+    u32 ran_ms;                     /* vtd_ms_seen() when it last got the CPU */
     u32 as;
     struct regs regs;
     u8 fpu[108];
@@ -765,6 +774,7 @@ static void ct_reset(void)
 {
     memset(cts, 0, sizeof cts);
     cts[0].state = CT_RUN;
+    cts[0].prio = CT_PRIO_NORMAL;
     ct_cur = 0;
     ct_top = 1;
     sched_hint.alone = 0;
@@ -787,7 +797,7 @@ static void ct_handoff(struct regs *r, u32 n)
 static void ct_switch(struct regs *r, u32 n)
 {
     ct_handoff(r, n);
-    ct_since = vtd_ms_seen();
+    ct_since = cts[n].ran_ms = vtd_ms_seen();
 }
 
 /* A thread waiting for messages (318h) does not run until it is woken
@@ -854,6 +864,26 @@ static int ct_next_any(int same_as, int *wrapped, int any)
 
 static int ct_next(int same_as, int *wrapped) { return ct_next_any(same_as, wrapped, 0); }
 
+/* When a quantum ends: the ready thread that runs next by priority (see
+ * above), or -1 when the current one goes on (nothing ready of its
+ * priority or higher). With all threads at one priority, as ct_next. */
+static int ct_next_prio(void)
+{
+    u32 now = NO_DUE, seen = vtd_ms_seen();
+    int best = -1, best_p = cts[ct_cur].prio;
+    for (u32 k = 1; k < ct_top; k++) {
+        u32 j = ct_cur + k < ct_top ? ct_cur + k : ct_cur + k - ct_top;
+        if (cts[j].state == CT_FREE || !ct_ready(&cts[j], &now))
+            continue;
+        int p = (int)(seen - cts[j].ran_ms) >= CT_STARVED ? 32 : cts[j].prio;
+        if (p > best_p || (p == best_p && best < 0 && p >= (int)cts[ct_cur].prio)) {
+            best = (int)j;
+            best_p = p;
+        }
+    }
+    return best;
+}
+
 /* The earliest time a waiting thread wakes, NO_DUE if none has one. */
 static u32 ct_first_due(void)
 {
@@ -876,9 +906,11 @@ void dpmi_preempt(struct regs *r)
         !(r->eflags & EFL_IF) || r->eip < CLIENT_LIN_BASE || r->eip >= SHARED_LIN_BASE ||
         vtd_ms() - ct_since < CT_QUANTUM)
         return;
-    int n = ct_next(0, NULL);
+    int n = ct_next_prio();
     if (n >= 0)
         ct_switch(r, (u32)n);
+    else
+        ct_since = cts[ct_cur].ran_ms = vtd_ms_seen();  /* it goes on: a new quantum */
 }
 
 /* ------------------------------------------------- client exceptions */
@@ -999,7 +1031,9 @@ static int exc_deliver(struct regs *r)
  *         in due. Until something else happens (another vendor call that
  *         changes threads, a hardware interrupt but the timer) the
  *         caller's next 312h would find the same as long as due is more
- *         than slack ms after ms: KERNEL32 does not make it then. */
+ *         than slack ms after ms: KERNEL32 does not make it then.
+ *   31Dh  thread EBX gets priority ECX (1-31, 8 normal: Win32's levels),
+ *         which decides who runs when a quantum ends (see MAX_CT) */
 
 /* vendor calls that change no thread: the hint stays */
 #define HINT_KEEPS(fn) ((fn) == 0x312 || (fn) == 0x313 || (fn) == 0x31C)
@@ -1030,6 +1064,8 @@ static void as_vendor_call(struct regs *r)
         t->regs.eflags = (r->eflags & ~(EFL_TF | EFL_CF)) | EFL_IF;
         t->as = as;
         t->state = CT_RUN;
+        t->prio = cts[ct_cur].prio;     /* KERNEL32 sets it (31Dh) */
+        t->ran_ms = vtd_ms_seen();
         if (n >= ct_top)
             ct_top = n + 1;
         r->ebx = n;
@@ -1147,6 +1183,11 @@ static void as_vendor_call(struct regs *r)
         return;
     case 0x313:
         r->ebx = ct_cur;
+        r->eax = 0;
+        return;
+    case 0x31D:
+        if (a >= MAX_CT || cts[a].state == CT_FREE || r->ecx < 1 || r->ecx > 31) break;
+        cts[a].prio = (u8)r->ecx;
         r->eax = 0;
         return;
     case 0x314:

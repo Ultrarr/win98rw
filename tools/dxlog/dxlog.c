@@ -1,0 +1,353 @@
+/* dxlog.c - the common part of the DirectX call logger: the log file,
+ * the table of wrapped interfaces, argument formatting, loading the
+ * system's DLL. See docs/directx/dxlog.md.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "dxlog.h"
+#include <stdio.h>
+#include <stdarg.h>
+#include <string.h>
+
+#define MAGIC 0x474F4C44        /* "DLOG" */
+
+static CRITICAL_SECTION cs;
+static int ready;
+static HANDLE file = INVALID_HANDLE_VALUE;
+static DWORD t0;
+static HMODULE self;
+
+static void init(void)
+{
+    if (ready)
+        return;
+    InitializeCriticalSection(&cs);
+    ready = 1;
+    t0 = GetTickCount();
+    /* DXLOG.TXT next to the program, or where DXLOG= says */
+    char path[MAX_PATH];
+    DWORD n = GetEnvironmentVariableA("DXLOG", path, sizeof path);
+    if (!n || n >= sizeof path) {
+        n = GetModuleFileNameA(NULL, path, sizeof path);
+        while (n && path[n - 1] != '\\' && path[n - 1] != ':')
+            n--;
+        lstrcpyA(path + n, "DXLOG.TXT");
+    }
+    file = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
+    if (file != INVALID_HANDLE_VALUE)
+        SetFilePointer(file, 0, NULL, FILE_END);
+}
+
+static void put(const char *s, int n)
+{
+    DWORD w;
+    if (file != INVALID_HANDLE_VALUE)
+        WriteFile(file, s, n, &w, NULL);
+}
+
+static void vlog(const char *iface, const char *fmt, va_list a)
+{
+    char b[1024];
+    init();
+    EnterCriticalSection(&cs);
+    int n = snprintf(b, sizeof b, "%8lu %4lx ", GetTickCount() - t0, GetCurrentThreadId() & 0xFFFF);
+    if (iface)
+        n += snprintf(b + n, sizeof b - n, "%s ", iface);
+    int m = vsnprintf(b + n, sizeof b - n - 2, fmt, a);
+    n = m < 0 || n + m > (int)sizeof b - 3 ? (int)sizeof b - 3 : n + m;
+    b[n++] = '\r';
+    b[n++] = '\n';
+    put(b, n);
+    LeaveCriticalSection(&cs);
+}
+
+void dxlog(const char *fmt, ...)
+{
+    va_list a;
+    va_start(a, fmt);
+    vlog(NULL, fmt, a);
+    va_end(a);
+}
+
+void dxlog_call(struct wrap *t, const char *fmt, ...)
+{
+    char who[24];
+    snprintf(who, sizeof who, "%p", (void *)t);
+    va_list a;
+    va_start(a, fmt);
+    vlog(who, fmt, a);
+    va_end(a);
+}
+
+/* ------------------------------------------------------------ wrappers */
+
+#define BUCKETS 1024
+static struct wrap *table[BUCKETS];
+
+static unsigned slot(void *real) { return ((ULONG_PTR)real >> 4) % BUCKETS; }
+
+void *dxlog_wrap(const struct iface *i, void *real)
+{
+    if (!real)
+        return NULL;
+    if (((struct wrap *)real)->magic == MAGIC)     /* ours already */
+        return real;
+    init();
+    EnterCriticalSection(&cs);
+    struct wrap *w;
+    for (w = table[slot(real)]; w; w = w->next)
+        if (w->real == real && w->i == i)
+            break;
+    if (!w && (w = HeapAlloc(GetProcessHeap(), 0, sizeof *w))) {
+        w->vt = i->vt;
+        w->magic = MAGIC;
+        w->real = real;
+        w->i = i;
+        w->next = table[slot(real)];
+        table[slot(real)] = w;
+    }
+    LeaveCriticalSection(&cs);
+    return w ? (void *)w : real;
+}
+
+void *dxlog_wrap_iid(REFIID iid, void *real)
+{
+    for (const struct iface *i = dxlog_ifaces; i->name; i++)
+        if (IsEqualGUID(iid, i->iid))
+            return dxlog_wrap(i, real);
+    return real;        /* an interface we do not know: not logged */
+}
+
+void *dxlog_unwrap(void *p)
+{
+    struct wrap *w = p;
+    return w && w->magic == MAGIC ? w->real : p;
+}
+
+ULONG dxlog_release(struct wrap *t)
+{
+    void *real = t->real;
+    ULONG r = ((ULONG (WINAPI *)(void *))((void *const *)*(void **)real)[2])(real);
+    if (!r) {
+        EnterCriticalSection(&cs);
+        for (struct wrap **pp = &table[slot(real)]; *pp; pp = &(*pp)->next)
+            if (*pp == t) {
+                *pp = t->next;
+                break;
+            }
+        LeaveCriticalSection(&cs);
+        t->magic = 0;
+        /* the program may still hold the pointer by mistake: keep the
+         * memory, pointing at nothing */
+    }
+    return r;
+}
+
+/* ------------------------------------------------------- formatting */
+
+static char ring[8192];
+static unsigned ring_at;
+
+static const char *keep(const char *s)
+{
+    unsigned n = strlen(s) + 1;
+    if (n > 512)
+        n = 512;
+    EnterCriticalSection(&cs);
+    if (ring_at + n > sizeof ring)
+        ring_at = 0;
+    char *d = ring + ring_at;
+    ring_at += n;
+    LeaveCriticalSection(&cs);
+    memcpy(d, s, n);
+    d[n - 1] = 0;
+    return d;
+}
+
+const char *dxlog_hr(HRESULT r)
+{
+    char b[16];
+    if (r == S_OK)
+        return "S_OK";
+    snprintf(b, sizeof b, "%08lx", (unsigned long)r);
+    return keep(b);
+}
+
+const char *log_guid(const GUID *g)
+{
+    char b[48];
+    if (!g)
+        return "NULL";
+    for (const struct iface *i = dxlog_ifaces; i->name; i++)
+        if (IsEqualGUID(g, i->iid)) {
+            snprintf(b, sizeof b, "IID_%s", i->name);
+            return keep(b);
+        }
+    snprintf(b, sizeof b, "{%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x}", (unsigned long)g->Data1,
+             g->Data2, g->Data3, g->Data4[0], g->Data4[1], g->Data4[2], g->Data4[3], g->Data4[4], g->Data4[5],
+             g->Data4[6], g->Data4[7]);
+    return keep(b);
+}
+
+const char *log_rect(const RECT *r)
+{
+    char b[64];
+    if (!r)
+        return "NULL";
+    snprintf(b, sizeof b, "(%ld,%ld)-(%ld,%ld)", r->left, r->top, r->right, r->bottom);
+    return keep(b);
+}
+
+const char *log_ddsd(const DDSURFACEDESC *d)
+{
+    char b[160];
+    if (!d)
+        return "NULL";
+    snprintf(b, sizeof b, "{flags %lx %lux%lu caps %lx bpp %lu}", d->dwFlags, d->dwWidth, d->dwHeight,
+             d->ddsCaps.dwCaps, d->ddpfPixelFormat.dwRGBBitCount);
+    return keep(b);
+}
+
+const char *log_ddsd2(const DDSURFACEDESC2 *d)
+{
+    char b[160];
+    if (!d)
+        return "NULL";
+    snprintf(b, sizeof b, "{flags %lx %lux%lu caps %lx %lx bpp %lu}", d->dwFlags, d->dwWidth, d->dwHeight,
+             d->ddsCaps.dwCaps, d->ddsCaps.dwCaps2, d->ddpfPixelFormat.dwRGBBitCount);
+    return keep(b);
+}
+
+const char *log_dsbd(const DSBUFFERDESC *d)
+{
+    char b[160];
+    if (!d)
+        return "NULL";
+    if (d->lpwfxFormat)
+        snprintf(b, sizeof b, "{flags %lx bytes %lu %lu Hz %u bits %u ch}", d->dwFlags, d->dwBufferBytes,
+                 d->lpwfxFormat->nSamplesPerSec, d->lpwfxFormat->wBitsPerSample, d->lpwfxFormat->nChannels);
+    else
+        snprintf(b, sizeof b, "{flags %lx bytes %lu}", d->dwFlags, d->dwBufferBytes);
+    return keep(b);
+}
+
+const char *log_str(const char *s)
+{
+    char b[80];
+    if (!s)
+        return "NULL";
+    if (IsBadStringPtrA(s, 64))
+        return "?";
+    snprintf(b, sizeof b, "\"%.60s\"", s);
+    return keep(b);
+}
+
+/* ------------------------------------------------- the system's DLL */
+
+static struct {
+    const char *name;
+    HMODULE h;
+} reals[4];
+
+FARPROC dxlog_real(const char *dll, const char *fn)
+{
+    int k;
+    for (k = 0; k < 4 && reals[k].name && lstrcmpiA(reals[k].name, dll); k++)
+        ;
+    if (k == 4)
+        return NULL;
+    if (!reals[k].name) {
+        char path[MAX_PATH];
+        reals[k].name = dll;
+        /* the system's copy; when the system gives our own module back
+         * (one module of a name per process), the copy next to us that
+         * dxlog.md says to make: DDRAW.DLL -> DDRAW_.DLL */
+        UINT n = GetSystemDirectoryA(path, MAX_PATH - 20);
+        wsprintfA(path + n, "\\%s.DLL", dll);
+        reals[k].h = LoadLibraryA(path);
+        if (!reals[k].h || reals[k].h == self) {
+            n = GetModuleFileNameA(self, path, sizeof path);
+            while (n && path[n - 1] != '\\')
+                n--;
+            wsprintfA(path + n, "%s_.DLL", dll);
+            reals[k].h = LoadLibraryA(path);
+        }
+        dxlog("%s: the real DLL is %s (%p)", dll, path, (void *)reals[k].h);
+    }
+    FARPROC f = reals[k].h ? GetProcAddress(reals[k].h, fn) : NULL;
+    if (!f)
+        dxlog("%s!%s: not in the real DLL", dll, fn);
+    return f;
+}
+
+/* ----------------------------------------------------- class factories */
+
+struct factory {
+    const void *const *vt;
+    IClassFactory *real;
+    LONG ref;
+};
+
+static HRESULT WINAPI f_qi(struct factory *f, REFIID r, void **out)
+{
+    if (IsEqualGUID(r, &IID_IUnknown) || IsEqualGUID(r, &IID_IClassFactory)) {
+        *out = f;
+        InterlockedIncrement(&f->ref);
+        return S_OK;
+    }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+static ULONG WINAPI f_addref(struct factory *f) { return InterlockedIncrement(&f->ref); }
+static ULONG WINAPI f_release(struct factory *f)
+{
+    LONG n = InterlockedDecrement(&f->ref);
+    if (!n) {
+        IClassFactory_Release(f->real);
+        HeapFree(GetProcessHeap(), 0, f);
+    }
+    return n;
+}
+static HRESULT WINAPI f_create(struct factory *f, IUnknown *outer, REFIID r, void **out)
+{
+    HRESULT hr = IClassFactory_CreateInstance(f->real, outer, r, out);
+    if (SUCCEEDED(hr) && out && *out && !outer)
+        *out = dxlog_wrap_iid(r, *out);
+    dxlog("IClassFactory::CreateInstance(%p, %s) = %s", (void *)outer, log_guid(r), dxlog_hr(hr));
+    return hr;
+}
+static HRESULT WINAPI f_lock(struct factory *f, BOOL l) { return IClassFactory_LockServer(f->real, l); }
+static const void *const fac_vt[] = { f_qi, f_addref, f_release, f_create, f_lock };
+
+HRESULT dxlog_class_object(const char *dll, REFCLSID c, REFIID r, void **out)
+{
+    HRESULT (WINAPI *get)(REFCLSID, REFIID, void **) = (void *)dxlog_real(dll, "DllGetClassObject");
+    HRESULT hr = get ? get(c, &IID_IClassFactory, out) : CLASS_E_CLASSNOTAVAILABLE;
+    if (SUCCEEDED(hr)) {
+        struct factory *f = HeapAlloc(GetProcessHeap(), 0, sizeof *f);
+        if (f) {
+            f->vt = fac_vt;
+            f->real = *out;
+            f->ref = 1;
+            hr = f_qi(f, r, out);
+            f_release(f);
+        }
+    }
+    dxlog("%s!DllGetClassObject(%s, %s) = %s", dll, log_guid(c), log_guid(r), dxlog_hr(hr));
+    return hr;
+}
+
+BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
+{
+    (void)r;
+    if (why == DLL_PROCESS_ATTACH) {
+        self = h;
+        DisableThreadLibraryCalls(h);
+        char name[MAX_PATH];
+        GetModuleFileNameA(NULL, name, sizeof name);
+        dxlog("dxlog: loaded into %s", name);
+    } else if (why == DLL_PROCESS_DETACH && file != INVALID_HANDLE_VALUE) {
+        dxlog("dxlog: unloaded");
+        CloseHandle(file);
+        file = INVALID_HANDLE_VALUE;
+    }
+    return TRUE;
+}

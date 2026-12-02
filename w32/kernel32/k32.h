@@ -140,6 +140,7 @@ struct proc {
     u8 in_hooks;                /* running the idle hooks */
     LPTOP_LEVEL_EXCEPTION_FILTER filter;    /* SetUnhandledExceptionFilter */
     UINT error_mode;            /* SetErrorMode */
+    DWORD prio_class;           /* SetPriorityClass (0: normal) */
     u32 kstack[256];            /* first steps of a new process */
 };
 extern struct proc procs[MAX_PROCS];
@@ -177,6 +178,8 @@ static inline struct thread *k32_self(void)
 #define last_error (k32_self()->last_error)
 #define SETERR(e) (last_error = (e))
 struct thread *thread_new(struct proc *p);  /* with its TEB and selector, not started */
+void thread_prio_apply(struct thread *t);   /* its priority to the scheduler (31Dh) */
+void proc_prio_set(struct proc *p, DWORD c);    /* its priority class, to its threads */
 void thread_reap(void);
 void thread_kill_others(struct proc *p, u32 code);  /* all of p's threads but the running one */
 u32 k32_vcall(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, u32 *esi, u32 *edi);

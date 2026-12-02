@@ -200,6 +200,7 @@ EXPORT HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES sa, SIZE_T size, LPTHREA
         return NULL;
     }
     t->kid = eip;
+    thread_prio_apply(t);
     if (flags & CREATE_SUSPENDED) {
         t->suspend = 1;
         u32 k = t->kid, c = 0;
@@ -297,20 +298,86 @@ EXPORT int WINAPI GetThreadPriority(HANDLE h)
     return t ? t->priority : THREAD_PRIORITY_ERROR_RETURN;
 }
 
-/* kept, not used: all threads get the same turns (our choice) */
+/* The scheduler's level of a thread, 1-31 as Win32 counts them: its process's
+   class gives the base (4 idle, 8 normal, 13 high, 24 realtime), its own
+   priority adds -2..+2; idle and time critical go to the ends of the class's
+   range (1 and 15, or 16 and 31 for realtime). */
+static u32 prio_level(struct thread *t)
+{
+    DWORD c = t->proc->prio_class;
+    int base = c == IDLE_PRIORITY_CLASS ? 4 : c == BELOW_NORMAL_PRIORITY_CLASS ? 6 :
+               c == ABOVE_NORMAL_PRIORITY_CLASS ? 10 : c == HIGH_PRIORITY_CLASS ? 13 :
+               c == REALTIME_PRIORITY_CLASS ? 24 : 8;
+    int lo = base >= 16 ? 16 : 1, hi = base >= 16 ? 31 : 15;
+    if (t->priority == THREAD_PRIORITY_IDLE)
+        return (u32)lo;
+    if (t->priority == THREAD_PRIORITY_TIME_CRITICAL)
+        return (u32)hi;
+    int l = base + t->priority;
+    return (u32)(l < lo ? lo : l > hi ? hi : l);
+}
+
+/* tells the kernel (31Dh); also for a thread just made, which starts with its maker's */
+void thread_prio_apply(struct thread *t)
+{
+    u32 k = t->kid, l = prio_level(t);
+    k32_vcall(0x31D, &k, &l, NULL, NULL, NULL);
+}
+
 EXPORT BOOL WINAPI SetThreadPriority(HANDLE h, int prio)
 {
     struct thread *t = thread_of(h);
     if (!t)
         return FALSE;
+    if (prio != THREAD_PRIORITY_IDLE && prio != THREAD_PRIORITY_TIME_CRITICAL &&
+        (prio < THREAD_PRIORITY_LOWEST || prio > THREAD_PRIORITY_HIGHEST)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
     t->priority = prio;
+    if (t->state == T_RUN)
+        thread_prio_apply(t);
     return TRUE;
 }
 
 EXPORT BOOL WINAPI SetThreadPriorityBoost(HANDLE h, BOOL off) { (void)h; (void)off; return TRUE; }
 EXPORT DWORD_PTR WINAPI SetThreadAffinityMask(HANDLE h, DWORD_PTR m) { (void)h; (void)m; return 1; }
-EXPORT BOOL WINAPI SetPriorityClass(HANDLE h, DWORD c) { (void)h; (void)c; return TRUE; }
-EXPORT DWORD WINAPI GetPriorityClass(HANDLE h) { (void)h; return NORMAL_PRIORITY_CLASS; }
+
+void proc_prio_set(struct proc *p, DWORD c)
+{
+    p->prio_class = c;
+    for (u32 i = 0; i < threads_top; i++)
+        if (threads[i].state == T_RUN && threads[i].proc == p)
+            thread_prio_apply(&threads[i]);
+}
+
+static struct proc *proc_of_h(HANDLE h)
+{
+    struct proc *p = h == GetCurrentProcess() ? cur : proc_of(h);
+    if (!p)
+        SETERR(ERROR_INVALID_HANDLE);
+    return p;
+}
+
+EXPORT BOOL WINAPI SetPriorityClass(HANDLE h, DWORD c)
+{
+    struct proc *p = proc_of_h(h);
+    if (!p)
+        return FALSE;
+    if (c != IDLE_PRIORITY_CLASS && c != BELOW_NORMAL_PRIORITY_CLASS && c != NORMAL_PRIORITY_CLASS &&
+        c != ABOVE_NORMAL_PRIORITY_CLASS && c != HIGH_PRIORITY_CLASS && c != REALTIME_PRIORITY_CLASS) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    proc_prio_set(p, c);
+    return TRUE;
+}
+
+EXPORT DWORD WINAPI GetPriorityClass(HANDLE h)
+{
+    struct proc *p = proc_of_h(h);
+    return !p ? 0 : p->prio_class ? p->prio_class : NORMAL_PRIORITY_CLASS;
+}
 
 EXPORT BOOL WINAPI SwitchToThread(void)
 {

@@ -505,6 +505,11 @@ static void dev_destroy(struct device *d)
     for (int i = 0; i < STAGES; i++)
         if (d->tex[i])
             IUnknown_Release(d->tex[i]);
+    if (d->cur_vp) {
+        struct viewport *v = d->cur_vp;
+        d->cur_vp = NULL;
+        IDirect3DViewport3_Release(&v->iface);
+    }
     while (d->viewports) {
         struct viewport *v = d->viewports;
         d->viewports = v->next_in_dev;
@@ -542,6 +547,15 @@ static HRESULT WINAPI d_QueryInterface(void *This, REFIID riid, void **out)
     if (IsEqualGUID(riid, &IID_IUnknown) || IsEqualGUID(riid, ids[d->ver])) {
         d->ref++;
         *out = This;
+        return S_OK;
+    }
+    /* a device of a newer interface also answers for the older ones (but
+     * not DX7): a version 3 device is a version 2 and 1 device too, as
+     * Direct3D Retained Mode expects */
+    if (d->ver != 7 && ((d->ver >= 2 && IsEqualGUID(riid, &IID_IDirect3DDevice2)) ||
+                        IsEqualGUID(riid, &IID_IDirect3DDevice))) {
+        d->ref++;
+        *out = IsEqualGUID(riid, &IID_IDirect3DDevice2) ? (void *)&d->i2 : (void *)&d->i1;
         return S_OK;
     }
     /* Direct3D 1: the device is part of its surface */
@@ -619,7 +633,11 @@ static HRESULT WINAPI d_GetDirect3D(void *This, IUnknown **out)
     struct device *d = DEV(This);
     if (!out)
         return DDERR_INVALIDPARAMS;
-    *out = d3d_iface(d->d3d, d->ver);
+    /* the Direct3D interface of the version called: a version 3 device
+     * asked through its IDirect3DDevice gives IDirect3D */
+    const void *vt = *(const void **)This;
+    int ver = vt == &dev1_vt ? 1 : vt == &dev2_vt ? 2 : vt == &dev3_vt ? 3 : 7;
+    *out = d3d_iface(d->d3d, ver);
     IUnknown_AddRef(*out);
     return D3D_OK;
 }

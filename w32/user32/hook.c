@@ -523,6 +523,22 @@ EXPORT BOOL WINAPI GetMonitorInfoA(HMONITOR m, LPMONITORINFO mi)
         strncpy_(((MONITORINFOEXA *)mi)->szDevice, "\\\\.\\DISPLAY1", CCHDEVICENAME);
     return TRUE;
 }
+EXPORT BOOL WINAPI GetMonitorInfoW(HMONITOR m, LPMONITORINFO mi)
+{
+    if (!mi || mi->cbSize < sizeof(MONITORINFO))
+        return FALSE;
+    DWORD cb = mi->cbSize;
+    MONITORINFOEXA a;
+    a.cbSize = sizeof a;
+    if (!GetMonitorInfoA(m, (LPMONITORINFO)&a))
+        return FALSE;
+    memcpy(mi, &a, sizeof(MONITORINFO));
+    mi->cbSize = cb;
+    if (cb >= sizeof(MONITORINFOEXW))
+        for (int i = 0; i < CCHDEVICENAME; i++)
+            ((MONITORINFOEXW *)mi)->szDevice[i] = (BYTE)a.szDevice[i];
+    return TRUE;
+}
 EXPORT BOOL WINAPI EnumDisplayMonitors(HDC dc, LPCRECT clip, MONITORENUMPROC fn, LPARAM lp)
 {
     RECT r = { 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
