@@ -37,6 +37,7 @@ void disp_exit(void);
 void disp_set_pal(int first, int n, const RGBQUAD *e);
 int screen_index(COLORREF c);   /* nearest hardware palette entry */
 void cursor_hide(void);         /* before drawing on the screen */
+void cursor_update(void);       /* DirectDraw took the display or gave it back */
 
 /* a Windows 98 display driver as the screen (drv.c) */
 extern int drv_on;
@@ -56,6 +57,10 @@ void accel_init(void);
 void accel_sync(void);                       /* before the CPU touches the card's memory */
 int accel_fill(const RECT *r, u32 v);        /* a screen rectangle; 0: draw it yourself */
 int accel_copy(int dx, int dy, int sx, int sy, int w, int h);   /* screen to screen */
+/* the chip's hardware cursor, the 32x32 image in masks as cursor_ops'
+ * cur_load takes them, its top left at (x, y); 0: draw it yourself */
+int accel_cursor(const u8 *andm, const u8 *xorm, int x, int y, int show);
+void accel_cursor_lost(void);                /* a mode was set: load it again */
 struct pci_dev {
     int bus, dev, fn;
     u16 vendor, device;
@@ -71,6 +76,17 @@ struct accel_ops {
     BOOL (*copy)(DWORD doff, DWORD dpitch, DWORD soff, DWORD spitch, int bypp, int w, int h, DWORD flags, DWORD key);
     int (*busy)(void);
     void (*ready)(u8 *vram);    /* optional: the memory is mapped now */
+    /* optional, a hardware cursor of at least 32x32 pixels, its image in
+     * the 1 KiB at cur_off in the card's memory (accel.c keeps the
+     * blitter and DirectDraw below it): cur_load writes it there and sets the chip's colours (black, white)
+     * and where the image is; masks of 32 rows of 4 bytes, the leftmost
+     * pixel in bit 7, as a Windows cursor: AND 1 XOR 0 transparent, 1 1
+     * the screen inverted, 0 0 black, 0 1 white; what the chip has past
+     * 32x32 is transparent. cur_set: the image's top left (x, y >= 0) and
+     * whether it shows. */
+    u32 cur_off;
+    void (*cur_load)(u8 *img, const u8 *andm, const u8 *xorm);
+    void (*cur_set)(int x, int y, int show);
 };
 int cirrus_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
 int radeon_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);

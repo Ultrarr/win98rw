@@ -263,6 +263,17 @@ static void probe(void)
     }
     if (ops.ready)
         ops.ready(acc.vram);
+    u32 mapped = vbe_vram_bytes() < VBE_MAP_MAX ? vbe_vram_bytes() : VBE_MAP_MAX;
+    if (ops.cur_load && ((GetEnvironmentVariableA("W98RW_HWCURSOR", v, sizeof v) && v[0] == '0') ||
+                         ops.cur_off < 65536 || ops.cur_off + 1024 > mapped))
+        ops.cur_load = NULL;        /* not wanted, or not where we can write it */
+    if (ops.cur_load) {
+        if (acc.vram_size > ops.cur_off)
+            acc.vram_size = ops.cur_off;
+        if (vbe_vram_bytes() > ops.cur_off)
+            vbe_set_vram_bytes(ops.cur_off);
+        dbgout("gdi: hardware cursor at %u KiB\n", ops.cur_off >> 10);
+    }
     acc.fill = a_fill;
     acc.copy = a_copy;
     acc.busy = a_busy;
@@ -295,6 +306,56 @@ EXPORT const struct w98rw_accel *WINAPI W98RW_DispAccel(void)
     unlock();
     return &acc;
 }
+
+/* ----------------------------------------------- the hardware cursor */
+
+static int cur_loaded;              /* the image is in the card, shifted by cur_sx, cur_sy */
+static int cur_sx, cur_sy;
+static int cur_x, cur_y, cur_show;  /* what the chip was last told */
+
+/* masks shifted left by sx and up by sy (a cursor partly off the top or
+ * left edge: the chips take only positions >= 0) */
+static void shifted(u8 *out, const u8 *m, int sx, int sy, u8 fill)
+{
+    for (int y = 0; y < 32; y++) {
+        u32 r = 0xFFFFFFFFu * fill;
+        if (y + sy < 32) {
+            const u8 *q = m + (y + sy) * 4;
+            u32 v = (u32)q[0] << 24 | (u32)q[1] << 16 | (u32)q[2] << 8 | q[3];
+            r = sx ? v << sx | (fill ? (1u << sx) - 1 : 0) : v;
+        }
+        out[y * 4] = (u8)(r >> 24); out[y * 4 + 1] = (u8)(r >> 16);
+        out[y * 4 + 2] = (u8)(r >> 8); out[y * 4 + 3] = (u8)r;
+    }
+}
+
+int accel_cursor(const u8 *andm, const u8 *xorm, int x, int y, int show)
+{
+    if (!accel_on || drv_on || !ops.cur_load)
+        return 0;
+    if (cur_loaded && x == cur_x && y == cur_y && show == cur_show)
+        return 1;                   /* USER32 calls this often (SendMessage): no port I/O then */
+    int sx = x < 0 ? -x : 0, sy = y < 0 ? -y : 0;
+    if (sx > 31 || sy > 31)
+        show = 0, sx = sy = 0;
+    lock();
+    if (!cur_loaded || sx != cur_sx || sy != cur_sy) {
+        for (int n = 0; n < 10000000 && pending && ops.busy(); n++)
+            ;                       /* the CPU writes the card's memory */
+        pending = 0;
+        u8 a[128], b[128];
+        shifted(a, andm, sx, sy, 1);
+        shifted(b, xorm, sx, sy, 0);
+        ops.cur_load(acc.vram + ops.cur_off, a, b);
+        cur_loaded = 1; cur_sx = sx; cur_sy = sy;
+    }
+    ops.cur_set(x + sx, y + sy, show);
+    cur_x = x; cur_y = y; cur_show = show;
+    unlock();
+    return 1;
+}
+
+void accel_cursor_lost(void) { cur_loaded = 0; }
 
 /* ------------------------------------------------- GDI's own drawing */
 

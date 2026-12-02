@@ -428,9 +428,43 @@ static const char *const arrow[] = {
 #define CUR_H 17
 static int cur_x, cur_y, cur_drawn, cur_on;
 
-/* the screen was redrawn under the cursor: its saved pixels are stale */
-static void cursor_forget(void) { cur_drawn = 0; }
 static u32 cur_save[CUR_H][CUR_W];
+static u8 cur_and[128], cur_xor[128];       /* the arrow for the chip's own cursor */
+static int cur_hw;                          /* the chip draws it */
+
+/* the chip's hardware cursor (accel.c) where there is one: nothing to
+ * hide before drawing then; hidden while DirectDraw has the display */
+static int cursor_chip(void)
+{
+    if (!cur_and[0]) {
+        for (int y = 0; y < 32; y++)
+            for (int x = 0; x < 32; x++) {
+                char c = y < CUR_H && x < (int)strlen(arrow[y]) ? arrow[y][x] : ' ';
+                u8 bit = (u8)(0x80 >> (x & 7));
+                if (c == ' ')
+                    cur_and[y * 4 + x / 8] |= bit;
+                else if (c == '.')
+                    cur_xor[y * 4 + x / 8] |= bit;
+            }
+    }
+    return cur_hw = accel_cursor(cur_and, cur_xor, cur_x, cur_y, cur_on && !dd_owned);
+}
+
+/* the screen was redrawn under the cursor: its saved pixels are stale (a
+ * mode was set: the chip's cursor is set up again) */
+static void cursor_forget(void)
+{
+    cur_drawn = 0;
+    accel_cursor_lost();
+    cursor_update();
+}
+
+/* DirectDraw took the display or gave it back */
+void cursor_update(void)
+{
+    if (cur_hw)
+        cursor_chip();
+}
 static u32 cur_black, cur_white;            /* in the screen's format */
 
 void cursor_hide(void)
@@ -474,12 +508,13 @@ static void cursor_draw(void)
 /* USER32 moves, shows and hides the cursor through this */
 EXPORT void WINAPI W98RW_GdiCursor(int x, int y, int show)
 {
-    if (!screen_ready)
-        return;
+    if (!screen_ready || (cur_hw && x == cur_x && y == cur_y && show == cur_on))
+        return;                     /* USER32 calls this on every SendMessage */
     if (cur_drawn && (x != cur_x || y != cur_y || !show))
         cursor_hide();
     cur_x = x; cur_y = y; cur_on = show;
-    cursor_draw();
+    if (!cursor_chip())
+        cursor_draw();
 }
 
 /* the screen size, for USER32 (sets the video mode) */

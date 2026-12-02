@@ -27,6 +27,16 @@
  *   16CC DP_WRITE_MASK, 16E8 DEFAULT_SC_BOTTOM_RIGHT, 16EC SC_TOP_LEFT,
  *   16F0 SC_BOTTOM_RIGHT     no clipping
  *   342C RB2D_DSTCACHE_CTLSTAT  Fh flushes the 2D cache, bit 31 busy
+ * and for the hardware cursor (64x64, monochrome):
+ *   0050 CRTC_GEN_CNTL       bit 16 the cursor shown, bits 20-22 its
+ *        format (0: monochrome)
+ *   0260 CUR_OFFSET          where the image is, bytes into the memory
+ *   0264 CUR_HORZ_VERT_POSN  x in bits 16-29, y in 0-11
+ *   0268 CUR_HORZ_VERT_OFF   the image's first column and row shown (0)
+ *   026C CUR_CLR0, 0270 CUR_CLR1: colours 0 and 1, 00RRGGBBh
+ * The image is 64 rows of 16 bytes: 8 bytes of AND mask, then 8 of XOR
+ * mask, the leftmost pixel in bit 7 of the first byte, as a Windows
+ * cursor (AND 0: colour XOR; AND 1: transparent, or inverted if XOR).
  * Offsets in the registers are in 1 KiB units and pitches in 64 bytes,
  * so a rectangle is given as (x, y) from the 1 KiB boundary below it;
  * pitches that are not a multiple of 64 bytes go to the CPU. Copies
@@ -38,6 +48,12 @@
 #include "gdi.h"
 #pragma GCC optimize("Os")
 
+#define CRTC_GEN_CNTL       0x0050
+#define CUR_OFFSET          0x0260
+#define CUR_HORZ_VERT_POSN  0x0264
+#define CUR_HORZ_VERT_OFF   0x0268
+#define CUR_CLR0            0x026C
+#define CUR_CLR1            0x0270
 #define RBBM_STATUS         0x0E40
 #define SRC_PITCH_OFFSET    0x1428
 #define DST_PITCH_OFFSET    0x142C
@@ -172,6 +188,29 @@ static BOOL r_copy(DWORD doff, DWORD dpitch, DWORD soff, DWORD spitch, int bypp,
     return TRUE;
 }
 
+static u32 cur_at;
+
+static void r_cur_load(u8 *img, const u8 *andm, const u8 *xorm)
+{
+    for (int y = 0; y < 64; y++)
+        for (int i = 0; i < 8; i++) {
+            int in = y < 32 && i < 4;
+            img[y * 16 + i] = in ? andm[y * 4 + i] : 0xFF;
+            img[y * 16 + 8 + i] = in ? xorm[y * 4 + i] : 0;
+        }
+    wr(CUR_CLR0, 0);
+    wr(CUR_CLR1, 0xFFFFFF);
+    wr(CUR_OFFSET, cur_at);
+    wr(CUR_HORZ_VERT_OFF, 0);
+}
+
+static void r_cur_set(int x, int y, int show)
+{
+    wr(CUR_HORZ_VERT_POSN, (u32)x << 16 | (u32)y);
+    u32 g = rd(CRTC_GEN_CNTL) & ~0x00710000u;
+    wr(CRTC_GEN_CNTL, g | (show ? 0x00010000u : 0));
+}
+
 int radeon_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o)
 {
     if (p->vendor != 0x1002)
@@ -202,6 +241,11 @@ int radeon_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_op
     /* QEMU refuses a blit whose next row would pass the end of the memory:
      * the top 16 KiB (the widest pitch) go to the CPU */
     a->vram_size = vram - 16384;
+    /* the cursor in those 16 KiB, or below what GDI32 maps */
+    cur_at = (vram < VBE_MAP_MAX ? vram : VBE_MAP_MAX) - 16384;
+    o->cur_off = cur_at;
+    o->cur_load = r_cur_load;
+    o->cur_set = r_cur_set;
     o->fill = r_fill;
     o->copy = r_copy;
     o->busy = r_busy;

@@ -156,7 +156,8 @@ done
 # blitter, then as the older Cirrus chips, then DirectDraw on the HEL;
 # first KDRVTEST, the kernel's services for chip drivers, with QEMU's edu
 # test device (MMIO interrupt acknowledge, bus master DMA) where the CPU has
-# a local APIC (edu needs MSI, so not on the 486)
+# a local APIC (edu needs MSI, so not on the 486); scripts/cursorshot.py
+# checks ACCTEST's hardware cursor in a screenshot
 for p in "486 20" "pentium3 64"; do
     set -- $p
     cpu=$1 ram=$2 name="cirrus-${1%%,*}-${2}m"
@@ -165,14 +166,20 @@ for p in "486 20" "pentium3 64"; do
     edu= wants=('KDRVTEST: PASS' 'KDRVTEST: frame buffer .* mapped uncached (asked write combining)')
     [[ $1 == pentium3 ]] && edu='-device edu' \
         wants=('KDRVTEST: PASS' 'KDRVTEST: interrupt and DMA through edu' 'KDRVTEST: frame buffer .* mapped write combining')
-    log="$logs/$name.log"
+    log="$logs/$name.log" mon="$logs/$name.mon"
+    rm -f "$log" "$mon"
+    python3 "$root/scripts/cursorshot.py" "$log" "$mon" "$logs/$name-cursor.png" > "$logs/$name-cursor.txt" &
+    shot=$!
     timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot -vga cirrus $edu \
-        -nic none -monitor none -serial none \
+        -nic none -monitor "unix:$mon,server,nowait" -serial none \
         -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
         -drive "file=$b/video.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
     rc=$?
     ok=1
-    for want in "${wants[@]}" 'gdi: accelerator Cirrus Logic CL-GD5446' 'ddraw: chip driver for Cirrus Logic CL-GD5446' \
+    wait "$shot" || ok=0
+    rm -f "$mon"
+    cat "$logs/$name-cursor.txt" >> "$log"
+    for want in "${wants[@]}" 'gdi: accelerator Cirrus Logic CL-GD5446' 'gdi: hardware cursor at ' 'ddraw: chip driver for Cirrus Logic CL-GD5446' \
         'DXTEST: device Cirrus Logic CL-GD5446' 'DXTEST: PASS' 'D3DTEST: PASS' \
         'DXTEST: accelerator set by W98RW_ACCEL=compat: PASS' 'DXTEST: chip driver set by W98RW_DDHAL=0: PASS' \
         'ddraw: Cirrus Logic CL-GD5446 not used (emulation only)' 'ALL TESTS DONE'; do
@@ -183,7 +190,7 @@ for p in "486 20" "pentium3 64"; do
     [[ $(grep -cE 'ddraw: Cirrus Logic CL-GD5446 did [1-9][0-9]* copies and [1-9][0-9]* fills' "$log") -ge 2 ]] || ok=0
     if [[ $rc -eq 1 && $ok -eq 1 ]]; then
         echo "PASS $name"; summary+="$name 1/1  "
-        grep -E 'DXTEST: (speed|device)|KDRVTEST: (frame|interrupt)' "$log" | sed 's/^/    /'
+        grep -E 'DXTEST: (speed|device)|KDRVTEST: (frame|interrupt)|cursorshot' "$log" | sed 's/^/    /'
     else
         echo "FAIL $name (qemu exit $rc)"; fail=1; summary+="$name 0/1  "
         sed 's/^/    /' "$log"
@@ -192,23 +199,32 @@ done
 # The Radeon driver (w32/gdi32/radeon.c) on QEMU's ATI card, model rv100
 # (a Radeon 7000), with ati.img; its VGA BIOS clears the frame buffer with
 # INT 15h AH=87h, which the kernel does for V86 code. 128 MiB of video
-# memory, more than GDI32 maps (QEMU 11's default; 8.2's is 16)
+# memory, more than GDI32 maps (QEMU 11's default; 8.2's is 16). The
+# hardware cursor drawn into the screen (guest_hwcursor), so that
+# scripts/cursorshot.py sees it in a screenshot, as on the Cirrus card
 if [[ -z $profiles || " $profiles " == *" pentium3 "* ]] && (( $(qemu_level pentium3) >= cpu_level )); then
-    name=ati-pentium3-64m log="$logs/$name.log"
-    timeout 90 "$qemu" -cpu pentium3 -m 64 -display none -no-reboot -vga none -device ati-vga,model=rv100,vgamem_mb=128 \
-        -nic none -monitor none -serial none \
+    name=ati-pentium3-64m log="$logs/$name.log" mon="$logs/$name.mon"
+    rm -f "$log" "$mon"
+    python3 "$root/scripts/cursorshot.py" "$log" "$mon" "$logs/$name-cursor.png" > "$logs/$name-cursor.txt" &
+    shot=$!
+    timeout 90 "$qemu" -cpu pentium3 -m 64 -display none -no-reboot -vga none \
+        -device ati-vga,model=rv100,vgamem_mb=128,guest_hwcursor=true \
+        -nic none -monitor "unix:$mon,server,nowait" -serial none \
         -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
         -drive "file=$b/ati.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
     rc=$?
     ok=1
-    for want in 'gdi: accelerator ATI Radeon 7000 (RV100)' 'ACCTEST: 8 bpp: ' 'ACCTEST: 32 bpp: ' \
+    wait "$shot" || ok=0
+    rm -f "$mon"
+    cat "$logs/$name-cursor.txt" >> "$log"
+    for want in 'gdi: accelerator ATI Radeon 7000 (RV100)' 'gdi: hardware cursor at ' 'ACCTEST: 8 bpp: ' 'ACCTEST: 32 bpp: ' \
         'ACCTEST: GDI fills and copies at 16 bpp' 'ACCTEST: PASS' 'ddraw: chip driver for ATI Radeon 7000' \
         'D3DTEST: PASS' 'ALL TESTS DONE'; do
         grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }
     done
     if [[ $rc -eq 1 && $ok -eq 1 ]]; then
         echo "PASS $name"; summary+="$name 1/1  "
-        grep -E 'ACCTEST: ' "$log" | grep -v PASS | sed 's/^/    /'
+        grep -E 'ACCTEST: |cursorshot' "$log" | grep -v 'ACCTEST: PASS' | sed 's/^/    /'
     else
         echo "FAIL $name (qemu exit $rc)"; fail=1; summary+="$name 0/1  "
         sed 's/^/    /' "$log"
