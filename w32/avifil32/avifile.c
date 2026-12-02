@@ -13,7 +13,9 @@
  * only the first video frame counts as a key frame.
  * Our choices: files open for reading only (writing, saving and editing
  * report AVIERR_UNSUPPORTED or AVIERR_READONLY); OpenDML (AVI 2.0)
- * extensions are not read, an "AVIX" continuation is ignored.
+ * extensions are not read, an "AVIX" continuation is ignored. Files of
+ * other kinds go to the file handler registered for their extension
+ * (MPGFILE.DLL for MPEG-1).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define INITGUID
 #include "avi.h"
@@ -667,6 +669,110 @@ static LONG init_count;
 EXPORT void WINAPI AVIFileInit(void) { InterlockedIncrement(&init_count); }
 EXPORT void WINAPI AVIFileExit(void) { InterlockedDecrement(&init_count); }
 
+/* --- other file handlers ------------------------------------------------- */
+/* A file that is not RIFF AVI goes to the handler class that
+ * HKCR\AVIFile\Extensions\<its extension> names, or to the class the
+ * caller gives: the DLL of the class's InprocServer32 key, its
+ * DllGetClassObject, an IAVIFile from that factory, and IPersistFile::Load
+ * of the file. The DLL stays loaded. */
+static int hexval(char c)
+{
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+/* "{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}" */
+static int guid_parse(const char *s, GUID *g)
+{
+    u8 b[16];
+    int n = 0;
+    if (*s++ != '{')
+        return 0;
+    for (int i = 0; i < 36; i++, s++) {
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (*s != '-')
+                return 0;
+            continue;
+        }
+        int v = hexval(*s);
+        if (v < 0)
+            return 0;
+        b[n / 2] = (u8)(n & 1 ? b[n / 2] | v : v << 4);
+        n++;
+    }
+    if (*s != '}')
+        return 0;
+    g->Data1 = (DWORD)b[0] << 24 | (DWORD)b[1] << 16 | (DWORD)b[2] << 8 | b[3];
+    g->Data2 = (WORD)(b[4] << 8 | b[5]);
+    g->Data3 = (WORD)(b[6] << 8 | b[7]);
+    memcpy(g->Data4, b + 8, 8);
+    return 1;
+}
+
+static void guid_format(const GUID *g, char *s, unsigned n)
+{
+    snprintf_(s, n, "{%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}", (unsigned long)g->Data1, g->Data2, g->Data3,
+              g->Data4[0], g->Data4[1], g->Data4[2], g->Data4[3], g->Data4[4], g->Data4[5], g->Data4[6], g->Data4[7]);
+}
+
+/* the handler class registered for the file's extension */
+static int ext_handler(const char *name, GUID *g)
+{
+    const char *x = NULL;
+    for (const char *p = name; *p; p++)
+        if (*p == '.')
+            x = p + 1;
+        else if (*p == '\\' || *p == '/' || *p == ':')
+            x = NULL;
+    char key[64], id[64];
+    if (!x || !*x || strlen(x) > 16)
+        return 0;
+    snprintf_(key, sizeof key, "AVIFile\\Extensions\\%s", x);
+    LONG n = sizeof id;
+    return !RegQueryValueA(HKEY_CLASSES_ROOT, key, id, &n) && guid_parse(id, g);
+}
+
+typedef HRESULT(WINAPI *getclass_fn)(REFCLSID, REFIID, void **);
+
+static HRESULT open_with(const char *name, const GUID *cls, UINT mode, PAVIFILE *out)
+{
+    char id[40], key[96], dll[MAX_PATH];
+    guid_format(cls, id, sizeof id);
+    snprintf_(key, sizeof key, "CLSID\\%s\\InprocServer32", id);
+    LONG n = sizeof dll;
+    if (RegQueryValueA(HKEY_CLASSES_ROOT, key, dll, &n) || !dll[0])
+        return REGDB_E_CLASSNOTREG;
+    HMODULE m = LoadLibraryA(dll);
+    getclass_fn get = m ? (getclass_fn)(void *)GetProcAddress(m, "DllGetClassObject") : NULL;
+    if (!get) {
+        if (m)
+            FreeLibrary(m);
+        return REGDB_E_CLASSNOTREG;
+    }
+    IClassFactory *cf;
+    HRESULT r = get(cls, &IID_IClassFactory_, (void **)&cf);
+    if (r != S_OK)
+        return r;
+    IAVIFile *f = NULL;
+    r = cf->lpVtbl->CreateInstance(cf, NULL, &IID_IAVIFile, (void **)&f);
+    cf->lpVtbl->Release(cf);
+    if (r != S_OK)
+        return r;
+    IPersistFile *pf;
+    r = f->lpVtbl->QueryInterface(f, &IID_IPersistFile_, (void **)&pf);
+    if (r == S_OK) {
+        WCHAR w[MAX_PATH];
+        MultiByteToWideChar(CP_ACP, 0, name, -1, w, MAX_PATH);
+        r = pf->lpVtbl->Load(pf, w, mode);
+        pf->lpVtbl->Release(pf);
+    }
+    if (r != S_OK) {
+        f->lpVtbl->Release(f);
+        return r;
+    }
+    *out = f;
+    return AVIERR_OK;
+}
+
 EXPORT HRESULT WINAPI AVIFileOpenA(PAVIFILE *out, LPCSTR name, UINT mode, LPCLSID handler)
 {
     if (!out || !name)
@@ -674,10 +780,18 @@ EXPORT HRESULT WINAPI AVIFileOpenA(PAVIFILE *out, LPCSTR name, UINT mode, LPCLSI
     *out = NULL;
     if (mode & (OF_WRITE | OF_READWRITE | OF_CREATE))
         return AVIERR_READONLY;
+    if (handler && !same(handler, &CLSID_AVIFile))
+        return open_with(name, handler, mode, out);
     struct afile *f;
     HRESULT r = open_file(name, &f);
     if (r == AVIERR_OK)
         *out = (PAVIFILE)f;
+    GUID g;
+    if (r == AVIERR_BADFORMAT && !handler && ext_handler(name, &g) && !same(&g, &CLSID_AVIFile)) {
+        HRESULT r2 = open_with(name, &g, mode, out);
+        if (r2 != REGDB_E_CLASSNOTREG)
+            r = r2;
+    }
     return r;
 }
 
@@ -859,9 +973,16 @@ EXPORT HRESULT WINAPI AVIStreamCreate(PAVISTREAM *out, LONG a, LONG b, CLSID *h)
 
 EXPORT PGETFRAME WINAPI AVIStreamGetFrameOpen(PAVISTREAM s, LPBITMAPINFOHEADER want)
 {
-    if (!s || ((IAVIStream *)s)->lpVtbl != &stream_vt)
+    if (!s)
         return NULL;
-    PGETFRAME g = getframe_new((struct astream *)s);
+    PGETFRAME g = NULL;
+    if (((IAVIStream *)s)->lpVtbl != &stream_vt) {
+        /* a stream of another handler: its own IGetFrame, if it has one */
+        if (s->lpVtbl->QueryInterface(s, &IID_IGetFrame, (void **)&g) != S_OK)
+            return NULL;
+    } else {
+        g = getframe_new((struct astream *)s);
+    }
     if (g && IGetFrame_SetFormat(g, want, NULL, 0, 0, -1, -1) != AVIERR_OK) {
         IGetFrame_Release(g);
         g = NULL;

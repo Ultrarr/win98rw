@@ -459,7 +459,10 @@ Video 1 and RLE decompressors, bit-exact with FFmpeg's, and MCIWnd),
 `QUARTZ.DLL` (70800000h: the DirectShow filter graph manager over the MCI
 devices, RenderFile, the video window, events and seeking) works through
 COM, and `AMSTREAM.DLL` (70C00000h: multimedia streams into DirectDraw
-surfaces); `QZTEST` in CI. Next: MPEG-1, the wave mapper with the ACM.
+surfaces); `QZTEST` in CI. MPEG-1 (2026-12-02): `MPGFILE.DLL` (70A00000h),
+an AVIFile file handler for MPEG-1 files with our video and Layer II
+decoders, so AVIFile, MCI, QUARTZ and AMSTREAM play `.MPG`; `AVITEST` and
+the host test `mpgtest`. Next: the wave mapper with the ACM.
 
 ## Stage DX-10: hosting native Windows 98 drivers (XL, a decision)
 

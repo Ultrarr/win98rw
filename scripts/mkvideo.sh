@@ -8,6 +8,12 @@
 #             MS ADPCM 22050 Hz mono, 880 Hz
 #   RLE.AVI   Microsoft RLE (8 bits) 128x96, 8 frames at 10 fps,
 #             8-bit PCM 11025 Hz mono, 550 Hz
+#   MPEG1.MPG MPEG-1 system stream: video 160x120, 25 frames at 25 fps
+#             (I, P and B pictures), Layer II 32000 Hz mono, 1650 Hz
+#   STEREO.MPG MPEG-1 system stream: video 200x90 (not whole macroblocks),
+#             30 frames at 29.97 fps, three B pictures in a row, Layer II
+#             44100 Hz stereo, 440 Hz
+#   TONE.MP2  a Layer II elementary stream, 48000 Hz stereo, 1000 Hz
 # FFmpeg's own decoders give the expected frames: Cinepak as 24-bit BGR,
 # Video 1 as RGB 5-5-5 (bit 15 cleared), RLE as palette indices, all
 # bottom-up as DIBs store them; AVITEST checksums its frames the same way.
@@ -16,6 +22,11 @@
 # ADPCM and 8-bit PCM; for IMA ADPCM the decoder below, which follows the
 # IMA / Microsoft description (the step added up from its bits; FFmpeg
 # multiplies, (2d+1)*step/8, and differs by a few steps).
+# For the MPEG-1 files, <name>.REF holds what FFmpeg decodes, cut down:
+# the average R, G, B of every 8 x 8 block of every frame (BT.601 YCbCr to
+# RGB as MPGFILE converts) and every 16th 16-bit sample of the sound. The
+# decoders may round differently (the IDCT, the synthesis filter), so the
+# tests (tests/host/mpgtest.c, AVITEST) allow a small difference.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 out="$root/tests/video"
@@ -27,6 +38,11 @@ ff -f lavfi -i testsrc=size=128x96:rate=10:duration=0.8 -f lavfi -i "sine=freque
     -c:v msvideo1 -pix_fmt rgb555le -c:a adpcm_ms -ac 1 -fflags +bitexact "$out/MSVC.AVI"
 ff -f lavfi -i "testsrc=size=128x96:rate=10:duration=0.8,format=pal8" -f lavfi -i "sine=frequency=550:sample_rate=11025:duration=0.8" \
     -c:v msrle -c:a pcm_u8 -ac 1 -fflags +bitexact "$out/RLE.AVI"
+ff -f lavfi -i testsrc=size=160x120:rate=25:duration=1 -f lavfi -i "sine=frequency=1650:sample_rate=32000:duration=1" \
+    -c:v mpeg1video -b:v 300k -g 6 -bf 2 -c:a mp2 -b:a 64k -ac 1 -f mpeg "$out/MPEG1.MPG"
+ff -f lavfi -i testsrc=size=200x90:rate=30000/1001:duration=1 -f lavfi -i "sine=frequency=440:sample_rate=44100:duration=1" \
+    -c:v mpeg1video -b:v 2M -g 12 -bf 3 -c:a mp2 -b:a 192k -ac 2 -f mpeg "$out/STEREO.MPG"
+ff -f lavfi -i "sine=frequency=1000:sample_rate=48000:duration=0.3" -c:a mp2 -b:a 128k -ac 2 "$out/TONE.MP2"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 ff -i "$out/CVID.AVI" -map 0:v -fps_mode passthrough -vf vflip -f rawvideo -pix_fmt bgr24 "$tmp/cvid.raw"
@@ -90,5 +106,48 @@ for name, raw, w, h, bpp in (('CVID.AVI', 'cvid', 160, 120, 24), ('MSVC.AVI', 'm
                  ', '.join('0x%08xu' % c for c in crcs)))
 lines.append('};')
 open(f'{out}/frames.h', 'w').write('\n'.join(lines) + '\n')
+PY
+for v in MPEG1.MPG STEREO.MPG TONE.MP2; do
+    if [[ $v != *.MP2 ]]; then
+        ff -i "$out/$v" -map 0:v -fps_mode passthrough -f rawvideo -pix_fmt yuv420p "$tmp/$v.yuv"
+    fi
+    ff -i "$out/$v" -map 0:a -f s16le -c:a pcm_s16le "$tmp/$v.pcm"
+done
+python3 - "$out" "$tmp" <<'PY'
+# <name>.REF: "MREF", then u32 width, height, frames, channels, samples (per
+# channel), the block averages (frames x rows x columns x R G B; blocks at
+# the right and bottom edges average what they hold), the samples (every
+# 16th of the interleaved s16)
+import struct, subprocess, sys
+out, tmp = sys.argv[1], sys.argv[2]
+def clip(v): return 0 if v < 0 else 255 if v > 255 else v
+for name in ('MPEG1.MPG', 'STEREO.MPG', 'TONE.MP2'):
+    w = h = n = 0
+    blocks = b''
+    if not name.endswith('.MP2'):
+        w, h = map(int, subprocess.check_output(['ffprobe', '-v', 'error', '-select_streams', 'v', '-show_entries', 'stream=width,height',
+                                                 '-of', 'csv=p=0', f'{out}/{name}']).decode().split(',')[:2])
+        yuv = open(f'{tmp}/{name}.yuv', 'rb').read()
+        cw, ch = (w + 1) // 2, (h + 1) // 2
+        fs = w * h + 2 * cw * ch
+        n = len(yuv) // fs
+        for k in range(n):
+            Y = yuv[k*fs:k*fs + w*h]; U = yuv[k*fs + w*h:k*fs + w*h + cw*ch]; V = yuv[k*fs + w*h + cw*ch:(k+1)*fs]
+            for by in range(0, h, 8):
+                for bx in range(0, w, 8):
+                    s = [0, 0, 0]; c = 0
+                    for y in range(by, min(by + 8, h)):
+                        for x in range(bx, min(bx + 8, w)):
+                            l = 298 * (Y[y*w + x] - 16) + 128
+                            u = U[(y//2)*cw + x//2] - 128; v = V[(y//2)*cw + x//2] - 128
+                            s[0] += clip((l + 409*v) >> 8); s[1] += clip((l - 100*u - 208*v) >> 8); s[2] += clip((l + 516*u) >> 8)
+                            c += 1
+                    blocks += bytes((t + c // 2) // c for t in s)
+    pcm = open(f'{tmp}/{name}.pcm', 'rb').read()
+    chans = int(subprocess.check_output(['ffprobe', '-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=channels',
+                                         '-of', 'csv=p=0', f'{out}/{name}']).decode().split(',')[0])
+    samples = struct.unpack('<%dh' % (len(pcm) // 2), pcm)
+    ref = b'MREF' + struct.pack('<5I', w, h, n, chans, len(samples) // chans) + blocks + struct.pack('<%dh' % len(samples[::16]), *samples[::16])
+    open(f'{out}/{name.split(".")[0]}.REF', 'wb').write(ref)
 PY
 ls -l "$out"
