@@ -91,6 +91,7 @@ is no longer shared.
 | `kernel/` | `W98RW.SYS`, the kernel that replaces VMM32 | C + NASM, `i686-elf-gcc` |
 | `common/` | shared by the kernel, Win32 and the host tools: `reg.c` registry tree and REGEDIT4 text, `creg.c` CREG hive files, `ini.c` INI files, `regstore.c` the registry for the tools (the live one or hive files), `joy.c` decoding the game port's timing, `joymap.c` the axes of each joystick type, scaling with the calibration | C |
 | `w32/` | the Win32 layer: `W32RUN.COM` and the system DLLs | C, `i686-w64-mingw32-gcc` |
+| `ntkern/` | the WDM layer ([WDM.md](WDM.md)): `vxd/` `NTKERN.VXD` (PE loader for ring 0), `ntoskrnl/` `NTOSKRNL.EXE` (Ke, Io, Ob, Mm, Rtl, registry, HAL code; `wine/iomgr.c` from Wine), `hal/` `HAL.DLL` (forwarders) | C, NASM; `NTKERN.VXD` with `i686-elf-gcc`, the PE modules with `i686-w64-mingw32-gcc` and the DDK headers |
 | `w16/` | `W16HOST.DLL`: Win16 host for native 16-bit drivers | C + GAS |
 | `shell/` | `SHELL.EXE` (`shell.c`, `shell.rc`) and `SHELL.INI` | C (MinGW) |
 | `apps/` | `fm/` `FM.EXE` and `FM.INI`; `dosprmpt/` `DOSPRMPT.EXE/.DLL` | C (MinGW) |
@@ -118,6 +119,7 @@ is no longer shared.
 | `kdrv.c` | services for ring-3 drivers (vendor API 400h–405h, 40Ch–40Eh): clock, linear to physical address, IRQs with an acknowledge program (ports or memory-mapped registers) and a counter, device memory mapped uncached or write combining (PAT, else a variable MTRR), physically contiguous memory for bus masters |
 | `pcspk.c` | the PC speaker (vendor API 406h–40Bh): samples by pulse width from IRQ 0's fast path in `isr.asm` (the PIT at the carrier, the kernel's timer every k-th tick, `vtd.c`), the clock checked against the RTC while they play, tones |
 | `input.c` | the input queue for DirectInput (vendor API 410h–414h): keys with their time from port 60h, the kernel's PS/2 mouse driver on IRQ 12, the game port read (port 201h) |
+| `ntk.c`, `ntkapi.h` | the kernel's side of the WDM layer ([WDM.md](WDM.md)): devices with `DevLoader=*NTKERN`, loading `NTKERN.VXD` only for them, its IRQs and timer tick, vendor API 430h–434h for Win32 |
 | `le.c` | LE (VxD) loader |
 | `vmm.c`, `vmmint.h`, `vmmsvc.h`, `vxdcall.asm` | VMM services for VxDs, INT 20h dynamic links, service names for the log, PM API |
 | `vpicd.c` (03h), `vdmad.c` (04h), `v86mmgr.c` (06h), `vdd.c` (0Ah), `vxdldr.c` (27h), `configmg.c` (33h, and MMDEVLDR 44Ah; device nodes for the PCI display adapters and the BIOS fixed disks, with their `HKLM\Enum` and `HKEY_DYN_DATA\Config Manager\Enum` keys) | VxDs built into the kernel |
@@ -226,7 +228,7 @@ line. Its runs are in groups (`TEST_GROUPS=`, all by default):
 |---|---|
 | `main` | `test.img` with the `hd.img` IDE disk (16 MiB, one FAT16 partition, C:) and a Sound Blaster 16, on three profiles: 486/20 MiB, Pentium MMX/32 MiB, Pentium III/64 MiB. `scripts/qemu-input.py` types DITEST's keys and moves its mouse through the QEMU monitor, `scripts/wavcheck.py` looks for the tests' tones in QEMU's recording of the card, and `fsck.fat` checks the copy of C: the run wrote to. A build for a newer CPU is also started on the CPU below it, where its loader must refuse |
 | `sound` | `sound.img` (`SNDTEST`, `DSTEST` and `RECTEST`, each twice, and `DMTEST`) with QEMU's `cs4231a` and `AC97` and an `adlib` for FM, on the 486 and Pentium III profiles; once more with no sound device, for the PC speaker (its samples come back from the counts the kernel logs, `W98RW_PCSPKTAP`, `scripts/pcspk2wav.py`); `rec.img` (`RECTEST /R`) with `AC97` recording a tone from ALSA's file plugin, when QEMU has ALSA |
-| `video` | `video.img` on QEMU's Cirrus Logic card (`KDRVTEST`, `ACCTEST`, `GUITEST`, `DXTEST`, `D3DTEST`, `OVLTEST`, also as the older Cirrus chips and with DirectDraw on the HEL) and `ati.img` on its Radeon 7000 (`ACCTEST`, `D3DTEST`); `scripts/cursorshot.py` checks the hardware cursor in a screenshot |
+| `video` | `video.img` on QEMU's Cirrus Logic card (`KDRVTEST`, `ACCTEST`, `GUITEST`, `DXTEST`, `D3DTEST`, `OVLTEST`, also as the older Cirrus chips and with DirectDraw on the HEL) and `ati.img` on its Radeon 7000 (`ACCTEST`, `D3DTEST`); `scripts/cursorshot.py` checks the hardware cursor in a screenshot; `wdm.img` with QEMU's `edu` device on the 486 and Pentium III profiles (`TESTWDM.SYS` and `WDMTEST`, [WDM.md](WDM.md#tests)) |
 | `system` | `system.img` as the primary IDE disk: it must reach the shell on the 486 and Pentium III profiles (`scripts/sysboot.py` waits for it and takes a screenshot) and with a CF card's geometry on a BIOS without the INT 13h extensions; then the tests in `C:\TESTS` run from the disk |
 
 | Test | Source | What it checks |

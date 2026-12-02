@@ -52,7 +52,7 @@ CFLAGS := -m32 $(ARCH) -O2 -std=gnu11 -Wall -Wextra -Werror \
 	-ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin \
 	-fno-asynchronous-unwind-tables -fno-omit-frame-pointer -mgeneral-regs-only \
 	-fno-delete-null-pointer-checks
-KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vpicd.o configmg.o vxdldr.o v86mmgr.o config.o regapi.o vxdcall.o console.o vdd.o kdrv.o pcspk.o input.o ata.o bcache.o fat.o kfs.o lz4.o lib.o) \
+KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vpicd.o configmg.o ntk.o vxdldr.o v86mmgr.o config.o regapi.o vxdcall.o console.o vdd.o kdrv.o pcspk.o input.o ata.o bcache.o fat.o kfs.o lz4.o lib.o) \
 	$(B)/kernel/reg.o $(B)/kernel/creg.o $(B)/kernel/ini.o $(B)/kernel/joy.o
 
 all: images $(B)/W32PROBE.EXE $(B)/FM.EXE $(B)/CONTROL.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL
@@ -109,6 +109,44 @@ $(B)/W32PROBE.EXE: tools/w32probe/w32probe.c
 	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgcc
+
+# The WDM layer (docs/WDM.md): NTKERN.VXD, a dynamic VxD in C that the
+# kernel loads only when a device has a WDM driver; it loads NTOSKRNL.EXE
+# and HAL.DLL (below) and the drivers.
+LIBGCC32 := $(shell $(CC) -m32 -print-libgcc-file-name)
+NTKVXDOBJ := $(B)/ntkern/ddb.o $(B)/ntkern/ntkern.o
+$(B)/ntkern/ddb.o: ntkern/vxd/ddb.asm
+	@mkdir -p $(B)/ntkern
+	$(NASM) -f elf32 -w+all -o $@ $<
+$(B)/ntkern/ntkern.o: ntkern/vxd/ntkern.c ntkern/vxd/ntkern.h kernel/ntkapi.h
+	@mkdir -p $(B)/ntkern
+	$(CC) $(CFLAGS) -Os -c -o $@ $<
+$(B)/NTKERN.VXD: $(NTKVXDOBJ) tools/mkvxd.py tools/vxd.ld
+	$(LD) -m elf_i386 -q -z noexecstack --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/ntkern/ntkern.elf $(NTKVXDOBJ) $(LIBGCC32)
+	python3 tools/mkvxd.py --dynamic $(B)/ntkern/ntkern.elf $@ NTKERN
+
+# NTOSKRNL.EXE, the kernel-mode API of the drivers, against the DDK headers
+# that come with mingw-w64 (include/ddk); its export table is made from
+# its objects (tools/mkntdef.py). HAL.DLL only forwards to it.
+DDKINC := $(shell printf '\043include <ntdef.h>\n' | $(MINGW) -E -x c - 2>/dev/null | sed -n 's|^\# [0-9]* "\(.*\)/ntdef.h".*|\1|p' | head -1)/ddk
+NTKFLAGS := -Os $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-attributes -Wno-multichar \
+	-ffreestanding -fno-builtin-printf -fno-tree-loop-distribute-patterns -fno-stack-protector \
+	-fno-asynchronous-unwind-tables -D_CRTIMP= -I$(DDKINC)
+NTKSRC := $(addprefix ntkern/ntoskrnl/,ke.c ob.c mm.c reg.c io.c rtl.c printf.c init.c hal.c wine/iomgr.c)
+NTKOBJ := $(patsubst ntkern/ntoskrnl/%.c,$(B)/ntoskrnl/%.o,$(NTKSRC))
+$(B)/ntoskrnl/%.o: ntkern/ntoskrnl/%.c ntkern/ntoskrnl/ntk.h kernel/ntkapi.h ntkern/vxd/ntkern.h ntkern/ntoskrnl/wine/wine/debug.h
+	@mkdir -p $(dir $@)
+	$(MINGW) $(NTKFLAGS) -c -o $@ $<
+$(B)/ntoskrnl/ntoskrnl.def: $(NTKOBJ) tools/mkntdef.py
+	$(patsubst %gcc,%nm,$(MINGW)) -g --defined-only $(NTKOBJ) | python3 tools/mkntdef.py > $@
+$(B)/NTOSKRNL.EXE: $(NTKOBJ) $(B)/ntoskrnl/ntoskrnl.def
+	$(MINGW) -shared -nostdlib -nostartfiles -s -o $@ $(NTKOBJ) $(B)/ntoskrnl/ntoskrnl.def \
+		-Wl,--enable-stdcall-fixup -Wl,--subsystem,native -Wl,-e,_W98NtkInit -Wl,--image-base,0x10000 \
+		-Wl,--enable-reloc-section -lgcc
+$(B)/HAL.DLL: ntkern/hal/hal.c ntkern/hal/hal.def
+	$(MINGW) -shared -nostdlib -nostartfiles -s -Os -o $@ $^ -Wl,--subsystem,native -Wl,-e,_HalW98Entry@12 \
+		-Wl,--image-base,0x10000 -Wl,--enable-reloc-section
+WDM := $(B)/NTKERN.VXD $(B)/NTOSKRNL.EXE $(B)/HAL.DLL
 
 # Applications. FM.EXE, the file manager: no C runtime, imports only
 # KERNEL32, USER32 and GDI32, so it also runs on a bare Windows 95/98.
@@ -444,6 +482,19 @@ $(B)/KDRVTEST.EXE: tests/kdrvtest.c
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
+# WDMTEST.EXE and TESTWDM.SYS: a WDM driver on QEMU's edu device, and a
+# program using it (docs/WDM.md); the driver is built like any WDM driver,
+# against mingw-w64's DDK headers and import libraries
+$(B)/WDMTEST.EXE: tests/wdmtest.c tests/wdm/testwdm.h
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
+$(B)/TESTWDM.SYS: tests/wdm/testwdm.c tests/wdm/testwdm.h
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-Wno-unused-parameter -Wno-multichar -I$(DDKINC) -shared -Wl,--subsystem,native -Wl,-e,_DriverEntry@8 \
+		-Wl,--image-base,0x10000 -Wl,--enable-reloc-section -o $@ $< -lntoskrnl -lhal -lgcc
 
 # Direct3D Immediate Mode (docs/directx/d3d.md, stage DX-6): D3DIM.DLL,
 # loaded by DDRAW.DLL when a program asks for Direct3D; private to each
@@ -802,7 +853,7 @@ $(B)/MBR.BIN: loader/mbr.asm
 # the DirectDraw HAL DLL of the test drivers (DX-10)
 images: $(B)/W16THAL.DLL $(B)/W16DISP.DRV $(B)/HALTEST.EXE
 # the chip drivers' tests (DX-5)
-images: $(B)/KDRVTEST.EXE $(B)/ACCTEST.EXE $(B)/OVLTEST.EXE $(B)/DRUNTEST.EXE
+images: $(WDM) $(B)/TESTWDM.SYS $(B)/WDMTEST.EXE $(B)/KDRVTEST.EXE $(B)/ACCTEST.EXE $(B)/OVLTEST.EXE $(B)/DRUNTEST.EXE
 images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/RECTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/D3D8.DLL $(B)/D3D8TEST.EXE $(B)/D3D9.DLL $(B)/D3D9TEST.EXE $(B)/D3DRM.DLL $(B)/D3DXOF.DLL $(B)/RMTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/OLEAUT32.DLL $(B)/CFGMGR32.DLL $(B)/SETUPAPI.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/FSTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/DSETUP.DLL $(B)/DPLAYX.DLL $(B)/DPLAY.DLL $(B)/DPNET.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(FD)/boot.img $(B)/MSACM32.DLL $(B)/MCIAVI32.DLL $(B)/QUARTZ.DLL $(B)/AMSTREAM.DLL $(B)/QZTEST.EXE $(B)/MPGFILE.DLL
 	B=$(B) bash scripts/mkimages.sh
 	B=$(B) bash scripts/mksystem.sh

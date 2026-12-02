@@ -209,6 +209,20 @@ serves DirectDraw through its own HAL. Still to do: 3D chip drivers
 (DX-7), the other chips' Windows 98 drivers, and everything that can only
 be checked on the laptops.
 
+WDM drivers ([WDM.md](WDM.md)). Done: `NTKERN.VXD`, `NTOSKRNL.EXE` and
+`HAL.DLL`, loaded only when a device's driver key says
+`DevLoader=*NTKERN`. A `.SYS` driver gets its PCI device's resources,
+interrupt and bus-master DMA, and serves Win32 programs through
+`CreateFile` and `DeviceIoControl`. This is tested in CI on QEMU's `edu`
+device.
+
+Left:
+
+- [ ] `PORTCLS.SYS` and `KS.SYS`, and a WINMM and DirectSound backend
+  over kernel streaming, for WDM sound drivers (AC'97)
+- [ ] The WDM sound drivers of the laptops
+- [ ] USB: not in this layer; win98rw will have its own stack
+
 ## Stage 7. Real hardware and speed
 
 Done:

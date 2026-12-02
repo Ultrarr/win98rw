@@ -34,6 +34,21 @@ Ours, GPL-2.0-or-later (marked with an SPDX line): `w32/d3drm/anim.c`,
 `d3drm.def`. What is Wine's and what is ours is described in
 [docs/directx/d3drm.md](docs/directx/d3drm.md).
 
+### Wine: IRPs and MDLs of the WDM layer
+
+| | |
+|---|---|
+| Where | `ntkern/ntoskrnl/wine/iomgr.c`, linked into `NTOSKRNL.EXE` |
+| Origin | Wine, `dlls/ntoskrnl.exe/ntoskrnl.c`, <https://www.winehq.org/> |
+| License | LGPL-2.1-or-later, text in [`LICENSES/LGPL-2.1.txt`](LICENSES/LGPL-2.1.txt) |
+| Copyright | Alexandre Julliard, Damjan Jovanovic, Sebastian Lackner, CodeWeavers (Aric Stewart), as named in the file |
+
+The IRP, MDL, device stack and lookaside list functions, changed for
+win98rw as the file's header says. The rest of the WDM layer is ours
+(GPL-2.0-or-later, marked with an SPDX line): `ntkern/ntoskrnl/*.c`,
+`ntkern/ntoskrnl/wine/wine/debug.h`, `ntkern/vxd/`, `ntkern/hal/`.
+Details: [docs/WDM.md](docs/WDM.md).
+
 ### Terminus Font
 
 | | |
@@ -82,7 +97,7 @@ libraries below, which are linked into our binaries.
 |---|---|---|
 | GCC | GPL-3.0-or-later | `libgcc`, in our binaries, under the GCC Runtime Library Exception 3.1 |
 | binutils | GPL-3.0-or-later | no |
-| MinGW-w64 headers and runtime | mostly public domain, some parts ZPL 2.1 and other permissive licenses (`COPYING.MinGW-w64-runtime.txt` in its sources) | import libraries and GUID libraries (`libkernel32.a`, `libuuid.a`, `libdxguid.a`, ...) in every Win32 binary; the start-up code and `libmingwex` in the programs built without `-nostdlib` (`CONTROL.EXE`, `REGEDIT.EXE`, `DRVINST.EXE`, the DirectX call logger, some test programs) |
+| MinGW-w64 headers and runtime | mostly public domain, some parts ZPL 2.1 and other permissive licenses (`COPYING.MinGW-w64-runtime.txt` in its sources) | import libraries and GUID libraries (`libkernel32.a`, `libuuid.a`, `libdxguid.a`, ...) in every Win32 binary, `libntoskrnl.a` and `libhal.a` in `TESTWDM.SYS`; the DDK headers for the WDM layer; the start-up code and `libmingwex` in the programs built without `-nostdlib` (`CONTROL.EXE`, `REGEDIT.EXE`, `DRVINST.EXE`, the DirectX call logger, some test programs) |
 | NASM | BSD-2-Clause | no |
 | QEMU | GPL-2.0 | no (`tools/qprof/qprof.c` is a QEMU plugin of ours) |
 
