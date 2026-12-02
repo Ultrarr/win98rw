@@ -185,6 +185,23 @@ static HRESULT d3drm_create_wrap_object(void **object, IDirect3DRM *d3drm)
     return hr;
 }
 
+/* win98rw */
+static HRESULT d3drm_create_animation_set_object(void **object, IDirect3DRM *d3drm)
+{
+    return d3drm_animation_set_create((IDirect3DRMAnimationSet2 **)object, d3drm);
+}
+
+static HRESULT d3drm_create_shadow_object(void **object, IDirect3DRM *d3drm)
+{
+    struct d3drm_shadow *shadow;
+    HRESULT hr;
+
+    if (FAILED(hr = d3drm_shadow_create(&shadow, d3drm)))
+        return hr;
+    *object = &shadow->IDirect3DRMShadow2_iface;
+    return hr;
+}
+
 struct d3drm
 {
     IDirect3DRM IDirect3DRM_iface;
@@ -353,9 +370,19 @@ static HRESULT WINAPI d3drm1_CreateAnimation(IDirect3DRM *iface, IDirect3DRMAnim
 
 static HRESULT WINAPI d3drm1_CreateAnimationSet(IDirect3DRM *iface, IDirect3DRMAnimationSet **set)
 {
-    FIXME("iface %p, set %p stub!\n", iface, set);
+    struct d3drm *d3drm = impl_from_IDirect3DRM(iface);
+    IDirect3DRMAnimationSet2 *set2;
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("iface %p, set %p.\n", iface, set);
+
+    if (!set)
+        return D3DRMERR_BADVALUE;
+    if (FAILED(hr = d3drm_animation_set_create(&set2, &d3drm->IDirect3DRM_iface)))
+        return hr;
+    hr = IDirect3DRMAnimationSet2_QueryInterface(set2, &IID_IDirect3DRMAnimationSet, (void **)set);
+    IDirect3DRMAnimationSet2_Release(set2);
+    return hr;
 }
 
 static HRESULT WINAPI d3drm1_CreateTexture(IDirect3DRM *iface,
@@ -549,14 +576,43 @@ static HRESULT WINAPI d3drm1_CreateTextureFromSurface(IDirect3DRM *iface,
     return hr;
 }
 
+/* win98rw: a shadow object (shadow.c) */
+static HRESULT create_shadow(IDirect3DRM *d3drm, IUnknown *object, IDirect3DRMLight *light,
+        D3DVALUE px, D3DVALUE py, D3DVALUE pz, D3DVALUE nx, D3DVALUE ny, D3DVALUE nz, struct d3drm_shadow **out)
+{
+    struct d3drm_shadow *shadow;
+    HRESULT hr;
+
+    if (!object || !light || !out)
+        return D3DRMERR_BADVALUE;
+    if (FAILED(hr = d3drm_shadow_create(&shadow, d3drm)))
+        return hr;
+    if (FAILED(hr = shadow->IDirect3DRMShadow2_iface.lpVtbl->Init(&shadow->IDirect3DRMShadow2_iface, object, light,
+            px, py, pz, nx, ny, nz)))
+    {
+        IDirect3DRMShadow2_Release(&shadow->IDirect3DRMShadow2_iface);
+        return hr;
+    }
+    *out = shadow;
+    return D3DRM_OK;
+}
+
 static HRESULT WINAPI d3drm1_CreateShadow(IDirect3DRM *iface, IDirect3DRMVisual *visual,
         IDirect3DRMLight *light, D3DVALUE px, D3DVALUE py, D3DVALUE pz, D3DVALUE nx, D3DVALUE ny, D3DVALUE nz,
         IDirect3DRMVisual **shadow)
 {
-    FIXME("iface %p, visual %p, light %p, px %.8e, py %.8e, pz %.8e, nx %.8e, ny %.8e, nz %.8e, shadow %p stub!\n",
+    struct d3drm *d3drm = impl_from_IDirect3DRM(iface);
+    struct d3drm_shadow *object;
+    HRESULT hr;
+
+    TRACE("iface %p, visual %p, light %p, px %.8e, py %.8e, pz %.8e, nx %.8e, ny %.8e, nz %.8e, shadow %p.\n",
             iface, visual, light, px, py, pz, nx, ny, nz, shadow);
 
-    return E_NOTIMPL;
+    if (FAILED(hr = create_shadow(&d3drm->IDirect3DRM_iface, (IUnknown *)visual, light,
+            px, py, pz, nx, ny, nz, &object)))
+        return hr;
+    *shadow = (IDirect3DRMVisual *)&object->IDirect3DRMShadow_iface;
+    return D3DRM_OK;
 }
 
 static HRESULT WINAPI d3drm1_CreateViewport(IDirect3DRM *iface, IDirect3DRMDevice *device,
@@ -907,9 +963,19 @@ static HRESULT WINAPI d3drm2_CreateAnimation(IDirect3DRM2 *iface, IDirect3DRMAni
 
 static HRESULT WINAPI d3drm2_CreateAnimationSet(IDirect3DRM2 *iface, IDirect3DRMAnimationSet **set)
 {
-    FIXME("iface %p, set %p stub!\n", iface, set);
+    struct d3drm *d3drm = impl_from_IDirect3DRM2(iface);
+    IDirect3DRMAnimationSet2 *set2;
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("iface %p, set %p.\n", iface, set);
+
+    if (!set)
+        return D3DRMERR_BADVALUE;
+    if (FAILED(hr = d3drm_animation_set_create(&set2, &d3drm->IDirect3DRM_iface)))
+        return hr;
+    hr = IDirect3DRMAnimationSet2_QueryInterface(set2, &IID_IDirect3DRMAnimationSet, (void **)set);
+    IDirect3DRMAnimationSet2_Release(set2);
+    return hr;
 }
 
 static HRESULT WINAPI d3drm2_CreateTexture(IDirect3DRM2 *iface,
@@ -1077,10 +1143,18 @@ static HRESULT WINAPI d3drm2_CreateShadow(IDirect3DRM2 *iface, IDirect3DRMVisual
         IDirect3DRMLight *light, D3DVALUE px, D3DVALUE py, D3DVALUE pz, D3DVALUE nx, D3DVALUE ny, D3DVALUE nz,
         IDirect3DRMVisual **shadow)
 {
-    FIXME("iface %p, visual %p, light %p, px %.8e, py %.8e, pz %.8e, nx %.8e, ny %.8e, nz %.8e, shadow %p stub!\n",
+    struct d3drm *d3drm = impl_from_IDirect3DRM2(iface);
+    struct d3drm_shadow *object;
+    HRESULT hr;
+
+    TRACE("iface %p, visual %p, light %p, px %.8e, py %.8e, pz %.8e, nx %.8e, ny %.8e, nz %.8e, shadow %p.\n",
             iface, visual, light, px, py, pz, nx, ny, nz, shadow);
 
-    return E_NOTIMPL;
+    if (FAILED(hr = create_shadow(&d3drm->IDirect3DRM_iface, (IUnknown *)visual, light,
+            px, py, pz, nx, ny, nz, &object)))
+        return hr;
+    *shadow = (IDirect3DRMVisual *)&object->IDirect3DRMShadow_iface;
+    return D3DRM_OK;
 }
 
 static HRESULT WINAPI d3drm2_CreateViewport(IDirect3DRM2 *iface, IDirect3DRMDevice *device,
@@ -1382,6 +1456,8 @@ static HRESULT WINAPI d3drm3_CreateObject(IDirect3DRM3 *iface,
         {&CLSID_CDirect3DRMMesh, d3drm_create_mesh_object},
         {&CLSID_CDirect3DRMAnimation, d3drm_create_animation_object},
         {&CLSID_CDirect3DRMWrap, d3drm_create_wrap_object},
+        {&CLSID_CDirect3DRMAnimationSet, d3drm_create_animation_set_object},
+        {&CLSID_CDirect3DRMShadow, d3drm_create_shadow_object},
     };
 
     TRACE("iface %p, clsid %s, outer %p, iid %s, out %p.\n",
@@ -1513,9 +1589,13 @@ static HRESULT WINAPI d3drm3_CreateAnimation(IDirect3DRM3 *iface, IDirect3DRMAni
 
 static HRESULT WINAPI d3drm3_CreateAnimationSet(IDirect3DRM3 *iface, IDirect3DRMAnimationSet2 **set)
 {
-    FIXME("iface %p, set %p stub!\n", iface, set);
+    struct d3drm *d3drm = impl_from_IDirect3DRM3(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, set %p.\n", iface, set);
+
+    if (!set)
+        return D3DRMERR_BADVALUE;
+    return d3drm_animation_set_create(set, &d3drm->IDirect3DRM_iface);
 }
 
 static HRESULT WINAPI d3drm3_CreateTexture(IDirect3DRM3 *iface,
@@ -1733,10 +1813,17 @@ static HRESULT WINAPI d3drm3_CreateDeviceFromClipper(IDirect3DRM3 *iface,
 static HRESULT WINAPI d3drm3_CreateShadow(IDirect3DRM3 *iface, IUnknown *object, IDirect3DRMLight *light,
         D3DVALUE px, D3DVALUE py, D3DVALUE pz, D3DVALUE nx, D3DVALUE ny, D3DVALUE nz, IDirect3DRMShadow2 **shadow)
 {
-    FIXME("iface %p, object %p, light %p, px %.8e, py %.8e, pz %.8e, nx %.8e, ny %.8e, nz %.8e, shadow %p stub!\n",
+    struct d3drm *d3drm = impl_from_IDirect3DRM3(iface);
+    struct d3drm_shadow *s;
+    HRESULT hr;
+
+    TRACE("iface %p, object %p, light %p, px %.8e, py %.8e, pz %.8e, nx %.8e, ny %.8e, nz %.8e, shadow %p.\n",
             iface, object, light, px, py, pz, nx, ny, nz, shadow);
 
-    return E_NOTIMPL;
+    if (FAILED(hr = create_shadow(&d3drm->IDirect3DRM_iface, object, light, px, py, pz, nx, ny, nz, &s)))
+        return hr;
+    *shadow = &s->IDirect3DRMShadow2_iface;
+    return D3DRM_OK;
 }
 
 static HRESULT WINAPI d3drm3_CreateTextureFromSurface(IDirect3DRM3 *iface,
@@ -1931,6 +2018,12 @@ static HRESULT WINAPI d3drm3_EnumerateObjects(IDirect3DRM3 *iface, D3DRMOBJECTCA
     return E_NOTIMPL;
 }
 
+/* win98rw: the top level frames one IDirect3DRM::Load call has made, so
+ * that an animation set later in the same file finds its frames by name */
+#define LOAD_ROOTS_MAX 64
+static IDirect3DRMFrame3 *load_roots[LOAD_ROOTS_MAX];
+static DWORD load_root_count;
+
 static HRESULT load_data(IDirect3DRM3 *iface, IDirectXFileData *data_object, IID **GUIDs, DWORD nb_GUIDs, D3DRMLOADCALLBACK LoadProc,
                          void *ArgLP, D3DRMLOADTEXTURECALLBACK LoadTextureProc, void *ArgLTP, IDirect3DRMFrame3 *parent_frame)
 {
@@ -1981,7 +2074,8 @@ static HRESULT load_data(IDirect3DRM3 *iface, IDirectXFileData *data_object, IID
                         hr = IDirect3DRMMeshBuilder3_QueryInterface(meshbuilder, GUIDs[i], (void**)&object);
                         if (SUCCEEDED(hr))
                         {
-                            LoadProc(object, GUIDs[i], ArgLP);
+                            if (LoadProc)
+                                LoadProc(object, GUIDs[i], ArgLP);
                             IDirect3DRMObject_Release(object);
                         }
                     }
@@ -2020,6 +2114,17 @@ static HRESULT load_data(IDirect3DRM3 *iface, IDirectXFileData *data_object, IID
             if (SUCCEEDED(hr))
             {
                 IDirectXFileObject *child;
+                char name[128];
+                DWORD name_len = sizeof(name);
+
+                /* win98rw: frames keep their names from the file */
+                if (SUCCEEDED(IDirectXFileData_GetName(data_object, name, &name_len)) && name[0])
+                    IDirect3DRMFrame3_SetName(frame, name);
+                if (!parent_frame && load_root_count < LOAD_ROOTS_MAX)
+                {
+                    IDirect3DRMFrame3_AddRef(frame);
+                    load_roots[load_root_count++] = frame;
+                }
 
                 while (SUCCEEDED(hr = IDirectXFileData_GetNextObject(data_object, &child)))
                 {
@@ -2067,7 +2172,8 @@ static HRESULT load_data(IDirect3DRM3 *iface, IDirectXFileData *data_object, IID
                     hr = IDirect3DRMFrame3_QueryInterface(frame, GUIDs[i], (void**)&object);
                     if (SUCCEEDED(hr))
                     {
-                        LoadProc(object, GUIDs[i], ArgLP);
+                        if (LoadProc)
+                            LoadProc(object, GUIDs[i], ArgLP);
                         IDirect3DRMObject_Release(object);
                     }
                 }
@@ -2076,6 +2182,41 @@ static HRESULT load_data(IDirect3DRM3 *iface, IDirectXFileData *data_object, IID
 
             if (FAILED(hr))
                 ERR("Cannot process frame\n");
+        }
+    }
+    else if (IsEqualGUID(guid, &TID_D3DRMAnimationSet))
+    {
+        /* win98rw: an animation set, its animations bound to frames of
+         * this file (below the parent frame, or loaded at top level) */
+        for (i = 0; i < nb_GUIDs; i++)
+            if (IsEqualGUID(GUIDs[i], &IID_IDirect3DRMAnimationSet) ||
+                IsEqualGUID(GUIDs[i], &IID_IDirect3DRMAnimationSet2))
+            {
+                requested = TRUE;
+                break;
+            }
+
+        if (requested)
+        {
+            IDirect3DRMAnimationSet2 *set;
+            struct d3drm *d3drm = impl_from_IDirect3DRM3(iface);
+
+            if (SUCCEEDED(hr = d3drm_animation_set_create(&set, &d3drm->IDirect3DRM_iface)))
+            {
+                IDirect3DRMObject *object;
+
+                if (parent_frame)
+                    d3drm_animation_set_load_data(set, data_object, &parent_frame, 1);
+                else
+                    d3drm_animation_set_load_data(set, data_object, load_roots, load_root_count);
+                if (SUCCEEDED(IDirect3DRMAnimationSet2_QueryInterface(set, GUIDs[i], (void **)&object)))
+                {
+                    if (LoadProc)
+                        LoadProc(object, GUIDs[i], ArgLP);
+                    IDirect3DRMObject_Release(object);
+                }
+                IDirect3DRMAnimationSet2_Release(set);
+            }
         }
     }
     else if (IsEqualGUID(guid, &TID_D3DRMMaterial))
@@ -2156,6 +2297,8 @@ static HRESULT WINAPI d3drm3_Load(IDirect3DRM3 *iface, void *source, void *objec
         return E_NOTIMPL;
     }
 
+    load_root_count = 0;
+
     hr = DirectXFileCreate(&file);
     if (hr != DXFILE_OK)
         goto end;
@@ -2225,6 +2368,11 @@ static HRESULT WINAPI d3drm3_Load(IDirect3DRM3 *iface, void *source, void *objec
     ret = D3DRM_OK;
 
 end:
+    while (load_root_count)
+    {
+        --load_root_count;
+        IDirect3DRMFrame3_Release(load_roots[load_root_count]);
+    }
     if (data)
         IDirectXFileData_Release(data);
     if (enum_object)

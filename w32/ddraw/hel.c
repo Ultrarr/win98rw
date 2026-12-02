@@ -50,6 +50,26 @@ static void heap_reset(void)
     dd_gbl.vmiData.pvmList = &heap_desc;
 }
 
+/* a driver's own description of video memory (native.c): the heap is
+ * [start, end) after disp.fb, and the card's memory ends there */
+void hel_use_heap(DWORD start, DWORD end)
+{
+    if (end <= start)
+        end = start = heap_start;
+    disp.vram_size = end;
+    heap_start = start;
+    heap_end = end;
+    nblocks = 1;
+    blocks[0].off = heap_start;
+    blocks[0].size = heap_end - heap_start;
+    blocks[0].used = 0;
+    heap_desc.dwFlags = VIDMEM_ISLINEAR;
+    heap_desc.fpStart = (FLATPTR)(disp.fb + heap_start);
+    heap_desc.fpEnd = (FLATPTR)(disp.fb + heap_end - 1);
+    dd_gbl.vmiData.dwNumHeaps = heap_end > heap_start ? 1 : 0;
+    dd_gbl.vmiData.pvmList = &heap_desc;
+}
+
 DWORD vram_alloc(DWORD size)
 {
     size = (size + 63) & ~63u;
@@ -449,7 +469,9 @@ int hel_init(void)
     hel.surf.GetFlipStatus = hel_FlipStatus;
     dbgout("ddraw: HEL on %dx%dx%d, %d modes, %u KiB video memory, %s blitters\n",
            disp.w, disp.h, disp.bpp, nmodes, disp.vram_size >> 10, cpu_name);
-    hal_init();
+    /* a display driver's own HAL (native.c), else our chip driver (hal.c) */
+    if (!native_init())
+        hal_init();
     return 1;
 }
 

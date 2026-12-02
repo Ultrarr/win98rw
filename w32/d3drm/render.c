@@ -48,6 +48,7 @@ struct rm_ctx
     IDirect3DRMTexture3 *texture;
     BOOL zbuffer;
     int depth;                          /* frames used as visuals, against loops */
+    struct d3drm_frame *scene;          /* for the lights of shadows */
 };
 
 static const struct d3drm_matrix ident =
@@ -640,14 +641,174 @@ static void draw_mesh(const struct rm_ctx *ctx, struct d3drm_mesh *mesh)
 
 static void draw_frame(struct rm_ctx ctx, struct d3drm_frame *frame, const struct d3drm_matrix *parent_world);
 
+/* ---------------------------------------------------------- shadows */
+
+/* the world matrix of the frame that holds this light */
+static BOOL light_world(struct d3drm_frame *f, IDirect3DRMLight *light, const struct d3drm_matrix *parent_world,
+        struct d3drm_matrix *out, int depth)
+{
+    struct d3drm_matrix world;
+    SIZE_T i;
+    if (!f || depth > 64)
+        return FALSE;
+    mat_mul(&world, &f->transform, parent_world);
+    for (i = 0; i < f->nb_lights; ++i)
+        if (f->lights[i] == light)
+        {
+            *out = world;
+            return TRUE;
+        }
+    for (i = 0; i < f->nb_children; ++i)
+        if (light_world(unsafe_impl_from_IDirect3DRMFrame3(f->children[i]), light, &world, out, depth + 1))
+            return TRUE;
+    return FALSE;
+}
+
+/* the faces of the shadowed visual moved onto the plane along the
+ * light's rays (in world coordinates), then drawn unlit in black */
+static void draw_shadow(const struct rm_ctx *ctx, struct d3drm_shadow *sh, const struct d3drm_matrix *world)
+{
+    struct d3drm_device *dev = ctx->dev;
+    struct d3drm_light *l = d3drm_light_from((IUnknown *)sh->light);
+    struct d3drm_mesh_builder *mb = d3drm_mesh_builder_from(sh->visual);
+    struct d3drm_mesh *mesh = mb ? NULL : d3drm_mesh_from(sh->visual);
+    struct d3drm_matrix lw;
+    struct rm_ctx sub;
+    float L[4], P[4], dot, eps;
+    D3DCOLOR black;
+    unsigned b;
+    SIZE_T g;
+
+    if (!l || (!mb && !mesh) || l->type == D3DRMLIGHT_AMBIENT || !ctx->scene
+            || !light_world(ctx->scene, sh->light, &ident, &lw, 0))
+        return;
+    if (l->type == D3DRMLIGHT_DIRECTIONAL)
+    {
+        /* a light at infinity, against its direction */
+        L[0] = -lw._31; L[1] = -lw._32; L[2] = -lw._33; L[3] = 0.0f;
+    }
+    else
+    {
+        L[0] = lw._41; L[1] = lw._42; L[2] = lw._43; L[3] = 1.0f;
+    }
+    P[0] = sh->normal.x;
+    P[1] = sh->normal.y;
+    P[2] = sh->normal.z;
+    P[3] = -(sh->normal.x * sh->point.x + sh->normal.y * sh->point.y + sh->normal.z * sh->point.z);
+    dot = P[0] * L[0] + P[1] * L[1] + P[2] * L[2] + P[3] * L[3];
+    if (dot > -1e-6f && dot < 1e-6f)
+        return;
+    /* lifted a little off the plane towards the light, against the
+     * plane's own pixels */
+    eps = dot > 0.0f ? 0.002f : -0.002f;
+
+    sub = *ctx;
+    sub.mode = D3DRMMATERIAL_FROMFRAME;
+    black = (sh->options & D3DRMSHADOW_TRUEALPHA) ? RGBA_MAKE(0, 0, 0, 128) : RGBA_MAKE(0, 0, 0, 255);
+    sub.color = black;
+    sub.material = NULL;
+    sub.texture = NULL;
+    IDirect3DDevice2_SetTransform(dev->dev2, D3DTRANSFORMSTATE_WORLD, (D3DMATRIX *)&ident);
+    set_rs(dev, D3DRENDERSTATE_CULLMODE, D3DCULL_NONE);
+
+    for (b = 0, g = 0;; ++b, ++g)
+    {
+        const D3DVERTEX *src;
+        const WORD *idx;
+        DWORD nv, ni, i;
+        D3DVERTEX *v;
+        if (mb)
+        {
+            struct rm_cache *c = builder_cache(mb);
+            if (!c || b >= c->nb)
+                break;
+            src = c->b[b].v;
+            nv = c->b[b].nv;
+            idx = c->b[b].idx;
+            ni = c->b[b].ni;
+        }
+        else
+        {
+            const struct mesh_group *grp;
+            const unsigned *f, *end;
+            D3DVERTEX *dv;
+            if (g >= mesh->nb_groups)
+                break;
+            grp = &mesh->groups[g];
+            f = grp->face_data;
+            end = f + grp->face_data_size;
+            if (!grp->nb_vertices || !grp->vertices || !f)
+                continue;
+            if (!(dv = malloc(grp->nb_vertices * sizeof(*dv))))
+                break;
+            for (i = 0; i < grp->nb_vertices; ++i)
+            {
+                dv[i].x = grp->vertices[i].position.x;
+                dv[i].y = grp->vertices[i].position.y;
+                dv[i].z = grp->vertices[i].position.z;
+            }
+            ni = 0;
+            while (f < end)
+            {
+                DWORD n = grp->vertex_per_face ? grp->vertex_per_face : *f++, k;
+                if (!n || f + n > end)
+                    break;
+                if (!grow((void **)&dev->ibuf, &dev->ibuf_size, ni + 3 * (n - 2), sizeof(*dev->ibuf)))
+                    break;
+                for (k = 2; k < n; ++k)
+                    if (f[0] < grp->nb_vertices && f[k - 1] < grp->nb_vertices && f[k] < grp->nb_vertices)
+                    {
+                        dev->ibuf[ni++] = (WORD)f[0];
+                        dev->ibuf[ni++] = (WORD)f[k - 1];
+                        dev->ibuf[ni++] = (WORD)f[k];
+                    }
+                f += n;
+            }
+            src = dv;
+            nv = grp->nb_vertices;
+            idx = dev->ibuf;
+        }
+        if ((v = malloc(nv * sizeof(*v))))
+        {
+            for (i = 0; i < nv; ++i)
+            {
+                /* world position x, then x' = dot * x - L (P . x) */
+                float x = src[i].x * world->_11 + src[i].y * world->_21 + src[i].z * world->_31 + world->_41;
+                float y = src[i].x * world->_12 + src[i].y * world->_22 + src[i].z * world->_32 + world->_42;
+                float z = src[i].x * world->_13 + src[i].y * world->_23 + src[i].z * world->_33 + world->_43;
+                float px = P[0] * x + P[1] * y + P[2] * z + P[3];
+                float w = dot - L[3] * px;
+                if (w > -1e-6f && w < 1e-6f)
+                    w = w < 0.0f ? -1e-6f : 1e-6f;
+                v[i].x = (dot * x - L[0] * px) / w + P[0] * eps;
+                v[i].y = (dot * y - L[1] * px) / w + P[1] * eps;
+                v[i].z = (dot * z - L[2] * px) / w + P[2] * eps;
+                v[i].nx = v[i].ny = v[i].nz = 0.0f;
+                v[i].tu = v[i].tv = 0.0f;
+            }
+            draw_batch(&sub, D3DRMSHADE_FLAT | D3DRMLIGHT_OFF | D3DRMFILL_SOLID, v, nv, idx, ni, black,
+                    NULL, NULL, NULL, FALSE);
+            free(v);
+        }
+        if (!mb)
+            free((void *)src);
+    }
+    set_rs(dev, D3DRENDERSTATE_CULLMODE, D3DCULL_CCW);
+    IDirect3DDevice2_SetTransform(dev->dev2, D3DTRANSFORMSTATE_WORLD, (D3DMATRIX *)world);
+}
+
 static void draw_visual(const struct rm_ctx *ctx, IDirect3DRMVisual *visual, const struct d3drm_matrix *world)
 {
     struct d3drm_mesh_builder *mb;
     struct d3drm_mesh *mesh;
     struct d3drm_frame *f;
 
+    struct d3drm_shadow *sh;
+
     if ((mb = d3drm_mesh_builder_from((IUnknown *)visual)))
         draw_builder(ctx, mb);
+    else if ((sh = d3drm_shadow_from((IUnknown *)visual)))
+        draw_shadow(ctx, sh, world);
     else if ((mesh = d3drm_mesh_from((IUnknown *)visual)))
         draw_mesh(ctx, mesh);
     else if ((f = unsafe_impl_from_IDirect3DRMFrame3((IDirect3DRMFrame3 *)visual)) && ctx->depth < 16)
@@ -947,6 +1108,7 @@ HRESULT d3drm_viewport_render(struct d3drm_viewport *vp, struct d3drm_frame *fra
     ctx.dev = dev;
     ctx.quality = dev->quality;
     ctx.mode = D3DRMMATERIAL_FROMMESH;
+    ctx.scene = scene;
     ctx.zbuffer = SUCCEEDED(IDirectDrawSurface_GetAttachedSurface(dev->render_target, &caps, &zs));
     if (ctx.zbuffer)
         IDirectDrawSurface_Release(zs);

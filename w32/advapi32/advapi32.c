@@ -109,8 +109,15 @@ static LONG save_hive(const char *dir, u32 hive)
     if (!buf)
         return ERROR_OUTOFMEMORY;
     r = K(0x101, hive, buf, &len);
-    if (!r && !write_file(tmp, buf, len))
-        r = ERROR_REGISTRY_IO_FAILED;
+    if (!r && !write_file(tmp, buf, len)) {
+        /* the disk may be too full for the new copy beside the backup:
+           the backup (.DA0) goes first, then once more */
+        DeleteFileA(tmp);
+        plain(old);
+        DeleteFileA(old);
+        if (!write_file(tmp, buf, len))
+            r = ERROR_REGISTRY_IO_FAILED;
+    }
     HeapFree(GetProcessHeap(), 0, buf);
     if (r) {
         DeleteFileA(tmp);

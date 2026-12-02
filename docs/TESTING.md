@@ -532,7 +532,8 @@ In text mode: `dir`, `cd Software`, `cd ..`, `set Name Text`,
 `set Number dword:1f`, `del Name`, `md Key`, `rd Key`, `export`,
 `import`, `exit`. Changes are written to `SYSTEM.DAT`/`USER.DAT` two seconds
 after the last one in a windowed program, and when a program exits (the
-old copy stays as `SYSTEM.DA0`/`USER.DA0`): change a setting in Control
+old copy stays as `SYSTEM.DA0`/`USER.DA0`, unless the disk is too full for
+both): change a setting in Control
 Panel, wait for the floppy light, switch the power off, and the setting
 must be there after the next boot. On the
 test floppy, after `W32RUN REGEDIT /S REGTEST.REG`, running
@@ -689,6 +690,16 @@ enables the driver, makes the DirectDraw escapes, loads the HAL DLL,
 calls its `DriverInit` and prints the `DDHALINFO` the driver hands over
 (callback tables, heaps, caps). Nothing is checked; for a laptop's
 driver send the output (or `/F` file) as above.
+
+With the variable set, DirectDraw programs use the driver's HAL for
+surfaces in video memory at the desktop's mode:
+
+    SET W98RW_DISPLAY=C:\WINDOWS\SYSTEM\CIRRUSMM.DRV
+    W32RUN HALTEST /T
+
+prints `ddraw: HAL of the display driver: ...` and the speed of blits in
+video memory through it (`SET W98RW_DDHAL=0` for the same numbers by our
+HEL); `W32RUN DXTEST /T` runs all DirectDraw checks on it.
 
 ## What to send
 

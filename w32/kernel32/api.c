@@ -1650,7 +1650,7 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
                                   LPVOID env, LPCSTR dir, LPSTARTUPINFOA si,
                                   LPPROCESS_INFORMATION pi)
 {
-    (void)pa; (void)ta; (void)inherit; (void)flags; (void)env; (void)si;
+    (void)pa; (void)ta; (void)inherit; (void)env; (void)si;
     static char name[MAX_PATH], path[MAX_PATH], tail[260], olddir[MAX_PATH];
     const char *c = cmd ? cmd : "";
     while (*c == ' ' || *c == '\t')
@@ -1715,6 +1715,10 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
             line++;
         child = proc_spawn(path, line);
         ok = child != NULL;
+        DWORD pc = flags & (IDLE_PRIORITY_CLASS | BELOW_NORMAL_PRIORITY_CLASS | NORMAL_PRIORITY_CLASS |
+                           ABOVE_NORMAL_PRIORITY_CLASS | HIGH_PRIORITY_CLASS | REALTIME_PRIORITY_CLASS);
+        if (child && pc)
+            proc_prio_set(child, pc);
     } else {
         ok = dos_exec(path, tail, &code);
     }
