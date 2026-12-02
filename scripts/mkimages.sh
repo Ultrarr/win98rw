@@ -121,10 +121,12 @@ mcopy -o -i "$b/interactive.img" "$b/NEWVM.COM" "$b/FM.EXE" "$root/apps/fm/FM.IN
 # AC'97), where SBTEST and the rest would fail; the second round makes
 # AC'97 play 48 kHz only, so waveOut and DirectSound convert the rate.
 # DMTEST plays DirectMusic on the codec (the software synthesizer) and on
-# the AdLib (the FM port).
+# the AdLib (the FM port). Without a chip it plays on the PC speaker:
+# W98RW_PCSPKTAP puts the first half second of each sound's pulse widths
+# in the log (QEMU's speaker does not play them; scripts/pcspk2wav.py)
 only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/WINMM.DLL" "$b/DSOUND.DLL" "$b/SNDTEST.EXE" "$b/DSTEST.EXE" "$b/RECTEST.EXE" "$b/TESTVXD.VXD"
       "$b/ADVAPI32.DLL" "$b/OLE32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/DMUSIC.DLL" "$b/DMSYNTH.DLL" "$b/DMIME.DLL" "$b/DMLOADER.DLL" "$b/DMTEST.EXE")
-mk "$b/sound.img" '@ECHO OFF' 'W98RW /T /H TESTVXD.VXD' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'W32RUN DMTEST /T' 'W32RUN RECTEST /T' 'SET W98RW_AC97=48' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'W32RUN RECTEST /T' 'DONE'
+mk "$b/sound.img" '@ECHO OFF' 'SET W98RW_PCSPKTAP=9000' 'W98RW /T /H TESTVXD.VXD' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'W32RUN DMTEST /T' 'W32RUN RECTEST /T' 'SET W98RW_AC97=48' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'W32RUN RECTEST /T' 'DONE'
 mcopy -o -i "$b/sound.img" "$b/DONE.COM" ::/
 # rec.img: RECTEST /R records QEMU's AC'97 input (a tone fed by
 # scripts/test-qemu.sh), the second time with the codec at 48 kHz only

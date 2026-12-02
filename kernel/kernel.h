@@ -205,6 +205,32 @@ struct sched_hint {
 };
 extern struct sched_hint sched_hint;
 u64 vtd_counts(void);                       /* PIT counts since boot */
+void vtd_speaker_rate(u32 div);             /* the PIT at div counts a sample (0: normal) */
+void vtd_add_ms(u32 ms);                    /* the clock jumps ahead */
+
+/* pcspk.c: PC speaker samples by pulse width (and tones). The fast path
+ * of IRQ 0 in isr.asm reads this structure: keep the offsets there. */
+struct pcspk_fast {
+    volatile u32 on;                        /* 0 off, 1 playing, 2 paused */
+    u8 *ring;                               /* kernel address of the samples (8-bit unsigned) */
+    u32 size;                               /* ring bytes */
+    volatile u32 pos;                       /* the next sample */
+    volatile u32 frac;                      /* low word: fraction of a sample */
+    u32 step;                               /* low word: samples a tick, 1/65536ths */
+    volatile u32 played;                    /* samples taken since the start */
+    volatile u32 sub;                       /* fast interrupts since the last slow one */
+    volatile u32 k;                         /* fast interrupts a slow one (vtd.c) */
+    volatile u32 slow;                      /* slow interrupts (vtd.c's clock) */
+    volatile u32 pass;                      /* 1: this IRQ 0 only leaves through the C path */
+    u8 table[256];                          /* sample -> PIT count of channel 2 */
+    u8 *tap;                                /* the tests: the counts written go here, */
+    volatile u32 tap_left;                  /* this many more (vendor API 40Bh) */
+};
+extern struct pcspk_fast pcspk;
+extern u32 pcspk_div;                       /* PIT counts a sample while playing, else 0 */
+void pcspk_vendor_call(struct regs *r);     /* vendor API 406h-40Ah */
+void pcspk_timer(void);                     /* from the slow IRQ 0: ends tones */
+void pcspk_client_gone(void);
 
 /* vdmad.c */
 void vdmad_init(void);
