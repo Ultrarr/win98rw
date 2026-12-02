@@ -831,9 +831,55 @@ static void pci_display_node(u32 bus, u32 dev, u32 fn)
     kprintf("configmg: %s (node %x), IRQ %u\n", d->id, (u32)d, irq);
 }
 
-/* After the registry is loaded: the PCI display adapters. */
+/* ------------------------------------------------------ fixed disks */
+
+/* The BIOS's fixed disks (the count at 0040:0075) get nodes the way
+ * Windows 98 names an IDE disk it gives no model name,
+ * ESDI\GENERIC_IDE__DISK_TYPE47_\<n>, with the HKLM\Enum values programs
+ * read to find the disk behind a drive letter (Class DiskDrive,
+ * DeviceDesc, CurrentDriveLetterAssignment) and a dynamic key pointing at
+ * them. The first disk holds C:; the letters of the others are not known
+ * here and are left out. */
+static void disk_nodes(void)
+{
+    u32 n = peek8(0x475);
+    struct rkey *e = reg_open(reg_predef(HKEY_LOCAL_MACHINE), "Enum", 1);
+    for (u32 i = 0; e && i < n && i < 4; i++) {
+        char id[48] = "ESDI\\GENERIC_IDE__DISK_TYPE47_\\";
+        u32 k = slen(id);
+        id[k++] = (char)('0' + i);
+        id[k] = 0;
+        struct devnode *d = dn_new(id, root);
+        struct rkey *ek = d ? reg_open(e, id, 1) : NULL;
+        if (!ek)
+            continue;
+        if (!reg_str(ek, "Class")) {
+            static const u8 no = 0, yes = 1;
+            reg_set_str(ek, "Class", "DiskDrive");
+            reg_set_str(ek, "DeviceDesc", "GENERIC IDE  DISK TYPE47");
+            reg_set_str(ek, "HardwareID", "GENERIC_IDE__DISK_TYPE47_,GenDisk");
+            reg_set_str(ek, "Mfg", "(Standard disk drives)");
+            reg_set(ek, "DeviceType", REG_BINARY, &no, 1);     /* a disk, as SCSI counts */
+            reg_set(ek, "Removable", REG_BINARY, &no, 1);
+            reg_set(ek, "Int13", REG_BINARY, &yes, 1);
+            if (i == 0)
+                reg_set_str(ek, "CurrentDriveLetterAssignment", "C");
+        }
+        char key[48] = "Config Manager\\Enum\\";
+        hex_to(key + slen(key), (u32)d, 8);
+        struct rkey *dk = reg_open(reg_predef(HKEY_DYN_DATA), key, 1);
+        if (dk) {
+            reg_set_str(dk, "HardWareKey", id);
+            reg_set_dword(dk, "Problem", 0);
+            reg_set_dword(dk, "Status", 0x0000600Au);
+        }
+    }
+}
+
+/* After the registry is loaded: the fixed disks and the PCI display adapters. */
 void configmg_pci(void)
 {
+    disk_nodes();
     u32 old;
     __asm__ volatile("inl %w1, %0" : "=a"(old) : "Nd"((u16)0xCF8));
     pci_wr(0, 0, 0, 0, pci_rd(0, 0, 0, 0)); /* any configuration cycle: is there a host bridge? */

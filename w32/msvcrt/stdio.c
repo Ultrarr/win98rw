@@ -11,6 +11,26 @@
 #define FD_DEV 4
 static struct { HANDLE h; u8 used, flags; } fds[MAX_FD];
 
+/* The descriptor table as Visual C++'s own libraries read it (MSVCIRT's
+ * filebuf looks at the flags directly): __pioinfo[fd / 32][fd % 32] is
+ * { OS handle, flags, pipe character, lock }, 24h bytes each. We keep
+ * it as a copy of fds[]. Flags: 01h open, 40h device, 80h text, 20h
+ * append. */
+struct ioinfo { HANDLE h; u8 flags, pipech, pad[2]; u32 lock[7]; };
+static struct ioinfo io_blocks[MAX_FD / 32][32];
+EXPORT struct ioinfo *__pioinfo[64] = { io_blocks[0], io_blocks[1] };
+EXPORT struct ioinfo __badioinfo = { (HANDLE)-1, 0, 10, { 0 }, { 0 } };
+
+static void io_sync(int fd)
+{
+    struct ioinfo *e = &io_blocks[fd / 32][fd % 32];
+    e->h = fds[fd].used ? fds[fd].h : (HANDLE)-1;
+    e->pipech = 10;
+    e->flags = !fds[fd].used ? 0 :
+               (u8)(0x01 | (fds[fd].flags & FD_TEXT ? 0x80 : 0) | (fds[fd].flags & FD_DEV ? 0x40 : 0) |
+                    (fds[fd].flags & FD_APPEND ? 0x20 : 0));
+}
+
 #define O_RDONLY 0
 #define O_WRONLY 1
 #define O_RDWR 2
@@ -32,6 +52,7 @@ static int fd_new(HANDLE h, int flags)
             fds[i].flags = (u8)flags;
             if (GetFileType(h) == 2)        /* FILE_TYPE_CHAR */
                 fds[i].flags |= FD_DEV;
+            io_sync(i);
             return i;
         }
     crt_errno = EMFILE;
@@ -78,6 +99,7 @@ EXPORT int CDECL _close(int fd)
     if (fd > 2)
         CloseHandle(fds[fd].h);
     fds[fd].used = 0;
+    io_sync(fd);
     return 0;
 }
 
@@ -187,6 +209,7 @@ EXPORT int CDECL _setmode(int fd, int mode)
     int old = (fds[fd].flags & FD_TEXT) ? O_TEXT : O_BINARY;
     if (mode & O_BINARY) fds[fd].flags &= ~FD_TEXT;
     else fds[fd].flags |= FD_TEXT;
+    io_sync(fd);
     return old;
 }
 EXPORT long CDECL _filelength(int fd) { return fd_ok(fd) ? (long)GetFileSize(fds[fd].h, NULL) : -1; }
@@ -263,6 +286,7 @@ void crt_stdio_init(void)
         fds[i].used = 1;
         fds[i].h = h;
         fds[i].flags = FD_TEXT | (GetFileType(h) == 2 ? FD_DEV : 0);
+        io_sync(i);
         _iob[i].file = i;
         _iob[i].flag = i ? F_WRITE : F_READ;
         if (fds[i].flags & FD_DEV)

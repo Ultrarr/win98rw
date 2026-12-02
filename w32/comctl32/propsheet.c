@@ -125,7 +125,8 @@ static void *child_template(const WORD *t)
     memcpy(c, t, n);
     int ex = t[0] == 1 && t[1] == 0xFFFF;
     DWORD *st = (DWORD *)((WORD *)c + (ex ? 6 : 0));
-    *st &= ~(WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | DS_MODALFRAME | WS_VISIBLE | DS_CENTER |
+    /* page templates are often WS_DISABLED: a disabled page would take no input */
+    *st &= ~(WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | DS_MODALFRAME | WS_VISIBLE | WS_DISABLED | DS_CENTER |
              DS_SYSMODAL);
     *st |= WS_CHILD | DS_CONTROL;
     return c;
@@ -358,6 +359,30 @@ static int find_page(struct sheet *s, WPARAM idx, LPARAM hp)
 
 #define RET(v) do { SetWindowLongA(d, DWL_MSGRESULT, (LONG)(v)); return TRUE; } while (0)
 
+/* Ctrl+Tab and Ctrl+PgDn go to the next page, with Shift or Ctrl+PgUp
+ * to the one before; the focus goes to the new page's first control */
+static int sheet_key(struct sheet *s, const MSG *msg)
+{
+    if (!s || msg->message != WM_KEYDOWN || s->n < 2 || s->cur < 0 || !(GetKeyState(VK_CONTROL) & 0x80))
+        return 0;
+    if (msg->hwnd != s->dlg && !IsChild(s->dlg, msg->hwnd))
+        return 0;
+    int step;
+    if (msg->wParam == VK_TAB)
+        step = (GetKeyState(VK_SHIFT) & 0x80) ? -1 : 1;
+    else if (msg->wParam == VK_NEXT)
+        step = 1;
+    else if (msg->wParam == VK_PRIOR)
+        step = -1;
+    else
+        return 0;
+    if (set_page(s, (s->cur + step + s->n) % s->n)) {
+        HWND f = GetNextDlgTabItem(s->pg[s->cur].w, NULL, FALSE);
+        SetFocus(f ? f : s->tab);
+    }
+    return 1;
+}
+
 static INT_PTR WINAPI sheet_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
 {
     struct sheet *s = (struct sheet *)GetWindowLongA(d, DWL_USER);
@@ -495,7 +520,7 @@ static INT_PTR WINAPI sheet_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
         MSG *msg = (MSG *)lp;
         if (!msg || (msg->hwnd != d && !IsChild(d, msg->hwnd)))
             RET(FALSE);
-        RET(IsDialogMessageA(d, msg));
+        RET(sheet_key(s, msg) || IsDialogMessageA(d, msg));
     }
     case PSM_SETWIZBUTTONS:
     case PSM_SETFINISHTEXTA:
@@ -582,7 +607,7 @@ EXPORT INT_PTR WINAPI PropertySheetA(LPCPROPSHEETHEADERA h)
             PostQuitMessage((int)msg.wParam);
             break;
         }
-        if (!IsDialogMessageA(d, &msg)) {
+        if (!(sheet_key(s, &msg) || IsDialogMessageA(d, &msg))) {
             TranslateMessage(&msg);
             DispatchMessageA(&msg);
         }

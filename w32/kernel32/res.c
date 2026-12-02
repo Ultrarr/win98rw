@@ -172,3 +172,25 @@ EXPORT BOOL WINAPI EnumResourceNamesA(HMODULE h, LPCSTR type, ENUMRESNAMEPROCA f
     }
     return TRUE;
 }
+
+EXPORT BOOL WINAPI EnumResourceLanguagesA(HMODULE h, LPCSTR type, LPCSTR name, ENUMRESLANGPROCA fn, LONG_PTR p)
+{
+    u32 base;
+    IMAGE_RESOURCE_DIRECTORY *root = res_root(h, &base);
+    IMAGE_RESOURCE_DIRECTORY *t = root ? subdir(root, find_entry(root, root, NULL, type)) : NULL;
+    if (!t) {
+        SETERR(ERROR_RESOURCE_TYPE_NOT_FOUND);
+        return FALSE;
+    }
+    IMAGE_RESOURCE_DIRECTORY *d = subdir(root, find_entry(root, t, NULL, name));
+    if (!d) {
+        SETERR(ERROR_RESOURCE_NAME_NOT_FOUND);
+        return FALSE;
+    }
+    IMAGE_RESOURCE_DIRECTORY_ENTRY *e = (void *)(d + 1);
+    int n = d->NumberOfNamedEntries + d->NumberOfIdEntries;
+    for (int i = 0; i < n; i++)
+        if (!e[i].NameIsString && !fn(h, type, name, (WORD)e[i].Id, p))
+            break;
+    return TRUE;
+}

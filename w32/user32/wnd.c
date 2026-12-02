@@ -1274,6 +1274,13 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
     nc_metrics(w, &w->cr);
     link_w(w, NULL, (style & WS_CHILD) != 0);    /* children: creation order = tab order */
     CREATESTRUCTA cs = { param, inst, menu, hparent, cy, cx, y, x, (LONG)style, title, cname, ex };
+    CBT_CREATEWNDA cbt = { &cs, HWND_TOP };
+    if (hooks_cbt(HCBT_CREATEWND, (WPARAM)w->h, (LPARAM)&cbt)) {
+        DestroyWindow(w->h);
+        return NULL;
+    }
+    if (!W(w->h))
+        return NULL;
     MINMAXINFO mm;
     memset(&mm, 0, sizeof mm);
     mm.ptMaxSize.x = scr_w; mm.ptMaxSize.y = scr_h;
@@ -1347,6 +1354,8 @@ EXPORT BOOL WINAPI DestroyWindow(HWND h)
 {
     struct wnd *w = W(h);
     if (!w || w == desktop || w->destroying)
+        return FALSE;
+    if (hooks_cbt(HCBT_DESTROYWND, (WPARAM)h, 0))
         return FALSE;
     /* owned windows go first */
     for (int i = 1; i < wins_top; i++)
@@ -1952,7 +1961,6 @@ EXPORT DWORD WINAPI GetWindowThreadProcessId(HWND h, DWORD *pid)
     return w->tid ? w->tid : first_pid + 1;    /* KERNEL32: a process's first thread */
 }
 
-EXPORT DWORD WINAPI GetWindowContextHelpId(HWND h) { return 0; }
 EXPORT BOOL WINAPI FlashWindow(HWND h, BOOL inv) { return FALSE; }
 
 /* ------------------------------------------------------ default procedure */
@@ -2276,4 +2284,26 @@ EXPORT void WINAPI W98RW_UserScreenRestored(void)
         restore();
     mouse_restore();
     RedrawWindow(desktop->h, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+}
+
+/* ------------------------------------------- MFC 4.2's other imports */
+
+EXPORT HWND WINAPI WindowFromDC(HDC dc) { return gdi_dc_window(dc); }
+
+/* help context ids: kept as a window property */
+EXPORT BOOL WINAPI SetWindowContextHelpId(HWND h, DWORD id) { return SetPropA(h, "W98RW_HelpId", (HANDLE)(UINT_PTR)id); }
+EXPORT DWORD WINAPI GetWindowContextHelpId(HWND h) { return (DWORD)(UINT_PTR)GetPropA(h, "W98RW_HelpId"); }
+
+/* DDE lParams are packed in place: low and high words */
+EXPORT BOOL WINAPI UnpackDDElParam(UINT m, LPARAM lp, PUINT_PTR lo, PUINT_PTR hi)
+{
+    (void)m;
+    if (lo) *lo = LOWORD(lp);
+    if (hi) *hi = HIWORD(lp);
+    return TRUE;
+}
+EXPORT LPARAM WINAPI ReuseDDElParam(LPARAM lp, UINT in, UINT out, UINT_PTR lo, UINT_PTR hi)
+{
+    (void)lp; (void)in; (void)out;
+    return MAKELPARAM(lo, hi);
 }

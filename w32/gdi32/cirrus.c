@@ -43,6 +43,13 @@
  *        or colour 1 (1, 1)
  * We use SR13 = 38h: 2 KiB below the end, out of the older chips' pattern.
  *
+ * The display start (CRTC, port 3D4h index, 3D5h data), in units of 4
+ * bytes: CR0D bits 0-7, CR0C bits 8-15, CR1B bit 0 bit 16, CR1B bits 2-3
+ * bits 17-18, CR1D bit 7 bit 19. We set it ourselves for DirectDraw's
+ * flips: a VBE 4F07 call costs a trip to real mode, and QEMU's Cirrus VGA
+ * BIOS puts bits 17-18 in the wrong place (pages past 512 KiB showed the
+ * wrong memory).
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
 #pragma GCC optimize("Os")        /* waits on port I/O: size matters, not speed */
@@ -56,6 +63,9 @@ static u8 gr_get(u8 idx) { outb_(0x3CE, idx); return inb_(0x3CF); }
 
 static void sr(u8 idx, u8 v) { outw_(0x3C4, (u16)(idx | v << 8)); }
 static u8 sr_get(u8 idx) { outb_(0x3C4, idx); return inb_(0x3C5); }
+
+static void cr(u8 idx, u8 v) { outw_(0x3D4, (u16)(idx | v << 8)); }
+static u8 cr_get(u8 idx) { outb_(0x3D4, idx); return inb_(0x3D5); }
 
 static int solid;                   /* GR33 solid fill (5436 and later) */
 static DWORD pattern;               /* older chips: 8 bytes of FFh for pattern fills */
@@ -154,6 +164,20 @@ static int c_cur_set(int x, int y, int show)
     return 1;
 }
 
+static int c_set_start(DWORD off)
+{
+    if (off & 3)
+        return 0;
+    u32 a = off >> 2;
+    if (a >> 20)
+        return 0;
+    cr(0x0D, (u8)a);
+    cr(0x0C, (u8)(a >> 8));
+    cr(0x1B, (u8)((cr_get(0x1B) & ~0x0D) | ((a >> 16) & 1) | ((a >> 15) & 0x0C)));
+    cr(0x1D, (u8)((cr_get(0x1D) & 0x7F) | ((a >> 12) & 0x80)));
+    return 1;
+}
+
 int cirrus_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o)
 {
     if (p->vendor != 0x1013)
@@ -197,6 +221,7 @@ int cirrus_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_op
     a->vram_size = vram;
     o->cur_load = c_cur_load;
     o->cur_set = c_cur_set;
+    o->set_start = c_set_start;
     o->fill = c_fill;
     o->copy = c_copy;
     o->busy = c_busy;

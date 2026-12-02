@@ -330,6 +330,13 @@ EXPORT const struct w98rw_accel *WINAPI W98RW_DispAccel(void)
     return &acc;
 }
 
+int accel_set_start(DWORD off)
+{
+    if (!accel_on || !ops.set_start || off >= acc.vram_size)
+        return 0;
+    return ops.set_start(off);
+}
+
 /* ----------------------------------------------- the hardware cursor */
 
 static int cur_loaded;              /* the image is in the card, shifted by cur_sx, cur_sy */

@@ -287,6 +287,30 @@ static LRESULT CALLBACK getmsg_hook(int code, WPARAM wp, LPARAM lp)
 }
 
 /* a dialog template in memory: no controls, optionally a font */
+static int cbt_create, cbt_destroy;
+static LRESULT CALLBACK cbt_hook(int code, WPARAM wp, LPARAM lp)
+{
+    if (code == HCBT_CREATEWND && ((CBT_CREATEWNDA *)lp)->lpcs->lpCreateParams == (LPVOID)0x5A5A)
+        cbt_create++;
+    if (code == HCBT_DESTROYWND)
+        cbt_destroy++;
+    return CallNextHookEx(NULL, code, wp, lp);
+}
+
+static int mdi_acts;
+static LRESULT CALLBACK mdi_child(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_MDIACTIVATE && (HWND)lp == h)
+        mdi_acts++;
+    if (m == WM_CREATE) {
+        /* an MDI child's lpCreateParams is the MDICREATESTRUCT (MFC reads its lParam) */
+        MDICREATESTRUCTA *mc = ((CREATESTRUCTA *)lp)->lpCreateParams;
+        if (!mc || mc->lParam != 0x77)
+            return -1;
+    }
+    return DefMDIChildProcA(h, m, wp, lp);
+}
+
 static WORD tmpl[64];
 static DLGTEMPLATE *make_tmpl(DWORD style, int font)
 {
@@ -340,6 +364,44 @@ static void user(void)
     DestroyWindow(sys);
     DestroyWindow(sml);
 
+    /* WH_CBT: MFC creates every window under it */
+    HHOOK cb = SetWindowsHookExA(WH_CBT, cbt_hook, NULL, GetCurrentThreadId());
+    HWND cw = CreateWindowExA(0, "STATIC", "", WS_CHILD, 0, 0, 10, 10, mainw, NULL, NULL, (LPVOID)0x5A5A);
+    DestroyWindow(cw);
+    UnhookWindowsHookEx(cb);
+    CHECK(54, cb && cw && cbt_create == 1 && cbt_destroy >= 1, "WH_CBT create and destroy", cbt_create * 10 + cbt_destroy);
+
+    /* MDI: a client in the main window, two children, activation */
+    WNDCLASSA mc;
+    memset(&mc, 0, sizeof mc);
+    mc.lpfnWndProc = mdi_child;
+    mc.hInstance = GetModuleHandleA(NULL);
+    mc.lpszClassName = "AppTestMDI";
+    RegisterClassA(&mc);
+    CLIENTCREATESTRUCT ccs = { NULL, 500 };
+    HWND cl = CreateWindowExA(0, "MDICLIENT", NULL, WS_CHILD | WS_CLIPCHILDREN | WS_VISIBLE, 0, 0, 300, 150,
+                              mainw, (HMENU)1, NULL, &ccs);
+    CHECK(55, cl != NULL, "MDICLIENT", GetLastError());
+    MDICREATESTRUCTA mcs = { "AppTestMDI", "one", mc.hInstance, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, 0, 0x77 };
+    HWND k1 = (HWND)SendMessageA(cl, WM_MDICREATE, 0, (LPARAM)&mcs);
+    mcs.szTitle = "two";
+    HWND k2 = (HWND)SendMessageA(cl, WM_MDICREATE, 0, (LPARAM)&mcs);
+    BOOL maxed = TRUE;
+    CHECK(55, k1 && k2 && GetParent(k1) == cl && GetDlgCtrlID(k1) == 500 && GetDlgCtrlID(k2) == 501,
+          "WM_MDICREATE", GetDlgCtrlID(k2));
+    CHECK(55, (HWND)SendMessageA(cl, WM_MDIGETACTIVE, 0, (LPARAM)&maxed) == k2 && !maxed, "WM_MDIGETACTIVE", maxed);
+    SendMessageA(cl, WM_MDIACTIVATE, (WPARAM)k1, 0);
+    CHECK(55, (HWND)SendMessageA(cl, WM_MDIGETACTIVE, 0, 0) == k1 && mdi_acts == 3, "WM_MDIACTIVATE", mdi_acts);
+    SendMessageA(cl, WM_MDIMAXIMIZE, (WPARAM)k1, 0);
+    SendMessageA(cl, WM_MDIGETACTIVE, 0, (LPARAM)&maxed);
+    RECT kr;
+    GetClientRect(k1, &kr);
+    CHECK(55, maxed && kr.right >= 300, "WM_MDIMAXIMIZE", kr.right);
+    SendMessageA(cl, WM_MDIDESTROY, (WPARAM)k1, 0);
+    CHECK(55, !IsWindow(k1) && (HWND)SendMessageA(cl, WM_MDIGETACTIVE, 0, 0) == k2 && GetDlgCtrlID(k2) == 500,
+          "WM_MDIDESTROY", GetDlgCtrlID(k2));
+    DestroyWindow(cl);
+
     DEVMODEA dm;
     memset(&dm, 0, sizeof dm);
     dm.dmSize = sizeof dm;
@@ -351,7 +413,7 @@ static void user(void)
 
 static int CALLBACK by_lparam(LPARAM a, LPARAM b, LPARAM s) { return (int)(a - b) * (int)s; }
 
-static int pages_active[2], applied;
+static int pages_active[2], pages_enabled, applied;
 
 static INT_PTR CALLBACK page_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
 {
@@ -363,6 +425,7 @@ static INT_PTR CALLBACK page_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
         int i = (int)GetWindowLongA(d, DWL_USER);
         switch (((NMHDR *)lp)->code) {
         case PSN_SETACTIVE:
+            pages_enabled += IsWindowEnabled(d) != 0;
             if (pages_active[i]++ == 0) {
                 HWND sheet = GetParent(d);
                 if (i == 0)
@@ -556,7 +619,7 @@ static void comctl(void)
     for (int i = 0; i < 2; i++) {
         pg[i].dwSize = sizeof pg[i];
         pg[i].dwFlags = PSP_DLGINDIRECT | PSP_USETITLE;
-        pg[i].pResource = make_tmpl(WS_CHILD, 1);
+        pg[i].pResource = make_tmpl(WS_CHILD | WS_DISABLED, 1);   /* as Visual C++ makes page templates */
         pg[i].pfnDlgProc = page_proc;
         pg[i].pszTitle = i ? "Second" : "First";
         pg[i].lParam = i;
@@ -573,6 +636,7 @@ static void comctl(void)
     INT_PTR res = PropertySheetA(&ph);
     CHECK(39, pages_active[0] == 1 && pages_active[1] == 1, "pages activated", pages_active[0] * 10 + pages_active[1]);
     CHECK(39, applied == 2 && res == 1, "PropertySheetA applied", res);
+    CHECK(39, pages_enabled == 2, "a WS_DISABLED page template is shown enabled", pages_enabled);
 }
 
 /* ------------------------------------------------- the other libraries */
@@ -629,6 +693,48 @@ static void others(void)
           tr[1] == 1252, "VerQueryValueA translation", len);
     free(vi);
     CHECK(43, GetFileVersionInfoSizeA("C:\\NOFILE.DLL", &hnd) == 0, "no file, no version", 0);
+    /* a bare name is looked for as LoadLibrary would: the program's directory first */
+    char cwd[MAX_PATH];
+    GetCurrentDirectoryA(sizeof cwd, cwd);
+    CreateDirectoryA("C:\\VERTMP", NULL);
+    SetCurrentDirectoryA("C:\\VERTMP");
+    const char *base = me + strlen(me);
+    while (base > me && base[-1] != '\\')
+        base--;
+    CHECK(43, GetFileVersionInfoSizeA(base, &hnd) == n, "GetFileVersionInfoSizeA by bare name", 0);
+    SetCurrentDirectoryA(cwd);
+    RemoveDirectoryA("C:\\VERTMP");
+
+    /* the system disk as Windows 98's registry shows it: HKLM\Enum and
+     * the dynamic key Config Manager hands out for its node */
+    HKEY dk;
+    char v[64];
+    DWORD vl = sizeof v;
+    const char *disk = "ESDI\\GENERIC_IDE__DISK_TYPE47_\\0";
+    char dpath[64] = "Enum\\";
+    strcat(dpath, disk);
+    CHECK(56, RegOpenKeyExA(HKEY_LOCAL_MACHINE, dpath, 0, KEY_READ, &dk) == ERROR_SUCCESS, "disk in HKLM\\Enum", 0);
+    CHECK(56, RegQueryValueExA(dk, "Class", NULL, NULL, (BYTE *)v, &vl) == ERROR_SUCCESS && !strcmp(v, "DiskDrive"),
+          "disk Class", 0);
+    vl = sizeof v;
+    CHECK(56, RegQueryValueExA(dk, "CurrentDriveLetterAssignment", NULL, NULL, (BYTE *)v, &vl) == ERROR_SUCCESS &&
+          v[0] == 'C', "disk CurrentDriveLetterAssignment", v[0]);
+    RegCloseKey(dk);
+    int found = 0;
+    if (RegOpenKeyExA(HKEY_DYN_DATA, "Config Manager\\Enum", 0, KEY_READ, &dk) == ERROR_SUCCESS) {
+        char sub[32];
+        for (DWORD i = 0; RegEnumKeyA(dk, i, sub, sizeof sub) == ERROR_SUCCESS; i++) {
+            HKEY nk;
+            vl = sizeof v;
+            if (RegOpenKeyExA(dk, sub, 0, KEY_READ, &nk) == ERROR_SUCCESS) {
+                if (RegQueryValueExA(nk, "HardWareKey", NULL, NULL, (BYTE *)v, &vl) == ERROR_SUCCESS && !strcmp(v, disk))
+                    found = 1;
+                RegCloseKey(nk);
+            }
+        }
+        RegCloseKey(dk);
+    }
+    CHECK(56, found, "disk node in Config Manager\\Enum", 0);
 
     WSADATA wd;
     CHECK(44, WSAStartup(MAKEWORD(1, 1), &wd) == 0 && wd.wVersion == MAKEWORD(1, 1), "WSAStartup", wd.wVersion);

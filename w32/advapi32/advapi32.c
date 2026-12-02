@@ -469,3 +469,18 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID res)
     }
     return TRUE;
 }
+
+/* the service control manager: Windows 98 has none, these calls fail
+ * with ERROR_CALL_NOT_IMPLEMENTED as they do there */
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#define SC_STUB(ret, name, args) \
+    EXPORT ret WINAPI name args { SetLastError(ERROR_CALL_NOT_IMPLEMENTED); return 0; }
+SC_STUB(SC_HANDLE, OpenSCManagerA, (LPCSTR m, LPCSTR db, DWORD acc))
+SC_STUB(SC_HANDLE, OpenServiceA, (SC_HANDLE m, LPCSTR name, DWORD acc))
+SC_STUB(SC_HANDLE, CreateServiceA, (SC_HANDLE m, LPCSTR name, LPCSTR disp, DWORD acc, DWORD type, DWORD start,
+                                    DWORD err, LPCSTR path, LPCSTR grp, LPDWORD tag, LPCSTR deps, LPCSTR user,
+                                    LPCSTR pw))
+SC_STUB(BOOL, StartServiceA, (SC_HANDLE s, DWORD n, LPCSTR *args))
+SC_STUB(BOOL, ControlService, (SC_HANDLE s, DWORD c, LPSERVICE_STATUS st))
+SC_STUB(BOOL, DeleteService, (SC_HANDLE s))
+SC_STUB(BOOL, CloseServiceHandle, (SC_HANDLE s))

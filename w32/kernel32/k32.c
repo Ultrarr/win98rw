@@ -302,8 +302,13 @@ int dos(struct rm *r)
         if (!(r->ebx & 3) && (r->edx & 0xFFFF) == 1)
             break;
         ini_changed();
+        lfn_changed();
         break;
-    case 0x3C: case 0x40: case 0x41: case 0x4B: case 0x56: case 0x5A: case 0x5B:
+    case 0x3C: case 0x41: case 0x4B: case 0x56: case 0x5A: case 0x5B: case 0x39: case 0x3A:
+        lfn_changed();
+        ini_changed();
+        break;
+    case 0x40:
         ini_changed();
         break;
     }

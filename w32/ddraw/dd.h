@@ -102,6 +102,7 @@ void dd_sync(void);                     /* before the CPU touches video memory: 
 void hel_vblank(int end);               /* wait for the start (end: the end) of vertical blank */
 int hel_in_vblank(void);
 DWORD vram_alloc(DWORD size);           /* offset from disp.fb, 0 when full */
+int soft_hal(void);                     /* D3DIM's rasterizer stands in for a 3D chip */
 void vram_free(DWORD off);
 DWORD vram_free_bytes(void);
 DWORD vram_total(void);
@@ -198,6 +199,7 @@ struct surface {
     void *sysmem;                   /* our allocation */
     int client_mem;                 /* SetSurfaceDesc gave the memory */
     int in_vram;                    /* in the card's memory (disp.fb + vram_off) */
+    int vram_caps;                  /* a video memory texture the software HAL keeps in system memory */
     DWORD vram_off;
     int is_primary;                 /* the visible page (front of the primary chain) */
     DWORD gen;                      /* mode_gen at creation: lost when it changes */

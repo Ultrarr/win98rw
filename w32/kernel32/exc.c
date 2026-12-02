@@ -50,6 +50,13 @@ struct xreg {                           /* a frame on the FS:[0] chain */
 
 /* handler(rec, frame, ctx, dc), cdecl; whatever registers it uses come back */
 DWORD exc_call(void *fn, void *rec, void *frame, void *ctx, void *dc);
+/* the frame around a handler: an exception in it goes on to the frames
+ * past the one being handled */
+DWORD __attribute__((used, cdecl)) exc_nested(void *rec, void *frame, void *ctx, void *dc)
+{
+    (void)rec; (void)frame; (void)ctx; (void)dc;
+    return ExceptionContinueSearch;
+}
 __asm__(".text\n"
         ".globl _exc_call\n"
         "_exc_call:\n\t"
@@ -58,12 +65,20 @@ __asm__(".text\n"
         "pushl %ebx\n\t"
         "pushl %esi\n\t"
         "pushl %edi\n\t"
+        /* a frame of our own around the handler, as Windows has: the C++
+         * runtime puts the frame it finds at fs:0 back on top of the
+         * target after unwinding, and that must not be the target */
+        "pushl $_exc_nested\n\t"
+        "pushl %fs:0\n\t"
+        "movl %esp, %fs:0\n\t"
         "pushl 24(%ebp)\n\t"
         "pushl 20(%ebp)\n\t"
         "pushl 16(%ebp)\n\t"
         "pushl 12(%ebp)\n\t"
         "cld\n\t"
         "call *8(%ebp)\n\t"
+        "movl -20(%ebp), %ecx\n\t"
+        "movl %ecx, %fs:0\n\t"
         "leal -12(%ebp), %esp\n\t"
         "popl %edi\n\t"
         "popl %esi\n\t"
@@ -141,6 +156,16 @@ static void report(const EXCEPTION_RECORD *rec, const CONTEXT *ctx)
     else
         note("%s: exception %x at %x, the program ends\n", name, rec->ExceptionCode,
              (u32)rec->ExceptionAddress);
+    /* with W98RW_TRACE=1: the registers and the stack, return addresses
+     * named by their module */
+    dbg("  eax %x ebx %x ecx %x edx %x esi %x edi %x ebp %x esp %x\n", ctx->Eax, ctx->Ebx, ctx->Ecx,
+        ctx->Edx, ctx->Esi, ctx->Edi, ctx->Ebp, ctx->Esp);
+    const u32 *sp = (const u32 *)ctx->Esp;
+    for (u32 i = 0; i < 48 && !IsBadReadPtr(sp + i, 4); i++) {
+        const char *m = module_at(sp[i]);
+        if (m && *m && *m != '<')
+            dbg("  [esp+%x] %x %s\n", i * 4, sp[i], m);
+    }
     fault_box(name, rec, ctx);
 }
 
@@ -168,6 +193,14 @@ EXPORT LPTOP_LEVEL_EXCEPTION_FILTER WINAPI SetUnhandledExceptionFilter(LPTOP_LEV
 static void dispatch(EXCEPTION_RECORD *rec, CONTEXT *ctx)
 {
     struct thread *me = k32_self();
+    /* a handler that took an exception (an __except block, a C++ catch)
+     * jumped back up the stack and left its dispatch behind: those whose
+     * frames are below us now are over */
+    u32 here = (u32)__builtin_frame_address(0);
+    while (me->exc_depth && me->exc_sp[me->exc_depth - 1] < here)
+        me->exc_depth--;
+    if (me->exc_depth < MAX_NESTED + 1)
+        me->exc_sp[me->exc_depth] = here;
     if (++me->exc_depth > MAX_NESTED) {
         note("k32: exception %x while handling exceptions\n", rec->ExceptionCode);
         ExitProcess(rec->ExceptionCode);
@@ -175,6 +208,12 @@ static void dispatch(EXCEPTION_RECORD *rec, CONTEXT *ctx)
     for (struct xreg *f = me->teb.seh; f != CHAIN_END; f = f->next) {
         if (!f || ((u32)f & 3) || (me->teb.stack_low && ((u32)f < me->teb.stack_low ||
             (u32)f >= me->teb.stack_top))) {
+            rec->ExceptionFlags |= EXC_STACK_INVALID;
+            break;
+        }
+        if (f->next != CHAIN_END && f->next <= f) {
+            /* frames go up the stack: a link down would loop */
+            dbg("k32: SEH chain loops at %x (next %x, handler %x)\n", f, f->next, f->handler);
             rec->ExceptionFlags |= EXC_STACK_INVALID;
             break;
         }
@@ -343,9 +382,18 @@ void __attribute__((used, cdecl)) unwind_c(struct xreg *target, EXCEPTION_RECORD
     memset(&ctx, 0, sizeof ctx);
     ctx.ContextFlags = CONTEXT_FULL;
     struct thread *me = k32_self();
+    /* a handler is taking an exception: the dispatches below its frame
+     * end once it jumps there */
+    if (target)
+        while (me->exc_depth && me->exc_sp[me->exc_depth - 1] < (u32)target)
+            me->exc_depth--;
     for (struct xreg *f = me->teb.seh; f != CHAIN_END && f != target; ) {
         if (!f || ((u32)f & 3))
             break;
+        if (f->next != CHAIN_END && f->next <= f) {
+            dbg("k32: SEH chain loops at %x while unwinding\n", f);
+            break;
+        }
         void *dc = NULL;
         exc_call(f->handler, rec, f, &ctx, &dc);
         f = f->next;

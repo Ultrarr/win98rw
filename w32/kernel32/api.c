@@ -150,6 +150,9 @@ static DWORD dos_err(u32 ax)
 
 static int put_str(const char *s, u32 at)
 {
+    static char sh[260];
+    if (lfn_short(s, sh, sizeof sh))
+        s = sh;
     u32 n = strlen(s);
     if (n >= 260)
         return 0;
@@ -473,7 +476,7 @@ EXPORT DWORD WINAPI GetFullPathNameA(LPCSTR name, DWORD n, LPSTR buf, LPSTR *fil
 }
 
 /* FindFirstFile/FindNextFile through a DTA per search in our heap */
-struct find { u8 dta[43]; };
+struct find { u8 dta[43]; char dir[260]; };   /* dir: for the long names (lfn.c) */
 /* DOS date and time (local, 2 s steps) <-> FILETIME. DOS keeps local
  * time and so do we: local and "UTC" file times are the same. */
 static void dos_to_ft(u16 date, u16 time, LPFILETIME ft)
@@ -707,6 +710,8 @@ EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN32_FIND_DATAA fd)
     struct find *f = HeapAlloc(GetProcessHeap(), 0, sizeof *f);
     memcpy(f->dta, xb + 0x400, 43);
     dta_to_find(f->dta, fd);
+    lfn_find_dir(pat, f->dir, sizeof f->dir);
+    lfn_find_fill(f->dir, fd);
     HANDLE h = h_new(H_FIND, 0);
     if (h == INVALID_HANDLE_VALUE)
         return h;
@@ -729,6 +734,7 @@ EXPORT BOOL WINAPI FindNextFileA(HANDLE h, LPWIN32_FIND_DATAA fd)
     }
     memcpy(f->dta, xb + 0x400, 43);
     dta_to_find(f->dta, fd);
+    lfn_find_fill(f->dir, fd);
     return TRUE;
 }
 
@@ -1038,6 +1044,11 @@ EXPORT LPVOID WINAPI HeapAlloc(HANDLE h, DWORD flags, SIZE_T n)
         }
         if (pass || !arena_new(hp, need))
             break;
+    }
+    {
+        MEMORYSTATUS ms;
+        GlobalMemoryStatus(&ms);
+        dbg("HeapAlloc(%x) failed: %u KiB free\n", n, ms.dwAvailPhys >> 10);
     }
     SETERR(ERROR_NOT_ENOUGH_MEMORY);
     return NULL;

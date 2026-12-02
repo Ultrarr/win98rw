@@ -253,3 +253,19 @@ void rle_free(struct rle_dib *r)
     mem_free(r->bits);
     r->bits = NULL;
 }
+
+/* --------------------------------- MFC 4.2's CDC wrappers: not drawn */
+
+EXPORT BOOL WINAPI ArcTo(HDC dc, int l, int t, int r, int b, int x1, int y1, int x2, int y2) { return FALSE; }
+EXPORT BOOL WINAPI PolyBezierTo(HDC dc, const POINT *p, DWORD n) { return FALSE; }
+EXPORT BOOL WINAPI PolyDraw(HDC dc, const POINT *p, const BYTE *t, int n) { return FALSE; }
+EXPORT BOOL WINAPI SelectClipPath(HDC dc, int mode) { return FALSE; }
+EXPORT int WINAPI SetArcDirection(HDC dc, int d) { return AD_COUNTERCLOCKWISE; }
+EXPORT BOOL WINAPI SetColorAdjustment(HDC dc, const COLORADJUSTMENT *c) { return TRUE; }
+EXPORT BOOL WINAPI SetTextJustification(HDC dc, int extra, int breaks) { return TRUE; }
+/* mapping modes are not kept: extents stay 1:1 */
+EXPORT BOOL WINAPI ScaleViewportExtEx(HDC dc, int xn, int xd, int yn, int yd, SIZE *o) { if (o) o->cx = o->cy = 1; return TRUE; }
+EXPORT BOOL WINAPI ScaleWindowExtEx(HDC dc, int xn, int xd, int yn, int yd, SIZE *o) { if (o) o->cx = o->cy = 1; return TRUE; }
+EXPORT HMETAFILE WINAPI CopyMetaFileA(HMETAFILE m, LPCSTR file) { return NULL; }
+EXPORT BOOL WINAPI EnumMetaFile(HDC dc, HMETAFILE m, MFENUMPROC p, LPARAM lp) { return FALSE; }
+EXPORT BOOL WINAPI PlayMetaFileRecord(HDC dc, LPHANDLETABLE t, LPMETARECORD r, UINT n) { return FALSE; }

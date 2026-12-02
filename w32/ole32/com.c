@@ -507,3 +507,10 @@ EXPORT void WINAPI W98RW_ProcessEnd(DWORD pid)
         if (regs[i].pid == pid)
             regs[i].obj = NULL, regs[i].pid = 0;
 }
+
+/* no DCOM security: there is nothing remote to set it for */
+EXPORT HRESULT WINAPI CoSetProxyBlanket(IUnknown *p, DWORD authn, DWORD authz, OLECHAR *name, DWORD level, DWORD imp,
+                                        RPC_AUTH_IDENTITY_HANDLE id, DWORD caps)
+{
+    return p ? S_OK : E_INVALIDARG;
+}

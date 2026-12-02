@@ -220,7 +220,13 @@ static int text_left(HWND h, struct tv *t, struct node *n, int *imgx, int *chkx)
     if (st & TVS_LINESATROOT)
         x += t->indent;
     *chkx = -1;
-    if (st & TVS_CHECKBOXES) {
+    if (t->sil && (n->state & TVIS_STATEIMAGEMASK)) {
+        /* the program's own state images (TVSIL_STATE) */
+        int cx, cy;
+        ImageList_GetIconSize(t->sil, &cx, &cy);
+        *chkx = x + 1;
+        x += cx + 3;
+    } else if (st & TVS_CHECKBOXES) {
         *chkx = x + 2;
         x += 16;
     }
@@ -307,7 +313,12 @@ static void paint(HWND h, struct tv *t, HDC given)
             SelectObject(dc, op);
             DeleteObject(p);
         }
-        if (chkx >= 0) {
+        if (chkx >= 0 && t->sil && (n->state & TVIS_STATEIMAGEMASK)) {
+            int cx, cy;
+            ImageList_GetIconSize(t->sil, &cx, &cy);
+            ImageList_Draw(t->sil, (int)((n->state & TVIS_STATEIMAGEMASK) >> 12), dc, chkx, my - cy / 2,
+                           ILD_TRANSPARENT);
+        } else if (chkx >= 0) {
             RECT b = { chkx, my - 6, chkx + 13, my + 7 };
             DrawFrameControl(dc, &b, DFC_BUTTON,
                              DFCS_BUTTONCHECK | (((n->state & TVIS_STATEIMAGEMASK) >> 12) == 2 ? DFCS_CHECKED : 0));

@@ -113,6 +113,7 @@ int hooks_filter(MSG *m, int remove);   /* 0: a keyboard hook ate it */
 void hooks_thread_end(DWORD pid, DWORD tid);
 extern int callwnd_hooks;
 void hooks_callwnd(HWND h, UINT m, WPARAM wp, LPARAM lp);
+LRESULT hooks_cbt(int code, WPARAM wp, LPARAM lp);   /* WH_CBT; nonzero: forbidden */
 int rgn_excludes(struct wnd *w, int x, int y);
 void rgn_window_gone(HWND h);
 void track_mouse(struct wnd *w, int hit);
@@ -124,6 +125,7 @@ void menu_bar_draw(struct wnd *w, HDC dc, const RECT *r);
 void menu_sys_command(struct wnd *w, WPARAM wp, LPARAM lp);
 void menu_window_gone(struct wnd *w);
 void menu_register(void);
+void mdi_register(void);                /* mdi.c: MDICLIENT */
 
 /* scroll bars (scroll.c) */
 void sb_paint(struct wnd *w, int bar);

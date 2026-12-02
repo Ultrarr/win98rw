@@ -14,9 +14,19 @@
 #include "../lib/mini.h"
 #include <winver.h>
 
+/* a bare file name is looked for the way LoadLibrary looks (programs ask
+ * for "DDRAW.DLL" to learn the DirectX version) */
 static HANDLE f_open(LPCSTR path)
 {
-    return CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    char full[MAX_PATH];
+    int bare = path != NULL;
+    for (const char *p = path; bare && *p; p++)
+        if (*p == '\\' || *p == '/' || *p == ':')
+            bare = 0;
+    if (h == INVALID_HANDLE_VALUE && bare && SearchPathA(NULL, path, NULL, sizeof full, full, NULL))
+        h = CreateFileA(full, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    return h;
 }
 
 static int f_read(HANDLE h, u32 pos, void *d, u32 n)

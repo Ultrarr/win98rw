@@ -50,6 +50,11 @@ void note(const char *fmt, ...);            /* debug console and stderr, always 
 /* file names: ANSI <-> OEM code page, in place (nls.c) */
 void nls_name_to_dos(char *s);
 void nls_name_from_dos(char *s);
+/* a path with long names -> the same path in 8.3 names (lfn.c) */
+int lfn_short(const char *in, char *out, u32 size);
+void lfn_changed(void);                     /* a DOS call changed files */
+void lfn_find_dir(const char *pat, char *key, u32 size);
+void lfn_find_fill(const char *key, WIN32_FIND_DATAA *fd);
 
 /* DPMI */
 u32 dpmi_alloc(u32 addr, u32 size, u32 *handle);   /* linear or 0 */
@@ -81,6 +86,7 @@ struct module {
     u32 handle;         /* of the image's memory */
     char path[128];
     const char *name;   /* in path */
+    char lname[48];     /* the long name it was loaded by, if not 8.3 (lfn.c) */
 };
 /* a process's own modules, then the shared ones (KERNEL32, USER32, ...) */
 extern struct module *shared_mods, *k32_mod;
@@ -160,6 +166,7 @@ struct thread {
     u32 exit_code, refs, last_error, suspend;
     int priority;
     u8 exc_depth;               /* exceptions being dispatched (exc.c) */
+    u32 exc_sp[5];              /* where each of them is dispatched */
     u16 fs;                     /* TEB selector */
     u8 waiting;                 /* in k32_wait: the kernel runs it only when woken */
     u32 stack_h;                /* its own stack (CreateThread), freed when it ends */

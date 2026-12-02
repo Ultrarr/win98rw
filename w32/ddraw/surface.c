@@ -116,6 +116,14 @@ static void mem_release(struct surface *s)
 static HRESULT mem_place(struct surface *s, int vram, int want_vram)
 {
     DWORD size = (DWORD)s->desc.lPitch * s->desc.dwHeight;
+    /* the software HAL draws from system memory: a texture asked for in
+     * video memory lives there (reading the card is slow, and a 4 MB card
+     * holds the frame buffers and little else) and says it is in video
+     * memory, as the program asked */
+    if (vram && soft_hal() && (s->desc.ddsCaps.dwCaps & DDSCAPS_TEXTURE)) {
+        vram = 0;
+        s->vram_caps = 1;
+    }
     if (vram || want_vram) {
         DWORD off = vram_alloc(size);
         if (off) {
@@ -141,10 +149,13 @@ static HRESULT mem_place(struct surface *s, int vram, int want_vram)
 
 static void caps_mem(struct surface *s)
 {
+    const DWORD mem = DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM;
     DWORD *c = &s->desc.ddsCaps.dwCaps;
-    *c &= ~(DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM);
-    *c |= s->in_vram || s->is_primary ? DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM : DDSCAPS_SYSTEMMEMORY;
-    s->lcl.ddsCaps.dwCaps = *c;
+    DWORD real = s->in_vram || s->is_primary ? DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM : DDSCAPS_SYSTEMMEMORY;
+    *c = (*c & ~mem) | (s->vram_caps ? DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM : real);
+    /* the driver's view is where the memory really is: no chip blits on
+     * the software HAL's textures */
+    s->lcl.ddsCaps.dwCaps = (*c & ~mem) | real;
 }
 
 /* ------------------------------------------------------------ creation */
@@ -472,8 +483,8 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
     LPDDRAWI_DDRAWSURFACE_LCL list[1] = { &root->lcl };
     DDHAL_CREATESURFACEDATA cs = { &dd_gbl, (LPDDSURFACEDESC)&root->desc, list, 1, DD_OK, NULL };
     ddrv->cb.CreateSurface(&cs);
-    TRACE("surface %p %ux%u %u bits caps %x%s%s\n", root, w, h, pf.dwRGBBitCount, root->desc.ddsCaps.dwCaps,
-          root->in_vram ? " (video memory)" : "", nback ? " with back buffers" : "");
+    TRACE("surface %p %ux%u %u bits caps %x%s%s, %d levels\n", root, w, h, pf.dwRGBBitCount, root->desc.ddsCaps.dwCaps,
+          root->in_vram ? " (video memory)" : "", nback ? " with back buffers" : "", nmip);
     *out = root;
     return DD_OK;
 }
@@ -1105,13 +1116,18 @@ static HRESULT WINAPI s_GetAttachedSurface(void *This, void *caps, void **out)
         return DDERR_INVALIDPARAMS;
     *out = NULL;
     ALIVE(s);
-    DWORD c = ((DDSCAPS *)caps)->dwCaps, c2 = slot_desc2(slot) ? ((DDSCAPS2 *)caps)->dwCaps2 : 0;
+    /* of dwCaps2 only the cube map faces pick a surface, and only through
+     * the DirectX 7 interface: DirectX 6 programs pass whatever is on
+     * their stack there (3DMark99 Max) */
+    DWORD c = ((DDSCAPS *)caps)->dwCaps;
+    DWORD c2 = slot == SF7 ? ((DDSCAPS2 *)caps)->dwCaps2 & DDSCAPS2_CUBEMAP_ALLFACES : 0;
     for (int i = 0; i < s->natt; i++)
         if (caps_match(s->att[i], c, c2)) {
             s->att[i]->ref[slot]++;
             *out = surf_iface(s->att[i], slot);
             return DD_OK;
         }
+    TRACE("GetAttachedSurface %p caps %x/%x: none of %d\n", s, c, c2, s->natt);
     return DDERR_NOTFOUND;
 }
 

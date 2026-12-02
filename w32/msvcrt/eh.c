@@ -13,9 +13,8 @@
  * __finally code run with the frame's EBP; an __except body is entered
  * with it and never returns here (its first act is to reload ESP).
  *
- * C++ exceptions are thrown as the documented exception code E06D7363h.
- * Catching them (__CxxFrameHandler) is not done: a thrown exception goes
- * to the next SEH handler or ends the program.
+ * C++ exceptions are thrown as the documented exception code E06D7363h
+ * and caught by __CxxFrameHandler in cxx.c.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "crt.h"
@@ -125,17 +124,6 @@ EXPORT int CDECL _XcptFilter(u32 code, xpointers *p) { return 0; }
 
 /* -------------------------------------------------------------- C++ */
 
-void __stdcall _CxxThrowException(void *obj, void *info)
-{
-    u32 a[3] = { 0x19930520, (u32)obj, (u32)info };
-    RaiseException(0xE06D7363, 1 /* EXCEPTION_NONCONTINUABLE */, 3, a);
-}
-
-EXPORT int CDECL __CxxFrameHandler(xrecord *rec, void *f, void *ctx, void *dc)
-{
-    return 1;                   /* ExceptionContinueSearch: nothing is caught */
-}
-
 void *CDECL malloc(size_t n);
 void CDECL free(void *p);
 int CDECL _write(int fd, const void *b, unsigned n);
@@ -166,7 +154,6 @@ __asm__(".section .drectve\n\t"
         ".ascii \" -export:\\\"??8type_info@@QBEHABV0@@Z\\\"=crt_type_info_eq\"\n\t"
         ".ascii \" -export:\\\"??9type_info@@QBEHABV0@@Z\\\"=crt_type_info_ne\"\n\t"
         ".ascii \" -export:\\\"?terminate@@YAXXZ\\\"=crt_terminate\"\n\t"
-        ".ascii \" -export:_CxxThrowException=_CxxThrowException@8\"\n\t"
         ".text");
 
 /* --------------------------------------------------- floating point */
