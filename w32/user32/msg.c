@@ -868,6 +868,17 @@ EXPORT BOOL WINAPI SetCursorPos(int x, int y)
     show_cursor();
     return TRUE;
 }
+EXPORT BOOL WINAPI GetCursorInfo(PCURSORINFO ci)
+{
+    if (!ci)
+        return FALSE;
+    mouse_init();
+    ci->flags = cursor_count >= 0 ? CURSOR_SHOWING : 0;
+    ci->hCursor = GetCursor();
+    ci->ptScreenPos.x = mouse_x;
+    ci->ptScreenPos.y = mouse_y;
+    return TRUE;
+}
 EXPORT int WINAPI ShowCursor(BOOL on) { cursor_count += on ? 1 : -1; show_cursor(); return cursor_count; }
 EXPORT BOOL WINAPI ClipCursor(const RECT *r)
 {

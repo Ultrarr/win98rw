@@ -1016,3 +1016,14 @@ EXPORT BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
         disp_exit();
     return TRUE;
 }
+
+/* Pixel formats belong to OpenGL, which win98rw does not have: no formats
+ * to choose, none set on any DC. */
+EXPORT int WINAPI ChoosePixelFormat(HDC h, const PIXELFORMATDESCRIPTOR *pfd) { return 0; }
+EXPORT int WINAPI GetPixelFormat(HDC h) { return 0; }
+EXPORT BOOL WINAPI SetPixelFormat(HDC h, int f, const PIXELFORMATDESCRIPTOR *pfd)
+{
+    SetLastError(ERROR_INVALID_PIXEL_FORMAT);
+    return FALSE;
+}
+EXPORT int WINAPI DescribePixelFormat(HDC h, int f, UINT n, LPPIXELFORMATDESCRIPTOR pfd) { return 0; }

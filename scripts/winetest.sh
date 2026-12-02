@@ -92,6 +92,10 @@ build() {
     rm -f "$t/AUTOEXEC.BAT" "$t/FDCONFIG.SYS" "$t/KERNEL.SYS"
     # and the DLLs that are kept off test.img (on the test run's IDE disk)
     for f in D3D8.DLL D3D9.DLL; do if [[ -f "$b/$f" ]]; then cp "$b/$f" "$t/"; fi; done
+    # a 32-bit desktop, as Direct3D's windowed devices need one (an 8-bit
+    # desktop takes none, on Windows 98 too); in the registry, so that the
+    # tests that change modes and go back to the registry's come back to it
+    printf 'REGEDIT4\r\n\r\n[HKEY_LOCAL_MACHINE\\Config\\0001\\Display\\Settings]\r\n"BitsPerPixel"="32"\r\n' > "$t/WINETEST.REG"
     truncate -s 64M "$hd"
     python3 - "$hd" <<'PY'
 import struct, sys
@@ -115,7 +119,7 @@ PY
     cp "$fd/boot.img" "$b/wine.img"
     for f in TEST.COM RESULT.TXT FDCONFIG.SYS; do mdel -i "$b/wine.img" "::/$f" 2>/dev/null || true; done
     printf 'FILES=40\r\nSHELL=A:\\COMMAND.COM A:\\ /E:512 /P\r\n' > "$w/tmp/FDCONFIG.SYS"
-    printf '@ECHO OFF\r\nSET BLASTER=A220 I5 D1 H5 P330 T6\r\nC:\r\nW98RW /T TESTVXD.VXD\r\nW32RUN WINETEST /T\r\nDONE\r\n' > "$w/tmp/AUTOEXEC.BAT"
+    printf '@ECHO OFF\r\nSET BLASTER=A220 I5 D1 H5 P330 T6\r\nC:\r\nW98RW /T TESTVXD.VXD\r\nW32RUN REGEDIT /S WINETEST.REG\r\nW32RUN WINETEST /T\r\nDONE\r\n' > "$w/tmp/AUTOEXEC.BAT"
     mcopy -o -i "$b/wine.img" "$w/tmp/FDCONFIG.SYS" "$w/tmp/AUTOEXEC.BAT" "$fd/COMMAND.COM" ::/
 }
 

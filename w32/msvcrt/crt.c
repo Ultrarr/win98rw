@@ -382,6 +382,40 @@ EXPORT int CDECL toupper(int c) { return upper(c); }
 EXPORT int CDECL tolower(int c) { return lower(c); }
 EXPORT int CDECL _toupper(int c) { return c - 32; }
 EXPORT int CDECL _tolower(int c) { return c + 32; }
+/* Wide characters: the classes of ASCII and Latin-1 from the table above,
+ * letters and case also for Cyrillic (U+0400-U+045F). */
+static int wcyr(unsigned c) { return c >= 0x400 && c <= 0x45F; }
+EXPORT int CDECL iswctype(u16 c, u16 m)
+{
+    if (c < 256)
+        return ct(c, m);
+    if (wcyr(c))
+        return m & (C_AL | (c < 0x430 ? C_UP : C_LO));
+    return 0;
+}
+EXPORT int CDECL iswalpha(u16 c) { return iswctype(c, C_AL); }
+EXPORT int CDECL iswdigit(u16 c) { return iswctype(c, C_DG); }
+EXPORT int CDECL iswspace(u16 c) { return iswctype(c, C_SP); }
+EXPORT int CDECL iswupper(u16 c) { return iswctype(c, C_UP); }
+EXPORT int CDECL iswlower(u16 c) { return iswctype(c, C_LO); }
+EXPORT int CDECL iswxdigit(u16 c) { return iswctype(c, C_HX); }
+EXPORT int CDECL iswalnum(u16 c) { return iswctype(c, C_AL | C_DG); }
+EXPORT int CDECL iswpunct(u16 c) { return iswctype(c, C_PU); }
+EXPORT u16 CDECL towlower(u16 c)
+{
+    if (c < 128) return (u16)lower(c);
+    if ((c >= 0xC0 && c <= 0xDE && c != 0xD7) || (c >= 0x410 && c <= 0x42F)) return c + 32;
+    if (c >= 0x400 && c <= 0x40F) return c + 80;
+    return c;
+}
+EXPORT u16 CDECL towupper(u16 c)
+{
+    if (c < 128) return (u16)upper(c);
+    if ((c >= 0xE0 && c <= 0xFE && c != 0xF7) || (c >= 0x430 && c <= 0x44F)) return c - 32;
+    if (c >= 0x450 && c <= 0x45F) return c - 80;
+    return c;
+}
+
 /* Single-byte code pages only (CP1251, CP866): no lead bytes. MinGW's
  * WinMain startup calls it while it splits the command line. */
 EXPORT int CDECL _ismbblead(unsigned c) { (void)c; return 0; }
@@ -462,6 +496,39 @@ EXPORT u64 CDECL _strtoui64(const char *s, char **end, int base)
     int neg;
     s64 v = parse_s(s, end, base, &neg);
     return neg ? -(u64)v : (u64)v;
+}
+
+/* The wide forms parse the ASCII part of the string (digits, signs and
+ * spaces are all ASCII) with the narrow ones. */
+static const u16 *wide_num(const u16 *s, char *b, int n)
+{
+    int i = 0;
+    while (i < n - 1 && s[i] && s[i] < 128) {
+        b[i] = (char)s[i];
+        i++;
+    }
+    b[i] = 0;
+    return s;
+}
+
+EXPORT long CDECL wcstol(const u16 *s, u16 **end, int base)
+{
+    char b[80], *e;
+    wide_num(s, b, sizeof b);
+    long v = strtol(b, &e, base);
+    if (end)
+        *end = (u16 *)s + (e - b);
+    return v;
+}
+
+EXPORT unsigned long CDECL wcstoul(const u16 *s, u16 **end, int base)
+{
+    char b[80], *e;
+    wide_num(s, b, sizeof b);
+    unsigned long v = strtoul(b, &e, base);
+    if (end)
+        *end = (u16 *)s + (e - b);
+    return v;
 }
 
 EXPORT int CDECL atoi(const char *s) { return (int)strtol(s, NULL, 10); }

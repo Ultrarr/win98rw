@@ -2,7 +2,7 @@
 # program, test, what it gives today (the most failures, or crash, timeout,
 # nostart: see tests/wine/winetest.c), time limit in seconds. A run that
 # does better passes and says "better": then lower the record here.
-DDRAW_T.EXE d3d crash 300
+DDRAW_T.EXE d3d 49 300
 DDRAW_T.EXE ddraw1 crash 300
 DDRAW_T.EXE ddraw2 crash 300
 DDRAW_T.EXE ddraw4 crash 300
@@ -19,9 +19,9 @@ DSOUND_T.EXE dsound8 crash 300
 DSOUND_T.EXE duplex crash 120
 DSOUND_T.EXE propset 4 120
 D3D8_T.EXE device crash 300
-D3D8_T.EXE stateblock 0 300
-D3D8_T.EXE visual 0 300
+D3D8_T.EXE stateblock 20 300
+D3D8_T.EXE visual 5 300
 D3D9_T.EXE d3d9ex 0 300
 D3D9_T.EXE device crash 300
-D3D9_T.EXE stateblock 0 300
-D3D9_T.EXE visual 0 300
+D3D9_T.EXE stateblock 89 300
+D3D9_T.EXE visual 5 300

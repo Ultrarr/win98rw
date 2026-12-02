@@ -34,7 +34,10 @@ make winetest                    # or: scripts/winetest.sh [fetch|build|run]
   `test.img`, `D3D8.DLL` and `D3D9.DLL` (kept off it), the programs, `WINETEST.EXE` and the list) and
   `build/wine.img`, a floppy that starts DOS, then `W98RW /T` and
   `WINETEST /T` from C:.
-- **run** boots them in QEMU (Pentium III, 64 MiB, Sound Blaster 16) and
+- **run** boots them in QEMU (Pentium III, 64 MiB, Sound Blaster 16, a
+  640x480 desktop at 32 bits per pixel, set in the registry by
+  `WINETEST.REG` before the runner starts, since Direct3D 8 and 9 make no
+  windowed device on an 8-bit desktop, as on Windows 98) and
   passes when the log (`build/logs/winetest.log`) has `WINETEST: PASS`. The
   whole run takes about 15 seconds.
 
@@ -100,8 +103,8 @@ At the time of writing (Wine 11.0, `winetest.lst`):
 |---|---|---|---|
 | ddraw | `refcount` (16), `visual` (0) | `d3d` (now that Direct3D devices are made it goes further, to a viewport that does not answer `QueryInterface` for `IDirect3DViewport2` and `3`; the test then uses the null pointer), `ddraw1`, `ddraw2`, `ddraw4`, `ddraw7` (functions we lack: `CreateWindowExW` and other Unicode USER32 calls, `GetSurfaceFromDC`, the pixel format calls of GDI32), `ddrawmodes`, `dsurface` | |
 | dsound | `capture` (18 of 205: recording came with DX-3), `ds3d8` (26), `propset` (4) | `ds3d`, `dsound`, `dsound8`, `duplex` (`PropVariantClear`, `PeekMessageW`, `DispatchMessageW` missing; `DirectSoundFullDuplexCreate` not served) | |
-| d3d8 | `stateblock` (0, skipped), `visual` (0, most skipped) | `device` (a function we lack, after `device.c:11068`) | |
-| d3d9 | `d3d9ex` and `stateblock` (0, skipped), `visual` (0, most skipped) | `device` (functions we lack: `lstrcpyW`, `fgetwc`, the pixel format calls of GDI32) | |
+| d3d8 | `stateblock` (20: world matrices above 3 are not kept, vertex shader handles in state blocks), `visual` (5: windowed back buffers do not rotate on `Present`; 60 skipped, most for hardware vertex processing) | `device` (no cube textures, not even in the scratch pool; the test then uses the null pointer at `device.c:5481`) | |
+| d3d9 | `d3d9ex` (0, skipped: no `Direct3DCreate9Ex`), `stateblock` (89), `visual` (5, as d3d8; 133 skipped) | `device` (after the clip plane checks) | |
 
 DirectInput's tests are not built: most of them need a HID driver stack
 (Wine's test drivers, `hid.dll`, `setupapi`) that Windows 98 does not
