@@ -196,6 +196,10 @@ HRESULT exe_execute(struct device *d, IDirect3DExecuteBuffer *ebi, struct viewpo
     if (dd_lost(d->rt))
         return DDERR_SURFACELOST;
     if (d->cur_vp != vp) {
+        /* the viewport becomes the current one, with its reference (DeleteViewport drops it) */
+        IDirect3DViewport3_AddRef(&vp->iface);
+        if (d->cur_vp)
+            IDirect3DViewport3_Release(&d->cur_vp->iface);
         dev_viewport_changed(d, vp);
         dev_lights_from_viewport(d);
     }

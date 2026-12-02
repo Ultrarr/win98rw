@@ -505,6 +505,11 @@ static void dev_destroy(struct device *d)
     for (int i = 0; i < STAGES; i++)
         if (d->tex[i])
             IUnknown_Release(d->tex[i]);
+    if (d->cur_vp) {
+        struct viewport *v = d->cur_vp;
+        d->cur_vp = NULL;
+        IDirect3DViewport3_Release(&v->iface);
+    }
     while (d->viewports) {
         struct viewport *v = d->viewports;
         d->viewports = v->next_in_dev;
