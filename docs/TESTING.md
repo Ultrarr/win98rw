@@ -663,8 +663,8 @@ the VAIO PCG-C1VP and PCG-Z505LE, ATI Rage Mobility M1), with
    areas that are not redrawn, wrong colours or stripes.
 4. If something is wrong: `SET W98RW_ACCEL=0` turns the chip driver off
    everywhere; repeat the step that failed, to see whether it is ours.
-5. `ACCTEST.EXE` (not on `interactive.img`, which is full: copy it from
-   `build/` with the other files next to `W32RUN.COM`), `W32RUN ACCTEST`:
+5. `ACCTEST.EXE` (in `C:\TESTS` on `system.img`; otherwise copy it from
+   `build/` next to `W32RUN.COM`), `W32RUN ACCTEST`:
    the blitter against the CPU at every depth; expect `ACCTEST: PASS`.
 6. On Windows 98 on the same laptop, DXTEST writes `DXTEST.LOG` next to
    itself: send it with the win98rw summary lines, for the comparison.
