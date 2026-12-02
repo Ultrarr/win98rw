@@ -22,14 +22,15 @@ first line names the build. Each artifact contains:
   our system DLLs), the programs `SHELL`, `FM`, `CONTROL`, `REGEDIT`,
   `DOSPRMPT`, `DRVINST`, `NEWVM` and the tests. `AUTOEXEC.BAT` runs the
   DOS tests one by one (`V86TEST` … `SBTEST`),
-  `SNDTEST`, `DSTEST`, `DXTEST` and finally the `SHELL` shell (see "Shell and programs"
+  `SNDTEST`, `DSTEST` and finally the `SHELL` shell (see "Shell and programs"
   below). What each test checks: [STRUCTURE.md](STRUCTURE.md#tests);
 - `test.img`: a 2.88 MB floppy for the automatic tests (all the tests no
   longer fit on 1.44 MB); not needed on real hardware. `interactive.img`
   lacks the files only the automatic tests need (CRTTEST, NLSTEST,
   W16TEST, W16HOST, REGTEST, RECTEST), the tests that do not depend on
-  the hardware (CONTEST, DOSWTEST) and Direct3D (`D3DIM.DLL`, D3DTEST,
-  `D3D8.DLL`, D3D8TEST); video is on the test hard disk. The DLLs that Winamp and IrfanView need
+  the hardware (CONTEST, DOSWTEST), DXTEST (on `video.img`) and Direct3D
+  (`D3DIM.DLL`, D3DTEST, `D3D8.DLL`, D3D8TEST); video is on the test hard
+  disk. The DLLs that Winamp and IrfanView need
   (`COMCTL32.DLL`, `COMDLG32.DLL`, `SHELL32.DLL`, `OLE32.DLL`,
   `VERSION.DLL`, `WSOCK32.DLL`, `WINSPOOL.DRV`) and `APPTEST.EXE` are on
   `test.img` only: to try the programs on a laptop, copy these DLLs next
@@ -317,7 +318,10 @@ show the right numbers.
 
 ## DirectDraw and Direct3D
 
-`W32RUN DXTEST` (on both floppies) checks our `DDRAW.DLL`: interfaces,
+`W32RUN DXTEST` (on `test.img` and `video.img`, no longer on
+`interactive.img`: on a laptop copy it with mtools, `mcopy -i video.img
+::DXTEST.EXE .`, next to `KERNEL32.DLL` on a disk the laptop sees) checks
+our `DDRAW.DLL`: interfaces,
 display modes, surfaces, `Blt` with colour keys, stretching and clipping,
 `GetDC`, palettes, flipping, lost surfaces, and prints blitter speeds.
 The screen changes modes several times; expect `DXTEST: PASS`.
@@ -333,9 +337,17 @@ DXTEST` without `/T`, which shows moving sprites):
   `SET W98RW_MODEX=1` forces Mode X where the card also has a VESA mode
   of that size; try both. Mode X is plain VGA and should work on every
   laptop; note any that shows a wrong or rolling picture.
+- On the Pentium III and Pentium M laptops (VAIO Z505LE, Libretto U100,
+  tc1100): `W32RUN DXTEST` prints `SSE blitters` in its first lines and
+  speed lines at the end. Run it once more after `SET W98RW_DDCPU=mmx`
+  and send both sets of speed lines: the SSE loops (non-temporal stores,
+  `maskmovq` for sprites) should be at least as fast as the MMX ones.
+  If a program stops with an invalid opcode on one of these laptops, try
+  again with `W98RW_DDCPU=mmx` and send the crash line.
 `W32RUN D3DTEST` (`test.img` only, with `D3DIM.DLL`) checks Direct3D 3–7
 on the software rasterizer with pixel checks; expect `D3DTEST: PASS`.
-`W32RUN D3D8TEST` (`test.img` only, with `D3D8.DLL`) checks Direct3D 8
+`W32RUN C:\D3D8\D3D8TEST` (on the `hd.img` disk, with `D3D8.DLL` next to
+it) checks Direct3D 8
 and its vertex shaders the same way; expect `D3D8TEST: PASS`.
 `W32RUN C:\D3D9\D3D9TEST` (on the `hd.img` disk, with `D3D9.DLL` next to
 it) checks Direct3D 9; expect `D3D9TEST: PASS`.
@@ -526,7 +538,8 @@ and says so: boot without them.
 Our own drivers for the display chips' blitters ([directx/hal.md](directx/hal.md))
 are tested in CI on QEMU's Cirrus Logic 5446 only. On a laptop with a
 chip we have a driver for (today: the Libretto 20CT, Cirrus Logic
-CL-GD7548), from `interactive.img`:
+CL-GD7548), with `DXTEST.EXE` copied from `video.img` (see "DirectDraw
+and Direct3D"):
 
 1. `W32RUN DXTEST`. It shows moving sprites for eight seconds, then the
    summary. Expect `DXTEST: device Cirrus Logic CL-GD7548` (on a chip we

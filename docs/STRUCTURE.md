@@ -232,7 +232,7 @@ ALSA's file plugin, when QEMU has ALSA.
 | `DXTEST` | `tests/dxtest.c` | DirectDraw: interfaces, modes, surfaces, Blt with colour keys, stretching and clipping, GetDC, palettes, flip, lost surfaces, Alt+Tab, Mode X, speed; a second run with `W98RW_DDCPU=pentium` |
 | `RMTEST` | `tests/rmtest.c` | Direct3D Retained Mode: frames (positions, orientation, rotation, velocity, move callbacks, LookAt), .X loading (mesh builder and frames), pixel checks (lit and ambient-only face, texture, depth, a cube with two materials), Tick, a device on a window; runs from `C:\RM` |
 | `D3DTEST` | `tests/d3dtest.c` | Direct3D 3–7: interfaces and enumeration, devices on 16- and 32-bit targets, pixel checks (fill, fill rule, Gouraud, Z, textures, colour key, blending, fog, lighting, clipping), execute buffers, speed; a second run with `W98RW_D3DSPAN=generic` |
-| `D3D8TEST` | `tests/d3d8test.c` | Direct3D 8: adapter, caps and formats, a full-screen device, pixel checks (clears, buffers, depth, lights, mipmapped textures), vertex shaders 1.1 (arithmetic, swizzles, relative addressing, clipping), state blocks, `Reset`, reference counts, speed of fixed function against shaders |
+| `C:\D3D8\D3D8TEST` | `tests/d3d8test.c` (on `hd.img`, with `D3D8.DLL`) | Direct3D 8: adapter, caps and formats, a full-screen device, pixel checks (clears, buffers, depth, lights, mipmapped textures), vertex shaders 1.1 (arithmetic, swizzles, relative addressing, clipping), state blocks, `Reset`, reference counts, speed of fixed function against shaders |
 | `C:\D3D9\D3D9TEST` | `tests/d3d9test.c` (on `hd.img`, with `D3D9.DLL`) | Direct3D 9: as D3D8TEST, plus the implicit swap chain, declarations with two streams, samplers, generated mipmaps, surface copies (`ColorFill`, `StretchRect`, `UpdateSurface`, `GetRenderTargetData`, `GetDC`), vertex shaders 2.0 with loops and branches, state block objects, queries |
 | `AVITEST` | `tests/avitest.c` | Video for Windows: AVI files and streams, every frame of the Cinepak, Video 1 and RLE videos in `tests/video/` against FFmpeg's decoding (`frames.h`, made by `scripts/mkvideo.sh`), seeking, output formats, audio reads, the compression manager, DrawDib; MSACM32: each video's sound to PCM against the expected samples, PCM rate and channel conversion; MCI `avivideo`: status, plays in a window, full screen and with `mciSendCommand`, the picture after a play, notifications; MCIWnd |
 | `SNDTEST` | `tests/sndtest.c` | WINMM: timers, waveOut, PlaySound, mmio, mixer; on the PC speaker also the clock against the RTC, Beep and its MIDI notes; the tones are checked by `scripts/wavcheck.py` from QEMU's recording |
@@ -247,8 +247,8 @@ tests one by one, then
 `SNDTEST`, `DSTEST`, `DXTEST` and `SHELL`. What only the automatic tests
 need or what does not depend on the hardware does not fit on 1.44 MB and
 is on `test.img` only: `W32TEST`, `GUITEST`, `NLSTEST`, `CRTTEST`, `CONTEST`, `DOSWTEST`,
-`REGTEST`, `APPTEST`, `COMTEST` with `COMTDLL.DLL`, `W16TEST` with `W16HOST.DLL`, `D3DTEST` with
-`D3DIM.DLL`, `D3D8TEST` with `D3D8.DLL`, `DITEST` with `DINPUT.DLL` and `DINPUT8.DLL` (also on `input.img`, a
+`REGTEST`, `APPTEST`, `DXTEST`, `COMTEST` with `COMTDLL.DLL`, `W16TEST` with `W16HOST.DLL`, `D3DTEST` with
+`D3DIM.DLL`, `DITEST` with `DINPUT.DLL` and `DINPUT8.DLL` (also on `input.img`, a
 1.44 MB floppy that starts `DITEST` and the control panel's game
 controllers page for 86Box and the laptops), `AVITEST` with
 `MSVFW32.DLL`, `AVIFIL32.DLL`, `MSACM32.DLL`, `MCIAVI32.DLL` and its videos, `RECTEST`, the DLLs for
@@ -282,7 +282,7 @@ DOS environment variables the system reads (`SET NAME=value` before
 | `W98RW_DISPLAY=NAME.DRV` | GDI32 | a Windows 98 display driver as the screen ([cleanroom/win16-display.md](cleanroom/win16-display.md)) |
 | `W98RW_W16TRACE=1` | GDI32, W16HOST | logs the 16-bit driver's calls |
 | `W98RW_SOUND=sb\|wss\|ac97\|spk\|none`, `W98RW_WSS=A530 I5 D1`, `W98RW_AC97=48`, `W98RW_MIDI=mpu`, `W98RW_FM=0\|2`, `W98RW_PCSPK=0\|40-149`, `W98RW_PCSPKTAP=n` | WINMM | sound driver choice and settings ([TESTING.md](TESTING.md#sound-in-win32-programs-winmm)) |
-| `W98RW_DDCPU=486\|pentium\|mmx`, `W98RW_DDTRACE=1` | DDRAW | blitter choice; call log ([directx/ddraw.md](directx/ddraw.md)) |
+| `W98RW_DDCPU=486\|pentium\|mmx`, `W98RW_DDTRACE=1` | DDRAW | blitter choice (`mmx`: no SSE); call log ([directx/ddraw.md](directx/ddraw.md)) |
 | `W98RW_ACCEL=0\|compat`, `W98RW_DDHAL=0` | GDI32, DDRAW | no chip driver at all, the older Cirrus chips' subset; DirectDraw without the chip driver ([directx/hal.md](directx/hal.md)) |
 | `W98RW_MODEX=1` | GDI32 | VGA Mode X in place of VBE modes of 320x240, 320x400, 360x240, 360x480 at 8 bpp |
 | `W98RW_D3DSPAN=generic`, `W98RW_D3DCPU=486\|pentium`, `W98RW_D3DHAL=1`, `W98RW_D3DTRACE=1` | D3DIM, D3D8, D3D9 | rasterizer choice and log ([directx/d3d.md](directx/d3d.md)) |
