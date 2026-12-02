@@ -226,7 +226,7 @@ ALSA's file plugin, when QEMU has ALSA.
 | `SHELL /T` | `shell/` | taskbar buttons, Ctrl+Esc, the Start menu, starting DOS and Win32 programs |
 | `REGTEST` | `tests/regtest.c`, `tests/registry/REGTEST.REG` | the registry from Win32, REGEDIT import and export, the limits of names and values, the write to `SYSTEM.DAT` after a change |
 | `APPTEST` | `tests/apptest.c`, `apptest.rc` | what Winamp and IrfanView need: file mappings, profile structures, 16-bit file calls, polygon regions, RLE DIBs, hooks, dialog fonts, the common controls and a property sheet that runs itself, COMDLG32, SHELL32, OLE32, VERSION, WSOCK32, WINSPOOL, MSVCRT C++ exports, WM_NCCALCSIZE, class menus, owned window order, GetDIBColorTable, text measured in a proportional face, SendMessage between threads |
-| `COMTEST` + `COMTDLL.DLL` | `tests/comtest.c`, `tests/comtdll.c` | COM activation: a server that registers itself, loaded once and unloaded when unused, errors for classes without a server, ProgIDs, TreatAs, CoCreateInstanceEx, class objects of the program, a second thread; the DirectX version (registry, DSETUP, version resources) and DirectDraw, DirectSound, DirectPlay, DirectPlay 8 by CLSID |
+| `C:\COM\COMTEST` + `COMTDLL.DLL` | `tests/comtest.c`, `tests/comtdll.c` (on `hd.img`) | COM activation: a server that registers itself, loaded once and unloaded when unused, errors for classes without a server, ProgIDs, TreatAs, CoCreateInstanceEx, class objects of the program, a second thread; the DirectX version (registry, DSETUP, version resources) and DirectDraw, DirectSound, DirectPlay, DirectPlay 8 by CLSID |
 | `REGEDIT /T` | `w32/regedit/` | the REGEDIT window |
 | `W16TEST` + `W16TEST.DRV` + `W16THAL.DLL` | `tests/w16test.c`, `tests/w16drv.asm`, `tests/w16thal.c` | Win16 host: loading NE, 32↔16 calls, KERNEL imports, DIBENG drawing, the DirectDraw escapes and a HAL DLL |
 | `DXTEST` | `tests/dxtest.c` | DirectDraw: interfaces, modes, surfaces, Blt with colour keys, stretching and clipping, GetDC, palettes, flip, lost surfaces, Alt+Tab, Mode X, speed; a second run with `W98RW_DDCPU=pentium` |
@@ -247,7 +247,7 @@ tests one by one, then
 `SNDTEST`, `DSTEST`, `DXTEST` and `SHELL`. What only the automatic tests
 need or what does not depend on the hardware does not fit on 1.44 MB and
 is on `test.img` only: `W32TEST`, `GUITEST`, `NLSTEST`, `CRTTEST`, `CONTEST`, `DOSWTEST`,
-`REGTEST`, `APPTEST`, `COMTEST` with `COMTDLL.DLL`, `W16TEST` with `W16HOST.DLL`, `D3DTEST` with
+`REGTEST`, `APPTEST`, `W16TEST` with `W16HOST.DLL`, `D3DTEST` with
 `D3DIM.DLL`, `D3D8TEST` with `D3D8.DLL`, `DITEST` with `DINPUT.DLL` and `DINPUT8.DLL` (also on `input.img`, a
 1.44 MB floppy that starts `DITEST` and the control panel's game
 controllers page for 86Box and the laptops), `AVITEST` with

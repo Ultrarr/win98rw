@@ -107,7 +107,7 @@ server DLL loaded once per process, `CoFreeUnusedLibraries` with
 process has called `CoInitialize` (one implicit apartment); the last
 `CoUninitialize` frees only the servers that say they can go; there are no
 local (EXE) servers. `COMTEST` with its server `COMTDLL.DLL` checks it in
-CI.
+CI (from `C:\COM` on the test run's hard disk).
 
 Identity ([files.md](files.md)): the reference image's DirectX files,
 versions and registry keys are recorded there. `w32/directx/DIRECTX.INF`

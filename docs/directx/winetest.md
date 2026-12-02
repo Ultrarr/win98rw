@@ -31,7 +31,7 @@ make winetest                    # or: scripts/winetest.sh [fetch|build|run]
   import (`IsWow64Process`, `CoGetApartmentType`, `_strtoi64`,
   `_strtoui64`), looked up when they are called so that the programs load
   on Windows 98 too. Then it makes `build/wine-hd.img` (C:, everything on
-  `test.img` plus the programs, `WINETEST.EXE` and the list) and
+  `test.img`, `D3D9.DLL` (kept off it), the programs, `WINETEST.EXE` and the list) and
   `build/wine.img`, a floppy that starts DOS, then `W98RW /T` and
   `WINETEST /T` from C:.
 - **run** boots them in QEMU (Pentium III, 64 MiB, Sound Blaster 16) and
@@ -99,9 +99,9 @@ At the time of writing (Wine 11.0, `winetest.lst`):
 | DLL | Tests that run to the end | Tests that crash | Not started |
 |---|---|---|---|
 | ddraw | `refcount` (16), `visual` (0) | `d3d` (now that Direct3D devices are made it goes further, to a viewport that does not answer `QueryInterface` for `IDirect3DViewport2` and `3`; the test then uses the null pointer), `ddraw1`, `ddraw2`, `ddraw4`, `ddraw7` (functions we lack: `CreateWindowExW` and other Unicode USER32 calls, `GetSurfaceFromDC`, the pixel format calls of GDI32), `ddrawmodes`, `dsurface` | |
-| dsound | `capture` (4), `ds3d8` (26), `propset` (3) | `ds3d`, `dsound`, `dsound8`, `duplex` (`PropVariantClear`, `PeekMessageW`, `DispatchMessageW` missing; `DirectSoundFullDuplexCreate` not served) | |
-| d3d8 | | | all: no `D3D8.DLL` yet (DX-8) |
-| d3d9 | | | all: no `D3D9.DLL` yet (DX-8) |
+| dsound | `capture` (18 of 205: recording came with DX-3), `ds3d8` (26), `propset` (4) | `ds3d`, `dsound`, `dsound8`, `duplex` (`PropVariantClear`, `PeekMessageW`, `DispatchMessageW` missing; `DirectSoundFullDuplexCreate` not served) | |
+| d3d8 | `stateblock` (0, skipped), `visual` (0, most skipped) | `device` (a function we lack, after `device.c:11068`) | |
+| d3d9 | `d3d9ex` and `stateblock` (0, skipped), `visual` (0, most skipped) | `device` (functions we lack: `lstrcpyW`, `fgetwc`, the pixel format calls of GDI32) | |
 
 DirectInput's tests are not built: most of them need a HID driver stack
 (Wine's test drivers, `hid.dll`, `setupapi`) that Windows 98 does not
