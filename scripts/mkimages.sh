@@ -14,6 +14,8 @@
 #                         panel's game controllers page (86Box)
 #   build/video.img       (1.44 MB) GUITEST, DXTEST and D3DTEST on QEMU's
 #                         Cirrus Logic card, with our chip driver
+#   build/ati.img         (1.44 MB) ACCTEST and D3DTEST on QEMU's ATI
+#                         Radeon (ati-vga rv100), with our chip driver
 #   build/bench.img       starts DOS, then W98RW and the desktop shell from
 #   build/bench-hd.img    this IDE disk, with W32PROBE /B in the shell's
 #                         [Startup] (scripts/bench.sh, docs/BENCH.md)
@@ -145,10 +147,16 @@ mk "$b/input.img" '@ECHO OFF' 'W98RW' 'IF ERRORLEVEL 1 GOTO END' 'W32RUN DITEST'
 # video.img: GDI and DirectDraw on our chip driver, with QEMU's Cirrus
 # Logic CL-GD5446 (-vga cirrus): as it is, as the older Cirrus chips
 # (W98RW_ACCEL=compat: pattern fills, no colour keys), and DirectDraw
-# without it (W98RW_DDHAL=0) for the HEL's speed on the same card
-only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/SYS1251.FON" "$b/SYS1252.FON" "$b/OEM866.FON" "$b/OEM437.FON" "$b/GUITEST.EXE" "$b/DDRAW.DLL" "$b/DXTEST.EXE" "$b/D3DIM.DLL" "$b/D3DTEST.EXE" "$b/TESTVXD.VXD")
-mk "$b/video.img" '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'W32RUN GUITEST /T' 'W32RUN DXTEST /T' 'W32RUN D3DTEST /T' 'SET W98RW_ACCEL=compat' 'W32RUN GUITEST /T' 'W32RUN DXTEST /T' 'SET W98RW_ACCEL=' 'SET W98RW_DDHAL=0' 'W32RUN DXTEST /T' 'SET W98RW_DDHAL=' 'DONE'
+# without it (W98RW_DDHAL=0) for the HEL's speed on the same card; first
+# KDRVTEST, the kernel's services for chip drivers (with QEMU's edu device)
+only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/SYS1251.FON" "$b/SYS1252.FON" "$b/OEM866.FON" "$b/OEM437.FON" "$b/GUITEST.EXE" "$b/DDRAW.DLL" "$b/DXTEST.EXE" "$b/D3DIM.DLL" "$b/D3DTEST.EXE" "$b/KDRVTEST.EXE" "$b/ACCTEST.EXE" "$b/TESTVXD.VXD")
+mk "$b/video.img" '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'W32RUN KDRVTEST /T' 'W32RUN ACCTEST /T' 'W32RUN GUITEST /T' 'W32RUN DXTEST /T' 'W32RUN D3DTEST /T' 'SET W98RW_ACCEL=compat' 'W32RUN GUITEST /T' 'W32RUN DXTEST /T' 'SET W98RW_ACCEL=' 'SET W98RW_DDHAL=0' 'W32RUN DXTEST /T' 'SET W98RW_DDHAL=' 'DONE'
 mcopy -o -i "$b/video.img" "$b/DONE.COM" ::/
+# ati.img: the Radeon driver on QEMU's ati-vga (rv100), whose VGA BIOS has
+# no 8-bit modes, so the desktop starts at 16 bits: ACCTEST and D3DTEST
+only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/SYS1251.FON" "$b/SYS1252.FON" "$b/OEM866.FON" "$b/OEM437.FON" "$b/DDRAW.DLL" "$b/D3DIM.DLL" "$b/D3DTEST.EXE" "$b/ACCTEST.EXE" "$b/TESTVXD.VXD")
+mk "$b/ati.img" '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'W32RUN ACCTEST /T' 'W32RUN D3DTEST /T' 'DONE'
+mcopy -o -i "$b/ati.img" "$b/DONE.COM" ::/
 only=()
 
 # build/bench.img + build/bench-hd.img: boot like a user's machine (no

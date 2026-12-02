@@ -75,6 +75,8 @@ void frame_free_contig(u32 phys, u32 n);
 u32 mm_largest_free_run(void);
 void mm_map_vm(uptr lin, u32 phys);
 int mm_map_user(uptr lin, u32 phys, int writable);  /* 0 if no memory */
+int mm_map_user_cache(uptr lin, u32 phys, u32 cache);
+int mm_block_move(u32 dst, u32 src, u32 n);           /* INT 15h AH=87h for V86 code */   /* writable, PTE bits PWT/PCD from cache */
 u32 mm_unmap(uptr lin);                     /* returns the frame, or 0 */
 int mm_map_demand(uptr lin, int writable, int committed);   /* a zero page on first touch */
 int mm_commit(uptr lin, u32 n, u32 spare);  /* promise frames to n pages; 0 if short */
@@ -242,6 +244,8 @@ void dpmi_vm_gone(void);
 int dpmi_rm_vector_orig(u8 v, u16 *seg, u16 *off);  /* RM vector before the client hooked it */
 int dpmi_pm_callback_addr(u32 i, u16 *sel, u32 *off);
 u32 dpmi_sel_base(u16 sel);
+u32 dpmi_map_shared(u32 phys, u32 size, u32 cache, int own);   /* 0 if no room */
+int dpmi_unmap_shared(u32 lin);
 /* VMM's LDT selector services (_Allocate_LDT_Selector and friends) */
 u16 dpmi_vxd_ldt_alloc(u64 desc, u32 count, int specific);
 int dpmi_vxd_ldt_free(u16 sel);

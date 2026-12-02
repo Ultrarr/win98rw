@@ -640,6 +640,43 @@ static int mem_alloc_at(u32 size, u32 want, int committed, u32 *lin)
     return b + 1;
 }
 
+/* For kdrv.c (vendor API 40Ch-40Eh): a block of the shared area on
+ * physical pages, writable, with the caching bits cache (PWT/PCD); own:
+ * the frames belong to the block and are freed with it. Returns the
+ * linear address of phys, 0 if there is no room. */
+u32 dpmi_map_shared(u32 phys, u32 size, u32 cache, int own)
+{
+    u32 off = phys & 0xFFF, npages = (off + size + 4095) / 4096;
+    int b = block_new();
+    u32 lin = b < 0 || !size ? 0 : shared_take(npages);
+    if (!lin)
+        return 0;
+    u32 p = 0;
+    while (p < npages && mm_map_user_cache(lin + p * 4096, (phys & ~0xFFFu) + p * 4096, cache))
+        p++;
+    if (p < npages) {
+        while (p)
+            mm_unmap(lin + --p * 4096);
+        return 0;
+    }
+    blocks[b].lin = lin; blocks[b].size = size; blocks[b].npages = npages;
+    blocks[b].used = 1; blocks[b].phys_map = !own; blocks[b].as = AS_SHARED;
+    return lin + off;
+}
+
+static void mem_free(int b);
+
+/* a block dpmi_map_shared made: unmapped (and its frames freed if it owns them) */
+int dpmi_unmap_shared(u32 lin)
+{
+    for (int b = 0; b < blocks_top; b++)
+        if (blocks[b].used && blocks[b].as == AS_SHARED && blocks[b].lin == (lin & ~0xFFFu)) {
+            mem_free(b);
+            return 1;
+        }
+    return 0;
+}
+
 /* [lin, lin + npages pages) lies in one block of memory the caller owns */
 static int block_holds(u32 lin, u32 npages)
 {

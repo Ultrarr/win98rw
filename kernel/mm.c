@@ -185,6 +185,16 @@ int mm_map_user(uptr lin, u32 phys, int writable)
     return 1;
 }
 
+/* the same with the page's caching bits: 08h PWT, 10h PCD (with the PAT
+ * as kdrv.c sets it: 08h write combining, 10h uncached) */
+int mm_map_user_cache(uptr lin, u32 phys, u32 cache)
+{
+    if (!map(lin, phys, 6 | (cache & 0x18)))
+        return 0;
+    invlpg(lin);
+    return 1;
+}
+
 /* Demand-zero pages (DPMI memory blocks): the page table entry is not
  * present; the first access faults and gets a zeroed frame
  * (mm_demand_fault). Programs reserve large stacks and heaps they never
@@ -314,6 +324,41 @@ u32 mm_map_device(u32 phys, u32 len)
     next += n * 4096;
     write_cr3(V2P(pd));
     return lin + off;
+}
+
+/* INT 15h AH=87h from V86 code (the VGA BIOS clearing a linear frame
+ * buffer, say): n bytes from src to dst, each either in VM 1's first
+ * megabyte and HMA (its own linear addresses) or device memory (not RAM,
+ * through a window of two pages); RAM above that is the kernel's and is
+ * refused. */
+static u8 *side(u32 a, u32 n, int slot)
+{
+    static u32 win;
+    if (a + n >= a && a + n <= 0x110000u)
+        return (u8 *)a;
+    if (mm_frame_is_ram(a >> 12) || ((a & 0xFFF) + n > 4096))
+        return NULL;
+    if (!win && !(win = mm_map_device(0, 8192)))
+        return NULL;
+    uptr l = win + (u32)slot * 4096;
+    map(l, a, 2 | 0x10);
+    invlpg(l);
+    return (u8 *)l + (a & 0xFFF);
+}
+
+int mm_block_move(u32 dst, u32 src, u32 n)
+{
+    while (n) {
+        u32 c = n, ds = 4096 - (dst & 0xFFF), ss = 4096 - (src & 0xFFF);
+        if (c > ds) c = ds;
+        if (c > ss) c = ss;
+        u8 *d = side(dst, c, 0), *s = side(src, c, 1);
+        if (!d || !s)
+            return 0;
+        memcpy(d, s, c);
+        dst += c; src += c; n -= c;
+    }
+    return 1;
 }
 
 /* Address spaces of the DPMI client (dpmi.c): page directory entries

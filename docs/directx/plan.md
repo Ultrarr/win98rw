@@ -323,10 +323,17 @@ Acceleration for the 2D chips, through the DDHAL-style interface.
 
 Status (2026-12-01): the Cirrus Logic driver works (fills, copies,
 source colour keys; GDI and DirectDraw share the blitter), tested in CI
-on QEMU's 5446, see [hal.md](hal.md). Still to do: the kernel services
-(write combining, memory-mapped interrupt acknowledge, DMA memory), the
-other chips, overlays, the hardware cursor, the check on the Libretto
-20CT.
+on QEMU's 5446, see [hal.md](hal.md). The kernel services the other chips
+need are in (device memory with write combining, interrupts acknowledged
+through memory-mapped registers, contiguous memory for bus masters;
+KDRVTEST on QEMU's edu device). The Radeon R100 family (Mobility M6 of
+the C1MW and the Flybook) has a 2D driver too, tested in CI on QEMU's
+Radeon 7000; the Mach64 GT family (Rage Mobility M1 of the C1VP and the
+Z505LE) has one, and so have the C&T HiQV chips (65550 of the Libretto
+70CT) and the NeoMagic NM2200 (C1X): these three are checked on the
+build machine against models of their blitters, and by the start-up
+check on the laptops. Still to do: overlays, the hardware cursor, the
+checks on the laptops.
 
 1. **Cirrus BitBLT** (QEMU `cirrus-vga`, Libretto 20CT): video-to-video
    blits, fills, transparent blits; the first driver, testable in CI.

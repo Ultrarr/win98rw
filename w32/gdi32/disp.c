@@ -315,7 +315,9 @@ void disp_init(void)
     if (on && drv_init()) {
         mode_set = 1;
     } else if (on && rm_int && xfer && map_phys &&
-               (vbe_mode(disp_find(w, h, bpp)) || vbe_mode(disp_find(w, h, 8)) || vbe_mode(disp_find(640, 480, 8)))) {
+               (vbe_mode(disp_find(w, h, bpp)) || vbe_mode(disp_find(w, h, 8)) || vbe_mode(disp_find(640, 480, 8)) ||
+                vbe_mode(disp_find(w, h, 16)) || vbe_mode(disp_find(640, 480, 16)))) {
+        /* (a card without 8-bit VBE modes, like QEMU's ATI: 16 bits) */
         mode_set = 1;
     } else if (on && rm_int) {
         struct rm r = { 0 };

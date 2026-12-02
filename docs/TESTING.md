@@ -54,7 +54,10 @@ first line names the build. Each artifact contains:
 - `video.img`: GUITEST, DXTEST and D3DTEST for QEMU's Cirrus Logic card
   (`-vga cirrus`), with our chip driver, as the older Cirrus chips
   (`W98RW_ACCEL=compat`) and DirectDraw on the HEL (`W98RW_DDHAL=0`)
-  ([directx/hal.md](directx/hal.md));
+  ([directx/hal.md](directx/hal.md)), after KDRVTEST and ACCTEST;
+- `ati.img`: ACCTEST and D3DTEST for QEMU's ATI Radeon 7000
+  (`-device ati-vga,model=rv100`), whose VGA BIOS has no 8-bit modes, so
+  the desktop starts at 16 bits;
 - `hd.img`: the hard disk for the automatic tests (C: with `HDTEST.COM`
   and `HDTEST.TXT`, `C:\D3D9` with `D3D9.DLL` and `D3D9TEST.EXE`, `C:\VIDEO` with the video DLLs, AVITEST, QZTEST, the `.AVI` files and `MPEG1.MPG`, and `C:\RM` with `D3DRM.DLL`, `D3DXOF.DLL` and
   `RMTEST.EXE`, too big for `test.img`); QEMU attaches it as a second drive;
@@ -635,15 +638,23 @@ and says so: boot without them.
 ## Chip drivers on the laptops
 
 Our own drivers for the display chips' blitters ([directx/hal.md](directx/hal.md))
-are tested in CI on QEMU's Cirrus Logic 5446 only. On a laptop with a
-chip we have a driver for (today: the Libretto 20CT, Cirrus Logic
-CL-GD7548), with `DXTEST.EXE` copied from `video.img` (see "DirectDraw
-and Direct3D"):
+are tested in CI on QEMU's Cirrus Logic 5446 and Radeon 7000. On a laptop
+with a chip we have a driver for (today: the Libretto 20CT, Cirrus Logic
+CL-GD7548; the Libretto 70CT, C&T 65550; the VAIO PCG-C1X, NeoMagic
+NM2200; the VAIO PCG-C1MW and the Flybook A33i, ATI Radeon Mobility M6;
+the VAIO PCG-C1VP and PCG-Z505LE, ATI Rage Mobility M1), with
+`DXTEST.EXE` copied from `video.img` (see "DirectDraw and Direct3D"):
 
 1. `W32RUN DXTEST`. It shows moving sprites for eight seconds, then the
-   summary. Expect `DXTEST: device Cirrus Logic CL-GD7548` (on a chip we
-   have no driver for: `win98rw DirectDraw HEL`), the speed lines, and
+   summary. Expect `DXTEST: device` with the chip's name (`Cirrus Logic
+   CL-GD7548`, `C&T 65550`, `NeoMagic MagicMedia 256AV (NM2200)`, ...;
+   on a chip we have no driver for: `win98rw DirectDraw HEL`), the speed
+   lines, and
    `DXTEST: PASS`. Note any garbage on the screen during the sprites.
+   Look in the log for `gdi: ... fills do not work`, `copies do not
+   work` or `no source colour key`: the check at start-up found the chip
+   drawing something else than the driver expects, and the CPU does that
+   part. Send those lines: they say what to fix.
 2. `SET W98RW_DDHAL=0`, then `W32RUN DXTEST` again: the same test with
    the CPU doing all blits, for comparison. `SET W98RW_DDHAL=` afterwards.
 3. `W32RUN GUITEST` (expect `GUITEST: PASS` and a normal window), then
@@ -652,7 +663,10 @@ and Direct3D"):
    areas that are not redrawn, wrong colours or stripes.
 4. If something is wrong: `SET W98RW_ACCEL=0` turns the chip driver off
    everywhere; repeat the step that failed, to see whether it is ours.
-5. On Windows 98 on the same laptop, DXTEST writes `DXTEST.LOG` next to
+5. `ACCTEST.EXE` (in `C:\TESTS` on `system.img`; otherwise copy it from
+   `build/` next to `W32RUN.COM`), `W32RUN ACCTEST`:
+   the blitter against the CPU at every depth; expect `ACCTEST: PASS`.
+6. On Windows 98 on the same laptop, DXTEST writes `DXTEST.LOG` next to
    itself: send it with the win98rw summary lines, for the comparison.
 
 ## Native Windows 98 display drivers on the laptops

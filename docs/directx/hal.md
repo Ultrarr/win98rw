@@ -2,7 +2,7 @@
 
 Stages DX-5 (2D) and DX-7 (3D) of [plan.md](plan.md). Sources:
 `w32/gdi32/accel.c` (the common part, PCI, the lock), one file per chip
-family (`w32/gdi32/cirrus.c`), `w32/ddraw/hal.c` (the DirectDraw side),
+family (`w32/gdi32/cirrus.c`, `radeon.c`, `mach64.c`), `w32/ddraw/hal.c` (the DirectDraw side),
 the interface `struct w98rw_accel` in `w32/lib/w98disp.h`. Written from
 the chip makers' public documentation and from emulators' and free
 drivers' sources as descriptions of the hardware (QEMU, 86Box, XFree86 /
@@ -94,6 +94,110 @@ so CI tests that path too. Whether the 7548 has everything the 5430
 subset assumes is still to be checked on the Libretto 20CT
 ([TESTING.md](../TESTING.md#chip-drivers-on-the-laptops)).
 
+## The start-up check
+
+Before the first blit (and before DirectDraw gets the accelerator), with
+the desktop's graphics mode set, `accel.c` makes the chip fill, copy and
+copy with a source key 16-bit pixels in the last 4 KiB of the memory it
+reaches, and reads them back. What does not come out as it should is not
+used, and the log says so (`gdi: <chip>: fills do not work`, `copies do
+not work`, `no source colour key`). So a chip that differs from what its
+driver expects falls back to the CPU instead of drawing garbage; for the
+chips we have no emulator for, that is the first line of defence.
+
+## ATI Radeon
+
+`radeon.c`: the 2D engine of the Radeon R100 family: the Radeon (R100),
+the Radeon 7000/VE (RV100, QEMU's `ati-vga` model `rv100`, so it is
+tested in CI), the Radeon 7500 (RV200) and the Mobility M6 and M7 (the
+VAIO PCG-C1MW and the Flybook A33i have an M6). Its registers are
+memory-mapped (PCI BAR 2), mapped uncached with the kernel's 40Ch.
+
+| | |
+|---|---|
+| fills | 8, 16, 32 bpp (the engine has no 24-bit fill) |
+| copies | any depth (as bytes), both directions |
+| source colour key | 8, 16, 32 bpp (`CLR_CMP_CNTL`), where the start-up check passes |
+| limits | pitches that are multiples of 64 bytes up to 16,320; 16,383 pixels a side |
+
+Offsets in the engine are in 1 KiB units, so a rectangle is given as (x,
+y) from the 1 KiB boundary below it. QEMU has no colour compare, so in CI
+the start-up check (below) takes the source key away and keyed copies go
+to the CPU.
+
+QEMU's VGA BIOS for this card has no 8-bit VBE modes, so GDI32 starts the
+desktop at 16 bits there, and it clears the frame buffer with the BIOS
+block move (INT 15h AH=87h), which V86 code cannot do: the kernel does
+it (`kernel/v86.c`), for the first megabyte and device memory only.
+`ati.img` runs ACCTEST (the accelerator against the CPU at 8 to 32 bpp,
+and GDI on the 16-bit desktop) and D3DTEST on it.
+
+## ATI Mach64 (Rage Pro, Rage Mobility)
+
+`mach64.c`: the 2D engine of the Mach64 GT family: the 3D Rage Pro, Rage
+LT Pro, Rage XL and Rage Mobility M1/P/L (the VAIO PCG-C1VP and
+PCG-Z505LE have a Rage Mobility M1). The registers are memory-mapped: in
+the auxiliary register aperture (PCI BAR 2) where the card has one, else
+in the last kilobyte of the first 8 MiB of the frame buffer aperture.
+The driver resets the engine (`GEN_TEST_CNTL`) and sets the scissors,
+the write mask and no colour compare once, then programs each blit
+whole.
+
+| | |
+|---|---|
+| fills | 8, 16, 32 bpp (24 would need the engine's rotation) |
+| copies | any depth (as bytes), both directions |
+| source colour key | 8, 16, 32 bpp (`CLR_CMP_CNTL`, function "equal" on the source) |
+| limits | pitches that are multiples of 8 pixels; 8,176 bytes wide; the first 8 MiB |
+
+No emulator in CI has these chips. The host test `chiptest` (`make
+hosttest`) runs the driver against a model of the blitter written from
+the same register descriptions, pixel by pixel in the order the chip
+walks a rectangle, and compares with the CPU: that checks the driver's
+arithmetic (offsets, pitches, coordinates, the direction of overlapping
+copies, the key). Whether the chip agrees, the start-up check finds on
+the laptop ([TESTING.md](../TESTING.md#chip-drivers-on-the-laptops)).
+
+## C&T HiQV (65550, 69000)
+
+`ct.c`: the BitBLT engine of the Chips and Technologies HiQV chips: the
+65550 (Libretto 70CT), 65554, 65555, 68554, 69000 and 69030. Its
+registers are memory-mapped 4 MiB after the start of the frame buffer
+(PCI BAR 0 + 400000h) and are only written: some chips before the 69000
+lock up when they are read, so those report busy through the extension
+register XR20 (ports 3D6h/3D7h), which also holds the engine's depth. The
+driver sets that depth for each blit: the pixels' for a fill or a keyed
+copy, 8 bpp for a plain copy, which it does as bytes.
+
+| | |
+|---|---|
+| fills | 8, 16 bpp (a solid pattern in the foreground colour) |
+| copies | any depth (as bytes), both directions |
+| source colour key | 8, 16 bpp; overlapping keyed copies that must run backwards go to the CPU |
+| limits | 65,535 bytes wide and high, pitches up to 65,535 bytes; the first 8 MiB |
+
+## NeoMagic (NM2200)
+
+`neomagic.c`: the BitBLT engine of the NeoMagic MagicMedia chips: the
+NM2200 (VAIO PCG-C1X), NM2230, NM2360 and NM2380. The registers are
+memory-mapped at PCI BAR 1, after the extended registers are unlocked
+(GR09 = 26h); the engine takes linear byte addresses, one pitch for both
+sides and widths in pixels. X.org's driver found that it copies some
+rectangles wider than 64 pixels wrong near the ends of the lines, so
+copies are done in strips of 64 pixels, in the order that reads each
+strip before another overwrites it.
+
+| | |
+|---|---|
+| fills | 8, 16 bpp |
+| copies | 8, 16 bpp; 24 bpp as bytes; both directions; the same pitch on both sides |
+| source colour key | 8, 16 bpp (`SRC_TRANS`: whether the engine compares colour sources too, the start-up check finds out) |
+| limits | 65,535 pixels wide and high, pitches up to 65,535 bytes |
+
+`chiptest` has models of both engines too, and checks the ports and
+registers each driver leaves (XR20's depth, GR09's unlock, NeoMagic's
+strips of at most 64 pixels).
+
 ## Speed
 
 CI runs `video.img` on QEMU's 5446 (`scripts/test-qemu.sh`, 486 and
@@ -121,13 +225,34 @@ GDI on the same card (`make bench`, Pentium MMX profile): creating,
 painting and closing a window 0.94 to 0.71 ms, a program that opens a
 window 2.89 to 2.52 ms, FM.EXE until it is ready 12.2 to 11.8 ms.
 
+## Kernel services
+
+A chip driver runs in ring 3 and asks the kernel (`kernel/kdrv.c`, the
+vendor entry of INT 2Fh AX=168Ah "W98RW") for what it cannot do there:
+
+| | |
+|---|---|
+| 403h, 404h, 405h | take an IRQ with a short acknowledge program, give it back, read its counter. Besides port reads and writes the program can read and write a 64 KiB window of memory-mapped registers (EDX = its physical address): op 7 reads a dword, 8 writes one, 9 writes back what it read (status registers cleared by writing ones), 10 writes the value read at one offset to another (read the status, write it to the acknowledge register) |
+| 40Ch | map device memory: EBX = physical address, ECX = size, EDX = 0 uncached, 1 write combining, 2 the default caching; returns EBX = linear address in the shared arena (every process sees it) and ECX = the caching it got |
+| 40Dh | physically contiguous memory for a bus master: ECX = size (at most 4 MiB), EDX = the highest address the device reaches (0: 4 GiB); returns EBX = linear address, ECX = physical address, zeroed |
+| 40Eh | free what 40Ch or 40Dh gave |
+
+Write combining uses the PAT where the CPU has one (Pentium III, Pentium M
+and later): the kernel makes entry 1 write combining the first time a
+driver asks, so only pages asked for it get it. Without a PAT (Pentium
+Pro, Pentium II) it takes a free variable MTRR for the range rounded up to
+a power of two, which the start must be aligned to (frame buffers are).
+With neither (486, Pentium, Pentium MMX), or with no free MTRR, the memory
+is mapped uncached and 40Ch says so.
+
+KDRVTEST checks all of it in CI: the Cirrus card's frame buffer in the
+three cachings, and on the Pentium III profile QEMU's `edu` test device
+(an interrupt it raises, acknowledged by the kernel through its registers,
+and 4 KiB copied by its DMA engine into the device and back).
+
 ## Not yet
 
-- Kernel services for chips that need them: frame buffer write combining
-  (MTRR/PAT), interrupts acknowledged through memory-mapped registers
-  (vertical blank), physically contiguous memory for bus masters.
-- C&T 65550/69000, NeoMagic NM2200, ATI Mach64/Rage Pro 2D; overlays
-  (YUY2/UYVY); a hardware cursor.
+- Overlays (YUY2/UYVY); a hardware cursor.
 - Text through the blitter's colour expansion for GDI.
 - 3D: the Rage Pro / Rage Mobility M1 and the Radeon M6 as Direct3D
   DrawPrimitives2 drivers (DX-7).
