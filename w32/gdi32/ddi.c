@@ -378,6 +378,8 @@ EXPORT BOOL WINAPI W98RW_DispSetStart(DWORD offset)
 {
     if (!dd_owned || !cur_mode || (cur_mode->flags & (W98RW_MODE_13H | W98RW_MODE_X)) || !can_pan)
         return FALSE;
+    if (accel_set_start(offset))
+        return TRUE;
     u32 bpp = (cur_mode->bpp + 7) / 8;
     struct rm r = { 0 };
     r.eax = 0x4F07; r.ebx = 0;

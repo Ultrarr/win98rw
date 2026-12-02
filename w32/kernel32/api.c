@@ -157,6 +157,9 @@ static DWORD dos_err(u32 ax)
 
 static int put_str(const char *s, u32 at)
 {
+    static char sh[260];
+    if (lfn_short(s, sh, sizeof sh))
+        s = sh;
     u32 n = strlen(s);
     if (n >= 260)
         return 0;
@@ -194,6 +197,8 @@ static u32 kcall(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, const void *esi, void *ed
     u32 e = k32_vcall(fn, ebx, ecx, edx, &si, &di);
     if (e == 0x0F)
         kio_drives(1);              /* locked by a DOS program, or gone: DOS from now on */
+    if (fn == 0x428 || fn == 0x429 || (fn == 0x421 && ebx && (*ebx & 3)))
+        lfn_changed();              /* the directories may have changed */
     return e;
 }
 
@@ -209,8 +214,13 @@ static int kio_path_as(const char *name, char *out, int ansi)
     if (!n || n >= sizeof t)
         return 0;
     memcpy(t, name, n + 1);
-    if (ansi)
+    if (ansi) {
+        static char sh[MAX_PATH];
+        u32 m;
+        if (lfn_short(t, sh, sizeof sh) && (m = strlen(sh)) < sizeof t)
+            memcpy(t, sh, m + 1);
         nls_name_to_dos(t);
+    }
     const char *p = t;
     int slash0 = p[0] == '\\' || p[0] == '/';
     if (slash0 && (p[1] == '\\' || p[1] == '/'))
@@ -804,7 +814,7 @@ struct kfind {
     u32 size, datetime, cdatetime, adate;
     u8 name[11], pad2;
 };
-struct find { u8 kio; u8 dta[43]; struct kfind k; };
+struct find { u8 kio; u8 dta[43]; struct kfind k; char dir[260]; };  /* dir: for the long names (lfn.c) */
 /* DOS date and time (local, 2 s steps) <-> FILETIME. DOS keeps local
  * time and so do we: local and "UTC" file times are the same. */
 static void dos_to_ft(u16 date, u16 time, LPFILETIME ft)
@@ -1124,6 +1134,8 @@ EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN32_FIND_DATAA fd)
             }
             f->kio = 1;
             kfind_to_find(&f->k, fd);
+            lfn_find_dir(pat, f->dir, sizeof f->dir);
+            lfn_find_fill(f->dir, fd);
             HANDLE h = h_new(H_FIND, 0);
             if (h == INVALID_HANDLE_VALUE) {
                 HeapFree(GetProcessHeap(), 0, f);
@@ -1154,6 +1166,8 @@ EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN32_FIND_DATAA fd)
     f->kio = 0;
     memcpy(f->dta, xb + 0x400, 43);
     dta_to_find(f->dta, fd);
+    lfn_find_dir(pat, f->dir, sizeof f->dir);
+    lfn_find_fill(f->dir, fd);
     HANDLE h = h_new(H_FIND, 0);
     if (h == INVALID_HANDLE_VALUE)
         return h;
@@ -1172,6 +1186,7 @@ EXPORT BOOL WINAPI FindNextFileA(HANDLE h, LPWIN32_FIND_DATAA fd)
             return FALSE;
         }
         kfind_to_find(&f->k, fd);
+        lfn_find_fill(f->dir, fd);
         return TRUE;
     }
     memcpy(xb + 0x400, f->dta, 43);
@@ -1184,6 +1199,7 @@ EXPORT BOOL WINAPI FindNextFileA(HANDLE h, LPWIN32_FIND_DATAA fd)
     }
     memcpy(f->dta, xb + 0x400, 43);
     dta_to_find(f->dta, fd);
+    lfn_find_fill(f->dir, fd);
     return TRUE;
 }
 
@@ -1493,6 +1509,11 @@ EXPORT LPVOID WINAPI HeapAlloc(HANDLE h, DWORD flags, SIZE_T n)
         }
         if (pass || !arena_new(hp, need))
             break;
+    }
+    {
+        MEMORYSTATUS ms;
+        GlobalMemoryStatus(&ms);
+        dbg("HeapAlloc(%x) failed: %u KiB free\n", n, ms.dwAvailPhys >> 10);
     }
     SETERR(ERROR_NOT_ENOUGH_MEMORY);
     return NULL;

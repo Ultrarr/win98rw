@@ -56,7 +56,7 @@ struct module *mod_by_name(const char *name)
 {
     const char *b = base_of(name);
     for (struct module *m = mod_first(); m; m = mod_next(m))
-        if (name_match(m->name, b))
+        if (name_match(m->name, b) || (m->lname[0] && name_match(m->lname, b)))
             return m;
     return NULL;
 }
@@ -81,6 +81,9 @@ static IMAGE_NT_HEADERS32 *nt_of(u32 base)
 
 static int f_open(const char *path)
 {
+    static char sh[260];
+    if (lfn_short(path, sh, sizeof sh))
+        path = sh;
     u32 n = strlen(path);
     if (n >= 127)
         return -1;
@@ -253,6 +256,78 @@ static u32 missing_stub(struct module *m, const char *dll, const char *fn, u32 o
     return (u32)ms->code;
 }
 
+/* W98RW_APITRACE=1: every call a program's own modules make into a DLL
+ * function is logged on the debug console (name and caller), through a
+ * thunk per import: push thunk / call api_trace / jmp [target]. Data
+ * imports (outside the DLL's code sections) are left alone. */
+struct trace_thunk {
+    u8 code[16];
+    u32 target;
+    const char *dll, *fn;
+    u32 ord;
+};
+
+void __attribute__((used, cdecl)) api_trace_c(struct trace_thunk *t, u32 from)
+{
+    if (t->fn)
+        dbg("api %s!%s from %x\n", t->dll, t->fn, from);
+    else
+        dbg("api %s!#%u from %x\n", t->dll, t->ord, from);
+}
+
+void api_trace(void);
+__asm__(".text\n"
+        "_api_trace:\n\t"
+        "pushfl\n\t"
+        "pushal\n\t"
+        "pushl 44(%esp)\n\t"
+        "pushl 44(%esp)\n\t"
+        "call _api_trace_c\n\t"
+        "addl $8, %esp\n\t"
+        "popal\n\t"
+        "popfl\n\t"
+        "ret $4\n");
+
+static int api_tracing(void)
+{
+    static int v = -1;
+    if (v < 0) {
+        char b[8];
+        DWORD n = GetEnvironmentVariableA("W98RW_APITRACE", b, sizeof b);
+        v = n && n < sizeof b && b[0] == '1';
+    }
+    return v;
+}
+
+static int in_code(struct module *t, u32 a)
+{
+    IMAGE_NT_HEADERS32 *nt = nt_of(t->base);
+    IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
+    for (u32 i = 0; i < nt->FileHeader.NumberOfSections; i++, s++)
+        if (a - t->base >= s->VirtualAddress && a - t->base < s->VirtualAddress + s->Misc.VirtualSize)
+            return (s->Characteristics & IMAGE_SCN_MEM_EXECUTE) != 0;
+    return 0;
+}
+
+static u32 trace_thunk(struct module *t, u32 a, const char *fn, u32 ord)
+{
+    struct trace_thunk *k = HeapAlloc(GetProcessHeap(), 0, sizeof *k);
+    if (!k)
+        return a;
+    k->target = a;
+    k->dll = t->name;
+    k->fn = fn;
+    k->ord = ord;
+    k->code[0] = 0x68;                          /* push k */
+    *(u32 *)(k->code + 1) = (u32)k;
+    k->code[5] = 0xE8;                          /* call api_trace */
+    *(u32 *)(k->code + 6) = (u32)api_trace - (u32)(k->code + 10);
+    k->code[10] = 0xFF;                         /* jmp [k->target] */
+    k->code[11] = 0x25;
+    *(u32 *)(k->code + 12) = (u32)&k->target;
+    return (u32)k->code;
+}
+
 static int bind_imports(struct module *m, DWORD *err)
 {
     IMAGE_NT_HEADERS32 *nt = nt_of(m->base);
@@ -292,7 +367,8 @@ static int bind_imports(struct module *m, DWORD *err)
                     *err = ERROR_PROC_NOT_FOUND;
                     ok = 0;
                 }
-            }
+            } else if (!m->shared && api_tracing() && in_code(t, a))
+                a = trace_thunk(t, a, fn, *ilt & 0xFFFF);
             *iat = a;
         }
     }
@@ -609,6 +685,14 @@ static struct module *load_file(const char *path, DWORD *err)
     if (pl < sizeof m->path && canonical(path)) {
         strcpy_(m->path, path);
     } else {
+        static char sh[260];
+        if (lfn_short(path, sh, sizeof sh)) {
+            const char *lb = base_of(path);
+            if (strlen(lb) < sizeof m->lname)
+                strcpy_(m->lname, lb);
+            path = sh;
+            pl = strlen(path);
+        }
         memcpy(xb, path, pl + 1);
         r.eax = 0x6000;
         r.esi = xb_off(xb);

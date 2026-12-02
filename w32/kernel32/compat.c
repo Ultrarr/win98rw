@@ -959,3 +959,408 @@ EXPORT void WINAPI UnMapLS(DWORD p)
     if (sel)
         __asm__ volatile("int $0x31" : "+a"(ax) : "b"(sel) : "memory", "cc");
 }
+
+/* ---------------------------------------------- Visual C++ 6 and MFC 4.2 */
+
+EXPORT DWORD WINAPI GetProcessVersion(DWORD pid) { (void)pid; return 0x00040000; }
+EXPORT UINT WINAPI GlobalFlags(HGLOBAL h) { (void)h; return 0; }
+EXPORT int WINAPI lstrlenW(LPCWSTR s)
+{
+    int n = 0;
+    if (s)
+        while (s[n])
+            n++;
+    return n;
+}
+EXPORT BOOL WINAPI IsBadStringPtrW(LPCWSTR p, UINT_PTR n) { return !p && n; }
+/* DOS SHARE is not loaded: there are no byte-range locks to take */
+EXPORT BOOL WINAPI LockFile(HANDLE h, DWORD lo, DWORD hi, DWORD nlo, DWORD nhi)
+{
+    (void)lo; (void)hi; (void)nlo; (void)nhi;
+    return h && h != INVALID_HANDLE_VALUE;
+}
+EXPORT BOOL WINAPI UnlockFile(HANDLE h, DWORD lo, DWORD hi, DWORD nlo, DWORD nhi)
+{
+    (void)lo; (void)hi; (void)nlo; (void)nhi;
+    return h && h != INVALID_HANDLE_VALUE;
+}
+
+/* FAT on every drive: no label, a serial made from the drive letter
+ * (our choice), long names kept as typed */
+EXPORT BOOL WINAPI GetVolumeInformationA(LPCSTR root, LPSTR name, DWORD nname, LPDWORD serial,
+                                         LPDWORD maxlen, LPDWORD flags, LPSTR fs, DWORD nfs)
+{
+    UINT t = GetDriveTypeA(root);
+    if (t == DRIVE_NO_ROOT_DIR || t == DRIVE_UNKNOWN) {
+        SetLastError(ERROR_PATH_NOT_FOUND);
+        return FALSE;
+    }
+    char here[MAX_PATH];
+    if (!root || !root[0]) {
+        GetCurrentDirectoryA(sizeof here, here);
+        root = here;
+    }
+    if (name && nname)
+        name[0] = 0;
+    if (serial)
+        *serial = 0x1998u << 16 | (u32)((root[0] | 0x20) - 'a');
+    if (maxlen)
+        *maxlen = 255;
+    if (flags)
+        *flags = FS_CASE_IS_PRESERVED;
+    if (fs && nfs)
+        lstrcpynA(fs, t == DRIVE_CDROM ? "CDFS" : "FAT", (int)nfs);
+    return TRUE;
+}
+
+/* The global atom table: one for all processes (KERNEL32's data is
+ * shared). Atoms C000h up; integer atoms ("#123" or below C000h) are
+ * their own value. Names compare without case, as documented. */
+#define GATOMS 512
+static struct { char name[64]; u16 refs; } gatoms[GATOMS];
+
+static int atom_int(LPCSTR s, ATOM *a)
+{
+    if (IS_INTRESOURCE(s)) {
+        *a = (ATOM)(UINT_PTR)s;
+        return 1;
+    }
+    if (s[0] != '#')
+        return 0;
+    u32 v = 0;
+    for (const char *p = s + 1; *p; p++) {
+        if (*p < '0' || *p > '9')
+            return 0;
+        v = v * 10 + (u32)(*p - '0');
+    }
+    *a = (ATOM)(v < 0xC000 ? v : 0);
+    return 1;
+}
+
+static int atom_find(LPCSTR s)
+{
+    for (int i = 0; i < GATOMS; i++)
+        if (gatoms[i].refs && !lstrcmpiA(gatoms[i].name, s))
+            return i;
+    return -1;
+}
+
+EXPORT ATOM WINAPI GlobalFindAtomA(LPCSTR s)
+{
+    ATOM a;
+    if (atom_int(s, &a))
+        return a;
+    int i = atom_find(s);
+    return i < 0 ? 0 : (ATOM)(0xC000 + i);
+}
+
+EXPORT ATOM WINAPI GlobalAddAtomA(LPCSTR s)
+{
+    ATOM a;
+    if (atom_int(s, &a))
+        return a;
+    if (!s[0] || lstrlenA(s) >= (int)sizeof gatoms[0].name) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    int i = atom_find(s);
+    if (i >= 0) {
+        gatoms[i].refs++;
+        return (ATOM)(0xC000 + i);
+    }
+    for (i = 0; i < GATOMS; i++)
+        if (!gatoms[i].refs) {
+            lstrcpynA(gatoms[i].name, s, sizeof gatoms[i].name);
+            gatoms[i].refs = 1;
+            return (ATOM)(0xC000 + i);
+        }
+    SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+    return 0;
+}
+
+EXPORT ATOM WINAPI GlobalDeleteAtom(ATOM a)
+{
+    u32 i = (u32)a - 0xC000;
+    if (a < 0xC000)
+        return 0;
+    if (i >= GATOMS || !gatoms[i].refs)
+        return a;
+    gatoms[i].refs--;
+    return 0;
+}
+
+EXPORT UINT WINAPI GlobalGetAtomNameA(ATOM a, LPSTR buf, int n)
+{
+    char tmp[8];
+    const char *s;
+    if (n <= 0)
+        return 0;
+    if (a < 0xC000) {
+        if (!a)
+            return 0;
+        u32 v = a;
+        int k = 7;
+        tmp[k] = 0;
+        do tmp[--k] = (char)('0' + v % 10); while ((v /= 10) && k > 1);
+        tmp[--k] = '#';
+        s = tmp + k;
+    } else {
+        u32 i = (u32)a - 0xC000;
+        if (i >= GATOMS || !gatoms[i].refs) {
+            SetLastError(ERROR_INVALID_HANDLE);
+            return 0;
+        }
+        s = gatoms[i].name;
+    }
+    lstrcpynA(buf, s, n);
+    return (UINT)lstrlenA(buf);
+}
+
+/* FormatMessageA: from a string (FORMAT_MESSAGE_FROM_STRING), or a plain
+ * "Error N" for system codes (there is no message table). Inserts %1 to
+ * %99, each optionally %n!printf format! with s, d, i, u, x, X, c; %0
+ * ends without a line break, %n %r %t %% %. %! are the escapes. */
+static void fm_put(char **o, char *end, char c) { if (*o < end) *(*o)++ = c; }
+
+static void fm_num(char **o, char *end, u32 v, int sgn, int base, int upper)
+{
+    char t[12];
+    int k = 0;
+    if (sgn && (int)v < 0) {
+        fm_put(o, end, '-');
+        v = (u32)(-(int)v);
+    }
+    do {
+        u32 d = v % (u32)base;
+        t[k++] = (char)(d < 10 ? '0' + d : (upper ? 'A' : 'a') + d - 10);
+    } while ((v /= (u32)base));
+    while (k)
+        fm_put(o, end, t[--k]);
+}
+
+EXPORT DWORD WINAPI FormatMessageA(DWORD flags, LPCVOID src, DWORD id, DWORD lang, LPSTR buf, DWORD n,
+                                   va_list *args)
+{
+    (void)lang;
+    char sys[40];
+    const char *f;
+    if (flags & FORMAT_MESSAGE_FROM_STRING)
+        f = src;
+    else if (flags & FORMAT_MESSAGE_FROM_SYSTEM) {
+        char *o = sys;
+        lstrcpynA(sys, "Error ", sizeof sys);
+        o += 6;
+        fm_num(&o, sys + sizeof sys - 3, id, 0, 10, 0);
+        *o++ = '\r';
+        *o++ = '\n';
+        *o = 0;
+        f = sys;
+    } else {
+        SetLastError(ERROR_RESOURCE_TYPE_NOT_FOUND);
+        return 0;
+    }
+    u32 cap = (flags & FORMAT_MESSAGE_ALLOCATE_BUFFER) ? 4096 : n;
+    char *out = (flags & FORMAT_MESSAGE_ALLOCATE_BUFFER) ? LocalAlloc(LMEM_FIXED, cap) : buf;
+    if (!out || !cap) {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return 0;
+    }
+    char *o = out, *end = out + cap - 1;
+    int ignore = (flags & FORMAT_MESSAGE_IGNORE_INSERTS) || !args;
+    for (const char *p = f; *p; p++) {
+        if (*p != '%') {
+            fm_put(&o, end, *p);
+            continue;
+        }
+        p++;
+        if (*p >= '1' && *p <= '9') {
+            int k = *p - '0';
+            const char *start = p - 1;
+            if (p[1] >= '0' && p[1] <= '9')
+                k = k * 10 + (*++p - '0');
+            char conv = 's';
+            const char *fend = p;
+            if (p[1] == '!') {
+                const char *q = p + 2;
+                while (*q && *q != '!')
+                    q++;
+                if (*q == '!') {
+                    conv = q[-1];
+                    fend = q;
+                }
+            }
+            if (ignore) {
+                for (const char *q = start; q <= fend; q++)
+                    fm_put(&o, end, *q);
+                p = fend;
+                continue;
+            }
+            p = fend;
+            DWORD_PTR v = (flags & FORMAT_MESSAGE_ARGUMENT_ARRAY) ? ((DWORD_PTR *)args)[k - 1]
+                                                                 : ((DWORD_PTR *)*args)[k - 1];
+            switch (conv) {
+            case 'd': case 'i': fm_num(&o, end, (u32)v, 1, 10, 0); break;
+            case 'u': fm_num(&o, end, (u32)v, 0, 10, 0); break;
+            case 'x': fm_num(&o, end, (u32)v, 0, 16, 0); break;
+            case 'X': fm_num(&o, end, (u32)v, 0, 16, 1); break;
+            case 'c': fm_put(&o, end, (char)v); break;
+            default:
+                for (const char *s = v ? (const char *)v : "(null)"; *s; s++)
+                    fm_put(&o, end, *s);
+            }
+            continue;
+        }
+        switch (*p) {
+        case '0': goto done;
+        case 'n': fm_put(&o, end, '\r'); fm_put(&o, end, '\n'); break;
+        case 'r': fm_put(&o, end, '\r'); break;
+        case 't': fm_put(&o, end, '\t'); break;
+        case 0: p--; break;
+        default: fm_put(&o, end, *p); break;
+        }
+    }
+done:
+    *o = 0;
+    if (flags & FORMAT_MESSAGE_ALLOCATE_BUFFER)
+        *(char **)buf = out;
+    return (DWORD)(o - out);
+}
+
+/* ------------------------------------- what Microsoft's MSVCRT imports */
+
+/* Windows 98 has these wide-character calls only as stubs that fail;
+ * programs (and the Visual C++ runtime) then use the ANSI ones */
+#define W_STUB(ret, name, args) \
+    EXPORT ret WINAPI name args { SETERR(ERROR_CALL_NOT_IMPLEMENTED); return 0; }
+W_STUB(DWORD, GetModuleFileNameW, (HMODULE m, LPWSTR b, DWORD n))
+W_STUB(HANDLE, FindFirstFileW, (LPCWSTR p, LPWIN32_FIND_DATAW d))
+W_STUB(LPWSTR, GetCommandLineW, (void))
+W_STUB(BOOL, SetEnvironmentVariableW, (LPCWSTR n, LPCWSTR v))
+W_STUB(BOOL, SetCurrentDirectoryW, (LPCWSTR p))
+W_STUB(DWORD, GetCurrentDirectoryW, (DWORD n, LPWSTR b))
+W_STUB(BOOL, SetFileAttributesW, (LPCWSTR p, DWORD a))
+W_STUB(DWORD, GetFullPathNameW, (LPCWSTR p, DWORD n, LPWSTR b, LPWSTR *f))
+W_STUB(BOOL, CreateDirectoryW, (LPCWSTR p, LPSECURITY_ATTRIBUTES s))
+W_STUB(BOOL, DeleteFileW, (LPCWSTR p))
+W_STUB(BOOL, MoveFileW, (LPCWSTR a, LPCWSTR b))
+W_STUB(BOOL, RemoveDirectoryW, (LPCWSTR p))
+W_STUB(BOOL, CreateProcessW, (LPCWSTR a, LPWSTR c, LPSECURITY_ATTRIBUTES p, LPSECURITY_ATTRIBUTES t, BOOL i,
+                              DWORD f, LPVOID e, LPCWSTR d, LPSTARTUPINFOW s, LPPROCESS_INFORMATION pi))
+W_STUB(BOOL, HeapWalk, (HANDLE h, LPPROCESS_HEAP_ENTRY e))
+W_STUB(BOOL, CreatePipe, (PHANDLE r, PHANDLE w, LPSECURITY_ATTRIBUTES s, DWORD n))
+W_STUB(BOOL, PeekNamedPipe, (HANDLE h, LPVOID b, DWORD n, LPDWORD rd, LPDWORD av, LPDWORD left))
+
+EXPORT DWORD WINAPI GetFileAttributesW(LPCWSTR p) { SETERR(ERROR_CALL_NOT_IMPLEMENTED); return INVALID_FILE_ATTRIBUTES; }
+EXPORT HANDLE WINAPI CreateFileW(LPCWSTR p, DWORD a, DWORD s, LPSECURITY_ATTRIBUTES sa, DWORD c, DWORD f, HANDLE t)
+{
+    SETERR(ERROR_CALL_NOT_IMPLEMENTED);
+    return INVALID_HANDLE_VALUE;
+}
+
+EXPORT BOOL WINAPI GetFileInformationByHandle(HANDLE h, LPBY_HANDLE_FILE_INFORMATION i)
+{
+    DWORD hi = 0, lo = GetFileSize(h, &hi);
+    if (lo == INVALID_FILE_SIZE && GetLastError() != NO_ERROR)
+        return FALSE;
+    memset(i, 0, sizeof *i);
+    i->dwFileAttributes = GetFileType(h) == FILE_TYPE_DISK ? FILE_ATTRIBUTE_ARCHIVE : FILE_ATTRIBUTE_NORMAL;
+    GetFileTime(h, &i->ftCreationTime, &i->ftLastAccessTime, &i->ftLastWriteTime);
+    GetVolumeInformationA(NULL, NULL, 0, &i->dwVolumeSerialNumber, NULL, NULL, NULL, 0);
+    i->nFileSizeHigh = hi;
+    i->nFileSizeLow = lo;
+    i->nNumberOfLinks = 1;
+    return TRUE;
+}
+
+/* the DOS clock (INT 21h 2Bh, 2Dh), which sets the CMOS clock as well */
+EXPORT BOOL WINAPI SetLocalTime(const SYSTEMTIME *t)
+{
+    struct rm r = { 0 };
+    r.eax = 0x2B00;
+    r.ecx = t->wYear;
+    r.edx = (u32)t->wMonth << 8 | t->wDay;
+    dos(&r);
+    if (r.eax & 0xFF)
+        return SETERR(ERROR_INVALID_PARAMETER), FALSE;
+    memset(&r, 0, sizeof r);
+    r.eax = 0x2D00;
+    r.ecx = (u32)t->wHour << 8 | t->wMinute;
+    r.edx = (u32)t->wSecond << 8 | (t->wMilliseconds / 10);
+    dos(&r);
+    if (r.eax & 0xFF)
+        return SETERR(ERROR_INVALID_PARAMETER), FALSE;
+    return TRUE;
+}
+
+/* the DOS environment's COMPUTERNAME, or WIN98RW (there is no network) */
+EXPORT BOOL WINAPI GetComputerNameA(LPSTR b, LPDWORD n)
+{
+    char v[MAX_COMPUTERNAME_LENGTH + 1];
+    DWORD k = GetEnvironmentVariableA("COMPUTERNAME", v, sizeof v);
+    if (!k || k >= sizeof v)
+        lstrcpyA(v, "WIN98RW"), k = 7;
+    if (*n <= k) {
+        *n = k + 1;
+        SETERR(ERROR_BUFFER_OVERFLOW);
+        return FALSE;
+    }
+    lstrcpyA(b, v);
+    *n = k;
+    return TRUE;
+}
+
+/* every page stays in memory: nothing is swapped out */
+EXPORT BOOL WINAPI VirtualLock(LPVOID p, SIZE_T n) { return p != NULL; }
+EXPORT BOOL WINAPI VirtualUnlock(LPVOID p, SIZE_T n) { return p != NULL; }
+
+EXPORT BOOL WINAPI GetDiskFreeSpaceExA(LPCSTR root, PULARGE_INTEGER avail, PULARGE_INTEGER total, PULARGE_INTEGER freeb)
+{
+    DWORD spc, bps, fc, tc;
+    if (!GetDiskFreeSpaceA(root, &spc, &bps, &fc, &tc))
+        return FALSE;
+    u64 c = (u64)spc * bps;
+    if (avail) avail->QuadPart = c * fc;
+    if (total) total->QuadPart = c * tc;
+    if (freeb) freeb->QuadPart = c * fc;
+    return TRUE;
+}
+
+/* no VxD answers DeviceIoControl here (Windows 98 opens \\.\NAME.VXD) */
+EXPORT BOOL WINAPI DeviceIoControl(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWORD nout, LPDWORD got,
+                                   LPOVERLAPPED o)
+{
+    if (got)
+        *got = 0;
+    SETERR(ERROR_NOT_SUPPORTED);
+    return FALSE;
+}
+
+/* no APM driver yet: on mains, battery unknown */
+EXPORT BOOL WINAPI GetSystemPowerStatus(LPSYSTEM_POWER_STATUS s)
+{
+    s->ACLineStatus = 1;
+    s->BatteryFlag = 128;               /* no system battery */
+    s->BatteryLifePercent = 255;
+    s->BatteryLifeTime = s->BatteryFullLifeTime = (DWORD)-1;
+    return TRUE;
+}
+
+EXPORT int WINAPI lstrcmpW(LPCWSTR a, LPCWSTR b)
+{
+    if (!a || !b)
+        return !a ? (b ? -1 : 0) : 1;
+    while (*a && *a == *b)
+        a++, b++;
+    return *a < *b ? -1 : *a > *b;
+}
+
+EXPORT LPWSTR WINAPI lstrcpynW(LPWSTR d, LPCWSTR s, int n)
+{
+    if (!d || !s || n <= 0)
+        return d;
+    int i = 0;
+    for (; i < n - 1 && s[i]; i++)
+        d[i] = s[i];
+    d[i] = 0;
+    return d;
+}

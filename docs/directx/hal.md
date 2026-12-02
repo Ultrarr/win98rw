@@ -59,9 +59,14 @@ replaces `Blt`, `Lock`, `Flip` and `GetBltStatus`. In hardware:
 
 Stretching, mirroring, destination keys, raster operations other than
 `SRCCOPY`, and anything in system memory go to the HEL's callbacks after
-`sync`. Mode setting, flipping (the display start) and palettes stay
-with the HEL and GDI32's VBE code; chip drivers that set modes from
-registers come with the chips that need them.
+`sync`. Mode setting and palettes stay with the HEL and GDI32's VBE
+code; chip drivers that set modes from registers come with the chips that
+need them. Flipping (the display start) uses the chip driver's
+`set_start` where it has one, otherwise VBE 4F07h. The Cirrus driver sets
+CR0C/CR0D/CR1B/CR1D itself: the call costs no trip to real mode, and
+QEMU's Cirrus VGA BIOS puts bits 17-18 of the start address in the wrong
+place, so pages past 512 KiB (the second back buffer of a 640x480x16
+triple-buffered chain) showed the wrong memory.
 
 `GetDeviceIdentifier` names the chip. `HKLM\Software\Microsoft\DirectDraw`
 `EmulationOnly` = 1 (as on Windows 98) or `W98RW_DDHAL=0` leaves the chip

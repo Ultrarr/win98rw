@@ -1027,6 +1027,7 @@ void ctl_register(void)
     register_builtin("ComboBox", combo_proc, CS_DBLCLKS | CS_PARENTDC, 0, NULL);
     register_builtin("ScrollBar", scrollbar_proc, CS_DBLCLKS, 0, NULL);
     menu_register();
+    mdi_register();
     register_builtin("#32770", DefDlgProcA, CS_DBLCLKS | CS_SAVEBITS, DLGWINDOWEXTRA, (HBRUSH)(COLOR_BTNFACE + 1));
 }
 

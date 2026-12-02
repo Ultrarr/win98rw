@@ -318,6 +318,10 @@ pixels there, apart from that rounding.
   software rasterizer can be shown to programs as a "Direct3D HAL"
   (`W98RW_D3DHAL=1` or `HKLM\Software\win98rw\Direct3D`,
   `SoftwareHAL`=1), for games that will not start without a HAL.
+  DirectDraw then keeps textures asked for in video memory in system
+  memory (they report video memory): the rasterizer reads them faster
+  there, and a 4 MB card has room for the frame buffers only.
+  3DMark2000 and 3DMark99 Max run this way.
 
 ## Speed
 

@@ -12,7 +12,10 @@
  * Hooks are kept per thread: WH_KEYBOARD and WH_GETMESSAGE are called from
  * the message queue (msg.c), WH_CALLWNDPROC from SendMessage before the
  * window procedure runs in the sending thread, WH_MSGFILTER from
- * CallMsgFilter; WH_CBT and the others are accepted and never called. A window region (SetWindowRgn) is
+ * CallMsgFilter, WH_CBT when a window is created (HCBT_CREATEWND, before
+ * its first message: MFC attaches its window objects there) and destroyed
+ * (HCBT_DESTROYWND); the others are accepted and never called. A window
+ * region (SetWindowRgn) is
  * kept for GetWindowRgn and hit testing.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -191,6 +194,7 @@ static struct hook {
 #define HOOK_H(i) ((HHOOK)(u32)(0x6800 + (i)))
 int callwnd_hooks;              /* WH_CALLWNDPROC hooks set, for msg.c */
 static int queue_hooks;         /* WH_KEYBOARD and WH_GETMESSAGE hooks set */
+static int cbt_hooks;           /* WH_CBT hooks set */
 #define QUEUE_HOOK(id) ((id) == WH_KEYBOARD || (id) == WH_GETMESSAGE)
 
 EXPORT HHOOK WINAPI SetWindowsHookExA(int id, HOOKPROC fn, HINSTANCE mod, DWORD tid)
@@ -207,6 +211,7 @@ EXPORT HHOOK WINAPI SetWindowsHookExA(int id, HOOKPROC fn, HINSTANCE mod, DWORD 
             hooks[i].pid = ME();
             callwnd_hooks += id == WH_CALLWNDPROC;
             queue_hooks += QUEUE_HOOK(id);
+            cbt_hooks += id == WH_CBT;
             return HOOK_H(i);
         }
     SetLastError(ERROR_NOT_ENOUGH_MEMORY);
@@ -222,6 +227,7 @@ EXPORT BOOL WINAPI UnhookWindowsHookEx(HHOOK h)
         return FALSE;
     callwnd_hooks -= hooks[i].id == WH_CALLWNDPROC;
     queue_hooks -= QUEUE_HOOK(hooks[i].id);
+    cbt_hooks -= hooks[i].id == WH_CBT;
     hooks[i].fn = NULL;
     return TRUE;
 }
@@ -232,6 +238,7 @@ EXPORT BOOL WINAPI UnhookWindowsHook(int id, HOOKPROC fn)
         if (hooks[i].fn == fn && hooks[i].id == id && hooks[i].tid == MET()) {
             callwnd_hooks -= id == WH_CALLWNDPROC;
             queue_hooks -= QUEUE_HOOK(id);
+            cbt_hooks -= id == WH_CBT;
             hooks[i].fn = NULL;
             return TRUE;
         }
@@ -308,8 +315,18 @@ void hooks_thread_end(DWORD pid, DWORD tid)
         if (hooks[i].fn && (tid ? hooks[i].tid == tid : hooks[i].pid == pid)) {
             callwnd_hooks -= hooks[i].id == WH_CALLWNDPROC;
             queue_hooks -= QUEUE_HOOK(hooks[i].id);
+            cbt_hooks -= hooks[i].id == WH_CBT;
             hooks[i].fn = NULL;
         }
+}
+
+/* wnd.c: a CBT event; nonzero means the hook forbids it */
+LRESULT hooks_cbt(int code, WPARAM wp, LPARAM lp)
+{
+    if (!cbt_hooks)
+        return 0;
+    int i = hook_next(WH_CBT, -1);
+    return i >= 0 ? hook_call(i, code, wp, lp) : 0;
 }
 
 /* ---------------------------------------------------- window regions */

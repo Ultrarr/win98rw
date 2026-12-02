@@ -61,6 +61,7 @@ int accel_copy(int dx, int dy, int sx, int sy, int w, int h);   /* screen to scr
  * cur_load takes them, its top left at (x, y); 0: draw it yourself */
 int accel_cursor(const u8 *andm, const u8 *xorm, int x, int y, int show);
 void accel_cursor_lost(void);                /* a mode was set: load it again */
+int accel_set_start(DWORD off);              /* 0: use VBE 4F07 */
 struct pci_dev {
     int bus, dev, fn;
     u16 vendor, device;
@@ -92,6 +93,10 @@ struct accel_ops {
      * the card's memory and inside the chip's limits it set in the
      * w98rw_accel), NULL hides it; 0 if it cannot show it in this mode */
     int (*ovl_set)(const struct w98rw_ovl *o);
+    /* optional, the display start (DirectDraw's flips): the byte offset of
+     * the first pixel shown, a multiple of the mode's pitch; 0 if the chip
+     * cannot start there (the VBE call is tried then) */
+    int (*set_start)(DWORD off);
 };
 int cirrus_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
 int radeon_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
