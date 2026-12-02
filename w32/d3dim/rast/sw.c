@@ -1069,6 +1069,7 @@ void sw_init(void)
     force_generic = n == 7 && v[0] == 'g';
     if (force_generic)
         TRACE("specialised pixel loops off (W98RW_D3DSPAN)\n");
+    span_init();
     sw_rgb.caps.deviceGUID = IID_IDirect3DRGBDevice;
     sw_mmx.caps.deviceGUID = IID_IDirect3DMMXDevice;
     sw_ramp.caps.deviceGUID = IID_IDirect3DRampDevice;

@@ -41,6 +41,8 @@ struct swtex {
     int alpha;                          /* some texel is not opaque */
     int keyed;                          /* converted with the colour key */
     int skip;                           /* top levels left out (SetLOD of a managed texture) */
+    WORD *mem16;                        /* the levels in a 16-bit target's format, or NULL */
+    int fmt16;                          /* what mem16 holds: 0 nothing yet, 1 565, 2 555 */
     DWORD used;                         /* sw_tick when last drawn with */
 };
 
@@ -145,6 +147,7 @@ struct swctx {
     int fast;                           /* span is a specialised loop */
     span_fn span_white;                 /* the loop for white triangles (texture alone), or NULL */
     int fp_zless, fp_amode, fp_amin;    /* its parameters (span.c) */
+    const WORD *tex16;                  /* stage 0's texture in the target's format (span.c) */
     int ok;                             /* drawable (target known and not lost) */
     struct pal8 *pal;                   /* for an 8-bit target (allocated when first needed) */
 };
@@ -154,6 +157,7 @@ struct swctx {
  * NULL if the format is unknown */
 struct swtex *tex_get(struct swsurf *s, int usekey);
 void tex_drop(struct swtex *t);
+const WORD *tex_get16(struct swtex *t, int f555);  /* the levels as 565 or 555, NULL if no memory */
 extern DWORD sw_tick;                   /* counts validations: textures used now have used == sw_tick */
 extern unsigned sw_texbytes;            /* converted texels held, in bytes */
 void sw_room(unsigned bytes, const struct swtex *keep);
@@ -171,6 +175,7 @@ static inline float log2_approx(float f)
 /* span.c */
 void span_generic(struct span *s);
 span_fn span_pick(struct swctx *c, int *fast);
+void span_init(void);                   /* once, before the first span */
 void pixel_write(struct swctx *c, BYTE *p, const int col[4]);
 DWORD pack_color(const struct target *t, DWORD argb);
 DWORD z_value(const struct swctx *c, DWORD z30);
