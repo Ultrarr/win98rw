@@ -370,7 +370,7 @@ event queries, `AUTOGENMIPMAP`, `StretchRect` and the other surface
 copies. Vertex shaders 1.1 (D3D8) and 2.0 (D3D9, with loops and branches)
 run in a validating parser and an x87 interpreter (no SSE path yet), at
 about 80% of fixed function speed in QEMU. Caps are honest: no hardware
-T&L, PS 0, no cube or volume textures. `D3D8TEST` (on `test.img`) and
+T&L, PS 0, no cube or volume textures. `D3D8TEST` (on `hd.img`) and
 `D3D9TEST` (on `hd.img`) in CI. Still to do: pixel shaders on the
 software device, an SSE path for shaders, hardware vertex processing
 with DX-7's drivers, Wine's d3d8/d3d9 tests once DX-1 has the harness,
