@@ -107,7 +107,8 @@ server DLL loaded once per process, `CoFreeUnusedLibraries` with
 process has called `CoInitialize` (one implicit apartment); the last
 `CoUninitialize` frees only the servers that say they can go; there are no
 local (EXE) servers. `COMTEST` with its server `COMTDLL.DLL` checks it in
-CI.
+CI (from `C:\COM` on the test run's hard disk, with `DSETUP.DLL` and the
+DirectPlay DLLs).
 
 Identity ([files.md](files.md)): the reference image's DirectX files,
 versions and registry keys are recorded there. `w32/directx/DIRECTX.INF`
@@ -446,11 +447,12 @@ D3DX9 redistributables and DX8 games on the laptops.
 Status (video, 2026-12-01): Video for Windows first, see
 [video.md](video.md). `MSVFW32.DLL` (70000000h: the compression manager
 with codec DLLs from `[drivers32]`, DrawDib, our Cinepak, Microsoft
-Video 1 and RLE decompressors, bit-exact with FFmpeg's) and `AVIFIL32.DLL`
-(70200000h: AVI files, streams, IGetFrame) work; `AVITEST` in CI. Next:
-`MSACM32.DLL` (IMA and MS ADPCM), the MCI `avivideo` driver and `MCIWnd`,
-then `QUARTZ.DLL` and `AMSTREAM.DLL` once COM activation is in (bases
-70400000h, 70800000h, 70C00000h), MPEG-1 later.
+Video 1 and RLE decompressors, bit-exact with FFmpeg's, and MCIWnd),
+`AVIFIL32.DLL` (70200000h: AVI files, streams, IGetFrame), `MSACM32.DLL`
+(70400000h: PCM conversion, IMA and MS ADPCM decoding) and the MCI
+`avivideo` driver `MCIAVI32.DLL` (70600000h) work; `AVITEST` in CI.
+Next: `QUARTZ.DLL` and `AMSTREAM.DLL` on the COM activation now in OLE32
+(bases 70800000h, 70C00000h), MPEG-1 later.
 
 ## Stage DX-10: hosting native Windows 98 drivers (XL, a decision)
 

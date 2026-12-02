@@ -1,7 +1,8 @@
-/* MCI with one device type, the MIDI sequencer: Standard MIDI Files
- * (format 0 and 1, and RIFF RMID) played through a MIDI stream
- * (mstream.c) on the MIDI mapper, by mciSendCommand and mciSendString.
- * Other device types (CD audio, wave audio, video) are not installed.
+/* MCI: mciSendCommand and mciSendString, and the device type WINMM has
+ * built in, the MIDI sequencer: Standard MIDI Files (format 0 and 1, and
+ * RIFF RMID) played through a MIDI stream (mstream.c) on the MIDI mapper.
+ * Other device types go to installable MCI drivers (mcidrv.c; "avivideo"
+ * is our MCIAVI32.DLL); CD audio and wave audio are not installed.
  *
  * A file is read whole into the process's heap; its tracks are merged by
  * time, and a play builds one stream buffer from the position to the end:
@@ -13,6 +14,8 @@
  * (song pointer as the time format of PPQN files).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
+#include <digitalv.h>
+#include "mci.h"
 
 #define MAX_MCI 4
 enum { E_SHORT, E_TEMPO, E_SYSEX };
@@ -447,6 +450,7 @@ void mci_process_end(DWORD pid)
     for (int i = 0; i < MAX_MCI; i++)
         if (seq[i].id && seq[i].pid == pid)
             seq[i].id = 0;              /* the heap and the stream go with the process */
+    mcidrv_process_end(pid);
 }
 
 /* ------------------------------------------------------- the commands */
@@ -510,16 +514,33 @@ static MCIERROR do_close(struct seq *s, DWORD f, DWORD_PTR cb)
     return 0;
 }
 
+static MCIDEVICEID by_name(const char *n);
+
 static MCIERROR cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p)
 {
-    if (m == MCI_OPEN)
-        return do_open(f, (MCI_OPEN_PARMSA *)p);
+    if (m == MCI_OPEN) {
+        MCI_OPEN_PARMSA *o = (MCI_OPEN_PARMSA *)p;
+        char type[64];
+        if (!o)
+            return MCIERR_NULL_PARAMETER_BLOCK;
+        mci_open_type(f, o, type, sizeof type);
+        if (!type[0])
+            return f & MCI_OPEN_TYPE ? MCIERR_DEVICE_NOT_INSTALLED : MCIERR_EXTENSION_NOT_FOUND;
+        if (f & MCI_OPEN_ALIAS && o->lpstrAlias && by_name(o->lpstrAlias))
+            return MCIERR_DUPLICATE_ALIAS;
+        if (!stricmp_(type, "sequencer"))
+            return do_open(f, o);
+        return mcidrv_open(f, o, type);
+    }
     if (m == MCI_CLOSE && id == MCI_ALL_DEVICE_ID) {
         for (int i = 0; i < MAX_MCI; i++)
             if (seq[i].id && seq[i].pid == me())
                 do_close(&seq[i], 0, 0);
+        mcidrv_close_all();
         return 0;
     }
+    if (mcidrv_owns(id))
+        return mcidrv_cmd(id, m, f, p, 0);
     struct seq *s = dev(id);
     if (!s)
         return MCIERR_INVALID_DEVICE_ID;
@@ -672,12 +693,16 @@ EXPORT MCIERROR WINAPI mciSendCommandA(MCIDEVICEID id, UINT m, DWORD_PTR f, DWOR
 /* the strings of MCI_OPEN and MCI_INFO are wide; the rest is the same */
 EXPORT MCIERROR WINAPI mciSendCommandW(MCIDEVICEID id, UINT m, DWORD_PTR f, DWORD_PTR p)
 {
+    if (m != MCI_OPEN && mcidrv_owns(id))
+        return mcidrv_cmd(id, m, (DWORD)f, p, 1);
     if (m == MCI_OPEN && p) {
-        MCI_OPEN_PARMSW *w = (MCI_OPEN_PARMSW *)p;
+        MCI_DGV_OPEN_PARMSW *w = (MCI_DGV_OPEN_PARMSW *)p;
         char type[64], el[MAX_PATH], al[64];
-        MCI_OPEN_PARMSA a = { w->dwCallback, 0, NULL, NULL, NULL };
+        MCI_DGV_OPEN_PARMSA a = { w->dwCallback, 0, NULL, NULL, NULL, 0, NULL };
+        if (f & (MCI_DGV_OPEN_WS | MCI_DGV_OPEN_PARENT))
+            a.dwStyle = w->dwStyle, a.hWndParent = w->hWndParent;
         if (f & MCI_OPEN_TYPE_ID)
-            a.lpstrDeviceType = (LPCSTR)w->lpstrDeviceType;
+            a.lpstrDeviceType = (LPSTR)w->lpstrDeviceType;
         else if (w->lpstrDeviceType)
             ansi_from(type, w->lpstrDeviceType, sizeof type), a.lpstrDeviceType = type;
         if (w->lpstrElementName)
@@ -735,6 +760,14 @@ static u32 tokens(char *s, char **t, u32 max)
     return n;
 }
 
+static int dot(const char *s)
+{
+    for (; *s; s++)
+        if (*s == '.' || *s == '\\')
+            return 1;
+    return 0;
+}
+
 static int number(const char *s, DWORD *v)
 {
     u32 r = 0;
@@ -754,7 +787,7 @@ static MCIDEVICEID by_name(const char *n)
     for (int i = 0; i < MAX_MCI; i++)
         if (seq[i].id && seq[i].pid == me() && (eq(seq[i].alias, n) || eq(seq[i].file, n)))
             return seq[i].id;
-    return 0;
+    return mcidrv_by_name(n);
 }
 
 EXPORT MCIDEVICEID WINAPI mciGetDeviceIDA(LPCSTR n)
@@ -795,7 +828,7 @@ EXPORT MCIERROR WINAPI mciSendStringA(LPCSTR cmdline, LPSTR ret, UINT rn, HWND c
     if (n < 2)
         return n ? MCIERR_MISSING_DEVICE_NAME : MCIERR_MISSING_COMMAND_STRING;
     DWORD f = 0;
-    char out[64] = "";
+    char out[MAX_PATH] = "";
     for (u32 i = 2; i < n; i++) {       /* wait and notify go anywhere */
         if (eq(t[i], "wait"))
             f |= MCI_WAIT, t[i] = "";
@@ -804,7 +837,7 @@ EXPORT MCIERROR WINAPI mciSendStringA(LPCSTR cmdline, LPSTR ret, UINT rn, HWND c
     }
     MCIERROR r;
     if (eq(t[0], "open")) {
-        MCI_OPEN_PARMSA o = { (DWORD_PTR)cbw, 0, NULL, NULL, NULL };
+        MCI_DGV_OPEN_PARMSA o = { (DWORD_PTR)cbw, 0, NULL, NULL, NULL, 0, NULL };
         char *bang = NULL;
         for (char *p = t[1]; *p; p++)
             if (*p == '!')
@@ -814,7 +847,7 @@ EXPORT MCIERROR WINAPI mciSendStringA(LPCSTR cmdline, LPSTR ret, UINT rn, HWND c
             o.lpstrDeviceType = t[1];
             o.lpstrElementName = bang + 1;
             f |= MCI_OPEN_TYPE | MCI_OPEN_ELEMENT;
-        } else if (eq(t[1], "sequencer")) {
+        } else if (!dot(t[1])) {        /* a device type: "open avivideo" */
             o.lpstrDeviceType = t[1];
             f |= MCI_OPEN_TYPE;
         } else {
@@ -826,6 +859,17 @@ EXPORT MCIERROR WINAPI mciSendStringA(LPCSTR cmdline, LPSTR ret, UINT rn, HWND c
                 o.lpstrDeviceType = t[++i], f |= MCI_OPEN_TYPE;
             else if (eq(t[i], "alias"))
                 o.lpstrAlias = t[++i], f |= MCI_OPEN_ALIAS;
+            else if (eq(t[i], "style")) {
+                DWORD v;
+                const char *w = t[++i];
+                o.dwStyle = eq(w, "child") ? WS_CHILD : eq(w, "popup") ? WS_POPUP : eq(w, "overlapped") ? WS_OVERLAPPEDWINDOW
+                          : number(w, &v) ? v : 0;
+                f |= MCI_DGV_OPEN_WS;
+            } else if (eq(t[i], "parent")) {
+                DWORD v;
+                if (number(t[++i], &v))
+                    o.hWndParent = (HWND)(DWORD_PTR)v, f |= MCI_DGV_OPEN_PARENT;
+            }
         }
         r = cmd(0, MCI_OPEN, f, (DWORD_PTR)&o);
         if (!r)
@@ -835,7 +879,9 @@ EXPORT MCIERROR WINAPI mciSendStringA(LPCSTR cmdline, LPSTR ret, UINT rn, HWND c
         if (!id)
             return MCIERR_INVALID_DEVICE_NAME;
         const char *c = t[0];
-        if (eq(c, "close")) {
+        if (mcidrv_owns(id)) {
+            r = mcidrv_string(id, t, n, f, out, sizeof out, cbw);
+        } else if (eq(c, "close")) {
             MCI_GENERIC_PARMS g = { (DWORD_PTR)cbw };
             r = cmd(id, MCI_CLOSE, f, (DWORD_PTR)&g);
         } else if (id == MCI_ALL_DEVICE_ID) {
@@ -982,6 +1028,12 @@ EXPORT BOOL WINAPI mciGetErrorStringA(MCIERROR e, LPSTR b, UINT n)
         { MCIERR_SEQ_PORT_INUSE, "The MIDI device is in use." },
         { MCIERR_SEQ_NOMIDIPRESENT, "There is no MIDI device." },
         { MCIERR_OUT_OF_MEMORY, "Out of memory." },
+        { MCIERR_EXTENSION_NOT_FOUND, "No device type is known for this file extension." },
+        { MCIERR_BAD_CONSTANT, "The command has a word the device does not know." },
+        { MCIERR_BAD_INTEGER, "The command needs a number here." },
+        { MCIERR_MISSING_DEVICE_NAME, "The command needs a device name." },
+        { MCIERR_CANNOT_USE_ALL, "This command cannot be sent to all devices." },
+        { MCIERR_NULL_PARAMETER_BLOCK, "The parameter block is missing." },
     };
     if (!b || !n)
         return FALSE;
