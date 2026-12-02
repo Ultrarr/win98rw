@@ -118,6 +118,16 @@ jobs:
           path: ${{ matrix.dir }}/bench/
           if-no-files-found: warn
 
+      # The system disk alone, for a CF/SD card (docs/TESTING.md, "The
+      # system disk"): a small download, as the 120 MiB image is mostly empty
+      - name: Upload the system disk
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: win98rw-system${{ matrix.suffix }}
+          path: ${{ matrix.dir }}/system.img
+          if-no-files-found: warn
+
       - name: Upload images and logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -140,6 +150,7 @@ jobs:
             ${{ matrix.dir }}/DINPUT.DLL
             ${{ matrix.dir }}/DINPUT8.DLL
             ${{ matrix.dir }}/DITEST.EXE
+            ${{ matrix.dir }}/system.img
             ${{ matrix.dir }}/interactive.img
             ${{ matrix.dir }}/input.img
             ${{ matrix.dir }}/test.img

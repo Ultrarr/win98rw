@@ -172,7 +172,7 @@ with these packages and compilers in `PATH`.
 |---|---|
 | `all` (default) | all programs and floppy images; `CPU=pmmx` or `CPU=p2` for the Pentium MMX or Pentium II/Crusoe build in `build/pmmx/` or `build/p2/` ([BUILD.md](BUILD.md)); every target takes `CPU=` |
 | `cpus` | `images` of all three CPU builds |
-| `images` | `build/test.img`, `build/interactive.img`, `build/sound.img`, `build/rec.img`, `build/input.img`, `build/bench.img` with `build/bench-hd.img`, and the `build/hd.img` hard disk (`scripts/mkimages.sh`) |
+| `images` | `build/test.img`, `build/interactive.img`, `build/sound.img`, `build/rec.img`, `build/input.img`, `build/bench.img` with `build/bench-hd.img`, and the `build/hd.img` hard disk (`scripts/mkimages.sh`); the `build/system.img` system disk (`scripts/mksystem.sh`) |
 | `test` | `all` + `hosttest` + running `test.img` in QEMU (`scripts/test-qemu.sh`) |
 | `hosttest` | unit tests on the host under ASan/UBSan |
 | `dxlog` | the DirectX call logger in `build/dxlog/` (`tools/dxlog/`, [directx/dxlog.md](directx/dxlog.md)): `DDRAW`, `DSOUND`, `DINPUT`, `DINPUT8` that log a program's calls and pass them on, to put next to a game |
@@ -258,16 +258,23 @@ ALSA's file plugin, when QEMU has ALSA.
 `interactive.img` is the same floppy for people: without `/T`, the DOS
 tests one by one, then
 `SNDTEST`, `DSTEST`, `DXTEST` and `SHELL`. What only the automatic tests
-need or what does not depend on the hardware does not fit on 1.44 MB and
-is on `test.img` only: `W32TEST`, `GUITEST`, `NLSTEST`, `CRTTEST`, `CONTEST`, `DOSWTEST`,
+need or what does not depend on the hardware was left off it while it was
+a 1.44 MB floppy (it is 2.88 MB now) and is on `test.img` only: `W32TEST`, `GUITEST`, `NLSTEST`, `CRTTEST`, `CONTEST`, `DOSWTEST`,
 `REGTEST`, `APPTEST`, `DXTEST`, `W16TEST` with `W16HOST.DLL`, `D3DTEST` with
 `D3DIM.DLL`, `DITEST` with `DINPUT.DLL` and `DINPUT8.DLL` (also on `input.img`, a
-1.44 MB floppy that starts `DITEST` and the control panel's game
+2.88 MB floppy that starts `DITEST` and the control panel's game
 controllers page for 86Box and the laptops), `AVITEST` with
 `MSVFW32.DLL`, `AVIFIL32.DLL`, `MSACM32.DLL`, `MCIAVI32.DLL`, `MPGFILE.DLL` and its videos, `QZTEST` with `QUARTZ.DLL` and `AMSTREAM.DLL`, `RECTEST`, the DLLs for
 Winamp and IrfanView (`COMCTL32` …
 `WINSPOOL.DRV`) and the 1252 and 437 fonts. Plus `NEWVM.COM` and
 `FM.EXE`. How to use it: [TESTING.md](TESTING.md).
+
+`system.img` is the system disk for real hardware (`scripts/mksystem.sh`):
+an MBR (`loader/mbr.asm`) and one FAT16 partition with FreeDOS, the whole
+system in `C:\WINDOWS` and the tests for laptops in `C:\TESTS`; it boots
+straight into the shell. `scripts/test-qemu.sh` boots it as the primary
+IDE disk (`system-*` runs, `scripts/sysboot.py` waits for the shell and
+takes a screenshot). See [TESTING.md](TESTING.md#the-system-disk).
 
 `bench.img` only starts DOS; `W98RW`, the shell and `W32PROBE /B` run
 from `bench-hd.img` ([BENCH.md](BENCH.md)).

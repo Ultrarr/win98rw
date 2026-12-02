@@ -68,8 +68,8 @@ by default), NASM 3.02 and QEMU 11.1 for the tests.
 
 `make test` builds FreeDOS from
 [freedos-libretto](https://github.com/RabbitRu/freedos-libretto), the
-loader, the kernel, the Win32 part and the programs, makes two boot
-floppies and a test hard disk in `build/`, and runs `test.img` (with the
+loader, the kernel, the Win32 part and the programs, makes the boot
+floppies, a test hard disk and the system disk (`system.img`) in `build/`, and runs `test.img` (with the
 IDE disk) in QEMU in three configurations: 486/20 MiB, Pentium MMX/32 MiB,
 Pentium III/64 MiB. `make hosttest` separately runs the unit tests of the
 registry, INI and driver installer on the host. What each test checks:
@@ -89,8 +89,10 @@ refuses a CPU older than its build ([docs/BUILD.md](docs/BUILD.md)).
 GitHub Actions does both for each of the three builds on every push and
 PR, publishes the floppies as the `win98rw-images` artifact (486 build),
 `win98rw-images-pmmx` and `win98rw-images-p2`, and shows the speed tables
-in the run summary. How to try them in 86Box and on a real laptop:
-[docs/TESTING.md](docs/TESTING.md).
+in the run summary. For a real laptop, `win98rw-system` (and `-pmmx`,
+`-p2`) holds `system.img`, a disk image to write to a CF or SD card in an
+IDE adapter: it boots straight into the desktop, no install step. How to
+try them in 86Box and on a real laptop: [docs/TESTING.md](docs/TESTING.md).
 
 ## Rules
 
