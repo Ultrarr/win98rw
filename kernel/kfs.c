@@ -1,0 +1,2056 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * The kernel's own disks (docs/cleanroom/disk.md).
+ *
+ * At boot the kernel finds the IDE/ATA hard disks (ata.c), tells which BIOS
+ * unit each one is (the loader read sector 0 of each BIOS disk), reads the
+ * partition tables and mounts the FAT volumes (fat.c) whose serial number
+ * matches a DOS drive letter. From then on the kernel serves those drives
+ * itself, through one disk cache (bcache.c):
+ *
+ *  - DOS programs, in every VM: the drives become redirected drives of
+ *    DOS, as a network redirector makes them (the CDS gets the network
+ *    bit, kept with the physical one, as an installable file system). DOS
+ *    keeps its handles, PSPs, FCBs and program loading, and calls INT 2Fh
+ *    AH=11h for every operation on a file of those drives, which ends here
+ *    (kfs_int2f, reached through the INT 2Fh hook of xms.c). No VM is
+ *    switched and no BIOS call made.
+ *  - Win32 programs: KERNEL32 calls the vendor API 420h-42Fh with full
+ *    paths and its own handles (kfs_vendor_call), without DOS at all.
+ *  - INT 13h for the BIOS units of these disks, INT 25h for their drives:
+ *    served from the same cache, so a program that reads sectors sees what
+ *    the file system wrote. Writing sectors of a mounted volume is refused
+ *    (as Windows 98 refuses it without a volume lock); writing other
+ *    sectors goes through the cache.
+ *  - A DOS program that locks a volume (INT 21h AX=440Dh CX=084Ah/084Bh,
+ *    as disk tools do under Windows 98) gets it to itself: the kernel
+ *    writes everything out and DOS's own FAT code has the drive until the
+ *    last unlock (see "volume locks" below).
+ *
+ * DOS wrote out and dropped its own buffers before the kernel started
+ * (the loader, INT 21h AH=0Dh), and never reads those drives again, so
+ * the two never hold different copies of a sector. The same file opened
+ * by DOS and Win32 programs is one file node here: one size, one cluster
+ * chain. Changes reach the disk about a second after they are made (a
+ * little at each timer tick), on a commit, and when the cache needs room;
+ * a program that writes a lot writes its share as it goes.
+ *
+ * SET W98RW_DISK=BIOS before W98RW leaves the disks with DOS and the BIOS
+ * as before. */
+#include "kernel.h"
+#include "bootinfo.h"
+#include "vmmint.h"
+#include "kfs.h"
+
+extern u8 kfs_upcase[128];
+static u8 drv_vol[26];              /* drive -> vols index + 1 */
+static u32 kfs_on;
+static u16 old13_seg, old13_off, old25_seg, old25_off, old26_seg, old26_off;
+static u32 cds_lin;                 /* DOS current directory structures */
+static u32 ncds;
+
+#define LIN(seg, off) (((u32)(u16)(seg) << 4) + (u16)(off))
+static uptr V(u32 a) { LAUNDER(a); return a; }   /* V86 memory of the running VM */
+
+struct vol *kfs_vol(u32 drive)
+{
+    return drive < 26 && drv_vol[drive] && !vols[drv_vol[drive] - 1].locked ? &vols[drv_vol[drive] - 1] : NULL;
+}
+
+/* ---------------------------------------------------------------- clock */
+
+static u32 clock_base;              /* seconds since 1980-01-01 at clock_ms */
+static u32 clock_ms;
+
+static u32 bcd(u8 v, int binary) { return binary ? v : (v >> 4) * 10 + (v & 15); }
+static u8 cmos(u8 r) { outb(0x70, (u8)(0x80 | r)); return inb(0x71); }
+
+static u32 days_from_civil(u32 y, u32 m, u32 d)    /* days since 1980-01-01 */
+{
+    u32 n = 0;
+    static const u8 md[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    for (u32 i = 1980; i < y; i++)
+        n += (i % 4 == 0 && (i % 100 != 0 || i % 400 == 0)) ? 366 : 365;
+    for (u32 i = 1; i < m; i++)
+        n += md[i - 1] + (i == 2 && y % 4 == 0 && (y % 100 != 0 || y % 400 == 0));
+    return n + d - 1;
+}
+
+static void clock_init(void)
+{
+    for (u32 i = 0; i < 100000 && (cmos(0x0A) & 0x80); i++)
+        ;
+    u8 b = cmos(0x0B);
+    int bin = b & 4;
+    u32 s = bcd(cmos(0), bin), mi = bcd(cmos(2), bin), hr = cmos(4);
+    int pm = !(b & 2) && (hr & 0x80);
+    hr = bcd(hr & 0x7F, bin);
+    if (!(b & 2)) {
+        hr %= 12;
+        if (pm)
+            hr += 12;
+    }
+    u32 d = bcd(cmos(7), bin), mo = bcd(cmos(8), bin), y = bcd(cmos(9), bin), c = bcd(cmos(0x32), bin);
+    y += (c >= 19 && c <= 21) ? c * 100 : (y < 80 ? 2000 : 1900);
+    outb(0x70, 0x0D);               /* NMI back on, index on a harmless register */
+    if (y < 1980 || y > 2107 || !mo || mo > 12 || !d || d > 31 || hr > 23 || mi > 59 || s > 59) {
+        y = 2026, mo = 1, d = 1, hr = mi = s = 0;
+    }
+    clock_base = days_from_civil(y, mo, d) * 86400 + hr * 3600 + mi * 60 + s;
+    clock_ms = vtd_ms();
+}
+
+void fat_stamp(u16 *date, u16 *time)
+{
+    u32 t = clock_base + (vtd_ms() - clock_ms) / 1000, days = t / 86400, sec = t % 86400;
+    u32 y = 1980;
+    for (;;) {
+        u32 n = (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) ? 366 : 365;
+        if (days < n)
+            break;
+        days -= n;
+        y++;
+    }
+    static const u8 md[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    u32 m = 1;
+    for (; m < 12; m++) {
+        u32 n = md[m - 1] + (m == 2 && y % 4 == 0 && (y % 100 != 0 || y % 400 == 0));
+        if (days < n)
+            break;
+        days -= n;
+    }
+    *date = (u16)((y - 1980) << 9 | m << 5 | (days + 1));
+    *time = (u16)((sec / 3600) << 11 | (sec / 60 % 60) << 5 | (sec % 60) / 2);
+}
+
+/* ---------------------------------------------------------- file nodes */
+
+/* One node for each open file, whoever opened it: DOS (an SFT entry points
+ * to it) or Win32 (a kernel handle does). */
+#define MAX_NODES 128
+#define F_DIRTY 1                   /* the directory entry must be written */
+#define F_STAMP 2                   /* date and time set by the program */
+struct fnode {
+    u8 used, vol, attr, flags;
+    u16 refs;
+    u16 date, time;
+    struct dpos pos;
+    u32 first, size;
+    u32 ck, cc;                     /* the ck-th cluster of the chain is cc (0: none known) */
+};
+static struct fnode nodes[MAX_NODES];
+
+static struct fnode *node_find(u32 vi, const struct dpos *p)
+{
+    for (u32 i = 0; i < MAX_NODES; i++)
+        if (nodes[i].used && nodes[i].vol == vi && nodes[i].pos.sec == p->sec && nodes[i].pos.off == p->off)
+            return &nodes[i];
+    return NULL;
+}
+
+static struct fnode *node_get(u32 vi, const struct dpos *p, const struct dirent *e)
+{
+    struct fnode *f = node_find(vi, p);
+    if (f) {
+        f->refs++;
+        return f;
+    }
+    for (u32 i = 0; i < MAX_NODES; i++)
+        if (!nodes[i].used) {
+            f = &nodes[i];
+            memset(f, 0, sizeof *f);
+            f->used = 1;
+            f->refs = 1;
+            f->vol = (u8)vi;
+            f->pos = *p;
+            f->attr = e->attr;
+            f->first = dent_clus(e, &vols[vi]);
+            f->size = e->size;
+            f->date = e->date;
+            f->time = e->time;
+            return f;
+        }
+    return NULL;
+}
+
+/* the node's size, attributes, clusters and time into its directory entry */
+static int node_sync(struct fnode *f)
+{
+    if (!(f->flags & F_DIRTY))
+        return 0;
+    struct vol *v = &vols[f->vol];
+    struct dirent e;
+    if (fat_get_dirent(v, &f->pos, &e))
+        return E_GEN;
+    e.size = f->size;
+    e.lo = (u16)f->first;
+    e.hi = v->type == 32 ? (u16)(f->first >> 16) : 0;
+    e.attr = f->attr;
+    if (f->flags & F_STAMP) {
+        e.date = f->date;
+        e.time = f->time;
+    } else {
+        fat_stamp(&e.date, &e.time);
+        f->date = e.date;
+        f->time = e.time;
+    }
+    e.adate = e.date;
+    f->flags &= (u8)~F_DIRTY;
+    return fat_put_dirent(v, &f->pos, &e);
+}
+
+static void node_put(struct fnode *f)
+{
+    if (!f || !f->used)
+        return;
+    if (--f->refs)
+        return;
+    node_sync(f);
+    f->used = 0;
+}
+
+static void sync_all(void)
+{
+    for (u32 i = 0; i < MAX_NODES; i++)
+        if (nodes[i].used)
+            node_sync(&nodes[i]);
+    for (u32 i = 0; i < nvols; i++)
+        fat_flush_info(&vols[i]);
+}
+
+#define RUN_TICK 64                 /* at most this many sectors per tick */
+
+static void flush_all(void)
+{
+    sync_all();
+    bc_flush(-1);
+}
+
+/* IRQ 0: a second after the first change the cache goes out, a little
+ * at each tick (about 2 ms of writing), so that the clock, the sound and
+ * the programs do not wait for the whole of it */
+void kfs_timer(void)
+{
+    if (!kfs_on)
+        return;
+    if (bc_dirty_age() >= 1000) {
+        sync_all();
+        bc_drain(RUN_TICK, 2);
+    } else if (!bc_dirty_count()) {
+        for (u32 i = 0; i < MAX_NODES; i++)
+            if (nodes[i].used && (nodes[i].flags & F_DIRTY)) {
+                sync_all();         /* the entry changes, the cache then waits its second */
+                break;
+            }
+    }
+}
+
+/* after a program wrote n bytes: once half the cache waits to be written,
+ * the writer pays for its share of the writing, and the cache never fills
+ * up with changes (which would make one long write of all of them) */
+static void write_paced(u32 n)
+{
+    if (bc_dirty_count() > bc_capacity() / 2)
+        bc_drain(n / 512 + 8, ~0u);
+}
+
+/* ------------------------------------------------------------ file data */
+
+static u32 cshift(const struct vol *v) { return 9 + v->shift; }
+
+/* the k-th cluster of f's chain, 0 if the chain is shorter */
+static u32 node_clus(struct fnode *f, u32 k)
+{
+    struct vol *v = &vols[f->vol];
+    if (!f->first)
+        return 0;
+    u32 c = f->first, i = 0;
+    if (f->cc && f->ck <= k) {
+        c = f->cc;
+        i = f->ck;
+    }
+    for (; i < k; i++) {
+        c = fat_get(v, c);
+        if (fat_is_eoc(v, c))
+            return 0;
+    }
+    f->ck = k;
+    f->cc = c;
+    return c;
+}
+
+static int node_read(struct fnode *f, u32 pos, u8 *buf, u32 n, u32 *done)
+{
+    struct vol *v = &vols[f->vol];
+    u32 cs = cshift(v), csize = 1u << cs;
+    *done = 0;
+    if (pos >= f->size)
+        return 0;
+    if (n > f->size - pos)
+        n = f->size - pos;
+    while (*done < n) {
+        u32 p = pos + *done, k = p >> cs, c = node_clus(f, k);
+        if (!c)
+            return E_GEN;
+        u32 in = p & (csize - 1), avail = csize - in, cc = c;
+        while (avail < n - *done) {         /* the clusters that follow on the disk */
+            u32 nx = fat_get(v, cc);
+            if (nx != cc + 1)
+                break;
+            cc = nx;
+            avail += csize;
+            f->ck = ++k;
+            f->cc = cc;
+        }
+        if (avail > n - *done)
+            avail = n - *done;
+        u32 lba = fat_sector(v, c) + in / 512, so = in % 512;
+        if (so || avail < 512) {
+            u32 m = 512 - so < avail ? 512 - so : avail;
+            struct bcb *b = bc_get(v->dev, lba, (csize - in) / 512);
+            if (!b)
+                return E_GEN;
+            memcpy(buf + *done, b->data + so, m);
+            bc_put(b);
+            *done += m;
+            continue;
+        }
+        u32 ns = avail / 512;
+        if (bc_read(v->dev, lba, ns, buf + *done))
+            return E_GEN;
+        *done += ns * 512;
+    }
+    return 0;
+}
+
+/* f has at least k+1 clusters (new ones are linked on); 0 or E_FULL */
+static int node_grow(struct fnode *f, u32 k)
+{
+    struct vol *v = &vols[f->vol];
+    if (!f->first) {
+        u32 c = fat_alloc(v, 0);
+        if (!c)
+            return E_FULL;
+        f->first = c;
+        f->ck = 0;
+        f->cc = c;
+        f->flags |= F_DIRTY;
+    }
+    u32 c = f->first, i = 0;
+    if (f->cc && f->ck <= k) {
+        c = f->cc;
+        i = f->ck;
+    }
+    for (; i < k; i++) {
+        u32 n = fat_get(v, c);
+        if (fat_is_eoc(v, n)) {
+            n = fat_alloc(v, c);
+            if (!n)
+                return E_FULL;
+        }
+        c = n;
+        f->ck = i + 1;
+        f->cc = c;
+    }
+    return 0;
+}
+
+static u8 zeros[4096];
+
+static int node_write(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done)
+{
+    struct vol *v = &vols[f->vol];
+    u32 cs = cshift(v), csize = 1u << cs;
+    *done = 0;
+    if (!n)
+        return 0;
+    if ((u64)pos + n > 0xFFFFFFFFu)
+        n = 0xFFFFFFFFu - pos;
+    if (pos > f->size) {
+        /* the gap after the end reads as zeros */
+        u32 z = f->size;
+        while (z < pos) {
+            u32 m = pos - z > sizeof zeros ? sizeof zeros : pos - z, w;
+            int k = node_write(f, z, zeros, m, &w);
+            z += w;
+            if (k || w < m)
+                return k ? k : E_FULL;
+        }
+    }
+    u32 old = f->size;
+    while (*done < n) {
+        u32 p = pos + *done, k = p >> cs;
+        if (node_grow(f, k))
+            break;                  /* the disk is full: a short count */
+        u32 c = node_clus(f, k);
+        if (!c)
+            return E_GEN;
+        u32 in = p & (csize - 1), avail = csize - in, cc = c;
+        while (avail < n - *done) {
+            u32 nx = fat_get(v, cc);
+            if (fat_is_eoc(v, nx)) {
+                if (node_grow(f, k + 1))
+                    break;
+                nx = node_clus(f, k + 1);
+            }
+            if (nx != cc + 1)
+                break;
+            cc = nx;
+            avail += csize;
+            k++;
+            f->ck = k;
+            f->cc = cc;
+        }
+        if (avail > n - *done)
+            avail = n - *done;
+        u32 lba = fat_sector(v, c) + in / 512, so = in % 512;
+        if (so || avail < 512) {
+            u32 m = 512 - so < avail ? 512 - so : avail;
+            /* a sector wholly past the old end needs no reading */
+            u32 sstart = p - so;
+            struct bcb *b = sstart >= old ? bc_new(v->dev, lba) : bc_get(v->dev, lba, 0);
+            if (!b)
+                return E_GEN;
+            if (sstart >= old)
+                memset(b->data, 0, 512);
+            memcpy(b->data + so, buf + *done, m);
+            bc_dirty(b);
+            bc_put(b);
+            *done += m;
+        } else {
+            u32 ns = avail / 512;
+            if (bc_write(v->dev, lba, ns, buf + *done))
+                return E_GEN;
+            *done += ns * 512;
+        }
+        if (pos + *done > f->size)
+            f->size = pos + *done;
+    }
+    f->attr |= A_ARC;
+    f->flags = (u8)((f->flags | F_DIRTY) & ~F_STAMP);
+    return 0;
+}
+
+/* the file ends at size: clusters past it go, or zeros fill up to it */
+static int node_truncate(struct fnode *f, u32 size)
+{
+    struct vol *v = &vols[f->vol];
+    if (size > f->size) {
+        u32 w;
+        return node_write(f, size - 1, zeros, 1, &w);
+    }
+    u32 cs = cshift(v);
+    if (!size) {
+        if (f->first && fat_free_chain(v, f->first))
+            return E_GEN;
+        f->first = 0;
+    } else if (f->first) {
+        u32 last = node_clus(f, (size - 1) >> cs);
+        if (last) {
+            u32 n = fat_get(v, last);
+            if (!fat_is_eoc(v, n)) {
+                fat_set(v, last, 0x0FFFFFFF);
+                fat_free_chain(v, n);
+            }
+        }
+    }
+    f->size = size;
+    f->ck = f->cc = 0;
+    f->attr |= A_ARC;
+    f->flags = (u8)((f->flags | F_DIRTY) & ~F_STAMP);
+    return 0;
+}
+
+/* ---------------------------------------------------------------- paths */
+
+struct target {
+    struct vol *v;
+    u32 vi, dir;                    /* the directory the last component is in */
+    struct path p;
+    const u8 *name;                 /* the last component (NULL: the root) */
+};
+
+/* "X:\A\B" (DOS's form of a full path) into the volume, the directory of
+ * the last component and that component */
+static int resolve(const char *full, struct target *t, int wild)
+{
+    u8 d = (u8)full[0];
+    if (d >= 'a' && d <= 'z')
+        d -= 32;
+    if (d < 'A' || d > 'Z' || full[1] != ':' || (full[2] != '\\' && full[2] != '/' && full[2]))
+        return E_PNF;
+    t->v = kfs_vol(d - 'A');
+    if (!t->v)
+        return E_DRIVE;
+    t->vi = (u32)(t->v - vols);
+    int k = fat_parse(full[2] ? full + 3 : "", &t->p, wild);
+    if (k)
+        return k;
+    if (!t->p.n) {
+        t->name = NULL;
+        t->dir = 0;
+        return 0;
+    }
+    t->name = t->p.c[t->p.n - 1];
+    return fat_walk(t->v, &t->p, t->p.n - 1, &t->dir);
+}
+
+/* DOS character devices (CON, NUL, AUX, ...) are names in every directory:
+ * those go to DOS (the caller sees "not ours") */
+static int is_device(const u8 *name)
+{
+    if (!boot.lol_seg)
+        return 0;
+    u32 lol = LIN(boot.lol_seg, boot.lol_off), h = lol + 0x22, guard = 64;
+    while (guard--) {
+        u16 attr = peek16(V(h + 4));
+        if (attr & 0x8000) {
+            u32 i = 0;
+            while (i < 8 && peek8(V(h + 10 + i)) == (name[i] == 0x05 ? 0xE5 : name[i]))
+                i++;
+            if (i == 8)
+                return 1;
+        }
+        u16 off = peek16(V(h)), seg = peek16(V(h + 2));
+        if (off == 0xFFFF)
+            break;
+        h = LIN(seg, off);
+    }
+    return 0;
+}
+
+static int path_device(const char *full)
+{
+    struct path p;
+    return full[0] && full[1] == ':' && !fat_parse(full[2] ? full + 3 : "", &p, 0) && p.n &&
+           is_device(p.c[p.n - 1]);
+}
+
+/* ------------------------------------------------------------- the operations */
+
+/* open or create (DOS's extended open): action low nibble 0 fail, 1 open,
+ * 2 truncate when it exists; high nibble 0 fail, 1 create when it does
+ * not. *taken: 1 opened, 2 created, 3 truncated. */
+static int op_open(const char *full, u32 mode, u32 action, u8 attr, struct fnode **out, u32 *taken)
+{
+    struct target t;
+    int k = resolve(full, &t, 0);
+    if (k)
+        return k == E_NAME ? E_FNF : k;
+    if (!t.name)
+        return E_ACC;
+    struct dirent e;
+    struct dpos pos;
+    k = fat_lookup(t.v, t.dir, t.name, &e, &pos);
+    if (k && k != E_FNF)
+        return k;
+    if (!k) {
+        if (e.attr & (A_DIR | A_VOL))
+            return E_ACC;
+        u32 ex = action & 0x0F;
+        if (!ex)
+            return E_EXISTS;
+        if ((mode & 7) && (e.attr & A_RO))
+            return E_ACC;
+        if (ex == 2 && (e.attr & A_RO))
+            return E_ACC;
+        struct fnode *f = node_get(t.vi, &pos, &e);
+        if (!f)
+            return E_MANY;
+        if (ex == 2) {
+            if ((k = node_truncate(f, 0)) != 0) {
+                node_put(f);
+                return k;
+            }
+            f->attr = (u8)((attr & (A_RO | A_HID | A_SYS)) | A_ARC);
+            *taken = 3;
+        } else
+            *taken = 1;
+        *out = f;
+        return 0;
+    }
+    if ((action & 0xF0) != 0x10)
+        return E_FNF;
+    if (is_device(t.name))
+        return E_ACC;
+    k = fat_create(t.v, t.dir, t.name, (u8)((attr & (A_RO | A_HID | A_SYS)) | A_ARC), 0, &e, &pos);
+    if (k)
+        return k == E_FULL ? E_ACC : k;
+    struct fnode *f = node_get(t.vi, &pos, &e);
+    if (!f)
+        return E_MANY;
+    *out = f;
+    *taken = 2;
+    return 0;
+}
+
+static int op_getattr(const char *full, struct dirent *e)
+{
+    struct target t;
+    int k = resolve(full, &t, 0);
+    if (k)
+        return k == E_NAME ? E_FNF : k;
+    if (!t.name) {
+        memset(e, 0, sizeof *e);
+        e->attr = A_DIR;
+        return 0;
+    }
+    struct dpos pos;
+    k = fat_lookup(t.v, t.dir, t.name, e, &pos);
+    if (k)
+        return k;
+    struct fnode *f = node_find(t.vi, &pos);
+    if (f) {
+        e->size = f->size;
+        e->date = f->date;
+        e->time = f->time;
+        e->attr = f->attr;
+    }
+    return 0;
+}
+
+static int op_setattr(const char *full, u8 attr)
+{
+    struct target t;
+    int k = resolve(full, &t, 0);
+    if (k)
+        return k == E_NAME ? E_FNF : k;
+    if (!t.name || (attr & (A_VOL | 0xC0)))
+        return E_ACC;
+    struct dirent e;
+    struct dpos pos;
+    if ((k = fat_lookup(t.v, t.dir, t.name, &e, &pos)) != 0)
+        return k;
+    if ((attr & A_DIR) && !(e.attr & A_DIR))
+        return E_ACC;
+    e.attr = (u8)((e.attr & A_DIR) | (attr & (A_RO | A_HID | A_SYS | A_ARC)));
+    struct fnode *f = node_find(t.vi, &pos);
+    if (f)
+        f->attr = e.attr;
+    return fat_put_dirent(t.v, &pos, &e);
+}
+
+/* delete: wildcards allowed (FCB delete); open and read-only files are refused */
+static int op_delete(const char *full)
+{
+    struct target t;
+    int k = resolve(full, &t, 1);
+    if (k)
+        return k == E_NAME ? E_FNF : k;
+    if (!t.name)
+        return E_ACC;
+    u32 idx = 0, n = 0, denied = 0;
+    struct dirent e;
+    struct dpos pos;
+    while (!(k = fat_dir_next(t.v, t.dir, &idx, t.name, A_HID | A_SYS, &e, &pos))) {
+        if (e.attr & A_RO || node_find(t.vi, &pos)) {
+            denied = 1;
+            continue;
+        }
+        if ((k = fat_unlink(t.v, &pos, 1)) != 0)
+            return k;
+        n++;
+        if (!fat_wild(t.name))
+            break;
+    }
+    if (k && k != E_NOMORE)
+        return k;
+    return n ? 0 : denied ? E_ACC : E_FNF;
+}
+
+static int op_mkdir(const char *full, int make)
+{
+    struct target t;
+    int k = resolve(full, &t, 0);
+    if (k)
+        return k == E_NAME ? E_PNF : k;
+    if (!t.name)
+        return E_ACC;
+    if (is_device(t.name))
+        return E_ACC;
+    return make ? fat_mkdir(t.v, t.dir, t.name) : fat_rmdir(t.v, t.dir, t.name);
+}
+
+static int op_isdir(const char *full)
+{
+    struct target t;
+    int k = resolve(full, &t, 0);
+    if (k)
+        return k == E_NAME ? E_PNF : k;
+    if (!t.name)
+        return 0;
+    struct dirent e;
+    struct dpos pos;
+    k = fat_lookup(t.v, t.dir, t.name, &e, &pos);
+    if (k)
+        return k == E_FNF ? E_PNF : k;
+    return (e.attr & A_DIR) ? 0 : E_PNF;
+}
+
+static int op_rename(const char *from, const char *to)
+{
+    struct target a, b;
+    int k = resolve(from, &a, 0);
+    if (k)
+        return k == E_NAME ? E_FNF : k;
+    if ((k = resolve(to, &b, 0)) != 0)
+        return k == E_NAME ? E_ACC : k;
+    if (a.v != b.v)
+        return 0x11;                /* not the same device */
+    if (!a.name || !b.name || is_device(b.name))
+        return E_ACC;
+    struct dirent e;
+    struct dpos pos;
+    if ((k = fat_lookup(a.v, a.dir, a.name, &e, &pos)) != 0)
+        return k;
+    if (node_find(a.vi, &pos))
+        return E_ACC;               /* open: refused, as SHARE refuses it */
+    return fat_rename(a.v, a.dir, a.name, b.dir, b.name);
+}
+
+/* free space: clusters of spc sectors */
+static void op_space(struct vol *v, u32 *spc, u32 *total, u32 *freec)
+{
+    *spc = v->spc;
+    *total = v->nclus;
+    *freec = fat_free(v);
+}
+
+/* ------------------------------------------------ DOS: the redirector */
+
+#define SDA_DTA 0x0C
+#define SDA_FN1 0x9E
+#define SDA_FN2 0x11E
+#define SDA_SDB 0x19E
+#define SDA_DIRENT 0x1B3
+#define SDA_SATTR 0x24D
+#define SDA_EXT_ACTION 0x2DD
+#define SDA_EXT_ATTR 0x2DF
+#define SDA_EXT_MODE 0x2E1
+#define SFT_MAGIC 0x464B            /* "KF" at SFT+09h: the node index is at +07h */
+#define SDB_MAGIC 0x4B46
+
+static u32 sda(void) { return LIN(boot.sda_seg, boot.sda_off); }
+
+static void get_name(u32 lin, char *buf, u32 size)
+{
+    u32 i = 0;
+    for (; i < size - 1; i++)
+        if (!(buf[i] = (char)peek8(V(lin + i))))
+            break;
+    buf[i] = 0;
+}
+
+static int ours_path(u32 lin)
+{
+    u8 d = peek8(V(lin));
+    return peek8(V(lin + 1)) == ':' && d >= 'A' && d <= 'Z' && kfs_vol(d - 'A');
+}
+
+static struct fnode *sft_node(u32 sft)
+{
+    if (!(peek16(V(sft + 5)) & 0x8000) || peek16(V(sft + 9)) != SFT_MAGIC)
+        return NULL;
+    u32 i = peek16(V(sft + 7));
+    if (!i || i > MAX_NODES || !nodes[i - 1].used)
+        return NULL;
+    return &nodes[i - 1];
+}
+
+static void sft_fill(u32 sft, struct fnode *f, const u8 *name)
+{
+    struct vol *v = &vols[f->vol];
+    poke8(V(sft + 4), f->attr);
+    poke16(V(sft + 5), (u16)(0x8040 | v->drive));
+    poke16(V(sft + 7), (u16)(f - nodes + 1));
+    poke16(V(sft + 9), SFT_MAGIC);
+    poke16(V(sft + 0x0B), (u16)f->first);
+    poke16(V(sft + 0x0D), f->time);
+    poke16(V(sft + 0x0F), f->date);
+    poke32(V(sft + 0x11), f->size);
+    poke32(V(sft + 0x15), 0);
+    poke16(V(sft + 0x19), 0);
+    poke32(V(sft + 0x1B), f->pos.sec);
+    poke8(V(sft + 0x1F), (u8)(f->pos.off / 32));
+    for (u32 i = 0; i < 11; i++)
+        poke8(V(sft + 0x20 + i), name[i]);
+}
+
+/* the 8.3 name of a full path's last part, for the SFT */
+static void last_name(const char *full, u8 *name)
+{
+    struct path p;
+    memset(name, ' ', 11);
+    if (!fat_parse(full[2] ? full + 3 : "", &p, 0) && p.n)
+        memcpy(name, p.c[p.n - 1], 11);
+}
+
+static void put_dirent(u32 lin, const struct dirent *e)
+{
+    const u8 *s = (const u8 *)e;
+    for (u32 i = 0; i < 32; i++)
+        poke8(V(lin + i), s[i]);
+}
+
+/* find: the SDB keeps drive | 80h, the pattern, the attributes, the next
+ * entry, the directory's cluster and our mark */
+static int find_next(u32 sdb, u32 out)
+{
+    u32 d = peek8(V(sdb)) & 0x1F;
+    struct vol *v = kfs_vol(d);
+    if (!v || peek16(V(sdb + 19)) != SDB_MAGIC)
+        return E_NOMORE;
+    u8 pat[11];
+    for (u32 i = 0; i < 11; i++)
+        pat[i] = peek8(V(sdb + 1 + i));
+    u8 attr = peek8(V(sdb + 12));
+    u32 idx = peek16(V(sdb + 13)), dir = peek32(V(sdb + 15));
+    if (idx == 0xFFFF)
+        return E_NOMORE;
+    struct dirent e;
+    struct dpos pos;
+    int k = fat_dir_next(v, dir, &idx, pat, attr, &e, &pos);
+    if (k) {
+        poke16(V(sdb + 13), 0xFFFF);
+        return E_NOMORE;
+    }
+    struct fnode *f = node_find((u32)(v - vols), &pos);
+    if (f) {
+        e.size = f->size;
+        e.date = f->date;
+        e.time = f->time;
+    }
+    poke16(V(sdb + 13), idx > 0xFFFE ? 0xFFFF : (u16)idx);
+    put_dirent(out, &e);
+    return 0;
+}
+
+static int find_first(const char *full, u8 attr, u32 sdb, u32 out)
+{
+    struct target t;
+    int k = resolve(full, &t, 1);
+    if (k)
+        return k == E_NAME ? E_NOMORE : k;
+    u8 all[11];
+    memset(all, '?', 11);
+    const u8 *pat = t.name ? t.name : all;
+    if (attr == A_VOL)
+        t.dir = 0;                  /* the label is in the root */
+    poke8(V(sdb), (u8)(0x80 | t.v->drive));
+    for (u32 i = 0; i < 11; i++)
+        poke8(V(sdb + 1 + i), pat[i]);
+    poke8(V(sdb + 12), attr);
+    poke16(V(sdb + 13), 0);
+    poke32(V(sdb + 15), t.dir);
+    poke16(V(sdb + 19), SDB_MAGIC);
+    return find_next(sdb, out);
+}
+
+/* the INT frame of the INT 2Fh hook: CF into its flags, then IRET */
+static void ret_cf(struct regs *r, int err)
+{
+    u32 st = LIN(r->ss, r->esp);
+    u16 f = peek16(V(st + 4));
+    if (err) {
+        f |= 1;
+        r->eax = (r->eax & 0xFFFF0000u) | (u16)err;
+    } else
+        f &= (u16)~1;
+    poke16(V(st + 4), f);
+    v86_iret(r);
+}
+
+#define SET16(reg, v) ((reg) = ((reg) & 0xFFFF0000u) | ((v) & 0xFFFF))
+
+int kfs_int2f(struct regs *r)
+{
+    if (!kfs_on || ((r->eax >> 8) & 0xFF) != 0x11 || !boot.sda_seg)
+        return 0;
+    u8 fn = (u8)r->eax;
+    u32 s = sda(), fn1 = s + SDA_FN1, esdi = LIN(r->v86_es, r->edi);
+    u32 argp = LIN(r->ss, r->esp) + 6;          /* the word DOS pushed before the INT */
+    char full[128], full2[128];
+    struct fnode *f;
+    int k = 0;
+    switch (fn) {
+    case 0x01: case 0x03: case 0x05: case 0x0E: case 0x0F: case 0x11: case 0x13:
+    case 0x16: case 0x17: case 0x1B: case 0x2E:
+        if (!ours_path(fn1))
+            return 0;
+        get_name(fn1, full, sizeof full);
+        break;
+    case 0x06: case 0x07: case 0x08: case 0x09: case 0x0A: case 0x0B: case 0x21:
+        if (!(f = sft_node(esdi)))
+            return 0;
+        break;
+    case 0x0C: case 0xA3:
+        if (!ours_path(esdi))
+            return 0;
+        break;
+    case 0x1C:
+        if (!(peek8(V(esdi)) & 0x80) || !kfs_vol(peek8(V(esdi)) & 0x1F) || peek16(V(esdi + 19)) != SDB_MAGIC)
+            return 0;
+        break;
+    case 0x20:                      /* DOS writes out its buffers (INT 21h AH=0Dh): so do we */
+        flush_all();
+        return 0;
+    default:
+        return 0;
+    }
+    switch (fn) {
+    case 0x01:                      /* remove directory */
+        k = op_mkdir(full, 0);
+        break;
+    case 0x03:                      /* make directory */
+        k = op_mkdir(full, 1);
+        break;
+    case 0x05:                      /* change directory: does it exist? */
+        k = op_isdir(full);
+        break;
+    case 0x0E:                      /* set attributes (the word on the stack) */
+        k = op_setattr(full, (u8)peek16(V(argp)));
+        break;
+    case 0x0F: {                    /* get attributes */
+        struct dirent e;
+        if (!(k = op_getattr(full, &e))) {
+            SET16(r->eax, e.attr);
+            SET16(r->ebx, e.size >> 16);
+            SET16(r->edi, e.size);
+            SET16(r->ecx, e.time);
+            SET16(r->edx, e.date);
+        }
+        break;
+    }
+    case 0x11:                      /* rename FN1 to FN2 */
+        get_name(s + SDA_FN2, full2, sizeof full2);
+        k = ours_path(s + SDA_FN2) ? op_rename(full, full2) : 0x11;
+        break;
+    case 0x13:
+        k = op_delete(full);
+        break;
+    case 0x16: case 0x17: case 0x2E: {     /* open, create, extended open */
+        u32 mode, action, taken = 0;
+        u8 attr = 0;
+        if (fn == 0x16) {
+            mode = peek16(V(argp)) & 0xFF;
+            action = 0x01;
+        } else if (fn == 0x17) {
+            u16 a = peek16(V(argp));
+            attr = (u8)a;
+            mode = 2;
+            action = (a & 0x100) ? 0x10 : 0x12;    /* 100h: create new only */
+        } else {
+            mode = peek16(V(s + SDA_EXT_MODE));
+            action = peek16(V(s + SDA_EXT_ACTION));
+            attr = (u8)peek16(V(s + SDA_EXT_ATTR));
+        }
+        if (path_device(full))
+            return 0;               /* a device name: DOS's own */
+        k = op_open(full, mode, action, attr, &f, &taken);
+        if (!k) {
+            u8 name[11];
+            last_name(full, name);
+            sft_fill(esdi, f, name);
+            if (fn == 0x2E)
+                SET16(r->ecx, taken);
+        }
+        break;
+    }
+    case 0x1B: {                    /* find first: SDB and entry in the SDA */
+        k = find_first(full, peek8(V(s + SDA_SATTR)), s + SDA_SDB, s + SDA_DIRENT);
+        break;
+    }
+    case 0x1C:                      /* find next: ES:DI is the SDB */
+        k = find_next(esdi, s + SDA_DIRENT);
+        break;
+    case 0x06: {                    /* close */
+        u16 n = peek16(V(esdi));
+        if (n)
+            poke16(V(esdi), --n);
+        if (peek16(V(esdi + 5)) & 0x4000) {     /* time set by INT 21h AX=5701h */
+            f->date = peek16(V(esdi + 0x0F));
+            f->time = peek16(V(esdi + 0x0D));
+            f->flags |= F_DIRTY | F_STAMP;
+            poke16(V(esdi + 5), (u16)(peek16(V(esdi + 5)) & ~0x4000));
+        }
+        if (!n) {
+            poke16(V(esdi + 9), 0);
+            node_put(f);
+        } else
+            node_sync(f);
+        break;
+    }
+    case 0x07:                      /* commit */
+        node_sync(f);
+        sync_all();
+        bc_flush(-1);
+        break;
+    case 0x08: case 0x09: {         /* read, write CX bytes at the DTA */
+        u32 pos = peek32(V(esdi + 0x15)), n = r->ecx & 0xFFFF, done = 0;
+        u32 dta = LIN(peek16(V(s + SDA_DTA + 2)), peek16(V(s + SDA_DTA)));
+        u8 *buf = (u8 *)V(dta);
+        if (fn == 0x08)
+            k = node_read(f, pos, buf, n, &done);
+        else if (n) {
+            k = node_write(f, pos, buf, n, &done);
+            write_paced(done);
+        } else
+            k = node_truncate(f, pos);
+        if (!k) {
+            poke32(V(esdi + 0x15), pos + done);
+            SET16(r->ecx, done);
+            if (fn == 0x09)
+                poke16(V(esdi + 5), (u16)(peek16(V(esdi + 5)) & ~0x40));
+        }
+        poke32(V(esdi + 0x11), f->size);
+        break;
+    }
+    case 0x0A: case 0x0B:           /* lock, unlock: nothing to share with (as without SHARE) */
+        break;
+    case 0x0C: {                    /* free space (16-bit counts) */
+        struct vol *v = kfs_vol(peek8(V(esdi)) - 'A');
+        u32 spc, total, fr;
+        op_space(v, &spc, &total, &fr);
+        while (total > 0xFFF6 && spc < 0x80) {
+            spc *= 2, total /= 2, fr /= 2;
+        }
+        if (total > 0xFFF6) total = 0xFFF6;
+        if (fr > total) fr = total;
+        SET16(r->eax, spc);
+        SET16(r->ebx, total);
+        SET16(r->ecx, 512);
+        SET16(r->edx, fr);
+        break;
+    }
+    case 0xA3: {                    /* free space in sectors (FreeDOS's extension) */
+        struct vol *v = kfs_vol(peek8(V(esdi)) - 'A');
+        u32 spc, total, fr;
+        op_space(v, &spc, &total, &fr);
+        u32 ts = total * spc, fs = fr * spc;
+        SET16(r->eax, ts >> 16);
+        SET16(r->ebx, ts);
+        SET16(r->ecx, fs >> 16);
+        SET16(r->edx, fs);
+        SET16(r->esi, 512);
+        break;
+    }
+    case 0x21: {                    /* seek from the end: CX:DX */
+        s32 off = (s32)((r->ecx & 0xFFFF) << 16 | (r->edx & 0xFFFF));
+        u32 np = f->size + (u32)off;
+        poke32(V(esdi + 0x15), np);
+        poke32(V(esdi + 0x11), f->size);
+        SET16(r->eax, np);
+        SET16(r->edx, np >> 16);
+        break;
+    }
+    }
+    ret_cf(r, k);
+    return 1;
+}
+
+/* -------------------------------------- INT 21h from V86: drive queries */
+
+/* Queries DOS answers differently for a redirected drive, for ours: IOCTL
+ * 4408h (removable?), 4409h (remote?), 440Dh/0866h and 6900h (serial
+ * number), 32h (drive parameters). r is the trapped INT 21h; 1 if done. */
+/* ------------------------------------------------- volume locks: DOS takes over */
+
+/* A DOS program that needs a volume to itself (a disk checker, a
+ * defragmenter) locks it, as under Windows 98: INT 21h AX=440Dh, CX=084Ah
+ * (logical volume, BL drive) or 084Bh (physical disk, BL = 80h + unit),
+ * 48xxh the same; 086Ah/086Bh unlock. The first lock is refused while a
+ * file of the volume is open. Otherwise everything is written out and
+ * the drive goes back to DOS: its CDS stops naming us, its DPB is marked
+ * for a fresh look (DOS then reads the boot sector and forgets its
+ * buffers of the drive), and sector writes to it pass. DOS reaches the
+ * disk through INT 13h, which this cache serves, so the two stay one copy.
+ * At the last unlock the kernel takes the volume back once no VM is inside
+ * DOS and DOS has no file of the drive open: DOS's changed buffers of the
+ * drive go into the cache, all its buffers of the drive are dropped, and
+ * the volume is mounted again from its boot sector. */
+static u32 remounts;                /* volumes waiting for DOS to let go */
+
+/* DOS's memory, the HMA included whatever the A20 state is */
+static u8 *dbyte(u32 lin)
+{
+    u8 *p = lin >= 0x100000 ? xms_hma_ptr(lin) : NULL;
+    return p ? p : (u8 *)V(lin & 0xFFFFF);
+}
+
+static u32 dget(u32 lin, u32 n)
+{
+    u32 x = 0;
+    for (u32 i = 0; i < n; i++)
+        x |= (u32)*dbyte(lin + i) << (8 * i);
+    return x;
+}
+
+static void dput8(u32 lin, u8 x) { *dbyte(lin) = x; }
+
+static u32 lol(void) { return LIN(boot.lol_seg, boot.lol_off); }
+
+static void cds_flag(u32 d, int ours)
+{
+    if (cds_lin && d < ncds)
+        vm_inst_mod16(cds_lin + d * 0x58 + 0x43, ours ? 0 : 0x8000, ours ? 0x8000 : 0);
+}
+
+/* DOS has a file of drive d open (a local SFT entry in use) */
+static int dos_files_open(u32 d)
+{
+    u32 l = lol(), t = LIN(dget(l + 6, 2), dget(l + 4, 2)), guard = 64;
+    while (guard-- && (t & 0xFFFF) != 0xFFFF && t) {
+        u32 n = dget(t + 4, 2);
+        for (u32 i = 0; i < n && i < 255; i++) {
+            u32 e = t + 6 + i * 0x3B, cnt = dget(e, 2), fl = dget(e + 5, 2);
+            if (cnt && !(fl & 0x8080) && (fl & 0x3F) == d)
+                return 1;
+        }
+        u32 off = dget(t, 2), seg = dget(t + 2, 2);
+        if (off == 0xFFFF)
+            break;
+        t = LIN(seg, off);
+    }
+    return 0;
+}
+
+/* DOS's buffers of drive d (the chain at 47h of the list of lists, near
+ * links in one segment): changed ones into the cache, then all dropped */
+static void dos_buffers_out(struct vol *v, u32 d)
+{
+    static u8 sec[512];
+    u32 l = lol(), seg = dget(l + 0x49, 2), first = dget(l + 0x47, 2), off = first, guard = 1024;
+    if (!seg && !off)
+        return;
+    do {
+        u32 b = LIN(seg, off);
+        if (dget(b + 4, 1) == d) {
+            u32 fl = dget(b + 5, 1);
+            if ((fl & 0x60) == 0x60) {
+                u32 blk = dget(b + 6, 4), copies = 1, step = 0;
+                if (fl & 0x02) {
+                    copies = dget(b + 10, 1);
+                    step = dget(b + 11, 2);
+                    if (!step)
+                        step = v->fatsz;
+                    if (!copies || copies > 2)
+                        copies = 1;
+                }
+                for (u32 i = 0; i < 512; i++)
+                    sec[i] = *dbyte(b + 20 + i);
+                for (u32 c = 0; c < copies; c++)
+                    if (blk + c * step < v->sectors)
+                        bc_write(v->dev, v->start + blk + c * step, 1, sec);
+            }
+            dput8(b + 5, 0);
+        }
+        off = dget(b, 2);
+    } while (off != first && --guard);
+}
+
+static void try_remount(void)
+{
+    if (vm_any_in_dos())
+        return;
+    for (u32 i = 0; i < nvols; i++) {
+        struct vol *v = &vols[i];
+        if (!v->remount || dos_files_open(v->drive))
+            continue;
+        dos_buffers_out(v, v->drive);
+        bc_flush(-1);
+        struct vol keep = *v;
+        if (fat_mount(keep.dev, keep.start, keep.sectors, v)) {
+            *v = keep;              /* not a FAT volume now: DOS keeps it */
+            v->remount = 0;
+            remounts--;
+            kprintf("kfs: %c: changed under DOS, left with DOS\n", 'A' + keep.drive);
+            continue;
+        }
+        v->drive = keep.drive;
+        cds_flag(v->drive, 1);
+        remounts--;
+    }
+}
+
+static void vol_lock(struct vol *v)
+{
+    if (v->locked) {
+        if (v->locked < 255)
+            v->locked++;
+        return;
+    }
+    if (v->remount) {               /* not taken back yet: DOS has it as it was */
+        v->remount = 0;
+        remounts--;
+        v->locked = 1;
+        return;
+    }
+    flush_all();
+    v->locked = 1;
+    cds_flag(v->drive, 0);
+    if (cds_lin && v->drive < ncds) {
+        u32 c = cds_lin + v->drive * 0x58;
+        u32 dpb = LIN(peek16(V(c + 0x47)), peek16(V(c + 0x45)));
+        if (dpb)
+            dput8(dpb + 0x18, 0xFF);    /* the media changed: build the DPB again */
+    }
+}
+
+static void vol_unlock(struct vol *v)
+{
+    if (!v->locked || --v->locked)
+        return;
+    v->remount = 1;
+    remounts++;
+    try_remount();
+}
+
+static int vol_busy(const struct vol *v)
+{
+    if (v->locked || v->remount)
+        return 0;
+    for (u32 i = 0; i < MAX_NODES; i++)
+        if (nodes[i].used && nodes[i].vol == (u32)(v - vols))
+            return 1;
+    return 0;
+}
+
+/* 440Dh CX=084A/084B/086A/086B (and 48xxh) for our volumes; 0 if not ours */
+static int lock_call(struct regs *r)
+{
+    u32 cx = r->ecx & 0xBFFF, bl = r->ebx & 0xFF;
+    if (cx != 0x084A && cx != 0x084B && cx != 0x086A && cx != 0x086B)
+        return 0;
+    int lock = (cx & 0xF0) == 0x40, phys = cx & 1, n = 0, busy = 0;
+    u32 drive = bl ? bl - 1 : peek8(V(sda() + 0x16));
+    struct vol *hit[FAT_MAX_VOL];
+    for (u32 i = 0; i < nvols; i++) {
+        struct vol *v = &vols[i];
+        if (v->drive == 0xFF || !drv_vol[v->drive])
+            continue;
+        if (phys ? ata[v->dev].bios != bl : v->drive != drive)
+            continue;
+        busy |= vol_busy(v);
+        hit[n++] = v;
+    }
+    if (!n)
+        return 0;
+    r->eip = (u16)(r->eip + 2);
+    if (lock && busy) {             /* all or nothing */
+        r->eflags |= EFL_CF;
+        SET16(r->eax, E_ACC);
+        return 1;
+    }
+    for (int i = 0; i < n; i++) {
+        if (lock)
+            vol_lock(hit[i]);
+        else
+            vol_unlock(hit[i]);
+    }
+    r->eflags &= ~EFL_CF;
+    SET16(r->eax, 0);
+    return 1;
+}
+
+int kfs_int21(struct regs *r)
+{
+    if (!kfs_on)
+        return 0;
+    if (remounts)
+        try_remount();
+    u32 ax = r->eax & 0xFFFF;
+    if (ax == 0x440D && lock_call(r))
+        return 1;
+    u32 bl = r->ebx & 0xFF;
+    u32 drive;
+    if (ax == 0x4408 || ax == 0x4409 || ax == 0x440D || ax == 0x6900 || ax == 0x6901) {
+        if (ax == 0x440D && (r->ecx & 0xFFFF) != 0x0866)
+            return 0;
+        if (!bl)
+            drive = peek8(V(sda() + 0x16));
+        else
+            drive = bl - 1;
+    } else if ((ax >> 8) == 0x32) {
+        u32 dl = r->edx & 0xFF;
+        drive = dl ? dl - 1 : peek8(V(sda() + 0x16));
+    } else
+        return 0;
+    struct vol *v = kfs_vol(drive);
+    if (!v)
+        return 0;
+    r->eip = (u16)(r->eip + 2);
+    r->eflags &= ~EFL_CF;
+    if (ax == 0x4408) {
+        SET16(r->eax, 1);           /* fixed */
+    } else if (ax == 0x4409) {
+        SET16(r->edx, 0x0802);      /* a local block device (generic IOCTL, 32-bit sectors) */
+    } else if ((ax >> 8) == 0x32) {
+        if (!cds_lin || drive >= ncds) {
+            r->eax = (r->eax & ~0xFFu) | 0xFF;
+            return 1;
+        }
+        u32 c = cds_lin + drive * 0x58;
+        r->v86_ds = peek16(V(c + 0x47));
+        SET16(r->ebx, peek16(V(c + 0x45)));
+        r->eax &= ~0xFFu;
+    } else if (ax == 0x6901) {
+        r->eflags |= EFL_CF;        /* the serial number stays */
+        SET16(r->eax, 5);
+    } else {
+        /* serial number, label and type at DS:DX (6900h, 440Dh/0866h) */
+        u32 b = LIN(r->v86_ds, r->edx);
+        struct dirent e;
+        u32 idx = 0;
+        struct dpos pos;
+        u8 vl[11];
+        memset(vl, ' ', 11);
+        static const u8 any[11] = "???????????";
+        if (!fat_dir_next(v, 0, &idx, any, A_VOL, &e, &pos))
+            memcpy(vl, e.name, 11);
+        poke16(V(b), 0);
+        poke32(V(b + 2), v->serial);
+        for (u32 i = 0; i < 11; i++)
+            poke8(V(b + 6 + i), vl[i]);
+        const char *t = v->type == 12 ? "FAT12   " : v->type == 16 ? "FAT16   " : "FAT32   ";
+        for (u32 i = 0; i < 8; i++)
+            poke8(V(b + 17 + i), (u8)t[i]);
+    }
+    return 1;
+}
+
+/* ------------------------------------------------- INT 13h, INT 25h, 26h */
+
+static int owned_unit(u32 unit)
+{
+    for (u32 i = 0; i < ata_count; i++)
+        if (ata[i].bios == unit)
+            return (int)i;
+    return -1;
+}
+
+static const struct biosdisk *bios_geom(u32 unit)
+{
+    for (u32 i = 0; i < boot.nbios && i < 4; i++)
+        if (boot.bdisk[i].unit == unit)
+            return &boot.bdisk[i];
+    return NULL;
+}
+
+/* writing these sectors would go behind a mounted file system's back */
+static int in_volume(u32 dev, u32 lba, u32 n)
+{
+    for (u32 i = 0; i < nvols; i++)
+        if (vols[i].dev == dev && vols[i].drive != 0xFF && !vols[i].locked &&
+            lba < vols[i].start + vols[i].sectors &&
+            lba + n > vols[i].start)
+            return 1;
+    return 0;
+}
+
+static int sector_io(u32 dev, u32 lba, u32 n, u32 lin, int write)
+{
+    if (!n || lba + n > ata[dev].sectors)
+        return 0x04;                /* sector not found */
+    if (write && in_volume(dev, lba, n))
+        return 0x03;                /* write protected */
+    int k = write ? bc_write(dev, lba, n, (void *)V(lin)) : bc_read(dev, lba, n, (void *)V(lin));
+    return k ? 0x20 : 0;            /* controller failure */
+}
+
+static void iret_cf(struct regs *r, int cf)
+{
+    u32 st = LIN(r->ss, r->esp);
+    u16 f = peek16(V(st + 4));
+    poke16(V(st + 4), (u16)(cf ? f | 1 : f & ~1));
+    v86_iret(r);
+}
+
+static void int13_ret(struct regs *r, u32 ah)
+{
+    r->eax = (r->eax & ~0xFF00u) | (ah & 0xFF) << 8;
+    poke8(V(0x474), (u8)ah);        /* the BIOS's last status */
+    iret_cf(r, ah != 0);
+}
+
+static void int13_hook(struct regs *r)
+{
+    u32 unit = r->edx & 0xFF, fn = (r->eax >> 8) & 0xFF;
+    int dev = kfs_on ? owned_unit(unit) : -1;
+    const struct biosdisk *g = bios_geom(unit);
+    if (dev < 0 || !g) {
+        r->cs = old13_seg;          /* not ours: the BIOS, the INT frame stays */
+        r->eip = old13_off;
+        return;
+    }
+    u32 cyl = (r->ecx >> 8 & 0xFF) | (r->ecx & 0xC0) << 2, sec = r->ecx & 0x3F, head = (r->edx >> 8) & 0xFF;
+    u32 count = r->eax & 0xFF;
+    switch (fn) {
+    case 0x00: case 0x0C: case 0x0D: case 0x10: case 0x11: case 0x04:
+        if (fn == 0x04)
+            r->eax &= ~0xFFu, r->eax |= count;
+        int13_ret(r, 0);
+        return;
+    case 0x01:
+        int13_ret(r, 0);
+        return;
+    case 0x02: case 0x03: {
+        if (!sec || sec > g->spt || head >= g->heads || cyl >= g->cyls) {
+            int13_ret(r, 0x04);
+            return;
+        }
+        u32 lba = (cyl * g->heads + head) * g->spt + sec - 1;
+        u32 e = sector_io((u32)dev, lba, count, LIN(r->v86_es, r->ebx), fn == 3);
+        r->eax = (r->eax & ~0xFFu) | (e ? 0 : count);
+        int13_ret(r, e);
+        return;
+    }
+    case 0x08: {
+        u32 c = g->cyls - 1;
+        SET16(r->ecx, (c & 0xFF) << 8 | (c >> 2 & 0xC0) | g->spt);
+        SET16(r->edx, (u32)(g->heads - 1) << 8 | peek8(V(0x475)));
+        r->eax &= ~0xFFu;
+        int13_ret(r, 0);
+        return;
+    }
+    case 0x15: {
+        u32 n = (u32)g->cyls * g->heads * g->spt;
+        SET16(r->ecx, n >> 16);
+        SET16(r->edx, n);
+        r->eax = (r->eax & ~0xFF00u) | 0x0300;
+        iret_cf(r, 0);
+        return;
+    }
+    case 0x41:
+        if ((r->ebx & 0xFFFF) != 0x55AA)
+            break;
+        SET16(r->ebx, 0xAA55);
+        SET16(r->ecx, 1);           /* the extended read/write calls */
+        r->eax = (r->eax & ~0xFF00u) | 0x0100;
+        iret_cf(r, 0);
+        return;
+    case 0x42: case 0x43: {
+        u32 pk = LIN(r->v86_ds, r->esi);
+        u32 n = peek16(V(pk + 2)), buf = LIN(peek16(V(pk + 6)), peek16(V(pk + 4)));
+        u32 lo = peek32(V(pk + 8)), hi = peek32(V(pk + 12));
+        u32 e = hi ? 0x04 : sector_io((u32)dev, lo, n, buf, fn == 0x43);
+        if (e)
+            poke16(V(pk + 2), 0);
+        int13_ret(r, e);
+        return;
+    }
+    case 0x48: {
+        u32 b = LIN(r->v86_ds, r->esi);
+        if (peek16(V(b)) < 0x1A)
+            break;
+        poke16(V(b), 0x1A);
+        poke16(V(b + 2), 2);        /* the geometry is valid */
+        poke32(V(b + 4), g->cyls);
+        poke32(V(b + 8), g->heads);
+        poke32(V(b + 12), g->spt);
+        poke32(V(b + 16), (u32)ata[dev].sectors);
+        poke32(V(b + 20), (u32)(ata[dev].sectors >> 32));
+        poke16(V(b + 24), 512);
+        int13_ret(r, 0);
+        return;
+    }
+    }
+    int13_ret(r, 0x01);             /* bad command */
+}
+
+/* INT 25h/26h return with the flags still on the stack (RETF) */
+static void abs_ret(struct regs *r, u32 ax, int err)
+{
+    u32 st = LIN(r->ss, r->esp);
+    r->eip = peek16(V(st));
+    r->cs = peek16(V(st + 2));
+    r->esp = (r->esp & 0xFFFF0000u) | (u16)(r->esp + 4);
+    SET16(r->eax, ax);
+    if (err)
+        r->eflags |= EFL_CF;
+    else
+        r->eflags &= ~EFL_CF;
+}
+
+static void abs_io(struct regs *r, int write)
+{
+    u32 drive = r->eax & 0xFF;
+    struct vol *v = kfs_on ? kfs_vol(drive) : NULL;
+    if (!v) {
+        r->cs = write ? old26_seg : old25_seg;
+        r->eip = write ? old26_off : old25_off;
+        return;
+    }
+    u32 lba, n, buf;
+    if ((r->ecx & 0xFFFF) == 0xFFFF) {
+        u32 pk = LIN(r->v86_ds, r->ebx);
+        lba = peek32(V(pk));
+        n = peek16(V(pk + 4));
+        buf = LIN(peek16(V(pk + 8)), peek16(V(pk + 6)));
+    } else {
+        lba = r->edx & 0xFFFF;
+        n = r->ecx & 0xFFFF;
+        buf = LIN(r->v86_ds, r->ebx);
+    }
+    if (write) {
+        abs_ret(r, 0x0300, 1);      /* write protected */
+        return;
+    }
+    if (lba >= v->sectors || n > v->sectors - lba || bc_read(v->dev, v->start + lba, n, (void *)V(buf)))
+        abs_ret(r, 0x0408, 1);      /* sector not found */
+    else
+        abs_ret(r, 0, 0);
+}
+
+static void int25_hook(struct regs *r) { abs_io(r, 0); }
+static void int26_hook(struct regs *r) { abs_io(r, 1); }
+
+/* ----------------------------------------------------- Win32: vendor API */
+
+/* KERNEL32's way in (dpmi.c), EAX = 420h..42Fh; EAX = 0 or a DOS error.
+ *  420h  -> EBX drives the kernel serves (bit 0 = A:)
+ *  421h  ESI path, EBX mode (DOS open mode), ECX action (as INT 21h
+ *        AX=6C00h DX), EDX attributes -> EBX handle, ECX 1 opened,
+ *        2 created, 3 truncated
+ *  422h  EBX handle: close
+ *  423h  EBX handle, ESI buffer, ECX bytes: read -> ECX bytes read
+ *  424h  the same, write; ECX = 0 cuts or extends the file at the position
+ *  425h  EBX handle, ECX distance, EDX origin (0 start, 1 here, 2 end)
+ *        -> ECX the new position
+ *  426h  EBX handle, ESI -> struct kinfo
+ *  427h  EBX handle, ECX date << 16 | time: the time stamp
+ *  428h  ESI path, EBX 0 attributes (-> ECX, EDX size, EDI date << 16 |
+ *        time), 1 set attributes ECX, 2 delete, 3 make directory,
+ *        4 remove directory, 5 is it a directory
+ *  429h  ESI old path, EDI new path: rename or move
+ *  42Ah  ESI path with wildcards, ECX attributes, EDI -> struct kfind:
+ *        the first match
+ *  42Bh  EDI -> struct kfind: the next
+ *  42Ch  EBX drive -> EBX sectors per cluster, ECX bytes per sector,
+ *        EDX free clusters, ESI clusters
+ *  42Dh  EBX handle or 0: written to the disk (everything with 0)
+ *  42Eh  EBX drive, ESI -> 11 bytes: the label -> ECX serial number,
+ *        EDX FAT type (12, 16, 32)
+ *  42Fh  EBX handle: one more reference to it (DuplicateHandle; the
+ *        position is shared, as with INT 21h AH=45h)
+ * Paths are full ("X:\..."), in the DOS code page. KFS_DOS (100h) for a
+ * path that names a DOS device (421h, 428h): DOS's to answer. A drive the
+ * kernel does not serve (any longer: a DOS program locked it) is E_DRIVE;
+ * the caller then asks DOS. */
+#define KFS_DOS 0x100
+#define MAX_KH 256
+static struct kh { u8 used, mode; u16 node; u32 pos; } kh[MAX_KH];   /* used: references */
+struct kinfo { u32 attr, size, datetime, drive, serial, index; };
+struct kfind {
+    u32 magic, drive, dir, idx;
+    u8 pat[11], attr;
+    u8 fattr, pad[3];
+    u32 size, datetime, cdatetime, adate;
+    u8 name[11], pad2;
+};
+#define KFIND_MAGIC 0x444E4946
+
+static int ucheck(u32 p, u32 n, int write)
+{
+    if (!n)
+        return 1;
+    if (!p || p >= KBASE || n > KBASE - p)
+        return 0;
+    for (u32 a = p & ~0xFFFu; a < p + n; a += 4096)
+        if (!mm_user_access(a, write))
+            return 0;
+    return 1;
+}
+
+static int ustr(u32 p, char *buf, u32 size)
+{
+    for (u32 i = 0; i < size; i++) {
+        if (!((p + i) & 0xFFF) || !i)
+            if (!ucheck(p + i, 1, 0))
+                return 0;
+        if (!(buf[i] = *(const char *)(p + i)))
+            return 1;
+    }
+    return 0;
+}
+
+static struct kh *handle(u32 h)
+{
+    if (!h || h > MAX_KH || !kh[h - 1].used)
+        return NULL;
+    return &kh[h - 1];
+}
+
+void kfs_vendor_call(struct regs *r)
+{
+    u32 base = dpmi_sel_base((u16)r->ds);
+    char a[128], b[128];
+    struct kh *h;
+    int k = 0;
+    switch (r->eax) {
+    case 0x420: {
+        u32 m = 0;
+        for (u32 d = 0; d < 26; d++)
+            if (kfs_on && kfs_vol(d))
+                m |= 1u << d;
+        r->ebx = m;
+        break;
+    }
+    case 0x421: {
+        if (!ustr(base + r->esi, a, sizeof a)) {
+            k = E_PNF;
+            break;
+        }
+        if (path_device(a)) {
+            k = KFS_DOS;
+            break;
+        }
+        u32 i = 0;
+        while (i < MAX_KH && kh[i].used)
+            i++;
+        if (i == MAX_KH) {
+            k = E_MANY;
+            break;
+        }
+        struct fnode *f;
+        u32 taken = 0;
+        k = op_open(a, r->ebx, r->ecx, (u8)r->edx, &f, &taken);
+        if (k)
+            break;
+        kh[i].used = 1;
+        kh[i].mode = (u8)r->ebx;
+        kh[i].node = (u16)(f - nodes);
+        kh[i].pos = 0;
+        r->ebx = i + 1;
+        r->ecx = taken;
+        break;
+    }
+    case 0x422:
+        if (!(h = handle(r->ebx))) {
+            k = E_HANDLE;
+            break;
+        }
+        if (!--h->used)
+            node_put(&nodes[h->node]);
+        break;
+    case 0x423: case 0x424: {
+        if (!(h = handle(r->ebx))) {
+            k = E_HANDLE;
+            break;
+        }
+        u32 n = r->ecx, p = base + r->esi, done = 0;
+        int wr = r->eax == 0x424;
+        if ((wr && !(h->mode & 3)) || (!wr && (h->mode & 3) == 1)) {
+            k = E_ACC;
+            break;
+        }
+        if (!ucheck(p, n, !wr)) {
+            k = 0x1E + wr;          /* read fault, write fault: never a kernel fault */
+            break;
+        }
+        struct fnode *f = &nodes[h->node];
+        if (!wr)
+            k = node_read(f, h->pos, (u8 *)p, n, &done);
+        else if (n) {
+            k = node_write(f, h->pos, (const u8 *)p, n, &done);
+            write_paced(done);
+        } else
+            k = node_truncate(f, h->pos);
+        h->pos += done;
+        r->ecx = done;
+        break;
+    }
+    case 0x425: {
+        if (!(h = handle(r->ebx))) {
+            k = E_HANDLE;
+            break;
+        }
+        s32 d = (s32)r->ecx;
+        u32 from = r->edx == 0 ? 0 : r->edx == 1 ? h->pos : nodes[h->node].size;
+        if (r->edx > 2) {
+            k = 1;
+            break;
+        }
+        if (d < 0 && (u32)-d > from) {
+            k = 0x83;               /* ERROR_NEGATIVE_SEEK */
+            break;
+        }
+        h->pos = from + (u32)d;
+        r->ecx = h->pos;
+        break;
+    }
+    case 0x426: {
+        if (!(h = handle(r->ebx))) {
+            k = E_HANDLE;
+            break;
+        }
+        u32 p = base + r->esi;
+        if (!ucheck(p, sizeof(struct kinfo), 1)) {
+            k = E_ACC;
+            break;
+        }
+        struct fnode *f = &nodes[h->node];
+        struct kinfo *ki = (struct kinfo *)p;
+        ki->attr = f->attr;
+        ki->size = f->size;
+        ki->datetime = (u32)f->date << 16 | f->time;
+        ki->drive = vols[f->vol].drive;
+        ki->serial = vols[f->vol].serial;
+        ki->index = f->pos.sec << 4 | f->pos.off / 32;
+        break;
+    }
+    case 0x427: {
+        if (!(h = handle(r->ebx))) {
+            k = E_HANDLE;
+            break;
+        }
+        struct fnode *f = &nodes[h->node];
+        f->date = (u16)(r->ecx >> 16);
+        f->time = (u16)r->ecx;
+        f->flags |= F_DIRTY | F_STAMP;
+        break;
+    }
+    case 0x428: {
+        if (!ustr(base + r->esi, a, sizeof a)) {
+            k = E_PNF;
+            break;
+        }
+        if (r->ebx <= 1 && path_device(a)) {
+            k = KFS_DOS;
+            break;
+        }
+        switch (r->ebx) {
+        case 0: {
+            struct dirent e;
+            if (!(k = op_getattr(a, &e))) {
+                r->ecx = e.attr;
+                r->edx = e.size;
+                r->edi = (u32)e.date << 16 | e.time;
+            }
+            break;
+        }
+        case 1: k = op_setattr(a, (u8)r->ecx); break;
+        case 2: k = op_delete(a); break;
+        case 3: k = op_mkdir(a, 1); break;
+        case 4: k = op_mkdir(a, 0); break;
+        case 5: k = op_isdir(a); break;
+        default: k = 1;
+        }
+        break;
+    }
+    case 0x429:
+        if (!ustr(base + r->esi, a, sizeof a) || !ustr(base + r->edi, b, sizeof b)) {
+            k = E_PNF;
+            break;
+        }
+        k = op_rename(a, b);
+        break;
+    case 0x42A: case 0x42B: {
+        u32 p = base + r->edi;
+        if (!ucheck(p, sizeof(struct kfind), 1)) {
+            k = E_ACC;
+            break;
+        }
+        struct kfind *kf = (struct kfind *)p;
+        struct target t;
+        if (r->eax == 0x42A) {
+            if (!ustr(base + r->esi, a, sizeof a)) {
+                k = E_PNF;
+                break;
+            }
+            if ((k = resolve(a, &t, 1)) != 0) {
+                if (k == E_NAME)
+                    k = E_FNF;
+                break;
+            }
+            kf->magic = KFIND_MAGIC;
+            kf->drive = t.v->drive;
+            kf->dir = (u8)r->ecx == A_VOL ? 0 : t.dir;
+            kf->idx = 0;
+            if (t.name)
+                memcpy(kf->pat, t.name, 11);
+            else
+                memset(kf->pat, '?', 11);
+            kf->attr = (u8)r->ecx;
+        }
+        struct vol *v = kfs_vol(kf->drive);
+        if (kf->magic != KFIND_MAGIC || !v) {
+            k = E_NOMORE;
+            break;
+        }
+        struct dirent e;
+        struct dpos pos;
+        u32 idx = kf->idx;
+        k = fat_dir_next(v, kf->dir, &idx, kf->pat, kf->attr, &e, &pos);
+        kf->idx = idx;
+        if (k) {
+            k = E_NOMORE;
+            break;
+        }
+        struct fnode *f = node_find((u32)(v - vols), &pos);
+        if (f) {
+            e.size = f->size;
+            e.date = f->date;
+            e.time = f->time;
+        }
+        kf->fattr = e.attr;
+        kf->size = e.size;
+        kf->datetime = (u32)e.date << 16 | e.time;
+        kf->cdatetime = (u32)e.cdate << 16 | e.ctime;
+        kf->adate = e.adate;
+        memcpy(kf->name, e.name, 11);
+        break;
+    }
+    case 0x42C: {
+        struct vol *v = kfs_vol(r->ebx);
+        if (!v) {
+            k = E_DRIVE;
+            break;
+        }
+        u32 spc, total, fr;
+        op_space(v, &spc, &total, &fr);
+        r->ebx = spc;
+        r->ecx = 512;
+        r->edx = fr;
+        r->esi = total;
+        break;
+    }
+    case 0x42D:
+        if (r->ebx) {
+            if (!(h = handle(r->ebx))) {
+                k = E_HANDLE;
+                break;
+            }
+            node_sync(&nodes[h->node]);
+        }
+        flush_all();
+        break;
+    case 0x42E: {
+        struct vol *v = kfs_vol(r->ebx);
+        u32 p = base + r->esi;
+        if (!v) {
+            k = E_DRIVE;
+            break;
+        }
+        if (!ucheck(p, 11, 1)) {
+            k = E_ACC;
+            break;
+        }
+        struct dirent e;
+        struct dpos pos;
+        u32 idx = 0;
+        static const u8 any[11] = "???????????";
+        if (!fat_dir_next(v, 0, &idx, any, A_VOL, &e, &pos))
+            memcpy((void *)p, e.name, 11);
+        else
+            memset((void *)p, ' ', 11);
+        r->ecx = v->serial;
+        r->edx = v->type;
+        break;
+    }
+    case 0x42F:
+        if (!(h = handle(r->ebx))) {
+            k = E_HANDLE;
+            break;
+        }
+        if (h->used == 255)
+            k = E_MANY;
+        else
+            h->used++;
+        break;
+    default:
+        k = 1;
+    }
+    r->eax = (u32)k;
+}
+
+/* the DPMI client (KERNEL32) ended: its handles go */
+void kfs_client_gone(void)
+{
+    for (u32 i = 0; i < MAX_KH; i++)
+        if (kh[i].used) {
+            kh[i].used = 0;
+            node_put(&nodes[kh[i].node]);
+        }
+    if (kfs_on)
+        flush_all();
+}
+
+/* ------------------------------------------------------------------ boot */
+
+static u32 sector0_sum(u32 dev, u32 *ok)
+{
+    struct bcb *b = bc_get(dev, 0, 0);
+    *ok = b != NULL;
+    if (!b)
+        return 0;
+    u32 sum = 0;
+    for (u32 i = 0; i < 128; i++) {
+        sum = sum << 1 | sum >> 31;
+        sum += ((const u32 *)b->data)[i];
+    }
+    bc_put(b);
+    return sum;
+}
+
+static int is_fat_type(u8 t)
+{
+    return t == 0x01 || t == 0x04 || t == 0x06 || t == 0x0E || t == 0x0B || t == 0x0C;
+}
+
+static void add_volume(u32 dev, u32 start, u32 n)
+{
+    if (nvols >= FAT_MAX_VOL)
+        return;
+    struct vol *v = &vols[nvols];
+    if (fat_mount(dev, start, n, v))
+        return;
+    v->drive = 0xFF;
+    nvols++;
+}
+
+static void scan_partitions(u32 dev)
+{
+    static u8 mbr[512], s[512];
+    if (bc_read(dev, 0, 1, mbr) || mbr[510] != 0x55 || mbr[511] != 0xAA)
+        return;
+    u32 found = 0;
+    for (u32 i = 0; i < 4; i++) {
+        const u8 *e = mbr + 446 + i * 16;
+        u8 t = e[4];
+        u32 st = e[8] | e[9] << 8 | (u32)e[10] << 16 | (u32)e[11] << 24;
+        u32 n = e[12] | e[13] << 8 | (u32)e[14] << 16 | (u32)e[15] << 24;
+        if (!t || !n || (u64)st + n > ata[dev].sectors)
+            continue;
+        found++;
+        if (is_fat_type(t))
+            add_volume(dev, st, n);
+        else if (t == 0x05 || t == 0x0F || t == 0x85) {
+            u32 ext = st, ebr = st, guard = 32;
+            while (guard-- && !bc_read(dev, ebr, 1, s) && s[510] == 0x55 && s[511] == 0xAA) {
+                const u8 *l = s + 446, *nx = s + 462;
+                u32 ls = l[8] | l[9] << 8 | (u32)l[10] << 16 | (u32)l[11] << 24;
+                u32 ln = l[12] | l[13] << 8 | (u32)l[14] << 16 | (u32)l[15] << 24;
+                if (is_fat_type(l[4]) && ln && (u64)ebr + ls + ln <= ata[dev].sectors)
+                    add_volume(dev, ebr + ls, ln);
+                u32 ns = nx[8] | nx[9] << 8 | (u32)nx[10] << 16 | (u32)nx[11] << 24;
+                if (!(nx[4] == 0x05 || nx[4] == 0x0F || nx[4] == 0x85) || !ns)
+                    break;
+                ebr = ext + ns;
+            }
+        }
+    }
+    if (!found)
+        add_volume(dev, 0, (u32)(ata[dev].sectors > 0xFFFFFFFFu ? 0xFFFFFFFFu : ata[dev].sectors));  /* no partition table */
+}
+
+static void upcase_init(void)
+{
+    for (u32 i = 0; i < 128; i++)
+        kfs_upcase[i] = (u8)(0x80 + i);
+    if (boot.upcase_seg)
+        for (u32 i = 0; i < 128; i++)
+            kfs_upcase[i] = peek8(V(LIN(boot.upcase_seg, boot.upcase_off) + i));
+}
+
+void kfs_init(void)
+{
+    const char *sw = vmm_getenv("W98RW_DISK");
+    if ((sw && (sw[0] | 0x20) == 'b') || !boot.sda_seg || !boot.lol_seg) {
+        kprintf("kfs: the disks stay with DOS and the BIOS\n");
+        return;
+    }
+    upcase_init();
+    clock_init();
+    ata_init();
+    if (!ata_count)
+        return;
+    bc_init();
+    /* which ATA drive is which BIOS unit: by sector 0 */
+    u32 sums[ATA_MAX], oks[ATA_MAX], unmatched_bios = 0;
+    for (u32 i = 0; i < ata_count; i++)
+        sums[i] = sector0_sum(i, &oks[i]);
+    for (u32 j = 0; j < boot.nbios && j < 4; j++) {
+        const struct biosdisk *g = &boot.bdisk[j];
+        int hit = -1, n = 0;
+        for (u32 i = 0; i < ata_count; i++)
+            if (g->read && oks[i] && sums[i] == g->sum && !ata[i].bios) {
+                hit = (int)i;
+                n++;
+            }
+        if (n == 1)
+            ata[hit].bios = g->unit;
+        else
+            unmatched_bios++;
+    }
+    for (u32 i = 0; i < ata_count; i++) {
+        if (ata[i].bios)
+            kprintf("kfs: ata%u is BIOS disk %x\n", i, ata[i].bios);
+        else if (unmatched_bios) {
+            /* a BIOS disk we cannot place may be this one: its channel
+             * stays with the BIOS */
+            kprintf("kfs: ata%u is not a BIOS disk we can place: its channel stays with the BIOS\n", i);
+            u16 io = ata[i].io;
+            for (u32 j = 0; j < ata_count; j++)
+                if (ata[j].io == io)
+                    ata[j].sectors = 0;
+        }
+    }
+    for (u32 i = 0; i < ata_count; i++)
+        if (ata[i].sectors)
+            scan_partitions(i);
+    /* the DOS drive of each volume: by its serial number */
+    u32 lol = LIN(boot.lol_seg, boot.lol_off);
+    u16 co = peek16(V(lol + 0x16)), cs = peek16(V(lol + 0x18));
+    ncds = peek8(V(lol + 0x21));
+    if (!cs || !ncds || ncds > 26)
+        return;
+    cds_lin = LIN(cs, co);
+    for (u32 i = 0; i < nvols; i++) {
+        struct vol *v = &vols[i];
+        if (!v->serial)
+            continue;
+        int hit = -1, n = 0;
+        for (u32 d = 2; d < 26 && d < ncds; d++)
+            if (boot.serial[d] == v->serial) {
+                hit = (int)d;
+                n++;
+            }
+        for (u32 j = 0; j < nvols; j++)
+            if (j != i && vols[j].serial == v->serial)
+                n = 2;              /* two volumes, one serial: DOS keeps both */
+        if (n != 1) {
+            kprintf("kfs: FAT%u on ata%u at sector %u: no one DOS drive with its serial %x, DOS keeps it\n",
+                    v->type, v->dev, v->start, v->serial);
+            continue;
+        }
+        u32 c = cds_lin + (u32)hit * 0x58;
+        u16 fl = peek16(V(c + 0x43));
+        if ((fl & 0xF000) != 0x4000)
+            continue;               /* not a plain local drive (network, SUBST, JOIN) */
+        u32 dpb = LIN(peek16(V(c + 0x47)), peek16(V(c + 0x45)));
+        if (dpb && (peek16(V(dpb + 2)) != 512 || peek8(V(dpb + 4)) + 1u != v->spc))
+            continue;               /* DOS sees other clusters: not the same volume */
+        v->drive = (u8)hit;
+        drv_vol[hit] = (u8)(i + 1);
+        poke16(V(c + 0x43), (u16)(fl | 0x8000));    /* redirected: DOS asks us (INT 2Fh AH=11h) */
+        kprintf("kfs: %c: is FAT%u on ata%u at sector %u, %u clusters of %u bytes\n", 'A' + hit, v->type,
+                v->dev, v->start, v->nclus, v->spc * 512);
+    }
+    kfs_on = 1;
+    u16 s, o;
+    v86_callback_alloc(int13_hook, &s, &o);
+    old13_off = peek16(V(0x13 * 4));
+    old13_seg = peek16(V(0x13 * 4 + 2));
+    poke16(V(0x13 * 4), o);
+    poke16(V(0x13 * 4 + 2), s);
+    v86_callback_alloc(int25_hook, &s, &o);
+    old25_off = peek16(V(0x25 * 4));
+    old25_seg = peek16(V(0x25 * 4 + 2));
+    poke16(V(0x25 * 4), o);
+    poke16(V(0x25 * 4 + 2), s);
+    v86_callback_alloc(int26_hook, &s, &o);
+    old26_off = peek16(V(0x26 * 4));
+    old26_seg = peek16(V(0x26 * 4 + 2));
+    poke16(V(0x26 * 4), o);
+    poke16(V(0x26 * 4 + 2), s);
+    kprintf("kfs: disk cache up to %u KiB\n", bc_kb);
+}

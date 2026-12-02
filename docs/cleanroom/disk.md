@@ -1,0 +1,266 @@
+# The kernel's own disks: specification
+
+How the kernel serves IDE/ATA hard disks and their FAT file systems
+itself, for DOS programs in every VM and for Win32 programs, instead of
+leaving every file call to DOS and the BIOS in V86 mode. Written for
+`kernel/ata.c`, `kernel/bcache.c`, `kernel/fat.c`, `kernel/kfs.c` and the
+file calls of `w32/kernel32/api.c`.
+
+Sources, all public: the ATA/ATAPI standards of the T13 committee
+(ATA-4 to ATA-8: the task file registers, IDENTIFY DEVICE, the PIO data
+protocols, LBA48, FLUSH CACHE); Microsoft's published FAT specification
+("Microsoft Extensible Firmware Initiative FAT32 File System
+Specification", version 1.03) for the on-disk format; Ralf Brown's
+Interrupt List for INT 13h, INT 21h, INT 25h/26h and the network
+redirector interface (INT 2Fh AH=11h) with the DOS data structures it
+uses (list of lists, current directory structure, system file table,
+swappable data area); the Phoenix "BIOS Enhanced Disk Drive
+Specification" for INT 13h AH=41h-48h; the Windows 95 SDK documentation
+of the volume locks (INT 21h AX=440Dh, CX=084Ah and the rest, "Exclusive
+Volume Locking"); and the GPL source of FreeDOS, the DOS we run, for the
+fields it really fills. No Microsoft code is read. "Our choice" marks
+behaviour no source prescribes.
+
+## 1. Why
+
+Before this, a file call of a Win32 program went through DOS in VM 1 (a
+switch to V86 mode, about 16,000 instructions of FreeDOS for an open by
+name) and every sector through the BIOS, one INT 13h at a time, with the
+data copied through a transfer buffer below 1 MiB. The kernel now does
+the work in protected mode, with one cache for everybody. DOS keeps
+everything that is not a disk: program loading, PSPs, handles, devices.
+
+## 2. ATA disks (`ata.c`)
+
+- The two legacy channels: command block 1F0h-1F7h with control 3F6h,
+  and 170h-177h with 376h; master and slave on each.
+- A device is found with IDENTIFY DEVICE (ECh) after selecting it
+  (register 6, bit 4) and waiting 400 ns (four reads of the alternate
+  status). A status of FFh means nothing drives the bus. An ATAPI device
+  aborts IDENTIFY DEVICE and leaves its signature in the cylinder
+  registers (14h/EBh, or 69h/96h for SATA ATAPI); a SATA disk in legacy
+  mode leaves 3Ch/C3h, which we do not take.
+- Words of the IDENTIFY data used: 1, 3, 6 (default geometry), 53 bit 0
+  with 54-56 (the geometry in use, set by the BIOS with INITIALIZE DEVICE
+  PARAMETERS), 49 bit 9 (LBA), 60-61 (LBA28 sectors), 83 bit 10 with
+  100-103 (LBA48 sectors), 27-46 (model, byte-swapped).
+- Our choice: a channel with an ATAPI device (a CD-ROM drive) is left
+  entirely to the BIOS and DOS, disks on it included, because a DOS CD-ROM
+  driver programs that channel's registers itself and two drivers must
+  not take turns on one channel.
+- Our choice: interrupts of the drive stay off (nIEN, bit 1 of the
+  control register) and the kernel polls the status; a request runs from
+  start to end inside one kernel entry (the kernel runs with interrupts
+  off). No device is ever reset, which would undo the BIOS's geometry.
+- Reads READ SECTORS (20h) / READ SECTORS EXT (24h), writes WRITE
+  SECTORS (30h) / EXT (34h), up to 256 (65536 with LBA48) sectors per
+  command; status BSY, DRDY, DF, DRQ, ERR; the data register is read or
+  written 256 words per sector after DRQ. FLUSH CACHE (E7h) or FLUSH
+  CACHE EXT (EAh) after writes; a drive without it aborts, which is fine.
+- CHS for drives without LBA (the Libretto 20CT era): sector =
+  LBA mod sectors per track + 1, head = (LBA / spt) mod heads, cylinder =
+  LBA / spt / heads, with the geometry in use; our choice: a CHS request
+  never crosses a track, as some old drives cannot.
+- Our choice: the PIT is read between sectors, so the system clock keeps
+  going while interrupts wait.
+
+### Which BIOS disk is which
+
+The BIOS numbers its hard disks 80h, 81h, ... in an order of its own.
+The loader reads sector 0 of each BIOS hard disk (INT 13h) and its
+geometry (AH=08h) and passes a checksum of the sector to the kernel; the
+kernel reads sector 0 of each ATA disk and matches the checksums. Our
+choice: an ATA disk that matches no BIOS disk while a BIOS disk matches
+no ATA disk (a translating BIOS, a disk the BIOS hides) is not used, and
+its channel stays with the BIOS.
+
+## 3. The cache (`bcache.c`)
+
+- 512-byte sectors of all ATA disks in one cache, memory taken a page at
+  a time as it is needed, up to 1/32 of the machine's memory, between
+  128 KiB and 2 MiB (our choice: 640 KiB on a 20 MB Libretto).
+- The least recently used sector that nobody holds makes room.
+- A miss reads the following sectors too when the caller says they will
+  be wanted (the rest of a cluster, a directory, a file being read in
+  order).
+- Writes stay in memory (as VCACHE's lazy writes in Windows 98). They go
+  to the disk sorted by disk and sector and merged into runs:
+  - about a second after the first change, a part at each timer tick
+    (our choice: at most 64 sectors or 2 ms of writing per tick, so that
+    the clock and sound do not wait);
+  - when a program asks (commit, INT 21h AH=0Dh, FlushFileBuffers);
+  - as a program writes, once half of the cache waits to be written (our
+    choice: the writer then writes about as much as it wrote);
+  - when the cache needs room and everything in it is changed.
+- Closing a written file does not write it out, as in Windows 98.
+
+## 4. FAT (`fat.c`)
+
+From the FAT specification:
+
+- The boot sector's BPB: bytes per sector (only 512 is taken), sectors
+  per cluster (a power of two), reserved sectors, number of FATs (1 or
+  2), root entries, total sectors (16 or 32 bits), sectors per FAT (16
+  bits, or 32 bits at offset 36 for FAT32), the media byte, the volume
+  serial number (offset 39, or 67 for FAT32, when the signature 29h is
+  there), FAT32's root cluster (44), flags (40: bit 7 set means only the
+  FAT numbered in bits 0-3 is used) and FSInfo sector (48).
+- The type comes from the number of clusters alone: fewer than 4085 is
+  FAT12, fewer than 65525 FAT16, otherwise FAT32.
+- FAT entries: 12 bits packed (odd clusters in the high 12 bits of the
+  16 at cluster * 3 / 2), 16 bits, 28 of 32 bits (the top 4 kept as they
+  are). End of chain: FF8h, FFF8h, 0FFFFFF8h and above; 0 free.
+  Changes go to every FAT copy unless mirroring is off.
+- FSInfo: signatures 41615252h at 0 and 61417272h at 484, free count at
+  488, next free hint at 492 (FFFFFFFFh unknown); kept up to date when
+  the free count is known.
+- Directory entries, 32 bytes: 8.3 name in FCB form (first byte E5h
+  deleted, 00h end, 05h stands for E5h), attributes (read-only 01h,
+  hidden 02h, system 04h, label 08h, directory 10h, archive 20h, 0Fh a
+  long name entry), creation time and date, access date, high cluster
+  (FAT32), time, date, low cluster, size. `.` and `..` start every
+  subdirectory; `..` holds 0 when the parent is the root.
+- Long names: our choice for now, as in DOS, programs see short names
+  only. A long name's entries are skipped when listing, marked deleted
+  with their short entry, and dropped by a rename (the short name stays
+  right).
+- Names are made like DOS makes them: upper case (characters 80h and
+  above through the code page's upper case table, INT 21h AX=6502h, that
+  the loader passes), 8.3 truncation, `*` turned into `?`, `.` and `..`
+  resolved, characters `"*+,/:;<=>?[\]|` and control characters refused.
+
+## 5. DOS programs: the redirector (`kfs.c`)
+
+A drive the kernel serves becomes a redirected drive for DOS, as a
+network redirector or MSCDEX makes one (Ralf Brown's list, INT 2Fh
+AH=11h and the CDS):
+
+- At boot the kernel matches each mounted volume to the DOS drive with
+  the same serial number (the loader asks INT 21h AX=6900h for each
+  drive), checks that DOS's CDS entry is a physical drive (flags 4000h)
+  and that its DPB agrees (bytes per sector, sectors per cluster), and
+  sets the network bit (8000h) of the CDS flags. From then on DOS calls
+  INT 2Fh with AH=11h for every file operation on that drive, in every
+  VM; the kernel answers them in its INT 2Fh hook.
+- Functions served: 01h rmdir, 03h mkdir, 05h chdir (does it exist),
+  06h close, 07h commit, 08h read, 09h write, 0Ah/0Bh lock and unlock
+  (accepted: our choice, nothing is shared, as without SHARE), 0Ch free
+  space, 0Eh set attributes, 0Fh get attributes, 11h rename, 13h delete,
+  16h open, 17h create, 1Bh find first, 1Ch find next, 20h flush all
+  (INT 21h AH=0Dh), 21h seek from the end, 2Eh extended open (FreeDOS
+  uses it for every open), A3h free space in sectors (FreeDOS's
+  extension for large drives).
+- The names come in the swappable data area as full paths (first name at
+  9Eh, second at 11Eh), the DTA at 0Ch, the search attribute at 24Dh,
+  the extended open's action, attributes and mode at 2DDh, 2DFh, 2E1h.
+- An open fills the SFT entry DOS hands over in ES:DI: mode, attributes,
+  flags 8040h with the drive, time, date, size, position 0, the 8.3 name;
+  the kernel keeps its own file node and marks the entry as its own (our
+  choice: a signature at offset 09h and the node's number at 07h). A
+  close decrements the entry's count, as redirectors do.
+- A search keeps its place in the search block DOS keeps (21 bytes at
+  19Eh): our choice of a signature, the directory's cluster and the entry
+  number; the found entry is copied to 1B3h in directory entry form.
+- Names of DOS devices (CON, NUL, the device chain from the list of
+  lists) are left to DOS.
+- Our choice: a file open by anybody cannot be deleted or renamed
+  (access denied), as with SHARE; otherwise there are no sharing modes.
+- The same file opened by DOS and Win32 programs is one node in the
+  kernel: one size, one position per handle, one cluster chain.
+- INT 21h calls answered before DOS for these drives: 4408h (fixed
+  disk), 4409h (local, not redirected: bit 12 clear), 440Dh with
+  CX=0866h and 6900h (serial number, label, type), 6901h (refused), 32h
+  (the DPB DOS keeps), and the volume locks (section 7).
+
+## 6. Sectors: INT 13h, 25h and 26h
+
+- INT 13h for a BIOS unit that is a kernel disk is served from the cache:
+  00h, 01h, 02h, 03h, 04h, 08h, 0Ch, 0Dh, 10h, 11h, 15h, and the
+  extended calls 41h, 42h, 43h, 48h. CHS addresses use the geometry the
+  BIOS reported to the loader.
+- INT 25h (absolute read) for a served drive reads through the cache,
+  with the old and the large (CX=FFFFh) call forms; it returns with the
+  flags still on the stack, as DOS does.
+- Writing sectors inside a mounted volume (INT 13h AH=03h/43h, INT 26h)
+  is refused with "write protected" while the volume is mounted, as
+  Windows 98 refuses direct writes without a volume lock. Sectors outside
+  any volume (the MBR, gaps) are written through the cache.
+
+## 7. Volume locks: DOS takes a drive
+
+From the Windows 95 SDK: INT 21h AX=440Dh, CH=08h (or 48h), CL=4Ah lock
+logical volume (BL drive, 0 = default, BH lock level, DX permissions),
+4Bh lock physical volume (BL = 80h + unit), 6Ah and 6Bh unlock. Disk
+checkers and defragmenters take a level 0 lock and raise it; every lock
+is matched by an unlock.
+
+- The first lock of a volume is refused (CF set, AX=5) while any file of
+  it is open, by DOS or Win32 programs. A physical lock covers every
+  volume of the disk, all or none.
+- Otherwise the kernel writes out every change, stops serving the drive
+  and gives it back to DOS: the CDS network bit is cleared in every VM,
+  and the drive's DPB is marked for a new look (byte 18h set to FFh),
+  so that DOS reads the boot sector again and drops its buffers of the
+  drive. DOS's block driver reaches the disk through INT 13h, which the
+  kernel still serves from the same cache, and writing sectors of the
+  volume is allowed now. Win32 programs' calls for the drive go through
+  DOS meanwhile.
+- Further locks only count. At the last unlock the kernel takes the
+  volume back as soon as no VM is inside DOS (InDOS and the critical
+  error flag of each VM's swappable data area) and DOS has no file of the
+  drive open (SFT entries in use with the drive's number, not remote, not
+  devices); until then it looks again at each INT 21h call. Taking it
+  back: DOS's changed buffers of the drive are written to the cache (each
+  FAT copy for FAT buffers), all its buffers of the drive are marked free
+  (FreeDOS's buffer chain at offset 47h of the list of lists, near links,
+  flags at offset 5 of each buffer), the volume is mounted again from its
+  boot sector (a free count DOS changed is read anew), and the CDS bit is
+  set again. If the volume no longer mounts (it was reformatted), DOS
+  keeps it.
+- Our choice: a lock that its program never releases stays until the
+  machine restarts; the drive then simply stays with DOS.
+
+## 8. Win32 programs: the vendor API (420h-42Fh)
+
+KERNEL32 calls the kernel directly (the vendor entry point, EAX = the
+function) with full paths in the DOS code page and handles of the
+kernel's own; it never involves DOS for these drives. EAX returns 0 or a
+DOS error code.
+
+| EAX | Call |
+|---|---|
+| 420h | EBX = the drives served (bit 0 = A:) |
+| 421h | open or create: ESI path, EBX DOS open mode, ECX action as INT 21h AX=6C00h DX, EDX attributes; EBX = handle, ECX = 1 opened, 2 created, 3 truncated |
+| 422h | close EBX |
+| 423h | read: EBX handle, ESI buffer, ECX bytes; ECX = bytes read |
+| 424h | write the same way; ECX = 0 sets the end of the file at the position |
+| 425h | seek: EBX handle, ECX distance, EDX 0 start, 1 here, 2 end; ECX = position |
+| 426h | EBX handle, ESI -> attributes, size, date and time, drive, serial number, index |
+| 427h | EBX handle, ECX date << 16 \| time: set the time stamp |
+| 428h | ESI path, EBX: 0 attributes (ECX, EDX size, EDI date and time), 1 set attributes ECX, 2 delete, 3 make directory, 4 remove directory, 5 is it a directory |
+| 429h | rename or move ESI to EDI |
+| 42Ah | find first: ESI path with wildcards, ECX attributes, EDI -> a search record the caller keeps |
+| 42Bh | find next: EDI the search record |
+| 42Ch | EBX drive: EBX sectors per cluster, ECX bytes per sector, EDX free clusters, ESI clusters |
+| 42Dh | EBX handle or 0: write out (everything with 0) |
+| 42Eh | EBX drive, ESI -> 11 bytes: the label; ECX serial number, EDX 12, 16 or 32 |
+| 42Fh | EBX handle: one more reference (DuplicateHandle; the position is shared, as with INT 21h AH=45h) |
+
+- A path that names a DOS device answers 100h (our choice): DOS's.
+- A drive that is not (or no longer: locked) served answers 0Fh, and
+  KERNEL32 asks DOS from then on.
+- The kernel's handles belong to the DPMI client; when it ends they are
+  closed and everything is written out.
+- KERNEL32 (our choice): it builds the full path from the process's
+  current directory; a relative path on a drive other than the current
+  one, a UNC name, or a name too long goes to DOS as before. Reads and
+  writes go straight between the program's buffer and the cache, 32 KiB
+  per kernel call (interrupts wait while one runs). The module loader
+  reads executables and DLLs the same way. GetDriveType says
+  DRIVE_FIXED for these drives; GetDiskFreeSpace reports at most 2 GB,
+  as Windows 98 does.
+
+## 9. Switching it off
+
+`SET W98RW_DISK=BIOS` before `W98RW` leaves every disk with DOS and the
+BIOS, as before this work.

@@ -41,6 +41,7 @@
  * API: INT 2Fh AH=D9h, see vm_int2f. */
 #include "kernel.h"
 #include "bootinfo.h"
+#include "kfs.h"
 
 struct vm vms[MAX_VMS];
 struct vm *vm_cur, *vm_focus;
@@ -152,6 +153,25 @@ static int in_dos(struct vm *v)
 }
 
 /* ------------------------------------------------------------ helpers */
+
+void vm_inst_mod16(uptr a, u16 clear, u16 set)
+{
+    for (u32 i = 0; i < MAX_VMS; i++)
+        if (vms[i].state != VM_FREE) {
+            u8 *p = inst_ptr(&vms[i], a);
+            u16 w = (u16)((p[0] | p[1] << 8) & ~clear) | set;
+            p[0] = (u8)w;
+            p[1] = (u8)(w >> 8);
+        }
+}
+
+int vm_any_in_dos(void)
+{
+    for (u32 i = 0; i < MAX_VMS; i++)
+        if (vms[i].state != VM_FREE && in_dos(&vms[i]))
+            return 1;
+    return 0;
+}
 
 static int alive(struct vm *v) { return v->state != VM_FREE && v->state != VM_ZOMBIE; }
 
@@ -564,6 +584,7 @@ void vm_irq0(struct regs *r)
     struct vm *v = vm_cur;
     vtd_ms();                       /* keeps the system clock going */
     pcspk_timer();
+    kfs_timer();                    /* writes the disk cache out a second after a change */
     /* Every VM's timer runs in real time, as with VTD in 9x: a VM that is
      * not running collects its ticks and gets them when it runs again
      * (at most TICK_BACKLOG, so a long wait does not turn into a burst). */

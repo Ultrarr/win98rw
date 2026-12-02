@@ -1,0 +1,805 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * FAT12, FAT16 and FAT32 in the kernel (docs/cleanroom/disk.md, "The FAT
+ * driver"), from Microsoft's published FAT specification (FAT: General
+ * Overview of On-Disk Format, version 1.03): the boot sector's BPB, the
+ * file allocation table, 32-byte directory entries, the FAT type decided by
+ * the number of clusters alone.
+ *
+ * Names are the 8.3 names DOS uses, in the 11-byte form of a directory
+ * entry, upper case in the DOS code page. Long-name entries (attribute
+ * 0Fh) are skipped when listing and removed with the short entry they
+ * belong to when a file is deleted or renamed, as Windows 98 does; they
+ * are not made. Everything goes through the disk cache (bcache.c). */
+#include "kernel.h"
+#include "kfs.h"
+
+struct vol vols[FAT_MAX_VOL];
+u32 nvols;
+u8 kfs_upcase[128];                 /* 80h..FFh of the DOS code page (kfs.c) */
+
+static u16 rd16(const u8 *p) { return (u16)(p[0] | p[1] << 8); }
+static u32 rd32(const u8 *p) { return p[0] | p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
+static void wr32(u8 *p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); p[3] = (u8)(v >> 24); }
+
+static void walk_forget(void);
+
+int fat_mount(u32 dev, u32 start, u32 sectors, struct vol *v)
+{
+    walk_forget();
+    struct bcb *b = bc_get(dev, start, 0);
+    if (!b)
+        return -1;
+    const u8 *s = b->data;
+    u32 bps = rd16(s + 11), spc = s[13], res = rd16(s + 14), nf = s[16], rootn = rd16(s + 17);
+    u32 tot = rd16(s + 19), fsz = rd16(s + 22);
+    if (!tot)
+        tot = rd32(s + 32);
+    int f32 = !fsz;
+    if (f32)
+        fsz = rd32(s + 36);
+    int ok = bps == 512 && spc && !(spc & (spc - 1)) && res && nf && nf <= 2 && fsz &&
+             tot && tot <= sectors && (s[510] == 0x55 && s[511] == 0xAA);
+    if (!ok) {
+        bc_put(b);
+        return -1;
+    }
+    memset(v, 0, sizeof *v);
+    v->dev = dev;
+    v->start = start;
+    v->sectors = tot;
+    v->spc = spc;
+    while ((1u << v->shift) < spc)
+        v->shift++;
+    v->nfats = nf;
+    v->fatsz = fsz;
+    v->fat = start + res;
+    v->media = s[21];
+    u32 rootsec = (rootn * 32 + 511) / 512;
+    v->root = v->fat + nf * fsz;
+    v->rootn = rootn;
+    v->data = v->root + rootsec;
+    if (v->data >= start + tot) {
+        bc_put(b);
+        return -1;
+    }
+    v->nclus = (start + tot - v->data) >> v->shift;
+    v->type = v->nclus < 4085 ? 12 : v->nclus < 65525 ? 16 : 32;
+    v->mirror = 1;
+    v->freec = ~0u;
+    v->hint = 2;
+    if (v->type == 32) {
+        if (!f32 || rootn) {
+            bc_put(b);
+            return -1;
+        }
+        v->rootclus = rd32(s + 44);
+        u16 ext = rd16(s + 40);
+        if (ext & 0x80)
+            v->mirror = 0;          /* only the active FAT (bits 0-3) is kept */
+        if (ext & 0x80)
+            v->fat += (ext & 15) * fsz;
+        u32 fi = rd16(s + 48);
+        if (fi && fi != 0xFFFF && fi < res)
+            v->fsinfo = start + fi;
+        v->serial = s[66] == 0x29 ? rd32(s + 67) : 0;
+    } else {
+        if (f32) {
+            bc_put(b);
+            return -1;
+        }
+        v->serial = s[38] == 0x29 ? rd32(s + 39) : 0;
+    }
+    bc_put(b);
+    u32 maxfat = v->type == 12 ? (v->nclus + 2) * 3 / 2 : (v->nclus + 2) * (v->type / 8);
+    if (maxfat > fsz * 512)
+        return -1;                  /* the FAT cannot hold every cluster */
+    if (v->fsinfo) {
+        struct bcb *i = bc_get(dev, v->fsinfo, 0);
+        if (i && rd32(i->data) == 0x41615252 && rd32(i->data + 484) == 0x61417272) {
+            u32 fc = rd32(i->data + 488), nx = rd32(i->data + 492);
+            if (fc <= v->nclus)
+                v->freec = fc;
+            if (nx >= 2 && nx < v->nclus + 2)
+                v->hint = nx;
+        } else
+            v->fsinfo = 0;
+        bc_put(i);
+    }
+    return 0;
+}
+
+/* ------------------------------------------------------------- the FAT */
+
+static void walk_forget(void);
+
+int fat_is_eoc(const struct vol *v, u32 c)
+{
+    return c < 2 || c >= v->nclus + 2;
+}
+
+u32 fat_sector(const struct vol *v, u32 clus)
+{
+    return v->data + ((clus - 2) << v->shift);
+}
+
+static u32 fat_off(const struct vol *v, u32 c)
+{
+    return v->type == 12 ? c + c / 2 : c * (v->type / 8);
+}
+
+u32 fat_get(struct vol *v, u32 c)
+{
+    if (c < 2 || c >= v->nclus + 2)
+        return 0x0FFFFFFF;
+    u32 off = fat_off(v, c), sec = v->fat + off / 512;
+    off %= 512;
+    struct bcb *b = bc_get(v->dev, sec, 7);
+    if (!b)
+        return 0x0FFFFFFF;
+    u32 val;
+    if (v->type == 12) {
+        u32 lo = b->data[off], hi;
+        if (off == 511) {
+            struct bcb *n = bc_get(v->dev, sec + 1, 7);
+            if (!n) {
+                bc_put(b);
+                return 0x0FFFFFFF;
+            }
+            hi = n->data[0];
+            bc_put(n);
+        } else
+            hi = b->data[off + 1];
+        val = lo | hi << 8;
+        val = (c & 1) ? val >> 4 : val & 0xFFF;
+        if (val >= 0xFF7)
+            val = 0x0FFFFFFF;
+    } else if (v->type == 16) {
+        val = rd16(b->data + off);
+        if (val >= 0xFFF7)
+            val = 0x0FFFFFFF;
+    } else {
+        val = rd32(b->data + off) & 0x0FFFFFFF;
+        if (val >= 0x0FFFFFF7)
+            val = 0x0FFFFFFF;
+    }
+    bc_put(b);
+    return val;
+}
+
+/* one copy of the FAT, at the sector offset base */
+static int fat_set1(struct vol *v, u32 base, u32 c, u32 val)
+{
+    u32 off = fat_off(v, c), sec = base + off / 512;
+    off %= 512;
+    struct bcb *b = bc_get(v->dev, sec, 7);
+    if (!b)
+        return -1;
+    if (v->type == 12) {
+        val &= 0xFFF;
+        struct bcb *n = NULL;
+        u8 *hi;
+        if (off == 511) {
+            n = bc_get(v->dev, sec + 1, 7);
+            if (!n) {
+                bc_put(b);
+                return -1;
+            }
+            hi = &n->data[0];
+        } else
+            hi = &b->data[off + 1];
+        u8 *lo = &b->data[off];
+        if (c & 1) {
+            *lo = (u8)((*lo & 0x0F) | (val << 4));
+            *hi = (u8)(val >> 4);
+        } else {
+            *lo = (u8)val;
+            *hi = (u8)((*hi & 0xF0) | (val >> 8));
+        }
+        if (n) {
+            bc_dirty(n);
+            bc_put(n);
+        }
+    } else if (v->type == 16) {
+        b->data[off] = (u8)val;
+        b->data[off + 1] = (u8)(val >> 8);
+    } else {
+        u32 old = rd32(b->data + off);
+        wr32(b->data + off, (old & 0xF0000000u) | (val & 0x0FFFFFFF));
+    }
+    bc_dirty(b);
+    bc_put(b);
+    return 0;
+}
+
+int fat_set(struct vol *v, u32 c, u32 val)
+{
+    if (c < 2 || c >= v->nclus + 2)
+        return -1;
+    if (val == 0x0FFFFFFF)
+        val = v->type == 12 ? 0xFFF : v->type == 16 ? 0xFFFF : 0x0FFFFFFF;
+    u32 old = fat_get(v, c);
+    walk_forget();
+    for (u32 i = 0; i < (v->mirror ? v->nfats : 1); i++)
+        if (fat_set1(v, v->fat + i * v->fatsz, c, val))
+            return -1;
+    if (v->freec != ~0u) {
+        if (!old && val) v->freec--;
+        else if (old && !val) v->freec++;
+        v->fsinfo_dirty = 1;
+    }
+    return 0;
+}
+
+u32 fat_free(struct vol *v)
+{
+    if (v->freec == ~0u) {
+        u32 n = 0;
+        for (u32 c = 2; c < v->nclus + 2; c++)
+            if (!fat_get(v, c))
+                n++;
+        v->freec = n;
+    }
+    return v->freec;
+}
+
+int fat_free_chain(struct vol *v, u32 c)
+{
+    u32 guard = v->nclus + 1;
+    while (!fat_is_eoc(v, c) && guard--) {
+        u32 n = fat_get(v, c);
+        if (fat_set(v, c, 0))
+            return -1;
+        if (c < v->hint)
+            v->hint = c;
+        c = n;
+    }
+    return 0;
+}
+
+u32 fat_alloc(struct vol *v, u32 prev)
+{
+    if (v->freec == 0)
+        return 0;
+    u32 n = v->nclus, c = v->hint;
+    if (prev && prev + 1 < v->nclus + 2)
+        c = prev + 1;               /* right after the file's last cluster, if free */
+    for (u32 i = 0; i < n; i++, c++) {
+        if (c >= v->nclus + 2)
+            c = 2;
+        if (fat_get(v, c))
+            continue;
+        if (fat_set(v, c, 0x0FFFFFFF))
+            return 0;
+        if (prev && fat_set(v, prev, c)) {
+            fat_set(v, c, 0);
+            return 0;
+        }
+        v->hint = c + 1;
+        v->fsinfo_dirty = 1;
+        return c;
+    }
+    v->freec = 0;
+    return 0;
+}
+
+int fat_flush_info(struct vol *v)
+{
+    if (!v->fsinfo || !v->fsinfo_dirty)
+        return 0;
+    struct bcb *b = bc_get(v->dev, v->fsinfo, 0);
+    if (!b)
+        return -1;
+    if (v->freec != ~0u)
+        wr32(b->data + 488, v->freec);
+    wr32(b->data + 492, v->hint);
+    bc_dirty(b);
+    bc_put(b);
+    v->fsinfo_dirty = 0;
+    return 0;
+}
+
+/* --------------------------------------------------------- directories */
+
+void fat_stamp(u16 *date, u16 *time);   /* kfs.c: the clock */
+
+/* the k-th cluster of a chain from c; the last walk is remembered */
+static struct { struct vol *v; u32 first, k, c; } walk;
+
+static u32 chain_nth(struct vol *v, u32 first, u32 k)
+{
+    u32 c = first, i = 0;
+    if (walk.v == v && walk.first == first && walk.k <= k) {
+        c = walk.c;
+        i = walk.k;
+    }
+    for (; i < k && !fat_is_eoc(v, c); i++)
+        c = fat_get(v, c);
+    if (fat_is_eoc(v, c))
+        return 0;
+    walk.v = v;
+    walk.first = first;
+    walk.k = k;
+    walk.c = c;
+    return c;
+}
+
+static void walk_forget(void) { walk.v = NULL; }
+
+/* where entry idx of directory dir is: 0, 1 past its end, -1 on error */
+static int dir_pos(struct vol *v, u32 dir, u32 idx, struct dpos *p)
+{
+    p->clus = dir;
+    p->idx = idx;
+    p->lfn = idx;
+    p->off = (idx % 16) * 32;
+    if (!dir && v->type != 32) {
+        if (idx >= v->rootn)
+            return 1;
+        p->sec = v->root + idx / 16;
+        return 0;
+    }
+    u32 first = dir ? dir : v->rootclus, epc = v->spc * 16;
+    if (idx >= 65536)
+        return 1;                   /* a directory has at most 65536 entries */
+    u32 c = chain_nth(v, first, idx / epc);
+    if (!c)
+        return 1;
+    p->sec = fat_sector(v, c) + (idx % epc) / 16;
+    return 0;
+}
+
+static u32 sectors_left(const struct vol *v, const struct dpos *p)
+{
+    if (!p->clus && v->type != 32)
+        return v->root + (v->rootn + 15) / 16 - p->sec - 1;
+    return v->spc - 1 - (u32)((p->idx / 16) % v->spc);
+}
+
+int fat_get_dirent(struct vol *v, const struct dpos *pos, struct dirent *e)
+{
+    struct bcb *b = bc_get(v->dev, pos->sec, 0);
+    if (!b)
+        return E_GEN;
+    memcpy(e, b->data + pos->off, 32);
+    bc_put(b);
+    if (e->name[0] == 0x05)
+        e->name[0] = 0xE5;
+    return 0;
+}
+
+int fat_put_dirent(struct vol *v, const struct dpos *pos, const struct dirent *e)
+{
+    struct bcb *b = bc_get(v->dev, pos->sec, 0);
+    if (!b)
+        return E_GEN;
+    memcpy(b->data + pos->off, e, 32);
+    if (b->data[pos->off] == 0xE5)
+        b->data[pos->off] = 0x05;
+    bc_dirty(b);
+    bc_put(b);
+    return 0;
+}
+
+int fat_wild(const u8 *pat)
+{
+    for (u32 i = 0; i < 11; i++)
+        if (pat[i] == '?')
+            return 1;
+    return 0;
+}
+
+int fat_match(const u8 *pat, const u8 *name)
+{
+    for (u32 i = 0; i < 11; i++)
+        if (pat[i] != '?' && pat[i] != name[i])
+            return 0;
+    return 1;
+}
+
+/* DOS's rule for which entries a search with attribute attr returns */
+static int attr_ok(u8 a, u8 want)
+{
+    if (want == A_VOL)
+        return (a & A_VOL) != 0;
+    if (a & A_VOL)
+        return 0;
+    return !(a & ~want & (A_HID | A_SYS | A_DIR));
+}
+
+/* The next entry from *idx on that matches pat (11 bytes, '?' wild) and
+ * the search attributes; *idx is then past it. E_NOMORE at the end. */
+int fat_dir_next(struct vol *v, u32 dir, u32 *idx, const u8 *pat, u8 attr, struct dirent *e, struct dpos *pos)
+{
+    struct bcb *b = NULL;
+    u32 lfn = ~0u;
+    for (u32 i = *idx;; i++) {
+        struct dpos p;
+        int k = dir_pos(v, dir, i, &p);
+        if (k) {
+            bc_put(b);
+            *idx = i;
+            return k < 0 ? E_GEN : E_NOMORE;
+        }
+        if (!b || b->lba != p.sec) {
+            bc_put(b);
+            b = bc_get(v->dev, p.sec, sectors_left(v, &p));
+            if (!b) {
+                *idx = i;
+                return E_GEN;
+            }
+        }
+        const u8 *d = b->data + p.off;
+        if (!d[0]) {
+            bc_put(b);
+            *idx = i;               /* stays at the end */
+            return E_NOMORE;
+        }
+        if (d[0] == 0xE5) {
+            lfn = ~0u;
+            continue;
+        }
+        if ((d[11] & 0x3F) == A_LFN) {
+            if (lfn == ~0u)
+                lfn = i;
+            continue;
+        }
+        memcpy(e, d, 32);
+        if (e->name[0] == 0x05)
+            e->name[0] = 0xE5;
+        u32 start = lfn == ~0u ? i : lfn;
+        lfn = ~0u;
+        if (!attr_ok(e->attr, attr) || !fat_match(pat, e->name))
+            continue;
+        bc_put(b);
+        *pos = p;
+        pos->lfn = start;
+        *idx = i + 1;
+        return 0;
+    }
+}
+
+/* an entry by its exact name (any attribute but the volume label) */
+int fat_lookup(struct vol *v, u32 dir, const u8 *name, struct dirent *e, struct dpos *pos)
+{
+    u32 idx = 0;
+    int k = fat_dir_next(v, dir, &idx, name, A_HID | A_SYS | A_DIR, e, pos);
+    return k == E_NOMORE ? E_FNF : k;
+}
+
+/* the directory reached through the first depth components of p:
+ * E_PNF if one is missing or not a directory */
+int fat_walk(struct vol *v, const struct path *p, u32 depth, u32 *clus)
+{
+    u32 c = 0;
+    for (u32 i = 0; i < depth; i++) {
+        struct dirent e;
+        struct dpos pos;
+        int k = fat_lookup(v, c, p->c[i], &e, &pos);
+        if (k)
+            return k == E_FNF ? E_PNF : k;
+        if (!(e.attr & A_DIR))
+            return E_PNF;
+        c = dent_clus(&e, v);
+        if (c == v->rootclus && v->type == 32)
+            c = 0;
+    }
+    *clus = c;
+    return 0;
+}
+
+static int zero_cluster(struct vol *v, u32 c)
+{
+    u32 s = fat_sector(v, c);
+    for (u32 i = 0; i < v->spc; i++) {
+        struct bcb *b = bc_new(v->dev, s + i);
+        if (!b)
+            return -1;
+        memset(b->data, 0, 512);
+        bc_dirty(b);
+        bc_put(b);
+    }
+    return 0;
+}
+
+/* a free entry in dir, which grows by a cluster if it has to */
+static int free_slot(struct vol *v, u32 dir, struct dpos *pos)
+{
+    struct bcb *b = NULL;
+    for (u32 i = 0;; i++) {
+        int k = dir_pos(v, dir, i, pos);
+        if (k < 0) {
+            bc_put(b);
+            return E_GEN;
+        }
+        if (k) {
+            bc_put(b);
+            if (!dir && v->type != 32)
+                return E_ACC;       /* the root of FAT12/16 is full */
+            u32 first = dir ? dir : v->rootclus, last = first, guard = v->nclus;
+            while (guard-- && !fat_is_eoc(v, fat_get(v, last)))
+                last = fat_get(v, last);
+            u32 c = fat_alloc(v, last);
+            if (!c)
+                return E_FULL;
+            walk_forget();
+            if (zero_cluster(v, c))
+                return E_GEN;
+            return dir_pos(v, dir, i, pos) ? E_GEN : 0;
+        }
+        if (!b || b->lba != pos->sec) {
+            bc_put(b);
+            b = bc_get(v->dev, pos->sec, sectors_left(v, pos));
+            if (!b)
+                return E_GEN;
+        }
+        u8 c0 = b->data[pos->off];
+        if (!c0 || c0 == 0xE5) {
+            bc_put(b);
+            return 0;
+        }
+    }
+}
+
+int fat_create(struct vol *v, u32 dir, const u8 *name, u8 attr, u32 clus, struct dirent *e, struct dpos *pos)
+{
+    int k = free_slot(v, dir, pos);
+    if (k)
+        return k;
+    memset(e, 0, sizeof *e);
+    memcpy(e->name, name, 11);
+    e->attr = attr;
+    fat_stamp(&e->date, &e->time);
+    e->cdate = e->adate = e->date;
+    e->ctime = e->time;
+    e->lo = (u16)clus;
+    e->hi = v->type == 32 ? (u16)(clus >> 16) : 0;
+    return fat_put_dirent(v, pos, e);
+}
+
+/* marks the entry and the long-name entries before it free */
+int fat_unlink(struct vol *v, const struct dpos *pos, int free_chain)
+{
+    for (u32 i = pos->lfn; i <= pos->idx; i++) {
+        struct dpos p;
+        if (dir_pos(v, pos->clus, i, &p))
+            return E_GEN;
+        struct bcb *b = bc_get(v->dev, p.sec, 0);
+        if (!b)
+            return E_GEN;
+        if (i == pos->idx && free_chain) {
+            struct dirent e;
+            memcpy(&e, b->data + p.off, 32);
+            u32 c = dent_clus(&e, v);
+            if (c && fat_free_chain(v, c)) {
+                bc_put(b);
+                return E_GEN;
+            }
+        }
+        b->data[p.off] = 0xE5;
+        bc_dirty(b);
+        bc_put(b);
+    }
+    return 0;
+}
+
+int fat_dir_empty(struct vol *v, u32 clus)
+{
+    static const u8 any[11] = "???????????";
+    u32 idx = 0;
+    struct dirent e;
+    struct dpos p;
+    for (;;) {
+        int k = fat_dir_next(v, clus, &idx, any, A_HID | A_SYS | A_DIR, &e, &p);
+        if (k == E_NOMORE)
+            return 1;
+        if (k)
+            return 0;
+        if (e.name[0] != '.')
+            return 0;
+    }
+}
+
+int fat_mkdir(struct vol *v, u32 dir, const u8 *name)
+{
+    struct dirent e;
+    struct dpos pos;
+    int k = fat_lookup(v, dir, name, &e, &pos);
+    if (!k)
+        return E_ACC;
+    if (k != E_FNF)
+        return k;
+    u32 c = fat_alloc(v, 0);
+    if (!c)
+        return E_ACC;               /* DOS answers "access denied" on a full disk too */
+    if (zero_cluster(v, c)) {
+        fat_free_chain(v, c);
+        return E_GEN;
+    }
+    struct dirent d;
+    memset(&d, 0, sizeof d);
+    memset(d.name, ' ', 11);
+    d.name[0] = '.';
+    d.attr = A_DIR;
+    fat_stamp(&d.date, &d.time);
+    d.cdate = d.adate = d.date;
+    d.ctime = d.time;
+    d.lo = (u16)c;
+    d.hi = v->type == 32 ? (u16)(c >> 16) : 0;
+    struct dpos p0 = { .clus = c, .idx = 0, .sec = fat_sector(v, c), .off = 0, .lfn = 0 };
+    fat_put_dirent(v, &p0, &d);
+    d.name[1] = '.';
+    d.lo = (u16)dir;
+    d.hi = v->type == 32 ? (u16)(dir >> 16) : 0;
+    p0.idx = p0.lfn = 1;
+    p0.off = 32;
+    fat_put_dirent(v, &p0, &d);
+    k = fat_create(v, dir, name, A_DIR, c, &e, &pos);
+    if (k)
+        fat_free_chain(v, c);
+    return k;
+}
+
+int fat_rmdir(struct vol *v, u32 dir, const u8 *name)
+{
+    struct dirent e;
+    struct dpos pos;
+    int k = fat_lookup(v, dir, name, &e, &pos);
+    if (k)
+        return k == E_FNF ? E_PNF : k;
+    if (!(e.attr & A_DIR) || e.name[0] == '.')
+        return E_PNF;
+    u32 c = dent_clus(&e, v);
+    if (!c || !fat_dir_empty(v, c))
+        return E_ACC;
+    walk_forget();
+    return fat_unlink(v, &pos, 1);
+}
+
+int fat_rename(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dname)
+{
+    struct dirent e, x;
+    struct dpos pos, xp;
+    int k = fat_lookup(v, sdir, sname, &e, &pos);
+    if (k)
+        return k;
+    if (e.name[0] == '.')
+        return E_ACC;
+    k = fat_lookup(v, ddir, dname, &x, &xp);
+    if (!k)
+        return E_ACC;               /* the new name is taken */
+    if (k != E_FNF)
+        return k;
+    u32 c = dent_clus(&e, v);
+    if ((e.attr & A_DIR) && sdir != ddir) {
+        /* not into itself or a directory below it */
+        u32 d = ddir, guard = 256;
+        while (d && guard--) {
+            if (d == c)
+                return E_ACC;
+            struct dpos pp;
+            struct dirent up;
+            if (dir_pos(v, d, 1, &pp) || fat_get_dirent(v, &pp, &up) || up.name[0] != '.' || up.name[1] != '.')
+                break;
+            d = dent_clus(&up, v);
+        }
+    }
+    if (sdir == ddir) {
+        /* in place; its long name no longer fits it and goes */
+        if (pos.lfn != pos.idx) {
+            struct dpos l = pos;
+            l.idx = pos.idx - 1;
+            if (fat_unlink(v, &l, 0))
+                return E_GEN;
+        }
+        memcpy(e.name, dname, 11);
+        return fat_put_dirent(v, &pos, &e);
+    }
+    struct dirent n = e;
+    memcpy(n.name, dname, 11);
+    k = free_slot(v, ddir, &xp);
+    if (k)
+        return k;
+    if ((k = fat_put_dirent(v, &xp, &n)) != 0)
+        return k;
+    /* the source may have moved if the slot made the directory grow: look again */
+    if (fat_lookup(v, sdir, sname, &e, &pos) || fat_unlink(v, &pos, 0))
+        return E_GEN;
+    if ((e.attr & A_DIR) && c) {
+        struct dpos pp;
+        struct dirent up;
+        if (!dir_pos(v, c, 1, &pp) && !fat_get_dirent(v, &pp, &up) && up.name[0] == '.' && up.name[1] == '.') {
+            up.lo = (u16)ddir;
+            up.hi = v->type == 32 ? (u16)(ddir >> 16) : 0;
+            fat_put_dirent(v, &pp, &up);
+        }
+    }
+    walk_forget();
+    return 0;
+}
+
+/* ------------------------------------------------------------- paths */
+
+static u8 up(u8 c)
+{
+    if (c >= 'a' && c <= 'z')
+        return (u8)(c - 32);
+    if (c >= 0x80 && kfs_upcase[c - 0x80])
+        return kfs_upcase[c - 0x80];
+    return c;
+}
+
+static int bad_char(u8 c, int wild)
+{
+    if (c < 0x20)
+        return 1;
+    if (wild && (c == '*' || c == '?'))
+        return 0;
+    for (const char *s = "\"*+,/:;<=>?[\\]|"; *s; s++)
+        if (c == (u8)*s)
+            return 1;
+    return 0;
+}
+
+/* "DIR\SUB\NAME.EXT" (no drive, no leading backslash) into components;
+ * "." and ".." are resolved, names longer than 8.3 are cut as DOS cuts
+ * them. 0, E_PNF (a bad directory part) or E_NAME (a bad last part). */
+int fat_parse(const char *s, struct path *p, int wild)
+{
+    p->n = 0;
+    const u8 *q = (const u8 *)s;
+    while (*q) {
+        const u8 *e = q;
+        while (*e && *e != '\\' && *e != '/')
+            e++;
+        int last = !*e;
+        u32 len = (u32)(e - q);
+        if (!len) {
+            if (last)
+                break;              /* a trailing backslash */
+            return E_PNF;
+        }
+        if (len == 1 && q[0] == '.') {
+            /* this directory */
+        } else if (len == 2 && q[0] == '.' && q[1] == '.') {
+            if (!p->n)
+                return E_PNF;
+            p->n--;
+        } else {
+            if (p->n >= KFS_DEPTH)
+                return E_PNF;
+            u8 *c = p->c[p->n];
+            memset(c, ' ', 11);
+            u32 i = 0, j = 0;
+            int w = wild && last;
+            while (i < len && q[i] != '.') {
+                if (bad_char(q[i], w))
+                    return last ? E_NAME : E_PNF;
+                if (q[i] == '*') {
+                    while (j < 8)
+                        c[j++] = '?';
+                } else if (j < 8)
+                    c[j++] = up(q[i]);
+                i++;
+            }
+            if (!j)
+                return last ? E_NAME : E_PNF;
+            if (i < len) {
+                i++;                /* the dot */
+                j = 8;
+                while (i < len) {
+                    if (q[i] == '.' || bad_char(q[i], w))
+                        return last ? E_NAME : E_PNF;
+                    if (q[i] == '*') {
+                        while (j < 11)
+                            c[j++] = '?';
+                    } else if (j < 11)
+                        c[j++] = up(q[i]);
+                    i++;
+                }
+            }
+            p->n++;
+        }
+        q = last ? e : e + 1;
+    }
+    return 0;
+}

@@ -1,10 +1,16 @@
 {
+ "files_measured": "2026-12-02 (file_* keys; 486-20m and pentium-32m only)",
  "image": "Windows 98 QuickInstall v1.1.0 micro + DirectX 8.1 (win98qi_v1.1.0_micro_directx81.iso), defaults, BootDelay=0",
  "measured": "2026-12-01",
  "profiles": {
   "486-20m": {
    "boot_ms": 8935.122,
    "dll_kb": 3860,
+   "file_find_us": 4382.2,
+   "file_open_us": 475.2,
+   "file_read_ms": 10.698,
+   "file_small_us": 1940.6,
+   "file_write_ms": 10.682,
    "free_kb": 2300,
    "icount_shift": 5,
    "idle_cpu_pct": 0.802,
@@ -21,6 +27,11 @@
   "pentium-32m": {
    "boot_ms": 4260.677,
    "dll_kb": 3860,
+   "file_find_us": 1093.9,
+   "file_open_us": 119.0,
+   "file_read_ms": 2.667,
+   "file_small_us": 483.6,
+   "file_write_ms": 2.661,
    "free_kb": 14344,
    "icount_shift": 3,
    "idle_cpu_pct": 0.369,

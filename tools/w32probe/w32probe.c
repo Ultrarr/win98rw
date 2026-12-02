@@ -27,6 +27,10 @@
  *   WINDOW  create, show, paint and destroy a window in this process.
  *   MSG     PostMessage + GetMessage + DispatchMessage in this thread, and
  *           SendMessage(WM_NULL) to the shell's taskbar (another process).
+ *   FILES   file calls in C:\BENCH: open and close a file by name, list
+ *           the folder (FindFirstFile/FindNextFile), create, write 1 KB,
+ *           close and delete a file; write 256 KB in 4 KB pieces and read
+ *           them back.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -340,6 +344,112 @@ static void bench_ui(HINSTANCE inst)
     emit(buf);
 }
 
+/* File calls, in C:\BENCH with the 30 files of bench_files (and FM's
+ * files): what the file system costs, with the disk's cache warm (the
+ * first round of each is not counted). */
+#define BIG_KB 256
+static char io_buf[4096];
+
+static unsigned long long file_open(void)
+{
+    unsigned long long t0 = now_ns();
+    int i;
+    for (i = 0; i < 100; i++) {
+        HANDLE h = CreateFileA(BENCH_DIR "\\FILE15.TXT", GENERIC_READ, FILE_SHARE_READ, NULL,
+                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (h == INVALID_HANDLE_VALUE)
+            return 0;
+        CloseHandle(h);
+    }
+    return (now_ns() - t0) / 100;
+}
+
+static unsigned long long file_find(void)
+{
+    unsigned long long t0 = now_ns();
+    WIN32_FIND_DATAA fd;
+    int i, n = 0;
+    for (i = 0; i < 20; i++) {
+        HANDLE h = FindFirstFileA(BENCH_DIR "\\*.*", &fd);
+        if (h == INVALID_HANDLE_VALUE)
+            return 0;
+        do
+            n++;
+        while (FindNextFileA(h, &fd));
+        FindClose(h);
+    }
+    return n >= 20 * BENCH_FILES ? (now_ns() - t0) / 20 : 0;
+}
+
+static unsigned long long file_small(void)
+{
+    unsigned long long t0 = now_ns();
+    DWORD n;
+    int i;
+    for (i = 0; i < 20; i++) {
+        HANDLE h = CreateFileA(BENCH_DIR "\\SMALL.TMP", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                               FILE_ATTRIBUTE_NORMAL, NULL);
+        if (h == INVALID_HANDLE_VALUE)
+            return 0;
+        if (!WriteFile(h, io_buf, 1024, &n, NULL) || n != 1024) {
+            CloseHandle(h);
+            return 0;
+        }
+        CloseHandle(h);
+        if (!DeleteFileA(BENCH_DIR "\\SMALL.TMP"))
+            return 0;
+    }
+    return (now_ns() - t0) / 20;
+}
+
+static unsigned long long file_big(int write)
+{
+    unsigned long long t0 = now_ns();
+    DWORD n;
+    int i, ok = 1;
+    HANDLE h = write ? CreateFileA(BENCH_DIR "\\BIG.TMP", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                                   FILE_ATTRIBUTE_NORMAL, NULL)
+                     : CreateFileA(BENCH_DIR "\\BIG.TMP", GENERIC_READ, FILE_SHARE_READ, NULL,
+                                   OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return 0;
+    for (i = 0; i < BIG_KB / 4 && ok; i++) {
+        if (write) {
+            io_buf[0] = (char)i;
+            ok = WriteFile(h, io_buf, sizeof io_buf, &n, NULL) && n == sizeof io_buf;
+        } else {
+            ok = ReadFile(h, io_buf, sizeof io_buf, &n, NULL) && n == sizeof io_buf &&
+                 io_buf[0] == (char)i && io_buf[4095] == (char)(4095 % 251);
+        }
+    }
+    CloseHandle(h);
+    return ok ? now_ns() - t0 : 0;
+}
+
+static void bench_fileio(void)
+{
+    char buf[200], a[24], b[24], c[24], d[24], e[24];
+    unsigned long long open = ~0ull, find = ~0ull, small = ~0ull, wr = ~0ull, rd = ~0ull, t;
+    int i;
+    for (i = 0; i < (int)sizeof io_buf; i++)
+        io_buf[i] = (char)(i % 251);
+    for (i = 0; i < 3; i++) {       /* best of three, as for LAUNCH */
+        t = file_open(); if (t && t < open) open = t;
+        t = file_find(); if (t && t < find) find = t;
+        t = file_small(); if (t && t < small) small = t;
+        t = file_big(1); if (t && t < wr) wr = t;
+        t = file_big(0); if (t && t < rd) rd = t;
+    }
+    DeleteFileA(BENCH_DIR "\\BIG.TMP");
+    launch_text(a, open);
+    launch_text(b, find);
+    launch_text(c, small);
+    launch_text(d, wr);
+    launch_text(e, rd);
+    wsprintfA(buf, "FILES open_us=%s find_us=%s small_us=%s write_us=%s read_us=%s\r\n", a, b, c, d, e);
+    emit(buf);
+}
+
 typedef HANDLE (WINAPI *snap_t)(DWORD, DWORD);
 typedef BOOL (WINAPI *p32_t)(HANDLE, LPPROCESSENTRY32);
 typedef BOOL (WINAPI *m32_t)(HANDLE, LPMODULEENTRY32);
@@ -400,6 +510,7 @@ void __stdcall start(void)
         bench_idle();
         bench_launch(self);
         bench_ui(inst);
+        bench_fileio();
     }
 
     k32 = GetModuleHandleA("KERNEL32.DLL");

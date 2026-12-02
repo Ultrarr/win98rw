@@ -67,6 +67,7 @@ Lower is better everywhere except free memory.
 | SendMessage to the shell | `SendMessage(WM_NULL)` to the `Shell_TrayWnd` window (Explorer or SHELL.EXE) in another process, average of 200 |
 | System Win32 DLLs in memory | Windows 98: total image size of the DLLs loaded at the desktop (Toolhelp); win98rw: the DLLs imported by SHELL.EXE and W32PROBE.EXE, by `SizeOfImage` |
 | Kernel image | Windows 98: size of VMM32.VXD; win98rw: W98RW.SYS |
+| File calls | in `C:\BENCH` with the disk cache warm: open and close a file by name; list the folder (32 files) with FindFirstFile/FindNextFile; create a file, write 1 KB, close and delete it; write 256 KB to a new file in 4 KB calls and close it; read it back (averages) |
 
 The FM.EXE row is the whole start: the program is loaded, has read its
 settings and the folder for both panels, has painted its window and waits
@@ -155,6 +156,31 @@ needs and uses six to seven times less physical memory. Programs start
 faster on the Pentiums and a third faster on the 486, a message to
 another process takes less than a quarter of the time, and the idle
 system takes less of the CPU than on Windows 98 on all three profiles.
+
+### File calls
+
+The kernel's own disk driver and FAT ([cleanroom/disk.md](cleanroom/disk.md))
+serve Win32 file calls without DOS. Measured on 2026-12-02; "before" is
+the old path, where every call goes to DOS in V86 mode and DOS reads
+through the BIOS (still used with `SET W98RW_DISK=BIOS`). The Windows 98 file numbers exist
+for the 486 and Pentium MMX profiles.
+
+| Metric | 486: before | 486: now | 486: Windows 98 | P-MMX: before | P-MMX: now | P-MMX: Windows 98 |
+|---|---:|---:|---:|---:|---:|---:|
+| Open and close a file by name | 864 µs | 491 µs | 475 µs | 216 µs | 123 µs | 119 µs |
+| List a folder of 32 files | 4,254 µs | 3,044 µs | 4,382 µs | 1,063 µs | 760 µs | 1,094 µs |
+| Create, write 1 KB, close, delete | 3,734 µs | 1,299 µs | 1,941 µs | 1,173 µs | 325 µs | 484 µs |
+| Write 256 KB to a new file | 35.1 ms | 14.2 ms | 10.7 ms | 15.5 ms | 3.6 ms | 2.7 ms |
+| Read 256 KB from a file | 27.8 ms | 7.8 ms | 10.7 ms | 13.1 ms | 2.0 ms | 2.7 ms |
+
+Every file call is 1.7 to 7 times faster than through DOS. Against
+Windows 98, listing a folder, small files and reads are 30 to 35 %
+faster and opening a file is within 3 %. Writing a large file is still
+about a third slower: the kernel copies the data into its cache and
+updates the FAT for each new cluster as it goes, where Windows 98 only
+copies and allocates later. Write-back itself runs in the background
+(at most 64 sectors or 2 ms per timer tick) and is not in these numbers
+on either system.
 
 Windows 98's own numbers move between runs where a timer or the disk is
 involved: on the Pentium profile its FM.EXE row came out between 13.6 and
