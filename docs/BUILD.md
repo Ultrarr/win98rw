@@ -66,18 +66,23 @@ family 5 (like a Pentium) but has CMOV. The banner names the build
 
 CI runs one job per build (`.github/workflows/ci.yml`):
 
-| Build | Tests (`test.img`, `sound.img`) | Must be refused on | Benchmark profiles |
+| Build | Tests (`test.img`) | Must be refused on | Benchmark profile |
 |---|---|---|---|
-| 486 | 486, Pentium MMX, Pentium III | – | all three |
-| Pentium MMX | Pentium MMX, Pentium III | 486 | Pentium MMX, Pentium III |
+| 486 | 486, Pentium MMX, Pentium III | – | 486 |
+| Pentium MMX | Pentium MMX, Pentium III | 486 | Pentium MMX |
 | Pentium II/Crusoe | Pentium III (QEMU has no Crusoe) | Pentium MMX | Pentium III |
+
+The other groups of runs of `scripts/test-qemu.sh` (`TESTS=sound`: the
+other sound chips, the PC speaker, recording; `TESTS="video system"`:
+the chip drivers and the system disk) and Wine's tests run on the 486
+build only, in two more jobs next to these. Each build is measured on
+its own CPU only; `PROFILES=` measures it on others by hand.
 
 Each job publishes its own artifacts: `win98rw-images` and
 `bench-results` for the 486 build, `win98rw-images-pmmx`,
 `bench-results-pmmx`, `win98rw-images-p2`, `bench-results-p2` for the
-others. The `compare-cpus` job puts a table of the Pentium MMX and
-Pentium II builds against the 486 build of the same commit into the run
-summary (`tools/bench/cpucmp.py`).
+others, and `win98rw-logs-sound`, `win98rw-logs-video` the logs of the
+two other 486 jobs.
 
 What QEMU can show: under `-icount` every instruction takes the same time
 ([BENCH.md](BENCH.md)), so the comparison counts instructions. Fewer

@@ -12,13 +12,16 @@
 # (500 MIPS, VAIO Z505). The 486 gets a TSC so the probe can read the
 # virtual clock (QEMU's TSC counts virtual nanoseconds under -icount).
 #
-# CPU=pmmx or CPU=p2 measures those builds (scripts/cpu.sh, B=dir) on the
-# profiles whose CPU can run them.
-# QEMU=path picks the emulator, PROFILES="486 pentium3" limits the profiles,
+# Each build is measured on its own CPU's profile: the 486 build (CPU=486)
+# on the 486, CPU=pmmx on the Pentium MMX, CPU=p2 on the Pentium III
+# (scripts/cpu.sh, B=dir). PROFILES="486 pentium3" picks the profiles
+# instead, any the build's CPU can run (for a comparison by hand).
+# QEMU=path picks the emulator,
 # BENCH_OUT=dir the output folder (default B/bench), BENCH_PREV=file
 # the results to compare with, BENCH_STRICT=1 fails on a regression (a
 # probe that hangs or does not finish counts as one), BENCH_TIMEOUT the
-# seconds a profile may take (default 360).
+# seconds a profile may take (default 600; the Pentium III profile at
+# 2^1 ns per instruction takes 130 to 360 s on GitHub's runners).
 # Output: BENCH_OUT/{PROFILE.log,results.json,report.md}.
 set -uo pipefail
 qemu=${QEMU:-qemu-system-i386}
@@ -34,7 +37,11 @@ for p in "486 486,tsc=on 20 5" "pentium pentium,mmx=on 32 3" "pentium3 pentium3 
     set -- $p
     key=$1 cpu=$2 ram=$3 shift=$4 name="$1-${3}m"
     [[ -n $profiles && " $profiles " != *" $key "* ]] && continue
-    (( $(qemu_level "$cpu") < cpu_level )) && continue      # CPU=pmmx|p2: newer CPUs only
+    if [[ -n $profiles ]]; then
+        (( $(qemu_level "$cpu") < cpu_level )) && continue  # the build needs a newer CPU
+    else
+        (( $(qemu_level "$cpu") != cpu_level )) && continue # the build's own CPU only
+    fi
     log="$out/$name.log"
     rm -f "$log"
     start=$(date +%s)
@@ -46,7 +53,7 @@ for p in "486 486,tsc=on 20 5" "pentium pentium,mmx=on 32 3" "pentium3 pentium3 
     pid=$!
     # the probe ends with "PROBE done"; the shell keeps running, so stop QEMU
     until grep -q 'PROBE done' "$log" 2>/dev/null; do
-        if ! kill -0 $pid 2>/dev/null || (( $(date +%s) - start > ${BENCH_TIMEOUT:-360} )); then
+        if ! kill -0 $pid 2>/dev/null || (( $(date +%s) - start > ${BENCH_TIMEOUT:-600} )); then
             # reported as a regression by bench.py (fails only with BENCH_STRICT)
             echo "FAIL $name: no PROBE done"; break
         fi
