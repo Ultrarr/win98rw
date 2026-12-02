@@ -1,0 +1,9 @@
+; QUARTZ.DLL: the DirectShow filter graph manager (docs/directx/video.md)
+LIBRARY QUARTZ.DLL
+EXPORTS
+AMGetErrorTextA
+AMGetErrorTextW
+DllCanUnloadNow PRIVATE
+DllGetClassObject PRIVATE
+DllRegisterServer PRIVATE
+DllUnregisterServer PRIVATE

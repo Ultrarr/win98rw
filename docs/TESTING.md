@@ -49,7 +49,7 @@ first line names the build. Each artifact contains:
   (`W98RW_ACCEL=compat`) and DirectDraw on the HEL (`W98RW_DDHAL=0`)
   ([directx/hal.md](directx/hal.md));
 - `hd.img`: the hard disk for the automatic tests (C: with `HDTEST.COM`
-  and `HDTEST.TXT`, `C:\D3D9` with `D3D9.DLL` and `D3D9TEST.EXE`, `C:\VIDEO` with the video DLLs, AVITEST and its `.AVI` files, and `C:\RM` with `D3DRM.DLL`, `D3DXOF.DLL` and
+  and `HDTEST.TXT`, `C:\D3D9` with `D3D9.DLL` and `D3D9TEST.EXE`, `C:\VIDEO` with the video DLLs, AVITEST, QZTEST and the `.AVI` files, and `C:\RM` with `D3DRM.DLL`, `D3DXOF.DLL` and
   `RMTEST.EXE`, too big for `test.img`); QEMU attaches it as a second drive;
 - `bench.img` and `bench-hd.img`: the floppy and the IDE disk of the
   speed measurements ([BENCH.md](BENCH.md)): DOS from the floppy, then
@@ -150,9 +150,12 @@ tempo. Through the MCI sequencer SNDTEST writes a small SNDTEST.MID to
 disk (format 1, two tracks) and plays it with the commands
 `open ... type sequencer alias tune`, `play tune wait`: an E6, 0.6 s. The
 log shows `SNDTEST: MIDI stream and MCI sequencer played`. The sequencer
-reads .MID files of format 0 and 1 and RIFF RMID. AVI files play through
-the `avivideo` driver (see Video below); CD audio and .WAV files through
-MCI are not installed yet.
+reads .MID files of format 0 and 1 and RIFF RMID. MCI `waveaudio` plays
+PCM .WAV files: after PlaySound SNDTEST writes SNDTEST.WAV and plays it
+with `play SNDTEST.WAV wait` (the command opens the file itself), then
+again from the middle: 0.4 s and 0.2 s of a 1400 Hz tone, and the log
+shows `SNDTEST: MCI wave audio played`. AVI files play through the `avivideo`
+driver (see Video below); CD audio through MCI is not installed yet.
 
 ### PC speaker
 
@@ -376,6 +379,16 @@ MCIWnd window; `test-qemu.sh` looks for the three tones in the recording. Expect
 with Windows 98, copy `AVITEST.EXE` and the three `.AVI` files to the
 reference machine and run it there: it writes `AVITEST.LOG`
 ([directx/video.md](directx/video.md)).
+
+`W32RUN C:\VIDEO\QZTEST` (after AVITEST, with `QUARTZ.DLL` and
+`AMSTREAM.DLL` next to it) plays the same videos
+through DirectShow: the filter graph from `CoCreateInstance`, `CVID.AVI`
+in a child window (to the end, to a stop position, paused with a seek,
+full screen), the picture checked by CRC, then `MSVC.AVI` in the graph's
+own "ActiveMovie Window" and `RLE.AVI` stopped part way; then, with
+`AMSTREAM.DLL`, `CVID.AVI` streamed frame by frame into a DirectDraw
+surface. Expect
+`QZTEST: PASS`; on Windows 98 with DirectX Media it writes `QZTEST.LOG`.
 
 ## Winamp and IrfanView
 

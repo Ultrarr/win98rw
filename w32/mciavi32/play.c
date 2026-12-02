@@ -393,7 +393,10 @@ DWORD play_run(struct avi *a)
         full_open(a);
     a->skipped = 0;
 again:
-    show_frame(a, a->from, 1);
+    if (a->video_on)
+        show_frame(a, a->from, 1);
+    else
+        a->pos = a->from, a->decoded = -1;  /* sound only: no frames decoded */
     if (a->audio_on)
         sound = snd_open(a, &s, frame_to_ms(a, a->from), frame_to_ms(a, a->to + 1));
     u32 start_ms = frame_to_ms(a, a->from), t0 = GetTickCount(), paused_at = 0, last_ms = start_ms, last_tick = t0;
@@ -440,8 +443,10 @@ again:
         }
         LONG k = ms_to_frame(a, now);
         if (k > a->to) {
-            if (a->pos < a->to)
+            if (a->pos < a->to && a->video_on)
                 show_frame(a, a->to, 1);
+            else if (a->pos < a->to)
+                a->pos = a->to;
             if (playing && !a->stop) {  /* the sound still plays */
                 Sleep(10);
                 continue;
@@ -455,7 +460,9 @@ again:
             }
             break;
         }
-        if (k > a->pos) {
+        if (k > a->pos && !a->video_on) {
+            a->pos = k;
+        } else if (k > a->pos) {
             EnterCriticalSection(&a->cs);
             for (LONG i = a->pos + 1; i < k; i++, a->skipped++)
                 decode(a, i, 0);

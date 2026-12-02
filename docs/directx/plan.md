@@ -250,8 +250,9 @@ as Windows 98 emulates it on `waveIn`: `IDirectSoundCapture`/`8`, capture
 buffers with notifications and `IDirectSoundFullDuplex`; WINMM records
 on all the chips above (full duplex on AC'97 only), and RECTEST in CI
 records a tone fed into QEMU's AC'97. `IKsPropertySet` on the buffers
-answers that there are no property sets. Still to do: MCI `waveaudio`,
-and recording checked on the laptops.
+answers that there are no property sets. MCI `waveaudio` plays .WAV
+files (`mciSendString("play x.wav")`, SNDTEST). Still to do: recording
+checked on the laptops.
 
 ## Stage DX-4: DirectInput and joysticks (M)
 
@@ -451,8 +452,10 @@ Video 1 and RLE decompressors, bit-exact with FFmpeg's, and MCIWnd),
 `AVIFIL32.DLL` (70200000h: AVI files, streams, IGetFrame), `MSACM32.DLL`
 (70400000h: PCM conversion, IMA and MS ADPCM decoding) and the MCI
 `avivideo` driver `MCIAVI32.DLL` (70600000h) work; `AVITEST` in CI.
-Next: `QUARTZ.DLL` and `AMSTREAM.DLL` on the COM activation now in OLE32
-(bases 70800000h, 70C00000h), MPEG-1 later.
+`QUARTZ.DLL` (70800000h: the DirectShow filter graph manager over the MCI
+devices, RenderFile, the video window, events and seeking) works through
+COM, and `AMSTREAM.DLL` (70C00000h: multimedia streams into DirectDraw
+surfaces); `QZTEST` in CI. Next: MPEG-1, the wave mapper with the ACM.
 
 ## Stage DX-10: hosting native Windows 98 drivers (XL, a decision)
 
