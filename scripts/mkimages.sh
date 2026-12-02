@@ -24,7 +24,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$root/scripts/cpu.sh"
 fd="$root/build/freedos"
-tests=("$b/SYS1251.FON" "$b/SYS1252.FON" "$b/OEM866.FON" "$b/OEM437.FON" "$b/NLSTEST.EXE" "$b/WINMM.DLL" "$b/SNDTEST.EXE" "$b/DSOUND.DLL" "$b/DSTEST.EXE" "$b/RECTEST.EXE" "$b/DINPUT.DLL" "$b/DINPUT8.DLL" "$b/DITEST.EXE" "$b/W16HOST.DLL" "$b/W16TEST.EXE" "$b/W16TEST.DRV" "$b/ADVAPI32.DLL" "$b/REGEDIT.EXE" "$b/REGTEST.EXE" "$root/tests/registry/REGTEST.REG" "$b/SHELL.EXE" "$b/SHELL.INI" "$b/CONTROL.EXE" "$b/DRVINST.EXE" "$root/tests/drivers/TESTDRV.INF" "$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/W32TEST.EXE" "$b/W32TDLL.DLL" "$b/W32TDL2.DLL" "$b/CONTEST.EXE" "$b/MSVCRT.DLL" "$b/CRTTEST.EXE" "$b/GDI32.DLL" "$b/USER32.DLL" "$b/GUITEST.EXE" "$b/DDRAW.DLL" "$b/DXTEST.EXE" "$b/D3DIM.DLL" "$b/D3DTEST.EXE" "$b/MSVFW32.DLL" "$b/AVIFIL32.DLL" "$b/AVITEST.EXE" "$root/tests/video/CVID.AVI" "$root/tests/video/MSVC.AVI" "$root/tests/video/RLE.AVI" "$b/COMCTL32.DLL" "$b/COMDLG32.DLL" "$b/SHELL32.DLL" "$b/OLE32.DLL" "$b/VERSION.DLL" "$b/WSOCK32.DLL" "$b/WINSPOOL.DRV" "$b/APPTEST.EXE" "$b/COMTEST.EXE" "$b/COMTDLL.DLL" "$b/DOSPRMPT.EXE" "$b/DOSPRMPT.DLL" "$b/V86TEST.COM" "$b/XMSTEST.COM" "$b/PICTEST.COM" "$b/DPMITEST.COM" "$b/VMTEST.COM" "$b/DOSWTEST.COM" "$b/VXDTEST.COM" "$b/SBTEST.COM" "$b/TESTVXD.VXD")
+tests=("$b/SYS1251.FON" "$b/SYS1252.FON" "$b/OEM866.FON" "$b/OEM437.FON" "$b/NLSTEST.EXE" "$b/WINMM.DLL" "$b/SNDTEST.EXE" "$b/DSOUND.DLL" "$b/DSTEST.EXE" "$b/RECTEST.EXE" "$b/DINPUT.DLL" "$b/DINPUT8.DLL" "$b/DITEST.EXE" "$b/W16HOST.DLL" "$b/W16TEST.EXE" "$b/W16TEST.DRV" "$b/ADVAPI32.DLL" "$b/REGEDIT.EXE" "$b/REGTEST.EXE" "$root/tests/registry/REGTEST.REG" "$b/SHELL.EXE" "$b/SHELL.INI" "$b/CONTROL.EXE" "$b/DRVINST.EXE" "$root/tests/drivers/TESTDRV.INF" "$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/W32TEST.EXE" "$b/W32TDLL.DLL" "$b/W32TDL2.DLL" "$b/CONTEST.EXE" "$b/MSVCRT.DLL" "$b/CRTTEST.EXE" "$b/GDI32.DLL" "$b/USER32.DLL" "$b/GUITEST.EXE" "$b/DDRAW.DLL" "$b/DXTEST.EXE" "$b/D3DIM.DLL" "$b/D3DTEST.EXE" "$b/D3D8.DLL" "$b/D3D8TEST.EXE" "$b/MSVFW32.DLL" "$b/AVIFIL32.DLL" "$b/AVITEST.EXE" "$root/tests/video/CVID.AVI" "$root/tests/video/MSVC.AVI" "$root/tests/video/RLE.AVI" "$b/COMCTL32.DLL" "$b/COMDLG32.DLL" "$b/SHELL32.DLL" "$b/OLE32.DLL" "$b/VERSION.DLL" "$b/WSOCK32.DLL" "$b/WINSPOOL.DRV" "$b/APPTEST.EXE" "$b/COMTEST.EXE" "$b/COMTDLL.DLL" "$b/DOSPRMPT.EXE" "$b/DOSPRMPT.DLL" "$b/V86TEST.COM" "$b/XMSTEST.COM" "$b/PICTEST.COM" "$b/DPMITEST.COM" "$b/VMTEST.COM" "$b/DOSWTEST.COM" "$b/VXDTEST.COM" "$b/SBTEST.COM" "$b/TESTVXD.VXD")
 tests+=("$b/W16THAL.DLL")       # the test drivers' DirectDraw HAL (DX-10)
 for f in "$b/W32PROBE.EXE" "$b/HDTEST.COM" "$b/CONTROL.EXE" "$b/host/drvinst" "$fd/boot.img" "$fd/KERNEL.SYS" "$fd/COMMAND.COM" "$b/W98RW.COM" "$b/W98RW.SYS" "$b/DONE.COM" "$b/NEWVM.COM" "${tests[@]}"; do
     [[ -f "$f" ]] || { echo "Missing $f" >&2; exit 1; }
@@ -59,7 +59,7 @@ config=("$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT")
 # and DirectInput (DINPUT, DINPUT8, DITEST). W32TEST and GUITEST went
 # there too when the system DLLs outgrew the floppy: run them from a
 # disk of your own (docs/TESTING.md).
-testonly=("$b/W32TDLL.DLL" "$b/W32TDL2.DLL" "$b/SYS1252.FON" "$b/OEM437.FON" "$b/CRTTEST.EXE" "$b/NLSTEST.EXE" "$b/W16HOST.DLL" "$b/W16TEST.EXE" "$b/W16TEST.DRV" "$b/REGTEST.EXE" "$root/tests/registry/REGTEST.REG" "$b/CONTEST.EXE" "$b/DOSWTEST.COM" "$b/D3DIM.DLL" "$b/D3DTEST.EXE" "$b/MSVFW32.DLL" "$b/AVIFIL32.DLL" "$b/AVITEST.EXE" "$root/tests/video/CVID.AVI" "$root/tests/video/MSVC.AVI" "$root/tests/video/RLE.AVI" "$b/COMCTL32.DLL" "$b/COMDLG32.DLL" "$b/SHELL32.DLL" "$b/OLE32.DLL" "$b/VERSION.DLL" "$b/WSOCK32.DLL" "$b/WINSPOOL.DRV" "$b/APPTEST.EXE" "$b/COMTEST.EXE" "$b/COMTDLL.DLL" "$b/DINPUT.DLL" "$b/DINPUT8.DLL" "$b/DITEST.EXE" "$b/W32TEST.EXE" "$b/GUITEST.EXE" "$b/RECTEST.EXE")
+testonly=("$b/W32TDLL.DLL" "$b/W32TDL2.DLL" "$b/SYS1252.FON" "$b/OEM437.FON" "$b/CRTTEST.EXE" "$b/NLSTEST.EXE" "$b/W16HOST.DLL" "$b/W16TEST.EXE" "$b/W16TEST.DRV" "$b/REGTEST.EXE" "$root/tests/registry/REGTEST.REG" "$b/CONTEST.EXE" "$b/DOSWTEST.COM" "$b/D3DIM.DLL" "$b/D3DTEST.EXE" "$b/D3D8.DLL" "$b/D3D8TEST.EXE" "$b/MSVFW32.DLL" "$b/AVIFIL32.DLL" "$b/AVITEST.EXE" "$root/tests/video/CVID.AVI" "$root/tests/video/MSVC.AVI" "$root/tests/video/RLE.AVI" "$b/COMCTL32.DLL" "$b/COMDLG32.DLL" "$b/SHELL32.DLL" "$b/OLE32.DLL" "$b/VERSION.DLL" "$b/WSOCK32.DLL" "$b/WINSPOOL.DRV" "$b/APPTEST.EXE" "$b/COMTEST.EXE" "$b/COMTDLL.DLL" "$b/DINPUT.DLL" "$b/DINPUT8.DLL" "$b/DITEST.EXE" "$b/W32TEST.EXE" "$b/GUITEST.EXE" "$b/RECTEST.EXE")
 testonly+=("$b/W16THAL.DLL")
 dd if="$fd/boot.img" of="$tmp/BOOT.BIN" bs=512 count=1 status=none
 mk() { # image autoexec-lines...  (files: $only if set, else the tests)
@@ -89,7 +89,7 @@ mk() { # image autoexec-lines...  (files: $only if set, else the tests)
         { echo "${img##*/} does not fit" >&2; exit 1; }
 }
 only=()
-mk "$b/test.img" '@ECHO OFF' 'SET BLASTER=A220 I5 D1 H5 P330 T6' 'W98RW /T TESTVXD.VXD' 'V86TEST /T' 'C:\HDTEST /T' 'XMSTEST /T' 'PICTEST /T' 'DPMITEST /T' 'DPMITEST /T /B' 'DPMITEST /T /K' 'VMTEST /T' 'DOSWTEST /T' 'VXDTEST /T' 'SBTEST /T' 'SBTEST /T /V' 'W32RUN W32TEST /T' 'W32RUN CONTEST /T' 'W32RUN CRTTEST /T' 'W32RUN NLSTEST /T' 'W32RUN DRVINST /T /Q TESTDRV.INF ROOT\W98RW0001' 'W32RUN GUITEST /T' 'W32RUN DOSPRMPT /T' 'W32RUN CONTROL /T' 'W32RUN SHELL /T' 'W32RUN REGEDIT /S REGTEST.REG' 'W32RUN REGEDIT /E REGOUT.REG HKEY_LOCAL_MACHINE\Software\win98rw\Imported' 'W32RUN REGTEST /T' 'W32RUN APPTEST /T' 'W32RUN COMTEST /T' 'W32RUN REGEDIT /T' 'W32RUN W16TEST /T' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'SET W98RW_DSCPU=pentium' 'W32RUN DSTEST /T' 'SET W98RW_DSCPU=' 'W32RUN RECTEST /T' 'W32RUN DITEST /T' 'W32RUN DXTEST /T' 'SET W98RW_DDCPU=pentium' 'W32RUN DXTEST /T' 'SET W98RW_DDCPU=' 'W32RUN D3DTEST /T' 'SET W98RW_D3DSPAN=generic' 'W32RUN D3DTEST /T' 'SET W98RW_D3DSPAN=' 'W32RUN AVITEST /T' 'DONE'
+mk "$b/test.img" '@ECHO OFF' 'SET BLASTER=A220 I5 D1 H5 P330 T6' 'W98RW /T TESTVXD.VXD' 'V86TEST /T' 'C:\HDTEST /T' 'XMSTEST /T' 'PICTEST /T' 'DPMITEST /T' 'DPMITEST /T /B' 'DPMITEST /T /K' 'VMTEST /T' 'DOSWTEST /T' 'VXDTEST /T' 'SBTEST /T' 'SBTEST /T /V' 'W32RUN W32TEST /T' 'W32RUN CONTEST /T' 'W32RUN CRTTEST /T' 'W32RUN NLSTEST /T' 'W32RUN DRVINST /T /Q TESTDRV.INF ROOT\W98RW0001' 'W32RUN GUITEST /T' 'W32RUN DOSPRMPT /T' 'W32RUN CONTROL /T' 'W32RUN SHELL /T' 'W32RUN REGEDIT /S REGTEST.REG' 'W32RUN REGEDIT /E REGOUT.REG HKEY_LOCAL_MACHINE\Software\win98rw\Imported' 'W32RUN REGTEST /T' 'W32RUN APPTEST /T' 'W32RUN COMTEST /T' 'W32RUN REGEDIT /T' 'W32RUN W16TEST /T' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'SET W98RW_DSCPU=pentium' 'W32RUN DSTEST /T' 'SET W98RW_DSCPU=' 'W32RUN RECTEST /T' 'W32RUN DITEST /T' 'W32RUN DXTEST /T' 'SET W98RW_DDCPU=pentium' 'W32RUN DXTEST /T' 'SET W98RW_DDCPU=' 'W32RUN D3DTEST /T' 'SET W98RW_D3DSPAN=generic' 'W32RUN D3DTEST /T' 'SET W98RW_D3DSPAN=' 'W32RUN D3D8TEST /T' 'W32RUN C:\D3D9\D3D9TEST /T' 'W32RUN C:\RM\RMTEST /T' 'W32RUN AVITEST /T' 'DONE'
 mcopy -o -i "$b/test.img" "$b/DONE.COM" ::/
 # The hard disk: an MBR with one FAT16 partition from sector 63, CHS fields
 # for the 16 heads x 63 sectors geometry the BIOS reports for it (so
@@ -121,10 +121,12 @@ mcopy -o -i "$b/interactive.img" "$b/NEWVM.COM" "$b/FM.EXE" "$root/apps/fm/FM.IN
 # AC'97), where SBTEST and the rest would fail; the second round makes
 # AC'97 play 48 kHz only, so waveOut and DirectSound convert the rate.
 # DMTEST plays DirectMusic on the codec (the software synthesizer) and on
-# the AdLib (the FM port).
+# the AdLib (the FM port). Without a chip it plays on the PC speaker:
+# W98RW_PCSPKTAP puts the first half second of each sound's pulse widths
+# in the log (QEMU's speaker does not play them; scripts/pcspk2wav.py)
 only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/WINMM.DLL" "$b/DSOUND.DLL" "$b/SNDTEST.EXE" "$b/DSTEST.EXE" "$b/RECTEST.EXE" "$b/TESTVXD.VXD"
       "$b/ADVAPI32.DLL" "$b/OLE32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/DMUSIC.DLL" "$b/DMSYNTH.DLL" "$b/DMIME.DLL" "$b/DMLOADER.DLL" "$b/DMTEST.EXE")
-mk "$b/sound.img" '@ECHO OFF' 'W98RW /T /H TESTVXD.VXD' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'W32RUN DMTEST /T' 'W32RUN RECTEST /T' 'SET W98RW_AC97=48' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'W32RUN RECTEST /T' 'DONE'
+mk "$b/sound.img" '@ECHO OFF' 'SET W98RW_PCSPKTAP=9000' 'W98RW /T /H TESTVXD.VXD' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'W32RUN DMTEST /T' 'W32RUN RECTEST /T' 'SET W98RW_AC97=48' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'W32RUN RECTEST /T' 'DONE'
 mcopy -o -i "$b/sound.img" "$b/DONE.COM" ::/
 # rec.img: RECTEST /R records QEMU's AC'97 input (a tone fed by
 # scripts/test-qemu.sh), the second time with the codec at 48 kHz only
@@ -165,5 +167,17 @@ mcopy -o -i "$b/bench-hd.img@@32256" \
 # the folder the probe starts FM.EXE in: the same two files as on Windows 98
 mmd -i "$b/bench-hd.img@@32256" ::/BENCH
 mcopy -o -i "$b/bench-hd.img@@32256" "$b/FM.EXE" "$root/apps/fm/FM.INI" ::/BENCH/
+# Direct3D Retained Mode (D3DRM.DLL, D3DXOF.DLL, RMTEST) is too big for
+# test.img: it goes on the test hard disk, in C:\RM, after bench-hd.img is
+# made from it, so the bench disk stays the same
+mmd -i "$hd@@32256" ::/RM
+mcopy -o -i "$hd@@32256" "$b/D3DRM.DLL" "$b/D3DXOF.DLL" "$b/RMTEST.EXE" ::/RM/
+
+# Direct3D 9 (D3D9.DLL, D3D9TEST) goes on the test run's IDE disk, as
+# test.img has little room left; it is added after bench-hd.img is copied,
+# so the measured disk does not change. W32RUN C:\D3D9\D3D9TEST finds the
+# DLL in the program's directory.
+mmd -i "$hd@@32256" ::/D3D9
+mcopy -o -i "$hd@@32256" "$b/D3D9.DLL" "$b/D3D9TEST.EXE" ::/D3D9/
 
 mdir -i "$b/interactive.img" ::/

@@ -52,7 +52,7 @@ static inline u32 inl(u16 p) { u32 v; __asm__ volatile("inl %1,%0" : "=a"(v) : "
 /* A sound chip's driver. The card plays card.ring (DOS memory, physical
  * card.ring_phys) over and over and reports each half it finishes. */
 struct drv {
-    const char *id;                     /* for W98RW_SOUND=: sb, wss, ac97 */
+    const char *id;                     /* for W98RW_SOUND=: sb, wss, ac97, spk */
     int (*probe)(void);                 /* finds the chip, fills card; 1 if found */
     int (*supports)(const struct pcm *f);
     int (*start)(const struct pcm *f);  /* plays the ring from its start; MMSYSERR_* */
@@ -70,7 +70,7 @@ struct drv {
     int (*rec_halves)(u32 *n);
     u8 duplex;
 };
-extern const struct drv sb_drv, wss_drv, ac97_drv;
+extern const struct drv sb_drv, wss_drv, ac97_drv, spk_drv;
 
 struct card {
     u8 probed, present;
@@ -178,6 +178,9 @@ HMIDIOUT mstream_out(struct mstrm *s);
 int streams_busy(void);
 void stream_pump(void);
 void streams_process_end(DWORD pid);
+/* ------------------------------------------------------------ spk.c */
+void spk_note(u8 s, u8 d1, u8 d2);     /* a MIDI channel message: one note at a time */
+void spk_all_off(void);
 /* ------------------------------------------------------------ fm.c */
 int fm_probe(void);
 int fm_voices(void);
