@@ -93,6 +93,9 @@ as stubs. Ours, written from the DirectX documentation:
   transparency the transparent colour becomes a source colour key.
 - **Lights:** a parallel point light is drawn as a point light without
   attenuation. Light range 0 means no limit.
+- **Memory:** Wine's `.X` reader sizes each top level object's table
+  for 2000 sub-objects (about 3 MB); ours shrinks it to the sub-objects
+  the object has once it is read, so files load on a 486 with 20 MB.
 - **Mesh builder `.X` files** must start with a version 1.0 `Header`, as
   Wine's tests show for Windows.
 - Vertex colours (`SetVertexColor`) are not used when drawing.
