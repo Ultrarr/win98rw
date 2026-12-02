@@ -1303,7 +1303,7 @@ int kfs_int21(struct regs *r)
         struct dpos pos;
         u8 vl[11];
         memset(vl, ' ', 11);
-        static const u8 any[11] = "???????????";
+        static const u8 any[12] = "???????????";
         if (!fat_dir_next(v, 0, &idx, any, A_VOL, &e, &pos))
             memcpy(vl, e.name, 11);
         poke16(V(b), 0);
@@ -1837,7 +1837,7 @@ void kfs_vendor_call(struct regs *r)
         struct dirent e;
         struct dpos pos;
         u32 idx = 0;
-        static const u8 any[11] = "???????????";
+        static const u8 any[12] = "???????????";
         if (!fat_dir_next(v, 0, &idx, any, A_VOL, &e, &pos))
             memcpy((void *)p, e.name, 11);
         else

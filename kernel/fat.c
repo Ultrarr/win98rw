@@ -584,7 +584,7 @@ int fat_unlink(struct vol *v, const struct dpos *pos, int free_chain)
 
 int fat_dir_empty(struct vol *v, u32 clus)
 {
-    static const u8 any[11] = "???????????";
+    static const u8 any[12] = "???????????";
     u32 idx = 0;
     struct dirent e;
     struct dpos p;
