@@ -317,12 +317,14 @@ DOS environment variables the system reads (`SET NAME=value` before
 `.github/workflows/ci.yml`: on every push to `main` and every PR it
 builds the container (the compiler and QEMU layers are cached in GitHub
 Actions; the first build takes about half an hour), caches FreeDOS, runs
-`make test` (and `make winetest` for the 486 build) and publishes the `win98rw-images` artifact (floppies,
+`make test` and publishes the `win98rw-images` artifact (floppies,
 `W98RW.COM/.SYS`, programs, `kernel.map`, test logs). Then it downloads
 `bench-results` of the last green `main` run, runs `scripts/bench.sh`,
 puts the table against Windows 98 and the previous run into the summary
 and publishes `bench-results` ([BENCH.md](BENCH.md)). It does this in one
 job per CPU build (486, `pmmx`, `p2`), with the artifacts of the other two
-named `win98rw-images-pmmx`, `bench-results-pmmx` and so on; the
-`compare-cpus` job then compares the Pentium MMX and Pentium II builds
-with the 486 build ([BUILD.md](BUILD.md)).
+named `win98rw-images-pmmx`, `bench-results-pmmx` and so on
+([BUILD.md](BUILD.md)). These jobs run only the main group of
+`scripts/test-qemu.sh` (`TEST_GROUPS=main`); two more jobs build the 486 build
+and run its other groups (`TEST_GROUPS=sound`, `TEST_GROUPS="video system"`, the
+latter with `make winetest`) in parallel.

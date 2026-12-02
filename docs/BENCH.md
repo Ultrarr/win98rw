@@ -7,17 +7,15 @@ run of `main`. The table is in the run summary and in the `bench-results`
 artifact. A metric that got worse than on `main` by more than its
 threshold is marked ⚠️ and raises a warning in the run.
 
-    make bench                      # all three profiles, build/bench/report.md
-    PROFILES=486 make bench         # one profile
+    make bench                      # the build's own profile, build/bench/report.md
+    PROFILES="486 pentium3" make bench   # these profiles
     BENCH_PREV=old/results.json BENCH_STRICT=1 make bench   # fail on a regression
     make CPU=p2 bench               # the Pentium II/Crusoe build (docs/BUILD.md)
 
-Each CPU build ([BUILD.md](BUILD.md)) is measured on the profiles its CPU
-can run: the 486 build on all three, the Pentium MMX build on the Pentium
-MMX and Pentium III, the Pentium II build on the Pentium III. Its
-"previous" column is the last `main` run of the same build. The
-`compare-cpus` job of CI compares the two newer builds with the 486 build
-of the same commit.
+Each CPU build ([BUILD.md](BUILD.md)) is measured on its own CPU's
+profile: the 486 build on the 486, the Pentium MMX build on the Pentium
+MMX, the Pentium II build on the Pentium III. Its "previous" column is
+the last `main` run of the same build.
 
 ## How we measure
 
@@ -83,7 +81,7 @@ KERNEL32 keeps of a program that is started again).
 
 If a child process does not exit within 15 s (FM.EXE: within 10 s after
 `WM_CLOSE`), the probe writes `hung`, and if the probe does not finish
-within `BENCH_TIMEOUT` (360 s), some numbers are missing; both go into the
+within `BENCH_TIMEOUT` (600 s), some numbers are missing; both go into the
 list of regressions. CI does not turn red because of it (only with
 `BENCH_STRICT=1`): the measurement highlights, it does not block.
 

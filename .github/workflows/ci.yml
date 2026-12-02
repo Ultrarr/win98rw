@@ -15,28 +15,51 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # One job per CPU build (Makefile CPU=, docs/BUILD.md): 486 (build/,
-  # tested and measured on all three profiles), Pentium MMX (build/pmmx/,
-  # on the Pentium MMX and Pentium III) and Pentium II/Crusoe (build/p2/,
-  # on the Pentium III; QEMU has no Crusoe). A build is also booted on the
-  # CPU just below its own, where its loader must refuse to start.
+  # One job per CPU build (Makefile CPU=, docs/BUILD.md): 486 (build/),
+  # Pentium MMX (build/pmmx/) and Pentium II/Crusoe (build/p2/). Each boots
+  # the test images on the profiles its CPU can run, and on the CPU just
+  # below its own, where its loader must refuse to start, and is measured
+  # on its own CPU's profile (486, Pentium MMX, Pentium III; QEMU has no
+  # Crusoe). The 486 build's other groups of runs (scripts/test-qemu.sh
+  # TEST_GROUPS=: the other sound chips, the chip drivers, the system disk) and
+  # Wine's tests run in jobs of their own next to it.
   build-test:
-    name: build-test (${{ matrix.cpu }})
+    name: build-test (${{ matrix.name }})
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
         include:
-          - cpu: '486'
+          - name: '486'
+            cpu: '486'
             dir: build
             suffix: ''
-          - cpu: pmmx
+            tests: main
+            bench: true
+          - name: pmmx
+            cpu: pmmx
             dir: build/pmmx
             suffix: -pmmx
-          - cpu: p2
+            tests: main
+            bench: true
+          - name: p2
+            cpu: p2
             dir: build/p2
             suffix: -p2
+            tests: main
+            bench: true
+          - name: 486 sound
+            cpu: '486'
+            dir: build
+            suffix: -sound
+            tests: sound
+          - name: 486 video, system, wine
+            cpu: '486'
+            dir: build
+            suffix: -video
+            tests: video system
+            wine: true
     steps:
       - uses: actions/checkout@v4
 
@@ -66,28 +89,28 @@ jobs:
           key: freedos-${{ hashFiles('scripts/freedos.env', 'scripts/freedos.sh') }}
 
       - name: Build and boot-test in QEMU
-        run: docker run --rm -v "$PWD:/src" -w /src win98rw-tools make CPU=${{ matrix.cpu }} test
+        run: docker run --rm -v "$PWD:/src" -w /src -e "TEST_GROUPS=${{ matrix.tests }}" win98rw-tools make CPU=${{ matrix.cpu }} test
 
       # Wine's conformance tests for DirectX (docs/directx/winetest.md), on
       # the 486 build (the sources of the pinned Wine release are cached),
       # and the call logger is built (docs/directx/dxlog.md).
       - name: Cache Wine test sources
-        if: matrix.cpu == '486'
+        if: matrix.wine
         uses: actions/cache@v4
         with:
           path: build/wine/src
           key: wine-tests-${{ hashFiles('tests/wine/SHA256SUMS') }}
 
       - name: Wine conformance tests
-        if: matrix.cpu == '486'
+        if: matrix.wine
         run: docker run --rm -v "$PWD:/src" -w /src win98rw-tools make winetest dxlog
 
       # Speed and memory against Windows 98 (docs/BENCH.md): the numbers of
       # the last green run on main for the same CPU build are the "previous"
       # column, so a change that makes win98rw slower or bigger shows up as
-      # a warning. A CPU build that main has not measured yet is compared
-      # with main's 486 build.
+      # a warning.
       - name: Fetch the benchmark of the last main run
+        if: matrix.bench
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -95,23 +118,23 @@ jobs:
             --jq '[.workflow_runs[] | select(.id != ${{ github.run_id }})][0].id // empty')
           if [ -n "$id" ]; then
             gh run download "$id" -R "${{ github.repository }}" -n "bench-results${{ matrix.suffix }}" -D build/bench-prev ||
-              gh run download "$id" -R "${{ github.repository }}" -n bench-results -D build/bench-prev ||
               echo "run $id has no bench-results"
           fi
 
       - name: Speed and memory in QEMU
+        if: matrix.bench
         run: |
           docker run --rm -v "$PWD:/src" -w /src -e GITHUB_ACTIONS -e GITHUB_SHA \
             -e CPU=${{ matrix.cpu }} -e B=${{ matrix.dir }} \
             -e BENCH_PREV=build/bench-prev/results.json win98rw-tools bash scripts/bench.sh
 
       - name: Benchmark report
-        if: always()
+        if: always() && matrix.bench
         run: |
           [ -f ${{ matrix.dir }}/bench/report.md ] && cat ${{ matrix.dir }}/bench/report.md >> "$GITHUB_STEP_SUMMARY" || true
 
       - name: Upload benchmark results
-        if: always()
+        if: always() && matrix.bench
         uses: actions/upload-artifact@v4
         with:
           name: bench-results${{ matrix.suffix }}
@@ -121,7 +144,7 @@ jobs:
       # The system disk alone, for a CF/SD card (docs/TESTING.md, "The
       # system disk"): a small download, as the 120 MiB image is mostly empty
       - name: Upload the system disk
-        if: always()
+        if: always() && matrix.bench
         uses: actions/upload-artifact@v4
         with:
           name: win98rw-system${{ matrix.suffix }}
@@ -129,7 +152,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Upload images and logs
-        if: always()
+        if: always() && matrix.bench
         uses: actions/upload-artifact@v4
         with:
           name: win98rw-images${{ matrix.suffix }}
@@ -160,21 +183,11 @@ jobs:
             ${{ matrix.dir }}/logs/
           if-no-files-found: warn
 
-  # The Pentium MMX and Pentium II builds against the 486 build of the same
-  # commit, on the profiles both ran (tools/bench/cpucmp.py)
-  compare-cpus:
-    needs: build-test
-    if: always()
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      # the logs of the other groups of runs and of Wine's tests
+      - name: Upload logs
+        if: always() && !matrix.bench
+        uses: actions/upload-artifact@v4
         with:
-          pattern: bench-results*
-          path: bench
-      - name: CPU builds against the 486 build
-        run: |
-          python3 tools/bench/cpucmp.py --out cpucmp.md bench/bench-results/results.json \
-            bench/bench-results-pmmx/results.json bench/bench-results-p2/results.json
-          cat cpucmp.md >> "$GITHUB_STEP_SUMMARY"
+          name: win98rw-logs${{ matrix.suffix }}
+          path: ${{ matrix.dir }}/logs/
+          if-no-files-found: warn

@@ -15,10 +15,16 @@
 # CPU=pmmx or CPU=p2 tests those builds (B=dir, scripts/cpu.sh): only on
 # the profiles whose CPU can run them, and once more on the CPU just below,
 # where the loader must refuse to start (exit code 9).
+# TEST_GROUPS= picks groups of runs (default all): "main" the boot with all
+# the tests on each profile and the refusal on the CPU below, "sound" the
+# other sound chips, the PC speaker and recording, "video" the Cirrus and
+# ATI chip drivers, "system" the system disk; CI runs them in parallel jobs.
 set -uo pipefail
 qemu=${QEMU:-qemu-system-i386}
 repeat=${REPEAT:-1}
 profiles=${PROFILES:-}
+groups=" ${TEST_GROUPS:-main sound video system} "
+want() { [[ $groups == *" $1 "* ]]; }   # a group of TEST_GROUPS
 "$qemu" --version | head -1
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$root/scripts/cpu.sh"
@@ -26,7 +32,7 @@ logs=${LOGS:-$b/logs}
 mkdir -p "$logs"
 fail=0
 summary=
-for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
+want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
     set -- $p
     cpu=$1 ram=$2 name="${1%%,*}-${2}m" passed=0
     [[ -n $profiles && " $profiles " != *" ${1%%,*} "* ]] && continue
@@ -78,7 +84,7 @@ done
 # synthesizer's notes, recorded to a file of its own (on the codec's
 # audiodev QEMU would mix it in, and the codec's DMA would run ahead after
 # its pauses).
-for snd in cs4231a AC97; do
+want sound && for snd in cs4231a AC97; do
     for p in "486 20" "pentium3 64"; do
         set -- $p
         cpu=$1 ram=$2 name="${snd,,}-${1%%,*}-${2}m"
@@ -120,7 +126,7 @@ done
 # samples come back from the counts the kernel wrote to channel 2, which
 # sound.img's W98RW_PCSPKTAP puts in the log (scripts/pcspk2wav.py): the
 # first half second of each sound.
-for p in "486 20" "pentium3 64"; do
+want sound && for p in "486 20" "pentium3 64"; do
     set -- $p
     cpu=$1 ram=$2 name="pcspk-${1%%,*}-${2}m"
     [[ -n $profiles && " $profiles " != *" ${1%%,*} "* ]] && continue
@@ -158,7 +164,7 @@ done
 # test device (MMIO interrupt acknowledge, bus master DMA) where the CPU has
 # a local APIC (edu needs MSI, so not on the 486); scripts/cursorshot.py
 # checks ACCTEST's hardware cursor in a screenshot
-for p in "486 20" "pentium3 64"; do
+want video && for p in "486 20" "pentium3 64"; do
     set -- $p
     cpu=$1 ram=$2 name="cirrus-${1%%,*}-${2}m"
     [[ -n $profiles && " $profiles " != *" ${1%%,*} "* ]] && continue
@@ -202,7 +208,7 @@ done
 # memory, more than GDI32 maps (QEMU 11's default; 8.2's is 16). The
 # hardware cursor drawn into the screen (guest_hwcursor), so that
 # scripts/cursorshot.py sees it in a screenshot, as on the Cirrus card
-if [[ -z $profiles || " $profiles " == *" pentium3 "* ]] && (( $(qemu_level pentium3) >= cpu_level )); then
+if want video && [[ -z $profiles || " $profiles " == *" pentium3 "* ]] && (( $(qemu_level pentium3) >= cpu_level )); then
     name=ati-pentium3-64m log="$logs/$name.log" mon="$logs/$name.mon"
     rm -f "$log" "$mon"
     python3 "$root/scripts/cursorshot.py" "$log" "$mon" "$logs/$name-cursor.png" > "$logs/$name-cursor.txt" &
@@ -236,7 +242,7 @@ fi
 # output to ALSA's null device would drive the input too fast), and ALSA
 # converts the rate (QEMU's own converter breaks the tone every 128
 # samples). Without ALSA in this QEMU the run is skipped.
-if [[ -n $profiles && " $profiles " != *" pentium3 "* ]]; then
+if ! want sound || [[ -n $profiles && " $profiles " != *" pentium3 "* ]]; then
     :
 elif "$qemu" -audiodev help 2>/dev/null | grep -qx alsa; then
     name=rec-ac97-pentium3-64m log="$logs/rec-ac97-pentium3-64m.log" home="$logs/rec-home"
@@ -298,13 +304,13 @@ sysimg() { # name cpu ram image drive-options
     fi
     sed 's/^/    /' "$log"
 }
-for p in "486 20" "pentium3 64"; do
+want system && for p in "486 20" "pentium3 64"; do
     set -- $p
     [[ -n $profiles && " $profiles " != *" ${1%%,*} "* ]] && continue
     (( $(qemu_level "$1") < cpu_level )) && continue
     sysimg "system-${1%%,*}-${2}m" "$1" "$2" "$b/system.img" ''
 done
-if [[ -z $profiles || " $profiles " == *" 486 "* ]] && (( cpu_level == 4 )); then
+if want system && [[ -z $profiles || " $profiles " == *" 486 "* ]] && (( cpu_level == 4 )); then
     chs="$logs/system-chs.img"
     cp "$b/system.img" "$chs"
     nasm -f bin -DCHSONLY -o "$logs/MBRCHS.BIN" "$root/loader/mbr.asm"
@@ -325,7 +331,7 @@ fi
 # The programs from the system disk's own folders: the tests in C:\TESTS
 # find the system DLLs next to KERNEL32.DLL in C:\WINDOWS (a copy of the
 # image with an AUTOEXEC.BAT that runs them with /T instead of the shell)
-if [[ -z $profiles || " $profiles " == *" pentium3 "* ]]; then
+if want system && [[ -z $profiles || " $profiles " == *" pentium3 "* ]]; then
     name=system-tests-pentium3-64m log="$logs/system-tests-pentium3-64m.log" img="$logs/system-tests.img"
     cp "$b/system.img" "$img"
     printf '%s\r\n' '@ECHO OFF' 'PATH C:\WINDOWS;C:\TESTS;C:\' 'SET BLASTER=A220 I5 D1 H5 P330 T6' 'C:\WINDOWS\W98RW /T' \
@@ -358,7 +364,7 @@ fi
 older=
 (( cpu_level == 5 )) && older="486 20"
 (( cpu_level == 6 )) && older="pentium,mmx=on 32"
-if [[ -n $older ]]; then
+if [[ -n $older ]] && want main; then
     set -- $older
     name="refuse-${1%%,*}-${2}m" log="$logs/refuse-${1%%,*}-${2}m.log"
     timeout 60 "$qemu" -cpu "$1" -m "$2" -display none -no-reboot \
@@ -374,4 +380,7 @@ if [[ -n $older ]]; then
     fi
 fi
 echo "SUMMARY: $summary"
+# a group name that matches nothing (or a TEST_GROUPS that lost its value)
+# must not pass with nothing run
+[[ -z ${summary// /} ]] && { echo "FAIL: no runs (TEST_GROUPS=$groups)"; fail=1; }
 exit $fail
