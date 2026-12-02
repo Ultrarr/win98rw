@@ -169,6 +169,8 @@ extern struct vm *vm_cur, *vm_focus;
 extern u32 vm_count;
 void vm_init(void);
 void vm_map_low_all(uptr lin, u32 phys);
+void vm_inst_mod16(uptr lin, u16 clear, u16 set);  /* an instance word, in every VM */
+int vm_any_in_dos(void);                /* some VM is inside a DOS call */
 void vm_raise(struct regs *r, u32 irq);
 void vm_deliver_pending(struct regs *r);
 void vm_irq0(struct regs *r);
@@ -304,6 +306,7 @@ void input_client_gone(void);
 
 /* xms.c */
 void xms_init(void);
+u8 *xms_hma_ptr(uptr lin);              /* a byte of the HMA (1 MiB on), whatever the A20 state */
 
 /* v86.c */
 NORETURN void v86_enter_dos(void);

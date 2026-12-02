@@ -52,7 +52,7 @@ CFLAGS := -m32 $(ARCH) -O2 -std=gnu11 -Wall -Wextra -Werror \
 	-ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin \
 	-fno-asynchronous-unwind-tables -fno-omit-frame-pointer -mgeneral-regs-only \
 	-fno-delete-null-pointer-checks
-KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vpicd.o configmg.o vxdldr.o v86mmgr.o config.o regapi.o vxdcall.o console.o vdd.o kdrv.o pcspk.o input.o lib.o) \
+KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vpicd.o configmg.o vxdldr.o v86mmgr.o config.o regapi.o vxdcall.o console.o vdd.o kdrv.o pcspk.o input.o ata.o bcache.o fat.o kfs.o lib.o) \
 	$(B)/kernel/reg.o $(B)/kernel/creg.o $(B)/kernel/ini.o $(B)/kernel/joy.o
 
 all: images $(B)/W32PROBE.EXE $(B)/FM.EXE $(B)/CONTROL.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL
@@ -62,7 +62,7 @@ $(B)/W98RW.COM: loader/w98rw.asm
 	$(NASM) -f bin -w+all -DMIN_CPU=$(CPULEVEL) -o $@ $<
 
 # DOS test programs: tests/foo.asm -> build/FOO.COM
-TESTS := v86test xmstest pictest dpmitest vmtest doswtest vxdtest sbtest hdtest done
+TESTS := v86test xmstest pictest dpmitest vmtest doswtest vxdtest sbtest hdtest fslock done
 upper = $(shell echo $(1) | tr a-z A-Z)
 TESTCOMS := $(foreach t,$(TESTS),$(B)/$(call upper,$(t)).COM)
 define testrule
@@ -580,6 +580,14 @@ $(B)/REGEDIT.EXE: $(REGEDITSRC) $(B)/regedit.res.o w32/regedit/regtext.h w32/reg
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
 		-Wl,--disable-dynamicbase -o $@ $(REGEDITSRC) $(B)/regedit.res.o -ladvapi32 -luser32 -lgdi32
 
+# FSTEST.EXE: Win32 files on the kernel's own disk, with FSLOCK.COM (the
+# volume lock); both on the test run's IDE disk, in C:\FS
+$(B)/FSTEST.EXE: tests/fstest.c
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -Wno-unused-parameter \
+		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
+		-Wl,--disable-dynamicbase -o $@ $<
+
 # APPTEST.EXE: the calls Winamp 2 and IrfanView need, on all the new DLLs
 $(B)/apptest.res.o: tests/apptest.rc
 	@mkdir -p $(B)
@@ -789,7 +797,7 @@ $(B)/MBR.BIN: loader/mbr.asm
 images: $(B)/W16THAL.DLL $(B)/W16DISP.DRV $(B)/HALTEST.EXE
 # the chip drivers' tests (DX-5)
 images: $(B)/KDRVTEST.EXE $(B)/ACCTEST.EXE $(B)/OVLTEST.EXE
-images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/RECTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/D3D8.DLL $(B)/D3D8TEST.EXE $(B)/D3D9.DLL $(B)/D3D9TEST.EXE $(B)/D3DRM.DLL $(B)/D3DXOF.DLL $(B)/RMTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/OLEAUT32.DLL $(B)/CFGMGR32.DLL $(B)/SETUPAPI.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/DSETUP.DLL $(B)/DPLAYX.DLL $(B)/DPLAY.DLL $(B)/DPNET.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(FD)/boot.img $(B)/MSACM32.DLL $(B)/MCIAVI32.DLL $(B)/QUARTZ.DLL $(B)/AMSTREAM.DLL $(B)/QZTEST.EXE $(B)/MPGFILE.DLL
+images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/RECTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/D3D8.DLL $(B)/D3D8TEST.EXE $(B)/D3D9.DLL $(B)/D3D9TEST.EXE $(B)/D3DRM.DLL $(B)/D3DXOF.DLL $(B)/RMTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/OLEAUT32.DLL $(B)/CFGMGR32.DLL $(B)/SETUPAPI.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/FSTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/DSETUP.DLL $(B)/DPLAYX.DLL $(B)/DPLAY.DLL $(B)/DPNET.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(FD)/boot.img $(B)/MSACM32.DLL $(B)/MCIAVI32.DLL $(B)/QUARTZ.DLL $(B)/AMSTREAM.DLL $(B)/QZTEST.EXE $(B)/MPGFILE.DLL
 	B=$(B) bash scripts/mkimages.sh
 	B=$(B) bash scripts/mksystem.sh
 

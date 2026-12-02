@@ -152,6 +152,8 @@ EXPORT UINT WINAPI GetDriveTypeA(LPCSTR root)
     u32 d = (u32)((root[0] | 0x20) - 'a');
     if (d >= 26 || !(GetLogicalDrives() & (1u << d)))
         return DRIVE_NO_ROOT_DIR;
+    if (kio_drives(0) & (1u << d))
+        return DRIVE_FIXED;         /* a disk of the kernel's own */
     struct rm r = { 0 };
     r.eax = 0x150B;                 /* MSCDEX: is this a CD-ROM drive? */
     r.ecx = d;

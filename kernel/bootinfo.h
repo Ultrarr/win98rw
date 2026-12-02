@@ -37,6 +37,16 @@ struct bootinfo {
     u32 reg_phys[2], reg_size[2];       /* SYSTEM.DAT, USER.DAT (size 0: none) */
     u32 low_kb;                         /* not 0: memory stops this many KiB above 1 MiB
                                          * and goes on at 16 MiB (INT 15h E801h) */
+    u16 upcase_seg, upcase_off;         /* DOS upper case table for 80h..FFh (0: none) */
+    u32 nbios;                          /* BIOS hard disks in bdisk */
+    struct biosdisk {
+        u8 unit, read;                  /* read: sector 0 could be read, sum is its checksum */
+        u16 cyls;
+        u8 heads, spt;                  /* INT 13h AH=08h */
+        u16 pad;
+        u32 sum;                        /* sum = rol(sum, 1) + each dword of sector 0 */
+    } PACKED bdisk[4];
+    u32 serial[26];                     /* volume serial numbers of A:..Z: (INT 21h 6900h), 0 unknown */
 } PACKED;
 extern struct bootinfo boot;
 #endif

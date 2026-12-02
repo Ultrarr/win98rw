@@ -18,6 +18,7 @@ int k32_trace_on(void);
 /* -------------------------------------------------------------- handles */
 
 #define MAX_HANDLES 256
+#define KIO 1                       /* an H_FILE's code: the kernel's handle, not DOS's */
 #define MAX_REGIONS 512
 
 /* One table for all processes (they share W32RUN's PSP, so DOS file
@@ -25,7 +26,7 @@ int k32_trace_on(void);
  * it when it ends. dos: DOS file handle (H_CON: the console object;
  * H_PROC: 1 + the index of a Win32 child in procs[], 0 for a finished DOS
  * child); code: a DOS child's exit code */
-static struct hobj { u8 type, owner; u16 dos; u32 code; } handles[MAX_HANDLES];
+static struct hobj { u8 type, owner; u16 dos; u32 code; } handles[MAX_HANDLES];   /* H_FILE: code KIO, a kernel handle */
 
 HANDLE h_new(u8 type, u16 dos_h)
 {
@@ -80,7 +81,13 @@ HANDLE h_dup(HANDLE h, struct proc *owner)
     struct hobj *o = &handles[(u32)n / 4];
     o->code = handles[i].code;
     o->owner = (u8)(owner - procs);
-    if (o->type == H_FILE && o->dos > 2) {     /* a DOS handle of its own (INT 21h/45h) */
+    if (o->type == H_FILE && o->code == KIO) {     /* one more reference to the kernel's */
+        u32 b = o->dos;
+        if (k32_vcall(0x42F, &b, NULL, NULL, NULL, NULL)) {
+            o->type = H_FREE;
+            return NULL;
+        }
+    } else if (o->type == H_FILE && o->dos > 2) {     /* a DOS handle of its own (INT 21h/45h) */
         struct rm r = { 0 };
         r.eax = 0x4500; r.ebx = o->dos;
         if (!dos(&r))
@@ -161,6 +168,180 @@ static int put_str(const char *s, u32 at)
     return 1;
 }
 
+/* ------------------------------------------------- the kernel's own disks */
+
+/* Drives whose FAT the kernel serves itself (vendor API 420h-42Fh,
+ * docs/cleanroom/disk.md): their files are opened, read, written and
+ * listed there directly, with no trip through DOS and no copy through the
+ * transfer buffer. A file handle of the kernel is an H_FILE whose code is
+ * KIO and whose dos is the kernel's handle. Anything else (another drive,
+ * a device name, a relative path on a drive that is not the current one,
+ * a drive a DOS program has locked) goes to DOS as before. */
+#define KFS_DOS 0x100               /* the kernel: a DOS device, ask DOS */
+#define KIO_CHUNK 0x8000            /* bytes per kernel call: interrupts wait while it runs */
+
+u32 kio_drives(int fresh)
+{
+    static u32 mask, known;
+    if (!known || fresh) {
+        u32 b = 0;
+        mask = k32_have_vendor() && !k32_vcall(0x420, &b, NULL, NULL, NULL, NULL) ? b : 0;
+        known = 1;
+    }
+    return mask;
+}
+
+static u32 kcall(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, const void *esi, void *edi)
+{
+    u32 si = (u32)esi, di = (u32)edi;
+    u32 e = k32_vcall(fn, ebx, ecx, edx, &si, &di);
+    if (e == 0x0F)
+        kio_drives(1);              /* locked by a DOS program, or gone: DOS from now on */
+    if (fn == 0x428 || fn == 0x429 || (fn == 0x421 && ebx && (*ebx & 3)))
+        lfn_changed();              /* the directories may have changed */
+    return e;
+}
+
+/* name as a full path on a kernel drive, in the DOS code page (out: 128
+ * bytes); 0 if DOS is to have it */
+static int kio_path_as(const char *name, char *out, int ansi)
+{
+    u32 mask = kio_drives(0);
+    if (!mask || !name)
+        return 0;
+    char t[MAX_PATH];
+    u32 n = strlen(name);
+    if (!n || n >= sizeof t)
+        return 0;
+    memcpy(t, name, n + 1);
+    if (ansi) {
+        static char sh[MAX_PATH];
+        u32 m;
+        if (lfn_short(t, sh, sizeof sh) && (m = strlen(sh)) < sizeof t)
+            memcpy(t, sh, m + 1);
+        nls_name_to_dos(t);
+    }
+    const char *p = t;
+    int slash0 = p[0] == '\\' || p[0] == '/';
+    if (slash0 && (p[1] == '\\' || p[1] == '/'))
+        return 0;                   /* \\server\share, \\.\device */
+    if (!cur->cwd[0]) {
+        cwd_sync();
+        if (!cur->cwd[0])
+            cwd_read(cur);
+    }
+    const char *cwd = cur->cwd;
+    char d = (char)(cwd[0] & ~0x20);
+    if (p[0] && p[1] == ':') {
+        char x = (char)(p[0] & ~0x20);
+        p += 2;
+        if (p[0] != '\\' && p[0] != '/' && x != d)
+            return 0;               /* that drive's own current directory: DOS knows it */
+        d = x;
+    }
+    if (d < 'A' || d > 'Z' || !(mask & (1u << (d - 'A'))))
+        return 0;
+    u32 o = 0;
+    if (p[0] == '\\' || p[0] == '/') {
+        out[o++] = d;
+        out[o++] = ':';
+    } else {
+        u32 l = strlen(cwd);
+        if (l < 3 || l > 100)
+            return 0;
+        memcpy(out, cwd, l);
+        o = l;
+        if (out[o - 1] != '\\')
+            out[o++] = '\\';
+    }
+    u32 l = strlen(p);
+    if (o + l >= 128)
+        return 0;
+    memcpy(out + o, p, l + 1);
+    return 1;
+}
+
+static int kio_path(const char *name, char *out) { return kio_path_as(name, out, 1); }
+
+/* The module loader's reads (pe.c), by a DOS name: a kernel handle, 0 if
+ * DOS is to open it */
+u32 kio_open_ro(const char *dos_name)
+{
+    char full[128];
+    if (!kio_path_as(dos_name, full, 0))
+        return 0;
+    u32 b = 0x20, c = 1, d = 0;     /* read, deny write; open only */
+    return kcall(0x421, &b, &c, &d, full, NULL) ? 0 : b;
+}
+
+u32 kio_read(u32 kh, void *dst, u32 n)
+{
+    u32 done = 0;
+    while (done < n) {
+        u32 b = kh, c = n - done > KIO_CHUNK ? KIO_CHUNK : n - done, want = c;
+        if (kcall(0x423, &b, &c, NULL, (u8 *)dst + done, NULL))
+            break;
+        done += c;
+        if (c < want)
+            break;
+    }
+    return done;
+}
+
+int kio_seek(u32 kh, u32 pos)
+{
+    u32 c = pos, d = 0;
+    return kcall(0x425, &kh, &c, &d, NULL, NULL) ? -1 : 0;
+}
+
+/* size and DOS date << 16 | time */
+int kio_stat(u32 kh, u32 *size, u32 *datetime)
+{
+    u32 ki[6] = { 0 };
+    if (kcall(0x426, &kh, NULL, NULL, ki, NULL))
+        return -1;
+    *datetime = ki[2];
+    *size = ki[1];
+    return 0;
+}
+
+/* a kernel handle behind h, or 0 */
+static u32 kio_of(HANDLE h)
+{
+    u32 i = (u32)h / 4;
+    if ((u32)h & 3 || i >= MAX_HANDLES || handles[i].type != H_FILE || handles[i].code != KIO)
+        return 0;
+    return handles[i].dos;
+}
+
+/* a path call (428h with op), or -1 when DOS is to answer */
+static int kio_pathop(LPCSTR name, u32 op, u32 *ecx, u32 *edx, u32 *edi)
+{
+    char full[128];
+    if (!kio_path(name, full))
+        return -1;
+    u32 b = op, c = ecx ? *ecx : 0, d = 0, di = 0;
+    u32 si = (u32)full;
+    u32 e = k32_vcall(0x428, &b, &c, &d, &si, &di);
+    if (e == 0x0F) {
+        kio_drives(1);
+        return -1;
+    }
+    if (e == KFS_DOS)
+        return -1;
+    if (op >= 1 && op <= 4 && !e)
+        ini_changed();
+    if (ecx) *ecx = c;
+    if (edx) *edx = d;
+    if (edi) *edi = di;
+    return (int)e;
+}
+
+void kio_close(u32 kh)
+{
+    k32_vcall(0x422, &kh, NULL, NULL, NULL, NULL);
+}
+
 EXPORT HANDLE WINAPI CreateFileA(LPCSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa,
                                  DWORD disp, DWORD flags, HANDLE tmpl)
 {
@@ -182,6 +363,28 @@ EXPORT HANDLE WINAPI CreateFileA(LPCSTR name, DWORD access, DWORD share, LPSECUR
     case OPEN_ALWAYS: action = 0x11; break;
     case TRUNCATE_EXISTING: action = 0x02; break;
     default: SETERR(ERROR_INVALID_PARAMETER); return INVALID_HANDLE_VALUE;
+    }
+    char full[128];
+    if (kio_path(name, full)) {
+        u32 b = mode, c = action, d = flags & 7;
+        u32 e = kcall(0x421, &b, &c, &d, full, NULL);
+        if (!e) {
+            if ((mode & 3) || c != 1)
+                ini_changed();
+            HANDLE h = h_new(H_FILE, (u16)b);
+            if (h == INVALID_HANDLE_VALUE) {
+                kio_close(b);
+                SETERR(ERROR_TOO_MANY_OPEN_FILES);
+                return h;
+            }
+            handles[(u32)h / 4].code = KIO;
+            SETERR((disp == OPEN_ALWAYS || disp == CREATE_ALWAYS) && c != 2 ? ERROR_ALREADY_EXISTS : 0);
+            return h;
+        }
+        if (e != 0x0F && e != KFS_DOS) {
+            SETERR(dos_err(e));
+            return INVALID_HANDLE_VALUE;
+        }
     }
     struct rm r = { 0 };
     r.eax = 0x6C00;
@@ -230,11 +433,14 @@ EXPORT BOOL WINAPI CloseHandle(HANDLE h)
     struct hobj *o = h_get(h, H_FILE);
     if (!o)
         return FALSE;
-    if (o->dos > 2) {
+    if (o->code == KIO)
+        kio_close(o->dos);
+    else if (o->dos > 2) {
         struct rm r = { 0 };
         r.eax = 0x3E00; r.ebx = o->dos;
         dos(&r);
     }
+    o->code = 0;
     o->type = H_FREE;
     return TRUE;
 }
@@ -251,6 +457,22 @@ EXPORT BOOL WINAPI ReadFile(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPOVERLA
     if (!o)
         return FALSE;
     DWORD done = 0;
+    if (o->code == KIO) {
+        while (done < n) {
+            u32 b = o->dos, c = n - done > KIO_CHUNK ? KIO_CHUNK : n - done, want = c;
+            u32 e = kcall(0x423, &b, &c, NULL, (u8 *)buf + done, NULL);
+            done += c;
+            if (got)
+                *got = done;
+            if (e) {
+                SETERR(e == 0x1E ? ERROR_NOACCESS : dos_err(e));
+                return FALSE;
+            }
+            if (c < want)
+                break;
+        }
+        return TRUE;
+    }
     while (done < n) {
         u32 want = n - done > XB_DATA ? XB_DATA : n - done;
         struct rm r = { 0 };
@@ -282,6 +504,26 @@ EXPORT BOOL WINAPI WriteFile(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVER
     if (!o)
         return FALSE;
     DWORD done = 0;
+    if (o->code == KIO) {
+        if (n)
+            ini_changed();
+        while (done < n) {
+            u32 b = o->dos, c = n - done > KIO_CHUNK ? KIO_CHUNK : n - done, want = c;
+            u32 e = kcall(0x424, &b, &c, NULL, (const u8 *)buf + done, NULL);
+            done += c;
+            if (put)
+                *put = done;
+            if (e) {
+                SETERR(e == 0x1F ? ERROR_NOACCESS : e == 0x27 ? ERROR_DISK_FULL : dos_err(e));
+                return FALSE;
+            }
+            if (c < want) {
+                SETERR(ERROR_DISK_FULL);
+                return FALSE;
+            }
+        }
+        return TRUE;
+    }
     do {
         u32 want = n - done > XB_DATA ? XB_DATA : n - done;
         memcpy(xb, (const u8 *)buf + done, want);
@@ -311,6 +553,18 @@ EXPORT DWORD WINAPI SetFilePointer(HANDLE h, LONG dist, PLONG high, DWORD how)
         SETERR(ERROR_INVALID_PARAMETER);
         return INVALID_SET_FILE_POINTER;
     }
+    if (o->code == KIO) {
+        u32 b = o->dos, c = (u32)dist, d = how & 3;
+        u32 e = how > 2 ? 1 : kcall(0x425, &b, &c, &d, NULL, NULL);
+        if (e) {
+            SETERR(dos_err(e));
+            return INVALID_SET_FILE_POINTER;
+        }
+        if (high)
+            *high = 0;
+        SETERR(0);
+        return c;
+    }
     struct rm r = { 0 };
     r.eax = 0x4200 | (how & 3);
     r.ebx = o->dos;
@@ -326,8 +580,27 @@ EXPORT DWORD WINAPI SetFilePointer(HANDLE h, LONG dist, PLONG high, DWORD how)
     return (r.edx & 0xFFFF) << 16 | (r.eax & 0xFFFF);
 }
 
+struct kinfo { u32 attr, size, datetime, drive, serial, index; };
+
+static int kio_info(u32 kh, struct kinfo *ki)
+{
+    return (int)kcall(0x426, &kh, NULL, NULL, ki, NULL);
+}
+
 EXPORT DWORD WINAPI GetFileSize(HANDLE h, LPDWORD high)
 {
+    u32 kh = kio_of(h);
+    if (kh) {
+        struct kinfo ki = { 0 };
+        if (kio_info(kh, &ki)) {
+            SETERR(ERROR_INVALID_HANDLE);
+            return INVALID_FILE_SIZE;
+        }
+        if (high)
+            *high = 0;
+        SETERR(0);
+        return ki.size;
+    }
     DWORD pos = SetFilePointer(h, 0, NULL, FILE_CURRENT);
     if (pos == INVALID_SET_FILE_POINTER)
         return pos;
@@ -343,6 +616,13 @@ EXPORT BOOL WINAPI SetEndOfFile(HANDLE h)
     struct hobj *o = h_get(h, H_FILE);
     if (!o)
         return FALSE;
+    if (o->code == KIO) {
+        u32 b = o->dos, c = 0;
+        u32 e = kcall(0x424, &b, &c, NULL, NULL, NULL);
+        if (e)
+            SETERR(dos_err(e));
+        return !e;
+    }
     struct rm r = { 0 };
     r.eax = 0x4000; r.ebx = o->dos; r.ecx = 0; r.edx = xb_off(xb);
     return !dos(&r);
@@ -353,6 +633,11 @@ EXPORT BOOL WINAPI FlushFileBuffers(HANDLE h)
     struct hobj *o = h_get(h, H_FILE);
     if (!o)
         return FALSE;
+    if (o->code == KIO) {
+        u32 b = o->dos;
+        kcall(0x42D, &b, NULL, NULL, NULL, NULL);
+        return TRUE;
+    }
     struct rm r = { 0 };
     r.eax = 0x6800; r.ebx = o->dos;
     dos(&r);
@@ -366,6 +651,8 @@ EXPORT DWORD WINAPI GetFileType(HANDLE h)
     struct hobj *o = h_get(h, H_FILE);
     if (!o)
         return FILE_TYPE_UNKNOWN;
+    if (o->code == KIO)
+        return FILE_TYPE_DISK;
     struct rm r = { 0 };
     r.eax = 0x4400; r.ebx = o->dos;
     if (dos(&r))
@@ -388,9 +675,20 @@ static BOOL path_call(u32 ax, LPCSTR name)
     return TRUE;
 }
 
-EXPORT BOOL WINAPI DeleteFileA(LPCSTR n) { return path_call(0x4100, n); }
-EXPORT BOOL WINAPI CreateDirectoryA(LPCSTR n, LPSECURITY_ATTRIBUTES sa) { (void)sa; return path_call(0x3900, n); }
-EXPORT BOOL WINAPI RemoveDirectoryA(LPCSTR n) { return path_call(0x3A00, n); }
+/* a path call to the kernel (428h op) or else to DOS (ax) */
+static BOOL path_op(u32 op, u32 ax, LPCSTR n)
+{
+    int e = kio_pathop(n, op, NULL, NULL, NULL);
+    if (e < 0)
+        return path_call(ax, n);
+    if (e)
+        SETERR(dos_err((u32)e));
+    return !e;
+}
+
+EXPORT BOOL WINAPI DeleteFileA(LPCSTR n) { return path_op(2, 0x4100, n); }
+EXPORT BOOL WINAPI CreateDirectoryA(LPCSTR n, LPSECURITY_ATTRIBUTES sa) { (void)sa; return path_op(3, 0x3900, n); }
+EXPORT BOOL WINAPI RemoveDirectoryA(LPCSTR n) { return path_op(4, 0x3A00, n); }
 EXPORT BOOL WINAPI SetCurrentDirectoryA(LPCSTR n)
 {
     if (!path_call(0x3B00, n))
@@ -407,6 +705,16 @@ EXPORT BOOL WINAPI SetCurrentDirectoryA(LPCSTR n)
 
 EXPORT DWORD WINAPI GetFileAttributesA(LPCSTR name)
 {
+    u32 c = 0;
+    int e = kio_pathop(name, 0, &c, NULL, NULL);
+    if (e >= 0) {
+        if (e) {
+            SETERR(dos_err((u32)e));
+            return INVALID_FILE_ATTRIBUTES;
+        }
+        c &= 0x37;
+        return c ? c : FILE_ATTRIBUTE_NORMAL;
+    }
     if (!name || !put_str(name, 0))
         return INVALID_FILE_ATTRIBUTES;
     struct rm r = { 0 };
@@ -419,14 +727,36 @@ EXPORT DWORD WINAPI GetFileAttributesA(LPCSTR name)
     return a ? a : FILE_ATTRIBUTE_NORMAL;
 }
 
+/* DOS says "access denied" when the new name is taken; Win32 says so */
+static DWORD move_err(u32 e, LPCSTR to)
+{
+    if ((e & 0xFFFF) == 5 && GetFileAttributesA(to) != INVALID_FILE_ATTRIBUTES)
+        return ERROR_ALREADY_EXISTS;
+    return dos_err(e);
+}
+
 EXPORT BOOL WINAPI MoveFileA(LPCSTR from, LPCSTR to)
 {
+    char a[128], b[128];
+    if (kio_path(from, a) && kio_path(to, b)) {
+        u32 si = (u32)a, di = (u32)b;
+        u32 e = k32_vcall(0x429, NULL, NULL, NULL, &si, &di);
+        if (e == 0x0F)
+            kio_drives(1);
+        else {
+            if (e)
+                SETERR(move_err(e, to));
+            else
+                ini_changed();
+            return !e;
+        }
+    }
     if (!from || !to || !put_str(from, 0) || !put_str(to, 512))
         return FALSE;
     struct rm r = { 0 };
     r.eax = 0x5600; r.edx = xb_off(xb); r.edi = xb_off(xb + 512);
     if (dos(&r)) {
-        SETERR(dos_err(r.eax));
+        SETERR(move_err(r.eax, to));
         return FALSE;
     }
     return TRUE;
@@ -475,8 +805,16 @@ EXPORT DWORD WINAPI GetFullPathNameA(LPCSTR name, DWORD n, LPSTR buf, LPSTR *fil
     return l;
 }
 
-/* FindFirstFile/FindNextFile through a DTA per search in our heap */
-struct find { u8 dta[43]; char dir[260]; };   /* dir: for the long names (lfn.c) */
+/* FindFirstFile/FindNextFile through a DTA per search in our heap, or
+ * the kernel's search record on its drives */
+struct kfind {
+    u32 magic, drive, dir, idx;
+    u8 pat[11], attr;
+    u8 fattr, pad[3];
+    u32 size, datetime, cdatetime, adate;
+    u8 name[11], pad2;
+};
+struct find { u8 kio; u8 dta[43]; struct kfind k; char dir[260]; };  /* dir: for the long names (lfn.c) */
 /* DOS date and time (local, 2 s steps) <-> FILETIME. DOS keeps local
  * time and so do we: local and "UTC" file times are the same. */
 static void dos_to_ft(u16 date, u16 time, LPFILETIME ft)
@@ -508,13 +846,25 @@ EXPORT BOOL WINAPI GetFileTime(HANDLE h, LPFILETIME c, LPFILETIME a, LPFILETIME 
     struct hobj *o = h_get(h, H_FILE);
     if (!o)
         return FALSE;
+    FILETIME ft;
+    if (o->code == KIO) {
+        struct kinfo ki = { 0 };
+        if (kio_info(o->dos, &ki)) {
+            SETERR(ERROR_INVALID_HANDLE);
+            return FALSE;
+        }
+        dos_to_ft((u16)(ki.datetime >> 16), (u16)ki.datetime, &ft);
+        if (c) *c = ft;
+        if (a) *a = ft;
+        if (w) *w = ft;
+        return TRUE;
+    }
     struct rm r = { 0 };
     r.eax = 0x5700; r.ebx = o->dos;
     if (dos(&r)) {
         SETERR(dos_err(r.eax));
         return FALSE;
     }
-    FILETIME ft;
     dos_to_ft((u16)r.edx, (u16)r.ecx, &ft);
     if (c) *c = ft;
     if (a) *a = ft;
@@ -535,6 +885,13 @@ EXPORT BOOL WINAPI SetFileTime(HANDLE h, const FILETIME *c, const FILETIME *a, c
         SETERR(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
+    if (o->code == KIO) {
+        u32 b = o->dos, cx = (u32)date << 16 | time;
+        u32 e = kcall(0x427, &b, &cx, NULL, NULL, NULL);
+        if (e)
+            SETERR(dos_err(e));
+        return !e;
+    }
     struct rm r = { 0 };
     r.eax = 0x5701; r.ebx = o->dos; r.ecx = time; r.edx = date;
     if (dos(&r)) {
@@ -546,6 +903,14 @@ EXPORT BOOL WINAPI SetFileTime(HANDLE h, const FILETIME *c, const FILETIME *a, c
 
 EXPORT BOOL WINAPI SetFileAttributesA(LPCSTR name, DWORD attr)
 {
+    u32 c = attr & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN |
+                    FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE);
+    int e = kio_pathop(name, 1, &c, NULL, NULL);
+    if (e >= 0) {
+        if (e)
+            SETERR(dos_err((u32)e));
+        return !e;
+    }
     if (!name || !put_str(name, 0)) {
         SETERR(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -635,6 +1000,33 @@ EXPORT DWORD WINAPI GetLogicalDrives(void)
 
 EXPORT BOOL WINAPI GetDiskFreeSpaceA(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPDWORD totc)
 {
+    u32 drv;
+    if (root && root[0] && root[1] == ':')
+        drv = (u32)((root[0] | 0x20) - 'a');
+    else {
+        if (!cur->cwd[0]) {
+            cwd_sync();
+            if (!cur->cwd[0])
+                cwd_read(cur);
+        }
+        drv = (u32)((cur->cwd[0] | 0x20) - 'a');
+    }
+    if (drv < 26 && (kio_drives(0) & (1u << drv))) {
+        u32 b = drv, c = 0, d = 0, si = 0;
+        u32 e = k32_vcall(0x42C, &b, &c, &d, &si, NULL);
+        if (!e) {
+            /* as Windows 98 answers it: no more than 2 GB of either */
+            u32 per = b * c, most = per ? 0x7FFFFFFFu / per : 0;
+            if (d > most) d = most;
+            if (si > most) si = most;
+            if (spc) *spc = b;
+            if (bps) *bps = c;
+            if (freec) *freec = d;
+            if (totc) *totc = si;
+            return TRUE;
+        }
+        kio_drives(1);
+    }
     struct rm r = { 0 };
     r.eax = 0x3600;
     r.edx = root && root[0] && root[1] == ':' ? (u32)((root[0] | 0x20) - 'a' + 1) : 0;
@@ -694,8 +1086,67 @@ static void find_dta(void)
     }
 }
 
+static void kfind_to_find(const struct kfind *k, LPWIN32_FIND_DATAA fd)
+{
+    memset(fd, 0, sizeof *fd);
+    fd->dwFileAttributes = k->fattr ? k->fattr : FILE_ATTRIBUTE_NORMAL;
+    fd->nFileSizeLow = k->size;
+    dos_to_ft((u16)(k->datetime >> 16), (u16)k->datetime, &fd->ftLastWriteTime);
+    dos_to_ft((u16)(k->cdatetime >> 16), (u16)k->cdatetime, &fd->ftCreationTime);
+    dos_to_ft((u16)k->adate, 0, &fd->ftLastAccessTime);
+    if (!fd->ftCreationTime.dwLowDateTime && !fd->ftCreationTime.dwHighDateTime)
+        fd->ftCreationTime = fd->ftLastWriteTime;
+    if (!fd->ftLastAccessTime.dwLowDateTime && !fd->ftLastAccessTime.dwHighDateTime)
+        fd->ftLastAccessTime = fd->ftLastWriteTime;
+    u32 i = 0, e = 8;
+    while (e > 0 && k->name[e - 1] == ' ')
+        e--;
+    for (u32 j = 0; j < e; j++)
+        fd->cFileName[i++] = (char)(j == 0 && k->name[0] == 0x05 ? 0xE5 : k->name[j]);
+    e = 11;
+    while (e > 8 && k->name[e - 1] == ' ')
+        e--;
+    if (e > 8)
+        fd->cFileName[i++] = '.';
+    for (u32 j = 8; j < e; j++)
+        fd->cFileName[i++] = (char)k->name[j];
+    fd->cFileName[i] = 0;
+    nls_name_from_dos(fd->cFileName);
+    memcpy(fd->cAlternateFileName, fd->cFileName, i + 1);
+}
+
 EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN32_FIND_DATAA fd)
 {
+    char full[128];
+    if (pat && kio_path(pat, full)) {
+        struct find *f = HeapAlloc(GetProcessHeap(), 0, sizeof *f);
+        if (!f) {
+            SETERR(ERROR_NOT_ENOUGH_MEMORY);
+            return INVALID_HANDLE_VALUE;
+        }
+        u32 c = 0x37;
+        u32 e = kcall(0x42A, NULL, &c, NULL, full, &f->k);
+        if (e != 0x0F) {
+            if (e) {
+                HeapFree(GetProcessHeap(), 0, f);
+                SETERR(e == 0x12 ? ERROR_FILE_NOT_FOUND : dos_err(e));
+                return INVALID_HANDLE_VALUE;
+            }
+            f->kio = 1;
+            kfind_to_find(&f->k, fd);
+            lfn_find_dir(pat, f->dir, sizeof f->dir);
+            lfn_find_fill(f->dir, fd);
+            HANDLE h = h_new(H_FIND, 0);
+            if (h == INVALID_HANDLE_VALUE) {
+                HeapFree(GetProcessHeap(), 0, f);
+                SETERR(ERROR_TOO_MANY_OPEN_FILES);
+                return h;
+            }
+            finds[(u32)h / 4] = f;
+            return h;
+        }
+        HeapFree(GetProcessHeap(), 0, f);
+    }
     if (!pat || !put_str(pat, 0)) {
         SETERR(ERROR_INVALID_PARAMETER);
         return INVALID_HANDLE_VALUE;
@@ -708,6 +1159,11 @@ EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN32_FIND_DATAA fd)
         return INVALID_HANDLE_VALUE;
     }
     struct find *f = HeapAlloc(GetProcessHeap(), 0, sizeof *f);
+    if (!f) {
+        SETERR(ERROR_NOT_ENOUGH_MEMORY);
+        return INVALID_HANDLE_VALUE;
+    }
+    f->kio = 0;
     memcpy(f->dta, xb + 0x400, 43);
     dta_to_find(f->dta, fd);
     lfn_find_dir(pat, f->dir, sizeof f->dir);
@@ -724,6 +1180,15 @@ EXPORT BOOL WINAPI FindNextFileA(HANDLE h, LPWIN32_FIND_DATAA fd)
     if (!h_get(h, H_FIND))
         return FALSE;
     struct find *f = finds[(u32)h / 4];
+    if (f->kio) {
+        if (kcall(0x42B, NULL, NULL, NULL, NULL, &f->k)) {
+            SETERR(ERROR_NO_MORE_FILES);
+            return FALSE;
+        }
+        kfind_to_find(&f->k, fd);
+        lfn_find_fill(f->dir, fd);
+        return TRUE;
+    }
     memcpy(xb + 0x400, f->dta, 43);
     find_dta();
     struct rm r = { 0 };

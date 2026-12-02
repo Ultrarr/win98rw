@@ -479,6 +479,7 @@ cpu_ok:
         mov     [bi_lol_seg], es
         mov     [bi_lol_off], bx
         pop     es
+        call    disk_info
         mov     word [bi_stub_off], v86_stubs
         mov     word [bi_stub_len], v86_pool - v86_stubs
         mov     ax, cs
@@ -542,6 +543,114 @@ pm32_entry:
         jmp     SEL_CODE32:KERNEL_PHYS
 
         bits    16
+; What the kernel's own disk driver needs from DOS and the BIOS
+; (kernel/kfs.c, docs/cleanroom/disk.md): DOS writes out and forgets its
+; disk buffers (from now on the kernel reads and writes the hard disks);
+; the code page's upper case table; the volume serial number of drives
+; C: to Z:; the geometry and a checksum of sector 0 of each BIOS hard disk,
+; so the kernel can tell which ATA drive is which BIOS unit.
+disk_info:
+        mov     ah, 0Dh
+        int     21h
+        push    es
+        push    cs
+        pop     es
+        mov     ax, 6502h
+        mov     bx, -1
+        mov     dx, -1
+        mov     cx, 5
+        mov     di, numbuf
+        int     21h
+        jc      .noup
+        cmp     byte [numbuf], 2
+        jne     .noup
+        mov     ax, [numbuf + 1]
+        add     ax, 2                   ; past the table's length word
+        mov     [bi_upcase_off], ax
+        mov     ax, [numbuf + 3]
+        mov     [bi_upcase_seg], ax
+.noup:  mov     es, [bufseg]
+        mov     bl, 3                   ; C:
+.ser:   push    bx
+        push    ds
+        mov     bh, 0
+        mov     ax, 6900h
+        mov     ds, [bufseg]
+        xor     dx, dx
+        int     21h
+        pop     ds
+        pop     bx
+        jc      .sernext
+        mov     eax, [es:2]
+        movzx   si, bl
+        shl     si, 2
+        mov     [bi_serial - 4 + si], eax   ; BL: 1 = A:
+.sernext:
+        inc     bl
+        cmp     bl, 27
+        jb      .ser
+        mov     dl, 80h
+.bd:    cmp     dword [bi_nbios], 4
+        jae     .bddone
+        push    dx
+        push    es
+        mov     ah, 08h
+        xor     di, di
+        int     13h
+        pop     es
+        pop     ax                      ; AL = the unit
+        jc      .bddone
+        test    dl, dl
+        jz      .bddone
+        cmp     al, 80h
+        jne     .bdcount
+        add     dl, 80h
+        mov     [bd_end], dl            ; units 80h .. 80h + number of disks - 1
+.bdcount:
+        mov     si, [bi_nbios]
+        imul    si, si, 12
+        add     si, bi_bdisk
+        mov     [si], al
+        mov     bl, cl
+        and     bl, 3Fh
+        mov     [si + 5], bl            ; sectors per track
+        inc     dh
+        mov     [si + 4], dh            ; heads
+        mov     bl, cl
+        shr     bl, 6
+        mov     bh, bl
+        mov     bl, ch
+        inc     bx
+        mov     [si + 2], bx            ; cylinders
+        push    ax
+        push    si
+        mov     dl, al
+        mov     ax, 0201h               ; sector 0 into our buffer
+        mov     cx, 1
+        mov     dh, 0
+        xor     bx, bx
+        int     13h
+        pop     si
+        pop     dx
+        jc      .bdnext
+        xor     eax, eax
+        xor     bx, bx
+.ck:    rol     eax, 1
+        add     eax, [es:bx]
+        add     bx, 4
+        cmp     bx, 512
+        jb      .ck
+        mov     [si + 8], eax
+        mov     byte [si + 1], 1
+.bdnext:
+        inc     dword [bi_nbios]
+        inc     dl
+        cmp     dl, [bd_end]
+        jb      .bd
+.bddone:
+        pop     es
+        ret
+
 ; The kernel returns here in virtual 8086 mode: CS = DS = SS = our segment.
 v86_entry:
         sti
@@ -871,6 +980,7 @@ fhandle      dw 0
 bufseg       dw 0
 chunk        dw 0
 numbuf       times 12 db 0
+bd_end       db 81h
 kpath        times 128 db 0
 rpath        times 128 db 0
 vxd_paths    times MAX_VXD * VXD_PATH db 0
@@ -916,6 +1026,11 @@ bi_xlat_len     dw XLAT_BUF_LEN
 bi_reg_phys     dd 0, 0                 ; SYSTEM.DAT, USER.DAT
 bi_reg_size     dd 0, 0
 bi_low_kb       dd 0                    ; KiB of memory from 1 MiB up to a hole (0: no hole)
+bi_upcase_seg   dw 0                    ; DOS upper case table, 80h..FFh (0: none)
+bi_upcase_off   dw 0
+bi_nbios        dd 0                    ; BIOS hard disks below
+bi_bdisk        times 4 * 12 db 0       ; unit, sector 0 read, cylinders, heads, sectors, -, checksum
+bi_serial       times 26 dd 0           ; volume serial numbers of A: .. Z: (0: unknown)
 
 ; INT 15h/87h block move descriptor table
              align 8

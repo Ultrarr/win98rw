@@ -5,7 +5,8 @@
 # machine has a Sound Blaster 16 at 220h, IRQ 5, DMA 1 and 5 for SBTEST and
 # SNDTEST and DSTEST; QEMU records what the card plays (logs/*.wav) and
 # wavcheck.py looks for their tones in it. An IDE hard disk (build/hd.img,
-# C:) is attached for HDTEST, as the laptops have one. scripts/qemu-input.py
+# C:) is attached for HDTEST, as the laptops have one; the run writes to a
+# copy of it, which fsck.fat checks afterwards. scripts/qemu-input.py
 # types DITEST's keys and moves its mouse through the QEMU monitor.
 # Profiles follow the core laptops: 486 with 20 MiB (Libretto 20CT),
 # Pentium MMX with 32 MiB (Libretto 70CT), Pentium III class with 64 MiB.
@@ -44,6 +45,9 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         # DITEST's keys and mouse come through the monitor (qemu-input.py)
         mon="$logs/$name.mon"
         rm -f "$log" "$mon"
+        # the IDE disk is written for real (a copy): fsck.fat checks it after
+        hd="${log%.log}-hd.img"
+        cp "$b/hd.img" "$hd"
         python3 "$root/scripts/qemu-input.py" "$log" "$mon" &
         input=$!
         timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot \
@@ -51,19 +55,30 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
             -audiodev wav,id=snd,path="${log%.log}.wav" -device sb16,audiodev=snd \
             -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
             -drive "file=$b/test.img,format=raw,if=floppy,snapshot=on" \
-            -drive "file=$b/hd.img,format=raw,if=ide,snapshot=on" -boot a
+            -drive "file=$hd,format=raw,if=ide" -boot a
         rc=$?
         wait "$input"
         rm -f "$mon"
         ms=$(( ($(date +%s%N) - start) / 1000000 ))
         # isa-debug-exit: status = (code << 1) | 1, so loader code 0 -> 1
         ok=1
-        for want in 'RESULT: PASS' 'V86TEST: PASS' 'HDTEST: PASS' 'XMSTEST: PASS' 'PICTEST: PASS' 'DPMITEST: PASS' 'dpmi: bad client memory' 'dpmi: bad client memory at c0100ff4 (to be written' 'VMTEST: PASS' 'DOSWTEST: PASS' 'VXDTEST: PASS' 'SBTEST: PASS' 'W32TEST: PASS' 'CONTEST: PASS' 'CRTTEST: PASS' 'NLSTEST: PASS' 'DRVINST: PASS' 'CONTROL: PASS' 'GUITEST: PASS' 'DOSPRMPT: PASS' 'driver testvxd.vxd (registry)' 'SHELL: PASS' 'REGTEST: PASS' 'APPTEST: PASS' 'COMTEST: PASS' 'REGEDIT: PASS' 'W16TEST: PASS' 'SNDTEST: PASS' 'DSTEST: PASS' 'DSTEST: mixer forced by W98RW_DSCPU=pentium: PASS' 'RECTEST: PASS' 'DITEST: PASS' 'DXTEST: PASS' 'DXTEST: blitters forced by W98RW_DDCPU=pentium: PASS' 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' 'D3DTEST: PASS' 'D3DTEST: pixel loops forced by W98RW_D3DSPAN=generic: PASS' 'D3D8TEST: PASS' 'D3D9TEST: PASS' 'RMTEST: PASS' 'AVITEST: PASS' 'QZTEST: PASS' 'registry: SYSTEM.DAT' 'ALL TESTS DONE'; do
+        for want in 'RESULT: PASS' 'V86TEST: PASS' 'HDTEST: PASS' 'XMSTEST: PASS' 'PICTEST: PASS' 'DPMITEST: PASS' 'dpmi: bad client memory' 'dpmi: bad client memory at c0100ff4 (to be written' 'VMTEST: PASS' 'DOSWTEST: PASS' 'VXDTEST: PASS' 'SBTEST: PASS' 'W32TEST: PASS' 'CONTEST: PASS' 'CRTTEST: PASS' 'NLSTEST: PASS' 'DRVINST: PASS' 'CONTROL: PASS' 'GUITEST: PASS' 'DOSPRMPT: PASS' 'driver testvxd.vxd (registry)' 'SHELL: PASS' 'REGTEST: PASS' 'APPTEST: PASS' 'FSTEST: PASS' 'COMTEST: PASS' 'REGEDIT: PASS' 'W16TEST: PASS' 'SNDTEST: PASS' 'DSTEST: PASS' 'DSTEST: mixer forced by W98RW_DSCPU=pentium: PASS' 'RECTEST: PASS' 'DITEST: PASS' 'DXTEST: PASS' 'DXTEST: blitters forced by W98RW_DDCPU=pentium: PASS' 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' 'D3DTEST: PASS' 'D3DTEST: pixel loops forced by W98RW_D3DSPAN=generic: PASS' 'D3D8TEST: PASS' 'D3D9TEST: PASS' 'RMTEST: PASS' 'AVITEST: PASS' 'QZTEST: PASS' 'registry: SYSTEM.DAT' 'ALL TESTS DONE'; do
             grep -q "$want" "$log" || ok=0
         done
         # the tones SNDTEST played, in QEMU's recording of the card, and
         # the sound of AVITEST's MCI plays (CVID.AVI 660 Hz, RLE.AVI 550 Hz,
         # MPEG1.MPG 1650 Hz; MSVC.AVI's 880 Hz adds to SNDTEST's)
+        # the kernel's FAT driver (kernel/kfs.c) left C: consistent: what
+        # FSTEST and the others wrote, deleted and moved, and DOS under
+        # FSTEST's volume lock
+        part="${hd%.img}-c.img"
+        dd if="$hd" of="$part" bs=512 skip=63 status=none
+        if fsck.fat -n "$part" > "$part.txt" 2>&1; then
+            echo "fsck.fat: C: is clean" >> "$log"
+        else
+            { echo "fsck.fat: C: has errors"; cat "$part.txt"; } >> "$log"; ok=0
+        fi
+        rm -f "$hd" "$part" "$part.txt"
         wav="${log%.log}.wav"
         python3 "$root/scripts/wavcheck.py" "$wav" 1000:400 500:500 750:400 440:400 440+1500:300 880:300 2000:450 1200:200 660:600 550:500 1400:400 1650:600 >> "$log" 2>&1 || ok=0
         if [[ $rc -eq 1 && $ok -eq 1 ]]; then

@@ -1,0 +1,155 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * The kernel's own disks: ATA driver, block cache, FAT file system and the
+ * glue to DOS and Win32 (docs/cleanroom/disk.md). */
+#ifndef KFS_H
+#define KFS_H
+#include "types.h"
+
+/* ata.c */
+#define ATA_MAX 4
+struct ata_dev {
+    u16 io, ctl;
+    u8 slave, lba, lba48, bios;     /* bios: the BIOS unit (80h..), 0 if none */
+    u32 cyls, heads, spt;           /* the geometry the drive uses for CHS */
+    u64 sectors;
+    u32 ops, errors;
+    char model[41];
+};
+extern struct ata_dev ata[ATA_MAX];
+extern u32 ata_count;
+void ata_init(void);
+int ata_rw(u32 dev, u64 lba, u32 n, void *buf, int write);
+void ata_flush(u32 dev);
+
+/* bcache.c: 512-byte sectors of the ATA disks */
+struct bcb {
+    u32 dev, lba;
+    u8 *data;
+    u16 pin, dirty;
+    u32 hnext;                      /* hash chain: index + 1 */
+    u32 prev, next;                 /* LRU list: index + 1 */
+};
+void bc_init(void);
+struct bcb *bc_get(u32 dev, u32 lba, u32 ahead);   /* pinned; NULL on a read error */
+struct bcb *bc_new(u32 dev, u32 lba);              /* pinned, contents not read (to be overwritten) */
+void bc_put(struct bcb *b);
+void bc_dirty(struct bcb *b);
+int bc_read(u32 dev, u32 lba, u32 n, void *dst);   /* 0 or -1 */
+int bc_write(u32 dev, u32 lba, u32 n, const void *src);
+int bc_flush(int dev);                             /* -1: all devices; 0 or -1 */
+u32 bc_drain(u32 max, u32 max_ms);                 /* a part of the write-back: sectors written */
+u32 bc_capacity(void);                             /* sectors the cache can hold */
+void bc_forget(u32 dev, u32 lba, u32 n);           /* drop clean copies (after a write past the cache) */
+u32 bc_dirty_count(void);
+u32 bc_dirty_age(void);                            /* ms since the oldest unwritten change */
+extern u32 bc_hits, bc_misses, bc_kb;
+
+/* fat.c */
+#define FAT_MAX_VOL 8
+struct vol {
+    u32 dev, start, sectors;        /* partition: first sector, size */
+    u8 type;                        /* 12, 16, 32 */
+    u8 drive;                       /* DOS drive number, 0 = A: */
+    u8 media;
+    u32 spc, shift;                 /* sectors per cluster, log2 */
+    u32 fat, fatsz, nfats;          /* first FAT sector (absolute), sectors per FAT */
+    u32 root, rootn;                /* FAT12/16 root: first sector (absolute), entries */
+    u32 rootclus;                   /* FAT32 */
+    u32 data, nclus;                /* first data sector (absolute); clusters (2..nclus+1) */
+    u32 fsinfo;                     /* FAT32 FSInfo sector (absolute), 0 if none */
+    u32 freec, hint;                /* free clusters (~0: not counted yet), where to look */
+    u32 serial;
+    u8 fsinfo_dirty, mirror;
+    u8 locked;                      /* volume locks held by a DOS program: DOS has it */
+    u8 remount;                     /* unlocked: back to the kernel when DOS lets go */
+};
+extern struct vol vols[FAT_MAX_VOL];
+extern u32 nvols;
+int fat_mount(u32 dev, u32 start, u32 sectors, struct vol *v);
+u32 fat_free(struct vol *v);
+
+/* a directory entry's place */
+struct dpos {
+    u32 clus;                       /* directory's first cluster; 0 = FAT12/16 root */
+    u32 idx;                        /* entry number in the directory */
+    u32 sec;                        /* absolute sector of the entry */
+    u32 off;                        /* byte offset in that sector */
+    u32 lfn;                        /* entry number where its long name entries start (= idx if none) */
+};
+struct dirent {
+    u8 name[11];
+    u8 attr, nt, ctime_ms;
+    u16 ctime, cdate, adate, hi;
+    u16 time, date, lo;
+    u32 size;
+};                                  /* 32 bytes, every field at its natural alignment */
+_Static_assert(sizeof(struct dirent) == 32, "directory entry");
+#define A_RO 0x01
+#define A_HID 0x02
+#define A_SYS 0x04
+#define A_VOL 0x08
+#define A_DIR 0x10
+#define A_ARC 0x20
+#define A_LFN 0x0F
+
+/* DOS error codes, as INT 21h returns them */
+#define E_FNF 2
+#define E_PNF 3
+#define E_MANY 4
+#define E_ACC 5
+#define E_HANDLE 6
+#define E_MEM 8
+#define E_DRIVE 0x0F
+#define E_CURDIR 0x10
+#define E_NOMORE 0x12
+#define E_WRPROT 0x13
+#define E_GEN 0x1F
+#define E_SHARE 0x20
+#define E_FULL 0x27
+#define E_EXISTS 0x50
+#define E_NAME 0x7B                 /* Win32 ERROR_INVALID_NAME: never seen by DOS */
+
+static inline u32 dent_clus(const struct dirent *d, const struct vol *v)
+{
+    return d->lo | (v->type == 32 ? (u32)d->hi << 16 : 0);
+}
+
+/* the parts of a path: up to 32 components of 11 bytes (FCB form) */
+#define KFS_DEPTH 32
+struct path {
+    u32 n;
+    u8 c[KFS_DEPTH][11];
+};
+int fat_parse(const char *s, struct path *p, int wild);   /* s after "X:\" */
+int fat_walk(struct vol *v, const struct path *p, u32 depth, u32 *clus);  /* directory of depth components */
+int fat_lookup(struct vol *v, u32 dir, const u8 *name, struct dirent *e, struct dpos *pos);
+int fat_dir_next(struct vol *v, u32 dir, u32 *idx, const u8 *pat, u8 attr, struct dirent *e, struct dpos *pos);
+int fat_create(struct vol *v, u32 dir, const u8 *name, u8 attr, u32 clus, struct dirent *e, struct dpos *pos);
+int fat_put_dirent(struct vol *v, const struct dpos *pos, const struct dirent *e);
+int fat_get_dirent(struct vol *v, const struct dpos *pos, struct dirent *e);
+int fat_unlink(struct vol *v, const struct dpos *pos, int free_chain);
+int fat_mkdir(struct vol *v, u32 dir, const u8 *name);
+int fat_rmdir(struct vol *v, u32 dir, const u8 *name);
+int fat_rename(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dname);
+int fat_dir_empty(struct vol *v, u32 clus);
+u32 fat_get(struct vol *v, u32 c);
+int fat_set(struct vol *v, u32 c, u32 val);
+int fat_free_chain(struct vol *v, u32 c);
+u32 fat_alloc(struct vol *v, u32 prev);           /* a cluster linked after prev (0: new chain); 0 if full */
+int fat_is_eoc(const struct vol *v, u32 c);
+u32 fat_sector(const struct vol *v, u32 clus);
+void fat_stamp(u16 *date, u16 *time);
+int fat_wild(const u8 *pat);
+int fat_match(const u8 *pat, const u8 *name);
+int fat_flush_info(struct vol *v);
+
+/* kfs.c */
+void kfs_init(void);
+void kfs_timer(void);
+struct regs;
+int kfs_int2f(struct regs *r);
+int kfs_int21(struct regs *r);
+void kfs_vendor_call(struct regs *r);
+void kfs_client_gone(void);
+struct vol *kfs_vol(u32 drive);                   /* NULL if DOS has it */
+#endif

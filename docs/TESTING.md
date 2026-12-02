@@ -62,8 +62,11 @@ first line names the build. Each artifact contains:
   (`-device ati-vga,model=rv100`), whose VGA BIOS has no 8-bit modes, so
   the desktop starts at 16 bits;
 - `hd.img`: the hard disk for the automatic tests (C: with `HDTEST.COM`
-  and `HDTEST.TXT`, `C:\D3D9` with `D3D9.DLL` and `D3D9TEST.EXE`, `C:\VIDEO` with the video DLLs, AVITEST, QZTEST, the `.AVI` files and `MPEG1.MPG`, and `C:\RM` with `D3DRM.DLL`, `D3DXOF.DLL` and
-  `RMTEST.EXE`, too big for `test.img`); QEMU attaches it as a second drive;
+  and `HDTEST.TXT`, `C:\FS` with `FSTEST.EXE` and `FSLOCK.COM`, `C:\D3D9` with `D3D9.DLL` and `D3D9TEST.EXE`, `C:\VIDEO` with the video DLLs, AVITEST, QZTEST, the `.AVI` files and `MPEG1.MPG`, and `C:\RM` with `D3DRM.DLL`, `D3DXOF.DLL` and
+  `RMTEST.EXE`, too big for `test.img`); QEMU attaches it as a second
+  drive. The kernel serves C: itself ([cleanroom/disk.md](cleanroom/disk.md));
+  each run writes to a copy of the disk, and `fsck.fat -n` checks that
+  copy's C: afterwards (`fsck.fat: C: is clean` in the log);
 - `bench.img` and `bench-hd.img`: the floppy and the IDE disk of the
   speed measurements ([BENCH.md](BENCH.md)): DOS from the floppy, then
   `W98RW` and the shell from C:. Also the easiest pair to try programs of
@@ -835,6 +838,21 @@ went wrong, what exactly was on the screen.
   added on the screen. On a laptop HDTEST can also be run by hand: copy
   `HDTEST.COM` and `HDTEST.TXT` (the line `win98rw hard disk test` and a
   newline) to the root of C:, load the kernel and run `C:\HDTEST`.
+- FSTEST (`W32RUN C:\FS\FSTEST /T`): the kernel's own disk from Win32
+  and DOS, all in `C:\FSTMP`, which it removes. The exit code is the
+  number of the failed check, the line on the screen says what and the
+  Win32 error: 1 GetDriveTypeA or GetDiskFreeSpaceA, 2 making
+  directories, 3-9 a 300,000-byte file (writing in odd pieces, reading
+  back with seeks, a write past the end, SetEndOfFile, a duplicated
+  handle, file times), 10 attributes and errors, 11-15 90 files in a
+  directory, listing with wildcards, relative names, rename and move,
+  deleting, 16 free space, 17 DOS's COPY of the file, 18 FSLOCK's volume
+  lock refused while a file is open, 19-20 the lock: DOS writes
+  `DOS.TXT` and deletes a file, the kernel reads them back after the
+  unlock, 21 cleaning up (all the free space back). FSLOCK.COM must be in
+  FSTEST's directory. On a laptop: copy both to a folder on the CF card,
+  load the kernel and run `W32RUN C:\<folder>\FSTEST`; then check the
+  card with SCANDISK or fsck.fat on another machine.
 - XMSTEST, PICTEST and DPMITEST codes: the number of the failed check;
   the text is printed on the screen. `DPMITEST /B` is a program that
   breaks on purpose (its stack pointer is garbage when the timer

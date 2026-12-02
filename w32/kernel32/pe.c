@@ -76,6 +76,9 @@ static IMAGE_NT_HEADERS32 *nt_of(u32 base)
 
 /* ---------------------------------------------------------- file I/O */
 
+/* A handle is DOS's, or the kernel's (its own disks, api.c) + KH */
+#define KH 0x10000
+
 static int f_open(const char *path)
 {
     static char sh[260];
@@ -84,6 +87,9 @@ static int f_open(const char *path)
     u32 n = strlen(path);
     if (n >= 127)
         return -1;
+    u32 k = kio_open_ro(path);
+    if (k)
+        return (int)(k + KH);
     memcpy(xb, path, n + 1);
     struct rm r = { 0 };
     r.eax = 0x3D00;
@@ -93,6 +99,10 @@ static int f_open(const char *path)
 
 static void f_close(int h)
 {
+    if (h >= KH) {
+        kio_close((u32)h - KH);
+        return;
+    }
     struct rm r = { 0 };
     r.eax = 0x3E00;
     r.ebx = (u32)h;
@@ -101,6 +111,8 @@ static void f_close(int h)
 
 static int f_seek(int h, u32 pos)
 {
+    if (h >= KH)
+        return kio_seek((u32)h - KH, pos);
     struct rm r = { 0 };
     r.eax = 0x4200;
     r.ebx = (u32)h;
@@ -112,6 +124,8 @@ static int f_seek(int h, u32 pos)
 /* reads n bytes to dst; returns bytes read */
 static u32 f_read(int h, void *dst, u32 n)
 {
+    if (h >= KH)
+        return kio_read((u32)h - KH, dst, n);
     u32 got = 0;
     while (got < n) {
         u32 want = n - got > XB_DATA ? XB_DATA : n - got;
@@ -129,6 +143,26 @@ static u32 f_read(int h, void *dst, u32 n)
             break;
     }
     return got;
+}
+
+/* size and DOS date << 16 | time */
+static int f_stat(int h, u32 *size, u32 *time)
+{
+    if (h >= KH)
+        return kio_stat((u32)h - KH, size, time);
+    struct rm r = { 0 };
+    r.eax = 0x5700;             /* the file's time and date */
+    r.ebx = (u32)h;
+    if (dos(&r))
+        return -1;
+    *time = (r.edx & 0xFFFF) << 16 | (r.ecx & 0xFFFF);
+    memset(&r, 0, sizeof r);
+    r.eax = 0x4202;             /* and its size */
+    r.ebx = (u32)h;
+    if (dos(&r))
+        return -1;
+    *size = (r.edx & 0xFFFF) << 16 | (r.eax & 0xFFFF);
+    return 0;
 }
 
 /* ------------------------------------------------------------ exports */
@@ -459,18 +493,11 @@ static int src_open(struct src *s, const char *path)
         return 0;
     if (!full_path(path))
         return 1;
-    struct rm r = { 0 };
-    r.eax = 0x5700;             /* the file's time and date */
-    r.ebx = (u32)s->h;
-    if (dos(&r))
+    u32 time, size;
+    if (f_stat(s->h, &size, &time))
         return 1;
-    u32 time = (r.edx & 0xFFFF) << 16 | (r.ecx & 0xFFFF);
-    memset(&r, 0, sizeof r);
-    r.eax = 0x4202;             /* and its size */
-    r.ebx = (u32)s->h;
-    if (dos(&r))
-        return 1;
-    s->size = s->dpos = (r.edx & 0xFFFF) << 16 | (r.eax & 0xFFFF);
+    s->size = size;
+    s->dpos = s->h >= KH ? 0 : size;    /* DOS's is at the end now, the kernel's did not move */
     struct img *im = NULL, *old = imgs;
     for (struct img *i = imgs; i < imgs + IMG_SLOTS; i++) {
         if (!stricmp_(i->path, path))
