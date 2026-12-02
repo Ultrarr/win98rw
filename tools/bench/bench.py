@@ -33,6 +33,11 @@ METRICS = [
     ("ui_window_ms", "Create, paint and close a window", "ms", 2, 0.05, 0.1),
     ("ui_post_us", "PostMessage + GetMessage round trip", "µs", 1, 0.05, 0.5),
     ("ui_send_us", "SendMessage to the shell (another process)", "µs", 1, 0.05, 1),
+    ("file_open_us", "Open and close a file by name", "µs", 0, 0.05, 5),
+    ("file_find_us", "List a folder of 32 files (FindFirstFile/FindNextFile)", "µs", 0, 0.05, 20),
+    ("file_small_us", "Create, write 1 KB, close and delete a file", "µs", 0, 0.05, 20),
+    ("file_write_ms", "Write 256 KB to a new file", "ms", 1, 0.05, 1),
+    ("file_read_ms", "Read 256 KB from a file", "ms", 1, 0.05, 1),
     ("dll_kb", "System Win32 DLLs in memory", "KB", 0, 0.02, 4),
     ("kernel_kb", "Kernel image (VMM32.VXD / W98RW.SYS)", "KB", 0, 0.02, 4),
 ]
@@ -80,6 +85,15 @@ def parse_log(path, shift, ram_mb):
             r["ui_post_us"] = float(d["post_us"])
             if float(d.get("send_shell_us", 0)) > 0:
                 r["ui_send_us"] = float(d["send_shell_us"])
+        elif line.startswith("FILES "):
+            d = kv(line)
+            for k, v, div in (("open_us", "file_open_us", 1), ("find_us", "file_find_us", 1),
+                              ("small_us", "file_small_us", 1), ("write_us", "file_write_ms", 1000),
+                              ("read_us", "file_read_ms", 1000)):
+                if d.get(k) == "hung":
+                    r.setdefault("hung", []).append(v)
+                elif float(d.get(k, 0)) > 0:
+                    r[v] = float(d[k]) / div
         elif line.startswith("MOD "):
             m = re.match(r"MOD pid=\w+ size=(\d+) (.*)", line)
             if m:

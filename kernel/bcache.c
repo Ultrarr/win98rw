@@ -1,0 +1,452 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * The disk cache (docs/cleanroom/disk.md, "The cache"): 512-byte sectors of
+ * the ATA disks, shared by everything that reaches a disk through the
+ * kernel: the FAT driver for Win32 and DOS programs, and INT 13h.
+ *
+ * Memory comes on demand, a page (8 sectors) at a time, up to a limit set
+ * by the size of the machine; the least recently used sector that nobody
+ * holds makes room after that. Writes stay in memory and go to the disk
+ * together, sorted and merged into runs: about a second after the first
+ * change (kfs_timer), when a program asks (commit, close of a written
+ * file is not one: as in Windows 98, writing is lazy), and when the cache
+ * needs room. A miss reads the sectors after it too when the caller says
+ * they are useful (the rest of a cluster, of a directory, of a file). */
+#include "kernel.h"
+#include "kfs.h"
+
+#define HASH 1024
+#define RUN 128                     /* sectors per disk request through the bounce buffer */
+
+static struct bcb *bcbs;            /* the entries, index + 1 in the links */
+static u32 nbcb, maxbcb, *pages;
+static u32 hash[HASH];
+static u32 lru_head, lru_tail;      /* head: most recently used */
+static u32 ndirty, dirty_since;
+static u8 bounce[RUN * 512] __attribute__((aligned(16)));   /* reads */
+static u8 wbuf[RUN * 512] __attribute__((aligned(16)));     /* bc_flush (it can run inside a read) */
+u32 bc_hits, bc_misses, bc_kb;
+
+static u32 hkey(u32 dev, u32 lba) { return (lba ^ (lba >> 10) ^ (dev << 7)) & (HASH - 1); }
+static struct bcb *B(u32 i) { return &bcbs[i - 1]; }
+static u32 I(const struct bcb *b) { return (u32)(b - bcbs) + 1; }
+
+void bc_init(void)
+{
+    /* 1/32 of the memory, between 128 KiB and 2 MiB: 640 KiB on the 20 MB
+     * Libretto, 1 MiB at 32 MB, 2 MiB from 64 MB */
+    u32 kb = mm_total_frames() * 4 / 32;
+    if (kb < 128) kb = 128;
+    if (kb > 2048) kb = 2048;
+    maxbcb = kb * 2;
+    bcbs = heap_alloc(maxbcb * sizeof *bcbs, 1);
+    pages = heap_alloc(maxbcb / 8 * sizeof *pages, 1);
+    if (!bcbs || !pages)
+        maxbcb = 0;
+    bc_kb = kb;
+}
+
+static void lru_unlink(struct bcb *b)
+{
+    if (b->prev) B(b->prev)->next = b->next; else lru_head = b->next;
+    if (b->next) B(b->next)->prev = b->prev; else lru_tail = b->prev;
+    b->prev = b->next = 0;
+}
+
+static void lru_front(struct bcb *b)
+{
+    b->prev = 0;
+    b->next = lru_head;
+    if (lru_head) B(lru_head)->prev = I(b); else lru_tail = I(b);
+    lru_head = I(b);
+}
+
+/* b becomes the most recently used */
+static void touch(struct bcb *b)
+{
+    if (lru_head != I(b)) {
+        lru_unlink(b);
+        lru_front(b);
+    }
+}
+
+/* the two entries found last: the FAT (two copies) and directories ask for
+ * the same sectors many times in a row; they were made the most recently
+ * used when they were found, which is near enough for the LRU list */
+static struct bcb *last[2];
+static u32 last_n;
+
+static void hash_del(struct bcb *b)
+{
+    u32 *p = &hash[hkey(b->dev, b->lba)];
+    while (*p && *p != I(b))
+        p = &B(*p)->hnext;
+    if (*p)
+        *p = b->hnext;
+    b->hnext = 0;
+}
+
+static struct bcb *find_hot(u32 dev, u32 lba)
+{
+    for (u32 k = 0; k < 2; k++)
+        if (last[k] && last[k]->lba == lba && last[k]->dev == dev)
+            return last[k];         /* an entry taken for another sector has another lba */
+    return NULL;
+}
+
+static struct bcb *find(u32 dev, u32 lba)
+{
+    struct bcb *b = find_hot(dev, lba);
+    if (b)
+        return b;
+    for (u32 i = hash[hkey(dev, lba)]; i; i = B(i)->hnext)
+        if (B(i)->lba == lba && B(i)->dev == dev) {
+            last[last_n++ & 1] = B(i);
+            return B(i);
+        }
+    return NULL;
+}
+
+static void mark_dirty(struct bcb *b)
+{
+    if (!b->dirty) {
+        b->dirty = 1;
+        if (!ndirty++)
+            dirty_since = vtd_ms();
+    }
+}
+
+/* a free entry, or the least recently used one nobody holds (written out
+ * first if it is dirty) */
+static struct bcb *take(void)
+{
+    if (nbcb < maxbcb) {
+        if (!(nbcb & 7)) {
+            u32 f = frame_alloc();
+            if (f)
+                pages[nbcb / 8] = f;
+        }
+        if (pages[nbcb / 8]) {
+            struct bcb *b = &bcbs[nbcb];
+            b->data = (u8 *)P2V(pages[nbcb / 8]) + (nbcb & 7) * 512;
+            b->lba = ~0u;
+            nbcb++;
+            lru_front(b);
+            return b;
+        }
+    }
+    for (int pass = 0; pass < 2; pass++) {
+        for (u32 i = lru_tail; i; i = B(i)->prev) {
+            struct bcb *b = B(i);
+            if (b->pin || b->dirty)
+                continue;
+            hash_del(b);
+            lru_unlink(b);
+            lru_front(b);
+            b->lba = ~0u;
+            return b;
+        }
+        bc_flush(-1);               /* everything unpinned is dirty: write it out */
+    }
+    return NULL;
+}
+
+static struct bcb *install(u32 dev, u32 lba)
+{
+    struct bcb *b = take();
+    if (!b)
+        return NULL;
+    b->dev = dev;
+    b->lba = lba;
+    b->dirty = 0;
+    b->pin = 0;
+    u32 h = hkey(dev, lba);
+    b->hnext = hash[h];
+    hash[h] = I(b);
+    return b;
+}
+
+/* Sectors lba..lba+n-1 (all missing from the cache) are read into new
+ * entries; the first one is returned pinned. */
+static struct bcb *fill(u32 dev, u32 lba, u32 n)
+{
+    if (n > RUN)
+        n = RUN;
+    if (ata_rw(dev, lba, n, bounce, 0))
+        return NULL;
+    struct bcb *first = NULL;
+    for (u32 i = 0; i < n; i++) {
+        struct bcb *b = install(dev, lba + i);
+        if (!b)
+            break;
+        memcpy(b->data, bounce + i * 512, 512);
+        if (!i) {
+            first = b;
+            b->pin = 1;
+        }
+    }
+    return first;
+}
+
+/* how many of the sectors from lba on (at most n) are not cached */
+static u32 missing_run(u32 dev, u32 lba, u32 n)
+{
+    u32 k = 0;
+    while (k < n && k < RUN && !find(dev, lba + k))
+        k++;
+    return k;
+}
+
+struct bcb *bc_get(u32 dev, u32 lba, u32 ahead)
+{
+    struct bcb *b = find_hot(dev, lba);
+    if (b) {
+        bc_hits++;
+        b->pin++;
+        return b;
+    }
+    b = find(dev, lba);
+    if (b) {
+        bc_hits++;
+        touch(b);
+        b->pin++;
+        return b;
+    }
+    bc_misses++;
+    if (dev < ata_count && lba + 1 + ahead > ata[dev].sectors)
+        ahead = (u32)(ata[dev].sectors - lba - 1);
+    if (ahead > maxbcb / 4)
+        ahead = maxbcb / 4;
+    return fill(dev, lba, missing_run(dev, lba, 1 + ahead));
+}
+
+struct bcb *bc_new(u32 dev, u32 lba)
+{
+    struct bcb *b = find(dev, lba);
+    if (b)
+        touch(b);
+    else if (!(b = install(dev, lba)))
+        return NULL;
+    b->pin++;
+    return b;
+}
+
+void bc_put(struct bcb *b)
+{
+    if (b && b->pin)
+        b->pin--;
+}
+
+void bc_dirty(struct bcb *b)
+{
+    mark_dirty(b);
+}
+
+int bc_read(u32 dev, u32 lba, u32 n, void *dst)
+{
+    u8 *d = dst;
+    while (n) {
+        struct bcb *b = find(dev, lba);
+        if (b) {
+            bc_hits++;
+            memcpy(d, b->data, 512);
+            touch(b);
+            d += 512, lba++, n--;
+            continue;
+        }
+        /* a run of misses: one disk request, straight into dst, and kept */
+        u32 k = missing_run(dev, lba, n);
+        bc_misses += k;
+        if (ata_rw(dev, lba, k, d, 0))
+            return -1;
+        for (u32 i = 0; i < k; i++) {
+            struct bcb *e = install(dev, lba + i);
+            if (e)
+                memcpy(e->data, d + i * 512, 512);
+        }
+        d += k * 512, lba += k, n -= k;
+    }
+    return 0;
+}
+
+int bc_write(u32 dev, u32 lba, u32 n, const void *src)
+{
+    const u8 *s = src;
+    for (; n; n--, lba++, s += 512) {
+        struct bcb *b = bc_new(dev, lba);
+        if (!b) {
+            /* no room (all held): straight to the disk */
+            if (ata_rw(dev, lba, 1, (void *)s, 1))
+                return -1;
+            continue;
+        }
+        memcpy(b->data, s, 512);
+        mark_dirty(b);
+        b->pin--;
+    }
+    return 0;
+}
+
+void bc_forget(u32 dev, u32 lba, u32 n)
+{
+    for (; n; n--, lba++) {
+        struct bcb *b = find(dev, lba);
+        if (b && !b->pin && !b->dirty) {
+            hash_del(b);
+            lru_unlink(b);
+            b->lba = ~0u;
+            /* to the end of the list: taken first */
+            b->prev = lru_tail;
+            b->next = 0;
+            if (lru_tail) B(lru_tail)->next = I(b); else lru_head = I(b);
+            lru_tail = I(b);
+        }
+    }
+}
+
+u32 bc_dirty_count(void) { return ndirty; }
+u32 bc_dirty_age(void) { return ndirty ? vtd_ms() - dirty_since : 0; }
+
+/* the dirty entries in disk order (heapsort of their indexes) */
+static int before(u32 a, u32 b)
+{
+    return B(a)->dev != B(b)->dev ? B(a)->dev < B(b)->dev : B(a)->lba < B(b)->lba;
+}
+
+static void sift(u32 *x, u32 i, u32 n)
+{
+    for (;;) {
+        u32 c = 2 * i + 1;
+        if (c >= n)
+            return;
+        if (c + 1 < n && before(x[c], x[c + 1]))
+            c++;
+        if (!before(x[i], x[c]))
+            return;
+        u32 t = x[i]; x[i] = x[c]; x[c] = t;
+        i = c;
+    }
+}
+
+static u32 *list;                   /* dirty entries in disk order (bc_flush, bc_drain) */
+static u32 cap, drain_n, drain_i;   /* bc_drain's place in list */
+static u32 drain_devs;              /* the disks it wrote to since its last FLUSH CACHE */
+
+static int grow_list(void)
+{
+    if (cap < nbcb) {
+        heap_free(list);
+        cap = maxbcb;
+        list = heap_alloc(cap * sizeof *list, 0);
+        if (!list)
+            cap = 0;
+    }
+    return cap >= nbcb;
+}
+
+static void sort_list(u32 n)
+{
+    for (u32 i = n / 2; i-- > 0;)
+        sift(list, i, n);
+    for (u32 e = n; e > 1; e--) {
+        u32 t = list[0]; list[0] = list[e - 1]; list[e - 1] = t;
+        sift(list, 0, e - 1);
+    }
+}
+
+/* A part of the write-back, for callers that must not hold the machine
+ * long (IRQ 0): runs from the sorted list, until max sectors are written
+ * or max_ms have passed; the list is made again once it is used up.
+ * The sectors written. */
+u32 bc_drain(u32 max, u32 max_ms)
+{
+    if (!ndirty || !max)
+        return 0;
+    if (drain_i >= drain_n) {
+        if (!grow_list())
+            return bc_flush(-1) ? 0 : max;
+        drain_n = drain_i = 0;
+        for (u32 i = 1; i <= nbcb; i++)
+            if (B(i)->dirty)
+                list[drain_n++] = i;
+        sort_list(drain_n);
+    }
+    u32 done = 0, t0 = vtd_ms();
+    while (drain_i < drain_n && done < max && vtd_ms() - t0 < max_ms) {
+        struct bcb *f = B(list[drain_i]);
+        if (!f->dirty) {            /* written since (bc_flush, or cleaned and taken) */
+            drain_i++;
+            continue;
+        }
+        u32 j = drain_i + 1, room = max - done < RUN ? max - done : RUN;
+        while (j < drain_n && j - drain_i < room && B(list[j])->dirty && B(list[j])->dev == f->dev &&
+               B(list[j])->lba == f->lba + (j - drain_i))
+            j++;
+        for (u32 k = drain_i; k < j; k++)
+            memcpy(wbuf + (k - drain_i) * 512, B(list[k])->data, 512);
+        if (ata_rw(f->dev, f->lba, j - drain_i, wbuf, 1))
+            kprintf("bcache: write of %u sectors at %u failed: lost\n", j - drain_i, f->lba);
+        drain_devs |= 1u << f->dev;
+        for (u32 k = drain_i; k < j; k++)
+            B(list[k])->dirty = 0;
+        ndirty -= j - drain_i;
+        done += j - drain_i;
+        drain_i = j;
+    }
+    if (drain_i >= drain_n || !ndirty) {
+        for (u32 d = 0; d < ata_count; d++)
+            if (drain_devs & (1u << d))
+                ata_flush(d);
+        drain_devs = 0;
+    }
+    if (!ndirty)
+        drain_n = drain_i = 0;
+    return done;
+}
+
+u32 bc_capacity(void) { return maxbcb; }
+
+int bc_flush(int dev)
+{
+    if (!ndirty)
+        return 0;
+    drain_n = drain_i = 0;          /* the list is made again here */
+    grow_list();
+    u32 n = 0, err = 0, devs = 0;
+    for (u32 i = 1; i <= nbcb; i++)
+        if (B(i)->dirty && (dev < 0 || B(i)->dev == (u32)dev)) {
+            if (n < cap)
+                list[n++] = i;
+            else {                  /* no list: one at a time */
+                struct bcb *b = B(i);
+                if (ata_rw(b->dev, b->lba, 1, b->data, 1))
+                    err = 1;
+                b->dirty = 0;
+                ndirty--;
+            }
+        }
+    sort_list(n);
+    for (u32 i = 0; i < n;) {
+        u32 j = i + 1;
+        while (j < n && j - i < RUN && B(list[j])->dev == B(list[i])->dev &&
+               B(list[j])->lba == B(list[i])->lba + (j - i))
+            j++;
+        for (u32 k = i; k < j; k++)
+            memcpy(wbuf + (k - i) * 512, B(list[k])->data, 512);
+        struct bcb *f = B(list[i]);
+        if (ata_rw(f->dev, f->lba, j - i, wbuf, 1)) {
+            kprintf("bcache: write of %u sectors at %u failed: lost\n", j - i, f->lba);
+            err = 1;
+        }
+        devs |= 1u << f->dev;
+        for (u32 k = i; k < j; k++)
+            B(list[k])->dirty = 0;
+        ndirty -= j - i;
+        i = j;
+    }
+    for (u32 d = 0; d < ata_count; d++)
+        if (devs & (1u << d))
+            ata_flush(d);
+    if (ndirty)
+        dirty_since = vtd_ms();
+    return err ? -1 : 0;
+}

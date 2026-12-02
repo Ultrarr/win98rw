@@ -8,6 +8,7 @@
  * frames mapped at 1 MiB in VM 1 while A20 is "enabled"; otherwise that
  * range wraps to 0 as on a real PC with A20 off. */
 #include "kernel.h"
+#include "kfs.h"
 
 #define XMS_HANDLES 32
 #define RESERVE_KB 512      /* kept back for the kernel's own needs */
@@ -28,6 +29,13 @@ static void set_a20(void)
     for (u32 i = 0; i < 16; i++)
         vm_map_low_all(0x100000 + i * 4096, on ? hma_frames[i] : i * 4096);
     mapped = on;
+}
+
+u8 *xms_hma_ptr(uptr a)
+{
+    if (a < 0x100000 || a >= 0x110000 || !hma_frames[(a - 0x100000) >> 12])
+        return NULL;
+    return (u8 *)P2V(hma_frames[(a - 0x100000) >> 12]) + (a & 0xFFF);
 }
 
 static u32 free_kb(void)
@@ -262,7 +270,7 @@ static void xms_entry(struct regs *r)
 static void int2f_hook(struct regs *r)
 {
     u16 ax = (u16)r->eax;
-    if (dpmi_int2f(r) || vm_int2f(r) || vmm_int2f(r))
+    if (kfs_int2f(r) || dpmi_int2f(r) || vm_int2f(r) || vmm_int2f(r))
         return;
     if (ax == 0x4300) {
         r->eax = (r->eax & ~0xFFu) | 0x80;

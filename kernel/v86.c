@@ -7,6 +7,7 @@
  * the real-mode IVT. Hardware IRQs are reflected the same way. */
 #include "kernel.h"
 #include "bootinfo.h"
+#include "kfs.h"
 
 u32 v86_stats_int, v86_stats_irq, v86_stats_gp;
 extern u32 boot_stack_top[];
@@ -56,6 +57,8 @@ int v86_trap(struct regs *r)
         u8 vec = peek8(ip + 1);
         v86_stats_int++;
         /* Only one VM at a time may be inside DOS (see vm.c). */
+        if (vec == 0x21 && kfs_int21(r))
+            return 1;               /* a drive query about one of the kernel's disks */
         if (vec == 0x21 && vm_dos_gate(r, (u8)(r->eax >> 8), 0))
             return 1;
         if ((vec == 0x20 || (vec >= 0x25 && vec <= 0x27)) && vm_dos_gate(r, 0x80, 0))
@@ -272,6 +275,7 @@ NORETURN void v86_enter_dos(void)
     vdmad_init();
     xms_init();
     dpmi_init();
+    kfs_init();                     /* the disks the kernel serves itself */
     registry_boot();                /* where SYSTEM.DAT, USER.DAT are */
     vmm_init(&init);                /* VxDs, if the loader brought any */
     registry_hives();               /* SYSTEM.DAT, USER.DAT from the loader */

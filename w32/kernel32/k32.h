@@ -148,6 +148,12 @@ extern struct proc *cwd_owner;      /* whose current directory DOS has now */
 extern int cwd_on;
 void cwd_read(struct proc *p);
 void cwd_sync(void);
+u32 kio_drives(int fresh);          /* api.c: the drives the kernel serves itself (fresh: ask again) */
+u32 kio_open_ro(const char *dos_name);      /* the loader's reads: a kernel handle, 0 if DOS is to open it */
+u32 kio_read(u32 kh, void *dst, u32 n);
+int kio_seek(u32 kh, u32 pos);
+int kio_stat(u32 kh, u32 *size, u32 *datetime);
+void kio_close(u32 kh);
 
 /* threads (thread.c): one kernel thread each (vendor API 310h-316h) */
 #define MAX_THREADS 64

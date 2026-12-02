@@ -43,7 +43,7 @@ only the links.
 | Direct3D (DX-6, DX-8) | Direct3D 3–7 with a software rasterizer done, with mipmaps, stencil, managed textures, 8-bit targets; compared with Windows 98; Direct3D 8 and 9 on the same device, with vertex shaders; next: chip drivers (DX-7), pixel shaders | [directx/d3d.md](directx/d3d.md), [directx/d3d8.md](directx/d3d8.md) |
 | WINMM and DirectSound (DX-3) | `WINMM.DLL` with five chip drivers, FM MIDI and the MCI sequencer and waveaudio, recording, `DSOUND.DLL` on a software mixer with capture done; next: MCI CD audio, native DS-XG | [directx/plan.md](directx/plan.md#stage-dx-3-directsound-l) |
 | DirectInput (DX-4) | `DINPUT.DLL`/`DINPUT8.DLL` with the keyboard and mouse on the kernel's input queue and game port joysticks (WINMM `joy*`, calibration in the registry, a control panel page) done (`DITEST` driven through the QEMU monitor); next: the joystick in 86Box and on hardware | [directx/dinput.md](directx/dinput.md) |
-| Speed | measurements on every CI run and the profiler done; every row, the idle CPU too, beats Windows 98 on all three profiles; next: file calls without a trip through DOS for each | [BENCH.md](BENCH.md) |
+| Speed | measurements on every CI run and the profiler done; every row, the idle CPU too, beats Windows 98 on all three profiles; file calls go to the kernel's own disk driver and cache | [BENCH.md](BENCH.md) |
 | Reliability | running out of memory fails one request instead of stopping the kernel, memory is charged when it is committed, bad pointers and stacks of a client fault the client; a failed DLL load is undone, the registry is written soon after a change, open files, a current directory for each process, the memory hole at 15 MiB; next: the fixed tables | this file, "Reliability" |
 | Cyrillic | code pages, fonts, keyboard layout and Russian text in the programs done; next: the 866 DOS font and KEYB | [NLS.md](NLS.md) |
 | 86Box | test machines close to the laptops | [../86box/README.md](../86box/README.md), [TESTING.md](TESTING.md) |
@@ -137,8 +137,16 @@ only the links.
 - [x] `scripts/vxd-survey.sh DIR`: runs each VxD from a local Windows 98
   on its own. Last run (after #11): 26 work, 39 fail initialisation (most
   need IOS), IFSMGR, RMMBADRM, RMMFLRM, VRTWD crash, VCACHE hangs
-- [ ] IOS.VXD is not supported: disks stay with DOS and the BIOS in V86,
-  which is enough for DOS games. Our own IOS later, and only clean-room
+- [x] The kernel's own disks ([cleanroom/disk.md](cleanroom/disk.md)):
+  an IDE/ATA driver (PIO, LBA28/48, CHS for old BIOSes), one disk cache
+  with lazy writes, FAT12/16/32. DOS programs in every VM reach the same
+  files through DOS's redirector interface, Win32 programs straight
+  through the kernel; INT 13h/25h come from the cache; a DOS program
+  that locks a volume gets it to itself. `SET W98RW_DISK=BIOS` switches
+  it off. Tested by `C:\FS\FSTEST` and fsck.fat after every run
+- [ ] IOS.VXD is not supported: Windows 98 port drivers (ESDI_506.PDR,
+  CD-ROM) and the clients of VCACHE/IFSMgr do not load. Next: an
+  IOS-compatible layer on top of the kernel's disks, clean-room
 - [ ] MSSBLST.VXD answers CR_FAILURE to CONFIG_START on an SB16; the
   SB16 child drivers (msopl, msmpu401)
 - [ ] Events, timeouts, real-mode initialisation, a bigger global V86
@@ -457,11 +465,11 @@ reference: [directx/README.md](directx/README.md). In short:
   only for a thread whose wake time may have come. A DOS call costs
   about 1,900 instructions instead of 2,200, and a new process loads its
   program from the file CreateProcess has already opened
-- [ ] File calls: every `FindNext`, read and open is still a trip to DOS
-  in V86 mode (about 1,550 instructions before DOS does anything, three
-  traps, one of them DOS's INT 2Ah) and a disk read through the BIOS; an
-  open by name is about 16,000 instructions in FreeDOS; a disk cache or
-  a file system driver of our own
+- [x] File calls: on the kernel's own disks an open, read or `FindNext`
+  of a Win32 program is one call into the kernel and its data comes from
+  the cache, with no trip to DOS and no BIOS call; DOS programs' calls
+  for those drives end in the kernel too, without switching VMs
+  ([cleanroom/disk.md](cleanroom/disk.md), [BENCH.md](BENCH.md))
 - [x] Profiler for QEMU (`scripts/qprof.sh`, `tools/qprof/`,
   [BENCH.md](BENCH.md))
 - [x] Three CPU builds ([BUILD.md](BUILD.md)): 486, Pentium MMX and
@@ -586,7 +594,8 @@ registry, one program stopping the others.
 - Toolchain and QEMU: always the latest releases
 - P6 instruction emulation is only turned off by a switch, never
   automatically
-- Disks stay with DOS/BIOS; IOS.VXD is not supported
+- The kernel serves IDE disks and FAT itself (02.12); an IOS-compatible
+  layer for Windows 98's own disk drivers comes after that
 - Native Windows 98 display drivers (DX-10) are being done now, in
   parallel with our own drivers; the first target is Cirrus in QEMU
   `-vga cirrus`

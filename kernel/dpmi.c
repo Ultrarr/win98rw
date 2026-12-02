@@ -14,6 +14,7 @@
  * fields, and a V86 frame is simply 16 bytes longer.
  */
 #include "kernel.h"
+#include "kfs.h"
 #include "bootinfo.h"
 const char *vmm_getenv(const char *name);   /* vmm.c */
 
@@ -492,6 +493,7 @@ static int exc_spare_ct = -1;       /* the thread on it now */
 static void cleanup(void)
 {
     registry_client_gone();
+    kfs_client_gone();
     kdrv_client_gone();
     input_client_gone();
     vm_owner_gone();                /* before its frame buffer mapping goes */
@@ -1972,6 +1974,8 @@ int dpmi_trap(struct regs *r)
             as_vendor_call(r);
         else if (r->eax >= 0x400 && r->eax < 0x420)
             kdrv_vendor_call(r);
+        else if (r->eax >= 0x420 && r->eax < 0x430)
+            kfs_vendor_call(r);
         else
             registry_vendor_call(r);
         return 1;
@@ -2000,6 +2004,8 @@ int dpmi_trap(struct regs *r)
                     as_vendor_call(r);
                 else if (r->eax >= 0x400 && r->eax < 0x420)
                     kdrv_vendor_call(r);
+                else if (r->eax >= 0x420 && r->eax < 0x430)
+                    kfs_vendor_call(r);
                 else
                     registry_vendor_call(r);
                 return 1;
