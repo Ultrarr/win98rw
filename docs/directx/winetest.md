@@ -31,7 +31,7 @@ make winetest                    # or: scripts/winetest.sh [fetch|build|run]
   import (`IsWow64Process`, `CoGetApartmentType`, `_strtoi64`,
   `_strtoui64`), looked up when they are called so that the programs load
   on Windows 98 too. Then it makes `build/wine-hd.img` (C:, everything on
-  `test.img`, `D3D9.DLL` (kept off it), the programs, `WINETEST.EXE` and the list) and
+  `test.img`, `D3D8.DLL` and `D3D9.DLL` (kept off it), the programs, `WINETEST.EXE` and the list) and
   `build/wine.img`, a floppy that starts DOS, then `W98RW /T` and
   `WINETEST /T` from C:.
 - **run** boots them in QEMU (Pentium III, 64 MiB, Sound Blaster 16) and

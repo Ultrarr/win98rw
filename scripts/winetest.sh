@@ -91,7 +91,7 @@ build() {
     mcopy -s -n -i "$b/test.img" '::/*' "$t/"
     rm -f "$t/AUTOEXEC.BAT" "$t/FDCONFIG.SYS" "$t/KERNEL.SYS"
     # and the DLLs that are kept off test.img (on the test run's IDE disk)
-    for f in D3D9.DLL; do if [[ -f "$b/$f" ]]; then cp "$b/$f" "$t/"; fi; done
+    for f in D3D8.DLL D3D9.DLL; do if [[ -f "$b/$f" ]]; then cp "$b/$f" "$t/"; fi; done
     truncate -s 64M "$hd"
     python3 - "$hd" <<'PY'
 import struct, sys

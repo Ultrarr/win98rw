@@ -22,13 +22,13 @@ first line names the build. Each artifact contains:
   our system DLLs), the programs `SHELL`, `FM`, `CONTROL`, `REGEDIT`,
   `DOSPRMPT`, `DRVINST`, `NEWVM` and the tests. `AUTOEXEC.BAT` runs the
   DOS tests one by one (`V86TEST` … `SBTEST`),
-  `SNDTEST`, `DSTEST`, `DXTEST` and finally the `SHELL` shell (see "Shell and programs"
+  `SNDTEST`, `DSTEST` and finally the `SHELL` shell (see "Shell and programs"
   below). What each test checks: [STRUCTURE.md](STRUCTURE.md#tests);
 - `test.img`: a 2.88 MB floppy for the automatic tests (all the tests no
   longer fit on 1.44 MB); not needed on real hardware. `interactive.img`
   lacks the files only the automatic tests need (CRTTEST, NLSTEST,
   W16TEST, W16HOST, REGTEST, RECTEST), the tests that do not depend on
-  the hardware (CONTEST, DOSWTEST), Direct3D (`D3DIM.DLL`, D3DTEST, `D3D8.DLL`, D3D8TEST) and video
+  the hardware (CONTEST, DOSWTEST), DXTEST (on `video.img`), Direct3D (`D3DIM.DLL`, D3DTEST, `D3D8.DLL`, D3D8TEST) and video
   (`MSVFW32.DLL`, `AVIFIL32.DLL`, AVITEST and its `.AVI` files). The DLLs that Winamp and IrfanView need
   (`COMCTL32.DLL`, `COMDLG32.DLL`, `SHELL32.DLL`, `OLE32.DLL`,
   `VERSION.DLL`, `WSOCK32.DLL`, `WINSPOOL.DRV`) and `APPTEST.EXE` are on
@@ -114,8 +114,9 @@ mixer and `mmio`. WINMM looks for a card in this order:
 | ESS AudioDrive ES688/ES1688/ES18xx in native mode | VAIO C1X (ES1879) | like a Sound Blaster, plus identification with command E7h | none |
 | Yamaha DS-XG (YMF724–754) in SB Pro mode | Z505LE, C1VP | by PCI, if legacy audio is enabled in the BIOS | none |
 | Sound Blaster 2.0/Pro/16 | — | `BLASTER` or 220h | `-device sb16` |
+| PC speaker | Libretto 20CT (no sound chip) | always, when nothing above answers | `-machine pcspk-audiodev=...` (tones only, see below) |
 
-`SET W98RW_SOUND=sb` (or `wss`, `ac97`, `none`) selects the driver
+`SET W98RW_SOUND=sb` (or `wss`, `ac97`, `spk`, `none`) selects the driver
 explicitly; `SET W98RW_AC97=48` forbids variable rate on the AC'97 codec
 (if it is broken there: then WINMM and DirectSound convert everything to
 48 kHz themselves). The kernel log shows what was found: `winmm: Crystal
@@ -150,6 +151,45 @@ disk (format 1, two tracks) and plays it with the commands
 log shows `SNDTEST: MIDI stream and MCI sequencer played`. The sequencer
 reads .MID files of format 0 and 1 and RIFF RMID; other MCI device types
 (CD, .WAV, video) are not installed yet.
+
+### PC speaker
+
+Without a sound chip (the Libretto 20CT, or 86Box's `libretto-20ct.cfg`
+profile with `sndcard = none`) WINMM plays through the PC speaker. Wave
+sound and DirectSound play as 8-bit mono up to 18643 Hz: louder sources
+are converted down, 22 and 44 kHz to 16 kHz. The speaker is driven by
+pulse width (`kernel/pcspk.c`): while sound plays, the timer interrupts
+18643 times a second and each tick sets the speaker's duty cycle to the
+next sample. That costs processor time while something plays (on a
+486 DX4/75 we expect about a tenth) and nothing otherwise.
+`SET W98RW_PCSPK=80` lowers the carrier to 14915 Hz (fewer interrupts;
+40 to 149 PIT counts a tick, 64 by default), `SET W98RW_PCSPK=0` turns
+the speaker off as a sound device. The kernel log shows
+`pcspk: 11025 Hz samples on a 18643 Hz carrier` when a sound starts.
+
+MIDI without an FM synthesizer goes to the speaker too: one note at a
+time as a square wave (`PC Speaker MIDI`, drums left out), while no wave
+sound plays. `Beep(hz, ms)` plays its tone; `MessageBeep` plays the
+event's sound from the sound scheme if there is one, else a short beep.
+
+On the speaker SNDTEST plays the same tones as on a card (the volume is
+lower and there is some hiss), then a silent stretch of 7 s in which it
+prints `processor taken by the speaker's samples, percent N` (a rough
+measure: the share of a busy loop lost while the speaker ticks; please
+send us the number from the 20CT or from 86Box) and checks the clock
+against the RTC, then a 1500 Hz Beep (0.3 s), A4, C6 over it and A4
+again on the MIDI device, and the MIDI stream and sequencer tunes.
+
+In QEMU the speaker (`pcspk`) plays only square waves, so the samples
+cannot be heard there. `scripts/test-qemu.sh` boots `sound.img` without
+a sound chip on the 486 and Pentium III profiles. `sound.img` sets
+`W98RW_PCSPKTAP=9000`, so the kernel copies the first 9000 counts of each
+sound (about half a second) to its log as `pcspk tap:` lines (vendor API
+40Bh); `scripts/pcspk2wav.py` makes a WAVE file of them and `wavcheck.py`
+checks it. QEMU's own recording has the Beep and the MIDI notes. QEMU
+drops some of the 18643 ticks a second, so there the speaker plays a
+little slow (the clock is kept right by the RTC). In 86Box the samples
+can be heard: it emulates the speaker's output as it is.
 
 ## DirectSound
 
@@ -276,7 +316,10 @@ show the right numbers.
 
 ## DirectDraw and Direct3D
 
-`W32RUN DXTEST` (on both floppies) checks our `DDRAW.DLL`: interfaces,
+`W32RUN DXTEST` (on `test.img` and `video.img`, no longer on
+`interactive.img`: on a laptop copy it with mtools, `mcopy -i video.img
+::DXTEST.EXE .`, next to `KERNEL32.DLL` on a disk the laptop sees) checks
+our `DDRAW.DLL`: interfaces,
 display modes, surfaces, `Blt` with colour keys, stretching and clipping,
 `GetDC`, palettes, flipping, lost surfaces, and prints blitter speeds.
 The screen changes modes several times; expect `DXTEST: PASS`.
@@ -292,9 +335,17 @@ DXTEST` without `/T`, which shows moving sprites):
   `SET W98RW_MODEX=1` forces Mode X where the card also has a VESA mode
   of that size; try both. Mode X is plain VGA and should work on every
   laptop; note any that shows a wrong or rolling picture.
+- On the Pentium III and Pentium M laptops (VAIO Z505LE, Libretto U100,
+  tc1100): `W32RUN DXTEST` prints `SSE blitters` in its first lines and
+  speed lines at the end. Run it once more after `SET W98RW_DDCPU=mmx`
+  and send both sets of speed lines: the SSE loops (non-temporal stores,
+  `maskmovq` for sprites) should be at least as fast as the MMX ones.
+  If a program stops with an invalid opcode on one of these laptops, try
+  again with `W98RW_DDCPU=mmx` and send the crash line.
 `W32RUN D3DTEST` (`test.img` only, with `D3DIM.DLL`) checks Direct3D 3–7
 on the software rasterizer with pixel checks; expect `D3DTEST: PASS`.
-`W32RUN D3D8TEST` (`test.img` only, with `D3D8.DLL`) checks Direct3D 8
+`W32RUN C:\D3D8\D3D8TEST` (on the `hd.img` disk, with `D3D8.DLL` next to
+it) checks Direct3D 8
 and its vertex shaders the same way; expect `D3D8TEST: PASS`.
 `W32RUN C:\D3D9\D3D9TEST` (on the `hd.img` disk, with `D3D9.DLL` next to
 it) checks Direct3D 9; expect `D3D9TEST: PASS`.
@@ -480,7 +531,8 @@ and says so: boot without them.
 Our own drivers for the display chips' blitters ([directx/hal.md](directx/hal.md))
 are tested in CI on QEMU's Cirrus Logic 5446 only. On a laptop with a
 chip we have a driver for (today: the Libretto 20CT, Cirrus Logic
-CL-GD7548), from `interactive.img`:
+CL-GD7548), with `DXTEST.EXE` copied from `video.img` (see "DirectDraw
+and Direct3D"):
 
 1. `W32RUN DXTEST`. It shows moving sprites for eight seconds, then the
    summary. Expect `DXTEST: device Cirrus Logic CL-GD7548` (on a chip we
