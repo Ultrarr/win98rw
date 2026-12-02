@@ -51,7 +51,8 @@ first line names the build. Each artifact contains:
   (`-device ati-vga,model=rv100`), whose VGA BIOS has no 8-bit modes, so
   the desktop starts at 16 bits;
 - `hd.img`: the hard disk for the automatic tests (C: with `HDTEST.COM`
-  and `HDTEST.TXT`); QEMU attaches it as a second drive;
+  and `HDTEST.TXT`, and `C:\RM` with `D3DRM.DLL`, `D3DXOF.DLL` and
+  `RMTEST.EXE`, too big for `test.img`); QEMU attaches it as a second drive;
 - `bench.img` and `bench-hd.img`: the floppy and the IDE disk of the
   speed measurements ([BENCH.md](BENCH.md)): DOS from the floppy, then
   `W98RW` and the shell from C:. Also the easiest pair to try programs of
@@ -296,6 +297,10 @@ DXTEST` without `/T`, which shows moving sprites):
   laptop; note any that shows a wrong or rolling picture.
 `W32RUN D3DTEST` (`test.img` only, with `D3DIM.DLL`) checks Direct3D 3–7
 on the software rasterizer with pixel checks; expect `D3DTEST: PASS`.
+`W32RUN C:\RM\RMTEST` (`test.img` with `hd.img`) checks Direct3D Retained
+Mode on top of it ([directx/d3drm.md](directx/d3drm.md)); expect
+`RMTEST: PASS`. Without `/T` it also shows a turning cube in a window
+for a few seconds.
 Switches for comparing code paths: `SET W98RW_DDCPU=486` (or `pentium`,
 `mmx`) and `SET W98RW_D3DSPAN=generic`
 ([directx/ddraw.md](directx/ddraw.md), [directx/d3d.md](directx/d3d.md)).
