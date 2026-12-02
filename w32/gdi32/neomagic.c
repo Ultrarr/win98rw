@@ -42,6 +42,21 @@
  * it on a stretched panel (GR25 bits 1-2, a 640x480 mode on the C1X's
  * 1024x480 screen): GDI draws it then.
  *
+ * The video overlay, in the graphics controller's registers (port 3CEh;
+ * the NM2200's and later chips' layout in X.org's neo_video.c):
+ *   GRB0 03h shown (02h hidden), the source format in bits 4-5 (0 YUY2)
+ *   GRB1-B3 the first and last screen columns: bits 8-11 of the first in
+ *       B1 bits 0-3, of the last in bits 4-7, the low bytes in B2 and B3
+ *   GRB4-B6 the rows, the same way
+ *   GRB7-B9 the source's byte offset (bits 16-23, 8-15, 0-7)
+ *   GRBA-BB its pitch in bytes; GRBC 2Eh; GRBD 02h, GRBE 00h, GRBF 02h
+ *   GRC0-C1, C2-C3 source pixels per screen pixel in 4.12 (1000h: 1:1;
+ *       it only enlarges)
+ *   GRC5-C7 the colour key, red, green and blue as the screen holds them
+ * then GR0A 21h, SR08 A0h, GR0A 01h (what X.org writes after a change).
+ * Only YUY2, only at 15 bpp and more, only through the key, and not on a
+ * stretched panel.
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
 #pragma GCC optimize("Os")
@@ -75,6 +90,8 @@ static volatile u32 *regs;
 
 static void wr(u32 r, u32 v) { regs[r / 4] = v; chip_written(r); }
 static u8 gr(u8 i) { outb_(0x3CE, i); return inb_(0x3CF); }
+static void grw(u8 i, u8 v) { outb_(0x3CE, i); outb_(0x3CF, v); }
+static void srw(u8 i, u8 v) { outb_(0x3C4, i); outb_(0x3C5, v); }
 static int n_busy(void) { return regs[BLTSTAT / 4] & 1; }
 
 static void idle(void)
@@ -179,6 +196,63 @@ static int n_cur_set(int x, int y, int show)
     return 1;
 }
 
+/* the key's colour channel under mask m of a 15/16-bit screen pixel */
+static u8 chan(u32 key, u32 m)
+{
+    int lo = 0;
+    while (m && !(m >> lo & 1))
+        lo++;
+    return (u8)((key & m) >> lo);
+}
+
+static int n_ovl_set(const struct w98rw_ovl *o)
+{
+    if (!o || (gr(0x25) & 0x06)) {
+        grw(0xB0, 0x02);
+        grw(0x0A, 0x21);
+        srw(0x08, 0xA0);
+        return !o;
+    }
+    if (o->bpp < 15 || o->fourcc != W98RW_FOURCC_YUY2 || o->hscale > 0x10000 || o->vscale > 0x10000)
+        return 0;
+    u8 r, g, b;
+    if (o->bpp == 15)
+        r = chan(o->key, 0x7C00), g = chan(o->key, 0x03E0), b = chan(o->key, 0x001F);
+    else if (o->bpp == 16)
+        r = chan(o->key, 0xF800), g = chan(o->key, 0x07E0), b = chan(o->key, 0x001F);
+    else
+        r = (u8)(o->key >> 16), g = (u8)(o->key >> 8), b = (u8)o->key;
+    int x1 = o->dx, x2 = o->dx + o->dw - 1, y1 = o->dy, y2 = o->dy + o->dh - 1;
+    u32 h = o->hscale >> 4, v = o->vscale >> 4;
+    grw(0xBC, 0x2E);
+    grw(0xB1, (u8)((x2 >> 4 & 0xF0) | (x1 >> 8 & 0x0F)));
+    grw(0xB2, (u8)x1);
+    grw(0xB3, (u8)x2);
+    grw(0xB4, (u8)((y2 >> 4 & 0xF0) | (y1 >> 8 & 0x0F)));
+    grw(0xB5, (u8)y1);
+    grw(0xB6, (u8)y2);
+    grw(0xB7, (u8)(o->off >> 16));
+    grw(0xB8, (u8)(o->off >> 8));
+    grw(0xB9, (u8)o->off);
+    grw(0xBA, (u8)(o->pitch >> 8));
+    grw(0xBB, (u8)o->pitch);
+    grw(0xBD, 0x02);
+    grw(0xBE, 0x00);
+    grw(0xBF, 0x02);
+    grw(0xC0, (u8)(h >> 8));
+    grw(0xC1, (u8)h);
+    grw(0xC2, (u8)(v >> 8));
+    grw(0xC3, (u8)v);
+    grw(0xC5, r);
+    grw(0xC6, g);
+    grw(0xC7, b);
+    grw(0xB0, 0x03);
+    grw(0x0A, 0x21);
+    srw(0x08, 0xA0);
+    grw(0x0A, 0x01);
+    return 1;
+}
+
 int neomagic_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o)
 {
     if (p->vendor != 0x10C8)
@@ -211,6 +285,13 @@ int neomagic_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_
     o->cur_off = cur_at;
     o->cur_load = n_cur_load;
     o->cur_set = n_cur_set;
+    a->ovl_fourcc[0] = W98RW_FOURCC_YUY2;
+    a->ovl_nfourcc = 1;
+    a->ovl_min_stretch = 1000;
+    a->ovl_max_stretch = 16000;
+    a->ovl_max_w = 1024;
+    a->ovl_align = 16;
+    o->ovl_set = n_ovl_set;
     o->fill = n_fill;
     o->copy = n_copy;
     o->busy = n_busy;

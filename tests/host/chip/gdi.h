@@ -27,6 +27,24 @@ struct w98rw_accel {
     DWORD vram_size;
     DWORD fill_bpp, copy_bpp, srckey_bpp;
     DWORD max_wbytes, max_h, max_pitch;
+    void *fill, *copy, *busy, *sync, *overlay;
+    DWORD ovl_fourcc[2], ovl_nfourcc;
+    DWORD ovl_min_stretch, ovl_max_stretch;
+    DWORD ovl_max_w;
+    DWORD ovl_align;
+    DWORD ovl_nokey;
+};
+#define W98RW_OVL_KEY 1
+#define W98RW_FOURCC_YUY2 0x32595559u
+#define W98RW_FOURCC_UYVY 0x59565955u
+struct w98rw_ovl {
+    DWORD off, pitch;
+    DWORD fourcc;
+    int sw, sh;
+    int dx, dy, dw, dh;
+    DWORD hscale, vscale;
+    DWORD flags, key;
+    int bpp;
 };
 struct pci_dev {
     int bus, dev, fn;
@@ -42,6 +60,7 @@ struct accel_ops {
     u32 cur_off;
     void (*cur_load)(u8 *img, const u8 *andm, const u8 *xorm);
     int (*cur_set)(int x, int y, int show);
+    int (*ovl_set)(const struct w98rw_ovl *o);
 };
 void *kdrv_map(u32 phys, u32 size, u32 cache);
 u32 vbe_vram_bytes(void);

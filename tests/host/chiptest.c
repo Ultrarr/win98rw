@@ -12,7 +12,9 @@
  * The hardware cursors too: random Windows cursors through cur_load, read
  * back from the image the way the chip reads it, pixel by pixel, and the
  * registers cur_load and cur_set leave (where the image is, the colours,
- * the position, shown or not).
+ * the position, shown or not). And the video overlays: random pictures,
+ * places and scales through ovl_set, read back from the registers the way
+ * the chip reads them.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,7 +42,8 @@ static int fails;
 
 /* the extension registers of C&T (index 3D6h, data 3D7h), the VGA
  * graphics controller's (3CEh, 3CFh) */
-static u8 xr_index, xrs[256], gr_index, grs[256];
+static u8 xr_index, xrs[256], gr_index, grs[256], sr_index, srs[256];
+static u8 fr_index, frs[256], mr_index, mrs[256], cr_index, crs[256];   /* C&T */
 static u8 dac_index, dac_n, dac_ext[256 * 3];   /* C&T: the DAC with XR80 bit 0 */
 void outb_(u16 p, u8 v)
 {
@@ -55,6 +58,18 @@ void outb_(u16 p, u8 v)
         gr_index = v;
     else if (p == 0x3CF)
         grs[gr_index] = v;
+    else if (p == 0x3C4)
+        sr_index = v;
+    else if (p == 0x3C5)
+        srs[sr_index] = v;
+    else if (p == 0x3D0)
+        fr_index = v;
+    else if (p == 0x3D2)
+        mr_index = v;
+    else if (p == 0x3D3)
+        mrs[mr_index] = v;
+    else if (p == 0x3D4)
+        cr_index = v;
     else if (p == 0x3D6)
         xr_index = v;
     else if (p == 0x3D7)
@@ -66,6 +81,12 @@ u8 inb_(u16 p)
 {
     if (p == 0x3D7)
         return xrs[xr_index];
+    if (p == 0x3D1)
+        return frs[fr_index];
+    if (p == 0x3D3)
+        return mrs[mr_index];
+    if (p == 0x3D5)
+        return crs[cr_index];
     if (p == 0x3CF)
         return grs[gr_index];
     printf("chiptest: in %x\n", p), exit(1);
@@ -307,6 +328,149 @@ static void neo_state(int *x, int *y, int *on)
 /* ---------------------------------------------------------- the test */
 
 #define PITCH 1536u
+/* ------------------------------------------------- the overlays */
+
+/* what the chip shows, read back from its registers; sw, sh -1 when the
+ * chip takes no source size (it follows from the scale) */
+struct seen {
+    int on, sw, sh, dx, dy, dw, dh, keyed;
+    u32 off, pitch, fourcc, h, v, key;
+    u32 tolh, tolv;                 /* how far the scales may be off (coarser registers) */
+};
+static u32 dist(u32 a, u32 b) { return a > b ? a - b : b - a; }
+
+static void overlay(const char *chip, const struct w98rw_accel *a, struct accel_ops *o, void (*state)(struct seen *, int bpp))
+{
+    EXPECT(o->ovl_set && a->ovl_nfourcc && a->ovl_max_w, "%s: no overlay", chip);
+    if (!o->ovl_set)
+        return;
+    static const int bpps[3] = { 15, 16, 32 };
+    int n = 0;
+    for (int i = 0; i < 200; i++) {
+        struct w98rw_ovl v;
+        memset(&v, 0, sizeof v);
+        v.bpp = bpps[rnd(3)];
+        v.fourcc = a->ovl_fourcc[rnd(a->ovl_nfourcc)];
+        v.sw = 2 + (int)rnd(a->ovl_max_w - 1);
+        v.sh = 1 + (int)rnd(480);
+        /* screen pixels per 1000 source pixels within the chip's limits */
+        u32 sx = a->ovl_min_stretch + rnd(4000 - a->ovl_min_stretch), sy = a->ovl_min_stretch + rnd(4000 - a->ovl_min_stretch);
+        v.dw = (int)((u32)v.sw * sx / 1000);
+        v.dh = (int)((u32)v.sh * sy / 1000);
+        if (v.dw < v.sw * (int)a->ovl_min_stretch / 1000 + 1 || v.dh < 1 || v.dw > 1600 || v.dh > 1200)
+            continue;
+        v.dx = (int)rnd(1600 - (u32)v.dw + 1);
+        v.dy = (int)rnd(1200 - (u32)v.dh + 1);
+        v.hscale = (u32)(((u64)v.sw << 16) / (u32)v.dw);
+        v.vscale = (u32)(((u64)v.sh << 16) / (u32)v.dh);
+        if (a->ovl_min_stretch >= 1000 && (v.hscale > 0x10000 || v.vscale > 0x10000))
+            continue;
+        v.pitch = ((u32)v.sw * 2 + 15 + rnd(4) * 16) & ~15u;
+        v.off = (rnd(VRAM / 2) & ~(a->ovl_align ? a->ovl_align - 1 : 1));
+        v.flags = (a->ovl_nokey && rnd(2)) ? 0 : W98RW_OVL_KEY;
+        v.key = rnd(0xFFFFFF) & (v.bpp == 32 ? 0xFFFFFF : v.bpp == 16 ? 0xFFFF : 0x7FFF);
+        EXPECT(o->ovl_set(&v), "%s: overlay %dx%d to %d,%d %dx%d at %d bpp refused", chip, v.sw, v.sh, v.dx, v.dy,
+               v.dw, v.dh, v.bpp);
+        struct seen s;
+        memset(&s, 0, sizeof s);
+        state(&s, v.bpp);
+        EXPECT(s.on && s.off == v.off && s.pitch == v.pitch && s.fourcc == v.fourcc, "%s: overlay on %d at %x pitch %u %08x, want %x %u %08x",
+               chip, s.on, s.off, s.pitch, s.fourcc, v.off, v.pitch, v.fourcc);
+        EXPECT(s.dx == v.dx && s.dy == v.dy && s.dw == v.dw && s.dh == v.dh, "%s: overlay at %d,%d %dx%d, want %d,%d %dx%d",
+               chip, s.dx, s.dy, s.dw, s.dh, v.dx, v.dy, v.dw, v.dh);
+        EXPECT(s.sw < 0 || (s.sw == v.sw && s.sh == v.sh), "%s: overlay source %dx%d, want %dx%d", chip, s.sw, s.sh, v.sw, v.sh);
+        EXPECT(dist(s.h, v.hscale >> 4) <= s.tolh && dist(s.v, v.vscale >> 4) <= s.tolv, "%s: overlay scale %x %x, want %x %x",
+               chip, s.h, s.v, v.hscale >> 4, v.vscale >> 4);
+        EXPECT(s.keyed == !!(v.flags & W98RW_OVL_KEY) && (!s.keyed || s.key == v.key), "%s: overlay key %d %x, want %d %x",
+               chip, s.keyed, s.key, !!(v.flags & W98RW_OVL_KEY), v.key);
+        n++;
+    }
+    EXPECT(o->ovl_set(NULL), "%s: overlay not hidden", chip);
+    struct seen s;
+    memset(&s, 0, sizeof s);
+    state(&s, 16);
+    EXPECT(!s.on, "%s: overlay still shown", chip);
+    printf("chiptest: %s: %d overlays\n", chip, n);
+}
+
+#define B1(i) regs[(i) - 0x100]         /* Mach64 block 1 */
+static void mach64_ovl(struct seen *s, int bpp)
+{
+    int ecp = ((u8 *)regs)[0x492] >> 4 & 3;
+    EXPECT(((u8 *)regs)[0x491] == 5 << 2, "Mach64: PLL register %d read", ((u8 *)regs)[0x491] >> 2);
+    u32 mask = (1u << (bpp == 32 ? 24 : bpp)) - 1;
+    s->on = B1(0x109) == 0xC0000001u;
+    s->dx = (int)(B1(0x100) >> 16 & 0x7FF); s->dy = (int)(B1(0x100) & 0x7FF);
+    s->dw = (int)(B1(0x101) >> 16 & 0x7FF) + 1 - s->dx; s->dh = (int)(B1(0x101) & 0x7FF) + 1 - s->dy;
+    s->h = (B1(0x108) >> 16) >> ecp; s->v = B1(0x108) & 0xFFFF;
+    s->sw = (int)(B1(0x10A) >> 16); s->sh = (int)(B1(0x10A) & 0xFFFF);
+    s->off = B1(0x10D); s->pitch = B1(0x10F) * 2;
+    s->fourcc = (B1(0x112) >> 16 & 15) == 0xC ? W98RW_FOURCC_UYVY : (B1(0x112) >> 16 & 15) == 0xB ? W98RW_FOURCC_YUY2 : 0;
+    s->keyed = (B1(0x106) & 0x170) == 0x50;
+    EXPECT(s->keyed || (B1(0x106) & 0x170) == 0x10, "Mach64: overlay key control %x", B1(0x106));
+    EXPECT(B1(0x105) == mask, "Mach64: overlay key mask %x at %d bpp", B1(0x105), bpp);
+    s->key = B1(0x104);
+    if (s->on)
+        EXPECT(B1(0x100) >> 31, "Mach64: overlay start not locked");
+}
+
+static void neo_ovl(struct seen *s, int bpp)
+{
+    s->on = grs[0xB0] == 0x03 && grs[0xBC] == 0x2E;
+    EXPECT(grs[0xB0] == 0x03 || grs[0xB0] == 0x02, "NeoMagic: GRB0 %x", grs[0xB0]);
+    EXPECT(srs[0x08] == 0xA0, "NeoMagic: SR08 %x", srs[0x08]);
+    s->dx = grs[0xB2] | (grs[0xB1] & 0x0F) << 8;
+    s->dw = (grs[0xB3] | (grs[0xB1] & 0xF0) << 4) + 1 - s->dx;
+    s->dy = grs[0xB5] | (grs[0xB4] & 0x0F) << 8;
+    s->dh = (grs[0xB6] | (grs[0xB4] & 0xF0) << 4) + 1 - s->dy;
+    s->off = (u32)grs[0xB7] << 16 | (u32)grs[0xB8] << 8 | grs[0xB9];
+    s->pitch = (u32)grs[0xBA] << 8 | grs[0xBB];
+    s->h = (u32)grs[0xC0] << 8 | grs[0xC1];
+    s->v = (u32)grs[0xC2] << 8 | grs[0xC3];
+    s->sw = s->sh = -1;
+    s->fourcc = W98RW_FOURCC_YUY2;
+    s->keyed = 1;
+    u32 r = grs[0xC5], g = grs[0xC6], b = grs[0xC7];
+    s->key = bpp == 15 ? r << 10 | g << 5 | b : bpp == 16 ? r << 11 | g << 5 | b : r << 16 | g << 8 | b;
+}
+
+/* the panel's timing as the 65550 test sets it: the overlay's (0, 0) at
+ * x 151, y 234 */
+#define CT_SKX 151
+#define CT_SKY 234
+static int ct_edge(int lo) { return mrs[lo] | (mrs[lo + 1] & 7) << 8; }
+static void ct_ovl(struct seen *s, int bpp)
+{
+    s->on = (mrs[0x3C] & 7) == 7 && (xrs[0xD0] & 0x10);
+    EXPECT((mrs[0x3C] & 6) == 6 || !(mrs[0x3C] & 1), "C&T: MR3C %x", mrs[0x3C]);
+    s->off = mrs[0x22] | (u32)mrs[0x23] << 8 | (u32)mrs[0x24] << 16;
+    EXPECT(s->off == (mrs[0x25] | (u32)mrs[0x26] << 8 | (u32)mrs[0x27] << 16), "C&T: the two buffers differ");
+    s->pitch = (mrs[0x28] + 1u) * 8;
+    EXPECT(mrs[0x34] == mrs[0x28], "C&T: MR34 %x MR28 %x", mrs[0x34], mrs[0x28]);
+    s->dx = ct_edge(0x2A) - CT_SKX; s->dw = ct_edge(0x2C) - CT_SKX + 1 - s->dx;
+    s->dy = ct_edge(0x2E) - CT_SKY; s->dh = ct_edge(0x30) - CT_SKY + 1 - s->dy;
+    s->sw = s->sh = -1;
+    s->fourcc = (mrs[0x1F] & 0x0B) == 0 ? W98RW_FOURCC_YUY2 : 0;
+    s->h = (mrs[0x1E] & 4) ? (u32)mrs[0x32] << 4 : 0x1000;
+    s->v = (mrs[0x1E] & 8) ? (u32)mrs[0x33] << 4 : 0x1000;
+    EXPECT(!!(mrs[0x1E] & 4) == !!(mrs[0x1F] & 0x20) && !!(mrs[0x1E] & 8) == !!(mrs[0x1F] & 0x80),
+           "C&T: zoom %x interpolation %x", mrs[0x1E], mrs[0x1F]);
+    s->tolh = 16;
+    s->tolv = 64;
+    s->keyed = 1;
+    u32 r = mrs[0x3D], g = mrs[0x3E], b = mrs[0x3F];
+    if (bpp == 15) {
+        s->key = (r >> 3) << 10 | (g >> 3) << 5 | b >> 3;
+        EXPECT(!s->on || (mrs[0x40] == 7 && mrs[0x41] == 7 && mrs[0x42] == 7), "C&T: key masks");
+    } else if (bpp == 16) {
+        s->key = (r >> 3) << 11 | (g >> 2) << 5 | b >> 3;
+        EXPECT(!s->on || (mrs[0x40] == 7 && mrs[0x41] == 3 && mrs[0x42] == 7), "C&T: key masks");
+    } else {
+        s->key = r << 16 | g << 8 | b;
+        EXPECT(!s->on || (!mrs[0x40] && !mrs[0x41] && !mrs[0x42]), "C&T: key masks");
+    }
+}
+
 static void run(const char *chip, struct accel_ops *o, const struct w98rw_accel *a, void (*exec)(void))
 {
     u32 base = 0x100000;
@@ -389,6 +553,8 @@ int main(void)
     regs[(0x400 + 0x310) / 4] = 0;   /* FIFO empty, engine idle */
     run(a.name, &o, &a, mach64_run);
     cursor(a.name, &o, mach64_px, mach64_where, mach64_state);
+    ((u8 *)regs)[0x492] = 1 << 4;       /* PLL_VCLK_CNTL: ECP_DIV 1 */
+    overlay(a.name, &a, &o, mach64_ovl);
 
     /* the 65550 of the Libretto 70CT, its BitBLT engine left at 16 bpp */
     struct pci_dev c = { .vendor = 0x102C, .device = 0x00E0, .bar = { 0xE0000000u } };
@@ -396,12 +562,21 @@ int main(void)
     memset(&a, 0, sizeof a);
     memset(&o, 0, sizeof o);
     xrs[0x20] = 0x10;
+    xrs[0x04] = 0x02;               /* not the first 65550s: zoom in 1/256 */
     if (!ct_probe(&c, &a, &o)) {
         printf("chiptest: ct_probe failed\n");
         return 1;
     }
     run(a.name, &o, &a, ct_run);
     cursor(a.name, &o, andxor_px, ct_where, ct_state);
+    /* a flat panel (FR01 = 2) with timings that put the overlay's (0, 0)
+     * at CT_SKX, CT_SKY; the overlay bits the driver must keep */
+    frs[0x01] = 2; frs[0x20] = 0x4F; frs[0x23] = 0x5F;
+    frs[0x31] = 0x20; frs[0x32] = 0x02; frs[0x33] = 0x0C; frs[0x35] = 0x10; frs[0x36] = 0x02;
+    mrs[0x1E] = 0xE0; mrs[0x1F] = 0x14; mrs[0x2B] = mrs[0x2D] = mrs[0x2F] = mrs[0x31] = 0xA8;
+    overlay(a.name, &a, &o, ct_ovl);
+    EXPECT((mrs[0x1E] & 0xE0) == 0xE0 && (mrs[0x1F] & 0x14) == 0x14 && (mrs[0x2B] & 0xF8) == 0xA8 &&
+           (mrs[0x31] & 0xF8) == 0xA8, "C&T: reserved overlay bits changed");
 
     /* the NM2200 of the VAIO PCG-C1X */
     struct pci_dev n = { .vendor = 0x10C8, .device = 0x0005, .bar = { 0xE0000000u, 0xE1000000u } };
@@ -414,8 +589,11 @@ int main(void)
     }
     run(a.name, &o, &a, nothing);
     cursor(a.name, &o, neo_px, neo_where, neo_state);
-    grs[0x25] = 0xC6;               /* a stretched panel: GDI draws the cursor */
+    overlay(a.name, &a, &o, neo_ovl);
+    grs[0x25] = 0xC6;               /* a stretched panel: GDI draws the cursor, no overlay */
     EXPECT(!o.cur_set(10, 10, 1) && !(NEO(0x1000) & 1), "NeoMagic: cursor shown on a stretched panel");
+    struct w98rw_ovl nv = { 0, 1024, W98RW_FOURCC_YUY2, 64, 32, 10, 10, 64, 32, 0x10000, 0x10000, W98RW_OVL_KEY, 0, 16 };
+    EXPECT(!o.ovl_set(&nv) && grs[0xB0] == 0x02, "NeoMagic: overlay shown on a stretched panel");
     grs[0x25] = 0;
     if (fails)
         return 1;

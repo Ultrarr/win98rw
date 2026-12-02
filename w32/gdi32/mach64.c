@@ -44,6 +44,27 @@
  *   (so AND << 1 | XOR of a Windows cursor); 4 KiB below the end of the
  *   memory, where the register block of an 8 MiB card without an
  *   auxiliary aperture also is
+ * and for the video overlay (the scaler; block 1, the 1 KiB below block 0,
+ * registers numbered in dwords from 100h as in the register reference):
+ *   100 OVERLAY_Y_X_START (bit 31 locks; x in 16-26, y in 0-10),
+ *   101 OVERLAY_Y_X_END (the last column and row)
+ *   104 OVERLAY_GRAPHICS_KEY_CLR, 105 OVERLAY_GRAPHICS_KEY_MSK,
+ *   106 OVERLAY_KEY_CNTL: the video function (bits 0-2, 0 false), the
+ *       graphics function (4-6, 1 true, 5 the screen equal to the key)
+ *   108 OVERLAY_SCALE_INC: source pixels per screen pixel in 4.12, x in
+ *       bits 16-31 (shifted left by PLL_VCLK_CNTL's ECP_DIV, bits 4-5 of
+ *       PLL register 5, read through CLOCK_CNTL at 090h: the address in
+ *       bits 10-15, the data in 16-23), y in 0-15
+ *   109 OVERLAY_SCALE_CNTL: 31 scaler on, 30 overlay on, 0 pixel expand
+ *   10A SCALER_HEIGHT_WIDTH (width in 16-31, height in 0-15, source)
+ *   10D SCALER_BUF0_OFFSET (bytes), 10F SCALER_BUF_PITCH (pixels)
+ *   112 VIDEO_FORMAT: the scaler's input in bits 16-19, 0Bh YUY2 (VYUY
+ *       4:2:2), 0Ch UYVY (YVYU 4:2:2)
+ *   154 SCALER_COLOUR_CNTL: brightness 0-6, saturation U 8-12, V 16-20;
+ *   155-159 SCALER_H_COEFF0-4: the horizontal filter (the values the free
+ *       drivers use)
+ * The scaler takes sources up to 720 pixels wide (768 on the Rage Pro and
+ * LT Pro) and shrinks at most to a half (a quarter with ECP_DIV 0).
  * Offsets are in 8-byte units, so a rectangle is given as (x, 0) from the
  * 8-byte boundary below it, and pitches must be multiples of 8 pixels.
  * Copies without a key are done as bytes (8 bpp, any depth); fills at 8,
@@ -88,6 +109,7 @@ static volatile u32 *regs;          /* block 0, in the shared arena */
 
 static u32 rd(u32 r) { return regs[r / 4]; }
 static void wr(u32 r, u32 v) { regs[r / 4] = v; }
+static void wr1(u32 i, u32 v) { regs[(int)i - 0x200] = v; }  /* block 1, dword i (100h-1FFh) */
 
 /* n free entries in the 16-entry command FIFO */
 static void fifo(int n)
@@ -214,14 +236,76 @@ static int m_cur_set(int x, int y, int show)
     return 1;
 }
 
+/* ---------------------------------------------------------- overlay */
+
+#define OVERLAY_Y_X_START       0x100
+#define OVERLAY_Y_X_END         0x101
+#define OVERLAY_GRAPHICS_KEY_CLR 0x104
+#define OVERLAY_GRAPHICS_KEY_MSK 0x105
+#define OVERLAY_KEY_CNTL        0x106
+#define OVERLAY_SCALE_INC       0x108
+#define OVERLAY_SCALE_CNTL      0x109
+#define SCALER_HEIGHT_WIDTH     0x10A
+#define SCALER_BUF0_OFFSET      0x10D
+#define SCALER_BUF_PITCH        0x10F
+#define VIDEO_FORMAT            0x112
+#define SCALER_COLOUR_CNTL      0x154
+#define SCALER_H_COEFF0         0x155
+#define CLOCK_CNTL              0x090
+
+static int ovl_init;
+
+/* PLL register 5 (PLL_VCLK_CNTL), bits 4-5: the scaler's clock divider */
+static int ecp_div(void)
+{
+    volatile u8 *c = (volatile u8 *)regs + CLOCK_CNTL;
+    c[1] = 5 << 2;
+    return c[2] >> 4 & 3;
+}
+
+static int m_ovl_set(const struct w98rw_ovl *o)
+{
+    if (!o) {
+        fifo(1);
+        wr1(OVERLAY_SCALE_CNTL, 0x80000000u);
+        return 1;
+    }
+    u32 h = (o->hscale >> 4) << ecp_div(), v = o->vscale >> 4;
+    if (!h || !v || h > 0xFFFF || v > 0xFFFF || o->bpp < 15)
+        return 0;
+    if (!ovl_init) {
+        static const u32 coeff[5] = { 0x00002000u, 0x0D06200Du, 0x0D0A1C0Du, 0x0C0E1A0Cu, 0x0C14140Cu };
+        fifo(6);
+        for (int i = 0; i < 5; i++)
+            wr1(SCALER_H_COEFF0 + (u32)i, coeff[i]);
+        wr1(SCALER_COLOUR_CNTL, 32u | 16u << 8 | 16u << 16);
+        ovl_init = 1;
+    }
+    u32 depth = o->bpp == 32 ? 24 : (u32)o->bpp;
+    fifo(11);
+    wr1(OVERLAY_Y_X_START, 0x80000000u | (u32)o->dx << 16 | (u32)o->dy);
+    wr1(OVERLAY_Y_X_END, (u32)(o->dx + o->dw - 1) << 16 | (u32)(o->dy + o->dh - 1));
+    wr1(OVERLAY_GRAPHICS_KEY_CLR, o->key & ((1u << depth) - 1));
+    wr1(OVERLAY_GRAPHICS_KEY_MSK, (1u << depth) - 1);
+    wr1(OVERLAY_KEY_CNTL, (o->flags & W98RW_OVL_KEY) ? 0x50u : 0x10u);
+    wr1(OVERLAY_SCALE_INC, h << 16 | v);
+    wr1(SCALER_HEIGHT_WIDTH, (u32)o->sw << 16 | (u32)o->sh);
+    wr1(VIDEO_FORMAT, (o->fourcc == W98RW_FOURCC_UYVY ? 0x000C0000u : 0x000B0000u) | 0x0Bu);
+    wr1(SCALER_BUF0_OFFSET, o->off);
+    wr1(SCALER_BUF_PITCH, o->pitch / 2);
+    wr1(OVERLAY_SCALE_CNTL, 0xC0000001u);
+    return 1;
+}
+
 int mach64_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o)
 {
     if (p->vendor != 0x1002)
         return 0;
     const char *name;
+    int wide = 0;                   /* the scaler takes 768 pixels, not 720 */
     switch (p->device) {
-    case 0x4742: case 0x4744: case 0x4749: case 0x4750: case 0x4751: name = "ATI 3D Rage Pro"; break;
-    case 0x4C42: case 0x4C44: case 0x4C49: case 0x4C50: case 0x4C51: name = "ATI Rage LT Pro"; break;
+    case 0x4742: case 0x4744: case 0x4749: case 0x4750: case 0x4751: name = "ATI 3D Rage Pro"; wide = 1; break;
+    case 0x4C42: case 0x4C44: case 0x4C49: case 0x4C50: case 0x4C51: name = "ATI Rage LT Pro"; wide = 1; break;
     case 0x4752: case 0x4753: case 0x474C: case 0x474D: case 0x474E: case 0x474F: case 0x4754: case 0x4755:
         name = "ATI Rage XL"; break;
     case 0x4C4D: case 0x4C4E: case 0x4C52: case 0x4C53: name = "ATI Rage Mobility"; break;
@@ -262,6 +346,16 @@ int mach64_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_op
     o->cur_off = cur_at;
     o->cur_load = m_cur_load;
     o->cur_set = m_cur_set;
+    a->ovl_fourcc[0] = W98RW_FOURCC_YUY2;
+    a->ovl_fourcc[1] = W98RW_FOURCC_UYVY;
+    a->ovl_nfourcc = 2;
+    a->ovl_min_stretch = 500;       /* 4.12 with ECP_DIV up to 2: no more than 2:1 down */
+    a->ovl_max_stretch = 16000;
+    a->ovl_max_w = wide ? 768 : 720;
+    a->ovl_align = 16;
+    a->ovl_nokey = 1;
+    ovl_init = 0;
+    o->ovl_set = m_ovl_set;
     o->fill = m_fill;
     o->copy = m_copy;
     o->busy = m_busy;

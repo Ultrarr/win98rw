@@ -676,7 +676,16 @@ the VAIO PCG-C1VP and PCG-Z505LE, ATI Rage Mobility M1), with
    the blitter against the CPU at every depth, then the mouse arrow
    over a blue square for three seconds; expect `ACCTEST: PASS` and
    an arrow that looks like the usual one.
-6. On Windows 98 on the same laptop, DXTEST writes `DXTEST.LOG` next to
+6. `W32RUN OVLTEST` (in `C:\TESTS`; the Rage Mobility, C&T and
+   NeoMagic laptops): the overlay checks, then for five seconds a picture moving
+   from the top left corner down and right: a red left half and a white
+   right half inside a black frame. Expect `OVLTEST: ... PASS`, the
+   picture inside the frame (not over it), sharp halves of the right
+   colours, and nothing left behind on the screen afterwards. Note how
+   far the picture is from where it should be if it is offset or cut.
+   `SET W98RW_OVERLAY=0` turns the chip's overlay off (OVLTEST then
+   checks that there is none).
+7. On Windows 98 on the same laptop, DXTEST writes `DXTEST.LOG` next to
    itself: send it with the win98rw summary lines, for the comparison.
 
 ## Native Windows 98 display drivers on the laptops

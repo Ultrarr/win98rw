@@ -257,7 +257,7 @@ ALSA's file plugin, when QEMU has ALSA.
 | `DITEST` | `tests/ditest.c` | DirectInput 3–8: versions, interfaces, enumeration, objects, data formats, properties, cooperative levels; keys and mouse typed through the QEMU monitor by `scripts/qemu-input.py`: buffered and immediate data, notification, a DI8 action map, exclusive mouse, losing the foreground; a joystick configured in the registry but not plugged in, through WINMM and DirectInput |
 | `cfgtest`, `cregtest`, `joytest` (host) | `tests/host/` | registry tree, INI, DRVINST, CREG files; the game port decode on simulated reads, joystick types, scaling |
 | `mpgtest` (host) | `tests/host/mpgtest.c` | MPGFILE's MPEG-1 video and Layer II decoders against FFmpeg's decoding of `tests/video/*.MPG`, `TONE.MP2` (`.REF` files), frames read out of order |
-| `chiptest` (host) | `tests/host/chiptest.c` | the chip files no emulator in CI has (`mach64.c`, `ct.c`, `neomagic.c`) against models of their blitters: offsets, pitches, directions of overlapping copies, the source key; their hardware cursors' images and registers |
+| `chiptest` (host) | `tests/host/chiptest.c` | the chip files no emulator in CI has (`mach64.c`, `ct.c`, `neomagic.c`) against models of their blitters: offsets, pitches, directions of overlapping copies, the source key; their hardware cursors' images and registers; their video overlays' registers |
 
 `interactive.img` is the same floppy for people: without `/T`, the DOS
 tests one by one, then
@@ -307,7 +307,7 @@ DOS environment variables the system reads (`SET NAME=value` before
 | `W98RW_W16TRACE=1` | GDI32, W16HOST | logs the 16-bit driver's calls |
 | `W98RW_SOUND=sb\|wss\|ac97\|spk\|none`, `W98RW_WSS=A530 I5 D1`, `W98RW_AC97=48`, `W98RW_MIDI=mpu`, `W98RW_FM=0\|2`, `W98RW_PCSPK=0\|40-149`, `W98RW_PCSPKTAP=n` | WINMM | sound driver choice and settings ([TESTING.md](TESTING.md#sound-in-win32-programs-winmm)) |
 | `W98RW_DDCPU=486\|pentium\|mmx`, `W98RW_DDTRACE=1`, `W98RW_DDOVERLAY=soft` | DDRAW | blitter choice (`mmx`: no SSE); call log; overlays drawn by the CPU for the tests ([directx/ddraw.md](directx/ddraw.md)) |
-| `W98RW_ACCEL=0\|compat`, `W98RW_DDHAL=0` | GDI32, DDRAW | no chip driver at all, the older Cirrus chips' subset; DirectDraw without the chip driver ([directx/hal.md](directx/hal.md)) |
+| `W98RW_ACCEL=0\|compat`, `W98RW_DDHAL=0`, `W98RW_HWCURSOR=0`, `W98RW_OVERLAY=0` | GDI32, DDRAW | no chip driver at all, the older Cirrus chips' subset; DirectDraw without the chip driver; no hardware cursor; no chip overlay ([directx/hal.md](directx/hal.md)) |
 | `W98RW_MODEX=1` | GDI32 | VGA Mode X in place of VBE modes of 320x240, 320x400, 360x240, 360x480 at 8 bpp |
 | `W98RW_D3DSPAN=generic`, `W98RW_D3DCPU=486\|pentium`, `W98RW_D3DHAL=1`, `W98RW_D3DTRACE=1` | D3DIM, D3D8, D3D9 | rasterizer choice and log ([directx/d3d.md](directx/d3d.md)) |
 | `W98RW_D3DRMTRACE=1\|2` | D3DRM, D3DXOF | Wine's messages: 1 FIXME/WARN/ERR, 2 TRACE as well ([directx/d3drm.md](directx/d3drm.md)) |

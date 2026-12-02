@@ -63,6 +63,7 @@ typedef void (WINAPI *W98RW_DISPUPDATE)(const RECT *);
  * except sync, so the CPU must call sync before it touches the card's
  * memory. */
 #define W98RW_ACCEL_SRCKEY 1    /* copy: leave the destination where the source is key */
+struct w98rw_ovl;
 struct w98rw_accel {
     DWORD size;
     char name[40];              /* the chip, for logs and GetDeviceIdentifier */
@@ -76,6 +77,29 @@ struct w98rw_accel {
                         DWORD flags, DWORD key);
     BOOL (WINAPI *busy)(void);
     void (WINAPI *sync)(void);
+    /* the chip's video overlay, NULL without one (overlay below) */
+    BOOL (WINAPI *overlay)(const struct w98rw_ovl *o);
+    DWORD ovl_fourcc[2], ovl_nfourcc;   /* the formats it shows */
+    DWORD ovl_min_stretch, ovl_max_stretch;     /* screen pixels per 1000 source pixels */
+    DWORD ovl_max_w;                    /* the widest source, pixels */
+    DWORD ovl_align;                    /* of the source's offset and pitch, bytes */
+    DWORD ovl_nokey;                    /* TRUE: it can show without a colour key */
+};
+/* overlay(o) shows a YUV 4:2:2 picture from the card's memory scaled onto
+ * the screen (o NULL: hides it); what the chip shows, inside the screen,
+ * already clipped by the caller. FALSE: the chip cannot show it so (the
+ * mode, the size). */
+#define W98RW_OVL_KEY 1         /* only where the screen has the colour key */
+#define W98RW_FOURCC_YUY2 0x32595559u
+#define W98RW_FOURCC_UYVY 0x59565955u
+struct w98rw_ovl {
+    DWORD off, pitch;           /* the first source pixel shown (an even one), bytes a row */
+    DWORD fourcc;
+    int sw, sh;                 /* the source pixels shown */
+    int dx, dy, dw, dh;         /* the screen rectangle they cover */
+    DWORD hscale, vscale;       /* source pixels per screen pixel, 16.16 */
+    DWORD flags, key;           /* W98RW_OVL_KEY; the key as a screen pixel */
+    int bpp;                    /* the screen's bits a pixel */
 };
 /* GDI32 export: const struct w98rw_accel *W98RW_DispAccel(void), NULL
  * when there is no chip driver (or a Windows 98 display driver has the
