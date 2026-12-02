@@ -260,6 +260,41 @@ into the screen instead of handing it to the host's window), and
 every pixel of the 32x32 square. QEMU never draws a chip's cursor into
 the video memory, so the screenshot is the only place to see it.
 
+## Video overlays
+
+Where the chip has a video overlay (`ovl_set` in `struct accel_ops`;
+`overlay` and the `ovl_*` limits in `struct w98rw_accel`), DirectDraw's
+overlay surfaces ([ddraw.md](ddraw.md#overlays)) are shown by it: a
+YUY2 or UYVY picture in the card's memory, scaled by the chip onto the
+screen where the screen has the colour key, without touching the
+screen's pixels. DDRAW's chip driver (`hal.c`) clips the overlay to the
+screen (which part of the source stays visible, the scale as source
+pixels per screen pixel in 16.16) and GDI32 checks that the picture lies
+in the card's memory and within the chip's limits before the chip file
+writes the registers. One overlay at a time; it is hidden when its
+surface goes, on a mode change and when the program ends.
+`W98RW_OVERLAY=0` turns the chips' overlays off.
+
+| Chip | Formats | Scaling | Registers |
+|---|---|---|---|
+| ATI Mach64 (Rage Pro, Rage Mobility) | YUY2, UYVY; 720 pixels wide (768 on the Rage Pro and LT Pro) | 2:1 down to 16:1 up | the scaler in register block 1: `OVERLAY_Y_X_START/END`, `OVERLAY_SCALE_INC` (4.12, x shifted by the PLL's `ECP_DIV`), `SCALER_BUF0_OFFSET`, `SCALER_BUF_PITCH`, `VIDEO_FORMAT`, `OVERLAY_KEY_CNTL` (with or without the key), the filter coefficients the free drivers use |
+| NeoMagic (NM2200 and later) | YUY2; 1024 pixels wide | up only, to 16:1 | GRB0-GRC7 (graphics controller): the window, offset, pitch, 4.12 scales, the key as red, green and blue; always through the key, at 15 bpp and more, not on a stretched panel |
+| C&T HiQV (65550, 69000) | YUY2; 1024 pixels wide | up only, to 8:1 (the zoom in 1/256, 1/64 on the first 65550s) | the multimedia engine's MR registers (3D2h/3D3h) with XRD0 bit 4: buffer addresses, line length, the window counted from the panel's or CRTC's "skew" (FR20-FR36 or CR00-CR11), zoom, the key and its ignored low bits; always through the key |
+| ATI Radeon (R100, RV100, RV200, M6, M7) | YUY2, UYVY; 1528 pixels wide | 4:1 down (pixels skipped by `OV0_STEP_BY` past 2:1) to 16:1 up | the overlay scaler OV0 (`OV0_Y_X_START/END` with x + 8, `OV0_H_INC` 4.12 shifted by the PLL's ECP divider, `OV0_V_INC` 12.20, `OV0_VID_BUF*_BASE_ADRS` from `OV0_BASE_ADDR`, the first pixel within 16 bytes in `OV0_P1/P2/P3_X_START_END`, `OV0_GRAPHICS_KEY_CLR_LOW/HIGH`, `OV0_KEY_CNTL` with or without the key), locked by `OV0_REG_LOAD_CNTL` while written; set up once with X.org's YUV matrix, gamma 1.0 and its shrinking filter (every tenth row of its table). Only when the registers hold what is written: QEMU's `ati-vga` has no overlay |
+| Cirrus Logic | not yet | | |
+
+The registers come from the X.org drivers' Xv code (`atimach64xv.c`,
+`neo_video.c`, `ct_video.c` with the skew from `ct_driver.c`, and
+`radeon_video.c` of xf86-video-ati 6.14, whose later versions dropped
+it) as descriptions of the hardware. No emulator has these
+overlays: `chiptest` shows random pictures, places and scales through
+the chip files and reads them back from the modelled registers; in CI
+DirectDraw's side runs on the CPU's stand-in (`W98RW_DDOVERLAY=soft`,
+OVLTEST on `video.img`). What only the laptops can tell: whether the
+picture is where it should be on the panel (a mode smaller than a C&T
+panel and centred on it would need the centring added; the NeoMagic
+refuses stretched panels), and the colours.
+
 ## Kernel services
 
 A chip driver runs in ring 3 and asks the kernel (`kernel/kdrv.c`, the
@@ -287,8 +322,7 @@ and 4 KiB copied by its DMA engine into the device and back).
 
 ## Not yet
 
-- Overlays (YUY2/UYVY) on the chips: DirectDraw's side is done
-  ([ddraw.md](ddraw.md#overlays)).
+- Video overlays on the Cirrus chips.
 - Cursors other than the arrow (USER32's `SetCursor` shapes).
 - Text through the blitter's colour expansion for GDI.
 - 3D: the Rage Pro / Rage Mobility M1 and the Radeon M6 as Direct3D

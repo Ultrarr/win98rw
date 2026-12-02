@@ -13,6 +13,12 @@
  * A blit waits for the one before it (the chips have no queue), so
  * DDERR_WASSTILLDRAWING comes only from GetBltStatus.
  *
+ * When the chip has a video overlay (w98rw_accel's overlay), this driver
+ * shows DirectDraw's overlay surfaces with it: UpdateOverlay and
+ * SetOverlayPosition clip the overlay to the screen (the part of the
+ * source that stays visible, how much each screen pixel advances in it)
+ * and hand that to GDI32.
+ *
  * Not used with HKLM\Software\Microsoft\DirectDraw EmulationOnly = 1 (as
  * on Windows 98) or W98RW_DDHAL=0.
  *
@@ -108,6 +114,110 @@ static DWORD PASCAL chip_BltStatus(LPDDHAL_GETBLTSTATUSDATA d)
     return DDHAL_DRIVER_HANDLED;
 }
 
+/* ------------------------------------------------------------ overlay */
+
+static void ovl_rect(LPDDHAL_UPDATEOVERLAYDATA d, struct w98rw_ovl *o, DWORD *rv)
+{
+    struct surface *s = of(d->lpDDSrcSurface);
+    DWORD off;
+    RECTL sr = d->rSrc, dr = d->rDest;
+    int sw = sr.right - sr.left, sh = sr.bottom - sr.top, dw = dr.right - dr.left, dh = dr.bottom - dr.top;
+    *rv = DDERR_INVALIDPARAMS;
+    if (!vram_off(d->lpDDSrcSurface, &off) || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0)
+        return;
+    memset(o, 0, sizeof *o);
+    o->hscale = (DWORD)(((u64)sw << 16) / (DWORD)dw);
+    o->vscale = (DWORD)(((u64)sh << 16) / (DWORD)dh);
+    /* the visible part of the screen rectangle, and of the source */
+    LONG x0 = dr.left > 0 ? dr.left : 0, y0 = dr.top > 0 ? dr.top : 0;
+    LONG x1 = dr.right < disp.w ? dr.right : disp.w, y1 = dr.bottom < disp.h ? dr.bottom : disp.h;
+    *rv = DD_OK;
+    if (x0 >= x1 || y0 >= y1)
+        return;                         /* off the screen: o->dw 0, hidden */
+    int skx = (int)(((u64)(DWORD)(x0 - dr.left) * o->hscale) >> 16) & ~1;
+    int sky = (int)(((u64)(DWORD)(y0 - dr.top) * o->vscale) >> 16);
+    int vw = (int)(((u64)(DWORD)(x1 - x0) * o->hscale + 0xFFFF) >> 16);
+    int vh = (int)(((u64)(DWORD)(y1 - y0) * o->vscale + 0xFFFF) >> 16);
+    if (vw > sw - skx) vw = sw - skx;
+    if (vh > sh - sky) vh = sh - sky;
+    LONG pitch = d->lpDDSrcSurface->lpGbl->lPitch;
+    o->off = off + (DWORD)(sr.top + sky) * (DWORD)pitch + (DWORD)((sr.left + skx) & ~1) * 2;
+    if (acc->ovl_align)
+        o->off &= ~(acc->ovl_align - 1);
+    o->pitch = (DWORD)pitch;
+    o->fourcc = s->desc.ddpfPixelFormat.dwFourCC;
+    o->sw = vw > 0 ? vw : 1;
+    o->sh = vh > 0 ? vh : 1;
+    o->dx = x0; o->dy = y0; o->dw = x1 - x0; o->dh = y1 - y0;
+    if (d->dwFlags & DDOVER_KEYDESTOVERRIDE) {
+        o->flags = W98RW_OVL_KEY;
+        o->key = d->overlayFX.dckDestColorkey.dwColorSpaceLowValue;
+    } else if ((d->dwFlags & DDOVER_KEYDEST) && d->lpDDDestSurface) {
+        o->flags = W98RW_OVL_KEY;
+        o->key = of(d->lpDDDestSurface)->desc.ddckCKDestOverlay.dwColorSpaceLowValue;
+    }
+    o->bpp = disp.bpp == 16 && disp.gmask == 0x3E0 ? 15 : disp.bpp;
+}
+
+static DWORD PASCAL chip_UpdateOverlay(LPDDHAL_UPDATEOVERLAYDATA d)
+{
+    struct w98rw_ovl o;
+    d->ddRVal = DD_OK;
+    if (d->dwFlags & DDOVER_HIDE) {
+        acc->overlay(NULL);
+        return DDHAL_DRIVER_HANDLED;
+    }
+    DWORD rv;
+    ovl_rect(d, &o, &rv);
+    if (FAILED(rv))
+        d->ddRVal = rv;
+    else if (!o.dw)
+        acc->overlay(NULL);
+    else if (!acc->overlay(&o))
+        d->ddRVal = DDERR_UNSUPPORTED;
+    return DDHAL_DRIVER_HANDLED;
+}
+
+/* the front end moved rcOverlayDest already: the same as UpdateOverlay */
+static DWORD PASCAL chip_SetOverlayPosition(LPDDHAL_SETOVERLAYPOSITIONDATA p)
+{
+    struct surface *s = of(p->lpDDSrcSurface);
+    DDHAL_UPDATEOVERLAYDATA u;
+    memset(&u, 0, sizeof u);
+    u.lpDD = p->lpDD;
+    u.lpDDDestSurface = p->lpDDDestSurface;
+    u.lpDDSrcSurface = p->lpDDSrcSurface;
+    u.rDest.left = s->lcl.rcOverlayDest.left; u.rDest.top = s->lcl.rcOverlayDest.top;
+    u.rDest.right = s->lcl.rcOverlayDest.right; u.rDest.bottom = s->lcl.rcOverlayDest.bottom;
+    u.rSrc.left = s->lcl.rcOverlaySrc.left; u.rSrc.top = s->lcl.rcOverlaySrc.top;
+    u.rSrc.right = s->lcl.rcOverlaySrc.right; u.rSrc.bottom = s->lcl.rcOverlaySrc.bottom;
+    u.dwFlags = s->ovl_flags;
+    u.overlayFX = s->ovl_fx;
+    chip_UpdateOverlay(&u);
+    p->ddRVal = u.ddRVal;
+    return DDHAL_DRIVER_HANDLED;
+}
+
+static void overlay_caps(void)
+{
+    DDCORECAPS *c = &chip.caps;
+    c->dwCaps |= DDCAPS_OVERLAY | DDCAPS_OVERLAYFOURCC | DDCAPS_OVERLAYSTRETCH | DDCAPS_ALIGNSTRIDE;
+    c->dwCKeyCaps |= DDCKEYCAPS_DESTOVERLAY | DDCKEYCAPS_DESTOVERLAYONEACTIVE;
+    c->dwFXCaps |= DDFXCAPS_OVERLAYSTRETCHX | DDFXCAPS_OVERLAYSTRETCHY;
+    if (acc->ovl_min_stretch < 1000)
+        c->dwFXCaps |= DDFXCAPS_OVERLAYSHRINKX | DDFXCAPS_OVERLAYSHRINKY;
+    c->ddsCaps.dwCaps |= DDSCAPS_OVERLAY;
+    c->dwMaxVisibleOverlays = 1;
+    c->dwNumFourCCCodes = acc->ovl_nfourcc;
+    c->dwMinOverlayStretch = acc->ovl_min_stretch;
+    c->dwMaxOverlayStretch = acc->ovl_max_stretch;
+    c->dwAlignStrideAlign = acc->ovl_align;
+    chip.fourcc = acc->ovl_fourcc;
+    chip.nfourcc = acc->ovl_nfourcc;
+    chip.surf.UpdateOverlay = chip_UpdateOverlay;
+    chip.surf.SetOverlayPosition = chip_SetOverlayPosition;
+}
+
 static int emulation_only(void)
 {
     char v[8];
@@ -151,6 +261,8 @@ void hal_init(void)
     chip.surf.Lock = chip_Lock;
     chip.surf.Flip = chip_Flip;
     chip.surf.GetBltStatus = chip_BltStatus;
+    if (a->overlay)
+        overlay_caps();
     ddrv = &chip;
     dbgout("ddraw: chip driver for %s\n", a->name);
 }

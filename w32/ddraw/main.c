@@ -264,6 +264,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
     } else if (why == DLL_PROCESS_DETACH) {
         /* a program that ends without releasing gets the desktop back */
         DD_LOCK();
+        ovl_hide_all();                 /* and no overlay of its left on the screen */
         for (struct ddraw *d = all_dd; d; d = d->next)
             dd_restore_mode(d);
         if (hal_name())

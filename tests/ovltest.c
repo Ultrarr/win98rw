@@ -9,7 +9,9 @@
  * with the CPU, so the test also reads back what the overlay put on the
  * screen there. Without overlays (the HEL) it checks that creating one
  * gives DDERR_NOOVERLAYHW. Imports only DDRAW, USER32, GDI32 and KERNEL32;
- * on Windows 98 it writes OVLTEST.LOG. "OVLTEST /T" is the same test.
+ * on Windows 98 it writes OVLTEST.LOG. Without /T it also shows an overlay
+ * for a few seconds, moving over the screen (red and white halves through a
+ * magenta key, a black frame around it), to look at on the laptops.
  * The exit code is the failed check, 0 = pass.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
@@ -23,7 +25,8 @@ void *memcpy(void *d, const void *s, size_t n) { char *p = d; const char *q = s;
 #define YUY2 MAKEFOURCC('Y', 'U', 'Y', '2')
 #define UYVY MAKEFOURCC('U', 'Y', 'V', 'Y')
 
-static int on_w98rw, soft;
+static int on_w98rw, soft, test_mode, has_uyvy;
+static DDCAPS caps;
 static HANDLE logf = INVALID_HANDLE_VALUE;
 static HWND win;
 
@@ -201,7 +204,8 @@ static void t_overlays(IDirectDraw *dd)
     HR(IDirectDrawSurface_UpdateOverlay(primary, NULL, primary, &dr, DDOVER_SHOW, NULL), DDERR_NOTAOVERLAYSURFACE);
     HR(IDirectDrawSurface_UpdateOverlay(o, NULL, back, &dr, DDOVER_SHOW, NULL), DDERR_INVALIDSURFACETYPE);
     RECT wide = { 0, 0, 600, 32 };      /* 64 to 600: more than the driver stretches */
-    HR(IDirectDrawSurface_UpdateOverlay(o, NULL, primary, &wide, DDOVER_SHOW, NULL), DDERR_INVALIDPARAMS);
+    if (caps.dwMaxOverlayStretch < 9375)
+        HR(IDirectDrawSurface_UpdateOverlay(o, NULL, primary, &wide, DDOVER_SHOW, NULL), DDERR_INVALIDPARAMS);
     RECT bad = { 0, 0, 65, 32 };
     HR(IDirectDrawSurface_UpdateOverlay(o, &bad, primary, &dr, DDOVER_SHOW, NULL), DDERR_INVALIDRECT);
 
@@ -234,8 +238,8 @@ static void t_overlays(IDirectDraw *dd)
 
     /* one visible overlay: a UYVY one shows after the first is hidden,
      * with the key given in UpdateOverlay */
-    HR(mk_overlay(dd, 32, 16, UYVY, DDSCAPS_OVERLAY, 0, &u), DD_OK);
-    paint(u, 32, 16, 1, RED, RED);
+    HR(mk_overlay(dd, 32, 16, has_uyvy ? UYVY : YUY2, DDSCAPS_OVERLAY, 0, &u), DD_OK);
+    paint(u, 32, 16, has_uyvy, RED, RED);
     RECT ur = { 320, 100, 384, 132 };
     DDOVERLAYFX fx;
     memset(&fx, 0, sizeof fx);
@@ -261,6 +265,16 @@ static void t_overlays(IDirectDraw *dd)
     HR(IDirectDraw_GetCaps(dd, &c, NULL), DD_OK);
     CHECK(c.dwCurrVisibleOverlays == 0, "%u visible overlays after Release", (unsigned)c.dwCurrVisibleOverlays);
     HR(IDirectDrawSurface_UpdateOverlay(o, NULL, primary, &dr, DDOVER_SHOW | DDOVER_KEYDEST, NULL), DD_OK);
+    if (!test_mode) {
+        /* to look at: the key everywhere but a frame, the overlay moving */
+        paint(o, 64, 32, 0, RED, WHITE);
+        fill(primary, 0, 0, 640, 480, 0);
+        fill(primary, 16, 16, 624, 464, KEY);
+        for (int i = 0; i < 100; i++) {
+            HR(IDirectDrawSurface_SetOverlayPosition(o, 4 * i, 2 * i), DD_OK);
+            Sleep(50);
+        }
+    }
     IDirectDrawSurface_Release(back);
     CHECK(IDirectDrawSurface_Release(o) == 0, "YUY2 overlay still referenced");
 }
@@ -269,6 +283,9 @@ void __stdcall start(void)
 {
     on_w98rw = GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_Yield") != NULL;
     char v[8];
+    for (const char *p = GetCommandLineA(); *p; p++)
+        if (p[0] == '/' && (p[1] == 'T' || p[1] == 't'))
+            test_mode = 1;
     soft = GetEnvironmentVariableA("W98RW_DDOVERLAY", v, sizeof v) && !lstrcmpiA(v, "soft");
     if (!on_w98rw)
         logf = CreateFileA("OVLTEST.LOG", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
@@ -288,11 +305,12 @@ void __stdcall start(void)
     memset(&c, 0, sizeof c);
     c.dwSize = sizeof c;
     HR(IDirectDraw_GetCaps(dd, &c, NULL), DD_OK);
+    caps = c;
     DWORD n = 0, codes[8];
     HR(IDirectDraw_GetFourCCCodes(dd, &n, NULL), DD_OK);
     CHECK(n <= 8, "%u FourCC codes", (unsigned)n);
     HR(IDirectDraw_GetFourCCCodes(dd, &n, codes), DD_OK);
-    int has_yuy2 = 0, has_uyvy = 0;
+    int has_yuy2 = 0;
     for (DWORD i = 0; i < n; i++) {
         has_yuy2 |= codes[i] == YUY2;
         has_uyvy |= codes[i] == UYVY;
@@ -314,8 +332,8 @@ void __stdcall start(void)
     if (!ovl) {
         HR(mk_overlay(dd, 64, 32, YUY2, DDSCAPS_OVERLAY, 0, &s), DDERR_INVALIDPIXELFORMAT);
         HR(mk_overlay(dd, 64, 32, 0, DDSCAPS_OVERLAY, 0, &s), DDERR_NOOVERLAYHW);
-    } else if (has_yuy2 && has_uyvy && c.dwMaxVisibleOverlays == 1 && c.dwMaxOverlayStretch >= 4000 &&
-               c.dwMaxOverlayStretch < 9000 && (c.dwCKeyCaps & DDCKEYCAPS_DESTOVERLAY)) {
+    } else if (has_yuy2 && c.dwMaxVisibleOverlays == 1 && c.dwMaxOverlayStretch >= 4000 &&
+               c.dwMinOverlayStretch <= 1000 && (c.dwCKeyCaps & DDCKEYCAPS_DESTOVERLAY)) {
         CHECK(!soft || d.ddpfPixelFormat.dwRBitMask == 0xF800, "the primary is not 5-6-5: %x",
               (unsigned)d.ddpfPixelFormat.dwRBitMask);
         t_overlays(dd);

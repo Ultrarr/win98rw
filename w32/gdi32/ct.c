@@ -42,6 +42,27 @@
  * the leftmost pixel in bit 7: a Windows cursor as it is. 1 KiB below the
  * end of the memory.
  *
+ * The video overlay of the multimedia engine (X.org's ct_video.c), in the
+ * MR registers (index 3D2h, data 3D3h), XRD0 bit 4 turning the engine on:
+ *   MR1E zoom on (bit 2 across, bit 3 down), MR1F the source format (0
+ *        YUY2) and interpolation (bit 5 across, bit 7 down)
+ *   MR20 bits 2-5 double buffering (off); MR22-MR24 and MR25-MR27 the two
+ *        buffers' addresses (bytes, multiples of 8; both ours the same)
+ *   MR28, MR34 a source line in 8-byte units, less 1
+ *   MR2A-MR2D the first and last columns, MR2E-MR31 rows (11 bits, the
+ *        top three in the low bits of MR2B, 2D, 2F, 31), from where the
+ *        chip counts: the "skew", which comes from the panel's timing
+ *        registers (FR20, FR23, FR31-FR36) on a flat panel and from the
+ *        CRTC's on a monitor
+ *   MR32, MR33 the zoom: source pixels per 256 screen pixels (it only
+ *        enlarges; 40h, not 100h, on the first 65550s, XR04 below 2)
+ *   MR3C bit 0 shown, bits 1-2 through the colour key; MR3D-MR3F the key
+ *        (red, green, blue at the top of each byte; the palette index in
+ *        MR3F at 8 bpp), MR40-MR42 the low bits of each to ignore
+ * Only YUY2, only through the key. FR01 bits 0-1 = 2 (69030: FR02 bit 5)
+ * means a flat panel. A mode smaller than the panel, centred on it, would
+ * need the centring added to the skew: not done.
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
 #pragma GCC optimize("Os")
@@ -59,6 +80,10 @@ static int new_busy;                /* 69000, 69030: BR04 bit 31 */
 static void wr(u32 r, u32 v) { regs[r / 4] = v; }
 static u8 xr(u8 i) { outb_(0x3D6, i); return inb_(0x3D7); }
 static void xr_set(u8 i, u8 v) { outb_(0x3D6, i); outb_(0x3D7, v); }
+static u8 fr(u8 i) { outb_(0x3D0, i); return inb_(0x3D1); }
+static u8 mr(u8 i) { outb_(0x3D2, i); return inb_(0x3D3); }
+static void mr_set(u8 i, u8 v) { outb_(0x3D2, i); outb_(0x3D3, v); }
+static u8 cr(u8 i) { outb_(0x3D4, i); return inb_(0x3D5); }
 
 static int t_busy(void)
 {
@@ -152,6 +177,97 @@ static int t_cur_set(int x, int y, int show)
     return 1;
 }
 
+/* ---------------------------------------------------------- overlay */
+
+static int is_69030, zoom_max;
+
+/* where the overlay's (0, 0) is in the chip's counting */
+static void skew(int *x, int *y)
+{
+    int lcd = is_69030 ? (fr(0x00) & 0x20) && (fr(0x02) & 0x20) : (fr(0x01) & 3) == 2;
+    if (lcd) {
+        *x = ((fr(0x23) - fr(0x20) + 3) << 3) - 1;
+        *y = fr(0x33) + ((fr(0x36) & 0x0F) << 8) - (fr(0x31) & 0xF0) - (fr(0x32) & 0x0F) - ((fr(0x35) & 0xF0) << 4);
+    } else {
+        u8 ov = cr(0x07);
+        int htotal = (cr(0x00) + 5) * 8, hblank = (cr(0x02) + 1) * 8;
+        int vtotal = (cr(0x06) | (ov & 1) << 8 | (ov & 0x20) << 4) + 2;
+        int vs = cr(0x10) | (ov & 4) << 6 | (ov & 0x80) << 2, vse = (vs & ~0xF) | (cr(0x11) & 0xF);
+        if (vse < vs)
+            vse += 16;
+        *x = htotal - hblank - 9;
+        *y = vtotal - vse - 1;
+    }
+}
+
+static void edge(u8 lo, int v)
+{
+    mr_set(lo, (u8)v);
+    mr_set((u8)(lo + 1), (u8)((mr((u8)(lo + 1)) & 0xF8) | (v >> 8 & 7)));
+}
+
+static int t_ovl_set(const struct w98rw_ovl *o)
+{
+    if (!o) {
+        mr_set(0x3C, mr(0x3C) & 0xFE);
+        xr_set(0xD0, xr(0xD0) & 0x0F);
+        return 1;
+    }
+    if (o->fourcc != W98RW_FOURCC_YUY2 || o->hscale > 0x10000 || o->vscale > 0x10000 || o->pitch > 2048)
+        return 0;
+    int sx, sy;
+    skew(&sx, &sy);
+    xr_set(0xD0, xr(0xD0) | 0x10);
+    u8 m1e = mr(0x1E) & 0xE0, m1f = mr(0x1F) & 0x14;
+    for (u8 i = 0x22; i <= 0x25; i += 3) {
+        mr_set(i, (u8)(o->off & 0xF8));
+        mr_set((u8)(i + 1), (u8)(o->off >> 8));
+        mr_set((u8)(i + 2), (u8)(o->off >> 16));
+    }
+    mr_set(0x20, mr(0x20) & 0xC3);
+    mr_set(0x28, (u8)(o->pitch / 8 - 1));
+    mr_set(0x34, (u8)(o->pitch / 8 - 1));
+    edge(0x2A, sx + o->dx);
+    edge(0x2C, sx + o->dx + o->dw - 1);
+    edge(0x2E, sy + o->dy);
+    edge(0x30, sy + o->dy + o->dh - 1);
+    if (o->hscale < 0x10000) {
+        m1f |= 0x20;
+        m1e |= 0x04;
+        mr_set(0x32, (u8)((u32)zoom_max * o->hscale >> 16));
+    }
+    if (o->vscale < 0x10000) {
+        m1f |= 0x80;
+        m1e |= 0x08;
+        mr_set(0x33, (u8)((256 * o->vscale >> 16) & 0xFC));
+    }
+    mr_set(0x1F, m1f);
+    mr_set(0x1E, m1e);
+    u32 k = o->key;
+    if (o->bpp == 8) {
+        static const u8 m[6] = { 0, 0, 0, 0xFF, 0xFF, 0 };
+        for (int i = 0; i < 6; i++)
+            mr_set((u8)(0x3D + i), i == 2 ? (u8)k : m[i]);
+    } else if (o->bpp == 15 || o->bpp == 16) {
+        int g6 = o->bpp == 16;
+        mr_set(0x3D, (u8)((k >> (g6 ? 11 : 10) & 0x1F) << 3));
+        mr_set(0x3E, (u8)(g6 ? (k >> 5 & 0x3F) << 2 : (k >> 5 & 0x1F) << 3));
+        mr_set(0x3F, (u8)((k & 0x1F) << 3));
+        mr_set(0x40, 0x07);
+        mr_set(0x41, g6 ? 0x03 : 0x07);
+        mr_set(0x42, 0x07);
+    } else {
+        mr_set(0x3D, (u8)(k >> 16));
+        mr_set(0x3E, (u8)(k >> 8));
+        mr_set(0x3F, (u8)k);
+        mr_set(0x40, 0);
+        mr_set(0x41, 0);
+        mr_set(0x42, 0);
+    }
+    mr_set(0x3C, mr(0x3C) | 0x07);
+    return 1;
+}
+
 int ct_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o)
 {
     if (p->vendor != 0x102C)
@@ -187,6 +303,15 @@ int ct_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o
     o->cur_off = cur_at;
     o->cur_load = t_cur_load;
     o->cur_set = t_cur_set;
+    is_69030 = p->device == 0x0C30;
+    zoom_max = p->device == 0x00E0 && xr(0x04) < 2 ? 0x40 : 0x100;
+    a->ovl_fourcc[0] = W98RW_FOURCC_YUY2;
+    a->ovl_nfourcc = 1;
+    a->ovl_min_stretch = 1000;
+    a->ovl_max_stretch = 8000;
+    a->ovl_max_w = 1024;
+    a->ovl_align = 16;
+    o->ovl_set = t_ovl_set;
     o->fill = t_fill;
     o->copy = t_copy;
     o->busy = t_busy;

@@ -326,6 +326,8 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
                 return DDERR_NOOVERLAYHW;
             if (caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_TEXTURE | DDSCAPS_MIPMAP | DDSCAPS_3DDEVICE | DDSCAPS_ZBUFFER))
                 return DDERR_INVALIDCAPS;
+            if (!(pf.dwFlags & DDPF_FOURCC))
+                return DDERR_INVALIDPIXELFORMAT;    /* our drivers' overlays are YUV only */
             caps |= DDSCAPS_VIDEOMEMORY;
         }
     }
@@ -382,7 +384,8 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         root->lcl.dwFlags |= DDRAWISURF_PARTOFPRIMARYCHAIN;
         hr = DD_OK;
     } else {
-        set_geometry(root, w, h, &pf, 0);
+        /* overlays: rows on 16 bytes, as the chips' scalers want */
+        set_geometry(root, w, h, &pf, (caps & DDSCAPS_OVERLAY) ? (LONG)((w * 2 + 15) & ~15u) : 0);
         hr = mem_place(root, (caps & DDSCAPS_VIDEOMEMORY) != 0, 0);
     }
     if (FAILED(hr)) {

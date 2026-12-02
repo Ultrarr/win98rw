@@ -88,6 +88,10 @@ struct accel_ops {
     u32 cur_off;
     void (*cur_load)(u8 *img, const u8 *andm, const u8 *xorm);
     int (*cur_set)(int x, int y, int show);
+    /* optional, the video overlay: shows o (accel.c checked that it is in
+     * the card's memory and inside the chip's limits it set in the
+     * w98rw_accel), NULL hides it; 0 if it cannot show it in this mode */
+    int (*ovl_set)(const struct w98rw_ovl *o);
 };
 int cirrus_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
 int radeon_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);

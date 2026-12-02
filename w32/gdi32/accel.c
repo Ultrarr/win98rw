@@ -158,6 +158,26 @@ static BOOL WINAPI a_busy(void)
     return b;
 }
 
+/* the overlay: the picture must be inside the memory DirectDraw has */
+static BOOL WINAPI a_overlay(const struct w98rw_ovl *o)
+{
+    if (o) {
+        if (o->sw <= 0 || o->sh <= 0 || o->dw <= 0 || o->dh <= 0 || o->dx < 0 || o->dy < 0 ||
+            (DWORD)o->sw > acc.ovl_max_w || o->pitch < (DWORD)o->sw * 2 || (o->off & 1) ||
+            (acc.ovl_align && ((o->off | o->pitch) & (acc.ovl_align - 1))) ||
+            (!(o->flags & W98RW_OVL_KEY) && !acc.ovl_nokey))
+            return FALSE;
+        u64 end = (u64)o->off + (u64)(o->sh - 1) * o->pitch + (u64)o->sw * 2;
+        u32 mem = vbe_vram_bytes() < VBE_MAP_MAX ? vbe_vram_bytes() : VBE_MAP_MAX;
+        if (end > mem)
+            return FALSE;
+    }
+    lock();
+    BOOL ok = ops.ovl_set(o);
+    unlock();
+    return ok;
+}
+
 /* bounded: a chip that hangs must not hang the system (the CPU then
  * draws over whatever the blitter left) */
 static void WINAPI a_sync(void)
@@ -278,6 +298,9 @@ static void probe(void)
     acc.copy = a_copy;
     acc.busy = a_busy;
     acc.sync = a_sync;
+    if (ops.ovl_set && acc.ovl_nfourcc && acc.ovl_max_w &&
+        !(GetEnvironmentVariableA("W98RW_OVERLAY", v, sizeof v) && v[0] == '0'))
+        acc.overlay = a_overlay;
     accel_on = 1;
     dbgout("gdi: accelerator %s (%04x:%04x), %u KiB at %x\n", acc.name, p.vendor, p.device,
            acc.vram_size >> 10, m.phys);
