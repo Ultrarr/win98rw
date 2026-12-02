@@ -167,7 +167,7 @@ in CI (with 24 bpp), 16/24/32 bpp GDI desktops with
 `ChangeDisplaySettings`, Mode X, Alt+Tab out of exclusive mode, one lock
 over all entry points, a first speed comparison with the reference image
 ([ddraw.md](ddraw.md#against-windows-98)). Left: Wine's tests, overlays,
-the cost per call and per flip, SSE speed on the laptops.
+the cost per flip and per call into the chip, SSE speed on the laptops.
 
 The largest single win: almost every Windows game of 1996 to 2000 needs
 DirectDraw, and most 2D games need nothing else from video.

@@ -739,6 +739,29 @@ static void t_vram(IDirectDraw *dd, int bytes)
                 bad = y * W + x;
         }
     CHECK(bad < 0, "keyed copy into video memory, %d bytes a pixel: pixel %d", bytes, bad);
+    /* 64 pixels wide (whole 32-byte blocks): rows kept, transparent, and
+     * mixed runs of 8 pixels */
+#define T_VRAM_KEY(x, y) ((y) == 1 || ((y) >= 2 && ((x) / 8 + (y)) % 4 == 1) || \
+                          ((y) >= 2 && ((x) / 8 + (y)) % 4 == 2 && (x) % 3 == 1))
+    p = lock(a, &pitch);
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < 64; x++) {
+            DWORD v = T_VRAM_KEY(x, y) ? keyv : (DWORD)(x + y * 5 + 0x40) & 0xFF;
+            BYTE *q = p + y * pitch + x * bytes;
+            if (bytes == 1) *q = (BYTE)v; else if (bytes == 2) *(WORD *)q = (WORD)v; else *(DWORD *)q = v;
+        }
+    unlock(a);
+    fill(b, NULL, fillv);
+    RECT sr64 = { 0, 0, 64, H };
+    HR(IDirectDrawSurface_BltFast(b, 5, 0, a, &sr64, DDBLTFAST_SRCCOLORKEY | DDBLTFAST_WAIT), DD_OK);
+    for (int y = 0; y < H && bad < 0; y++)
+        for (int x = 0; x < 72 && bad < 0; x++) {
+            int sx = x - 5;
+            DWORD want = sx < 0 || sx >= 64 || T_VRAM_KEY(sx, y) ? fillv : (DWORD)(sx + y * 5 + 0x40) & 0xFF;
+            if (px(b, x, y, bytes) != want)
+                bad = y * W + x;
+        }
+    CHECK(bad < 0, "keyed blocks into video memory, %d bytes a pixel: pixel %d", bytes, bad);
     HR(IDirectDrawSurface_BltFast(b, 1, 0, a, &sr, DDBLTFAST_WAIT), DD_OK);
     CHECK(px(b, 0, 2, bytes) == fillv && px(b, 2, 2, bytes) == keyv && px(b, W - 4, 3, bytes) == (DWORD)((W - 5 + 21 + 0x40) & 0xFF),
           "copy into video memory, %d bytes a pixel", bytes);
