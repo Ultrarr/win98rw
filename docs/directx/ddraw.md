@@ -180,8 +180,8 @@ A managed texture (`DDSCAPS2_TEXTUREMANAGE` or `D3DTEXTUREMANAGE`) must
 be a texture and must not ask for system or video memory
 (`DDERR_INVALIDCAPS` otherwise, as Wine does); it is placed in system
 memory. `SetPriority`/`SetLOD` work only on managed textures
-(`DDERR_INVALIDOBJECT` otherwise) and are read by Direct3D through
-`W98RW_DDSurfaceManaged` (a mipmap sublevel answers with its top level's
+(`DDERR_INVALIDPARAMS` otherwise, as on Windows 98) and are read by
+Direct3D through `W98RW_DDSurfaceManaged` (a mipmap sublevel answers with its top level's
 values).
 
 ## Not yet

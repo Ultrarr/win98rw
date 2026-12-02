@@ -1585,12 +1585,13 @@ static HRESULT WINAPI s_ChangeUniquenessValue(void *This)
     return DD_OK;
 }
 
+/* Priority and LOD belong to managed textures; Windows 98 answers DDERR_INVALIDPARAMS for other surfaces */
 static HRESULT WINAPI s_SetPriority(void *This, DWORD p)
 {
     DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     if (!(s->desc.ddsCaps.dwCaps2 & (DDSCAPS2_TEXTUREMANAGE | DDSCAPS2_D3DTEXTUREMANAGE)))
-        return DDERR_INVALIDOBJECT;
+        return DDERR_INVALIDPARAMS;
     s->priority = p;
     return DD_OK;
 }
@@ -1602,7 +1603,7 @@ static HRESULT WINAPI s_GetPriority(void *This, DWORD *p)
     if (!p)
         return DDERR_INVALIDPARAMS;
     if (!(s->desc.ddsCaps.dwCaps2 & (DDSCAPS2_TEXTUREMANAGE | DDSCAPS2_D3DTEXTUREMANAGE)))
-        return DDERR_INVALIDOBJECT;
+        return DDERR_INVALIDPARAMS;
     *p = s->priority;
     return DD_OK;
 }
@@ -1612,7 +1613,7 @@ static HRESULT WINAPI s_SetLOD(void *This, DWORD lod)
     DD_LOCK();
     struct surface *s = surf_from(This, NULL);
     if (!(s->desc.ddsCaps.dwCaps2 & (DDSCAPS2_TEXTUREMANAGE | DDSCAPS2_D3DTEXTUREMANAGE)))
-        return DDERR_INVALIDOBJECT;
+        return DDERR_INVALIDPARAMS;
     s->lod = lod;
     return DD_OK;
 }
@@ -1624,7 +1625,7 @@ static HRESULT WINAPI s_GetLOD(void *This, DWORD *lod)
     if (!lod)
         return DDERR_INVALIDPARAMS;
     if (!(s->desc.ddsCaps.dwCaps2 & (DDSCAPS2_TEXTUREMANAGE | DDSCAPS2_D3DTEXTUREMANAGE)))
-        return DDERR_INVALIDOBJECT;
+        return DDERR_INVALIDPARAMS;
     *lod = s->lod;
     return DD_OK;
 }
