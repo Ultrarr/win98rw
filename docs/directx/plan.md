@@ -127,7 +127,8 @@ Direct3D, DirectSound and DirectInput on Windows 98 or win98rw.
 `SetThreadPriority` and `SetPriorityClass` reach the scheduler (vendor
 API 31Dh): when a quantum ends, the ready thread of the highest priority
 runs, and one that has not run for 2 s goes first once, so a busy
-high-priority thread does not stop the others for good.
+high-priority thread does not stop the others for good. With these,
+DX-1 is done.
 
 - `docs/directx/files.txt`: the file list and versions of the reference
   runtime (directory listing of the reference image), and the registry keys
