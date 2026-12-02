@@ -21,6 +21,14 @@ LayoutFile=layout.inf
 DefaultDestDir=11       ; LDID_SYS
 TestSB.CopyList=11
 
+; not for a device: DRVINST /S DefaultInstall (cfgtest)
+[DefaultInstall]
+AddReg=Section.AddReg
+
+[Section.AddReg]
+HKLM,Software\win98rw\Section,Value,,"default"
+HKCR,CLSID\{B0D5A7E1-3C1F-4E9A-9A1B-77C0E4F1A0FF}\InprocServer32,,,"section.dll"
+
 [TestSB]
 CopyFiles=TestSB.CopyList
 AddReg=TestSB.AddReg, Test.Common

@@ -567,6 +567,54 @@ static void check_playsound(void)
     waveOutClose(h);
 }
 
+/* 0.6 s of 1400 Hz from a .WAV file through MCI waveaudio: played by a
+ * command string that opens the file itself (0.4 s), then opened by
+ * alias, its length in each time format, and played from the middle */
+static void check_mciwave(void)
+{
+    static char wav[44 + 8820 * 2];
+    unsigned n = 8820, ph = 0;
+    DWORD *d = (DWORD *)wav;
+    d[0] = 0x46464952; d[1] = 36 + n * 2; d[2] = 0x45564157;    /* RIFF size WAVE */
+    d[3] = 0x20746D66; d[4] = 16;                               /* "fmt " */
+    fmt((WAVEFORMATEX *)(wav + 20), 22050, 16, 1);
+    d[9] = 0x61746164; d[10] = n * 2;                           /* data */
+    tone(wav + 44, n, 22050, 1400, 16, 1, &ph);
+    HANDLE f = CreateFileA("SNDTEST.WAV", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    DWORD w = 0;
+    CHECK(57, f != INVALID_HANDLE_VALUE && WriteFile(f, wav, sizeof wav, &w, NULL) && w == sizeof wav, "writing a WAV file");
+    CloseHandle(f);
+    char r[64];
+    DWORD t0 = timeGetTime();
+    CHECK(57, mciSendStringA("play SNDTEST.WAV wait", r, sizeof r, NULL) == 0, "MCI play of a WAV file");
+    DWORD t = timeGetTime() - t0;
+    num("MCI play of 0.4 s of wave audio took ms", (long)t);
+    CHECK(57, t >= 350 && t <= 900, "the MCI wave play's timing");
+    CHECK(57, mciGetDeviceIDA("SNDTEST.WAV") == 0, "the device a play opened stays open");
+    CHECK(58, mciSendStringA("open SNDTEST.WAV alias snd", r, sizeof r, NULL) == 0, "MCI open of a WAV file");
+    CHECK(58, mciSendStringA("capability snd device type", r, sizeof r, NULL) == 0 && same(r, "waveaudio"),
+          "the device type");
+    CHECK(58, mciSendStringA("status snd length", r, sizeof r, NULL) == 0 && same(r, "400"), "the length in ms");
+    CHECK(58, mciSendStringA("set snd time format samples", r, sizeof r, NULL) == 0 &&
+              mciSendStringA("status snd length", r, sizeof r, NULL) == 0 && same(r, "8820"), "the length in samples");
+    CHECK(58, mciSendStringA("set snd time format bytes", r, sizeof r, NULL) == 0 &&
+              mciSendStringA("status snd length", r, sizeof r, NULL) == 0 && same(r, "17640"), "the length in bytes");
+    CHECK(59, mciSendStringA("play snd from 8820", r, sizeof r, NULL) == 0 &&
+              mciSendStringA("status snd mode", r, sizeof r, NULL) == 0 && same(r, "playing"), "MCI wave play from");
+    t0 = timeGetTime();
+    while (!same(r, "stopped") && timeGetTime() - t0 < 2000) {
+        Sleep(10);
+        mciSendStringA("status snd mode", r, sizeof r, NULL);
+    }
+    t = timeGetTime() - t0;
+    num("MCI play of 0.2 s of wave audio took ms", (long)t);
+    CHECK(59, same(r, "stopped") && t >= 150 && t <= 600, "MCI wave play from the middle");
+    CHECK(59, mciSendStringA("status snd position", r, sizeof r, NULL) == 0 && same(r, "17640"), "the position at the end");
+    CHECK(59, mciSendStringA("close snd", r, sizeof r, NULL) == 0, "MCI close");
+    DeleteFileA("SNDTEST.WAV");
+    say("SNDTEST: MCI wave audio played\r\n");
+}
+
 static void check_mmio(void)
 {
     HMMIO m = mmioOpenA("SNDTEST.TMP", NULL, MMIO_CREATE | MMIO_WRITE);
@@ -673,6 +721,7 @@ void __stdcall start(void)
         check_play16();
         check_play8();
         check_playsound();
+        check_mciwave();
         if (spk)
             check_speaker();
     }

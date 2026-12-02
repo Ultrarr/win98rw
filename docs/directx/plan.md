@@ -107,7 +107,19 @@ server DLL loaded once per process, `CoFreeUnusedLibraries` with
 process has called `CoInitialize` (one implicit apartment); the last
 `CoUninitialize` frees only the servers that say they can go; there are no
 local (EXE) servers. `COMTEST` with its server `COMTDLL.DLL` checks it in
-CI. The rest of this stage is next.
+CI (from `C:\COM` on the test run's hard disk, with `DSETUP.DLL` and the
+DirectPlay DLLs).
+
+Identity ([files.md](files.md)): the reference image's DirectX files,
+versions and registry keys are recorded there. `w32/directx/DIRECTX.INF`
+(installed by `DRVINST /S DefaultInstall`) gives `Version` 4.09.00.0904
+and `InstalledVersion` (DirectX 9.0c), the component keys and the COM
+classes of DDRAW, DSOUND, DPLAYX and DPNET; every DirectX DLL has a
+version resource with the same number (`w32/lib/dxver.rc`). `DSETUP.DLL`,
+`DPLAYX.DLL`, `DPLAY.DLL` and `DPNET.DLL` are in, without a network.
+`COMTEST` creates DirectDraw, DirectSound, DirectPlay and DirectPlay 8
+objects by CLSID. Next: the Wine test harness, the call logger, thread
+priorities.
 
 - `docs/directx/files.txt`: the file list and versions of the reference
   runtime (directory listing of the reference image), and the registry keys
@@ -230,8 +242,9 @@ as Windows 98 emulates it on `waveIn`: `IDirectSoundCapture`/`8`, capture
 buffers with notifications and `IDirectSoundFullDuplex`; WINMM records
 on all the chips above (full duplex on AC'97 only), and RECTEST in CI
 records a tone fed into QEMU's AC'97. `IKsPropertySet` on the buffers
-answers that there are no property sets. Still to do: MCI `waveaudio`,
-and recording checked on the laptops.
+answers that there are no property sets. MCI `waveaudio` plays .WAV
+files (`mciSendString("play x.wav")`, SNDTEST). Still to do: recording
+checked on the laptops.
 
 ## Stage DX-4: DirectInput and joysticks (M)
 
