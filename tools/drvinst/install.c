@@ -625,3 +625,26 @@ const char *drv_install(struct drv_ctx *c, const struct drv_model *m, const char
         return "cannot write the registry";
     return 0;
 }
+
+/* An install section that is not for a device (DefaultInstall, as
+ * "RUNDLL SETUPX.DLL,InstallHinfSection" runs it on Windows 98): files,
+ * INI lines and registry entries; HKR has no meaning there. */
+const char *drv_install_section(struct drv_ctx *c, const char *section)
+{
+    struct inf_sect *is = inf_section(c->inf, section);
+    if (!is)
+        return "install section not found";
+    if (drv_reg_load(c->windir) < 0)
+        say(c, "Warning: part of the registry could not be read", 0, 0);
+    say(c, "Installing [%s] of %s", section, c->inf->path);
+    each(c, is, "DelFiles", del_files);
+    each(c, is, "RenFiles", ren_files);
+    each(c, is, "CopyFiles", copy_files);
+    each(c, is, "UpdateInis", update_inis);
+    g_hkr = 0;
+    each(c, is, "DelReg", del_reg_cb);
+    each(c, is, "AddReg", add_reg_cb);
+    if (drv_reg_save(c->windir))
+        return "cannot write the registry";
+    return 0;
+}

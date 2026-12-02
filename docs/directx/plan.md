@@ -107,7 +107,19 @@ server DLL loaded once per process, `CoFreeUnusedLibraries` with
 process has called `CoInitialize` (one implicit apartment); the last
 `CoUninitialize` frees only the servers that say they can go; there are no
 local (EXE) servers. `COMTEST` with its server `COMTDLL.DLL` checks it in
-CI. The rest of this stage is next.
+CI (from `C:\COM` on the test run's hard disk, with `DSETUP.DLL` and the
+DirectPlay DLLs).
+
+Identity ([files.md](files.md)): the reference image's DirectX files,
+versions and registry keys are recorded there. `w32/directx/DIRECTX.INF`
+(installed by `DRVINST /S DefaultInstall`) gives `Version` 4.09.00.0904
+and `InstalledVersion` (DirectX 9.0c), the component keys and the COM
+classes of DDRAW, DSOUND, DPLAYX and DPNET; every DirectX DLL has a
+version resource with the same number (`w32/lib/dxver.rc`). `DSETUP.DLL`,
+`DPLAYX.DLL`, `DPLAY.DLL` and `DPNET.DLL` are in, without a network.
+`COMTEST` creates DirectDraw, DirectSound, DirectPlay and DirectPlay 8
+objects by CLSID. Next: the Wine test harness, the call logger, thread
+priorities.
 
 - `docs/directx/files.txt`: the file list and versions of the reference
   runtime (directory listing of the reference image), and the registry keys
@@ -141,11 +153,11 @@ CI. The rest of this stage is next.
 
 **Status:** first part done, see [ddraw.md](ddraw.md): `DDRAW.DLL` with
 all interfaces, VBE and 13h modes, video memory surfaces, page flips,
-HEL blitters for 486/Pentium/MMX, palettes, clippers, gamma, `DXTEST`
-in CI, 16/24/32 bpp GDI desktops with `ChangeDisplaySettings`, Mode X,
-Alt+Tab out of exclusive mode, one lock over all entry points. Left: the
-SSE blitters, 24 bpp checks, Wine's tests, the speed comparison with the
-reference image.
+HEL blitters for 486/Pentium/MMX/SSE, palettes, clippers, gamma, `DXTEST`
+in CI (with 24 bpp), 16/24/32 bpp GDI desktops with
+`ChangeDisplaySettings`, Mode X, Alt+Tab out of exclusive mode, one lock
+over all entry points. Left: Wine's tests, overlays, the speed comparison
+with the reference image, SSE speed on the laptops.
 
 The largest single win: almost every Windows game of 1996 to 2000 needs
 DirectDraw, and most 2D games need nothing else from video.
@@ -230,8 +242,9 @@ as Windows 98 emulates it on `waveIn`: `IDirectSoundCapture`/`8`, capture
 buffers with notifications and `IDirectSoundFullDuplex`; WINMM records
 on all the chips above (full duplex on AC'97 only), and RECTEST in CI
 records a tone fed into QEMU's AC'97. `IKsPropertySet` on the buffers
-answers that there are no property sets. Still to do: MCI `waveaudio`,
-and recording checked on the laptops.
+answers that there are no property sets. MCI `waveaudio` plays .WAV
+files (`mciSendString("play x.wav")`, SNDTEST). Still to do: recording
+checked on the laptops.
 
 ## Stage DX-4: DirectInput and joysticks (M)
 
@@ -313,8 +326,10 @@ planes, texture coordinate generation, texture matrices and vertex
 blending. 8-bit palettized targets work
 with all three devices, and the Ramp device lights in grey. Managed
 textures (priorities, `SetLOD`, `PreLoad`, eviction) keep the
-rasterizer's texture copies under a memory budget. Still to do: MMX
-spans, the comparison with the reference image.
+rasterizer's texture copies under a memory budget. The specialised
+pixel loops do bilinear filtering (MMX in the MMX builds), and opaque
+textures on 16-bit targets are copied in the target's format. Still to
+do: the speed comparison with the reference image.
 
 - Front end in `DDRAW.DLL`: `IDirect3D` 1/2/3/7, devices 1/2/3/7,
   execute buffers, viewports, materials, lights, textures, vertex buffers,
@@ -370,7 +385,7 @@ event queries, `AUTOGENMIPMAP`, `StretchRect` and the other surface
 copies. Vertex shaders 1.1 (D3D8) and 2.0 (D3D9, with loops and branches)
 run in a validating parser and an x87 interpreter (no SSE path yet), at
 about 80% of fixed function speed in QEMU. Caps are honest: no hardware
-T&L, PS 0, no cube or volume textures. `D3D8TEST` (on `test.img`) and
+T&L, PS 0, no cube or volume textures. `D3D8TEST` (on `hd.img`) and
 `D3D9TEST` (on `hd.img`) in CI. Still to do: pixel shaders on the
 software device, an SSE path for shaders, hardware vertex processing
 with DX-7's drivers, Wine's d3d8/d3d9 tests once DX-1 has the harness,
@@ -426,11 +441,14 @@ D3DX9 redistributables and DX8 games on the laptops.
 Status (video, 2026-12-01): Video for Windows first, see
 [video.md](video.md). `MSVFW32.DLL` (70000000h: the compression manager
 with codec DLLs from `[drivers32]`, DrawDib, our Cinepak, Microsoft
-Video 1 and RLE decompressors, bit-exact with FFmpeg's) and `AVIFIL32.DLL`
-(70200000h: AVI files, streams, IGetFrame) work; `AVITEST` in CI. Next:
-`MSACM32.DLL` (IMA and MS ADPCM), the MCI `avivideo` driver and `MCIWnd`,
-then `QUARTZ.DLL` and `AMSTREAM.DLL` once COM activation is in (bases
-70400000h, 70800000h, 70C00000h), MPEG-1 later.
+Video 1 and RLE decompressors, bit-exact with FFmpeg's, and MCIWnd),
+`AVIFIL32.DLL` (70200000h: AVI files, streams, IGetFrame), `MSACM32.DLL`
+(70400000h: PCM conversion, IMA and MS ADPCM decoding) and the MCI
+`avivideo` driver `MCIAVI32.DLL` (70600000h) work; `AVITEST` in CI.
+`QUARTZ.DLL` (70800000h: the DirectShow filter graph manager over the MCI
+devices, RenderFile, the video window, events and seeking) works through
+COM, and `AMSTREAM.DLL` (70C00000h: multimedia streams into DirectDraw
+surfaces); `QZTEST` in CI. Next: MPEG-1, the wave mapper with the ACM.
 
 ## Stage DX-10: hosting native Windows 98 drivers (XL, a decision)
 
