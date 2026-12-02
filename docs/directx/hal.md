@@ -243,6 +243,15 @@ is hidden, as GDI's own was. `W98RW_HWCURSOR=0` makes GDI draw it itself.
 |---|---|---|
 | Cirrus Logic | SR10-SR13 (sequencer), the cursor colours in the DAC's two hidden entries (SR12 bit 1) | 32x32: two planes of 128 bytes, at the memory's end - 16 KiB + SR13 x 256 (we take 2 KiB below the end) |
 | ATI Radeon | `CRTC_GEN_CNTL` bit 16, `CUR_OFFSET`, `CUR_HORZ_VERT_POSN`, `CUR_CLR0/1` | 64x64: rows of 8 bytes AND, 8 bytes XOR (16 KiB below the end, or below the 64 MiB GDI32 maps) |
+| ATI Mach64 (Rage Pro, Rage Mobility) | `GEN_TEST_CNTL` bit 7, `CUR_OFFSET` (8-byte units), `CUR_HORZ_VERT_POSN`, `CUR_CLR0/1` | 64x64, 2 bits a pixel, the leftmost pixel in bits 0-1: AND << 1 \| XOR (4 KiB below the end, clear of the register block at the end of an 8 MiB card) |
+| C&T HiQV | XRA0 (5 shown), XRA2-A3 address, XRA4-A7 position; colours in DAC entries 4 and 5 (XR80 bit 0) | 64x64, as the Radeon's (1 KiB below the end) |
+| NeoMagic | MMIO 1000h-1014h: control, x, y, colours, address in KiB | 64x64, two planes a row: NOT (AND XOR XOR), NOT AND (1 KiB below the end); not on a stretched panel (GR25), where GDI draws it |
+
+The Mach64, C&T and NeoMagic chips have no emulator: `chiptest` loads
+random cursors through their files and reads the images back the way
+each chip reads them (from the X.org and Linux drivers' descriptions),
+with the registers left behind. NeoMagic's fourth pixel value (inverted)
+is not used by X.org and is our assumption; the arrow does not use it.
 
 In CI, ACCTEST shows the arrow over a blue square on QEMU's Cirrus card
 and on its Radeon (`guest_hwcursor=true`, so that QEMU draws the cursor
@@ -278,8 +287,8 @@ and 4 KiB copied by its DMA engine into the device and back).
 
 ## Not yet
 
-- Overlays (YUY2/UYVY); the hardware cursor of the Mach64, C&T and
-  NeoMagic chips.
+- Overlays (YUY2/UYVY).
+- Cursors other than the arrow (USER32's `SetCursor` shapes).
 - Text through the blitter's colour expansion for GDI.
 - 3D: the Rage Pro / Rage Mobility M1 and the Radeon M6 as Direct3D
   DrawPrimitives2 drivers (DX-7).

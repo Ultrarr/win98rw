@@ -9,6 +9,10 @@
  * nothing touched outside the rectangles. It checks the driver's
  * arithmetic (offsets, pitches, coordinates, directions, the key), not
  * the chip: that is accel.c's check at start-up, on the laptops.
+ * The hardware cursors too: random Windows cursors through cur_load, read
+ * back from the image the way the chip reads it, pixel by pixel, and the
+ * registers cur_load and cur_set leave (where the image is, the colours,
+ * the position, shown or not).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,7 +24,7 @@ int neomagic_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_
 
 #define VRAM (4u << 20)
 static u8 vram[VRAM], ref[VRAM];
-static u32 regs[1024];               /* the mapped register page */
+static u32 regs[2048];               /* the mapped registers */
 static u32 vram_bytes = VRAM;
 
 void *kdrv_map(u32 phys, u32 size, u32 cache)
@@ -31,12 +35,23 @@ void *kdrv_map(u32 phys, u32 size, u32 cache)
 u32 vbe_vram_bytes(void) { return vram_bytes; }
 void vbe_set_vram_bytes(u32 n) { vram_bytes = n; }
 
+static int fails;
+#define EXPECT(c, ...) do { if (!(c)) { printf("chiptest: " __VA_ARGS__); printf("\n"); if (++fails > 5) exit(1); } } while (0)
+
 /* the extension registers of C&T (index 3D6h, data 3D7h), the VGA
  * graphics controller's (3CEh, 3CFh) */
 static u8 xr_index, xrs[256], gr_index, grs[256];
+static u8 dac_index, dac_n, dac_ext[256 * 3];   /* C&T: the DAC with XR80 bit 0 */
 void outb_(u16 p, u8 v)
 {
-    if (p == 0x3CE)
+    if (p == 0x3C8)
+        dac_index = v, dac_n = 0;
+    else if (p == 0x3C9) {
+        EXPECT(xrs[0x80] & 1, "DAC written without XR80 bit 0");
+        dac_ext[dac_index * 3 + dac_n] = v;
+        if (++dac_n == 3)
+            dac_n = 0, dac_index++;
+    } else if (p == 0x3CE)
         gr_index = v;
     else if (p == 0x3CF)
         grs[gr_index] = v;
@@ -51,6 +66,8 @@ u8 inb_(u16 p)
 {
     if (p == 0x3D7)
         return xrs[xr_index];
+    if (p == 0x3CF)
+        return grs[gr_index];
     printf("chiptest: in %x\n", p), exit(1);
 }
 
@@ -75,8 +92,6 @@ static void putpx(u8 *m, u32 a, int bypp, u32 v)
         m[a + i] = (u8)(v >> (8 * i));
 }
 
-static int fails;
-#define EXPECT(c, ...) do { if (!(c)) { printf("chiptest: " __VA_ARGS__); printf("\n"); if (++fails > 5) exit(1); } } while (0)
 
 /* ------------------------------------------------- the Mach64 model */
 
@@ -204,6 +219,91 @@ void chip_written(u32 r)
 
 static void nothing(void) { }
 
+/* ------------------------------------------------- the cursors */
+
+/* what the chip shows for pixel (x, y) of its image: 0 colour 0, 1 colour
+ * 1, 2 transparent, 3 the screen inverted */
+static int bit(const u8 *p, int x) { return p[x / 8] >> (7 - x % 8) & 1; }
+static int mach64_px(const u8 *img, int x, int y) { return img[y * 16 + x / 4] >> (2 * (x % 4)) & 3; }
+static int andxor_px(const u8 *img, int x, int y)       /* C&T, Radeon: AND, XOR */
+{
+    int a = bit(img + y * 16, x), b = bit(img + y * 16 + 8, x);
+    return a ? 2 + b : b;
+}
+static int neo_px(const u8 *img, int x, int y)
+{
+    int a = bit(img + y * 16, x), b = bit(img + y * 16 + 8, x);
+    return b ? !a : 2 + a;
+}
+
+static void cursor(const char *chip, struct accel_ops *o, int (*px)(const u8 *, int, int), u32 (*where)(void),
+                   void (*state)(int *x, int *y, int *shown))
+{
+    EXPECT(o->cur_load && o->cur_set, "%s: no hardware cursor", chip);
+    if (!o->cur_load)
+        return;
+    EXPECT(o->cur_off >= 65536 && o->cur_off + 1024 <= VRAM && !(o->cur_off & 1023), "%s: the cursor at %x", chip,
+           o->cur_off);
+    for (int n = 0; n < 50; n++) {
+        u8 andm[128], xorm[128];
+        for (int i = 0; i < 128; i++)
+            andm[i] = (u8)rnd(256), xorm[i] = (u8)rnd(256);
+        memset(vram, 0x5A, VRAM);
+        o->cur_load(vram + o->cur_off, andm, xorm);
+        for (u32 i = 0; i < VRAM; i++)
+            if (vram[i] != 0x5A && (i < o->cur_off || i >= o->cur_off + 1024)) {
+                EXPECT(0, "%s: the cursor's image wrote byte %x", chip, i);
+                break;
+            }
+        EXPECT(where() == o->cur_off, "%s: the chip looks for the image at %x, it is at %x", chip, where(), o->cur_off);
+        int bad = 0;
+        for (int y = 0; y < 64 && !bad; y++)
+            for (int x = 0; x < 64; x++) {
+                int want = 2;
+                if (x < 32 && y < 32)
+                    want = bit(andm + y * 4, x) ? 2 + bit(xorm + y * 4, x) : bit(xorm + y * 4, x);
+                int got = px(vram + o->cur_off, x, y);
+                if (got != want) {
+                    EXPECT(0, "%s: cursor pixel (%d, %d) is %d, want %d", chip, x, y, got, want);
+                    bad = 1;
+                    break;
+                }
+            }
+        int x = (int)rnd(1600), y = (int)rnd(1200), on = (int)rnd(2), gx, gy, gon;
+        EXPECT(o->cur_set(x, y, on), "%s: cur_set refused", chip);
+        state(&gx, &gy, &gon);
+        EXPECT(gx == x && gy == y && gon == on, "%s: cursor at (%d, %d) shown %d, want (%d, %d) %d", chip, gx, gy, gon,
+               x, y, on);
+    }
+    printf("chiptest: %s: 50 cursors\n", chip);
+}
+
+static u32 mach64_where(void) { return m64(0x068) * 8; }
+static void mach64_state(int *x, int *y, int *on)
+{
+    EXPECT(m64(0x060) == 0 && m64(0x064) >> 8 == 0xFFFFFF && (m64(0x064) & 0xFF) == 0xFF && m64(0x070) == 0,
+           "Mach64: cursor colours %x %x, offset %x", m64(0x060), m64(0x064), m64(0x070));
+    *x = (int)(m64(0x06C) & 0x7FF); *y = (int)(m64(0x06C) >> 16 & 0x7FF); *on = (m64(0x0D0) & 0x80) != 0;
+}
+static u32 ct_where(void) { return (u32)xrs[0xA2] << 8 | (u32)xrs[0xA3] << 16; }
+static void ct_state(int *x, int *y, int *on)
+{
+    EXPECT(!(xrs[0x80] & 1), "C&T: XR80 left at %x", xrs[0x80]);
+    for (int i = 0; i < 6; i++)
+        EXPECT(dac_ext[4 * 3 + i] == (i < 3 ? 0 : 0x3F), "C&T: cursor colour byte %d is %x", i, dac_ext[4 * 3 + i]);
+    *x = xrs[0xA4] | (xrs[0xA5] & 7) << 8; *y = xrs[0xA6] | (xrs[0xA7] & 7) << 8;
+    u8 m = xrs[0xA0] & 7;
+    EXPECT(m == 0 || m == 5, "C&T: XRA0 %x", xrs[0xA0]);
+    *on = m == 5;
+}
+#define NEO(r) regs[(r) / 4]
+static u32 neo_where(void) { return ((NEO(0x1014) >> 8 & 0xF) | (NEO(0x1014) & 0xFF) << 4) << 10; }
+static void neo_state(int *x, int *y, int *on)
+{
+    EXPECT(NEO(0x100C) == 0 && NEO(0x1010) == 0xFFFFFF, "NeoMagic: cursor colours %x %x", NEO(0x100C), NEO(0x1010));
+    *x = (int)NEO(0x1004); *y = (int)NEO(0x1008); *on = NEO(0x1000) & 1;
+}
+
 /* ---------------------------------------------------------- the test */
 
 #define PITCH 1536u
@@ -288,6 +388,7 @@ int main(void)
     }
     regs[(0x400 + 0x310) / 4] = 0;   /* FIFO empty, engine idle */
     run(a.name, &o, &a, mach64_run);
+    cursor(a.name, &o, mach64_px, mach64_where, mach64_state);
 
     /* the 65550 of the Libretto 70CT, its BitBLT engine left at 16 bpp */
     struct pci_dev c = { .vendor = 0x102C, .device = 0x00E0, .bar = { 0xE0000000u } };
@@ -300,6 +401,7 @@ int main(void)
         return 1;
     }
     run(a.name, &o, &a, ct_run);
+    cursor(a.name, &o, andxor_px, ct_where, ct_state);
 
     /* the NM2200 of the VAIO PCG-C1X */
     struct pci_dev n = { .vendor = 0x10C8, .device = 0x0005, .bar = { 0xE0000000u, 0xE1000000u } };
@@ -311,6 +413,10 @@ int main(void)
         return 1;
     }
     run(a.name, &o, &a, nothing);
+    cursor(a.name, &o, neo_px, neo_where, neo_state);
+    grs[0x25] = 0xC6;               /* a stretched panel: GDI draws the cursor */
+    EXPECT(!o.cur_set(10, 10, 1) && !(NEO(0x1000) & 1), "NeoMagic: cursor shown on a stretched panel");
+    grs[0x25] = 0;
     if (fails)
         return 1;
     printf("chiptest: PASS\n");

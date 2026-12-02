@@ -204,11 +204,12 @@ static void r_cur_load(u8 *img, const u8 *andm, const u8 *xorm)
     wr(CUR_HORZ_VERT_OFF, 0);
 }
 
-static void r_cur_set(int x, int y, int show)
+static int r_cur_set(int x, int y, int show)
 {
     wr(CUR_HORZ_VERT_POSN, (u32)x << 16 | (u32)y);
     u32 g = rd(CRTC_GEN_CNTL) & ~0x00710000u;
     wr(CRTC_GEN_CNTL, g | (show ? 0x00010000u : 0));
+    return 1;
 }
 
 int radeon_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o)

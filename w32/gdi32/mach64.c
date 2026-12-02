@@ -33,6 +33,17 @@
  *       (equal: not drawn) on the source (bit 24), the source key
  *   310 FIFO_STAT: a bit for each used entry of 16; 320 CONTEXT_MASK
  *   338 GUI_STAT: bit 0 busy
+ * and for the hardware cursor (64x64, 2 bits a pixel):
+ *   060 CUR_CLR0, 064 CUR_CLR1: colours 0 and 1, RRGGBBxxh (xx: the
+ *       palette index at 8 bpp)
+ *   068 CUR_OFFSET (in 8-byte units), 06C CUR_HORZ_VERT_POSN (x in bits
+ *       0-10, y in 16-26), 070 CUR_HORZ_VERT_OFF (first column and row
+ *       shown: 0); 0D0 GEN_TEST_CNTL bit 7 shows it
+ *   the image: 64 rows of 16 bytes, four pixels a byte, the leftmost in
+ *   bits 0-1: 0 colour 0, 1 colour 1, 2 transparent, 3 the screen inverted
+ *   (so AND << 1 | XOR of a Windows cursor); 4 KiB below the end of the
+ *   memory, where the register block of an 8 MiB card without an
+ *   auxiliary aperture also is
  * Offsets are in 8-byte units, so a rectangle is given as (x, 0) from the
  * 8-byte boundary below it, and pitches must be multiples of 8 pixels.
  * Copies without a key are done as bytes (8 bpp, any depth); fills at 8,
@@ -42,6 +53,11 @@
 #include "gdi.h"
 #pragma GCC optimize("Os")
 
+#define CUR_CLR0            0x060
+#define CUR_CLR1            0x064
+#define CUR_OFFSET          0x068
+#define CUR_HORZ_VERT_POSN  0x06C
+#define CUR_HORZ_VERT_OFF   0x070
 #define BUS_CNTL            0x0A0
 #define GEN_TEST_CNTL       0x0D0
 #define DST_OFF_PITCH       0x100
@@ -168,6 +184,36 @@ static BOOL m_copy(DWORD doff, DWORD dpitch, DWORD soff, DWORD spitch, int bypp,
     return TRUE;
 }
 
+static u32 cur_at;
+
+static void m_cur_load(u8 *img, const u8 *andm, const u8 *xorm)
+{
+    for (int y = 0; y < 64; y++)
+        for (int b = 0; b < 16; b++) {
+            u32 v = 0xAA;           /* transparent */
+            if (y < 32 && b < 8) {
+                u32 sh = (b & 1) * 4, an = (u32)andm[y * 4 + b / 2] << sh, xo = (u32)xorm[y * 4 + b / 2] << sh;
+                v = 0;
+                for (int k = 0; k < 4; k++)
+                    v |= ((an >> (7 - k) & 1) << 1 | (xo >> (7 - k) & 1)) << (2 * k);
+            }
+            img[y * 16 + b] = (u8)v;
+        }
+    fifo(5);
+    wr(CUR_CLR0, 0);
+    wr(CUR_CLR1, 0xFFFFFFFFu);
+    wr(CUR_OFFSET, cur_at / 8);
+    wr(CUR_HORZ_VERT_OFF, 0);
+}
+
+static int m_cur_set(int x, int y, int show)
+{
+    fifo(2);
+    wr(CUR_HORZ_VERT_POSN, (u32)y << 16 | (u32)x);
+    wr(GEN_TEST_CNTL, (rd(GEN_TEST_CNTL) & ~0x80u) | (show ? 0x80u : 0));
+    return 1;
+}
+
 int mach64_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o)
 {
     if (p->vendor != 0x1002)
@@ -212,6 +258,10 @@ int mach64_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_op
     a->max_h = 0x7FFF;
     a->max_pitch = 0x3FF * 8;
     a->vram_size = vram;
+    cur_at = vram - 4096;
+    o->cur_off = cur_at;
+    o->cur_load = m_cur_load;
+    o->cur_set = m_cur_set;
     o->fill = m_fill;
     o->copy = m_copy;
     o->busy = m_busy;

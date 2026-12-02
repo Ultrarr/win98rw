@@ -3,8 +3,8 @@
  * 69030), for accel.c.
  *
  * Written from the register descriptions in C&T's public HiQV data books
- * and in the free X.org driver (xf86-video-chips: ct_BltHiQV.h and
- * ct_driver.c, MIT licence) as descriptions of the hardware; no vendor
+ * and in the free X.org driver (xf86-video-chips: ct_BltHiQV.h,
+ * ct_cursor.c and ct_driver.c, MIT licence) as descriptions of the hardware; no vendor
  * driver code was looked at. No emulator in CI has these chips: accel.c's
  * check at start-up keeps what does not draw as it should away from the
  * screen, and chiptest checks this file against a model on the host.
@@ -31,6 +31,16 @@
  * a plain copy at 8 bpp (bytes, so any depth). Fills and keyed copies at
  * 8 and 16 bpp (24 bpp would be the same registers, but nobody has seen
  * it work).
+ *
+ * The hardware cursor (64x64), in more extension registers:
+ *   XRA0 bits 0-2: 5 shown (64x64, two colours), 0 hidden
+ *   XRA2, XRA3 where the image is: address bits 8-15, 16-21
+ *   XRA4, XRA5 x (bits 0-7, 8-10), XRA6, XRA7 y
+ *   XR80 bit 0: the DAC's entries 4 and 5 (colours 0 and 1) take the
+ *        writes to 3C8h/3C9h; bit 7: the DAC is 8 bits wide, else 6
+ * The image: 64 rows of 16 bytes, 8 bytes of AND mask, then 8 of XOR,
+ * the leftmost pixel in bit 7: a Windows cursor as it is. 1 KiB below the
+ * end of the memory.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
@@ -114,6 +124,34 @@ static BOOL t_copy(DWORD doff, DWORD dpitch, DWORD soff, DWORD spitch, int bypp,
     return TRUE;
 }
 
+static u32 cur_at;
+
+static void t_cur_load(u8 *img, const u8 *andm, const u8 *xorm)
+{
+    for (int y = 0; y < 64; y++)
+        for (int i = 0; i < 8; i++) {
+            int in = y < 32 && i < 4;
+            img[y * 16 + i] = in ? andm[y * 4 + i] : 0xFF;
+            img[y * 16 + 8 + i] = in ? xorm[y * 4 + i] : 0;
+        }
+    xr_set(0xA2, (u8)(cur_at >> 8));
+    xr_set(0xA3, (u8)(cur_at >> 16 & 0x3F));
+    u8 x80 = xr(0x80), white = (x80 & 0x80) ? 0xFF : 0x3F;
+    xr_set(0x80, x80 | 1);
+    outb_(0x3C8, 4);
+    for (int i = 0; i < 6; i++)
+        outb_(0x3C9, i < 3 ? 0 : white);
+    xr_set(0x80, x80);
+}
+
+static int t_cur_set(int x, int y, int show)
+{
+    xr_set(0xA4, (u8)x); xr_set(0xA5, (u8)(x >> 8 & 7));
+    xr_set(0xA6, (u8)y); xr_set(0xA7, (u8)(y >> 8 & 7));
+    xr_set(0xA0, (u8)((xr(0xA0) & 0xF8) | (show ? 5 : 0)));
+    return 1;
+}
+
 int ct_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o)
 {
     if (p->vendor != 0x102C)
@@ -145,6 +183,10 @@ int ct_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o
     a->max_h = 0xFFFF;
     a->max_pitch = 0xFFFF;
     a->vram_size = vram;
+    cur_at = vram - 1024;
+    o->cur_off = cur_at;
+    o->cur_load = t_cur_load;
+    o->cur_set = t_cur_set;
     o->fill = t_fill;
     o->copy = t_copy;
     o->busy = t_busy;
