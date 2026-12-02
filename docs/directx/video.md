@@ -202,6 +202,26 @@ Microsoft describe it. FFmpeg's decoder multiplies instead
 come from the described algorithm (`scripts/mkvideo.sh`). The MS ADPCM
 samples match FFmpeg's bit for bit.
 
+### The wave mapper
+
+`waveOutOpen` with a format that is not PCM, on `WAVE_MAPPER` or with
+`WAVE_MAPPED` (and without `WAVE_FORMAT_DIRECT`), goes to the wave mapper
+in MSACM32 (`mapper.c`), as Windows' sound mapper converts through the ACM:
+WINMM loads MSACM32.DLL and calls its `wodMessage`, the entry point of a
+wave output driver in the DDK, with `WODM_OPEN` and a `WAVEOPENDESC`. The
+mapper suggests a PCM format, opens an ACM stream and a PCM waveOut
+stream of WINMM's, and its instance becomes the handle the program gets;
+WINMM passes every call on that handle on as a `WODM_*` message. Each
+header the program writes is converted whole into a PCM buffer (ADPCM
+blocks are independent; a short last block is decoded too); when the PCM
+buffer has played, the program's header gets `WHDR_DONE` and `WOM_DONE`
+through `DriverCallback`, in order. Pause, restart, reset, loops and the
+position (in samples, milliseconds, or bytes counted in whole blocks) act
+on the PCM stream. So `PlaySound` of an ADPCM `.WAV` file plays (it now
+passes the whole format, with its extra bytes). Volume, ID and the
+capabilities of a mapper handle are the card's. WINMM keeps four mapper
+streams, per process (MSACM32 is private).
+
 Our choices: no encoding (the ADPCM drivers decode only); conversions run
 at once inside `acmStreamConvert`, also on `ACM_STREAMOPENF_ASYNC`
 streams, which then get `MM_ACM_DONE` straight away; no filters; the
@@ -375,7 +395,12 @@ dithered) against the native one within what they can hold, audio read in
 pieces across chunks against the stored bytes, the compression manager
 (`ICInfo`, `ICOpen`, `ICGetInfo`, `ICLocate`, `ICGetDisplayFormat`,
 `ICImageDecompress`) and DrawDib into a 32-bit DIB section and stretched
-onto the screen. With MSACM32 it converts each file's sound to 16-bit
+onto the screen. Then the wave mapper: `CVID.AVI`'s IMA ADPCM and
+`MSVC.AVI`'s MS ADPCM sound played with `waveOutOpen(WAVE_MAPPER)` in three
+headers (queries, `WAVE_FORMAT_DIRECT` and device 0 refusing ADPCM, the
+order of `WOM_DONE`, the time it takes, the position in samples and bytes,
+a reset), and `MSVC.AVI`'s sound again as a WAVE file in memory through
+`PlaySound`. With MSACM32 it converts each file's sound to 16-bit
 PCM, fed in pieces of 1500 bytes as a player would, against the expected
 samples (`frames.h`), and runs the PCM converter on the result (twice the
 rate in stereo, then back as 8-bit mono, checked sample by sample). Through
@@ -416,9 +441,8 @@ DirectX Media too (`QZTEST.LOG`).
 
 ## Not yet
 
-- The wave mapper: `waveOutOpen(WAVE_MAPPER)` with an ADPCM format should
-  convert through MSACM32, as Windows' mapper does; WINMM takes PCM only
-  today.
+- The wave mapper for waveIn (recording into ADPCM), and MCI `waveaudio`
+  with ADPCM files (it takes PCM only).
 - In AMSTREAM, audio media streams (`IAudioMediaStream`) and write
   streams; in QUARTZ, filters a program can see and connect, WAV files (WINMM has no
   `waveaudio` MCI device yet), and the `IFilterGraph2` and `IVideoFrameStep`

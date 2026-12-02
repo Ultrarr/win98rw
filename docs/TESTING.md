@@ -371,7 +371,9 @@ every frame of the three videos (Cinepak, Microsoft Video 1, Microsoft
 RLE) and compares them with the expected pictures, then draws an RLE
 frame twice its size and plays the Cinepak video in its window; it also
 converts each video's sound (IMA ADPCM, Microsoft ADPCM, 8-bit PCM) to
-16-bit PCM with `MSACM32.DLL` and compares the samples, and plays the
+16-bit PCM with `MSACM32.DLL` and compares the samples, plays the ADPCM
+sounds of `CVID.AVI` and `MSVC.AVI` through the wave mapper (`waveOutOpen`
+on `WAVE_MAPPER`, and `PlaySound`), and plays the
 videos through MCI: `CVID.AVI` in its window (a 660 Hz tone), `MSVC.AVI`
 full screen (880 Hz) and `RLE.AVI` (550 Hz), then `RLE.AVI` again in an
 MCIWnd window; then, with `MPGFILE.DLL`, `MPEG1.MPG` and `MPEG1.REF`, it

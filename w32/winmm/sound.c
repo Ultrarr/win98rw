@@ -501,7 +501,9 @@ static BOOL start(const u8 *img, u32 n, void *mem, DWORD flags)
     WAVEFORMATEX fx;
     memset(&fx, 0, sizeof fx);
     memcpy(&fx, f, 16);
-    if (waveOutOpen(&ps.wo, WAVE_MAPPER, &fx, 0, 0, CALLBACK_NULL)) {
+    /* PCM as a WAVEFORMATEX; other formats as stored (the mapper needs
+     * their extra bytes) */
+    if (waveOutOpen(&ps.wo, WAVE_MAPPER, f->wFormatTag == WAVE_FORMAT_PCM ? &fx : f, 0, 0, CALLBACK_NULL)) {
         if (mem)
             HeapFree(GetProcessHeap(), 0, mem);
         return FALSE;

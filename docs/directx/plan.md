@@ -462,7 +462,9 @@ COM, and `AMSTREAM.DLL` (70C00000h: multimedia streams into DirectDraw
 surfaces); `QZTEST` in CI. MPEG-1 (2026-12-02): `MPGFILE.DLL` (70A00000h),
 an AVIFile file handler for MPEG-1 files with our video and Layer II
 decoders, so AVIFile, MCI, QUARTZ and AMSTREAM play `.MPG`; `AVITEST` and
-the host test `mpgtest`. Next: the wave mapper with the ACM.
+the host test `mpgtest`. The wave mapper (2026-12-02): `waveOutOpen` on
+`WAVE_MAPPER` and `PlaySound` with ADPCM convert through MSACM32
+(`wodMessage`), checked in `AVITEST`.
 
 ## Stage DX-10: hosting native Windows 98 drivers (XL, a decision)
 
