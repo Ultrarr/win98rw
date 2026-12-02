@@ -5,7 +5,7 @@
 #   scripts/winetest-ref.sh DISK.IMG [OUT.LST]
 # DISK.IMG  a raw hard disk image with Windows 98 installed (the first
 #           partition FAT32 or FAT16) that boots to the desktop without
-#           questions, such as the reference image of docs/BASELINE.md after
+#           questions, such as the reference image of docs/BENCH.md after
 #           its first boot. It is not changed: the tests run on a copy,
 #           $b/wine/ref.img.
 # OUT.LST   where the results go, in tests/wine/winetest.lst's format

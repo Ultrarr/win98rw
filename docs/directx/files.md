@@ -3,7 +3,7 @@
 What a program sees of DirectX before it calls any of it: the version in
 the registry, the files and their version resources, the COM classes.
 Observed on the reference image (Windows 98 SE QuickInstall micro with
-DirectX 8.1b, see [../BASELINE.md](../BASELINE.md)) by reading its
+DirectX 8.1b, see [../BENCH.md](../BENCH.md#the-reference-image)) by reading its
 registry hive as data and the version resources of its files from the
 outside ([../CLEANROOM.md](../CLEANROOM.md)); the files themselves are
 not kept anywhere. Then what win98rw reports.

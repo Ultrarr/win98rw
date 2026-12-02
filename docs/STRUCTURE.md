@@ -1,7 +1,8 @@
 # How the code is organised
 
 A map of the repository: how the system boots, where each module lives,
-how everything is built and tested. Status and plans: [PLAN.md](PLAN.md).
+how everything is built and tested. What is done and what is left:
+[PLAN.md](PLAN.md). Running it by hand: [TESTING.md](TESTING.md).
 
 ## How it works
 
@@ -24,9 +25,10 @@ how everything is built and tested. Status and plans: [PLAN.md](PLAN.md).
 1. `W98RW.COM` (`loader/w98rw.asm`) starts from DOS, like `WIN.COM`: it
    detects the processor and the memory (INT 15h AX=E801h, with the
    hole some BIOSes leave at 15 MiB; `/H` pretends there is one),
-   refuses to run under EMM386/JemmEx and HIMEM, turns on A20, reads the kernel and the registry hives, switches to
-   protected mode and jumps to the kernel at 1 MiB. A small part stays
-   resident: the stubs for calls from V86 and the V86MMGR buffer.
+   refuses to run under EMM386/JemmEx and HIMEM, turns on A20, reads the
+   kernel and the registry hives, switches to protected mode and jumps to
+   the kernel at 1 MiB. A small part stays resident: the stubs for calls
+   from V86 and the V86MMGR buffer.
 2. The kernel turns on paging, maps all physical memory at 0xC0000000 and
    continues DOS in VM 1 in V86 mode. Software interrupts and IRQs are
    reflected into the VM; XMS, DPMI, VxD calls and the kernel's own API
@@ -35,6 +37,16 @@ how everything is built and tested. Status and plans: [PLAN.md](PLAN.md).
    run inside the system VM. `W32RUN.COM` becomes that client and maps our
    `KERNEL32.DLL`; from there KERNEL32 loads the program, its DLLs and
    child processes itself.
+4. Each Win32 process has its own address space; the system DLLs live
+   once in a shared area with a shared heap. Each Win32 thread is a
+   thread of the DPMI host with its own registers, FPU state and TEB.
+   Threads are preempted on the timer (20 ms quantum), but only in
+   program code: the system DLLs are never interrupted and need no locks.
+   A thread that waits for a message sleeps in the kernel.
+5. Disks: the kernel drives IDE disks itself, with its own cache and FAT
+   file system. DOS programs in every VM reach those drives through
+   DOS's redirector interface, Win32 programs straight through the
+   kernel; other drives (floppies, CD-ROM) stay with DOS and the BIOS.
 
 ### Address space
 
@@ -75,8 +87,8 @@ is no longer shared.
 
 | Path | What | Language, compiler |
 |---|---|---|
-| `loader/` | `W98RW.COM`, the loader started from DOS | NASM |
-| `kernel/` | `W98RW.SYS`, the kernel that replaces VMM32 | C + NASM, `i686-elf-gcc`, `-march=i486` |
+| `loader/` | `W98RW.COM`, the loader started from DOS (`w98rw.asm`); `mbr.asm`, the boot record of the system disk | NASM |
+| `kernel/` | `W98RW.SYS`, the kernel that replaces VMM32 | C + NASM, `i686-elf-gcc` |
 | `common/` | shared by the kernel, Win32 and the host tools: `reg.c` registry tree and REGEDIT4 text, `creg.c` CREG hive files, `ini.c` INI files, `regstore.c` the registry for the tools (the live one or hive files), `joy.c` decoding the game port's timing, `joymap.c` the axes of each joystick type, scaling with the calibration | C |
 | `w32/` | the Win32 layer: `W32RUN.COM` and the system DLLs | C, `i686-w64-mingw32-gcc` |
 | `w16/` | `W16HOST.DLL`: Win16 host for native 16-bit drivers | C + GAS |
@@ -85,7 +97,7 @@ is no longer shared.
 | `tools/` | system utilities: `control/` `CONTROL.EXE` (`control.c` window, `settings.c` settings in the registry), `drvinst/` `DRVINST.EXE` (`inf.c` INF parser, `install.c` installer, `main.c` command line; also built for the host), `newvm/` `NEWVM.COM`, `w32probe/` `W32PROBE.EXE` (measurements), `dxlog/` the DirectX call logger (`gen.py` makes its wrappers from the headers). Build tools: `bench/bench.py` measurement table, `qprof/` profiler for QEMU (`qprof.c` plugin, `qprof.py` report), `mkreg/` hives from a .REG file, `mkvxd.py` ELF to LE, `mkres.py` resource compiler, `mkcp.py` code page tables, `mkfon.py` .FON fonts, `bdfsubset.py` cuts the BDF fonts to our code pages | C, NASM, Python |
 | `tests/` | DOS and Win32 test programs, `TESTVXD.VXD`, host tests, test INFs and registry; `tests/wine/`: the runner and build support for Wine's conformance tests | NASM, C |
 | `fonts/` | sources of the screen fonts (Terminus Font, SIL OFL 1.1), see [NLS.md](NLS.md) | BDF |
-| `scripts/` | toolchain, QEMU, FreeDOS, floppy images, running tests, measurements and the profiler (`qprof.sh`), the test videos (`mkvideo.sh`, needs FFmpeg, run by hand) | bash |
+| `scripts/` | toolchain, QEMU, FreeDOS, the disk images (`mkimages.sh`, `mksystem.sh`), running tests, measurements and the profiler (`qprof.sh`), the test videos (`mkvideo.sh`, needs FFmpeg, run by hand) | bash, Python |
 | `86box/` | 86Box profiles for the main laptops | cfg |
 | `docs/` | documentation, see [README.md](README.md) | |
 | `LICENSES/` | license texts of third-party code other than GPL-2.0 (see [../THIRD_PARTY.md](../THIRD_PARTY.md)) | |
@@ -117,11 +129,11 @@ is no longer shared.
 | Directory | Result | What is inside |
 |---|---|---|
 | `w32run.asm` | `W32RUN.COM` | becomes a 32-bit DPMI client, maps KERNEL32 |
-| `kernel32/` | `KERNEL32.DLL` | `k32.c` entry and DOS/DPMI calls, the current directory of each process; `pe.c` PE loader (a failed load is undone, `FreeLibrary` unloads), with the copies of programs that are started again; `proc.c` processes, switching and waiting; `thread.c` threads and synchronisation objects; `exc.c` structured exceptions; `api.c` the main API (files, straight to the kernel on its own disks, through DOS elsewhere; memory, heaps, modules, CreateProcess); `compat.c` what programs of the Windows 98 era need on top (file mappings, 16-bit file calls, temporary files, profile structures, global atoms, FormatMessage, volume information); `lfn.c` long file names on FAT volumes (read from the directory entries through INT 21h 7305h: a long path becomes its short one for DOS, FindFirstFile returns the long names); `console.c` console; `res.c` resources; `profile.c` INI (the file used last stays in memory); `dosvm.c` DOS windows (`W98RW_*`); `nls.c` code pages and locales |
+| `kernel32/` | `KERNEL32.DLL` | `k32.c` entry and DOS/DPMI calls, the current directory of each process; `pe.c` PE loader (a failed load is undone, `FreeLibrary` unloads), with the copies of programs that are started again; `proc.c` processes, switching and waiting; `thread.c` threads and synchronisation objects; `exc.c` structured exceptions; `api.c` the main API (files, straight to the kernel on its own disks, through DOS elsewhere; memory, heaps, modules, CreateProcess); `compat.c` what programs of the Windows 98 era need on top (file mappings, 16-bit file calls, temporary files, profile structures, global atoms, FormatMessage, volume information); `lfn.c` long file names on the drives DOS serves (read from the directory entries through INT 21h 7305h: a long path becomes its short one for DOS, FindFirstFile returns the long names; on the kernel's own drives the kernel's FAT does long names itself); `console.c` console; `res.c` resources; `profile.c` INI (the file used last stays in memory); `dosvm.c` DOS windows (`W98RW_*`); `nls.c` code pages and locales |
 | `msvcrt/` | `MSVCRT.DLL` | `crt.c` startup, memory, strings, maths; `stdio.c` descriptors, FILE, printf/scanf; `eh.c` Visual C++ structured exception support (`_except_handler3`, operator new/delete); `cxx.c` C++ exceptions (`__CxxFrameHandler`, `_CxxThrowException`, try/catch matching and unwinding, `_setjmp3`/`longjmp`, RTTI `__RTDynamicCast`, `std::exception`); `more.c` multibyte, locale, time and wide-string calls that MFC 4.2 and the Visual C++ 6 runtime need |
 | `gdi32/` | `GDI32.DLL` | `disp.c` screen (VBE/VGA); `ddi.c` VBE mode list and mode switching for DirectDraw (`W98RW_Disp*`, `w32/lib/w98disp.h`); `drv.c` a Windows 98 display driver as the screen (`W98RW_DISPLAY`, through W16HOST); `accel.c` our chip drivers' 2D accelerator, shared with DDRAW (`W98RW_DispAccel`, [directx/hal.md](directx/hal.md)), `cirrus.c` the Cirrus Logic blitter and display start, `radeon.c` the 2D engine of the Radeon R100 family (Radeon 7000, Mobility M6/M7), `mach64.c` that of the Mach64 GT family (Rage Pro, Rage LT Pro, Rage XL, Rage Mobility M1), `ct.c` the BitBLT engine of the C&T HiQV chips (65550, 69000), `neomagic.c` that of the NeoMagic MagicMedia chips (NM2200); `obj.c` objects and DCs; `draw.c` drawing, text and BitBlt; `font.c` bitmap fonts from .FON; `dib.c` DIBs; `compat.c` polygon regions, region data, metafile and printing calls that find nothing |
-| `user32/` | `USER32.DLL` | `wnd.c` windows; `msg.c` queue, input, timers; `ctl.c` buttons, statics, dialogs, MessageBox; `edit.c`, `list.c`, `combo.c`, `scroll.c`, `menu.c`; `dlg.c` dialog templates; `res.c` resources; `draw.c` colours, metrics, text, clipboard; `hook.c` accelerators, hooks (WH_CBT among them, which MFC needs to create its windows), window regions; `mdi.c` the multiple document interface (MDICLIENT, DefFrameProc, DefMDIChildProc); `kbd.c` keyboard layouts; `lang.c` USER's own words in English and Russian; `fault.c` the "illegal operation" box |
-| `ddraw/` | `DDRAW.DLL` | DirectDraw ([directx/ddraw.md](directx/ddraw.md)): `main.c` exports; `ddraw.c` IDirectDraw 1–7; `surface.c` surfaces 1–7; `palette.c`, `clipper.c`; `hel.c` the software driver in DDHAL form; `native.c` a display driver's own HAL over the HEL; `hal.c` the chip driver (the HEL's table with GDI32's accelerator, [directx/hal.md](directx/hal.md)); `blt.c` 486/Pentium/MMX blitters |
+| `user32/` | `USER32.DLL` | `wnd.c` windows; `msg.c` queue, input, timers; `ctl.c` buttons, statics, dialogs, MessageBox; `edit.c`, `list.c`, `combo.c`, `scroll.c`, `menu.c`; `dlg.c` dialog templates; `res.c` resources; `draw.c` colours, metrics, text, clipboard; `hook.c` accelerators, hooks (WH_CBT among them, which MFC needs to create its windows), window regions; `mdi.c` the multiple document interface (MDICLIENT, DefFrameProc, DefMDIChildProc); `kbd.c` keyboard layouts; `display.c` EnumDisplaySettings and ChangeDisplaySettings; `lang.c` USER's own words in English and Russian; `fault.c` the "illegal operation" box |
+| `ddraw/` | `DDRAW.DLL` | DirectDraw ([directx/ddraw.md](directx/ddraw.md)): `main.c` exports; `ddraw.c` IDirectDraw 1–7; `surface.c` surfaces 1–7; `palette.c`, `clipper.c`; `hel.c` the software driver in DDHAL form; `native.c` a display driver's own HAL over the HEL; `hal.c` the chip driver (the HEL's table with GDI32's accelerator, [directx/hal.md](directx/hal.md)); `overlay.c` overlay surfaces; `blt.c` 486/Pentium/MMX/SSE blitters |
 | `advapi32/` | `ADVAPI32.DLL` | Reg*A through the kernel registry; writes the changed hives two seconds after the last change (ten after the first at most), when a program ends and on RegFlushKey |
 | `winmm/` | `WINMM.DLL` | `core.c` card pump, timers, stubs; `card.c` driver selection, ring buffer, ISA DMA, PCI; `sb.c` Sound Blaster, ESS, DS-XG in SB Pro mode; `wss.c` WSS codecs and OPL3-SA; `ac97.c` AC'97; `spk.c` the PC speaker (samples through the kernel, one-note MIDI); `wave.c` waveOut with format and rate conversion, other formats handed to the wave mapper in MSACM32; `wavein.c` waveIn; `mixer.c`; `midi.c` midiOut on FM, MPU-401 and the speaker; `fm.c` FM synthesis on OPL2/OPL3; `mstream.c` MIDI streams; `mciseq.c` MCI commands and strings, the sequencer (.MID) and waveaudio (.WAV); `mcidrv.c` devices of MCI drivers, command strings handed to them (`mcistr.h`); `driver.c` installable drivers (OpenDriver); `sound.c` PlaySound and mmio; `sndapi.c` the card for DSOUND (`W98RW_Snd*`); `joy.c` the joystick API on the game port |
 | `d3dim/` | `D3DIM.DLL` | Direct3D 3–7 ([directx/d3d.md](directx/d3d.md)), loaded by DDRAW, 6C000000h: `main.c` link to DDRAW, x87 maths; `d3d.c` IDirect3D 1–7, enumeration; `device.c` devices 1–7, states; `objects.c` materials, lights, viewports, vertex buffers; `texture.c` textures and handles; `exec.c` execute buffers; `geom.c` transformation, lighting, clipping; `pipe.c` DP2 commands; `rast/` software rasterizer (`sw.c` driver and DP2 parsing, `tri.c` triangles, `tex.c` textures, `span.c` pixel loops) |
@@ -177,7 +189,8 @@ with these packages and compilers in `PATH`.
 |---|---|
 | `all` (default) | all programs and floppy images; `CPU=pmmx` or `CPU=p2` for the Pentium MMX or Pentium II/Crusoe build in `build/pmmx/` or `build/p2/` ([BUILD.md](BUILD.md)); every target takes `CPU=` |
 | `cpus` | `images` of all three CPU builds |
-| `images` | `build/test.img`, `build/interactive.img`, `build/sound.img`, `build/rec.img`, `build/input.img`, `build/bench.img` with `build/bench-hd.img`, and the `build/hd.img` hard disk (`scripts/mkimages.sh`); the `build/system.img` system disk (`scripts/mksystem.sh`) |
+| `images` | the floppies and test disks (`scripts/mkimages.sh`) and the `system.img` system disk (`scripts/mksystem.sh`) in `build/`; what each image holds: [TESTING.md](TESTING.md#images) |
+| `system` | the same; `SYSTEM_MB=n` sets the size of `system.img` |
 | `test` | `all` + `hosttest` + running `test.img` in QEMU (`scripts/test-qemu.sh`) |
 | `hosttest` | unit tests on the host under ASan/UBSan |
 | `dxlog` | the DirectX call logger in `build/dxlog/` (`tools/dxlog/`, [directx/dxlog.md](directx/dxlog.md)): `DDRAW`, `DSOUND`, `DINPUT`, `DINPUT8` that log a program's calls and pass them on, to put next to a game |
@@ -202,27 +215,25 @@ How the parts are built:
 
 ## Tests
 
-`test.img` (a 2.88 MB floppy, QEMU only) runs the programs one by one
-from `AUTOEXEC.BAT` with the `/T` switch; each writes `NAME: PASS` to the
-QEMU debug console (port E9h) or powers the machine off with an error
-code. `scripts/test-qemu.sh` boots the floppy in three profiles
-(486/20 MiB, Pentium MMX/32 MiB, Pentium III/64 MiB, with an SB16 sound
-card and the `hd.img` IDE disk: 16 MiB, one FAT16 partition, which is C:)
-and checks that the log has all the PASS lines; `scripts/qemu-input.py`
-types DITEST's keys and moves its mouse through the QEMU monitor. Then it boots `sound.img`
-(`SNDTEST`, `DSTEST` and `RECTEST`, each twice, and `DMTEST`) with QEMU's `cs4231a` and `AC97`
-sound devices and an `adlib` for FM, on the 486 and Pentium III profiles,
-and once more with no sound device at all, for the PC speaker (its samples
-come back from the counts the kernel logs for the tests, `W98RW_PCSPKTAP`,
-`scripts/pcspk2wav.py`), and
-`rec.img` (`RECTEST /R`) with `AC97` recording a tone from
-ALSA's file plugin, when QEMU has ALSA.
+`make test` runs the host tests, then `scripts/test-qemu.sh`, which boots
+the images in QEMU. Each test program runs with the `/T` switch and
+writes `NAME: PASS` to the QEMU debug console (port E9h) or powers the
+machine off with an error code; the script checks the log for every PASS
+line. Its runs are in groups (`TEST_GROUPS=`, all by default):
+
+| Group | Runs |
+|---|---|
+| `main` | `test.img` with the `hd.img` IDE disk (16 MiB, one FAT16 partition, C:) and a Sound Blaster 16, on three profiles: 486/20 MiB, Pentium MMX/32 MiB, Pentium III/64 MiB. `scripts/qemu-input.py` types DITEST's keys and moves its mouse through the QEMU monitor, `scripts/wavcheck.py` looks for the tests' tones in QEMU's recording of the card, and `fsck.fat` checks the copy of C: the run wrote to. A build for a newer CPU is also started on the CPU below it, where its loader must refuse |
+| `sound` | `sound.img` (`SNDTEST`, `DSTEST` and `RECTEST`, each twice, and `DMTEST`) with QEMU's `cs4231a` and `AC97` and an `adlib` for FM, on the 486 and Pentium III profiles; once more with no sound device, for the PC speaker (its samples come back from the counts the kernel logs, `W98RW_PCSPKTAP`, `scripts/pcspk2wav.py`); `rec.img` (`RECTEST /R`) with `AC97` recording a tone from ALSA's file plugin, when QEMU has ALSA |
+| `video` | `video.img` on QEMU's Cirrus Logic card (`KDRVTEST`, `ACCTEST`, `GUITEST`, `DXTEST`, `D3DTEST`, `OVLTEST`, also as the older Cirrus chips and with DirectDraw on the HEL) and `ati.img` on its Radeon 7000 (`ACCTEST`, `D3DTEST`); `scripts/cursorshot.py` checks the hardware cursor in a screenshot |
+| `system` | `system.img` as the primary IDE disk: it must reach the shell on the 486 and Pentium III profiles (`scripts/sysboot.py` waits for it and takes a screenshot) and with a CF card's geometry on a BIOS without the INT 13h extensions; then the tests in `C:\TESTS` run from the disk |
 
 | Test | Source | What it checks |
 |---|---|---|
 | loader | `loader/` | `RESULT: PASS`: the kernel is running |
 | `V86TEST` | `tests/v86test.asm` | DOS in V86, the timer ticks, DOS files |
 | `C:\HDTEST` | `tests/hdtest.asm` (on `hd.img`) | the hard disk from VM 1: INT 13h (CHS and LBA) for the disk and the floppy, a program on C: starts, files on C: can be read and written |
+| `C:\FS\FSTEST` + `FSLOCK.COM` | `tests/fstest.c`, `tests/fslock.asm` (on `hd.img`) | the kernel's own disk from Win32 and DOS: files, directories, long names, listing, rename and move, free space, DOS and Win32 on the same file, the volume lock |
 | `XMSTEST` | `tests/xmstest.asm` | XMS: blocks, moves, locking, resizing past free memory, HMA, A20 |
 | `PICTEST` | `tests/pictest.asm` | moving the PIC base to 50h and back |
 | `DPMITEST` | `tests/dpmitest.asm` | 32-bit DPMI client: descriptors, memory, IRQs, real-mode calls; `DPMITEST /B` (a stack in unmapped memory) and `/K` (a stack in the kernel) break their own stack and must be ended by the host with DOS going on |
@@ -260,33 +271,14 @@ ALSA's file plugin, when QEMU has ALSA.
 | `RECTEST` | `tests/rectest.c` | recording: waveIn and DirectSound capture devices and buffers; with `/R` it records a 1000 Hz tone through waveIn, a capture buffer and full duplex; `/P` records 3 s and plays them back (by hand) |
 | `DMTEST` | `tests/dmtest.c` | DirectMusic: ports, the loader with a MIDI file and a DLS collection from memory, segments played by the performance on the software synthesizer and on the FM port, notifications, a tempo change, a DLS download; `sound.img` only, the tones checked by `wavcheck.py` |
 | `DITEST` | `tests/ditest.c` | DirectInput 3–8: versions, interfaces, enumeration, objects, data formats, properties, cooperative levels; keys and mouse typed through the QEMU monitor by `scripts/qemu-input.py`: buffered and immediate data, notification, a DI8 action map, exclusive mouse, losing the foreground; a joystick configured in the registry but not plugged in, through WINMM and DirectInput |
-| `cfgtest`, `cregtest`, `joytest` (host) | `tests/host/` | registry tree, INI, DRVINST, CREG files; the game port decode on simulated reads, joystick types, scaling |
+| `cfgtest`, `cregtest`, `joytest`, `mixtest` (host) | `tests/host/` | registry tree, INI, DRVINST, CREG files; the game port decode on simulated reads, joystick types, scaling; DirectSound's MMX mixer kernels against the integer ones, bit for bit |
 | `mpgtest` (host) | `tests/host/mpgtest.c` | MPGFILE's MPEG-1 video and Layer II decoders against FFmpeg's decoding of `tests/video/*.MPG`, `TONE.MP2` (`.REF` files), frames read out of order |
 | `chiptest` (host) | `tests/host/chiptest.c` | the chip files no emulator in CI has (`mach64.c`, `ct.c`, `neomagic.c`, and `radeon.c`'s overlay) against models of their blitters: offsets, pitches, directions of overlapping copies, the source key; their hardware cursors' images and registers; their video overlays' registers |
 
-`interactive.img` is the same floppy for people: without `/T`, the DOS
-tests one by one, then
-`SNDTEST`, `DSTEST`, `DXTEST` and `SHELL`. What only the automatic tests
-need or what does not depend on the hardware was left off it while it was
-a 1.44 MB floppy (it is 2.88 MB now) and is on `test.img` only: `W32TEST`, `GUITEST`, `NLSTEST`, `CRTTEST`, `CONTEST`, `DOSWTEST`,
-`REGTEST`, `APPTEST`, `DXTEST`, `W16TEST` with `W16HOST.DLL`, `D3DTEST` with
-`D3DIM.DLL`, `DITEST` with `DINPUT.DLL` and `DINPUT8.DLL` (also on `input.img`, a
-2.88 MB floppy that starts `DITEST` and the control panel's game
-controllers page for 86Box and the laptops), `AVITEST` with
-`MSVFW32.DLL`, `AVIFIL32.DLL`, `MSACM32.DLL`, `MCIAVI32.DLL`, `MPGFILE.DLL` and its videos, `QZTEST` with `QUARTZ.DLL` and `AMSTREAM.DLL`, `RECTEST`, the DLLs for
-Winamp and IrfanView (`COMCTL32` …
-`WINSPOOL.DRV`) and the 1252 and 437 fonts. Plus `NEWVM.COM` and
-`FM.EXE`. How to use it: [TESTING.md](TESTING.md).
-
-`system.img` is the system disk for real hardware (`scripts/mksystem.sh`):
-an MBR (`loader/mbr.asm`) and one FAT16 partition with FreeDOS, the whole
-system in `C:\WINDOWS` and the tests for laptops in `C:\TESTS`; it boots
-straight into the shell. `scripts/test-qemu.sh` boots it as the primary
-IDE disk (`system-*` runs, `scripts/sysboot.py` waits for the shell and
-takes a screenshot). See [TESTING.md](TESTING.md#the-system-disk).
-
-`bench.img` only starts DOS; `W98RW`, the shell and `W32PROBE /B` run
-from `bench-hd.img` ([BENCH.md](BENCH.md)).
+The images these runs boot, and the ones for people (`system.img`,
+`interactive.img`, `input.img`), are described in
+[TESTING.md](TESTING.md#images). `bench.img` and `bench-hd.img` belong to
+the measurements ([BENCH.md](BENCH.md)).
 
 Useful when debugging:
 
@@ -304,6 +296,7 @@ DOS environment variables the system reads (`SET NAME=value` before
 |---|---|---|
 | `BLASTER` | kernel, WINMM | the Sound Blaster node for CONFIGMG; the card's address, IRQ and DMA |
 | `W98RW_P6EMU=0` | kernel | turns off P6 instruction emulation |
+| `W98RW_DISK=BIOS` | kernel | leaves every drive to DOS and the BIOS (no kernel disk driver) |
 | `W98RW_LINKS` (any value) | kernel | logs every VMM/VxD service a VxD links to, in order |
 | `W98RW_TRACE=1` | KERNEL32 | loader messages on the debug console |
 | `W98RW_APITRACE=1` | KERNEL32 | logs every call a program or its own DLLs make to another module (`api MODULE!name from address`): slow, for finding where a program gives up |
@@ -312,25 +305,30 @@ DOS environment variables the system reads (`SET NAME=value` before
 | `W98RW_DISPLAY=NAME.DRV` | GDI32 | a Windows 98 display driver as the screen ([cleanroom/win16-display.md](cleanroom/win16-display.md)) |
 | `W98RW_W16TRACE=1` | GDI32, W16HOST | logs the 16-bit driver's calls |
 | `W98RW_SOUND=sb\|wss\|ac97\|spk\|none`, `W98RW_WSS=A530 I5 D1`, `W98RW_AC97=48`, `W98RW_MIDI=mpu`, `W98RW_FM=0\|2`, `W98RW_PCSPK=0\|40-149`, `W98RW_PCSPKTAP=n` | WINMM | sound driver choice and settings ([TESTING.md](TESTING.md#sound-in-win32-programs-winmm)) |
+| `W98RW_DSCPU=486\|pentium` | DSOUND | the mixer's integer kernels on a CPU with MMX ([directx/dsound.md](directx/dsound.md)) |
+| `W98RW_DMPORT=synth\|fm\|mpu`, `W98RW_DMLATENCY=20-400` | DMUSIC, DMSYNTH | the default DirectMusic port; how many ms ahead the synthesizer writes ([directx/dmusic.md](directx/dmusic.md)) |
 | `W98RW_DDCPU=486\|pentium\|mmx`, `W98RW_DDTRACE=1`, `W98RW_DDOVERLAY=soft` | DDRAW | blitter choice (`mmx`: no SSE); call log; overlays drawn by the CPU for the tests ([directx/ddraw.md](directx/ddraw.md)) |
 | `W98RW_ACCEL=0\|compat`, `W98RW_DDHAL=0`, `W98RW_HWCURSOR=0`, `W98RW_OVERLAY=0` | GDI32, DDRAW | no chip driver at all, the older Cirrus chips' subset; DirectDraw without the chip driver; no hardware cursor; no chip overlay ([directx/hal.md](directx/hal.md)) |
 | `W98RW_MODEX=1` | GDI32 | VGA Mode X in place of VBE modes of 320x240, 320x400, 360x240, 360x480 at 8 bpp |
-| `W98RW_D3DSPAN=generic`, `W98RW_D3DCPU=486\|pentium`, `W98RW_D3DHAL=1`, `W98RW_D3DTRACE=1` | D3DIM, D3D8, D3D9 | rasterizer choice and log ([directx/d3d.md](directx/d3d.md)) |
+| `W98RW_D3DSPAN=generic`, `W98RW_D3DCPU=486\|pentium`, `W98RW_D3DHAL=1`, `W98RW_D3DTEXMEM=KB`, `W98RW_D3DTRACE=1` | D3DIM, D3D8, D3D9 | rasterizer choice, the software device shown as a HAL, the budget for texture copies, the log ([directx/d3d.md](directx/d3d.md)) |
 | `W98RW_D3DRMTRACE=1\|2` | D3DRM, D3DXOF | Wine's messages: 1 FIXME/WARN/ERR, 2 TRACE as well ([directx/d3drm.md](directx/d3drm.md)) |
 
 ## CI
 
-`.github/workflows/ci.yml`: on every push to `main` and every PR it
-builds the container (the compiler and QEMU layers are cached in GitHub
-Actions; the first build takes about half an hour), caches FreeDOS, runs
-`make test` and publishes the `win98rw-images` artifact (floppies,
-`W98RW.COM/.SYS`, programs, `kernel.map`, test logs). Then it downloads
-`bench-results` of the last green `main` run, runs `scripts/bench.sh`,
-puts the table against Windows 98 and the previous run into the summary
-and publishes `bench-results` ([BENCH.md](BENCH.md)). It does this in one
-job per CPU build (486, `pmmx`, `p2`), with the artifacts of the other two
-named `win98rw-images-pmmx`, `bench-results-pmmx` and so on
-([BUILD.md](BUILD.md)). These jobs run only the main group of
-`scripts/test-qemu.sh` (`TEST_GROUPS=main`); two more jobs build the 486 build
-and run its other groups (`TEST_GROUPS=sound`, `TEST_GROUPS="video system"`, the
-latter with `make winetest`) in parallel.
+`.github/workflows/ci.yml` runs on every push to `main` and every PR.
+Each job builds the container (the compiler and QEMU layers are cached in
+GitHub Actions; the first build takes about half an hour), caches FreeDOS
+and runs `make test` for its build and groups of runs:
+
+| Job | Build | `TEST_GROUPS` | Also | Artifacts |
+|---|---|---|---|---|
+| `486` | 486 | `main` | `make bench` on the 486 profile | `win98rw-images`, `win98rw-system`, `bench-results` |
+| `pmmx` | Pentium MMX | `main` | `make bench` on the Pentium MMX profile | `win98rw-images-pmmx`, `win98rw-system-pmmx`, `bench-results-pmmx` |
+| `p2` | Pentium II/Crusoe | `main` | `make bench` on the Pentium III profile | `win98rw-images-p2`, `win98rw-system-p2`, `bench-results-p2` |
+| `486 sound` | 486 | `sound` | | `win98rw-logs-sound` |
+| `486 video, system, wine` | 486 | `video system` | `make winetest dxlog` | `win98rw-logs-video` |
+
+The measuring jobs download `bench-results` of the last green `main` run
+of the same build and put the table against Windows 98 and that run into
+the job summary ([BENCH.md](BENCH.md)). What the artifacts hold:
+[TESTING.md](TESTING.md#images).
