@@ -105,7 +105,7 @@ partly; nouveau and Mesa are the main sources.
 
 | Laptop | Chip | Bus | Interfaces | DirectSound | Sources | Emulated by |
 |---|---|---|---|---|---|---|
-| Libretto 20CT | none | | | DirectSound reports no device; option: a silent device (section 2.1) | | |
+| Libretto 20CT | none (PC speaker) | | | DirectSound plays on the PC speaker: 8-bit mono up to 18.6 kHz by pulse width (`kernel/pcspk.c`, `w32/winmm/spk.c`) | | |
 | Libretto 70CT | Yamaha YMF711 (OPL3-SA2) | ISA PnP | WSS codec (AD1848/CS4231 compatible), SB Pro, OPL3, MPU-401 | software mixing into the WSS DMA buffer, 16-bit stereo | Linux `opl3sa2`, `cs4231`/`wss` drivers | QEMU `cs4231a` (WSS), 86Box `ymf719` |
 | VAIO C1X | ESS ES1879 | ISA PnP | SB Pro, ESS extended 16-bit mode, ESFM (OPL3 compatible), MPU-401 | software mixing, 16-bit through the ESS mode | Linux `es18xx` | 86Box `ess_es1869` (close relative) |
 | VAIO Z505LE, C1VP, C1MW | Yamaha YMF744 / YMF754 / YMF753 (DS-XG / DS-1E) | PCI | Native PCI (bus master, many hardware voices with per-voice volume, pan and rate), legacy SB Pro / OPL3 / MPU-401 block for DOS, AC'97 codec | **hardware mixing** of secondary buffers; falls back to software mixing into one voice | Linux/ALSA `ymfpci` | none (86Box profile uses SB Pro 2 for the legacy mode) |

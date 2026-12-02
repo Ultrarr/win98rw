@@ -8,36 +8,66 @@
  * running does not collect ticks). Channels 1 and 2 (PC speaker) stay real.
  *
  * DPMI clients run with IOPL 3 and reach the real PIT directly; that is
- * fine while they run alone in VM 1. */
+ * fine while they run alone in VM 1.
+ *
+ * While the PC speaker plays samples (pcspk.c) the PIT runs at the sample
+ * rate instead, and the interrupt's fast path (isr.asm) comes here only
+ * every pcspk.k-th interrupt: the period the rest of the kernel sees
+ * (vtd_real_period) is k sample periods, and the count into it is made of
+ * the fast interrupts since the last slow one (pcspk.sub) and the PIT's
+ * count in the current sample period. */
 #include "kernel.h"
 
 u32 vtd_real_period = 65536;
+static u32 want_period = 65536;     /* what the VMs asked for (at least 64) */
+static u32 hw_period = 65536;       /* what the PIT runs at */
 /* clock_ms is the hint page's ms: time since boot in ms; clock_frac: PIT
  * counts * 1000 not yet in it */
 struct sched_hint sched_hint __attribute__((aligned(4096), section(".bss.pagealigned")));
 #define clock_ms sched_hint.ms
 static u32 clock_frac;
 static u32 clock_last;
+static u32 clock_wraps;              /* pcspk.slow at clock_last */
 static u64 clock_counts;            /* PIT counts since boot */
 
 static void program_real(u32 p)
 {
+    u32 hw = p, k = 1;
+    if (clock_last)
+        vtd_ms();                   /* the time up to now, before the counter starts over */
+    if (pcspk_div) {                /* PC speaker samples: the PIT at the sample rate */
+        hw = pcspk_div;
+        k = p / hw ? p / hw : 1;
+    }
     outb(0x43, 0x34);               /* channel 0, low/high byte, mode 2 */
-    outb(0x40, (u8)p);
-    outb(0x40, (u8)(p >> 8));       /* 65536 is written as 0 */
-    vtd_real_period = p;
+    outb(0x40, (u8)hw);
+    outb(0x40, (u8)(hw >> 8));      /* 65536 is written as 0 */
+    want_period = p;
+    hw_period = hw;
+    pcspk.k = k;
+    pcspk.sub = 0;
+    vtd_real_period = hw * k;
     clock_last = 0;                 /* the counter starts over */
+    clock_wraps = pcspk.slow;
     /* vtd_ms() runs at least once per period (IRQ 0), and each call adds
      * less than a period: so it is never more than this past clock_ms */
-    sched_hint.slack = (p * 1000 + 1193181) / 1193182 + 1;
+    sched_hint.slack = (vtd_real_period * 1000 + 1193181) / 1193182 + 1;
 }
 
+/* the count left in vtd_real_period, 1 to vtd_real_period (mode 2 counts
+ * down to 1 and reloads) */
 static u32 real_count(void)
 {
     outb(0x43, 0x00);               /* latch channel 0 */
     u32 c = inb(0x40);
     c |= (u32)inb(0x40) << 8;
-    return c ? c : 65536;
+    if (!c)
+        c = 65536;
+    if (hw_period == vtd_real_period)
+        return c;
+    if (c > hw_period)
+        c = hw_period;
+    return vtd_real_period - pcspk.sub * hw_period - (hw_period - c);
 }
 
 /* Milliseconds since boot, from the real PIT: works with interrupts off
@@ -50,13 +80,34 @@ u32 vtd_ms_slack(void) { return sched_hint.slack; }
 u32 vtd_ms(void)
 {
     u32 p = vtd_real_period, c = p - real_count() % p;     /* counts into this period */
-    u32 d = c >= clock_last ? c - clock_last : p - clock_last + c;
+    u32 d;
+    if (hw_period == p) {
+        d = c >= clock_last ? c - clock_last : p - clock_last + c;
+    } else {
+        /* PC speaker samples: the fast path counts the periods that
+         * ended (pcspk.slow). A sample period that ended while interrupts
+         * were off is not counted yet, though the PIT started over: the
+         * time stands still until it is. */
+        u32 w = pcspk.slow;
+        if (w == clock_wraps && c < clock_last)
+            return clock_ms;
+        d = w == clock_wraps ? c - clock_last : (w - clock_wraps - 1) * p + p - clock_last + c;
+        clock_wraps = w;
+    }
     clock_counts += d;
     clock_frac += d * 1000;
     clock_last = c;
     clock_ms += clock_frac / 1193182;
     clock_frac %= 1193182;
     return clock_ms;
+}
+
+/* The clock was late by ms (pcspk.c: interrupts were lost while the PIT
+ * ticked at the sample rate): it jumps ahead. */
+void vtd_add_ms(u32 ms)
+{
+    clock_ms += ms;
+    clock_counts += ms * 1193u + ms * 182u / 1000;     /* 1193.182 PIT counts a ms */
 }
 
 u64 vtd_counts(void)
@@ -75,8 +126,16 @@ void vtd_recalc(void)
     }
     if (m < 64)
         m = 64;                     /* about 18.6 kHz, enough for PC speaker sound */
-    if (m != vtd_real_period)
+    if (m != want_period)
         program_real(m);
+}
+
+/* The PC speaker starts (div: PIT counts a sample) or stops (0) playing
+ * samples: the PIT runs at their rate (pcspk.c). */
+void vtd_speaker_rate(u32 div)
+{
+    pcspk_div = div;
+    program_real(want_period);
 }
 
 int vtd_tick(struct vm *v)

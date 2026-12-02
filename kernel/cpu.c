@@ -157,6 +157,10 @@ static void dispatch(struct regs *r)
     }
     if (r->vec >= IRQ_BASE && r->vec < IRQ_BASE + 16) {
         u32 irq = r->vec - IRQ_BASE;
+        if (!irq && pcspk.pass) {
+            pcspk.pass = 0;         /* a speaker tick, ended (isr.asm) */
+            return;
+        }
         if (irq) {
             irq_events++;           /* wakes threads waiting for input (dpmi.c) */
             sched_hint.alone = 0;
