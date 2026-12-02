@@ -626,11 +626,17 @@ $(B)/host/chiptest: tests/host/chiptest.c tests/host/chip/gdi.h w32/gdi32/mach64
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -include tests/host/chip/gdi.h -o $@ tests/host/chiptest.c w32/gdi32/mach64.c w32/gdi32/ct.c w32/gdi32/neomagic.c
 
-hosttest: $(B)/host/cfgtest $(B)/host/cregtest $(B)/host/mixtest $(B)/host/joytest $(B)/host/chiptest $(B)/TESTVXD.VXD
+# MPGFILE's MPEG-1 decoders against FFmpeg's decoding of the test files
+$(B)/host/mpgtest: tests/host/mpgtest.c w32/mpgfile/video.c w32/mpgfile/audio.c w32/mpgfile/demux.c w32/mpgfile/mpg.h tests/host/mpghost.h
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) -DMPG_HOST -fsanitize=address,undefined -o $@ $(filter %.c,$^)
+
+hosttest: $(B)/host/cfgtest $(B)/host/cregtest $(B)/host/mixtest $(B)/host/joytest $(B)/host/mpgtest $(B)/host/chiptest $(B)/TESTVXD.VXD
 	$(B)/host/cfgtest $(B)/host/scratch tests/drivers/TESTDRV.INF $(B)/TESTVXD.VXD
 	$(B)/host/cregtest
 	$(B)/host/mixtest
 	$(B)/host/joytest
+	$(B)/host/mpgtest tests/video
 	$(B)/host/chiptest
 
 # Desktop shell: an ordinary Win32 GUI program, no C runtime (shell/);
@@ -688,7 +694,7 @@ AVISRC := $(wildcard w32/avifil32/*.c) w32/lib/mini.c
 $(B)/AVIFIL32.DLL: $(AVISRC) w32/avifil32/avi.h w32/lib/mini.h $(B)/MSVFW32.DLL
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x70200000 -Wl,-e,_DllMain@12 -o $@ $(AVISRC) \
-		-lmsvfw32 -lkernel32 -luuid -lgcc
+		-lmsvfw32 -ladvapi32 -lkernel32 -luuid -lgcc
 # MSACM32.DLL: the audio compression manager with built-in PCM, IMA ADPCM
 # and Microsoft ADPCM drivers, private at 070400000h.
 ACMSRC := $(wildcard w32/msacm32/*.c) w32/lib/mini.c
@@ -717,6 +723,18 @@ $(B)/AMSTREAM.DLL: $(AMSSRC) w32/amstream/amstream.def w32/lib/mini.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x70C00000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ \
 		$(AMSSRC) w32/amstream/amstream.def -lavifil32 -lmsvfw32 -lddraw -lwinmm -ladvapi32 -luser32 -lgdi32 -lkernel32 -lgcc
+# MPGFILE.DLL: the AVIFile file handler for MPEG-1 (system streams, video
+# and Layer II audio elementary streams), private at 070A00000h. AVIFIL32
+# finds it through HKCR\AVIFile\Extensions; the decoders are built for speed.
+MPGSRC := w32/mpgfile/handler.c w32/mpgfile/demux.c w32/lib/mini.c
+MPGDEC := $(B)/obj/mpg_video.o $(B)/obj/mpg_audio.o
+$(B)/obj/mpg_%.o: w32/mpgfile/%.c w32/mpgfile/mpg.h w32/lib/mini.h
+	@mkdir -p $(B)/obj
+	$(MINGW) $(GUIFLAGS) -c -o $@ $<
+$(B)/MPGFILE.DLL: $(MPGSRC) $(MPGDEC) w32/mpgfile/mpg.h w32/mpgfile/mpgfile.def w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x70A00000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ \
+		$(MPGSRC) $(MPGDEC) w32/mpgfile/mpgfile.def -ladvapi32 -lkernel32 -lgcc
 $(B)/AVITEST.EXE: tests/avitest.c tests/video/frames.h
 	@mkdir -p $(B)
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
@@ -745,7 +763,7 @@ $(FD)/boot.img:
 images: $(B)/W16THAL.DLL $(B)/W16DISP.DRV $(B)/HALTEST.EXE
 # the chip drivers' tests (DX-5)
 images: $(B)/KDRVTEST.EXE $(B)/ACCTEST.EXE
-images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/RECTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/D3D8.DLL $(B)/D3D8TEST.EXE $(B)/D3D9.DLL $(B)/D3D9TEST.EXE $(B)/D3DRM.DLL $(B)/D3DXOF.DLL $(B)/RMTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/DSETUP.DLL $(B)/DPLAYX.DLL $(B)/DPLAY.DLL $(B)/DPNET.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(FD)/boot.img $(B)/MSACM32.DLL $(B)/MCIAVI32.DLL $(B)/QUARTZ.DLL $(B)/AMSTREAM.DLL $(B)/QZTEST.EXE
+images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/RECTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/D3D8.DLL $(B)/D3D8TEST.EXE $(B)/D3D9.DLL $(B)/D3D9TEST.EXE $(B)/D3DRM.DLL $(B)/D3DXOF.DLL $(B)/RMTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/DSETUP.DLL $(B)/DPLAYX.DLL $(B)/DPLAY.DLL $(B)/DPNET.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(FD)/boot.img $(B)/MSACM32.DLL $(B)/MCIAVI32.DLL $(B)/QUARTZ.DLL $(B)/AMSTREAM.DLL $(B)/QZTEST.EXE $(B)/MPGFILE.DLL
 	B=$(B) bash scripts/mkimages.sh
 
 test: all hosttest

@@ -333,7 +333,7 @@ cirrus`; speed comparison HEL against HAL.
 
 ## Stage DX-6: Direct3D 2 to 7 runtime with a software device (XL)
 
-Status (2026-12-01): the runtime and the software device work, see
+Status (2026-12-02): done. The runtime and the software device work, see
 [d3d.md](d3d.md). The front end lives in its own `D3DIM.DLL`, which
 `DDRAW.DLL` loads on the first Direct3D request (programs without 3D do
 not pay for it), instead of inside `DDRAW.DLL`. Mipmaps, `WRAPn`, the W
@@ -344,8 +344,10 @@ with all three devices, and the Ramp device lights in grey. Managed
 textures (priorities, `SetLOD`, `PreLoad`, eviction) keep the
 rasterizer's texture copies under a memory budget. The specialised
 pixel loops do bilinear filtering (MMX in the MMX builds), and opaque
-textures on 16-bit targets are copied in the target's format. Still to
-do: the speed comparison with the reference image.
+textures on 16-bit targets are copied in the target's format. Against
+the reference image's RGB device (d3d.md, "Against Windows 98") texture
+fill is 3 to 9 times faster on every profile; small Gouraud triangles
+and vertex lighting are still about 1.8 times slower on the Pentiums.
 
 - Front end in `DDRAW.DLL`: `IDirect3D` 1/2/3/7, devices 1/2/3/7,
   execute buffers, viewports, materials, lights, textures, vertex buffers,
@@ -464,7 +466,10 @@ Video 1 and RLE decompressors, bit-exact with FFmpeg's, and MCIWnd),
 `QUARTZ.DLL` (70800000h: the DirectShow filter graph manager over the MCI
 devices, RenderFile, the video window, events and seeking) works through
 COM, and `AMSTREAM.DLL` (70C00000h: multimedia streams into DirectDraw
-surfaces); `QZTEST` in CI. Next: MPEG-1, the wave mapper with the ACM.
+surfaces); `QZTEST` in CI. MPEG-1 (2026-12-02): `MPGFILE.DLL` (70A00000h),
+an AVIFile file handler for MPEG-1 files with our video and Layer II
+decoders, so AVIFile, MCI, QUARTZ and AMSTREAM play `.MPG`; `AVITEST` and
+the host test `mpgtest`. Next: the wave mapper with the ACM.
 
 ## Stage DX-10: hosting native Windows 98 drivers (XL, a decision)
 

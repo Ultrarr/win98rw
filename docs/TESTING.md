@@ -52,7 +52,7 @@ first line names the build. Each artifact contains:
   (`-device ati-vga,model=rv100`), whose VGA BIOS has no 8-bit modes, so
   the desktop starts at 16 bits;
 - `hd.img`: the hard disk for the automatic tests (C: with `HDTEST.COM`
-  and `HDTEST.TXT`, `C:\D3D9` with `D3D9.DLL` and `D3D9TEST.EXE`, `C:\VIDEO` with the video DLLs, AVITEST, QZTEST and the `.AVI` files, and `C:\RM` with `D3DRM.DLL`, `D3DXOF.DLL` and
+  and `HDTEST.TXT`, `C:\D3D9` with `D3D9.DLL` and `D3D9TEST.EXE`, `C:\VIDEO` with the video DLLs, AVITEST, QZTEST, the `.AVI` files and `MPEG1.MPG`, and `C:\RM` with `D3DRM.DLL`, `D3DXOF.DLL` and
   `RMTEST.EXE`, too big for `test.img`); QEMU attaches it as a second drive;
 - `bench.img` and `bench-hd.img`: the floppy and the IDE disk of the
   speed measurements ([BENCH.md](BENCH.md)): DOS from the floppy, then
@@ -377,7 +377,9 @@ converts each video's sound (IMA ADPCM, Microsoft ADPCM, 8-bit PCM) to
 16-bit PCM with `MSACM32.DLL` and compares the samples, and plays the
 videos through MCI: `CVID.AVI` in its window (a 660 Hz tone), `MSVC.AVI`
 full screen (880 Hz) and `RLE.AVI` (550 Hz), then `RLE.AVI` again in an
-MCIWnd window; `test-qemu.sh` looks for the three tones in the recording. Expect
+MCIWnd window; then, with `MPGFILE.DLL`, `MPEG1.MPG` and `MPEG1.REF`, it
+decodes an MPEG-1 file through AVIFile against FFmpeg's decoding and plays
+it through MCI (1650 Hz); `test-qemu.sh` looks for the four tones in the recording. Expect
 `AVITEST: PASS` and a `speed:` line with frames per second. To compare
 with Windows 98, copy `AVITEST.EXE` and the three `.AVI` files to the
 reference machine and run it there: it writes `AVITEST.LOG`

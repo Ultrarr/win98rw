@@ -5,12 +5,13 @@ their intro and cutscene videos. Sources: `w32/msvfw32/` (MSVFW32.DLL),
 `w32/avifil32/` (AVIFIL32.DLL), `w32/msacm32/` (MSACM32.DLL), `w32/mciavi32/` (MCIAVI32.DLL, the MCI
 `avivideo` driver) with WINMM's MCI driver support, `w32/quartz/`
 (QUARTZ.DLL, the DirectShow filter graph manager), `w32/amstream/`
-(AMSTREAM.DLL, multimedia streams), the tests
+(AMSTREAM.DLL, multimedia streams), `w32/mpgfile/` (MPGFILE.DLL, the
+AVIFile file handler for MPEG-1), the tests
 `tests/avitest.c` and `tests/qztest.c` with their videos in `tests/video/`. Written from the Video for Windows SDK and DDK
 documentation (ICM messages, DrawDib, AVIFile, the ACM, MCI commands and
 MCI drivers), the DirectX Media and DirectShow documentation of the filter
 graph interfaces, Microsoft's AVI RIFF
-reference, the IMA ADPCM and Microsoft ADPCM descriptions (IMA's
+reference, ISO/IEC 11172-1, -2 and -3 (MPEG-1 systems, video, audio), the IMA ADPCM and Microsoft ADPCM descriptions (IMA's
 "Recommended Practices", Microsoft's multimedia data type documents), and public descriptions of the codecs (MultimediaWiki; FFmpeg,
 LGPL-2.1-or-later, as a reference for details). No Microsoft code was
 looked at ([CLEANROOM.md](../CLEANROOM.md)).
@@ -21,7 +22,8 @@ looked at ([CLEANROOM.md](../CLEANROOM.md)).
 |---|---|---|
 | `AVIFileOpen` / `AVIStreamGetFrame` + DrawDib or DirectDraw, `waveOut` or DirectSound for the sound | many DirectX 3-6 games with their own player loop | AVIFIL32 + MSVFW32 (done) |
 | `mciSendString("play intro.avi fullscreen")`, `MCIWndCreate` | simple intros, many 1995-1998 games | MCI `avivideo` driver MCIAVI32, `MCIWnd` in MSVFW32 (done) |
-| DirectShow: `IGraphBuilder::RenderFile` | DirectX 6+ games, MPEG-1 videos | QUARTZ.DLL over the MCI devices (done for AVI and MIDI) |
+| DirectShow: `IGraphBuilder::RenderFile` | DirectX 6+ games, MPEG-1 videos | QUARTZ.DLL over the MCI devices (done for AVI, MPEG-1 and MIDI) |
+| `.MPG` files through any of the above | intros of 1997-2000 games, video CDs | MPGFILE.DLL, an AVIFile file handler: MPEG-1 reads like an AVI file everywhere (done) |
 | their own codec (Smacker, Bink, Duck TrueMotion) | many games | nothing to do: the game decodes and draws through DirectDraw/GDI itself |
 
 ## Layers
@@ -44,7 +46,8 @@ looked at ([CLEANROOM.md](../CLEANROOM.md)).
 
 The DLLs are private (a copy per process): MSVFW32 at 70000000h,
 AVIFIL32 at 70200000h, MSACM32 at 70400000h, MCIAVI32 at 70600000h,
-QUARTZ at 70800000h, AMSTREAM at 70C00000h. They export by name, like Windows 98's.
+QUARTZ at 70800000h, MPGFILE at 70A00000h, AMSTREAM at 70C00000h. They
+export by name, like Windows 98's.
 
 ## The compression manager
 
@@ -127,6 +130,48 @@ the clipboard return `AVIERR_READONLY` / `AVIERR_UNSUPPORTED`); OpenDML
 stored, other output formats for it are refused; `CLSID_AVIFile` has a
 class factory for COM, but objects made through it cannot open a file
 (no `IPersistFile`).
+
+Files that are not RIFF AVI go to a file handler, as the AVIFile
+documentation of handlers describes: the class named by
+`HKCR\AVIFile\Extensions\<extension>` (or the `pclsidHandler` the caller
+passes) is loaded from its `InprocServer32` DLL, its `DllGetClassObject`
+makes an `IAVIFile`, and `IPersistFile::Load` opens the file. The DLL
+stays loaded. `AVIStreamGetFrameOpen` on a stream of another handler asks
+the stream for its own `IGetFrame`.
+
+## MPEG-1: MPGFILE.DLL
+
+An AVIFile file handler (a COM server, `{D23571A7-C75B-409A-BDFE-AF85A5C0EE9A}`)
+for MPEG-1 system streams (`.MPG`, `.MPEG`, `.MPE`), video elementary
+streams (`.M1V`) and Layer II audio (`.MPA`, `.MP2`); `DllRegisterServer`
+puts it under those extensions. It hands out the video as 24-bit DIBs,
+every frame a key frame, and the sound as 16-bit PCM, so AVIFIL32's
+callers, MCIAVI32 (WINMM gives the MPEG extensions the `mpegvideo` type,
+which MCIAVI32 plays), QUARTZ and AMSTREAM play MPEG-1 with no change.
+The video stream also answers `IGetFrame` (24 or 32 bits).
+
+- `demux.c`: packs and packets (ISO 11172-1); the first video and the
+  first audio stream are kept as lists of runs of the file, nothing else
+  is held in memory. MPEG-2 program streams are refused.
+- `video.c` (ISO 11172-2): an index of the pictures and display order
+  from one pass over the start codes; I, P and B pictures (D pictures
+  repeat the last anchor), the VLC tables turned into lookup tables, an
+  integer separable IDCT within the IEEE 1180 limits, MPEG-1 mismatch
+  control, half-pel motion compensation. Three picture buffers: the two
+  anchors and the B picture. Reading in order decodes each picture once;
+  a seek decodes the anchors from the I picture before it. B pictures
+  right after the first I picture of an open GOP are dropped (they need a
+  picture before the file's start). BT.601 to RGB.
+- `audio.c` (ISO 11172-3): Layer II, all four allocation tables, mono,
+  stereo and joint stereo, grouped samples; float synthesis filter. A
+  seek decodes the frame before as well, so the filter's state is right.
+- `handler.c`: IAVIFile, IPersistFile, IAVIStream, IGetFrame, the class
+  factory and registration.
+
+Against FFmpeg's decoding of the test files the pictures differ by at
+most a few steps in a pixel (the IDCT rounds differently) and the sound
+by 1 in a 16-bit sample. Not done: Layer I and Layer III (MP3) audio,
+MPEG-2, the second and later streams of a file.
 
 ## MSACM32: the audio compression manager
 
@@ -343,7 +388,15 @@ in an MCIWnd (length, device, size, a play to its end, home, ms, a
 command string, a step). `test-qemu.sh` finds
 their tones (660, 880 and 550 Hz) in QEMU's recording of the card. It prints a speed line (Cinepak 160x120 decoded and
 drawn on the 8-bit desktop, frames per second; QEMU's numbers do not mean
-much). It runs on Windows 98 too and writes `AVITEST.LOG` there.
+much). Then MPEG-1: it registers MPGFILE.DLL, opens `MPEG1.MPG` with
+`AVIFileOpen`, compares every frame and every 16th sample with FFmpeg's
+decoding as `MPEG1.REF` holds it (8 x 8 block averages; within 3 and 4),
+reads B pictures out of order, asks for 32-bit frames, prints a decoding
+speed, and plays the file through MCI (its 1650 Hz tone is checked in
+the recording too). The host test `mpgtest` (in `make hosttest`) runs the
+decoders on `MPEG1.MPG`, `STEREO.MPG` (200x90, three B pictures in a row,
+stereo) and `TONE.MP2` against their `.REF` files, with every frame read
+out of order as well. It runs on Windows 98 too and writes `AVITEST.LOG` there.
 
 `QZTEST /T` (after AVITEST) registers QUARTZ.DLL as setup would, makes
 the graph through `CoCreateInstance` and renders `CVID.AVI` into a child
@@ -370,7 +423,7 @@ DirectX Media too (`QZTEST.LOG`).
   streams; in QUARTZ, filters a program can see and connect, WAV files (WINMM has no
   `waveaudio` MCI device yet), and the `IFilterGraph2` and `IVideoFrameStep`
   interfaces.
-- MPEG-1 video and MPEG audio layer 2 decoders. Indeo is out (no free
-  decoder); a user's own Indeo codec works through `[drivers32]`.
+- MPEG audio Layer I and III, MPEG-2. Indeo is out (no free decoder); a
+  user's own Indeo codec works through `[drivers32]`.
 - Speed: MMX paths, a direct 8-bit path for Microsoft Video 1 at 16 bits,
   measurements on the laptops against Windows 98.

@@ -224,3 +224,80 @@ EXPORT LONG WINAPI ChangeDisplaySettingsExA(LPCSTR dev, DEVMODEA *dm, HWND hwnd,
 {
     return ChangeDisplaySettingsA(dm, flags);
 }
+
+/* The Unicode forms (Wine's tests and newer programs call them): the
+ * modes as the ANSI forms give them, the names widened. */
+static void dm_a2w(const DEVMODEA *a, DEVMODEW *w)
+{
+    WORD size = w->dmSize, extra = w->dmDriverExtra;
+    memset(w, 0, size >= FIELD_OFFSET(DEVMODEW, dmICMMethod) ? FIELD_OFFSET(DEVMODEW, dmICMMethod) : size);
+    w->dmSize = size;
+    w->dmDriverExtra = extra;
+    for (int i = 0; i < CCHDEVICENAME && a->dmDeviceName[i]; i++)
+        w->dmDeviceName[i] = a->dmDeviceName[i];
+    w->dmSpecVersion = a->dmSpecVersion;
+    w->dmFields = a->dmFields;
+    w->dmBitsPerPel = a->dmBitsPerPel;
+    w->dmPelsWidth = a->dmPelsWidth;
+    w->dmPelsHeight = a->dmPelsHeight;
+    w->dmDisplayFlags = a->dmDisplayFlags;
+    w->dmDisplayFrequency = a->dmDisplayFrequency;
+}
+
+EXPORT BOOL WINAPI EnumDisplaySettingsW(LPCWSTR dev, DWORD mode, DEVMODEW *dm)
+{
+    DEVMODEA a;
+    if (!dm || dm->dmSize < FIELD_OFFSET(DEVMODEW, dmICMMethod))
+        return FALSE;
+    memset(&a, 0, sizeof a);
+    a.dmSize = sizeof a;
+    if (!EnumDisplaySettingsA(NULL, mode, &a))
+        return FALSE;
+    dm_a2w(&a, dm);
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI EnumDisplaySettingsExW(LPCWSTR dev, DWORD mode, DEVMODEW *dm, DWORD flags)
+{
+    return EnumDisplaySettingsW(dev, mode, dm);
+}
+
+EXPORT LONG WINAPI ChangeDisplaySettingsW(DEVMODEW *dm, DWORD flags)
+{
+    DEVMODEA a;
+    if (!dm || !dm->dmSize)
+        return ChangeDisplaySettingsA(NULL, flags);
+    memset(&a, 0, sizeof a);
+    a.dmSize = sizeof a;
+    a.dmFields = dm->dmFields;
+    a.dmBitsPerPel = dm->dmBitsPerPel;
+    a.dmPelsWidth = dm->dmPelsWidth;
+    a.dmPelsHeight = dm->dmPelsHeight;
+    a.dmDisplayFlags = dm->dmDisplayFlags;
+    a.dmDisplayFrequency = dm->dmDisplayFrequency;
+    return ChangeDisplaySettingsA(&a, flags);
+}
+
+EXPORT LONG WINAPI ChangeDisplaySettingsExW(LPCWSTR dev, DEVMODEW *dm, HWND hwnd, DWORD flags, LPVOID lp)
+{
+    return ChangeDisplaySettingsW(dm, flags);
+}
+
+EXPORT BOOL WINAPI EnumDisplayDevicesW(LPCWSTR unused, DWORD i, PDISPLAY_DEVICEW d, DWORD flags)
+{
+    DISPLAY_DEVICEA a;
+    if (!d || d->cb < FIELD_OFFSET(DISPLAY_DEVICEW, DeviceID))
+        return FALSE;
+    a.cb = sizeof a;
+    if (!EnumDisplayDevicesA(NULL, i, &a, flags))
+        return FALSE;
+    DWORD cb = d->cb;
+    memset(d, 0, cb);
+    d->cb = cb;
+    for (int k = 0; k < 32 && a.DeviceName[k]; k++)
+        d->DeviceName[k] = (BYTE)a.DeviceName[k];
+    for (int k = 0; k < 128 && a.DeviceString[k]; k++)
+        d->DeviceString[k] = (BYTE)a.DeviceString[k];
+    d->StateFlags = a.StateFlags;
+    return TRUE;
+}

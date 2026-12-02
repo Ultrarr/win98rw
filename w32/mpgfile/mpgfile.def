@@ -1,0 +1,7 @@
+; MPGFILE.DLL: the AVIFile file handler for MPEG-1 files (docs/directx/video.md)
+LIBRARY MPGFILE.DLL
+EXPORTS
+DllCanUnloadNow PRIVATE
+DllGetClassObject PRIVATE
+DllRegisterServer PRIVATE
+DllUnregisterServer PRIVATE

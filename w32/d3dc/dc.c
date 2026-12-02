@@ -525,7 +525,7 @@ void dc_defaults(struct dc_dev *d)
     r[RS_MULTISAMPLEANTIALIAS] = TRUE;
     r[RS_MULTISAMPLEMASK] = 0xFFFFFFFF;
     r[RS_PATCHSEGMENTS] = d->ver == 8 ? F1 : 0;
-    r[RS_POINTSIZE_MAX] = 0x42800000;   /* 64.0 */
+    r[RS_POINTSIZE_MAX] = 0x3F800000;   /* 1.0: MaxPointSize of the caps */
     r[RS_COLORWRITEENABLE] = 15;
     r[RS_BLENDOP] = 1;
     if (d->ver == 9) {
