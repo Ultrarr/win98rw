@@ -1,0 +1,255 @@
+/* MCI devices run by installable MCI drivers (our MCIAVI32.DLL for
+ * "avivideo", or any driver SYSTEM.INI [mci32] names), next to the
+ * sequencer of mciseq.c. As the MCI driver documentation describes it:
+ * WINMM picks the device ID, opens the driver with OpenDriver (section
+ * "mci32", an MCI_OPEN_DRIVER_PARMS as the DRV_OPEN parameter, where the
+ * driver puts its device type), sends MCI_OPEN_DRIVER with the open
+ * parameters, then the commands, and MCI_CLOSE_DRIVER before CloseDriver.
+ * Drivers get the Unicode forms of the parameters, as on Windows.
+ * The device type of a file comes from its extension: WIN.INI
+ * [mci extensions], else avi = avivideo (and the MIDI ones, sequencer).
+ * Command strings use the digital video commands of the MCI reference.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "winmm.h"
+#include <mmddk.h>
+#include <digitalv.h>
+#include <mciavi.h>
+#include "mci.h"
+#include "mcistr.h"
+
+#define MAX_MDEV 8
+
+static struct mdev {
+    MCIDEVICEID id;                     /* 0: free */
+    DWORD pid;
+    char alias[64], file[MAX_PATH];
+    HDRVR h;
+    DWORD_PTR data;                     /* mciSetDriverData */
+    UINT type;                          /* MCI_DEVTYPE_* the driver gave */
+} md[MAX_MDEV];
+
+static struct mdev *mdev_of(MCIDEVICEID id)
+{
+    u32 i = (u32)id - MDEV_BASE;
+    return i < MAX_MDEV && md[i].id == id && md[i].pid == me() ? &md[i] : NULL;
+}
+
+int mcidrv_owns(MCIDEVICEID id) { return mdev_of(id) != NULL; }
+
+MCIDEVICEID mcidrv_by_name(const char *n)
+{
+    for (int i = 0; i < MAX_MDEV; i++)
+        if (md[i].id && md[i].pid == me() && (!stricmp_(md[i].alias, n) || !stricmp_(md[i].file, n)))
+            return md[i].id;
+    return 0;
+}
+
+void mcidrv_process_end(DWORD pid)
+{
+    for (int i = 0; i < MAX_MDEV; i++)
+        if (md[i].pid == pid)
+            md[i].id = 0;
+}
+
+static const struct { UINT type; const char *name; } types[] = {
+    { MCI_DEVTYPE_VCR, "vcr" }, { MCI_DEVTYPE_VIDEODISC, "videodisc" }, { MCI_DEVTYPE_OVERLAY, "overlay" },
+    { MCI_DEVTYPE_CD_AUDIO, "cdaudio" }, { MCI_DEVTYPE_DAT, "dat" }, { MCI_DEVTYPE_SCANNER, "scanner" },
+    { MCI_DEVTYPE_ANIMATION, "animation" }, { MCI_DEVTYPE_DIGITAL_VIDEO, "digitalvideo" },
+    { MCI_DEVTYPE_OTHER, "other" }, { MCI_DEVTYPE_WAVEFORM_AUDIO, "waveaudio" },
+    { MCI_DEVTYPE_SEQUENCER, "sequencer" },
+};
+
+const char *mci_type_name(UINT type)
+{
+    for (u32 i = 0; i < sizeof types / sizeof types[0]; i++)
+        if (types[i].type == type)
+            return types[i].name;
+    return "other";
+}
+
+/* the device type an open asks for: a name, from the type, its ID or the
+ * file's extension; "" if none */
+void mci_open_type(DWORD f, const MCI_OPEN_PARMSA *o, char *type, u32 n)
+{
+    type[0] = 0;
+    if (f & MCI_OPEN_TYPE && f & MCI_OPEN_TYPE_ID) {
+        UINT t = LOWORD((DWORD_PTR)o->lpstrDeviceType);
+        strncpy_(type, t == MCI_DEVTYPE_DIGITAL_VIDEO ? "avivideo" : mci_type_name(t), n);
+        return;
+    }
+    if (f & MCI_OPEN_TYPE && o->lpstrDeviceType) {
+        strncpy_(type, o->lpstrDeviceType, n);
+        return;
+    }
+    if (!(f & MCI_OPEN_ELEMENT) || !o->lpstrElementName)
+        return;
+    const char *x = NULL;
+    for (const char *p = o->lpstrElementName; *p; p++)
+        if (*p == '.')
+            x = p + 1;
+        else if (*p == '\\' || *p == '/')
+            x = NULL;
+    if (!x)
+        return;
+    if (GetProfileStringA("mci extensions", x, "", type, n))
+        return;
+    if (!stricmp_(x, "avi"))
+        strncpy_(type, "avivideo", n);
+    else if (!stricmp_(x, "mid") || !stricmp_(x, "midi") || !stricmp_(x, "rmi") || !stricmp_(x, "kar"))
+        strncpy_(type, "sequencer", n);
+    else if (!stricmp_(x, "wav"))
+        strncpy_(type, "waveaudio", n);
+}
+
+MCIERROR mcidrv_open(DWORD f, MCI_OPEN_PARMSA *o, const char *type)
+{
+    char dll[MAX_PATH];
+    struct mdev *d = NULL;
+    for (int i = 0; i < MAX_MDEV && !d; i++)
+        if (!md[i].id)
+            d = &md[i];
+    if (!d)
+        return MCIERR_OUT_OF_MEMORY;
+    memset(d, 0, sizeof *d);
+    d->id = (MCIDEVICEID)(MDEV_BASE + (d - md));
+    d->pid = me();
+    MCI_OPEN_DRIVER_PARMS odp = { d->id, L"", MCI_TABLE_NOT_PRESENT, 0 };
+    /* the driver: SYSTEM.INI [mci32] type=file, else our own */
+    const char *name = type, *section = "mci32";
+    if (!GetPrivateProfileStringA("mci32", type, "", dll, sizeof dll, "system.ini")) {
+        if (stricmp_(type, "avivideo") && stricmp_(type, "digitalvideo")) {
+            d->id = 0;
+            return MCIERR_DEVICE_NOT_INSTALLED;
+        }
+        name = "mciavi32.dll";
+        section = NULL;
+    }
+    d->h = driver_open(name, section, (LPARAM)&odp);
+    if (!d->h) {
+        d->id = 0;
+        return MCIERR_DEVICE_NOT_INSTALLED;
+    }
+    d->type = odp.wType;
+    WCHAR wt[64], we[MAX_PATH], wa[64];
+    MCI_DGV_OPEN_PARMSW w;
+    memset(&w, 0, sizeof w);
+    w.dwCallback = o->dwCallback;
+    w.wDeviceID = d->id;
+    if (f & MCI_OPEN_TYPE_ID)
+        w.lpstrDeviceType = (LPWSTR)o->lpstrDeviceType;
+    else if (o->lpstrDeviceType)
+        wide_from(wt, o->lpstrDeviceType, 64), w.lpstrDeviceType = wt;
+    if (o->lpstrElementName)
+        wide_from(we, o->lpstrElementName, MAX_PATH), w.lpstrElementName = we;
+    if (f & MCI_OPEN_ALIAS && o->lpstrAlias)
+        wide_from(wa, o->lpstrAlias, 64), w.lpstrAlias = wa;
+    if (f & (MCI_DGV_OPEN_WS | MCI_DGV_OPEN_PARENT)) {
+        w.dwStyle = ((MCI_DGV_OPEN_PARMSA *)o)->dwStyle;
+        w.hWndParent = ((MCI_DGV_OPEN_PARMSA *)o)->hWndParent;
+    }
+    MCIERROR r = (MCIERROR)SendDriverMessage(d->h, MCI_OPEN_DRIVER, f, (LPARAM)&w);
+    if (r) {
+        CloseDriver(d->h, 0, 0);
+        d->id = 0;
+        return r;
+    }
+    if (f & MCI_OPEN_ELEMENT && o->lpstrElementName)
+        strncpy_(d->file, o->lpstrElementName, sizeof d->file);
+    strncpy_(d->alias, f & MCI_OPEN_ALIAS && o->lpstrAlias ? o->lpstrAlias : d->file[0] ? d->file : type, sizeof d->alias);
+    o->wDeviceID = d->id;
+    return 0;
+}
+
+static MCIERROR close_dev(struct mdev *d, DWORD f, DWORD_PTR p)
+{
+    MCI_GENERIC_PARMS g = { 0 };
+    MCIERROR r = (MCIERROR)SendDriverMessage(d->h, MCI_CLOSE_DRIVER, f, p ? (LPARAM)p : (LPARAM)&g);
+    CloseDriver(d->h, 0, 0);
+    d->id = 0;
+    return r;
+}
+
+void mcidrv_close_all(void)
+{
+    for (int i = 0; i < MAX_MDEV; i++)
+        if (md[i].id && md[i].pid == me())
+            close_dev(&md[i], 0, 0);
+}
+
+/* a command to a driver's device; wide: the strings in p are Unicode */
+MCIERROR mcidrv_cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p, int wide)
+{
+    struct mdev *d = mdev_of(id);
+    if (!d)
+        return MCIERR_INVALID_DEVICE_ID;
+    if (m == MCI_CLOSE)
+        return close_dev(d, f, p);
+    if (!wide && p && m == MCI_INFO) {
+        MCI_DGV_INFO_PARMSA *a = (MCI_DGV_INFO_PARMSA *)p;
+        WCHAR b[MAX_PATH];
+        MCI_DGV_INFO_PARMSW w = { a->dwCallback, b, MAX_PATH, f & MCI_DGV_INFO_ITEM ? a->dwItem : 0 };
+        b[0] = 0;
+        MCIERROR r = (MCIERROR)SendDriverMessage(d->h, m, f, (LPARAM)&w);
+        if (!r && a->lpstrReturn && a->dwRetSize)
+            ansi_from(a->lpstrReturn, b, a->dwRetSize);
+        return r;
+    }
+    if (!wide && p && m == MCI_WINDOW && f & MCI_DGV_WINDOW_TEXT) {
+        MCI_DGV_WINDOW_PARMSA *a = (MCI_DGV_WINDOW_PARMSA *)p;
+        WCHAR t[128];
+        MCI_DGV_WINDOW_PARMSW w = { a->dwCallback, a->hWnd, a->nCmdShow, t };
+        wide_from(t, a->lpstrText ? a->lpstrText : "", 128);
+        return (MCIERROR)SendDriverMessage(d->h, m, f, (LPARAM)&w);
+    }
+    if (!wide && (m == MCI_LOAD || m == MCI_SAVE))
+        return MCIERR_UNSUPPORTED_FUNCTION;
+    return (MCIERROR)SendDriverMessage(d->h, m, f, (LPARAM)p);
+}
+
+/* ------------------------------------------------ what drivers call */
+
+EXPORT BOOL WINAPI mciSetDriverData(MCIDEVICEID id, DWORD_PTR data)
+{
+    struct mdev *d = mdev_of(id);
+    if (!d)
+        return FALSE;
+    d->data = data;
+    return TRUE;
+}
+
+EXPORT DWORD_PTR WINAPI mciGetDriverData(MCIDEVICEID id)
+{
+    struct mdev *d = mdev_of(id);
+    return d ? d->data : 0;
+}
+
+EXPORT BOOL WINAPI mciDriverNotify(HANDLE wnd, MCIDEVICEID id, UINT status)
+{
+    static BOOL (WINAPI *pm)(HWND, UINT, WPARAM, LPARAM);
+    if (!pm)
+        pm = (void *)user32("PostMessageA");
+    return wnd && pm && pm((HWND)wnd, MM_MCINOTIFY, status, id);
+}
+
+EXPORT UINT WINAPI mciDriverYield(MCIDEVICEID id) { return 0; }
+EXPORT UINT WINAPI mciLoadCommandResource(HANDLE h, LPCWSTR name, UINT type) { return MCI_NO_COMMAND_TABLE; }
+EXPORT BOOL WINAPI mciFreeCommandResource(UINT table) { return TRUE; }
+
+/* ------------------------------------------------ command strings */
+
+/* A command string for a driver's device: "close" here (the driver may be
+ * unloaded by it), the rest goes to the driver as MCI_DRV_STRING (mcistr.h).
+ * A driver that does not know the message leaves handled at 0. */
+MCIERROR mcidrv_string(MCIDEVICEID id, char **t, u32 n, DWORD f, char *out, u32 on, HWND cbw)
+{
+    struct mdev *d = mdev_of(id);
+    if (!d)
+        return MCIERR_INVALID_DEVICE_ID;
+    if (!stricmp_(t[0], "close")) {
+        MCI_GENERIC_PARMS g = { (DWORD_PTR)cbw };
+        return close_dev(d, f, (DWORD_PTR)&g);
+    }
+    struct mci_string s = { sizeof s, t, n, f, out, on, cbw, 0 };
+    MCIERROR r = (MCIERROR)SendDriverMessage(d->h, MCI_DRV_STRING, 0, (LPARAM)&s);
+    return s.handled ? r : MCIERR_UNRECOGNIZED_COMMAND;
+}

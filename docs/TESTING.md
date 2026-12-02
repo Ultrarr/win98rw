@@ -22,14 +22,15 @@ first line names the build. Each artifact contains:
   our system DLLs), the programs `SHELL`, `FM`, `CONTROL`, `REGEDIT`,
   `DOSPRMPT`, `DRVINST`, `NEWVM` and the tests. `AUTOEXEC.BAT` runs the
   DOS tests one by one (`V86TEST` … `SBTEST`),
-  `SNDTEST`, `DSTEST`, `DXTEST` and finally the `SHELL` shell (see "Shell and programs"
+  `SNDTEST`, `DSTEST` and finally the `SHELL` shell (see "Shell and programs"
   below). What each test checks: [STRUCTURE.md](STRUCTURE.md#tests);
 - `test.img`: a 2.88 MB floppy for the automatic tests (all the tests no
   longer fit on 1.44 MB); not needed on real hardware. `interactive.img`
   lacks the files only the automatic tests need (CRTTEST, NLSTEST,
   W16TEST, W16HOST, REGTEST, RECTEST), the tests that do not depend on
-  the hardware (CONTEST, DOSWTEST), Direct3D (`D3DIM.DLL`, D3DTEST, `D3D8.DLL`, D3D8TEST) and video
-  (`MSVFW32.DLL`, `AVIFIL32.DLL`, AVITEST and its `.AVI` files). The DLLs that Winamp and IrfanView need
+  the hardware (CONTEST, DOSWTEST), DXTEST (on `video.img`) and Direct3D
+  (`D3DIM.DLL`, D3DTEST, `D3D8.DLL`, D3D8TEST); video is on the test hard
+  disk. The DLLs that Winamp and IrfanView need
   (`COMCTL32.DLL`, `COMDLG32.DLL`, `SHELL32.DLL`, `OLE32.DLL`,
   `VERSION.DLL`, `WSOCK32.DLL`, `WINSPOOL.DRV`) and `APPTEST.EXE` are on
   `test.img` only: to try the programs on a laptop, copy these DLLs next
@@ -48,7 +49,7 @@ first line names the build. Each artifact contains:
   (`W98RW_ACCEL=compat`) and DirectDraw on the HEL (`W98RW_DDHAL=0`)
   ([directx/hal.md](directx/hal.md));
 - `hd.img`: the hard disk for the automatic tests (C: with `HDTEST.COM`
-  and `HDTEST.TXT`, `C:\D3D9` with `D3D9.DLL` and `D3D9TEST.EXE`, and `C:\RM` with `D3DRM.DLL`, `D3DXOF.DLL` and
+  and `HDTEST.TXT`, `C:\D3D9` with `D3D9.DLL` and `D3D9TEST.EXE`, `C:\VIDEO` with the video DLLs, AVITEST, QZTEST and the `.AVI` files, and `C:\RM` with `D3DRM.DLL`, `D3DXOF.DLL` and
   `RMTEST.EXE`, too big for `test.img`); QEMU attaches it as a second drive;
 - `bench.img` and `bench-hd.img`: the floppy and the IDE disk of the
   speed measurements ([BENCH.md](BENCH.md)): DOS from the floppy, then
@@ -149,8 +150,12 @@ tempo. Through the MCI sequencer SNDTEST writes a small SNDTEST.MID to
 disk (format 1, two tracks) and plays it with the commands
 `open ... type sequencer alias tune`, `play tune wait`: an E6, 0.6 s. The
 log shows `SNDTEST: MIDI stream and MCI sequencer played`. The sequencer
-reads .MID files of format 0 and 1 and RIFF RMID; other MCI device types
-(CD, .WAV, video) are not installed yet.
+reads .MID files of format 0 and 1 and RIFF RMID. MCI `waveaudio` plays
+PCM .WAV files: after PlaySound SNDTEST writes SNDTEST.WAV and plays it
+with `play SNDTEST.WAV wait` (the command opens the file itself), then
+again from the middle: 0.4 s and 0.2 s of a 1400 Hz tone, and the log
+shows `SNDTEST: MCI wave audio played`. AVI files play through the `avivideo`
+driver (see Video below); CD audio through MCI is not installed yet.
 
 ### PC speaker
 
@@ -316,7 +321,10 @@ show the right numbers.
 
 ## DirectDraw and Direct3D
 
-`W32RUN DXTEST` (on both floppies) checks our `DDRAW.DLL`: interfaces,
+`W32RUN DXTEST` (on `test.img` and `video.img`, no longer on
+`interactive.img`: on a laptop copy it with mtools, `mcopy -i video.img
+::DXTEST.EXE .`, next to `KERNEL32.DLL` on a disk the laptop sees) checks
+our `DDRAW.DLL`: interfaces,
 display modes, surfaces, `Blt` with colour keys, stretching and clipping,
 `GetDC`, palettes, flipping, lost surfaces, and prints blitter speeds.
 The screen changes modes several times; expect `DXTEST: PASS`.
@@ -332,9 +340,17 @@ DXTEST` without `/T`, which shows moving sprites):
   `SET W98RW_MODEX=1` forces Mode X where the card also has a VESA mode
   of that size; try both. Mode X is plain VGA and should work on every
   laptop; note any that shows a wrong or rolling picture.
+- On the Pentium III and Pentium M laptops (VAIO Z505LE, Libretto U100,
+  tc1100): `W32RUN DXTEST` prints `SSE blitters` in its first lines and
+  speed lines at the end. Run it once more after `SET W98RW_DDCPU=mmx`
+  and send both sets of speed lines: the SSE loops (non-temporal stores,
+  `maskmovq` for sprites) should be at least as fast as the MMX ones.
+  If a program stops with an invalid opcode on one of these laptops, try
+  again with `W98RW_DDCPU=mmx` and send the crash line.
 `W32RUN D3DTEST` (`test.img` only, with `D3DIM.DLL`) checks Direct3D 3–7
 on the software rasterizer with pixel checks; expect `D3DTEST: PASS`.
-`W32RUN D3D8TEST` (`test.img` only, with `D3D8.DLL`) checks Direct3D 8
+`W32RUN C:\D3D8\D3D8TEST` (on the `hd.img` disk, with `D3D8.DLL` next to
+it) checks Direct3D 8
 and its vertex shaders the same way; expect `D3D8TEST: PASS`.
 `W32RUN C:\D3D9\D3D9TEST` (on the `hd.img` disk, with `D3D9.DLL` next to
 it) checks Direct3D 9; expect `D3D9TEST: PASS`.
@@ -348,15 +364,31 @@ Switches for comparing code paths: `SET W98RW_DDCPU=486` (or `pentium`,
 
 ## Video
 
-`W32RUN AVITEST` (`test.img` only, with `MSVFW32.DLL`, `AVIFIL32.DLL`,
-`CVID.AVI`, `MSVC.AVI` and `RLE.AVI`) checks Video for Windows: it decodes
+`W32RUN C:\VIDEO\AVITEST` (on the `hd.img` disk, with `MSVFW32.DLL`,
+`AVIFIL32.DLL`, `MSACM32.DLL`, `MCIAVI32.DLL`, `CVID.AVI`, `MSVC.AVI` and
+`RLE.AVI` next to it; it works in its own directory) checks Video for Windows: it decodes
 every frame of the three videos (Cinepak, Microsoft Video 1, Microsoft
 RLE) and compares them with the expected pictures, then draws an RLE
-frame twice its size and plays the Cinepak video in its window. Expect
+frame twice its size and plays the Cinepak video in its window; it also
+converts each video's sound (IMA ADPCM, Microsoft ADPCM, 8-bit PCM) to
+16-bit PCM with `MSACM32.DLL` and compares the samples, and plays the
+videos through MCI: `CVID.AVI` in its window (a 660 Hz tone), `MSVC.AVI`
+full screen (880 Hz) and `RLE.AVI` (550 Hz), then `RLE.AVI` again in an
+MCIWnd window; `test-qemu.sh` looks for the three tones in the recording. Expect
 `AVITEST: PASS` and a `speed:` line with frames per second. To compare
 with Windows 98, copy `AVITEST.EXE` and the three `.AVI` files to the
 reference machine and run it there: it writes `AVITEST.LOG`
 ([directx/video.md](directx/video.md)).
+
+`W32RUN C:\VIDEO\QZTEST` (after AVITEST, with `QUARTZ.DLL` and
+`AMSTREAM.DLL` next to it) plays the same videos
+through DirectShow: the filter graph from `CoCreateInstance`, `CVID.AVI`
+in a child window (to the end, to a stop position, paused with a seek,
+full screen), the picture checked by CRC, then `MSVC.AVI` in the graph's
+own "ActiveMovie Window" and `RLE.AVI` stopped part way; then, with
+`AMSTREAM.DLL`, `CVID.AVI` streamed frame by frame into a DirectDraw
+surface. Expect
+`QZTEST: PASS`; on Windows 98 with DirectX Media it writes `QZTEST.LOG`.
 
 ## Winamp and IrfanView
 
@@ -498,7 +530,8 @@ In text mode: `dir`, `cd Software`, `cd ..`, `set Name Text`,
 `set Number dword:1f`, `del Name`, `md Key`, `rd Key`, `export`,
 `import`, `exit`. Changes are written to `SYSTEM.DAT`/`USER.DAT` two seconds
 after the last one in a windowed program, and when a program exits (the
-old copy stays as `SYSTEM.DA0`/`USER.DA0`): change a setting in Control
+old copy stays as `SYSTEM.DA0`/`USER.DA0`, unless the disk is too full for
+both): change a setting in Control
 Panel, wait for the floppy light, switch the power off, and the setting
 must be there after the next boot. On the
 test floppy, after `W32RUN REGEDIT /S REGTEST.REG`, running
@@ -519,7 +552,8 @@ and says so: boot without them.
 Our own drivers for the display chips' blitters ([directx/hal.md](directx/hal.md))
 are tested in CI on QEMU's Cirrus Logic 5446 only. On a laptop with a
 chip we have a driver for (today: the Libretto 20CT, Cirrus Logic
-CL-GD7548), from `interactive.img`:
+CL-GD7548), with `DXTEST.EXE` copied from `video.img` (see "DirectDraw
+and Direct3D"):
 
 1. `W32RUN DXTEST`. It shows moving sprites for eight seconds, then the
    summary. Expect `DXTEST: device Cirrus Logic CL-GD7548` (on a chip we

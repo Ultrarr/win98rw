@@ -2,6 +2,7 @@
  * DRVINST - installs a device driver from a Windows 95/98 INF file.
  *
  *   DRVINST [/L] [/Q] [/T] [/D windir] file.INF [hardware-id]
+ *   DRVINST [/Q] [/D windir] /S section file.INF
  *
  *   /L  lists the devices of the INF and their hardware ids
  *   /D  the Windows directory (default: the directory of DRVINST itself,
@@ -9,6 +10,8 @@
  *   /Q  quiet
  *   /T  test mode: checks the result and prints DRVINST: PASS (also to
  *       the QEMU debug console)
+ *   /S  installs an install section that is not for a device, such as
+ *       DefaultInstall (what InstallHinfSection does on Windows 98)
  * Without a hardware id the INF must describe one device. Exit code 0 on
  * success, 1 on errors, 2 when source files were missing. */
 #include <stdio.h>
@@ -34,14 +37,15 @@ static void result(const char *s)
 
 static int usage(void)
 {
-    printf("Usage: DRVINST [/L] [/Q] [/T] [/D windir] file.INF [hardware-id]\n");
+    printf("Usage: DRVINST [/L] [/Q] [/T] [/D windir] file.INF [hardware-id]\n"
+           "       DRVINST [/Q] [/D windir] /S section file.INF\n");
     return 1;
 }
 
 int main(int argc, char **argv)
 {
     int list = 0, quiet = 0;
-    const char *inf_path = 0, *hwid = 0, *dir = 0;
+    const char *inf_path = 0, *hwid = 0, *dir = 0, *section = 0;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if ((a[0] == '/' || a[0] == '-') && a[1] && !a[2]) {
@@ -50,6 +54,7 @@ int main(int argc, char **argv)
             case 'q': quiet = 1; break;
             case 't': testmode = 1; break;
             case 'd': if (++i >= argc) return usage(); dir = argv[i]; break;
+            case 's': if (++i >= argc) return usage(); section = argv[i]; break;
             default: return usage();
             }
         } else if (!inf_path)
@@ -93,6 +98,15 @@ int main(int argc, char **argv)
     if (!inf) {
         printf("Cannot read %s\n", inf_path);
         return 1;
+    }
+    if (section) {
+        const char *err = drv_install_section(&c, section);
+        if (err)
+            printf("Error: %s\n", err);
+        else if (!quiet)
+            printf("Installed: [%s], %d file(s) copied%s\n", section, c.copied, c.missing ? ", some files missing" : "");
+        inf_free(inf);
+        return err ? 1 : c.missing ? 2 : 0;
     }
     int n;
     struct drv_model *m = drv_models(inf, &n);
