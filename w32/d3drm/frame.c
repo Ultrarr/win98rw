@@ -471,6 +471,13 @@ static struct d3drm_frame_array *d3drm_frame_array_create(unsigned int frame_cou
     return array;
 }
 
+/* win98rw: for pick.c */
+IDirect3DRMFrameArray *d3drm_frame_array_new(unsigned int frame_count, IDirect3DRMFrame3 **frames)
+{
+    struct d3drm_frame_array *array = d3drm_frame_array_create(frame_count, frames);
+    return array ? &array->IDirect3DRMFrameArray_iface : NULL;
+}
+
 static HRESULT WINAPI d3drm_visual_array_QueryInterface(IDirect3DRMVisualArray *iface, REFIID riid, void **out)
 {
     TRACE("iface %p, riid %s, out %p.\n", iface, debugstr_guid(riid), out);
@@ -3077,8 +3084,73 @@ static HRESULT WINAPI d3drm_frame3_SetQuaternion(IDirect3DRMFrame3 *iface,
 static HRESULT WINAPI d3drm_frame3_RayPick(IDirect3DRMFrame3 *iface, IDirect3DRMFrame3 *reference,
         D3DRMRAY *ray, DWORD flags, IDirect3DRMPicked2Array **visuals)
 {
-    FIXME("iface %p, reference %p, ray %p, flags %#lx, visuals %p stub!\n",
+    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame3(iface);
+
+    TRACE("iface %p, reference %p, ray %p, flags %#lx, visuals %p.\n",
             iface, reference, ray, flags, visuals);
+
+    return d3drm_frame_ray_pick(frame, unsafe_impl_from_IDirect3DRMFrame3(reference), ray, flags, visuals);
+}
+
+/* win98rw: the methods IDirect3DRMFrame2 has after GetHierarchyBox */
+static HRESULT WINAPI d3drm_frame2_SetBox(IDirect3DRMFrame2 *iface, D3DRMBOX *box)
+{
+    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
+    return d3drm_frame3_SetBox(&frame->IDirect3DRMFrame3_iface, box);
+}
+
+static HRESULT WINAPI d3drm_frame2_SetBoxEnable(IDirect3DRMFrame2 *iface, BOOL enable)
+{
+    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
+    return d3drm_frame3_SetBoxEnable(&frame->IDirect3DRMFrame3_iface, enable);
+}
+
+static HRESULT WINAPI d3drm_frame2_SetAxes(IDirect3DRMFrame2 *iface,
+        D3DVALUE dx, D3DVALUE dy, D3DVALUE dz, D3DVALUE ux, D3DVALUE uy, D3DVALUE uz)
+{
+    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
+    return d3drm_frame3_SetAxes(&frame->IDirect3DRMFrame3_iface, dx, dy, dz, ux, uy, uz);
+}
+
+static HRESULT WINAPI d3drm_frame2_SetInheritAxes(IDirect3DRMFrame2 *iface, BOOL inherit)
+{
+    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
+    return d3drm_frame3_SetInheritAxes(&frame->IDirect3DRMFrame3_iface, inherit);
+}
+
+static HRESULT WINAPI d3drm_frame2_SetMaterial(IDirect3DRMFrame2 *iface, IDirect3DRMMaterial *material)
+{
+    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
+    IDirect3DRMMaterial2 *material2 = NULL;
+    HRESULT hr;
+    if (material && FAILED(hr = IDirect3DRMMaterial_QueryInterface(material, &IID_IDirect3DRMMaterial2,
+            (void **)&material2)))
+        return hr;
+    hr = d3drm_frame3_SetMaterial(&frame->IDirect3DRMFrame3_iface, material2);
+    if (material2)
+        IDirect3DRMMaterial2_Release(material2);
+    return hr;
+}
+
+static HRESULT WINAPI d3drm_frame2_SetQuaternion(IDirect3DRMFrame2 *iface,
+        IDirect3DRMFrame *reference, D3DRMQUATERNION *q)
+{
+    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
+    return d3drm_frame3_SetQuaternion(&frame->IDirect3DRMFrame3_iface, frame3_of(reference), q);
+}
+
+static HRESULT WINAPI d3drm_frame2_RayPick(IDirect3DRMFrame2 *iface, IDirect3DRMFrame *reference,
+        D3DRMRAY *ray, DWORD flags, IDirect3DRMPicked2Array **visuals)
+{
+    struct d3drm_frame *frame = impl_from_IDirect3DRMFrame2(iface);
+    return d3drm_frame3_RayPick(&frame->IDirect3DRMFrame3_iface, frame3_of(reference), ray, flags, visuals);
+}
+
+static HRESULT WINAPI d3drm_frame2_Save(IDirect3DRMFrame2 *iface,
+        const char *filename, D3DRMXOFFORMAT format, D3DRMSAVEOPTIONS flags)
+{
+    FIXME("iface %p, filename %s, format %#x, flags %#lx stub!\n",
+            iface, debugstr_a(filename), format, flags);
 
     return E_NOTIMPL;
 }
@@ -3351,6 +3423,14 @@ static const struct IDirect3DRMFrame2Vtbl d3drm_frame2_vtbl =
     d3drm_frame2_GetMaterial,
     d3drm_frame2_GetInheritAxes,
     d3drm_frame2_GetHierarchyBox,
+    d3drm_frame2_SetBox,
+    d3drm_frame2_SetBoxEnable,
+    d3drm_frame2_SetAxes,
+    d3drm_frame2_SetInheritAxes,
+    d3drm_frame2_SetMaterial,
+    d3drm_frame2_SetQuaternion,
+    d3drm_frame2_RayPick,
+    d3drm_frame2_Save,
 };
 
 static const struct IDirect3DRMFrameVtbl d3drm_frame1_vtbl =
@@ -4019,9 +4099,11 @@ static HRESULT WINAPI d3drm_animation1_SetFrame(IDirect3DRMAnimation *iface, IDi
 
 static HRESULT WINAPI d3drm_animation1_SetTime(IDirect3DRMAnimation *iface, D3DVALUE time)
 {
-    FIXME("iface %p, time %.8e.\n", iface, time);
+    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, time %.8e.\n", iface, time);
+
+    return d3drm_animation_set_time(animation, time);
 }
 
 static D3DRMANIMATIONOPTIONS WINAPI d3drm_animation2_GetOptions(IDirect3DRMAnimation2 *iface)
@@ -4055,9 +4137,11 @@ static HRESULT WINAPI d3drm_animation2_SetFrame(IDirect3DRMAnimation2 *iface, ID
 
 static HRESULT WINAPI d3drm_animation2_SetTime(IDirect3DRMAnimation2 *iface, D3DVALUE time)
 {
-    FIXME("iface %p, time %.8e.\n", iface, time);
+    struct d3drm_animation *animation = impl_from_IDirect3DRMAnimation2(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, time %.8e.\n", iface, time);
+
+    return d3drm_animation_set_time(animation, time);
 }
 
 static HRESULT WINAPI d3drm_animation2_GetFrame(IDirect3DRMAnimation2 *iface, IDirect3DRMFrame3 **frame)

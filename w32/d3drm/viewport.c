@@ -844,17 +844,21 @@ static HRESULT WINAPI d3drm_viewport1_GetPlane(IDirect3DRMViewport *iface,
 static HRESULT WINAPI d3drm_viewport2_Pick(IDirect3DRMViewport2 *iface,
         LONG x, LONG y, IDirect3DRMPickedArray **visuals)
 {
-    FIXME("iface %p, x %ld, y %ld, visuals %p stub!\n", iface, x, y, visuals);
+    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport2(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, x %ld, y %ld, visuals %p.\n", iface, x, y, visuals);
+
+    return d3drm_viewport_pick(viewport, x, y, visuals);
 }
 
 static HRESULT WINAPI d3drm_viewport1_Pick(IDirect3DRMViewport *iface,
         LONG x, LONG y, IDirect3DRMPickedArray **visuals)
 {
-    FIXME("iface %p, x %ld, y %ld, visuals %p stub!\n", iface, x, y, visuals);
+    struct d3drm_viewport *viewport = impl_from_IDirect3DRMViewport(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, x %ld, y %ld, visuals %p.\n", iface, x, y, visuals);
+
+    return d3drm_viewport_pick(viewport, x, y, visuals);
 }
 
 static BOOL WINAPI d3drm_viewport2_GetUniformScaling(IDirect3DRMViewport2 *iface)
