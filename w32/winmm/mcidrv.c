@@ -97,6 +97,8 @@ void mci_open_type(DWORD f, const MCI_OPEN_PARMSA *o, char *type, u32 n)
         strncpy_(type, "avivideo", n);
     else if (!stricmp_(x, "mid") || !stricmp_(x, "midi") || !stricmp_(x, "rmi") || !stricmp_(x, "kar"))
         strncpy_(type, "sequencer", n);
+    else if (!stricmp_(x, "wav"))
+        strncpy_(type, "waveaudio", n);
 }
 
 MCIERROR mcidrv_open(DWORD f, MCI_OPEN_PARMSA *o, const char *type)
