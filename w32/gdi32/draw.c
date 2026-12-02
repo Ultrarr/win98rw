@@ -220,7 +220,7 @@ void fill_rect(struct dc *d, const RECT *rc, u32 v, int rop2)
 {
     struct surf *s = d->s;
     int copy8 = rop2 == R2_COPYPEN && s->bpp == 8;
-    int hw = drv_on && s->is_screen && copy8;
+    int hw = (drv_on && s->is_screen && copy8) || (accel_on && s->is_screen && rop2 == R2_COPYPEN);
     if (rop2 == R2_NOP)
         return;
     if (hw)
@@ -233,8 +233,12 @@ void fill_rect(struct dc *d, const RECT *rc, u32 v, int rop2)
         if (!rc_and(&x, &d->eff.r[i], rc))
             continue;
         if (hw && (x.bottom - x.top >= 4 || (x.right - x.left) * (x.bottom - x.top) >= 64)) {
-            drv_fill(&x, v);
-            continue;
+            if (drv_on) {
+                drv_fill(&x, v);
+                continue;
+            }
+            if (accel_fill(&x, v))
+                continue;
         }
         if (hw)
             drv_sync();
@@ -1156,7 +1160,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
     if (sw < 0) { sx += sw; sw = -sw; }
     if (sh < 0) { sy += sh; sh = -sh; }
     struct surf *ds = dd->s;
-    if (drv_on && src == ds && ds->is_screen && code == 0xCC && dw == sw && dh == sh && !fx && !fy &&
+    if ((drv_on || accel_on) && src == ds && ds->is_screen && code == 0xCC && dw == sw && dh == sh && !fx && !fy &&
         dd->eff.n == 1) {
         RECT x, full;
         rc_set(&full, dx, dy, dx + dw, dy + dh);
@@ -1164,8 +1168,12 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
             cursor_hide();
             int ax = sx + (x.left - dx), ay = sy + (x.top - dy);
             if (ax >= 0 && ay >= 0 && ax + (x.right - x.left) <= ds->w && ay + (x.bottom - x.top) <= ds->h) {
-                drv_copy(x.left, x.top, ax, ay, x.right - x.left, x.bottom - x.top);
-                return;
+                if (!drv_on && accel_copy(x.left, x.top, ax, ay, x.right - x.left, x.bottom - x.top))
+                    return;
+                if (drv_on) {
+                    drv_copy(x.left, x.top, ax, ay, x.right - x.left, x.bottom - x.top);
+                    return;
+                }
             }
         }
     }
@@ -1269,5 +1277,10 @@ EXPORT BOOL WINAPI MaskBlt(HDC hd, int x, int y, int w, int h, HDC hs, int sx, i
 
 EXPORT BOOL WINAPI FloodFill(HDC h, int x, int y, COLORREF c) { return FALSE; }
 EXPORT BOOL WINAPI ExtFloodFill(HDC h, int x, int y, COLORREF c, UINT t) { return FALSE; }
-EXPORT int WINAPI Escape(HDC h, int code, int n, LPCSTR in, void *out) { return 0; }
-EXPORT int WINAPI ExtEscape(HDC h, int code, int n, LPCSTR in, int no, LPSTR out) { return 0; }
+/* escapes go to the display driver's Control when one is loaded (the
+ * DirectDraw escapes, docs/cleanroom/ddhal.md); otherwise none is known */
+EXPORT int WINAPI ExtEscape(HDC h, int code, int n, LPCSTR in, int no, LPSTR out)
+{
+    return drv_on ? drv_escape(code, n, in, no, out) : 0;
+}
+EXPORT int WINAPI Escape(HDC h, int code, int n, LPCSTR in, void *out) { return ExtEscape(h, code, n, in, 0, out); }

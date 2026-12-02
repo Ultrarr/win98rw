@@ -22,24 +22,35 @@ first line names the build. Each artifact contains:
   our system DLLs), the programs `SHELL`, `FM`, `CONTROL`, `REGEDIT`,
   `DOSPRMPT`, `DRVINST`, `NEWVM` and the tests. `AUTOEXEC.BAT` runs the
   DOS tests one by one (`V86TEST` … `SBTEST`),
-  `SNDTEST`, `DSTEST`, `DXTEST` and finally the `SHELL` shell (see "Shell and programs"
+  `SNDTEST`, `DSTEST` and finally the `SHELL` shell (see "Shell and programs"
   below). What each test checks: [STRUCTURE.md](STRUCTURE.md#tests);
 - `test.img`: a 2.88 MB floppy for the automatic tests (all the tests no
   longer fit on 1.44 MB); not needed on real hardware. `interactive.img`
   lacks the files only the automatic tests need (CRTTEST, NLSTEST,
-  W16TEST, W16HOST, REGTEST), the tests that do not depend on the
-  hardware (CONTEST, DOSWTEST), Direct3D (`D3DIM.DLL`, D3DTEST) and video
-  (`MSVFW32.DLL`, `AVIFIL32.DLL`, `MSACM32.DLL`, `MCIAVI32.DLL`, `QUARTZ.DLL`, `AMSTREAM.DLL`, AVITEST, QZTEST and the `.AVI` files). The DLLs that Winamp and IrfanView need
+  W16TEST, W16HOST, REGTEST, RECTEST), the tests that do not depend on
+  the hardware (CONTEST, DOSWTEST), DXTEST (on `video.img`) and Direct3D
+  (`D3DIM.DLL`, D3DTEST, `D3D8.DLL`, D3D8TEST); video is on the test hard
+  disk. The DLLs that Winamp and IrfanView need
   (`COMCTL32.DLL`, `COMDLG32.DLL`, `SHELL32.DLL`, `OLE32.DLL`,
   `VERSION.DLL`, `WSOCK32.DLL`, `WINSPOOL.DRV`) and `APPTEST.EXE` are on
   `test.img` only: to try the programs on a laptop, copy these DLLs next
   to `KERNEL32.DLL` (or next to the program);
+- `input.img`: DirectInput and the joystick on 86Box and real hardware
+  (`DITEST` and its DLLs do not fit on `interactive.img`): `W98RW`, then
+  `DITEST` showing the keys, the mouse and the joystick live until Esc,
+  then the control panel's game controllers page (see "DirectInput and
+  joysticks" below);
 - `sound.img`: the sound tests alone, for the other sound chips QEMU
-  has. It starts the kernel with `W98RW /T /H`: `/H` makes the loader
+  has, and `rec.img`: `RECTEST /R`, recording from QEMU's AC'97 input. It starts the kernel with `W98RW /T /H`: `/H` makes the loader
   report a memory hole from 15 to 16 MiB, as some BIOSes have, and the
   log must say `mm: no memory from 00f00000 to 16 MiB`;
+- `video.img`: GUITEST, DXTEST and D3DTEST for QEMU's Cirrus Logic card
+  (`-vga cirrus`), with our chip driver, as the older Cirrus chips
+  (`W98RW_ACCEL=compat`) and DirectDraw on the HEL (`W98RW_DDHAL=0`)
+  ([directx/hal.md](directx/hal.md));
 - `hd.img`: the hard disk for the automatic tests (C: with `HDTEST.COM`
-  and `HDTEST.TXT`); QEMU attaches it as a second drive;
+  and `HDTEST.TXT`, `C:\D3D9` with `D3D9.DLL` and `D3D9TEST.EXE`, `C:\VIDEO` with the video DLLs, AVITEST, QZTEST and the `.AVI` files, and `C:\RM` with `D3DRM.DLL`, `D3DXOF.DLL` and
+  `RMTEST.EXE`, too big for `test.img`); QEMU attaches it as a second drive;
 - `bench.img` and `bench-hd.img`: the floppy and the IDE disk of the
   speed measurements ([BENCH.md](BENCH.md)): DOS from the floppy, then
   `W98RW` and the shell from C:. Also the easiest pair to try programs of
@@ -104,8 +115,9 @@ mixer and `mmio`. WINMM looks for a card in this order:
 | ESS AudioDrive ES688/ES1688/ES18xx in native mode | VAIO C1X (ES1879) | like a Sound Blaster, plus identification with command E7h | none |
 | Yamaha DS-XG (YMF724–754) in SB Pro mode | Z505LE, C1VP | by PCI, if legacy audio is enabled in the BIOS | none |
 | Sound Blaster 2.0/Pro/16 | — | `BLASTER` or 220h | `-device sb16` |
+| PC speaker | Libretto 20CT (no sound chip) | always, when nothing above answers | `-machine pcspk-audiodev=...` (tones only, see below) |
 
-`SET W98RW_SOUND=sb` (or `wss`, `ac97`, `none`) selects the driver
+`SET W98RW_SOUND=sb` (or `wss`, `ac97`, `spk`, `none`) selects the driver
 explicitly; `SET W98RW_AC97=48` forbids variable rate on the AC'97 codec
 (if it is broken there: then WINMM and DirectSound convert everything to
 48 kHz themselves). The kernel log shows what was found: `winmm: Crystal
@@ -142,6 +154,45 @@ reads .MID files of format 0 and 1 and RIFF RMID. AVI files play through
 the `avivideo` driver (see Video below); CD audio and .WAV files through
 MCI are not installed yet.
 
+### PC speaker
+
+Without a sound chip (the Libretto 20CT, or 86Box's `libretto-20ct.cfg`
+profile with `sndcard = none`) WINMM plays through the PC speaker. Wave
+sound and DirectSound play as 8-bit mono up to 18643 Hz: louder sources
+are converted down, 22 and 44 kHz to 16 kHz. The speaker is driven by
+pulse width (`kernel/pcspk.c`): while sound plays, the timer interrupts
+18643 times a second and each tick sets the speaker's duty cycle to the
+next sample. That costs processor time while something plays (on a
+486 DX4/75 we expect about a tenth) and nothing otherwise.
+`SET W98RW_PCSPK=80` lowers the carrier to 14915 Hz (fewer interrupts;
+40 to 149 PIT counts a tick, 64 by default), `SET W98RW_PCSPK=0` turns
+the speaker off as a sound device. The kernel log shows
+`pcspk: 11025 Hz samples on a 18643 Hz carrier` when a sound starts.
+
+MIDI without an FM synthesizer goes to the speaker too: one note at a
+time as a square wave (`PC Speaker MIDI`, drums left out), while no wave
+sound plays. `Beep(hz, ms)` plays its tone; `MessageBeep` plays the
+event's sound from the sound scheme if there is one, else a short beep.
+
+On the speaker SNDTEST plays the same tones as on a card (the volume is
+lower and there is some hiss), then a silent stretch of 7 s in which it
+prints `processor taken by the speaker's samples, percent N` (a rough
+measure: the share of a busy loop lost while the speaker ticks; please
+send us the number from the 20CT or from 86Box) and checks the clock
+against the RTC, then a 1500 Hz Beep (0.3 s), A4, C6 over it and A4
+again on the MIDI device, and the MIDI stream and sequencer tunes.
+
+In QEMU the speaker (`pcspk`) plays only square waves, so the samples
+cannot be heard there. `scripts/test-qemu.sh` boots `sound.img` without
+a sound chip on the 486 and Pentium III profiles. `sound.img` sets
+`W98RW_PCSPKTAP=9000`, so the kernel copies the first 9000 counts of each
+sound (about half a second) to its log as `pcspk tap:` lines (vendor API
+40Bh); `scripts/pcspk2wav.py` makes a WAVE file of them and `wavcheck.py`
+checks it. QEMU's own recording has the Beep and the MIDI notes. QEMU
+drops some of the 18643 ticks a second, so there the speaker plays a
+little slow (the clock is kept right by the RTC). In 86Box the samples
+can be heard: it emulates the speaker's output as it is.
+
 ## DirectSound
 
 `W32RUN DSTEST` checks our `DSOUND.DLL` on the same card: the primary
@@ -166,6 +217,27 @@ On real hardware (70CT, Z505LE, C1VP/C1MW, 20CT), please send the
 `DSTEST: mixer` lines: they show what the MMX kernels gain on a real
 Pentium MMX and Crusoe, which `-icount` in QEMU does not model
 ([directx/dsound.md](directx/dsound.md)).
+
+## Recording
+
+QEMU can only record through AC'97, so the other chips need the laptops.
+`RECTEST.EXE` is on `test.img` only: copy it with mtools
+(`mcopy -i test.img ::RECTEST.EXE .`) next to `KERNEL32.DLL` on a disk
+the laptop sees. Then:
+
+- `W32RUN RECTEST` checks the input device, a `waveIn` stream and a
+  DirectSound capture buffer without recording; expect `RECTEST: PASS`
+  and a line `RECTEST: input <chip> Wave In`.
+- `W32RUN RECTEST /P` records 3 seconds from the microphone (say
+  something) and plays them back; you should hear yourself. The line
+  `peak (of 32767)` says how loud the recording was: near 0 means the
+  input was silent (a muted or other input on that chip).
+
+Please send the log and whether you heard the recording, for each laptop
+with sound: 70CT (OPL3-SA, WSS), C1X (ESS), Z505LE and C1VP/C1MW (DS-XG
+in SB mode), U100, tc1100 and the other AC'97 ones. The Sound Blaster,
+ESS and WSS chips cannot play and record at once: on them a recording
+while something plays gets `MMSYSERR_ALLOCATED`.
 
 ## DirectMusic
 
@@ -196,12 +268,12 @@ On the laptops (not testable in QEMU, whose CPU speed says nothing):
   `GMFilePath` names it, a game's MIDI music should sound with those
   instruments, not the built-in set.
 
-## DirectInput
+## DirectInput and joysticks
 
-`W32RUN DITEST` (`test.img` only, with `DINPUT.DLL` and `DINPUT8.DLL`)
-runs the DirectInput checks that need no input, then shows the keys held
-down (DirectInput key codes in hex) and the mouse movement, wheel and
-buttons live in its window until Esc. Press a few keys, also the grey
+`W32RUN DITEST` (on `test.img` and `input.img`, with `DINPUT.DLL` and
+`DINPUT8.DLL`) runs the DirectInput checks that need no input, then shows
+the keys held down (DirectInput key codes in hex), the mouse movement,
+wheel and buttons, and the first joystick live in its window until Esc. Press a few keys, also the grey
 arrows, Right Ctrl and Pause, move the mouse and turn the wheel: each key
 must appear while held and go when released, and the numbers follow the
 mouse. Without a DOS mouse driver the kernel drives the PS/2 mouse itself
@@ -209,9 +281,47 @@ mouse. Without a DOS mouse driver the kernel drives the PS/2 mouse itself
 reads it through INT 33h. In CI the keys and the mouse come from the QEMU
 monitor ([directx/dinput.md](directx/dinput.md)).
 
+### The joystick in 86Box and on a laptop
+
+QEMU has no game port, so only 86Box and real machines test a joystick.
+In 86Box choose a sound card with a game port (Sound Blaster 16 or AWE32)
+and under Settings > Input devices a joystick type ("2-axis, 4-button
+joystick" first, then "4-axis, 4-button joystick" or a "CH Flightstick
+Pro"), and map a host gamepad or the keyboard to it. On a laptop the
+game port is on the docking station or the port replicator (Libretto
+70CT, VAIO Z505 dock) or a sound card in the dock. Boot `input.img`:
+
+1. `DITEST` starts. Without a configured joystick the line under the
+   mouse says `No joystick` unless the port answers on X and Y: then
+   joystick 1 works as a 2-axis, 4-button joystick by itself. Move the
+   stick: x and y go from 0 to 65535, about 32767 in the middle (the
+   first reading is taken as the middle until it is calibrated). Press
+   the buttons: 1 to 4 show. Note what the line says and press Esc.
+2. The control panel opens on "Game controllers". Choose the type that
+   matches the 86Box setting, tick "Rudder or pedals" for a 4-axis
+   stick, press Apply. The line under the list shows the axes (X, Y,
+   Z for the throttle, R for the rudder) and the buttons held, ten times
+   a second; with no stick it says the joystick does not answer.
+3. Press Calibrate, center the stick and press Next, move every axis to
+   both ends and press Next. "Calibrated and saved" must appear, then
+   the centred stick reads about 32767 and the ends 0 and 65535.
+4. Close the control panel, run `W32RUN DITEST` again: the joystick line
+   must follow the stick and the buttons, with the throttle in z and the
+   rudder in rz. Unplug the joystick in 86Box (type None) while it runs:
+   the line must say `No joystick` and come back when it is plugged in
+   again and DITEST is started again.
+
+What to report when something is off: the 86Box sound card and joystick
+type (or the laptop and its dock), the readings at the centre and at both
+ends of each axis before and after calibrating, and whether the buttons
+show the right numbers.
+
 ## DirectDraw and Direct3D
 
-`W32RUN DXTEST` (on both floppies) checks our `DDRAW.DLL`: interfaces,
+`W32RUN DXTEST` (on `test.img` and `video.img`, no longer on
+`interactive.img`: on a laptop copy it with mtools, `mcopy -i video.img
+::DXTEST.EXE .`, next to `KERNEL32.DLL` on a disk the laptop sees) checks
+our `DDRAW.DLL`: interfaces,
 display modes, surfaces, `Blt` with colour keys, stretching and clipping,
 `GetDC`, palettes, flipping, lost surfaces, and prints blitter speeds.
 The screen changes modes several times; expect `DXTEST: PASS`.
@@ -227,16 +337,33 @@ DXTEST` without `/T`, which shows moving sprites):
   `SET W98RW_MODEX=1` forces Mode X where the card also has a VESA mode
   of that size; try both. Mode X is plain VGA and should work on every
   laptop; note any that shows a wrong or rolling picture.
+- On the Pentium III and Pentium M laptops (VAIO Z505LE, Libretto U100,
+  tc1100): `W32RUN DXTEST` prints `SSE blitters` in its first lines and
+  speed lines at the end. Run it once more after `SET W98RW_DDCPU=mmx`
+  and send both sets of speed lines: the SSE loops (non-temporal stores,
+  `maskmovq` for sprites) should be at least as fast as the MMX ones.
+  If a program stops with an invalid opcode on one of these laptops, try
+  again with `W98RW_DDCPU=mmx` and send the crash line.
 `W32RUN D3DTEST` (`test.img` only, with `D3DIM.DLL`) checks Direct3D 3–7
 on the software rasterizer with pixel checks; expect `D3DTEST: PASS`.
+`W32RUN C:\D3D8\D3D8TEST` (on the `hd.img` disk, with `D3D8.DLL` next to
+it) checks Direct3D 8
+and its vertex shaders the same way; expect `D3D8TEST: PASS`.
+`W32RUN C:\D3D9\D3D9TEST` (on the `hd.img` disk, with `D3D9.DLL` next to
+it) checks Direct3D 9; expect `D3D9TEST: PASS`.
+`W32RUN C:\RM\RMTEST` (`test.img` with `hd.img`) checks Direct3D Retained
+Mode on top of it ([directx/d3drm.md](directx/d3drm.md)); expect
+`RMTEST: PASS`. Without `/T` it also shows a turning cube in a window
+for a few seconds.
 Switches for comparing code paths: `SET W98RW_DDCPU=486` (or `pentium`,
 `mmx`) and `SET W98RW_D3DSPAN=generic`
 ([directx/ddraw.md](directx/ddraw.md), [directx/d3d.md](directx/d3d.md)).
 
 ## Video
 
-`W32RUN AVITEST` (`test.img` only, with `MSVFW32.DLL`, `AVIFIL32.DLL`,
-`MSACM32.DLL`, `MCIAVI32.DLL`, `CVID.AVI`, `MSVC.AVI` and `RLE.AVI`) checks Video for Windows: it decodes
+`W32RUN C:\VIDEO\AVITEST` (on the `hd.img` disk, with `MSVFW32.DLL`,
+`AVIFIL32.DLL`, `MSACM32.DLL`, `MCIAVI32.DLL`, `CVID.AVI`, `MSVC.AVI` and
+`RLE.AVI` next to it; it works in its own directory) checks Video for Windows: it decodes
 every frame of the three videos (Cinepak, Microsoft Video 1, Microsoft
 RLE) and compares them with the expected pictures, then draws an RLE
 frame twice its size and plays the Cinepak video in its window; it also
@@ -250,7 +377,8 @@ with Windows 98, copy `AVITEST.EXE` and the three `.AVI` files to the
 reference machine and run it there: it writes `AVITEST.LOG`
 ([directx/video.md](directx/video.md)).
 
-`W32RUN QZTEST` (after AVITEST, with `QUARTZ.DLL` and `AMSTREAM.DLL`) plays the same videos
+`W32RUN C:\VIDEO\QZTEST` (after AVITEST, with `QUARTZ.DLL` and
+`AMSTREAM.DLL` next to it) plays the same videos
 through DirectShow: the filter graph from `CoCreateInstance`, `CVID.AVI`
 in a child window (to the end, to a stop position, paused with a seek,
 full screen), the picture checked by CRC, then `MSVC.AVI` in the graph's
@@ -415,6 +543,29 @@ into one folder on a bootable DOS medium and run `W98RW` (without `/T`),
 then `V86TEST`. If EMM386 or JemmEx is loaded, the loader refuses to work
 and says so: boot without them.
 
+## Chip drivers on the laptops
+
+Our own drivers for the display chips' blitters ([directx/hal.md](directx/hal.md))
+are tested in CI on QEMU's Cirrus Logic 5446 only. On a laptop with a
+chip we have a driver for (today: the Libretto 20CT, Cirrus Logic
+CL-GD7548), with `DXTEST.EXE` copied from `video.img` (see "DirectDraw
+and Direct3D"):
+
+1. `W32RUN DXTEST`. It shows moving sprites for eight seconds, then the
+   summary. Expect `DXTEST: device Cirrus Logic CL-GD7548` (on a chip we
+   have no driver for: `win98rw DirectDraw HEL`), the speed lines, and
+   `DXTEST: PASS`. Note any garbage on the screen during the sprites.
+2. `SET W98RW_DDHAL=0`, then `W32RUN DXTEST` again: the same test with
+   the CPU doing all blits, for comparison. `SET W98RW_DDHAL=` afterwards.
+3. `W32RUN GUITEST` (expect `GUITEST: PASS` and a normal window), then
+   `W32RUN SHELL`: open the Start menu and a few windows, drag them
+   around and over each other, open and close the DOS window. Look for
+   areas that are not redrawn, wrong colours or stripes.
+4. If something is wrong: `SET W98RW_ACCEL=0` turns the chip driver off
+   everywhere; repeat the step that failed, to see whether it is ours.
+5. On Windows 98 on the same laptop, DXTEST writes `DXTEST.LOG` next to
+   itself: send it with the win98rw summary lines, for the comparison.
+
 ## Native Windows 98 display drivers on the laptops
 
 This checks whether a display driver of Windows 98 itself runs under
@@ -521,6 +672,18 @@ The driver sets the mode and does solid fills, screen to screen copies
 and plain text; GDI32 draws the rest into the frame buffer. Without the
 variable, or if the driver does not load, GDI32 uses VESA as before.
 `SET W98RW_W16TRACE=1` logs the driver's calls to the debug console.
+
+The driver's DirectDraw HAL ([cleanroom/ddhal.md](cleanroom/ddhal.md))
+can be looked at without the desktop: with `CIRRUSMM.DLL` in
+`C:\WINDOWS\SYSTEM` next to the driver,
+
+    W98RW C:\WINDOWS\SYSTEM\CIRRUS.VXD
+    W32RUN W16TEST /V /L C:\WINDOWS\SYSTEM\CIRRUSMM.DRV /N /D
+
+enables the driver, makes the DirectDraw escapes, loads the HAL DLL,
+calls its `DriverInit` and prints the `DDHALINFO` the driver hands over
+(callback tables, heaps, caps). Nothing is checked; for a laptop's
+driver send the output (or `/F` file) as above.
 
 ## What to send
 

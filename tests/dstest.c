@@ -13,7 +13,8 @@
  * (wall clock here; docs/directx/dsound.md has the numbers under
  * -icount), and on a CPU with MMX the MMX and integer kernels must make
  * the same sound. SET W98RW_DSCPU=pentium (or 486) plays everything with
- * the integer kernels.
+ * the integer kernels. IKsPropertySet on a buffer answers that it has no
+ * property sets. Capture is RECTEST's.
  * Prints "DSTEST: PASS"; the exit code is the number of the failed check.
  * With /T the output also goes to the QEMU debug console (port E9h).
  * Without a sound card the checks that play are skipped.
@@ -22,6 +23,9 @@
 #include <mmsystem.h>
 #include <initguid.h>              /* the dsound.h GUIDs only */
 #include <dsound.h>
+#ifndef E_PROP_ID_UNSUPPORTED
+#define E_PROP_ID_UNSUPPORTED ((HRESULT)0x80070490)
+#endif
 
 static int testmode;
 static HANDLE out;
@@ -141,7 +145,7 @@ static LPDIRECTSOUNDBUFFER make(int n, DWORD flags, unsigned rate, int bits, DWO
     return b;
 }
 
-static int devices;
+static int devices, spk;                    /* spk: the PC speaker (8-bit mono, up to 18.6 kHz) */
 
 static BOOL CALLBACK on_dev(LPGUID g, LPCSTR desc, LPCSTR mod, LPVOID ctx)
 {
@@ -152,6 +156,9 @@ static BOOL CALLBACK on_dev(LPGUID g, LPCSTR desc, LPCSTR mod, LPVOID ctx)
     else {
         say("DSTEST: device ");
         say(desc);
+        for (const char *s = desc; *s; s++)
+            if (s[0] == 'S' && s[1] == 'p' && s[2] == 'e' && s[3] == 'a')
+                spk = 1;
         say("\r\n");
     }
     return TRUE;
@@ -173,8 +180,8 @@ static void check_create(void)
     memset(&c, 0, sizeof c);
     c.dwSize = sizeof c;
     OK(5, IDirectSound_GetCaps(ds, &c), "GetCaps");
-    CHECK(5, (c.dwFlags & (DSCAPS_PRIMARY16BIT | DSCAPS_EMULDRIVER)) == (DSCAPS_PRIMARY16BIT | DSCAPS_EMULDRIVER) &&
-          c.dwMaxSecondarySampleRate >= 44100, "GetCaps: flags and rates");
+    DWORD want = (spk ? DSCAPS_PRIMARY8BIT | DSCAPS_PRIMARYMONO : DSCAPS_PRIMARY16BIT) | DSCAPS_EMULDRIVER;
+    CHECK(5, (c.dwFlags & want) == want && c.dwMaxSecondarySampleRate >= 44100, "GetCaps: flags and rates");
     OK(6, IDirectSound_SetCooperativeLevel(ds, NULL, DSSCL_PRIORITY), "SetCooperativeLevel(PRIORITY)");
 
     DSBUFFERDESC d;
@@ -188,8 +195,13 @@ static void check_create(void)
     OK(8, IDirectSoundBuffer_SetFormat(prim, &f), "primary SetFormat 22050/16/2");
     OK(8, IDirectSoundBuffer_GetFormat(prim, &g, sizeof g, &n), "primary GetFormat");
     /* a card that plays only 48 kHz (AC'97 without VRA) keeps its rate */
-    CHECK(8, n >= 16 && (g.nSamplesPerSec == 22050 || g.nSamplesPerSec == 48000) && g.wBitsPerSample == 16 &&
-          g.nChannels == 2, "the primary format is what we set");
+    /* the PC speaker plays 8-bit mono at 16 kHz, the nearest rate below */
+    if (spk)
+        CHECK(8, n >= 16 && g.nSamplesPerSec == 16000 && g.wBitsPerSample == 8 && g.nChannels == 1,
+              "the speaker's primary format");
+    else
+        CHECK(8, n >= 16 && (g.nSamplesPerSec == 22050 || g.nSamplesPerSec == 48000) && g.wBitsPerSample == 16 &&
+              g.nChannels == 2, "the primary format is what we set");
 
     /* while DirectSound has the card, waveOut does not */
     HWAVEOUT wo;
@@ -359,7 +371,8 @@ static void check_oneshot(void)
         Sleep(5);
     DWORD t = timeGetTime() - t0;
     num("0.3 s one-shot ended in ms", (long)t);
-    CHECK(42, t >= 280 && t < 500, "a one-shot buffer did not stop at its end");
+    /* the speaker plays slower when QEMU drops ticks (see SNDTEST) */
+    CHECK(42, t >= 280 && t < (spk ? 800u : 500u), "a one-shot buffer did not stop at its end");
     IDirectSoundBuffer_Release(o);
 }
 
@@ -397,6 +410,17 @@ static void check_3d(void)
     OK(58, IDirectSoundBuffer_Play(b, 0, 0, 0), "Play of a 3D buffer");
     Sleep(30);
     CHECK(58, status(b) & DSBSTATUS_PLAYING, "a 3D buffer plays");
+    /* no property sets (an EAX program asks this and goes on without) */
+    static const GUID eax20 = { 0x0306A6A8, 0xB224, 0x11D2, { 0x99, 0xE5, 0x00, 0x00, 0xE8, 0xD8, 0xC7, 0x22 } };
+    LPKSPROPERTYSET ks = NULL;
+    ULONG sup = 1;
+    OK(45, IDirectSoundBuffer_QueryInterface(b, &IID_IKsPropertySet, (void **)&ks), "IKsPropertySet of a 3D buffer");
+    CHECK(45, IKsPropertySet_QuerySupport(ks, &eax20, 1, &sup) == E_PROP_ID_UNSUPPORTED && sup == 0,
+          "IKsPropertySet QuerySupport");
+    CHECK(45, IKsPropertySet_Set(ks, &eax20, 1, NULL, 0, &sup, 4) == E_PROP_ID_UNSUPPORTED, "IKsPropertySet Set");
+    IKsPropertySet_Release(ks);
+    CHECK(45, IDirectSoundBuffer_QueryInterface(prim, &IID_IKsPropertySet, (void **)&ks) == E_NOINTERFACE,
+          "IKsPropertySet of the primary buffer");
     IDirectSoundBuffer_Stop(b);
     IDirectSound3DListener_Release(l);
     IDirectSound3DBuffer_Release(b3);

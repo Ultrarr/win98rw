@@ -56,10 +56,14 @@ static void note(const char *fmt, ...)
     out(b);
 }
 
+static char home[MAX_PATH];             /* the directory we started in */
+
 static void finish(int code)
 {
     if (logf != INVALID_HANDLE_VALUE)
         CloseHandle(logf);
+    if (home[0])                        /* DOS keeps it after we exit */
+        SetCurrentDirectoryA(home);
     ExitProcess((UINT)code);
 }
 
@@ -510,6 +514,15 @@ static void test_amstream(void)
 void WINAPI start(void)
 {
     const char *cmd = GetCommandLineA();
+    /* the videos and DLLs are next to the program (C:\VIDEO on the test disk) */
+    char dir[MAX_PATH];
+    DWORD dn = GetModuleFileNameA(NULL, dir, sizeof dir);
+    while (dn && dir[dn - 1] != '\\' && dir[dn - 1] != '/')
+        dn--;
+    if (dn && GetCurrentDirectoryA(sizeof home, home)) {
+        dir[dn > 3 ? dn - 1 : dn] = 0;
+        SetCurrentDirectoryA(dir);
+    }
     for (const char *p = cmd; *p; p++)
         if (p[0] == '/' && (p[1] == 'T' || p[1] == 't'))
             test_mode = 1;

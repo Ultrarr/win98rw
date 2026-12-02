@@ -1,6 +1,6 @@
 /* WINMM core: the DLL, the kernel vendor API, the pump, callbacks,
  * multimedia timers (timeGetTime, timeSetEvent ...), error texts and the
- * stubs for the parts we do not have (joystick, aux, wave input, MIDI input,
+ * stubs for the parts we do not have (aux, MIDI input,
  * installable drivers).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
@@ -100,6 +100,7 @@ void pump(void)
     in_pump[slot] = pid;
     last_pump = now_ms();
     wave_pump();
+    wavein_pump();
     extern void (WINAPI *ext_pump)(void);
     extern DWORD ext_pid;
     if (ext_pump && ext_pid == pid)
@@ -115,7 +116,7 @@ void pump(void)
 static void WINAPI idle_hook(void)
 {
     extern DWORD ext_pid;
-    if (want && (wave_busy() || timers_busy() || sound_busy() || streams_busy() || ext_pid == me()))
+    if (want && (wave_busy() || wavein_busy() || timers_busy() || sound_busy() || streams_busy() || ext_pid == me()))
         pump();
 }
 
@@ -350,28 +351,6 @@ EXPORT MMRESULT WINAPI midiOutGetErrorTextW(MMRESULT e, LPWSTR b, UINT n) { retu
 EXPORT MMRESULT WINAPI midiInGetErrorTextA(MMRESULT e, LPSTR b, UINT n) { return err_text(e, b, n, 0); }
 EXPORT MMRESULT WINAPI midiInGetErrorTextW(MMRESULT e, LPWSTR b, UINT n) { return err_textw(e, b, n, 0); }
 
-/* ------------------------------------------------- wave input: none yet */
-
-EXPORT UINT WINAPI waveInGetNumDevs(void) { return 0; }
-EXPORT MMRESULT WINAPI waveInGetDevCapsA(UINT_PTR d, LPWAVEINCAPSA c, UINT n) { return MMSYSERR_BADDEVICEID; }
-EXPORT MMRESULT WINAPI waveInGetDevCapsW(UINT_PTR d, LPWAVEINCAPSW c, UINT n) { return MMSYSERR_BADDEVICEID; }
-EXPORT MMRESULT WINAPI waveInOpen(LPHWAVEIN h, UINT d, LPCWAVEFORMATEX f, DWORD_PTR cb, DWORD_PTR i, DWORD fl)
-{
-    if (h)
-        *h = NULL;
-    return MMSYSERR_BADDEVICEID;
-}
-EXPORT MMRESULT WINAPI waveInClose(HWAVEIN h) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI waveInPrepareHeader(HWAVEIN h, LPWAVEHDR p, UINT n) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI waveInUnprepareHeader(HWAVEIN h, LPWAVEHDR p, UINT n) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI waveInAddBuffer(HWAVEIN h, LPWAVEHDR p, UINT n) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI waveInStart(HWAVEIN h) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI waveInStop(HWAVEIN h) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI waveInReset(HWAVEIN h) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI waveInGetPosition(HWAVEIN h, LPMMTIME t, UINT n) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI waveInGetID(HWAVEIN h, LPUINT id) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI waveInMessage(HWAVEIN h, UINT m, DWORD_PTR a, DWORD_PTR b) { return MMSYSERR_INVALHANDLE; }
-
 /* ---------------------------------------------------- MIDI input: none */
 
 EXPORT UINT WINAPI midiInGetNumDevs(void) { return 0; }
@@ -405,18 +384,7 @@ EXPORT MMRESULT WINAPI auxGetVolume(UINT d, LPDWORD v) { return MMSYSERR_BADDEVI
 EXPORT MMRESULT WINAPI auxSetVolume(UINT d, DWORD v) { return MMSYSERR_BADDEVICEID; }
 EXPORT MMRESULT WINAPI auxOutMessage(UINT d, UINT m, DWORD_PTR a, DWORD_PTR b) { return MMSYSERR_BADDEVICEID; }
 
-/* ------------------------- joysticks: stage DX-4 (docs/directx/plan.md) */
-
-EXPORT UINT WINAPI joyGetNumDevs(void) { return 0; }
-EXPORT MMRESULT WINAPI joyGetDevCapsA(UINT_PTR d, LPJOYCAPSA c, UINT n) { return MMSYSERR_NODRIVER; }
-EXPORT MMRESULT WINAPI joyGetDevCapsW(UINT_PTR d, LPJOYCAPSW c, UINT n) { return MMSYSERR_NODRIVER; }
-EXPORT MMRESULT WINAPI joyGetPos(UINT d, LPJOYINFO j) { return MMSYSERR_NODRIVER; }
-EXPORT MMRESULT WINAPI joyGetPosEx(UINT d, LPJOYINFOEX j) { return MMSYSERR_NODRIVER; }
-EXPORT MMRESULT WINAPI joyGetThreshold(UINT d, LPUINT t) { return MMSYSERR_NODRIVER; }
-EXPORT MMRESULT WINAPI joySetThreshold(UINT d, UINT t) { return MMSYSERR_NODRIVER; }
-EXPORT MMRESULT WINAPI joySetCapture(HWND h, UINT d, UINT p, BOOL c) { return MMSYSERR_NODRIVER; }
-EXPORT MMRESULT WINAPI joyReleaseCapture(UINT d) { return MMSYSERR_NODRIVER; }
-EXPORT MMRESULT WINAPI joyConfigChanged(DWORD f) { return MMSYSERR_NOERROR; }
+/* joysticks: joy.c */
 
 /* ------------------------------------- MCI: the sequencer is mciseq.c */
 

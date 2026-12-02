@@ -466,8 +466,10 @@ static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
     TRACE("SetCooperativeLevel %p %x\n", hwnd, flags);
     if (flags & ~COOP_ALL)
         return DDERR_INVALIDPARAMS;
-    if ((flags & DDSCL_NORMAL) && (flags & (DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN)))
+    if ((flags & DDSCL_NORMAL) && (flags & DDSCL_EXCLUSIVE))
         return DDERR_INVALIDPARAMS;
+    if (flags & DDSCL_NORMAL)
+        flags &= ~DDSCL_FULLSCREEN;     /* Windows 98 takes NORMAL | FULLSCREEN as NORMAL */
     if (hwnd && !IsWindow(hwnd))
         return DDERR_INVALIDPARAMS;
     if (flags & DDSCL_EXCLUSIVE) {
@@ -723,7 +725,7 @@ static HRESULT WINAPI dd_GetDeviceIdentifier(void *This, void *id, DWORD flags)
     DDDEVICEIDENTIFIER2 d;
     memset(&d, 0, sizeof d);
     strncpy_(d.szDriver, "display", sizeof d.szDriver);
-    strncpy_(d.szDescription, "win98rw DirectDraw HEL", sizeof d.szDescription);
+    strncpy_(d.szDescription, hal_name() ? hal_name() : "win98rw DirectDraw HEL", sizeof d.szDescription);
     d.liDriverVersion.QuadPart = ((u64)4 << 48) | ((u64)10 << 32) | 1;
     memcpy(id, &d, ver == DD7 ? sizeof(DDDEVICEIDENTIFIER2) : sizeof(DDDEVICEIDENTIFIER));
     return DD_OK;

@@ -20,7 +20,7 @@ static int in_call;
 static u32 (WINAPI *call16)(u32, const u16 *, int, void *);
 static u32 (WINAPI *map_ls)(const void *, u32);
 static void *(WINAPI *map_sl)(u32);
-static u32 fn_bitblt, fn_realize, fn_disable, fn_text;
+static u32 fn_bitblt, fn_realize, fn_disable, fn_text, fn_control;
 static u32 pdev, dmode, begin_acc;
 static u8 *pdev_mem;
 
@@ -62,6 +62,7 @@ static u32 brush_for(u32 index)
 /* before the CPU touches the frame buffer */
 void drv_sync(void)
 {
+    accel_sync();                   /* our own chip driver's blitter (accel.c) */
     if (!busy || in_call)
         return;
     busy = 0;
@@ -229,6 +230,7 @@ int drv_init(void)
     fn_disable = proc(m, (const char *)4);
     fn_realize = proc(m, (const char *)10);
     fn_text = proc(m, (const char *)14);
+    fn_control = proc(m, (const char *)3);
     if (!fn_enable || !fn_bitblt || !fn_realize)
         return 0;
     /* Enable(lpDevice, InquireInfo, "DISPLAY", NULL, NULL): GDIINFO, then
@@ -268,6 +270,37 @@ int drv_init(void)
     drv_copy(0, 0, 1, 0, 1, 1);
     dbgout("gdi: display driver %s, %dx%dx8, frame buffer at %x\n", name, screen.w, screen.h, (u32)screen.bits);
     return 1;
+}
+
+/* Control(lpDevice, wFunction, lpInput, lpOutput): the buffers are
+ * copied through one block the driver can reach; at most 4 KiB each way
+ * (our choice: no escape we pass needs more). Escape, which has no
+ * output size, gets no output. */
+#define ESC_MAX 4096
+int drv_escape(int code, int n, const void *in, int no, void *out)
+{
+    static u8 *buf;
+    static u32 buf16;
+    if (!fn_control || n < 0 || n > ESC_MAX || no < 0 || no > ESC_MAX)
+        return 0;
+    if (!buf) {
+        buf = mem_alloc(2 * ESC_MAX);
+        buf16 = map_ls(buf, 2 * ESC_MAX);
+    }
+    memset(buf, 0, 2 * ESC_MAX);
+    if (in && n)
+        memcpy(buf, in, (u32)n);
+    if (out && no)
+        memcpy(buf + ESC_MAX, out, (u32)no);
+    u32 pi = in ? buf16 : 0, po = out ? buf16 + ESC_MAX : 0;
+    drv_sync();
+    u16 a[7] = { hi(pdev), lo(pdev), (u16)code, hi(pi), lo(pi), hi(po), lo(po) };
+    in_call++;
+    int r = (short)call16(fn_control, a, 7, NULL);
+    in_call--;
+    if (out && no)
+        memcpy(out, buf + ESC_MAX, (u32)no);
+    return r;
 }
 
 void drv_exit(void)

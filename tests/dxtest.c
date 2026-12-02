@@ -58,7 +58,7 @@ static void note(const char *fmt, ...)
     va_end(ap);
     lstrcatA(b, "\r\n");
     out(b);
-    if (b[8] == 's' || b[8] == 'F' || b[8] == 'P')  /* speed, FAIL, PASS */
+    if (b[8] == 's' || b[8] == 'F' || b[8] == 'P' || (b[8] == 'd' && b[9] == 'e' && b[10] == 'v'))  /* speed, FAIL, PASS, device */
         keep(b);
 }
 
@@ -73,7 +73,7 @@ static void finish(int code)
     ExitProcess((UINT)code);
 }
 
-static int check_no;
+static int check_no, fails, first_fail;
 #define CHECK(cond, ...) do { check_no++; if (!(cond)) fail_at(check_no, __LINE__, __VA_ARGS__); } while (0)
 #define HR(call, want) do { HRESULT hr_ = (call); check_no++; if (hr_ != (want)) fail_hr(check_no, __LINE__, #call, hr_, want); } while (0)
 
@@ -85,7 +85,12 @@ static void fail_at(int n, int line, const char *fmt, ...)
     wvsprintfA(b, fmt, ap);
     va_end(ap);
     note("FAIL %d (line %d): %s", n, line, b);
-    finish(n);
+    /* on Windows 98 go on: the log then records every difference from
+     * our DirectDraw and the speed lines (at most 50 differences) */
+    if (on_w98rw || ++fails >= 50)
+        finish(n);
+    if (!first_fail)
+        first_fail = n;
 }
 
 static void fail_hr(int n, int line, const char *what, HRESULT got, HRESULT want)
@@ -161,7 +166,7 @@ static DWORD px(IDirectDrawSurface *s, int x, int y, int bytes)
 {
     LONG pitch;
     BYTE *p = lock(s, &pitch) + y * pitch + x * bytes;
-    DWORD v = bytes == 1 ? *p : bytes == 2 ? *(WORD *)p : *(DWORD *)p;
+    DWORD v = bytes == 1 ? *p : bytes == 2 ? *(WORD *)p : bytes == 3 ? p[0] | p[1] << 8 | (DWORD)p[2] << 16 : *(DWORD *)p;
     unlock(s);
     return v;
 }
@@ -175,13 +180,14 @@ static void fill(IDirectDrawSurface *s, RECT *r, DWORD c)
     HR(IDirectDrawSurface_Blt(s, r, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fx), DD_OK);
 }
 
-static int modes_seen, has_640_8, has_640_16, has_640_32, has_320_8, has_800_32;
+static int modes_seen, has_640_8, has_640_16, has_640_24, has_640_32, has_320_8, has_800_32;
 static HRESULT WINAPI mode_cb(DDSURFACEDESC *d, void *ctx __attribute__((unused)))
 {
     modes_seen++;
     DWORD w = d->dwWidth, h = d->dwHeight, b = d->ddpfPixelFormat.dwRGBBitCount;
     if (w == 640 && h == 480 && b == 8) has_640_8 = 1;
     if (w == 640 && h == 480 && b == 16) has_640_16 = 1;
+    if (w == 640 && h == 480 && b == 24) has_640_24 = 1;
     if (w == 640 && h == 480 && b == 32) has_640_32 = 1;
     if (w == 320 && h == 200 && b == 8) has_320_8 = 1;
     if (w == 800 && h == 600 && b == 32) has_800_32 = 1;
@@ -246,15 +252,17 @@ static void t_modes(IDirectDraw *dd)
 }
 
 /* blits in system memory, 8 bits */
-static void t_blits8(IDirectDraw *dd)
+/* mem: DDSCAPS_SYSTEMMEMORY (the HEL) or DDSCAPS_VIDEOMEMORY (a chip
+ * driver's blitter, where there is one) */
+static void t_blits8(IDirectDraw *dd, DWORD mem)
 {
-    IDirectDrawSurface *a = mk_surface(dd, 64, 32, 8, DDSCAPS_SYSTEMMEMORY);
-    IDirectDrawSurface *b = mk_surface(dd, 64, 32, 8, DDSCAPS_SYSTEMMEMORY);
+    IDirectDrawSurface *a = mk_surface(dd, 64, 32, 8, mem);
+    IDirectDrawSurface *b = mk_surface(dd, 64, 32, 8, mem);
     DDSURFACEDESC d;
     memset(&d, 0, sizeof d);
     d.dwSize = sizeof d;
     HR(IDirectDrawSurface_GetSurfaceDesc(a, &d), DD_OK);
-    CHECK(d.lPitch >= 64 && (d.ddsCaps.dwCaps & DDSCAPS_SYSTEMMEMORY), "pitch %d caps %x", (int)d.lPitch, (unsigned)d.ddsCaps.dwCaps);
+    CHECK(d.lPitch >= 64 && (d.ddsCaps.dwCaps & mem), "pitch %d caps %x", (int)d.lPitch, (unsigned)d.ddsCaps.dwCaps);
     LONG pitch;
     BYTE *p = lock(a, &pitch);
     HR(IDirectDrawSurface_Lock(a, NULL, &d, DDLOCK_WAIT, NULL), DDERR_SURFACEBUSY);
@@ -295,6 +303,10 @@ static void t_blits8(IDirectDraw *dd)
     RECT o = { 0, 0, 32, 8 };
     HR(IDirectDrawSurface_BltFast(a, 4, 2, a, &o, DDBLTFAST_WAIT), DD_OK);
     CHECK(px(a, 4, 2, 1) == 0 && px(a, 35, 9, 1) == 31 + 21, "overlapping copy");
+    RECT o2 = { 8, 4, 40, 12 };     /* and the other way: the destination before the source */
+    HR(IDirectDrawSurface_BltFast(a, 2, 1, a, &o2, DDBLTFAST_WAIT), DD_OK);
+    CHECK(px(a, 2, 1, 1) == 4 + 6 && px(a, 33, 8, 1) == 39 + 33, "overlapping copy backwards gave %u %u",
+          (unsigned)px(a, 2, 1, 1), (unsigned)px(a, 33, 8, 1));
     RECT bad = { 0, 0, 65, 8 };
     HR(IDirectDrawSurface_Blt(b, &bad, a, &sr, DDBLT_WAIT, NULL), DDERR_INVALIDRECT);
     /* GDI on the surface: red is 249 in the system palette */
@@ -383,7 +395,21 @@ static void t_flip(IDirectDraw *dd, int backs)
 
 static int rgb16(int r, int g, int b) { return (r >> 3) << 11 | (g >> 2) << 5 | b >> 3; }
 
-static DWORD now(void) { return GetTickCount(); }
+/* milliseconds for the speed loops: the performance counter where there
+ * is one (Windows 98's GetTickCount lags under QEMU -icount while
+ * DirectDraw works the card hard, then jumps) */
+static DWORD now(void)
+{
+    static LONGLONG freq = -1;
+    LARGE_INTEGER c;
+    if (freq < 0) {
+        LARGE_INTEGER f;
+        freq = QueryPerformanceFrequency(&f) && f.QuadPart >= 1000 ? f.QuadPart : 0;
+    }
+    if (!freq || !QueryPerformanceCounter(&c))
+        return GetTickCount();
+    return (DWORD)(c.QuadPart * 1000 / freq);
+}
 
 /* speed: whole-screen copies, fills, 32x32 keyed sprites and flips */
 static void t_speed(IDirectDraw *dd, int w, int h, int bpp)
@@ -431,6 +457,80 @@ static void t_speed(IDirectDraw *dd, int w, int h, int bpp)
     IDirectDrawSurface_Release(spr);
     IDirectDrawSurface_Release(src);
     IDirectDrawSurface_Release(b);
+    IDirectDrawSurface_Release(f);
+}
+
+/* 16 bits in video memory (the chip's blitter, where there is one):
+ * fill, copy, both directions of overlap, a 16-bit source colour key,
+ * a fill of a rectangle in the middle; then the same copies from
+ * video memory at speed */
+static void t_vram16(IDirectDraw *dd)
+{
+    /* the mode's own 16-bit format: 5-5-5 on some cards (Windows 98's Cirrus driver) */
+    IDirectDrawSurface *a = mk_surface(dd, 96, 40, 0, DDSCAPS_VIDEOMEMORY);
+    IDirectDrawSurface *b = mk_surface(dd, 96, 40, 0, DDSCAPS_VIDEOMEMORY);
+    LONG pitch;
+    BYTE *p = lock(a, &pitch);
+    for (int y = 0; y < 40; y++)
+        for (int x = 0; x < 96; x++)
+            ((WORD *)(p + y * pitch))[x] = (WORD)(x * 0x101 + y * 7);
+    unlock(a);
+    fill(b, NULL, 0xF00F);
+    RECT r = { 10, 5, 50, 25 };
+    fill(b, &r, 0x07E0);
+    CHECK(px(b, 10, 5, 2) == 0x7E0 && px(b, 49, 24, 2) == 0x7E0 && px(b, 50, 24, 2) == 0xF00F &&
+          px(b, 10, 25, 2) == 0xF00F, "16-bit fill");
+    RECT sr = { 0, 0, 40, 20 };
+    HR(IDirectDrawSurface_BltFast(b, 50, 18, a, &sr, DDBLTFAST_WAIT), DD_OK);
+    CHECK(px(b, 50, 18, 2) == 0 && px(b, 89, 37, 2) == (39 * 0x101 + 19 * 7), "16-bit copy");
+    DDCOLORKEY k = { 0x0A0A + 7, 0x0A0A + 7 };      /* the pixel at (10, 1) */
+    HR(IDirectDrawSurface_SetColorKey(a, DDCKEY_SRCBLT, &k), DD_OK);
+    fill(b, NULL, 0x1111);
+    HR(IDirectDrawSurface_BltFast(b, 0, 0, a, &sr, DDBLTFAST_SRCCOLORKEY | DDBLTFAST_WAIT), DD_OK);
+    CHECK(px(b, 10, 1, 2) == 0x1111 && px(b, 11, 1, 2) == 0x0B0B + 7 && px(b, 9, 1, 2) == 0x0909 + 7,
+          "16-bit source colour key gave %x %x", (unsigned)px(b, 10, 1, 2), (unsigned)px(b, 11, 1, 2));
+    RECT o = { 0, 0, 60, 30 };
+    HR(IDirectDrawSurface_BltFast(a, 5, 3, a, &o, DDBLTFAST_WAIT), DD_OK);
+    CHECK(px(a, 5, 3, 2) == 0 && px(a, 64, 32, 2) == (59 * 0x101 + 29 * 7), "16-bit overlapping copy");
+    RECT o2 = { 20, 10, 80, 40 };
+    HR(IDirectDrawSurface_BltFast(a, 0, 0, a, &o2, DDBLTFAST_WAIT), DD_OK);
+    CHECK(px(a, 0, 0, 2) == (15 * 0x101 + 7 * 7) && px(a, 59, 29, 2) == (79 * 0x101 + 39 * 7),
+          "16-bit overlapping copy backwards gave %x %x", (unsigned)px(a, 0, 0, 2), (unsigned)px(a, 59, 29, 2));
+    IDirectDrawSurface_Release(a);
+    IDirectDrawSurface_Release(b);
+
+    /* speed: a whole screen and 32x32 keyed sprites from video memory */
+    IDirectDrawSurface *f = mk_primary(dd, 1), *back = NULL;
+    DDSCAPS caps = { DDSCAPS_BACKBUFFER };
+    HR(IDirectDrawSurface_GetAttachedSurface(f, &caps, &back), DD_OK);
+    IDirectDrawSurface *src = mk_surface(dd, 640, 480, 0, DDSCAPS_VIDEOMEMORY);
+    IDirectDrawSurface *spr = mk_surface(dd, 32, 32, 0, DDSCAPS_VIDEOMEMORY);
+    DDCOLORKEY z = { 0, 0 };
+    HR(IDirectDrawSurface_SetColorKey(spr, DDCKEY_SRCBLT, &z), DD_OK);
+    RECT half = { 0, 0, 32, 16 };
+    fill(spr, NULL, 0);
+    fill(spr, &half, 0x1234);
+    const int ms = test_mode ? 300 : 1000;
+    DWORD t0 = now(), n = 0;
+    while (now() - t0 < (DWORD)ms) {
+        HR(IDirectDrawSurface_BltFast(back, 0, 0, src, NULL, DDBLTFAST_WAIT), DD_OK);
+        n++;
+    }
+    DWORD copies = n * 1000 / (now() - t0);
+    t0 = now(); n = 0;
+    while (now() - t0 < (DWORD)ms) {
+        for (int i = 0; i < 100; i++)
+            HR(IDirectDrawSurface_BltFast(back, (DWORD)((i * 37) % 608), (DWORD)((i * 23) % 448), spr, NULL,
+                                          DDBLTFAST_SRCCOLORKEY | DDBLTFAST_WAIT), DD_OK);
+        n += 100;
+    }
+    DWORD sprites = n * 1000 / (now() - t0);
+    CHECK(px(back, 0, 0, 2) == 0x1234 || px(back, 0, 0, 2) == 0, "sprites drawn");
+    note("speed 640x480x16 from video memory: %u copies/s (%u KiB/s), %u sprites 32x32 keyed/s",
+         (unsigned)copies, (unsigned)(copies * 600), (unsigned)sprites);
+    IDirectDrawSurface_Release(spr);
+    IDirectDrawSurface_Release(src);
+    IDirectDrawSurface_Release(back);
     IDirectDrawSurface_Release(f);
 }
 
@@ -585,6 +685,102 @@ static void t_modex(IDirectDraw *dd)
     for (int i = 0; i < mx_n; i++)
         t_modex1(dd, mx_wh[i][0], mx_wh[i][1]);
     note(mx_n ? "Mode X checks done" : "no Mode X modes");
+}
+
+/* copies, fills and keyed copies into video memory in the mode's own
+ * format (the SSE blitters on a Pentium III), with odd starts and tails */
+static void t_vram(IDirectDraw *dd, int bytes)
+{
+    enum { W = 200, H = 4 };
+    IDirectDrawSurface *a = mk_surface(dd, W, H, 0, DDSCAPS_SYSTEMMEMORY);
+    IDirectDrawSurface *b = mk_surface(dd, W, H, 0, DDSCAPS_VIDEOMEMORY);
+    DDSURFACEDESC d;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    HR(IDirectDrawSurface_GetSurfaceDesc(b, &d), DD_OK);
+    CHECK(d.ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY, "not in video memory");
+    DWORD keyv = 0x33, fillv = 0x11;
+    LONG pitch;
+    BYTE *p = lock(a, &pitch);
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            DWORD v = x % 3 == 1 ? keyv : (DWORD)(x + y * 7 + 0x40) & 0xFF;
+            BYTE *q = p + y * pitch + x * bytes;
+            if (bytes == 1) *q = (BYTE)v; else if (bytes == 2) *(WORD *)q = (WORD)v; else *(DWORD *)q = v;
+        }
+    unlock(a);
+    DDCOLORKEY k = { keyv, keyv };
+    HR(IDirectDrawSurface_SetColorKey(a, DDCKEY_SRCBLT, &k), DD_OK);
+    fill(b, NULL, fillv);
+    RECT sr = { 0, 0, W - 3, H };
+    HR(IDirectDrawSurface_BltFast(b, 3, 0, a, &sr, DDBLTFAST_SRCCOLORKEY | DDBLTFAST_WAIT), DD_OK);
+    int bad = -1;
+    for (int y = 0; y < H && bad < 0; y++)
+        for (int x = 0; x < W && bad < 0; x++) {
+            int sx = x - 3;
+            DWORD want = sx < 0 || sx % 3 == 1 ? fillv : (DWORD)(sx + y * 7 + 0x40) & 0xFF;
+            if (px(b, x, y, bytes) != want)
+                bad = y * W + x;
+        }
+    CHECK(bad < 0, "keyed copy into video memory, %d bytes a pixel: pixel %d", bytes, bad);
+    HR(IDirectDrawSurface_BltFast(b, 1, 0, a, &sr, DDBLTFAST_WAIT), DD_OK);
+    CHECK(px(b, 0, 2, bytes) == fillv && px(b, 2, 2, bytes) == keyv && px(b, W - 4, 3, bytes) == (DWORD)((W - 5 + 21 + 0x40) & 0xFF),
+          "copy into video memory, %d bytes a pixel", bytes);
+    RECT fr = { 5, 1, W - 1, 3 };
+    fill(b, &fr, 0x22);
+    CHECK(px(b, 4, 1, bytes) != 0x22 && px(b, 5, 1, bytes) == 0x22 && px(b, W - 2, 2, bytes) == 0x22 && px(b, W - 1, 2, bytes) != 0x22,
+          "fill in video memory, %d bytes a pixel", bytes);
+    IDirectDrawSurface_Release(a);
+    IDirectDrawSurface_Release(b);
+}
+
+/* 24 bpp: three bytes a pixel, fills, copies, keys and GDI */
+#define px24(s, x, y) px(s, x, y, 3)
+
+static void t_24(IDirectDraw *dd)
+{
+    HR(IDirectDraw_SetDisplayMode(dd, 640, 480, 24), DD_OK);
+    IDirectDrawSurface *p = mk_primary(dd, 1);
+    DDSURFACEDESC d;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    HR(IDirectDrawSurface_GetSurfaceDesc(p, &d), DD_OK);
+    CHECK(d.ddpfPixelFormat.dwRGBBitCount == 24 && d.ddpfPixelFormat.dwRBitMask == 0xFF0000 && d.lPitch >= 640 * 3,
+          "24 bpp primary: %u bits, red %x, pitch %d", (unsigned)d.ddpfPixelFormat.dwRGBBitCount,
+          (unsigned)d.ddpfPixelFormat.dwRBitMask, (int)d.lPitch);
+    RECT r = { 1, 1, 7, 3 };
+    fill(p, NULL, 0x102030);
+    fill(p, &r, 0x123456);
+    CHECK(px24(p, 0, 0) == 0x102030 && px24(p, 1, 1) == 0x123456 && px24(p, 6, 2) == 0x123456 && px24(p, 7, 2) == 0x102030 &&
+          px24(p, 639, 479) == 0x102030, "24 bpp fill");
+    fill(p, &r, 0x777777);                      /* three equal bytes: the row fill */
+    CHECK(px24(p, 3, 2) == 0x777777 && px24(p, 7, 1) == 0x102030, "24 bpp grey fill");
+    IDirectDrawSurface *a = mk_surface(dd, 8, 2, 0, DDSCAPS_SYSTEMMEMORY);
+    LONG pitch;
+    BYTE *b = lock(a, &pitch);
+    for (int y = 0; y < 2; y++)
+        for (int x = 0; x < 8; x++) {
+            DWORD v = x == 2 ? 0x00FF00 : 0x010203u * (DWORD)(x + 1) + (DWORD)y;
+            b[y * pitch + x * 3] = (BYTE)v; b[y * pitch + x * 3 + 1] = (BYTE)(v >> 8); b[y * pitch + x * 3 + 2] = (BYTE)(v >> 16);
+        }
+    unlock(a);
+    HR(IDirectDrawSurface_BltFast(p, 20, 10, a, NULL, DDBLTFAST_WAIT), DD_OK);
+    CHECK(px24(p, 20, 10) == 0x010203 && px24(p, 27, 11) == 0x081018 + 1 && px24(p, 22, 10) == 0x00FF00, "24 bpp copy");
+    DDCOLORKEY k = { 0x00FF00, 0x00FF00 };
+    HR(IDirectDrawSurface_SetColorKey(a, DDCKEY_SRCBLT, &k), DD_OK);
+    fill(p, NULL, 0x102030);
+    HR(IDirectDrawSurface_BltFast(p, 20, 10, a, NULL, DDBLTFAST_SRCCOLORKEY | DDBLTFAST_WAIT), DD_OK);
+    CHECK(px24(p, 22, 10) == 0x102030 && px24(p, 23, 10) == 0x04080C, "24 bpp source key");
+    HDC dc;
+    HR(IDirectDrawSurface_GetDC(p, &dc), DD_OK);
+    SetPixel(dc, 5, 5, RGB(255, 0, 0));
+    COLORREF c = GetPixel(dc, 5, 5);
+    HR(IDirectDrawSurface_ReleaseDC(p, dc), DD_OK);
+    CHECK(px24(p, 5, 5) == 0xFF0000 && c == RGB(255, 0, 0), "GetDC 24 bpp red is %x, GetPixel %x", (unsigned)px24(p, 5, 5), (unsigned)c);
+    IDirectDrawSurface_Release(a);
+    IDirectDrawSurface_Release(p);
+    t_flip(dd, 1);
+    note("24 bpp checks done");
 }
 
 /* -------------------------------------------------------------- the demo */
@@ -777,8 +973,17 @@ void __stdcall start(void)
     d.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE;
     IDirectDrawSurface *s = NULL;
     HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_NOCOOPERATIVELEVELSET);
+    IDirectDraw4 *dd4 = NULL;
+    if (SUCCEEDED(IDirectDraw_QueryInterface(dd, &IID_IDirectDraw4, (void **)&dd4))) {
+        DDDEVICEIDENTIFIER id;
+        memset(&id, 0, sizeof id);
+        HR(IDirectDraw4_GetDeviceIdentifier(dd4, &id, 0), DD_OK);
+        note("device %s", id.szDescription);
+        IDirectDraw4_Release(dd4);
+    }
     t_modes(dd);
-    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL | DDSCL_FULLSCREEN), DDERR_INVALIDPARAMS);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL | DDSCL_FULLSCREEN), DD_OK);     /* as on Windows 98 */
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL | DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN), DDERR_INVALIDPARAMS);
     HR(IDirectDraw_SetCooperativeLevel(dd, NULL, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN), DDERR_INVALIDPARAMS);
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
     d.dwFlags = DDSD_CAPS | DDSD_BACKBUFFERCOUNT;
@@ -789,7 +994,8 @@ void __stdcall start(void)
     d.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE;
     d.dwWidth = 100;
     HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPARAMS);
-    t_blits8(dd);
+    t_blits8(dd, DDSCAPS_SYSTEMMEMORY);
+    t_blits8(dd, DDSCAPS_VIDEOMEMORY);
     t_windowed(dd);
     note("windowed checks done");
 
@@ -811,9 +1017,12 @@ void __stdcall start(void)
          (unsigned)d.ddpfPixelFormat.dwBBitMask);
     t_flip(dd, 1);
     t_flip(dd, 2);
+    t_vram(dd, 2);
     t_alttab(dd, desk_w, desk_bpp);
-    if (has_640_16)
+    if (has_640_16) {
         t_speed(dd, 640, 480, 16);
+        t_vram16(dd);
+    }
     if (!test_mode)
         demo(dd);
 
@@ -825,10 +1034,14 @@ void __stdcall start(void)
         int w = has_800_32 ? 800 : 640, h = has_800_32 ? 600 : 480;
         HR(IDirectDraw_SetDisplayMode(dd, (DWORD)w, (DWORD)h, 32), DD_OK);
         t_32(dd);
+        t_vram(dd, 4);
         t_flip(dd, 1);
         t_speed(dd, w, h, 32);
     }
+    if (has_640_24)
+        t_24(dd);
     HR(IDirectDraw_SetDisplayMode(dd, 640, 480, 8), DD_OK);
+    t_vram(dd, 1);
     t_speed(dd, 640, 480, 8);
     t_modex(dd);
 
@@ -851,11 +1064,17 @@ void __stdcall start(void)
     CHECK(GetSystemMetrics(SM_CXSCREEN) == (int)d.dwWidth, "screen width %d after", GetSystemMetrics(SM_CXSCREEN));
     DestroyWindow(win);
     note("%d checks", check_no);
-    char cpu[16];
+    char cpu[16], hal[16], acc[16];
     DWORD n = GetEnvironmentVariableA("W98RW_DDCPU", cpu, sizeof cpu);
+    DWORD nh = GetEnvironmentVariableA("W98RW_DDHAL", hal, sizeof hal);
+    DWORD na = GetEnvironmentVariableA("W98RW_ACCEL", acc, sizeof acc);
     if (n && n < sizeof cpu)
         note("blitters forced by W98RW_DDCPU=%s: PASS", cpu);
+    else if (nh && nh < sizeof hal)
+        note("chip driver set by W98RW_DDHAL=%s: PASS", hal);
+    else if (na && na < sizeof acc)
+        note("accelerator set by W98RW_ACCEL=%s: PASS", acc);
     else
-        note("PASS");
-    finish(0);
+        note(first_fail ? "%d differences" : "PASS", fails);
+    finish(first_fail);
 }

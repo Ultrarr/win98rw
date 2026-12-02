@@ -47,7 +47,10 @@ static inline DWORD widen(DWORD v, int b)
 
 void tex_drop(struct swtex *t)
 {
-    sw_texbytes -= t->memsize * 4;
+    sw_texbytes -= t->memsize * (t->mem16 ? 6 : 4);
+    mem_free(t->mem16);
+    t->mem16 = NULL;
+    t->fmt16 = 0;
     mem_free(t->mem);
     t->mem = NULL;
     t->memsize = 0;
@@ -213,6 +216,7 @@ struct swtex *tex_get(struct swsurf *s, int usekey)
     }
     t->lcl = l;
     t->valid = 0;
+    t->fmt16 = 0;                               /* the 16-bit copy is out of date */
     int alpha = 0;
     DWORD *o = t->mem;
     t->pow2 = 1;
@@ -240,6 +244,32 @@ struct swtex *tex_get(struct swsurf *s, int usekey)
     t->keyed = keyed;
     t->valid = 1;
     return t;
+}
+
+/* For an opaque texture drawn alone on a 16-bit target, the texels in the
+ * target's format: the loop copies them (made on first use, again after
+ * the ARGB copy changes; 2 bytes per texel more under the budget). */
+const WORD *tex_get16(struct swtex *t, int f555)
+{
+    int want = f555 ? 2 : 1;
+    if (t->mem16 && t->fmt16 == want)
+        return t->mem16;
+    if (!t->mem16) {
+        sw_room(t->memsize * 2, t);
+        t->mem16 = mem_alloc(t->memsize * 2);
+        if (!t->mem16)
+            return NULL;
+        sw_texbytes += t->memsize * 2;
+    }
+    const DWORD *s = t->mem;
+    WORD *o = t->mem16;
+    for (unsigned i = 0; i < t->memsize; i++) {
+        DWORD c = s[i];
+        o[i] = f555 ? (WORD)((c >> 9 & 0x7C00) | (c >> 6 & 0x3E0) | (c >> 3 & 0x1F))
+                    : (WORD)((c >> 8 & 0xF800) | (c >> 5 & 0x7E0) | (c >> 3 & 0x1F));
+    }
+    t->fmt16 = want;
+    return t->mem16;
 }
 
 /* ------------------------------------------------------------ sampling */

@@ -898,3 +898,62 @@ EXPORT DWORD WINAPI SearchPathA(LPCSTR path, LPCSTR file, LPCSTR ext, DWORD n, L
     }
     return len;
 }
+
+/* win98rw: a tone on the PC speaker (the kernel's, vendor API 40Ah:
+ * kernel/pcspk.c) for ms milliseconds (0FFFFFFFFh: until a tone of 0 Hz),
+ * without waiting for it; FALSE while the speaker plays samples (WINMM's
+ * speaker device). USER32's MessageBeep uses it. */
+EXPORT BOOL WINAPI W98RW_SpeakerTone(DWORD hz, DWORD ms)
+{
+    u32 b = hz, c = ms;
+    return k32_have_vendor() && k32_vcall(0x40A, &b, &c, NULL, NULL, NULL) == 0;
+}
+
+/* A tone for ms milliseconds; returns when it ends. Windows 98 itself
+ * ignores the arguments; we play them, as the SDK describes Beep. */
+EXPORT BOOL WINAPI Beep(DWORD hz, DWORD ms)
+{
+    if (hz < 37 || hz > 32767) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    int on = hz <= 20000 && W98RW_SpeakerTone(hz, 0xFFFFFFFFu);
+    Sleep(ms);
+    if (on)
+        W98RW_SpeakerTone(0, 0);
+    return TRUE;
+}
+
+/* ------------------------------------------------- 16:16 <-> flat (thunks) */
+
+/* MapSL: a 16:16 pointer (selector in the high word) as a flat one;
+ * Windows 98 display drivers' 32-bit DirectDraw HAL DLLs use it on the
+ * context their 16-bit half hands them */
+EXPORT void *WINAPI MapSL(DWORD p)
+{
+    u32 sel = p >> 16, hi = 0, lo = 0, cf;
+    if (!sel)
+        return NULL;
+    __asm__ volatile("int $0x31\n setc %%al\n movzbl %%al, %0"
+                     : "=a"(cf), "=c"(hi), "=d"(lo) : "a"(0x0006), "b"(sel) : "memory", "cc");
+    if (cf)
+        return NULL;
+    return (void *)(((hi & 0xFFFF) << 16 | (lo & 0xFFFF)) + (p & 0xFFFF));
+}
+
+/* MapLS: a 16:16 alias of flat memory (a 64 KiB data selector); UnMapLS
+ * frees it */
+EXPORT DWORD WINAPI MapLS(const void *p)
+{
+    if (!p)
+        return 0;
+    u16 sel = dpmi_sel((u32)p, 0xFFFF, 0x00F2);
+    return sel ? (DWORD)sel << 16 : 0;
+}
+
+EXPORT void WINAPI UnMapLS(DWORD p)
+{
+    u32 sel = p >> 16, ax = 0x0001;
+    if (sel)
+        __asm__ volatile("int $0x31" : "+a"(ax) : "b"(sel) : "memory", "cc");
+}

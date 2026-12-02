@@ -55,4 +55,6 @@ DWORD WINAPI play_thread(LPVOID p);
 void play_stop(struct avi *a);
 LONG ms_to_frame(struct avi *a, u32 ms);
 u32 frame_to_ms(struct avi *a, LONG k);
+struct mci_string;
+MCIERROR mciavi_string(MCIDEVICEID id, struct mci_string *s);    /* string.c */
 #endif

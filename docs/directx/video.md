@@ -177,13 +177,18 @@ to it as the MCI driver documentation describes: `DRV_OPEN` with an
 and keep their data with `mciSetDriverData`. So an MCI driver from
 elsewhere (one for MPEG or QuickTime, say) is used when SYSTEM.INI names
 it. `OpenDriver`, `SendDriverMessage` and `CloseDriver` work for any
-installable driver (`w32/winmm/driver.c`). The command strings of the
-digital video device are parsed in WINMM (`mcidrv.c`): `play` with
+installable driver (`w32/winmm/driver.c`). WINMM splits a command
+string into words and hands those for a driver's device to the driver in
+a private message, `MCI_DRV_STRING` (`w32/winmm/mcistr.h`); it does
+`close` itself. MCIAVI32 parses the digital video commands
+(`w32/mciavi32/string.c`) and sends each through `mciSendCommandA`: `play` with
 `from`, `to`, `fullscreen`, `window`, `repeat`; `seek`, `step`, `pause`,
 `resume`, `stop`; `set` time format, audio, video; `setaudio volume`;
 `status` (length, position, mode, window handle, frame rate...);
 `capability`, `info`, `window` (handle, state, text), `put` and `where`
-(source, destination, window), `update hdc`, `realize`.
+(source, destination, window), `update hdc`, `realize`. A driver from
+elsewhere does not know the message, so its devices take
+`mciSendCommand` only.
 
 MCIAVI32 reads the file with AVIFIL32 and draws with DrawDib (MSVFW32).
 It opens a window of its own, hidden until the first play (`window v
@@ -307,7 +312,7 @@ supported.
 
 ## Tests
 
-`AVITEST /T` (on `test.img`, after D3DTEST) opens the three files of
+`AVITEST /T` (in `C:\VIDEO` on the test hard disk `hd.img`, after RMTEST) opens the three files of
 `tests/video/`, made by `scripts/mkvideo.sh` with FFmpeg's encoders and
 committed (CI has no FFmpeg):
 
