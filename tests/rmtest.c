@@ -310,6 +310,176 @@ static void t_xfile(void)
     note(".X files: ok");
 }
 
+/* ------------------------------------------------------------ animations */
+
+static const char anim_x[] =
+    "xof 0302txt 0032\n"
+    "Header { 1; 0; 1; }\n"
+    "Frame Mover {\n"
+    " FrameTransformMatrix {\n"
+    "  1.0,0.0,0.0,0.0, 0.0,1.0,0.0,0.0, 0.0,0.0,1.0,0.0, 0.0,0.0,0.0,1.0;;\n"
+    " }\n"
+    "}\n"
+    "AnimationSet Walk {\n"
+    " Animation {\n"
+    "  {Mover}\n"
+    "  AnimationKey { 2; 2; 0; 3; 0.0, 0.0, 0.0;;, 10; 3; 0.0, 4.0, 0.0;;; }\n"
+    "  AnimationOptions { 1; 1; }\n"
+    " }\n"
+    "}\n";
+
+static IDirect3DRMFrame3 *loaded_frame;
+static IDirect3DRMAnimationSet2 *loaded_set;
+static int same_guid(const GUID *a, const GUID *b)
+{
+    const DWORD *x = (const DWORD *)a, *y = (const DWORD *)b;
+    return x[0] == y[0] && x[1] == y[1] && x[2] == y[2] && x[3] == y[3];
+}
+static void __cdecl load_cb(IDirect3DRMObject *o, REFIID iid, void *ctx)
+{
+    if (same_guid(iid, &IID_IDirect3DRMFrame3) && !loaded_frame)
+        IDirect3DRMObject_QueryInterface(o, &IID_IDirect3DRMFrame3, (void **)&loaded_frame);
+    else if (same_guid(iid, &IID_IDirect3DRMAnimationSet2) && !loaded_set)
+        IDirect3DRMObject_QueryInterface(o, &IID_IDirect3DRMAnimationSet2, (void **)&loaded_set);
+}
+
+static void t_animation(void)
+{
+    IDirect3DRMFrame3 *scene = NULL, *f = NULL, *mover = NULL;
+    IDirect3DRMAnimation2 *a = NULL, *r = NULL;
+    IDirect3DRMAnimationSet2 *set = NULL;
+    IDirect3DRMAnimationArray *arr = NULL;
+    IDirect3DRMFrameArray *kids = NULL;
+    IDirect3DRMAnimationSet *set1 = NULL;
+    D3DRMLOADMEMORY mem = { (void *)anim_x, sizeof anim_x - 1 };
+    D3DRMQUATERNION q;
+    D3DVECTOR v, dir, up;
+    char name[16];
+    DWORD n;
+
+    HR(IDirect3DRM3_CreateFrame(rm3, NULL, &scene), D3DRM_OK);
+    HR(IDirect3DRM3_CreateFrame(rm3, scene, &f), D3DRM_OK);
+
+    /* position keys, linear, open: held at the ends */
+    HR(IDirect3DRM3_CreateAnimation(rm3, &a), D3DRM_OK);
+    HR(IDirect3DRMAnimation2_SetFrame(a, f), D3DRM_OK);
+    HR(IDirect3DRMAnimation2_SetOptions(a, D3DRMANIMATION_OPEN | D3DRMANIMATION_LINEARPOSITION
+            | D3DRMANIMATION_POSITION), D3DRM_OK);
+    HR(IDirect3DRMAnimation2_AddPositionKey(a, 0, 0, 0, 0), D3DRM_OK);
+    HR(IDirect3DRMAnimation2_AddPositionKey(a, 10, 10, 0, 0), D3DRM_OK);
+    HR(IDirect3DRMAnimation2_SetTime(a, 5), D3DRM_OK);
+    HR(IDirect3DRMFrame3_GetPosition(f, scene, &v), D3DRM_OK);
+    VEC_IS(v, 5, 0, 0, "animation at 5");
+    HR(IDirect3DRMAnimation2_SetTime(a, 20), D3DRM_OK);
+    HR(IDirect3DRMFrame3_GetPosition(f, scene, &v), D3DRM_OK);
+    VEC_IS(v, 10, 0, 0, "open animation after its end");
+    /* closed: it loops */
+    HR(IDirect3DRMAnimation2_SetOptions(a, D3DRMANIMATION_CLOSED | D3DRMANIMATION_LINEARPOSITION
+            | D3DRMANIMATION_POSITION), D3DRM_OK);
+    HR(IDirect3DRMAnimation2_SetTime(a, 12.5f), D3DRM_OK);
+    HR(IDirect3DRMFrame3_GetPosition(f, scene, &v), D3DRM_OK);
+    VEC_IS(v, 2.5f, 0, 0, "closed animation, second round");
+    /* a spline passes through its keys */
+    HR(IDirect3DRMAnimation2_SetOptions(a, D3DRMANIMATION_OPEN | D3DRMANIMATION_SPLINEPOSITION
+            | D3DRMANIMATION_POSITION), D3DRM_OK);
+    HR(IDirect3DRMAnimation2_AddPositionKey(a, 20, 10, 10, 0), D3DRM_OK);
+    HR(IDirect3DRMAnimation2_SetTime(a, 10), D3DRM_OK);
+    HR(IDirect3DRMFrame3_GetPosition(f, scene, &v), D3DRM_OK);
+    VEC_IS(v, 10, 0, 0, "spline at a key");
+
+    /* rotation keys: a quarter turn about y, half way at 5 */
+    HR(IDirect3DRM3_CreateAnimation(rm3, &r), D3DRM_OK);
+    HR(IDirect3DRMAnimation2_SetFrame(r, f), D3DRM_OK);
+    HR(IDirect3DRMAnimation2_SetOptions(r, D3DRMANIMATION_OPEN | D3DRMANIMATION_LINEARPOSITION
+            | D3DRMANIMATION_SCALEANDROTATION), D3DRM_OK);
+    D3DVECTOR yaxis = vec(0, 1, 0);
+    D3DRMQuaternionFromRotation(&q, &yaxis, 0);
+    HR(IDirect3DRMAnimation2_AddRotateKey(r, 0, &q), D3DRM_OK);
+    D3DRMQuaternionFromRotation(&q, &yaxis, 3.14159265f / 2);
+    HR(IDirect3DRMAnimation2_AddRotateKey(r, 10, &q), D3DRM_OK);
+    HR(IDirect3DRMAnimation2_SetTime(r, 10), D3DRM_OK);
+    HR(IDirect3DRMFrame3_GetOrientation(f, scene, &dir, &up), D3DRM_OK);
+    CHECK(close_to(fabsf_(dir.x), 1) && close_to(dir.z, 0) && close_to(up.y, 1), "quarter turn: %d %d %d",
+          k(dir.x), k(dir.y), k(dir.z));
+    HR(IDirect3DRMAnimation2_SetTime(r, 5), D3DRM_OK);
+    HR(IDirect3DRMFrame3_GetOrientation(f, scene, &dir, &up), D3DRM_OK);
+    CHECK(close_to(fabsf_(dir.x), 0.7071f) && close_to(dir.z, 0.7071f), "eighth turn: %d %d %d",
+          k(dir.x), k(dir.y), k(dir.z));
+    HR(IDirect3DRMFrame3_GetPosition(f, scene, &v), D3DRM_OK);
+    VEC_IS(v, 10, 0, 0, "rotation keeps the position");
+
+    /* an animation set plays its animations */
+    HR(IDirect3DRM3_CreateAnimationSet(rm3, &set), D3DRM_OK);
+    HR(IDirect3DRMAnimation2_SetOptions(a, D3DRMANIMATION_OPEN | D3DRMANIMATION_LINEARPOSITION
+            | D3DRMANIMATION_POSITION), D3DRM_OK);
+    HR(IDirect3DRMAnimationSet2_AddAnimation(set, a), D3DRM_OK);
+    HR(IDirect3DRMAnimationSet2_AddAnimation(set, r), D3DRM_OK);
+    HR(IDirect3DRMAnimationSet2_GetAnimations(set, &arr), D3DRM_OK);
+    CHECK(IDirect3DRMAnimationArray_GetSize(arr) == 2, "animations in the set: %d",
+          (int)IDirect3DRMAnimationArray_GetSize(arr));
+    IDirect3DRMAnimationArray_Release(arr);
+    HR(IDirect3DRMAnimationSet2_SetTime(set, 5), D3DRM_OK);
+    HR(IDirect3DRMFrame3_GetPosition(f, scene, &v), D3DRM_OK);
+    VEC_IS(v, 5, 0, 0, "animation set at 5");
+    HR(IDirect3DRMAnimationSet2_DeleteAnimation(set, r), D3DRM_OK);
+    HR(IDirect3DRMAnimationSet2_GetAnimations(set, &arr), D3DRM_OK);
+    CHECK(IDirect3DRMAnimationArray_GetSize(arr) == 1, "after DeleteAnimation: %d",
+          (int)IDirect3DRMAnimationArray_GetSize(arr));
+    IDirect3DRMAnimationArray_Release(arr);
+    IDirect3DRMAnimationSet2_Release(set);
+    HR(IDirect3DRM_CreateAnimationSet(rm, &set1), D3DRM_OK);
+    IDirect3DRMAnimationSet_Release(set1);
+
+    /* from a .X file: the frame Mover below the parent, its animation
+     * bound to it by name */
+    HR(IDirect3DRM3_CreateAnimationSet(rm3, &set), D3DRM_OK);
+    HR(IDirect3DRMAnimationSet2_Load(set, &mem, NULL, D3DRMLOAD_FROMMEMORY, NULL, NULL, scene), D3DRM_OK);
+    n = sizeof name;
+    HR(IDirect3DRMAnimationSet2_GetName(set, &n, name), D3DRM_OK);
+    CHECK(!lstrcmpA(name, "Walk"), "animation set name: %s", name);
+    HR(IDirect3DRMFrame3_GetChildren(scene, &kids), D3DRM_OK);
+    CHECK(IDirect3DRMFrameArray_GetSize(kids) == 2, "frames after the load: %d",
+          (int)IDirect3DRMFrameArray_GetSize(kids));
+    IDirect3DRMFrame *m1 = NULL;
+    HR(IDirect3DRMFrameArray_GetElement(kids, 1, &m1), D3DRM_OK);
+    HR(IDirect3DRMFrame_QueryInterface(m1, &IID_IDirect3DRMFrame3, (void **)&mover), D3DRM_OK);
+    IDirect3DRMFrame_Release(m1);
+    IDirect3DRMFrameArray_Release(kids);
+    n = sizeof name;
+    HR(IDirect3DRMFrame3_GetName(mover, &n, name), D3DRM_OK);
+    CHECK(!lstrcmpA(name, "Mover"), "loaded frame name: %s", name);
+    HR(IDirect3DRMAnimationSet2_SetTime(set, 5), D3DRM_OK);
+    HR(IDirect3DRMFrame3_GetPosition(mover, scene, &v), D3DRM_OK);
+    VEC_IS(v, 0, 2, 0, "loaded animation at 5");
+    IDirect3DRMFrame3_Release(mover);
+    IDirect3DRMAnimationSet2_Release(set);
+
+    /* IDirect3DRM::Load: the frame and the animation set as top level
+     * objects, the animation bound to the frame */
+    {
+        IID *iids[] = { (IID *)&IID_IDirect3DRMFrame3, (IID *)&IID_IDirect3DRMAnimationSet2 };
+        HR(IDirect3DRM3_Load(rm3, &mem, NULL, iids, 2, D3DRMLOAD_FROMMEMORY, load_cb, NULL, NULL, NULL, NULL),
+           D3DRM_OK);
+        CHECK(loaded_frame && loaded_set, "Load: frame %p, animation set %p", loaded_frame, loaded_set);
+        if (loaded_frame && loaded_set)
+        {
+            HR(IDirect3DRMAnimationSet2_SetTime(loaded_set, 10), D3DRM_OK);
+            HR(IDirect3DRMFrame3_GetPosition(loaded_frame, NULL, &v), D3DRM_OK);
+            VEC_IS(v, 0, 4, 0, "animation set from Load at 10");
+        }
+        if (loaded_set)
+            IDirect3DRMAnimationSet2_Release(loaded_set);
+        if (loaded_frame)
+            IDirect3DRMFrame3_Release(loaded_frame);
+    }
+
+    IDirect3DRMAnimation2_Release(r);
+    IDirect3DRMAnimation2_Release(a);
+    IDirect3DRMFrame3_Release(f);
+    IDirect3DRMFrame3_Release(scene);
+    note("animations: ok");
+}
+
 /* --------------------------------------------------------------- pictures */
 
 #define W 128
@@ -449,6 +619,81 @@ static void t_pictures(void)
     draw();
     PX_IS(64, 64, 255, 0, 0, 16, "front face over the back one");
     PX_IS(30, 64, 0, 255, 0, 16, "back face around it");
+
+    /* picking: both squares under the centre, the nearer first; only the
+     * green one at the side; nothing in the corner */
+    {
+        IDirect3DRMPickedArray *picks = NULL;
+        IDirect3DRMPicked2Array *picks2 = NULL;
+        IDirect3DRMVisual *pv = NULL;
+        IDirect3DRMFrameArray *path = NULL;
+        IDirect3DRMFrame *pf = NULL;
+        IDirect3DRMFrame3 *pf3 = NULL;
+        D3DRMPICKDESC pd;
+        D3DRMPICKDESC2 pd2;
+        D3DRMRAY ray;
+
+        HR(IDirect3DRMViewport2_Pick(vp, 64, 64, &picks), D3DRM_OK);
+        CHECK(IDirect3DRMPickedArray_GetSize(picks) == 2, "picked at the centre: %d",
+              (int)IDirect3DRMPickedArray_GetSize(picks));
+        HR(IDirect3DRMPickedArray_GetPick(picks, 0, &pv, &path, &pd), D3DRM_OK);
+        CHECK((void *)pv == (void *)red, "nearest pick is the red square");
+        CHECK(pd.lGroupIdx == -1 && pd.ulFaceIdx == 0, "pick face %d group %d", (int)pd.ulFaceIdx,
+              (int)pd.lGroupIdx);
+        /* the pixel's centre: half a pixel (0.02 units) right and down */
+        CHECK(fabsf_(pd.vPosition.x) < 0.05f && fabsf_(pd.vPosition.y) < 0.05f && close_to(pd.vPosition.z, 0),
+              "pick position %d %d %d",
+              k(pd.vPosition.x), k(pd.vPosition.y), k(pd.vPosition.z));
+        CHECK(IDirect3DRMFrameArray_GetSize(path) == 2, "pick path: %d", (int)IDirect3DRMFrameArray_GetSize(path));
+        HR(IDirect3DRMFrameArray_GetElement(path, 1, &pf), D3DRM_OK);
+        HR(IDirect3DRMFrame_QueryInterface(pf, &IID_IDirect3DRMFrame3, (void **)&pf3), D3DRM_OK);
+        CHECK(pf3 == obj, "the picked visual's frame");
+        IDirect3DRMFrame3_Release(pf3);
+        IDirect3DRMFrame_Release(pf);
+        IDirect3DRMFrameArray_Release(path);
+        IUnknown_Release((IUnknown *)pv);
+        HR(IDirect3DRMPickedArray_GetPick(picks, 1, &pv, NULL, &pd), D3DRM_OK);
+        CHECK((void *)pv == (void *)green && close_to(pd.vPosition.z, 1), "second pick is the green square");
+        IUnknown_Release((IUnknown *)pv);
+        IDirect3DRMPickedArray_Release(picks);
+        HR(IDirect3DRMViewport2_Pick(vp, 30, 64, &picks), D3DRM_OK);
+        CHECK(IDirect3DRMPickedArray_GetSize(picks) == 1, "picked at the side: %d",
+              (int)IDirect3DRMPickedArray_GetSize(picks));
+        IDirect3DRMPickedArray_Release(picks);
+        HR(IDirect3DRMViewport2_Pick(vp, 2, 2, &picks), D3DRM_OK);
+        CHECK(IDirect3DRMPickedArray_GetSize(picks) == 0, "picked in the corner: %d",
+              (int)IDirect3DRMPickedArray_GetSize(picks));
+        IDirect3DRMPickedArray_Release(picks);
+
+        /* a ray from the camera's side along +z, in world coordinates */
+        ray.dvPos = vec(0.5f, 0.5f, -10);
+        ray.dvDir = vec(0, 0, 1);
+        HR(IDirect3DRMFrame3_RayPick(scene, NULL, &ray, D3DRMRAYPICK_INTERPOLATENORMAL | D3DRMRAYPICK_INTERPOLATEUV,
+                &picks2), D3DRM_OK);
+        CHECK(IDirect3DRMPicked2Array_GetSize(picks2) == 2, "ray picks: %d",
+              (int)IDirect3DRMPicked2Array_GetSize(picks2));
+        HR(IDirect3DRMPicked2Array_GetPick(picks2, 0, &pv, NULL, &pd2), D3DRM_OK);
+        CHECK((void *)pv == (void *)red, "ray hits the red square first");
+        VEC_IS(pd2.vPosition, 0.5f, 0.5f, 0, "ray pick position");
+        VEC_IS(pd2.dvNormal, 0, 0, -1, "ray pick normal");
+        CHECK(close_to(pd2.tu, 0.75f) && close_to(pd2.tv, 0.25f), "ray pick uv %d %d", k(pd2.tu), k(pd2.tv));
+        IUnknown_Release((IUnknown *)pv);
+        IDirect3DRMPicked2Array_Release(picks2);
+        HR(IDirect3DRMFrame3_RayPick(scene, NULL, &ray, D3DRMRAYPICK_IGNOREFURTHERPRIMITIVES, &picks2), D3DRM_OK);
+        CHECK(IDirect3DRMPicked2Array_GetSize(picks2) == 1, "nearest ray pick only: %d",
+              (int)IDirect3DRMPicked2Array_GetSize(picks2));
+        IDirect3DRMPicked2Array_Release(picks2);
+        ray.dvPos = vec(1.5f, 0, -10);
+        HR(IDirect3DRMFrame3_RayPick(scene, NULL, &ray, 0, &picks2), D3DRM_OK);
+        CHECK(IDirect3DRMPicked2Array_GetSize(picks2) == 1, "ray beside the red square: %d",
+              (int)IDirect3DRMPicked2Array_GetSize(picks2));
+        IDirect3DRMPicked2Array_Release(picks2);
+        ray.dvPos = vec(0, 0, 10);
+        HR(IDirect3DRMFrame3_RayPick(scene, NULL, &ray, 0, &picks2), D3DRM_OK);
+        CHECK(IDirect3DRMPicked2Array_GetSize(picks2) == 0, "ray pointing away: %d",
+              (int)IDirect3DRMPicked2Array_GetSize(picks2));
+        IDirect3DRMPicked2Array_Release(picks2);
+    }
     hide(green);
     hide(red);
     IDirect3DRMMeshBuilder3_Release(green);
@@ -519,6 +764,41 @@ static void t_pictures(void)
     PX_IS(46, 64, 0, 0, 255, 16, "beside the smaller cube");
     hide(cube);
     IDirect3DRMMeshBuilder3_Release(cube);
+
+    /* a shadow: a small square at z 0 under a light shining along
+     * (1, 0, 1) throws its shadow on a white wall at z 1, one unit to the
+     * right (around x 85 at 6 units from the camera) */
+    {
+        IDirect3DRMShadow2 *sh = NULL;
+        IDirect3DRMVisual *sh1 = NULL;
+        IDirect3DRMMeshBuilder3 *wall = square(2, 1, 1, 1, 1);
+        IDirect3DRMMeshBuilder3 *small = square(0.3f, 0, 1, 0, 0);
+        HR(IDirect3DRMFrame3_SetPosition(obj, scene, 0, 0, 0), D3DRM_OK);
+        HR(IDirect3DRMFrame3_SetOrientation(lightf, scene, 1, 0, 1, 0, 1, 0), D3DRM_OK);
+        HR(IDirect3DRMMeshBuilder3_SetQuality(wall, D3DRMRENDER_UNLITFLAT), D3DRM_OK);
+        show(wall);
+        show(small);
+        draw();
+        PX_IS(85, 64, 255, 255, 255, 16, "wall without a shadow");
+        HR(IDirect3DRM3_CreateShadow(rm3, (IUnknown *)small, sun, 0, 0, 1, 0, 0, -1, &sh), D3DRM_OK);
+        HR(IDirect3DRMFrame3_AddVisual(obj, (IUnknown *)sh), D3DRM_OK);
+        draw();
+        PX_IS(85, 64, 0, 0, 0, 16, "shadow on the wall");
+        PX_IS(64 + 34, 64, 255, 255, 255, 16, "wall beside the shadow");
+        PX_IS(43, 64, 255, 255, 255, 16, "wall on the other side");
+        HR(IDirect3DRMShadow2_SetOptions(sh, D3DRMSHADOW_TRUEALPHA), D3DRM_OK);
+        draw();
+        PX_IS(85, 64, 127, 127, 127, 24, "half transparent shadow");
+        HR(IDirect3DRMFrame3_DeleteVisual(obj, (IUnknown *)sh), D3DRM_OK);
+        IDirect3DRMShadow2_Release(sh);
+        HR(IDirect3DRM_CreateShadow(rm, (IDirect3DRMVisual *)small, sun, 0, 0, 1, 0, 0, -1, &sh1), D3DRM_OK);
+        IUnknown_Release((IUnknown *)sh1);
+        hide(small);
+        hide(wall);
+        IDirect3DRMMeshBuilder3_Release(small);
+        IDirect3DRMMeshBuilder3_Release(wall);
+        HR(IDirect3DRMFrame3_SetOrientation(lightf, scene, 0, 0, 1, 0, 1, 0), D3DRM_OK);
+    }
 
     IDirect3DRMTexture3_Release(tex);
     IDirect3DRMLight_Release(amb);
@@ -608,6 +888,7 @@ void __stdcall start(void)
     t_interfaces();
     t_frames();
     t_xfile();
+    t_animation();
     t_pictures();
     t_window(test_mode ? 0 : 5);
     IDirect3DRM3_Release(rm3);

@@ -56,6 +56,18 @@ as stubs. Ours, written from the DirectX documentation:
   `Tick` (moves every scene once, then clears, renders and updates every
   viewport of every device), update callbacks, triangle counts, texture
   quality, viewport sizes and uniform scaling.
+- `anim.c`: animations played by `SetTime` (positions linear or along a
+  Catmull-Rom spline, rotations by quaternion slerp, scales linear;
+  closed animations loop, open ones hold their end keys), animation sets
+  (`AddAnimation`, `DeleteAnimation`, `SetTime`, `GetAnimations`), and
+  `AnimationSet` objects of `.X` files, through `AnimationSet::Load` or
+  `IDirect3DRM::Load`.
+- `pick.c`: `Viewport::Pick` and `Frame::RayPick` (also through
+  `IDirect3DRMFrame2`, whose missing methods were added), ray against the
+  faces of mesh builders and meshes, and the picked arrays.
+- `shadow.c` and `render.c`: `CreateShadow` (all versions and
+  `CreateObject`); the shadow, a visual, draws the faces of its visual
+  flattened onto its plane along the light's rays.
 - `rmlib.c`: the C library the Wine sources use (heap, strings, a
   `printf` formatter with floating point, the `sscanf` formats of the
   parser, x87 maths) and the debug output behind `wine/debug.h`.
@@ -84,13 +96,29 @@ as stubs. Ours, written from the DirectX documentation:
 - **Mesh builder `.X` files** must start with a version 1.0 `Header`, as
   Wine's tests show for Windows.
 - Vertex colours (`SetVertexColor`) are not used when drawing.
+- **Animations:** `D3DRMANIMATION_POSITION` sets only the frame's
+  position, `D3DRMANIMATION_SCALEANDROTATION` only its scale and
+  rotation, neither flag all three (scale only when there are scale
+  keys). A closed animation loops over the time span of its keys.
+  `.X` animations find their frames by name: below the parent frame given
+  to `AnimationSet::Load`, or among the top level frames that the same
+  `IDirect3DRM::Load` call made. Frames loaded from `.X` keep their names.
+- **Picking:** faces are hit from either side. `Pick` searches the scene
+  of the viewport's camera between the front and back clipping planes;
+  each visual is listed once with its nearest hit, nearest first; the
+  frame array runs from the scene root down to the visual's frame (last).
+  `Pick` gives positions in world coordinates, `RayPick` in the
+  reference frame's (NULL: world). The group index of a mesh builder face
+  is -1. With `D3DRMRAYPICK_IGNOREFURTHERPRIMITIVES` only the nearest
+  visual is returned.
+- **Shadows:** the plane is in world coordinates, and the shadowed visual
+  takes the transform of the frame the shadow is in (normally the frame
+  of the visual itself). Mesh builders and meshes cast shadows. A shadow
+  is black, or half transparent with `D3DRMSHADOW_TRUEALPHA`.
 
 ## Not done yet
 
-Animations and animation sets (`CreateAnimationSet` is a stub, the
-`.X` animation templates are read but not applied), picking
-(`Viewport::Pick`, `Frame::RayPick`), shadows, user and clipped
-visuals, progressive meshes, `Clone` and `Save` everywhere, frame
+Matrix animation keys (`.X` key type 4), user and clipped visuals, progressive meshes, `Clone` and `Save` everywhere, frame
 bounding boxes, material override, decal scale, search paths and
 loading from resources, and many mesh builder editing methods
 (`AddFace`, `DeleteFace`, `AddMesh`, submeshes, `Optimize`). Calling one
@@ -100,10 +128,13 @@ of them returns `E_NOTIMPL` and, with tracing on, prints a FIXME line.
 
 `RMTEST.EXE` (`tests/rmtest.c`) runs in CI from `C:\RM` on the test hard
 disk (the three files do not fit on `test.img`): interfaces, frames,
-`.X` loading from memory, pixels rendered on a 16-bit surface (scene
-background, a lit face, ambient light only, a texture, the depth test, a
-cube with two materials from both sides and through a child frame),
-`Tick`, and a device on a window. It prints `RMTEST: PASS`. It runs on
+`.X` loading from memory, animations (keys, open and closed, splines,
+rotations, animation sets, both ways of loading them from `.X`), pixels
+rendered on a 16-bit surface (scene background, a lit face, ambient
+light only, a texture, the depth test, a cube with two materials from
+both sides and through a child frame), `Pick` and `RayPick` on that
+scene, a shadow on a wall (opaque and half transparent), `Tick`, and a
+device on a window. It prints `RMTEST: PASS`. It runs on
 Windows 98 too, writing `RMTEST.LOG`. Without `/T` it shows a turning
 cube in a window for five seconds.
 
