@@ -677,12 +677,13 @@ $(B)/AVIFIL32.DLL: $(AVISRC) w32/avifil32/avi.h w32/lib/mini.h $(B)/MSVFW32.DLL
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x70200000 -Wl,-e,_DllMain@12 -o $@ $(AVISRC) \
 		-lmsvfw32 -ladvapi32 -lkernel32 -luuid -lgcc
 # MSACM32.DLL: the audio compression manager with built-in PCM, IMA ADPCM
-# and Microsoft ADPCM drivers, private at 070400000h.
+# and Microsoft ADPCM drivers, and the wave mapper WINMM loads for formats
+# the card cannot take, private at 070400000h.
 ACMSRC := $(wildcard w32/msacm32/*.c) w32/lib/mini.c
 $(B)/MSACM32.DLL: $(ACMSRC) w32/msacm32/acm.h w32/lib/mini.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x70400000 -Wl,-e,_DllMain@12 -o $@ $(ACMSRC) \
-		-luser32 -lkernel32 -lgcc
+		-lwinmm -luser32 -lkernel32 -lgcc
 # MCIAVI32.DLL: the MCI "avivideo" driver WINMM loads for AVI files,
 # private at 070600000h.
 MCIAVISRC := $(wildcard w32/mciavi32/*.c) w32/lib/mini.c
