@@ -51,6 +51,7 @@
  * DPMI host's cleanup). */
 #include "kernel.h"
 #include "bootinfo.h"
+#pragma GCC optimize("Os")         /* calls from drivers, rarely: size matters */
 
 #define KIRQ_OPS 6
 #define KIRQ_WINDOW 0x10000u
