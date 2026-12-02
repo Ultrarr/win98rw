@@ -16,6 +16,7 @@ win98rw will provide it.
 | [dsound.md](dsound.md) | Our DSOUND.DLL (stage DX-3): the software mixer, its integer and MMX kernels, CPU load per voice count and rate, tests |
 | [d3drm.md](d3drm.md) | Our D3DRM.DLL and D3DXOF.DLL (Direct3D Retained Mode, stage DX-9): what comes from Wine, what is ours, drawing on D3DIM, our choices, what is missing, tests |
 | [dinput.md](dinput.md) | Our DINPUT.DLL and DINPUT8.DLL (stage DX-4): the kernel's input queue and PS/2 mouse driver, devices, data formats, buffered data, cooperative levels, action maps, our choices, tests |
+| [files.md](files.md) | DirectX identity (DX-1): the reference image's files, versions, registry keys and COM classes, and what win98rw reports |
 | [video.md](video.md) | Video (stage DX-9): how games play video, MSVFW32 (compression manager, DrawDib, our Cinepak, Video 1 and RLE decompressors), AVIFIL32, tests, what is next |
 | [plan.md](plan.md) | The implementation plan in stages, with priorities, prerequisites, what comes from Wine, where native Windows 98 drivers fit, and how each stage is tested |
 
