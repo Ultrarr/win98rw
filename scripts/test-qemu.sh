@@ -56,10 +56,10 @@ for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
             grep -q "$want" "$log" || ok=0
         done
         # the tones SNDTEST played, in QEMU's recording of the card, and
-        # the sound of AVITEST's MCI plays (CVID.AVI 660 Hz, RLE.AVI 550 Hz;
-        # MSVC.AVI's 880 Hz adds to SNDTEST's)
+        # the sound of AVITEST's MCI plays (CVID.AVI 660 Hz, RLE.AVI 550 Hz,
+        # MPEG1.MPG 1650 Hz; MSVC.AVI's 880 Hz adds to SNDTEST's)
         wav="${log%.log}.wav"
-        python3 "$root/scripts/wavcheck.py" "$wav" 1000:400 500:500 750:400 440:400 440+1500:300 880:300 2000:450 1200:200 660:600 550:500 >> "$log" 2>&1 || ok=0
+        python3 "$root/scripts/wavcheck.py" "$wav" 1000:400 500:500 750:400 440:400 440+1500:300 880:300 2000:450 1200:200 660:600 550:500 1650:600 >> "$log" 2>&1 || ok=0
         if [[ $rc -eq 1 && $ok -eq 1 ]]; then
             echo "PASS $name (${ms} ms)"; passed=$((passed + 1))
         else

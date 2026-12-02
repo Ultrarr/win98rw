@@ -7,7 +7,9 @@
  * parameters, then the commands, and MCI_CLOSE_DRIVER before CloseDriver.
  * Drivers get the Unicode forms of the parameters, as on Windows.
  * The device type of a file comes from its extension: WIN.INI
- * [mci extensions], else avi = avivideo (and the MIDI ones, sequencer).
+ * [mci extensions], else avi = avivideo, the MPEG-1 ones = mpegvideo
+ * (MCIAVI32 too, reading them through AVIFile and MPGFILE.DLL), and the
+ * MIDI ones, sequencer.
  * Command strings use the digital video commands of the MCI reference.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
@@ -95,6 +97,9 @@ void mci_open_type(DWORD f, const MCI_OPEN_PARMSA *o, char *type, u32 n)
         return;
     if (!stricmp_(x, "avi"))
         strncpy_(type, "avivideo", n);
+    else if (!stricmp_(x, "mpg") || !stricmp_(x, "mpeg") || !stricmp_(x, "mpe") || !stricmp_(x, "m1v") ||
+             !stricmp_(x, "mpa") || !stricmp_(x, "mp2"))
+        strncpy_(type, "mpegvideo", n);
     else if (!stricmp_(x, "mid") || !stricmp_(x, "midi") || !stricmp_(x, "rmi") || !stricmp_(x, "kar"))
         strncpy_(type, "sequencer", n);
 }
@@ -115,7 +120,7 @@ MCIERROR mcidrv_open(DWORD f, MCI_OPEN_PARMSA *o, const char *type)
     /* the driver: SYSTEM.INI [mci32] type=file, else our own */
     const char *name = type, *section = "mci32";
     if (!GetPrivateProfileStringA("mci32", type, "", dll, sizeof dll, "system.ini")) {
-        if (stricmp_(type, "avivideo") && stricmp_(type, "digitalvideo")) {
+        if (stricmp_(type, "avivideo") && stricmp_(type, "digitalvideo") && stricmp_(type, "mpegvideo")) {
             d->id = 0;
             return MCIERR_DEVICE_NOT_INSTALLED;
         }

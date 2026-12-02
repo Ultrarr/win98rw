@@ -183,12 +183,13 @@ mcopy -o -i "$hd@@32256" "$b/D3D9.DLL" "$b/D3D9TEST.EXE" ::/D3D9/
 # registry hive REGTEST writes
 mmd -i "$hd@@32256" ::/D3D8
 mcopy -o -i "$hd@@32256" "$b/D3D8.DLL" "$b/D3D8TEST.EXE" ::/D3D8/
-# Video for Windows (MSVFW32, AVIFIL32, MSACM32, MCIAVI32, AVITEST and
-# its AVI files) and DirectShow (QUARTZ, AMSTREAM, QZTEST) go there too, in C:\VIDEO: AVITEST works in its own
+# Video for Windows (MSVFW32, AVIFIL32, MSACM32, MCIAVI32, MPGFILE, AVITEST
+# and its AVI and MPEG files) and DirectShow (QUARTZ, AMSTREAM, QZTEST) go there too, in C:\VIDEO: AVITEST works in its own
 # directory, and WINMM finds MCIAVI32.DLL in the program's directory.
 mmd -i "$hd@@32256" ::/VIDEO
 mcopy -o -i "$hd@@32256" "$b/MSVFW32.DLL" "$b/AVIFIL32.DLL" "$b/MSACM32.DLL" "$b/MCIAVI32.DLL" "$b/AVITEST.EXE" \
-    "$b/QUARTZ.DLL" "$b/AMSTREAM.DLL" "$b/QZTEST.EXE" \
-    "$root/tests/video/CVID.AVI" "$root/tests/video/MSVC.AVI" "$root/tests/video/RLE.AVI" ::/VIDEO/
+    "$b/QUARTZ.DLL" "$b/AMSTREAM.DLL" "$b/QZTEST.EXE" "$b/MPGFILE.DLL" \
+    "$root/tests/video/CVID.AVI" "$root/tests/video/MSVC.AVI" "$root/tests/video/RLE.AVI" \
+    "$root/tests/video/MPEG1.MPG" "$root/tests/video/MPEG1.REF" ::/VIDEO/
 
 mdir -i "$b/interactive.img" ::/

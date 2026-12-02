@@ -47,7 +47,7 @@ how everything is built and tested. Status and plans: [PLAN.md](PLAN.md).
 | 6D000000, 6D200000 | DINPUT.DLL, DINPUT8.DLL (in process memory, a copy for each process) |
 | 6F000000 | D3D8.DLL (in process memory, a copy for each process) |
 | 6F800000 | D3D9.DLL (in process memory, a copy for each process) |
-| 70000000, 70200000, 70400000, 70600000, 70800000, 70C00000 | MSVFW32.DLL, AVIFIL32.DLL, MSACM32.DLL, MCIAVI32.DLL, QUARTZ.DLL, AMSTREAM.DLL (in process memory, a copy for each process) |
+| 70000000, 70200000, 70400000, 70600000, 70800000, 70A00000, 70C00000 | MSVFW32.DLL, AVIFIL32.DLL, MSACM32.DLL, MCIAVI32.DLL, QUARTZ.DLL, MPGFILE.DLL, AMSTREAM.DLL (in process memory, a copy for each process) |
 | 71000000, 71200000, 71400000, 71600000 | DMUSIC.DLL, DMSYNTH.DLL, DMIME.DLL, DMLOADER.DLL (in process memory, a copy for each process; 71800000–71E00000 kept for the other DirectMusic DLLs) |
 | 78000000 | MSVCRT.DLL (in process memory) |
 | B8000000–BFFFFFFF | shared area of the system DLLs, one copy for all processes; shared heap and shared memory blocks from B8000000, the DLLs at the top |
@@ -130,7 +130,8 @@ is no longer shared.
 | `d3drm/` | `D3DRM.DLL` | Direct3D Retained Mode ([directx/d3drm.md](directx/d3drm.md)), 72000000h: Wine's `d3drm.c`, `frame.c`, `meshbuilder.c`, `device.c`, `viewport.c`, `texture.c`, `light.c`, `material.c`, `face.c`, `math.c` (LGPL) with our additions; `render.c` (ours) drawing through D3DIM; `rmlib.c` (ours) the C library and debug output of both DLLs; `wine/` stand-ins for Wine's headers |
 | `d3dxof/` | `D3DXOF.DLL` | the DirectX file format (.X), 72800000h: Wine's `d3dxof.c`, `parsing.c`, `mszip.c` (LGPL) |
 | `msvfw32/` | `MSVFW32.DLL` | Video for Windows ([directx/video.md](directx/video.md)), 70000000h: `icm.c` the compression manager (ICOpen, ICLocate, codec DLLs from `[drivers32]`); `drawdib.c` DrawDib; `codec.c` the ICM messages of our decompressors and the 8-bit dither palette; `cvid.c` Cinepak, `msvc.c` Microsoft Video 1, `rle.c` Microsoft RLE |
-| `avifil32/` | `AVIFIL32.DLL` | reading AVI files, 70200000h: `avifile.c` RIFF parser, index, IAVIFile and IAVIStream, the AVIFile/AVIStream functions; `getframe.c` IGetFrame |
+| `avifil32/` | `AVIFIL32.DLL` | reading AVI files, 70200000h: `avifile.c` RIFF parser, index, IAVIFile and IAVIStream, the AVIFile/AVIStream functions, other file handlers from the registry; `getframe.c` IGetFrame |
+| `mpgfile/` | `MPGFILE.DLL` | the AVIFile file handler for MPEG-1, 70A00000h, a COM server: `demux.c` system streams; `video.c` the MPEG-1 video decoder; `audio.c` the Layer II decoder; `handler.c` IAVIFile, IAVIStream, IGetFrame, registration |
 | `msacm32/` | `MSACM32.DLL` | the audio compression manager, 70400000h: `acm.c` drivers, format tags, formats, suggestions, streams; `codecs.c` our built-in drivers (PCM converter, IMA ADPCM and Microsoft ADPCM decoders) and their standard formats |
 | `mciavi32/` | `MCIAVI32.DLL` | the MCI `avivideo` driver, 70600000h: `mciavi.c` DriverProc and the commands; `play.c` windows, drawing, the play loop with the sound as the clock; `string.c` the digital video command strings |
 | `quartz/` | `QUARTZ.DLL` | DirectShow's filter graph manager, 70800000h, a COM server: `graph.c` the graph over one MCI device (RenderFile, states, events, seeking, audio), `window.c` the video window (IVideoWindow, IBasicVideo), `main.c` class factory, registration, AMGetErrorText |
@@ -236,7 +237,7 @@ ALSA's file plugin, when QEMU has ALSA.
 | `D3DTEST` | `tests/d3dtest.c` | Direct3D 3–7: interfaces and enumeration, devices on 16- and 32-bit targets, pixel checks (fill, fill rule, Gouraud, Z, textures, colour key, blending, fog, lighting, clipping), execute buffers, speed; a second run with `W98RW_D3DSPAN=generic` |
 | `C:\D3D8\D3D8TEST` | `tests/d3d8test.c` (on `hd.img`, with `D3D8.DLL`) | Direct3D 8: adapter, caps and formats, a full-screen device, pixel checks (clears, buffers, depth, lights, mipmapped textures), vertex shaders 1.1 (arithmetic, swizzles, relative addressing, clipping), state blocks, `Reset`, reference counts, speed of fixed function against shaders |
 | `C:\D3D9\D3D9TEST` | `tests/d3d9test.c` (on `hd.img`, with `D3D9.DLL`) | Direct3D 9: as D3D8TEST, plus the implicit swap chain, declarations with two streams, samplers, generated mipmaps, surface copies (`ColorFill`, `StretchRect`, `UpdateSurface`, `GetRenderTargetData`, `GetDC`), vertex shaders 2.0 with loops and branches, state block objects, queries |
-| `AVITEST` | `tests/avitest.c` | Video for Windows: AVI files and streams, every frame of the Cinepak, Video 1 and RLE videos in `tests/video/` against FFmpeg's decoding (`frames.h`, made by `scripts/mkvideo.sh`), seeking, output formats, audio reads, the compression manager, DrawDib; MSACM32: each video's sound to PCM against the expected samples, PCM rate and channel conversion; MCI `avivideo`: status, plays in a window, full screen and with `mciSendCommand`, the picture after a play, notifications; MCIWnd |
+| `AVITEST` | `tests/avitest.c` | Video for Windows: AVI files and streams, every frame of the Cinepak, Video 1 and RLE videos in `tests/video/` against FFmpeg's decoding (`frames.h`, made by `scripts/mkvideo.sh`), seeking, output formats, audio reads, the compression manager, DrawDib; MSACM32: each video's sound to PCM against the expected samples, PCM rate and channel conversion; MCI `avivideo`: status, plays in a window, full screen and with `mciSendCommand`, the picture after a play, notifications; MPEG-1 through MPGFILE.DLL against FFmpeg (`MPEG1.REF`) and an MCI play; MCIWnd |
 | `QZTEST` | `tests/qztest.c` | DirectShow: the filter graph through COM, RenderFile of the test videos, runs to the end and to a stop position, events, seeking, the picture by CRC, the video window owned and full screen; AMSTREAM: a video streamed frame by frame into a DirectDraw surface |
 | `SNDTEST` | `tests/sndtest.c` | WINMM: timers, waveOut, PlaySound, mmio, mixer; on the PC speaker also the clock against the RTC, Beep and its MIDI notes; the tones are checked by `scripts/wavcheck.py` from QEMU's recording |
 | `DSTEST` | `tests/dstest.c` | DirectSound: buffers, mixing, frequency, streaming, 3D, IKsPropertySet, the mixer's kernels; the tones are checked by `wavcheck.py` |
@@ -244,6 +245,7 @@ ALSA's file plugin, when QEMU has ALSA.
 | `DMTEST` | `tests/dmtest.c` | DirectMusic: ports, the loader with a MIDI file and a DLS collection from memory, segments played by the performance on the software synthesizer and on the FM port, notifications, a tempo change, a DLS download; `sound.img` only, the tones checked by `wavcheck.py` |
 | `DITEST` | `tests/ditest.c` | DirectInput 3–8: versions, interfaces, enumeration, objects, data formats, properties, cooperative levels; keys and mouse typed through the QEMU monitor by `scripts/qemu-input.py`: buffered and immediate data, notification, a DI8 action map, exclusive mouse, losing the foreground; a joystick configured in the registry but not plugged in, through WINMM and DirectInput |
 | `cfgtest`, `cregtest`, `joytest` (host) | `tests/host/` | registry tree, INI, DRVINST, CREG files; the game port decode on simulated reads, joystick types, scaling |
+| `mpgtest` (host) | `tests/host/mpgtest.c` | MPGFILE's MPEG-1 video and Layer II decoders against FFmpeg's decoding of `tests/video/*.MPG`, `TONE.MP2` (`.REF` files), frames read out of order |
 
 `interactive.img` is the same floppy for people: without `/T`, the DOS
 tests one by one, then
@@ -254,7 +256,7 @@ is on `test.img` only: `W32TEST`, `GUITEST`, `NLSTEST`, `CRTTEST`, `CONTEST`, `D
 `D3DIM.DLL`, `DITEST` with `DINPUT.DLL` and `DINPUT8.DLL` (also on `input.img`, a
 1.44 MB floppy that starts `DITEST` and the control panel's game
 controllers page for 86Box and the laptops), `AVITEST` with
-`MSVFW32.DLL`, `AVIFIL32.DLL`, `MSACM32.DLL`, `MCIAVI32.DLL` and its videos, `QZTEST` with `QUARTZ.DLL` and `AMSTREAM.DLL`, `RECTEST`, the DLLs for
+`MSVFW32.DLL`, `AVIFIL32.DLL`, `MSACM32.DLL`, `MCIAVI32.DLL`, `MPGFILE.DLL` and its videos, `QZTEST` with `QUARTZ.DLL` and `AMSTREAM.DLL`, `RECTEST`, the DLLs for
 Winamp and IrfanView (`COMCTL32` …
 `WINSPOOL.DRV`) and the 1252 and 437 fonts. Plus `NEWVM.COM` and
 `FM.EXE`. How to use it: [TESTING.md](TESTING.md).

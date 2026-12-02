@@ -12,7 +12,9 @@
  * conversion; MCI "avivideo" (MCIAVI32 through WINMM): status, the
  * picture after a play, positions, notifications, a play full screen and
  * one through mciSendCommand (their sound is checked from QEMU's
- * recording); MCIWnd with RLE.AVI; then decoding speed in frames per second.
+ * recording); MPEG-1 through MPGFILE.DLL (frames and sound against
+ * FFmpeg's, an MCI play); MCIWnd with RLE.AVI; then decoding speed in
+ * frames per second.
  *
  * Imports only AVIFIL32, MSVFW32, MSACM32, WINMM, USER32, GDI32 and KERNEL32 and runs on
  * Windows 98 too, for comparison: there it writes AVITEST.LOG instead of
@@ -697,6 +699,128 @@ static void test_mci(void)
     note("MCI: played CVID.AVI in %d ms, MSVC.AVI full screen, RLE.AVI", (int)took);
 }
 
+/* MPEG-1 through MPGFILE.DLL, the file handler AVIFIL32 finds under
+ * HKCR\AVIFile\Extensions once it is registered: MPEG1.MPG against
+ * FFmpeg's decoding cut down to MPEG1.REF (the 8 x 8 block averages of the
+ * frames, every 16th sample; scripts/mkvideo.sh), frames out of order,
+ * 32-bit output, and a play through MCI (the "mpegvideo" type) */
+static unsigned char *mref;
+static int mref_w, mref_h, mref_frames, mref_ch, mref_samples;
+static unsigned le32(const unsigned char *p) { return p[0] | p[1] << 8 | p[2] << 16 | (unsigned)p[3] << 24; }
+
+static int mpeg_blocks(BITMAPINFOHEADER *b, int k)
+{
+    int bw = (mref_w + 7) / 8, bh = (mref_h + 7) / 8, worst = 0;
+    for (int by = 0; by < bh; by++)
+        for (int bx = 0; bx < bw; bx++) {
+            int s[3] = { 0, 0, 0 }, c = 0;
+            for (int y = by * 8; y < by * 8 + 8 && y < mref_h; y++)
+                for (int x = bx * 8; x < bx * 8 + 8 && x < mref_w; x++, c++) {
+                    int r, g, bl;
+                    rgb_at(b, x, mref_h - 1 - y, &r, &g, &bl);
+                    s[0] += r, s[1] += g, s[2] += bl;
+                }
+            const unsigned char *want = mref + 24 + ((k * bh + by) * bw + bx) * 3;
+            for (int i = 0; i < 3; i++) {
+                int e = iabs((s[i] + c / 2) / c - want[i]);
+                if (e > worst)
+                    worst = e;
+            }
+        }
+    return worst;
+}
+
+static void test_mpeg(void)
+{
+    HMODULE dll = LoadLibraryA("MPGFILE.DLL");
+    HRESULT (WINAPI *reg)(void) = dll ? (HRESULT (WINAPI *)(void))(void *)GetProcAddress(dll, "DllRegisterServer") : NULL;
+    CHECK(reg && reg() == S_OK, "MPGFILE DllRegisterServer");
+    HANDLE h = CreateFileA("MPEG1.REF", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    DWORD n = h != INVALID_HANDLE_VALUE ? GetFileSize(h, NULL) : 0, got = 0;
+    mref = HeapAlloc(GetProcessHeap(), 0, n + 1);
+    CHECK(n > 24 && ReadFile(h, mref, n, &got, NULL) && got == n && le32(mref) == fcc("MREF"), "MPEG1.REF");
+    CloseHandle(h);
+    mref_w = (int)le32(mref + 4), mref_h = (int)le32(mref + 8), mref_frames = (int)le32(mref + 12);
+    mref_ch = (int)le32(mref + 16), mref_samples = (int)le32(mref + 20);
+    const short *pref = (const short *)(mref + 24 + ((mref_w + 7) / 8) * ((mref_h + 7) / 8) * 3 * mref_frames);
+
+    PAVIFILE f;
+    AVIFILEINFOA fi;
+    CHECK(AVIFileOpenA(&f, "MPEG1.MPG", OF_READ, NULL) == 0, "AVIFileOpen MPEG1.MPG");
+    CHECK(AVIFileInfoA(f, &fi, sizeof fi) == 0 && fi.dwStreams == 2 && fi.dwWidth == (DWORD)mref_w && fi.dwHeight == (DWORD)mref_h &&
+          fi.dwRate == 25 && fi.dwScale == 1 && fi.dwLength == (DWORD)mref_frames, "MPEG1.MPG: %d streams %dx%d %d/%d %d frames",
+          (int)fi.dwStreams, (int)fi.dwWidth, (int)fi.dwHeight, (int)fi.dwRate, (int)fi.dwScale, (int)fi.dwLength);
+    PAVISTREAM vs, as;
+    CHECK(AVIFileGetStream(f, &vs, streamtypeVIDEO, 0) == 0 && AVIFileGetStream(f, &as, streamtypeAUDIO, 0) == 0, "MPEG streams");
+    PGETFRAME g = AVIStreamGetFrameOpen(vs, NULL);
+    CHECK(g != NULL, "AVIStreamGetFrameOpen MPEG1.MPG");
+    int worst = 0;
+    unsigned crc13 = 0;
+    for (int k = 0; k < mref_frames; k++) {
+        BITMAPINFOHEADER *fr = AVIStreamGetFrame(g, k);
+        CHECK(fr && fr->biBitCount == 24 && fr->biWidth == mref_w && fr->biHeight == mref_h, "MPEG frame %d", k);
+        int e = mpeg_blocks(fr, k);
+        if (e > worst)
+            worst = e;
+        if (k == 13)
+            crc13 = frame_crc(fr);
+    }
+    CHECK(worst <= 3, "MPEG frames differ from FFmpeg's by %d", worst);
+    /* B picture 13 again after going back and forth */
+    CHECK(AVIStreamGetFrame(g, 2) && AVIStreamGetFrame(g, 20) && frame_crc(AVIStreamGetFrame(g, 13)) == crc13, "MPEG frame 13 out of order");
+    CHECK(AVIStreamGetFrame(g, mref_frames) == NULL, "an MPEG frame past the end");
+    DWORD t0 = GetTickCount();
+    for (int round = 0; round < 4; round++)
+        for (int k = 0; k < mref_frames; k++)
+            AVIStreamGetFrame(g, k);
+    DWORD ms = GetTickCount() - t0;
+    note("speed: MPEG-1 160x120 (I, P, B) decoded to 24 bits: %d frames/s", ms ? (int)(4 * mref_frames * 1000 / ms) : 9999);
+    AVIStreamGetFrameClose(g);
+    BITMAPINFOHEADER want;
+    memset(&want, 0, sizeof want);
+    want.biSize = sizeof want;
+    want.biWidth = mref_w;
+    want.biHeight = mref_h;
+    want.biPlanes = 1;
+    want.biBitCount = 32;
+    g = AVIStreamGetFrameOpen(vs, &want);
+    BITMAPINFOHEADER *fr = g ? AVIStreamGetFrame(g, 7) : NULL;
+    CHECK(fr && fr->biBitCount == 32 && mpeg_blocks(fr, 7) <= 3, "MPEG 32-bit frame");
+    if (g)
+        AVIStreamGetFrameClose(g);
+    /* the sound: 16-bit PCM, read in pieces */
+    WAVEFORMATEX wf;
+    LONG fn = sizeof wf, bytes, samples;
+    CHECK(AVIStreamReadFormat(as, 0, &wf, &fn) == 0 && wf.wFormatTag == WAVE_FORMAT_PCM && wf.nChannels == mref_ch &&
+          wf.nSamplesPerSec == 32000 && wf.wBitsPerSample == 16, "MPEG audio format");
+    CHECK(AVIStreamLength(as) == mref_samples, "MPEG audio length %d", (int)AVIStreamLength(as));
+    short *pcm = HeapAlloc(GetProcessHeap(), 0, (SIZE_T)mref_samples * 2);
+    LONG at = 0;
+    while (at < mref_samples && AVIStreamRead(as, at, 1000, pcm + at, (mref_samples - at) * 2, &bytes, &samples) == 0 && samples > 0)
+        at += samples;
+    int pworst = 0;
+    for (LONG i = 0; i < at; i += 16)
+        if (iabs(pcm[i] - pref[i / 16]) > pworst)
+            pworst = iabs(pcm[i] - pref[i / 16]);
+    CHECK(at == mref_samples && pworst <= 4, "MPEG audio: %d samples, differs by %d", (int)at, pworst);
+    HeapFree(GetProcessHeap(), 0, pcm);
+    AVIStreamRelease(vs);
+    AVIStreamRelease(as);
+    AVIFileRelease(f);
+    /* MCI: the extension gives the "mpegvideo" type, played by MCIAVI32 */
+    CHECK(mci("open MPEG1.MPG alias p") == 0, "MCI open MPEG1.MPG: error %d", (int)mci("open MPEG1.MPG alias p"));
+    CHECK(mci("status p length") == 0 && atoi_(mci_out) == (unsigned)mref_frames, "MPEG length %s", mci_out);
+    CHECK(mci("window p handle %u", (unsigned)(DWORD_PTR)win) == 0 && mci("put p destination at 200 10 160 120") == 0, "MPEG window");
+    t0 = GetTickCount();
+    CHECK(mci("play p wait") == 0, "MPEG play wait");
+    DWORD took = GetTickCount() - t0;
+    CHECK(took >= 800 && took < 8000, "a play of MPEG1.MPG took %d ms", (int)took);
+    CHECK(mci("status p position") == 0 && atoi_(mci_out) == (unsigned)mref_frames - 1, "MPEG position %s", mci_out);
+    CHECK(mci("close p") == 0, "MPEG close");
+    HeapFree(GetProcessHeap(), 0, mref);
+    note("MPEG-1: MPEG1.MPG frames within %d, sound within %d; played in %d ms", worst, pworst, (int)took);
+}
+
 /* MCIWnd: RLE.AVI in a child window with its play bar */
 static void test_mciwnd(void)
 {
@@ -804,6 +928,7 @@ void WINAPI start(void)
         test_acm(&vidchecks[i]);
     pump();
     test_mci();
+    test_mpeg();
     test_mciwnd();
     pump();
     play_speed();
