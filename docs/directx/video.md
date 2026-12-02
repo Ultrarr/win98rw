@@ -2,10 +2,13 @@
 
 Stage DX-9 of [plan.md](plan.md), the video part: what games need to play
 their intro and cutscene videos. Sources: `w32/msvfw32/` (MSVFW32.DLL),
-`w32/avifil32/` (AVIFIL32.DLL), the test `tests/avitest.c` with its videos
+`w32/avifil32/` (AVIFIL32.DLL), `w32/msacm32/` (MSACM32.DLL), `w32/mciavi32/` (MCIAVI32.DLL, the MCI
+`avivideo` driver) with WINMM's MCI driver support, the test `tests/avitest.c` with its videos
 in `tests/video/`. Written from the Video for Windows SDK and DDK
-documentation (ICM messages, DrawDib, AVIFile), Microsoft's AVI RIFF
-reference, and public descriptions of the codecs (MultimediaWiki; FFmpeg,
+documentation (ICM messages, DrawDib, AVIFile, the ACM, MCI commands and
+MCI drivers), Microsoft's AVI RIFF
+reference, the IMA ADPCM and Microsoft ADPCM descriptions (IMA's
+"Recommended Practices", Microsoft's multimedia data type documents), and public descriptions of the codecs (MultimediaWiki; FFmpeg,
 LGPL-2.1-or-later, as a reference for details). No Microsoft code was
 looked at ([CLEANROOM.md](../CLEANROOM.md)).
 
@@ -14,7 +17,7 @@ looked at ([CLEANROOM.md](../CLEANROOM.md)).
 | Way | Used by | Where in win98rw |
 |---|---|---|
 | `AVIFileOpen` / `AVIStreamGetFrame` + DrawDib or DirectDraw, `waveOut` or DirectSound for the sound | many DirectX 3-6 games with their own player loop | AVIFIL32 + MSVFW32 (done) |
-| `mciSendString("play intro.avi fullscreen")`, `MCIWndCreate` | simple intros, many 1995-1998 games | MCI `avivideo` driver (next) |
+| `mciSendString("play intro.avi fullscreen")`, `MCIWndCreate` | simple intros, many 1995-1998 games | MCI `avivideo` driver MCIAVI32, `MCIWnd` in MSVFW32 (done) |
 | DirectShow: `IGraphBuilder::RenderFile` | DirectX 6+ games, MPEG-1 videos | QUARTZ.DLL (after COM activation) |
 | their own codec (Smacker, Bink, Duck TrueMotion) | many games | nothing to do: the game decodes and draws through DirectDraw/GDI itself |
 
@@ -36,8 +39,8 @@ looked at ([CLEANROOM.md](../CLEANROOM.md)).
     draws with SetDIBitsToDevice / StretchDIBits
 ```
 
-Both DLLs are private (a copy per process): MSVFW32 at 70000000h,
-AVIFIL32 at 70200000h. They export by name, like Windows 98's.
+The DLLs are private (a copy per process): MSVFW32 at 70000000h,
+AVIFIL32 at 70200000h, MSACM32 at 70400000h, MCIAVI32 at 70600000h. They export by name, like Windows 98's.
 
 ## The compression manager
 
@@ -121,9 +124,106 @@ stored, other output formats for it are refused; `CLSID_AVIFile` has a
 class factory for COM, but objects made through it cannot open a file
 (no `IPersistFile`).
 
+## MSACM32: the audio compression manager
+
+Games hand the sound of their videos (and of their own streamed sound
+files) to the ACM to get PCM for `waveOut` or DirectSound:
+`acmFormatSuggest`, `acmStreamOpen`, `acmStreamSize`,
+`acmStreamPrepareHeader`, `acmStreamConvert` in a loop. Our MSACM32 has
+three drivers built in, enumerated in this order:
+
+| Driver | Converts |
+|---|---|
+| Microsoft ADPCM | `WAVE_FORMAT_ADPCM` to 8- or 16-bit PCM, same rate and channels; coefficients from the format |
+| IMA ADPCM | `WAVE_FORMAT_IMA_ADPCM` to 8- or 16-bit PCM, same rate and channels |
+| PCM converter | PCM to PCM: 8/16 bits, mono/stereo, any rate (linear interpolation) |
+
+A driver ID (`HACMDRIVERID`) is one of them; `acmDriverOpen` gives a
+small object pointing at it. Format tags, standard formats (8000, 11025,
+22050, 44100 Hz; ADPCM blocks of 256, 512, 1024 bytes per channel by
+rate) and their names come from the drivers, so `acmFormatEnum`,
+`acmFormatTagDetails` and `acmFormatDetails` work as programs expect.
+ADPCM is converted in whole blocks; with `ACM_STREAMCONVERTF_END` a short
+last block is converted too. The rate converter keeps its place between
+calls, so a stream can be fed in pieces of any size.
+
+The IMA decoder adds the step up from the code's bits, as IMA and
+Microsoft describe it. FFmpeg's decoder multiplies instead
+((2d+1)·step/8) and differs by a few steps, so the expected IMA samples
+come from the described algorithm (`scripts/mkvideo.sh`). The MS ADPCM
+samples match FFmpeg's bit for bit.
+
+Our choices: no encoding (the ADPCM drivers decode only); conversions run
+at once inside `acmStreamConvert`, also on `ACM_STREAMOPENF_ASYNC`
+streams, which then get `MM_ACM_DONE` straight away; no filters; the
+format and filter choosers report a cancel; installable ACM drivers
+(`SYSTEM.INI` `msacm.xxxx`) are not loaded; `acmGetVersion` returns
+04000000h.
+
+## MCI: the avivideo driver
+
+`mciSendString("open intro.avi alias v")`, `"play v fullscreen wait"`,
+`"close v"`: WINMM finds the device type from the extension (WIN.INI
+`[mci extensions]`, else `avi` = `avivideo`), opens the driver named in
+SYSTEM.INI `[mci32]` (else our MCIAVI32.DLL) with `OpenDriver`, and talks
+to it as the MCI driver documentation describes: `DRV_OPEN` with an
+`MCI_OPEN_DRIVER_PARMS` where the driver puts its device type,
+`MCI_OPEN_DRIVER`, the commands with their Unicode parameter blocks,
+`MCI_CLOSE_DRIVER`, `DRV_CLOSE`. Drivers notify with `mciDriverNotify`
+and keep their data with `mciSetDriverData`. So an MCI driver from
+elsewhere (one for MPEG or QuickTime, say) is used when SYSTEM.INI names
+it. `OpenDriver`, `SendDriverMessage` and `CloseDriver` work for any
+installable driver (`w32/winmm/driver.c`). WINMM splits a command
+string into words and hands those for a driver's device to the driver in
+a private message, `MCI_DRV_STRING` (`w32/winmm/mcistr.h`); it does
+`close` itself. MCIAVI32 parses the digital video commands
+(`w32/mciavi32/string.c`) and sends each through `mciSendCommandA`: `play` with
+`from`, `to`, `fullscreen`, `window`, `repeat`; `seek`, `step`, `pause`,
+`resume`, `stop`; `set` time format, audio, video; `setaudio volume`;
+`status` (length, position, mode, window handle, frame rate...);
+`capability`, `info`, `window` (handle, state, text), `put` and `where`
+(source, destination, window), `update hdc`, `realize`. A driver from
+elsewhere does not know the message, so its devices take
+`mciSendCommand` only.
+
+MCIAVI32 reads the file with AVIFIL32 and draws with DrawDib (MSVFW32).
+It opens a window of its own, hidden until the first play (`window v
+handle` puts the video into the program's window instead). A play runs
+in a thread of its own, or in the caller with `wait`. The sound is the
+clock: four quarter-second buffers stay queued on the wave mapper
+(converted to PCM by MSACM32 when the file's sound is compressed), and
+the frame shown is the one at the position `waveOutGetPosition` reports;
+frames it is late for are decompressed but not drawn. Without sound the
+tick count is the clock. The default time format is frames; after a play
+to the end the position is the last frame, as in Wine.
+
+Our choices: full screen is a black topmost window over the whole screen
+with the picture scaled to fit (whole times its size when it can be), in
+the screen's own mode; a key or a mouse click there stops the play. No
+reverse play, recording, saving, freezing or signals; `set speed` takes
+only the normal speed.
+
+### MCIWnd
+
+`MCIWndCreate(parent, inst, style, "intro.avi")` (MSVFW32, `mciwnd.c`)
+makes a window of the class `MCIWndClass` that opens the file through MCI
+under an alias of its own, puts the device's video into itself (`window
+handle`, `put destination`) and keeps a play bar below it: a play/stop
+button and a position bar to click or drag. The `MCIWND*` macros of
+`vfw.h` send the MCI command messages (`MCI_PLAY`, `MCI_SEEK`, ...) and
+the `MCIWNDM_*` messages, A and W; `MCIWndSendString` sends a command with
+the device name left out. The `MCIWNDF_*` flags sit in the low word of
+the window style; the window sizes itself to the video unless told not
+to, and tells its owner of mode, position, size, media and errors when the
+`MCIWNDF_NOTIFY*` flags ask for it.
+
+Our choices: no menu button and no error message boxes (MCIWndGetError
+gives the error); `MCIWndOpenDialog`, `MCIWndNew`, recording, saving and
+reverse play are refused.
+
 ## Tests
 
-`AVITEST /T` (on `test.img`, after D3DTEST) opens the three files of
+`AVITEST /T` (in `C:\VIDEO` on the test hard disk `hd.img`, after RMTEST) opens the three files of
 `tests/video/`, made by `scripts/mkvideo.sh` with FFmpeg's encoders and
 committed (CI has no FFmpeg):
 
@@ -141,15 +241,26 @@ dithered) against the native one within what they can hold, audio read in
 pieces across chunks against the stored bytes, the compression manager
 (`ICInfo`, `ICOpen`, `ICGetInfo`, `ICLocate`, `ICGetDisplayFormat`,
 `ICImageDecompress`) and DrawDib into a 32-bit DIB section and stretched
-onto the screen. It prints a speed line (Cinepak 160x120 decoded and
+onto the screen. With MSACM32 it converts each file's sound to 16-bit
+PCM, fed in pieces of 1500 bytes as a player would, against the expected
+samples (`frames.h`), and runs the PCM converter on the result (twice the
+rate in stereo, then back as 8-bit mono, checked sample by sample). Through
+MCI it opens `CVID.AVI`, checks status, capability and where, plays it into
+its own window and compares the picture it ends on with frame 9 as
+DrawDib draws it, seeks and plays a part in milliseconds with a
+notification, stops a play (aborted notification), then plays `MSVC.AVI`
+full screen and `RLE.AVI` through `mciSendCommand`, then `RLE.AVI` again
+in an MCIWnd (length, device, size, a play to its end, home, ms, a
+command string, a step). `test-qemu.sh` finds
+their tones (660, 880 and 550 Hz) in QEMU's recording of the card. It prints a speed line (Cinepak 160x120 decoded and
 drawn on the 8-bit desktop, frames per second; QEMU's numbers do not mean
 much). It runs on Windows 98 too and writes `AVITEST.LOG` there.
 
 ## Not yet
 
-- MSACM32.DLL (IMA ADPCM, MS ADPCM, PCM conversion) and the MCI
-  `avivideo` driver with `MCIWnd`: `play intro.avi` in a window and full
-  screen, sound through WINMM.
+- The wave mapper: `waveOutOpen(WAVE_MAPPER)` with an ADPCM format should
+  convert through MSACM32, as Windows' mapper does; WINMM takes PCM only
+  today.
 - QUARTZ.DLL (filter graph for AVI and MPEG-1, DirectSound and DirectDraw
   renderers) and AMSTREAM.DLL, once COM activation is in.
 - MPEG-1 video and MPEG audio layer 2 decoders. Indeo is out (no free
