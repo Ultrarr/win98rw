@@ -34,8 +34,15 @@ sound cards. Device names were checked against the 86Box sources (master,
 1. In the 86Box manager, create a new machine and close it without
    starting it.
 2. Copy the `.cfg` you need into that machine's folder as `86box.cfg`.
-3. Start the machine and insert `interactive.img` from the CI artifact
-   into drive A: (Media menu → floppy drive → Existing image).
+3. Add `system.img` from the CI artifact as the hard disk (Settings →
+   Storage → Hard disks → Add → Existing image, IDE channel 0:0, 63
+   sectors, 16 heads, 243 cylinders) and boot: it starts straight into
+   the desktop, as on a laptop with the image on a CF card
+   ([TESTING.md](../docs/TESTING.md#the-system-disk)). The test floppies
+   (`interactive.img`, `input.img`) are 2.88 MB: the profiles have a
+   2.88 MB drive A:; if the BIOS setup still says 1.44 MB for A:, set it
+   to 2.88 MB. Insert one through Media menu → floppy drive → Existing
+   image.
 4. 86Box asks for the board and video card ROM files if your ROM set does
    not have them.
 
