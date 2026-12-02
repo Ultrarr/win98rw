@@ -366,6 +366,23 @@ C1MW, with FPS against Windows 98 on the same laptop.
 
 ## Stage DX-8: Direct3D 8 and 9 (XL)
 
+Status (2026-12-01): both front ends work, see [d3d8.md](d3d8.md).
+`D3D8.DLL` (6F000000h) and `D3D9.DLL` (6F800000h) share a core
+(`w32/d3dc/`) that keeps state in Direct3D 9 numbering and draws through
+the public `IDirect3DDevice7` of `D3DIM.DLL`, so they use the same DP2
+commands, rasterizer and future chip drivers as DX-6/DX-7. All device
+methods of both versions, resources in one system memory pool (the
+device is never lost), swap chains, state blocks, vertex declarations,
+event queries, `AUTOGENMIPMAP`, `StretchRect` and the other surface
+copies. Vertex shaders 1.1 (D3D8) and 2.0 (D3D9, with loops and branches)
+run in a validating parser and an x87 interpreter (no SSE path yet), at
+about 80% of fixed function speed in QEMU. Caps are honest: no hardware
+T&L, PS 0, no cube or volume textures. `D3D8TEST` (on `test.img`) and
+`D3D9TEST` (on `hd.img`) in CI. Still to do: pixel shaders on the
+software device, an SSE path for shaders, hardware vertex processing
+with DX-7's drivers, Wine's d3d8/d3d9 tests once DX-1 has the harness,
+D3DX9 redistributables and DX8 games on the laptops.
+
 - `D3D8.DLL` and `D3D9.DLL` front ends (adapters, modes, formats, caps,
   devices, swap chains, resources and pools, lost devices and `Reset`,
   state blocks, queries in 9).

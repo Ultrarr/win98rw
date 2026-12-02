@@ -28,7 +28,7 @@ first line names the build. Each artifact contains:
   longer fit on 1.44 MB); not needed on real hardware. `interactive.img`
   lacks the files only the automatic tests need (CRTTEST, NLSTEST,
   W16TEST, W16HOST, REGTEST, RECTEST), the tests that do not depend on
-  the hardware (CONTEST, DOSWTEST), Direct3D (`D3DIM.DLL`, D3DTEST) and video
+  the hardware (CONTEST, DOSWTEST), Direct3D (`D3DIM.DLL`, D3DTEST, `D3D8.DLL`, D3D8TEST) and video
   (`MSVFW32.DLL`, `AVIFIL32.DLL`, AVITEST and its `.AVI` files). The DLLs that Winamp and IrfanView need
   (`COMCTL32.DLL`, `COMDLG32.DLL`, `SHELL32.DLL`, `OLE32.DLL`,
   `VERSION.DLL`, `WSOCK32.DLL`, `WINSPOOL.DRV`) and `APPTEST.EXE` are on
@@ -51,7 +51,7 @@ first line names the build. Each artifact contains:
   (`-device ati-vga,model=rv100`), whose VGA BIOS has no 8-bit modes, so
   the desktop starts at 16 bits;
 - `hd.img`: the hard disk for the automatic tests (C: with `HDTEST.COM`
-  and `HDTEST.TXT`, and `C:\RM` with `D3DRM.DLL`, `D3DXOF.DLL` and
+  and `HDTEST.TXT`, `C:\D3D9` with `D3D9.DLL` and `D3D9TEST.EXE`, and `C:\RM` with `D3DRM.DLL`, `D3DXOF.DLL` and
   `RMTEST.EXE`, too big for `test.img`); QEMU attaches it as a second drive;
 - `bench.img` and `bench-hd.img`: the floppy and the IDE disk of the
   speed measurements ([BENCH.md](BENCH.md)): DOS from the floppy, then
@@ -297,6 +297,10 @@ DXTEST` without `/T`, which shows moving sprites):
   laptop; note any that shows a wrong or rolling picture.
 `W32RUN D3DTEST` (`test.img` only, with `D3DIM.DLL`) checks Direct3D 3–7
 on the software rasterizer with pixel checks; expect `D3DTEST: PASS`.
+`W32RUN D3D8TEST` (`test.img` only, with `D3D8.DLL`) checks Direct3D 8
+and its vertex shaders the same way; expect `D3D8TEST: PASS`.
+`W32RUN C:\D3D9\D3D9TEST` (on the `hd.img` disk, with `D3D9.DLL` next to
+it) checks Direct3D 9; expect `D3D9TEST: PASS`.
 `W32RUN C:\RM\RMTEST` (`test.img` with `hd.img`) checks Direct3D Retained
 Mode on top of it ([directx/d3drm.md](directx/d3drm.md)); expect
 `RMTEST: PASS`. Without `/T` it also shows a turning cube in a window
