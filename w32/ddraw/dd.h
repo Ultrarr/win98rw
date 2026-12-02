@@ -82,6 +82,9 @@ extern DWORD mode_gen;                  /* counts mode changes (lost surfaces) *
 extern int disp_owned;                  /* we set the mode (GDI steps aside) */
 
 int hel_init(void);
+void hel_use_heap(DWORD start, DWORD end);  /* the video memory heap: offsets from disp.fb */
+int native_init(void);                  /* native.c: the display driver's own HAL, if any */
+void native_resume(void);
 void hal_init(void);                    /* hal.c: the chip driver, if GDI32 has an accelerator */
 const char *hal_name(void);             /* its chip, NULL without one */
 extern DWORD hal_blts, hal_fills;       /* what the chip did */

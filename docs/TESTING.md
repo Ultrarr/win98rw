@@ -689,6 +689,16 @@ calls its `DriverInit` and prints the `DDHALINFO` the driver hands over
 (callback tables, heaps, caps). Nothing is checked; for a laptop's
 driver send the output (or `/F` file) as above.
 
+With the variable set, DirectDraw programs use the driver's HAL for
+surfaces in video memory at the desktop's mode:
+
+    SET W98RW_DISPLAY=C:\WINDOWS\SYSTEM\CIRRUSMM.DRV
+    W32RUN HALTEST /T
+
+prints `ddraw: HAL of the display driver: ...` and the speed of blits in
+video memory through it (`SET W98RW_DDHAL=0` for the same numbers by our
+HEL); `W32RUN DXTEST /T` runs all DirectDraw checks on it.
+
 ## What to send
 
 A photo or the text of the output, the laptop model and, if something
