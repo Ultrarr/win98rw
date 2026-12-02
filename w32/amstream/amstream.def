@@ -1,0 +1,7 @@
+; AMSTREAM.DLL: DirectShow multimedia streams (docs/directx/video.md)
+LIBRARY AMSTREAM.DLL
+EXPORTS
+DllCanUnloadNow PRIVATE
+DllGetClassObject PRIVATE
+DllRegisterServer PRIVATE
+DllUnregisterServer PRIVATE
