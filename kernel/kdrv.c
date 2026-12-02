@@ -378,6 +378,34 @@ void kdrv_vendor_call(struct regs *r)
     r->eax = 87;
 }
 
+/* A DOS program takes the machine (dpmi.c): the IRQs go back to the PIC
+ * and the program, and are taken again with the same acknowledge
+ * programs when the desktop returns. */
+static u16 held;
+
+void kdrv_suspend(void)
+{
+    pcspk_client_gone();
+    held = 0;
+    for (u32 i = 3; i < 16; i++)
+        if (kirqs[i].on) {
+            held |= (u16)(1u << i);
+            give_back(i);
+        }
+}
+
+void kdrv_resume(void)
+{
+    for (u32 i = 3; i < 16; i++)
+        if (held >> i & 1) {
+            kirqs[i].on = 1;
+            kirqs[i].last_ms = vtd_ms();
+            vpicd_kernel_line(i, 1);
+            kprintf("kdrv: IRQ %u taken again\n", i);
+        }
+    held = 0;
+}
+
 void kdrv_client_gone(void)
 {
     pcspk_client_gone();

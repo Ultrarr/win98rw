@@ -11,6 +11,7 @@ Each fact has one home; the other documents link to it.
 | [STRUCTURE.md](STRUCTURE.md) | the code: boot, address space and DLL bases, directories and modules, build targets, automatic tests, environment variables, CI |
 | [TESTING.md](TESTING.md) | running it by hand: the images, the system disk, 86Box, checks for the laptops, test error codes |
 | [BUILD.md](BUILD.md) | the three CPU builds (486, Pentium MMX, Pentium II/Crusoe): flags, the loader's CPU check, measured gain |
+| [DOSRUN.md](DOSRUN.md) | DOS programs that need DPMI started from the desktop: the desktop goes out as an LZ4 image (memory or disk) and comes back; measured switch times |
 | [WIN98-COMPARISON.ru.md](WIN98-COMPARISON.ru.md) | in Russian: how our design differs from Windows 98's, its advantages, and its drawbacks, current and fundamental |
 
 ## Rules

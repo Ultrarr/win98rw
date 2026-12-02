@@ -46,7 +46,7 @@ Layout (one FAT16 partition, C:, label `WIN98RW`):
 |---|---|
 | `C:\` | FreeDOS (`KERNEL.SYS`, `COMMAND.COM`), `FDCONFIG.SYS`, `AUTOEXEC.BAT` |
 | `C:\WINDOWS` | `W98RW.COM`, `W98RW.SYS`, `W32RUN.COM`, `NEWVM.COM`, every system DLL, the programs `SHELL`, `FM`, `CONTROL`, `REGEDIT`, `DOSPRMPT`, `DRVINST`, the fonts, `SYSTEM.INI` and the registry (Russian) |
-| `C:\TESTS` | the DOS tests (`V86TEST` … `SBTEST`, without `VXDTEST`), `W32TEST`, `CRTTEST`, `GUITEST`, `APPTEST`, `COMTEST`, `FSTEST`, `SNDTEST`, `DSTEST`, `RECTEST`, `DMTEST`, `DITEST`, `DXTEST`, `HALTEST`, `ACCTEST`, `KDRVTEST`, `OVLTEST`, `D3DTEST`, `D3D8TEST`, `D3D9TEST`, `RMTEST`, `AVITEST` and `QZTEST` with their video files, `W16TEST`, `W32PROBE` |
+| `C:\TESTS` | the DOS tests (`V86TEST` … `SBTEST`, without `VXDTEST`), `W32TEST`, `CRTTEST`, `GUITEST`, `APPTEST`, `COMTEST`, `FSTEST`, `SNDTEST`, `DSTEST`, `RECTEST`, `DMTEST`, `DITEST`, `DXTEST`, `HALTEST`, `ACCTEST`, `KDRVTEST`, `OVLTEST`, `DRUNTEST`, `D3DTEST`, `D3D8TEST`, `D3D9TEST`, `RMTEST`, `AVITEST` and `QZTEST` with their video files, `W16TEST`, `W32PROBE` |
 
 `C:\WINDOWS` and `C:\TESTS` are on the `PATH`, so a test runs from
 anywhere as `W32RUN DXTEST` (Win32 programs) or `V86TEST` (DOS
@@ -137,6 +137,25 @@ VM 1 … 8; `EXIT` in the second shell closes the VM. What to check: `DIR`,
 current directory in the other, after `EXIT` the screen returns to VM 1.
 Switching works only between VMs in text mode; DOS/4GW programs still
 run only in VM 1.
+
+## DOS games from the desktop
+
+A DOS program that needs DPMI (DOS/4GW and the like) started from the
+desktop gets the whole machine while the desktop is out of memory
+([DOSRUN.md](DOSRUN.md)). What to check on a laptop:
+
+1. Close the DOS windows. In FM, start a DOS/4GW game (or
+   `C:\TESTS\DPMITEST.COM`): the screen goes to text mode, the game
+   runs with its sound and mouse, and after it ends the desktop comes
+   back with FM and the other programs as they were.
+2. At the DOS prompt after `Shut Down`: `W32RUN DRUNTEST`. It runs
+   `DPMITEST` from a small desktop three times and prints how long the
+   desktop took to go out and come back, how big its image was and
+   where it went (`in memory`, `on disk`), then `PASS`. On a machine with
+   less than 20 MiB free the first run puts the image on disk.
+
+Send the lines DRUNTEST prints and the name of any game that does not
+start or does not bring the desktop back.
 
 ## Sound
 

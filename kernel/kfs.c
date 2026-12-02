@@ -1874,6 +1874,62 @@ void kfs_client_gone(void)
         flush_all();
 }
 
+/* ---------------------------------------------- the kernel's own files */
+
+/* The desktop image while a DOS program has the machine (dpmi.c): a file
+ * on one of our drives, made and read by the kernel itself. NULL if the
+ * drive is not ours or the file cannot be made. */
+void *kfs_kopen(const char *full, int create)
+{
+    struct fnode *f;
+    u32 taken = 0;
+    if (!kfs_on || path_device(full) ||
+        op_open(full, 2, create ? 0x12 : 0x01, A_HID | A_SYS, &f, &taken))
+        return NULL;
+    return f;
+}
+
+/* n bytes at pos: 0 if all of them were moved */
+int kfs_kio(void *h, u32 pos, void *buf, u32 n, int write)
+{
+    u32 done = 0;
+    struct fnode *f = h;
+    int k = write ? node_write(f, pos, buf, n, &done) : node_read(f, pos, buf, n, &done);
+    return k || done != n ? -1 : 0;
+}
+
+/* written out and closed; its sectors are the first the cache gives
+ * up (the image is read once: it must not push out what the desktop
+ * uses) */
+void kfs_kclose(void *h)
+{
+    struct fnode *f = h;
+    struct vol *v = &vols[f->vol];
+    u32 n = (f->size + (1u << cshift(v)) - 1) >> cshift(v);
+    flush_all();
+    for (u32 k = 0; k < n; k++) {
+        u32 c = node_clus(f, k);
+        if (!c)
+            break;
+        bc_forget(v->dev, v->data + ((c - 2) << v->shift), 1u << v->shift);
+    }
+    node_put(f);
+    flush_all();
+}
+
+void kfs_kdelete(const char *full)
+{
+    if (kfs_on && !op_delete(full))
+        flush_all();
+}
+
+/* everything written so far onto the disks */
+void kfs_flush(void)
+{
+    if (kfs_on)
+        flush_all();
+}
+
 /* ------------------------------------------------------------------ boot */
 
 static u32 sector0_sum(u32 dev, u32 *ok)

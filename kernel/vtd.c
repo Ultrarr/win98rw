@@ -116,6 +116,14 @@ u64 vtd_counts(void)
     return clock_counts;
 }
 
+/* The PIT as the VMs want it, whatever was written to it directly (a
+ * DOS program that had the machine, dpmi.c) */
+void vtd_resync(void)
+{
+    vtd_recalc();
+    program_real(want_period);
+}
+
 void vtd_recalc(void)
 {
     u32 m = 65536;

@@ -91,6 +91,12 @@ u32 mm_map_device(u32 phys, u32 len);       /* memory-mapped I/O; 0 if no room *
 void mm_swap_pdes(u32 *save, const u32 *load, u32 first, u32 n);
 void mm_free_pdes(u32 *pdes, u32 n);
 u32 mm_lin2phys(uptr lin);                  /* 0xFFFFFFFF if not mapped */
+#define LZ4_WORK (4u + (4096u << 2))
+u32 lz4_pack(const u8 *src, u32 n, u8 *dst, u32 cap, u32 *work);   /* lz4.c: size, 0 if over cap */
+int lz4_unpack(const u8 *src, u32 n, u8 *dst, u32 out);  /* 0, or -1 if damaged */
+u32 mm_pte_out(u32 *pte);                   /* a page of the desktop goes out (dpmi.c): its frame or 0 */
+int mm_pte_in(u32 *pte, u32 *frame);        /* and comes back: 1 if *frame is to be filled */
+int mm_pte_is_out(u32 pte);
 int mm_user_access(uptr lin, int write);    /* a mapped page ring 3 may read (write) */
 u32 mm_user_share(uptr lin, u32 len);       /* system pages ring 3 may use (Win9x arena) */
 
@@ -193,6 +199,7 @@ extern struct regs *vm_frame;
 void vtd_init(void);
 int vtd_tick(struct vm *v);                 /* 1 if the VM's timer fired */
 void vtd_recalc(void);
+void vtd_resync(void);                      /* program the PIT again */
 extern u32 vtd_real_period;
 u32 vtd_ms(void);                           /* milliseconds since boot */
 u32 vtd_ms_seen(void);                      /* vtd_ms's last value: no PIT read */
@@ -296,6 +303,8 @@ int vpicd_line_busy(u32 irq);               /* a VxD or a VM owns it */
 int kdrv_irq(u32 irq);                      /* 1 if a driver took the IRQ */
 void kdrv_vendor_call(struct regs *r);
 void kdrv_client_gone(void);
+void kdrv_suspend(void);                    /* a DOS program takes the machine (dpmi.c) */
+void kdrv_resume(void);
 /* input.c: keyboard and mouse queues for DirectInput (vendor API 410h-41Fh) */
 void input_kbd_byte(u8 b);                  /* a keyboard byte the focused VM gets */
 int input_irq12(void);                      /* 1 if the kernel's mouse driver took it */
@@ -303,9 +312,13 @@ int input_mouse_on(void);
 u16 kdrv_lines(void);                       /* the IRQs ring-3 drivers took */
 void input_vendor_call(struct regs *r);
 void input_client_gone(void);
+void input_suspend(void);
+void input_resume(void);
 
 /* xms.c */
 void xms_init(void);
+u32 xms_handles_used(void);              /* bit i: handle i + 1 in use */
+u32 xms_free_since(u32 used);           /* frees the others: KiB freed */
 u8 *xms_hma_ptr(uptr lin);              /* a byte of the HMA (1 MiB on), whatever the A20 state */
 
 /* v86.c */

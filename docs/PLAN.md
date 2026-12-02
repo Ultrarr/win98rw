@@ -74,14 +74,18 @@ Done:
   long names. DOS programs in every VM reach the files through DOS's
   redirector interface, Win32 programs straight through the kernel.
   `SET W98RW_DISK=BIOS` switches it off.
+- DOS programs that need DPMI start from the desktop: the desktop goes out
+  of memory as an LZ4 image (in memory with 20 MiB or more free, else in a
+  file) and comes back when the program ends ([DOSRUN.md](DOSRUN.md)).
 
 Left:
 
 - [ ] VCPI; DPMI in VMs other than VM 1 (needs clients at IOPL 0 to
-  virtualise their I/O); several DPMI clients. Today the host takes one
-  client, and while the desktop runs that client is `W32RUN`: a DOS/4GW
-  game cannot start then, neither in a DOS window nor from a Win32
-  program (`enter_pm` in `kernel/dpmi.c`)
+  virtualise their I/O); several DPMI clients side by side. Today the host
+  takes one client, and while the desktop runs that client is `W32RUN`: a
+  DOS/4GW game started from the desktop gets the machine while the
+  desktop is out ([DOSRUN.md](DOSRUN.md)), one in a DOS window gets no
+  DPMI (`enter_pm` in `kernel/dpmi.c`)
 - [ ] Graphics VMs in the background (full VGA state save)
 
 ## Stage 3. VxD drivers

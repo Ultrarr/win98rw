@@ -112,4 +112,5 @@ this are in [docs/CLEANROOM.md](docs/CLEANROOM.md).
 | FFmpeg decoders (Cinepak, Microsoft Video 1, MS ADPCM, IMA ADPCM, MPEG-1) | LGPL-2.1-or-later | checking our decoders (`w32/msvfw32/cvid.c`, `msvc.c`, `w32/msacm32/codecs.c`) and the expected frames of the tests |
 | Linux sound drivers (`intel8x0`, `es1688`, `es18xx`, `ymfpci`, `pcsp`) | GPL-2.0 | register details of the sound chips (`w32/winmm/ac97.c`, `sb.c`, `kernel/pcspk.c`) |
 | The MultimediaWiki | text | the Cinepak and Microsoft Video 1 formats |
+| The LZ4 block format description (`lz4_Block_format.md`, LZ4 project) | BSD-2-Clause | the image of the desktop while a DOS program has the machine (`kernel/lz4.c`, [docs/DOSRUN.md](docs/DOSRUN.md)); the output was checked against the reference decoder |
 | ReactOS, Mesa, X.Org, DXVK, d3d8to9 | various | allowed reading material for DirectX ([docs/directx/README.md](docs/directx/README.md)) |

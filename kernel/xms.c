@@ -57,6 +57,33 @@ static struct emb *handle(u32 h)
     return &embs[h - 1];
 }
 
+/* The handles in use (bit i: handle i + 1) when a DOS program took the
+ * machine (dpmi.c), and when it gave it back: what it left allocated is
+ * freed, so the desktop finds its memory again (our choice; a resident
+ * program that keeps XMS memory is not expected there). */
+u32 xms_handles_used(void)
+{
+    u32 m = 0;
+    for (u32 i = 0; i < XMS_HANDLES; i++)
+        if (embs[i].used)
+            m |= 1u << i;
+    return m;
+}
+
+static void release(struct emb *e);
+
+u32 xms_free_since(u32 used)
+{
+    u32 kb = 0;
+    for (u32 i = 0; i < XMS_HANDLES; i++)
+        if (embs[i].used && !(used >> i & 1)) {
+            kb += embs[i].kb;
+            embs[i].locks = 0;
+            release(&embs[i]);
+        }
+    return kb;
+}
+
 static u32 free_handles(void)
 {
     u32 n = 0;
