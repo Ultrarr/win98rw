@@ -45,6 +45,7 @@ how everything is built and tested. Status and plans: [PLAN.md](PLAN.md).
 | 6A000000, 6B000000, 6C000000 | DDRAW.DLL, DSOUND.DLL, D3DIM.DLL (in process memory, a copy for each process) |
 | 72000000, 72800000 | D3DRM.DLL, D3DXOF.DLL (in process memory, a copy for each process) |
 | 6D000000, 6D200000 | DINPUT.DLL, DINPUT8.DLL (in process memory, a copy for each process) |
+| 6E000000, 6E100000, 6E200000, 6E300000 | DSETUP.DLL, DPLAYX.DLL, DPLAY.DLL, DPNET.DLL (in process memory) |
 | 6F000000 | D3D8.DLL (in process memory, a copy for each process) |
 | 6F800000 | D3D9.DLL (in process memory, a copy for each process) |
 | 70000000, 70200000, 70400000, 70600000, 70800000, 70C00000 | MSVFW32.DLL, AVIFIL32.DLL, MSACM32.DLL, MCIAVI32.DLL, QUARTZ.DLL, AMSTREAM.DLL (in process memory, a copy for each process) |
@@ -119,7 +120,7 @@ is no longer shared.
 | `user32/` | `USER32.DLL` | `wnd.c` windows; `msg.c` queue, input, timers; `ctl.c` buttons, statics, dialogs, MessageBox; `edit.c`, `list.c`, `combo.c`, `scroll.c`, `menu.c`; `dlg.c` dialog templates; `res.c` resources; `draw.c` colours, metrics, text, clipboard; `hook.c` accelerators, hooks, window regions; `kbd.c` keyboard layouts; `lang.c` USER's own words in English and Russian; `fault.c` the "illegal operation" box |
 | `ddraw/` | `DDRAW.DLL` | DirectDraw ([directx/ddraw.md](directx/ddraw.md)): `main.c` exports; `ddraw.c` IDirectDraw 1–7; `surface.c` surfaces 1–7; `palette.c`, `clipper.c`; `hel.c` the software driver in DDHAL form; `hal.c` the chip driver (the HEL's table with GDI32's accelerator, [directx/hal.md](directx/hal.md)); `blt.c` 486/Pentium/MMX blitters |
 | `advapi32/` | `ADVAPI32.DLL` | Reg*A through the kernel registry; writes the changed hives two seconds after the last change (ten after the first at most), when a program ends and on RegFlushKey |
-| `winmm/` | `WINMM.DLL` | `core.c` card pump, timers, stubs; `card.c` driver selection, ring buffer, ISA DMA, PCI; `sb.c` Sound Blaster, ESS, DS-XG in SB Pro mode; `wss.c` WSS codecs and OPL3-SA; `ac97.c` AC'97; `spk.c` the PC speaker (samples through the kernel, one-note MIDI); `wave.c` waveOut with format and rate conversion; `wavein.c` waveIn; `mixer.c`; `midi.c` midiOut on FM, MPU-401 and the speaker; `fm.c` FM synthesis on OPL2/OPL3; `mstream.c` MIDI streams; `mciseq.c` MCI commands and strings, the sequencer (.MID); `mcidrv.c` devices of MCI drivers, command strings handed to them (`mcistr.h`); `driver.c` installable drivers (OpenDriver); `sound.c` PlaySound and mmio; `sndapi.c` the card for DSOUND (`W98RW_Snd*`); `joy.c` the joystick API on the game port |
+| `winmm/` | `WINMM.DLL` | `core.c` card pump, timers, stubs; `card.c` driver selection, ring buffer, ISA DMA, PCI; `sb.c` Sound Blaster, ESS, DS-XG in SB Pro mode; `wss.c` WSS codecs and OPL3-SA; `ac97.c` AC'97; `spk.c` the PC speaker (samples through the kernel, one-note MIDI); `wave.c` waveOut with format and rate conversion; `wavein.c` waveIn; `mixer.c`; `midi.c` midiOut on FM, MPU-401 and the speaker; `fm.c` FM synthesis on OPL2/OPL3; `mstream.c` MIDI streams; `mciseq.c` MCI commands and strings, the sequencer (.MID) and waveaudio (.WAV); `mcidrv.c` devices of MCI drivers, command strings handed to them (`mcistr.h`); `driver.c` installable drivers (OpenDriver); `sound.c` PlaySound and mmio; `sndapi.c` the card for DSOUND (`W98RW_Snd*`); `joy.c` the joystick API on the game port |
 | `d3dim/` | `D3DIM.DLL` | Direct3D 3–7 ([directx/d3d.md](directx/d3d.md)), loaded by DDRAW, 6C000000h: `main.c` link to DDRAW, x87 maths; `d3d.c` IDirect3D 1–7, enumeration; `device.c` devices 1–7, states; `objects.c` materials, lights, viewports, vertex buffers; `texture.c` textures and handles; `exec.c` execute buffers; `geom.c` transformation, lighting, clipping; `pipe.c` DP2 commands; `rast/` software rasterizer (`sw.c` driver and DP2 parsing, `tri.c` triangles, `tex.c` textures, `span.c` pixel loops) |
 | `d3dc/` | (linked into `D3D8.DLL` and `D3D9.DLL`) | the core of Direct3D 8 and 9 ([directx/d3d8.md](directx/d3d8.md)): `d3dc.h` its interface; `dc.c` device state in D3D9 numbering, state blocks, draw paths, clipping and batching of shader output; `decl.c` formats, vertex declarations and FVF; `vs.c` vertex shader 1.x/2.x parser and x87 interpreter; `be7.c` the back end on DirectDraw 7 and `IDirect3DDevice7` (the only file with the DX7 headers) |
 | `d3d8/` | `D3D8.DLL` | Direct3D 8 ([directx/d3d8.md](directx/d3d8.md)), 6F000000h: `d3d8.c` `Direct3DCreate8`, IDirect3D8, caps; `dev8.c` IDirect3DDevice8, declarations and shader handles; `res8.c` surfaces, textures, buffers, swap chains, private data |
@@ -138,12 +139,15 @@ is no longer shared.
 | `comctl32/` | `COMCTL32.DLL` | common controls, 0BF500000h: `main.c` classes, InitCommonControls, DllGetVersion; `imagelist.c`; `status.c`; `toolbar.c`; `tooltip.c`; `trackbar.c`; `progress.c` progress, up-down, hot key; `tab.c`; `header.c`; `listview.c`; `treeview.c`; `propsheet.c` property sheets (template in `comctl32.rc`); `comctl32.def` ordinals |
 | `comdlg32/` | `COMDLG32.DLL` | 0BF480000h: `filedlg.c` open and save dialogs; `color.c` colour and font; `main.c` error code, find and replace, printing dialogs that report no printer |
 | `shell32/` | `SHELL32.DLL` | 0BF400000h: `shell32.c` ShellExecute, drag and drop of files, special folders, ID lists, Shell_NotifyIcon (accepted); `fileinfo.c` SHGetFileInfo and the shell's icons; `fileop.c` SHFileOperation, SHBrowseForFolder |
+| `dsetup/` | `DSETUP.DLL` | DirectSetup: `DirectXSetup` installs nothing, `DirectXSetupGetVersion` gives 4.09.00.0904 |
+| `dplay/` | `DPLAYX.DLL`, `DPLAY.DLL`, `DPNET.DLL` | DirectPlay 1–7 (`dplayx.c`; `DPLAY.DLL` forwards to it) and 8 (`dpnet.c`) without a network: objects, no service providers, never lobbied |
+| `directx/` | `DIRECTX.INF` | the DirectX registry entries (version, component keys, COM classes), installed by `DRVINST /S DefaultInstall`; see [directx/files.md](directx/files.md) |
 | `ole32/` | `OLE32.DLL` | `com.c` COM activation: CoInitialize(Ex) counts per thread, CoCreateInstance(Ex)/CoGetClassObject through the class objects a process registered and `HKCR\CLSID\{...}\InprocServer32`, a table of loaded servers per process, CoFreeUnusedLibraries, ProgIDs, TreatAs; `ole32.c` the task allocator, GUID strings, drag and drop registration |
 | `version/` | `VERSION.DLL` | version resources: GetFileVersionInfo, VerQueryValue |
 | `wsock32/` | `WSOCK32.DLL` | WinSock 1.1 without a network (ordinals in `wsock32.def`) |
 | `winspool/` | `WINSPOOL.DRV` | the spooler without printers |
 | `regedit/` | `REGEDIT.EXE` | `regwin.c` window; `regtext.c` .REG; `regedit.c` command line and text mode |
-| `lib/` | (linked into each system DLL) | `mini.c` small shared functions (memory, strings, rectangle lists); `w98disp.h` the display interface between GDI32 and DDRAW; `w98d3d.h` the Direct3D driver interface between DDRAW and D3DIM |
+| `lib/` | (linked into each system DLL) | `mini.c` small shared functions (memory, strings, rectangle lists); `w98disp.h` the display interface between GDI32 and DDRAW; `w98d3d.h` the Direct3D driver interface between DDRAW and D3DIM; `dxver.rc` the version resource of the DirectX DLLs |
 
 ### w16/
 
@@ -228,7 +232,7 @@ ALSA's file plugin, when QEMU has ALSA.
 | `SHELL /T` | `shell/` | taskbar buttons, Ctrl+Esc, the Start menu, starting DOS and Win32 programs |
 | `REGTEST` | `tests/regtest.c`, `tests/registry/REGTEST.REG` | the registry from Win32, REGEDIT import and export, the limits of names and values, the write to `SYSTEM.DAT` after a change |
 | `APPTEST` | `tests/apptest.c`, `apptest.rc` | what Winamp and IrfanView need: file mappings, profile structures, 16-bit file calls, polygon regions, RLE DIBs, hooks, dialog fonts, the common controls and a property sheet that runs itself, COMDLG32, SHELL32, OLE32, VERSION, WSOCK32, WINSPOOL, MSVCRT C++ exports, WM_NCCALCSIZE, class menus, owned window order, GetDIBColorTable, text measured in a proportional face, SendMessage between threads |
-| `COMTEST` + `COMTDLL.DLL` | `tests/comtest.c`, `tests/comtdll.c` | COM activation: a server that registers itself, loaded once and unloaded when unused, errors for classes without a server, ProgIDs, TreatAs, CoCreateInstanceEx, class objects of the program, a second thread |
+| `C:\COM\COMTEST` + `COMTDLL.DLL` | `tests/comtest.c`, `tests/comtdll.c` (on `hd.img`, with `DSETUP.DLL` and the DirectPlay DLLs) | COM activation: a server that registers itself, loaded once and unloaded when unused, errors for classes without a server, ProgIDs, TreatAs, CoCreateInstanceEx, class objects of the program, a second thread; the DirectX version (registry, DSETUP, version resources) and DirectDraw, DirectSound, DirectPlay, DirectPlay 8 by CLSID |
 | `REGEDIT /T` | `w32/regedit/` | the REGEDIT window |
 | `W16TEST` + `W16TEST.DRV` + `W16THAL.DLL` | `tests/w16test.c`, `tests/w16drv.asm`, `tests/w16thal.c` | Win16 host: loading NE, 32↔16 calls, KERNEL imports, DIBENG drawing, the DirectDraw escapes and a HAL DLL |
 | `ACCTEST` | `tests/acctest.c` | our chip drivers' 2D accelerator at 8 to 32 bpp: random fills, copies (overlapping both ways) and keyed copies against the same drawing by the CPU; GDI's fills and copies on the desktop |
@@ -253,7 +257,7 @@ tests one by one, then
 `SNDTEST`, `DSTEST`, `DXTEST` and `SHELL`. What only the automatic tests
 need or what does not depend on the hardware does not fit on 1.44 MB and
 is on `test.img` only: `W32TEST`, `GUITEST`, `NLSTEST`, `CRTTEST`, `CONTEST`, `DOSWTEST`,
-`REGTEST`, `APPTEST`, `DXTEST`, `COMTEST` with `COMTDLL.DLL`, `W16TEST` with `W16HOST.DLL`, `D3DTEST` with
+`REGTEST`, `APPTEST`, `DXTEST`, `W16TEST` with `W16HOST.DLL`, `D3DTEST` with
 `D3DIM.DLL`, `DITEST` with `DINPUT.DLL` and `DINPUT8.DLL` (also on `input.img`, a
 1.44 MB floppy that starts `DITEST` and the control panel's game
 controllers page for 86Box and the laptops), `AVITEST` with

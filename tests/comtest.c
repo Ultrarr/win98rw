@@ -3,7 +3,10 @@
  * REGSVR32 would make it), loading it once, unloading it when it says it
  * can go, the errors for classes without a server, ProgIDs, TreatAs,
  * CoCreateInstanceEx, class objects registered by the program itself, and
- * another thread. Prints "COMTEST: PASS"; the exit code is the number of
+ * another thread; then the DirectX classes the registry names
+ * (DIRECTX.INF): DirectDraw, DirectSound, DirectPlay and DirectPlay 8 by
+ * CLSID, the DirectX version in the registry, in DSETUP.DLL and in the
+ * DLLs' version resources. Prints "COMTEST: PASS"; the exit code is the number of
  * the failed check. /T also sends the result line to the QEMU debug
  * console.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -11,6 +14,13 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <objbase.h>
+#include <initguid.h>
+#include <mmsystem.h>
+#include <ddraw.h>
+#include <dsound.h>
+#include <dplay.h>
+#include <dplobby.h>
+#include <dplay8.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -88,6 +98,159 @@ static int add(IComTest *t, int a, int b)
 {
     int r = -1;
     return SUCCEEDED(t->lpVtbl->Add(t, a, b, &r)) ? r : -1;
+}
+
+static BOOL FAR PASCAL count_conn(LPCGUID sp, LPVOID addr, DWORD size, LPCDPNAME name, DWORD flags, LPVOID ctx)
+{
+    ++*(int *)ctx;
+    return TRUE;
+}
+static BOOL FAR PASCAL count_sp(LPGUID sp, LPSTR name, DWORD major, DWORD minor, LPVOID ctx)
+{
+    ++*(int *)ctx;
+    return TRUE;
+}
+static HRESULT WINAPI dpn_handler(PVOID ctx, DWORD type, PVOID msg) { return S_OK; }
+
+/* the file version of a DLL: major, minor, release, build */
+static int dll_version(const char *name, WORD v[4])
+{
+    char path[MAX_PATH];
+    HMODULE h = LoadLibraryA(name);
+    if (!h)
+        return 0;
+    GetModuleFileNameA(h, path, sizeof path);
+    FreeLibrary(h);
+    DWORD hnd, n = GetFileVersionInfoSizeA(path, &hnd);
+    static char buf[4096];
+    VS_FIXEDFILEINFO *fi;
+    UINT len;
+    if (!n || n > sizeof buf || !GetFileVersionInfoA(path, 0, n, buf) ||
+        !VerQueryValueA(buf, "\\", (void **)&fi, &len) || len < sizeof *fi)
+        return 0;
+    v[0] = HIWORD(fi->dwFileVersionMS);
+    v[1] = LOWORD(fi->dwFileVersionMS);
+    v[2] = HIWORD(fi->dwFileVersionLS);
+    v[3] = LOWORD(fi->dwFileVersionLS);
+    return 1;
+}
+
+static void directx(void)
+{
+    HRESULT hr;
+    /* 20: the version */
+    HKEY k;
+    char ver[32];
+    DWORD n = sizeof ver, type = 0;
+    CHECK(20, RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\Microsoft\\DirectX", 0, KEY_READ, &k) == ERROR_SUCCESS,
+          "the DirectX key", 0);
+    CHECK(20, RegQueryValueExA(k, "Version", NULL, &type, (BYTE *)ver, &n) == ERROR_SUCCESS && type == REG_SZ &&
+          !strcmp(ver, "4.09.00.0904"), "DirectX Version", type);
+    BYTE iv[8];
+    n = sizeof iv;
+    CHECK(20, RegQueryValueExA(k, "InstalledVersion", NULL, &type, iv, &n) == ERROR_SUCCESS && n == 8 && iv[3] == 9,
+          "DirectX InstalledVersion", n);
+    RegCloseKey(k);
+    HMODULE ds = LoadLibraryA("DSETUP.DLL");
+    INT (WINAPI *getver)(DWORD *, DWORD *) = ds ? (INT (WINAPI *)(DWORD *, DWORD *))(void *)GetProcAddress(ds, "DirectXSetupGetVersion") : NULL;
+    INT (WINAPI *setup)(HWND, LPSTR, DWORD) = ds ? (INT (WINAPI *)(HWND, LPSTR, DWORD))(void *)GetProcAddress(ds, "DirectXSetupA") : NULL;
+    DWORD dv = 0, dr = 0;
+    CHECK(20, getver && getver(&dv, &dr) && dv == 0x00040009 && dr == 0x904, "DirectXSetupGetVersion", dv);
+    CHECK(20, setup && setup(NULL, NULL, 0) == 0, "DirectXSetup succeeds", 0);
+    FreeLibrary(ds);
+    static const char *const dlls[] = { "DDRAW.DLL", "DSOUND.DLL", "DSETUP.DLL", "DPLAYX.DLL", "DPLAY.DLL", "DPNET.DLL" };
+    for (unsigned i = 0; i < sizeof dlls / sizeof dlls[0]; i++) {
+        WORD v[4] = { 0 };
+        CHECK(20, dll_version(dlls[i], v) && v[0] == 4 && v[1] == 9 && v[2] == 0 && v[3] == 904, dlls[i], v[1]);
+    }
+
+    /* 21: DirectDraw and DirectSound by CLSID */
+    IDirectDraw *dd = NULL;
+    hr = CoCreateInstance(&CLSID_DirectDraw, NULL, CLSCTX_INPROC_SERVER, &IID_IDirectDraw, (void **)&dd);
+    CHECK(21, hr == S_OK && dd, "CoCreateInstance(CLSID_DirectDraw)", hr);
+    CHECK(21, IDirectDraw_Initialize(dd, NULL) == DD_OK, "IDirectDraw::Initialize", 0);
+    DDCAPS caps;
+    memset(&caps, 0, sizeof caps);
+    caps.dwSize = sizeof caps;
+    CHECK(21, IDirectDraw_GetCaps(dd, &caps, NULL) == DD_OK, "IDirectDraw::GetCaps", 0);
+    IDirectDraw_Release(dd);
+    IDirectDraw7 *dd7 = NULL;
+    hr = CoCreateInstance(&CLSID_DirectDraw7, NULL, CLSCTX_INPROC_SERVER, &IID_IDirectDraw7, (void **)&dd7);
+    CHECK(21, hr == S_OK && dd7, "CoCreateInstance(CLSID_DirectDraw7)", hr);
+    IDirectDraw7_Release(dd7);
+    IDirectSound *dsnd = NULL;
+    hr = CoCreateInstance(&CLSID_DirectSound, NULL, CLSCTX_INPROC_SERVER, &IID_IDirectSound, (void **)&dsnd);
+    CHECK(21, hr == S_OK && dsnd, "CoCreateInstance(CLSID_DirectSound)", hr);
+    IDirectSound_Release(dsnd);
+    IDirectSound8 *ds8 = NULL;
+    hr = CoCreateInstance(&CLSID_DirectSound8, NULL, CLSCTX_INPROC_SERVER, &IID_IDirectSound8, (void **)&ds8);
+    CHECK(21, hr == S_OK && ds8, "CoCreateInstance(CLSID_DirectSound8)", hr);
+    IDirectSound8_Release(ds8);
+
+    /* 22: DirectPlay: objects, but nothing to connect to */
+    IDirectPlay4A *dp = NULL;
+    hr = CoCreateInstance(&CLSID_DirectPlay, NULL, CLSCTX_INPROC_SERVER, &IID_IDirectPlay4A, (void **)&dp);
+    CHECK(22, hr == S_OK && dp, "CoCreateInstance(CLSID_DirectPlay)", hr);
+    int cnt = 0;
+    CHECK(22, IDirectPlayX_EnumConnections(dp, NULL, count_conn, &cnt, 0) == DP_OK && !cnt, "EnumConnections", cnt);
+    DPSESSIONDESC2 sd;
+    memset(&sd, 0, sizeof sd);
+    sd.dwSize = sizeof sd;
+    CHECK(22, IDirectPlayX_Open(dp, &sd, DPOPEN_CREATE) == DPERR_UNINITIALIZED, "Open without a connection", 0);
+    IDirectPlay *dp1 = NULL;
+    IUnknown *u1 = NULL, *u2 = NULL;
+    CHECK(22, IDirectPlayX_QueryInterface(dp, &IID_IDirectPlay, (void **)&dp1) == S_OK, "IDirectPlay", 0);
+    IDirectPlay_QueryInterface(dp1, &IID_IUnknown, (void **)&u1);
+    IDirectPlayX_QueryInterface(dp, &IID_IUnknown, (void **)&u2);
+    CHECK(22, u1 && u1 == u2, "one IUnknown", 0);
+    IUnknown_Release(u1);
+    IUnknown_Release(u2);
+    IDirectPlay_Release(dp1);
+    IDirectPlayX_Release(dp);
+    IDirectPlayLobby3A *lob = NULL;
+    hr = CoCreateInstance(&CLSID_DirectPlayLobby, NULL, CLSCTX_INPROC_SERVER, &IID_IDirectPlayLobby3A, (void **)&lob);
+    CHECK(22, hr == S_OK && lob, "CoCreateInstance(CLSID_DirectPlayLobby)", hr);
+    n = 0;
+    CHECK(22, IDirectPlayLobby_GetConnectionSettings(lob, 0, NULL, &n) == DPERR_NOTLOBBIED, "not lobbied", 0);
+    IDirectPlayLobby_Release(lob);
+
+    /* 23: DirectPlay 8 */
+    IDirectPlay8Peer *peer = NULL;
+    hr = CoCreateInstance(&CLSID_DirectPlay8Peer, NULL, CLSCTX_INPROC_SERVER, &IID_IDirectPlay8Peer, (void **)&peer);
+    CHECK(23, hr == S_OK && peer, "CoCreateInstance(CLSID_DirectPlay8Peer)", hr);
+    DWORD size = 1, ret = 1;
+    CHECK(23, IDirectPlay8Peer_EnumServiceProviders(peer, NULL, NULL, NULL, &size, &ret, 0) == DPNERR_UNINITIALIZED,
+          "EnumServiceProviders before Initialize", 0);
+    CHECK(23, IDirectPlay8Peer_Initialize(peer, NULL, dpn_handler, 0) == DPN_OK, "Initialize", 0);
+    CHECK(23, IDirectPlay8Peer_EnumServiceProviders(peer, NULL, NULL, NULL, &size, &ret, 0) == DPN_OK && !size && !ret,
+          "no service providers", ret);
+    CHECK(23, IDirectPlay8Peer_Close(peer, 0) == DPN_OK, "Close", 0);
+    IDirectPlay8Peer_Release(peer);
+    IDirectPlay8Client *cl = NULL;
+    hr = CoCreateInstance(&CLSID_DirectPlay8Client, NULL, CLSCTX_INPROC_SERVER, &IID_IDirectPlay8Client, (void **)&cl);
+    CHECK(23, hr == S_OK && cl, "CoCreateInstance(CLSID_DirectPlay8Client)", hr);
+    IDirectPlay8Client_Release(cl);
+
+    /* 24: the servers go when unused */
+    CoFreeUnusedLibraries();
+    CHECK(24, !GetModuleHandleA("DPLAYX.DLL") && !GetModuleHandleA("DPNET.DLL"), "DirectPlay unloaded", 0);
+
+    /* 25: the exports (DPLAY.DLL's forwarders keep DPLAYX.DLL loaded) */
+    HMODULE dpx = LoadLibraryA("DPLAYX.DLL"), dpl = LoadLibraryA("DPLAY.DLL");
+    CHECK(25, dpx && dpl, "DPLAYX.DLL and DPLAY.DLL", 0);
+    HRESULT (WINAPI *create)(LPGUID, LPDIRECTPLAY *, IUnknown *) = (void *)GetProcAddress(dpl, "DirectPlayCreate");
+    HRESULT (WINAPI *enumsp)(LPDPENUMDPCALLBACKA, LPVOID) = (void *)GetProcAddress(dpx, "DirectPlayEnumerateA");
+    CHECK(25, create && create == (void *)GetProcAddress(dpx, "DirectPlayCreate"), "DPLAY.DLL forwards to DPLAYX.DLL", 0);
+    cnt = 0;
+    CHECK(25, enumsp && enumsp(count_sp, &cnt) == DP_OK && !cnt, "DirectPlayEnumerateA lists no providers", cnt);
+    GUID null_guid, tcp = { 0x36e95ee0, 0x8577, 0x11cf, { 0x96, 0x0c, 0x00, 0x80, 0xc7, 0x53, 0x4e, 0x82 } };
+    memset(&null_guid, 0, sizeof null_guid);
+    dp1 = NULL;
+    CHECK(25, create(&null_guid, &dp1, NULL) == DP_OK && dp1, "DirectPlayCreate(GUID_NULL)", 0);
+    IDirectPlay_Release(dp1);
+    CHECK(25, create(&tcp, &dp1, NULL) == DPERR_UNAVAILABLE, "DirectPlayCreate of a provider", 0);
+    FreeLibrary(dpl);
+    FreeLibrary(dpx);
 }
 
 static DWORD thread_hr;
@@ -271,6 +434,8 @@ int main(int argc, char **argv)
     CHECK(11, hr == S_OK, "single use", hr);
     hr = CoCreateInstance(&CLSID_ComLocal, NULL, CLSCTX_INPROC_SERVER, &IID_IComTest, (void **)&t);
     CHECK(11, hr == REGDB_E_CLASSNOTREG && local_refs == 0, "used up", hr);
+
+    directx();
 
     /* 12: another thread */
     HANDLE th = CreateThread(NULL, 0, other_thread, NULL, 0, NULL);
