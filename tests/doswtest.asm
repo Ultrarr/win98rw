@@ -81,6 +81,43 @@ start:
         mov     si, msg_echo
         call    print
 
+        ; ------------------------- a key left in the keyboard controller
+        ; The kernel loses the next keyboard IRQ on purpose (test hook
+        ; AL=0Dh), as when a key comes while the focused VM cannot take
+        ; it; then the controller gets a byte as if from the keyboard
+        ; (command D2h). It raises no IRQ for later keys until that byte
+        ; is read, so the kernel must still deliver it, or the keyboard
+        ; is dead from then on.
+        call    kbd_flush
+        mov     ax, 0D90Dh
+        int     2Fh
+        mov     si, msg_nohook
+        mov     al, 30
+        jc      fail
+        mov     al, 1Eh                 ; 'a' pressed
+        call    kbc_key
+        call    ticks
+        mov     [t0], ax
+.kwait: mov     ah, 1
+        int     16h
+        jnz     .kgot
+        call    timeout
+        mov     si, msg_kstuck
+        mov     al, 31
+        jc      fail
+        jmp     .kwait
+.kgot:  xor     ah, ah
+        int     16h
+        cmp     al, 'a'
+        mov     si, msg_kstuck
+        mov     al, 32
+        jne     fail
+        mov     al, 9Eh                 ; 'a' released
+        call    kbc_key
+        call    kbd_flush
+        mov     si, msg_kok
+        call    print
+
         ; ---------------------------------------- full screen and back
         call    events                  ; forget what happened so far
         mov     dword [evacc], 0
@@ -319,6 +356,34 @@ ticks:  push    es
         pop     es
         ret
 
+; AL into the keyboard controller's output buffer, as if the keyboard
+; sent it (8042 command D2h)
+kbc_key:
+        push    ax
+        call    kbc_wait
+        mov     al, 0D2h
+        out     64h, al
+        call    kbc_wait
+        pop     ax
+        out     60h, al
+        ret
+
+kbc_wait:
+        in      al, 64h
+        test    al, 2
+        jnz     kbc_wait
+        ret
+
+; empty the BIOS keyboard buffer
+kbd_flush:
+        mov     ah, 1
+        int     16h
+        jz      .done
+        xor     ah, ah
+        int     16h
+        jmp     kbd_flush
+.done:  ret
+
 ; CF=1 after about 10 s since [t0]; yields otherwise
 timeout:
         mov     ax, 0D905h
@@ -476,6 +541,9 @@ msg_back     db 'DOSWTEST: FAIL: cannot go back into the window', 13, 10, 0
 msg_evlost   db 'DOSWTEST: FAIL: no "screen taken" event', 13, 10, 0
 msg_evscreen db 'DOSWTEST: FAIL: no "screen is yours" event', 13, 10, 0
 msg_focus    db 'DOSWTEST: FAIL: wrong focus', 13, 10, 0
+msg_nohook   db 'DOSWTEST: FAIL: no test hook to lose a keyboard IRQ (W98RW /T)', 13, 10, 0
+msg_kstuck   db 'DOSWTEST: FAIL: a key left in the keyboard controller never came', 13, 10, 0
+msg_kok      db 'DOSWTEST: a key left in the keyboard controller still comes', 13, 10, 0
 msg_fullok   db 'DOSWTEST: full screen and back into the window', 13, 10, 0
 msg_nowant   db 'DOSWTEST: FAIL: no full screen request for a graphics mode', 13, 10, 0
 msg_nogend   db 'DOSWTEST: FAIL: graphics VM did not finish full screen', 13, 10, 0
