@@ -97,6 +97,8 @@ int kdrv_irq(u32 irq)
     struct kirq *k = &kirqs[irq];
     if (irq == 12 && input_irq12())
         return 1;                   /* the kernel's own mouse driver */
+    if (ntk_irq(irq))
+        return 1;                   /* a WDM driver's (ntk.c) */
     if (!k->on)
         return 0;
     for (u32 i = 0; i < k->nops; i++) {

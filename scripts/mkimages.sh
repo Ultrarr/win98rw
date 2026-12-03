@@ -16,6 +16,10 @@
 #                         Cirrus Logic card, with our chip driver
 #   build/ati.img         (1.44 MB) ACCTEST and D3DTEST on QEMU's ATI
 #                         Radeon (ati-vga rv100), with our chip driver
+#   build/wdm.img         (1.44 MB) the WDM layer: TESTWDM.SYS on QEMU's edu
+#                         device and WDMTEST talking to it
+#   build/wdmsnd.img      (1.44 MB) kernel streaming: AC97WDM.SYS and KSTEST
+#                         on QEMU's AC'97
 #   build/bench.img       starts DOS, then W98RW and the desktop shell from
 #   build/bench-hd.img    this IDE disk, with W32PROBE /B in the shell's
 #                         [Startup] (scripts/bench.sh, docs/BENCH.md)
@@ -98,6 +102,9 @@ mk() { # image autoexec-lines...  (files: $only if set, else the tests)
 only=()
 mk "$b/test.img" '@ECHO OFF' 'SET BLASTER=A220 I5 D1 H5 P330 T6' 'W98RW /T TESTVXD.VXD' 'V86TEST /T' 'C:\HDTEST /T' 'XMSTEST /T' 'PICTEST /T' 'DPMITEST /T' 'DPMITEST /T /B' 'DPMITEST /T /K' 'VMTEST /T' 'DOSWTEST /T' 'VXDTEST /T' 'SBTEST /T' 'SBTEST /T /V' 'W32RUN W32TEST /T' 'W32RUN CONTEST /T' 'W32RUN CRTTEST /T' 'W32RUN NLSTEST /T' 'W32RUN DRVINST /T /Q TESTDRV.INF ROOT\W98RW0001' 'W32RUN GUITEST /T' 'W32RUN DRUNTEST /T' 'W32RUN DOSPRMPT /T' 'W32RUN CONTROL /T' 'W32RUN SHELL /T' 'W32RUN REGEDIT /S REGTEST.REG' 'W32RUN REGEDIT /E REGOUT.REG HKEY_LOCAL_MACHINE\Software\win98rw\Imported' 'W32RUN REGTEST /T' 'W32RUN APPTEST /T' 'W32RUN C:\FS\FSTEST /T' 'W32RUN C:\COM\COMTEST /T' 'W32RUN REGEDIT /T' 'W32RUN W16TEST /T' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'SET W98RW_DSCPU=pentium' 'W32RUN DSTEST /T' 'SET W98RW_DSCPU=' 'W32RUN RECTEST /T' 'W32RUN DITEST /T' 'W32RUN DXTEST /T' 'SET W98RW_DDCPU=pentium' 'W32RUN DXTEST /T' 'SET W98RW_DDCPU=' 'SET W98RW_DISPLAY=W16DISP.DRV' 'W32RUN HALTEST /T' 'SET W98RW_DISPLAY=' 'W32RUN D3DTEST /T' 'SET W98RW_D3DSPAN=generic' 'W32RUN D3DTEST /T' 'SET W98RW_D3DSPAN=' 'W32RUN C:\D3D8\D3D8TEST /T' 'W32RUN C:\D3D9\D3D9TEST /T' 'W32RUN C:\RM\RMTEST /T' 'W32RUN C:\VIDEO\AVITEST /T' 'W32RUN C:\VIDEO\QZTEST /T' 'DONE'
 mcopy -o -i "$b/test.img" "$b/DONE.COM" ::/
+# an IOS driver where IOS looks for them, SYSTEM\IOSUBSYS (IOSTEST.VXD)
+mmd -i "$b/test.img" ::/SYSTEM/IOSUBSYS 2>/dev/null || true
+mcopy -o -i "$b/test.img" "$b/IOSTEST.VXD" ::/SYSTEM/IOSUBSYS/
 # The hard disk: an MBR with one FAT16 partition from sector 63, CHS fields
 # for the 16 heads x 63 sectors geometry the BIOS reports for it (so
 # FreeDOS takes the partition as it is), formatted by mkfs.fat.
@@ -158,6 +165,39 @@ mcopy -o -i "$b/video.img" "$b/DONE.COM" ::/
 only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/SYS1251.FON" "$b/SYS1252.FON" "$b/OEM866.FON" "$b/OEM437.FON" "$b/DDRAW.DLL" "$b/D3DIM.DLL" "$b/D3DTEST.EXE" "$b/ACCTEST.EXE" "$b/TESTVXD.VXD")
 mk "$b/ati.img" '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'W32RUN ACCTEST /T' 'W32RUN D3DTEST /T' 'DONE'
 mcopy -o -i "$b/ati.img" "$b/DONE.COM" ::/
+# wdm.img: the WDM layer (docs/WDM.md) with QEMU's edu device: DRVINST
+# installs TESTWDM.INF into a registry of its own (DevLoader=*NTKERN,
+# TESTWDM.SYS in SYSTEM32\DRIVERS), NTKERN.VXD, NTOSKRNL.EXE and HAL.DLL
+# are in SYSTEM; WDMTEST talks to the driver
+win0=$win config0=("${config[@]}")
+win="$tmp/wdmwin"
+cp -r "$win0" "$win"
+cp "$root/tests/wdm/TESTWDM.INF" "$b/TESTWDM.SYS" "$src/"
+"$b/host/drvinst" /Q /D "$win" "$src/TESTWDM.INF" 'PCI\VEN_1234&DEV_11E8'
+cp "$b/NTKERN.VXD" "$b/NTOSKRNL.EXE" "$b/HAL.DLL" "$win/SYSTEM/"
+[[ -f "$win/SYSTEM32/DRIVERS/TESTWDM.SYS" ]] || { echo 'TESTWDM.INF did not install TESTWDM.SYS' >&2; exit 1; }
+config=("$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT")
+only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/SYS1252.FON" "$b/OEM437.FON" "$b/WDMTEST.EXE")
+mk "$b/wdm.img" '@ECHO OFF' 'W98RW /T' 'W32RUN WDMTEST /T' 'DONE'
+mcopy -o -s -i "$b/wdm.img" "$win/SYSTEM32" ::/
+mcopy -o -i "$b/wdm.img" "$b/DONE.COM" ::/
+win=$win0 config=("${config0[@]}")
+only=()
+# wdmsnd.img: kernel streaming and PortCls (docs/WDM.md) on QEMU's AC'97:
+# DRVINST installs AC97WDM.INF (AC97WDM.SYS with KS.SYS, PORTCLS.SYS and
+# DRMK.SYS); KSTEST plays a tone through the driver's pin
+win="$tmp/wdmsndwin"
+cp -r "$win0" "$win"
+cp "$root/tests/wdm/AC97WDM.INF" "$b/AC97WDM.SYS" "$b/KS.SYS" "$b/PORTCLS.SYS" "$b/DRMK.SYS" "$src/"
+"$b/host/drvinst" /Q /D "$win" "$src/AC97WDM.INF" 'PCI\VEN_8086&DEV_2415'
+cp "$b/NTKERN.VXD" "$b/NTOSKRNL.EXE" "$b/HAL.DLL" "$win/SYSTEM/"
+[[ -f "$win/SYSTEM32/DRIVERS/PORTCLS.SYS" ]] || { echo 'AC97WDM.INF did not install PORTCLS.SYS' >&2; exit 1; }
+config=("$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT")
+only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/SYS1252.FON" "$b/OEM437.FON" "$b/SETUPAPI.DLL" "$b/KSUSER.DLL" "$b/KSTEST.EXE")
+mk "$b/wdmsnd.img" '@ECHO OFF' 'W98RW /T' 'W32RUN KSTEST /T' 'DONE'
+mcopy -o -s -i "$b/wdmsnd.img" "$win/SYSTEM32" ::/
+mcopy -o -i "$b/wdmsnd.img" "$b/DONE.COM" ::/
+win=$win0 config=("${config0[@]}")
 only=()
 
 # build/bench.img + build/bench-hd.img: boot like a user's machine (no

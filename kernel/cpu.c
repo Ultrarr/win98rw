@@ -125,8 +125,15 @@ void dump_regs(const struct regs *r)
     kprintf("vec=%u err=%x eip=%p cs=%x eflags=%p\n", r->vec, r->err, r->eip, r->cs, r->eflags);
     kprintf("eax=%p ebx=%p ecx=%p edx=%p\n", r->eax, r->ebx, r->ecx, r->edx);
     kprintf("esi=%p edi=%p ebp=%p cr2=%p\n", r->esi, r->edi, r->ebp, read_cr2());
-    if (r->eflags & EFL_VM)
+    if (r->eflags & EFL_VM) {
         kprintf("v86 ss:sp=%x:%x ds=%x es=%x\n", r->ss, r->esp, r->v86_ds, r->v86_es);
+    } else if (!(r->cs & 3)) {
+        const u32 *sp = &r->esp;    /* ring 0: the stack goes on where the frame ends */
+        kprintf("stack %p:", sp);
+        for (u32 i = 0; i < 16; i++)
+            kprintf(" %p", sp[i]);
+        kprintf("\n");
+    }
 }
 
 volatile u32 irq_events;

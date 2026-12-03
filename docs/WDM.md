@@ -1,0 +1,196 @@
+# WDM drivers (.SYS)
+
+Windows 98 runs two kinds of kernel drivers: VxDs and WDM drivers. WDM
+drivers are the `.SYS` files of Windows 98 SE and later hardware, such as
+the AC'97 sound drivers for ICH, ALi and VIA chipsets, and USB. Windows 98
+loads them through `NTKERN.VXD`, which carries a subset of the Windows NT
+kernel API. win98rw has a layer of its own for them. It is built in the
+same shape: `NTKERN.VXD`, `NTOSKRNL.EXE` and `HAL.DLL`.
+
+USB is out of scope here. win98rw will have its own USB stack.
+
+## Only when a driver needs it
+
+A system without WDM drivers never loads the layer, so it costs no memory
+and no boot time. On a 486 with 20 MB of RAM that matters.
+
+1. While CONFIGMG scans the PCI bus, it reads each device's driver key
+   (`HKLM\System\CurrentControlSet\Services\Class\<class>\<nnnn>`).
+   When the key says `DevLoader=*NTKERN`, which is how Windows 98 marks a
+   WDM driver, CONFIGMG hands the device to `kernel/ntk.c`.
+2. At the end of the boot, and only if such a device exists, the kernel
+   loads `NTKERN.VXD` through VXDLDR. It sends the VxD the
+   `W98RW_NTK_START` message with the kernel's interface table
+   (`kernel/ntkapi.h`) and the list of devices.
+3. `NTKERN.VXD` is a loader of PE images for ring 0. It maps
+   `NTOSKRNL.EXE` and `HAL.DLL`, then each device's driver (`NTMPDriver`
+   in the driver key), with relocations and imports. Then it calls
+   `W98NtkInit` in `NTOSKRNL.EXE`.
+4. `NTOSKRNL.EXE` calls the driver's `DriverEntry` and `AddDevice`, then
+   sends `IRP_MN_START_DEVICE` with the device's resources.
+
+Files are read through DOS, and DOS can only be called while the system
+starts, so every driver loads at boot. Files are looked up in
+`SYSTEM32\DRIVERS`, then `SYSTEM`, then the Windows directory.
+
+Measured sizes: `NTKERN.VXD` is 4 KB, `NTOSKRNL.EXE` 82 KB on disk
+(112 KiB in memory) and `HAL.DLL` 6 KB.
+
+## Where the code comes from
+
+| Part | Where | Origin |
+|---|---|---|
+| The kernel's side: device list, IRQs, timer tick, vendor API 430h–434h | `kernel/ntk.c`, `kernel/ntkapi.h`, `kernel/configmg.c` | ours |
+| `NTKERN.VXD`: the PE loader | `ntkern/vxd/` | ours, after Microsoft's published PE specification |
+| `NTOSKRNL.EXE`: scheduler, DPCs, timers, events, threads, KPCR | `ntkern/ntoskrnl/ke.c` | ours |
+| I/O manager: drivers, devices, symbolic links, interfaces, PnP and power IRPs, the PCI bus driver's PDO, DMA adapters, Win32 requests | `ntkern/ntoskrnl/io.c` | ours |
+| IRPs, MDLs, device stacks, lookaside lists | `ntkern/ntoskrnl/wine/iomgr.c` | Wine, `dlls/ntoskrnl.exe/ntoskrnl.c`, LGPL-2.1-or-later ([THIRD_PARTY.md](../THIRD_PARTY.md)) |
+| Objects and handles, registry (over the kernel's registry), pool and memory, Rtl, C runtime, SEH, `DbgPrint` | `ob.c`, `reg.c`, `mm.c`, `rtl.c`, `printf.c` | ours |
+| HAL: ports, registers, stall, bus data, interrupt vectors, adapters | `ntkern/ntoskrnl/hal.c`; `HAL.DLL` only forwards to it (`ntkern/hal/hal.def`) | ours |
+| `IoCreateFile` with relative opens (KS pins), security and loader-resource stubs | `io.c`, `se.c` | ours |
+| `KS.SYS`, `PORTCLS.SYS`, `DRMK.SYS`: kernel streaming and the audio port class | built from `drivers/ksfilter/ks`, `drivers/wdm/audio/backpln/portcls` and `drivers/wdm/audio/drm/drmk` of ReactOS at the commit in `scripts/reactos.env` (`scripts/reactos.sh` fetches them) | ReactOS, GPL-2.0 ([THIRD_PARTY.md](../THIRD_PARTY.md)) |
+| `KSUSER.DLL` (`KsCreatePin` and the other creates), the device interfaces of `SETUPAPI.DLL` | `w32/ksuser/`, `w32/setupapi/` | ours |
+
+The headers are mingw-w64's DDK headers (`<ddk/wdm.h>` and others), and
+the drivers link against mingw-w64's `libntoskrnl.a` and `libhal.a`.
+`tools/mkntdef.py` builds the export table of `NTOSKRNL.EXE` from its
+objects. There are about 570 exports. Functions whose names the headers
+already use as macros carry a `W98` suffix in our sources, and the suffix
+is cut from the exported name (`KeTickCountW98` is exported as
+`KeTickCount`).
+
+The ReactOS drivers are built with ReactOS's own headers from the same
+commit, because PortCls is C++ and wants the full DDK. Some of those
+headers are templates: `tools/xdkgen.py` expands them into
+`build/reactos-src/gen/`. `ntkern/reactos/include/` replaces two pieces
+that ReactOS generates or takes from a library: the `_SEH2_` macros
+(`pseh/pseh2.h`: the guarded block runs and the handler never does, since
+our `ProbeForRead` and `ProbeForWrite` do not raise) and `bugcodes.h`. `tools/spec2def.py` turns their
+`.spec` files into export tables and import libraries. The toolchain's
+GCC is built with C++ for them (`scripts/toolchain.sh`), without
+`libstdc++`.
+
+The behaviour follows the Windows DDK documentation. Wine and ReactOS
+code may be used as described in [CLEANROOM.md](CLEANROOM.md). No
+Microsoft code is used, and nothing is disassembled.
+
+## How it runs
+
+- **Ring 0, one processor.** The drivers run in the kernel's ring 0 with
+  the kernel's selectors. `FS` points at a KPCR of our own while NTOSKRNL
+  code runs: `fs:[0]` holds the SEH chain, `fs:[24h]` the IRQL and
+  `fs:[124h]` the current thread, so code from Microsoft's compiler finds
+  what it expects. Each entry from the kernel loads `FS`. The driver
+  loader loads it again after reading a file, because the call into DOS
+  reloads it.
+- **Threads are cooperative.** `PsCreateSystemThread` threads run when
+  the others wait. The kernel's timer tick runs timers and DPCs, and so
+  does every call in from the kernel.
+- **IRQL.** An IRQL is a level only. The real masking is the PIC's. The
+  translated interrupt is vector `50h + irq` at level `27 - irq`, as on
+  Windows. The ISR runs at the device's IRQL with interrupts off, and its
+  DPC runs before the kernel returns to the interrupted code.
+- **PCI.** `NTOSKRNL.EXE` has a bus driver of its own, `\Driver\PCI`, for
+  the device's PDO. It answers `QUERY_ID`, `QUERY_CAPABILITIES`,
+  `QUERY_RESOURCES`, `QUERY_BUS_INFORMATION`, the target device relation,
+  `BUS_INTERFACE_STANDARD` and `READ_CONFIG`/`WRITE_CONFIG`. On
+  `START_DEVICE` it turns on I/O, memory and bus mastering in the
+  command register, because the BIOS leaves bus mastering off.
+- **DMA.** Only bus masters are supported. `IoGetDmaAdapter` returns an
+  adapter whose common buffers are physically contiguous kernel memory,
+  and whose map registers translate addresses one to one.
+- **Registry.** The `\Registry\Machine` keys map onto the kernel's
+  registry. A driver's `RegistryPath` is its driver key, as on Windows 98.
+- **Logging.** `DbgPrint` writes to the kernel log. `DbgPrintEx` at
+  the trace and info levels writes only with `W98RW_NTKTRACE=1` in the
+  environment. The layer always logs an import it does not have and a
+  stub that a driver calls, each by name.
+
+## Win32 programs
+
+`CreateFile("\\.\NAME")` in KERNEL32 opens the device behind the
+symbolic link `\DosDevices\NAME`, through the kernel's vendor API:
+
+| Function | What it does |
+|---|---|
+| 430h | open: `IRP_MJ_CREATE` |
+| 431h | close: `IRP_MJ_CLEANUP` and `IRP_MJ_CLOSE` |
+| 432h | `DeviceIoControl`: buffered, direct (`METHOD_IN_DIRECT` / `METHOD_OUT_DIRECT`) and neither I/O |
+| 433h, 434h | `ReadFile`, `WriteFile`, with the device's own I/O method |
+| 435h | open relative to an open file: `IRP_MJ_CREATE` with `RelatedFileObject` and a name, the way KS creates pins, allocators, clocks and nodes |
+| 436h | `DeviceIoControl` with an `OVERLAPPED`: started, returns `ERROR_IO_PENDING` |
+| 437h | the result of a request 436h started, or still pending |
+| 438h | the name of the Nth device interface of a class, for SETUPAPI |
+
+`ReadFile`, `WriteFile` and `DeviceIoControl` without an `OVERLAPPED`
+are synchronous, and so are the codes other than the two below with one.
+
+`IOCTL_KS_WRITE_STREAM` and `IOCTL_KS_READ_STREAM` with an `OVERLAPPED`
+run asynchronously. The kernel copies the `KSSTREAM_HEADER`s and their
+data into pool memory and sends a kernel-mode IRP. The program's
+`GetOverlappedResult` asks with 437h (waiting, it sleeps 1 ms between
+asks); on completion the headers are copied back, and for a read the
+data too. `CancelIo` and closing the handle drop the requests still
+pending. NTSTATUS values become Win32 error codes.
+
+`SetupDiGetClassDevs` with `DIGCF_DEVICEINTERFACE`,
+`SetupDiEnumDeviceInterfaces` and `SetupDiGetDeviceInterfaceDetailA` list
+the interfaces drivers registered with `IoRegisterDeviceInterface`, as
+`\\?\...` paths that `CreateFile` opens. `KSUSER.DLL` creates pins and
+the other KS objects on such a handle.
+
+## Tests
+
+`wdm.img` (`make images`, `scripts/mkimages.sh`) holds:
+
+- `TESTWDM.SYS` (`tests/wdm/testwdm.c`), a WDM driver for QEMU's `edu`
+  PCI device. DRVINST installs it from `tests/wdm/TESTWDM.INF`, the way
+  Windows 98 installs a WDM driver.
+- `WDMTEST.EXE` (`tests/wdmtest.c`).
+
+The driver checks for itself:
+
+- the KPCR, and a value from its registry key;
+- resources, registers and the device's factorial;
+- the device's interrupt with its DPC;
+- bus-master DMA both ways through a common buffer;
+- a timer, a system thread and a work item.
+
+`WDMTEST.EXE` then sends it buffered, direct and neither requests, reads
+and writes, and checks create and close.
+
+`scripts/test-qemu.sh` runs it in the `video` group, on the 486 with
+20 MiB and on the Pentium III with 64 MiB. The `edu` device needs MSI,
+so the 486 gets an APIC. The test does not use the APIC: the interrupt
+comes through the PIC.
+
+### Sound
+
+`wdmsnd.img` holds the same layer with `KS.SYS`, `PORTCLS.SYS`,
+`DRMK.SYS` and `AC97WDM.SYS` (`tests/wdm/ac97wdm.cpp`, ours): a WaveCyclic
+miniport for the Intel ICH AC'97 controller, installed by DRVINST from
+`tests/wdm/AC97WDM.INF`. It plays 48 kHz 16-bit stereo through a ring of
+32 buffer descriptors, interrupting at the end of each.
+
+`KSTEST.EXE` (`tests/kstest.c`) plays the way a program does without
+WINMM:
+
+- finds the render filter through SETUPAPI and opens it;
+- counts its pins with `KSPROPERTY_PIN_CTYPES`;
+- creates pin 0 with `KsCreatePin` and runs it;
+- writes 1.5 s of 1000 Hz and 1 s of 500 Hz in 100 ms frames, four
+  queued with overlapped `IOCTL_KS_WRITE_STREAM`, and checks how long
+  they took.
+
+`scripts/test-qemu.sh` runs it in the `sound` group on the 486 with
+20 MiB and the Pentium III with 64 MiB, and `scripts/wavcheck.py` looks
+for both tones in QEMU's recording of the codec.
+
+## Next
+
+1. **WINMM and DirectSound over kernel streaming.** A `wdm` backend for
+   WINMM that plays and records through the pins, and DirectSound on top
+   of it.
+2. **Real drivers.** The WDM drivers of the test laptops' sound chips.
+   Each missing kernel function is logged by name, which shows what to
+   add next.

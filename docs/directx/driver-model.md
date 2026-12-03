@@ -197,8 +197,9 @@ details)**:
 
 WDM sound drivers (Windows 98 SE and later cards such as AC'97 codecs on
 ICH, ALi, VIA) expose DirectSound through kernel streaming (`KSPROPERTY`
-interfaces of `portcls`). That model needs the WDM layer (`NTKERN`); not
-planned.
+interfaces of `portcls`). That model needs the WDM layer
+([../WDM.md](../WDM.md)); the layer is there, `portcls` and kernel
+streaming are its next step.
 
 The primary buffer of a non-accelerated card is the card's DMA buffer;
 DirectSound mixes secondary buffers into it ahead of the play cursor.

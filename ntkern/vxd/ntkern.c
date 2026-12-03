@@ -1,0 +1,390 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * NTKERN.VXD: the WDM layer's VxD (docs/WDM.md). The kernel loads it
+ * through VXDLDR only when a device has a WDM driver (kernel/ntk.c) and
+ * sends it W98RW_NTK_START with the kernel's interface table and the
+ * devices. It is a loader of PE images for ring 0: it maps NTOSKRNL.EXE
+ * and HAL.DLL, the kernel-mode API our WDM layer is made of, and the
+ * drivers (.SYS) and their export drivers, relocates them, binds their
+ * imports and hands over to NTOSKRNL, which starts the drivers.
+ *
+ * Images live in physically contiguous kernel memory (the kernel maps all
+ * memory at 0xC0000000). They can only be read while the system starts,
+ * through DOS (kernel/vmm.c), so every driver is loaded at boot. Names
+ * are looked for in SYSTEM32\DRIVERS, SYSTEM and the Windows directory.
+ * The PE format is Microsoft's published Portable Executable
+ * specification. Our design. */
+#include <stdint.h>
+#include <stddef.h>
+#include "../../kernel/ntkapi.h"
+#include "ntkern.h"
+
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef unsigned int u32;
+
+const struct ntk_kapi *k;
+uint32_t ntkern_result;
+
+void *memset(void *d, int c, size_t n)
+{
+    u8 *p = d;
+    while (n--)
+        *p++ = (u8)c;
+    return d;
+}
+
+void *memcpy(void *d, const void *s, size_t n)
+{
+    u8 *p = d;
+    const u8 *q = s;
+    while (n--)
+        *p++ = *q++;
+    return d;
+}
+
+static u32 slen(const char *s) { u32 n = 0; while (s[n]) n++; return n; }
+
+static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+
+static int ieq(const char *a, const char *b)
+{
+    while (*a && lower(*a) == lower(*b))
+        a++, b++;
+    return lower(*a) == lower(*b);
+}
+
+static void cat(char *d, u32 cap, const char *s)
+{
+    u32 n = slen(d);
+    while (*s && n + 1 < cap)
+        d[n++] = *s++;
+    d[n] = 0;
+}
+
+static const char *base_name(const char *p)
+{
+    const char *b = p;
+    for (; *p; p++)
+        if (*p == '\\' || *p == '/' || *p == ':')
+            b = p + 1;
+    return b;
+}
+
+/* ------------------------------------------------------------ PE format */
+
+#define MZ 0x5A4D
+#define PE 0x00004550
+#define DIR_EXPORT 0
+#define DIR_IMPORT 1
+#define DIR_RELOC 5
+#define REL_HIGHLOW 3
+#define REL_ABSOLUTE 0
+
+struct pe_file { u16 machine, nsect; u32 time, symptr, nsym; u16 optsize, chars; };
+struct pe_dir { u32 rva, size; };
+struct pe_opt {
+    u16 magic; u8 lmaj, lmin; u32 code, idata, udata, entry, bcode, bdata, base, salign, falign;
+    u16 osmaj, osmin, imaj, imin, smaj, smin; u32 win32ver, isize, hsize, csum; u16 subsys, dllchars;
+    u32 sres, scommit, hres, hcommit, lflags, ndirs;
+    struct pe_dir dir[16];
+};
+struct pe_sect { char name[8]; u32 vsize, va, rawsize, rawptr, relptr, lineptr; u16 nrel, nline; u32 chars; };
+struct pe_exp { u32 chars, time; u16 maj, min; u32 name, base, nfunc, nname, funcs, names, ords; };
+struct pe_imp { u32 lookup, time, chain, name, iat; };
+
+static struct ntk_module *modules;
+
+static struct pe_opt *opt_of(u32 base)
+{
+    u32 pe = base + *(u32 *)(base + 0x3C);
+    return (struct pe_opt *)(pe + 4 + sizeof(struct pe_file));
+}
+
+struct ntk_module *ntk_find_module(const char *name)
+{
+    for (struct ntk_module *m = modules; m; m = m->next)
+        if (ieq(m->name, base_name(name)))
+            return m;
+    return NULL;
+}
+
+struct ntk_module *ntk_module_at(uint32_t addr)
+{
+    for (struct ntk_module *m = modules; m; m = m->next)
+        if (addr >= m->base && addr - m->base < m->size)
+            return m;
+    return NULL;
+}
+
+struct ntk_module *ntk_modules(void) { return modules; }
+
+/* The address of an export by name (or ordinal, for name < 65536);
+ * forwarders "DLL.Name" are followed. 0 if there is none. */
+uint32_t ntk_export(struct ntk_module *m, const char *name)
+{
+    struct pe_opt *o = opt_of(m->base);
+    if (o->ndirs <= DIR_EXPORT || !o->dir[DIR_EXPORT].rva)
+        return 0;
+    u32 er = o->dir[DIR_EXPORT].rva, es = o->dir[DIR_EXPORT].size;
+    const struct pe_exp *e = (const struct pe_exp *)(m->base + er);
+    const u32 *funcs = (const u32 *)(m->base + e->funcs);
+    const u32 *names = (const u32 *)(m->base + e->names);
+    const u16 *ords = (const u16 *)(m->base + e->ords);
+    u32 idx = ~0u;
+    if ((uintptr_t)name < 0x10000) {
+        idx = (u32)(uintptr_t)name - e->base;
+    } else {
+        u32 lo = 0, hi = e->nname;          /* the names are sorted */
+        while (lo < hi) {
+            u32 mid = (lo + hi) / 2;
+            const char *a = (const char *)(m->base + names[mid]), *b = name;
+            while (*a && *a == *b)
+                a++, b++;
+            int c = (u8)*a - (u8)*b;
+            if (!c) {
+                idx = ords[mid];
+                break;
+            }
+            if (c < 0)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+    }
+    if (idx >= e->nfunc || !funcs[idx])
+        return 0;
+    u32 rva = funcs[idx];
+    if (rva >= er && rva < er + es) {       /* a forwarder: "MODULE.Name" */
+        const char *f = (const char *)(m->base + rva);
+        char mod[32];
+        u32 i = 0;
+        while (f[i] && f[i] != '.' && i < sizeof mod - 5) {
+            mod[i] = f[i];
+            i++;
+        }
+        mod[i] = 0;
+        if (f[i] != '.')
+            return 0;
+        struct ntk_module *t = NULL;
+        cat(mod, sizeof mod, ".DLL");
+        t = ntk_find_module(mod);
+        if (!t) {
+            mod[i] = 0;
+            cat(mod, sizeof mod, ".SYS");
+            t = ntk_find_module(mod);
+        }
+        if (!t) {
+            mod[i] = 0;
+            cat(mod, sizeof mod, ".EXE");
+            t = ntk_find_module(mod);
+        }
+        return t && t != m ? ntk_export(t, f + i + 1) : 0;
+    }
+    return m->base + rva;
+}
+
+/* Reads a file from the driver directories. */
+static u32 read_image(const char *name, u32 *len)
+{
+    static const char *const dirs[] = { "SYSTEM32\\DRIVERS\\", "SYSTEM\\", "" };
+    char path[160];
+    if (base_name(name) != name) {
+        u32 a = k->load_file(name, len);
+        if (a)
+            return a;
+        name = base_name(name);
+    }
+    for (u32 i = 0; i < 3; i++) {
+        path[0] = 0;
+        cat(path, sizeof path, k->windir());
+        cat(path, sizeof path, dirs[i]);
+        cat(path, sizeof path, name);
+        u32 a = k->load_file(path, len);
+        if (a) {
+            k->log("ntkern: %s\n", path);
+            return a;
+        }
+    }
+    return 0;
+}
+
+static int map_image(struct ntk_module *m, u32 file, u32 len)
+{
+    if (len < 0x40 || *(u16 *)file != MZ)
+        return 0;
+    u32 peo = *(u32 *)(file + 0x3C);
+    if (peo > len - 0x100 || *(u32 *)(file + peo) != PE)
+        return 0;
+    const struct pe_file *fh = (const struct pe_file *)(file + peo + 4);
+    const struct pe_opt *o = (const struct pe_opt *)(fh + 1);
+    if (fh->machine != 0x14C || o->magic != 0x10B)
+        return 0;
+    u32 size = (o->isize + 4095) & ~4095u, phys;
+    u32 base = k->pages(size / 4096, 0, 1, &phys);
+    if (!base)
+        return 0;
+    m->base = base;
+    m->size = size;
+    memcpy((void *)base, (const void *)file, o->hsize < len ? o->hsize : len);
+    const struct pe_sect *s = (const struct pe_sect *)((const u8 *)o + fh->optsize);
+    for (u32 i = 0; i < fh->nsect; i++, s++) {
+        if (s->va >= size)
+            continue;
+        u32 n = s->rawsize < s->vsize || !s->vsize ? s->rawsize : s->vsize;
+        if (s->rawptr > len || n > len - s->rawptr || n > size - s->va)
+            n = 0;
+        memcpy((void *)(base + s->va), (const void *)(file + s->rawptr), n);
+    }
+    /* relocations */
+    u32 delta = base - o->base;
+    struct pe_opt *mo = opt_of(base);
+    if (delta && mo->ndirs > DIR_RELOC && mo->dir[DIR_RELOC].rva) {
+        u32 p = base + mo->dir[DIR_RELOC].rva, end = p + mo->dir[DIR_RELOC].size;
+        while (p + 8 <= end) {
+            u32 page = *(u32 *)p, bsize = *(u32 *)(p + 4);
+            if (bsize < 8)
+                break;
+            for (u32 q = p + 8; q + 2 <= p + bsize; q += 2) {
+                u16 e = *(u16 *)q;
+                if (e >> 12 == REL_HIGHLOW)
+                    *(u32 *)(base + page + (e & 0xFFF)) += delta;
+                else if (e >> 12 != REL_ABSOLUTE) {
+                    k->log("ntkern: %s: relocation type %u\n", m->name, e >> 12);
+                    return 0;
+                }
+            }
+            p += bsize;
+        }
+    } else if (delta && (fh->chars & 1)) {      /* IMAGE_FILE_RELOCS_STRIPPED */
+        k->log("ntkern: %s has no relocations\n", m->name);
+        return 0;
+    }
+    mo->base = base;
+    m->entry = mo->entry ? base + mo->entry : 0;
+    return 1;
+}
+
+static int bind_imports(struct ntk_module *m);
+
+/* Loads a module and what it imports (once; a second load counts). */
+struct ntk_module *ntk_load(const char *name)
+{
+    struct ntk_module *m = ntk_find_module(name);
+    if (m) {
+        m->refs++;
+        return m;
+    }
+    u32 len, file = read_image(name, &len);
+    if (!file) {
+        k->log("ntkern: %s not found\n", name);
+        return NULL;
+    }
+    m = k->alloc(sizeof *m, 1);
+    if (!m) {
+        k->pages_free(file, (len + 4095) / 4096);
+        return NULL;
+    }
+    const char *b = base_name(name);
+    for (u32 i = 0; i < sizeof m->name - 1 && b[i]; i++)
+        m->name[i] = (char)(b[i] >= 'a' && b[i] <= 'z' ? b[i] - 32 : b[i]);
+    m->refs = 1;
+    int ok = map_image(m, file, len);
+    k->pages_free(file, (len + 4095) / 4096);
+    if (!ok) {
+        k->log("ntkern: %s is not a 32-bit PE image\n", name);
+        if (m->base)
+            k->pages_free(m->base, m->size / 4096);
+        k->free(m);
+        return NULL;
+    }
+    m->next = modules;          /* first: a module importing it back finds it */
+    modules = m;
+    if (!bind_imports(m)) {
+        modules = m->next;
+        k->pages_free(m->base, m->size / 4096);
+        k->free(m);
+        return NULL;
+    }
+    k->log("ntkern: %s at %p, %u KiB\n", m->name, m->base, m->size / 1024);
+    return m;
+}
+
+static int bind_imports(struct ntk_module *m)
+{
+    struct pe_opt *o = opt_of(m->base);
+    if (o->ndirs <= DIR_IMPORT || !o->dir[DIR_IMPORT].rva)
+        return 1;
+    int ok = 1;
+    for (struct pe_imp *d = (struct pe_imp *)(m->base + o->dir[DIR_IMPORT].rva); d->name; d++) {
+        const char *dll = (const char *)(m->base + d->name);
+        struct ntk_module *t = ntk_load(dll);
+        if (!t) {
+            k->log("ntkern: %s needs %s\n", m->name, dll);
+            ok = 0;
+            continue;
+        }
+        u32 *iat = (u32 *)(m->base + d->iat);
+        const u32 *look = (const u32 *)(m->base + (d->lookup ? d->lookup : d->iat));
+        for (; *look; look++, iat++) {
+            const char *nm = (*look & 0x80000000u) ? (const char *)(uintptr_t)(*look & 0xFFFF)
+                                                   : (const char *)(m->base + *look + 2);
+            u32 a = ntk_export(t, nm);
+            if (!a) {
+                if ((uintptr_t)nm < 0x10000)
+                    k->log("ntkern: %s: %s has no ordinal %u\n", m->name, t->name, (u32)(uintptr_t)nm);
+                else
+                    k->log("ntkern: %s: %s has no %s\n", m->name, t->name, nm);
+                ok = 0;
+                continue;
+            }
+            *iat = a;
+        }
+    }
+    return ok;
+}
+
+/* ------------------------------------------------------------- control */
+
+#define SYS_DYNAMIC_DEVICE_INIT 0x1B
+#define SYS_DYNAMIC_DEVICE_EXIT 0x1C
+
+static const struct ntk_loader loader = {
+    .load = ntk_load,
+    .find = ntk_find_module,
+    .at = ntk_module_at,
+    .first = ntk_modules,
+    .export = ntk_export,
+};
+
+static int start(const struct ntk_kapi *api, const struct ntk_devs *devs)
+{
+    if (api->version != NTK_API_VERSION || api->size < sizeof(struct ntk_kapi))
+        return 1;
+    k = api;
+    struct ntk_module *nt = ntk_load("NTOSKRNL.EXE");
+    if (!nt)
+        return 1;
+    u32 init = ntk_export(nt, "W98NtkInit");
+    if (!init) {
+        k->log("ntkern: NTOSKRNL.EXE has no W98NtkInit\n");
+        return 1;
+    }
+    ntkern_result = ((u32 (*)(const struct ntk_kapi *, const struct ntk_loader *, const struct ntk_devs *))init)(
+                        api, &loader, devs);
+    return ntkern_result ? 0 : 1;
+}
+
+int ntkern_control(u32 msg, u32 ebx, u32 edx, u32 esi, u32 edi)
+{
+    (void)ebx; (void)edi;
+    ntkern_result = 0;
+    switch (msg) {
+    case SYS_DYNAMIC_DEVICE_INIT:
+        return 0;
+    case SYS_DYNAMIC_DEVICE_EXIT:
+        return 1;               /* drivers stay: we cannot be unloaded */
+    case W98RW_NTK_START:
+        return start((const struct ntk_kapi *)edx, (const struct ntk_devs *)esi);
+    }
+    return 0;
+}

@@ -1,0 +1,264 @@
+# The I/O supervisor (IOS): specification
+
+How the kernel provides the I/O supervisor, the VxD (device ID 10h) that
+loads Windows 98's layered block device drivers and passes their I/O
+requests along, on top of the kernel's own disks
+([disk.md](disk.md)). Written for `kernel/ios.c`, `kernel/ios.h`,
+`kernel/iosent.asm` and the test `tests/iostest.asm`.
+
+Sources, all public: the Windows 95 DDK's "Layered Block Device Drivers"
+part of the Design and Implementation Guide (the IOS architecture, load
+groups, the registration of port and layer drivers, calldowns and
+callbacks, the asynchronous event packets, the IOS service packets, the
+ILB routines, the IOP, IOR, DCB, DDB, DRP, DVT and SGD structures and
+their reference pages) and the DDK headers that define those structures
+and constants (`aep.h`, `blockdev.h`, `dcb.h`, `ddb.h`, `drp.h`, `dvt.h`,
+`ida.h`, `ilb.h`, `iop.h`, `ior.h`, `ios.h`, `irs.h`, `isp.h`, `sgd.h`).
+The headers are used for layouts and values only and are not part of
+the repository: `kernel/ios.h` declares what the kernel needs in its own
+words. No Microsoft code is read. "Our choice" marks behaviour the
+sources do not prescribe.
+
+## 1. Why
+
+Windows 98 reaches disks, CD-ROM drives, SCSI adapters and removable
+media through IOS and drivers layered under it: a port driver per
+adapter (`ESDI_506.PDR` for IDE, `SCSIPORT.PDR` and miniports, vendor
+`.PDR` files), type-specific drivers (`DISKTSD`, `CDTSD`), value-added
+drivers (`CDVSD`, `DISKVSD`, `APIX`, `VOLTRACK`, vendor VSDs). With
+IOS present these drivers load as they do in Windows 98, and the CD-ROM
+drive on a channel the kernel leaves alone gets Windows 98's own driver
+stack. The kernel's own disks stay on the fast path: a request that
+reaches the bottom of their calldown list goes to the kernel's block
+cache, whatever drivers sit above it.
+
+## 2. Structures (`ios.h`)
+
+All structures are packed and laid out as in the DDK: DRP, ILB, DVT,
+DDB (`struct iddb` in our code, to stay apart from the VxD DDB), the AEP
+header and its variants (initialise, DCB configuration, inquiry, boot
+complete), the calldown entry, DCB (common part 50h bytes, block-device
+part, the rest of the physical DCB), IOR, SGD, IOP (the IOR at 64h, the
+callback stack of six entries before it), VRP (30h bytes), the ISP
+packets, the IRS packets, and the IOS data area (IDA, 6Eh bytes).
+Static assertions check the sizes and offsets that drivers depend on.
+
+## 3. The VxD
+
+- IOS is a VxD built into the kernel with device ID 10h and an init order
+  of 10000000h. Its services are in the order of the DDK's `ios.h`:
+  `IOS_Get_Version`, `IOS_BD_Register_Device`, `IOS_Find_Int13_Drive`,
+  `IOS_Get_Device_List`, `IOS_SendCommand`, `IOS_BD_Command_Complete`,
+  `IOS_Synchronous_Command`, `IOS_Register`, `IOS_Requestor_Service`,
+  `IOS_Exclusive_Access`, `IOS_Send_Next_Command`, `IOS_Set_Async_Time_Out`,
+  `IOS_Signal_Semaphore_No_Switch`, `IOS_Idle_Status`,
+  `IOS_MapIORSToI24`, `IOS_MapIORSToI21`, `PrintLog`, `IOS_deregister`,
+  `IOS_wait`, `_IOS_SpinDownDrives`, `_IOS_query_udf_mount`.
+- `IOS_Register` and `IOS_deregister` take the DRP on the stack (C
+  calling convention); the others take registers as documented.
+- `IOS_Find_Int13_Drive` finds the DCB with the given INT 13h unit and
+  `IOS_Get_Device_List` returns the first DCB's block device part;
+  `IOS_BD_Command_Complete` sends a request back up its callbacks;
+  `IOS_Signal_Semaphore_No_Switch` signals the semaphore;
+  `IOS_MapIORSToI24` and `IOS_MapIORSToI21` map the IOR status codes to
+  the DOS critical error and error codes.
+- Our choice: `IOS_BD_Register_Device` and `IOS_Synchronous_Command`
+  (Windows 3.1 block devices, "not supported" in the DDK) fail with
+  carry set; `IOS_Exclusive_Access` succeeds; `IOS_Send_Next_Command`,
+  `PrintLog` do nothing; `IOS_Idle_Status` reports no activity;
+  `IOS_Requestor_Service` answers every function with "no device" until
+  there is an IFSMgr to ask; `_IOS_SpinDownDrives` and
+  `_IOS_query_udf_mount` return 0.
+- `IOS_wait` stalls for the given number of microseconds. Our choice:
+  short waits spin on the PIT count (drivers call it for bus delays,
+  many times in a row); waits of 10 ms or more halt with interrupts on.
+
+## 4. Driver loading (`ios_boot`)
+
+- Our choice of timing: right after the Device_Init pass of the static
+  VxDs, while the system is still initialising, so that port drivers may
+  allocate temporary V86 data areas (`_Allocate_Temp_V86_Data_Area`) as
+  in Windows 98.
+- For every IDE channel with an ATAPI device (which the kernel does not
+  serve, [disk.md](disk.md)) the kernel creates a device node
+  `ROOT\*PNP0600\000n` with the channel's ports (1F0h-1F7h and 3F6h, or
+  170h-177h and 376h) and IRQ (14 or 15) as its boot and allocated
+  configuration, class `hdc`, hardware ID `*PNP0600`, and in its software
+  key `DevLoader=*IOS` and `PortDriver=ESDI_506.PDR` (the registry values
+  Windows 98 uses for an IDE controller). `ESDI_506.PDR` is loaded from
+  `SYSTEM\IOSUBSYS` with that node. Our choice: the kernel's ATA probe
+  sets nIEN on every channel; on a channel it leaves alone it clears
+  nIEN again, as the BIOS leaves it, since the port driver expects the
+  interrupt.
+- Then every `*.VXD` in `SYSTEM\IOSUBSYS` is loaded as a dynamic VxD.
+  The DRP is found through the DDB's reference data, as the DDK
+  prescribes; its load group bits say at which layers the driver
+  initialises.
+- Each driver gets one `Sys_Dynamic_Device_Init` per layer it asks for,
+  the lowest layer (the highest bit) first, so that port drivers make
+  their DCBs before the layers above look at them. In that call the
+  driver calls `IOS_Register`, and the kernel knows from the call which
+  layer is being initialised.
+- After all layers: one `AEP_BOOT_COMPLETE` to every driver. A driver
+  that answers `AEP_FAILURE` is deregistered and unloaded (the DDK: a
+  VSD that found no DCB to serve does this).
+- `SET W98RW_IOS=OFF` loads no drivers; the kernel's disks are still
+  DCBs. `SET W98RW_IOSLOG=1` logs the registrations, the AEPs, the
+  service packets and every request.
+
+## 5. Registration (`IOS_Register`)
+
+As the DDK describes, by the DRP's registration type:
+
+- **Port driver** (the port bit in its load group): `AEP_INITIALIZE`
+  with an inquiry DCB and the device node; then for every DDB the driver
+  made, `AEP_DEVICE_INQUIRY` for unit 0, 1, 2 ... until it answers
+  `AEP_NO_MORE_DEVICES`. `AEP_NO_INQ_DATA` skips the unit. A unit with
+  data becomes a physical DCB (the driver's own if it made one with
+  `ISP_CREATE_DCB`, else a copy of the inquiry DCB), which goes to every
+  driver's `AEP_CONFIG_DCB`. A driver with `DRP_FC_IO_FOR_INQ_AEP` gets
+  `AEP_CONFIG_DCB` for the inquiry DCB first, so it can do I/O during
+  the inquiry. `AEP_BI_FL_SEND_CONFIG_AGAIN` repeats the whole sequence.
+  Our choice: the unit goes into `DCB_unit_number`, `DCB_unit_on_ctl`
+  and `DCB_scsi_target_id` of the inquiry DCB; a port driver that leaves
+  `DCB_device_type` at 0 but fills the SCSI inquiry bytes gets the type
+  from the first of them (5 for a CD-ROM drive).
+- **Generic layer driver:** `AEP_INITIALIZE`, then `AEP_CONFIG_DCB` for
+  every DCB.
+- **Noncompliant driver:** no AEPs.
+- `AEP_CONFIG_DCB` goes to the drivers by layer, from the bottom up.
+  Drivers with `DRP_FC_NEED_PRELOAD` go first.
+- The result is written to `DRP_reg_result`; the ILB is filled in for
+  the driver; the driver's DVT is linked into the DVT chain.
+
+## 6. DCBs and the calldown list
+
+- Our choice: every DCB the kernel makes is 4A3h bytes (the size of the
+  largest kind the DDK defines, the CD-ROM DCB), followed in the same
+  block by its calldown table of 11 entries (10 and an empty one).
+  `DCB_ptr_cd` points at the first entry.
+- `ISP_INSERT_CALLDOWN` keeps the table sorted by load group number:
+  the lowest layer number (the top) first, a new entry above the
+  entries of its own group. The DCB's demand flags take the inserted
+  driver's flags.
+- Expansion areas. Our choice: each entry's expansion area is an offset
+  from the start of the IOP, after the IOP itself (BCh bytes) and the
+  expansion areas inserted before it; `DCB_expansion_length` counts them
+  all. IOS itself takes the first 34 x 8 bytes of the expansion for its
+  own scatter/gather list, so `DCB_expansion_length` starts at 110h.
+- A driver passes a request down by adding the entry size (14h) to
+  `IOP_calldown_ptr` and calling the entry's routine with the IOP on the
+  stack; it completes one by subtracting 8 from `IOP_callback_ptr` and
+  calling the routine there with the IOP on the stack (the DDK's
+  conventions). The kernel's own calls follow them too.
+- The kernel's disks: one physical DCB per disk the kernel serves,
+  type disk, bus ESDI, vendor `GENERIC`, the drive's model as product,
+  the drive's geometry and size, `DCB_port_specific` the disk's index.
+  Its only calldown entry, at the port layer, is the kernel's routine,
+  which serves `IOR_READ`, `IOR_WRITE`, `IOR_WRITEV`, `IOR_VERIFY` and
+  the flushes from the block cache and accepts the media functions.
+  With `IORF_LOGICAL_START_SECTOR` it adds the partition start of the
+  logical DCB once (`IORF_PARTITION_BIAS_ADDED`).
+- The data of a request is, in order of preference: the scatter/gather
+  list IOS built or converted (byte counts), else the client's list in
+  the buffer (`IORF_SCATTER_GATHER`, block counts), else `IOR_buffer_ptr`.
+  Our choice: `IOR_private_ios` holds the address of a list IOS made or
+  converted, so the port routine can tell them apart.
+
+## 7. Requests
+
+- `IOS_SendCommand` (ESI the IOR, EDI the DDB of a DCB): IOS sets the
+  IOP's physical and original DCB, a 15-second timer, the calldown
+  pointer at the top of the list and the callback stack with its own
+  routine at the bottom, builds the scatter/gather list (split at page
+  boundaries when the DCB demands physical addresses), and calls the
+  first entry. When the request comes back to IOS, it calls
+  `IOR_callback` with `IOR_req_req_handle`, or for a synchronous command
+  (`IORF_SYNC_COMMAND`) sets `IORF_SYNC_CMD_DONE` and returns only then
+  (our choice: waiting with interrupts on, at most 30 seconds).
+- `ISP_CREATE_IOP` returns a zeroed IOP of the requested size with the
+  IOR at the requested delta. Our choice: its callback stack already
+  holds IOS's own completion routine, with `IOP_callback_ptr` above it,
+  so that an IOP sent with `ILB_internal_request` completes like one
+  sent with `IOS_SendCommand`.
+- `ILB_internal_request` (EDI the IOP, EBX a DCB, EDX a calldown routine
+  or 0): to the entry below the given routine, or to the top. Our
+  choice: the IOP's physical and original DCB are set to the given DCB
+  and its physical DCB unless they already name a known DCB.
+- `ILB_io_criteria_rtn` and `ILB_int_io_criteria_rtn` turn the client's
+  block counts into byte counts and answer whether the request meets the
+  DCB's demands (physical, contiguous pages); `ILB_enqueue_iop` and
+  `ILB_dequeue_iop` keep a FIFO per physical DCB; `ILB_Wait_10th_Sec`
+  waits 100 ms; `ILB_dprintf_rtn` does nothing (as in the retail IOS).
+- Timers: drivers whose DRP feature code asks for them get
+  `AEP_HALF_SEC`, `AEP_1_SEC`, `AEP_2_SECS` or `AEP_4_SECS` when that
+  time has passed; the
+  timeouts of `IOS_Set_Async_Time_Out` run from the timer interrupt.
+
+## 8. Service packets (`ILB_service_rtn`)
+
+`ISP_CREATE_DDB`, `ISP_CREATE_DCB`, `ISP_CREATE_IOP`, `ISP_ALLOC_MEM`,
+`ISP_DEALLOC_MEM`, `ISP_INSERT_CALLDOWN`, `ISP_ASSOCIATE_DCB`,
+`ISP_GET_DCB`, `ISP_GET_FIRST_NEXT_DCB`, `ISP_DEALLOC_DDB`,
+`ISP_DESTROY_DCB`, `ISP_DISASSOCIATE_DCB`,
+`ISP_DRIVE_LETTER_PICK` and `ISP_BROADCAST_AEP` as the DDK describes.
+Our choices:
+
+- `ISP_ASSOCIATE_DCB` with a physical DCB gives it an INT 13h unit: a
+  number below 80h counts from the first hard disk (80h). A logical DCB
+  gets a drive letter.
+- `ISP_DRIVE_LETTER_PICK` gives the first letter from D: that is neither
+  a drive of the kernel's file system nor associated nor picked before.
+- After the drivers are up, a logical DCB on one of the kernel's disks
+  whose partition start is a partition the kernel mounted is moved to
+  the kernel's letter for it.
+- `ISP_REGISTRY_READ`, `ISP_FIND_LDM_ENTRY` and `ISP_DELETE_LDM_ENTRY`
+  fail: there is no real-mode drive map. `ISP_QUERY_REMOVE_DCB`,
+  `ISP_DEVICE_REMOVED` and `ISP_DEVICE_ARRIVED` succeed and do nothing
+  (there is no shell to tell). `ISP_QUERY_MATCHING_DCBS` answers that no
+  other drives match: no compression or other value-added volumes exist.
+
+## 9. The IOS data area
+
+`ILB_ios_mem_virt` points at an IDA: the first DCB of the chain, the
+flags (`IDAF_BOOT_COMPLETE` once the drivers are up), the bus type (ISA),
+the claims of the primary and secondary IDE channels by the kernel's
+disks, and the number of floppy drives from the BIOS data area. Our
+choice: the logical and physical drive maps the IDA points at are kept
+empty, since their entries are not documented.
+
+## 10. Calling drivers (`iosent.asm`)
+
+Drivers are called with the argument both on the stack and in EBX, ESI
+and EDI, since the DDK's examples use each. Our choice: the caller's
+stack pointer is kept in a table of its own, not in EBP, because driver
+code is free to change EBP. Entry stubs for the ILB routines keep the
+registers the DDK says they keep.
+
+## 11. Testing
+
+`IOSTEST.VXD` (`tests/iostest.asm`) is a value-added driver in
+`SYSTEM\IOSUBSYS` of `test.img`, loaded at layer 17. It inserts itself
+into the first hard disk's calldown list with an expansion area, then at
+`AEP_BOOT_COMPLETE` checks: `ISP_GET_FIRST_NEXT_DCB`, `ISP_CREATE_IOP`,
+a synchronous read of sector 0 (55AAh at its end, passing through its
+calldown and callback with its expansion area intact), an asynchronous
+read with `IOR_callback` and its handle, a write and read-back, and
+`ILB_internal_request`. It prints `IOSTEST: PASS` or the number of the
+check that failed.
+
+With Windows 98's drivers copied into `SYSTEM\IOSUBSYS` (locally, never
+committed) `DISKTSD`, `DISKVSD`, `CDTSD`, `CDVSD`, `APIX`, `VOLTRACK`
+and `SCSI1HLP` register over the kernel's disk and IOSTEST still
+passes, and `ESDI_506.PDR` finds QEMU's ATAPI CD-ROM drive on the
+secondary channel with the CD-ROM drivers inserted above it.
+
+## 12. Not yet
+
+- IFSMgr and VCACHE: nothing mounts the volumes the TSDs describe; the
+  kernel's file system serves the kernel's disks, and DOS (MSCDEX) the
+  CD-ROM drive.
+- The real-mode drive map, the real-mode mapper (`RMM.PDR`) and safe
+  INT 13h hook detection.
+- `ESDI_506.PDR` for the kernel's own channels (the kernel keeps them),
+  floppy drives (`HSFLOP.PDR`), SCSI miniports.

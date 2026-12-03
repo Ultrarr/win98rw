@@ -70,6 +70,19 @@ void vmm_v86_api_addr(struct ddb *d, u16 *seg, u16 *off);  /* 0:0 if it has none
 /* vxdldr.c: for CONFIGMG. 0 or a VXDLDR_ERR_* code. */
 #define VXDLDR_INIT_DEVICE 1
 u32 vxdldr_load(const char *file, u32 flags, struct ddb **ddb, u32 *handle);
+int vxdldr_pending(u32 handle);             /* loaded with flags 0, not initialised yet */
+void vxdldr_init_done(u32 handle, int ok);  /* ok: it stays; else it is dropped */
+void vxdldr_unload_handle(u32 handle);
+
+/* ios.c */
+extern struct ddb ios_ddb;
+void ios_services(void);
+void ios_boot(void);
+void ios_timer(void);
+void vmm_signal_semaphore(u32 h);
+/* Names (8.3) of the files matching a DOS wildcard path, at most max. */
+u32 vmm_list_files(const char *pattern, char (*names)[13], u32 max);
+u32 configmg_ide_node(u32 channel);         /* an IDE channel's controller node, 0 if none */
 
 /* config.c: SYSTEM.INI and the registry */
 struct rkey;

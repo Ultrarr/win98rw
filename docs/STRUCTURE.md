@@ -91,10 +91,11 @@ is no longer shared.
 | `kernel/` | `W98RW.SYS`, the kernel that replaces VMM32 | C + NASM, `i686-elf-gcc` |
 | `common/` | shared by the kernel, Win32 and the host tools: `reg.c` registry tree and REGEDIT4 text, `creg.c` CREG hive files, `ini.c` INI files, `regstore.c` the registry for the tools (the live one or hive files), `joy.c` decoding the game port's timing, `joymap.c` the axes of each joystick type, scaling with the calibration | C |
 | `w32/` | the Win32 layer: `W32RUN.COM` and the system DLLs | C, `i686-w64-mingw32-gcc` |
+| `ntkern/` | the WDM layer ([WDM.md](WDM.md)): `vxd/` `NTKERN.VXD` (PE loader for ring 0), `ntoskrnl/` `NTOSKRNL.EXE` (Ke, Io, Ob, Mm, Rtl, registry, HAL code; `wine/iomgr.c` from Wine), `hal/` `HAL.DLL` (forwarders), `reactos/include/` stand-ins for two ReactOS headers; `KS.SYS`, `PORTCLS.SYS` and `DRMK.SYS` are built from ReactOS sources that `scripts/reactos.sh` fetches | C, NASM; `NTKERN.VXD` with `i686-elf-gcc`, the PE modules with `i686-w64-mingw32-gcc` and the DDK headers |
 | `w16/` | `W16HOST.DLL`: Win16 host for native 16-bit drivers | C + GAS |
 | `shell/` | `SHELL.EXE` (`shell.c`, `shell.rc`) and `SHELL.INI` | C (MinGW) |
 | `apps/` | `fm/` `FM.EXE` and `FM.INI`; `dosprmpt/` `DOSPRMPT.EXE/.DLL` | C (MinGW) |
-| `tools/` | system utilities: `control/` `CONTROL.EXE` (`control.c` window, `settings.c` settings in the registry), `drvinst/` `DRVINST.EXE` (`inf.c` INF parser, `install.c` installer, `main.c` command line; also built for the host), `newvm/` `NEWVM.COM`, `w32probe/` `W32PROBE.EXE` (measurements), `dxlog/` the DirectX call logger (`gen.py` makes its wrappers from the headers). Build tools: `bench/bench.py` measurement table, `qprof/` profiler for QEMU (`qprof.c` plugin, `qprof.py` report), `mkreg/` hives from a .REG file, `mkvxd.py` ELF to LE, `mkres.py` resource compiler, `mkcp.py` code page tables, `mkfon.py` .FON fonts, `bdfsubset.py` cuts the BDF fonts to our code pages | C, NASM, Python |
+| `tools/` | system utilities: `control/` `CONTROL.EXE` (`control.c` window, `settings.c` settings in the registry), `drvinst/` `DRVINST.EXE` (`inf.c` INF parser, `install.c` installer, `main.c` command line; also built for the host), `newvm/` `NEWVM.COM`, `w32probe/` `W32PROBE.EXE` (measurements), `dxlog/` the DirectX call logger (`gen.py` makes its wrappers from the headers). Build tools: `bench/bench.py` measurement table, `qprof/` profiler for QEMU (`qprof.c` plugin, `qprof.py` report), `mkreg/` hives from a .REG file, `mkvxd.py` ELF to LE, `xdkgen.py` expands ReactOS's header templates, `spec2def.py` export tables from ReactOS `.spec` files, `mkres.py` resource compiler, `mkcp.py` code page tables, `mkfon.py` .FON fonts, `bdfsubset.py` cuts the BDF fonts to our code pages | C, NASM, Python |
 | `tests/` | DOS and Win32 test programs, `TESTVXD.VXD`, host tests, test INFs and registry; `tests/wine/`: the runner and build support for Wine's conformance tests | NASM, C |
 | `fonts/` | sources of the screen fonts (Terminus Font, SIL OFL 1.1), see [NLS.md](NLS.md) | BDF |
 | `scripts/` | toolchain, QEMU, FreeDOS, the disk images (`mkimages.sh`, `mksystem.sh`), running tests, measurements and the profiler (`qprof.sh`), the test videos (`mkvideo.sh`, needs FFmpeg, run by hand) | bash, Python |
@@ -118,9 +119,11 @@ is no longer shared.
 | `kdrv.c` | services for ring-3 drivers (vendor API 400h–405h, 40Ch–40Eh): clock, linear to physical address, IRQs with an acknowledge program (ports or memory-mapped registers) and a counter, device memory mapped uncached or write combining (PAT, else a variable MTRR), physically contiguous memory for bus masters |
 | `pcspk.c` | the PC speaker (vendor API 406h–40Bh): samples by pulse width from IRQ 0's fast path in `isr.asm` (the PIT at the carrier, the kernel's timer every k-th tick, `vtd.c`), the clock checked against the RTC while they play, tones |
 | `input.c` | the input queue for DirectInput (vendor API 410h–414h): keys with their time from port 60h, the kernel's PS/2 mouse driver on IRQ 12, the game port read (port 201h) |
+| `ntk.c`, `ntkapi.h` | the kernel's side of the WDM layer ([WDM.md](WDM.md)): devices with `DevLoader=*NTKERN`, loading `NTKERN.VXD` only for them, its IRQs and timer tick, vendor API 430h–438h for Win32 |
 | `le.c` | LE (VxD) loader |
 | `vmm.c`, `vmmint.h`, `vmmsvc.h`, `vxdcall.asm` | VMM services for VxDs, INT 20h dynamic links, service names for the log, PM API |
 | `vpicd.c` (03h), `vdmad.c` (04h), `v86mmgr.c` (06h), `vdd.c` (0Ah), `vxdldr.c` (27h), `configmg.c` (33h, and MMDEVLDR 44Ah; device nodes for the PCI display adapters and the BIOS fixed disks, with their `HKLM\Enum` and `HKEY_DYN_DATA\Config Manager\Enum` keys) | VxDs built into the kernel |
+| `ios.c`, `ios.h`, `iosent.asm` | IOS (10h) ([cleanroom/ios.md](cleanroom/ios.md)): loads Windows 98's port and layer drivers from `SYSTEM\IOSUBSYS`, registers them, keeps the DCBs and their calldown lists and passes I/O packets through them; the kernel's ATA disks are DCBs served from the block cache, and a channel with a CD-ROM drive gets an IDE controller node for `ESDI_506.PDR` |
 | `config.c`, `regapi.c` | SYSTEM.INI and the registry for VxDs; the SYSTEM.DAT/USER.DAT hives and the registry for Win32 |
 | `ata.c`, `bcache.c`, `fat.c`, `kfs.c`, `kfs.h` | the kernel's own disks ([cleanroom/disk.md](cleanroom/disk.md)): the IDE/ATA driver (PIO, LBA28/48, CHS), the shared disk cache with lazy writes, FAT12/16/32, and the glue: DOS's redirector calls (INT 2Fh AH=11h) for the served drives in every VM, INT 13h/25h/26h from the cache, volume locks that hand a drive back to DOS, and the Win32 file calls (vendor API 420h–42Fh) |
 | `console.c`, `lib.c` | kernel log (port E9h in `/T` mode, a ring in memory, `panic`), a small libc |
@@ -163,7 +166,8 @@ is no longer shared.
 | `version/` | `VERSION.DLL` | version resources: GetFileVersionInfo (a bare file name is searched for as LoadLibrary would), VerQueryValue |
 | `oleaut32/` | `OLEAUT32.DLL` | automation basics, by ordinal (`oleaut32.def`): BSTRs, VARIANTs and their conversions, SAFEARRAYs; no type libraries |
 | `cfgmgr32/` | `CFGMGR32.DLL` | the Configuration Manager calls programs make to list devices: no device nodes found, as on a bare system |
-| `setupapi/` | `SETUPAPI.DLL` | SetupDi device lists: empty lists, so programs fall back to the registry |
+| `setupapi/` | `SETUPAPI.DLL` | SetupDi device lists: no devices, so programs fall back to the registry; the device interfaces of WDM drivers (`DIGCF_DEVICEINTERFACE`, [WDM.md](WDM.md#win32-programs)) |
+| `ksuser/` | `KSUSER.DLL` | `KsCreatePin`, `KsCreateAllocator`, `KsCreateClock`, `KsCreateTopologyNode`: kernel streaming objects on a WDM filter's handle |
 | `wsock32/` | `WSOCK32.DLL` | WinSock 1.1 without a network (ordinals in `wsock32.def`) |
 | `winspool/` | `WINSPOOL.DRV` | the spooler without printers |
 | `regedit/` | `REGEDIT.EXE` | `regwin.c` window; `regtext.c` .REG; `regedit.c` command line and text mode |
@@ -225,8 +229,8 @@ line. Its runs are in groups (`TEST_GROUPS=`, all by default):
 | Group | Runs |
 |---|---|
 | `main` | `test.img` with the `hd.img` IDE disk (16 MiB, one FAT16 partition, C:) and a Sound Blaster 16, on three profiles: 486/20 MiB, Pentium MMX/32 MiB, Pentium III/64 MiB. `scripts/qemu-input.py` types DITEST's keys and moves its mouse through the QEMU monitor, `scripts/wavcheck.py` looks for the tests' tones in QEMU's recording of the card, and `fsck.fat` checks the copy of C: the run wrote to. A build for a newer CPU is also started on the CPU below it, where its loader must refuse |
-| `sound` | `sound.img` (`SNDTEST`, `DSTEST` and `RECTEST`, each twice, and `DMTEST`) with QEMU's `cs4231a` and `AC97` and an `adlib` for FM, on the 486 and Pentium III profiles; once more with no sound device, for the PC speaker (its samples come back from the counts the kernel logs, `W98RW_PCSPKTAP`, `scripts/pcspk2wav.py`); `rec.img` (`RECTEST /R`) with `AC97` recording a tone from ALSA's file plugin, when QEMU has ALSA |
-| `video` | `video.img` on QEMU's Cirrus Logic card (`KDRVTEST`, `ACCTEST`, `GUITEST`, `DXTEST`, `D3DTEST`, `OVLTEST`, also as the older Cirrus chips and with DirectDraw on the HEL) and `ati.img` on its Radeon 7000 (`ACCTEST`, `D3DTEST`); `scripts/cursorshot.py` checks the hardware cursor in a screenshot |
+| `sound` | `sound.img` (`SNDTEST`, `DSTEST` and `RECTEST`, each twice, and `DMTEST`) with QEMU's `cs4231a` and `AC97` and an `adlib` for FM, on the 486 and Pentium III profiles; once more with no sound device, for the PC speaker (its samples come back from the counts the kernel logs, `W98RW_PCSPKTAP`, `scripts/pcspk2wav.py`); `rec.img` (`RECTEST /R`) with `AC97` recording a tone from ALSA's file plugin, when QEMU has ALSA; `wdmsnd.img` with `AC97` on the 486 and Pentium III profiles (`AC97WDM.SYS` on PortCls and KS, `KSTEST`, [WDM.md](WDM.md#sound)) |
+| `video` | `video.img` on QEMU's Cirrus Logic card (`KDRVTEST`, `ACCTEST`, `GUITEST`, `DXTEST`, `D3DTEST`, `OVLTEST`, also as the older Cirrus chips and with DirectDraw on the HEL) and `ati.img` on its Radeon 7000 (`ACCTEST`, `D3DTEST`); `scripts/cursorshot.py` checks the hardware cursor in a screenshot; `wdm.img` with QEMU's `edu` device on the 486 and Pentium III profiles (`TESTWDM.SYS` and `WDMTEST`, [WDM.md](WDM.md#tests)) |
 | `system` | `system.img` as the primary IDE disk: it must reach the shell on the 486 and Pentium III profiles (`scripts/sysboot.py` waits for it and takes a screenshot) and with a CF card's geometry on a BIOS without the INT 13h extensions; then the tests in `C:\TESTS` run from the disk |
 
 | Test | Source | What it checks |
@@ -241,6 +245,7 @@ line. Its runs are in groups (`TEST_GROUPS=`, all by default):
 | `VMTEST` | `tests/vmtest.asm` | two VMs: shared DOS, separate timers and current directories, screen switching |
 | `DOSWTEST` | `tests/doswtest.asm` | DOS windows for the GUI (INT 2Fh AH=D9h) |
 | `VXDTEST` + `TESTVXD.VXD` | `tests/vxdtest.asm`, `tests/testvxd.asm` | VMM services, V86 API, INT and port trapping, VPICD, the Sound Blaster node in CONFIGMG, VXDLDR, semaphores, V86MMGR |
+| `IOSTEST.VXD` | `tests/iostest.asm` (in `SYSTEM\IOSUBSYS` of `test.img`) | IOS: a value-added driver in the hard disk's calldown list, IOPs, synchronous and asynchronous reads, a write, an internal request |
 | `SBTEST`, `SBTEST /V` | `tests/sbtest.asm` | SB16 sound through DMA and IRQ, in VM 1 and in a new VM |
 | `W32TEST` | `tests/w32test.c` | KERNEL32: console, memory (reserving, committing, running out of it), files, modules (with `W32TDLL.DLL` and `W32TDL2.DLL` from `tests/w32tdll.c`: a `DllMain` that refuses, a missing import, unloading), child processes, threads (also priorities: a busy thread above normal leaves one below normal little), exceptions, host calls with bad pointers, a thread without a stack, 30 files open at once, heaps made and destroyed, a current directory for each process |
 | `CONTEST` | `tests/contest.c` | the Win32 console |
@@ -287,7 +292,8 @@ Useful when debugging:
 - `REPEAT=40 PROFILES=pentium3 bash scripts/test-qemu.sh`: catch rare
   hangs; `QEMU=` another binary, `LOGS=` the log folder;
 - `scripts/vxd-survey.sh DIR`: run each VxD from a folder (a local
-  Windows 98) and see which services it is missing;
+  Windows 98) and see which services it is missing; with `--iosubsys`
+  each goes to `SYSTEM\IOSUBSYS` and the kernel's IOS loads it;
 - in `/T` mode the kernel log goes to the QEMU debug console
   (`-debugcon file:...`); do not use `/T` on real hardware.
 

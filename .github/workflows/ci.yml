@@ -88,6 +88,13 @@ jobs:
           path: build/freedos
           key: freedos-${{ hashFiles('scripts/freedos.env', 'scripts/freedos.sh') }}
 
+      # ReactOS's KS, PortCls and DRMK sources for the WDM sound layer
+      - name: Cache ReactOS sources
+        uses: actions/cache@v4
+        with:
+          path: build/reactos-src
+          key: reactos-${{ hashFiles('scripts/reactos.env', 'scripts/reactos.sh', 'tools/xdkgen.py') }}
+
       - name: Build and boot-test in QEMU
         run: docker run --rm -v "$PWD:/src" -w /src -e "TEST_GROUPS=${{ matrix.tests }}" win98rw-tools make CPU=${{ matrix.cpu }} test
 

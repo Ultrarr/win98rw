@@ -19,7 +19,8 @@
 # TEST_GROUPS= picks groups of runs (default all): "main" the boot with all
 # the tests on each profile and the refusal on the CPU below, "sound" the
 # other sound chips, the PC speaker and recording, "video" the Cirrus and
-# ATI chip drivers, "system" the system disk; CI runs them in parallel jobs.
+# ATI chip drivers and the WDM layer on QEMU's edu device, "system" the
+# system disk; CI runs them in parallel jobs.
 set -uo pipefail
 qemu=${QEMU:-qemu-system-i386}
 repeat=${REPEAT:-1}
@@ -62,7 +63,7 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         ms=$(( ($(date +%s%N) - start) / 1000000 ))
         # isa-debug-exit: status = (code << 1) | 1, so loader code 0 -> 1
         ok=1
-        for want in 'RESULT: PASS' 'V86TEST: PASS' 'HDTEST: PASS' 'XMSTEST: PASS' 'PICTEST: PASS' 'DPMITEST: PASS' 'dpmi: bad client memory' 'dpmi: bad client memory at c0100ff4 (to be written' 'VMTEST: PASS' 'DOSWTEST: PASS' 'VXDTEST: PASS' 'SBTEST: PASS' 'W32TEST: PASS' 'CONTEST: PASS' 'CRTTEST: PASS' 'NLSTEST: PASS' 'DRVINST: PASS' 'CONTROL: PASS' 'GUITEST: PASS' 'DRUNTEST: PASS' 'dosrun: the desktop is back' 'DOSPRMPT: PASS' 'driver testvxd.vxd (registry)' 'SHELL: PASS' 'REGTEST: PASS' 'APPTEST: PASS' 'FSTEST: PASS' 'COMTEST: PASS' 'REGEDIT: PASS' 'W16TEST: PASS' 'SNDTEST: PASS' 'DSTEST: PASS' 'DSTEST: mixer forced by W98RW_DSCPU=pentium: PASS' 'RECTEST: PASS' 'DITEST: PASS' 'DXTEST: PASS' 'DXTEST: blitters forced by W98RW_DDCPU=pentium: PASS' 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' 'D3DTEST: PASS' 'D3DTEST: pixel loops forced by W98RW_D3DSPAN=generic: PASS' 'D3D8TEST: PASS' 'D3D9TEST: PASS' 'RMTEST: PASS' 'AVITEST: PASS' 'QZTEST: PASS' 'registry: SYSTEM.DAT' 'ALL TESTS DONE'; do
+        for want in 'RESULT: PASS' 'V86TEST: PASS' 'HDTEST: PASS' 'XMSTEST: PASS' 'PICTEST: PASS' 'DPMITEST: PASS' 'dpmi: bad client memory' 'dpmi: bad client memory at c0100ff4 (to be written' 'VMTEST: PASS' 'DOSWTEST: PASS' 'VXDTEST: PASS' 'IOSTEST: PASS' 'SBTEST: PASS' 'W32TEST: PASS' 'CONTEST: PASS' 'CRTTEST: PASS' 'NLSTEST: PASS' 'DRVINST: PASS' 'CONTROL: PASS' 'GUITEST: PASS' 'DRUNTEST: PASS' 'dosrun: the desktop is back' 'DOSPRMPT: PASS' 'driver testvxd.vxd (registry)' 'SHELL: PASS' 'REGTEST: PASS' 'APPTEST: PASS' 'FSTEST: PASS' 'COMTEST: PASS' 'REGEDIT: PASS' 'W16TEST: PASS' 'SNDTEST: PASS' 'DSTEST: PASS' 'DSTEST: mixer forced by W98RW_DSCPU=pentium: PASS' 'RECTEST: PASS' 'DITEST: PASS' 'DXTEST: PASS' 'DXTEST: blitters forced by W98RW_DDCPU=pentium: PASS' 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' 'D3DTEST: PASS' 'D3DTEST: pixel loops forced by W98RW_D3DSPAN=generic: PASS' 'D3D8TEST: PASS' 'D3D9TEST: PASS' 'RMTEST: PASS' 'AVITEST: PASS' 'QZTEST: PASS' 'registry: SYSTEM.DAT' 'ALL TESTS DONE'; do
             grep -q "$want" "$log" || ok=0
         done
         # the tones SNDTEST played, in QEMU's recording of the card, and
@@ -251,6 +252,58 @@ if want video && [[ -z $profiles || " $profiles " == *" pentium3 "* ]] && (( $(q
         sed 's/^/    /' "$log"
     fi
 fi
+# The WDM layer (docs/WDM.md, wdm.img): TESTWDM.SYS drives QEMU's edu PCI
+# device (registers, interrupt, bus-master DMA) through NTKERN.VXD and
+# NTOSKRNL.EXE, and WDMTEST.EXE talks to it. edu wants MSI, so the 486
+# gets an APIC (it does not use it: the interrupt comes through the PIC)
+want video && for p in "486 20" "pentium3 64"; do
+    set -- $p
+    cpu=$1 ram=$2 name="wdm-${1}-${2}m" log="$logs/wdm-${1}-${2}m.log"
+    [[ -n $profiles && " $profiles " != *" $1 "* ]] && continue
+    (( $(qemu_level "$cpu") < cpu_level )) && continue
+    [[ $cpu == 486 ]] && cpu=486,+apic
+    rm -f "$log"
+    timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot -nic none -serial none -device edu \
+        -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+        -drive "file=$b/wdm.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
+    rc=$?
+    ok=1
+    for want in 'ntk: NTKERN started 1 device(s)' 'TESTWDM: interrupt and DPC: ok' 'TESTWDM: DMA: ok' \
+        'WDMTEST: driver checks 3ff passed, 0 failed' 'WDMTEST: PASS' 'ALL TESTS DONE'; do
+        grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }
+    done
+    if [[ $rc -eq 1 && $ok -eq 1 ]]; then
+        echo "PASS $name"; summary+="$name 1/1  "
+    else
+        echo "FAIL $name (qemu exit $rc)"; fail=1; summary+="$name 0/1  "
+        sed 's/^/    /' "$log"
+    fi
+done
+# WDM sound (wdmsnd.img): KSTEST plays two tones by kernel streaming through
+# AC97WDM.SYS on PortCls and KS (built from ReactOS), on QEMU's AC'97
+want sound && for p in "486 20" "pentium3 64"; do
+    set -- $p
+    cpu=$1 ram=$2 name="wdmsnd-${1}-${2}m" log="$logs/wdmsnd-${1}-${2}m.log" wav="$logs/wdmsnd-${1}-${2}m.wav"
+    [[ -n $profiles && " $profiles " != *" $1 "* ]] && continue
+    (( $(qemu_level "$cpu") < cpu_level )) && continue
+    rm -f "$log" "$wav"
+    timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot -nic none -monitor none -serial none \
+        -audiodev wav,id=snd,path="$wav" -device AC97,audiodev=snd \
+        -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+        -drive "file=$b/wdmsnd.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
+    rc=$?
+    ok=1
+    for want in 'ntk: NTKERN started 1 device(s)' 'KSTEST: PASS' 'ALL TESTS DONE'; do
+        grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }
+    done
+    python3 "$root/scripts/wavcheck.py" "$wav" 1000:1200 500:800 >> "$log" 2>&1 || ok=0
+    if [[ $rc -eq 1 && $ok -eq 1 ]]; then
+        echo "PASS $name"; summary+="$name 1/1  "
+    else
+        echo "FAIL $name (qemu exit $rc)"; fail=1; summary+="$name 0/1  "
+        sed 's/^/    /' "$log"
+    fi
+done
 # Recording (rec.img, RECTEST /R): AC'97 records QEMU's ALSA input, a
 # 1000 Hz tone read from a file through ALSA's file plugin (an .asoundrc
 # in HOME). Both directions are paced by QEMU's timer (with polling, the
