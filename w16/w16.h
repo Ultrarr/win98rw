@@ -111,13 +111,17 @@ struct w16builtin {
     int n;
 };
 
-extern const struct w16builtin w16_kernel, w16_dibeng, w16_user, w16_ddhal;
+extern const struct w16builtin w16_kernel, w16_dibeng, w16_user, w16_ddhal, w16_gdi, w16_mmsystem, w16_toolhelp,
+    w16_win87em;
 const struct w16builtin *w16_builtin(const char *name);
 extern int w16_pop;              /* bytes the current entry pops, if not argbytes */
 
 /* Pascal argument helpers: argument i of n, counted from the first */
 static inline u16 arg_w(struct w16frame *f, int off) { return *(u16 *)(f->args + off); }
 static inline u32 arg_d(struct w16frame *f, int off) { return *(u32 *)(f->args + off); }
+
+/* dos16.c: INT 21h of 16-bit code; CF out */
+int w16_int21(struct w16frame *f);
 
 /* kernel16.c */
 u16 w16_const_sel(u32 lin);

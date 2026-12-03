@@ -1,0 +1,8 @@
+; Exports with fixed ordinals: Windows 95 KERNEL32 has the 16-bit DLL calls
+; at 35-37 (thunked DLLs such as WDIR32.DLL find them by ordinal). The
+; rest are exported by name from the sources (EXPORT) with free ordinals.
+EXPORTS
+    QT_Thunk
+    LoadLibrary16=LoadLibrary16@4 @35
+    FreeLibrary16=FreeLibrary16@4 @36
+    GetProcAddress16=GetProcAddress16@8 @37

@@ -257,13 +257,13 @@ $(B)/cptab.h: tools/mkcp.py
 
 # -Os like USER32: about a quarter smaller than -O2, so interactive.img
 # (1.44 MB) keeps room
-$(B)/KERNEL32.DLL: $(K32SRC) w32/kernel32/k32.h common/ini.h $(B)/cptab.h
+$(B)/KERNEL32.DLL: $(K32SRC) w32/kernel32/kernel32.def w32/kernel32/k32.h common/ini.h $(B)/cptab.h
 	@mkdir -p $(B)
 	$(MINGW) -Os $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 		-ffreestanding -fno-builtin -nostdlib -shared -fno-asynchronous-unwind-tables -Icommon -I$(B) \
 		-Wl,--image-base,0xBFF70000 -Wl,--kill-at -Wl,-e,_k32_entry -Wl,--disable-dynamicbase \
 		-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s \
-		-o $@ $(K32SRC) -lgcc
+		-o $@ $(K32SRC) w32/kernel32/kernel32.def -lgcc
 
 CRTSRC := $(wildcard w32/msvcrt/*.c)
 $(B)/MSVCRT.DLL: $(CRTSRC) w32/msvcrt/crt.h

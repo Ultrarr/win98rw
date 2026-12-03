@@ -373,6 +373,42 @@ EXPORT BOOL WINAPI W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_di
     return TRUE;
 }
 
+/* GDI's Death and Resurrection (Win16 GDI, for SciTech WinDirect through
+ * W16HOST): the program takes the display and sets modes itself; GDI
+ * draws into memory meanwhile. Alive again, USER32 sets the desktop's
+ * mode and palette and repaints everything (W98RW_UserScreenRestored). */
+EXPORT BOOL WINAPI W98RW_GdiDeath(BOOL dead)
+{
+    disp_init();
+    if (dead) {
+        if (dd_owned)
+            return TRUE;
+        if (screen.is_screen) {
+            cursor_hide();
+            drv_sync();
+            shadow = mem_alloc((unsigned)(screen.pitch * screen.h));
+            if (!shadow)
+                return FALSE;
+            desk_bits = screen.bits;
+            screen.bits = shadow;
+        } else
+            desk_bits = screen.bits;
+        dd_owned = 1;
+        cur_mode = NULL;
+        cursor_update();
+        dbgout("gdi: Death\n");
+        return TRUE;
+    }
+    if (!dd_owned)
+        return TRUE;
+    W98RW_DispSetMode(NULL, NULL);
+    dbgout("gdi: Resurrection\n");
+    void (WINAPI *restored)(void) = (void *)GetProcAddress(GetModuleHandleA("USER32.DLL"), "W98RW_UserScreenRestored");
+    if (restored)
+        restored();
+    return TRUE;
+}
+
 /* the display start, offset bytes into the frame buffer (page flipping) */
 EXPORT BOOL WINAPI W98RW_DispSetStart(DWORD offset)
 {

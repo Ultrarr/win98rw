@@ -274,6 +274,18 @@ static u32 LoadLibrary16(struct w16frame *f)
     for (const char *p = name; *p; p++)
         if (*p == '\\' || *p == '/' || *p == ':')
             bare = 0;
+    if (bare) {                     /* "WIN87EM.DLL": a module loaded or built in */
+        char mod[9];
+        int i = 0;
+        while (name[i] && name[i] != '.' && i < 8) {
+            mod[i] = (char)(name[i] >= 'a' && name[i] <= 'z' ? name[i] - 32 : name[i]);
+            i++;
+        }
+        mod[i] = 0;
+        if (!name[i] || name[i] == '.')
+            if (w16_find(mod) || w16_builtin(mod))
+                m = w16_open(mod);
+    }
     if (!m)
         m = w16_load(name);
     char path[160];
@@ -665,18 +677,13 @@ static u32 WinExec16(struct w16frame *f)
     return 2;
 }
 
-/* DOS3Call: INT 21h with the caller's registers. Only AH=30h (DOS
- * version: 7.10, as Windows 98 reports) is served; others are logged */
+/* DOS3Call: INT 21h with the caller's registers, as dos16.c serves it
+ * (the carry flag does not come back through our entries: AX has the
+ * DOS error then) */
 static u32 DOS3Call16(struct w16frame *f)
 {
-    u16 ax = (u16)f->eax;
-    if (ax >> 8 == 0x30) {
-        f->ebx = (f->ebx & 0xFFFF0000u) | 0xFF00;
-        f->ecx &= 0xFFFF0000u;
-        return 0x0A07 | (f->edx << 16);
-    }
-    w16_log("DOS3Call ax=%x bx=%x cx=%x dx=%x ds=%x not served", ax, f->ebx & 0xFFFF, f->ecx & 0xFFFF, f->edx & 0xFFFF, f->ds);
-    return f->eax | (f->edx << 16);
+    w16_int21(f);
+    return (f->eax & 0xFFFF) | (f->edx << 16);
 }
 
 /* GetVersionEx(lpInfo): OSVERSIONINFO of Windows 98 (4.10.1998) */
@@ -717,6 +724,9 @@ static u32 lclose16(struct w16frame *f)
     return CloseHandle((HANDLE)(u32)A(f, 0)) ? 0 : 0xFFFF;
 }
 
+/* one task per thread of the program (our choice: the thread id's low word, never 0) */
+static u32 GetCurrentTask16(struct w16frame *f) { (void)f; return (u16)GetCurrentThreadId() | 0x8000; }
+
 static u32 GetVersion16(struct w16frame *f) { (void)f; return 0x070A5F03u; }  /* DOS 7.10, Windows 3.95 */
 
 #define WINFLAGS 0x0429         /* WF_PMODE, WF_CPU486, WF_ENHANCED, WF_80x87 */
@@ -736,6 +746,7 @@ static const struct w16entry kernel_e[] = {
     { 21, 2, "GlobalHandle", GlobalHandle16, 0 },
     { 23, 2, "LockSegment", ret_arg0, 0 },
     { 24, 2, "UnlockSegment", ret_arg0, 0 },
+    { 36, 0, "GetCurrentTask", GetCurrentTask16, 0 },
     { 47, 4, "GetModuleHandle", GetModuleHandle16, 0 },
     { 49, 8, "GetModuleFileName", GetModuleFileName16, 0 },
     { 48, 2, "GetModuleUsage", GetModuleUsage16, 0 },
@@ -823,7 +834,8 @@ const struct w16builtin w16_kernel = { "KERNEL", kernel_e, sizeof kernel_e / siz
 
 /* LoadString(h, id, buf, max): string id is entry id % 16 of the RT_STRING
  * block id / 16 + 1, each entry a length byte and the characters */
-static u32 LoadString16(struct w16frame *f)
+u32 LoadString16(struct w16frame *f);
+u32 LoadString16(struct w16frame *f)
 {
     struct w16mod *m = w16_by_handle(A(f, 8));
     u16 id = A(f, 6), max = A(f, 0);
@@ -849,10 +861,7 @@ static u32 LoadString16(struct w16frame *f)
     return n;
 }
 
-static const struct w16entry user_e[] = {
-    { 176, 10, "LoadString", LoadString16, 0 },
-};
-const struct w16builtin w16_user = { "USER", user_e, sizeof user_e / sizeof user_e[0] };
+/* USER's table is in user16.c */
 
 const struct w16builtin *w16_builtin(const char *name)
 {
@@ -864,5 +873,13 @@ const struct w16builtin *w16_builtin(const char *name)
         return &w16_dibeng;
     if (!stricmp_(name, "W16DDHAL"))
         return &w16_ddhal;
+    if (!stricmp_(name, "GDI"))
+        return &w16_gdi;
+    if (!stricmp_(name, "MMSYSTEM"))
+        return &w16_mmsystem;
+    if (!stricmp_(name, "TOOLHELP"))
+        return &w16_toolhelp;
+    if (!stricmp_(name, "WIN87EM"))
+        return &w16_win87em;
     return 0;
 }

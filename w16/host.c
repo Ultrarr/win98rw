@@ -9,6 +9,7 @@
 #define RETSTUB 0               /* offset of the 32 -> 16 return stub */
 #define STUB0 16                /* first import stub */
 #define STUBLEN 20
+#define INT21_ID 0xFFFF0000u    /* the stub id of INT 21h from 16-bit code */
 
 u16 w16_stack_sel;
 u32 w16_stack_lin;
@@ -18,9 +19,12 @@ static u16 thunk_sel;
 static u8 *thunk;
 static u32 thunk_next = STUB0;
 static int inited;
+static u16 int21_stub;
+static void int21_hook(void);
 
 /* built-in modules by index (the high word of a stub id) */
-static const struct w16builtin *const builtins[] = { &w16_kernel, &w16_dibeng, &w16_user, &w16_ddhal };
+static const struct w16builtin *const builtins[] = { &w16_kernel, &w16_dibeng, &w16_user, &w16_ddhal, &w16_gdi,
+                                                     &w16_mmsystem, &w16_toolhelp, &w16_win87em };
 #define NBUILTIN (int)(sizeof builtins / sizeof builtins[0])
 static u16 *stubs[NBUILTIN];    /* per entry: offset of its stub, 0 none */
 
@@ -182,10 +186,41 @@ static int init(void)
     for (int i = 0; i < NBUILTIN; i++)
         stubs[i] = mem_alloc((u32)builtins[i]->n * 2);
     w16_kernel_init();
+    int21_hook();
     inited = 1;
     if (w16_trace)
         w16_log("stack %x, thunks %x, flat cs %x ds %x", w16_stack_sel, thunk_sel, w16_flat_cs, w16_flat_ds);
     return 0;
+}
+
+/* INT 21h of our 16-bit code comes to a stub like the entries' (PUSH
+ * DWORD INT21_ID; JMP FAR w16_entry32) that returns with IRETD: the
+ * kernel pushes 32-bit interrupt frames for the desktop. dos16.c serves
+ * the call. */
+static void int21_hook(void)
+{
+    u8 *p = thunk + thunk_next;
+    p[0] = 0x66; p[1] = 0x68;
+    put32(p + 2, INT21_ID);
+    p[6] = 0x66; p[7] = 0xEA;
+    put32(p + 8, (u32)w16_entry32);
+    put16(p + 12, w16_flat_cs);
+    p[14] = 0x66; p[15] = 0xCF;                     /* IRETD */
+    int21_stub = (u16)thunk_next;
+    thunk_next += STUBLEN;
+    struct { u32 off; u16 sel; } __attribute__((packed)) ve = { 0, 0 };
+    u32 eax = 0x168A, edi = 0;
+    u16 es = 0;
+    __asm__ volatile("push %%es\n\t int $0x2f\n\t movw %%es, %w1\n\t pop %%es"
+                     : "+a"(eax), "=r"(es), "+D"(edi) : "S"("W98RW") : "memory", "cc");
+    if ((eax & 0xFF) || !es) {
+        w16_log("no vendor API: INT 21h of 16-bit code goes to DOS as it is");
+        return;
+    }
+    ve.off = edi;
+    ve.sel = es;
+    u32 a = 0x31E, c = thunk_sel, d = int21_stub;
+    __asm__ volatile("lcall *%[ep]" : "+a"(a), "+c"(c), "+d"(d) : [ep] "m"(ve) : "memory", "cc", "ebx", "esi", "edi");
 }
 
 /* the 16-bit entry point of entry idx of built-in module b */
@@ -245,6 +280,17 @@ void w16_dispatch(u32 sp, u32 ss)
         sp_top = (sp & 0xFFFF) - 8;
     else
         w16_log("call on a foreign stack %x:%x", ss, sp);
+    if (f->id == INT21_ID) {        /* after the id: EIP, CS, EFLAGS of the INT */
+        u32 *fl = (u32 *)(f->args + 4);
+        if (w16_int21(f))
+            *fl |= 1;
+        else
+            *fl &= ~1u;
+        sp_top = saved;
+        w16_jret[0] = (u32)int21_stub + 14;
+        w16_jret[1] = thunk_sel;
+        return;
+    }
     const struct w16builtin *b = builtins[f->id >> 16];
     const struct w16entry *e = &b->e[f->id & 0xFFFF];
     if (w16_trace)

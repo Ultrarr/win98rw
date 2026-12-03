@@ -461,13 +461,13 @@ in 2002: `Grand Theft Auto.exe`, SciTech MGL over DirectDraw, Miles
 sound, Smacker video) is not part of the project either. Copy its
 folder anywhere on C: of a system disk of 200 MB or more; it needs the
 registry entries its setup writes (`HKLM\SOFTWARE\DMA Design\Grand
-Theft Auto`: `Language`, and the key scan codes in `Controls`). Known
-gap: on a Windows 98 version number the game switches modes through
-SciTech WinDirect, which needs `UTRegister` (the universal thunk) and a
-16-bit DLL with the Win16 USER and GDI; we have neither, so it stops
-with "Unable to link to KERNEL32.DLL". With the NT path (tested with the
-version check of the program patched) it runs in QEMU: menus, the city,
-sound, the arrows and Ctrl.
+Theft Auto`: `Language`, and the key scan codes in `Controls`). It
+goes the Windows 95/98 way, through SciTech WinDirect (`WDIR32.DLL`
+thunks to the 16-bit `WDIR16.DLL`, see
+[cleanroom/win16-thunks.md](cleanroom/win16-thunks.md)), and runs in
+QEMU on the P-MMX profile: menus, the city, sound, the arrows and Ctrl.
+`SET W98RW_W16TRACE=1` in `AUTOEXEC.BAT` logs the 16-bit side (every
+Win16 call and INT 21h) to the debug console.
 
 ## Win32
 
