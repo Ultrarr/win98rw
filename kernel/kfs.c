@@ -236,6 +236,7 @@ void kfs_timer(void)
         sync_all();
         bc_drain(RUN_TICK, 2);
     } else if (!bc_dirty_count()) {
+        bc_idle();
         for (u32 i = 0; i < MAX_NODES; i++)
             if (nodes[i].used && (nodes[i].flags & F_DIRTY)) {
                 sync_all();         /* the entry changes, the cache then waits its second */
@@ -1647,6 +1648,7 @@ void kfs_vendor_call(struct regs *r)
             break;
         }
         struct fnode *f = &nodes[h->node];
+        bc_hint(r->edx > n ? r->edx / 512 : 0);    /* this call is part of a bigger one */
         if (!wr)
             k = node_read(f, h->pos, (u8 *)p, n, &done);
         else if (n) {
@@ -1654,6 +1656,7 @@ void kfs_vendor_call(struct regs *r)
             write_paced(done);
         } else
             k = node_truncate(f, h->pos);
+        bc_hint(0);
         h->pos += done;
         r->ecx = done;
         break;

@@ -43,10 +43,15 @@ EXPORT BOOL WINAPI CopyFileA(LPCSTR from, LPCSTR to, BOOL fail_if_exists)
         CloseHandle(s);
         return FALSE;
     }
-    u8 *buf = alloc(32768);
+    /* 256 KiB at a time: a transfer that big goes between this buffer and
+     * the disk directly, past the kernel's cache (docs/cleanroom/disk.md) */
+    DWORD bs = 262144;
+    u8 *buf = alloc(bs);
+    if (!buf)
+        buf = alloc(bs = 32768);
     BOOL ok = buf != NULL;
     DWORD got, put;
-    while (ok && ReadFile(s, buf, 32768, &got, NULL) && got) {
+    while (ok && ReadFile(s, buf, bs, &got, NULL) && got) {
         if (!WriteFile(d, buf, got, &put, NULL) || put != got)
             ok = FALSE;
     }

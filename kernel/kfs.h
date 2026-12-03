@@ -13,6 +13,8 @@ struct ata_dev {
     u32 cyls, heads, spt;           /* the geometry the drive uses for CHS */
     u64 sectors;
     u32 ops, errors;
+    u16 bm;                         /* bus master registers of the channel, 0 if none */
+    u8 mult, dma;                   /* sectors per DRQ block (READ/WRITE MULTIPLE), DMA on */
     char model[41];
 };
 extern struct ata_dev ata[ATA_MAX];
@@ -35,6 +37,8 @@ struct bcb *bc_get(u32 dev, u32 lba, u32 ahead);   /* pinned; NULL on a read err
 struct bcb *bc_new(u32 dev, u32 lba);              /* pinned, contents not read (to be overwritten) */
 void bc_put(struct bcb *b);
 void bc_dirty(struct bcb *b);
+void bc_hint(u32 sectors);                         /* the program's whole transfer, while a part of it runs */
+void bc_idle(void);                                /* kfs_timer: FLUSH CACHE after direct writes */
 int bc_read(u32 dev, u32 lba, u32 n, void *dst);   /* 0 or -1 */
 int bc_write(u32 dev, u32 lba, u32 n, const void *src);
 int bc_flush(int dev);                             /* -1: all devices; 0 or -1 */

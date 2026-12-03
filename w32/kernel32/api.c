@@ -817,8 +817,8 @@ EXPORT BOOL WINAPI ReadFile(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPOVERLA
     DWORD done = 0;
     if (o->code == KIO) {
         while (done < n) {
-            u32 b = o->dos, c = n - done > KIO_CHUNK ? KIO_CHUNK : n - done, want = c;
-            u32 e = kcall(0x423, &b, &c, NULL, (u8 *)buf + done, NULL);
+            u32 b = o->dos, c = n - done > KIO_CHUNK ? KIO_CHUNK : n - done, want = c, all = n;
+            u32 e = kcall(0x423, &b, &c, &all, (u8 *)buf + done, NULL);
             done += c;
             if (got)
                 *got = done;
@@ -872,8 +872,8 @@ EXPORT BOOL WINAPI WriteFile(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVER
         if (n)
             ini_changed();
         while (done < n) {
-            u32 b = o->dos, c = n - done > KIO_CHUNK ? KIO_CHUNK : n - done, want = c;
-            u32 e = kcall(0x424, &b, &c, NULL, (const u8 *)buf + done, NULL);
+            u32 b = o->dos, c = n - done > KIO_CHUNK ? KIO_CHUNK : n - done, want = c, all = n;
+            u32 e = kcall(0x424, &b, &c, &all, (const u8 *)buf + done, NULL);
             done += c;
             if (put)
                 *put = done;

@@ -7,6 +7,9 @@
  * starts phase xx (1-63), 00 stops counting. W32PROBE marks its
  * benchmarks this way (tools/w32probe/w32probe.c, PHASE).
  *
+ * Option phase=N counts phase N from the start, for a guest that marks
+ * nothing (a program of someone else's, profiled as a whole).
+ *
  * Output (out=FILE): "phase address instructions block-length" per
  * translated block, and "T phase instructions hlts ints" per phase.
  * Under -icount the counts are exact and the same on every run.
@@ -137,6 +140,8 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_
     for (int i = 0; i < argc; i++)
         if (!strncmp(argv[i], "out=", 4))
             path = argv[i] + 4;
+        else if (!strncmp(argv[i], "phase=", 6))
+            phase = (unsigned)atoi(argv[i] + 6) % 32;   /* count from the start */
     if (!(out = fopen(path, "w")))
         return -1;
     tbs = g_hash_table_new(g_int64_hash, g_int64_equal);
