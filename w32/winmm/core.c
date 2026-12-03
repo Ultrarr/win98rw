@@ -137,7 +137,9 @@ typedef void (CALLBACK *mmcb_t)(HANDLE, UINT, DWORD_PTR, DWORD_PTR, DWORD_PTR);
 static struct cbq {
     DWORD pid, tid;
     volatile u32 head, tail;            /* head: next to call, tail: next free */
-    struct { mmcb_t cb; HANDLE h; UINT msg; DWORD_PTR inst, p1, p2; } q[CBQ_LEN];
+    /* fin: the number (tail after it was queued) of the last entry of this
+     * slot whose callback has returned */
+    struct { mmcb_t cb; HANDLE h; UINT msg; DWORD_PTR inst, p1, p2; volatile u32 fin; } q[CBQ_LEN];
 } cbqs[CBQ_PROCS];
 
 extern IMAGE_DOS_HEADER __ImageBase;
@@ -166,8 +168,10 @@ static void cbq_run(struct cbq *c)
         HANDLE h = c->q[i].h;
         UINT msg = c->q[i].msg;
         DWORD_PTR inst = c->q[i].inst, p1 = c->q[i].p1, p2 = c->q[i].p2;
+        u32 n = ++c->head;              /* taken before the call: a callback
+                                         * that calls WINMM runs the rest */
         cb(h, msg, inst, p1, p2);
-        c->head++;
+        c->q[i].fin = n;
     }
 }
 
@@ -203,6 +207,8 @@ static struct cbq *cbq_of(DWORD pid, int make)
     if (!make || !free_)
         return NULL;
     free_->head = free_->tail = 0;
+    for (u32 i = 0; i < CBQ_LEN; i++)
+        free_->q[i].fin = 0;
     free_->pid = pid;
     DWORD tid = 0;
     HANDLE t = CreateThread(NULL, 0, cb_thread, free_, CREATE_SUSPENDED, &tid);
@@ -283,7 +289,7 @@ static void call_function(mmcb_t cb, HANDLE h, UINT msg, DWORD_PTR inst, DWORD_P
      * after CLOSE; a reset gives the headers back before it returns */
     if (msg == WOM_OPEN || msg == WIM_OPEN || msg == MOM_OPEN || msg == MIM_OPEN ||
         msg == WOM_CLOSE || msg == WIM_CLOSE || msg == MOM_CLOSE || msg == MIM_CLOSE || in_sync())
-        while ((int)(mine - c->head) > 0 && c->pid == me())
+        while ((int)(mine - c->q[i].fin) > 0 && c->pid == me())
             Sleep(1);
 }
 
