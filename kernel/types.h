@@ -6,6 +6,8 @@ typedef unsigned short u16;
 typedef unsigned int u32;
 typedef unsigned long long u64;
 typedef signed int s32;
+typedef signed short s16;
+typedef signed char s8;
 typedef u32 uptr;
 #define NULL ((void *)0)
 #define PACKED __attribute__((packed))

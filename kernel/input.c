@@ -14,7 +14,8 @@
  * and so are the repeats of a held key: an event is a change.
  *
  * Mouse: when nobody uses the PS/2 auxiliary port (no DOS mouse driver
- * turned it on), function 413h starts the kernel's own driver: the
+ * turned it on), function 413h starts the kernel's own driver (USER32
+ * does, for the desktop's mouse, and DINPUT): the
  * kernel takes IRQ 12 (the line never reaches a VM), switches the mouse
  * to the IntelliMouse wheel protocol where it has one, and turns each
  * packet into an event. With a DOS mouse driver DINPUT reads INT 33h
@@ -54,7 +55,6 @@
 #include "kernel.h"
 #include "../common/joy.h"
 
-typedef signed short s16;
 
 #define RING 256u
 
@@ -267,6 +267,7 @@ static void packet(void)
     sum_z += dz;
     buttons = nb;
     push(3, nb, dx, dy, dz);
+    vmouse_ps2(dx, dy, dz, nb);     /* a DOS window that has the whole screen */
 }
 
 int input_mouse_on(void) { return mouse_on; }

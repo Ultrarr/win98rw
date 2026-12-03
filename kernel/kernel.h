@@ -147,6 +147,36 @@ struct pit {                    /* virtual PIT channel 0 (vtd.c) */
     u16 latch, wlo;
     u8 mode, rw, wflip, rflip, latched, stopped;
 };
+/* vmouse.c: the INT 33h mouse a DOS window's VM sees */
+struct vmouse {
+    /* the program's state (INT 33h AX=15h-17h save and restore this part) */
+    u8 used;                    /* the program reset the driver */
+    s8 shown;                   /* 0 shown, below 0 hidden (AX=01h/02h) */
+    u8 buttons, ranges_set;
+    s16 x, y;                   /* virtual screen coordinates */
+    s16 minx, maxx, miny, maxy;
+    s16 mick_x, mick_y;         /* motion since AX=0Bh, in mickeys */
+    s16 raw_x, raw_y;           /* all the motion: SI, DI for the handler */
+    s16 frac_x, frac_y;         /* motion not yet a whole coordinate (x8) */
+    u16 ratio_x, ratio_y;       /* mickeys per 8 coordinates (AX=0Fh) */
+    u16 smask, cmask;           /* text cursor: screen and cursor mask */
+    u16 h_mask, h_off, h_seg;   /* the event handler (AX=0Ch) */
+    u16 press_n[3], press_x[3], press_y[3];
+    u16 rel_n[3], rel_x[3], rel_y[3];
+    u16 sens[3], thresh, page;
+    s8 wheel;                   /* wheel steps since AX=03h (BH) */
+    u8 pad;
+    /* the driver's own */
+    u8 drawn, in_handler;
+    u16 owner_psp;              /* the program that reset it */
+    u16 ev;                     /* events for the handler, not yet delivered */
+    u16 ev_buttons;             /* buttons at the last event; s8 wheel with it */
+    s8 ev_wheel;
+    u32 cell, cell_saved, cell_drawn;   /* the text cursor's cell and its words */
+    struct regs saved;          /* the VM, while the handler runs */
+};
+#define VMOUSE_STATE __builtin_offsetof(struct vmouse, drawn)   /* the program's state (AX=15h) */
+
 struct vm {
     u32 id, state, parent;
     struct regs regs;           /* while not running */
@@ -170,6 +200,7 @@ struct vm {
     u8 dosbox;                  /* has a window in the GUI (display owner) */
     u8 wants_full;              /* set a graphics mode in a window: waits */
     u8 scr_seen[12];            /* screen state at the last AL=06h read */
+    struct vmouse ms;           /* INT 33h (vmouse.c) */
 };
 extern struct vm vms[MAX_VMS];
 extern struct vm *vm_cur, *vm_focus;
@@ -194,6 +225,21 @@ int vm_int10(struct regs *r);
 void vm_api_pm(struct regs *r, uptr es_base, uptr ds_base);  /* INT 2Fh AH=D9h from a DPMI client */
 void vm_owner_gone(void);                  /* the DPMI client ended */
 int vm_switchable(u32 own_irq);
+u8 *vm_inst(struct vm *v, uptr a);          /* an instance byte of any VM */
+u16 vm_psp(void);                           /* the current VM's current PSP (0: unknown) */
+u8 *vm_text(struct vm *v, u32 off);         /* a byte of its text video memory (B8000h + off) */
+void vm_text_dirty(struct vm *v, u32 off);  /* tell the DOS window it changed */
+struct vm *vm_display_owner(void);          /* the GUI, or NULL */
+
+/* vmouse.c */
+void vmouse_init(void);
+void vmouse_vm_created(struct vm *v);       /* a DOS window's VM: its INT 33h is ours */
+int vmouse_deliver(struct regs *r);         /* call the current VM's event handler */
+void vmouse_abs(struct vm *v, s32 px, s32 py, u32 cell, u8 buttons, s8 wheel);
+void vmouse_ps2(s32 dx, s32 dy, s32 dz, u8 buttons);   /* the kernel driver's packet */
+void vmouse_mode_set(struct vm *v);         /* INT 10h AH=00h */
+void vmouse_exit(struct vm *v, u16 psp);    /* the program with this PSP ends */
+u8 vmouse_flags(struct vm *v);              /* for the DOS window: 1 used, 2 shown */
 extern struct regs *vm_frame;
 
 /* vtd.c */

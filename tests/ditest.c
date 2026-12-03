@@ -426,11 +426,14 @@ static void t_keys(void)
     note("keys: ok (%d notifications)", signalled);
 }
 
+static POINT cursor_before_mouse;
+
 static void t_mouse(void)
 {
     HR(IDirectInputDevice_Acquire(mouse), DI_OK);
     DIMOUSESTATE2 ms;
     HR(IDirectInputDevice_GetDeviceState(mouse, sizeof ms, &ms), DI_OK);
+    GetCursorPos(&cursor_before_mouse);
     note("input mouse");
     /* qemu-input.py: mouse_move 10 20, mouse_move -5 0, mouse_button 1,
      * mouse_button 0, mouse_move 0 0 1 (the wheel away from the user) */
@@ -638,6 +641,31 @@ static void t_joystick(void)
 
 static char line1[128], line2[128], line3[128];
 
+/* USER32's cursor, from the same mouse as DirectInput's (the kernel's
+ * PS/2 driver without a DOS mouse driver): stood still while DirectInput
+ * had the mouse exclusively (t_mouse), and follows it now. qemu-input.py:
+ * mouse_move 10 20, mouse_move -5 0; Windows 98's acceleration doubles a
+ * move past 6 counts, so the cursor goes 15 right and 40 down. */
+static void t_cursor(void)
+{
+    IDirectInputDevice_Unacquire(mouse);
+    POINT p0, p;
+    GetCursorPos(&p0);
+    CHECK(p0.x == cursor_before_mouse.x && p0.y == cursor_before_mouse.y,
+          "the cursor moved (%d, %d -> %d, %d) while DirectInput had the mouse",
+          (int)cursor_before_mouse.x, (int)cursor_before_mouse.y, (int)p0.x, (int)p0.y);
+    note("input cursor");
+    DWORD t0 = GetTickCount();
+    do {
+        pump();
+        Sleep(20);
+        GetCursorPos(&p);
+    } while ((p.x - p0.x != 15 || p.y - p0.y != 40) && GetTickCount() - t0 < 20000);
+    note("cursor: %d, %d -> %d, %d", (int)p0.x, (int)p0.y, (int)p.x, (int)p.y);
+    CHECK(p.x - p0.x == 15 && p.y - p0.y == 40, "the cursor did not follow the mouse");
+    note("cursor: ok");
+}
+
 static void live(void)
 {
     IDirectInputDevice_Unacquire(kbd);  /* the checks leave them acquired */
@@ -733,6 +761,8 @@ void __stdcall start(void)
     t_keys();
     t_mouse();
     t_foreground();
+    if (on_w98rw)
+        t_cursor();
     t_release();
     note("PASS");
     finish(0);

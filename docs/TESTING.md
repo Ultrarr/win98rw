@@ -508,12 +508,17 @@ The system disk boots into `SHELL`: a desktop with shortcuts and a
 taskbar with a Start button. The menu and shortcuts come from
 `SHELL.INI`. What to check:
 
-- Start with the mouse and Ctrl+Esc; File Manager opens `FM.EXE`, Control
+- Start with the mouse and Ctrl+Esc (no DOS mouse driver is needed: the
+  log says `input: PS/2 mouse on`); File Manager opens `FM.EXE`, Control
   Panel opens `CONTROL.EXE`, MS-DOS Prompt opens a DOS window;
 - taskbar buttons: every program gets one, a click activates the window;
 - the clock in the corner of the taskbar;
 - the DOS window: `DIR`, `VER`; Alt+Enter switches it to full screen and
-  back, `EXIT` closes it; the mouse and copying do not work in it yet;
+  back, `EXIT` closes it; drag over text with the mouse, then the right
+  button copies it, and the right button with nothing marked pastes it;
+  a DOS program that uses the mouse shows
+  its block cursor, which follows the pointer, and gets the clicks
+  ([MOUSE.md](MOUSE.md));
 - FM: Tab switches panels, Enter opens, F5/F6 copy/move, F7 makes a new
   folder, F8 deletes, F10 exits (all keys in
   [../apps/fm/README.md](../apps/fm/README.md));

@@ -67,6 +67,10 @@ int v86_trap(struct regs *r)
             return 1;
         if (vec == 0x16 && vm_int16(r))
             return 1;
+        if (vec == 0x10 && !(r->eax & 0xFF00))
+            vmouse_mode_set(vm_cur);    /* the screen is cleared: no cursor to restore */
+        if ((vec == 0x21 && (r->eax & 0xFF00) == 0x4C00) || vec == 0x20)
+            vmouse_exit(vm_cur, vm_psp());  /* once past the DOS gate */
         if (vec == 0x10 && vm_int10(r))
             return 1;
         if (vec == 0x15 && (u8)(r->eax >> 8) == 0x87) {
