@@ -278,6 +278,10 @@ static HRESULT place_backs(struct surface *root)
     return DD_OK;
 }
 
+/* back buffers of one flipping chain: as many as memory allows on Windows
+ * 98; GTA asks for 7 (it keeps 8 pages). Ours stop at 31. */
+#define MAX_BACK 31
+
 HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct surface **out)
 {
     DDSURFACEDESC2 d = *in;
@@ -293,7 +297,7 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
     if (caps & DDSCAPS_FLIP) {
         if (!(caps & DDSCAPS_COMPLEX) || nback < 1)
             return DDERR_INVALIDCAPS;
-        if (nback > 6)
+        if (nback > MAX_BACK)
             return DDERR_INVALIDPARAMS;
     } else
         nback = 0;
@@ -1035,7 +1039,7 @@ static int ring_of(struct surface *front, struct surface **ring)
     do {
         ring[n++] = c;
         c = c->chain;
-    } while (c && c != front && n < 8);
+    } while (c && c != front && n < MAX_BACK + 1);
     return n;
 }
 
@@ -1063,7 +1067,7 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
     int waits = (flags & DDFLIP_NOVSYNC) ? 0 : (flags & 0x0F000000) >> 24;
     if (waits < 1 && !(flags & DDFLIP_NOVSYNC))
         waits = 1;
-    struct surface *back = t ? t : f->chain, *ring[8];
+    struct surface *back = t ? t : f->chain, *ring[MAX_BACK + 1];
     int n = ring_of(f, ring);
     if (f->is_primary && (!back->in_vram || !(disp.flags & W98RW_DISP_PAN))) {
         /* copy the back buffer to the screen; the back buffers keep turning */

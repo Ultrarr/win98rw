@@ -112,6 +112,8 @@ window procedure, which restores its surfaces as on Windows.
   (VGA status register 3DAh, bit 3; `DDFLIP_NOVSYNC` skips the wait).
   Without 4F07h (mode 13h, some BIOSes) the back buffers are in system
   memory and `Flip` copies. A chain is all video or all system memory.
+  A chain has up to 31 back buffers (GTA asks for 7) as far as memory
+  goes.
 - Offscreen surfaces go to video memory when there is room (a first-fit
   heap in the video memory after the visible page, reset on every mode
   change) or system memory otherwise; `DDSCAPS_SYSTEMMEMORY` and

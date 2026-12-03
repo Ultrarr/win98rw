@@ -2198,7 +2198,8 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
         c++;
     /* the program: app, or the first (maybe quoted) word of cmd */
     u32 n = 0;
-    if (*c == '"') {
+    int quoted = *c == '"';
+    if (quoted) {
         for (c++; *c && *c != '"'; c++)
             if (n < MAX_PATH - 1) name[n++] = *c;
         if (*c) c++;
@@ -2233,7 +2234,32 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
     DWORD code = 0;
     int ok = 0;
     struct proc *child = NULL;
-    if (!find_program(path, name)) {
+    int found = find_program(path, name);
+    /* An unquoted name with blanks ("C:\GAMES\GRAND THEFT AUTO.EXE /X"):
+     * as in Windows, the first word, then the first two, and so on, until
+     * one names a program; the rest is the command tail */
+    while (!found && !quoted && !(app && *app) && *c) {
+        u32 at = strlen(name);
+        const char *w = c;
+        while (*w && *w != ' ' && *w != '\t')
+            w++;
+        if (at + 1 + (u32)(w - c) >= MAX_PATH)
+            break;
+        name[at++] = ' ';
+        memcpy(name + at, c, (u32)(w - c));
+        name[at + (w - c)] = 0;
+        c = w;
+        while (*c == ' ' || *c == '\t')
+            c++;
+        found = find_program(path, name);
+        if (found) {
+            n = strlen(c);
+            if (n >= sizeof tail) n = sizeof tail - 1;
+            memcpy(tail, c, n);
+            tail[n] = 0;
+        }
+    }
+    if (!found) {
         SETERR(ERROR_FILE_NOT_FOUND);
     } else if (!stricmp_(ext_of(path), ".BAT")) {
         static char comspec[MAX_PATH], args[260];
@@ -2307,6 +2333,47 @@ EXPORT UINT WINAPI WinExec(LPCSTR cmd, UINT show)
     memcpy(line, cmd, n + 1);
     PROCESS_INFORMATION pi;
     if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, NULL, &pi))
+        return last_error == ERROR_FILE_NOT_FOUND ? 2 : last_error == ERROR_PATH_NOT_FOUND ? 3 : 11;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return 33;
+}
+
+/* LoadModule (the Win16 way to start a program, kept in Win32): the
+ * parameter block's command tail is a counted string (a length byte, the
+ * characters, maybe a CR). As WinExec: above 31 is success. */
+struct loadparms32 { LPSTR env; LPSTR cmdline; LPWORD show; DWORD reserved; };
+
+EXPORT DWORD WINAPI LoadModule(LPCSTR name, LPVOID block)
+{
+    const struct loadparms32 *lp = block;
+    static char line[MAX_PATH + 260];
+    u32 n = strlen(name);
+    if (n + 3 >= sizeof line) return ERROR_FILENAME_EXCED_RANGE;
+    line[0] = '"';
+    memcpy(line + 1, name, n);
+    line[++n] = '"';
+    line[++n] = 0;
+    if (lp && lp->cmdline) {
+        u32 k = (u8)lp->cmdline[0];
+        const char *t = lp->cmdline + 1;
+        while (k && (t[k - 1] == '\r' || t[k - 1] == '\n'))
+            k--;
+        if (k && n + 1 + k < sizeof line) {
+            line[n++] = ' ';
+            memcpy(line + n, t, k);
+            line[n + k] = 0;
+        }
+    }
+    STARTUPINFOA si;
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    if (lp && lp->show && lp->show[0] == 2) {
+        si.dwFlags = STARTF_USESHOWWINDOW;
+        si.wShowWindow = lp->show[1];
+    }
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, lp ? lp->env : NULL, NULL, &si, &pi))
         return last_error == ERROR_FILE_NOT_FOUND ? 2 : last_error == ERROR_PATH_NOT_FOUND ? 3 : 11;
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);

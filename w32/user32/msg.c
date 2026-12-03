@@ -508,19 +508,111 @@ static void alt_tab(int back)
         activate(t, 0);
 }
 
+/* The kernel's keyboard state (vendor API 412h, kernel/input.c): which
+ * keys are down, as DirectInput key codes (the scan code, 80h after E0h).
+ * The BIOS only says that a key was typed, so a key goes up (WM_KEYUP)
+ * when the kernel sees it released: games that move while an arrow is
+ * held (GTA) need the time between down and up. Without the kernel's
+ * queue the up follows the down at once, as before. */
+static struct { u32 off; u16 sel; } __attribute__((packed)) kv;
+static int kv_state;                /* 0 not looked, 1 have it, -1 none */
+
+static int kernel_keys(u8 keys[32])
+{
+    if (!kv_state) {
+        u32 eax = 0x168A, edi = 0;
+        u16 es = 0;
+        __asm__ volatile("push %%es\n\t"
+                         "int $0x2f\n\t"
+                         "movw %%es, %w1\n\t"
+                         "pop %%es"
+                         : "+a"(eax), "=r"(es), "+D"(edi)
+                         : "S"("W98RW")
+                         : "memory", "cc");
+        kv_state = (eax & 0xFF) || !es ? -1 : 1;
+        kv.sel = es;
+        kv.off = edi;
+    }
+    if (kv_state < 0)
+        return 0;
+    u8 buf[52];
+    u32 a = 0x412, b = 0, c = 0, d = 0, s = (u32)buf;
+    __asm__ volatile("lcall *%[ep]" : "+a"(a), "+b"(b), "+c"(c), "+d"(d), "+S"(s)
+                     : [ep] "m"(kv) : "memory", "cc", "edi");
+    if (a) {
+        kv_state = -1;
+        return 0;
+    }
+    memcpy(keys, buf, 32);
+    return 1;
+}
+
+/* the keys we said went down and not yet up, by DirectInput key code:
+ * the message's virtual key, 0 for none */
+static struct { u16 vk; u8 sys; LPARAM lp; } held[256];
+static u8 mods;                     /* BIOS shift flags last seen: 1-2 Shift, 4 Ctrl, 8 Alt */
+static int nheld;                   /* how many keys other than Shift, Ctrl, Alt are held */
+#define IS_MOD(dik) ((dik) == 0x2A || (dik) == 0x36 || (dik) == 0x1D || (dik) == 0x38)
+
+static void key_up(int dik)
+{
+    if (!held[dik].vk)
+        return;
+    struct wnd *t = key_target();
+    post(t ? t->h : NULL, held[dik].sys ? WM_SYSKEYUP : WM_KEYUP, held[dik].vk, held[dik].lp | 0xC0000000);
+    held[dik].vk = 0;
+    if (!IS_MOD(dik))
+        nheld--;
+}
+
+static void key_down(int dik, int vk, int sys, LPARAM lp)
+{
+    struct wnd *t = key_target();
+    if (held[dik].vk && held[dik].vk != vk)
+        key_up(dik);
+    post(t ? t->h : NULL, sys ? WM_SYSKEYDOWN : WM_KEYDOWN, (WPARAM)vk, lp | (held[dik].vk ? 0x40000000 : 0));
+    if (!held[dik].vk && !IS_MOD(dik))
+        nheld++;
+    held[dik].vk = (u16)vk;
+    held[dik].sys = (u8)sys;
+    held[dik].lp = lp;
+}
+
+/* Shift, Ctrl and Alt alone never reach the BIOS's buffer: their messages
+ * come from the BIOS's shift flags */
+static void mod_keys(u8 f)
+{
+    static const struct { u8 mask, dik, vk, sys; } m[] = {
+        { 2, 0x2A, VK_SHIFT, 0 }, { 1, 0x36, VK_SHIFT, 0 }, { 4, 0x1D, VK_CONTROL, 0 }, { 8, 0x38, VK_MENU, 1 },
+    };
+    u8 ch = (u8)((f ^ mods) & 0x0F);
+    mods = (u8)(f & 0x0F);
+    for (u32 i = 0; i < sizeof m / sizeof *m; i++) {
+        if (!(ch & m[i].mask))
+            continue;
+        int alt = (f & 8) != 0;
+        if (f & m[i].mask) {
+            if (!held[m[i].dik].vk)
+                key_down(m[i].dik, m[i].vk, m[i].sys || alt, 1 | (LPARAM)m[i].dik << 16 | (alt ? 1 << 29 : 0));
+        } else
+            key_up(m[i].dik);
+    }
+}
+
 static void kbd_poll(void)
 {
     u8 f0 = bios_flags();
     if (!(f0 & 8))
         tab_seq = 0;                    /* Alt is up: the next Alt+Tab starts over */
     kbd_shift_state(f0, 0);
+    mod_keys(f0);
     for (int n = 0; n < 16; n++) {
         struct rm r = { 0 };
         r.eax = 0x1100;
         r.flags = 0x40;
         bios(0x16, &r);
         if (r.flags & 0x40)                     /* ZF: no key */
-            return;
+            break;
         memset(&r, 0, sizeof r);
         r.eax = 0x1000;
         bios(0x16, &r);
@@ -545,13 +637,18 @@ static void kbd_poll(void)
             continue;
         }
         char_of[rs] = ch;
-        struct wnd *t = key_target();
         LPARAM lp = 1 | (LPARAM)rs << 16 | (ext ? 1 << 24 : 0) | (alt ? 1 << 29 : 0);
-        HWND th = t ? t->h : NULL;
         int sys = (alt && vk != VK_RETURN) || vk == VK_F10;    /* F10 is a system key, as in Windows */
-        post(th, sys ? WM_SYSKEYDOWN : WM_KEYDOWN, (WPARAM)vk, lp);
-        post(th, sys ? WM_SYSKEYUP : WM_KEYUP, (WPARAM)vk, lp | 0xC0000000);
+        key_down((rs & 0x7F) | (ext ? 0x80 : 0), vk, sys, lp);
     }
+    /* up: what the kernel no longer sees down (without it, at once) */
+    if (!nheld)
+        return;
+    u8 k[32];
+    int have = kernel_keys(k);
+    for (int i = 0; i < 256 && nheld; i++)
+        if (held[i].vk && !IS_MOD(i) && (!have || !(k[i >> 3] & 1 << (i & 7))))
+            key_up(i);
 }
 
 EXPORT BOOL WINAPI TranslateMessage(const MSG *m)

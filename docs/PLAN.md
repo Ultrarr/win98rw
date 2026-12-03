@@ -279,6 +279,9 @@ Left:
   a write through a null pointer changes the interrupt table instead of
   faulting. Protecting page 0 means switching its protection at every
   change between the program and V86 mode.
+- GTA (Windows) on a Windows 98 version number needs SciTech WinDirect:
+  `UTRegister` and a 16-bit DLL on the Win16 USER and GDI (with GDI's
+  Death/Resurrection). Neither exists yet ([TESTING.md](TESTING.md#gta-windows-version)).
 - In VM 1 `SB16.VXD` takes the program for Windows (the system VM) and
   keeps the IRQ to itself: DOS games with the sound VxD must be run in a
   DOS window.

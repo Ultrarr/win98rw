@@ -294,9 +294,9 @@ static HRESULT WINAPI dd_CreateSurface(void *This, void *desc, void **out, IUnkn
     struct surface *s;
     HRESULT hr = surf_create(dd, ddver_number(ver), &d2, &s);
     if (FAILED(hr)) {
-        TRACE("CreateSurface %ux%u flags %x caps %x/%x pixel format %x %u bits: error %x\n", d2.dwWidth, d2.dwHeight,
-              d2.dwFlags, d2.ddsCaps.dwCaps, d2.ddsCaps.dwCaps2, d2.ddpfPixelFormat.dwFlags,
-              d2.ddpfPixelFormat.dwRGBBitCount, hr);
+        TRACE("CreateSurface %ux%u flags %x caps %x/%x back buffers %u pixel format %x %u bits: error %x\n",
+              d2.dwWidth, d2.dwHeight, d2.dwFlags, d2.ddsCaps.dwCaps, d2.ddsCaps.dwCaps2, d2.dwBackBufferCount,
+              d2.ddpfPixelFormat.dwFlags, d2.ddpfPixelFormat.dwRGBBitCount, hr);
         return hr;
     }
     *out = surf_iface(s, surf_slot_of_ddver(ddver_number(ver)));

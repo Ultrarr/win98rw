@@ -419,8 +419,10 @@ EXPORT VOID WINAPI W98RW_ProcessEnd(DWORD pid)
     for (u32 i = 0; i < 4; i++)
         if (maps[i].pid == pid)
             maps[i].h = NULL;
-    extern void timers_process_end(DWORD pid), sound_process_end(DWORD pid), ext_process_end(DWORD pid);
+    extern void timers_process_end(DWORD pid), sound_process_end(DWORD pid), ext_process_end(DWORD pid),
+        cbq_process_end(DWORD pid);
     ext_process_end(pid);
+    cbq_process_end(pid);
     wavein_process_end(pid);
     timers_process_end(pid);
     sound_process_end(pid);
