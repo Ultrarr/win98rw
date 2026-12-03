@@ -847,10 +847,21 @@ EXPORT vfn CDECL _onexit(vfn f)
 
 EXPORT int CDECL atexit(vfn f) { return _onexit(f) ? 0 : -1; }
 
+/* a DLL's own exit list (its CRT made it with malloc and runs it when the
+ * DLL is detached): f is appended to [*begin, *end), not to the
+ * program's list, which runs after the DLL may be gone */
 EXPORT vfn CDECL __dllonexit(vfn f, vfn **begin, vfn **end)
 {
-    (void)begin; (void)end;
-    return _onexit(f);
+    if (!begin || !end)
+        return NULL;
+    size_t n = *begin && *end > *begin ? (size_t)(*end - *begin) : 0;
+    vfn *t = realloc(*begin, (n + 1) * sizeof *t);
+    if (!t)
+        return NULL;
+    t[n] = f;
+    *begin = t;
+    *end = t + n + 1;
+    return f;
 }
 
 static void run_atexit(void)

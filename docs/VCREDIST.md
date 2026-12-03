@@ -78,7 +78,7 @@ Tried on a Pentium MMX with 64 MiB (QEMU), from a fresh system disk:
 |---|---|
 | `MSI20\INSTMSIA.EXE` | Installs. Windows Installer 2.0 (`MSI.DLL`, `MSIEXEC.EXE`, `MSIHND.DLL`, `CABINET.DLL`, `RICHED20.DLL`, `USP10.DLL`, `SHFOLDER.DLL` and the rest) lands in `C:\WINDOWS\SYSTEM`; it creates the shell folders (`Application Data`, `Start Menu`, ...) in `C:\WINDOWS`. |
 | `VC2005R\VCREDIST.EXE` | Installs. `MSVCR80.DLL`, `MSVCP80.DLL`, `MSVCM80.DLL`, `ATL80.DLL`, `MFC80*.DLL` in the system folder and in `WinSxS`. |
-| `VC6\VC6RED.EXE` | Unpacks; the inner `VCREDIST.EXE` goes the Windows 98 way (`ADVPACK.DLL` -> `W95INF32.DLL` -> flat thunk -> `W95INF16.DLL` -> SETUPX): it copies its ten files to `C:\WINDOWS\SYSTEM` and writes its `RunOnce` entries, then stops at "Error registering the OCX ...\atl.dll": `ATL.DLL` registers its type library, and win98rw's `OLEAUT32.DLL` has no type libraries yet. |
+| `VC6\VC6RED.EXE` | Installs. The inner `VCREDIST.EXE` goes the Windows 98 way (`ADVPACK.DLL` -> `W95INF32.DLL` -> flat thunk -> `W95INF16.DLL` -> SETUPX): it copies its ten files to `C:\WINDOWS\SYSTEM`, registers `ATL.DLL` (its type library) and `MFC42.DLL`, writes its `RunOnce` entries and asks to restart. `50COMUPD.EXE` finds no `COMCTL32.DLL` in the system folder and changes nothing (ours in `C:\WINDOWS` stays). After the restart the shell runs the five `regsvr32 /s` entries, which all succeed ([REGSVR32.md](REGSVR32.md)). |
 
 What the installers needed from win98rw: Windows Installer's own imports
 (`RPCRT4.DLL`, `IMM32.DLL`, `NTDLL.DLL`, security and service calls of

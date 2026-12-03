@@ -7,7 +7,8 @@
  * (DIRECTX.INF): DirectDraw, DirectSound, DirectPlay and DirectPlay 8 by
  * CLSID, the DirectX version in the registry, in DSETUP.DLL and in the
  * DLLs' version resources; the WebBrowser control (SHDOCVW.DLL) embedded
- * in place as Winamp's Minibrowser does it; structured storage. Prints "COMTEST: PASS"; the exit code is the number of
+ * in place as Winamp's Minibrowser does it; structured storage; type
+ * libraries. Prints "COMTEST: PASS"; the exit code is the number of
  * the failed check. /T also sends the result line to the QEMU debug
  * console.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -570,6 +571,224 @@ static void storage(void)
     IStream_Release(st);
 }
 
+/* 28: type libraries (OLEAUT32): a small MSFT library made here, with a
+ * dual dispinterface, an interface without [oleautomation] and a coclass,
+ * loaded, read, registered (the TypeLib and Interface keys), found again
+ * through the registry and unregistered */
+static BYTE tlb[1024];
+static void p32(int off, DWORD v) { memcpy(tlb + off, &v, 4); }
+
+static const GUID tl_lib = { 0x7E1A0001, 0x1111, 0x2222, { 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0x01 } };
+static const GUID tl_dual = { 0x7E1A0002, 0x1111, 0x2222, { 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0x02 } };
+static const GUID tl_plain = { 0x7E1A0003, 0x1111, 0x2222, { 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0x03 } };
+static const GUID tl_class = { 0x7E1A0004, 0x1111, 0x2222, { 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0x04 } };
+
+static int make_tlb(void)
+{
+    /* header 54h, 3 type offsets, 15 segment entries, then the type infos
+     * (3 x 64h), the GUIDs (4 x 24), the names, the strings */
+    const int types = 3, seg = 0x54 + 4 * types, ti = seg + 15 * 16, gt = ti + 3 * 0x64, nt = gt + 4 * 24;
+    static const char *names[] = { "TlTestLib", "ITlDual", "ITlPlain", "TlClass" };
+    int no[4], n = nt;
+    memset(tlb, 0, sizeof tlb);
+    for (int i = 0; i < 4; i++) {
+        int len = (int)strlen(names[i]);
+        no[i] = n - nt;
+        p32(n, (DWORD)-1);
+        p32(n + 4, (DWORD)-1);
+        tlb[n + 8] = (BYTE)len;
+        memcpy(tlb + n + 12, names[i], len);
+        n += (12 + len + 3) & ~3;
+    }
+    int st = n;
+    static const char doc[] = "Test Type Library";
+    tlb[n] = sizeof doc - 1;
+    memcpy(tlb + n + 2, doc, sizeof doc - 1);
+    n += (2 + sizeof doc - 1 + 3) & ~3;
+    memcpy(tlb, "MSFT", 4);
+    p32(0x04, 0x00010002);
+    p32(0x08, 0);                       /* the library's GUID */
+    p32(0x0C, 0);                       /* lcid */
+    p32(0x14, SYS_WIN32);
+    p32(0x18, 1 | 2 << 16);             /* 1.2 */
+    p32(0x1C, LIBFLAG_FHASDISKIMAGE);
+    p32(0x20, types);
+    p32(0x24, 0);                       /* doc string */
+    p32(0x2C, 77);                      /* help context */
+    p32(0x38, (DWORD)no[0]);
+    p32(0x3C, (DWORD)-1);
+    p32(0x40, (DWORD)-1);
+    p32(0x4C, (DWORD)-1);
+    for (int i = 0; i < 15; i++) {
+        int o = seg + 16 * i;
+        p32(o, (DWORD)-1);
+        p32(o + 4, 0);
+        p32(o + 8, (DWORD)-1);
+        p32(o + 12, 0x0F);
+    }
+    p32(seg + 0 * 16, ti), p32(seg + 0 * 16 + 4, 3 * 0x64);
+    p32(seg + 5 * 16, gt), p32(seg + 5 * 16 + 4, 4 * 24);
+    p32(seg + 7 * 16, nt), p32(seg + 7 * 16 + 4, st - nt);
+    p32(seg + 8 * 16, st), p32(seg + 8 * 16 + 4, n - st);
+    const GUID *g[4] = { &tl_lib, &tl_dual, &tl_plain, &tl_class };
+    for (int i = 0; i < 4; i++) {
+        memcpy(tlb + gt + 24 * i, g[i], 16);
+        p32(gt + 24 * i + 16, (DWORD)-1);
+        p32(gt + 24 * i + 20, (DWORD)-1);
+    }
+    static const struct { int kind, flags; } t[3] = {
+        { TKIND_DISPATCH, TYPEFLAG_FDUAL | TYPEFLAG_FDISPATCHABLE | TYPEFLAG_FOLEAUTOMATION },
+        { TKIND_INTERFACE, 0 },
+        { TKIND_COCLASS, TYPEFLAG_FCANCREATE },
+    };
+    for (int i = 0; i < 3; i++) {
+        int o = ti + 0x64 * i;
+        p32(0x54 + 4 * i, (DWORD)(0x64 * i));
+        p32(o + 0x00, (DWORD)t[i].kind);
+        p32(o + 0x18, (DWORD)(i == 0 ? 3 | 1 << 16 : 0));   /* 3 functions, 1 variable */
+        p32(o + 0x2C, (DWORD)(24 * (i + 1)));
+        p32(o + 0x30, (DWORD)t[i].flags);
+        p32(o + 0x34, (DWORD)no[i + 1]);
+        p32(o + 0x38, 1);
+        p32(o + 0x3C, (DWORD)-1);
+        p32(o + 0x4C, (DWORD)(i == 0 ? 1 | 28 << 16 : 0));  /* 1 implemented, vtable 28 bytes */
+        p32(o + 0x50, 4);
+    }
+    return n;
+}
+
+static int reg_text(const char *key, const char *value, char *out, int cap)
+{
+    HKEY k;
+    DWORD n = (DWORD)cap, type = 0;
+    out[0] = 0;
+    if (RegOpenKeyExA(HKEY_CLASSES_ROOT, key, 0, KEY_READ, &k))
+        return 0;
+    LONG r = RegQueryValueExA(k, value, NULL, &type, (BYTE *)out, &n);
+    RegCloseKey(k);
+    return !r && type == REG_SZ;
+}
+
+static int reg_has(const char *key)
+{
+    HKEY k;
+    if (RegOpenKeyExA(HKEY_CLASSES_ROOT, key, 0, KEY_READ, &k))
+        return 0;
+    RegCloseKey(k);
+    return 1;
+}
+
+static int wieq(const WCHAR *a, const WCHAR *b)
+{
+    for (;; a++, b++) {
+        WCHAR x = *a >= 'a' && *a <= 'z' ? *a - 32 : *a, y = *b >= 'a' && *b <= 'z' ? *b - 32 : *b;
+        if (x != y)
+            return 0;
+        if (!x)
+            return 1;
+    }
+}
+
+static void typelibs(void)
+{
+    static const char path[] = "C:\\COMTL.TLB";
+    static const WCHAR wpath[] = L"C:\\COMTL.TLB";
+    static const char lib[] = "TypeLib\\{7E1A0001-1111-2222-3344-556677889901}";
+    static const char dual[] = "Interface\\{7E1A0002-1111-2222-3344-556677889902}";
+    char v[MAX_PATH], key[160];
+    ITypeLib *tl = NULL, *tl2 = NULL;
+    ITypeInfo *ti = NULL;
+    HRESULT hr;
+
+    hr = LoadTypeLib(L"C:\\NOSUCH.TLB", &tl);
+    CHECK(28, hr == TYPE_E_CANTLOADLIBRARY && !tl, "LoadTypeLib of a missing file", hr);
+    int len = make_tlb();
+    HANDLE f = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    DWORD w = 0;
+    CHECK(28, f != INVALID_HANDLE_VALUE && WriteFile(f, tlb, (DWORD)len, &w, NULL) && w == (DWORD)len, "write COMTL.TLB",
+          GetLastError());
+    CloseHandle(f);
+
+    hr = LoadTypeLibEx(wpath, REGKIND_NONE, &tl);
+    CHECK(28, hr == S_OK && tl, "LoadTypeLibEx", hr);
+    CHECK(28, ITypeLib_GetTypeInfoCount(tl) == 3, "GetTypeInfoCount", ITypeLib_GetTypeInfoCount(tl));
+    TLIBATTR *la = NULL;
+    hr = ITypeLib_GetLibAttr(tl, &la);
+    CHECK(28, hr == S_OK && IsEqualGUID(&la->guid, &tl_lib) && la->wMajorVerNum == 1 && la->wMinorVerNum == 2 &&
+                  la->syskind == SYS_WIN32 && la->wLibFlags == LIBFLAG_FHASDISKIMAGE,
+          "GetLibAttr", hr);
+    ITypeLib_ReleaseTLibAttr(tl, la);
+    BSTR name = NULL, doc = NULL;
+    DWORD ctx = 0;
+    hr = ITypeLib_GetDocumentation(tl, -1, &name, &doc, &ctx, NULL);
+    CHECK(28, hr == S_OK && name && !wcscmp(name, L"TlTestLib") && doc && !wcscmp(doc, L"Test Type Library") && ctx == 77,
+          "GetDocumentation of the library", hr);
+    SysFreeString(name);
+    SysFreeString(doc);
+    TYPEKIND kind = 0;
+    hr = ITypeLib_GetTypeInfoType(tl, 2, &kind);
+    CHECK(28, hr == S_OK && kind == TKIND_COCLASS, "GetTypeInfoType", kind);
+    hr = ITypeLib_GetTypeInfoOfGuid(tl, &tl_dual, &ti);
+    CHECK(28, hr == S_OK && ti, "GetTypeInfoOfGuid", hr);
+    TYPEATTR *ta = NULL;
+    hr = ITypeInfo_GetTypeAttr(ti, &ta);
+    CHECK(28, hr == S_OK && IsEqualGUID(&ta->guid, &tl_dual) && ta->typekind == TKIND_DISPATCH && ta->cFuncs == 3 &&
+                  ta->cVars == 1 && ta->cImplTypes == 1 && ta->cbSizeVft == 28 && (ta->wTypeFlags & TYPEFLAG_FDUAL),
+          "GetTypeAttr", hr);
+    ITypeInfo_ReleaseTypeAttr(ti, ta);
+    name = NULL;
+    hr = ITypeInfo_GetDocumentation(ti, MEMBERID_NIL, &name, NULL, NULL, NULL);
+    CHECK(28, hr == S_OK && name && !wcscmp(name, L"ITlDual"), "ITypeInfo GetDocumentation", hr);
+    SysFreeString(name);
+    hr = ITypeInfo_GetContainingTypeLib(ti, &tl2, NULL);
+    CHECK(28, hr == S_OK && tl2 == tl, "GetContainingTypeLib", hr);
+    ITypeLib_Release(tl2);
+    ITypeInfo_Release(ti);
+    hr = ITypeLib_GetTypeInfoOfGuid(tl, &CLSID_ComTest, &ti);
+    CHECK(28, hr == TYPE_E_ELEMENTNOTFOUND, "GetTypeInfoOfGuid of another GUID", hr);
+
+    /* RegisterTypeLib: the library's keys, the dual interface only */
+    hr = RegisterTypeLib(tl, (LPOLESTR)wpath, NULL);
+    CHECK(28, hr == S_OK, "RegisterTypeLib", hr);
+    ITypeLib_Release(tl);
+    snprintf(key, sizeof key, "%s\\1.2", lib);
+    CHECK(28, reg_text(key, NULL, v, sizeof v) && !strcmp(v, "Test Type Library"), "TypeLib key", 0);
+    snprintf(key, sizeof key, "%s\\1.2\\0\\win32", lib);
+    CHECK(28, reg_text(key, NULL, v, sizeof v) && !_stricmp(v, path), "win32 path", 0);
+    snprintf(key, sizeof key, "%s\\1.2\\FLAGS", lib);
+    CHECK(28, reg_text(key, NULL, v, sizeof v) && !strcmp(v, "8"), "FLAGS", 0);
+    snprintf(key, sizeof key, "%s\\1.2\\HELPDIR", lib);
+    CHECK(28, reg_has(key), "HELPDIR", 0);
+    CHECK(28, reg_text(dual, NULL, v, sizeof v) && !strcmp(v, "ITlDual"), "Interface key", 0);
+    snprintf(key, sizeof key, "%s\\ProxyStubClsid32", dual);
+    CHECK(28, reg_text(key, NULL, v, sizeof v) && !strcmp(v, "{00020424-0000-0000-C000-000000000046}"),
+          "ProxyStubClsid32", 0);
+    snprintf(key, sizeof key, "%s\\TypeLib", dual);
+    CHECK(28, reg_text(key, NULL, v, sizeof v) && !strcmp(v, "{7E1A0001-1111-2222-3344-556677889901}") &&
+                  reg_text(key, "Version", v, sizeof v) && !strcmp(v, "1.2"),
+          "Interface TypeLib", 0);
+    CHECK(28, !reg_has("Interface\\{7E1A0003-1111-2222-3344-556677889903}"), "plain interface not registered", 0);
+    CHECK(28, !reg_has("Interface\\{7E1A0004-1111-2222-3344-556677889904}"), "coclass not registered", 0);
+
+    /* through the registry: a lower minor version and another language */
+    BSTR p = NULL;
+    hr = QueryPathOfRegTypeLib(&tl_lib, 1, 0, 0x409, &p);
+    CHECK(28, hr == S_OK && p && wieq(p, wpath), "QueryPathOfRegTypeLib", hr);
+    SysFreeString(p);
+    hr = QueryPathOfRegTypeLib(&tl_lib, 1, 3, 0, &p);
+    CHECK(28, hr == TYPE_E_LIBNOTREGISTERED, "QueryPathOfRegTypeLib of a newer version", hr);
+    hr = LoadRegTypeLib(&tl_lib, 1, 2, 0, &tl);
+    CHECK(28, hr == S_OK && tl, "LoadRegTypeLib", hr);
+    ITypeLib_Release(tl);
+
+    hr = UnRegisterTypeLib(&tl_lib, 1, 2, 0, SYS_WIN32);
+    CHECK(28, hr == S_OK, "UnRegisterTypeLib", hr);
+    CHECK(28, !reg_has(lib) && !reg_has(dual), "keys removed", 0);
+    hr = LoadRegTypeLib(&tl_lib, 1, 2, 0, &tl);
+    CHECK(28, hr == TYPE_E_LIBNOTREGISTERED, "LoadRegTypeLib after UnRegisterTypeLib", hr);
+    DeleteFileA(path);
+}
+
 int main(int argc, char **argv)
 {
     for (int i = 1; i < argc; i++)
@@ -754,6 +973,7 @@ int main(int argc, char **argv)
     browser();
 
     storage();
+    typelibs();
 
     const char *ok = "COMTEST: PASS\r\n";
     fputs(ok, stdout);

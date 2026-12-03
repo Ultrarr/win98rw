@@ -36,4 +36,9 @@ VariantChangeTypeEx @147
 LoadTypeLib @161
 LoadRegTypeLib @162
 RegisterTypeLib @163
+QueryPathOfRegTypeLib @164
+LoadTypeLibEx @183
+UnRegisterTypeLib @186
 OleCreatePropertyFrame @417
+DllRegisterServer @320 PRIVATE
+DllUnregisterServer @321 PRIVATE

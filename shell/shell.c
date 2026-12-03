@@ -1164,6 +1164,94 @@ static void run_dialog(void)
     SetFocus(run_edit);
 }
 
+/* ---- Run and RunOnce ---------------------------------------------------- */
+
+/* The registry's start-up programs (docs/REGSVR32.md): HKLM RunOnce before the
+ * desktop, each entry deleted and then run to its end, in turn (installers
+ * finish there, e.g. "regsvr32 /s x.dll" after a restart); then HKLM Run,
+ * HKCU Run and HKCU RunOnce (deleted) started without waiting. An entry
+ * whose name starts with '!' is deleted only after it has run. ADVAPI32 is
+ * loaded here only, so the shell still imports nothing but KERNEL32, USER32
+ * and GDI32. */
+typedef LONG (WINAPI *RegOpenKeyExA_t)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY);
+typedef LONG (WINAPI *RegEnumValueA_t)(HKEY, DWORD, LPSTR, LPDWORD, LPDWORD, LPDWORD, LPBYTE, LPDWORD);
+typedef LONG (WINAPI *RegDeleteValueA_t)(HKEY, LPCSTR);
+typedef LONG (WINAPI *RegCloseKey_t)(HKEY);
+static RegOpenKeyExA_t pRegOpenKeyExA;
+static RegEnumValueA_t pRegEnumValueA;
+static RegDeleteValueA_t pRegDeleteValueA;
+static RegCloseKey_t pRegCloseKey;
+
+static const char run_key[] = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+static const char runonce_key[] = "Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce";
+
+static void run_one(char *line, int wait)
+{
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    static char dir[MAX_PATH];
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    prog_dir(line, dir, sizeof dir);
+    if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, dir[0] ? dir : NULL, &si, &pi)) {
+        OutputDebugStringA("shell: cannot run ");
+        OutputDebugStringA(line);
+        OutputDebugStringA("\n");
+        return;
+    }
+    if (wait) WaitForSingleObject(pi.hProcess, INFINITE);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+}
+
+static void run_key_values(HKEY root, const char *sub, int once, int wait)
+{
+    HKEY k;
+    if (!pRegOpenKeyExA || pRegOpenKeyExA(root, sub, 0, KEY_ALL_ACCESS, &k)) return;
+    static char name[256], data[MAX_PATH * 2], line[MAX_PATH * 2];
+    /* RunOnce: the first value each time, since each one is deleted; a
+     * value that cannot be deleted ends the loop */
+    for (DWORD i = 0; i < 256; i++) {
+        DWORD nn = sizeof name, dn = sizeof data - 1, type = 0;
+        if (pRegEnumValueA(k, once ? 0 : i, name, &nn, NULL, &type, (BYTE *)data, &dn)) break;
+        data[dn < sizeof data ? dn : sizeof data - 1] = 0;
+        if (once && name[0] != '!' && pRegDeleteValueA(k, name)) break;
+        if (type == REG_EXPAND_SZ) {
+            if (!ExpandEnvironmentStringsA(data, line, sizeof line)) line[0] = 0;
+        } else if (type == REG_SZ) {
+            scpy(line, data, sizeof line);
+        } else {
+            line[0] = 0;
+        }
+        if (line[0]) run_one(line, wait);
+        if (once && name[0] == '!' && pRegDeleteValueA(k, name)) break;
+    }
+    pRegCloseKey(k);
+}
+
+static void run_registry(int before_desktop)
+{
+    if (!pRegOpenKeyExA) {
+        HMODULE a = LoadLibraryA("ADVAPI32.DLL");
+        if (!a) return;
+        pRegOpenKeyExA = (RegOpenKeyExA_t)(void *)GetProcAddress(a, "RegOpenKeyExA");
+        pRegEnumValueA = (RegEnumValueA_t)(void *)GetProcAddress(a, "RegEnumValueA");
+        pRegDeleteValueA = (RegDeleteValueA_t)(void *)GetProcAddress(a, "RegDeleteValueA");
+        pRegCloseKey = (RegCloseKey_t)(void *)GetProcAddress(a, "RegCloseKey");
+        if (!pRegOpenKeyExA || !pRegEnumValueA || !pRegDeleteValueA || !pRegCloseKey) {
+            pRegOpenKeyExA = NULL;
+            return;
+        }
+    }
+    if (before_desktop) {
+        run_key_values(HKEY_LOCAL_MACHINE, runonce_key, 1, 1);
+        return;
+    }
+    run_key_values(HKEY_LOCAL_MACHINE, run_key, 0, 0);
+    run_key_values(HKEY_CURRENT_USER, run_key, 0, 0);
+    run_key_values(HKEY_CURRENT_USER, runonce_key, 1, 0);
+}
+
 /* ---- startup ------------------------------------------------------------ */
 
 static ATOM reg(const char *name, WNDPROC proc, UINT style, int bg)
@@ -1189,6 +1277,7 @@ void __stdcall start(void)
     if (FindWindowA("Shell_TrayWnd", SHELL_TITLE)) ExitProcess(1);   /* one shell only */
     langid = GetUserDefaultLangID();
     load_ini();
+    if (!testmode) run_registry(1);
     start_label = shell_str("Start", IDS_START, "Start");
 
     scr_w = GetSystemMetrics(SM_CXSCREEN);
@@ -1235,7 +1324,9 @@ void __stdcall start(void)
 
     if (testmode) SetTimer(bar, TIMER_TEST, 300, NULL);
 
-    /* Programs listed in [Startup] run once the desktop is up */
+    /* The registry's Run entries and the programs listed in [Startup] run
+     * once the desktop is up */
+    if (!testmode) run_registry(0);
     int i = testmode ? -1 : ini_section("Startup");
     for (; i >= 0 && i < nlines && lines[i][0] != '['; i++) {
         char *v = ini_value(lines[i]);
