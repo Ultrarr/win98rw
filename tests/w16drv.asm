@@ -4,7 +4,9 @@
 ; constants such as __A000H, prologue patching, LibMain) and the calls
 ; between 32-bit and 16-bit code. Its Control (ordinal 7) answers the
 ; DirectDraw escapes as a display driver with a HAL does
-; (docs/cleanroom/ddhal.md): the 32-bit half is W16THAL.DLL.
+; (docs/cleanroom/ddhal.md): the 32-bit half is W16THAL.DLL. It is also
+; the 16-bit half of a flat thunk (THK_THUNKDATA16, two targets) that
+; W16TEST.EXE connects with ThunkConnect32 (docs/cleanroom/win16-thunks.md).
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
         cpu     386
@@ -49,6 +51,8 @@ resnames:
         dw      2
         db      7, 'CONTROL'
         dw      7
+        db      15, 'THK_THUNKDATA16'
+        dw      8
         db      0
 
 modref: dw      kernel_name - impnames
@@ -74,6 +78,9 @@ enttab: db      7, 0FFh
         dw      proftest
         db      3, 0CDh, 3Fh, 1
         dw      control
+        db      1, 2                    ; fixed bundle in the data segment
+        db      1
+        dw      thk16
         db      0
 enttab_end:
 
@@ -98,11 +105,46 @@ enttab_end:
 
 ; LibMain: DS = our data, DI = instance, CX = heap size
 libmain:
+        mov     word [thk16 + 8], ttable        ; the thunk targets, as the
+        mov     [thk16 + 10], ds                ; thunk compiler's fixups would
+        mov     word [ttable], t_sub
+        mov     [ttable + 2], cs
+        mov     word [ttable + 4], t_strlen
+        mov     [ttable + 6], cs
         mov     word [inited], 1234h
         mov     [hinst], di
         mov     [heapsz], cx
         mov     ax, 1
         retf
+
+; flat thunk target 0: WORD FAR PASCAL Sub(WORD a, WORD b): a - b
+t_sub:  push    bp
+        mov     bp, sp
+        mov     ax, [bp + 8]
+        sub     ax, [bp + 6]
+        xor     dx, dx
+        pop     bp
+        retf    4
+
+; flat thunk target 1: WORD FAR PASCAL StrLen(LPCSTR s), 1000h + length,
+; and the string's first character made upper case
+t_strlen:
+        push    bp
+        mov     bp, sp
+        push    di
+        les     di, [bp + 6]
+        and     byte [es:di], 0DFh
+        xor     ax, ax
+.next:  cmp     byte [es:di], 0
+        je      .end
+        inc     ax
+        inc     di
+        jmp     .next
+.end:   add     ax, 1000h
+        xor     dx, dx
+        pop     di
+        pop     bp
+        retf    4
 
 ; DWORD FAR PASCAL Test1(WORD a, DWORD b): b + a
 test1:  prologue
@@ -356,6 +398,10 @@ s_file: db      'W16TEST.INI', 0
 s_hal:  db      'W16THAL.DLL', 0
 s_entry: db     'DriverInit', 0
         align   4
+thk16:  db      'LS01'                  ; ThunkDataLS16: magic, checksum,
+        dd      13572468h               ; target table, first-time flag
+        dd      0, 0
+ttable: dd      0, 0
 setinfo: dd     0
 shared: times 8 dd 0                    ; the 32-bit DLL writes its functions here
 ddcb:   dd      48, 2                   ; DDHAL_DDCALLBACKS: CreateSurface is 32-bit

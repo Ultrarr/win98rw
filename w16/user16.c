@@ -538,6 +538,156 @@ static u32 SystemParametersInfo16(struct w16frame *f)
 
 u32 LoadString16(struct w16frame *f);       /* kernel16.c */
 
+/* ------------------------------------------------------------ strings */
+
+/* wsprintf's formatting with 16-bit arguments read from ap: %[-][#][0]
+ * [width][.precision][l]type, types c d i u x X s (s: a far pointer),
+ * l for 32-bit numbers; at most 1024 characters (Windows 3.1 SDK) */
+static int fmt16(char *out, const char *f, const u8 *ap)
+{
+    char *o = out, *end = out + 1024;
+    while (*f && o < end) {
+        if (*f != '%') {
+            *o++ = *f++;
+            continue;
+        }
+        f++;
+        int left = 0, alt = 0, zero = 0, width = 0, prec = -1, lng = 0;
+        for (;; f++) {
+            if (*f == '-') left = 1;
+            else if (*f == '#') alt = 1;
+            else if (*f == '0') zero = 1;
+            else break;
+        }
+        while (*f >= '0' && *f <= '9')
+            width = width * 10 + *f++ - '0';
+        if (*f == '.') {
+            prec = 0;
+            for (f++; *f >= '0' && *f <= '9'; f++)
+                prec = prec * 10 + *f - '0';
+        }
+        if (*f == 'l' || *f == 'L') {
+            lng = 1;
+            f++;
+        }
+        char buf[16], *b = buf + sizeof buf;
+        const char *str = 0;
+        int n = 0, neg = 0;
+        char t = *f ? *f++ : 0;
+        switch (t) {
+        case 'c':
+            buf[0] = (char)*(const u16 *)ap;
+            ap += 2;
+            str = buf;
+            n = 1;
+            break;
+        case 's': {
+            const char *q = w16_lin(*(const u32 *)ap);
+            ap += 4;
+            str = q ? q : "(null)";
+            while (str[n] && (prec < 0 || n < prec))
+                n++;
+            break;
+        }
+        case 'd': case 'i': case 'u': case 'x': case 'X': {
+            u32 v;
+            if (lng) {
+                v = *(const u32 *)ap;
+                ap += 4;
+            } else {
+                v = *(const u16 *)ap;
+                ap += 2;
+                if (t == 'd' || t == 'i')
+                    v = (u32)(s32)(s16)v;
+            }
+            if ((t == 'd' || t == 'i') && (s32)v < 0) {
+                neg = 1;
+                v = (u32)-(s32)v;
+            }
+            u32 base = t == 'x' || t == 'X' ? 16 : 10;
+            const char *dig = t == 'X' ? "0123456789ABCDEF" : "0123456789abcdef";
+            do {
+                *--b = dig[v % base];
+                v /= base;
+            } while (v);
+            while (prec > 0 && buf + sizeof buf - b < prec)
+                *--b = '0';
+            if (alt && base == 16) {
+                *--b = t;
+                *--b = '0';
+            }
+            if (neg)
+                *--b = '-';
+            str = b;
+            n = (int)(buf + sizeof buf - b);
+            break;
+        }
+        default:            /* "%%" and anything unknown: the character */
+            if (t)
+                *o++ = t;
+            continue;
+        }
+        int pad = width > n ? width - n : 0;
+        if (!left && zero && (t != 's' && t != 'c')) {
+            if (neg && o < end) {
+                *o++ = '-';
+                str++;
+                n--;
+            }
+            while (pad-- > 0 && o < end)
+                *o++ = '0';
+        } else if (!left)
+            while (pad-- > 0 && o < end)
+                *o++ = ' ';
+        for (int i = 0; i < n && o < end; i++)
+            *o++ = str[i];
+        while (left && pad-- > 0 && o < end)
+            *o++ = ' ';
+    }
+    *o = 0;
+    return (int)(o - out);
+}
+
+static int out16(segptr dst, const char *fmt, const u8 *ap)
+{
+    char *d = w16_lin(dst), tmp[1028];
+    if (!d || !fmt)
+        return 0;
+    int n = fmt16(tmp, fmt, ap);
+    memcpy(d, tmp, (u32)n + 1);
+    return n;
+}
+
+/* wsprintf(buffer, format, ...): C calling convention, the caller pops */
+static u32 wsprintf16(struct w16frame *f) { return (u16)out16(D(f, 0), P(f, 4), f->args + 8); }
+
+/* wvsprintf(buffer, format, arguments) */
+static u32 wvsprintf16(struct w16frame *f)
+{
+    const u8 *ap = w16_lin(D(f, 0));
+    return (u16)out16(D(f, 8), P(f, 4), ap ? ap : (const u8 *)"");
+}
+
+static u32 lstrcmpi16(struct w16frame *f)
+{
+    const char *a = P(f, 4), *b = P(f, 0);
+    return (u16)(s16)stricmp_(a ? a : "", b ? b : "");
+}
+
+/* AnsiNext / AnsiPrev: single-byte character sets only */
+static u32 AnsiNext16(struct w16frame *f)
+{
+    segptr p = D(f, 0);
+    const char *s = w16_lin(p);
+    return s && *s ? p + 1 : p;
+}
+
+static u32 AnsiPrev16(struct w16frame *f)      /* (start, current) */
+{
+    segptr st = D(f, 4), cur = D(f, 0);
+    return OFFOF(cur) > OFFOF(st) ? cur - 1 : cur;
+}
+
 static const struct w16entry user_e[] = {
     { 1, 12, "MessageBox", MessageBox16, 0 },
     { 10, 10, "SetTimer", SetTimer16, 0 },
@@ -574,6 +724,11 @@ static const struct w16entry user_e[] = {
     { 293, 12, "CallNextHookEx", CallNextHookEx16, 0 },
     { 370, 6, "GetWindowPlacement", GetWindowPlacement16, 0 },
     { 371, 6, "SetWindowPlacement", SetWindowPlacement16, 0 },
+    { 420, 0, "_wsprintf", wsprintf16, 0 },
+    { 421, 12, "wvsprintf", wvsprintf16, 0 },
+    { 471, 8, "lstrcmpi", lstrcmpi16, 0 },
+    { 472, 4, "AnsiNext", AnsiNext16, 0 },
+    { 473, 8, "AnsiPrev", AnsiPrev16, 0 },
     { 483, 10, "SystemParametersInfo", SystemParametersInfo16, 0 },
 };
 const struct w16builtin w16_user = { "USER", user_e, sizeof user_e / sizeof user_e[0] };

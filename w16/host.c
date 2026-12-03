@@ -24,7 +24,7 @@ static void int21_hook(void);
 
 /* built-in modules by index (the high word of a stub id) */
 static const struct w16builtin *const builtins[] = { &w16_kernel, &w16_dibeng, &w16_user, &w16_ddhal, &w16_gdi,
-                                                     &w16_mmsystem, &w16_toolhelp, &w16_win87em };
+                                                     &w16_mmsystem, &w16_toolhelp, &w16_win87em, &w16_setupx };
 #define NBUILTIN (int)(sizeof builtins / sizeof builtins[0])
 static u16 *stubs[NBUILTIN];    /* per entry: offset of its stub, 0 none */
 
@@ -369,6 +369,41 @@ EXPORT u32 WINAPI W16_CallProc(segptr fn, const u16 *args, int nwords, struct w1
     if (init())
         return 0;
     return w16_call(fn, r, args, nwords);
+}
+
+/* FT_Thunk's call: n bytes of arguments as they are on the 32-bit stack
+ * (the first argument lowest); bit i of map marks the dword at bytes + 4i
+ * as a flat pointer into the bytes, which becomes a 16:16 pointer to the
+ * same place in the copy on the 16-bit stack. The copy, as the routine
+ * left it, goes back to bytes. Returns DX:AX. */
+EXPORT u32 WINAPI W16_CallBytes(segptr fn, u8 *bytes, u32 n, u32 map, struct w16regs *r)
+{
+    if (init())
+        return 0;
+    if (!r->ds)
+        r->ds = w16_stack_sel;
+    n &= ~1u;
+    u32 sp = (sp_top - 4 - n) & ~1u;
+    if (sp < 0x800 || n > 0x400) {
+        w16_log("16-bit stack exhausted");
+        return 0;
+    }
+    u8 *st = (u8 *)(w16_stack_lin + sp);
+    ((u16 *)st)[0] = RETSTUB;
+    ((u16 *)st)[1] = thunk_sel;
+    memcpy(st + 4, bytes, n);
+    for (u32 i = 0; i < 32 && 4 * i + 4 <= n; i++)
+        if (map & (1u << i)) {
+            u32 p = *(u32 *)(bytes + 4 * i);
+            if (p >= (u32)bytes && p < (u32)bytes + n)
+                *(u32 *)(st + 4 + 4 * i) = SEGPTR(w16_stack_sel, sp + 4 + (p - (u32)bytes));
+        }
+    u32 saved = sp_top;
+    sp_top = sp;
+    w16_call16_asm(OFFOF(fn), SELOF(fn), w16_stack_sel, (u16)sp, r);
+    sp_top = saved;
+    memcpy(bytes, st + 4, n);
+    return ((r->edx & 0xFFFF) << 16) | (r->eax & 0xFFFF);
 }
 
 /* the automatic data segment of a module, for calls that need it in DS */

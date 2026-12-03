@@ -968,6 +968,14 @@ EXPORT void WINAPI UnMapLS(DWORD p)
 /* ---------------------------------------------- Visual C++ 6 and MFC 4.2 */
 
 EXPORT DWORD WINAPI GetProcessVersion(DWORD pid) { (void)pid; return 0x00040000; }
+
+/* x86 keeps its instruction cache coherent: nothing to flush (ATL.DLL
+ * calls it after writing its window procedure thunks) */
+EXPORT BOOL WINAPI FlushInstructionCache(HANDLE p, LPCVOID a, SIZE_T n)
+{
+    (void)p; (void)a; (void)n;
+    return TRUE;
+}
 EXPORT UINT WINAPI GlobalFlags(HGLOBAL h) { (void)h; return 0; }
 EXPORT int WINAPI lstrlenW(LPCWSTR s)
 {

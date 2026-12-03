@@ -3,6 +3,10 @@
  * LoadLibrary16 / FreeLibrary16 / GetProcAddress16, exported by ordinal
  * only (35, 36, 37, w32/kernel32/kernel32.def). The 16-bit world is
  * W16HOST.DLL's (w16/), loaded into the process on first use.
+ * Flat thunks (thunk compiler output: a Win32 DLL whose DllMain calls
+ * ThunkConnect32 and a 16-bit partner DLL) are connected here too, with
+ * the helpers their code calls: FT_Prolog, FT_Thunk, FT_ExitNN and the
+ * SMapLS / SUnMapLS family.
  * Specification: docs/cleanroom/win16-thunks.md.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
@@ -13,6 +17,7 @@ static int (WINAPI *w16_init)(int);
 static u16 (WINAPI *w16_load)(const char *);
 static u32 (WINAPI *w16_proc)(u16, const char *);
 static u32 (WINAPI *w16_callproc)(u32, const u16 *, int, struct w16regs *);
+static u32 (WINAPI *w16_callft)(u32, u8 *, u32, u32, struct w16regs *);
 static int w16_state;           /* 0 not tried, 1 ready, -1 none */
 
 static int w16(void)
@@ -27,7 +32,8 @@ static int w16(void)
     w16_load = (void *)GetProcAddress(h, "W16_LoadModule");
     w16_proc = (void *)GetProcAddress(h, "W16_GetProcAddress");
     w16_callproc = (void *)GetProcAddress(h, "W16_CallProc");
-    if (!w16_init || !w16_load || !w16_proc || !w16_callproc)
+    w16_callft = (void *)GetProcAddress(h, "W16_CallBytes");
+    if (!w16_init || !w16_load || !w16_proc || !w16_callproc || !w16_callft)
         return 0;
     char t[4];
     if (w16_init(GetEnvironmentVariableA("W98RW_W16TRACE", t, sizeof t) > 0))
@@ -94,15 +100,235 @@ __asm__(".globl _QT_Thunk\n"
         "    shrl $16, %edx\n"
         "    ret\n");
 
-/* Flat thunks (thunk compiler output with a 16-bit partner DLL that calls
- * ThunkConnect16) are not supported yet: the DLL's start fails, as it
- * does in Windows when the 16-bit half is missing, and the program can
- * report that instead of crashing in a missing import. */
+/* ------------------------------------------------------- flat thunks */
+
+/* the thunk data of the two halves (docs/cleanroom/win16-thunks.md 6.1) */
+struct td_common { char magic[4]; u32 checksum; };
+struct td_ls16 { struct td_common c; u32 target_table; u32 first_time; };
+struct td_ls32 {
+    struct td_common c;
+    u32 *target_table;          /* flat address of the 16-bit side's table */
+    char late_binding[4];
+    u32 flags, reserved1, reserved2;
+    u32 off_qt;                 /* QT_Thunk stub, from the start of this */
+    u32 off_ft;                 /* FT_Prolog stub */
+};
+
+void QT_Thunk(void);
+void FT_Prolog(void);
+void *WINAPI MapSL(DWORD p);
+
+static u8 *put4(u8 *p, u32 v) { memcpy(p, &v, 4); return p + 4; }
+
+/* xor ecx,ecx; mov cl,[ebp-4]; mov edx,[ecx*4+table]; mov eax,QT_Thunk;
+ * jmp eax; the rest of the 32 bytes int 3 */
+static void write_qt(u8 *p, u32 *table)
+{
+    u8 *e = p + 32;
+    *p++ = 0x33; *p++ = 0xC9;
+    *p++ = 0x8A; *p++ = 0x4D; *p++ = 0xFC;
+    *p++ = 0x8B; *p++ = 0x14; *p++ = 0x8D; p = put4(p, (u32)table);
+    *p++ = 0xB8; p = put4(p, (u32)QT_Thunk);
+    *p++ = 0xFF; *p++ = 0xE0;
+    while (p < e)
+        *p++ = 0xCC;
+}
+
+/* movzx edx,cl; mov edx,[edx*4+table]; push FT_Prolog; ret */
+static void write_ft(u8 *p, u32 *table)
+{
+    *p++ = 0x0F; *p++ = 0xB6; *p++ = 0xD1;
+    *p++ = 0x8B; *p++ = 0x14; *p++ = 0x95; p = put4(p, (u32)table);
+    *p++ = 0x68; p = put4(p, (u32)FT_Prolog);
+    *p = 0xC3;
+}
+
+/* the 16-bit half: as named, else (no path given) next to the 32-bit
+ * half, where installers unpack both (our choice) */
+static u16 load16(const char *name, HINSTANCE h32)
+{
+    u16 h = (u16)(u32)LoadLibrary16(name);
+    if (h >= 32 || !name)
+        return h;
+    for (const char *q = name; *q; q++)
+        if (*q == '\\' || *q == ':')
+            return h;
+    char path[MAX_PATH];
+    DWORD n = GetModuleFileNameA(h32, path, sizeof path);
+    while (n && path[n - 1] != '\\')
+        n--;
+    if (!n || n + strlen(name) >= sizeof path)
+        return h;
+    strcpy_(path + n, name);
+    return (u16)(u32)LoadLibrary16(path);
+}
+
+/* ThunkConnect32(this half's thunk data, name of the 16-bit half's thunk
+ * data export, 16-bit DLL, this DLL, its handle, DllMain reason): 1 when
+ * connected. 32 -> 16 ("LS01") only. */
 EXPORT BOOL WINAPI ThunkConnect32(void *td, LPSTR table16, LPSTR name16, LPSTR name32,
                                   HINSTANCE h32, DWORD reason)
 {
-    (void)td; (void)table16; (void)h32;
-    if (reason == DLL_PROCESS_ATTACH)
-        note("k32: %s: flat thunk to %s is not supported\n", name32 ? name32 : "?", name16 ? name16 : "?");
-    return reason != DLL_PROCESS_ATTACH;
+    struct td_ls32 *t = td;
+    if (!t || (memcmp(t->c.magic, "LS01", 4) && memcmp(t->c.magic, "SL01", 4))) {
+        note("k32: ThunkConnect32: bad thunk data\n");
+        return FALSE;
+    }
+    if (reason != DLL_PROCESS_ATTACH)
+        return TRUE;
+    if (!memcmp(t->c.magic, "SL01", 4)) {
+        note("k32: %s: 16 -> 32 flat thunk to %s is not supported\n", name32 ? name32 : "?", name16 ? name16 : "?");
+        return FALSE;
+    }
+    if (!w16())
+        return FALSE;
+    u16 h = load16(name16, h32);
+    if (h < 32) {
+        note("k32: ThunkConnect32: %s not loaded\n", name16 ? name16 : "?");
+        return FALSE;
+    }
+    u32 p = w16_proc(h, table16);
+    struct td_ls16 *t16 = p ? MapSL(p) : 0;
+    if (!t16 || memcmp(t16->c.magic, t->c.magic, 4) || t16->c.checksum != t->c.checksum) {
+        note("k32: ThunkConnect32: %s!%s does not match %s\n", name16, table16 ? table16 : "?", name32 ? name32 : "?");
+        return FALSE;
+    }
+    t->target_table = MapSL(t16->target_table);
+    if (!t->target_table)
+        return FALSE;
+    write_qt((u8 *)t + t->off_qt, t->target_table);
+    write_ft((u8 *)t + t->off_ft, t->target_table);
+    dbg("k32: ThunkConnect32 %s -> %s: table %x\n", name32 ? name32 : "?", name16, (u32)t->target_table);
+    return TRUE;
 }
+
+/* FT_Prolog: EDX = the 16:16 target, ECX = target number and flags.
+ * Builds the frame the thunk code works in: EBP = the caller's frame,
+ * [EBP-4] EBX, [-8] ESI, [-12] EDI, [-16] ECX, [-20] pointer map,
+ * [-48] EAX, [-52] EDX, all else of the 64 bytes zero; ESP = EBP-64 */
+__asm__(".globl _FT_Prolog\n"
+        "_FT_Prolog:\n"
+        "    xchgl %ebp, (%esp)\n"          /* EBP = return address, old EBP at the frame */
+        "    subl $68, %esp\n"
+        "    movl %ebp, (%esp)\n"
+        "    leal 68(%esp), %ebp\n"
+        "    movl %ebx, -4(%ebp)\n"
+        "    movl %esi, -8(%ebp)\n"
+        "    movl %edi, -12(%ebp)\n"
+        "    movl %ecx, -16(%ebp)\n"
+        "    movl $0, -20(%ebp)\n"
+        "    movl $0, -24(%ebp)\n"
+        "    movl $0, -28(%ebp)\n"
+        "    movl $0, -32(%ebp)\n"
+        "    movl $0, -36(%ebp)\n"
+        "    movl $0, -40(%ebp)\n"
+        "    movl $0, -44(%ebp)\n"
+        "    movl %eax, -48(%ebp)\n"
+        "    movl %edx, -52(%ebp)\n"
+        "    movl $0, -56(%ebp)\n"
+        "    movl $0, -60(%ebp)\n"
+        "    movl $0, -64(%ebp)\n"
+        "    ret\n");
+
+/* FT_Thunk's body: the arguments are the bytes from argp up to EBP-64;
+ * pointers that bit i of [EBP-20] marks (the dword at argp + 4i) point
+ * into the arguments and become 16:16 pointers to the copy on the 16-bit
+ * stack. out: EAX, EDX, ECX, bytes the caller's ESP moves up. */
+void ft_call(u32 argp, u32 ebp, u32 *out);
+void ft_call(u32 argp, u32 ebp, u32 *out)
+{
+    u32 n = ebp - 64 > argp ? ebp - 64 - argp : 0;
+    if (n > 128)
+        n = 128;
+    out[3] = n;
+    if (!w16()) {
+        out[0] = out[1] = out[2] = 0;
+        return;
+    }
+    struct w16regs r;
+    memset(&r, 0, sizeof r);
+    w16_callft(*(u32 *)(ebp - 52), (u8 *)argp, n, *(u32 *)(ebp - 20), &r);
+    out[0] = (r.eax & 0xFFFF) | ((r.edx & 0xFFFF) << 16);
+    out[1] = r.edx & 0xFFFF;
+    out[2] = r.ecx;
+}
+
+/* the 16-bit routine pops its arguments: so does FT_Thunk */
+__asm__(".globl _FT_Thunk\n"
+        "_FT_Thunk:\n"
+        "    subl $16, %esp\n"
+        "    pushl %esp\n"
+        "    pushl %ebp\n"
+        "    leal 28(%esp), %eax\n"
+        "    pushl %eax\n"
+        "    call _ft_call\n"
+        "    addl $12, %esp\n"
+        "    movl 12(%esp), %ecx\n"         /* argument bytes */
+        "    movl 16(%esp), %eax\n"         /* return address, moved up */
+        "    movl %eax, 16(%esp,%ecx)\n"
+        "    movl 8(%esp), %eax\n"
+        "    movl %eax, 12(%esp,%ecx)\n"    /* ECX below it */
+        "    movl (%esp), %eax\n"
+        "    movl 4(%esp), %edx\n"
+        "    leal 12(%esp,%ecx), %esp\n"
+        "    popl %ecx\n"
+        "    ret\n");
+
+/* FT_ExitNN: the result (EBX) in EAX, the caller's EBX, ESI, EDI back,
+ * the frame gone and NN bytes of arguments popped */
+#define FT_EXIT(n)                                                          \
+    __asm__(".globl _FT_Exit" #n "\n"                                       \
+            "_FT_Exit" #n ":\n"                                             \
+            "    movl %ebx, %eax\n"                                         \
+            "    movl -4(%ebp), %ebx\n"                                     \
+            "    movl -8(%ebp), %esi\n"                                     \
+            "    movl -12(%ebp), %edi\n"                                    \
+            "    leave\n"                                                   \
+            "    ret $" #n "\n");
+FT_EXIT(0) FT_EXIT(4) FT_EXIT(8) FT_EXIT(12) FT_EXIT(16) FT_EXIT(20) FT_EXIT(24) FT_EXIT(28)
+FT_EXIT(32) FT_EXIT(36) FT_EXIT(40) FT_EXIT(44) FT_EXIT(48) FT_EXIT(52) FT_EXIT(56)
+
+/* SMapLS: EAX = a flat pointer; EAX = EDX = its 16:16 alias (a value
+ * below 10000h is not a pointer: EAX stays, EDX = 0). Other registers
+ * are kept. SUnMapLS frees the alias in EAX, keeping all registers. */
+__asm__(".globl _SMapLS\n"
+        "_SMapLS:\n"
+        "    xorl %edx, %edx\n"
+        "    testl $0xFFFF0000, %eax\n"
+        "    jz 1f\n"
+        "    pushl %ecx\n"
+        "    pushl %eax\n"
+        "    call _MapLS@4\n"
+        "    popl %ecx\n"
+        "    movl %eax, %edx\n"
+        "1:  ret\n"
+        ".globl _SUnMapLS\n"
+        "_SUnMapLS:\n"
+        "    pushl %eax\n"
+        "    pushl %ecx\n"
+        "    pushl %edx\n"
+        "    pushl %eax\n"
+        "    call _UnMapLS@4\n"
+        "    popl %edx\n"
+        "    popl %ecx\n"
+        "    popl %eax\n"
+        "    ret\n");
+
+/* SMapLS_IP_EBP_n: the pointer argument at [EBP+n] replaced by its alias
+ * (also in EAX and EDX); SUnMapLS_IP_EBP_n frees it and zeroes the slot */
+#define SMAP(n)                                                             \
+    __asm__(".globl _SMapLS_IP_EBP_" #n "\n"                                \
+            "_SMapLS_IP_EBP_" #n ":\n"                                      \
+            "    movl " #n "(%ebp), %eax\n"                                 \
+            "    call _SMapLS\n"                                            \
+            "    movl %edx, " #n "(%ebp)\n"                                 \
+            "    ret\n"                                                     \
+            ".globl _SUnMapLS_IP_EBP_" #n "\n"                              \
+            "_SUnMapLS_IP_EBP_" #n ":\n"                                    \
+            "    pushl %eax\n"                                              \
+            "    movl " #n "(%ebp), %eax\n"                                 \
+            "    call _SUnMapLS\n"                                          \
+            "    movl $0, " #n "(%ebp)\n"                                   \
+            "    popl %eax\n"                                               \
+            "    ret\n");
+SMAP(8) SMAP(12) SMAP(16) SMAP(20) SMAP(24) SMAP(28) SMAP(32) SMAP(36) SMAP(40)

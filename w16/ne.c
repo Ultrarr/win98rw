@@ -557,5 +557,20 @@ struct w16mod *w16_load(const char *path)
             return 0;
         }
     }
+
+    /* a DLL for Windows 4.0 also gets DllEntryPoint(DLL_PROCESS_ATTACH,
+     * instance, DS, heap size, 0, 0) after LibMain: the 16-bit half of a
+     * flat thunk calls ThunkConnect16 there */
+    segptr dep = (m->flags & NEF_DLL) && h16(m, 0x3E) >= 0x400 ? w16_proc_name(m, "DllEntryPoint") : 0;
+    if (dep) {
+        struct w16regs r;
+        memset(&r, 0, sizeof r);
+        r.ds = m->autods ? m->seg[m->autods - 1].sel : 0;
+        u16 inst = r.ds ? r.ds : m->hmod;
+        u16 a[8] = { 0, 1, inst, r.ds, h16(m, NE_HEAP), 0, 0, 0 };
+        w16_call(dep, &r, a, 8);
+        if (w16_trace)
+            w16_log("%s: DllEntryPoint returned %x", m->name, r.eax & 0xFFFF);
+    }
     return m;
 }

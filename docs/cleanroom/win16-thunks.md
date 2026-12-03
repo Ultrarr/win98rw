@@ -22,6 +22,14 @@ Sources, all allowed by [../CLEANROOM.md](../CLEANROOM.md):
   `dlls/krnl386.exe16/krnl386.exe16.spec`, `dlls/user.exe16/user.exe16.spec`,
   `dlls/gdi.exe16/gdi.exe16.spec`, `dlls/mmsystem.dll16/mmsystem.dll16.spec`,
   `dlls/toolhelp.dll16/toolhelp.dll16.spec` for the 16-bit ordinals.
+- Wine's KERNEL code for flat thunks (LGPL), read as a description of
+  the interface: `dlls/krnl386.exe16/thunk.c` (`ThunkConnect32`,
+  `ThunkConnect16`, the thunk data blocks, the stubs written into the
+  32-bit half, `FT_Prolog`, `FT_Thunk`, `FT_ExitNN`) and
+  `dlls/krnl386.exe16/selector.c` (`SMapLS`, `SUnMapLS`,
+  `SMapLS_IP_EBP_n`, `SUnMapLS_IP_EBP_n`).
+- The Windows 95 SDK on `DllEntryPoint` of 16-bit DLLs marked for
+  Windows 4.0.
 - The Windows 3.1 SDK reference (USER, GDI and KERNEL functions with
   16-bit types, `WNDCLASS`, `MSG`, `WINDOWPLACEMENT`).
 - Ralf Brown's Interrupt List (INT 21h functions, DOS error codes, the DTA
@@ -29,6 +37,11 @@ Sources, all allowed by [../CLEANROOM.md](../CLEANROOM.md):
 - Observed behaviour of the third-party DLLs themselves (`WDIR32.DLL`,
   `WDIR16.DLL`, by SciTech): their imports and our host's trace of what
   they call. Third-party code may be read (it is not Microsoft's code).
+
+Section 6 covers flat thunks made with the thunk compiler (a Win32 DLL
+and its 16-bit partner connected by `ThunkConnect32`/`ThunkConnect16`),
+first for the IExpress "advanced INF" installer's `W95INF32.DLL` +
+`W95INF16.DLL` ([setupx.md](setupx.md)).
 
 "Our choice" marks decisions that no source dictates.
 
@@ -113,6 +126,12 @@ dwords, `pt` two words). `SetWindowsHookEx` serves `WH_KEYBOARD`.
 - `Resurrection(hdc, ...)` (122): GDI takes the display back: it sets
   its own mode again and the desktop is repainted.
 
+Also `ThunkConnect16` (651, section 6), and for `W95INF16.DLL`:
+`_wsprintf` (420, C calling convention: the caller pops; `%[-][#][0]
+[width][.precision][l]` and `c d i u x X s`, `s` a far pointer, `l` for
+32-bit numbers, at most 1024 characters), `wvsprintf` (421), `lstrcmpi`
+(471), `AnsiNext` (472), `AnsiPrev` (473; single-byte character sets).
+
 **MMSYSTEM** `timeGetTime` (607), **TOOLHELP** `TimerCount` (80),
 **WIN87EM** `__fpMath` (1: with BX = 0, initialise; the FPU is always
 there, so it returns 0).
@@ -175,3 +194,104 @@ trace):
 MGL (the graphics library over WinDirect) uses DirectDraw for the
 video modes when it is there, so WinDirect's own mode setting is not
 needed for GTA.
+
+## 6. Thunk compiler flat thunks
+
+The thunk compiler makes a pair of DLLs from one thunk script: a Win32
+DLL whose `DllMain` calls `ThunkConnect32`, and a 16-bit DLL whose
+`DllEntryPoint` calls `ThunkConnect16`. Each half has a thunk data
+block; the names of both are in the script (`<name>_ThunkData32`,
+`<name>_ThunkData16`), and the 16-bit one is an exported name of the
+16-bit DLL. Only 32 -> 16 ("LS", the 32-bit side calls) is provided;
+16 -> 32 ("SL") is refused (our choice: nothing seen needs it).
+
+### 6.1 Thunk data
+
+All little-endian, offsets in bytes:
+
+| block | offset | field |
+|---|---:|---|
+| both | 0 | `char magic[4]`: `"LS01"` (32 -> 16) or `"SL01"` (16 -> 32) |
+| both | 4 | `DWORD checksum`: the same in both halves of a pair |
+| 16-bit (LS) | 8 | `SEGPTR targetTable`: 16:16 address of the table of 16:16 targets, one per thunked function |
+| 16-bit (LS) | 0Ch | `DWORD firstTime` |
+| 32-bit (LS) | 8 | `DWORD *targetTable`: written by `ThunkConnect32` |
+| 32-bit (LS) | 0Ch | `char lateBinding[4]` |
+| 32-bit (LS) | 10h | `DWORD flags`, then two reserved dwords |
+| 32-bit (LS) | 1Ch | `DWORD offsetQTThunk`: where the QT_Thunk stub goes, from the start of the block |
+| 32-bit (LS) | 20h | `DWORD offsetFTProlog`: where the FT_Prolog stub goes |
+
+### 6.2 ThunkConnect32
+
+`BOOL ThunkConnect32(LPVOID td32, LPSTR thunkData16Name, LPSTR dll16,
+LPSTR dll32, HINSTANCE hinst32, DWORD reason)`, stdcall, exported by
+name. On `DLL_PROCESS_ATTACH`:
+
+1. The magic must be `"LS01"` or `"SL01"`, else failure (0).
+2. `LoadLibrary16(dll16)`; failure below 32. If `dll16` has no path and
+   is not found, it is also looked for in `hinst32`'s directory (our
+   choice: installers unpack both halves into one temporary directory,
+   which need not be the current one).
+3. `GetProcAddress16(h, thunkData16Name)` and that address as a flat
+   pointer is the 16-bit block; its magic and checksum must equal the
+   32-bit block's.
+4. `td32->targetTable = MapSL(td16->targetTable)`.
+5. At `td32 + offsetQTThunk`, 32 bytes:
+   `33 C9` (xor ecx,ecx), `8A 4D FC` (mov cl,[ebp-4]),
+   `8B 14 8D <targetTable>` (mov edx,[ecx*4+targetTable]),
+   `B8 <QT_Thunk>` (mov eax,QT_Thunk), `FF E0` (jmp eax), the rest `CC`.
+6. At `td32 + offsetFTProlog`: `0F B6 D1` (movzx edx,cl),
+   `8B 14 95 <targetTable>` (mov edx,[edx*4+targetTable]),
+   `68 <FT_Prolog>` (push), `C3` (ret: on to FT_Prolog).
+7. Success (1).
+
+Other reasons succeed and do nothing.
+
+`ThunkConnect16(LPSTR dll16, LPSTR dll32, HINSTANCE16, DWORD reason,
+LPVOID td16, LPSTR thunkData32Name, WORD cs)` (KERNEL.651, Pascal):
+for `"LS01"` there is nothing to do: 1. Another magic: 0.
+
+### 6.3 DllEntryPoint
+
+After `LibMain`, a 16-bit DLL whose NE header asks for Windows 4.0 or
+later (offset 3Eh) and exports `DllEntryPoint` gets
+`DllEntryPoint(DWORD reason = 1, WORD hinst, WORD ds, WORD heapSize,
+DWORD reserved1 = 0, WORD reserved2 = 0)` (Pascal). Its result does not
+stop the load (our choice).
+
+### 6.4 The 32-bit side's calls
+
+A thunked function without pointer conversion puts its target number in
+`[EBP-4]` of a frame with 40h bytes below EBP, pushes the 16-bit
+arguments and calls the QT_Thunk stub: `QT_Thunk` as in section 2.
+
+One that converts arguments loads CL = target number (CX bits 8-9
+flags, bits 10-15 the number of dword arguments) and calls the
+FT_Prolog stub (EDX = the 16:16 target):
+
+- `FT_Prolog` makes the frame: `push ebp; mov ebp, esp` as the caller's
+  own, 64 bytes below EBP zeroed except `[EBP-4]` EBX, `[EBP-8]` ESI,
+  `[EBP-12]` EDI, `[EBP-16]` ECX, `[EBP-48]` EAX, `[EBP-52]` EDX (the
+  target); `[EBP-20]` is the pointer map. ESP = EBP - 64. Other
+  registers are kept.
+- The thunk code pushes the 16-bit arguments and sets the map, then
+  calls `FT_Thunk`: the argument bytes are those from above its return
+  address up to `EBP - 64` (at most 128). For each bit i of the map, the
+  dword at argument offset 4i is a flat pointer into these bytes and is
+  replaced by a 16:16 pointer to the same place in the copy on the
+  16-bit stack. The target is called; the bytes it leaves are copied
+  back. EAX = DX:AX, EDX = DX, ECX as the 16-bit code left it; ESP moves
+  past the argument bytes (the 16-bit routine popped them).
+- The thunk code puts the result in EBX and jumps to `FT_ExitNN`
+  (NN = 0, 4, ..., 56): EAX = EBX, EBX/ESI/EDI back from the frame,
+  `leave`, `ret NN`.
+
+Pointer arguments outside the argument bytes are mapped with:
+
+- `SMapLS`: EAX = flat pointer -> EAX = EDX = a 16:16 alias (a value
+  below 10000h is no pointer: EAX stays, EDX = 0). `SUnMapLS` frees the
+  alias in EAX. Both keep the other registers.
+- `SMapLS_IP_EBP_n` (n = 8, 12, ..., 40): the dword at `[EBP+n]` (an
+  argument of the thunk's caller) replaced by its alias, also in EAX and
+  EDX. `SUnMapLS_IP_EBP_n`: the alias at `[EBP+n]` freed and the slot
+  zeroed; all registers kept.

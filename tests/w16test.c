@@ -4,7 +4,11 @@
  * name, a fixup chain, constants such as __A000H). Prints
  * "W16TEST: PASS"; the exit code is the number of the failed check.
  * With /T the output also goes to the QEMU debug console, /V traces the
- * host. "W16TEST /L file.drv" only loads a driver and reports (local
+ * host. It also connects W16TEST.DRV as the 16-bit half of a flat thunk
+ * (KERNEL32's ThunkConnect32, QT_Thunk and FT_Thunk calls through the
+ * stubs it writes, SMapLS_IP_EBP_8) and installs a small INF with the
+ * built-in SETUPX (GenInstall through the copy queue).
+ * "W16TEST /L file.drv" only loads a driver and reports (local
  * experiments with real drivers; nothing is checked). "/F file" also
  * writes what it printed and the host's trace (/V) to that file when it
  * is done: the log on real hardware. "/D" after an enable also makes the
@@ -228,6 +232,115 @@ static void dd_escapes(HMODULE h, u16 m, u32 pd)
         say("\r\n");
     }
 }
+
+/* ------------------------------------------------- flat thunk pieces */
+
+/* the 32-bit half's thunk data, as the thunk compiler lays it out; the
+ * QT_Thunk and FT_Prolog stubs go in the space after it */
+static struct {
+    char magic[4];
+    u32 checksum;
+    u32 *table;
+    char late[4];
+    u32 flags, r1, r2, off_qt, off_ft;
+    unsigned char qt[32], ft[16];
+} td32 = { "LS01", 0x13572468, 0, "", 0, 0, 0, 36, 68, { 0 }, { 0 } };
+
+void *qt_stub, *ft_stub, *ft_thunk, *ft_exit4, *smap8, *sunmap8;
+u32 mapped_at;
+static mapsl_fn mapsl;
+void check_mapped(u32 p);
+void check_mapped(u32 p) { mapped_at = (u32)mapsl(p); }
+
+/* WORD Sub(a, b) through the QT_Thunk stub: target 0 in [EBP-4], the
+ * 16-bit arguments below the 40h bytes the thunk keeps */
+u32 WINAPI qt_sub(u32 a, u32 b);
+__asm__(".globl _qt_sub@8\n"
+        "_qt_sub@8:\n"
+        "    pushl %ebp\n"
+        "    movl %esp, %ebp\n"
+        "    subl $0x40, %esp\n"
+        "    movl $0, -4(%ebp)\n"
+        "    pushw 8(%ebp)\n"
+        "    pushw 12(%ebp)\n"
+        "    call *_qt_stub\n"
+        "    movzwl %ax, %eax\n"
+        "    leave\n"
+        "    ret $8\n");
+
+/* StrLen("abc") through FT_Prolog / FT_Thunk / FT_Exit4: the string is in
+ * the argument bytes and bit 0 of the map turns the pointer to it into a
+ * 16:16 one; the 16-bit routine's change to it comes back. Returns the
+ * routine's result, and the first character in bits 16-23. */
+u32 WINAPI ft_strlen(u32 unused);
+__asm__(".globl _ft_strlen@4\n"
+        "_ft_strlen@4:\n"
+        "    movl $0x401, %ecx\n"           /* target 1, one dword */
+        "    call *_ft_stub\n"
+        "    pushl $0\n"
+        "    pushl $0\n"
+        "    pushl $0x00636261\n"
+        "    pushl %esp\n"
+        "    movl $1, -20(%ebp)\n"
+        "    call *_ft_thunk\n"
+        "    movzwl %ax, %ebx\n"
+        "    movzbl -76(%ebp), %ecx\n"
+        "    shll $16, %ecx\n"
+        "    orl %ecx, %ebx\n"
+        "    jmp *_ft_exit4\n");
+
+/* SMapLS_IP_EBP_8 and SUnMapLS_IP_EBP_8 on our own argument: the 16:16
+ * alias (check_mapped looks at it) back, 0 if the slot was not cleared */
+u32 WINAPI smap_arg(void *p);
+__asm__(".globl _smap_arg@4\n"
+        "_smap_arg@4:\n"
+        "    pushl %ebp\n"
+        "    movl %esp, %ebp\n"
+        "    pushl %ebx\n"
+        "    call *_smap8\n"
+        "    movl 8(%ebp), %ebx\n"
+        "    pushl %ebx\n"
+        "    call _check_mapped\n"
+        "    addl $4, %esp\n"
+        "    call *_sunmap8\n"
+        "    movl %ebx, %eax\n"
+        "    cmpl $0, 8(%ebp)\n"
+        "    je 1f\n"
+        "    xorl %eax, %eax\n"
+        "1:  popl %ebx\n"
+        "    popl %ebp\n"
+        "    ret $4\n");
+
+static int same(const char *a, const char *b)
+{
+    while (*a && *a == *b)
+        a++, b++;
+    return *a == *b;
+}
+
+static void put_file(const char *name, const char *text)
+{
+    HANDLE f = CreateFileA(name, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    DWORD w;
+    if (f != INVALID_HANDLE_VALUE) {
+        WriteFile(f, text, (DWORD)len(text), &w, NULL);
+        CloseHandle(f);
+    }
+}
+
+/* a line continued with a backslash, a comment, "" in a quoted string,
+ * a disk id the caller sets */
+static const char sx_inf[] =
+    "[Version]\r\nSignature=\"$CHICAGO$\"\r\n\r\n"
+    "[Install]\r\nCopyFiles=Files\r\nAddReg=Reg\r\nUpdateInis=Inis   ; comment\r\n\r\n"
+    "[DestinationDirs]\r\nFiles=40000,W16SX\r\n\r\n"
+    "[Files]\r\nW16SX.OUT,W16SX.INF,,0\r\n\r\n"
+    "[Reg]\r\nHKLM,Software\\win98rw\\W16TEST, \\\r\n  Name,,\"%Greeting% %40000%\"\r\n"
+    "HKLM,Software\\win98rw\\W16TEST,Bin,1,12,34\r\n\r\n"
+    "[Inis]\r\n%40000%\\W16SX.INI,Sect,,\"Key=%Greeting%\"\r\n\r\n"
+    "[Strings]\r\nGreeting=\"hello, \"\"you\"\"\"\r\n";
+
+static u16 hiw(u32 v) { return (u16)(v >> 16); }
 
 void __stdcall start(void)
 {
@@ -601,6 +714,99 @@ void __stdcall start(void)
         heap[1] != 0x20000000 || heap[2] != 0x2000FFFF || hi[107] != 1 || !modes || modes[0] != 320 ||
         modes[3] != 8 || hi[43] != 1 || !fcc || fcc[0] != 0x32595559 || hi[25] != 1 || hi[109] != 1)
         fail(35, "DDHALINFO heaps, modes, FOURCCs, caps", hi[22]);
+    /* a flat thunk: KERNEL32 connects our thunk data to W16TEST.DRV's
+     * THK_THUNKDATA16 and writes the QT_Thunk and FT_Prolog stubs */
+    HMODULE k32 = GetModuleHandleA("KERNEL32.DLL");
+    typedef BOOL (WINAPI *tc32_fn)(void *, LPSTR, LPSTR, LPSTR, HINSTANCE, DWORD);
+    tc32_fn tc32 = (tc32_fn)GetProcAddress(k32, "ThunkConnect32");
+    ft_thunk = (void *)GetProcAddress(k32, "FT_Thunk");
+    ft_exit4 = (void *)GetProcAddress(k32, "FT_Exit4");
+    smap8 = (void *)GetProcAddress(k32, "SMapLS_IP_EBP_8");
+    sunmap8 = (void *)GetProcAddress(k32, "SUnMapLS_IP_EBP_8");
+    mapsl = W16_MapSL;
+    if (!tc32 || !ft_thunk || !ft_exit4 || !smap8 || !sunmap8 ||
+        !tc32(&td32, "THK_THUNKDATA16", "W16TEST.DRV", "W16TEST.EXE", GetModuleHandleA(NULL), DLL_PROCESS_ATTACH) ||
+        !td32.table || td32.qt[0] != 0x33 || td32.ft[0] != 0x0F)
+        fail(36, "ThunkConnect32", (u32)td32.table);
+    qt_stub = td32.qt;
+    ft_stub = td32.ft;
+    r = qt_sub(50, 8);
+    if (r != 42)
+        fail(37, "QT_Thunk through the stub", r);
+    r = ft_strlen(0);
+    if (r != 0x411003)
+        fail(38, "FT_Prolog, FT_Thunk (mapped pointer), FT_Exit4", r);
+    static char mapme[4] = "xyz";
+    r = smap_arg(mapme);
+    if (!(r >> 16) || mapped_at != (u32)mapme)
+        fail(39, "SMapLS_IP_EBP_8, SUnMapLS_IP_EBP_8", r);
+    /* SETUPX: an INF installed through the copy queue */
+    static char dir[MAX_PATH], expect[MAX_PATH + 32], text[MAX_PATH + 32], fs[300];
+    DWORD dl = GetCurrentDirectoryA(MAX_PATH - 16, dir);
+    if (dl > 3 && dir[dl - 1] == '\\')
+        dir[--dl] = 0;
+    put_file("W16SX.INF", sx_inf);
+    u16 sx = W16_LoadModule("SETUPX");
+    mapls_fn W16_MapLS2 = (mapls_fn)GetProcAddress(h, "W16_MapLS");
+    static u16 hinf;
+    u32 pn = W16_MapLS2("W16SX.INF", 10), ph = W16_MapLS2(&hinf, 2), pdir = W16_MapLS2(dir, sizeof dir);
+    u32 psec = W16_MapLS2("Install", 8), pfs = W16_MapLS2(fs, sizeof fs);
+    u16 o1[4] = { hiw(pn), (u16)pn, hiw(ph), (u16)ph };
+    u16 l1[3] = { 40000, hiw(pdir), (u16)pdir };
+    u16 v1[4] = { 0, 0, 0, 0 };
+    if (!sx || W16_CallProc(W16_GetProcAddress(sx, "IpOpen"), o1, 4, 0) & 0xFFFF || !hinf ||
+        W16_CallProc(W16_GetProcAddress(sx, (const char *)508), l1, 3, 0) & 0xFFFF ||
+        W16_CallProc(W16_GetProcAddress(sx, (const char *)200), v1, 4, 0) & 0xFFFF)
+        fail(40, "IpOpen, CtlSetLddPath, VcpOpen", hinf);
+    u16 g1[4] = { hinf, hiw(psec), (u16)psec, 7 };     /* files, INI, registry */
+    r = W16_CallProc(W16_GetProcAddress(sx, (const char *)101), g1, 4, 0) & 0xFFFF;
+    int early = GetFileAttributesA("W16SX\\W16SX.OUT") != INVALID_FILE_ATTRIBUTES;
+    u16 c1[3] = { 0x1A, 0, 0 };                        /* VCPFL_ALL */
+    u32 r2c = W16_CallProc(W16_GetProcAddress(sx, (const char *)201), c1, 3, 0) & 0xFFFF;
+    if (r || early || r2c || GetFileAttributesA("W16SX\\W16SX.OUT") == INVALID_FILE_ATTRIBUTES)
+        fail(41, "GenInstall, VcpClose (CopyFiles)", r | early << 8 | r2c << 16);
+    HKEY k;
+    DWORD type = 0, n = sizeof text;
+    wsprintfA(expect, "hello, \"you\" %s", dir);
+    text[0] = 0;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\win98rw\\W16TEST", 0, KEY_ALL_ACCESS, &k) ||
+        RegQueryValueExA(k, "Name", NULL, &type, (BYTE *)text, &n) || type != REG_SZ || !same(text, expect))
+        fail(42, "GenInstall (AddReg string)", type);
+    unsigned char bin[4] = { 0 };
+    n = sizeof bin;
+    if (RegQueryValueExA(k, "Bin", NULL, &type, bin, &n) || type != REG_BINARY || n != 2 || bin[0] != 0x12 ||
+        bin[1] != 0x34)
+        fail(43, "GenInstall (AddReg binary)", n);
+    RegCloseKey(k);
+    RegDeleteKeyA(HKEY_LOCAL_MACHINE, "Software\\win98rw\\W16TEST");
+    wsprintfA(fs, "%s\\W16SX.INI", dir);
+    GetPrivateProfileStringA("Sect", "Key", "", text, sizeof text, fs);
+    if (!same(text, "hello, \"you\""))
+        fail(44, "GenInstall (UpdateInis)", (u32)text[0]);
+    /* GenFormStrWithoutPlaceHolders and IpGetProfileString */
+    static char tmpl[] = "%Greeting%-%%-%10%\\X";
+    u32 ptm = W16_MapLS2(tmpl, sizeof tmpl);
+    u16 f1[5] = { hiw(pfs), (u16)pfs, hiw(ptm), (u16)ptm, hinf };
+    W16_CallProc(W16_GetProcAddress(sx, (const char *)103), f1, 5, 0);
+    char win[MAX_PATH];
+    UINT wl = GetWindowsDirectoryA(win, sizeof win);
+    if (wl > 3 && win[wl - 1] == '\\')
+        win[wl - 1] = 0;
+    wsprintfA(expect, "hello, \"you\"-%%-%s\\X", win);
+    if (!same(fs, expect))
+        fail(45, "GenFormStrWithoutPlaceHolders", (u32)fs[0]);
+    u32 pst = W16_MapLS2("Strings", 8), pkey = W16_MapLS2("Greeting", 9);
+    u16 p1[8] = { hinf, hiw(pst), (u16)pst, hiw(pkey), (u16)pkey, hiw(pfs), (u16)pfs, sizeof fs };
+    r = W16_CallProc(W16_GetProcAddress(sx, (const char *)210), p1, 8, 0) & 0xFFFF;
+    u16 x1[1] = { hinf };
+    u32 rc = W16_CallProc(W16_GetProcAddress(sx, (const char *)4), x1, 1, 0) & 0xFFFF;
+    if (r || rc || !same(fs, "hello, \"you\""))
+        fail(46, "IpGetProfileString, IpClose", r | rc << 16);
+    DeleteFileA("W16SX\\W16SX.OUT");
+    RemoveDirectoryA("W16SX");
+    DeleteFileA("W16SX.INF");
+    wsprintfA(fs, "%s\\W16SX.INI", dir);
+    DeleteFileA(fs);
     say("W16TEST: PASS\r\n");
     ExitProcess(0);
 }

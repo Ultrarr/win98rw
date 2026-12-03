@@ -733,6 +733,8 @@ static u32 GetVersion16(struct w16frame *f) { (void)f; return 0x070A5F03u; }  /*
 
 static u32 GetWinFlags16(struct w16frame *f) { (void)f; return WINFLAGS; }
 
+static u32 ThunkConnect16(struct w16frame *f);
+
 static const struct w16entry kernel_e[] = {
     { 1, 2, "FatalExit", FatalExit16, 0 },
     { 3, 0, "GetVersion", GetVersion16, 0 },
@@ -826,6 +828,7 @@ static const struct w16entry kernel_e[] = {
     { 515, 8, "GetProcAddress32W", GetProcAddress32W16, 0 },
     { 516, 6, "GetVDMPointer32W", GetVDMPointer32W16, 0 },
     { 517, 0, "CallProc32W", CallProc32W16, 0 },
+    { 651, 24, "ThunkConnect16", ThunkConnect16, 0 },
 };
 
 const struct w16builtin w16_kernel = { "KERNEL", kernel_e, sizeof kernel_e / sizeof kernel_e[0] };
@@ -834,6 +837,21 @@ const struct w16builtin w16_kernel = { "KERNEL", kernel_e, sizeof kernel_e / siz
 
 /* LoadString(h, id, buf, max): string id is entry id % 16 of the RT_STRING
  * block id / 16 + 1, each entry a length byte and the characters */
+/* ThunkConnect16(16-bit DLL, 32-bit DLL, instance, reason, thunk data,
+ * 32-bit thunk data name, CS): the 16-bit half of a flat thunk, called
+ * from its DllEntryPoint. For 32 -> 16 thunks ("LS01") KERNEL32's
+ * ThunkConnect32 does the connecting and nothing is left to do here;
+ * 16 -> 32 ("SL01") is not supported. */
+static u32 ThunkConnect16(struct w16frame *f)
+{
+    const char *td = P(f, 6);
+    if (w16_trace)
+        w16_log("ThunkConnect16 %s %s reason %x", P(f, 20) ? P(f, 20) : "?", P(f, 16) ? P(f, 16) : "?", D(f, 10));
+    if (!td || memcmp(td, "LS01", 4))
+        return 0;
+    return 1;
+}
+
 u32 LoadString16(struct w16frame *f);
 u32 LoadString16(struct w16frame *f)
 {
@@ -879,6 +897,8 @@ const struct w16builtin *w16_builtin(const char *name)
         return &w16_mmsystem;
     if (!stricmp_(name, "TOOLHELP"))
         return &w16_toolhelp;
+    if (!stricmp_(name, "SETUPX"))
+        return &w16_setupx;
     if (!stricmp_(name, "WIN87EM"))
         return &w16_win87em;
     return 0;
