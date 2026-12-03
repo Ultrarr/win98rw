@@ -260,7 +260,7 @@ line. Its runs are in groups (`TEST_GROUPS=`, all by default):
 | `PICTEST` | `tests/pictest.asm` | moving the PIC base to 50h and back |
 | `DPMITEST` | `tests/dpmitest.asm` | 32-bit DPMI client: descriptors, memory, IRQs, real-mode calls; `DPMITEST /B` (a stack in unmapped memory) and `/K` (a stack in the kernel) break their own stack and must be ended by the host with DOS going on |
 | `VMTEST` | `tests/vmtest.asm` | two VMs: shared DOS, separate timers and current directories, screen switching |
-| `DOSWTEST` | `tests/doswtest.asm` | DOS windows for the GUI (INT 2Fh AH=D9h) |
+| `DOSWTEST` | `tests/doswtest.asm` | DOS windows for the GUI (INT 2Fh AH=D9h); a key left unread in the keyboard controller still comes |
 | `VXDTEST` + `TESTVXD.VXD` | `tests/vxdtest.asm`, `tests/testvxd.asm` | VMM services, V86 API, INT and port trapping, VPICD, the Sound Blaster node in CONFIGMG, VXDLDR, semaphores, V86MMGR |
 | `IOSTEST.VXD` | `tests/iostest.asm` (in `SYSTEM\IOSUBSYS` of `test.img`) | IOS: a value-added driver in the hard disk's calldown list, IOPs, synchronous and asynchronous reads, a write, an internal request |
 | `SBTEST`, `SBTEST /V` | `tests/sbtest.asm` | SB16 sound through DMA and IRQ, in VM 1 and in a new VM |

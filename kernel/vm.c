@@ -25,7 +25,11 @@
  * Screen and keyboard (VDD/VKD). One VM has the focus: it owns the real
  * text screen and gets the keys. The others write to shadow copies of the
  * text video memory and their CRTC writes are kept for later. Ctrl+Alt+F1
- * .. F8 move the focus to VM 1..8, between text-mode VMs.
+ * .. F8 move the focus to VM 1..8, between text-mode VMs. With several
+ * VMs a VM in V86 mode reads port 60h from its own queue of bytes; one
+ * in protected mode reads the controller itself. A key must never stay
+ * unread in the controller, which raises no IRQ 1 for the next key until
+ * then: the keyboard would be dead (kbd_fetch, kbd_watch).
  *
  * DOS windows. A GUI registers as the display owner (AL=09h). The DOS VMs
  * it creates start in windows (dosbox): they run in the background on
@@ -229,6 +233,10 @@ void vm_raise(struct regs *r, u32 irq)
 }
 
 static u16 held;                    /* global IRQs that came while ring 0 waited */
+static u8 kbd_lose_next;            /* test hook, AL=0Dh */
+static int kbd_fetch(struct vm *f);
+static void kq_push(struct vm *f, u8 b);
+static void kbd_watch(void);
 
 static void raise_tick(struct regs *r, struct vm *v, int at_pic)
 {
@@ -311,7 +319,12 @@ void vm_deliver_pending(struct regs *r)
     v->tick_last = 0;
     if (best == 1) {
         v->kbd_pending = 0;
-        if (vm_count > 1 && !v->kq_n && (r->eflags & EFL_VM))
+        /* A key that came while the focused VM ran in protected mode, or
+         * while it could not take it, is still in the keyboard controller.
+         * In V86 mode the VM reads port 60h from its queue, so the byte
+         * goes there now: left in the controller it would stop the
+         * keyboard for good (no new IRQ 1 until the byte is read). */
+        if (vm_count > 1 && !v->kq_n && (r->eflags & EFL_VM) && (v != vm_focus || !kbd_fetch(v)))
             return;
         if (!v->kq_n && (vm_count == 1 || !(r->eflags & EFL_VM)) && (inb(0x64) & 0x21) != 0x01)
             return;                 /* the VM polled the byte meanwhile */
@@ -591,6 +604,7 @@ void vm_irq0(struct regs *r)
     kfs_timer();                    /* writes the disk cache out a second after a change */
     ios_timer();                    /* the IOS drivers' time-outs and timer events */
     ntk_tick();                     /* WDM timers and DPCs (ntk.c) */
+    kbd_watch();                    /* a key nobody takes (kbd_watch) */
     /* Every VM's timer runs in real time, as with VTD in 9x: a VM that is
      * not running collects its ticks and gets them when it runs again
      * (at most TICK_BACKLOG, so a long wait does not turn into a burst). */
@@ -652,16 +666,16 @@ void vm_irq_kernel(u32 irq)
                 w->tick_pending++;
         }
         outb(0x20, 0x60);
+    } else if (irq == 1 && kbd_lose_next) {
+        kbd_lose_next = 0;
+        outb(0x20, 0x61);
     } else if (irq == 1) {
         struct vm *f = vm_focus;
         const struct regs *fr = f == vm_cur ? vm_frame : &f->regs;
         if (vm_count > 1 && fr && (fr->eflags & EFL_VM)) {
             u8 b = inb(0x60);       /* the VMs read their keys from queues */
             input_kbd_byte(b);
-            if (f->kq_n < 16) {
-                f->kq[(f->kq_r + f->kq_n) & 15] = b;
-                f->kq_n++;
-            }
+            kq_push(f, b);
         }
         f->kbd_pending = 1;
         outb(0x20, 0x61);
@@ -963,6 +977,58 @@ static int hotkey(u8 b)
     return 1;
 }
 
+static void kq_push(struct vm *f, u8 b)
+{
+    if (f->kq_n < 16) {
+        f->kq[(f->kq_r + f->kq_n) & 15] = b;
+        f->kq_n++;
+    }
+}
+
+/* the keyboard's byte waiting in the controller into the queue of the
+ * focused VM f: 1 if it is there now */
+static int kbd_fetch(struct vm *f)
+{
+    if ((inb(0x64) & 0x21) != 0x01)
+        return 0;
+    u8 b = inb(0x60);
+    input_kbd_byte(b);
+    if (hotkey(b))
+        return 0;
+    kq_push(f, b);
+    return 1;
+}
+
+/* Timer: a keyboard byte that nobody takes. The controller raises no IRQ
+ * for the next key until it is read, so a byte left there stops the
+ * keyboard. When one has waited KBD_STUCK_MS while the focused VM has no
+ * keyboard IRQ requested, queued or in service, it is requested again
+ * (an IRQ in service that long without an EOI is given up). */
+#define KBD_STUCK_MS 250
+static u32 kbd_wait_since;
+static u8 kbd_waiting;
+
+static void kbd_watch(void)
+{
+    struct vm *f = vm_focus;
+    if (vm_count < 2 || !f || f->kbd_pending || f->kq_n || (inb(0x64) & 0x21) != 0x01) {
+        kbd_waiting = 0;
+        return;
+    }
+    u32 now = vtd_ms();
+    if (!kbd_waiting) {
+        kbd_waiting = 1;
+        kbd_wait_since = now;
+        return;
+    }
+    if (now - kbd_wait_since < KBD_STUCK_MS)
+        return;
+    kbd_waiting = 0;
+    kprintf("vm: a key waited %u ms in the controller, IRQ 1 to VM %u again\n", now - kbd_wait_since, f->id);
+    f->kbd_isr = 0;
+    f->kbd_pending = 1;
+}
+
 static int in_pm(struct vm *v, struct regs *r)
 {
     return !((v == vm_cur ? r->eflags : v->regs.eflags) & EFL_VM);
@@ -971,6 +1037,11 @@ static int in_pm(struct vm *v, struct regs *r)
 void vm_irq1(struct regs *r)
 {
     struct vm *v = vm_cur, *f = vm_focus;
+    if (kbd_lose_next) {
+        kbd_lose_next = 0;
+        outb(0x20, 0x61);
+        return;
+    }
     if (vm_count == 1 || in_pm(f, r)) {
         /* The VM reads the keyboard itself (a DPMI client cannot be
          * trapped). Only move to the focused VM when that is safe. */
@@ -995,10 +1066,7 @@ void vm_irq1(struct regs *r)
     input_kbd_byte(b);
     if (hotkey(b))
         return;
-    if (f->kq_n < 16) {
-        f->kq[(f->kq_r + f->kq_n) & 15] = b;
-        f->kq_n++;
-    }
+    kq_push(f, b);
     f->kbd_pending = 1;
     if (f != v && vm_switchable(0xFF) && eligible(f))
         vm_switch(r, f);
@@ -1493,6 +1561,11 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
         if (pm) r->ecx = k; else SET16(r->ecx, k);
         return 0;
     }
+    case 0x0D:                      /* test mode: lose the next keyboard IRQ */
+        if (!boot.testmode)
+            return 1;
+        kbd_lose_next = 1;
+        return 0;
     case 0x0A: {
         if (owner != vm_cur)
             return 8;
@@ -1563,6 +1636,9 @@ int vm_int10(struct regs *r)
  *         gets the position and the buttons
  *   AL=0C BX=VM, DS:SI=characters (OEM code page), CX=count: into the
  *         VM's BIOS keyboard buffer (paste), CX=characters taken
+ *   AL=0D test mode only (W98RW /T): the next keyboard IRQ is lost, its
+ *         byte stays in the controller (DOSWTEST checks that the kernel
+ *         still delivers it, kbd_watch); AX=1 otherwise
  * The screen header's byte 11 (AL=06h) is the VM's mouse: 1 a program
  * reset INT 33h, 2 its cursor is shown.
  * Errors: CF=1, AX=1 no free VM or unknown function, 3 called inside
