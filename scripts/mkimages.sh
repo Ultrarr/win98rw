@@ -16,6 +16,8 @@
 #                         Cirrus Logic card, with our chip driver
 #   build/ati.img         (1.44 MB) ACCTEST and D3DTEST on QEMU's ATI
 #                         Radeon (ati-vga rv100), with our chip driver
+#   build/wdm.img         (1.44 MB) the WDM layer: TESTWDM.SYS on QEMU's edu
+#                         device and WDMTEST talking to it
 #   build/bench.img       starts DOS, then W98RW and the desktop shell from
 #   build/bench-hd.img    this IDE disk, with W32PROBE /B in the shell's
 #                         [Startup] (scripts/bench.sh, docs/BENCH.md)
@@ -161,6 +163,23 @@ mcopy -o -i "$b/video.img" "$b/DONE.COM" ::/
 only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/SYS1251.FON" "$b/SYS1252.FON" "$b/OEM866.FON" "$b/OEM437.FON" "$b/DDRAW.DLL" "$b/D3DIM.DLL" "$b/D3DTEST.EXE" "$b/ACCTEST.EXE" "$b/TESTVXD.VXD")
 mk "$b/ati.img" '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'W32RUN ACCTEST /T' 'W32RUN D3DTEST /T' 'DONE'
 mcopy -o -i "$b/ati.img" "$b/DONE.COM" ::/
+# wdm.img: the WDM layer (docs/WDM.md) with QEMU's edu device: DRVINST
+# installs TESTWDM.INF into a registry of its own (DevLoader=*NTKERN,
+# TESTWDM.SYS in SYSTEM32\DRIVERS), NTKERN.VXD, NTOSKRNL.EXE and HAL.DLL
+# are in SYSTEM; WDMTEST talks to the driver
+win0=$win config0=("${config[@]}")
+win="$tmp/wdmwin"
+cp -r "$win0" "$win"
+cp "$root/tests/wdm/TESTWDM.INF" "$b/TESTWDM.SYS" "$src/"
+"$b/host/drvinst" /Q /D "$win" "$src/TESTWDM.INF" 'PCI\VEN_1234&DEV_11E8'
+cp "$b/NTKERN.VXD" "$b/NTOSKRNL.EXE" "$b/HAL.DLL" "$win/SYSTEM/"
+[[ -f "$win/SYSTEM32/DRIVERS/TESTWDM.SYS" ]] || { echo 'TESTWDM.INF did not install TESTWDM.SYS' >&2; exit 1; }
+config=("$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT")
+only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/SYS1252.FON" "$b/OEM437.FON" "$b/WDMTEST.EXE")
+mk "$b/wdm.img" '@ECHO OFF' 'W98RW /T' 'W32RUN WDMTEST /T' 'DONE'
+mcopy -o -s -i "$b/wdm.img" "$win/SYSTEM32" ::/
+mcopy -o -i "$b/wdm.img" "$b/DONE.COM" ::/
+win=$win0 config=("${config0[@]}")
 only=()
 
 # build/bench.img + build/bench-hd.img: boot like a user's machine (no

@@ -587,6 +587,7 @@ void vm_irq0(struct regs *r)
     pcspk_timer();
     kfs_timer();                    /* writes the disk cache out a second after a change */
     ios_timer();                    /* the IOS drivers' time-outs and timer events */
+    ntk_tick();                     /* WDM timers and DPCs (ntk.c) */
     /* Every VM's timer runs in real time, as with VTD in 9x: a VM that is
      * not running collects its ticks and gets them when it runs again
      * (at most TICK_BACKLOG, so a long wait does not turn into a burst). */
@@ -641,6 +642,7 @@ void vm_irq_kernel(u32 irq)
         vtd_ms();
         pcspk_timer();
         ios_timer();
+        ntk_tick();
         for (u32 i = 0; i < MAX_VMS; i++) {
             struct vm *w = &vms[i];
             if (alive(w) && vtd_tick(w) && w->tick_pending < TICK_BACKLOG)

@@ -28,6 +28,7 @@
 #include "kernel.h"
 #include "vmmint.h"
 #include "../common/reg.h"
+#include "ntkapi.h"
 
 #define CR_SUCCESS 0x00
 #define CR_INVALID_POINTER 0x03
@@ -747,10 +748,10 @@ static void hex_to(char *o, u32 v, int digits)
 /* Plug and Play's driver match, in its simplest form: a node with no
  * HKLM\Enum key of its own takes the values (Driver=, DeviceDesc= ...) of
  * a device DRVINST installed for its hardware id PCI\VEN_v&DEV_d. */
-static void pnp_match(struct devnode *d, u32 id)
+static void pnp_match(const char *node, u32 id)
 {
     struct rkey *e = reg_open(reg_predef(HKEY_LOCAL_MACHINE), "Enum", 0);
-    if (!e || reg_str(reg_open(e, d->id, 0), "Driver"))
+    if (!e || reg_str(reg_open(e, node, 0), "Driver"))
         return;
     char hw[24] = "PCI\\VEN_";
     hex_to(hw + 8, id & 0xFFFF, 4);
@@ -760,20 +761,21 @@ static void pnp_match(struct devnode *d, u32 id)
     for (u32 i = 0; hk && (sub = reg_subkey(hk, i)); i++) {
         if (!reg_str(sub, "Driver"))
             continue;
-        struct rkey *nk = reg_open(e, d->id, 1);
+        struct rkey *nk = reg_open(e, node, 1);
         struct rval *v;
         for (u32 j = 0; nk && (v = reg_value_at(sub, j)); j++)
             reg_set(nk, v->name, v->type, v->data, v->len);
-        kprintf("configmg: %s: driver %s (installed for %s)\n", d->id, reg_str(sub, "Driver"), hw);
+        kprintf("configmg: %s: driver %s (installed for %s)\n", node, reg_str(sub, "Driver"), hw);
         return;
     }
 }
 
-static void pci_display_node(u32 bus, u32 dev, u32 fn)
+/* The node id Windows 98's PCI enumerator gives a function. */
+static void pci_node_id(u32 bus, u32 dev, u32 fn, char *n, u32 cap)
 {
     u32 id = pci_rd(bus, dev, fn, 0), sub = pci_rd(bus, dev, fn, 0x2C);
-    u32 rev = pci_rd(bus, dev, fn, 8) & 0xFF, irq = pci_rd(bus, dev, fn, 0x3C) & 0xFF;
-    char n[96], h[12];
+    u32 rev = pci_rd(bus, dev, fn, 8) & 0xFF;
+    char h[12];
     u32 k = 0;
     const char *parts[] = { "PCI\\VEN_", 0, "&DEV_", 0, "&SUBSYS_", 0, "&REV_", 0,
                             "\\BUS_", 0, "&DEV_", 0, "&FUNC_", 0 };
@@ -785,13 +787,17 @@ static void pci_display_node(u32 bus, u32 dev, u32 fn)
             hex_to(h, vals[i / 2], digs[i / 2]);
             t = h;
         }
-        while (*t && k < sizeof n - 1)
+        while (*t && k < cap - 1)
             n[k++] = *t++;
     }
     n[k] = 0;
-    struct devnode *d = dn_new(n, root);
-    if (!d)
-        return;
+}
+
+/* The function's address ranges, I/O ranges and IRQ as a boot
+ * configuration of d (and, if r, for NTKERN). */
+static void pci_boot_conf(struct devnode *d, u32 bus, u32 dev, u32 fn, struct ntk_dev *r)
+{
+    u32 irq = pci_rd(bus, dev, fn, 0x3C) & 0xFF;
     struct logconf *l = lc_add(d, BOOT_LOG_CONF, 1);
     for (u32 b = 0; l && b < 6; b++) {
         u32 reg = 0x10 + 4 * b, v = pci_rd(bus, dev, fn, reg);
@@ -805,18 +811,35 @@ static void pci_display_node(u32 bus, u32 dev, u32 fn)
             kprintf("configmg: BAR%u %x, mask %x\n", b, v, m);
         if (v & 1) {
             m = (m | 0xFFFF0000u) & ~3u;
-            if (m && (v & ~3u))
+            if (m && (v & ~3u)) {
                 add_io(l, (u16)(v & ~3u), (u16)(~m + 1));
+                if (r && r->nio < NTK_MAX_RES) {
+                    r->io_base[r->nio] = v & ~3u;
+                    r->io_len[r->nio++] = ~m + 1;
+                }
+            }
         } else {
             m &= ~15u;
-            if (m && (v & ~15u))
+            if (m && (v & ~15u)) {
                 add_mem(l, v & ~15u, ~m + 1);
+                if (r && r->nmem < NTK_MAX_RES) {
+                    r->mem_base[r->nmem] = v & ~15u;
+                    r->mem_len[r->nmem++] = ~m + 1;
+                }
+            }
             if ((v & 6) == 4)       /* 64-bit BAR: skip its high half */
                 b++;
         }
     }
-    if (l && irq && irq < 16)
+    if (l && irq && irq < 16) {
         add_irq(l, (u8)irq);
+        if (r)
+            r->irq = irq;
+    }
+}
+
+static void dyn_key(struct devnode *d)
+{
     char key[48] = "Config Manager\\Enum\\";
     hex_to(key + slen(key), (u32)d, 8);
     struct rkey *dk = reg_open(reg_predef(HKEY_DYN_DATA), key, 1);
@@ -825,10 +848,63 @@ static void pci_display_node(u32 bus, u32 dev, u32 fn)
         reg_set_dword(dk, "Problem", 0);
         reg_set_dword(dk, "Status", 0x0000600Au); /* DN_DRIVER_LOADED|DN_STARTED|DN_HAS_PROBLEM clear */
     }
-    pnp_match(d, id);
+}
+
+static int same_file(const char *a, const char *b);
+
+static void pci_display_node(u32 bus, u32 dev, u32 fn)
+{
+    u32 id = pci_rd(bus, dev, fn, 0), irq = pci_rd(bus, dev, fn, 0x3C) & 0xFF;
+    char n[96];
+    pci_node_id(bus, dev, fn, n, sizeof n);
+    struct devnode *d = dn_new(n, root);
+    if (!d)
+        return;
+    pci_boot_conf(d, bus, dev, fn, NULL);
+    dyn_key(d);
+    pnp_match(d->id, id);
     if (!display_dn)
         display_dn = d;
     kprintf("configmg: %s (node %x), IRQ %u\n", d->id, (u32)d, irq);
+}
+
+/* Any other PCI function: a node only when the registry gives it a WDM
+ * driver (DevLoader=*NTKERN in its driver key, as Windows 98's INFs for
+ * WDM drivers write), which NTKERN.VXD starts at the end of the boot
+ * (ntk.c). Other functions are left alone, as before. */
+static void pci_wdm_node(u32 bus, u32 dev, u32 fn)
+{
+    u32 id = pci_rd(bus, dev, fn, 0);
+    char n[96];
+    pci_node_id(bus, dev, fn, n, sizeof n);
+    pnp_match(n, id);
+    struct rkey *sk = config_dev_key(n, 1, NULL, 0);
+    const char *dl = reg_str(sk, "DevLoader");
+    if (!dl || !same_file(dl, "*NTKERN"))
+        return;
+    struct devnode *d = dn_new(n, root);
+    if (!d)
+        return;
+    struct ntk_dev r;
+    memset(&r, 0, sizeof r);
+    pci_boot_conf(d, bus, dev, fn, &r);
+    struct logconf *a = lc_add(d, ALLOC_LOG_CONF, 1);     /* PCI: what it has is what it gets */
+    for (u32 i = 0; a && i < r.nio; i++)
+        add_io(a, (u16)r.io_base[i], (u16)r.io_len[i]);
+    for (u32 i = 0; a && i < r.nmem; i++)
+        add_mem(a, r.mem_base[i], r.mem_len[i]);
+    if (a && r.irq)
+        add_irq(a, (u8)r.irq);
+    dyn_key(d);
+    cpy(r.id, sizeof r.id, n);
+    cpy(r.hwkey, sizeof r.hwkey, n);
+    cpy(r.swkey, sizeof r.swkey, reg_str(config_dev_key(n, 0, NULL, 0), "Driver"));
+    r.node = (u32)d;
+    r.bus = bus;
+    r.dev = dev;
+    r.fn = fn;
+    ntk_add(&r);
+    kprintf("configmg: %s (node %x), IRQ %u: WDM driver %s\n", n, (u32)d, r.irq, reg_str(sk, "NTMPDriver"));
 }
 
 /* ------------------------------------------------------ fixed disks */
@@ -899,6 +975,8 @@ void configmg_pci(void)
                     buses[nb++] = pci_rd(bus, dev, fn, 0x18) >> 8 & 0xFF;
                 else if ((cls >> 8) == 0x03)        /* display controller */
                     pci_display_node(bus, dev, fn);
+                else
+                    pci_wdm_node(bus, dev, fn);
             }
         }
     }
@@ -1022,7 +1100,15 @@ static void start_node(struct devnode *d, struct ddb *dd, const char *file)
 
 /* After the static VxDs are initialised: build the tree and start the
  * drivers of its nodes. */
+static void blaster_boot(struct ddb *const *devs, const char *const *files, u32 n);
+
 void configmg_boot(struct ddb *const *devs, const char *const *files, u32 n)
+{
+    blaster_boot(devs, files, n);
+    ntk_boot();                     /* the WDM devices, if there are any */
+}
+
+static void blaster_boot(struct ddb *const *devs, const char *const *files, u32 n)
 {
     const char *bl = vmm_getenv("BLASTER");
     u32 a, irq, d8, d16, mpu, t;

@@ -311,6 +311,16 @@ void input_kbd_byte(u8 b);                  /* a keyboard byte the focused VM ge
 int input_irq12(void);                      /* 1 if the kernel's mouse driver took it */
 int input_mouse_on(void);
 u16 kdrv_lines(void);                       /* the IRQs ring-3 drivers took */
+
+/* ntk.c: the kernel's side of the WDM layer (ntkapi.h) */
+struct ntk_dev;
+void ntk_add(const struct ntk_dev *d);      /* CONFIGMG: a device with a WDM driver */
+int ntk_wanted(void);
+void ntk_boot(void);                        /* loads NTKERN.VXD if a device needs it */
+int ntk_irq(u32 irq);                       /* 1 if NTKERN has the line */
+void ntk_tick(void);                        /* from IRQ 0 */
+void ntk_vendor_call(struct regs *r);       /* vendor API 430h-43Fh */
+extern u32 ntk_period;                      /* PIT counts NTKERN's timers want, 0: none */
 void input_vendor_call(struct regs *r);
 void input_client_gone(void);
 void input_suspend(void);
