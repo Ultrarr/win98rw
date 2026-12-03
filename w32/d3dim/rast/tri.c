@@ -7,11 +7,19 @@
  * (a pixel on a left or top edge is drawn, on a right or bottom edge not),
  * so triangles that share an edge never draw a pixel twice.
  *
- * Each scanline's starting values come from the plane equations in float,
- * become fixed point (rast.h) and are kept inside their range at both ends
- * of the span, so the pixel loops never clamp. With perspective the span
- * is cut into pieces of 16 pixels: u and v are exact at the ends of each
- * piece and linear between them (one division per 16 pixels).
+ * Affine triangles whose values cannot leave their range (the common
+ * case: step_setup) are stepped in fixed point: the edges in 16.16 from
+ * their first scanline, each attribute as its value at x = 0 of the
+ * scanline plus x times its x step, all integer adds and multiplies. A
+ * Gouraud triangle with 16-bit depth on a 16-bit target (only depth and
+ * diffuse colour) skips the general set-up altogether (gtri_draw) and is
+ * drawn by one assembly loop over all its scanlines (span.c).
+ *
+ * Otherwise each scanline's starting values come from the plane equations
+ * in float, become fixed point (rast.h) and are kept inside their range at
+ * both ends of the span, so the pixel loops never clamp. With perspective
+ * the span is cut into pieces of 16 pixels: u and v are exact at the ends
+ * of each piece and linear between them (one division per 16 pixels).
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "rast.h"
@@ -37,6 +45,7 @@ struct setup {
     float a[3][NATTR];                          /* per vertex */
     float dx[NATTR], dy[NATTR];
     int fdx[NATTR];                             /* dx in fixed point (affine attributes) */
+    int fdy[NATTR];                             /* dy in fixed point (stepped attributes, fill_tri) */
     float x0, y0;                               /* the vertex the planes start from */
     float v0[NATTR];
     float bs[NATTR], dxs[NATTR], dys[NATTR];    /* the same in fixed-point units (with the bias) */
@@ -74,6 +83,9 @@ static void load(const struct swctx *c, struct setup *S, int i, const struct rv 
     a[AR] = cv->col[0]; a[AG] = cv->col[1]; a[AB] = cv->col[2]; a[AA] = cv->col[3];
     a[ASR] = cv->spc[0]; a[ASG] = cv->spc[1]; a[ASB] = cv->spc[2];
     a[AF] = c->tablefog ? table_fog(c, v, fogw) : v->spc[3];
+    a[AQ] = S->pieces ? v->w : 1.0f;
+    if (!uv)
+        return;
     float q = S->persp ? v->w : 1.0f;
     for (int st = 0; st < 2; st++) {
         const struct swtex *t = c->tex[st];
@@ -82,7 +94,6 @@ static void load(const struct swctx *c, struct setup *S, int i, const struct rv 
         a[AU0 + st * 2] = uv[st][0] * (float)t->lev[0].w * q;
         a[AV0 + st * 2] = uv[st][1] * (float)t->lev[0].h * q;
     }
-    a[AQ] = S->pieces ? v->w : 1.0f;
 }
 
 /* D3DRENDERSTATE_WRAPn: the coordinate goes the short way round the
@@ -146,9 +157,11 @@ static int prepare(struct swctx *c, struct setup *S, const struct rv *v[3], cons
         m |= 1u << AQ;
     S->mask = m;
     float uv[3][2][2];
-    wrap_coords(c, v, uv);
+    int textured = (m & (15u << AU0)) != 0;
+    if (textured)
+        wrap_coords(c, v, uv);
     for (int i = 0; i < 3; i++)
-        load(c, S, i, v[i], flat, fogw, uv[i]);
+        load(c, S, i, v[i], flat, fogw, textured ? uv[i] : NULL);
     for (int st = 0; st < 2; st++) {
         const struct swtex *t = c->tex[st];
         S->lod_need[st] = t && (t->nlev > 1 && c->mip[st] ? 1 : c->maglin[st] != c->minlin[st]);
@@ -404,35 +417,44 @@ static int planes(struct setup *S, const struct rv *p[3])
     S->x0 = p[0]->x;
     S->y0 = p[0]->y;
     S->safe = 0;
-    for (int k = 0; k < NATTR; k++) {
-        if (!(S->mask & (1u << k))) {
-            S->dx[k] = S->dy[k] = 0;
-            S->fdx[k] = 0;
-            S->v0[k] = S->a[0][k];
-            continue;
-        }
-        float d1 = S->a[1][k] - S->a[0][k], d2 = S->a[2][k] - S->a[0][k];
-        S->dx[k] = (d1 * y20 - d2 * y10) * inv;
-        S->dy[k] = (d2 * x10 - d1 * x20) * inv;
+    /* only the attributes in use; of the others, those read anyway are
+     * zero: the depth's steps (step_rows) and the texture coordinates
+     * and q of a perspective span (draw_span) */
+    for (unsigned mm = ~S->mask & (1u << AZ | (S->pieces ? 31u << AU0 : 0)); mm; mm &= mm - 1) {
+        int k = __builtin_ctz(mm);
+        S->dx[k] = S->dy[k] = 0;
+        S->fdx[k] = S->fdy[k] = 0;
         S->v0[k] = S->a[0][k];
+    }
+    for (unsigned mm = S->mask; mm; mm &= mm - 1) {
+        int k = __builtin_ctz(mm);
+        float a0 = S->a[0][k], a1 = S->a[1][k], a2 = S->a[2][k];
+        float d1 = a1 - a0, d2 = a2 - a0;
+        float dx = (d1 * y20 - d2 * y10) * inv, dy = (d2 * x10 - d1 * x20) * inv;
+        S->dx[k] = dx;
+        S->dy[k] = dy;
+        S->v0[k] = a0;
         float sc = fixscale(k);
-        S->bs[k] = S->v0[k] * sc + (k > AZ && k <= AF ? 32768.0f : 0.0f);
-        S->dxs[k] = S->dx[k] * sc;
-        S->dys[k] = S->dy[k] * sc;
-        S->fdx[k] = f2i(clampf(S->dxs[k], -2.0e9f, 2.0e9f));
+        S->bs[k] = a0 * sc + (k > AZ && k <= AF ? 32768.0f : 0.0f);
+        float dxs = dx * sc, dys = dy * sc;
+        S->dxs[k] = dxs;
+        S->dys[k] = dys;
+        S->fdx[k] = f2i(clampf(dxs, -2.0e9f, 2.0e9f));
+        S->fdy[k] = f2i(clampf(dys, -2.0e9f, 2.0e9f));
         /* pixel centres are inside the triangle, so the values there lie
          * between the vertices' values: with a margin for rounding, and
          * gradients that are not huge (slivers), no clamping is needed */
-        float lo = S->a[0][k], hi = lo;
-        for (int i = 1; i < 3; i++) {
-            if (S->a[i][k] < lo) lo = S->a[i][k];
-            if (S->a[i][k] > hi) hi = S->a[i][k];
-        }
+        if (k > AF)
+            continue;
+        float lo = a0 < a1 ? a0 : a1, hi = a0 < a1 ? a1 : a0;
+        if (a2 < lo) lo = a2;
+        if (a2 > hi) hi = a2;
+        float adx = fabsf_(dx), ady = fabsf_(dy);
         if (k == AZ) {
-            if (lo >= 1e-5f && hi <= 1 - 1e-5f && fabsf_(S->dx[k]) < 0.01f && fabsf_(S->dy[k]) < 0.01f)
+            if (lo >= 1e-5f && hi <= 1 - 1e-5f && adx < 0.01f && ady < 0.01f)
                 S->safe |= 1u << k;
-        } else if (k <= AF) {
-            if (lo >= 0 && hi <= 255 && fabsf_(S->dx[k]) < 64 && fabsf_(S->dy[k]) < 64)
+        } else {
+            if (lo >= 0 && hi <= 255 && adx < 64 && ady < 64)
                 S->safe |= 1u << k;
         }
     }
@@ -446,39 +468,388 @@ static int planes(struct setup *S, const struct rv *p[3])
     return 1;
 }
 
-static void fill_tri(struct swctx *c, struct setup *S, const struct rv *v[3])
+/* the smallest integer >= f (inline: two per scanline) */
+static inline int ceil_i(float f)
 {
-    if (!planes(S, v))
-        return;
-    /* sort by y */
+    int i = f2i(f);
+    return (float)i < f ? i + 1 : i;
+}
+
+#define STEP_ATTR ((1u << AU0) - 1)             /* depth, colours, fog */
+#define STEP_UV 2000.0f                         /* texels (times 65536 well inside an int) */
+
+/* Affine triangles whose attributes cannot leave their range: the span
+ * values are stepped in fixed point from one span's first pixel to the
+ * next (integer adds and multiplies; modulo 2^32, exact for the values
+ * inside the triangle), and everything that is the same for the whole
+ * triangle is set once. Returns 0 when the triangle needs draw_span. */
+static int step_setup(struct swctx *c, struct setup *S, struct span *s, int lk[2])
+{
+    unsigned m = S->mask;
+    if (S->pieces || (m & STEP_ATTR & ~S->safe))
+        return 0;
+    for (int k = AU0; k <= AV1; k++) {
+        if (!(m & (1u << k)))
+            continue;
+        if (fabsf_(S->dx[k]) > STEP_UV || fabsf_(S->dy[k]) > STEP_UV)
+            return 0;
+        for (int i = 0; i < 3; i++)
+            if (fabsf_(S->a[i][k]) > STEP_UV)
+                return 0;
+    }
+    s->c = c;
+    s->z = 0;
+    s->dz = S->fdx[AZ];
+    s->dr = S->fdx[AR]; s->dg = S->fdx[AG]; s->db = S->fdx[AB]; s->da = S->fdx[AA];
+    /* planes left the steps of unused attributes unset */
+    s->sr = s->sg = s->sb = s->dsr = s->dsg = s->dsb = 0;
+    if (m & (1u << ASR)) {
+        s->dsr = S->fdx[ASR]; s->dsg = S->fdx[ASG]; s->dsb = S->fdx[ASB];
+    }
+    s->f = 255 << 16;
+    s->df = (m & (1u << AF)) ? S->fdx[AF] : 0;
+    s->u[0] = s->v[0] = s->u[1] = s->v[1] = s->du[0] = s->dv[0] = s->du[1] = s->dv[1] = 0;
+    s->lv[0] = s->lv[1] = s->lv2[0] = s->lv2[1] = NULL;
+    s->mipf[0] = s->mipf[1] = s->lin[0] = s->lin[1] = 0;
+    lk[0] = lk[1] = 0;
+    for (int st = 0; st < 2; st++)
+        if (m & (1u << (AU0 + st * 2))) {
+            int k = lk[st] = pick_level(c, st, S->lod[st], s);
+            s->du[st] = S->fdx[AU0 + st * 2] >> k;
+            s->dv[st] = S->fdx[AV0 + st * 2] >> k;
+        }
+    return 1;
+}
+
+/* one edge of a triangle: x = x0 + (y - y0) * slope */
+struct edge {
+    float x0, y0, slope;
+};
+
+static inline void edge_of(struct edge *e, const struct rv *top, const struct rv *bot)
+{
+    e->x0 = top->x;
+    e->y0 = top->y;
+    e->slope = bot->y > top->y ? (bot->x - top->x) / (bot->y - top->y) : 0;
+}
+
+/* the first pixel of a scanline at or right of an edge */
+static inline int edge_x(const struct edge *e, float fy)
+{
+    return ceil_i(e->x0 + (fy - e->y0) * e->slope);
+}
+
+/* An edge stepped in 16.16 fixed point from scanline y (the edge's first
+ * scanline: its top vertex's, or the clip rectangle's top). Its start
+ * depends only on the edge and y, so two triangles that share an edge
+ * step it alike: no pixel is drawn twice or left out. Out of line so the
+ * float arithmetic is the same at every use. 0: too far out for 16.16. */
+struct fedge {
+    int x, dx;
+};
+
+static __attribute__((noinline)) int fedge_init(struct fedge *f, const struct edge *e, int y)
+{
+    if (fabsf_(e->x0) > 30000.0f || fabsf_(e->slope) > 30000.0f)
+        return 0;
+    f->x = f2i((e->x0 + ((float)y - e->y0) * e->slope) * 65536.0f);
+    f->dx = f2i(e->slope * 65536.0f);
+    return 1;
+}
+
+/* Stepping state of a triangle (step_setup): for each attribute in use
+ * its value at x = 0 on the current scanline (modulo 2^32: only the
+ * values at pixels inside the triangle are meaningful, and those are
+ * exact up to rounding) and its steps; the edges and row pointers. */
+struct rows {
+    DWORD base[NATTR];                          /* value at x = 0 of the current scanline */
+    int fdx[NATTR], fdy[NATTR];
+    BYTE *row, *zrow;
+    LONG pitch, zpitch;
+    int bpp, zb;
+    int cl, cr;
+    unsigned ext;                               /* attributes past diffuse alpha in use */
+    int lk[2];
+    span_fn fn;
+};
+
+/* scanlines y to y2 (exclusive) between edges l and r; ext: attributes
+ * past diffuse alpha (specular, fog, texture coordinates) */
+static inline __attribute__((always_inline)) void step_rows(struct rows *R, struct span *s, struct fedge *l,
+                                                            struct fedge *r, int n, int ext)
+{
+    int lx = l->x, rx = r->x;
+    for (; n > 0; n--) {
+        int a = (lx + 0xFFFF) >> 16, e = (rx + 0xFFFF) >> 16;   /* ceil */
+        if (a < R->cl) a = R->cl;
+        if (e > R->cr) e = R->cr;
+        if (e > a) {
+            s->n = e - a;
+            s->dst = R->row + a * R->bpp;
+            s->zp = R->zrow + a * R->zb;
+            s->z = R->base[AZ] + (DWORD)(a * R->fdx[AZ]);
+            s->r = (int)(R->base[AR] + (DWORD)(a * R->fdx[AR]));
+            s->g = (int)(R->base[AG] + (DWORD)(a * R->fdx[AG]));
+            s->b = (int)(R->base[AB] + (DWORD)(a * R->fdx[AB]));
+            s->a = (int)(R->base[AA] + (DWORD)(a * R->fdx[AA]));
+            if (ext) {
+                unsigned am = R->ext;
+                if (am & (1u << ASR)) {
+                    s->sr = (int)(R->base[ASR] + (DWORD)(a * R->fdx[ASR]));
+                    s->sg = (int)(R->base[ASG] + (DWORD)(a * R->fdx[ASG]));
+                    s->sb = (int)(R->base[ASB] + (DWORD)(a * R->fdx[ASB]));
+                }
+                if (am & (1u << AF))
+                    s->f = (int)(R->base[AF] + (DWORD)(a * R->fdx[AF]));
+                if (am & (1u << AU0)) {
+                    s->u[0] = (int)(R->base[AU0] + (DWORD)(a * R->fdx[AU0])) >> R->lk[0];
+                    s->v[0] = (int)(R->base[AV0] + (DWORD)(a * R->fdx[AV0])) >> R->lk[0];
+                }
+                if (am & (1u << AU1)) {
+                    s->u[1] = (int)(R->base[AU1] + (DWORD)(a * R->fdx[AU1])) >> R->lk[1];
+                    s->v[1] = (int)(R->base[AV1] + (DWORD)(a * R->fdx[AV1])) >> R->lk[1];
+                }
+            }
+            R->fn(s);
+        }
+        lx += l->dx;
+        rx += r->dx;
+        R->row += R->pitch;
+        R->zrow += R->zpitch;
+        R->base[AZ] += (DWORD)R->fdy[AZ];
+        R->base[AR] += (DWORD)R->fdy[AR];
+        R->base[AG] += (DWORD)R->fdy[AG];
+        R->base[AB] += (DWORD)R->fdy[AB];
+        R->base[AA] += (DWORD)R->fdy[AA];
+        if (ext)
+            for (unsigned mm = R->ext; mm; mm &= mm - 1) {
+                int k = __builtin_ctz(mm);
+                R->base[k] += (DWORD)R->fdy[k];
+            }
+    }
+    l->x = lx;
+    r->x = rx;
+}
+
+static void rows_basic(struct rows *R, struct span *s, struct fedge *l, struct fedge *r, int n)
+{
+    step_rows(R, s, l, r, n, 0);
+}
+
+static void rows_ext(struct rows *R, struct span *s, struct fedge *l, struct fedge *r, int n)
+{
+    step_rows(R, s, l, r, n, 1);
+}
+
+/* the stepping state from scanline y0, with the long edge f there */
+static void rows_init(struct swctx *c, const struct setup *S, struct rows *R, const struct fedge *f, int y0,
+                      const int lk[2])
+{
+    /* a point on the long edge: inside the triangle up to rounding, so
+     * the values there fit an int; the bases follow exactly from them */
+    int ax = (f->x + 0xFFFF) >> 16;
+    float fx = (float)ax - S->x0, fy = (float)y0 - S->y0;
+    unsigned am = S->mask;
+    for (int k = AZ; k <= AA; k++) {
+        R->fdx[k] = S->fdx[k];
+        R->fdy[k] = S->fdy[k];
+        R->base[k] = 0;
+    }
+    for (unsigned mm = am; mm; mm &= mm - 1) {
+        int k = __builtin_ctz(mm);
+        R->fdx[k] = S->fdx[k];
+        R->fdy[k] = S->fdy[k];
+        R->base[k] = (DWORD)f2i(S->bs[k] + fx * S->dxs[k] + fy * S->dys[k]) - (DWORD)(ax * S->fdx[k]);
+    }
+    R->ext = am & ~31u;                         /* AZ..AA are bits 0 to 4 */
+    R->pitch = c->t.pitch;
+    R->bpp = c->t.bpp;
+    R->row = c->t.bits + y0 * R->pitch;
+    if (c->zbits) {
+        R->zpitch = c->zpitch;
+        R->zb = c->zbytes;
+        R->zrow = c->zbits + y0 * R->zpitch;
+    } else {
+        R->zpitch = 0;
+        R->zb = 0;
+        R->zrow = NULL;
+    }
+    R->cl = c->clip.left;
+    R->cr = c->clip.right;
+    R->lk[0] = lk[0];
+    R->lk[1] = lk[1];
+    R->fn = S->fn;
+}
+
+/* a triangle's scanlines and edges: sorted by y, the long edge (top to
+ * bottom) and the two short ones, which side the long one is on; 0 when
+ * no scanline is drawn */
+struct tedges {
+    int y0, y1, y2, long_left;
+    struct edge el, et, eb;
+};
+
+static int tri_edges(const struct swctx *c, const struct rv *v[3], struct tedges *E)
+{
     const struct rv *t = v[0], *m = v[1], *b = v[2], *x;
     if (m->y < t->y) { x = t; t = m; m = x; }
     if (b->y < t->y) { x = t; t = b; b = x; }
     if (b->y < m->y) { x = m; m = b; b = x; }
-    int y0 = iceil(t->y), y2 = iceil(b->y), y1 = iceil(m->y);
+    int y0 = ceil_i(t->y), y2 = ceil_i(b->y), y1 = ceil_i(m->y);
     if (y0 < c->clip.top) y0 = c->clip.top;
     if (y2 > c->clip.bottom) y2 = c->clip.bottom;
     if (y0 >= y2)
-        return;
+        return 0;
     float dyl = b->y - t->y;
     if (dyl <= 0)
-        return;
-    float sl = (b->x - t->x) / dyl;
-    /* which side the long edge is on */
+        return 0;
+    edge_of(&E->el, t, b);
+    edge_of(&E->et, t, m);
+    edge_of(&E->eb, m, b);
     float cross = (m->x - t->x) * dyl - (b->x - t->x) * (m->y - t->y);
-    int long_left = cross > 0;
-    float s_top = m->y > t->y ? (m->x - t->x) / (m->y - t->y) : 0;
-    float s_bot = b->y > m->y ? (b->x - m->x) / (b->y - m->y) : 0;
+    E->long_left = cross > 0;
+    if (y1 < y0) y1 = y0;
+    if (y1 > y2) y1 = y2;
+    E->y0 = y0;
+    E->y1 = y1;
+    E->y2 = y2;
+    return 1;
+}
+
+/* the struct gtri of a triangle: edges from y0, values at x = 0 of
+ * scanline y0 from the fixed-point steps (k: z, r, g, b) */
+static void gtri_fill(struct gtri *g, const struct swctx *c, const struct tedges *E, const struct fedge *fl,
+                      const struct fedge *ft, const struct fedge *fb, const DWORD base[4], const int fdx[4],
+                      const int fdy[4])
+{
+    int y0 = E->y0, y1 = E->y1, ll = E->long_left;
+    const struct fedge *l1 = ll ? fl : ft, *r1 = ll ? ft : fl;
+    g->lx = l1->x; g->ldx = l1->dx; g->rx = r1->x; g->rdx = r1->dx; g->n = y1 - y0;
+    /* the long edge goes on from where the first half leaves it */
+    struct fedge fl2 = { fl->x + (y1 - y0) * fl->dx, fl->dx };
+    const struct fedge *l2 = ll ? &fl2 : fb, *r2 = ll ? fb : &fl2;
+    g->lx2 = l2->x; g->ldx2 = l2->dx; g->rx2 = r2->x; g->rdx2 = r2->dx; g->n2 = E->y2 - y1;
+    g->pitch = c->t.pitch;
+    g->row = c->t.bits + y0 * g->pitch;
+    g->zoff = (c->zbits + y0 * c->zpitch) - g->row;
+    g->dzoff = c->zpitch - g->pitch;
+    g->cl = c->clip.left;
+    g->cr = c->clip.right;
+    g->bz = base[0] << 2; g->br = base[1] << 8; g->bg = base[2] << 8; g->bb = base[3] << 8;
+    g->xz = (int)((DWORD)fdx[0] << 2); g->xr = (int)((DWORD)fdx[1] << 8);
+    g->xg = (int)((DWORD)fdx[2] << 8); g->xb = (int)((DWORD)fdx[3] << 8);
+    g->yz = (int)((DWORD)fdy[0] << 2); g->yr = (int)((DWORD)fdy[1] << 8);
+    g->yg = (int)((DWORD)fdy[2] << 8); g->yb = (int)((DWORD)fdy[3] << 8);
+}
+
+static inline DWORD fbits(float f)
+{
+    union { float f; DWORD u; } x = { f };
+    return x.u;
+}
+#define FB_255 0x437F0000u                      /* 255.0f */
+#define FB_64 0x42800000u                       /* 64.0f */
+
+/* A Gouraud triangle with depth and diffuse colour only, on a context
+ * with a whole-triangle loop (c->gtri): the same planes, safety checks,
+ * edges and values as prepare, planes, step_setup and rows_init would
+ * give, without their generality. 0: the general path must draw it. */
+static int gtri_draw(struct swctx *c, const struct rv *v[3], const struct rv *fl)
+{
+    const struct rv *c0 = fl ? fl : v[0], *c1 = fl ? fl : v[1], *c2 = fl ? fl : v[2];
+    if (c->wbuf || c->tablefog)
+        return 0;
+    if (c->spec && (c0->spc[0] > 0 || c0->spc[1] > 0 || c0->spc[2] > 0 || c1->spc[0] > 0 || c1->spc[1] > 0 ||
+                    c1->spc[2] > 0 || c2->spc[0] > 0 || c2->spc[1] > 0 || c2->spc[2] > 0))
+        return 0;
+    if (c->fog && !(v[0]->spc[3] >= 255 && v[1]->spc[3] >= 255 && v[2]->spc[3] >= 255))
+        return 0;
+    float x10 = v[1]->x - v[0]->x, y10 = v[1]->y - v[0]->y;
+    float x20 = v[2]->x - v[0]->x, y20 = v[2]->y - v[0]->y;
+    float area = x10 * y20 - x20 * y10;
+    if (area == 0)
+        return 1;
+    float inv = 1.0f / area;
+    float a0[4] = { v[0]->z, c0->col[0], c0->col[1], c0->col[2] };
+    float a1[4] = { v[1]->z, c1->col[0], c1->col[1], c1->col[2] };
+    float a2[4] = { v[2]->z, c2->col[0], c2->col[1], c2->col[2] };
+    /* in range: depth within (0, 1) by a margin, colours 0..255 (the bit
+     * patterns of non-negative floats order like their values) */
+    static const float zlo = 1e-5f, zhi = 1 - 1e-5f, zgrad = 0.01f;
+    DWORD zl = fbits(zlo), zh = fbits(zhi), zg = fbits(zgrad);
+    DWORD b0 = fbits(a0[0]), b1 = fbits(a1[0]), b2 = fbits(a2[0]);
+    if (b0 < zl || b0 > zh || b1 < zl || b1 > zh || b2 < zl || b2 > zh)
+        return 0;
+    for (int k = 1; k < 4; k++)
+        if (fbits(a0[k]) > FB_255 || fbits(a1[k]) > FB_255 || fbits(a2[k]) > FB_255)
+            return 0;
+    float dx[4], dy[4];
+    for (int k = 0; k < 4; k++) {
+        float d1 = a1[k] - a0[k], d2 = a2[k] - a0[k];
+        dx[k] = (d1 * y20 - d2 * y10) * inv;
+        dy[k] = (d2 * x10 - d1 * x20) * inv;
+        DWORD lim = k ? FB_64 : zg;
+        if ((fbits(dx[k]) & 0x7FFFFFFF) >= lim || (fbits(dy[k]) & 0x7FFFFFFF) >= lim)
+            return 0;
+    }
+    struct tedges E;
+    if (!tri_edges(c, v, &E))
+        return 1;
+    struct fedge fe_l, fe_t, fe_b;
+    if (!fedge_init(&fe_l, &E.el, E.y0) || !fedge_init(&fe_t, &E.et, E.y0) || !fedge_init(&fe_b, &E.eb, E.y1))
+        return 0;
+    /* the values on the long edge at y0 (inside the triangle up to rounding) */
+    int ax = (fe_l.x + 0xFFFF) >> 16;
+    float fx = (float)ax - v[0]->x, fy = (float)E.y0 - v[0]->y;
+    DWORD base[4];
+    int fdx[4], fdy[4];
+    for (int k = 0; k < 4; k++) {
+        float sc = k ? 65536.0f : Z_ONE;
+        float bs = a0[k] * sc + (k ? 32768.0f : 0.0f), dxs = dx[k] * sc, dys = dy[k] * sc;
+        fdx[k] = f2i(dxs);
+        fdy[k] = f2i(dys);
+        base[k] = (DWORD)f2i(bs + fx * dxs + fy * dys) - (DWORD)(ax * fdx[k]);
+    }
+    struct gtri g;
+    gtri_fill(&g, c, &E, &fe_l, &fe_t, &fe_b, base, fdx, fdy);
+    c->gtri(&g);
+    return 1;
+}
+
+static void fill_tri(struct swctx *c, struct setup *S, const struct rv *v[3])
+{
+    if (!planes(S, v))
+        return;
+    struct tedges E;
+    if (!tri_edges(c, v, &E))
+        return;
+    int y0 = E.y0, y1 = E.y1, y2 = E.y2, long_left = E.long_left;
+    struct edge el = E.el, et = E.et, eb = E.eb;
+    struct span s;
+    int lk[2];
+    struct fedge fl, ft, fb;
+    if (step_setup(c, S, &s, lk) && fedge_init(&fl, &el, y0) && fedge_init(&ft, &et, y0) && fedge_init(&fb, &eb, y1)) {
+        struct rows R;
+        rows_init(c, S, &R, &fl, y0, lk);
+        if (c->gtri && S->fn == c->span && !R.ext) {
+            /* the whole triangle in one loop (depth and diffuse only) */
+            struct gtri g;
+            gtri_fill(&g, c, &E, &fl, &ft, &fb, R.base, R.fdx, R.fdy);
+            c->gtri(&g);
+            return;
+        }
+        void (*rows)(struct rows *, struct span *, struct fedge *, struct fedge *, int) = R.ext ? rows_ext : rows_basic;
+        if (y0 < y1)
+            rows(&R, &s, long_left ? &fl : &ft, long_left ? &ft : &fl, y1 - y0);
+        if (y1 < y2)
+            rows(&R, &s, long_left ? &fl : &fb, long_left ? &fb : &fl, y2 - y1);
+        return;
+    }
     int cl = c->clip.left, cr = c->clip.right;
     for (int y = y0; y < y2; y++) {
         float fy = (float)y;
-        float xl = t->x + (fy - t->y) * sl, xs;
-        if (y < y1)
-            xs = t->x + (fy - t->y) * s_top;
-        else
-            xs = m->x + (fy - m->y) * s_bot;
-        float left = long_left ? xl : xs, right = long_left ? xs : xl;
-        int a = iceil(left), e = iceil(right);
+        const struct edge *se = y < y1 ? &et : &eb;
+        int a = edge_x(long_left ? &el : se, fy), e = edge_x(long_left ? se : &el, fy);
         if (a < cl) a = cl;
         if (e > cr) e = cr;
         if (e > a)
@@ -516,8 +887,10 @@ void tri_draw(struct swctx *c, const struct rv *a, const struct rv *b, const str
     }
     if (area == 0)
         return;
-    struct setup S;
     const struct rv *v[3] = { a, b, cc };
+    if (c->gtri && gtri_draw(c, v, fl))
+        return;
+    struct setup S;
     prepare(c, &S, v, fl);
     fill_tri(c, &S, v);
 }
