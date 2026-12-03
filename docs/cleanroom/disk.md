@@ -162,10 +162,21 @@ From the FAT specification:
   long name entry), creation time and date, access date, high cluster
   (FAT32), time, date, low cluster, size. `.` and `..` start every
   subdirectory; `..` holds 0 when the parent is the root.
-- Long names: our choice for now, as in DOS, programs see short names
-  only. A long name's entries are skipped when listing, marked deleted
-  with their short entry, and dropped by a rename (the short name stays
-  right).
+- Long names (the specification's "FAT Long Directory Entries"): up to
+  20 entries of attribute 0Fh in front of the short entry, the last part
+  first (ordinal with 40h), 13 UCS-2 characters each (offsets 1, 3, 5, 7,
+  9, 14, 16, 18, 20, 22, 24, 28, 30), checksum of the 8.3 name at 13; the
+  character after the name is 0000h and the rest FFFFh. DOS programs see
+  short names only. A long name's entries are skipped when listing and
+  marked deleted with their short entry; a rename to a short name drops
+  them (the short name stays right). Win32 programs create files and
+  directories and rename under long names (vendor API below): KERNEL32
+  makes the basis of the 8.3 name (upper case, spaces and embedded
+  periods dropped, `+,;=[]` as `_`, 8 characters before the last period
+  and 3 after), the kernel adds the first numeric tail `~n` free in the
+  directory (cutting the basis so the name stays 8 characters), and
+  writes the long entries and the short one into a run of free entries,
+  growing the directory if it has to.
 - Names are made like DOS makes them: upper case (characters 80h and
   above through the code page's upper case table, INT 21h AX=6502h, that
   the loader passes), 8.3 truncation, `*` turned into `?`, `.` and `..`
@@ -272,15 +283,15 @@ DOS error code.
 | EAX | Call |
 |---|---|
 | 420h | EBX = the drives served (bit 0 = A:) |
-| 421h | open or create: ESI path, EBX DOS open mode, ECX action as INT 21h AX=6C00h DX, EDX attributes; EBX = handle, ECX = 1 opened, 2 created, 3 truncated |
+| 421h | open or create: ESI path, EBX DOS open mode, ECX action as INT 21h AX=6C00h DX, EDX attributes, EDI -> a long name or 0; EBX = handle, ECX = 1 opened, 2 created, 3 truncated. With a long name (a word count, then up to 255 UCS-2 characters) the action must create, the last component of ESI is the basis of the 8.3 name, and the file is created under the long name |
 | 422h | close EBX |
 | 423h | read: EBX handle, ESI buffer, ECX bytes, EDX the bytes of the program's whole call (0 or ECX if it is the whole; section 3); ECX = bytes read |
 | 424h | write the same way; ECX = 0 sets the end of the file at the position |
 | 425h | seek: EBX handle, ECX distance, EDX 0 start, 1 here, 2 end; ECX = position |
 | 426h | EBX handle, ESI -> attributes, size, date and time, drive, serial number, index |
 | 427h | EBX handle, ECX date << 16 \| time: set the time stamp |
-| 428h | ESI path, EBX: 0 attributes (ECX, EDX size, EDI date and time), 1 set attributes ECX, 2 delete, 3 make directory, 4 remove directory, 5 is it a directory |
-| 429h | rename or move ESI to EDI |
+| 428h | ESI path, EBX: 0 attributes (ECX, EDX size, EDI date and time), 1 set attributes ECX, 2 delete, 3 make directory (EDI -> a long name or 0, as for 421h), 4 remove directory, 5 is it a directory |
+| 429h | rename or move ESI to EDI; EDX -> a long name for the new name or 0, as for 421h |
 | 42Ah | find first: ESI path with wildcards, ECX attributes, EDI -> a search record the caller keeps |
 | 42Bh | find next: EDI the search record |
 | 42Ch | EBX drive: EBX sectors per cluster, ECX bytes per sector, EDX free clusters, ESI clusters |

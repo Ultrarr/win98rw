@@ -129,13 +129,21 @@ int fat_parse(const char *s, struct path *p, int wild);   /* s after "X:\" */
 int fat_walk(struct vol *v, const struct path *p, u32 depth, u32 *clus);  /* directory of depth components */
 int fat_lookup(struct vol *v, u32 dir, const u8 *name, struct dirent *e, struct dpos *pos);
 int fat_dir_next(struct vol *v, u32 dir, u32 *idx, const u8 *pat, u8 attr, struct dirent *e, struct dpos *pos);
+/* a long file name, UCS-2, as KERNEL32 hands it over (vendor API 421h,
+ * 428h, 429h) */
+struct lname {
+    u16 n;                          /* characters, 1..255 */
+    u16 c[255];
+};
 int fat_create(struct vol *v, u32 dir, const u8 *name, u8 attr, u32 clus, struct dirent *e, struct dpos *pos);
+int fat_create_long(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, u8 attr, u32 clus,
+                    struct dirent *e, struct dpos *pos);
 int fat_put_dirent(struct vol *v, const struct dpos *pos, const struct dirent *e);
 int fat_get_dirent(struct vol *v, const struct dpos *pos, struct dirent *e);
 int fat_unlink(struct vol *v, const struct dpos *pos, int free_chain);
-int fat_mkdir(struct vol *v, u32 dir, const u8 *name);
+int fat_mkdir(struct vol *v, u32 dir, const u8 *name, const struct lname *ln);
 int fat_rmdir(struct vol *v, u32 dir, const u8 *name);
-int fat_rename(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dname);
+int fat_rename(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dname, const struct lname *ln);
 int fat_dir_empty(struct vol *v, u32 clus);
 u32 fat_get(struct vol *v, u32 c);
 int fat_set(struct vol *v, u32 c, u32 val);

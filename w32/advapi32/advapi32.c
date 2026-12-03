@@ -446,9 +446,54 @@ NT_ONLY(InitializeSecurityDescriptor, PSECURITY_DESCRIPTOR d, DWORD r)
 NT_ONLY(SetSecurityDescriptorDacl, PSECURITY_DESCRIPTOR d, BOOL p, PACL a, BOOL f)
 NT_ONLY(AllocateAndInitializeSid, PSID_IDENTIFIER_AUTHORITY a, BYTE n, DWORD s0, DWORD s1, DWORD s2, DWORD s3, DWORD s4, DWORD s5, DWORD s6, DWORD s7, PSID *s)
 NT_ONLY(CheckTokenMembership, HANDLE t, PSID s, PBOOL m)
+NT_ONLY(EqualSid, PSID a, PSID b)
+NT_ONLY(CopySid, DWORD n, PSID d, PSID s)
+NT_ONLY(SetThreadToken, PHANDLE th, HANDLE t)
+NT_ONLY(SetTokenInformation, HANDLE t, TOKEN_INFORMATION_CLASS c, LPVOID i, DWORD l)
+NT_ONLY(DuplicateToken, HANDLE t, SECURITY_IMPERSONATION_LEVEL l, PHANDLE n)
+NT_ONLY(RevertToSelf, void)
+NT_ONLY(PrivilegeCheck, HANDLE t, PPRIVILEGE_SET p, LPBOOL r)
+NT_ONLY(MakeSelfRelativeSD, PSECURITY_DESCRIPTOR a, PSECURITY_DESCRIPTOR r, LPDWORD n)
+NT_ONLY(MakeAbsoluteSD, PSECURITY_DESCRIPTOR r, PSECURITY_DESCRIPTOR a, LPDWORD an, PACL d, LPDWORD dn,
+        PACL s, LPDWORD sn, PSID o, LPDWORD on, PSID g, LPDWORD gn)
+NT_ONLY(IsValidSecurityDescriptor, PSECURITY_DESCRIPTOR d)
+NT_ONLY(SetSecurityDescriptorOwner, PSECURITY_DESCRIPTOR d, PSID o, BOOL f)
+NT_ONLY(SetSecurityDescriptorGroup, PSECURITY_DESCRIPTOR d, PSID g, BOOL f)
+NT_ONLY(GetSecurityDescriptorOwner, PSECURITY_DESCRIPTOR d, PSID *o, LPBOOL f)
+NT_ONLY(GetSecurityDescriptorGroup, PSECURITY_DESCRIPTOR d, PSID *g, LPBOOL f)
+NT_ONLY(GetSecurityDescriptorControl, PSECURITY_DESCRIPTOR d, PSECURITY_DESCRIPTOR_CONTROL c, LPDWORD r)
+NT_ONLY(InitializeAcl, PACL a, DWORD n, DWORD r)
+NT_ONLY(GetAce, PACL a, DWORD i, LPVOID *ace)
+NT_ONLY(AddAccessAllowedAce, PACL a, DWORD r, DWORD m, PSID s)
+NT_ONLY(AddAccessDeniedAce, PACL a, DWORD r, DWORD m, PSID s)
+NT_ONLY(GetFileSecurityA, LPCSTR f, SECURITY_INFORMATION i, PSECURITY_DESCRIPTOR d, DWORD n, LPDWORD r)
+NT_ONLY(SetFileSecurityA, LPCSTR f, SECURITY_INFORMATION i, PSECURITY_DESCRIPTOR d)
+NT_ONLY(SetFileSecurityW, LPCWSTR f, SECURITY_INFORMATION i, PSECURITY_DESCRIPTOR d)
+NT_ONLY(LookupAccountNameA, LPCSTR s, LPCSTR n, PSID sid, LPDWORD sn, LPSTR d, LPDWORD dn, PSID_NAME_USE u)
+NT_ONLY(LookupAccountSidW, LPCWSTR s, PSID sid, LPWSTR n, LPDWORD nn, LPWSTR d, LPDWORD dn, PSID_NAME_USE u)
 #pragma GCC diagnostic pop
 
 EXPORT PVOID WINAPI FreeSid(PSID s) { (void)s; return NULL; }
+EXPORT DWORD WINAPI GetLengthSid(PSID s) { (void)s; SetLastError(ERROR_CALL_NOT_IMPLEMENTED); return 0; }
+EXPORT DWORD WINAPI GetSidLengthRequired(UCHAR n) { (void)n; SetLastError(ERROR_CALL_NOT_IMPLEMENTED); return 0; }
+EXPORT PUCHAR WINAPI GetSidSubAuthorityCount(PSID s) { (void)s; SetLastError(ERROR_CALL_NOT_IMPLEMENTED); return NULL; }
+EXPORT DWORD WINAPI GetSecurityDescriptorLength(PSECURITY_DESCRIPTOR d) { (void)d; return 0; }
+EXPORT SERVICE_STATUS_HANDLE WINAPI RegisterServiceCtrlHandlerA(LPCSTR n, LPHANDLER_FUNCTION f)
+{
+    (void)n; (void)f;
+    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+    return 0;
+}
+EXPORT LONG WINAPI RegGetKeySecurity(HKEY k, SECURITY_INFORMATION i, PSECURITY_DESCRIPTOR d, LPDWORD n)
+{
+    (void)k; (void)i; (void)d; (void)n;
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+EXPORT LONG WINAPI RegSetKeySecurity(HKEY k, SECURITY_INFORMATION i, PSECURITY_DESCRIPTOR d)
+{
+    (void)k; (void)i; (void)d;
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
 
 /* event log: there is none; reports succeed and go nowhere */
 EXPORT HANDLE WINAPI RegisterEventSourceA(LPCSTR server, LPCSTR source) { (void)server; (void)source; return (HANDLE)1; }
@@ -484,3 +529,11 @@ SC_STUB(BOOL, StartServiceA, (SC_HANDLE s, DWORD n, LPCSTR *args))
 SC_STUB(BOOL, ControlService, (SC_HANDLE s, DWORD c, LPSERVICE_STATUS st))
 SC_STUB(BOOL, DeleteService, (SC_HANDLE s))
 SC_STUB(BOOL, CloseServiceHandle, (SC_HANDLE s))
+SC_STUB(BOOL, QueryServiceStatus, (SC_HANDLE h, LPSERVICE_STATUS s))
+SC_STUB(BOOL, QueryServiceConfigA, (SC_HANDLE h, LPQUERY_SERVICE_CONFIGA c, DWORD n, LPDWORD r))
+SC_STUB(BOOL, ChangeServiceConfigA, (SC_HANDLE h, DWORD t, DWORD st, DWORD e, LPCSTR p, LPCSTR g, LPDWORD tag,
+        LPCSTR dep, LPCSTR u, LPCSTR pw, LPCSTR d))
+SC_STUB(BOOL, EnumDependentServicesA, (SC_HANDLE h, DWORD st, LPENUM_SERVICE_STATUSA s, DWORD n, LPDWORD r, LPDWORD c))
+SC_STUB(BOOL, GetServiceDisplayNameA, (SC_HANDLE h, LPCSTR k, LPSTR d, LPDWORD n))
+SC_STUB(BOOL, SetServiceStatus, (SERVICE_STATUS_HANDLE h, LPSERVICE_STATUS s))
+SC_STUB(BOOL, StartServiceCtrlDispatcherA, (const SERVICE_TABLE_ENTRYA *t))

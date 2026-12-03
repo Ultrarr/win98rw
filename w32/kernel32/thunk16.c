@@ -93,3 +93,16 @@ __asm__(".globl _QT_Thunk\n"
         "    movl %eax, %edx\n"
         "    shrl $16, %edx\n"
         "    ret\n");
+
+/* Flat thunks (thunk compiler output with a 16-bit partner DLL that calls
+ * ThunkConnect16) are not supported yet: the DLL's start fails, as it
+ * does in Windows when the 16-bit half is missing, and the program can
+ * report that instead of crashing in a missing import. */
+EXPORT BOOL WINAPI ThunkConnect32(void *td, LPSTR table16, LPSTR name16, LPSTR name32,
+                                  HINSTANCE h32, DWORD reason)
+{
+    (void)td; (void)table16; (void)h32;
+    if (reason == DLL_PROCESS_ATTACH)
+        note("k32: %s: flat thunk to %s is not supported\n", name32 ? name32 : "?", name16 ? name16 : "?");
+    return reason != DLL_PROCESS_ATTACH;
+}

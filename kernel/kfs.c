@@ -531,7 +531,8 @@ static int path_device(const char *full)
 /* open or create (DOS's extended open): action low nibble 0 fail, 1 open,
  * 2 truncate when it exists; high nibble 0 fail, 1 create when it does
  * not. *taken: 1 opened, 2 created, 3 truncated. */
-static int op_open(const char *full, u32 mode, u32 action, u8 attr, struct fnode **out, u32 *taken)
+static int op_open(const char *full, u32 mode, u32 action, u8 attr, const struct lname *ln,
+                   struct fnode **out, u32 *taken)
 {
     struct target t;
     int k = resolve(full, &t, 0);
@@ -541,7 +542,9 @@ static int op_open(const char *full, u32 mode, u32 action, u8 attr, struct fnode
         return E_ACC;
     struct dirent e;
     struct dpos pos;
-    k = fat_lookup(t.v, t.dir, t.name, &e, &pos);
+    /* a long name: KERNEL32 looked for it, and t.name is the basis of a
+     * new 8.3 name */
+    k = ln ? E_FNF : fat_lookup(t.v, t.dir, t.name, &e, &pos);
     if (k && k != E_FNF)
         return k;
     if (!k) {
@@ -573,7 +576,7 @@ static int op_open(const char *full, u32 mode, u32 action, u8 attr, struct fnode
         return E_FNF;
     if (is_device(t.name))
         return E_ACC;
-    k = fat_create(t.v, t.dir, t.name, (u8)((attr & (A_RO | A_HID | A_SYS)) | A_ARC), 0, &e, &pos);
+    k = fat_create_long(t.v, t.dir, t.name, ln, (u8)((attr & (A_RO | A_HID | A_SYS)) | A_ARC), 0, &e, &pos);
     if (k)
         return k == E_FULL ? E_ACC : k;
     struct fnode *f = node_get(t.vi, &pos, &e);
@@ -658,7 +661,7 @@ static int op_delete(const char *full)
     return n ? 0 : denied ? E_ACC : E_FNF;
 }
 
-static int op_mkdir(const char *full, int make)
+static int op_mkdir(const char *full, int make, const struct lname *ln)
 {
     struct target t;
     int k = resolve(full, &t, 0);
@@ -668,7 +671,7 @@ static int op_mkdir(const char *full, int make)
         return E_ACC;
     if (is_device(t.name))
         return E_ACC;
-    return make ? fat_mkdir(t.v, t.dir, t.name) : fat_rmdir(t.v, t.dir, t.name);
+    return make ? fat_mkdir(t.v, t.dir, t.name, ln) : fat_rmdir(t.v, t.dir, t.name);
 }
 
 static int op_isdir(const char *full)
@@ -687,7 +690,7 @@ static int op_isdir(const char *full)
     return (e.attr & A_DIR) ? 0 : E_PNF;
 }
 
-static int op_rename(const char *from, const char *to)
+static int op_rename(const char *from, const char *to, const struct lname *ln)
 {
     struct target a, b;
     int k = resolve(from, &a, 0);
@@ -705,7 +708,7 @@ static int op_rename(const char *from, const char *to)
         return k;
     if (node_find(a.vi, &pos))
         return E_ACC;               /* open: refused, as SHARE refuses it */
-    return fat_rename(a.v, a.dir, a.name, b.dir, b.name);
+    return fat_rename(a.v, a.dir, a.name, b.dir, b.name, ln);
 }
 
 /* free space: clusters of spc sectors */
@@ -899,10 +902,10 @@ int kfs_int2f(struct regs *r)
     }
     switch (fn) {
     case 0x01:                      /* remove directory */
-        k = op_mkdir(full, 0);
+        k = op_mkdir(full, 0, NULL);
         break;
     case 0x03:                      /* make directory */
-        k = op_mkdir(full, 1);
+        k = op_mkdir(full, 1, NULL);
         break;
     case 0x05:                      /* change directory: does it exist? */
         k = op_isdir(full);
@@ -923,7 +926,7 @@ int kfs_int2f(struct regs *r)
     }
     case 0x11:                      /* rename FN1 to FN2 */
         get_name(s + SDA_FN2, full2, sizeof full2);
-        k = ours_path(s + SDA_FN2) ? op_rename(full, full2) : 0x11;
+        k = ours_path(s + SDA_FN2) ? op_rename(full, full2, NULL) : 0x11;
         break;
     case 0x13:
         k = op_delete(full);
@@ -946,7 +949,7 @@ int kfs_int2f(struct regs *r)
         }
         if (path_device(full))
             return 0;               /* a device name: DOS's own */
-        k = op_open(full, mode, action, attr, &f, &taken);
+        k = op_open(full, mode, action, attr, NULL, &f, &taken);
         if (!k) {
             u8 name[11];
             last_name(full, name);
@@ -1573,6 +1576,32 @@ static int ustr(u32 p, char *buf, u32 size)
     return 0;
 }
 
+/* a long name from KERNEL32 (struct lname at p), NULL if p is 0;
+ * *bad when it cannot be read or is not a name */
+static const struct lname *ulname(u32 base, u32 p, int *bad)
+{
+    static struct lname ln;
+    *bad = 0;
+    if (!p)
+        return NULL;
+    if (!ucheck(base + p, sizeof ln, 0)) {
+        *bad = 1;
+        return NULL;
+    }
+    memcpy(&ln, (const void *)(uptr)(base + p), sizeof ln);
+    if (!ln.n || ln.n > 255) {
+        *bad = 1;
+        return NULL;
+    }
+    for (u32 i = 0; i < ln.n; i++)
+        if (ln.c[i] < 0x20 || ln.c[i] == '\\' || ln.c[i] == '/' || ln.c[i] == ':' || ln.c[i] == '*' ||
+            ln.c[i] == '?' || ln.c[i] == '"' || ln.c[i] == '<' || ln.c[i] == '>' || ln.c[i] == '|') {
+            *bad = 1;
+            return NULL;
+        }
+    return &ln;
+}
+
 static struct kh *handle(u32 h)
 {
     if (!h || h > MAX_KH || !kh[h - 1].used)
@@ -1613,7 +1642,13 @@ void kfs_vendor_call(struct regs *r)
         }
         struct fnode *f;
         u32 taken = 0;
-        k = op_open(a, r->ebx, r->ecx, (u8)r->edx, &f, &taken);
+        int bad;
+        const struct lname *ln = ulname(base, r->edi, &bad);
+        if (bad || (ln && (r->ecx & 0xF0) != 0x10)) {
+            k = E_NAME;
+            break;
+        }
+        k = op_open(a, r->ebx, r->ecx, (u8)r->edx, ln, &f, &taken);
         if (k)
             break;
         kh[i].used = 1;
@@ -1732,8 +1767,13 @@ void kfs_vendor_call(struct regs *r)
         }
         case 1: k = op_setattr(a, (u8)r->ecx); break;
         case 2: k = op_delete(a); break;
-        case 3: k = op_mkdir(a, 1); break;
-        case 4: k = op_mkdir(a, 0); break;
+        case 3: {
+            int bad;
+            const struct lname *ln = ulname(base, r->edi, &bad);
+            k = bad ? E_NAME : op_mkdir(a, 1, ln);
+            break;
+        }
+        case 4: k = op_mkdir(a, 0, NULL); break;
         case 5: k = op_isdir(a); break;
         default: k = 1;
         }
@@ -1744,7 +1784,11 @@ void kfs_vendor_call(struct regs *r)
             k = E_PNF;
             break;
         }
-        k = op_rename(a, b);
+        {
+            int bad;
+            const struct lname *ln = ulname(base, r->edx, &bad);
+            k = bad ? E_NAME : op_rename(a, b, ln);
+        }
         break;
     case 0x42A: case 0x42B: {
         u32 p = base + r->edi;
@@ -1887,7 +1931,7 @@ void *kfs_kopen(const char *full, int create)
     struct fnode *f;
     u32 taken = 0;
     if (!kfs_on || path_device(full) ||
-        op_open(full, 2, create ? 0x12 : 0x01, A_HID | A_SYS, &f, &taken))
+        op_open(full, 2, create ? 0x12 : 0x01, A_HID | A_SYS, NULL, &f, &taken))
         return NULL;
     return f;
 }

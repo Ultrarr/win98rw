@@ -55,16 +55,43 @@ Not in the list:
 - `VC6RED.EXE` unpacks `VCREDIST.EXE`, which installs into the system
   folder the newer of its own and the present copies of `MSVCRT.DLL`,
   `MSVCP60.DLL`, `MSVCIRT.DLL`, `MFC42.DLL`, `ATL.DLL`, `OLEAUT32.DLL`,
-  `OLEPRO32.DLL`, `ASYCFILT.DLL`, `COMCAT.DLL`, `STDOLE2.TLB` and
-  `COMCTL32.DLL` 5.80. On win98rw it would replace our `MSVCRT.DLL`,
-  `OLEAUT32.DLL` and `COMCTL32.DLL` with Microsoft's. Keep a copy of the
-  image before you run it.
+  `OLEPRO32.DLL`, `ASYCFILT.DLL`, `COMCAT.DLL` and `STDOLE2.TLB`, then
+  runs `50COMUPD.EXE` for `COMCTL32.DLL` 5.80, and registers `ATL.DLL`,
+  `MFC42.DLL` and the OLE DLLs with `REGSVR32` at the next start
+  (`RunOnce`). Its INF engine is `ADVPACK.DLL`, which on Windows 9x works
+  through `W95INF32.DLL`, a flat thunk to the 16-bit `W95INF16.DLL` and
+  `SETUPX.DLL`.
 - The 2005 packages are self-extracting archives around a Windows
   Installer package (`vcredist.msi`) and need Windows Installer 2.0 or
-  later: run `MSI20\INSTMSIA.EXE` first. On Windows 98 the 2005 runtime
-  goes into the system folder (there is no side-by-side store). Silent
-  install of the SP1 package, from Microsoft's notes:
+  later: run `MSI20\INSTMSIA.EXE` first. On Windows 98 the 2005 package
+  puts its assemblies into `C:\WINDOWS\WinSxS` (with their manifests and
+  policies) and copies the DLLs into the system folder too, since
+  Windows 98 has no side-by-side loader. Silent install of the SP1
+  package, from Microsoft's notes:
   `VCREDIST.EXE /q:a /c:"VCREDI~3.EXE /q:a /c:""msiexec /i vcredist.msi /qn"" "`.
+
+## Status on win98rw
+
+Tried on a Pentium MMX with 64 MiB (QEMU), from a fresh system disk:
+
+| Installer | Result |
+|---|---|
+| `MSI20\INSTMSIA.EXE` | Installs. Windows Installer 2.0 (`MSI.DLL`, `MSIEXEC.EXE`, `MSIHND.DLL`, `CABINET.DLL`, `RICHED20.DLL`, `USP10.DLL`, `SHFOLDER.DLL` and the rest) lands in `C:\WINDOWS\SYSTEM`; it creates the shell folders (`Application Data`, `Start Menu`, ...) in `C:\WINDOWS`. |
+| `VC2005R\VCREDIST.EXE` | Installs. `MSVCR80.DLL`, `MSVCP80.DLL`, `MSVCM80.DLL`, `ATL80.DLL`, `MFC80*.DLL` in the system folder and in `WinSxS`. |
+| `VC6\VC6RED.EXE` | Unpacks; the inner `VCREDIST.EXE` stops with "ThunkConnect32 Failure!!": win98rw has no flat thunks and no `SETUPX.DLL` yet. |
+
+What the installers needed from win98rw: Windows Installer's own imports
+(`RPCRT4.DLL`, `IMM32.DLL`, `NTDLL.DLL`, security and service calls of
+`ADVAPI32.DLL` that answer as on Windows 98), structured storage
+(compound files) in `OLE32.DLL`, the animation control of `COMCTL32.DLL`
+(IExpress's progress dialog), 64 KiB aligned `VirtualAlloc`, `*` matching
+names with an extension, the system folder in the program search, and
+long file names on the kernel's drives (`WinSxS` and its manifests).
+
+win98rw's own `MSVCRT.DLL`, `OLEAUT32.DLL` and `COMCTL32.DLL` are in
+`C:\WINDOWS`, which the loader searches before the system folder: copies
+an installer puts into `C:\WINDOWS\SYSTEM` do not replace them for
+programs elsewhere.
 
 ## Licence
 

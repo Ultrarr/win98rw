@@ -514,3 +514,28 @@ EXPORT HRESULT WINAPI CoSetProxyBlanket(IUnknown *p, DWORD authn, DWORD authz, O
 {
     return p ? S_OK : E_INVALIDARG;
 }
+
+EXPORT HRESULT WINAPI CoQueryProxyBlanket(IUnknown *p, DWORD *authn, DWORD *authz, OLECHAR **name, DWORD *level,
+                                          DWORD *imp, RPC_AUTH_IDENTITY_HANDLE *id, DWORD *caps)
+{
+    return E_NOINTERFACE;       /* not a proxy: every object here is in the caller's process */
+}
+
+/* DCOM's process-wide security: accepted, and nothing to enforce */
+EXPORT HRESULT WINAPI CoInitializeSecurity(PSECURITY_DESCRIPTOR sd, LONG n, SOLE_AUTHENTICATION_SERVICE *svc, void *r1,
+                                           DWORD authn, DWORD imp, void *list, DWORD caps, void *r3)
+{
+    return S_OK;
+}
+
+/* a server asking about the call it is serving: there is never a remote
+ * caller, so there is no call context to impersonate */
+EXPORT HRESULT WINAPI CoGetCallContext(REFIID riid, void **out)
+{
+    if (out)
+        *out = NULL;
+    return RPC_E_CALL_COMPLETE;
+}
+EXPORT HRESULT WINAPI CoImpersonateClient(void) { return RPC_E_CALL_COMPLETE; }
+EXPORT HRESULT WINAPI CoRevertToSelf(void) { return RPC_E_CALL_COMPLETE; }
+EXPORT BOOL WINAPI CoIsHandlerConnected(LPUNKNOWN p) { return TRUE; }

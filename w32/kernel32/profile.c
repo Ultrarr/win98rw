@@ -262,6 +262,160 @@ EXPORT UINT WINAPI GetPrivateProfileIntA(LPCSTR sec, LPCSTR key, INT def, LPCSTR
     return neg ? (UINT)-(INT)n : n;
 }
 
+/* Is this line (n chars, not NUL-terminated) the header of [sec]? */
+static int sec_line(const char *l, u32 n, const char *sec)
+{
+    u32 s = 0, e;
+    while (s < n && (l[s] == ' ' || l[s] == '\t'))
+        s++;
+    if (s >= n || l[s] != '[')
+        return -1;
+    for (e = s + 1; e < n && l[e] != ']'; e++)
+        ;
+    return (u32)(e - s - 1) == strlen(sec) && !cfg_strnicmp(l + s + 1, sec, e - s - 1);
+}
+
+/* All lines of [sec] but comments, as "key=value\0...\0\0" */
+EXPORT DWORD WINAPI GetPrivateProfileSectionA(LPCSTR sec, LPSTR out, DWORD size, LPCSTR file)
+{
+    u32 len = 0;
+    int own = 0, in = 0;
+    DWORD o = 0;
+    if (!sec || !out || size < 2) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    char *b = file ? load(file, &len, 1, &own) : 0;
+    for (u32 i = 0; b && i < len;) {
+        const char *l = b + i;
+        u32 n = strlen(l), s = 0;
+        int h = sec_line(l, n, sec);
+        if (h >= 0)
+            in = h;
+        else if (in) {
+            while (s < n && (l[s] == ' ' || l[s] == '\t'))
+                s++;
+            if (l[s] && l[s] != ';') {
+                u32 k = n - s;
+                if (o + k + 2 > size) {     /* truncated, as in Windows */
+                    k = size - 2 - o;
+                    memcpy(out + o, l + s, k);
+                    o += k;
+                    out[o++] = 0;
+                    out[o] = 0;
+                    o = size - 2;
+                    goto done;
+                }
+                memcpy(out + o, l + s, k);
+                o += k;
+                out[o++] = 0;
+            }
+        }
+        i += n + 1;
+    }
+    out[o] = 0;
+    if (!o)
+        out[1] = 0;
+done:
+    if (own)
+        cfg_free(b);
+    return o;
+}
+
+EXPORT DWORD WINAPI GetProfileSectionA(LPCSTR sec, LPSTR out, DWORD size)
+{
+    return GetPrivateProfileSectionA(sec, out, size, "WIN.INI");
+}
+
+/* Replaces the lines of [sec] with the "key=value\0...\0\0" list; a
+ * NULL list removes the section. A missing section is appended. */
+EXPORT BOOL WINAPI WritePrivateProfileSectionA(LPCSTR sec, LPCSTR lines, LPCSTR file)
+{
+    char path[MAX_PATH];
+    u32 len = 0, add = 0;
+    int own = 0, in = 0, put = 0;
+    if (!sec || !file) {
+        ini_changed();
+        return TRUE;
+    }
+    if (lines)
+        for (const char *p = lines; *p; p += strlen(p) + 1)
+            add += strlen(p) + 2;
+    char *b = load(file, &len, 0, &own);
+    char *t = cfg_alloc(len + add + strlen(sec) + 8);
+    u32 o = 0;
+    if (!t) {
+        if (own)
+            cfg_free(b);
+        SETERR(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    for (u32 i = 0; b && i < len;) {
+        u32 n = 0;
+        while (i + n < len && b[i + n] != '\n')
+            n++;
+        u32 full = i + n < len ? n + 1 : n;
+        int h = sec_line(b + i, n, sec);
+        if (h >= 0)
+            in = h;
+        if (h == 1) {
+            if (lines && !put) {
+                memcpy(t + o, b + i, n);
+                o += n;
+                if (!n || b[i + n - 1] != '\r')
+                    t[o++] = '\r';
+                t[o++] = '\n';
+                for (const char *p = lines; *p; p += strlen(p) + 1) {
+                    memcpy(t + o, p, strlen(p));
+                    o += strlen(p);
+                    t[o++] = '\r';
+                    t[o++] = '\n';
+                }
+                put = 1;
+            }
+        } else if (!in) {
+            memcpy(t + o, b + i, full);
+            o += full;
+        }
+        i += full;
+    }
+    if (own)
+        cfg_free(b);
+    if (lines && !put) {
+        if (o && t[o - 1] != '\n') {
+            t[o++] = '\r';
+            t[o++] = '\n';
+        }
+        t[o++] = '[';
+        memcpy(t + o, sec, strlen(sec));
+        o += strlen(sec);
+        t[o++] = ']';
+        t[o++] = '\r';
+        t[o++] = '\n';
+        for (const char *p = lines; *p; p += strlen(p) + 1) {
+            memcpy(t + o, p, strlen(p));
+            o += strlen(p);
+            t[o++] = '\r';
+            t[o++] = '\n';
+        }
+    }
+    ini_path(file, path);
+    HANDLE h = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    DWORD w = 0;
+    BOOL ok = h != INVALID_HANDLE_VALUE && WriteFile(h, t, o, &w, NULL) && w == o;
+    if (h != INVALID_HANDLE_VALUE)
+        CloseHandle(h);
+    if (ok)
+        ic_set(path, t, o);
+    cfg_free(t);
+    return ok;
+}
+
+EXPORT BOOL WINAPI WriteProfileSectionA(LPCSTR sec, LPCSTR lines)
+{
+    return WritePrivateProfileSectionA(sec, lines, "WIN.INI");
+}
+
 EXPORT BOOL WINAPI WritePrivateProfileStringA(LPCSTR sec, LPCSTR key, LPCSTR val, LPCSTR file)
 {
     char path[MAX_PATH], old[300], nw[600];
@@ -270,10 +424,8 @@ EXPORT BOOL WINAPI WritePrivateProfileStringA(LPCSTR sec, LPCSTR key, LPCSTR val
         ini_changed();          /* the flush request */
         return TRUE;
     }
-    if (!key) {
-        SETERR(ERROR_NOT_SUPPORTED);   /* deleting a whole section */
-        return FALSE;
-    }
+    if (!key)
+        return WritePrivateProfileSectionA(sec, NULL, file);   /* deletes it */
     if (strlen(key) > 256 || (val && strlen(key) + strlen(val) > 590)) {
         SETERR(ERROR_INVALID_PARAMETER);
         return FALSE;

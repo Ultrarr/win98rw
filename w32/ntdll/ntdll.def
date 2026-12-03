@@ -1,0 +1,7 @@
+; NTDLL.DLL: the Rtl functions Windows 98's NTDLL.DLL offers programs
+LIBRARY NTDLL.DLL
+EXPORTS
+RtlUnwind = KERNEL32.RtlUnwind
+RtlZeroMemory = RtlZeroMemory@8
+RtlFillMemory = RtlFillMemory@12
+RtlMoveMemory = RtlMoveMemory@12

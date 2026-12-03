@@ -252,6 +252,34 @@ static DWORD fpu_code(u16 sw, u16 cw)
 }
 
 /* the host's entry: [ESP] 0, [ESP+4] the block */
+/* k32_probe_copy(dst, src, n): memcpy that reports a fault instead of
+ * taking it: 0 copied, 1 a page of either side could not be touched. For
+ * ReadProcessMemory and the IsBad*Ptr calls, which programs use to test
+ * addresses (Windows Installer reads its own memory that way). A fault at
+ * probe_copy_at goes on at probe_copy_fault, with the stack as it was. */
+int k32_probe_copy(void *dst, const void *src, u32 n);
+void probe_copy_at(void), probe_copy_fault(void);
+__asm__(".text\n"
+        ".globl _k32_probe_copy, _probe_copy_at, _probe_copy_fault\n"
+        "_k32_probe_copy:\n\t"
+        "pushl %esi\n\t"
+        "pushl %edi\n\t"
+        "movl 12(%esp), %edi\n\t"
+        "movl 16(%esp), %esi\n\t"
+        "movl 20(%esp), %ecx\n\t"
+        "cld\n"
+        "_probe_copy_at:\n\t"
+        "rep movsb\n\t"
+        "xorl %eax, %eax\n\t"
+        "popl %edi\n\t"
+        "popl %esi\n\t"
+        "ret\n"
+        "_probe_copy_fault:\n\t"
+        "movl $1, %eax\n\t"
+        "popl %edi\n\t"
+        "popl %esi\n\t"
+        "ret\n");
+
 static void __attribute__((noreturn, used, cdecl)) exc_entry(struct exc_block *b)
 {
     EXCEPTION_RECORD rec;
@@ -295,6 +323,10 @@ static void __attribute__((noreturn, used, cdecl)) exc_entry(struct exc_block *b
         rec.NumberParameters = 2;
         rec.ExceptionInformation[1] = 0xFFFFFFFF;
         break;
+    }
+    if (ctx.Eip == (u32)probe_copy_at && rec.ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
+        ctx.Eip = (u32)probe_copy_fault;
+        resume(&ctx);
     }
     dbg("k32: exception %x at %x\n", rec.ExceptionCode, ctx.Eip);
     dispatch(&rec, &ctx);

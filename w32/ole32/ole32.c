@@ -1,7 +1,7 @@
 /* OLE32.DLL for win98rw: the task allocator, GUID strings, drag and drop
  * registration and the clipboard calls, as documented in the SDK. COM
  * activation (CoInitialize, CoCreateInstance, the server registry) is in
- * com.c.
+ * com.c, structured storage (compound files) and streams in storage.c.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
@@ -188,12 +188,7 @@ EXPORT void WINAPI ReleaseStgMedium(LPSTGMEDIUM m)
     m->tymed = TYMED_NULL;
 }
 
-EXPORT HRESULT WINAPI CreateStreamOnHGlobal(HGLOBAL h, BOOL del, LPSTREAM *s) { *s = NULL; return E_NOTIMPL; }
-EXPORT HRESULT WINAPI GetHGlobalFromStream(LPSTREAM s, HGLOBAL *h) { return E_INVALIDARG; }
 EXPORT HRESULT WINAPI CreateBindCtx(DWORD r, LPBC *b) { *b = NULL; return E_NOTIMPL; }
-EXPORT HRESULT WINAPI StgCreateDocfile(const OLECHAR *n, DWORD m, DWORD r, IStorage **s) { *s = NULL; return STG_E_INVALIDFUNCTION; }
-EXPORT HRESULT WINAPI StgOpenStorage(const OLECHAR *n, IStorage *p, DWORD m, SNB x, DWORD r, IStorage **s) { *s = NULL; return STG_E_FILENOTFOUND; }
-EXPORT HRESULT WINAPI StgIsStorageFile(const OLECHAR *n) { return S_FALSE; }
 EXPORT HRESULT WINAPI OleLoadPicture(LPSTREAM s, LONG n, BOOL r, REFIID i, LPVOID *o) { *o = NULL; return E_NOTIMPL; }
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { return TRUE; }

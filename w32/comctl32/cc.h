@@ -31,6 +31,7 @@ LRESULT WINAPI listview_proc(HWND, UINT, WPARAM, LPARAM);
 LRESULT WINAPI treeview_proc(HWND, UINT, WPARAM, LPARAM);
 LRESULT WINAPI header_proc(HWND, UINT, WPARAM, LPARAM);
 LRESULT WINAPI hotkey_proc(HWND, UINT, WPARAM, LPARAM);
+LRESULT WINAPI animate_proc(HWND, UINT, WPARAM, LPARAM);
 
 /* drawing helpers */
 void cc_frame(HDC dc, RECT *r, int sunken);     /* a 3D frame, r shrinks inside it */

@@ -15,8 +15,14 @@
  * component that is not found (a file about to be created) or holds
  * wildcards is left as written: DOS then cuts it to 8.3, as before.
  *
- * Not done (our choice): creating files with long names, long names in
- * FindFirstFile results and GetFullPathName.
+ * Creating a file or directory under a long name, or renaming to one
+ * (lfn_new): the kernel writes the long name entries and picks the 8.3
+ * name from the basis made here (the specification's "Basis-Name
+ * Generation") with a numeric tail (~1, ~2, ...) that is free in the
+ * directory. Long names in FindFirstFile results: lfn_find_fill.
+ *
+ * Not done (our choice): GetFullPathName and GetShortPathName with long
+ * names, creating long names on drives DOS serves (floppies).
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
@@ -420,6 +426,101 @@ int lfn_short(const char *in, char *out, u32 size)
     if (n + 1 > size)
         return 0;
     memcpy(out, res, n + 1);
+    return 1;
+}
+
+/* The basis of an 8.3 name for a long name (ANSI): upper case, no spaces,
+ * no leading periods, characters 8.3 names cannot have as "_", up to 8
+ * characters before the last period and 3 after it. */
+static void basis(const char *l, u32 n, char *out)
+{
+    u32 last = n;
+    for (u32 i = 0; i < n; i++)
+        if (l[i] == '.')
+            last = i;
+    u32 o = 0, k = 0;
+    for (u32 i = 0; i < last && k < 8; i++) {
+        u8 c = (u8)l[i];
+        if (c == ' ' || c == '.')
+            continue;
+        if (c >= 'a' && c <= 'z')
+            c = (u8)(c - 32);
+        else if (c >= 0xE0)             /* Cyrillic (code page 1251) */
+            c = (u8)(c - 32);
+        else if (c == 0xB8)
+            c = 0xA8;
+        if (c == '+' || c == ',' || c == ';' || c == '=' || c == '[' || c == ']')
+            c = '_';
+        out[o++] = (char)c;
+        k++;
+    }
+    if (!o)
+        out[o++] = '_';
+    if (last < n) {
+        u32 e = 0, dot = o;
+        out[o++] = '.';
+        for (u32 i = last + 1; i < n && e < 3; i++) {
+            u8 c = (u8)l[i];
+            if (c == ' ')
+                continue;
+            if (c >= 'a' && c <= 'z')
+                c = (u8)(c - 32);
+            else if (c >= 0xE0)
+                c = (u8)(c - 32);
+            else if (c == 0xB8)
+                c = 0xA8;
+            if (c == '+' || c == ',' || c == ';' || c == '=' || c == '[' || c == ']')
+                c = '_';
+            out[o++] = (char)c;
+            e++;
+        }
+        if (!e)
+            o = dot;
+    }
+    out[o] = 0;
+}
+
+/* For creating in (or renaming to it): when its last component is a long
+ * name that is not there yet, and the directories on the way are, out
+ * gets the path in 8.3 names with the basis of the new 8.3 name last, and
+ * ln the long name; 1. Otherwise 0, and in is used as it is. */
+int lfn_new(const char *in, char *out, u32 size, struct k32_lname *ln)
+{
+    const char *s = in, *e;
+    for (const char *p = in; *p; p++)
+        if (is_sep(*p) || *p == ':')
+            s = p + 1;
+    e = s + strlen(s);
+    while (e > s && (e[-1] == ' ' || e[-1] == '.'))
+        e--;                        /* trailing blanks and dots go, as in Windows */
+    u32 n = (u32)(e - s);
+    if (!n || n > 255 || is_83(s, n))
+        return 0;
+    for (u32 i = 0; i < n; i++)
+        if (s[i] == '*' || s[i] == '?' || s[i] == '"' || s[i] == '<' || s[i] == '>' || s[i] == '|')
+            return 0;
+    static char full[400], res[400];
+    int drive;
+    if (!abs_path(in, full, sizeof full, &drive) || !walk(drive, full, res, sizeof res, NULL))
+        return 0;
+    /* walk put the 8.3 name it found last, or the component as written */
+    const char *r = res;
+    for (const char *p = res; *p; p++)
+        if (is_sep(*p))
+            r = p + 1;
+    if (is_83(r, strlen(r)))
+        return 0;                   /* it is there */
+    int w = MultiByteToWideChar(CP_ACP, 0, s, (int)n, ln->c, 255);
+    if (w <= 0)
+        return 0;
+    ln->n = (u16)w;
+    char b[13];
+    basis(s, n, b);
+    u32 k = (u32)(r - res);
+    if (k + strlen(b) + 1 > size)
+        return 0;
+    memcpy(out, res, k);
+    strcpy_(out + k, b);
     return 1;
 }
 

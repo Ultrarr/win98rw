@@ -45,6 +45,7 @@ static inline u16 xb_off(const void *p) { return (u16)((u32)p - ((u32)boot.rmseg
 int rm_int(u8 vec, struct rm *r);           /* 0 or -1 if the call failed */
 int dos(struct rm *r);                      /* INT 21h; returns CF */
 void dbg(const char *fmt, ...);             /* QEMU debug console when tracing */
+int k32_probe_copy(void *dst, const void *src, u32 n);   /* exc.c: 1 if a page faulted */
 void note(const char *fmt, ...);            /* debug console and stderr, always */
 
 /* file names: ANSI <-> OEM code page, in place (nls.c) */
@@ -55,6 +56,9 @@ int lfn_short(const char *in, char *out, u32 size);
 void lfn_changed(void);                     /* a DOS call changed files */
 void lfn_find_dir(const char *pat, char *key, u32 size);
 void lfn_find_fill(const char *key, WIN32_FIND_DATAA *fd);
+/* a long name for the kernel to create (vendor API 421h, 428h, 429h) */
+struct k32_lname { u16 n; u16 c[255]; };
+int lfn_new(const char *in, char *out, u32 size, struct k32_lname *ln);
 
 /* DPMI */
 u32 dpmi_alloc(u32 addr, u32 size, u32 *handle);   /* linear or 0 */

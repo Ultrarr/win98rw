@@ -1,0 +1,360 @@
+/* COMCTL32.DLL for win98rw: the animation control (SysAnimate32).
+ *
+ * It plays a silent AVI clip from a resource of type "AVI" or from a
+ * file: frames stored uncompressed (BI_RGB) or run-length encoded
+ * (BI_RLE8), as the documentation of the control requires. ACM_OPEN loads
+ * the clip and shows its first frame, ACM_PLAY plays frames from..to a
+ * number of times (-1: until ACM_STOP) on a timer at the clip's frame
+ * rate, and the parent gets ACN_START and ACN_STOP in WM_COMMAND.
+ * ACS_CENTER centres the frame in the window, otherwise the window takes
+ * the frame's size; ACS_AUTOPLAY plays as soon as the clip is opened;
+ * ACS_TRANSPARENT draws the clip's background colour (that of the first
+ * pixel) in the colour the parent gives for WM_CTLCOLORSTATIC. Written
+ * from the Platform SDK documentation of the control and the AVI RIFF
+ * file format (avih, strf, movi, the 00db/00dc frame chunks).
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "cc.h"
+
+struct bi8 { BITMAPINFOHEADER h; RGBQUAD pal[256]; };
+
+struct an {
+    u8 *file;                   /* the clip: our copy */
+    u32 len;
+    BITMAPINFOHEADER *fmt;      /* in file */
+    u32 ncolors;
+    struct bi8 bi;
+    u32 w, h, stride, usec;
+    u32 nframes, cap;
+    u32 *at, *size;             /* each frame's data in file */
+    u8 *pix;                    /* the current picture (8 bits or the frame as stored) */
+    int cur, from, to, left;    /* left: plays still to go, -1 for ever */
+    int playing;
+};
+
+static u32 rd32(const u8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24; }
+static int is(const u8 *p, const char *s) { return !memcmp(p, s, 4); }
+
+static void an_close(struct an *a)
+{
+    mem_free(a->file);
+    mem_free(a->at);
+    mem_free(a->size);
+    mem_free(a->pix);
+    memset(a, 0, sizeof *a);
+}
+
+static int add_frame(struct an *a, u32 at, u32 n)
+{
+    if (a->nframes == a->cap) {
+        u32 cap = a->cap ? a->cap * 2 : 64;
+        u32 *x = mem_alloc(cap * 4), *y = mem_alloc(cap * 4);
+        if (!x || !y) {
+            mem_free(x);
+            mem_free(y);
+            return 0;
+        }
+        if (a->nframes) {
+            memcpy(x, a->at, a->nframes * 4);
+            memcpy(y, a->size, a->nframes * 4);
+        }
+        mem_free(a->at);
+        mem_free(a->size);
+        a->at = x;
+        a->size = y;
+        a->cap = cap;
+    }
+    a->at[a->nframes] = at;
+    a->size[a->nframes++] = n;
+    return 1;
+}
+
+/* the chunks in [p, end): headers, the stream format and the frames */
+static int walk(struct an *a, u32 p, u32 end, int depth)
+{
+    const u8 *f = a->file;
+    while (p + 8 <= end && depth < 8) {
+        u32 n = rd32(f + p + 4);
+        if (n > end - p - 8)
+            n = end - p - 8;
+        const u8 *id = f + p, *d = f + p + 8;
+        if (is(id, "LIST") || is(id, "RIFF")) {
+            if (n >= 4 && !walk(a, p + 12, p + 8 + n, depth + 1))
+                return 0;
+        } else if (is(id, "avih") && n >= 40) {
+            a->usec = rd32(d);
+        } else if (is(id, "strf") && !a->fmt && n >= sizeof(BITMAPINFOHEADER)) {
+            a->fmt = (BITMAPINFOHEADER *)d;
+            a->ncolors = (n - a->fmt->biSize) / 4;
+        } else if ((id[2] == 'd' && (id[3] == 'b' || id[3] == 'c')) && id[0] == '0' && id[1] == '0') {
+            if (!add_frame(a, p + 8, n))
+                return 0;
+        }
+        p += 8 + n + (n & 1);
+    }
+    return 1;
+}
+
+/* frame i over the current picture */
+static void decode(struct an *a, u32 i)
+{
+    const u8 *s = a->file + a->at[i];
+    u32 n = a->size[i];
+    if (a->bi.h.biCompression == BI_RGB) {
+        if (n > a->stride * a->h)
+            n = a->stride * a->h;
+        memcpy(a->pix, s, n);
+        return;
+    }
+    /* BI_RLE8: count + colour, or 0 + an escape; untouched pixels keep
+     * the previous frame's colour (delta frames) */
+    u32 x = 0, y = 0, k = 0;
+    while (k + 1 < n && y < a->h) {
+        u8 c = s[k++], v = s[k++];
+        if (c) {
+            for (; c && x < a->w; c--)
+                a->pix[y * a->stride + x++] = v;
+        } else if (v == 0) {
+            x = 0;
+            y++;
+        } else if (v == 1) {
+            break;
+        } else if (v == 2) {
+            if (k + 1 >= n)
+                break;
+            x += s[k++];
+            y += s[k++];
+        } else {
+            for (u32 j = 0; j < v && k < n; j++, k++)
+                if (x < a->w)
+                    a->pix[y * a->stride + x++] = s[k];
+            if (v & 1)
+                k++;            /* runs of literal bytes are word aligned */
+        }
+    }
+}
+
+static int an_open(HWND h, struct an *a, HINSTANCE inst, LPCSTR name, int wide)
+{
+    an_close(a);
+    if (!name)
+        return TRUE;            /* closing only */
+    char path[MAX_PATH];
+    if (wide && !IS_INTRESOURCE(name)) {
+        if (!WideCharToMultiByte(CP_ACP, 0, (LPCWSTR)name, -1, path, sizeof path, NULL, NULL))
+            return FALSE;
+        name = path;
+    }
+    if (!inst)
+        inst = (HINSTANCE)GetWindowLongA(h, GWL_HINSTANCE);
+    HRSRC r = FindResourceA(inst, name, "AVI");
+    if (r) {
+        HGLOBAL g = LoadResource(inst, r);
+        const void *p = g ? LockResource(g) : NULL;
+        a->len = SizeofResource(inst, r);
+        a->file = p && a->len ? mem_alloc_raw(a->len) : NULL;
+        if (a->file)
+            memcpy(a->file, p, a->len);
+    } else if (!IS_INTRESOURCE(name)) {
+        HANDLE f = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        if (f != INVALID_HANDLE_VALUE) {
+            DWORD got = 0;
+            a->len = GetFileSize(f, NULL);
+            a->file = a->len && a->len != INVALID_FILE_SIZE ? mem_alloc_raw(a->len) : NULL;
+            if (a->file && (!ReadFile(f, a->file, a->len, &got, NULL) || got != a->len)) {
+                mem_free(a->file);
+                a->file = NULL;
+            }
+            CloseHandle(f);
+        }
+    }
+    if (!a->file || a->len < 12 || !is(a->file, "RIFF") || !is(a->file + 8, "AVI ") ||
+        !walk(a, 12, a->len, 0) || !a->fmt || !a->nframes) {
+        an_close(a);
+        return FALSE;
+    }
+    BITMAPINFOHEADER *b = a->fmt;
+    if ((b->biCompression != BI_RGB && b->biCompression != BI_RLE8) || b->biWidth <= 0 || b->biWidth > 4096 ||
+        b->biHeight == 0 || b->biHeight > 4096 || b->biHeight < -4096 ||
+        (b->biCompression == BI_RLE8 && b->biBitCount != 8)) {
+        an_close(a);
+        return FALSE;
+    }
+    a->bi.h = *b;
+    a->bi.h.biSize = sizeof a->bi.h;
+    a->bi.h.biCompression = b->biCompression;
+    a->w = (u32)b->biWidth;
+    a->h = (u32)(b->biHeight < 0 ? -b->biHeight : b->biHeight);
+    a->stride = ((a->w * b->biBitCount + 31) / 32) * 4;
+    u32 nc = b->biBitCount <= 8 ? (b->biClrUsed ? b->biClrUsed : 1u << b->biBitCount) : 0;
+    if (nc > 256)
+        nc = 256;
+    if (nc > a->ncolors)
+        nc = a->ncolors;
+    memcpy(a->bi.pal, (const u8 *)b + b->biSize, nc * 4);
+    a->bi.h.biClrUsed = nc;
+    a->pix = mem_alloc(a->stride * a->h);
+    if (!a->pix) {
+        an_close(a);
+        return FALSE;
+    }
+    if (!a->usec)
+        a->usec = 66666;
+    a->cur = 0;
+    decode(a, 0);
+    a->bi.h.biCompression = BI_RGB;     /* what pix holds */
+    a->bi.h.biSizeImage = 0;
+    if (!(GetWindowLongA(h, GWL_STYLE) & ACS_CENTER))
+        SetWindowPos(h, NULL, 0, 0, (int)a->w, (int)a->h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    InvalidateRect(h, NULL, TRUE);
+    return TRUE;
+}
+
+static void notify(HWND h, WORD code)
+{
+    HWND p = GetParent(h);
+    if (p)
+        SendMessageA(p, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(h), code), (LPARAM)h);
+}
+
+static void stop(HWND h, struct an *a)
+{
+    if (!a->playing)
+        return;
+    a->playing = 0;
+    KillTimer(h, 1);
+    notify(h, ACN_STOP);
+}
+
+/* frame i shown: decoded from the last key frame we know (0) when going back */
+static void seek(struct an *a, int i)
+{
+    if (a->fmt->biCompression == BI_RLE8 && i < a->cur) {
+        a->cur = 0;
+        decode(a, 0);
+    }
+    if (a->fmt->biCompression == BI_RLE8)
+        while (a->cur < i)
+            decode(a, (u32)++a->cur);
+    else
+        decode(a, (u32)(a->cur = i));
+}
+
+static void paint(HWND h, struct an *a, HDC dc)
+{
+    RECT r;
+    GetClientRect(h, &r);
+    HBRUSH bk = (HBRUSH)SendMessageA(GetParent(h), WM_CTLCOLORSTATIC, (WPARAM)dc, (LPARAM)h);
+    if (!bk)
+        bk = GetSysColorBrush(COLOR_3DFACE);
+    if (!a->pix) {
+        FillRect(dc, &r, bk);
+        return;
+    }
+    int x = 0, y = 0;
+    if (GetWindowLongA(h, GWL_STYLE) & ACS_CENTER) {
+        x = (r.right - (int)a->w) / 2;
+        y = (r.bottom - (int)a->h) / 2;
+    }
+    FillRect(dc, &r, bk);
+    struct bi8 bi = a->bi;
+    if ((GetWindowLongA(h, GWL_STYLE) & ACS_TRANSPARENT) && bi.h.biBitCount == 8 && bi.h.biClrUsed) {
+        /* the first pixel's colour is the background: draw it in the brush's colour */
+        LOGBRUSH lb;
+        if (GetObjectA(bk, sizeof lb, &lb) == sizeof lb) {
+            u8 i = a->pix[a->fmt->biHeight > 0 ? (a->h - 1) * a->stride : 0];
+            if (i < bi.h.biClrUsed) {
+                bi.pal[i].rgbRed = GetRValue(lb.lbColor);
+                bi.pal[i].rgbGreen = GetGValue(lb.lbColor);
+                bi.pal[i].rgbBlue = GetBValue(lb.lbColor);
+            }
+        }
+    }
+    SetDIBitsToDevice(dc, x, y, a->w, a->h, 0, 0, 0, a->h, a->pix, (BITMAPINFO *)&bi, DIB_RGB_COLORS);
+}
+
+static LRESULT play(HWND h, struct an *a, int times, int from, int to)
+{
+    if (!a->pix)
+        return FALSE;
+    int last = (int)a->nframes - 1;
+    if (to < 0 || to > last)
+        to = last;
+    if (from < 0 || from > to)
+        return FALSE;
+    stop(h, a);
+    a->from = from;
+    a->to = to;
+    a->left = times;
+    seek(a, from);
+    InvalidateRect(h, NULL, FALSE);
+    if (!times)
+        return TRUE;
+    a->playing = 1;
+    SetTimer(h, 1, a->usec / 1000 ? a->usec / 1000 : 1, NULL);
+    notify(h, ACN_START);
+    return TRUE;
+}
+
+LRESULT WINAPI animate_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    struct an *a = DATA(h);
+    if (!a && m != WM_NCCREATE)
+        return DefWindowProcA(h, m, wp, lp);
+    switch (m) {
+    case WM_NCCREATE:
+        a = mem_alloc(sizeof *a);
+        if (!a)
+            return FALSE;
+        SET_DATA(h, a);
+        return DefWindowProcA(h, m, wp, lp);
+    case WM_NCDESTROY:
+        KillTimer(h, 1);
+        an_close(a);
+        mem_free(a);
+        SET_DATA(h, NULL);
+        return DefWindowProcA(h, m, wp, lp);
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = wp ? (HDC)wp : BeginPaint(h, &ps);
+        paint(h, a, dc);
+        if (!wp)
+            EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_TIMER: {
+        if (!a->playing)
+            return 0;
+        int next = a->cur + 1;
+        if (next > a->to) {
+            if (a->left > 0 && --a->left == 0) {
+                stop(h, a);
+                return 0;
+            }
+            next = a->from;
+        }
+        seek(a, next);
+        InvalidateRect(h, NULL, FALSE);
+        return 0;
+    }
+    case ACM_OPENA:
+    case ACM_OPENW: {
+        stop(h, a);
+        int ok = an_open(h, a, (HINSTANCE)wp, (LPCSTR)lp, m == ACM_OPENW);
+        if (ok && a->pix && (GetWindowLongA(h, GWL_STYLE) & ACS_AUTOPLAY))
+            play(h, a, -1, 0, -1);
+        return ok;
+    }
+    case ACM_PLAY:
+        return play(h, a, (int)(short)LOWORD(wp) == -1 ? -1 : (int)wp, (int)(short)LOWORD(lp), (int)(short)HIWORD(lp));
+    case ACM_STOP:
+        stop(h, a);
+        return TRUE;
+    case WM_USER + 104:         /* ACM_ISPLAYING */
+        return a->playing;
+    default:
+        return DefWindowProcA(h, m, wp, lp);
+    }
+}
