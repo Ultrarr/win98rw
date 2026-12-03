@@ -581,6 +581,143 @@ static void limits_test(void)
     say("W32TEST: a current directory for each process\r\n");
 }
 
+/* what installers lean on (Windows Installer, IExpress): 64 KiB aligned
+ * VirtualAlloc, "*" matching names with an extension, MoveFileEx,
+ * environment strings, INI sections, pointer probes and the process's
+ * own memory, DOS dates */
+static int same(const char *a, const char *b, int n)
+{
+    for (int i = 0; i < n; i++)
+        if (a[i] != b[i])
+            return 0;
+    return 1;
+}
+
+static void installer_test(void)
+{
+    for (int i = 0; i < 4; i++) {
+        void *v = VirtualAlloc(NULL, 0x3000 + i * 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (!v || ((DWORD)v & 0xFFFF))
+            fail(82, "VirtualAlloc reservations start at 64 KiB boundaries");
+    }
+    CreateDirectoryA("C:\\W32TDIR", NULL);
+    HANDLE h = CreateFileA("C:\\W32TDIR\\A.TXT", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    CloseHandle(h);
+    h = CreateFileA("C:\\W32TDIR\\B", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    CloseHandle(h);
+    WIN32_FIND_DATAA fd;
+    int files = 0;
+    h = FindFirstFileA("C:\\W32TDIR\\*", &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+                files++;
+        while (FindNextFileA(h, &fd));
+        FindClose(h);
+    }
+    if (files != 2)
+        fail(83, "\"*\" matches names with and without an extension");
+    if (MoveFileExA("C:\\W32TDIR\\B", "C:\\W32TDIR\\A.TXT", 0) ||
+        !MoveFileExA("C:\\W32TDIR\\B", "C:\\W32TDIR\\A.TXT", MOVEFILE_REPLACE_EXISTING) ||
+        GetFileAttributesA("C:\\W32TDIR\\B") != INVALID_FILE_ATTRIBUTES)
+        fail(84, "MoveFileEx, replacing the target only when asked");
+    DeleteFileA("C:\\W32TDIR\\A.TXT");
+    RemoveDirectoryA("C:\\W32TDIR");
+    char e[64];
+    SetEnvironmentVariableA("W32TVAR", "abc");
+    DWORD n = ExpandEnvironmentStringsA("x%W32TVAR%y%W32TNONE%", e, sizeof e);
+    if (n != 16 || lstrcmpA(e, "xabcy%W32TNONE%"))
+        fail(84, "ExpandEnvironmentStrings");
+
+    static const char sec[] = "a=1\0b=two\0\0";
+    char buf[64];
+    if (!WritePrivateProfileStringA("First", "k", "v", "C:\\W32TEST.INI") ||
+        !WritePrivateProfileSectionA("Sec", sec, "C:\\W32TEST.INI") ||
+        !WritePrivateProfileStringA("Last", "z", "9", "C:\\W32TEST.INI"))
+        fail(85, "WritePrivateProfileSection");
+    n = GetPrivateProfileSectionA("Sec", buf, sizeof buf, "C:\\W32TEST.INI");
+    if (n != 10 || !same(buf, sec, 11))
+        fail(85, "GetPrivateProfileSection");
+    WritePrivateProfileSectionA("Sec", "c=3\0\0", "C:\\W32TEST.INI");
+    n = GetPrivateProfileSectionA("Sec", buf, sizeof buf, "C:\\W32TEST.INI");
+    if (n != 4 || !same(buf, "c=3\0", 5) ||
+        GetPrivateProfileIntA("Last", "z", 0, "C:\\W32TEST.INI") != 9)
+        fail(85, "a section replaced in place");
+    if (!WritePrivateProfileStringA("Sec", NULL, NULL, "C:\\W32TEST.INI") ||
+        GetPrivateProfileSectionA("Sec", buf, sizeof buf, "C:\\W32TEST.INI") != 0 ||
+        GetPrivateProfileIntA("First", "k", 5, "C:\\W32TEST.INI") != 0 ||
+        GetPrivateProfileIntA("Last", "z", 0, "C:\\W32TEST.INI") != 9)
+        fail(85, "a section deleted");
+    DeleteFileA("C:\\W32TEST.INI");
+
+    static char mine[16] = "own memory";
+    char got[16];
+    SIZE_T rw = 0;
+    if (!IsBadReadPtr(NULL, 4) || IsBadReadPtr(mine, sizeof mine) ||
+        !IsBadWritePtr((void *)0xA0000000, 4) || IsBadWritePtr(mine, sizeof mine))
+        fail(86, "IsBadReadPtr, IsBadWritePtr");
+    if (!ReadProcessMemory(GetCurrentProcess(), mine, got, sizeof got, &rw) || rw != sizeof got ||
+        !same(got, mine, sizeof got))
+        fail(86, "ReadProcessMemory");
+    if (ReadProcessMemory(GetCurrentProcess(), (void *)0xA0000000, got, 4, &rw))
+        fail(86, "ReadProcessMemory of memory that is not there");
+    FILETIME ft;
+    WORD d = 0, t = 0;
+    if (!DosDateTimeToFileTime(0x5B83, 0x6C21, &ft) || !FileTimeToDosDateTime(&ft, &d, &t) ||
+        d != 0x5B83 || t != 0x6C21)
+        fail(86, "DOS date and time");
+}
+
+/* long file names on the kernel's drives: created, found, opened by
+ * either name, renamed, a directory with one, the 8.3 names given out */
+static void long_names(void)
+{
+    static const char dir[] = "C:\\W32 Long Directory";
+    static const char f1[] = "C:\\W32 Long Directory\\x86_Microsoft.VC80.ATL_1fc8b3b9a1e18e3b.manifest";
+    static const char f2[] = "C:\\W32 Long Directory\\x86_Microsoft.VC80.CRT_1fc8b3b9a1e18e3b.manifest";
+    static const char f3[] = "C:\\W32 Long Directory\\Renamed to a long name.txt";
+    WIN32_FIND_DATAA fd;
+    DWORD w;
+    if (!CreateDirectoryA(dir, NULL) || !(GetFileAttributesA(dir) & FILE_ATTRIBUTE_DIRECTORY) ||
+        GetFileAttributesA("C:\\W32LON~1") == INVALID_FILE_ATTRIBUTES)
+        fail(87, "a directory with a long name (8.3 name W32LON~1)");
+    HANDLE h = CreateFileA(f1, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE || !WriteFile(h, "one", 3, &w, NULL))
+        fail(87, "a file with a long name");
+    CloseHandle(h);
+    h = CreateFileA(f2, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE || !WriteFile(h, "two!", 4, &w, NULL))
+        fail(87, "a second file with the same 8.3 basis");
+    CloseHandle(h);
+    if (GetFileAttributesA("C:\\W32LON~1\\X86_MI~1.MAN") == INVALID_FILE_ATTRIBUTES ||
+        GetFileAttributesA("C:\\W32LON~1\\X86_MI~2.MAN") == INVALID_FILE_ATTRIBUTES)
+        fail(87, "8.3 names with numeric tails");
+    h = CreateFileA(f2, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    char b[8] = { 0 };
+    if (h == INVALID_HANDLE_VALUE || !ReadFile(h, b, sizeof b, &w, NULL) || w != 4 || !same(b, "two!", 4))
+        fail(87, "a long-named file opened by its long name");
+    CloseHandle(h);
+    if (CreateFileA(f1, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL) != INVALID_HANDLE_VALUE ||
+        GetLastError() != ERROR_FILE_EXISTS)
+        fail(87, "CREATE_NEW on a long name that is there");
+    int seen = 0;
+    h = FindFirstFileA("C:\\W32 Long Directory\\*.manifest", &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do
+            seen += !lstrcmpA(fd.cFileName, f1 + 22) || !lstrcmpA(fd.cFileName, f2 + 22);
+        while (FindNextFileA(h, &fd));
+        FindClose(h);
+    }
+    if (seen != 2)
+        fail(87, "FindFirstFile gives the long names");
+    if (!MoveFileA(f1, f3) || GetFileAttributesA(f1) != INVALID_FILE_ATTRIBUTES ||
+        GetFileAttributesA(f3) == INVALID_FILE_ATTRIBUTES)
+        fail(87, "renamed to a long name");
+    if (!DeleteFileA(f2) || !DeleteFileA(f3) || !RemoveDirectoryA(dir) ||
+        GetFileAttributesA(dir) != INVALID_FILE_ATTRIBUTES)
+        fail(87, "long-named files and directory deleted");
+}
+
 void __stdcall start(void)
 {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -786,6 +923,9 @@ void __stdcall start(void)
         fail(65, "a thread without a stack ends its process");
     CloseHandle(p3.hThread);
     CloseHandle(p3.hProcess);
+
+    installer_test();
+    long_names();
 
     say("W32TEST: PASS\r\n");
     ExitProcess(0);

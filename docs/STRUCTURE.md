@@ -65,6 +65,7 @@ how everything is built and tested. What is done and what is left:
 | 71000000, 71200000, 71400000, 71600000 | DMUSIC.DLL, DMSYNTH.DLL, DMIME.DLL, DMLOADER.DLL (in process memory, a copy for each process; 71800000–71E00000 kept for the other DirectMusic DLLs) |
 | 78000000 | MSVCRT.DLL (in process memory) |
 | B8000000–BFFFFFFF | shared area of the system DLLs, one copy for all processes; shared heap and shared memory blocks from B8000000, the DLLs at the top |
+| BF350000, BF360000, BF370000 | NTDLL.DLL, RPCRT4.DLL, IMM32.DLL |
 | BF380000, BF390000, BF3A0000 | OLEAUT32.DLL, CFGMGR32.DLL, SETUPAPI.DLL |
 | BF3C0000, BF3D0000, BF3E0000, BF3F0000 | OLE32.DLL, WINSPOOL.DRV, VERSION.DLL, WSOCK32.DLL |
 | BF400000 | SHELL32.DLL |

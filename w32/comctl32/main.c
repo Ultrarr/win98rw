@@ -15,6 +15,7 @@
  *   treeview.c  SysTreeView32
  *   tooltip.c   tooltips_class32
  *   imagelist.c image lists
+ *   animate.c   SysAnimate32
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "cc.h"
@@ -100,6 +101,7 @@ static const struct {
     { WC_LISTVIEWA, listview_proc, CS_DBLCLKS, COLOR_WINDOW + 1 },
     { WC_HEADERA, header_proc, CS_DBLCLKS, COLOR_3DFACE + 1 },
     { WC_TREEVIEWA, treeview_proc, CS_DBLCLKS, COLOR_WINDOW + 1 },
+    { ANIMATE_CLASSA, animate_proc, CS_DBLCLKS, COLOR_3DFACE + 1 },
 };
 
 static void register_classes(void)

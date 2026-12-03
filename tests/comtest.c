@@ -7,7 +7,7 @@
  * (DIRECTX.INF): DirectDraw, DirectSound, DirectPlay and DirectPlay 8 by
  * CLSID, the DirectX version in the registry, in DSETUP.DLL and in the
  * DLLs' version resources; the WebBrowser control (SHDOCVW.DLL) embedded
- * in place as Winamp's Minibrowser does it. Prints "COMTEST: PASS"; the exit code is the number of
+ * in place as Winamp's Minibrowser does it; structured storage. Prints "COMTEST: PASS"; the exit code is the number of
  * the failed check. /T also sends the result line to the QEMU debug
  * console.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -439,6 +439,137 @@ static void browser(void)
     OleUninitialize();
 }
 
+/* 27: structured storage (compound files), as Windows Installer keeps
+ * its packages: a file with streams and a sub-storage written, released,
+ * opened again and read back; a large stream (past the 4096-byte
+ * mini-stream cutoff), the class id, enumeration, Stat, Seek and
+ * SetSize, renaming and deleting elements; and a memory stream */
+static void storage(void)
+{
+    static const WCHAR name[] = L"C:\\COMSTG.TMP";
+    IStorage *stg = NULL, *sub = NULL;
+    IStream *st = NULL;
+    HRESULT hr;
+    ULONG n = 0;
+    static char big[10000];
+    for (int i = 0; i < (int)sizeof big; i++)
+        big[i] = (char)(i * 7 + (i >> 8));
+    DeleteFileA("C:\\COMSTG.TMP");
+    hr = StgCreateDocfile(name, STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE, 0, &stg);
+    CHECK(27, hr == S_OK && stg, "StgCreateDocfile", hr);
+    hr = WriteClassStg(stg, &CLSID_ComTest);
+    CHECK(27, hr == S_OK, "WriteClassStg", hr);
+    hr = IStorage_CreateStream(stg, L"Small", STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE, 0, 0, &st);
+    CHECK(27, hr == S_OK && st, "CreateStream", hr);
+    hr = IStream_Write(st, "hello, storage", 14, &n);
+    CHECK(27, hr == S_OK && n == 14, "IStream::Write", hr);
+    IStream_Release(st);
+    hr = IStorage_CreateStream(stg, L"Big", STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE, 0, 0, &st);
+    CHECK(27, hr == S_OK, "CreateStream (large)", hr);
+    hr = IStream_Write(st, big, sizeof big, &n);
+    CHECK(27, hr == S_OK && n == sizeof big, "IStream::Write (large)", hr);
+    IStream_Release(st);
+    hr = IStorage_CreateStorage(stg, L"Sub", STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE, 0, 0, &sub);
+    CHECK(27, hr == S_OK && sub, "CreateStorage", hr);
+    hr = IStorage_CreateStream(sub, L"Inner", STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE, 0, 0, &st);
+    CHECK(27, hr == S_OK, "CreateStream in a sub-storage", hr);
+    IStream_Write(st, "inner", 5, &n);
+    IStream_Release(st);
+    IStorage_Release(sub);
+    hr = IStorage_CreateStream(stg, L"Gone", STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE, 0, 0, &st);
+    CHECK(27, hr == S_OK, "CreateStream (to delete)", hr);
+    IStream_Release(st);
+    hr = IStorage_DestroyElement(stg, L"Gone");
+    CHECK(27, hr == S_OK, "DestroyElement", hr);
+    hr = IStorage_RenameElement(stg, L"Small", L"Hello");
+    CHECK(27, hr == S_OK, "RenameElement", hr);
+    hr = IStorage_Commit(stg, STGC_DEFAULT);
+    CHECK(27, hr == S_OK, "IStorage::Commit", hr);
+    IStorage_Release(stg);
+    stg = NULL;
+
+    hr = StgIsStorageFile(name);
+    CHECK(27, hr == S_OK, "StgIsStorageFile", hr);
+    hr = StgOpenStorage(name, NULL, STGM_READ | STGM_SHARE_DENY_WRITE, NULL, 0, &stg);
+    CHECK(27, hr == S_OK && stg, "StgOpenStorage", hr);
+    CLSID c;
+    hr = ReadClassStg(stg, &c);
+    CHECK(27, hr == S_OK && IsEqualGUID(&c, &CLSID_ComTest), "ReadClassStg", hr);
+    char b[32];
+    hr = IStorage_OpenStream(stg, L"Hello", NULL, STGM_READ | STGM_SHARE_EXCLUSIVE, 0, &st);
+    CHECK(27, hr == S_OK && st, "OpenStream", hr);
+    memset(b, 0, sizeof b);
+    hr = IStream_Read(st, b, sizeof b, &n);
+    CHECK(27, hr == S_OK && n == 14 && !memcmp(b, "hello, storage", 14), "IStream::Read", n);
+    LARGE_INTEGER mv;
+    ULARGE_INTEGER pos;
+    mv.QuadPart = 7;
+    hr = IStream_Seek(st, mv, STREAM_SEEK_SET, &pos);
+    CHECK(27, hr == S_OK && pos.QuadPart == 7, "IStream::Seek", hr);
+    IStream_Read(st, b, 7, &n);
+    CHECK(27, n == 7 && !memcmp(b, "storage", 7), "read after Seek", n);
+    IStream_Release(st);
+    hr = IStorage_OpenStream(stg, L"Small", NULL, STGM_READ | STGM_SHARE_EXCLUSIVE, 0, &st);
+    CHECK(27, hr == STG_E_FILENOTFOUND, "renamed away", hr);
+    hr = IStorage_OpenStream(stg, L"Gone", NULL, STGM_READ | STGM_SHARE_EXCLUSIVE, 0, &st);
+    CHECK(27, hr == STG_E_FILENOTFOUND, "deleted element", hr);
+    hr = IStorage_OpenStream(stg, L"Big", NULL, STGM_READ | STGM_SHARE_EXCLUSIVE, 0, &st);
+    CHECK(27, hr == S_OK, "OpenStream (large)", hr);
+    STATSTG ss;
+    hr = IStream_Stat(st, &ss, STATFLAG_NONAME);
+    CHECK(27, hr == S_OK && ss.cbSize.QuadPart == sizeof big, "IStream::Stat", ss.cbSize.LowPart);
+    static char back[sizeof big];
+    hr = IStream_Read(st, back, sizeof back, &n);
+    CHECK(27, hr == S_OK && n == sizeof big && !memcmp(back, big, sizeof big), "large stream read back", n);
+    IStream_Release(st);
+    hr = IStorage_OpenStorage(stg, L"Sub", NULL, STGM_READ | STGM_SHARE_EXCLUSIVE, NULL, 0, &sub);
+    CHECK(27, hr == S_OK && sub, "OpenStorage", hr);
+    hr = IStorage_OpenStream(sub, L"Inner", NULL, STGM_READ | STGM_SHARE_EXCLUSIVE, 0, &st);
+    CHECK(27, hr == S_OK, "OpenStream in a sub-storage", hr);
+    IStream_Read(st, b, sizeof b, &n);
+    CHECK(27, n == 5 && !memcmp(b, "inner", 5), "sub-storage stream", n);
+    IStream_Release(st);
+    IStorage_Release(sub);
+    IEnumSTATSTG *en = NULL;
+    hr = IStorage_EnumElements(stg, 0, NULL, 0, &en);
+    CHECK(27, hr == S_OK && en, "EnumElements", hr);
+    int streams = 0, storages = 0;
+    while (IEnumSTATSTG_Next(en, 1, &ss, NULL) == S_OK) {
+        if (ss.type == STGTY_STREAM)
+            streams++;
+        else if (ss.type == STGTY_STORAGE)
+            storages++;
+        CoTaskMemFree(ss.pwcsName);
+    }
+    IEnumSTATSTG_Release(en);
+    CHECK(27, streams == 2 && storages == 1, "elements listed", streams * 10 + storages);
+    IStorage_Release(stg);
+    CHECK(27, DeleteFileA("C:\\COMSTG.TMP"), "the file is closed", GetLastError());
+    char selfa[MAX_PATH];
+    WCHAR self[MAX_PATH];
+    GetModuleFileNameA(NULL, selfa, MAX_PATH);
+    MultiByteToWideChar(CP_ACP, 0, selfa, -1, self, MAX_PATH);
+    hr = StgIsStorageFile(self);
+    CHECK(27, hr == S_FALSE, "StgIsStorageFile on another file", hr);
+
+    /* a stream in memory */
+    hr = CreateStreamOnHGlobal(NULL, TRUE, &st);
+    CHECK(27, hr == S_OK && st, "CreateStreamOnHGlobal", hr);
+    IStream_Write(st, big, 3000, &n);
+    ULARGE_INTEGER sz;
+    sz.QuadPart = 100;
+    hr = IStream_SetSize(st, sz);
+    CHECK(27, hr == S_OK, "IStream::SetSize", hr);
+    mv.QuadPart = 0;
+    IStream_Seek(st, mv, STREAM_SEEK_SET, NULL);
+    hr = IStream_Read(st, back, 3000, &n);
+    CHECK(27, hr == S_OK && n == 100 && !memcmp(back, big, 100), "memory stream", n);
+    HGLOBAL g = NULL;
+    hr = GetHGlobalFromStream(st, &g);
+    CHECK(27, hr == S_OK && g && GlobalSize(g) >= 100, "GetHGlobalFromStream", hr);
+    IStream_Release(st);
+}
+
 int main(int argc, char **argv)
 {
     for (int i = 1; i < argc; i++)
@@ -621,6 +752,8 @@ int main(int argc, char **argv)
     /* 26: the WebBrowser control (SHDOCVW.INF), embedded in place as
      * Winamp's Minibrowser does it */
     browser();
+
+    storage();
 
     const char *ok = "COMTEST: PASS\r\n";
     fputs(ok, stdout);

@@ -324,9 +324,16 @@ static u32 kio_of(HANDLE h)
 static int kio_pathop(LPCSTR name, u32 op, u32 *ecx, u32 *edx, u32 *edi)
 {
     char full[128];
+    static struct k32_lname ln;
+    static char nw[MAX_PATH];
+    u32 di = 0;
+    if (op == 3 && lfn_new(name, nw, sizeof nw, &ln)) {
+        name = nw;                  /* a directory with a long name */
+        di = (u32)&ln;
+    }
     if (!kio_path(name, full))
         return -1;
-    u32 b = op, c = ecx ? *ecx : 0, d = 0, di = 0;
+    u32 b = op, c = ecx ? *ecx : 0, d = 0;
     u32 si = (u32)full;
     u32 e = k32_vcall(0x428, &b, &c, &d, &si, &di);
     if (e == 0x0F) {
@@ -711,9 +718,14 @@ EXPORT HANDLE WINAPI CreateFileA(LPCSTR name, DWORD access, DWORD share, LPSECUR
     default: SETERR(ERROR_INVALID_PARAMETER); return INVALID_HANDLE_VALUE;
     }
     char full[128];
-    if (kio_path(name, full)) {
+    static struct k32_lname ln;
+    static char nw[MAX_PATH];
+    struct k32_lname *lp = NULL;
+    if ((action & 0xF0) == 0x10 && lfn_new(name, nw, sizeof nw, &ln) && kio_path(nw, full))
+        lp = &ln;                   /* a new file with a long name */
+    if (lp || kio_path(name, full)) {
         u32 b = mode, c = action, d = flags & 7;
-        u32 e = kcall(0x421, &b, &c, &d, full, NULL);
+        u32 e = kcall(0x421, &b, &c, &d, full, lp);
         if (!e) {
             if ((mode & 3) || c != 1)
                 ini_changed();
@@ -1102,9 +1114,15 @@ static DWORD move_err(u32 e, LPCSTR to)
 EXPORT BOOL WINAPI MoveFileA(LPCSTR from, LPCSTR to)
 {
     char a[128], b[128];
-    if (kio_path(from, a) && kio_path(to, b)) {
+    static struct k32_lname ln;
+    static char nw[MAX_PATH];
+    u32 lp = 0;
+    if (to && lfn_new(to, nw, sizeof nw, &ln) && kio_path(nw, b))
+        lp = (u32)&ln;              /* to a long name */
+    if (kio_path(from, a) && (lp || kio_path(to, b))) {
         u32 si = (u32)a, di = (u32)b;
-        u32 e = k32_vcall(0x429, NULL, NULL, NULL, &si, &di);
+        u32 e = k32_vcall(0x429, NULL, NULL, &lp, &si, &di);
+        lfn_changed();
         if (e == 0x0F)
             kio_drives(1);
         else {
@@ -1124,6 +1142,34 @@ EXPORT BOOL WINAPI MoveFileA(LPCSTR from, LPCSTR to)
         return FALSE;
     }
     return TRUE;
+}
+
+/* Windows 98 has no MOVEFILE_DELAY_UNTIL_REBOOT (setup programs use
+ * WININIT.INI's [rename] instead): such a call fails, as there */
+EXPORT BOOL WINAPI MoveFileExA(LPCSTR from, LPCSTR to, DWORD flags)
+{
+    if (flags & MOVEFILE_DELAY_UNTIL_REBOOT || !to) {
+        SETERR(ERROR_CALL_NOT_IMPLEMENTED);
+        return FALSE;
+    }
+    if (MoveFileA(from, to))
+        return TRUE;
+    DWORD e = GetLastError();
+    if (flags & MOVEFILE_REPLACE_EXISTING && (e == ERROR_ALREADY_EXISTS || e == ERROR_FILE_EXISTS)
+        && GetFileAttributesA(from) != INVALID_FILE_ATTRIBUTES) {
+        if (flags & MOVEFILE_COPY_ALLOWED) {
+            if (CopyFileA(from, to, FALSE) && DeleteFileA(from))
+                return TRUE;
+            return FALSE;
+        }
+        if (DeleteFileA(to) && MoveFileA(from, to))
+            return TRUE;
+        return FALSE;
+    }
+    if (flags & MOVEFILE_COPY_ALLOWED && e == ERROR_NOT_SAME_DEVICE && CopyFileA(from, to, TRUE))
+        return DeleteFileA(from);
+    SETERR(e);
+    return FALSE;
 }
 
 EXPORT DWORD WINAPI GetCurrentDirectoryA(DWORD n, LPSTR buf)
@@ -1479,9 +1525,37 @@ static void kfind_to_find(const struct kfind *k, LPWIN32_FIND_DATAA fd)
     memcpy(fd->cAlternateFileName, fd->cFileName, i + 1);
 }
 
+/* In Win32 a "*" in the last name matches across the dot: "*" and "MSI*"
+ * find "INSTMSI.MSI" too. To DOS (and the kernel's 8.3 matching) "*" is
+ * "*." and finds only names without an extension; a last name with a
+ * star and no dot gets ".*", as Windows 98 does. */
+static LPCSTR win32_star(LPCSTR pat, char *buf)
+{
+    if (!pat)
+        return pat;
+    const char *last = pat;
+    for (const char *p = pat; *p; p++)
+        if (*p == '\\' || *p == '/' || *p == ':')
+            last = p + 1;
+    int star = 0;
+    for (const char *p = last; *p; p++) {
+        if (*p == '.')
+            return pat;
+        star |= *p == '*';
+    }
+    u32 n = strlen(pat);
+    if (!star || n + 3 > MAX_PATH)
+        return pat;
+    memcpy(buf, pat, n);
+    memcpy(buf + n, ".*", 3);
+    return buf;
+}
+
 EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN32_FIND_DATAA fd)
 {
     char full[128];
+    char star[MAX_PATH];
+    pat = win32_star(pat, star);
     if (pat && kio_path(pat, full)) {
         struct find *f = HeapAlloc(GetProcessHeap(), 0, sizeof *f);
         if (!f) {
@@ -1589,6 +1663,11 @@ static struct region *region_of(u32 a)
     return NULL;
 }
 
+static u32 va_block(u32 a, u32 len, DWORD type, u32 *h)
+{
+    return (type & MEM_COMMIT) ? dpmi_alloc(a, len, h) : dpmi_reserve(a, len, h);
+}
+
 EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD prot)
 {
     (void)prot;
@@ -1630,7 +1709,20 @@ EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD pr
     /* a reservation alone takes address space; its pages get memory as
      * they are committed (they can be touched before that, as before, but
      * only committed ones are sure to find memory) */
-    u32 h, b = (type & MEM_COMMIT) ? dpmi_alloc(a, len, &h) : dpmi_reserve(a, len, &h);
+    u32 h, b = va_block(a, len, type, &h);
+    if (b & 0xFFFF) {
+        /* Windows starts every reservation on a 64 KiB boundary, and
+         * programs' own heaps count on it (Windows Installer's MSI.DLL
+         * finds a block's header by masking an address): take a block
+         * 60 KiB larger to learn where a free aligned range is, then
+         * that range */
+        dpmi_free(h);
+        b = va_block(0, len + 0xF000, 0, &h);
+        if (b) {
+            dpmi_free(h);
+            b = va_block((b + 0xFFFF) & ~0xFFFFu, len, type, &h);
+        }
+    }
     if (!b) {
         SETERR(a ? ERROR_INVALID_ADDRESS : ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
@@ -2040,6 +2132,54 @@ EXPORT HANDLE WINAPI GetCurrentProcess(void) { return (HANDLE)0x7FFFFFFF; }
 
 EXPORT DWORD WINAPI GetCurrentProcessId(void) { return cur->pid; }
 
+/* A handle to a running Win32 process, found by its id (the shell's and
+ * installers' way to wait for a program another one started) */
+EXPORT HANDLE WINAPI OpenProcess(DWORD access, BOOL inherit, DWORD pid)
+{
+    (void)access; (void)inherit;
+    for (u32 i = 0; i < MAX_PROCS; i++)
+        if (procs[i].state == P_RUN && procs[i].pid == pid) {
+            HANDLE h = h_new(H_PROC, (u16)(i + 1));
+            if (h == INVALID_HANDLE_VALUE) {
+                SETERR(ERROR_TOO_MANY_OPEN_FILES);
+                return NULL;
+            }
+            procs[i].refs++;
+            return h;
+        }
+    SETERR(ERROR_INVALID_PARAMETER);
+    return NULL;
+}
+
+/* Only the process's own memory: the others' address spaces are not
+ * mapped while it runs */
+static BOOL own_memory(HANDLE p, LPVOID to, LPCVOID from, SIZE_T n, SIZE_T *done)
+{
+    if (done)
+        *done = 0;
+    if (p != GetCurrentProcess() && proc_of(p) != cur) {
+        SETERR(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    if (n && k32_probe_copy(to, from, n)) {
+        SETERR(ERROR_NOACCESS);         /* Windows 98's answer: ERROR_NOACCESS (998) */
+        return FALSE;
+    }
+    if (done)
+        *done = n;
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI ReadProcessMemory(HANDLE p, LPCVOID addr, LPVOID buf, SIZE_T n, SIZE_T *done)
+{
+    return own_memory(p, buf, addr, n, done);
+}
+
+EXPORT BOOL WINAPI WriteProcessMemory(HANDLE p, LPVOID addr, LPCVOID buf, SIZE_T n, SIZE_T *done)
+{
+    return own_memory(p, addr, buf, n, done);
+}
+
 
 /* win98rw, for USER32's WaitForInputIdle: the id of the running process
  * behind a handle, 0 if it has ended or is no Win32 process */
@@ -2181,6 +2321,46 @@ EXPORT DWORD WINAPI GetEnvironmentVariableA(LPCSTR name, LPSTR buf, DWORD n)
     }
     SETERR(ERROR_ENVVAR_NOT_FOUND);
     return 0;
+}
+
+/* %NAME% is replaced by the variable's value; a name that is not set is
+ * left as it is. Returns the characters needed, with the 0. */
+EXPORT DWORD WINAPI ExpandEnvironmentStringsA(LPCSTR src, LPSTR dst, DWORD n)
+{
+    DWORD k = 0;
+#define PUT(c) do { if (k < n) dst[k] = (c); k++; } while (0)
+    while (*src) {
+        const char *e = src + 1;
+        if (*src == '%')
+            while (*e && *e != '%')
+                e++;
+        if (*src == '%' && *e == '%' && e > src + 1) {
+            char name[256], val[1024];
+            u32 l = (u32)(e - src - 1);
+            if (l < sizeof name) {
+                memcpy(name, src + 1, l);
+                name[l] = 0;
+                DWORD vl = GetEnvironmentVariableA(name, val, sizeof val);
+                if (vl && vl < sizeof val) {
+                    for (DWORD i = 0; i < vl; i++)
+                        PUT(val[i]);
+                    src = e + 1;
+                    continue;
+                }
+            }
+            for (const char *c = src; c <= e; c++)
+                PUT(*c);
+            src = e + 1;
+            continue;
+        }
+        PUT(*src);
+        src++;
+    }
+    PUT(0);
+#undef PUT
+    if (k > n && n)
+        dst[n - 1] = 0;
+    return k;
 }
 
 /* The variables start as DOS's block; the first change moves them to a
@@ -2328,6 +2508,26 @@ EXPORT BOOL WINAPI FileTimeToSystemTime(const FILETIME *ft, LPSYSTEMTIME st)
 EXPORT BOOL WINAPI FileTimeToLocalFileTime(const FILETIME *in, LPFILETIME out) { *out = *in; return TRUE; }
 EXPORT BOOL WINAPI LocalFileTimeToFileTime(const FILETIME *in, LPFILETIME out) { *out = *in; return TRUE; }
 
+/* DOS date: bits 15-9 year since 1980, 8-5 month, 4-0 day; DOS time:
+ * 15-11 hours, 10-5 minutes, 4-0 seconds / 2. The FILETIME is local, as
+ * the DOS date is. */
+EXPORT BOOL WINAPI DosDateTimeToFileTime(WORD date, WORD time, LPFILETIME ft)
+{
+    SYSTEMTIME st = { 0 };
+    st.wYear = (WORD)(1980 + (date >> 9));
+    st.wMonth = (WORD)(date >> 5 & 15);
+    st.wDay = (WORD)(date & 31);
+    st.wHour = (WORD)(time >> 11);
+    st.wMinute = (WORD)(time >> 5 & 63);
+    st.wSecond = (WORD)((time & 31) * 2);
+    if (!st.wMonth || st.wMonth > 12 || !st.wDay || st.wHour > 23 || st.wMinute > 59 || st.wSecond > 59
+        || !SystemTimeToFileTime(&st, ft)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    return TRUE;
+}
+
 /* ------------------------------------------------------------ processes */
 /* Win32 children are processes of their own (proc.c): CreateProcessA
  * returns at once and the child runs whenever its parent waits. DOS
@@ -2402,6 +2602,15 @@ static int find_program(char *out, const char *name)
     while (el && ep[el - 1] != '\\' && ep[el - 1] != '/' && ep[el - 1] != ':')
         el--;
     if (el && try_dir(out, ep, el, name))
+        return 1;
+    /* then, as CreateProcess documents, the system and the Windows folder
+     * (MSIEXEC.EXE is in C:\WINDOWS\SYSTEM, which PATH does not name) */
+    char sd[MAX_PATH];
+    UINT sl = GetSystemDirectoryA(sd, sizeof sd);
+    if (sl && sl < sizeof sd && try_dir(out, sd, sl, name))
+        return 1;
+    sl = GetWindowsDirectoryA(sd, sizeof sd);
+    if (sl && sl < sizeof sd && try_dir(out, sd, sl, name))
         return 1;
     static char path[512];
     DWORD n = GetEnvironmentVariableA("PATH", path, sizeof path);
@@ -2793,8 +3002,40 @@ EXPORT VOID WINAPI OutputDebugStringA(LPCSTR s) { dbg("%s", s); }
 EXPORT BOOL WINAPI IsDebuggerPresent(void) { return FALSE; }
 EXPORT VOID WINAPI DebugBreak(void) { }
 
-EXPORT BOOL WINAPI IsBadReadPtr(const VOID *p, UINT_PTR n) { return !p && n; }
-EXPORT BOOL WINAPI IsBadWritePtr(LPVOID p, UINT_PTR n) { return !p && n; }
+/* Each page of the range is touched, a fault answers TRUE (k32_probe_copy) */
+EXPORT BOOL WINAPI IsBadReadPtr(const VOID *p, UINT_PTR n)
+{
+    if (!n)
+        return FALSE;
+    u32 a = (u32)p, end = a + n - 1;
+    if (!a || end < a)
+        return TRUE;
+    u8 t;
+    for (u32 x = a;; x = (x & ~0xFFFu) + 0x1000) {
+        if (k32_probe_copy(&t, (const void *)x, 1))
+            return TRUE;
+        if ((x & ~0xFFFu) == (end & ~0xFFFu))
+            break;
+    }
+    return k32_probe_copy(&t, (const void *)end, 1);
+}
+
+EXPORT BOOL WINAPI IsBadWritePtr(LPVOID p, UINT_PTR n)
+{
+    if (!n)
+        return FALSE;
+    u32 a = (u32)p, end = a + n - 1;
+    if (!a || end < a)
+        return TRUE;
+    u8 t;
+    for (u32 x = a;; x = (x & ~0xFFFu) + 0x1000) {
+        if (k32_probe_copy(&t, (const void *)x, 1) || k32_probe_copy((void *)x, &t, 1))
+            return TRUE;
+        if ((x & ~0xFFFu) == (end & ~0xFFFu))
+            break;
+    }
+    return k32_probe_copy(&t, (const void *)end, 1) || k32_probe_copy((void *)end, &t, 1);
+}
 EXPORT BOOL WINAPI IsBadCodePtr(FARPROC p) { return !p; }
 EXPORT BOOL WINAPI IsBadStringPtrA(LPCSTR p, UINT_PTR n) { return !p && n; }
 

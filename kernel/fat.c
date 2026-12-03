@@ -501,18 +501,22 @@ static int zero_cluster(struct vol *v, u32 c)
     return 0;
 }
 
-/* a free entry in dir, which grows by a cluster if it has to */
-static int free_slot(struct vol *v, u32 dir, struct dpos *pos)
+/* n free entries in a row in dir, which grows by a cluster at a time if
+ * it has to; pos: the first of them */
+static int free_run(struct vol *v, u32 dir, u32 n, struct dpos *pos)
 {
     struct bcb *b = NULL;
-    for (u32 i = 0;; i++) {
-        int k = dir_pos(v, dir, i, pos);
+    u32 start = 0, run = 0;
+    for (u32 i = 0;;) {
+        struct dpos p;
+        int k = dir_pos(v, dir, i, &p);
         if (k < 0) {
             bc_put(b);
             return E_GEN;
         }
         if (k) {
             bc_put(b);
+            b = NULL;
             if (!dir && v->type != 32)
                 return E_ACC;       /* the root of FAT12/16 is full */
             u32 first = dir ? dir : v->rootclus, last = first, guard = v->nclus;
@@ -524,36 +528,138 @@ static int free_slot(struct vol *v, u32 dir, struct dpos *pos)
             walk_forget();
             if (zero_cluster(v, c))
                 return E_GEN;
-            return dir_pos(v, dir, i, pos) ? E_GEN : 0;
+            continue;               /* entry i is there now */
         }
-        if (!b || b->lba != pos->sec) {
+        if (!b || b->lba != p.sec) {
             bc_put(b);
-            b = bc_get(v->dev, pos->sec, sectors_left(v, pos));
+            b = bc_get(v->dev, p.sec, sectors_left(v, &p));
             if (!b)
                 return E_GEN;
         }
-        u8 c0 = b->data[pos->off];
+        u8 c0 = b->data[p.off];
         if (!c0 || c0 == 0xE5) {
-            bc_put(b);
+            if (!run++)
+                start = i;
+            if (run == n) {
+                bc_put(b);
+                return dir_pos(v, dir, start, pos) ? E_GEN : 0;
+            }
+        } else
+            run = 0;
+        i++;
+    }
+}
+
+static int free_slot(struct vol *v, u32 dir, struct dpos *pos) { return free_run(v, dir, 1, pos); }
+
+/* ------------------------------------------------------- long names
+ * VFAT long names (Microsoft's FAT specification, "FAT Long Directory
+ * Entries"): 13 UCS-2 characters per entry in front of the 8.3 entry,
+ * the last part first (its number with bit 40h), each with the checksum
+ * of the 8.3 name. The caller gives the basis of the 8.3 name (its
+ * "Basis-Name Generation"); the numeric tail ~n that makes it unique in
+ * the directory is added here. */
+
+static u8 sum83(const u8 *n)
+{
+    u8 s = 0;
+    for (u32 i = 0; i < 11; i++)
+        s = (u8)(((s & 1) << 7) + (s >> 1) + n[i]);
+    return s;
+}
+
+/* basis "LONGNAMETXT" -> the first free of "LONGNA~1TXT", "LONGNA~2TXT", ... */
+static int short_tail(struct vol *v, u32 dir, u8 *nm)
+{
+    u32 bl = 8;
+    while (bl && nm[bl - 1] == ' ')
+        bl--;
+    for (u32 t = 1; t < 1000000; t++) {
+        u8 dg[8], c[11];
+        u32 dl = 0;
+        for (u32 x = t; x; x /= 10)
+            dg[dl++] = (u8)('0' + x % 10);
+        u32 keep = bl < 7 - dl ? bl : 7 - dl;
+        memset(c, ' ', 8);
+        memcpy(c, nm, keep);
+        c[keep] = '~';
+        for (u32 i = 0; i < dl; i++)
+            c[keep + 1 + i] = dg[dl - 1 - i];
+        memcpy(c + 8, nm + 8, 3);
+        struct dirent e;
+        struct dpos p;
+        int k = fat_lookup(v, dir, c, &e, &p);
+        if (k == E_FNF) {
+            memcpy(nm, c, 11);
             return 0;
         }
+        if (k)
+            return k;
     }
+    return E_ACC;
+}
+
+/* the entry e (its name chosen by short_tail) with the long name ln in
+ * front of it, at a free run of dir; *pos: where e is */
+static int put_long(struct vol *v, u32 dir, const struct lname *ln, const struct dirent *e, struct dpos *pos)
+{
+    u32 n = (ln->n + 12) / 13;
+    struct dpos p;
+    int k = free_run(v, dir, n + 1, &p);
+    if (k)
+        return k;
+    u32 first = p.idx;
+    u8 sum = sum83(e->name);
+    static const u8 at[13] = { 1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30 };
+    for (u32 j = 0; j < n; j++) {
+        u32 ord = n - j;
+        u8 d[32];
+        memset(d, 0, sizeof d);
+        d[0] = (u8)(ord | (j ? 0 : 0x40));
+        d[11] = A_LFN;
+        d[13] = sum;
+        for (u32 i = 0; i < 13; i++) {
+            u32 ci = (ord - 1) * 13 + i;
+            u16 ch = ci < ln->n ? ln->c[ci] : ci == ln->n ? 0 : 0xFFFF;
+            d[at[i]] = (u8)ch;
+            d[at[i] + 1] = (u8)(ch >> 8);
+        }
+        if (dir_pos(v, dir, first + j, &p))
+            return E_GEN;
+        struct bcb *b = bc_get(v->dev, p.sec, 0);
+        if (!b)
+            return E_GEN;
+        memcpy(b->data + p.off, d, 32);
+        bc_dirty(b);
+        bc_put(b);
+    }
+    if (dir_pos(v, dir, first + n, pos))
+        return E_GEN;
+    pos->lfn = first;
+    return fat_put_dirent(v, pos, e);
 }
 
 int fat_create(struct vol *v, u32 dir, const u8 *name, u8 attr, u32 clus, struct dirent *e, struct dpos *pos)
 {
-    int k = free_slot(v, dir, pos);
-    if (k)
-        return k;
+    return fat_create_long(v, dir, name, NULL, attr, clus, e, pos);
+}
+
+/* ln: a long name (name is then the basis of the 8.3 name), or NULL */
+int fat_create_long(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, u8 attr, u32 clus,
+                    struct dirent *e, struct dpos *pos)
+{
     memset(e, 0, sizeof *e);
     memcpy(e->name, name, 11);
+    int k = ln ? short_tail(v, dir, e->name) : free_slot(v, dir, pos);
+    if (k)
+        return k;
     e->attr = attr;
     fat_stamp(&e->date, &e->time);
     e->cdate = e->adate = e->date;
     e->ctime = e->time;
     e->lo = (u16)clus;
     e->hi = v->type == 32 ? (u16)(clus >> 16) : 0;
-    return fat_put_dirent(v, pos, e);
+    return ln ? put_long(v, dir, ln, e, pos) : fat_put_dirent(v, pos, e);
 }
 
 /* marks the entry and the long-name entries before it free */
@@ -599,11 +705,11 @@ int fat_dir_empty(struct vol *v, u32 clus)
     }
 }
 
-int fat_mkdir(struct vol *v, u32 dir, const u8 *name)
+int fat_mkdir(struct vol *v, u32 dir, const u8 *name, const struct lname *ln)
 {
     struct dirent e;
     struct dpos pos;
-    int k = fat_lookup(v, dir, name, &e, &pos);
+    int k = ln ? E_FNF : fat_lookup(v, dir, name, &e, &pos);
     if (!k)
         return E_ACC;
     if (k != E_FNF)
@@ -633,7 +739,7 @@ int fat_mkdir(struct vol *v, u32 dir, const u8 *name)
     p0.idx = p0.lfn = 1;
     p0.off = 32;
     fat_put_dirent(v, &p0, &d);
-    k = fat_create(v, dir, name, A_DIR, c, &e, &pos);
+    k = fat_create_long(v, dir, name, ln, A_DIR, c, &e, &pos);
     if (k)
         fat_free_chain(v, c);
     return k;
@@ -655,7 +761,7 @@ int fat_rmdir(struct vol *v, u32 dir, const u8 *name)
     return fat_unlink(v, &pos, 1);
 }
 
-int fat_rename(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dname)
+int fat_rename(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dname, const struct lname *ln)
 {
     struct dirent e, x;
     struct dpos pos, xp;
@@ -664,11 +770,19 @@ int fat_rename(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dna
         return k;
     if (e.name[0] == '.')
         return E_ACC;
-    k = fat_lookup(v, ddir, dname, &x, &xp);
-    if (!k)
-        return E_ACC;               /* the new name is taken */
-    if (k != E_FNF)
+    u8 nn[11];
+    memcpy(nn, dname, 11);
+    if (ln)
+        k = short_tail(v, ddir, nn);    /* the caller knows the long name is free */
+    else {
+        k = fat_lookup(v, ddir, dname, &x, &xp);
+        if (!k)
+            return E_ACC;           /* the new name is taken */
+        k = k == E_FNF ? 0 : k;
+    }
+    if (k)
         return k;
+    dname = nn;
     u32 c = dent_clus(&e, v);
     if ((e.attr & A_DIR) && sdir != ddir) {
         /* not into itself or a directory below it */
@@ -683,7 +797,7 @@ int fat_rename(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dna
             d = dent_clus(&up, v);
         }
     }
-    if (sdir == ddir) {
+    if (sdir == ddir && !ln) {
         /* in place; its long name no longer fits it and goes */
         if (pos.lfn != pos.idx) {
             struct dpos l = pos;
@@ -696,10 +810,11 @@ int fat_rename(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dna
     }
     struct dirent n = e;
     memcpy(n.name, dname, 11);
-    k = free_slot(v, ddir, &xp);
+    if (ln)
+        k = put_long(v, ddir, ln, &n, &xp);
+    else if (!(k = free_slot(v, ddir, &xp)))
+        k = fat_put_dirent(v, &xp, &n);
     if (k)
-        return k;
-    if ((k = fat_put_dirent(v, &xp, &n)) != 0)
         return k;
     /* the source may have moved if the slot made the directory grow: look again */
     if (fat_lookup(v, sdir, sname, &e, &pos) || fat_unlink(v, &pos, 0))
