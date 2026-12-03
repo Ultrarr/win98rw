@@ -39,7 +39,8 @@ sys=(W98RW.COM W98RW.SYS W32RUN.COM NEWVM.COM KERNEL32.DLL USER32.DLL GDI32.DLL 
 # C:\WINDOWS\SYSTEM: DirectX, where DirectX's setup puts it on Windows 98:
 # some games look for GetSystemDirectory()\DDRAW.DLL before they load it
 # (GTA). KERNEL32 finds DLLs there too (after the program's folder and its own).
-dx=(DSOUND.DLL DINPUT.DLL DINPUT8.DLL DMUSIC.DLL DMSYNTH.DLL DMIME.DLL DMLOADER.DLL
+# REGSVR32.EXE is there too: installers name it by that path.
+dx=(REGSVR32.EXE DSOUND.DLL DINPUT.DLL DINPUT8.DLL DMUSIC.DLL DMSYNTH.DLL DMIME.DLL DMLOADER.DLL
     DDRAW.DLL D3DIM.DLL D3D8.DLL D3D9.DLL D3DRM.DLL D3DXOF.DLL DSETUP.DLL DPLAYX.DLL DPLAY.DLL DPNET.DLL
     QUARTZ.DLL AMSTREAM.DLL)
 # C:\TESTS: what checks the hardware of a laptop (docs/TESTING.md); the

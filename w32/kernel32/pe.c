@@ -714,15 +714,37 @@ static struct module *load_file(const char *path, DWORD *err)
     return m;
 }
 
+/* the directory part of path (up to and with its last '\\') is dir */
+static int in_dir(const char *path, const char *dir)
+{
+    u32 n = (u32)(base_of(path) - path);
+    if (!n || n != strlen(dir))
+        return 0;
+    for (u32 i = 0; i < n; i++) {
+        char a = path[i], b = dir[i];
+        if (a >= 'a' && a <= 'z')
+            a -= 32;
+        if (b >= 'a' && b <= 'z')
+            b -= 32;
+        if (a == '/')
+            a = '\\';
+        if (a != b)
+            return 0;
+    }
+    return 1;
+}
+
 static struct module *find_and_load(const char *name, DWORD *err)
 {
     char p[160];
     const char *bn = base_of(name);
-    if (bn != name) {                   /* a path was given */
-        return load_file(name, err);
-    }
     /* the program's folder, KERNEL32's (the Windows folder), the system
-     * folder (where DirectX and what installers share sit, as in Windows) */
+     * folder (where DirectX and what installers share sit, as in Windows).
+     * Our own DLLs in the Windows folder stand for the system folder's
+     * copies of the same names, which installers put there: a program in
+     * the system folder (REGSVR32) looks there last, and a DLL named by its
+     * path in the system folder is ours when we have one
+     * (docs/REGSVR32.md). */
     char sys[MAX_PATH];
     UINT sn = GetSystemDirectoryA(sys, sizeof sys - 2);
     if (sn && sn < sizeof sys - 2) {
@@ -730,7 +752,26 @@ static struct module *find_and_load(const char *name, DWORD *err)
         sys[sn + 1] = 0;
     } else
         sys[0] = 0;
-    const char *dirs[3] = { exe_mod ? exe_mod->path : NULL, (const char *)boot.k32path, sys[0] ? sys : NULL };
+    const char *win = (const char *)boot.k32path;
+    if (bn != name) {                   /* a path was given */
+        const char *x = bn + strlen(bn);
+        int exe = x - bn > 4 && !stricmp_(x - 4, ".EXE");
+        if (!exe && sys[0] && in_dir(name, sys)) {
+            u32 n = (u32)(base_of(win) - win);
+            if (n + strlen(bn) + 1 <= sizeof p) {
+                memcpy(p, win, n);
+                strcpy_(p + n, bn);
+                struct module *m = load_file(p, err);
+                if (m || *err != ERROR_FILE_NOT_FOUND)
+                    return m;
+            }
+        }
+        return load_file(name, err);
+    }
+    const char *exe = exe_mod ? exe_mod->path : NULL;
+    if (exe && sys[0] && in_dir(exe, sys))
+        exe = NULL;
+    const char *dirs[3] = { exe, win, sys[0] ? sys : NULL };
     for (int i = 0; i < 3; i++) {
         if (!dirs[i])
             continue;

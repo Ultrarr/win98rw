@@ -4,8 +4,8 @@
  * as a pointer to the characters), VARIANTs (init, clear, copy, and
  * conversion between the integer, real, boolean and string types) and
  * SAFEARRAYs (bounds kept last dimension first, as in the structure Windows
- * documents). No type libraries, IDispatch helpers or property frames:
- * those fail with E_NOTIMPL. Exports are by the documented ordinals,
+ * documents). Type libraries are in typelib.c. No IDispatch helpers or
+ * property frames: those fail with E_NOTIMPL. Exports are by the documented ordinals,
  * which is how programs import them.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -579,20 +579,10 @@ EXPORT HRESULT WINAPI OleCreatePropertyFrame(HWND owner, UINT x, UINT y, LPCOLES
     return E_NOTIMPL;
 }
 
-EXPORT HRESULT WINAPI LoadTypeLib(LPCOLESTR file, ITypeLib **out)
-{
-    if (out)
-        *out = NULL;
-    return TYPE_E_CANTLOADLIBRARY;
-}
-
-EXPORT HRESULT WINAPI LoadRegTypeLib(REFGUID g, WORD maj, WORD min, LCID l, ITypeLib **out)
-{
-    if (out)
-        *out = NULL;
-    return TYPE_E_LIBNOTREGISTERED;
-}
-
-EXPORT HRESULT WINAPI RegisterTypeLib(ITypeLib *t, LPCOLESTR path, LPCOLESTR help) { return TYPE_E_REGISTRYACCESS; }
+/* REGSVR32 (an installer's RunOnce entry for the system folder's
+ * OLEAUT32.DLL lands here): nothing to write, the automation classes are
+ * ours and in-process */
+EXPORT HRESULT WINAPI DllRegisterServer(void) { return S_OK; }
+EXPORT HRESULT WINAPI DllUnregisterServer(void) { return S_OK; }
 
 EXPORT BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { return TRUE; }
