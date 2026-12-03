@@ -44,6 +44,7 @@ together with its code.
 | Document | What it holds |
 |---|---|
 | [HARDWARE.md](HARDWARE.md) | the test laptops, their chips and tiers |
+| [VCREDIST.md](VCREDIST.md) | opt-in: Microsoft's Visual C++ runtime installers on the system disk (`make system VCREDIST=1`), where they come from, what they do |
 | [BENCH.md](BENCH.md) | speed and memory against Windows 98 on every CI run: method, metrics, results, the profiler, the reference image |
 | [../86box/README.md](../86box/README.md) | 86Box profiles for the laptops and how they differ from the real ones |
 

@@ -81,6 +81,24 @@ versions, and some of them end up in the disk images that CI publishes.
 | ReactOS 0.4.16 at the commit in `scripts/reactos.env`, <https://github.com/reactos/reactos>: `drivers/ksfilter/ks`, `drivers/wdm/audio/backpln/portcls`, `drivers/wdm/audio/drm/drmk` and the headers of `sdk/include` | GPL-2.0 (the headers: mostly public domain or LGPL-2.1-or-later, as each file says) | `scripts/reactos.sh` | `KS.SYS`, `PORTCLS.SYS`, `DRMK.SYS` in `wdmsnd.img` |
 | Wine 11.0 conformance tests for ddraw, dsound, d3d8 and d3d9, plus `include/wine/test.h` and `include/wine/debug.h`, checked against `tests/wine/SHA256SUMS` | LGPL-2.1-or-later | `scripts/winetest.sh` | the test programs `*_T.EXE` and `wine-hd.img` of `make winetest` |
 
+### Only with `make system VCREDIST=1`
+
+Off by default and never set in CI ([docs/VCREDIST.md](docs/VCREDIST.md)).
+`scripts/vcredist.sh` fetches Microsoft's Visual C++ runtime installers
+listed in `scripts/vcredist.list`, checks their SHA-256 and copies them,
+unchanged, to `C:\VCREDIST\` on `system.img`. They are not run at build
+time.
+
+| Component | License | Source |
+|---|---|---|
+| Visual C++ 2005 SP1 Redistributable, MFC security update (`vcredist_x86.EXE`, KB2538242) | Microsoft software license terms, shown by the installer | Microsoft Download Center |
+| Visual C++ 2005 SP1 and 2005 Redistributable (`vcredist_x86.exe`) | the same | Internet Archive copies of the Download Center files |
+| Visual C++ 6.0 SP4 run-time components (`VC6RedistSetup_enu.exe`, KB259403) | Microsoft license terms, shown by the installer; KB259403 allows passing on `Vcredist.exe` with an application | Internet Archive copy |
+| Windows Installer 2.0 for Windows 95, 98 and Me (`InstMsiA.exe`) | Microsoft license terms, shown by the installer | Internet Archive copy |
+
+An image built with `VCREDIST=1` carries Microsoft's files; it is for
+local testing and must not be published.
+
 The source of the FreeDOS kernel, FreeCOM and ReactOS binaries in the
 images is at the pinned commits and release above. The ReactOS drivers
 are built unchanged; `ntkern/reactos/include/` (ours) stands in for two
@@ -108,6 +126,8 @@ libraries below, which are linked into our binaries.
 
 - No Microsoft files: no Windows 98 binaries, drivers, `GM.DLS` or
   DirectX runtime, neither in the repository nor in CI artifacts.
+  The Visual C++ runtime installers are fetched only on request, for a
+  local image (above).
   Windows 98 and vendor drivers are used only locally, for comparison
   and testing ([docs/CLEANROOM.md](docs/CLEANROOM.md),
   [docs/BENCH.md](docs/BENCH.md), [docs/TESTING.md](docs/TESTING.md)).
