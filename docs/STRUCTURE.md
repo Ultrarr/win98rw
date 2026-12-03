@@ -204,7 +204,7 @@ with these packages and compilers in `PATH`.
 | `all` (default) | all programs and floppy images; `CPU=pmmx` or `CPU=p2` for the Pentium MMX or Pentium II/Crusoe build in `build/pmmx/` or `build/p2/` ([BUILD.md](BUILD.md)); every target takes `CPU=` |
 | `cpus` | `images` of all three CPU builds |
 | `images` | the floppies and test disks (`scripts/mkimages.sh`) and the `system.img` system disk (`scripts/mksystem.sh`) in `build/`; what each image holds: [TESTING.md](TESTING.md#images) |
-| `system` | the same; `SYSTEM_MB=n` sets the size of `system.img` |
+| `system` | the same; `SYSTEM_MB=n` sets the size of `system.img`, `VCREDIST=1` adds the Visual C++ runtime installers ([VCREDIST.md](VCREDIST.md)) |
 | `test` | `all` + `hosttest` + running `test.img` in QEMU (`scripts/test-qemu.sh`) |
 | `hosttest` | unit tests on the host under ASan/UBSan |
 | `dxlog` | the DirectX call logger in `build/dxlog/` (`tools/dxlog/`, [directx/dxlog.md](directx/dxlog.md)): `DDRAW`, `DSOUND`, `DINPUT`, `DINPUT8` that log a program's calls and pass them on, to put next to a game |

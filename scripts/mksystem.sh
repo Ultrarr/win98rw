@@ -12,6 +12,9 @@
 #                   registry editor, fonts, SYSTEM.INI and the registry
 #     C:\WINDOWS\SYSTEM\  DirectX (as on Windows 98) and installed drivers
 #     C:\TESTS\     the test programs that are useful on a laptop
+#     C:\VCREDIST\  only with VCREDIST=1: Microsoft's Visual C++ runtime
+#                   installers, unchanged (scripts/vcredist.sh,
+#                   docs/VCREDIST.md); never in the images CI publishes
 #
 # Size: SYSTEM_MB (default 120) MiB, rounded down to whole cylinders of
 # 16 heads x 63 sectors. 120 MiB fits any "128 MB" card (about 122 MiB in
@@ -124,5 +127,10 @@ mcopy -i "$c" "${sys[@]/#/$b/}" "$root/apps/fm/FM.INI" "$win/SYSTEM.INI" "$win/S
 mmd -i "$c" ::/WINDOWS/SYSTEM 2>/dev/null || true
 mcopy -o -i "$c" "${dx[@]/#/$b/}" ::/WINDOWS/SYSTEM/
 mcopy -i "$c" "${tests[@]/#/$b/}" "${media[@]/#/$root/tests/video/}" "$root/tests/registry/REGTEST.REG" ::/TESTS/
+# Opt-in: Microsoft's Visual C++ runtime installers (docs/VCREDIST.md)
+if [[ -n ${VCREDIST:-} && ${VCREDIST:-} != 0 ]]; then
+    bash "$root/scripts/vcredist.sh" "$tmp/vcredist"
+    mcopy -s -i "$c" "$tmp/vcredist" ::/VCREDIST
+fi
 echo "system.img: $(( total / 2048 )) MiB, $cyls cylinders x $heads x $spt"
 mdir -i "$c" -w ::/ | tail -1

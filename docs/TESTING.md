@@ -60,6 +60,8 @@ Programs of your own (Winamp, IrfanView, games) go anywhere on C:.
 sectors), about 116 MiB of it free. A card sold as 128 MB holds about
 122 MiB, so it fits on any card from 128 MB up; the rest of a bigger card
 stays unused. `make system SYSTEM_MB=n` makes another size (16 to 2047).
+`make system VCREDIST=1` adds Microsoft's Visual C++ runtime installers
+in `C:\VCREDIST` for testing programs that need them ([VCREDIST.md](VCREDIST.md)).
 Keep it at most 500 on the Libretto 20CT and other BIOSes without LBA
 (the INT 13h extensions): they reach only the first 504 MiB of a disk.
 

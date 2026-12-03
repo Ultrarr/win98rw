@@ -1,0 +1,38 @@
+# Microsoft's Visual C++ runtime installers that `make system VCREDIST=1`
+# puts on system.img (scripts/vcredist.sh, docs/VCREDIST.md). They are
+# Microsoft's files, unchanged; they are never stored in the repository
+# and never go into the images CI publishes.
+#
+# One installer per line:
+#   name  file  hash  url [url ...]
+# name   the folder on the disk, C:\VCREDIST\<name>\ (8.3)
+# file   the installer's file name there (8.3)
+# hash   sha256:<hex> or sha1:<hex>; the download must match it (the
+#        archived 2005 files also match the SHA-1 sums Microsoft's Download
+#        Center published); a line with "-" is skipped
+# url    where to get it, tried in order: Microsoft's Download Center if the
+#        file is still there, else the Internet Archive's copy of the
+#        Download Center URL ("id_" asks the archive for the file as it was)
+#
+# Visual C++ .NET 2002 (7.0) and 2003 (7.1) have no Microsoft installer:
+# their MSVCR70/MSVCR71 and MFC70/MFC71 DLLs came with each program.
+# Visual C++ 2008 and later do not run on Windows 98.
+
+# Visual C++ 2005 SP1 with the MFC security update (KB2538242,
+# 8.0.50727.6195), the last 2005 runtime; still on Microsoft's site, as
+# re-signed by Microsoft in 2020 (the 2011 file had SHA-1 b8fab0bb...)
+VC2005 VCREDIST.EXE sha256:8648c5fc29c44b9112fe52f9a33f80e7fc42d10f3b5b42b2121542a13e44adfd https://download.microsoft.com/download/8/B/4/8B42259F-5D70-43F4-AC2E-4B208FD8D66A/vcredist_x86.EXE
+
+# Visual C++ 2005 SP1 (8.0.50727.762)
+VC2005S1 VCREDIST.EXE sha256:eb00f891919d4f894ab725b158459db8834470c382dc60cd3c3ee2c6de6da92c https://web.archive.org/web/20071030130501id_/https://download.microsoft.com/download/e/1/c/e1c773de-73ba-494a-a5ba-f24906ecf088/vcredist_x86.exe
+
+# Visual C++ 2005 (8.0.50727.42), the release that lists Windows 98 and Me
+VC2005R VCREDIST.EXE sha256:3453e87aa523e54f07337abe75c047b1e827c02b105a92028dc55dede9f97ffb https://web.archive.org/web/20060526142014id_/https://download.microsoft.com/download/d/3/4/d342efa6-3266-4157-a2ec-5174867be706/vcredist_x86.exe
+
+# Visual C++ 6.0 SP4 runtime (KB259403): MSVCRT, MSVCP60, MFC42, ATL,
+# OLEAUT32, COMCTL32 5.80 and others; for Windows 95, 98 and NT 4.0
+VC6 VC6RED.EXE sha256:cf9d0dd968e78d5e685a6ea6ab58ec438ac0ac24316b14d271b02cf3cced67d9 https://web.archive.org/web/20020202003157id_/http://download.microsoft.com:80/download/vc60pro/Update/1/W9XNT4/EN-US/VC6RedistSetup_enu.exe
+
+# Windows Installer 2.0 for Windows 95, 98 and Me: the 2005 installers
+# are .msi packages and need it
+MSI20 INSTMSIA.EXE sha256:536e4c8385d7d250fd5702a6868d1ed004692136eefad22252d0dac15f02563a https://web.archive.org/web/20020702174847id_/http://download.microsoft.com:80/download/WindowsInstaller/Install/2.0/W9XMe/en-us/InstMsiA.exe
