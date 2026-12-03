@@ -74,6 +74,11 @@ Done:
   long names. DOS programs in every VM reach the files through DOS's
   redirector interface, Win32 programs straight through the kernel.
   `SET W98RW_DISK=BIOS` switches it off.
+- IOS built into the kernel ([cleanroom/ios.md](cleanroom/ios.md)):
+  Windows 98's layered disk drivers in `SYSTEM\IOSUBSYS` load and
+  register over the kernel's disks, which stay on the kernel's own
+  driver and cache; a channel with a CD-ROM drive goes to
+  `ESDI_506.PDR` with the CD-ROM drivers above it.
 - DOS programs that need DPMI start from the desktop: the desktop goes out
   of memory as an LZ4 image (in memory with 20 MiB or more free, else in a
   file) and comes back when the program ends ([DOSRUN.md](DOSRUN.md)).
@@ -108,12 +113,16 @@ Done:
   DOS programs in a DOS window play through it.
 - `scripts/vxd-survey.sh DIR` runs each VxD of a local Windows 98 on its
   own. Last run (after #11): 26 initialise, 39 fail (most need IOS).
+  `--iosubsys` puts each in `SYSTEM\IOSUBSYS` for the kernel's IOS:
+  with IOS, 10 of Windows 98's 13 disk drivers there register
+  (`ESDI_506.PDR`, `DISKTSD`, `DISKVSD`, `CDTSD`, `CDVSD`, `APIX`,
+  `VOLTRACK`, `SCSI1HLP`, `SMARTVSD`, `ATAPCHNG`); `SCSIPORT.PDR`,
+  `HSFLOP.PDR` and `RMM.PDR` do not yet.
 
 Left:
 
-- [ ] An IOS-compatible layer on top of the kernel's disks, so that
-  Windows 98 port drivers (ESDI_506.PDR, CD-ROM) and the clients of
-  VCACHE and IFSMgr load
+- [ ] VCACHE and IFSMgr on top of IOS, so that VFAT, CDFS and UDF
+  mount the volumes the TSDs describe
 - [ ] DeviceIoControl from Win32 to VxDs (W32_DEVICEIOCONTROL)
 - [ ] MSSBLST.VXD answers CR_FAILURE to CONFIG_START on an SB16; the
   SB16 child drivers (msopl, msmpu401)
@@ -308,8 +317,8 @@ Left:
   II/Crusoe. P6 instruction emulation is only turned off by a switch,
   never automatically.
 - **Disks:** the kernel serves IDE disks and FAT itself; an
-  IOS-compatible layer for Windows 98's own disk drivers comes after
-  that.
+  IOS-compatible layer on top of it loads Windows 98's own disk drivers,
+  while a CF card or disk in the IDE slot stays on the kernel's driver.
 - **Running on hardware:** the system disk image on a CF or SD card in an
   IDE adapter, booting straight into the desktop with no install step. A
   1.44 MB floppy is not the main medium.

@@ -206,6 +206,25 @@ static u32 c_create(u32 h, const char *sub, u32 *res)
     return k ? ERROR_SUCCESS : key_of(h) ? ERROR_OUTOFMEMORY : ERROR_BADKEY;
 }
 
+/* _GetRegistryKey(type, name, flags, &hkey): a device's key by type,
+ * REGTYPE_ENUM (0) under HKLM\Enum, REGTYPE_CLASS (1) under
+ * ...\Services\Class, REGTYPE_VXD (2) under ...\Services\VxD;
+ * REGKEY_CREATE_IFNOTEXIST (1) in flags creates it. */
+static u32 c_get_registry_key(u32 type, const char *name, u32 flags, u32 *res)
+{
+    static const char *const base[3] = {
+        "Enum", "System\\CurrentControlSet\\Services\\Class", "System\\CurrentControlSet\\Services\\VxD",
+    };
+    if (res)
+        *res = 0;
+    if (type > 2 || !name)
+        return ERROR_BADKEY;
+    struct rkey *k = reg_open(reg_open(reg_predef(HKEY_LOCAL_MACHINE), base[type], flags & 1), name, flags & 1);
+    if (res && k)
+        *res = (u32)k;
+    return k ? ERROR_SUCCESS : ERROR_FILE_NOT_FOUND;
+}
+
 static u32 c_close(u32 h) { (void)h; return ERROR_SUCCESS; }
 static u32 c_flush(u32 h) { (void)h; return ERROR_SUCCESS; }
 
@@ -391,6 +410,7 @@ void config_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(
     creg(0x155, c_flush);
     creg(0x15E, c_query_info);
     creg(0x176, c_create_dyn);
+    creg(0x16F, c_get_registry_key);
 }
 
 /* ----------------------------------------------- device registry keys */

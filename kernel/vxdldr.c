@@ -322,6 +322,39 @@ u32 vxdldr_load(const char *file, u32 flags, struct ddb **ddb, u32 *handle)
     return e;
 }
 
+/* For IOS, which sends Sys_Dynamic_Device_Init itself (once per load
+ * group) to a device it loaded with flags 0. */
+int vxdldr_pending(u32 handle)
+{
+    struct dyn *d = of_handle(handle);
+    return d && d->pending;
+}
+
+/* The device's initialisation is over: it stays, or it goes (no
+ * Sys_Dynamic_Device_Exit: it never got going). */
+void vxdldr_init_done(u32 handle, int ok)
+{
+    struct dyn *d = of_handle(handle);
+    if (!d)
+        return;
+    if (ok)
+        d->pending = 0;
+    else
+        drop(d, 0);
+}
+
+/* Sys_Dynamic_Device_Exit and out, whatever the load count. */
+void vxdldr_unload_handle(u32 handle)
+{
+    reap();
+    struct dyn *d = of_handle(handle);
+    if (!d)
+        return;
+    vmm_dyn_control((struct ddb *)d->di.ddb, SYS_DYNAMIC_DEVICE_EXIT);
+    kprintf("vxdldr: %.8s unloaded\n", ((struct ddb *)d->di.ddb)->name);
+    drop(d, 0);
+}
+
 /* By id, or by module name when the id is the undefined one: the DDK
  * pages say 0 in one place and -1 in another, so both count (our choice). */
 static u32 unload(u32 id, const char *name, int later)

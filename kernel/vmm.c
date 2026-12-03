@@ -49,6 +49,7 @@ int vmm_active;
 int vmm_trace;                  /* log VxD calls into DOS (test mode) */
 static int boot_io;                 /* the loader's buffer is there: DOS file I/O works */
 static int in_dyn_init;             /* Sys_Dynamic_Device_Init is being sent */
+static int ios_init;                /* IOS initialises its drivers (in Device_Init's time) */
 
 static u32 handle(struct vm *v) { return (u32)cbs[v->id - 1]; }
 static struct vmcb *cb(struct vm *v) { return (struct vmcb *)cbs[v->id - 1]; }
@@ -657,6 +658,7 @@ static struct slot *slots;
 
 static struct ddb *const builtins[] = {
     &vpicd_ddb, &vdmad_ddb, &configmg_ddb, &mmdevldr_ddb, &v86mmgr_ddb, &vxdldr_ddb, &vdd_ddb,
+    &ios_ddb,
 };
 
 static int builtin_id(u32 id)
@@ -1437,6 +1439,13 @@ static void s_signal_sem(struct sregs *f)
         kprintf("vmm: Signal_Semaphore: bad handle %p\n", f->eax);
 }
 
+void vmm_signal_semaphore(u32 h)
+{
+    struct sem *s = sem_of(h);
+    if (s)
+        s->tokens++;
+}
+
 /* A thread control block per VM (each VM has one thread here). */
 static void s_cur_thread(struct sregs *f) { f->edi = (u32)thcbs[vm_cur->id - 1]; }
 static void s_sys_thread(struct sregs *f) { f->edi = (u32)thcbs[0]; }
@@ -1551,7 +1560,7 @@ static u32 c_alloc_temp_v86(u32 n, u32 flags)
 {
     (void)flags;
     if (temp_off || !n || n > TEMP_MAX || !boot.temp_seg || !boot_io ||
-        init_state >= 0x40000000u || in_dyn_init) {
+        init_state >= 0x40000000u || (in_dyn_init && !ios_init)) {
         kprintf("vmm: _Allocate_Temp_V86_Data_Area(%u) refused\n", n);
         return 0;
     }
@@ -1766,6 +1775,61 @@ static void s_exec_vxd_int(struct sregs *f)
     if (vmm_trace)
         kprintf("vmm: Exec_VxD_Int %x ax=%x -> ax=%x cf=%u\n", vec, save_ax, f->eax, f->eflags & 1);
     *r = save;
+}
+
+/* INT 21h in VM 1 with the given registers, DS = ds and ES = the
+ * loader's buffer; the registers back (ES in *es). CF -> 1, -1 if DOS
+ * cannot be called now. */
+static int dos_raw(u32 *eax, u32 *ebx, u32 *ecx, u32 *edx, u16 ds, u16 *es)
+{
+    struct regs *r = v86_client("INT 21h");
+    if (!r || !boot.temp_seg || !boot_io)
+        return -1;
+    struct regs save = *r;
+    r->eax = *eax; r->ebx = *ebx; r->ecx = *ecx; r->edx = *edx;
+    r->v86_ds = ds;
+    r->v86_es = boot.temp_seg;
+    r->cs = nest_seg;
+    r->eip = nest_off;
+    if (!vmm_v86_int(r, 0x21)) {
+        v86_reflect(r, 0x21);
+        resume_exec();
+    }
+    *eax = r->eax; *ebx = r->ebx; *ecx = r->ecx; *edx = r->edx;
+    if (es)
+        *es = (u16)r->v86_es;
+    int cf = (r->eflags & EFL_CF) != 0;
+    *r = save;
+    return cf;
+}
+
+/* DOS find first/next with the DTA in the loader's buffer for the time
+ * of the search (the loader's own DTA is put back). */
+u32 vmm_list_files(const char *pattern, char (*names)[13], u32 max)
+{
+    u16 seg = boot.temp_seg, old_seg = 0;
+    uptr xb = (uptr)seg << 4;
+    u32 ax = 0x2F00, bx = 0, cx = 0, dx = 0, n = 0;
+    if (!boot_io || !seg || dos_raw(&ax, &bx, &cx, &dx, seg, &old_seg) < 0)
+        return 0;
+    u32 old_off = bx & 0xFFFF;
+    ax = 0x1A00; dx = XB_DATA;
+    dos_raw(&ax, &bx, &cx, &dx, seg, NULL);
+    str_in(xb + XB_STR1, pattern);
+    ax = 0x4E00; cx = 0; dx = XB_STR1;
+    int e = dos_raw(&ax, &bx, &cx, &dx, seg, NULL);
+    while (!e && n < max) {
+        const char *nm = (const char *)P2V(xb + XB_DATA + 0x1E);
+        u32 k = 0;
+        for (; k < 12 && nm[k]; k++)
+            names[n][k] = nm[k];
+        names[n++][k] = 0;
+        ax = 0x4F00;
+        e = dos_raw(&ax, &bx, &cx, &dx, seg, NULL);
+    }
+    ax = 0x1A00; dx = old_off;
+    dos_raw(&ax, &bx, &cx, &dx, old_seg, NULL);
+    return n;
 }
 
 /* _BuildDescriptorDWORDs(base, limit, type, size, flags) -> EDX:EAX */
@@ -2137,6 +2201,7 @@ void vmm_init(struct regs *init)
     v86mmgr_services();
     vxdldr_services();
     vdd_services();
+    ios_services();                 /* the kernel's disks as IOS devices */
     if (boot.gv86_len) {
         gv86_next = ((uptr)boot.gv86_seg << 4) + boot.gv86_off;
         gv86_end = gv86_next + boot.gv86_len;
@@ -2205,6 +2270,14 @@ void vmm_init(struct regs *init)
                         m == 2 ? "Init_Complete" : "Sys_Dynamic_Device_Init");
         }
         ndevs = k;
+        if (msg == 1) {
+            /* IOS loads its port and value-added drivers (SYSTEM\IOSUBSYS)
+             * at its own Device_Init in Windows 98: here once every static
+             * device has had its Device_Init */
+            ios_init = 1;
+            ios_boot();
+            ios_init = 0;
+        }
     }
     init_state = 0x40000000;        /* SYSSTATE_VXDINITCOMPLETED */
     vdd_report();

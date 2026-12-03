@@ -17,6 +17,7 @@ struct ata_dev {
 };
 extern struct ata_dev ata[ATA_MAX];
 extern u32 ata_count;
+extern u32 ata_atapi;                /* bit n: channel n has an ATAPI device */
 void ata_init(void);
 int ata_rw(u32 dev, u64 lba, u32 n, void *buf, int write);
 void ata_flush(u32 dev);
