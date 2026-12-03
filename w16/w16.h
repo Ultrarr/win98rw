@@ -112,7 +112,7 @@ struct w16builtin {
 };
 
 extern const struct w16builtin w16_kernel, w16_dibeng, w16_user, w16_ddhal, w16_gdi, w16_mmsystem, w16_toolhelp,
-    w16_win87em;
+    w16_win87em, w16_setupx;
 const struct w16builtin *w16_builtin(const char *name);
 extern int w16_pop;              /* bytes the current entry pops, if not argbytes */
 

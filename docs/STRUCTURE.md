@@ -186,12 +186,17 @@ side of DirectDraw a display driver calls (`W16DDHAL`: `DDHAL_SetInfo`,
 `DDHAL_VidMemAlloc`/`Free`), `user16.c` the built-in USER, GDI,
 MMSYSTEM, TOOLHELP and WIN87EM that 16-bit DLLs of Win32 programs use
 through flat thunks (SciTech WinDirect), `dos16.c` INT 21h of 16-bit
-code done with Win32 calls. KERNEL32's side of the thunks (`QT_Thunk`,
-`LoadLibrary16` and the others by ordinal) is `w32/kernel32/thunk16.c`.
+code done with Win32 calls, `setupx16.c` the built-in SETUPX (the
+Windows 95 setup engine for 16-bit INF installers: INF files, logical
+disks, `GenInstall`, the copy queue). KERNEL32's side of the thunks
+(`QT_Thunk`, `LoadLibrary16` and the others by ordinal, `ThunkConnect32`,
+`FT_Prolog`/`FT_Thunk`/`FT_ExitNN`, `SMapLS*`) is
+`w32/kernel32/thunk16.c`.
 Specifications:
 [cleanroom/win16-display.md](cleanroom/win16-display.md),
 [cleanroom/ddhal.md](cleanroom/ddhal.md),
-[cleanroom/win16-thunks.md](cleanroom/win16-thunks.md).
+[cleanroom/win16-thunks.md](cleanroom/win16-thunks.md),
+[cleanroom/setupx.md](cleanroom/setupx.md).
 
 ## Build
 

@@ -36,7 +36,8 @@ together with its code.
 | [cleanroom/ios.md](cleanroom/ios.md) | the I/O supervisor for Windows 98's layered disk drivers: registration, DCBs and calldowns, requests, the kernel's disks as IOS devices, ESDI_506.PDR for the CD-ROM channel (`kernel/ios.c`, `ios.h`, `iosent.asm`) |
 | [cleanroom/dioc.md](cleanroom/dioc.md) | `DeviceIoControl` from Win32 programs to VxDs: `\\.\NAME` and `\\.\FILE.VXD`, `W32_DEVICEIOCONTROL`, `DIOCParams` (`kernel/dioc.c`, `w32/kernel32/api.c`) |
 | [cleanroom/win16-display.md](cleanroom/win16-display.md) | the Win16 host for display drivers: NE, 32↔16 transitions, KERNEL, DIBENG (`w16/`) |
-| [cleanroom/win16-thunks.md](cleanroom/win16-thunks.md) | flat thunks from Win32 programs to their 16-bit DLLs: `QT_Thunk`, `LoadLibrary16`, the Win16 USER/GDI subset with `Death`/`Resurrection`, INT 21h of 16-bit code (`w32/kernel32/thunk16.c`, `w16/user16.c`, `w16/dos16.c`) |
+| [cleanroom/win16-thunks.md](cleanroom/win16-thunks.md) | flat thunks from Win32 programs to their 16-bit DLLs: `QT_Thunk`, `LoadLibrary16`, thunk compiler pairs (`ThunkConnect32`, `FT_Thunk`, `SMapLS`), the Win16 USER/GDI subset with `Death`/`Resurrection`, INT 21h of 16-bit code (`w32/kernel32/thunk16.c`, `w16/user16.c`, `w16/dos16.c`) |
+| [cleanroom/setupx.md](cleanroom/setupx.md) | the Windows 95 setup engine's 16-bit SETUPX for INF installers: INF files, logical disks, `GenInstall`, the copy queue (`w16/setupx16.c`) |
 | [cleanroom/ddhal.md](cleanroom/ddhal.md) | DirectDraw over a display driver's own HAL: the escapes, the 16-bit side, the HAL DLL (`w16/ddhal16.c`, `w32/ddraw/native.c`) |
 
 ## Hardware and measurements

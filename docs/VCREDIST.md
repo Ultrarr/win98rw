@@ -78,7 +78,7 @@ Tried on a Pentium MMX with 64 MiB (QEMU), from a fresh system disk:
 |---|---|
 | `MSI20\INSTMSIA.EXE` | Installs. Windows Installer 2.0 (`MSI.DLL`, `MSIEXEC.EXE`, `MSIHND.DLL`, `CABINET.DLL`, `RICHED20.DLL`, `USP10.DLL`, `SHFOLDER.DLL` and the rest) lands in `C:\WINDOWS\SYSTEM`; it creates the shell folders (`Application Data`, `Start Menu`, ...) in `C:\WINDOWS`. |
 | `VC2005R\VCREDIST.EXE` | Installs. `MSVCR80.DLL`, `MSVCP80.DLL`, `MSVCM80.DLL`, `ATL80.DLL`, `MFC80*.DLL` in the system folder and in `WinSxS`. |
-| `VC6\VC6RED.EXE` | Unpacks; the inner `VCREDIST.EXE` stops with "ThunkConnect32 Failure!!": win98rw has no flat thunks and no `SETUPX.DLL` yet. |
+| `VC6\VC6RED.EXE` | Unpacks; the inner `VCREDIST.EXE` goes the Windows 98 way (`ADVPACK.DLL` -> `W95INF32.DLL` -> flat thunk -> `W95INF16.DLL` -> SETUPX): it copies its ten files to `C:\WINDOWS\SYSTEM` and writes its `RunOnce` entries, then stops at "Error registering the OCX ...\atl.dll": `ATL.DLL` registers its type library, and win98rw's `OLEAUT32.DLL` has no type libraries yet. |
 
 What the installers needed from win98rw: Windows Installer's own imports
 (`RPCRT4.DLL`, `IMM32.DLL`, `NTDLL.DLL`, security and service calls of
@@ -86,7 +86,10 @@ What the installers needed from win98rw: Windows Installer's own imports
 (compound files) in `OLE32.DLL`, the animation control of `COMCTL32.DLL`
 (IExpress's progress dialog), 64 KiB aligned `VirtualAlloc`, `*` matching
 names with an extension, the system folder in the program search, and
-long file names on the kernel's drives (`WinSxS` and its manifests).
+long file names on the kernel's drives (`WinSxS` and its manifests);
+for the Visual C++ 6.0 package, thunk compiler flat thunks and the
+16-bit SETUPX ([cleanroom/win16-thunks.md](cleanroom/win16-thunks.md),
+[cleanroom/setupx.md](cleanroom/setupx.md)) and `FlushInstructionCache`.
 
 win98rw's own `MSVCRT.DLL`, `OLEAUT32.DLL` and `COMCTL32.DLL` are in
 `C:\WINDOWS`, which the loader searches before the system folder: copies
