@@ -78,10 +78,13 @@ versions, and some of them end up in the disk images that CI publishes.
 |---|---|---|---|
 | FreeDOS kernel (`KERNEL.SYS`, boot sector), from the fork <https://github.com/RabbitRu/freedos-libretto> at the commit in `scripts/freedos.env` | GPL-2.0-or-later | `scripts/freedos.sh` | the boot floppies and disk images |
 | FreeCOM 0.86 (`COMMAND.COM`), <https://github.com/FDOS/freecom>, release `com086` | GPL-2.0-or-later | `scripts/freedos.sh` | the boot floppies and disk images |
+| ReactOS 0.4.16 at the commit in `scripts/reactos.env`, <https://github.com/reactos/reactos>: `drivers/ksfilter/ks`, `drivers/wdm/audio/backpln/portcls`, `drivers/wdm/audio/drm/drmk` and the headers of `sdk/include` | GPL-2.0 (the headers: mostly public domain or LGPL-2.1-or-later, as each file says) | `scripts/reactos.sh` | `KS.SYS`, `PORTCLS.SYS`, `DRMK.SYS` in `wdmsnd.img` |
 | Wine 11.0 conformance tests for ddraw, dsound, d3d8 and d3d9, plus `include/wine/test.h` and `include/wine/debug.h`, checked against `tests/wine/SHA256SUMS` | LGPL-2.1-or-later | `scripts/winetest.sh` | the test programs `*_T.EXE` and `wine-hd.img` of `make winetest` |
 
-The source of the FreeDOS kernel and FreeCOM binaries in the images is
-at the pinned commit and release above.
+The source of the FreeDOS kernel, FreeCOM and ReactOS binaries in the
+images is at the pinned commits and release above. The ReactOS drivers
+are built unchanged; `ntkern/reactos/include/` (ours) stands in for two
+of its generated or library headers.
 
 `tests/wine/` itself (`winetest.c`, `support.c`, `compat.h`,
 `include/d3d9on12.h`, the lists) is ours, GPL-2.0-or-later.
@@ -95,7 +98,7 @@ libraries below, which are linked into our binaries.
 
 | Component | License | In our binaries |
 |---|---|---|
-| GCC | GPL-3.0-or-later | `libgcc`, in our binaries, under the GCC Runtime Library Exception 3.1 |
+| GCC (C and C++, without `libstdc++`) | GPL-3.0-or-later | `libgcc`, in our binaries, under the GCC Runtime Library Exception 3.1 |
 | binutils | GPL-3.0-or-later | no |
 | MinGW-w64 headers and runtime | mostly public domain, some parts ZPL 2.1 and other permissive licenses (`COPYING.MinGW-w64-runtime.txt` in its sources) | import libraries and GUID libraries (`libkernel32.a`, `libuuid.a`, `libdxguid.a`, ...) in every Win32 binary, `libntoskrnl.a` and `libhal.a` in `TESTWDM.SYS`; the DDK headers for the WDM layer; the start-up code and `libmingwex` in the programs built without `-nostdlib` (`CONTROL.EXE`, `REGEDIT.EXE`, `DRVINST.EXE`, the DirectX call logger, some test programs) |
 | NASM | BSD-2-Clause | no |

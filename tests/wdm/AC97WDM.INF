@@ -1,0 +1,37 @@
+; AC97WDM.INF - installs AC97WDM.SYS, the PortCls test driver, for QEMU's
+; AC'97 (Intel 82801AA) the way Windows 98 installs a WDM audio driver: the
+; driver, KS.SYS, PORTCLS.SYS and DRMK.SYS in SYSTEM32\DRIVERS,
+; DevLoader=*NTKERN and NTMPDriver in the driver key.
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+Class=MEDIA
+Provider=%W98RW%
+
+[Manufacturer]
+%W98RW%=W98RW.Models
+
+[W98RW.Models]
+%Ac97Wdm.DeviceDesc%=Ac97Wdm, PCI\VEN_8086&DEV_2415
+
+[DestinationDirs]
+DefaultDestDir=10,SYSTEM32\DRIVERS
+
+[Ac97Wdm]
+CopyFiles=Ac97Wdm.CopyList
+AddReg=Ac97Wdm.AddReg
+
+[Ac97Wdm.CopyList]
+AC97WDM.SYS,,,
+KS.SYS,,,
+PORTCLS.SYS,,,
+DRMK.SYS,,,
+
+[Ac97Wdm.AddReg]
+HKR,,DevLoader,,*ntkern
+HKR,,NTMPDriver,,ac97wdm.sys
+
+[Strings]
+W98RW="win98rw"
+Ac97Wdm.DeviceDesc="win98rw WDM audio test (QEMU AC'97)"

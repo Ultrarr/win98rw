@@ -279,6 +279,31 @@ want video && for p in "486 20" "pentium3 64"; do
         sed 's/^/    /' "$log"
     fi
 done
+# WDM sound (wdmsnd.img): KSTEST plays two tones by kernel streaming through
+# AC97WDM.SYS on PortCls and KS (built from ReactOS), on QEMU's AC'97
+want sound && for p in "486 20" "pentium3 64"; do
+    set -- $p
+    cpu=$1 ram=$2 name="wdmsnd-${1}-${2}m" log="$logs/wdmsnd-${1}-${2}m.log" wav="$logs/wdmsnd-${1}-${2}m.wav"
+    [[ -n $profiles && " $profiles " != *" $1 "* ]] && continue
+    (( $(qemu_level "$cpu") < cpu_level )) && continue
+    rm -f "$log" "$wav"
+    timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot -nic none -monitor none -serial none \
+        -audiodev wav,id=snd,path="$wav" -device AC97,audiodev=snd \
+        -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+        -drive "file=$b/wdmsnd.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
+    rc=$?
+    ok=1
+    for want in 'ntk: NTKERN started 1 device(s)' 'KSTEST: PASS' 'ALL TESTS DONE'; do
+        grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }
+    done
+    python3 "$root/scripts/wavcheck.py" "$wav" 1000:1200 500:800 >> "$log" 2>&1 || ok=0
+    if [[ $rc -eq 1 && $ok -eq 1 ]]; then
+        echo "PASS $name"; summary+="$name 1/1  "
+    else
+        echo "FAIL $name (qemu exit $rc)"; fail=1; summary+="$name 0/1  "
+        sed 's/^/    /' "$log"
+    fi
+done
 # Recording (rec.img, RECTEST /R): AC'97 records QEMU's ALSA input, a
 # 1000 Hz tone read from a file through ALSA's file plugin (an .asoundrc
 # in HOME). Both directions are paced by QEMU's timer (with polling, the

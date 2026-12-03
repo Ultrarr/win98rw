@@ -1331,18 +1331,22 @@ EXPORT BOOL WINAPI DeviceIoControl(HANDLE h, DWORD code, LPVOID in, DWORD nin, L
                                    LPOVERLAPPED o)
 {
     DWORD n = 0;
+    if (o) {
+        int r = wdm_ioctl_async(h, code, in, nin, out, nout, &n, o);
+        if (r < 0) {
+            SETERR(ERROR_NOT_SUPPORTED);
+            return FALSE;
+        }
+        if (got)
+            *got = n;
+        return r;
+    }
     int r = wdm_ioctl(h, code, in, nin, out, nout, &n);
     if (got)
         *got = n;
     if (r < 0) {
         SETERR(ERROR_NOT_SUPPORTED);
         return FALSE;
-    }
-    if (o) {
-        o->Internal = r ? 0 : GetLastError();
-        o->InternalHigh = n;
-        if (o->hEvent)
-            SetEvent(o->hEvent);
     }
     return r;
 }

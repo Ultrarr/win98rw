@@ -208,6 +208,13 @@ $(B)/DRMK.SYS: $(B)/ros/drmk.o $(B)/ros/drmk.def
 $(B)/PORTCLS.SYS: $(addprefix $(B)/ros/pc/,$(addsuffix .o,$(PCSRC))) $(B)/ros/portcls.def $(B)/ros/libks.a $(B)/ros/libdrmk.a
 	$(MINGWXX) $(ROSLINK) -o $@ $(filter %.o %.def,$^) -L$(B)/ros -lks -ldrmk -lntoskrnl -lhal -lgcc
 WDMAUDIO := $(B)/KS.SYS $(B)/PORTCLS.SYS $(B)/DRMK.SYS
+# AC97WDM.SYS: our PortCls test driver for QEMU's AC'97 (docs/WDM.md)
+$(B)/AC97WDM.SYS: tests/wdm/ac97wdm.cpp $(RS)/gen/ddk/wdm.h $(B)/ros/libportcls.a
+	@mkdir -p $(B)
+	$(MINGWXX) $(filter-out -w,$(ROSFLAGS)) -D_WIN32_WINNT=0x502 -DNTDDI_VERSION=0x05020400 -Wall -Wextra -Werror \
+		-Wno-unused-parameter -Wno-multichar -fno-exceptions -fno-rtti -fno-threadsafe-statics \
+		-shared -nostdlib -nostartfiles -s -Wl,--subsystem,native -Wl,--image-base,0x10000 \
+		-Wl,--enable-reloc-section -Wl,-e,_DriverEntry@8 -o $@ $< -L$(B)/ros -lportcls -lntoskrnl -lhal -lgcc
 
 # Applications. FM.EXE, the file manager: no C runtime, imports only
 # KERNEL32, USER32 and GDI32, so it also runs on a bare Windows 95/98.
@@ -322,6 +329,10 @@ $(B)/CFGMGR32.DLL: w32/cfgmgr32/cfgmgr32.c w32/lib/mini.c w32/lib/mini.h
 $(B)/SETUPAPI.DLL: w32/setupapi/setupapi.c w32/lib/mini.c w32/lib/mini.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3A0000 -Wl,-e,_DllMain@12 -o $@ w32/setupapi/setupapi.c w32/lib/mini.c -lkernel32 -lgcc
+# KSUSER.DLL: kernel streaming's object creation for programs (docs/WDM.md)
+$(B)/KSUSER.DLL: w32/ksuser/ksuser.c w32/lib/mini.c w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3B0000 -Wl,-e,_DllMain@12 -o $@ w32/ksuser/ksuser.c w32/lib/mini.c -lkernel32 -lgcc
 $(B)/WINSPOOL.DRV: w32/winspool/winspool.c w32/lib/mini.c w32/lib/mini.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3D0000 -Wl,-e,_DllMain@12 -o $@ w32/winspool/winspool.c w32/lib/mini.c -lkernel32 -lgcc
@@ -551,6 +562,11 @@ $(B)/WDMTEST.EXE: tests/wdmtest.c tests/wdm/testwdm.h
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
+$(B)/KSTEST.EXE: tests/kstest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lsetupapi -lksuser -luser32 -lkernel32 -lgcc
 $(B)/TESTWDM.SYS: tests/wdm/testwdm.c tests/wdm/testwdm.h
 	@mkdir -p $(B)
 	$(MINGW) -Os -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
@@ -914,7 +930,7 @@ $(B)/MBR.BIN: loader/mbr.asm
 # the DirectDraw HAL DLL of the test drivers (DX-10)
 images: $(B)/W16THAL.DLL $(B)/W16DISP.DRV $(B)/HALTEST.EXE
 # the chip drivers' tests (DX-5)
-images: $(WDM) $(B)/TESTWDM.SYS $(B)/WDMTEST.EXE $(B)/KDRVTEST.EXE $(B)/ACCTEST.EXE $(B)/OVLTEST.EXE $(B)/DRUNTEST.EXE
+images: $(WDM) $(B)/TESTWDM.SYS $(B)/WDMTEST.EXE $(WDMAUDIO) $(B)/AC97WDM.SYS $(B)/KSUSER.DLL $(B)/KSTEST.EXE $(B)/KDRVTEST.EXE $(B)/ACCTEST.EXE $(B)/OVLTEST.EXE $(B)/DRUNTEST.EXE
 images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/RECTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/D3D8.DLL $(B)/D3D8TEST.EXE $(B)/D3D9.DLL $(B)/D3D9TEST.EXE $(B)/D3DRM.DLL $(B)/D3DXOF.DLL $(B)/RMTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/OLEAUT32.DLL $(B)/CFGMGR32.DLL $(B)/SETUPAPI.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/FSTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/DSETUP.DLL $(B)/DPLAYX.DLL $(B)/DPLAY.DLL $(B)/DPNET.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(B)/IOSTEST.VXD $(TESTCOMS) $(FD)/boot.img $(B)/MSACM32.DLL $(B)/MCIAVI32.DLL $(B)/QUARTZ.DLL $(B)/AMSTREAM.DLL $(B)/QZTEST.EXE $(B)/MPGFILE.DLL
 	B=$(B) bash scripts/mkimages.sh
 	B=$(B) bash scripts/mksystem.sh
