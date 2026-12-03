@@ -8,6 +8,14 @@
  * window while the VM runs asks first, and ends the VM by typing EXIT.
  * A VM that sets a graphics mode goes full screen by itself.
  *
+ * The mouse: while a DOS program uses INT 33h, the pointer and buttons
+ * over the window go to it (the kernel's mouse for DOS windows,
+ * kernel/vmouse.c, draws its cursor in the text). Otherwise, or with
+ * Shift held, dragging marks a block of text, as QuickEdit does in
+ * Windows 98: Enter or the right button copies it to the clipboard, Esc
+ * drops it, and the right button with nothing marked pastes the
+ * clipboard's text into the VM's keyboard buffer.
+ *
  * Uses KERNEL32's W98RW_DosVm* functions (looked up with GetProcAddress,
  * so on another Windows it just says it needs win98rw). No C runtime:
  * imports only KERNEL32, USER32 and GDI32. The strings are resources in
@@ -15,8 +23,10 @@
  * from DOSPRMPT.DLL's own resources in the DLL.
  *
  * DOSPRMPT /T is the CI self-test: it types a command, checks the output
- * in the window, goes full screen and back, types EXIT and checks that the
- * VM and the window end, and that the title is our resource string. It
+ * in the window, runs MOUSTEST.COM and clicks it through the window,
+ * copies a line with the mouse and pastes a command, goes full screen and
+ * back, types EXIT and checks that the VM and the window end, and that
+ * the title is our resource string. It
  * prints DOSPRMPT: PASS or DOSPRMPT: FAIL n to the QEMU debug console
  * (port E9h).
  *
@@ -48,12 +58,16 @@ typedef DWORD (WINAPI *screen_t)(DWORD, LPVOID, DWORD);
 typedef DWORD (WINAPI *keys_t)(DWORD, const BYTE *, DWORD);
 typedef BOOL (WINAPI *full_t)(DWORD, BOOL);
 typedef BOOL (WINAPI *req_t)(DWORD);
+typedef BOOL (WINAPI *mouse_t)(DWORD, int, int, DWORD, DWORD);
+typedef DWORD (WINAPI *paste_t)(DWORD, const BYTE *, DWORD);
 
 static create_t vm_create;
 static screen_t vm_screen;
 static keys_t vm_keys;
 static full_t vm_full;
 static req_t vm_request_full;
+static mouse_t vm_mouse;            /* newer kernels only: NULL without */
+static paste_t vm_paste;
 
 #define MAXCOLS 132
 #define MAXROWS 60
@@ -70,6 +84,12 @@ struct dw {
     int f_blink_on;
     BYTE f_pend[256];                   /* keys waiting for room in the VM's queue (16) */
     int f_pend_n;
+    int f_sel;                          /* marking text: 0 no, 1 dragging, 2 marked */
+    int f_ax, f_ay, f_bx, f_by;         /* the block: where it started, where it ends (cells) */
+    int f_mbtn;                         /* buttons the VM's mouse has */
+    int f_mcap;                         /* the mouse is captured for the VM */
+    BYTE f_paste[1024];                 /* pasted text waiting for room in the VM's buffer */
+    int f_paste_n, f_paste_r;
 };
 static struct dw *D;                    /* the window being handled */
 #define vm (D->f_vm)
@@ -81,6 +101,9 @@ static struct dw *D;                    /* the window being handled */
 #define blink_on (D->f_blink_on)
 #define pend (D->f_pend)
 #define pend_n (D->f_pend_n)
+#define sel (D->f_sel)
+#define paste_n (D->f_paste_n)
+#define paste_r (D->f_paste_r)
 
 static int cw = 8, ch = 16;             /* character cell in pixels */
 static HFONT font;
@@ -262,6 +285,191 @@ static int poll_screen(void)
     return first || (scr[3] & 4) || (old3 & 0x13) != (scr[3] & 0x13);
 }
 
+/* ------------------------------------------------------------ mouse */
+
+static void sel_rect(int *x0, int *y0, int *x1, int *y1)
+{
+    *x0 = D->f_ax < D->f_bx ? D->f_ax : D->f_bx;
+    *x1 = D->f_ax < D->f_bx ? D->f_bx : D->f_ax;
+    *y0 = D->f_ay < D->f_by ? D->f_ay : D->f_by;
+    *y1 = D->f_ay < D->f_by ? D->f_by : D->f_ay;
+    if (*x1 >= cols) *x1 = cols - 1;
+    if (*y1 >= rows) *y1 = rows - 1;
+}
+
+static void cell_at(LPARAM lp, int *x, int *y)
+{
+    int px = (short)LOWORD(lp), py = (short)HIWORD(lp);
+    *x = px < 0 ? 0 : px / cw >= cols ? cols - 1 : px / cw;
+    *y = py < 0 ? 0 : py / ch >= rows ? rows - 1 : py / ch;
+}
+
+/* a DOS program has the mouse (it reset INT 33h), in the window */
+static int vm_has_mouse(void)
+{
+    return vm && vm_mouse && have_screen && (scr[3] & 1) && !(scr[3] & 2) && (scr[11] & 1);
+}
+
+/* the marked block to the clipboard, as text (ANSI) and OEM text */
+static int copy_sel(void)
+{
+    int x0, y0, x1, y1;
+    if (!sel || !have_screen || !(scr[3] & 1))
+        return 0;
+    sel_rect(&x0, &y0, &x1, &y1);
+    DWORD size = (DWORD)((y1 - y0 + 1) * (x1 - x0 + 3) + 1);
+    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE | GMEM_DDESHARE, size), o = GlobalAlloc(GMEM_MOVEABLE | GMEM_DDESHARE, size);
+    char *t = g ? GlobalLock(g) : NULL, *u = o ? GlobalLock(o) : NULL;
+    if (!t || !u) {
+        if (g) GlobalFree(g);
+        if (o) GlobalFree(o);
+        return 0;
+    }
+    int n = 0;
+    for (int y = y0; y <= y1; y++) {
+        int line = n;
+        for (int x = x0; x <= x1; x++) {
+            BYTE c = scr[16 + (y * cols + x) * 2];
+            u[n++] = (char)(c ? c : ' ');
+        }
+        while (n > line && u[n - 1] == ' ')
+            n--;                        /* no trailing blanks */
+        if (y < y1) {
+            u[n++] = '\r';
+            u[n++] = '\n';
+        }
+    }
+    u[n] = 0;
+    if (!OemToCharBuffA(u, t, (DWORD)n + 1))
+        memcpy(t, u, (unsigned)n + 1);
+    GlobalUnlock(g);
+    GlobalUnlock(o);
+    if (!OpenClipboard(main_wnd)) {
+        GlobalFree(g);
+        GlobalFree(o);
+        return 0;
+    }
+    EmptyClipboard();
+    SetClipboardData(CF_TEXT, g);
+    SetClipboardData(CF_OEMTEXT, o);
+    CloseClipboard();
+    return 1;
+}
+
+static void flush_paste(void)
+{
+    if (!vm || !vm_paste || paste_r >= paste_n)
+        return;
+    paste_r += (int)vm_paste(vm, D->f_paste + paste_r, (DWORD)(paste_n - paste_r));
+    if (paste_r >= paste_n)
+        paste_r = paste_n = 0;
+}
+
+/* the clipboard's text into the VM's keyboard buffer: lines end with
+ * Enter (CR), in the OEM code page */
+static void paste_clip(void)
+{
+    if (!vm || !vm_paste || paste_n || !OpenClipboard(main_wnd))
+        return;
+    HGLOBAL g = GetClipboardData(CF_TEXT);
+    const char *p = g ? GlobalLock(g) : NULL;
+    if (p) {
+        char a[sizeof D->f_paste];
+        int n = 0;
+        for (; *p && n < (int)sizeof a; p++)
+            if (*p != '\n')
+                a[n++] = *p;
+        if (!CharToOemBuffA(a, (char *)D->f_paste, (DWORD)n))
+            memcpy(D->f_paste, a, (unsigned)n);
+        paste_n = n;
+        paste_r = 0;
+        GlobalUnlock(g);
+    }
+    CloseClipboard();
+    flush_paste();
+}
+
+static void sel_drop(void)
+{
+    if (sel) {
+        sel = 0;
+        InvalidateRect(main_wnd, NULL, FALSE);
+    }
+}
+
+/* the pointer and buttons for the VM's mouse */
+static void to_vm(LPARAM lp, WPARAM wp, int wheel)
+{
+    int x = (short)LOWORD(lp), y = (short)HIWORD(lp), b = 0;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x >= cols * cw) x = cols * cw - 1;
+    if (y >= rows * ch) y = rows * ch - 1;
+    if (wp & MK_LBUTTON) b |= 1;
+    if (wp & MK_RBUTTON) b |= 2;
+    if (wp & MK_MBUTTON) b |= 4;
+    vm_mouse(vm, x, y, (DWORD)b | (DWORD)(wheel & 0xFF) << 8, (DWORD)(cw | ch << 8));
+    if (b && !D->f_mcap) {
+        SetCapture(main_wnd);
+        D->f_mcap = 1;
+    } else if (!b && D->f_mcap) {
+        D->f_mcap = 0;
+        ReleaseCapture();
+    }
+    D->f_mbtn = b;
+}
+
+/* a mouse message: 1 if handled */
+static int on_mouse(UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_MOUSEWHEEL) {
+        if (vm_has_mouse() && !sel) {
+            POINT pt = { (short)LOWORD(lp), (short)HIWORD(lp) };
+            ScreenToClient(main_wnd, &pt);
+            int notches = -(short)HIWORD(wp) / 120;
+            to_vm(MAKELPARAM(pt.x, pt.y), LOWORD(wp), notches ? notches : (short)HIWORD(wp) > 0 ? -1 : 1);
+        }
+        return 1;
+    }
+    if (vm_has_mouse() && (D->f_mcap || (!sel && !(wp & MK_SHIFT)))) {
+        to_vm(lp, wp, 0);
+        return 1;
+    }
+    int x, y;
+    cell_at(lp, &x, &y);
+    switch (m) {
+    case WM_LBUTTONDOWN:
+        sel = 1;
+        D->f_ax = D->f_bx = x;
+        D->f_ay = D->f_by = y;
+        SetCapture(main_wnd);
+        InvalidateRect(main_wnd, NULL, FALSE);
+        return 1;
+    case WM_MOUSEMOVE:
+        if (sel == 1 && (x != D->f_bx || y != D->f_by)) {
+            D->f_bx = x;
+            D->f_by = y;
+            InvalidateRect(main_wnd, NULL, FALSE);
+        }
+        return 1;
+    case WM_LBUTTONUP:
+        if (sel == 1) {
+            ReleaseCapture();
+            sel = 2;
+        }
+        return 1;
+    case WM_RBUTTONUP:
+        if (sel == 2) {
+            copy_sel();
+            sel_drop();
+        } else if (!sel) {
+            paste_clip();
+        }
+        return 1;
+    }
+    return 1;
+}
+
 static void paint(HDC dc)
 {
     HGDIOBJ of = SelectObject(dc, font);
@@ -301,6 +509,12 @@ static void paint(HDC dc)
             TextOutA(dc, x * cw, y * ch, run, n);
             x += n;
         }
+    }
+    if (sel) {                          /* the marked block */
+        int x0, y0, x1, y1;
+        sel_rect(&x0, &y0, &x1, &y1);
+        RECT r = { x0 * cw, y0 * ch, (x1 + 1) * cw, (y1 + 1) * ch };
+        InvertRect(dc, &r);
     }
     /* the cursor: CRTC registers 0Ah/0Bh (start and end line, bit 5 off) */
     int cx = scr[4], cy = scr[5], cs = scr[6], ce = scr[7];
@@ -362,12 +576,82 @@ static void test_step(void)
         break;
     case 1:
         if (screen_has("dosprompt ok", 1) && !pend_n) {   /* ECHO's output line */
-            step = 2, ticks = 0;
+            step = 10, ticks = 0;
             e9("DOSPRMPT: typed keys run a command\r\n");
+            if (!vm_mouse || !vm_paste)
+                test_fail(11, "W98RW_DosVmMouse, W98RW_DosVmPaste");
+            type_text("moustest /t\r");
+        } else if (ticks > 300) {
+            test_fail(2, "typed command did not run");
+        }
+        break;
+    case 10:                            /* MOUSTEST has the mouse, its cursor shows */
+        if (screen_has("MOUSTEST: READY", 1) && (scr[11] & 3) == 3 && !pend_n) {
+            DWORD cell = (DWORD)(cw | ch << 8);
+            int x = 10 * cw + cw / 2, y = 5 * ch + ch / 2;
+            if (!vm_has_mouse())
+                test_fail(12, "the window does not give the mouse to the program");
+            vm_mouse(vm, x, y, 0, cell);
+            vm_mouse(vm, x, y, 1, cell);
+            vm_mouse(vm, x, y, 0, cell);
+            vm_mouse(vm, x, y, 1u << 8, cell);
+            e9("DOSPRMPT: MOUSTEST has the mouse, clicked at 10, 5\r\n");
+            step = 11, ticks = 0;
+        } else if (ticks > 300) {
+            test_fail(13, "MOUSTEST did not take the mouse");
+        }
+        break;
+    case 11:
+        if (screen_has("MOUSTEST: PASS", 1) && !(scr[11] & 1)) {
+            /* mark "dosprompt ok" with the mouse and copy it (right button) */
+            int y = 0;
+            while (y < rows && !(scr[16 + y * cols * 2] == 'd' && scr[16 + (y * cols + 1) * 2] == 'o'))
+                y++;
+            if (y == rows)
+                test_fail(14, "no line to mark");
+            SendMessageA(main_wnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(1, y * ch + 1));
+            SendMessageA(main_wnd, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(11 * cw + 1, y * ch + ch - 1));
+            SendMessageA(main_wnd, WM_LBUTTONUP, 0, MAKELPARAM(11 * cw + 1, y * ch + ch - 1));
+            SendMessageA(main_wnd, WM_RBUTTONDOWN, MK_RBUTTON, MAKELPARAM(1, 1));
+            SendMessageA(main_wnd, WM_RBUTTONUP, 0, MAKELPARAM(1, 1));
+            int ok = 0;
+            if (OpenClipboard(main_wnd)) {
+                HGLOBAL g = GetClipboardData(CF_TEXT);
+                const char *t = g ? GlobalLock(g) : NULL;
+                ok = t && !lstrcmpA(t, "dosprompt ok");
+                if (t)
+                    GlobalUnlock(g);
+                CloseClipboard();
+            }
+            if (!ok || sel)
+                test_fail(15, "marking with the mouse did not copy \"dosprompt ok\"");
+            e9("DOSPRMPT: marked and copied a line with the mouse\r\n");
+            /* paste a command: the right button with nothing marked */
+            static const char cmd[] = "echo pasted ok\r\n";
+            HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE | GMEM_DDESHARE, sizeof cmd);
+            char *t = g ? GlobalLock(g) : NULL;
+            if (!t || !OpenClipboard(main_wnd))
+                test_fail(16, "clipboard");
+            memcpy(t, cmd, sizeof cmd);
+            GlobalUnlock(g);
+            EmptyClipboard();
+            SetClipboardData(CF_TEXT, g);
+            CloseClipboard();
+            SendMessageA(main_wnd, WM_RBUTTONDOWN, MK_RBUTTON, MAKELPARAM(1, 1));
+            SendMessageA(main_wnd, WM_RBUTTONUP, 0, MAKELPARAM(1, 1));
+            step = 12, ticks = 0;
+        } else if (ticks > 300) {
+            test_fail(17, "MOUSTEST did not pass, or kept the mouse after it ended");
+        }
+        break;
+    case 12:
+        if (screen_has("pasted ok", 1) && !paste_n) {
+            e9("DOSPRMPT: pasted a command\r\n");
+            step = 2, ticks = 0;
             if (!vm_request_full(vm))
                 test_fail(3, "W98RW_DosVmRequestFullScreen");
         } else if (ticks > 300) {
-            test_fail(2, "typed command did not run");
+            test_fail(18, "the pasted command did not run");
         }
         break;
     case 2:                             /* USER32 puts it full screen */
@@ -410,6 +694,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_TIMER:
         if (wp == TIMER_POLL) {
             flush_keys();
+            flush_paste();
             if (poll_screen())
                 InvalidateRect(h, NULL, FALSE);
             if (!vm) {
@@ -450,7 +735,25 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             break;                      /* the system menu */
         send_key((UINT)wp, lp);
         return 0;
+    case WM_MOUSEMOVE:
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONUP:
+    case WM_RBUTTONDOWN:
+    case WM_RBUTTONUP:
+    case WM_MBUTTONDOWN:
+    case WM_MBUTTONUP:
+    case WM_MOUSEWHEEL:
+        on_mouse(m, wp, lp);
+        return 0;
     case WM_KEYDOWN:
+        if (sel && (wp == VK_RETURN || wp == VK_ESCAPE)) {
+            if (wp == VK_RETURN && sel == 2)
+                copy_sel();             /* Enter copies the block, as in Windows 98 */
+            sel_drop();
+            return 0;
+        }
+        if (sel && wp != VK_SHIFT)
+            sel_drop();
         if (wp == VK_RETURN && (lp >> 29 & 1)) {
             if (vm)
                 vm_request_full(vm);
@@ -519,6 +822,8 @@ static int setup(void)
     vm_request_full = (req_t)GetProcAddress(k32, "W98RW_DosVmRequestFullScreen");
     if (!vm_create || !vm_screen || !vm_keys || !vm_full || !vm_request_full)
         return 0;
+    vm_mouse = (mouse_t)GetProcAddress(k32, "W98RW_DosVmMouse");
+    vm_paste = (paste_t)GetProcAddress(k32, "W98RW_DosVmPaste");
 
     font = GetStockObject(OEM_FIXED_FONT);
     HDC dc = GetDC(NULL);

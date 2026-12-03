@@ -16,7 +16,11 @@
  *
  * Keyboard input comes from the BIOS (INT 16h): each key gives WM_KEYDOWN
  * and WM_KEYUP, TranslateMessage adds WM_CHAR. The mouse comes from a DOS
- * mouse driver (INT 33h) when one is loaded; USER32 draws the cursor.
+ * mouse driver (INT 33h) when one is loaded, else from the kernel's own
+ * PS/2 mouse driver (vendor API 411h-413h, kernel/input.c), as Windows 98
+ * has its own; USER32 draws the cursor. While a DOS VM has the whole
+ * screen, the mouse is that VM's (the kernel feeds it) and makes no
+ * messages here.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "user.h"
@@ -31,6 +35,9 @@ static DWORD last_time;
 static POINT last_pos;
 int mouse_x, mouse_y, mouse_ok, cursor_count;
 static int mouse_inited, mouse_btn;
+static int mouse_kernel;             /* the kernel's PS/2 driver, not INT 33h */
+static u32 mouse_seq;                 /* its next event wanted (vendor API 411h) */
+static int dos_screen;                /* a DOS VM has the whole screen */
 static u8 keystate[256];
 static u8 char_of[256];             /* scan code -> character, for TranslateMessage */
 static HWND shell_hook;
@@ -517,7 +524,9 @@ static void alt_tab(int back)
 static struct { u32 off; u16 sel; } __attribute__((packed)) kv;
 static int kv_state;                /* 0 not looked, 1 have it, -1 none */
 
-static int kernel_keys(u8 keys[32])
+/* a call of the kernel's vendor API (INT 2Fh AX=168Ah "W98RW"): EAX, or
+ * ~0 without it */
+static u32 kvcall(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, void *esi)
 {
     if (!kv_state) {
         u32 eax = 0x168A, edi = 0;
@@ -534,13 +543,22 @@ static int kernel_keys(u8 keys[32])
         kv.off = edi;
     }
     if (kv_state < 0)
-        return 0;
-    u8 buf[52];
-    u32 a = 0x412, b = 0, c = 0, d = 0, s = (u32)buf;
+        return ~0u;
+    u32 a = fn, b = ebx ? *ebx : 0, c = ecx ? *ecx : 0, d = edx ? *edx : 0, s = (u32)esi;
     __asm__ volatile("lcall *%[ep]" : "+a"(a), "+b"(b), "+c"(c), "+d"(d), "+S"(s)
                      : [ep] "m"(kv) : "memory", "cc", "edi");
-    if (a) {
-        kv_state = -1;
+    if (ebx) *ebx = b;
+    if (ecx) *ecx = c;
+    if (edx) *edx = d;
+    return a;
+}
+
+static int kernel_keys(u8 keys[32])
+{
+    static int broken;
+    u8 buf[52];
+    if (broken || kvcall(0x412, NULL, NULL, NULL, buf)) {
+        broken = 1;
         return 0;
     }
     memcpy(keys, buf, 32);
@@ -750,6 +768,8 @@ EXPORT void WINAPI keybd_event(BYTE vk, BYTE scan, DWORD f, ULONG_PTR x)
 
 /* ----------------------------------------------------------------- mouse */
 
+static u32 kvcall(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, void *esi);
+
 static void mouse_init(void)
 {
     if (mouse_inited)
@@ -762,8 +782,15 @@ static void mouse_init(void)
     mouse_ok = (r.eax & 0xFFFF) == 0xFFFF;
     mouse_x = scr_w / 2;
     mouse_y = scr_h / 2;
-    if (!mouse_ok)
+    if (!mouse_ok) {
+        /* no DOS driver: the kernel's, from its next event on */
+        u32 on = 1, b = 0, c = 0;
+        if (kvcall(0x413, &on, NULL, NULL, NULL) == 0 && kvcall(0x410, &b, &c, NULL, NULL) == 0) {
+            mouse_ok = mouse_kernel = 1;
+            mouse_seq = c;
+        }
         return;
+    }
     memset(&r, 0, sizeof r); r.eax = 7; r.ecx = 0; r.edx = (u32)(scr_w - 1); bios(0x33, &r);
     memset(&r, 0, sizeof r); r.eax = 8; r.ecx = 0; r.edx = (u32)(scr_h - 1); bios(0x33, &r);
     memset(&r, 0, sizeof r); r.eax = 4; r.ecx = (u32)mouse_x; r.edx = (u32)mouse_y; bios(0x33, &r);
@@ -772,7 +799,7 @@ static void mouse_init(void)
 /* after a DOS program ran: it may have reset the driver's ranges */
 void mouse_restore(void)
 {
-    if (!mouse_inited || !mouse_ok)
+    if (!mouse_inited || !mouse_ok || mouse_kernel)
         return;
     struct rm r = { 0 };
     r.eax = 7; r.ecx = 0; r.edx = (u32)(scr_w - 1); bios(0x33, &r);
@@ -903,8 +930,8 @@ void input_process_end(DWORD pid)
 EXPORT BOOL WINAPI W98RW_MouseRaw(LONG *sum, DWORD *buttons)
 {
     mouse_init();
-    if (!mouse_ok)
-        return FALSE;
+    if (!mouse_ok || mouse_kernel)
+        return FALSE;               /* DINPUT reads the kernel's queue itself */
     struct rm r = { 0 };
     r.eax = 0x0B;
     bios(0x33, &r);
@@ -920,24 +947,95 @@ EXPORT BOOL WINAPI W98RW_MouseRaw(LONG *sum, DWORD *buttons)
     return TRUE;
 }
 
-static void mouse_poll(void)
+static void mouse_moved(int x, int y, int b)
 {
-    mouse_init();
-    if (!mouse_ok || excl_pid[1])
-        return;
-    int x, y, b = mouse_read(&x, &y);
     if (clip_on) {
         x = imax(clip_cur.left, imin(x, clip_cur.right - 1));
         y = imax(clip_cur.top, imin(y, clip_cur.bottom - 1));
     }
+    x = imax(0, imin(x, scr_w - 1));
+    y = imax(0, imin(y, scr_h - 1));
     if (x != mouse_x || y != mouse_y) {
         mouse_x = x; mouse_y = y;
         mouse_event_at(x, y, -1, b);
     }
+}
+
+static void mouse_buttons(int b)
+{
     for (int i = 0; i < 3; i++)
         if ((b ^ mouse_btn) & (1 << i))
-            mouse_event_at(x, y, i * 2 + !(b & (1 << i)), b);
+            mouse_event_at(mouse_x, mouse_y, i * 2 + !(b & (1 << i)), b);
     mouse_btn = b;
+}
+
+/* the kernel's movement in counts to pixels: Windows 98's default
+ * acceleration (SPI_GETMOUSE 6, 10, 1): past 6 counts at once, twice */
+static int accel(int d, int big)
+{
+    return big ? d * 2 : d;
+}
+
+struct kmev { u32 seq, ms; u8 type, code; short dx, dy, dz; };
+
+/* the kernel's events since the last look, in order: moves, buttons and
+ * the wheel (WM_MOUSEWHEEL to the window with the focus) */
+static void mouse_poll_kernel(void)
+{
+    struct kmev e[32];
+    for (int round = 0; round < 8; round++) {
+        u32 from = mouse_seq, n = 32, lost = 0;
+        if (kvcall(0x411, &from, &n, &lost, e))
+            return;
+        mouse_seq = from;
+        int x = mouse_x, y = mouse_y, moved = 0;
+        for (u32 i = 0; i < n; i++) {
+            if (e[i].type != 3)
+                continue;
+            if (dos_screen || excl_pid[1]) {
+                mouse_btn = e[i].code & 7;
+                continue;           /* not ours now */
+            }
+            int big = iabs(e[i].dx) > 6 || iabs(e[i].dy) > 6;
+            x += accel(e[i].dx, big);
+            y += accel(e[i].dy, big);
+            moved = 1;
+            int b = e[i].code & 7;
+            if (b != mouse_btn) {
+                mouse_moved(x, y, mouse_btn);
+                x = mouse_x; y = mouse_y; moved = 0;
+                mouse_buttons(b);
+            }
+            if (e[i].dz) {
+                mouse_moved(x, y, mouse_btn);
+                x = mouse_x; y = mouse_y; moved = 0;
+                struct wnd *t = key_target();
+                if (t)
+                    post(t->h, WM_MOUSEWHEEL, MAKEWPARAM(mk_flags(mouse_btn), (WORD)(short)e[i].dz),
+                         MAKELPARAM(mouse_x, mouse_y));
+            }
+        }
+        if (moved)
+            mouse_moved(x, y, mouse_btn);
+        if (n < 32)
+            return;
+    }
+}
+
+static void mouse_poll(void)
+{
+    mouse_init();
+    if (!mouse_ok)
+        return;
+    if (mouse_kernel) {
+        mouse_poll_kernel();
+        return;
+    }
+    if (excl_pid[1] || dos_screen)
+        return;
+    int x, y, b = mouse_read(&x, &y);
+    mouse_moved(x, y, b);
+    mouse_buttons(b);
 }
 
 void input_poll(void)
@@ -957,7 +1055,7 @@ EXPORT BOOL WINAPI SetCursorPos(int x, int y)
 {
     mouse_init();
     mouse_x = x; mouse_y = y;
-    if (mouse_ok) {
+    if (mouse_ok && !mouse_kernel) {
         struct rm r = { 0 };
         r.eax = 4; r.ecx = (u32)x; r.edx = (u32)y;
         bios(0x33, &r);
@@ -1028,10 +1126,15 @@ static void display_poll(void)
         struct rm r = { 0 };
         r.eax = 0x0003;
         bios(0x10, &r);
-        full(vm, TRUE);
+        if (full(vm, TRUE))
+            dos_screen = 1;
     }
-    if (e & 1)                          /* the screen is ours again */
+    if (e & 8)                          /* a VM went full screen: the mouse is its */
+        dos_screen = 1;
+    if (e & 1) {                        /* the screen is ours again */
+        dos_screen = 0;
         W98RW_UserScreenRestored();
+    }
 }
 
 /* other processes run here (our KERNEL32's W98RW_Yield), or the CPU rests */

@@ -41,7 +41,8 @@ EXPORT DWORD WINAPI W98RW_DisplayEvents(LPDWORD vm, LPDWORD focus)
 
 /* A DOS VM's text screen: a 16-byte header (mode, columns, rows, flags 1
  * text 2 full screen 4 changed 8 in a window 10h waits for full screen,
- * cursor column/row, cursor start/end line, start offset, VM id) and the
+ * cursor column/row, cursor start/end line, start offset, VM id, mouse
+ * flags: 1 a program uses INT 33h, 2 its cursor is shown) and the
  * character/attribute pairs. Bytes stored, 0 if there is no such VM. */
 EXPORT DWORD WINAPI W98RW_DosVmScreen(DWORD vm, LPVOID buf, DWORD size)
 {
@@ -56,6 +57,25 @@ EXPORT DWORD WINAPI W98RW_DosVmKeys(DWORD vm, const BYTE *codes, DWORD n)
 {
     u32 cx;
     if (d9(0xD907, vm, n, 0, (u32)codes, NULL, NULL, NULL, &cx))
+        return 0;
+    return cx;
+}
+
+/* The mouse over a DOS window: the pointer at x, y in the window's client
+ * area (pixels), cell = the character cell's width | height << 8, buttons
+ * (bit 0 left, 1 right, 2 middle) | wheel notches << 8 (signed, toward the
+ * user positive). The VM's INT 33h (kernel/vmouse.c) sees it. */
+EXPORT BOOL WINAPI W98RW_DosVmMouse(DWORD vm, int x, int y, DWORD buttons, DWORD cell)
+{
+    return !d9(0xD90B, vm, (u32)x, (u32)y, buttons, (void *)cell, NULL, NULL, NULL);
+}
+
+/* Characters (OEM code page) into a DOS VM's keyboard buffer, as typed;
+ * how many it took (the BIOS buffer holds 15). */
+EXPORT DWORD WINAPI W98RW_DosVmPaste(DWORD vm, const BYTE *text, DWORD n)
+{
+    u32 cx;
+    if (d9(0xD90C, vm, n, 0, (u32)text, NULL, NULL, NULL, &cx))
         return 0;
     return cx;
 }

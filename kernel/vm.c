@@ -284,8 +284,11 @@ void vm_deliver_pending(struct regs *r)
     struct vm *v = vm_cur;
     if (!(r->eflags & EFL_IF))
         return;
-    if (!held && !v->virr && !v->tick_pending && !v->kbd_pending)
+    if (!held && !v->virr && !v->tick_pending && !v->kbd_pending) {
+        if (v->ms.ev)
+            vmouse_deliver(r);      /* the DOS mouse's event handler */
         return;                     /* the common case: nothing requested */
+    }
     if (held) {                     /* already in service at the real PIC */
         u32 irq = most_urgent(held);
         held &= (u16)~(1u << irq);
@@ -437,7 +440,7 @@ static int eligible(struct vm *v)
 /* The focused VM (or a DOS window) has keys waiting: it should run soon. */
 static int urgent(struct vm *w)
 {
-    return (w == vm_focus || w->dosbox) && (w->kq_n || w->kbd_pending);
+    return (w == vm_focus || w->dosbox) && (w->kq_n || w->kbd_pending || w->ms.ev);
 }
 
 static struct vm *pick_next(void)
@@ -1123,6 +1126,8 @@ static void vm_fork(struct regs *r)
     c->dosbox = owner && p == owner;    /* the GUI's VMs start in windows */
     if (c->dosbox && !text_mode(c))
         text_reset(c);
+    if (c->dosbox)
+        vmouse_vm_created(c);           /* its INT 33h is the kernel's */
     c->state = VM_READY;
     c->regs = *r;
     v86_iret(&c->regs);
@@ -1200,6 +1205,29 @@ static void vm_exit(struct regs *r)
 
 /* ------------------------------------------------- DOS windows (API) */
 
+u8 *vm_inst(struct vm *v, uptr a) { return inst_ptr(v, a); }
+
+u16 vm_psp(void) { return sda_lin ? peek16(sda_lin + 0x10) : 0; }
+
+struct vm *vm_display_owner(void) { return owner; }
+
+u8 *vm_text(struct vm *v, u32 off)
+{
+    off &= 0x7FFF;
+    if (v == vm_cur)
+        return low(0xB8000 + off);
+    if (v == vm_focus)
+        return P2V(0xB8000 + off);
+    return (u8 *)P2V(v->shadow[off >> 12]) + (off & 0xFFF);
+}
+
+void vm_text_dirty(struct vm *v, u32 off)
+{
+    u32 *pt = P2V(v->pt);
+    pt[(0xB8000 >> 12) + ((off & 0x7FFF) >> 12)] |= 0x40;
+}
+
+
 static struct vm *vm_by_id(u32 id)
 {
     return id >= 1 && id <= MAX_VMS && alive(&vms[id - 1]) ? &vms[id - 1] : NULL;
@@ -1212,7 +1240,8 @@ static int user_range(uptr a, u32 n)
 
 /* AL=06h: a VM's text screen as the GUI draws it. A 16-byte header (mode,
  * columns, rows, flags, cursor column and row, cursor start and end line
- * as in CRTC registers 0Ah/0Bh, start offset in bytes, VM id) and then the
+ * as in CRTC registers 0Ah/0Bh, start offset in bytes, VM id, mouse
+ * flags) and then the
  * character/attribute pairs. Changes are seen through the dirty bits of
  * the VM's video pages, so an idle window costs nothing to watch. */
 static u32 api_screen(struct vm *t, u8 *dst, u32 size)
@@ -1253,7 +1282,7 @@ static u32 api_screen(struct vm *t, u8 *dst, u32 size)
         mm_set_vm_pt(vm_cur->pt);   /* drop TLB entries with the dirty bit */
     seen[0] = mode; seen[1] = (u8)cols; seen[2] = (u8)rows; seen[3] = 1;
     memcpy(seen + 4, c + 0x0A, 6);
-    seen[10] = t == vm_focus; seen[11] = t->wants_full;
+    seen[10] = t == vm_focus; seen[11] = (u8)(t->wants_full | vmouse_flags(t) << 1);
     for (u32 i = 0; i < sizeof seen; i++)
         if (seen[i] != t->scr_seen[i]) {
             memcpy(t->scr_seen, seen, sizeof seen);
@@ -1274,6 +1303,7 @@ static u32 api_screen(struct vm *t, u8 *dst, u32 size)
     h[8] = (u8)start;
     h[9] = (u8)(start >> 8);
     h[10] = (u8)t->id;
+    h[11] = vmouse_flags(t);
     u32 n = size < 16 ? size : 16;
     memcpy(dst, h, n);
     if (!(h[3] & 1))
@@ -1291,6 +1321,51 @@ static u32 api_screen(struct vm *t, u8 *dst, u32 size)
         o += k;
     }
     return n;
+}
+
+/* AL=0Ch: characters (OEM code page) into the BIOS keyboard buffer of VM
+ * t, as typed keys; how many fit. The scan code goes with the characters
+ * of the US layout, 0 with the others (programs read AL). */
+static u32 paste(struct vm *t, const u8 *c, u32 n)
+{
+    static const char row[4][14] = { "1234567890-=", "qwertyuiop[]", "asdfghjkl;'`", "zxcvbnm,./" };
+    static const u8 row_scan[4] = { 0x02, 0x10, 0x1E, 0x2C };
+    static const char shifted[] = "!@#$%^&*()_+QWERTYUIOP{}ASDFGHJKL:\"~ZXCVBNM<>?";
+    static const char plain[] = "1234567890-=qwertyuiop[]asdfghjkl;'`zxcvbnm,./";
+    u16 start = *(u16 *)inst_ptr(t, 0x480), end = *(u16 *)inst_ptr(t, 0x482);
+    if (start < 0x1E || end > 0x3E || end < start + 4)
+        start = 0x1E, end = 0x3E;   /* outside the instance data: the usual buffer */
+    u16 *head = (u16 *)inst_ptr(t, 0x41A), *tail = (u16 *)inst_ptr(t, 0x41C);
+    u32 k = 0;
+    for (; k < n; k++) {
+        u16 nt = (u16)(*tail + 2);
+        if (nt >= end)
+            nt = start;
+        if (nt == *head || *tail < start || *tail >= end)
+            break;
+        u8 ch = c[k], sc = 0;
+        if (ch == '\r') sc = 0x1C;
+        else if (ch == '\t') sc = 0x0F;
+        else if (ch == ' ') sc = 0x39;
+        else if (ch == 8) sc = 0x0E;
+        else if (ch == 27) sc = 0x01;
+        else if (ch >= 0x21 && ch < 0x7F) {
+            u8 low_ch = ch;
+            for (u32 i = 0; shifted[i]; i++)
+                if ((u8)shifted[i] == ch)
+                    low_ch = (u8)plain[i];
+            for (u32 r = 0; r < 4 && !sc; r++)
+                for (u32 i = 0; row[r][i]; i++)
+                    if ((u8)row[r][i] == low_ch) {
+                        sc = (u8)(row_scan[r] + i);
+                        break;
+                    }
+            if (low_ch == '\\') sc = 0x2B;
+        }
+        *(u16 *)inst_ptr(t, 0x400 + *tail) = (u16)(ch | sc << 8);
+        *tail = nt;
+    }
+    return k;
 }
 
 static void drop_owner(void)
@@ -1401,6 +1476,23 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
             lfb_fence(1);
         kprintf("vm: VM %u is the display owner%s\n", owner->id, lfb_pages ? ", frame buffer fenced while away" : "");
         return 0;
+    case 0x0B:                      /* the mouse in a DOS window */
+        if (!t || !t->dosbox || t == owner)
+            return 6;
+        if (t != vm_focus)
+            vmouse_abs(t, (s16)r->ecx, (s16)r->edx, r->edi & 0xFFFF, (u8)(r->esi & 7), (s8)(r->esi >> 8));
+        return 0;
+    case 0x0C: {                    /* characters for a VM's keyboard buffer (paste) */
+        uptr a = ds_base + si;
+        u32 k = 0;
+        if (!t || t == owner)
+            return 6;
+        if (!user_range(a, cx))
+            return 7;
+        k = paste(t, (const u8 *)a, cx);  /* the VM sees them at its next INT 16h */
+        if (pm) r->ecx = k; else SET16(r->ecx, k);
+        return 0;
+    }
     case 0x0A: {
         if (owner != vm_cur)
             return 8;
@@ -1464,6 +1556,15 @@ int vm_int10(struct regs *r)
  *   AL=0A owner only: AX=events (1 the screen is yours again: set your
  *         mode and repaint, 2 VM BX wants full screen, 4 a DOS window's VM
  *         ended, 8 a VM went full screen), CX=focused VM
+ *   AL=0B BX=VM in a window, CX, DX = the mouse pointer in the window
+ *         (pixels, signed), SI = buttons (bit 0 left, 1 right, 2 middle) |
+ *         wheel notches << 8 (signed, toward the user positive), DI = the
+ *         character cell's width | height << 8: its INT 33h (vmouse.c)
+ *         gets the position and the buttons
+ *   AL=0C BX=VM, DS:SI=characters (OEM code page), CX=count: into the
+ *         VM's BIOS keyboard buffer (paste), CX=characters taken
+ * The screen header's byte 11 (AL=06h) is the VM's mouse: 1 a program
+ * reset INT 33h, 2 its cursor is shown.
  * Errors: CF=1, AX=1 no free VM or unknown function, 3 called inside
  * DOS, 4 DOS not supported, 5 not enough memory, 6 no such VM, 7 bad
  * buffer, 8 not possible now, 9 not from protected mode. INT 2Fh AX=1680h
@@ -1561,6 +1662,7 @@ void vm_init(void)
         v86_port_hook_off(p, vga_in, vga_out);
     kbd_traps(0);
     vga_traps(0);
+    vmouse_init();
     kprintf("vm: VM 1 ready, %u bytes of instance data, FPU %s\n",
             inst_len, fpu_present ? "yes" : "no");
 }

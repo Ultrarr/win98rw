@@ -196,12 +196,17 @@ Done:
   the Windows 98 device installer does.
 - `REGEDIT.EXE` (#23, #34): the window as in Windows 98, .REG import and
   export, a text mode, the Windows 98 command line.
-- `DOSPRMPT.EXE` (#32): the MS-DOS window, Alt+Enter for full screen.
+- `DOSPRMPT.EXE` (#32): the MS-DOS window, Alt+Enter for full screen; the
+  mouse (INT 33h from the kernel), marking, copying and pasting text
+  ([MOUSE.md](MOUSE.md)).
+- The desktop's mouse without a DOS driver: USER32 reads the kernel's PS/2
+  driver ([MOUSE.md](MOUSE.md)).
 
 Left:
 
-- [ ] DOS window: mouse, copy and paste, emulation of INT 10h output for
-  BIOSes with their own mode state
+- [ ] DOS window: emulation of INT 10h output for BIOSes with their own
+  mode state; a graphics cursor drawn by the mouse driver for full-screen
+  graphics programs; serial mice
 - [ ] Program icons from EXE resources; the notification area
   (SHELL32 accepts `Shell_NotifyIcon`, the taskbar shows nothing yet)
 - [ ] REGEDIT: context menus, search by first letters

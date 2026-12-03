@@ -18,6 +18,8 @@ STEPS = {
     # 10 right and 20 down, 5 left, the left button, one wheel notch away
     'mouse': [('mouse_move 10 20', 0.3), ('mouse_move -5 0', 0.3), ('mouse_button 1', 0.3),
               ('mouse_button 0', 0.3), ('mouse_move 0 0 1', 0.3)],
+    # USER32's cursor: 10 right and 20 down, then 5 left
+    'cursor': [('mouse_move 10 20', 0.3), ('mouse_move -5 0', 0.3)],
 }
 
 
