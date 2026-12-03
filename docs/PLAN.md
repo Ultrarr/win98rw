@@ -157,8 +157,9 @@ Done:
   #98, #101, #103, #114).
 - What programs of the period import on top: COMCTL32, COMDLG32, SHELL32,
   OLE32, OLEAUT32, VERSION, CFGMGR32, SETUPAPI, WSOCK32 (no network),
-  WINSPOOL (no printers) (#65, #77, #125). `APPTEST` checks them in CI
-  without third-party files.
+  WINSPOOL (no printers) (#65, #77, #125), and the WebBrowser control
+  as a stub with an empty page (SHDOCVW, for Winamp's Minibrowser).
+  `APPTEST` checks them in CI without third-party files.
 - Programs that run: Winamp 2.9x (MP3, skins, preferences), IrfanView
   4.44 (BMP, JPEG), 3DMark99 Max and 3DMark2000 on the software
   rasterizer, PCMark2002's CPU and memory tests.

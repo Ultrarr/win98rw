@@ -1,0 +1,5 @@
+; SHDOCVW.DLL: the WebBrowser control as a stub (w32/shdocvw/shdocvw.c)
+LIBRARY SHDOCVW.DLL
+EXPORTS
+DllCanUnloadNow PRIVATE
+DllGetClassObject PRIVATE

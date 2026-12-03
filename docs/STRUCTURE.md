@@ -61,6 +61,7 @@ how everything is built and tested. What is done and what is left:
 | 6F000000 | D3D8.DLL (in process memory, a copy for each process) |
 | 6F800000 | D3D9.DLL (in process memory, a copy for each process) |
 | 70000000, 70200000, 70400000, 70600000, 70800000, 70A00000, 70C00000 | MSVFW32.DLL, AVIFIL32.DLL, MSACM32.DLL, MCIAVI32.DLL, QUARTZ.DLL, MPGFILE.DLL, AMSTREAM.DLL (in process memory, a copy for each process) |
+| 70E00000 | SHDOCVW.DLL (in process memory, a copy for each process) |
 | 71000000, 71200000, 71400000, 71600000 | DMUSIC.DLL, DMSYNTH.DLL, DMIME.DLL, DMLOADER.DLL (in process memory, a copy for each process; 71800000–71E00000 kept for the other DirectMusic DLLs) |
 | 78000000 | MSVCRT.DLL (in process memory) |
 | B8000000–BFFFFFFF | shared area of the system DLLs, one copy for all processes; shared heap and shared memory blocks from B8000000, the DLLs at the top |
@@ -170,6 +171,7 @@ is no longer shared.
 | `ksuser/` | `KSUSER.DLL` | `KsCreatePin`, `KsCreateAllocator`, `KsCreateClock`, `KsCreateTopologyNode`: kernel streaming objects on a WDM filter's handle |
 | `wsock32/` | `WSOCK32.DLL` | WinSock 1.1 without a network (ordinals in `wsock32.def`) |
 | `winspool/` | `WINSPOOL.DRV` | the spooler without printers |
+| `shdocvw/` | `SHDOCVW.DLL`, `SHDOCVW.INF` | the WebBrowser control (`Shell.Explorer`) as a stub: it embeds in place in a container's window, shows an empty white page, takes Navigate and reports the page complete (`NavigateComplete2`, `DocumentComplete`); there is no HTML engine and no network. `SHDOCVW.INF` registers the classes and ProgIDs, installed by `DRVINST /S DefaultInstall` |
 | `regedit/` | `REGEDIT.EXE` | `regwin.c` window; `regtext.c` .REG; `regedit.c` command line and text mode |
 | `lib/` | (linked into each system DLL) | `mini.c` small shared functions (memory, strings, rectangle lists); `w98disp.h` the display interface between GDI32 and DDRAW; `w98d3d.h` the Direct3D driver interface between DDRAW and D3DIM; `dxver.rc` the version resource of the DirectX DLLs |
 
@@ -264,7 +266,7 @@ line. Its runs are in groups (`TEST_GROUPS=`, all by default):
 | `CONTROL /T` | `tools/control/` | the control panel (each page, the joystick type saved and put back) |
 | `SHELL /T` | `shell/` | taskbar buttons, Ctrl+Esc, the Start menu, starting DOS and Win32 programs |
 | `REGTEST` | `tests/regtest.c`, `tests/registry/REGTEST.REG` | the registry from Win32, REGEDIT import and export, the limits of names and values, the write to `SYSTEM.DAT` after a change |
-| `APPTEST` | `tests/apptest.c`, `apptest.rc` | what Winamp and IrfanView need: file mappings, profile structures, 16-bit file calls, polygon regions, RLE DIBs, hooks, dialog fonts, the common controls and a property sheet that runs itself, COMDLG32, SHELL32, OLE32, VERSION, WSOCK32, WINSPOOL, MSVCRT C++ exports, WM_NCCALCSIZE, class menus, owned window order, GetDIBColorTable, text measured in a proportional face, SendMessage between threads |
+| `APPTEST` | `tests/apptest.c`, `apptest.rc` | what Winamp and IrfanView need: file mappings, profile structures, 16-bit file calls, polygon regions, RLE DIBs, hooks, dialog fonts, the common controls and a property sheet that runs itself, COMDLG32, SHELL32, OLE32, VERSION, WSOCK32, WINSPOOL, MSVCRT C++ exports, WM_NCCALCSIZE, class menus, owned window order, GetDIBColorTable, text measured in a proportional face, SendMessage between threads, the WebBrowser control embedded in place as Winamp's Minibrowser does |
 | `C:\COM\COMTEST` + `COMTDLL.DLL` | `tests/comtest.c`, `tests/comtdll.c` (on `hd.img`, with `DSETUP.DLL` and the DirectPlay DLLs) | COM activation: a server that registers itself, loaded once and unloaded when unused, errors for classes without a server, ProgIDs, TreatAs, CoCreateInstanceEx, class objects of the program, a second thread; the DirectX version (registry, DSETUP, version resources) and DirectDraw, DirectSound, DirectPlay, DirectPlay 8 by CLSID |
 | `REGEDIT /T` | `w32/regedit/` | the REGEDIT window |
 | `W16TEST` + `W16TEST.DRV` + `W16THAL.DLL` | `tests/w16test.c`, `tests/w16drv.asm`, `tests/w16thal.c` | Win16 host: loading NE, 32↔16 calls, KERNEL imports, DIBENG drawing, the DirectDraw escapes and a HAL DLL |
