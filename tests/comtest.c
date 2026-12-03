@@ -545,7 +545,11 @@ static void storage(void)
     CHECK(27, streams == 2 && storages == 1, "elements listed", streams * 10 + storages);
     IStorage_Release(stg);
     CHECK(27, DeleteFileA("C:\\COMSTG.TMP"), "the file is closed", GetLastError());
-    hr = StgIsStorageFile(L"C:\\COM\\COMTEST.EXE");
+    char selfa[MAX_PATH];
+    WCHAR self[MAX_PATH];
+    GetModuleFileNameA(NULL, selfa, MAX_PATH);
+    MultiByteToWideChar(CP_ACP, 0, selfa, -1, self, MAX_PATH);
+    hr = StgIsStorageFile(self);
     CHECK(27, hr == S_FALSE, "StgIsStorageFile on another file", hr);
 
     /* a stream in memory */
