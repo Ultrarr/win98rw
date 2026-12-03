@@ -20,7 +20,7 @@
 
 typedef uint8_t u8;
 typedef uint16_t u16;
-typedef uint32_t u32;
+typedef unsigned int u32;
 
 const struct ntk_kapi *k;
 uint32_t ntkern_result;
