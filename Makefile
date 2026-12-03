@@ -140,7 +140,7 @@ DDKINC := $(shell printf '\043include <ntdef.h>\n' | $(MINGW) -E -x c - 2>/dev/n
 NTKFLAGS := -Os $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-attributes -Wno-multichar \
 	-ffreestanding -fno-builtin-printf -fno-tree-loop-distribute-patterns -fno-stack-protector \
 	-fno-asynchronous-unwind-tables -D_CRTIMP= -I$(DDKINC)
-NTKSRC := $(addprefix ntkern/ntoskrnl/,ke.c ob.c mm.c reg.c io.c rtl.c printf.c init.c hal.c wine/iomgr.c)
+NTKSRC := $(addprefix ntkern/ntoskrnl/,ke.c ob.c mm.c reg.c io.c rtl.c printf.c se.c init.c hal.c wine/iomgr.c)
 NTKOBJ := $(patsubst ntkern/ntoskrnl/%.c,$(B)/ntoskrnl/%.o,$(NTKSRC))
 $(B)/ntoskrnl/%.o: ntkern/ntoskrnl/%.c ntkern/ntoskrnl/ntk.h kernel/ntkapi.h ntkern/vxd/ntkern.h ntkern/ntoskrnl/wine/wine/debug.h
 	@mkdir -p $(dir $@)

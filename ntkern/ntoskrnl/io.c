@@ -1518,16 +1518,26 @@ static void release_file(void *o)
     us_free(&f->FileName);
     if (f->DeviceObject)
         ObfDereferenceObject(f->DeviceObject);
+    if (f->RelatedFileObject)
+        ObfDereferenceObject(f->RelatedFileObject);
 }
 
-/* opens dev (the named device; requests go to the top of its stack) */
-static NTSTATUS open_file(DEVICE_OBJECT *dev, const UNICODE_STRING *rest, KPROCESSOR_MODE mode, FILE_OBJECT **out)
+/* opens dev (the named device; requests go to the top of its stack), or,
+ * with a related file, a name relative to it on its device (how kernel
+ * streaming creates pins on a filter: the name holds binary data) */
+static NTSTATUS open_file(DEVICE_OBJECT *dev, const UNICODE_STRING *rest, KPROCESSOR_MODE mode, FILE_OBJECT *related,
+                          FILE_OBJECT **out)
 {
     FILE_OBJECT *f = ob_create(OBT_FILE, sizeof *f, release_file);
     if (!f)
         return STATUS_INSUFFICIENT_RESOURCES;
     f->Type = 5;                        /* IO_TYPE_FILE */
     f->Size = sizeof *f;
+    if (related) {
+        dev = related->DeviceObject;
+        f->RelatedFileObject = related;
+        ObfReferenceObject(related);
+    }
     f->DeviceObject = dev;
     ObfReferenceObject(dev);
     KeInitializeEvent(&f->Lock, SynchronizationEvent, FALSE);
@@ -1563,9 +1573,7 @@ static NTSTATUS open_file(DEVICE_OBJECT *dev, const UNICODE_STRING *rest, KPROCE
     NTSTATUS s = io_sync_irp(top, irp);
     IoFreeIrp(irp);
     if (!NT_SUCCESS(s)) {
-        f->DeviceObject = NULL;
-        ObfDereferenceObject(dev);
-        ObfDereferenceObject(f);
+        ObfDereferenceObject(f);        /* release_file lets go of the device and the related file */
         return s;
     }
     *out = f;
@@ -1605,7 +1613,7 @@ NTSTATUS NTAPI IoGetDeviceObjectPointer(PUNICODE_STRING name, ACCESS_MASK a, PFI
         return STATUS_OBJECT_NAME_NOT_FOUND;
     }
     FILE_OBJECT *f;
-    s = open_file(d, &rest, KernelMode, &f);
+    s = open_file(d, &rest, KernelMode, NULL, &f);
     us_free(&n);
     ObfDereferenceObject(d);
     if (!NT_SUCCESS(s))
@@ -1625,6 +1633,77 @@ NTSTATUS NTAPI IoAttachDevice(PDEVICE_OBJECT src, PUNICODE_STRING target, PDEVIC
     *out = IoAttachDeviceToDeviceStack(src, d);
     ObfDereferenceObject(f);
     return *out ? STATUS_SUCCESS : STATUS_NO_SUCH_DEVICE;
+}
+
+/* a name, or a name relative to an open file (RootDirectory) */
+NTSTATUS NTAPI IoCreateFile(PHANDLE h, ACCESS_MASK a, POBJECT_ATTRIBUTES oa, PIO_STATUS_BLOCK iosb, PLARGE_INTEGER size,
+                            ULONG attrs, ULONG share, ULONG disp, ULONG opts, PVOID ea, ULONG ealen,
+                            CREATE_FILE_TYPE type, PVOID extra, ULONG flags)
+{
+    (void)a; (void)size; (void)attrs; (void)share; (void)disp; (void)opts; (void)ea; (void)ealen; (void)type;
+    (void)extra; (void)flags;
+    FILE_OBJECT *f = NULL, *related = NULL;
+    NTSTATUS s;
+    if (oa->RootDirectory) {
+        related = ob_from_handle(oa->RootDirectory, OBT_FILE);
+        if (!related)
+            return STATUS_INVALID_HANDLE;
+        s = open_file(NULL, oa->ObjectName, KernelMode, related, &f);
+        ObfDereferenceObject(related);
+    } else {
+        UNICODE_STRING n, rest;
+        s = resolve(oa->ObjectName, &n);
+        if (s)
+            return s;
+        DEVICE_OBJECT *d = device_of(&n, &rest);
+        if (!d) {
+            us_free(&n);
+            return STATUS_OBJECT_NAME_NOT_FOUND;
+        }
+        s = open_file(d, &rest, KernelMode, NULL, &f);
+        us_free(&n);
+        ObfDereferenceObject(d);
+    }
+    if (iosb) {
+        iosb->Status = s;
+        iosb->Information = NT_SUCCESS(s) ? FILE_OPENED : 0;
+    }
+    if (!NT_SUCCESS(s))
+        return s;
+    *h = ob_handle(f, OBT_FILE);
+    ObfDereferenceObject(f);
+    if (!*h) {
+        close_file(f);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI forward_done(PDEVICE_OBJECT d, PIRP irp, PVOID ctx)
+{
+    (void)d; (void)irp;
+    KeSetEvent(ctx, IO_NO_INCREMENT, FALSE);
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+/* sends the request one level down and waits; the caller completes it */
+BOOLEAN NTAPI IoForwardIrpSynchronously(PDEVICE_OBJECT dev, PIRP irp)
+{
+    if (irp->CurrentLocation <= 1)
+        return FALSE;
+    KEVENT done;
+    KeInitializeEvent(&done, NotificationEvent, FALSE);
+    IoCopyCurrentIrpStackLocationToNext(irp);
+    IoSetCompletionRoutine(irp, forward_done, &done, TRUE, TRUE, TRUE);
+    if (IoCallDriver(dev, irp) == STATUS_PENDING)
+        KeWaitForSingleObject(&done, Executive, KernelMode, FALSE, NULL);
+    return TRUE;
+}
+
+PGENERIC_MAPPING NTAPI IoGetFileObjectGenericMapping(VOID)
+{
+    static GENERIC_MAPPING m = { FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS };
+    return &m;
 }
 
 /* ----------------------------------- Win32 calls (vendor API 430h) */
@@ -1682,7 +1761,7 @@ static NTSTATUS vc_open(struct ntk_vcall *c)
         return STATUS_OBJECT_NAME_NOT_FOUND;
     }
     FILE_OBJECT *f;
-    s = open_file(d, &rest, UserMode, &f);
+    s = open_file(d, &rest, UserMode, NULL, &f);
     us_free(&name);
     ObfDereferenceObject(d);
     if (!NT_SUCCESS(s))
