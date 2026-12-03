@@ -230,6 +230,20 @@ static u32 *pte_of(uptr lin)
     return &((u32 *)P2V(pde & ~0xFFFu))[(lin >> 12) & 1023];
 }
 
+/* The frame behind a linear address, plus the offset; ~0 if not mapped. */
+u32 mm_lin_to_phys(uptr lin)
+{
+    u32 pde = pd[lin >> 22];
+    if (!(pde & 1))
+        return ~0u;
+    if (pde & 0x80)
+        return (pde & 0xFFC00000u) | (lin & 0x3FFFFFu);
+    u32 *pte = pte_of(lin);
+    if (!pte || !(*pte & 1))
+        return ~0u;
+    return (*pte & ~0xFFFu) | (lin & 0xFFFu);
+}
+
 /* #PF at lin (any ring): 1 if it was a demand-zero page, now mapped */
 int mm_demand_fault(uptr lin)
 {

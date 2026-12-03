@@ -52,7 +52,7 @@ CFLAGS := -m32 $(ARCH) -O2 -std=gnu11 -Wall -Wextra -Werror \
 	-ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin \
 	-fno-asynchronous-unwind-tables -fno-omit-frame-pointer -mgeneral-regs-only \
 	-fno-delete-null-pointer-checks
-KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vpicd.o configmg.o vxdldr.o v86mmgr.o config.o regapi.o vxdcall.o console.o vdd.o kdrv.o pcspk.o input.o ata.o bcache.o fat.o kfs.o lz4.o lib.o) \
+KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o xms.o dpmi.o heap.o le.o vmm.o vpicd.o configmg.o vxdldr.o v86mmgr.o config.o regapi.o vxdcall.o console.o vdd.o kdrv.o pcspk.o input.o ata.o bcache.o fat.o kfs.o ios.o iosent.o lz4.o lib.o) \
 	$(B)/kernel/reg.o $(B)/kernel/creg.o $(B)/kernel/ini.o $(B)/kernel/joy.o
 
 all: images $(B)/W32PROBE.EXE $(B)/FM.EXE $(B)/CONTROL.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL
@@ -78,6 +78,14 @@ $(B)/TESTVXD.VXD: tests/testvxd.asm tools/mkvxd.py tools/vxd.ld
 	$(NASM) -f elf32 -w+all -o $(B)/testvxd.o $<
 	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/testvxd.elf $(B)/testvxd.o
 	python3 tools/mkvxd.py $(B)/testvxd.elf $@ TESTVXD
+
+# IOSTEST.VXD: an IOS value-added driver, loaded by the kernel's IOS from
+# test.img's SYSTEM\IOSUBSYS (kernel/ios.c)
+$(B)/IOSTEST.VXD: tests/iostest.asm tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(B)
+	$(NASM) -f elf32 -w+all -o $(B)/iostest.o $<
+	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/iostest.elf $(B)/iostest.o
+	python3 tools/mkvxd.py --dynamic $(B)/iostest.elf $@ IOSTEST
 
 $(B)/NEWVM.COM: tools/newvm/newvm.asm
 	@mkdir -p $(B)
@@ -803,7 +811,7 @@ $(B)/MBR.BIN: loader/mbr.asm
 images: $(B)/W16THAL.DLL $(B)/W16DISP.DRV $(B)/HALTEST.EXE
 # the chip drivers' tests (DX-5)
 images: $(B)/KDRVTEST.EXE $(B)/ACCTEST.EXE $(B)/OVLTEST.EXE $(B)/DRUNTEST.EXE
-images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/RECTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/D3D8.DLL $(B)/D3D8TEST.EXE $(B)/D3D9.DLL $(B)/D3D9TEST.EXE $(B)/D3DRM.DLL $(B)/D3DXOF.DLL $(B)/RMTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/OLEAUT32.DLL $(B)/CFGMGR32.DLL $(B)/SETUPAPI.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/FSTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/DSETUP.DLL $(B)/DPLAYX.DLL $(B)/DPLAY.DLL $(B)/DPNET.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(TESTCOMS) $(FD)/boot.img $(B)/MSACM32.DLL $(B)/MCIAVI32.DLL $(B)/QUARTZ.DLL $(B)/AMSTREAM.DLL $(B)/QZTEST.EXE $(B)/MPGFILE.DLL
+images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/RECTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/D3D8.DLL $(B)/D3D8TEST.EXE $(B)/D3D9.DLL $(B)/D3D9TEST.EXE $(B)/D3DRM.DLL $(B)/D3DXOF.DLL $(B)/RMTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/OLEAUT32.DLL $(B)/CFGMGR32.DLL $(B)/SETUPAPI.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/FSTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/DSETUP.DLL $(B)/DPLAYX.DLL $(B)/DPLAY.DLL $(B)/DPNET.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(B)/IOSTEST.VXD $(TESTCOMS) $(FD)/boot.img $(B)/MSACM32.DLL $(B)/MCIAVI32.DLL $(B)/QUARTZ.DLL $(B)/AMSTREAM.DLL $(B)/QZTEST.EXE $(B)/MPGFILE.DLL
 	B=$(B) bash scripts/mkimages.sh
 	B=$(B) bash scripts/mksystem.sh
 
@@ -845,7 +853,7 @@ cpus:
 
 clean:
 	rm -rf $(B)/kernel $(B)/kernel.elf $(B)/kernel.map
-	rm -f $(B)/*.COM $(B)/*.SYS $(B)/*.VXD $(B)/testvxd.* $(B)/test.img $(B)/interactive.img $(B)/system.img $(B)/MBR.BIN
+	rm -f $(B)/*.COM $(B)/*.SYS $(B)/*.VXD $(B)/testvxd.* $(B)/iostest.* $(B)/test.img $(B)/interactive.img $(B)/system.img $(B)/MBR.BIN
 	rm -rf $(B)/logs $(B)/host
 
 distclean:

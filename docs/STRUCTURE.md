@@ -121,6 +121,7 @@ is no longer shared.
 | `le.c` | LE (VxD) loader |
 | `vmm.c`, `vmmint.h`, `vmmsvc.h`, `vxdcall.asm` | VMM services for VxDs, INT 20h dynamic links, service names for the log, PM API |
 | `vpicd.c` (03h), `vdmad.c` (04h), `v86mmgr.c` (06h), `vdd.c` (0Ah), `vxdldr.c` (27h), `configmg.c` (33h, and MMDEVLDR 44Ah; device nodes for the PCI display adapters and the BIOS fixed disks, with their `HKLM\Enum` and `HKEY_DYN_DATA\Config Manager\Enum` keys) | VxDs built into the kernel |
+| `ios.c`, `ios.h`, `iosent.asm` | IOS (10h) ([cleanroom/ios.md](cleanroom/ios.md)): loads Windows 98's port and layer drivers from `SYSTEM\IOSUBSYS`, registers them, keeps the DCBs and their calldown lists and passes I/O packets through them; the kernel's ATA disks are DCBs served from the block cache, and a channel with a CD-ROM drive gets an IDE controller node for `ESDI_506.PDR` |
 | `config.c`, `regapi.c` | SYSTEM.INI and the registry for VxDs; the SYSTEM.DAT/USER.DAT hives and the registry for Win32 |
 | `ata.c`, `bcache.c`, `fat.c`, `kfs.c`, `kfs.h` | the kernel's own disks ([cleanroom/disk.md](cleanroom/disk.md)): the IDE/ATA driver (PIO, LBA28/48, CHS), the shared disk cache with lazy writes, FAT12/16/32, and the glue: DOS's redirector calls (INT 2Fh AH=11h) for the served drives in every VM, INT 13h/25h/26h from the cache, volume locks that hand a drive back to DOS, and the Win32 file calls (vendor API 420h–42Fh) |
 | `console.c`, `lib.c` | kernel log (port E9h in `/T` mode, a ring in memory, `panic`), a small libc |
@@ -241,6 +242,7 @@ line. Its runs are in groups (`TEST_GROUPS=`, all by default):
 | `VMTEST` | `tests/vmtest.asm` | two VMs: shared DOS, separate timers and current directories, screen switching |
 | `DOSWTEST` | `tests/doswtest.asm` | DOS windows for the GUI (INT 2Fh AH=D9h) |
 | `VXDTEST` + `TESTVXD.VXD` | `tests/vxdtest.asm`, `tests/testvxd.asm` | VMM services, V86 API, INT and port trapping, VPICD, the Sound Blaster node in CONFIGMG, VXDLDR, semaphores, V86MMGR |
+| `IOSTEST.VXD` | `tests/iostest.asm` (in `SYSTEM\IOSUBSYS` of `test.img`) | IOS: a value-added driver in the hard disk's calldown list, IOPs, synchronous and asynchronous reads, a write, an internal request |
 | `SBTEST`, `SBTEST /V` | `tests/sbtest.asm` | SB16 sound through DMA and IRQ, in VM 1 and in a new VM |
 | `W32TEST` | `tests/w32test.c` | KERNEL32: console, memory (reserving, committing, running out of it), files, modules (with `W32TDLL.DLL` and `W32TDL2.DLL` from `tests/w32tdll.c`: a `DllMain` that refuses, a missing import, unloading), child processes, threads (also priorities: a busy thread above normal leaves one below normal little), exceptions, host calls with bad pointers, a thread without a stack, 30 files open at once, heaps made and destroyed, a current directory for each process |
 | `CONTEST` | `tests/contest.c` | the Win32 console |
@@ -287,7 +289,8 @@ Useful when debugging:
 - `REPEAT=40 PROFILES=pentium3 bash scripts/test-qemu.sh`: catch rare
   hangs; `QEMU=` another binary, `LOGS=` the log folder;
 - `scripts/vxd-survey.sh DIR`: run each VxD from a folder (a local
-  Windows 98) and see which services it is missing;
+  Windows 98) and see which services it is missing; with `--iosubsys`
+  each goes to `SYSTEM\IOSUBSYS` and the kernel's IOS loads it;
 - in `/T` mode the kernel log goes to the QEMU debug console
   (`-debugcon file:...`); do not use `/T` on real hardware.
 

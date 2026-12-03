@@ -776,6 +776,13 @@ programs:
 - VMTEST: 1 no VM API, 2 a VM cannot be created, 3 file error in VM 1,
   4 error in the second VM, 5 the second VM did not exit, 6 the timer is
   shared, 7 the current directory is shared, 8 the screen did not switch.
+- IOSTEST (`test.img`, in the kernel log as `IOSTEST: FAIL at check N`):
+  1 the hard disk's DCB was not offered to it or its calldown could not
+  be inserted, 2 `ISP_GET_FIRST_NEXT_DCB`, 3 `ISP_CREATE_IOP`, 4 a
+  synchronous read of sector 0 (status, the done flag, 55AAh, its
+  calldown or callback not passed), 5 an asynchronous read (no
+  `IOR_callback` or a wrong handle), 6 writing sector 0 back and reading it
+  again, 7 `ILB_internal_request`.
 - VXDTEST (`interactive.img`): 1 TESTVXD not loaded (no entry point),
   3 wrong initialisation messages, 4 Create_VM/Destroy_VM did not arrive,
   5 and 6 hooking INT 66h, 7 port 1E0h, 8 reading VM memory through

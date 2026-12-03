@@ -905,6 +905,64 @@ void configmg_pci(void)
     __asm__ volatile("outl %0, %w1" :: "a"(old), "Nd"((u16)0xCF8));
 }
 
+/* ----------------------------------------------- IDE controller channels */
+
+/* A legacy IDE channel the kernel's ATA driver leaves alone (it has an
+ * ATAPI device) becomes the node of a standard IDE controller,
+ * ROOT\*PNP0600\000<n>, with its ports and IRQ as boot and allocated
+ * configuration; its driver key says what Windows 98's INF says for one:
+ * the device loader is IOS and the port driver ESDI_506.PDR (ios.c loads
+ * it and hands it this node). The node's handle, 0 if none. */
+u32 configmg_ide_node(u32 ch)
+{
+    if (!root || ch > 1)
+        return 0;
+    char id[32] = "ROOT\\*PNP0600\\000";
+    u32 k = slen(id);
+    id[k++] = (char)('0' + ch);
+    id[k] = 0;
+    struct devnode *d = dn_new(id, root);
+    if (!d)
+        return 0;
+    for (u32 pass = 0; pass < 2; pass++) {
+        struct logconf *l = lc_add(d, pass ? ALLOC_LOG_CONF : BOOT_LOG_CONF, 1);
+        if (!l)
+            return 0;
+        add_io(l, ch ? 0x170 : 0x1F0, 8);
+        add_io(l, ch ? 0x376 : 0x3F6, 1);
+        add_irq(l, ch ? 15 : 14);
+    }
+    struct rkey *ek = config_dev_key(id, 0, NULL, 1);
+    if (ek && !reg_str(ek, "Driver")) {
+        char drv[16] = "hdc\\000";
+        u32 j = slen(drv);
+        drv[j++] = (char)('0' + ch);
+        drv[j] = 0;
+        reg_set_str(ek, "Class", "hdc");
+        reg_set_str(ek, "DeviceDesc", ch ? "Secondary IDE controller (single fifo)" : "Primary IDE controller (single fifo)");
+        reg_set_str(ek, "HardwareID", "*PNP0600");
+        reg_set_str(ek, "Mfg", "(Standard hard disk drivers)");
+        reg_set_str(ek, "Driver", drv);
+    }
+    struct rkey *sk = config_dev_key(id, 1, NULL, 1);
+    if (sk) {
+        if (!reg_str(sk, "DevLoader"))
+            reg_set_str(sk, "DevLoader", "*IOS");
+        if (!reg_str(sk, "PortDriver"))
+            reg_set_str(sk, "PortDriver", "ESDI_506.PDR");
+    }
+    char key[48] = "Config Manager\\Enum\\";
+    hex_to(key + slen(key), (u32)d, 8);
+    struct rkey *dk = reg_open(reg_predef(HKEY_DYN_DATA), key, 1);
+    if (dk) {
+        reg_set_str(dk, "HardWareKey", id);
+        reg_set_dword(dk, "Problem", 0);
+        reg_set_dword(dk, "Status", 0x0000600Au);
+    }
+    kprintf("configmg: %s: I/O %x, %x, IRQ %u\n", id, ch ? 0x170 : 0x1F0, ch ? 0x376 : 0x3F6, ch ? 15 : 14);
+    return (u32)d;
+}
+
 /* The display adapter's node (for DISPLAYINFO), 0 if there is none. */
 u32 configmg_display_node(void) { return (u32)display_dn; }
 

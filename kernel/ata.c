@@ -18,6 +18,7 @@
 
 struct ata_dev ata[ATA_MAX];
 u32 ata_count;
+u32 ata_atapi;                      /* bit n: channel n has an ATAPI device (left alone) */
 
 #define ST_BSY 0x80
 #define ST_DRDY 0x40
@@ -126,8 +127,10 @@ void ata_init(void)
         u32 first = ata_count, atapi = 0;
         for (u32 sl = 0; sl < 2; sl++) {
             int k = identify(ch, sl, id);
-            if (k == 2)
+            if (k == 2) {
                 atapi = 1;
+                ata_atapi |= 1u << ch;
+            }
             if (k != 1 || ata_count >= ATA_MAX)
                 continue;
             struct ata_dev *d = &ata[ata_count];
@@ -166,6 +169,8 @@ void ata_init(void)
             kprintf("ata: channel %x has an ATAPI device: its disks stay with the BIOS\n", io_of(ch));
             ata_count = first;
         }
+        if (ata_count == first && inb(io_of(ch) + 7) != 0xFF)
+            outb(ctl_of(ch), 0x00); /* not ours: interrupts on, as the BIOS left them */
     }
     for (u32 i = 0; i < ata_count; i++) {
         struct ata_dev *d = &ata[i];
