@@ -7,9 +7,10 @@
 #   sector 0      MBR.BIN (loader/mbr.asm), one active FAT16 partition
 #   sector 63...  FAT16, label WIN98RW, FreeDOS's FAT16 boot sector
 #     C:\KERNEL.SYS, COMMAND.COM, FDCONFIG.SYS, AUTOEXEC.BAT
-#     C:\WINDOWS\   the system: W98RW, KERNEL32 and every system DLL, the
+#     C:\WINDOWS\   the system: W98RW, KERNEL32 and the system DLLs, the
 #                   shell, file manager, control panel, MS-DOS Prompt,
 #                   registry editor, fonts, SYSTEM.INI and the registry
+#     C:\WINDOWS\SYSTEM\  DirectX (as on Windows 98) and installed drivers
 #     C:\TESTS\     the test programs that are useful on a laptop
 #
 # Size: SYSTEM_MB (default 120) MiB, rounded down to whole cylinders of
@@ -28,11 +29,15 @@ mb=${SYSTEM_MB:-120}
 # C:\WINDOWS: the system DLLs and programs
 sys=(W98RW.COM W98RW.SYS W32RUN.COM NEWVM.COM KERNEL32.DLL USER32.DLL GDI32.DLL ADVAPI32.DLL MSVCRT.DLL
      SHELL32.DLL COMCTL32.DLL COMDLG32.DLL OLE32.DLL OLEAUT32.DLL CFGMGR32.DLL SETUPAPI.DLL VERSION.DLL WSOCK32.DLL WINSPOOL.DRV W16HOST.DLL
-     WINMM.DLL DSOUND.DLL DINPUT.DLL DINPUT8.DLL DMUSIC.DLL DMSYNTH.DLL DMIME.DLL DMLOADER.DLL
-     DDRAW.DLL D3DIM.DLL D3D8.DLL D3D9.DLL D3DRM.DLL D3DXOF.DLL DSETUP.DLL DPLAYX.DLL DPLAY.DLL DPNET.DLL
-     MSVFW32.DLL AVIFIL32.DLL MSACM32.DLL MCIAVI32.DLL MPGFILE.DLL QUARTZ.DLL AMSTREAM.DLL
+     WINMM.DLL MSVFW32.DLL AVIFIL32.DLL MSACM32.DLL MCIAVI32.DLL MPGFILE.DLL
      SHELL.EXE SHELL.INI FM.EXE CONTROL.EXE DOSPRMPT.EXE DOSPRMPT.DLL REGEDIT.EXE DRVINST.EXE
      SYS1251.FON SYS1252.FON OEM866.FON OEM437.FON)
+# C:\WINDOWS\SYSTEM: DirectX, where DirectX's setup puts it on Windows 98:
+# some games look for GetSystemDirectory()\DDRAW.DLL before they load it
+# (GTA). KERNEL32 finds DLLs there too (after the program's folder and its own).
+dx=(DSOUND.DLL DINPUT.DLL DINPUT8.DLL DMUSIC.DLL DMSYNTH.DLL DMIME.DLL DMLOADER.DLL
+    DDRAW.DLL D3DIM.DLL D3D8.DLL D3D9.DLL D3DRM.DLL D3DXOF.DLL DSETUP.DLL DPLAYX.DLL DPLAY.DLL DPNET.DLL
+    QUARTZ.DLL AMSTREAM.DLL)
 # C:\TESTS: what checks the hardware of a laptop (docs/TESTING.md); the
 # DLLs that only the tests load sit next to them
 tests=(V86TEST.COM XMSTEST.COM PICTEST.COM DPMITEST.COM VMTEST.COM DOSWTEST.COM SBTEST.COM
@@ -41,7 +46,7 @@ tests=(V86TEST.COM XMSTEST.COM PICTEST.COM DPMITEST.COM VMTEST.COM DOSWTEST.COM 
        D3DTEST.EXE D3D8TEST.EXE D3D9TEST.EXE RMTEST.EXE AVITEST.EXE QZTEST.EXE APPTEST.EXE FSTEST.EXE FSLOCK.COM
        COMTEST.EXE COMTDLL.DLL W16TEST.EXE W16TEST.DRV REGTEST.EXE W32PROBE.EXE ACCTEST.EXE KDRVTEST.EXE OVLTEST.EXE DRUNTEST.EXE)
 media=(CVID.AVI MSVC.AVI RLE.AVI MPEG1.MPG MPEG1.REF)
-for f in "${sys[@]/#/$b/}" "${tests[@]/#/$b/}" "${media[@]/#/$root/tests/video/}" \
+for f in "${sys[@]/#/$b/}" "${dx[@]/#/$b/}" "${tests[@]/#/$b/}" "${media[@]/#/$root/tests/video/}" \
          "$root/apps/fm/FM.INI" "$root/tests/registry/REGTEST.REG" "$b/MBR.BIN" "$b/SYSTEM.DAT" "$b/USER.DAT" \
          "$b/host/drvinst" "$fd/FAT16.BIN" "$fd/KERNEL.SYS" "$fd/COMMAND.COM"; do
     [[ -f "$f" ]] || { echo "Missing $f" >&2; exit 1; }
@@ -114,6 +119,8 @@ mmd -i "$c" ::/WINDOWS ::/TESTS
 mcopy -i "$c" "${sys[@]/#/$b/}" "$root/apps/fm/FM.INI" "$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT" ::/WINDOWS/
 [[ -d "$win/INF" ]] && mcopy -s -i "$c" "$win/INF" ::/WINDOWS/
 [[ -d "$win/SYSTEM" ]] && mcopy -s -i "$c" "$win/SYSTEM" ::/WINDOWS/
+mmd -i "$c" ::/WINDOWS/SYSTEM 2>/dev/null || true
+mcopy -o -i "$c" "${dx[@]/#/$b/}" ::/WINDOWS/SYSTEM/
 mcopy -i "$c" "${tests[@]/#/$b/}" "${media[@]/#/$root/tests/video/}" "$root/tests/registry/REGTEST.REG" ::/TESTS/
 echo "system.img: $(( total / 2048 )) MiB, $cyls cylinders x $heads x $spt"
 mdir -i "$c" -w ::/ | tail -1

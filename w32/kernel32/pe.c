@@ -721,8 +721,17 @@ static struct module *find_and_load(const char *name, DWORD *err)
     if (bn != name) {                   /* a path was given */
         return load_file(name, err);
     }
-    const char *dirs[2] = { exe_mod ? exe_mod->path : NULL, (const char *)boot.k32path };
-    for (int i = 0; i < 2; i++) {
+    /* the program's folder, KERNEL32's (the Windows folder), the system
+     * folder (where DirectX and what installers share sit, as in Windows) */
+    char sys[MAX_PATH];
+    UINT sn = GetSystemDirectoryA(sys, sizeof sys - 2);
+    if (sn && sn < sizeof sys - 2) {
+        sys[sn] = '\\';
+        sys[sn + 1] = 0;
+    } else
+        sys[0] = 0;
+    const char *dirs[3] = { exe_mod ? exe_mod->path : NULL, (const char *)boot.k32path, sys[0] ? sys : NULL };
+    for (int i = 0; i < 3; i++) {
         if (!dirs[i])
             continue;
         const char *d = dirs[i], *e = base_of(d);

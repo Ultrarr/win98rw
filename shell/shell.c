@@ -272,6 +272,42 @@ static int add_cmd(const char *c)
 
 static void run_dialog(void);
 
+/* The directory of the program in a command line ("C:\GAMES\X.EXE /Y",
+ * "\"C:\A B\X.EXE\"", or with blanks unquoted: "C:\A B\X.EXE"), or ""
+ * when the program has no path. Unquoted, the program ends at the first
+ * ".EXE", ".COM", ".BAT" or ".PIF" followed by a blank or the end, else
+ * at the first blank. */
+static void prog_dir(const char *cmd, char *dir, int max)
+{
+    int n = 0, end;
+    dir[0] = 0;
+    if (cmd[0] == '"') {
+        cmd++;
+        while (cmd[n] && cmd[n] != '"') n++;
+        end = n;
+    } else {
+        end = -1;
+        for (n = 0; cmd[n] && end < 0; n++) {
+            if (cmd[n] != '.' || !cmd[n + 1] || !cmd[n + 2] || !cmd[n + 3]) continue;
+            char e[4];
+            for (int i = 0; i < 3; i++) e[i] = (char)(cmd[n + 1 + i] & ~0x20);
+            e[3] = 0;
+            if ((cmd[n + 4] == 0 || cmd[n + 4] == ' ') &&
+                (sieq(e, "EXE") || sieq(e, "COM") || sieq(e, "BAT") || sieq(e, "PIF")))
+                end = n + 4;
+        }
+        if (end < 0)
+            for (end = 0; cmd[end] && cmd[end] != ' '; end++) {}
+    }
+    int last = -1;
+    for (int i = 0; i < end; i++)
+        if (cmd[i] == '\\' || cmd[i] == '/') last = i;
+    if (last < 0 || last + 2 > max) return;
+    for (int i = 0; i < last; i++) dir[i] = cmd[i];
+    if (last == 2 && cmd[1] == ':') dir[last++] = '\\';     /* "C:\" */
+    dir[last] = 0;
+}
+
 static void launch(const char *cmd)
 {
     if (!cmd || !*cmd) return;
@@ -294,14 +330,18 @@ static void launch(const char *cmd)
         cmd = "COMMAND.COM";        /* no window: full screen, as before */
     }
     /* Relative program names are looked up next to SHELL.EXE first, then on
-     * the PATH by CreateProcess itself. */
+     * the PATH by CreateProcess itself. A program given with its path starts
+     * in its own directory, as from a Windows 98 shortcut: games open their
+     * data files relative to it. */
     static char line[MAX_PATH * 2];
     scpy(line, cmd, sizeof line);
+    static char pdir[MAX_PATH];
+    prog_dir(cmd, pdir, sizeof pdir);
     STARTUPINFOA si;
     PROCESS_INFORMATION pi;
     memset(&si, 0, sizeof si);
     si.cb = sizeof si;
-    if (CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+    if (CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, pdir[0] ? pdir : NULL, &si, &pi)) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
         return;

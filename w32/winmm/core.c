@@ -120,12 +120,185 @@ static void WINAPI idle_hook(void)
         pump();
 }
 
+/* ------------------------------------------------ the callback thread */
+
+/* CALLBACK_FUNCTION callbacks run on a thread of WINMM's own in the
+ * program's process, as on Windows 98, never on whichever thread of the
+ * program happened to drive the pump: a callback may suspend the program's
+ * main thread while it updates the program's queues (the Miles Sound
+ * System does), and must not suspend itself doing so. The pump queues
+ * the call and wakes the thread; the thread, at the highest priority,
+ * makes the calls in order. A close waits until its own callback has
+ * been made, so that the program's data is still there for it. Our own
+ * callbacks (MCI, inside this DLL) are called at once. */
+#define CBQ_PROCS 8
+#define CBQ_LEN 128
+typedef void (CALLBACK *mmcb_t)(HANDLE, UINT, DWORD_PTR, DWORD_PTR, DWORD_PTR);
+static struct cbq {
+    DWORD pid, tid;
+    volatile u32 head, tail;            /* head: next to call, tail: next free */
+    /* fin: the number (tail after it was queued) of the last entry of this
+     * slot whose callback has returned */
+    struct { mmcb_t cb; HANDLE h; UINT msg; DWORD_PTR inst, p1, p2; volatile u32 fin; } q[CBQ_LEN];
+} cbqs[CBQ_PROCS];
+
+extern IMAGE_DOS_HEADER __ImageBase;
+
+static int ours(DWORD_PTR a)
+{
+    u32 b = (u32)&__ImageBase;
+    IMAGE_NT_HEADERS32 *nt = (IMAGE_NT_HEADERS32 *)(b + __ImageBase.e_lfanew);
+    return a >= b && a < b + nt->OptionalHeader.SizeOfImage;
+}
+
+static void wake(DWORD tid)
+{
+    static VOID (WINAPI *fn)(DWORD);
+    if (!fn)
+        fn = (void *)kernel32("W98RW_Wake");
+    if (fn)
+        fn(tid);
+}
+
+static void cbq_run(struct cbq *c)
+{
+    while (c->head != c->tail) {
+        u32 i = c->head % CBQ_LEN;
+        mmcb_t cb = c->q[i].cb;
+        HANDLE h = c->q[i].h;
+        UINT msg = c->q[i].msg;
+        DWORD_PTR inst = c->q[i].inst, p1 = c->q[i].p1, p2 = c->q[i].p2;
+        u32 n = ++c->head;              /* taken before the call: a callback
+                                         * that calls WINMM runs the rest */
+        cb(h, msg, inst, p1, p2);
+        c->q[i].fin = n;
+    }
+}
+
+static DWORD WINAPI cb_thread(LPVOID arg)
+{
+    struct cbq *c = arg;
+    static DWORD (WINAPI *wait)(DWORD);
+    if (!wait)
+        wait = (void *)kernel32("W98RW_WaitMessage");
+    for (;;) {
+        cbq_run(c);
+        /* a wake that came between the check and the wait is caught by
+         * the timeout at the latest */
+        if (c->head == c->tail) {
+            if (wait)
+                wait(10);
+            else
+                Sleep(1);
+        }
+    }
+    return 0;
+}
+
+static struct cbq *cbq_of(DWORD pid, int make)
+{
+    struct cbq *free_ = NULL;
+    for (u32 i = 0; i < CBQ_PROCS; i++) {
+        if (cbqs[i].pid == pid)
+            return &cbqs[i];
+        if (!cbqs[i].pid && !free_)
+            free_ = &cbqs[i];
+    }
+    if (!make || !free_)
+        return NULL;
+    free_->head = free_->tail = 0;
+    for (u32 i = 0; i < CBQ_LEN; i++)
+        free_->q[i].fin = 0;
+    free_->pid = pid;
+    DWORD tid = 0;
+    HANDLE t = CreateThread(NULL, 0, cb_thread, free_, CREATE_SUSPENDED, &tid);
+    if (!t) {
+        free_->pid = 0;
+        return NULL;
+    }
+    free_->tid = tid;
+    SetThreadPriority(t, THREAD_PRIORITY_TIME_CRITICAL);
+    ResumeThread(t);
+    CloseHandle(t);
+    return free_;
+}
+
+void cbq_process_end(DWORD pid)
+{
+    struct cbq *c = cbq_of(pid, 0);
+    if (c)
+        c->pid = 0;                     /* the thread ends with the process */
+}
+
+/* threads inside a call whose callbacks must be made before it returns
+ * (waveOutReset ...): the thread id and how deep */
+static volatile struct { DWORD tid; int depth; } syncs[8];
+
+void cb_sync(int on)
+{
+    DWORD t = GetCurrentThreadId();
+    for (u32 i = 0; i < 8; i++)
+        if (syncs[i].tid == t) {
+            syncs[i].depth += on ? 1 : -1;
+            if (syncs[i].depth <= 0)
+                syncs[i].tid = 0;
+            return;
+        }
+    if (!on)
+        return;
+    for (u32 i = 0; i < 8; i++)
+        if (InterlockedCompareExchange((LONG *)&syncs[i].tid, (LONG)t, 0) == 0) {
+            syncs[i].depth = 1;
+            return;
+        }
+}
+
+static int in_sync(void)
+{
+    DWORD t = GetCurrentThreadId();
+    for (u32 i = 0; i < 8; i++)
+        if (syncs[i].tid == t)
+            return 1;
+    return 0;
+}
+
+static void call_function(mmcb_t cb, HANDLE h, UINT msg, DWORD_PTR inst, DWORD_PTR p1, DWORD_PTR p2)
+{
+    struct cbq *c = ours((DWORD_PTR)cb) ? NULL : cbq_of(me(), 1);
+    if (!c || GetCurrentThreadId() == c->tid) {
+        if (c)
+            cbq_run(c);                 /* what was queued before goes first */
+        cb(h, msg, inst, p1, p2);
+        return;
+    }
+    while (c->tail - c->head >= CBQ_LEN) {     /* full: let the thread catch up */
+        wake(c->tid);
+        Sleep(1);
+    }
+    u32 i = c->tail % CBQ_LEN;
+    c->q[i].cb = cb;
+    c->q[i].h = h;
+    c->q[i].msg = msg;
+    c->q[i].inst = inst;
+    c->q[i].p1 = p1;
+    c->q[i].p2 = p2;
+    u32 mine = ++c->tail;
+    wake(c->tid);
+    /* opening and closing are done when the call returns, as on Windows:
+     * the program sees its OPEN before waveOutOpen returns and nothing
+     * after CLOSE; a reset gives the headers back before it returns */
+    if (msg == WOM_OPEN || msg == WIM_OPEN || msg == MOM_OPEN || msg == MIM_OPEN ||
+        msg == WOM_CLOSE || msg == WIM_CLOSE || msg == MOM_CLOSE || msg == MIM_CLOSE || in_sync())
+        while ((int)(mine - c->q[i].fin) > 0 && c->pid == me())
+            Sleep(1);
+}
+
 void notify(DWORD flags, DWORD_PTR cb, DWORD_PTR inst, HANDLE h, UINT msg, DWORD_PTR p1, DWORD_PTR p2)
 {
     switch (flags & CALLBACK_TYPEMASK) {
     case CALLBACK_FUNCTION:
         if (cb)
-            ((void (CALLBACK *)(HANDLE, UINT, DWORD_PTR, DWORD_PTR, DWORD_PTR))cb)(h, msg, inst, p1, p2);
+            call_function((mmcb_t)cb, h, msg, inst, p1, p2);
         break;
     case CALLBACK_WINDOW: {
         static BOOL (WINAPI *post)(HWND, UINT, WPARAM, LPARAM);

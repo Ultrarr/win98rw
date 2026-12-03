@@ -45,7 +45,18 @@ static int rd(int drive, u32 lba)
     r.edx = (u32)drive + 1;
     r.esi = 0;
     r.ebx = xb_off(p);
-    return !dos(&r);
+    if (!dos(&r))
+        return 1;
+    /* a drive the kernel serves is a redirected drive to DOS, which does
+     * not read its sectors: INT 25h does, from the kernel's cache (kfs.c) */
+    if (!(kio_drives(0) >> drive & 1))
+        return 0;
+    struct rm a = { 0 };
+    a.eax = (u32)drive;
+    a.ecx = 0xFFFF;
+    a.ebx = xb_off(p);
+    a.ds = boot.rmseg;
+    return !rm_int(0x25, &a) && !(a.flags & 1);
 }
 
 static struct vol *vol_get(int d)

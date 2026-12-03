@@ -404,7 +404,7 @@ EXPORT MMRESULT WINAPI waveInStop(HWAVEIN h)
     return MMSYSERR_NOERROR;
 }
 
-EXPORT MMRESULT WINAPI waveInReset(HWAVEIN h)
+static MMRESULT waveInReset_now(HWAVEIN h)
 {
     struct win *w = wi(h);
     if (!w)
@@ -425,6 +425,15 @@ EXPORT MMRESULT WINAPI waveInReset(HWAVEIN h)
     w->pos_before = 0;
     deliver(w, done, n);
     return MMSYSERR_NOERROR;
+}
+
+/* the headers come back before the call returns, as on Windows */
+EXPORT MMRESULT WINAPI waveInReset(HWAVEIN h)
+{
+    cb_sync(1);
+    MMRESULT r = waveInReset_now(h);
+    cb_sync(0);
+    return r;
 }
 
 EXPORT MMRESULT WINAPI waveInGetPosition(HWAVEIN h, LPMMTIME t, UINT n)

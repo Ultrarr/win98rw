@@ -31,6 +31,7 @@ u32 now_ms(void);
 DWORD me(void);                         /* current process id */
 void pump(void);                        /* service everything of this process */
 void pump_soon(void);                   /* there is work: pump from the next wait */
+void cb_sync(int on);       /* core.c: callbacks of this thread's calls wait until called */
 void notify(DWORD cbflags, DWORD_PTR cb, DWORD_PTR inst, HANDLE h, UINT msg,
             DWORD_PTR p1, DWORD_PTR p2);    /* WINMM's DriverCallback */
 FARPROC user32(const char *fn);

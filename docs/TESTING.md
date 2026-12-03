@@ -45,13 +45,14 @@ Layout (one FAT16 partition, C:, label `WIN98RW`):
 | Path | Contents |
 |---|---|
 | `C:\` | FreeDOS (`KERNEL.SYS`, `COMMAND.COM`), `FDCONFIG.SYS`, `AUTOEXEC.BAT` |
-| `C:\WINDOWS` | `W98RW.COM`, `W98RW.SYS`, `W32RUN.COM`, `NEWVM.COM`, every system DLL, the programs `SHELL`, `FM`, `CONTROL`, `REGEDIT`, `DOSPRMPT`, `DRVINST`, the fonts, `SYSTEM.INI` and the registry (Russian) |
+| `C:\WINDOWS` | `W98RW.COM`, `W98RW.SYS`, `W32RUN.COM`, `NEWVM.COM`, the system DLLs, the programs `SHELL`, `FM`, `CONTROL`, `REGEDIT`, `DOSPRMPT`, `DRVINST`, the fonts, `SYSTEM.INI` and the registry (Russian) |
+| `C:\WINDOWS\SYSTEM` | DirectX (`DDRAW`, `DSOUND`, `DINPUT`, `D3D*`, `DM*`, `DPLAY*`, `QUARTZ` …), where Windows 98 has it: some games look for `DDRAW.DLL` there before loading it |
 | `C:\TESTS` | the DOS tests (`V86TEST` … `SBTEST`, without `VXDTEST`), `W32TEST`, `CRTTEST`, `GUITEST`, `APPTEST`, `COMTEST`, `FSTEST`, `SNDTEST`, `DSTEST`, `RECTEST`, `DMTEST`, `DITEST`, `DXTEST`, `HALTEST`, `ACCTEST`, `KDRVTEST`, `OVLTEST`, `DRUNTEST`, `D3DTEST`, `D3D8TEST`, `D3D9TEST`, `RMTEST`, `AVITEST` and `QZTEST` with their video files, `W16TEST`, `W32PROBE` |
 
 `C:\WINDOWS` and `C:\TESTS` are on the `PATH`, so a test runs from
 anywhere as `W32RUN DXTEST` (Win32 programs) or `V86TEST` (DOS
 programs); a Win32 program anywhere on the disk finds the system DLLs
-next to `KERNEL32.DLL`. All the commands in this document are typed at
+next to `KERNEL32.DLL` and in the system folder (`GetSystemDirectory`). All the commands in this document are typed at
 the DOS prompt after `Shut Down`, unless a section says otherwise.
 Programs of your own (Winamp, IrfanView, games) go anywhere on C:.
 
@@ -452,6 +453,21 @@ flaw: the Winamp browser window stays empty. `W32RUN APPTEST` checks the
 same APIs without the programs. A call to a function we do not have ends
 the program with a box and the line `W32RUN: called DLL!Function, which
 is not implemented`; send it.
+
+## GTA (Windows version)
+
+The Windows version of Grand Theft Auto (the 1997 game as re-released
+in 2002: `Grand Theft Auto.exe`, SciTech MGL over DirectDraw, Miles
+sound, Smacker video) is not part of the project either. Copy its
+folder anywhere on C: of a system disk of 200 MB or more; it needs the
+registry entries its setup writes (`HKLM\SOFTWARE\DMA Design\Grand
+Theft Auto`: `Language`, and the key scan codes in `Controls`). Known
+gap: on a Windows 98 version number the game switches modes through
+SciTech WinDirect, which needs `UTRegister` (the universal thunk) and a
+16-bit DLL with the Win16 USER and GDI; we have neither, so it stops
+with "Unable to link to KERNEL32.DLL". With the NT path (tested with the
+version check of the program patched) it runs in QEMU: menus, the city,
+sound, the arrows and Ctrl.
 
 ## Win32
 

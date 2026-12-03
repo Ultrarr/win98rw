@@ -419,8 +419,10 @@ EXPORT VOID WINAPI W98RW_ProcessEnd(DWORD pid)
     for (u32 i = 0; i < 4; i++)
         if (maps[i].pid == pid)
             maps[i].h = NULL;
-    extern void timers_process_end(DWORD pid), sound_process_end(DWORD pid), ext_process_end(DWORD pid);
+    extern void timers_process_end(DWORD pid), sound_process_end(DWORD pid), ext_process_end(DWORD pid),
+        cbq_process_end(DWORD pid);
     ext_process_end(pid);
+    cbq_process_end(pid);
     wavein_process_end(pid);
     timers_process_end(pid);
     sound_process_end(pid);
@@ -506,7 +508,7 @@ static u32 pos_hw(struct wout *w)
     return (int)p > 0 ? p : 0;          /* the card is still before the first data */
 }
 
-EXPORT MMRESULT WINAPI waveOutReset(HWAVEOUT h)
+static MMRESULT waveOutReset_now(HWAVEOUT h)
 {
     struct wout *w = wo(h);
     if (!w)
@@ -537,6 +539,15 @@ EXPORT MMRESULT WINAPI waveOutReset(HWAVEOUT h)
     w->prev[0] = w->prev[1] = 0;
     deliver(w, done, n);
     return MMSYSERR_NOERROR;
+}
+
+/* the headers come back before the call returns, as on Windows */
+EXPORT MMRESULT WINAPI waveOutReset(HWAVEOUT h)
+{
+    cb_sync(1);
+    MMRESULT r = waveOutReset_now(h);
+    cb_sync(0);
+    return r;
 }
 
 EXPORT MMRESULT WINAPI waveOutBreakLoop(HWAVEOUT h)
