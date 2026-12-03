@@ -246,7 +246,11 @@ static void call_function(mmcb_t cb, HANDLE h, UINT msg, DWORD_PTR inst, DWORD_P
     c->q[i].p2 = p2;
     u32 mine = ++c->tail;
     wake(c->tid);
-    if (msg == WOM_CLOSE || msg == WIM_CLOSE || msg == MOM_CLOSE)
+    /* opening and closing are done when the call returns, as on Windows:
+     * the program sees its OPEN before waveOutOpen returns and nothing
+     * after CLOSE */
+    if (msg == WOM_OPEN || msg == WIM_OPEN || msg == MOM_OPEN || msg == MIM_OPEN ||
+        msg == WOM_CLOSE || msg == WIM_CLOSE || msg == MOM_CLOSE || msg == MIM_CLOSE)
         while ((int)(mine - c->head) > 0 && c->pid == me())
             Sleep(1);
 }
