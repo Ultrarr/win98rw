@@ -41,8 +41,8 @@ trap 'rm -rf "$tmp"' EXIT
 # The Windows directory's configuration, made the way a user makes it:
 # DRVINST installs TESTDRV.INF (TESTVXD.VXD as the driver of the Sound
 # Blaster node) into SYSTEM.INI and the base registry (SYSTEM.DAT and
-# USER.DAT from tests/registry/base.reg), and DIRECTX.INF the DirectX
-# version and COM classes.
+# USER.DAT from tests/registry/base.reg), DIRECTX.INF the DirectX
+# version and COM classes, and SHDOCVW.INF the WebBrowser control.
 win="$tmp/win"; src="$tmp/src"
 mkdir -p "$win" "$src"
 cp "$root/tests/drivers/TESTDRV.INF" "$src/TESTDRV.INF"
@@ -51,6 +51,7 @@ printf '[boot]\r\nshell=COMMAND.COM\r\n\r\n[386Enh]\r\n' > "$win/SYSTEM.INI"
 cp "$b/SYSTEM.DAT" "$b/USER.DAT" "$win/"
 "$b/host/drvinst" /Q /D "$win" "$src/TESTDRV.INF" '*PNPB003'
 "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/directx/DIRECTX.INF"
+"$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/shdocvw/SHDOCVW.INF"
 config=("$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT")
 
 # test.img holds all the tests. interactive.img goes without the files
@@ -236,9 +237,11 @@ mcopy -o -i "$hd@@32256" "$b/D3D9.DLL" "$b/D3D9TEST.EXE" ::/D3D9/
 
 # COM activation and the DirectX stubs the same way, in C:\COM: COMTEST,
 # its server COMTDLL.DLL, DSETUP.DLL and DirectPlay (DPLAYX, DPLAY, DPNET),
-# found in the program's directory; test.img keeps room for REGTEST
+# found in the program's directory, and the WebBrowser control (SHDOCVW,
+# with OLEAUT32 for its strings); test.img keeps room for REGTEST
 mmd -i "$hd@@32256" ::/COM
-mcopy -o -i "$hd@@32256" "$b/COMTEST.EXE" "$b/COMTDLL.DLL" "$b/DSETUP.DLL" "$b/DPLAYX.DLL" "$b/DPLAY.DLL" "$b/DPNET.DLL" ::/COM/
+mcopy -o -i "$hd@@32256" "$b/COMTEST.EXE" "$b/COMTDLL.DLL" "$b/DSETUP.DLL" "$b/DPLAYX.DLL" "$b/DPLAY.DLL" "$b/DPNET.DLL" \
+    "$b/SHDOCVW.DLL" "$b/OLEAUT32.DLL" ::/COM/
 # Direct3D 8 the same way, in C:\D3D8: test.img needs free room for the
 # registry hive REGTEST writes
 mmd -i "$hd@@32256" ::/D3D8

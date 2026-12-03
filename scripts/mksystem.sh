@@ -28,7 +28,7 @@ mb=${SYSTEM_MB:-120}
 
 # C:\WINDOWS: the system DLLs and programs
 sys=(W98RW.COM W98RW.SYS W32RUN.COM NEWVM.COM KERNEL32.DLL USER32.DLL GDI32.DLL ADVAPI32.DLL MSVCRT.DLL
-     SHELL32.DLL COMCTL32.DLL COMDLG32.DLL OLE32.DLL OLEAUT32.DLL CFGMGR32.DLL SETUPAPI.DLL VERSION.DLL WSOCK32.DLL WINSPOOL.DRV W16HOST.DLL
+     SHELL32.DLL COMCTL32.DLL COMDLG32.DLL OLE32.DLL OLEAUT32.DLL CFGMGR32.DLL SETUPAPI.DLL VERSION.DLL WSOCK32.DLL WINSPOOL.DRV SHDOCVW.DLL W16HOST.DLL
      WINMM.DLL MSVFW32.DLL AVIFIL32.DLL MSACM32.DLL MCIAVI32.DLL MPGFILE.DLL
      SHELL.EXE SHELL.INI FM.EXE CONTROL.EXE DOSPRMPT.EXE DOSPRMPT.DLL REGEDIT.EXE DRVINST.EXE
      SYS1251.FON SYS1252.FON OEM866.FON OEM437.FON)
@@ -55,13 +55,15 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 # The Windows directory's configuration: the base registry (Russian, as on
-# interactive.img) and DirectX's COM classes from DIRECTX.INF. No test
-# drivers: the test images install TESTVXD.VXD for the Sound Blaster.
+# interactive.img), DirectX's COM classes from DIRECTX.INF and the
+# WebBrowser control's from SHDOCVW.INF. No test drivers: the test images
+# install TESTVXD.VXD for the Sound Blaster.
 win="$tmp/win"
 mkdir -p "$win"
 printf '[boot]\r\nshell=COMMAND.COM\r\n\r\n[386Enh]\r\n' > "$win/SYSTEM.INI"
 cp "$b/SYSTEM.DAT" "$b/USER.DAT" "$win/"
 "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/directx/DIRECTX.INF"
+"$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/shdocvw/SHDOCVW.INF"
 
 # The disk: whole cylinders of 16 x 63, one partition from sector 63,
 # type 06h (FAT16 over 32 MiB, CHS) and active. A BIOS may give a card

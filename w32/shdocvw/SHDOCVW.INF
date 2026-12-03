@@ -1,0 +1,38 @@
+; SHDOCVW.INF - registers the WebBrowser control stub of win98rw
+; (SHDOCVW.DLL, w32/shdocvw/shdocvw.c): the classes of the control and
+; its ProgIDs Shell.Explorer, Shell.Explorer.1 and Shell.Explorer.2, as
+; the Platform SDK documents them. Installed with "DRVINST /S
+; DefaultInstall SHDOCVW.INF" (scripts/mkimages.sh, scripts/mksystem.sh).
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+Provider=%W98RW%
+
+[DefaultInstall]
+AddReg=WB.Classes, WB.ProgIDs
+
+[WB.Classes]
+HKCR,CLSID\{8856F961-340A-11D0-A96B-00C04FD705A2},,,"Microsoft Web Browser"
+HKCR,CLSID\{8856F961-340A-11D0-A96B-00C04FD705A2}\InprocServer32,,,"shdocvw.dll"
+HKCR,CLSID\{8856F961-340A-11D0-A96B-00C04FD705A2}\InprocServer32,ThreadingModel,,"Apartment"
+HKCR,CLSID\{8856F961-340A-11D0-A96B-00C04FD705A2}\ProgID,,,"Shell.Explorer.2"
+HKCR,CLSID\{8856F961-340A-11D0-A96B-00C04FD705A2}\VersionIndependentProgID,,,"Shell.Explorer"
+HKCR,CLSID\{8856F961-340A-11D0-A96B-00C04FD705A2}\Control
+HKCR,CLSID\{EAB22AC3-30C1-11CF-A7EB-0000C05BAE0B},,,"Microsoft Web Browser Version 1"
+HKCR,CLSID\{EAB22AC3-30C1-11CF-A7EB-0000C05BAE0B}\InprocServer32,,,"shdocvw.dll"
+HKCR,CLSID\{EAB22AC3-30C1-11CF-A7EB-0000C05BAE0B}\InprocServer32,ThreadingModel,,"Apartment"
+HKCR,CLSID\{EAB22AC3-30C1-11CF-A7EB-0000C05BAE0B}\ProgID,,,"Shell.Explorer.1"
+HKCR,CLSID\{EAB22AC3-30C1-11CF-A7EB-0000C05BAE0B}\VersionIndependentProgID,,,"Shell.Explorer"
+
+[WB.ProgIDs]
+HKCR,Shell.Explorer,,,"Microsoft Web Browser"
+HKCR,Shell.Explorer\CLSID,,,"{8856F961-340A-11D0-A96B-00C04FD705A2}"
+HKCR,Shell.Explorer\CurVer,,,"Shell.Explorer.2"
+HKCR,Shell.Explorer.2,,,"Microsoft Web Browser"
+HKCR,Shell.Explorer.2\CLSID,,,"{8856F961-340A-11D0-A96B-00C04FD705A2}"
+HKCR,Shell.Explorer.1,,,"Microsoft Web Browser Version 1"
+HKCR,Shell.Explorer.1\CLSID,,,"{EAB22AC3-30C1-11CF-A7EB-0000C05BAE0B}"
+
+[Strings]
+W98RW="win98rw"
