@@ -1,0 +1,116 @@
+/* DIOCTEST.EXE - DeviceIoControl from a Win32 program to a VxD
+ * (docs/cleanroom/dioc.md), with DIOCTEST.VXD (tests/dioctest.asm) next
+ * to it: CreateFile("\\.\DIOCTEST.VXD") loads it, "\\.\DIOCTEST" opens
+ * it by its device name while it is loaded, DeviceIoControl reaches it
+ * with and without an OVERLAPPED, CloseHandle closes, and the last close
+ * of a handle opened with FILE_FLAG_DELETE_ON_CLOSE unloads it.
+ * "DIOCTEST /T" writes to the debug console; the exit code is the failed
+ * check, 0 = pass.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include <windows.h>
+
+static int check_no;
+
+static void out(const char *s)
+{
+    for (const char *p = s; *p; p++)
+        __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
+    DWORD w;
+    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), s, (DWORD)lstrlenA(s), &w, NULL);
+}
+
+static void note(const char *fmt, ...)
+{
+    char b[256];
+    va_list ap;
+    va_start(ap, fmt);
+    lstrcpyA(b, "DIOCTEST: ");
+    wvsprintfA(b + 10, fmt, ap);
+    va_end(ap);
+    lstrcatA(b, "\r\n");
+    out(b);
+}
+
+#define CHECK(cond, ...) do { check_no++; if (!(cond)) { note("FAIL %d (line %d, error %d)", check_no, __LINE__, (int)GetLastError()); note(__VA_ARGS__); ExitProcess((UINT)check_no); } } while (0)
+
+static int same(const char *a, const char *b, int n)
+{
+    while (n--)
+        if (*a++ != *b++)
+            return 0;
+    return 1;
+}
+
+struct counts { DWORD inits, opens, closes, exits, vm, hdevice, overlapped; };
+
+static int counts(HANDLE h, struct counts *c)
+{
+    DWORD n = 0;
+    return DeviceIoControl(h, 2, NULL, 0, c, sizeof *c, &n, NULL) && n == sizeof *c;
+}
+
+static HANDLE open_vxd(const char *name, DWORD flags)
+{
+    return CreateFileA(name, 0, 0, NULL, OPEN_EXISTING, flags, NULL);
+}
+
+void __stdcall start(void)
+{
+    struct counts c;
+    DWORD n;
+    char buf[16];
+
+    HANDLE h = open_vxd("\\\\.\\NOSUCH.VXD", 0);
+    CHECK(h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILE_NOT_FOUND, "a missing VxD file");
+    h = open_vxd("\\\\.\\DIOCTEST", 0);
+    CHECK(h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILE_NOT_FOUND, "by name before it is loaded");
+
+    HANDLE a = open_vxd("\\\\.\\DIOCTEST.VXD", FILE_FLAG_DELETE_ON_CLOSE);
+    CHECK(a != INVALID_HANDLE_VALUE, "load DIOCTEST.VXD");
+    CHECK(counts(a, &c), "counters");
+    CHECK(c.inits == 1 && c.opens == 1 && c.closes == 0, "init %lu, opens %lu, closes %lu", c.inits, c.opens, c.closes);
+    CHECK(c.vm != 0 && c.hdevice == (DWORD)a && c.overlapped == 0, "VM %lx, hDevice %lx", c.vm, c.hdevice);
+
+    n = 0;
+    CHECK(DeviceIoControl(a, 1, "abcdef", 6, buf, sizeof buf, &n, NULL) && n == 6 && same(buf, "fedcba", 6),
+          "input to output (%lu bytes)", n);
+    CHECK(!DeviceIoControl(a, 1, "abcdef", 6, buf, 4, &n, NULL) && GetLastError() == ERROR_INSUFFICIENT_BUFFER,
+          "the VxD's error code");
+    CHECK(!DeviceIoControl(a, 77, NULL, 0, NULL, 0, &n, NULL) && GetLastError() == ERROR_INVALID_FUNCTION,
+          "an unknown code");
+    CHECK(!ReadFile(a, buf, 4, &n, NULL), "no ReadFile on a VxD");
+
+    HANDLE b = open_vxd("\\\\.\\dioctest", 0);
+    CHECK(b != INVALID_HANDLE_VALUE, "open by device name while loaded");
+    CHECK(counts(b, &c) && c.inits == 1 && c.opens == 2, "second open: init %lu, opens %lu", c.inits, c.opens);
+
+    OVERLAPPED o = { 0 };
+    o.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+    n = 0;
+    BOOL r = DeviceIoControl(b, 1, "xyz", 3, buf, sizeof buf, &n, &o);
+    if (!r && GetLastError() == ERROR_IO_PENDING)
+        r = GetOverlappedResult(b, &o, &n, TRUE);
+    CHECK(r && n == 3 && same(buf, "zyx", 3), "with an OVERLAPPED");
+    CHECK(WaitForSingleObject(o.hEvent, 0) == WAIT_OBJECT_0, "its event is set");
+    CloseHandle(o.hEvent);
+
+    CHECK(CloseHandle(b), "close the second handle");
+    CHECK(counts(a, &c) && c.closes == 1, "closes %lu", c.closes);
+    CHECK(CloseHandle(a), "close the first handle");
+    h = open_vxd("\\\\.\\DIOCTEST", 0);
+    CHECK(h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILE_NOT_FOUND,
+          "unloaded with the last FILE_FLAG_DELETE_ON_CLOSE handle");
+
+    /* loaded again without the flag: a fresh copy, and it stays */
+    a = open_vxd("\\\\.\\DIOCTEST.VXD", 0);
+    CHECK(a != INVALID_HANDLE_VALUE && counts(a, &c) && c.inits == 1 && c.opens == 1 && c.closes == 0,
+          "loaded again: init %lu, opens %lu", c.inits, c.opens);
+    CHECK(CloseHandle(a), "close");
+    b = open_vxd("\\\\.\\DIOCTEST", 0);
+    CHECK(b != INVALID_HANDLE_VALUE && counts(b, &c) && c.opens == 2 && c.closes == 1 && c.exits == 0,
+          "still loaded after the close: opens %lu, closes %lu", c.opens, c.closes);
+    CHECK(CloseHandle(b), "close");
+
+    note("PASS");
+    ExitProcess(0);
+}

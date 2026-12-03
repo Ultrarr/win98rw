@@ -62,6 +62,7 @@ const char *vmm_windir(void);               /* "A:\" style, with the backslash *
 
 /* vmm.c: devices that VXDLDR loads and unloads */
 struct ddb *vmm_dev_by_id(u32 id);          /* loaded or built in, NULL if none */
+struct ddb *vmm_dev_by_name(const char *name);  /* by DDB name, without case */
 int vmm_add_device(struct ddb *d, const char *file);    /* 0 if the table is full */
 void vmm_remove_device(struct ddb *d);
 int vmm_dyn_control(struct ddb *d, u32 msg);    /* Sys_Dynamic_Device_Init/Exit: 1 if ok */
@@ -73,6 +74,11 @@ u32 vxdldr_load(const char *file, u32 flags, struct ddb **ddb, u32 *handle);
 int vxdldr_pending(u32 handle);             /* loaded with flags 0, not initialised yet */
 void vxdldr_init_done(u32 handle, int ok);  /* ok: it stays; else it is dropped */
 void vxdldr_unload_handle(u32 handle);
+/* A dynamic VxD from a file image in memory (KERNEL32 read it): loaded and
+ * initialised, or counted once more if it is loaded. */
+u32 vxdldr_load_image(const u8 *f, u32 len, const char *file, struct ddb **ddb, u32 *handle);
+u32 vxdldr_release(u32 handle);             /* one load less; the last one unloads */
+
 
 /* ios.c */
 extern struct ddb ios_ddb;

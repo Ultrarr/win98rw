@@ -1325,12 +1325,18 @@ EXPORT BOOL WINAPI GetDiskFreeSpaceExA(LPCSTR root, PULARGE_INTEGER avail, PULAR
     return TRUE;
 }
 
-/* WDM devices answer (api.c); no VxD does here (Windows 98 opens \\.\NAME.VXD).
+/* VxDs and WDM devices answer (api.c).
  * The call completes before it returns, also with an OVERLAPPED. */
 EXPORT BOOL WINAPI DeviceIoControl(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWORD nout, LPDWORD got,
                                    LPOVERLAPPED o)
 {
     DWORD n = 0;
+    int v = vxd_ioctl(h, code, in, nin, out, nout, &n, o);
+    if (v >= 0) {
+        if (got)
+            *got = n;
+        return v;
+    }
     if (o) {
         int r = wdm_ioctl_async(h, code, in, nin, out, nout, &n, o);
         if (r < 0) {

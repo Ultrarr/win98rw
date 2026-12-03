@@ -34,6 +34,7 @@ together with its code.
 | [cleanroom/configmg.md](cleanroom/configmg.md) | CONFIGMG for display drivers: the PCI display devnode, the 16-bit protected mode API (`kernel/configmg.c`) |
 | [cleanroom/disk.md](cleanroom/disk.md) | the kernel's own disks: ATA, the cache, FAT, DOS's redirector interface, volume locks, the Win32 file calls (`kernel/ata.c`, `bcache.c`, `fat.c`, `kfs.c`) |
 | [cleanroom/ios.md](cleanroom/ios.md) | the I/O supervisor for Windows 98's layered disk drivers: registration, DCBs and calldowns, requests, the kernel's disks as IOS devices, ESDI_506.PDR for the CD-ROM channel (`kernel/ios.c`, `ios.h`, `iosent.asm`) |
+| [cleanroom/dioc.md](cleanroom/dioc.md) | `DeviceIoControl` from Win32 programs to VxDs: `\\.\NAME` and `\\.\FILE.VXD`, `W32_DEVICEIOCONTROL`, `DIOCParams` (`kernel/dioc.c`, `w32/kernel32/api.c`) |
 | [cleanroom/win16-display.md](cleanroom/win16-display.md) | the Win16 host for display drivers: NE, 32↔16 transitions, KERNEL, DIBENG (`w16/`) |
 | [cleanroom/win16-thunks.md](cleanroom/win16-thunks.md) | flat thunks from Win32 programs to their 16-bit DLLs: `QT_Thunk`, `LoadLibrary16`, the Win16 USER/GDI subset with `Death`/`Resurrection`, INT 21h of 16-bit code (`w32/kernel32/thunk16.c`, `w16/user16.c`, `w16/dos16.c`) |
 | [cleanroom/ddhal.md](cleanroom/ddhal.md) | DirectDraw over a display driver's own HAL: the escapes, the 16-bit side, the HAL DLL (`w16/ddhal16.c`, `w32/ddraw/native.c`) |

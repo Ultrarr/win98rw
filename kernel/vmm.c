@@ -696,6 +696,36 @@ static struct ddb *dev_by_id(u32 id)
 
 struct ddb *vmm_dev_by_id(u32 id) { return dev_by_id(id); }
 
+/* By the DDB's name (blank-padded to 8, compared without case): a device
+ * that was loaded, else a built-in one. */
+struct ddb *vmm_dev_by_name(const char *name)
+{
+    char n[8];
+    u32 k = 0;
+    for (; k < 8 && name[k]; k++)
+        n[k] = name[k] >= 'a' && name[k] <= 'z' ? (char)(name[k] - 32) : name[k];
+    if (name[k])
+        return NULL;
+    for (; k < 8; k++)
+        n[k] = ' ';
+    for (u32 i = 0; i < ndevs; i++) {
+        const char *d = devs[i]->name;
+        u32 j = 0;
+        while (j < 8 && (d[j] >= 'a' && d[j] <= 'z' ? d[j] - 32 : d[j]) == n[j])
+            j++;
+        if (j == 8)
+            return devs[i];
+    }
+    for (u32 i = 0; i < sizeof builtins / sizeof builtins[0]; i++) {
+        u32 j = 0;
+        while (j < 8 && builtins[i]->name[j] == n[j])
+            j++;
+        if (j == 8)
+            return builtins[i];
+    }
+    return NULL;
+}
+
 /* Address of the dword holding device service `id`'s entry point. */
 static u32 *service_slot(u32 id)
 {
