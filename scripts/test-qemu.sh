@@ -19,7 +19,8 @@
 # TEST_GROUPS= picks groups of runs (default all): "main" the boot with all
 # the tests on each profile and the refusal on the CPU below, "sound" the
 # other sound chips, the PC speaker and recording, "video" the Cirrus and
-# ATI chip drivers, "system" the system disk; CI runs them in parallel jobs.
+# ATI chip drivers and the WDM layer on QEMU's edu device, "system" the
+# system disk; CI runs them in parallel jobs.
 set -uo pipefail
 qemu=${QEMU:-qemu-system-i386}
 repeat=${REPEAT:-1}
@@ -251,6 +252,33 @@ if want video && [[ -z $profiles || " $profiles " == *" pentium3 "* ]] && (( $(q
         sed 's/^/    /' "$log"
     fi
 fi
+# The WDM layer (docs/WDM.md, wdm.img): TESTWDM.SYS drives QEMU's edu PCI
+# device (registers, interrupt, bus-master DMA) through NTKERN.VXD and
+# NTOSKRNL.EXE, and WDMTEST.EXE talks to it. edu wants MSI, so the 486
+# gets an APIC (it does not use it: the interrupt comes through the PIC)
+want video && for p in "486 20" "pentium3 64"; do
+    set -- $p
+    cpu=$1 ram=$2 name="wdm-${1}-${2}m" log="$logs/wdm-${1}-${2}m.log"
+    [[ -n $profiles && " $profiles " != *" $1 "* ]] && continue
+    (( $(qemu_level "$cpu") < cpu_level )) && continue
+    [[ $cpu == 486 ]] && cpu=486,+apic
+    rm -f "$log"
+    timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot -nic none -serial none -device edu \
+        -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+        -drive "file=$b/wdm.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
+    rc=$?
+    ok=1
+    for want in 'ntk: NTKERN started 1 device(s)' 'TESTWDM: interrupt and DPC: ok' 'TESTWDM: DMA: ok' \
+        'WDMTEST: driver checks 3ff passed, 0 failed' 'WDMTEST: PASS' 'ALL TESTS DONE'; do
+        grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }
+    done
+    if [[ $rc -eq 1 && $ok -eq 1 ]]; then
+        echo "PASS $name"; summary+="$name 1/1  "
+    else
+        echo "FAIL $name (qemu exit $rc)"; fail=1; summary+="$name 0/1  "
+        sed 's/^/    /' "$log"
+    fi
+done
 # Recording (rec.img, RECTEST /R): AC'97 records QEMU's ALSA input, a
 # 1000 Hz tone read from a file through ALSA's file plugin (an .asoundrc
 # in HOME). Both directions are paced by QEMU's timer (with polling, the

@@ -132,6 +132,8 @@ void vtd_recalc(void)
         if (v->state != VM_FREE && v->state != VM_ZOMBIE && !v->pit.stopped && v->pit.period < m)
             m = v->pit.period;
     }
+    if (ntk_period && ntk_period < m)
+        m = ntk_period;             /* WDM timers (ntk.c) */
     if (m < 64)
         m = 64;                     /* about 18.6 kHz, enough for PC speaker sound */
     if (m != want_period)

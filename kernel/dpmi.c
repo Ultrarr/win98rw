@@ -1993,6 +1993,8 @@ int dpmi_trap(struct regs *r)
             kdrv_vendor_call(r);
         else if (r->eax >= 0x420 && r->eax < 0x430)
             kfs_vendor_call(r);
+        else if (r->eax >= 0x430 && r->eax < 0x440)
+            ntk_vendor_call(r);
         else
             registry_vendor_call(r);
         return 1;
@@ -2023,6 +2025,8 @@ int dpmi_trap(struct regs *r)
                     kdrv_vendor_call(r);
                 else if (r->eax >= 0x420 && r->eax < 0x430)
                     kfs_vendor_call(r);
+                else if (r->eax >= 0x430 && r->eax < 0x440)
+                    ntk_vendor_call(r);
                 else
                     registry_vendor_call(r);
                 return 1;

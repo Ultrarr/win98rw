@@ -1,0 +1,34 @@
+; TESTWDM.INF - installs TESTWDM.SYS, the WDM test driver, for QEMU's edu
+; PCI device the way Windows 98 installs a WDM driver: the .SYS file in
+; SYSTEM32\DRIVERS, DevLoader=*NTKERN and NTMPDriver in the driver key.
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+Class=System
+Provider=%W98RW%
+
+[Manufacturer]
+%W98RW%=W98RW.Models
+
+[W98RW.Models]
+%TestWdm.DeviceDesc%=TestWdm, PCI\VEN_1234&DEV_11E8
+
+[DestinationDirs]
+DefaultDestDir=10,SYSTEM32\DRIVERS
+
+[TestWdm]
+CopyFiles=TestWdm.CopyList
+AddReg=TestWdm.AddReg
+
+[TestWdm.CopyList]
+TESTWDM.SYS,,,
+
+[TestWdm.AddReg]
+HKR,,DevLoader,,*ntkern
+HKR,,NTMPDriver,,testwdm.sys
+HKR,,TestValue,0x10001,1234
+
+[Strings]
+W98RW="win98rw"
+TestWdm.DeviceDesc="win98rw WDM test device (QEMU edu)"

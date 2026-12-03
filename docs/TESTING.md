@@ -29,7 +29,7 @@ it stops in the loader with `This build of win98rw needs a CPU with ...`
 | `input.img` | a 2.88 MB floppy for the joystick in 86Box: `DITEST` live, then the control panel's game controllers page | yes |
 | `test.img`, `hd.img` | the floppy and the 16 MiB IDE disk of the automatic tests; not needed by hand | yes |
 | `bench.img`, `bench-hd.img` | the floppy and the IDE disk of the speed measurements ([BENCH.md](BENCH.md)) | yes |
-| `sound.img`, `rec.img`, `video.img`, `ati.img` | floppies of the automatic runs on QEMU's other sound chips, its AC'97 input, its Cirrus Logic and its ATI Radeon card | no; `make images` builds them |
+| `sound.img`, `rec.img`, `video.img`, `ati.img`, `wdm.img` | floppies of the automatic runs on QEMU's other sound chips, its AC'97 input, its Cirrus Logic and its ATI Radeon card, and its `edu` device for the WDM layer | no; `make images` builds them |
 
 ## The system disk
 
