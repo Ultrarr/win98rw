@@ -20,6 +20,7 @@ int k32_trace_on(void);
 #define MAX_HANDLES 256
 #define KIO 1                       /* an H_FILE's code: the kernel's handle, not DOS's */
 #define WDM 2                       /* an H_FILE's code: a WDM device (vendor API 430h), dos = its handle / 4 */
+#define VXD 3                       /* an H_FILE's code: a VxD (vendor API 440h), dos = the kernel's handle */
 #define MAX_REGIONS 512
 
 /* One table for all processes (they share W32RUN's PSP, so DOS file
@@ -82,7 +83,7 @@ HANDLE h_dup(HANDLE h, struct proc *owner)
     struct hobj *o = &handles[(u32)n / 4];
     o->code = handles[i].code;
     o->owner = (u8)(owner - procs);
-    if (o->type == H_FILE && o->code == WDM) {     /* a device's file: one handle only */
+    if (o->type == H_FILE && (o->code == WDM || o->code == VXD)) {     /* a device's file: one handle only */
         o->type = H_FREE;
         return NULL;
     }
@@ -543,6 +544,143 @@ EXPORT BOOL WINAPI GetOverlappedResult(HANDLE h, LPOVERLAPPED o, LPDWORD got, BO
 /* closing the device cancels its requests (KS does, on CLEANUP) */
 EXPORT BOOL WINAPI CancelIo(HANDLE h) { (void)h; return TRUE; }
 
+/* ------------------------------------------------- VxDs (440h-443h) */
+
+/* DeviceIoControl to VxDs (docs/cleanroom/dioc.md): \\.\NAME opens the
+ * loaded VxD of that DDB name, or the dynamic VxD the registry's KnownVxDs
+ * names; \\.\FILE.VXD (any name with an extension or a directory) loads
+ * the file as a dynamic VxD. KERNEL32 reads the file and hands its image
+ * to the kernel. */
+static int has_ch(const char *s, char c)
+{
+    for (; *s; s++)
+        if (*s == c)
+            return 1;
+    return 0;
+}
+
+static void cat(char *d, const char *s)
+{
+    d += strlen(d);
+    while ((*d++ = *s++))
+        ;
+}
+
+static HANDLE vxd_handle(u32 b)
+{
+    HANDLE h = h_new(H_FILE, (u16)b);
+    if (h == INVALID_HANDLE_VALUE) {
+        k32_vcall(0x442, &b, NULL, NULL, NULL, NULL);
+        SETERR(ERROR_TOO_MANY_OPEN_FILES);
+        return h;
+    }
+    handles[(u32)h / 4].code = VXD;
+    SETERR(0);
+    return h;
+}
+
+/* the file's image, read into the heap: its size, 0 if not found */
+static u32 vxd_read(const char *path, u8 **out)
+{
+    HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+        return 0;
+    DWORD n = GetFileSize(f, NULL), got = 0;
+    u8 *b = n && n != INVALID_FILE_SIZE && n < (4u << 20) ? HeapAlloc(GetProcessHeap(), 0, n) : NULL;
+    if (b && (!ReadFile(f, b, n, &got, NULL) || got != n)) {
+        HeapFree(GetProcessHeap(), 0, b);
+        b = NULL;
+    }
+    CloseHandle(f);
+    *out = b;
+    return b ? n : 0;
+}
+
+/* A bare file name is looked for in the current directory, then the
+ * SYSTEM directory, then the Windows directory (our choice of order). */
+static HANDLE vxd_load(const char *file, DWORD flags)
+{
+    char path[MAX_PATH];
+    u8 *img = NULL;
+    u32 n = 0;
+    int bare = !has_ch(file, '\\') && !has_ch(file, ':');
+    for (int k = 0; k < (bare ? 3 : 1) && !n; k++) {
+        path[0] = 0;
+        if (k == 1)
+            GetSystemDirectoryA(path, MAX_PATH - 14);
+        else if (k == 2)
+            GetWindowsDirectoryA(path, MAX_PATH - 14);
+        if (path[0] && path[strlen(path) - 1] != '\\')
+            cat(path, "\\");
+        if (strlen(path) + strlen(file) >= MAX_PATH)
+            continue;
+        cat(path, file);
+        n = vxd_read(path, &img);
+    }
+    if (!n) {
+        SETERR(ERROR_FILE_NOT_FOUND);
+        return INVALID_HANDLE_VALUE;
+    }
+    u32 b = 0, c = n, d = ((flags & FILE_FLAG_DELETE_ON_CLOSE) ? 1 : 0) | (u32)(cur - procs) << 1;
+    u32 si = (u32)img, di = (u32)path;
+    u32 e = k32_vcall(0x441, &b, &c, &d, &si, &di);
+    HeapFree(GetProcessHeap(), 0, img);
+    if (e) {
+        SETERR(e);
+        return INVALID_HANDLE_VALUE;
+    }
+    return vxd_handle(b);
+}
+
+static HANDLE vxd_open(const char *dev, DWORD flags)
+{
+    if (!k32_have_vendor()) {
+        SETERR(ERROR_FILE_NOT_FOUND);
+        return INVALID_HANDLE_VALUE;
+    }
+    if (has_ch(dev, '.') || has_ch(dev, '\\') || has_ch(dev, ':'))
+        return vxd_load(dev, flags);
+    if (strlen(dev) <= 8) {
+        u32 b = 0, d = (u32)(cur - procs) << 1, si = (u32)dev;
+        u32 e = k32_vcall(0x440, &b, NULL, &d, &si, NULL);
+        if (!e)
+            return vxd_handle(b);
+        if (e != ERROR_FILE_NOT_FOUND) {
+            SETERR(e);
+            return INVALID_HANDLE_VALUE;
+        }
+    }
+    char file[MAX_PATH];
+    if (k32_reg_str(HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Control\\SessionManager\\KnownVxDs", dev,
+                    file, sizeof file) && file[0])
+        return vxd_load(file, flags);
+    SETERR(ERROR_FILE_NOT_FOUND);
+    return INVALID_HANDLE_VALUE;
+}
+
+/* DeviceIoControl (compat.c): -1 if h is no VxD */
+int vxd_ioctl(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWORD nout, LPDWORD got, LPOVERLAPPED o)
+{
+    u32 i = (u32)h / 4;
+    if ((u32)h & 3 || i >= MAX_HANDLES || handles[i].type != H_FILE || handles[i].code != VXD)
+        return -1;
+    touch(in, nin);
+    touch(out, nout);
+    u32 args[6] = { (u32)in, nin, (u32)out, nout, (u32)o, (u32)h };
+    u32 b = handles[i].dos, c = code, si = (u32)args;
+    u32 e = k32_vcall(0x443, &b, &c, NULL, &si, NULL);
+    if (got)
+        *got = e ? 0 : c;
+    if (o) {                        /* done before it returns (dioc.c) */
+        o->Internal = e;
+        o->InternalHigh = e ? 0 : c;
+        if (o->hEvent)
+            SetEvent(o->hEvent);
+    }
+    SETERR(e);
+    return e == 0;
+}
+
 EXPORT HANDLE WINAPI CreateFileA(LPCSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa,
                                  DWORD disp, DWORD flags, HANDLE tmpl)
 {
@@ -555,6 +693,11 @@ EXPORT HANDLE WINAPI CreateFileA(LPCSTR name, DWORD access, DWORD share, LPSECUR
     mode |= (share & FILE_SHARE_WRITE) ? 0x40 : (share & FILE_SHARE_READ) ? 0x20 : 0x10;
     if (!stricmp_(name, "CON") || !stricmp_(name, "CONOUT$") || !stricmp_(name, "CONIN$"))
         return con_open(name, access);
+    if (name[0] == '\\' && name[1] == '\\' && name[2] == '.' && name[3] == '\\') {
+        HANDLE h = vxd_open(name + 4, flags);
+        if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_FILE_NOT_FOUND)
+            return h;
+    }
     if (name[0] == '\\' && name[1] == '\\' && (name[2] == '.' || name[2] == '?') && name[3] == '\\')
         return wdm_open(name + 4);
     /* INT 21h/6Ch: action 1 open, 2 truncate, 10h create */
@@ -639,6 +782,9 @@ EXPORT BOOL WINAPI CloseHandle(HANDLE h)
     if (o->code == WDM) {
         u32 b = wdm_handle(o);
         k32_vcall(0x431, &b, NULL, NULL, NULL, NULL);
+    } else if (o->code == VXD) {
+        u32 b = o->dos;
+        k32_vcall(0x442, &b, NULL, NULL, NULL, NULL);
     } else if (o->code == KIO)
         kio_close(o->dos);
     else if (o->dos > 2) {
@@ -664,6 +810,10 @@ EXPORT BOOL WINAPI ReadFile(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPOVERLA
         return FALSE;
     if (o->code == WDM)
         return wdm_rw(o, 0x433, buf, n, got);
+    if (o->code == VXD) {
+        SETERR(ERROR_INVALID_FUNCTION);
+        return FALSE;
+    }
     DWORD done = 0;
     if (o->code == KIO) {
         while (done < n) {
@@ -713,6 +863,10 @@ EXPORT BOOL WINAPI WriteFile(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVER
         return FALSE;
     if (o->code == WDM)
         return wdm_rw(o, 0x434, buf, n, put);
+    if (o->code == VXD) {
+        SETERR(ERROR_INVALID_FUNCTION);
+        return FALSE;
+    }
     DWORD done = 0;
     if (o->code == KIO) {
         if (n)

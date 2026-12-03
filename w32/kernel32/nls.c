@@ -39,7 +39,7 @@ static struct nls_tables ansi;
 
 /* ---------------------------------------------------------- registry */
 
-static int reg_str(HKEY root, const char *key, const char *name, char *out, u32 n)
+int k32_reg_str(HKEY root, const char *key, const char *name, char *out, u32 n)
 {
     u32 k = 0, type = 0, cb = n - 1;
     u32 a[6] = { (u32)root, (u32)key, (u32)&k };
@@ -219,11 +219,11 @@ static void nls_load(void)
     loaded = 1;
     char v[32];
     const char *nls = "System\\CurrentControlSet\\Control\\Nls\\CodePage";
-    if (reg_str(HKEY_LOCAL_MACHINE, nls, "ACP", v, sizeof v) && cp_find(parse(v, 10)) && !cp_find(parse(v, 10))->oem)
+    if (k32_reg_str(HKEY_LOCAL_MACHINE, nls, "ACP", v, sizeof v) && cp_find(parse(v, 10)) && !cp_find(parse(v, 10))->oem)
         acp = parse(v, 10);
-    if (reg_str(HKEY_LOCAL_MACHINE, nls, "OEMCP", v, sizeof v) && cp_find(parse(v, 10)) && cp_find(parse(v, 10))->oem)
+    if (k32_reg_str(HKEY_LOCAL_MACHINE, nls, "OEMCP", v, sizeof v) && cp_find(parse(v, 10)) && cp_find(parse(v, 10))->oem)
         oemcp = parse(v, 10);
-    if (reg_str(HKEY_CURRENT_USER, "Control Panel\\International", "Locale", v, sizeof v) && parse(v, 16))
+    if (k32_reg_str(HKEY_CURRENT_USER, "Control Panel\\International", "Locale", v, sizeof v) && parse(v, 16))
         user_lcid = parse(v, 16);
     acp_t = cp_find(acp);
     oem_t = cp_find(oemcp);

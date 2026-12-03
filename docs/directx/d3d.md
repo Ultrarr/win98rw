@@ -335,10 +335,10 @@ column is the 486 build on the Pentium III, without MMX code):
 
 | | 486 | Pentium MMX | Pentium III | PIII, 486 build |
 |---|---|---|---|---|
-| small Gouraud triangles (~50 pixels) with Z, per second | 3,900 | 15,400 | 66,000 | 67,700 |
-| fill with a perspective-correct 64x64 texture, Mpixels/s | 0.8 | 3.1 | 12.8 | 13.0 |
+| small Gouraud triangles (~50 pixels) with Z, per second | 9,500 | 39,700 | 168,500 | 165,500 |
+| fill with a perspective-correct 64x64 texture, Mpixels/s | 0.8 | 3.1 | 12.8 | 13.1 |
 | the same, bilinear, Mpixels/s | 0.2 | 1.1 | 5.1 | 3.7 |
-| transformed and lit triangles (1 light), per second | 2,900 | 11,600 | 50,900 | 51,800 |
+| transformed and lit triangles (1 light), per second | 6,700 | 28,700 | 118,400 | 116,200 |
 
 Before the 16-bit texture copies the fill was 0.6 / 2.4 / 9.9 Mpixels/s,
 and before the bilinear loops the bilinear fill was 0.5 Mpixels/s on the
@@ -357,17 +357,48 @@ profile with its own build. Windows 98 first, ours second:
 
 | | 486 | Pentium MMX | Pentium III |
 |---|---|---|---|
-| small Gouraud triangles with Z, per second | 2,400 / 3,900 | 26,500 / 15,400 | 114,500 / 66,000 |
+| small Gouraud triangles with Z, per second | 2,400 / 9,500 | 26,500 / 39,700 | 114,500 / 168,500 |
 | perspective-correct textured fill, Mpixels/s | 0.09 / 0.8 | 0.68 / 3.1 | 2.7 / 12.8 |
 | the same, bilinear, Mpixels/s | 0.05 / 0.2 | 0.43 / 1.1 | 1.7 / 5.1 |
-| transformed and lit triangles, per second | 1,850 / 2,900 | 22,300 / 11,600 | 94,000 / 50,900 |
+| transformed and lit triangles, per second | 1,850 / 6,700 | 22,300 / 28,700 | 94,000 / 118,400 |
 
-Texture fill is 3 to 9 times faster than Windows 98 on every profile,
-and everything is faster on the 486. On the Pentiums Windows 98 draws
-small Gouraud triangles and lights vertices about 1.8 times faster than
-we do: it has code for those processors (MMX on the Pentium MMX), and
-`-icount` counts an MMX instruction like any other, which favours packed
-code. That is where the next speed work is (see below).
+Everything is faster than Windows 98 on every profile. Texture fill is
+3 to 9 times faster, small Gouraud triangles 1.5
+times on the Pentiums (4 times on the 486), lit triangles 1.3 times
+(3.6 times on the 486). Windows 98 has code for those processors (MMX on
+the Pentium MMX), and `-icount` counts an MMX instruction like any
+other, which favours packed code; ours is plain integer code, the same
+in all three builds.
+
+What made small triangles fast (they were 1.8 times slower than
+Windows 98 on the Pentiums before):
+
+- Triangle set-up (`tri.c`) computes each attribute as a plane (value
+  at the origin, step in x and in y) once, in float, and then steps
+  every scanline in fixed point: the start of a span is the value at
+  x = 0 of the scanline plus x times the x step, so no float work or
+  float-to-int conversion is left per scanline. Edges are 16.16 and are
+  stepped from their first scanline, so an edge shared by two triangles
+  gives the same pixels in both (no gaps, no double-drawn pixels).
+- A Gouraud span (no texture, no blending, 16 or 32-bit target) is an
+  assembly loop (`span.c`): 17 instructions a pixel, 15 on a 16-bit
+  target with a 16-bit depth buffer, against about 37 for the C loop,
+  with the same results. Colours are 8.24 so the top byte goes into the
+  pixel with one shift.
+- A triangle with depth and diffuse colour only on a 565 or 555 target
+  with a 16-bit depth buffer skips the general set-up: `gtri_draw`
+  checks the ranges with integer compares (non-negative floats compare
+  like their bit patterns), computes four planes and hands the triangle
+  to one assembly routine (`gtri_*`) that walks both edges and draws
+  every scanline without leaving the loop.
+
+The images are the same as before except for single pixels at the
+edges and at depth ties (about 20 of 307,200 in a random scene), as the
+fixed-point stepping rounds a little differently from the old float
+loop. D3DTEST marks the two triangle measurements as qprof phases 1
+(Gouraud) and 4 (lit), so the qprof plugin (`tools/qprof`, see
+[BENCH.md](../BENCH.md)) can profile them alone; `qprof.py` knows the
+DDRAW and D3DIM address ranges.
 
 How it was measured: Windows 98 is installed from the reference ISO into
 a raw disk image (partitioned and formatted before setup, as its

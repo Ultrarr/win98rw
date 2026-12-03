@@ -320,6 +320,7 @@ void ntk_boot(void);                        /* loads NTKERN.VXD if a device need
 int ntk_irq(u32 irq);                       /* 1 if NTKERN has the line */
 void ntk_tick(void);                        /* from IRQ 0 */
 void ntk_vendor_call(struct regs *r);       /* vendor API 430h-43Fh */
+void dioc_vendor_call(struct regs *r);      /* vendor API 440h-447h (dioc.c) */
 extern u32 ntk_period;                      /* PIT counts NTKERN's timers want, 0: none */
 void input_vendor_call(struct regs *r);
 void input_client_gone(void);

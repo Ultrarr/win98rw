@@ -534,6 +534,178 @@ static const span_fn s16_table[2][3] = { { c565_zn, c565_zw, c565_zt }, { c555_z
 #define LL_Z(P) { LL_TX(P##_zn), LL_TX(P##_zw), LL_TX(P##_zt) }
 static const span_fn lin_table[2][3][2][4] = { LL_Z(f565), LL_Z(f32) };
 
+/* Gouraud shading without texture or blending, the most common loop of
+ * lit scenes, in assembly: r, g and b are kept as 8.24 in three
+ * registers, so the top bits of each go straight into the pixel with
+ * SHLD (r5 g6 b5 for 565), and the depth and colour steps are memory
+ * operands. 17 instructions a pixel (15 on a 16-bit target with depth)
+ * against about 37 for the C loop, same results. Any 386 or newer; no MMX.
+ *
+ *   gspan_<target>_<depth>(struct span *): target 565, 555 or 32;
+ *   depth n (none), tw (test and write), t (test), with ..l for LESS
+ *   (the others are LESSEQUAL) */
+#if defined(__i386__)
+_Static_assert(offsetof(struct span, dst) == 4 && offsetof(struct span, zp) == 8 && offsetof(struct span, n) == 12 &&
+               offsetof(struct span, z) == 16 && offsetof(struct span, dz) == 20 && offsetof(struct span, r) == 24 &&
+               offsetof(struct span, g) == 28 && offsetof(struct span, b) == 32 && offsetof(struct span, dr) == 40 &&
+               offsetof(struct span, dg) == 44 && offsetof(struct span, db) == 48, "gspan: struct span layout");
+#define GSPAN_ASM(NAME, RB, GB, BB, MASK, BPP, ZM, LESS)                                         \
+    __asm__(".text\n\t.p2align 4\n\t.globl _" #NAME "\n_" #NAME ":\n\t"                          \
+            "pushl %ebp\n\tpushl %edi\n\tpushl %esi\n\tpushl %ebx\n\tsubl $20, %esp\n\t"        \
+            "movl 40(%esp), %eax\n\t"           /* the span */                                  \
+            "movl 4(%eax), %edi\n\t"            /* dst */                                       \
+            "movl 8(%eax), %ebp\n\t"            /* zp */                                        \
+            "movl 12(%eax), %ecx\n\t"                                                           \
+            "imull $" #BPP ", %ecx\n\t"                                                         \
+            "addl %edi, %ecx\n\tmovl %ecx, 0(%esp)\n\t"         /* end */                       \
+            "movl 20(%eax), %ecx\n\tmovl %ecx, 4(%esp)\n\t"     /* dz */                        \
+            "movl 40(%eax), %ecx\n\tshll $8, %ecx\n\tmovl %ecx, 8(%esp)\n\t"    /* dr, 8.24 */  \
+            "movl 44(%eax), %ecx\n\tshll $8, %ecx\n\tmovl %ecx, 12(%esp)\n\t"                   \
+            "movl 48(%eax), %ecx\n\tshll $8, %ecx\n\tmovl %ecx, 16(%esp)\n\t"                   \
+            "movl 16(%eax), %esi\n\t"                                                           \
+            "movl 24(%eax), %ebx\n\tshll $8, %ebx\n\t"                                          \
+            "movl 28(%eax), %ecx\n\tshll $8, %ecx\n\t"                                          \
+            "movl 32(%eax), %edx\n\tshll $8, %edx\n\t"                                          \
+            "cmpl 0(%esp), %edi\n\tje 3f\n"                                                     \
+            "1:\n\t"                                                                            \
+            ZM_TEST_##ZM(LESS)                                                                  \
+            "shldl $" #RB ", %ebx, %eax\n\tshldl $" #GB ", %ecx, %eax\n\tshldl $" #BB ", %edx, %eax\n\t" \
+            MASK                                                                                \
+            STORE_##BPP                                                                         \
+            "2:\n\t"                                                                            \
+            ZM_STEP_##ZM                                                                        \
+            "addl 8(%esp), %ebx\n\taddl 12(%esp), %ecx\n\taddl 16(%esp), %edx\n\t"               \
+            "addl $" #BPP ", %edi\n\tcmpl 0(%esp), %edi\n\tjne 1b\n"                             \
+            "3:\n\taddl $20, %esp\n\tpopl %ebx\n\tpopl %esi\n\tpopl %edi\n\tpopl %ebp\n\tret\n");  \
+    void NAME(struct span *s);
+/* z16 = z >> 14; the pixel is skipped when z16 > stored (LESSEQUAL) or >= (LESS) */
+#define STORE_2 "movw %ax, (%edi)\n"
+#define STORE_4 "movl %eax, (%edi)\n"
+#define ZM_TEST_n(L) ""
+#define ZM_TEST_t(L) "movl %esi, %eax\n\tshrl $14, %eax\n\tcmpw (%ebp), %ax\n\t" L " 2f\n\t"
+#define ZM_TEST_tw(L) ZM_TEST_t(L) "movw %ax, (%ebp)\n\t"
+#define ZM_STEP_n ""
+#define ZM_STEP_t "addl 4(%esp), %esi\n\taddl $2, %ebp\n\t"
+#define ZM_STEP_tw ZM_STEP_t
+/* 16-bit target and 16-bit depth: the depth buffer is addressed from the
+ * pixel's address (the two step alike), and z is kept as 16.16 in memory
+ * so its integer half is read directly: 15 instructions a pixel */
+#define GSPAN16Z_ASM(NAME, RB, GB, BB, MASK, WRITE, LESS)                                       \
+    __asm__(".text\n\t.p2align 4\n\t.globl _" #NAME "\n_" #NAME ":\n\t"                          \
+            "pushl %ebp\n\tpushl %edi\n\tpushl %esi\n\tpushl %ebx\n\tsubl $20, %esp\n\t"        \
+            "movl 40(%esp), %eax\n\t"           /* the span */                                  \
+            "movl 4(%eax), %edi\n\t"            /* dst */                                       \
+            "movl 8(%eax), %ebp\n\tsubl %edi, %ebp\n\t"   /* zp - dst */                         \
+            "movl 12(%eax), %ecx\n\tleal (%edi,%ecx,2), %ecx\n\tmovl %ecx, 0(%esp)\n\t"  /* end */ \
+            "movl 16(%eax), %ecx\n\tshll $2, %ecx\n\tmovl %ecx, 4(%esp)\n\t"  /* z, 16.16 */     \
+            "movl 20(%eax), %esi\n\tshll $2, %esi\n\t"                         /* dz */         \
+            "movl 40(%eax), %ecx\n\tshll $8, %ecx\n\tmovl %ecx, 8(%esp)\n\t"    /* dr, 8.24 */  \
+            "movl 44(%eax), %ecx\n\tshll $8, %ecx\n\tmovl %ecx, 12(%esp)\n\t"                   \
+            "movl 48(%eax), %ecx\n\tshll $8, %ecx\n\tmovl %ecx, 16(%esp)\n\t"                   \
+            "movl 24(%eax), %ebx\n\tshll $8, %ebx\n\t"                                          \
+            "movl 28(%eax), %ecx\n\tshll $8, %ecx\n\t"                                          \
+            "movl 32(%eax), %edx\n\tshll $8, %edx\n\t"                                          \
+            "cmpl 0(%esp), %edi\n\tje 3f\n"                                                     \
+            "1:\n\t"                                                                            \
+            "movw 6(%esp), %ax\n\tcmpw (%edi,%ebp), %ax\n\t" LESS " 2f\n\t"                    \
+            WRITE                                                                               \
+            "shldl $" #RB ", %ebx, %eax\n\tshldl $" #GB ", %ecx, %eax\n\tshldl $" #BB ", %edx, %eax\n\t" \
+            MASK                                                                                \
+            "movw %ax, (%edi)\n"                                                                \
+            "2:\n\t"                                                                            \
+            "addl %esi, 4(%esp)\n\t"                                                            \
+            "addl 8(%esp), %ebx\n\taddl 12(%esp), %ecx\n\taddl 16(%esp), %edx\n\t"               \
+            "addl $2, %edi\n\tcmpl 0(%esp), %edi\n\tjne 1b\n"                                    \
+            "3:\n\taddl $20, %esp\n\tpopl %ebx\n\tpopl %esi\n\tpopl %edi\n\tpopl %ebp\n\tret\n");  \
+    void NAME(struct span *s);
+#define ZW16 "movw %ax, (%edi,%ebp)\n\t"
+#define GSPAN_Z16(T, RB, GB, BB, MASK)                                                          \
+    GSPAN_ASM(gspan_##T##_n, RB, GB, BB, MASK, 2, n, "ja")                                      \
+    GSPAN16Z_ASM(gspan_##T##_tw, RB, GB, BB, MASK, ZW16, "ja")                                  \
+    GSPAN16Z_ASM(gspan_##T##_t, RB, GB, BB, MASK, "", "ja")                                     \
+    GSPAN16Z_ASM(gspan_##T##_twl, RB, GB, BB, MASK, ZW16, "jae")                                \
+    GSPAN16Z_ASM(gspan_##T##_tl, RB, GB, BB, MASK, "", "jae")
+#define GSPAN_Z(T, RB, GB, BB, MASK, BPP)                                                       \
+    GSPAN_ASM(gspan_##T##_n, RB, GB, BB, MASK, BPP, n, "ja")                                    \
+    GSPAN_ASM(gspan_##T##_tw, RB, GB, BB, MASK, BPP, tw, "ja")                                  \
+    GSPAN_ASM(gspan_##T##_t, RB, GB, BB, MASK, BPP, t, "ja")                                    \
+    GSPAN_ASM(gspan_##T##_twl, RB, GB, BB, MASK, BPP, tw, "jae")                                \
+    GSPAN_ASM(gspan_##T##_tl, RB, GB, BB, MASK, BPP, t, "jae")
+GSPAN_Z16(565, 5, 6, 5, "")
+GSPAN_Z16(555, 5, 5, 5, "andl $0x7FFF, %eax\n\t")
+GSPAN_Z(32, 8, 8, 8, "andl $0xFFFFFF, %eax\n\t", 4)
+/* The same pixel loop with the scanlines around it, for a whole Gouraud
+ * triangle (struct gtri): no call and no span set-up per scanline. The
+ * struct is copied onto the stack so everything is addressed from ESP and
+ * ESI holds the depth step. */
+_Static_assert(sizeof(struct gtri) == 120 && offsetof(struct gtri, row) == 40 && offsetof(struct gtri, cl) == 56 &&
+               offsetof(struct gtri, bz) == 64 && offsetof(struct gtri, xz) == 80 && offsetof(struct gtri, yz) == 96 &&
+               offsetof(struct gtri, z) == 112 && offsetof(struct gtri, end) == 116, "gtri: layout");
+#define GTRI_ASM(NAME, RB, GB, BB, MASK, WRITE, LESS)                                           \
+    __asm__(".text\n\t.p2align 4\n\t.globl _" #NAME "\n_" #NAME ":\n\t"                          \
+            "pushl %ebp\n\tpushl %edi\n\tpushl %esi\n\tpushl %ebx\n\t"                          \
+            "movl 20(%esp), %esi\n\tsubl $120, %esp\n\tmovl %esp, %edi\n\t"                     \
+            "movl $30, %ecx\n\trep movsl\n\t"   /* the struct, now at 0(%esp) */                \
+            "movl 80(%esp), %esi\n\t"           /* dz */                                        \
+            "cmpl $0, 16(%esp)\n\tjle 6f\n"                                                     \
+            "4:\n\t"                            /* a scanline */                                \
+            "movl 0(%esp), %eax\n\taddl $0xFFFF, %eax\n\tsarl $16, %eax\n\t"                     \
+            "cmpl 56(%esp), %eax\n\tjge 7f\n\tmovl 56(%esp), %eax\n7:\n\t"                        \
+            "movl 8(%esp), %edi\n\taddl $0xFFFF, %edi\n\tsarl $16, %edi\n\t"                     \
+            "cmpl 60(%esp), %edi\n\tjle 7f\n\tmovl 60(%esp), %edi\n7:\n\t"                        \
+            "subl %eax, %edi\n\tjle 5f\n\t"                                                     \
+            "movl 84(%esp), %ebx\n\timull %eax, %ebx\n\taddl 68(%esp), %ebx\n\t"                \
+            "movl 88(%esp), %ecx\n\timull %eax, %ecx\n\taddl 72(%esp), %ecx\n\t"                \
+            "movl 92(%esp), %edx\n\timull %eax, %edx\n\taddl 76(%esp), %edx\n\t"                \
+            "movl %esi, %ebp\n\timull %eax, %ebp\n\taddl 64(%esp), %ebp\n\tmovl %ebp, 112(%esp)\n\t" \
+            "movl 40(%esp), %ebp\n\tleal (%ebp,%eax,2), %eax\n\t"           /* dst */           \
+            "leal (%eax,%edi,2), %edi\n\tmovl %edi, 116(%esp)\n\t"         /* end */           \
+            "movl %eax, %edi\n\tmovl 48(%esp), %ebp\n"                                          \
+            "1:\n\t"                                                                            \
+            "movw 114(%esp), %ax\n\tcmpw (%edi,%ebp), %ax\n\t" LESS " 2f\n\t"                  \
+            WRITE                                                                               \
+            "shldl $" #RB ", %ebx, %eax\n\tshldl $" #GB ", %ecx, %eax\n\tshldl $" #BB ", %edx, %eax\n\t" \
+            MASK                                                                                \
+            "movw %ax, (%edi)\n"                                                                \
+            "2:\n\t"                                                                            \
+            "addl %esi, 112(%esp)\n\t"                                                          \
+            "addl 84(%esp), %ebx\n\taddl 88(%esp), %ecx\n\taddl 92(%esp), %edx\n\t"              \
+            "addl $2, %edi\n\tcmpl 116(%esp), %edi\n\tjne 1b\n"                                  \
+            "5:\n\t"                            /* the next scanline */                         \
+            "movl 4(%esp), %eax\n\taddl %eax, 0(%esp)\n\tmovl 12(%esp), %eax\n\taddl %eax, 8(%esp)\n\t" \
+            "movl 44(%esp), %eax\n\taddl %eax, 40(%esp)\n\tmovl 52(%esp), %eax\n\taddl %eax, 48(%esp)\n\t" \
+            "movl 96(%esp), %eax\n\taddl %eax, 64(%esp)\n\tmovl 100(%esp), %eax\n\taddl %eax, 68(%esp)\n\t" \
+            "movl 104(%esp), %eax\n\taddl %eax, 72(%esp)\n\tmovl 108(%esp), %eax\n\taddl %eax, 76(%esp)\n\t" \
+            "decl 16(%esp)\n\tjnz 4b\n"                                                          \
+            "6:\n\t"                            /* the second half */                           \
+            "movl 36(%esp), %eax\n\ttestl %eax, %eax\n\tjle 3f\n\t"                              \
+            "movl %eax, 16(%esp)\n\tmovl $0, 36(%esp)\n\t"                                      \
+            "movl 20(%esp), %eax\n\tmovl %eax, 0(%esp)\n\tmovl 24(%esp), %eax\n\tmovl %eax, 4(%esp)\n\t" \
+            "movl 28(%esp), %eax\n\tmovl %eax, 8(%esp)\n\tmovl 32(%esp), %eax\n\tmovl %eax, 12(%esp)\n\t" \
+            "jmp 4b\n"                                                                          \
+            "3:\n\taddl $120, %esp\n\tpopl %ebx\n\tpopl %esi\n\tpopl %edi\n\tpopl %ebp\n\tret\n"); \
+    void NAME(const struct gtri *g);
+GTRI_ASM(gtri_565_tw, 5, 6, 5, "", ZW16, "ja")
+GTRI_ASM(gtri_565_t, 5, 6, 5, "", "", "ja")
+GTRI_ASM(gtri_565_twl, 5, 6, 5, "", ZW16, "jae")
+GTRI_ASM(gtri_565_tl, 5, 6, 5, "", "", "jae")
+GTRI_ASM(gtri_555_tw, 5, 5, 5, "andl $0x7FFF, %eax\n\t", ZW16, "ja")
+GTRI_ASM(gtri_555_t, 5, 5, 5, "andl $0x7FFF, %eax\n\t", "", "ja")
+GTRI_ASM(gtri_555_twl, 5, 5, 5, "andl $0x7FFF, %eax\n\t", ZW16, "jae")
+GTRI_ASM(gtri_555_tl, 5, 5, 5, "andl $0x7FFF, %eax\n\t", "", "jae")
+/* [565, 555][test and write, test][LESS] */
+static const gtri_fn gtri_table[2][2][2] = {
+    { { gtri_565_tw, gtri_565_twl }, { gtri_565_t, gtri_565_tl } },
+    { { gtri_555_tw, gtri_555_twl }, { gtri_555_t, gtri_555_tl } },
+};
+/* [565, 555, 32][depth: none, test and write, test][LESS] */
+static const span_fn gspan_table[3][3][2] = {
+    { { gspan_565_n, gspan_565_n }, { gspan_565_tw, gspan_565_twl }, { gspan_565_t, gspan_565_tl } },
+    { { gspan_555_n, gspan_555_n }, { gspan_555_tw, gspan_555_twl }, { gspan_555_t, gspan_555_tl } },
+    { { gspan_32_n, gspan_32_n }, { gspan_32_tw, gspan_32_twl }, { gspan_32_t, gspan_32_tl } },
+};
+#endif
+
 /* -------------------------------------------------------------- choice */
 
 /* what stage 0 does if it reduces to one of the fast forms; -1 if not */
@@ -591,6 +763,7 @@ span_fn span_pick(struct swctx *c, int *fast)
 {
     *fast = 0;
     c->span_white = NULL;
+    c->gtri = NULL;
     int tg;
     if (c->t.is32) tg = TG_32;
     else if (c->t.is565) tg = TG_565;
@@ -637,6 +810,13 @@ span_fn span_pick(struct swctx *c, int *fast)
     c->fp_amode = amode;
     c->fp_amin = amin;
     *fast = 1;
+#if defined(__i386__)
+    if (tx == TX_NONE && bl == BL_NONE && tg != TG_8) {
+        if ((tg == TG_565 || tg == TG_555) && zm != Z_NONE)
+            c->gtri = gtri_table[tg == TG_555][zm == Z_T][c->fp_zless];
+        return gspan_table[tg == TG_565 ? 0 : tg == TG_555 ? 1 : 2][zm][c->fp_zless];
+    }
+#endif
     if (lin && tx != TX_NONE) {
         if (tg != TG_565 && tg != TG_32)
             return span_generic;
