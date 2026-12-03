@@ -11,11 +11,11 @@
 
 /* driver registration packet (DDB_Reference_Data of a layer driver) */
 struct PK drp {
-    char eyecatch[8];               /* "XXXXXXXX" */
+    char eyecatch[8] __attribute__((nonstring)); /* "XXXXXXXX", no NUL */
     u32 lgn;                        /* load group mask: bit n = layer n */
     u32 aer;                        /* asynchronous event routine */
     u32 ilb;
-    char name[16];
+    char name[16] __attribute__((nonstring));
     u8 revision;
     u32 feature;
     u16 if_req;
@@ -79,7 +79,7 @@ struct PK dvt {
     u32 next;
     u16 device_cnt;
     u32 aer, ddb, ddb_init;
-    char name[16], date[8], time[8], rev[4];
+    char name[16] __attribute__((nonstring)), date[8] __attribute__((nonstring)), time[8] __attribute__((nonstring)), rev[4] __attribute__((nonstring));
     u32 feature;
     u16 if_req;
     u8 bus_type;
