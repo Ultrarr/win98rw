@@ -743,7 +743,7 @@ $(B)/APPTEST.EXE: tests/apptest.c $(B)/apptest.res.o
 	@mkdir -p $(B)
 	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -Wno-unused-parameter \
 		-Wno-cast-function-type -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
-		-Wl,--disable-dynamicbase -o $@ $^ -lcomctl32 -lcomdlg32 -lshell32 -lole32 -loleaut32 -luuid -lversion -lwsock32 \
+		-Wl,--disable-dynamicbase -o $@ $^ -lcomctl32 -lcomdlg32 -lshell32 -lole32 -luuid -lversion -lwsock32 \
 		-lwinspool -luser32 -lgdi32
 
 # COMTEST.EXE: COM activation in OLE32, with COMTDLL.DLL as the server
@@ -754,7 +754,7 @@ $(B)/COMTEST.EXE: tests/comtest.c tests/comtest.h
 	@mkdir -p $(B)
 	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
-		-Wl,--disable-dynamicbase -o $@ $< -lole32 -ladvapi32 -lversion -luuid
+		-Wl,--disable-dynamicbase -o $@ $< -lole32 -loleaut32 -luser32 -ladvapi32 -lversion -luuid
 
 $(B)/REGTEST.EXE: tests/regtest.c
 	@mkdir -p $(B)

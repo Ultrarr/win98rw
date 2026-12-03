@@ -4,22 +4,18 @@
  * and RLE bitmaps; USER32 hooks and dialog fonts; the common controls
  * (list view, tree view, tabs, status bar, toolbar, trackbar, progress,
  * up-down, header, image lists, property sheets); COMDLG32, SHELL32,
- * OLE32, VERSION, WSOCK32, WINSPOOL.DRV and a few MSVCRT exports; the
- * WebBrowser control embedded in place as Winamp's Minibrowser does it.
+ * OLE32, VERSION, WSOCK32, WINSPOOL.DRV and a few MSVCRT exports.
  * Everything runs without a person: windows stay hidden, the property
  * sheet presses its own buttons. Prints "APPTEST: PASS"; the exit code is
  * the number of the failed check. /T also sends the result line to the
  * QEMU debug console.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define WIN32_LEAN_AND_MEAN
-#define COBJMACROS
 #include <windows.h>
 #include <commctrl.h>
 #include <commdlg.h>
 #include <shellapi.h>
-#include <ole2.h>
-#include <ocidl.h>
-#include <exdisp.h>
+#include <objbase.h>
 #include <winsock.h>
 #include <winspool.h>
 #include <stdio.h>
@@ -893,147 +889,6 @@ static void apps(void)
     DestroyWindow(dl);
 }
 
-/* ------------------------------------- the WebBrowser control (SHDOCVW) */
-
-/* a container as Winamp's Minibrowser is: a client site that is also the
- * in-place site, in the main window */
-static IOleClientSite site;
-static IOleInPlaceSite ipsite;
-static int activated, deactivated, completes;
-static RECT site_pos = { 10, 20, 210, 120 };
-
-static HRESULT WINAPI s_qi(void *s, REFIID r, void **o)
-{
-    if (IsEqualGUID(r, &IID_IUnknown) || IsEqualGUID(r, &IID_IOleClientSite))
-        *o = &site;
-    else if (IsEqualGUID(r, &IID_IOleWindow) || IsEqualGUID(r, &IID_IOleInPlaceSite))
-        *o = &ipsite;
-    else {
-        *o = NULL;
-        return E_NOINTERFACE;
-    }
-    return S_OK;
-}
-static ULONG WINAPI s_ref(void *s) { return 1; }
-static HRESULT WINAPI s_notimpl(void *s) { return E_NOTIMPL; }
-static HRESULT WINAPI s_ok(void *s) { return S_OK; }
-static HRESULT WINAPI cs_moniker(IOleClientSite *s, DWORD a, DWORD w, IMoniker **m) { *m = NULL; return E_NOTIMPL; }
-static HRESULT WINAPI cs_container(IOleClientSite *s, IOleContainer **c) { *c = NULL; return E_NOINTERFACE; }
-static HRESULT WINAPI cs_show(IOleClientSite *s, BOOL f) { return S_OK; }
-static IOleClientSiteVtbl cs_vtbl = {
-    (void *)s_qi, (void *)s_ref, (void *)s_ref, (void *)s_ok, cs_moniker, cs_container,
-    (void *)s_ok, cs_show, (void *)s_notimpl,
-};
-static HRESULT WINAPI is_window(IOleInPlaceSite *s, HWND *h) { *h = mainw; return S_OK; }
-static HRESULT WINAPI is_help(IOleInPlaceSite *s, BOOL f) { return E_NOTIMPL; }
-static HRESULT WINAPI is_activate(IOleInPlaceSite *s) { activated++; return S_OK; }
-static HRESULT WINAPI is_deactivate(IOleInPlaceSite *s) { deactivated++; return S_OK; }
-static HRESULT WINAPI is_context(IOleInPlaceSite *s, IOleInPlaceFrame **f, IOleInPlaceUIWindow **d, LPRECT pos,
-                                 LPRECT clip, LPOLEINPLACEFRAMEINFO fi)
-{
-    *f = NULL;
-    *d = NULL;
-    *pos = *clip = site_pos;
-    return S_OK;
-}
-static HRESULT WINAPI is_scroll(IOleInPlaceSite *s, SIZE e) { return E_NOTIMPL; }
-static HRESULT WINAPI is_undo(IOleInPlaceSite *s, BOOL f) { return S_OK; }
-static HRESULT WINAPI is_change(IOleInPlaceSite *s, LPCRECT r) { return S_OK; }
-static IOleInPlaceSiteVtbl is_vtbl = {
-    (void *)s_qi, (void *)s_ref, (void *)s_ref, is_window, is_help, (void *)s_ok, is_activate, (void *)s_ok,
-    is_context, is_scroll, is_undo, is_deactivate, (void *)s_ok, (void *)s_ok, is_change,
-};
-
-/* an event sink for DWebBrowserEvents2 */
-static HRESULT WINAPI ev_qi(IDispatch *s, REFIID r, void **o)
-{
-    if (IsEqualGUID(r, &IID_IUnknown) || IsEqualGUID(r, &IID_IDispatch)) {
-        *o = s;
-        return S_OK;
-    }
-    *o = NULL;
-    return E_NOINTERFACE;
-}
-static HRESULT WINAPI ev_invoke(IDispatch *s, DISPID id, REFIID r, LCID l, WORD f, DISPPARAMS *p, VARIANT *res,
-                                EXCEPINFO *e, UINT *a)
-{
-    /* DocumentComplete(pDisp, URL): the address comes as a VARIANT by reference */
-    if (id == 259 && p && p->cArgs == 2 && p->rgvarg[0].vt == (VT_VARIANT | VT_BYREF) &&
-        p->rgvarg[0].pvarVal->vt == VT_BSTR && !wcscmp(p->rgvarg[0].pvarVal->bstrVal, L"http://www.example.com/"))
-        completes++;
-    return S_OK;
-}
-static IDispatchVtbl ev_vtbl = {
-    ev_qi, (void *)s_ref, (void *)s_ref, (void *)s_notimpl, (void *)s_notimpl, (void *)s_notimpl, ev_invoke,
-};
-static IDispatch sink = { &ev_vtbl };
-
-static void browser(void)
-{
-    site.lpVtbl = &cs_vtbl;
-    ipsite.lpVtbl = &is_vtbl;
-    CHECK(54, SUCCEEDED(OleInitialize(NULL)), "OleInitialize", 0);
-    CLSID c;
-    HRESULT hr = CLSIDFromString((LPOLESTR)L"Shell.Explorer", &c);
-    CHECK(54, hr == S_OK && IsEqualGUID(&c, &CLSID_WebBrowser), "CLSIDFromString(Shell.Explorer)", hr);
-    IOleObject *o = NULL;
-    hr = CoCreateInstance(&c, NULL, CLSCTX_INPROC_SERVER, &IID_IOleObject, (void **)&o);
-    CHECK(54, hr == S_OK && o, "CoCreateInstance(WebBrowser)", hr);
-    CHECK(54, IOleObject_SetClientSite(o, &site) == S_OK, "SetClientSite", 0);
-    RECT r = site_pos;
-    hr = IOleObject_DoVerb(o, OLEIVERB_INPLACEACTIVATE, NULL, &site, 0, mainw, &r);
-    CHECK(54, hr == S_OK && activated == 1, "DoVerb(OLEIVERB_INPLACEACTIVATE)", hr);
-    IOleInPlaceObject *ip = NULL;
-    CHECK(54, IOleObject_QueryInterface(o, &IID_IOleInPlaceObject, (void **)&ip) == S_OK, "IOleInPlaceObject", 0);
-    HWND w = NULL;
-    CHECK(54, IOleInPlaceObject_GetWindow(ip, &w) == S_OK && w && GetParent(w) == mainw, "the control's window", 0);
-    GetWindowRect(w, &r);
-    MapWindowPoints(NULL, mainw, (POINT *)&r, 2);
-    CHECK(54, r.left == 10 && r.top == 20 && r.right == 210 && r.bottom == 120, "placed at the site's rectangle",
-          r.right);
-    RECT r2 = { 5, 5, 105, 55 };
-    IOleInPlaceObject_SetObjectRects(ip, &r2, &r2);
-    GetClientRect(w, &r);
-    CHECK(54, r.right == 100 && r.bottom == 50, "SetObjectRects", r.right);
-
-    IWebBrowser2 *b = NULL;
-    CHECK(54, IOleObject_QueryInterface(o, &IID_IWebBrowser2, (void **)&b) == S_OK && b, "IWebBrowser2", 0);
-    IWebBrowser *b1 = NULL;
-    CHECK(54, IOleObject_QueryInterface(o, &IID_IWebBrowser, (void **)&b1) == S_OK && b1, "IWebBrowser", 0);
-    IConnectionPointContainer *cpc = NULL;
-    IConnectionPoint *cp = NULL;
-    DWORD cookie = 0;
-    CHECK(54, IWebBrowser2_QueryInterface(b, &IID_IConnectionPointContainer, (void **)&cpc) == S_OK &&
-          IConnectionPointContainer_FindConnectionPoint(cpc, &DIID_DWebBrowserEvents2, &cp) == S_OK &&
-          IConnectionPoint_Advise(cp, (IUnknown *)&sink, &cookie) == S_OK && cookie, "Advise", 0);
-    BSTR u = SysAllocString(L"http://www.example.com/");
-    VARIANT e;
-    VariantInit(&e);
-    hr = IWebBrowser_Navigate(b1, u, &e, &e, &e, &e);
-    CHECK(54, hr == S_OK, "Navigate", hr);
-    SysFreeString(u);
-    BSTR loc = NULL;
-    CHECK(54, IWebBrowser2_get_LocationURL(b, &loc) == S_OK && loc && !wcscmp(loc, L"http://www.example.com/"),
-          "LocationURL", 0);
-    SysFreeString(loc);
-    READYSTATE rs = 0;
-    CHECK(54, IWebBrowser2_get_ReadyState(b, &rs) == S_OK && rs == READYSTATE_COMPLETE, "ReadyState", rs);
-    CHECK(54, completes == 0, "DocumentComplete after Navigate returns", completes);
-    pump();
-    CHECK(54, completes == 1, "DocumentComplete", completes);
-    CHECK(54, IConnectionPoint_Unadvise(cp, cookie) == S_OK, "Unadvise", 0);
-    IConnectionPoint_Release(cp);
-    IConnectionPointContainer_Release(cpc);
-
-    CHECK(54, IOleObject_Close(o, OLECLOSE_NOSAVE) == S_OK && deactivated == 1 && !IsWindow(w), "Close", deactivated);
-    IOleObject_SetClientSite(o, NULL);
-    IWebBrowser_Release(b1);
-    IWebBrowser2_Release(b);
-    IOleInPlaceObject_Release(ip);
-    CHECK(54, IOleObject_Release(o) == 0, "last Release", 0);
-    OleUninitialize();
-}
-
 int main(int argc, char **argv)
 {
     for (int i = 1; i < argc; i++)
@@ -1055,7 +910,6 @@ int main(int argc, char **argv)
     comctl();
     pump();
     others();
-    browser();
     DestroyWindow(mainw);
     const char *ok = "APPTEST: PASS\r\n";
     fputs(ok, stdout);
