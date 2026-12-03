@@ -18,6 +18,8 @@
 #                         Radeon (ati-vga rv100), with our chip driver
 #   build/wdm.img         (1.44 MB) the WDM layer: TESTWDM.SYS on QEMU's edu
 #                         device and WDMTEST talking to it
+#   build/wdmsnd.img      (1.44 MB) kernel streaming: AC97WDM.SYS and KSTEST
+#                         on QEMU's AC'97
 #   build/bench.img       starts DOS, then W98RW and the desktop shell from
 #   build/bench-hd.img    this IDE disk, with W32PROBE /B in the shell's
 #                         [Startup] (scripts/bench.sh, docs/BENCH.md)
@@ -179,6 +181,22 @@ only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/ADVAP
 mk "$b/wdm.img" '@ECHO OFF' 'W98RW /T' 'W32RUN WDMTEST /T' 'DONE'
 mcopy -o -s -i "$b/wdm.img" "$win/SYSTEM32" ::/
 mcopy -o -i "$b/wdm.img" "$b/DONE.COM" ::/
+win=$win0 config=("${config0[@]}")
+only=()
+# wdmsnd.img: kernel streaming and PortCls (docs/WDM.md) on QEMU's AC'97:
+# DRVINST installs AC97WDM.INF (AC97WDM.SYS with KS.SYS, PORTCLS.SYS and
+# DRMK.SYS); KSTEST plays a tone through the driver's pin
+win="$tmp/wdmsndwin"
+cp -r "$win0" "$win"
+cp "$root/tests/wdm/AC97WDM.INF" "$b/AC97WDM.SYS" "$b/KS.SYS" "$b/PORTCLS.SYS" "$b/DRMK.SYS" "$src/"
+"$b/host/drvinst" /Q /D "$win" "$src/AC97WDM.INF" 'PCI\VEN_8086&DEV_2415'
+cp "$b/NTKERN.VXD" "$b/NTOSKRNL.EXE" "$b/HAL.DLL" "$win/SYSTEM/"
+[[ -f "$win/SYSTEM32/DRIVERS/PORTCLS.SYS" ]] || { echo 'AC97WDM.INF did not install PORTCLS.SYS' >&2; exit 1; }
+config=("$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT")
+only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/SYS1252.FON" "$b/OEM437.FON" "$b/SETUPAPI.DLL" "$b/KSUSER.DLL" "$b/KSTEST.EXE")
+mk "$b/wdmsnd.img" '@ECHO OFF' 'W98RW /T' 'W32RUN KSTEST /T' 'DONE'
+mcopy -o -s -i "$b/wdmsnd.img" "$win/SYSTEM32" ::/
+mcopy -o -i "$b/wdmsnd.img" "$b/DONE.COM" ::/
 win=$win0 config=("${config0[@]}")
 only=()
 

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Builds the win98rw toolchain from source into PREFIX (default /opt/w98tc):
 #   i686-elf-*          binutils + GCC (C only) for the kernel and VxDs
-#   i686-w64-mingw32-*  binutils + GCC (C only) + mingw-w64 against MSVCRT.DLL,
-#                       defaulting to -march=i486 so its runtime runs on a 486
+#   i686-w64-mingw32-*  binutils + GCC (C, and C++ without libstdc++ for the
+#                       ReactOS PortCls of the WDM layer) + mingw-w64 against
+#                       MSVCRT.DLL, defaulting to -march=i486 so its runtime
+#                       runs on a 486
 #   nasm
 # Versions are in scripts/toolchain.env. Needs a host C/C++ compiler, make,
 # bison, flex, texinfo and the GMP, MPFR and MPC development packages.
@@ -53,7 +55,7 @@ mkdir h-mw && (cd h-mw && "../mingw-w64-v$MINGW_VER/mingw-w64-headers/configure"
     --prefix="$prefix/$mw" --with-default-msvcrt=msvcrt >/dev/null &&
     make install >/dev/null)
 mkdir g-mw && (cd g-mw && "../gcc-$GCC_VER/configure" "${common[@]}" --target=$mw \
-    --enable-languages=c --disable-shared --enable-static --disable-multilib \
+    --enable-languages=c,c++ --disable-libstdcxx --disable-shared --enable-static --disable-multilib \
     --enable-threads=win32 --disable-libssp --disable-libquadmath --disable-libgomp \
     --disable-sjlj-exceptions --with-dwarf2 \
     --with-arch=i486 --with-tune=pentium >/dev/null && make -j"$jobs" all-gcc >/dev/null &&

@@ -140,7 +140,7 @@ DDKINC := $(shell printf '\043include <ntdef.h>\n' | $(MINGW) -E -x c - 2>/dev/n
 NTKFLAGS := -Os $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-attributes -Wno-multichar \
 	-ffreestanding -fno-builtin-printf -fno-tree-loop-distribute-patterns -fno-stack-protector \
 	-fno-asynchronous-unwind-tables -D_CRTIMP= -I$(DDKINC)
-NTKSRC := $(addprefix ntkern/ntoskrnl/,ke.c ob.c mm.c reg.c io.c rtl.c printf.c init.c hal.c wine/iomgr.c)
+NTKSRC := $(addprefix ntkern/ntoskrnl/,ke.c ob.c mm.c reg.c io.c rtl.c printf.c se.c init.c hal.c wine/iomgr.c)
 NTKOBJ := $(patsubst ntkern/ntoskrnl/%.c,$(B)/ntoskrnl/%.o,$(NTKSRC))
 $(B)/ntoskrnl/%.o: ntkern/ntoskrnl/%.c ntkern/ntoskrnl/ntk.h kernel/ntkapi.h ntkern/vxd/ntkern.h ntkern/ntoskrnl/wine/wine/debug.h
 	@mkdir -p $(dir $@)
@@ -155,6 +155,66 @@ $(B)/HAL.DLL: ntkern/hal/hal.c ntkern/hal/hal.def
 	$(MINGW) -shared -nostdlib -nostartfiles -s -Os -o $@ $^ -Wl,--subsystem,native -Wl,-e,_HalW98Entry@12 \
 		-Wl,--image-base,0x10000 -Wl,--enable-reloc-section
 WDM := $(B)/NTKERN.VXD $(B)/NTOSKRNL.EXE $(B)/HAL.DLL
+# KS.SYS, PORTCLS.SYS and DRMK.SYS: ReactOS's kernel streaming, PortCls and
+# its DRM stubs (docs/WDM.md), from the pinned sources scripts/reactos.sh
+# fetches into $(RS), built with ReactOS's own headers. They do not depend
+# on our NTOSKRNL's headers: only on its exports, through mingw-w64's
+# import libraries
+MINGWXX ?= i686-w64-mingw32-g++
+RS := build/reactos-src
+RSI := $(RS)/sdk/include
+ROSFLAGS = -nostdinc -isystem $(shell $(MINGW) -print-file-name=include) -Intkern/reactos/include \
+	-I$(RSI)/vcruntime -I$(RSI)/ndk -I$(RS)/gen/ddk -I$(RS)/gen/psdk -I$(RSI)/ddk -I$(RSI)/psdk \
+	-I$(RSI)/crt -I$(RSI)/reactos -I$(RSI)/reactos/libs -I$(RSI)/dxsdk -I$(RSI) \
+	-D__REACTOS__ -D_NTDRIVER_ -D_KERNEL_MODE -D_CRT_NON_CONFORMING_SWPRINTFS -DWIN32_LEAN_AND_MEAN -D_X86_ -Di386 \
+	-Os $(ARCH) -ffreestanding -fno-builtin -fno-strict-aliasing -fno-asynchronous-unwind-tables -w
+ROSLINK := -shared -nostdlib -nostartfiles -s -Wl,--subsystem,native -Wl,--image-base,0x10000 \
+	-Wl,--enable-reloc-section -Wl,--enable-stdcall-fixup -Wl,-e,_DllInitialize@4
+KSSRC := api allocators bag device deviceinterface driver clocks connectivity event filter filterfactory \
+	image irp methods misc pin property topology unknown worker kcom swenum
+PCSRC := adapter api connection dispatcher dll dma_slave drm drm_port filter_topology filter_dmus \
+	filter_wavecyclic filter_wavepci filter_wavert guid interrupt irp irpstream miniport miniport_dmus \
+	miniport_fmsynth pin_dmus pin_wavecyclic pin_wavepci pin_wavert pool port port_dmus port_topology \
+	port_wavecyclic port_wavepci port_wavert port_wavertstream power propertyhandler purecall registry \
+	resource service_group undoc unregister version
+$(RS)/gen/ddk/wdm.h: scripts/reactos.sh scripts/reactos.env tools/xdkgen.py
+	bash scripts/reactos.sh
+	@touch $@
+$(RS)/drivers/%: $(RS)/gen/ddk/wdm.h ;
+$(B)/ros/ks/%.o: $(RS)/drivers/ksfilter/ks/%.c $(RS)/gen/ddk/wdm.h
+	@mkdir -p $(@D)
+	$(MINGW) -c $(ROSFLAGS) -D_WIN32_WINNT=0x502 -DNTDDI_VERSION=0x05020400 -DBUILDING_KS -D_COMDDK_ -o $@ $<
+# PortCls: miniport.cpp defines operator new and delete, so kcom.h does not
+$(B)/ros/pc/%.o: $(RS)/drivers/wdm/audio/backpln/portcls/%.cpp $(RS)/gen/ddk/wdm.h
+	@mkdir -p $(@D)
+	$(MINGWXX) -c $(ROSFLAGS) -D_WIN32_WINNT=0x600 -DNTDDI_VERSION=0x06000000 -D_NEW_DELETE_OPERATORS_ \
+		-fno-exceptions -fno-rtti -fno-threadsafe-statics -o $@ $<
+$(B)/ros/drmk.o: $(RS)/drivers/wdm/audio/drm/drmk/stubs.cpp $(RS)/gen/ddk/wdm.h
+	@mkdir -p $(@D)
+	$(MINGWXX) -c $(ROSFLAGS) -D_WIN32_WINNT=0x600 -DNTDDI_VERSION=0x06000000 -fno-exceptions -fno-rtti -o $@ $<
+$(B)/ros/%.def: $(RS)/gen/ddk/wdm.h tools/spec2def.py
+	@mkdir -p $(@D)
+	python3 tools/spec2def.py $(firstword $(wildcard $(RS)/drivers/ksfilter/$*/$*.spec \
+		$(RS)/drivers/wdm/audio/backpln/$*/$*.spec $(RS)/drivers/wdm/audio/drm/$*/$*.spec)) $(shell echo $* | tr a-z A-Z).SYS $@
+$(B)/ros/lib%.a: $(B)/ros/%.def
+	python3 tools/spec2def.py $(firstword $(wildcard $(RS)/drivers/ksfilter/$*/$*.spec \
+		$(RS)/drivers/wdm/audio/backpln/$*/$*.spec $(RS)/drivers/wdm/audio/drm/$*/$*.spec)) \
+		$(shell echo $* | tr a-z A-Z).SYS $(B)/ros/$*.imp.def --implib
+	$(MINGW:gcc=dlltool) -k -d $(B)/ros/$*.imp.def -l $@
+$(B)/KS.SYS: $(addprefix $(B)/ros/ks/,$(addsuffix .o,$(KSSRC))) $(B)/ros/ks.def
+	$(MINGW) $(ROSLINK) -o $@ $^ -lntoskrnl -lhal -lgcc
+$(B)/DRMK.SYS: $(B)/ros/drmk.o $(B)/ros/drmk.def
+	$(MINGWXX) $(ROSLINK) -o $@ $^ -lntoskrnl -lgcc
+$(B)/PORTCLS.SYS: $(addprefix $(B)/ros/pc/,$(addsuffix .o,$(PCSRC))) $(B)/ros/portcls.def $(B)/ros/libks.a $(B)/ros/libdrmk.a
+	$(MINGWXX) $(ROSLINK) -o $@ $(filter %.o %.def,$^) -L$(B)/ros -lks -ldrmk -lntoskrnl -lhal -lgcc
+WDMAUDIO := $(B)/KS.SYS $(B)/PORTCLS.SYS $(B)/DRMK.SYS
+# AC97WDM.SYS: our PortCls test driver for QEMU's AC'97 (docs/WDM.md)
+$(B)/AC97WDM.SYS: tests/wdm/ac97wdm.cpp $(RS)/gen/ddk/wdm.h $(B)/ros/libportcls.a
+	@mkdir -p $(B)
+	$(MINGWXX) $(filter-out -w,$(ROSFLAGS)) -D_WIN32_WINNT=0x502 -DNTDDI_VERSION=0x05020400 -Wall -Wextra -Werror \
+		-Wno-unused-parameter -Wno-multichar -fno-exceptions -fno-rtti -fno-threadsafe-statics \
+		-shared -nostdlib -nostartfiles -s -Wl,--subsystem,native -Wl,--image-base,0x10000 \
+		-Wl,--enable-reloc-section -Wl,-e,_DriverEntry@8 -o $@ $< -L$(B)/ros -lportcls -lntoskrnl -lhal -lgcc
 
 # Applications. FM.EXE, the file manager: no C runtime, imports only
 # KERNEL32, USER32 and GDI32, so it also runs on a bare Windows 95/98.
@@ -269,6 +329,10 @@ $(B)/CFGMGR32.DLL: w32/cfgmgr32/cfgmgr32.c w32/lib/mini.c w32/lib/mini.h
 $(B)/SETUPAPI.DLL: w32/setupapi/setupapi.c w32/lib/mini.c w32/lib/mini.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3A0000 -Wl,-e,_DllMain@12 -o $@ w32/setupapi/setupapi.c w32/lib/mini.c -lkernel32 -lgcc
+# KSUSER.DLL: kernel streaming's object creation for programs (docs/WDM.md)
+$(B)/KSUSER.DLL: w32/ksuser/ksuser.c w32/lib/mini.c w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3B0000 -Wl,-e,_DllMain@12 -o $@ w32/ksuser/ksuser.c w32/lib/mini.c -lkernel32 -lgcc
 $(B)/WINSPOOL.DRV: w32/winspool/winspool.c w32/lib/mini.c w32/lib/mini.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3D0000 -Wl,-e,_DllMain@12 -o $@ w32/winspool/winspool.c w32/lib/mini.c -lkernel32 -lgcc
@@ -498,6 +562,11 @@ $(B)/WDMTEST.EXE: tests/wdmtest.c tests/wdm/testwdm.h
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
+$(B)/KSTEST.EXE: tests/kstest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lsetupapi -lksuser -luser32 -lkernel32 -lgcc
 $(B)/TESTWDM.SYS: tests/wdm/testwdm.c tests/wdm/testwdm.h
 	@mkdir -p $(B)
 	$(MINGW) -Os -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
@@ -861,7 +930,7 @@ $(B)/MBR.BIN: loader/mbr.asm
 # the DirectDraw HAL DLL of the test drivers (DX-10)
 images: $(B)/W16THAL.DLL $(B)/W16DISP.DRV $(B)/HALTEST.EXE
 # the chip drivers' tests (DX-5)
-images: $(WDM) $(B)/TESTWDM.SYS $(B)/WDMTEST.EXE $(B)/KDRVTEST.EXE $(B)/ACCTEST.EXE $(B)/OVLTEST.EXE $(B)/DRUNTEST.EXE
+images: $(WDM) $(B)/TESTWDM.SYS $(B)/WDMTEST.EXE $(WDMAUDIO) $(B)/AC97WDM.SYS $(B)/KSUSER.DLL $(B)/KSTEST.EXE $(B)/KDRVTEST.EXE $(B)/ACCTEST.EXE $(B)/OVLTEST.EXE $(B)/DRUNTEST.EXE
 images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/RECTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/D3D8.DLL $(B)/D3D8TEST.EXE $(B)/D3D9.DLL $(B)/D3D9TEST.EXE $(B)/D3DRM.DLL $(B)/D3DXOF.DLL $(B)/RMTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/OLEAUT32.DLL $(B)/CFGMGR32.DLL $(B)/SETUPAPI.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/FSTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/DSETUP.DLL $(B)/DPLAYX.DLL $(B)/DPLAY.DLL $(B)/DPNET.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(B)/IOSTEST.VXD $(TESTCOMS) $(FD)/boot.img $(B)/MSACM32.DLL $(B)/MCIAVI32.DLL $(B)/QUARTZ.DLL $(B)/AMSTREAM.DLL $(B)/QZTEST.EXE $(B)/MPGFILE.DLL
 	B=$(B) bash scripts/mkimages.sh
 	B=$(B) bash scripts/mksystem.sh

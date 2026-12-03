@@ -1,24 +1,44 @@
 /* SETUPAPI.DLL for win98rw: the device information calls programs use to
- * list devices. There are no device interface classes yet: a class list
- * comes back empty (SetupDiEnumDeviceInterfaces and
- * SetupDiEnumDeviceInfo answer ERROR_NO_MORE_ITEMS). INF installation is
- * DRVINST's job (docs/STRUCTURE.md).
+ * list devices. Device interfaces are those WDM drivers registered and
+ * turned on (docs/WDM.md; KERNEL32's W98RW_DeviceInterface asks the WDM
+ * layer); device information elements are not listed yet
+ * (SetupDiEnumDeviceInfo answers ERROR_NO_MORE_ITEMS). INF installation
+ * is DRVINST's job (docs/STRUCTURE.md).
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define _SETUPAPI_
 #include "../lib/mini.h"
 #include <setupapi.h>
+#include <stddef.h>
 
 #define LIST_MAGIC 0x53444931u        /* "SDI1" */
 
+struct list { DWORD magic, interfaces; GUID cls; };
+
+static DWORD iface_name(const GUID *g, DWORD i, LPSTR buf, DWORD size)
+{
+    static DWORD (WINAPI *get)(const GUID *, DWORD, LPSTR, DWORD);
+    if (!get)
+        get = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_DeviceInterface");
+    if (!get) {
+        SetLastError(ERROR_NO_MORE_ITEMS);
+        return 0;
+    }
+    return get(g, i, buf, size);
+}
+
 EXPORT HDEVINFO WINAPI SetupDiGetClassDevsA(const GUID *cls, PCSTR enumr, HWND parent, DWORD flags)
 {
-    DWORD *l = HeapAlloc(GetProcessHeap(), 0, sizeof *l);
+    struct list *l = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *l);
     if (!l) {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return INVALID_HANDLE_VALUE;
     }
-    *l = LIST_MAGIC;
+    l->magic = LIST_MAGIC;
+    if ((flags & DIGCF_DEVICEINTERFACE) && cls) {
+        l->interfaces = 1;
+        l->cls = *cls;
+    }
     return (HDEVINFO)l;
 }
 
@@ -45,8 +65,19 @@ EXPORT BOOL WINAPI SetupDiEnumDeviceInterfaces(HDEVINFO h, PSP_DEVINFO_DATA d, c
 {
     if (!is_list(h))
         return FALSE;
-    SetLastError(ERROR_NO_MORE_ITEMS);
-    return FALSE;
+    const struct list *l = (const struct list *)h;
+    if (!g)
+        g = &l->cls;
+    if (!out || out->cbSize != sizeof *out) {
+        SetLastError(ERROR_INVALID_USER_BUFFER);
+        return FALSE;
+    }
+    if (!l->interfaces || !iface_name(g, i, NULL, 0))
+        return FALSE;                   /* ERROR_NO_MORE_ITEMS */
+    out->InterfaceClassGuid = *g;
+    out->Flags = SPINT_ACTIVE;
+    out->Reserved = i;
+    return TRUE;
 }
 
 EXPORT BOOL WINAPI SetupDiEnumDeviceInfo(HDEVINFO h, DWORD i, PSP_DEVINFO_DATA out)
@@ -63,8 +94,25 @@ EXPORT BOOL WINAPI SetupDiGetDeviceInterfaceDetailA(HDEVINFO h, PSP_DEVICE_INTER
 {
     if (!is_list(h))
         return FALSE;
-    SetLastError(ERROR_INVALID_PARAMETER);       /* no interface was handed out */
-    return FALSE;
+    if (!d || d->cbSize != sizeof *d) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    DWORD n = iface_name(&d->InterfaceClassGuid, (DWORD)d->Reserved, NULL, 0);
+    if (!n)
+        return FALSE;
+    DWORD want = (DWORD)offsetof(SP_DEVICE_INTERFACE_DETAIL_DATA_A, DevicePath) + n;
+    if (need)
+        *need = want;
+    if (!out || size < want) {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
+    }
+    if (out->cbSize != sizeof *out) {
+        SetLastError(ERROR_INVALID_USER_BUFFER);
+        return FALSE;
+    }
+    return iface_name(&d->InterfaceClassGuid, (DWORD)d->Reserved, out->DevicePath, n) != 0;
 }
 
 EXPORT BOOL WINAPI SetupDiGetDeviceRegistryPropertyA(HDEVINFO h, PSP_DEVINFO_DATA d, DWORD prop, PDWORD type,

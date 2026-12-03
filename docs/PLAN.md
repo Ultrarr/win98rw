@@ -223,12 +223,16 @@ WDM drivers ([WDM.md](WDM.md)). Done: `NTKERN.VXD`, `NTOSKRNL.EXE` and
 `DevLoader=*NTKERN`. A `.SYS` driver gets its PCI device's resources,
 interrupt and bus-master DMA, and serves Win32 programs through
 `CreateFile` and `DeviceIoControl`. This is tested in CI on QEMU's `edu`
-device.
+device. `KS.SYS`, `PORTCLS.SYS` and `DRMK.SYS` are built from ReactOS,
+and a WDM AC'97 miniport plays through kernel streaming from a Win32
+program (`KSUSER.DLL`, SETUPAPI device interfaces, overlapped stream
+writes), tested in CI on QEMU's AC'97.
 
 Left:
 
-- [ ] `PORTCLS.SYS` and `KS.SYS`, and a WINMM and DirectSound backend
-  over kernel streaming, for WDM sound drivers (AC'97)
+- [x] `PORTCLS.SYS` and `KS.SYS`, a WDM AC'97 miniport, kernel streaming
+  from Win32
+- [ ] A WINMM and DirectSound backend over kernel streaming
 - [ ] The WDM sound drivers of the laptops
 - [ ] USB: not in this layer; win98rw will have its own stack
 

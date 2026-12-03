@@ -47,6 +47,9 @@ Measured sizes: `NTKERN.VXD` is 4 KB, `NTOSKRNL.EXE` 82 KB on disk
 | IRPs, MDLs, device stacks, lookaside lists | `ntkern/ntoskrnl/wine/iomgr.c` | Wine, `dlls/ntoskrnl.exe/ntoskrnl.c`, LGPL-2.1-or-later ([THIRD_PARTY.md](../THIRD_PARTY.md)) |
 | Objects and handles, registry (over the kernel's registry), pool and memory, Rtl, C runtime, SEH, `DbgPrint` | `ob.c`, `reg.c`, `mm.c`, `rtl.c`, `printf.c` | ours |
 | HAL: ports, registers, stall, bus data, interrupt vectors, adapters | `ntkern/ntoskrnl/hal.c`; `HAL.DLL` only forwards to it (`ntkern/hal/hal.def`) | ours |
+| `IoCreateFile` with relative opens (KS pins), security and loader-resource stubs | `io.c`, `se.c` | ours |
+| `KS.SYS`, `PORTCLS.SYS`, `DRMK.SYS`: kernel streaming and the audio port class | built from `drivers/ksfilter/ks`, `drivers/wdm/audio/backpln/portcls` and `drivers/wdm/audio/drm/drmk` of ReactOS at the commit in `scripts/reactos.env` (`scripts/reactos.sh` fetches them) | ReactOS, GPL-2.0 ([THIRD_PARTY.md](../THIRD_PARTY.md)) |
+| `KSUSER.DLL` (`KsCreatePin` and the other creates), the device interfaces of `SETUPAPI.DLL` | `w32/ksuser/`, `w32/setupapi/` | ours |
 
 The headers are mingw-w64's DDK headers (`<ddk/wdm.h>` and others), and
 the drivers link against mingw-w64's `libntoskrnl.a` and `libhal.a`.
@@ -55,6 +58,17 @@ objects. There are about 570 exports. Functions whose names the headers
 already use as macros carry a `W98` suffix in our sources, and the suffix
 is cut from the exported name (`KeTickCountW98` is exported as
 `KeTickCount`).
+
+The ReactOS drivers are built with ReactOS's own headers from the same
+commit, because PortCls is C++ and wants the full DDK. Some of those
+headers are templates: `tools/xdkgen.py` expands them into
+`build/reactos-src/gen/`. `ntkern/reactos/include/` replaces two pieces
+that ReactOS generates or takes from a library: the `_SEH2_` macros
+(`pseh/pseh2.h`: the guarded block runs and the handler never does, since
+our `ProbeForRead` and `ProbeForWrite` do not raise) and `bugcodes.h`. `tools/spec2def.py` turns their
+`.spec` files into export tables and import libraries. The toolchain's
+GCC is built with C++ for them (`scripts/toolchain.sh`), without
+`libstdc++`.
 
 The behaviour follows the Windows DDK documentation. Wine and ReactOS
 code may be used as described in [CLEANROOM.md](CLEANROOM.md). No
@@ -103,9 +117,27 @@ symbolic link `\DosDevices\NAME`, through the kernel's vendor API:
 | 431h | close: `IRP_MJ_CLEANUP` and `IRP_MJ_CLOSE` |
 | 432h | `DeviceIoControl`: buffered, direct (`METHOD_IN_DIRECT` / `METHOD_OUT_DIRECT`) and neither I/O |
 | 433h, 434h | `ReadFile`, `WriteFile`, with the device's own I/O method |
+| 435h | open relative to an open file: `IRP_MJ_CREATE` with `RelatedFileObject` and a name, the way KS creates pins, allocators, clocks and nodes |
+| 436h | `DeviceIoControl` with an `OVERLAPPED`: started, returns `ERROR_IO_PENDING` |
+| 437h | the result of a request 436h started, or still pending |
+| 438h | the name of the Nth device interface of a class, for SETUPAPI |
 
-The request is synchronous. A program's `OVERLAPPED` is completed before
-the call returns. NTSTATUS values become Win32 error codes.
+`ReadFile`, `WriteFile` and `DeviceIoControl` without an `OVERLAPPED`
+are synchronous, and so are the codes other than the two below with one.
+
+`IOCTL_KS_WRITE_STREAM` and `IOCTL_KS_READ_STREAM` with an `OVERLAPPED`
+run asynchronously. The kernel copies the `KSSTREAM_HEADER`s and their
+data into pool memory and sends a kernel-mode IRP. The program's
+`GetOverlappedResult` asks with 437h (waiting, it sleeps 1 ms between
+asks); on completion the headers are copied back, and for a read the
+data too. `CancelIo` and closing the handle drop the requests still
+pending. NTSTATUS values become Win32 error codes.
+
+`SetupDiGetClassDevs` with `DIGCF_DEVICEINTERFACE`,
+`SetupDiEnumDeviceInterfaces` and `SetupDiGetDeviceInterfaceDetailA` list
+the interfaces drivers registered with `IoRegisterDeviceInterface`, as
+`\\?\...` paths that `CreateFile` opens. `KSUSER.DLL` creates pins and
+the other KS objects on such a handle.
 
 ## Tests
 
@@ -132,12 +164,33 @@ and writes, and checks create and close.
 so the 486 gets an APIC. The test does not use the APIC: the interrupt
 comes through the PIC.
 
+### Sound
+
+`wdmsnd.img` holds the same layer with `KS.SYS`, `PORTCLS.SYS`,
+`DRMK.SYS` and `AC97WDM.SYS` (`tests/wdm/ac97wdm.cpp`, ours): a WaveCyclic
+miniport for the Intel ICH AC'97 controller, installed by DRVINST from
+`tests/wdm/AC97WDM.INF`. It plays 48 kHz 16-bit stereo through a ring of
+32 buffer descriptors, interrupting at the end of each.
+
+`KSTEST.EXE` (`tests/kstest.c`) plays the way a program does without
+WINMM:
+
+- finds the render filter through SETUPAPI and opens it;
+- counts its pins with `KSPROPERTY_PIN_CTYPES`;
+- creates pin 0 with `KsCreatePin` and runs it;
+- writes 1.5 s of 1000 Hz and 1 s of 500 Hz in 100 ms frames, four
+  queued with overlapped `IOCTL_KS_WRITE_STREAM`, and checks how long
+  they took.
+
+`scripts/test-qemu.sh` runs it in the `sound` group on the 486 with
+20 MiB and the Pentium III with 64 MiB, and `scripts/wavcheck.py` looks
+for both tones in QEMU's recording of the codec.
+
 ## Next
 
-1. **Sound.** `PORTCLS.SYS` and `KS.SYS` on this layer (ReactOS's, which
-   is allowed reading and code for us). A `wdm` backend for WINMM and
-   DirectSound that plays through kernel streaming. AC'97 through a WDM
-   miniport.
+1. **WINMM and DirectSound over kernel streaming.** A `wdm` backend for
+   WINMM that plays and records through the pins, and DirectSound on top
+   of it.
 2. **Real drivers.** The WDM drivers of the test laptops' sound chips.
    Each missing kernel function is logged by name, which shows what to
    add next.

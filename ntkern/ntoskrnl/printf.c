@@ -285,6 +285,16 @@ int __cdecl swprintf(WCHAR *buf, const WCHAR *fmt, ...)
     return r;
 }
 
+int __cdecl _swprintf(WCHAR *buf, const WCHAR *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    struct out o = { NULL, buf, (size_t)-1 / 4, 0 };
+    int r = (int)format(&o, fmt, 1, ap);
+    va_end(ap);
+    return r;
+}
+
 int __cdecl vswprintf(WCHAR *buf, const WCHAR *fmt, va_list ap)
 {
     struct out o = { NULL, buf, (size_t)-1 / 4, 0 };

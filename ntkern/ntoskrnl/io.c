@@ -1518,16 +1518,26 @@ static void release_file(void *o)
     us_free(&f->FileName);
     if (f->DeviceObject)
         ObfDereferenceObject(f->DeviceObject);
+    if (f->RelatedFileObject)
+        ObfDereferenceObject(f->RelatedFileObject);
 }
 
-/* opens dev (the named device; requests go to the top of its stack) */
-static NTSTATUS open_file(DEVICE_OBJECT *dev, const UNICODE_STRING *rest, KPROCESSOR_MODE mode, FILE_OBJECT **out)
+/* opens dev (the named device; requests go to the top of its stack), or,
+ * with a related file, a name relative to it on its device (how kernel
+ * streaming creates pins on a filter: the name holds binary data) */
+static NTSTATUS open_file(DEVICE_OBJECT *dev, const UNICODE_STRING *rest, KPROCESSOR_MODE mode, FILE_OBJECT *related,
+                          FILE_OBJECT **out)
 {
     FILE_OBJECT *f = ob_create(OBT_FILE, sizeof *f, release_file);
     if (!f)
         return STATUS_INSUFFICIENT_RESOURCES;
     f->Type = 5;                        /* IO_TYPE_FILE */
     f->Size = sizeof *f;
+    if (related) {
+        dev = related->DeviceObject;
+        f->RelatedFileObject = related;
+        ObfReferenceObject(related);
+    }
     f->DeviceObject = dev;
     ObfReferenceObject(dev);
     KeInitializeEvent(&f->Lock, SynchronizationEvent, FALSE);
@@ -1563,9 +1573,7 @@ static NTSTATUS open_file(DEVICE_OBJECT *dev, const UNICODE_STRING *rest, KPROCE
     NTSTATUS s = io_sync_irp(top, irp);
     IoFreeIrp(irp);
     if (!NT_SUCCESS(s)) {
-        f->DeviceObject = NULL;
-        ObfDereferenceObject(dev);
-        ObfDereferenceObject(f);
+        ObfDereferenceObject(f);        /* release_file lets go of the device and the related file */
         return s;
     }
     *out = f;
@@ -1605,7 +1613,7 @@ NTSTATUS NTAPI IoGetDeviceObjectPointer(PUNICODE_STRING name, ACCESS_MASK a, PFI
         return STATUS_OBJECT_NAME_NOT_FOUND;
     }
     FILE_OBJECT *f;
-    s = open_file(d, &rest, KernelMode, &f);
+    s = open_file(d, &rest, KernelMode, NULL, &f);
     us_free(&n);
     ObfDereferenceObject(d);
     if (!NT_SUCCESS(s))
@@ -1627,6 +1635,77 @@ NTSTATUS NTAPI IoAttachDevice(PDEVICE_OBJECT src, PUNICODE_STRING target, PDEVIC
     return *out ? STATUS_SUCCESS : STATUS_NO_SUCH_DEVICE;
 }
 
+/* a name, or a name relative to an open file (RootDirectory) */
+NTSTATUS NTAPI IoCreateFile(PHANDLE h, ACCESS_MASK a, POBJECT_ATTRIBUTES oa, PIO_STATUS_BLOCK iosb, PLARGE_INTEGER size,
+                            ULONG attrs, ULONG share, ULONG disp, ULONG opts, PVOID ea, ULONG ealen,
+                            CREATE_FILE_TYPE type, PVOID extra, ULONG flags)
+{
+    (void)a; (void)size; (void)attrs; (void)share; (void)disp; (void)opts; (void)ea; (void)ealen; (void)type;
+    (void)extra; (void)flags;
+    FILE_OBJECT *f = NULL, *related = NULL;
+    NTSTATUS s;
+    if (oa->RootDirectory) {
+        related = ob_from_handle(oa->RootDirectory, OBT_FILE);
+        if (!related)
+            return STATUS_INVALID_HANDLE;
+        s = open_file(NULL, oa->ObjectName, KernelMode, related, &f);
+        ObfDereferenceObject(related);
+    } else {
+        UNICODE_STRING n, rest;
+        s = resolve(oa->ObjectName, &n);
+        if (s)
+            return s;
+        DEVICE_OBJECT *d = device_of(&n, &rest);
+        if (!d) {
+            us_free(&n);
+            return STATUS_OBJECT_NAME_NOT_FOUND;
+        }
+        s = open_file(d, &rest, KernelMode, NULL, &f);
+        us_free(&n);
+        ObfDereferenceObject(d);
+    }
+    if (iosb) {
+        iosb->Status = s;
+        iosb->Information = NT_SUCCESS(s) ? FILE_OPENED : 0;
+    }
+    if (!NT_SUCCESS(s))
+        return s;
+    *h = ob_handle(f, OBT_FILE);
+    ObfDereferenceObject(f);
+    if (!*h) {
+        close_file(f);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI forward_done(PDEVICE_OBJECT d, PIRP irp, PVOID ctx)
+{
+    (void)d; (void)irp;
+    KeSetEvent(ctx, IO_NO_INCREMENT, FALSE);
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+/* sends the request one level down and waits; the caller completes it */
+BOOLEAN NTAPI IoForwardIrpSynchronously(PDEVICE_OBJECT dev, PIRP irp)
+{
+    if (irp->CurrentLocation <= 1)
+        return FALSE;
+    KEVENT done;
+    KeInitializeEvent(&done, NotificationEvent, FALSE);
+    IoCopyCurrentIrpStackLocationToNext(irp);
+    IoSetCompletionRoutine(irp, forward_done, &done, TRUE, TRUE, TRUE);
+    if (IoCallDriver(dev, irp) == STATUS_PENDING)
+        KeWaitForSingleObject(&done, Executive, KernelMode, FALSE, NULL);
+    return TRUE;
+}
+
+PGENERIC_MAPPING NTAPI IoGetFileObjectGenericMapping(VOID)
+{
+    static GENERIC_MAPPING m = { FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS };
+    return &m;
+}
+
 /* ----------------------------------- Win32 calls (vendor API 430h) */
 
 #define E_OK 0
@@ -1645,6 +1724,8 @@ static ULONG win32_error(NTSTATUS s)
 {
     switch (s) {
     case STATUS_SUCCESS: return E_OK;
+    case STATUS_PENDING: return E_IO_PENDING;
+    case STATUS_NO_MORE_ENTRIES: return 259;    /* ERROR_NO_MORE_ITEMS */
     case STATUS_BUFFER_OVERFLOW: return E_MORE_DATA;
     case STATUS_BUFFER_TOO_SMALL: return E_INSUFFICIENT_BUFFER;
     case STATUS_INVALID_PARAMETER: return E_PARAM;
@@ -1682,7 +1763,7 @@ static NTSTATUS vc_open(struct ntk_vcall *c)
         return STATUS_OBJECT_NAME_NOT_FOUND;
     }
     FILE_OBJECT *f;
-    s = open_file(d, &rest, UserMode, &f);
+    s = open_file(d, &rest, UserMode, NULL, &f);
     us_free(&name);
     ObfDereferenceObject(d);
     if (!NT_SUCCESS(s))
@@ -1800,6 +1881,226 @@ static NTSTATUS vc_request(FILE_OBJECT *f, UCHAR major, ULONG code, PVOID in, UL
     return s;
 }
 
+/* 435h: a file relative to an open one (kernel streaming's pins: the
+ * name is binary, a GUID string and the connection's structures) */
+static NTSTATUS vc_open_related(FILE_OBJECT *parent, struct ntk_vcall *c)
+{
+    if (c->ecx > 0x1000 || !kapi->user_ok(c->esi, c->ecx))
+        return STATUS_INVALID_PARAMETER;
+    UNICODE_STRING name;
+    name.Buffer = pool_alloc(c->ecx + 2);
+    if (!name.Buffer)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    memcpy(name.Buffer, (const void *)c->esi, c->ecx);
+    name.Length = name.MaximumLength = (USHORT)c->ecx;
+    FILE_OBJECT *f;
+    NTSTATUS s = open_file(NULL, &name, UserMode, parent, &f);
+    pool_free(name.Buffer);
+    if (!NT_SUCCESS(s))
+        return s;
+    HANDLE h = ob_handle(f, OBT_FILE);
+    ObfDereferenceObject(f);
+    if (!h) {
+        close_file(f);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    c->ebx = (uint32_t)h;
+    return STATUS_SUCCESS;
+}
+
+/* 436h and 437h: kernel streaming's IOCTL_KS_WRITE_STREAM and
+ * IOCTL_KS_READ_STREAM complete later, when the device has played or
+ * recorded the data, and a program's memory is only there while it calls
+ * us. So such a request gets a copy of its stream headers and data in
+ * pool, runs as a kernel-mode request, and the program asks for the
+ * result (437h), which copies what was recorded back. Our design, for the
+ * Windows semantics of overlapped DeviceIoControl. */
+#define IOCTL_KS_WRITE_STREAM_ 0x2F8013u
+#define IOCTL_KS_READ_STREAM_ 0x2F4017u
+struct ks_header {                      /* KSSTREAM_HEADER */
+    ULONG Size, TypeSpecificFlags;
+    LONGLONG Time;
+    ULONG Numerator, Denominator;
+    LONGLONG Duration;
+    ULONG FrameExtent, DataUsed;
+    ULONG Data;
+    ULONG OptionsFlags;
+};
+struct async {
+    struct async *next;
+    FILE_OBJECT *f;
+    ULONG id, read;
+    IO_STATUS_BLOCK iosb;
+    KEVENT done;
+    ULONG user_hdrs, nbytes;            /* the program's headers (linear) */
+    UCHAR *copy;                        /* headers, then each one's data */
+};
+static struct async *asyncs;
+static ULONG async_ids;
+
+static void async_free(struct async *a)
+{
+    for (struct async **p = &asyncs; *p; p = &(*p)->next)
+        if (*p == a) {
+            *p = a->next;
+            break;
+        }
+    ObfDereferenceObject(a->f);
+    pool_free(a->copy);
+    pool_free(a);
+}
+
+static NTSTATUS vc_async(FILE_OBJECT *f, struct ntk_vcall *c)
+{
+    const uint32_t *arg = (const uint32_t *)c->esi;
+    if (!kapi->user_ok(c->esi, 16))
+        return STATUS_INVALID_PARAMETER;
+    ULONG code = c->ecx, hdrs = arg[2] ? c->base + arg[2] : 0, n = arg[3];
+    c->edx = 0;
+    if (code != IOCTL_KS_WRITE_STREAM_ && code != IOCTL_KS_READ_STREAM_) {
+        ULONG_PTR info = 0;             /* anything else is done at once */
+        uint32_t in = arg[0] ? c->base + arg[0] : 0, nin = arg[1];
+        if ((nin && !kapi->user_ok(in, nin)) || (n && !kapi->user_ok(hdrs, n)))
+            return STATUS_INVALID_PARAMETER;
+        NTSTATUS s = vc_request(f, IRP_MJ_DEVICE_CONTROL, code, (PVOID)in, nin, (PVOID)hdrs, n, &info);
+        c->ecx = info;
+        return s;
+    }
+    if (!n || n > 0x1000 || !kapi->user_ok(hdrs, n))
+        return STATUS_INVALID_PARAMETER;
+    /* the size of the copy: the headers, and every header's frame */
+    ULONG total = n, off;
+    for (off = 0; off + sizeof(struct ks_header) <= n;) {
+        const struct ks_header *h = (const struct ks_header *)(hdrs + off);
+        if (h->Size < sizeof *h || h->FrameExtent > 0x100000 ||
+            (h->FrameExtent && !kapi->user_ok(c->base + h->Data, h->FrameExtent)))
+            return STATUS_INVALID_PARAMETER;
+        total += (h->FrameExtent + 7) & ~7u;
+        off += h->Size;
+    }
+    struct async *a = pool_alloc(sizeof *a);
+    UCHAR *copy = pool_alloc(total);
+    if (!a || !copy) {
+        pool_free(a);
+        pool_free(copy);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    memset(a, 0, sizeof *a);
+    memcpy(copy, (const void *)hdrs, n);
+    ULONG data = n;
+    for (off = 0; off + sizeof(struct ks_header) <= n;) {
+        struct ks_header *h = (struct ks_header *)(copy + off);
+        if (h->FrameExtent) {
+            if (code == IOCTL_KS_WRITE_STREAM_)
+                memcpy(copy + data, (const void *)(c->base + h->Data), h->FrameExtent);
+            h->Data = (ULONG)(copy + data);
+            data += (h->FrameExtent + 7) & ~7u;
+        }
+        off += h->Size;
+    }
+    a->f = f;
+    ObfReferenceObject(f);
+    a->id = ++async_ids ? async_ids : ++async_ids;
+    a->read = code == IOCTL_KS_READ_STREAM_;
+    a->user_hdrs = hdrs - c->base;
+    a->nbytes = n;
+    a->copy = copy;
+    KeInitializeEvent(&a->done, NotificationEvent, FALSE);
+    a->iosb.Status = STATUS_PENDING;
+    a->next = asyncs;
+    asyncs = a;
+    DEVICE_OBJECT *top = IoGetRelatedDeviceObject(f);
+    IRP *irp = IoAllocateIrp(top->StackSize, FALSE);
+    if (!irp) {
+        async_free(a);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    irp->RequestorMode = KernelMode;
+    irp->UserIosb = &a->iosb;
+    irp->UserEvent = &a->done;
+    irp->UserBuffer = copy;
+    irp->Tail.Overlay.OriginalFileObject = f;
+    irp->Tail.Overlay.Thread = (PETHREAD)KeGetCurrentThread();
+    IO_STACK_LOCATION *sp = IoGetNextIrpStackLocation(irp);
+    sp->MajorFunction = IRP_MJ_DEVICE_CONTROL;
+    sp->FileObject = f;
+    sp->Parameters.DeviceIoControl.IoControlCode = code;
+    sp->Parameters.DeviceIoControl.OutputBufferLength = n;
+    NTSTATUS s = IoCallDriver(top, irp);
+    if (s != STATUS_PENDING && a->iosb.Status == STATUS_PENDING) {
+        a->iosb.Status = s;             /* failed without completing it */
+        KeSetEvent(&a->done, IO_NO_INCREMENT, FALSE);
+    }
+    c->edx = a->id;
+    return STATUS_PENDING;
+}
+
+static NTSTATUS vc_async_result(FILE_OBJECT *f, struct ntk_vcall *c)
+{
+    struct async *a = asyncs;
+    while (a && (a->id != c->ecx || a->f != f))
+        a = a->next;
+    if (!a)
+        return STATUS_INVALID_PARAMETER;
+    if (!KeReadStateEvent(&a->done))
+        return STATUS_PENDING;
+    NTSTATUS s = a->iosb.Status;
+    ULONG hdrs = c->base + a->user_hdrs;
+    if (kapi->user_ok(hdrs, a->nbytes)) {
+        /* the headers back (DataUsed and the times), with the program's
+         * data pointers; a recording's data too */
+        for (ULONG off = 0; off + sizeof(struct ks_header) <= a->nbytes;) {
+            struct ks_header *k = (struct ks_header *)(a->copy + off), *u = (struct ks_header *)(hdrs + off);
+            ULONG user_data = u->Data;
+            if (a->read && k->DataUsed && k->DataUsed <= u->FrameExtent &&
+                kapi->user_ok(c->base + user_data, k->DataUsed))
+                memcpy((void *)(c->base + user_data), (const void *)k->Data, k->DataUsed);
+            memcpy(u, k, sizeof *k);
+            u->Data = user_data;
+            off += k->Size;
+        }
+    }
+    c->ecx = a->iosb.Information;
+    async_free(a);
+    return s;
+}
+
+/* 438h: the Nth (ECX) interface of a class (the GUID at ESI) that is on,
+ * as a Win32 name (\\?\...) into EDI, EDX bytes */
+static NTSTATUS vc_interface(struct ntk_vcall *c)
+{
+    if (!kapi->user_ok(c->esi, 16) || !c->edx || !kapi->user_ok(c->edi, c->edx))
+        return STATUS_INVALID_PARAMETER;
+    ULONG k = 0;
+    for (struct iface *i = ifaces; i; i = i->next) {
+        if (memcmp(&i->guid, (const void *)c->esi, 16) || !i->on || k++ != c->ecx)
+            continue;
+        char *o = (char *)c->edi;
+        ULONG n = i->link.Length / 2;
+        if (n + 1 > c->edx) {
+            c->edx = n + 1;
+            return STATUS_BUFFER_TOO_SMALL;
+        }
+        for (ULONG j = 0; j < n; j++)
+            o[j] = (char)i->link.Buffer[j];
+        o[n] = 0;
+        o[1] = '\\';                    /* \??\ to \\?\ */
+        c->edx = n + 1;
+        return STATUS_SUCCESS;
+    }
+    return STATUS_NO_MORE_ENTRIES;
+}
+
+/* a closed file: its finished requests go (closing cancels the others) */
+static void async_drop(FILE_OBJECT *f)
+{
+    for (struct async *a = asyncs, *next; a; a = next) {
+        next = a->next;
+        if (a->f == f && KeReadStateEvent(&a->done))
+            async_free(a);
+    }
+}
+
 static void vcall(struct ntk_vcall *c)
 {
     USHORT fs = ntk_fs_enter();
@@ -1807,6 +2108,8 @@ static void vcall(struct ntk_vcall *c)
     NTSTATUS s = STATUS_INVALID_PARAMETER;
     if (c->fn == 0x430) {
         s = vc_open(c);
+    } else if (c->fn == 0x438) {
+        s = vc_interface(c);
     } else {
         FILE_OBJECT *f = ob_from_handle((HANDLE)c->ebx, OBT_FILE);
         if (!f) {
@@ -1819,8 +2122,18 @@ static void vcall(struct ntk_vcall *c)
         switch (c->fn) {
         case 0x431:
             close_file(f);
+            async_drop(f);
             ZwClose((HANDLE)c->ebx);
             s = STATUS_SUCCESS;
+            break;
+        case 0x435:
+            s = vc_open_related(f, c);
+            break;
+        case 0x436:
+            s = vc_async(f, c);
+            break;
+        case 0x437:
+            s = vc_async_result(f, c);
             break;
         case 0x432: {
             const uint32_t *a = (const uint32_t *)c->esi;
