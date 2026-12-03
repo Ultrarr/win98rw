@@ -1547,6 +1547,9 @@ static DWORD drawn_ms(IDirectDrawSurface7 *rt, DWORD t0)
     return now_ms() - t0;
 }
 
+/* qprof phase markers (tools/qprof): a MOV that does nothing else */
+#define PHASE(n) __asm__ volatile(".byte 0xB8," #n ",0x50,0x52,0x4D" ::: "eax")
+
 static void t_speed(void)
 {
     const int W = 640, H = 480;
@@ -1566,6 +1569,7 @@ static void t_speed(void)
 
     /* small Gouraud triangles (about 50 pixels each) with the depth test */
     static struct tl v[600];
+    PHASE(1);
     DWORD t0 = now_ms(), n = 0, ms;
     do {
         for (int i = 0; i < 600; i += 3) {
@@ -1578,6 +1582,7 @@ static void t_speed(void)
         n += 200;
     } while (now_ms() - t0 < 400);
     ms = drawn_ms(rt, t0);
+    PHASE(0);
     note("speed small Gouraud triangles with depth: %u per second", (unsigned)(n * 1000 / (ms ? ms : 1)));
 
     /* fill rate: a textured (64x64, perspective) screen per frame */
@@ -1652,6 +1657,7 @@ static void t_speed(void)
     HR(IDirect3DDevice7_SetLight(dev, 0, &l), D3D_OK);
     HR(IDirect3DDevice7_LightEnable(dev, 0, TRUE), D3D_OK);
     static struct xyzn g[17 * 2];
+    PHASE(4);
     t0 = now_ms();
     n = 0;
     do {
@@ -1668,6 +1674,7 @@ static void t_speed(void)
         }
     } while (now_ms() - t0 < 400);
     ms = drawn_ms(rt, t0);
+    PHASE(0);
     note("speed transformed and lit triangles (big): %u per second", (unsigned)(n * 1000 / (ms ? ms : 1)));
     HR(IDirect3DDevice7_EndScene(dev), D3D_OK);
 

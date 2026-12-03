@@ -5,10 +5,13 @@
  *           command parser, clears
  *   tex.c   texture surfaces converted to 32-bit ARGB when their pixels
  *           change (DDRAW's stamp), sampling for the general path
- *   tri.c   triangle setup, scanlines, perspective in 16-pixel steps,
- *           lines and points
- *   span.c  the pixel loops: one general loop for every state, and loops
- *           specialised for the common states (generated with macros)
+ *   tri.c   triangle setup, scanlines (stepped in fixed point when the
+ *           values stay in range), perspective in 16-pixel steps, lines
+ *           and points
+ *   span.c  the pixel loops: one general loop for every state, loops
+ *           specialised for the common states (generated with macros),
+ *           and Gouraud loops in assembly (per span, and per triangle
+ *           with its scanlines)
  *
  * Fixed point in the pixel loops: colours 8.16, texture coordinates in
  * texels 16.16, depth z * 2^30. No run-time code generation (Crusoe).
@@ -100,6 +103,26 @@ struct span {
 };
 typedef void (*span_fn)(struct span *s);
 
+/* A Gouraud triangle with 16-bit depth on a 16-bit target, all its
+ * scanlines in one loop (span.c, gtri_*): built by tri.c. Edges in 16.16
+ * pixels, z in 16.16 depth units, colours in 8.24; the values are those
+ * at x = 0 of the current scanline (modulo 2^32). The layout is used by
+ * assembly. */
+struct gtri {
+    int lx, ldx, rx, rdx, n;            /* the first half: edges and scanlines */
+    int lx2, ldx2, rx2, rdx2, n2;       /* the second half */
+    BYTE *row;
+    LONG pitch;
+    LONG zoff, dzoff;                   /* depth buffer minus target address on the scanline; its step */
+    int cl, cr;                         /* clip: first and last + 1 pixel */
+    DWORD bz, br, bg, bb;
+    int xz, xr, xg, xb;
+    int yz, yr, yg, yb;
+    DWORD z;                            /* used by the loop */
+    BYTE *end;
+};
+typedef void (*gtri_fn)(const struct gtri *g);
+
 struct swctx {
     LPDDRAWI_DDRAWSURFACE_LCL rt, zb;
     DWORD rs[RS_MAX];
@@ -146,6 +169,7 @@ struct swctx {
     span_fn span;                       /* the loop for these states */
     int fast;                           /* span is a specialised loop */
     span_fn span_white;                 /* the loop for white triangles (texture alone), or NULL */
+    gtri_fn gtri;                       /* span's states as a whole-triangle loop (struct gtri), or NULL */
     int fp_zless, fp_amode, fp_amin;    /* its parameters (span.c) */
     const WORD *tex16;                  /* stage 0's texture in the target's format (span.c) */
     int ok;                             /* drawable (target known and not lost) */
