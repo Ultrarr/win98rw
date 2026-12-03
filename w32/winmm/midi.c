@@ -314,7 +314,7 @@ EXPORT MMRESULT WINAPI midiOutLongMsg(HMIDIOUT h, LPMIDIHDR p, UINT n)
     return MMSYSERR_NOERROR;
 }
 
-EXPORT MMRESULT WINAPI midiOutReset(HMIDIOUT h)
+static MMRESULT midiOutReset_now(HMIDIOUT h)
 {
     if (mstream_of((HANDLE)h))
         midiStreamStop((HMIDISTRM)h);
@@ -334,6 +334,15 @@ EXPORT MMRESULT WINAPI midiOutReset(HMIDIOUT h)
     }
     m->running = 0;
     return MMSYSERR_NOERROR;
+}
+
+/* the headers come back before the call returns, as on Windows */
+EXPORT MMRESULT WINAPI midiOutReset(HMIDIOUT h)
+{
+    cb_sync(1);
+    MMRESULT r = midiOutReset_now(h);
+    cb_sync(0);
+    return r;
 }
 
 /* the FM synthesizer has a volume; a handle or a device ID */

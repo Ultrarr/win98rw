@@ -224,6 +224,38 @@ void cbq_process_end(DWORD pid)
         c->pid = 0;                     /* the thread ends with the process */
 }
 
+/* threads inside a call whose callbacks must be made before it returns
+ * (waveOutReset ...): the thread id and how deep */
+static volatile struct { DWORD tid; int depth; } syncs[8];
+
+void cb_sync(int on)
+{
+    DWORD t = GetCurrentThreadId();
+    for (u32 i = 0; i < 8; i++)
+        if (syncs[i].tid == t) {
+            syncs[i].depth += on ? 1 : -1;
+            if (syncs[i].depth <= 0)
+                syncs[i].tid = 0;
+            return;
+        }
+    if (!on)
+        return;
+    for (u32 i = 0; i < 8; i++)
+        if (InterlockedCompareExchange((LONG *)&syncs[i].tid, (LONG)t, 0) == 0) {
+            syncs[i].depth = 1;
+            return;
+        }
+}
+
+static int in_sync(void)
+{
+    DWORD t = GetCurrentThreadId();
+    for (u32 i = 0; i < 8; i++)
+        if (syncs[i].tid == t)
+            return 1;
+    return 0;
+}
+
 static void call_function(mmcb_t cb, HANDLE h, UINT msg, DWORD_PTR inst, DWORD_PTR p1, DWORD_PTR p2)
 {
     struct cbq *c = ours((DWORD_PTR)cb) ? NULL : cbq_of(me(), 1);
@@ -248,9 +280,9 @@ static void call_function(mmcb_t cb, HANDLE h, UINT msg, DWORD_PTR inst, DWORD_P
     wake(c->tid);
     /* opening and closing are done when the call returns, as on Windows:
      * the program sees its OPEN before waveOutOpen returns and nothing
-     * after CLOSE */
+     * after CLOSE; a reset gives the headers back before it returns */
     if (msg == WOM_OPEN || msg == WIM_OPEN || msg == MOM_OPEN || msg == MIM_OPEN ||
-        msg == WOM_CLOSE || msg == WIM_CLOSE || msg == MOM_CLOSE || msg == MIM_CLOSE)
+        msg == WOM_CLOSE || msg == WIM_CLOSE || msg == MOM_CLOSE || msg == MIM_CLOSE || in_sync())
         while ((int)(mine - c->head) > 0 && c->pid == me())
             Sleep(1);
 }
