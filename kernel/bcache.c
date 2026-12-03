@@ -187,13 +187,42 @@ static struct bcb *fill(u32 dev, u32 lba, u32 n)
     return first;
 }
 
-/* how many of the sectors from lba on (at most n) are not cached */
-static u32 missing_run(u32 dev, u32 lba, u32 n)
+/* how many of the sectors from lba on (at most n, at most max) are not cached */
+static u32 missing_run(u32 dev, u32 lba, u32 n, u32 max)
 {
     u32 k = 0;
-    while (k < n && k < RUN && !find(dev, lba + k))
+    while (k < n && k < max && !find(dev, lba + k))
         k++;
     return k;
+}
+
+/* A transfer this big (an eighth of the cache or more: 256 KiB at 2 MiB)
+ * goes between the program's buffer and the disk directly: kept, it would
+ * only push everything else out of the cache. A program's call comes in
+ * parts (KERNEL32 asks for 32 KiB at a time, so that interrupts do not
+ * wait long): hint is the size of the whole, and its parts of 8 KiB or
+ * more count as big too. */
+static u32 hint;
+void bc_hint(u32 sectors) { hint = sectors; }
+static int big(u32 n) { return n >= maxbcb / 8 || (n >= 16 && hint >= maxbcb / 8); }
+
+static u32 drain_devs;              /* the disks written to since their last FLUSH CACHE */
+static u32 direct_since;            /* when a direct write left drain_devs set */
+
+/* FLUSH CACHE for the disks written to since theirs: on a flush, and a
+ * second after a direct write when nothing else is waiting (kfs_timer) */
+static void flush_drives(void)
+{
+    for (u32 d = 0; d < ata_count; d++)
+        if (drain_devs & (1u << d))
+            ata_flush(d);
+    drain_devs = 0;
+}
+
+void bc_idle(void)
+{
+    if (drain_devs && !ndirty && vtd_ms() - direct_since >= 1000)
+        flush_drives();
 }
 
 struct bcb *bc_get(u32 dev, u32 lba, u32 ahead)
@@ -216,7 +245,7 @@ struct bcb *bc_get(u32 dev, u32 lba, u32 ahead)
         ahead = (u32)(ata[dev].sectors - lba - 1);
     if (ahead > maxbcb / 4)
         ahead = maxbcb / 4;
-    return fill(dev, lba, missing_run(dev, lba, 1 + ahead));
+    return fill(dev, lba, missing_run(dev, lba, 1 + ahead, RUN));
 }
 
 struct bcb *bc_new(u32 dev, u32 lba)
@@ -253,12 +282,14 @@ int bc_read(u32 dev, u32 lba, u32 n, void *dst)
             d += 512, lba++, n--;
             continue;
         }
-        /* a run of misses: one disk request, straight into dst, and kept */
-        u32 k = missing_run(dev, lba, n);
+        /* a run of misses: one disk request, straight into dst, and kept
+         * unless the transfer is big */
+        int keep = !big(n);
+        u32 k = missing_run(dev, lba, n, keep ? RUN : 256);
         bc_misses += k;
         if (ata_rw(dev, lba, k, d, 0))
             return -1;
-        for (u32 i = 0; i < k; i++) {
+        for (u32 i = 0; keep && i < k; i++) {
             struct bcb *e = install(dev, lba + i);
             if (e)
                 memcpy(e->data, d + i * 512, 512);
@@ -271,6 +302,24 @@ int bc_read(u32 dev, u32 lba, u32 n, void *dst)
 int bc_write(u32 dev, u32 lba, u32 n, const void *src)
 {
     const u8 *s = src;
+    if (big(n) && maxbcb) {
+        /* straight to the disk; sectors already in the cache get the new
+         * data and are clean (the disk has it now) */
+        for (u32 i = 0; i < n; i++) {
+            struct bcb *b = find(dev, lba + i);
+            if (b) {
+                memcpy(b->data, s + i * 512, 512);
+                if (b->dirty) {
+                    b->dirty = 0;
+                    ndirty--;
+                }
+            }
+        }
+        if (!drain_devs)
+            direct_since = vtd_ms();
+        drain_devs |= 1u << dev;
+        return ata_rw(dev, lba, n, (void *)s, 1);
+    }
     for (; n; n--, lba++, s += 512) {
         struct bcb *b = bc_new(dev, lba);
         if (!b) {
@@ -329,7 +378,6 @@ static void sift(u32 *x, u32 i, u32 n)
 
 static u32 *list;                   /* dirty entries in disk order (bc_flush, bc_drain) */
 static u32 cap, drain_n, drain_i;   /* bc_drain's place in list */
-static u32 drain_devs;              /* the disks it wrote to since its last FLUSH CACHE */
 
 static int grow_list(void)
 {
@@ -392,12 +440,8 @@ u32 bc_drain(u32 max, u32 max_ms)
         done += j - drain_i;
         drain_i = j;
     }
-    if (drain_i >= drain_n || !ndirty) {
-        for (u32 d = 0; d < ata_count; d++)
-            if (drain_devs & (1u << d))
-                ata_flush(d);
-        drain_devs = 0;
-    }
+    if (drain_i >= drain_n || !ndirty)
+        flush_drives();
     if (!ndirty)
         drain_n = drain_i = 0;
     return done;
@@ -407,8 +451,10 @@ u32 bc_capacity(void) { return maxbcb; }
 
 int bc_flush(int dev)
 {
-    if (!ndirty)
+    if (!ndirty) {
+        flush_drives();
         return 0;
+    }
     drain_n = drain_i = 0;          /* the list is made again here */
     grow_list();
     u32 n = 0, err = 0, devs = 0;
@@ -443,9 +489,8 @@ int bc_flush(int dev)
         ndirty -= j - i;
         i = j;
     }
-    for (u32 d = 0; d < ata_count; d++)
-        if (devs & (1u << d))
-            ata_flush(d);
+    drain_devs |= devs;
+    flush_drives();
     if (ndirty)
         dirty_since = vtd_ms();
     return err ? -1 : 0;

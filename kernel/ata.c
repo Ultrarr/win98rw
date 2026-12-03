@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * IDE/ATA hard disks in protected mode, by programmed I/O
- * (docs/cleanroom/disk.md, "The ATA driver").
+ * IDE/ATA hard disks in protected mode, by programmed I/O or, on a PCI
+ * IDE controller the BIOS set up for it, by bus master DMA
+ * (docs/cleanroom/disk.md, "ATA disks").
  *
  * The two legacy channels (1F0h/3F6h and 170h/376h), master and slave.
  * A device is found by IDENTIFY DEVICE; ATAPI devices (CD-ROM drives)
@@ -15,6 +16,7 @@
  * that). */
 #include "kernel.h"
 #include "kfs.h"
+#include "vmmint.h"
 
 struct ata_dev ata[ATA_MAX];
 u32 ata_count;
@@ -26,6 +28,8 @@ u32 ata_atapi;                      /* bit n: channel n has an ATAPI device (lef
 #define ST_DRQ 0x08
 #define ST_ERR 0x01
 #define SPIN 20000000u              /* status polls before a timeout: seconds on any machine */
+
+static inline void outl(u16 p, u32 v) { __asm__ volatile("outl %0,%1" :: "a"(v), "Nd"(p)); }
 
 static u16 io_of(u32 ch) { return ch ? 0x170 : 0x1F0; }
 static u16 ctl_of(u32 ch) { return ch ? 0x376 : 0x3F6; }
@@ -120,6 +124,110 @@ static int identify(u32 ch, u32 sl, u16 *id)
     return 1;
 }
 
+static int pio_rw(struct ata_dev *d, u64 lba, u32 n, u8 *p, int write);
+static u32 *prd;                    /* bus master DMA: the region table, a page of its own */
+static u32 prd_phys;
+
+static int same(const u8 *a, const u8 *b, u32 n)
+{
+    while (n--)
+        if (*a++ != *b++)
+            return 0;
+    return 1;
+}
+
+static u32 pci_read(u32 bus, u32 dev, u32 fn, u32 reg)
+{
+    u32 v, a = 0x80000000u | bus << 16 | dev << 11 | fn << 8 | (reg & 0xFC);
+    __asm__ volatile("outl %0, %w1" :: "a"(a), "Nd"((u16)0xCF8));
+    __asm__ volatile("inl %w1, %0" : "=a"(v) : "Nd"((u16)0xCFC));
+    return v;
+}
+
+static void pci_write(u32 bus, u32 dev, u32 fn, u32 reg, u32 v)
+{
+    u32 a = 0x80000000u | bus << 16 | dev << 11 | fn << 8 | (reg & 0xFC);
+    __asm__ volatile("outl %0, %w1" :: "a"(a), "Nd"((u16)0xCF8));
+    __asm__ volatile("outl %0, %w1" :: "a"(v), "Nd"((u16)0xCFC));
+}
+
+/* The bus master registers of the PCI IDE controller that decodes the
+ * legacy channels (class 01h, subclass 01h, programming interface bit 7
+ * "bus master", bits 0 and 2 clear: both channels in compatibility mode).
+ * A drive keeps DMA when it has a DMA mode selected, the BIOS marked it
+ * set up (status bit 5 or 6) and a read by DMA gives the same sectors as
+ * one by PIO; else PIO. SET W98RW_IDEDMA=ON before W98RW drops the first
+ * two conditions (as the DMA box of Windows 98's disk properties),
+ * W98RW_IDEDMA=OFF keeps every drive on PIO. */
+static void dma_init(void)
+{
+    const char *sw = vmm_getenv("W98RW_IDEDMA");
+    int force = sw && (sw[0] | 0x20) == 'o' && (sw[1] | 0x20) == 'n';
+    u32 want = 0;
+    for (u32 i = 0; i < ata_count; i++) {
+        if (ata[i].dma == 2 && !force)
+            ata[i].dma = 0;         /* no DMA mode selected: nobody set it up */
+        want |= ata[i].dma;
+    }
+    if (!want || (sw && (sw[0] | 0x20) == 'o' && (sw[1] | 0x20) == 'f')) {
+        for (u32 i = 0; i < ata_count; i++)
+            ata[i].dma = 0;
+        return;
+    }
+    u16 base = 0;
+    for (u32 bus = 0; bus < 8 && !base; bus++)
+        for (u32 dv = 0; dv < 32 && !base; dv++)
+            for (u32 fn = 0; fn < 8 && !base; fn++) {
+                u32 vid = pci_read(bus, dv, fn, 0);
+                if ((vid & 0xFFFF) == 0xFFFF) {
+                    if (!fn)
+                        break;
+                    continue;
+                }
+                u32 cls = pci_read(bus, dv, fn, 8);
+                if ((cls >> 16) == 0x0101 && (cls & 0x8000) && !(cls & 0x0500)) {
+                    u32 bar = pci_read(bus, dv, fn, 0x20);
+                    u32 cmd = pci_read(bus, dv, fn, 4);
+                    if ((bar & 1) && (bar & 0xFFFC) && (cmd & 1)) {
+                        base = (u16)(bar & 0xFFFC);
+                        if (!(cmd & 4))     /* bus mastering on: DMA only starts when asked */
+                            pci_write(bus, dv, fn, 4, (cmd & 0xFFFF) | 4);
+                    }
+                }
+                if (!fn && !(pci_read(bus, dv, 0, 0x0C) & 0x800000))
+                    break;          /* not a multi-function device */
+            }
+    u32 f = base ? frame_alloc() : 0;
+    if (f) {
+        prd_phys = f;
+        prd = (u32 *)P2V(f);
+    }
+    static u8 a[4096] __attribute__((aligned(4096))), b[4096] __attribute__((aligned(4096)));
+    for (u32 i = 0; i < ata_count; i++) {
+        struct ata_dev *d = &ata[i];
+        if (!d->dma)
+            continue;
+        d->dma = 0;
+        if (!prd)
+            continue;
+        d->bm = (u16)(base + (d->io == 0x170 ? 8 : 0));
+        u8 st = inb((u16)(d->bm + 2));
+        if (!force && !(st & (d->slave ? 0x40 : 0x20))) {
+            kprintf("ata%u: the BIOS did not set the controller up for DMA (bus master status %x)\n", i, st);
+            continue;
+        }
+        u32 n = d->sectors < 8 ? (u32)d->sectors : 8;
+        memset(b, 0x5A, sizeof b);
+        if (pio_rw(d, 0, n, a, 0))
+            continue;
+        d->dma = 1;
+        if (ata_rw(i, 0, n, b, 0) || !d->dma || !same(a, b, n * 512)) {
+            kprintf("ata%u: a DMA read does not match: PIO\n", i);
+            d->dma = 0;
+        }
+    }
+}
+
 void ata_init(void)
 {
     static u16 id[256];
@@ -160,6 +268,12 @@ void ata_init(void)
                     }
                 }
             }
+            if ((id[59] & 0x100) && (id[59] & 0xFF) > 1 && (id[59] & 0xFF) <= 128)
+                d->mult = (u8)(id[59] & 0xFF);  /* as the BIOS set it: never changed */
+            /* DMA: the drive has it (49 bit 8) and a DMA mode selected (63
+             * multiword, 88 Ultra DMA when 53 bit 2 says it is valid) */
+            if (d->lba && (id[49] & 0x100))
+                d->dma = (id[63] & 0x0700) || ((id[53] & 4) && (id[88] & 0x7F00)) ? 1 : 2;
             model(d->model, id);
             if (!d->sectors || (!d->lba && (!d->heads || !d->spt || d->heads > 16 || d->spt > 63)))
                 continue;
@@ -172,16 +286,18 @@ void ata_init(void)
         if (ata_count == first && inb(io_of(ch) + 7) != 0xFF)
             outb(ctl_of(ch), 0x00); /* not ours: interrupts on, as the BIOS left them */
     }
+    dma_init();
     for (u32 i = 0; i < ata_count; i++) {
         struct ata_dev *d = &ata[i];
-        kprintf("ata%u: %x %s, %u sectors, %s, \"%s\"\n", i, d->io, d->slave ? "slave" : "master",
-                (u32)d->sectors, d->lba48 ? "LBA48" : d->lba ? "LBA" : "CHS", d->model);
+        kprintf("ata%u: %x %s, %u sectors, %s, %s, \"%s\"\n", i, d->io, d->slave ? "slave" : "master",
+                (u32)d->sectors, d->lba48 ? "LBA48" : d->lba ? "LBA" : "CHS",
+                d->dma ? "DMA" : d->mult > 1 ? "PIO, multiple" : "PIO", d->model);
     }
 }
 
 /* Sets the task file for n (1..256, or 65536 with LBA48) sectors at lba
- * and issues cmd (the 28-bit command; +4 is the 48-bit one). */
-static int issue(struct ata_dev *d, u64 lba, u32 n, u8 cmd)
+ * and issues cmd, or cmd48 on an LBA48 drive. */
+static int issue(struct ata_dev *d, u64 lba, u32 n, u8 cmd, u8 cmd48)
 {
     if (wait_idle(d->io) == 0xFF)
         return -1;
@@ -197,7 +313,7 @@ static int issue(struct ata_dev *d, u64 lba, u32 n, u8 cmd)
         outb(d->io + 3, (u8)lba);
         outb(d->io + 4, (u8)(lba >> 8));
         outb(d->io + 5, (u8)(lba >> 16));
-        outb(d->io + 7, (u8)(cmd + 4));
+        outb(d->io + 7, cmd48);
     } else if (d->lba) {
         select(d, (u8)(0x40 | ((lba >> 24) & 15)));
         if (wait_idle(d->io) == 0xFF)
@@ -223,14 +339,97 @@ static int issue(struct ata_dev *d, u64 lba, u32 n, u8 cmd)
     return 0;
 }
 
-/* n sectors at lba to (from) buf; 0 or an error. CHS requests do not cross
- * a track (some old drives cannot), the others take up to 256 sectors. */
-int ata_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
+/* ------------------------------------------------------------ bus master DMA
+ * The bus master interface of PCI IDE controllers (SFF-8038i): per
+ * channel a command register (+0: bit 0 start, bit 3 the controller
+ * writes to memory), a status register (+2: bit 0 active, bit 1 error,
+ * bit 2 interrupt, bits 5 and 6 "drive 0/1 is set up for DMA", which the
+ * BIOS sets once it has programmed the controller's timings) and the
+ * physical address of a table of regions (+4). A region is a dword
+ * physical address, a word byte count (0 = 64 KiB) and a word whose bit
+ * 15 ends the table; a region never crosses 64 KiB. */
+#define PRD_MAX 64
+
+/* buf..buf+bytes as regions; 0 if buf is odd or a page is not mapped: the
+ * request then goes by PIO. Each page is touched first as the CPU would
+ * (a write when the disk is read), so that a demand-zero page is mapped
+ * and the page tables see the page as written. */
+static int prd_fill(u8 *buf, u32 bytes, int write)
 {
-    if (dev >= ata_count || lba + n > ata[dev].sectors)
+    uptr a = (uptr)buf;
+    u32 k = 0;
+    if (a & 1)
+        return 0;
+    while (bytes) {
+        volatile u8 *t = (volatile u8 *)a;
+        if (write)
+            (void)*t;
+        else
+            *t = *t;
+        u32 ph = mm_lin_to_phys(a);
+        if (ph == ~0u || k >= PRD_MAX)
+            return 0;
+        u32 m = 4096 - (a & 4095);
+        if (m > bytes)
+            m = bytes;
+        if (k && (prd[2 * k - 2] + (prd[2 * k - 1] & 0xFFFF)) == ph &&
+            ((ph ^ prd[2 * k - 2]) & ~0xFFFFu) == 0 && (prd[2 * k - 1] & 0xFFFF) + m < 0x10000) {
+            prd[2 * k - 1] += m;    /* the same 64 KiB, right after: one region */
+        } else {
+            prd[2 * k] = ph;
+            prd[2 * k + 1] = m;
+            k++;
+        }
+        a += m;
+        bytes -= m;
+    }
+    prd[2 * k - 1] |= 0x80000000u;
+    return 1;
+}
+
+/* one DMA command of n (1..256) sectors; 0, or -1 with the drive left idle
+ * (the caller then turns DMA off and goes by PIO) */
+static int dma_cmd(struct ata_dev *d, u64 lba, u32 n, int write)
+{
+    u16 bm = d->bm;
+    u8 dir = write ? 0x00 : 0x08;
+    outb(bm, dir);                  /* stopped */
+    outb((u16)(bm + 2), (u8)((inb((u16)(bm + 2)) & 0x60) | 0x06));  /* error and interrupt cleared */
+    outl((u16)(bm + 4), prd_phys);
+    if (issue(d, lba, n & (d->lba48 ? 0xFFFF : 0xFF), write ? 0xCA : 0xC8, write ? 0x35 : 0x25))
         return -1;
-    struct ata_dev *d = &ata[dev];
-    u8 *p = buf;
+    outb(bm, (u8)(dir | 1));
+    u8 bs = 0, s = 0;
+    u32 i;
+    for (i = 0; i < SPIN; i++) {
+        if (!(i & 63))
+            vtd_ms();               /* interrupts are off: the clock is read here instead */
+        bs = inb((u16)(bm + 2));
+        s = inb(d->ctl);            /* the alternate status */
+        if (bs & 0x02)
+            break;
+        if (!(s & ST_BSY) && (!(bs & 0x01) || (s & (ST_ERR | ST_DF))))
+            break;
+    }
+    outb(bm, dir);
+    outb((u16)(bm + 2), (u8)((bs & 0x60) | 0x06));
+    s = inb(d->io + 7);             /* the status read acknowledges the drive */
+    if (i == SPIN || (bs & 0x03) || (s & (ST_BSY | ST_ERR | ST_DF | ST_DRQ))) {
+        kprintf("ata: DMA %s error at sector %u: status %x, bus master %x, error %x: PIO from now on\n",
+                write ? "write" : "read", (u32)lba, s, bs, inb(d->io + 1));
+        if (s & ST_BSY)
+            wait_idle(d->io);
+        return -1;
+    }
+    return 0;
+}
+
+/* ------------------------------------------------------------ requests */
+
+/* n sectors by PIO, in blocks of d->mult sectors per DRQ when the BIOS set
+ * READ/WRITE MULTIPLE up (fewer waits for the drive) */
+static int pio_rw(struct ata_dev *d, u64 lba, u32 n, u8 *p, int write)
+{
     while (n) {
         u32 k = n > 256 ? 256 : n;
         if (!d->lba) {
@@ -238,11 +437,15 @@ int ata_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
             if (k > left)
                 k = left;
         }
-        if (issue(d, lba, k & (d->lba48 ? 0xFFFF : 0xFF), write ? 0x30 : 0x20)) {
+        u32 blk = d->mult > 1 ? d->mult : 1;
+        u8 c28 = blk > 1 ? (write ? 0xC5 : 0xC4) : (write ? 0x30 : 0x20);
+        u8 c48 = blk > 1 ? (write ? 0x39 : 0x29) : (write ? 0x34 : 0x24);
+        if (issue(d, lba, k & (d->lba48 ? 0xFFFF : 0xFF), c28, c48)) {
             d->errors++;
             return -1;
         }
-        for (u32 i = 0; i < k; i++) {
+        for (u32 i = 0; i < k; i += blk) {
+            u32 m = k - i < blk ? k - i : blk;
             vtd_ms();               /* interrupts are off: the clock is read here instead */
             delay400(d->ctl);
             u8 s = wait_drq(d->io);
@@ -253,10 +456,10 @@ int ata_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
                 return -1;
             }
             if (write)
-                outs16(d->io, p, 256);
+                outs16(d->io, p, 256 * m);
             else
-                ins16(d->io, p, 256);
-            p += 512;
+                ins16(d->io, p, 256 * m);
+            p += 512 * m;
         }
         if (write) {
             u8 s = wait_idle(d->io);
@@ -271,6 +474,31 @@ int ata_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
         d->ops++;
     }
     return 0;
+}
+
+/* n sectors at lba to (from) buf; 0 or an error. CHS requests do not cross
+ * a track (some old drives cannot), the others take up to 256 sectors. */
+int ata_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
+{
+    if (dev >= ata_count || lba + n > ata[dev].sectors)
+        return -1;
+    struct ata_dev *d = &ata[dev];
+    u8 *p = buf;
+    while (n && d->dma) {
+        u32 k = n > 256 ? 256 : n;
+        if (!prd_fill(p, k * 512, write))
+            break;                  /* this request by PIO */
+        if (dma_cmd(d, lba, k, write)) {
+            d->dma = 0;
+            d->errors++;
+            break;
+        }
+        lba += k;
+        n -= k;
+        p += k * 512;
+        d->ops++;
+    }
+    return n ? pio_rw(d, lba, n, p, write) : 0;
 }
 
 /* FLUSH CACHE: what the drive keeps in its own write cache goes to the

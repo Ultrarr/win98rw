@@ -7,8 +7,10 @@ leaving every file call to DOS and the BIOS in V86 mode. Written for
 file calls of `w32/kernel32/api.c`.
 
 Sources, all public: the ATA/ATAPI standards of the T13 committee
-(ATA-4 to ATA-8: the task file registers, IDENTIFY DEVICE, the PIO data
-protocols, LBA48, FLUSH CACHE); Microsoft's published FAT specification
+(ATA-4 to ATA-8: the task file registers, IDENTIFY DEVICE, the PIO and
+DMA data protocols, READ/WRITE MULTIPLE, LBA48, FLUSH CACHE); the
+SFF-8038i "Bus Master Programming Interface for IDE ATA Controllers" and
+the PCI class code of IDE controllers (01h/01h); Microsoft's published FAT specification
 ("Microsoft Extensible Firmware Initiative FAT32 File System
 Specification", version 1.03) for the on-disk format; Ralf Brown's
 Interrupt List for INT 13h, INT 21h, INT 25h/26h and the network
@@ -57,12 +59,45 @@ everything that is not a disk: program loading, PSPs, handles, devices.
   command; status BSY, DRDY, DF, DRQ, ERR; the data register is read or
   written 256 words per sector after DRQ. FLUSH CACHE (E7h) or FLUSH
   CACHE EXT (EAh) after writes; a drive without it aborts, which is fine.
+- READ MULTIPLE (C4h, EXT 29h) and WRITE MULTIPLE (C5h, EXT 39h) when
+  word 59 says a block size is set (bit 8, bits 7-0 above 1): one DRQ per
+  block of that many sectors, fewer waits for the drive. Our choice: the
+  setting is the BIOS's and is never changed (SET MULTIPLE MODE), since
+  the BIOS's own INT 13h may rely on it.
+- Bus master DMA (READ DMA C8h / EXT 25h, WRITE DMA CAh / EXT 35h, at
+  most 256 sectors per command) on a PCI IDE controller (class 01h,
+  subclass 01h) whose programming interface has bit 7 (bus master) and
+  both channels in compatibility mode (bits 0 and 2 clear), with I/O and
+  bus mastering enabled in its command register; its BAR 4 holds the bus
+  master registers, primary channel at +0, secondary at +8: command (+0,
+  bit 0 start, bit 3 direction: the controller writes to memory), status
+  (+2, bit 0 active, bit 1 error, bit 2 interrupt, written 1 to clear,
+  bits 5 and 6 "drive 0/1 is DMA capable", set by the code that
+  programmed the controller's timings) and the physical address of the
+  region table (+4). A region is a dword physical address (even), a word
+  byte count and a word whose bit 15 ends the table; it never crosses a
+  64 KiB boundary. With interrupts off, the end is polled: bus master
+  active clear and BSY clear, or an error.
+- Our choice, to stay safe on old controllers and on CompactFlash cards
+  in IDE adapters: a drive uses DMA only when it is an LBA drive,
+  IDENTIFY says it has DMA (word 49 bit 8) and has a DMA mode selected
+  (word 63 bits 8-10, or word 88 bits 8-14 when word 53 bit 2 is set),
+  the BIOS set its "DMA capable" bit in the bus master status, and a read
+  of its first sectors by DMA gives the same data as by PIO. We never
+  program a controller's timings or a drive's transfer mode. As the DMA
+  box in Windows 98's disk properties (off unless the user ticks it),
+  `SET W98RW_IDEDMA=ON` before W98RW drops the two conditions on the
+  selected mode and the BIOS's bit (the comparison read still decides),
+  and `SET W98RW_IDEDMA=OFF` keeps every drive on PIO. A buffer
+  with a page that is not present (or at an odd address) goes by PIO; a
+  DMA error logs a line and turns DMA off for that drive, and the request
+  is done again by PIO.
 - CHS for drives without LBA (the Libretto 20CT era): sector =
   LBA mod sectors per track + 1, head = (LBA / spt) mod heads, cylinder =
   LBA / spt / heads, with the geometry in use; our choice: a CHS request
   never crosses a track, as some old drives cannot.
-- Our choice: the PIT is read between sectors, so the system clock keeps
-  going while interrupts wait.
+- Our choice: the PIT is read between blocks (every 64 status polls
+  during DMA), so the system clock keeps going while interrupts wait.
 
 ### Which BIOS disk is which
 
@@ -93,6 +128,13 @@ its channel stays with the BIOS.
     choice: the writer then writes about as much as it wrote);
   - when the cache needs room and everything in it is changed.
 - Closing a written file does not write it out, as in Windows 98.
+- Our choice: a transfer of an eighth of the cache or more (256 KiB at
+  2 MiB; KERNEL32 passes the size of the program's whole call, section 8)
+  goes between the program's buffer and the disk directly, in parts of
+  8 KiB or more: kept, it would only push everything else out of the
+  cache and sort and copy every sector twice. Cached copies of sectors it
+  writes get the new data and are clean; FLUSH CACHE follows with the
+  next write-back, a flush, or a second later.
 
 ## 4. FAT (`fat.c`)
 
@@ -232,7 +274,7 @@ DOS error code.
 | 420h | EBX = the drives served (bit 0 = A:) |
 | 421h | open or create: ESI path, EBX DOS open mode, ECX action as INT 21h AX=6C00h DX, EDX attributes; EBX = handle, ECX = 1 opened, 2 created, 3 truncated |
 | 422h | close EBX |
-| 423h | read: EBX handle, ESI buffer, ECX bytes; ECX = bytes read |
+| 423h | read: EBX handle, ESI buffer, ECX bytes, EDX the bytes of the program's whole call (0 or ECX if it is the whole; section 3); ECX = bytes read |
 | 424h | write the same way; ECX = 0 sets the end of the file at the position |
 | 425h | seek: EBX handle, ECX distance, EDX 0 start, 1 here, 2 end; ECX = position |
 | 426h | EBX handle, ESI -> attributes, size, date and time, drive, serial number, index |
