@@ -68,7 +68,10 @@ static struct { u32 lin, size, npages; u8 used, phys_map, as, pinned; } blocks[M
 #define AS_SHARED 0xFF
 #define AS_PDE_FIRST (CLIENT_LIN_BASE >> 22)
 #define AS_PDE_N ((CLIENT_LIN_END >> 22) - AS_PDE_FIRST)
-static struct { u8 used; u32 lin_next; u32 *pdes; } as_tab[MAX_AS] = { { 1, CLIENT_LIN_BASE, 0 } };
+/* i21_sel:i21_off: where INT 21h from 16-bit code of the address space
+ * goes (31Eh), 0 none */
+static struct { u8 used; u32 lin_next; u32 *pdes; u16 i21_sel; u32 i21_off; } as_tab[MAX_AS] = {
+    { 1, CLIENT_LIN_BASE, 0, 0, 0 } };
 static u32 cur_as;
 #define LIN_NEXT (as_tab[cur_as].lin_next)
 
@@ -509,6 +512,7 @@ static void cleanup(void)
         vm_owner_gone();            /* before its frame buffer mapping goes */
     }
     as_switch(0);
+    as_tab[0].i21_sel = 0;
     ct_reset();
     exc_eip = exc_spare = 0;
     exc_spare_ct = -1;
@@ -756,6 +760,7 @@ static u32 as_new(void)
                 return 0;
             as_tab[a].used = 1;
             as_tab[a].lin_next = CLIENT_LIN_BASE;
+            as_tab[a].i21_sel = 0;
             as_tab[a].pdes = P2V(f);    /* zeroed: nothing mapped */
             return a;
         }
@@ -1084,7 +1089,11 @@ static int exc_deliver(struct regs *r)
  *         caller's next 312h would find the same as long as due is more
  *         than slack ms after ms: KERNEL32 does not make it then.
  *   31Dh  thread EBX gets priority ECX (1-31, 8 normal: Win32's levels),
- *         which decides who runs when a quantum ends (see MAX_CT) */
+ *         which decides who runs when a quantum ends (see MAX_CT)
+ *   31Eh  INT 21h from 16-bit code segments of the current address space
+ *         goes to CX:EDX (CX = 0: as everyone's), before the vectors of
+ *         0205h: W16HOST translates the DOS calls of Win16 DLLs there, as
+ *         KRNL386 does on Windows (our choice: per address space) */
 
 /* vendor calls that change no thread: the hint stays */
 #define HINT_KEEPS(fn) ((fn) == 0x312 || (fn) == 0x313 || (fn) == 0x31C)
@@ -1234,6 +1243,11 @@ static void as_vendor_call(struct regs *r)
         return;
     case 0x313:
         r->ebx = ct_cur;
+        r->eax = 0;
+        return;
+    case 0x31E:
+        as_tab[cur_as].i21_sel = LO16(r->ecx) ? (u16)(LO16(r->ecx) | 3) : 0;
+        as_tab[cur_as].i21_off = r->edx;
         r->eax = 0;
         return;
     case 0x31D:
@@ -2070,6 +2084,10 @@ int dpmi_trap(struct regs *r)
         }
         if (vec == 0x2F && LO16(r->eax) == 0x1683) {   /* current VM id */
             SET16(r->ebx, dpmi_vm ? dpmi_vm->id : 1);
+            return 1;
+        }
+        if (vec == 0x21 && as_tab[cur_as].i21_sel && !sel_big((u16)r->cs)) {
+            pm_push_int(r, as_tab[cur_as].i21_sel, as_tab[cur_as].i21_off);
             return 1;
         }
         if (!is_default(vec)) {

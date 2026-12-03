@@ -53,7 +53,7 @@ how everything is built and tested. What is done and what is left:
 | Range | What is there |
 |---|---|
 | 00000000–0010FFFF | VM 1 (DOS): 1 MiB identity mapped + HMA |
-| 00400000–AFFFFFFF | memory of a Win32 process; each process has its own (DPMI, vendor API 300h–304h; committing memory 305h; threads 310h–315h, exceptions 316h/317h, waiting for messages 318h/319h, handing the CPU to the receiver of a message and back 31Ah/31Bh, the scheduler's read-only hint page 31Ch, thread priorities 31Dh); pages get memory on first touch: committed pages are sure to, reserved ones (stacks, heap arenas, `MEM_RESERVE`) while there is some |
+| 00400000–AFFFFFFF | memory of a Win32 process; each process has its own (DPMI, vendor API 300h–304h; committing memory 305h; threads 310h–315h, exceptions 316h/317h, waiting for messages 318h/319h, handing the CPU to the receiver of a message and back 31Ah/31Bh, the scheduler's read-only hint page 31Ch, thread priorities 31Dh; INT 21h of 16-bit code to W16HOST 31Eh); pages get memory on first touch: committed pages are sure to, reserved ones (stacks, heap arenas, `MEM_RESERVE`) while there is some |
 | 6A000000, 6B000000, 6C000000 | DDRAW.DLL, DSOUND.DLL, D3DIM.DLL (in process memory, a copy for each process) |
 | 72000000, 72800000 | D3DRM.DLL, D3DXOF.DLL (in process memory, a copy for each process) |
 | 6D000000, 6D200000 | DINPUT.DLL, DINPUT8.DLL (in process memory, a copy for each process) |
@@ -114,7 +114,7 @@ is no longer shared.
 | `vm.c` | several VMs: memory, scheduler, shared DOS, screens, keyboard, DOS windows for the GUI (INT 2Fh AH=D9h) |
 | `vpic.c`, `vtd.c`, `vdmad.c` | virtual PIC, timer and DMA for each VM |
 | `xms.c` | XMS 3.0 |
-| `dpmi.c` | DPMI 0.9 host; process address spaces; P6 instruction emulation; the "W98RW" vendor entry (INT 2Fh AX=168Ah); client threads and address spaces (vendor API 300h–31Dh); the scheduler runs the ready thread of the highest priority when a quantum ends; handing the machine to a DOS program with DPMI and bringing the desktop back (vendor API 320h/321h, [DOSRUN.md](DOSRUN.md)) |
+| `dpmi.c` | DPMI 0.9 host; process address spaces; P6 instruction emulation; the "W98RW" vendor entry (INT 2Fh AX=168Ah); client threads and address spaces (vendor API 300h–31Eh); the scheduler runs the ready thread of the highest priority when a quantum ends; handing the machine to a DOS program with DPMI and bringing the desktop back (vendor API 320h/321h, [DOSRUN.md](DOSRUN.md)) |
 | `lz4.c` | LZ4 block compression for the desktop's image ([DOSRUN.md](DOSRUN.md)) |
 | `kdrv.c` | services for ring-3 drivers (vendor API 400h–405h, 40Ch–40Eh): clock, linear to physical address, IRQs with an acknowledge program (ports or memory-mapped registers) and a counter, device memory mapped uncached or write combining (PAT, else a variable MTRR), physically contiguous memory for bus masters |
 | `pcspk.c` | the PC speaker (vendor API 406h–40Bh): samples by pulse width from IRQ 0's fast path in `isr.asm` (the PIT at the carrier, the kernel's timer every k-th tick, `vtd.c`), the clock checked against the RTC while they play, tones |
@@ -133,7 +133,7 @@ is no longer shared.
 | Directory | Result | What is inside |
 |---|---|---|
 | `w32run.asm` | `W32RUN.COM` | becomes a 32-bit DPMI client, maps KERNEL32 |
-| `kernel32/` | `KERNEL32.DLL` | `k32.c` entry and DOS/DPMI calls, the current directory of each process; `pe.c` PE loader (a failed load is undone, `FreeLibrary` unloads), with the copies of programs that are started again; `proc.c` processes, switching and waiting; `thread.c` threads and synchronisation objects; `exc.c` structured exceptions; `api.c` the main API (files, straight to the kernel on its own disks, through DOS elsewhere; memory, heaps, modules, CreateProcess); `compat.c` what programs of the Windows 98 era need on top (file mappings, 16-bit file calls, temporary files, profile structures, global atoms, FormatMessage, volume information); `lfn.c` long file names on the drives DOS serves (read from the directory entries through INT 21h 7305h: a long path becomes its short one for DOS, FindFirstFile returns the long names; on the kernel's own drives the kernel's FAT does long names itself); `console.c` console; `res.c` resources; `profile.c` INI (the file used last stays in memory); `dosvm.c` DOS windows (`W98RW_*`); `nls.c` code pages and locales |
+| `kernel32/` | `KERNEL32.DLL` | `k32.c` entry and DOS/DPMI calls, the current directory of each process; `pe.c` PE loader (a failed load is undone, `FreeLibrary` unloads), with the copies of programs that are started again; `proc.c` processes, switching and waiting; `thread.c` threads and synchronisation objects; `exc.c` structured exceptions; `api.c` the main API (files, straight to the kernel on its own disks, through DOS elsewhere; memory, heaps, modules, CreateProcess); `compat.c` what programs of the Windows 98 era need on top (file mappings, 16-bit file calls, temporary files, profile structures, global atoms, FormatMessage, volume information); `lfn.c` long file names on the drives DOS serves (read from the directory entries through INT 21h 7305h: a long path becomes its short one for DOS, FindFirstFile returns the long names; on the kernel's own drives the kernel's FAT does long names itself); `console.c` console; `res.c` resources; `profile.c` INI (the file used last stays in memory); `dosvm.c` DOS windows (`W98RW_*`); `nls.c` code pages and locales; `thunk16.c` flat thunks to 16-bit DLLs (`QT_Thunk`, ordinals 35-37 in `kernel32.def`) through W16HOST |
 | `msvcrt/` | `MSVCRT.DLL` | `crt.c` startup, memory, strings, maths; `stdio.c` descriptors, FILE, printf/scanf; `eh.c` Visual C++ structured exception support (`_except_handler3`, operator new/delete); `cxx.c` C++ exceptions (`__CxxFrameHandler`, `_CxxThrowException`, try/catch matching and unwinding, `_setjmp3`/`longjmp`, RTTI `__RTDynamicCast`, `std::exception`); `more.c` multibyte, locale, time and wide-string calls that MFC 4.2 and the Visual C++ 6 runtime need |
 | `gdi32/` | `GDI32.DLL` | `disp.c` screen (VBE/VGA); `ddi.c` VBE mode list and mode switching for DirectDraw (`W98RW_Disp*`, `w32/lib/w98disp.h`); `drv.c` a Windows 98 display driver as the screen (`W98RW_DISPLAY`, through W16HOST); `accel.c` our chip drivers' 2D accelerator, shared with DDRAW (`W98RW_DispAccel`, [directx/hal.md](directx/hal.md)), `cirrus.c` the Cirrus Logic blitter and display start, `radeon.c` the 2D engine of the Radeon R100 family (Radeon 7000, Mobility M6/M7), `mach64.c` that of the Mach64 GT family (Rage Pro, Rage LT Pro, Rage XL, Rage Mobility M1), `ct.c` the BitBLT engine of the C&T HiQV chips (65550, 69000), `neomagic.c` that of the NeoMagic MagicMedia chips (NM2200); `obj.c` objects and DCs; `draw.c` drawing, text and BitBlt; `font.c` bitmap fonts from .FON; `dib.c` DIBs; `compat.c` polygon regions, region data, metafile and printing calls that find nothing |
 | `user32/` | `USER32.DLL` | `wnd.c` windows; `msg.c` queue, input, timers; `ctl.c` buttons, statics, dialogs, MessageBox; `edit.c`, `list.c`, `combo.c`, `scroll.c`, `menu.c`; `dlg.c` dialog templates; `res.c` resources; `draw.c` colours, metrics, text, clipboard; `hook.c` accelerators, hooks (WH_CBT among them, which MFC needs to create its windows), window regions; `mdi.c` the multiple document interface (MDICLIENT, DefFrameProc, DefMDIChildProc); `kbd.c` keyboard layouts; `display.c` EnumDisplaySettings and ChangeDisplaySettings; `lang.c` USER's own words in English and Russian; `fault.c` the "illegal operation" box |
@@ -179,9 +179,15 @@ is no longer shared.
 between 32- and 16-bit code and selectors, `kernel16.c` the built-in
 KERNEL module, `dibeng.c` the built-in DIBENG, `ddhal16.c` the 16-bit
 side of DirectDraw a display driver calls (`W16DDHAL`: `DDHAL_SetInfo`,
-`DDHAL_VidMemAlloc`/`Free`). Specifications:
+`DDHAL_VidMemAlloc`/`Free`), `user16.c` the built-in USER, GDI,
+MMSYSTEM, TOOLHELP and WIN87EM that 16-bit DLLs of Win32 programs use
+through flat thunks (SciTech WinDirect), `dos16.c` INT 21h of 16-bit
+code done with Win32 calls. KERNEL32's side of the thunks (`QT_Thunk`,
+`LoadLibrary16` and the others by ordinal) is `w32/kernel32/thunk16.c`.
+Specifications:
 [cleanroom/win16-display.md](cleanroom/win16-display.md),
-[cleanroom/ddhal.md](cleanroom/ddhal.md).
+[cleanroom/ddhal.md](cleanroom/ddhal.md),
+[cleanroom/win16-thunks.md](cleanroom/win16-thunks.md).
 
 ## Build
 
