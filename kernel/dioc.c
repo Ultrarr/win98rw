@@ -1,0 +1,219 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * DeviceIoControl from Win32 programs to VxDs: the kernel's half of what
+ * VWIN32 does on Windows 98. KERNEL32 opens "\\.\NAME" (a VxD that is
+ * loaded, by its DDB name) or "\\.\FILE.VXD" (a dynamic VxD it has read
+ * from disk) through the vendor API below; the VxD gets the
+ * W32_DEVICEIOCONTROL control message with a DIOCParams block for the
+ * open (DIOC_OPEN), each call and the close (DIOC_CLOSEHANDLE).
+ *
+ * Written from docs/cleanroom/dioc.md under docs/CLEANROOM.md.
+ *
+ * Vendor API (KERNEL32's, dpmi.c), EAX = 0 or a Win32 error code:
+ *   440h  open the loaded VxD named by the string at ESI: EBX = handle
+ *   441h  load the dynamic VxD whose file image is at ESI (ECX bytes,
+ *         EDI = its file name) and open it; EDX bit 0: unload it when
+ *         this handle is closed (FILE_FLAG_DELETE_ON_CLOSE): EBX = handle
+ *   442h  close handle EBX
+ *   443h  DeviceIoControl on handle EBX: ECX = code, ESI = 6 dwords (in,
+ *         nin, out, nout, OVERLAPPED or 0, the Win32 handle): ECX =
+ *         bytes returned
+ * Our design. */
+#include "kernel.h"
+#include "vmmint.h"
+
+#define W32_DEVICEIOCONTROL 0x23
+#define DIOC_OPEN 0
+#define DIOC_CLOSEHANDLE 0xFFFFFFFFu
+
+#define E_FILE_NOT_FOUND 2
+#define E_NOT_ENOUGH_MEMORY 8
+#define E_INVALID_HANDLE 6
+#define E_NOT_SUPPORTED 50
+#define E_PARAM 87
+#define E_TOO_MANY 4
+#define E_BAD_EXE 193
+
+struct diocparams {
+    u32 internal1, vm, internal2, code;
+    u32 in, nin, out, nout, pgot, overlapped, hdevice, tag;
+};
+
+#define MAX_DIOC 32
+static struct dioc {
+    struct ddb *ddb;                /* NULL: free */
+    u32 ldr;                        /* VXDLDR's handle if we loaded it, else 0 */
+    u8 unload;                      /* FILE_FLAG_DELETE_ON_CLOSE */
+    u32 hwin32, tag;
+} tab[MAX_DIOC];
+
+/* the program's memory (below the kernel, mapped) */
+static int user_ok(u32 p, u32 n)
+{
+    if (p >= KBASE || n > KBASE - p)
+        return 0;
+    for (u32 a = p & ~0xFFFu; n && a < p + n; a += 4096)
+        if (mm_lin2phys(a) == 0xFFFFFFFFu)
+            return 0;
+    return 1;
+}
+
+static int user_str(u32 p, char *buf, u32 cap)
+{
+    for (u32 i = 0; i < cap; i++) {
+        if (!user_ok(p + i, 1))
+            return 0;
+        buf[i] = *(const char *)(p + i);
+        if (!buf[i])
+            return 1;
+    }
+    return 0;
+}
+
+/* W32_DEVICEIOCONTROL: EAX the VxD returned (0 done, -1 pending, else a
+ * Win32 error code). A VxD without the message leaves EAX as it was, the
+ * message number, which counts as "not supported" at the open. */
+static u32 send(struct dioc *d, u32 code, u32 in, u32 nin, u32 out, u32 nout, u32 *got)
+{
+    struct diocparams p = { 0 };
+    u32 vm = vmm_handle(vm_cur);
+    p.vm = vm;
+    p.internal2 = (u32)d->ddb;
+    p.code = code;
+    p.in = in;
+    p.nin = nin;
+    p.out = out;
+    p.nout = nout;
+    p.pgot = (u32)got;
+    p.hdevice = d->hwin32;
+    p.tag = d->tag;
+    u32 eax = W32_DEVICEIOCONTROL;
+    if (!vmm_control(d->ddb, W32_DEVICEIOCONTROL, vm, 0, (u32)&p, 0, &eax) && eax == W32_DEVICEIOCONTROL)
+        eax = E_NOT_SUPPORTED;      /* carry set and nothing said */
+    return eax;
+}
+
+static struct dioc *slot(void)
+{
+    for (u32 i = 0; i < MAX_DIOC; i++)
+        if (!tab[i].ddb)
+            return &tab[i];
+    return NULL;
+}
+
+static struct dioc *of(u32 h)
+{
+    return h && h <= MAX_DIOC && tab[h - 1].ddb ? &tab[h - 1] : NULL;
+}
+
+/* DIOC_OPEN to a new handle's VxD: 0, or the error (the slot is freed). */
+static u32 open_it(struct dioc *d, u32 tag)
+{
+    d->tag = tag;
+    d->hwin32 = 0;
+    u32 got = 0, e = send(d, DIOC_OPEN, 0, 0, 0, 0, &got);
+    if (e) {
+        kprintf("dioc: %.8s refused DIOC_OPEN (%x)\n", d->ddb->name, e);
+        if (d->ldr)
+            vxdldr_release(d->ldr);
+        d->ddb = NULL;
+        return E_NOT_SUPPORTED;
+    }
+    return 0;
+}
+
+void dioc_vendor_call(struct regs *r)
+{
+    u32 base = dpmi_sel_base((u16)r->ds), e = E_PARAM;
+    u32 tag = r->edx >> 1;          /* the process (our choice: KERNEL32 passes its index) */
+    switch (r->eax) {
+    case 0x440: {
+        char name[16];
+        if (!user_str(base + r->esi, name, sizeof name))
+            break;
+        struct ddb *dd = vmm_dev_by_name(name);
+        if (!dd || !dd->control) {
+            e = E_FILE_NOT_FOUND;
+            break;
+        }
+        struct dioc *d = slot();
+        if (!d) {
+            e = E_TOO_MANY;
+            break;
+        }
+        d->ddb = dd;
+        d->ldr = 0;
+        d->unload = 0;
+        e = open_it(d, tag);
+        if (!e)
+            r->ebx = (u32)(d - tab) + 1;
+        break;
+    }
+    case 0x441: {
+        char name[80];
+        u32 f = base + r->esi, n = r->ecx;
+        if (!n || !user_ok(f, n) || !user_str(base + r->edi, name, sizeof name))
+            break;
+        struct dioc *d = slot();
+        if (!d) {
+            e = E_TOO_MANY;
+            break;
+        }
+        struct ddb *dd;
+        u32 h, le = vxdldr_load_image((const u8 *)f, n, name, &dd, &h);
+        if (le) {
+            kprintf("dioc: %s not loaded (VXDLDR error %u)\n", name, le);
+            e = le == 1 ? E_NOT_ENOUGH_MEMORY : le == 6 ? E_BAD_EXE : E_NOT_SUPPORTED;
+            break;
+        }
+        d->ddb = dd;
+        d->ldr = h;
+        d->unload = r->edx & 1;
+        if (!d->unload)             /* stays for good: it keeps its load count */
+            d->ldr = 0;
+        e = open_it(d, tag);
+        if (!e)
+            r->ebx = (u32)(d - tab) + 1;
+        break;
+    }
+    case 0x442: {
+        struct dioc *d = of(r->ebx);
+        if (!d) {
+            e = E_INVALID_HANDLE;
+            break;
+        }
+        u32 got = 0;
+        send(d, DIOC_CLOSEHANDLE, 0, 0, 0, 0, &got);
+        if (d->unload && d->ldr)
+            vxdldr_release(d->ldr);
+        d->ddb = NULL;
+        e = 0;
+        break;
+    }
+    case 0x443: {
+        struct dioc *d = of(r->ebx);
+        if (!d) {
+            e = E_INVALID_HANDLE;
+            break;
+        }
+        if (!user_ok(base + r->esi, 24))
+            break;
+        const u32 *a = (const u32 *)(base + r->esi);
+        u32 in = a[0] ? base + a[0] : 0, out = a[2] ? base + a[2] : 0;
+        if ((a[1] && (!in || !user_ok(in, a[1]))) || (a[3] && (!out || !user_ok(out, a[3]))))
+            break;
+        d->hwin32 = a[5];
+        u32 got = 0;
+        /* our choice: the call is always made synchronously (no
+         * OVERLAPPED for the VxD), so it never answers "pending" */
+        e = send(d, r->ecx, in, a[1], out, a[3], &got);
+        if (e == 0xFFFFFFFFu)
+            e = 0;
+        r->ecx = got;
+        break;
+    }
+    default:
+        e = 1;                      /* ERROR_INVALID_FUNCTION */
+        break;
+    }
+    r->eax = e;
+}

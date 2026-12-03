@@ -218,49 +218,34 @@ static u32 read_vxd(const char *name, u32 *phys, u32 *len)
     return worst;
 }
 
-static u32 load(const char *file, u32 flags, struct dyn **out)
+/* The file's image f (len bytes), which the caller frees afterwards. */
+static u32 load_image(const u8 *f, u32 len, const char *file, u32 flags, struct dyn **out)
 {
-    reap();
-    if (!vmm_boot_io()) {
-        /* our choice: without the loader's buffer DOS cannot read for us */
-        kprintf("vxdldr: %s: files can only be loaded while the system starts\n", file);
-        return ERR_IN_DOS;
-    }
-    u32 phys, len, e = read_vxd(file, &phys, &len);
-    if (e)
-        return e;
-    const u8 *f = P2V(phys);
-    u32 pages = (len + 4095) / 4096, mflags = 0;
+    u32 mflags = 0;
     char mod[33];
     if (!le_header(f, len, &mflags, mod, sizeof mod)) {
-        frame_free_contig(phys, pages);
         kprintf("vxdldr: %s is not an LE file\n", file);
         return ERR_BAD_DEVICE_FILE;
     }
     if ((mflags & LE_DYNAMIC) != LE_DYNAMIC) {
-        frame_free_contig(phys, pages);
         kprintf("vxdldr: %s is not a dynamic VxD (module flags %x)\n", file, mflags);
         return ERR_BAD_DEVICE_FILE;     /* our choice of code */
     }
     struct dyn *d = by_name(mod);
     if (d) {                        /* loaded once only; a second load counts */
-        frame_free_contig(phys, pages);
         if (d->di.loadcount < 255)
             d->di.loadcount++;
         *out = d;
         return 0;
     }
     d = heap_alloc(sizeof *d, 1);
-    if (!d) {
-        frame_free_contig(phys, pages);
+    if (!d)
         return ERR_OUT_OF_MEMORY;
-    }
     const char *bn = base_name(file);
     for (u32 i = 0; i < sizeof d->file - 1 && bn[i]; i++)
         d->file[i] = bn[i];
     memcpy(d->modname, mod, sizeof mod);
     int ok = le_load(f, len, d->file, &d->img);
-    frame_free_contig(phys, pages);
     if (!ok) {
         le_unload(&d->img);
         heap_free(d);
@@ -309,6 +294,34 @@ static u32 load(const char *file, u32 flags, struct dyn **out)
     }
     *out = d;
     return 0;
+}
+
+static u32 load(const char *file, u32 flags, struct dyn **out)
+{
+    reap();
+    if (!vmm_boot_io()) {
+        /* our choice: without the loader's buffer DOS cannot read for us */
+        kprintf("vxdldr: %s: files can only be loaded while the system starts\n", file);
+        return ERR_IN_DOS;
+    }
+    u32 phys, len, e = read_vxd(file, &phys, &len);
+    if (e)
+        return e;
+    e = load_image(P2V(phys), len, file, flags, out);
+    frame_free_contig(phys, (len + 4095) / 4096);
+    return e;
+}
+
+u32 vxdldr_load_image(const u8 *f, u32 len, const char *file, struct ddb **ddb, u32 *handle)
+{
+    reap();
+    struct dyn *d = NULL;
+    u32 e = load_image(f, len, file, VXDLDR_INIT_DEVICE, &d);
+    if (!e) {
+        *ddb = (struct ddb *)d->di.ddb;
+        *handle = (u32)d;
+    }
+    return e;
 }
 
 u32 vxdldr_load(const char *file, u32 flags, struct ddb **ddb, u32 *handle)
@@ -376,6 +389,15 @@ static u32 unload(u32 id, const char *name, int later)
     kprintf("vxdldr: %.8s unloaded\n", ddb->name);
     drop(d, later);
     return 0;
+}
+
+/* One load less (a Win32 handle opened with FILE_FLAG_DELETE_ON_CLOSE was
+ * closed): the last one sends Sys_Dynamic_Device_Exit and unloads. */
+u32 vxdldr_release(u32 handle)
+{
+    reap();
+    struct dyn *d = of_handle(handle);
+    return d ? unload(0xFFFF, d->modname, 0) : ERR_NO_SUCH_DEVICE;
 }
 
 /* ------------------------------------------------------------ services */

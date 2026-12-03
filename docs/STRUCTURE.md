@@ -120,6 +120,7 @@ is no longer shared.
 | `pcspk.c` | the PC speaker (vendor API 406h–40Bh): samples by pulse width from IRQ 0's fast path in `isr.asm` (the PIT at the carrier, the kernel's timer every k-th tick, `vtd.c`), the clock checked against the RTC while they play, tones |
 | `input.c` | the input queue for DirectInput (vendor API 410h–414h): keys with their time from port 60h, the kernel's PS/2 mouse driver on IRQ 12, the game port read (port 201h) |
 | `ntk.c`, `ntkapi.h` | the kernel's side of the WDM layer ([WDM.md](WDM.md)): devices with `DevLoader=*NTKERN`, loading `NTKERN.VXD` only for them, its IRQs and timer tick, vendor API 430h–438h for Win32 |
+| `dioc.c` | `DeviceIoControl` from Win32 programs to VxDs ([cleanroom/dioc.md](cleanroom/dioc.md)): opening a loaded VxD by name or loading a dynamic one from the image KERNEL32 read, the `W32_DEVICEIOCONTROL` message with its `DIOCParams` (vendor API 440h–443h) |
 | `le.c` | LE (VxD) loader |
 | `vmm.c`, `vmmint.h`, `vmmsvc.h`, `vxdcall.asm` | VMM services for VxDs, INT 20h dynamic links, service names for the log, PM API |
 | `vpicd.c` (03h), `vdmad.c` (04h), `v86mmgr.c` (06h), `vdd.c` (0Ah), `vxdldr.c` (27h), `configmg.c` (33h, and MMDEVLDR 44Ah; device nodes for the PCI display adapters and the BIOS fixed disks, with their `HKLM\Enum` and `HKEY_DYN_DATA\Config Manager\Enum` keys) | VxDs built into the kernel |

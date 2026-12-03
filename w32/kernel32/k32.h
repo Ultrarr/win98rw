@@ -197,6 +197,7 @@ void thread_reap(void);
 void thread_kill_others(struct proc *p, u32 code);  /* all of p's threads but the running one */
 u32 k32_vcall(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, u32 *esi, u32 *edi);
 int k32_have_vendor(void);
+int k32_reg_str(HKEY root, const char *key, const char *name, char *out, u32 n);   /* nls.c: a REG_SZ value */
 void proc_init(void);
 void exc_init(void);                        /* exc.c: the host delivers faults to us */
 struct proc *proc_spawn(const char *path, const char *cmdline);   /* NULL: error set */
@@ -228,6 +229,7 @@ void k32_init_api(void);
 int wdm_ioctl_async(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWORD nout, LPDWORD got,
                     LPOVERLAPPED o);
 int wdm_ioctl(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWORD nout, LPDWORD got);   /* -1: not a WDM device */
+int vxd_ioctl(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWORD nout, LPDWORD got, LPOVERLAPPED o);   /* -1: not a VxD */
 void api_proc_end(struct proc *p);  /* its handles and memory regions */
 
 /* console handles (api.c) and the console (console.c) */
