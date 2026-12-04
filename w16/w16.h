@@ -24,6 +24,7 @@ struct w16seg {
     u32 size;           /* bytes allocated (limit + 1) */
     u16 sel;            /* LDT selector */
     u16 flags;          /* NE segment flags */
+    u32 heap, heaplen;  /* automatic data segment: where the local heap may go */
 };
 
 struct w16builtin;

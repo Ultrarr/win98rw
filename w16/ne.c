@@ -506,8 +506,11 @@ struct w16mod *w16_load(const char *path)
         sg->flags = rd16(st + 4);
         if (size < flen)
             size = flen;
-        if (s + 1 == m->autods)
+        if (s + 1 == m->autods) {
+            sg->heap = size;
+            sg->heaplen = h16(m, NE_HEAP);
             size += h16(m, NE_HEAP) + h16(m, NE_STACK);
+        }
         if (size > 0x10000 || !size)
             size = 0x10000;
         sg->size = size;

@@ -653,10 +653,90 @@ void __stdcall start(void)
     W16_CallProc(W16_GetProcAddress(dib, (const char *)102), hc, 4, 0);
     if (P3(11, 5) != 0xFF0000 || P3(12, 5) != 0xFF0000)
         fail(28, "DIB_SetCursorExt (hide)", P3(11, 5));
+    /* a fourth 16x8 32 bpp DIB: DIB_ScanLR, DIB_GetCharWidth, DIB_StrBlt,
+     * DIB_BitmapBits, DIB_DibBlt and DIB_DibBltExt */
+    static u32 bits4[16 * 8];
+    static unsigned char de4[0x30];
+#define P4(x, y) bits4[(7 - (y)) * 16 + (x)]
+    u32 pd4 = W16_MapLS(de4, sizeof de4), pbits4 = W16_MapLS(bits4, sizeof bits4);
+    u16 c4[7] = { (u16)(pb >> 16), (u16)pb, (u16)(pd4 >> 16), (u16)pd4, (u16)(pbits4 >> 16), (u16)pbits4, 0 };
+    if (W16_CallProc(W16_GetProcAddress(dib, "CreateDIBPDevice"), c4, 7, 0) != 0x30)
+        fail(47, "CreateDIBPDevice (fourth DIB)", 0);
+    P4(5, 2) = 0x77;
+    u32 scanlr = W16_GetProcAddress(dib, (const char *)12);
+    u16 sl1[7] = { (u16)(pd4 >> 16), (u16)pd4, 0, 2, 0, 0x77, 1 };       /* right, to the colour */
+    u16 sl2[7] = { (u16)(pd4 >> 16), (u16)pd4, 5, 2, 0, 0x77, 0 };       /* right, off the colour */
+    u16 sl3[7] = { (u16)(pd4 >> 16), (u16)pd4, 15, 2, 0, 0x77, 3 };      /* left, to the colour */
+    u16 sl4[7] = { (u16)(pd4 >> 16), (u16)pd4, 0, 3, 0, 0x77, 1 };       /* not there */
+    u16 sl5[7] = { (u16)(pd4 >> 16), (u16)pd4, 20, 2, 0, 0x77, 1 };      /* off the surface */
+    u32 s1 = W16_CallProc(scanlr, sl1, 7, 0) & 0xFFFF, s2 = W16_CallProc(scanlr, sl2, 7, 0) & 0xFFFF;
+    u32 s3 = W16_CallProc(scanlr, sl3, 7, 0) & 0xFFFF, s4 = W16_CallProc(scanlr, sl4, 7, 0) & 0xFFFF;
+    u32 s5 = W16_CallProc(scanlr, sl5, 7, 0) & 0xFFFF;
+    if (s1 != 5 || s2 != 6 || s3 != 5 || s4 != 0xFFFF || s5 != 0x8000)
+        fail(48, "DIB_ScanLR", s1 | s2 << 8 | s3 << 16 | s4 << 24);
+    static u16 cw[3];
+    u32 pcw = W16_MapLS(cw, sizeof cw);
+    u16 gw[14] = { (u16)(pd4 >> 16), (u16)pd4, (u16)(pcw >> 16), (u16)pcw, 'A', 'C',
+                   (u16)(pf >> 16), (u16)pf, (u16)(ptd >> 16), (u16)ptd, 0, 0 };
+    r = W16_CallProc(W16_GetProcAddress(dib, (const char *)15), gw, 12, 0);
+    if ((r & 0xFFFF) != 1 || cw[0] != 3 || cw[1] != 2 || cw[2] != 3)
+        fail(49, "DIB_GetCharWidth", cw[0] | cw[1] << 8 | (u32)cw[2] << 16);
+    u16 sb4[15] = { (u16)(pd4 >> 16), (u16)pd4, 0, 4, 0, 0, (u16)(ps >> 16), (u16)ps, 2,
+                    (u16)(pf >> 16), (u16)pf, (u16)(ptd >> 16), (u16)ptd, 0, 0 };
+    r = W16_CallProc(W16_GetProcAddress(dib, (const char *)11), sb4, 15, 0);
+    if (r != 0x00040005 || P4(0, 4) != 0x123456 || P4(2, 4) != 0x123456 || P4(1, 5) || P4(4, 4) != 0x123456)
+        fail(50, "DIB_StrBlt", r);
+    static u32 raw[32];
+    P4(3, 0) = 0xABCDEF;
+    u32 praw = W16_MapLS(raw, sizeof raw), bitmapbits = W16_GetProcAddress(dib, (const char *)30);
+    u16 bg[8] = { (u16)(pd4 >> 16), (u16)pd4, 0, 2, 0, 128, (u16)(praw >> 16), (u16)praw };
+    r = W16_CallProc(bitmapbits, bg, 8, 0);
+    raw[17] = 0x55;
+    u16 bs[8] = { (u16)(pd4 >> 16), (u16)pd4, 0, 1, 0, 128, (u16)(praw >> 16), (u16)praw };
+    u32 rs = W16_CallProc(bitmapbits, bs, 8, 0);
+    if (r != 128 || rs != 128 || raw[3] != 0xABCDEF || raw[16 + 5] != P4(5, 1) || P4(1, 1) != 0x55)
+        fail(51, "DIB_BitmapBits (get, set)", r | rs << 16);
+    u16 db[13] = { (u16)(pd4 >> 16), (u16)pd4, 0, 0, 2, (u16)(pb8 >> 16), (u16)pb8,
+                   (u16)(pi8 >> 16), (u16)pi8, (u16)(pm >> 16), (u16)pm, 0, 0 };
+    r = W16_CallProc(W16_GetProcAddress(dib, (const char *)19), db, 13, 0);
+    if ((r & 0xFFFF) != 2 || P4(0, 1) != 0xFF || P4(1, 1) != 0xFF0000 || P4(0, 0) != 0xFF0000 || P4(1, 0) != 0xFF)
+        fail(52, "DIB_DibBlt (set)", P4(0, 1));
+    static u32 bmi24[10] = { 40, 2, 2, 0x00180001 };
+    static unsigned char dib24[16];
+    u32 pi24 = W16_MapLS(bmi24, sizeof bmi24), pb24 = W16_MapLS(dib24, sizeof dib24);
+    u16 dx[15] = { (u16)(pd4 >> 16), (u16)pd4, 1, 0, 2, (u16)(pb24 >> 16), (u16)pb24,
+                   (u16)(pi24 >> 16), (u16)pi24, (u16)(pm >> 16), (u16)pm, 0, 0, (u16)(pd4 >> 16), (u16)pd4 };
+    r = W16_CallProc(W16_GetProcAddress(dib, (const char *)401), dx, 15, 0);
+    if ((r & 0xFFFF) != 2 || dib24[0] != 0xFF || dib24[2] || dib24[3] || dib24[5] != 0xFF ||
+        dib24[8] || dib24[10] != 0xFF || dib24[11] != 0xFF)
+        fail(53, "DIB_DibBltExt (get)", dib24[0] | dib24[5] << 8);
     /* the DirectDraw escapes (docs/cleanroom/ddhal.md) of W16TEST.DRV's
      * Control, its 32-bit HAL W16THAL.DLL and W16HOST's DDHAL_SetInfo */
     typedef u16 (WINAPI *modds_fn)(u16);
     modds_fn W16_ModuleDS = (modds_fn)GetProcAddress(h, "W16_ModuleDS");
+    /* KERNEL's local heap in W16TEST.DRV's data segment (heap 400h):
+     * LocalAlloc, LocalSize, LocalReAlloc in place and moved, LocalFree */
+    {
+        u16 kern = W16_LoadModule("KERNEL");
+        struct { u32 eax, ebx, ecx, edx, esi, edi; u16 ds, es; } lr;
+        for (unsigned i = 0; i < sizeof lr; i++) ((unsigned char *)&lr)[i] = 0;
+        lr.ds = W16_ModuleDS(m);
+        u16 la1[2] = { 0x40, 0x20 }, la2[2] = { 0x40, 0x10 };
+        u32 a1 = W16_CallProc(W16_GetProcAddress(kern, (const char *)5), la1, 2, &lr) & 0xFFFF;
+        lr.ds = W16_ModuleDS(m);
+        u32 a2 = W16_CallProc(W16_GetProcAddress(kern, (const char *)5), la2, 2, &lr) & 0xFFFF;
+        lr.ds = W16_ModuleDS(m);
+        u16 ls[1] = { (u16)a1 };
+        u32 sz = W16_CallProc(W16_GetProcAddress(kern, (const char *)10), ls, 1, &lr) & 0xFFFF;
+        lr.ds = W16_ModuleDS(m);
+        u16 lra[3] = { (u16)a1, 0x100, 0x42 };      /* grow, moveable, zeroed */
+        u32 a3 = W16_CallProc(W16_GetProcAddress(kern, (const char *)6), lra, 3, &lr) & 0xFFFF;
+        lr.ds = W16_ModuleDS(m);
+        u16 lf[1] = { (u16)a2 };
+        u32 fr = W16_CallProc(W16_GetProcAddress(kern, (const char *)7), lf, 1, &lr) & 0xFFFF;
+        if (!a1 || !a2 || a1 == a2 || sz != 0x20 || !a3 || a3 == a1 || fr)
+            fail(54, "KERNEL LocalAlloc/LocalSize/LocalReAlloc/LocalFree", a1 | a2 << 16);
+    }
     u32 control = W16_GetProcAddress(m, "CONTROL");
     static u16 qin = 3075;
     static u32 dcmd[5] = { 13, 0x700, 0, 0x200, 0 }, out[96];
