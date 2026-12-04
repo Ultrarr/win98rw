@@ -43,3 +43,6 @@ EXPORTS
     LoadLibrary16=LoadLibrary16@4 @35
     FreeLibrary16=FreeLibrary16@4 @36
     GetProcAddress16=GetProcAddress16@8 @37
+    RtlZeroMemory = K32RtlZeroMemory@8
+    RtlFillMemory = K32RtlFillMemory@12
+    RtlMoveMemory = K32RtlMoveMemory@12

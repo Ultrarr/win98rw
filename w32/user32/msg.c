@@ -184,6 +184,37 @@ EXPORT LRESULT WINAPI SendMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         hooks_callwnd(h, m, wp, lp);
     return wsend(w, m, wp, lp);
 }
+/* To the top-level windows when the recipients include applications
+ * (BSM_APPLICATIONS or BSM_ALLCOMPONENTS; there are no installable
+ * drivers or network drivers to tell); *recipients then says that they
+ * got it. BSF_QUERY stops at the first window that answers
+ * BROADCAST_QUERY_DENY, and the result is 0 then. */
+EXPORT long WINAPI BroadcastSystemMessageA(DWORD flags, LPDWORD to, UINT m, WPARAM wp, LPARAM lp)
+{
+    DWORD want = to ? *to : BSM_ALLCOMPONENTS;
+    if (to)
+        *to = want & (BSM_APPLICATIONS | BSM_ALLCOMPONENTS) ? BSM_APPLICATIONS : 0;
+    if (!(want & (BSM_APPLICATIONS | BSM_ALLCOMPONENTS)))
+        return 1;
+    if (flags & BSF_POSTMESSAGE)
+        return PostMessageA(HWND_BROADCAST, m, wp, lp) ? 1 : -1;
+    wnd_init();
+    for (struct wnd *c = desktop->child; c; ) {
+        struct wnd *n = c->next;
+        LRESULT r = wsend(c, m, wp, lp);
+        if ((flags & BSF_QUERY) && r == BROADCAST_QUERY_DENY)
+            return 0;
+        c = n;
+    }
+    return 1;
+}
+#undef BroadcastSystemMessage
+long WINAPI BroadcastSystemMessage(DWORD flags, LPDWORD to, UINT m, WPARAM wp, LPARAM lp);
+EXPORT long WINAPI BroadcastSystemMessage(DWORD flags, LPDWORD to, UINT m, WPARAM wp, LPARAM lp)
+{
+    return BroadcastSystemMessageA(flags, to, m, wp, lp);
+}
+
 EXPORT LRESULT WINAPI SendMessageTimeoutA(HWND h, UINT m, WPARAM wp, LPARAM lp, UINT f, UINT t, PDWORD_PTR r)
 {
     LRESULT x = SendMessageA(h, m, wp, lp);

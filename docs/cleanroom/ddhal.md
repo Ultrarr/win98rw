@@ -229,3 +229,30 @@ the system folder) and its entry point with dwContext,
   and `W16THAL.DLL` its 32-bit half, which fills and copies 8-bit
   surfaces and counts its calls; `HALTEST /T` (DXTEST's HAL checks, built on their own) checks which operations
   reach it.
+
+## 8. Heap manager (exported by DDRAW.DLL)
+
+A HAL DLL takes video memory for its own use (command buffers, cursor
+images, texture staging) from the heaps it described, through four
+functions of DDRAW.DLL. Their prototypes are in the DirectX DDK headers
+(`ddrawi.h`, `dmemmgr.h`; all `WINAPI`):
+
+| Function | Arguments | Result |
+|---|---|---|
+| `DDHAL32_VidMemAlloc` | `LPDDRAWI_DIRECTDRAW_GBL`, heap index, width in bytes, height | the linear address (`FLATPTR`), 0 when it does not fit |
+| `DDHAL32_VidMemFree` | `LPDDRAWI_DIRECTDRAW_GBL`, heap index, address | none |
+| `HeapVidMemAllocAligned` | `LPVIDMEM`, width in bytes, height, `LPSURFACEALIGNMENT` (may be NULL), `LPLONG` pitch out | the address, 0 when it does not fit |
+| `VidMemFree` | `LPVMEMHEAP` (the `lpHeap` of a `VIDMEM`), address | none |
+
+`SURFACEALIGNMENT` for a linear heap starts with `dwStartAlignment` and
+`dwPitchAlignment` (bytes); the pitch is the width rounded up to the
+pitch alignment, and the block is pitch x height bytes.
+
+Our design (`w32/ddraw/hel.c`): DDRAW manages one linear heap, the
+HEL's, which section 7 makes the driver's first linear heap. The heap
+index names a `VIDMEM` in `vmiData.pvmList` of the `DDRAWI_DIRECTDRAW_GBL`
+the callbacks are given; only that heap allocates (others answer 0). Its
+`lpHeap` points at a marker that `VidMemFree` checks. Blocks come from
+the same first-fit list as surfaces; a start alignment above 64 bytes
+takes a larger block and returns an aligned address inside it, which
+`VidMemFree` frees by the block that holds it.

@@ -269,3 +269,34 @@ EXPORT BOOL WINAPI ScaleWindowExtEx(HDC dc, int xn, int xd, int yn, int yd, SIZE
 EXPORT HMETAFILE WINAPI CopyMetaFileA(HMETAFILE m, LPCSTR file) { return NULL; }
 EXPORT BOOL WINAPI EnumMetaFile(HDC dc, HMETAFILE m, MFENUMPROC p, LPARAM lp) { return FALSE; }
 EXPORT BOOL WINAPI PlayMetaFileRecord(HDC dc, LPHANDLETABLE t, LPMETARECORD r, UINT n) { return FALSE; }
+
+/* ------------------------------------------------------ the gamma ramp */
+
+/* Kept for the screen, not applied: our display drivers have no gamma
+ * hardware path (our choice; DirectDraw's gamma control does put the
+ * ramp into the DAC on an 8 bpp screen). Starts as the identity. */
+static WORD gamma[3][256];
+static int gamma_set;
+
+EXPORT BOOL WINAPI GetDeviceGammaRamp(HDC dc, LPVOID r)
+{
+    WORD *o = r;
+    if (!dc || !o)
+        return FALSE;
+    for (int c = 0; c < 3; c++)
+        for (int i = 0; i < 256; i++)
+            o[c * 256 + i] = gamma_set ? gamma[c][i] : (WORD)(i * 0x101);
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI SetDeviceGammaRamp(HDC dc, LPVOID r)
+{
+    const WORD *s = r;
+    if (!dc || !s)
+        return FALSE;
+    for (int c = 0; c < 3; c++)
+        for (int i = 0; i < 256; i++)
+            gamma[c][i] = s[c * 256 + i];
+    gamma_set = 1;
+    return TRUE;
+}
