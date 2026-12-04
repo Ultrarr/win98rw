@@ -1,0 +1,24 @@
+; win98rw driver pack test: newer, but only for the class code of a host
+; bridge (PCI\CC_0600), a compatible id of the device: ranks below the
+; exact id of EXACT\HOSTBR.INF.
+[Version]
+Signature="$CHICAGO$"
+Class=W98RWTest
+Provider=%W98RW%
+DriverVer=06/01/2026,9.0.0.0
+
+[Manufacturer]
+%W98RW%=Models
+
+[Models]
+%Class.Desc%=ByClass,PCI\CC_0600
+
+[ByClass]
+AddReg=Class.AddReg
+
+[Class.AddReg]
+HKR,,PackTest,,class
+
+[Strings]
+W98RW="win98rw tests"
+Class.Desc="Test host bridge (class code)"

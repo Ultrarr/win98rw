@@ -1,0 +1,24 @@
+; win98rw driver pack test (docs/DRIVERPACK.md): a model for the exact id
+; of QEMU's i440FX host bridge. DRVINST /F must take it over the newer
+; model in CLASS\HOSTCC.INF, which matches only the class code.
+[Version]
+Signature="$CHICAGO$"
+Class=W98RWTest
+Provider=%W98RW%
+DriverVer=01/01/2000,1.0.0.0
+
+[Manufacturer]
+%W98RW%=Models
+
+[Models]
+%Exact.Desc%=Exact,PCI\VEN_8086&DEV_1237
+
+[Exact]
+AddReg=Exact.AddReg
+
+[Exact.AddReg]
+HKR,,PackTest,,exact
+
+[Strings]
+W98RW="win98rw tests"
+Exact.Desc="Test host bridge (exact id)"

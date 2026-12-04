@@ -3,6 +3,8 @@
  *
  *   DRVINST [/L] [/Q] [/T] [/D windir] file.INF [hardware-id]
  *   DRVINST [/Q] [/D windir] /S section file.INF
+ *   DRVINST /F [/A] [/Q] [/T] [/D windir] [/H device ...] [pack]
+ *   DRVINST /X pack
  *
  *   /L  lists the devices of the INF and their hardware ids
  *   /D  the Windows directory (default: the directory of DRVINST itself,
@@ -12,12 +14,20 @@
  *       the QEMU debug console)
  *   /S  installs an install section that is not for a device, such as
  *       DefaultInstall (what InstallHinfSection does on Windows 98)
+ *   /F  finds drivers in a driver pack (default C:\DRIVERS) for this
+ *       computer's devices and lists them (docs/DRIVERPACK.md)
+ *   /A  with /F: installs the best driver of each device that has none
+ *   /H  with /F: a device of its own instead of this computer's
+ *       (PCI:vvvv:dddd[:ssssssss[:rr[:cccccc]]] or a PnP id such as
+ *       *PNPB003); may be given more than once
+ *   /X  makes the pack's index, DRVINDEX.TXT, again
  * Without a hardware id the INF must describe one device. Exit code 0 on
  * success, 1 on errors, 2 when source files were missing. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "install.h"
+#include "match.h"
 #include "../../common/reg.h"
 
 static int testmode;
@@ -38,14 +48,127 @@ static void result(const char *s)
 static int usage(void)
 {
     printf("Usage: DRVINST [/L] [/Q] [/T] [/D windir] file.INF [hardware-id]\n"
-           "       DRVINST [/Q] [/D windir] /S section file.INF\n");
+           "       DRVINST [/Q] [/D windir] /S section file.INF\n"
+           "       DRVINST /F [/A] [/Q] [/T] [/D windir] [/H device ...] [pack]\n"
+           "       DRVINST /X pack\n");
     return 1;
+}
+
+#define MAXDEV 64
+
+/* /F: devices, their drivers in the pack, and with /A the install.
+ * Test mode (/T) checks what the CI's test pack (tests/drivers/pack) is
+ * made to show on QEMU's i440FX machine; see find_test. */
+static int find_test(struct hw_dev *d, int n, const char *windir, int installed);
+
+static int find(struct drv_ctx *c, const char *pack, const char **given, int ngiven, int all)
+{
+    static struct hw_dev d[MAXDEV];
+    int n = 0;
+    for (int i = 0; i < ngiven && n < MAXDEV; i++)
+        if (hw_from_text(&d[n], given[i]) == 0)
+            n++;
+        else
+            printf("Not a device: %s\n", given[i]);
+    if (!ngiven)
+        n = hw_scan(d, MAXDEV);
+    if (drv_reg_load(c->windir) < 0)
+        printf("Warning: part of the registry could not be read\n");
+    hw_read_drivers(d, n);
+    int lines = drvpack_match(pack, d, n);
+    if (lines < 0) {
+        printf("No driver pack in %s (DRVINDEX.TXT cannot be read or made)\n", pack);
+        return 1;
+    }
+    printf("%d device(s), driver pack %s\n", n, pack);
+    int found = 0, done = 0, failed = 0;
+    for (int i = 0; i < n; i++) {
+        printf("%s\n  %s\n", d[i].what, d[i].instance);
+        if (d[i].driver[0])
+            printf("  installed driver: %s\n", d[i].driver);
+        if (!d[i].ncand) {
+            printf("  no driver in the pack\n");
+            continue;
+        }
+        found++;
+        for (int k = 0; k < d[i].ncand; k++) {
+            const struct hw_match *m = &d[i].cand[k];
+            printf("  %c %s [%s] %s, %s (rank %04X", k ? ' ' : '*', m->desc, m->cls, m->inf, m->id, m->rank);
+            if (m->date)
+                printf(", %lu", m->date);
+            printf(")\n");
+        }
+        if (!all || d[i].driver[0])
+            continue;
+        char key[120];
+        const char *err = drvpack_install(c, pack, &d[i], 0, key, sizeof key);
+        if (err) {
+            printf("  not installed: %s\n", err);
+            failed++;
+        } else {
+            printf("  installed: driver key %s, %d file(s) copied%s\n", key, c->copied,
+                   c->missing ? ", some files missing" : "");
+            done++;
+        }
+    }
+    printf("Drivers found for %d of %d device(s)", found, n);
+    if (all)
+        printf(", %d installed%s", done, failed ? ", some failed" : "");
+    printf("\n");
+    if (testmode)
+        return find_test(d, n, c->windir, done);
+    return failed ? 1 : 0;
+}
+
+/* The CI's test pack on QEMU (tests/drivers/pack/README.TXT): the host
+ * bridge 8086:1237 has a model for its exact id in one INF and a newer
+ * one for its class code in another; the PCI-to-ISA bridge 8086:7000 has
+ * the same id in two INFs of different dates; the newer one's file is
+ * compressed (SZDD). */
+static int find_test(struct hw_dev *d, int n, const char *windir, int installed)
+{
+    const struct hw_dev *hb = 0, *isa = 0;
+    for (int i = 0; i < n; i++) {
+        if (!cfg_strnicmp(d[i].ids[d[i].nhw ? d[i].nhw - 1 : 0], "PCI\\VEN_8086&DEV_1237", 21))
+            hb = &d[i];
+        if (!cfg_strnicmp(d[i].ids[d[i].nhw ? d[i].nhw - 1 : 0], "PCI\\VEN_8086&DEV_7000", 21))
+            isa = &d[i];
+    }
+    const char *why = 0;
+    if (!hb || !isa)
+        why = "the i440FX host bridge or PIIX3 not found";
+    else if (hb->ncand < 2 || cfg_stricmp(hb->cand[0].section, "Exact") || cfg_stricmp(hb->cand[1].section, "ByClass"))
+        why = "host bridge: the exact id must win over the newer class code match";
+    else if (isa->ncand < 2 || cfg_stricmp(isa->cand[0].section, "Newer") || cfg_stricmp(isa->cand[1].section, "Older"))
+        why = "PCI-to-ISA bridge: the newer driver must win";
+    else if (installed < 2)
+        why = "the drivers were not installed";
+    else {
+        char p[300];
+#ifdef _WIN32
+        snprintf(p, sizeof p, "%sSYSTEM\\PACKTEST.TXT", windir);
+#else
+        snprintf(p, sizeof p, "%sSYSTEM/PACKTEST.TXT", windir);
+#endif
+        unsigned long len = 0;
+        char *t = drv_read_file(p, &len);
+        if (!t || len < 40 || !strstr(t, "win98rw driver pack test file, expanded from SZDD"))
+            why = "PACKTEST.TXT was not expanded";
+        free(t);
+        if (!why && (drv_reg_load(windir) != 1 ||
+                     !reg_str(reg_open_path("HKLM\\Enum", 0) ? reg_open(reg_open_path("HKLM\\Enum", 0), hb->instance, 0) : 0, "Driver")))
+            why = "no Driver= in the host bridge's Enum key";
+    }
+    char b[200];
+    snprintf(b, sizeof b, "DRVFIND: %s%s%s", why ? "FAIL (" : "PASS", why ? why : "", why ? ")" : "");
+    result(b);
+    return why ? 1 : 0;
 }
 
 int main(int argc, char **argv)
 {
-    int list = 0, quiet = 0;
-    const char *inf_path = 0, *hwid = 0, *dir = 0, *section = 0;
+    int list = 0, quiet = 0, findm = 0, all = 0, reindex = 0, ngiven = 0;
+    const char *inf_path = 0, *hwid = 0, *dir = 0, *section = 0, *given[16];
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if ((a[0] == '/' || a[0] == '-') && a[1] && !a[2]) {
@@ -55,6 +178,13 @@ int main(int argc, char **argv)
             case 't': testmode = 1; break;
             case 'd': if (++i >= argc) return usage(); dir = argv[i]; break;
             case 's': if (++i >= argc) return usage(); section = argv[i]; break;
+            case 'f': findm = 1; break;
+            case 'a': all = 1; break;
+            case 'x': reindex = 1; break;
+            case 'h':
+                if (++i >= argc || ngiven >= 16) return usage();
+                given[ngiven++] = argv[i];
+                break;
             default: return usage();
             }
         } else if (!inf_path)
@@ -64,7 +194,15 @@ int main(int argc, char **argv)
         else
             return usage();
     }
-    if (!inf_path)
+    if (reindex) {
+        if (!inf_path)
+            return usage();
+        int k = drvpack_index(inf_path, quiet);
+        if (k < 0)
+            printf("Cannot write the index in %s\n", inf_path);
+        return k < 0;
+    }
+    if (!inf_path && !findm)
         return usage();
 
     struct drv_ctx c;
@@ -93,6 +231,16 @@ int main(int argc, char **argv)
     }
     c.windir = windir;
     c.quiet = quiet;
+    if (findm) {
+        char pack[260];
+        if (inf_path)
+            snprintf(pack, sizeof pack, "%s", inf_path);
+        else if (windir[0] && windir[1] == ':')        /* the pack is in \DRIVERS of the Windows drive */
+            snprintf(pack, sizeof pack, "%.2s\\DRIVERS", windir);
+        else
+            snprintf(pack, sizeof pack, "DRIVERS");
+        return find(&c, pack, given, ngiven, all);
+    }
 
     struct inf *inf = drv_open(&c, inf_path);
     if (!inf) {

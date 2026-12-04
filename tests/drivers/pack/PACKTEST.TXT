@@ -1,0 +1,4 @@
+win98rw driver pack test file, expanded from SZDD by DRVINST.
+win98rw driver pack test file, expanded from SZDD by DRVINST.
+The lines repeat so that the compressed file has back references,
+references to references to references, and literals in between.

@@ -21,9 +21,11 @@
 #define MKDIR(p) _mkdir(p)
 #else
 #include <sys/stat.h>
+#include <dirent.h>
 #define MKDIR(p) mkdir(p, 0777)
 #endif
 #include "install.h"
+#include "szdd.h"
 #include "../../common/reg.h"
 #include "../../common/ini.h"
 #include "../../common/regstore.h"
@@ -371,24 +373,67 @@ static int find_source(struct drv_ctx *c, const char *name, char *out, size_t ca
             if (exists(out))
                 return 1;
         }
+#ifndef _WIN32
+    /* the host is case-sensitive: VBE.vxd for vbe.vxd */
+    DIR *d = opendir(c->inf->dir[0] ? c->inf->dir : ".");
+    struct dirent *e;
+    while (d && (e = readdir(d)))
+        if (ieq(e->d_name, name)) {
+            snprintf(out, cap, "%s%s", c->inf->dir, e->d_name);
+            closedir(d);
+            return 1;
+        }
+    if (d)
+        closedir(d);
+#endif
     return 0;
+}
+
+/* The name COMPRESS gives a file: the extension's last letter becomes
+ * '_' (FOO.DRV -> FOO.DR_, FOO.DL -> FOO.DL_, FOO -> FOO._). */
+static void packed_name(const char *name, char *out, size_t cap)
+{
+    const char *dot = strrchr(name, '.');
+    size_t n = strlen(name);
+    if (!dot)
+        snprintf(out, cap, "%s._", name);
+    else if (n - (size_t)(dot - name) - 1 < 3)
+        snprintf(out, cap, "%s_", name);
+    else
+        snprintf(out, cap, "%.*s_", (int)(n - 1), name);
 }
 
 static void copy_one(struct drv_ctx *c, const char *dir, const char *dst, const char *src)
 {
     char from[300], to[300];
     snprintf(to, sizeof to, "%s%s", dir, dst);
-    if (!find_source(c, src && *src ? src : dst, from, sizeof from)) {
+    const char *sname = src && *src ? src : dst;
+    char packed[100];
+    packed_name(sname, packed, sizeof packed);
+    if (!find_source(c, sname, from, sizeof from) && !find_source(c, packed, from, sizeof from)) {
         if (exists(to))
             say(c, "  %s: already there", dst, 0);
         else {
-            say(c, "  %s: source file not found", src && *src ? src : dst, 0);
+            say(c, "  %s: source file not found", sname, 0);
             c->missing++;
         }
         return;
     }
     unsigned long len;
     char *data = drv_read_file(from, &len);
+    if (data && szdd_is((const unsigned char *)data, len)) {   /* expanded as it is copied */
+        unsigned char *x;
+        unsigned long xn;
+        if (szdd_expand((const unsigned char *)data, len, &x, &xn)) {
+            say(c, "  %s: damaged compressed file", from, 0);
+            free(data);
+            c->missing++;
+            return;
+        }
+        free(data);
+        data = (char *)x;
+        len = xn;
+    }
     mkdirs(c, to);
     if (!data || drv_write_file(to, data, len)) {
         say(c, "  %s: cannot copy to %s", dst, to);
@@ -572,7 +617,10 @@ const char *drv_install(struct drv_ctx *c, const struct drv_model *m, const char
 
     /* Enum key and driver key (an earlier install of the device is reused) */
     char ep[200];
-    enum_path(hwid, ep, sizeof ep);
+    if (c->instance && *c->instance)            /* the device's own node */
+        snprintf(ep, sizeof ep, "Enum\\%s", c->instance);
+    else
+        enum_path(hwid, ep, sizeof ep);
     struct rkey *hklm = reg_predef(HKEY_LOCAL_MACHINE);
     struct rkey *ek = reg_open(hklm, ep, 1);
     const char *drv = reg_str(ek, "Driver");

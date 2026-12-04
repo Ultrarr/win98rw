@@ -40,6 +40,7 @@ together with its code.
 | [cleanroom/win16-display.md](cleanroom/win16-display.md) | the Win16 host for display drivers: NE, 32↔16 transitions, KERNEL, DIBENG (`w16/`) |
 | [cleanroom/win16-thunks.md](cleanroom/win16-thunks.md) | flat thunks from Win32 programs to their 16-bit DLLs: `QT_Thunk`, `LoadLibrary16`, thunk compiler pairs (`ThunkConnect32`, `FT_Thunk`, `SMapLS`), the Win16 USER/GDI subset with `Death`/`Resurrection`, INT 21h of 16-bit code (`w32/kernel32/thunk16.c`, `w16/user16.c`, `w16/dos16.c`) |
 | [cleanroom/typelib.md](cleanroom/typelib.md) | type libraries in `OLEAUT32.DLL`: the MSFT format, `LoadTypeLib`, `RegisterTypeLib` and the registry keys (`w32/oleaut32/typelib.c`) |
+| [cleanroom/szdd.md](cleanroom/szdd.md) | files compressed by `COMPRESS.EXE` (`.DR_`, `.VX_`) on driver disks: the SZDD header and its LZSS (`tools/drvinst/szdd.c`) |
 | [cleanroom/setupx.md](cleanroom/setupx.md) | the Windows 95 setup engine's 16-bit SETUPX for INF installers: INF files, logical disks, `GenInstall`, the copy queue (`w16/setupx16.c`) |
 | [cleanroom/ddhal.md](cleanroom/ddhal.md) | DirectDraw over a display driver's own HAL: the escapes, the 16-bit side, the HAL DLL (`w16/ddhal16.c`, `w32/ddraw/native.c`) |
 
@@ -48,6 +49,7 @@ together with its code.
 | Document | What it holds |
 |---|---|
 | [HARDWARE.md](HARDWARE.md) | the test laptops, their chips and tiers |
+| [DRIVERPACK.md](DRIVERPACK.md) | opt-in: a pack of hardware makers' Windows 98 drivers on the system disk (`make system DRIVERPACK=1`) and finding drivers for the computer's devices (`DRVINST /F`, Control Panel): the index, PCI and PnP BIOS ids, the ranking |
 | [VCREDIST.md](VCREDIST.md) | opt-in: Microsoft's Visual C++ runtime installers on the system disk (`make system VCREDIST=1`), where they come from, what they do |
 | [BENCH.md](BENCH.md) | speed and memory against Windows 98 on every CI run: method, metrics, results, the profiler, the reference image |
 | [../86box/README.md](../86box/README.md) | 86Box profiles for the laptops and how they differ from the real ones |

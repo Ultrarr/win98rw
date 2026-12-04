@@ -1,0 +1,23 @@
+; win98rw driver pack test: the PCI-to-ISA bridge of QEMU's PIIX3, an
+; older driver than NEW\ISANEW.INF for the same id.
+[Version]
+Signature="$CHICAGO$"
+Class=W98RWTest
+Provider=%W98RW%
+DriverVer=03/15/1998,1.0.0.0
+
+[Manufacturer]
+%W98RW%=Models
+
+[Models]
+%Old.Desc%=Older,PCI\VEN_8086&DEV_7000
+
+[Older]
+AddReg=Old.AddReg
+
+[Old.AddReg]
+HKR,,PackTest,,older
+
+[Strings]
+W98RW="win98rw tests"
+Old.Desc="Test PCI-to-ISA bridge (1998)"

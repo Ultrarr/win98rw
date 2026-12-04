@@ -1,0 +1,38 @@
+; win98rw driver pack test: the newer driver of the PIIX3 PCI-to-ISA
+; bridge; its file is compressed (PACKTEST.TX_, SZDD) and DRVINST expands
+; it into SYSTEM\PACKTEST.TXT.
+[Version]
+Signature="$CHICAGO$"
+Class=W98RWTest
+Provider=%W98RW%
+DriverVer=05/05/2001,1.1.0.0
+
+[SourceDisksNames]
+1=%Disk%,,1
+
+[SourceDisksFiles]
+PACKTEST.TXT=1
+
+[DestinationDirs]
+DefaultDestDir=11
+
+[Manufacturer]
+%W98RW%=Models
+
+[Models]
+%New.Desc%=Newer,PCI\VEN_8086&DEV_7000
+
+[Newer]
+CopyFiles=New.Copy
+AddReg=New.AddReg
+
+[New.Copy]
+PACKTEST.TXT
+
+[New.AddReg]
+HKR,,PackTest,,newer
+
+[Strings]
+W98RW="win98rw tests"
+Disk="win98rw test pack"
+New.Desc="Test PCI-to-ISA bridge (2001)"
