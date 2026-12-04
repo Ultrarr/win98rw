@@ -18,7 +18,7 @@ certainly fails to load, or fails when it reaches that call.
 
 | Kind | Read | Compared with |
 |---|---|---|
-| VxD (LE) | dynamic links (`INT 20h` + device/service dword), own device id from the DDB | services registered in `kernel/*.c` (VMM, VPICD, VDMAD, V86MMGR, VXDLDR, VDD, IOS, CONFIGMG, MMDEVLDR) and VxDs of the pack itself |
+| VxD (LE) | dynamic links (`INT 20h` + device/service dword), own device id from the DDB | services registered in `kernel/*.c` (VMM, VPICD, VDMAD, V86MMGR, VXDLDR, VDD, IOS, CONFIGMG, MMDEVLDR, SHELL, VWIN32, VTD, VKD) and VxDs of the pack itself |
 | 16-bit (NE) | module reference table, relocation records | W16HOST built-in modules (`w16/*.c`); entries whose handler is `unimpl` count as missing |
 | Win32 (PE) | import directory | export tables of our built DLLs |
 | Kernel mode (PE .SYS/.MPD) | import directory | NTOSKRNL.EXE, HAL.DLL, and the ReactOS PortCls/KS/DRMK `.spec` exports |
@@ -33,13 +33,18 @@ version information names Microsoft are not examined
 
 | Kind | Judged | Import everything they need |
 |---|---|---|
-| VxD | 300 | 44 |
-| 16-bit `.DRV`/`.DLL` | 233 | 21 |
-| Win32 `.DLL`/`.EXE`/`.CPL` | 483 | 295 |
+| VxD | 300 | 123 |
+| 16-bit `.DRV`/`.DLL` | 233 | 69 |
+| Win32 `.DLL`/`.EXE`/`.CPL` | 483 | 397 |
 | Kernel mode `.SYS`/`.MPD` | 123 | 5 |
 
-Driver folders whose every judged file links: 2 of 161, both WDM sound
-drivers (`[SND]_andrew-hoffman_hdaudio`, `[SND]_via_vinyl_ac97`).
+Driver folders whose every judged file links: 5 of 161: two display
+drivers (`[GFX]_qemu`, `[GFX]_powervr_pcx1_pcx2`), the AHCI driver
+(`[HDC]_rloew_generic_ahci`) and two WDM sound drivers
+(`[SND]_andrew-hoffman_hdaudio`, `[SND]_via_vinyl_ac97`).
+
+The first survey (same month, before the display work of PRs #146-#149)
+had 44 VxDs, 21 16-bit files and 295 Win32 files linking, and 2 folders.
 
 ## By driver model
 
@@ -50,20 +55,25 @@ DirectDraw/Direct3D HAL DLL. GDI32 can already run such a driver through
 W16HOST (`W98RW_DISPLAY`, the Cirrus driver), so this is the closest
 class.
 
-What blocks most folders:
+Of the judged display files, 430 of 582 link: 38 of 44 display `.DRV`
+files, 59 of 100 VxDs, 307 of 364 Win32 files. Done for them: the DIBENG
+entries (`DIB_StrBlt`, `DIB_ScanLR`, `DIB_GetCharWidth`, `DIB_DibBlt`,
+`DIB_DibBltExt`, `DIB_BitmapBits`), the 16-bit KERNEL local heap and file
+calls, VMM page services and AGP GART (answered as on a machine without
+AGP), events and time-outs, the `SHELL`, `VWIN32`, `VTD` and `VKD`
+devices ([cleanroom/vxd-services.md](cleanroom/vxd-services.md) 14-15),
+DDRAW's heap manager, KERNEL32 thunk helpers and ToolHelp32.
 
-1. DIBENG entries we declare but have not implemented: `DIB_ScanLR` (12),
-   `DIB_GetCharWidth` (15), `DIB_BitmapBits` (30), `DIB_DibBltExt` (401),
-   `DIB_StrBlt` (11). Needed by ~40 of 41 folders.
-2. VMM memory services for mini-VDDs: `_CopyPageTable`, `_SelectorMapFlat`,
-   `_LinPageLock/_LinPageUnLock`, `_PageReserve`, `_PageCommitPhys`,
-   `_GetDemandPageInfo`; AGP: `_GARTReserve/_GARTCommit/_GARTUnCommit/_GARTFree/_GARTMemAttributes`.
-3. `CONFIGMG_Call_Enumerator_Function` (DDC monitor reads), `_GetRegistryPath`.
-4. DirectDraw kernel side: the `DDRAW` VxD (004Ah) and `DDRAW.DLL`
-   `DDHAL32_VidMemAlloc/Free`, `HeapVidMemAllocAligned`, `VidMemFree`.
-5. 16-bit KERNEL local heap (`LocalAlloc`/`LocalFree`/`LocalReAlloc`/`LocalSize`),
-   `lstrcpyn`, thunk helpers `MapSLFix`, `UnMapSLFixArray`,
-   `K32Thk1632Prolog/Epilog`; `SetDeviceGammaRamp`, ToolHelp32.
+What still blocks:
+
+1. The DirectDraw VxD (004Ah): 17 mini-VDDs link its services 0 and 1;
+   their meaning is not in our sources.
+2. `NTKERN` as a VxD service provider (004Bh, service 9): 10 VxDs.
+3. `C16ThkSL01` (KERNEL.631, 16-bit side of flat thunks): 5 `.DRV`s.
+4. `VMD` (000Ch), `Call_When_VM_Returns`, `Close_VM`, `_GetVxDName` and
+   other single VMM services: a few VxDs each.
+5. Win32: `MFC42.DLL` (control panel pages), `DCIMAN32.DLL`, SETUPAPI INF
+   functions, `GetGlyphOutlineA`, `GetRasterizerCaps` (OpenGL ICDs).
 
 ### Sound (41 folders)
 
@@ -80,15 +90,14 @@ Model: VxD + 16-bit MMSYSTEM installable driver (`DriverProc`), or WDM
   `USER.DefDriverProc`, `MMSYSTEM.DriverCallback`, `midiOutMessage`,
   `mmioOpen/Read/Descend/Close`, the KERNEL local heap, and dialog
   functions of the configuration pages.
-- Their VxDs need `SHELL` (0017h) (37 folders), `Simulate_IO`,
-  `Remove_IO_Handler`, global/VM time-outs and events, boot log services,
+- Their VxDs need `Simulate_IO`, `SHELL_Message`, boot log services,
   and the DirectSound VxD (357Eh) for DirectSound hardware buffers.
 
 ### Disk controllers (35 folders)
 
 Model: SCSIPORT miniport (`.MPD`) under IOS, or VxD port driver (`.PDR`).
 32 folders need `SCSIPORT.SYS`, which we do not have; 7 need nothing else.
-Others need `APM` (0026h), `VWIN32` (002Ah), and debug/string VMM
+Others need `APM` (0026h) and debug/string VMM
 services. win98rw reads disks with its own IDE driver in the kernel, so
 this only matters for machines booting from SATA/SCSI controllers.
 
@@ -101,20 +110,19 @@ not through WDM.
 ## Most needed, all classes
 
 VxD devices that are not there at all, by number of driver files:
-`SHELL` 103, `VWIN32` 45, `VTD` 43, DirectSound VxD 40, `IFSMGR` 31,
-`VKD` 20, DirectDraw VxD 17, `APM` 17, `VMCPD` 13, `PERF` 11, `NTKERN`
-(as a VxD service provider) 10.
+DirectSound VxD 41, `IFSMGR` 31, DirectDraw VxD 17, `APM` 17, `VMCPD`
+14, `PERF` 14, `NTKERN` (as a VxD service provider) 10.
 
-VMM services: `_LinPageLock` 89, `Remove_IO_Handler` 75, `_LinPageUnLock` 69,
-`_CopyPageTable` 56, `_PageReserve` 56, `Simulate_IO` 56,
-`_PageCommitPhys` 54, `Schedule_Global_Event` 52, `_SelectorMapFlat` 46,
-`Cancel_Time_Out` 45, `Set_Global_Time_Out` 44.
+VMM and device services: `Simulate_IO` 58, `SHELL_Message` 55, boot log
+(`Open/Write/Close_Boot_Log`) 31, `VKD_Local_Disable_Hot_Key` 14,
+`Simulate_VM_IO` 13, `Call_When_VM_Returns` 11.
 
-16-bit: KERNEL `LocalAlloc`/`LocalFree` 123, `LocalReAlloc` 112,
-`LocalSize` 109, USER `DefDriverProc` 101, MMSYSTEM `DriverCallback` 96.
+16-bit: USER `DefDriverProc` 105, MMSYSTEM `DriverCallback` 98,
+`midiOutMessage` 42, USER dialog functions (`SendDlgItemMessage` 35).
 
-Win32: `DDHAL32_VidMemAlloc/Free` 32, `FatalAppExitA` 28, `MapSLFix` 26,
-`SetDeviceGammaRamp` 19, ToolHelp32 snapshots 18.
+Win32: SETUPAPI device installer functions (7), OLE32
+`CoRegisterMessageFilter`, `CreateILockBytesOnHGlobal` (7),
+`GetGlyphOutlineA`, `GetRasterizerCaps` (6).
 
 ## INF directives
 
