@@ -7,6 +7,7 @@
  * the QEMU debug console (port E9h).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
+#include <tlhelp32.h>
 
 static int testmode;
 static HANDLE out;
@@ -668,6 +669,55 @@ static void installer_test(void)
         fail(86, "DOS date and time");
 }
 
+/* What display drivers' helper DLLs take from KERNEL32: Toolhelp
+ * snapshots, a selector's descriptor, the fixed 16:16 mappings, the Rtl
+ * memory functions, LoadLibraryW */
+static void driver_helpers(void)
+{
+    HMODULE k = GetModuleHandleA("KERNEL32.DLL");
+    HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS | TH32CS_SNAPMODULE, 0);
+    if (s == INVALID_HANDLE_VALUE)
+        fail(88, "CreateToolhelp32Snapshot");
+    PROCESSENTRY32 pe;
+    pe.dwSize = sizeof pe;
+    int me = 0;
+    for (BOOL ok = Process32First(s, &pe); ok; ok = Process32Next(s, &pe))
+        me |= pe.th32ProcessID == GetCurrentProcessId();
+    MODULEENTRY32 me32;
+    me32.dwSize = sizeof me32;
+    int k32 = 0;
+    for (BOOL ok = Module32First(s, &me32); ok; ok = Module32Next(s, &me32))
+        k32 |= me32.hModule == k && me32.modBaseAddr == (BYTE *)k;
+    if (!me || !k32 || !CloseHandle(s))
+        fail(88, "a snapshot lists this process and KERNEL32");
+
+    WORD cs;
+    LDT_ENTRY e;
+    __asm__ volatile("mov %%cs, %0" : "=r"(cs));
+    if (!GetThreadSelectorEntry(GetCurrentThread(), cs, &e) || !e.HighWord.Bits.Pres ||
+        (e.HighWord.Bits.Type & 0x18) != 0x18 || !e.HighWord.Bits.Default_Big)
+        fail(89, "GetThreadSelectorEntry on CS");
+
+    static char buf[16] = "16:16";
+    DWORD (WINAPI *map_ls)(void *) = (void *)GetProcAddress(k, "MapLS");
+    void *(WINAPI *map_slfix)(DWORD) = (void *)GetProcAddress(k, "MapSLFix");
+    void (WINAPI *unmap_fix)(DWORD, DWORD *) = (void *)GetProcAddress(k, "UnMapSLFixArray");
+    void (WINAPI *unmap_ls)(DWORD) = (void *)GetProcAddress(k, "UnMapLS");
+    void (WINAPI *fill)(void *, SIZE_T, BYTE) = (void *)GetProcAddress(k, "RtlFillMemory");
+    if (!map_ls || !map_slfix || !unmap_fix || !unmap_ls || !fill)
+        fail(90, "MapLS, MapSLFix, UnMapSLFixArray, UnMapLS and RtlFillMemory are exported");
+    DWORD p16 = map_ls(buf);
+    if (!p16 || map_slfix(p16) != buf)
+        fail(90, "MapSLFix gives the flat pointer back");
+    unmap_fix(1, &p16);
+    unmap_ls(p16);
+    fill(buf, 4, 'x');
+    if (buf[0] != 'x' || buf[3] != 'x' || buf[4] != '6')
+        fail(90, "RtlFillMemory");
+    if (LoadLibraryW(L"KERNEL32.DLL") != k)
+        fail(91, "LoadLibraryW");
+}
+
 /* long file names on the kernel's drives: created, found, opened by
  * either name, renamed, a directory with one, the 8.3 names given out */
 static void long_names(void)
@@ -926,6 +976,7 @@ void __stdcall start(void)
 
     installer_test();
     long_names();
+    driver_helpers();
 
     say("W32TEST: PASS\r\n");
     ExitProcess(0);

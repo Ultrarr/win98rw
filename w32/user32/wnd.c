@@ -540,6 +540,19 @@ EXPORT int WINAPI GetUpdateRgn(HWND h, HRGN r, BOOL erase)
     return rc_empty(&w->upd) ? NULLREGION : SIMPLEREGION;
 }
 
+/* keeps drawing on dc out of the window's update region (in the client
+ * coordinates GetDC gives) */
+EXPORT int WINAPI ExcludeUpdateRgn(HDC dc, HWND h)
+{
+    struct wnd *w = W(h);
+    RECT r;
+    if (!w || !dc)
+        return ERROR;
+    if (!rc_empty(&w->upd))
+        return ExcludeClipRect(dc, w->upd.left, w->upd.top, w->upd.right, w->upd.bottom);
+    return GetClipBox(dc, &r);
+}
+
 EXPORT HDC WINAPI BeginPaint(HWND h, PAINTSTRUCT *ps)
 {
     struct wnd *w = W(h);

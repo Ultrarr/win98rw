@@ -6,6 +6,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
+#include <tlhelp32.h>
 
 void pe_init_self(void);
 
@@ -21,6 +22,7 @@ int k32_trace_on(void);
 #define KIO 1                       /* an H_FILE's code: the kernel's handle, not DOS's */
 #define WDM 2                       /* an H_FILE's code: a WDM device (vendor API 430h), dos = its handle / 4 */
 #define VXD 3                       /* an H_FILE's code: a VxD (vendor API 440h), dos = the kernel's handle */
+#define SNAP 0x100                  /* an H_FILE's code from here on: a Toolhelp snapshot (code - SNAP), dos 0 */
 #define MAX_REGIONS 512
 
 /* One table for all processes (they share W32RUN's PSP, so DOS file
@@ -767,6 +769,8 @@ EXPORT HANDLE WINAPI CreateFileA(LPCSTR name, DWORD access, DWORD share, LPSECUR
     return h;
 }
 
+static void snap_free(u32 i);
+
 EXPORT BOOL WINAPI CloseHandle(HANDLE h)
 {
     int c = con_obj(h);
@@ -791,6 +795,12 @@ EXPORT BOOL WINAPI CloseHandle(HANDLE h)
     struct hobj *o = h_get(h, H_FILE);
     if (!o)
         return FALSE;
+    if (o->code >= SNAP) {
+        snap_free(o->code - SNAP);
+        o->code = 0;
+        o->type = H_FREE;
+        return TRUE;
+    }
     if (o->code == WDM) {
         u32 b = wdm_handle(o);
         k32_vcall(0x431, &b, NULL, NULL, NULL, NULL);
@@ -2106,6 +2116,133 @@ EXPORT DECLSPEC_NORETURN VOID WINAPI ExitProcess(UINT code)
     con_exit();
     k32_exit_to_dos(code & 0xFF);
 }
+
+/* ------------------------------------------------ Toolhelp32 snapshots */
+
+/* A snapshot remembers what it was asked for and walks the live tables
+ * by position (our choice: the process and module tables are small and
+ * a program walks them right after taking the snapshot). Processes are
+ * the running Win32 ones; modules those of the one asked for (0: this
+ * one), its own first, then the shared DLLs. Heaps and threads are not
+ * listed (no entries). */
+#define MAX_SNAPS 8
+static struct snap { u8 used; DWORD flags, pid; u32 pi, mi; } snaps[MAX_SNAPS];
+
+static void snap_free(u32 i)
+{
+    if (i < MAX_SNAPS)
+        snaps[i].used = 0;
+}
+
+static struct snap *snap_get(HANDLE h)
+{
+    struct hobj *o = h_get(h, H_FILE);
+    if (!o || o->code < SNAP || o->code - SNAP >= MAX_SNAPS) {
+        SETERR(ERROR_INVALID_HANDLE);
+        return NULL;
+    }
+    return &snaps[o->code - SNAP];
+}
+
+EXPORT HANDLE WINAPI CreateToolhelp32Snapshot(DWORD flags, DWORD pid)
+{
+    for (u32 i = 0; i < MAX_SNAPS; i++)
+        if (!snaps[i].used) {
+            HANDLE h = h_new(H_FILE, 0);
+            if (h == INVALID_HANDLE_VALUE)
+                break;
+            handles[(u32)h / 4].code = SNAP + i;
+            snaps[i].used = 1;
+            snaps[i].flags = flags;
+            snaps[i].pid = pid ? pid : cur->pid;
+            snaps[i].pi = snaps[i].mi = 0;
+            return h;
+        }
+    SETERR(ERROR_NOT_ENOUGH_MEMORY);
+    return INVALID_HANDLE_VALUE;
+}
+
+static BOOL proc_entry(HANDLE h, LPPROCESSENTRY32 e, int first)
+{
+    struct snap *sn = snap_get(h);
+    if (!sn || !e || e->dwSize < sizeof *e - MAX_PATH)
+        return FALSE;
+    if (!(sn->flags & TH32CS_SNAPPROCESS))
+        goto none;
+    if (first)
+        sn->pi = 0;
+    while (sn->pi < MAX_PROCS) {
+        struct proc *p = &procs[sn->pi++];
+        if (p->state != P_RUN)
+            continue;
+        DWORD size = e->dwSize;
+        memset(e, 0, size);
+        e->dwSize = size;
+        e->cntUsage = 1;
+        e->th32ProcessID = p->pid;
+        e->cntThreads = 1;
+        e->pcPriClassBase = 8;
+        const char *path = p->path[0] ? p->path : p->exe ? p->exe->path : "";
+        if (size >= sizeof *e)
+            lstrcpynA(e->szExeFile, path, MAX_PATH);
+        return TRUE;
+    }
+none:
+    SETERR(ERROR_NO_MORE_FILES);
+    return FALSE;
+}
+
+EXPORT BOOL WINAPI Process32First(HANDLE h, LPPROCESSENTRY32 e) { return proc_entry(h, e, 1); }
+EXPORT BOOL WINAPI Process32Next(HANDLE h, LPPROCESSENTRY32 e) { return proc_entry(h, e, 0); }
+
+/* the n-th module of p: its own, then the shared DLLs it uses */
+static struct module *nth_module(struct proc *p, u32 n)
+{
+    if (p == cur) {
+        struct module *m = mod_first();
+        while (m && n--)
+            m = mod_next(m);
+        return m;
+    }
+    for (struct module *m = p->mods; m; m = m->next)
+        if (!n--)
+            return m;
+    return n < p->nuses ? p->uses[n] : NULL;
+}
+
+static BOOL mod_entry(HANDLE h, LPMODULEENTRY32 e, int first)
+{
+    struct snap *sn = snap_get(h);
+    if (!sn || !e || e->dwSize < sizeof *e)
+        return FALSE;
+    struct proc *p = NULL;
+    for (u32 i = 0; i < MAX_PROCS; i++)
+        if (procs[i].state == P_RUN && procs[i].pid == sn->pid)
+            p = &procs[i];
+    if (first)
+        sn->mi = 0;
+    struct module *m = p && (sn->flags & TH32CS_SNAPMODULE) ? nth_module(p, sn->mi) : NULL;
+    if (!m) {
+        SETERR(ERROR_NO_MORE_FILES);
+        return FALSE;
+    }
+    sn->mi++;
+    DWORD size = e->dwSize;
+    memset(e, 0, size);
+    e->dwSize = size;
+    e->th32ModuleID = 1;
+    e->th32ProcessID = sn->pid;
+    e->GlblcntUsage = e->ProccntUsage = m->refs > 0 ? (DWORD)m->refs : 1;
+    e->modBaseAddr = (BYTE *)m->base;
+    e->modBaseSize = m->size;
+    e->hModule = (HMODULE)m->base;
+    lstrcpynA(e->szModule, m->name ? m->name : m->path, sizeof e->szModule);
+    lstrcpynA(e->szExePath, m->path, sizeof e->szExePath);
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI Module32First(HANDLE h, LPMODULEENTRY32 e) { return mod_entry(h, e, 1); }
+EXPORT BOOL WINAPI Module32Next(HANDLE h, LPMODULEENTRY32 e) { return mod_entry(h, e, 0); }
 
 struct proc *proc_of(HANDLE h)
 {

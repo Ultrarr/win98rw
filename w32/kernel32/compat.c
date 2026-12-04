@@ -965,6 +965,75 @@ EXPORT void WINAPI UnMapLS(DWORD p)
         __asm__ volatile("int $0x31" : "+a"(ax) : "b"(sel) : "memory", "cc");
 }
 
+/* MapSLFix: MapSL that also fixes the segment in memory; our 16-bit
+ * segments never move, so it is MapSL. UnMapSLFixArray(count, array)
+ * undoes it for an array of pointers: nothing to do, and the thunk code
+ * that calls it expects EAX kept (a register-preserving function). */
+EXPORT void *WINAPI MapSLFix(DWORD p) { return MapSL(p); }
+EXPORT __attribute__((naked)) void WINAPI UnMapSLFixArray(DWORD n, DWORD *p)
+{
+    __asm__ volatile("ret $8");
+}
+
+/* Called by flat-thunk code around a call into 16-bit code, to give up
+ * and take back the Win16 lock; we have no Win16 lock. Every register is
+ * kept. */
+EXPORT __attribute__((naked)) void WINAPI K32Thk1632Prolog(void) { __asm__ volatile("ret"); }
+EXPORT __attribute__((naked)) void WINAPI K32Thk1632Epilog(void) { __asm__ volatile("ret"); }
+
+/* a selector's descriptor (DPMI 000Bh), for any thread of ours: they
+ * share one LDT */
+EXPORT BOOL WINAPI GetThreadSelectorEntry(HANDLE t, DWORD sel, LPLDT_ENTRY e)
+{
+    (void)t;
+    u32 cf;
+    if (!e) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!(sel & ~3u)) {                 /* the null selector: an empty entry */
+        memset(e, 0, sizeof *e);
+        return TRUE;
+    }
+    __asm__ volatile("push %%es\n push %%ds\n pop %%es\n int $0x31\n setc %%al\n movzbl %%al, %0\n pop %%es"
+                     : "=a"(cf) : "a"(0x000B), "b"(sel), "D"(e) : "memory", "cc");
+    if (cf) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/* the message in a box when USER32 is there, then the process ends */
+EXPORT void WINAPI FatalAppExitA(UINT action, LPCSTR msg)
+{
+    (void)action;
+    struct module *u = mod_by_name("USER32.DLL");
+    u32 fn = u ? pe_export(u, "MessageBoxA", 0) : 0;
+    note("k32: FatalAppExit: %s\n", msg ? msg : "");
+    if (fn)
+        ((int (WINAPI *)(HWND, LPCSTR, LPCSTR, UINT))fn)(NULL, msg ? msg : "", "Error",
+                                                         MB_OK | MB_ICONSTOP | MB_SYSTEMMODAL);
+    ExitProcess(0xFFFFFFFFu);
+}
+
+EXPORT HMODULE WINAPI LoadLibraryW(LPCWSTR name)
+{
+    char a[MAX_PATH];
+    if (!name || !WideCharToMultiByte(CP_ACP, 0, name, -1, a, sizeof a, NULL, NULL)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    return LoadLibraryA(a);
+}
+
+/* Windows 98's KERNEL32 has the Rtl memory functions too (forwarded to
+ * NTDLL on NT) */
+/* (exported under their names by kernel32.def) */
+void WINAPI K32RtlZeroMemory(void *d, SIZE_T n) { memset(d, 0, n); }
+void WINAPI K32RtlFillMemory(void *d, SIZE_T n, BYTE v) { memset(d, v, n); }
+void WINAPI K32RtlMoveMemory(void *d, const void *s, SIZE_T n) { memmove(d, s, n); }
+
 /* ---------------------------------------------- Visual C++ 6 and MFC 4.2 */
 
 EXPORT DWORD WINAPI GetProcessVersion(DWORD pid) { (void)pid; return 0x00040000; }

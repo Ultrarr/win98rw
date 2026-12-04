@@ -26,6 +26,7 @@ static struct w98rw_mode modes[MAX_MODES];
 static DDHALMODEINFO mode_info[MAX_MODES];
 static int nmodes;
 static VIDMEM heap_desc;
+static DWORD heap_mark;                 /* what heap_desc.lpHeap names (VidMemFree) */
 
 /* ------------------------------------------------- the video memory heap */
 
@@ -46,6 +47,7 @@ static void heap_reset(void)
     heap_desc.dwFlags = VIDMEM_ISLINEAR;
     heap_desc.fpStart = (FLATPTR)(disp.fb + heap_start);
     heap_desc.fpEnd = (FLATPTR)(disp.fb + heap_end - 1);
+    heap_desc.lpHeap = (LPVMEMHEAP)&heap_mark;
     dd_gbl.vmiData.dwNumHeaps = heap_end > heap_start ? 1 : 0;
     dd_gbl.vmiData.pvmList = &heap_desc;
 }
@@ -66,6 +68,7 @@ void hel_use_heap(DWORD start, DWORD end)
     heap_desc.dwFlags = VIDMEM_ISLINEAR;
     heap_desc.fpStart = (FLATPTR)(disp.fb + heap_start);
     heap_desc.fpEnd = (FLATPTR)(disp.fb + heap_end - 1);
+    heap_desc.lpHeap = (LPVMEMHEAP)&heap_mark;
     dd_gbl.vmiData.dwNumHeaps = heap_end > heap_start ? 1 : 0;
     dd_gbl.vmiData.pvmList = &heap_desc;
 }
@@ -91,10 +94,12 @@ DWORD vram_alloc(DWORD size)
     return 0;
 }
 
+/* frees the block that holds off (a driver's aligned allocation may
+ * start inside its block) */
 void vram_free(DWORD off)
 {
     for (int i = 0; i < nblocks; i++) {
-        if (blocks[i].off != off || !blocks[i].used)
+        if (off < blocks[i].off || off - blocks[i].off >= blocks[i].size || !blocks[i].used)
             continue;
         blocks[i].used = 0;
         if (i + 1 < nblocks && !blocks[i + 1].used) {          /* merge with the next */
@@ -123,6 +128,84 @@ DWORD vram_free_bytes(void)
 }
 
 DWORD vram_total(void) { return disp.vram_size; }
+
+/* ----------------------------------- the heap manager for display drivers */
+
+/* A display driver's DirectDraw HAL DLL takes memory for itself from the
+ * heaps it described (DDK dmemmgr.h; docs/cleanroom/ddhal.md, "Heap
+ * manager"). We manage one linear heap, the HEL's (native.c gives it the
+ * driver's first linear heap); its VIDMEM's lpHeap points at heap_mark.
+ * Widths are in bytes; a linear allocation is width x height bytes. */
+typedef struct {
+    DWORD dwStartAlignment, dwPitchAlignment, dwReserved1, dwReserved2;
+} SURFALIGN;
+
+static int our_heap(const VIDMEM *v)
+{
+    return v && !(v->dwFlags & VIDMEM_ISRECTANGULAR) && v->fpStart == heap_desc.fpStart && heap_end > heap_start;
+}
+
+static FLATPTR heap_take(DWORD size, DWORD align)
+{
+    if (!size)
+        return 0;
+    if (align <= 64) {                  /* every block starts on 64 */
+        DWORD off = vram_alloc(size);
+        return off ? (FLATPTR)(disp.fb + off) : 0;
+    }
+    DWORD off = vram_alloc(size + align);
+    if (!off)
+        return 0;
+    DWORD a = (DWORD)(disp.fb + off);
+    a = (a + align - 1) / align * align;
+    return (FLATPTR)a;
+}
+
+static void heap_give(FLATPTR p)
+{
+    if (p >= heap_desc.fpStart && p <= heap_desc.fpEnd)
+        vram_free((DWORD)((BYTE *)p - disp.fb));
+}
+
+EXPORT FLATPTR WINAPI HeapVidMemAllocAligned(LPVIDMEM v, DWORD w, DWORD h, void *alignment, LPLONG pitch)
+{
+    const SURFALIGN *a = alignment;
+    if (!our_heap(v) || !w || !h)
+        return 0;
+    DWORD pa = a && a->dwPitchAlignment ? a->dwPitchAlignment : 1;
+    DWORD p = (w + pa - 1) / pa * pa;
+    FLATPTR r;
+    {
+        DD_LOCK();
+        r = heap_take(p * h, a ? a->dwStartAlignment : 0);
+    }
+    if (r && pitch)
+        *pitch = (LONG)p;
+    TRACE("HeapVidMemAllocAligned %lux%lu -> %lx\n", w, h, (DWORD)r);
+    return r;
+}
+
+EXPORT void WINAPI VidMemFree(LPVMEMHEAP heap, FLATPTR p)
+{
+    if ((void *)heap != (void *)&heap_mark)
+        return;
+    DD_LOCK();
+    heap_give(p);
+}
+
+EXPORT FLATPTR WINAPI DDHAL32_VidMemAlloc(LPDDRAWI_DIRECTDRAW_GBL dd, int n, DWORD w, DWORD h)
+{
+    if (!dd || n < 0 || (DWORD)n >= dd->vmiData.dwNumHeaps)
+        return 0;
+    return HeapVidMemAllocAligned(&dd->vmiData.pvmList[n], w, h, NULL, NULL);
+}
+
+EXPORT void WINAPI DDHAL32_VidMemFree(LPDDRAWI_DIRECTDRAW_GBL dd, int n, FLATPTR p)
+{
+    if (!dd || n < 0 || (DWORD)n >= dd->vmiData.dwNumHeaps || !our_heap(&dd->vmiData.pvmList[n]))
+        return;
+    VidMemFree((LPVMEMHEAP)&heap_mark, p);
+}
 
 /* ------------------------------------------------------ vertical blank */
 
