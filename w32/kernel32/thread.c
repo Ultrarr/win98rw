@@ -514,6 +514,8 @@ static struct kobj {
     u32 rec;
     char name[64];
 } objs[MAX_OBJ];
+/* what the kernel's VWIN32 reads through a ring-0 handle (OpenVxDHandle) */
+_Static_assert(H_EVENT == 6 && __builtin_offsetof(struct kobj, signaled) == 2, "ring-0 event layout");
 
 void obj_addref(u8 type, u16 ref)
 {
@@ -648,6 +650,21 @@ EXPORT BOOL WINAPI SetEvent(HANDLE h)
         return FALSE;
     o->signaled = 1;
     return TRUE;
+}
+
+/* A ring-0 handle for an event, for a VxD's VWIN32 calls: the event
+ * object's flat address (it starts with type, manual, signalled; the
+ * kernel's VWIN32 checks the type and sets or clears the signalled byte,
+ * kernel/vxdsys.c). It stays valid while the event exists; 0 for anything
+ * that is not an event. */
+EXPORT DWORD WINAPI OpenVxDHandle(HANDLE h)
+{
+    int r = h_ref(h, H_EVENT);
+    if (r <= 0) {
+        SETERR(ERROR_INVALID_HANDLE);
+        return 0;
+    }
+    return (DWORD)&objs[r - 1];
 }
 
 EXPORT BOOL WINAPI ResetEvent(HANDLE h)

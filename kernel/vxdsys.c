@@ -1,0 +1,212 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * The services of four Windows 98 system devices that display drivers'
+ * VxDs (mini-VDDs, AGP and memory helpers) link to: SHELL (17h), VWIN32
+ * (2Ah), VTD (05h) and VKD (0Dh). Only what those drivers call is here;
+ * the rest of each table logs "not implemented" and returns carry set.
+ * Specification: docs/cleanroom/vxd-services.md, section 15.
+ *
+ * There is no ring-0 path into USER32 (KERNEL32 and USER32 are ring-3
+ * code of their own), so appy time, posted messages and system broadcasts
+ * are reported as not available, the way Windows 98 reports them before
+ * the shell has started. */
+#include "vmmint.h"
+
+#define TAB_FN(tab, n, fn) ((tab)[n] = (u32)(fn))
+
+/* ---------------------------------------------------------------- SHELL */
+
+#define IDOK 1
+#define IDCANCEL 2
+#define IDIGNORE 5
+#define IDYES 6
+
+static void kstr(const char *what, u32 p)
+{
+    if (p && p < 0xF0000000u && mm_lin_to_phys(p) != ~0u)
+        kprintf("%s%s", what, (const char *)p);
+}
+
+static void sh_version(struct sregs *f) { f->eax = 0x0400; f->eflags &= ~EFL_CF; }
+
+/* the current owner keeps the device */
+static void sh_contention(struct sregs *f) { f->ebx = f->eax; f->eflags &= ~EFL_CF; }
+
+/* no box on the screen from ring 0: the text goes to the log, and the
+ * answer is the one that lets the caller go on */
+static void sh_sysmodal(struct sregs *f)
+{
+    u32 type = f->eax & 0xF;
+    kstr("shell: ", f->edi ? f->edi : 0);
+    kstr(f->edi ? ": " : "shell: ", f->ecx);
+    kprintf("\n");
+    f->eax = type == 2 ? IDIGNORE : (type == 3 || type == 4) ? IDYES : type == 5 ? IDCANCEL : IDOK;
+}
+
+static void sh_vminfo(struct sregs *f) { f->eax = 0; f->ecx = 0; f->eflags &= ~EFL_CF; }
+static void sh_ok(struct sregs *f) { f->eflags &= ~EFL_CF; }
+
+static u32 sh_zero(void) { return 0; }
+static void sh_void(void) {}
+
+/* hooks are kept as handles; no broadcast reaches ring 0 */
+static u32 sh_hooks;
+static u32 sh_hook(u32 fn, u32 ref, u32 order)
+{
+    (void)ref; (void)order;
+    return fn ? ++sh_hooks : 0;
+}
+
+struct ddb shell_ddb = { .req_device = 0x17, .name = "SHELL   " };
+static u32 shell_tab[28];
+
+/* ---------------------------------------------------------------- VWIN32 */
+
+/* A ring-0 event handle is what KERNEL32's OpenVxDHandle gives: the flat
+ * address of the event object, which starts with three bytes: type (6,
+ * an event), manual reset, signalled. Waiters in KERNEL32 look at the
+ * signalled byte, so setting it from ring 0 wakes them. */
+#define EV_TYPE 6
+
+static u8 *event_of(u32 h)
+{
+    if (!h || h >= 0xC0000000u || mm_lin_to_phys(h) == ~0u || mm_lin_to_phys(h + 2) == ~0u)
+        return NULL;
+    u8 *e = (u8 *)h;
+    return e[0] == EV_TYPE ? e : NULL;
+}
+
+static void w32_version(struct sregs *f) { f->eax = 0x0400; f->eflags &= ~EFL_CF; }
+
+static void w32_set_event(struct sregs *f)
+{
+    u8 *e = event_of(f->eax);
+    if (e)
+        e[2] = 1;
+    f->eax = e != NULL;
+}
+
+static void w32_reset_event(struct sregs *f)
+{
+    u8 *e = event_of(f->eax);
+    if (e)
+        e[2] = 0;
+    f->eax = e != NULL;
+}
+
+/* the event of an OVERLAPPED's Internal field (EBX) */
+static void w32_dioc_done(struct sregs *f)
+{
+    u8 *e = event_of(f->ebx);
+    if (e)
+        e[2] = 1;
+}
+
+/* the handle belongs to the Win32 handle it came from; nothing to free */
+static void w32_close(struct sregs *f) { f->eax = event_of(f->eax) != NULL; }
+
+/* one identity per VM (our choice: processes are KERNEL32's, ring 3) */
+static void w32_process(struct sregs *f) { f->eax = vmm_handle(vm_cur); }
+
+struct ddb vwin32_ddb = { .req_device = 0x2A, .name = "VWIN32  " };
+static u32 vwin32_tab[29];
+
+/* ------------------------------------------------------------------ VTD */
+
+#define PIT_HZ 1193182u
+
+static void vtd_version(struct sregs *f)
+{
+    f->eax = 0x0400;
+    f->ebx = 1;                         /* fastest period, ms */
+    f->ecx = 55;                        /* slowest */
+    f->eflags &= ~EFL_CF;
+}
+
+static void vtd_period(struct sregs *f)
+{
+    f->eax = (vtd_real_period * 1000u + PIT_HZ / 2) / PIT_HZ;
+    if (!f->eax)
+        f->eax = 1;
+    f->eflags &= ~EFL_CF;
+}
+
+/* the timer already runs at what the VMs ask for; a driver's minimum is
+ * accepted when it is in range and not applied (our choice) */
+static void vtd_begin_min(struct sregs *f)
+{
+    SETF(f, 1u, f->eax < 1 || f->eax > 55);
+}
+
+static void vtd_real_time(struct sregs *f)
+{
+    u64 c = vtd_counts();               /* PIT counts: 0.838 us */
+    f->eax = (u32)c;
+    f->edx = (u32)(c >> 32);
+}
+
+struct ddb vtd_ddb = { .req_device = 0x05, .name = "VTD     " };
+static u32 vtd_tab[11];
+
+/* ------------------------------------------------------------------ VKD */
+
+/* hot keys are accepted and never pressed: the desktop's keyboard is
+ * ring 3's (kernel/input.c queues it for USER32) */
+static u32 vkd_keys;
+static void vkd_version(struct sregs *f) { f->eax = 0x0400; f->eflags &= ~EFL_CF; }
+static void vkd_define(struct sregs *f) { f->eax = ++vkd_keys; f->eflags &= ~EFL_CF; }
+static void vkd_remove(struct sregs *f) { f->eflags &= ~EFL_CF; }
+
+struct ddb vkd_ddb = { .req_device = 0x0D, .name = "VKD     " };
+static u32 vkd_tab[21];
+
+/* ------------------------------------------------------------- tables */
+
+void vxdsys_services(void)
+{
+    static const struct builtin_svc shell[] = {
+        { 0x00, sh_version },
+        { 0x01, sh_contention },
+        { 0x03, sh_sysmodal },
+        { 0x05, sh_vminfo },
+        { 0x0C, sh_ok },                /* SHELL_Update_User_Activity */
+    };
+    vmm_builtin(&shell_ddb, shell_tab, sizeof shell_tab / 4, shell, sizeof shell / sizeof shell[0]);
+    TAB_FN(shell_tab, 0x06, sh_zero);   /* _SHELL_PostMessage: not posted */
+    TAB_FN(shell_tab, 0x0D, sh_zero);   /* _SHELL_QueryAppyTimeAvailable: no */
+    TAB_FN(shell_tab, 0x0E, sh_zero);   /* _SHELL_CallAtAppyTime: no handle */
+    TAB_FN(shell_tab, 0x0F, sh_void);   /* _SHELL_CancelAppyTimeEvent */
+    TAB_FN(shell_tab, 0x10, sh_zero);   /* _SHELL_BroadcastSystemMessage */
+    TAB_FN(shell_tab, 0x11, sh_hook);   /* _SHELL_HookSystemBroadcast */
+    TAB_FN(shell_tab, 0x12, sh_void);   /* _SHELL_UnhookSystemBroadcast */
+    TAB_FN(shell_tab, 0x15, sh_zero);   /* _SHELL_LoadLibrary: appy time only */
+    TAB_FN(shell_tab, 0x16, sh_zero);   /* _SHELL_FreeLibrary */
+    TAB_FN(shell_tab, 0x17, sh_zero);   /* _SHELL_GetProcAddress */
+    TAB_FN(shell_tab, 0x18, sh_zero);   /* _SHELL_CallDll */
+
+    static const struct builtin_svc vwin32[] = {
+        { 0x00, w32_version },
+        { 0x01, w32_dioc_done },
+        { 0x0D, w32_process },
+        { 0x0E, w32_set_event },
+        { 0x10, w32_reset_event },
+        { 0x14, w32_close },
+    };
+    vmm_builtin(&vwin32_ddb, vwin32_tab, sizeof vwin32_tab / 4, vwin32, sizeof vwin32 / sizeof vwin32[0]);
+    TAB_FN(vwin32_tab, 0x02, sh_void);  /* _VWIN32_QueueUserApc: no ring-3 APCs (our choice) */
+
+    static const struct builtin_svc vtd[] = {
+        { 0x00, vtd_version },
+        { 0x02, vtd_period },
+        { 0x03, vtd_begin_min },
+        { 0x04, sh_ok },                /* VTD_End_Min_Int_Period */
+        { 0x07, vtd_real_time },
+    };
+    vmm_builtin(&vtd_ddb, vtd_tab, sizeof vtd_tab / 4, vtd, sizeof vtd / sizeof vtd[0]);
+
+    static const struct builtin_svc vkd[] = {
+        { 0x00, vkd_version },
+        { 0x01, vkd_define },
+        { 0x02, vkd_remove },
+    };
+    vmm_builtin(&vkd_ddb, vkd_tab, sizeof vkd_tab / 4, vkd, sizeof vkd / sizeof vkd[0]);
+}

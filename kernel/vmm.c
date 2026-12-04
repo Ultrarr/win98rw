@@ -431,6 +431,30 @@ static void s_install_io(struct sregs *f)
     f->eflags &= ~EFL_CF;
 }
 
+/* EDX = port. The last slot moves into the freed one, with its trapping
+ * bits, so the slots stay packed. */
+static void s_remove_io(struct sregs *f)
+{
+    u32 port = f->edx & 0xFFFF;
+    int i = io_slot(port);
+    if (i < 0) {
+        f->eflags |= EFL_CF;
+        return;
+    }
+    u32 last = --nio_ports;
+    slot_page[port >> 8][port & 0xFF] = 0;
+    if ((u32)i != last) {
+        io_proc[i] = io_proc[last];
+        io_ports[i] = io_ports[last];
+        slot_page[io_ports[i] >> 8][io_ports[i] & 0xFF] = (u16)(i + 1);
+        for (u32 v = 0; v < MAX_VMS; v++)
+            io_set_off(io_off[v], (u32)i, io_is_off(io_off[v], last));
+        io_set_off(io_off_new, (u32)i, io_is_off(io_off_new, last));
+    }
+    v86_port_unhook((u16)port);
+    f->eflags &= ~EFL_CF;
+}
+
 /* EDX = port (and EBX = VM for the local ones). Only for a port with a
  * handler: anything else is ignored, so a driver cannot untrap a port the
  * kernel itself virtualises (our choice). Returns the slot. */
@@ -705,6 +729,7 @@ static void build_services(void)
     reg(0xF1, s_crit_status);           /* Get_Crit_Status_No_Block */
     reg(0x93, s_system_control);
     reg(0x96, s_install_io);
+    reg(0x116, s_remove_io);        /* Remove_IO_Handler */
     reg(0x97, s_enable_global_trap);
     reg(0x98, s_enable_local_trap);
     reg(0x99, s_disable_global_trap);
@@ -721,7 +746,7 @@ static struct slot *slots;
 
 static struct ddb *const builtins[] = {
     &vpicd_ddb, &vdmad_ddb, &configmg_ddb, &mmdevldr_ddb, &v86mmgr_ddb, &vxdldr_ddb, &vdd_ddb,
-    &ios_ddb,
+    &ios_ddb, &shell_ddb, &vwin32_ddb, &vtd_ddb, &vkd_ddb,
 };
 
 static int builtin_id(u32 id)
@@ -2297,6 +2322,7 @@ void vmm_init(struct regs *init)
     vxdldr_services();
     vdd_services();
     ios_services();                 /* the kernel's disks as IOS devices */
+    vxdsys_services();              /* SHELL, VWIN32, VTD, VKD */
     if (boot.gv86_len) {
         gv86_next = ((uptr)boot.gv86_seg << 4) + boot.gv86_off;
         gv86_end = gv86_next + boot.gv86_len;

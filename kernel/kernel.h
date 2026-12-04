@@ -395,6 +395,7 @@ void v86_iret(struct regs *r);              /* return from an INT hook */
 typedef u32 (*port_in_fn)(u16 port, int size);
 typedef void (*port_out_fn)(u16 port, u32 val, int size);
 void v86_port_hook(u16 port, port_in_fn in, port_out_fn out);
+void v86_port_unhook(u16 port);             /* untrapped, no handler */
 void v86_port_hook_off(u16 port, port_in_fn in, port_out_fn out); /* not trapped yet */
 void v86_reflect(struct regs *r, u8 vec);
 extern u32 v86_stats_int, v86_stats_irq, v86_stats_gp;

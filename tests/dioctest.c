@@ -4,6 +4,8 @@
  * it by its device name while it is loaded, DeviceIoControl reaches it
  * with and without an OVERLAPPED, CloseHandle closes, and the last close
  * of a handle opened with FILE_FLAG_DELETE_ON_CLOSE unloads it.
+ * A ring-0 event handle from OpenVxDHandle is set and reset by the VxD
+ * through VWIN32, which also checks SHELL and VTD (docs/cleanroom/vxd-services.md 15).
  * "DIOCTEST /T" writes to the debug console; the exit code is the failed
  * check, 0 = pass.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -93,6 +95,22 @@ void __stdcall start(void)
     CHECK(r && n == 3 && same(buf, "zyx", 3), "with an OVERLAPPED");
     CHECK(WaitForSingleObject(o.hEvent, 0) == WAIT_OBJECT_0, "its event is set");
     CloseHandle(o.hEvent);
+
+    /* a ring-0 handle of an event: the VxD sets and resets it */
+    HANDLE ev = CreateEventA(NULL, TRUE, FALSE, NULL);
+    DWORD (WINAPI *open_vxd_handle)(HANDLE) =
+        (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "OpenVxDHandle");
+    CHECK(open_vxd_handle, "OpenVxDHandle is exported");
+    DWORD r0 = open_vxd_handle(ev);
+    CHECK(r0 && !open_vxd_handle(b), "a ring-0 handle for an event, none for a VxD's handle");
+    DWORD res[4] = { 0 };
+    CHECK(DeviceIoControl(b, 3, &r0, 4, res, sizeof res, &n, NULL) && n == 16, "set through VWIN32");
+    CHECK(res[0] == 1 && res[1] == 0x400 && res[2] == 0x400 && res[3] == 1,
+          "SetWin32Event %lu, SHELL %lx, VTD %lx, real time %lu", res[0], res[1], res[2], res[3]);
+    CHECK(WaitForSingleObject(ev, 0) == WAIT_OBJECT_0, "the event is set from ring 0");
+    CHECK(DeviceIoControl(b, 4, &r0, 4, res, 4, &n, NULL) && res[0] == 1 && WaitForSingleObject(ev, 0) == WAIT_TIMEOUT,
+          "and reset");
+    CloseHandle(ev);
 
     CHECK(CloseHandle(b), "close the second handle");
     CHECK(counts(a, &c) && c.closes == 1, "closes %lu", c.closes);

@@ -239,6 +239,15 @@ void v86_port_hook(u16 port, port_in_fn in, port_out_fn out)
     io_trap(port, 1);
 }
 
+/* the port is the hardware's again (Remove_IO_Handler) */
+void v86_port_unhook(u16 port)
+{
+    u8 *pg = port < 0x400 ? low_hooks + (port & 0x300) : hook_page[port >> 8];
+    if (pg)
+        pg[port & 0xFF] = 0;
+    io_trap(port, 0);
+}
+
 static int port_io(struct regs *r, u16 port, int size, int out)
 {
     u32 i = hook_index(port);
