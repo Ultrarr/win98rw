@@ -903,6 +903,204 @@ static u32 dib_stretchdibits(struct w16frame *f)
                         D(f, 4) ? w16_lin(D(f, 4)) : 0, D(f, 0) ? w16_lin(D(f, 0)) : 0);
 }
 
+/* ---------------------------------------------------- bits and scanning */
+
+#define SCAN_COLOR 0x0001           /* ScanLR: stop at the colour (else at any other) */
+#define SCAN_LEFT 0x0002            /* ScanLR: towards x = 0 */
+
+/* DIB_ScanLR(lpDestDev, X, Y, dwPhysColor, wStyle): the x of the first
+ * pixel from (X, Y) on, to the right or left, that has (SCAN_COLOR) or
+ * has not the colour; -1 if none, 8000h if (X, Y) is off the surface.
+ * The starting pixel itself is tested (our choice). */
+static u32 dib_scanlr(struct w16frame *f)
+{
+    struct surf d;
+    int x = (s16)A(f, 8), y = (s16)A(f, 6), style = A(f, 0);
+    if (!get_surf(D(f, 10), &d) || x < 0 || y < 0 || x >= d.w || y >= d.h)
+        return 0x8000;
+    u32 m = pxmask(d.bpp), c = D(f, 2) & m;
+    int step = style & SCAN_LEFT ? -1 : 1, want = style & SCAN_COLOR;
+    int found = -1;
+    begin_access(&d, step < 0 ? 0 : x, y, step < 0 ? x + 1 : d.w, y + 1);
+    for (int i = x; i >= 0 && i < d.w; i += step)
+        if (((getpx(&d, i, y) & m) == c) == (want != 0)) {
+            found = i;
+            break;
+        }
+    end_access(&d);
+    return (u16)found;
+}
+
+#define DBB_SET 1
+#define DBB_GET 2
+#define DBB_COPY 4
+
+/* DIB_BitmapBits(lpDevice, fFlags, dwCount, lpBits): a memory bitmap's
+ * bits as GDI's GetBitmapBits/SetBitmapBits see them (top line first,
+ * lines of the bitmap's width in bytes): DBB_SET from lpBits, DBB_GET
+ * into lpBits, DBB_COPY from the bitmap whose PDEVICE lpBits is. dwCount
+ * is a byte count (our reading); returns the bytes copied. */
+static u32 dib_bitmapbits(struct w16frame *f)
+{
+    struct surf d, s;
+    u32 flags = D(f, 8), count = D(f, 4);
+    if (!get_surf(D(f, 12), &d) || !D(f, 0))
+        return 0;
+    u32 wb = (u32)(d.pitch < 0 ? -d.pitch : d.pitch);
+    if (d.de)
+        wb = d.de->widthbytes;
+    u32 total = wb * (u32)d.h;
+    if (count > total)
+        count = total;
+    if (flags & DBB_COPY) {
+        if (!get_surf(D(f, 0), &s) || s.bpp != d.bpp)
+            return 0;
+        u32 swb = s.de ? s.de->widthbytes : (u32)(s.pitch < 0 ? -s.pitch : s.pitch);
+        int h = s.h < d.h ? s.h : d.h;
+        u32 n = swb < wb ? swb : wb, done = 0;
+        begin_access(&s, 0, 0, s.w, h);
+        begin_access(&d, 0, 0, d.w, h);
+        for (int y = 0; y < h && done < count; y++) {
+            u32 k = count - done < n ? count - done : n;
+            memmove(row(&d, y), row(&s, y), k);
+            done += k;
+        }
+        end_access(&d);
+        end_access(&s);
+        return done;
+    }
+    if (!(flags & (DBB_SET | DBB_GET)))
+        return 0;
+    u8 *buf = w16_lin(D(f, 0));
+    if (!buf)
+        return 0;
+    begin_access(&d, 0, 0, d.w, d.h);
+    for (u32 done = 0, y = 0; done < count; y++) {
+        u32 k = count - done < wb ? count - done : wb;
+        if (flags & DBB_SET)
+            memcpy(row(&d, (int)y), buf + done, k);
+        else
+            memcpy(buf + done, row(&d, (int)y), k);
+        done += k;
+    }
+    end_access(&d);
+    return count;
+}
+
+/* DIB_DibBlt(lpBitmap, fGet, iStart, cScans, lpDIBits, lpBitmapInfo,
+ * lpDrawMode, lpTranslate) and DIB_DibBltExt (the same and the display's
+ * PDEVICE): GDI's Get/SetDIBits on a device bitmap. Scans are counted
+ * from the DIB's bottom line for a bottom-up DIB, from its top line for a
+ * top-down one; lpDIBits holds scans iStart .. iStart + cScans - 1 in
+ * that order. Setting converts through the DIB's colour table (or
+ * lpTranslate); getting writes the colour table of an indexed DIB of the
+ * bitmap's own depth (the bitmap's palette, or black and white at 1 bpp)
+ * or the RGB values of a 16/24/32 bpp DIB; a 1 bpp DIB of a colour
+ * bitmap gets 1 for the DRAWMODE's background colour and 0 otherwise.
+ * A null lpDIBits only sets biSizeImage. Returns the scans copied; -1
+ * for what the engine leaves to GDI (RLE, an indexed DIB of another
+ * depth when getting: our choice). */
+static u32 dibblt(segptr dev, int get, int start, int cnt, segptr bitsp, segptr bip, segptr dmp, segptr xlatp)
+{
+    struct surf d, s;
+    if (!get_surf(dev, &d))
+        return 0;
+    u8 *bi = bip ? w16_lin(bip) : 0;
+    if (!bi)
+        return 0;
+    s32 w = *(s32 *)(bi + 4), h = *(s32 *)(bi + 8);
+    int bpp = *(u16 *)(bi + 14), topdown = h < 0;
+    u32 comp = *(u32 *)(bi + 16), hsize = *(u32 *)bi;
+    if (*(u16 *)(bi + 12) != 1 || (comp != 0 && comp != 3) || w <= 0 || !h)
+        return (u32)-1;
+    if (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)
+        return (u32)-1;
+    if (topdown)
+        h = -h;
+    u32 pitch = (u32)((w * bpp + 31) / 32) * 4;
+    if (!bitsp) {
+        if (hsize >= 24)
+            *(u32 *)(bi + 20) = pitch * (u32)h;
+        return (u32)cnt;
+    }
+    u8 *bits = w16_lin(bitsp);
+    if (!bits)
+        return 0;
+    if (start >= h)
+        return 0;
+    if (start + cnt > h)
+        cnt = h - start;
+    const struct drawmode *dm = dmp ? w16_lin(dmp) : 0;
+    memset(&s, 0, sizeof s);
+    s.bpp = bpp;
+    s.w = w;
+    s.h = cnt;
+    s.pitch = (s32)pitch;
+    s.bits = bits;
+    s.dib = 1;
+    u8 *pal = bi + hsize;
+    if (bpp <= 8) {
+        u32 used = hsize >= 36 ? *(u32 *)(bi + 32) : 0;
+        s.ncolors = used && used < (1u << bpp) ? (int)used : 1 << bpp;
+        s.pal = pal;
+        s.xlat = !get && xlatp ? w16_lin(xlatp) : 0;
+    } else if (bpp == 16 && comp == 3) {
+        s.is565 = *(u32 *)pal == 0xF800;
+    }
+    if (get && bpp <= 8 && bpp != d.bpp && bpp != 1)
+        return (u32)-1;
+    if (get && bpp <= 8) {          /* the colour table the indices mean */
+        int n = 1 << bpp;
+        for (int i = 0; i < n; i++) {
+            u32 rgb = bpp == 1 && d.bpp != 1 ? (i ? 0xFFFFFF : 0) : phys_to_rgb(&d, (u32)i);
+            pal[i * 4] = (u8)(rgb >> 16);
+            pal[i * 4 + 1] = (u8)(rgb >> 8);
+            pal[i * 4 + 2] = (u8)rgb;
+            pal[i * 4 + 3] = 0;
+        }
+        if (hsize >= 36)
+            *(u32 *)(bi + 32) = 0;
+    }
+    int ww = w < d.w ? w : d.w;
+    u32 m = pxmask(d.bpp);
+    begin_access(&d, 0, 0, d.w, d.h);
+    for (int k = 0; k < cnt; k++) {
+        int scan = start + k, y = topdown ? scan : h - 1 - scan;
+        if (y < 0 || y >= d.h)
+            continue;
+        if (get)
+            memset(row(&s, k), 0, pitch);
+        for (int x = 0; x < ww; x++) {
+            if (!get) {
+                putpx(&d, x, y, src_to_dst(&d, &s, getpx(&s, x, k), dm) & m);
+                continue;
+            }
+            u32 v = getpx(&d, x, y);
+            if (bpp == 1 && d.bpp != 1)
+                v = v == (dm ? dm->bkcolor & m : m) ? 1 : 0;
+            else if (bpp > 8) {
+                u32 rgb = phys_to_rgb(&d, v);
+                struct surf t = s;
+                t.dib = 0;
+                v = rgb_to_phys(&t, rgb);
+            }
+            putpx(&s, x, k, v);
+        }
+    }
+    end_access(&d);
+    return (u32)cnt;
+}
+
+static u32 dib_dibblt(struct w16frame *f)
+{
+    return dibblt(D(f, 22), A(f, 20), A(f, 18), A(f, 16), D(f, 12), D(f, 8), D(f, 4), D(f, 0));
+}
+
+static u32 dib_dibblt_ext(struct w16frame *f)
+{
+    return dibblt(D(f, 26), A(f, 24), A(f, 22), A(f, 20), D(f, 16), D(f, 12), D(f, 8), D(f, 4));
+}
+
 /* ------------------------------------------------------ software cursor */
 
 /* The engine's own cursor, for minidrivers without a hardware one (they
@@ -1314,17 +1512,11 @@ static struct w16regs *cb_regs(struct w16regs *r, const struct w16frame *f)
     return r;
 }
 
-static u32 text_out(struct w16frame *f, int ext)
+static u32 text_draw(struct w16frame *f, segptr dev, int x, int y, segptr clipp, segptr str, s16 count,
+                     segptr font, segptr dmp, segptr widths, segptr opaque, u16 options,
+                     segptr cb_text, segptr cb_opaque)
 {
     struct w16regs cr_regs;
-    int o = ext ? 8 : 0;
-    segptr cb_opaque = ext ? D(f, 0) : 0, cb_text = ext ? D(f, 4) : 0;
-    u16 options = A(f, o);
-    segptr opaque = D(f, o + 2), widths = D(f, o + 6), dmp = D(f, o + 14), font = D(f, o + 18);
-    s16 count = (s16)A(f, o + 22);
-    segptr str = D(f, o + 24), clipp = D(f, o + 28);
-    int y = (s16)A(f, o + 32), x = (s16)A(f, o + 34);
-    segptr dev = D(f, o + 36);
     const struct drawmode *dm = dmp ? w16_lin(dmp) : 0;
     const struct rect16 *clip = clipp ? w16_lin(clipp) : 0;
     struct text t;
@@ -1406,17 +1598,51 @@ static u32 text_out(struct w16frame *f, int ext)
     return extent;
 }
 
+static u32 text_out(struct w16frame *f, int ext)
+{
+    int o = ext ? 8 : 0;
+    return text_draw(f, D(f, o + 36), (s16)A(f, o + 34), (s16)A(f, o + 32), D(f, o + 28), D(f, o + 24),
+                     (s16)A(f, o + 22), D(f, o + 18), D(f, o + 14), D(f, o + 6), D(f, o + 2), A(f, o),
+                     ext ? D(f, 4) : 0, ext ? D(f, 0) : 0);
+}
+
+/* DIB_StrBlt(lpDestDev, x, y, lpClipRect, lpString, wCount, lpFontInfo,
+ * lpDrawMode, lpTextXForm): the old text call, ExtTextOut without
+ * widths, opaque rectangle or options; 80000000h on failure */
+static u32 dib_strblt(struct w16frame *f)
+{
+    u32 r = text_draw(f, D(f, 26), (s16)A(f, 24), (s16)A(f, 22), D(f, 18), D(f, 14), (s16)A(f, 12),
+                      D(f, 8), D(f, 4), 0, 0, 0, 0, 0);
+    return r ? r : 0x80000000u;
+}
+
+/* DIB_GetCharWidth(lpDestDev, lpBuffer, wFirstChar, wLastChar,
+ * lpFontInfo, lpDrawMode, lpFontTrans): the advance of each character of
+ * the range, a WORD each; characters the font lacks get the default
+ * character's. The glyph widths alone: GDI adds the DRAWMODE's extra
+ * spacing (our choice). */
+static u32 dib_getcharwidth(struct w16frame *f)
+{
+    u16 *out = D(f, 16) ? w16_lin(D(f, 16)) : 0;
+    const u8 *fi = D(f, 8) ? w16_lin(D(f, 8)) : 0;
+    u16 first = A(f, 14), last = A(f, 12);
+    if (!out || !fi || last < first || (*(const u16 *)fi & 1))
+        return 0;
+    for (u32 c = first; c <= last; c++) {
+        u32 k = c;
+        if (k < fi[FI_FIRST] || k > fi[FI_LAST])
+            k = (u32)fi[FI_DEFAULT] + fi[FI_FIRST];
+        out[c - first] = k >= fi[FI_FIRST] && k <= fi[FI_LAST] ?
+                         *(const u16 *)(fi + FI_TABLE + (k - fi[FI_FIRST]) * 6) : 0;
+    }
+    return 1;
+}
+
 static u32 dib_exttextout(struct w16frame *f) { return text_out(f, 0); }
 static u32 dib_exttextout_ext(struct w16frame *f) { return text_out(f, 1); }
 
 static u32 ret_one(struct w16frame *f) { (void)f; return 1; }
 static u32 ret_zero(struct w16frame *f) { (void)f; return 0; }
-
-static u32 unimpl(struct w16frame *f)
-{
-    w16_log("DIBENG entry %u not implemented yet", f->id & 0xFFFF);
-    return 0;
-}
 
 #define E(o, n, name, fn) { o, n, name, fn, 0 }
 
@@ -1431,15 +1657,15 @@ static const struct w16entry dib_e[] = {
     E(8, 28, "DIB_Output", dib_output),
     E(9, 16, "DIB_Pixel", dib_pixel),
     E(10, 18, "DIB_RealizeObject", dib_realize),
-    E(11, 30, "DIB_StrBlt", unimpl),
-    E(12, 14, "DIB_ScanLR", unimpl),
+    E(11, 30, "DIB_StrBlt", dib_strblt),
+    E(12, 14, "DIB_ScanLR", dib_scanlr),
     E(13, 12, "DIB_DeviceMode", ret_one),
     E(14, 40, "DIB_ExtTextOut", dib_exttextout),
-    E(15, 24, "DIB_GetCharWidth", unimpl),
+    E(15, 24, "DIB_GetCharWidth", dib_getcharwidth),
     E(16, 14, "DIB_DeviceBitmap", ret_zero),
     E(17, 28, "DIB_FastBorder", ret_zero),
     E(18, 12, "DIB_SetAttribute", ret_zero),
-    E(19, 26, "DIB_DibBlt", unimpl),
+    E(19, 26, "DIB_DibBlt", dib_dibblt),
     E(20, 0, "DIB_CreateDIBitmap", ret_zero),
     E(21, 32, "DIB_DibToDevice", dib_dibtodevice),
     E(22, 8, "DIB_SetPalette", dib_setpal),
@@ -1450,7 +1676,7 @@ static const struct w16entry dib_e[] = {
     E(27, 40, "DIB_StretchBlt", dib_stretchblt),
     E(28, 50, "DIB_StretchDIBits", dib_stretchdibits),
     E(29, 16, "DIB_SelectBitmap", ret_one),
-    E(30, 16, "DIB_BitmapBits", unimpl),
+    E(30, 16, "DIB_BitmapBits", dib_bitmapbits),
     E(101, 4, "DIB_Inquire", dib_inquire),
     E(102, 8, "DIB_SetCursorExt", dib_setcursor),
     E(103, 8, "DIB_MoveCursorExt", dib_movecursor),
@@ -1459,7 +1685,7 @@ static const struct w16entry dib_e[] = {
     E(106, 6, "DIB_EndAccess", dib_endaccess),
     E(300, 14, "CreateDIBPDevice", dib_create_pdev),
     E(400, 22, "DIB_RealizeObjectExt", dib_realize_ext),
-    E(401, 30, "DIB_DibBltExt", unimpl),
+    E(401, 30, "DIB_DibBltExt", dib_dibblt_ext),
     E(402, 18, "DIB_EnumObjExt", ret_one),
     E(403, 48, "DIB_ExtTextOutExt", dib_exttextout_ext),
     E(404, 16, "DIB_UpdateColorsExt", ret_zero),

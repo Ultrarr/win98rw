@@ -155,7 +155,22 @@ Pascal `RETF`. Those imported by the observed drivers are marked *.
 |---|---|---|---|
 | 3 | GetVersion | 0 | AX = 5F03h (Windows 3.95), DX = DOS version 070Ah |
 | 1, 137 | FatalExit, FatalAppExit | 2, 6 | logged, then the process ends |
-| 4 | LocalInit | 6 | returns 1; there is no local heap of ours |
+| 4 | LocalInit | 6 | (segment, start, end): the local heap of that segment (0: the caller's DS) from start to end; start 0 puts it after the segment's data with end as its size. Returns 1 |
+| 5, 6, 7 | LocalAlloc, LocalReAlloc, LocalFree | 4, 6, 2 | in the caller's DS. Without a LocalInit the heap is the NE header's heap size after the automatic data segment's data. Our choice: the block list is kept outside the segment and nothing moves, so a handle (moveable or not) is the block's near address; LocalReAlloc grows in place when the next block allows, else moves a moveable block. `LMEM_ZEROINIT` 40h, `LMEM_MOVEABLE` 2 |
+| 8, 9, 10 | LocalLock, LocalUnlock, LocalSize | 2 | the handle itself; 0; the block's size (rounded to 4) |
+| 22 | GlobalFlags | 2 | 0 (fixed, not discarded, not locked) |
+| 59 | WriteProfileString | 12 | (section, key, string) into WIN.INI |
+| 74 | OpenFile | 10 | (name, OFSTRUCT, style): KERNEL32's OpenFile, whose OFSTRUCT is the same 136 bytes; FFFFh on failure; 1 for OF_EXIST, OF_PARSE, OF_DELETE |
+| 82, 83, 84, 86 | _lread, _lcreat, _llseek, _lwrite | 8, 6, 8, 8 | (file, buffer, count), (path, attributes), (file, offset, origin), (file, buffer, count); FFFFh / FFFFFFFFh on failure |
+| 133 | GetExePtr | 2 | the module handle of an instance, module or segment handle; 0 if none |
+| 169 | GetFreeSpace | 2 | DX:AX = the free physical memory KERNEL32 reports |
+| 334, 335, 336 | IsBadReadPtr, IsBadWritePtr, IsBadCodePtr | 6, 6, 4 | 1 when the selector is null, a GDT selector, not present, of the wrong kind (code for IsBadCodePtr, writable data for IsBadWritePtr) or shorter than offset + size |
+| 340 | DiagOutput | 4 | to our debug log |
+| 348 | hmemcpy | 12 | (dest, src, count): our huge blocks are flat behind one selector, so one move |
+| 349, 350 | _hread, _hwrite | 10 | 32-bit counts |
+| 353 | lstrcpyn | 10 | (dest, src, n): at most n - 1 characters and a zero; returns dest |
+| 357, 358, 359 | MapSL, MapLS, UnMapLS | 4 | 16:16 -> flat; flat -> a new 64 KiB data selector (offset 0); frees it |
+| 518 | _CallProcEx32W | variable | (nParams, convert, proc, p1, ..., pn), C convention (the caller pops): bit i of convert marks parameter i + 1 as a 16:16 pointer to translate; the top bit of nParams (CPEX_DEST_CDECL) changes nothing here |
 | 15 | GlobalAlloc | 6 | (flags, size) -> handle; our handle is a data selector over the block; 40h = zero it |
 | 16 | GlobalReAlloc | 8 | (handle, size, flags) -> same handle, contents kept |
 | 17 | GlobalFree | 2 | 0 on success |
@@ -203,10 +218,9 @@ USER (built in, ordinals as Windows exports them):
 AllocSelector, AllocCStoDSAlias and AllocDStoCSAlias keep the 32-bit (D)
 bit of the source selector.
 
-Still missing and to add when a driver asks: `DOS3Call` (102,
-register-based), `GetCurrentTask`, `LocalAlloc` and the local heap of the
-driver's data segment, `GetExePtr`, `Get/SetSelectorBase` on selectors
-of other processes.
+Still missing and to add when a driver asks: `C16ThkSL01` (631, the 16-bit
+side of 16 -> 32 flat thunks), `Get/SetSelectorBase` on selectors of
+other processes.
 
 ## 5. DIBENG
 
@@ -334,7 +348,42 @@ our choice). What it does so far:
   `DIB_CheckCursorExt` draws a cursor that an access or a BUSY surface
   kept off. There is one cursor (our choice), on the surface of the
   last `DIB_SetCursorExt`.
-- Not yet: `StrBlt`, `GetCharWidth`, `DibBlt`, `BitmapBits`.
+- Bits and scanning, from the Windows 3.1 DDK's descriptions of the
+  driver entry points of the same numbers:
+  - `DIB_ScanLR(lpDestDev, X, Y, dwPhysColor, wStyle)` (12, 14 bytes):
+    from (X, Y) along the line, to the right or with `wStyle` bit 1 (2)
+    to the left, the x of the first pixel that has the colour (bit 0
+    set) or any other colour (bit 0 clear); -1 when the edge is reached,
+    8000h when (X, Y) is off the surface. The starting pixel counts (our
+    choice). GDI's flood fill uses it.
+  - `DIB_GetCharWidth(lpDestDev, lpBuffer, wFirstChar, wLastChar,
+    lpFontInfo, lpDrawMode, lpFontTrans)` (15, 24 bytes): one WORD per
+    character of the range, the glyph width of a raster font (characters
+    outside the font: the default character's); returns 1. The
+    DRAWMODE's extra spacing is not added (our choice).
+  - `DIB_StrBlt(lpDestDev, x, y, lpClipRect, lpString, wCount,
+    lpFontInfo, lpDrawMode, lpTextXForm)` (11, 30 bytes): `ExtTextOut`
+    without widths, opaque rectangle and options; 80000000h on failure.
+  - `DIB_BitmapBits(lpDevice, fFlags, dwCount, lpBits)` (30, 16 bytes):
+    a bitmap's bits as `Get/SetBitmapBits` see them, top line first,
+    lines of the bitmap's width in bytes: `DBB_SET` (1) from `lpBits`,
+    `DBB_GET` (2) into it, `DBB_COPY` (4) from the bitmap whose PDEVICE
+    `lpBits` is (same depth). `dwCount` is taken as bytes (our reading
+    of "bits"); returns what was copied.
+  - `DIB_DibBlt(lpBitmap, fGet, iStart, cScans, lpDIBits, lpBitmapInfo,
+    lpDrawMode, lpTranslate)` (19, 26 bytes) and `DIB_DibBltExt` (401,
+    the same and the display's PDEVICE, 30 bytes): `Get/SetDIBits` of a
+    device bitmap (the driver's `DeviceBitmapBits`). Scans count from the
+    bottom line of a bottom-up DIB, from the top line of a top-down one;
+    `lpDIBits` holds scans `iStart` .. `iStart + cScans - 1` in that
+    order; the narrower width wins. Setting converts through the DIB's
+    colour table (or `lpTranslate`, an index -> physical table); getting
+    writes the colour table of an indexed DIB of the bitmap's own depth,
+    the RGB values of a 16/24/32 bpp DIB, and for a 1 bpp DIB of a
+    colour bitmap 1 where the pixel is the DRAWMODE's background colour
+    and 0 elsewhere (the DDK's rule). A null `lpDIBits` only sets
+    `biSizeImage`. Returns the scans copied, -1 for RLE and for an
+    indexed DIB of another depth when getting (left to GDI, our choice).
 
 ### Text
 
@@ -381,7 +430,8 @@ alignment, and passes a clip equal to the bitmap. The callbacks run with
 the DS the minidriver called the engine with.
 
 `W16TEST` checks CreateDIBPDevice, ColorInfo, RealizeObject, Output,
-BitBlt, ExtTextOut, StretchBlt (enlarged, mirrored, shrunk and clipped),
+BitBlt, ExtTextOut, ScanLR, GetCharWidth, StrBlt, BitmapBits, DibBlt,
+DibBltExt, KERNEL's local heap, StretchBlt (enlarged, mirrored, shrunk and clipped),
 StretchDIBits (an 8 bpp bottom-up DIB), the software cursor (shape,
 move, exclusion by BitBlt and by `DIB_BeginAccess`, hiding) on memory
 DIBs.
