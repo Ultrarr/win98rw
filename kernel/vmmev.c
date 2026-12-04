@@ -1,0 +1,139 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * VMM events and time-outs for VxDs: global, VM, priority and restricted
+ * events, global, VM and asynchronous time-outs.
+ * Specification: docs/cleanroom/vxd-services.md, section 14.
+ *
+ * Our model (a choice): an event or time-out is a slot; the timer
+ * interrupt (vm_irq0) and Time_Slice_Sleep run what is due, oldest first,
+ * with interrupts off, as IOS's time-outs run (ios.c). Events never run
+ * inside the service that schedules them, so the Call_* services always
+ * return a handle, and the conditions of priority events (PEF_WAIT_*)
+ * hold trivially: one CPU, no critical section is ever owned across a
+ * tick, no VM is in a hardware interrupt at that point. */
+#include "kernel.h"
+#include "vmmint.h"
+
+#define MAX_EV 64
+
+enum { EV_GLOBAL = 1, EV_VM, EV_PRIO, EV_RESTR, EV_TO_GLOBAL, EV_TO_VM, EV_TO_ASYNC };
+
+static struct ev {
+    u8 kind;
+    u32 proc, ref, vm, due, seq;
+} evs[MAX_EV];
+static u32 seq;
+static int running;
+
+static u32 add(int kind, u32 proc, u32 ref, u32 vm, u32 ms)
+{
+    if (!proc)
+        return 0;
+    for (u32 i = 0; i < MAX_EV; i++)
+        if (!evs[i].kind) {
+            struct ev *e = &evs[i];
+            e->kind = (u8)kind;
+            e->proc = proc;
+            e->ref = ref;
+            e->vm = vm;
+            e->due = vtd_ms() + ms;
+            e->seq = seq++;
+            return (u32)e;
+        }
+    kprintf("vmm: no room for an event or time-out\n");
+    return 0;
+}
+
+static int is_to(int k) { return k >= EV_TO_GLOBAL; }
+
+static void cancel(u32 h, int to)
+{
+    for (u32 i = 0; i < MAX_EV; i++)
+        if (h == (u32)&evs[i] && evs[i].kind && is_to(evs[i].kind) == to)
+            evs[i].kind = 0;
+}
+
+/* Run what is due. Each runs once, in the order it was made; a callback
+ * may make new ones (they wait for the next run). */
+void vmmev_run(void)
+{
+    if (running)
+        return;
+    running = 1;
+    u32 now = vtd_ms(), limit = seq;
+    for (;;) {
+        struct ev *e = 0;
+        for (u32 i = 0; i < MAX_EV; i++) {
+            struct ev *x = &evs[i];
+            if (!x->kind || (int)(x->seq - limit) >= 0)
+                continue;
+            if (is_to(x->kind) && (int)(now - x->due) < 0)
+                continue;
+            if (!e || (int)(x->seq - e->seq) < 0)
+                e = x;
+        }
+        if (!e)
+            break;
+        struct ev c = *e;
+        e->kind = 0;
+        struct vm *v = c.vm ? vmm_vm_of(c.vm) : vm_cur;
+        if (!v && c.kind != EV_RESTR)
+            continue;               /* its VM is gone */
+        struct cregs r = { 0, c.vm ? c.vm : vmm_handle(vm_cur), 0, c.ref, 0, 0,
+                           vmm_client(v ? v : vm_cur) };
+        if (is_to(c.kind))
+            r.ecx = now - c.due;    /* how late */
+        vmm_call(c.proc, &r);
+    }
+    running = 0;
+}
+
+/* Schedule_Global_Event / Call_Global_Event: ESI = procedure, EDX =
+ * reference data; ESI = handle */
+static void s_global_event(struct sregs *f) { f->esi = add(EV_GLOBAL, f->esi, f->edx, 0, 0); }
+
+/* Schedule_VM_Event / Call_VM_Event: EBX = VM */
+static void s_vm_event(struct sregs *f) { f->esi = add(EV_VM, f->esi, f->edx, f->ebx, 0); }
+
+/* Call_Priority_VM_Event: EAX = boost, EBX = VM, ECX = flags, EDX =
+ * reference data, ESI = procedure, EDI = time-out (PEF_TIME_OUT); ESI =
+ * handle. The callback sees CF clear: it never times out here. */
+static void s_prio_event(struct sregs *f) { f->esi = add(EV_PRIO, f->esi, f->edx, f->ebx, 0); }
+
+/* Call_Restricted_Event: the same registers; EBX is a thread with
+ * PEF_THREAD_EVENT, run as given */
+static void s_restr_event(struct sregs *f) { f->esi = add(EV_RESTR, f->esi, f->edx, f->ebx, 0); }
+
+static void s_cancel_event(struct sregs *f) { cancel(f->esi, 0); }
+
+/* Set_Global_Time_Out / Set_Async_Time_Out: EAX = ms, EDX = reference
+ * data, ESI = procedure; ESI = handle, 0 on failure. Set_VM_Time_Out:
+ * EBX = VM too. The callback gets ECX = how many ms late it is. */
+static void s_global_to(struct sregs *f) { f->esi = add(EV_TO_GLOBAL, f->esi, f->edx, 0, f->eax); }
+static void s_async_to(struct sregs *f) { f->esi = add(EV_TO_ASYNC, f->esi, f->edx, 0, f->eax); }
+static void s_vm_to(struct sregs *f) { f->esi = add(EV_TO_VM, f->esi, f->edx, f->ebx, f->eax); }
+
+/* Cancel_Time_Out: ESI = handle (0 allowed) */
+static void s_cancel_to(struct sregs *f) { cancel(f->esi, 1); }
+
+/* Time_Slice_Sleep(EAX = ms): our ring 0 cannot give the processor away;
+ * what is due runs and the call returns (our choice) */
+static void s_sleep(struct sregs *f) { (void)f; vmmev_run(); }
+
+void vmmev_services(void (*reg)(u32, void (*)(struct sregs *)))
+{
+    reg(0x0E, s_global_event);      /* Schedule_Global_Event */
+    reg(0x10, s_global_event);      /* Call_Global_Event */
+    reg(0x0F, s_vm_event);          /* Schedule_VM_Event */
+    reg(0x11, s_vm_event);          /* Call_VM_Event */
+    reg(0x12, s_cancel_event);      /* Cancel_Global_Event */
+    reg(0x13, s_cancel_event);      /* Cancel_VM_Event */
+    reg(0x14, s_prio_event);        /* Call_Priority_VM_Event */
+    reg(0x15, s_cancel_event);      /* Cancel_Priority_VM_Event */
+    reg(0x15A, s_restr_event);      /* Call_Restricted_Event */
+    reg(0x15B, s_cancel_event);     /* Cancel_Restricted_Event */
+    reg(0x3C, s_global_to);         /* Set_Global_Time_Out */
+    reg(0x3D, s_vm_to);             /* Set_VM_Time_Out */
+    reg(0xFE, s_async_to);          /* Set_Async_Time_Out */
+    reg(0x3E, s_cancel_to);         /* Cancel_Time_Out */
+    reg(0x161, s_sleep);            /* Time_Slice_Sleep */
+}

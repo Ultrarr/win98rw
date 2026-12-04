@@ -58,6 +58,17 @@ Disable_Local_Trapping  equ 9Ah
 _Allocate_Temp_V86_Data_Area equ 0A9h
 _Free_Temp_V86_Data_Area equ 0AAh
 _GetPhysPageInfo        equ 15Dh
+_PageReserve            equ 11Dh
+_PageCommit             equ 11Eh
+_PageDecommit           equ 11Fh
+_PageCommitPhys         equ 128h
+_PageFree               equ 55h
+_CopyPageTable          equ 61h
+Set_Global_Time_Out     equ 3Ch
+Schedule_Global_Event   equ 0Eh
+PR_SYSTEM               equ 80080000h
+PC_WRITEABLE            equ 00020000h
+PC_INCR                 equ 40000000h
 
 ; VXDLDR (27h), V86MMGR (6), CONFIGMG (33h), MMDEVLDR (44Ah)
 VXDLDR_ID               equ 27h
@@ -436,7 +447,7 @@ fail:   stc
         ret
 
 ; ---- services added from docs/cleanroom/vxd-services.md; each bit of
-; svc_bits is one group that worked (VXDTEST wants all six)
+; svc_bits is one group that worked (VXDTEST wants all eight)
 svc_tests:
         push    esi
         push    edi
@@ -526,8 +537,114 @@ svc_tests:
         test    eax, eax                ; nothing left to free
         jnz     .done
         or      byte [svc_bits], 20h
-.done:  pop     edi
+.done:  call    page_tests
+        jc      .events
+        or      byte [svc_bits], 40h
+.events:
+        mov     edx, REF_DATA           ; a global event, then a time-out
+        mov     esi, global_event       ; that wants it to have run
+        VMMCall Schedule_Global_Event
+        test    esi, esi
+        jz      .out
+        mov     eax, 20
+        mov     edx, REF_DATA
+        mov     esi, time_out
+        VMMCall Set_Global_Time_Out
+.out:   pop     edi
         pop     esi
+        ret
+
+global_event:
+        cmp     edx, REF_DATA
+        jne     .r
+        mov     byte [event_ran], 1
+.r:     ret
+
+; bit 80h of svc_bits: the time-out came after the event, at least 20 ms
+; after it was set, with the reference data
+time_out:
+        cmp     edx, REF_DATA
+        jne     .r
+        cmp     byte [event_ran], 1
+        jne     .r
+        or      byte [svc_bits], 80h
+.r:     ret
+
+; _PageReserve two pages, _PageCommit them (zeroed, writable), put the
+; text screen's frame at the first with _PageCommitPhys, read its entry
+; with _CopyPageTable, _PageDecommit and _PageFree. CF on failure.
+page_tests:
+        push    ebx
+        push    dword 0
+        push    dword 2
+        push    dword PR_SYSTEM
+        VMMCall _PageReserve
+        add     esp, 12
+        cmp     eax, -1
+        je      .bad
+        mov     ebx, eax
+        push    dword PC_WRITEABLE
+        push    dword 0
+        push    dword 1                 ; PD_ZEROINIT
+        push    dword 2
+        shr     eax, 12
+        push    eax
+        VMMCall _PageCommit
+        add     esp, 20
+        test    eax, eax
+        jz      .bad
+        cmp     dword [ebx + 4096], 0
+        jne     .bad
+        mov     dword [ebx + 4096], 'PAGE'
+        cmp     dword [ebx + 4096], 'PAGE'
+        jne     .bad
+        push    dword PC_WRITEABLE | PC_INCR
+        push    dword 0B8h
+        push    dword 1
+        mov     eax, ebx
+        shr     eax, 12
+        push    eax
+        VMMCall _PageCommitPhys
+        add     esp, 16
+        test    eax, eax
+        jz      .bad
+        mov     eax, [0B8000h]
+        cmp     [ebx], eax
+        jne     .bad
+        push    dword 0
+        push    dword pte_buf
+        push    dword 1
+        mov     eax, ebx
+        shr     eax, 12
+        push    eax
+        VMMCall _CopyPageTable
+        add     esp, 16
+        test    eax, eax
+        jz      .bad
+        mov     eax, [pte_buf]
+        and     eax, 0FFFFF001h
+        cmp     eax, 0B8001h
+        jne     .bad
+        push    dword 0
+        push    dword 2
+        mov     eax, ebx
+        shr     eax, 12
+        push    eax
+        VMMCall _PageDecommit
+        add     esp, 12
+        test    eax, eax
+        jz      .bad
+        push    dword 0
+        push    ebx
+        VMMCall _PageFree
+        add     esp, 8
+        test    eax, eax
+        jz      .bad
+        pop     ebx
+        clc
+        ret
+.bad:   pop     ebx
+        stc
         ret
 
 ; Semaphores that never block: a lock with one token, and a completion
@@ -1016,6 +1133,8 @@ dos_major   resb 1
 stages      resb 1
 pnp_bits    resb 1
 svc_bits    resb 1
+event_ran   resb 1
+pte_buf     resd 1
 res_irq     resb 1
 res_io      resw 1
 res_dma     resw 1

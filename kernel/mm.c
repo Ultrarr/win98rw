@@ -368,6 +368,24 @@ void mm_map_pt(uptr lin, u32 pt)
     write_cr3(V2P(pd));
 }
 
+/* VxD page services (vmmpage.c): one page table entry by hand. The PTE
+ * of lin, 0 if it has no page table; setting one makes the table. */
+u32 mm_pte_get(uptr lin)
+{
+    u32 *pte = pte_of(lin);
+    return pte ? *pte : 0;
+}
+
+int mm_pte_set(uptr lin, u32 v)
+{
+    u32 *pt = pt_for(lin);
+    if (!pt)
+        return 0;
+    pt[(lin >> 12) & 1023] = v;
+    invlpg(lin);
+    return 1;
+}
+
 /* Device memory (a frame buffer, say) at 0xF0000000 and up, uncached. */
 #define DEV_LIN 0xF0000000u
 #define DEV_END 0xFF800000u

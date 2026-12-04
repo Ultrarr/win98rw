@@ -562,6 +562,18 @@ static void key_of(struct devnode *d, const char *sub, u32 fl, char *out, u32 le
     cpy(out, len, k);
 }
 
+/* _GetRegistryPath (vmmpage.c): the software key of the node the VxD
+ * drives; 0 if it drives none or the node has no driver key */
+u32 configmg_registry_path(struct ddb *ddb, char *buf, u32 n)
+{
+    for (u32 i = 0; i < nnodes; i++)
+        if (nodes[i].driver == ddb && ddb && reg_str(config_dev_key(nodes[i].id, 0, NULL, 0), "Driver")) {
+            key_of(&nodes[i], NULL, 1, buf, n);
+            return slen(buf) + 1;
+        }
+    return 0;
+}
+
 static u32 cm_key_size(u32 *len, u32 dn, const char *sub, u32 fl)
 {
     struct devnode *d = dn_of(dn);
@@ -637,6 +649,7 @@ static u32 cm_status(u32 *status, u32 *problem, u32 dn, u32 fl)
 }
 
 static u32 cm_success(void) { return CR_SUCCESS; }
+static u32 cm_failure(void) { return CR_FAILURE; }
 
 static void cm_unimpl(struct sregs *f)
 {
@@ -696,6 +709,16 @@ void configmg_services(void)
         { 0x22, cm_rd_data }, { 0x23, cm_success }, { 0x36, cm_status },
         { 0x3B, cm_alloc_lc }, { 0x3C, cm_key_size }, { 0x3D, cm_get_key },
         { 0x3E, cm_read_reg }, { 0x3F, cm_write_reg }, { 0x44, cm_bus_info },
+        /* nothing is re-enumerated or removed: the tree is made once */
+        { 0x0D, cm_success },       /* Remove_SubTree */
+        { 0x33, cm_success },       /* Reenumerate_DevNode */
+        { 0x35, cm_success },       /* Reset_Children_Marks */
+        { 0x37, cm_success },       /* Remove_Unmarked_Children */
+        { 0x40, cm_success },       /* Disable_DevNode */
+        { 0x58, cm_success },       /* Broadcast_Device_Change_Message */
+        { 0x4E, cm_failure },       /* Call_At_Appy_Time: no appy time (no SHELL) */
+        { 0x54, cm_failure },       /* Call_Enumerator_Function: no enumerator functions (no DDC) */
+        { 0x2F, cm_failure },       /* Load_DLVxDs */
     };
     for (u32 i = 0; i < sizeof c / sizeof c[0]; i++)
         cm_tab[c[i].n] = (u32)c[i].fn;

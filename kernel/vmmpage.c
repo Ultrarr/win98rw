@@ -1,0 +1,429 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * More VMM services for VxDs: the page services of the Windows 95 memory
+ * manager that display mini-VDDs use (reserving linear space, committing
+ * memory or a frame buffer's physical pages into it, locking, copying page
+ * table entries), _SelectorMapFlat, the AGP GART services (no GART here),
+ * _GetRegistryPath, string helpers and the debug services.
+ * Specification: docs/cleanroom/vxd-services.md, section 14.
+ *
+ * Linear space for _PageReserve: 0xE0000000-0xF0000000, between the map
+ * of all physical memory (at most 512 MiB from 0xC0000000) and device
+ * memory (mm_map_device, from 0xF0000000). All memory here is locked:
+ * nothing is paged, so the lock services only answer. */
+#include "kernel.h"
+#include "vmmint.h"
+
+#define RSV_BASE 0xE0000000u
+#define RSV_END 0xF0000000u
+#define MAX_RSV 64
+#define PTE_OWNED 0x200u            /* a frame _PageCommit took: freed on decommit */
+
+#define PR_PRIVATE 0x80000400u
+#define PR_SHARED 0x80060000u
+#define PR_SYSTEM 0x80080000u
+#define PR_4MEG 0x00000001u
+#define PC_WRITEABLE 0x00020000u
+#define PC_USER 0x00040000u
+#define PC_INCR 0x40000000u
+#define PAGEZEROINIT 0x00000001u
+#define PAGEUSEALIGN 0x00000002u
+#define PAGEMAPGLOBAL 0x40000000u
+#define PCC_ZEROINIT 0x00000001u
+#define PCC_NOLIN 0x10000000u
+
+static void *mmove(void *d, const void *s, u32 n)
+{
+    u8 *a = d;
+    const u8 *b = s;
+    if (a < b)
+        for (u32 i = 0; i < n; i++)
+            a[i] = b[i];
+    else
+        while (n--)
+            a[n] = b[n];
+    return d;
+}
+
+static struct { u32 lin, n; } rsv[MAX_RSV];     /* by address; n = 0: free slot */
+static u32 nrsv;
+
+/* the reservation holding pages [lin, lin + n pages), or -1 */
+static int rsv_of(u32 lin, u32 n)
+{
+    for (u32 i = 0; i < nrsv; i++)
+        if (lin >= rsv[i].lin && lin + n * 4096 <= rsv[i].lin + rsv[i].n * 4096 && lin + n * 4096 > lin)
+            return (int)i;
+    return -1;
+}
+
+static int rsv_add(u32 lin, u32 n)
+{
+    if (nrsv >= MAX_RSV)
+        return 0;
+    u32 i = 0;
+    while (i < nrsv && rsv[i].lin < lin)
+        i++;
+    mmove(&rsv[i + 1], &rsv[i], (nrsv - i) * sizeof rsv[0]);
+    rsv[i].lin = lin;
+    rsv[i].n = n;
+    nrsv++;
+    return 1;
+}
+
+/* _PageReserve(page, nPages, flags): linear space of nPages. page is
+ * PR_PRIVATE, PR_SHARED or PR_SYSTEM (all from our range, our choice) or
+ * a page number wanted (in our range and free). Returns the linear
+ * address, -1 on failure. */
+static u32 c_page_reserve(u32 page, u32 n, u32 flags)
+{
+    if (!n || n > (RSV_END - RSV_BASE) / 4096)
+        return (u32)-1;
+    u32 align = (flags & PR_4MEG) ? 0x400000u : 4096;
+    u32 lin;
+    if (page == PR_PRIVATE || page == PR_SHARED || page == PR_SYSTEM) {
+        lin = RSV_BASE;
+        for (u32 i = 0; i <= nrsv; i++) {
+            lin = (lin + align - 1) & ~(align - 1);
+            u32 next = i < nrsv ? rsv[i].lin : RSV_END;
+            if (lin + n * 4096 <= next && lin + n * 4096 > lin)
+                break;
+            if (i == nrsv)
+                return (u32)-1;
+            lin = rsv[i].lin + rsv[i].n * 4096;
+        }
+    } else {
+        lin = page << 12;
+        if (lin < RSV_BASE || lin + n * 4096 > RSV_END || (lin & (align - 1)))
+            return (u32)-1;
+        for (u32 i = 0; i < nrsv; i++)
+            if (lin < rsv[i].lin + rsv[i].n * 4096 && rsv[i].lin < lin + n * 4096)
+                return (u32)-1;
+    }
+    if (!rsv_add(lin, n))
+        return (u32)-1;
+    if (vmm_trace)
+        kprintf("vmm: _PageReserve(%x, %u) -> %x\n", page, n, lin);
+    return lin;
+}
+
+static u32 pte_bits(u32 flags)
+{
+    return 1 | (flags & PC_WRITEABLE ? 2 : 0) | (flags & PC_USER ? 4 : 0);
+}
+
+static void decommit(u32 lin, u32 n)
+{
+    for (u32 i = 0; i < n; i++) {
+        u32 a = lin + i * 4096, v = mm_pte_get(a);
+        if (!(v & 1))
+            continue;
+        mm_pte_set(a, 0);
+        if (v & PTE_OWNED)
+            frame_free(v & ~0xFFFu);
+    }
+}
+
+/* _PageCommit(page, nPages, hpd, PagerData, flags): memory for reserved
+ * pages (zeroed, locked: nothing pages here); pages already committed stay
+ * as they are. Nonzero on success; on failure what this call committed is
+ * given back. */
+static u32 c_page_commit(u32 page, u32 n, u32 hpd, u32 pager, u32 flags)
+{
+    (void)hpd; (void)pager;
+    u32 lin = page << 12;
+    if (rsv_of(lin, n) < 0)
+        return 0;
+    for (u32 i = 0; i < n; i++) {
+        u32 a = lin + i * 4096;
+        if (mm_pte_get(a) & 1)
+            continue;
+        u32 f = frame_alloc();
+        if (!f || !mm_pte_set(a, f | pte_bits(flags) | PTE_OWNED)) {
+            if (f)
+                frame_free(f);
+            for (u32 k = 0; k < i; k++)
+                if (mm_pte_get(lin + k * 4096) & PTE_OWNED)
+                    decommit(lin + k * 4096, 1);
+            return 0;
+        }
+        memset(P2V(f), 0, 4096);
+    }
+    return 1;
+}
+
+/* _PageCommitPhys(page, nPages, physpg, flags): physical pages (a frame
+ * buffer) at reserved pages, the same page for all of them unless
+ * PC_INCR. Cached as the MTRRs say (no PCD, our choice). */
+static u32 c_page_commit_phys(u32 page, u32 n, u32 phys, u32 flags)
+{
+    u32 lin = page << 12;
+    if (rsv_of(lin, n) < 0)
+        return 0;
+    for (u32 i = 0; i < n; i++) {
+        u32 p = (phys + ((flags & PC_INCR) ? i : 0)) << 12;
+        decommit(lin + i * 4096, 1);
+        if (!mm_pte_set(lin + i * 4096, p | pte_bits(flags)))
+            return 0;
+    }
+    if (vmm_trace)
+        kprintf("vmm: _PageCommitPhys(%x, %u, %x) at %x\n", page, n, phys, lin);
+    return 1;
+}
+
+static u32 c_page_decommit(u32 page, u32 n, u32 flags)
+{
+    (void)flags;
+    if (rsv_of(page << 12, n) < 0)
+        return 0;
+    decommit(page << 12, n);
+    return 1;
+}
+
+/* _PageCommitContig(page, nPages, flags, AlignMask, minPhys, maxPhys):
+ * physically contiguous memory for reserved pages (PCC_NOLIN: none
+ * mapped). Returns the physical address, 0 on failure. */
+static u32 c_page_commit_contig(u32 page, u32 n, u32 flags, u32 align, u32 minp, u32 maxp)
+{
+    u32 lin = page << 12;
+    if (!(flags & PCC_NOLIN) && rsv_of(lin, n) < 0)
+        return 0;
+    u32 lim = maxp ? (maxp + 1) * 4096 : 0xFFFFFFFFu;
+    u32 phys = frame_alloc_aligned(n, align + 1, 0, lim);
+    if (!phys)
+        return 0;
+    if (phys / 4096 < minp) {
+        frame_free_contig(phys, n);
+        return 0;
+    }
+    if (flags & PCC_ZEROINIT)
+        memset(P2V(phys), 0, n * 4096);
+    if (!(flags & PCC_NOLIN))
+        for (u32 i = 0; i < n; i++) {
+            decommit(lin + i * 4096, 1);
+            mm_pte_set(lin + i * 4096, (phys + i * 4096) | 3 | (flags & PC_USER ? 4 : 0) | PTE_OWNED);
+        }
+    return phys;
+}
+
+/* _PageFree of a reservation (vmm.c's c_page_free asks first): its
+ * pages decommitted and the space given back. 1 if it was one. */
+int vmmpage_free(u32 h)
+{
+    for (u32 i = 0; i < nrsv; i++)
+        if (rsv[i].lin == h) {
+            decommit(h, rsv[i].n);
+            mmove(&rsv[i], &rsv[i + 1], (nrsv - i - 1) * sizeof rsv[0]);
+            nrsv--;
+            return 1;
+        }
+    return 0;
+}
+
+/* _PageModifyPermissions(page, nPages, permandmask, permormask): the
+ * PC_WRITEABLE and PC_USER bits of committed pages */
+static u32 c_page_modify_perm(u32 page, u32 n, u32 andm, u32 orm)
+{
+    for (u32 i = 0; i < n; i++) {
+        u32 a = (page + i) << 12, v = mm_pte_get(a);
+        if (!(v & 1))
+            continue;
+        u32 f = ((v & 2) ? PC_WRITEABLE : 0) | ((v & 4) ? PC_USER : 0);
+        f = (f & andm) | orm;
+        mm_pte_set(a, (v & ~6u) | (f & PC_WRITEABLE ? 2 : 0) | (f & PC_USER ? 4 : 0));
+    }
+    return 1;
+}
+
+/* ------------------------------------------------------------- locking */
+
+/* the ring 0 address everyone can use for a linear address of the
+ * current VM's first 4 MiB: its High_Linear alias */
+static u32 global(u32 lin)
+{
+    return lin < 0x400000u ? vmm_high_linear(vm_cur) + lin : lin;
+}
+
+/* _LinPageLock(HLinPgStart, nPages, flags): nonzero; with PAGEMAPGLOBAL
+ * the address to use in any context */
+static u32 c_lin_page_lock(u32 pg, u32 n, u32 flags)
+{
+    (void)n;
+    return (flags & PAGEMAPGLOBAL) ? global(pg << 12) : 1;
+}
+
+static u32 c_one(void) { return 1; }
+static u32 c_zero(void) { return 0; }
+
+/* _PageLock(hMem, nPages, PageOff, flags): our _PageAllocate handles point
+ * at { linear address, pages } (vmm.c) */
+static u32 c_page_lock(u32 h, u32 n, u32 off, u32 flags)
+{
+    (void)n;
+    if (!(flags & PAGEMAPGLOBAL))
+        return 1;
+    if (h >= RSV_BASE && h < RSV_END)
+        return h + off * 4096;
+    return heap_size((void *)h) == 8 ? *(u32 *)h + off * 4096 : 1;
+}
+
+/* _CopyPageTable(LinPgNum, nPages, PageBuf, flags): the page table
+ * entries of the pages as the current context maps them (0 where there
+ * is no page table). Nonzero. */
+static u32 c_copy_page_table(u32 pg, u32 n, u32 *buf, u32 flags)
+{
+    (void)flags;
+    if (!buf)
+        return 0;
+    for (u32 i = 0; i < n; i++) {
+        u32 lin = (pg + i) << 12, v = mm_pte_get(lin);
+        if (!v && lin >= KBASE && lin < RSV_BASE && mm_lin2phys(lin) != 0xFFFFFFFFu)
+            v = (mm_lin2phys(lin) & ~0xFFFu) | 3;   /* large pages of the physical map */
+        buf[i] = v;
+    }
+    return 1;
+}
+
+/* _PageCheckLinRange(HLinPgStart, nPages, flags): how many of the pages
+ * may be used; all of them (our choice: no arena boundaries are checked) */
+static u32 c_page_check_lin_range(u32 pg, u32 n, u32 flags) { (void)pg; (void)flags; return n; }
+
+/* _GetDemandPageInfo(pDemandInfoStruc, flags) */
+static void c_demand_info(u32 *d, u32 flags)
+{
+    (void)flags;
+    if (!d)
+        return;
+    memset(d, 0, 16 * 4);
+    u32 total = mm_total_frames(), free = mm_free_frames();
+    d[0] = total;                   /* DILin_Total_Count */
+    d[1] = total;                   /* DIPhys_Count */
+    d[2] = free;                    /* DIFree_Count */
+    d[3] = free;                    /* DIUnlock_Count */
+    d[4] = KBASE;                   /* DILinear_Base_Addr */
+    d[5] = free;                    /* DILin_Total_Free */
+    d[13] = total - free;           /* DICommit_Count */
+}
+
+/* _SelectorMapFlat(VM, Selector, flags): the selector's base, -1 for a
+ * null selector */
+static u32 c_selector_map_flat(u32 vm, u32 sel, u32 flags)
+{
+    (void)vm; (void)flags;
+    if ((sel & 0xFFFC) == 0)
+        return (u32)-1;
+    return dpmi_sel_base((u16)sel);
+}
+
+/* -------------------------------------------------- registry, strings */
+
+static u32 c_get_registry_path(struct ddb *d, char *buf, u32 n)
+{
+    char path[160];
+    u32 len = configmg_registry_path(d, path, sizeof path);
+    if (!len)
+        return 0;
+    if (buf && n >= len)
+        memcpy(buf, path, len);
+    return len;
+}
+
+static void *c_lmemcpy(void *d, const void *s, u32 n) { return mmove(d, s, n); }
+
+static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+
+static int c_lstrcmpi(const char *a, const char *b)
+{
+    while (*a && lower((u8)*a) == lower((u8)*b))
+        a++, b++;
+    return lower((u8)*a) - lower((u8)*b);
+}
+
+static char *c_strupr(char *s)
+{
+    for (char *p = s; p && *p; p++)
+        if (*p >= 'a' && *p <= 'z')
+            *p = (char)(*p - 32);
+    return s;
+}
+
+/* ----------------------------------------------------------- debugging */
+
+static void s_nop(struct sregs *f) { (void)f; }
+static u32 c_trace_out(const char *s)
+{
+    if (vmm_trace && s)
+        kprintf("vxd: %s\n", s);
+    return 0;
+}
+
+/* Test_Debug_Installed: ZF set, no debugger */
+static void s_no_debugger(struct sregs *f) { f->eflags |= EFL_ZF; }
+
+/* In_Debug_Chr: no debugger to read from: AL = 0, ZF set */
+static void s_in_debug_chr(struct sregs *f) { f->eax &= ~0xFFu; f->eflags |= EFL_ZF; }
+
+/* Get_Thread_Win32_Pri: EAX = the normal priority (our choice: 8) */
+static void s_get_win32_pri(struct sregs *f) { f->eax = 8; }
+
+/* Map_Lin_To_VM_Addr(EAX linear, ECX limit): CX:EDX = a V86 segment and
+ * offset when the current VM runs V86 code and the range is in its first
+ * megabyte; CF otherwise (no LDT selectors made for it, our choice) */
+static void s_map_lin_to_vm(struct sregs *f)
+{
+    u32 lin = f->eax, end = lin + f->ecx;
+    if (end < lin || end >= 0x110000u) {
+        f->eflags |= EFL_CF;
+        return;
+    }
+    f->ecx = (f->ecx & 0xFFFF0000u) | ((lin >> 4) & 0xFFFF);
+    f->edx = lin & 15;
+    f->eflags &= ~EFL_CF;
+}
+
+void vmmpage_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(struct sregs *)))
+{
+    creg(0x11D, c_page_reserve);
+    creg(0x11E, c_page_commit);
+    creg(0x11F, c_page_decommit);
+    creg(0x128, c_page_commit_phys);
+    creg(0x156, c_page_commit_contig);
+    creg(0x133, c_page_modify_perm);
+    creg(0x63, c_lin_page_lock);
+    creg(0x64, c_one);              /* _LinPageUnLock */
+    creg(0x56, c_page_lock);
+    creg(0x57, c_one);              /* _PageUnLock */
+    creg(0x61, c_copy_page_table);
+    creg(0x67, c_page_check_lin_range);
+    creg(0x6F, c_demand_info);
+    creg(0x6E, c_selector_map_flat);
+    /* _ModifyPageBits and _PhysIntoV86: the VMs keep the identity map of
+     * adapter memory and never trap it (our choice): nonzero */
+    creg(0x60, c_one);
+    creg(0x5E, c_one);
+    /* AGP: no GART driver, so every GART service fails, as in Windows 98
+     * on a machine without one */
+    creg(0x1AD, c_zero);            /* _RegisterGARTHandler */
+    creg(0x1AE, c_zero);            /* _GARTReserve */
+    creg(0x1AF, c_zero);            /* _GARTCommit */
+    creg(0x1B0, c_zero);            /* _GARTUnCommit */
+    creg(0x1B1, c_zero);            /* _GARTFree */
+    creg(0x1B2, c_zero);            /* _GARTMemAttributes */
+    creg(0x16E, c_get_registry_path);
+    creg(0x17D, c_lmemcpy);
+    creg(0x18E, c_lstrcmpi);
+    creg(0x18F, c_strupr);
+    creg(0x173, c_one);             /* _Assert_Range */
+    creg(0x12D, c_zero);            /* _Debug_Printf_Service */
+    creg(0xF3, c_trace_out);        /* _Trace_Out_Service */
+    creg(0xF4, c_trace_out);        /* _Debug_Out_Service */
+    reg(0xF5, s_nop);               /* _Debug_Flags_Service */
+    reg(0xC1, s_no_debugger);       /* Test_Debug_Installed */
+    reg(0xC4, s_in_debug_chr);
+    reg(0xE2, s_nop);               /* Clear_Mono_Screen */
+    reg(0xE4, s_nop);               /* Out_Mono_String */
+    reg(0x166, s_get_win32_pri);    /* Get_Thread_Win32_Pri */
+    reg(0x167, s_nop);              /* Set_Thread_Win32_Pri */
+    reg(0x1D, s_map_lin_to_vm);
+    reg(0x22, s_nop);               /* Claim_Critical_Section: one CPU, ring 0 with IF = 0 */
+    reg(0x23, s_nop);               /* Release_Critical_Section */
+}

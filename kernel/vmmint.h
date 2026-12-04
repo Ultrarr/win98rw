@@ -95,6 +95,11 @@ struct rkey;
 void config_load(const char *dir);
 u32 config_reg_call(u32 n, const u32 *args);
 void config_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(struct sregs *)));
+void vmmpage_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(struct sregs *)));
+int vmmpage_free(u32 h);                    /* _PageFree of a reservation: 1 if it was one */
+void vmmev_services(void (*reg)(u32, void (*)(struct sregs *)));
+u32 vmm_client(struct vm *v);               /* its Client_Reg_Struc */
+u32 configmg_registry_path(struct ddb *d, char *buf, u32 n);  /* bytes with the NUL, 0 if none */
 const char *config_profile(const char *sec, const char *key, const char *after);
 struct rkey *config_dev_key(const char *devid, int software, const char *sub, int create);
 #endif

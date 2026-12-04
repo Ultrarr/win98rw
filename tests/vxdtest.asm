@@ -244,7 +244,7 @@ svc_test:
         jne     .bad
         mov     ax, 0Bh
         call    far [api]
-        cmp     bx, 3Fh
+        cmp     bx, 0FFh
         je      .trap
         push    bx
         mov     si, msg_svc_bits
@@ -436,7 +436,7 @@ msg_f12    db 'VXDTEST: FAIL 12: IRQ 8 through VPICD', 13, 10, 0
 msg_f13    db 'VXDTEST: FAIL 13: V86 breakpoint', 13, 10, 0
 msg_f14    db 'VXDTEST: FAIL 14: Sound Blaster node (CONFIGMG, MMDEVLDR, resources)', 13, 10, 0
 msg_f15    db 'VXDTEST: FAIL 15: VXDLDR, semaphores, V86MMGR, page info, temporary V86 data or local trapping', 13, 10, 0
-msg_svc_bits db 'VXDTEST: TESTVXD service checks passed (of 63): ', 0
+msg_svc_bits db 'VXDTEST: TESTVXD service checks passed (of 255): ', 0
 msg_svc    db 'VXDTEST: VXDLDR, semaphores, V86MMGR and local trapping work', 13, 10, 0
 msg_pnp    db 'VXDTEST: the Sound Blaster node was started by TESTVXD with the BLASTER resources', 13, 10, 0
 msg_pnp_skip db 'VXDTEST: no Sound Blaster node (no BLASTER at start), Plug and Play check skipped', 13, 10, 0
