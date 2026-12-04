@@ -1367,6 +1367,56 @@ TESTVXD checks reserve, commit, commit of physical pages, the page table
 entry, decommit and free (svc_bits 40h), and a global event followed by
 a time-out (80h); VXDTEST wants all eight bits.
 
+## 15. SHELL, VWIN32, VTD and VKD (built in)
+
+Display drivers' VxDs link to these four Windows 98 system devices
+(`kernel/vxdsys.c`). Service numbers from `shell.inc`, `vwin32.inc`,
+`vtd.inc` and `vkd.inc` of the Windows 95 DDK; registers from [DDK31:
+VTD_Get_Version], [DDK31: VTD_Begin_Min_Int_Period], [DDK31:
+SHELL_SYSMODAL_Message], [DDK31: SHELL_Resolve_Contention], [DDK95:
+VTD_Get_Real_Time], [DDK95: VWIN32_DIOCCompletionRoutine] and [DDK95:
+OpenVxDHandle]; the C-convention prototypes from `shell.h`.
+`_VWIN32_SetWin32Event` and `_VWIN32_ResetWin32Event` take the handle in
+EAX and return a BOOL in EAX (their use in the open-source WinPcap 9x
+driver, Packet9x/VXD/Read.c); not documented in our sources:
+`_VWIN32_CloseVxDHandle`'s register (we take EAX, as for the other two)
+and `_VWIN32_WaitSingleObject`'s (left unimplemented). Everything not
+listed logs "not implemented" with carry set.
+
+There is no ring-0 path into USER32 here, so SHELL answers as Windows 98
+does before the shell has started: no appy time, no posted messages.
+
+| Service | Ours |
+|---|---|
+| SHELL 0 `Get_Version`, VWIN32 0, VKD 0 | EAX = 0400h, CF clear |
+| SHELL 1 `Resolve_Contention` (EAX owner, EBX contender, ESI name) | EBX = the owner, CF clear: the owner keeps it (our choice) |
+| SHELL 3 `SYSMODAL_Message` (EBX VM, EAX MB_ flags, ECX text, EDI caption) | the text goes to the log; EAX = IDOK, or IDIGNORE (MB_ABORTRETRYIGNORE), IDYES (MB_YESNO[CANCEL]), IDCANCEL (MB_RETRYCANCEL) |
+| SHELL 5 `GetVMInfo` | EAX = ECX = 0 |
+| SHELL 0Ch `Update_User_Activity` | nothing |
+| SHELL 6 `_SHELL_PostMessage`, 0Dh `_QueryAppyTimeAvailable`, 0Eh `_CallAtAppyTime`, 10h `_BroadcastSystemMessage`, 15h-18h `_LoadLibrary`, `_FreeLibrary`, `_GetProcAddress`, `_CallDll` | 0 (not posted, not available) |
+| SHELL 0Fh `_CancelAppyTimeEvent`, 12h `_UnhookSystemBroadcast` | nothing |
+| SHELL 11h `_HookSystemBroadcast(fn, ref, order)` | a handle (1, 2, ...); the hook is never called |
+| VWIN32 1 `DIOCCompletionRoutine` (EBX ring-0 event) | sets the event |
+| VWIN32 2 `_VWIN32_QueueUserApc` | nothing (no ring-3 APCs, our choice) |
+| VWIN32 0Dh `GetCurrentProcessHandle` | the current VM's handle (processes are KERNEL32's, in ring 3; our choice) |
+| VWIN32 0Eh, 10h `_Set/_ResetWin32Event` (EAX) | sets or clears it; EAX = 1, 0 for a handle that is not an event |
+| VWIN32 14h `_CloseVxDHandle` (EAX) | nothing to free; EAX as above |
+| VTD 0 `Get_Version` | EAX = 0400h, EBX = 1 and ECX = 55 (fastest and slowest period, ms) |
+| VTD 2 `Get_Interrupt_Period` | EAX = the PIT's period in ms (at least 1) |
+| VTD 3 `Begin_Min_Int_Period` (EAX ms), 4 `End_Min_Int_Period` | CF clear for 1-55 ms, not applied (the PIT runs at what the VMs ask) |
+| VTD 7 `Get_Real_Time` | EDX:EAX = PIT counts (0.838 us) since boot |
+| VKD 1 `Define_Hot_Key`, 2 `Remove_Hot_Key` | a handle, CF clear; the key never fires (the desktop's keyboard is ring 3's) |
+| VMM 116h `Remove_IO_Handler` (EDX port) | the handler and its trap go; CF when the port has none |
+
+**Ring-0 event handles.** KERNEL32's `OpenVxDHandle(hEvent)` returns
+the flat address of the event object, which begins with three bytes:
+type (6 = event), manual reset, signalled. VWIN32 checks the type byte
+(and that the page is mapped, below C0000000h) and writes the signalled
+byte; KERNEL32's waits poll it, so a set from ring 0 ends a wait. The
+handle is valid while the event exists. `OpenVxDHandle` returns 0 for a
+handle that is not an event. DIOCTEST checks a set and a reset through
+a VxD, with SHELL's and VTD's versions and two `Get_Real_Time` reads.
+
 ## Summary of points marked "not documented"
 
 1. VXDLDR_GetVersion value in Windows 98 (and the V86 API's DX value).

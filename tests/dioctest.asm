@@ -6,6 +6,10 @@
 ;   1  copies the input to the output backwards, bytes returned = its size
 ;   2  returns the counters: inits, opens, closes, exits, then the VM
 ;      handle, hDevice and the DIOCParams' lpoOverlapped (7 dwords)
+;   3  input: a ring-0 event handle (OpenVxDHandle); sets it with
+;      _VWIN32_SetWin32Event and returns 4 dwords: its EAX, SHELL's and
+;      VTD's versions, 1 if two VTD_Get_Real_Time reads did not go back
+;   4  input: the same; resets it (_VWIN32_ResetWin32Event), returns EAX
 ;   else EAX = 1 (ERROR_INVALID_FUNCTION)
 ; The counters live in the VxD, so they start again at every load.
 ; Built with NASM -f elf32 and tools/mkvxd.py --dynamic.
@@ -28,6 +32,14 @@ DP_cbOutBuffer          equ 1Ch
 DP_lpcbBytesReturned    equ 20h
 DP_lpoOverlapped        equ 24h
 DP_hDevice              equ 28h
+
+%macro VxDCall 2
+        int     20h
+        dd      (%1 << 16) | %2
+%endmacro
+SHELL_ID                equ 17h
+VWIN32_ID               equ 2Ah
+VTD_ID                  equ 05h
 
         section .text
         global  DIOCTEST_DDB
@@ -79,6 +91,10 @@ dioc:
         je      .reverse
         cmp     eax, 2
         je      .counters
+        cmp     eax, 3
+        je      .event
+        cmp     eax, 4
+        je      .reset
         mov     eax, 1                  ; ERROR_INVALID_FUNCTION
         jmp     .out
 .open:
@@ -109,6 +125,51 @@ dioc:
 .rdone:
         mov     ebx, [esi + DP_lpcbBytesReturned]
         mov     [ebx], edx
+        xor     eax, eax
+        jmp     .out
+.event:
+        mov     eax, 122
+        cmp     dword [esi + DP_cbInBuffer], 4
+        jb      .out
+        cmp     dword [esi + DP_cbOutBuffer], 16
+        jb      .out
+        mov     edi, [esi + DP_lpvOutBuffer]
+        VxDCall SHELL_ID, 0             ; SHELL_Get_Version
+        mov     [edi + 4], eax
+        VxDCall VTD_ID, 0               ; VTD_Get_Version
+        mov     [edi + 8], eax
+        push    esi
+        VxDCall VTD_ID, 7               ; VTD_Get_Real_Time
+        mov     ebx, eax
+        mov     ecx, edx
+        VxDCall VTD_ID, 7
+        sub     eax, ebx
+        sbb     edx, ecx                ; later - earlier >= 0
+        setns   al
+        movzx   eax, al
+        mov     [edi + 12], eax
+        pop     esi
+        mov     ebx, [esi + DP_lpvInBuffer]
+        mov     eax, [ebx]
+        VxDCall VWIN32_ID, 0Eh          ; _VWIN32_SetWin32Event
+        mov     [edi + 0], eax
+        mov     ebx, [esi + DP_lpcbBytesReturned]
+        mov     dword [ebx], 16
+        xor     eax, eax
+        jmp     .out
+.reset:
+        mov     eax, 122
+        cmp     dword [esi + DP_cbInBuffer], 4
+        jb      .out
+        cmp     dword [esi + DP_cbOutBuffer], 4
+        jb      .out
+        mov     ebx, [esi + DP_lpvInBuffer]
+        mov     eax, [ebx]
+        VxDCall VWIN32_ID, 10h          ; _VWIN32_ResetWin32Event
+        mov     edi, [esi + DP_lpvOutBuffer]
+        mov     [edi], eax
+        mov     ebx, [esi + DP_lpcbBytesReturned]
+        mov     dword [ebx], 4
         xor     eax, eax
         jmp     .out
 .counters:

@@ -41,6 +41,8 @@ const char *vmm_getenv(const char *name);   /* the loader's DOS environment */
 int vmm_control(struct ddb *d, u32 msg, u32 ebx, u32 edx, u32 esi, u32 edi, u32 *eax);
 u32 vmm_ccall5(u32 proc, u32 a, u32 b, u32 c, u32 d, u32 e);  /* cdecl VxD code */
 
+extern struct ddb shell_ddb, vwin32_ddb, vtd_ddb, vkd_ddb;
+void vxdsys_services(void);
 extern struct ddb vpicd_ddb, vdmad_ddb, configmg_ddb, mmdevldr_ddb, v86mmgr_ddb, vxdldr_ddb, vdd_ddb;
 void vdd_services(void);
 void vdd_report(void);

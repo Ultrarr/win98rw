@@ -100,7 +100,7 @@ def our_vxd_services():
     kdir = os.path.join(ROOT, 'kernel')
     files = {'vpicd.c': 3, 'vdmad.c': 4, 'v86mmgr.c': 6, 'vxdldr.c': 0x27, 'vdd.c': 0x0A,
              'ios.c': 0x10, 'configmg.c': 0x33}
-    for f in ('vmm.c', 'config.c'):
+    for f in ('vmm.c', 'vmmpage.c', 'vmmev.c', 'config.c'):
         t = open(os.path.join(kdir, f)).read()
         for m in re.finditer(r'\b(?:reg|creg)\(\s*(0x[0-9A-Fa-f]+|\d+)\s*,\s*(\w+)', t):
             have[1].add(int(m.group(1), 0))
@@ -122,6 +122,14 @@ def our_vxd_services():
                 continue
             d = 0x44A if m.group(1).startswith('mm') else dev
             have[d].add(int(m.group(2), 0))
+    # kernel/vxdsys.c: several devices, one table each (named after it)
+    t = re.sub(r'/\*.*?\*/', '', open(os.path.join(kdir, 'vxdsys.c')).read(), flags=re.S)
+    sysdev = {'shell': 0x17, 'vwin32': 0x2A, 'vtd': 0x05, 'vkd': 0x0D}
+    for m in re.finditer(r'struct builtin_svc (\w+)\[\]\s*=\s*\{(.*?)\};', t, re.S):
+        for e in re.finditer(r'\{\s*(0x[0-9A-Fa-f]+|\d+)\s*,\s*\w+\s*\}', m.group(2)):
+            have[sysdev[m.group(1)]].add(int(e.group(1), 0))
+    for m in re.finditer(r'TAB_FN\((\w+)_tab,\s*(0x[0-9A-Fa-f]+|\d+)', t):
+        have[sysdev[m.group(1)]].add(int(m.group(2), 0))
     return have
 
 def our_vmm_names():
