@@ -99,6 +99,23 @@ time.
 An image built with `VCREDIST=1` carries Microsoft's files; it is for
 local testing and must not be published.
 
+### Only with `make system DRIVERPACK=...`
+
+Off by default and never set in CI ([docs/DRIVERPACK.md](docs/DRIVERPACK.md)).
+`scripts/driverpack.sh` clones the driver libraries listed in
+`scripts/driverpack.list` at their pinned commits and copies their driver
+folders, unchanged (compressed files stay compressed), to `C:\DRIVERS\` on
+`system.img`, with an index made by `drvinst /X`. Nothing is installed at
+build time.
+
+| Component | License | Source |
+|---|---|---|
+| Windows 98 QuickInstall base driver library: hardware makers' Windows 95/98 display, sound, disk controller and USB drivers | each driver's maker's terms; the collection states "All drivers belong to their respective vendors" and has no licence of its own | [oerg866/win98-driver-lib-base](https://github.com/oerg866/win98-driver-lib-base) at the commit in `scripts/driverpack.list` |
+| Windows 98 QuickInstall extra driver library (Radeon, GeForce, Matrox, VBEMP, Sound Blaster Live, AC'97, HD Audio and others) | the same | [oerg866/win98-driver-lib-extra](https://github.com/oerg866/win98-driver-lib-extra) at the commit in `scripts/driverpack.list` |
+
+An image built with `DRIVERPACK` carries those makers' files; it is for
+local use and must not be published.
+
 The source of the FreeDOS kernel, FreeCOM and ReactOS binaries in the
 images is at the pinned commits and release above. The ReactOS drivers
 are built unchanged; `ntkern/reactos/include/` (ours) stands in for two

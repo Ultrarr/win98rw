@@ -53,6 +53,11 @@
 #define S_DRV_FAILED 71
 #define S_DRV_DONE 72
 #define S_DRV_MISSING 73
+#define S_DRV_FIND 74
+#define S_DRV_FOUND 75
+#define S_DRV_NOPACK 76
+#define S_DRV_HAS 77
+#define S_DRV_NOMATCH 78
 
 #define S_LNG_UI 80
 #define S_LNG_ENGLISH 81

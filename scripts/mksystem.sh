@@ -15,13 +15,19 @@
 #     C:\VCREDIST\  only with VCREDIST=1: Microsoft's Visual C++ runtime
 #                   installers, unchanged (scripts/vcredist.sh,
 #                   docs/VCREDIST.md); never in the images CI publishes
+#     C:\DRIVERS\   only with DRIVERPACK=1 (or all, or a list): the hardware
+#                   makers' Windows 98 drivers and their index, found for
+#                   the computer's devices by Control Panel and DRVINST /F
+#                   (scripts/driverpack.sh, docs/DRIVERPACK.md); never in
+#                   the images CI publishes
 #
 # Size: SYSTEM_MB (default 120) MiB, rounded down to whole cylinders of
 # 16 heads x 63 sectors. 120 MiB fits any "128 MB" card (about 122 MiB in
 # fact) and leaves about 100 MiB for games. Up to 500 MiB the partition
 # ends below cylinder 1024 of that geometry, which every BIOS since 1994
 # can reach by CHS; FAT16 itself goes to 2 GiB, but a BIOS without LBA (the
-# Libretto 20CT's) sees only the first 504 MiB.
+# Libretto 20CT's) sees only the first 504 MiB. With DRIVERPACK and no
+# SYSTEM_MB the disk grows by the size of the pack.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$root/scripts/cpu.sh"
@@ -58,6 +64,17 @@ for f in "${sys[@]/#/$b/}" "${dx[@]/#/$b/}" "${tests[@]/#/$b/}" "${media[@]/#/$r
 done
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# Opt-in: the driver pack (docs/DRIVERPACK.md), fetched first for its size
+pack=
+if [[ -n ${DRIVERPACK:-} && ${DRIVERPACK:-} != 0 ]]; then
+    pack="$tmp/pack"
+    DRVINST="$b/host/drvinst" bash "$root/scripts/driverpack.sh" "$pack/DRIVERS"
+    if [[ -z ${SYSTEM_MB:-} ]]; then
+        mb=$(( mb + $(du -sm "$pack/DRIVERS" | cut -f1) * 11 / 10 + 8 ))
+        (( mb <= 504 )) || echo "system.img: $mb MiB with the driver pack: a BIOS without LBA reaches only 504 MiB" >&2
+    fi
+fi
+(( mb >= 16 && mb <= 2047 )) || { echo "SYSTEM_MB must be 16 to 2047 (the driver pack makes it $mb)" >&2; exit 1; }
 
 # The Windows directory's configuration: the base registry (Russian, as on
 # interactive.img), DirectX's COM classes from DIRECTX.INF and the
@@ -133,6 +150,9 @@ mcopy -i "$c" "${tests[@]/#/$b/}" "${media[@]/#/$root/tests/video/}" "$root/test
 if [[ -n ${VCREDIST:-} && ${VCREDIST:-} != 0 ]]; then
     bash "$root/scripts/vcredist.sh" "$tmp/vcredist"
     mcopy -s -i "$c" "$tmp/vcredist" ::/VCREDIST
+fi
+if [[ -n $pack ]]; then
+    mcopy -s -i "$c" "$pack/DRIVERS" ::/DRIVERS
 fi
 echo "system.img: $(( total / 2048 )) MiB, $cyls cylinders x $heads x $spt"
 mdir -i "$c" -w ::/ | tail -1

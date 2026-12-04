@@ -22,6 +22,8 @@ struct drv_ctx {
     int missing;                /* source files not found */
     int copied;
     char sep;                   /* path separator for this system */
+    const char *instance;       /* the device's Enum key below HKLM\Enum
+                                 * (PCI\VEN_..\BUS_..), or 0: from the id */
     char dirbuf[8][260];        /* directory ids handed to the INF parser */
 };
 

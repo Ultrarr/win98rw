@@ -1,0 +1,25 @@
+# Driver packs that `make system DRIVERPACK=...` puts on system.img in
+# C:\DRIVERS (scripts/driverpack.sh, docs/DRIVERPACK.md). They are the
+# hardware makers' Windows 95/98 drivers, collected for Windows 98
+# QuickInstall; they are never stored in this repository and never go into
+# the images CI publishes.
+#
+# One pack per line:
+#   name  repository  commit
+# name        the folder on the disk, C:\DRIVERS\<name>\ (8.3)
+# repository  a git repository with one folder per driver, named
+#             "[GFX]_maker_chip" (GFX display, SND sound, HDC disk
+#             controllers, MBD system board, NIC network)
+# commit      the commit the build takes; git checks every file against it
+
+# The drivers Windows 98 QuickInstall integrates into its setup: common
+# display (ATI Rage family, S3, Trident, SiS, 3dfx 1-3, QEMU's VGA) and
+# sound chips (ESS, Yamaha DS-XG and OPL3-SAx, Crystal, OPTi, VIA),
+# disk controllers, USB 2.0 and mass storage
+BASE https://github.com/oerg866/win98-driver-lib-base 40ba8786ed0e45e251ecf7064be622abbf222123
+
+# The ones it leaves out of the automatic setup because they are big,
+# cover many chips or are less stable: Radeon, Rage 128, GeForce, Matrox,
+# SiS, VBEMP (a generic VESA driver for any display adapter), Sound
+# Blaster Live/PCI128, Aureal, Ensoniq, AC'97 (Avance, VIA Vinyl), HD Audio
+EXTRA https://github.com/oerg866/win98-driver-lib-extra 71694eab859d52048a444952f4fd51498753322a

@@ -29,6 +29,7 @@
 #include "settings.h"
 #include "cplres.h"
 #include "../drvinst/install.h"
+#include "../drvinst/match.h"
 #include "../../common/joy.h"
 
 #define W 560
@@ -45,7 +46,7 @@ enum {
     ID_NAV = 100,               /* + page */
     ID_LIST = 200, ID_LIST2, ID_APPLY, ID_TEST, ID_EDIT, ID_EDIT2, ID_BROWSE, ID_INSTALL, ID_SWAP,
     ID_LANG_EN, ID_LANG_RU, ID_KEY_ALT, ID_KEY_CTRL, ID_KEY_NONE, ID_LAYOUT_RU, ID_RUDDER, ID_JOYSTATE,
-    ID_JOYCAL,
+    ID_JOYCAL, ID_FIND,
 };
 enum { TIMER_TEST = 1, TIMER_JOY = 2 };
 
@@ -65,6 +66,9 @@ static struct inf *cur_inf;
 static struct drv_model *models;
 static int nmodels;
 static struct drv_ctx dctx;
+static struct hw_dev *hwd;              /* "Find drivers": the devices and their matches */
+static int nhwd, findmode;
+static char packdir[MAX_PATH];
 static struct cpl_lang lang;
 
 /* ---------------------------------------------------------------- helpers */
@@ -356,7 +360,43 @@ static void drivers_page(void)
     add("EDIT", "", WS_BORDER | ES_AUTOHSCROLL, X0, 160, 280, 22, ID_EDIT);
     add("BUTTON", T(S_DRV_READ), BS_PUSHBUTTON, X0 + 290, 158, 100, 26, ID_BROWSE);
     add("LISTBOX", "", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, X0, 190, 390, 64, ID_LIST2);
+    add("BUTTON", T(S_DRV_FIND), BS_PUSHBUTTON, X0, 262, 160, 26, ID_FIND);
     add("BUTTON", T(S_DRV_INSTALL), BS_PUSHBUTTON, X0 + 290, 262, 100, 26, ID_INSTALL);
+}
+
+static void drop_inf(void);
+
+/* The driver pack (docs/DRIVERPACK.md): C:\DRIVERS on the Windows drive */
+static void drivers_find(void)
+{
+    char b[300];
+    drop_inf();
+    findmode = 1;
+    lb_clear(ID_LIST2);
+    snprintf(packdir, sizeof packdir, "%.2s\\DRIVERS", windir[1] == ':' ? windir : "C:");
+    if (!hwd)
+        hwd = calloc(64, sizeof *hwd);
+    if (!hwd)
+        return;
+    nhwd = hw_scan(hwd, 64);
+    reg_begin();
+    hw_read_drivers(hwd, nhwd);
+    if (drvpack_match(packdir, hwd, nhwd) < 0) {
+        nhwd = 0;
+        snprintf(b, sizeof b, T(S_DRV_NOPACK), packdir);
+        say(b);
+        return;
+    }
+    int found = 0;
+    for (int i = 0; i < nhwd; i++) {
+        const struct hw_dev *d = &hwd[i];
+        found += d->ncand > 0;
+        snprintf(b, sizeof b, "%s: %s%s%s%s", d->what, d->ncand ? d->cand[0].desc : T(S_DRV_NOMATCH),
+                 d->driver[0] ? " (" : "", d->driver[0] ? T(S_DRV_HAS) : "", d->driver[0] ? ")" : "");
+        lb_add(ID_LIST2, b);
+    }
+    snprintf(b, sizeof b, T(S_DRV_FOUND), packdir, found, nhwd);
+    say(b);
 }
 
 static void drop_inf(void)
@@ -382,6 +422,7 @@ static void drivers_read(void)
         say(T(S_DRV_CANNOT_READ));
         return;
     }
+    findmode = 0;
     models = drv_models(cur_inf, &nmodels);
     for (int i = 0; i < nmodels; i++) {
         snprintf(b, sizeof b, "%s: %s (%s)", models[i].mfg, models[i].desc,
@@ -396,11 +437,30 @@ static void drivers_read(void)
 static void drivers_install(void)
 {
     int i = lb_sel(ID_LIST2);
+    char key[100], b[300];
+    if (findmode) {
+        if (i < 0 || i >= nhwd || !hwd[i].ncand) {
+            say(T(S_DRV_CHOOSE));
+            return;
+        }
+        memset(&dctx, 0, sizeof dctx);
+        dctx.windir = windir;
+        dctx.quiet = 1;
+        dctx.sep = '\\';
+        const char *err = drvpack_install(&dctx, packdir, &hwd[i], 0, key, sizeof key);
+        installed = !err;
+        if (err)
+            snprintf(b, sizeof b, T(S_DRV_FAILED), err);
+        else
+            snprintf(b, sizeof b, T(S_DRV_DONE), key, dctx.copied, dctx.missing ? T(S_DRV_MISSING) : "");
+        say(b);
+        fill_devices();
+        return;
+    }
     if (!cur_inf || i < 0 || i >= nmodels) {
         say(T(S_DRV_CHOOSE));
         return;
     }
-    char key[100], b[300];
     dctx.missing = dctx.copied = 0;
     const char *err = drv_install(&dctx, &models[i], NULL, key, sizeof key);
     installed = !err;
@@ -779,6 +839,7 @@ static void command(int id)
     case PG_MOUSE * 1000 + ID_SWAP: mouse.swap = !mouse.swap; mouse_swap_text(); break;
     case PG_DRIVERS * 1000 + ID_BROWSE: drivers_read(); break;
     case PG_DRIVERS * 1000 + ID_INSTALL: drivers_install(); break;
+    case PG_DRIVERS * 1000 + ID_FIND: drivers_find(); break;
     case PG_LANG * 1000 + ID_APPLY: lang_apply(); break;
     case PG_JOY * 1000 + ID_APPLY: joy_apply(); break;
     case PG_JOY * 1000 + ID_JOYCAL: joy_calibrate(); break;

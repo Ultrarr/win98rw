@@ -62,6 +62,8 @@ sectors), about 116 MiB of it free. A card sold as 128 MB holds about
 stays unused. `make system SYSTEM_MB=n` makes another size (16 to 2047).
 `make system VCREDIST=1` adds Microsoft's Visual C++ runtime installers
 in `C:\VCREDIST` for testing programs that need them ([VCREDIST.md](VCREDIST.md)).
+`make system DRIVERPACK=1` adds a pack of Windows 98 drivers in
+`C:\DRIVERS`, and the disk grows by its size ([DRIVERPACK.md](DRIVERPACK.md)).
 Keep it at most 500 on the Libretto 20CT and other BIOSes without LBA
 (the INT 13h extensions): they reach only the first 504 MiB of a disk.
 
@@ -593,6 +595,16 @@ this way from `TESTDRV.INF`: their log shows
 
 The `CONTROL.EXE` control panel does the same on its Drivers page: path
 to the INF, Read INF, pick the device, Install.
+
+On a system disk made with `make system DRIVERPACK=1`, drivers come from
+the pack in `C:\DRIVERS` ([DRIVERPACK.md](DRIVERPACK.md)):
+
+    W32RUN DRVINST /F          the devices of this computer and the best driver of each
+    W32RUN DRVINST /F /A       install the best driver of every device without one
+
+or Control Panel, Drivers, Find drivers, pick the device, Install. Send
+the output of `W32RUN DRVINST /F > C:\DRVFIND.TXT` from each laptop: it shows
+what the PCI bus and the PnP BIOS report there.
 
 ## Chip drivers on the laptops
 
