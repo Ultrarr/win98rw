@@ -164,6 +164,11 @@ with them depends on the class:
   own drivers (WINMM's sound drivers, the chip drivers of DirectDraw) keep
   working as before.
 
+## Compatibility
+
+Which of the pack's drivers can load on win98rw at all, and what they
+miss, is in [DRIVERPACK-SURVEY.md](DRIVERPACK-SURVEY.md).
+
 ## Test
 
 `test.img`'s run on QEMU has `W32RUN DRVINST /T /Q /F /A C:\PACK` with the
