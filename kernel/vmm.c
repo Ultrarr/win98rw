@@ -90,6 +90,7 @@ static u32 call(u32 proc, struct cregs *c)
 
 u32 vmm_call(u32 proc, struct cregs *c) { return call(proc, c); }
 u32 vmm_handle(struct vm *v) { return handle(v); }
+u32 vmm_client(struct vm *v) { sync_cbs(); return (u32)&client_of(v)->edi; }
 struct vm *vmm_vm_of(u32 h) { return vm_of(h); }
 
 
@@ -515,6 +516,18 @@ static void s_system_control(struct sregs *f)
     SETF(f, EFL_CF, !ok);
 }
 
+/* Directed_Sys_Control: the same to one device, ESI = its DDB (passed on
+ * in ESI too); CF if it is not a loaded device or it failed */
+static void s_directed_control(struct sregs *f)
+{
+    for (u32 i = 0; i < ndevs; i++)
+        if ((u32)devs[i] == f->esi) {
+            SETF(f, EFL_CF, !control(devs[i], f->eax, f->ebx, f->edx, f->esi, f->edi));
+            return;
+        }
+    f->eflags |= EFL_CF;
+}
+
 /* --------------------------------------------- C-style (cdecl) services */
 
 static u32 c_heap_alloc(u32 n, u32 flags) { return (u32)heap_alloc(n, flags & 1); }
@@ -572,6 +585,8 @@ static u64 c_page_alloc(u32 n, u32 type, u32 vm, u32 align, u32 minp, u32 maxp, 
 static u32 c_page_free(u32 hmem, u32 flags)
 {
     (void)flags;
+    if (vmmpage_free(hmem))         /* a _PageReserve region */
+        return 1;
     u32 *h = (u32 *)hmem;
     if (heap_size(h) != 8)
         return 0;
@@ -579,6 +594,48 @@ static u32 c_page_free(u32 hmem, u32 flags)
     heap_free(h);
     return 1;
 }
+
+/* _PageReAllocate(hMem, nPages, flags): EDX:EAX = new address and
+ * handle (a new block, contents copied, the old one freed; PAGEZEROINIT
+ * zeroes what was added); hMem 0 allocates. 0 on failure. */
+static u64 c_page_realloc(u32 hmem, u32 n, u32 flags)
+{
+    u32 *h = (u32 *)hmem;
+    if (hmem && heap_size(h) != 8)
+        return 0;
+    if (!n) {
+        if (hmem)
+            c_page_free(hmem, 0);
+        return 0;
+    }
+    u64 r = c_page_alloc(n, 0, 0, 0, 0, 0, 0, flags & 1);
+    if (!r || !hmem)
+        return r;
+    u32 lin = (u32)(r >> 32), keep = h[1] < n ? h[1] : n;
+    memcpy((void *)lin, (void *)h[0], keep * 4096);
+    c_page_free(hmem, 0);
+    return r;
+}
+
+/* _PageGetSizeAddr(hMem, flags): EAX = pages, EDX = linear address */
+static u64 c_page_size_addr(u32 hmem, u32 flags)
+{
+    (void)flags;
+    u32 *h = (u32 *)hmem;
+    if (heap_size(h) != 8)
+        return 0;
+    return (u64)h[0] << 32 | h[1];
+}
+
+/* _PageGetAllocInfo(flags): EAX = pages that can be allocated, EDX = the
+ * largest physically contiguous run */
+static u64 c_page_alloc_info(u32 flags)
+{
+    (void)flags;
+    return (u64)mm_largest_free_run() << 32 | mm_free_frames();
+}
+
+static u32 c_dealloc_cb_area(u32 off, u32 flags) { (void)off; (void)flags; return 1; }
 
 static u32 c_map_phys(u32 phys, u32 n, u32 flags)
 {
@@ -639,7 +696,13 @@ static void build_services(void)
     creg(0x55, c_page_free);
     creg(0x5A, c_get_free_pages);
     creg(0x6C, c_map_phys);
+    creg(0x54, c_page_realloc);
+    creg(0x58, c_page_size_addr);
+    creg(0x59, c_page_alloc_info);
     creg(0xA7, c_alloc_cb_area);
+    creg(0x115, c_dealloc_cb_area);     /* the area stays, unused (our choice) */
+    reg(0x147, s_directed_control);
+    reg(0xF1, s_crit_status);           /* Get_Crit_Status_No_Block */
     reg(0x93, s_system_control);
     reg(0x96, s_install_io);
     reg(0x97, s_enable_global_trap);
@@ -2087,6 +2150,8 @@ u32 vmm_read_file(const char *path, u32 *len) { return read_file(path, len); }
 static void register_more(void)
 {
     config_services(creg, reg);     /* profile and registry */
+    vmmpage_services(creg, reg);    /* pages, GART, strings, debug (vmmpage.c) */
+    vmmev_services(reg);            /* events and time-outs (vmmev.c) */
     creg(0x7A, c_build_desc);
     creg(0x76, c_alloc_gdt);
     creg(0x77, c_free_gdt);

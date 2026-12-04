@@ -1276,6 +1276,97 @@ selector of DPL 3 a base at or above C0000000h, the mapped pages it
 covers (up to 4 MB) are opened to ring 3, and the kernel logs it; other
 system pages stay closed.
 
+## 14. Services of the driver pack's display VxDs
+
+The mini-VDDs and other VxDs of the driver pack's display drivers
+([../DRIVERPACK-SURVEY.md](../DRIVERPACK-SURVEY.md)) import these. Names,
+numbers, flag values and structures from [vmm.h] / `vmm.inc` and
+`configmg.inc` of the Windows 95 DDK; behaviour from [DDK95] where it
+documents it (`_GetRegistryPath`: [DDK95: _GetRegistryPath]); the GART
+services (Windows 98 DDK) are not in our sources by signature, only by
+number.
+
+### 14.1 Pages (C convention)
+
+| VMM service | Arguments | Result |
+|---|---|---|
+| 11Dh `_PageReserve` | page, nPages, flags | linear address of nPages of reserved space, -1 on failure. page = `PR_PRIVATE` 80000400h, `PR_SHARED` 80060000h, `PR_SYSTEM` 80080000h, or a page number; `PR_4MEG` (1) aligns to 4 MB |
+| 11Eh `_PageCommit` | page, nPages, hpd, PagerData, flags | memory for reserved pages; `PC_WRITEABLE` 20000h, `PC_USER` 40000h; nonzero on success |
+| 128h `_PageCommitPhys` | page, nPages, physpg, flags | the physical pages from physpg (`PC_INCR` 40000000h: consecutive, else all the same) at reserved pages; nonzero |
+| 11Fh `_PageDecommit` | page, nPages, flags | nonzero |
+| 156h `_PageCommitContig` | page, nPages, flags, AlignMask, minPhys, maxPhys | physical address of contiguous memory committed at the pages (`PCC_ZEROINIT` 1, `PCC_NOLIN` 10000000h: not mapped); 0 on failure |
+| 55h `_PageFree` | hMem, flags | also frees a reservation (hMem = its address) |
+| 54h `_PageReAllocate` | hMem, nPages, flags | EDX:EAX = new address and handle |
+| 58h `_PageGetSizeAddr` | hMem, flags | EAX = pages, EDX = address |
+| 59h `_PageGetAllocInfo` | flags | EAX = free pages, EDX = largest contiguous run |
+| 133h `_PageModifyPermissions` | page, nPages, AND, OR | of the `PC_WRITEABLE` and `PC_USER` bits; nonzero |
+| 63h, 64h `_LinPageLock`, `_LinPageUnLock` | HLinPgStart, nPages, flags | nonzero; with `PAGEMAPGLOBAL` (40000000h) the lock returns the address usable in every context |
+| 56h, 57h `_PageLock`, `_PageUnLock` | hMem, nPages, PageOff, flags | the same for allocated memory |
+| 61h `_CopyPageTable` | LinPgNum, nPages, PageBuf, flags | one page table entry per page into PageBuf; nonzero |
+| 67h `_PageCheckLinRange` | HLinPgStart, nPages, flags | how many of the pages may be used |
+| 6Fh `_GetDemandPageInfo` | pDemandInfoStruc, flags | fills `DemandInfoStruc` (16 dwords: total, physical, free, unlocked, linear base, total free, fault and paging counters, paging file, committed, reserved) |
+| 6Eh `_SelectorMapFlat` | VM, selector, flags | the selector's base, -1 if invalid |
+| 60h `_ModifyPageBits`, 5Eh `_PhysIntoV86` | (VM pages) | nonzero |
+
+Our choices: every page is locked (nothing is paged), so the lock
+services only answer; reserved space comes from E0000000h-F0000000h
+whatever the PR_ value (between the map of physical memory and device
+memory); committed physical pages are cached as the MTRRs decide;
+`PAGEMAPGLOBAL` addresses of the current VM's first 4 MB are its
+High_Linear alias; `_CopyPageTable` reads the current context's
+tables; `_ModifyPageBits` and `_PhysIntoV86` change nothing: the VMs keep
+their identity map of adapter memory and video memory is never trapped.
+
+### 14.2 AGP
+
+1ADh `_RegisterGARTHandler`, 1AEh `_GARTReserve`, 1AFh `_GARTCommit`,
+1B0h `_GARTUnCommit`, 1B1h `_GARTFree`, 1B2h `_GARTMemAttributes`: there
+is no GART driver, so each returns 0, the failure a display driver sees on
+Windows 98 without AGP support; drivers then keep to local video memory.
+
+### 14.3 Events and time-outs (register based)
+
+| Service | In | Out |
+|---|---|---|
+| 0Eh `Schedule_Global_Event`, 10h `Call_Global_Event` | ESI procedure, EDX reference data | ESI handle |
+| 0Fh `Schedule_VM_Event`, 11h `Call_VM_Event` | EBX VM, ESI, EDX | ESI handle |
+| 14h `Call_Priority_VM_Event`, 15Ah `Call_Restricted_Event` | EAX boost, EBX VM (or thread), ECX flags, EDX, ESI, EDI time-out | ESI handle |
+| 12h, 13h, 15h, 15Bh `Cancel_Global/VM/Priority_VM/Restricted_Event` | ESI handle (0 allowed) | |
+| 3Ch `Set_Global_Time_Out`, 0FEh `Set_Async_Time_Out` | EAX ms, EDX, ESI | ESI handle, 0 on failure |
+| 3Dh `Set_VM_Time_Out` | EAX ms, EBX VM, EDX, ESI | ESI handle |
+| 3Eh `Cancel_Time_Out` | ESI handle (0 allowed) | |
+| 161h `Time_Slice_Sleep` | EAX ms | |
+
+Callbacks get EBX = the VM (the current one for global events and
+time-outs), EDX = the reference data, EBP = that VM's client registers;
+time-outs also ECX = how many ms late. Our choices: the timer interrupt
+(and a ring 0 wait's timer tick) runs whatever is due in the order it
+was made, with interrupts off; nothing runs inside the scheduling call,
+so the Call_ services always return a handle; priority conditions and
+time-outs of priority events are not needed (the callback sees CF
+clear); `Time_Slice_Sleep` runs what is due and returns.
+
+### 14.4 The rest
+
+| Service | Ours |
+|---|---|
+| 16Eh `_GetRegistryPath(ddb, lpszPath, cbPath)` | the bytes copied (with the NUL) or needed when cbPath is too small; 0 when the device drives no node with a driver key. The path is `System\CurrentControlSet\Services\Class\` + the node's `Driver` value |
+| 17Dh `_lmemcpy`, 18Eh `_lstrcmpi`, 18Fh `_strupr` | as the C library |
+| 173h `_Assert_Range` | nonzero |
+| 12Dh `_Debug_Printf_Service`, 0F3h `_Trace_Out_Service`, 0F4h `_Debug_Out_Service`, 0F5h `_Debug_Flags_Service`, 0E2h `Clear_Mono_Screen`, 0E4h `Out_Mono_String` | logged in test mode or nothing |
+| 0C1h `Test_Debug_Installed`, 0C4h `In_Debug_Chr` | ZF set: no debugger, no character |
+| 166h, 167h `Get/Set_Thread_Win32_Pri` | 8 (our choice), nothing |
+| 1Dh `Map_Lin_To_VM_Addr` | EAX linear, ECX limit: CX:EDX = segment and offset in the first megabyte, CF otherwise |
+| 22h, 23h `Claim/Release_Critical_Section`, 0F1h `Get_Crit_Status_No_Block` | as Begin/End_Critical_Section and Get_Crit_Section_Status |
+| 147h `Directed_Sys_Control` | EAX message, EBX VM, ESI the device's DDB, EDX/EDI parameters: the message to that device only |
+| 115h `_Deallocate_Device_CB_Area` | nonzero; the area stays unused |
+| CONFIGMG 0Dh, 33h, 35h, 37h, 40h, 58h (`Remove_SubTree`, `Reenumerate_DevNode`, `Reset_Children_Marks`, `Remove_Unmarked_Children`, `Disable_DevNode`, `Broadcast_Device_Change_Message`) | CR_SUCCESS: the tree is made once |
+| CONFIGMG 4Eh, 54h, 2Fh (`Call_At_Appy_Time`, `Call_Enumerator_Function`, `Load_DLVxDs`) | CR_FAILURE: no appy time, no enumerator functions (so no DDC reads), no loading here |
+
+TESTVXD checks reserve, commit, commit of physical pages, the page table
+entry, decommit and free (svc_bits 40h), and a global event followed by
+a time-out (80h); VXDTEST wants all eight bits.
+
 ## Summary of points marked "not documented"
 
 1. VXDLDR_GetVersion value in Windows 98 (and the V86 API's DX value).

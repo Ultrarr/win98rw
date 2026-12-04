@@ -92,6 +92,8 @@ u32 mm_map_device(u32 phys, u32 len);       /* memory-mapped I/O; 0 if no room *
 void mm_swap_pdes(u32 *save, const u32 *load, u32 first, u32 n);
 void mm_free_pdes(u32 *pdes, u32 n);
 u32 mm_lin2phys(uptr lin);                  /* 0xFFFFFFFF if not mapped */
+u32 mm_pte_get(uptr lin);                   /* the page table entry, 0 without a table */
+int mm_pte_set(uptr lin, u32 v);            /* 0 if no memory for a page table */
 #define LZ4_WORK (4u + (4096u << 2))
 u32 lz4_pack(const u8 *src, u32 n, u8 *dst, u32 cap, u32 *work);   /* lz4.c: size, 0 if over cap */
 int lz4_unpack(const u8 *src, u32 n, u8 *dst, u32 out);  /* 0, or -1 if damaged */
@@ -365,6 +367,7 @@ int ntk_wanted(void);
 void ntk_boot(void);                        /* loads NTKERN.VXD if a device needs it */
 int ntk_irq(u32 irq);                       /* 1 if NTKERN has the line */
 void ntk_tick(void);                        /* from IRQ 0 */
+void vmmev_run(void);                       /* vmmev.c: VxD events and time-outs that are due */
 void ntk_vendor_call(struct regs *r);       /* vendor API 430h-43Fh */
 void dioc_vendor_call(struct regs *r);      /* vendor API 440h-447h (dioc.c) */
 extern u32 ntk_period;                      /* PIT counts NTKERN's timers want, 0: none */
