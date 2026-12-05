@@ -27,99 +27,9 @@
 #include "ios.h"
 #include "ifs.h"
 #include "cptab.h"
+#include "ifsfsd.h"
 
 #pragma GCC diagnostic ignored "-Waddress-of-packed-member"
-#define PK __attribute__((packed))
-
-/* --------------------------------------------------------- DDK structures */
-
-struct PK ioreq {
-    u32 length;
-    u8 flags, user;
-    u16 sfn;
-    u32 pid, ppath, aux1, data;
-    u16 options;
-    s16 error;
-    u32 rh, fh, pos, aux2, aux3, pev;
-    u32 fsd[16];
-};
-_Static_assert(sizeof(struct ioreq) == 0x74, "IOREQ");
-struct hndlfunc { u32 read, write, misc; };
-struct PK hndlmisc { u16 version; u8 revision, size; u32 fn[8]; };
-struct PK volfunc { u16 version; u8 revision, size; u32 fn[15]; };
-struct PK w32find {
-    u32 attr;
-    u32 ctime[2], atime[2], wtime[2];
-    u32 size_hi, size_lo, r0, r1;
-    u16 name[260], alt[14];
-};
-_Static_assert(sizeof(struct w32find) == 592, "WIN32_FIND_DATA (Unicode)");
-struct PK byhandle {
-    u32 attr, ctime[2], atime[2], wtime[2], serial, size_hi, size_lo, links, idx_hi, idx_lo;
-};
-struct event { u32 handle, flags, func, vm; };
-
-#define IFSMGRVERSION 0x22
-#define IFS_REVISION 0x10
-#define STATUS_PENDING (-1)
-#define ERROR_IFSVOL_EXISTS 284
-
-#define VFN_DELETE 0
-#define VFN_DIR 1
-#define VFN_FILEATTRIB 2
-#define VFN_FLUSH 3
-#define VFN_GETDISKINFO 4
-#define VFN_OPEN 5
-#define VFN_RENAME 6
-#define VFN_SEARCH 7
-#define VFN_FINDOPEN 13
-#define HM_SEEK 0
-#define HM_CLOSE 1
-#define HM_COMMIT 2
-#define HM_FILETIMES 4
-#define HM_ENUMHANDLE 7
-
-#define IFSFN_READ 0
-#define IFSFN_WRITE 1
-#define IFSFN_FINDNEXT 2
-#define IFSFN_SEEK 10
-#define IFSFN_CLOSE 11
-#define IFSFN_COMMIT 12
-#define IFSFN_FILETIMES 14
-#define IFSFN_ENUMHANDLE 17
-#define IFSFN_FINDCLOSE 18
-#define IFSFN_DELETE 31
-#define IFSFN_DIR 32
-#define IFSFN_FILEATTRIB 33
-#define IFSFN_FLUSH 34
-#define IFSFN_GETDISKINFO 35
-#define IFSFN_OPEN 36
-#define IFSFN_RENAME 37
-#define IFSFN_FINDOPEN 44
-#define IFSFH_RES_LOCAL 0x10
-#define BCS_WANSI 0
-#define BCS_OEM 1
-#define BCS_UNI 2
-#define MAP_FLAG_LOSS 1
-#define MAP_FLAG_TRUNCATE 2
-#define UFLG_META 1
-#define UFLG_NT 2
-#define UFLG_NT_DOS 4
-
-#define IR_FSD_MOUNT 0
-#define FILE_FLAG_WILDCARDS 0x80000000u
-#define FILE_FLAG_HAS_STAR 0x40000000u
-#define FILE_FLAG_LONG_PATH 0x20000000u
-#define FILE_FLAG_KEEP_CASE 0x10000000u
-#define FILE_FLAG_HAS_DOT 0x08000000u
-#define FILE_FLAG_IS_LFN 0x04000000u
-#define CLOSE_FINAL 2
-#define FILE_BEGIN 0
-#define FILE_END 2
-#define ENUMH_GETFILEINFO 0
-#define GET_ATTRIBUTES 0
-#define SET_ATTRIBUTES 1
-#define SET_MODIFY_DATETIME 1
 
 /* ------------------------------------------------------------- our state */
 
@@ -1757,3 +1667,45 @@ void ifs_services(void)
     C(0x7A, c_zero);                /* UpdateTimezoneInfo */
 #undef C
 }
+
+/* ------------------------------------------------------------- VCDFSD */
+
+/* VCDFSD (41h): CD-ROM file system drivers ask for its version before
+ * they load (observed: CDFS fails Sys_Dynamic_Device_Init without it).
+ * Our choice: the device has that one service, and the others are only
+ * logged (see docs/cleanroom/isofs.md); the kernel's own FSD (isofs.c)
+ * serves CD-ROM drives. */
+struct ddb vcdfsd_ddb = { .req_device = 0x41, .name = "VCDFSD  " };
+static u32 vcdfsd_tab[8];
+
+/* the other services: not known to us; logged so that their callers show */
+static void s_vcdfsd_other(struct sregs *f)
+{
+    kprintf("vcdfsd: service called, eax=%x ebx=%x ecx=%x edx=%x\n", f->eax, f->ebx, f->ecx, f->edx);
+    f->eax = 0;
+    f->eflags &= ~EFL_CF;
+}
+
+static void s_vcdfsd_version(struct sregs *f)
+{
+    f->eax = 0x0400;
+    f->eflags &= ~EFL_CF;
+}
+
+void vcdfsd_services(void)
+{
+    static const struct builtin_svc s[] = {
+        { 0, s_vcdfsd_version }, { 1, s_vcdfsd_other }, { 2, s_vcdfsd_other }, { 3, s_vcdfsd_other },
+        { 4, s_vcdfsd_other }, { 5, s_vcdfsd_other }, { 6, s_vcdfsd_other }, { 7, s_vcdfsd_other },
+    };
+    vmm_builtin(&vcdfsd_ddb, vcdfsd_tab, 8, s, 8);
+    vcdfsd_ddb.init_order = 0x10100000;
+    vcdfsd_ddb.major = 4;
+    vcdfsd_ddb.minor = 10;
+}
+
+/* ------------------------------------------- for the kernel's own FSDs */
+
+u32 ifs_add_fsd(u32 mount_fn, u32 prio) { return add_prov(mount_fn, prio, 0); }
+u64 ifs_dos_to_ft(u32 datetime) { return c_dos_to_win32(datetime); }
+u32 ifs_meta_match(const u16 *pat, const u16 *name, u32 sem) { return c_meta_match(pat, name, sem); }

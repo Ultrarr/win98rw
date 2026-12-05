@@ -264,6 +264,7 @@ _Static_assert(sizeof(struct ior) == 0x58, "IOR");
 #define IORS_NOT_READY 0x20
 #define IORS_MEMORY_ERROR 0x1D
 #define IORS_WRITE_PROTECT 0x1F
+#define IORS_UNCERTAIN_MEDIA 0x19
 
 #define IORF_SCATTER_GATHER 0x00000002u
 #define IORF_SYNC_CMD_DONE 0x00000080u
@@ -389,5 +390,8 @@ void ios_services(void);            /* the built-in IOS device and the kernel's 
 void ios_boot(void);                /* after the static VxDs: port and value-added drivers */
 void ios_timer(void);               /* every timer tick: the AEP timer events */
 struct vrp *ios_get_vrp(u32 drive);   /* the drive's volume parameters (IRS_GET_VRP), NULL if no device */
+int ios_vrp_io(struct vrp *v, u32 lba, u32 n, void *buf, int write);  /* blocks of a volume, synchronously */
+int ios_vrp_ours(struct vrp *v);
+int ios_drive_cd(u32 d);             /* drive d (0 = A:) is a CD-ROM drive */     /* the volume is on the kernel's own device */
 void ios_poll(void);                /* time-outs and timer events of the drivers, now */
 #endif

@@ -157,13 +157,13 @@ EXPORT UINT WINAPI GetDriveTypeA(LPCSTR root)
     u32 d = (u32)((root[0] | 0x20) - 'a');
     if (d >= 26 || !(GetLogicalDrives() & (1u << d)))
         return DRIVE_NO_ROOT_DIR;
-    if (kio_drives(0) & (1u << d))
-        return DRIVE_FIXED;         /* a disk of the kernel's own */
     struct rm r = { 0 };
-    r.eax = 0x150B;                 /* MSCDEX: is this a CD-ROM drive? */
+    r.eax = 0x150B;                 /* MSCDEX (or the kernel for its own drives): a CD-ROM drive? */
     r.ecx = d;
     if (!rm_int(0x2F, &r) && (r.ebx & 0xFFFF) == 0xADAD && (r.eax & 0xFFFF))
         return DRIVE_CDROM;
+    if (kio_drives(0) & (1u << d))
+        return DRIVE_FIXED;         /* a disk of the kernel's own */
     memset(&r, 0, sizeof r);
     r.eax = 0x4409;                 /* remote? (bit 12 of DX) */
     r.ebx = d + 1;

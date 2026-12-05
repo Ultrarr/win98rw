@@ -20,7 +20,9 @@
 
 struct ata_dev ata[ATA_MAX];
 u32 ata_count;
-u32 ata_atapi;                      /* bit n: channel n has an ATAPI device (left alone) */
+u32 ata_atapi;                      /* bit n: channel n has an ATAPI device */
+struct atapi_dev atapi[ATAPI_MAX];
+u32 atapi_count;
 
 #define ST_BSY 0x80
 #define ST_DRDY 0x40
@@ -226,15 +228,32 @@ static void dma_init(void)
     }
 }
 
+/* IDENTIFY PACKET DEVICE: 1 and the words in id, else 0 */
+static int identify_packet(u32 ch, u32 sl, u16 *id)
+{
+    u16 io = io_of(ch), ctl = ctl_of(ch);
+    outb(io + 6, (u8)(0xA0 | (sl ? 0x10 : 0)));
+    delay400(ctl);
+    if (wait_idle(io) == 0xFF)
+        return 0;
+    outb(io + 7, 0xA1);
+    delay400(ctl);
+    u8 s = wait_drq(io);
+    if (s == 0xFF || (s & (ST_ERR | ST_DF)) || !(s & ST_DRQ))
+        return 0;
+    ins16(io, id, 256);
+    return (id[0] >> 14) == 2 && ((id[0] >> 8) & 0x1F) == 5;    /* ATAPI, a CD-ROM device */
+}
+
 void ata_init(void)
 {
     static u16 id[256];
     for (u32 ch = 0; ch < 2; ch++) {
-        u32 first = ata_count, atapi = 0;
+        u32 first = ata_count, has_atapi = 0;
         for (u32 sl = 0; sl < 2; sl++) {
             int k = identify(ch, sl, id);
             if (k == 2) {
-                atapi = 1;
+                has_atapi = 1;
                 ata_atapi |= 1u << ch;
             }
             if (k != 1 || ata_count >= ATA_MAX)
@@ -277,9 +296,25 @@ void ata_init(void)
                 continue;
             ata_count++;
         }
-        if (atapi && ata_count > first) {
+        if (has_atapi && ata_count > first) {
             kprintf("ata: channel %x has an ATAPI device: its disks stay with the BIOS\n", io_of(ch));
             ata_count = first;
+        } else if (has_atapi) {
+            /* a channel of CD-ROM drives only: ours (ATAPI below) */
+            for (u32 sl = 0; sl < 2 && atapi_count < ATAPI_MAX; sl++)
+                if (identify(ch, sl, id) == 2 && identify_packet(ch, sl, id)) {
+                    struct atapi_dev *c = &atapi[atapi_count++];
+                    memset(c, 0, sizeof *c);
+                    c->io = io_of(ch);
+                    c->ctl = ctl_of(ch);
+                    c->slave = (u8)sl;
+                    c->changed = 1;
+                    model(c->model, id);
+                    kprintf("ata: CD-ROM %u: %x %s, \"%s\"\n", atapi_count - 1, c->io,
+                            sl ? "slave" : "master", c->model);
+                }
+            if (atapi_count)
+                continue;           /* nIEN stays: the kernel polls this channel too */
         }
         if (ata_count == first && inb(io_of(ch) + 7) != 0xFF)
             outb(ctl_of(ch), 0x00); /* not ours: interrupts on, as the BIOS left them */
@@ -512,4 +547,105 @@ void ata_flush(u32 dev)
     outb(d->io + 7, d->lba48 ? 0xEA : 0xE7);
     delay400(d->ctl);
     wait_idle(d->io);
+}
+
+/* ------------------------------------------------------------------ ATAPI
+ * SCSI commands in a PACKET (A0h), by programmed I/O and polling: the
+ * drive asks for the 12 command bytes, then hands over the data in
+ * pieces of the byte count it puts in the cylinder registers. REQUEST
+ * SENSE tells what went wrong. */
+
+static u32 packet(struct atapi_dev *c, const u8 *cmd, void *buf, u32 len)
+{
+    struct ata_dev d = { .io = c->io, .ctl = c->ctl, .slave = c->slave };
+    if (wait_idle(c->io) == 0xFF)
+        return 0x20000;
+    select(&d, 0);
+    if (wait_idle(c->io) == 0xFF)
+        return 0x20000;
+    u32 lim = len < 0xF800 ? (len ? len : 2) : 0xF800;
+    outb(c->io + 1, 0);             /* PIO */
+    outb(c->io + 4, (u8)lim);
+    outb(c->io + 5, (u8)(lim >> 8));
+    outb(c->io + 7, 0xA0);
+    delay400(c->ctl);
+    u8 s = wait_drq(c->io);
+    if (s == 0xFF || (s & ST_ERR) || !(s & ST_DRQ))
+        return (s & ST_ERR) ? ~0u : 0x20000;
+    outs16(c->io, cmd, 6);
+    delay400(c->ctl);
+    u32 done = 0;
+    for (;;) {
+        s = wait_idle(c->io);
+        if (s == 0xFF)
+            return 0x20000;
+        if (s & ST_ERR)
+            return ~0u;             /* the sense data say why */
+        if (!(s & ST_DRQ))
+            break;
+        u32 n = inb(c->io + 4) | (u32)inb(c->io + 5) << 8;
+        u8 *p = (u8 *)buf + done;
+        u32 take = n > len - done ? len - done : n;
+        ins16(c->io, p, take / 2);
+        for (u32 k = take / 2; k < (n + 1) / 2; k++)
+            inw(c->io);             /* more than asked for: dropped */
+        done += take;
+        delay400(c->ctl);
+    }
+    return 0;
+}
+
+static u32 command(struct atapi_dev *c, const u8 *cmd, void *buf, u32 len)
+{
+    u32 e = packet(c, cmd, buf, len);
+    if (e != ~0u)
+        return e;
+    u8 rs[12] = { 0x03, 0, 0, 0, 18 }, sense[18];
+    memset(sense, 0, sizeof sense);
+    if (packet(c, rs, sense, sizeof sense))
+        return 0x40000;             /* hardware error: no sense either */
+    e = (u32)(sense[2] & 15) << 16 | (u32)sense[12] << 8 | sense[13];
+    if ((e >> 16) == 6)
+        c->changed = 1;
+    return e ? e : 0x40000;
+}
+
+u32 atapi_ready(u32 i)
+{
+    if (i >= atapi_count)
+        return 0x20000;
+    struct atapi_dev *c = &atapi[i];
+    u8 tur[12] = { 0 };
+    u32 e = command(c, tur, NULL, 0);
+    if ((e >> 16) == 6)
+        e = command(c, tur, NULL, 0);   /* the disc changed: asked once more */
+    if (e) {
+        c->blocks = 0;
+        return e;
+    }
+    u8 rc[12] = { 0x25 }, cap[8];
+    if (!c->blocks && !command(c, rc, cap, sizeof cap))
+        c->blocks = ((u32)cap[0] << 24 | (u32)cap[1] << 16 | (u32)cap[2] << 8 | cap[3]) + 1;
+    return 0;
+}
+
+u32 atapi_read(u32 i, u32 lba, u32 n, void *buf)
+{
+    if (i >= atapi_count)
+        return 0x20000;
+    struct atapi_dev *c = &atapi[i];
+    u8 *p = buf;
+    while (n) {
+        u32 k = n > 31 ? 31 : n;    /* within the byte count limit's 0F800h */
+        u8 cmd[12] = { 0x28, 0, (u8)(lba >> 24), (u8)(lba >> 16), (u8)(lba >> 8), (u8)lba, 0, 0, (u8)k };
+        u32 e = command(c, cmd, p, k * 2048);
+        if ((e >> 16) == 6)
+            e = command(c, cmd, p, k * 2048);
+        if (e)
+            return e;
+        lba += k;
+        n -= k;
+        p += k * 2048;
+    }
+    return 0;
 }

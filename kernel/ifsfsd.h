@@ -1,0 +1,123 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * The DDK's file system driver interface (IFS spec): the I/O request,
+ * the function tables and the find data, for IFSMgr (ifsmgr.c) and the
+ * kernel's own FSDs (isofs.c). */
+#ifndef IFSFSD_H
+#define IFSFSD_H
+#include "types.h"
+
+#define PK __attribute__((packed))
+
+struct PK ioreq {
+    u32 length;
+    u8 flags, user;
+    u16 sfn;
+    u32 pid, ppath, aux1, data;
+    u16 options;
+    s16 error;
+    u32 rh, fh, pos, aux2, aux3, pev;
+    u32 fsd[16];
+};
+_Static_assert(sizeof(struct ioreq) == 0x74, "IOREQ");
+struct hndlfunc { u32 read, write, misc; };
+struct PK hndlmisc { u16 version; u8 revision, size; u32 fn[8]; };
+struct PK volfunc { u16 version; u8 revision, size; u32 fn[15]; };
+struct PK w32find {
+    u32 attr;
+    u32 ctime[2], atime[2], wtime[2];
+    u32 size_hi, size_lo, r0, r1;
+    u16 name[260], alt[14];
+};
+_Static_assert(sizeof(struct w32find) == 592, "WIN32_FIND_DATA (Unicode)");
+struct PK byhandle {
+    u32 attr, ctime[2], atime[2], wtime[2], serial, size_hi, size_lo, links, idx_hi, idx_lo;
+};
+struct event { u32 handle, flags, func, vm; };
+
+#define IFSMGRVERSION 0x22
+#define IFS_REVISION 0x10
+#define STATUS_PENDING (-1)
+#define ERROR_IFSVOL_EXISTS 284
+
+#define VFN_DELETE 0
+#define VFN_DIR 1
+#define VFN_FILEATTRIB 2
+#define VFN_FLUSH 3
+#define VFN_GETDISKINFO 4
+#define VFN_OPEN 5
+#define VFN_RENAME 6
+#define VFN_SEARCH 7
+#define VFN_FINDOPEN 13
+#define HM_SEEK 0
+#define HM_CLOSE 1
+#define HM_COMMIT 2
+#define HM_FILETIMES 4
+#define HM_ENUMHANDLE 7
+
+#define IFSFN_READ 0
+#define IFSFN_WRITE 1
+#define IFSFN_FINDNEXT 2
+#define IFSFN_SEEK 10
+#define IFSFN_CLOSE 11
+#define IFSFN_COMMIT 12
+#define IFSFN_FILETIMES 14
+#define IFSFN_ENUMHANDLE 17
+#define IFSFN_FINDCLOSE 18
+#define IFSFN_DELETE 31
+#define IFSFN_DIR 32
+#define IFSFN_FILEATTRIB 33
+#define IFSFN_FLUSH 34
+#define IFSFN_GETDISKINFO 35
+#define IFSFN_OPEN 36
+#define IFSFN_RENAME 37
+#define IFSFN_FINDOPEN 44
+#define IFSFH_RES_LOCAL 0x10
+#define BCS_WANSI 0
+#define BCS_OEM 1
+#define BCS_UNI 2
+#define MAP_FLAG_LOSS 1
+#define MAP_FLAG_TRUNCATE 2
+#define UFLG_META 1
+#define UFLG_NT 2
+#define UFLG_NT_DOS 4
+
+#define IR_FSD_MOUNT 0
+#define FILE_FLAG_WILDCARDS 0x80000000u
+#define FILE_FLAG_HAS_STAR 0x40000000u
+#define FILE_FLAG_LONG_PATH 0x20000000u
+#define FILE_FLAG_KEEP_CASE 0x10000000u
+#define FILE_FLAG_HAS_DOT 0x08000000u
+#define FILE_FLAG_IS_LFN 0x04000000u
+#define CLOSE_FINAL 2
+#define FILE_BEGIN 0
+#define FILE_END 2
+#define ENUMH_GETFILEINFO 0
+#define GET_ATTRIBUTES 0
+#define SET_ATTRIBUTES 1
+#define SET_MODIFY_DATETIME 1
+
+#define IFS_VERSION 0x030A
+#ifndef E_FNF
+#define E_FNF 2
+#endif
+#ifndef E_PNF
+#define E_PNF 3
+#endif
+#ifndef E_ACC
+#define E_ACC 5
+#endif
+#ifndef E_NOMEM
+#define E_NOMEM 8
+#endif
+#ifndef E_NOMORE
+#define E_NOMORE 18
+#endif
+#ifndef E_NOTREADY
+#define E_NOTREADY 0x15
+#endif
+
+/* for the kernel's own FSDs (ifsmgr.c) */
+u32 ifs_add_fsd(u32 mount_fn, u32 prio);          /* a mount entry point; ~0 if no room */
+u64 ifs_dos_to_ft(u32 datetime);                   /* date << 16 | time -> FILETIME */
+u32 ifs_meta_match(const u16 *pat, const u16 *name, u32 sem);
+#endif

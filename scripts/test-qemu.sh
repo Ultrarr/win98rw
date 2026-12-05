@@ -467,7 +467,8 @@ fi
 # A file system driver through IFSMgr (ifs.img): IFSTEST.VXD mounts the
 # partition of type 7Fh on the second IDE disk (ifs-disk.img), checks
 # ring-0 file calls there and on C: (hd.img) and VCACHE; IFSDOS and IFSW32
-# read its files from DOS and Win32
+# read its files from DOS and Win32. The CD-ROM drive holds cd.iso: the
+# kernel's ATAPI driver and ISO 9660 serve it to CDDOS and CDW32
 want system && for p in "486 20" "pentium3 64"; do
     set -- $p
     cpu=$1 ram=$2 name="ifs-${1}-${2}m" log="$logs/ifs-${1}-${2}m.log"
@@ -479,16 +480,18 @@ want system && for p in "486 20" "pentium3 64"; do
         -drive "file=$b/ifs.img,format=raw,if=floppy,snapshot=on" \
         -drive "file=$b/hd.img,format=raw,if=none,id=c,snapshot=on" -device ide-hd,drive=c,bus=ide.0,unit=0 \
         -drive "file=$b/ifs-disk.img,format=raw,if=none,id=d,snapshot=on" -device ide-hd,drive=d,bus=ide.0,unit=1 \
+        -drive "file=$b/cd.iso,format=raw,if=none,id=cd,media=cdrom,readonly=on" -device ide-cd,drive=cd,bus=ide.1,unit=0 \
         -boot a 2>/dev/null
     rc=$?
     ok=1
     for want in 'is the partition of type 7f' 'IFSTEST: mounted on drive' 'ifs: [D-H]: mounted by the FSD' \
-        'vcache: FSD 1 registered' 'IFSTEST: PASS' 'IFSDOS: PASS' 'IFSW32: PASS' 'ALL TESTS DONE'; do
+        'vcache: FSD 1 registered' 'IFSTEST: PASS' 'IFSDOS: PASS' 'IFSW32: PASS' \
+        'is CD-ROM drive 0' 'isofs: [D-H]: ISO 9660 + Joliet' 'CDDOS: PASS' 'CDW32: PASS' 'ALL TESTS DONE'; do
         grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }
     done
     if [[ $rc -eq 1 && $ok -eq 1 ]]; then
         echo "PASS $name"; summary+="$name 1/1  "
-        grep -E '^(ifs|IFSTEST|IFSDOS|IFSW32): ' "$log" | sed 's/^/    /'
+        grep -E '^(ifs|isofs|IFSTEST|IFSDOS|IFSW32|CDDOS|CDW32): ' "$log" | sed 's/^/    /'
     else
         echo "FAIL $name (qemu exit $rc)"; fail=1; summary+="$name 0/1  "
         sed 's/^/    /' "$log"

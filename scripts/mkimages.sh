@@ -7,7 +7,7 @@
 #                         real hardware boots build/system.img, scripts/mksystem.sh)
 #   build/sound.img       (2.88 MB) W98RW /T, SNDTEST, DSTEST, RECTEST and DMTEST only,
 #                         for QEMU with other sound chips (WSS, AC'97)
-#   build/rec.img         (1.44 MB) W98RW /T and RECTEST /R: recording from
+#   build/rec.img         (2.88 MB) W98RW /T and RECTEST /R: recording from
 #                         QEMU's AC'97 input
 #   build/input.img       (2.88 MB) W98RW, then DITEST showing the keyboard,
 #                         the mouse and the joystick live, and the control
@@ -320,13 +320,26 @@ mcopy -o -i "$hd@@32256" "$b/MSVFW32.DLL" "$b/AVIFIL32.DLL" "$b/MSACM32.DLL" "$b
 
 mdir -i "$b/interactive.img" ::/
 
+# build/cd.iso: the disc in the CD-ROM drive of the same run, read by the
+# kernel's ATAPI driver and ISO 9660 file system (kernel/isofs.c) from DOS
+# (CDDOS) and Win32 (CDW32): Joliet names, a Cyrillic directory, a file of
+# 49 blocks whose byte i is (i * 7 + 3) & 255.
+mkdir -p "$tmp/cd"
+printf 'Hello from the CD.\r\n' > "$tmp/cd/text"
+printf 'A long name on a CD.\r\n' > "$tmp/cd/long"
+printf 'Inside DIR: 0123456789\r\n' > "$tmp/cd/inner"
+python3 -c 'import sys; open(sys.argv[1], "wb").write(bytes((i * 7 + 3) & 255 for i in range(100000)))' "$tmp/cd/big"
+python3 scripts/mkiso.py "$b/cd.iso" W98RW_CD "CDTEST.TXT=$tmp/cd/text" "Long File Name.txt=$tmp/cd/long" \
+    "Папка/" "Папка/Inner File.txt=$tmp/cd/inner" "BIG.BIN=$tmp/cd/big"
+
 # build/ifs.img + build/ifs-disk.img: a file system driver through IFSMgr
 # (kernel/ifsmgr.c). IFSTEST.VXD mounts a partition of type 7Fh of the
 # second IDE disk, in its own small format (tests/ifstest.c): IFSTEST
 # checks ring 0 and VCACHE, IFSW32 the files from Win32, IFSDOS from DOS.
 # The run attaches hd.img as C: beside it.
-only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/IFSTEST.VXD" "$b/IFSW32.EXE" "$b/IFSDOS.COM" "$b/MSVCRT.DLL")
-mk "$b/ifs.img" '@ECHO OFF' 'W98RW /T IFSTEST.VXD' 'IFSDOS /T' 'W32RUN IFSW32 /T' 'DONE'
+only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/IFSTEST.VXD" "$b/IFSW32.EXE" "$b/IFSDOS.COM" "$b/MSVCRT.DLL"
+      "$b/CDDOS.COM" "$b/CDW32.EXE")
+mk "$b/ifs.img" '@ECHO OFF' 'W98RW /T IFSTEST.VXD' 'IFSDOS /T' 'W32RUN IFSW32 /T' 'CDDOS /T' 'W32RUN CDW32 /T' 'DONE'
 mcopy -o -i "$b/ifs.img" "$b/DONE.COM" ::/
 only=()
 python3 - "$b/ifs-disk.img" <<'PY'
