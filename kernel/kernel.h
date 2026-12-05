@@ -401,6 +401,9 @@ u8 vpicd_mask_write(u32 n, u8 v);           /* VM writes it; returns what goes t
 void vpicd_vm_created(struct vm *v, const struct vm *parent);
 void vpicd_kernel_line(u32 irq, int on);    /* kdrv.c takes or gives back an IRQ */
 int vpicd_line_busy(u32 irq);               /* a VxD or a VM owns it */
+int ata_irq(u32 irq, int in_vm);            /* IRQ 14/15 of the kernel's disks (ata.c) */
+extern u16 ata_lines;                       /* the IRQs ata.c took */
+extern volatile u8 ata_waiting;             /* a disk request waits with interrupts on */
 
 /* kdrv.c: services for ring-3 drivers (vendor API 400h-40Fh) */
 int kdrv_irq(u32 irq);                      /* 1 if a driver took the IRQ */

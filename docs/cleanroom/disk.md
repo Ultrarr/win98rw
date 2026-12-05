@@ -51,10 +51,38 @@ everything that is not a disk: program loading, PSPs, handles, devices.
   driver programs that channel's registers itself and two drivers must
   not take turns on one channel. A channel with CD-ROM drives only is
   the kernel's: [isofs.md](isofs.md) describes its ATAPI driver.
-- Our choice: interrupts of the drive stay off (nIEN, bit 1 of the
-  control register) and the kernel polls the status; a request runs from
-  start to end inside one kernel entry (the kernel runs with interrupts
-  off). No device is ever reset, which would undo the BIOS's geometry.
+- Interrupts: the drive raises INTRQ (IRQ 14 for the primary channel,
+  15 for the secondary, the legacy assignment of compatibility mode) when
+  it wants the host: in a PIO read when a block of data is ready (DRQ), in
+  a PIO write after each block it took (the first block is sent without
+  an interrupt, once DRQ is set) and after the last, at the end of a DMA
+  command or a non-data command (FLUSH CACHE), and for an ATAPI packet
+  command at each data piece and at the end (status phase: BSY and DRQ
+  clear). Reading the status register acknowledges the interrupt;
+  reading the alternate status (3F6h/376h) does not. Bit 1 of the device
+  control register (nIEN) keeps INTRQ off.
+- Our choice: requests are moved on by the interrupt. Once the kernel
+  knows which disks are its own, it takes IRQ 14/15 of the channels it
+  drives as its own lines (VMs see them masked), unless a VxD or a VM
+  already owns one. One request goes at a time, on either channel. The
+  kernel waits for its end with interrupts on: about 2 ms spinning, then
+  HLT. The timer, keyboard, mouse and sound interrupts are served
+  meanwhile; VxD events and time-outs, IOS timers and WDM timers wait for
+  the next timer tick outside the disk wait, since they may start disk
+  requests themselves. A request polls instead, with nIEN set, where the
+  disk's interrupt cannot come: during boot, and when the 8259 has an
+  interrupt of the same or a higher priority in service (inside the timer
+  interrupt, say; the in-service register, OCW3 0Bh, tells). A request
+  whose status says done but whose interrupt has not come for 20 ms is
+  moved on by hand; after three such lost interrupts the channel is
+  polled for good (a line is logged). A drive that stays busy for 10 s
+  has failed the request. No switch turns interrupts off.
+- Our choice: when the Windows 98 port driver (`ESDI_506.PDR`, through
+  IOS) takes a channel with an ATAPI device, the kernel gives that
+  channel's IRQ back and turns its interrupt on (nIEN clear), as the BIOS
+  left it; a channel left to the BIOS also gets nIEN clear.
+- Interrupts the disks raise do not wake threads that wait for input
+  (keyboard, mouse, sound), as other IRQs do.
 - Reads READ SECTORS (20h) / READ SECTORS EXT (24h), writes WRITE
   SECTORS (30h) / EXT (34h), up to 256 (65536 with LBA48) sectors per
   command; status BSY, DRDY, DF, DRQ, ERR; the data register is read or
@@ -77,8 +105,9 @@ everything that is not a disk: program loading, PSPs, handles, devices.
   programmed the controller's timings) and the physical address of the
   region table (+4). A region is a dword physical address (even), a word
   byte count and a word whose bit 15 ends the table; it never crosses a
-  64 KiB boundary. With interrupts off, the end is polled: bus master
-  active clear and BSY clear, or an error.
+  64 KiB boundary. The interrupt bit of the bus master status tells that
+  the drive's interrupt is the end of the transfer; a polled DMA command
+  ends when bus master active and BSY are clear, or on an error.
 - Our choice, to stay safe on old controllers and on CompactFlash cards
   in IDE adapters: a drive uses DMA only when it is an LBA drive,
   IDENTIFY says it has DMA (word 49 bit 8) and has a DMA mode selected
@@ -97,8 +126,8 @@ everything that is not a disk: program loading, PSPs, handles, devices.
   LBA mod sectors per track + 1, head = (LBA / spt) mod heads, cylinder =
   LBA / spt / heads, with the geometry in use; our choice: a CHS request
   never crosses a track, as some old drives cannot.
-- Our choice: the PIT is read between blocks (every 64 status polls
-  during DMA), so the system clock keeps going while interrupts wait.
+- Our choice: the PIT is read during polled requests (every 64 status
+  polls), so the system clock keeps going while interrupts wait.
 
 ### Which BIOS disk is which
 
@@ -121,9 +150,17 @@ its channel stays with the BIOS.
   order).
 - Writes stay in memory (as VCACHE's lazy writes in Windows 98). They go
   to the disk sorted by disk and sector and merged into runs:
-  - about a second after the first change, a part at each timer tick
-    (our choice: at most 64 sectors or 2 ms of writing per tick, so that
-    the clock and sound do not wait);
+  - about a second after the first change, in the background: a run of
+    up to 128 sectors is copied out of the cache (its sectors are clean
+    from then on), handed to the disk, and the kernel goes back to the
+    programs; the interrupt that ends the run starts the next one (when
+    it interrupted a program, not the kernel; else the next timer tick
+    does), and once nothing is left a FLUSH CACHE. Every other request
+    waits for the run that goes, so writes and reads reach the disk in
+    the order they were made. Where the disk cannot do this (a USB disk,
+    a polled channel) the timer writes a part at each tick (our choice:
+    at most 64 sectors or 2 ms of writing per tick, so that the clock and
+    sound do not wait);
   - when a program asks (commit, INT 21h AH=0Dh, FlushFileBuffers);
   - as a program writes, once half of the cache waits to be written (our
     choice: the writer then writes about as much as it wrote);

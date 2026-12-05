@@ -150,7 +150,7 @@ static void phys_eoi(u32 irq)
 int vpicd_hw_int(u32 irq, int in_vm)
 {
     struct virq *q = &virqs[irq];
-    if ((klines >> irq & 1) && kdrv_irq(irq)) {
+    if ((klines >> irq & 1) && (ata_irq(irq, in_vm) || kdrv_irq(irq))) {
         phys_eoi(irq);
         return 1;
     }

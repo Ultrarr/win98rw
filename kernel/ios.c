@@ -1799,11 +1799,14 @@ static void boot_drivers(void)
     for (u32 ch = 0; ch < 2; ch++)
         if (ata_atapi >> ch & 1) {
             u32 dn = configmg_ide_node(ch);
+            if (dn)
+                ata_irq_give(ch);   /* its IRQ goes to the port driver (VPICD) */
             if (dn && load("SYSTEM\\IOSUBSYS\\", "ESDI_506.PDR", dn))
                 for (u32 i = 0; i < atapi_count; i++)
                     if (atapi[i].io == (ch ? 0x170 : 0x1F0))
                         atapi[i].taken = 1;     /* Windows 98's port driver has the channel */
         }
+    ata_irq_start();                /* a channel no port driver took is the kernel's again */
     static char names[24][13];
     char pat[96];
     u32 n = 0;

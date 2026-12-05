@@ -236,16 +236,18 @@ static void flush_all(void)
     bc_flush(-1);
 }
 
-/* IRQ 0: a second after the first change the cache goes out, a little
- * at each tick (about 2 ms of writing), so that the clock, the sound and
- * the programs do not wait for the whole of it */
+/* IRQ 0: a second after the first change the cache goes out: in the
+ * background where the disk works by interrupt (bc_pump), else a little at
+ * each tick (about 2 ms of writing), so that the clock, the sound and the
+ * programs do not wait for the whole of it */
 void kfs_timer(void)
 {
     if (!kfs_on)
         return;
     if (bc_dirty_age() >= 1000) {
         sync_all();
-        bc_drain(RUN_TICK, 2);
+        if (!bc_pump())             /* in the background, by the disk's interrupt */
+            bc_drain(RUN_TICK, 2);
     } else if (!bc_dirty_count()) {
         bc_idle();
         for (u32 i = 0; i < MAX_NODES; i++)
@@ -2863,6 +2865,7 @@ void kfs_init(void)
                     ata[j].sectors = 0;
         }
     }
+    ata_irq_start();                /* the channels left to us: by interrupt from here on */
     for (u32 i = 0; i < ata_count; i++)
         if (ata[i].sectors)
             scan_partitions(i);

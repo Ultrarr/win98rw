@@ -23,6 +23,13 @@ extern u32 ata_atapi;                /* bit n: channel n has an ATAPI device */
 void ata_init(void);
 int ata_rw(u32 dev, u64 lba, u32 n, void *buf, int write);
 void ata_flush(u32 dev);
+int ata_write_async(u32 dev, u64 lba, u32 n, const void *buf);  /* 0 started, 1 not: write it yourself */
+int ata_flush_async(u32 dev);       /* 0 started, 1 not */
+int ata_idle(void);                 /* no request goes */
+void ata_quiesce(void);             /* the background request (if one goes) ends first */
+void ata_irq_start(void);           /* IRQ 14/15 become the kernel's (kfs_init) */
+void ata_irq_give(u32 ch);          /* Windows 98's port driver takes channel ch (ios.c) */
+extern u32 ata_irqs, ata_lost, ata_bg;
 
 /* ATAPI CD-ROM drives (ata.c): those on a channel without disks */
 #define ATAPI_MAX 2
@@ -77,6 +84,9 @@ void bc_forget(u32 dev, u32 lba, u32 n);           /* drop clean copies (after a
 void bc_drop(u32 dev);                             /* every sector of a disk that went, written or not */
 u32 bc_dirty_count(void);
 u32 bc_dirty_age(void);                            /* ms since the oldest unwritten change */
+int bc_pump(void);                                 /* kfs_timer: background write-back; 0 if it cannot */
+void bc_write_next(void);                          /* ata.c: a background request ended (a VM was interrupted) */
+void bc_write_done(int result, u32 dev);           /* ata.c: the end of a background write */
 extern u32 bc_hits, bc_misses, bc_kb;
 
 /* fat.c */

@@ -5,15 +5,15 @@
  *
  * The two legacy channels (1F0h/3F6h and 170h/376h), master and slave.
  * A device is found by IDENTIFY DEVICE; ATAPI devices (CD-ROM drives)
- * answer with their signature and are left alone, and so is their whole
- * channel: a DOS CD-ROM driver programs that channel itself, and two
- * drivers must not take turns on one channel's registers. The drive's
- * interrupt stays off (nIEN): the kernel polls, a request runs from start
- * to end inside one kernel entry, so nothing else touches the channel in
- * between. LBA28, LBA48 for disks beyond 128 GiB, CHS with the drive's
- * current geometry for disks without LBA (the BIOS has set it with
- * INITIALIZE DEVICE PARAMETERS; we never reset a drive, which would undo
- * that). */
+ * answer with their signature. A channel with a disk and an ATAPI device
+ * is left alone: a DOS CD-ROM driver programs that channel itself, and
+ * two drivers must not take turns on one channel's registers. A request
+ * is moved on by the drive's interrupt (IRQ 14/15, the kernel's own line):
+ * the kernel waits for it with interrupts on, and writes the cache back
+ * in the background ("requests" below). LBA28, LBA48 for disks beyond
+ * 128 GiB, CHS with the drive's current geometry for disks without LBA
+ * (the BIOS has set it with INITIALIZE DEVICE PARAMETERS; we never reset
+ * a drive, which would undo that). */
 #include "kernel.h"
 #include "kfs.h"
 #include "vmmint.h"
@@ -96,7 +96,7 @@ static int identify(u32 ch, u32 sl, u16 *id)
     u16 io = io_of(ch), ctl = ctl_of(ch);
     if (inb(io + 7) == 0xFF)
         return 0;                   /* nothing drives the bus */
-    outb(ctl, 0x02);                /* nIEN: we poll */
+    outb(ctl, 0x02);                /* nIEN: polled until ata_irq_start */
     outb(io + 6, (u8)(0xA0 | (sl ? 0x10 : 0)));
     delay400(ctl);
     if (wait_idle(io) == 0xFF)
@@ -124,7 +124,6 @@ static int identify(u32 ch, u32 sl, u16 *id)
     return 1;
 }
 
-static int pio_rw(struct ata_dev *d, u64 lba, u32 n, u8 *p, int write);
 static u32 *prd;                    /* bus master DMA: the region table, a page of its own */
 static u32 prd_phys;
 
@@ -218,7 +217,7 @@ static void dma_init(void)
         }
         u32 n = d->sectors < 8 ? (u32)d->sectors : 8;
         memset(b, 0x5A, sizeof b);
-        if (pio_rw(d, 0, n, a, 0))
+        if (ata_rw(i, 0, n, a, 0))  /* d->dma is 0 here: by PIO */
             continue;
         d->dma = 1;
         if (ata_rw(i, 0, n, b, 0) || !d->dma || !same(a, b, n * 512)) {
@@ -314,7 +313,7 @@ void ata_init(void)
                             sl ? "slave" : "master", c->model);
                 }
             if (atapi_count)
-                continue;           /* nIEN stays: the kernel polls this channel too */
+                continue;           /* nIEN stays until ata_irq_start */
         }
         if (ata_count == first && inb(io_of(ch) + 7) != 0xFF)
             outb(ctl_of(ch), 0x00); /* not ours: interrupts on, as the BIOS left them */
@@ -420,91 +419,410 @@ static int prd_fill(u8 *buf, u32 bytes, int write)
     return 1;
 }
 
-/* one DMA command of n (1..256) sectors; 0, or -1 with the drive left idle
- * (the caller then turns DMA off and goes by PIO) */
-static int dma_cmd(struct ata_dev *d, u64 lba, u32 n, int write)
+/* ------------------------------------------------------------ requests
+ * One request at a time, on either channel: a run of sectors (one or more
+ * commands), a FLUSH CACHE, or an ATAPI packet. A request is a small
+ * state machine moved on by the drive's interrupt (step): each interrupt
+ * of a PIO read brings a block of d->mult sectors (or one), each one of a
+ * PIO write takes the next block, one ends a DMA command or a FLUSH
+ * CACHE, and an ATAPI drive raises one per data piece and one at the end.
+ *
+ * By interrupt (the default once kfs has the disks: ata_irq_start) the
+ * kernel waits with interrupts on and the CPU halted (wait_req): the timer,
+ * the keyboard, sound and mouse interrupts are served at once instead of
+ * after the transfer, and nothing spins on the status register. A write of
+ * the cache to the disk goes in the background (ata_write_async): the
+ * kernel returns to the programs while the drive works, and the next run
+ * is started from the interrupt that ends one.
+ *
+ * By polling, as before: during boot, from code that runs before the
+ * PIC lets the disk's IRQ through (inside the timer interrupt, say: the
+ * PIC delivers nothing of lower priority until its end), and on a channel
+ * whose interrupt does not come (three lost ones turn it to polling for
+ * good). A polled request keeps the drive's interrupt off (nIEN) so that
+ * no stale interrupt is left behind it. */
+
+#define PH_IDLE 0
+#define PH_PIO_IN 1                 /* a block to read is coming */
+#define PH_PIO_OUT 2                /* the drive takes a written block */
+#define PH_DMA 3
+#define PH_NODATA 4                 /* FLUSH CACHE */
+#define PH_PACKET 5                 /* ATAPI: a data piece or the end */
+
+#define WAIT_MS 10000               /* our choice: a drive silent this long has failed */
+#define LOST_MS 20                  /* done by its status but no interrupt this long: lost */
+#define SPIN_MS 2                   /* our choice: a wait this short spins (interrupts on), then HLT */
+
+static struct chan {
+    u8 irq;                         /* 14, 15 */
+    u8 on;                          /* the IRQ is the kernel's: requests may wait for it */
+    u8 nien;                        /* as last written to the control register */
+    u8 lost;                        /* interrupts that did not come */
+    u32 irqs;                       /* the interrupts that moved a request on */
+} chans[2] = { { .irq = 14, .nien = 2 }, { .irq = 15, .nien = 2 } };
+
+static struct req {
+    volatile u8 phase;              /* PH_*: what the next interrupt means */
+    volatile s8 result;             /* 1 going, 0 done, -1 error, -2 no answer */
+    u8 ch, write, by_irq, async;
+    u8 reported;                    /* an asynchronous request's end was handed to the cache */
+    struct ata_dev *d;
+    u64 lba;                        /* the current command: n sectors at lba */
+    u32 n, i, blk;                  /* i of them moved; blk sectors per block */
+    u32 rest;                       /* sectors after the current command */
+    u8 *p;                          /* the current command's data */
+    u32 since, ready_at;            /* vtd_ms: start or last interrupt; when the status said done */
+    struct atapi_dev *c;
+    u32 len, done;                  /* ATAPI: bytes wanted, bytes moved */
+} rq;
+
+u32 ata_irqs, ata_lost, ata_bg;     /* statistics: interrupts, lost ones, background writes */
+u16 ata_lines;                      /* the IRQs the kernel took for its channels */
+volatile u8 ata_waiting;            /* a request waits with interrupts on (vm_irq_kernel) */
+
+static u32 ch_of(u16 io) { return io == 0x170; }
+
+static void nien(u32 ch, int irq)
 {
-    u16 bm = d->bm;
-    u8 dir = write ? 0x00 : 0x08;
-    outb(bm, dir);                  /* stopped */
-    outb((u16)(bm + 2), (u8)((inb((u16)(bm + 2)) & 0x60) | 0x06));  /* error and interrupt cleared */
-    outl((u16)(bm + 4), prd_phys);
-    if (issue(d, lba, n & (d->lba48 ? 0xFFFF : 0xFF), write ? 0xCA : 0xC8, write ? 0x35 : 0x25))
-        return -1;
-    outb(bm, (u8)(dir | 1));
-    u8 bs = 0, s = 0;
-    u32 i;
-    for (i = 0; i < SPIN; i++) {
-        if (!(i & 63))
-            vtd_ms();               /* interrupts are off: the clock is read here instead */
-        bs = inb((u16)(bm + 2));
-        s = inb(d->ctl);            /* the alternate status */
-        if (bs & 0x02)
-            break;
-        if (!(s & ST_BSY) && (!(bs & 0x01) || (s & (ST_ERR | ST_DF))))
-            break;
+    u8 v = irq ? 0x00 : 0x02;
+    if (chans[ch].nien != v) {
+        outb(ctl_of(ch), v);
+        chans[ch].nien = v;
     }
-    outb(bm, dir);
-    outb((u16)(bm + 2), (u8)((bs & 0x60) | 0x06));
-    s = inb(d->io + 7);             /* the status read acknowledges the drive */
-    if (i == SPIN || (bs & 0x03) || (s & (ST_BSY | ST_ERR | ST_DF | ST_DRQ))) {
-        kprintf("ata: DMA %s error at sector %u: status %x, bus master %x, error %x: PIO from now on\n",
-                write ? "write" : "read", (u32)lba, s, bs, inb(d->io + 1));
-        if (s & ST_BSY)
-            wait_idle(d->io);
-        return -1;
-    }
-    return 0;
 }
 
-/* ------------------------------------------------------------ requests */
-
-/* n sectors by PIO, in blocks of d->mult sectors per DRQ when the BIOS set
- * READ/WRITE MULTIPLE up (fewer waits for the drive) */
-static int pio_rw(struct ata_dev *d, u64 lba, u32 n, u8 *p, int write)
+/* the PIC delivers IRQ irq now: not masked, and nothing of higher or the
+ * same priority in service (the 8259 fully nested mode; an IRQ of the
+ * slave is in service at the master as IRQ 2) */
+static int pic_open(u32 irq)
 {
-    while (n) {
-        u32 k = n > 256 ? 256 : n;
-        if (!d->lba) {
-            u32 left = d->spt - (u32)lba % d->spt;
-            if (k > left)
-                k = left;
+    outb(0x20, 0x0B);
+    u8 isr0 = inb(0x20);
+    outb(0x20, 0x0A);
+    if ((inb(0x21) & 4) || (isr0 & 7))
+        return 0;
+    if (irq < 8)
+        return !(isr0 & ((2u << irq) - 1));
+    outb(0xA0, 0x0B);
+    u8 isr1 = inb(0xA0);
+    outb(0xA0, 0x0A);
+    return !(inb(0xA1) >> (irq - 8) & 1) && !(isr1 & ((2u << (irq - 8)) - 1));
+}
+
+static void finish(s8 result)
+{
+    rq.phase = PH_IDLE;
+    rq.result = result;
+}
+
+static int start_cmd(void);
+
+/* The drive raised its interrupt (or the poll says it would have): the
+ * request moves on. 0 if the status says it is not for us yet. */
+static int step(void)
+{
+    u32 ch = rq.ch;
+    u16 io = io_of(ch);
+    struct ata_dev *d = rq.d;
+    u8 s, bs = 0;
+    switch (rq.phase) {
+    case PH_PIO_IN: {
+        s = inb(io + 7);            /* the status read acknowledges the drive */
+        if (s & ST_BSY)
+            return 0;
+        if (s & (ST_ERR | ST_DF))
+            goto pio_err;
+        if (!(s & ST_DRQ))
+            return 0;
+        u32 m = rq.n - rq.i < rq.blk ? rq.n - rq.i : rq.blk;
+        ins16(io, rq.p, 256 * m);
+        rq.p += 512 * m;
+        rq.i += m;
+        if (rq.i < rq.n)
+            return 1;
+        break;
+    }
+    case PH_PIO_OUT: {
+        s = inb(io + 7);
+        if (s & ST_BSY)
+            return 0;
+        if (s & (ST_ERR | ST_DF))
+            goto pio_err;
+        if (rq.i < rq.n) {
+            if (!(s & ST_DRQ))
+                return 0;
+            u32 m = rq.n - rq.i < rq.blk ? rq.n - rq.i : rq.blk;
+            outs16(io, rq.p, 256 * m);
+            rq.p += 512 * m;
+            rq.i += m;
+            return 1;
         }
-        u32 blk = d->mult > 1 ? d->mult : 1;
-        u8 c28 = blk > 1 ? (write ? 0xC5 : 0xC4) : (write ? 0x30 : 0x20);
-        u8 c48 = blk > 1 ? (write ? 0x39 : 0x29) : (write ? 0x34 : 0x24);
-        if (issue(d, lba, k & (d->lba48 ? 0xFFFF : 0xFF), c28, c48)) {
+        break;                      /* the interrupt after the last block: written */
+    }
+    case PH_DMA:
+        bs = inb((u16)(d->bm + 2));
+        if (rq.by_irq && !(bs & 0x06))
+            return 0;               /* not the controller's interrupt */
+        outb(d->bm, rq.write ? 0x00 : 0x08);    /* stopped */
+        outb((u16)(d->bm + 2), (u8)((bs & 0x60) | 0x06));
+        s = inb(io + 7);
+        if ((bs & 0x03) || (s & (ST_BSY | ST_ERR | ST_DF | ST_DRQ))) {
+            kprintf("ata: DMA %s error at sector %u: status %x, bus master %x, error %x: PIO from now on\n",
+                    rq.write ? "write" : "read", (u32)rq.lba, s, bs, inb(io + 1));
+            if (s & ST_BSY)
+                wait_idle(io);
+            d->dma = 0;
             d->errors++;
-            return -1;
+            rq.rest += rq.n;        /* the same command again, by PIO */
+            if (start_cmd())
+                finish(-1);
+            return 1;
         }
-        for (u32 i = 0; i < k; i += blk) {
-            u32 m = k - i < blk ? k - i : blk;
-            vtd_ms();               /* interrupts are off: the clock is read here instead */
-            delay400(d->ctl);
-            u8 s = wait_drq(d->io);
-            if (s == 0xFF || (s & (ST_ERR | ST_DF)) || !(s & ST_DRQ)) {
-                kprintf("ata: %s error at sector %u: status %x error %x\n", write ? "write" : "read",
-                        (u32)lba + i, s, inb(d->io + 1));
-                d->errors++;
-                return -1;
+        rq.p += 512 * rq.n;
+        break;
+    case PH_NODATA:
+        s = inb(io + 7);
+        if (s & ST_BSY)
+            return 0;
+        finish(0);                  /* an error is fine: the drive has no such command */
+        return 1;
+    case PH_PACKET: {
+        s = inb(io + 7);
+        if (s & ST_BSY)
+            return 0;
+        if (s & ST_ERR) {
+            finish(-1);             /* the sense data say why */
+            return 1;
+        }
+        if (!(s & ST_DRQ)) {
+            finish(0);
+            return 1;
+        }
+        u32 n = inb(io + 4) | (u32)inb(io + 5) << 8;
+        u8 *p = rq.p + rq.done;
+        u32 take = n > rq.len - rq.done ? rq.len - rq.done : n;
+        ins16(io, p, take / 2);
+        for (u32 k = take / 2; k < (n + 1) / 2; k++)
+            inw(io);                /* more than asked for: dropped */
+        rq.done += take;
+        return 1;
+    }
+    default:
+        inb(io + 7);
+        return 0;
+    }
+    /* the command is done */
+    d->ops++;
+    rq.lba += rq.n;
+    if (rq.rest) {
+        if (start_cmd())
+            finish(-1);
+    } else {
+        finish(0);
+    }
+    return 1;
+pio_err:
+    kprintf("ata: %s error at sector %u: status %x error %x\n", rq.write ? "write" : "read",
+            (u32)rq.lba + rq.i, s, inb(io + 1));
+    d->errors++;
+    finish(-1);
+    return 1;
+}
+
+/* The next command of a run: up to 256 sectors (a track for CHS), by DMA
+ * when the drive has it and the buffer allows, else by PIO in blocks. */
+static int start_cmd(void)
+{
+    struct ata_dev *d = rq.d;
+    u32 k = rq.rest > 256 ? 256 : rq.rest;
+    if (!d->lba) {
+        u32 left = d->spt - (u32)rq.lba % d->spt;
+        if (k > left)
+            k = left;
+    }
+    rq.rest -= k;
+    rq.n = k;
+    rq.i = 0;
+    nien(rq.ch, rq.by_irq);
+    if (d->dma && prd_fill(rq.p, k * 512, rq.write)) {
+        u16 bm = d->bm;
+        u8 dir = rq.write ? 0x00 : 0x08;
+        outb(bm, dir);              /* stopped */
+        outb((u16)(bm + 2), (u8)((inb((u16)(bm + 2)) & 0x60) | 0x06));  /* error and interrupt cleared */
+        outl((u16)(bm + 4), prd_phys);
+        rq.phase = PH_DMA;
+        if (issue(d, rq.lba, k & (d->lba48 ? 0xFFFF : 0xFF), rq.write ? 0xCA : 0xC8, rq.write ? 0x35 : 0x25))
+            goto fail;
+        outb(bm, (u8)(dir | 1));
+        return 0;
+    }
+    rq.blk = d->mult > 1 ? d->mult : 1;
+    u8 c28 = rq.blk > 1 ? (rq.write ? 0xC5 : 0xC4) : (rq.write ? 0x30 : 0x20);
+    u8 c48 = rq.blk > 1 ? (rq.write ? 0x39 : 0x29) : (rq.write ? 0x34 : 0x24);
+    rq.phase = rq.write ? PH_PIO_OUT : PH_PIO_IN;
+    if (issue(d, rq.lba, k & (d->lba48 ? 0xFFFF : 0xFF), c28, c48))
+        goto fail;
+    if (rq.write) {
+        /* the first block goes without an interrupt, once the drive asks */
+        delay400(d->ctl);
+        u8 s = wait_drq(d->io);
+        if (s == 0xFF || (s & (ST_ERR | ST_DF)) || !(s & ST_DRQ)) {
+            kprintf("ata: write error at sector %u: status %x error %x\n", (u32)rq.lba, s, inb(d->io + 1));
+            goto fail;
+        }
+        u32 m = k < rq.blk ? k : rq.blk;
+        outs16(d->io, rq.p, 256 * m);
+        rq.p += 512 * m;
+        rq.i = m;
+    }
+    return 0;
+fail:
+    d->errors++;
+    rq.phase = PH_IDLE;
+    return -1;
+}
+
+/* the status says the drive is where its interrupt would come (polling,
+ * and the check for a lost interrupt) */
+static int would_interrupt(void)
+{
+    u16 io = io_of(rq.ch), ctl = ctl_of(rq.ch);
+    u8 s = inb(ctl);                /* the alternate status: acknowledges nothing */
+    switch (rq.phase) {
+    case PH_PIO_IN:
+        return !(s & ST_BSY) && (s & (ST_DRQ | ST_ERR | ST_DF));
+    case PH_DMA: {
+        u8 bs = inb((u16)(rq.d->bm + 2));
+        return (bs & 0x02) || (!(s & ST_BSY) && (!(bs & 0x01) || (s & (ST_ERR | ST_DF))));
+    }
+    default:
+        (void)io;
+        return !(s & ST_BSY);
+    }
+}
+
+/* until the request ends: 0, or its result */
+static int wait_req(void)
+{
+    u32 t0 = vtd_ms(), polls = 0;
+    if (!rq.by_irq) {
+        while (rq.result == 1) {
+            if (!(++polls & 63))
+                vtd_ms();           /* interrupts are off: the clock is read here instead */
+            if (would_interrupt()) {
+                step();
+                t0 = vtd_ms();
+            } else if (!(polls & 1023) && vtd_ms() - t0 > WAIT_MS) {
+                break;
             }
-            if (write)
-                outs16(d->io, p, 256 * m);
-            else
-                ins16(d->io, p, 256 * m);
-            p += 512 * m;
         }
-        if (write) {
-            u8 s = wait_idle(d->io);
-            if (s == 0xFF || (s & (ST_ERR | ST_DF))) {
-                d->errors++;
-                return -1;
+    } else {
+        u32 fl;
+        __asm__ volatile("pushfl; popl %0" : "=r"(fl));
+        ata_waiting++;
+        u32 start = vtd_ms();
+        while (rq.result == 1) {
+            if (vtd_ms() - start < SPIN_MS) {
+                for (u32 k = 0; k < 64 && rq.result == 1; k++) {
+                    __asm__ volatile("sti; nop; nop; nop; nop; nop; nop; nop; nop; cli" ::: "memory");
+                    inb(ctl_of(rq.ch)); /* the alternate status: an emulated drive may finish
+                                         * its work only when the device is touched */
+                }
+                continue;
+            }
+            __asm__ volatile("sti; hlt; cli" ::: "memory");
+            if (rq.result != 1)
+                break;
+            u32 now = vtd_ms();
+            if (would_interrupt()) {
+                if (!rq.ready_at) {
+                    rq.ready_at = now ? now : 1;
+                } else if (now - rq.ready_at >= LOST_MS) {
+                    struct chan *c = &chans[rq.ch];
+                    ata_lost++;
+                    if (++c->lost == 3) {
+                        kprintf("ata: IRQ %u does not come: channel %x polled from now on\n", c->irq,
+                                io_of(rq.ch));
+                        c->on = 0;
+                    }
+                    rq.ready_at = 0;
+                    if (step())
+                        rq.since = now;
+                }
+            } else if (now - rq.since > WAIT_MS) {
+                break;
             }
         }
-        inb(d->io + 7);             /* the status read acknowledges the drive */
-        lba += k;
-        n -= k;
-        d->ops++;
+        ata_waiting--;
+        if (fl & EFL_IF)
+            __asm__ volatile("sti");
+    }
+    if (rq.result == 1) {
+        kprintf("ata: channel %x does not answer (phase %u)\n", io_of(rq.ch), rq.phase);
+        if (rq.phase == PH_DMA)
+            outb(rq.d->bm, 0);
+        rq.phase = PH_IDLE;
+        rq.result = -2;
+    }
+    return rq.result;
+}
+
+/* The end of a background write, for the cache; called where the cache
+ * may be touched (not while the kernel is inside it). */
+static void reap(void)
+{
+    if (rq.async && !rq.reported && rq.result != 1) {
+        rq.reported = 1;
+        if (rq.write)               /* not a FLUSH CACHE */
+            bc_write_done(rq.result, (u32)(rq.d - ata));
+    }
+}
+
+/* the background request, if one goes, is waited for (by polling where
+ * its interrupt cannot come now) */
+void ata_quiesce(void)
+{
+    if (rq.async && rq.result == 1) {
+        if (rq.by_irq && !pic_open(chans[rq.ch].irq))
+            rq.by_irq = 0;          /* the drive's interrupt then just stays unread */
+        wait_req();
+    }
+    reap();
+}
+
+int ata_idle(void)
+{
+    return rq.result != 1;
+}
+
+/* a request may wait for its interrupt on channel ch now */
+static int by_irq(u32 ch)
+{
+    return chans[ch].on && pic_open(chans[ch].irq);
+}
+
+static int begin(struct ata_dev *d, u64 lba, u32 n, u8 *p, int write, int async)
+{
+    ata_quiesce();
+    rq.ch = (u8)ch_of(d->io);
+    rq.d = d;
+    rq.c = NULL;
+    rq.lba = lba;
+    rq.n = 0;
+    rq.i = 0;
+    rq.rest = n;
+    rq.p = p;
+    rq.write = (u8)write;
+    rq.async = (u8)async;
+    rq.reported = 0;
+    rq.by_irq = (u8)(async ? chans[rq.ch].on : by_irq(rq.ch));
+    rq.since = vtd_ms();
+    rq.ready_at = 0;
+    rq.phase = PH_IDLE;
+    rq.result = 1;
+    if (start_cmd()) {
+        rq.result = -1;
+        return -1;
     }
     return 0;
 }
@@ -515,54 +833,168 @@ int ata_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
 {
     if (dev >= ata_count || lba + n > ata[dev].sectors)
         return -1;
-    struct ata_dev *d = &ata[dev];
-    u8 *p = buf;
-    while (n && d->dma) {
-        u32 k = n > 256 ? 256 : n;
-        if (!prd_fill(p, k * 512, write))
-            break;                  /* this request by PIO */
-        if (dma_cmd(d, lba, k, write)) {
-            d->dma = 0;
-            d->errors++;
-            break;
-        }
-        lba += k;
-        n -= k;
-        p += k * 512;
-        d->ops++;
+    if (!n)
+        return 0;
+    if (begin(&ata[dev], lba, n, buf, write, 0))
+        return -1;
+    return wait_req() ? -1 : 0;
+}
+
+/* The same as a write the kernel does not wait for: 0 if it was started
+ * (buf must stay as it is until bc_write_done), else 1 (nothing done: the
+ * caller writes it itself). Only by interrupt, never from a polled
+ * channel. */
+int ata_write_async(u32 dev, u64 lba, u32 n, const void *buf)
+{
+    if (dev >= ata_count || !n || lba + n > ata[dev].sectors || !ata_idle())
+        return 1;
+    if (!chans[ch_of(ata[dev].io)].on)
+        return 1;                   /* its interrupt may come later (after the timer's) */
+    reap();
+    if (begin(&ata[dev], lba, n, (u8 *)buf, 1, 1)) {
+        reap();                     /* failed at once: told as any other end */
+        return 0;
     }
-    return n ? pio_rw(d, lba, n, p, write) : 0;
+    ata_bg++;
+    return 0;
 }
 
 /* FLUSH CACHE: what the drive keeps in its own write cache goes to the
- * medium. Drives without the command abort it, which is fine. */
-void ata_flush(u32 dev)
+ * medium. Drives without the command abort it, which is fine. With async,
+ * a background request (0 if started, 1 if not). */
+static int flush(u32 dev, int async)
 {
     if (dev >= ata_count)
-        return;
+        return 1;
     struct ata_dev *d = &ata[dev];
+    u32 ch = ch_of(d->io);
+    if (async && (!ata_idle() || !chans[ch].on))
+        return 1;
+    ata_quiesce();
     if (wait_idle(d->io) == 0xFF)
-        return;
+        return 1;
+    rq.ch = (u8)ch;
+    rq.d = d;
+    rq.c = NULL;
+    rq.write = 0;
+    rq.async = (u8)async;
+    rq.reported = 0;
+    rq.by_irq = (u8)(async ? chans[ch].on : by_irq(ch));
+    rq.since = vtd_ms();
+    rq.ready_at = 0;
+    rq.result = 1;
+    nien(ch, rq.by_irq);
     select(d, 0);
+    rq.phase = PH_NODATA;
     outb(d->io + 7, d->lba48 ? 0xEA : 0xE7);
+    if (async)
+        return 0;
     delay400(d->ctl);
-    wait_idle(d->io);
+    wait_req();
+    return 0;
+}
+
+void ata_flush(u32 dev) { flush(dev, 0); }
+int ata_flush_async(u32 dev) { return flush(dev, 1); }
+
+/* IRQ 14 or 15, taken by the kernel (vpicd.c sends the EOI); in_vm: a VM
+ * or a program was interrupted, not the kernel, so the cache may start
+ * the next background write. 1 if the line is ours. */
+int ata_irq(u32 irq, int in_vm)
+{
+    u32 ch = irq == 15;
+    if ((irq != 14 && irq != 15) || !chans[ch].on)
+        return 0;
+    if (rq.result == 1 && rq.ch == ch && rq.by_irq) {
+        if (step()) {
+            chans[ch].irqs++;
+            ata_irqs++;
+            rq.since = vtd_ms();
+            rq.ready_at = 0;
+        }
+    } else {
+        inb(io_of(ch) + 7);         /* nobody waits: acknowledged and dropped */
+    }
+    if (in_vm && rq.async && rq.result != 1 && !vmm_nesting()) {
+        reap();
+        bc_write_next();            /* the next run of the background write-back */
+    }
+    return 1;
+}
+
+/* The disks' IRQs become the kernel's (vpicd.c: VMs see them masked) on
+ * the channels the kernel drives: once kfs knows which disks are its own,
+ * and as long as no VxD or VM owns the line. A channel left to the BIOS
+ * gets the drive's interrupt back on, as the BIOS left it. */
+void ata_irq_start(void)
+{
+    for (u32 ch = 0; ch < 2; ch++) {
+        int mine = 0;
+        for (u32 i = 0; i < ata_count; i++)
+            if (ch_of(ata[i].io) == ch && ata[i].sectors)
+                mine = 1;
+        for (u32 i = 0; i < atapi_count; i++)
+            if (ch_of(atapi[i].io) == ch && !atapi[i].taken)
+                mine = 1;
+        if (!mine) {
+            if (inb(io_of(ch) + 7) != 0xFF)
+                nien(ch, 1);
+            continue;
+        }
+        if (chans[ch].on)
+            continue;
+        u32 irq = chans[ch].irq;
+        if (vpicd_line_busy(irq) || (kdrv_lines() >> irq & 1)) {
+            kprintf("ata: IRQ %u is taken: channel %x polled\n", irq, io_of(ch));
+            continue;
+        }
+        vpicd_kernel_line(irq, 1);
+        chans[ch].on = 1;
+        ata_lines |= (u16)(1u << irq);
+        kprintf("ata: channel %x by IRQ %u\n", io_of(ch), irq);
+    }
+}
+
+/* Windows 98's port driver takes channel ch (ios.c): its IRQ goes back,
+ * with the drive's interrupt on, as the BIOS left it. */
+void ata_irq_give(u32 ch)
+{
+    ata_quiesce();
+    if (chans[ch].on) {
+        chans[ch].on = 0;
+        ata_lines &= (u16)~(1u << chans[ch].irq);
+        vpicd_kernel_line(chans[ch].irq, 0);
+    }
+    nien(ch, 1);
 }
 
 /* ------------------------------------------------------------------ ATAPI
- * SCSI commands in a PACKET (A0h), by programmed I/O and polling: the
- * drive asks for the 12 command bytes, then hands over the data in
- * pieces of the byte count it puts in the cylinder registers. REQUEST
- * SENSE tells what went wrong. */
+ * SCSI commands in a PACKET (A0h), by programmed I/O: the drive asks for
+ * the 12 command bytes, then hands over the data in pieces of the byte
+ * count it puts in the cylinder registers, an interrupt for each and one
+ * at the end. REQUEST SENSE tells what went wrong. */
 
 static u32 packet(struct atapi_dev *c, const u8 *cmd, void *buf, u32 len)
 {
     struct ata_dev d = { .io = c->io, .ctl = c->ctl, .slave = c->slave };
+    u32 ch = ch_of(c->io);
+    ata_quiesce();
     if (wait_idle(c->io) == 0xFF)
         return 0x20000;
     select(&d, 0);
     if (wait_idle(c->io) == 0xFF)
         return 0x20000;
+    rq.ch = (u8)ch;
+    rq.d = NULL;
+    rq.c = c;
+    rq.async = 0;
+    rq.by_irq = (u8)by_irq(ch);
+    rq.p = buf;
+    rq.len = len;
+    rq.done = 0;
+    rq.since = vtd_ms();
+    rq.ready_at = 0;
+    nien(ch, rq.by_irq);
     u32 lim = len < 0xF800 ? (len ? len : 2) : 0xF800;
     outb(c->io + 1, 0);             /* PIO */
     outb(c->io + 4, (u8)lim);
@@ -572,27 +1004,12 @@ static u32 packet(struct atapi_dev *c, const u8 *cmd, void *buf, u32 len)
     u8 s = wait_drq(c->io);
     if (s == 0xFF || (s & ST_ERR) || !(s & ST_DRQ))
         return (s & ST_ERR) ? ~0u : 0x20000;
+    rq.result = 1;
+    rq.phase = PH_PACKET;
     outs16(c->io, cmd, 6);
     delay400(c->ctl);
-    u32 done = 0;
-    for (;;) {
-        s = wait_idle(c->io);
-        if (s == 0xFF)
-            return 0x20000;
-        if (s & ST_ERR)
-            return ~0u;             /* the sense data say why */
-        if (!(s & ST_DRQ))
-            break;
-        u32 n = inb(c->io + 4) | (u32)inb(c->io + 5) << 8;
-        u8 *p = (u8 *)buf + done;
-        u32 take = n > len - done ? len - done : n;
-        ins16(c->io, p, take / 2);
-        for (u32 k = take / 2; k < (n + 1) / 2; k++)
-            inw(c->io);             /* more than asked for: dropped */
-        done += take;
-        delay400(c->ctl);
-    }
-    return 0;
+    int r = wait_req();
+    return !r ? 0 : r == -1 ? ~0u : 0x20000;
 }
 
 static u32 command(struct atapi_dev *c, const u8 *cmd, void *buf, u32 len)
