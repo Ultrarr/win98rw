@@ -173,8 +173,8 @@ ROSLINK := -shared -nostdlib -nostartfiles -s -Wl,--subsystem,native -Wl,--image
 KSSRC := api allocators bag device deviceinterface driver clocks connectivity event filter filterfactory \
 	image irp methods misc pin property topology unknown worker kcom swenum
 PCSRC := adapter api connection dispatcher dll dma_slave drm drm_port filter_topology filter_dmus \
-	filter_wavecyclic filter_wavepci filter_wavert guid interrupt irp irpstream miniport miniport_dmus \
-	miniport_fmsynth pin_dmus pin_wavecyclic pin_wavepci pin_wavert pool port port_dmus port_topology \
+	filter_wavecyclic filter_wavepci filter_wavert guid interrupt irp irpstream miniport \
+	pin_dmus pin_wavecyclic pin_wavepci pin_wavert pool port port_dmus port_topology \
 	port_wavecyclic port_wavepci port_wavert port_wavertstream power propertyhandler purecall registry \
 	resource service_group undoc unregister version
 $(RS)/gen/ddk/wdm.h: scripts/reactos.sh scripts/reactos.env tools/xdkgen.py $(wildcard ntkern/reactos/patches/*.patch)
@@ -189,6 +189,16 @@ $(B)/ros/pc/%.o: $(RS)/drivers/wdm/audio/backpln/portcls/%.cpp $(RS)/gen/ddk/wdm
 	@mkdir -p $(@D)
 	$(MINGWXX) -c $(ROSFLAGS) -D_WIN32_WINNT=0x600 -DNTDDI_VERSION=0x06000000 -D_NEW_DELETE_OPERATORS_ \
 		-fno-exceptions -fno-rtti -fno-threadsafe-statics -o $@ $<
+# its MIDI miniports are ours (ntkern/portcls), the FM synthesizer's engine WINMM's
+PCOURS := $(B)/ros/pc/our/midiports.o $(B)/ros/pc/our/fm.o
+$(B)/ros/pc/our/midiports.o: ntkern/portcls/midiports.cpp ntkern/portcls/fmkern.h $(RS)/gen/ddk/wdm.h
+	@mkdir -p $(@D)
+	$(MINGWXX) -c $(ROSFLAGS) -I$(RS)/drivers/wdm/audio/backpln/portcls -Intkern/portcls -D_WIN32_WINNT=0x600 \
+		-DNTDDI_VERSION=0x06000000 -D_NEW_DELETE_OPERATORS_ -fno-exceptions -fno-rtti -fno-threadsafe-statics \
+		-Wall -Wextra -Werror -Wno-unused-parameter -o $@ $<
+$(B)/ros/pc/our/fm.o: w32/winmm/fm.c ntkern/portcls/fmkern.h
+	@mkdir -p $(@D)
+	$(MINGW) -c $(ROSFLAGS) -DFM_KERNEL -Intkern/portcls -Wall -Wextra -Werror -o $@ $<
 $(B)/ros/drmk.o: $(RS)/drivers/wdm/audio/drm/drmk/stubs.cpp $(RS)/gen/ddk/wdm.h
 	@mkdir -p $(@D)
 	$(MINGWXX) -c $(ROSFLAGS) -D_WIN32_WINNT=0x600 -DNTDDI_VERSION=0x06000000 -fno-exceptions -fno-rtti -o $@ $<
@@ -205,7 +215,7 @@ $(B)/KS.SYS: $(addprefix $(B)/ros/ks/,$(addsuffix .o,$(KSSRC))) $(B)/ros/ks.def
 	$(MINGW) $(ROSLINK) -o $@ $^ -lntoskrnl -lhal -lgcc
 $(B)/DRMK.SYS: $(B)/ros/drmk.o $(B)/ros/drmk.def
 	$(MINGWXX) $(ROSLINK) -o $@ $^ -lntoskrnl -lgcc
-$(B)/PORTCLS.SYS: $(addprefix $(B)/ros/pc/,$(addsuffix .o,$(PCSRC))) $(B)/ros/portcls.def $(B)/ros/libks.a $(B)/ros/libdrmk.a
+$(B)/PORTCLS.SYS: $(addprefix $(B)/ros/pc/,$(addsuffix .o,$(PCSRC))) $(PCOURS) $(B)/ros/portcls.def $(B)/ros/libks.a $(B)/ros/libdrmk.a
 	$(MINGWXX) $(ROSLINK) -o $@ $(filter %.o %.def,$^) -L$(B)/ros -lks -ldrmk -lntoskrnl -lhal -lgcc
 WDMAUDIO := $(B)/KS.SYS $(B)/PORTCLS.SYS $(B)/DRMK.SYS
 # AC97WDM.SYS: our PortCls test driver for QEMU's AC'97 (docs/WDM.md)

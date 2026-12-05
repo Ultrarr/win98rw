@@ -241,6 +241,8 @@ Left:
 - [x] A WINMM and DirectSound backend over kernel streaming (`w32/winmm/wdm.c`,
   playback and recording; tested in CI with `AC97WDM.SYS`, and by hand with
   the HD Audio driver of the driver pack)
+- [x] The mixer through the driver's topology filter, MIDI through a MIDI
+  pin; PortCls's MPU-401 and FM synthesizer miniports (ours)
 - [ ] The WDM sound drivers of the laptops
 - [ ] USB: not in this layer; win98rw will have its own stack
 
