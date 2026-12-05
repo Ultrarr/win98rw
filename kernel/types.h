@@ -19,6 +19,10 @@ typedef u32 uptr;
 
 static inline void outb(u16 p, u8 v) { __asm__ volatile("outb %0,%1" :: "a"(v), "Nd"(p)); }
 static inline u8 inb(u16 p) { u8 v; __asm__ volatile("inb %1,%0" : "=a"(v) : "Nd"(p)); return v; }
+static inline u16 inw(u16 p) { u16 v; __asm__ volatile("inw %1,%0" : "=a"(v) : "Nd"(p)); return v; }
+static inline void outw(u16 p, u16 v) { __asm__ volatile("outw %0,%1" :: "a"(v), "Nd"(p)); }
+static inline u32 inl(u16 p) { u32 v; __asm__ volatile("inl %1,%0" : "=a"(v) : "Nd"(p)); return v; }
+static inline void outl(u16 p, u32 v) { __asm__ volatile("outl %0,%1" :: "a"(v), "Nd"(p)); }
 static inline void io_wait(void) { outb(0x80, 0); }
 static inline void cli(void) { __asm__ volatile("cli"); }
 static inline void hlt(void) { __asm__ volatile("hlt"); }
@@ -37,4 +41,13 @@ static inline u32 peek32(uptr a) { LAUNDER(a); return *(volatile u32 *)a; }
 static inline void poke16(uptr a, u16 v) { LAUNDER(a); *(volatile u16 *)a = v; }
 static inline void poke8(uptr a, u8 v) { LAUNDER(a); *(volatile u8 *)a = v; }
 static inline void poke32(uptr a, u32 v) { LAUNDER(a); *(volatile u32 *)a = v; }
+
+/* little-endian fields of a file image or a disk sector, at any alignment */
+static inline u16 rd16(const u8 *p) { return (u16)(p[0] | p[1] << 8); }
+static inline u32 rd32(const u8 *p) { return (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
+
+/* the low word of a 32-bit register of a 16-bit program */
+#define SET16(f, v) ((f) = ((f) & 0xFFFF0000u) | ((u32)(v) & 0xFFFF))
+/* memory another party (a host controller) reads or writes is up to date */
+static inline void barrier(void) { __asm__ volatile("" ::: "memory"); }
 #endif

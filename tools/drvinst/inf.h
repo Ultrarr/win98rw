@@ -33,5 +33,7 @@ void inf_free(struct inf *inf);
 struct inf_sect *inf_section(struct inf *inf, const char *name);
 /* First field of the line with this key in a section, or 0. */
 const char *inf_value(struct inf *inf, const char *sect, const char *key);
+/* Names in INF and DOS configuration files compare without case. */
+int inf_ieq(const char *a, const char *b);
 
 #endif

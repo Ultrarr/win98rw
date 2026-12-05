@@ -36,7 +36,6 @@
 static u16 stub_seg, int33_off, done_off;
 static int ready;
 
-#define SET16(f, v) ((f) = ((f) & 0xFFFF0000u) | ((u32)(v) & 0xFFFF))
 
 static struct vmouse *M(struct vm *v) { return &v->ms; }
 

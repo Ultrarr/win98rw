@@ -52,7 +52,6 @@
 #include "kernel.h"
 #include "bootinfo.h"
 
-#define SET16(f, v) ((f) = ((f) & 0xFFFF0000u) | ((u32)(v) & 0xFFFF))
 
 enum { K_LIN = 1, K_X, K_P16, K_CGA2, K_CGA1 };    /* how the memory is laid out */
 enum { D_CGA, D_EGA, D_VGA };

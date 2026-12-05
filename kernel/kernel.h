@@ -93,6 +93,7 @@ u32 mm_map_device(u32 phys, u32 len);       /* memory-mapped I/O; 0 if no room *
 void mm_swap_pdes(u32 *save, const u32 *load, u32 first, u32 n);
 void mm_free_pdes(u32 *pdes, u32 n);
 u32 mm_lin2phys(uptr lin);                  /* 0xFFFFFFFF if not mapped */
+int mm_mapped_range(uptr lin, u32 n);       /* n bytes below the kernel, all mapped */
 u32 mm_pte_get(uptr lin);                   /* the page table entry, 0 without a table */
 int mm_pte_set(uptr lin, u32 v);            /* 0 if no memory for a page table */
 void mm_user_range(uptr lin, u32 len);    /* system pages behind a DPL 3 selector */
@@ -103,6 +104,7 @@ u32 mm_pte_out(u32 *pte);                   /* a page of the desktop goes out (d
 int mm_pte_in(u32 *pte, u32 *frame);        /* and comes back: 1 if *frame is to be filled */
 int mm_pte_is_out(u32 pte);
 int mm_user_access(uptr lin, int write);    /* a mapped page ring 3 may read (write) */
+int mm_user_ok(uptr lin, u32 n, int write);  /* n bytes of a program's memory (none: yes) */
 u32 mm_user_share(uptr lin, u32 len);       /* system pages ring 3 may use (Win9x arena) */
 
 /* heap.c */
@@ -211,6 +213,7 @@ struct vm {
 };
 extern struct vm vms[MAX_VMS];
 extern struct vm *vm_cur, *vm_focus;
+static inline int vm_alive(const struct vm *v) { return v->state != VM_FREE && v->state != VM_ZOMBIE; }
 extern u32 vm_count;
 void vm_init(void);
 void vm_map_low_all(uptr lin, u32 phys);

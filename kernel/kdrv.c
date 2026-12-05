@@ -86,10 +86,6 @@ static volatile u8 *window(u32 phys)
     return 0;
 }
 
-static inline u16 inw(u16 p) { u16 v; __asm__ volatile("inw %1,%0" : "=a"(v) : "Nd"(p)); return v; }
-static inline void outw(u16 p, u16 v) { __asm__ volatile("outw %0,%1" :: "a"(v), "Nd"(p)); }
-static inline u32 inl(u16 p) { u32 v; __asm__ volatile("inl %1,%0" : "=a"(v) : "Nd"(p)); return v; }
-static inline void outl(u16 p, u32 v) { __asm__ volatile("outl %0,%1" :: "a"(v), "Nd"(p)); }
 
 /* From vpicd_hw_int: 1 if a ring-3 driver took this IRQ (it is ended). */
 int kdrv_irq(u32 irq)

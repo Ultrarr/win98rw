@@ -29,12 +29,10 @@ u32 ata_atapi;                      /* bit n: channel n has an ATAPI device (lef
 #define ST_ERR 0x01
 #define SPIN 20000000u              /* status polls before a timeout: seconds on any machine */
 
-static inline void outl(u16 p, u32 v) { __asm__ volatile("outl %0,%1" :: "a"(v), "Nd"(p)); }
 
 static u16 io_of(u32 ch) { return ch ? 0x170 : 0x1F0; }
 static u16 ctl_of(u32 ch) { return ch ? 0x376 : 0x3F6; }
 
-static inline u16 inw(u16 p) { u16 v; __asm__ volatile("inw %1,%0" : "=a"(v) : "Nd"(p)); return v; }
 static inline void ins16(u16 p, void *d, u32 n)
 {
     __asm__ volatile("cld; rep insw" : "+D"(d), "+c"(n) : "d"(p) : "memory");

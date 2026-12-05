@@ -107,6 +107,13 @@ struct card {
 };
 extern struct card card;
 
+/* one sample of 8-bit (unsigned) or 16-bit PCM as 16 bits */
+static inline int pcm_smp(const u8 *p, int bits) { return bits == 8 ? (p[0] - 128) * 256 : *(const short *)p; }
+/* nb bytes of the card's format from src to d with the gains l and r
+ * (65536 = as is) on the left and right samples: the volume of a backend
+ * whose driver has no mixer of its own */
+void card_scale(u8 *d, const u8 *src, u32 nb, u32 l, u32 r);
+
 /* The recording side: a ring of its own the chip writes over and over. */
 struct rec {
     u8 open, running;

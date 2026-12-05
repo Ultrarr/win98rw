@@ -15,6 +15,7 @@
 #include <string.h>
 #include <ctype.h>
 #include "dosedit.h"
+#include "inf.h"
 
 /* ------------------------------------------------------------ lines */
 
@@ -97,13 +98,6 @@ static int lines_write(struct lines *t, const char *path)
     return fclose(f);
 }
 
-static int ieq(const char *a, const char *b)
-{
-    for (; *a && tolower((unsigned char)*a) == tolower((unsigned char)*b); a++, b++)
-        ;
-    return tolower((unsigned char)*a) == tolower((unsigned char)*b);
-}
-
 static int ieqn(const char *a, const char *b, size_t n)
 {
     for (size_t i = 0; i < n; i++) {
@@ -136,7 +130,7 @@ static int wild(const char *p, const char *s)
 
 static int field_eq(const char *f, const char *want, int wildcards)
 {
-    return wildcards ? wild(want, f) : ieq(f, want);
+    return wildcards ? wild(want, f) : inf_ieq(f, want);
 }
 
 /* The new value of a line: fields split at blanks and commas, old replaced
@@ -165,7 +159,7 @@ static char *fields_edit(const char *val, const char *old, const char *nw, int f
         f[n++] = t;
     int has_new = 0;
     for (int i = 0; i < n; i++)
-        if (nw && *nw && ieq(f[i], nw))
+        if (nw && *nw && inf_ieq(f[i], nw))
             has_new = 1;
     for (int i = 0; i < n; i++) {
         if (old && *old && field_eq(f[i], old, flags & 1)) {
@@ -283,7 +277,7 @@ static int same_cmd(const char *line, const char *name)
     char a[80], b[80];
     cmd_of(line, a, sizeof a);
     cmd_of(name, b, sizeof b);
-    return *a && ieq(a, b);
+    return *a && inf_ieq(a, b);
 }
 
 /* "SET NAME=..." of a variable, or 0 */
@@ -352,7 +346,7 @@ static void path_edit(struct lines *t, const char *dir, int add)
             size_t n = strlen(x);
             while (n > 3 && (x[n - 1] == '\\' || x[n - 1] == ' '))
                 x[--n] = 0;
-            if (!*x || ieq(x, d))
+            if (!*x || inf_ieq(x, d))
                 continue;
             if (*out)
                 strcat(out, ";");
@@ -378,7 +372,7 @@ int dos_autobat(const char *path, const struct dos_entry *e, int n)
     struct lines t;
     lines_read(&t, path);
     for (int i = 0; i < n; i++)         /* deletes first, as documented */
-        if (ieq(e[i].key, "CmdDelete") && e[i].a)
+        if (inf_ieq(e[i].key, "CmdDelete") && e[i].a)
             for (int k = 0; k < t.n; k++)
                 if (same_cmd(t.l[k], e[i].a))
                     lines_del(&t, k--);
@@ -386,19 +380,19 @@ int dos_autobat(const char *path, const struct dos_entry *e, int n)
         const char *k = e[i].key, *a = e[i].a;
         if (!a || !*a)
             continue;
-        if (ieq(k, "UnSet")) {
+        if (inf_ieq(k, "UnSet")) {
             for (int j = 0; j < t.n; j++)
                 if (is_set(t.l[j], a))
                     lines_del(&t, j--);
-        } else if (ieq(k, "PrefixPath")) {
+        } else if (inf_ieq(k, "PrefixPath")) {
             path_edit(&t, a, 1);
             if (e[i].b && *e[i].b)
                 path_edit(&t, e[i].b, 1);
-        } else if (ieq(k, "RemOldPath")) {
+        } else if (inf_ieq(k, "RemOldPath")) {
             path_edit(&t, a, 0);
             if (e[i].b && *e[i].b)
                 path_edit(&t, e[i].b, 0);
-        } else if (ieq(k, "TmpDir")) {
+        } else if (inf_ieq(k, "TmpDir")) {
             char d[300], nl[320];
             snprintf(d, sizeof d, "%s%s%s", a, e[i].b && *e[i].b ? "\\" : "", e[i].b ? e[i].b : "");
             for (int j = 0; j < t.n; j++)
@@ -412,7 +406,7 @@ int dos_autobat(const char *path, const struct dos_entry *e, int n)
         }
     }
     for (int i = 0; i < n; i++) {       /* then the adds */
-        if (!ieq(e[i].key, "CmdAdd") || !e[i].a || !*e[i].a)
+        if (!inf_ieq(e[i].key, "CmdAdd") || !e[i].a || !*e[i].a)
             continue;
         char nl[400];
         snprintf(nl, sizeof nl, "%s%s%s", e[i].a, e[i].b && *e[i].b ? " " : "", e[i].b ? e[i].b : "");
@@ -420,7 +414,7 @@ int dos_autobat(const char *path, const struct dos_entry *e, int n)
         /* our choice: a command already there with the same arguments is
          * not added twice ("SET X=1" is matched as a whole line) */
         for (int j = 0; j < t.n; j++)
-            if (ieq(skipws(t.l[j]), nl))
+            if (inf_ieq(skipws(t.l[j]), nl))
                 have = 1;
         if (!have)
             lines_add(&t, insert_point(&t), nl);
@@ -472,7 +466,7 @@ static int same_driver(const char *line, const char *name)
     snprintf(a, sizeof a, "%.*s", (int)(d + n - base), base);
     const char *nb = strrchr(name, '\\');
     snprintf(b, sizeof b, "%s", nb ? nb + 1 : name);
-    return ieq(a, b);
+    return inf_ieq(a, b);
 }
 
 /* KEY=value lines (FILES=40): the number, -1 if missing; *at its line */
@@ -496,7 +490,7 @@ int dos_cfgsys(const char *path, const struct dos_entry *e, int n, const char *d
     lines_read(&t, path);
     /* renames, then deletes, then adds (the documented order) */
     for (int i = 0; i < n; i++) {
-        if (!ieq(e[i].key, "DevRename") || !e[i].a || !e[i].b)
+        if (!inf_ieq(e[i].key, "DevRename") || !e[i].a || !e[i].b)
             continue;
         for (int k = 0; k < t.n; k++) {
             const char *d;
@@ -513,13 +507,13 @@ int dos_cfgsys(const char *path, const struct dos_entry *e, int n, const char *d
         }
     }
     for (int i = 0; i < n; i++)
-        if (ieq(e[i].key, "DevDelete") && e[i].a)
+        if (inf_ieq(e[i].key, "DevDelete") && e[i].a)
             for (int k = 0; k < t.n; k++)
                 if (same_driver(t.l[k], e[i].a))
                     lines_del(&t, k--);
     for (int i = 0; i < n; i++) {
         const char *k = e[i].key;
-        if (ieq(k, "DevAddDev") && e[i].a && *e[i].a) {
+        if (inf_ieq(k, "DevAddDev") && e[i].a && *e[i].a) {
             int have = 0;
             for (int j = 0; j < t.n; j++)
                 if (same_driver(t.l[j], e[i].a))
@@ -541,7 +535,7 @@ int dos_cfgsys(const char *path, const struct dos_entry *e, int n, const char *d
             snprintf(nl, sizeof nl, "%s=%s%s%s", KW, drv, e[i].d && *e[i].d ? " " : "", e[i].d ? e[i].d : "");
             int front = e[i].c && atoi(e[i].c) == 1;
             lines_add(&t, front ? 0 : -1, nl);
-        } else if (ieq(k, "Files") || ieq(k, "Buffers") || ieq(k, "Stacks")) {
+        } else if (inf_ieq(k, "Files") || inf_ieq(k, "Buffers") || inf_ieq(k, "Stacks")) {
             if (!e[i].a)
                 continue;
             int at;
@@ -555,9 +549,9 @@ int dos_cfgsys(const char *path, const struct dos_entry *e, int n, const char *d
             snprintf(nl, sizeof nl, "%s=%s%s%s", KW, e[i].a, e[i].b ? "," : "", e[i].b ? e[i].b : "");
             if (at < 0)
                 lines_add(&t, -1, nl);
-            else if (ieq(k, "Stacks") || want > have)
+            else if (inf_ieq(k, "Stacks") || want > have)
                 lines_set(&t, at, nl);
-        } else if (ieq(k, "LastDrive") && e[i].a && isalpha((unsigned char)e[i].a[0])) {
+        } else if (inf_ieq(k, "LastDrive") && e[i].a && isalpha((unsigned char)e[i].a[0])) {
             int at = -1;
             size_t kn = 9;
             for (int j = 0; j < t.n; j++) {

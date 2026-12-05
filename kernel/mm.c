@@ -632,6 +632,31 @@ int mm_user_access(uptr lin, int write)
     return pte && (pd[lin >> 22] & need) == need && (*pte & need) == need;
 }
 
+/* What a program hands the kernel as a buffer: not NULL, below the kernel
+ * and every page ring 3's to read (write). */
+int mm_user_ok(uptr lin, u32 n, int write)
+{
+    if (!n)
+        return 1;
+    if (!lin || lin >= KBASE || n > KBASE - lin)
+        return 0;
+    for (uptr a = lin & ~0xFFFu; a < lin + n; a += 4096)
+        if (!mm_user_access(a, write))
+            return 0;
+    return 1;
+}
+
+/* n bytes below the kernel that are mapped, for whichever ring */
+int mm_mapped_range(uptr lin, u32 n)
+{
+    if (lin >= KBASE || n > KBASE - lin)
+        return 0;
+    for (uptr a = lin & ~0xFFFu; n && a < lin + n; a += 4096)
+        if (mm_lin2phys(a) == 0xFFFFFFFFu)
+            return 0;
+    return 1;
+}
+
 /* Physical address behind a linear one in the current address space, or
  * 0xFFFFFFFF if it is not mapped. */
 u32 mm_lin2phys(uptr lin)

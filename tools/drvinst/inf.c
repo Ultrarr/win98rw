@@ -7,7 +7,7 @@
 #include <ctype.h>
 #include "inf.h"
 
-static int ieq(const char *a, const char *b)
+int inf_ieq(const char *a, const char *b)
 {
     for (; *a && *b; a++, b++)
         if (tolower((unsigned char)*a) != tolower((unsigned char)*b))
@@ -233,7 +233,7 @@ struct inf *inf_load(const char *path, inf_dirid_fn dirid, void *ctx)
                 char *name = trim(t + 1);
                 cur = 0;
                 for (int j = 0; j < nrs; j++)   /* repeated sections merge */
-                    if (ieq(rs[j].name, name))
+                    if (inf_ieq(rs[j].name, name))
                         cur = &rs[j];
                 if (!cur) {
                     rs = realloc(rs, (size_t)(nrs + 1) * sizeof *rs);
@@ -256,7 +256,7 @@ struct inf *inf_load(const char *path, inf_dirid_fn dirid, void *ctx)
     /* [Strings] first, quotes removed from the values */
     struct strtab st = { 0, 0, 0 };
     for (int j = 0; j < nrs; j++)
-        if (ieq(rs[j].name, "Strings"))
+        if (inf_ieq(rs[j].name, "Strings"))
             for (int k = 0; k < rs[j].n; k++) {
                 char *copy = strdup(rs[j].lines[k]), *key;
                 int nf;
@@ -340,7 +340,7 @@ void inf_free(struct inf *inf)
 struct inf_sect *inf_section(struct inf *inf, const char *name)
 {
     for (int j = 0; j < inf->n; j++)
-        if (ieq(inf->s[j].name, name))
+        if (inf_ieq(inf->s[j].name, name))
             return &inf->s[j];
     return 0;
 }
@@ -349,7 +349,7 @@ const char *inf_value(struct inf *inf, const char *sect, const char *key)
 {
     struct inf_sect *s = inf_section(inf, sect);
     for (int k = 0; s && k < s->n; k++)
-        if (s->l[k].key && ieq(s->l[k].key, key))
+        if (s->l[k].key && inf_ieq(s->l[k].key, key))
             return s->l[k].nf ? s->l[k].f[0] : "";
     return 0;
 }

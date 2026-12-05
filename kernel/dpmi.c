@@ -126,7 +126,6 @@ static void err(struct regs *r, u16 code)
     set_cf(r, 1);
 }
 
-#define SET16(f, v) ((f) = ((f) & 0xFFFF0000u) | ((v) & 0xFFFF))
 #define HI16(v) ((u32)(v) >> 16)
 #define LO16(v) ((u32)(v) & 0xFFFF)
 #define PAIR(hi, lo) ((LO16(hi) << 16) | LO16(lo))
@@ -1955,15 +1954,7 @@ static int emulate_cmov(struct regs *r)
 }
 
 /* mapped memory below the kernel, for the fault report */
-static int readable(uptr lin, u32 n)
-{
-    if (lin >= KBASE || n > KBASE - lin)
-        return 0;
-    for (uptr p = lin & ~0xFFFu; p < lin + n; p += 0x1000)
-        if (mm_lin2phys(p) == 0xFFFFFFFFu)
-            return 0;
-    return 1;
-}
+static int readable(uptr lin, u32 n) { return mm_mapped_range(lin, n); }
 
 /* A fault of the client that nothing above took: KERNEL32's exception
  * dispatcher gets it (a Win32 program: its process ends, or its handler

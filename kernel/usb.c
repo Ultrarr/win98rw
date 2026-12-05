@@ -579,15 +579,10 @@ void usb_vendor_call(struct regs *r)
         u32 room = r->ecx, n = 0;
         if (room > USB_MAX_DEV)
             room = USB_MAX_DEV;
-        if (buf >= KBASE || room * 16 > KBASE - buf) {
+        if (!mm_user_ok(buf, room * 16, 1)) {
             r->eax = 87;
             return;
         }
-        for (u32 a = buf & ~0xFFFu; a < buf + room * 16; a += 4096)
-            if (!mm_user_access(a, 1)) {
-                r->eax = 87;
-                return;
-            }
         for (u32 i = 0; i < USB_MAX_DEV && n < room; i++) {
             struct usb_dev *d = &usb_devs[i];
             if (!d->used)

@@ -327,12 +327,7 @@ static const void *scaled(const u8 *src, u32 n)
     u32 l = gain(0), r = card.hw.ch == 2 ? gain(1) : l;
     if ((l == 65536 && r == 65536) || n > sizeof scratch)
         return src;
-    const short *s = (const short *)src;
-    for (u32 i = 0; i < n / 2; i += card.hw.ch) {
-        scratch[i] = (short)(s[i] * (int)l >> 16);
-        if (card.hw.ch == 2)
-            scratch[i + 1] = (short)(s[i + 1] * (int)r >> 16);
-    }
+    card_scale((u8 *)scratch, src, n, l, r);
     return scratch;
 }
 

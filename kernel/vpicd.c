@@ -78,7 +78,6 @@ static struct virq *virq_of(u32 h)
 
 static u32 irq_of(const struct virq *q) { return (u32)(q - virqs); }
 
-static int alive(const struct vm *v) { return v->state != VM_FREE && v->state != VM_ZOMBIE; }
 
 static u8 pic_reg(u16 cmd, u8 ocw3)
 {
@@ -113,7 +112,7 @@ static int phys_masked(const struct virq *q)
     if (q->mode == FORCE_UNMASK)
         return 0;
     for (u32 i = 0; i < MAX_VMS; i++)
-        if (alive(&vms[i]) && !(vms[i].vmask & bit))
+        if (vm_alive(&vms[i]) && !(vms[i].vmask & bit))
             return 0;
     return 1;
 }

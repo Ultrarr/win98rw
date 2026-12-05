@@ -426,19 +426,10 @@ static u32 gain(int right)
 static void copy_scaled(u8 *d, const u8 *src, u32 nb)
 {
     u32 l = gain(0), r = card.hw.ch == 2 ? gain(1) : l;
-    if (l == 65536 && r == 65536) {
+    if (l == 65536 && r == 65536)
         memcpy(d, src, nb);
-        return;
-    }
-    if (card.hw.bits == 16) {
-        const short *s = (const short *)src;
-        short *o = (short *)d;
-        for (u32 i = 0; i < nb / 2; i++)
-            o[i] = (short)(s[i] * (int)((card.hw.ch == 2 && (i & 1)) ? r : l) >> 16);
-    } else {
-        for (u32 i = 0; i < nb; i++)
-            d[i] = (u8)(((int)src[i] - 128) * (int)((card.hw.ch == 2 && (i & 1)) ? r : l) / 65536 + 128);
-    }
+    else
+        card_scale(d, src, nb, l, r);
 }
 
 static int send_piece(struct side *s)

@@ -132,17 +132,7 @@ void ntk_tick(void)
 static void set_vcall(void (*f)(struct ntk_vcall *)) { vcall_hook = f; }
 
 /* mapped memory of the running program (below the kernel) */
-static int user_ok(u32 p, u32 n)
-{
-    if (p >= KBASE || n > KBASE - p)
-        return 0;
-    if (!n)
-        return 1;
-    for (u32 a = p & ~0xFFFu; a < p + n; a += 4096)
-        if (mm_lin2phys(a) == 0xFFFFFFFFu)
-            return 0;
-    return 1;
-}
+static int user_ok(u32 p, u32 n) { return mm_mapped_range(p, n); }
 
 static u16 pcr_selector(u32 base, u32 limit) { return gdt_alloc(seg_desc(base, limit, 0x92, 0x4)); }
 
