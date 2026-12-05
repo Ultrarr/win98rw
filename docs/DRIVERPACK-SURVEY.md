@@ -18,7 +18,7 @@ certainly fails to load, or fails when it reaches that call.
 
 | Kind | Read | Compared with |
 |---|---|---|
-| VxD (LE) | dynamic links (`INT 20h` + device/service dword), own device id from the DDB | services registered in `kernel/*.c` (VMM, VPICD, VDMAD, V86MMGR, VXDLDR, VDD, IOS, CONFIGMG, MMDEVLDR, SHELL, VWIN32, VTD, VKD) and VxDs of the pack itself |
+| VxD (LE) | dynamic links (`INT 20h` + device/service dword), own device id from the DDB | services registered in `kernel/*.c` (VMM, VPICD, VDMAD, V86MMGR, VXDLDR, VDD, IOS, CONFIGMG, MMDEVLDR, SHELL, VWIN32, VTD, VKD, DDRAW) and VxDs of the pack itself |
 | 16-bit (NE) | module reference table, relocation records | W16HOST built-in modules (`w16/*.c`); entries whose handler is `unimpl` count as missing |
 | Win32 (PE) | import directory | export tables of our built DLLs |
 | Kernel mode (PE .SYS/.MPD) | import directory | NTOSKRNL.EXE, HAL.DLL, and the ReactOS PortCls/KS/DRMK `.spec` exports |
@@ -33,15 +33,17 @@ version information names Microsoft are not examined
 
 | Kind | Judged | Import everything they need |
 |---|---|---|
-| VxD | 300 | 130 |
-| 16-bit `.DRV`/`.DLL` | 233 | 69 |
+| VxD | 300 | 133 |
+| 16-bit `.DRV`/`.DLL` | 233 | 79 |
 | Win32 `.DLL`/`.EXE`/`.CPL` | 483 | 397 |
 | Kernel mode `.SYS`/`.MPD` | 123 | 5 |
 
-Driver folders whose every judged file links: 5 of 161: two display
-drivers (`[GFX]_qemu`, `[GFX]_powervr_pcx1_pcx2`), the AHCI driver
-(`[HDC]_rloew_generic_ahci`) and two WDM sound drivers
-(`[SND]_andrew-hoffman_hdaudio`, `[SND]_via_vinyl_ac97`).
+Driver folders whose every judged file links: 9 of 161: six display
+drivers (`[GFX]_qemu`, `[GFX]_powervr_pcx1_pcx2`, `[GFX]_vbemp` (the
+generic VESA driver), `[GFX]_mediagx`, `[GFX]_3dfx_voodoo_2_(pyrogx_patched)`,
+`[GFX]_s3_unichrome_k8`), the AHCI driver (`[HDC]_rloew_generic_ahci`)
+and two WDM sound drivers (`[SND]_andrew-hoffman_hdaudio`,
+`[SND]_via_vinyl_ac97`).
 
 The first survey (same month, before the display work of PRs #146-#149)
 had 44 VxDs, 21 16-bit files and 295 Win32 files linking, and 2 folders.
@@ -55,8 +57,8 @@ DirectDraw/Direct3D HAL DLL. GDI32 can already run such a driver through
 W16HOST (`W98RW_DISPLAY`, the Cirrus driver), so this is the closest
 class.
 
-Of the judged display files, 437 of 582 link: 38 of 44 display `.DRV`
-files, 66 of 100 VxDs, 307 of 364 Win32 files. Done for them: the DIBENG
+Of the judged display files, 450 of 582 link: 43 of 44 display `.DRV`
+files, 69 of 100 VxDs, 307 of 364 Win32 files. Done for them: the DIBENG
 entries (`DIB_StrBlt`, `DIB_ScanLR`, `DIB_GetCharWidth`, `DIB_DibBlt`,
 `DIB_DibBltExt`, `DIB_BitmapBits`), the 16-bit KERNEL local heap and file
 calls, VMM page services and AGP GART (answered as on a machine without
@@ -65,16 +67,18 @@ devices ([cleanroom/vxd-services.md](cleanroom/vxd-services.md) 14-15),
 DDRAW's heap manager, KERNEL32 thunk helpers and ToolHelp32, and
 `NTKERN`'s VxD services (004Bh; the Matrox and PowerVR mini-VDDs use
 service 9, PDO to device node), which load `NTKERN.VXD` without the rest
-of the WDM layer ([WDM.md](WDM.md), "Services for VxDs").
+of the WDM layer ([WDM.md](WDM.md), "Services for VxDs"), the DirectDraw
+device (004Ah) that 17 mini-VDDs and AGP miniports ask for write
+combining on the frame buffer ([cleanroom/vxd-services.md](cleanroom/vxd-services.md)
+17), and 16 -> 32 flat thunks (`C16ThkSL01`, KERNEL.631) for the 13
+16-bit files that call a 32-bit DLL of their own, 5 of them display
+`.DRV`s ([cleanroom/win16-thunks.md](cleanroom/win16-thunks.md) 6.5).
 
 What still blocks:
 
-1. The DirectDraw VxD (004Ah): 17 mini-VDDs link its services 0 and 1;
-   their meaning is not in our sources.
-2. `C16ThkSL01` (KERNEL.631, 16-bit side of flat thunks): 5 `.DRV`s.
-3. `VMD` (000Ch), `Call_When_VM_Returns`, `Close_VM`, `_GetVxDName` and
-   other single VMM services: a few VxDs each.
-4. Win32: `MFC42.DLL` (control panel pages), `DCIMAN32.DLL`, SETUPAPI INF
+1. `VMD` (000Ch), `Call_When_VM_Returns`, `Close_VM`, `_GetVxDName`,
+   `_ContextSwitch` and other single VMM services: a few VxDs each.
+2. Win32: `MFC42.DLL` (control panel pages), `DCIMAN32.DLL`, SETUPAPI INF
    functions, `GetGlyphOutlineA`, `GetRasterizerCaps` (OpenGL ICDs).
 
 ### Sound (41 folders)
@@ -128,12 +132,14 @@ Win32: SETUPAPI device installer functions (7), OLE32
 
 ## INF directives
 
-DRVINST handles `CopyFiles`, `DelFiles`, `RenFiles`, `UpdateInis`,
-`AddReg`, `DelReg`; `LogConfig` and `DriverVer` need no action. Ignored
-today: `Include`/`Needs` (16 and 12 INFs; they pull sections from
-Windows' own INFs, which the system disk does not carry),
-`UpdateAutoBat` (13), `.HW` sections (10, hardware-key registry entries),
-`AlsoInstall`, `UpdateCfgSys`, `UpdateIniFields`, uninstall sections.
+DRVINST handles every directive the pack's install sections use but two
+vendor typos (`MaxInstance`, `UpdateInit`): `Include`/`Needs`/`AlsoInstall`
+through win98rw's own `KS.INF`, `WDMAUDIO.INF`, `KSCAPTUR.INF`,
+`KSFILTER.INF` and `MSDV.INF`, `.HW` sections, `UpdateIniFields`,
+`UpdateAutoBat`, `UpdateCfgSys`, and the uninstall directives with
+`DRVINST /R` ([DRIVERPACK.md](DRIVERPACK.md#inf-directives)). `LogConfig`,
+`DriverVer` and Windows NT's `.Services`, `BusType`, `Characteristics`,
+`DeviceID` need no action.
 
 ## Running it
 

@@ -9,11 +9,15 @@
  * longest ago, else the oldest. Drums sound at fixed pitches and fade on
  * their own. QEMU's AdLib reads as an OPL3 (no bits 1 and 2 in its
  * status) but has only the first nine voices; W98RW_FM=2 takes the chip
- * as an OPL2, W98RW_FM=0 leaves it alone.
+ * as an OPL2, W98RW_FM=0 leaves it alone. PORTCLS.SYS builds the same
+ * file as its FM synthesizer miniport (ntkern/portcls).
  * SPDX-License-Identifier: GPL-2.0-or-later */
+#ifdef FM_KERNEL                        /* in PORTCLS.SYS: ntkern/portcls/midiports.cpp */
+#include "fmkern.h"
+#else
 #include "winmm.h"
-
 #define FM 0x388
+#endif
 
 /* modulator then carrier: 20h AM/VIB/EGT/KSR/MULT, 40h KSL/TL, 60h AR/DR,
  * 80h SL/RR, E0h waveform; C0h feedback and connection */

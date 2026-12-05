@@ -42,7 +42,8 @@ EXPORT DWORD WINAPI W98RW_DisplayEvents(LPDWORD vm, LPDWORD focus)
 /* A DOS VM's text screen: a 16-byte header (mode, columns, rows, flags 1
  * text 2 full screen 4 changed 8 in a window 10h waits for full screen,
  * cursor column/row, cursor start/end line, start offset, VM id, mouse
- * flags: 1 a program uses INT 33h, 2 its cursor is shown) and the
+ * flags: 1 a program uses INT 33h, 2 its cursor is shown; flag 20h: a
+ * graphics mode shown in the window, W98RW_DosVmGraphics) and the
  * character/attribute pairs. Bytes stored, 0 if there is no such VM. */
 EXPORT DWORD WINAPI W98RW_DosVmScreen(DWORD vm, LPVOID buf, DWORD size)
 {
@@ -70,6 +71,19 @@ EXPORT BOOL WINAPI W98RW_DosVmMouse(DWORD vm, int x, int y, DWORD buttons, DWORD
     return !d9(0xD90B, vm, (u32)x, (u32)y, buttons, (void *)cell, NULL, NULL, NULL);
 }
 
+/* The picture of a DOS window's VM in a graphics mode (screen header flag
+ * 20h): a 16-byte header (mode, memory layout, width and height as words,
+ * changed, character height), the DAC (256 x R, G, B, 6 bits each) and a
+ * byte per pixel, a DAC index, top line first. only_changed: just the
+ * header when nothing changed. Bytes stored, 0 if not in such a mode. */
+EXPORT DWORD WINAPI W98RW_DosVmGraphics(DWORD vm, LPVOID buf, DWORD size, BOOL only_changed)
+{
+    u32 ax;
+    if (d9(0xD90E, vm, size, only_changed ? 1 : 0, 0, buf, &ax, NULL, NULL))
+        return 0;
+    return ax;
+}
+
 /* Characters (OEM code page) into a DOS VM's keyboard buffer, as typed;
  * how many it took (the BIOS buffer holds 15). */
 EXPORT DWORD WINAPI W98RW_DosVmPaste(DWORD vm, const BYTE *text, DWORD n)
@@ -80,14 +94,17 @@ EXPORT DWORD WINAPI W98RW_DosVmPaste(DWORD vm, const BYTE *text, DWORD n)
     return cx;
 }
 
-/* Full screen (the screen must be in a text mode) or back into the window. */
+/* Full screen or back into the window. The screen must be in text mode 3,
+ * or, for a VM in a graphics mode in its window, in that mode (the BIOS's
+ * mode set without clearing, AL bit 7). */
 EXPORT BOOL WINAPI W98RW_DosVmFullScreen(DWORD vm, BOOL full)
 {
     return !d9(0xD908, vm, full ? 1 : 0, 0, 0, NULL, NULL, NULL, NULL);
 }
 
 /* Ask the display owner (USER32) to put a DOS window's VM full screen,
- * as Alt+Enter does: it sees event 2, sets text mode 3 and calls
+ * as Alt+Enter does: it sees event 2, sets text mode 3 (or the VM's
+ * graphics mode) and calls
  * W98RW_DosVmFullScreen. The VM waits until then. */
 EXPORT BOOL WINAPI W98RW_DosVmRequestFullScreen(DWORD vm)
 {

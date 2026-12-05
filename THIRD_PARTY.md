@@ -118,10 +118,14 @@ local use and must not be published.
 
 The source of the FreeDOS kernel, FreeCOM and ReactOS binaries in the
 images is at the pinned commits and release above. The ReactOS drivers
-are built from those sources with one change of ours,
-`ntkern/reactos/patches/portcls-render-ahead.patch` (GPL-2.0 like the
-file it changes): PortCls's WaveCyclic render pin copies data ahead of
-the hardware position instead of just behind it. `ntkern/reactos/include/`
+are built from those sources with changes of ours in
+`ntkern/reactos/patches/` (GPL-2.0 like the files they change): PortCls's
+WaveCyclic render pin copies data ahead of the hardware position, its
+MIDI pin takes states and writes, and a registered subdevice keeps its
+port. Two files of PortCls are left out: `miniport_dmus.cpp`, which is
+Microsoft's sample code (not used, by our clean-room rules), and
+`miniport_fmsynth.cpp`, a stub; `ntkern/portcls/` (ours) takes their
+place. `ntkern/reactos/include/`
 (ours) stands in for two of its generated or library headers.
 
 `tests/wine/` itself (`winetest.c`, `support.c`, `compat.h`,

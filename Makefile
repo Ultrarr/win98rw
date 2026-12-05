@@ -52,7 +52,7 @@ CFLAGS := -m32 $(ARCH) -O2 -std=gnu11 -Wall -Wextra -Werror \
 	-ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin \
 	-fno-asynchronous-unwind-tables -fno-omit-frame-pointer -mgeneral-regs-only \
 	-fno-delete-null-pointer-checks
-KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o vmouse.o xms.o dpmi.o heap.o le.o vmm.o vmmpage.o vmmev.o vxdsys.o vpicd.o configmg.o ntk.o vxdldr.o dioc.o v86mmgr.o config.o regapi.o vxdcall.o console.o vdd.o kdrv.o pcspk.o input.o ata.o bcache.o fat.o kfs.o usb.o uhci.o ohci.o usbhid.o usbmsd.o usbser.o ios.o iosent.o lz4.o lib.o) \
+KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o vmouse.o vvga.o xms.o dpmi.o heap.o le.o vmm.o vmmpage.o vmmev.o vxdsys.o vpicd.o configmg.o ntk.o vxdldr.o dioc.o v86mmgr.o config.o regapi.o vxdcall.o console.o vdd.o kdrv.o pcspk.o input.o ata.o bcache.o fat.o kfs.o usb.o uhci.o ohci.o usbhid.o usbmsd.o usbser.o ios.o iosent.o lz4.o lib.o) \
 	$(B)/kernel/reg.o $(B)/kernel/creg.o $(B)/kernel/ini.o $(B)/kernel/joy.o
 
 all: images $(B)/W32PROBE.EXE $(B)/FM.EXE $(B)/CONTROL.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL
@@ -62,7 +62,7 @@ $(B)/W98RW.COM: loader/w98rw.asm
 	$(NASM) -f bin -w+all -DMIN_CPU=$(CPULEVEL) -o $@ $<
 
 # DOS test programs: tests/foo.asm -> build/FOO.COM
-TESTS := v86test xmstest pictest dpmitest vmtest doswtest moustest vxdtest sbtest hdtest fslock done
+TESTS := v86test xmstest pictest dpmitest vmtest doswtest moustest gfxtest vxdtest sbtest hdtest fslock done
 upper = $(shell echo $(1) | tr a-z A-Z)
 TESTCOMS := $(foreach t,$(TESTS),$(B)/$(call upper,$(t)).COM)
 define testrule
@@ -173,8 +173,8 @@ ROSLINK := -shared -nostdlib -nostartfiles -s -Wl,--subsystem,native -Wl,--image
 KSSRC := api allocators bag device deviceinterface driver clocks connectivity event filter filterfactory \
 	image irp methods misc pin property topology unknown worker kcom swenum
 PCSRC := adapter api connection dispatcher dll dma_slave drm drm_port filter_topology filter_dmus \
-	filter_wavecyclic filter_wavepci filter_wavert guid interrupt irp irpstream miniport miniport_dmus \
-	miniport_fmsynth pin_dmus pin_wavecyclic pin_wavepci pin_wavert pool port port_dmus port_topology \
+	filter_wavecyclic filter_wavepci filter_wavert guid interrupt irp irpstream miniport \
+	pin_dmus pin_wavecyclic pin_wavepci pin_wavert pool port port_dmus port_topology \
 	port_wavecyclic port_wavepci port_wavert port_wavertstream power propertyhandler purecall registry \
 	resource service_group undoc unregister version
 $(RS)/gen/ddk/wdm.h: scripts/reactos.sh scripts/reactos.env tools/xdkgen.py $(wildcard ntkern/reactos/patches/*.patch)
@@ -189,6 +189,16 @@ $(B)/ros/pc/%.o: $(RS)/drivers/wdm/audio/backpln/portcls/%.cpp $(RS)/gen/ddk/wdm
 	@mkdir -p $(@D)
 	$(MINGWXX) -c $(ROSFLAGS) -D_WIN32_WINNT=0x600 -DNTDDI_VERSION=0x06000000 -D_NEW_DELETE_OPERATORS_ \
 		-fno-exceptions -fno-rtti -fno-threadsafe-statics -o $@ $<
+# its MIDI miniports are ours (ntkern/portcls), the FM synthesizer's engine WINMM's
+PCOURS := $(B)/ros/pc/our/midiports.o $(B)/ros/pc/our/fm.o
+$(B)/ros/pc/our/midiports.o: ntkern/portcls/midiports.cpp ntkern/portcls/fmkern.h $(RS)/gen/ddk/wdm.h
+	@mkdir -p $(@D)
+	$(MINGWXX) -c $(ROSFLAGS) -I$(RS)/drivers/wdm/audio/backpln/portcls -Intkern/portcls -D_WIN32_WINNT=0x600 \
+		-DNTDDI_VERSION=0x06000000 -D_NEW_DELETE_OPERATORS_ -fno-exceptions -fno-rtti -fno-threadsafe-statics \
+		-Wall -Wextra -Werror -Wno-unused-parameter -o $@ $<
+$(B)/ros/pc/our/fm.o: w32/winmm/fm.c ntkern/portcls/fmkern.h
+	@mkdir -p $(@D)
+	$(MINGW) -c $(ROSFLAGS) -DFM_KERNEL -Intkern/portcls -Wall -Wextra -Werror -o $@ $<
 $(B)/ros/drmk.o: $(RS)/drivers/wdm/audio/drm/drmk/stubs.cpp $(RS)/gen/ddk/wdm.h
 	@mkdir -p $(@D)
 	$(MINGWXX) -c $(ROSFLAGS) -D_WIN32_WINNT=0x600 -DNTDDI_VERSION=0x06000000 -fno-exceptions -fno-rtti -o $@ $<
@@ -205,7 +215,7 @@ $(B)/KS.SYS: $(addprefix $(B)/ros/ks/,$(addsuffix .o,$(KSSRC))) $(B)/ros/ks.def
 	$(MINGW) $(ROSLINK) -o $@ $^ -lntoskrnl -lhal -lgcc
 $(B)/DRMK.SYS: $(B)/ros/drmk.o $(B)/ros/drmk.def
 	$(MINGWXX) $(ROSLINK) -o $@ $^ -lntoskrnl -lgcc
-$(B)/PORTCLS.SYS: $(addprefix $(B)/ros/pc/,$(addsuffix .o,$(PCSRC))) $(B)/ros/portcls.def $(B)/ros/libks.a $(B)/ros/libdrmk.a
+$(B)/PORTCLS.SYS: $(addprefix $(B)/ros/pc/,$(addsuffix .o,$(PCSRC))) $(PCOURS) $(B)/ros/portcls.def $(B)/ros/libks.a $(B)/ros/libdrmk.a
 	$(MINGWXX) $(ROSLINK) -o $@ $(filter %.o %.def,$^) -L$(B)/ros -lks -ldrmk -lntoskrnl -lhal -lgcc
 WDMAUDIO := $(B)/KS.SYS $(B)/PORTCLS.SYS $(B)/DRMK.SYS
 # AC97WDM.SYS: our PortCls test driver for QEMU's AC'97 (docs/WDM.md)
@@ -714,7 +724,7 @@ $(B)/W16DISP.DRV: tests/w16disp.asm
 	$(NASM) -f bin -w+all -o $@ $<
 # Driver installer: a MinGW C program on our MSVCRT.DLL, and the same code
 # for the host (unit tests; the test images' SYSTEM.REG is made with it)
-DRVSRC := tools/drvinst/main.c tools/drvinst/inf.c tools/drvinst/install.c tools/drvinst/szdd.c tools/drvinst/match.c tools/drvinst/hwscan.c tools/drvinst/dirlist.c common/reg.c common/ini.c common/creg.c common/regstore.c
+DRVSRC := tools/drvinst/main.c tools/drvinst/inf.c tools/drvinst/install.c tools/drvinst/dosedit.c tools/drvinst/szdd.c tools/drvinst/match.c tools/drvinst/hwscan.c tools/drvinst/dirlist.c common/reg.c common/ini.c common/creg.c common/regstore.c
 DRVHDR := $(wildcard tools/drvinst/*.h common/*.h)
 $(B)/DRVINST.EXE: $(DRVSRC) $(DRVHDR)
 	@mkdir -p $(B)
@@ -723,7 +733,7 @@ $(B)/DRVINST.EXE: $(DRVSRC) $(DRVHDR)
 		-Wl,--disable-dynamicbase -o $@ $(DRVSRC)
 
 # Control panel: a Win32 GUI program with the settings and installer code
-CPLSRC := tools/control/control.c tools/control/settings.c tools/drvinst/inf.c tools/drvinst/install.c tools/drvinst/szdd.c tools/drvinst/match.c tools/drvinst/hwscan.c tools/drvinst/dirlist.c common/reg.c common/ini.c common/creg.c common/regstore.c common/joymap.c
+CPLSRC := tools/control/control.c tools/control/settings.c tools/drvinst/inf.c tools/drvinst/install.c tools/drvinst/dosedit.c tools/drvinst/szdd.c tools/drvinst/match.c tools/drvinst/hwscan.c tools/drvinst/dirlist.c common/reg.c common/ini.c common/creg.c common/regstore.c common/joymap.c
 $(B)/control.res.o: tools/control/control.rc tools/control/cplres.h
 	@mkdir -p $(B)
 	$(WINDRES) -o $@ $<

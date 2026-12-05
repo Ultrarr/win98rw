@@ -8,6 +8,20 @@
  * period, and interrupt at the end of each, where the miniport asks the
  * port's service group to copy the next data in (or out).
  *
+ * A Topology port with a second miniport describes the codec's mixer
+ * (the subdevice "Topology"): wave, CD and line in, each through a
+ * volume and a mute node, into a sum, then the master volume and mute
+ * to the speakers; the microphone through the record gain to the
+ * recording. Physical connections tie its wave input to the wave
+ * filter's analog output and its recording output to the wave filter's
+ * microphone input. The nodes answer KSPROPERTY_AUDIO_VOLUMELEVEL and
+ * KSPROPERTY_AUDIO_MUTE from the codec's registers.
+ *
+ * Like the ISA chips' WDM drivers, it also has the FM synthesizer at 388h
+ * (QEMU's AdLib) as a MIDI subdevice "FMSynth": a MIDI port with PortCls's
+ * own FM synthesizer miniport (PcNewMiniport), given the ports in a
+ * resource list of its own. Without the chip the subdevice is left out.
+ *
  * Written from the Windows DDK documentation of the PortCls interfaces,
  * Intel's ICH data sheets and the AC'97 2.3 specification (the same as
  * w32/winmm/ac97.c).
@@ -118,6 +132,8 @@ static void describe(void)
     filter.CategoryCount = 2;
     filter.Categories = categories;
 }
+
+static ULONG codec_base;                /* NAM: the topology miniport's codec registers */
 
 /* ---------------------------------------------------- the miniport */
 
@@ -281,7 +297,7 @@ STDMETHODIMP_(NTSTATUS) Miniport::Init(PUNKNOWN adapter, PRESOURCELIST res, PPOR
     PCM_PARTIAL_RESOURCE_DESCRIPTOR p0 = res->FindTranslatedPort(0), p1 = res->FindTranslatedPort(1);
     if (!p0 || !p1)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
-    nam = p0->u.Port.Start.LowPart;
+    nam = codec_base = p0->u.Port.Start.LowPart;
     nabm = p1->u.Port.Start.LowPart;
     port = port_;
     port->AddRef();
@@ -377,11 +393,210 @@ STDMETHODIMP_(NTSTATUS) Stream::SetState(KSSTATE s)
     return STATUS_SUCCESS;
 }
 
+
+/* ---------------------------------------------------- the topology */
+
+/* filter pins */
+enum { T_WAVE, T_CD, T_LINE, T_MIC, T_SPEAKER, T_REC, T_PINS };
+/* nodes */
+enum { N_WAVE_VOL, N_WAVE_MUTE, N_CD_VOL, N_CD_MUTE, N_LINE_VOL, N_LINE_MUTE, N_SUM, N_MASTER_VOL, N_MASTER_MUTE,
+       N_REC_VOL, N_NODES };
+
+/* each volume node: its codec register, the kind of field (attenuation
+ * from 0 dB, gain around 0 dB, or record gain from 0 dB), in 1.5 dB steps */
+enum { ATT, GAIN, RGAIN };
+static const struct { USHORT reg; UCHAR kind; } vols[N_NODES] = {
+    { 0x18, GAIN }, { 0x18, GAIN }, { 0x12, GAIN }, { 0x12, GAIN }, { 0x10, GAIN }, { 0x10, GAIN }, { 0, 0 },
+    { 0x02, ATT }, { 0x02, ATT }, { 0x1C, RGAIN },
+};
+#define DB(x) LONG((x) * 65536)
+#define STEP DB(1.5)
+
+static LONG db_min(int k) { return k == ATT ? -31 * STEP : k == GAIN ? -23 * STEP : 0; }
+static LONG db_max(int k) { return k == RGAIN ? 15 * STEP : 0; }
+
+static USHORT codec_rd(ULONG r) { return READ_PORT_USHORT(PUSHORT(codec_base + r)); }
+static void codec_wr(ULONG r, USHORT v)
+{
+    WRITE_PORT_USHORT(PUSHORT(codec_base + r), v);
+    LOG("codec %02x = %04x\n", r, v);
+}
+
+/* a channel's field: 5 bits at 8 (left) or 0 (right), 4 bits for the record gain */
+static LONG field_db(USHORT v, int k, ULONG ch)
+{
+    ULONG f = (v >> (ch ? 0 : 8)) & (k == RGAIN ? 15 : 31);
+    return k == ATT ? -LONG(f) * STEP : k == GAIN ? (8 - LONG(f)) * STEP : LONG(f) * STEP;
+}
+
+static USHORT with_db(USHORT v, int k, ULONG ch, LONG db)
+{
+    if (db < db_min(k))
+        db = db_min(k);
+    if (db > db_max(k))
+        db = db_max(k);
+    LONG steps = (db >= 0 ? db + STEP / 2 : db - STEP / 2) / STEP;
+    ULONG f = k == ATT ? -steps : k == GAIN ? 8 - steps : steps;
+    ULONG sh = ch ? 0 : 8, m = (k == RGAIN ? 15u : 31u) << sh;
+    return USHORT((v & ~m) | (f << sh));
+}
+
+static NTSTATUS NTAPI node_prop(PPCPROPERTY_REQUEST r)
+{
+    ULONG n = r->Node;
+    if (n >= N_NODES || n == N_SUM)
+        return STATUS_INVALID_PARAMETER;
+    int vol = r->PropertyItem->Id == KSPROPERTY_AUDIO_VOLUMELEVEL;
+    BOOL is_mute = n == N_WAVE_MUTE || n == N_CD_MUTE || n == N_LINE_MUTE || n == N_MASTER_MUTE;
+    if (vol == is_mute)
+        return STATUS_INVALID_PARAMETER;
+    int k = vols[n].kind;
+    if (r->Verb & KSPROPERTY_TYPE_BASICSUPPORT) {
+        if (r->ValueSize >= sizeof(ULONG) && r->ValueSize < sizeof(KSPROPERTY_DESCRIPTION)) {
+            *PULONG(r->Value) = KSPROPERTY_TYPE_BASICSUPPORT | KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET;
+            r->ValueSize = sizeof(ULONG);
+            return STATUS_SUCCESS;
+        }
+        struct D {
+            KSPROPERTY_DESCRIPTION d;
+            KSPROPERTY_MEMBERSHEADER h;
+            KSPROPERTY_STEPPING_LONG s;
+        } *d = (D *)r->Value;
+        ULONG full = vol ? sizeof(D) : sizeof(KSPROPERTY_DESCRIPTION);
+        if (r->ValueSize < sizeof(KSPROPERTY_DESCRIPTION))
+            return STATUS_BUFFER_TOO_SMALL;
+        RtlZeroMemory(d, r->ValueSize < full ? r->ValueSize : full);
+        d->d.AccessFlags = KSPROPERTY_TYPE_BASICSUPPORT | KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET;
+        d->d.DescriptionSize = full;
+        d->d.PropTypeSet.Set = KSPROPTYPESETID_General;
+        d->d.PropTypeSet.Id = vol ? VT_I4 : VT_BOOL;
+        d->d.MembersListCount = vol;
+        if (vol && r->ValueSize >= full) {
+            d->h.MembersFlags = KSPROPERTY_MEMBER_STEPPEDRANGES;
+            d->h.MembersSize = sizeof(KSPROPERTY_STEPPING_LONG);
+            d->h.MembersCount = 1;
+            d->h.Flags = KSPROPERTY_MEMBER_FLAG_BASICSUPPORT_MULTICHANNEL;
+            d->s.SteppingDelta = STEP;
+            d->s.Bounds.SignedMinimum = db_min(k);
+            d->s.Bounds.SignedMaximum = db_max(k);
+            r->ValueSize = full;
+        } else
+            r->ValueSize = sizeof(KSPROPERTY_DESCRIPTION);
+        return STATUS_SUCCESS;
+    }
+    if (r->InstanceSize < sizeof(LONG) || r->ValueSize < sizeof(LONG))
+        return STATUS_INVALID_PARAMETER;
+    LONG ch = *PLONG(r->Instance);
+    if (ch != 0 && ch != 1 && !(ch == -1 && !vol))
+        return STATUS_INVALID_PARAMETER;
+    USHORT v = codec_rd(vols[n].reg);
+    if (r->Verb & KSPROPERTY_TYPE_GET) {
+        *PLONG(r->Value) = vol ? field_db(v, k, ch) : (v & 0x8000) != 0;
+        r->ValueSize = sizeof(LONG);
+        return STATUS_SUCCESS;
+    }
+    if (r->Verb & KSPROPERTY_TYPE_SET) {
+        LONG x = *PLONG(r->Value);
+        codec_wr(vols[n].reg, vol ? with_db(v, k, ch, x) : USHORT(x ? v | 0x8000 : v & 0x7FFF));
+        return STATUS_SUCCESS;
+    }
+    return STATUS_INVALID_DEVICE_REQUEST;
+}
+
+static PCPROPERTY_ITEM vol_props[] = {
+    { &KSPROPSETID_Audio, KSPROPERTY_AUDIO_VOLUMELEVEL,
+      PCPROPERTY_ITEM_FLAG_GET | PCPROPERTY_ITEM_FLAG_SET | PCPROPERTY_ITEM_FLAG_BASICSUPPORT, node_prop },
+};
+static PCPROPERTY_ITEM mute_props[] = {
+    { &KSPROPSETID_Audio, KSPROPERTY_AUDIO_MUTE,
+      PCPROPERTY_ITEM_FLAG_GET | PCPROPERTY_ITEM_FLAG_SET | PCPROPERTY_ITEM_FLAG_BASICSUPPORT, node_prop },
+};
+DEFINE_PCAUTOMATION_TABLE_PROP(vol_auto, vol_props);
+DEFINE_PCAUTOMATION_TABLE_PROP(mute_auto, mute_props);
+
+static PCPIN_DESCRIPTOR tpins[T_PINS];
+static PCNODE_DESCRIPTOR tnodes[N_NODES];
+#define C(fn, fp, tn, tp) { fn, fp, tn, tp }
+#define F PCFILTER_NODE
+static PCCONNECTION_DESCRIPTOR tconns[] = {
+    C(F, T_WAVE, N_WAVE_VOL, 1), C(N_WAVE_VOL, 0, N_WAVE_MUTE, 1), C(N_WAVE_MUTE, 0, N_SUM, 1),
+    C(F, T_CD, N_CD_VOL, 1), C(N_CD_VOL, 0, N_CD_MUTE, 1), C(N_CD_MUTE, 0, N_SUM, 1),
+    C(F, T_LINE, N_LINE_VOL, 1), C(N_LINE_VOL, 0, N_LINE_MUTE, 1), C(N_LINE_MUTE, 0, N_SUM, 1),
+    C(N_SUM, 0, N_MASTER_VOL, 1), C(N_MASTER_VOL, 0, N_MASTER_MUTE, 1), C(N_MASTER_MUTE, 0, F, T_SPEAKER),
+    C(F, T_MIC, N_REC_VOL, 1), C(N_REC_VOL, 0, F, T_REC),
+};
+#undef C
+#undef F
+static GUID tcategories[2];
+static PCFILTER_DESCRIPTOR tfilter;
+
+static void describe_topology(void)
+{
+    static const GUID *cats[T_PINS] = { &KSCATEGORY_AUDIO, &KSNODETYPE_CD_PLAYER,
+                                        &KSNODETYPE_LINE_CONNECTOR, &KSNODETYPE_MICROPHONE, &KSNODETYPE_SPEAKER,
+                                        &KSCATEGORY_AUDIO };
+    for (ULONG i = 0; i < T_PINS; i++) {
+        KSPIN_DESCRIPTOR *k = &tpins[i].KsPinDescriptor;
+        k->DataRangesCount = 1;
+        k->DataRanges = bridges;
+        k->DataFlow = i == T_SPEAKER || i == T_REC ? KSPIN_DATAFLOW_OUT : KSPIN_DATAFLOW_IN;
+        k->Communication = KSPIN_COMMUNICATION_NONE;
+        k->Category = cats[i];
+    }
+    for (ULONG i = 0; i < N_NODES; i++) {
+        BOOL mute = i == N_WAVE_MUTE || i == N_CD_MUTE || i == N_LINE_MUTE || i == N_MASTER_MUTE;
+        tnodes[i].Type = i == N_SUM ? &KSNODETYPE_SUM : mute ? &KSNODETYPE_MUTE : &KSNODETYPE_VOLUME;
+        tnodes[i].AutomationTable = i == N_SUM ? NULL : mute ? &mute_auto : &vol_auto;
+    }
+    tcategories[0] = KSCATEGORY_AUDIO;
+    tcategories[1] = KSCATEGORY_TOPOLOGY;
+    tfilter.PinSize = sizeof(PCPIN_DESCRIPTOR);
+    tfilter.PinCount = T_PINS;
+    tfilter.Pins = tpins;
+    tfilter.NodeSize = sizeof(PCNODE_DESCRIPTOR);
+    tfilter.NodeCount = N_NODES;
+    tfilter.Nodes = tnodes;
+    tfilter.ConnectionCount = sizeof tconns / sizeof tconns[0];
+    tfilter.Connections = tconns;
+    tfilter.CategoryCount = 2;
+    tfilter.Categories = tcategories;
+}
+
+class Topology final : public IMiniportTopology {
+public:
+    LONG refs = 1;
+    STDMETHODIMP QueryInterface(REFIID iid, PVOID *out)
+    {
+        if (IsEqualGUIDAligned(iid, IID_IUnknown) || IsEqualGUIDAligned(iid, IID_IMiniport) ||
+            IsEqualGUIDAligned(iid, IID_IMiniportTopology)) {
+            *out = PVOID(PMINIPORTTOPOLOGY(this));
+            AddRef();
+            return STATUS_SUCCESS;
+        }
+        *out = NULL;
+        return STATUS_INVALID_PARAMETER;
+    }
+    STDMETHODIMP_(ULONG) AddRef() { return InterlockedIncrement(&refs); }
+    STDMETHODIMP_(ULONG) Release()
+    {
+        LONG n = InterlockedDecrement(&refs);
+        if (!n)
+            delete this;
+        return n;
+    }
+    STDMETHODIMP_(NTSTATUS) GetDescription(PPCFILTER_DESCRIPTOR *d) { *d = &tfilter; return STATUS_SUCCESS; }
+    STDMETHODIMP_(NTSTATUS) DataRangeIntersection(ULONG, PKSDATARANGE, PKSDATARANGE, ULONG, PVOID, PULONG)
+    {
+        return STATUS_NOT_IMPLEMENTED;
+    }
+    STDMETHODIMP_(NTSTATUS) Init(PUNKNOWN, PRESOURCELIST, PPORTTOPOLOGY) { return STATUS_SUCCESS; }
+};
+
 /* ---------------------------------------------------- the adapter */
 
 static NTSTATUS NTAPI start_device(PDEVICE_OBJECT dev, PIRP irp, PRESOURCELIST res)
 {
-    PPORT port = NULL;
+    PPORT port = NULL, tport = NULL;
     NTSTATUS s = PcNewPort(&port, CLSID_PortWaveCyclic);
     if (!NT_SUCCESS(s))
         return s;
@@ -393,20 +608,66 @@ static NTSTATUS NTAPI start_device(PDEVICE_OBJECT dev, PIRP irp, PRESOURCELIST r
     s = port->Init(dev, irp, PUNKNOWN(PMINIPORTWAVECYCLIC(mp)), NULL, res);
     if (NT_SUCCESS(s))
         s = PcRegisterSubdevice(dev, (PWCHAR)L"Wave", port);
-    LOG("start: %x\n", s);
     mp->Release();
+    /* the codec's mixer, after the wave miniport took the codec out of reset */
+    Topology *tp = NT_SUCCESS(s) ? new Topology : NULL;
+    if (NT_SUCCESS(s))
+        s = tp ? PcNewPort(&tport, CLSID_PortTopology) : STATUS_INSUFFICIENT_RESOURCES;
+    if (NT_SUCCESS(s))
+        s = tport->Init(dev, irp, PUNKNOWN(PMINIPORTTOPOLOGY(tp)), NULL, res);
+    if (NT_SUCCESS(s))
+        s = PcRegisterSubdevice(dev, (PWCHAR)L"Topology", tport);
+    if (NT_SUCCESS(s))
+        s = PcRegisterPhysicalConnection(dev, port, 1, tport, T_WAVE);
+    if (NT_SUCCESS(s))
+        s = PcRegisterPhysicalConnection(dev, tport, T_REC, port, 2);
+    /* the FM synthesizer, when there is one */
+    PRESOURCELIST fres = NULL;
+    PPORT mport = NULL;
+    PMINIPORT fm = NULL;
+    if (NT_SUCCESS(s) && NT_SUCCESS(PcNewResourceSublist(&fres, NULL, NonPagedPool, res, 1))) {
+        CM_PARTIAL_RESOURCE_DESCRIPTOR d;
+        RtlZeroMemory(&d, sizeof d);
+        d.Type = CmResourceTypePort;
+        d.ShareDisposition = CmResourceShareDeviceExclusive;
+        d.Flags = CM_RESOURCE_PORT_IO;
+        d.u.Port.Start.QuadPart = 0x388;
+        d.u.Port.Length = 4;
+        NTSTATUS f = fres->AddEntry(&d, &d);
+        if (NT_SUCCESS(f))
+            f = PcNewPort(&mport, CLSID_PortMidi);
+        if (NT_SUCCESS(f))
+            f = PcNewMiniport(&fm, CLSID_MiniportDriverFmSynthWithVol);
+        if (NT_SUCCESS(f))
+            f = mport->Init(dev, irp, fm, NULL, fres);
+        if (NT_SUCCESS(f))
+            f = PcRegisterSubdevice(dev, (PWCHAR)L"FMSynth", mport);
+        LOG("FM synthesizer: %x\n", f);
+    }
+    if (fm)
+        fm->Release();
+    if (mport)
+        mport->Release();
+    if (fres)
+        fres->Release();
+    LOG("start: %x\n", s);
+    if (tp)
+        tp->Release();
+    if (tport)
+        tport->Release();
     port->Release();
     return s;
 }
 
 static NTSTATUS NTAPI add_device(PDRIVER_OBJECT drv, PDEVICE_OBJECT pdo)
 {
-    return PcAddAdapterDevice(drv, pdo, start_device, 1, 0);
+    return PcAddAdapterDevice(drv, pdo, start_device, 3, 0);
 }
 
 extern "C" NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT drv, PUNICODE_STRING path)
 {
     describe();
+    describe_topology();
     LOG("DriverEntry\n");
     return PcInitializeAdapterDriver(drv, path, (PDRIVER_ADD_DEVICE)add_device);
 }

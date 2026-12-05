@@ -1460,6 +1460,46 @@ and a work item runs in the caller; services 6, 11 and 13 return 0;
 `MmWriteCombined` (2) and `MmUSWCCached` (5) take a free variable MTRR,
 the other types succeed without a change.
 
+## 17. The DirectDraw device's services for display VxDs
+
+Device 4Ah is the DirectDraw device (`DDS_DEVICE_ID` in `vmm.inc` of the
+Windows 98 DDK; DirectX's `DDRAW.VXD`). Display drivers' VxDs and AGP
+miniports of the driver pack link to two of its services, 17 files in
+all (mini-VDDs of 3dfx, Intel 740, S3 Savage/Trio3D/UniChrome, Silicon
+Motion, Trident, NVIDIA, ALi and the generic VESA driver VBEMP; the
+ALi PCI miniports). Built in: `kernel/vxdsys.c`.
+
+Sources: what those third-party drivers do around the calls (their
+dynamic links and the registers and stack they set up, read from their
+own code, which is not Microsoft's) and KB244665 "DOC:
+PCISetPhysicalCacheTypeRange() Parameters and Return Values" with the
+`MEMORY_CACHING_TYPE` and `NTSTATUS` values of the Windows 2000 DDK's
+`wdm.h` and `ntstatus.h`. No Microsoft code was read.
+
+- **Service 0, `Get_Version`** (register based). Callers check carry
+  (VBEMP, SM712, Savage) or a non-zero AX (3dfx, ALi, Intel 740) before
+  they use service 1; a driver that finds no device keeps the frame
+  buffer's caching as it is.
+- **Service 1, set the caching of a physical range** (C convention, the
+  caller pops 16 bytes). Arguments, first to last: the `PHYSICAL_ADDRESS`
+  as two dwords (low, high: every caller pushes 0 for the high one), the
+  length in bytes, a `MEMORY_CACHING_TYPE`. Returns an `NTSTATUS` in EAX
+  (3dfx and ALi store it; nobody else looks). The callers pass the
+  frame buffer's physical address (the PCI BAR, or the VBE LFB the
+  driver looked up) and its size, with type 2 (`MmWriteCombined`). 3dfx
+  first passes type 0 (`MmNonCached`) for the range it set before a
+  mode change, then 2 for the new one. The same arguments and meaning as
+  NTKERN's `_NtKernSetPhysicalCacheTypeRange` (section 16) and
+  `PCISetPhysicalCacheTypeRange` of PCI miniports (KB244665).
+
+| Service | Ours |
+|---|---|
+| 0 `Get_Version` | EAX = 0400h, CF clear (our choice of version) |
+| 1 (low, high, length, type) | type 2 or 5 (`MmUSWCCached`): write combining through a free variable MTRR (aligned power of two, as for NTKERN), `STATUS_SUCCESS`, else `STATUS_UNSUCCESSFUL` (no MTRRs: 486, Pentium, Pentium MMX); types 0, 1, 3, 4: `STATUS_SUCCESS`, nothing changes (device memory stays uncached, RAM write-back; our choice, as NTKERN); a high dword other than 0, a length of 0, a range past 4 GB or a type above 5: `STATUS_INVALID_PARAMETER` (C000000Dh) |
+
+The rest of the table logs "not implemented" with carry set. DIOCTEST
+calls both services from a VxD.
+
 ## Summary of points marked "not documented"
 
 1. VXDLDR_GetVersion value in Windows 98 (and the V86 API's DX value).

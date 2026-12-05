@@ -1,0 +1,104 @@
+diff --git a/drivers/wdm/audio/backpln/portcls/pin_dmus.cpp b/drivers/wdm/audio/backpln/portcls/pin_dmus.cpp
+index 9455d3f..a35fab0 100644
+--- a/drivers/wdm/audio/backpln/portcls/pin_dmus.cpp
++++ b/drivers/wdm/audio/backpln/portcls/pin_dmus.cpp
+@@ -323,19 +323,95 @@ CPortPinDMus::NewIrpTarget(
+     return STATUS_UNSUCCESSFUL;
+ }
+ 
++/* win98rw: a MIDI pin of an IMiniportMidi miniport plays what is
++ * written to it. KSPROPERTY_CONNECTION_STATE goes to the stream;
++ * IOCTL_KS_WRITE_STREAM's headers each hold KSMUSICFORMAT events (a
++ * time from the previous event in ms, a byte count, the bytes, padded
++ * to four), which go to the stream's Write in order, after their time;
++ * the request completes when all were written. */
++typedef struct { ULONG TimeDeltaMs, ByteCount; } MIDI_EVENT;     /* KSMUSICFORMAT */
++
+ NTSTATUS
+ NTAPI
+ CPortPinDMus::DeviceIoControl(
+     IN PDEVICE_OBJECT DeviceObject,
+     IN PIRP Irp)
+ {
+-    UNIMPLEMENTED;
++    PIO_STACK_LOCATION IoStack = IoGetCurrentIrpStackLocation(Irp);
++    ULONG Code = IoStack->Parameters.DeviceIoControl.IoControlCode;
++    ULONG InLength = IoStack->Parameters.DeviceIoControl.InputBufferLength;
++    ULONG OutLength = IoStack->Parameters.DeviceIoControl.OutputBufferLength;
++    NTSTATUS Status = STATUS_NOT_SUPPORTED;
++    ULONG Information = 0;
++
++    if (Code == IOCTL_KS_PROPERTY && InLength >= sizeof(KSPROPERTY))
++    {
++        PKSPROPERTY Property = (PKSPROPERTY)IoStack->Parameters.DeviceIoControl.Type3InputBuffer;
++        PKSSTATE State = (PKSSTATE)Irp->UserBuffer;
++        if (Property && IsEqualGUIDAligned(Property->Set, KSPROPSETID_Connection) &&
++            Property->Id == KSPROPERTY_CONNECTION_STATE)
++        {
++            if (OutLength < sizeof(KSSTATE) || !State)
++                Status = STATUS_BUFFER_TOO_SMALL;
++            else if (Property->Flags & KSPROPERTY_TYPE_SET)
++            {
++                Status = m_MidiStream ? m_MidiStream->SetState(*State) : STATUS_NOT_SUPPORTED;
++                if (NT_SUCCESS(Status))
++                    m_State = *State;
++            }
++            else
++            {
++                *State = m_State;
++                Information = sizeof(KSSTATE);
++                Status = STATUS_SUCCESS;
++            }
++        }
++    }
++    else if (Code == IOCTL_KS_WRITE_STREAM && m_MidiStream && !m_Capture)
++    {
++        Status = KsProbeStreamIrp(Irp, KSSTREAM_WRITE | KSPROBE_ALLOCATEMDL | KSPROBE_PROBEANDLOCK | KSPROBE_SYSTEMADDRESS, 0);
++        PKSSTREAM_HEADER Header = (PKSSTREAM_HEADER)Irp->AssociatedIrp.SystemBuffer;
++        PMDL Mdl = Irp->MdlAddress;
++        ULONG Left = OutLength;
++        while (NT_SUCCESS(Status) && Header && Left >= sizeof(KSSTREAM_HEADER) && Header->Size >= sizeof(KSSTREAM_HEADER) &&
++               Header->Size <= Left)
++        {
++            PUCHAR Data = Header->DataUsed && Mdl ? (PUCHAR)MmGetSystemAddressForMdlSafe(Mdl, NormalPagePriority) : NULL;
++            ULONG Used = Data ? Header->DataUsed : 0, Offset = 0;
++            while (Offset + sizeof(MIDI_EVENT) <= Used)
++            {
++                MIDI_EVENT *Event = (MIDI_EVENT *)(Data + Offset);
++                ULONG Count = Event->ByteCount, Done = 0, Tries = 0;
++                if (Count > Used - Offset - sizeof(MIDI_EVENT))
++                    break;
++                if (Event->TimeDeltaMs)
++                {
++                    LARGE_INTEGER Delay;
++                    Delay.QuadPart = -(LONGLONG)Event->TimeDeltaMs * 10000;
++                    KeDelayExecutionThread(KernelMode, FALSE, &Delay);
++                }
++                while (Done < Count && Tries++ < 100)
++                {
++                    ULONG Written = 0;
++                    if (!NT_SUCCESS(m_MidiStream->Write(Data + Offset + sizeof(MIDI_EVENT) + Done, Count - Done, &Written)))
++                        break;
++                    Done += Written;
++                }
++                Offset += (sizeof(MIDI_EVENT) + Count + 3) & ~3u;
++            }
++            Left -= Header->Size;
++            Header = (PKSSTREAM_HEADER)((PUCHAR)Header + Header->Size);
++            if (Mdl)
++                Mdl = Mdl->Next;
++        }
++        Information = OutLength;
++    }
+ 
+-    Irp->IoStatus.Information = 0;
+-    Irp->IoStatus.Status = STATUS_UNSUCCESSFUL;
++    Irp->IoStatus.Information = Information;
++    Irp->IoStatus.Status = Status;
+     IoCompleteRequest(Irp, IO_NO_INCREMENT);
+ 
+-    return STATUS_UNSUCCESSFUL;
++    return Status;
+ }
+ 
+ NTSTATUS

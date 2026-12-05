@@ -1,0 +1,16 @@
+; MSDV.INF - win98rw's own INF behind "Include = msdv.inf" in ATI's
+; display INFs, which name its DVCR.UpdateIni in their UpdateInis lists.
+; Written for win98rw; only the section name is the drivers' interface.
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+Class=MEDIA
+Provider=%W98RW%
+
+; The DV video codec's SYSTEM.INI entries. win98rw has no DV codec, so
+; there is nothing to add.
+[DVCR.UpdateIni]
+
+[Strings]
+W98RW="win98rw"

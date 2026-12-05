@@ -1,0 +1,19 @@
+; KSCAPTUR.INF - win98rw's own INF behind "Include = kscaptur.inf" in WDM
+; video capture drivers' INFs: the sections they name with Needs. Written
+; for win98rw; only the section names are the drivers' interface.
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+Class=MEDIA
+Provider=%W98RW%
+
+; Capture filters' registration for DirectShow. win98rw has no
+; kernel-streaming proxy for DirectShow yet, so nothing is registered; the
+; capture driver's own entries come from its INF.
+[KSCAPTUR.Registration]
+
+[KSCAPTUR.Registration.NT]
+
+[Strings]
+W98RW="win98rw"

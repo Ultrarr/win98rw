@@ -1,0 +1,138 @@
+# Graphics in a DOS window
+
+A DOS program in an MS-DOS Prompt window that switches to one of the
+VGA's standard graphics modes keeps running in the window, as in
+Windows 98. Other graphics modes still take the full screen. The code is
+`kernel/vvga.c` (the virtual VGA), with `kernel/vm.c` (ports, screen
+focus, the API) and `apps/dosprmpt/` (the window).
+
+| Mode | Picture | Memory | In the window |
+|---|---|---|---|
+| 04h, 05h | 320 × 200, 4 colours (CGA) | B8000h, interleaved | double size |
+| 06h | 640 × 200, 2 colours (CGA) | B8000h, interleaved | double height |
+| 0Dh | 320 × 200, 16 colours | planar | double size |
+| 0Eh | 640 × 200, 16 colours | planar | double height |
+| 10h | 640 × 350, 16 colours | planar | as is |
+| 11h, 12h | 640 × 480, 2 and 16 colours | planar | as is |
+| 13h | 320 × 200, 256 colours | linear (chain-4) | double size |
+| 13h unchained ("mode X") | 320 × 200 or 240, 256 colours | planar | double size |
+
+Not in a window: mode 0Fh (monochrome), VESA modes (INT 10h AX=4F02h) and
+modes of a chip's own BIOS. Setting one of these in a window makes the VM
+wait until the GUI puts it full screen, as before.
+
+## The virtual VGA
+
+A windowed VM never touches the display card. When it sets one of the
+modes above with INT 10h AH=00h, the kernel sets the mode itself, in the
+VM's own VGA (`struct vvga`): the registers (sequencer, graphics
+controller, attribute controller, CRTC, miscellaneous output), the DAC
+and 256 KiB of video memory, with the IBM VGA's register values and
+default palettes for each mode. The BIOS data area gets what the BIOS
+leaves there after a mode set, and INT 43h and INT 1Fh point to the
+video BIOS's fonts (the loader asks for them with INT 10h AX=1130h).
+
+**Memory.** Mode 13h with chain-4 is linear: the 16 pages at A0000h are
+mapped straight to the VM's own frames, so the program draws at full
+speed, and the window learns about changes from the pages' dirty bits.
+The CGA modes use the VM's text shadow pages at B8000h, as the text
+modes do. In the planar modes the pages at A0000h are not present: each
+access faults, and the kernel decodes the instruction and runs it through
+the VGA's logic against the four planes:
+
+- writes: map mask; write modes 0 (rotate, set/reset, logical function,
+  bit mask), 1 (the latches), 2 (colour from the data) and 3 (set/reset
+  through the rotated data and the bit mask);
+- reads: loading the latches; read mode 0 (read map) and 1 (colour
+  compare and don't care).
+
+The instructions: MOV (all forms), MOVS, STOS and LODS with REP, the ALU
+group (ADD, OR, ADC, SBB, AND, SUB, XOR, CMP) with registers and
+immediates, TEST, XCHG, INC, DEC, NOT, NEG, MOVZX, MOVSX, with segment,
+operand size and address size prefixes. A REP string instruction is one
+fault. An instruction the decoder does not know makes the VM wait for
+the full screen (the log says which one), as a mode it does not know.
+
+Turning chain-4 off or on (sequencer register 4) moves the memory
+between the two layouts as the VGA addresses it (plane = address AND 3,
+offset = address / 4), so a game that sets mode 13h and then unchains it
+runs in the window too.
+
+**Ports.** Ports 3C0h-3CFh and 3DAh of a windowed VM come to its virtual
+VGA (the attribute flip-flop, which reading 3DAh resets; DAC read and
+write indexes; 16-bit `OUT DX, AX` to an index and data pair). The CRTC
+(3D4h/3D5h) was already virtual for the text modes.
+
+**The BIOS.** The VM's video BIOS would program the real card (and some
+BIOSes keep their own mode state), so while the virtual VGA is in a
+graphics mode the kernel answers the INT 10h functions programs use
+there: 01h-03h cursor, 05h page, 06h/07h scroll, 08h-0Ah characters,
+0Bh palette, 0Ch/0Dh pixels, 0Eh teletype (DOS output goes through it),
+0Fh mode, 10h attribute registers and DAC (00h-03h, 07h-09h, 10h, 12h,
+13h, 15h, 17h-1Bh), 13h write string, 1Ch (not supported), 4F03h. The
+rest (font information, display combination, VBE information) only
+reads and still goes to the BIOS. A mode set back to a text mode gives
+the window its text screen again.
+
+## The window
+
+DOSPRMPT reads the picture with `W98RW_DosVmGraphics` (INT 2Fh
+AX=D90Eh): a 16-byte header (mode, memory layout, width, height,
+changed, character height), the DAC and one byte per pixel, a DAC index
+after the attribute controller (palette registers, colour plane enable,
+colour select, pel mask). The size is what the CRTC shows (horizontal
+display end, vertical display end, maximum scan line and double
+scanning, offset, start address), so tweaked modes show at their size.
+The screen header of `W98RW_DosVmScreen` has flag 20h while the window
+shows graphics. The window asks for the picture only when something
+changed and draws it with `StretchDIBits`: 320-pixel modes and modes of
+up to 300 lines at double size.
+
+**The mouse.** The window hands the pointer over in the picture's pixels
+(`W98RW_DosVmMouse` with a cell size of 0); INT 33h turns them into the
+mode's virtual screen (640 wide). The window shows the system's pointer;
+the driver draws no cursor of its own in graphics modes.
+
+**Marking and copying.** Dragging (or Shift-dragging while the program
+has the mouse) marks a rectangle of the picture; Enter or the right
+button copies it to the clipboard as a 256-colour DIB (`CF_DIB`) with
+the DAC's colours. Paste (the right button with nothing marked) types
+the clipboard's text, as in text modes.
+
+## Full screen and back
+
+Alt+Enter (or `W98RW_DosVmRequestFullScreen`) asks USER32 for the
+screen. For a VM with graphics in its window, USER32 sets the VM's mode
+with the BIOS (without clearing) instead of text mode 3, then the kernel
+loads the video memory, the DAC and the state registers, and the timing
+registers the program changed from the mode's defaults (so a program's
+own tweaks survive and the BIOS's timings stay where it did not touch
+them). The VM's copy of the video BIOS's own state bytes (40:B9h-BDh)
+comes from the GUI's VM, which has just set the mode.
+
+When a VM leaves the screen (Alt+Enter, `W98RW_DosVmFullScreen(vm,
+FALSE)`) in one of the modes above, the kernel reads the card back into
+its virtual VGA: registers, DAC, the four planes (or the linear memory)
+and goes on with it in the window. In any other graphics mode Alt+Enter
+does nothing, as before.
+
+## Tests
+
+`GFXTEST.COM` (`tests/gfxtest.asm`), run by `DOSPRMPT /T` in its window:
+mode 4 (direct writes and the BIOS), mode 13h (linear memory, the DAC
+through the ports and the BIOS, BIOS pixels and teletype, the mouse in
+graphics), mode 12h (write modes 0 with set/reset and XOR, 1 and 2, read
+modes 0 and 1, the BIOS's 8 × 16 characters), full screen and back in
+mode 12h with the picture checked again, copying a block as a bitmap,
+and mode X. DOSPRMPT checks the pixels of the picture it gets.
+`DOSWTEST` checks that a mode the window cannot show (0Fh) still waits
+for the full screen.
+
+## Left
+
+- Text mode details while graphics are on: INT 10h AH=08h (read a
+  character) returns 0; split screen (line compare) and horizontal
+  panning are not shown; mode 0Fh and VESA modes need the full screen.
+- A graphics cursor drawn by the mouse driver (full screen).
+- DPMI programs in a window (they run full screen from the desktop,
+  [DOSRUN.md](DOSRUN.md)).

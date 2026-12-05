@@ -1,0 +1,16 @@
+diff --git a/drivers/wdm/audio/backpln/portcls/adapter.cpp b/drivers/wdm/audio/backpln/portcls/adapter.cpp
+index 32fd9cc..38a0c7c 100644
+--- a/drivers/wdm/audio/backpln/portcls/adapter.cpp
++++ b/drivers/wdm/audio/backpln/portcls/adapter.cpp
+@@ -301,8 +301,9 @@ PcRegisterSubdevice(
+         }
+     }
+ 
+-    // release SubDevice reference
+-    SubDevice->Release();
++    // win98rw: the create item keeps the SubDevice reference, so that a
++    // port the adapter released after registering it stays (the MIDI
++    // port has nothing else that holds it)
+ 
+     return STATUS_SUCCESS;
+ }

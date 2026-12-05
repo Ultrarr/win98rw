@@ -5,6 +5,7 @@
  *   DRVINST [/Q] [/D windir] /S section file.INF
  *   DRVINST /F [/A] [/Q] [/T] [/D windir] [/H device ...] [pack]
  *   DRVINST /X pack
+ *   DRVINST [/Q] [/D windir] /R device
  *
  *   /L  lists the devices of the INF and their hardware ids
  *   /D  the Windows directory (default: the directory of DRVINST itself,
@@ -21,6 +22,9 @@
  *       (PCI:vvvv:dddd[:ssssssss[:rr[:cccccc]]] or a PnP id such as
  *       *PNPB003); may be given more than once
  *   /X  makes the pack's index, DRVINDEX.TXT, again
+ *   /R  removes a device's driver (a hardware id, or the device's key
+ *       below HKLM\Enum such as PCI\VEN_1274&DEV_1371\BUS_00&DEV_05&FUNC_00),
+ *       with the uninstall directives of its INF if it has them
  * Without a hardware id the INF must describe one device. Exit code 0 on
  * success, 1 on errors, 2 when source files were missing. */
 #include <stdio.h>
@@ -50,7 +54,8 @@ static int usage(void)
     printf("Usage: DRVINST [/L] [/Q] [/T] [/D windir] file.INF [hardware-id]\n"
            "       DRVINST [/Q] [/D windir] /S section file.INF\n"
            "       DRVINST /F [/A] [/Q] [/T] [/D windir] [/H device ...] [pack]\n"
-           "       DRVINST /X pack\n");
+           "       DRVINST /X pack\n"
+           "       DRVINST [/Q] [/D windir] /R device\n");
     return 1;
 }
 
@@ -167,7 +172,7 @@ static int find_test(struct hw_dev *d, int n, const char *windir, int installed)
 
 int main(int argc, char **argv)
 {
-    int list = 0, quiet = 0, findm = 0, all = 0, reindex = 0, ngiven = 0;
+    int list = 0, quiet = 0, findm = 0, all = 0, reindex = 0, ngiven = 0, removem = 0;
     const char *inf_path = 0, *hwid = 0, *dir = 0, *section = 0, *given[16];
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -181,6 +186,7 @@ int main(int argc, char **argv)
             case 'f': findm = 1; break;
             case 'a': all = 1; break;
             case 'x': reindex = 1; break;
+            case 'r': removem = 1; break;
             case 'h':
                 if (++i >= argc || ngiven >= 16) return usage();
                 given[ngiven++] = argv[i];
@@ -231,6 +237,14 @@ int main(int argc, char **argv)
     }
     c.windir = windir;
     c.quiet = quiet;
+    if (removem) {
+        const char *err = drv_remove(&c, inf_path);
+        if (err)
+            printf("Error: %s\n", err);
+        else if (!quiet)
+            printf("Removed: %s\n", inf_path);
+        return err ? 1 : 0;
+    }
     if (findm) {
         char pack[260];
         if (inf_path)
@@ -252,7 +266,8 @@ int main(int argc, char **argv)
         if (err)
             printf("Error: %s\n", err);
         else if (!quiet)
-            printf("Installed: [%s], %d file(s) copied%s\n", section, c.copied, c.missing ? ", some files missing" : "");
+            printf("Installed: [%s], %d file(s) copied%s%s\n", section, c.copied, c.missing ? ", some files missing" : "",
+                   c.restart ? "; restart to use it" : "");
         inf_free(inf);
         return err ? 1 : c.missing ? 2 : 0;
     }

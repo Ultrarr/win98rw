@@ -26,6 +26,7 @@
 #endif
 #include "install.h"
 #include "szdd.h"
+#include "dosedit.h"
 #include "../../common/reg.h"
 #include "../../common/ini.h"
 #include "../../common/regstore.h"
@@ -159,19 +160,10 @@ static const char *dirid(int id, void *ctx)
     return b;
 }
 
-struct inf *drv_open(struct drv_ctx *c, const char *inf_path)
+/* Loads an INF; %01% is its own directory while it is parsed. */
+static struct inf *load_inf(struct drv_ctx *c, const char *inf_path)
 {
-    if (!c->sep) {
-#ifdef _WIN32
-        c->sep = '\\';
-#else
-        c->sep = '/';
-#endif
-    }
-    c->inf = 0;
-    /* %01% needs the INF's directory: parse once to learn it is enough,
-     * the directory comes from the path itself */
-    struct inf tmp;
+    struct inf tmp, *save = c->inf;
     memset(&tmp, 0, sizeof tmp);
     const char *sl = strrchr(inf_path, '\\'), *sl2 = strrchr(inf_path, '/');
     if (sl2 > sl)
@@ -182,8 +174,21 @@ struct inf *drv_open(struct drv_ctx *c, const char *inf_path)
     tmp.dir = dir;
     c->inf = &tmp;
     struct inf *inf = inf_load(inf_path, dirid, c);
-    c->inf = inf;
+    c->inf = save;
     return inf;
+}
+
+struct inf *drv_open(struct drv_ctx *c, const char *inf_path)
+{
+    if (!c->sep) {
+#ifdef _WIN32
+        c->sep = '\\';
+#else
+        c->sep = '/';
+#endif
+    }
+    c->inf = load_inf(c, inf_path);
+    return c->inf;
 }
 
 /* ------------------------------------------------------------ models */
@@ -303,6 +308,20 @@ static void add_reg(struct drv_ctx *c, const char *sect, struct rkey *hkr)
     }
 }
 
+/* The keys an install is writing (its driver key and Enum key): a DelReg
+ * line that names one of them or a key above them (OPTi's INFs delete
+ * whole Class and Enum branches of older installs) leaves them alone. */
+static struct rkey *g_keep[2];
+
+static int holds_kept(struct rkey *k)
+{
+    for (int i = 0; i < 2; i++)
+        for (struct rkey *x = g_keep[i]; x; x = x->parent)
+            if (x == k)
+                return 1;
+    return 0;
+}
+
 static void del_reg(struct drv_ctx *c, const char *sect, struct rkey *hkr)
 {
     struct inf_sect *s = inf_section(c->inf, sect);
@@ -316,7 +335,7 @@ static void del_reg(struct drv_ctx *c, const char *sect, struct rkey *hkr)
             continue;
         if (l->nf > 2)
             reg_delete_value(k, l->f[2]);
-        else if (k != hkr)
+        else if (k != hkr && !holds_kept(k))
             reg_delete_key(k);
     }
 }
@@ -501,6 +520,22 @@ static void ren_files(struct drv_ctx *c, const char *sect)
 
 /* ------------------------------------------------------------ INI files */
 
+/* An INI file named in an INF: in the Windows directory unless a path is
+ * given; DOS names are upper case on the host. */
+static void ini_path(struct drv_ctx *c, const char *f, char *path, size_t cap)
+{
+    if (strchr(f, '\\') || strchr(f, '/') || strchr(f, ':'))
+        snprintf(path, cap, "%s", f);
+    else
+        snprintf(path, cap, "%s%s", c->windir, f);
+    fixsep(c, path);
+    if (!exists(path)) {
+        char *b = strrchr(path, c->sep);
+        for (b = b ? b + 1 : path; *b; b++)
+            *b = (char)toupper((unsigned char)*b);
+    }
+}
+
 static void update_inis(struct drv_ctx *c, const char *sect)
 {
     struct inf_sect *s = inf_section(c->inf, sect);
@@ -510,16 +545,7 @@ static void update_inis(struct drv_ctx *c, const char *sect)
             continue;
         char path[300];
         const char *f = l->f[0];
-        if (strchr(f, '\\') || strchr(f, '/') || strchr(f, ':'))
-            snprintf(path, sizeof path, "%s", f);
-        else
-            snprintf(path, sizeof path, "%s%s", c->windir, f);
-        fixsep(c, path);
-        if (!exists(path)) {    /* DOS names are upper case on the host */
-            char *b = strrchr(path, c->sep);
-            for (b = b ? b + 1 : path; *b; b++)
-                *b = (char)toupper((unsigned char)*b);
-        }
+        ini_path(c, f, path, sizeof path);
         unsigned long len = 0;
         char *t = drv_read_file(path, &len);
         uint32_t nl;
@@ -534,7 +560,207 @@ static void update_inis(struct drv_ctx *c, const char *sect)
     }
 }
 
+/* UpdateIniFields: ini-file,ini-section,profile-name,old-field,new-field,flags */
+static void update_ini_fields(struct drv_ctx *c, const char *sect)
+{
+    struct inf_sect *s = inf_section(c->inf, sect);
+    for (int i = 0; s && i < s->n; i++) {
+        struct inf_line *l = &s->l[i];
+        if (l->nf < 4)
+            continue;
+        char path[300];
+        ini_path(c, l->f[0], path, sizeof path);
+        const char *old = l->nf > 3 && *l->f[3] ? l->f[3] : 0;
+        const char *nw = l->nf > 4 && *l->f[4] ? l->f[4] : 0;
+        int flags = l->nf > 5 ? (int)strtoul(l->f[5], 0, 0) : 0;
+        if (!old && !nw)
+            continue;
+        if (dos_ini_fields(path, l->f[1], l->f[2], old, nw, flags))
+            say(c, "  %s: cannot write", path, 0);
+        else
+            say(c, "  %s [%s] fields updated", l->f[0], l->f[1]);
+    }
+}
+
+/* ------------------------------------------------------- DOS start files */
+
+/* The root of the boot drive, where AUTOEXEC.BAT and CONFIG.SYS are:
+ * C:\ for C:\WINDOWS\, the parent directory of a Windows directory on
+ * the host (the image's root). With a trailing separator. */
+static void boot_root(struct drv_ctx *c, char *out, size_t cap)
+{
+    const char *w = c->windir;
+    if (w[0] && w[1] == ':') {
+        snprintf(out, cap, "%.2s%c", w, c->sep);
+        return;
+    }
+    snprintf(out, cap, "%s", w);
+    size_t n = strlen(out);
+    while (n && (out[n - 1] == '\\' || out[n - 1] == '/'))
+        out[--n] = 0;
+    char *b = strrchr(out, c->sep);
+    if (b)
+        b[1] = 0;
+    else
+        snprintf(out, cap, ".%c", c->sep);
+}
+
+/* A file in the boot root by its DOS name (upper or lower case on the
+ * host); *out is the upper-case path when neither is there. */
+static int root_file(struct drv_ctx *c, const char *name, char *out, size_t cap)
+{
+    char r[260];
+    boot_root(c, r, sizeof r);
+    for (int cs = 0; cs < 2; cs++) {
+        snprintf(out, cap, "%s%s", r, name);
+        if (cs)
+            for (char *p = out + strlen(r); *p; p++)
+                *p = (char)tolower((unsigned char)*p);
+        if (exists(out))
+            return 1;
+    }
+    snprintf(out, cap, "%s%s", r, name);
+    return 0;
+}
+
+/* A section of KEY=a,b,c,d lines as dos_entry; LDID fields become
+ * directories (PrefixPath, RemOldPath, the first of TmpDir). */
+static int dos_entries(struct drv_ctx *c, struct inf_sect *s, struct dos_entry *e, int cap)
+{
+    int n = 0;
+    for (int i = 0; s && i < s->n && n < cap; i++) {
+        struct inf_line *l = &s->l[i];
+        if (!l->key)
+            continue;
+        const char *f[4] = { 0, 0, 0, 0 };
+        for (int k = 0; k < 4 && k < l->nf; k++)
+            f[k] = l->f[k];
+        int ldids = !cfg_stricmp(l->key, "PrefixPath") || !cfg_stricmp(l->key, "RemOldPath") ? 2
+                  : !cfg_stricmp(l->key, "TmpDir") ? 1 : 0;
+        for (int k = 0; k < ldids; k++)
+            if (f[k] && *f[k] && isdigit((unsigned char)*f[k])) {
+                const char *d = dirid(atoi(f[k]), c);
+                f[k] = d ? d : 0;
+            }
+        e[n].key = l->key;
+        e[n].a = f[0];
+        e[n].b = f[1];
+        e[n].c = f[2];
+        e[n].d = f[3];
+        n++;
+    }
+    return n;
+}
+
+static void update_autobat(struct drv_ctx *c, const char *sect)
+{
+    struct dos_entry e[64];
+    char path[300];
+    root_file(c, "AUTOEXEC.BAT", path, sizeof path);
+    int n = dos_entries(c, inf_section(c->inf, sect), e, 64);
+    if (dos_autobat(path, e, n))
+        say(c, "  %s: cannot write", path, 0);
+    else
+        say(c, "  AUTOEXEC.BAT updated", 0, 0);
+}
+
+/* CONFIG.SYS: FreeDOS reads FDCONFIG.SYS first, so that one if it is
+ * there */
+static void update_cfgsys(struct drv_ctx *c, const char *sect)
+{
+    struct dos_entry e[64];
+    char path[300], dosdir[260];
+    if (!root_file(c, "FDCONFIG.SYS", path, sizeof path))
+        root_file(c, "CONFIG.SYS", path, sizeof path);
+    if (c->windir[0] && c->windir[1] == ':')
+        snprintf(dosdir, sizeof dosdir, "%s", c->windir);
+    else
+        snprintf(dosdir, sizeof dosdir, "C:\\WINDOWS\\");
+    int n = dos_entries(c, inf_section(c->inf, sect), e, 64);
+    if (dos_cfgsys(path, e, n, dosdir))
+        say(c, "  %s: cannot write", path, 0);
+    else
+        say(c, "  %s updated", strrchr(path, c->sep) ? strrchr(path, c->sep) + 1 : path, 0);
+}
+
 /* ------------------------------------------------------------ install */
+
+/* ------------------------------------------------- Include and Needs */
+
+/* A file in a directory, by any case of its name (the host's file system
+ * is case-sensitive). dir ends with a separator. */
+static int find_in_dir(struct drv_ctx *c, const char *dir, const char *name, char *out, size_t cap)
+{
+    snprintf(out, cap, "%s%s", dir, name);
+    fixsep(c, out);
+    if (exists(out))
+        return 1;
+#ifndef _WIN32
+    DIR *d = opendir(*dir ? dir : ".");
+    struct dirent *e;
+    while (d && (e = readdir(d)))
+        if (ieq(e->d_name, name)) {
+            snprintf(out, cap, "%s%s", dir, e->d_name);
+            closedir(d);
+            return 1;
+        }
+    if (d)
+        closedir(d);
+#endif
+    return 0;
+}
+
+/* An INF that Include or AlsoInstall names: next to the INF being
+ * installed (a maker's own, such as ATI's), else in the Windows INF
+ * directory, where win98rw keeps its own versions of the system INFs
+ * drivers name (KS.INF, WDMAUDIO.INF...; tools/drvinst/inf/). Loaded
+ * once per install. */
+static struct inf *include_inf(struct drv_ctx *c, const char *name)
+{
+    for (int i = 0; i < c->ninc; i++) {
+        const char *b = c->inc[i]->path + strlen(c->inc[i]->dir);
+        if (ieq(b, name))
+            return c->inc[i];
+    }
+    if (c->ninc == (int)(sizeof c->inc / sizeof *c->inc))
+        return 0;
+    char p[300], infdir[300];
+    snprintf(infdir, sizeof infdir, "%sINF%c", c->windir, c->sep);
+    fixsep(c, infdir);
+    if (!find_in_dir(c, c->inf->dir, name, p, sizeof p) && !find_in_dir(c, infdir, name, p, sizeof p)) {
+        say(c, "  %s: not found (Include)", name, 0);
+        return 0;
+    }
+    struct inf *inf = load_inf(c, p);
+    if (!inf) {
+        say(c, "  %s: cannot read", p, 0);
+        return 0;
+    }
+    c->inc[c->ninc++] = inf;
+    return inf;
+}
+
+static void include_cb(struct drv_ctx *c, const char *name) { include_inf(c, name); }
+
+/* The INF a section of a directive comes from: the one being read, else
+ * one it includes (msdv.inf gives ATI's INFs DVCR.UpdateIni). */
+static struct inf *owner(struct drv_ctx *c, const char *sect)
+{
+    if (sect[0] == '@' || inf_section(c->inf, sect))
+        return c->inf;
+    for (int i = 0; i < c->ninc; i++)
+        if (inf_section(c->inc[i], sect))
+            return c->inc[i];
+    return c->inf;
+}
+
+static void free_includes(struct drv_ctx *c)
+{
+    for (int i = 0; i < c->ninc; i++)
+        inf_free(c->inc[i]);
+    c->ninc = 0;
+    c->ndone = 0;
+}
 
 /* Each directive's value lists sections: "CopyFiles = a, b". */
 static void each(struct drv_ctx *c, struct inf_sect *is, const char *dir,
@@ -543,13 +769,110 @@ static void each(struct drv_ctx *c, struct inf_sect *is, const char *dir,
     for (int i = 0; i < is->n; i++)
         if (is->l[i].key && ieq(is->l[i].key, dir))
             for (int k = 0; k < is->l[i].nf; k++)
-                if (*is->l[i].f[k])
+                if (*is->l[i].f[k]) {
+                    struct inf *save = c->inf;
+                    c->inf = owner(c, is->l[i].f[k]);
                     fn(c, is->l[i].f[k]);
+                    c->inf = save;
+                }
 }
 
 static struct rkey *g_hkr;
 static void add_reg_cb(struct drv_ctx *c, const char *s) { add_reg(c, s, g_hkr); }
 static void del_reg_cb(struct drv_ctx *c, const char *s) { del_reg(c, s, g_hkr); }
+
+static void run_install(struct drv_ctx *c, struct inf_sect *is, int depth);
+
+/* A section of another INF, as Needs and AlsoInstall name it, run as part
+ * of this install (HKR is the same driver key); each one once. */
+static void run_other(struct drv_ctx *c, struct inf *inf, const char *sect, int depth)
+{
+    struct inf_sect *s = inf ? inf_section(inf, sect) : 0;
+    if (!s) {
+        say(c, "  [%s]: not found in the included INFs", sect, 0);
+        return;
+    }
+    for (int i = 0; i < c->ndone; i++)
+        if (c->done[i].inf == inf && ieq(c->done[i].sect, sect))
+            return;
+    if (c->ndone < (int)(sizeof c->done / sizeof *c->done)) {
+        c->done[c->ndone].inf = inf;
+        c->done[c->ndone].sect = s->name;
+        c->ndone++;
+    }
+    if (depth > 4)
+        return;
+    struct inf *save = c->inf;
+    c->inf = inf;
+    say(c, "  [%s] of %s", s->name, inf->path + strlen(inf->dir));
+    run_install(c, s, depth + 1);
+    c->inf = save;
+}
+
+static int g_depth;
+
+/* Needs = section, ...: from the INFs Include named (the first that has it) */
+static void needs_cb(struct drv_ctx *c, const char *sect)
+{
+    struct inf *hit = 0;
+    for (int i = 0; i < c->ninc && !hit; i++)
+        if (inf_section(c->inc[i], sect))
+            hit = c->inc[i];
+    run_other(c, hit, sect, g_depth);
+}
+
+/* AlsoInstall = section(file.inf), ...: Windows 98 Second Edition's way of
+ * saying Include and Needs in one; without "(file)" the INF itself. */
+static void also_cb(struct drv_ctx *c, const char *v)
+{
+    char sect[128], file[128];
+    const char *o = strchr(v, '(');
+    if (!o) {
+        run_other(c, c->inf, v, g_depth);
+        return;
+    }
+    snprintf(sect, sizeof sect, "%.*s", (int)(o - v), v);
+    snprintf(file, sizeof file, "%s", o + 1);
+    char *e = strchr(file, ')');
+    if (e)
+        *e = 0;
+    for (char *p = sect + strlen(sect); p > sect && (p[-1] == ' ' || p[-1] == '\t');)
+        *--p = 0;
+    run_other(c, include_inf(c, file), sect, g_depth);
+}
+
+static void restart_cb(struct drv_ctx *c, const char *s) { (void)s; c->restart = 1; }
+
+/* An install section's directives. Include first, then what Needs and
+ * AlsoInstall name (they come before the section's own work, so its own
+ * AddReg wins), then the files, the INI and DOS files and the registry. */
+static void run_install(struct drv_ctx *c, struct inf_sect *is, int depth)
+{
+    each(c, is, "Include", include_cb);
+    int save = g_depth;
+    g_depth = depth;
+    for (int i = 0; i < is->n; i++)     /* not through each(): no owner */
+        if (is->l[i].key && (ieq(is->l[i].key, "Needs") || ieq(is->l[i].key, "AlsoInstall")))
+            for (int k = 0; k < is->l[i].nf; k++)
+                if (*is->l[i].f[k])
+                    (ieq(is->l[i].key, "Needs") ? needs_cb : also_cb)(c, is->l[i].f[k]);
+    g_depth = save;
+    each(c, is, "DelFiles", del_files);
+    each(c, is, "RenFiles", ren_files);
+    each(c, is, "CopyFiles", copy_files);
+    each(c, is, "UpdateInis", update_inis);
+    each(c, is, "UpdateIniFields", update_ini_fields);
+    each(c, is, "UpdateAutoBat", update_autobat);
+    each(c, is, "UpdateCfgSys", update_cfgsys);
+    each(c, is, "DelReg", del_reg_cb);
+    each(c, is, "AddReg", add_reg_cb);
+    for (int i = 0; i < is->n; i++)
+        if (is->l[i].key && (ieq(is->l[i].key, "Reboot") || ieq(is->l[i].key, "Restart")))
+            restart_cb(c, 0);
+    for (int i = 0; i < is->n; i++)
+        if (!is->l[i].key && is->l[i].nf == 1 && (ieq(is->l[i].f[0], "Reboot") || ieq(is->l[i].f[0], "Restart")))
+            restart_cb(c, 0);
+}
 
 /* Enum key of a hardware id: *PNPB003 -> ROOT\*PNPB003\0000,
  * ISAPNP\CTL0031 -> ISAPNP\CTL0031\0000. */
@@ -647,13 +970,24 @@ const char *drv_install(struct drv_ctx *c, const struct drv_model *m, const char
         snprintf(key, (size_t)keycap, "%s", dk);
     say(c, "Installing \"%s\" for %s", m->desc, hwid);
 
-    each(c, is, "DelFiles", del_files);
-    each(c, is, "RenFiles", ren_files);
-    each(c, is, "CopyFiles", copy_files);
-    each(c, is, "UpdateInis", update_inis);
     g_hkr = hkr;
-    each(c, is, "DelReg", del_reg_cb);
-    each(c, is, "AddReg", add_reg_cb);
+    g_keep[0] = hkr;
+    g_keep[1] = ek;
+    run_install(c, is, 0);
+    /* <section>.HW: the device's hardware key (its Enum key) is HKR */
+    char hw[200];
+    snprintf(hw, sizeof hw, "%s.HW", m->section);
+    struct inf_sect *hs = inf_section(inf, hw);
+    if (hs) {
+        g_hkr = ek;
+        each(c, hs, "DelReg", del_reg_cb);
+        each(c, hs, "AddReg", add_reg_cb);
+        g_hkr = hkr;
+    }
+    free_includes(c);
+    g_keep[0] = g_keep[1] = 0;
+    if (c->restart)
+        say(c, "The driver asks for a restart", 0, 0);
 
     char infname[40];
     keep_inf(c, infname, sizeof infname);
@@ -669,9 +1003,9 @@ const char *drv_install(struct drv_ctx *c, const struct drv_model *m, const char
     reg_set_str(hkr, "InfPath", infname);
     reg_set_str(hkr, "InfSection", m->section);
     reg_set_str(hkr, "MatchingDeviceId", hwid);
-    /* a WDM driver whose INF leaves DevLoader to the INFs it names in
-     * AlsoInstall or Needs (KS.Registration in ks.inf, Windows 98's own):
-     * NTKERN loads it (docs/WDM.md) */
+    /* a WDM driver whose INF leaves DevLoader to KS.Registration, when
+     * KS.INF was not found (a Windows directory without win98rw's INF
+     * directory): NTKERN loads it all the same (docs/WDM.md) */
     if (reg_str(hkr, "NTMPDriver") && !reg_str(hkr, "DevLoader"))
         reg_set_str(hkr, "DevLoader", "*ntkern");
     if (drv_reg_save(c->windir))
@@ -690,13 +1024,143 @@ const char *drv_install_section(struct drv_ctx *c, const char *section)
     if (drv_reg_load(c->windir) < 0)
         say(c, "Warning: part of the registry could not be read", 0, 0);
     say(c, "Installing [%s] of %s", section, c->inf->path);
-    each(c, is, "DelFiles", del_files);
-    each(c, is, "RenFiles", ren_files);
-    each(c, is, "CopyFiles", copy_files);
-    each(c, is, "UpdateInis", update_inis);
     g_hkr = 0;
-    each(c, is, "DelReg", del_reg_cb);
-    each(c, is, "AddReg", add_reg_cb);
+    run_install(c, is, 0);
+    free_includes(c);
+    if (drv_reg_save(c->windir))
+        return "cannot write the registry";
+    return 0;
+}
+
+/* ------------------------------------------------------------ removal */
+
+/* UninstallFiles, CleanFiles: the files a CopyFiles section names are
+ * deleted from its destination. */
+static void uninst_files(struct drv_ctx *c, const char *sect)
+{
+    char dir[300], p[300];
+    if (sect[0] == '@') {
+        dest_dir(c, "DefaultDestDir", dir, sizeof dir);
+        snprintf(p, sizeof p, "%s%s", dir, sect + 1);
+        remove(p);
+        return;
+    }
+    struct inf_sect *s = inf_section(c->inf, sect);
+    if (!s)
+        return;
+    dest_dir(c, sect, dir, sizeof dir);
+    for (int i = 0; i < s->n; i++) {
+        struct inf_line *l = &s->l[i];
+        const char *dst = l->key ? l->key : l->nf ? l->f[0] : 0;
+        if (!dst || !*dst)
+            continue;
+        snprintf(p, sizeof p, "%s%s", dir, dst);
+        if (remove(p) == 0)
+            say(c, "  %s deleted", p, 0);
+    }
+}
+
+/* UninstallReg, CleanReg: what an AddReg section added is taken away:
+ * its values, and its keys once nothing is left in them (our choice: a
+ * key that still holds something else stays). */
+static void uninst_reg(struct drv_ctx *c, const char *sect)
+{
+    struct inf_sect *s = inf_section(c->inf, sect);
+    for (int i = 0; s && i < s->n; i++) {
+        struct inf_line *l = &s->l[i];
+        struct rkey *k = l->nf ? root_key(l->f[0], g_hkr) : 0;
+        if (!k)
+            continue;
+        k = reg_open(k, l->nf > 1 ? l->f[1] : "", 0);
+        if (!k)
+            continue;
+        if (l->nf > 2)
+            reg_delete_value(k, l->f[2]);
+        if (k != g_hkr && !k->vals && !k->child && l->nf > 1 && *l->f[1])
+            reg_delete_key(k);
+    }
+}
+
+/* UninstallUpdateInis: the lines an UpdateInis section wrote are removed */
+static void uninst_inis(struct drv_ctx *c, const char *sect)
+{
+    struct inf_sect *s = inf_section(c->inf, sect);
+    for (int i = 0; s && i < s->n; i++) {
+        struct inf_line *l = &s->l[i];
+        if (l->nf < 4 || !*l->f[3])
+            continue;
+        char path[300];
+        ini_path(c, l->f[0], path, sizeof path);
+        unsigned long len = 0;
+        char *t = drv_read_file(path, &len);
+        if (!t)
+            continue;
+        uint32_t nl;
+        char *out = ini_update(t, (uint32_t)len, l->f[1], l->f[3], 0, &nl);
+        if (out && drv_write_file(path, out, nl) == 0)
+            say(c, "  %s [%s] updated", l->f[0], l->f[1]);
+        free(out);
+        free(t);
+    }
+}
+
+const char *drv_remove(struct drv_ctx *c, const char *dev)
+{
+    if (!c->sep) {
+#ifdef _WIN32
+        c->sep = '\\';
+#else
+        c->sep = '/';
+#endif
+    }
+    if (drv_reg_load(c->windir) < 0)
+        say(c, "Warning: part of the registry could not be read", 0, 0);
+    struct rkey *hklm = reg_predef(HKEY_LOCAL_MACHINE);
+    char ep[200];
+    snprintf(ep, sizeof ep, "Enum\\%s", dev);
+    struct rkey *ek = reg_open(hklm, ep, 0);
+    if (!ek || !reg_str(ek, "Driver")) {
+        enum_path(dev, ep, sizeof ep);
+        ek = reg_open(hklm, ep, 0);
+    }
+    const char *drv = ek ? reg_str(ek, "Driver") : 0;
+    if (!drv)
+        return "no driver is installed for this device";
+    char full[200], infname[100] = "", section[200] = "";
+    snprintf(full, sizeof full, CLASS_KEY "\\%s", drv);
+    struct rkey *hkr = reg_open(hklm, full, 0);
+    if (hkr && reg_str(hkr, "InfPath"))
+        snprintf(infname, sizeof infname, "%s", reg_str(hkr, "InfPath"));
+    if (hkr && reg_str(hkr, "InfSection"))
+        snprintf(section, sizeof section, "%s", reg_str(hkr, "InfSection"));
+    say(c, "Removing the driver %s", drv, 0);
+
+    /* the INF's own uninstall directives (ATI's INFs have them) */
+    char infdir[300], p[300];
+    snprintf(infdir, sizeof infdir, "%sINF%c", c->windir, c->sep);
+    fixsep(c, infdir);
+    struct inf *save = c->inf;
+    c->inf = 0;
+    if (*infname && *section && find_in_dir(c, infdir, infname, p, sizeof p))
+        c->inf = load_inf(c, p);
+    struct inf_sect *is = c->inf ? inf_section(c->inf, section) : 0;
+    if (is) {
+        each(c, is, "Include", include_cb);
+        g_hkr = hkr;
+        each(c, is, "UninstallFiles", uninst_files);
+        each(c, is, "CleanFiles", uninst_files);
+        each(c, is, "UninstallReg", uninst_reg);
+        each(c, is, "CleanReg", uninst_reg);
+        each(c, is, "UninstallUpdateInis", uninst_inis);
+        free_includes(c);
+    }
+    if (c->inf)
+        inf_free(c->inf);
+    c->inf = save;
+
+    if (hkr)
+        reg_delete_key(hkr);
+    reg_delete_key(ek);
     if (drv_reg_save(c->windir))
         return "cannot write the registry";
     return 0;

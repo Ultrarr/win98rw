@@ -63,7 +63,7 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         ms=$(( ($(date +%s%N) - start) / 1000000 ))
         # isa-debug-exit: status = (code << 1) | 1, so loader code 0 -> 1
         ok=1
-        for want in 'RESULT: PASS' 'V86TEST: PASS' 'HDTEST: PASS' 'LBA, DMA, "' 'XMSTEST: PASS' 'PICTEST: PASS' 'DPMITEST: PASS' 'dpmi: bad client memory' 'dpmi: bad client memory at c0100ff4 (to be written' 'VMTEST: PASS' 'DOSWTEST: PASS' 'DOSWTEST: a key left in the keyboard controller still comes' 'VXDTEST: PASS' 'IOSTEST: PASS' 'SBTEST: PASS' 'W32TEST: PASS' 'DIOCTEST: PASS' 'CONTEST: PASS' 'CRTTEST: PASS' 'NLSTEST: PASS' 'DRVINST: PASS' 'DRVFIND: PASS' 'CONTROL: PASS' 'GUITEST: PASS' 'DRUNTEST: PASS' 'dosrun: the desktop is back' 'DOSPRMPT: PASS' 'MOUSTEST: PASS' 'driver testvxd.vxd (registry)' 'SHELL: PASS' 'REGTEST: PASS' 'APPTEST: PASS' 'FSTEST: PASS' 'COMTEST: PASS' 'REGEDIT: PASS' 'W16TEST: PASS' 'SNDTEST: PASS' 'DSTEST: PASS' 'DSTEST: mixer forced by W98RW_DSCPU=pentium: PASS' 'RECTEST: PASS' 'DITEST: PASS' 'DXTEST: PASS' 'DXTEST: blitters forced by W98RW_DDCPU=pentium: PASS' 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' 'D3DTEST: PASS' 'D3DTEST: pixel loops forced by W98RW_D3DSPAN=generic: PASS' 'D3D8TEST: PASS' 'D3D9TEST: PASS' 'RMTEST: PASS' 'AVITEST: PASS' 'QZTEST: PASS' 'registry: SYSTEM.DAT' 'ALL TESTS DONE'; do
+        for want in 'RESULT: PASS' 'V86TEST: PASS' 'HDTEST: PASS' 'LBA, DMA, "' 'XMSTEST: PASS' 'PICTEST: PASS' 'DPMITEST: PASS' 'dpmi: bad client memory' 'dpmi: bad client memory at c0100ff4 (to be written' 'VMTEST: PASS' 'DOSWTEST: PASS' 'DOSWTEST: a key left in the keyboard controller still comes' 'VXDTEST: PASS' 'IOSTEST: PASS' 'SBTEST: PASS' 'W32TEST: PASS' 'DIOCTEST: PASS' 'CONTEST: PASS' 'CRTTEST: PASS' 'NLSTEST: PASS' 'DRVINST: PASS' 'DRVFIND: PASS' 'CONTROL: PASS' 'GUITEST: PASS' 'DRUNTEST: PASS' 'dosrun: the desktop is back' 'DOSPRMPT: PASS' 'MOUSTEST: PASS' 'GFXTEST: PASS' 'DOSPRMPT: graphics full screen and back' 'driver testvxd.vxd (registry)' 'SHELL: PASS' 'REGTEST: PASS' 'APPTEST: PASS' 'FSTEST: PASS' 'COMTEST: PASS' 'REGEDIT: PASS' 'W16TEST: PASS' 'SNDTEST: PASS' 'DSTEST: PASS' 'DSTEST: mixer forced by W98RW_DSCPU=pentium: PASS' 'RECTEST: PASS' 'DITEST: PASS' 'DXTEST: PASS' 'DXTEST: blitters forced by W98RW_DDCPU=pentium: PASS' 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' 'D3DTEST: PASS' 'D3DTEST: pixel loops forced by W98RW_D3DSPAN=generic: PASS' 'D3D8TEST: PASS' 'D3D9TEST: PASS' 'RMTEST: PASS' 'AVITEST: PASS' 'QZTEST: PASS' 'registry: SYSTEM.DAT' 'ALL TESTS DONE'; do
             grep -q "$want" "$log" || ok=0
         done
         # the tones SNDTEST played, in QEMU's recording of the card, and
@@ -283,25 +283,33 @@ want video && for p in "486 20" "pentium3 64"; do
 done
 # WDM sound (wdmsnd.img): KSTEST plays two tones by kernel streaming through
 # AC97WDM.SYS on PortCls and KS (built from ReactOS), on QEMU's AC'97; then
-# SNDTEST and DSTEST play through WINMM's WDM backend on the same driver
+# SNDTEST and DSTEST play through WINMM's WDM backend on the same driver:
+# the mixer through its topology filter, MIDI through PortCls's FM
+# synthesizer miniport on QEMU's AdLib (recorded to a file of its own)
 want sound && for p in "486 20" "pentium3 64"; do
     set -- $p
     cpu=$1 ram=$2 name="wdmsnd-${1}-${2}m" log="$logs/wdmsnd-${1}-${2}m.log" wav="$logs/wdmsnd-${1}-${2}m.wav"
     [[ -n $profiles && " $profiles " != *" $1 "* ]] && continue
     (( $(qemu_level "$cpu") < cpu_level )) && continue
-    rm -f "$log" "$wav"
+    rm -f "$log" "$wav" "${wav%.wav}-fm.wav"
     timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot -nic none -monitor none -serial none \
         -audiodev wav,id=snd,path="$wav" -device AC97,audiodev=snd \
+        -audiodev wav,id=fm,path="${wav%.wav}-fm.wav" -device adlib,audiodev=fm \
         -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
         -drive "file=$b/wdmsnd.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
     rc=$?
     ok=1
+    # SNDTEST's wave volume 8000h/4000h reaches the codec through the topology's nodes
     for want in 'ntk: NTKERN started 1 device(s)' 'KSTEST: PASS' 'winmm: WDM Audio (wdm)' 'SNDTEST: PASS' \
-        'DSTEST: PASS' 'ALL TESTS DONE'; do
+        'winmm: WDM topology .*: volume nodes 7 0 -1 2 4, mute nodes 8 1 -1 3 5' 'AC97WDM: codec 18 = 1319' \
+        'PORTCLS: FM synthesizer at 388' 'winmm: WDM MIDI .*FMSynth, pin 0, technology 4, 18 notes, volume node 1' \
+        'SNDTEST: FM notes played' 'SNDTEST: MIDI stream and MCI sequencer played' 'DSTEST: PASS' 'ALL TESTS DONE'; do
         grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }
     done
     python3 "$root/scripts/wavcheck.py" "$wav" 1000:1200 500:800 750:400 440:400 440+1500:300 880:300 2000:450 \
         1200:150 1400:400 >> "$log" 2>&1 || ok=0
+    python3 "$root/scripts/wavcheck.py" "${wav%.wav}-fm.wav" 1047:450 660:400 740:400 784:350 880:350 1320:450 \
+        >> "$log" 2>&1 || ok=0
     if [[ $rc -eq 1 && $ok -eq 1 ]]; then
         echo "PASS $name"; summary+="$name 1/1  "
     else

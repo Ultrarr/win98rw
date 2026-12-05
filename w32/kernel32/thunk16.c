@@ -6,7 +6,8 @@
  * Flat thunks (thunk compiler output: a Win32 DLL whose DllMain calls
  * ThunkConnect32 and a 16-bit partner DLL) are connected here too, with
  * the helpers their code calls: FT_Prolog, FT_Thunk, FT_ExitNN and the
- * SMapLS / SUnMapLS family.
+ * SMapLS / SUnMapLS family, and so are 16 -> 32 flat thunks (W16HOST's
+ * C16ThkSL01 calls the targets).
  * Specification: docs/cleanroom/win16-thunks.md.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
@@ -163,9 +164,59 @@ static u16 load16(const char *name, HINSTANCE h32)
     return (u16)(u32)LoadLibrary16(path);
 }
 
+/* 16 -> 32 ("SL01", docs/cleanroom/win16-thunks.md 6.5): the 32-bit
+ * half's thunk data; its targets are a table of flat addresses at
+ * offset_targets from the name of the 16-bit half's thunk data, which
+ * the thunk compiler places right after the table. The 16-bit half's
+ * data has at 10h the connection W16HOST made in ThunkConnect16, whose
+ * first dword is the target table. */
+struct td_sl32 {
+    struct td_common c;
+    u32 reserved1;
+    u32 conn;                   /* the 16-bit half's connection, once connected */
+    char late_binding[4];
+    u32 flags, reserved2, reserved3;
+    int off_targets;            /* from the name of the 16-bit thunk data */
+};
+#define SL16_CONN 0x10
+
+static BOOL connect_sl(struct td_sl32 *t, LPSTR table16, LPSTR name16, LPSTR name32, HINSTANCE h32, DWORD reason)
+{
+    if (reason == DLL_PROCESS_DETACH) {
+        if (t->conn)
+            *(u32 **)t->conn = 0;   /* the 16-bit calls fail from now on */
+        t->conn = 0;
+        return TRUE;
+    }
+    if (reason != DLL_PROCESS_ATTACH)
+        return TRUE;
+    if (!table16 || !w16())
+        return FALSE;
+    u16 h = load16(name16, h32);
+    if (h < 32) {
+        note("k32: ThunkConnect32: %s not loaded\n", name16 ? name16 : "?");
+        return FALSE;
+    }
+    u32 p = w16_proc(h, table16);
+    u8 *t16 = p ? MapSL(p) : 0;
+    if (!t16 || memcmp(t16, t->c.magic, 4) || ((struct td_common *)t16)->checksum != t->c.checksum) {
+        note("k32: ThunkConnect32: %s!%s does not match %s\n", name16, table16, name32 ? name32 : "?");
+        return FALSE;
+    }
+    u32 conn = *(u32 *)(t16 + SL16_CONN);
+    if (!conn) {
+        note("k32: ThunkConnect32: %s did not call ThunkConnect16\n", name16 ? name16 : "?");
+        return FALSE;
+    }
+    *(u32 **)conn = (u32 *)(table16 + t->off_targets);
+    t->conn = conn;
+    dbg("k32: ThunkConnect32 %s <- %s: targets %x\n", name32 ? name32 : "?", name16, (u32)(table16 + t->off_targets));
+    return TRUE;
+}
+
 /* ThunkConnect32(this half's thunk data, name of the 16-bit half's thunk
  * data export, 16-bit DLL, this DLL, its handle, DllMain reason): 1 when
- * connected. 32 -> 16 ("LS01") only. */
+ * connected. 32 -> 16 ("LS01") and 16 -> 32 ("SL01"). */
 EXPORT BOOL WINAPI ThunkConnect32(void *td, LPSTR table16, LPSTR name16, LPSTR name32,
                                   HINSTANCE h32, DWORD reason)
 {
@@ -174,12 +225,10 @@ EXPORT BOOL WINAPI ThunkConnect32(void *td, LPSTR table16, LPSTR name16, LPSTR n
         note("k32: ThunkConnect32: bad thunk data\n");
         return FALSE;
     }
+    if (!memcmp(t->c.magic, "SL01", 4))
+        return connect_sl(td, table16, name16, name32, h32, reason);
     if (reason != DLL_PROCESS_ATTACH)
         return TRUE;
-    if (!memcmp(t->c.magic, "SL01", 4)) {
-        note("k32: %s: 16 -> 32 flat thunk to %s is not supported\n", name32 ? name32 : "?", name16 ? name16 : "?");
-        return FALSE;
-    }
     if (!w16())
         return FALSE;
     u16 h = load16(name16, h32);
