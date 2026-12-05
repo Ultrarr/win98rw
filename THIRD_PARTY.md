@@ -79,6 +79,8 @@ versions, and some of them end up in the disk images that CI publishes.
 | FreeDOS kernel (`KERNEL.SYS`, boot sector), from the fork <https://github.com/RabbitRu/freedos-libretto> at the commit in `scripts/freedos.env` | GPL-2.0-or-later | `scripts/freedos.sh` | the boot floppies and disk images |
 | FreeCOM 0.86 (`COMMAND.COM`), <https://github.com/FDOS/freecom>, release `com086` | GPL-2.0-or-later | `scripts/freedos.sh` | the boot floppies and disk images |
 | ReactOS 0.4.16 at the commit in `scripts/reactos.env`, <https://github.com/reactos/reactos>: `drivers/ksfilter/ks`, `drivers/wdm/audio/backpln/portcls`, `drivers/wdm/audio/drm/drmk` and the headers of `sdk/include` | GPL-2.0 (the headers: mostly public domain or LGPL-2.1-or-later, as each file says) | `scripts/reactos.sh` | `KS.SYS`, `PORTCLS.SYS`, `DRMK.SYS` in `wdmsnd.img` |
+| FreeType 2.14.3 at the commit in `scripts/freetype.env`, <https://github.com/freetype/freetype>: `src/base`, `src/truetype`, `src/sfnt`, `src/raster` and `include` | dual FreeType License / GPL-2.0; win98rw uses it under the GPL-2.0 (its `LICENSE.TXT`, `docs/GPLv2.TXT`) | `scripts/freetype.sh` | `W98TTF.DLL` (with our glue `w32/w98ttf/`, GPL-2.0-or-later), on `system.img`, `bench-hd.img` and the test disk |
+| Liberation Fonts 2.1.5 (Sans, Serif, Mono; regular, bold, italic, bold italic), from the Ubuntu 24.04 package `fonts-liberation` 1:2.1.5-3 (checked against its SHA-256 in the script), unchanged, renamed to 8.3 names (`LSANS.TTF`...) | SIL Open Font License 1.1, Reserved Font Name "Liberation"; copyright (c) 2012 Red Hat, Inc., digitized data (c) 2010 Google Corporation; the licence goes with them as `LIBERATN.TXT` | `scripts/ttfonts.sh` | `C:\WINDOWS\FONTS` on `system.img`, `bench-hd.img`, `C:\TT` of the test disk |
 | Wine 11.0 conformance tests for ddraw, dsound, d3d8 and d3d9, plus `include/wine/test.h` and `include/wine/debug.h`, checked against `tests/wine/SHA256SUMS` | LGPL-2.1-or-later | `scripts/winetest.sh` | the test programs `*_T.EXE` and `wine-hd.img` of `make winetest` |
 
 ### Only with `make system VCREDIST=1`
@@ -116,8 +118,11 @@ build time.
 An image built with `DRIVERPACK` carries those makers' files; it is for
 local use and must not be published.
 
-The source of the FreeDOS kernel, FreeCOM and ReactOS binaries in the
-images is at the pinned commits and release above. The ReactOS drivers
+The source of the FreeDOS kernel, FreeCOM, FreeType and ReactOS binaries
+in the images is at the pinned commits and release above. FreeType is
+built as it is, with our option, module and C library headers
+(`w32/w98ttf/w98ftopt.h`, `w98ftmod.h`, `w98ftlib.h`) and its memory and
+file functions in `w32/w98ttf/ttf.c` in place of its `ftsystem.c`. The ReactOS drivers
 are built from those sources with changes of ours in
 `ntkern/reactos/patches/` (GPL-2.0 like the files they change): PortCls's
 WaveCyclic render pin copies data ahead of the hardware position, its

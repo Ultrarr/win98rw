@@ -1,0 +1,36 @@
+/* FreeType's options for W98TTF.DLL: its own defaults
+ * (freetype/config/ftoption.h), less what win98rw does not use. Only the
+ * TrueType driver, the SFNT tables and the monochrome rasterizer are
+ * built (w98ftmod.h); hinting is the classic TrueType interpreter, as
+ * Windows 98 hints (no subpixel hinting, no anti-aliasing).
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include <freetype/config/ftoption.h>
+#undef FT_CONFIG_OPTION_ENVIRONMENT_PROPERTIES
+#undef FT_CONFIG_OPTION_SUBPIXEL_RENDERING
+#undef FT_CONFIG_OPTION_USE_LZW
+#undef FT_CONFIG_OPTION_USE_ZLIB
+#undef FT_CONFIG_OPTION_USE_BZIP2
+#undef FT_CONFIG_OPTION_USE_PNG
+#undef FT_CONFIG_OPTION_USE_HARFBUZZ
+#undef FT_CONFIG_OPTION_USE_BROTLI
+#undef FT_CONFIG_OPTION_POSTSCRIPT_NAMES
+#undef FT_CONFIG_OPTION_ADOBE_GLYPH_LIST
+#undef FT_CONFIG_OPTION_MAC_FONTS
+#undef FT_CONFIG_OPTION_GUESSING_EMBEDDED_RFORK
+#undef FT_CONFIG_OPTION_INCREMENTAL
+#undef FT_CONFIG_OPTION_SVG
+#undef FT_CONFIG_OPTION_ERROR_STRINGS
+#undef TT_CONFIG_OPTION_EMBEDDED_BITMAPS
+#undef TT_CONFIG_OPTION_COLOR_LAYERS
+#undef TT_CONFIG_OPTION_POSTSCRIPT_NAMES
+#undef TT_CONFIG_OPTION_SFNT_NAMES
+#undef TT_CONFIG_OPTION_SUBPIXEL_HINTING
+#undef TT_CONFIG_OPTION_GX_VAR_SUPPORT
+#undef TT_CONFIG_OPTION_NO_BORING_EXPANSION
+#undef TT_CONFIG_OPTION_BDF
+#undef TT_CONFIG_OPTION_GPOS_KERNING
+#undef FT_DEBUG_LEVEL_ERROR
+#undef FT_DEBUG_LEVEL_TRACE
+#undef FT_DEBUG_LOGGING
+#undef FT_DEBUG_AUTOFIT
+#undef FT_DEBUG_MEMORY

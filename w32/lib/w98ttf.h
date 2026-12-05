@@ -1,0 +1,43 @@
+/* W98TTF.DLL, the TrueType rasterizer GDI32 loads when there are TrueType
+ * fonts (w32/w98ttf/ttf.c, FreeType inside). GDI32 finds the functions
+ * with GetProcAddress. The DLL lives in the shared arena: a face opened by
+ * one process is used by all; it opens the font file only for the length
+ * of a call (handles belong to one process).
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef W98TTF_H
+#define W98TTF_H
+
+/* flags of W98TT_Glyph and W98TT_Outline */
+#define W98TT_BOLD      1       /* made up: one pixel wider strokes, one pixel more advance */
+#define W98TT_ITALIC    2       /* made up: slanted like an oblique */
+#define W98TT_UNHINTED  4       /* no hinting (GGO_UNHINTED) */
+#define W98TT_INDEX     8       /* code is a glyph index, not a character */
+#define W98TT_SYMBOL    16      /* a byte of the symbol character set (F000h + code) */
+
+/* a glyph as the monochrome rasterizer made it; bits stay valid until
+ * the next call */
+struct w98tt_glyph {
+    int adv;                    /* advance in pixels (hinted) */
+    int left, top;              /* bitmap's top left from the origin on the baseline (top: up) */
+    int w, h, pitch;            /* bitmap size; pitch bytes a row (> 0: top row first) */
+    const unsigned char *bits;  /* 1 bit a pixel, bit 7 leftmost */
+    int index;                  /* the glyph index */
+    long lin_adv;               /* unhinted advance, 16.16 pixels */
+};
+
+/* an outline in 26.6 pixels (y up), as FreeType keeps it: valid until the
+ * next call */
+struct w98tt_outline {
+    int n_contours, n_points;
+    const short *ends;          /* the last point of each contour */
+    const long *xy;             /* x, y of each point */
+    const char *tags;           /* bit 0: on the curve; else bit 1: cubic control (never in TrueType) */
+    int adv;                    /* advance in pixels */
+};
+
+typedef void *(WINAPI *w98tt_open_t)(const char *path, int index);
+typedef int (WINAPI *w98tt_glyph_t)(void *face, int ppem, int flags, unsigned code, struct w98tt_glyph *g);
+typedef int (WINAPI *w98tt_outline_t)(void *face, int ppem, int flags, unsigned code, struct w98tt_outline *o);
+typedef void (WINAPI *w98tt_hold_t)(void *face, int on);   /* keep the file open across calls (one process) */
+typedef int (WINAPI *w98tt_kern_t)(void *face, int ppem, unsigned left, unsigned right);   /* pixels */
+#endif

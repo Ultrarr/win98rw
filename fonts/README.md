@@ -22,6 +22,13 @@ original). GDI32 answers the usual Windows names with them: System,
 Fixedsys, Courier, Terminal, Small Fonts, and MS Sans Serif, MS Shell
 Dlg, Arial and Tahoma with W98RW Sans (`w32/gdi32/font.c`).
 
+With TrueType on (the default on the system disk, [docs/NLS.md](../docs/NLS.md#truetype)),
+the system's faces are the Liberation fonts instead, and these raster
+fonts remain for Terminal, Fixedsys, Small Fonts and when TrueType is
+off. `TTFONTS.INF` lists the Liberation fonts in the registry's Fonts
+key; the fonts themselves are fetched by `scripts/ttfonts.sh` and not
+kept here.
+
 W98RW Sans stands in for MS Sans Serif 8 in dialogs. `mkfon.py` makes it
 from the 6x12 cells: each glyph keeps its ink plus one blank column,
 five-column lowercase letters lose one repeated column (not m, w and

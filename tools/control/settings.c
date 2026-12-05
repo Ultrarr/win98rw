@@ -252,6 +252,7 @@ const struct cpl_opt cpl_opts[] = {
     TXT(WSS, GEN, 1),
     CH(DMPORT, GEN, 0, "auto|synth|fm|mpu", 0),
     NUM(DMLATENCY, GEN, 0, 80, 20, 400),
+    CH(TRUETYPE, GEN, 1, "1|0", 0),
     CH(ACCEL, GEN, 0, "1|compat|0", 0),
     CH(HWCURSOR, GEN, 0, "1|0", 0),
     CH(OVERLAY, GEN, 0, "1|0", 0),

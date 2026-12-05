@@ -306,6 +306,27 @@ $(B)/GDI32.DLL: $(GDISRC) w32/gdi32/gdi.h w32/lib/mini.h w32/lib/dyntab.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Wl,--image-base,0xBF800000 -Wl,-e,_DllMain@12 -o $@ $(GDISRC) -lkernel32 -lgcc
 
+# W98TTF.DLL: the TrueType rasterizer GDI32 loads when there are TrueType
+# fonts (w32/w98ttf, docs/NLS.md): FreeType from scripts/freetype.sh
+# (THIRD_PARTY.md) with only its TrueType driver, SFNT tables and the
+# monochrome rasterizer. In the shared arena below GDI32, like it one copy
+# for all processes.
+FTSRC := build/freetype-src
+FTFILES := base/ftbase.c base/ftinit.c base/ftdebug.c base/ftbitmap.c truetype/truetype.c sfnt/sfnt.c raster/raster.c
+FTFLAGS := -Os $(ARCH) -std=gnu11 -w -ffreestanding -fno-asynchronous-unwind-tables -DFT2_BUILD_LIBRARY \
+	-DFT_CONFIG_OPTIONS_H='<w98ftopt.h>' -DFT_CONFIG_MODULES_H='<w98ftmod.h>' \
+	-DFT_CONFIG_STANDARD_LIBRARY_H='<w98ftlib.h>' -Iw32/w98ttf -I$(FTSRC)/include
+$(FTSRC)/include/ft2build.h: scripts/freetype.env scripts/freetype.sh
+	bash scripts/freetype.sh
+	@touch $@
+$(B)/obj/ft/%.o: $(FTSRC)/include/ft2build.h w32/w98ttf/w98ftopt.h w32/w98ttf/w98ftmod.h w32/w98ttf/w98ftlib.h
+	@mkdir -p $(dir $@)
+	$(MINGW) $(FTFLAGS) -c -o $@ $(FTSRC)/src/$*.c
+$(B)/W98TTF.DLL: $(addprefix $(B)/obj/ft/,$(FTFILES:.c=.o)) w32/w98ttf/ttf.c w32/w98ttf/ttlibc.c w32/lib/w98ttf.h w32/lib/mini.c
+	$(MINGW) $(FTFLAGS) -Wall -Wextra -Werror -Wno-unused-parameter -c -o $(B)/obj/ft/ttf.o w32/w98ttf/ttf.c
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF000000 -Wl,-e,_DllMain@12 -o $@ $(B)/obj/ft/ttf.o \
+		w32/w98ttf/ttlibc.c w32/lib/mini.c $(addprefix $(B)/obj/ft/,$(FTFILES:.c=.o)) -lkernel32 -lgcc
+
 USERSRC := $(wildcard w32/user32/*.c) w32/lib/mini.c
 $(B)/USER32.DLL: $(USERSRC) w32/user32/user.h w32/lib/mini.h w32/lib/dyntab.h
 	@mkdir -p $(B)
@@ -539,6 +560,17 @@ $(B)/NLSTEST.EXE: tests/nlstest.c $(B)/nlstest.res.o
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $^ -luser32 -lgdi32 -lkernel32
+
+# TrueType fonts (w32/gdi32/ttf.c, W98TTF.DLL); the Liberation fonts it
+# uses come from scripts/ttfonts.sh
+$(B)/TTTEST.EXE: tests/tttest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lgdi32 -lkernel32
+$(B)/ttf/LSANS.TTF: scripts/ttfonts.sh
+	B=$(B) bash scripts/ttfonts.sh
+	@touch $@
 
 # DirectDraw (docs/directx/plan.md, stage DX-2): DDRAW.DLL, private to each
 # process (base 06A000000h, outside the shared arena), on GDI32's display
@@ -1028,6 +1060,7 @@ $(B)/MBR.BIN: loader/mbr.asm
 images: $(B)/W16THAL.DLL $(B)/W16DISP.DRV $(B)/W16SND.DRV $(B)/HALTEST.EXE
 # the chip drivers' tests (DX-5)
 images: $(WDM) $(B)/TESTWDM.SYS $(B)/WDMTEST.EXE $(B)/NTKTEST.VXD $(WDMAUDIO) $(B)/AC97WDM.SYS $(B)/KSUSER.DLL $(B)/KSTEST.EXE $(B)/KDRVTEST.EXE $(B)/ACCTEST.EXE $(B)/OVLTEST.EXE $(B)/DRUNTEST.EXE
+images: $(B)/W98TTF.DLL $(B)/TTTEST.EXE $(B)/ttf/LSANS.TTF
 images: $(B)/USBTEST.EXE $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/RECTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGSVR32.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/D3D8.DLL $(B)/D3D8TEST.EXE $(B)/D3D9.DLL $(B)/D3D9TEST.EXE $(B)/D3DRM.DLL $(B)/D3DXOF.DLL $(B)/RMTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/OLEAUT32.DLL $(B)/CFGMGR32.DLL $(B)/SETUPAPI.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/FSTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/DSETUP.DLL $(B)/DPLAYX.DLL $(B)/DPLAY.DLL $(B)/DPNET.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(B)/IOSTEST.VXD $(B)/IFSTEST.VXD $(B)/IFSW32.EXE $(B)/CDW32.EXE $(B)/DIOCTEST.VXD $(B)/DIOCTEST.EXE $(TESTCOMS) $(FD)/boot.img $(B)/MSACM32.DLL $(B)/MCIAVI32.DLL $(B)/QUARTZ.DLL $(B)/AMSTREAM.DLL $(B)/QZTEST.EXE $(B)/MPGFILE.DLL $(B)/SHDOCVW.DLL $(B)/RPCRT4.DLL $(B)/IMM32.DLL $(B)/NTDLL.DLL
 	B=$(B) bash scripts/mkimages.sh
 	B=$(B) VCREDIST=$(VCREDIST) DRIVERPACK=$(DRIVERPACK) bash scripts/mksystem.sh

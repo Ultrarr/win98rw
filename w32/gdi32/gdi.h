@@ -144,11 +144,16 @@ struct face {
     char name[LF_FACESIZE];
     u32 drv_font[2];            /* drv.c: the realized font for the display driver, normal and bold */
     struct gtab *gt;            /* font.c: where each of the 256 characters is, made on first use */
+    struct ttinst *tt;          /* ttf.c: a TrueType font at one size (fnt and bios NULL) */
+    int over;                   /* TrueType: the most a glyph made so far reaches past its advance */
 };
-/* a face's characters, looked up once: width, the rows that have ink
- * (top to bot - 1; equal: none) and the bits (NULL: none) */
+/* a face's characters, looked up once: the width of the bits, the advance
+ * (the same for raster fonts; a TrueType glyph may reach past it), the
+ * rows that have ink (top to bot - 1; equal: none) and the bits (NULL:
+ * none). A TrueType face's glyphs are made when a string first needs
+ * them (face_prep). */
 struct gtab {
-    u8 w[256], top[256], bot[256];
+    u8 w[256], adv[256], top[256], bot[256];
     const u8 *bits[256];
 };
 struct font { LOGFONTA lf; const struct face *face; int bold; };   /* bold: made up from a normal face */
@@ -157,6 +162,27 @@ const struct face *font_match(const LOGFONTA *lf);
 int glyph(const struct face *f, u8 c, const u8 **bits);  /* width; bits: columns of 8 pixels, h bytes each */
 const struct gtab *face_glyphs(const struct face *f);   /* NULL (a width over 255): ask glyph() */
 void face_metrics(const struct face *f, const struct font *ft, TEXTMETRICA *tm);
+int glyph_adv(const struct face *f, u8 c);              /* the advance of byte c */
+
+/* TrueType fonts (ttf.c) */
+void tt_init(void);                                     /* font_init: the Fonts key, W98TTF.DLL */
+int tt_add(const char *path);                           /* AddFontResource of a .TTF/.TTC: faces added */
+int tt_remove(const char *path);
+int tt_system(void);                                    /* TrueType stands in for the system's raster faces */
+#define TT_NAMED (-0x7FFFFFFF)
+const struct face *tt_match(const LOGFONTA *lf, int *score);   /* NULL: no TrueType font */
+int tt_available(void);
+const struct gtab *tt_table(const struct face *f);       /* face_glyphs of a TrueType face */
+void tt_prep(const struct face *f, const u8 *s, int n);  /* make the glyphs of s */
+static inline void face_prep(const struct face *f, const char *s, int n)
+{
+    if (f->tt)
+        tt_prep(f, (const u8 *)s, n);
+}
+int tt_enum(LPCSTR face, int charset, int ex, FONTENUMPROCA fn, LPARAM lp, int *r);
+void tt_metrics(const struct face *f, TEXTMETRICA *tm);
+DWORD tt_glyph_outline(const struct face *f, UINT ch, UINT fmt, LPGLYPHMETRICS gm, DWORD n, LPVOID buf);
+int tt_abc(const struct face *f, UINT ch, ABC *abc);
 struct gpal {
     int n;
     PALETTEENTRY e[256];
