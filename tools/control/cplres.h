@@ -6,7 +6,7 @@
 /* the window and the pages (in the order of the page numbers) */
 #define S_TITLE 1               /* Control Panel */
 #define S_TITLE_PAGE 2          /* Control Panel - %s */
-#define S_PAGE 10               /* + page: Display, Sound, Mouse, Drivers, Language, Game controllers */
+#define S_PAGE 10               /* + page: Display, Sound, Mouse, Drivers, Language, Game controllers, win98rw Settings */
 
 #define S_REG_PARTLY 20
 #define S_REG_WRITE 21
@@ -86,5 +86,68 @@
 #define S_JOY_SAVED 111
 #define S_JOY_NOBUTTON 112
 #define S_JOY_TYPE 120          /* + JOY_HW_* - 2: the predefined types */
+
+/* the page win98rw Settings */
+#define S_SET_GENERAL 130
+#define S_SET_ADVANCED 131
+#define S_SET_VALUE 132
+#define S_SET_DEFAULT 133       /* the button */
+#define S_SET_DEFTAG 134        /* after the default choice */
+#define S_SET_NOTSET 135
+#define S_SET_BOOT 136
+#define S_SET_PROG 137
+#define S_SET_RANGE 138
+#define S_SET_CHOOSE 139
+#define S_SET_ENV 140
+
+/* One block of 4 per switch (tools/control/settings.c cpl_opts): + 0 the
+ * name, + 1 the help line, + 2 the choices' labels ('|' between them). A
+ * new switch takes the next free block. */
+#define S_OPT_DISK 1000
+#define S_OPT_IDEDMA 1004
+#define S_OPT_VCACHE 1008
+#define S_OPT_USB 1012
+#define S_OPT_P6EMU 1016
+#define S_OPT_DOSRUN 1020
+#define S_OPT_IMPORTS 1024
+#define S_OPT_SOUND 1028
+#define S_OPT_MIDI 1032
+#define S_OPT_FM 1036
+#define S_OPT_PCSPK 1040
+#define S_OPT_AC97 1044
+#define S_OPT_WSS 1048
+#define S_OPT_DMPORT 1052
+#define S_OPT_DMLATENCY 1056
+#define S_OPT_ACCEL 1060
+#define S_OPT_HWCURSOR 1064
+#define S_OPT_OVERLAY 1068
+#define S_OPT_DDHAL 1072
+#define S_OPT_MODEX 1076
+#define S_OPT_D3DHAL 1080
+#define S_OPT_D3DTEXMEM 1084
+#define S_OPT_VIDEO 1088
+#define S_OPT_DISPLAY 1092
+#define S_OPT_DRV16 1096
+#define S_OPT_IOS 1100
+#define S_OPT_NOPNPBIOS 1104
+#define S_OPT_DDCPU 1108
+#define S_OPT_DSCPU 1112
+#define S_OPT_D3DCPU 1116
+#define S_OPT_D3DSPAN 1120
+#define S_OPT_DDOVERLAY 1124
+#define S_OPT_USBCON 1128
+#define S_OPT_TRACE 1132
+#define S_OPT_APITRACE 1136
+#define S_OPT_W16TRACE 1140
+#define S_OPT_DDTRACE 1144
+#define S_OPT_D3DTRACE 1148
+#define S_OPT_D3DRMTRACE 1152
+#define S_OPT_NTKTRACE 1156
+#define S_OPT_LINKS 1160
+#define S_OPT_IFSLOG 1164
+#define S_OPT_IOSLOG 1168
+#define S_OPT_LFNLOG 1172
+#define S_OPT_USBLOG 1176
+#define S_OPT_PCSPKTAP 1180
 
 #endif

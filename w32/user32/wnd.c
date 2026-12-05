@@ -12,7 +12,8 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "user.h"
 
-static struct wnd *wins[MAX_WND];
+static struct dyntab wn_tab = DYNTAB_INIT(struct wnd *, MAX_WND);
+#define wins ((struct wnd **)wn_tab.base)
 static int wins_top = 1;        /* no slot from here on was ever used: scans stop here */
 struct wnd *desktop;
 struct wnd *active_w, *focus_w, *capture_w;
@@ -36,7 +37,7 @@ int scr_w = 640, scr_h = 480;
 struct wnd *W(HWND h)
 {
     u32 i = H2I(h);
-    if ((u32)h < 0x4000 || ((u32)h & 3) || i >= MAX_WND || !wins[i] || wins[i]->destroying > 1)
+    if ((u32)h < 0x4000 || ((u32)h & 3) || i >= wn_tab.cap || !wins[i] || wins[i]->destroying > 1)
         return NULL;
     return wins[i];
 }
@@ -1229,10 +1230,10 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
         SetLastError(ERROR_TLW_WITH_WSCHILD);
         return NULL;
     }
-    int i = 1;
-    while (i < MAX_WND && wins[i])
+    u32 i = 1;
+    while (i < wn_tab.cap && wins[i])
         i++;
-    if (i == MAX_WND) {
+    if (i == wn_tab.cap && !dyntab_grow(&wn_tab, i + 1)) {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
@@ -1244,8 +1245,8 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
     if (w->nextra)
         w->extra = mem_alloc((unsigned)w->nextra);
     wins[i] = w;
-    if (i >= wins_top)
-        wins_top = i + 1;
+    if ((int)i >= wins_top)
+        wins_top = (int)i + 1;
     w->h = I2H(i);
     w->cls = c;
     w->pid = ME();
@@ -1622,30 +1623,37 @@ EXPORT BOOL WINAPI EnumChildWindows(HWND h, WNDENUMPROC fn, LPARAM lp)
     return TRUE;
 }
 
+/* EnumWindows (t 0) and EnumThreadWindows: the top-level windows are
+ * listed first, since fn may create and destroy windows */
+static BOOL enum_top(DWORD t, WNDENUMPROC fn, LPARAM lp)
+{
+    HWND few[64], *list = few;
+    int n = 0, max = 0;
+    for (struct wnd *c = desktop->child; c; c = c->next)
+        max++;
+    if (max > 64 && !(list = mem_alloc_raw((unsigned)max * sizeof *list)))
+        return FALSE;
+    for (struct wnd *c = desktop->child; c && n < max; c = c->next)
+        if (!t || (c->tid ? c->tid : first_pid + 1) == t)
+            list[n++] = c->h;
+    BOOL ok = TRUE;
+    for (int i = 0; i < n && ok; i++)
+        if (W(list[i]) && !fn(list[i], lp))
+            ok = FALSE;
+    if (list != few)
+        mem_free(list);
+    return ok;
+}
+
 EXPORT BOOL WINAPI EnumWindows(WNDENUMPROC fn, LPARAM lp)
 {
     wnd_init();
-    HWND list[MAX_WND];
-    int n = 0;
-    for (struct wnd *c = desktop->child; c; c = c->next)
-        list[n++] = c->h;
-    for (int i = 0; i < n; i++)
-        if (W(list[i]) && !fn(list[i], lp))
-            return FALSE;
-    return TRUE;
+    return enum_top(0, fn, lp);
 }
 EXPORT BOOL WINAPI EnumThreadWindows(DWORD t, WNDENUMPROC fn, LPARAM lp)
 {
     wnd_init();
-    HWND list[MAX_WND];
-    int n = 0;
-    for (struct wnd *c = desktop->child; c; c = c->next)
-        if ((c->tid ? c->tid : first_pid + 1) == t)
-            list[n++] = c->h;
-    for (int i = 0; i < n; i++)
-        if (W(list[i]) && !fn(list[i], lp))
-            return FALSE;
-    return TRUE;
+    return enum_top(t, fn, lp);
 }
 EXPORT BOOL WINAPI EnumDesktopWindows(HDESK d, WNDENUMPROC fn, LPARAM lp) { return EnumWindows(fn, lp); }
 
@@ -2182,6 +2190,7 @@ void wnd_init(void)
     ctl_register();
     struct wnd *w = mem_alloc(sizeof *w);
     wnd_set_text(w, NULL);
+    dyntab_grow(&wn_tab, 1);
     wins[0] = w;
     w->h = I2H(0);
     w->cls = cls_find("#32769");
@@ -2232,8 +2241,11 @@ LRESULT wsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp)
 #define GONE(w) (tid ? (w)->tid == tid : (w)->pid == pid)
 static void end_windows(DWORD pid, DWORD tid)
 {
-    u8 doomed[MAX_WND];
-    for (int i = 1; i < wins_top; i++) {
+    u8 few[256], *doomed = few;
+    if (wins_top > (int)sizeof few && !(doomed = mem_alloc_raw((unsigned)wins_top)))
+        doomed = few;               /* no memory: only the first ones go now */
+    int top = doomed == few && wins_top > (int)sizeof few ? (int)sizeof few : wins_top;
+    for (int i = 1; i < top; i++) {
         struct wnd *w = wins[i];
         doomed[i] = w && GONE(w);
         if (!doomed[i])
@@ -2247,15 +2259,17 @@ static void end_windows(DWORD pid, DWORD tid)
     msg_end(pid, tid);
     for (int again = 1; again; ) {
         again = 0;
-        for (int i = 1; i < wins_top; i++) {
+        for (int i = 1; i < top; i++) {
             struct wnd *w = wins[i];
             if (w && doomed[i] && !w->destroying &&
-                (w->parent == desktop || !doomed[H2I(w->parent->h)])) {
+                (w->parent == desktop || (int)H2I(w->parent->h) >= top || !doomed[H2I(w->parent->h)])) {
                 DestroyWindow(w->h);
                 again = 1;
             }
         }
     }
+    if (doomed != few)
+        mem_free(doomed);
 }
 
 /* KERNEL32: process pid ends. Its windows are destroyed, its classes,

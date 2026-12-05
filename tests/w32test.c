@@ -26,7 +26,9 @@ static void say(const char *s)
 
 static void fail(int n, const char *what)
 {
-    char b[8] = { 'F', 'A', 'I', 'L', ' ', (char)('0' + n / 10), (char)('0' + n % 10), 0 };
+    char b[10] = { 'F', 'A', 'I', 'L', ' ', (char)('0' + n / 100), (char)('0' + n / 10 % 10), (char)('0' + n % 10), 0 };
+    if (n < 100)
+        b[5] = b[6], b[6] = b[7], b[7] = 0;
     say("W32TEST: ");
     say(b);
     say(": ");
@@ -768,6 +770,62 @@ static void long_names(void)
         fail(87, "long-named files and directory deleted");
 }
 
+/* The tables of processes, handles and objects grow on demand (no fixed
+ * 16 processes, 256 handles or 256 objects any more): many of each at
+ * once, all usable, then all gone and the slots used again. */
+#define N_EVENTS 2000
+#define N_CHILDREN 18
+
+static void stress_test(void)
+{
+    static HANDLE ev[N_EVENTS];
+    for (int i = 0; i < N_EVENTS; i++) {
+        ev[i] = CreateEventA(NULL, TRUE, FALSE, NULL);
+        if (!ev[i] || (DWORD)ev[i] >= 0x10000)
+            fail(92, "2000 events open at once (16-bit handles)");
+    }
+    SetEvent(ev[N_EVENTS - 1]);
+    if (WaitForSingleObject(ev[N_EVENTS - 1], 0) != WAIT_OBJECT_0 || WaitForSingleObject(ev[N_EVENTS - 2], 0) != WAIT_TIMEOUT ||
+        WaitForSingleObject(ev[300], 0) != WAIT_TIMEOUT)
+        fail(92, "the 2000th event is an event of its own");
+    DWORD top = (DWORD)ev[N_EVENTS - 1];
+    for (int i = 0; i < N_EVENTS; i++)
+        if (!CloseHandle(ev[i]))
+            fail(93, "CloseHandle of 2000 events");
+    for (int i = 0; i < N_EVENTS; i++) {
+        ev[i] = CreateEventA(NULL, FALSE, FALSE, NULL);
+        if (!ev[i] || (DWORD)ev[i] > top)
+            fail(93, "closed handles are used again");
+    }
+    for (int i = 0; i < N_EVENTS; i++)
+        CloseHandle(ev[i]);
+
+    /* more processes at once than the old table of 16 had room for */
+    char me[MAX_PATH], line[32] = "W32TEST.EXE /C6";
+    GetModuleFileNameA(NULL, me, sizeof me);
+    HANDLE go = CreateEventA(NULL, TRUE, FALSE, "W32STRESS");
+    STARTUPINFOA si = { sizeof si };
+    PROCESS_INFORMATION pi[N_CHILDREN];
+    for (int i = 0; i < N_CHILDREN; i++)
+        if (!CreateProcessA(me, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi[i]))
+            fail(94, "18 child processes at once");
+    for (int i = 0; i < N_CHILDREN; i++)
+        for (int j = 0; j < i; j++)
+            if (pi[i].dwProcessId == pi[j].dwProcessId || pi[i].dwThreadId == pi[j].dwThreadId)
+                fail(94, "18 children: ids of their own");
+    SetEvent(go);
+    for (int i = 0; i < N_CHILDREN; i++) {
+        DWORD code = 99;
+        if (WaitForSingleObject(pi[i].hProcess, 20000) != WAIT_OBJECT_0 ||
+            !GetExitCodeProcess(pi[i].hProcess, &code) || code != 0)
+            fail(95, "18 children wait for one event and end");
+        CloseHandle(pi[i].hThread);
+        CloseHandle(pi[i].hProcess);
+    }
+    CloseHandle(go);
+    say("W32TEST: 2000 events and 18 processes at once\r\n");
+}
+
 void __stdcall start(void)
 {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -786,6 +844,10 @@ void __stdcall start(void)
     if (child == 5) {               /* /C4: a thread whose stack is gone */
         __asm__ volatile("movl $0xA0000100, %esp\n\tpushl %eax");   /* nothing is mapped there */
         ExitProcess(98);
+    }
+    if (child == 7) {               /* /C6: one of many (stress_test) */
+        HANDLE go = OpenEventA(SYNCHRONIZE, FALSE, "W32STRESS");
+        ExitProcess(go && WaitForSingleObject(go, 20000) == WAIT_OBJECT_0 ? 0 : 1);
     }
     if (child == 6) {               /* /C5: started in a directory of its own */
         char d[MAX_PATH];
@@ -932,6 +994,7 @@ void __stdcall start(void)
     memory_test();
     loader_test();
     limits_test();
+    stress_test();
 
     /* a fault nobody takes ends only that process */
     char c3[24] = "W32TEST.EXE /C3";

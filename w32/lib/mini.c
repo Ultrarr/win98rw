@@ -178,6 +178,38 @@ void mem_free(void *p)
         HeapFree(heap(), 0, p);
 }
 
+/* A table that grows on demand (dyntab.h): our KERNEL32 reserves it in
+ * the shared arena (W98RW_TableGrow). Elsewhere (tests on another
+ * Windows) it is this process's memory, reserved and committed the same
+ * way. */
+int dyntab_grow(struct dyntab *t, unsigned n)
+{
+    static BOOL (WINAPI *grow)(struct dyntab *, DWORD);
+    static int looked;
+    if (n <= t->cap)
+        return 1;
+    if (!looked) {
+        grow = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_TableGrow");
+        looked = 1;
+    }
+    if (grow)
+        return grow(t, n);
+    if (n > t->max)
+        return 0;
+    if (!t->base && !(t->base = VirtualAlloc(NULL, t->max * t->esize, MEM_RESERVE, PAGE_READWRITE)))
+        return 0;
+    unsigned want = (n * t->esize + 0xFFF) & ~0xFFFu;
+    if (want > t->committed) {
+        if (!VirtualAlloc(t->base + t->committed, want - t->committed, MEM_COMMIT, PAGE_READWRITE))
+            return 0;
+        t->committed = want;
+    }
+    t->cap = t->committed / t->esize;
+    if (t->cap > t->max)
+        t->cap = t->max;
+    return 1;
+}
+
 void dbgout(const char *fmt, ...)
 {
     char b[256];

@@ -55,6 +55,34 @@ int k32_reg_str(HKEY root, const char *key, const char *name, char *out, u32 n)
     return 1;
 }
 
+int k32_setting(const char *name, char *out, u32 n)
+{
+    u32 k = 0, type = 0, cb = n - 1;
+    u32 a[6] = { (u32)HKEY_LOCAL_MACHINE, (u32)"Software\\win98rw\\Settings", (u32)&k };
+    if (n < 12 || k32_kcall(0x148, a))
+        return 0;
+    u32 q[6] = { k, (u32)name, 0, (u32)&type, (u32)out, (u32)&cb };
+    u32 r = k32_kcall(0x151, q);
+    u32 c[1] = { k };
+    k32_kcall(0x149, c);
+    if (r)
+        return 0;
+    if (type == REG_DWORD && cb == 4) {
+        u32 x, i = 0;
+        char t[12];
+        memcpy(&x, out, 4);
+        do t[i++] = (char)('0' + x % 10); while ((x /= 10) && i < sizeof t);
+        for (u32 j = 0; j < i; j++)
+            out[j] = t[i - 1 - j];
+        out[i] = 0;
+        return 1;
+    }
+    if (type != REG_SZ && type != REG_EXPAND_SZ)
+        return 0;
+    out[cb < n ? cb : n - 1] = 0;
+    return 1;
+}
+
 static u32 parse(const char *s, int base)
 {
     u32 v = 0;

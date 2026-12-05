@@ -374,7 +374,7 @@ static void clip_screen_dcs(void)
 {
     RECT all;
     rc_set(&all, 0, 0, screen.w, screen.h);
-    for (int i = 0; i < MAX_OBJ; i++)
+    for (int i = 0; i < obj_top; i++)
         if ((objs[i].type == O_DC || objs[i].type == O_MEMDC) && objs[i].u.dc && objs[i].u.dc->s == &screen) {
             rl_and(&objs[i].u.dc->vis, &all);
             dc_update(objs[i].u.dc);

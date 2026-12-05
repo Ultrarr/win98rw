@@ -18,44 +18,65 @@ int k32_trace_on(void);
 
 /* -------------------------------------------------------------- handles */
 
-#define MAX_HANDLES 256
+/* handles grow on demand (dyntab.h) up to MAX_HANDLES: a handle is its
+ * index times 4 and stays a 16-bit value, as Windows 98's are */
+#define MAX_HANDLES 16384
 #define KIO 1                       /* an H_FILE's code: the kernel's handle, not DOS's */
 #define WDM 2                       /* an H_FILE's code: a WDM device (vendor API 430h), dos = its handle / 4 */
 #define VXD 3                       /* an H_FILE's code: a VxD (vendor API 440h), dos = the kernel's handle */
 #define SNAP 0x100                  /* an H_FILE's code from here on: a Toolhelp snapshot (code - SNAP), dos 0 */
-#define MAX_REGIONS 512
+#define MAX_REGIONS 16384          /* VirtualAlloc reservations, of all processes */
 
 /* One table for all processes (they share W32RUN's PSP, so DOS file
  * handles are common too); owner: the process that made it, which closes
  * it when it ends. dos: DOS file handle (H_CON: the console object;
  * H_PROC: 1 + the index of a Win32 child in procs[], 0 for a finished DOS
  * child); code: a DOS child's exit code */
-static struct hobj { u8 type, owner; u16 dos; u32 code; } handles[MAX_HANDLES];   /* H_FILE: code KIO, a kernel handle */
+struct hobj { u8 type, owner; u16 dos; u32 code; };   /* H_FILE: code KIO, a kernel handle; H_FIND: code its struct find */
+static struct dyntab h_tab = DYNTAB_INIT(struct hobj, MAX_HANDLES);
+#define handles ((struct hobj *)h_tab.base)
+#define h_cap (h_tab.cap)
+static u32 h_low = 4;               /* no handle below this one is free */
+static u32 h_top = 4;               /* none from here on was ever used: scans stop here */
 
 HANDLE h_new(u8 type, u16 dos_h)
 {
-    for (u32 i = 4; i < MAX_HANDLES; i++)
-        if (handles[i].type == H_FREE) {
-            handles[i].type = type;
-            handles[i].owner = (u8)(cur - procs);
-            handles[i].dos = dos_h;
-            handles[i].code = 0;
-            return (HANDLE)(i * 4);
-        }
-    return INVALID_HANDLE_VALUE;
+    u32 i = h_low;
+    while (i < h_cap && handles[i].type != H_FREE)
+        i++;
+    if (i >= h_cap && !tab_grow(&h_tab, i + 1))
+        return INVALID_HANDLE_VALUE;
+    h_low = i + 1;
+    if (h_low > h_top)
+        h_top = h_low;
+    handles[i].type = type;
+    handles[i].owner = (u8)(cur - procs);
+    handles[i].dos = dos_h;
+    handles[i].code = 0;
+    return (HANDLE)(i * 4);
 }
 
-static struct region { u32 base, size, handle; struct proc *owner; } regions[MAX_REGIONS];
+static void h_free(struct hobj *o)
+{
+    o->type = H_FREE;
+    if ((u32)(o - handles) < h_low)
+        h_low = (u32)(o - handles);
+}
+
+struct region { u32 base, size, handle; struct proc *owner; };
+static struct dyntab rg_tab = DYNTAB_INIT(struct region, MAX_REGIONS);
+static u32 rg_top;                  /* no region from here on was ever used */
+#define regions ((struct region *)rg_tab.base)
 
 /* p ends: its handles are closed, its memory goes with its address space */
 void api_proc_end(struct proc *p)
 {
     if (cwd_owner == p)
         cwd_owner = NULL;           /* DOS stays in a directory nobody claims */
-    for (u32 i = 0; i < MAX_REGIONS; i++)
+    for (u32 i = 0; i < rg_top; i++)
         if (regions[i].owner == p)
             regions[i].size = 0, regions[i].owner = NULL;
-    for (u32 i = 4; i < MAX_HANDLES; i++)
+    for (u32 i = 4; i < h_top; i++)
         if (handles[i].type != H_FREE && handles[i].owner == (u8)(p - procs)) {
             if (handles[i].type == H_FIND)
                 FindClose((HANDLE)(i * 4));
@@ -68,7 +89,7 @@ void api_proc_end(struct proc *p)
 int h_ref(HANDLE h, u8 type)
 {
     u32 i = (u32)h / 4;
-    if ((u32)h & 3 || i >= MAX_HANDLES || handles[i].type != type)
+    if ((u32)h & 3 || i >= h_cap || handles[i].type != type)
         return -1;
     return handles[i].dos;
 }
@@ -77,7 +98,7 @@ int h_ref(HANDLE h, u8 type)
 HANDLE h_dup(HANDLE h, struct proc *owner)
 {
     u32 i = (u32)h / 4;
-    if ((u32)h & 3 || i >= MAX_HANDLES || handles[i].type == H_FREE || handles[i].type == H_FIND)
+    if ((u32)h & 3 || i >= h_cap || handles[i].type == H_FREE || handles[i].type == H_FIND)
         return NULL;
     HANDLE n = h_new(handles[i].type, handles[i].dos);
     if (n == INVALID_HANDLE_VALUE)
@@ -86,13 +107,13 @@ HANDLE h_dup(HANDLE h, struct proc *owner)
     o->code = handles[i].code;
     o->owner = (u8)(owner - procs);
     if (o->type == H_FILE && (o->code == WDM || o->code == VXD)) {     /* a device's file: one handle only */
-        o->type = H_FREE;
+        h_free(o);
         return NULL;
     }
     if (o->type == H_FILE && o->code == KIO) {     /* one more reference to the kernel's */
         u32 b = o->dos;
         if (k32_vcall(0x42F, &b, NULL, NULL, NULL, NULL)) {
-            o->type = H_FREE;
+            h_free(o);
             return NULL;
         }
     } else if (o->type == H_FILE && o->dos > 2) {     /* a DOS handle of its own (INT 21h/45h) */
@@ -111,7 +132,7 @@ HANDLE h_dup(HANDLE h, struct proc *owner)
 static struct hobj *h_get(HANDLE h, u8 type)
 {
     u32 i = (u32)h / 4;
-    if ((u32)h & 3 || i >= MAX_HANDLES || handles[i].type != type) {
+    if ((u32)h & 3 || i >= h_cap || handles[i].type != type) {
         SETERR(ERROR_INVALID_HANDLE);
         return NULL;
     }
@@ -121,7 +142,7 @@ static struct hobj *h_get(HANDLE h, u8 type)
 int con_obj(HANDLE h)
 {
     u32 i = (u32)h / 4;
-    if ((u32)h & 3 || i >= MAX_HANDLES || handles[i].type != H_CON)
+    if ((u32)h & 3 || i >= h_cap || handles[i].type != H_CON)
         return -1;
     return handles[i].dos;
 }
@@ -317,7 +338,7 @@ int kio_stat(u32 kh, u32 *size, u32 *datetime)
 static u32 kio_of(HANDLE h)
 {
     u32 i = (u32)h / 4;
-    if ((u32)h & 3 || i >= MAX_HANDLES || handles[i].type != H_FILE || handles[i].code != KIO)
+    if ((u32)h & 3 || i >= h_cap || handles[i].type != H_FILE || handles[i].code != KIO)
         return 0;
     return handles[i].dos;
 }
@@ -412,7 +433,7 @@ static BOOL wdm_rw(const struct hobj *o, u32 fn, const void *buf, DWORD n, LPDWO
 int wdm_ioctl(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWORD nout, LPDWORD got)
 {
     u32 i = (u32)h / 4;
-    if ((u32)h & 3 || i >= MAX_HANDLES || handles[i].type != H_FILE || handles[i].code != WDM)
+    if ((u32)h & 3 || i >= h_cap || handles[i].type != H_FILE || handles[i].code != WDM)
         return -1;
     touch(in, nin);
     touch(out, nout);
@@ -430,7 +451,7 @@ int wdm_ioctl(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWORD nout
 EXPORT HANDLE WINAPI W98RW_DeviceCreateRelative(HANDLE parent, const void *name, DWORD bytes)
 {
     u32 i = (u32)parent / 4;
-    if ((u32)parent & 3 || i >= MAX_HANDLES || handles[i].type != H_FILE || handles[i].code != WDM) {
+    if ((u32)parent & 3 || i >= h_cap || handles[i].type != H_FILE || handles[i].code != WDM) {
         SETERR(ERROR_INVALID_HANDLE);
         return INVALID_HANDLE_VALUE;
     }
@@ -480,7 +501,7 @@ int wdm_ioctl_async(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWOR
                     LPOVERLAPPED o)
 {
     u32 i = (u32)h / 4;
-    if ((u32)h & 3 || i >= MAX_HANDLES || handles[i].type != H_FILE || handles[i].code != WDM)
+    if ((u32)h & 3 || i >= h_cap || handles[i].type != H_FILE || handles[i].code != WDM)
         return -1;
     touch(in, nin);
     touch(out, nout);
@@ -567,7 +588,7 @@ static void wdm_forget(u32 kh)
 EXPORT BOOL WINAPI CancelIo(HANDLE h)
 {
     u32 i = (u32)h / 4;
-    if (!((u32)h & 3) && i < MAX_HANDLES && handles[i].type == H_FILE && handles[i].code == WDM)
+    if (!((u32)h & 3) && i < h_cap && handles[i].type == H_FILE && handles[i].code == WDM)
         wdm_forget(wdm_handle(&handles[i]));
     return TRUE;
 }
@@ -690,7 +711,7 @@ static HANDLE vxd_open(const char *dev, DWORD flags)
 int vxd_ioctl(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWORD nout, LPDWORD got, LPOVERLAPPED o)
 {
     u32 i = (u32)h / 4;
-    if ((u32)h & 3 || i >= MAX_HANDLES || handles[i].type != H_FILE || handles[i].code != VXD)
+    if ((u32)h & 3 || i >= h_cap || handles[i].type != H_FILE || handles[i].code != VXD)
         return -1;
     touch(in, nin);
     touch(out, nout);
@@ -795,19 +816,19 @@ EXPORT BOOL WINAPI CloseHandle(HANDLE h)
     int c = con_obj(h);
     if (c >= 0) {
         con_close(c);
-        handles[(u32)h / 4].type = H_FREE;
+        h_free(&handles[(u32)h / 4]);
         return TRUE;
     }
     u32 i = (u32)h / 4;
-    if (!((u32)h & 3) && i < MAX_HANDLES && handles[i].type == H_PROC) {
-        handles[i].type = H_FREE;
+    if (!((u32)h & 3) && i < h_cap && handles[i].type == H_PROC) {
+        h_free(&handles[i]);
         if (handles[i].dos)
             proc_release(&procs[handles[i].dos - 1]);
         return TRUE;
     }
-    if (!((u32)h & 3) && i < MAX_HANDLES && handles[i].type >= H_THREAD) {
+    if (!((u32)h & 3) && i < h_cap && handles[i].type >= H_THREAD) {
         u8 t = handles[i].type;
-        handles[i].type = H_FREE;
+        h_free(&handles[i]);
         obj_release(t, handles[i].dos);
         return TRUE;
     }
@@ -817,7 +838,7 @@ EXPORT BOOL WINAPI CloseHandle(HANDLE h)
     if (o->code >= SNAP) {
         snap_free(o->code - SNAP);
         o->code = 0;
-        o->type = H_FREE;
+        h_free(o);
         return TRUE;
     }
     if (o->code == WDM) {
@@ -835,7 +856,7 @@ EXPORT BOOL WINAPI CloseHandle(HANDLE h)
         dos(&r);
     }
     o->code = 0;
-    o->type = H_FREE;
+    h_free(o);
     return TRUE;
 }
 
@@ -1506,7 +1527,8 @@ static void find_long(struct find *f, WIN32_FIND_DATAA *fd)
         lfn_find_fill(f->dir, fd);
 }
 
-static struct find *finds[MAX_HANDLES];     /* the DTA is at xb + 400h during a call */
+/* a search is its handle's code; the DTA is at xb + 400h during a call */
+#define find_of(h) ((struct find *)handles[(u32)(h) / 4].code)
 
 /* DOS finds files into its disk transfer area, which has to be ours at
  * every call (a DOS program run from here leaves its own). DOS keeps the
@@ -1628,7 +1650,7 @@ EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN32_FIND_DATAA fd)
                 SETERR(ERROR_TOO_MANY_OPEN_FILES);
                 return h;
             }
-            finds[(u32)h / 4] = f;
+            handles[(u32)h / 4].code = (u32)f;
             return h;
         }
         HeapFree(GetProcessHeap(), 0, f);
@@ -1657,7 +1679,7 @@ EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN32_FIND_DATAA fd)
     HANDLE h = h_new(H_FIND, 0);
     if (h == INVALID_HANDLE_VALUE)
         return h;
-    finds[(u32)h / 4] = f;
+    handles[(u32)h / 4].code = (u32)f;
     return h;
 }
 
@@ -1665,7 +1687,7 @@ EXPORT BOOL WINAPI FindNextFileA(HANDLE h, LPWIN32_FIND_DATAA fd)
 {
     if (!h_get(h, H_FIND))
         return FALSE;
-    struct find *f = finds[(u32)h / 4];
+    struct find *f = find_of(h);
     if (f->kio) {
         if (kcall(0x42B, NULL, NULL, NULL, NULL, &f->k)) {
             SETERR(ERROR_NO_MORE_FILES);
@@ -1694,13 +1716,13 @@ EXPORT BOOL WINAPI FindClose(HANDLE h)
     struct hobj *o = h_get(h, H_FIND);
     if (!o)
         return FALSE;
-    struct find *f = finds[(u32)h / 4];
+    struct find *f = find_of(h);
     if (f->kio && f->k.magic == KFIND_IFS && f->k.dir) {
         u32 b = f->k.dir;
         k32_vcall(0x422, &b, NULL, NULL, NULL, NULL);   /* the driver's search ends */
     }
     HeapFree(GetProcessHeap(), 0, f);
-    o->type = H_FREE;
+    h_free(o);
     return TRUE;
 }
 
@@ -1709,7 +1731,7 @@ EXPORT BOOL WINAPI FindClose(HANDLE h)
 
 static struct region *region_of(u32 a)
 {
-    for (u32 i = 0; i < MAX_REGIONS; i++)
+    for (u32 i = 0; i < rg_top; i++)
         if (regions[i].size && regions[i].owner == cur &&
             a >= regions[i].base && a < regions[i].base + regions[i].size)
             return &regions[i];
@@ -1751,9 +1773,11 @@ EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD pr
         a = (u32)addr & ~0xFFFFu;       /* reservations are 64 KiB aligned */
     }
     struct region *g = NULL;
-    for (u32 i = 0; i < MAX_REGIONS && !g; i++)
+    for (u32 i = 0; i < rg_top && !g; i++)
         if (!regions[i].size)
             g = &regions[i];
+    if (!g && tab_grow(&rg_tab, rg_top + 1))
+        g = &regions[rg_top++];
     if (!g) {
         SETERR(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
@@ -2214,7 +2238,7 @@ static BOOL proc_entry(HANDLE h, LPPROCESSENTRY32 e, int first)
         goto none;
     if (first)
         sn->pi = 0;
-    while (sn->pi < MAX_PROCS) {
+    while (sn->pi < proc_tab.cap) {
         struct proc *p = &procs[sn->pi++];
         if (p->state != P_RUN)
             continue;
@@ -2259,7 +2283,7 @@ static BOOL mod_entry(HANDLE h, LPMODULEENTRY32 e, int first)
     if (!sn || !e || e->dwSize < sizeof *e)
         return FALSE;
     struct proc *p = NULL;
-    for (u32 i = 0; i < MAX_PROCS; i++)
+    for (u32 i = 0; i < proc_tab.cap; i++)
         if (procs[i].state == P_RUN && procs[i].pid == sn->pid)
             p = &procs[i];
     if (first)
@@ -2290,7 +2314,7 @@ EXPORT BOOL WINAPI Module32Next(HANDLE h, LPMODULEENTRY32 e) { return mod_entry(
 struct proc *proc_of(HANDLE h)
 {
     u32 i = (u32)h / 4;
-    if ((u32)h & 3 || i >= MAX_HANDLES || handles[i].type != H_PROC || !handles[i].dos)
+    if ((u32)h & 3 || i >= h_cap || handles[i].type != H_PROC || !handles[i].dos)
         return NULL;
     return &procs[handles[i].dos - 1];
 }
@@ -2317,7 +2341,7 @@ EXPORT DWORD WINAPI GetCurrentProcessId(void) { return cur->pid; }
 EXPORT HANDLE WINAPI OpenProcess(DWORD access, BOOL inherit, DWORD pid)
 {
     (void)access; (void)inherit;
-    for (u32 i = 0; i < MAX_PROCS; i++)
+    for (u32 i = 0; i < proc_tab.cap; i++)
         if (procs[i].state == P_RUN && procs[i].pid == pid) {
             HANDLE h = h_new(H_PROC, (u16)(i + 1));
             if (h == INVALID_HANDLE_VALUE) {
@@ -2498,6 +2522,15 @@ EXPORT DWORD WINAPI GetEnvironmentVariableA(LPCSTR name, LPSTR buf, DWORD n)
             memcpy(buf, v, vl + 1);
             return vl;
         }
+    }
+    /* a win98rw setting that is not SET: the registry's (docs/SETTINGS.md) */
+    char rv[260];
+    if (l > 6 && !cfg_strnicmp(name, "W98RW_", 6) && k32_setting(name + 6, rv, sizeof rv)) {
+        u32 vl = strlen(rv);
+        if (vl + 1 > n)
+            return vl + 1;
+        memcpy(buf, rv, vl + 1);
+        return vl;
     }
     SETERR(ERROR_ENVVAR_NOT_FOUND);
     return 0;
@@ -3308,7 +3341,7 @@ void k32_exit_to_dos(u32 code)
 {
     /* WDM devices are the kernel's and outlive W32RUN: what is open is
      * closed, the newest first (a KS pin before its filter) */
-    for (u32 i = MAX_HANDLES; i-- > 4;)
+    for (u32 i = h_top; i-- > 4;)
         if (handles[i].type == H_FILE && handles[i].code == WDM)
             CloseHandle((HANDLE)(i * 4));
     k32_break_restore();

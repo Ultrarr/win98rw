@@ -191,7 +191,7 @@ is no longer shared.
 | `shdocvw/` | `SHDOCVW.DLL`, `SHDOCVW.INF` | the WebBrowser control (`Shell.Explorer`) as a stub: it embeds in place in a container's window, shows an empty white page, takes Navigate and reports the page complete (`NavigateComplete2`, `DocumentComplete`); there is no HTML engine and no network. `SHDOCVW.INF` registers the classes and ProgIDs, installed by `DRVINST /S DefaultInstall` |
 | `regsvr32/` | `REGSVR32.EXE` | registers COM servers, in `C:\WINDOWS\SYSTEM` ([REGSVR32.md](REGSVR32.md)) |
 | `regedit/` | `REGEDIT.EXE` | `regwin.c` window; `regtext.c` .REG; `regedit.c` command line and text mode |
-| `lib/` | (linked into each system DLL) | `mini.c` small shared functions (memory, strings, rectangle lists); `w98disp.h` the display interface between GDI32 and DDRAW; `w98d3d.h` the Direct3D driver interface between DDRAW and D3DIM; `dxver.rc` the version resource of the DirectX DLLs |
+| `lib/` | (linked into each system DLL) | `mini.c` small shared functions (memory, strings, rectangle lists, `dyntab_grow`); `dyntab.h` tables that grow on demand (KERNEL32's processes, threads, handles, sync objects and `VirtualAlloc` regions, USER32's windows, GDI32's objects): address space reserved once in the shared arena, pages committed as the table fills (`tab_grow` in `kernel32/k32.c`, exported as `W98RW_TableGrow`); `w98disp.h` the display interface between GDI32 and DDRAW; `w98d3d.h` the Direct3D driver interface between DDRAW and D3DIM; `dxver.rc` the version resource of the DirectX DLLs |
 
 ### w16/
 
@@ -281,13 +281,13 @@ line. Its runs are in groups (`TEST_GROUPS=`, all by default):
 | `IFSTEST.VXD`, `IFSDOS`, `IFSW32` | `tests/ifstest.c`, `tests/ifstest.asm`, `tests/ifsdos.asm`, `tests/ifsw32.c` (on `ifs.img`) | IFSMgr: an FSD of our own mounts a partition of type 7Fh through the VRP and IOS; ring-0 file calls there and on C:, VCACHE blocks; the same files from DOS (the redirector) and Win32 (long names, patterns, a write in place) |
 | `CDDOS`, `CDW32` | `tests/cddos.asm`, `tests/cdw32.c` (on `ifs.img`, with `cd.iso`) | the CD-ROM through the kernel's ATAPI driver and ISO 9660 FSD: Joliet names and 8.3 aliases from DOS and Win32, `GetDriveType`, reads across blocks, read only, free space |
 | `SBTEST`, `SBTEST /V` | `tests/sbtest.asm` | SB16 sound through DMA and IRQ, in VM 1 and in a new VM |
-| `W32TEST` | `tests/w32test.c` | KERNEL32: console, memory (reserving, committing, running out of it), files, modules (with `W32TDLL.DLL` and `W32TDL2.DLL` from `tests/w32tdll.c`: a `DllMain` that refuses, a missing import, unloading), child processes, threads (also priorities: a busy thread above normal leaves one below normal little), exceptions, host calls with bad pointers, a thread without a stack, 30 files open at once, heaps made and destroyed, a current directory for each process |
+| `W32TEST` | `tests/w32test.c` | KERNEL32: console, memory (reserving, committing, running out of it), files, modules (with `W32TDLL.DLL` and `W32TDL2.DLL` from `tests/w32tdll.c`: a `DllMain` that refuses, a missing import, unloading), child processes, threads (also priorities: a busy thread above normal leaves one below normal little), exceptions, host calls with bad pointers, a thread without a stack, 30 files open at once, heaps made and destroyed, a current directory for each process, 2000 events and 18 processes at once (the tables grow) |
 | `CONTEST` | `tests/contest.c` | the Win32 console |
 | `CRTTEST` | `tests/crttest.c` | an ordinary C program through MSVCRT |
 | `NLSTEST` | `tests/nlstest.c`, `nlstest.rc` | code pages, locales, resources by language, Cyrillic fonts, the Russian keyboard layout, ANSI and OEM file names |
 | `DRVINST /T` | `tools/drvinst/` | installing a driver from an INF |
 | `DRVINST /T /F /A C:\PACK` | `tools/drvinst/`, `tests/drivers/pack/` | finding drivers in a pack for QEMU's PCI devices: the index made on the machine, the ranking, installing, a compressed (SZDD) file ([DRIVERPACK.md](DRIVERPACK.md)) |
-| `GUITEST` | `tests/guitest.c`, `guitest.rc` | USER32/GDI32: windows, drawing with pixel checks, messages, controls, menus, resources, a process with a window, the desktop in 16/24/32 bpp through ChangeDisplaySettings |
+| `GUITEST` | `tests/guitest.c`, `guitest.rc` | USER32/GDI32: windows, drawing with pixel checks, messages, controls, menus, resources, a process with a window, 3000 GDI objects and 1600 windows at once (the tables grow, handles stay 16-bit), the desktop in 16/24/32 bpp through ChangeDisplaySettings |
 | `DRUNTEST` | `tests/druntest.c` | a DOS program with DPMI (`DPMITEST`) started from a desktop with a window, a thread and 3 MiB of memory: the handover with the image where the rule puts it, on disk and in memory, the desktop as it was afterwards; no handover without DPMI or with `W98RW_DOSRUN=OFF` ([DOSRUN.md](DOSRUN.md)) |
 | `DOSPRMPT /T` | `apps/dosprmpt/` | the DOS window: typing, the mouse through `MOUSTEST`, marking, copying and pasting, graphics through `GFXTEST`, full screen and back |
 | `GFXTEST` | `tests/gfxtest.asm` | graphics in a DOS window (modes 4, 13h, 12h, mode X), run by `DOSPRMPT /T` ([DOSGFX.md](DOSGFX.md)) |
@@ -336,32 +336,13 @@ Useful when debugging:
 - in `/T` mode the kernel log goes to the QEMU debug console
   (`-debugcon file:...`); do not use `/T` on real hardware.
 
-DOS environment variables the system reads (`SET NAME=value` before
-`W98RW` for the kernel's, before `W32RUN` for the others):
-
-| Variable | Read by | What it does |
-|---|---|---|
-| `BLASTER` | kernel, WINMM | the Sound Blaster node for CONFIGMG; the card's address, IRQ and DMA |
-| `W98RW_P6EMU=0` | kernel | turns off P6 instruction emulation |
-| `W98RW_DISK=BIOS` | kernel | leaves every drive to DOS and the BIOS (no kernel disk driver) |
-| `W98RW_IFSLOG=1`, `W98RW_VCACHE=n` | kernel | log every call to a file system driver; VCACHE's size in KiB (default 256) |
-| `W98RW_DOSRUN=RAM`, `DISK`, `OFF` | KERNEL32 | where the desktop's image goes while a DOS program with DPMI has the machine, or no handover ([DOSRUN.md](DOSRUN.md)) |
-| `W98RW_USB=OFF`, `W98RW_USBLOG=1`, `W98RW_USBCON=OFF` | kernel | no USB stack (the BIOS keeps the controllers); log every USB transfer; no kernel log on the USB serial adapter ([USB.md](USB.md#environment-variables)) |
-| `W98RW_LINKS` (any value) | kernel | logs every VMM/VxD service a VxD links to, in order |
-| `W98RW_TRACE=1` | KERNEL32 | loader messages on the debug console |
-| `W98RW_APITRACE=1` | KERNEL32 | logs every call a program or its own DLLs make to another module (`api MODULE!name from address`): slow, for finding where a program gives up |
-| `W98RW_IMPORTS=strict` | KERNEL32 | refuses to load a program with a missing import (by default the import fails only when called) |
-| `W98RW_VIDEO=WxH\|WxHxBPP\|off` | GDI32 | desktop mode instead of the registry's (`HKLM\Config\0001\Display\Settings`), or no graphics |
-| `W98RW_DISPLAY=NAME.DRV` | GDI32 | a Windows 98 display driver as the screen ([cleanroom/win16-display.md](cleanroom/win16-display.md)) |
-| `W98RW_W16TRACE=1` | GDI32, W16HOST | logs the 16-bit driver's calls |
-| `W98RW_SOUND=wdm\|native\|sb\|wss\|ac97\|spk\|none`, `W98RW_WSS=A530 I5 D1` (also the kernel's WSS device node), `W98RW_DRV16=FILE.DRV`, `W98RW_AC97=48`, `W98RW_MIDI=mpu`, `W98RW_FM=0\|2`, `W98RW_PCSPK=0\|40-149`, `W98RW_PCSPKTAP=n` | WINMM | sound driver choice and settings ([TESTING.md](TESTING.md#sound-in-win32-programs-winmm)) |
-| `W98RW_DSCPU=486\|pentium` | DSOUND | the mixer's integer kernels on a CPU with MMX ([directx/dsound.md](directx/dsound.md)) |
-| `W98RW_DMPORT=synth\|fm\|mpu`, `W98RW_DMLATENCY=20-400` | DMUSIC, DMSYNTH | the default DirectMusic port; how many ms ahead the synthesizer writes ([directx/dmusic.md](directx/dmusic.md)) |
-| `W98RW_DDCPU=486\|pentium\|mmx`, `W98RW_DDTRACE=1`, `W98RW_DDOVERLAY=soft` | DDRAW | blitter choice (`mmx`: no SSE); call log; overlays drawn by the CPU for the tests ([directx/ddraw.md](directx/ddraw.md)) |
-| `W98RW_ACCEL=0\|compat`, `W98RW_DDHAL=0`, `W98RW_HWCURSOR=0`, `W98RW_OVERLAY=0` | GDI32, DDRAW | no chip driver at all, the older Cirrus chips' subset; DirectDraw without the chip driver; no hardware cursor; no chip overlay ([directx/hal.md](directx/hal.md)) |
-| `W98RW_MODEX=1` | GDI32 | VGA Mode X in place of VBE modes of 320x240, 320x400, 360x240, 360x480 at 8 bpp |
-| `W98RW_D3DSPAN=generic`, `W98RW_D3DCPU=486\|pentium`, `W98RW_D3DHAL=1`, `W98RW_D3DTEXMEM=KB`, `W98RW_D3DTRACE=1` | D3DIM, D3D8, D3D9 | rasterizer choice, the software device shown as a HAL, the budget for texture copies, the log ([directx/d3d.md](directx/d3d.md)) |
-| `W98RW_D3DRMTRACE=1\|2` | D3DRM, D3DXOF | Wine's messages: 1 FIXME/WARN/ERR, 2 TRACE as well ([directx/d3drm.md](directx/d3drm.md)) |
+win98rw's own switches (`W98RW_*`: disk and sound drivers, logs, test
+switches) are kept in the registry, `HKLM\Software\win98rw\Settings`,
+and set on the Control Panel's win98rw Settings page; `SET W98RW_NAME=value`
+before `W98RW` (the kernel's) or `W32RUN` (the others) wins over the
+registry. The list and how to add one: [SETTINGS.md](SETTINGS.md).
+`BLASTER` stays a DOS variable (the Sound Blaster node for CONFIGMG; the
+card's address, IRQ and DMA for WINMM and DOS programs).
 
 ## CI
 

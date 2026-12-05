@@ -514,6 +514,7 @@ void vcache_services(void)
         while (*sz >= '0' && *sz <= '9')
             kb = kb * 10 + (u32)(*sz++ - '0');
         maxblocks = kb / 4 < 8 ? 8 : kb / 4 > MAX_BLOCKS ? MAX_BLOCKS : kb / 4;
+        kprintf("vcache: %u KiB from the settings\n", maxblocks * 4);
     }
     blocks = heap_alloc(maxblocks * sizeof(struct vcb), 1);
     if (!blocks)

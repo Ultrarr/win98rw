@@ -1,14 +1,15 @@
 /* CONTROL.EXE - the win98rw control panel: display mode, sound device,
- * mouse, drivers, language and keyboard layouts, game controllers. One window with a page per section; the settings go
+ * mouse, drivers, language and keyboard layouts, game controllers and
+ * win98rw's own switches (settings.h cpl_opts). One window with a page per section; the settings go
  * to the registry (the running one, saved as SYSTEM.DAT; see settings.h) and,
  * where USER32 offers it, take effect at once. Drivers are installed from
  * Windows 95/98 INF files with the code of DRVINST.EXE.
  *
- *   CONTROL [display | sound | mouse | drivers | language | joystick]
+ *   CONTROL [display | sound | mouse | drivers | language | joystick | settings]
  *   CONTROL /T    test: goes through the pages with a timer, changes the
  *                 mouse settings, installs TESTDRV.INF's second device,
- *                 changes the language and the joystick settings and
- *                 puts them back, and
+ *                 changes the language, the joystick and two win98rw
+ *                 settings and puts them back, and
  *                 prints CONTROL: PASS to the QEMU debug console
  *
  * An ordinary Win32 GUI program on KERNEL32, USER32, GDI32 and MSVCRT.
@@ -38,15 +39,15 @@
 #define X0 (NAV_W + 20)
 #define STATUS_H 30             /* two lines of the small font */
 
-enum { PG_DISPLAY, PG_SOUND, PG_MOUSE, PG_DRIVERS, PG_LANG, PG_JOY, NPAGES };
+enum { PG_DISPLAY, PG_SOUND, PG_MOUSE, PG_DRIVERS, PG_LANG, PG_JOY, PG_SET, NPAGES };
 /* the command line's page names (the window shows S_PAGE + page) */
-static const char *const page_arg[NPAGES] = { "display", "sound", "mouse", "drivers", "language", "joystick" };
+static const char *const page_arg[NPAGES] = { "display", "sound", "mouse", "drivers", "language", "joystick", "settings" };
 
 enum {
     ID_NAV = 100,               /* + page */
     ID_LIST = 200, ID_LIST2, ID_APPLY, ID_TEST, ID_EDIT, ID_EDIT2, ID_BROWSE, ID_INSTALL, ID_SWAP,
     ID_LANG_EN, ID_LANG_RU, ID_KEY_ALT, ID_KEY_CTRL, ID_KEY_NONE, ID_LAYOUT_RU, ID_RUDDER, ID_JOYSTATE,
-    ID_JOYCAL, ID_FIND,
+    ID_JOYCAL, ID_FIND, ID_GRP_GEN, ID_GRP_ADV, ID_HELP, ID_DEFAULT, ID_VALUE,
 };
 enum { TIMER_TEST = 1, TIMER_JOY = 2 };
 
@@ -54,6 +55,7 @@ static HINSTANCE inst;
 static HWND mainwnd, nav[NPAGES], ctl[24], status;
 static HFONT font;
 static int nctl, page = -1, installed;
+static int note = LBN_SELCHANGE;       /* WM_COMMAND's notification (the test's calls: a change) */
 static char windir[MAX_PATH];
 
 /* page state */
@@ -675,6 +677,197 @@ static void joy_tick(void)
     SetWindowTextA(item(ID_JOYSTATE), b);
 }
 
+/* ------------------------------------------------------- win98rw settings */
+
+static int opt_group, opt_row[64], nopt_rows;    /* the list's rows: indexes of cpl_opts */
+
+static const struct cpl_opt *opt_cur(void)
+{
+    int i = lb_sel(ID_LIST);
+    return i >= 0 && i < nopt_rows ? &cpl_opts[opt_row[i]] : NULL;
+}
+
+/* label i of a '|'-separated resource string */
+static void opt_label(const struct cpl_opt *o, int i, char *out, int cap)
+{
+    const char *p = T((UINT)o->str + 2);
+    while (p && i-- > 0) {
+        p = strchr(p, '|');
+        p = p ? p + 1 : NULL;
+    }
+    const char *e = p ? strchr(p, '|') : NULL;
+    if (p)
+        snprintf(out, (size_t)cap, "%.*s", (int)(e ? e - p : (int)strlen(p)), p);
+    else
+        cpl_opt_value(o, i, out, cap);
+}
+
+/* what the list shows for a switch's stored value */
+static void opt_text(const struct cpl_opt *o, char *out, int cap)
+{
+    char v[128], l[96];
+    int set = cpl_get_opt(o->name, v, sizeof v);
+    if (o->kind == OPT_CHOICE) {
+        int i = cpl_opt_choice(o, set ? v : NULL);
+        if (i < 0)
+            snprintf(out, (size_t)cap, "%s", v);
+        else {
+            opt_label(o, i, l, sizeof l);
+            snprintf(out, (size_t)cap, "%s%s", l, i == o->def ? T(S_SET_DEFTAG) : "");
+        }
+    } else if (o->kind == OPT_NUMBER && !set)
+        snprintf(out, (size_t)cap, "%d%s", o->def, T(S_SET_DEFTAG));
+    else
+        snprintf(out, (size_t)cap, "%s", set ? v : T(S_SET_NOTSET));
+}
+
+/* the DOS environment's own W98RW_<name> (GetEnvironmentVariable would
+ * also give the registry's) */
+static const char *opt_env(const char *name)
+{
+    size_t l = strlen(name);
+    for (const char *e = GetEnvironmentStrings(); e && *e; e += strlen(e) + 1)
+        if (!_strnicmp(e, "W98RW_", 6) && !_strnicmp(e + 6, name, l) && e[6 + l] == '=')
+            return e + 7 + l;
+    return NULL;
+}
+
+static void opt_fill(void)
+{
+    char b[300], v[160];
+    int keep = lb_sel(ID_LIST);
+    reg_begin();
+    lb_clear(ID_LIST);
+    nopt_rows = 0;
+    for (int i = 0; i < cpl_nopts && nopt_rows < (int)(sizeof opt_row / sizeof opt_row[0]); i++) {
+        if (cpl_opts[i].group != opt_group)
+            continue;
+        opt_text(&cpl_opts[i], v, sizeof v);
+        snprintf(b, sizeof b, "%s: %s", T((UINT)cpl_opts[i].str), v);
+        lb_add(ID_LIST, b);
+        opt_row[nopt_rows++] = i;
+    }
+    lb_set(ID_LIST, keep >= 0 && keep < nopt_rows ? keep : 0);
+}
+
+/* the chosen switch: its help, its choices or its value */
+static void opt_show(void)
+{
+    const struct cpl_opt *o = opt_cur();
+    char v[128], l[120];
+    if (!o)
+        return;
+    SetWindowTextA(item(ID_HELP), T((UINT)o->str + 1));
+    int set = cpl_get_opt(o->name, v, sizeof v);
+    int choice = o->kind == OPT_CHOICE;
+    ShowWindow(item(ID_LIST2), choice ? SW_SHOW : SW_HIDE);
+    ShowWindow(item(ID_EDIT), choice ? SW_HIDE : SW_SHOW);
+    lb_clear(ID_LIST2);
+    if (choice) {
+        int n = 1;
+        for (const char *p = o->values; *p; p++)
+            n += *p == '|';
+        for (int i = 0; i < n; i++) {
+            char lb[100];
+            opt_label(o, i, lb, sizeof lb);
+            snprintf(l, sizeof l, "%s%s", lb, i == o->def ? T(S_SET_DEFTAG) : "");
+            lb_add(ID_LIST2, l);
+        }
+        lb_set(ID_LIST2, cpl_opt_choice(o, set ? v : NULL));
+    } else
+        SetWindowTextA(item(ID_EDIT), set ? v : "");
+    const char *env = opt_env(o->name);
+    if (env) {
+        snprintf(l, sizeof l, T(S_SET_ENV), o->name, env);
+        say(l);
+    } else
+        say("");
+}
+
+static void settings_page(void)
+{
+    add("BUTTON", T(S_SET_GENERAL), BS_AUTORADIOBUTTON, X0, 8, 130, 20, ID_GRP_GEN);
+    add("BUTTON", T(S_SET_ADVANCED), BS_AUTORADIOBUTTON, X0 + 140, 8, 260, 20, ID_GRP_ADV);
+    check(opt_group == OPT_GENERAL ? ID_GRP_GEN : ID_GRP_ADV, 1);
+    add("LISTBOX", "", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, X0, 32, 400, 134, ID_LIST);
+    add("STATIC", "", SS_LEFT, X0, 170, 400, 32, ID_HELP);
+    label(T(S_SET_VALUE), X0, 206, 200);
+    add("LISTBOX", "", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, X0, 226, 260, 72, ID_LIST2);
+    add("EDIT", "", WS_BORDER | ES_AUTOHSCROLL, X0, 226, 260, 22, ID_EDIT);
+    add("BUTTON", T(S_APPLY), BS_PUSHBUTTON, X0 + 280, 226, 120, 26, ID_APPLY);
+    add("BUTTON", T(S_SET_DEFAULT), BS_PUSHBUTTON, X0 + 280, 260, 120, 26, ID_DEFAULT);
+    opt_fill();
+    opt_show();
+}
+
+static void opt_group_set(int g)
+{
+    if (g == opt_group)
+        return;
+    opt_group = g;
+    lb_clear(ID_LIST);
+    opt_fill();
+    lb_set(ID_LIST, 0);
+    opt_show();
+}
+
+/* value 0: the default (the registry value goes) */
+static void opt_store(const struct cpl_opt *o, const char *value)
+{
+    reg_begin();
+    cpl_set_opt(o->name, value);
+    if (!reg_end())
+        return;
+    opt_fill();
+    opt_show();
+    char b[200];
+    const char *env = opt_env(o->name);
+    if (env)
+        snprintf(b, sizeof b, T(S_SET_ENV), o->name, env);
+    say(env ? b : T(o->boot ? S_SET_BOOT : S_SET_PROG));
+}
+
+static void opt_apply(void)
+{
+    const struct cpl_opt *o = opt_cur();
+    char v[128];
+    if (!o) {
+        say(T(S_SET_CHOOSE));
+        return;
+    }
+    if (o->kind == OPT_CHOICE) {
+        int i = lb_sel(ID_LIST2);
+        if (i < 0) {
+            say(T(S_SET_CHOOSE));
+            return;
+        }
+        cpl_opt_value(o, i, v, sizeof v);
+        opt_store(o, i == o->def ? NULL : v);
+        return;
+    }
+    GetWindowTextA(item(ID_EDIT), v, sizeof v);
+    char *s = v;
+    while (*s == ' ')
+        s++;
+    for (char *e = s + strlen(s); e > s && e[-1] == ' ';)
+        *--e = 0;
+    if (o->kind == OPT_NUMBER && *s) {
+        char *end;
+        long n = strtol(s, &end, 10);
+        if (*end || n < o->lo || n > o->hi) {
+            char b[160];
+            snprintf(b, sizeof b, T(S_SET_RANGE), o->lo, o->hi, o->def);
+            say(b);
+            return;
+        }
+        snprintf(v, sizeof v, "%ld", n);
+        s = v;
+        if (n == o->def)
+            s = NULL;
+    }
+    opt_store(o, s && *s ? s : NULL);
+}
+
 /* ---------------------------------------------------------------- test */
 
 static int test_step;
@@ -794,6 +987,66 @@ static void test_tick(void)
                 return test_end(12, "joystick settings not restored");
         }
         break;
+    case 8:                     /* win98rw settings: a number, through the page */
+        show_page(PG_SET);
+        {
+            int n = 0, row = -1;
+            char v[32];
+            for (int i = 0; i < cpl_nopts; i++)
+                if (cpl_opts[i].group == OPT_GENERAL) {
+                    if (!strcmp(cpl_opts[i].name, "DMLATENCY"))
+                        row = n;
+                    n++;
+                }
+            if (lb_count(ID_LIST) != n || row < 0)
+                return test_end(13, "win98rw settings list");
+            lb_set(ID_LIST, row);
+            command(ID_LIST);
+            SetWindowTextA(item(ID_EDIT), "9999");
+            command(ID_APPLY);
+            if (cpl_load(windir) >= 0 && cpl_get_opt("DMLATENCY", v, sizeof v))
+                return test_end(14, "a number out of range was saved");
+            SetWindowTextA(item(ID_EDIT), "120");
+            command(ID_APPLY);
+            cpl_load(windir);
+            if (!cpl_get_opt("DMLATENCY", v, sizeof v) || strcmp(v, "120"))
+                return test_end(15, "win98rw setting not saved");
+            /* KERNEL32 gives it to the DLLs as W98RW_DMLATENCY */
+            if (!opt_env("DMLATENCY") && (!GetEnvironmentVariableA("W98RW_DMLATENCY", v, sizeof v) || strcmp(v, "120")))
+                return test_end(16, "W98RW_DMLATENCY not read from the registry");
+            command(ID_DEFAULT);
+            cpl_load(windir);
+            if (cpl_get_opt("DMLATENCY", v, sizeof v))
+                return test_end(17, "win98rw setting not removed");
+        }
+        break;
+    case 9:                     /* a choice, on the advanced list */
+        command(ID_GRP_ADV);
+        {
+            int row = -1;
+            char v[32];
+            for (int i = 0; i < nopt_rows; i++)
+                if (!strcmp(cpl_opts[opt_row[i]].name, "D3DSPAN"))
+                    row = i;
+            if (row < 0)
+                return test_end(18, "advanced settings list");
+            lb_set(ID_LIST, row);
+            command(ID_LIST);
+            if (lb_count(ID_LIST2) != 2 || lb_sel(ID_LIST2) != 0)
+                return test_end(19, "the choices of a setting");
+            lb_set(ID_LIST2, 1);
+            command(ID_APPLY);
+            cpl_load(windir);
+            if (!cpl_get_opt("D3DSPAN", v, sizeof v) || strcmp(v, "generic"))
+                return test_end(20, "win98rw choice not saved");
+            lb_set(ID_LIST2, 0);    /* the default: no value */
+            command(ID_APPLY);
+            cpl_load(windir);
+            if (cpl_get_opt("D3DSPAN", v, sizeof v))
+                return test_end(21, "win98rw choice not removed");
+            command(ID_GRP_GEN);
+        }
+        break;
     default:
         test_end(0, "");
     }
@@ -819,6 +1072,7 @@ static void show_page(int p)
     case PG_DRIVERS: drivers_page(); break;
     case PG_LANG: lang_page(); break;
     case PG_JOY: joy_page(); break;
+    case PG_SET: settings_page(); break;
     }
     char t[100];
     snprintf(t, sizeof t, T(S_TITLE_PAGE), T(S_PAGE + p));
@@ -843,6 +1097,17 @@ static void command(int id)
     case PG_LANG * 1000 + ID_APPLY: lang_apply(); break;
     case PG_JOY * 1000 + ID_APPLY: joy_apply(); break;
     case PG_JOY * 1000 + ID_JOYCAL: joy_calibrate(); break;
+    case PG_SET * 1000 + ID_LIST:
+        if (note == LBN_SELCHANGE)
+            opt_show();
+        break;
+    case PG_SET * 1000 + ID_APPLY: opt_apply(); break;
+    case PG_SET * 1000 + ID_DEFAULT:
+        if (opt_cur())
+            opt_store(opt_cur(), NULL);
+        break;
+    case PG_SET * 1000 + ID_GRP_GEN: opt_group_set(OPT_GENERAL); break;
+    case PG_SET * 1000 + ID_GRP_ADV: opt_group_set(OPT_ADVANCED); break;
     }
 }
 
@@ -850,7 +1115,9 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     switch (m) {
     case WM_COMMAND:
+        note = HIWORD(wp);
         command(LOWORD(wp));
+        note = LBN_SELCHANGE;
         return 0;
     case WM_TIMER:
         if (wp == TIMER_JOY)

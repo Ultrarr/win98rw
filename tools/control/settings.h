@@ -14,6 +14,9 @@
  *   joystick HKLM\System\CurrentControlSet\Control\MediaResources\Joystick\
  *            <driver>\CurrentJoystickSettings  Joystick1Configuration
  *            (binary JOYREGHWCONFIG, common/joy.h)
+ *   win98rw  HKLM\Software\win98rw\Settings  <name>="<value>": the switches
+ *            of the kernel and the DLLs, the same as SET W98RW_<name>=<value>
+ *            (a SET wins); the table cpl_opts (docs/SETTINGS.md)
  * No user interface here: the code is shared by CONTROL.EXE and the host
  * unit tests. */
 #ifndef CONTROL_SETTINGS_H
@@ -63,5 +66,37 @@ int cpl_get_joy(int n, struct joy_hwconfig *c);
 void cpl_set_joy(int n, const struct joy_hwconfig *c);
 /* Installed devices (with a Driver= key), of one class or all (cls 0). */
 int cpl_devices(struct cpl_dev *out, int max, const char *cls);
+
+
+/* win98rw's own switches (the page "win98rw Settings", docs/SETTINGS.md).
+ * One row per switch: the value name (W98RW_<name> as a SET variable),
+ * what it is, and its string resources: str the name, str + 1 the help
+ * line, str + 2 the choices' labels separated by '|' (cplres.h S_OPT_*). */
+enum { OPT_CHOICE, OPT_NUMBER, OPT_TEXT };
+enum { OPT_GENERAL, OPT_ADVANCED, OPT_NGROUPS };
+struct cpl_opt {
+    const char *name;           /* value name; SET W98RW_<name> overrides it */
+    unsigned char kind;         /* OPT_* */
+    unsigned char group;        /* OPT_GENERAL or OPT_ADVANCED (logs, test switches) */
+    unsigned char boot;         /* 1: read by the kernel when it starts; 0: when a program starts */
+    const char *values;         /* OPT_CHOICE: the values, '|' between them */
+    int def;                    /* OPT_CHOICE: the default's index; OPT_NUMBER: the default */
+    int lo, hi;                 /* OPT_NUMBER: the range */
+    int str;                    /* S_OPT_* */
+};
+extern const struct cpl_opt cpl_opts[];
+extern const int cpl_nopts;
+#define CPL_OPT_KEY "HKLM\\Software\\win98rw\\Settings"
+
+const struct cpl_opt *cpl_opt_find(const char *name);
+/* The stored value (a DWORD as decimal): 0 when none (the default). */
+int cpl_get_opt(const char *name, char *out, int cap);
+/* NULL or "" removes the value: the switch goes back to its default. */
+void cpl_set_opt(const char *name, const char *value);
+/* The index of value among the choices ('|'-separated, any case), -1 if
+ * it is none of them; value 0 or "" gives the default. */
+int cpl_opt_choice(const struct cpl_opt *o, const char *value);
+/* Choice i's value, copied to out (cap bytes); "" if there is none. */
+void cpl_opt_value(const struct cpl_opt *o, int i, char *out, int cap);
 
 #endif

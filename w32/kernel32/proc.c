@@ -23,7 +23,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
 
-struct proc procs[MAX_PROCS];
+struct dyntab proc_tab = DYNTAB_INIT(struct proc, MAX_PROCS);
 static u32 gen;
 
 /* the DPMI host's vendor entry point (INT 2Fh AX=168Ah "W98RW") */
@@ -78,15 +78,12 @@ static void set_fs(u16 fs)
 }
 
 /* the first process and its thread: FS gets its TEB before anything
- * else, since cur and last_error are found through it */
+ * else, since cur and last_error are found through it. The vendor API
+ * comes first all the same: the tables of processes and threads are
+ * reserved in the shared arena through it. */
 void proc_init(void)
 {
-    procs[0].state = P_RUN;
-    procs[0].pid = boot.psp;
-    procs[0].refs = 1;              /* never freed */
-    struct thread *t = thread_new(&procs[0]);
-    set_fs(t->fs);
-    u32 eax = 0x168A, edi = 0;
+    u32 eax = 0x168A, edi = 0, as = 0, kid = 0;
     u16 es = 0;
     __asm__ volatile("push %%es\n\t"
                      "int $0x2f\n\t"
@@ -95,21 +92,27 @@ void proc_init(void)
                      : "+a"(eax), "=r"(es), "+D"(edi)
                      : "S"("W98RW")
                      : "memory", "cc");
-    if ((eax & 0xFF) || !es)
-        return;
-    k32_vendor.sel = es;
-    k32_vendor.off = edi;
-    u32 as = 0, kid = 0;
-    if (vcall(0x303, &as, NULL) == 0 && vcall(0x313, &kid, NULL) == 0) {
-        procs[0].as = as;
-        procs[0].as_live = 1;
-        t->kid = kid;
-        have_vendor = 1;
-        u32 h = 0;
-        if (vcall(0x31C, &h, NULL) == 0)
-            hint = (void *)h;
-        exc_init();
+    if (!(eax & 0xFF) && es) {
+        k32_vendor.sel = es;
+        k32_vendor.off = edi;
+        if (vcall(0x303, &as, NULL) == 0 && vcall(0x313, &kid, NULL) == 0)
+            have_vendor = 1;
     }
+    tab_grow(&proc_tab, 1);
+    procs[0].state = P_RUN;
+    procs[0].pid = boot.psp;
+    procs[0].refs = 1;              /* never freed */
+    struct thread *t = thread_new(&procs[0]);
+    set_fs(t->fs);
+    if (!have_vendor)
+        return;
+    procs[0].as = as;
+    procs[0].as_live = 1;
+    t->kid = kid;
+    u32 h = 0;
+    if (vcall(0x31C, &h, NULL) == 0)
+        hint = (void *)h;
+    exc_init();
 }
 
 /* The kernel's clock (vendor API 401h): ms and PIT counts since boot.
@@ -213,7 +216,7 @@ void proc_reap(void)
     if (!k32_reap_due)
         return;
     k32_reap_due = 0;
-    for (u32 i = 1; i < MAX_PROCS; i++) {
+    for (u32 i = 1; i < proc_tab.cap; i++) {
         struct proc *p = &procs[i];
         if (p->state != P_DONE || p == cur)
             continue;
@@ -227,7 +230,7 @@ void proc_reap(void)
     }
     thread_reap();
     /* what could not go yet (the running one's own) is tried next time */
-    for (u32 i = 1; i < MAX_PROCS; i++)
+    for (u32 i = 1; i < proc_tab.cap; i++)
         if (procs[i].state == P_DONE && procs[i].as_live)
             k32_reap_due = 1;
     for (u32 i = 0; i < threads_top; i++)
@@ -323,7 +326,9 @@ u32 k32_wait(u32 ms, int input)
 static struct thread *thread_of(u32 tid)
 {
     if (tid & 0x80000000u) {            /* not a process's first: its slot is in the id */
-        struct thread *t = &threads[tid & (MAX_THREADS - 1)];
+        if ((tid & TID_SLOT) >= threads_top)
+            return NULL;
+        struct thread *t = &threads[tid & TID_SLOT];
         return t->state == T_RUN && t->tid == tid ? t : NULL;
     }
     for (u32 i = 0; i < threads_top; i++)
@@ -463,9 +468,12 @@ struct proc *proc_spawn(const char *path, const char *cmd)
         return NULL;
     }
     struct proc *p = NULL;
-    for (u32 i = 1; i < MAX_PROCS && !p; i++)
+    for (u32 i = 1; i < proc_tab.cap && !p; i++)
         if (procs[i].state == P_FREE)
             p = &procs[i];
+    u32 old = proc_tab.cap;
+    if (!p && tab_grow(&proc_tab, old + 1))
+        p = &procs[old];                    /* the table's new part: zeroed, free */
     u32 as = 0;
     struct proc *me = cur;
     /* variables the parent has set: the child gets a copy of its own */
@@ -488,7 +496,7 @@ struct proc *proc_spawn(const char *path, const char *cmd)
     p->state = P_RUN;
     p->as = as;
     p->as_live = 1;
-    p->pid = 0x10000 | (++gen & 0xFFF) << 4 | (u32)(p - procs);
+    p->pid = 0x100000 | (++gen & 0xFFF) << 8 | (u32)(p - procs);
     p->exit_code = STILL_ACTIVE;
     for (u32 i = 0; i < 3; i++)
         p->std_h[i] = me->std_h[i];     /* inherited: the same handles */

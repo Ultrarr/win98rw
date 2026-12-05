@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
 
-struct gobj objs[MAX_OBJ];
+struct dyntab obj_tab = DYNTAB_INIT(struct gobj, MAX_OBJ);
+int obj_top;
 static HGDIOBJ stocks[STOCK_LAST + 1];
 
 /* handles are small numbers like those of Windows 98 (16-bit values) */
@@ -13,7 +14,7 @@ static HGDIOBJ stocks[STOCK_LAST + 1];
 struct gobj *obj_get(HGDIOBJ h, int type)
 {
     u32 i = H2I(h);
-    if ((u32)h < 0x1000 || ((u32)h & 3) || i >= MAX_OBJ || objs[i].type == O_FREE)
+    if ((u32)h < 0x1000 || ((u32)h & 3) || i >= obj_tab.cap || objs[i].type == O_FREE)
         return NULL;
     if (type && objs[i].type != type && !(type == O_DC && objs[i].type == O_MEMDC))
         return NULL;
@@ -26,15 +27,19 @@ static int obj_low = 1;
 
 HGDIOBJ obj_new(int type)
 {
-    for (int i = obj_low; i < MAX_OBJ; i++)
-        if (objs[i].type == O_FREE) {
-            memset(&objs[i], 0, sizeof objs[i]);
-            objs[i].type = (u8)type;
-            obj_low = i + 1;
-            return I2H(i);
-        }
-    SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-    return NULL;
+    u32 i = (u32)obj_low;
+    while (i < obj_tab.cap && objs[i].type != O_FREE)
+        i++;
+    if (i >= obj_tab.cap && !dyntab_grow(&obj_tab, i + 1)) {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    memset(&objs[i], 0, sizeof objs[i]);
+    objs[i].type = (u8)type;
+    obj_low = (int)i + 1;
+    if (obj_low > obj_top)
+        obj_top = obj_low;
+    return I2H(i);
 }
 
 static void obj_free(struct gobj *o)

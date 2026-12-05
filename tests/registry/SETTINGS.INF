@@ -1,0 +1,19 @@
+; SETTINGS.INF - a win98rw setting in the registry of the test images
+; (docs/SETTINGS.md): VCACHE=320 under HKLM\Software\win98rw\Settings, so
+; the test sees the kernel read it ("vcache: 320 KiB from the settings")
+; with no SET W98RW_VCACHE. Installed with "DRVINST /S DefaultInstall
+; SETTINGS.INF" (scripts/mkimages.sh).
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+Provider=%W98RW%
+
+[DefaultInstall]
+AddReg=Settings
+
+[Settings]
+HKLM,Software\win98rw\Settings,VCACHE,,"320"
+
+[Strings]
+W98RW="win98rw"
