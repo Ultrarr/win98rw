@@ -30,11 +30,11 @@ wizards.
 | # | Stage | Status |
 |---|---|---|
 | 1 | Test bench: container build, CI, tests in QEMU, 86Box profiles, the Windows 98 reference | done |
-| 2 | Kernel instead of VMM32: V86, XMS, DPMI, DOS machines, its own disks | done; left: VCPI, DPMI outside VM 1, graphics VMs in the background |
-| 3 | VxD drivers: LE loader, VMM services, the built-in VxDs, registry and SYSTEM.INI | `SB16.VXD` and display mini-VDDs run; left: an IOS layer, DeviceIoControl |
-| 4 | Win32: the system DLLs, processes, threads, exceptions | Winamp, IrfanView, 3DMark99 Max, 3DMark2000 and PCMark2002's CPU and memory tests run; left: see below |
+| 2 | Kernel instead of VMM32: V86, XMS, DPMI, DOS machines, its own disks and USB | done; left: VCPI, DPMI outside VM 1 |
+| 3 | VxD drivers: LE loader, VMM services, the built-in VxDs, registry and SYSTEM.INI | `SB16.VXD`, display mini-VDDs and Windows 98's disk drivers run, Win32 programs reach VxDs; left: VCACHE and IFSMgr, real-mode initialisation |
+| 4 | Win32: the system DLLs, processes, threads, exceptions | Winamp, IrfanView, GTA, 3DMark99 Max, 3DMark2000 and PCMark2002 run, the Visual C++ runtimes install; left: see below |
 | 5 | Shell and programs: SHELL, FM, CONTROL, REGEDIT, the DOS window | first versions done |
-| 6 | DirectX 1–9 and display and sound drivers | every interface runs on the software paths, the laptops' 2D chips have drivers; left: 3D chip drivers, native drivers beyond Cirrus |
+| 6 | DirectX 1–9 and display and sound drivers | every interface runs on the software paths, the laptops' 2D chips have drivers, WDM and native 16-bit sound drivers play; left: 3D chip drivers, native display drivers beyond Cirrus, the laptops' WDM sound drivers |
 | 7 | Real hardware and speed | ahead of Windows 98 in QEMU; a system disk for CF/SD cards; left: the laptops themselves |
 
 ## Stage 1. Test bench
@@ -73,15 +73,19 @@ Done:
   an IDE/ATA driver, one disk cache with lazy writes, FAT12/16/32 with
   long names. DOS programs in every VM reach the files through DOS's
   redirector interface, Win32 programs straight through the kernel.
+  Transfers use READ/WRITE MULTIPLE and bus master DMA (#137).
   `SET W98RW_DISK=BIOS` switches it off.
-- IOS built into the kernel ([cleanroom/ios.md](cleanroom/ios.md)):
+- IOS built into the kernel (#130, [cleanroom/ios.md](cleanroom/ios.md)):
   Windows 98's layered disk drivers in `SYSTEM\IOSUBSYS` load and
   register over the kernel's disks, which stay on the kernel's own
   driver and cache; a channel with a CD-ROM drive goes to
   `ESDI_506.PDR` with the CD-ROM drivers above it.
 - DOS programs that need DPMI start from the desktop: the desktop goes out
   of memory as an LZ4 image (in memory with 20 MiB or more free, else in a
-  file) and comes back when the program ends ([DOSRUN.md](DOSRUN.md)).
+  file) and comes back when the program ends (#128, [DOSRUN.md](DOSRUN.md)).
+- The kernel's own USB 1.1 stack (#156, [USB.md](USB.md)): UHCI and OHCI
+  controllers, hubs, HID mice and keyboards, flash drives as disks with
+  hot plugging, serial adapters that carry the kernel log.
 
 Left:
 
@@ -91,14 +95,13 @@ Left:
   DOS/4GW game started from the desktop gets the machine while the
   desktop is out ([DOSRUN.md](DOSRUN.md)), one in a DOS window gets no
   DPMI (`enter_pm` in `kernel/dpmi.c`)
-- [ ] Graphics VMs in the background (full VGA state save)
 
 ## Stage 3. VxD drivers
 
 Done:
 
 - LE loader, INT 20h dynamic links patched in place, the VMM service
-  table with Windows 98 numbering: about 125 of its 446 numbers are
+  table with Windows 98 numbering: about 200 of its 446 numbers are
   implemented, an unknown service is logged by name and returns CF
   (`kernel/vmm.c`, names in `kernel/vmmsvc.h`), VM control blocks and life cycle messages, V86 and PM
   APIs; `tools/mkvxd.py` builds our own VxDs from ELF (#7, #8, #10, #39).
@@ -111,6 +114,13 @@ Done:
   `HKLM\Enum\<id>\Driver` and loads it (#17).
 - The Windows 98 `SB16.VXD` gets the card as a Plug and Play device, and
   DOS programs in a DOS window play through it.
+- `DeviceIoControl` from Win32 programs to VxDs (#134,
+  [cleanroom/dioc.md](cleanroom/dioc.md)).
+- What the display and sound VxDs of hardware makers link to: page
+  services, events and time-outs (#147), the SHELL, VWIN32, VTD, VKD, VMD
+  and DirectDraw devices (#149, #154, #157), NTKERN's services for plain
+  VxDs (#150), nested execution into a protected-mode driver (#158)
+  ([cleanroom/vxd-services.md](cleanroom/vxd-services.md)).
 - `scripts/vxd-survey.sh DIR` runs each VxD of a local Windows 98 on its
   own. Last run (after #11): 26 initialise, 39 fail (most need IOS).
   `--iosubsys` puts each in `SYSTEM\IOSUBSYS` for the kernel's IOS:
@@ -123,11 +133,9 @@ Left:
 
 - [ ] VCACHE and IFSMgr on top of IOS, so that VFAT, CDFS and UDF
   mount the volumes the TSDs describe
-- [ ] DeviceIoControl from Win32 to VxDs (W32_DEVICEIOCONTROL)
 - [ ] MSSBLST.VXD answers CR_FAILURE to CONFIG_START on an SB16; the
   SB16 child drivers (msopl, msmpu401)
-- [ ] Events, timeouts, real-mode initialisation, a bigger global V86
-  data pool
+- [ ] Real-mode initialisation, a bigger global V86 data pool
 - [ ] Selectors as in 9x (flat code 28h, data 30h), if some VxD relies on
   them
 
@@ -154,15 +162,28 @@ Done:
 - WINMM: wave output and input, mixer, MIDI on FM and MPU-401, MCI
   (sequencer, waveaudio, installable drivers), joysticks, on Sound
   Blaster, ESS, WSS, AC'97, DS-XG and the PC speaker (#43, #53, #55, #60,
-  #98, #101, #103, #114).
+  #98, #101, #103, #114), or on a card's own WDM or 16-bit Windows 98
+  driver (stage 6).
 - What programs of the period import on top: COMCTL32, COMDLG32, SHELL32,
   OLE32, OLEAUT32, VERSION, CFGMGR32, SETUPAPI, WSOCK32 (no network),
   WINSPOOL (no printers) (#65, #77, #125), and the WebBrowser control
-  as a stub with an empty page (SHDOCVW, for Winamp's Minibrowser).
+  as a stub with an empty page (SHDOCVW, #136, for Winamp's Minibrowser).
   `APPTEST` and `COMTEST` check them in CI without third-party files.
+- Flat thunks from Win32 programs to their 16-bit DLLs (`QT_Thunk`,
+  thunk compiler pairs), with the Win16 KERNEL, USER, GDI and SETUPX
+  subsets such DLLs call built into `W16HOST.DLL` (#133, #141;
+  [cleanroom/win16-thunks.md](cleanroom/win16-thunks.md),
+  [cleanroom/setupx.md](cleanroom/setupx.md)).
+- What installers need: NTDLL, RPCRT4 and IMM32, structured storage in
+  OLE32, type libraries in OLEAUT32, `REGSVR32.EXE`, the shell's `Run`
+  and `RunOnce`, long file names on the kernel's drives (#139, #142;
+  [REGSVR32.md](REGSVR32.md)). Windows Installer 2.0 and the Visual C++
+  6.0 and 2005 runtime installers install; they are fetched only with
+  `make system VCREDIST=1` (#138, [VCREDIST.md](VCREDIST.md)).
 - Programs that run: Winamp 2.9x (MP3, skins, preferences), IrfanView
-  4.44 (BMP, JPEG), 3DMark99 Max and 3DMark2000 on the software
-  rasterizer, PCMark2002's CPU and memory tests.
+  4.44 (BMP, JPEG), Grand Theft Auto's Windows version through SciTech
+  WinDirect (#132, #133), 3DMark99 Max and 3DMark2000 on the software
+  rasterizer, PCMark2002 with its HDD test (#134, #137).
 - Cyrillic: code pages, locales, fonts, the Russian keyboard layout and
   user interface (#42, #44, #48, [NLS.md](NLS.md)).
 
@@ -175,7 +196,6 @@ Left:
   file (`GlobalMemoryStatus` reports none); program images and file
   mappings are read into memory whole when loaded or viewed, not paged
   in from the file
-- [ ] PCMark2002's HDD test: it finds the disk, then stops
 - [ ] A more compact registry tree (a full 1 MB SYSTEM.DAT takes about as
   much heap)
 - [ ] The Winamp browser window stays empty (it hosts Internet Explorer)
@@ -192,18 +212,21 @@ Done:
   windows ([../apps/fm/README.md](../apps/fm/README.md)).
 - `CONTROL.EXE` (#22, #25, #95): Display, Sound, Mouse, Game controllers,
   Language and Drivers pages; settings in the registry.
-- `DRVINST.EXE` (#17): installs a driver from a Windows 95/98 INF the way
-  the Windows 98 device installer does.
+- `DRVINST.EXE` (#17, #144, #152): installs a driver from a Windows 95/98
+  INF the way the Windows 98 device installer does, and removes it;
+  `DRVINST /F` and the Drivers page find drivers for the computer's
+  devices in a driver pack (`make system DRIVERPACK=1`,
+  [DRIVERPACK.md](DRIVERPACK.md)).
 - `REGEDIT.EXE` (#23, #34): the window as in Windows 98, .REG import and
   export, a text mode, the Windows 98 command line.
 - `DOSPRMPT.EXE` (#32): the MS-DOS window, Alt+Enter for full screen; the
   mouse (INT 33h from the kernel), marking, copying and pasting text
-  ([MOUSE.md](MOUSE.md)).
+  (#140, [MOUSE.md](MOUSE.md)).
 - Graphics in the DOS window: a virtual VGA for modes 4-6, 0Dh-13h and
   mode X, planar memory and the video BIOS emulated, Alt+Enter both ways
-  ([DOSGFX.md](DOSGFX.md)).
+  (#155, [DOSGFX.md](DOSGFX.md)).
 - The desktop's mouse without a DOS driver: USER32 reads the kernel's PS/2
-  driver ([MOUSE.md](MOUSE.md)).
+  driver or a USB mouse (#140, #156, [MOUSE.md](MOUSE.md)).
 
 Left:
 
@@ -228,28 +251,42 @@ serves DirectDraw through its own HAL. Still to do: 3D chip drivers
 (DX-7), the other chips' Windows 98 drivers, and everything that can only
 be checked on the laptops.
 
-WDM drivers ([WDM.md](WDM.md)). Done: `NTKERN.VXD`, `NTOSKRNL.EXE` and
-`HAL.DLL`, loaded only when a device's driver key says
-`DevLoader=*NTKERN`. A `.SYS` driver gets its PCI device's resources,
-interrupt and bus-master DMA, and serves Win32 programs through
-`CreateFile` and `DeviceIoControl`. This is tested in CI on QEMU's `edu`
-device. `KS.SYS`, `PORTCLS.SYS` and `DRMK.SYS` are built from ReactOS,
-and a WDM AC'97 miniport plays through kernel streaming from a Win32
-program (`KSUSER.DLL`, SETUPAPI device interfaces, overlapped stream
-writes), tested in CI on QEMU's AC'97.
+Hardware makers' Windows 98 display drivers: a static check of a
+driver pack ([DRIVERPACK-SURVEY.md](DRIVERPACK-SURVEY.md), #145) says
+which imports each file misses. After the work on it (#146–#150, #154,
+#157) 43 of the pack's 44 display `.DRV` files and 85 of their 100 VxDs
+find everything they link to; running them is still checked only for
+Cirrus.
+
+WDM drivers ([WDM.md](WDM.md)). Done:
+
+- `NTKERN.VXD`, `NTOSKRNL.EXE` and `HAL.DLL`, loaded only when a
+  device's driver key says `DevLoader=*NTKERN` (#129). A `.SYS` driver
+  gets its PCI device's resources, interrupt and bus-master DMA, and
+  serves Win32 programs through `CreateFile` and `DeviceIoControl`;
+  tested in CI on QEMU's `edu` device.
+- `KS.SYS`, `PORTCLS.SYS` and `DRMK.SYS` built from ReactOS; a WDM AC'97
+  miniport plays through kernel streaming from a Win32 program
+  (`KSUSER.DLL`, SETUPAPI device interfaces, overlapped stream writes;
+  #131), tested in CI on QEMU's AC'97.
+- WINMM and DirectSound play and record through a WDM sound driver
+  (`w32/winmm/wdm.c`, #151), with the mixer through the driver's
+  topology filter and MIDI through a MIDI pin on PortCls's MPU-401 and
+  FM synthesizer miniports, which are ours (#153). Tested in CI with
+  `AC97WDM.SYS`, and by hand with the HD Audio driver of the driver pack.
+
+Windows 98's own 16-bit sound drivers (a `.DRV` with its VxD) play and
+record through WINMM's `native` backend (#158,
+[cleanroom/mmsystem-drivers.md](cleanroom/mmsystem-drivers.md)). CI runs
+it with a driver of ours; by hand the Windows 98 Sound Blaster 16 driver
+plays in QEMU ([TESTING.md](TESTING.md#native-windows-98-sound-drivers)).
 
 Left:
 
-- [x] `PORTCLS.SYS` and `KS.SYS`, a WDM AC'97 miniport, kernel streaming
-  from Win32
-- [x] A WINMM and DirectSound backend over kernel streaming (`w32/winmm/wdm.c`,
-  playback and recording; tested in CI with `AC97WDM.SYS`, and by hand with
-  the HD Audio driver of the driver pack)
-- [x] The mixer through the driver's topology filter, MIDI through a MIDI
-  pin; PortCls's MPU-401 and FM synthesizer miniports (ours)
 - [ ] The WDM sound drivers of the laptops
-- [x] USB: not in this layer; win98rw has its own stack in the kernel
-  ([USB.md](USB.md))
+- [ ] MIDI input and DirectMusic's kernel path for WDM drivers
+- [ ] Native sound drivers other than the Sound Blaster 16's: QEMU's
+  other sound devices cannot run them, so they wait for the laptops
 
 ## Stage 7. Real hardware and speed
 
@@ -268,6 +305,7 @@ Done:
   [BUILD.md](BUILD.md)).
 - The system disk boots in QEMU on the 486 and Pentium III profiles and
   with a CF card's geometry on a BIOS without LBA (#118).
+- Small and lit Direct3D triangles are faster than on Windows 98 (#135).
 
 Left:
 
@@ -321,9 +359,6 @@ Left:
   a write through a null pointer changes the interrupt table instead of
   faulting. Protecting page 0 means switching its protection at every
   change between the program and V86 mode.
-- GTA (Windows) on a Windows 98 version number needs SciTech WinDirect:
-  `UTRegister` and a 16-bit DLL on the Win16 USER and GDI (with GDI's
-  Death/Resurrection). Neither exists yet ([TESTING.md](TESTING.md#gta-windows-version)).
 - In VM 1 `SB16.VXD` takes the program for Windows (the system VM) and
   keeps the IRQ to itself: DOS games with the sound VxD must be run in a
   DOS window.

@@ -19,20 +19,28 @@ from a hard disk or CF card straight into its desktop.
 - **Our kernel instead of VMM32.** `W98RW.COM` loads the `W98RW.SYS`
   kernel, which turns on paging and continues DOS in V86 mode. Built in:
   XMS 3.0, a DPMI 0.9 host (DOS/4GW programs run), up to eight DOS
-  machines, and its own IDE disk driver, cache and FAT file system.
+  machines, its own IDE disk driver, cache and FAT file system, and its
+  own USB stack (mice, keyboards, flash drives, serial adapters).
 - **Windows 98 VxD drivers.** LE loader, VMM services and the built-in
-  VPICD, VDMAD, VXDLDR, V86MMGR, CONFIGMG and VDD. The real `SB16.VXD`
-  gets its card as a Plug and Play device, and DOS games in a DOS window
-  play sound through it.
+  VPICD, VDMAD, VXDLDR, V86MMGR, CONFIGMG, VDD and IOS. The real
+  `SB16.VXD` gets its card as a Plug and Play device, and DOS games in a
+  DOS window play sound through it; Windows 98's layered disk drivers
+  load over the kernel's disks.
+- **WDM drivers.** `.SYS` drivers load into our own `NTKERN.VXD` and
+  `NTOSKRNL.EXE`, only when a device needs them; WDM sound drivers play
+  and record through kernel streaming (KS and PortCls from ReactOS).
 - **A Windows 98 registry.** `SYSTEM.DAT`/`USER.DAT` in the 98 format,
   shared by the kernel, drivers and programs; `SYSTEM.INI`; drivers
-  installed from INF files.
+  installed from INF files, found for the computer's devices in an
+  optional pack of hardware makers' drivers.
 - **Win32.** Our own `KERNEL32`, `USER32`, `GDI32`, `ADVAPI32`, `MSVCRT`,
   `COMCTL32`, `COMDLG32`, `SHELL32`, `OLE32`, `WINMM` and more: processes
   with their own address spaces, threads, structured and C++ exceptions,
   windows and controls as in Windows 98, a desktop in 8 to 32 bpp, sound
-  on Sound Blaster, ESS, WSS, AC'97, DS-XG and the PC speaker. Winamp
-  2.9x, IrfanView 4.44, 3DMark99 Max and 3DMark2000 run.
+  on Sound Blaster, ESS, WSS, AC'97, DS-XG and the PC speaker, or
+  through a card's own Windows 98 driver (16-bit or WDM). Winamp 2.9x,
+  IrfanView 4.44, Grand Theft Auto, 3DMark99 Max, 3DMark2000 and
+  PCMark2002 run; the Visual C++ 6.0 and 2005 runtime installers work.
 - **DirectX 1 to 9.** DirectDraw, DirectSound with capture, DirectInput
   with joysticks, Direct3D 3 to 9 on a software rasterizer, retained
   mode, DirectMusic, Video for Windows, DirectShow and MPEG-1.
@@ -123,7 +131,9 @@ Corporation.
 
 GPL-2.0-or-later (see `LICENSE`). Third-party code and data keep their
 own copyright notices and licenses: Wine's Direct3D Retained Mode code
-(LGPL-2.1-or-later, `LICENSES/LGPL-2.1.txt`) and the Terminus fonts
-(SIL OFL 1.1, `fonts/OFL.txt`). The FreeDOS kernel and FreeCOM in the disk
-images are GPL-2.0-or-later. The full list, with what is only used as a
+and the IRP code of the WDM layer (LGPL-2.1-or-later,
+`LICENSES/LGPL-2.1.txt`) and the Terminus fonts (SIL OFL 1.1,
+`fonts/OFL.txt`). The FreeDOS kernel and FreeCOM in the disk images are
+GPL-2.0-or-later; `KS.SYS`, `PORTCLS.SYS` and `DRMK.SYS` there are built
+from ReactOS sources. The full list, with what is only used as a
 reference: [THIRD_PARTY.md](THIRD_PARTY.md).

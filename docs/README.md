@@ -16,7 +16,7 @@ Each fact has one home; the other documents link to it.
 | [DOSGFX.md](DOSGFX.md) | graphics in a DOS window: the virtual VGA (modes 4-6, 0Dh-13h, mode X), emulated planar memory and BIOS, the picture in the window, full screen and back |
 | [MOUSE.md](MOUSE.md) | the mouse without a DOS driver: the kernel's PS/2 driver for the desktop, INT 33h in DOS windows, marking, copying and pasting text there |
 | [USB.md](USB.md) | the kernel's own USB stack: UHCI and OHCI, hubs, HID mice and keyboards, flash drives as disks with hot plugging, CDC-ACM/FTDI/CH340 serial adapters carrying the kernel log (a cable link to another computer), vendor API 450h–455h, the `usb` test |
-| [WDM.md](WDM.md) | WDM drivers (`.SYS`): `NTKERN.VXD`, `NTOSKRNL.EXE` and `HAL.DLL`, loaded only when a driver needs them; NTKERN's services for VxDs; what comes from Wine; Win32 access; the edu test |
+| [WDM.md](WDM.md) | WDM drivers (`.SYS`): `NTKERN.VXD`, `NTOSKRNL.EXE` and `HAL.DLL`, loaded only when a driver needs them; NTKERN's services for VxDs; what comes from Wine and ReactOS (KS, PortCls); Win32 access; WINMM on a WDM sound driver (wave, mixer, MIDI); the edu and sound tests |
 | [WIN98-COMPARISON.ru.md](WIN98-COMPARISON.ru.md) | in Russian: how our design differs from Windows 98's, its advantages, and its drawbacks, current and fundamental |
 
 ## Rules
@@ -33,7 +33,7 @@ together with its code.
 
 | Specification | What is written from it |
 |---|---|
-| [cleanroom/vxd-services.md](cleanroom/vxd-services.md) | VXDLDR, V86MMGR, semaphores, port trapping, IRQ ownership, EBDA (`kernel/vxdldr.c`, `v86mmgr.c`, parts of `vmm.c`, `vpicd.c`, `vm.c`) |
+| [cleanroom/vxd-services.md](cleanroom/vxd-services.md) | VXDLDR, V86MMGR, semaphores, port trapping, IRQ ownership, EBDA; what display and sound VxDs link to: page services, events and time-outs, the SHELL, VWIN32, VTD, VKD, VMD, NTKERN and DirectDraw devices (`kernel/vxdldr.c`, `v86mmgr.c`, `vmmpage.c`, `vmmev.c`, `vxdsys.c`, parts of `vmm.c`, `vpicd.c`, `vm.c`) |
 | [cleanroom/vdd.md](cleanroom/vdd.md) | VDD, mini-VDD, VFLATD (`kernel/vdd.c`) |
 | [cleanroom/configmg.md](cleanroom/configmg.md) | CONFIGMG for display drivers: the PCI display devnode, the 16-bit protected mode API (`kernel/configmg.c`) |
 | [cleanroom/disk.md](cleanroom/disk.md) | the kernel's own disks: ATA, the cache, FAT, DOS's redirector interface, volume locks, the Win32 file calls (`kernel/ata.c`, `bcache.c`, `fat.c`, `kfs.c`) |
@@ -44,6 +44,7 @@ together with its code.
 | [cleanroom/typelib.md](cleanroom/typelib.md) | type libraries in `OLEAUT32.DLL`: the MSFT format, `LoadTypeLib`, `RegisterTypeLib` and the registry keys (`w32/oleaut32/typelib.c`) |
 | [cleanroom/szdd.md](cleanroom/szdd.md) | files compressed by `COMPRESS.EXE` (`.DR_`, `.VX_`) on driver disks: the SZDD header and its LZSS (`tools/drvinst/szdd.c`) |
 | [cleanroom/setupx.md](cleanroom/setupx.md) | the Windows 95 setup engine's 16-bit SETUPX for INF installers: INF files, logical disks, `GenInstall`, the copy queue (`w16/setupx16.c`) |
+| [cleanroom/mmsystem-drivers.md](cleanroom/mmsystem-drivers.md) | native Windows 98 sound drivers: the 16-bit installable driver's entry points and messages, what it calls, what its VxD needs from the kernel (`w32/winmm/drv16.c`, `w16/user16.c`) |
 | [cleanroom/ddhal.md](cleanroom/ddhal.md) | DirectDraw over a display driver's own HAL: the escapes, the 16-bit side, the HAL DLL (`w16/ddhal16.c`, `w32/ddraw/native.c`) |
 
 ## Hardware and measurements
