@@ -1,0 +1,243 @@
+/* W98TTF.DLL for win98rw: TrueType glyphs for GDI32 (w32/lib/w98ttf.h).
+ *
+ * FreeType (build/freetype-src, fetched by scripts/freetype.sh; GPL-2.0
+ * option of its licence) with only its TrueType driver, the SFNT tables and
+ * the monochrome rasterizer. GDI32 reads the fonts' names and metrics
+ * itself (w32/gdi32/ttf.c) and comes here only to make glyphs, so this DLL
+ * is loaded only when there are TrueType fonts.
+ *
+ * Its memory is KERNEL32's shared heap, as GDI32's: the faces are used by
+ * every process. A file handle belongs to one process, so a face's file is
+ * opened when FreeType first reads it in a call and closed when the call
+ * ends (or when W98TT_Hold lets go).
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include <windows.h>
+#include <ft2build.h>
+#include <freetype/freetype.h>
+#include <freetype/ftoutln.h>
+#include <freetype/ftmodapi.h>
+#include <freetype/internal/ftstream.h>
+#include "../lib/w98ttf.h"
+
+#define EXPORT __declspec(dllexport)
+
+void *mem_alloc(unsigned n);
+void *mem_alloc_raw(unsigned n);
+void mem_free(void *p);
+void *memcpy(void *d, const void *s, unsigned n);
+unsigned strlen(const char *s);
+char *strncpy_(char *d, const char *s, unsigned n);
+void dbgout(const char *fmt, ...);
+
+struct ttface {
+    FT_Face face;
+    FT_StreamRec st;
+    HANDLE h;                   /* the file while a call reads it */
+    int hold;
+    int ppem;                   /* the size set on face */
+    char path[MAX_PATH];
+};
+
+/* ---------------------------------------------- memory and the file */
+
+static void *ft_alloc(FT_Memory m, long n) { return mem_alloc_raw((unsigned)n); }
+static void ft_free(FT_Memory m, void *p) { mem_free(p); }
+static void *ft_realloc(FT_Memory m, long cur, long n, void *p)
+{
+    void *q = mem_alloc_raw((unsigned)n);
+    if (q && p)
+        memcpy(q, p, (unsigned)(cur < n ? cur : n));
+    mem_free(p);
+    return q;
+}
+static struct FT_MemoryRec_ memory = { NULL, ft_alloc, ft_free, ft_realloc };
+
+/* FreeType's own ftsystem.c is not built: these are its functions */
+FT_BASE_DEF(FT_Memory) FT_New_Memory(void) { return &memory; }
+FT_BASE_DEF(void) FT_Done_Memory(FT_Memory m) { }
+FT_BASE_DEF(FT_Error) FT_Stream_Open(FT_Stream s, const char *path) { return FT_Err_Cannot_Open_Resource; }
+
+static int file_open(struct ttface *t)
+{
+    if (t->h == INVALID_HANDLE_VALUE)
+        t->h = CreateFileA(t->path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    return t->h != INVALID_HANDLE_VALUE;
+}
+
+static void file_done(struct ttface *t)
+{
+    if (!t->hold && t->h != INVALID_HANDLE_VALUE) {
+        CloseHandle(t->h);
+        t->h = INVALID_HANDLE_VALUE;
+    }
+}
+
+/* FreeType's read (n 0: a seek, 0 is success) */
+static unsigned long st_read(FT_Stream s, unsigned long off, unsigned char *buf, unsigned long n)
+{
+    struct ttface *t = s->descriptor.pointer;
+    if (!n)
+        return off > s->size;
+    DWORD got = 0;
+    if (!file_open(t) || SetFilePointer(t->h, (LONG)off, NULL, FILE_BEGIN) == INVALID_SET_FILE_POINTER ||
+        !ReadFile(t->h, buf, n, &got, NULL))
+        return 0;
+    return got;
+}
+
+static FT_Library lib;
+
+static int lib_init(void)
+{
+    if (lib)
+        return 1;
+    if (FT_New_Library(&memory, &lib))
+        return 0;
+    FT_Add_Default_Modules(lib);
+    return 1;
+}
+
+/* ------------------------------------------------------- the calls */
+
+EXPORT void *WINAPI W98TT_Open(const char *path, int index)
+{
+    if (!lib_init() || !path || strlen(path) >= MAX_PATH)
+        return NULL;
+    struct ttface *t = mem_alloc(sizeof *t);
+    if (!t)
+        return NULL;
+    strncpy_(t->path, path, MAX_PATH);
+    t->h = INVALID_HANDLE_VALUE;
+    if (!file_open(t)) {
+        mem_free(t);
+        return NULL;
+    }
+    t->st.size = GetFileSize(t->h, NULL);
+    t->st.descriptor.pointer = t;
+    t->st.read = st_read;
+    FT_Open_Args a = { 0 };
+    a.flags = FT_OPEN_STREAM;
+    a.stream = &t->st;
+    FT_Error e = FT_Open_Face(lib, &a, index, &t->face);
+    file_done(t);
+    if (e) {
+        dbgout("w98ttf: %s: error %d\n", path, e);
+        mem_free(t);
+        return NULL;
+    }
+    if (!t->face->charmap && t->face->num_charmaps)
+        FT_Set_Charmap(t->face, t->face->charmaps[0]);     /* a symbol font: (3, 0) */
+    return t;
+}
+
+EXPORT void WINAPI W98TT_Hold(void *face, int on)
+{
+    struct ttface *t = face;
+    if (!t)
+        return;
+    t->hold = on;
+    file_done(t);
+}
+
+static unsigned index_of(struct ttface *t, int flags, unsigned code)
+{
+    if (flags & W98TT_INDEX)
+        return code;
+    unsigned i = 0;
+    if (flags & W98TT_SYMBOL)
+        i = FT_Get_Char_Index(t->face, 0xF000 + code);
+    return i ? i : FT_Get_Char_Index(t->face, code);
+}
+
+/* the glyph's outline in the slot, scaled to ppem and changed as flags say */
+static FT_GlyphSlot load(struct ttface *t, int ppem, int flags, unsigned code, unsigned *idx)
+{
+    if (t->ppem != ppem) {
+        if (FT_Set_Pixel_Sizes(t->face, 0, (FT_UInt)ppem))
+            return NULL;
+        t->ppem = ppem;
+    }
+    *idx = index_of(t, flags, code);
+    FT_Int32 lf = FT_LOAD_NO_BITMAP | FT_LOAD_TARGET_MONO;
+    if (flags & W98TT_UNHINTED)
+        lf |= FT_LOAD_NO_HINTING;
+    if (FT_Load_Glyph(t->face, *idx, lf))
+        return NULL;
+    FT_GlyphSlot s = t->face->glyph;
+    if (s->format != FT_GLYPH_FORMAT_OUTLINE)
+        return NULL;
+    if (flags & W98TT_ITALIC) {
+        FT_Matrix m = { 0x10000, 0x0366A, 0, 0x10000 };   /* about 12 degrees, as FreeType's oblique */
+        FT_Outline_Transform(&s->outline, &m);
+    }
+    if (flags & W98TT_BOLD) {
+        /* one pixel more on the right of each stem, as Windows makes up
+         * bold: the outline grows by half a pixel on each side and moves
+         * half a pixel right */
+        FT_Outline_EmboldenXY(&s->outline, 64, 0);
+        FT_Outline_Translate(&s->outline, 32, 0);
+        s->advance.x += 64;
+        s->linearHoriAdvance += 0x10000;
+    }
+    return s;
+}
+
+EXPORT int WINAPI W98TT_Glyph(void *face, int ppem, int flags, unsigned code, struct w98tt_glyph *g)
+{
+    struct ttface *t = face;
+    unsigned idx;
+    FT_GlyphSlot s = t ? load(t, ppem, flags, code, &idx) : NULL;
+    int ok = s && !FT_Render_Glyph(s, FT_RENDER_MODE_MONO);
+    file_done(t);
+    if (!ok)
+        return 0;
+    g->adv = (int)((s->advance.x + 32) >> 6);
+    g->left = s->bitmap_left;
+    g->top = s->bitmap_top;
+    g->w = (int)s->bitmap.width;
+    g->h = (int)s->bitmap.rows;
+    g->pitch = s->bitmap.pitch;
+    g->bits = s->bitmap.buffer;
+    g->index = (int)idx;
+    g->lin_adv = s->linearHoriAdvance;
+    return 1;
+}
+
+EXPORT int WINAPI W98TT_Outline(void *face, int ppem, int flags, unsigned code, struct w98tt_outline *o)
+{
+    struct ttface *t = face;
+    unsigned idx;
+    FT_GlyphSlot s = t ? load(t, ppem, flags, code, &idx) : NULL;
+    file_done(t);
+    if (!s)
+        return 0;
+    o->n_contours = s->outline.n_contours;
+    o->n_points = s->outline.n_points;
+    o->ends = (const short *)s->outline.contours;
+    o->xy = (const long *)s->outline.points;
+    o->tags = (const char *)s->outline.tags;
+    o->adv = (int)((s->advance.x + 32) >> 6);
+    return 1;
+}
+
+/* the kerning of a pair of glyph indexes at ppem, in pixels */
+EXPORT int WINAPI W98TT_Kern(void *face, int ppem, unsigned left, unsigned right)
+{
+    struct ttface *t = face;
+    FT_Vector v = { 0, 0 };
+    if (!t || !FT_HAS_KERNING(t->face))
+        return 0;
+    if (t->ppem != ppem) {
+        if (FT_Set_Pixel_Sizes(t->face, 0, (FT_UInt)ppem))
+            return 0;
+        t->ppem = ppem;
+    }
+    FT_Get_Kerning(t->face, left, right, FT_KERNING_DEFAULT, &v);
+    file_done(t);
+    return (int)(v.x >> 6);
+}
+
+BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
+{
+    return TRUE;                /* the faces stay: GDI32 holds them for every process */
+}
