@@ -107,6 +107,24 @@ static struct devnode *dn_of(u32 h)
     return NULL;
 }
 
+/* the handle of the device node with this id (case does not matter), 0
+ * if there is none: WINMM gives it to a native sound driver (vendor API
+ * 448h, dioc.c) */
+u32 configmg_node_of(const char *id)
+{
+    for (u32 i = 0; i < nnodes; i++) {
+        const char *a = nodes[i].id, *b = id;
+        for (; *a && *b; a++, b++) {
+            char x = *a >= 'a' && *a <= 'z' ? (char)(*a - 32) : *a, y = *b >= 'a' && *b <= 'z' ? (char)(*b - 32) : *b;
+            if (x != y)
+                break;
+        }
+        if (!*a && !*b)
+            return (u32)&nodes[i];
+    }
+    return 0;
+}
+
 static struct devnode *dn_new(const char *id, struct devnode *parent)
 {
     if (nnodes >= MAX_DEVNODES)
@@ -907,6 +925,39 @@ static void pci_display_node(u32 bus, u32 dev, u32 fn)
     kprintf("configmg: %s (node %x), IRQ %u\n", d->id, (u32)d, irq);
 }
 
+/* A PCI function whose driver key names a VxD (Driver=, DevLoader
+ * mmdevldr.vxd or none, as sound cards' INFs write): a node with what the
+ * function has as its boot and allocated configuration, started at the
+ * end of the boot like the legacy cards (configmg_boot). */
+#define MAX_PCIVXD 4
+static struct devnode *pcivxd[MAX_PCIVXD];
+static u32 npcivxd;
+
+static void pci_vxd_node(u32 bus, u32 dev, u32 fn, const char *n, struct rkey *sk)
+{
+    const char *drv = reg_str(sk, "Driver");
+    u32 l = drv ? slen(drv) : 0;
+    if (l < 5 || !same_file(drv + l - 4, ".vxd") || npcivxd >= MAX_PCIVXD)
+        return;
+    struct devnode *d = dn_new(n, root);
+    if (!d)
+        return;
+    struct ntk_dev r;
+    memset(&r, 0, sizeof r);
+    pci_boot_conf(d, bus, dev, fn, &r);
+    struct logconf *a = lc_add(d, ALLOC_LOG_CONF, 1);     /* PCI: what it has is what it gets */
+    for (u32 i = 0; a && i < r.nio; i++)
+        add_io(a, (u16)r.io_base[i], (u16)r.io_len[i]);
+    for (u32 i = 0; a && i < r.nmem; i++)
+        add_mem(a, r.mem_base[i], r.mem_len[i]);
+    if (a && r.irq)
+        add_irq(a, (u8)r.irq);
+    pci_wr(bus, dev, fn, 4, pci_rd(bus, dev, fn, 4) | 7);  /* I/O, memory, bus master: the BIOS may leave them off */
+    dyn_key(d);
+    pcivxd[npcivxd++] = d;
+    kprintf("configmg: %s (node %x), IRQ %u: driver %s\n", n, (u32)d, r.irq, drv);
+}
+
 /* Any other PCI function: a node only when the registry gives it a WDM
  * driver (DevLoader=*NTKERN in its driver key, as Windows 98's INFs for
  * WDM drivers write), which NTKERN.VXD starts at the end of the boot
@@ -919,8 +970,10 @@ static void pci_wdm_node(u32 bus, u32 dev, u32 fn)
     pnp_match(n, id);
     struct rkey *sk = config_dev_key(n, 1, NULL, 0);
     const char *dl = reg_str(sk, "DevLoader");
-    if (!dl || !same_file(dl, "*NTKERN"))
+    if (!dl || !same_file(dl, "*NTKERN")) {
+        pci_vxd_node(bus, dev, fn, n, sk);
         return;
+    }
     struct devnode *d = dn_new(n, root);
     if (!d)
         return;
@@ -1147,13 +1200,15 @@ void configmg_boot(struct ddb *const *devs, const char *const *files, u32 n)
     ntk_boot();                     /* the WDM devices, if there are any */
 }
 
-static void blaster_boot(struct ddb *const *devs, const char *const *files, u32 n)
+/* A legacy ISA card's node, ROOT\<pnp>\0000, with the same resources as
+ * its boot and allocated configuration; its driver comes from the
+ * registry and is loaded if it is not yet. */
+static void driver_of(struct devnode *d, struct ddb *const *devs, const char *const *files, u32 n);
+struct isares { u16 io[3], iolen[3]; u8 nio, irq, dma[2], ndma; };
+
+static void isa_node(const char *pnp, const struct isares *rs, struct ddb *const *devs, const char *const *files,
+                     u32 n)
 {
-    const char *bl = vmm_getenv("BLASTER");
-    u32 a, irq, d8, d16, mpu, t;
-    if (!root || !bl || !parse_blaster(bl, &a, &irq, &d8, &d16, &mpu, &t))
-        return;
-    const char *pnp = sb_pnp;
     char id[40] = "ROOT\\";
     u32 k = 5;
     for (const char *p = pnp; *p; p++) id[k++] = *p;
@@ -1166,18 +1221,18 @@ static void blaster_boot(struct ddb *const *devs, const char *const *files, u32 
         struct logconf *l = lc_add(d, pass ? ALLOC_LOG_CONF : BOOT_LOG_CONF, 1);
         if (!l)
             return;
-        add_io(l, (u16)a, 16);
-        if (mpu != ~0u)
-            add_io(l, (u16)mpu, 2);
-        add_io(l, 0x388, 4);
-        add_irq(l, (u8)irq);
-        add_dma(l, (u8)d8);
-        if (d16 < 8 && d16 != d8)
-            add_dma(l, (u8)d16);
+        for (u32 i = 0; i < rs->nio; i++)
+            add_io(l, rs->io[i], rs->iolen[i]);
+        add_irq(l, rs->irq);
+        for (u32 i = 0; i < rs->ndma; i++)
+            add_dma(l, rs->dma[i]);
     }
-    kprintf("configmg: %s: I/O %x, IRQ %u, DMA %u/%u (BLASTER)\n", d->id, a, irq, d8, d16 < 8 ? d16 : d8);
+    driver_of(d, devs, files, n);
+}
 
-    /* the registry's driver for the node, loaded if it is not yet */
+/* the registry's driver for the node, loaded if it is not yet, starts it */
+static void driver_of(struct devnode *d, struct ddb *const *devs, const char *const *files, u32 n)
+{
     struct rkey *sk = config_dev_key(d->id, 1, NULL, 0);
     const char *rdrv = reg_str(sk, "Driver");
     if (rdrv && *rdrv) {
@@ -1195,6 +1250,39 @@ static void blaster_boot(struct ddb *const *devs, const char *const *files, u32 
         }
         if (dd)
             start_node(d, dd, rdrv);
+    }
+}
+
+/* The Sound Blaster from BLASTER=A I D H P T (*PNPB003: base, MPU-401,
+ * AdLib ports, IRQ, 8- and 16-bit DMA), and a Windows Sound System codec
+ * from W98RW_WSS=A I D (*PNPB007: the codec's 8 ports with the AdLib
+ * ports, IRQ, DMA; QEMU's cs4231a is A530 I9 D3), as Windows 98's
+ * detection would have found them. */
+static void blaster_boot(struct ddb *const *devs, const char *const *files, u32 n)
+{
+    for (u32 i = 0; i < npcivxd; i++)
+        driver_of(pcivxd[i], devs, files, n);
+    const char *bl = vmm_getenv("BLASTER");
+    u32 a, irq, d8, d16, mpu, t;
+    if (root && bl && parse_blaster(bl, &a, &irq, &d8, &d16, &mpu, &t)) {
+        struct isares rs = { .irq = (u8)irq };
+        rs.io[rs.nio] = (u16)a, rs.iolen[rs.nio++] = 16;
+        if (mpu != ~0u)
+            rs.io[rs.nio] = (u16)mpu, rs.iolen[rs.nio++] = 2;
+        rs.io[rs.nio] = 0x388, rs.iolen[rs.nio++] = 4;
+        rs.dma[rs.ndma++] = (u8)d8;
+        if (d16 < 8 && d16 != d8)
+            rs.dma[rs.ndma++] = (u8)d16;
+        kprintf("configmg: ROOT\\%s\\0000: I/O %x, IRQ %u, DMA %u/%u (BLASTER)\n", sb_pnp, a, irq, d8,
+                d16 < 8 ? d16 : d8);
+        isa_node(sb_pnp, &rs, devs, files, n);
+    }
+    const char *ws = vmm_getenv("W98RW_WSS");
+    if (root && ws && parse_blaster(ws, &a, &irq, &d8, &d16, &mpu, &t)) {
+        struct isares rs = { .irq = (u8)irq, .nio = 2, .io = { (u16)a, 0x388 }, .iolen = { 8, 4 } };
+        rs.dma[rs.ndma++] = (u8)d8;
+        kprintf("configmg: ROOT\\*PNPB007\\0000: I/O %x, IRQ %u, DMA %u (W98RW_WSS)\n", a, irq, d8);
+        isa_node("*PNPB007", &rs, devs, files, n);
     }
 }
 

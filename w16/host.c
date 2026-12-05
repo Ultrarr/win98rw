@@ -110,6 +110,25 @@ u16 w16_sel_new(u32 base, u32 limit, int code)
     return sel;
 }
 
+/* A huge block: n consecutive selectors __AHINCR (8) apart, tile i at
+ * base + 64 KiB * i up to the end of the block, as Windows gives a global
+ * block over 64 KiB (16-bit code steps through it with huge pointers) */
+u16 w16_sel_tiles(u32 base, u32 size, u32 n)
+{
+    u32 ax, cx = n;
+    __asm__ volatile("int $0x31\n jnc 1f\n xorl %%eax, %%eax\n1:"
+                     : "=a"(ax), "+c"(cx) : "a"(0) : "memory", "cc", "edx");
+    u16 sel = (u16)ax;
+    if (!sel)
+        return 0;
+    for (u32 i = 0; i < n; i++) {
+        u32 bx = sel + 8 * i, c = 0xF2;
+        dpmi(0x0009, &bx, &c, 0);
+        w16_sel_set((u16)(sel + 8 * i), base + (i << 16), size - (i << 16) - 1);
+    }
+    return sel;
+}
+
 void w16_sel_free(u16 sel)
 {
     u32 bx = sel;

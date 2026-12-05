@@ -15,6 +15,9 @@
  *
  * Calls nest: the flat stack pointer of the innermost 32 -> 16 call is
  * kept in w16_saved_esp, the previous value is saved on the flat stack.
+ * 16-bit code on a stack not ours (a VxD calling a driver back nested,
+ * at interrupt time, whatever flat code then runs) enters on a spare
+ * flat stack instead.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
         .data
@@ -41,6 +44,11 @@ _w16_ret_esi:   .long 0
 _w16_ret_edi:   .long 0
 _w16_ret_flags: .long 0
 _w16_ret_es:    .long 0
+
+        .bss
+        .p2align 4
+        .space  16384
+_w16_spare_top:
 
         .text
 /* u32 w16_call16_asm(u32 off, u16 sel, u16 ss, u16 sp, struct w16regs *r)
@@ -136,8 +144,12 @@ _w16_entry32:
         movw    _w16_flat_gs, %gs
         movw    %ss, %cx
         movzwl  %sp, %edx
-        movw    _w16_flat_ss, %ss
-        movl    _w16_saved_esp, %esp
+        movl    _w16_saved_esp, %eax
+        cmpw    _w16_stack_sel, %cx
+        je      1f
+        movl    $_w16_spare_top, %eax   /* called back on a foreign stack */
+1:      movw    _w16_flat_ss, %ss
+        movl    %eax, %esp
         pushl   %ecx
         pushl   %edx
         call    _w16_dispatch

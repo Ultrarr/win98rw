@@ -126,6 +126,14 @@ void dioc_vendor_call(struct regs *r)
     u32 base = dpmi_sel_base((u16)r->ds), e = E_PARAM;
     u32 tag = r->edx >> 1;          /* the process (our choice: KERNEL32 passes its index) */
     switch (r->eax) {
+    case 0x448: {                   /* the CONFIGMG device node of an id (WINMM, native drivers) */
+        char id[96];
+        if (!user_str(base + r->esi, id, sizeof id))
+            break;
+        r->ebx = configmg_node_of(id);
+        e = r->ebx ? 0 : E_FILE_NOT_FOUND;
+        break;
+    }
     case 0x440: {
         char name[16];
         if (!user_str(base + r->esi, name, sizeof name))

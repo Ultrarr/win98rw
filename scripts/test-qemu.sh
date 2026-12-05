@@ -18,7 +18,7 @@
 # where the loader must refuse to start (exit code 9).
 # TEST_GROUPS= picks groups of runs (default all): "main" the boot with all
 # the tests on each profile and the refusal on the CPU below, "sound" the
-# other sound chips, the PC speaker and recording, "video" the Cirrus and
+# other sound chips, the PC speaker, recording and native sound drivers, "video" the Cirrus and
 # ATI chip drivers and the WDM layer on QEMU's edu device, "system" the
 # system disk; CI runs them in parallel jobs.
 set -uo pipefail
@@ -134,6 +134,33 @@ want sound && for snd in cs4231a AC97; do
             sed 's/^/    /' "$log"
         fi
     done
+done
+# WINMM's backend for native 16-bit Windows 98 sound drivers with the
+# hand-made W16SND.DRV (native.img): no chip, the driver plays by the
+# clock; SNDTEST and DSTEST through wodMessage
+want sound && for p in "486 20" "pentium3 64"; do
+    set -- $p
+    cpu=$1 ram=$2 name="native-${1%%,*}-${2}m"
+    [[ -n $profiles && " $profiles " != *" ${1%%,*} "* ]] && continue
+    (( $(qemu_level "$cpu") < cpu_level )) && continue
+    log="$logs/$name.log"
+    timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot \
+        -nic none -monitor none -serial none \
+        -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+        -drive "file=$b/native.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
+    rc=$?
+    ok=1
+    for want in 'winmm: W16SND test wave (native)' 'SNDTEST: device W16SND test wave' 'SNDTEST: PASS' 'DSTEST: PASS' 'ALL TESTS DONE'; do
+        grep -q "$want" "$log" || ok=0
+    done
+    if [[ $rc -eq 1 && $ok -eq 1 ]]; then
+        echo "PASS $name"
+        summary+="$name 1/1  "
+    else
+        echo "FAIL $name (qemu exit $rc)"; fail=1
+        summary+="$name 0/1  "
+        sed 's/^/    /' "$log"
+    fi
 done
 # The PC speaker alone, without a sound chip (sound.img): WINMM picks its
 # speaker driver, the wave checks play by pulse width from the kernel's

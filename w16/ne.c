@@ -544,7 +544,8 @@ struct w16mod *w16_load(const char *path)
     if (m->flags & NEF_DLL)
         patch_prologues(m);
 
-    /* LibMain: DI = instance, DS = data, CX = heap size, ES:SI = 0 */
+    /* LibMain: DI = instance, DS = data, CX = heap size, ES:SI = the
+     * command line, an empty one (a C start-up code reads it) */
     u16 ip = h16(m, NE_CSIP), cs = h16(m, NE_CSIP + 2);
     if ((m->flags & NEF_DLL) && cs && cs <= m->nseg) {
         struct w16regs r;
@@ -552,6 +553,11 @@ struct w16mod *w16_load(const char *path)
         r.ds = m->autods ? m->seg[m->autods - 1].sel : 0;
         r.edi = r.ds ? r.ds : m->hmod;
         r.ecx = h16(m, NE_HEAP);
+        static const char nocmd[4];
+        static u16 nocmd_sel;
+        if (!nocmd_sel)
+            nocmd_sel = w16_sel_new((u32)nocmd, sizeof nocmd - 1, 0);
+        r.es = nocmd_sel;
         w16_call(SEGPTR(m->seg[cs - 1].sel, ip), &r, 0, 0);
         if (w16_trace)
             w16_log("%s: LibMain returned %x", m->name, r.eax & 0xFFFF);

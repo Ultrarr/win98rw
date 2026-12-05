@@ -386,6 +386,28 @@ int mm_pte_set(uptr lin, u32 v)
     return 1;
 }
 
+/* A VxD gave ring-3 code a selector onto system memory (DPL 3 descriptor
+ * with a base in the system arena): as on Windows 9x, whose system pages
+ * are reachable through such selectors, its present pages become user
+ * accessible. Pages not mapped yet are left alone. */
+void mm_user_range(uptr lin, u32 len)
+{
+    if (lin < KBASE || !len)
+        return;
+    uptr end = lin + len - 1;
+    if (end < lin)
+        end = 0xFFFFFFFFu;
+    for (uptr a = lin & ~0xFFFu; a <= end && a >= KBASE; a += 4096) {
+        u32 *pte = pte_of(a);
+        if (pte && (*pte & 1) && !(*pte & 4)) {
+            *pte |= 4;
+            invlpg(a);
+        }
+        if (a > 0xFFFFE000u)
+            break;
+    }
+}
+
 /* Device memory (a frame buffer, say) at 0xF0000000 and up, uncached. */
 #define DEV_LIN 0xF0000000u
 #define DEV_END 0xFF800000u

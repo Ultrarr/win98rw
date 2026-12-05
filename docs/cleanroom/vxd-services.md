@@ -1499,7 +1499,6 @@ PCISetPhysicalCacheTypeRange() Parameters and Return Values" with the
 
 The rest of the table logs "not implemented" with carry set. DIOCTEST
 calls both services from a VxD.
-
 ## 18. Single VMM, VMD, V86MMGR and VTD services of display VxDs
 
 What the driver pack's display VxDs still linked to after section 17,
@@ -1554,6 +1553,31 @@ VMD device is the one display VxDs ask; mouse minidrivers'
 `VMD_Set_Mouse_Data` and `VMD_Post_Pointer_Message` are not there (the
 desktop's mouse is the kernel's own driver). DIOCTEST calls all of the
 above from a VxD.
+
+## 19. What native sound drivers rely on
+
+Found while running Windows 98's 16-bit sound drivers with their VxDs
+(the rest of that protocol: [mmsystem-drivers.md](mmsystem-drivers.md)).
+
+- `_BuildDescriptorDWORDs`: without `BDDExplicitDPL` (in the flags) the
+  descriptor gets the DPL of protected-mode applications, 3 (DDK
+  reference). A VxD builds such selectors to its own memory for the
+  16-bit driver; Windows 9x keeps system-arena pages user-accessible, so
+  our kernel sets the user bit on the pages under any present DPL 3
+  descriptor it allocates or sets (`mm_user_range`).
+- `VDMAD_Phys_Unmask_Channel`: EDX = DMA handle, EBX = VM;
+  `VDMAD_Phys_Mask_Channel`: EAX = DMA handle.
+- `Begin_Nest_Exec` while a protected-mode application runs in the VM
+  executes in protected mode on a locked PM stack even if the VM was in
+  V86 mode when the event came; `End_Nest_Exec` restores the mode,
+  segment registers, CS:EIP and SS:ESP saved by Begin. A nested execution
+  inside another takes the stack below the current one. Simulate_Far_Call,
+  Simulate_Push/Pop and Simulate_Far_Ret work on the PM client stack, 16-
+  or 32-bit by the B bit of SS.
+- `Begin_PM_App` (15h) / `End_PM_App` (16h) go to every VxD when a DPMI
+  client enters protected mode and when it ends. A far call a VxD
+  simulates to a PM address of a client that has ended is skipped with a
+  log line instead of jumping into freed selectors.
 
 ## Summary of points marked "not documented"
 
