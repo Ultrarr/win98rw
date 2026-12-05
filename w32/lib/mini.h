@@ -4,6 +4,7 @@
 #ifndef MINI_H
 #define MINI_H
 #include <windows.h>
+#include "dyntab.h"
 
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -27,6 +28,7 @@ int vsnprintf_(char *b, unsigned n, const char *fmt, __builtin_va_list ap);
 void *mem_alloc(unsigned n);                            /* zeroed, process heap */
 void *mem_alloc_raw(unsigned n);                        /* the same, not zeroed */
 void mem_free(void *p);
+int dyntab_grow(struct dyntab *t, unsigned n);          /* room for n entries; 0: not possible */
 void dbgout(const char *fmt, ...);                      /* QEMU debug console */
 
 static inline int imin(int a, int b) { return a < b ? a : b; }

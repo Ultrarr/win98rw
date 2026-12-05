@@ -351,6 +351,55 @@ u32 dpmi_reserve(u32 addr, u32 size, u32 *handle)
     return dpmi_alloc_as(addr, size, handle, !k32_have_vendor());
 }
 
+/* Room for entries [0, n) of a table that grows on demand
+ * (w32/lib/dyntab.h): the reservation the first time, then the pages up to
+ * the n-th entry are committed. 0 if the table may not have n entries or
+ * there is no memory for them (nothing changes then). Without our vendor
+ * API there is no shared arena and no lazy memory: one committed block
+ * of at most 64 KiB, which the table does not outgrow. */
+int tab_grow(struct dyntab *t, u32 n)
+{
+    if (n <= t->cap)
+        return 1;
+    if (!t->base) {
+        u32 h, all = (t->max * t->esize + 0xFFF) & ~0xFFFu;
+        void *b = k32_have_vendor() ? shared_alloc_as(all, &h, 1) : NULL;
+        if (!b && !k32_have_vendor()) {
+            if (all > 0x10000) {
+                t->max = 0x10000 / t->esize;
+                all = 0x10000;
+            }
+            b = (void *)dpmi_alloc(0, all, &h);
+            if (b) {
+                memset(b, 0, all);
+                t->committed = all;
+                t->cap = t->max;
+            }
+        }
+        if (!b)
+            return 0;
+        t->base = b;
+    }
+    if (n > t->max)
+        return 0;
+    u32 want = (n * t->esize + 0xFFF) & ~0xFFFu;
+    if (want > t->committed) {
+        if (!k32_commit((u32)t->base + t->committed, want - t->committed, 1))
+            return 0;
+        t->committed = want;
+    }
+    t->cap = t->committed / t->esize;
+    if (t->cap > t->max)
+        t->cap = t->max;
+    return 1;
+}
+
+/* the same for USER32 and GDI32 (dyntab_grow in w32/lib/mini.c) */
+EXPORT BOOL WINAPI W98RW_TableGrow(struct dyntab *t, DWORD n)
+{
+    return tab_grow(t, n);
+}
+
 /* commit (on) or decommit the pages of [lin, lin + size); 0: no memory */
 int k32_commit(u32 lin, u32 size, int on)
 {

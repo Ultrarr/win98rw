@@ -365,9 +365,18 @@ registry, one program stopping the others. Done (#69–#74):
 
 Left:
 
-- [ ] Limits that are still fixed tables: 512 memory blocks and 256
-  handles for all Win32 processes together, 512 `VirtualAlloc` regions,
-  16 processes
+- [x] The Win32 tables grow on demand instead of being fixed
+  (`w32/lib/dyntab.h`): processes (up to 255), threads (1024), handles
+  (16384), events, mutexes and semaphores (4096), `VirtualAlloc` regions
+  (16384), windows (12288) and GDI objects (15360). Address space is
+  reserved once in the shared arena and pages are committed as a table
+  fills, so the desktop uses no more memory than before; handles of
+  windows and GDI objects stay 16-bit. W32TEST and GUITEST hold 2000
+  events, 18 processes, 3000 GDI objects and 1600 windows at once.
+- [ ] Limits that are still fixed tables, now in the kernel
+  (`kernel/dpmi.c`): 512 memory blocks for all processes together (so
+  also the `VirtualAlloc` regions), 32 address spaces (31 Win32
+  processes) and 64 threads
 - [ ] A Win32 program that hangs while the others wait for it (a
   `SendMessage` to its window) stops them too
 

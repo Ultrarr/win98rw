@@ -18,7 +18,9 @@ struct cls {
 struct cls *cls_find(LPCSTR name);      /* name or MAKEINTATOM */
 
 /* windows */
-#define MAX_WND 1024
+/* windows grow on demand (w32/lib/dyntab.h) up to MAX_WND: a window handle
+ * stays a 16-bit value, as Windows 98's are (wnd.c) */
+#define MAX_WND 12288
 struct prop { ATOM a; HANDLE v; };
 struct wnd {
     HWND h;

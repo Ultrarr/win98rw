@@ -273,7 +273,7 @@ $(B)/cptab.h: tools/mkcp.py
 
 # -Os like USER32: about a quarter smaller than -O2, so interactive.img
 # (1.44 MB) keeps room
-$(B)/KERNEL32.DLL: $(K32SRC) w32/kernel32/kernel32.def w32/kernel32/k32.h common/ini.h $(B)/cptab.h
+$(B)/KERNEL32.DLL: $(K32SRC) w32/kernel32/kernel32.def w32/kernel32/k32.h common/ini.h w32/lib/dyntab.h $(B)/cptab.h
 	@mkdir -p $(B)
 	$(MINGW) -Os $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 		-ffreestanding -fno-builtin -nostdlib -shared -fno-asynchronous-unwind-tables -Icommon -I$(B) \
@@ -302,12 +302,12 @@ GUIFLAGS := -O2 $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 	-fno-asynchronous-unwind-tables -Wl,--kill-at -Wl,--disable-dynamicbase \
 	-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s
 GDISRC := $(wildcard w32/gdi32/*.c) w32/lib/mini.c
-$(B)/GDI32.DLL: $(GDISRC) w32/gdi32/gdi.h w32/lib/mini.h
+$(B)/GDI32.DLL: $(GDISRC) w32/gdi32/gdi.h w32/lib/mini.h w32/lib/dyntab.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Wl,--image-base,0xBF800000 -Wl,-e,_DllMain@12 -o $@ $(GDISRC) -lkernel32 -lgcc
 
 USERSRC := $(wildcard w32/user32/*.c) w32/lib/mini.c
-$(B)/USER32.DLL: $(USERSRC) w32/user32/user.h w32/lib/mini.h
+$(B)/USER32.DLL: $(USERSRC) w32/user32/user.h w32/lib/mini.h w32/lib/dyntab.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF900000 -Wl,-e,_DllMain@12 -o $@ $(USERSRC) -lgdi32 -lkernel32 -lgcc
 
