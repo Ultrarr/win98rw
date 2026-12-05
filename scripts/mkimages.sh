@@ -336,10 +336,11 @@ python3 scripts/mkiso.py "$b/cd.iso" W98RW_CD "CDTEST.TXT=$tmp/cd/text" "Long Fi
 # (kernel/ifsmgr.c). IFSTEST.VXD mounts a partition of type 7Fh of the
 # second IDE disk, in its own small format (tests/ifstest.c): IFSTEST
 # checks ring 0 and VCACHE, IFSW32 the files from Win32, IFSDOS from DOS.
+# LFNDOS: long file names for DOS programs (INT 21h AX=71xxh) on C: and the CD.
 # The run attaches hd.img as C: beside it.
 only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/IFSTEST.VXD" "$b/IFSW32.EXE" "$b/IFSDOS.COM" "$b/MSVCRT.DLL"
-      "$b/CDDOS.COM" "$b/CDW32.EXE")
-mk "$b/ifs.img" '@ECHO OFF' 'W98RW /T IFSTEST.VXD' 'IFSDOS /T' 'W32RUN IFSW32 /T' 'CDDOS /T' 'W32RUN CDW32 /T' 'DONE'
+      "$b/CDDOS.COM" "$b/CDW32.EXE" "$b/LFNDOS.COM")
+mk "$b/ifs.img" '@ECHO OFF' 'W98RW /T IFSTEST.VXD' 'IFSDOS /T' 'W32RUN IFSW32 /T' 'CDDOS /T' 'W32RUN CDW32 /T' 'LFNDOS /T' 'DONE'
 mcopy -o -i "$b/ifs.img" "$b/DONE.COM" ::/
 only=()
 python3 - "$b/ifs-disk.img" <<'PY'

@@ -166,6 +166,7 @@ struct lname {
     u16 n;                          /* characters, 1..255 */
     u16 c[255];
 };
+int fat_long_name(struct vol *v, const struct dpos *pos, const struct dirent *e, struct lname *ln);
 int fat_create(struct vol *v, u32 dir, const u8 *name, u8 attr, u32 clus, struct dirent *e, struct dpos *pos);
 int fat_create_long(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, u8 attr, u32 clus,
                     struct dirent *e, struct dpos *pos);
@@ -207,5 +208,22 @@ void kfs_cds_release(u32 d);
 void *kfs_r0_open(const char *full, u32 mode, u32 action, u32 attr, u32 *taken, int *err);
 int kfs_r0_rw(void *h, u32 pos, void *buf, u32 n, int write, u32 *done);
 u32 kfs_r0_size(void *h);
+/* kfs.c for lfn.c: full paths in 8.3 names on the kernel's FAT drives */
+int kfs_lfn_getattr(const char *full, struct dirent *e);
+int kfs_lfn_setattr(const char *full, u8 attr);
+int kfs_lfn_mkdir(const char *full, int make, const struct lname *ln);
+int kfs_lfn_rename(const char *from, const char *to, const struct lname *ln);
+int kfs_lfn_delete(const char *full);
+int kfs_lfn_create(const char *full, u8 attr, const struct lname *ln, u8 *name83);
+int kfs_lfn_settime(const char *full, u32 which, u16 date, u16 time, u32 ms);
+u32 kfs_lfn_sft(u32 h);
+int kfs_lfn_file(u32 sft, struct dirent *e, u32 *serial, u32 *index, u32 *ih);
+u32 kfs_lfn_cds(u32 d);
+u32 kfs_lfn_curdrive(void);
+/* lfn.c: INT 21h AX=71xxh for DOS programs (docs/cleanroom/lfn.md) */
+void lfn_init(void);
+int lfn_int21(struct regs *r);              /* at the INT 21h instruction */
+int lfn_int21_entry(struct regs *r);        /* at the handler, the IRET frame on the stack */
+void lfn_exit(u16 psp);                     /* a program ended: its searches go */
 void kfs_r0_close(void *h);
 #endif

@@ -90,6 +90,10 @@ Done:
   kernel's own ATAPI driver on a channel with no disk, a CD-ROM DCB with
   its own letter in IOS, ISO 9660 with Joliet long names as the kernel's
   own read-only FSD, and MSCDEX's INT 2Fh calls for DOS programs.
+- Long file names for DOS programs ([cleanroom/lfn.md](cleanroom/lfn.md)):
+  INT 21h AX=71xxh as in Windows 98 on the kernel's FAT drives and the
+  drives of file system drivers (Joliet names on CD-ROM discs), from V86
+  code and from DPMI programs (INT 31h AX=0300h, as DJGPP calls DOS).
 - DOS programs that need DPMI start from the desktop: the desktop goes out
   of memory as an LZ4 image (in memory with 20 MiB or more free, else in a
   file) and comes back when the program ends (#128, [DOSRUN.md](DOSRUN.md)).

@@ -1708,4 +1708,8 @@ void vcdfsd_services(void)
 
 u32 ifs_add_fsd(u32 mount_fn, u32 prio) { return add_prov(mount_fn, prio, 0); }
 u64 ifs_dos_to_ft(u32 datetime) { return c_dos_to_win32(datetime); }
+u32 ifs_ft_to_dos(u32 lo, u32 hi) { return c_win32_to_dos(lo, hi); }
+u16 ifs_oem_to_uni(u8 b) { return to_uni(b, 1); }
+u8 ifs_uni_to_oem(u16 c) { return from_uni(c, 1); }
+u16 ifs_upcase(u16 c) { return upc(c); }
 u32 ifs_meta_match(const u16 *pat, const u16 *name, u32 sem) { return c_meta_match(pat, name, sem); }

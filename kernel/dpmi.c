@@ -1409,6 +1409,9 @@ static void rm_call(struct regs *r, u32 fn)
         v86_push16(r, ret_seg);
         v86_push16(r, ret_off);
     }
+    /* long file names (DJGPP's transfer buffer): done by the kernel */
+    if (fn == 0x0300 && vec == 0x21 && (r->eax & 0xFF00) == 0x7100)
+        lfn_int21_entry(r);
 }
 
 /* ------------------------------------------------------- DOS memory */
