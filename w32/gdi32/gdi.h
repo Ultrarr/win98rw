@@ -176,8 +176,12 @@ struct gobj {
         struct dc *dc;
     } u;
 };
-#define MAX_OBJ 2048
-extern struct gobj objs[MAX_OBJ];
+/* objects grow on demand (w32/lib/dyntab.h) up to MAX_OBJ: a handle stays a
+ * 16-bit value, as Windows 98's are (obj.c) */
+#define MAX_OBJ 15360
+extern struct dyntab obj_tab;
+#define objs ((struct gobj *)obj_tab.base)
+extern int obj_top;                     /* no object from here on was ever used */
 struct gobj *obj_get(HGDIOBJ h, int type);   /* NULL if not that type */
 HGDIOBJ obj_new(int type);
 HGDIOBJ stock(int i);

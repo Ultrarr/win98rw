@@ -462,6 +462,75 @@ static void test_fault(void)
 static HANDLE thr_ready;
 static volatile int thr_got_post;
 
+/* USER32's windows and GDI32's objects grow on demand (no fixed 1024
+ * windows or 2048 objects any more): more of each at once than that, all
+ * usable, handles still 16-bit, then all gone and their slots used again */
+static int enum_n;
+static BOOL CALLBACK count_win(HWND h, LPARAM lp)
+{
+    enum_n += GetWindowLongA(h, GWL_USERDATA) == (LONG)lp;
+    return TRUE;
+}
+
+#define N_OBJS 3000
+#define N_WINS 1500
+#define N_TOPS 100
+
+static void test_limits(HINSTANCE inst)
+{
+    static HGDIOBJ o[N_OBJS];
+    for (int i = 0; i < N_OBJS; i++) {
+        o[i] = CreateSolidBrush(RGB(i & 255, i >> 8, 7));
+        if (!o[i] || (DWORD)o[i] >= 0x10000)
+            fail(100, "3000 GDI objects at once (16-bit handles)");
+    }
+    LOGBRUSH lb;
+    if (GetObjectA(o[N_OBJS - 1], sizeof lb, &lb) != sizeof lb || lb.lbColor != RGB((N_OBJS - 1) & 255, (N_OBJS - 1) >> 8, 7))
+        fail(100, "the 3000th brush is a brush of its own");
+    DWORD top = (DWORD)o[N_OBJS - 1];
+    for (int i = 0; i < N_OBJS; i++)
+        if (!DeleteObject(o[i]))
+            fail(101, "DeleteObject of 3000 brushes");
+    for (int i = 0; i < N_OBJS; i++) {
+        o[i] = CreatePen(PS_SOLID, 1, RGB(0, 0, i & 255));
+        if (!o[i] || (DWORD)o[i] > top)
+            fail(101, "deleted objects' slots are used again");
+    }
+    for (int i = 0; i < N_OBJS; i++)
+        DeleteObject(o[i]);
+
+    HWND p = CreateWindowA("STATIC", "many", WS_POPUP, 0, 0, 100, 100, NULL, NULL, inst, NULL);
+    HWND last = NULL;
+    for (int i = 0; i < N_WINS && p; i++) {
+        last = CreateWindowA("STATIC", "", WS_CHILD, i % 90, 0, 10, 10, p, (HMENU)(i + 1), inst, NULL);
+        if (!last || (DWORD)last >= 0x10000)
+            fail(102, "1500 windows at once (16-bit handles)");
+    }
+    if (!p || GetDlgItem(p, N_WINS) != last || GetDlgCtrlID(last) != N_WINS)
+        fail(102, "the 1500th window is a window of its own");
+    static HWND tops[N_TOPS];
+    for (int i = 0; i < N_TOPS; i++) {
+        tops[i] = CreateWindowA("STATIC", "", WS_POPUP, 0, 0, 10, 10, NULL, NULL, inst, NULL);
+        if (!tops[i])
+            fail(102, "100 top-level windows");
+        SetWindowLongA(tops[i], GWL_USERDATA, 0x5752);
+    }
+    enum_n = 0;
+    EnumWindows(count_win, 0x5752);
+    if (enum_n != N_TOPS)
+        fail(103, "EnumWindows lists 100 top-level windows");
+    for (int i = 0; i < N_TOPS; i++)
+        DestroyWindow(tops[i]);
+    DestroyWindow(p);
+    if (IsWindow(last) || IsWindow(p) || IsWindow(tops[0]))
+        fail(103, "1500 windows destroyed with their parent");
+    HWND again = CreateWindowA("STATIC", "", WS_POPUP, 0, 0, 10, 10, NULL, NULL, inst, NULL);
+    if (!again || (DWORD)again > (DWORD)last)
+        fail(103, "destroyed windows' slots are used again");
+    DestroyWindow(again);
+    note("3000 GDI objects and 1600 windows at once");
+}
+
 static LRESULT CALLBACK thr_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     if (m == WM_USER + 8)
@@ -1081,6 +1150,7 @@ void __stdcall start(void)
     test_processes(inst);
     test_fault();
     test_threads(inst, w);
+    test_limits(inst);
     test_depths(w, testmode);
 
     /* the end: destroy and quit */

@@ -14,7 +14,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
 
-struct thread threads[MAX_THREADS];
+struct dyntab thread_tab = DYNTAB_INIT(struct thread, MAX_THREADS);
 /* One more than the highest slot ever used: the table is memory on demand,
  * and a scan of all of it would take all its pages for good. */
 u32 threads_top;
@@ -31,9 +31,11 @@ static void sel_free(u16 sel)
 struct thread *thread_new(struct proc *p)
 {
     struct thread *t = NULL;
-    for (u32 i = 0; i < MAX_THREADS && !t; i++)
+    for (u32 i = 0; i < threads_top && !t; i++)
         if (threads[i].state == T_FREE)
             t = &threads[i];
+    if (!t && tab_grow(&thread_tab, threads_top + 1))
+        t = &threads[threads_top];          /* never used: zeroed */
     if (!t)
         return NULL;
     if ((u32)(t - threads) >= threads_top)
@@ -45,7 +47,7 @@ struct thread *thread_new(struct proc *p)
     memset(t, 0, sizeof *t);
     t->proc = p;
     /* the first thread's id is its process id + 1 (USER32 relies on it) */
-    t->tid = first ? p->pid + 1 : 0x80000000u | (++tgen & 0xFFFFF) << 6 | (u32)(t - threads);
+    t->tid = first ? p->pid + 1 : 0x80000000u | (++tgen & 0x7FFFF) << 12 | (u32)(t - threads);
     t->exit_code = STILL_ACTIVE;
     t->teb.seh = (void *)-1;
     t->teb.self = &t->teb;
@@ -505,15 +507,19 @@ EXPORT VOID WINAPI LeaveCriticalSection(LPCRITICAL_SECTION cs)
 
 /* ----------------------------------------- events, mutexes, semaphores */
 
-#define MAX_OBJ 256
-static struct kobj {
+/* they grow on demand (dyntab.h) up to MAX_OBJ: a handle's reference is 16 bits */
+#define MAX_OBJ 4096
+struct kobj {
     u8 type, manual, signaled;
     u32 refs;
     LONG count, max;
     struct thread *owner;           /* a mutex's */
     u32 rec;
     char name[64];
-} objs[MAX_OBJ];
+};
+static struct dyntab ko_tab = DYNTAB_INIT(struct kobj, MAX_OBJ);
+#define objs ((struct kobj *)ko_tab.base)
+static u32 ko_low;                  /* no object below this one is free */
 /* what the kernel's VWIN32 reads through a ring-0 handle (OpenVxDHandle) */
 _Static_assert(H_EVENT == 6 && __builtin_offsetof(struct kobj, signaled) == 2, "ring-0 event layout");
 
@@ -546,8 +552,11 @@ void obj_release(u8 type, u16 ref)
         return;
     }
     struct kobj *o = &objs[ref - 1];
-    if (o->refs && !--o->refs)
+    if (o->refs && !--o->refs) {
         o->type = 0;
+        if (ref - 1u < ko_low)
+            ko_low = ref - 1u;
+    }
 }
 
 static void name_of(char *d, LPCWSTR w)
@@ -562,7 +571,7 @@ static void name_of(char *d, LPCWSTR w)
 static HANDLE obj_create(u8 type, LPCSTR name, struct kobj **out)
 {
     if (name && *name) {
-        for (u32 i = 0; i < MAX_OBJ; i++)
+        for (u32 i = 0; i < ko_tab.cap; i++)
             if (objs[i].type && !stricmp_(objs[i].name, name)) {
                 if (objs[i].type != type) {
                     SETERR(ERROR_INVALID_HANDLE);
@@ -579,27 +588,30 @@ static HANDLE obj_create(u8 type, LPCSTR name, struct kobj **out)
                 return h;
             }
     }
-    for (u32 i = 0; i < MAX_OBJ; i++)
-        if (!objs[i].type) {
-            HANDLE h = h_new(type, (u16)(i + 1));
-            if (h == INVALID_HANDLE_VALUE)
-                break;
+    u32 i = ko_low;
+    while (i < ko_tab.cap && objs[i].type)
+        i++;
+    if (i < ko_tab.cap || tab_grow(&ko_tab, i + 1)) {
+        HANDLE h = h_new(type, (u16)(i + 1));
+        if (h != INVALID_HANDLE_VALUE) {
             memset(&objs[i], 0, sizeof objs[i]);
             objs[i].type = type;
             objs[i].refs = 1;
+            ko_low = i + 1;
             if (name && strlen(name) < sizeof objs[i].name)
                 strcpy_(objs[i].name, name);
             *out = &objs[i];
             SETERR(0);
             return h;
         }
+    }
     SETERR(ERROR_NOT_ENOUGH_MEMORY);
     return NULL;
 }
 
 static HANDLE obj_open(u8 type, LPCSTR name)
 {
-    for (u32 i = 0; name && i < MAX_OBJ; i++)
+    for (u32 i = 0; name && i < ko_tab.cap; i++)
         if (objs[i].type == type && !stricmp_(objs[i].name, name)) {
             HANDLE h = h_new(type, (u16)(i + 1));
             if (h == INVALID_HANDLE_VALUE)

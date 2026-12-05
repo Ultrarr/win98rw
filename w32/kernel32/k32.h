@@ -9,6 +9,7 @@
 #define ReadConsoleA ReadConsoleA_mingw
 #define ReadConsoleW ReadConsoleW_mingw
 #include <windows.h>
+#include "../lib/dyntab.h"
 #undef ReadConsoleA
 #undef ReadConsoleW
 
@@ -64,6 +65,7 @@ int lfn_new(const char *in, char *out, u32 size, struct k32_lname *ln);
 u32 dpmi_alloc(u32 addr, u32 size, u32 *handle);   /* linear or 0 */
 u32 dpmi_reserve(u32 addr, u32 size, u32 *handle); /* not committed */
 int k32_commit(u32 lin, u32 size, int on);          /* 0 if no memory */
+int tab_grow(struct dyntab *t, u32 n);                /* room for n entries; 0: not possible */
 void dpmi_free(u32 handle);
 u16 dpmi_sel(u32 base, u32 limit, u16 rights);
 
@@ -109,7 +111,9 @@ void pe_release_shared(struct proc *p);    /* p ends: detach DLLs nobody else us
 /* processes (proc.c). Everything in KERNEL32's image is shared by all
  * processes (the image is in the shared arena); what belongs to one
  * process is in its struct proc, cur is the running one. */
-#define MAX_PROCS 16
+/* processes grow on demand (dyntab.h) up to MAX_PROCS: a handle keeps its
+ * owner's index in a byte (and the kernel has fewer address spaces still) */
+#define MAX_PROCS 255
 #define TLS_SLOTS 64
 #define SHARED_ARENA 0xB8000000u    /* the kernel's shared arena: up to 0xC0000000 */
 
@@ -153,7 +157,8 @@ struct proc {
     DWORD prio_class;           /* SetPriorityClass (0: normal) */
     u32 kstack[256];            /* first steps of a new process */
 };
-extern struct proc procs[MAX_PROCS];
+extern struct dyntab proc_tab;
+#define procs ((struct proc *)proc_tab.base)
 extern struct proc *cwd_owner;      /* whose current directory DOS has now */
 extern int cwd_on;
 void cwd_read(struct proc *p);
@@ -166,7 +171,10 @@ int kio_stat(u32 kh, u32 *size, u32 *datetime);
 void kio_close(u32 kh);
 
 /* threads (thread.c): one kernel thread each (vendor API 310h-316h) */
-#define MAX_THREADS 64
+/* threads grow on demand (dyntab.h) up to MAX_THREADS: the slot is in the
+ * low bits of a thread id (thread_new), a handle's reference is 16 bits */
+#define MAX_THREADS 1024
+#define TID_SLOT (MAX_THREADS - 1)
 enum { T_FREE, T_RUN, T_DONE };
 struct thread {
     u8 state;
@@ -183,7 +191,8 @@ struct thread {
     void *tls[TLS_SLOTS];
     struct teb teb __attribute__((aligned(16)));
 };
-extern struct thread threads[MAX_THREADS];
+extern struct dyntab thread_tab;
+#define threads ((struct thread *)thread_tab.base)
 extern u32 threads_top;                     /* slots in use end here */
 static inline struct thread *k32_self(void)
 {
