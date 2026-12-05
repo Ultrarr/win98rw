@@ -8,8 +8,8 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 
 | Kind | Files in the pack | Installed by a Windows 98 INF | Of those, everything they import is there |
 |---|---|---|---|
-| VxD (LE) | 309 | 300 | 130 |
-| 16-bit (NE: .DRV, .DLL) | 312 | 233 | 69 |
+| VxD (LE) | 309 | 300 | 133 |
+| 16-bit (NE: .DRV, .DLL) | 312 | 233 | 79 |
 | Win32 (PE: .DLL, .EXE, .CPL) | 549 | 483 | 397 |
 | kernel mode (PE: .SYS, .MPD) | 134 | 123 | 5 |
 | Microsoft files, not examined | 49 | - | - |
@@ -18,7 +18,7 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 
 | Class | Driver folders | Folders with every file complete | Files complete |
 |---|---|---|---|
-| GFX | 41 | 2 | 437 of 582 |
+| GFX | 41 | 6 | 450 of 582 |
 | HDC | 35 | 1 | 20 of 87 |
 | MBD | 1 | 0 | 2 of 4 |
 | NIC | 43 | 0 | 3 of 71 |
@@ -30,7 +30,6 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 |---|---|
 | DSOUND (DirectSound VxD) 357Eh | 41 |
 | IFSMGR 0040h | 31 |
-| DDRAW (DirectDraw VxD) 004Ah | 17 |
 | APM 0026h | 17 |
 | VMCPD 0011h | 14 |
 | PERF 0048h | 14 |
@@ -138,7 +137,6 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 | SETUPX.304 (DiGetClassDevs) | 16 |
 | USER.430 (lstrcmp) | 15 |
 | USER.179 (GetSystemMetrics) | 14 |
-| KERNEL.631 (C16ThkSL01) | 13 |
 | USER.97 (CheckDlgButton) | 12 |
 | USER.37 (SetWindowText) | 12 |
 | USER.87 (DialogBox) | 12 |
@@ -176,7 +174,8 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 | USER.33 (GetClientRect) | 5 |
 | USER.271 (GlobalGetAtomName) | 5 |
 | TOOLHELP.72 | 5 |
-| ... 204 more | |
+| SETUPX.47 (SURegOpenKey) | 5 |
+| ... 203 more | |
 
 ## Win32 imports missing from our DLLs
 
@@ -325,28 +324,28 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 
 | Folder | Files | Complete | Most needed missing |
 |---|---|---|---|
-| base\[GFX]_3dfx_voodoo_1_(pyrogx_patched) | 14 | 12 | GDI32.DLL!GetGlyphOutlineA, GDI32.DLL!GetRasterizerCaps, KERNEL.631 |
-| base\[GFX]_3dfx_voodoo_2_(pyrogx_patched) | 15 | 14 | KERNEL.631 |
-| base\[GFX]_3dfx_voodoo_3 | 10 | 7 | USER32.DLL!OemKeyScan, GDI32.DLL!GetGlyphOutlineA, GDI32.DLL!GetRasterizerCaps, DDRAW (DirectDraw VxD) 004Ah (device) |
-| base\[GFX]_3dlabs_permedia | 9 | 6 | DCIMAN32.DLL (module), KERNEL.631, GDI.34, GDI.45 |
+| base\[GFX]_3dfx_voodoo_1_(pyrogx_patched) | 14 | 13 | GDI32.DLL!GetGlyphOutlineA, GDI32.DLL!GetRasterizerCaps |
+| base\[GFX]_3dfx_voodoo_2_(pyrogx_patched) | 15 | 15 |  |
+| base\[GFX]_3dfx_voodoo_3 | 10 | 7 | USER32.DLL!OemKeyScan, GDI32.DLL!GetGlyphOutlineA, GDI32.DLL!GetRasterizerCaps, PCI 0043h (device) |
+| base\[GFX]_3dlabs_permedia | 9 | 7 | DCIMAN32.DLL (module), GDI.34, GDI.45, GDI.52 |
 | base\[GFX]_3dlabs_permedia2 | 11 | 6 | DCIMAN32.DLL (module), GDI.38, MMSYSTEM.31, USER.111 |
 | base\[GFX]_ati_rage+xl+aiw+pro+lt | 47 | 28 | STREAM.SYS (module), GDI.1, KERNEL.51, KERNEL.52 |
 | base\[GFX]_cirrus_logic_546x | 15 | 12 | KERNEL.107, USER.255, DCIMAN (module), GDI.360 |
-| base\[GFX]_intel_740 | 14 | 11 | DDRAW (DirectDraw VxD) 004Ah (device), VMM.Call_When_VM_Returns, VMM._BlockOnID, VMM._SignalID |
-| base\[GFX]_mediagx | 8 | 7 | KERNEL.631 |
+| base\[GFX]_intel_740 | 14 | 12 | VMM.Call_When_VM_Returns, VMM._BlockOnID, VMM._SignalID |
+| base\[GFX]_mediagx | 8 | 8 |  |
 | base\[GFX]_qemu | 2 | 2 |  |
 | base\[GFX]_rendition_verite_1000 | 8 | 7 | VMM.Call_When_VM_Returns, VMM.Resume_VM, VMM.Suspend_VM |
-| base\[GFX]_rendition_verite_2200 | 11 | 6 | KERNEL.631, MFC42.DLL (module), KERNEL32.DLL!WritePrivateProfileStringW, VMM.Call_When_VM_Returns |
-| base\[GFX]_s3_savage2000 | 10 | 9 | DDRAW (DirectDraw VxD) 004Ah (device), VMD 000Ch (device) |
-| base\[GFX]_s3_savage3d | 12 | 11 | DDRAW (DirectDraw VxD) 004Ah (device), VMD 000Ch (device) |
-| base\[GFX]_s3_savage4 | 12 | 11 | DDRAW (DirectDraw VxD) 004Ah (device), VMD 000Ch (device) |
-| base\[GFX]_s3_trio3d_2x | 11 | 9 | IFSMGR 0040h (device), DDRAW (DirectDraw VxD) 004Ah (device), VMD 000Ch (device) |
-| base\[GFX]_siliconmotion_sm712 | 3 | 2 | APM 0026h (device), DDRAW (DirectDraw VxD) 004Ah (device), VMM.Call_When_VM_Returns |
+| base\[GFX]_rendition_verite_2200 | 11 | 7 | MFC42.DLL (module), KERNEL32.DLL!WritePrivateProfileStringW, VMM.Call_When_VM_Returns, VMM.Resume_VM |
+| base\[GFX]_s3_savage2000 | 10 | 9 | VMD 000Ch (device) |
+| base\[GFX]_s3_savage3d | 12 | 11 | VMD 000Ch (device) |
+| base\[GFX]_s3_savage4 | 12 | 11 | VMD 000Ch (device) |
+| base\[GFX]_s3_trio3d_2x | 11 | 9 | IFSMGR 0040h (device), VMD 000Ch (device) |
+| base\[GFX]_siliconmotion_sm712 | 3 | 2 | APM 0026h (device), VMM.Call_When_VM_Returns |
 | base\[GFX]_sis_559x | 5 | 4 | TOOLHELP.72 |
 | base\[GFX]_sis_6326 | 5 | 3 | TOOLHELP.59, TOOLHELP.60, TOOLHELP.72, V86MMGR.V86MMGR_Get_VM_Flat_Sel |
-| base\[GFX]_trident_3dimage_9x50 | 8 | 5 | KERNEL.631, GDI32.DLL!ModifyWorldTransform, GDI32.DLL!SetGraphicsMode, DDRAW (DirectDraw VxD) 004Ah (device) |
-| base\[GFX]_trident_9320_9440_9660_9470_9783_9388_9753 | 6 | 4 | USER32.DLL!SetMessageQueue, KERNEL.631 |
-| base\[GFX]_trident_9385_9382 | 5 | 3 | USER32.DLL!SetMessageQueue, KERNEL.631 |
+| base\[GFX]_trident_3dimage_9x50 | 8 | 6 | GDI32.DLL!ModifyWorldTransform, GDI32.DLL!SetGraphicsMode, unknown 0078h (device) |
+| base\[GFX]_trident_9320_9440_9660_9470_9783_9388_9753 | 6 | 5 | USER32.DLL!SetMessageQueue |
+| base\[GFX]_trident_9385_9382 | 5 | 4 | USER32.DLL!SetMessageQueue |
 | base\[GFX]_xgi_volari_x7_x9s | 5 | 4 | MFC42.DLL (module) |
 | base\[HDC]_3ware_escalade_6000 | 2 | 1 | SCSIPORT.SYS (module) |
 | base\[HDC]_3ware_escalade_7000 | 2 | 1 | SCSIPORT.SYS (module) |
@@ -447,23 +446,23 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 | base\[SND]_yamaha_dsxg | 10 | 6 | MMSYSTEM.31, USER.255, CONFIGMG._CONFIGMG_Read_Registry_Log_Confs, DSOUND (DirectSound VxD) 357Eh (device) |
 | base\[SND]_yamaha_opl3sax | 5 | 3 | KERNEL.111, KERNEL.112, MMSYSTEM.31, MMSYSTEM.601 |
 | base\[SND]_yamaha_sw1000xg | 2 | 0 | VTD.VTD_Get_Date_And_Time, MMSYSTEM.31, USER.23, USER.255 |
-| extra\[GFX]_3dfx_voodoo_5 | 10 | 8 | GDI32.DLL!GetGlyphOutlineA, GDI32.DLL!GetRasterizerCaps, DDRAW (DirectDraw VxD) 004Ah (device), PCI 0043h (device) |
-| extra\[GFX]_3dfx_voodoo_banshee | 11 | 9 | GDI32.DLL!GetGlyphOutlineA, GDI32.DLL!GetRasterizerCaps, DDRAW (DirectDraw VxD) 004Ah (device), VMM.Close_VM |
+| extra\[GFX]_3dfx_voodoo_5 | 10 | 8 | GDI32.DLL!GetGlyphOutlineA, GDI32.DLL!GetRasterizerCaps, PCI 0043h (device), VMM.Close_VM |
+| extra\[GFX]_3dfx_voodoo_banshee | 11 | 9 | GDI32.DLL!GetGlyphOutlineA, GDI32.DLL!GetRasterizerCaps, VMM.Close_VM |
 | extra\[GFX]_3dfx_voodoo_rush | 13 | 11 | GDI32.DLL!GetGlyphOutlineA, GDI32.DLL!GetRasterizerCaps, KERNEL32.DLL!LocalHandle |
 | extra\[GFX]_3dlabs_wildcat | 12 | 5 | SETUPAPI.DLL!SetupCloseInfFile, SETUPAPI.DLL!SetupFindFirstLineA, SETUPAPI.DLL!SetupFindNextLine, SETUPAPI.DLL!SetupOpenInfFileA |
 | extra\[GFX]_ali_artx_1 | 7 | 3 | SETUPAPI.DLL!SetupPromptReboot, SHLWAPI.DLL (module), MSVCRT.DLL!_getpid, PCI.DLL (module) |
 | extra\[GFX]_ati_radeon_7-8-9xxx_3.06 | 24 | 13 | GDI32.DLL!GetRandomRgn, KERNEL32.DLL!CreateWaitableTimerA, KERNEL32.DLL!SetWaitableTimer, ADVAPI32.DLL!ImpersonateLoggedOnUser |
 | extra\[GFX]_ati_rage_128 | 46 | 29 | STREAM.SYS (module), SETUPX.304, COMMCTRL (module), KERNEL.413 |
-| extra\[GFX]_geforce_7.76 | 34 | 29 | VWIN32._VWIN32_WaitSingleObject, PCI.DLL (module), USER.275, DDRAW (DirectDraw VxD) 004Ah (device) |
+| extra\[GFX]_geforce_7.76 | 34 | 29 | VWIN32._VWIN32_WaitSingleObject, PCI.DLL (module), USER.275, VMM._ContextSwitch |
 | extra\[GFX]_matrox_all | 64 | 57 | KERNEL32.DLL!GetFileAttributesExA, SHELL32.DLL!SHLoadInProc, ADVAPI32.DLL!AccessCheck, ADVAPI32.DLL!ImpersonateSelf |
-| extra\[GFX]_nvidia_riva128 | 11 | 9 | USER.275, DDRAW (DirectDraw VxD) 004Ah (device), VMM._ContextSwitch, VMM._GetCurrentContext |
+| extra\[GFX]_nvidia_riva128 | 11 | 9 | USER.275, VMM._ContextSwitch, VMM._GetCurrentContext |
 | extra\[GFX]_powervr_kyro | 33 | 23 | ADVAPI32.DLL!InitiateSystemShutdownA, OLEAUT32.DLL!411, WININET.DLL (module), unknown 3DF6h (device) |
 | extra\[GFX]_powervr_pcx1_pcx2 | 11 | 11 |  |
-| extra\[GFX]_s3_unichrome_intel | 12 | 10 | DDRAW (DirectDraw VxD) 004Ah (device), ADVAPI32.DLL!SetEntriesInAclA, POWRPROF.DLL (module) |
-| extra\[GFX]_s3_unichrome_k8 | 11 | 10 | DDRAW (DirectDraw VxD) 004Ah (device) |
+| extra\[GFX]_s3_unichrome_intel | 12 | 11 | ADVAPI32.DLL!SetEntriesInAclA, POWRPROF.DLL (module) |
+| extra\[GFX]_s3_unichrome_k8 | 11 | 11 |  |
 | extra\[GFX]_sis_unified_3.57 | 8 | 6 | MFC42.DLL (module), TOOLHELP.59, TOOLHELP.60, TOOLHELP.72 |
-| extra\[GFX]_trident_blade3d_9880 | 19 | 14 | MFC42.DLL (module), IFSMGR 0040h (device), VDMAD.VDMAD_Scatter_Lock, VMM.Hook_V86_Page |
-| extra\[GFX]_vbemp | 2 | 1 | DDRAW (DirectDraw VxD) 004Ah (device) |
+| extra\[GFX]_trident_blade3d_9880 | 19 | 15 | MFC42.DLL (module), IFSMGR 0040h (device), VDMAD.VDMAD_Scatter_Lock, VMM.Hook_V86_Page |
+| extra\[GFX]_vbemp | 2 | 2 |  |
 | extra\[GFX]_xgi_volari_reactor | 8 | 6 | MFC42.DLL (module), TOOLHELP.59, TOOLHELP.60, TOOLHELP.72 |
 | extra\[HDC]_mediagx | 0 | 0 |  |
 | extra\[HDC]_via_ata_pata | 2 | 0 | SCSIPORT.SYS (module), APM 0026h (device), IFSMGR 0040h (device), VXDLDR._PELDR_GetEntryPoint |

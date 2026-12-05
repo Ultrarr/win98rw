@@ -10,6 +10,9 @@
 ;      _VWIN32_SetWin32Event and returns 4 dwords: its EAX, SHELL's and
 ;      VTD's versions, 1 if two VTD_Get_Real_Time reads did not go back
 ;   4  input: the same; resets it (_VWIN32_ResetWin32Event), returns EAX
+;   5  the DirectDraw device (4Ah): Get_Version's EAX (0 with carry), then
+;      the NTSTATUS of its service 1 (set the caching of a physical range)
+;      for an uncached range and for one above 4 GB (3 dwords)
 ;   else EAX = 1 (ERROR_INVALID_FUNCTION)
 ; The counters live in the VxD, so they start again at every load.
 ; Built with NASM -f elf32 and tools/mkvxd.py --dynamic.
@@ -40,6 +43,7 @@ DP_hDevice              equ 28h
 SHELL_ID                equ 17h
 VWIN32_ID               equ 2Ah
 VTD_ID                  equ 05h
+DDRAW_ID                equ 4Ah
 
         section .text
         global  DIOCTEST_DDB
@@ -95,6 +99,8 @@ dioc:
         je      .event
         cmp     eax, 4
         je      .reset
+        cmp     eax, 5
+        je      .ddraw
         mov     eax, 1                  ; ERROR_INVALID_FUNCTION
         jmp     .out
 .open:
@@ -170,6 +176,35 @@ dioc:
         mov     [edi], eax
         mov     ebx, [esi + DP_lpcbBytesReturned]
         mov     dword [ebx], 4
+        xor     eax, eax
+        jmp     .out
+.ddraw:
+        mov     eax, 122
+        cmp     dword [esi + DP_cbOutBuffer], 12
+        jb      .out
+        mov     edi, [esi + DP_lpvOutBuffer]
+        VxDCall DDRAW_ID, 0             ; Get_Version
+        jnc     .ddv
+        xor     eax, eax
+.ddv:   mov     [edi + 0], eax
+        push    esi
+        push    dword 0                 ; MmNonCached
+        push    dword 100000h           ; 1 MiB
+        push    dword 0
+        push    dword 0E0000000h        ; at 3.5 GiB
+        VxDCall DDRAW_ID, 1
+        add     esp, 16
+        mov     [edi + 4], eax
+        push    dword 2                 ; MmWriteCombined
+        push    dword 100000h
+        push    dword 1                 ; above 4 GiB
+        push    dword 0
+        VxDCall DDRAW_ID, 1
+        add     esp, 16
+        mov     [edi + 8], eax
+        pop     esi
+        mov     ebx, [esi + DP_lpcbBytesReturned]
+        mov     dword [ebx], 12
         xor     eax, eax
         jmp     .out
 .counters:

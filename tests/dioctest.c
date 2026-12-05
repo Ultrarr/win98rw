@@ -5,7 +5,8 @@
  * with and without an OVERLAPPED, CloseHandle closes, and the last close
  * of a handle opened with FILE_FLAG_DELETE_ON_CLOSE unloads it.
  * A ring-0 event handle from OpenVxDHandle is set and reset by the VxD
- * through VWIN32, which also checks SHELL and VTD (docs/cleanroom/vxd-services.md 15).
+ * through VWIN32, which also checks SHELL and VTD (docs/cleanroom/vxd-services.md 15),
+ * and the DirectDraw device's services for display VxDs (section 17).
  * "DIOCTEST /T" writes to the debug console; the exit code is the failed
  * check, 0 = pass.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -111,6 +112,11 @@ void __stdcall start(void)
     CHECK(DeviceIoControl(b, 4, &r0, 4, res, 4, &n, NULL) && res[0] == 1 && WaitForSingleObject(ev, 0) == WAIT_TIMEOUT,
           "and reset");
     CloseHandle(ev);
+
+    /* the DirectDraw device that display VxDs ask for write combining */
+    CHECK(DeviceIoControl(b, 5, NULL, 0, res, sizeof res, &n, NULL) && n == 12, "DDRAW device services");
+    CHECK(res[0] == 0x400 && res[1] == 0 && res[2] == 0xC000000Du,
+          "DDRAW version %lx, uncached range %lx, above 4 GB %lx", res[0], res[1], res[2]);
 
     CHECK(CloseHandle(b), "close the second handle");
     CHECK(counts(a, &c) && c.closes == 1, "closes %lu", c.closes);

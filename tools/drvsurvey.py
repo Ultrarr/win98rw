@@ -124,7 +124,7 @@ def our_vxd_services():
             have[d].add(int(m.group(2), 0))
     # kernel/vxdsys.c: several devices, one table each (named after it)
     t = re.sub(r'/\*.*?\*/', '', open(os.path.join(kdir, 'vxdsys.c')).read(), flags=re.S)
-    sysdev = {'shell': 0x17, 'vwin32': 0x2A, 'vtd': 0x05, 'vkd': 0x0D}
+    sysdev = {'shell': 0x17, 'vwin32': 0x2A, 'vtd': 0x05, 'vkd': 0x0D, 'ddraw': 0x4A}
     for m in re.finditer(r'struct builtin_svc (\w+)\[\]\s*=\s*\{(.*?)\};', t, re.S):
         for e in re.finditer(r'\{\s*(0x[0-9A-Fa-f]+|\d+)\s*,\s*\w+\s*\}', m.group(2)):
             have[sysdev[m.group(1)]].add(int(e.group(1), 0))
