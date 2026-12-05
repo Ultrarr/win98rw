@@ -5,7 +5,7 @@
 #   build/interactive.img (2.88 MB) AUTOEXEC runs W98RW and V86TEST, then the
 #                         FreeCOM prompt keeps running inside VM 1 (QEMU, 86Box;
 #                         real hardware boots build/system.img, scripts/mksystem.sh)
-#   build/sound.img       (1.44 MB) W98RW /T, SNDTEST, DSTEST, RECTEST and DMTEST only,
+#   build/sound.img       (2.88 MB) W98RW /T, SNDTEST, DSTEST, RECTEST and DMTEST only,
 #                         for QEMU with other sound chips (WSS, AC'97)
 #   build/rec.img         (1.44 MB) W98RW /T and RECTEST /R: recording from
 #                         QEMU's AC'97 input
@@ -83,7 +83,7 @@ dd if="$fd/boot.img" of="$tmp/BOOT.BIN" bs=512 count=1 status=none
 # 2.88 MB floppies (QEMU and 86Box take them; real hardware boots the
 # system disk, build/system.img): FreeDOS's boot sector from its 1.44 MB
 # image with a 2.88 MB BPB, then KERNEL.SYS as the first file
-big=(test.img interactive.img input.img video.img ati.img native.img wdmsnd.img wdmrec.img)
+big=(test.img interactive.img input.img video.img ati.img native.img wdmsnd.img wdmrec.img sound.img)
 mk() { # image autoexec-lines...  (files: $only if set, else the tests)
     local img=$1; shift
     local files=("${tests[@]}")
