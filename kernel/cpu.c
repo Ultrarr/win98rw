@@ -185,7 +185,7 @@ static void dispatch(struct regs *r)
             pcspk.pass = 0;         /* a speaker tick, ended (isr.asm) */
             return;
         }
-        if (irq) {
+        if (irq && !(ata_lines >> irq & 1)) {
             irq_events++;           /* wakes threads waiting for input (dpmi.c) */
             sched_hint.alone = 0;
         }

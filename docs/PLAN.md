@@ -73,7 +73,9 @@ Done:
   an IDE/ATA driver, one disk cache with lazy writes, FAT12/16/32 with
   long names. DOS programs in every VM reach the files through DOS's
   redirector interface, Win32 programs straight through the kernel.
-  Transfers use READ/WRITE MULTIPLE and bus master DMA (#137).
+  Transfers use READ/WRITE MULTIPLE and bus master DMA (#137). Requests
+  are moved on by the disk's interrupt (IRQ 14/15): the kernel waits with
+  interrupts on, and the cache goes to the disk in the background (#170).
   `SET W98RW_DISK=BIOS` switches it off.
 - IOS built into the kernel (#130, [cleanroom/ios.md](cleanroom/ios.md)):
   Windows 98's layered disk drivers in `SYSTEM\IOSUBSYS` load and
@@ -331,6 +333,10 @@ Done:
   through DOS (#124) and all faster than on Windows 98: opening a file
   and listing a folder by about 40 %, small files by more than half,
   reading by 40 %, writing a large file by 4 to 6 % (#162).
+- The IDE driver works by interrupt (#170): the cache is written back in
+  the background, and on a disk throttled to 1 MB/s a program keeps
+  97–99 % of the CPU during the write-back instead of 80 %
+  ([BENCH.md](BENCH.md#the-disk-by-interrupt)).
 - A profiler for QEMU (`scripts/qprof.sh`, [BENCH.md](BENCH.md)).
 - Three CPU builds, 486, Pentium MMX and Pentium II/Crusoe (#75,
   [BUILD.md](BUILD.md)).

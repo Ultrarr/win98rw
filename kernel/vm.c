@@ -671,7 +671,7 @@ void vm_irq0(struct regs *r)
 }
 
 /* An IRQ that came while ring-0 code had interrupts on (a VxD waiting on a
- * semaphore). The timer only counts; a key is kept for the focused VM;
+ * semaphore, the kernel waiting for the disk: ata.c). The timer only counts; a key is kept for the focused VM;
  * other IRQs stay in service at the PIC and go to the running VM as soon
  * as it runs with interrupts on. */
 void vm_irq_kernel(u32 irq)
@@ -679,9 +679,11 @@ void vm_irq_kernel(u32 irq)
     if (irq == 0) {
         vtd_ms();
         pcspk_timer();
-        ios_timer();
-        ntk_tick();
-        vmmev_run();                /* a VxD may wait for its own time-out */
+        if (!ata_waiting) {         /* a disk request may come from any of these */
+            ios_timer();
+            ntk_tick();
+            vmmev_run();            /* a VxD may wait for its own time-out */
+        }
         for (u32 i = 0; i < MAX_VMS; i++) {
             struct vm *w = &vms[i];
             if (vm_alive(w) && vtd_tick(w) && w->tick_pending < TICK_BACKLOG)
