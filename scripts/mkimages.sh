@@ -18,9 +18,9 @@
 #                         Radeon (ati-vga rv100), with our chip driver
 #   build/wdm.img         (1.44 MB) the WDM layer: TESTWDM.SYS on QEMU's edu
 #                         device and WDMTEST talking to it
-#   build/wdmsnd.img      (1.44 MB) kernel streaming: AC97WDM.SYS with KSTEST,
+#   build/wdmsnd.img      (2.88 MB) kernel streaming: AC97WDM.SYS with KSTEST,
 #                         SNDTEST and DSTEST on QEMU's AC'97
-#   build/wdmrec.img      (1.44 MB) the same driver, RECTEST /R recording
+#   build/wdmrec.img      (2.88 MB) the same driver, RECTEST /R recording
 #   build/bench.img       starts DOS, then W98RW and the desktop shell from
 #   build/bench-hd.img    this IDE disk, with W32PROBE /B in the shell's
 #                         [Startup] (scripts/bench.sh, docs/BENCH.md)
@@ -78,7 +78,7 @@ dd if="$fd/boot.img" of="$tmp/BOOT.BIN" bs=512 count=1 status=none
 # 2.88 MB floppies (QEMU and 86Box take them; real hardware boots the
 # system disk, build/system.img): FreeDOS's boot sector from its 1.44 MB
 # image with a 2.88 MB BPB, then KERNEL.SYS as the first file
-big=(test.img interactive.img input.img video.img)
+big=(test.img interactive.img input.img video.img wdmsnd.img wdmrec.img)
 mk() { # image autoexec-lines...  (files: $only if set, else the tests)
     local img=$1; shift
     local files=("${tests[@]}")
@@ -205,13 +205,17 @@ config=("$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT")
 only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/SYS1252.FON" "$b/OEM437.FON" "$b/SETUPAPI.DLL" "$b/KSUSER.DLL" "$b/KSTEST.EXE"
       "$b/WINMM.DLL" "$b/DSOUND.DLL" "$b/SNDTEST.EXE" "$b/DSTEST.EXE")
 mk "$b/wdmsnd.img" '@ECHO OFF' 'W98RW /T' 'W32RUN KSTEST /T' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'DONE'
-mcopy -o -s -i "$b/wdmsnd.img" "$win/SYSTEM32" ::/
+mcopy -o -s -i "$b/wdmsnd.img" "$win/SYSTEM32" ::/ ||
+    { echo "wdmsnd.img does not fit" >&2; exit 1; }
 mcopy -o -i "$b/wdmsnd.img" "$b/DONE.COM" ::/
 # wdmrec.img: the same driver records QEMU's AC'97 input for RECTEST /R
 # through WINMM's WDM backend (scripts/test-qemu.sh feeds it a tone)
-only=("${only[@]}" "$b/RECTEST.EXE")
+rec=()
+for f in "${only[@]}"; do case ${f##*/} in KSTEST.EXE|SNDTEST.EXE|DSTEST.EXE) ;; *) rec+=("$f") ;; esac; done
+only=("${rec[@]}" "$b/RECTEST.EXE")
 mk "$b/wdmrec.img" '@ECHO OFF' 'W98RW /T' 'W32RUN RECTEST /T /R' 'DONE'
-mcopy -o -s -i "$b/wdmrec.img" "$win/SYSTEM32" ::/
+mcopy -o -s -i "$b/wdmrec.img" "$win/SYSTEM32" ::/ ||
+    { echo "wdmrec.img does not fit" >&2; exit 1; }
 mcopy -o -i "$b/wdmrec.img" "$b/DONE.COM" ::/
 win=$win0 config=("${config0[@]}")
 only=()
