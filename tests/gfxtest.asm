@@ -214,14 +214,28 @@ start:
         mov     ax, 0802h               ; plane 3 alone
         out     dx, ax
         mov     ax, 3D00h
+        mov     dx, hd_name             ; on the kernel's own disk, if there
+        int     21h
+        jnc     .opened
+        mov     ax, 3D00h
         mov     dx, own_name
         int     21h
         jc      .nofile
+.opened:
         mov     bx, ax
+        mov     dx, fbuf                ; its first bytes, read the usual way
+        mov     cx, 16
+        mov     ah, 3Fh
+        int     21h
+        mov     [fcount], ax
+        mov     ax, 4200h
+        xor     cx, cx
+        xor     dx, dx
+        int     21h
         push    ds
         push    es
         pop     ds
-        mov     dx, 400 * 80            ; row 400
+        mov     dx, 400 * 80            ; and again to row 400
         mov     cx, 16
         mov     ah, 3Fh
         int     21h
@@ -230,15 +244,16 @@ start:
         mov     ah, 3Eh
         int     21h
         pop     ax
-        cmp     ax, 16
+        cmp     ax, [fcount]
         mov     al, 13
         jne     gfail
         mov     dx, 3CEh
         mov     ax, 0304h               ; read plane 3: the file's first bytes
         out     dx, ax
-        mov     si, 100h
+        mov     si, fbuf
         mov     di, 400 * 80
-        mov     cx, 16
+        mov     cx, [fcount]
+        jcxz    .fdone
 .fcmp:  mov     al, [es:di]
         cmp     al, [si]
         mov     al, 13
@@ -247,7 +262,7 @@ start:
         inc     si
         inc     di
         loop    .fcmp
-        mov     ax, 0004h               ; plane 0 was not written
+.fdone: mov     ax, 0004h               ; plane 0 was not written
         out     dx, ax
         mov     al, [es:400 * 80]
         test    al, al
@@ -365,7 +380,10 @@ f10     db      "GFXTEST: FAIL 10: colour compare matched", 13, 10, 0
 f11     db      "GFXTEST: FAIL 11: read map", 13, 10, 0
 f12     db      "GFXTEST: FAIL 12: mode 12h pixel read", 13, 10, 0
 f13     db      "GFXTEST: FAIL 13: file read into planar video memory", 13, 10, 0
+hd_name     db  "C:\HDTEST.TXT", 0
 own_name    db  "GFXTEST.COM", 0
+fcount      dw  0
+fbuf        times 16 db 0
 
 msg_start   db  "GFXTEST: graphics in a DOS window", 13, 10, 0
 msg_ready4  db  "GFXTEST: mode 4 READY", 13, 10, 0
