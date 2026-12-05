@@ -50,5 +50,12 @@ int ifs_find_next(u32 h, struct ifs_found *f);
 int ifs_space(u32 d, u32 *spc, u32 *bps, u32 *total, u32 *freec);
 int ifs_label(u32 d, u8 *label11, u32 *serial);
 void ifs_flush(void);
+/* the OEM code page and FILETIMEs, for the long name API of DOS (lfn.c) */
+u16 ifs_oem_to_uni(u8 b);
+u8 ifs_uni_to_oem(u16 c);           /* 0 if the code page lacks it */
+u16 ifs_upcase(u16 c);
+u64 ifs_dos_to_ft(u32 datetime);    /* date << 16 | time -> FILETIME */
+u32 ifs_ft_to_dos(u32 lo, u32 hi);  /* -> date << 16 | time */
+u32 ifs_meta_match(const u16 *pat, const u16 *name, u32 sem);
 #define IFS_HANDLE0 0x8000          /* ifs handles are IFS_HANDLE0 + n, apart from the kernel's 1..256 */
 #endif

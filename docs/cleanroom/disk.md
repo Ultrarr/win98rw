@@ -167,8 +167,9 @@ From the FAT specification:
   20 entries of attribute 0Fh in front of the short entry, the last part
   first (ordinal with 40h), 13 UCS-2 characters each (offsets 1, 3, 5, 7,
   9, 14, 16, 18, 20, 22, 24, 28, 30), checksum of the 8.3 name at 13; the
-  character after the name is 0000h and the rest FFFFh. DOS programs see
-  short names only. A long name's entries are skipped when listing and
+  character after the name is 0000h and the rest FFFFh. DOS's own 8.3
+  calls see short names only; the long name API for DOS programs (INT 21h
+  AX=71xxh) is in [lfn.md](lfn.md). A long name's entries are skipped when listing and
   marked deleted with their short entry; a rename to a short name drops
   them (the short name stays right). Win32 programs create files and
   directories and rename under long names (vendor API below): KERNEL32

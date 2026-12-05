@@ -71,7 +71,10 @@ int v86_trap(struct regs *r)
         if (vec == 0x10 && !(r->eax & 0xFF00))
             vmouse_mode_set(vm_cur);    /* the screen is cleared: no cursor to restore */
         if ((vec == 0x21 && (r->eax & 0xFF00) == 0x4C00) || vec == 0x20)
+        {
             vmouse_exit(vm_cur, vm_psp());  /* once past the DOS gate */
+            lfn_exit(vm_psp());
+        }
         if (vec == 0x10 && vm_int10(r))
             return 1;
         if (vec == 0x15 && (u8)(r->eax >> 8) == 0x87) {
@@ -164,6 +167,27 @@ int v86_callback_try(v86_callback fn, u16 *seg, u16 *off)
     *off = (u16)(boot.stub_off + ncallbacks * 4);
     ncallbacks++;
     return 1;
+}
+
+/* Two stubs in a row: INT vec (CD vec 90 90), then a callback stub that
+ * fn takes when the interrupt's handler returns there with IRET. A V86
+ * program that jumps to seg:off with an IRET frame of its own on the
+ * stack makes the call and reaches fn once it is done. */
+int v86_int_stub(u8 vec, v86_callback fn, u16 *seg, u16 *off)
+{
+    if (ncallbacks + 2 > MAX_CALLBACKS || (ncallbacks + 2) * 4 > boot.stub_len)
+        return 0;
+    uptr a = stub_base() + ncallbacks * 4;
+    poke8(a, 0xCD);                 /* not a callback: v86_ud looks for 63h */
+    poke8(a + 1, vec);
+    poke8(a + 2, 0x90);
+    poke8(a + 3, 0x90);
+    callbacks[ncallbacks] = NULL;
+    *seg = boot.stub_seg;
+    *off = (u16)(boot.stub_off + ncallbacks * 4);
+    ncallbacks++;
+    u16 s2, o2;
+    return v86_callback_try(fn, &s2, &o2);
 }
 
 int v86_ud(struct regs *r)

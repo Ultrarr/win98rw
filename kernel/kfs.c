@@ -1627,6 +1627,8 @@ static int lock_call(struct regs *r)
 
 int kfs_int21(struct regs *r)
 {
+    if ((r->eax & 0xFF00) == 0x7100 && boot.sda_seg)
+        return lfn_int21(r);
     if (!kfs_on)
         return 0;
     if (remounts)
@@ -2816,6 +2818,7 @@ void kfs_init(void)
         return;
     }
     upcase_init();
+    lfn_init();
     clock_init();
     ata_init();
     if (!ata_count && !usb_nhc)
@@ -2928,3 +2931,126 @@ void kfs_init(void)
     poke16(V(0x26 * 4 + 2), s);
     kprintf("kfs: disk cache up to %u KiB\n", bc_kb);
 }
+
+/* ------------------------------------ for the DOS long name API (lfn.c)
+ * Full paths in 8.3 names ("X:\DIR\NAME.EXT"), on the kernel's FAT drives. */
+
+int kfs_lfn_getattr(const char *full, struct dirent *e) { return op_getattr(full, e); }
+int kfs_lfn_setattr(const char *full, u8 attr) { return op_setattr(full, attr); }
+int kfs_lfn_mkdir(const char *full, int make, const struct lname *ln) { return op_mkdir(full, make, ln); }
+int kfs_lfn_rename(const char *from, const char *to, const struct lname *ln) { return op_rename(from, to, ln); }
+
+/* one file, no wildcards (full is an exact 8.3 path) */
+int kfs_lfn_delete(const char *full)
+{
+    for (const char *p = full; *p; p++)
+        if (*p == '?' || *p == '*')
+            return E_FNF;
+    return op_delete(full);
+}
+
+/* a new empty file: full ends in the 8.3 name, or in the basis of the
+ * alias when ln is a long name; *name83 gets the 8.3 name it got */
+int kfs_lfn_create(const char *full, u8 attr, const struct lname *ln, u8 *name83)
+{
+    struct fnode *f;
+    u32 taken;
+    int k = op_open(full, 2, 0x10, attr, ln, &f, &taken);
+    if (k)
+        return k;
+    struct dirent e;
+    k = fat_get_dirent(&vols[f->vol], &f->pos, &e);
+    if (!k)
+        memcpy(name83, e.name, 11);
+    node_put(f);
+    return k;
+}
+
+/* which: 3 last write (date, time), 5 last access (date), 7 creation
+ * (date, time, ms in 10 ms units) */
+int kfs_lfn_settime(const char *full, u32 which, u16 date, u16 time, u32 ms)
+{
+    struct target t;
+    int k = resolve(full, &t, 0);
+    if (k)
+        return k == E_NAME ? E_FNF : k;
+    if (!t.name)
+        return E_ACC;
+    struct dirent e;
+    struct dpos pos;
+    if ((k = fat_lookup(t.v, t.dir, t.name, &e, &pos)) != 0)
+        return k;
+    struct fnode *f = node_find(t.vi, &pos);
+    if (which == 3) {
+        e.date = date;
+        e.time = time;
+        if (f) {
+            f->date = date;
+            f->time = time;
+            f->flags |= F_STAMP;
+        }
+    } else if (which == 5)
+        e.adate = date;
+    else {
+        e.cdate = date;
+        e.ctime = time;
+        e.ctime_ms = (u8)ms;
+    }
+    return fat_put_dirent(t.v, &pos, &e);
+}
+
+/* DOS file handle h of the current program: its SFT entry (linear), 0 if
+ * it is not open */
+u32 kfs_lfn_sft(u32 h)
+{
+    if (!boot.sda_seg || h > 0xFF)
+        return 0;
+    u32 psp = (u32)peek16(V(sda() + 0x10)) << 4;
+    if (!psp || h >= peek16(V(psp + 0x32)))
+        return 0;
+    u32 jft = LIN(peek16(V(psp + 0x36)), peek16(V(psp + 0x34)));
+    u32 idx = peek8(V(jft + h));
+    if (idx == 0xFF)
+        return 0;
+    u32 l = lol(), t = LIN(dget(l + 6, 2), dget(l + 4, 2)), guard = 64;
+    while (guard-- && t && (t & 0xFFFF) != 0xFFFF) {
+        u32 n = dget(t + 4, 2);
+        if (idx < n)
+            return t + 6 + idx * 0x3B;
+        idx -= n;
+        u32 off = dget(t, 2), seg = dget(t + 2, 2);
+        if (off == 0xFFFF)
+            break;
+        t = LIN(seg, off);
+    }
+    return 0;
+}
+
+/* the file behind an SFT entry: 1 the kernel's (FAT), 2 an FSD's (*ih its
+ * ifs handle), 0 DOS's */
+int kfs_lfn_file(u32 sft, struct dirent *e, u32 *serial, u32 *index, u32 *ih)
+{
+    struct fnode *f = sft_node(sft);
+    if (f) {
+        struct vol *v = &vols[f->vol];
+        if (fat_get_dirent(v, &f->pos, e))
+            memset(e, 0, sizeof *e);
+        e->attr = f->attr;
+        e->size = f->size;
+        e->date = f->date;
+        e->time = f->time;
+        *serial = v->serial;
+        *index = f->pos.clus << 16 ^ f->pos.idx;
+        return 1;
+    }
+    u32 h = sft_ifs(sft);
+    if (h) {
+        *ih = h;
+        return 2;
+    }
+    return 0;
+}
+
+/* DOS's current directory of drive d ("X:\DIR"), linear; 0 if none */
+u32 kfs_lfn_cds(u32 d) { return cds_lin && d < ncds ? cds_lin + d * 0x58 : 0; }
+u32 kfs_lfn_curdrive(void) { return boot.sda_seg ? peek8(V(sda() + 0x16)) : 2; }

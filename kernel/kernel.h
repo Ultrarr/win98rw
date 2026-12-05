@@ -445,6 +445,7 @@ int v86_ud(struct regs *r);
 typedef void (*v86_callback)(struct regs *r);
 void v86_callback_alloc(v86_callback fn, u16 *seg, u16 *off);
 int v86_callback_try(v86_callback fn, u16 *seg, u16 *off); /* 0 if none left */
+int v86_int_stub(u8 vec, v86_callback fn, u16 *seg, u16 *off);   /* INT vec, then fn */
 int v86_port_hooked(u16 port);
 void v86_retf(struct regs *r);              /* continue at the stub's RETF */
 void v86_iret(struct regs *r);              /* return from an INT hook */

@@ -586,8 +586,8 @@ int fat_dir_next(struct vol *v, u32 dir, u32 *idx, const u8 *pat, u8 attr, struc
             continue;
         }
         if ((d[11] & 0x3F) == A_LFN) {
-            if (lfn == ~0u)
-                lfn = i;
+            if (lfn == ~0u || (d[0] & 0x40))
+                lfn = i;            /* a run starts with its last part */
             continue;
         }
         u32 start = lfn == ~0u ? i : lfn;
@@ -747,6 +747,51 @@ static int short_tail(struct vol *v, u32 dir, u8 *nm)
             return k;
     }
     return E_ACC;
+}
+
+/* The long name of the entry at pos (e its 8.3 entry): the long name
+ * entries from pos->lfn to the entry, last part first, numbered down to
+ * 1, each with the checksum of e's name. 0 and *ln, or E_FNF when there
+ * is none or the run is broken (the entry then has only its 8.3 name). */
+int fat_long_name(struct vol *v, const struct dpos *pos, const struct dirent *e, struct lname *ln)
+{
+    u32 n = pos->idx - pos->lfn;
+    if (!n || n > 20)
+        return E_FNF;
+    u8 nm[11];
+    memcpy(nm, e->name, 11);
+    if (nm[0] == 0xE5)
+        nm[0] = 0x05;               /* the checksum is of the name as on the disk */
+    u8 sum = sum83(nm);
+    static const u8 at[13] = { 1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30 };
+    u32 len = n * 13;
+    for (u32 j = 0; j < n; j++) {
+        struct dpos p;
+        if (dir_pos(v, pos->clus, pos->lfn + j, &p))
+            return E_FNF;
+        struct bcb *b = bc_get(v->dev, p.sec, 0);
+        if (!b)
+            return E_GEN;
+        const u8 *d = b->data + p.off;
+        u32 ord = n - j;
+        int ok = (d[11] & 0x3F) == A_LFN && d[13] == sum && (d[0] & 0x3F) == ord && !(d[0] & 0x80) &&
+                 (!j) == !!(d[0] & 0x40);
+        for (u32 i = 0; ok && i < 13; i++) {
+            u32 ci = (ord - 1) * 13 + i;
+            u16 ch = (u16)(d[at[i]] | d[at[i] + 1] << 8);
+            if (ci < 255)
+                ln->c[ci] = ch;
+            if (!ch && ci < len)
+                len = ci;
+        }
+        bc_put(b);
+        if (!ok)
+            return E_FNF;
+    }
+    if (!len || len > 255)
+        return E_FNF;
+    ln->n = (u16)len;
+    return 0;
 }
 
 /* the entry e (its name chosen by short_tail) with the long name ln in

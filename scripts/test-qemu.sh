@@ -468,7 +468,8 @@ fi
 # partition of type 7Fh on the second IDE disk (ifs-disk.img), checks
 # ring-0 file calls there and on C: (hd.img) and VCACHE; IFSDOS and IFSW32
 # read its files from DOS and Win32. The CD-ROM drive holds cd.iso: the
-# kernel's ATAPI driver and ISO 9660 serve it to CDDOS and CDW32
+# kernel's ATAPI driver and ISO 9660 serve it to CDDOS and CDW32; LFNDOS
+# uses long file names from DOS (INT 21h AX=71xxh) on C: and the CD
 want system && for p in "486 20" "pentium3 64"; do
     set -- $p
     cpu=$1 ram=$2 name="ifs-${1}-${2}m" log="$logs/ifs-${1}-${2}m.log"
@@ -486,12 +487,12 @@ want system && for p in "486 20" "pentium3 64"; do
     ok=1
     for want in 'is the partition of type 7f' 'IFSTEST: mounted on drive' 'ifs: [D-H]: mounted by the FSD' \
         'vcache: FSD 1 registered' 'IFSTEST: PASS' 'IFSDOS: PASS' 'IFSW32: PASS' \
-        'is CD-ROM drive 0' 'isofs: [D-H]: ISO 9660 + Joliet' 'CDDOS: PASS' 'CDW32: PASS' 'ALL TESTS DONE'; do
+        'is CD-ROM drive 0' 'isofs: [D-H]: ISO 9660 + Joliet' 'CDDOS: PASS' 'CDW32: PASS' 'LFNDOS: PASS' 'ALL TESTS DONE'; do
         grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }
     done
     if [[ $rc -eq 1 && $ok -eq 1 ]]; then
         echo "PASS $name"; summary+="$name 1/1  "
-        grep -E '^(ifs|isofs|IFSTEST|IFSDOS|IFSW32|CDDOS|CDW32): ' "$log" | sed 's/^/    /'
+        grep -E '^(ifs|isofs|IFSTEST|IFSDOS|IFSW32|CDDOS|CDW32|LFNDOS): ' "$log" | sed 's/^/    /'
     else
         echo "FAIL $name (qemu exit $rc)"; fail=1; summary+="$name 0/1  "
         sed 's/^/    /' "$log"
