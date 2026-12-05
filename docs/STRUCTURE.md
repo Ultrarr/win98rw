@@ -94,11 +94,11 @@ is no longer shared.
 | `common/` | shared by the kernel, Win32 and the host tools: `reg.c` registry tree and REGEDIT4 text, `creg.c` CREG hive files, `ini.c` INI files, `regstore.c` the registry for the tools (the live one or hive files), `joy.c` decoding the game port's timing, `joymap.c` the axes of each joystick type, scaling with the calibration | C |
 | `w32/` | the Win32 layer: `W32RUN.COM` and the system DLLs | C, `i686-w64-mingw32-gcc` |
 | `ntkern/` | the WDM layer ([WDM.md](WDM.md)): `vxd/` `NTKERN.VXD` (PE loader for ring 0), `ntoskrnl/` `NTOSKRNL.EXE` (Ke, Io, Ob, Mm, Rtl, registry, HAL code; `wine/iomgr.c` from Wine), `hal/` `HAL.DLL` (forwarders), `reactos/include/` stand-ins for two ReactOS headers, `reactos/patches/` our changes to the ReactOS sources, `portcls/` PortCls's MPU-401 and FM synthesizer miniports (ours, the FM engine is `w32/winmm/fm.c`); `KS.SYS`, `PORTCLS.SYS` and `DRMK.SYS` are built from ReactOS sources that `scripts/reactos.sh` fetches | C, NASM; `NTKERN.VXD` with `i686-elf-gcc`, the PE modules with `i686-w64-mingw32-gcc` and the DDK headers |
-| `w16/` | `W16HOST.DLL`: Win16 host for native 16-bit drivers | C + GAS |
+| `w16/` | `W16HOST.DLL`: Win16 host for native 16-bit display and sound drivers and for the 16-bit DLLs of Win32 programs | C + GAS |
 | `shell/` | `SHELL.EXE` (`shell.c`, `shell.rc`) and `SHELL.INI` | C (MinGW) |
 | `apps/` | `fm/` `FM.EXE` and `FM.INI`; `dosprmpt/` `DOSPRMPT.EXE/.DLL` | C (MinGW) |
 | `tools/` | system utilities: `control/` `CONTROL.EXE` (`control.c` window, `settings.c` settings in the registry), `drvinst/` `DRVINST.EXE` (`inf.c` INF parser, `install.c` installer, `dosedit.c` AUTOEXEC.BAT/CONFIG.SYS/INI-field edits, `inf/` win98rw's own `KS.INF`, `WDMAUDIO.INF` and other system INFs drivers include, `szdd.c` expands `COMPRESS.EXE` files, `match.c` driver pack index and ranking, `hwscan.c` PCI and PnP BIOS devices, `dirlist.c`, `main.c` command line; also built for the host; [DRIVERPACK.md](DRIVERPACK.md)), `newvm/` `NEWVM.COM`, `w32probe/` `W32PROBE.EXE` (measurements), `dxlog/` the DirectX call logger (`gen.py` makes its wrappers from the headers). Build tools: `bench/bench.py` measurement table, `qprof/` profiler for QEMU (`qprof.c` plugin, `qprof.py` report), `mkreg/` hives from a .REG file, `mkvxd.py` ELF to LE, `xdkgen.py` expands ReactOS's header templates, `spec2def.py` export tables from ReactOS `.spec` files, `mkres.py` resource compiler, `mkcp.py` code page tables, `mkfon.py` .FON fonts, `drvsurvey.py` driver pack compatibility survey ([DRIVERPACK-SURVEY.md](DRIVERPACK-SURVEY.md)), `bdfsubset.py` cuts the BDF fonts to our code pages | C, NASM, Python |
-| `tests/` | DOS and Win32 test programs, `TESTVXD.VXD`, host tests, test INFs and registry; `tests/wine/`: the runner and build support for Wine's conformance tests | NASM, C |
+| `tests/` | DOS and Win32 test programs, `TESTVXD.VXD`, host tests (`host/`), test INFs and driver pack fixtures (`drivers/`), registry; `wdm/`: the test WDM drivers `TESTWDM.SYS` and `AC97WDM.SYS` with their INFs; `wine/`: the runner and build support for Wine's conformance tests | NASM, C, C++ |
 | `fonts/` | sources of the screen fonts (Terminus Font, SIL OFL 1.1), see [NLS.md](NLS.md) | BDF |
 | `scripts/` | toolchain, QEMU, FreeDOS, the disk images (`mkimages.sh`, `mksystem.sh`), running tests, measurements and the profiler (`qprof.sh`), the test videos (`mkvideo.sh`, needs FFmpeg, run by hand) | bash, Python |
 | `86box/` | 86Box profiles for the main laptops | cfg |
@@ -111,7 +111,7 @@ is no longer shared.
 |---|---|
 | `entry.asm`, `main.c` | entry from the loader, move to the upper half, initialisation order |
 | `cpu.c`, `pic.c`, `isr.asm` | GDT, TSS with a full I/O permission map, IDT; PIC at 50h; interrupt stubs; a page fault of kernel code working for the DPMI client becomes the client's |
-| `mm.c`, `heap.c` | physical pages and the count of those promised to committed pages, page tables, kernel heap (_HeapAllocate) |
+| `mm.c`, `heap.c` | physical pages and the count of those promised to committed pages, page tables, the checks of a program's buffer (`mm_user_ok`, `mm_mapped_range`), kernel heap (_HeapAllocate) |
 | `v86.c` | V86 monitor for VM 1: reflecting INT n and IRQs |
 | `vm.c` | several VMs: memory, scheduler, shared DOS, screens, keyboard, DOS windows for the GUI (INT 2Fh AH=D9h) |
 | `vpic.c`, `vtd.c`, `vdmad.c` | virtual PIC, timer and DMA for each VM |
@@ -179,6 +179,9 @@ is no longer shared.
 | `ksuser/` | `KSUSER.DLL` | `KsCreatePin`, `KsCreateAllocator`, `KsCreateClock`, `KsCreateTopologyNode`: kernel streaming objects on a WDM filter's handle |
 | `wsock32/` | `WSOCK32.DLL` | WinSock 1.1 without a network (ordinals in `wsock32.def`) |
 | `winspool/` | `WINSPOOL.DRV` | the spooler without printers |
+| `ntdll/` | `NTDLL.DLL` | the few `Rtl` functions programs built for both Windows lines import (memory functions; `RtlUnwind` forwarded to KERNEL32) |
+| `rpcrt4/` | `RPCRT4.DLL` | the RPC run time without a network: UUID functions and the proxy/stub DLL entry points of MIDL's `dlldata.c` (nothing is marshalled) |
+| `imm32/` | `IMM32.DLL` | the Input Method Manager of a system without input method editors |
 | `shdocvw/` | `SHDOCVW.DLL`, `SHDOCVW.INF` | the WebBrowser control (`Shell.Explorer`) as a stub: it embeds in place in a container's window, shows an empty white page, takes Navigate and reports the page complete (`NavigateComplete2`, `DocumentComplete`); there is no HTML engine and no network. `SHDOCVW.INF` registers the classes and ProgIDs, installed by `DRVINST /S DefaultInstall` |
 | `regsvr32/` | `REGSVR32.EXE` | registers COM servers, in `C:\WINDOWS\SYSTEM` ([REGSVR32.md](REGSVR32.md)) |
 | `regedit/` | `REGEDIT.EXE` | `regwin.c` window; `regtext.c` .REG; `regedit.c` command line and text mode |

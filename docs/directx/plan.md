@@ -7,7 +7,7 @@ part works is in its own document (the last column); the background is in
 [driver-model.md](driver-model.md) (how drivers are reached) and
 [hardware.md](hardware.md) (the chips).
 
-## Where the plan stands (2026-12-02)
+## Where the plan stands (2026-12-05)
 
 Every DirectX interface a Windows 98 game calls exists and runs on the
 software paths, and the 2D chips of the main laptops have drivers. What
@@ -16,17 +16,17 @@ it.
 
 | Stage | State | Left | Described in |
 |---|---|---|---|
-| DX-0 prerequisites in Win32 and the kernel | done | MCI CD audio (a stub); DeviceIoControl to VxDs | [../STRUCTURE.md](../STRUCTURE.md) |
+| DX-0 prerequisites in Win32 and the kernel | done | MCI CD audio (a stub) | [../STRUCTURE.md](../STRUCTURE.md) |
 | DX-1 identity, stubs, tests | done: COM activation, the DirectX keys and versions, DSETUP and DirectPlay without a network, Wine's tests, the call logger | the failures Wine's tests still find | [files.md](files.md), [winetest.md](winetest.md), [dxlog.md](dxlog.md) |
 | DX-2 DirectDraw 1–7 | done on the HEL, with overlay surfaces for the chips that have overlays | cheaper calls into the chip driver, flips without a VBE call on the chips other than Cirrus, speed on the laptops | [ddraw.md](ddraw.md) |
 | DX-3 DirectSound 1–8 | done on the software mixer, with capture | native DS-XG with hardware mixing; recording checked on the laptops | [dsound.md](dsound.md) |
 | DX-4 DirectInput 3–8 | done: keyboard, mouse, game port joysticks, action maps | the joystick checked in 86Box and on hardware | [dinput.md](dinput.md) |
 | DX-5 2D chip drivers | done for Cirrus Logic, C&T HiQV, NeoMagic, ATI Mach64 and Radeon: fills, copies, source keys, the hardware cursor, video overlays (#87, #102, #119–#122) | the checks on the laptops; overlays on Cirrus; cursor shapes other than the arrow; text through the blitter | [hal.md](hal.md) |
-| DX-6 Direct3D 3–7 | done on the software rasterizer (RGB, MMX and Ramp devices) | MMX in more pixel loops; small Gouraud triangles and vertex lighting are slower than Windows 98 on the Pentiums | [d3d.md](d3d.md) |
+| DX-6 Direct3D 3–7 | done on the software rasterizer (RGB, MMX and Ramp devices) | MMX in more pixel loops | [d3d.md](d3d.md) |
 | DX-7 3D chip drivers | not started | everything, see below | [hal.md](hal.md) |
 | DX-8 Direct3D 8 and 9 | done on the software rasterizer, with vertex shaders 1.1 and 2.0 | pixel shaders, cube and volume textures, an SSE path for shaders, hardware vertex processing (with DX-7), DX8 games on the laptops | [d3d8.md](d3d8.md) |
 | DX-9 the rest | Video for Windows, ACM, MCI AVI, DirectShow, MPEG-1, DirectMusic (first part) and retained mode done | DirectMusic bands, styles and wave tracks; MPEG audio layers I and III; what Egor's games need | [video.md](video.md), [dmusic.md](dmusic.md), [d3drm.md](d3drm.md) |
-| DX-10 native Windows 98 drivers | the Windows 98 Cirrus driver draws the desktop and serves DirectDraw through its HAL | mode changes through the driver, its CreateSurface, overlays, the other chips' drivers | below; [../cleanroom/](../cleanroom/) |
+| DX-10 native Windows 98 drivers | the Windows 98 Cirrus driver draws the desktop and serves DirectDraw through its HAL; most display drivers of the driver pack find every import they link to ([../DRIVERPACK-SURVEY.md](../DRIVERPACK-SURVEY.md)) | mode changes through the driver, its CreateSurface, overlays, running the other chips' drivers | below; [../cleanroom/](../cleanroom/) |
 
 ## Principles
 
