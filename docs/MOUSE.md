@@ -77,8 +77,9 @@ sets others; when the pointer leaves the cell, or the program hides the
 cursor, the cell gets its old value back unless the program wrote there
 meanwhile. A mode set (INT 10h AH=00h) forgets the drawn cell, as the
 BIOS clears the screen. Graphics modes get positions and events but no
-drawn cursor (they run full screen; the programs that need a graphics
-cursor drawn by the driver are left for later).
+drawn cursor: in a window the system's pointer shows where it is
+([DOSGFX.md](DOSGFX.md)); full screen, the programs that need a graphics
+cursor drawn by the driver are left for later.
 
 **The event handler** is called as a far procedure on the VM's own stack
 the next time the VM runs with interrupts enabled and no virtual

@@ -121,6 +121,7 @@ is no longer shared.
 | `kdrv.c` | services for ring-3 drivers (vendor API 400h–405h, 40Ch–40Eh): clock, linear to physical address, IRQs with an acknowledge program (ports or memory-mapped registers) and a counter, device memory mapped uncached or write combining (PAT, else a variable MTRR), physically contiguous memory for bus masters |
 | `pcspk.c` | the PC speaker (vendor API 406h–40Bh): samples by pulse width from IRQ 0's fast path in `isr.asm` (the PIT at the carrier, the kernel's timer every k-th tick, `vtd.c`), the clock checked against the RTC while they play, tones |
 | `input.c` | the input queue for DirectInput and USER32 (vendor API 410h–414h): keys with their time from port 60h, the kernel's PS/2 mouse driver on IRQ 12, the game port read (port 201h) |
+| `vvga.c` | graphics in DOS windows: the virtual VGA, planar memory through an instruction emulator, the video BIOS in graphics modes, the picture for the window, full screen and back ([DOSGFX.md](DOSGFX.md)) |
 | `vmouse.c` | INT 33h for the programs in DOS windows: the text cursor, the event handler, positions from the window or the PS/2 driver ([MOUSE.md](MOUSE.md)) |
 | `ntk.c`, `ntkapi.h` | the kernel's side of the WDM layer ([WDM.md](WDM.md)): devices with `DevLoader=*NTKERN`, loading `NTKERN.VXD` only for them, its IRQs and timer tick, vendor API 430h–438h for Win32 |
 | `dioc.c` | `DeviceIoControl` from Win32 programs to VxDs ([cleanroom/dioc.md](cleanroom/dioc.md)): opening a loaded VxD by name or loading a dynamic one from the image KERNEL32 read, the `W32_DEVICEIOCONTROL` message with its `DIOCParams` (vendor API 440h–443h) |
@@ -275,7 +276,8 @@ line. Its runs are in groups (`TEST_GROUPS=`, all by default):
 | `DRVINST /T /F /A C:\PACK` | `tools/drvinst/`, `tests/drivers/pack/` | finding drivers in a pack for QEMU's PCI devices: the index made on the machine, the ranking, installing, a compressed (SZDD) file ([DRIVERPACK.md](DRIVERPACK.md)) |
 | `GUITEST` | `tests/guitest.c`, `guitest.rc` | USER32/GDI32: windows, drawing with pixel checks, messages, controls, menus, resources, a process with a window, the desktop in 16/24/32 bpp through ChangeDisplaySettings |
 | `DRUNTEST` | `tests/druntest.c` | a DOS program with DPMI (`DPMITEST`) started from a desktop with a window, a thread and 3 MiB of memory: the handover with the image where the rule puts it, on disk and in memory, the desktop as it was afterwards; no handover without DPMI or with `W98RW_DOSRUN=OFF` ([DOSRUN.md](DOSRUN.md)) |
-| `DOSPRMPT /T` | `apps/dosprmpt/` | the DOS window: typing, the mouse through `MOUSTEST`, marking, copying and pasting, full screen and back |
+| `DOSPRMPT /T` | `apps/dosprmpt/` | the DOS window: typing, the mouse through `MOUSTEST`, marking, copying and pasting, graphics through `GFXTEST`, full screen and back |
+| `GFXTEST` | `tests/gfxtest.asm` | graphics in a DOS window (modes 4, 13h, 12h, mode X), run by `DOSPRMPT /T` ([DOSGFX.md](DOSGFX.md)) |
 | `MOUSTEST` | `tests/moustest.asm` | INT 33h in a DOS window, run by `DOSPRMPT /T` ([MOUSE.md](MOUSE.md)) |
 | `CONTROL /T` | `tools/control/` | the control panel (each page, the joystick type saved and put back) |
 | `SHELL /T` | `shell/` | taskbar buttons, Ctrl+Esc, the Start menu, starting DOS and Win32 programs |
