@@ -8,8 +8,8 @@
 ;             pixels and teletype; the mouse: DOSPRMPT clicks at picture
 ;             pixel 160, 50 and this program checks INT 33h's 320, 50
 ;   mode 12h  the VGA's write modes 0 (set/reset, XOR), 1 (latch copy)
-;             and 2, read mode 1 (colour compare) and plane reads, the
-;             BIOS; DOSPRMPT takes it full screen and back (Alt+Enter) and
+;             and 2, read mode 1 (colour compare) and plane reads, a file
+;             read by DOS straight into video memory, the BIOS; DOSPRMPT takes it full screen and back (Alt+Enter) and
 ;             checks the picture survived, then copies a block of it
 ;   mode X    chain-4 turned off: planar 256 colours
 ; Then text mode 3 again and GFXTEST: PASS.
@@ -208,6 +208,55 @@ start:
         jne     gfail
         mov     ax, 0004h
         out     dx, ax
+        ; a file read straight into video memory: DOS (the kernel's file
+        ; system) stores the bytes, not this program's instructions
+        mov     dx, 3C4h
+        mov     ax, 0802h               ; plane 3 alone
+        out     dx, ax
+        mov     ax, 3D00h
+        mov     dx, own_name
+        int     21h
+        jc      .nofile
+        mov     bx, ax
+        push    ds
+        push    es
+        pop     ds
+        mov     dx, 400 * 80            ; row 400
+        mov     cx, 16
+        mov     ah, 3Fh
+        int     21h
+        pop     ds
+        push    ax
+        mov     ah, 3Eh
+        int     21h
+        pop     ax
+        cmp     ax, 16
+        mov     al, 13
+        jne     gfail
+        mov     dx, 3CEh
+        mov     ax, 0304h               ; read plane 3: the file's first bytes
+        out     dx, ax
+        mov     si, 100h
+        mov     di, 400 * 80
+        mov     cx, 16
+.fcmp:  mov     al, [es:di]
+        cmp     al, [si]
+        mov     al, 13
+        jne     gfail
+        mov     byte [es:di], 0         ; and the row is empty again
+        inc     si
+        inc     di
+        loop    .fcmp
+        mov     ax, 0004h               ; plane 0 was not written
+        out     dx, ax
+        mov     al, [es:400 * 80]
+        test    al, al
+        mov     al, 13
+        jne     gfail
+.nofile:
+        mov     dx, 3C4h
+        mov     ax, 0F02h
+        out     dx, ax
         mov     ah, 2                   ; 'B' in yellow at the top left
         xor     bx, bx
         xor     dx, dx
@@ -302,7 +351,7 @@ e9:     push    ax
 
 %include "common.inc"
 
-fails   dw      0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12
+fails   dw      0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13
 f1      db      "GFXTEST: FAIL 1: mode 4 not set", 13, 10, 0
 f2      db      "GFXTEST: FAIL 2: mode 4 pixel read", 13, 10, 0
 f3      db      "GFXTEST: FAIL 3: no mouse in mode 13h", 13, 10, 0
@@ -315,6 +364,8 @@ f9      db      "GFXTEST: FAIL 9: colour compare did not match", 13, 10, 0
 f10     db      "GFXTEST: FAIL 10: colour compare matched", 13, 10, 0
 f11     db      "GFXTEST: FAIL 11: read map", 13, 10, 0
 f12     db      "GFXTEST: FAIL 12: mode 12h pixel read", 13, 10, 0
+f13     db      "GFXTEST: FAIL 13: file read into planar video memory", 13, 10, 0
+own_name    db  "GFXTEST.COM", 0
 
 msg_start   db  "GFXTEST: graphics in a DOS window", 13, 10, 0
 msg_ready4  db  "GFXTEST: mode 4 READY", 13, 10, 0

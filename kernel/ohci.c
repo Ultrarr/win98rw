@@ -254,8 +254,16 @@ static int xfer(struct usb_hc *hc, struct usb_dev *d, u32 ep, const u8 *setup, u
         u32 got = 0, i = 0;
         for (; i < n; i++) {
             u32 cc = CC(tds[i].ctl);
-            if (cc == 15 || cc == 14)
-                break;              /* not done */
+            if (cc == 15 || cc == 14) { /* not done */
+                /* timed out part way: the controller has moved the TD's
+                 * pointer past the packets the device did accept */
+                if (result == USB_TIMEOUT && !setup && lens[i] && tds[i].cbp) {
+                    u32 b = tds[i].cbp - starts[i];
+                    got += b;
+                    d->toggle ^= (b / maxp & 1) << tbit;
+                }
+                break;
+            }
             u32 b = td_bytes(&tds[i], starts[i], lens[i]);
             if (i >= first_data && i < status_td) {
                 got += b;
@@ -311,6 +319,8 @@ static int xfer(struct usb_hc *hc, struct usb_dev *d, u32 ep, const u8 *setup, u
             break;
     }
     e->ctl = ED_K;
+    if (result == USB_TIMEOUT && done && !setup)
+        return (int)done;           /* part of it went before the device stopped taking it */
     return result ? result : (int)done;
 }
 

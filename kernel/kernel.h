@@ -252,6 +252,9 @@ struct vvga {
     u8 dac_mask, dac_state, dac_widx, dac_wsub, dac_ridx, dac_rsub;
     u8 dac[768];
     u8 latch[4];
+    u32 kframe[16];             /* pages the kernel touched (vvga_kfault) */
+    u16 kmask;                  /* which of them are mapped now */
+    u8 kplane[16];              /* the plane each was filled from */
 };
 int vvga_mode_ok(u8 mode);
 int vvga_set_mode(struct vm *v, u8 mode);   /* INT 10h AH=00h in a window; 0: no memory */
@@ -260,6 +263,7 @@ int vvga_on(struct vm *v);
 void vvga_free(struct vm *v);
 void vvga_map(struct vm *v, u32 scratch);   /* its A0000h pages, while not on the screen */
 int vvga_fault(struct regs *r, uptr cr2);   /* #PF in planar video memory */
+int vvga_kfault(uptr cr2, u32 err);         /* the same, from kernel code serving the VM */
 int vvga_int10(struct regs *r);             /* the BIOS in a virtual graphics mode */
 u32 vvga_in(struct vm *v, u16 port);
 void vvga_out(struct vm *v, u16 port, u32 val, int size);

@@ -84,15 +84,23 @@ static u32 GlobalReAlloc16(struct w16frame *f)    /* (h, size, flags) */
     if (j < 0)
         return 0;
     memcpy((void *)glob[j].lin, (void *)glob[i].lin, glob[i].size < size ? glob[i].size : size);
-    /* keep the old handle: point it at the new block */
+    u32 tiles = glob[i].tiles ? glob[i].tiles : 1u;
     u16 old = glob[i].sel;
-    for (u32 t = 0; t < (glob[i].tiles ? glob[i].tiles : 1u); t++)    /* a huge block keeps its tiles */
-        if ((t << 16) < size)
-            w16_sel_set((u16)(old + 8 * t), glob[j].lin + (t << 16), size - (t << 16) - 1);
     mem_free((void *)glob[i].lin);
+    if (glob[j].tiles != glob[i].tiles) {
+        /* another number of 64 KiB tiles: the block moves to the new
+         * run of selectors, as a moved block does in Windows */
+        for (u32 t = 0; t < tiles; t++)
+            w16_sel_free((u16)(old + 8 * t));
+        glob[i].sel = 0;
+        return n;
+    }
+    /* keep the old handle: point it (a huge block: its tiles) at the new block */
+    for (u32 t = 0; t < tiles; t++)
+        w16_sel_set((u16)(old + 8 * t), glob[j].lin + (t << 16), size - (t << 16) - 1);
     glob[i].lin = glob[j].lin;
     glob[i].size = size;
-    for (u32 t = 0; t < glob[j].tiles; t++)
+    for (u32 t = 0; t < tiles; t++)
         w16_sel_free((u16)(glob[j].sel + 8 * t));
     glob[j].sel = 0;
     return old;
@@ -103,7 +111,7 @@ static u32 GlobalFree16(struct w16frame *f)
     int i = gfind(A(f, 0));
     if (i < 0)
         return A(f, 0);
-    for (u32 t = 0; t < (glob[i].tiles ? glob[i].tiles : 1u); t++)
+    for (u32 t = 0; t < glob[i].tiles; t++)
         w16_sel_free((u16)(glob[i].sel + 8 * t));
     mem_free((void *)glob[i].lin);
     glob[i].sel = 0;

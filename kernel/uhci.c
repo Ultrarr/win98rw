@@ -266,14 +266,19 @@ static int xfer(struct usb_hc *hc, struct usb_dev *d, u32 ep, const u8 *setup, u
             next_frame(u);
             if (!result)
                 result = USB_ERR;
-            break;
+            if (result != USB_TIMEOUT || setup)
+                break;              /* a timed-out bulk transfer keeps what did go through */
         }
         if (in && got)
             memcpy(buf + done, bounce, got);
         done += got;
+        if (result)
+            break;
         if (setup || ok == 2 || done >= len)
             break;
     }
+    if (result == USB_TIMEOUT && done && !setup)
+        return (int)done;           /* part of it went before the device stopped taking it */
     return result ? result : (int)done;
 }
 

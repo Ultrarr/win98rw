@@ -473,7 +473,7 @@ static int in_system(struct drv_ctx *c, const char *dll)
 
 static void check_runtime(struct drv_ctx *c, const char *name, const unsigned char *d, unsigned long len)
 {
-    if (len < 0x40 || d[0] != 'M' || d[1] != 'Z')
+    if (len < 24 + 0x68 || d[0] != 'M' || d[1] != 'Z')
         return;
     unsigned long pe = rd32(d + 0x3C);
     if (pe > len - 24 - 0x68 || memcmp(d + pe, "PE\0\0", 4) || rd16(d + pe + 24) != 0x10B)

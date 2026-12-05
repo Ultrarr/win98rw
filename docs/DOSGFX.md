@@ -51,7 +51,17 @@ group (ADD, OR, ADC, SBB, AND, SUB, XOR, CMP) with registers and
 immediates, TEST, XCHG, INC, DEC, NOT, NEG, MOVZX, MOVSX, with segment,
 operand size and address size prefixes. A REP string instruction is one
 fault. An instruction the decoder does not know makes the VM wait for
-the full screen (the log says which one), as a mode it does not know.
+the full screen (the log says which one), as a mode it does not know;
+so does an operand past 64 KiB of its segment (32-bit addressing), which
+the CPU does not allow in V86 mode.
+
+Kernel code that works for the VM reaches the same pages without the
+emulator: a file read with its buffer in video memory is a copy in the
+file system. A fault of the kernel there gets an ordinary page for a
+while (`vvga_kfault`), filled from the plane a read sees, or for a write
+from the first plane the map mask selects. Before the VM or the window
+looks at the virtual VGA again, the bytes that changed go through the
+write logic above and the page is gone (`kflush`).
 
 Turning chain-4 off or on (sequencer register 4) moves the memory
 between the two layouts as the VGA addresses it (plane = address AND 3,
