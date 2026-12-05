@@ -3,7 +3,7 @@
 
         bits    32
         section .text
-        global  vxd_call, regsvc_common, regsvc_common4, k_setjmp, k_longjmp
+        global  vxd_call, vxd_call_f, regsvc_common, regsvc_common4, k_setjmp, k_longjmp
 
 ; u32 vxd_call(u32 proc, struct cregs *c)
 ; Calls a VxD procedure with EAX, EBX, ECX, EDX, ESI, EDI, EBP from *c and
@@ -24,6 +24,49 @@ vxd_call:
         mov     edi, [ecx + 20]
         mov     ebp, [ecx + 24]
         mov     ecx, [ecx + 8]
+        call    [esp]
+        pushfd
+        push    ecx
+        mov     ecx, [esp + 12]         ; ecx, flags, proc, c
+        mov     [ecx], eax
+        mov     [ecx + 4], ebx
+        mov     [ecx + 12], edx
+        mov     [ecx + 16], esi
+        mov     [ecx + 20], edi
+        mov     [ecx + 24], ebp
+        pop     eax
+        mov     [ecx + 8], eax
+        pop     eax                     ; flags
+        add     esp, 8
+        pop     edi
+        pop     esi
+        pop     ebx
+        pop     ebp
+        cld
+        ret
+
+; u32 vxd_call_f(u32 proc, struct cregs *c, u32 eflags)
+; The same, with EFLAGS set as given on entry (a callback that is told
+; something in CF or ZF, as Call_When_VM_Returns' is).
+vxd_call_f:
+        push    ebp
+        push    ebx
+        push    esi
+        push    edi
+        mov     eax, [esp + 20]
+        mov     ecx, [esp + 24]
+        mov     edx, [esp + 28]
+        push    ecx
+        push    eax
+        push    edx                     ; flags, proc, c
+        mov     eax, [ecx]
+        mov     ebx, [ecx + 4]
+        mov     edx, [ecx + 12]
+        mov     esi, [ecx + 16]
+        mov     edi, [ecx + 20]
+        mov     ebp, [ecx + 24]
+        mov     ecx, [ecx + 8]
+        popfd
         call    [esp]
         pushfd
         push    ecx

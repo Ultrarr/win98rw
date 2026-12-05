@@ -422,6 +422,90 @@ static void packed_name(const char *name, char *out, size_t cap)
         snprintf(out, cap, "%.*s_", (int)(n - 1), name);
 }
 
+/* Microsoft's Visual C++ runtime DLLs: win98rw does not have its own,
+ * they come from the installers on a system disk made with VCREDIST=1
+ * (docs/VCREDIST.md). A driver file that imports one gets a note when the
+ * DLL is not in the system folder yet. */
+static const struct { const char *dll, *from; } vc_runtime[] = {
+    { "MFC42.DLL", "VC6\\VC6RED.EXE" },
+    { "MSVCP60.DLL", "VC6\\VC6RED.EXE" },
+    { "MSVCIRT.DLL", "VC6\\VC6RED.EXE" },
+    { "ATL.DLL", "VC6\\VC6RED.EXE" },
+    { "OLEPRO32.DLL", "VC6\\VC6RED.EXE" },
+    { "MSVCR80.DLL", "VC2005\\VCREDIST.EXE" },
+    { "MSVCP80.DLL", "VC2005\\VCREDIST.EXE" },
+    { "MFC80.DLL", "VC2005\\VCREDIST.EXE" },
+    { "ATL80.DLL", "VC2005\\VCREDIST.EXE" },
+};
+
+static unsigned rd16(const unsigned char *p) { return p[0] | (unsigned)p[1] << 8; }
+static unsigned long rd32(const unsigned char *p) { return rd16(p) | (unsigned long)rd16(p + 2) << 16; }
+
+/* the file offset of an RVA of a PE image, 0 if it is in no section */
+static unsigned long pe_off(const unsigned char *d, unsigned long len, unsigned long pe, unsigned long rva)
+{
+    unsigned n = rd16(d + pe + 6), opt = rd16(d + pe + 20);
+    unsigned long sec = pe + 24 + opt;
+    for (unsigned i = 0; i < n && sec + 40 * (i + 1) <= len; i++) {
+        const unsigned char *h = d + sec + 40 * i;
+        unsigned long va = rd32(h + 12), vs = rd32(h + 8), rs = rd32(h + 16), ro = rd32(h + 20);
+        if (vs < rs)
+            vs = rs;
+        if (rva >= va && rva < va + vs && rva - va < rs)
+            return ro + (rva - va);
+    }
+    return 0;
+}
+
+static int in_system(struct drv_ctx *c, const char *dll)
+{
+    char p[300];
+    snprintf(p, sizeof p, "%sSYSTEM%c%s", c->windir, c->sep, dll);
+    if (exists(p))
+        return 1;
+    for (char *q = p + strlen(c->windir) + 7; *q; q++)
+        *q = (char)tolower((unsigned char)*q);
+    if (exists(p))
+        return 1;
+    snprintf(p, sizeof p, "%s%s", c->windir, dll);
+    return exists(p);
+}
+
+static void check_runtime(struct drv_ctx *c, const char *name, const unsigned char *d, unsigned long len)
+{
+    if (len < 0x40 || d[0] != 'M' || d[1] != 'Z')
+        return;
+    unsigned long pe = rd32(d + 0x3C);
+    if (pe > len - 24 - 0x68 || memcmp(d + pe, "PE\0\0", 4) || rd16(d + pe + 24) != 0x10B)
+        return;
+    if (rd16(d + pe + 20) < 0x68 || rd32(d + pe + 24 + 92) < 2)
+        return;                                 /* no import directory */
+    unsigned long imp = pe_off(d, len, pe, rd32(d + pe + 24 + 104));
+    for (int k = 0; imp && k < 64 && imp + 20 * (k + 1) <= len; k++) {
+        const unsigned char *e = d + imp + 20 * k;
+        unsigned long nm = rd32(e + 12);
+        if (!nm)
+            break;
+        unsigned long no = pe_off(d, len, pe, nm);
+        if (!no || no >= len)
+            continue;
+        char dll[32];
+        size_t i = 0;
+        while (i < sizeof dll - 1 && no + i < len && d[no + i])
+            dll[i] = (char)d[no + i], i++;
+        dll[i] = 0;
+        for (unsigned r = 0; r < sizeof vc_runtime / sizeof vc_runtime[0]; r++)
+            if (ieq(dll, vc_runtime[r].dll) && !(c->rt_noted & 1u << r) && !in_system(c, vc_runtime[r].dll)) {
+                c->rt_noted |= 1u << r;
+                char what[120];
+                snprintf(what, sizeof what, "%s (Microsoft Visual C++ runtime)", vc_runtime[r].dll);
+                say(c, "  %s needs %s", name, what);
+                say(c, "    install C:\\VCREDIST\\%s from a system disk made with VCREDIST=1", vc_runtime[r].from, 0);
+                c->runtime_missing++;
+            }
+    }
+}
+
 static void copy_one(struct drv_ctx *c, const char *dir, const char *dst, const char *src)
 {
     char from[300], to[300];
@@ -460,6 +544,7 @@ static void copy_one(struct drv_ctx *c, const char *dir, const char *dst, const 
     } else {
         say(c, "  %s -> %s", dst, to);
         c->copied++;
+        check_runtime(c, dst, (const unsigned char *)data, len);
     }
     free(data);
 }

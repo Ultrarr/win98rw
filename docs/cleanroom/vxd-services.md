@@ -1500,6 +1500,61 @@ PCISetPhysicalCacheTypeRange() Parameters and Return Values" with the
 The rest of the table logs "not implemented" with carry set. DIOCTEST
 calls both services from a VxD.
 
+## 18. Single VMM, VMD, V86MMGR and VTD services of display VxDs
+
+What the driver pack's display VxDs still linked to after section 17,
+one to five files each (3dfx, Cirrus 546x, Intel 740, Rendition,
+Silicon Motion, S3 Savage/Trio3D, 3Dlabs, SiS, ATI, NVIDIA, Trident,
+PowerVR). Numbers from `vmm.inc`, `vmd.inc`, `v86mmgr.inc`, `vtd.inc`
+and the C prototypes of `vxdwraps.h` and `vtd.h` (Windows 95/98 DDK);
+registers from [DDK31: Call_When_VM_Returns], [DDK31: Suspend_VM],
+[DDK31: Simulate_IO], [DDK95: VMD_Get_Mouse_Owner] and [DDK95:
+VMD_Get_Mouse_Data]. Where no page was at hand, the registers the
+drivers themselves load before the call (their own code, not
+Microsoft's) settled it; those are marked "callers". No Microsoft code
+was read. Built in: `kernel/vmm.c`, `kernel/vm.c`, `kernel/vxdsys.c`,
+`kernel/v86mmgr.c`.
+
+### 18.1 VMM (register based)
+
+| Service | Registers | Ours |
+|---|---|---|
+| 0Dh `Call_When_VM_Returns` | EAX = time-out in ms (0: none; negative: called at the time-out and again at the return), EDX = reference data, ESI = callback | The client's CS:IP (where the interrupt being reflected, or the call being simulated, returns) is saved and replaced by a V86 stub; when the VM gets there, CS:IP is put back and the callback runs with EBX = VM, EDX = reference data, EBP = client registers, CF and ZF clear. At a time-out first: CF set; on the return after it, ZF set (negative time-out only). One stub for all: a VM's returns come back in the reverse order (our choice of bookkeeping). During `Exec_Int` for a protected-mode client it acts on the V86 frame being run. V86 only (our choice) |
+| 1Eh `Adjust_Exec_Priority` | EAX = change, EBX = VM | nothing: the scheduler has no priorities (our choice) |
+| 2Bh `Suspend_VM` | EBX = VM; CF on failure | a count; the first sends `VM_Suspend` (0Eh) to every device; a suspended VM is not scheduled. Fails for the system VM (as documented) and for a handle that is not a VM |
+| 2Ch `Resume_VM`, 2Dh `No_Fail_Resume_VM` | EBX = VM; CF on failure | the last one sends `VM_Resume` (0Fh); CF if it was not suspended |
+| ECh `Close_VM` | EAX = time-out (callers: 5000h), EBX = VM, ECX = flags (`CVF_CONTINUE_EXEC` 1) | the VM ends as if it had ended itself, at its next timer tick in V86 mode outside DOS (our choice: DOS's shared state stays whole); CF for the system VM |
+| 94h `Simulate_IO` | EAX = output data, EBX = VM, ECX = I/O type, EDX = port (an I/O callback jumps to it) | word and dword accesses become byte accesses; a byte goes to the port's handler if the port has one and it is trapped in that VM, else to the hardware. EAX = input data (the bytes above the size kept). String I/O (`String_IO` 20h) is not done: logged once, input reads FFh (our choice) |
+| 130h `Simulate_VM_IO` | the same, EBX = the VM (callers: `Word_Output`, EBX = a VM handle) | the same |
+| 118h `Unhook_V86_Int_Chain` | EAX = interrupt, ESI = the hook given to `Hook_V86_Int_Chain`; CF if it is not there | |
+| 13Eh `VMM_GetVxDLocationList` | none | EAX = a list, ECX = entries, EDX = its size. Layout (callers: Trident walks it): per VxD its DDB address (4 bytes), number of objects (1), then for each object its address (4), size (4) and a type byte (ours: 0 the first, 1 the rest). Built-in devices: their DDB, no objects. Made again on every call |
+
+### 18.2 VMM (C convention)
+
+| Service | Arguments | Ours |
+|---|---|---|
+| 157h `_GetCurrentContext` | none | the handle of the one memory context: KERNEL32's processes share one address space here (our choice) |
+| 132h `_ContextSwitch` | the new context | returns the old one; nothing changes |
+| FAh `_BlockOnID` | ID, flags | no ring-0 threads to switch to (whatever wakes the caller runs at interrupt time): waits for the next interrupt and returns; callers test their condition again (callers: Intel 740 loops on a lock). Our choice |
+| 127h `_SignalID` | ID | nothing to wake (see above) |
+| 17Eh `_GetVxDName` | linear address, buffer | `PVOID` result (`vxdwraps.h`): the buffer, holding "NAME(nn)+oooooooo" (object from 01, offset in hex; the format is our choice), or 0 and an empty string if no VxD holds the address |
+
+### 18.3 Other devices
+
+| Service | Registers | Ours |
+|---|---|---|
+| VMD (0Ch) 0 `VMD_Get_Version` | | EAX = 0400h |
+| VMD 2 `VMD_Get_Mouse_Owner` | EBX = the VM that gets mouse input | the VM with the focus |
+| VMD 7 `VMD_Get_Mouse_Data` | AL = IRQ, AH = mouse type (`VMD_Type_PS2` 4), ECX = BallPoint id (0), DH = buttons, DL = serial port | the kernel's PS/2 mouse: AL = 12, AH = 4, DH = 3, DL = 0; all 0 without a mouse (our choice) |
+| V86MMGR (06h) 0Ch `V86MMGR_Get_VM_Flat_Sel` | EBX = VM; EAX = selector, CF on failure | a ring-0 data selector in the GDT for the VM's 1 MiB + 64 KiB at its high linear address, one per VM, kept (our choice: Windows gives one in the VM's LDT) |
+| VTD (05h) 0Ah `VTD_Delay` | ECX = microseconds (`vtd.h`: `VTD_Delay(ULONG cus)`), returned unchanged | waits on the PIT count; at most 100 ms (our choice: one caller passes the count in EAX, so ECX may hold anything) |
+
+The rest of the VMD table logs "not implemented" with carry set. The
+VMD device is the one display VxDs ask; mouse minidrivers'
+`VMD_Set_Mouse_Data` and `VMD_Post_Pointer_Message` are not there (the
+desktop's mouse is the kernel's own driver). DIOCTEST calls all of the
+above from a VxD.
+
 ## Summary of points marked "not documented"
 
 1. VXDLDR_GetVersion value in Windows 98 (and the V86 API's DX value).
@@ -1550,3 +1605,6 @@ calls both services from a VxD.
 27. `_NtKernWin9XLoadDriver`'s arguments and result; what
     `_NTKERN_Get_Version` returns besides EAX; what
     `_NtKernGetWorkerThread` returns for each queue type.
+28. The format of `_GetVxDName`'s buffer; the type byte of
+    `VMM_GetVxDLocationList`'s objects; whether `VTD_Delay` caps the
+    delay; what `VMD_Get_Mouse_Data` returns without a mouse.

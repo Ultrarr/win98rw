@@ -204,6 +204,8 @@ struct vm {
     u8 scr_seen[12];            /* screen state at the last AL=06h read */
     struct vmouse ms;           /* INT 33h (vmouse.c) */
     struct vvga *vga;           /* graphics in its window (vvga.c), or NULL */
+    u8 suspended;               /* Suspend_VM count: not scheduled while set */
+    u8 close_req;               /* Close_VM: ends at its next tick outside DOS */
 };
 extern struct vm vms[MAX_VMS];
 extern struct vm *vm_cur, *vm_focus;
@@ -220,6 +222,8 @@ void vm_irq_kernel(u32 irq);                /* an IRQ while ring-0 code waits */
 int vm_nm(struct regs *r);                  /* #NM: lazy FPU switch */
 void vm_fpu_switch(u8 *save, u8 *save_valid, const u8 *load, u8 load_valid);
 void vm_yield(struct regs *r);
+int vm_suspend(struct vm *v, int on);      /* Suspend_VM/Resume_VM: 1 if done */
+int vm_close(struct vm *v);                /* Close_VM: 1 if it will end */
 int vm_dos_gate(struct regs *r, u8 fn, u32 rewind);
 int vm_int28(struct regs *r);
 int vm_int16(struct regs *r);

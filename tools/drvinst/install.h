@@ -32,6 +32,8 @@ struct drv_ctx {
     struct { struct inf *inf; const char *sect; } done[32];
     int ndone;
     int restart;                /* the INF asked for a restart */
+    unsigned rt_noted;          /* Visual C++ runtime DLLs already reported */
+    int runtime_missing;        /* copied files that need one that is not there */
 };
 
 /* Opens the INF with the directory ids of ctx->windir. */

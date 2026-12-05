@@ -779,6 +779,29 @@ EXPORT int WINAPI GetClipRgn(HDC h, HRGN r)
     rl_copy(x, &d->clip);
     return 1;
 }
+/* GetRandomRgn: 1 (CLIPRGN) and 3 (APIRGN) give the application's clip
+ * region (there is no meta region, so 2 METARGN has none), 4 (SYSRGN) the
+ * visible region in device coordinates, as Windows 9x gives it (NT gives
+ * screen coordinates). 1 if copied, 0 if there is none, -1 on error. */
+EXPORT int WINAPI GetRandomRgn(HDC h, HRGN r, INT which)
+{
+    DC_OR(-1);
+    struct rl *x = rgn(r);
+    if (!x)
+        return -1;
+    switch (which) {
+    case 1: case 3:
+        return GetClipRgn(h, r);
+    case 2:
+        return 0;
+    case 4:
+        rl_copy(x, &d->vis);
+        rl_off(x, -d->org_x, -d->org_y);
+        return 1;
+    }
+    return -1;
+}
+
 EXPORT BOOL WINAPI PtVisible(HDC h, int x, int y) { DC_OR(FALSE); return rl_hit(&d->eff, lx(d, x), ly(d, y)); }
 EXPORT BOOL WINAPI RectVisible(HDC h, const RECT *r)
 {
@@ -1027,3 +1050,18 @@ EXPORT BOOL WINAPI SetPixelFormat(HDC h, int f, const PIXELFORMATDESCRIPTOR *pfd
     return FALSE;
 }
 EXPORT int WINAPI DescribePixelFormat(HDC h, int f, UINT n, LPPIXELFORMATDESCRIPTOR pfd) { return 0; }
+EXPORT BOOL WINAPI SwapBuffers(HDC h)
+{
+    SetLastError(ERROR_INVALID_PIXEL_FORMAT);
+    return FALSE;
+}
+
+/* GetRasterizerCaps: no TrueType rasterizer (wFlags 0) */
+EXPORT BOOL WINAPI GetRasterizerCaps(LPRASTERIZER_STATUS rs, UINT n)
+{
+    if (!rs || n < sizeof(short))
+        return FALSE;
+    RASTERIZER_STATUS v = { sizeof v, 0, 0 };
+    memcpy(rs, &v, n < sizeof v ? n : sizeof v);
+    return TRUE;
+}

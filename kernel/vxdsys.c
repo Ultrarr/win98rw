@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * The services of four Windows 98 system devices that display drivers'
- * VxDs (mini-VDDs, AGP and memory helpers) link to: SHELL (17h), VWIN32
- * (2Ah), VTD (05h) and VKD (0Dh). Only what those drivers call is here;
- * the rest of each table logs "not implemented" and returns carry set.
- * Specification: docs/cleanroom/vxd-services.md, sections 15 and 17.
+ * The services of Windows 98 system devices that display drivers' VxDs
+ * (mini-VDDs, AGP and memory helpers) link to: SHELL (17h), VWIN32 (2Ah),
+ * VTD (05h), VKD (0Dh), VMD (0Ch) and DirectDraw (4Ah). Only what those
+ * drivers call is here; the rest of each table logs "not implemented" and
+ * returns carry set.
+ * Specification: docs/cleanroom/vxd-services.md, sections 15, 17 and 18.
  *
  * There is no ring-0 path into USER32 (KERNEL32 and USER32 are ring-3
  * code of their own), so appy time, posted messages and system broadcasts
@@ -144,6 +145,18 @@ static void vtd_real_time(struct sregs *f)
     f->edx = (u32)(c >> 32);
 }
 
+/* VTD_Delay: ECX = microseconds; waits that long on the PIT count and
+ * returns ECX as it was. A wait over 100 ms is cut to 100 ms (our
+ * choice: one caller is seen passing its count in EAX, with ECX left
+ * from elsewhere). */
+static void vtd_delay(struct sregs *f)
+{
+    u32 us = f->ecx > 100000 ? 100000 : f->ecx;
+    u64 end = vtd_counts() + us + us / 5 + 1;    /* 1.193 counts a microsecond */
+    while (vtd_counts() < end)
+        __asm__ volatile("pause");
+}
+
 struct ddb vtd_ddb = { .req_device = 0x05, .name = "VTD     " };
 static u32 vtd_tab[11];
 
@@ -158,6 +171,32 @@ static void vkd_remove(struct sregs *f) { f->eflags &= ~EFL_CF; }
 
 struct ddb vkd_ddb = { .req_device = 0x0D, .name = "VKD     " };
 static u32 vkd_tab[21];
+
+/* ------------------------------------------------------------------ VMD */
+
+/* The virtual mouse device (0Ch). Display VxDs ask who has the mouse and
+ * how it is connected. The mouse is the kernel's PS/2 driver (input.c):
+ * the VM with the focus gets it, on IRQ 12. */
+#define VMD_TYPE_PS2 4
+
+static void vmd_version(struct sregs *f) { f->eax = 0x0400; f->eflags &= ~EFL_CF; }
+
+/* VMD_Get_Mouse_Owner: EBX = the VM that gets mouse input */
+static void vmd_owner(struct sregs *f) { f->ebx = vmm_handle(vm_focus); }
+
+/* VMD_Get_Mouse_Data: AL = IRQ, AH = mouse type, ECX = 0 (not a
+ * BallPoint), DH = buttons, DL = serial port (0). All 0 without a mouse
+ * (our choice). */
+static void vmd_data(struct sregs *f)
+{
+    int on = input_mouse_on();
+    f->eax = (f->eax & 0xFFFF0000u) | (on ? (VMD_TYPE_PS2 << 8) | 12 : 0);
+    f->ecx = 0;
+    f->edx = (f->edx & 0xFFFF0000u) | (on ? 3 << 8 : 0);
+}
+
+struct ddb vmd_ddb = { .req_device = 0x0C, .name = "VMOUSE  " };
+static u32 vmd_tab[12];
 
 /* ---------------------------------------------------------------- DDRAW */
 
@@ -228,6 +267,7 @@ void vxdsys_services(void)
         { 0x03, vtd_begin_min },
         { 0x04, sh_ok },                /* VTD_End_Min_Int_Period */
         { 0x07, vtd_real_time },
+        { 0x0A, vtd_delay },
     };
     vmm_builtin(&vtd_ddb, vtd_tab, sizeof vtd_tab / 4, vtd, sizeof vtd / sizeof vtd[0]);
 
@@ -237,6 +277,13 @@ void vxdsys_services(void)
         { 0x02, vkd_remove },
     };
     vmm_builtin(&vkd_ddb, vkd_tab, sizeof vkd_tab / 4, vkd, sizeof vkd / sizeof vkd[0]);
+
+    static const struct builtin_svc vmd[] = {
+        { 0x00, vmd_version },
+        { 0x02, vmd_owner },
+        { 0x07, vmd_data },
+    };
+    vmm_builtin(&vmd_ddb, vmd_tab, sizeof vmd_tab / 4, vmd, sizeof vmd / sizeof vmd[0]);
 
     static const struct builtin_svc ddraw[] = {
         { 0x00, dd_version },
