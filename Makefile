@@ -311,13 +311,13 @@ $(B)/GDI32.DLL: $(GDISRC) w32/gdi32/gdi.h w32/lib/mini.h w32/lib/dyntab.h
 # (THIRD_PARTY.md) with only its TrueType driver, SFNT tables and the
 # monochrome rasterizer. In the shared arena below GDI32, like it one copy
 # for all processes.
-FTSRC := $(B)/freetype-src
+FTSRC := build/freetype-src
 FTFILES := base/ftbase.c base/ftinit.c base/ftdebug.c base/ftbitmap.c truetype/truetype.c sfnt/sfnt.c raster/raster.c
 FTFLAGS := -Os $(ARCH) -std=gnu11 -w -ffreestanding -fno-asynchronous-unwind-tables -DFT2_BUILD_LIBRARY \
 	-DFT_CONFIG_OPTIONS_H='<w98ftopt.h>' -DFT_CONFIG_MODULES_H='<w98ftmod.h>' \
 	-DFT_CONFIG_STANDARD_LIBRARY_H='<w98ftlib.h>' -Iw32/w98ttf -I$(FTSRC)/include
 $(FTSRC)/include/ft2build.h: scripts/freetype.env scripts/freetype.sh
-	B=$(B) bash scripts/freetype.sh
+	bash scripts/freetype.sh
 	@touch $@
 $(B)/obj/ft/%.o: $(FTSRC)/include/ft2build.h w32/w98ttf/w98ftopt.h w32/w98ttf/w98ftmod.h w32/w98ttf/w98ftlib.h
 	@mkdir -p $(dir $@)
