@@ -22,7 +22,8 @@
  * the character cell under the pointer becomes (cell AND screen mask) XOR
  * cursor mask, and gets its old value back when the pointer leaves it,
  * unless the program wrote there meanwhile. Graphics modes get positions
- * and events, but no drawn cursor (they only run full screen).
+ * and events, but no drawn cursor: in a window (kernel/vvga.c) the GUI's
+ * pointer shows where it is; full screen there is none yet.
  *
  * The event handler (function 0Ch) is called as a far procedure on the
  * VM's own stack, when the VM next runs with interrupts enabled: AX the
@@ -241,6 +242,18 @@ void vmouse_abs(struct vm *v, s32 x, s32 y, u32 cell, u8 buttons, s8 wheel)
     u32 cw = cell & 0xFF, ch = (cell >> 8) & 0xFF;
     if (text(v) && cw && ch) {
         s32 nx = x * (s32)cellw(v) / (s32)cw, ny = y * 8 / (s32)ch;
+        s32 mx = (nx - m->x) * m->ratio_x / 8, my = (ny - m->y) * m->ratio_y / 8;
+        if (nx != m->x || ny != m->y)
+            move_to(v, nx, ny, mx, my);
+    } else if (!text(v) && !cell && vvga_on(v)) {
+        /* a graphics mode in the window: x, y are the picture's pixels */
+        u32 pw, ph;
+        s32 vw, vh;
+        vvga_frame_size(v, &pw, &ph);
+        vsize(v, &vw, &vh);
+        if ((s32)ph > vh)
+            vh = (s32)ph;           /* taller than the BIOS mode (mode X) */
+        s32 nx = x * vw / (s32)pw, ny = y * vh / (s32)ph;
         s32 mx = (nx - m->x) * m->ratio_x / 8, my = (ny - m->y) * m->ratio_y / 8;
         if (nx != m->x || ny != m->y)
             move_to(v, nx, ny, mx, my);

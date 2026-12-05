@@ -35,9 +35,10 @@
  * it creates start in windows (dosbox): they run in the background on
  * their shadow text memory; the GUI reads their screens (AL=06h) and
  * feeds them keys (AL=07h). AL=08h puts a VM full screen or back into its window. Alt+
- * Enter in a full-screen DOS VM gives the screen back to the GUI; a
- * windowed VM that sets a graphics mode waits until the GUI has made it
- * full screen. The GUI learns about all this from its events (AL=0Ah)
+ * Enter in a full-screen DOS VM gives the screen back to the GUI. A
+ * windowed VM that sets a standard VGA graphics mode gets a virtual VGA
+ * and stays in its window (vvga.c); one that sets another graphics mode
+ * waits until the GUI has made it full screen. The GUI learns about all this from its events (AL=0Ah)
  * and sets its own video mode again when the screen comes back, as the
  * display driver does in 9x. Its frame buffer is mapped to a scratch page
  * meanwhile, so late drawing cannot spoil a DOS screen.
@@ -766,10 +767,11 @@ static u32 vga_in(u16 port, int size)
     switch (port) {
     case 0x3B4: case 0x3D4: return v->crtc_idx;
     case 0x3B5: case 0x3D5: return v->crtc[v->crtc_idx & 31];
-    case 0x3BA: case 0x3DA: v->vflip ^= 9; return v->vflip; /* retrace toggles */
-    case 0x3CC: return 0x67;
+    case 0x3BA: case 0x3DA: vvga_status_read(v); v->vflip ^= 9; return v->vflip; /* retrace toggles */
     }
-    return 0xFFFF;
+    if (v->vga)
+        return vvga_in(v, port);
+    return port == 0x3CC ? 0x67 : 0xFFFF;
 }
 
 static void vga_out(u16 port, u32 val, int size)
@@ -781,6 +783,8 @@ static void vga_out(u16 port, u32 val, int size)
             v->crtc[val & 31] = (u8)(val >> 8);
     } else if (port == 0x3B5 || port == 0x3D5) {
         v->crtc[v->crtc_idx & 31] = (u8)val;
+    } else if (v->vga) {
+        vvga_out(v, port, val, size);
     }
 }
 
@@ -791,7 +795,11 @@ static void map_video(struct vm *v, int real)
         pt[p >> 12] = (real ? p : scratch) | 7;
     for (u32 i = 0; i < 8; i++)
         pt[(0xB8000 >> 12) + i] = (real ? 0xB8000 + i * 4096 : v->shadow[i]) | 7;
+    if (!real && v->vga)
+        vvga_map(v, scratch);       /* graphics in its window */
 }
+
+u32 vm_scratch(void) { return scratch; }
 
 static int text_mode(struct vm *v)
 {
@@ -876,9 +884,20 @@ static int set_focus(struct vm *n, int force)
     struct vm *o = vm_focus;
     if (!n || n == o || (!force && !alive(n)))
         return 0;
-    if (!force && (!text_mode(o) || !text_mode(n))) {
+    /* text modes only, except that the GUI sets a windowed VM's graphics
+     * mode before giving it the screen (vvga.c) */
+    if (!force && (!(text_mode(o) || (o == owner && vvga_on(n))) || !(text_mode(n) || vvga_on(n)))) {
         kprintf("vm: focus stays on VM %u (graphics mode)\n", o->id);
         return 0;
+    }
+    /* a DOS window's VM leaves the screen in a graphics mode: it goes on
+     * in its window if the virtual VGA has that mode, else it is stopped
+     * there (its INT 10h waits) as before */
+    if (o != owner && o->dosbox && alive(o)) {
+        if (text_mode(o))
+            vvga_off(o);
+        else
+            vvga_capture(o);
     }
     if (alive(o) || o->state == VM_ZOMBIE) {
         for (u32 i = 0; i < 8; i++)
@@ -891,6 +910,14 @@ static int set_focus(struct vm *n, int force)
         memcpy(P2V(0xB8000 + i * 4096), P2V(n->shadow[i]), 4096);
     crtc_load(n);
     map_video(n, 1);
+    if (vvga_on(n)) {
+        /* the GUI has set its mode with the BIOS: that BIOS's own state
+         * goes with it, then the picture and the registers */
+        if (vm_cur == owner && n != owner)
+            for (u32 i = 0; i < 5; i++)
+                *inst_ptr(n, 0x4B9 + i) = peek8(0x4B9 + i);
+        vvga_to_hw(n);
+    }
     vm_focus = n;
     n->wants_full = 0;
     if (owner && o == owner && n != owner) {
@@ -965,7 +992,7 @@ static int hotkey(u8 b)
         mod_alt = !(b & 0x80);
     if (make == 0x1C && mod_alt && !mod_ctrl && owner && vm_focus != owner && vm_focus->dosbox) {
         /* Alt+Enter: back into the window (graphics modes stay full screen) */
-        if (!(b & 0x80) && text_mode(vm_focus))
+        if (!(b & 0x80) && (text_mode(vm_focus) || vvga_can_capture(vm_focus)))
             set_focus(owner, 1);
         return 1;
     }
@@ -1232,6 +1259,7 @@ static void reap(void)
             frame_free_contig(v->priv, v->priv_pages);
             for (u32 k = 0; k < 8; k++)
                 frame_free(v->shadow[k]);
+            vvga_free(v);
             frame_free(V2P(v->inst));
             frame_free(v->pt);
             if (fpu_owner == v)
@@ -1341,7 +1369,8 @@ static u32 api_screen(struct vm *t, u8 *dst, u32 size)
 
     int changed = 0;
     u32 *pt = P2V(t->pt);
-    for (u32 i = 0; i < 8; i++) {
+    int gfx = vvga_on(t) && t != vm_focus;
+    for (u32 i = 0; i < 8 && !gfx; i++) {
         u32 *e = &pt[(0xB8000 >> 12) + i];
         if (*e & 0x40) {
             *e &= ~0x40u;
@@ -1350,6 +1379,8 @@ static u32 api_screen(struct vm *t, u8 *dst, u32 size)
     }
     if (changed)
         mm_set_vm_pt(vm_cur->pt);   /* drop TLB entries with the dirty bit */
+    if (gfx)
+        changed = vvga_changed(t);  /* the picture is read with AL=0Eh */
     seen[0] = mode; seen[1] = (u8)cols; seen[2] = (u8)rows; seen[3] = 1;
     memcpy(seen + 4, c + 0x0A, 6);
     seen[10] = t == vm_focus; seen[11] = (u8)(t->wants_full | vmouse_flags(t) << 1);
@@ -1365,7 +1396,7 @@ static u32 api_screen(struct vm *t, u8 *dst, u32 size)
     h[1] = (u8)cols;
     h[2] = (u8)rows;
     h[3] = (text_mode(t) ? 1 : 0) | (t == vm_focus ? 2 : 0) | (changed ? 4 : 0) |
-           (t->dosbox ? 8 : 0) | (t->wants_full ? 0x10 : 0);
+           (t->dosbox ? 8 : 0) | (t->wants_full ? 0x10 : 0) | (gfx ? 0x20 : 0);
     h[4] = (u8)(pos % cols);
     h[5] = (u8)(pos / cols < 255 ? pos / cols : 255);
     h[6] = c[0x0A];
@@ -1563,6 +1594,18 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
         if (pm) r->ecx = k; else SET16(r->ecx, k);
         return 0;
     }
+    case 0x0E: {                    /* the picture of a window in a graphics mode */
+        uptr d = es_base + di;
+        if (!t)
+            return 6;
+        if (!user_range(d, cx))
+            return 7;
+        if (!vvga_on(t) || t == vm_focus)
+            return 8;
+        u32 n = vvga_frame(t, (u8 *)d, cx, r->edx & 1);
+        if (pm) r->eax = n; else SET16(r->eax, n);
+        return 0;
+    }
     case 0x0D:                      /* test mode: lose the next keyboard IRQ */
         if (!boot.testmode)
             return 1;
@@ -1597,6 +1640,23 @@ int vm_int10(struct regs *r)
         return 0;
     u16 ax = (u16)r->eax;
     u8 m = ax & 0x7F;
+    if ((ax >> 8) == 0x00 && vvga_mode_ok(m) && vvga_set_mode(v, (u8)ax)) {
+        r->eip = (r->eip & 0xFFFF0000u) | ((r->eip + 2) & 0xFFFF);
+        return 1;                   /* a graphics mode the window can show */
+    }
+    if ((ax >> 8) == 0x00 && (m <= 3 || m == 7) && vvga_on(v)) {
+        vvga_off(v);                /* from a graphics mode back to text */
+        text_reset(v);
+        if (m <= 1) {
+            *inst_ptr(v, 0x449) = m;
+            *inst_ptr(v, 0x44A) = 40;
+            *inst_ptr(v, 0x44C) = 0x08;
+        }
+        r->eip = (r->eip & 0xFFFF0000u) | ((r->eip + 2) & 0xFFFF);
+        return 1;
+    }
+    if (vvga_on(v) && ax != 0x4F02 && (ax >> 8) != 0x00 && vvga_int10(r))
+        return 1;
     if (!((ax >> 8) == 0x00 && m > 3 && m != 7) && ax != 0x4F02)
         return 0;
     if (!v->wants_full)
@@ -1641,6 +1701,9 @@ int vm_int10(struct regs *r)
  *   AL=0D test mode only (W98RW /T): the next keyboard IRQ is lost, its
  *         byte stays in the controller (DOSWTEST checks that the kernel
  *         still delivers it, kbd_watch); AX=1 otherwise
+ *   AL=0E BX=VM in a window in a graphics mode, ES:DI=buffer, CX=size,
+ *         DX bit 0 = only if it changed: its picture (vvga_frame: 16-byte
+ *         header, the DAC, a byte per pixel), AX=bytes stored
  * The screen header's byte 11 (AL=06h) is the VM's mouse: 1 a program
  * reset INT 33h, 2 its cursor is shown.
  * Errors: CF=1, AX=1 no free VM or unknown function, 3 called inside

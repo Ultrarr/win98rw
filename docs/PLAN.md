@@ -199,14 +199,18 @@ Done:
 - `DOSPRMPT.EXE` (#32): the MS-DOS window, Alt+Enter for full screen; the
   mouse (INT 33h from the kernel), marking, copying and pasting text
   ([MOUSE.md](MOUSE.md)).
+- Graphics in the DOS window: a virtual VGA for modes 4-6, 0Dh-13h and
+  mode X, planar memory and the video BIOS emulated, Alt+Enter both ways
+  ([DOSGFX.md](DOSGFX.md)).
 - The desktop's mouse without a DOS driver: USER32 reads the kernel's PS/2
   driver ([MOUSE.md](MOUSE.md)).
 
 Left:
 
-- [ ] DOS window: emulation of INT 10h output for BIOSes with their own
-  mode state; a graphics cursor drawn by the mouse driver for full-screen
-  graphics programs; serial mice
+- [ ] DOS window: emulation of INT 10h output in text modes for BIOSes
+  with their own mode state; a graphics cursor drawn by the mouse driver
+  for full-screen graphics programs; serial mice; mode 0Fh and VESA
+  modes in a window
 - [ ] Program icons from EXE resources; the notification area
   (SHELL32 accepts `Shell_NotifyIcon`, the taskbar shows nothing yet)
 - [ ] REGEDIT: context menus, search by first letters

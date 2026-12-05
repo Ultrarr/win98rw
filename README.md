@@ -43,7 +43,8 @@ from a hard disk or CF card straight into its desktop.
   through its own HAL.
 - **Shell and programs.** A desktop with a taskbar and Start menu, a
   two-panel file manager, a control panel, a registry editor and an
-  MS-DOS window, in English and Russian.
+  MS-DOS window (text and the VGA's graphics modes, with the mouse and
+  the clipboard), in English and Russian.
 - **Speed.** Measured against Windows 98 on every CI run: the desktop
   comes up in a third to a half of the time and takes six to seven times
   less memory ([docs/BENCH.md](docs/BENCH.md)).
