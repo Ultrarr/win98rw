@@ -1,0 +1,18 @@
+; KSFILTER.INF - win98rw's own INF behind "Include = ksfilter.inf" in WDM
+; video capture drivers' INFs (ATI All-in-Wonder and others): the section
+; they name with Needs. Written for win98rw; only the section name is the
+; drivers' interface.
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+Class=MEDIA
+Provider=%W98RW%
+
+; The proxied clock that capture graphs may use. win98rw has no
+; DirectShow kernel-streaming proxy, so there is nothing to install; the
+; capture driver itself installs and loads without it.
+[MSPCLOCK.Installation]
+
+[Strings]
+W98RW="win98rw"

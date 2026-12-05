@@ -1,0 +1,18 @@
+; WDMAUDIO.INF - win98rw's own INF behind "Include = wdmaudio.inf" in WDM
+; sound drivers' INFs: the section they name with Needs or AlsoInstall.
+; Written for win98rw; only the section name is the drivers' interface.
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+Class=MEDIA
+Provider=%W98RW%
+
+; Nothing to register: WINMM finds a WDM sound card by the device
+; interfaces the driver registers when it starts and plays through its pins
+; itself (the "wdm" backend, w32/winmm/wdm.c), with no 16-bit wave driver
+; between them.
+[WDMAUDIO.Registration]
+
+[Strings]
+W98RW="win98rw"

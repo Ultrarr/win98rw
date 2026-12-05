@@ -128,12 +128,14 @@ Win32: SETUPAPI device installer functions (7), OLE32
 
 ## INF directives
 
-DRVINST handles `CopyFiles`, `DelFiles`, `RenFiles`, `UpdateInis`,
-`AddReg`, `DelReg`; `LogConfig` and `DriverVer` need no action. Ignored
-today: `Include`/`Needs` (16 and 12 INFs; they pull sections from
-Windows' own INFs, which the system disk does not carry),
-`UpdateAutoBat` (13), `.HW` sections (10, hardware-key registry entries),
-`AlsoInstall`, `UpdateCfgSys`, `UpdateIniFields`, uninstall sections.
+DRVINST handles every directive the pack's install sections use but two
+vendor typos (`MaxInstance`, `UpdateInit`): `Include`/`Needs`/`AlsoInstall`
+through win98rw's own `KS.INF`, `WDMAUDIO.INF`, `KSCAPTUR.INF`,
+`KSFILTER.INF` and `MSDV.INF`, `.HW` sections, `UpdateIniFields`,
+`UpdateAutoBat`, `UpdateCfgSys`, and the uninstall directives with
+`DRVINST /R` ([DRIVERPACK.md](DRIVERPACK.md#inf-directives)). `LogConfig`,
+`DriverVer` and Windows NT's `.Services`, `BusType`, `Characteristics`,
+`DeviceID` need no action.
 
 ## Running it
 

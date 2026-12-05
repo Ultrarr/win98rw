@@ -92,6 +92,10 @@ printf '[boot]\r\nshell=COMMAND.COM\r\n\r\n[386Enh]\r\n' > "$win/SYSTEM.INI"
 cp "$b/SYSTEM.DAT" "$b/USER.DAT" "$win/"
 "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/directx/DIRECTX.INF"
 "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/shdocvw/SHDOCVW.INF"
+# win98rw's own versions of the system INFs that drivers' INFs include
+# (KS.INF, WDMAUDIO.INF...: tools/drvinst/inf/), where DRVINST looks
+mkdir -p "$win/INF"
+cp "$root"/tools/drvinst/inf/*.INF "$win/INF/"
 
 # The disk: whole cylinders of 16 x 63, one partition from sector 63,
 # type 06h (FAT16 over 32 MiB, CHS) and active. A BIOS may give a card

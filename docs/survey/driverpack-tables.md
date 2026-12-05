@@ -302,22 +302,22 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 | DELFILES | 41 | handled |
 | LOGCONFIG | 35 | not needed |
 | DRIVERVER | 24 | not needed |
-| INCLUDE | 16 | ignored |
-| UPDATEAUTOBAT | 13 | ignored |
-| NEEDS | 12 | ignored |
-| [SERVICES section] | 12 | ignored |
-| [HW section] | 10 | ignored |
-| BUSTYPE | 6 | ignored |
-| CHARACTERISTICS | 5 | ignored |
-| ALSOINSTALL | 5 | ignored |
-| UNINSTALLFILES | 4 | ignored |
-| CLEANFILES | 4 | ignored |
-| UNINSTALLREG | 4 | ignored |
-| CLEANREG | 4 | ignored |
-| UPDATECFGSYS | 4 | ignored |
-| DEVICEID | 4 | ignored |
-| UPDATEINIFIELDS | 4 | ignored |
-| UNINSTALLUPDATEINIS | 3 | ignored |
+| INCLUDE | 16 | handled |
+| UPDATEAUTOBAT | 13 | handled |
+| NEEDS | 12 | handled |
+| [SERVICES section] | 12 | not needed |
+| [HW section] | 10 | handled |
+| BUSTYPE | 6 | not needed |
+| CHARACTERISTICS | 5 | not needed |
+| ALSOINSTALL | 5 | handled |
+| UNINSTALLFILES | 4 | handled |
+| CLEANFILES | 4 | handled |
+| UNINSTALLREG | 4 | handled |
+| CLEANREG | 4 | handled |
+| UPDATECFGSYS | 4 | handled |
+| DEVICEID | 4 | not needed |
+| UPDATEINIFIELDS | 4 | handled |
+| UNINSTALLUPDATEINIS | 3 | handled |
 | MAXINSTANCE | 1 | ignored |
 | UPDATEINIT | 1 | ignored |
 
