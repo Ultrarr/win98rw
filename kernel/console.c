@@ -3,6 +3,7 @@
  * go only to the QEMU debug console (test mode) and to an in-memory ring.
  * panic() also writes to the text screen. */
 #include "kernel.h"
+#include "usb.h"
 
 static int use_e9;
 static char ring[4096];
@@ -20,6 +21,18 @@ static void emit(const char *s)
         if (use_e9)
             outb(0xE9, (u8)*s);
     }
+}
+
+/* the log from *pos on (at most n bytes, from what the ring still holds);
+ * *pos moves past them */
+u32 con_ring_copy(u32 *pos, char *buf, u32 n)
+{
+    if (ring_pos - *pos > sizeof ring)
+        *pos = ring_pos - sizeof ring;
+    u32 k = 0;
+    while (k < n && *pos != ring_pos)
+        buf[k++] = ring[(*pos)++ % sizeof ring];
+    return k;
 }
 
 void kprintf(const char *fmt, ...)
@@ -43,6 +56,7 @@ NORETURN void panic(const char *fmt, ...)
     emit("PANIC: ");
     emit(buf);
     emit("\n");
+    usbser_panic(buf);              /* out of a USB serial adapter too (usbser.c) */
     /* text screen, row 0, white on red */
     volatile u16 *vga = (volatile u16 *)P2V(0xB8000);
     const char *msg = "win98rw PANIC: ";

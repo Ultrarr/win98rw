@@ -15,6 +15,7 @@ Each fact has one home; the other documents link to it.
 | [REGSVR32.md](REGSVR32.md) | how installers finish: `REGSVR32.EXE`, the shell's `Run` and `RunOnce`, our DLLs against the system folder's copies |
 | [DOSGFX.md](DOSGFX.md) | graphics in a DOS window: the virtual VGA (modes 4-6, 0Dh-13h, mode X), emulated planar memory and BIOS, the picture in the window, full screen and back |
 | [MOUSE.md](MOUSE.md) | the mouse without a DOS driver: the kernel's PS/2 driver for the desktop, INT 33h in DOS windows, marking, copying and pasting text there |
+| [USB.md](USB.md) | the kernel's own USB stack: UHCI and OHCI, hubs, HID mice and keyboards, flash drives as disks with hot plugging, CDC-ACM/FTDI serial adapters carrying the kernel log (a Pi Pico link to another computer), vendor API 450h–455h, the `usb` test |
 | [WDM.md](WDM.md) | WDM drivers (`.SYS`): `NTKERN.VXD`, `NTOSKRNL.EXE` and `HAL.DLL`, loaded only when a driver needs them; NTKERN's services for VxDs; what comes from Wine; Win32 access; the edu test |
 | [WIN98-COMPARISON.ru.md](WIN98-COMPARISON.ru.md) | in Russian: how our design differs from Windows 98's, its advantages, and its drawbacks, current and fundamental |
 

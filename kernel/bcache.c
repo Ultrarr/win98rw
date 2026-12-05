@@ -171,7 +171,7 @@ static struct bcb *fill(u32 dev, u32 lba, u32 n)
 {
     if (n > RUN)
         n = RUN;
-    if (ata_rw(dev, lba, n, bounce, 0))
+    if (disk_rw(dev, lba, n, bounce, 0))
         return NULL;
     struct bcb *first = NULL;
     for (u32 i = 0; i < n; i++) {
@@ -241,8 +241,9 @@ struct bcb *bc_get(u32 dev, u32 lba, u32 ahead)
         return b;
     }
     bc_misses++;
-    if (dev < ata_count && lba + 1 + ahead > ata[dev].sectors)
-        ahead = (u32)(ata[dev].sectors - lba - 1);
+    u64 size = disk_sectors(dev);
+    if (lba + 1 + ahead > size)
+        ahead = lba < size ? (u32)(size - lba - 1) : 0;
     if (ahead > maxbcb / 4)
         ahead = maxbcb / 4;
     return fill(dev, lba, missing_run(dev, lba, 1 + ahead, RUN));
@@ -287,7 +288,7 @@ int bc_read(u32 dev, u32 lba, u32 n, void *dst)
         int keep = !big(n);
         u32 k = missing_run(dev, lba, n, keep ? RUN : 256);
         bc_misses += k;
-        if (ata_rw(dev, lba, k, d, 0))
+        if (disk_rw(dev, lba, k, d, 0))
             return -1;
         for (u32 i = 0; keep && i < k; i++) {
             struct bcb *e = install(dev, lba + i);
@@ -318,13 +319,13 @@ int bc_write(u32 dev, u32 lba, u32 n, const void *src)
         if (!drain_devs)
             direct_since = vtd_ms();
         drain_devs |= 1u << dev;
-        return ata_rw(dev, lba, n, (void *)s, 1);
+        return disk_rw(dev, lba, n, (void *)s, 1);
     }
     for (; n; n--, lba++, s += 512) {
         struct bcb *b = bc_new(dev, lba);
         if (!b) {
             /* no room (all held): straight to the disk */
-            if (ata_rw(dev, lba, 1, (void *)s, 1))
+            if (disk_rw(dev, lba, 1, (void *)s, 1))
                 return -1;
             continue;
         }
@@ -349,6 +350,29 @@ void bc_forget(u32 dev, u32 lba, u32 n)
             if (lru_tail) B(lru_tail)->next = I(b); else lru_head = I(b);
             lru_tail = I(b);
         }
+    }
+}
+
+/* a USB disk went (kfs_disk_gone): its sectors leave the cache, unwritten
+ * changes too (there is nowhere to write them) */
+void bc_drop(u32 dev)
+{
+    for (u32 i = 1; i <= nbcb; i++) {
+        struct bcb *b = B(i);
+        if (b->dev != dev || b->lba == ~0u)
+            continue;
+        if (b->dirty) {
+            b->dirty = 0;
+            ndirty--;
+        }
+        b->pin = 0;
+        hash_del(b);
+        lru_unlink(b);
+        b->lba = ~0u;
+        b->prev = lru_tail;
+        b->next = 0;
+        if (lru_tail) B(lru_tail)->next = I(b); else lru_head = I(b);
+        lru_tail = I(b);
     }
 }
 
@@ -431,7 +455,7 @@ u32 bc_drain(u32 max, u32 max_ms)
             j++;
         for (u32 k = drain_i; k < j; k++)
             memcpy(wbuf + (k - drain_i) * 512, B(list[k])->data, 512);
-        if (ata_rw(f->dev, f->lba, j - drain_i, wbuf, 1))
+        if (disk_rw(f->dev, f->lba, j - drain_i, wbuf, 1))
             kprintf("bcache: write of %u sectors at %u failed: lost\n", j - drain_i, f->lba);
         drain_devs |= 1u << f->dev;
         for (u32 k = drain_i; k < j; k++)
@@ -464,7 +488,7 @@ int bc_flush(int dev)
                 list[n++] = i;
             else {                  /* no list: one at a time */
                 struct bcb *b = B(i);
-                if (ata_rw(b->dev, b->lba, 1, b->data, 1))
+                if (disk_rw(b->dev, b->lba, 1, b->data, 1))
                     err = 1;
                 b->dirty = 0;
                 ndirty--;
@@ -479,7 +503,7 @@ int bc_flush(int dev)
         for (u32 k = i; k < j; k++)
             memcpy(wbuf + (k - i) * 512, B(list[k])->data, 512);
         struct bcb *f = B(list[i]);
-        if (ata_rw(f->dev, f->lba, j - i, wbuf, 1)) {
+        if (disk_rw(f->dev, f->lba, j - i, wbuf, 1)) {
             kprintf("bcache: write of %u sectors at %u failed: lost\n", j - i, f->lba);
             err = 1;
         }

@@ -40,9 +40,15 @@
 #include "bootinfo.h"
 #include "vmmint.h"
 #include "kfs.h"
+#include "usb.h"
 
 extern u8 kfs_upcase[128];
 static u8 drv_vol[26];              /* drive -> vols index + 1 */
+/* the BIOS unit of a USB disk the BIOS had at boot, else 0; kept after the
+ * disk went, so that INT 13h for it fails here and not in the BIOS's own
+ * USB code (whose controller usb.c took) */
+static u8 usb_bios[USBD_MAX];
+static u32 disk_bios(u32 dev) { return dev < ATA_MAX ? ata[dev].bios : usb_bios[dev - DISK_USB0]; }
 static u32 kfs_on;
 static u16 old13_seg, old13_off, old25_seg, old25_off, old26_seg, old26_off;
 static u32 cds_lin;                 /* DOS current directory structures */
@@ -1231,7 +1237,7 @@ static int lock_call(struct regs *r)
         struct vol *v = &vols[i];
         if (v->drive == 0xFF || !drv_vol[v->drive])
             continue;
-        if (phys ? ata[v->dev].bios != bl : v->drive != drive)
+        if (phys ? disk_bios(v->dev) != bl : v->drive != drive)
             continue;
         busy |= vol_busy(v);
         hit[n++] = v;
@@ -1284,11 +1290,11 @@ int kfs_int21(struct regs *r)
     r->eip = (u16)(r->eip + 2);
     r->eflags &= ~EFL_CF;
     if (ax == 0x4408) {
-        SET16(r->eax, 1);           /* fixed */
+        SET16(r->eax, v->dev >= DISK_USB0 ? 0 : 1);     /* USB disks are removable, the others fixed */
     } else if (ax == 0x4409) {
         SET16(r->edx, 0x0802);      /* a local block device (generic IOCTL, 32-bit sectors) */
     } else if ((ax >> 8) == 0x32) {
-        if (!cds_lin || drive >= ncds) {
+        if (!cds_lin || drive >= ncds || v->dev >= DISK_USB0) {    /* a USB disk's drive has no DPB */
             r->eax = (r->eax & ~0xFFu) | 0xFF;
             return 1;
         }
@@ -1325,8 +1331,8 @@ int kfs_int21(struct regs *r)
 
 static int owned_unit(u32 unit)
 {
-    for (u32 i = 0; i < ata_count; i++)
-        if (ata[i].bios == unit)
+    for (u32 i = 0; i < DISK_MAX; i++)
+        if ((i < ata_count || i >= DISK_USB0) && disk_bios(i) == unit)
             return (int)i;
     return -1;
 }
@@ -1352,7 +1358,7 @@ static int in_volume(u32 dev, u32 lba, u32 n)
 
 static int sector_io(u32 dev, u32 lba, u32 n, u32 lin, int write)
 {
-    if (!n || lba + n > ata[dev].sectors)
+    if (!n || lba + n > disk_sectors(dev))
         return 0x04;                /* sector not found */
     if (write && in_volume(dev, lba, n))
         return 0x03;                /* write protected */
@@ -1450,8 +1456,8 @@ static void int13_hook(struct regs *r)
         poke32(V(b + 4), g->cyls);
         poke32(V(b + 8), g->heads);
         poke32(V(b + 12), g->spt);
-        poke32(V(b + 16), (u32)ata[dev].sectors);
-        poke32(V(b + 20), (u32)(ata[dev].sectors >> 32));
+        poke32(V(b + 16), (u32)disk_sectors((u32)dev));
+        poke32(V(b + 20), (u32)(disk_sectors((u32)dev) >> 32));
         poke16(V(b + 24), 512);
         int13_ret(r, 0);
         return;
@@ -1999,15 +2005,32 @@ static int is_fat_type(u8 t)
     return t == 0x01 || t == 0x04 || t == 0x06 || t == 0x0E || t == 0x0B || t == 0x0C;
 }
 
+static int vol_open_files(u32 i)
+{
+    for (u32 k = 0; k < MAX_NODES; k++)
+        if (nodes[k].used && nodes[k].vol == i)
+            return 1;
+    return 0;
+}
+
+/* the slot of a volume whose USB disk went may take a new one once none
+ * of its files is open */
 static void add_volume(u32 dev, u32 start, u32 n)
 {
-    if (nvols >= FAT_MAX_VOL)
+    u32 i = 0;
+    while (i < nvols && !(vols[i].dead && !vol_open_files(i)))
+        i++;
+    if (i >= FAT_MAX_VOL)
         return;
-    struct vol *v = &vols[nvols];
-    if (fat_mount(dev, start, n, v))
+    struct vol *v = &vols[i], keep = *v;
+    if (fat_mount(dev, start, n, v)) {
+        *v = keep;
         return;
+    }
     v->drive = 0xFF;
-    nvols++;
+    v->dead = 0;
+    if (i == nvols)
+        nvols++;
 }
 
 static void scan_partitions(u32 dev)
@@ -2021,7 +2044,7 @@ static void scan_partitions(u32 dev)
         u8 t = e[4];
         u32 st = e[8] | e[9] << 8 | (u32)e[10] << 16 | (u32)e[11] << 24;
         u32 n = e[12] | e[13] << 8 | (u32)e[14] << 16 | (u32)e[15] << 24;
-        if (!t || !n || (u64)st + n > ata[dev].sectors)
+        if (!t || !n || (u64)st + n > disk_sectors(dev))
             continue;
         found++;
         if (is_fat_type(t))
@@ -2032,7 +2055,7 @@ static void scan_partitions(u32 dev)
                 const u8 *l = s + 446, *nx = s + 462;
                 u32 ls = l[8] | l[9] << 8 | (u32)l[10] << 16 | (u32)l[11] << 24;
                 u32 ln = l[12] | l[13] << 8 | (u32)l[14] << 16 | (u32)l[15] << 24;
-                if (is_fat_type(l[4]) && ln && (u64)ebr + ls + ln <= ata[dev].sectors)
+                if (is_fat_type(l[4]) && ln && (u64)ebr + ls + ln <= disk_sectors(dev))
                     add_volume(dev, ebr + ls, ln);
                 u32 ns = nx[8] | nx[9] << 8 | (u32)nx[10] << 16 | (u32)nx[11] << 24;
                 if (!(nx[4] == 0x05 || nx[4] == 0x0F || nx[4] == 0x85) || !ns)
@@ -2042,7 +2065,7 @@ static void scan_partitions(u32 dev)
         }
     }
     if (!found)
-        add_volume(dev, 0, (u32)(ata[dev].sectors > 0xFFFFFFFFu ? 0xFFFFFFFFu : ata[dev].sectors));  /* no partition table */
+        add_volume(dev, 0, (u32)(disk_sectors(dev) > 0xFFFFFFFFu ? 0xFFFFFFFFu : disk_sectors(dev)));  /* no partition table */
 }
 
 static void upcase_init(void)
@@ -2052,6 +2075,105 @@ static void upcase_init(void)
     if (boot.upcase_seg)
         for (u32 i = 0; i < 128; i++)
             kfs_upcase[i] = peek8(V(LIN(boot.upcase_seg, boot.upcase_off) + i));
+}
+
+/* ------------------------------------------------------------- USB disks */
+
+static u32 usb_boot_disks;          /* found by usb_init, before the drives are known */
+
+u64 disk_sectors(u32 dev)
+{
+    if (dev < ATA_MAX)
+        return dev < ata_count ? ata[dev].sectors : 0;
+    return usbmsd_sectors(dev - DISK_USB0);
+}
+
+int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
+{
+    if (dev < ATA_MAX)
+        return ata_rw(dev, lba, n, buf, write);
+    return usbmsd_rw(dev - DISK_USB0, lba, n, buf, write);
+}
+
+/* A volume of a USB disk gets the first drive letter DOS has room for
+ * (LASTDRIVE) and does not use, from C: on: a redirected drive, as the
+ * kernel's other drives are, in every VM's current directory structure. */
+static void usb_letter(struct vol *v)
+{
+    if (!cds_lin)
+        return;
+    u32 d = 2;
+    for (; d < ncds && d < 26; d++)
+        if (!(peek16(V(cds_lin + d * 0x58 + 0x43)) & 0xC000) && !drv_vol[d])
+            break;
+    if (d >= ncds || d >= 26) {
+        kprintf("kfs: FAT%u on USB disk %u: no free drive letter (LASTDRIVE)\n", v->type, v->dev);
+        return;
+    }
+    u8 c[0x58];
+    memset(c, 0, sizeof c);
+    c[0] = (u8)('A' + d);
+    c[1] = ':';
+    c[2] = '\\';
+    c[0x43] = 0x00;
+    c[0x44] = 0xC0;                 /* valid (physical) and redirected: DOS asks the kernel */
+    c[0x49] = c[0x4A] = 0xFF;       /* no start cluster */
+    c[0x4F] = 2;                    /* the backslash after "X:" */
+    vm_inst_put(cds_lin + d * 0x58, c, sizeof c);
+    v->drive = (u8)d;
+    drv_vol[d] = (u8)(v - vols + 1);
+    kprintf("kfs: %c: is FAT%u on USB disk %u, %u clusters of %u bytes\n", 'A' + d, v->type, v->dev, v->nclus,
+            v->spc * 512);
+}
+
+void kfs_disk_added(u32 dev)
+{
+    if (!kfs_on) {
+        usb_boot_disks |= 1u << (dev - DISK_USB0);
+        return;
+    }
+    usb_bios[dev - DISK_USB0] = 0;  /* a new disk in the slot: no BIOS unit */
+    u32 before[FAT_MAX_VOL] = { 0 };
+    for (u32 i = 0; i < nvols; i++)
+        before[i] = vols[i].dead ? 0 : 1;
+    scan_partitions(dev);
+    for (u32 i = 0; i < nvols; i++)
+        if (!before[i] && !vols[i].dead && vols[i].dev == dev && vols[i].drive == 0xFF)
+            usb_letter(&vols[i]);
+}
+
+void kfs_disk_gone(u32 dev)
+{
+    usb_boot_disks &= ~(1u << (dev - DISK_USB0));
+    for (u32 i = 0; i < nvols; i++) {
+        struct vol *v = &vols[i];
+        if (v->dev != dev || v->dead)
+            continue;
+        if (v->drive != 0xFF && v->drive < 26) {
+            u8 z[0x58];
+            memset(z, 0, sizeof z);
+            if (cds_lin && v->drive < ncds)
+                vm_inst_put(cds_lin + v->drive * 0x58, z, sizeof z);
+            drv_vol[v->drive] = 0;
+            kprintf("kfs: %c: is gone\n", 'A' + v->drive);
+        }
+        v->drive = 0xFF;
+        v->dead = 1;
+        v->locked = 0;
+        if (v->remount) {
+            v->remount = 0;
+            remounts--;
+        }
+    }
+    bc_drop(dev);
+}
+
+int kfs_disk_busy(u32 dev)
+{
+    for (u32 i = 0; i < nvols; i++)
+        if (vols[i].dev == dev && vols[i].dead && vol_open_files(i))
+            return 1;
+    return 0;
 }
 
 void kfs_init(void)
@@ -2064,24 +2186,33 @@ void kfs_init(void)
     upcase_init();
     clock_init();
     ata_init();
-    if (!ata_count)
+    if (!ata_count && !usb_nhc)
         return;
     bc_init();
-    /* which ATA drive is which BIOS unit: by sector 0 */
-    u32 sums[ATA_MAX], oks[ATA_MAX], unmatched_bios = 0;
-    for (u32 i = 0; i < ata_count; i++)
-        sums[i] = sector0_sum(i, &oks[i]);
+    /* which ATA drive is which BIOS unit: by sector 0; the same for the
+     * USB disks (a BIOS that boots from USB gives a flash drive a unit,
+     * and DOS a drive letter, which stop working when usb.c takes the
+     * controller: the kernel serves them from here on) */
+    u32 sums[DISK_MAX], oks[DISK_MAX], unmatched_bios = 0;
+    for (u32 i = 0; i < DISK_MAX; i++) {
+        oks[i] = 0;
+        if (i < ata_count || (i >= DISK_USB0 && (usb_boot_disks >> (i - DISK_USB0) & 1)))
+            sums[i] = sector0_sum(i, &oks[i]);
+    }
     for (u32 j = 0; j < boot.nbios && j < 4; j++) {
         const struct biosdisk *g = &boot.bdisk[j];
         int hit = -1, n = 0;
-        for (u32 i = 0; i < ata_count; i++)
-            if (g->read && oks[i] && sums[i] == g->sum && !ata[i].bios) {
+        for (u32 i = 0; i < DISK_MAX; i++)
+            if (g->read && oks[i] && sums[i] == g->sum && !disk_bios(i)) {
                 hit = (int)i;
                 n++;
             }
-        if (n == 1)
+        if (n == 1 && hit < ATA_MAX)
             ata[hit].bios = g->unit;
-        else
+        else if (n == 1) {
+            usb_bios[hit - DISK_USB0] = g->unit;
+            kprintf("kfs: USB disk %u is BIOS disk %x\n", hit, g->unit);
+        } else
             unmatched_bios++;
     }
     for (u32 i = 0; i < ata_count; i++) {
@@ -2100,6 +2231,9 @@ void kfs_init(void)
     for (u32 i = 0; i < ata_count; i++)
         if (ata[i].sectors)
             scan_partitions(i);
+    for (u32 i = 0; i < USBD_MAX; i++)
+        if (usb_boot_disks & (1u << i))
+            scan_partitions(DISK_USB0 + i);
     /* the DOS drive of each volume: by its serial number */
     u32 lol = LIN(boot.lol_seg, boot.lol_off);
     u16 co = peek16(V(lol + 0x16)), cs = peek16(V(lol + 0x18));
@@ -2121,8 +2255,9 @@ void kfs_init(void)
             if (j != i && vols[j].serial == v->serial)
                 n = 2;              /* two volumes, one serial: DOS keeps both */
         if (n != 1) {
-            kprintf("kfs: FAT%u on ata%u at sector %u: no one DOS drive with its serial %x, DOS keeps it\n",
-                    v->type, v->dev, v->start, v->serial);
+            if (v->dev < DISK_USB0)
+                kprintf("kfs: FAT%u on ata%u at sector %u: no one DOS drive with its serial %x, DOS keeps it\n",
+                        v->type, v->dev, v->start, v->serial);
             continue;
         }
         u32 c = cds_lin + (u32)hit * 0x58;
@@ -2135,10 +2270,14 @@ void kfs_init(void)
         v->drive = (u8)hit;
         drv_vol[hit] = (u8)(i + 1);
         poke16(V(c + 0x43), (u16)(fl | 0x8000));    /* redirected: DOS asks us (INT 2Fh AH=11h) */
-        kprintf("kfs: %c: is FAT%u on ata%u at sector %u, %u clusters of %u bytes\n", 'A' + hit, v->type,
+        kprintf("kfs: %c: is FAT%u on %s%u at sector %u, %u clusters of %u bytes\n", 'A' + hit, v->type,
+                v->dev >= DISK_USB0 ? "USB disk " : "ata",
                 v->dev, v->start, v->nclus, v->spc * 512);
     }
     kfs_on = 1;
+    for (u32 i = 0; i < nvols; i++)
+        if (vols[i].dev >= DISK_USB0 && vols[i].drive == 0xFF)
+            usb_letter(&vols[i]);      /* not a DOS drive yet: a letter of its own */
     u16 s, o;
     v86_callback_alloc(int13_hook, &s, &o);
     old13_off = peek16(V(0x13 * 4));
