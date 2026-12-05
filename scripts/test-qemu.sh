@@ -234,7 +234,7 @@ want video && for p in "486 20" "pentium3 64"; do
         'ddraw: Cirrus Logic CL-GD5446 not used (emulation only)' 'ALL TESTS DONE'; do
         grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }
     done
-    [[ $(grep -c 'GUITEST: PASS' 'GUITEST: a DOS program with DPMI ran in a DOS window' "$log") -eq 2 ]] || ok=0
+    [[ $(grep -c 'GUITEST: PASS' "$log") -eq 2 ]] || ok=0
     # the blitter did the work: copies and fills in both DXTEST runs that use it
     [[ $(grep -cE 'ddraw: Cirrus Logic CL-GD5446 did [1-9][0-9]* copies and [1-9][0-9]* fills' "$log") -ge 2 ]] || ok=0
     if [[ $rc -eq 1 && $ok -eq 1 ]]; then
