@@ -226,9 +226,8 @@ static int probe(struct usb_dev *d, const u8 *ifd, const u8 *end, void **priv)
     if (usb_control(d, RT_IN | RT_CLASS | RT_IFACE, 0xFE, 0, m->iface, 1, &maxlun) != 1 || maxlun > 7)
         maxlun = 0;                 /* a stall here means one LUN */
     m->nluns = (u8)(maxlun + 1);
-    u32 n = 0;
     for (u8 l = 0; l < m->nluns; l++)
-        n += (u32)unit(m, l);
+        unit(m, l);
     *priv = m;
     return 1;
 }
