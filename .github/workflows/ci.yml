@@ -93,7 +93,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/reactos-src
-          key: reactos-${{ hashFiles('scripts/reactos.env', 'scripts/reactos.sh', 'tools/xdkgen.py') }}
+          key: reactos-${{ hashFiles('scripts/reactos.env', 'scripts/reactos.sh', 'tools/xdkgen.py', 'ntkern/reactos/patches/*.patch') }}
 
       - name: Build and boot-test in QEMU
         run: docker run --rm -v "$PWD:/src" -w /src -e "TEST_GROUPS=${{ matrix.tests }}" win98rw-tools make CPU=${{ matrix.cpu }} test

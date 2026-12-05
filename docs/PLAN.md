@@ -238,7 +238,9 @@ Left:
 
 - [x] `PORTCLS.SYS` and `KS.SYS`, a WDM AC'97 miniport, kernel streaming
   from Win32
-- [ ] A WINMM and DirectSound backend over kernel streaming
+- [x] A WINMM and DirectSound backend over kernel streaming (`w32/winmm/wdm.c`,
+  playback and recording; tested in CI with `AC97WDM.SYS`, and by hand with
+  the HD Audio driver of the driver pack)
 - [ ] The WDM sound drivers of the laptops
 - [ ] USB: not in this layer; win98rw will have its own stack
 

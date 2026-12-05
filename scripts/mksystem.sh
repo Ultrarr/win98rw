@@ -57,7 +57,13 @@ tests=(V86TEST.COM XMSTEST.COM PICTEST.COM DPMITEST.COM VMTEST.COM DOSWTEST.COM 
        D3DTEST.EXE D3D8TEST.EXE D3D9TEST.EXE RMTEST.EXE AVITEST.EXE QZTEST.EXE APPTEST.EXE FSTEST.EXE FSLOCK.COM
        COMTEST.EXE COMTDLL.DLL W16TEST.EXE W16TEST.DRV REGTEST.EXE W32PROBE.EXE ACCTEST.EXE KDRVTEST.EXE OVLTEST.EXE DRUNTEST.EXE DIOCTEST.EXE DIOCTEST.VXD)
 media=(CVID.AVI MSVC.AVI RLE.AVI MPEG1.MPG MPEG1.REF)
-for f in "${sys[@]/#/$b/}" "${dx[@]/#/$b/}" "${tests[@]/#/$b/}" "${media[@]/#/$root/tests/video/}" \
+# The WDM layer (docs/WDM.md), loaded only when a WDM driver is installed
+# (DRVINST /F from the driver pack, or the laptop's own driver): in
+# C:\WINDOWS\SYSTEM, and kernel streaming and PortCls for sound drivers in
+# C:\WINDOWS\SYSTEM32\DRIVERS
+wdm=(NTKERN.VXD NTOSKRNL.EXE HAL.DLL KSUSER.DLL)
+wdmdrv=(KS.SYS PORTCLS.SYS DRMK.SYS)
+for f in "${sys[@]/#/$b/}" "${dx[@]/#/$b/}" "${wdm[@]/#/$b/}" "${wdmdrv[@]/#/$b/}" "${tests[@]/#/$b/}" "${media[@]/#/$root/tests/video/}" \
          "$root/apps/fm/FM.INI" "$root/tests/registry/REGTEST.REG" "$b/MBR.BIN" "$b/SYSTEM.DAT" "$b/USER.DAT" \
          "$b/host/drvinst" "$fd/FAT16.BIN" "$fd/KERNEL.SYS" "$fd/COMMAND.COM"; do
     [[ -f "$f" ]] || { echo "Missing $f" >&2; exit 1; }
@@ -144,7 +150,9 @@ mcopy -i "$c" "${sys[@]/#/$b/}" "$root/apps/fm/FM.INI" "$win/SYSTEM.INI" "$win/S
 [[ -d "$win/INF" ]] && mcopy -s -i "$c" "$win/INF" ::/WINDOWS/
 [[ -d "$win/SYSTEM" ]] && mcopy -s -i "$c" "$win/SYSTEM" ::/WINDOWS/
 mmd -i "$c" ::/WINDOWS/SYSTEM 2>/dev/null || true
-mcopy -o -i "$c" "${dx[@]/#/$b/}" ::/WINDOWS/SYSTEM/
+mcopy -o -i "$c" "${dx[@]/#/$b/}" "${wdm[@]/#/$b/}" ::/WINDOWS/SYSTEM/
+mmd -i "$c" ::/WINDOWS/SYSTEM32 ::/WINDOWS/SYSTEM32/DRIVERS 2>/dev/null || true
+mcopy -o -i "$c" "${wdmdrv[@]/#/$b/}" ::/WINDOWS/SYSTEM32/DRIVERS/
 mcopy -i "$c" "${tests[@]/#/$b/}" "${media[@]/#/$root/tests/video/}" "$root/tests/registry/REGTEST.REG" ::/TESTS/
 # Opt-in: Microsoft's Visual C++ runtime installers (docs/VCREDIST.md)
 if [[ -n ${VCREDIST:-} && ${VCREDIST:-} != 0 ]]; then

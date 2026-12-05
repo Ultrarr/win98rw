@@ -770,7 +770,17 @@ static void hex_to(char *o, u32 v, int digits)
 
 /* Plug and Play's driver match, in its simplest form: a node with no
  * HKLM\Enum key of its own takes the values (Driver=, DeviceDesc= ...) of
- * a device DRVINST installed for its hardware id PCI\VEN_v&DEV_d. */
+ * a device DRVINST installed for its hardware id PCI\VEN_v&DEV_d, or for
+ * the same chip at another place (PCI\VEN_v&DEV_d&SUBSYS_...: DRVINST /F
+ * given the device by /H, or a card that moved to another slot). */
+static int ven_dev_of(const char *name, const char *vd)
+{
+    for (; *vd; vd++, name++)
+        if ((*name & ~0x20) != (*vd & ~0x20))
+            return 0;
+    return *name == 0 || *name == '&';
+}
+
 static void pnp_match(const char *node, u32 id)
 {
     struct rkey *e = reg_open(reg_predef(HKEY_LOCAL_MACHINE), "Enum", 0);
@@ -780,16 +790,22 @@ static void pnp_match(const char *node, u32 id)
     hex_to(hw + 8, id & 0xFFFF, 4);
     cpy(hw + 12, sizeof hw - 12, "&DEV_");
     hex_to(hw + 17, id >> 16, 4);
-    struct rkey *hk = reg_open(e, hw, 0), *sub;
-    for (u32 i = 0; hk && (sub = reg_subkey(hk, i)); i++) {
-        if (!reg_str(sub, "Driver"))
+    struct rkey *pci = reg_open(e, "PCI", 0), *hk = NULL, *sub = NULL;
+    for (u32 k = 0; pci && (hk = reg_subkey(pci, k)); k++) {
+        if (!hk->name || !ven_dev_of(hk->name, hw + 4))
             continue;
+        for (u32 i = 0; (sub = reg_subkey(hk, i)); i++)
+            if (reg_str(sub, "Driver"))
+                break;
+        if (sub)
+            break;
+    }
+    if (hk && sub) {
         struct rkey *nk = reg_open(e, node, 1);
         struct rval *v;
         for (u32 j = 0; nk && (v = reg_value_at(sub, j)); j++)
             reg_set(nk, v->name, v->type, v->data, v->len);
-        kprintf("configmg: %s: driver %s (installed for %s)\n", node, reg_str(sub, "Driver"), hw);
-        return;
+        kprintf("configmg: %s: driver %s (installed for PCI\\%s)\n", node, reg_str(sub, "Driver"), hk->name);
     }
 }
 

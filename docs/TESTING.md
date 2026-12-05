@@ -29,7 +29,7 @@ it stops in the loader with `This build of win98rw needs a CPU with ...`
 | `input.img` | a 2.88 MB floppy for the joystick in 86Box: `DITEST` live, then the control panel's game controllers page | yes |
 | `test.img`, `hd.img` | the floppy and the 16 MiB IDE disk of the automatic tests; not needed by hand | yes |
 | `bench.img`, `bench-hd.img` | the floppy and the IDE disk of the speed measurements ([BENCH.md](BENCH.md)) | yes |
-| `sound.img`, `rec.img`, `video.img`, `ati.img`, `wdm.img`, `wdmsnd.img` | floppies of the automatic runs on QEMU's other sound chips, its AC'97 input, its Cirrus Logic and its ATI Radeon card, its `edu` device for the WDM layer, and its AC'97 for WDM sound | no; `make images` builds them |
+| `sound.img`, `rec.img`, `video.img`, `ati.img`, `wdm.img`, `wdmsnd.img`, `wdmrec.img` | floppies of the automatic runs on QEMU's other sound chips, its AC'97 input, its Cirrus Logic and its ATI Radeon card, its `edu` device for the WDM layer, and its AC'97 for WDM sound and recording | no; `make images` builds them |
 
 ## The system disk
 
@@ -194,7 +194,7 @@ as `W98RW SB16.VXD`, then `SBTEST /V`.
 | Sound Blaster 2.0/Pro/16 | — | `BLASTER` or 220h | `-device sb16` |
 | PC speaker | Libretto 20CT (no sound chip) | always, when nothing above answers | `-machine pcspk-audiodev=...` (tones only, see below) |
 
-`SET W98RW_SOUND=sb` (or `wss`, `ac97`, `spk`, `none`) selects the driver
+`SET W98RW_SOUND=sb` (or `wdm`, `wss`, `ac97`, `spk`, `none`) selects the driver
 explicitly; `SET W98RW_AC97=48` forbids variable rate on the AC'97 codec
 (if it is broken there: then WINMM and DirectSound convert everything to
 48 kHz themselves). The kernel log shows what was found: `winmm: Crystal

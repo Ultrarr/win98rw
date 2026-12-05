@@ -18,8 +18,9 @@
 #                         Radeon (ati-vga rv100), with our chip driver
 #   build/wdm.img         (1.44 MB) the WDM layer: TESTWDM.SYS on QEMU's edu
 #                         device and WDMTEST talking to it
-#   build/wdmsnd.img      (1.44 MB) kernel streaming: AC97WDM.SYS and KSTEST
-#                         on QEMU's AC'97
+#   build/wdmsnd.img      (1.44 MB) kernel streaming: AC97WDM.SYS with KSTEST,
+#                         SNDTEST and DSTEST on QEMU's AC'97
+#   build/wdmrec.img      (1.44 MB) the same driver, RECTEST /R recording
 #   build/bench.img       starts DOS, then W98RW and the desktop shell from
 #   build/bench-hd.img    this IDE disk, with W32PROBE /B in the shell's
 #                         [Startup] (scripts/bench.sh, docs/BENCH.md)
@@ -201,10 +202,17 @@ cp "$root/tests/wdm/AC97WDM.INF" "$b/AC97WDM.SYS" "$b/KS.SYS" "$b/PORTCLS.SYS" "
 cp "$b/NTKERN.VXD" "$b/NTOSKRNL.EXE" "$b/HAL.DLL" "$win/SYSTEM/"
 [[ -f "$win/SYSTEM32/DRIVERS/PORTCLS.SYS" ]] || { echo 'AC97WDM.INF did not install PORTCLS.SYS' >&2; exit 1; }
 config=("$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT")
-only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/SYS1252.FON" "$b/OEM437.FON" "$b/SETUPAPI.DLL" "$b/KSUSER.DLL" "$b/KSTEST.EXE")
-mk "$b/wdmsnd.img" '@ECHO OFF' 'W98RW /T' 'W32RUN KSTEST /T' 'DONE'
+only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/SYS1252.FON" "$b/OEM437.FON" "$b/SETUPAPI.DLL" "$b/KSUSER.DLL" "$b/KSTEST.EXE"
+      "$b/WINMM.DLL" "$b/DSOUND.DLL" "$b/SNDTEST.EXE" "$b/DSTEST.EXE")
+mk "$b/wdmsnd.img" '@ECHO OFF' 'W98RW /T' 'W32RUN KSTEST /T' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'DONE'
 mcopy -o -s -i "$b/wdmsnd.img" "$win/SYSTEM32" ::/
 mcopy -o -i "$b/wdmsnd.img" "$b/DONE.COM" ::/
+# wdmrec.img: the same driver records QEMU's AC'97 input for RECTEST /R
+# through WINMM's WDM backend (scripts/test-qemu.sh feeds it a tone)
+only=("${only[@]}" "$b/RECTEST.EXE")
+mk "$b/wdmrec.img" '@ECHO OFF' 'W98RW /T' 'W32RUN RECTEST /T /R' 'DONE'
+mcopy -o -s -i "$b/wdmrec.img" "$win/SYSTEM32" ::/
+mcopy -o -i "$b/wdmrec.img" "$b/DONE.COM" ::/
 win=$win0 config=("${config0[@]}")
 only=()
 

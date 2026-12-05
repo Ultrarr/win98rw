@@ -2,11 +2,11 @@
  * test of PortCls and kernel streaming in the WDM layer (docs/WDM.md). An
  * adapter driver as the Windows DDK describes one: PcInitializeAdapterDriver
  * and PcAddAdapterDevice, then a WaveCyclic port with this miniport in it,
- * registered as the subdevice "Wave". The miniport plays 16-bit stereo at
- * 48 kHz from a cyclic buffer: the controller's PCM out engine walks 32
- * buffer descriptors, one per notification period, and interrupts at the
- * end of each, where the miniport asks the port's service group to copy
- * the next data in.
+ * registered as the subdevice "Wave". The miniport plays and records
+ * 16-bit stereo at 48 kHz through cyclic buffers: the controller's PCM out
+ * and PCM in engines each walk 32 buffer descriptors, one per notification
+ * period, and interrupt at the end of each, where the miniport asks the
+ * port's service group to copy the next data in (or out).
  *
  * Written from the Windows DDK documentation of the PortCls interfaces,
  * Intel's ICH data sheets and the AC'97 2.3 specification (the same as
@@ -21,13 +21,16 @@
 extern "C" ULONG __cdecl DbgPrint(PCSTR, ...);
 #define LOG(...) DbgPrint("AC97WDM: " __VA_ARGS__)
 
-/* bus master registers (NABM): the PCM out box, and global control */
-#define PO_BDBAR 0x10
-#define PO_CIV 0x14
-#define PO_LVI 0x15
-#define PO_SR 0x16
-#define PO_PICB 0x18
-#define PO_CR 0x1B
+/* bus master registers (NABM): a box (PCM in at 0, PCM out at 10h)
+ * and its registers, and global control */
+#define PI_BOX 0x00
+#define PO_BOX 0x10
+#define X_BDBAR 0x0
+#define X_CIV 0x4
+#define X_LVI 0x5
+#define X_SR 0x6
+#define X_PICB 0x8
+#define X_CR 0xB
 #define GLOB_CNT 0x2C
 #define GLOB_STA 0x30
 #define SR_LVBCI 4
@@ -66,9 +69,11 @@ static KSDATARANGE bridge = {
 };
 static PKSDATARANGE bridges[] = { &bridge };
 
-/* pin 0: the stream a program writes; pin 1: the analog output */
-static PCPIN_DESCRIPTOR pins[2];
-static PCCONNECTION_DESCRIPTOR connections[] = { { PCFILTER_NODE, 0, PCFILTER_NODE, 1 } };
+/* pin 0: the stream a program writes, pin 1: the analog output it goes
+ * to; pin 2: the microphone, pin 3: the stream a program reads */
+static PCPIN_DESCRIPTOR pins[4];
+static PCCONNECTION_DESCRIPTOR connections[] = { { PCFILTER_NODE, 0, PCFILTER_NODE, 1 },
+                                                 { PCFILTER_NODE, 2, PCFILTER_NODE, 3 } };
 static GUID categories[2];
 static PCFILTER_DESCRIPTOR filter;
 
@@ -88,13 +93,27 @@ static void describe(void)
     k->DataFlow = KSPIN_DATAFLOW_OUT;
     k->Communication = KSPIN_COMMUNICATION_NONE;
     k->Category = &KSNODETYPE_SPEAKER;
+    k = &pins[2].KsPinDescriptor;
+    k->DataRangesCount = 1;
+    k->DataRanges = bridges;
+    k->DataFlow = KSPIN_DATAFLOW_IN;
+    k->Communication = KSPIN_COMMUNICATION_NONE;
+    k->Category = &KSNODETYPE_MICROPHONE;
+    pins[3].MaxGlobalInstanceCount = 1;
+    pins[3].MaxFilterInstanceCount = 1;
+    k = &pins[3].KsPinDescriptor;
+    k->DataRangesCount = 1;
+    k->DataRanges = ranges;
+    k->DataFlow = KSPIN_DATAFLOW_OUT;
+    k->Communication = KSPIN_COMMUNICATION_SINK;
+    k->Category = &KSCATEGORY_AUDIO;
     categories[0] = KSCATEGORY_AUDIO;
     categories[1] = KSCATEGORY_RENDER;
     filter.Version = 0;
     filter.PinSize = sizeof(PCPIN_DESCRIPTOR);
-    filter.PinCount = 2;
+    filter.PinCount = 4;
     filter.Pins = pins;
-    filter.ConnectionCount = 1;
+    filter.ConnectionCount = 2;
     filter.Connections = connections;
     filter.CategoryCount = 2;
     filter.Categories = categories;
@@ -110,7 +129,7 @@ public:
     PPORTWAVECYCLIC port = NULL;
     PINTERRUPTSYNC isync = NULL;
     PSERVICEGROUP group = NULL;
-    Stream *stream = NULL;
+    Stream *streams[2] = { NULL, NULL };    /* playing, recording */
     ULONG nam = 0, nabm = 0;
 
     STDMETHODIMP QueryInterface(REFIID iid, PVOID *out);
@@ -138,6 +157,8 @@ class Stream final : public IMiniportWaveCyclicStream {
 public:
     LONG refs = 1;
     Miniport *mp;
+    BOOLEAN capture = FALSE;
+    ULONG box = PO_BOX;
     PDMACHANNEL dma = NULL;
     ULONG *bdl = NULL;                  /* NDESC descriptors after the ring */
     ULONG chunk = 0, ring = 0;
@@ -159,7 +180,7 @@ public:
         LONG n = InterlockedDecrement(&refs);
         if (!n) {
             SetState(KSSTATE_STOP);
-            mp->stream = NULL;
+            mp->streams[capture] = NULL;
             if (dma) {
                 dma->FreeBuffer();
                 dma->Release();
@@ -174,10 +195,13 @@ public:
         return w->nChannels == 2 && w->wBitsPerSample == 16 && w->nSamplesPerSec == RATE ? STATUS_SUCCESS
                                                                                           : STATUS_INVALID_PARAMETER;
     }
-    /* one descriptor per period; the ring is the 32 of them */
+    /* one descriptor per period; the ring is the 32 of them. The frame
+     * the port is told is 8 periods: ReactOS's PortCls copies at most one
+     * frame per service, and an emulator may finish several descriptors
+     * between two interrupts (QEMU's audio timer runs every 10-40 ms) */
     STDMETHODIMP_(ULONG) SetNotificationFreq(ULONG ms, PULONG frame)
     {
-        *frame = chunk;
+        *frame = chunk * 8;
         return ms;
     }
     STDMETHODIMP_(NTSTATUS) SetState(KSSTATE s);
@@ -185,9 +209,9 @@ public:
     {
         ULONG civ, picb;
         for (int i = 0; i < 3; i++) {
-            civ = mp->rb(PO_CIV) & 31;
-            picb = mp->rw(PO_PICB);
-            if ((mp->rb(PO_CIV) & 31) == civ)
+            civ = mp->rb(box + X_CIV) & 31;
+            picb = mp->rw(box + X_PICB);
+            if ((mp->rb(box + X_CIV) & 31) == civ)
                 break;
         }
         ULONG left = picb * 2 > chunk ? chunk : picb * 2;
@@ -231,16 +255,23 @@ STDMETHODIMP_(ULONG) Miniport::Release()
     return n;
 }
 
-/* the end of a descriptor: the next one stays valid, and the port is told */
+/* the end of a descriptor in either box: the next one stays valid, and
+ * the port is told */
 static NTSTATUS NTAPI isr(PINTERRUPTSYNC sync, PVOID ctx)
 {
     Miniport *mp = (Miniport *)ctx;
-    USHORT sr = mp->rw(PO_SR);
-    if (!(sr & (SR_LVBCI | SR_BCIS | SR_FIFOE)))
+    BOOLEAN ours = FALSE;
+    for (ULONG box = 0; box <= PO_BOX; box += PO_BOX) {
+        USHORT sr = mp->rw(box + X_SR);
+        if (!(sr & (SR_LVBCI | SR_BCIS | SR_FIFOE)))
+            continue;
+        mp->ww(box + X_SR, sr & (SR_LVBCI | SR_BCIS | SR_FIFOE));
+        mp->wb(box + X_LVI, UCHAR((mp->rb(box + X_CIV) - 1) & 31));
+        ours = TRUE;
+    }
+    if (!ours)
         return STATUS_UNSUCCESSFUL;     /* not ours */
-    mp->ww(PO_SR, sr & (SR_LVBCI | SR_BCIS | SR_FIFOE));
-    mp->wb(PO_LVI, UCHAR((mp->rb(PO_CIV) - 1) & 31));
-    if (mp->stream && mp->group)
+    if ((mp->streams[0] || mp->streams[1]) && mp->group)
         mp->port->Notify(mp->group);
     return STATUS_SUCCESS;
 }
@@ -264,6 +295,9 @@ STDMETHODIMP_(NTSTATUS) Miniport::Init(PUNKNOWN adapter, PRESOURCELIST res, PPOR
     codec(0x26, 0);                     /* power up */
     codec(0x02, 0);                     /* master 0 dB */
     codec(0x18, 0x0808);                /* PCM out 0 dB */
+    codec(0x1A, 0);                     /* record select: the microphone */
+    codec(0x1C, 0x0808);                /* record gain +12 dB (QEMU: 0 is silence) */
+    codec(0x0E, 0x0008);                /* microphone on, 0 dB */
     LOG("NAM %x, NABM %x, codec %04x%04x\n", nam, nabm, READ_PORT_USHORT(PUSHORT(nam + 0x7C)),
         READ_PORT_USHORT(PUSHORT(nam + 0x7E)));
     NTSTATUS s = PcNewServiceGroup(&group, NULL);
@@ -280,12 +314,14 @@ STDMETHODIMP_(NTSTATUS) Miniport::NewStream(PMINIPORTWAVECYCLICSTREAM *out, PUNK
                                             BOOLEAN capture, PKSDATAFORMAT format, PDMACHANNEL *dma_,
                                             PSERVICEGROUP *group_)
 {
-    if (capture || pin != 0 || stream)
+    if ((capture ? pin != 3 : pin != 0) || streams[capture != 0])
         return STATUS_INVALID_DEVICE_REQUEST;
     Stream *st = new Stream;
     if (!st)
         return STATUS_INSUFFICIENT_RESOURCES;
     st->mp = this;
+    st->capture = capture != 0;
+    st->box = capture ? PI_BOX : PO_BOX;
     NTSTATUS s = st->SetFormat(format);
     st->chunk = RATE * 4 / 100;         /* 10 ms */
     st->ring = st->chunk * NDESC;
@@ -308,13 +344,13 @@ STDMETHODIMP_(NTSTATUS) Miniport::NewStream(PMINIPORTWAVECYCLICSTREAM *out, PUNK
         st->bdl[i * 2 + 1] = 0x80000000u | (st->chunk / 2);  /* interrupt on completion; samples */
     }
     RtlZeroMemory(st->dma->SystemAddress(), st->ring);
-    stream = st;
+    streams[st->capture] = st;
     *out = st;
     *dma_ = st->dma;
     st->dma->AddRef();
     *group_ = group;
     group->AddRef();
-    LOG("stream: %u bytes in %u descriptors\n", st->ring, NDESC);
+    LOG("%s stream: %u bytes in %u descriptors\n", capture ? "recording" : "playing", st->ring, NDESC);
     return STATUS_SUCCESS;
 }
 
@@ -323,20 +359,20 @@ STDMETHODIMP_(NTSTATUS) Stream::SetState(KSSTATE s)
     if (s == state)
         return STATUS_SUCCESS;
     if (state == KSSTATE_STOP) {        /* leaving STOP: the box gets the ring from its start */
-        mp->wb(PO_CR, 0);
-        mp->wb(PO_CR, CR_RESET);
-        for (int i = 0; i < 1000 && (mp->rb(PO_CR) & CR_RESET); i++)
+        mp->wb(box + X_CR, 0);
+        mp->wb(box + X_CR, CR_RESET);
+        for (int i = 0; i < 1000 && (mp->rb(box + X_CR) & CR_RESET); i++)
             KeStallExecutionProcessor(1);
-        mp->wl(PO_BDBAR, dma->PhysicalAddress().LowPart + ring);
-        mp->wb(PO_LVI, UCHAR((mp->rb(PO_CIV) - 1) & 31));
-        mp->ww(PO_SR, SR_LVBCI | SR_BCIS | SR_FIFOE);
+        mp->wl(box + X_BDBAR, dma->PhysicalAddress().LowPart + ring);
+        mp->wb(box + X_LVI, UCHAR((mp->rb(box + X_CIV) - 1) & 31));
+        mp->ww(box + X_SR, SR_LVBCI | SR_BCIS | SR_FIFOE);
     }
     if (s == KSSTATE_RUN)
-        mp->wb(PO_CR, CR_RUN | CR_IOCE);
+        mp->wb(box + X_CR, CR_RUN | CR_IOCE);
     else if (state == KSSTATE_RUN)
-        mp->wb(PO_CR, 0);
+        mp->wb(box + X_CR, 0);
     if (s == KSSTATE_STOP)
-        mp->wb(PO_CR, CR_RESET);
+        mp->wb(box + X_CR, CR_RESET);
     state = s;
     return STATUS_SUCCESS;
 }

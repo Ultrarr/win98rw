@@ -551,7 +551,26 @@ EXPORT BOOL WINAPI GetOverlappedResult(HANDLE h, LPOVERLAPPED o, LPDWORD got, BO
 }
 
 /* closing the device cancels its requests (KS does, on CLEANUP) */
-EXPORT BOOL WINAPI CancelIo(HANDLE h) { (void)h; return TRUE; }
+/* forgets the requests of a WDM handle still pending: their OVERLAPPEDs
+ * say aborted; the kernel drops the requests themselves when the handle
+ * closes */
+static void wdm_forget(u32 kh)
+{
+    for (int k = 0; k < MAX_PENDING; k++)
+        if (pending[k].o && pending[k].h == kh) {
+            pending[k].o->Internal = ERROR_OPERATION_ABORTED;
+            pending[k].o->InternalHigh = 0;
+            pending[k].o = NULL;
+        }
+}
+
+EXPORT BOOL WINAPI CancelIo(HANDLE h)
+{
+    u32 i = (u32)h / 4;
+    if (!((u32)h & 3) && i < MAX_HANDLES && handles[i].type == H_FILE && handles[i].code == WDM)
+        wdm_forget(wdm_handle(&handles[i]));
+    return TRUE;
+}
 
 /* ------------------------------------------------- VxDs (440h-443h) */
 
@@ -803,6 +822,7 @@ EXPORT BOOL WINAPI CloseHandle(HANDLE h)
     }
     if (o->code == WDM) {
         u32 b = wdm_handle(o);
+        wdm_forget(b);
         k32_vcall(0x431, &b, NULL, NULL, NULL, NULL);
     } else if (o->code == VXD) {
         u32 b = o->dos;
@@ -3215,6 +3235,11 @@ void k32_break_restore(void)
 
 void k32_exit_to_dos(u32 code)
 {
+    /* WDM devices are the kernel's and outlive W32RUN: what is open is
+     * closed, the newest first (a KS pin before its filter) */
+    for (u32 i = MAX_HANDLES; i-- > 4;)
+        if (handles[i].type == H_FILE && handles[i].code == WDM)
+            CloseHandle((HANDLE)(i * 4));
     k32_break_restore();
     k32_unwind(code);
 }

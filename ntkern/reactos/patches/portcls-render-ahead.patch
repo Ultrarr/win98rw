@@ -1,0 +1,120 @@
+diff --git a/drivers/wdm/audio/backpln/portcls/pin_wavecyclic.cpp b/drivers/wdm/audio/backpln/portcls/pin_wavecyclic.cpp
+index 15495d2..2b1bbd2 100644
+--- a/drivers/wdm/audio/backpln/portcls/pin_wavecyclic.cpp
++++ b/drivers/wdm/audio/backpln/portcls/pin_wavecyclic.cpp
+@@ -53,7 +53,10 @@ public:
+         m_EventListLock(0),
+         m_EventList({nullptr}),
+         m_ResetState(KSRESET_BEGIN),
+-        m_Delay(0)
++        m_Delay(0),
++        m_HwLast(0),
++        m_HwTotal(0),
++        m_Copied(0)
+     {
+     }
+     virtual ~CPortPinWaveCyclic(){}
+@@ -62,6 +65,7 @@ protected:
+ 
+     VOID UpdateCommonBuffer(ULONG Position, ULONG MaxTransferCount);
+     VOID UpdateCommonBufferOverlap(ULONG Position, ULONG MaxTransferCount);
++    VOID RenderAhead(ULONG Position);
+     VOID GeneratePositionEvents(IN ULONGLONG OldOffset, IN ULONGLONG NewOffset);
+ 
+     friend NTSTATUS NTAPI PinWaveCyclicState(IN PIRP Irp, IN PKSIDENTIFIER Request, IN OUT PVOID Data);
+@@ -104,6 +108,11 @@ protected:
+     KSRESET m_ResetState;
+ 
+     ULONG m_Delay;
++
++    // win98rw: rendering ahead of the hardware (RenderAhead)
++    ULONG m_HwLast;
++    ULONGLONG m_HwTotal;
++    ULONGLONG m_Copied;
+ };
+ 
+ typedef struct
+@@ -493,6 +502,10 @@ PinWaveCyclicState(
+                 Pin->m_IrpQueue->CancelBuffers();
+                 Pin->m_Position.PlayOffset = 0;
+                 Pin->m_Position.WriteOffset = 0;
++                Pin->m_CommonBufferOffset = 0;
++                Pin->m_HwLast = 0;
++                Pin->m_HwTotal = 0;
++                Pin->m_Copied = 0;
+             }
+             // store result
+             Irp->IoStatus.Information = sizeof(KSSTATE);
+@@ -748,6 +761,59 @@ CPortPinWaveCyclic::UpdateCommonBuffer(
+     }
+ }
+ 
++// win98rw: a render stream's data goes into the cyclic buffer ahead of
++// the hardware, as much as the queued IRPs hold (up to the buffer less a
++// frame), so the latency is what the client queues and not the whole
++// buffer; the part the hardware just played becomes silence, so a client
++// that falls behind is not heard looping old data. PlayOffset is what the
++// hardware played.
++VOID
++CPortPinWaveCyclic::RenderAhead(
++    ULONG Position)
++{
++    ULONG Size = m_CommonBufferSize, Moved, Room, Off, BytesToCopy, BufferSize;
++    PUCHAR Buffer;
++
++    if (Position >= Size)
++        return;
++    Moved = (Position + Size - m_HwLast) % Size;
++    if (Moved)
++    {
++        if (m_HwLast + Moved <= Size)
++        {
++            m_Stream->Silence((PUCHAR)m_CommonBuffer + m_HwLast, Moved);
++        }
++        else
++        {
++            m_Stream->Silence((PUCHAR)m_CommonBuffer + m_HwLast, Size - m_HwLast);
++            m_Stream->Silence(m_CommonBuffer, Moved - (Size - m_HwLast));
++        }
++    }
++    m_HwLast = Position;
++    m_HwTotal += Moved;
++    if (m_Copied < m_HwTotal)
++    {
++        // the hardware passed the data: go on right ahead of it
++        m_Copied = m_HwTotal;
++        m_CommonBufferOffset = Position;
++    }
++    Room = Size - m_FrameSize > (ULONG)(m_Copied - m_HwTotal) ? Size - m_FrameSize - (ULONG)(m_Copied - m_HwTotal) : 0;
++    while (Room)
++    {
++        if (!NT_SUCCESS(m_IrpQueue->GetMapping(&Buffer, &BufferSize)))
++            break;
++        Off = m_CommonBufferOffset;
++        BytesToCopy = min(Room, BufferSize);
++        BytesToCopy = min(BytesToCopy, Size - Off);
++        m_DmaChannel->CopyTo((PUCHAR)m_CommonBuffer + Off, Buffer, BytesToCopy);
++        m_IrpQueue->UpdateMapping(BytesToCopy);
++        m_CommonBufferOffset = (Off + BytesToCopy) % Size;
++        m_Copied += BytesToCopy;
++        Room -= BytesToCopy;
++    }
++    m_Position.PlayOffset = m_HwTotal;
++}
++
+ VOID
+ CPortPinWaveCyclic::UpdateCommonBufferOverlap(
+     ULONG Position,
+@@ -837,7 +903,11 @@ CPortPinWaveCyclic::RequestService()
+ 
+         OldOffset = m_Position.PlayOffset;
+ 
+-        if (Position < m_CommonBufferOffset)
++        if (!m_Capture && m_ConnectDetails->Interface.Id == KSINTERFACE_STANDARD_STREAMING)
++        {
++            RenderAhead(Position);
++        }
++        else if (Position < m_CommonBufferOffset)
+         {
+             UpdateCommonBufferOverlap(Position, m_FrameSize);
+         }

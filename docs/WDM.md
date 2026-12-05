@@ -40,7 +40,7 @@ Measured sizes: `NTKERN.VXD` is 4 KB, `NTOSKRNL.EXE` 82 KB on disk
 
 | Part | Where | Origin |
 |---|---|---|
-| The kernel's side: device list, IRQs, timer tick, vendor API 430h–434h | `kernel/ntk.c`, `kernel/ntkapi.h`, `kernel/configmg.c` | ours |
+| The kernel's side: device list, IRQs, timer tick, vendor API 430h–438h | `kernel/ntk.c`, `kernel/ntkapi.h`, `kernel/configmg.c` | ours |
 | `NTKERN.VXD`: the PE loader | `ntkern/vxd/` | ours, after Microsoft's published PE specification |
 | `NTOSKRNL.EXE`: scheduler, DPCs, timers, events, threads, KPCR | `ntkern/ntoskrnl/ke.c` | ours |
 | I/O manager: drivers, devices, symbolic links, interfaces, PnP and power IRPs, the PCI bus driver's PDO, DMA adapters, Win32 requests | `ntkern/ntoskrnl/io.c` | ours |
@@ -50,6 +50,8 @@ Measured sizes: `NTKERN.VXD` is 4 KB, `NTOSKRNL.EXE` 82 KB on disk
 | `IoCreateFile` with relative opens (KS pins), security and loader-resource stubs | `io.c`, `se.c` | ours |
 | `KS.SYS`, `PORTCLS.SYS`, `DRMK.SYS`: kernel streaming and the audio port class | built from `drivers/ksfilter/ks`, `drivers/wdm/audio/backpln/portcls` and `drivers/wdm/audio/drm/drmk` of ReactOS at the commit in `scripts/reactos.env` (`scripts/reactos.sh` fetches them) | ReactOS, GPL-2.0 ([THIRD_PARTY.md](../THIRD_PARTY.md)) |
 | `KSUSER.DLL` (`KsCreatePin` and the other creates), the device interfaces of `SETUPAPI.DLL` | `w32/ksuser/`, `w32/setupapi/` | ours |
+| PortCls rendering ahead of the hardware | `ntkern/reactos/patches/portcls-render-ahead.patch`, applied by `scripts/reactos.sh` | ours, GPL-2.0 like the file it changes |
+| WINMM's `wdm` backend: waveOut, waveIn, the mixer's volumes, and so DirectSound, through a filter's pins | `w32/winmm/wdm.c` | ours |
 
 The headers are mingw-w64's DDK headers (`<ddk/wdm.h>` and others), and
 the drivers link against mingw-w64's `libntoskrnl.a` and `libhal.a`.
@@ -65,7 +67,16 @@ headers are templates: `tools/xdkgen.py` expands them into
 `build/reactos-src/gen/`. `ntkern/reactos/include/` replaces two pieces
 that ReactOS generates or takes from a library: the `_SEH2_` macros
 (`pseh/pseh2.h`: the guarded block runs and the handler never does, since
-our `ProbeForRead` and `ProbeForWrite` do not raise) and `bugcodes.h`. `tools/spec2def.py` turns their
+our `ProbeForRead` and `ProbeForWrite` do not raise) and `bugcodes.h`.
+One change is made to ReactOS's PortCls (`ntkern/reactos/patches`): a
+WaveCyclic render pin copies its data into the cyclic buffer just behind
+where the hardware is, so what it is given is heard a whole buffer later
+(0.3 s with our AC'97 driver, more with drivers that take a bigger
+buffer), and it copies at most one notification frame per interrupt. The
+patch writes the data right ahead of the hardware, as much as the
+queued writes hold, turns what the hardware just played into silence,
+and makes `KSPROPERTY_AUDIO_POSITION`'s `PlayOffset` the bytes the
+hardware played. `tools/spec2def.py` turns their
 `.spec` files into export tables and import libraries. The toolchain's
 GCC is built with C++ for them (`scripts/toolchain.sh`), without
 `libstdc++`.
@@ -182,15 +193,74 @@ WINMM:
   queued with overlapped `IOCTL_KS_WRITE_STREAM`, and checks how long
   they took.
 
+Then `SNDTEST` and `DSTEST` run on the same driver through WINMM's
+`wdm` backend (below).
+
 `scripts/test-qemu.sh` runs it in the `sound` group on the 486 with
 20 MiB and the Pentium III with 64 MiB, and `scripts/wavcheck.py` looks
-for both tones in QEMU's recording of the codec.
+for all the tones in QEMU's recording of the codec. `wdmrec.img` runs
+`RECTEST /R` through the driver's capture pin (waveIn, DirectSound
+capture, both directions at once) with a tone on QEMU's ALSA input, as
+`rec.img` does for WINMM's own AC'97 driver.
+
+AC97WDM tells PortCls a notification frame of 8 periods: ReactOS's
+PortCls copies at most one frame per interrupt, and QEMU finishes several
+buffer descriptors between two interrupts when its audio timer runs
+slowly (the recording run's is 40 ms).
+
+## WINMM on a WDM sound driver
+
+`w32/winmm/wdm.c` is a sound card for the rest of WINMM, like the chips'
+own drivers (`ac97.c`, `sb.c`, ...), and it comes first: when the kernel
+has a `KSCATEGORY_RENDER` device interface whose filter has a streaming
+sink pin for PCM, the chip is the WDM driver's and WINMM plays through
+it. `W98RW_SOUND=wdm` asks for it by name, another name skips it.
+
+- **The pin.** The filter's pins are read with `KSPROPERTY_PIN_CTYPES`,
+  `_DATAFLOW`, `_COMMUNICATION` and `_DATARANGES`. WINMM takes 16-bit
+  PCM with the channels and rates of the ranges and converts the rest.
+  The pin is created when a program opens the device and closed with
+  it. A `KSCATEGORY_CAPTURE` filter with such a source pin is the wave
+  input; without one there is none.
+- **Playing.** WINMM writes a ring as for a chip; the backend sends it to
+  the pin in pieces of 20 ms with overlapped `IOCTL_KS_WRITE_STREAM`,
+  never more than three pieces ahead of where the hardware is
+  (`KSAUDIO_POSITION`), so the latency is about 60 ms. KERNEL32 hands
+  the data to the kernel when a piece is sent, so the ring can be written
+  again behind it. Closing waits until the hardware played what was
+  sent.
+- **Recording** queues four reads of 20 ms into the recording ring; the
+  ring holds data up to the end of the last read that finished.
+- **The mixer.** Master and wave volume and mute scale the samples as
+  they are sent; the driver's topology filter is not used.
+- **The handles** belong to the process that opened the device. When
+  W32RUN's first program ends, KERNEL32 closes the WDM handles left open,
+  so the next program finds the pins free.
+
+DirectSound plays through WINMM's ring, so it works on the driver too.
+
+### Drivers from the driver pack
+
+`system.img` carries the WDM layer (`NTKERN.VXD`, `NTOSKRNL.EXE`,
+`HAL.DLL`, `KSUSER.DLL` in `C:\WINDOWS\SYSTEM`, `KS.SYS`, `PORTCLS.SYS`,
+`DRMK.SYS` in `C:\WINDOWS\SYSTEM32\DRIVERS`). It is loaded only when a
+device has a WDM driver. DRVINST gives a driver whose INF names an
+`NTMPDriver` but leaves `DevLoader` to Windows 98's own INFs (`ks.inf`,
+`wdmaudio.inf` through `AlsoInstall` or `Needs`) `DevLoader=*ntkern`.
+CONFIGMG matches an installed driver to its chip by vendor and device id
+when the installed device is at another place on the bus.
+
+Checked by hand on QEMU (not in CI, the pack is not downloaded there):
+
+| Driver | Device | Result |
+|---|---|---|
+| `[SND]_andrew-hoffman_hdaudio` (`HDA.SYS`, MIT licence, WaveCyclic) | `-device intel-hda -device hda-duplex`, `-cpu coreduo` | loads, starts, plays through WINMM and DirectSound; `DSTEST` passes, `SNDTEST` sees its first sound end 50 ms early and QEMU's recording has it shorter. It uses `MFENCE`, so it needs an SSE2 processor (every laptop with HD Audio has one) |
+| `[SND]_via_vinyl_ac97` | QEMU has no VIA AC'97 on a PC | not run |
 
 ## Next
 
-1. **WINMM and DirectSound over kernel streaming.** A `wdm` backend for
-   WINMM that plays and records through the pins, and DirectSound on top
-   of it.
-2. **Real drivers.** The WDM drivers of the test laptops' sound chips.
-   Each missing kernel function is logged by name, which shows what to
-   add next.
+1. **Real drivers.** The WDM drivers of the test laptops' sound chips
+   (HD Audio on the VAIOs and the LOOX, the U100's AD1981B). Each missing
+   kernel function is logged by name, which shows what to add next.
+2. **The topology filter** for the mixer (hardware volume), and MIDI
+   through a WDM synthesizer.

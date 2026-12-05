@@ -29,3 +29,14 @@ if [[ "$(git -C "$src" rev-parse HEAD 2>/dev/null)" != "$REACTOS_COMMIT" || ! -f
         (cd "$src/sdk/include/xdk" && python3 "$root/tools/xdkgen.py" "${t%%:*}.template.h" "$src/gen/${t#*:}/${t%%:*}.h")
     done
 fi
+# our changes to the ReactOS sources (ntkern/reactos/patches, docs/WDM.md),
+# applied again whenever they change
+want=$(cat "$root"/ntkern/reactos/patches/*.patch | sha256sum | cut -c1-16)
+if [[ "$(cat "$src/gen/patched" 2>/dev/null)" != "$want" ]]; then
+    git -C "$src" checkout -q --force HEAD
+    for p in "$root"/ntkern/reactos/patches/*.patch; do
+        git -C "$src" apply "$p"
+    done
+    echo "$want" > "$src/gen/patched"
+fi
+touch "$src/gen/ddk/wdm.h"
