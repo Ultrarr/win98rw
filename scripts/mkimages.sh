@@ -317,6 +317,13 @@ mcopy -o -i "$hd@@32256" "$b/MSVFW32.DLL" "$b/AVIFIL32.DLL" "$b/MSACM32.DLL" "$b
     "$b/QUARTZ.DLL" "$b/AMSTREAM.DLL" "$b/QZTEST.EXE" "$b/MPGFILE.DLL" \
     "$root/tests/video/CVID.AVI" "$root/tests/video/MSVC.AVI" "$root/tests/video/RLE.AVI" \
     "$root/tests/video/MPEG1.MPG" "$root/tests/video/MPEG1.REF" ::/VIDEO/
+# A DOS/4GW program (Open Watcom's WMAKE.EXE with DOS4GW.EXE, scripts/dos4gw.sh)
+# for DOSPRMPT /T: W4GTEST.BAT runs a makefile in a DOS window, a DPMI client
+# of the window's VM next to the desktop's
+mmd -i "$hd@@32256" ::/W4G
+printf 'all: .SYMBOLIC\r\n\t@echo W4GTEST: WMAKE under DOS/4GW in a DOS VM: PASS\r\n' > "$tmp/T.MAK"
+printf '@ECHO OFF\r\nSET DOS4G=QUIET\r\nSET PATH=C:\\W4G;%%PATH%%\r\nWMAKE -h -f C:\\W4G\\T.MAK\r\n' > "$tmp/W4GTEST.BAT"
+mcopy -o -i "$hd@@32256" "$root/build/dos4gw/WMAKE.EXE" "$root/build/dos4gw/DOS4GW.EXE" "$tmp/T.MAK" "$tmp/W4GTEST.BAT" ::/W4G/
 
 mdir -i "$b/interactive.img" ::/
 

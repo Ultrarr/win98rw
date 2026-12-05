@@ -1083,6 +1083,26 @@ void __stdcall start(void)
     test_threads(inst, w);
     test_depths(w, testmode);
 
+    /* a DOS program a GUI program starts runs in a DOS window, next to the
+     * desktop (W98RW_DOSRUN unset: no handover); DPMITEST is a DPMI client
+     * there, with a host of the window's VM */
+    if (testmode) {
+        STARTUPINFOA si = { .cb = sizeof si };
+        PROCESS_INFORMATION pi;
+        DWORD code = 1;
+        char cmd[] = "DPMITEST.COM /T";
+        if (!CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+            fail(100, "CreateProcess of a DOS program");
+        if (WaitForSingleObject(pi.hProcess, 120000) != WAIT_OBJECT_0)
+            fail(101, "the DOS program's window did not close");
+        GetExitCodeProcess(pi.hProcess, &code);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        if (code)
+            fail(102, "the DOS program's window");
+        note("a DOS program with DPMI ran in a DOS window");
+    }
+
     /* the end: destroy and quit */
     int destroyed = got_destroy;
     DestroyWindow(w);

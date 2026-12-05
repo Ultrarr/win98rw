@@ -273,6 +273,26 @@ void v86_port_unhook(u16 port)
     io_trap(port, 0);
 }
 
+/* a trapped port's handler, for protected-mode code of a DOS VM (dpmi.c):
+ * 0 if nobody hooked the port */
+int v86_port_in(u16 port, int size, u32 *v)
+{
+    u32 i = hook_index(port);
+    if (!i)
+        return 0;
+    *v = hooks[i - 1].in(port, size);
+    return 1;
+}
+
+int v86_port_out(u16 port, int size, u32 v)
+{
+    u32 i = hook_index(port);
+    if (!i)
+        return 0;
+    hooks[i - 1].out(port, v, size);
+    return 1;
+}
+
 static int port_io(struct regs *r, u16 port, int size, int out)
 {
     u32 i = hook_index(port);

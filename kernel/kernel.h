@@ -186,6 +186,7 @@ struct vmouse {
 };
 #define VMOUSE_STATE __builtin_offsetof(struct vmouse, drawn)   /* the program's state (AX=15h) */
 
+struct dpmi_host;
 struct vm {
     u32 id, state, parent;
     struct regs regs;           /* while not running */
@@ -213,6 +214,7 @@ struct vm {
     struct vvga *vga;           /* graphics in its window (vvga.c), or NULL */
     u8 suspended;               /* Suspend_VM count: not scheduled while set */
     u8 close_req;               /* Close_VM: ends at its next tick outside DOS */
+    struct dpmi_host *dh;       /* its DPMI client's host (dpmi.c), or NULL */
 };
 extern struct vm vms[MAX_VMS];
 extern struct vm *vm_cur, *vm_focus;
@@ -377,7 +379,16 @@ int dpmi_irq(struct regs *r, u8 vec);       /* IRQ while the client runs */
 void dpmi_preempt(struct regs *r);          /* timer: switch client threads */
 int dpmi_int2f(struct regs *r);             /* INT 2Fh AX=1687h */
 void dpmi_v86_int(struct regs *r, u8 vec);  /* INT n from V86 code */
-extern int dpmi_active;
+int dpmi_sys_client(void);                  /* the system VM's client runs */
+int dpmi_vm_client(struct vm *v);           /* VM v has a protected-mode client */
+void dpmi_vm_switch(struct vm *next);       /* vm.c: next runs now */
+void dpmi_vm_exit(struct vm *v);            /* vm.c: VM v ends (the running one) */
+int dpmi_vif(const struct regs *r);         /* the VM can take an interrupt now */
+int dpmi_direct(const struct regs *r);      /* a client at IOPL 3: its own EOIs and port 60h */
+int dpmi_rm_irq(struct regs *r, u8 vec);    /* V86 code interrupted: the client's PM handler */
+void dpmi_vif_watch(struct regs *r);        /* the timer: a vif left off too long */
+int v86_port_in(u16 port, int size, u32 *v);
+int v86_port_out(u16 port, int size, u32 v);
 int mm_selftest(void);
 
 /* cpu.c: I/O permission bitmap */

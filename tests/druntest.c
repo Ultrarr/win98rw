@@ -4,13 +4,15 @@
  *   - a window, a second thread and 3 MiB of memory (random, text,
  *     zeros) are what the desktop has;
  *   - DPMITEST.COM /T (a 32-bit DPMI client) runs through CreateProcess,
- *     with the image where the kernel chooses, then on disk
- *     (W98RW_DOSRUN=DISK), then in memory (RAM);
+ *     with the image where the kernel chooses (W98RW_DOSRUN=AUTO), then on
+ *     disk (DISK), then in memory (RAM);
  *   - each time: the program's exit code is 0, the handover happened,
  *     the memory, the window and the thread are as they were, the free
  *     memory is what it was;
  *   - a DOS program without DPMI (XMSTEST.COM) runs without a handover,
- *     and with W98RW_DOSRUN=OFF DPMITEST is refused DPMI as before.
+ *     and with W98RW_DOSRUN=OFF or unset (the default) DPMITEST is refused
+ *     DPMI in VM 1 (DRUNTEST is a console program: a GUI program's DOS
+ *     program would run in a DOS window, see GUITEST).
  * The switch times are reported. "DRUNTEST /T" writes to the debug
  * console; the exit code is the failed check, 0 = pass. "DRUNTEST /M"
  * only measures the three handovers of the desktop as it is (no memory of
@@ -164,7 +166,7 @@ void __stdcall start(void)
     CHECK(CreateThread(NULL, 0, ticker, NULL, 0, &tid) != NULL, "CreateThread");
     if (measure) {
         Sleep(3000);                /* the rest of the shell's [Startup] gets ready */
-        handover(NULL, -1);
+        handover("AUTO", -1);
         handover("DISK", 1);
         handover("RAM", 0);
         note("measured");
@@ -190,14 +192,16 @@ void __stdcall start(void)
     CHECK(run("XMSTEST.COM", in) == 0, "XMSTEST failed");
     CHECK(in[6] == count0, "a handover for a program without DPMI");
 
-    handover(NULL, -1);
+    handover("AUTO", -1);
     handover("DISK", 1);
     handover("RAM", 0);
 
     SetEnvironmentVariableA("W98RW_DOSRUN", "OFF");
     CHECK(run("DPMITEST.COM", in) != 0, "DPMITEST got DPMI with W98RW_DOSRUN=OFF");
     CHECK(in[6] == count0 + 3, "a handover with W98RW_DOSRUN=OFF");
-    SetEnvironmentVariableA("W98RW_DOSRUN", NULL);
+    SetEnvironmentVariableA("W98RW_DOSRUN", NULL);  /* the default: off as well */
+    CHECK(run("DPMITEST.COM", in) != 0, "DPMITEST got DPMI with W98RW_DOSRUN unset");
+    CHECK(in[6] == count0 + 3, "a handover with W98RW_DOSRUN unset (the default is off)");
 
     DestroyWindow(w);
     note("PASS");

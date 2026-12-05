@@ -154,7 +154,8 @@ int vpicd_hw_int(u32 irq, int in_vm)
         phys_eoi(irq);
         return 1;
     }
-    if (!q->on && owner[irq] == vm_cur && in_vm && !(vm_cur->visr & (1u << irq)))
+    if (!q->on && owner[irq] == vm_cur && in_vm && !(vm_cur->visr & (1u << irq)) &&
+        (!vm_frame || dpmi_vif(vm_frame)))
         return 0;                   /* the owner runs: straight in, as in VM 1 */
     if (!q->on && owner[irq]) {
         /* An owned IRQ while another VM (or ring 0) runs: masked until
@@ -224,7 +225,7 @@ void vpicd_simulate(struct regs *r, u32 irq)
         v->visr |= 4;
     if (!q->on) {                   /* owned: one request per interrupt */
         v->virr &= (u16)~(1u << irq);
-        if (!(r->eflags & EFL_VM)) {
+        if (dpmi_direct(r)) {
             /* a DPMI client writes its EOI straight to the PIC, where we
              * cannot see it: count the IRQ as ended now */
             virtual_eoi(v, irq);

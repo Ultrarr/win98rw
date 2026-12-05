@@ -2833,6 +2833,18 @@ static void break_set(u32 on);
  * brings it back when the program ends (vendor API 320h/321h,
  * docs/DOSRUN.md). SET W98RW_DOSRUN=RAM or DISK forces where the image
  * goes, OFF refuses DPMI to DOS programs as before. */
+/* W98RW_DOSRUN: AUTO, RAM or DISK hand the machine to a DOS program that
+ * asks for DPMI (the desktop goes out of memory, dosrun_arm); unset or OFF
+ * (the default since 2026-12-05) leaves the desktop where it is: a GUI
+ * program's DOS program then runs in a DOS window, in a VM with a DPMI
+ * host of its own (dos_window). */
+static int dosrun_on(void)
+{
+    char v[8];
+    DWORD n = GetEnvironmentVariableA("W98RW_DOSRUN", v, sizeof v);
+    return n && n < sizeof v && (!stricmp_(v, "AUTO") || !stricmp_(v, "RAM") || !stricmp_(v, "DISK"));
+}
+
 static void dosrun_arm(int on)
 {
     if (!k32_have_vendor())
@@ -2842,7 +2854,7 @@ static void dosrun_arm(int on)
     if (on) {
         char v[8];
         DWORD n = GetEnvironmentVariableA("W98RW_DOSRUN", v, sizeof v);
-        if (n && n < sizeof v && !stricmp_(v, "OFF"))
+        if (!dosrun_on())
             return;
         b = 1;
         if (n && n < sizeof v && !stricmp_(v, "RAM"))
@@ -2888,6 +2900,40 @@ EXPORT BOOL WINAPI W98RW_DosRunInfo(DWORD info[8])
 }
 
 /* INT 21h AX=4B00h: path and command tail in the transfer buffer */
+/* The running process is a GUI program (no console of its own) */
+static int cur_is_gui(void)
+{
+    if (!cur || !cur->exe)
+        return 0;
+    const u8 *b = (const u8 *)cur->exe->base;
+    const IMAGE_NT_HEADERS32 *nt = (const IMAGE_NT_HEADERS32 *)(b + ((const IMAGE_DOS_HEADER *)b)->e_lfanew);
+    return nt->OptionalHeader.Subsystem == IMAGE_SUBSYSTEM_WINDOWS_GUI;
+}
+
+/* A DOS program (prog with its command tail) that a GUI program starts
+ * runs in a DOS window, as in Windows 98: DOSPRMPT.EXE in a process of
+ * its own, whose handle the caller gets; the window closes when the
+ * program ends. NULL: not this way (W98RW_DOSRUN on, a console program,
+ * no DOSPRMPT.EXE), the caller runs it in VM 1 as before. */
+static struct proc *dos_window(const char *prog, const char *args)
+{
+    static char dp[MAX_PATH], line[300], sp[MAX_PATH];
+    if (dosrun_on() || !cur_is_gui() || !find_program(dp, "DOSPRMPT.EXE"))
+        return NULL;
+    if (!GetShortPathNameA(prog, sp, sizeof sp))
+        strcpy_(sp, prog);
+    u32 pl = strlen(sp), al = strlen(args);
+    if (13 + pl + al >= sizeof line)
+        return NULL;
+    strcpy_(line, "DOSPRMPT.EXE ");
+    strcpy_(line + 13, sp);
+    if (al) {
+        line[13 + pl] = ' ';
+        strcpy_(line + 14 + pl, args);
+    }
+    return proc_spawn(dp, line);
+}
+
 static int dos_exec(const char *path, const char *tail, DWORD *code)
 {
     u32 pl = strlen(path), tl = strlen(tail);
@@ -3026,7 +3072,8 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
             strcpy_(args, "/C ");
             strcpy_(args + 3, path);
             if (tl) { args[3 + pl] = ' '; strcpy_(args + 4 + pl, tail); }
-            ok = dos_exec(comspec, args, &code);
+            child = dos_window(comspec, args);
+            ok = child ? 1 : dos_exec(comspec, args, &code);
         }
     } else if (prog_kind == 1) {
         /* its command line as given, or the program's name */
@@ -3040,7 +3087,8 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
         if (child && pc)
             proc_prio_set(child, pc);
     } else {
-        ok = dos_exec(path, tail, &code);
+        child = dos_window(path, tail);
+        ok = child ? 1 : dos_exec(path, tail, &code);
     }
     if (!child)
         pe_probe_end();         /* else the child's loader takes the open file */

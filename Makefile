@@ -1014,6 +1014,11 @@ $(B)/DOSPRMPT.DLL: apps/dosprmpt/dosprmpt.c apps/dosprmpt/dosprmptres.h $(B)/dos
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--disable-dynamicbase \
 		-Wl,--no-insert-timestamp -s -o $@ $< $(B)/dosprmpt.res.o -lkernel32 -luser32 -lgdi32 -lgcc
 
+# a DOS/4GW program for the DPMI test in a DOS window (scripts/dos4gw.sh)
+build/dos4gw/DOS4GW.EXE: scripts/dos4gw.env scripts/dos4gw.sh
+	bash scripts/dos4gw.sh
+images: build/dos4gw/DOS4GW.EXE
+
 $(FD)/boot.img:
 	bash scripts/freedos.sh
 $(FD)/FAT16.BIN: $(FD)/boot.img
