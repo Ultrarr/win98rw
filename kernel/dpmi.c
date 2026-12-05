@@ -26,6 +26,7 @@ const char *vmm_getenv(const char *name);   /* vmm.c */
 #define STUB_PMCB 0x600             /* VxD PM callbacks: INT 30h ; RETF */
 #define STUB_PMAPI 0x740            /* VxD PM API entries, 16-bit: INT 30h ; RETF */
 #define MAX_PMAPI 8
+#define STUB_NEST 0x7E0             /* end of a VxD's nested execution: INT 30h */
 #define STUB_VENDOR 0x7F0           /* vendor API (registry): INT 30h ; RETF */
 #define MAX_PMCB 64
 #define CLIENT_LIN_BASE 0x00400000u
@@ -55,6 +56,7 @@ static struct {
     u16 psp, env_seg, env_sel, privseg;
     u16 rm_cs, rm_ip, rm_ss, rm_sp;
     int bits32;
+    u16 cs0;                        /* the code selector it entered with */
 } cl;
 
 /* phys_map: pages of someone else's memory (a frame buffer); pinned: the
@@ -140,6 +142,9 @@ static u64 *desc(u16 sel)
 }
 
 static u16 sel_host16;              /* the same stubs page as 16-bit code */
+#define NEST_STACK 0x2000
+static u32 nest_lin;                /* the stack for nested execution (dpmi_nest_stack) */
+static u16 nest_sel;
 
 static u32 sel_base(u16 sel)
 {
@@ -505,6 +510,8 @@ static int exc_spare_ct = -1;       /* the thread on it now */
 
 static void cleanup(void)
 {
+    if (dpmi_active)
+        vmm_pm_app(0, cl.bits32);   /* End_PM_App */
     if (!ds) {                      /* not a DOS program while the desktop is out: these are the desktop's */
         registry_client_gone();
         kfs_client_gone();
@@ -541,6 +548,7 @@ static void cleanup(void)
         poke16(((uptr)cl.psp << 4) + 0x2C, cl.env_seg);
     memset(ldt_used, 0, sizeof ldt_used);
     memset(ldt, 0, sizeof ldt);
+    nest_sel = 0;
     nseg_cache = 0;
     depth = 0;
     LIN_NEXT = CLIENT_LIN_BASE;
@@ -2010,7 +2018,7 @@ int dpmi_trap(struct regs *r)
             kfs_vendor_call(r);
         else if (r->eax >= 0x430 && r->eax < 0x440)
             ntk_vendor_call(r);
-        else if (r->eax >= 0x440 && r->eax < 0x448)
+        else if (r->eax >= 0x440 && r->eax < 0x449)
             dioc_vendor_call(r);
         else if (r->eax >= 0x450 && r->eax < 0x456)
             usb_vendor_call(r);
@@ -2020,6 +2028,10 @@ int dpmi_trap(struct regs *r)
     }
     if (r->vec == 13 && (r->err & 2)) { /* INT n hit a DPL-0 gate */
         u8 vec = (u8)(r->err >> 3);
+        if (sel_host16 && (r->cs & ~3) == (sel_host16 & ~3) && r->eip == STUB_NEST) {
+            vmm_nest_pm_return(r);  /* returns only when there was no nesting */
+            return 0;
+        }
         if (sel_host16 && (r->cs & ~3) == (sel_host16 & ~3) && r->eip >= STUB_PMAPI &&
             r->eip < STUB_PMAPI + MAX_PMAPI * 4 && !(r->eip & 3)) {
             u32 cs = r->cs, eip = r->eip;
@@ -2046,7 +2058,7 @@ int dpmi_trap(struct regs *r)
                     kfs_vendor_call(r);
                 else if (r->eax >= 0x430 && r->eax < 0x440)
                     ntk_vendor_call(r);
-                else if (r->eax >= 0x440 && r->eax < 0x448)
+                else if (r->eax >= 0x440 && r->eax < 0x449)
                     dioc_vendor_call(r);
                 else if (r->eax >= 0x450 && r->eax < 0x456)
                     usb_vendor_call(r);
@@ -2095,7 +2107,9 @@ int dpmi_trap(struct regs *r)
             SET16(r->ebx, dpmi_vm ? dpmi_vm->id : 1);
             return 1;
         }
-        if (vec == 0x21 && as_tab[cur_as].i21_sel && !sel_big((u16)r->cs)) {
+        /* the client's own start-up code (the DOS extender's) keeps DOS */
+        if (vec == 0x21 && as_tab[cur_as].i21_sel && !sel_big((u16)r->cs) &&
+            ((u16)r->cs | 3) != (cl.cs0 | 3)) {
             pm_push_int(r, as_tab[cur_as].i21_sel, as_tab[cur_as].i21_off);
             return 1;
         }
@@ -2632,6 +2646,7 @@ static void enter_pm(struct regs *r)
         pmvec_off[v] = vxd_sel[v] ? vxd_off[v] : v * 4;
     }
     u16 cs = new_sel((u32)cl.rm_cs << 4, 0xFFFF, 0xFA, 0);
+    cl.cs0 = cs;
     u16 ds = new_sel((u32)r->v86_ds << 4, 0xFFFF, 0xF2, 0);
     u16 ss = r->ss == r->v86_ds ? ds : new_sel((u32)r->ss << 4, 0xFFFF, 0xF2, 0);
     u16 es = new_sel((u32)cl.psp << 4, 0xFF, 0xF2, 0);
@@ -2644,6 +2659,7 @@ static void enter_pm(struct regs *r)
     exc_eip = 0;
     kprintf("dpmi: %u-bit client, PSP %x, entering protected mode\n",
             cl.bits32 ? 32 : 16, cl.psp);
+    vmm_pm_app(1, cl.bits32);
 
     /* The frame came from V86; turn it into a ring-3 protected-mode frame. */
     r->eflags = (r->eflags & 0x0CD5u & ~EFL_CF) | EFL_IOPL3 | EFL_IF | 2;
@@ -2719,6 +2735,33 @@ int dpmi_int2f(struct regs *r)
     return 1;
 }
 
+/* The 16-bit ring-3 stack on which VxDs run the client's protected-mode
+ * code nested (Begin_Nest_Exec): a selector for the current client and
+ * the top of the stack; 0 if there is none. */
+u16 dpmi_nest_stack(u32 *top)
+{
+    if (!dpmi_active)
+        return 0;
+    if (!nest_lin) {
+        u32 f = frame_alloc_contig(NEST_STACK / 4096);
+        if (!f)
+            return 0;
+        nest_lin = (u32)P2V(f);
+        mm_user_range(nest_lin, NEST_STACK);
+    }
+    if (!nest_sel)
+        nest_sel = new_sel(nest_lin, NEST_STACK - 1, 0xF2, 0);
+    *top = NEST_STACK - 16;
+    return nest_sel;
+}
+
+/* where the nested code's far return goes: the STUB_NEST stub, 16-bit */
+u16 dpmi_nest_ret(u32 *off)
+{
+    *off = STUB_NEST;
+    return sel_host16;
+}
+
 void dpmi_init(void)
 {
     u32 f = frame_must();
@@ -2732,6 +2775,8 @@ void dpmi_init(void)
     p[STUB_RETF] = 0xCB;
     p[STUB_RAW] = 0xCD;
     p[STUB_RAW + 1] = 0x30;
+    p[STUB_NEST] = 0xCD;
+    p[STUB_NEST + 1] = 0x30;
     p[STUB_VENDOR] = 0xCD;
     p[STUB_VENDOR + 1] = 0x30;
     p[STUB_VENDOR + 2] = 0xCB;

@@ -574,5 +574,9 @@ EXPORT BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
         if (add)
             add(idle_hook);
     }
+    if (why == DLL_PROCESS_DETACH) {    /* W32RUN ends: the devices close, the drivers go */
+        W98RW_ProcessEnd(GetCurrentProcessId());
+        drv16_unload();
+    }
     return TRUE;
 }
