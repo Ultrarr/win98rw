@@ -111,14 +111,37 @@ static int add_file(const u8 *d, u32 len, u32 file)
 }
 
 static u32 file_ids;
-static struct { char path[MAX_PATH]; u32 id; } files[16];
+static struct { char path[MAX_PATH]; u32 id; } files[32];   /* id 0: TrueType (ttf.c) */
 static int nfiles;
+
+/* a free entry of files (RemoveFontResource empties them) */
+static int file_slot(void)
+{
+    for (int i = 0; i < nfiles; i++)
+        if (!files[i].path[0])
+            return i;
+    return nfiles < 32 ? nfiles++ : -1;
+}
+
+static int is_tt(const char *path)
+{
+    unsigned l = strlen(path);
+    return l > 4 && (!stricmp_(path + l - 4, ".TTF") || !stricmp_(path + l - 4, ".TTC"));
+}
 
 static int load_path(const char *path)
 {
     for (int i = 0; i < nfiles; i++)
         if (!stricmp_(files[i].path, path))
             return 0;
+    if (is_tt(path)) {
+        int n = tt_add(path), k = n ? file_slot() : -1;
+        if (k >= 0) {
+            strncpy_(files[k].path, path, MAX_PATH);
+            files[k].id = 0;
+        }
+        return n;
+    }
     HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     if (h == INVALID_HANDLE_VALUE)
         return 0;
@@ -129,9 +152,10 @@ static int load_path(const char *path)
         n = add_file(d, size, ++file_ids);
     CloseHandle(h);
     if (n) {
-        if (nfiles < 16) {
-            strncpy_(files[nfiles].path, path, MAX_PATH);
-            files[nfiles++].id = file_ids;
+        int k = file_slot();
+        if (k >= 0) {
+            strncpy_(files[k].path, path, MAX_PATH);
+            files[k].id = file_ids;
         }
         dbgout("gdi: %d fonts from %s\n", n, path);
     } else if (d)
@@ -181,6 +205,8 @@ static int load_named(const char *name)
     return 0;
 }
 
+int font_load_named(const char *name) { return load_named(name); }
+
 /* the BIOS character sets, when there are no font files */
 static void add_bios(const u8 *bits, int h, int charset)
 {
@@ -226,6 +252,7 @@ void font_init(void)
         if (!load_named(v) && !load_named("OEM437.FON"))
             load_named("OEM866.FON");
     }
+    tt_init();
     int ansi = 0, oem = 0;
     for (int i = 0; i < nfaces; i++) {
         if (faces[i].charset == OEM_CHARSET) oem = 1; else ansi = 1;
@@ -245,6 +272,12 @@ void font_init(void)
 /* the width of byte c and its bits: columns of 8 pixels, h bytes each */
 int glyph(const struct face *f, u8 c, const u8 **bits)
 {
+    if (f->tt) {
+        tt_prep(f, &c, 1);
+        const struct gtab *t = tt_table(f);
+        *bits = t->bits[c];
+        return t->w[c];
+    }
     if (c < f->first || c > f->last)
         c = (u8)(f->defch >= f->first && f->defch <= f->last ? f->defch : f->first);
     if (f->bios) {
@@ -269,6 +302,8 @@ const struct gtab *face_glyphs(const struct face *cf)
 {
     struct face *f = (struct face *)cf;
     static struct gtab none;
+    if (f->tt)          /* TrueType: filled by face_prep */
+        return tt_table(f);
     if (f->gt)
         return f->gt == &none ? NULL : f->gt;
     struct gtab *t = mem_alloc(sizeof *t);
@@ -282,7 +317,7 @@ const struct gtab *face_glyphs(const struct face *cf)
             f->gt = &none;
             return NULL;
         }
-        t->w[c] = (u8)w;
+        t->w[c] = t->adv[c] = (u8)w;
         t->bits[c] = g;
         int top = f->h, bot = 0;
         for (int k = 0; g && k < (w + 7) / 8; k++)
@@ -298,6 +333,18 @@ const struct gtab *face_glyphs(const struct face *cf)
     }
     f->gt = t;
     return t;
+}
+
+/* the advance of byte c */
+int glyph_adv(const struct face *f, u8 c)
+{
+    if (f->tt) {
+        tt_prep(f, &c, 1);
+        return tt_table(f)->adv[c];
+    }
+    const struct gtab *gt = face_glyphs(f);
+    const u8 *g;
+    return gt ? gt->adv[c] : glyph(f, c, &g);
 }
 
 /* ----------------------------------------------------------- matching */
@@ -338,9 +385,15 @@ static int face_score(const struct face *f, const LOGFONTA *lf)
     return s;
 }
 
+/* TrueType wins when the name is one of its fonts or stands for one
+ * (ttf.c); otherwise the raster fonts are weighed against it */
 const struct face *font_match(const LOGFONTA *lf)
 {
     font_init();
+    int ts;
+    const struct face *tt = tt_match(lf, &ts);
+    if (tt && ts == TT_NAMED)
+        return tt;
     const struct face *best = NULL;
     int bs = 0;
     for (int i = 0; i < nfaces; i++) {
@@ -350,6 +403,8 @@ const struct face *font_match(const LOGFONTA *lf)
         if (!best || s < bs)
             best = &faces[i], bs = s;
     }
+    if (tt && (!best || ts < bs))
+        return tt;
     return best ? best : &faces[0];
 }
 
@@ -379,6 +434,8 @@ EXPORT BOOL WINAPI RemoveFontResourceA(LPCSTR name)
             for (int k = 0; k < nfaces; k++)
                 if (faces[k].file == files[i].id)
                     faces[k].removed = 1;
+            if (!files[i].id)
+                tt_remove(files[i].path);
             files[i].path[0] = 0;
             return TRUE;
         }
@@ -407,11 +464,13 @@ void face_metrics(const struct face *f, const struct font *ft, TEXTMETRICA *tm)
     tm->tmPitchAndFamily = f->pitchfam;      /* bit 0 set: variable pitch; raster: no other type bits */
     tm->tmCharSet = (BYTE)f->charset;
     tm->tmDigitizedAspectX = tm->tmDigitizedAspectY = 96;
+    if (f->tt)
+        tt_metrics(f, tm);
 }
 
 /* EnumFonts and EnumFontFamilies: with a face name its sizes, without one
  * the first font of each face */
-static int enum_fonts(LPCSTR face, int charset, FONTENUMPROCA fn, LPARAM lp)
+static int enum_fonts(LPCSTR face, int charset, int ex, FONTENUMPROCA fn, LPARAM lp)
 {
     disp_init();
     font_init();
@@ -450,11 +509,13 @@ static int enum_fonts(LPCSTR face, int charset, FONTENUMPROCA fn, LPARAM lp)
         strncpy_((char *)elf.elfStyle, f->weight >= FW_BOLD ? "Bold" : "Regular", LF_FACESIZE);
         r = fn(lf, (TEXTMETRICA *)&tm, RASTER_FONTTYPE, lp);
     }
+    if (r)
+        tt_enum(face, charset, ex, fn, lp, &r);
     return r;
 }
-EXPORT int WINAPI EnumFontFamiliesA(HDC h, LPCSTR face, FONTENUMPROCA fn, LPARAM lp) { return enum_fonts(face, DEFAULT_CHARSET, fn, lp); }
-EXPORT int WINAPI EnumFontsA(HDC h, LPCSTR face, FONTENUMPROCA fn, LPARAM lp) { return enum_fonts(face, DEFAULT_CHARSET, fn, lp); }
+EXPORT int WINAPI EnumFontFamiliesA(HDC h, LPCSTR face, FONTENUMPROCA fn, LPARAM lp) { return enum_fonts(face, DEFAULT_CHARSET, 0, fn, lp); }
+EXPORT int WINAPI EnumFontsA(HDC h, LPCSTR face, FONTENUMPROCA fn, LPARAM lp) { return enum_fonts(face, DEFAULT_CHARSET, 0, fn, lp); }
 EXPORT int WINAPI EnumFontFamiliesExA(HDC h, LOGFONTA *lf, FONTENUMPROCA fn, LPARAM lp, DWORD f)
 {
-    return enum_fonts(lf ? lf->lfFaceName : NULL, lf ? lf->lfCharSet : DEFAULT_CHARSET, fn, lp);
+    return enum_fonts(lf ? lf->lfFaceName : NULL, lf ? lf->lfCharSet : DEFAULT_CHARSET, 1, fn, lp);
 }

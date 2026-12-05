@@ -61,6 +61,7 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `MODEX` | `0`, `1` | GDI32 | `1`: VGA Mode X in place of VBE modes of 320x240, 320x400, 360x240, 360x480 at 8 bpp |
 | `D3DHAL` | `0`, `1` | D3DIM, DDRAW | the software device shown as a HAL ([directx/d3d.md](directx/d3d.md)) |
 | `D3DTEXMEM` | KiB, default 0 (by free memory) | D3DIM | the budget for texture copies |
+| `TRUETYPE` | `1`, `0` | GDI32 | the system's text (menus, captions, dialogs, the shell) in TrueType; `0`: the raster fonts. Read at the next start of win98rw: the stock fonts are made once ([NLS.md](NLS.md#truetype)) |
 | Advanced | | | |
 | `VIDEO` | `WxH`, `WxHxBPP`, `off` | GDI32 | desktop mode instead of the Display page's (`HKLM\Config\0001\Display\Settings`), or no graphics |
 | `DISPLAY` | `NAME.DRV` | GDI32 | a Windows 98 display driver as the screen ([cleanroom/win16-display.md](cleanroom/win16-display.md)) |

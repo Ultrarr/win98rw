@@ -41,7 +41,11 @@ sys=(W98RW.COM W98RW.SYS W32RUN.COM NEWVM.COM KERNEL32.DLL USER32.DLL GDI32.DLL 
      RPCRT4.DLL IMM32.DLL NTDLL.DLL
      WINMM.DLL MSVFW32.DLL AVIFIL32.DLL MSACM32.DLL MCIAVI32.DLL MPGFILE.DLL
      SHELL.EXE SHELL.INI FM.EXE CONTROL.EXE DOSPRMPT.EXE DOSPRMPT.DLL REGEDIT.EXE DRVINST.EXE
-     SYS1251.FON SYS1252.FON OEM866.FON OEM437.FON)
+     SYS1251.FON SYS1252.FON OEM866.FON OEM437.FON W98TTF.DLL)
+# C:\WINDOWS\FONTS: the TrueType fonts (scripts/ttfonts.sh), named in the
+# registry's Fonts key by TTFONTS.INF, and their licence
+ttf=(LSANS.TTF LSANSB.TTF LSANSI.TTF LSANSBI.TTF LSERIF.TTF LSERIFB.TTF LSERIFI.TTF LSERIFBI.TTF
+     LMONO.TTF LMONOB.TTF LMONOI.TTF LMONOBI.TTF LIBERATN.TXT)
 # C:\WINDOWS\SYSTEM: DirectX, where DirectX's setup puts it on Windows 98:
 # some games look for GetSystemDirectory()\DDRAW.DLL before they load it
 # (GTA). KERNEL32 finds DLLs there too (after the program's folder and its own).
@@ -55,7 +59,7 @@ tests=(V86TEST.COM XMSTEST.COM PICTEST.COM DPMITEST.COM VMTEST.COM DOSWTEST.COM 
        W32TEST.EXE W32TDLL.DLL W32TDL2.DLL CONTEST.EXE CRTTEST.EXE NLSTEST.EXE GUITEST.EXE
        SNDTEST.EXE DSTEST.EXE RECTEST.EXE DMTEST.EXE DITEST.EXE DXTEST.EXE HALTEST.EXE W16THAL.DLL W16DISP.DRV
        D3DTEST.EXE D3D8TEST.EXE D3D9TEST.EXE RMTEST.EXE AVITEST.EXE QZTEST.EXE APPTEST.EXE FSTEST.EXE FSLOCK.COM
-       COMTEST.EXE COMTDLL.DLL W16TEST.EXE W16TEST.DRV REGTEST.EXE W32PROBE.EXE DISKBG.EXE ACCTEST.EXE KDRVTEST.EXE OVLTEST.EXE DRUNTEST.EXE DIOCTEST.EXE DIOCTEST.VXD)
+       COMTEST.EXE COMTDLL.DLL TTTEST.EXE W16TEST.EXE W16TEST.DRV REGTEST.EXE W32PROBE.EXE DISKBG.EXE ACCTEST.EXE KDRVTEST.EXE OVLTEST.EXE DRUNTEST.EXE DIOCTEST.EXE DIOCTEST.VXD)
 media=(CVID.AVI MSVC.AVI RLE.AVI MPEG1.MPG MPEG1.REF)
 # The WDM layer (docs/WDM.md), loaded only when a WDM driver is installed
 # (DRVINST /F from the driver pack, or the laptop's own driver): in
@@ -63,7 +67,7 @@ media=(CVID.AVI MSVC.AVI RLE.AVI MPEG1.MPG MPEG1.REF)
 # C:\WINDOWS\SYSTEM32\DRIVERS
 wdm=(NTKERN.VXD NTOSKRNL.EXE HAL.DLL KSUSER.DLL)
 wdmdrv=(KS.SYS PORTCLS.SYS DRMK.SYS)
-for f in "${sys[@]/#/$b/}" "${dx[@]/#/$b/}" "${wdm[@]/#/$b/}" "${wdmdrv[@]/#/$b/}" "${tests[@]/#/$b/}" "${media[@]/#/$root/tests/video/}" \
+for f in "${sys[@]/#/$b/}" "${ttf[@]/#/$b/ttf/}" "${dx[@]/#/$b/}" "${wdm[@]/#/$b/}" "${wdmdrv[@]/#/$b/}" "${tests[@]/#/$b/}" "${media[@]/#/$root/tests/video/}" \
          "$root/apps/fm/FM.INI" "$root/tests/registry/REGTEST.REG" "$b/MBR.BIN" "$b/SYSTEM.DAT" "$b/USER.DAT" \
          "$b/host/drvinst" "$fd/FAT16.BIN" "$fd/KERNEL.SYS" "$fd/COMMAND.COM"; do
     [[ -f "$f" ]] || { echo "Missing $f" >&2; exit 1; }
@@ -92,6 +96,7 @@ printf '[boot]\r\nshell=COMMAND.COM\r\n\r\n[386Enh]\r\n' > "$win/SYSTEM.INI"
 cp "$b/SYSTEM.DAT" "$b/USER.DAT" "$win/"
 "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/directx/DIRECTX.INF"
 "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/shdocvw/SHDOCVW.INF"
+"$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/fonts/TTFONTS.INF"
 # win98rw's own versions of the system INFs that drivers' INFs include
 # (KS.INF, WDMAUDIO.INF...: tools/drvinst/inf/), where DRVINST looks
 mkdir -p "$win/INF"
@@ -153,7 +158,8 @@ mmd -i "$c" ::/WINDOWS ::/TESTS
 mcopy -i "$c" "${sys[@]/#/$b/}" "$root/apps/fm/FM.INI" "$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT" ::/WINDOWS/
 [[ -d "$win/INF" ]] && mcopy -s -i "$c" "$win/INF" ::/WINDOWS/
 [[ -d "$win/SYSTEM" ]] && mcopy -s -i "$c" "$win/SYSTEM" ::/WINDOWS/
-mmd -i "$c" ::/WINDOWS/SYSTEM 2>/dev/null || true
+mmd -i "$c" ::/WINDOWS/SYSTEM ::/WINDOWS/FONTS 2>/dev/null || true
+mcopy -o -i "$c" "${ttf[@]/#/$b/ttf/}" ::/WINDOWS/FONTS/
 mcopy -o -i "$c" "${dx[@]/#/$b/}" "${wdm[@]/#/$b/}" ::/WINDOWS/SYSTEM/
 mmd -i "$c" ::/WINDOWS/SYSTEM32 ::/WINDOWS/SYSTEM32/DRIVERS 2>/dev/null || true
 mcopy -o -i "$c" "${wdmdrv[@]/#/$b/}" ::/WINDOWS/SYSTEM32/DRIVERS/

@@ -207,6 +207,10 @@ Done:
   rasterizer, PCMark2002 with its HDD test (#134, #137).
 - Cyrillic: code pages, locales, fonts, the Russian keyboard layout and
   user interface (#42, #44, #48, [NLS.md](NLS.md)).
+- TrueType fonts: `.TTF`/`.TTC` from the Fonts key, FreeType's hinted
+  monochrome glyphs in `W98TTF.DLL`, the Liberation fonts for Arial,
+  Times New Roman and Courier New, outlines, and the system's text in
+  TrueType unless `W98RW_TRUETYPE=0` ([NLS.md](NLS.md#truetype)).
 
 Left:
 
