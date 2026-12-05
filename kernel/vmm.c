@@ -872,7 +872,7 @@ static struct slot *slots;
 
 static struct ddb *const builtins[] = {
     &vpicd_ddb, &vdmad_ddb, &configmg_ddb, &mmdevldr_ddb, &v86mmgr_ddb, &vxdldr_ddb, &vdd_ddb,
-    &ios_ddb, &ifs_ddb, &vcache_ddb, &shell_ddb, &vwin32_ddb, &vtd_ddb, &vkd_ddb, &vmd_ddb, &ddraw_ddb,
+    &ios_ddb, &ifs_ddb, &vcache_ddb, &vcdfsd_ddb, &shell_ddb, &vwin32_ddb, &vtd_ddb, &vkd_ddb, &vmd_ddb, &ddraw_ddb,
 };
 
 static int builtin_id(u32 id)
@@ -2874,6 +2874,8 @@ void vmm_init(struct regs *init)
     ios_services();                 /* the kernel's disks as IOS devices */
     ifs_services();                 /* IFSMgr: file system drivers */
     vcache_services();
+    vcdfsd_services();
+    isofs_init();
     vxdsys_services();              /* SHELL, VWIN32, VTD, VKD, DDRAW */
     if (boot.gv86_len) {
         gv86_next = ((uptr)boot.gv86_seg << 4) + boot.gv86_off;

@@ -1,0 +1,185 @@
+; CDDOS.COM - DOS files on a CD-ROM that the kernel's own ATAPI driver and
+; ISO 9660 file system serve (kernel/ata.c, kernel/isofs.c, the disc is
+; build/cd.iso from scripts/mkiso.py):
+;   - CDTEST.TXT opens on one of D: to H: and reads back as written,
+;   - FindFirst/FindNext of X:\*.* with directories lists four entries:
+;     BIG.BIN, CDTEST.TXT, LONGFI~1.TXT and _____~1 (a directory, the
+;     alias of a Cyrillic name),
+;   - X:\_____~1\INNERF~1.TXT opens and reads, a file cannot be created.
+; Usage: CDDOS [/T]   /T: also log to the QEMU debug console and power
+;                     QEMU off on failure.
+; Exit codes: 0 pass, 1 no drive, 2 CDTEST.TXT, 3 the listing,
+; 4 the file in the directory, 5 a file was created.
+;
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+        cpu     386
+        bits    16
+        org     100h
+
+start:
+        cld
+        call    parse_args
+        mov     si, msg_banner
+        call    print
+        ; ---- the drive ----
+        mov     byte [path], 'D'
+.drive: mov     dx, path
+        mov     ax, 3D00h
+        int     21h
+        jnc     .found
+        inc     byte [path]
+        cmp     byte [path], 'I'
+        jb      .drive
+        mov     si, msg_nodrive
+        mov     al, 1
+        jmp     fail
+.found: mov     bx, ax
+        mov     ah, 3Fh
+        mov     cx, 200
+        mov     dx, buf
+        int     21h
+        pushf
+        push    ax
+        mov     ah, 3Eh
+        int     21h
+        pop     cx
+        popf
+        jc      .bad_text
+        cmp     cx, text_len
+        jne     .bad_text
+        mov     si, buf
+        mov     di, text
+        repe cmpsb
+        je      .list
+.bad_text:
+        mov     si, msg_text
+        mov     al, 2
+        jmp     fail
+
+        ; ---- the listing ----
+.list:  mov     al, [path]
+        mov     [pat], al
+        mov     [inner], al
+        mov     [newf], al
+        mov     ah, 1Ah
+        mov     dx, dta
+        int     21h
+        mov     ah, 4Eh
+        mov     cx, 10h
+        mov     dx, pat
+        int     21h
+        jc      .bad_list
+        xor     bp, bp                  ; entries
+        xor     di, di                  ; bits: 1 BIG.BIN, 2 CDTEST.TXT, 4 LONGFI~1.TXT, 8 _____~1
+.entry: inc     bp
+        mov     si, dta + 30
+        mov     bx, name_big
+        call    same
+        jne     .e2
+        or      di, 1
+.e2:    mov     bx, name_text
+        call    same
+        jne     .e3
+        or      di, 2
+.e3:    mov     bx, name_long
+        call    same
+        jne     .e4
+        or      di, 4
+.e4:    mov     bx, name_dir
+        call    same
+        jne     .next
+        test    byte [dta + 21], 10h
+        jz      .next
+        or      di, 8
+.next:  mov     ah, 4Fh
+        int     21h
+        jnc     .entry
+        cmp     bp, 4
+        jne     .bad_list
+        cmp     di, 15
+        je      .inner
+.bad_list:
+        mov     si, msg_list
+        mov     al, 3
+        jmp     fail
+
+        ; ---- a file in the directory ----
+.inner: mov     dx, inner
+        mov     ax, 3D00h
+        int     21h
+        jc      .bad_inner
+        mov     bx, ax
+        mov     ah, 3Fh
+        mov     cx, 200
+        mov     dx, buf
+        int     21h
+        pushf
+        push    ax
+        mov     ah, 3Eh
+        int     21h
+        pop     cx
+        popf
+        jc      .bad_inner
+        cmp     cx, inner_len
+        jne     .bad_inner
+        cmp     dword [buf], 'Insi'
+        je      .create
+.bad_inner:
+        mov     si, msg_inner
+        mov     al, 4
+        jmp     fail
+
+        ; ---- read only ----
+.create:
+        mov     ah, 3Ch
+        xor     cx, cx
+        mov     dx, newf
+        int     21h
+        jc      .pass
+        mov     bx, ax
+        mov     ah, 3Eh
+        int     21h
+        mov     si, msg_create
+        mov     al, 5
+        jmp     fail
+
+.pass:  mov     si, msg_pass
+        call    print
+        xor     al, al
+        jmp     finish
+
+; DS:SI = the found name (ASCIIZ), BX = the wanted one: ZF if the same
+same:   push    si
+.c:     mov     al, [si]
+        cmp     al, [bx]
+        jne     .r
+        inc     si
+        inc     bx
+        test    al, al
+        jnz     .c
+.r:     pop     si
+        ret
+
+%include "common.inc"
+
+msg_banner  db 'CDDOS: DOS files on a CD-ROM', 13, 10, 0
+msg_nodrive db 'CDDOS: FAIL 1 no drive with CDTEST.TXT', 13, 10, 0
+msg_text    db 'CDDOS: FAIL 2 CDTEST.TXT', 13, 10, 0
+msg_list    db 'CDDOS: FAIL 3 the listing of the root', 13, 10, 0
+msg_inner   db 'CDDOS: FAIL 4 _____~1\INNERF~1.TXT', 13, 10, 0
+msg_create  db 'CDDOS: FAIL 5 a file was created on the CD', 13, 10, 0
+msg_pass    db 'CDDOS: PASS', 13, 10, 0
+path        db 'D:\CDTEST.TXT', 0
+pat         db 'D:\*.*', 0
+inner       db 'D:\_____~1\INNERF~1.TXT', 0
+newf        db 'D:\NEW.TXT', 0
+name_big    db 'BIG.BIN', 0
+name_text   db 'CDTEST.TXT', 0
+name_long   db 'LONGFI~1.TXT', 0
+name_dir    db '_____~1', 0
+text        db 'Hello from the CD.', 13, 10
+text_len    equ $ - text
+inner_len   equ 24
+dta         times 43 db 0
+buf         times 256 db 0

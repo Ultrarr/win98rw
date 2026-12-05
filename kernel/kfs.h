@@ -24,6 +24,21 @@ void ata_init(void);
 int ata_rw(u32 dev, u64 lba, u32 n, void *buf, int write);
 void ata_flush(u32 dev);
 
+/* ATAPI CD-ROM drives (ata.c): those on a channel without disks */
+#define ATAPI_MAX 2
+struct atapi_dev {
+    u16 io, ctl;
+    u8 slave, taken;                /* taken: Windows 98's port driver has the channel */
+    u8 changed;                     /* a new disc since IOS last asked (sense UNIT ATTENTION) */
+    u32 blocks;                     /* the disc's capacity, 0 if not known (no disc) */
+    char model[41];
+};
+extern struct atapi_dev atapi[ATAPI_MAX];
+extern u32 atapi_count;
+/* 0, or the sense key << 16 | ASC << 8 | ASCQ (2 = not ready, 6 = the disc changed) */
+u32 atapi_read(u32 i, u32 lba, u32 n, void *buf);   /* n 2048-byte blocks */
+u32 atapi_ready(u32 i);             /* TEST UNIT READY, and the capacity then */
+
 /* the kernel's disks: ata[] numbers 0..ATA_MAX-1, then USB mass storage
  * (usbmsd.c) from DISK_USB0 */
 #define USBD_MAX 4

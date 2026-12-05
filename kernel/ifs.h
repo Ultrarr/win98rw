@@ -16,6 +16,8 @@ void ifs_services(void);            /* IFSMgr's service table (vmm_init) */
 void ifs_boot(void);                /* after the static VxDs' init: mount the volumes */
 void ifs_timer(void);               /* scheduled FSD events, removable media */
 void vcache_services(void);
+void vcdfsd_services(void);
+void isofs_init(void);               /* the kernel's ISO 9660 FSD (isofs.c) */
 
 int ifs_drive(u32 d);               /* an FSD has drive d (0 = A:): mounted now if need be */
 u32 ifs_drive_mask(void);           /* drives an FSD has, or may have (removable) */

@@ -102,11 +102,14 @@ static u32 cd_count(struct dcb *d)
 }
 
 /* A new, empty DCB: physical, its calldown table (CD_DEPTH + 1 entries,
- * the last one empty) right after it in the same block (our choice). */
+ * the last one empty) after it in the same block (our choice). Drivers
+ * write a little past DCB_CDROM_SIZE (the CD-ROM VSD does), so the table
+ * starts 64 bytes further on, aligned. */
 static struct dcb *dcb_alloc(u32 size)
 {
     if (size < DCB_ALLOC)
         size = DCB_ALLOC;
+    size = (size + 64 + 15) & ~15u;
     u8 *m = heap_alloc(size + (CD_DEPTH + 1) * sizeof(struct cd_entry), 1);
     if (!m)
         return NULL;
@@ -255,6 +258,8 @@ static struct iop *iop_of(struct ior *r) { return (struct iop *)((u8 *)r - __bui
 static u32 blk_size(struct dcb *d)
 {
     u32 b = d->actual_blk_size ? d->actual_blk_size : d->bdd.apparent_blk_size;
+    if (d->c.device_type == DCB_type_cdrom && b < 2048)
+        return 2048;                /* a CD-ROM's data blocks (our choice when the drivers leave it unset) */
     return b ? b : 512;
 }
 
@@ -429,6 +434,94 @@ static void send_command(struct ior *r, u32 bdd)
 
 /* ------------------------------------------------ our port: ATA disks */
 
+/* The kernel's CD-ROM drives (ata.c's ATAPI): DCB_port_specific is
+ * ATAPI0 + the atapi[] index. Blocks of 2048 bytes, read only. A disc
+ * that changed answers IORS_UNCERTAIN_MEDIA once, so that the file
+ * system mounts it again. */
+#define ATAPI0 0x80
+
+static u16 cd_status(u32 e)
+{
+    u32 key = e >> 16;
+    return key == 2 ? IORS_NOT_READY : key == 6 ? IORS_UNCERTAIN_MEDIA : IORS_MEDIA_ERROR;
+}
+
+static void kport_cd(struct iop *iop, u32 i)
+{
+    struct ior *r = &iop->ior;
+    struct atapi_dev *c = &atapi[i];
+    u32 lba = r->start_addr[0];
+    r->status = IORS_SUCCESS;
+    switch (r->func) {
+    case IOR_READ: case IOR_VERIFY: {
+        u32 left = r->xfer_count, e = 0;
+        if (!c->blocks)
+            e = atapi_ready(i);
+        if (e) {
+            r->status = cd_status(e);
+            break;
+        }
+        if (c->changed) {
+            c->changed = 0;
+            r->status = IORS_UNCERTAIN_MEDIA;
+            break;
+        }
+        if (lba + left > c->blocks || lba + left < lba) {
+            r->status = IORS_INVALID_SECTOR;
+            break;
+        }
+        if (r->func == IOR_VERIFY)
+            break;
+        const struct sgd *s = (const struct sgd *)r->sgd_lin_phys;
+        u32 ns = r->num_sgds, unit = 1;
+        struct sgd one = { r->buffer_ptr, left * 2048 };
+        if (!ns || r->private_ios != r->sgd_lin_phys || (r->flags & IORF_PHYS_SGDS)) {
+            if (r->flags & IORF_SCATTER_GATHER) {
+                s = (const struct sgd *)r->buffer_ptr;
+                ns = 256;
+                unit = 2048;
+            } else {
+                s = &one;
+                ns = 1;
+            }
+        }
+        for (u32 k = 0; k < ns && left; k++) {
+            u32 n = s[k].size * unit / 2048;
+            if (n > left)
+                n = left;
+            e = atapi_read(i, lba, n, (void *)s[k].buf);
+            if (e) {
+                r->status = cd_status(e);
+                break;
+            }
+            lba += n;
+            left -= n;
+        }
+        break;
+    }
+    case IOR_WRITE: case IOR_WRITEV:
+        r->status = IORS_WRITE_PROTECT;
+        break;
+    case IOR_MEDIA_CHECK: case IOR_MEDIA_CHECK_RESET: {
+        u32 e = atapi_ready(i);
+        if (e)
+            r->status = cd_status(e);
+        else if (c->changed) {
+            c->changed = 0;
+            r->status = IORS_UNCERTAIN_MEDIA;
+        }
+        break;
+    }
+    case IOR_FLUSH_DRIVE: case IOR_FLUSH_DRIVE_AND_DISCARD: case IOR_LOCK_MEDIA: case IOR_UNLOCK_MEDIA:
+    case IOR_DOS_RESET: case IOR_SPIN_UP: case IOR_SPIN_DOWN: case IOR_CLEAR_QUEUE:
+    case IOR_RESTART_QUEUE: case IOR_ABORT_QUEUE:
+        break;
+    default:
+        r->status = IORS_INVALID_COMMAND;
+    }
+    complete(iop);
+}
+
 /* The calldown routine at the bottom of the kernel's disks' DCBs: the
  * request runs to its end here, through the block cache. */
 static void __attribute__((used)) kport(struct iop *iop)
@@ -436,6 +529,10 @@ static void __attribute__((used)) kport(struct iop *iop)
     struct ior *r = &iop->ior;
     struct dcb *pd = (struct dcb *)iop->physical_dcb;
     struct dcb_common *od = is_dcb(iop->original_dcb) ? (struct dcb_common *)iop->original_dcb : NULL;
+    if (is_dcb((u32)pd) && pd->port_specific >= ATAPI0 && pd->port_specific < ATAPI0 + atapi_count) {
+        kport_cd(iop, pd->port_specific - ATAPI0);
+        return;
+    }
     if (!is_dcb((u32)pd) || pd->port_specific >= ata_count) {
         if (ios_log)
             kprintf("ios: kport: IOP %p names DCB %p\n", iop, pd);
@@ -614,6 +711,8 @@ void __attribute__((used)) ios_service(struct isp *p)
         d->c.device_flags |= DCB_DEV_MUST_CONFIGURE;
         new_dcbs[nnew++] = d;
         q->ptr = (u32)d;
+        if (ios_log)
+            kprintf("ios: DCB %p, %u bytes, calldown table %p\n", d, q->size, d->c.ptr_cd);
         break;
     }
     case ISP_CREATE_IOP: {
@@ -660,10 +759,12 @@ void __attribute__((used)) ios_service(struct isp *p)
         u32 drv = (u8)q->drive;
         struct dcb_common *c = (struct dcb_common *)q->dcb;
         /* our choice: a physical disk's number is relative to the first
-         * INT 13h hard disk; drive letters belong to logical DCBs */
-        if ((c->device_flags & DCB_DEV_PHYSICAL) && c->device_type != DCB_type_floppy && drv < 0x80)
+         * INT 13h hard disk; drive letters belong to logical DCBs, and to
+         * the physical DCB of a CD-ROM (it has no partitions) */
+        int cd = c->device_type == DCB_type_cdrom;
+        if ((c->device_flags & DCB_DEV_PHYSICAL) && !cd && c->device_type != DCB_type_floppy && drv < 0x80)
             drv |= 0x80;
-        if (drv >= 0x80 || (c->device_flags & DCB_DEV_PHYSICAL)) {
+        if (drv >= 0x80 || ((c->device_flags & DCB_DEV_PHYSICAL) && !cd)) {
             ((struct dcb *)c)->bdd.int13 = (u8)drv;
             c->device_flags |= DCB_DEV_INT13_CONFIGURED;
         } else if (drv < 32) {
@@ -779,8 +880,9 @@ void __attribute__((used)) ios_service(struct isp *p)
 void __attribute__((used)) ios_ireq(struct iop *iop, struct dcb *dcb, u32 vector)
 {
     if (ios_log)
-        kprintf("ios: internal request IOP %p func %x flags %x sector %u count %u -> DCB %p after %p\n", iop,
-                iop->ior.func, iop->ior.flags, iop->ior.start_addr[0], iop->ior.xfer_count, dcb, vector);
+        kprintf("ios: internal request IOP %p func %x flags %x sector %u count %u buffer %p -> DCB %p after %p\n",
+                iop, iop->ior.func, iop->ior.flags, iop->ior.start_addr[0], iop->ior.xfer_count,
+                iop->ior.buffer_ptr, dcb, vector);
     struct dcb *pd = dcb->c.physical_dcb ? (struct dcb *)dcb->c.physical_dcb : dcb;
     struct cd_entry *t = cd_tab(pd);
     u32 n = cd_count(pd), at = 0;
@@ -795,6 +897,13 @@ void __attribute__((used)) ios_ireq(struct iop *iop, struct dcb *dcb, u32 vector
         iop->physical_dcb = (u32)pd;
     if (!is_dcb(iop->original_dcb))
         iop->original_dcb = (u32)dcb;
+    /* an IOP sent again after it completed has an empty callback stack
+     * (the last completion took IOS's own entry): it gets that entry back */
+    if (iop->callback_ptr <= (u32)&iop->cb[0] || iop->callback_ptr > (u32)&iop->cb[IOP_CB_DEPTH]) {
+        iop->cb[0].address = (u32)ios_iop_done;
+        iop->cb[0].ref_data = 0;
+        iop->callback_ptr = (u32)&iop->cb[1];
+    }
     if (at >= n) {
         if (ios_log)
             kprintf("ios: no calldown below %p (%u entries)\n", vector, n);
@@ -804,7 +913,7 @@ void __attribute__((used)) ios_ireq(struct iop *iop, struct dcb *dcb, u32 vector
     }
     iop->calldown_ptr = (u32)&t[at];
     if (ios_log)
-        kprintf("ios: -> %p (entry %u of %u), physical DCB %p\n", t[at].io_address, at, n, iop->physical_dcb);
+        kprintf("ios: -> %p (entry %u of %u at %p), physical DCB %p\n", t[at].io_address, at, n, t, iop->physical_dcb);
     call_down(iop);
 }
 
@@ -1228,6 +1337,27 @@ struct vrp *ios_get_vrp(u32 drive)
     v->logical_handle = (u32)c;
     c->vrp_ptr = (u32)v;
     return v;
+}
+
+/* The kernel's own file system drivers (isofs.c): n blocks of the volume
+ * from block lba (relative to its partition), synchronously, as an FSD
+ * does with IOS_SendCommand. 0 or the IORS status. */
+int ios_vrp_io(struct vrp *v, u32 lba, u32 n, void *buf, int write)
+{
+    u8 *m = heap_alloc(v->max_req_size + 64u, 1);
+    if (!m)
+        return IORS_MEMORY_ERROR;
+    struct ior *r = (struct ior *)(m + v->delta_to_ior);
+    r->func = write ? IOR_WRITE : IOR_READ;
+    r->flags = IORF_VERSION_002 | IORF_SYNC_COMMAND | IORF_LOGICAL_START_SECTOR;
+    r->start_addr[0] = lba;
+    r->xfer_count = n;
+    r->buffer_ptr = (u32)buf;
+    r->req_vol_handle = (u32)v;
+    send_command(r, v->device_handle);
+    int st = r->status;
+    heap_free(m);
+    return st;
 }
 
 /* the drive's IRS_GET_DRVINFO flags */
@@ -1669,8 +1799,10 @@ static void boot_drivers(void)
     for (u32 ch = 0; ch < 2; ch++)
         if (ata_atapi >> ch & 1) {
             u32 dn = configmg_ide_node(ch);
-            if (dn)
-                load("SYSTEM\\IOSUBSYS\\", "ESDI_506.PDR", dn);
+            if (dn && load("SYSTEM\\IOSUBSYS\\", "ESDI_506.PDR", dn))
+                for (u32 i = 0; i < atapi_count; i++)
+                    if (atapi[i].io == (ch ? 0x170 : 0x1F0))
+                        atapi[i].taken = 1;     /* Windows 98's port driver has the channel */
         }
     static char names[24][13];
     char pat[96];
@@ -1724,8 +1856,68 @@ static void boot_drivers(void)
     kprintf("ios: %u of %u driver(s) stay\n", live, ndrv - first);
 }
 
+/* The kernel's CD-ROM drives that no port driver took: a physical DCB
+ * each, with a drive letter of its own (it has no partitions). */
+static void atapi_dcbs(void)
+{
+    for (u32 i = 0; i < atapi_count; i++) {
+        struct atapi_dev *a = &atapi[i];
+        if (a->taken)
+            continue;
+        u32 l = pick_letter();
+        struct dcb *d = l < 26 ? dcb_alloc(DCB_ALLOC) : NULL;
+        if (!d)
+            return;
+        d->c.unit_number = (u8)i;
+        d->c.device_type = DCB_type_cdrom;
+        d->c.device_flags |= BDF_Removable;
+        d->c.apparent_blk_shift = 11;
+        d->c.drive_lttr_equiv = (u8)l;
+        d->bus_type = DCB_BUS_ESDI;
+        d->max_xfer_len = (SGD_MAX - 2) * 4096;
+        d->max_sg_elements = SGD_MAX;
+        d->actual_blk_size = 2048;
+        d->bdd.subtype = DCB_type_cdrom;
+        d->bdd.flags = d->c.device_flags;
+        d->bdd.apparent_blk_size = 2048;
+        d->port_specific = ATAPI0 + i;
+        memset(d->vendor_id, ' ', sizeof d->vendor_id);
+        memcpy(d->vendor_id, "GENERIC ", 8);
+        memset(d->product_id, ' ', sizeof d->product_id);
+        for (u32 k = 0; k < 16 && a->model[k]; k++)
+            d->product_id[k] = (u8)a->model[k];
+        memcpy(d->rev_level, "W98R", 4);
+        memcpy(d->port_name, "KERNEL  ", 8);
+        cd_insert(d, (u32)kport, (u32)ios_iddb, 0, 0, DRP_ESDI_PD_BIT);
+        dcb_link(d);
+        assoc[l] = &d->c;
+        picked |= 1u << l;
+        d->c.cassoc++;
+        a->changed = 0;             /* the disc in the drive now is the first one */
+        kprintf("ios: %c: is CD-ROM drive %u (DCB %p), through the kernel's driver\n", 'A' + l, i, d);
+    }
+}
+
 void ios_boot(void)
 {
     boot_drivers();
     own_logicals();
+    atapi_dcbs();
+}
+
+/* drive d (0 = A:) is a CD-ROM drive IOS knows */
+int ios_drive_cd(u32 d)
+{
+    struct dcb_common *c;
+    struct dcb *pd = drive_pdcb(d, &c);
+    return pd && pd->c.device_type == DCB_type_cdrom;
+}
+
+/* the volume is on one of the kernel's own devices (kport at the bottom) */
+int ios_vrp_ours(struct vrp *v)
+{
+    struct dcb *pd = v && is_dcb(v->logical_handle) ?
+                     (struct dcb *)((struct dcb_common *)v->logical_handle)->physical_dcb : NULL;
+    u32 n = pd && is_dcb((u32)pd) ? cd_count(pd) : 0;
+    return n && cd_tab(pd)[n - 1].io_address == (u32)kport;
 }

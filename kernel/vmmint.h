@@ -86,7 +86,7 @@ int vxdldr_module(u32 i, u32 *ddb, u32 *nobj, u32 *base, u32 *size);  /* 0 after
 
 
 /* ios.c */
-extern struct ddb ios_ddb, ifs_ddb, vcache_ddb;
+extern struct ddb ios_ddb, ifs_ddb, vcache_ddb, vcdfsd_ddb;
 void ios_services(void);
 void ios_boot(void);
 void ios_timer(void);

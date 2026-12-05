@@ -26,9 +26,9 @@ media through IOS and drivers layered under it: a port driver per
 adapter (`ESDI_506.PDR` for IDE, `SCSIPORT.PDR` and miniports, vendor
 `.PDR` files), type-specific drivers (`DISKTSD`, `CDTSD`), value-added
 drivers (`CDVSD`, `DISKVSD`, `APIX`, `VOLTRACK`, vendor VSDs). With
-IOS present these drivers load as they do in Windows 98, and the CD-ROM
-drive on a channel the kernel leaves alone gets Windows 98's own driver
-stack. The kernel's own disks stay on the fast path: a request that
+IOS present these drivers load as they do in Windows 98. A CD-ROM drive
+gets Windows 98's own driver stack when `ESDI_506.PDR` is there, and
+otherwise the kernel's own CD-ROM DCB ([isofs.md](isofs.md)). The kernel's own disks stay on the fast path: a request that
 reaches the bottom of their calldown list goes to the kernel's block
 cache, whatever drivers sit above it.
 
@@ -184,7 +184,9 @@ As the DDK describes, by the DRP's registration type:
 - `ILB_internal_request` (EDI the IOP, EBX a DCB, EDX a calldown routine
   or 0): to the entry below the given routine, or to the top. Our
   choice: the IOP's physical and original DCB are set to the given DCB
-  and its physical DCB unless they already name a known DCB.
+  and its physical DCB unless they already name a known DCB. An IOP
+  whose callback stack is empty (one sent again after it completed)
+  gets IOS's own completion entry back first.
 - `ILB_io_criteria_rtn` and `ILB_int_io_criteria_rtn` turn the client's
   block counts into byte counts and answer whether the request meets the
   DCB's demands (physical, contiguous pages); `ILB_enqueue_iop` and
@@ -251,7 +253,8 @@ With Windows 98's drivers copied into `SYSTEM\IOSUBSYS` (locally, never
 committed) `DISKTSD`, `DISKVSD`, `CDTSD`, `CDVSD`, `APIX`, `VOLTRACK`
 and `SCSI1HLP` register over the kernel's disk and IOSTEST still
 passes, and `ESDI_506.PDR` finds QEMU's ATAPI CD-ROM drive on the
-secondary channel with the CD-ROM drivers inserted above it.
+secondary channel with the CD-ROM drivers inserted above it (their
+requests are not served correctly yet, see [isofs.md](isofs.md)).
 
 ## 12. Not yet
 

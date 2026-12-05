@@ -42,6 +42,7 @@
 #include "kfs.h"
 #include "usb.h"
 #include "ifs.h"
+#include "ios.h"
 
 extern u8 kfs_upcase[128];
 static u8 drv_vol[26];              /* drive -> vols index + 1 */
@@ -1189,8 +1190,49 @@ static int ifs_redir(struct regs *r)
     return 1;
 }
 
+/* MSCDEX's INT 2Fh calls for the CD-ROM drives IOS knows, as Windows 98
+ * answers them in its virtual machines (docs/cleanroom/isofs.md): the
+ * install check (1500h), "is it a CD-ROM drive" (150Bh), the version
+ * (150Ch) and the drive letters (150Dh). Others go on to DOS. */
+static int mscdex(struct regs *r)
+{
+    u32 n = 0, first = 0, fn = r->eax & 0xFF;
+    for (u32 d = 0; d < 26; d++)
+        if (ios_drive_cd(d) && ifs_drive_mask() >> d & 1) {
+            if (!n++)
+                first = d;
+        }
+    if (!n)
+        return 0;
+    switch (fn) {
+    case 0x00:
+        r->ebx = (r->ebx & ~0xFFFFu) | n;
+        r->ecx = (r->ecx & ~0xFFFFu) | first;
+        return 1;
+    case 0x0B: {
+        u32 d = r->ecx & 0xFFFF;
+        r->eax = (r->eax & ~0xFFFFu) | (d < 26 && ios_drive_cd(d) && (ifs_drive_mask() >> d & 1) ? 0x5AD8 : 0);
+        r->ebx = (r->ebx & ~0xFFFFu) | 0xADAD;
+        return 1;
+    }
+    case 0x0C:
+        r->ebx = (r->ebx & ~0xFFFFu) | 0x0215;      /* 2.21 */
+        return 1;
+    case 0x0D: {
+        u32 at = LIN(r->v86_es, r->ebx);
+        for (u32 d = 0; d < 26; d++)
+            if (ios_drive_cd(d) && ifs_drive_mask() >> d & 1)
+                poke8(V(at++), (u8)d);
+        return 1;
+    }
+    }
+    return 0;
+}
+
 int kfs_int2f(struct regs *r)
 {
+    if (((r->eax >> 8) & 0xFF) == 0x15 && (r->eflags & EFL_VM))
+        return mscdex(r);
     if (((r->eax >> 8) & 0xFF) != 0x11 || !boot.sda_seg)
         return 0;
     if (ifs_redir(r))

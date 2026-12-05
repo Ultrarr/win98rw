@@ -46,10 +46,11 @@ everything that is not a disk: program loading, PSPs, handles, devices.
   with 54-56 (the geometry in use, set by the BIOS with INITIALIZE DEVICE
   PARAMETERS), 49 bit 9 (LBA), 60-61 (LBA28 sectors), 83 bit 10 with
   100-103 (LBA48 sectors), 27-46 (model, byte-swapped).
-- Our choice: a channel with an ATAPI device (a CD-ROM drive) is left
-  entirely to the BIOS and DOS, disks on it included, because a DOS CD-ROM
+- Our choice: a channel with both a disk and an ATAPI device (a CD-ROM
+  drive) is left entirely to the BIOS and DOS, because a DOS CD-ROM
   driver programs that channel's registers itself and two drivers must
-  not take turns on one channel.
+  not take turns on one channel. A channel with CD-ROM drives only is
+  the kernel's: [isofs.md](isofs.md) describes its ATAPI driver.
 - Our choice: interrupts of the drive stay off (nIEN, bit 1 of the
   control register) and the kernel polls the status; a request runs from
   start to end inside one kernel entry (the kernel runs with interrupts

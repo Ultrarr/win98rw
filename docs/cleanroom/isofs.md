@@ -1,0 +1,122 @@
+# CD-ROM drives: ATAPI, ISO 9660 and MSCDEX
+
+The kernel reads CD-ROM discs itself: an ATAPI driver in `kernel/ata.c`,
+a CD-ROM DCB in IOS (`kernel/ios.c`), an ISO 9660 file system driver on
+IFSMgr's FSD interface (`kernel/isofs.c`), and MSCDEX's INT 2Fh calls
+for DOS programs (`kernel/kfs.c`). Windows 98's own CDFS.VXD is not used
+(see the last section).
+
+Sources, all public: ECMA-119 (ISO 9660), the Joliet specification
+(Microsoft, 1995), the ATA/ATAPI-4 standard and SFF-8020i (the PACKET
+command), SCSI MMC (READ(10), READ CAPACITY, TEST UNIT READY, REQUEST
+SENSE), the MSCDEX 2.x function list (INT 2Fh AX=15xxh), the Windows 95
+DDK (IFS and IOS chapters, `ior.h`). Points marked "our choice" are not
+specified there.
+
+## ATAPI (ata.c)
+
+- An ATAPI device aborts IDENTIFY DEVICE and leaves 14h/EBh in the
+  cylinder registers; IDENTIFY PACKET DEVICE (A1h) then gives 256 words:
+  word 0 bits 15-14 = 2 (ATAPI), bits 12-8 = 5 (a CD-ROM device), the
+  model in words 27-46.
+- Our choice: the kernel takes the CD-ROM drives of a channel that has
+  no disks; a channel with a disk and a CD-ROM drive stays with the BIOS
+  as before ([disk.md](disk.md)). It does not take a channel that
+  Windows 98's `ESDI_506.PDR` was loaded for (IOS, when that file is in
+  `SYSTEM\IOSUBSYS`).
+- A command: select the device, features 0 (PIO), the byte count limit
+  in the cylinder registers, PACKET (A0h), wait for DRQ, write the 12
+  command bytes as 6 words; then, while the drive sets DRQ, read the
+  number of bytes it puts in the cylinder registers; BSY and DRQ clear
+  end it, ERR means the sense data say why. Interrupts stay off (nIEN)
+  and the kernel polls, as for the disks.
+- REQUEST SENSE (03h, 18 bytes): the sense key (byte 2, low nibble), ASC
+  (12) and ASCQ (13). Key 2 is "not ready" (no disc: ASC 3Ah), key 6
+  "unit attention" (a new disc): the command is sent once more.
+- READ(10) (28h) with a big-endian block address and count, 2048-byte
+  blocks, at most 31 blocks per command (our choice: within the byte
+  count limit F800h). READ CAPACITY (25h): the last block address + 1.
+
+## The CD-ROM DCB (ios.c)
+
+- Each CD-ROM drive the kernel took gets a physical DCB of type 5
+  (CD-ROM), removable, 2048-byte blocks, the kernel's calldown at its
+  bottom, and a drive letter of its own (IOS's next free letter):
+  a disc has no partitions, so the physical DCB is the drive's.
+- Reads go to ATAPI; a write answers `IORS_WRITE_PROTECT`; a medium
+  that is not there `IORS_NOT_READY`. Our choice: a disc that changed
+  answers `IORS_UNCERTAIN_MEDIA` to the next request once, so that the
+  file system mounts it again.
+- Our choice: a CD-ROM DCB whose block size the drivers leave unset has
+  2048-byte blocks (also for Windows 98's CD-ROM drivers).
+
+## ISO 9660 and Joliet (isofs.c)
+
+- Volume descriptors from block 16: byte 0 the type (1 primary, 2
+  supplementary, 255 the end), bytes 1-5 "CD001". In the primary one:
+  the volume label (40, 32 characters), the volume size (80, both-endian
+  dword, little-endian half used), the logical block size (128; only
+  2048 is mounted), the root directory record (156, 34 bytes).
+- Joliet: a supplementary descriptor whose escape sequence (88) is
+  "%/@", "%/C" or "%/E". Its names are UCS-2, big-endian; its root
+  directory record is used in place of the primary one.
+- A directory record: length (0), extent (2), data length (10),
+  recording time (18: years since 1900, month, day, hour, minute,
+  second, GMT offset), flags (25: bit 0 hidden, bit 1 directory, bit 7
+  "not the last extent"), name length (32), name (33). Records do not
+  cross a block; a zero length ends a block's records. Names 00h and 01h
+  are "." and "..". ";1" and a lone trailing dot are dropped from names.
+- Our choices: the time is taken as local time (the GMT offset is not
+  applied); a file of several extents is shown by its last record only;
+  attributes are read only, plus directory and hidden from the flags;
+  a directory shows size 0.
+- 8.3 aliases (our choice): a name that is not already an upper-case
+  8.3 name gets "BASIS~n.EXT", where BASIS is up to 6 characters of the
+  name before its last dot (characters outside the 8.3 set become "_",
+  blanks and dots are dropped), EXT up to 3 characters after it, and n
+  counts this name and the earlier ones in the directory with the same
+  basis and extension (records in disc order). Lookups match the name
+  (case-insensitive) or the alias.
+- The FSD interface as in [ifsmgr.md](ifsmgr.md): mount (block 16 must
+  be a descriptor), open (read only: a write access mode, a create or a
+  replace answers access denied), find first/next with IFSMgr's
+  MetaMatch and the FAT attribute rules, the label entry (attribute 08h)
+  in the root, file attributes, CHECK_DIR, disk information (2048-byte
+  sectors, the volume size, no free space). Our choice: the kernel's
+  FSD registers with priority 20h, below the FSDs that VxDs register,
+  and mounts only volumes on the kernel's own CD-ROM drives.
+
+## MSCDEX for DOS (kfs.c)
+
+Windows 98 answers MSCDEX's calls in its virtual machines for the CD-ROM
+drives its file systems have. The kernel does the same for the CD-ROM
+drives IOS knows and IFSMgr serves; other 15xxh calls go on to DOS.
+
+- 1500h: BX the number of CD-ROM drives, CX the first (0 = A:).
+- 150Bh, CX a drive: BX = ADADh, AX nonzero if it is a CD-ROM drive.
+- 150Ch: BX the version, 0215h (2.21).
+- 150Dh: ES:BX gets one byte per CD-ROM drive, its number.
+
+KERNEL32's `GetDriveType` asks 150Bh first, so these drives are
+`DRIVE_CDROM`.
+
+## Windows 98's CDFS.VXD
+
+CDFS.VXD loads and asks VMM for `Get_System_Time_Address` (added), IOS
+and VCDFSD (device 41h) for their versions, then calls VCDFSD's service
+1 and fails `Sys_Dynamic_Device_Init`, whatever that service answers
+(observed). VCDFSD is built in with its version (0400h) and logs calls
+to its other services; nothing public describes them, so CDFS.VXD stays
+unused. Windows 98's own CD-ROM drivers under IOS (ESDI_506, CDVSD,
+CDTSD, VOLTRACK) load and give the drive a letter, but their requests
+are not served correctly yet (IOS's queueing and synchronous internal
+requests), so the kernel's FSD does not mount their volumes.
+
+## Tests
+
+`build/cd.iso` (made by `scripts/mkiso.py`: Joliet, a Cyrillic directory
+name, a file of 49 blocks) is in the CD-ROM drive of the `ifs` run of
+the `system` group: `CDDOS.COM` reads it from DOS (8.3 aliases, a file
+cannot be created), `CDW32.EXE` from Win32 (`GetDriveType`, long names,
+aliases, a read across blocks and from the middle, read-only checks,
+free space).
