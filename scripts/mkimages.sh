@@ -14,15 +14,17 @@
 #                         panel's game controllers page (86Box)
 #   build/video.img       (2.88 MB) GUITEST, DXTEST and D3DTEST on QEMU's
 #                         Cirrus Logic card, with our chip driver
-#   build/ati.img         (1.44 MB) ACCTEST and D3DTEST on QEMU's ATI
+#   build/ati.img         (2.88 MB) ACCTEST and D3DTEST on QEMU's ATI
 #                         Radeon (ati-vga rv100), with our chip driver
-#   build/native.img      (1.44 MB) SNDTEST and DSTEST through a native 16-bit
+#   build/native.img      (2.88 MB) SNDTEST and DSTEST through a native 16-bit
 #                         sound driver (the hand-made W16SND.DRV)
 #   build/wdm.img         (1.44 MB) the WDM layer: TESTWDM.SYS on QEMU's edu
 #                         device and WDMTEST talking to it
 #   build/wdmsnd.img      (2.88 MB) kernel streaming: AC97WDM.SYS with KSTEST,
 #                         SNDTEST and DSTEST on QEMU's AC'97
 #   build/wdmrec.img      (2.88 MB) the same driver, RECTEST /R recording
+#   build/usb.img         (1.44 MB) the USB stack: USBTEST with QEMU's USB
+#                         mouse, keyboard, flash drive and serial adapter
 #   build/bench.img       starts DOS, then W98RW and the desktop shell from
 #   build/bench-hd.img    this IDE disk, with W32PROBE /B in the shell's
 #                         [Startup] (scripts/bench.sh, docs/BENCH.md)
@@ -75,13 +77,13 @@ testonly=("$b/DXTEST.EXE" "$b/W32TDLL.DLL" "$b/W32TDL2.DLL" "$b/SYS1252.FON" "$b
 # C:\D3D, with a copy of D3DIM.DLL beside D3D8, D3D9 and D3DRM, which use
 # it (see below): test.img keeps room for the registry hive REGTEST writes
 # DirectInput (DITEST with DINPUT and DINPUT8) the same way, in C:\DI
-hdonly=("$b/D3DIM.DLL" "$b/D3DTEST.EXE" "$b/DINPUT.DLL" "$b/DINPUT8.DLL" "$b/DITEST.EXE")
+hdonly=("$b/D3DIM.DLL" "$b/D3DTEST.EXE" "$b/DINPUT.DLL" "$b/DINPUT8.DLL" "$b/DITEST.EXE" "$b/CRTTEST.EXE")
 testonly+=("$b/W16THAL.DLL" "$b/W16DISP.DRV" "$b/HALTEST.EXE" "$b/DIOCTEST.EXE" "$b/DIOCTEST.VXD")
 dd if="$fd/boot.img" of="$tmp/BOOT.BIN" bs=512 count=1 status=none
 # 2.88 MB floppies (QEMU and 86Box take them; real hardware boots the
 # system disk, build/system.img): FreeDOS's boot sector from its 1.44 MB
 # image with a 2.88 MB BPB, then KERNEL.SYS as the first file
-big=(test.img interactive.img input.img video.img wdmsnd.img wdmrec.img)
+big=(test.img interactive.img input.img video.img ati.img native.img wdmsnd.img wdmrec.img)
 mk() { # image autoexec-lines...  (files: $only if set, else the tests)
     local img=$1; shift
     local files=("${tests[@]}")
@@ -112,7 +114,7 @@ mk() { # image autoexec-lines...  (files: $only if set, else the tests)
         { echo "${img##*/} does not fit" >&2; exit 1; }
 }
 only=()
-mk "$b/test.img" '@ECHO OFF' 'SET BLASTER=A220 I5 D1 H5 P330 T6' 'SET W98RW_IDEDMA=ON' 'W98RW /T TESTVXD.VXD' 'V86TEST /T' 'C:\HDTEST /T' 'XMSTEST /T' 'PICTEST /T' 'DPMITEST /T' 'DPMITEST /T /B' 'DPMITEST /T /K' 'VMTEST /T' 'DOSWTEST /T' 'VXDTEST /T' 'SBTEST /T' 'SBTEST /T /V' 'W32RUN W32TEST /T' 'W32RUN DIOCTEST /T' 'W32RUN CONTEST /T' 'W32RUN CRTTEST /T' 'W32RUN NLSTEST /T' 'W32RUN DRVINST /T /Q TESTDRV.INF ROOT\W98RW0001' 'W32RUN DRVINST /T /Q /F /A C:\PACK' 'W32RUN GUITEST /T' 'W32RUN DRUNTEST /T' 'W32RUN DOSPRMPT /T' 'W32RUN CONTROL /T' 'W32RUN SHELL /T' 'W32RUN REGEDIT /S REGTEST.REG' 'W32RUN REGEDIT /E REGOUT.REG HKEY_LOCAL_MACHINE\Software\win98rw\Imported' 'W32RUN REGTEST /T' 'W32RUN APPTEST /T' 'W32RUN C:\FS\FSTEST /T' 'W32RUN C:\COM\COMTEST /T' 'W32RUN REGEDIT /T' 'W32RUN W16TEST /T' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'SET W98RW_DSCPU=pentium' 'W32RUN DSTEST /T' 'SET W98RW_DSCPU=' 'W32RUN RECTEST /T' 'W32RUN C:\DI\DITEST /T' 'W32RUN DXTEST /T' 'SET W98RW_DDCPU=pentium' 'W32RUN DXTEST /T' 'SET W98RW_DDCPU=' 'SET W98RW_DISPLAY=W16DISP.DRV' 'W32RUN HALTEST /T' 'SET W98RW_DISPLAY=' 'W32RUN C:\D3D\D3DTEST /T' 'SET W98RW_D3DSPAN=generic' 'W32RUN C:\D3D\D3DTEST /T' 'SET W98RW_D3DSPAN=' 'W32RUN C:\D3D8\D3D8TEST /T' 'W32RUN C:\D3D9\D3D9TEST /T' 'W32RUN C:\RM\RMTEST /T' 'W32RUN C:\VIDEO\AVITEST /T' 'W32RUN C:\VIDEO\QZTEST /T' 'DONE'
+mk "$b/test.img" '@ECHO OFF' 'SET BLASTER=A220 I5 D1 H5 P330 T6' 'SET W98RW_IDEDMA=ON' 'W98RW /T TESTVXD.VXD' 'V86TEST /T' 'C:\HDTEST /T' 'XMSTEST /T' 'PICTEST /T' 'DPMITEST /T' 'DPMITEST /T /B' 'DPMITEST /T /K' 'VMTEST /T' 'DOSWTEST /T' 'VXDTEST /T' 'SBTEST /T' 'SBTEST /T /V' 'W32RUN W32TEST /T' 'W32RUN DIOCTEST /T' 'W32RUN CONTEST /T' 'W32RUN C:\CRT\CRTTEST /T' 'W32RUN NLSTEST /T' 'W32RUN DRVINST /T /Q TESTDRV.INF ROOT\W98RW0001' 'W32RUN DRVINST /T /Q /F /A C:\PACK' 'W32RUN GUITEST /T' 'W32RUN DRUNTEST /T' 'W32RUN DOSPRMPT /T' 'W32RUN CONTROL /T' 'W32RUN SHELL /T' 'W32RUN REGEDIT /S REGTEST.REG' 'W32RUN REGEDIT /E REGOUT.REG HKEY_LOCAL_MACHINE\Software\win98rw\Imported' 'W32RUN REGTEST /T' 'W32RUN APPTEST /T' 'W32RUN C:\FS\FSTEST /T' 'W32RUN C:\COM\COMTEST /T' 'W32RUN REGEDIT /T' 'W32RUN W16TEST /T' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'SET W98RW_DSCPU=pentium' 'W32RUN DSTEST /T' 'SET W98RW_DSCPU=' 'W32RUN RECTEST /T' 'W32RUN C:\DI\DITEST /T' 'W32RUN DXTEST /T' 'SET W98RW_DDCPU=pentium' 'W32RUN DXTEST /T' 'SET W98RW_DDCPU=' 'SET W98RW_DISPLAY=W16DISP.DRV' 'W32RUN HALTEST /T' 'SET W98RW_DISPLAY=' 'W32RUN C:\D3D\D3DTEST /T' 'SET W98RW_D3DSPAN=generic' 'W32RUN C:\D3D\D3DTEST /T' 'SET W98RW_D3DSPAN=' 'W32RUN C:\D3D8\D3D8TEST /T' 'W32RUN C:\D3D9\D3D9TEST /T' 'W32RUN C:\RM\RMTEST /T' 'W32RUN C:\VIDEO\AVITEST /T' 'W32RUN C:\VIDEO\QZTEST /T' 'DONE'
 mcopy -o -i "$b/test.img" "$b/DONE.COM" ::/
 # an IOS driver where IOS looks for them, SYSTEM\IOSUBSYS (IOSTEST.VXD)
 mmd -i "$b/test.img" ::/SYSTEM/IOSUBSYS 2>/dev/null || true
@@ -229,6 +231,16 @@ mcopy -o -s -i "$b/wdmrec.img" "$win/SYSTEM32" ::/ ||
     { echo "wdmrec.img does not fit" >&2; exit 1; }
 mcopy -o -i "$b/wdmrec.img" "$b/DONE.COM" ::/
 win=$win0 config=("${config0[@]}")
+# usb.img: the USB stack (docs/USB.md) on QEMU's USB controllers with a
+# mouse, a keyboard, a flash drive and a serial adapter: USBTEST, then DOS
+# on the flash drive's letter (D:, after the IDE disk), a directory made and
+# files copied both ways, which USBTEST /D checks (and waits for the write)
+only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/SYS1252.FON" "$b/OEM437.FON" "$b/USBTEST.EXE")
+mk "$b/usb.img" '@ECHO OFF' 'W98RW /T' 'W32RUN USBTEST /T' 'MD D:\DOSDIR' 'COPY A:\DONE.COM D:\DOSDIR' \
+    'COPY D:\HELLO.TXT A:\HELLO2.TXT' 'W32RUN USBTEST /T /D' 'DONE'
+mcopy -o -i "$b/usb.img" "$b/DONE.COM" ::/
+printf 'FILES=40\r\nLASTDRIVE=Z\r\nSHELL=A:\\COMMAND.COM A:\\ /E:512 /P\r\n' > "$tmp/FDCONFIG.SYS"
+mcopy -o -i "$b/usb.img" "$tmp/FDCONFIG.SYS" ::/
 only=()
 
 # build/bench.img + build/bench-hd.img: boot like a user's machine (no
@@ -290,6 +302,10 @@ for d in EXACT CLASS OLD NEW; do
 done
 python3 "$root/scripts/mkszdd.py" "$root/tests/drivers/pack/PACKTEST.TXT" "$tmp/PACKTEST.TX_"
 mcopy -o -i "$hd@@32256" "$tmp/PACKTEST.TX_" ::/PACK/NEW/
+# CRTTEST with its own MSVCRT.DLL the same way, in C:\CRT (room on
+# test.img for the registry hive REGTEST writes)
+mmd -i "$hd@@32256" ::/CRT
+mcopy -o -i "$hd@@32256" "$b/CRTTEST.EXE" "$b/MSVCRT.DLL" ::/CRT/
 # The kernel's file system checks (FSTEST, FSLOCK) the same way, in C:\FS
 mmd -i "$hd@@32256" ::/FS
 mcopy -o -i "$hd@@32256" "$b/FSTEST.EXE" "$b/FSLOCK.COM" ::/FS/

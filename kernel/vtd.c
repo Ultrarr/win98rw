@@ -17,6 +17,7 @@
  * the fast interrupts since the last slow one (pcspk.sub) and the PIT's
  * count in the current sample period. */
 #include "kernel.h"
+#include "usb.h"
 
 u32 vtd_real_period = 65536;
 static u32 want_period = 65536;     /* what the VMs asked for (at least 64) */
@@ -134,6 +135,8 @@ void vtd_recalc(void)
     }
     if (ntk_period && ntk_period < m)
         m = ntk_period;             /* WDM timers (ntk.c) */
+    if (usb_period && usb_period < m)
+        m = usb_period;             /* USB input and serial devices (usb.c) */
     if (m < 64)
         m = 64;                     /* about 18.6 kHz, enough for PC speaker sound */
     if (m != want_period)

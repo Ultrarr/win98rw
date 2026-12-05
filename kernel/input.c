@@ -41,7 +41,8 @@
  *         u16 0
  *   413h  EBX = 1: start the kernel's PS/2 mouse driver. EAX = 0, or
  *         5 when the port is in use (a DOS driver), 21 when no mouse
- *         answers. EBX = 0: stop it.
+ *         answers and there is no USB controller (USB mice, usbhid.c,
+ *         send their movements here too). EBX = 0: stop it.
  *   414h  read the game port (port 201h, common/joy.h): EBX = the axes
  *         wanted (bits 0-3: joystick 1 X, Y, joystick 2 X, Y; 0 = all).
  *         -> ECX = time of axis 0 | axis 1 << 16, EDX = axis 2 | axis 3
@@ -54,6 +55,7 @@
  * ends. */
 #include "kernel.h"
 #include "../common/joy.h"
+#include "usb.h"
 
 
 #define RING 256u
@@ -272,6 +274,19 @@ static void packet(void)
 
 int input_mouse_on(void) { return mouse_on; }
 
+/* a USB mouse's report (usbhid.c): the same events as a PS/2 packet's */
+void input_usb_mouse(s32 dx, s32 dy, s32 dz, u8 nb)
+{
+    if (!dx && !dy && !dz && nb == buttons)
+        return;
+    sum_x += dx;
+    sum_y += dy;
+    sum_z += dz;
+    buttons = nb;
+    push(3, nb, dx, dy, dz);
+    vmouse_ps2(dx, dy, dz, nb);
+}
+
 /* IRQ 12 with the kernel's driver on: 1 (the IRQ is ours) */
 int input_irq12(void)
 {
@@ -415,6 +430,8 @@ void input_vendor_call(struct regs *r)
             break;
         if (r->ebx) {
             r->eax = (u32)mouse_start();
+            if (r->eax == 21 && usb_nhc)
+                r->eax = 0;         /* no PS/2 mouse: USB mice (usbhid.c) still come */
         } else {
             mouse_stop();
             r->eax = 0;

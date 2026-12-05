@@ -14,6 +14,7 @@
  * fields, and a V86 frame is simply 16 bytes longer.
  */
 #include "kernel.h"
+#include "usb.h"
 #include "kfs.h"
 #include "bootinfo.h"
 const char *vmm_getenv(const char *name);   /* vmm.c */
@@ -2019,6 +2020,8 @@ int dpmi_trap(struct regs *r)
             ntk_vendor_call(r);
         else if (r->eax >= 0x440 && r->eax < 0x449)
             dioc_vendor_call(r);
+        else if (r->eax >= 0x450 && r->eax < 0x456)
+            usb_vendor_call(r);
         else
             registry_vendor_call(r);
         return 1;
@@ -2057,6 +2060,8 @@ int dpmi_trap(struct regs *r)
                     ntk_vendor_call(r);
                 else if (r->eax >= 0x440 && r->eax < 0x449)
                     dioc_vendor_call(r);
+                else if (r->eax >= 0x450 && r->eax < 0x456)
+                    usb_vendor_call(r);
                 else
                     registry_vendor_call(r);
                 return 1;
