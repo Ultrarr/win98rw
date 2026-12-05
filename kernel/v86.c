@@ -133,7 +133,7 @@ int v86_trap(struct regs *r)
             return 1;
         }
     }
-    kprintf("v86: unhandled instruction %x %x %x at %x:%x\n",
+    kprintf("v86: VM %u: unhandled instruction %x %x %x at %x:%x\n", vm_cur ? vm_cur->id : 0,
             op, peek8(ip + 1), peek8(ip + 2), r->cs, r->eip);
     return 0;
 }

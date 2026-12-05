@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * DPMI 0.9 host for one client in VM 1 (what the 9x VMM offers DOS
- * extenders such as DOS/4GW, CauseWay or DJGPP programs).
+ * DPMI 0.9 host (what the 9x VMM offers DOS extenders such as DOS/4GW,
+ * CauseWay or DJGPP programs): one client in VM 1 (W32RUN and the Win32
+ * programs) and one in every other DOS VM, each with a struct dpmi_host of
+ * its own (docs/DOSRUN.md, "DPMI in DOS windows").
  *
  * The client runs at ring 3 in protected mode with its own LDT. Its INT n
  * instructions hit DPL-0 gates and arrive here as #GP; INT 31h is the DPMI
@@ -608,6 +610,39 @@ static void as_switch(u32 a);
 static void as_drop(u32 a);
 static void ct_reset(void);
 
+/* Is real-mode seg:off code that goes away with the client: in a DOS
+ * memory block its PSP owns, or one of the host's real-mode callbacks?
+ * A vector the client set with 0201h is put back at its end only then: a
+ * DOS extender's real-mode part may hook a vector before it enters
+ * protected mode and unhook it from protected mode with 0201h, and the
+ * value seen at its first 0201h call is then its own hook. (A DOS VM's
+ * client; the system VM's W32RUN gets all its vectors back.) */
+static u16 rmcb_seg, rmcb_off0;     /* the real-mode callback stubs (0303h), 4 bytes apart */
+static u32 n_rmcb;
+
+static int rm_client_code(u16 seg, u16 off)
+{
+    u32 lin = ((u32)seg << 4) + off;
+    if (rmcb_seg && seg == rmcb_seg && off >= rmcb_off0 && off < rmcb_off0 + n_rmcb * 4)
+        return 1;
+    if (!H->cl.psp || !boot.lol_seg)
+        return 0;
+    u16 m = peek16(((uptr)boot.lol_seg << 4) + boot.lol_off - 2);
+    for (u32 guard = 0; guard < 4096; guard++) {
+        uptr a = (uptr)m << 4;
+        u8 sig = peek8(a);
+        if (sig != 'M' && sig != 'Z')
+            break;
+        u32 start = ((u32)m + 1) << 4, end = start + ((u32)peek16(a + 3) << 4);
+        if (lin >= start && lin < end)
+            return peek16(a + 1) == H->cl.psp;
+        if (sig == 'Z')
+            break;
+        m = (u16)(m + peek16(a + 3) + 1);
+    }
+    return 0;
+}
+
 static void cleanup(void)
 {
     if (H->active)
@@ -634,7 +669,7 @@ static void cleanup(void)
         H->blocks[i].used = 0;
     }
     for (u32 v = 0; v < 256; v++) {
-        if (H->rmvec_saved[v]) {
+        if (H->rmvec_saved[v] && (!DOSHOST || rm_client_code(peek16(v * 4 + 2), peek16(v * 4)))) {
             poke16(v * 4, H->rmvec_orig[v][1]);
             poke16(v * 4 + 2, H->rmvec_orig[v][0]);
             H->rmvec_saved[v] = 0;
@@ -1874,8 +1909,6 @@ static int readable(uptr lin, u32 n);
 #define VIF_LOST_MS 250
 
 static u32 *sys_pdes;               /* host0's client range while a DOS VM's is in the directory */
-static u16 rmcb_seg, rmcb_off0;     /* the real-mode callback stubs (0303h), 4 bytes apart */
-static u32 n_rmcb;
 
 static u32 host_pages(void) { return (sizeof(struct dpmi_host) + 4095) / 4096; }
 

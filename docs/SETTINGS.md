@@ -44,7 +44,8 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `VCACHE` | 32–4096, default 256 | kernel | VCACHE's size in KiB |
 | `USB` | `ON`, `OFF` | kernel | `OFF`: no USB stack, the BIOS keeps the controllers ([USB.md](USB.md#environment-variables)) |
 | `P6EMU` | `1`, `0` | kernel | P6 instruction emulation (CMOV and others) |
-| `DOSRUN` | `AUTO`, `RAM`, `DISK`, `OFF` | KERNEL32 | where the desktop's image goes while a DOS program with DPMI has the machine, or no handover ([DOSRUN.md](DOSRUN.md)) |
+| `DOSRUN` | `OFF`, `AUTO`, `RAM`, `DISK` | KERNEL32 | `OFF` (default): a DOS program a GUI program starts runs in a DOS window next to the desktop; the others hand it the whole machine, with the desktop's image where the kernel decides, in memory or on disk ([DOSRUN.md](DOSRUN.md)) |
+| `VMDPMI` | `ON`, `OFF` | kernel | a DPMI host in every DOS VM ([DOSRUN.md](DOSRUN.md#dpmi-in-dos-windows)); `OFF`: only the system VM has DPMI |
 | `IMPORTS` | `lazy`, `strict` | KERNEL32 | `strict` refuses to load a program with a missing import (by default the import fails only when called) |
 | `SOUND` | `auto`, `wdm`, `native`, `sb`, `wss`, `ac97`, `spk`, `none` | WINMM | the sound driver ([TESTING.md](TESTING.md#sound-in-win32-programs-winmm)) |
 | `MIDI` | `fm`, `mpu` | WINMM | which MIDI port `MIDI_MAPPER` plays on first |

@@ -1,19 +1,23 @@
 # DOS programs that need the whole machine
 
 A DOS program that needs DPMI (a DOS/4GW, DOS/32A, PMODE/W, CauseWay
-or DJGPP game) can be started from the desktop: from FM, the Start
-menu's Run, or any Win32 program through `CreateProcess`. The desktop
-goes out of memory, the program gets the machine as if it had been
-started from plain DOS, and when it ends the desktop comes back as it
-was: windows, programs, their memory and threads.
+or DJGPP game) started from the desktop (FM, the Start menu's Run, or
+any Win32 program through `CreateProcess`) runs in a DOS window by
+default: every DOS VM gets a DPMI host of its own
+([DPMI in DOS windows](#dpmi-in-dos-windows)), and the desktop stays.
 
-Why it is needed: the kernel's DPMI host takes one client, and while the
-desktop runs that client is `W32RUN` with every Win32 program in it
-(`kernel/dpmi.c`, [STRUCTURE.md](STRUCTURE.md#how-it-works)). A second
-client would need its own descriptors, memory and interrupt vectors next
-to the desktop's, and a game with IOPL 3 that programs the PIT, the PIC
-and DMA directly next to a running desktop. Handing the machine over
-avoids both, and the game runs as fast as it does from DOS.
+The older way is still there as an option (`W98RW_DOSRUN`, "Unload the
+desktop for DOS programs" on the win98rw settings page, off by default):
+the desktop goes out of memory, the program gets the machine as if it
+had been started from plain DOS, and when it ends the desktop comes back
+as it was: windows, programs, their memory and threads. A game gets more
+memory and runs as fast as from DOS that way, with nothing else running.
+
+Why the handover exists: the system VM's client is `W32RUN` with every
+Win32 program in it (`kernel/dpmi.c`,
+[STRUCTURE.md](STRUCTURE.md#how-it-works)), so a DOS program that KERNEL32
+runs in VM 1 cannot be a second client next to it. Handing the machine
+over lets it be the only one.
 
 ## What happens
 
@@ -92,9 +96,13 @@ that many bytes of an LZ4 block; 0 means a page of zeros, FFFFh the page
 as it is (when LZ4 does not make it smaller than 4000 bytes). In memory
 it is a chain of frames, 4092 bytes of image and a link each.
 
-`SET W98RW_DOSRUN=RAM` or `DISK` (read by KERNEL32 when it starts the
-program) forces where the image goes; `OFF` turns the handover off: a
-DOS program then gets no DPMI while the desktop runs, as before.
+`W98RW_DOSRUN` (read by KERNEL32 when it starts the program, from the
+environment or the settings page, [SETTINGS.md](SETTINGS.md)) chooses:
+`OFF`, the default, starts DOS programs of GUI processes in a DOS window
+(`DOSPRMPT.EXE`) and never hands the machine over; `AUTO` hands it over
+with the image where the rule puts it; `RAM` or `DISK` force where the
+image goes. A console program's DOS child runs in VM 1 as before and,
+with `OFF`, gets no DPMI there.
 
 ## Vendor API
 
@@ -110,8 +118,8 @@ KERNEL32 exports `W98RW_DosRunInfo(DWORD info[8])` with 321h's answer.
 - DOS windows (VMs 2-8) must be closed: with another VM running, the
   program gets no DPMI, as before (the other VMs would share DOS and the
   screen with it).
-- Only programs KERNEL32 starts get the machine; DPMI inside a DOS window
-  is still not there ([PLAN.md](PLAN.md)).
+- Only programs KERNEL32 starts get the machine; in a DOS window the
+  program has a host of its own instead (below).
 - A sound that is playing when the program starts is not resumed
   afterwards: the program reprograms the card, and the stream that was
   playing has to be started again.
@@ -155,3 +163,56 @@ memory must read the same afterwards, the window and the thread must be
 there, the free memory as before (give or take the disk cache); a DOS
 program without DPMI must run without a handover, and with
 `W98RW_DOSRUN=OFF` DPMITEST must get no DPMI.
+
+## DPMI in DOS windows
+
+Every DOS VM other than VM 1 (a DOS window, a full-screen DOS session,
+`NEWVM`) gets its own DPMI 0.9 host when a program there first calls
+the DPMI entry point (INT 2Fh AX=1687h). The host's state lives in a
+`struct dpmi_host` (`kernel/dpmi.c`): the LDT, the protected-mode and
+real-mode vectors, memory blocks, contexts, exception handlers and the
+client's page tables. The system VM's host (`host0`, `W32RUN` and every
+Win32 program) is one of them, held in the kernel image; a DOS VM's
+(about 40 KiB) is allocated when its program enters protected mode and
+freed when it ends ("dpmi: VM n's host is gone" in the log). With no DPMI
+program in a DOS window nothing is allocated.
+
+- Address space: all clients' memory sits in the same linear range
+  (4 MiB to 2.75 GiB). The page directory entries of that range are
+  swapped when the scheduler switches VMs (`dpmi_vm_switch`), as the
+  0-4 MiB page table of each VM already is; the LDT descriptor in the GDT
+  is reloaded. The shared arena above stays the desktop's.
+- Privilege: the system client runs with IOPL 3 and the real interrupt
+  flag, a DOS VM's client with IOPL 0. Its port I/O faults through the
+  TSS bitmap and the kernel performs it with the same virtual devices a
+  V86 program sees (the PIC, PIT, DMA, the keyboard controller, VGA,
+  Sound Blaster); CLI, STI, PUSHF/POPF and INT 31h AX=0900h-0902h work on
+  a virtual interrupt flag. A client that keeps interrupts off for
+  250 ms in protected mode has them turned back on (logged).
+- Interrupts: an IRQ while the client runs goes to its protected-mode
+  handler (or reflects to real mode); one that comes while it is in real
+  mode (a DOS call, a 0300h call) and is hooked in protected mode goes up
+  to the handler on a locked stack and back down. Real-mode callbacks
+  (INT 31h AX=0303h/0304h, 16 per VM) take a real-mode far call into
+  the client.
+- Selector 0040h is the BIOS data area, as DOS extenders expect.
+- `SET W98RW_VMDPMI=OFF` ("DPMI in DOS windows" on the settings page)
+  turns it off: then only VM 1 has DPMI.
+
+The specification it follows is the public DPMI 0.9 standard (DPMI
+Committee, 1991) and Intel's documentation of V86 mode and IOPL, see
+[CLEANROOM.md](CLEANROOM.md).
+
+Tests (main group): `DOSPRMPT /T` types `DPMITEST /T` into its window
+(16- and 32-bit clients, ports, CLI/STI, a timer IRQ that comes while the
+client is in real mode, a real-mode callback) and runs Open Watcom's
+`WMAKE.EXE` under `DOS4GW.EXE` (`C:\W4G` on `hd.img`, fetched by
+`scripts/dos4gw.sh`); `GUITEST` starts `DPMITEST.COM` with
+`CreateProcess`, which opens a DOS window for it.
+
+Not there yet: VCPI; more than one client per VM at a time (a DPMI
+program that starts another DPMI program); planar 16-colour graphics
+drawn from protected mode in a window (mode 13h and text work, the other
+VGA modes need full screen); a DJGPP program in the tests (no DJGPP
+binary in the build's downloads yet; DJGPP's calls are the same 0.9 ones
+DPMITEST makes).

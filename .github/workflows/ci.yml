@@ -95,6 +95,13 @@ jobs:
           path: build/reactos-src
           key: reactos-${{ hashFiles('scripts/reactos.env', 'scripts/reactos.sh', 'tools/xdkgen.py', 'ntkern/reactos/patches/*.patch') }}
 
+      # DOS4GW.EXE and WMAKE.EXE from Open Watcom for the DPMI test in a DOS window
+      - name: Cache DOS/4GW test program
+        uses: actions/cache@v4
+        with:
+          path: build/dos4gw
+          key: dos4gw-${{ hashFiles('scripts/dos4gw.env', 'scripts/dos4gw.sh') }}
+
       - name: Build and boot-test in QEMU
         run: docker run --rm -v "$PWD:/src" -w /src -e "TEST_GROUPS=${{ matrix.tests }}" win98rw-tools make CPU=${{ matrix.cpu }} test
 

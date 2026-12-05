@@ -79,6 +79,7 @@ versions, and some of them end up in the disk images that CI publishes.
 | FreeDOS kernel (`KERNEL.SYS`, boot sector), from the fork <https://github.com/RabbitRu/freedos-libretto> at the commit in `scripts/freedos.env` | GPL-2.0-or-later | `scripts/freedos.sh` | the boot floppies and disk images |
 | FreeCOM 0.86 (`COMMAND.COM`), <https://github.com/FDOS/freecom>, release `com086` | GPL-2.0-or-later | `scripts/freedos.sh` | the boot floppies and disk images |
 | ReactOS 0.4.16 at the commit in `scripts/reactos.env`, <https://github.com/reactos/reactos>: `drivers/ksfilter/ks`, `drivers/wdm/audio/backpln/portcls`, `drivers/wdm/audio/drm/drmk` and the headers of `sdk/include` | GPL-2.0 (the headers: mostly public domain or LGPL-2.1-or-later, as each file says) | `scripts/reactos.sh` | `KS.SYS`, `PORTCLS.SYS`, `DRMK.SYS` in `wdmsnd.img` |
+| Open Watcom V2 snapshot `2025-12-01-Build` (`ow-snapshot.tar.xz`, checked against `scripts/dos4gw.env`), <https://github.com/open-watcom/open-watcom-v2>: `binw/dos4gw.exe` (DOS/4GW 2.01, Tenberry Software, redistributable with Open Watcom programs) and `binw/wmake.exe` | Sybase Open Watcom Public License 1.0 | `scripts/dos4gw.sh` | `C:\W4G` on `hd.img`, a test of DPMI in a DOS window |
 | Wine 11.0 conformance tests for ddraw, dsound, d3d8 and d3d9, plus `include/wine/test.h` and `include/wine/debug.h`, checked against `tests/wine/SHA256SUMS` | LGPL-2.1-or-later | `scripts/winetest.sh` | the test programs `*_T.EXE` and `wine-hd.img` of `make winetest` |
 
 ### Only with `make system VCREDIST=1`

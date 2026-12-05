@@ -146,13 +146,17 @@ run only in VM 1.
 ## DOS games from the desktop
 
 A DOS program that needs DPMI (DOS/4GW and the like) started from the
-desktop gets the whole machine while the desktop is out of memory
+desktop opens in a DOS window with a DPMI host of its own; with
+"Unload the desktop for DOS programs" on (win98rw settings page) it gets
+the whole machine while the desktop is out of memory instead
 ([DOSRUN.md](DOSRUN.md)). What to check on a laptop:
 
-1. Close the DOS windows. In FM, start a DOS/4GW game (or
-   `C:\TESTS\DPMITEST.COM`): the screen goes to text mode, the game
-   runs with its sound and mouse, and after it ends the desktop comes
-   back with FM and the other programs as they were.
+1. In FM, start a DOS/4GW game (or `C:\TESTS\DPMITEST.COM`): a DOS
+   window opens and the game runs there; Alt+Enter takes it to full
+   screen with its sound and mouse and back. With the unloading option
+   on (and the DOS windows closed), the screen goes to text mode
+   instead, and after the game ends the desktop comes back with FM and
+   the other programs as they were.
 2. At the DOS prompt after `Shut Down`: `W32RUN DRUNTEST`. It runs
    `DPMITEST` from a small desktop three times and prints how long the
    desktop took to go out and come back, how big its image was and

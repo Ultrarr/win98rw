@@ -242,7 +242,8 @@ const struct cpl_opt cpl_opts[] = {
     CH(USB, GEN, 1, "ON|OFF", 0),
     CH(P6EMU, GEN, 1, "1|0", 0),
     /* programs, read when one starts */
-    CH(DOSRUN, GEN, 0, "AUTO|RAM|DISK|OFF", 0),
+    CH(DOSRUN, GEN, 0, "AUTO|RAM|DISK|OFF", 3),
+    CH(VMDPMI, GEN, 1, "ON|OFF", 0),
     CH(IMPORTS, GEN, 0, "lazy|strict", 0),
     CH(SOUND, GEN, 0, "auto|wdm|native|sb|wss|ac97|spk|none", 0),
     CH(MIDI, GEN, 0, "fm|mpu", 0),
