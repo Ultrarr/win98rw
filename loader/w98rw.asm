@@ -480,6 +480,7 @@ cpu_ok:
         mov     [bi_lol_off], bx
         pop     es
         call    disk_info
+        call    font_info
         mov     word [bi_stub_off], v86_stubs
         mov     word [bi_stub_len], v86_pool - v86_stubs
         mov     ax, cs
@@ -650,6 +651,40 @@ disk_info:
 .bddone:
         pop     es
         ret
+
+; The video BIOS's character fonts (INT 10h AX=1130h): the kernel draws
+; characters with them for DOS windows in graphics modes (kernel/vvga.c).
+font_info:
+        push    es
+        push    bp
+        mov     si, font_kinds
+        mov     di, bi_font8
+.next:  mov     bh, [si]
+        push    si
+        push    di
+        mov     ax, 1130h
+        xor     bp, bp
+        push    ds
+        pop     es
+        int     10h
+        mov     ax, es
+        pop     di
+        pop     si
+        mov     cx, ds
+        cmp     ax, cx
+        jne     .got
+        test    bp, bp
+        jz      .skip                   ; not answered
+.got:   mov     [di], bp
+        mov     [di + 2], ax
+.skip:  add     di, 4
+        inc     si
+        cmp     si, font_kinds + 4
+        jb      .next
+        pop     bp
+        pop     es
+        ret
+font_kinds      db 3, 4, 2, 6           ; 8x8 0-127, 8x8 128-255, 8x14, 8x16
 
 ; The kernel returns here in virtual 8086 mode: CS = DS = SS = our segment.
 v86_entry:
@@ -1031,6 +1066,10 @@ bi_upcase_off   dw 0
 bi_nbios        dd 0                    ; BIOS hard disks below
 bi_bdisk        times 4 * 12 db 0       ; unit, sector 0 read, cylinders, heads, sectors, -, checksum
 bi_serial       times 26 dd 0           ; volume serial numbers of A: .. Z: (0: unknown)
+bi_font8        dd 0                    ; the video BIOS's fonts (INT 10h AX=1130h): 8x8 0-127,
+bi_font8hi      dd 0                    ; 8x8 128-255, 8x14, 8x16, as seg:off (0: unknown)
+bi_font14       dd 0
+bi_font16       dd 0
 
 ; INT 15h/87h block move descriptor table
              align 8

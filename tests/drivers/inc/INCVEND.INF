@@ -1,0 +1,24 @@
+; INCVEND.INF - a maker's INF that INCTEST.INF includes (as ATI's capture
+; INFs include their ativmvxx.inf): sections run with HKR the including
+; device's driver key.
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+Class=MEDIA
+Provider=%W98RW%
+
+[DefaultInstall]
+AddReg=Vendor.AddReg
+
+[Vendor.AddReg]
+HKR,,VendorNeeds,,"1"
+
+[Vendor.Extra]
+AddReg=Vendor.Extra.AddReg
+
+[Vendor.Extra.AddReg]
+HKR,,VendorAlso,,"1"
+
+[Strings]
+W98RW="win98rw"

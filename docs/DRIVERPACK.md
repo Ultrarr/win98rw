@@ -138,6 +138,65 @@ installing drivers), with the device's own Enum key: files from
 INF kept as `INF\OEMn.INF`, and `Driver=`, `HardwareID`, `DeviceDesc`,
 `Mfg`, `MatchingDeviceId` in the registry.
 
+## INF directives
+
+DRVINST (`tools/drvinst/install.c`, `dosedit.c`) carries out these
+directives of an install section, in this order:
+
+| Directive | What it does |
+|---|---|
+| `Include` | loads the INFs it names: next to the driver's INF first (ATI's `ativmvxx.inf`), else in `C:\WINDOWS\INF` |
+| `Needs` | runs the named sections of the included INFs as part of this install (same `HKR`), each once, before the section's own work |
+| `AlsoInstall` | `Section(file.inf)`: `Include` and `Needs` in one (Windows 98 SE) |
+| `DelFiles`, `RenFiles`, `CopyFiles` | files; a section a directive names may also come from an included INF (`DVCR.UpdateIni` of `msdv.inf`) |
+| `UpdateInis` | whole INI lines |
+| `UpdateIniFields` | fields of one INI line (`drivers=mmsystem.dll msmixmgr.dll`): replaced, removed or appended; flags bit 0 makes `*` a wildcard, bit 1 appends with `,` |
+| `UpdateAutoBat` | `AUTOEXEC.BAT` in the boot drive's root: `CmdDelete`, `UnSet`, `PrefixPath`, `RemOldPath`, `TmpDir`, then `CmdAdd` |
+| `UpdateCfgSys` | `FDCONFIG.SYS` (FreeDOS reads it before `CONFIG.SYS`; `CONFIG.SYS` when there is none): `DevRename`, `DevDelete`, then `DevAddDev`, `Files`, `Buffers`, `Stacks`, `LastDrive` |
+| `DelReg`, `AddReg` | the registry; `HKR` is the driver key |
+| `<section>.HW` | its `DelReg`/`AddReg` with `HKR` the device's own key in `HKLM\Enum` |
+| `Reboot`, `Restart` | DRVINST says a restart is needed |
+
+The syntax is the Windows 95/98 one (Resource Kit appendix on INF files,
+the DDK's INF reference). Where those say nothing, our choices:
+
+- `CmdAdd` lines go before the line that starts win98rw (`W98RW`,
+  `W32RUN`, or `WIN`), so a sound card's DOS set-up runs first; a line
+  that is there already is not added again.
+- `DevAddDev` with a bare file name loads it from `C:\WINDOWS\`; flag 1
+  puts the line first, otherwise last; a driver already loaded is not
+  added twice.
+- `Files`, `Buffers` and `LastDrive` are only raised, never lowered.
+- `UpdateIniFields` keeps the line's own separator, drops its comment, and
+  adds the line (and section) when it is missing and a new field is given;
+  a new field whose old field is not there is appended.
+- On the host (making a disk image) the boot root is the directory above
+  the Windows directory.
+
+### win98rw's own system INFs
+
+WDM drivers' INFs include INFs that come with Windows 98 (`ks.inf`,
+`wdmaudio.inf`, `kscaptur.inf`, `ksfilter.inf`, `msdv.inf`) and name
+sections of them with `Needs` and `AlsoInstall`. win98rw has its own
+files under those names in `tools/drvinst/inf/`, written for our WDM layer
+(only the section names are the interface); `make system` puts them in
+`C:\WINDOWS\INF`. `KS.Registration` sets `DevLoader=*ntkern` unless the
+driver's INF gives one; the others have nothing to do on win98rw (WINMM
+finds WDM sound cards by their device interfaces, there is no DirectShow
+kernel-streaming proxy or DV codec) and are there so the install finds
+them.
+
+### Removing a driver
+
+`DRVINST /R device` (a hardware id, or the device's key below
+`HKLM\Enum`) removes its driver key and Enum key. If the INF the driver
+came from (`InfPath`, `InfSection` in the driver key) has uninstall
+directives, as ATI's have, they run first: `UninstallFiles` and
+`CleanFiles` delete the files of the `CopyFiles` sections they name,
+`UninstallReg` and `CleanReg` take away the values of the `AddReg`
+sections they name (and their keys once empty), `UninstallUpdateInis`
+removes the lines an `UpdateInis` section wrote.
+
 ## Compressed files
 
 Driver disks of that time ship most files compressed by Microsoft's

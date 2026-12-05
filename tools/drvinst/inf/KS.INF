@@ -1,0 +1,24 @@
+; KS.INF - win98rw's own INF behind "Include = ks.inf" in WDM drivers'
+; INFs (sound, TV and video capture): the sections they name with Needs or
+; AlsoInstall. Written for win98rw from what our WDM layer needs
+; (docs/WDM.md); only the section names are the drivers' interface.
+; Kernel streaming itself (KS.SYS, KSUSER.DLL) is always on the system
+; disk, so nothing is copied.
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+Class=MEDIA
+Provider=%W98RW%
+
+; A WDM driver is loaded by NTKERN.VXD. Most INFs say so themselves
+; (HKR,,DevLoader,,*ntkern); for those that leave it to this section the
+; value is set without overwriting one the INF gives.
+[KS.Registration]
+AddReg=KS.Registration.AddReg
+
+[KS.Registration.AddReg]
+HKR,,DevLoader,2,*ntkern
+
+[Strings]
+W98RW="win98rw"

@@ -187,6 +187,19 @@ void streams_process_end(DWORD pid);
 void spk_note(u8 s, u8 d1, u8 d2);     /* a MIDI channel message: one note at a time */
 void spk_all_off(void);
 /* ------------------------------------------------------------ fm.c */
+/* MIDI on a WDM driver's MIDI pin (wdm.c): the device, then the
+ * handles of the process that opened it */
+int wdm_midi_probe(void);               /* 1: there is one */
+const char *wdm_midi_name(void);
+u32 wdm_midi_tech(void);                /* MOD_FMSYNTH, MOD_MIDIPORT, ... */
+u32 wdm_midi_voices(void);
+int wdm_midi_has_volume(void);
+int wdm_midi_open(void);                /* MMSYSERR_* */
+void wdm_midi_close(void);
+void wdm_midi_send(const u8 *b, u32 n);
+void wdm_midi_set_volume(u32 v);        /* 0xRRRRLLLL */
+u32 wdm_midi_get_volume(void);
+
 int fm_probe(void);
 int fm_voices(void);
 int fm_opl3(void);

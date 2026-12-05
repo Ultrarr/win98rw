@@ -1,0 +1,86 @@
+; INCTEST.INF - DRVINST's directives beyond files and the registry, for
+; cfgtest: Include/Needs/AlsoInstall (win98rw's KS.INF, WDMAUDIO.INF,
+; MSDV.INF and a maker's INCVEND.INF next to this one), .HW sections,
+; UpdateIniFields, UpdateAutoBat, UpdateCfgSys and the uninstall
+; directives DRVINST /R runs.
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+Class=MEDIA
+Provider=%W98RW%
+
+[Manufacturer]
+%W98RW%=Models
+
+[Models]
+%Wdm.Desc%=WdmDev, PCI\VEN_1234&DEV_5678
+%Dos.Desc%=DosDev, *W98RW02
+
+[DestinationDirs]
+DefaultDestDir=11
+
+; a WDM driver the way the pack's INFs are written: KS.Registration sets
+; DevLoader, DefaultInstall comes from the maker's included INF, and
+; AlsoInstall names KS.Registration again (it runs once)
+[WdmDev]
+Include=ks.inf, wdmaudio.inf, incvend.inf, msdv.inf
+Needs=KS.Registration, WDMAUDIO.Registration, DefaultInstall
+AlsoInstall=KS.Registration(ks.inf), Vendor.Extra(incvend.inf)
+AddReg=WdmDev.AddReg
+UpdateInis=DVCR.UpdateIni
+
+[WdmDev.AddReg]
+HKLM,Software\win98rw\IncTest,Own,,"own"
+
+[WdmDev.HW]
+AddReg=WdmDev.HW.AddReg
+
+[WdmDev.HW.AddReg]
+HKR,,HwValue,,"hw"
+
+; a sound card with a DOS part
+[DosDev]
+CopyFiles=DosDev.Files
+UpdateInis=DosDev.Ini
+UpdateIniFields=DosDev.Fields
+UpdateAutoBat=DosDev.Bat
+UpdateCfgSys=DosDev.Cfg
+AddReg=DosDev.AddReg
+UninstallFiles=DosDev.Files
+UninstallReg=DosDev.AddReg
+UninstallUpdateInis=DosDev.Ini
+Restart
+
+[DosDev.Files]
+dosdrv.sys
+
+[DosDev.Ini]
+system.ini,386Enh,,"IncTest=1"
+
+[DosDev.Fields]
+system.ini,boot,drivers,msmixmgr.dll
+system.ini,boot,drivers,,new.drv
+system.ini,386Enh,EMMExclude,,C000-CFFF,2
+system.ini,386Enh,Wild,old*.dll,new.dll,1
+
+[DosDev.Bat]
+CmdDelete=oldinit
+CmdAdd=dosinit.exe,"/q"
+UnSet=BLASTER
+PrefixPath=11
+
+[DosDev.Cfg]
+DevDelete=olddrv.sys
+DevAddDev=dosdrv.sys,device,1,"/x"
+Files=60
+Buffers=10
+LastDrive=E
+
+[DosDev.AddReg]
+HKLM,Software\win98rw\IncDos,Value,,"dos"
+
+[Strings]
+W98RW="win98rw"
+Wdm.Desc="Include test (WDM)"
+Dos.Desc="Include test (DOS)"

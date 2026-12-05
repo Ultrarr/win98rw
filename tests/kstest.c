@@ -106,14 +106,23 @@ void __stdcall start(void)
     SP_DEVICE_INTERFACE_DATA id;
     ZeroMemory(&id, sizeof id);
     id.cbSize = sizeof id;
-    CHECK(SetupDiEnumDeviceInterfaces(set, NULL, &KSCATEGORY_RENDER, 0, &id), "no render interface");
+    /* two: the wave filter ("...\Wave") and the FM synthesizer's MIDI filter */
     static BYTE buf[512];
     SP_DEVICE_INTERFACE_DETAIL_DATA_A *det = (void *)buf;
-    det->cbSize = sizeof *det;
-    DWORD need = 0;
-    CHECK(SetupDiGetDeviceInterfaceDetailA(set, &id, det, sizeof buf, &need, NULL), "interface detail");
-    CHECK(!SetupDiEnumDeviceInterfaces(set, NULL, &KSCATEGORY_RENDER, 1, &id) && GetLastError() == ERROR_NO_MORE_ITEMS,
-          "a second render interface");
+    static char wave[512];
+    for (DWORD i = 0; i < 2; i++) {
+        CHECK(SetupDiEnumDeviceInterfaces(set, NULL, &KSCATEGORY_RENDER, i, &id), "no render interface");
+        det->cbSize = sizeof *det;
+        DWORD need = 0;
+        CHECK(SetupDiGetDeviceInterfaceDetailA(set, &id, det, sizeof buf, &need, NULL), "interface detail");
+        DWORD n = lstrlenA(det->DevicePath);
+        if (n > 5 && !lstrcmpiA(det->DevicePath + n - 5, "\\Wave"))
+            lstrcpyA(wave, det->DevicePath);
+    }
+    CHECK(!SetupDiEnumDeviceInterfaces(set, NULL, &KSCATEGORY_RENDER, 2, &id) && GetLastError() == ERROR_NO_MORE_ITEMS,
+          "a third render interface");
+    CHECK(wave[0], "no wave filter");
+    lstrcpyA(det->DevicePath, wave);
     SetupDiDestroyDeviceInfoList(set);
     note("filter %s", det->DevicePath);
     HANDLE filter = CreateFileA(det->DevicePath, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,

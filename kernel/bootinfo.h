@@ -47,6 +47,7 @@ struct bootinfo {
         u32 sum;                        /* sum = rol(sum, 1) + each dword of sector 0 */
     } PACKED bdisk[4];
     u32 serial[26];                     /* volume serial numbers of A:..Z: (INT 21h 6900h), 0 unknown */
+    u32 font8, font8hi, font14, font16; /* the video BIOS's fonts (INT 10h AX=1130h), seg:off, 0 unknown */
 } PACKED;
 extern struct bootinfo boot;
 #endif

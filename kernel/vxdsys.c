@@ -3,7 +3,7 @@
  * VxDs (mini-VDDs, AGP and memory helpers) link to: SHELL (17h), VWIN32
  * (2Ah), VTD (05h) and VKD (0Dh). Only what those drivers call is here;
  * the rest of each table logs "not implemented" and returns carry set.
- * Specification: docs/cleanroom/vxd-services.md, section 15.
+ * Specification: docs/cleanroom/vxd-services.md, sections 15 and 17.
  *
  * There is no ring-0 path into USER32 (KERNEL32 and USER32 are ring-3
  * code of their own), so appy time, posted messages and system broadcasts
@@ -159,6 +159,34 @@ static void vkd_remove(struct sregs *f) { f->eflags &= ~EFL_CF; }
 struct ddb vkd_ddb = { .req_device = 0x0D, .name = "VKD     " };
 static u32 vkd_tab[21];
 
+/* ---------------------------------------------------------------- DDRAW */
+
+/* Display VxDs and AGP miniports ask the DirectDraw device for write
+ * combining on their frame buffer: service 0 tells them it is there,
+ * service 1 (C: PHYSICAL_ADDRESS low, high, length, MEMORY_CACHING_TYPE)
+ * sets the caching of a physical range and returns an NTSTATUS. Write
+ * combining (MmWriteCombined 2, MmUSWCCached 5) takes a free variable
+ * MTRR; the other types keep what the range has (device memory is
+ * uncached, RAM write-back), as NTKERN's service 10 does. */
+#define STATUS_SUCCESS 0u
+#define STATUS_UNSUCCESSFUL 0xC0000001u
+#define STATUS_NOT_SUPPORTED 0xC00000BBu
+#define STATUS_INVALID_PARAMETER 0xC000000Du
+
+static void dd_version(struct sregs *f) { f->eax = 0x0400; f->eflags &= ~EFL_CF; }
+
+static u32 dd_cache_type(u32 lo, u32 hi, u32 len, u32 type)
+{
+    if (hi || !len || len - 1 > ~lo || type > 5)
+        return STATUS_INVALID_PARAMETER;
+    if (type == 2 || type == 5)
+        return kdrv_cache_range(lo, len, 1) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+    return STATUS_SUCCESS;
+}
+
+struct ddb ddraw_ddb = { .req_device = 0x4A, .name = "DDRAW   " };
+static u32 ddraw_tab[4];
+
 /* ------------------------------------------------------------- tables */
 
 void vxdsys_services(void)
@@ -209,4 +237,10 @@ void vxdsys_services(void)
         { 0x02, vkd_remove },
     };
     vmm_builtin(&vkd_ddb, vkd_tab, sizeof vkd_tab / 4, vkd, sizeof vkd / sizeof vkd[0]);
+
+    static const struct builtin_svc ddraw[] = {
+        { 0x00, dd_version },
+    };
+    vmm_builtin(&ddraw_ddb, ddraw_tab, sizeof ddraw_tab / 4, ddraw, sizeof ddraw / sizeof ddraw[0]);
+    TAB_FN(ddraw_tab, 0x01, dd_cache_type);
 }
