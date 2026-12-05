@@ -487,7 +487,7 @@ static int mount(struct ioreq *ir)
         return fail(ir, 8);
     vol.vrp = v;
     vol.drive = ir->aux2;
-    static const char magic[8] = "W98RWIFS";
+    static const char magic[8] __attribute__((nonstring)) = "W98RWIFS";
     if (sectors(0, 1, sec, 0))
         return fail(ir, 0x15);
     for (int i = 0; i < 8; i++)
