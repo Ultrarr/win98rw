@@ -184,7 +184,7 @@ writing a large file by 4 to 6 %. Writing a large file is close because
 both systems copy the data into their cache; win98rw also links the new
 clusters into the FAT as it goes, a run of clusters at a time (Windows 98
 allocates later). Write-back itself runs in the background (at most 64
-sectors or 2 ms per timer tick before #PR, by the disk's interrupt since)
+sectors or 2 ms per timer tick before #170, by the disk's interrupt since)
 and is not in these numbers on either system.
 
 Windows 98's own numbers move between runs where a timer or the disk is
@@ -201,7 +201,7 @@ writing back what the probe wrote before it measured.
 
 ### The disk by interrupt
 
-Since #PR the kernel's IDE driver is moved on by the disk's interrupt
+Since #170 the kernel's IDE driver is moved on by the disk's interrupt
 (IRQ 14/15, [cleanroom/disk.md](cleanroom/disk.md)): the kernel waits for
 a transfer with interrupts on and writes the cache back in the
 background, instead of polling the drive with interrupts off. QEMU's disk
