@@ -19,8 +19,8 @@ from a hard disk or CF card straight into its desktop.
 - **Our kernel instead of VMM32.** `W98RW.COM` loads the `W98RW.SYS`
   kernel, which turns on paging and continues DOS in V86 mode. Built in:
   XMS 3.0, a DPMI 0.9 host (DOS/4GW programs run), up to eight DOS
-  machines, its own IDE disk driver, cache and FAT file system, and its
-  own USB stack (mice, keyboards, flash drives, serial adapters).
+  machines, its own IDE disk driver, cache and FAT file system, CD-ROM
+  drives with ISO 9660 and Joliet, and its own USB stack (mice, keyboards, flash drives, serial adapters).
 - **Windows 98 VxD drivers.** LE loader, VMM services and the built-in
   VPICD, VDMAD, VXDLDR, V86MMGR, CONFIGMG, VDD, IOS, IFSMgr and VCACHE
   (file system drivers mount the volumes IOS finds). The real
@@ -55,8 +55,9 @@ from a hard disk or CF card straight into its desktop.
   MS-DOS window (text and the VGA's graphics modes, with the mouse and
   the clipboard), in English and Russian.
 - **Speed.** Measured against Windows 98 on every CI run: the desktop
-  comes up in a third to a half of the time and takes six to seven times
-  less memory ([docs/BENCH.md](docs/BENCH.md)).
+  comes up in a quarter to two thirds of the time, takes about a fifth of
+  the memory, and every measured row, file calls included, is faster
+  ([docs/BENCH.md](docs/BENCH.md)).
 
 What is done and what is left: [docs/PLAN.md](docs/PLAN.md). How the code
 is organised: [docs/STRUCTURE.md](docs/STRUCTURE.md). All documents:
