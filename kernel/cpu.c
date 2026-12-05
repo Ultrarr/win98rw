@@ -138,6 +138,16 @@ void dump_regs(const struct regs *r)
 
 volatile u32 irq_events;
 
+/* Something a thread waiting for input (318h, ECX bit 0) wants to see,
+ * that comes without an interrupt of its own: a USB mouse's movement
+ * (polled from the timer), an event for the display owner. It wakes as on
+ * a keyboard interrupt, and Sleep(0) asks the scheduler again (31Ch). */
+void wake_input_waiters(void)
+{
+    __atomic_add_fetch(&irq_events, 1, __ATOMIC_RELAXED);   /* an IRQ may count too */
+    sched_hint.alone = 0;
+}
+
 /* Kernel code that serves the protected-mode client (INT 31h, the vendor
  * API, an interrupt pushed on its stack) reads and writes the client's
  * memory through the pointers and the stack the client has. When such an

@@ -222,6 +222,35 @@ int mm_map_demand(uptr lin, int writable, int committed)
     return 1;
 }
 
+/* mm_map_demand for n pages, a page table at a time: how many were
+ * mapped (fewer: no memory for a page table, or for the promises). An
+ * entry that was not present needs no INVLPG: the TLB keeps only present
+ * ones. */
+u32 mm_map_demand_n(uptr lin, u32 n, int writable, int committed)
+{
+    u32 done = 0, v = (committed ? PTE_DEMAND : PTE_LAZY) | (writable ? 6 : 4);
+    while (done < n) {
+        u32 *pt = pt_for(lin);
+        if (!pt)
+            return done;
+        u32 i = (lin >> 12) & 1023, m = 1024 - i;
+        if (m > n - done)
+            m = n - done;
+        for (u32 k = 0; k < m; k++) {
+            if (committed && nfree <= nreserved)
+                return done;
+            if (pt[i + k] & 1)
+                invlpg(lin + k * 4096);
+            pt[i + k] = v;
+            if (committed)
+                nreserved++;
+            done++;
+        }
+        lin += m * 4096;
+    }
+    return done;
+}
+
 static u32 *pte_of(uptr lin)
 {
     u32 pde = pd[lin >> 22];
@@ -312,6 +341,34 @@ u32 mm_unmap(uptr lin)
     *pte = 0;
     invlpg(lin);
     return phys;
+}
+
+/* mm_unmap for n pages, a page table at a time; page tables that are not
+ * there are skipped whole, and only present entries need an INVLPG */
+void mm_unmap_n(uptr lin, u32 n, int free_frames)
+{
+    while (n) {
+        u32 pde = pd[lin >> 22], i = (lin >> 12) & 1023, m = 1024 - i;
+        if (m > n)
+            m = n;
+        if (pde & 1) {
+            u32 *pt = (u32 *)P2V(pde & ~0xFFFu) + i;
+            for (u32 k = 0; k < m; k++) {
+                u32 e = pt[k];
+                if (!e)
+                    continue;
+                if (e & 1) {
+                    if (free_frames)
+                        frame_free(e & ~0xFFFu);
+                    invlpg(lin + k * 4096);
+                } else if (e & PTE_DEMAND)
+                    nreserved--;
+                pt[k] = 0;
+            }
+        }
+        lin += m * 4096;
+        n -= m;
+    }
 }
 
 /* The desktop's pages going out while a DOS program has the machine

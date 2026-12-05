@@ -45,14 +45,14 @@ void bc_init(void)
     bc_kb = kb;
 }
 
-static void lru_unlink(struct bcb *b)
+static inline __attribute__((always_inline)) void lru_unlink(struct bcb *b)
 {
     if (b->prev) B(b->prev)->next = b->next; else lru_head = b->next;
     if (b->next) B(b->next)->prev = b->prev; else lru_tail = b->prev;
     b->prev = b->next = 0;
 }
 
-static void lru_front(struct bcb *b)
+static inline __attribute__((always_inline)) void lru_front(struct bcb *b)
 {
     b->prev = 0;
     b->next = lru_head;
@@ -61,7 +61,7 @@ static void lru_front(struct bcb *b)
 }
 
 /* b becomes the most recently used */
-static void touch(struct bcb *b)
+static inline __attribute__((always_inline)) void touch(struct bcb *b)
 {
     if (lru_head != I(b)) {
         lru_unlink(b);
@@ -85,7 +85,7 @@ static void hash_del(struct bcb *b)
     b->hnext = 0;
 }
 
-static struct bcb *find_hot(u32 dev, u32 lba)
+static inline __attribute__((always_inline)) struct bcb *find_hot(u32 dev, u32 lba)
 {
     for (u32 k = 0; k < 2; k++)
         if (last[k] && last[k]->lba == lba && last[k]->dev == dev)
@@ -93,7 +93,7 @@ static struct bcb *find_hot(u32 dev, u32 lba)
     return NULL;
 }
 
-static struct bcb *find(u32 dev, u32 lba)
+static inline __attribute__((always_inline)) struct bcb *find(u32 dev, u32 lba)
 {
     struct bcb *b = find_hot(dev, lba);
     if (b)
@@ -322,7 +322,14 @@ int bc_write(u32 dev, u32 lba, u32 n, const void *src)
         return disk_rw(dev, lba, n, (void *)s, 1);
     }
     for (; n; n--, lba++, s += 512) {
-        struct bcb *b = bc_new(dev, lba);
+        struct bcb *b = find(dev, lba);
+        if (b) {                    /* cached: new contents in place */
+            touch(b);
+            memcpy(b->data, s, 512);
+            mark_dirty(b);
+            continue;
+        }
+        b = install(dev, lba);
         if (!b) {
             /* no room (all held): straight to the disk */
             if (disk_rw(dev, lba, 1, (void *)s, 1))
@@ -331,7 +338,6 @@ int bc_write(u32 dev, u32 lba, u32 n, const void *src)
         }
         memcpy(b->data, s, 512);
         mark_dirty(b);
-        b->pin--;
     }
     return 0;
 }

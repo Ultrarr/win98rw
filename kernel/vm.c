@@ -938,9 +938,11 @@ static int set_focus(struct vm *n, int force)
     if (owner && o == owner && n != owner) {
         lfb_fence(1);
         owner_ev |= EV_LOST;
+        wake_input_waiters();
     } else if (owner && n == owner && o != owner) {
         lfb_fence(0);
         owner_ev |= EV_SCREEN;
+        wake_input_waiters();
     }
     mm_set_vm_pt(vm_cur->pt);       /* flush the TLB */
     apply_traps();
@@ -1296,8 +1298,10 @@ static void vm_exit(struct regs *r)
     v->state = VM_ZOMBIE;
     v->wants_full = 0;
     vm_count--;
-    if (owner && v->dosbox)
+    if (owner && v->dosbox) {
         owner_ev |= EV_ENDED;
+        wake_input_waiters();
+    }
     v->dosbox = 0;
     if (vm_focus == v) {
         struct vm *t = &vms[v->parent - 1];
@@ -1586,6 +1590,7 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
             if (!owner || t == vm_focus)
                 return t == vm_focus ? 0 : 8;
             t->wants_full = 1;      /* the owner sees EV_WANTFULL */
+            wake_input_waiters();
             return 0;
         }
         if (r->ecx & 1)
@@ -1708,6 +1713,7 @@ int vm_int10(struct regs *r)
     if (!v->wants_full)
         kprintf("vm: VM %u sets a graphics mode in a window, waits for full screen\n", v->id);
     v->wants_full = 1;
+    wake_input_waiters();
     vm_yield(r);
     return 1;
 }

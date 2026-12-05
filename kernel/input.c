@@ -97,6 +97,7 @@ static void push(u8 type, u8 code, s32 dx, s32 dy, s32 dz)
     e->dy = (s16)dy;
     e->dz = (s16)dz;
     next_seq++;
+    wake_input_waiters();           /* USB mice come without an interrupt */
 }
 
 static void key(u8 code, int down)

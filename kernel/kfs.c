@@ -144,10 +144,11 @@ struct fnode {
     u32 ck, cc;                     /* the ck-th cluster of the chain is cc (0: none known) */
 };
 static struct fnode nodes[MAX_NODES];
+static u32 nodes_top;               /* no node at or past it has been used */
 
 static struct fnode *node_find(u32 vi, const struct dpos *p)
 {
-    for (u32 i = 0; i < MAX_NODES; i++)
+    for (u32 i = 0; i < nodes_top; i++)
         if (nodes[i].used && nodes[i].vol == vi && nodes[i].pos.sec == p->sec && nodes[i].pos.off == p->off)
             return &nodes[i];
     return NULL;
@@ -165,6 +166,8 @@ static struct fnode *node_get(u32 vi, const struct dpos *p, const struct dirent 
             f = &nodes[i];
             memset(f, 0, sizeof *f);
             f->used = 1;
+            if (i >= nodes_top)
+                nodes_top = i + 1;
             f->refs = 1;
             f->vol = (u8)vi;
             f->pos = *p;
@@ -333,13 +336,14 @@ static int node_read(struct fnode *f, u32 pos, u8 *buf, u32 n, u32 *done)
 static int node_grow(struct fnode *f, u32 k)
 {
     struct vol *v = &vols[f->vol];
+    u32 got;
     if (!f->first) {
-        u32 c = fat_alloc(v, 0);
+        u32 c = fat_alloc_run(v, 0, k + 1, &got);
         if (!c)
             return E_FULL;
         f->first = c;
-        f->ck = 0;
-        f->cc = c;
+        f->ck = got - 1;
+        f->cc = c + got - 1;
         f->flags |= F_DIRTY;
     }
     u32 c = f->first, i = 0;
@@ -350,9 +354,12 @@ static int node_grow(struct fnode *f, u32 k)
     for (; i < k; i++) {
         u32 n = fat_get(v, c);
         if (fat_is_eoc(v, n)) {
-            n = fat_alloc(v, c);
+            /* the rest in one go, as many in a row as there are */
+            n = fat_alloc_run(v, c, k - i, &got);
             if (!n)
                 return E_FULL;
+            n += got - 1;
+            i += got - 1;
         }
         c = n;
         f->ck = i + 1;
@@ -384,6 +391,18 @@ static int node_write(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done)
         }
     }
     u32 old = f->size;
+    {
+        /* the clusters of the whole write at once; where the chain was
+         * known stays known (node_clus goes on from there) */
+        u32 ck = f->ck, cc = f->cc, had = f->first;
+        node_grow(f, (pos + n - 1) >> cs);    /* short of room: below */
+        if (!had) {
+            ck = 0;
+            cc = f->first;
+        }
+        f->ck = ck;
+        f->cc = cc;
+    }
     while (*done < n) {
         u32 p = pos + *done, k = p >> cs;
         if (node_grow(f, k))

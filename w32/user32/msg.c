@@ -1194,8 +1194,12 @@ static void yield(void)
 }
 
 /* nothing to do: wait until something happens for this thread, its
- * next timer (use_timers) or, to be safe, 100 ms. Woken by another
- * thread (a message for us), the DOS display needs no look. */
+ * next timer (use_timers) or, to be safe, a second. Another thread wakes
+ * it for a message, an interrupt for input, and the kernel for the DOS
+ * display's events (a VM wants the screen, gave it back, ended) and for
+ * USB mice, which have no interrupt of their own. Woken by another thread
+ * (a message for us), the DOS display needs no look. A shorter guard made
+ * the idle desktop wake ten times a second for nothing. */
 static void wait_for(int use_timers)
 {
     link_wait();
@@ -1204,7 +1208,7 @@ static void wait_for(int use_timers)
         return;
     }
     show_cursor();
-    DWORD ms = 100, me = MET(), now = 0;
+    DWORD ms = 1000, me = MET(), now = 0;
     for (int i = 0; use_timers && i < MAX_TIMERS; i++)
         if (timers[i].used && timers[i].tid == me) {
             if (!now)

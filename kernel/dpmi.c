@@ -529,11 +529,7 @@ static void cleanup(void)
     for (u32 i = 0; i < MAX_BLOCKS; i++) {
         if (!blocks[i].used)
             continue;
-        for (u32 p = 0; p < blocks[i].npages; p++) {
-            u32 f = mm_unmap(blocks[i].lin + p * 4096);
-            if (f && !blocks[i].phys_map)
-                frame_free(f);
-        }
+        mm_unmap_n(blocks[i].lin, blocks[i].npages, !blocks[i].phys_map);
         blocks[i].used = 0;
     }
     for (u32 v = 0; v < 256; v++) {
@@ -649,12 +645,11 @@ static int mem_alloc_at(u32 size, u32 want, int committed, u32 *lin)
             return 0;
     } else if (!(want = want ? shared_take(npages) : lin_take(npages)))
         return 0;
-    for (u32 p = 0; p < npages; p++)
-        if (!mm_map_demand(want + p * 4096, 1, committed)) {
-            while (p)               /* no memory for the page tables */
-                mm_unmap(want + --p * 4096);
-            return 0;
-        }
+    u32 p = mm_map_demand_n(want, npages, 1, committed);
+    if (p < npages) {               /* no memory for the page tables */
+        mm_unmap_n(want, p, 0);
+        return 0;
+    }
     blocks[b].lin = want;
     blocks[b].size = size;
     blocks[b].npages = npages;
@@ -719,11 +714,7 @@ static int mem_alloc(u32 size, u32 *lin) { return mem_alloc_at(size, 0, 1, lin);
 
 static void mem_free(int b)
 {
-    for (u32 p = 0; p < blocks[b].npages; p++) {
-        u32 f = mm_unmap(blocks[b].lin + p * 4096);
-        if (f && !blocks[b].phys_map)
-            frame_free(f);
-    }
+    mm_unmap_n(blocks[b].lin, blocks[b].npages, !blocks[b].phys_map);
     blocks[b].used = 0;
     /* the block taken last gives its range back at once (a reservation
      * that could not be committed, a temporary buffer): the same page
@@ -783,11 +774,7 @@ static void as_drop(u32 a)
     for (u32 i = 0; i < MAX_BLOCKS; i++) {
         if (!blocks[i].used || blocks[i].as != a)
             continue;
-        for (u32 p = 0; p < blocks[i].npages; p++) {
-            u32 f = mm_unmap(blocks[i].lin + p * 4096);
-            if (f && !blocks[i].phys_map)
-                frame_free(f);
-        }
+        mm_unmap_n(blocks[i].lin, blocks[i].npages, !blocks[i].phys_map);
         blocks[i].used = 0;
     }
     as_switch(keep);

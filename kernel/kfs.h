@@ -44,6 +44,7 @@ struct bcb {
     u16 pin, dirty;
     u32 hnext;                      /* hash chain: index + 1 */
     u32 prev, next;                 /* LRU list: index + 1 */
+    u32 pad;                        /* 32 bytes: an index is a shift, not a division */
 };
 void bc_init(void);
 struct bcb *bc_get(u32 dev, u32 lba, u32 ahead);   /* pinned; NULL on a read error */
@@ -164,11 +165,11 @@ u32 fat_get(struct vol *v, u32 c);
 int fat_set(struct vol *v, u32 c, u32 val);
 int fat_free_chain(struct vol *v, u32 c);
 u32 fat_alloc(struct vol *v, u32 prev);           /* a cluster linked after prev (0: new chain); 0 if full */
+u32 fat_alloc_run(struct vol *v, u32 prev, u32 want, u32 *got);  /* up to want clusters in a row */
 int fat_is_eoc(const struct vol *v, u32 c);
 u32 fat_sector(const struct vol *v, u32 clus);
 void fat_stamp(u16 *date, u16 *time);
 int fat_wild(const u8 *pat);
-int fat_match(const u8 *pat, const u8 *name);
 int fat_flush_info(struct vol *v);
 
 /* kfs.c */

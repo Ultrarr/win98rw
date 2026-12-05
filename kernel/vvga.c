@@ -786,6 +786,7 @@ unknown:
                 v->id, peek8(d.ip), peek8(d.ip + 1), peek8(d.ip + 2), r->cs, r->eip);
     }
     v->wants_full = 1;
+    wake_input_waiters();
     vm_yield(r);
     return 1;
 }
