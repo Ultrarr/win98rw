@@ -138,7 +138,8 @@ int ohci_attach(u32 bus, u32 dev, u32 fn);
 void usb_release_ehci(u32 bus, u32 dev, u32 fn);    /* usb.c: its ports to the companions */
 
 /* class drivers */
-extern const struct usb_driver usb_hub_driver, usb_hid_driver, usb_msd_driver, usb_acm_driver, usb_ftdi_driver;
+extern const struct usb_driver usb_hub_driver, usb_hid_driver, usb_msd_driver, usb_acm_driver, usb_ftdi_driver,
+    usb_ch34x_driver;
 void usbhid_tick(void);             /* key repeat, keys into the keyboard controller, LEDs */
 int usbhid_mice(void);              /* USB mice attached */
 extern u32 usbhid_mouse_reports, usbhid_kbd_reports;

@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * USB serial adapters: CDC-ACM (USB CDC 1.2 and its PSTN subclass: a
  * Raspberry Pi Pico with the SDK's USB stdio or a USB-to-UART bridge
- * firmware, Arduino-style boards, modems) and FTDI FT232 cables (also
- * what QEMU's usb-serial is). Line: 115200 baud, 8 data bits, no parity,
+ * firmware, Arduino-style boards, modems), FTDI FT232 cables (also what
+ * QEMU's usb-serial is) and WCH CH340/CH341 cables (HL-340 and most
+ * cheap USB-to-TTL cables). Line: 115200 baud, 8 data bits, no parity,
  * one stop bit, DTR and RTS on.
  *
  * The first adapter carries the kernel log (console.c's ring): what was
@@ -145,6 +146,48 @@ static int ftdi_probe(struct usb_dev *d, const u8 *ifd, const u8 *end, void **pr
     return 1;
 }
 
+/* ------------------------------------------------------- WCH CH340/CH341
+ *
+ * The protocol as open-source drivers use it (Linux ch341, BSD uchcom).
+ * Vendor requests on the device: 5Fh reads the chip version (2 bytes),
+ * A1h starts the serial engine, 9Ah writes a pair of registers (wValue
+ * the two register numbers, wIndex their values), A4h sets the modem
+ * lines (wValue the inverted bits: 20h DTR, 40h RTS). Registers 12h/13h
+ * are the baud prescaler and divisor (115200: prescaler 3, divisor
+ * 100h-34h; bit 7 of the prescaler, "send at once", from version 28h
+ * on), 18h/25h the line control (C3h: receiver and transmitter on, 8
+ * data bits, no parity, one stop bit). Data on the bulk pipes is plain,
+ * with no header. */
+
+static int ch34x_probe(struct usb_dev *d, const u8 *ifd, const u8 *end, void **priv)
+{
+    if (d->vid != 0x1A86 || (d->pid != 0x7523 && d->pid != 0x5523 && d->pid != 0x7522) || ifd[2] != 0)
+        return 0;
+    struct ser *s = heap_alloc(sizeof *s, 1);
+    if (!s)
+        return 0;
+    s->d = d;
+    s->iface = ifd[2];
+    for (const u8 *ep = usb_next_desc(ifd, end, DT_ENDPOINT); ep; ep = usb_next_desc(ep, end, DT_ENDPOINT))
+        if ((ep[3] & 3) == 2)
+            *(ep[2] & 0x80 ? &s->ep_in : &s->ep_out) = ep[2];
+    if (!s->ep_in || !s->ep_out) {
+        heap_free(s);
+        return 0;
+    }
+    u8 ver[2] = { 0, 0 };
+    usb_control(d, RT_IN | RT_VENDOR, 0x5F, 0, 0, 2, ver);
+    usb_control(d, RT_VENDOR, 0xA1, 0, 0, 0, NULL);                         /* serial engine on */
+    u16 baud = 0xCC03 | (ver[0] > 0x27 ? 0x80 : 0);
+    usb_control(d, RT_VENDOR, 0x9A, 0x1312, baud, 0, NULL);                 /* 115200 */
+    usb_control(d, RT_VENDOR, 0x9A, 0x2518, 0xC3, 0, NULL);                 /* 8N1, RX and TX on */
+    usb_control(d, RT_VENDOR, 0xA4, (u16)~0x60u, 0, 0, NULL);               /* DTR and RTS on */
+    attach(s);
+    kprintf("usbser: CH34x serial port (version %x)%s\n", ver[0], s == ports[0] ? ", the kernel log goes out of it" : "");
+    *priv = s;
+    return 1;
+}
+
 static void gone(struct usb_dev *d, void *priv)
 {
     (void)d;
@@ -162,6 +205,7 @@ static void gone(struct usb_dev *d, void *priv)
 
 const struct usb_driver usb_acm_driver = { "CDC-ACM serial", acm_probe, gone };
 const struct usb_driver usb_ftdi_driver = { "FTDI serial", ftdi_probe, gone };
+const struct usb_driver usb_ch34x_driver = { "CH34x serial", ch34x_probe, gone };
 
 /* --------------------------------------------------------- the kernel log */
 

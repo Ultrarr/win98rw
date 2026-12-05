@@ -12,7 +12,7 @@ and a serial link for debugging.
 | `kernel/ohci.c` | OHCI host controllers (ALi, SiS, NEC, Apple, many laptops of 1998–2004) |
 | `kernel/usbhid.c` | HID mice and keyboards |
 | `kernel/usbmsd.c` | mass storage: flash drives and card readers as disks of the kernel's disk layer ([cleanroom/disk.md](cleanroom/disk.md)) |
-| `kernel/usbser.c` | serial adapters: CDC-ACM and FTDI; the kernel log out of the first one; vendor API 452h–455h |
+| `kernel/usbser.c` | serial adapters: CDC-ACM, FTDI and CH340; the kernel log out of the first one; vendor API 452h–455h |
 | `tests/usbtest.c` | `USBTEST.EXE`, the automatic test (below) |
 
 ## Cost when there is no USB
@@ -124,27 +124,32 @@ gets a drive letter:
 ## Serial adapters and the debug link
 
 Supported: CDC-ACM (abstract control model) devices, for example a
-Raspberry Pi Pico, and FTDI FT232 cables (vendor 0403h). The line is
-115200 baud, 8 data bits, no parity, one stop bit, with DTR and RTS on.
+Raspberry Pi Pico; FTDI FT232 cables (vendor 0403h); WCH CH340/CH341
+cables (vendor 1A86h: the HL-340 and most cheap USB serial cables). The
+line is 115200 baud, 8 data bits, no parity, one stop bit, with DTR and
+RTS on.
 
 The first adapter carries the kernel log: everything logged since boot,
 then every new line as it comes; a kernel panic's message is sent at once,
 before the machine stops. `SET W98RW_USBCON=OFF` keeps the log off the
 adapter. Programs can use the adapter through the vendor API.
 
-To read the log of a laptop on a Mac (or any other computer), the laptop
-needs a USB serial device and the Mac a serial port, wired together:
+To read the log of a laptop on another computer, put one USB serial cable
+into the laptop and one into the other computer, and join them so that
+each one's transmit line goes to the other's receive line:
 
-- Two Raspberry Pi Picos with the `debugprobe` firmware from the
-  Raspberry Pi site (drag the `.uf2` file onto the Pico in BOOTSEL mode).
-  Each appears as a CDC-ACM serial port. Wire GP4 (TX) of one to GP5 (RX)
-  of the other and back, and GND to GND. One Pico goes into the laptop,
-  the other into the Mac.
-- Or one Pico in the laptop and any USB-to-UART cable (3.3 V) on the Mac,
-  wired the same way to GP4/GP5 and GND.
-- On the Mac: `screen /dev/tty.usbmodem* 115200`.
+- Two USB-to-RS-232 cables with a DB9 plug (the HL-340 is one): join the
+  plugs with a null-modem adapter (DB9 female to female, crossed).
+- Two USB-to-TTL cables (3.3 V, loose wires): TX to RX, RX to TX, GND to
+  GND.
+- Never join an RS-232 cable straight to a TTL one: RS-232 swings to
+  ±12 V.
 
-CH340 and PL2303 cables are not supported.
+On the other computer: Windows 10 installs the CH340 driver from Windows
+Update; open the new COM port in PuTTY at 115200 baud. macOS has a driver
+for CH340 as well: `screen /dev/tty.usbserial-* 115200`.
+
+PL2303 cables are not supported.
 
 ## Vendor API
 
@@ -174,8 +179,11 @@ EAX is 0 on success, 87 for a bad argument.
 - No USB interrupt; isochronous transfers (audio, cameras) are not done.
 - No high-speed transfers: EHCI ports are handed to the companions.
 - No CBI transport: USB floppy drives do not work.
-- No CH340 or PL2303 serial cables, and no COM port for DOS programs on
-  the adapter.
+- No PL2303 serial cables, and no COM port for DOS programs on the
+  adapter.
+- CH340 follows the vendor requests that open-source drivers (Linux
+  `ch341`, BSD `uchcom`) use; QEMU has no such device, so it is checked
+  on real hardware only.
 - A card reader's media change is not seen: put the card in before boot
   or replug the reader.
 - Printers, network adapters and other classes are not bound.

@@ -29,6 +29,7 @@ static u32 last_scan;
 
 static const struct usb_driver *const drivers[] = {
     &usb_hub_driver, &usb_hid_driver, &usb_msd_driver, &usb_acm_driver, &usb_ftdi_driver,
+    &usb_ch34x_driver,
 };
 
 /* ------------------------------------------------------------ helpers */

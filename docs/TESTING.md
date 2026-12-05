@@ -583,11 +583,11 @@ you have plugged in: a USB mouse, a keyboard, a flash drive, a hub.
 - The flash drive shows up as the next free drive letter (or keeps the
   letter the BIOS gave it). Copy a file on and off, wait two seconds,
   pull the stick, put it back: the letter returns and the file is there.
-- With a Raspberry Pi Pico in a USB port and another computer on its
-  UART pins ([USB.md](USB.md#serial-adapters-and-the-debug-link)), the
-  other computer shows the kernel log from boot on.
+- With a USB serial cable (HL-340) in the laptop, joined to a second one
+  in another computer ([USB.md](USB.md#serial-adapters-and-the-debug-link)),
+  the other computer shows the kernel log from boot on.
 - If something is not found: the laptop's model, what is plugged in and,
-  if the Pico link works, the kernel log's lines starting with `usb`
+  if the serial link works, the kernel log's lines starting with `usb`
   (`SET W98RW_USBLOG=1` before `W98RW` adds every transfer). `SET W98RW_USB=OFF` gives the BIOS
   back its USB keyboard and disk emulation.
 
