@@ -1,0 +1,1759 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * The installable file system manager (IFSMgr, device 40h), built into the
+ * kernel (docs/cleanroom/ifsmgr.md).
+ *
+ * File system drivers are VxDs written to the DDK's FSD interface: they
+ * register a mount entry point, and IFSMgr asks each of them in turn to
+ * mount a volume that IOS found (its volume request parameters, the VRP,
+ * lead to the device). The one that knows the format hands back its
+ * volume handle and a table of volume functions (open, find, delete,
+ * ...); an open file or a search hands back a handle and its own table
+ * (read, write, seek, close, ...). Every call is an I/O request (IOREQ)
+ * with the path parsed into Unicode path elements.
+ *
+ * Here the FAT volumes the kernel serves itself (kfs.c) stay with the
+ * kernel; IFSMgr mounts the rest: partitions of other types, CD-ROM
+ * drives that a port driver and CDTSD present, any drive IOS gives a
+ * letter to. Their files are reached from Win32 (the vendor API, kfs.c),
+ * from DOS (the redirector, kfs.c), and from VxDs (IFSMgr_Ring0_FileIO).
+ * File system API hooks (IFSMgr_InstallFileSystemApiHook) see those
+ * requests.
+ *
+ * There are no ring-0 threads: IFSMgr_Block waits for its wakeup with
+ * interrupts on, polling IOS; events run from the timer tick. */
+#include "kernel.h"
+#include "vmmint.h"
+#include "kfs.h"
+#include "ios.h"
+#include "ifs.h"
+#include "cptab.h"
+
+#pragma GCC diagnostic ignored "-Waddress-of-packed-member"
+#define PK __attribute__((packed))
+
+/* --------------------------------------------------------- DDK structures */
+
+struct PK ioreq {
+    u32 length;
+    u8 flags, user;
+    u16 sfn;
+    u32 pid, ppath, aux1, data;
+    u16 options;
+    s16 error;
+    u32 rh, fh, pos, aux2, aux3, pev;
+    u32 fsd[16];
+};
+_Static_assert(sizeof(struct ioreq) == 0x74, "IOREQ");
+struct hndlfunc { u32 read, write, misc; };
+struct PK hndlmisc { u16 version; u8 revision, size; u32 fn[8]; };
+struct PK volfunc { u16 version; u8 revision, size; u32 fn[15]; };
+struct PK w32find {
+    u32 attr;
+    u32 ctime[2], atime[2], wtime[2];
+    u32 size_hi, size_lo, r0, r1;
+    u16 name[260], alt[14];
+};
+_Static_assert(sizeof(struct w32find) == 592, "WIN32_FIND_DATA (Unicode)");
+struct PK byhandle {
+    u32 attr, ctime[2], atime[2], wtime[2], serial, size_hi, size_lo, links, idx_hi, idx_lo;
+};
+struct event { u32 handle, flags, func, vm; };
+
+#define IFSMGRVERSION 0x22
+#define IFS_REVISION 0x10
+#define STATUS_PENDING (-1)
+#define ERROR_IFSVOL_EXISTS 284
+
+#define VFN_DELETE 0
+#define VFN_DIR 1
+#define VFN_FILEATTRIB 2
+#define VFN_FLUSH 3
+#define VFN_GETDISKINFO 4
+#define VFN_OPEN 5
+#define VFN_RENAME 6
+#define VFN_SEARCH 7
+#define VFN_FINDOPEN 13
+#define HM_SEEK 0
+#define HM_CLOSE 1
+#define HM_COMMIT 2
+#define HM_FILETIMES 4
+#define HM_ENUMHANDLE 7
+
+#define IFSFN_READ 0
+#define IFSFN_WRITE 1
+#define IFSFN_FINDNEXT 2
+#define IFSFN_SEEK 10
+#define IFSFN_CLOSE 11
+#define IFSFN_COMMIT 12
+#define IFSFN_FILETIMES 14
+#define IFSFN_ENUMHANDLE 17
+#define IFSFN_FINDCLOSE 18
+#define IFSFN_DELETE 31
+#define IFSFN_DIR 32
+#define IFSFN_FILEATTRIB 33
+#define IFSFN_FLUSH 34
+#define IFSFN_GETDISKINFO 35
+#define IFSFN_OPEN 36
+#define IFSFN_RENAME 37
+#define IFSFN_FINDOPEN 44
+#define IFSFH_RES_LOCAL 0x10
+#define BCS_WANSI 0
+#define BCS_OEM 1
+#define BCS_UNI 2
+#define MAP_FLAG_LOSS 1
+#define MAP_FLAG_TRUNCATE 2
+#define UFLG_META 1
+#define UFLG_NT 2
+#define UFLG_NT_DOS 4
+
+#define IR_FSD_MOUNT 0
+#define FILE_FLAG_WILDCARDS 0x80000000u
+#define FILE_FLAG_HAS_STAR 0x40000000u
+#define FILE_FLAG_LONG_PATH 0x20000000u
+#define FILE_FLAG_KEEP_CASE 0x10000000u
+#define FILE_FLAG_HAS_DOT 0x08000000u
+#define FILE_FLAG_IS_LFN 0x04000000u
+#define CLOSE_FINAL 2
+#define FILE_BEGIN 0
+#define FILE_END 2
+#define ENUMH_GETFILEINFO 0
+#define GET_ATTRIBUTES 0
+#define SET_ATTRIBUTES 1
+#define SET_MODIFY_DATETIME 1
+
+/* ------------------------------------------------------------- our state */
+
+#define NSVC 124
+static u32 ifs_tab[NSVC];
+struct ddb ifs_ddb = { .req_device = 0x40, .name = "IFSMGR  " };
+static int ifs_log;
+
+#define MAX_PROV 16
+static struct prov { u32 fn; u8 type, prio, dflt; } provs[MAX_PROV];  /* local FSDs, highest priority first */
+static u32 nprov;
+static u32 nother;                  /* network, mailslot and character FSDs: counted, never called */
+
+static struct ivol {
+    u8 state;                       /* 0 none, 1 mounted */
+    u8 prov;
+    u8 removable;
+    u8 claimed;                     /* it is in DOS's drive table */
+    u32 rh;                         /* the FSD's volume handle */
+    struct volfunc *vf;
+    struct vrp *vrp;
+    u32 tried;                      /* vtd_ms of the last failed mount */
+} ivol[26];
+
+#define MAX_IH 64
+static struct ih {
+    u8 kind;                        /* 0 free, 1 file, 2 search, 3 a kernel (kfs) file for ring 0 */
+    u8 refs, drive, lfn;
+    u32 fh, pos, size, mode;
+    void *kf;                       /* kind 3 */
+    struct hndlfunc hf;
+} ihs[MAX_IH];
+
+static void ifs_stamp(u16 *date, u16 *time) { fat_stamp(date, time); }
+
+/* ----------------------------------------------------------- code pages */
+
+static u32 oemcp, acp;
+
+#define HI(cp, o) case cp: return cp_hi_##cp;
+#define REV(cp, o) case cp: return cp_rev_##cp;
+static const unsigned short *cp_hi(u32 cp) { switch (cp) { CP_TABLES(HI) } return cp_hi_437; }
+static const unsigned int *cp_rev(u32 cp) { switch (cp) { CP_TABLES(REV) } return cp_rev_437; }
+
+static u32 reg_cp(const char *name, u32 dflt)
+{
+    u32 key = 0;
+    u32 a[6] = { 0x80000002u, (u32)"System\\CurrentControlSet\\Control\\Nls\\CodePage", (u32)&key };
+    if (config_reg_call(0x148, a))
+        return dflt;
+    char buf[16];
+    u32 type = 0, n = sizeof buf - 1;
+    u32 q[6] = { key, (u32)name, 0, (u32)&type, (u32)buf, (u32)&n };
+    u32 v = 0;
+    if (!config_reg_call(0x151, q) && n < sizeof buf) {
+        buf[n] = 0;
+        for (u32 i = 0; buf[i] >= '0' && buf[i] <= '9'; i++)
+            v = v * 10 + (u32)(buf[i] - '0');
+    }
+    u32 c[1] = { key };
+    config_reg_call(0x149, c);
+    return v == 437 || v == 850 || v == 866 || v == 1250 || v == 1251 || v == 1252 ? v : dflt;
+}
+
+static void cp_init(void)
+{
+    if (oemcp)
+        return;
+    oemcp = reg_cp("OEMCP", 437);
+    acp = reg_cp("ACP", oemcp == 866 ? 1251 : 1252);
+}
+
+static u16 to_uni(u8 b, int oem)
+{
+    cp_init();
+    return b < 0x80 ? b : cp_hi(oem ? oemcp : acp)[b - 0x80];
+}
+
+/* 0 if the code page has no such character */
+static u8 from_uni(u16 c, int oem)
+{
+    if (c < 0x80)
+        return (u8)c;
+    cp_init();
+    const unsigned int *r = cp_rev(oem ? oemcp : acp);
+    u32 lo = 0, hi = 128;
+    while (lo < hi) {
+        u32 m = (lo + hi) / 2;
+        u32 u = r[m] >> 8;
+        if (u == c)
+            return (u8)r[m];
+        if (u < c)
+            lo = m + 1;
+        else
+            hi = m;
+    }
+    return 0;
+}
+
+/* upper case: ASCII, Latin-1, Latin Extended-A, Greek, Cyrillic (our choice
+ * of ranges: the code pages we carry) */
+static u16 upc(u16 c)
+{
+    if (c >= 'a' && c <= 'z')
+        return (u16)(c - 32);
+    if (c < 0xE0)
+        return c;
+    if (c <= 0xFE)
+        return c == 0xF7 ? c : (u16)(c - 32);
+    if (c == 0xFF)
+        return 0x178;
+    if (c >= 0x100 && c <= 0x17F) {
+        if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E))
+            return (c & 1) ? c : (u16)(c - 1);
+        if (c == 0x131 || c == 0x138 || c == 0x149 || c == 0x17F)
+            return c;
+        return (c & 1) ? (u16)(c - 1) : c;
+    }
+    if (c >= 0x3B1 && c <= 0x3C9 && c != 0x3C2)
+        return (u16)(c - 32);
+    if (c >= 0x430 && c <= 0x44F)
+        return (u16)(c - 32);
+    if (c >= 0x450 && c <= 0x45F)
+        return (u16)(c - 80);
+    return c;
+}
+
+/* --------------------------------------------------------------- paths */
+
+#define PP_MAX 1100
+struct rq {
+    struct ioreq ir;
+    u8 pp[PP_MAX], pp2[PP_MAX];
+    u16 ufn[262], up[262];
+    struct hndlfunc hf;
+    struct w32find fd;
+};
+
+static int bad83(u16 c) { return c == '+' || c == ',' || c == ';' || c == '=' || c == '[' || c == ']' || c == ' '; }
+
+/* the path parsing flags of one element (Unicode, n characters) */
+static u32 elem_flags(const u16 *u, u32 n)
+{
+    u32 fl = 0, dots = 0, dot = n, ok = n >= 1;
+    for (u32 i = 0; i < n; i++) {
+        if (u[i] == '*')
+            fl |= FILE_FLAG_HAS_STAR | FILE_FLAG_WILDCARDS;
+        if (u[i] == '?')
+            fl |= FILE_FLAG_WILDCARDS;
+        if (u[i] == '.') {
+            dots++;
+            dot = i;
+            fl |= FILE_FLAG_HAS_DOT;
+        }
+        if (bad83(u[i]))
+            ok = 0;
+    }
+    if (dots > 1 || dot > 8 || dot == 0 || (dot < n && n - dot - 1 > 3) || (dot == n && n > 8))
+        ok = 0;
+    if (n == 1 && u[0] == '.')
+        ok = 1;
+    if (n == 2 && u[0] == '.' && u[1] == '.')
+        ok = 1;
+    if (!ok)
+        fl |= FILE_FLAG_IS_LFN | FILE_FLAG_LONG_PATH;
+    return fl;
+}
+
+/* "X:\a\b" (code page bytes) into a parsed path, the case-kept last name
+ * and the whole path in Unicode; 0 or a DOS error. A DOS (short name)
+ * call gets "*" spread out to "?" as in an FCB. */
+static int parse(const char *full, u8 *pp, u16 *ufn, u16 *up, int lfn, int oem, u32 *flags)
+{
+    u32 n = 0;
+    while (full[n] && n < 259) {
+        up[n] = to_uni((u8)full[n], oem);
+        n++;
+    }
+    up[n] = 0;
+    if (full[n] || n < 2 || full[1] != ':')
+        return 3;
+    u32 o = 4, last = 4, fl = lfn ? FILE_FLAG_KEEP_CASE : 0, lastfl = 0;
+    u32 stack[64], depth = 0;
+    ufn[0] = 0;
+    u32 i = 2;
+    while (i < n) {
+        while (i < n && (up[i] == '\\' || up[i] == '/'))
+            i++;
+        if (i >= n)
+            break;
+        u32 s = i;
+        while (i < n && up[i] != '\\' && up[i] != '/')
+            i++;
+        u32 e = i;
+        int is_last = 1;
+        for (u32 j = i; j < n; j++)
+            if (up[j] != '\\' && up[j] != '/')
+                is_last = 0;
+        if (e - s == 1 && up[s] == '.')
+            continue;
+        if (e - s == 2 && up[s] == '.' && up[s + 1] == '.') {
+            if (!depth)
+                return 3;
+            o = stack[--depth];
+            continue;
+        }
+        u16 c[262];
+        u32 m = 0;
+        int wild = 0;
+        for (u32 j = s; j < e; j++) {
+            u16 ch = up[j];
+            if (ch < 0x20 || ch == '"' || ch == '<' || ch == '>' || ch == '|' || ch == ':')
+                return is_last ? 2 : 3;
+            if (ch == '*' || ch == '?')
+                wild = 1;
+            c[m++] = ch;
+        }
+        if (wild && !is_last)
+            return 3;
+        if (!wild) {
+            while (m && (c[m - 1] == '.' || c[m - 1] == ' '))
+                m--;
+        } else {
+            while (m && c[m - 1] == ' ')
+                m--;
+            while (m > 1 && c[m - 1] == '.' && c[m - 2] == '.')
+                m--;
+        }
+        if (!m)
+            return is_last ? 2 : 3;
+        if (!lfn && wild) {         /* the 8.3 form: "*" fills its part with "?" */
+            u16 f[11];
+            u32 k = 0, j = 0;
+            for (; j < m && c[j] != '.' && k < 8; j++)
+                if (c[j] == '*')
+                    while (k < 8) f[k++] = '?';
+                else
+                    f[k++] = c[j];
+            while (k < 8) f[k++] = ' ';
+            while (j < m && c[j] != '.') j++;
+            if (j < m) j++;
+            for (; j < m && k < 11; j++)
+                if (c[j] == '*')
+                    while (k < 11) f[k++] = '?';
+                else
+                    f[k++] = c[j];
+            while (k < 11) f[k++] = ' ';
+            m = 0;
+            for (k = 0; k < 8 && f[k] != ' '; k++) c[m++] = f[k];
+            if (f[8] != ' ') {
+                c[m++] = '.';
+                for (k = 8; k < 11 && f[k] != ' '; k++) c[m++] = f[k];
+            }
+        }
+        if (o + 2 + 2 * m + 2 > PP_MAX || depth >= 64)
+            return 3;
+        u32 efl = elem_flags(c, m);
+        fl |= efl & FILE_FLAG_LONG_PATH;
+        stack[depth++] = o;
+        last = o;
+        *(u16 *)(pp + o) = (u16)(2 + 2 * m);
+        for (u32 j = 0; j < m; j++)
+            *(u16 *)(pp + o + 2 + 2 * j) = upc(c[j]);
+        o += 2 + 2 * m;
+        if (is_last) {
+            memcpy(ufn, c, 2 * m);
+            ufn[m] = 0;
+            lastfl = efl;
+        }
+    }
+    if (o == 4)
+        last = 4, lastfl = 0, ufn[0] = 0;
+    else if (!ufn[0]) {             /* ".." last: the element left at the end */
+        u32 len = (*(u16 *)(pp + last) - 2) / 2;
+        memcpy(ufn, pp + last + 2, 2 * len);
+        ufn[len] = 0;
+        lastfl = elem_flags(ufn, len);
+    }
+    *(u16 *)pp = (u16)o;
+    *(u16 *)(pp + 2) = (u16)last;
+    *(u16 *)(pp + o) = 0;
+    *flags = fl | (lastfl & (FILE_FLAG_WILDCARDS | FILE_FLAG_HAS_STAR | FILE_FLAG_HAS_DOT | FILE_FLAG_IS_LFN));
+    return 0;
+}
+
+/* --------------------------------------------------------- FSD calls */
+
+static u32 hook_base(u32 fn, int id, int drive, int res, int cp, struct ioreq *ir);
+static u32 hook_top = (u32)hook_base;
+#define MAX_HOOK 16
+static struct { u32 fn, prev; } hooks[MAX_HOOK];
+
+static u32 ccall1(u32 fn, u32 a)
+{
+    u32 r = ((u32 (*)(u32))fn)(a);
+    __asm__ volatile("cld");
+    return r;
+}
+
+static u32 hook_base(u32 fn, int id, int drive, int res, int cp, struct ioreq *ir)
+{
+    (void)id; (void)drive; (void)res; (void)cp;
+    return ccall1(fn, (u32)ir);
+}
+
+static u32 pid(void) { return vm_cur ? (u32)(vm_cur - vms) + 1 : 1; }
+
+/* through the hooks; 0 or a DOS error */
+static int call(u32 fn, int id, u32 drive, struct ioreq *ir)
+{
+    ir->error = 0;
+    ir->pid = pid();
+    u32 r = ((u32 (*)(u32, int, int, int, int, struct ioreq *))hook_top)(fn, id, (int)drive + 1,
+            IFSFH_RES_LOCAL, BCS_WANSI, ir);
+    __asm__ volatile("cld");
+    if (ifs_log)
+        kprintf("ifs: fn %u on %c: -> %d (error %d)\n", id, 'A' + drive, (int)r, ir->error);
+    int e = ir->error ? ir->error : (int)r;
+    if (e == STATUS_PENDING)
+        e = 0;                      /* our FSDs finish before they return (see CompleteAsync) */
+    return e < 0 ? 0x1F : e;
+}
+
+static struct rq *rq_new(u32 d)
+{
+    struct rq *q = heap_alloc(sizeof *q, 1);
+    if (!q)
+        return NULL;
+    q->ir.rh = ivol[d].rh;
+    q->ir.user = 0;
+    q->ir.aux2 = (u32)q->ufn;
+    q->ir.aux3 = (u32)q->up;
+    q->ir.ppath = (u32)q->pp;
+    return q;
+}
+
+static int vcall(u32 d, u32 vfn, int id, struct rq *q)
+{
+    struct volfunc *vf = ivol[d].vf;
+    if (!vf || vfn >= vf->size || !vf->fn[vfn])
+        return 1;                   /* ERROR_INVALID_FUNCTION */
+    return call(vf->fn[vfn], id, d, &q->ir);
+}
+
+static int mcall(struct ih *h, u32 hm, int id, struct ioreq *ir)
+{
+    struct hndlmisc *m = (struct hndlmisc *)h->hf.misc;
+    if (!m || hm >= m->size || !m->fn[hm])
+        return 1;
+    ir->rh = ivol[h->drive].rh;
+    ir->fh = h->fh;
+    ir->sfn = (u16)(h - ihs);
+    return call(m->fn[hm], id, h->drive, ir);
+}
+
+/* ------------------------------------------------------------- mounting */
+
+static int drive_of(const char *full)
+{
+    u8 c = (u8)full[0];
+    if (c >= 'a' && c <= 'z')
+        c = (u8)(c - 32);
+    return c >= 'A' && c <= 'Z' && full[1] == ':' ? c - 'A' : -1;
+}
+
+static int mount(u32 d)
+{
+    struct ivol *v = &ivol[d];
+    if (v->state)
+        return 1;
+    if (!nprov || kfs_vol(d))
+        return 0;
+    if (v->tried && vtd_ms() - v->tried < 2000)
+        return 0;
+    struct vrp *vr = ios_get_vrp(d);
+    if (!vr)
+        return 0;
+    v->removable = (vr->demand_flags & 0x4000) != 0;
+    for (u32 i = 0; i < nprov; i++) {
+        struct rq *q = rq_new(d);
+        if (!q)
+            return 0;
+        q->ir.flags = IR_FSD_MOUNT;
+        q->ir.aux1 = (u32)vr;
+        q->ir.aux2 = d;
+        q->ir.fh = (u32)v;
+        q->ir.rh = 0;
+        q->ir.pid = pid();
+        u32 r = ccall1(provs[i].fn, (u32)&q->ir);
+        int e = q->ir.error ? q->ir.error : (int)r;
+        if (!e && q->ir.aux1) {
+            v->rh = q->ir.rh;
+            v->vf = (struct volfunc *)q->ir.aux1;
+            v->vrp = vr;
+            v->prov = (u8)i;
+            v->state = 1;
+            vr->fsd_hvol = v->rh;
+            vr->fsd_entry = provs[i].fn;
+            if (!v->claimed)
+                v->claimed = (u8)kfs_cds_claim(d);
+            kprintf("ifs: %c: mounted by the FSD at %p%s\n", 'A' + d, provs[i].fn,
+                    v->claimed ? "" : " (not in DOS's drive table)");
+            heap_free(q);
+            v->tried = 0;
+            return 1;
+        }
+        heap_free(q);
+        if (e == ERROR_IFSVOL_EXISTS)
+            break;
+    }
+    v->tried = vtd_ms() | 1;
+    return 0;
+}
+
+/* the volume went away (a CD was taken out): its handles are dead */
+static void unmount(u32 d)
+{
+    struct ivol *v = &ivol[d];
+    if (!v->state)
+        return;
+    for (u32 i = 0; i < MAX_IH; i++)
+        if (ihs[i].kind && ihs[i].kind != 3 && ihs[i].drive == d)
+            ihs[i].kind = 0;
+    v->state = 0;
+    v->tried = vtd_ms() | 1;
+    kprintf("ifs: %c: not ready, unmounted\n", 'A' + d);
+}
+
+static int not_ready(u32 d, int e)
+{
+    if (e == 0x15 && ivol[d].removable)
+        unmount(d);
+    return e;
+}
+
+int ifs_drive(u32 d)
+{
+    return d < 26 && (ivol[d].state || (ivol[d].claimed && mount(d)));
+}
+
+u32 ifs_drive_mask(void)
+{
+    u32 m = 0;
+    for (u32 d = 0; d < 26; d++)
+        if (ivol[d].state || (ivol[d].removable && ivol[d].claimed))
+            m |= 1u << d;
+    return m;
+}
+
+static int booted, rescan;
+
+/* every drive IOS has that the kernel does not serve itself */
+static void scan(void)
+{
+    rescan = 0;
+    if (!nprov)
+        return;
+    for (u32 d = 2; d < 26; d++)
+        if (!ivol[d].state && !kfs_vol(d) && ios_get_vrp(d) && !mount(d) && ivol[d].removable &&
+            !ivol[d].claimed)
+            ivol[d].claimed = (u8)kfs_cds_claim(d);     /* an empty CD drive: mounted when asked */
+}
+
+void ifs_boot(void)
+{
+    booted = 1;
+    scan();
+}
+
+/* --------------------------------------------------------------- handles */
+
+static struct ih *ih_new(u32 d)
+{
+    for (u32 i = 0; i < MAX_IH; i++)
+        if (!ihs[i].kind) {
+            memset(&ihs[i], 0, sizeof ihs[i]);
+            ihs[i].drive = (u8)d;
+            ihs[i].refs = 1;
+            return &ihs[i];
+        }
+    return NULL;
+}
+
+static struct ih *ih_get(u32 h)
+{
+    if (h < IFS_HANDLE0 || h >= IFS_HANDLE0 + MAX_IH || !ihs[h - IFS_HANDLE0].kind)
+        return NULL;
+    return &ihs[h - IFS_HANDLE0];
+}
+
+static u32 ih_num(struct ih *h) { return IFS_HANDLE0 + (u32)(h - ihs); }
+
+/* ------------------------------------------------------- the calls (ifs.h) */
+
+static int start(const char *full, int lfn, struct rq **out, u32 *flags, int *dp)
+{
+    int d = drive_of(full);
+    if (d < 0 || !ifs_drive((u32)d))
+        return 0x0F;
+    struct rq *q = rq_new((u32)d);
+    if (!q)
+        return 8;
+    int e = parse(full, q->pp, q->ufn, q->up, lfn, 1, flags);
+    if (e) {
+        heap_free(q);
+        return e;
+    }
+    *out = q;
+    *dp = d;
+    return 0;
+}
+
+int ifs_open(const char *full, u32 mode, u32 action, u32 attr, int lfn, u32 *h, u32 *taken)
+{
+    struct rq *q;
+    u32 fl;
+    int d, e = start(full, lfn, &q, &fl, &d);
+    if (e)
+        return e;
+    if (fl & FILE_FLAG_WILDCARDS || *(u16 *)q->pp == 4) {
+        heap_free(q);
+        return fl & FILE_FLAG_WILDCARDS ? 2 : 5;
+    }
+    struct ih *ih = ih_new((u32)d);
+    if (!ih) {
+        heap_free(q);
+        return 4;
+    }
+    q->ir.flags = (u8)mode;
+    q->ir.options = (u16)action;
+    q->ir.length = (attr & 0xFF) | fl;
+    q->ir.aux1 = (u32)&ih->hf;
+    q->ir.sfn = (u16)(ih - ihs);
+    q->ir.pos = 0;
+    e = vcall((u32)d, VFN_OPEN, IFSFN_OPEN, q);
+    if (e) {
+        heap_free(q);
+        return not_ready((u32)d, e);
+    }
+    ih->kind = 1;
+    ih->fh = q->ir.fh;
+    ih->size = q->ir.pos;
+    ih->mode = mode;
+    ih->lfn = (u8)lfn;
+    *h = ih_num(ih);
+    if (taken)
+        *taken = q->ir.options >= 1 && q->ir.options <= 3 ? q->ir.options : 1;
+    heap_free(q);
+    return 0;
+}
+
+int ifs_rw(u32 h, u32 pos, void *buf, u32 n, int write, u32 *done)
+{
+    struct ih *ih = ih_get(h);
+    *done = 0;
+    if (!ih || ih->kind != 1)
+        return 6;
+    if (write ? !(ih->mode & 3) : (ih->mode & 3) == 1)
+        return 5;
+    struct ioreq ir;
+    memset(&ir, 0, sizeof ir);
+    ir.rh = ivol[ih->drive].rh;
+    ir.fh = ih->fh;
+    ir.sfn = (u16)(ih - ihs);
+    ir.data = (u32)buf;
+    ir.length = n;
+    ir.pos = pos;
+    int e = call(write ? ih->hf.write : ih->hf.read, write ? IFSFN_WRITE : IFSFN_READ, ih->drive, &ir);
+    if (e)
+        return not_ready(ih->drive, e);
+    *done = ir.length <= n ? ir.length : n;
+    if (write && (pos + *done > ih->size || !n))
+        ih->size = pos + *done;
+    return 0;
+}
+
+int ifs_size(u32 h, u32 *size)
+{
+    struct ih *ih = ih_get(h);
+    if (!ih || ih->kind != 1)
+        return 6;
+    struct ioreq ir;
+    memset(&ir, 0, sizeof ir);
+    ir.flags = FILE_END;
+    ir.pos = 0;
+    if (!mcall(ih, HM_SEEK, IFSFN_SEEK, &ir))
+        ih->size = ir.pos;
+    *size = ih->size;
+    return 0;
+}
+
+u32 *ifs_pos(u32 h)
+{
+    struct ih *ih = ih_get(h);
+    return ih && ih->kind == 1 ? &ih->pos : NULL;
+}
+
+static u32 ft_to_dos(const u32 *ft);
+
+int ifs_stat(u32 h, struct ifs_stat *s)
+{
+    struct ih *ih = ih_get(h);
+    if (!ih || ih->kind != 1)
+        return 6;
+    struct byhandle bh;
+    memset(&bh, 0, sizeof bh);
+    struct ioreq ir;
+    memset(&ir, 0, sizeof ir);
+    ir.flags = ENUMH_GETFILEINFO;
+    ir.data = (u32)&bh;
+    ir.length = sizeof bh;
+    memset(s, 0, sizeof *s);
+    if (!mcall(ih, HM_ENUMHANDLE, IFSFN_ENUMHANDLE, &ir)) {
+        s->attr = bh.attr;
+        s->datetime = ft_to_dos(bh.wtime);
+        s->serial = bh.serial;
+        s->index = bh.idx_lo;
+    } else {
+        ir.flags = 0;               /* GET_MODIFY_DATETIME */
+        if (!mcall(ih, HM_FILETIMES, IFSFN_FILETIMES, &ir))
+            s->datetime = ir.aux2;  /* dt_time low, dt_date high */
+        s->index = ih->fh;
+    }
+    if (!s->datetime) {
+        u16 dt, tm;
+        ifs_stamp(&dt, &tm);
+        s->datetime = (u32)dt << 16 | tm;
+    }
+    u32 sz;
+    ifs_size(h, &sz);
+    s->size = sz;
+    s->drive = ih->drive;
+    return 0;
+}
+
+int ifs_set_time(u32 h, u32 datetime)
+{
+    struct ih *ih = ih_get(h);
+    if (!ih || ih->kind != 1)
+        return 6;
+    struct ioreq ir;
+    memset(&ir, 0, sizeof ir);
+    ir.flags = SET_MODIFY_DATETIME;
+    ir.aux2 = datetime;             /* dt_time low, dt_date high */
+    return mcall(ih, HM_FILETIMES, IFSFN_FILETIMES, &ir);
+}
+
+int ifs_commit(u32 h)
+{
+    struct ih *ih = ih_get(h);
+    if (!ih || ih->kind != 1)
+        return 6;
+    struct ioreq ir;
+    memset(&ir, 0, sizeof ir);
+    mcall(ih, HM_COMMIT, IFSFN_COMMIT, &ir);
+    return 0;
+}
+
+int ifs_ref(u32 h)
+{
+    struct ih *ih = ih_get(h);
+    if (!ih)
+        return 6;
+    if (ih->refs == 255)
+        return 4;
+    ih->refs++;
+    return 0;
+}
+
+int ifs_close(u32 h)
+{
+    struct ih *ih = ih_get(h);
+    if (!ih)
+        return 6;
+    if (--ih->refs)
+        return 0;
+    struct ioreq ir;
+    memset(&ir, 0, sizeof ir);
+    if (ih->kind == 3)
+        kfs_r0_close(ih->kf);
+    else if (ih->kind == 1) {
+        ir.flags = CLOSE_FINAL;
+        mcall(ih, HM_CLOSE, IFSFN_CLOSE, &ir);
+    } else if (ih->kind == 2)
+        mcall(ih, HM_CLOSE, IFSFN_FINDCLOSE, &ir);
+    ih->kind = 0;
+    return 0;
+}
+
+/* -------------------------------------------------------- time stamps */
+
+static const u16 mdays[12] = { 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
+
+/* DOS date and time (local; the kernel keeps local time as UTC) to 100 ns
+ * since 1601 */
+static u64 dos_to_ft(u32 date, u32 time)
+{
+    if (!date)
+        return 0;
+    u32 y = 1980 + (date >> 9), m = (date >> 5) & 15, dd = date & 31;
+    if (m < 1 || m > 12)
+        m = 1;
+    if (!dd)
+        dd = 1;
+    u32 days = (y - 1601) * 365 + (y - 1601) / 4 - (y - 1601) / 100 + (y - 1601) / 400;
+    days += mdays[m - 1] + dd - 1;
+    if (m > 2 && ((y % 4 == 0 && y % 100) || y % 400 == 0))
+        days++;
+    u64 s = (u64)days * 86400 + (time >> 11) * 3600 + ((time >> 5) & 63) * 60 + (time & 31) * 2;
+    return s * 10000000ull;
+}
+
+/* n / d with a 32-bit divisor (no 64-bit division in the kernel) */
+static u64 div32(u64 n, u32 d, u32 *rem)
+{
+    u32 hi = (u32)(n >> 32), lo = (u32)n, qh = hi / d, r = hi % d, ql;
+    __asm__("divl %4" : "=a"(ql), "=d"(r) : "a"(lo), "d"(r), "rm"(d));
+    if (rem)
+        *rem = r;
+    return (u64)qh << 32 | ql;
+}
+
+static u32 ft_to_dos(const u32 *ft)
+{
+    u64 t = (u64)ft[1] << 32 | ft[0];
+    if (!t)
+        return 0;
+    u32 sec;
+    u64 s = div32(t, 10000000u, NULL);
+    u32 days = (u32)div32(s, 86400, &sec);
+    u32 y = 1601;
+    for (;;) {
+        u32 yl = ((y % 4 == 0 && y % 100) || y % 400 == 0) ? 366 : 365;
+        if (days < yl)
+            break;
+        days -= yl;
+        y++;
+    }
+    if (y < 1980)
+        return 0x00210000;          /* 1 Jan 1980 */
+    if (y > 2107)
+        y = 2107;
+    u32 leap = (y % 4 == 0 && y % 100) || y % 400 == 0;
+    u32 m = 12;
+    while (m > 1 && days < (u32)mdays[m - 1] + (leap && m > 2))
+        m--;
+    days -= mdays[m - 1] + (leap && m > 2);
+    u32 date = (y - 1980) << 9 | m << 5 | (days + 1);
+    u32 time = (sec / 3600) << 11 | ((sec / 60) % 60) << 5 | (sec % 60) / 2;
+    return date << 16 | time;
+}
+
+/* ------------------------------------------------------------- searches */
+
+static void uni_to_bcs(const u16 *u, u32 max_chars, char *out, u32 size, int oem)
+{
+    u32 o = 0;
+    for (u32 i = 0; i < max_chars && u[i] && o + 1 < size; i++) {
+        u8 b = from_uni(u[i], oem);
+        out[o++] = (char)(b ? b : '_');
+    }
+    out[o] = 0;
+}
+
+static void to_fcb(const char *s, u8 *f)
+{
+    memset(f, ' ', 11);
+    if (s[0] == '.') {
+        f[0] = '.';
+        if (s[1] == '.')
+            f[1] = '.';
+        return;
+    }
+    u32 i = 0, k = 0;
+    for (; s[i] && s[i] != '.' && k < 8; i++)
+        f[k++] = (u8)s[i];
+    while (s[i] && s[i] != '.')
+        i++;
+    if (s[i] == '.')
+        i++;
+    for (k = 8; s[i] && k < 11; i++)
+        f[k++] = (u8)s[i];
+    for (k = 0; k < 11; k++)
+        if (f[k] >= 'a' && f[k] <= 'z')
+            f[k] = (u8)(f[k] - 32);
+    if (f[0] == 0xE5)
+        f[0] = 0x05;
+}
+
+static void fill_found(const struct w32find *fd, struct ifs_found *f)
+{
+    memset(f, 0, sizeof *f);
+    f->attr = fd->attr & 0xFF;
+    f->size = fd->size_lo;
+    f->datetime = ft_to_dos(fd->wtime);
+    f->cdatetime = ft_to_dos(fd->ctime);
+    f->adate = ft_to_dos(fd->atime) >> 16;
+    char s[260];
+    uni_to_bcs(fd->name, 260, s, sizeof s, 1);
+    if (fd->alt[0]) {
+        char a[14];
+        uni_to_bcs(fd->alt, 14, a, sizeof a, 1);
+        to_fcb(a, f->name83);
+        memcpy(f->lname, s, sizeof f->lname);
+    } else
+        to_fcb(s, f->name83);
+}
+
+int ifs_find_first(const char *full, u32 attr, int lfn, u32 *h, struct ifs_found *f)
+{
+    struct rq *q;
+    u32 fl;
+    int d, e = start(full, 1, &q, &fl, &d);
+    if (e)
+        return e;
+    (void)lfn;
+    struct ih *ih = ih_new((u32)d);
+    if (!ih) {
+        heap_free(q);
+        return 4;
+    }
+    q->ir.length = (attr & 0xFFFF) | fl;
+    q->ir.data = (u32)&q->fd;
+    q->ir.aux1 = (u32)&ih->hf;
+    q->ir.sfn = (u16)(ih - ihs);
+    e = vcall((u32)d, VFN_FINDOPEN, IFSFN_FINDOPEN, q);
+    if (e) {
+        heap_free(q);
+        return not_ready((u32)d, e == 2 || e == 3 ? (e == 3 ? 3 : 0x12) : e);
+    }
+    ih->kind = 2;
+    ih->fh = q->ir.fh;
+    fill_found(&q->fd, f);
+    *h = ih_num(ih);
+    heap_free(q);
+    return 0;
+}
+
+int ifs_find_next(u32 h, struct ifs_found *f)
+{
+    struct ih *ih = ih_get(h);
+    if (!ih || ih->kind != 2)
+        return 0x12;
+    struct w32find *fd = heap_alloc(sizeof *fd, 1);
+    if (!fd)
+        return 8;
+    struct ioreq ir;
+    memset(&ir, 0, sizeof ir);
+    ir.rh = ivol[ih->drive].rh;
+    ir.fh = ih->fh;
+    ir.sfn = (u16)(ih - ihs);
+    ir.data = (u32)fd;
+    ir.length = sizeof *fd;
+    int e = call(ih->hf.read, IFSFN_FINDNEXT, ih->drive, &ir);
+    if (!e)
+        fill_found(fd, f);
+    heap_free(fd);
+    return e ? 0x12 : 0;
+}
+
+int ifs_getattr(const char *full, int lfn, u32 *attr, u32 *size, u32 *datetime)
+{
+    int d = drive_of(full);
+    u32 i = 3;
+    while (full[i] == '\\' || full[i] == '/')
+        i++;
+    if (d >= 0 && full[2] && !full[i]) {   /* the root */
+        if (!ifs_drive((u32)d))
+            return 0x0F;
+        *attr = 0x10, *size = 0, *datetime = 0;
+        return 0;
+    }
+    for (const char *p = full; *p; p++)
+        if (*p == '*' || *p == '?')
+            return 2;
+    u32 h;
+    struct ifs_found f;
+    int e = ifs_find_first(full, 0x37, lfn, &h, &f);
+    if (e)
+        return e == 0x12 ? 2 : e;
+    ifs_close(h);
+    *attr = f.attr;
+    *size = f.size;
+    *datetime = f.datetime;
+    return 0;
+}
+
+static int simple(const char *full, int lfn, u32 vfn, int id, u8 flags, u32 attr)
+{
+    struct rq *q;
+    u32 fl;
+    int d, e = start(full, lfn, &q, &fl, &d);
+    if (e)
+        return e;
+    q->ir.flags = flags;
+    q->ir.length = attr | fl;
+    q->ir.aux1 = 0;
+    e = vcall((u32)d, vfn, id, q);
+    heap_free(q);
+    return not_ready((u32)d, e);
+}
+
+int ifs_setattr(const char *full, u32 attr)
+{
+    return simple(full, 1, VFN_FILEATTRIB, IFSFN_FILEATTRIB, SET_ATTRIBUTES, attr & 0x27);
+}
+
+int ifs_delete(const char *full, int lfn)
+{
+    return simple(full, lfn, VFN_DELETE, IFSFN_DELETE, 0, 0x06);    /* hidden and system ones too */
+}
+
+int ifs_dir(const char *full, int op, int lfn)
+{
+    return simple(full, lfn, VFN_DIR, IFSFN_DIR, (u8)op, 0);
+}
+
+int ifs_rename(const char *from, const char *to, int lfn)
+{
+    int d = drive_of(from);
+    if (d < 0 || drive_of(to) != d)
+        return 0x11;
+    struct rq *q;
+    u32 fl, fl2;
+    int e = start(from, lfn, &q, &fl, &d);
+    if (e)
+        return e;
+    static u16 u2[262], up2[262];
+    if ((e = parse(to, q->pp2, u2, up2, lfn, 1, &fl2)) != 0) {
+        heap_free(q);
+        return e == 2 ? 5 : e;
+    }
+    q->ir.flags = 0;
+    q->ir.length = 0x16 | fl;
+    q->ir.pos = 0x16 | fl2;         /* ir_attr2 */
+    q->ir.aux1 = (u32)q->pp2;       /* ir_ppath2 */
+    e = vcall((u32)d, VFN_RENAME, IFSFN_RENAME, q);
+    heap_free(q);
+    return not_ready((u32)d, e);
+}
+
+int ifs_space(u32 d, u32 *spc, u32 *bps, u32 *total, u32 *freec)
+{
+    if (!ifs_drive(d))
+        return 0x0F;
+    struct rq *q = rq_new(d);
+    if (!q)
+        return 8;
+    q->ir.ppath = 0;
+    int e = vcall(d, VFN_GETDISKINFO, IFSFN_GETDISKINFO, q);
+    if (!e) {
+        *bps = q->ir.length ? q->ir.length : 512;
+        *total = q->ir.pos;
+        *spc = q->ir.options ? q->ir.options : 1;
+        *freec = q->ir.aux2;
+    }
+    heap_free(q);
+    return not_ready(d, e);
+}
+
+int ifs_label(u32 d, u8 *label11, u32 *serial)
+{
+    memset(label11, ' ', 11);
+    *serial = 0;
+    char pat[5] = { (char)('A' + d), ':', '\\', '*', 0 };
+    u32 h;
+    struct ifs_found f;
+    if (!ifs_find_first(pat, 0x08 | 0x0800, 1, &h, &f)) {     /* must match: the label bit */
+        if (f.attr & 0x08) {
+            const char *s = f.lname[0] ? f.lname : NULL;
+            if (s)
+                for (u32 i = 0; i < 11 && s[i]; i++)
+                    label11[i] = (u8)s[i];
+            else
+                memcpy(label11, f.name83, 11);
+        }
+        ifs_close(h);
+    }
+    struct vrp *v = ifs_drive(d) ? ivol[d].vrp : NULL;
+    *serial = v ? v->partition_offset ^ 0x57393852u : 0;    /* our choice: stable per partition */
+    return ifs_drive(d) ? 0 : 0x0F;
+}
+
+void ifs_flush(void)
+{
+    for (u32 d = 0; d < 26; d++)
+        if (ivol[d].state) {
+            struct rq *q = rq_new(d);
+            if (!q)
+                return;
+            q->ir.ppath = 0;
+            vcall(d, VFN_FLUSH, IFSFN_FLUSH, q);
+            heap_free(q);
+        }
+}
+
+/* ------------------------------------------------------ blocking, events */
+
+#define MAX_WAKE 16
+static u32 wakes[MAX_WAKE];
+static u32 nwake;
+
+static void run_events(void);
+
+static int woken(u32 key)
+{
+    for (u32 i = 0; i < nwake; i++)
+        if (wakes[i] == key) {
+            wakes[i] = wakes[--nwake];
+            return 1;
+        }
+    return 0;
+}
+
+static void block(u32 key, int events)
+{
+    u32 t0 = vtd_ms(), fl;
+    __asm__ volatile("pushfl; popl %0" : "=r"(fl));
+    while (!woken(key)) {
+        __asm__ volatile("sti\n hlt\n cli" ::: "memory");
+        ios_poll();
+        if (events)
+            run_events();
+        if (vtd_ms() - t0 > 30000) {
+            kprintf("ifs: IFSMgr_Block(%p): no wakeup in 30 s\n", key);
+            break;
+        }
+    }
+    if (fl & EFL_IF)
+        __asm__ volatile("sti");
+}
+
+static void c_block(u32 key) { block(key, 1); }
+static void c_block_noev(u32 key) { block(key, 0); }
+static void c_wakeup(u32 key)
+{
+    for (u32 i = 0; i < nwake; i++)
+        if (wakes[i] == key)
+            return;
+    if (nwake < MAX_WAKE)
+        wakes[nwake++] = key;
+}
+static void c_yield(void) { ios_poll(); }
+
+#define MAX_EV 32
+static struct { u32 pev, due; } evs[MAX_EV];
+static u32 nev;
+#define MAX_EVQ 8
+static struct { struct ioreq ir; u8 used; } evq[MAX_EVQ];
+
+static void c_sched_event(u32 pev, u32 ms)
+{
+    for (u32 i = 0; i < nev; i++)
+        if (evs[i].pev == pev) {
+            evs[i].due = vtd_ms() + ms;
+            return;
+        }
+    if (nev < MAX_EV) {
+        evs[nev].pev = pev;
+        evs[nev++].due = vtd_ms() + ms;
+    } else
+        kprintf("ifs: too many events\n");
+}
+static void c_queue_event(u32 pev) { c_sched_event(pev, 0); }
+static void c_kill_event(u32 pev)
+{
+    for (u32 i = 0; i < nev; i++)
+        if (evs[i].pev == pev) {
+            evs[i] = evs[--nev];
+            return;
+        }
+}
+static void c_free_ioreq(u32 pir)
+{
+    for (u32 i = 0; i < MAX_EVQ; i++)
+        if ((u32)&evq[i].ir == pir)
+            evq[i].used = 0;
+}
+
+static int running;
+static void run_events(void)
+{
+    if (running || !nev)
+        return;
+    running = 1;
+    u32 now = vtd_ms();
+    for (u32 i = 0; i < nev;) {
+        if ((int)(now - evs[i].due) < 0) {
+            i++;
+            continue;
+        }
+        struct event *e = (struct event *)evs[i].pev;
+        evs[i] = evs[--nev];
+        u32 k = 0;
+        while (k < MAX_EVQ && evq[k].used)
+            k++;
+        if (k == MAX_EVQ)
+            k = 0;                  /* our choice: the oldest packet is taken back */
+        memset(&evq[k].ir, 0, sizeof evq[k].ir);
+        evq[k].used = 1;
+        evq[k].ir.pid = pid();
+        ((void (*)(u32, u32))e->func)((u32)e, (u32)&evq[k].ir);
+        __asm__ volatile("cld");
+    }
+    running = 0;
+}
+
+static void s_run_events(struct sregs *f)
+{
+    u32 had = nev;
+    run_events();
+    SETF(f, EFL_CF, !had);
+}
+
+static void c_complete_async(u32 pir) { c_wakeup(pir); }
+
+void ifs_timer(void)
+{
+    run_events();
+    if (rescan)
+        scan();
+}
+
+/* ------------------------------------------------------------- services */
+
+static void s_version(struct sregs *f)
+{
+    f->eax = IFSMGRVERSION;
+    f->eflags &= ~EFL_CF;
+}
+
+static u32 add_prov(u32 fn, u32 prio, int dflt)
+{
+    if (nprov >= MAX_PROV)
+        return ~0u;
+    if (dflt)
+        prio = 0;
+    u32 k = nprov++;
+    while (k && provs[k - 1].prio < prio) {
+        provs[k] = provs[k - 1];
+        k--;
+    }
+    provs[k].fn = fn;
+    provs[k].prio = (u8)prio;
+    provs[k].dflt = (u8)dflt;
+    if (ifs_log)
+        kprintf("ifs: local FSD %p registered, priority %x\n", fn, prio);
+    for (u32 d = 0; d < 26; d++)
+        ivol[d].tried = 0;          /* a new FSD may know the volumes the others did not */
+    rescan = booted;
+    return k + 1;
+}
+
+static u32 c_register_mount(u32 fn, u32 ver, u32 type)
+{
+    (void)ver;
+    return add_prov(fn, type ? 0 : 0x40, type == 1);
+}
+static u32 c_register_net(u32 fn, u32 ver, u32 netid) { (void)fn; (void)ver; (void)netid; return 0x40 + nother++; }
+static u32 c_register_mailslot(u32 fn, u32 ver) { (void)fn; (void)ver; return 0x40 + nother++; }
+static u32 c_register_cfsd(u32 fn, u32 ver, u32 names) { (void)fn; (void)ver; (void)names; return 0x40 + nother++; }
+static u32 c_register_prio(u32 type, u32 fn, u32 prio, u32 spl, u32 attr, u32 ver)
+{
+    (void)spl; (void)attr; (void)ver;
+    if (type == 0)
+        return add_prov(fn, prio, prio == 0);
+    return 0x40 + nother++;
+}
+static u32 c_deregister(u32 type, u32 id, u32 force, u32 ver)
+{
+    (void)force; (void)ver;
+    if (type == 0 && id && id <= nprov) {
+        for (u32 d = 0; d < 26; d++)
+            if (ivol[d].state && ivol[d].prov == id - 1)
+                return ~0u;         /* still mounted */
+    }
+    return 0;
+}
+
+static u32 c_get_heap(u32 n) { return (u32)heap_alloc(n ? n : 1, 0); }
+static void c_ret_heap(u32 p) { if (p) heap_free((void *)p); }
+static u32 c_zero(void) { return 0; }
+
+static void s_dostime(struct sregs *f)
+{
+    u16 dt, tm;
+    ifs_stamp(&dt, &tm);
+    f->eax = (u32)dt << 16 | tm;
+    f->edx = vtd_ms() % 2000;
+}
+
+static u64 c_dos_to_win32(u32 dt) { return dos_to_ft(dt >> 16, dt & 0xFFFF); }
+static u32 c_win32_to_dos(u32 lo, u32 hi) { u32 ft[2] = { lo, hi }; return ft_to_dos(ft); }
+
+/* the BCS character set of a call: OEM, else ANSI */
+static int oem_of(u32 cs) { return cs == BCS_OEM; }
+
+static u64 c_uni_to_bcs(u8 *dst, const u16 *src, u32 len, u32 max, u32 cs)
+{
+    u32 n = 0, fl = 0;
+    for (u32 i = 0; i < len / 2 && src[i]; i++) {
+        if (n >= max) {
+            fl |= MAP_FLAG_TRUNCATE;
+            break;
+        }
+        u8 b = cs == BCS_UNI ? (u8)src[i] : from_uni(src[i], oem_of(cs));
+        if (!b) {
+            b = '_';
+            fl |= MAP_FLAG_LOSS;
+        }
+        dst[n++] = b;
+    }
+    if (n < max)
+        dst[n] = 0;
+    return (u64)fl << 32 | n;
+}
+
+static u64 c_uni_to_bcs_path(u8 *dst, const u16 *elem, u32 max, u32 cs)
+{
+    u32 len = *elem >= 2 ? *elem - 2u : 0;
+    return c_uni_to_bcs(dst, elem + 1, len, max, cs);
+}
+
+static u64 c_bcs_to_uni(u16 *dst, const u8 *src, u32 len, u32 cs)
+{
+    u32 n = 0;
+    for (u32 i = 0; i < len && src[i]; i++)
+        dst[n++] = cs == BCS_UNI ? src[i] : to_uni(src[i], oem_of(cs));
+    dst[n] = 0;
+    return 2ull * n;
+}
+
+static u32 c_uni_to_upper(u16 *dst, const u16 *src, u32 len)
+{
+    u32 i = 0;
+    for (; i < len / 2; i++)
+        dst[i] = upc(src[i]);
+    return 2 * i;
+}
+
+static u32 c_uni_char_to_oem(u32 c)
+{
+    u8 b = from_uni((u16)c, 1);
+    return b ? b : '_';
+}
+
+static u32 c_bcs_to_bcs(u8 *dst, const u8 *src, u32 dcs, u32 scs, u32 max, int upper)
+{
+    u32 n = 0;
+    for (; n < max && src[n]; n++) {
+        u16 u = scs == BCS_UNI ? src[n] : to_uni(src[n], oem_of(scs));
+        if (upper)
+            u = upc(u);
+        u8 b = dcs == BCS_UNI ? (u8)u : from_uni(u, oem_of(dcs));
+        dst[n] = b ? b : '_';
+    }
+    if (n < max)
+        dst[n] = 0;
+    return n;
+}
+static u32 c_bcs_to_bcs0(u8 *d, const u8 *s, u32 dc, u32 sc, u32 m) { return c_bcs_to_bcs(d, s, dc, sc, m, 0); }
+static u32 c_bcs_to_bcs1(u8 *d, const u8 *s, u32 dc, u32 sc, u32 m) { return c_bcs_to_bcs(d, s, dc, sc, m, 1); }
+
+/* name matching (IFSMgr_MetaMatch): UFLG_DOS compares 11-character FCB
+ * forms, the others a regular expression of "*" and "?" with the DOS
+ * exceptions "*.*" (anything) and a trailing "." (no extension) */
+static int ulen(const u16 *s) { int n = 0; while (s[n]) n++; return n; }
+
+static int star_match(const u16 *p, int pn, const u16 *s, int sn)
+{
+    int pi = 0, si = 0, sp = -1, ss = 0;
+    while (si < sn) {
+        if (pi < pn && (p[pi] == '?' || upc(p[pi]) == upc(s[si]))) {
+            pi++, si++;
+        } else if (pi < pn && p[pi] == '*') {
+            sp = pi++;
+            ss = si;
+        } else if (sp >= 0) {
+            pi = sp + 1;
+            si = ++ss;
+        } else
+            return 0;
+    }
+    while (pi < pn && (p[pi] == '*' || (p[pi] == '.' && pi == pn - 1) || p[pi] == '?'))
+        pi++;
+    return pi == pn;
+}
+
+static u32 c_meta_match(const u16 *pat, const u16 *name, u32 sem)
+{
+    if (!(sem & (UFLG_NT | UFLG_NT_DOS))) {
+        for (int i = 0; i < 11; i++)
+            if (pat[i] != '?' && upc(pat[i]) != upc(name[i]))
+                return 0;
+        return 1;
+    }
+    int pn = ulen(pat), sn = ulen(name);
+    if (pn == 3 && pat[0] == '*' && pat[1] == '.' && pat[2] == '*')
+        return 1;
+    if (pn >= 1 && pat[pn - 1] == '.' && (sem & UFLG_NT_DOS || pn >= 2)) {
+        for (int i = 0; i < sn; i++)
+            if (name[i] == '.')
+                return 0;
+        return (u32)star_match(pat, pn - 1, name, sn);
+    }
+    return (u32)star_match(pat, pn, name, sn);
+}
+
+static u32 c_parse_one(const u16 *e)
+{
+    u32 n = 0;
+    while (e[n]) {
+        if (e[n] == '\\' || e[n] == '/' || e[n] == ':')
+            return ~0u;
+        n++;
+    }
+    return n ? elem_flags(e, n) : ~0u;
+}
+
+/* IFSMgr_FSDParsePath: ir_data a path ("X:\..." or "\..."), in the
+ * system's ANSI code page (our choice) */
+static u32 c_fsd_parse(struct ioreq *ir)
+{
+    char buf[262];
+    const char *s = (const char *)ir->data;
+    u32 o = 0;
+    if (s[0] && s[1] != ':') {
+        buf[o++] = 'C';
+        buf[o++] = ':';
+    }
+    for (u32 i = 0; s[i] && o < sizeof buf - 1; i++)
+        buf[o++] = s[i];
+    buf[o] = 0;
+    if (ir->ppath == 0xFFFFFBBBu || !ir->ppath)
+        ir->ppath = (u32)heap_alloc(PP_MAX, 0);
+    static u16 ufn[262], up[262];
+    u32 fl = 0;
+    int e = ir->ppath ? parse(buf, (u8 *)ir->ppath, ufn, up, 1, 0, &fl) : 8;
+    ir->error = (s16)e;
+    return fl;
+}
+
+static void s_drive_info(struct sregs *f)
+{
+    u32 d = f->edx & 0xFF;
+    int ours = d < 26 && (ivol[d].state || ivol[d].claimed);
+    f->eax = 0;
+    SETF(f, EFL_CF, !ours);
+}
+
+static u32 c_cdrom_attach(u32 d, u32 *pvrp, u32 do_mount)
+{
+    if (d >= 26)
+        return ~0u;
+    if (!ivol[d].state && (!do_mount || !mount(d)))
+        return ~0u;
+    if (pvrp)
+        *pvrp = (u32)ivol[d].vrp;
+    return 0;
+}
+static u32 c_cdrom_detach(u32 d, u32 vrp) { (void)d; (void)vrp; return 0; }
+static u32 c_notify_arrival(u32 d) { if (d < 26) ivol[d].tried = 0; return 0; }
+static u32 c_notify_removal(u32 d) { if (d < 26) unmount(d); return 0; }
+
+/* hooks: the new one is called first and calls on through *returned */
+static u32 c_install_hook(u32 fn)
+{
+    for (u32 i = 0; i < MAX_HOOK; i++)
+        if (!hooks[i].fn) {
+            hooks[i].fn = fn;
+            hooks[i].prev = hook_top;
+            hook_top = fn;
+            return (u32)&hooks[i].prev;
+        }
+    return 0;
+}
+
+static u32 c_remove_hook(u32 fn)
+{
+    for (u32 i = 0; i < MAX_HOOK; i++) {
+        if (hooks[i].fn != fn)
+            continue;
+        if (hook_top == fn)
+            hook_top = hooks[i].prev;
+        else
+            for (u32 j = 0; j < MAX_HOOK; j++)
+                if (hooks[j].fn && hooks[j].prev == fn)
+                    hooks[j].prev = hooks[i].prev;
+        hooks[i].fn = 0;
+        return 0;
+    }
+    return ~0u;
+}
+
+/* ------------------------------------------------- IFSMgr_Ring0_FileIO */
+
+static int r0_path(u32 p, char *buf, u32 size)
+{
+    const char *s = (const char *)p;
+    for (u32 i = 0; i < size; i++)
+        if (!(buf[i] = s[i]))
+            return 1;
+    return 0;
+}
+
+static void r0_ret(struct sregs *f, int e)
+{
+    if (e) {
+        f->eax = (u32)e;
+        f->eflags |= EFL_CF;
+    } else
+        f->eflags &= ~EFL_CF;
+}
+
+static void s_ring0_fileio(struct sregs *f)
+{
+    char a[260], b[260];
+    u32 fn = f->eax & 0xFFFF;
+    int e = 0;
+    struct ih *ih;
+    switch (fn & 0xFF00) {
+    case 0xD500: {                  /* open or create */
+        if (!r0_path(f->esi, a, sizeof a)) {
+            e = 3;
+            break;
+        }
+        u32 mode = f->ebx & 0xFF, action = f->edx & 0xFF, attr = f->ecx & 0xFF, taken = 1, h;
+        int d = drive_of(a);
+        if (d >= 0 && kfs_vol((u32)d)) {
+            if (!(ih = ih_new((u32)d))) {
+                e = 4;
+                break;
+            }
+            void *kf = kfs_r0_open(a, mode, action, attr, &taken, &e);
+            if (!kf) {
+                ih->kind = 0;
+                break;
+            }
+            ih->kind = 3;
+            ih->kf = kf;
+            ih->mode = mode;
+            f->eax = ih_num(ih);
+            f->ecx = taken;
+            break;
+        }
+        if ((e = ifs_open(a, mode, action, attr, 1, &h, &taken)) != 0)
+            break;
+        f->eax = h;
+        f->ecx = taken;
+        break;
+    }
+    case 0xD600: {                  /* read, write */
+        u32 done = 0;
+        int wr = fn & 1;
+        if ((ih = ih_get(f->ebx)) && ih->kind == 3) {
+            e = kfs_r0_rw(ih->kf, f->edx, (void *)f->esi, f->ecx, wr, &done);
+        } else
+            e = ifs_rw(f->ebx, f->edx, (void *)f->esi, f->ecx, wr, &done);
+        f->ecx = done;
+        if (!e)
+            f->eax = done;
+        break;
+    }
+    case 0xD700:
+        e = ifs_close(f->ebx);
+        break;
+    case 0xD800: {
+        u32 sz = 0;
+        if ((ih = ih_get(f->ebx)) && ih->kind == 3)
+            sz = kfs_r0_size(ih->kf);
+        else
+            e = ifs_size(f->ebx, &sz);
+        f->eax = sz;
+        break;
+    }
+    case 0x4E00: {                  /* LFN find first: EDX -> WIN32_FIND_DATA (Unicode) */
+        if (!r0_path(f->esi, a, sizeof a)) {
+            e = 3;
+            break;
+        }
+        int d = drive_of(a);
+        if (d < 0 || !ifs_drive((u32)d)) {
+            e = 0x0F;
+            break;
+        }
+        struct rq *q;
+        u32 fl;
+        if ((e = start(a, 1, &q, &fl, &d)) != 0)
+            break;
+        if (!(ih = ih_new((u32)d))) {
+            heap_free(q);
+            e = 4;
+            break;
+        }
+        q->ir.length = (f->ecx & 0xFFFF) | fl;
+        q->ir.data = f->edx;
+        q->ir.aux1 = (u32)&ih->hf;
+        e = vcall((u32)d, VFN_FINDOPEN, IFSFN_FINDOPEN, q);
+        u32 fh = q->ir.fh;
+        heap_free(q);
+        if (e)
+            break;
+        ih->kind = 2;
+        ih->fh = fh;
+        f->eax = ih_num(ih);
+        break;
+    }
+    case 0x4F00: {
+        if (!(ih = ih_get(f->ebx)) || ih->kind != 2) {
+            e = 6;
+            break;
+        }
+        struct ioreq ir;
+        memset(&ir, 0, sizeof ir);
+        ir.rh = ivol[ih->drive].rh;
+        ir.fh = ih->fh;
+        ir.data = f->edx;
+        ir.length = sizeof(struct w32find);
+        e = call(ih->hf.read, IFSFN_FINDNEXT, ih->drive, &ir);
+        break;
+    }
+    case 0xDC00:
+        e = ifs_close(f->ebx);
+        break;
+    case 0x4300: {
+        if (!r0_path(f->esi, a, sizeof a)) {
+            e = 3;
+            break;
+        }
+        if ((fn & 0xFF) == 1) {
+            e = ifs_setattr(a, f->ecx);
+            break;
+        }
+        u32 at, sz, dt;
+        if (!(e = ifs_getattr(a, 1, &at, &sz, &dt)))
+            f->ecx = at;
+        break;
+    }
+    case 0x5600:
+        if (!r0_path(f->esi, a, sizeof a) || !r0_path(f->edx, b, sizeof b))
+            e = 3;
+        else
+            e = ifs_rename(a, b, 1);
+        break;
+    case 0x4100:
+        e = r0_path(f->esi, a, sizeof a) ? ifs_delete(a, 1) : 3;
+        break;
+    case 0x3600: {
+        u32 spc, bps, total, fr, d = (f->edx & 0xFF) - 1;
+        if (!(e = ifs_space(d, &spc, &bps, &total, &fr))) {
+            f->eax = spc;
+            f->ebx = fr;
+            f->ecx = bps;
+            f->edx = total;
+        }
+        break;
+    }
+    default:
+        if (ifs_log)
+            kprintf("ifs: Ring0_FileIO %x not done\n", fn);
+        e = 1;
+    }
+    r0_ret(f, e);
+}
+
+/* ----------------------------------------------------------------- init */
+
+static void s_nc(struct sregs *f) { f->eflags &= ~EFL_CF; }
+static void s_cf(struct sregs *f) { f->eflags |= EFL_CF; }
+
+void ifs_services(void)
+{
+    static const struct builtin_svc s[] = {
+        { 0x00, s_version },
+        { 0x07, s_dostime },
+        { 0x32, s_ring0_fileio },
+        { 0x34, s_cf },             /* IFSMgr_Get_Drive_Info: not one of ours */
+        { 0x35, s_drive_info },     /* IFSMgr_Ring0GetDriveInfo */
+        { 0x69, s_run_events },
+        { 0x77, s_dostime },        /* IFSMgr_Get_DOSTimeRounded */
+        { 0x7B, s_nc },             /* IFSMgr_Ring0IsCPSingleByte: our code pages are */
+    };
+    ifs_log = vmm_getenv("W98RW_IFSLOG") != NULL;
+    vmm_builtin(&ifs_ddb, ifs_tab, NSVC, s, sizeof s / sizeof s[0]);
+    ifs_ddb.init_order = 0x10100000;    /* after IOS */
+    ifs_ddb.major = 4;
+    ifs_ddb.minor = 10;
+#define C(n, f) ifs_tab[n] = (u32)(f)
+    C(0x01, c_register_mount);
+    C(0x02, c_register_net);
+    C(0x03, c_register_mailslot);
+    C(0x0B, c_complete_async);
+    C(0x0C, c_zero);                /* IFSMgr_RegisterHeap */
+    C(0x0D, c_get_heap);
+    C(0x0E, c_ret_heap);
+    C(0x0F, c_zero);                /* CheckHeap */
+    C(0x10, c_zero);                /* CheckHeapItem */
+    C(0x11, c_zero);                /* FillHeapSpare */
+    C(0x12, c_block);
+    C(0x13, c_wakeup);
+    C(0x14, c_yield);
+    C(0x15, c_sched_event);
+    C(0x16, c_queue_event);
+    C(0x17, c_kill_event);
+    C(0x18, c_free_ioreq);
+    C(0x1D, c_zero);                /* printf */
+    C(0x1F, c_zero);                /* LogEntry */
+    C(0x2F, c_cdrom_attach);
+    C(0x30, c_cdrom_detach);
+    C(0x36, c_block_noev);
+    C(0x39, c_dos_to_win32);
+    C(0x3A, c_win32_to_dos);
+    C(0x3D, c_meta_match);
+    C(0x40, c_uni_to_bcs);
+    C(0x41, c_uni_to_bcs_path);
+    C(0x42, c_bcs_to_uni);
+    C(0x43, c_uni_to_upper);
+    C(0x44, c_uni_char_to_oem);
+    C(0x4B, c_zero);                /* Query_PhysLock: no lock */
+    C(0x4C, c_zero);                /* _VolFlush */
+    C(0x4D, c_notify_arrival);
+    C(0x4E, c_notify_removal);
+    C(0x4F, c_zero);                /* QueryVolumeRemoval: it may go */
+    C(0x5E, c_fsd_parse);
+    C(0x60, c_zero);                /* GetTimeZoneBias: local time is the clock's */
+    C(0x61, c_zero);                /* PNPEvent */
+    C(0x62, c_register_cfsd);
+    C(0x67, c_install_hook);
+    C(0x68, c_remove_hook);
+    C(0x70, c_bcs_to_bcs0);
+    C(0x73, c_parse_one);
+    C(0x74, c_bcs_to_bcs1);
+    C(0x75, c_deregister);
+    C(0x76, c_register_prio);
+    C(0x7A, c_zero);                /* UpdateTimezoneInfo */
+#undef C
+}

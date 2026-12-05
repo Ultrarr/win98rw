@@ -1253,7 +1253,9 @@ struct kfind {
     u8 fattr, pad[3];
     u32 size, datetime, cdatetime, adate;
     u8 name[11], pad2;
+    char lname[260];                /* a file system driver's long name (DOS code page), "" if none */
 };
+#define KFIND_IFS 0x444E4649        /* the kernel's search on a file system driver's drive */
 struct find { u8 kio; u8 dta[43]; struct kfind k; char dir[260]; };  /* dir: for the long names (lfn.c) */
 /* DOS date and time (local, 2 s steps) <-> FILETIME. DOS keeps local
  * time and so do we: local and "UTC" file times are the same. */
@@ -1496,6 +1498,14 @@ static void dta_to_find(const u8 *dta, LPWIN32_FIND_DATAA fd)
     memcpy(fd->cAlternateFileName, fd->cFileName, i + 1);
 }
 
+/* the long names of a search: the kernel's own FAT ones from the
+ * directory (lfn.c), a file system driver's from the driver */
+static void find_long(struct find *f, WIN32_FIND_DATAA *fd)
+{
+    if (!f->kio || f->k.magic != KFIND_IFS)
+        lfn_find_fill(f->dir, fd);
+}
+
 static struct find *finds[MAX_HANDLES];     /* the DTA is at xb + 400h during a call */
 
 /* DOS finds files into its disk transfer area, which has to be ours at
@@ -1553,6 +1563,14 @@ static void kfind_to_find(const struct kfind *k, LPWIN32_FIND_DATAA fd)
     fd->cFileName[i] = 0;
     nls_name_from_dos(fd->cFileName);
     memcpy(fd->cAlternateFileName, fd->cFileName, i + 1);
+    if (k->lname[0]) {
+        u32 n = strlen(k->lname);
+        if (n >= sizeof fd->cFileName)
+            n = sizeof fd->cFileName - 1;
+        memcpy(fd->cFileName, k->lname, n);
+        fd->cFileName[n] = 0;
+        nls_name_from_dos(fd->cFileName);
+    }
 }
 
 /* In Win32 a "*" in the last name matches across the dot: "*" and "MSI*"
@@ -1603,7 +1621,7 @@ EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN32_FIND_DATAA fd)
             f->kio = 1;
             kfind_to_find(&f->k, fd);
             lfn_find_dir(pat, f->dir, sizeof f->dir);
-            lfn_find_fill(f->dir, fd);
+            find_long(f, fd);
             HANDLE h = h_new(H_FIND, 0);
             if (h == INVALID_HANDLE_VALUE) {
                 HeapFree(GetProcessHeap(), 0, f);
@@ -1654,7 +1672,7 @@ EXPORT BOOL WINAPI FindNextFileA(HANDLE h, LPWIN32_FIND_DATAA fd)
             return FALSE;
         }
         kfind_to_find(&f->k, fd);
-        lfn_find_fill(f->dir, fd);
+        find_long(f, fd);
         return TRUE;
     }
     memcpy(xb + 0x400, f->dta, 43);
@@ -1676,7 +1694,12 @@ EXPORT BOOL WINAPI FindClose(HANDLE h)
     struct hobj *o = h_get(h, H_FIND);
     if (!o)
         return FALSE;
-    HeapFree(GetProcessHeap(), 0, finds[(u32)h / 4]);
+    struct find *f = finds[(u32)h / 4];
+    if (f->kio && f->k.magic == KFIND_IFS && f->k.dir) {
+        u32 b = f->k.dir;
+        k32_vcall(0x422, &b, NULL, NULL, NULL, NULL);   /* the driver's search ends */
+    }
+    HeapFree(GetProcessHeap(), 0, f);
     o->type = H_FREE;
     return TRUE;
 }

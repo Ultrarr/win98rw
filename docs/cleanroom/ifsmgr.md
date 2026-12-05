@@ -1,0 +1,272 @@
+# IFSMgr and VCACHE: specification
+
+How the kernel provides the installable file system manager (IFSMgr,
+device ID 40h) and the cache service (VCACHE, device ID 48Bh), so that
+file system drivers (FSDs) written to the DDK's interface mount the
+volumes IOS finds and serve their files to Win32, DOS and VxDs. Written
+for `kernel/ifsmgr.c`, `kernel/vcache.c`, `kernel/ifs.h`, the parts of
+`kernel/ios.c` and `kernel/kfs.c` that join them to the rest, and the
+tests `tests/ifstest.c`, `tests/ifstest.asm`, `tests/ifsw32.c` and
+`tests/ifsdos.asm`.
+
+Sources, all public: the Windows 95/98 DDK's "Installable File System"
+part of the Design and Implementation Guide (FSD types, the mount and
+connect operations, canonicalized paths and their flags, meta-matching
+semantics, the volume and handle function tables, every `FS_*` entry
+point with its IOREQ fields, the IFSMgr service reference pages, the
+event function, `IFSMgr_Ring0_FileIO`), the VCACHE reference pages,
+the IOS pages on the VRP and the requestor service, and the DDK headers
+`ifs.h`, `ifsmgr.inc`, `vcache.h`, `vrp.h` and `irs.h` (layouts, service
+order and constant values only; they are not part of the repository).
+No Microsoft code is read. "Our choice" marks behaviour the sources do
+not prescribe.
+
+## 1. Why
+
+In Windows 98 every file call ends in IFSMgr, which hands it to the FSD
+that mounted the volume: VFAT for FAT disks, CDFS and UDF for CD-ROMs,
+network redirectors, third-party file systems. The kernel already has a
+fast FAT file system of its own ([disk.md](disk.md)) and keeps it for
+the FAT volumes; IFSMgr adds the rest: CD-ROM drives under Windows 98's
+own driver stack (IOS, [ios.md](ios.md)) and any other file system an
+FSD knows. File system API hooks, which many VxDs install, get their
+place too.
+
+## 2. Structures
+
+As in the DDK (`ifs.h`), checked by static assertions where drivers
+depend on sizes:
+
+- IOREQ, 74h bytes: `ir_length` +0, `ir_flags` +4 (byte), `ir_user` +5,
+  `ir_sfn` +6 (word), `ir_pid` +8, `ir_ppath` +0Ch, `ir_aux1` +10h,
+  `ir_data` +14h, `ir_options` +18h (word), `ir_error` +1Ah (word),
+  `ir_rh` +1Ch, `ir_fh` +20h, `ir_pos` +24h, `ir_aux2` +28h, `ir_aux3`
+  +2Ch, `ir_pev` +30h, 16 dwords for the FSD. The overlays the DDK
+  defines (`ir_attr` on `ir_length`, `ir_size` and `ir_attr2` on
+  `ir_pos`, `ir_vfunc`, `ir_hfunc`, `ir_volh`, `ir_ppath2` on `ir_aux1`,
+  `ir_mntdrv`, `ir_dostime`, `ir_numfree`, `ir_uFName` on `ir_aux2`,
+  `ir_upath` on `ir_aux3`, `ir_sectors` on `ir_options`) are used under
+  those names in comments.
+- The volume function table: version word 030Ah, revision byte 10h,
+  count byte, then `VFN_DELETE` 0, `DIR`, `FILEATTRIB`, `FLUSH`,
+  `GETDISKINFO`, `OPEN`, `RENAME`, `SEARCH`, `QUERY`, `DISCONNECT`,
+  `UNCPIPEREQ`, `IOCTL16DRIVE`, `GETDISKPARMS`, `FINDOPEN`, `DASDIO` 14.
+- The handle functions: read, write and a pointer to the miscellaneous
+  table (version, revision, count, then `HM_SEEK` 0, `CLOSE`, `COMMIT`,
+  `FILELOCKS`, `FILETIMES`, `PIPEREQUEST`, `HANDLEINFO`, `ENUMHANDLE` 7).
+  IFSMgr owns the `hndlfunc` the FSD fills on an open or a search.
+- The parsed path: a word with the total length (itself included, the
+  terminating zero word not), a word with the offset of the last
+  element, then path elements, each a length word (itself included) and
+  Unicode characters. The root is a total length of 4.
+- `_WIN32_FIND_DATA` in Unicode (592 bytes), `_BY_HANDLE_FILE_INFORMATION`,
+  the event structure (`ev_handle`, `ev_flags`, `ev_func`, `ev_VMHand`;
+  dwords in that order is our choice).
+
+## 3. The VxD
+
+- Device ID 40h, init order 10100000h (after IOS), version 4.10. The
+  service table has the 124 entries of `ifsmgr.inc` in that order;
+  `IFSMgr_Get_Version` returns 22h in EAX with the carry clear.
+- Register-based services: `IFSMgr_Get_Version`, `IFSMgr_Get_DOSTime`
+  (date in the high word of EAX, time in the low, EDX the milliseconds
+  in the two-second step), `IFSMgr_Get_DOSTimeRounded`,
+  `IFSMgr_Ring0_FileIO`, `IFSMgr_Ring0GetDriveInfo` (EDX the drive, carry
+  clear for ours), `IFSMgr_RunScheduledEvents`. All others are C calls.
+- Services not in this list log their first call and fail (the VMM's
+  rule for every built-in VxD), which is how a driver's needs show up.
+
+## 4. Registration and mounting
+
+- `IFSMgr_RegisterMount(func, version, type)`: a local FSD;
+  `NORMAL_FSD` 0, `DEFAULT_FSD` 1 (asked last). Returns a provider id,
+  -1 when the table (16) is full. `IFSMgr_RegisterFSDWithPriority` does
+  the same with the given priority for `FSTYPE_LOCAL`. FSDs are asked
+  from the highest priority down, a default FSD last; a plain
+  `RegisterMount` gets priority 40h (our choice).
+- `IFSMgr_RegisterNet`, `RegisterMailSlot` and `RegisterCFSD` are
+  accepted and given an id; network and character devices are not
+  served (our choice). `IFSMgr_DeregisterFSD` fails while a volume of the
+  FSD is mounted.
+- Drives: every drive letter IOS assigned (its VRP through the
+  requestor's `IRS_GET_VRP`) that the kernel's own FAT layer does not
+  serve. At the end of VxD initialisation, and again when an FSD
+  registers later, each is offered to the FSDs with an IOREQ:
+  `ir_flags` `IR_FSD_MOUNT`, `ir_volh` the VRP, `ir_mntdrv` the drive
+  (0 = A:), `ir_fh` IFSMgr's handle for the volume, `ir_rh` 0. The FSD
+  that takes it returns 0 with its volume handle in `ir_rh` and its
+  volume function table in `ir_vfunc`; IFSMgr puts both into the VRP
+  (`VRP_fsd_hvol`, `VRP_fsd_entry`). An error, or
+  `ERROR_IFSVOL_EXISTS` (284), passes the drive on.
+- A mounted drive becomes a redirected drive in DOS's current directory
+  structure, as the kernel's other drives are, so that DOS sends its
+  calls through the redirector. A removable drive that no FSD mounted
+  (an empty CD-ROM drive) gets its entry too and is mounted when a call
+  needs it, at most every two seconds; an FSD's "not ready" (15h) on a
+  removable drive unmounts it (our choice).
+- `IFSMgr_CDROM_Attach(drive, &vrp, mount)` returns the VRP, mounting
+  first when allowed; `NotifyVolumeArrival` lets the next call try a
+  mount again, `NotifyVolumeRemoval` unmounts.
+
+## 5. Requests
+
+Every call builds an IOREQ in IFSMgr's memory:
+
+- Paths come in the DOS code page as full paths ("X:\..."). They become
+  a parsed path: separators are `\` or `/`, empty, "." and ".." elements
+  are resolved, trailing dots and spaces go (one trailing dot stays in a
+  wildcard element), characters below 20h and `" < > | :` are refused,
+  wildcards outside the last element are refused. Elements are in upper
+  case (ASCII, Latin-1, Latin Extended-A, Greek, Cyrillic: our choice of
+  ranges, those of the code pages we carry); `ir_uFName` holds the last
+  element as written and `ir_upath` the whole path in Unicode.
+- Flags in the high bits of `ir_attr`: `FILE_FLAG_WILDCARDS`,
+  `HAS_STAR`, `LONG_PATH` (an element is not 8.3), `IS_LFN` (the last
+  one), `HAS_DOT`, and `KEEP_CASE` for long name calls (Win32, ring 0).
+  On DOS's 8.3 calls a `*` fills the rest of its part with `?`, as an
+  FCB does.
+- `ir_pid` is the VM's number + 1 (our choice), `ir_sfn` IFSMgr's handle
+  number, `ir_user` 0.
+- Calls go through the file system API hooks (section 7) with the
+  function's `IFSFN_*` number, the drive (1 = A:), `IFSFH_RES_LOCAL` and
+  the ANSI character set; the bottom of the chain calls the FSD. The
+  result is `ir_error` when set, else the return value; DOS error codes
+  throughout.
+- Open: `ir_flags` the access and sharing bits (DOS open mode),
+  `ir_options` the action (`ACTION_OPENEXISTING` 1, `REPLACEEXISTING` 2,
+  `CREATENEW` 10h, `OPENALWAYS` 11h, `CREATEALWAYS` 12h), `ir_attr` the
+  attributes with the path flags, `ir_hfunc` the handle table to fill.
+  The FSD returns `ir_fh`, `ir_size`, `ir_attr`, `ir_dostime` and the
+  action taken in `ir_options`.
+- Read and write: `ir_data`, `ir_length`, `ir_pos`; the count done comes
+  back in `ir_length`. A write of 0 bytes sets the end of the file.
+  Seek (`HM_SEEK`) with `FILE_END` and 0 gives the size. Close
+  (`HM_CLOSE`) is `CLOSE_FINAL` when the last reference goes.
+- Searches use `VFN_FINDOPEN` with `ir_attr` the search attributes (the
+  must-match ones in bits 8 to 15) and `ir_data` a Unicode
+  `_WIN32_FIND_DATA`; the handle's read is the next match and its
+  `HM_CLOSE` ends it. DOS's FindFirst/FindNext search for "*" in the
+  directory and match the 8.3 names and the DOS attribute rules in
+  IFSMgr (our choice), keeping up to eight searches open, the oldest
+  given up first (DOS never says that it is done with one).
+- `GETDISKINFO` gives bytes per sector (`ir_length`), clusters
+  (`ir_size`), sectors per cluster (`ir_sectors`) and free clusters
+  (`ir_numfree`). `FILEATTRIB` with `GET_ATTRIBUTES`/`SET_ATTRIBUTES`,
+  `DIR` with `CREATE_DIR`, `DELETE_DIR`, `CHECK_DIR`, `RENAME` with
+  `ir_ppath2`, `DELETE`, `FLUSH` as documented.
+- File information by handle: `HM_ENUMHANDLE` with `ENUMH_GETFILEINFO`,
+  else the time stamp from `HM_FILETIMES`.
+
+## 6. Who calls
+
+- Win32: KERNEL32's vendor API (420h to 42Fh, [disk.md](disk.md)) serves
+  a drive or handle of an FSD the same way it serves the kernel's own:
+  the drive mask includes them, handles from 8000h up are IFSMgr's, and
+  a search record marked "IFND" holds IFSMgr's search handle. The long
+  name of a found file comes in the record (`lname`), so KERNEL32 does
+  not read the directory itself; `FindClose` ends the FSD's search.
+- DOS: the redirector calls (INT 2Fh AH=11h) for an FSD's drive are
+  answered from IFSMgr: directories, attributes, rename, delete, open,
+  create, extended open, read, write, close, commit, seek from the end,
+  free space, FindFirst/FindNext. An SFT entry of ours is marked "IF" at
+  offset 09h with the handle number at 07h; a search block is marked
+  "IF" at 13h.
+- VxDs: `IFSMgr_Ring0_FileIO` with `R0_OPENCREATFILE` (D500h/D501h),
+  `R0_READFILE`/`WRITEFILE` (D600h-D603h), `R0_CLOSEFILE` (D700h),
+  `R0_GETFILESIZE` (D800h), `R0_FINDFIRSTFILE`/`NEXT`/`CLOSE` (4E00h,
+  4F00h, DC00h), `R0_FILEATTRIBUTES` (4300h/4301h), `R0_RENAMEFILE`
+  (5600h), `R0_DELETEFILE` (4100h), `R0_GETDISKFREESPACE` (3600h). On
+  the kernel's FAT drives the open, read, write, size and close go to
+  the kernel's file system (our choice: that is where those files are).
+  Errors set the carry with the code in EAX.
+
+## 7. Services for FSDs
+
+- File system API hooks: `IFSMgr_InstallFileSystemApiHook(fn)` puts `fn`
+  first in the chain and returns a pointer to a variable holding the
+  hook it is to call on; a hook is called as `fn(fsdfn, fnID, drive,
+  resType, codePage, pir)`. `IFSMgr_RemoveFileSystemApiHook` takes it
+  out wherever it is in the chain. Up to 16 hooks (our choice).
+- Memory: `IFSMgr_GetHeap` and `IFSMgr_RetHeap` on the kernel heap;
+  `RegisterHeap`, `CheckHeap`, `FillHeapSpare` succeed and do nothing.
+- Blocking: `IFSMgr_Block(key)` waits until `IFSMgr_Wakeup(key)`, with
+  interrupts on, polling IOS and, unless `BlockNoEvents`, running due
+  events. A wakeup that comes first is remembered (16 keys). After 30 s
+  the wait gives up with a log line (our choice). `IFSMgr_Yield` polls
+  IOS.
+- Events: `IFSMgr_SchedEvent(pev, ms)`, `QueueEvent(pev)` (no delay),
+  `KillEvent(pev)`; due events run from the timer tick and from
+  `RunScheduledEvents`, called as `ev_func(pev, pir)` with an IOREQ that
+  the FSD gives back with `IFSMgr_FreeIOReq` (a pool of eight; the oldest
+  is taken back when it runs out, our choice).
+- `IFSMgr_CompleteAsync(pir)` wakes a wait on `pir`.
+- Time: `DosToWin32Time` and `Win32ToDosTime` convert between the DOS
+  stamp (time in the low word, date in the high) and 100 ns since 1601;
+  the kernel keeps local time, and `GetTimeZoneBias` is 0.
+- Strings: `UniToBCS`, `UniToBCSPath`, `BCSToUni`, `UniToUpper`,
+  `UniCharToOEM`, `BcsToBcs`, `BcsToBcsUpper` with the character sets
+  `BCS_WANSI` 0 (the ANSI code page), `BCS_OEM` 1 and `BCS_UNI` 2; the
+  code pages come from `HKLM\System\CurrentControlSet\Control\Nls\CodePage`
+  (OEMCP, ACP), 437 and 1252 when absent. `UniToBCS` returns the length
+  in the low dword and the `MAP_FLAG_LOSS`/`MAP_FLAG_TRUNCATE` flags in
+  the high one.
+- `IFSMgr_MetaMatch(pattern, name, flags)`: `UFLG_DOS` compares two
+  11-character FCB forms with `?` matching anything; `UFLG_NT` and
+  `UFLG_NT_DOS` match `*` (any run) and `?` (one character) without
+  regard to case, with the DOS exceptions the guide lists: `*.*` matches
+  every name and a pattern ending in a dot matches names without one.
+- `IFSMgr_ParseOneElement` gives an element's path flags, -1 for a
+  separator; `IFSMgr_FSDParsePath` parses `ir_data` into `ir_ppath`
+  (allocated when it holds 0FFFFFBBBh) and returns the flags.
+
+## 8. VCACHE
+
+The block cache service FSDs use for their buffers (`vcache.h`), with
+4096-byte buffers in kernel frames taken as needed, up to 64 blocks
+(`W98RW_VCACHE=n` KiB sets the limit):
+
+- `VCache_Get_Version`: EAX 100h, EBX the options, carry clear.
+- `VCache_Register`: ESI the discard handler, ECX the minimum number of
+  blocks (or -1 with EDX the minimum and EDI the maximum in percent);
+  returns the FSD's id in AL. `VCache_Deregister` discards its blocks.
+- `VCache_FindBlock`: AL the options (`VCFB_Create` 1, `Hold` 2,
+  `MakeMRU` 4, `LowPri` 8, `MustCreate` 10h, `RemoveFromLRU` 20h,
+  `Peek` 40h), AH the id, EBX and EDI the keys; returns ESI the block
+  handle and EAX its buffer, carry set when the block was not there
+  (made, with `Create`). A new block takes a free one or the least
+  recently used one that is not held, after its owner's discard handler
+  (ESI the handle, AL `VC_DISCARD`) has had it.
+- `FreeBlock`, `MakeMRU`, `MakeLRU`, `MakeMedian`, `RemoveFromLRU`,
+  `Hold`, `Unhold` (ZF when the last hold went), `TestHold`, `Enum`,
+  `GetStats`, `SwapBuffers`, `GetSize`, `CheckAvail` as in the header.
+- The block handle's layout is the documented one: keys at 08h and 0Ch,
+  the buffer at 10h, the FSD's seven dwords at 14h, the dirty flag at 32h.
+- The in-memory lookup caches (services 20 to 24, C calls) keep up to
+  the given number of key and data pairs, replacing the oldest.
+
+## 9. IOS's part
+
+- `IOS_Requestor_Service` answers `IRS_GET_VRP` with a VRP per drive
+  letter (demand flags, at most 17 scatter/gather entries, the request
+  size and the IOR's offset 64h, the block size, the device's handle,
+  the partition's start, the logical DCB), `IRS_GET_DRVINFO`,
+  `IRS_MEDIA_CHECK_RESET` (an IOR without data), `IRS_GET_LOGICAL_DRVS`;
+  `IRS_QUERY_VOLUME_LOCK`, `MOUNT_NOTIFY`, `REAL_MODE_HANDOFF` and
+  `SET_CUR_FLP_UNIT` succeed. An IOR sent with the volume's VRP in
+  `IOR_req_vol_handle` goes to the volume's logical DCB, so
+  `IORF_LOGICAL_START_SECTOR` counts from the partition.
+- A primary partition of the kernel's disks that is neither FAT nor
+  extended gets a logical DCB of its own and a drive letter after the
+  ones DOS and the kernel use, so an FSD can mount it.
+
+## 10. Tests
+
+`build/ifs.img` with `build/ifs-disk.img` on the second IDE position
+(`scripts/test-qemu.sh`, group "system"): `IFSTEST.VXD`, an FSD of our
+own, registers with IFSMgr and mounts the type 7Fh partition, reading its
+sectors with `IOS_SendCommand` on the VRP; at `Sys_VM_Init` it checks the
+ring-0 file calls on its drive and on C:, and VCACHE. `IFSDOS.COM` reads
+its files, lists its root and changes into a directory through DOS;
+`IFSW32.EXE` through KERNEL32 (long names, aliases, patterns, a write in
+place, seeks, duplicated handles, attributes, free space).
+`W98RW_IFSLOG=1` logs every call to an FSD.

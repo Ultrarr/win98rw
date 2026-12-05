@@ -363,17 +363,23 @@ static void complete(struct iop *iop)
     ios_call1(*(u32 *)iop->callback_ptr, (u32)iop);
 }
 
-static void ios_poll(void);
+void ios_poll(void);
+static struct vrp *vrp_known(u32 p);
 
 /* IOS_SendCommand with an IOR (IORF_VERSION_002) and the DCB's DCB_bdd */
 static void send_command(struct ior *r, u32 bdd)
 {
     struct iop *iop = iop_of(r);
-    struct dcb *dcb = (struct dcb *)(bdd - __builtin_offsetof(struct dcb, bdd));
+    /* EDI is the DCB's DCB_bdd as the DDK says; a client that passes the
+     * DCB itself is served too (our choice) */
+    struct dcb *dcb = is_dcb(bdd) ? (struct dcb *)bdd : (struct dcb *)(bdd - __builtin_offsetof(struct dcb, bdd));
     if (!(r->flags & IORF_VERSION_002) || !bdd) {
         kprintf("ios: SendCommand with a BlockDev command block: not supported\n");
         return;
     }
+    struct vrp *vr = vrp_known(r->req_vol_handle);
+    if (vr && is_dcb(vr->logical_handle) && (struct dcb *)((struct dcb_common *)vr->logical_handle)->physical_dcb == dcb)
+        dcb = (struct dcb *)vr->logical_handle;     /* the volume's partition (IORF_LOGICAL_START_SECTOR) */
     if (!is_dcb((u32)dcb)) {
         r->status = IORS_NO_DEVICE;
         if (!(r->flags & IORF_SYNC_COMMAND) && r->callback)
@@ -556,7 +562,7 @@ static struct drv *svc_drv;         /* whose AER runs (ISP_CREATE_DDB, _DCB) */
 
 static u32 pick_letter(void)
 {
-    u32 used = 0x7 | picked;        /* A:, B:, C: */
+    u32 used = 0x7 | picked | kfs_dos_letters();    /* A:, B:, C:, DOS's own */
     for (u32 i = 0; i < nvols; i++)
         used |= 1u << vols[i].drive;
     for (u32 i = 0; i < 32; i++)
@@ -1157,18 +1163,235 @@ static void c_deregister(struct drp *p)
             i++;
 }
 
-/* --------------------------------------------- the requestor service */
+/* --------------------------------------------- volumes and the requestor */
 
+/* One VRP per drive letter (IRS_GET_VRP), for the file systems: what an
+ * I/O packet for the drive's device must look like and where its
+ * partition starts. Our choice: VRP_device_handle is the physical DCB's
+ * DCB_bdd, which IOS_SendCommand takes; VRP_logical_handle the drive's
+ * own DCB (the logical one, or the physical one of a drive without
+ * partitions, such as a CD-ROM). */
+static struct vrp *vrps[32];
+
+static struct vrp *vrp_known(u32 p)
+{
+    if (!p)
+        return NULL;
+    for (u32 i = 0; i < 32; i++)
+        if ((u32)vrps[i] == p)
+            return vrps[i];
+    return NULL;
+}
+
+static struct dcb *drive_pdcb(u32 drive, struct dcb_common **lc)
+{
+    struct dcb_common *c = drive < 32 ? assoc[drive] : NULL;
+    if (!c)
+        return NULL;
+    *lc = c;
+    return is_dcb(c->physical_dcb) ? (struct dcb *)c->physical_dcb : (struct dcb *)c;
+}
+
+static int removable(struct dcb *pd)
+{
+    return (pd->c.device_flags & BDF_Removable) || pd->c.device_type == DCB_type_cdrom ||
+           pd->c.device_type == DCB_type_floppy;
+}
+
+struct vrp *ios_get_vrp(u32 drive)
+{
+    struct dcb_common *c;
+    struct dcb *pd = drive_pdcb(drive, &c);
+    if (!pd || !cd_count(pd))
+        return NULL;
+    struct vrp *v = vrps[drive];
+    if (!v) {
+        v = heap_alloc(sizeof *v, 1);
+        if (!v)
+            return NULL;
+        v->next_vrp = IDA->first_vrp;
+        IDA->first_vrp = (u32)v;
+        vrps[drive] = v;
+    }
+    v->demand_flags = pd->c.dmd_flags & (VRP_dmd_small_memory | VRP_dmd_word_align | VRP_dmd_dword_align |
+                                         VRP_dmd_phys_sgd | VRP_dmd_phys_sgd_ptr);
+    if (removable(pd))
+        v->demand_flags |= VRP_dmd_removable_supp | VRP_dmd_lock_unlock_media | VRP_dmd_load_eject_media;
+    u32 sg = pd->max_sg_elements ? pd->max_sg_elements : SGD_MAX;
+    v->max_sgd = (u16)(sg > 17 ? 17 : sg);
+    u32 size = IOP_SIZE + pd->c.expansion_length;
+    v->max_req_size = (u16)(size > 0xFFFF ? 0xFFFF : size);
+    v->delta_to_ior = __builtin_offsetof(struct iop, ior);
+    v->block_size = blk_size(pd);
+    v->device_handle = (u32)&pd->bdd;
+    v->partition_offset = c == &pd->c ? 0 : c->partition_start;
+    v->logical_handle = (u32)c;
+    c->vrp_ptr = (u32)v;
+    return v;
+}
+
+/* the drive's IRS_GET_DRVINFO flags */
+static u32 drive_flags(u32 drive)
+{
+    struct dcb_common *c;
+    struct dcb *pd = drive_pdcb(drive, &c);
+    if (!pd)
+        return 0;
+    u32 f = 0;
+    if (pd->bdd.int13 >= 0x80 || (pd->c.device_flags & BDF_Int13_Drive))
+        f |= IRS_DRV_INT13_DRIVE;
+    if (removable(pd))
+        f |= IRS_DRV_REMOVABLE;
+    return f;
+}
+
+/* A request of IOS's own to a drive (media checks): synchronous, no data */
+static u32 drive_cmd(u32 drive, u32 func)
+{
+    struct dcb_common *c;
+    struct dcb *pd = drive_pdcb(drive, &c);
+    if (!pd || !cd_count(pd))
+        return IORS_NO_DEVICE;
+    u32 size = IOP_SIZE + pd->c.expansion_length + 64;
+    u8 *m = heap_alloc(size, 1);
+    if (!m)
+        return IORS_MEMORY_ERROR;
+    struct iop *iop = (struct iop *)m;
+    struct ior *r = &iop->ior;
+    r->func = (u16)func;
+    r->flags = IORF_VERSION_002 | IORF_SYNC_COMMAND;
+    r->vol_designtr = (u8)drive;
+    r->req_vol_handle = (u32)vrps[drive];
+    send_command(r, (u32)&pd->bdd);
+    u32 st = r->status;
+    heap_free(m);
+    return st;
+}
+
+/* IOS_Requestor_Service: the file systems' questions about drives */
 static void c_requestor(struct irs *p)
 {
     if (!p)
         return;
-    static u32 seen;
-    if (p->func < 32 && !(seen >> p->func & 1)) {
-        seen |= 1u << p->func;
-        kprintf("ios: IOS_Requestor_Service %u: not supported\n", p->func);
+    p->result = IRS_SUCCESS;
+    switch (p->func) {
+    case IRS_GET_VRP: {
+        struct irs_vrp_get *q = (void *)p;
+        struct vrp *v = (q->dev_type & IRS_V_G_CHAR) ? NULL : ios_get_vrp(q->designtr);
+        q->vrp = (u32)v;
+        if (!v)
+            p->result = IRS_V_G_NO_DEVICE;
+        break;
     }
-    p->result = IRS_V_G_NO_DEVICE;  /* no volumes of IOS's own: IFSMgr is not there */
+    case IRS_REPLACE_VRP: {
+        /* our choice: one VRP per drive for good; a verify that found the
+         * same volume needs nothing, a new one keeps the drive's VRP */
+        break;
+    }
+    case IRS_GET_DRVINFO: {
+        struct irs_drv_get *q = (void *)p;
+        if (q->letter >= 32 || !assoc[q->letter])
+            p->result = IRS_V_G_NO_DEVICE;
+        else
+            q->flags = drive_flags(q->letter);
+        break;
+    }
+    case IRS_MEDIA_CHECK_RESET: {
+        struct irs_media_check *q = (void *)p;
+        u32 st = drive_cmd(q->designtr, IOR_MEDIA_CHECK_RESET);
+        if (st == IORS_NO_DEVICE)
+            p->result = IRS_V_G_NO_DEVICE;
+        else if (st != IORS_SUCCESS)
+            p->result = IRS_M_C_R_UNCERTAIN_MEDIA;
+        break;
+    }
+    case IRS_GET_LOGICAL_DRVS: {
+        struct irs_drivemap *q = (void *)p;
+        u32 m = 0;
+        for (u32 l = 0; l < 32; l++) {
+            struct dcb_common *c;
+            struct dcb *pd = drive_pdcb(l, &c);
+            if (pd && pd->bdd.int13 == q->designtr)
+                m |= 1u << l;
+        }
+        q->drivemap = m;
+        break;
+    }
+    case IRS_QUERY_VOLUME_LOCK: case IRS_MOUNT_NOTIFY: case IRS_REAL_MODE_HANDOFF:
+    case IRS_SET_CUR_FLP_UNIT:
+        break;                      /* nothing for IOS to do (our choice) */
+    default: {
+        static u32 seen;
+        if (p->func < 32 && !(seen >> p->func & 1)) {
+            seen |= 1u << p->func;
+            kprintf("ios: IOS_Requestor_Service %u: not supported\n", p->func);
+        }
+        p->result = IRS_V_G_NO_DEVICE;
+    }
+    }
+    if (ios_log)
+        kprintf("ios: IOS_Requestor_Service %u -> %x\n", p->func, p->result);
+}
+
+/* Drive letters for the partitions of the kernel's disks that are not
+ * FAT (the kernel's file system serves those, or DOS does): a logical
+ * DCB each, as a type-specific driver would make, so that an installable
+ * file system can mount them. Our choice: primary partitions only, and
+ * only those no driver gave a DCB already. */
+static int fat_or_ext(u8 t)
+{
+    static const u8 k[] = { 0x01, 0x04, 0x05, 0x06, 0x0B, 0x0C, 0x0E, 0x0F, 0x11, 0x14, 0x16, 0x1B, 0x1C,
+                            0x1E, 0x85 };
+    for (u32 i = 0; i < sizeof k; i++)
+        if (t == k[i])
+            return 1;
+    return 0;
+}
+
+static void own_logicals(void)
+{
+    for (struct dcb *pd = dcb_head; pd; pd = (struct dcb *)pd->c.next_dcb) {
+        if (!ours(pd))
+            continue;
+        u32 dev = pd->port_specific;
+        static u8 mbr[512];
+        if (bc_read(dev, 0, 1, mbr) || mbr[510] != 0x55 || mbr[511] != 0xAA)
+            continue;
+        for (u32 i = 0; i < 4; i++) {
+            const u8 *e = mbr + 446 + i * 16;
+            u8 type = e[4];
+            u32 start = (u32)e[8] | (u32)e[9] << 8 | (u32)e[10] << 16 | (u32)e[11] << 24;
+            u32 len = (u32)e[12] | (u32)e[13] << 8 | (u32)e[14] << 16 | (u32)e[15] << 24;
+            if (!type || fat_or_ext(type) || !start || !len)
+                continue;
+            int have = 0;
+            for (u32 l = 0; l < 32; l++)
+                if (assoc[l] && assoc[l]->physical_dcb == (u32)pd && assoc[l]->partition_start == start)
+                    have = 1;
+            if (have)
+                continue;
+            u32 l = pick_letter();
+            struct dcb_common *c = l < 26 ? heap_alloc(sizeof *c + 16, 1) : NULL;
+            if (!c)
+                break;
+            c->physical_dcb = (u32)pd;
+            c->ptr_cd = pd->c.ptr_cd;
+            c->expansion_length = pd->c.expansion_length;
+            c->device_flags = DCB_DEV_LOGICAL;
+            c->partition_start = start;
+            c->partition_type = type;
+            c->apparent_blk_shift = 9;
+            c->device_type = pd->c.device_type;
+            c->sig = pd->c.sig;
+            c->user_drvlet = 0xFFFF;
+            c->drive_lttr_equiv = (u8)l;
+            c->unit_number = pd->c.unit_number;
+            assoc[l] = c;
+            picked |= 1u << l;
+            kprintf("ios: %c: is the partition of type %x at sector %u of disk %u (DCB %p)\n", 'A' + l, type,
+                    start, dev, c);
+        }
+    }
 }
 
 /* ------------------------------------------------- timers and waits */
@@ -1193,7 +1416,7 @@ static void s_async_timeout(struct sregs *f)
     f->esi = 0;
 }
 
-static void ios_poll(void)
+void ios_poll(void)
 {
     if (in_poll)
         return;
@@ -1435,7 +1658,7 @@ static void unload(struct drv *d)
     }
 }
 
-void ios_boot(void)
+static void boot_drivers(void)
 {
     const char *sw = vmm_getenv("W98RW_IOS");
     if (sw && (*sw == 'O' || *sw == 'o') && (sw[1] == 'F' || sw[1] == 'f')) {
@@ -1499,4 +1722,10 @@ void ios_boot(void)
     for (u32 i = first; i < ndrv; i++)
         live += !drvs[i].dead;
     kprintf("ios: %u of %u driver(s) stay\n", live, ndrv - first);
+}
+
+void ios_boot(void)
+{
+    boot_drivers();
+    own_logicals();
 }

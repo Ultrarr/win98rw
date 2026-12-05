@@ -1,0 +1,52 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * The installable file system manager (IFSMgr, device 40h) and the cache
+ * (VCACHE, device 48Bh), built into the kernel (docs/cleanroom/ifsmgr.md).
+ *
+ * File system drivers (FSDs) such as Windows 98's CDFS.VXD or UDF.VXD, or
+ * any VxD written to the DDK's FSD interface, register with IFSMgr, mount
+ * the volumes IOS finds, and serve their files. The kernel reaches them
+ * through the calls below: KERNEL32's vendor API and the DOS redirector
+ * (kfs.c) for drives that an FSD mounted. Paths are full ("X:\..."), in
+ * the DOS code page; results are DOS error codes. */
+#ifndef IFS_H
+#define IFS_H
+#include "types.h"
+
+void ifs_services(void);            /* IFSMgr's service table (vmm_init) */
+void ifs_boot(void);                /* after the static VxDs' init: mount the volumes */
+void ifs_timer(void);               /* scheduled FSD events, removable media */
+void vcache_services(void);
+
+int ifs_drive(u32 d);               /* an FSD has drive d (0 = A:): mounted now if need be */
+u32 ifs_drive_mask(void);           /* drives an FSD has, or may have (removable) */
+
+struct ifs_found {
+    u32 attr, size, datetime, cdatetime, adate;
+    u8 name83[11];                  /* FCB form */
+    u8 pad;
+    char lname[260];                /* the long name, DOS code page; "" if it is the 8.3 one */
+};
+struct ifs_stat { u32 attr, size, datetime, drive, serial, index; };
+
+/* lfn: long name semantics (Win32, ring 0); 0 for DOS's 8.3 calls */
+int ifs_open(const char *full, u32 mode, u32 action, u32 attr, int lfn, u32 *h, u32 *taken);
+int ifs_rw(u32 h, u32 pos, void *buf, u32 n, int write, u32 *done);   /* n 0, write: end of file at pos */
+int ifs_size(u32 h, u32 *size);
+int ifs_stat(u32 h, struct ifs_stat *s);
+int ifs_set_time(u32 h, u32 datetime);  /* date << 16 | time */
+int ifs_commit(u32 h);
+int ifs_ref(u32 h);                 /* one more reference (DuplicateHandle) */
+int ifs_close(u32 h);               /* a file or a search; the last reference closes it */
+u32 *ifs_pos(u32 h);                /* Win32's file position, NULL if not a file */
+int ifs_getattr(const char *full, int lfn, u32 *attr, u32 *size, u32 *datetime);
+int ifs_setattr(const char *full, u32 attr);
+int ifs_delete(const char *full, int lfn);
+int ifs_dir(const char *full, int op, int lfn);     /* 0 make, 1 remove, 2 is it a directory */
+int ifs_rename(const char *from, const char *to, int lfn);
+int ifs_find_first(const char *full, u32 attr, int lfn, u32 *h, struct ifs_found *f);
+int ifs_find_next(u32 h, struct ifs_found *f);
+int ifs_space(u32 d, u32 *spc, u32 *bps, u32 *total, u32 *freec);
+int ifs_label(u32 d, u8 *label11, u32 *serial);
+void ifs_flush(void);
+#define IFS_HANDLE0 0x8000          /* ifs handles are IFS_HANDLE0 + n, apart from the kernel's 1..256 */
+#endif

@@ -20,7 +20,7 @@
 # the tests on each profile and the refusal on the CPU below, "sound" the
 # other sound chips, the PC speaker, recording and native sound drivers, "video" the Cirrus and
 # ATI chip drivers and the WDM layer on QEMU's edu device, "system" the
-# system disk, "usb" the USB stack; CI runs them in parallel jobs.
+# system disk and a file system driver through IFSMgr, "usb" the USB stack; CI runs them in parallel jobs.
 set -uo pipefail
 qemu=${QEMU:-qemu-system-i386}
 repeat=${REPEAT:-1}
@@ -464,6 +464,36 @@ if want usb; then
         usbrun "usb-$4-$1-$2m" "$1" "$2" "$3"
     done
 fi
+# A file system driver through IFSMgr (ifs.img): IFSTEST.VXD mounts the
+# partition of type 7Fh on the second IDE disk (ifs-disk.img), checks
+# ring-0 file calls there and on C: (hd.img) and VCACHE; IFSDOS and IFSW32
+# read its files from DOS and Win32
+want system && for p in "486 20" "pentium3 64"; do
+    set -- $p
+    cpu=$1 ram=$2 name="ifs-${1}-${2}m" log="$logs/ifs-${1}-${2}m.log"
+    [[ -n $profiles && " $profiles " != *" $1 "* ]] && continue
+    (( $(qemu_level "$cpu") < cpu_level )) && continue
+    rm -f "$log"
+    timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot -nic none -serial none \
+        -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+        -drive "file=$b/ifs.img,format=raw,if=floppy,snapshot=on" \
+        -drive "file=$b/hd.img,format=raw,if=none,id=c,snapshot=on" -device ide-hd,drive=c,bus=ide.0,unit=0 \
+        -drive "file=$b/ifs-disk.img,format=raw,if=none,id=d,snapshot=on" -device ide-hd,drive=d,bus=ide.0,unit=1 \
+        -boot a 2>/dev/null
+    rc=$?
+    ok=1
+    for want in 'is the partition of type 7f' 'IFSTEST: mounted on drive' 'ifs: [D-H]: mounted by the FSD' \
+        'vcache: FSD 1 registered' 'IFSTEST: PASS' 'IFSDOS: PASS' 'IFSW32: PASS' 'ALL TESTS DONE'; do
+        grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }
+    done
+    if [[ $rc -eq 1 && $ok -eq 1 ]]; then
+        echo "PASS $name"; summary+="$name 1/1  "
+        grep -E '^(ifs|IFSTEST|IFSDOS|IFSW32): ' "$log" | sed 's/^/    /'
+    else
+        echo "FAIL $name (qemu exit $rc)"; fail=1; summary+="$name 0/1  "
+        sed 's/^/    /' "$log"
+    fi
+done
 # The system disk (build/system.img, scripts/mksystem.sh) as the primary
 # IDE disk, booted from its MBR without a floppy: FreeDOS, W98RW and the
 # desktop shell from C:\WINDOWS (scripts/sysboot.py waits for the shell,

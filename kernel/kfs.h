@@ -186,4 +186,11 @@ void kfs_kclose(void *h);
 void kfs_kdelete(const char *full);
 void kfs_flush(void);                       /* the cache onto the disks */
 struct vol *kfs_vol(u32 drive);                   /* NULL if DOS has it */
+u32 kfs_dos_letters(void);                  /* drive letters DOS uses or has no room for */
+int kfs_cds_claim(u32 d);                   /* a redirected drive in DOS's table (ifsmgr.c) */
+void kfs_cds_release(u32 d);
+void *kfs_r0_open(const char *full, u32 mode, u32 action, u32 attr, u32 *taken, int *err);
+int kfs_r0_rw(void *h, u32 pos, void *buf, u32 n, int write, u32 *done);
+u32 kfs_r0_size(void *h);
+void kfs_r0_close(void *h);
 #endif

@@ -41,6 +41,7 @@
 #include "vmmint.h"
 #include "kfs.h"
 #include "usb.h"
+#include "ifs.h"
 
 extern u8 kfs_upcase[128];
 static u8 drv_vol[26];              /* drive -> vols index + 1 */
@@ -889,9 +890,312 @@ static void ret_cf(struct regs *r, int err)
 }
 
 
+/* ------------------------------ DOS: the redirector for an FSD's drives */
+
+#define SFT_IFS 0x4649              /* "IF" at SFT+09h: the ifs handle - IFS_HANDLE0 + 1 at +07h */
+#define SDB_IFS 0x4649              /* at SDB+13h; +0Dh the search slot, +0Fh its number */
+
+static int ifs_path(u32 lin)
+{
+    u8 d = peek8(V(lin));
+    return peek8(V(lin + 1)) == ':' && d >= 'A' && d <= 'Z' && ifs_drive(d - 'A');
+}
+
+static u32 sft_ifs(u32 sft)
+{
+    if (!(peek16(V(sft + 5)) & 0x8000) || peek16(V(sft + 9)) != SFT_IFS)
+        return 0;
+    return IFS_HANDLE0 + peek16(V(sft + 7)) - 1;
+}
+
+/* DOS searches: the FSD's searches, a few at a time (DOS never says it
+ * is done with one): the oldest gives way */
+#define IFS_DFIND 8
+static struct { u32 h, seq, used; } dfind[IFS_DFIND];
+static u32 dfind_seq;
+
+static int fcb_match(const u8 *pat, const u8 *name)
+{
+    for (u32 i = 0; i < 11; i++)
+        if (pat[i] != '?' && pat[i] != name[i])
+            return 0;
+    return 1;
+}
+
+static int dos_attr_ok(u8 want, u32 have)
+{
+    if (want == A_VOL)
+        return (have & A_VOL) != 0;
+    if (have & A_VOL)
+        return 0;
+    return !(have & (A_HID | A_SYS | A_DIR) & ~want);
+}
+
+static int ifs_dnext(u32 sdb, u32 out, struct ifs_found *f, int first)
+{
+    u32 slot = peek16(V(sdb + 13)), seq = peek32(V(sdb + 15));
+    if (slot >= IFS_DFIND || dfind[slot].seq != seq || !dfind[slot].h)
+        return E_NOMORE;
+    u8 pat[11], want = peek8(V(sdb + 12));
+    for (u32 i = 0; i < 11; i++)
+        pat[i] = peek8(V(sdb + 1 + i));
+    for (int n = 0;; n++) {
+        if ((n || !first) && ifs_find_next(dfind[slot].h, f)) {
+            ifs_close(dfind[slot].h);
+            dfind[slot].h = 0;
+            return E_NOMORE;
+        }
+        if (fcb_match(pat, f->name83) && dos_attr_ok(want, f->attr))
+            break;
+    }
+    struct dirent e;
+    memset(&e, 0, sizeof e);
+    memcpy(e.name, f->name83, 11);
+    e.attr = (u8)f->attr;
+    e.time = (u16)f->datetime;
+    e.date = (u16)(f->datetime >> 16);
+    e.size = f->size;
+    put_dirent(out, &e);
+    return 0;
+}
+
+static int ifs_dfirst(const char *full, u8 attr, u32 sdb, u32 out)
+{
+    char dir[132];
+    u32 n = (u32)strlen(full), cut = 3;
+    for (u32 i = 0; i < n; i++)
+        if (full[i] == '\\')
+            cut = i + 1;
+    if (n >= sizeof dir - 2 || cut < 3)
+        return E_PNF;
+    memcpy(dir, full, cut);
+    dir[cut] = '*';
+    dir[cut + 1] = 0;
+    u8 pat[11];
+    struct path p;
+    if (fat_parse(full[cut] ? full + cut : "????????.???", &p, 1) || p.n != 1)
+        return E_PNF;
+    memcpy(pat, p.c[0], 11);
+    u32 k = 0;
+    for (u32 i = 1; i < IFS_DFIND; i++)
+        if (!dfind[i].h || dfind[i].used < dfind[k].used)
+            k = i;
+    if (dfind[k].h) {
+        ifs_close(dfind[k].h);
+        dfind[k].h = 0;
+    }
+    struct ifs_found f;
+    int e = ifs_find_first(dir, attr == A_VOL ? A_VOL : 0x37, 0, &dfind[k].h, &f);
+    if (e) {
+        dfind[k].h = 0;
+        return e == E_FNF ? E_NOMORE : e;
+    }
+    dfind[k].seq = ++dfind_seq;
+    dfind[k].used = dfind_seq;
+    poke8(V(sdb), (u8)(0x80 | (full[0] - 'A')));
+    for (u32 i = 0; i < 11; i++)
+        poke8(V(sdb + 1 + i), pat[i]);
+    poke8(V(sdb + 12), attr);
+    poke16(V(sdb + 13), (u16)k);
+    poke32(V(sdb + 15), dfind[k].seq);
+    poke16(V(sdb + 19), SDB_IFS);
+    return ifs_dnext(sdb, out, &f, 1);
+}
+
+static void ifs_sft_fill(u32 sft, u32 h, const char *full)
+{
+    struct ifs_stat st;
+    ifs_stat(h, &st);
+    u8 name[11];
+    last_name(full, name);
+    poke8(V(sft + 4), (u8)st.attr);
+    poke16(V(sft + 5), (u16)(0x8040 | (full[0] - 'A')));
+    poke16(V(sft + 7), (u16)(h - IFS_HANDLE0 + 1));
+    poke16(V(sft + 9), SFT_IFS);
+    poke16(V(sft + 0x0B), 0);
+    poke16(V(sft + 0x0D), (u16)st.datetime);
+    poke16(V(sft + 0x0F), (u16)(st.datetime >> 16));
+    poke32(V(sft + 0x11), st.size);
+    poke32(V(sft + 0x15), 0);
+    poke16(V(sft + 0x19), 0);
+    poke32(V(sft + 0x1B), 0);
+    poke8(V(sft + 0x1F), 0);
+    for (u32 i = 0; i < 11; i++)
+        poke8(V(sft + 0x20 + i), name[i]);
+}
+
+static void space16(u32 spc, u32 bps, u32 total, u32 fr, struct regs *r)
+{
+    while (total > 0xFFF6 && spc < 0x80) {
+        spc *= 2, total /= 2, fr /= 2;
+    }
+    if (total > 0xFFF6) total = 0xFFF6;
+    if (fr > total) fr = total;
+    SET16(r->eax, spc);
+    SET16(r->ebx, total);
+    SET16(r->ecx, bps);
+    SET16(r->edx, fr);
+}
+
+static int ifs_redir(struct regs *r)
+{
+    u8 fn = (u8)r->eax;
+    u32 s = sda(), fn1 = s + SDA_FN1, esdi = LIN(r->v86_es, r->edi);
+    u32 argp = LIN(r->ss, r->esp) + 6;
+    char full[128], full2[128];
+    u32 h = 0;
+    int k = 0;
+    switch (fn) {
+    case 0x01: case 0x03: case 0x05: case 0x0E: case 0x0F: case 0x11: case 0x13:
+    case 0x16: case 0x17: case 0x1B: case 0x2E:
+        if (!ifs_path(fn1))
+            return 0;
+        get_name(fn1, full, sizeof full);
+        break;
+    case 0x06: case 0x07: case 0x08: case 0x09: case 0x0A: case 0x0B: case 0x21:
+        if (!(h = sft_ifs(esdi)))
+            return 0;
+        break;
+    case 0x0C: case 0xA3:
+        if (!ifs_path(esdi))
+            return 0;
+        break;
+    case 0x1C:
+        if (!(peek8(V(esdi)) & 0x80) || peek16(V(esdi + 19)) != SDB_IFS)
+            return 0;
+        break;
+    case 0x20:
+        ifs_flush();
+        return 0;
+    default:
+        return 0;
+    }
+    switch (fn) {
+    case 0x01: k = ifs_dir(full, 1, 0); break;
+    case 0x03: k = ifs_dir(full, 0, 0); break;
+    case 0x05: k = ifs_dir(full, 2, 0); if (k == E_FNF) k = E_PNF; break;
+    case 0x0E: k = ifs_setattr(full, peek16(V(argp)) & 0xFF); break;
+    case 0x0F: {
+        u32 at, sz, dt;
+        if (!(k = ifs_getattr(full, 0, &at, &sz, &dt))) {
+            SET16(r->eax, at);
+            SET16(r->ebx, sz >> 16);
+            SET16(r->edi, sz);
+            SET16(r->ecx, dt);
+            SET16(r->edx, dt >> 16);
+        }
+        break;
+    }
+    case 0x11:
+        get_name(s + SDA_FN2, full2, sizeof full2);
+        k = ifs_path(s + SDA_FN2) ? ifs_rename(full, full2, 0) : 0x11;
+        break;
+    case 0x13: k = ifs_delete(full, 0); break;
+    case 0x16: case 0x17: case 0x2E: {
+        u32 mode, action, taken = 0, attr = 0;
+        if (fn == 0x16) {
+            mode = peek16(V(argp)) & 0xFF;
+            action = 0x01;
+        } else if (fn == 0x17) {
+            u16 a = peek16(V(argp));
+            attr = (u8)a;
+            mode = 2;
+            action = (a & 0x100) ? 0x10 : 0x12;
+        } else {
+            mode = peek16(V(s + SDA_EXT_MODE));
+            action = peek16(V(s + SDA_EXT_ACTION));
+            attr = (u8)peek16(V(s + SDA_EXT_ATTR));
+        }
+        if (path_device(full))
+            return 0;
+        if (!(k = ifs_open(full, mode & 0x7F, action, attr, 0, &h, &taken))) {
+            ifs_sft_fill(esdi, h, full);
+            if (fn == 0x2E)
+                SET16(r->ecx, taken);
+        }
+        break;
+    }
+    case 0x1B: {
+        struct ifs_found f;
+        (void)f;
+        k = ifs_dfirst(full, peek8(V(s + SDA_SATTR)), s + SDA_SDB, s + SDA_DIRENT);
+        break;
+    }
+    case 0x1C: {
+        struct ifs_found f;
+        k = ifs_dnext(esdi, s + SDA_DIRENT, &f, 0);
+        break;
+    }
+    case 0x06: {
+        u16 n = peek16(V(esdi));
+        if (n)
+            poke16(V(esdi), --n);
+        if (peek16(V(esdi + 5)) & 0x4000) {
+            ifs_set_time(h, (u32)peek16(V(esdi + 0x0F)) << 16 | peek16(V(esdi + 0x0D)));
+            poke16(V(esdi + 5), (u16)(peek16(V(esdi + 5)) & ~0x4000));
+        }
+        if (!n) {
+            poke16(V(esdi + 9), 0);
+            ifs_close(h);
+        } else
+            ifs_commit(h);
+        break;
+    }
+    case 0x07: ifs_commit(h); break;
+    case 0x08: case 0x09: {
+        u32 pos = peek32(V(esdi + 0x15)), n = r->ecx & 0xFFFF, done = 0, sz = 0;
+        u32 dta = LIN(peek16(V(s + SDA_DTA + 2)), peek16(V(s + SDA_DTA)));
+        k = ifs_rw(h, pos, (void *)V(dta), n, fn == 0x09, &done);
+        if (!k) {
+            poke32(V(esdi + 0x15), pos + done);
+            SET16(r->ecx, done);
+            if (fn == 0x09)
+                poke16(V(esdi + 5), (u16)(peek16(V(esdi + 5)) & ~0x40));
+        }
+        ifs_size(h, &sz);
+        poke32(V(esdi + 0x11), sz);
+        break;
+    }
+    case 0x0A: case 0x0B: break;
+    case 0x0C: case 0xA3: {
+        u32 spc, bps, total, fr;
+        if ((k = ifs_space(peek8(V(esdi)) - 'A', &spc, &bps, &total, &fr)) != 0)
+            break;
+        if (fn == 0x0C)
+            space16(spc, bps, total, fr, r);
+        else {
+            u32 ts = total * spc, fs = fr * spc;
+            SET16(r->eax, ts >> 16);
+            SET16(r->ebx, ts);
+            SET16(r->ecx, fs >> 16);
+            SET16(r->edx, fs);
+            SET16(r->esi, bps);
+        }
+        break;
+    }
+    case 0x21: {
+        u32 sz = 0;
+        ifs_size(h, &sz);
+        s32 off = (s32)((r->ecx & 0xFFFF) << 16 | (r->edx & 0xFFFF));
+        u32 np = sz + (u32)off;
+        poke32(V(esdi + 0x15), np);
+        poke32(V(esdi + 0x11), sz);
+        SET16(r->eax, np);
+        SET16(r->edx, np >> 16);
+        break;
+    }
+    }
+    ret_cf(r, k);
+    return 1;
+}
+
 int kfs_int2f(struct regs *r)
 {
-    if (!kfs_on || ((r->eax >> 8) & 0xFF) != 0x11 || !boot.sda_seg)
+    if (((r->eax >> 8) & 0xFF) != 0x11 || !boot.sda_seg)
+        return 0;
+    if (ifs_redir(r))
+        return 1;
+    if (!kfs_on)
         return 0;
     u8 fn = (u8)r->eax;
     u32 s = sda(), fn1 = s + SDA_FN1, esdi = LIN(r->v86_es, r->edi);
@@ -1573,8 +1877,10 @@ struct kfind {
     u8 fattr, pad[3];
     u32 size, datetime, cdatetime, adate;
     u8 name[11], pad2;
+    char lname[260];                /* an FSD's long name (DOS code page), "" if none */
 };
 #define KFIND_MAGIC 0x444E4946
+#define KFIND_IFS 0x444E4649        /* "IFND": dir is the ifs search handle */
 
 static int ucheck(u32 p, u32 n, int write) { return mm_user_ok(p, n, write); }
 
@@ -1623,15 +1929,225 @@ static struct kh *handle(u32 h)
     return &kh[h - 1];
 }
 
+static void ifs_kfind(struct kfind *kf, const struct ifs_found *f)
+{
+    kf->fattr = (u8)f->attr;
+    kf->size = f->size;
+    kf->datetime = f->datetime;
+    kf->cdatetime = f->cdatetime;
+    kf->adate = f->adate;
+    memcpy(kf->name, f->name83, 11);
+    memcpy(kf->lname, f->lname, sizeof kf->lname);
+    kf->lname[sizeof kf->lname - 1] = 0;
+}
+
+static int ifs_full(const char *a) { return a[0] >= 'A' && a[0] <= 'Z' && a[1] == ':' && ifs_drive(a[0] - 'A'); }
+
+/* the vendor API on an FSD's drives and handles: 1 if done */
+static int ifs_vendor(struct regs *r, u32 base)
+{
+    char a[128], b[128];
+    u32 h = r->ebx;
+    int k = 0;
+    int byh = h >= IFS_HANDLE0 && h < IFS_HANDLE0 + 0x1000;
+    switch (r->eax) {
+    case 0x421: case 0x428: case 0x42A:
+        if (!ustr(base + r->esi, a, sizeof a) || !ifs_full(a))
+            return 0;
+        break;
+    case 0x429:
+        if (!ustr(base + r->esi, a, sizeof a) || !ifs_full(a))
+            return 0;
+        if (!ustr(base + r->edi, b, sizeof b)) {
+            r->eax = E_PNF;
+            return 1;
+        }
+        break;
+    case 0x42B: {
+        u32 p = base + r->edi;
+        if (!ucheck(p, sizeof(struct kfind), 1) || ((struct kfind *)p)->magic != KFIND_IFS)
+            return 0;
+        break;
+    }
+    case 0x42C: case 0x42E:
+        if (r->ebx >= 26 || kfs_vol(r->ebx) || !ifs_drive(r->ebx))
+            return 0;
+        break;
+    case 0x42D:
+        if (!byh) {
+            if (!r->ebx)
+                ifs_flush();
+            return 0;
+        }
+        break;
+    case 0x422: case 0x423: case 0x424: case 0x425: case 0x426: case 0x427: case 0x42F:
+        if (!byh)
+            return 0;
+        break;
+    default:
+        return 0;
+    }
+    switch (r->eax) {
+    case 0x421:
+        if (path_device(a)) {
+            k = KFS_DOS;
+            break;
+        }
+        k = ifs_open(a, r->ebx, r->ecx, r->edx & 0xFF, 1, &h, &r->ecx);
+        if (!k)
+            r->ebx = h;
+        break;
+    case 0x422: k = ifs_close(h); break;
+    case 0x423: case 0x424: {
+        u32 n = r->ecx, p = base + r->esi, done = 0, *pos = ifs_pos(h);
+        int wr = r->eax == 0x424;
+        if (!pos) {
+            k = E_HANDLE;
+            break;
+        }
+        if (!ucheck(p, n, !wr)) {
+            k = 0x1E + wr;
+            break;
+        }
+        k = ifs_rw(h, *pos, (void *)p, n, wr, &done);
+        *pos += done;
+        r->ecx = done;
+        break;
+    }
+    case 0x425: {
+        u32 *pos = ifs_pos(h), size = 0;
+        if (!pos) {
+            k = E_HANDLE;
+            break;
+        }
+        if (r->edx > 2) {
+            k = 1;
+            break;
+        }
+        if (r->edx == 2)
+            ifs_size(h, &size);
+        s32 d = (s32)r->ecx;
+        u32 from = r->edx == 0 ? 0 : r->edx == 1 ? *pos : size;
+        if (d < 0 && (u32)-d > from) {
+            k = 0x83;
+            break;
+        }
+        *pos = from + (u32)d;
+        r->ecx = *pos;
+        break;
+    }
+    case 0x426: {
+        u32 p = base + r->esi;
+        struct ifs_stat st;
+        if (!ucheck(p, sizeof(struct kinfo), 1)) {
+            k = E_ACC;
+            break;
+        }
+        if ((k = ifs_stat(h, &st)) != 0)
+            break;
+        struct kinfo *ki = (struct kinfo *)p;
+        ki->attr = st.attr;
+        ki->size = st.size;
+        ki->datetime = st.datetime;
+        ki->drive = st.drive;
+        ki->serial = st.serial;
+        ki->index = st.index;
+        break;
+    }
+    case 0x427: k = ifs_set_time(h, r->ecx); break;
+    case 0x428:
+        if (r->ebx <= 1 && path_device(a)) {
+            k = KFS_DOS;
+            break;
+        }
+        switch (r->ebx) {
+        case 0: {
+            u32 at, sz, dt;
+            if (!(k = ifs_getattr(a, 1, &at, &sz, &dt))) {
+                r->ecx = at;
+                r->edx = sz;
+                r->edi = dt;
+            }
+            break;
+        }
+        case 1: k = ifs_setattr(a, r->ecx); break;
+        case 2: k = ifs_delete(a, 1); break;
+        case 3: k = ifs_dir(a, 0, 1); break;
+        case 4: k = ifs_dir(a, 1, 1); break;
+        case 5: k = ifs_dir(a, 2, 1); if (k == E_FNF) k = E_PNF; break;
+        default: k = 1;
+        }
+        break;
+    case 0x429: k = ifs_rename(a, b, 1); break;
+    case 0x42A: case 0x42B: {
+        u32 p = base + r->edi;
+        if (!ucheck(p, sizeof(struct kfind), 1)) {
+            k = E_ACC;
+            break;
+        }
+        struct kfind *kf = (struct kfind *)p;
+        struct ifs_found f;
+        if (r->eax == 0x42A) {
+            memset(kf, 0, sizeof *kf);
+            kf->magic = KFIND_IFS;
+            kf->drive = (u32)(a[0] - 'A');
+            k = ifs_find_first(a, r->ecx & 0xFF, 1, &kf->dir, &f);
+            if (k) {
+                kf->dir = 0;
+                if (k == E_NOMORE)
+                    k = E_FNF;
+            }
+        } else if (!kf->dir)
+            k = E_NOMORE;
+        else if ((k = ifs_find_next(kf->dir, &f)) != 0) {
+            ifs_close(kf->dir);
+            kf->dir = 0;
+            k = E_NOMORE;
+        }
+        if (!k)
+            ifs_kfind(kf, &f);
+        break;
+    }
+    case 0x42C: {
+        u32 spc, bps, total, fr;
+        if (!(k = ifs_space(r->ebx, &spc, &bps, &total, &fr))) {
+            r->ebx = spc;
+            r->ecx = bps;
+            r->edx = fr;
+            r->esi = total;
+        }
+        break;
+    }
+    case 0x42D: k = ifs_commit(h); break;
+    case 0x42E: {
+        u32 p = base + r->esi, serial;
+        if (!ucheck(p, 11, 1)) {
+            k = E_ACC;
+            break;
+        }
+        if (!(k = ifs_label(r->ebx, (u8 *)p, &serial))) {
+            r->ecx = serial;
+            r->edx = 0;             /* not FAT */
+        }
+        break;
+    }
+    case 0x42F: k = ifs_ref(h); break;
+    }
+    r->eax = (u32)k;
+    return 1;
+}
+
 void kfs_vendor_call(struct regs *r)
 {
     u32 base = dpmi_sel_base((u16)r->ds);
     char a[128], b[128];
     struct kh *h;
     int k = 0;
+    if (ifs_vendor(r, base))
+        return;
     switch (r->eax) {
     case 0x420: {
-        u32 m = 0;
+        u32 m = ifs_drive_mask();
         for (u32 d = 0; d < 26; d++)
             if (kfs_on && kfs_vol(d))
                 m |= 1u << d;
@@ -1858,6 +2374,7 @@ void kfs_vendor_call(struct regs *r)
         kf->cdatetime = (u32)e.cdate << 16 | e.ctime;
         kf->adate = e.adate;
         memcpy(kf->name, e.name, 11);
+        kf->lname[0] = 0;
         break;
     }
     case 0x42C: {
@@ -1977,6 +2494,27 @@ void kfs_kclose(void *h)
     node_put(f);
     flush_all();
 }
+
+/* IFSMgr_Ring0_FileIO on the kernel's drives (ifsmgr.c) */
+void *kfs_r0_open(const char *full, u32 mode, u32 action, u32 attr, u32 *taken, int *err)
+{
+    struct fnode *f;
+    *err = !kfs_on ? E_DRIVE : path_device(full) ? E_ACC :
+           op_open(full, mode, action, (u8)attr, NULL, &f, taken);
+    return *err ? NULL : f;
+}
+
+int kfs_r0_rw(void *h, u32 pos, void *buf, u32 n, int write, u32 *done)
+{
+    struct fnode *f = h;
+    *done = 0;
+    if (write && !n)
+        return node_truncate(f, pos);
+    return write ? node_write(f, pos, buf, n, done) : node_read(f, pos, buf, n, done);
+}
+
+u32 kfs_r0_size(void *h) { return ((struct fnode *)h)->size; }
+void kfs_r0_close(void *h) { node_put(h); }
 
 void kfs_kdelete(const char *full)
 {
@@ -2132,6 +2670,49 @@ static void usb_letter(struct vol *v)
     drv_vol[d] = (u8)(v - vols + 1);
     kprintf("kfs: %c: is FAT%u on USB disk %u, %u clusters of %u bytes\n", 'A' + d, v->type, v->dev, v->nclus,
             v->spc * 512);
+}
+
+/* Drive letters DOS has in use or no room for (past LASTDRIVE): IOS
+ * gives the others out (ios.c) */
+u32 kfs_dos_letters(void)
+{
+    if (!cds_lin)
+        return 0;
+    u32 m = 0;
+    for (u32 d = 0; d < 26; d++)
+        if (d >= ncds || (peek16(V(cds_lin + d * 0x58 + 0x43)) & 0xC000) || drv_vol[d])
+            m |= 1u << d;
+    return m;
+}
+
+/* An installable file system's drive (ifsmgr.c) in DOS's drive table: a
+ * redirected drive, as a USB disk's is; 0 if DOS has no room for it */
+int kfs_cds_claim(u32 d)
+{
+    if (!cds_lin || d >= ncds || d >= 26 || drv_vol[d])
+        return 0;
+    u16 fl = peek16(V(cds_lin + d * 0x58 + 0x43));
+    if ((fl & 0xC000) && !(fl & 0x8000))
+        return 0;                   /* DOS's own drive */
+    u8 c[0x58];
+    memset(c, 0, sizeof c);
+    c[0] = (u8)('A' + d);
+    c[1] = ':';
+    c[2] = '\\';
+    c[0x44] = 0xC0;
+    c[0x49] = c[0x4A] = 0xFF;
+    c[0x4F] = 2;
+    vm_inst_put(cds_lin + d * 0x58, c, sizeof c);
+    return 1;
+}
+
+void kfs_cds_release(u32 d)
+{
+    if (!cds_lin || d >= ncds || d >= 26 || drv_vol[d])
+        return;
+    u8 z[0x58];
+    memset(z, 0, sizeof z);
+    vm_inst_put(cds_lin + d * 0x58, z, sizeof z);
 }
 
 void kfs_disk_added(u32 dev)
