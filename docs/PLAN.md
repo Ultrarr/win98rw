@@ -78,8 +78,9 @@ Done:
 - IOS built into the kernel (#130, [cleanroom/ios.md](cleanroom/ios.md)):
   Windows 98's layered disk drivers in `SYSTEM\IOSUBSYS` load and
   register over the kernel's disks, which stay on the kernel's own
-  driver and cache; a channel with a CD-ROM drive goes to
-  `ESDI_506.PDR` with the CD-ROM drivers above it.
+  driver and cache; with `ESDI_506.PDR` present a CD-ROM drive goes to
+  it with the CD-ROM drivers above it, without it to the kernel's own
+  CD-ROM driver (below).
 - IFSMgr and VCACHE built into the kernel (#163,
   [cleanroom/ifsmgr.md](cleanroom/ifsmgr.md)): file system drivers
   register and mount the volumes IOS finds (other partitions of the
@@ -137,9 +138,8 @@ Done:
   (`ESDI_506.PDR`, `DISKTSD`, `DISKVSD`, `CDTSD`, `CDVSD`, `APIX`,
   `VOLTRACK`, `SCSI1HLP`, `SMARTVSD`, `ATAPCHNG`); `SCSIPORT.PDR`,
   `HSFLOP.PDR` and `RMM.PDR` do not yet.
-- IFSMgr and VCACHE (#163) and the CD-ROM path (#164) are built in;
-  see stage 2. They are tested with an FSD of our own (`IFSTEST.VXD`)
-  and an ISO image in CI.
+- IFSMgr, VCACHE and VCDFSD are built in (#163, #164); what they do is
+  under stage 2.
 
 Left:
 
