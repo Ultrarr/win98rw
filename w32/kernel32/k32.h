@@ -202,6 +202,10 @@ void thread_kill_others(struct proc *p, u32 code);  /* all of p's threads but th
 u32 k32_vcall(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, u32 *esi, u32 *edi);
 int k32_have_vendor(void);
 int k32_reg_str(HKEY root, const char *key, const char *name, char *out, u32 n);   /* nls.c: a REG_SZ value */
+/* nls.c: a win98rw setting, HKLM\\Software\\win98rw\\Settings (a string or a
+ * DWORD as decimal); docs/SETTINGS.md */
+int k32_setting(const char *name, char *out, u32 n);
+int cfg_strnicmp(const char *a, const char *b, unsigned n);   /* profile.c */
 void proc_init(void);
 void exc_init(void);                        /* exc.c: the host delivers faults to us */
 struct proc *proc_spawn(const char *path, const char *cmdline);   /* NULL: error set */

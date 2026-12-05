@@ -435,6 +435,51 @@ static void test_lang(const char *dir)
     CHECK(l.langid == 0x419);
 }
 
+/* the win98rw switches: the table and their values in the registry */
+static void test_options(const char *dir)
+{
+    char win[300], v[64];
+    snprintf(win, sizeof win, "%s/win/", dir);
+    for (int i = 0; i < cpl_nopts; i++) {
+        const struct cpl_opt *o = &cpl_opts[i];
+        CHECK(cpl_opt_find(o->name) == o);          /* the names are unique */
+        CHECK(o->group < OPT_NGROUPS && o->str >= 1000);
+        if (o->kind == OPT_CHOICE) {
+            CHECK(o->values && cpl_opt_choice(o, NULL) == o->def);
+            cpl_opt_value(o, o->def, v, sizeof v);
+            CHECK(v[0] && cpl_opt_choice(o, v) == o->def);
+        }
+        if (o->kind == OPT_NUMBER)
+            CHECK(o->lo <= o->def && o->def <= o->hi);
+        for (int k = 0; k < i; k++)
+            CHECK(cpl_opts[k].str != o->str);
+    }
+    const struct cpl_opt *dr = cpl_opt_find("dosrun");
+    CHECK(dr && cpl_opt_choice(dr, "disk") == 2 && cpl_opt_choice(dr, "nonsense") == -1);
+    cpl_opt_value(dr, 3, v, sizeof v);
+    CHECK(streq(v, "OFF"));
+    cpl_opt_value(dr, 9, v, sizeof v);
+    CHECK(v[0] == 0);
+
+    CHECK(cpl_load(win) == 1);
+    CHECK(!cpl_get_opt("DOSRUN", v, sizeof v) && v[0] == 0);
+    cpl_set_opt("DOSRUN", "DISK");
+    cpl_set_opt("VCACHE", "512");
+    reg_set_dword(reg_open_path(CPL_OPT_KEY, 1), "PCSPK", 80);    /* a DWORD reads as decimal */
+    CHECK(cpl_save(win) == 0);
+    CHECK(cpl_load(win) == 1);
+    CHECK(cpl_get_opt("DOSRUN", v, sizeof v) && streq(v, "DISK"));
+    CHECK(cpl_get_opt("vcache", v, sizeof v) && streq(v, "512"));
+    CHECK(cpl_get_opt("PCSPK", v, sizeof v) && streq(v, "80"));
+    cpl_set_opt("DOSRUN", NULL);
+    cpl_set_opt("VCACHE", "");
+    cpl_set_opt("PCSPK", NULL);
+    cpl_set_opt("USB", NULL);                                   /* never set: nothing happens */
+    CHECK(cpl_save(win) == 0);
+    CHECK(cpl_load(win) == 1);
+    CHECK(!cpl_get_opt("DOSRUN", v, sizeof v) && !cpl_get_opt("VCACHE", v, sizeof v) && !cpl_get_opt("PCSPK", v, sizeof v));
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 4) {
@@ -447,6 +492,7 @@ int main(int argc, char **argv)
     test_includes(argv[1], argv[2]);
     test_settings(argv[1]);
     test_lang(argv[1]);
+    test_options(argv[1]);
     printf("CFGTEST: %s\n", fails ? "FAIL" : "PASS");
     return fails != 0;
 }

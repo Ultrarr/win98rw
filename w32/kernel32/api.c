@@ -2499,6 +2499,15 @@ EXPORT DWORD WINAPI GetEnvironmentVariableA(LPCSTR name, LPSTR buf, DWORD n)
             return vl;
         }
     }
+    /* a win98rw setting that is not SET: the registry's (docs/SETTINGS.md) */
+    char rv[260];
+    if (l > 6 && !cfg_strnicmp(name, "W98RW_", 6) && k32_setting(name + 6, rv, sizeof rv)) {
+        u32 vl = strlen(rv);
+        if (vl + 1 > n)
+            return vl + 1;
+        memcpy(buf, rv, vl + 1);
+        return vl;
+    }
     SETERR(ERROR_ENVVAR_NOT_FOUND);
     return 0;
 }

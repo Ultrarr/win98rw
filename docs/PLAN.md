@@ -230,7 +230,8 @@ Done:
 - `FM.EXE` (#19, #26): a two-panel file manager instead of Explorer
   windows ([../apps/fm/README.md](../apps/fm/README.md)).
 - `CONTROL.EXE` (#22, #25, #95): Display, Sound, Mouse, Game controllers,
-  Language and Drivers pages; settings in the registry.
+  Language, Drivers and win98rw Settings pages; settings in the registry
+  (win98rw's own switches: [SETTINGS.md](SETTINGS.md)).
 - `DRVINST.EXE` (#17, #144, #152): installs a driver from a Windows 95/98
   INF the way the Windows 98 device installer does, and removes it;
   `DRVINST /F` and the Drivers page find drivers for the computer's

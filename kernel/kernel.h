@@ -8,6 +8,8 @@
 struct regs;
 void registry_boot(void);
 void registry_hives(void);
+void registry_hives_early(void);   /* the settings, before the kernel's drivers */
+const char *registry_setting(const char *name, char *buf, u32 cap);
 void registry_vendor_call(struct regs *r);
 void vmm_pm_app(int begin, int bits32);     /* Begin_PM_App / End_PM_App to the VxDs (vmm.c) */
 void registry_client_gone(void);

@@ -47,7 +47,8 @@ trap 'rm -rf "$tmp"' EXIT
 # DRVINST installs TESTDRV.INF (TESTVXD.VXD as the driver of the Sound
 # Blaster node) into SYSTEM.INI and the base registry (SYSTEM.DAT and
 # USER.DAT from tests/registry/base.reg), DIRECTX.INF the DirectX
-# version and COM classes, and SHDOCVW.INF the WebBrowser control.
+# version and COM classes, SHDOCVW.INF the WebBrowser control and
+# SETTINGS.INF a win98rw setting the kernel must find (docs/SETTINGS.md).
 win="$tmp/win"; src="$tmp/src"
 mkdir -p "$win" "$src"
 cp "$root/tests/drivers/TESTDRV.INF" "$src/TESTDRV.INF"
@@ -57,6 +58,7 @@ cp "$b/SYSTEM.DAT" "$b/USER.DAT" "$win/"
 "$b/host/drvinst" /Q /D "$win" "$src/TESTDRV.INF" '*PNPB003'
 "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/directx/DIRECTX.INF"
 "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/shdocvw/SHDOCVW.INF"
+"$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/tests/registry/SETTINGS.INF"
 config=("$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT")
 
 # test.img holds all the tests. interactive.img goes without the files

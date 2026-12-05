@@ -844,7 +844,7 @@ $(B)/host/drvinst: $(DRVSRC) $(DRVHDR)
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(DRVSRC)
 
-$(B)/host/cfgtest: tests/host/cfgtest.c tools/control/settings.c tools/control/settings.h $(filter-out tools/drvinst/main.c,$(DRVSRC)) $(DRVHDR)
+$(B)/host/cfgtest: tests/host/cfgtest.c tools/control/settings.c tools/control/settings.h tools/control/cplres.h $(filter-out tools/drvinst/main.c,$(DRVSRC)) $(DRVHDR)
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter-out tools/drvinst/main.c,$(filter %.c,$^))
 

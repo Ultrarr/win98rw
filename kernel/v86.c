@@ -313,9 +313,10 @@ NORETURN void v86_enter_dos(void)
     vdmad_init();
     xms_init();
     dpmi_init();
+    registry_boot();                /* where SYSTEM.DAT, USER.DAT are */
+    registry_hives_early();         /* the settings (vmm_getenv) for what follows */
     usb_init();                     /* USB (usb.c): its disks wait for kfs_init */
     kfs_init();                     /* the disks the kernel serves itself */
-    registry_boot();                /* where SYSTEM.DAT, USER.DAT are */
     vmm_init(&init);                /* VxDs, if the loader brought any */
     registry_hives();               /* SYSTEM.DAT, USER.DAT from the loader */
     kprintf("v86: entering VM 1 at %x:%x\n", init.cs, init.eip);
