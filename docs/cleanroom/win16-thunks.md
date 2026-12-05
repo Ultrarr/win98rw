@@ -202,8 +202,8 @@ DLL whose `DllMain` calls `ThunkConnect32`, and a 16-bit DLL whose
 `DllEntryPoint` calls `ThunkConnect16`. Each half has a thunk data
 block; the names of both are in the script (`<name>_ThunkData32`,
 `<name>_ThunkData16`), and the 16-bit one is an exported name of the
-16-bit DLL. Only 32 -> 16 ("LS", the 32-bit side calls) is provided;
-16 -> 32 ("SL") is refused (our choice: nothing seen needs it).
+16-bit DLL. Both directions are provided: 32 -> 16 ("LS", the 32-bit
+side calls; 6.1-6.4) and 16 -> 32 ("SL", the 16-bit side calls; 6.5).
 
 ### 6.1 Thunk data
 
@@ -249,7 +249,8 @@ Other reasons succeed and do nothing.
 
 `ThunkConnect16(LPSTR dll16, LPSTR dll32, HINSTANCE16, DWORD reason,
 LPVOID td16, LPSTR thunkData32Name, WORD cs)` (KERNEL.651, Pascal):
-for `"LS01"` there is nothing to do: 1. Another magic: 0.
+for `"LS01"` there is nothing to do: 1. `"SL01"`: section 6.5. Another
+magic: 0.
 
 ### 6.3 DllEntryPoint
 
@@ -295,3 +296,86 @@ Pointer arguments outside the argument bytes are mapped with:
   argument of the thunk's caller) replaced by its alias, also in EAX and
   EDX. `SUnMapLS_IP_EBP_n`: the alias at `[EBP+n]` freed and the slot
   zeroed; all registers kept.
+
+### 6.5 16 -> 32 ("SL01")
+
+The 16-bit DLL exports the thunked functions and calls a 32-bit DLL of
+its own: in the driver pack 13 16-bit files do (display drivers of
+Trident and MediaGX, the DirectDraw/Direct3D 16-bit halves of 3dfx,
+3Dlabs and Intel 740, Rendition's `CSTHUNK.DLL` for `CSVERITE.DLL`, two
+sound drivers' helpers). Sources: Wine's `dlls/krnl386.exe16/thunk.c`
+(`ThunkConnect16`, `ThunkConnect32`, `C16ThkSL01`, the thunk data
+structures) and `tools/winebuild/relay.c` (`CallFrom16Thunk`: the
+registers the 32-bit target gets), read as descriptions; checked
+against Rendition's `CSTHUNK.DLL` and `CSVERITE.DLL` (third-party code,
+read for their side of the interface).
+
+**Thunk data.** 16-bit block (`<name>_ThunkData16`, exported):
+
+| offset | field |
+|---:|---|
+| 0 | `"SL01"`, then the checksum (as 6.1) |
+| 8 | `DWORD flags1` |
+| 10h | `DWORD fpData`: 0 in the file; the system's connection (a flat pointer) once `ThunkConnect16` ran |
+| 14h | `SEGPTR spData` |
+| 1Ch | `char lateBinding[4]` |
+| 20h | `DWORD flags2`: bit 31 = load the 32-bit DLL in `ThunkConnect16` |
+| 28h | `SEGPTR apiDatabase`: per target two dwords, the argument bytes and the value returned when the target cannot be reached |
+
+32-bit block (`<name>_ThunkData32`): magic and checksum, at 0Ch `DWORD
+data` (the connection, written by `ThunkConnect32`), at 10h the late
+binding characters, at 20h `LONG offsetTargetTable`. The table of the
+targets' flat addresses is at the address of the *name* passed to
+`ThunkConnect32` (`thunkData16Name`, a string in the 32-bit DLL) plus
+`offsetTargetTable`: the thunk compiler puts the table right before
+that string, so the offset is negative (`CSVERITE.DLL`: -9Ch, 39
+targets).
+
+**The 16-bit side's code**, as the thunk compiler makes it: every
+exported function is `mov cx, n*4; jmp stub`, `stub` a 32-byte
+buffer in the code segment that first holds a jump to code that loads
+`EDX` = 16:16 address of the 16-bit block, `EAX` = 16:16 address of
+`stub` and jumps (far `JMP`, not a call) to `C16ThkSL01` (KERNEL.631).
+So `C16ThkSL01` starts with the stack of the call to the exported
+function: its far return address, then its Pascal arguments.
+
+**`ThunkConnect16`, "SL01", `DLL_PROCESS_ATTACH`:** if `fpData` is 0,
+make the connection (our layout: the first dword is the target table's
+flat address, 0 until connected; then what `C16ThkSL01` needs: the API
+database, the 32-bit DLL's name) and store its flat address in
+`fpData`. If `flags2` bit 31 is set and the targets are not known yet,
+`LoadLibraryA(dll32)`: its `DllMain` calls `ThunkConnect32`. Returns 1.
+Other reasons: 1.
+
+**`ThunkConnect32`, "SL01":** on `DLL_PROCESS_ATTACH`, load the 16-bit
+DLL and find its block as for "LS01" (6.2 steps 2-3); its `fpData` must
+not be 0 (else failure: `ThunkConnect16` has not run); the connection's
+target table = `thunkData16Name + offsetTargetTable`;
+`td32->data = fpData`; 1. `DLL_PROCESS_DETACH`: the connection's table
+becomes 0 again (calls from 16-bit code fail from then on, our choice);
+1.
+
+**`C16ThkSL01`** (register based):
+
+1. `EAX` != 0 (first call through this stub): `EDX` is the 16-bit
+   block; its connection must exist. The 32 bytes at `EAX` are
+   rewritten so that later calls come straight back with `EAX` = 0 and
+   `EDX` = the connection (ours: `66 33 C0` xor eax,eax,
+   `66 BA <connection>` mov edx, `EA <off> <sel>` jmp far
+   `C16ThkSL01`). Then as 2.
+2. `EAX` = 0: `EDX` = the connection, target n = `CX / 4`. If the table
+   is 0, `LoadLibraryA` of the 32-bit DLL once more.
+3. If target n is still not known: return to the caller with `DX:AX` =
+   its error value from the API database, popping its argument bytes.
+4. Else call the 32-bit target on the flat stack with `EBX` = flat
+   address of the arguments - 16h (the first byte of the arguments,
+   that is the last Pascal argument, at `EBX+16h`) and `EBP` pointing
+   at the call's return address. The target ends with `mov esp, ebp;
+   ret`, the result in `EAX` (`DX:AX` set by the target, `EDX` its high
+   word as `CSVERITE.DLL` does) and in `CL` the argument bytes to pop.
+   Return to the 16-bit caller with those `EAX`, `EDX`, popping `CL`
+   bytes.
+
+W16TEST checks 47-49 run a hand-made pair: `ThunkConnect16`, a call
+before the 32-bit half is connected (the API database's error value),
+`ThunkConnect32`, then calls through the rewritten stub.

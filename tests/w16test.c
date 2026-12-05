@@ -311,6 +311,30 @@ __asm__(".globl _smap_arg@4\n"
         "    popl %ebp\n"
         "    ret $4\n");
 
+/* a 16 -> 32 flat thunk: our half of THK_SLDATA16. The target table
+ * sits right before the name of the 16-bit thunk data, as the thunk
+ * compiler lays them out; target 1 stays unconnected. */
+u32 sl_sub(void);
+__asm__(".globl _sl_sub\n"                 /* WORD Sub(a, b): 5Ah:(a - b) */
+        "_sl_sub:\n"
+        "    movzwl 0x18(%ebx), %eax\n"
+        "    subw 0x16(%ebx), %ax\n"
+        "    movl $0x5A, %edx\n"
+        "    movb $4, %cl\n"
+        "    movl %ebp, %esp\n"
+        "    ret\n");
+static struct {
+    u32 targets[2];
+    char name[16];
+} sltab = { { (u32)sl_sub, 0 }, "THK_SLDATA16" };
+static struct {
+    char magic[4];
+    u32 checksum, r1, conn;
+    char late[4];
+    u32 flags, r2, r3;
+    int off;
+} sl32 = { "SL01", 0x2468ACE0, 0, 0, "LB01", 0, 0, 0, -8 };
+
 static int same(const char *a, const char *b)
 {
     while (*a && *a == *b)
@@ -820,6 +844,25 @@ void __stdcall start(void)
     r = smap_arg(mapme);
     if (!(r >> 16) || mapped_at != (u32)mapme)
         fail(39, "SMapLS_IP_EBP_8, SUnMapLS_IP_EBP_8", r);
+    /* 16 -> 32: ThunkConnect16 from the 16-bit DLL, a call before our
+     * half is connected (the stub is rewritten, the API database's error
+     * value comes back), ThunkConnect32, calls through the new stub */
+    u32 slsub = W16_GetProcAddress(m, "SLSUB"), slnone = W16_GetProcAddress(m, "SLNONE");
+    r = W16_CallProc(W16_GetProcAddress(m, "SLCONN"), 0, 0, 0);
+    u16 sa[2] = { 50, 8 };
+    u32 r2s = W16_CallProc(slsub, sa, 2, 0);
+    if ((u16)r != 1 || !slsub || !slnone || r2s != 0xDEAD)
+        fail(47, "ThunkConnect16 (SL01), C16ThkSL01 before ThunkConnect32", r2s);
+    if (!tc32(&sl32, sltab.name, "W16TEST.DRV", "W16TEST.EXE", GetModuleHandleA(NULL), DLL_PROCESS_ATTACH) ||
+        !sl32.conn || *(u32 *)sl32.conn != (u32)sltab.targets)
+        fail(48, "ThunkConnect32 (SL01)", sl32.conn);
+    r = W16_CallProc(slsub, sa, 2, 0);
+    u16 sb2[2] = { 1000, 1 };
+    r2s = W16_CallProc(slsub, sb2, 2, 0);
+    u16 sn[1] = { 7 };
+    u32 r3s = W16_CallProc(slnone, sn, 1, 0);
+    if (r != 0x5A002A || r2s != 0x5A03E7 || (u16)r3s != 0xBEEF)
+        fail(49, "C16ThkSL01 to 32-bit targets", r);
     /* SETUPX: an INF installed through the copy queue */
     static char dir[MAX_PATH], expect[MAX_PATH + 32], text[MAX_PATH + 32], fs[300];
     DWORD dl = GetCurrentDirectoryA(MAX_PATH - 16, dir);

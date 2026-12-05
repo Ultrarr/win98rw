@@ -152,3 +152,27 @@ _w16_entry32:
         popl    %ds
         addl    $4, %esp
         ljmp    *%cs:_w16_jret
+
+/* u32 w16_call_sl(u32 target, u32 ebx, u32 *out): a 32-bit target of a
+ * 16 -> 32 flat thunk (docs/cleanroom/win16-thunks.md, 6.5). It finds the
+ * 16-bit arguments at EBX + 16h, returns with MOV ESP, EBP / RET, so EBP
+ * points at the return address, and leaves the result in EAX and EDX and
+ * the bytes to pop in CL. out[0] = EDX, out[1] = ECX; returns EAX. */
+        .globl  _w16_call_sl
+_w16_call_sl:
+        pushl   %ebp
+        pushl   %ebx
+        pushl   %esi
+        pushl   %edi
+        movl    20(%esp), %eax          /* target */
+        movl    24(%esp), %ebx          /* the 16-bit arguments - 16h */
+        leal    -4(%esp), %ebp
+        call    *%eax
+        movl    28(%esp), %esi          /* out */
+        movl    %edx, 0(%esi)
+        movl    %ecx, 4(%esi)
+        popl    %edi
+        popl    %esi
+        popl    %ebx
+        popl    %ebp
+        ret

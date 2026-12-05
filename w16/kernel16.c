@@ -1093,6 +1093,7 @@ static u32 GetVersion16(struct w16frame *f) { (void)f; return 0x070A5F03u; }  /*
 static u32 GetWinFlags16(struct w16frame *f) { (void)f; return WINFLAGS; }
 
 static u32 ThunkConnect16(struct w16frame *f);
+static u32 C16ThkSL01(struct w16frame *f);
 
 static const struct w16entry kernel_e[] = {
     { 1, 2, "FatalExit", FatalExit16, 0 },
@@ -1214,6 +1215,7 @@ static const struct w16entry kernel_e[] = {
     { 516, 6, "GetVDMPointer32W", GetVDMPointer32W16, 0 },
     { 517, 0, "CallProc32W", CallProc32W16, 0 },
     { 518, 0, "_CallProcEx32W", CallProcEx32W16, 0 },
+    { 631, 0, "C16ThkSL01", C16ThkSL01, 0 },
     { 651, 24, "ThunkConnect16", ThunkConnect16, 0 },
 };
 
@@ -1223,19 +1225,117 @@ const struct w16builtin w16_kernel = { "KERNEL", kernel_e, sizeof kernel_e / siz
 
 /* LoadString(h, id, buf, max): string id is entry id % 16 of the RT_STRING
  * block id / 16 + 1, each entry a length byte and the characters */
+/* ------------------------------------------------- 16 -> 32 flat thunks
+ * (docs/cleanroom/win16-thunks.md, 6.5). The 16-bit half's thunk data
+ * ("SL01"): magic, checksum, flags1 at 8, at 10h the flat pointer to the
+ * connection the system keeps (struct sl_conn), at 20h flags2 (bit 31:
+ * load the 32-bit DLL at once), at 28h the 16:16 API database: per
+ * target the argument bytes and the value returned when the target is
+ * not connected. KERNEL32's ThunkConnect32 writes the 32-bit targets
+ * into the first field of struct sl_conn. */
+#define SL_FPDATA 0x10
+#define SL_FLAGS2 0x20
+#define SL_APIDB 0x28
+
+struct sl_conn {
+    u32 *targets;               /* flat addresses of the 32-bit targets; KERNEL32's */
+    u32 api;                    /* 16:16 API database */
+    char dll32[128];
+};
+
+struct sl_api { u32 argbytes, error; };
+
 /* ThunkConnect16(16-bit DLL, 32-bit DLL, instance, reason, thunk data,
  * 32-bit thunk data name, CS): the 16-bit half of a flat thunk, called
  * from its DllEntryPoint. For 32 -> 16 thunks ("LS01") KERNEL32's
- * ThunkConnect32 does the connecting and nothing is left to do here;
- * 16 -> 32 ("SL01") is not supported. */
+ * ThunkConnect32 does the connecting and nothing is left to do here. For
+ * 16 -> 32 ("SL01") the connection is made here, and the 32-bit DLL is
+ * loaded if the thunk data asks for it. */
 static u32 ThunkConnect16(struct w16frame *f)
 {
-    const char *td = P(f, 6);
+    u8 *td = (u8 *)P(f, 6);
+    const char *dll32 = P(f, 16);
     if (w16_trace)
-        w16_log("ThunkConnect16 %s %s reason %x", P(f, 20) ? P(f, 20) : "?", P(f, 16) ? P(f, 16) : "?", D(f, 10));
-    if (!td || memcmp(td, "LS01", 4))
+        w16_log("ThunkConnect16 %s %s reason %x", P(f, 20) ? P(f, 20) : "?", dll32 ? dll32 : "?", D(f, 10));
+    if (!td)
         return 0;
+    if (!memcmp(td, "LS01", 4))
+        return 1;
+    if (memcmp(td, "SL01", 4))
+        return 0;
+    if (D(f, 10) != 1)              /* DLL_PROCESS_ATTACH */
+        return 1;
+    struct sl_conn *c = *(struct sl_conn **)(td + SL_FPDATA);
+    if (!c) {
+        c = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *c);
+        if (!c)
+            return 0;
+        c->api = *(u32 *)(td + SL_APIDB);
+        for (u32 i = 0; dll32 && dll32[i] && i < sizeof c->dll32 - 1; i++)
+            c->dll32[i] = dll32[i];
+        *(struct sl_conn **)(td + SL_FPDATA) = c;
+    }
+    if ((*(u32 *)(td + SL_FLAGS2) & 0x80000000u) && !c->targets && c->dll32[0])
+        LoadLibraryA(c->dll32);
     return 1;
+}
+
+/* the 16:16 address of our own C16ThkSL01 entry */
+static segptr sl01_entry(void)
+{
+    for (int i = 0; i < w16_kernel.n; i++)
+        if (w16_kernel.e[i].ord == 631)
+            return SEGPTR(w16_thunk_sel(), w16_stub(&w16_kernel, i));
+    return 0;
+}
+
+u32 w16_call_sl(u32 target, u32 ebx, u32 *out);
+
+/* C16ThkSL01: reached with a JMP from the thunk compiler's code in the
+ * 16-bit DLL, so the frame is that of the call to the thunked function:
+ * its return address, then its arguments. CX = target number * 4.
+ * First call: EAX = 16:16 of the 32-byte stub the DLL jumps through, EDX
+ * = 16:16 of its thunk data; the stub is rewritten to come here with
+ * EAX = 0 and EDX = the connection (our choice of stub). Every call: the
+ * 32-bit target runs with EBX + 16h at the arguments and returns DX:AX
+ * and in CL the bytes to pop. */
+static u32 C16ThkSL01(struct w16frame *f)
+{
+    struct sl_conn *c;
+    if (f->eax) {
+        u8 *td = w16_lin(f->edx), *stub = w16_lin(f->eax);
+        segptr to = sl01_entry();
+        c = td ? *(struct sl_conn **)(td + SL_FPDATA) : 0;
+        if (!c || !stub || !to) {
+            w16_log("C16ThkSL01: ThunkConnect16 was not called");
+            w16_pop = 0;
+            return 0;
+        }
+        stub[0] = 0x66; stub[1] = 0x33; stub[2] = 0xC0;         /* xor eax, eax */
+        stub[3] = 0x66; stub[4] = 0xBA;                          /* mov edx, c */
+        memcpy(stub + 5, &c, 4);
+        stub[9] = 0xEA;                                          /* jmp far C16ThkSL01 */
+        u16 o = OFFOF(to), sel = SELOF(to);
+        memcpy(stub + 10, &o, 2);
+        memcpy(stub + 12, &sel, 2);
+    } else {
+        c = (struct sl_conn *)f->edx;
+    }
+    u32 n = (f->ecx & 0xFFFF) / 4;
+    if (!c->targets && c->dll32[0])
+        LoadLibraryA(c->dll32);     /* its DllMain calls ThunkConnect32 */
+    if (!c->targets || !c->targets[n]) {
+        const struct sl_api *a = w16_lin(c->api);
+        w16_log("C16ThkSL01: target %u of %s is not connected", n, c->dll32);
+        w16_pop = a ? (int)(a[n].argbytes & 0xFF) : 0;
+        return a ? a[n].error : 0;
+    }
+    u32 out[2];
+    u32 eax = w16_call_sl(c->targets[n], (u32)f->args - 0x16, out);
+    f->eax = eax;
+    f->edx = out[0];
+    w16_pop = (int)(out[1] & 0xFF);
+    return (eax & 0xFFFF) | out[0] << 16;
 }
 
 u32 LoadString16(struct w16frame *f);

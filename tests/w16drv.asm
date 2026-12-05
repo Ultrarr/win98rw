@@ -6,7 +6,10 @@
 ; DirectDraw escapes as a display driver with a HAL does
 ; (docs/cleanroom/ddhal.md): the 32-bit half is W16THAL.DLL. It is also
 ; the 16-bit half of a flat thunk (THK_THUNKDATA16, two targets) that
-; W16TEST.EXE connects with ThunkConnect32 (docs/cleanroom/win16-thunks.md).
+; W16TEST.EXE connects with ThunkConnect32, and of a 16 -> 32 flat thunk
+; (THK_SLDATA16: SLSUB and SLNONE call W16TEST.EXE's targets through
+; KERNEL's C16ThkSL01, SLCONN calls ThunkConnect16)
+; (docs/cleanroom/win16-thunks.md).
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
         cpu     386
@@ -53,6 +56,14 @@ resnames:
         dw      7
         db      15, 'THK_THUNKDATA16'
         dw      8
+        db      5, 'SLSUB'
+        dw      9
+        db      6, 'SLNONE'
+        dw      10
+        db      6, 'SLCONN'
+        dw      11
+        db      12, 'THK_SLDATA16'
+        dw      12
         db      0
 
 modref: dw      kernel_name - impnames
@@ -81,6 +92,16 @@ enttab: db      7, 0FFh
         db      1, 2                    ; fixed bundle in the data segment
         db      1
         dw      thk16
+        db      3, 0FFh
+        db      3, 0CDh, 3Fh, 1
+        dw      slsub
+        db      3, 0CDh, 3Fh, 1
+        dw      slnone
+        db      3, 0CDh, 3Fh, 1
+        dw      slconn
+        db      1, 2
+        db      1
+        dw      thksl
         db      0
 enttab_end:
 
@@ -111,6 +132,8 @@ libmain:
         mov     [ttable + 2], cs
         mov     word [ttable + 4], t_strlen
         mov     [ttable + 6], cs
+        mov     word [thksl + 28h], sl_api  ; the API database, as the
+        mov     [thksl + 2Ah], ds               ; thunk compiler's fixup would
         mov     word [inited], 1234h
         mov     [hinst], di
         mov     [heapsz], cx
@@ -350,6 +373,46 @@ control:
         pop     si
         epilogue 14
 
+; 16 -> 32 flat thunk entries, as the thunk compiler makes them: target
+; number * 4 in CX, then the shared 32-byte stub. The stub first jumps to
+; slinit, which enters C16ThkSL01 with EAX = the stub and EDX = the thunk
+; data; C16ThkSL01 rewrites the stub. WORD Sub(WORD a, WORD b) is target
+; 0 (connected), target 1 (one WORD) is not.
+slsub:  mov     cx, 0
+        jmp     slstub
+slnone: mov     cx, 4
+        jmp     slstub
+slstub: jmp     slinit
+        times   32 - ($ - slstub) db 0CCh
+slinit: push    strict word 0FFFFh      ; selector of segment 2
+fix_sldseg equ $ - 2
+        push    word thksl
+        pop     edx
+        push    cs
+        push    word slstub
+        pop     eax
+        jmp     0:0FFFFh                ; KERNEL.631 C16ThkSL01
+fix_c16 equ $ - 4
+
+; WORD FAR PASCAL SlConn(void): ThunkConnect16 for THK_SLDATA16, as a
+; DllEntryPoint would call it
+slconn: prologue
+        push    ds
+        push    word s_mod16
+        push    ds
+        push    word s_mod32
+        push    word [hinst]
+        push    dword 1                 ; DLL_PROCESS_ATTACH
+        push    ds
+        push    word thksl
+        push    ds
+        push    word s_td32
+        push    cs
+        call    0:0FFFFh                ; KERNEL.651 ThunkConnect16
+fix_tc16 equ $ - 4
+        xor     dx, dx
+        epilogue 0
+
 ; copy the string at DS:SI to ES:DI
 copystr:
         lodsb
@@ -381,6 +444,12 @@ code_end:
         dw      fix_dseg, 2, 0
         db      3, 1
         dw      fix_prof, 1, 127
+        db      2, 0
+        dw      fix_sldseg, 2, 0
+        db      3, 1
+        dw      fix_c16, 1, 631
+        db      3, 1
+        dw      fix_tc16, 1, 651
 reloc_end:
 
 ; --------------------------------------------------------- data segment
@@ -402,6 +471,18 @@ thk16:  db      'LS01'                  ; ThunkDataLS16: magic, checksum,
         dd      13572468h               ; target table, first-time flag
         dd      0, 0
 ttable: dd      0, 0
+thksl:  db      'SL01'                  ; ThunkDataSL16: magic, checksum,
+        dd      2468ACE0h               ; flags1, reserved, connection (10h),
+        dd      0, 0, 0, 0, 0           ; 16:16 of it, reserved,
+        db      'LB01'                  ; late binding,
+        dd      0, 0                    ; flags2 (no preload), reserved,
+        dd      0                       ; API database (28h)
+sl_api: dd      4, 0DEADh               ; per target: argument bytes, error
+        dd      2, 0BEEFh               ; value when not connected
+s_mod16: db     'W16TEST.DRV', 0
+s_mod32: db     'W16NONE.DLL', 0        ; there is none: nothing preloaded
+s_td32: db      'THK_SLDATA32', 0
+        align   4
 setinfo: dd     0
 shared: times 8 dd 0                    ; the 32-bit DLL writes its functions here
 ddcb:   dd      48, 2                   ; DDHAL_DDCALLBACKS: CreateSurface is 32-bit
