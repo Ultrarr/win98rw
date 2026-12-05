@@ -1061,12 +1061,13 @@ EXPORT BOOL WINAPI SwapBuffers(HDC h)
     return FALSE;
 }
 
-/* GetRasterizerCaps: no TrueType rasterizer (wFlags 0) */
+/* GetRasterizerCaps: TrueType when there are TrueType fonts and W98TTF.DLL */
 EXPORT BOOL WINAPI GetRasterizerCaps(LPRASTERIZER_STATUS rs, UINT n)
 {
     if (!rs || n < sizeof(short))
         return FALSE;
-    RASTERIZER_STATUS v = { sizeof v, 0, 0 };
+    font_init();
+    RASTERIZER_STATUS v = { sizeof v, (short)(tt_available() ? TT_AVAILABLE | TT_ENABLED : 0), 0 };
     memcpy(rs, &v, n < sizeof v ? n : sizeof v);
     return TRUE;
 }

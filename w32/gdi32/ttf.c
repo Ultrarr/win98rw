@@ -1,0 +1,1119 @@
+/* GDI32.DLL for win98rw: TrueType fonts.
+ *
+ * .TTF and .TTC files come from the registry key Windows 98 keeps them in
+ * (HKLM\Software\Microsoft\Windows\CurrentVersion\Fonts; a name without a
+ * path is in the FONTS folder of the Windows directory), from that folder
+ * when the key names none, and from AddFontResource. GDI32 reads their
+ * names and metrics itself (the head, hhea, OS/2, post and name tables);
+ * the glyphs come from W98TTF.DLL (FreeType's TrueType driver and its
+ * monochrome rasterizer, w32/w98ttf), loaded only when there are
+ * TrueType fonts.
+ *
+ * A TrueType font selected at one size is a struct face like a raster
+ * font (font.c, draw.c): its glyphs are 1-bit bitmaps in the same layout,
+ * made the first time a string needs them and kept per size, within a
+ * memory budget (TT_BUDGET): past it the glyphs of the sizes used longest
+ * ago are dropped and made again when needed. Text is drawn as Windows 98
+ * draws TrueType without "smooth edges": hinted, not anti-aliased.
+ *
+ * When W98RW_TRUETYPE is on (the default; the environment, else
+ * HKLM\Software\win98rw\Settings TRUETYPE, docs/SETTINGS.md), the system's own faces
+ * (System, MS Sans Serif, MS Shell Dlg, ...) are TrueType too: menus,
+ * captions, dialogs and the shell. Off, they stay the raster W98RW fonts.
+ * Names programs ask for that are not here (Arial, Times New Roman,
+ * Courier New, Tahoma, ...) map to the Liberation fonts, which have the
+ * same widths.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "gdi.h"
+#include "../lib/w98ttf.h"
+
+#define MAX_TT 64
+/* bytes of glyphs (their tables and bitmaps) for all sizes: 1/128 of
+ * the memory, 96 KiB to 512 KiB (160 KiB on a 20 MiB Libretto) */
+static u32 tt_budget;
+
+struct ttfont {
+    char path[MAX_PATH];
+    int index;                  /* in a collection */
+    int removed;
+    char family[LF_FACESIZE], style[LF_FACESIZE], full[LF_FULLFACESIZE];
+    int upem, weight, italic, fixed, pitchfam;
+    u8 head[54], hhea[36], os2[96], post[32];
+    void *ft;                   /* the W98TTF face, opened on the first glyph */
+    int ft_failed;
+};
+static struct ttfont *tts[MAX_TT];
+static int ntt;
+
+/* one font at one size */
+struct ttinst {
+    struct face f;              /* what draw.c and font.c see; f.tt points here */
+    struct ttfont *font;
+    int ppem, flags, cp;        /* flags: W98TT_BOLD/ITALIC; cp 0: symbol */
+    const u16 *uni;             /* byte -> character */
+    struct gtab *gt;            /* made on first use; dropped with the glyphs */
+    u8 ready[256];              /* the glyphs made */
+    struct chunk *pool;         /* their bits */
+    u32 bytes, stamp;
+    struct ttinst *next;
+};
+struct chunk { struct chunk *next; unsigned used, size; u8 d[]; };
+static struct ttinst *insts;
+static u32 tt_bytes, tt_clock;
+
+static HMODULE dll;
+static w98tt_open_t ft_open;
+static w98tt_glyph_t ft_glyph;
+static w98tt_outline_t ft_outline;
+static w98tt_hold_t ft_hold;
+
+static u16 be16(const u8 *p) { return (u16)(p[0] << 8 | p[1]); }
+static s16 bes16(const u8 *p) { return (s16)be16(p); }
+static u32 be32(const u8 *p) { return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3]; }
+
+/* --------------------------------------------------------- settings */
+
+static int is_off(const char *v)
+{
+    return v[0] == '0' || !stricmp_(v, "off") || !stricmp_(v, "no");
+}
+
+/* W98RW_TRUETYPE: the process's environment, else (KERNEL32 answers from
+ * there) HKLM\Software\win98rw\Settings TRUETYPE; on unless it says
+ * 0/off/no. The stock fonts are made once, as it is at the first start. */
+int tt_system(void)
+{
+    char v[16];
+    DWORD n = GetEnvironmentVariableA("W98RW_TRUETYPE", v, sizeof v);
+    return !(n && n < sizeof v && is_off(v));
+}
+
+/* ------------------------------------------------------ reading files */
+
+static int rd(HANDLE h, u32 off, void *buf, u32 n)
+{
+    DWORD got = 0;
+    return SetFilePointer(h, (LONG)off, NULL, FILE_BEGIN) != INVALID_SET_FILE_POINTER &&
+           ReadFile(h, buf, n, &got, NULL) && got == n;
+}
+
+/* a string of the name table: Windows Unicode (English first), else Mac Roman */
+static void name_get(const u8 *t, u32 len, int id, char *out, int size)
+{
+    out[0] = 0;
+    if (len < 6)
+        return;
+    u32 cnt = be16(t + 2), so = be16(t + 4);
+    int best = -1, bs = 99;
+    for (u32 i = 0; i < cnt && 6 + i * 12 + 12 <= len; i++) {
+        const u8 *r = t + 6 + i * 12;
+        if (be16(r + 6) != id)
+            continue;
+        int pl = be16(r), en = be16(r + 2), lang = be16(r + 4), s = 99;
+        if (pl == 3 && (en == 1 || en == 0))
+            s = lang == 0x409 ? 0 : 1;
+        else if (pl == 1 && en == 0)
+            s = 2;
+        if (s < bs)
+            bs = s, best = (int)i;
+    }
+    if (best < 0)
+        return;
+    const u8 *r = t + 6 + best * 12;
+    u32 l = be16(r + 8), o = so + be16(r + 10);
+    if (o > len || l > len - o)
+        return;
+    if (bs < 2) {
+        WCHAR w[LF_FULLFACESIZE];
+        int k = 0;
+        for (u32 i = 0; i + 1 < l && k < LF_FULLFACESIZE - 1; i += 2)
+            w[k++] = (WCHAR)be16(t + o + i);
+        int m = WideCharToMultiByte(CP_ACP, 0, w, k, out, size - 1, NULL, NULL);
+        out[m > 0 ? m : 0] = 0;
+    } else {
+        int k = 0;
+        for (u32 i = 0; i < l && k < size - 1; i++)
+            out[k++] = t[o + i] < 0x80 ? (char)t[o + i] : '?';
+        out[k] = 0;
+    }
+}
+
+/* the face at off of the file: its tables */
+static int add_face(HANDLE h, const char *path, u32 off, int index)
+{
+    u8 hdr[12], dir[16 * 48];
+    if (ntt >= MAX_TT || !rd(h, off, hdr, 12))
+        return 0;
+    u32 ver = be32(hdr), nt = be16(hdr + 4);
+    if ((ver != 0x10000 && ver != 0x74727565) || !nt)   /* TrueType outlines only ('OTTO' is CFF) */
+        return 0;
+    if (nt > 48)
+        nt = 48;
+    if (!rd(h, off + 12, dir, nt * 16))
+        return 0;
+    struct ttfont *t = mem_alloc(sizeof *t);
+    if (!t)
+        return 0;
+    u32 name_off = 0, name_len = 0, have = 0;
+    for (u32 i = 0; i < nt; i++) {
+        const u8 *e = dir + i * 16;
+        u32 tag = be32(e), o = be32(e + 8), l = be32(e + 12);
+        u8 *dst = NULL;
+        u32 max = 0, bit = 0;
+        switch (tag) {
+        case 0x68656164: dst = t->head; max = sizeof t->head; bit = 1; break;   /* head */
+        case 0x68686561: dst = t->hhea; max = sizeof t->hhea; bit = 2; break;   /* hhea */
+        case 0x4F532F32: dst = t->os2; max = sizeof t->os2; bit = 4; break;     /* OS/2 */
+        case 0x706F7374: dst = t->post; max = sizeof t->post; bit = 8; break;   /* post */
+        case 0x6E616D65: name_off = o; name_len = l; bit = 16; break;           /* name */
+        case 0x676C7966: bit = 32; break;                                       /* glyf */
+        }
+        if (dst && !rd(h, o, dst, l < max ? l : max))
+            bit = 0;
+        have |= bit;
+    }
+    u8 *nm = name_len && name_len < 65536 ? mem_alloc_raw(name_len) : NULL;
+    if ((have & 0x33) != 0x33 || !nm || !rd(h, name_off, nm, name_len)) {
+        mem_free(nm);
+        mem_free(t);
+        return 0;
+    }
+    name_get(nm, name_len, 1, t->family, sizeof t->family);
+    name_get(nm, name_len, 2, t->style, sizeof t->style);
+    name_get(nm, name_len, 4, t->full, sizeof t->full);
+    mem_free(nm);
+    t->upem = be16(t->head + 18);
+    if (!t->family[0] || t->upem < 16) {
+        mem_free(t);
+        return 0;
+    }
+    strncpy_(t->path, path, MAX_PATH);
+    t->index = index;
+    int mac = be16(t->head + 44);
+    t->weight = (have & 4) ? be16(t->os2 + 4) : (mac & 1) ? FW_BOLD : FW_NORMAL;
+    if (t->weight < 100 || t->weight > 1000)
+        t->weight = (mac & 1) ? FW_BOLD : FW_NORMAL;
+    t->italic = (have & 4) ? (be16(t->os2 + 62) & 1) : (mac & 2) != 0;
+    if (mac & 2)
+        t->italic = 1;
+    t->fixed = (have & 8) && be32(t->post + 12);
+    if (!(have & 4)) {          /* no OS/2: the metrics come from hhea */
+        memcpy(t->os2 + 74, t->hhea + 4, 2);
+        u16 d = (u16)-bes16(t->hhea + 6);
+        t->os2[76] = (u8)(d >> 8);
+        t->os2[77] = (u8)d;
+    }
+    int fam = FF_SWISS, cls = t->os2[30], pan = t->os2[32], serif = t->os2[33];
+    if (t->fixed)
+        fam = FF_MODERN;
+    else if (cls >= 1 && cls <= 7)
+        fam = FF_ROMAN;
+    else if (cls == 10 || pan == 3)
+        fam = FF_SCRIPT;
+    else if (cls == 12 || pan == 4 || pan == 5)
+        fam = FF_DECORATIVE;
+    else if (pan == 2 && serif >= 2 && serif <= 10)
+        fam = FF_ROMAN;
+    t->pitchfam = fam | TMPF_TRUETYPE | TMPF_VECTOR | (t->fixed ? 0 : TMPF_FIXED_PITCH);
+    tts[ntt++] = t;
+    return 1;
+}
+
+static int load_dll(void)
+{
+    if (dll)
+        return 1;
+    char p[MAX_PATH];
+    DWORD n = GetModuleFileNameA(GetModuleHandleA("GDI32.DLL"), p, sizeof p);
+    while (n && p[n - 1] != '\\' && p[n - 1] != ':')
+        n--;
+    if (n && n + 11 < sizeof p) {
+        memcpy(p + n, "W98TTF.DLL", 11);
+        dll = LoadLibraryA(p);
+    }
+    if (!dll)
+        dll = LoadLibraryA("W98TTF.DLL");
+    if (!dll)
+        return 0;
+    ft_open = (void *)GetProcAddress(dll, "W98TT_Open");
+    ft_glyph = (void *)GetProcAddress(dll, "W98TT_Glyph");
+    ft_outline = (void *)GetProcAddress(dll, "W98TT_Outline");
+    ft_hold = (void *)GetProcAddress(dll, "W98TT_Hold");
+    if (!ft_open || !ft_glyph || !ft_outline || !ft_hold) {
+        dll = NULL;
+        return 0;
+    }
+    return 1;
+}
+
+/* a .TTF or .TTC file: the faces added (0: none, or no W98TTF.DLL) */
+int tt_add(const char *path)
+{
+    if (!load_dll()) {
+        dbgout("gdi: no W98TTF.DLL for %s\n", path);
+        return 0;
+    }
+    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return 0;
+    u8 hdr[12];
+    int n = 0;
+    if (rd(h, 0, hdr, 12)) {
+        if (be32(hdr) == 0x74746366) {          /* 'ttcf' */
+            u32 cnt = be32(hdr + 8);
+            for (u32 i = 0; i < cnt && i < 16; i++) {
+                u8 o[4];
+                if (rd(h, 12 + i * 4, o, 4))
+                    n += add_face(h, path, be32(o), (int)i);
+            }
+        } else
+            n = add_face(h, path, 0, 0);
+    }
+    CloseHandle(h);
+    if (n)
+        dbgout("gdi: %d TrueType faces from %s\n", n, path);
+    return n;
+}
+
+int tt_remove(const char *path)
+{
+    int n = 0;
+    for (int i = 0; i < ntt; i++)
+        if (!tts[i]->removed && !stricmp_(tts[i]->path, path))
+            tts[i]->removed = 1, n++;
+    return n;
+}
+
+int font_load_named(const char *name);      /* font.c */
+
+/* the fonts of the registry, else of the FONTS folder */
+void tt_init(void)
+{
+    HMODULE a = LoadLibraryA("ADVAPI32.DLL");
+    LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY) = a ? (void *)GetProcAddress(a, "RegOpenKeyExA") : NULL;
+    LONG (WINAPI *enumv)(HKEY, DWORD, LPSTR, LPDWORD, LPDWORD, LPDWORD, LPBYTE, LPDWORD) =
+        a ? (void *)GetProcAddress(a, "RegEnumValueA") : NULL;
+    LONG (WINAPI *close)(HKEY) = a ? (void *)GetProcAddress(a, "RegCloseKey") : NULL;
+    HKEY k;
+    int any = 0;
+    if (open && enumv && close && !open(HKEY_LOCAL_MACHINE, "Software\\Microsoft\\Windows\\CurrentVersion\\Fonts", 0, KEY_READ, &k)) {
+        char name[128], data[MAX_PATH];
+        for (DWORD i = 0; i < 256; i++) {
+            DWORD nl = sizeof name, dl = sizeof data - 1, type = 0;
+            if (enumv(k, i, name, &nl, NULL, &type, (BYTE *)data, &dl))
+                break;
+            if (type != REG_SZ)
+                continue;
+            data[dl < sizeof data ? dl : sizeof data - 1] = 0;
+            unsigned l = strlen(data);
+            if (l > 4 && (!stricmp_(data + l - 4, ".TTF") || !stricmp_(data + l - 4, ".TTC")))
+                any |= font_load_named(data) > 0;
+        }
+        close(k);
+    }
+    char dir[MAX_PATH], pat[MAX_PATH];
+    if (!any && GetWindowsDirectoryA(dir, sizeof dir) && strlen(dir) + 12 < sizeof dir) {
+        snprintf_(pat, sizeof pat, "%s%sFONTS\\*.TTF", dir, dir[strlen(dir) - 1] == '\\' ? "" : "\\");
+        WIN32_FIND_DATAA fd;
+        HANDLE f = FindFirstFileA(pat, &fd);
+        if (f != INVALID_HANDLE_VALUE) {
+            do {
+                if (strlen(pat) - 5 + strlen(fd.cFileName) < sizeof dir) {
+                    memcpy(dir, pat, strlen(pat) - 5);
+                    strncpy_(dir + strlen(pat) - 5, fd.cFileName, MAX_PATH - (unsigned)(strlen(pat) - 5));
+                    font_load_named(dir);
+                }
+            } while (FindNextFileA(f, &fd));
+            FindClose(f);
+        }
+    }
+}
+
+/* ---------------------------------------------------------- matching */
+
+/* what a name stands for: system (only while W98RW_TRUETYPE is on) */
+static const struct { const char *name, *family; int sys; } tt_alias[] = {
+    { "System", "Liberation Sans", 1 }, { "MS Sans Serif", "Liberation Sans", 1 },
+    { "MS Shell Dlg", "Liberation Sans", 1 }, { "MS Shell Dlg 2", "Liberation Sans", 1 },
+    { "Microsoft Sans Serif", "Liberation Sans", 1 }, { "Helv", "Liberation Sans", 1 },
+    { "MS Serif", "Liberation Serif", 1 }, { "Tms Rmn", "Liberation Serif", 1 },
+    { "Courier", "Liberation Mono", 1 },
+    { "Arial", "Liberation Sans", 0 }, { "Helvetica", "Liberation Sans", 0 }, { "Tahoma", "Liberation Sans", 0 },
+    { "Verdana", "Liberation Sans", 0 }, { "Arimo", "Liberation Sans", 0 }, { "Arial Narrow", "Liberation Sans", 0 },
+    { "Times New Roman", "Liberation Serif", 0 }, { "Times", "Liberation Serif", 0 }, { "Tinos", "Liberation Serif", 0 },
+    { "Georgia", "Liberation Serif", 0 }, { "Book Antiqua", "Liberation Serif", 0 },
+    { "Courier New", "Liberation Mono", 0 }, { "Lucida Console", "Liberation Mono", 0 }, { "Cousine", "Liberation Mono", 0 },
+};
+
+static int family_known(const char *fam)
+{
+    for (int i = 0; i < ntt; i++)
+        if (!tts[i]->removed && !stricmp_(tts[i]->family, fam))
+            return 1;
+    return 0;
+}
+
+/* the family name stands for (NULL: none of ours) */
+static const char *family_of(const char *name)
+{
+    if (!name[0])
+        return NULL;
+    if (family_known(name))
+        return name;
+    for (unsigned i = 0; i < sizeof tt_alias / sizeof tt_alias[0]; i++)
+        if (!stricmp_(name, tt_alias[i].name) && (!tt_alias[i].sys || tt_system()) && family_known(tt_alias[i].family))
+            return tt_alias[i].family;
+    return NULL;
+}
+
+/* byte -> character for each code page we know */
+static u16 uni_tab[4][256];
+static int uni_cp[4];
+
+static const u16 *uni_for(int cp)
+{
+    for (int i = 0; i < 4; i++)
+        if (uni_cp[i] == cp)
+            return uni_tab[i];
+    for (int i = 0; i < 4; i++)
+        if (!uni_cp[i]) {
+            for (int c = 0; c < 256; c++) {
+                char b = (char)c;
+                WCHAR w = 0;
+                uni_tab[i][c] = c < 0x20 || MultiByteToWideChar((UINT)cp, 0, &b, 1, &w, 1) != 1 ? (u16)c : w;
+            }
+            uni_cp[i] = cp;
+            return uni_tab[i];
+        }
+    return uni_tab[0];
+}
+
+/* the code page of a character set (0: symbol). ANSI_CHARSET goes to the
+ * system's ANSI code page, as the [FontSubstitutes] of a Russian Windows
+ * 98 make it (Arial,0=Arial,204): our choice for every language. */
+static int cp_of(int cs, int *charset)
+{
+    int acp = (int)GetACP(), cp;
+    if (acp != 1250 && acp != 1251 && acp != 1252)
+        acp = 1252;
+    switch (cs) {
+    case SYMBOL_CHARSET: *charset = SYMBOL_CHARSET; return 0;
+    case RUSSIAN_CHARSET: cp = 1251; break;
+    case EASTEUROPE_CHARSET: cp = 1250; break;
+    case OEM_CHARSET: *charset = OEM_CHARSET; return (int)GetOEMCP();
+    default: cp = acp; break;
+    }
+    *charset = cp == 1251 ? RUSSIAN_CHARSET : cp == 1250 ? EASTEUROPE_CHARSET : ANSI_CHARSET;
+    return cp;
+}
+
+static int mul_div(int a, int b, int c) { return (int)(((s64)a * b + (a < 0 ? -c / 2 : c / 2)) / c); }
+
+/* the metrics of t at ppem into f */
+static void inst_metrics(struct face *f, const struct ttfont *t, int ppem, int flags)
+{
+    int up = t->upem, wa = be16(t->os2 + 74), wd = be16(t->os2 + 76);
+    if (!wa && !wd)
+        wa = bes16(t->hhea + 4), wd = -bes16(t->hhea + 6);
+    f->ascent = mul_div(wa, ppem, up);
+    f->h = f->ascent + mul_div(wd, ppem, up);
+    if (f->h < 1)
+        f->h = 1;
+    f->ilead = imax(0, f->h - ppem);
+    int gap = bes16(t->hhea + 8) - ((wa + wd) - (bes16(t->hhea + 4) - bes16(t->hhea + 6)));
+    f->elead = imax(0, mul_div(gap, ppem, up));
+    int bold = flags & W98TT_BOLD ? 1 : 0;
+    f->avgw = imax(1, mul_div(bes16(t->os2 + 2), ppem, up) + bold);
+    f->maxw = imax(f->avgw, mul_div(be16(t->hhea + 10), ppem, up) + bold);
+    f->pixw = t->fixed ? f->avgw : 0;
+    f->weight = bold ? FW_BOLD : t->weight;
+    f->italic = t->italic || (flags & W98TT_ITALIC);
+    f->pitchfam = t->pitchfam;
+    f->points = mul_div(f->h - f->ilead, 72, 96);
+    f->first = 0x20;
+    f->last = 0xFF;
+    f->defch = 0x1F;
+    f->brk = 0x20;
+    strncpy_(f->name, t->family, LF_FACESIZE);
+}
+
+/* the pixels per em for lfHeight h (Windows: negative the em, positive the cell) */
+static int ppem_for(const struct ttfont *t, int h)
+{
+    int cell = be16(t->os2 + 74) + be16(t->os2 + 76);
+    if (cell <= 0)
+        cell = t->upem;
+    int p = h < 0 ? -h : mul_div(h ? h : 16, t->upem, cell);
+    int max = 250 * t->upem / cell;
+    return p < 1 ? 1 : p > max ? max : p;
+}
+
+static const struct face *instance(struct ttfont *t, int ppem, int flags, int cp, int charset)
+{
+    for (struct ttinst *i = insts; i; i = i->next)
+        if (i->font == t && i->ppem == ppem && i->flags == flags && i->cp == cp)
+            return &i->f;
+    struct ttinst *i = mem_alloc(sizeof *i);
+    if (!i)
+        return NULL;
+    i->font = t;
+    i->ppem = ppem;
+    i->flags = flags;
+    i->cp = cp;
+    i->uni = cp ? uni_for(cp) : NULL;
+    inst_metrics(&i->f, t, ppem, flags);
+    i->f.charset = charset;
+    i->f.tt = i;
+    i->next = insts;
+    insts = i;
+    return &i->f;
+}
+
+/* The TrueType font for lf. *score: as font.c's face_score, or TT_NAMED
+ * when the name is one of ours: then it wins. */
+const struct face *tt_match(const LOGFONTA *lf, int *score)
+{
+    *score = 0;
+    if (!ntt || !dll)
+        return NULL;
+    const char *want = lf->lfFaceName, *fam = family_of(want);
+    int named = fam != NULL;
+    if (!fam) {
+        /* no name, or one we do not know: by pitch and family */
+        int pf = lf->lfPitchAndFamily;
+        fam = (pf & 3) == FIXED_PITCH || (pf & 0xF0) == FF_MODERN ? "Liberation Mono"
+            : (pf & 0xF0) == FF_ROMAN ? "Liberation Serif" : "Liberation Sans";
+        if (!family_known(fam)) {
+            fam = NULL;
+            for (int i = 0; i < ntt && !fam; i++)
+                if (!tts[i]->removed)
+                    fam = tts[i]->family;
+        }
+        if (!fam)
+            return NULL;
+    }
+    int bold = lf->lfWeight >= FW_SEMIBOLD, italic = lf->lfItalic != 0;
+    struct ttfont *best = NULL;
+    int bs = 0;
+    for (int i = 0; i < ntt; i++) {
+        struct ttfont *t = tts[i];
+        if (t->removed || stricmp_(t->family, fam))
+            continue;
+        int s = iabs(t->weight - (lf->lfWeight ? (int)lf->lfWeight : FW_NORMAL)) / 100;
+        if ((t->weight >= FW_SEMIBOLD) != bold)
+            s += 20;
+        if (t->italic != italic)
+            s += italic ? 10 : 40;
+        if (!best || s < bs)
+            best = t, bs = s;
+    }
+    if (!best)
+        return NULL;
+    int flags = (bold && best->weight < FW_SEMIBOLD ? W98TT_BOLD : 0) | (italic && !best->italic ? W98TT_ITALIC : 0);
+    int charset, cp = cp_of(lf->lfCharSet, &charset);
+    if (lf->lfOutPrecision == OUT_TT_ONLY_PRECIS)
+        named = 1;
+    /* named: it wins. Otherwise font.c weighs it against the raster fonts
+     * (5 lets a raster font of the exact size win; a name the raster
+     * fonts know wins too) */
+    if (named)
+        *score = TT_NAMED;
+    else if (lf->lfCharSet == OEM_CHARSET)
+        *score = 1000;
+    else if (lf->lfOutPrecision == OUT_TT_PRECIS)
+        *score = -200;
+    else
+        *score = tt_system() ? 5 : 50;
+    return instance(best, ppem_for(best, lf->lfHeight), flags, cp, charset);
+}
+
+/* ------------------------------------------------------------ glyphs */
+
+static void inst_flush(struct ttinst *i)
+{
+    while (i->pool) {
+        struct chunk *c = i->pool;
+        i->pool = c->next;
+        mem_free(c);
+    }
+    mem_free(i->gt);
+    i->gt = NULL;
+    i->f.gt = NULL;
+    tt_bytes -= i->bytes;
+    i->bytes = 0;
+    memset(i->ready, 0, sizeof i->ready);
+}
+
+/* the glyph table of a TrueType face (font.c's face_glyphs) */
+const struct gtab *tt_table(const struct face *f)
+{
+    struct ttinst *i = f->tt;
+    if (!i->gt) {
+        static struct gtab none;
+        i->gt = mem_alloc(sizeof *i->gt);
+        if (!i->gt)
+            return &none;
+        i->f.gt = i->gt;
+        i->bytes += sizeof *i->gt;
+        tt_bytes += sizeof *i->gt;
+    }
+    return i->gt;
+}
+
+/* over the budget: the glyphs of the sizes used longest ago go */
+static void budget(struct ttinst *keep)
+{
+    if (!tt_budget) {
+        MEMORYSTATUS ms;
+        memset(&ms, 0, sizeof ms);
+        ms.dwLength = sizeof ms;
+        GlobalMemoryStatus(&ms);
+        tt_budget = (u32)(ms.dwTotalPhys / 128);
+        tt_budget = tt_budget < (96u << 10) ? 96u << 10 : tt_budget > (512u << 10) ? 512u << 10 : tt_budget;
+    }
+    while (tt_bytes > tt_budget) {
+        struct ttinst *old = NULL;
+        for (struct ttinst *i = insts; i; i = i->next)
+            if (i != keep && i->bytes && (!old || i->stamp < old->stamp))
+                old = i;
+        if (!old)
+            break;
+        inst_flush(old);
+    }
+}
+
+static u8 *pool_get(struct ttinst *i, unsigned n)
+{
+    struct chunk *c = i->pool;
+    if (!c || c->size - c->used < n) {
+        unsigned sz = n > 2048 ? n : 2048;
+        c = mem_alloc(sizeof *c + sz);
+        if (!c)
+            return NULL;
+        c->size = sz;
+        c->next = i->pool;
+        i->pool = c;
+        i->bytes += sizeof *c + sz;
+        tt_bytes += sizeof *c + sz;
+    }
+    u8 *p = c->d + c->used;
+    c->used += n;
+    return p;
+}
+
+static int font_open(struct ttfont *t)
+{
+    if (!t->ft && !t->ft_failed) {
+        t->ft = ft_open(t->path, t->index);
+        t->ft_failed = !t->ft;
+    }
+    return t->ft != NULL;
+}
+
+static unsigned code_of(const struct ttinst *i, u8 c, int *flags)
+{
+    *flags = i->flags | (i->cp ? 0 : W98TT_SYMBOL);
+    return i->cp ? i->uni[c] : c;
+}
+
+/* glyph c of i into its table, in the layout of a raster font: columns of
+ * eight pixels, f.h bytes each, the origin at the left of column 0 and the
+ * cell's top at row 0 */
+static void make(struct ttinst *i, u8 c)
+{
+    struct gtab *gt = i->gt;
+    struct w98tt_glyph g;
+    int fl;
+    unsigned code = code_of(i, c, &fl);
+    i->ready[c] = 1;
+    gt->bits[c] = NULL;
+    gt->top[c] = gt->bot[c] = 0;
+    if (!ft_glyph(i->font->ft, i->ppem, fl, code, &g)) {
+        gt->w[c] = gt->adv[c] = (u8)imin(255, i->f.avgw);
+        return;
+    }
+    int adv = imin(255, imax(0, g.adv)), w = imin(255, imax(adv, g.left + g.w)), h = i->f.h;
+    gt->adv[c] = (u8)adv;
+    gt->w[c] = (u8)w;
+    if (w - adv > i->f.over)
+        i->f.over = w - adv;
+    if (!g.w || !g.h || !w)
+        return;
+    u8 *b = pool_get(i, (unsigned)((w + 7) / 8 * h));
+    if (!b)
+        return;
+    memset(b, 0, (unsigned)((w + 7) / 8 * h));
+    int top = h, bot = 0;
+    for (int r = 0; r < g.h; r++) {
+        int y = i->f.ascent - g.top + r;
+        if (y < 0 || y >= h)
+            continue;
+        const u8 *src = g.pitch > 0 ? g.bits + r * g.pitch : g.bits + (g.h - 1 - r) * -g.pitch;
+        int ink = 0;
+        for (int x = 0; x < g.w; x++)
+            if (src[x >> 3] & (0x80 >> (x & 7))) {
+                int X = g.left + x;
+                if (X < 0 || X >= w)
+                    continue;
+                b[(X >> 3) * h + y] |= (u8)(0x80 >> (X & 7));
+                ink = 1;
+            }
+        if (ink) {
+            if (y < top) top = y;
+            if (y + 1 > bot) bot = y + 1;
+        }
+    }
+    if (top < bot) {
+        gt->bits[c] = b;
+        gt->top[c] = (u8)top;
+        gt->bot[c] = (u8)bot;
+    }
+}
+
+void tt_prep(const struct face *cf, const u8 *s, int n)
+{
+    struct ttinst *i = cf->tt;
+    i->stamp = ++tt_clock;
+    const u8 *rd = i->ready;
+    int k = 0;
+    while (k < n && rd[s[k]])
+        k++;
+    if (k == n)
+        return;
+    struct gtab *gt = (struct gtab *)tt_table(cf);
+    if (!font_open(i->font)) {
+        for (; k < n; k++) {
+            u8 c = s[k];
+            i->ready[c] = 1;
+            gt->w[c] = gt->adv[c] = (u8)imin(255, i->f.avgw);
+        }
+        return;
+    }
+    ft_hold(i->font->ft, 1);
+    for (; k < n; k++)
+        if (!i->ready[s[k]])
+            make(i, s[k]);
+    ft_hold(i->font->ft, 0);
+    budget(i);
+}
+
+/* --------------------------------------------------------- metrics */
+
+void tt_metrics(const struct face *f, TEXTMETRICA *tm)
+{
+    tm->tmItalic = (BYTE)f->italic;
+    tm->tmPitchAndFamily = (BYTE)f->pitchfam;
+    tm->tmFirstChar = (char)0x1E;
+    tm->tmLastChar = (char)0xFF;
+    tm->tmDefaultChar = (char)0x1F;
+    tm->tmBreakChar = (char)0x20;
+    tm->tmOverhang = 0;
+}
+
+static void ntm_fill(const struct ttfont *t, const struct face *f, NEWTEXTMETRICEXA *ntm)
+{
+    memset(ntm, 0, sizeof *ntm);
+    face_metrics(f, NULL, (TEXTMETRICA *)&ntm->ntmTm);
+    tt_metrics(f, (TEXTMETRICA *)&ntm->ntmTm);
+    ntm->ntmTm.ntmFlags = (t->italic ? NTM_ITALIC : 0) | (t->weight >= FW_BOLD ? NTM_BOLD : 0) |
+                          (!t->italic && t->weight < FW_BOLD ? NTM_REGULAR : 0);
+    ntm->ntmTm.ntmSizeEM = (UINT)t->upem;
+    ntm->ntmTm.ntmCellHeight = (UINT)(be16(t->os2 + 74) + be16(t->os2 + 76));
+    ntm->ntmTm.ntmAvgWidth = (UINT)bes16(t->os2 + 2);
+    ntm->ntmFontSig.fsCsb[0] = be32(t->os2 + 78);
+    ntm->ntmFontSig.fsCsb[1] = be32(t->os2 + 82);
+    for (int k = 0; k < 4; k++)
+        ntm->ntmFontSig.fsUsb[k] = be32(t->os2 + 42 + k * 4);
+}
+
+/* EnumFontFamilies(Ex) and EnumFonts: TrueType faces after the raster
+ * ones. With a name (ours or one that stands for ours), the styles of the
+ * family under that name; without, each family once (Ex: once for each
+ * character set it covers, of those we have code pages for). */
+int tt_enum(LPCSTR face, int charset, int ex, FONTENUMPROCA fn, LPARAM lp, int *r)
+{
+    const char *fam = face && *face ? family_of(face) : NULL;
+    if (face && *face && !fam)
+        return 0;
+    static const struct { int cs, bit; const char *script; } sets[] = {
+        { ANSI_CHARSET, 0, "Western" }, { EASTEUROPE_CHARSET, 1, "Central European" }, { RUSSIAN_CHARSET, 2, "Cyrillic" },
+    };
+    for (int i = 0; i < ntt && *r; i++) {
+        struct ttfont *t = tts[i];
+        if (t->removed || (fam && stricmp_(t->family, fam)))
+            continue;
+        if (!fam) {
+            int seen = 0;
+            for (int k = 0; k < i && !seen; k++)
+                seen = !tts[k]->removed && !stricmp_(tts[k]->family, t->family);
+            if (seen)
+                continue;
+        }
+        u32 csb = be32(t->os2 + 78);
+        if (!csb)
+            csb = 1;
+        for (unsigned s = 0; s < 3 && *r; s++) {
+            if (!(csb & (1u << sets[s].bit)))
+                continue;
+            if (charset != DEFAULT_CHARSET ? charset != sets[s].cs : ex ? 0 : s > 0)
+                continue;
+            if (!ex && charset == DEFAULT_CHARSET && s)
+                continue;
+            struct face f;
+            memset(&f, 0, sizeof f);
+            inst_metrics(&f, t, ppem_for(t, 16), 0);
+            f.charset = sets[s].cs;
+            ENUMLOGFONTEXA elf;
+            NEWTEXTMETRICEXA ntm;
+            memset(&elf, 0, sizeof elf);
+            ntm_fill(t, &f, &ntm);
+            ntm.ntmTm.tmCharSet = (BYTE)sets[s].cs;
+            LOGFONTA *lf = &elf.elfLogFont;
+            lf->lfHeight = f.h;
+            lf->lfWidth = f.avgw;
+            lf->lfWeight = t->weight;
+            lf->lfItalic = (BYTE)t->italic;
+            lf->lfCharSet = (BYTE)sets[s].cs;
+            lf->lfOutPrecision = OUT_STROKE_PRECIS;
+            lf->lfClipPrecision = CLIP_STROKE_PRECIS;
+            lf->lfQuality = DRAFT_QUALITY;
+            lf->lfPitchAndFamily = (BYTE)((t->pitchfam & 0xF0) | (t->fixed ? FIXED_PITCH : VARIABLE_PITCH));
+            strncpy_(lf->lfFaceName, fam ? face : t->family, LF_FACESIZE);
+            strncpy_((char *)elf.elfFullName, t->full[0] ? t->full : t->family, LF_FULLFACESIZE);
+            strncpy_((char *)elf.elfStyle, t->style[0] ? t->style : "Regular", LF_FACESIZE);
+            if (ex)
+                strncpy_((char *)elf.elfScript, sets[s].script, LF_FACESIZE);
+            *r = fn(lf, (TEXTMETRICA *)&ntm, TRUETYPE_FONTTYPE, lp);
+        }
+    }
+    return 1;
+}
+
+/* ------------------------------------------------- the glyph outline */
+
+static FIXED fx(long v)        /* 26.6 -> 16.16 */
+{
+    FIXED f;
+    long x = v * 1024;
+    f.value = (short)(x >> 16);
+    f.fract = (WORD)(x & 0xFFFF);
+    return f;
+}
+
+/* the outline as TTPOLYGONHEADERs (GGO_NATIVE: lines and quadratic
+ * B-splines; GGO_BEZIER: lines and cubic Béziers); the size it takes */
+static DWORD outline_out(const struct w98tt_outline *o, int bezier, u8 *buf, DWORD n)
+{
+    DWORD at = 0;
+    #define PUT(p, sz) do { if (buf && at + (sz) <= n) memcpy(buf + at, (p), (sz)); at += (sz); } while (0)
+    int first = 0;
+    for (int c = 0; c < o->n_contours; c++) {
+        int last = o->ends[c], cnt = last - first + 1;
+        if (cnt < 2) {
+            first = last + 1;
+            continue;
+        }
+        /* start on a point on the curve (or between two off it) */
+        int s = -1;
+        for (int k = 0; k < cnt && s < 0; k++)
+            if (o->tags[first + k] & 1)
+                s = k;
+        long sx, sy;
+        if (s >= 0) {
+            sx = o->xy[(first + s) * 2];
+            sy = o->xy[(first + s) * 2 + 1];
+        } else {
+            s = 0;
+            sx = (o->xy[first * 2] + o->xy[last * 2]) / 2;
+            sy = (o->xy[first * 2 + 1] + o->xy[last * 2 + 1]) / 2;
+        }
+        DWORD hdr = at;
+        TTPOLYGONHEADER ph = { 0, TT_POLYGON_TYPE, { fx(sx), fx(sy) } };
+        PUT(&ph, sizeof ph);
+        long px = sx, py = sy;      /* the last point on the curve */
+        int k = (o->tags[first + s] & 1) ? 1 : 0;
+        while (k <= cnt) {
+            int idx = first + (s + k) % cnt;
+            int on = k == cnt ? 1 : o->tags[idx] & 1;
+            long x = k == cnt ? sx : o->xy[idx * 2], y = k == cnt ? sy : o->xy[idx * 2 + 1];
+            if (on) {
+                /* a run of lines */
+                DWORD rec = at;
+                TTPOLYCURVE pc = { TT_PRIM_LINE, 0, { { { 0 }, { 0 } } } };
+                PUT(&pc, sizeof pc - sizeof(POINTFX));
+                int m = 0;
+                while (k <= cnt) {
+                    idx = first + (s + k) % cnt;
+                    if (k < cnt && !(o->tags[idx] & 1))
+                        break;
+                    x = k == cnt ? sx : o->xy[idx * 2];
+                    y = k == cnt ? sy : o->xy[idx * 2 + 1];
+                    POINTFX p = { fx(x), fx(y) };
+                    PUT(&p, sizeof p);
+                    px = x, py = y;
+                    m++, k++;
+                }
+                if (buf && rec + 4 <= n)
+                    ((TTPOLYCURVE *)(buf + rec))->cpfx = (WORD)m;
+                continue;
+            }
+            /* off the curve: a quadratic spline up to the next point on it */
+            DWORD rec = at;
+            TTPOLYCURVE pc = { (WORD)(bezier ? TT_PRIM_CSPLINE : TT_PRIM_QSPLINE), 0, { { { 0 }, { 0 } } } };
+            PUT(&pc, sizeof pc - sizeof(POINTFX));
+            int m = 0;
+            while (k <= cnt) {
+                idx = first + (s + k) % cnt;
+                long cx = o->xy[idx * 2], cy = o->xy[idx * 2 + 1];
+                int nk = k + 1, nidx = first + (s + nk) % cnt;
+                int non = nk >= cnt ? 1 : o->tags[nidx] & 1;
+                long ex = nk >= cnt ? sx : o->xy[nidx * 2], ey = nk >= cnt ? sy : o->xy[nidx * 2 + 1];
+                if (!non)
+                    ex = (cx + ex) / 2, ey = (cy + ey) / 2;     /* the implied point between two off it */
+                if (bezier) {
+                    POINTFX p[3] = { { fx(px + (cx - px) * 2 / 3), fx(py + (cy - py) * 2 / 3) },
+                                     { fx(ex + (cx - ex) * 2 / 3), fx(ey + (cy - ey) * 2 / 3) },
+                                     { fx(ex), fx(ey) } };
+                    PUT(p, sizeof p);
+                    m += 3;
+                } else {
+                    POINTFX p = { fx(cx), fx(cy) };
+                    PUT(&p, sizeof p);
+                    m++;
+                    if (non) {
+                        POINTFX q = { fx(ex), fx(ey) };
+                        PUT(&q, sizeof q);
+                        m++;
+                    }
+                }
+                px = ex, py = ey;
+                k++;
+                if (non) {
+                    k++;
+                    break;
+                }
+            }
+            if (buf && rec + 4 <= n)
+                ((TTPOLYCURVE *)(buf + rec))->cpfx = (WORD)m;
+        }
+        if (buf && hdr + 4 <= n)
+            ((TTPOLYGONHEADER *)(buf + hdr))->cb = at - hdr;
+        first = last + 1;
+    }
+    #undef PUT
+    return at;
+}
+
+/* GetGlyphOutline for a TrueType face. GGO_BITMAP is the glyph as it is
+ * drawn; GGO_GRAY2/4/8_BITMAP give the same glyph with full levels (we do
+ * not anti-alias: our choice); GGO_NATIVE and GGO_BEZIER the hinted
+ * outline (unhinted with GGO_UNHINTED). The matrix is not applied. */
+DWORD tt_glyph_outline(const struct face *f, UINT ch, UINT fmt, LPGLYPHMETRICS gm, DWORD n, LPVOID buf)
+{
+    struct ttinst *i = f->tt;
+    if (!font_open(i->font))
+        return GDI_ERROR;
+    int fl;
+    unsigned code = code_of(i, (u8)ch, &fl);
+    if (fmt & GGO_GLYPH_INDEX)
+        code = ch, fl |= W98TT_INDEX;
+    if (fmt & GGO_UNHINTED)
+        fl |= W98TT_UNHINTED;
+    fmt &= ~(UINT)(GGO_GLYPH_INDEX | GGO_UNHINTED);
+    struct w98tt_glyph g;
+    if (!ft_glyph(i->font->ft, i->ppem, fl, code, &g))
+        return GDI_ERROR;
+    gm->gmBlackBoxX = (UINT)(g.w ? g.w : 1);
+    gm->gmBlackBoxY = (UINT)(g.h ? g.h : 1);
+    gm->gmptGlyphOrigin.x = g.left;
+    gm->gmptGlyphOrigin.y = g.h ? g.top : 0;
+    gm->gmCellIncX = (short)g.adv;
+    gm->gmCellIncY = 0;
+    switch (fmt) {
+    case GGO_METRICS:
+        return 0;
+    case GGO_BITMAP: case GGO_GRAY2_BITMAP: case GGO_GRAY4_BITMAP: case GGO_GRAY8_BITMAP: {
+        int gray = fmt != GGO_BITMAP;
+        int level = fmt == GGO_GRAY2_BITMAP ? 4 : fmt == GGO_GRAY4_BITMAP ? 16 : 64;
+        DWORD pitch = gray ? (gm->gmBlackBoxX + 3) & ~3u : ((gm->gmBlackBoxX + 31) / 32) * 4;
+        DWORD size = pitch * gm->gmBlackBoxY;
+        if (!g.w || !g.h)
+            return gray ? 0 : size;
+        if (!n || !buf)
+            return size;
+        if (n < size)
+            return GDI_ERROR;
+        u8 *o = buf;
+        memset(o, 0, size);
+        for (int y = 0; y < g.h; y++) {
+            const u8 *src = g.pitch > 0 ? g.bits + y * g.pitch : g.bits + (g.h - 1 - y) * -g.pitch;
+            if (gray) {
+                for (int x = 0; x < g.w; x++)
+                    o[y * pitch + x] = (src[x >> 3] & (0x80 >> (x & 7))) ? (u8)level : 0;
+            } else
+                memcpy(o + y * pitch, src, (unsigned)(g.w + 7) / 8);
+        }
+        return size;
+    }
+    case GGO_NATIVE: case GGO_BEZIER: {
+        struct w98tt_outline ol;
+        if (!ft_outline(i->font->ft, i->ppem, fl, code, &ol))
+            return GDI_ERROR;
+        DWORD size = outline_out(&ol, fmt == GGO_BEZIER, NULL, 0);
+        if (!n || !buf)
+            return size;
+        if (n < size)
+            return GDI_ERROR;
+        outline_out(&ol, fmt == GGO_BEZIER, buf, n);
+        return size;
+    }
+    }
+    return GDI_ERROR;
+}
+
+int tt_abc(const struct face *f, UINT ch, ABC *abc)
+{
+    struct ttinst *i = f->tt;
+    struct w98tt_glyph g;
+    int fl;
+    unsigned code = code_of(i, (u8)ch, &fl);
+    if (!font_open(i->font) || !ft_glyph(i->font->ft, i->ppem, fl, code, &g))
+        return 0;
+    abc->abcA = g.w ? g.left : 0;
+    abc->abcB = (UINT)(g.w ? g.w : 0);
+    abc->abcC = g.adv - abc->abcA - (int)abc->abcB;
+    return 1;
+}
+
+/* --------------------------------------------------------- the API */
+
+static struct ttinst *cur_tt(HDC h)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return NULL;
+    struct gobj *o = obj_get(d->font, O_FONT);
+    if (!o)
+        o = obj_get(stock(SYSTEM_FONT), O_FONT);
+    return o ? o->u.font.face->tt : NULL;
+}
+
+static int scale(const struct ttinst *i, int v) { return mul_div(v, i->ppem, i->font->upem); }
+
+EXPORT UINT WINAPI GetOutlineTextMetricsA(HDC h, UINT n, LPOUTLINETEXTMETRICA m)
+{
+    struct ttinst *i = cur_tt(h);
+    if (!i)
+        return 0;
+    const struct ttfont *t = i->font;
+    const char *style = t->style[0] ? t->style : "Regular", *full = t->full[0] ? t->full : t->family;
+    UINT lf = strlen(t->family) + 1, lfa = strlen(full) + 1, ls = strlen(style) + 1;
+    UINT size = sizeof *m + lf + lfa + ls + lfa;
+    if (!m)
+        return size;
+    if (n < sizeof *m)
+        return 0;
+    OUTLINETEXTMETRICA o;
+    memset(&o, 0, sizeof o);
+    o.otmSize = size;
+    face_metrics(&i->f, NULL, &o.otmTextMetrics);
+    tt_metrics(&i->f, &o.otmTextMetrics);
+    memcpy(&o.otmPanoseNumber, t->os2 + 32, 10);
+    o.otmfsSelection = be16(t->os2 + 62);
+    o.otmfsType = be16(t->os2 + 8);
+    int ang = (int)(s16)be16(t->post + 4);      /* the integer part of the italic angle */
+    o.otmsCharSlopeRise = 1;
+    o.otmsCharSlopeRun = 0;
+    if (ang || i->flags & W98TT_ITALIC) {
+        o.otmsCharSlopeRise = 5;
+        o.otmsCharSlopeRun = 1;
+    }
+    o.otmItalicAngle = ang * 10;
+    o.otmEMSquare = (UINT)t->upem;
+    o.otmAscent = scale(i, bes16(t->os2 + 68));
+    o.otmDescent = scale(i, bes16(t->os2 + 70));
+    o.otmLineGap = (UINT)imax(0, scale(i, bes16(t->os2 + 72)));
+    o.otmsCapEmHeight = (UINT)scale(i, bes16(t->os2 + 88));
+    o.otmsXHeight = (UINT)scale(i, bes16(t->os2 + 86));
+    o.otmrcFontBox.left = scale(i, bes16(t->head + 36));
+    o.otmrcFontBox.bottom = scale(i, bes16(t->head + 38));
+    o.otmrcFontBox.right = scale(i, bes16(t->head + 40));
+    o.otmrcFontBox.top = scale(i, bes16(t->head + 42));
+    o.otmMacAscent = scale(i, bes16(t->hhea + 4));
+    o.otmMacDescent = scale(i, bes16(t->hhea + 6));
+    o.otmMacLineGap = (UINT)imax(0, scale(i, bes16(t->hhea + 8)));
+    o.otmusMinimumPPEM = be16(t->head + 46);
+    o.otmptSubscriptSize.x = scale(i, bes16(t->os2 + 10));
+    o.otmptSubscriptSize.y = scale(i, bes16(t->os2 + 12));
+    o.otmptSubscriptOffset.x = scale(i, bes16(t->os2 + 14));
+    o.otmptSubscriptOffset.y = scale(i, bes16(t->os2 + 16));
+    o.otmptSuperscriptSize.x = scale(i, bes16(t->os2 + 18));
+    o.otmptSuperscriptSize.y = scale(i, bes16(t->os2 + 20));
+    o.otmptSuperscriptOffset.x = scale(i, bes16(t->os2 + 22));
+    o.otmptSuperscriptOffset.y = scale(i, bes16(t->os2 + 24));
+    o.otmsStrikeoutSize = (UINT)scale(i, bes16(t->os2 + 26));
+    o.otmsStrikeoutPosition = scale(i, bes16(t->os2 + 28));
+    o.otmsUnderscoreSize = scale(i, bes16(t->post + 10));
+    o.otmsUnderscorePosition = scale(i, bes16(t->post + 8));
+    UINT at = sizeof o;
+    o.otmpFamilyName = (PSTR)(UINT_PTR)at;
+    o.otmpFaceName = (PSTR)(UINT_PTR)(at + lf);
+    o.otmpStyleName = (PSTR)(UINT_PTR)(at + lf + lfa);
+    o.otmpFullName = (PSTR)(UINT_PTR)(at + lf + lfa + ls);
+    memcpy(m, &o, n < sizeof o ? n : sizeof o);
+    char *p = (char *)m;
+    if (n >= size) {
+        memcpy(p + at, t->family, lf);
+        memcpy(p + at + lf, full, lfa);
+        memcpy(p + at + lf + lfa, style, ls);
+        memcpy(p + at + lf + lfa + ls, full, lfa);
+    }
+    return n >= size ? size : sizeof o;
+}
+
+/* GetFontData: a table of the font file (t 0: the whole file) */
+EXPORT DWORD WINAPI GetFontData(HDC h, DWORD tag, DWORD off, void *buf, DWORD n)
+{
+    struct ttinst *i = cur_tt(h);
+    if (!i)
+        return GDI_ERROR;
+    HANDLE f = CreateFileA(i->font->path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+        return GDI_ERROR;
+    u32 start = 0, len = GetFileSize(f, NULL);
+    DWORD r = GDI_ERROR;
+    if (tag) {
+        u8 hdr[12], e[16];
+        u32 base = 0;
+        if (rd(f, 0, hdr, 12) && be32(hdr) == 0x74746366 && rd(f, 12 + (u32)i->font->index * 4, e, 4))
+            base = be32(e);
+        len = 0;
+        if (rd(f, base, hdr, 12)) {
+            u32 want = (tag & 0xFF) << 24 | (tag & 0xFF00) << 8 | (tag >> 8 & 0xFF00) | tag >> 24;
+            for (u32 k = 0; k < be16(hdr + 4) && rd(f, base + 12 + k * 16, e, 16); k++)
+                if (be32(e) == want) {
+                    start = be32(e + 8);
+                    len = be32(e + 12);
+                    break;
+                }
+        }
+        if (!len)
+            goto out;
+    }
+    if (off > len)
+        goto out;
+    r = len - off;
+    if (buf && n) {
+        if (n < r)
+            r = n;
+        if (!rd(f, start + off, buf, r))
+            r = GDI_ERROR;
+    }
+out:
+    CloseHandle(f);
+    return r;
+}
+
+EXPORT DWORD WINAPI GetKerningPairsA(HDC h, DWORD n, LPKERNINGPAIR k) { return 0; }
+
+int tt_available(void) { return ntt && dll; }

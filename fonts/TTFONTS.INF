@@ -1,0 +1,32 @@
+; TTFONTS.INF - the TrueType fonts of the system disk in the registry, in
+; the key Windows 98 lists its fonts in (GDI32 loads what it names at
+; start; a name without a path is in the Windows directory's FONTS).
+; Installed with "DRVINST /S DefaultInstall TTFONTS.INF" by
+; scripts/mksystem.sh; the files are the Liberation Fonts 2.1.5, unchanged
+; (scripts/ttfonts.sh, THIRD_PARTY.md).
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+Class=Fonts
+Provider=%W98RW%
+
+[DefaultInstall]
+AddReg=Fonts.Reg
+
+[Fonts.Reg]
+HKLM,Software\Microsoft\Windows\CurrentVersion\Fonts,"Liberation Sans (TrueType)",,"LSANS.TTF"
+HKLM,Software\Microsoft\Windows\CurrentVersion\Fonts,"Liberation Sans Bold (TrueType)",,"LSANSB.TTF"
+HKLM,Software\Microsoft\Windows\CurrentVersion\Fonts,"Liberation Sans Italic (TrueType)",,"LSANSI.TTF"
+HKLM,Software\Microsoft\Windows\CurrentVersion\Fonts,"Liberation Sans Bold Italic (TrueType)",,"LSANSBI.TTF"
+HKLM,Software\Microsoft\Windows\CurrentVersion\Fonts,"Liberation Serif (TrueType)",,"LSERIF.TTF"
+HKLM,Software\Microsoft\Windows\CurrentVersion\Fonts,"Liberation Serif Bold (TrueType)",,"LSERIFB.TTF"
+HKLM,Software\Microsoft\Windows\CurrentVersion\Fonts,"Liberation Serif Italic (TrueType)",,"LSERIFI.TTF"
+HKLM,Software\Microsoft\Windows\CurrentVersion\Fonts,"Liberation Serif Bold Italic (TrueType)",,"LSERIFBI.TTF"
+HKLM,Software\Microsoft\Windows\CurrentVersion\Fonts,"Liberation Mono (TrueType)",,"LMONO.TTF"
+HKLM,Software\Microsoft\Windows\CurrentVersion\Fonts,"Liberation Mono Bold (TrueType)",,"LMONOB.TTF"
+HKLM,Software\Microsoft\Windows\CurrentVersion\Fonts,"Liberation Mono Italic (TrueType)",,"LMONOI.TTF"
+HKLM,Software\Microsoft\Windows\CurrentVersion\Fonts,"Liberation Mono Bold Italic (TrueType)",,"LMONOBI.TTF"
+
+[Strings]
+W98RW="win98rw"

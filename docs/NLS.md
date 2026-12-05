@@ -76,6 +76,79 @@ We do not take Microsoft fonts (clean-room, [CLEANROOM.md](CLEANROOM.md)).
 Users may put their own `.FON` files from their own copy of Windows and
 name them in SYSTEM.INI.
 
+### TrueType
+
+`w32/gdi32/ttf.c` and `W98TTF.DLL` (`w32/w98ttf/`). GDI32 reads the names
+and metrics of `.TTF` and `.TTC` files itself; the glyphs come from
+`W98TTF.DLL`, which is FreeType 2.14.3 (its TrueType driver, the SFNT
+tables and the monochrome rasterizer only, 103 KiB) with our glue. GDI32
+loads it only when there are TrueType fonts; it lives in the shared
+arena below GDI32 (0BF000000h), one copy for all processes.
+
+- Fonts come from the key Windows 98 keeps them in,
+  `HKLM\Software\Microsoft\Windows\CurrentVersion\Fonts` (a name
+  without a path is in `%windir%\FONTS`); if it names none, every `.TTF`
+  in that folder; and from `AddFontResourceA` (`RemoveFontResourceA`
+  takes them away).
+- The system disk has the **Liberation Fonts** 2.1.5 (SIL OFL 1.1,
+  unchanged, with their licence as `FONTS\LIBERATN.TXT`): Sans, Serif and
+  Mono, each regular, bold, italic and bold italic, Latin, Greek and
+  Cyrillic. `scripts/ttfonts.sh` fetches them; `fonts/TTFONTS.INF` puts
+  them in the Fonts key. They have the widths of Arial, Times New Roman
+  and Courier New, and GDI32 gives them for those names and for Helvetica,
+  Tahoma, Verdana, Times, Georgia and Lucida Console; a name nobody has
+  gets the family of its pitch and family bits.
+- Text is drawn as Windows 98 draws TrueType without "smooth edges":
+  hinted by the TrueType bytecode interpreter, one bit per pixel, no
+  anti-aliasing. A size's glyphs are made the first time a string needs
+  them and kept in the raster font layout, so drawing them costs what a
+  `.FON` glyph costs. All sizes together keep at most 1/128 of the memory
+  in glyphs (96 to 512 KiB, 160 KiB on a 20 MiB machine); past it the
+  sizes used longest ago are dropped and made again when needed.
+- Matching: the height as in Windows (negative: the em; positive: the
+  cell, `usWinAscent + usWinDescent`), the weight and italic pick a file
+  of the family; bold or italic that the family has no file for is made
+  up (strokes one pixel wider, or slanted). The character set picks the
+  code page: `RUSSIAN_CHARSET` 1251, `EASTEUROPE_CHARSET` 1250,
+  `ANSI_CHARSET` and `DEFAULT_CHARSET` the system's ANSI code page (as the
+  `[FontSubstitutes]` of a Russian Windows 98 make it: our choice for every
+  language), `SYMBOL_CHARSET` the symbol code points (F000h + byte).
+- `GetTextMetrics` (`TMPF_TRUETYPE | TMPF_VECTOR`), `GetCharWidth`,
+  `GetCharABCWidths` (the real A and C), `GetTextExtentPoint32`,
+  `GetGlyphOutline` (`GGO_METRICS`, `GGO_BITMAP`, `GGO_NATIVE`,
+  `GGO_BEZIER`; the `GGO_GRAYn_BITMAP` formats give the same glyph with
+  full levels only, and the matrix is not applied: our choices),
+  `GetOutlineTextMetrics`, `GetFontData`, `GetRasterizerCaps`
+  (`TT_AVAILABLE | TT_ENABLED`), `EnumFontFamilies(Ex)` and `EnumFonts`
+  (`TRUETYPE_FONTTYPE`; `EnumFontFamiliesEx` lists each family once for
+  each of Western, Central European and Cyrillic it covers).
+  `GetKerningPairs` returns none.
+- A glyph may reach past its advance (italics); one that starts left of
+  its origin is cut there.
+
+**System text.** With `W98RW_TRUETYPE` on (the default) the system's own
+faces are TrueType too: System, MS Sans Serif, MS Shell Dlg, Microsoft
+Sans Serif, Helv and Courier become Liberation Sans or Mono, so menus,
+captions, dialogs, the shell, the file manager and the control panel draw
+with it (MS Sans Serif 8 is Liberation Sans at 11 pixels a em, a 13-pixel
+cell, as in Windows 98). Off, they stay the W98RW raster fonts above;
+`Arial` and the other TrueType names still get TrueType. Terminal and
+Fixedsys (the DOS window) and Small Fonts stay raster either way.
+
+The switch is "TrueType system text" on the Control Panel's **win98rw
+Settings** page: the value `TRUETYPE` ("1" or "0") of
+`HKLM\Software\win98rw\Settings`, or `SET W98RW_TRUETYPE=0`, which wins
+([SETTINGS.md](SETTINGS.md)). It takes effect at the next start of
+win98rw: the stock fonts are made once. Without `W98TTF.DLL` or without TrueType fonts (the
+1.44 MB floppy) everything is raster, as before.
+
+**Cost** (`make bench`, 486 with 20 MB, against the raster fonts): memory
+used at the desktop +390 KB (the DLL, the fonts' tables and the glyphs of
+the system sizes), boot +10 %, creating and painting a window +8 %, the
+start of FM.EXE +8 %; on the Pentium III the times are within 9 %.
+With the switch off GDI32 still loads the DLL to know the fonts (about
+300 KB). TTTEST prints the memory after each stage.
+
 ## Keyboard layout
 
 `w32/user32/kbd.c`. Keys come from the BIOS (which only knows US); while
@@ -161,6 +234,14 @@ apply to programs started after the change. The logic is in
 `tools/control/settings.c`, the tests in `tests/host/cfgtest.c`.
 
 ## Testing
+
+`TTTEST.EXE` (`tests/tttest.c`): on `test.img` it adds the Liberation
+fonts from `C:\TT` with `AddFontResource`, on the system disk it finds
+them in the system; it checks the mapping of Arial, Times New Roman,
+Courier New and MS Sans Serif, the metrics, Latin and Cyrillic text drawn
+into a DIB, bold, italic, 100 pixels, the outline calls, the enumeration,
+and with `/OFF` that the system's faces stay raster. It prints the time
+and the memory the glyphs took.
 
 `NLSTEST.EXE` (`tests/nlstest.c`, in CI `W32RUN NLSTEST /T`): code pages
 both ways, UTF-8, best-fit replacement, locale, dates, string comparison,

@@ -63,7 +63,7 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         ms=$(( ($(date +%s%N) - start) / 1000000 ))
         # isa-debug-exit: status = (code << 1) | 1, so loader code 0 -> 1
         ok=1
-        for want in 'RESULT: PASS' 'V86TEST: PASS' 'HDTEST: PASS' 'LBA, DMA, "' 'XMSTEST: PASS' 'PICTEST: PASS' 'DPMITEST: PASS' 'dpmi: bad client memory' 'dpmi: bad client memory at c0100ff4 (to be written' 'VMTEST: PASS' 'DOSWTEST: PASS' 'DOSWTEST: a key left in the keyboard controller still comes' 'VXDTEST: PASS' 'IOSTEST: PASS' 'SBTEST: PASS' 'W32TEST: PASS' 'DIOCTEST: PASS' 'CONTEST: PASS' 'CRTTEST: PASS' 'NLSTEST: PASS' 'DRVINST: PASS' 'DRVFIND: PASS' 'CONTROL: PASS' 'GUITEST: PASS' 'GUITEST: a DOS program with DPMI ran in a DOS window' 'DRUNTEST: PASS' 'dosrun: the desktop is back' 'DOSPRMPT: PASS' 'MOUSTEST: PASS' 'GFXTEST: PASS' 'DOSPRMPT: graphics full screen and back' 'DOSPRMPT: DPMITEST ran in the window' 'DOSPRMPT: a DOS/4GW program ran in the window' "dpmi: VM [0-9]*'s host is gone" 'driver testvxd.vxd (registry)' 'SHELL: PASS' 'REGTEST: PASS' 'APPTEST: PASS' 'FSTEST: PASS' 'COMTEST: PASS' 'REGEDIT: PASS' 'W16TEST: PASS' 'SNDTEST: PASS' 'DSTEST: PASS' 'DSTEST: mixer forced by W98RW_DSCPU=pentium: PASS' 'RECTEST: PASS' 'DITEST: PASS' 'DXTEST: PASS' 'DXTEST: blitters forced by W98RW_DDCPU=pentium: PASS' 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' 'D3DTEST: PASS' 'D3DTEST: pixel loops forced by W98RW_D3DSPAN=generic: PASS' 'D3D8TEST: PASS' 'D3D9TEST: PASS' 'RMTEST: PASS' 'AVITEST: PASS' 'QZTEST: PASS' 'registry: SYSTEM.DAT' 'vcache: 320 KiB from the settings' 'ALL TESTS DONE'; do
+        for want in 'RESULT: PASS' 'V86TEST: PASS' 'HDTEST: PASS' 'LBA, DMA, "' 'XMSTEST: PASS' 'PICTEST: PASS' 'DPMITEST: PASS' 'dpmi: bad client memory' 'dpmi: bad client memory at c0100ff4 (to be written' 'VMTEST: PASS' 'DOSWTEST: PASS' 'DOSWTEST: a key left in the keyboard controller still comes' 'VXDTEST: PASS' 'IOSTEST: PASS' 'SBTEST: PASS' 'W32TEST: PASS' 'DIOCTEST: PASS' 'CONTEST: PASS' 'CRTTEST: PASS' 'NLSTEST: PASS' 'TTTEST: PASS' 'TTTEST: MS Sans Serif is W98RW' 'DRVINST: PASS' 'DRVFIND: PASS' 'CONTROL: PASS' 'GUITEST: PASS' 'GUITEST: a DOS program with DPMI ran in a DOS window' 'DRUNTEST: PASS' 'dosrun: the desktop is back' 'DOSPRMPT: PASS' 'MOUSTEST: PASS' 'GFXTEST: PASS' 'DOSPRMPT: graphics full screen and back' 'DOSPRMPT: a DOS/4GW program ran in the window' 'DOSPRMPT: DPMITEST ran in the window' "dpmi: VM [0-9]*'s host is gone" 'driver testvxd.vxd (registry)' 'SHELL: PASS' 'REGTEST: PASS' 'APPTEST: PASS' 'FSTEST: PASS' 'COMTEST: PASS' 'REGEDIT: PASS' 'W16TEST: PASS' 'SNDTEST: PASS' 'DSTEST: PASS' 'DSTEST: mixer forced by W98RW_DSCPU=pentium: PASS' 'RECTEST: PASS' 'DITEST: PASS' 'DXTEST: PASS' 'DXTEST: blitters forced by W98RW_DDCPU=pentium: PASS' 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' 'D3DTEST: PASS' 'D3DTEST: pixel loops forced by W98RW_D3DSPAN=generic: PASS' 'D3D8TEST: PASS' 'D3D9TEST: PASS' 'RMTEST: PASS' 'AVITEST: PASS' 'QZTEST: PASS' 'registry: SYSTEM.DAT' 'vcache: 320 KiB from the settings' 'ALL TESTS DONE'; do
             grep -q "$want" "$log" || ok=0
         done
         # the tones SNDTEST played, in QEMU's recording of the card, and
@@ -556,7 +556,7 @@ if want system && [[ -z $profiles || " $profiles " == *" pentium3 "* ]]; then
     name=system-tests-pentium3-64m log="$logs/system-tests-pentium3-64m.log" img="$logs/system-tests.img"
     cp "$b/system.img" "$img"
     printf '%s\r\n' '@ECHO OFF' 'PATH C:\WINDOWS;C:\TESTS;C:\' 'SET BLASTER=A220 I5 D1 H5 P330 T6' 'C:\WINDOWS\W98RW /T' \
-        'W32RUN C:\TESTS\W32TEST /T' 'W32RUN C:\TESTS\GUITEST /T' 'W32RUN C:\TESTS\DXTEST /T' 'W32RUN C:\TESTS\D3DTEST /T' \
+        'W32RUN C:\TESTS\W32TEST /T' 'W32RUN C:\TESTS\TTTEST /T' 'W32RUN C:\TESTS\GUITEST /T' 'W32RUN C:\TESTS\DXTEST /T' 'W32RUN C:\TESTS\D3DTEST /T' \
         'W32RUN C:\TESTS\D3D8TEST /T' 'W32RUN C:\TESTS\D3D9TEST /T' 'W32RUN C:\TESTS\RMTEST /T' 'W32RUN C:\TESTS\AVITEST /T' \
         'W32RUN C:\TESTS\QZTEST /T' 'W32RUN C:\TESTS\COMTEST /T' 'W32RUN C:\TESTS\APPTEST /T' 'W32RUN C:\WINDOWS\REGEDIT /T' \
         'C:\DONE' > "$logs/AUTOEXEC.BAT"
@@ -569,7 +569,7 @@ if want system && [[ -z $profiles || " $profiles " == *" pentium3 "* ]]; then
     rc=$?
     rm -f "$img"
     ok=1
-    for want in 'RESULT: PASS' 'W32TEST: PASS' 'GUITEST: PASS' 'GUITEST: a DOS program with DPMI ran in a DOS window' 'DXTEST: PASS' 'D3DTEST: PASS' 'D3D8TEST: PASS' 'D3D9TEST: PASS' \
+    for want in 'RESULT: PASS' 'W32TEST: PASS' 'TTTEST: the system has the fonts' 'TTTEST: PASS' 'GUITEST: PASS' 'GUITEST: a DOS program with DPMI ran in a DOS window' 'DXTEST: PASS' 'D3DTEST: PASS' 'D3D8TEST: PASS' 'D3D9TEST: PASS' \
         'RMTEST: PASS' 'AVITEST: PASS' 'QZTEST: PASS' 'COMTEST: PASS' 'APPTEST: PASS' 'REGEDIT: PASS' 'ALL TESTS DONE'; do
         grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }
     done

@@ -669,7 +669,16 @@ static void xm_init(void)
     xm_ok = 1;
 }
 
-static int char_w(const struct face *fc, u8 c)
+/* The advance of c (its bits may reach further for a TrueType glyph).
+ * A TrueType face's glyphs are made before (face_prep): its table is
+ * then read as it is. */
+static inline int char_w(const struct face *fc, u8 c)
+{
+    return fc->tt && fc->gt ? fc->gt->adv[c] : glyph_adv(fc, c);
+}
+
+/* how far the bits of c reach from its origin */
+static int char_ink(const struct face *fc, u8 c)
 {
     const struct gtab *gt = face_glyphs(fc);
     const u8 *g;
@@ -682,7 +691,7 @@ static int text_width(struct dc *d, const struct face *fc, const char *s, int n,
     int w = 0;
     if (gt) {
         for (int i = 0; i < n; i++)
-            w += gt->w[(u8)s[i]];
+            w += gt->adv[(u8)s[i]];
         return w + n * d->extra;
     }
     for (int i = 0; i < n; i++)
@@ -811,7 +820,7 @@ static __attribute__((noinline)) int text8(const struct t8 *t, const u8 *s, int 
                 o += pitch;
             } while (--k);
         }
-        x += w + t->extra;
+        x += gt->adv[c] + t->extra;
     }
     *px = x;
     return i;
@@ -842,7 +851,7 @@ static __attribute__((noinline)) int textw(const struct t8 *t, int bpp, const u8
                 o += pitch;
             } while (--k);
         }
-        x += w + t->extra;
+        x += gt->adv[c] + t->extra;
     }
     *px = x;
     return i;
@@ -938,7 +947,7 @@ static void text_part(struct dc *d, struct font *f, int x, int y, const char *s,
             int w = gt->w[c], a = imax(r0, gt->top[c]), b = imin(r1, gt->bot[c]);
             if (a < b && x + w > e->left && x < e->right)
                 glyph_rows(d, gt->bits[c], w, h, x, y, a, b, e, fg, fast, 0);
-            x += w + extra;
+            x += gt->adv[c] + extra;
         }
         return;
     }
@@ -946,7 +955,7 @@ static void text_part(struct dc *d, struct font *f, int x, int y, const char *s,
         u8 c = (u8)s[i];
         const u8 *g;
         int w = glyph(fc, c, &g);
-        int adv = dx ? dx[i] : w + extra;
+        int adv = dx ? dx[i] : char_w(fc, c) + extra;
         if (g && r0 < r1 && x + w > e->left)
             glyph_rows(d, g, w, h, x, y, r0, r1, e, fg, fast, f->bold);
         for (int k = 0; k < 2; k++) {
@@ -974,13 +983,22 @@ static void draw_text(struct dc *d, struct font *f, int x, int y, const char *s,
         xm_init();
     u32 fg = px_color(d->s, d->text);
     int right = x + w;
-    if (dx || d->extra < 0) {           /* a glyph may reach past the next one's start */
+    const struct gtab *gt = fc->tt ? face_glyphs(fc) : NULL;
+    if (gt && !dx && d->extra >= 0) {   /* TrueType: the bits may reach past the advance */
+        if (fc->over)
+            for (int i = 0, x1 = x; i < n; i++) {
+                u8 c = (u8)s[i];
+                if (x1 + gt->w[c] > right)
+                    right = x1 + gt->w[c];
+                x1 += gt->adv[c] + d->extra;
+            }
+    } else if (dx || d->extra < 0 || fc->tt) {   /* a glyph may reach past the next one's start */
         int x1 = x;
         right = x;
         for (int i = 0; i < n; i++) {
-            int gw = char_w(fc, (u8)s[i]);
+            int gw = char_ink(fc, (u8)s[i]);
             right = imax(right, x1 + gw);
-            x1 += dx ? dx[i] : gw + d->extra;
+            x1 += dx ? dx[i] : char_w(fc, (u8)s[i]) + d->extra;
             right = imax(right, x1);
         }
     }
@@ -999,6 +1017,7 @@ EXPORT BOOL WINAPI ExtTextOutA(HDC h, int x, int y, UINT opt, const RECT *rc, LP
     struct font *f = cur_font(d);
     if (!s)
         n = 0;
+    face_prep(f->face, s, (int)n);
     if (d->align & TA_UPDATECP) { x = d->cur.x; y = d->cur.y; }
     int w = text_width(d, f->face, s, (int)n, dx);
     int X = lx(d, x), Y = ly(d, y);
@@ -1036,6 +1055,7 @@ EXPORT BOOL WINAPI GetTextExtentPoint32A(HDC h, LPCSTR s, int n, SIZE *sz)
     struct dc *d = dc_get(h);
     if (!d || !sz || n < 0 || (n && !s))
         return FALSE;
+    face_prep(cur_font(d)->face, s, n);
     sz->cx = text_width(d, cur_font(d)->face, s, n, NULL);
     sz->cy = cur_font(d)->face->h;
     return TRUE;
@@ -1047,6 +1067,7 @@ EXPORT BOOL WINAPI GetTextExtentExPointA(HDC h, LPCSTR s, int n, int max, int *f
     if (!d || n < 0 || (n && !s))
         return FALSE;
     const struct face *fc = cur_font(d)->face;
+    face_prep(fc, s, n);
     int x = 0, k = 0;
     for (int i = 0; i < n; i++) {
         x += char_w(fc, (u8)s[i]) + d->extra;
@@ -1100,6 +1121,10 @@ EXPORT BOOL WINAPI GetCharWidthA(HDC h, UINT a, UINT b, INT *w)
     struct dc *d = dc_get(h);
     if (!d || !w || b < a)
         return FALSE;
+    char all[256];
+    for (UINT i = a; i <= b && i - a < 256; i++)
+        all[i - a] = (char)i;
+    face_prep(cur_font(d)->face, all, (int)imin((int)(b - a + 1), 256));
     for (UINT i = a; i <= b; i++)
         w[i - a] = char_w(cur_font(d)->face, (u8)i);
     return TRUE;
@@ -1110,22 +1135,26 @@ EXPORT BOOL WINAPI GetCharABCWidthsA(HDC h, UINT a, UINT b, ABC *w)
     struct dc *d = dc_get(h);
     if (!d || !w || b < a)
         return FALSE;
+    const struct face *fc = cur_font(d)->face;
     for (UINT i = a; i <= b; i++) {
-        w[i - a].abcA = 0; w[i - a].abcB = (UINT)char_w(cur_font(d)->face, (u8)i); w[i - a].abcC = 0;
+        if (fc->tt && tt_abc(fc, i, &w[i - a]))
+            continue;
+        w[i - a].abcA = 0; w[i - a].abcB = (UINT)char_w(fc, (u8)i); w[i - a].abcC = 0;
     }
     return TRUE;
 }
-/* GetGlyphOutlineA. Our fonts are bitmap fonts (no TrueType), so there
- * are no outlines: GGO_METRICS and GGO_BITMAP (the glyph as it is drawn,
- * rows from the top, each a whole number of DWORDs) are answered from the
- * bitmap, the transformation in lpmat2 is not applied, and the other
- * formats fail with GDI_ERROR (our choice; Windows 98 answers only for
- * TrueType fonts). A synthesized bold glyph is reported as the normal
- * one. */
+/* GetGlyphOutlineA. TrueType fonts: ttf.c. Raster fonts have no outlines:
+ * GGO_METRICS and GGO_BITMAP (the glyph as it is drawn, rows from the
+ * top, each a whole number of DWORDs) are answered from the bitmap, the
+ * transformation in lpmat2 is not applied, and the other formats fail
+ * with GDI_ERROR (our choice; Windows 98 answers only for TrueType
+ * fonts). A synthesized bold glyph is reported as the normal one. */
 EXPORT DWORD WINAPI GetGlyphOutlineA(HDC h, UINT ch, UINT fmt, LPGLYPHMETRICS gm, DWORD n, LPVOID buf,
                                      const MAT2 *mat)
 {
     struct dc *d = dc_get(h);
+    if (d && gm && cur_font(d)->face->tt)
+        return tt_glyph_outline(cur_font(d)->face, ch, fmt, gm, n, buf);
     fmt &= ~(UINT)(GGO_GLYPH_INDEX | GGO_UNHINTED);
     if (!d || !gm || (fmt != GGO_METRICS && fmt != GGO_BITMAP))
         return GDI_ERROR;
@@ -1169,8 +1198,6 @@ EXPORT int WINAPI GetTextCharset(HDC h)
     struct dc *d = dc_get(h);
     return d ? cur_font(d)->face->charset : DEFAULT_CHARSET;
 }
-EXPORT DWORD WINAPI GetFontData(HDC h, DWORD t, DWORD o, void *b, DWORD n) { return GDI_ERROR; }
-EXPORT UINT WINAPI GetOutlineTextMetricsA(HDC h, UINT n, LPOUTLINETEXTMETRICA m) { return 0; }
 EXPORT DWORD WINAPI GetFontLanguageInfo(HDC h) { return 0; }
 EXPORT DWORD WINAPI SetMapperFlags(HDC h, DWORD f) { return 0; }
 
