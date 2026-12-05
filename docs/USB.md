@@ -33,6 +33,8 @@ There is no USB interrupt.
 - Control and bulk transfers are waited for where they are started. Ring 0
   runs with interrupts off, so nothing else can start a transfer
   meanwhile and the controller's one asynchronous queue is never shared.
+  A bulk transfer that times out part way returns the bytes that did go
+  through (the data toggle stays right), so the caller can go on from there.
 - Pipes that are polled by the device class (HID reports, a hub's status
   change, serial input) are interrupt pipes or bulk IN pipes kept queued
   on the controller. `usb_tick()`, called from the timer interrupt
@@ -76,9 +78,10 @@ buffer for data (one bulk transfer is at most 16 KiB).
 
 ## HID: mice and keyboards
 
-- **Mice**: the report descriptor is parsed for X, Y, the wheel and the
-  buttons. If it cannot be parsed the mouse is switched to the boot
-  protocol. Movement goes to `input_usb_mouse()` in `input.c`, the same
+- **Mice**: the report descriptor is parsed for relative X and Y, the
+  wheel and the buttons. If it has none the mouse is switched to the boot
+  protocol; a device that is not a boot mouse and reports absolute
+  positions (a joystick, a gamepad, a tablet) is left alone. Movement goes to `input_usb_mouse()` in `input.c`, the same
   queue as the PS/2 mouse: the desktop (USER32) and DirectInput see it
   with no change. Vendor call 413h (the kernel's mouse) answers 0 when a
   USB controller exists, so USER32 uses the kernel's queue even on a

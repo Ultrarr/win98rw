@@ -61,7 +61,7 @@ static int bot(struct msd *m, u8 lun, const u8 *cdb, u32 cdblen, void *data, u32
         r = usb_bulk(d, ep, data, len, 20000);
         if (r == USB_STALL)
             usb_clear_halt(d, ep);
-        else if (r < 0) {
+        else if (r < 0 || (!in && (u32)r < len)) {
             if (!d->gone)
                 reset_recovery(m);
             return -1;

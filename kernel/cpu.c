@@ -159,6 +159,8 @@ static void dispatch(struct regs *r)
         return;                     /* first touch of a demand-zero page */
     if (r->vec == 14 && from_v86 && vvga_fault(r, read_cr2()))
         return;                     /* planar video memory of a DOS window */
+    if (r->vec == 14 && !from_v86 && !from_client && vvga_kfault(read_cr2(), r->err))
+        return;                     /* the same, touched by the kernel for the VM (a file read) */
 
     if (r->vec == 0x20 && !from_v86 && !from_client) {
         vmm_int20(r);               /* VxD dynalink (VMMCall/VxDCall) */

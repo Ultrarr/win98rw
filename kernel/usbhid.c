@@ -268,8 +268,9 @@ static int parse(struct hid *h, const u8 *p, u32 len)
                         if (!nus && umax && u > umax)
                             break;
                         struct field f = { (u8)id, (u8)rsize, (u16)(off + i * rsize), (s8)(lmin < 0) };
-                        if (u == 0x10030 && !h->x.size) h->x = f;
-                        else if (u == 0x10031 && !h->y.size) h->y = f;
+                        int rel = (v & 4) != 0;     /* a mouse moves by deltas; joysticks and tablets do not */
+                        if (u == 0x10030 && rel && !h->x.size) h->x = f;
+                        else if (u == 0x10031 && rel && !h->y.size) h->y = f;
                         else if (u == 0x10038 && !h->wheel.size) h->wheel = f;
                         else if (u == 0x90001 && !h->btn.size && rsize == 1) {
                             h->btn = f;
@@ -409,7 +410,7 @@ void usbhid_tick(void)
         }
         if (now - h->led_at >= 100) {
             h->led_at = now;
-            u8 f = *(volatile u8 *)P2V(0x417), l = (u8)((f >> 5 & 1) | (f >> 5 & 2) | (f >> 2 & 4));
+            u8 f = *vm_inst(vm_focus, 0x417), l = (u8)((f >> 5 & 1) | (f >> 5 & 2) | (f >> 2 & 4));
             if (l != h->leds) {
                 h->leds = l;
                 usb_control(h->d, RT_CLASS | RT_IFACE, SET_REPORT, 0x0200, h->iface, 1, &l);

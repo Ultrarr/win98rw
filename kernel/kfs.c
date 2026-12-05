@@ -2133,6 +2133,7 @@ void kfs_disk_added(u32 dev)
         return;
     }
     usb_bios[dev - DISK_USB0] = 0;  /* a new disk in the slot: no BIOS unit */
+    bc_drop(dev);                   /* nothing the last disk's open files left in the cache */
     u32 before[FAT_MAX_VOL] = { 0 };
     for (u32 i = 0; i < nvols; i++)
         before[i] = vols[i].dead ? 0 : 1;

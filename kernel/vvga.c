@@ -217,17 +217,24 @@ void vvga_free(struct vm *v)
         return;
     for (u32 i = 0; i < 64; i++)
         frame_free(g->frame[i]);
+    for (u32 i = 0; i < 16; i++)
+        if (g->kframe[i])
+            frame_free(g->kframe[i]);
     heap_free(g);
     v->vga = NULL;
 }
 
 int vvga_on(struct vm *v) { return v->vga && v->vga->on; }
 
+static void kflush(struct vm *v, struct vvga *g);
+
 /* A0000h-AFFFFh of a windowed VM: its frames (chain-4), not present
  * (planar: every access is emulated) or the scratch page (CGA, text) */
 void vvga_map(struct vm *v, u32 scratch)
 {
     struct vvga *g = v->vga;
+    if (g)
+        kflush(v, g);
     u32 *pt = P2V(v->pt);
     for (u32 i = 0; i < 16; i++) {
         u32 e = scratch | 7;
@@ -362,6 +369,60 @@ static void wrn(struct vvga *g, uptr a, u32 x, int n)
         wr8(g, a + (u32)i, (u8)(x >> (8 * i)));
 }
 
+/* ---------------------------------------------------------- the kernel's own accesses */
+
+/* Planar video memory is not present, and the emulator below runs only
+ * the VM's instructions. Kernel code that serves the VM reaches the same
+ * memory through the VM's pointers: a file read with its buffer at
+ * A000:0 is a plain copy in kfs.c. Such a page fault gets a page of
+ * ordinary memory for a while, filled with what a read would see (for a
+ * write: the first plane the map mask selects). It is mapped for the
+ * kernel only, so the VM's next access faults; then, or when anything
+ * else looks at the virtual VGA, the bytes the kernel changed go through
+ * the VGA's write logic and the page is gone again (kflush). */
+int vvga_kfault(uptr cr2, u32 err)
+{
+    struct vm *v = vm_cur;
+    struct vvga *g = v ? v->vga : NULL;
+    if (!g || !g->on || v == vm_focus || cr2 < 0xA0000 || cr2 >= 0xB0000 || (err & 1) ||
+        (g->kind != K_P16 && g->kind != K_X))
+        return 0;
+    u32 i = (cr2 - 0xA0000) >> 12, p = g->gc[4] & 3, mm = g->seq[2] & 0xF;
+    if (g->kmask >> i & 1)
+        return 0;
+    if (!g->kframe[i] && !(g->kframe[i] = frame_alloc()))
+        return 0;
+    if ((err & 2) && mm)
+        for (p = 0; !(mm >> p & 1); p++)
+            ;
+    memcpy(P2V(g->kframe[i]), plane(g, p, i << 12), 4096);
+    g->kplane[i] = (u8)p;
+    g->kmask |= (u16)(1u << i);
+    ((u32 *)P2V(v->pt))[(0xA0000 >> 12) + i] = g->kframe[i] | 3;
+    mm_set_vm_pt(v->pt);
+    return 1;
+}
+
+static void kflush(struct vm *v, struct vvga *g)
+{
+    if (!g->kmask)
+        return;
+    u32 *pt = P2V(v->pt);
+    for (u32 i = 0; i < 16; i++) {
+        if (!(g->kmask >> i & 1))
+            continue;
+        const u8 *b = P2V(g->kframe[i]), *was = plane(g, g->kplane[i], i << 12);
+        if (g->kind == K_P16 || g->kind == K_X)
+            for (u32 k = 0; k < 4096; k++)
+                if (b[k] != was[k])
+                    vga_wr(g, (i << 12) + k, b[k]);
+        pt[(0xA0000 >> 12) + i] = 0;
+    }
+    g->kmask = 0;
+    if (v == vm_cur)
+        mm_set_vm_pt(v->pt);
+}
+
 /* ---------------------------------------------------------- the instruction emulator */
 
 #define FL_ARITH 0x8D5u             /* CF PF AF ZF SF OF */
@@ -466,7 +527,9 @@ static u32 seg_base(struct dec *d, int def)
 }
 
 /* ModR/M: the register field and the memory operand's linear address;
- * 0 if the operand is a register (*rm set) */
+ * 0 if the operand is a register (*rm set), or lies past 64 KiB of its
+ * segment (32-bit addressing): the CPU faults on that in V86 mode, and
+ * the emulator must not reach memory the VM's own code cannot */
 static int modrm(struct dec *d, u32 *regf, uptr *addr, u32 *rm)
 {
     u8 m = fetch8(d);
@@ -520,6 +583,8 @@ static int modrm(struct dec *d, u32 *regf, uptr *addr, u32 *rm)
             ea += (u32)(s32)(s8)fetch8(d);
         else if (mod == 2)
             ea += fetchn(d, 4);
+        if (ea > 0xFFFF)
+            return 0;
     }
     *addr = seg_base(d, def) + ea;
     return 1;
@@ -551,7 +616,14 @@ static int string_op(struct dec *d, struct vvga *g, u8 op)
     struct regs *r = d->r;
     int n = (op & 1) ? (d->o32 ? 4 : 2) : 1;
     u32 count = d->rep ? (d->a32 ? r->ecx : r->ecx & 0xFFFF) : 1;
+    int uses_si = (op & 0xFE) != 0xAA, uses_di = (op & 0xFE) != 0xAC;
     for (; count; count--) {
+        /* 32-bit addressing stays inside the segment's 64 KiB, as on the CPU */
+        if (d->a32 && ((uses_si && r->esi > 0xFFFF) || (uses_di && r->edi > 0xFFFF))) {
+            if (d->rep)
+                r->ecx = count;
+            return 0;
+        }
         switch (op & 0xFE) {
         case 0xA4:                  /* MOVS */
             wrn(g, idx_addr(d, 0), rdn(g, idx_addr(d, 1), n), n);
@@ -589,6 +661,7 @@ int vvga_fault(struct regs *r, uptr cr2)
     if (!g || !g->on || v == vm_focus || cr2 < 0xA0000 || cr2 >= 0xB0000 ||
         (g->kind != K_P16 && g->kind != K_X))
         return 0;
+    kflush(v, g);
     struct dec d = { r, ((uptr)r->cs << 4) + (r->eip & 0xFFFF), 0, -1, 0, 0, 0 };
     u8 op;
     for (;;) {
@@ -656,7 +729,10 @@ int vvga_fault(struct regs *r, uptr cr2)
         set_reg(r, reg, rdn(g, a, n), n);
         break;
     case 0xA0: case 0xA1: case 0xA2: case 0xA3:
-        a = seg_base(&d, 3) + fetchn(&d, d.a32 ? 4 : 2);
+        x = fetchn(&d, d.a32 ? 4 : 2);
+        if (x > 0xFFFF)
+            goto unknown;
+        a = seg_base(&d, 3) + x;
         if (op & 2)
             wrn(g, a, get_reg(r, 0, n), n);
         else
@@ -752,6 +828,7 @@ void vvga_out(struct vm *v, u16 port, u32 val, int size)
     struct vvga *g = v->vga;
     if (!g)
         return;
+    kflush(v, g);
     if (size >= 2 && (port == 0x3C4 || port == 0x3CE)) {
         vvga_out(v, port, val & 0xFF, 1);
         vvga_out(v, (u16)(port + 1), (val >> 8) & 0xFF, 1);
@@ -1064,6 +1141,7 @@ int vvga_int10(struct regs *r)
     struct vvga *g = v->vga;
     u8 ah = (u8)(r->eax >> 8), al = (u8)r->eax, bl = (u8)r->ebx, bh = (u8)(r->ebx >> 8);
     u16 cx = (u16)r->ecx, dx = (u16)r->edx, bx = (u16)r->ebx;
+    kflush(v, g);
     switch (ah) {
     case 0x01:
         bda16(v, 0x460, cx);
@@ -1242,6 +1320,7 @@ int vvga_changed(struct vm *v)
     struct vvga *g = v->vga;
     if (!g || !g->on)
         return 0;
+    kflush(v, g);
     u32 *pt = P2V(v->pt), first = 0, n = 0;
     if (g->kind == K_LIN)
         first = 0xA0000 >> 12, n = 16;
@@ -1357,6 +1436,7 @@ void vvga_to_hw(struct vm *v)
     const struct vmode *m = g ? find_mode(g->mode) : NULL;
     if (!g || !g->on || !m)
         return;
+    kflush(v, g);
     if (g->kind == K_LIN || g->kind == K_X || g->kind == K_P16) {
         /* plain writes into the planes: write mode 0, no set/reset, no
          * function, all bits */

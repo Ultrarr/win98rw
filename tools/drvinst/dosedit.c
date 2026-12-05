@@ -164,9 +164,10 @@ static char *fields_edit(const char *val, const char *old, const char *nw, int f
     for (char *t = strtok(v, " \t,"); t && n < 127; t = strtok(0, " \t,"))
         f[n++] = t;
     int has_new = 0;
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; i < n; i++)
         if (nw && *nw && ieq(f[i], nw))
             has_new = 1;
+    for (int i = 0; i < n; i++) {
         if (old && *old && field_eq(f[i], old, flags & 1)) {
             if (nw && *nw && !has_new) {
                 f[i] = (char *)nw;
