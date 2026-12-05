@@ -96,6 +96,29 @@ win98rw's own `MSVCRT.DLL`, `OLEAUT32.DLL` and `COMCTL32.DLL` are in
 an installer puts into `C:\WINDOWS\SYSTEM` do not replace them for
 programs elsewhere.
 
+## Drivers that need it
+
+Some drivers of the driver pack ([DRIVERPACK.md](DRIVERPACK.md)) bring
+control panel pages or helpers built with Visual C++ 6.0 that import
+`MFC42.DLL` and `OLEPRO32.DLL` (ten files: Rendition, SiS, XGI, Trident,
+ATI). win98rw has no MFC of its own and will not get one; the DLLs come
+from `VC6\VC6RED.EXE`. DRVINST looks at the imports of every PE file it
+copies, and when one needs a Visual C++ runtime DLL that is not in the
+system folder yet it says which and which installer has it:
+
+```
+  SISCPL.DLL needs MFC42.DLL (Microsoft Visual C++ runtime)
+    install C:\VCREDIST\VC6\VC6RED.EXE from a system disk made with VCREDIST=1
+```
+
+The driver itself is installed either way; only those pages do not open
+until the runtime is there. The checked names: `MFC42.DLL`,
+`MSVCP60.DLL`, `MSVCIRT.DLL`, `ATL.DLL`, `OLEPRO32.DLL` (VC6) and
+`MSVCR80.DLL`, `MSVCP80.DLL`, `MFC80.DLL`, `ATL80.DLL` (VC2005). The
+compatibility survey ([DRIVERPACK-SURVEY.md](DRIVERPACK-SURVEY.md))
+counts these as present and lists who needs them. Host test:
+`tests/drivers/rttest.sh` (`make hosttest`).
+
 ## Licence
 
 These are Microsoft's files under Microsoft's licence terms, which each

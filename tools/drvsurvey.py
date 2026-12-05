@@ -124,7 +124,7 @@ def our_vxd_services():
             have[d].add(int(m.group(2), 0))
     # kernel/vxdsys.c: several devices, one table each (named after it)
     t = re.sub(r'/\*.*?\*/', '', open(os.path.join(kdir, 'vxdsys.c')).read(), flags=re.S)
-    sysdev = {'shell': 0x17, 'vwin32': 0x2A, 'vtd': 0x05, 'vkd': 0x0D, 'ddraw': 0x4A}
+    sysdev = {'shell': 0x17, 'vwin32': 0x2A, 'vtd': 0x05, 'vkd': 0x0D, 'vmd': 0x0C, 'ddraw': 0x4A}
     for m in re.finditer(r'struct builtin_svc (\w+)\[\]\s*=\s*\{(.*?)\};', t, re.S):
         for e in re.finditer(r'\{\s*(0x[0-9A-Fa-f]+|\d+)\s*,\s*\w+\s*\}', m.group(2)):
             have[sysdev[m.group(1)]].add(int(e.group(1), 0))
@@ -224,6 +224,12 @@ def our_dlls():
         if os.path.exists(p):
             mods[name] = (spec_exports(p), set())
     return mods
+
+# Microsoft's Visual C++ runtime: not ours, it comes from the installers
+# `make system VCREDIST=1` puts on the system disk (docs/VCREDIST.md).
+# Imports from these count as there, and the report lists who needs them.
+VC_RUNTIME = {'MFC42.DLL', 'MSVCP60.DLL', 'MSVCIRT.DLL', 'ATL.DLL', 'OLEPRO32.DLL',
+              'MSVCR80.DLL', 'MSVCP80.DLL', 'MSVCM80.DLL', 'MFC80.DLL', 'ATL80.DLL'}
 
 W16_DECLARED, W16_UNIMPL = {}, {}
 
@@ -579,6 +585,7 @@ def main():
     missing_w32 = collections.Counter()
     missing_sys = collections.Counter()
     missing_mod = collections.Counter()
+    vc_needed = collections.Counter()        # Visual C++ runtime DLL -> files
     devs_seen = set()                        # (file, dev): a device counts once per file
     for ent in files:
         if ent['kind'] in ('INF', 'skipped', 'broken'):
@@ -624,6 +631,10 @@ def main():
                         (missing_sys if ent['kind'] == 'SYS' else missing_w32)[(key, what)] += count
                 elif key in brought or os.path.splitext(key)[0] in brought:
                     continue
+                elif key in VC_RUNTIME:
+                    if ent.setdefault('vcredist', []).count(key) == 0:
+                        ent['vcredist'].append(key)
+                        vc_needed[key] += count
                 else:
                     miss.append(key + ' (module)')
         ent['missing'] = sorted(set(miss))
@@ -724,6 +735,14 @@ def main():
     table('Win32 imports missing from our DLLs', missing_w32, lambda k: '%s!%s' % k)
     table('Kernel-mode imports missing (NTOSKRNL, HAL, PortCls, KS, DRMK)', missing_sys, lambda k: '%s!%s' % k)
     table('Modules that are not there', missing_mod, lambda k: k)
+    if vc_needed:
+        w('\n## Microsoft Visual C++ runtime (VCREDIST=1)\n')
+        w('Counted as there: these DLLs come from the installers that `make system VCREDIST=1` '
+          'puts on the system disk (docs/VCREDIST.md); DRVINST says so when one is missing.\n')
+        w('| DLL | Files that need it |')
+        w('|---|---|')
+        for k, n in vc_needed.most_common():
+            w('| %s | %d |' % (k, n))
     if inf_dir:
         w('\n## INF install-section directives\n')
         w('| Directive | INFs | DRVINST |')

@@ -853,6 +853,7 @@ $(B)/host/mpgtest: tests/host/mpgtest.c w32/mpgfile/video.c w32/mpgfile/audio.c 
 hosttest: $(B)/host/cfgtest $(B)/host/cregtest $(B)/host/mixtest $(B)/host/joytest $(B)/host/mpgtest $(B)/host/chiptest $(B)/TESTVXD.VXD $(B)/host/drvinst
 	$(B)/host/cfgtest $(B)/host/scratch tests/drivers/TESTDRV.INF $(B)/TESTVXD.VXD
 	bash tests/drivers/packtest.sh $(B)/host/drvinst $(B)/host/packtest
+	bash tests/drivers/rttest.sh $(B)/host/drvinst $(B)/host/rttest
 	$(B)/host/cregtest
 	$(B)/host/mixtest
 	$(B)/host/joytest

@@ -199,6 +199,25 @@ static void s_hook_v86_int(struct sregs *f)
     f->eflags &= ~EFL_CF;
 }
 
+/* Unhook_V86_Int_Chain: EAX = interrupt, ESI = the hook; CF if it is not
+ * hooked */
+static void s_unhook_v86_int(struct sregs *f)
+{
+    if (f->eax > 255) {
+        f->eflags |= EFL_CF;
+        return;
+    }
+    for (struct hook **p = &int_hooks[f->eax]; *p; p = &(*p)->next)
+        if ((*p)->proc == f->esi) {
+            struct hook *h = *p;
+            *p = h->next;
+            heap_free(h);
+            f->eflags &= ~EFL_CF;
+            return;
+        }
+    f->eflags |= EFL_CF;
+}
+
 /* A software INT from V86 code, CS:IP already past it. 1 if a VxD hook
  * took it. */
 int vmm_v86_int(struct regs *r, u8 vec)
@@ -391,6 +410,52 @@ static u32 io_call(u16 port, u32 type, u32 val)
         call(io_proc[i], &c);
     return c.eax;
 }
+
+/* Simulate_IO / Simulate_VM_IO: one byte, word or dword access by VM v,
+ * cut into byte accesses. A byte goes to the port's handler if the port
+ * has one and it is trapped in v, else to the hardware. String I/O is
+ * not done (no driver we know asks for it); it is logged once and reads
+ * as FFh bytes (our choice). */
+#define IO_OUT 4
+#define IO_STRING 0x20
+
+static u8 io_byte(struct vm *v, u16 port, int out, u8 val)
+{
+    int i = io_slot(port);
+    if (i >= 0 && !io_is_off(io_off[v->id - 1], (u32)i)) {
+        struct cregs c = { val, handle(v), out ? IO_OUT : 0, port, 0, 0, (u32)&client_of(v)->edi };
+        call(io_proc[i], &c);
+        return (u8)c.eax;
+    }
+    if (out) {
+        outb(port, val);
+        return val;
+    }
+    return inb(port);
+}
+
+static void s_sim_io_vm(struct sregs *f, struct vm *v)
+{
+    u32 type = f->ecx, n = type & 0x10 ? 4 : type & 8 ? 2 : 1, in = 0;
+    if (!v)
+        return;
+    if (type & IO_STRING) {
+        static int said;
+        if (!said++)
+            kprintf("vmm: Simulate_IO of string I/O (type %x, port %x) is not supported\n", type, f->edx);
+        if (!(type & IO_OUT))
+            f->eax = ~0u;
+        return;
+    }
+    for (u32 k = 0; k < n; k++) {
+        u8 b = io_byte(v, (u16)(f->edx + k), type & IO_OUT, (u8)(f->eax >> (8 * k)));
+        in |= (u32)b << (8 * k);
+    }
+    if (!(type & IO_OUT))
+        f->eax = n == 4 ? in : (f->eax & ~((1u << (8 * n)) - 1)) | in;
+}
+static void s_sim_io(struct sregs *f) { struct vm *v = vm_of(f->ebx); s_sim_io_vm(f, v ? v : vm_cur); }
+static void s_sim_vm_io(struct sregs *f) { s_sim_io_vm(f, vm_of(f->ebx)); }
 
 static u32 io_in(u16 port, int size)
 {
@@ -746,7 +811,7 @@ static struct slot *slots;
 
 static struct ddb *const builtins[] = {
     &vpicd_ddb, &vdmad_ddb, &configmg_ddb, &mmdevldr_ddb, &v86mmgr_ddb, &vxdldr_ddb, &vdd_ddb,
-    &ios_ddb, &shell_ddb, &vwin32_ddb, &vtd_ddb, &vkd_ddb, &ddraw_ddb,
+    &ios_ddb, &shell_ddb, &vwin32_ddb, &vtd_ddb, &vkd_ddb, &vmd_ddb, &ddraw_ddb,
 };
 
 static int builtin_id(u32 id)
@@ -1025,10 +1090,13 @@ void vmm_vm_created(struct vm *v)
     broadcast(9, v);                /* VM_Init */
 }
 
+static void rets_gone(struct vm *v);
+
 void vmm_vm_destroyed(struct vm *v)
 {
     if (!vmm_active)
         return;
+    rets_gone(v);                   /* Call_When_VM_Returns waits */
     broadcast(11, v);               /* VM_Not_Executeable */
     broadcast(12, v);               /* Destroy_VM */
     mm_map_pt(cb(v)->high_linear, 0);
@@ -1091,6 +1159,10 @@ static void resume_exec_on(struct regs *c)
 
 static void resume_exec(void) { resume_exec_on(client_of(vm_cur)); }
 
+/* The V86 frame Exec_Int runs for a protected-mode client (pm_v86_frame),
+ * while it runs: what Call_When_VM_Returns changes then. */
+static struct regs *pm_v86_now;
+
 static void s_begin_nest(struct sregs *f)
 {
     (void)f;
@@ -1133,10 +1205,13 @@ static void s_exec_int(struct sregs *f)
             kprintf("vmm: Exec_Int %x: no V86 stack for the protected-mode client\n", f->eax & 0xFF);
             return;
         }
+        struct regs *outer = pm_v86_now;
+        pm_v86_now = &v;            /* the V86 client while it runs */
         if (!vmm_v86_int(&v, (u8)f->eax)) {
             v86_reflect(&v, (u8)f->eax);
             resume_exec_on(&v);
         }
+        pm_v86_now = outer;
         pm_v86_back(c, &v);
         return;
     }
@@ -1339,6 +1414,288 @@ static void s_alloc_v86_cb(struct sregs *f)
     v86cb[nv86cb].ref = f->edx;
     nv86cb++;
     f->eax = (u32)seg << 16 | off;
+    f->eflags &= ~EFL_CF;
+}
+
+/* ------------------------------------------- Call_When_VM_Returns */
+
+/* EAX = time-out in ms (0 none; negative: also call on the return after
+ * a time-out), EDX = reference data, ESI = callback. The client's CS:IP,
+ * where the interrupt being reflected (or the far call being simulated)
+ * comes back to, becomes a V86 stub (in the V86 frame Exec_Int runs for a
+ * protected-mode client, if that is running); when the VM gets there the callback
+ * runs (EBX = VM, EDX = reference data, EBP = client registers; CF set
+ * for a time-out, ZF set for the call on the return after one) with the
+ * client's CS:IP back where it was. One stub serves all: a VM's returns
+ * come back in the reverse order they were set up, so each VM has a stack
+ * of them. V86 clients only (our choice; the drivers we know hook V86
+ * interrupts). */
+#define MAX_RET 16
+#define U32_CFZF(cf, zf) ((cf) | ((zf) ? EFL_ZF : 0))
+static struct vmret {
+    u32 vm, proc, ref, to, seq;
+    u16 cs, ip;
+    u8 used, neg, timed_out;
+} rets[MAX_RET];
+static u32 ret_seq;
+static u16 ret_seg, ret_off;
+static u32 ret_to_thunk;
+
+u32 vxd_call_f(u32 proc, struct cregs *c, u32 eflags);
+static u32 kflags(void)
+{
+    u32 fl;
+    __asm__ volatile("pushfl; popl %0" : "=r"(fl));
+    return fl & ~(EFL_CF | EFL_ZF);
+}
+
+static void ret_run(struct vmret *e, struct vm *v, struct regs *r, u32 fl)
+{
+    struct cregs c = { 0, handle(v), 0, e->ref, 0, 0, (u32)&r->edi };
+    sync_cbs();
+    vxd_call_f(e->proc, &c, kflags() | fl);
+}
+
+static void ret_landed(struct regs *r)
+{
+    struct vmret *e = NULL;
+    u32 h = handle(vm_cur);
+    for (u32 i = 0; i < MAX_RET; i++)
+        if (rets[i].used && rets[i].vm == h && (!e || (int)(rets[i].seq - e->seq) > 0))
+            e = &rets[i];
+    if (!e) {
+        kprintf("vmm: a VM came to the Call_When_VM_Returns stub with nothing set up\n");
+        return;
+    }
+    r->cs = e->cs;
+    r->eip = e->ip;
+    struct vmret c = *e;
+    e->used = 0;
+    if (c.to)
+        vmmev_cancel_timeout(c.to);
+    if (!c.timed_out)
+        ret_run(&c, vm_cur, r, 0);
+    else if (c.neg)
+        ret_run(&c, vm_cur, r, EFL_ZF);
+}
+
+static void ret_timeout(struct sregs *f)
+{
+    struct vmret *e = (struct vmret *)f->edx;
+    struct vm *v = e->used ? vm_of(e->vm) : NULL;
+    e->to = 0;
+    if (!v || e->timed_out)
+        return;
+    e->timed_out = 1;
+    ret_run(e, v, client_of(v), EFL_CF);
+}
+
+static void s_when_returns(struct sregs *f)
+{
+    struct regs *r = pm_v86_now ? pm_v86_now : v86_client("Call_When_VM_Returns");
+    if (!r || !f->esi)
+        return;
+    if (!ret_seg && !v86_callback_try(ret_landed, &ret_seg, &ret_off)) {
+        kprintf("vmm: Call_When_VM_Returns: no V86 stub left\n");
+        return;
+    }
+    struct vmret *e = NULL;
+    for (u32 i = 0; i < MAX_RET && !e; i++)
+        if (!rets[i].used)
+            e = &rets[i];
+    if (!e) {
+        kprintf("vmm: Call_When_VM_Returns: too many waiting\n");
+        return;
+    }
+    *e = (struct vmret){ handle(vm_cur), f->esi, f->edx, 0, ret_seq++, (u16)r->cs, (u16)r->eip, 1,
+                         (s32)f->eax < 0, 0 };
+    s32 ms = (s32)f->eax < 0 ? -(s32)f->eax : (s32)f->eax;
+    if (ms) {
+        if (!ret_to_thunk)
+            ret_to_thunk = thunk(0x1000D, ret_timeout);
+        e->to = vmmev_vm_timeout(ret_to_thunk, (u32)e, e->vm, (u32)ms);
+    }
+    r->cs = ret_seg;
+    r->eip = ret_off;
+}
+
+/* a VM that is gone takes its returns along */
+static void rets_gone(struct vm *v)
+{
+    for (u32 i = 0; i < MAX_RET; i++)
+        if (rets[i].used && rets[i].vm == handle(v)) {
+            if (rets[i].to)
+                vmmev_cancel_timeout(rets[i].to);
+            rets[i].used = 0;
+        }
+}
+
+/* --------------------------------------- VMs: suspend, resume, close */
+
+/* Suspend_VM / Resume_VM / No_Fail_Resume_VM: EBX = VM; CF on failure.
+ * The devices hear VM_Suspend / VM_Resume on the first suspension and
+ * the last resume. */
+#define VM_SUSPEND 0x0E
+#define VM_RESUME 0x0F
+static void s_suspend(struct sregs *f)
+{
+    struct vm *v = vm_of(f->ebx);
+    if (!v || !vm_suspend(v, 1)) {
+        f->eflags |= EFL_CF;
+        return;
+    }
+    if (v->suspended == 1)
+        broadcast(VM_SUSPEND, v);
+    f->eflags &= ~EFL_CF;
+}
+
+static void s_resume(struct sregs *f)
+{
+    struct vm *v = vm_of(f->ebx);
+    if (!v || !v->suspended) {
+        f->eflags |= EFL_CF;
+        return;
+    }
+    if (v->suspended == 1)
+        broadcast(VM_RESUME, v);
+    vm_suspend(v, 0);
+    f->eflags &= ~EFL_CF;
+}
+
+/* Close_VM: EAX = time-out (not used), EBX = VM, ECX = flags. The VM ends
+ * the way it ends by itself, at its next timer tick (vm_close). CF if it
+ * is the system VM or not a VM. */
+static void s_close_vm(struct sregs *f)
+{
+    struct vm *v = vm_of(f->ebx);
+    SETF(f, EFL_CF, !v || !vm_close(v));
+}
+
+/* Adjust_Exec_Priority: EAX = change, EBX = VM. The scheduler has no
+ * priorities (round robin), so nothing changes (our choice). */
+static void s_adjust_prio(struct sregs *f) { (void)f; }
+
+/* -------------------------------------------- memory contexts, IDs */
+
+/* One address space for everything (KERNEL32's processes share it), so
+ * one memory context: _GetCurrentContext() gives its handle and
+ * _ContextSwitch(new) returns it and changes nothing (our choice). */
+static u32 the_context;
+static u32 c_get_context(void) { return (u32)&the_context; }
+static u32 c_context_switch(u32 ctx) { (void)ctx; return (u32)&the_context; }
+
+/* _BlockOnID(id, flags) / _SignalID(id). There are no ring-0 threads to
+ * switch to, so whatever wakes a blocked thread runs at interrupt time:
+ * _BlockOnID waits for the next interrupt and returns, and the caller
+ * checks its condition again, as callers of _BlockOnID must anyway
+ * (our choice). */
+static u32 c_block_on_id(u32 id, u32 flags)
+{
+    (void)id; (void)flags;
+    u32 fl;
+    __asm__ volatile("pushfl; popl %0; sti; hlt; cli" : "=r"(fl) :: "memory");
+    if (fl & EFL_IF)
+        __asm__ volatile("sti");
+    return 0;
+}
+static u32 c_signal_id(u32 id) { (void)id; return 0; }
+
+/* ------------------------------------------ where VxDs are in memory */
+
+static u32 c_sprintf(char *buf, const char *fmt, ...);
+
+struct vxdmod { u32 ddb, nobj, base[LE_MAX_OBJ], size[LE_MAX_OBJ]; char name[9]; };
+static const struct le_image *st_img[MAX_VXDS];
+static u32 nst_img;
+
+static void mod_name(struct vxdmod *m)
+{
+    const struct ddb *d = (const struct ddb *)m->ddb;
+    u32 n = 0;
+    while (n < 8 && d->name[n] && d->name[n] != ' ')
+        m->name[n] = d->name[n], n++;
+    m->name[n] = 0;
+}
+
+/* The i-th VxD (static ones, then dynamic ones); 0 after the last. */
+static int vxd_mod(u32 i, struct vxdmod *m)
+{
+    memset(m, 0, sizeof *m);
+    if (i < nst_img) {
+        const struct le_image *g = st_img[i];
+        m->ddb = g->ddb;
+        m->nobj = g->nobj;
+        for (u32 k = 0; k < g->nobj; k++)
+            m->base[k] = g->base[k], m->size[k] = g->size[k];
+    } else if (!vxdldr_module(i - nst_img, &m->ddb, &m->nobj, m->base, m->size)) {
+        return 0;
+    }
+    mod_name(m);
+    return 1;
+}
+
+/* _GetVxDName(address, buffer): "NAME(nn)+oooooooo" for the object nn
+ * (from 01) and offset of a VxD the address is in; returns the buffer,
+ * or 0 (and an empty string) if no VxD has it. */
+static u32 c_get_vxd_name(u32 lin, u32 buf)
+{
+    struct vxdmod m;
+    char *b = (char *)buf;
+    for (u32 i = 0; vxd_mod(i, &m); i++)
+        for (u32 k = 0; k < m.nobj; k++)
+            if (lin - m.base[k] < m.size[k]) {
+                if (b)
+                    c_sprintf(b, "%s(%02X)+%08X", m.name, k + 1, lin - m.base[k]);
+                return buf;
+            }
+    if (b)
+        b[0] = 0;
+    return 0;
+}
+
+/* VMM_GetVxDLocationList: EAX = the list, ECX = number of VxDs in it,
+ * EDX = its size. Each entry: DDB address (4), number of objects (1),
+ * then per object its address (4), size (4) and type (1: 0 code, 1
+ * data; our choice). Built-in devices have no objects. The list is made
+ * again on each call. */
+static u8 *loc_list;
+static void s_vxd_locations(struct sregs *f)
+{
+    struct vxdmod m;
+    u32 size = 0, n = 0;
+    for (u32 i = 0; vxd_mod(i, &m); i++)
+        size += 5 + 9 * m.nobj, n++;
+    for (u32 i = 0; i < ndevs; i++)
+        if (builtin_id(devs[i]->req_device))
+            size += 5, n++;
+    if (loc_list)
+        heap_free(loc_list);
+    u8 *p = loc_list = heap_alloc(size ? size : 1, 1);
+    if (!p) {
+        f->eax = f->ecx = f->edx = 0;
+        f->eflags |= EFL_CF;
+        return;
+    }
+    for (u32 i = 0; vxd_mod(i, &m); i++) {
+        memcpy(p, &m.ddb, 4);
+        p[4] = (u8)m.nobj;
+        p += 5;
+        for (u32 k = 0; k < m.nobj; k++, p += 9) {
+            memcpy(p, &m.base[k], 4);
+            memcpy(p + 4, &m.size[k], 4);
+            p[8] = k ? 1 : 0;
+        }
+    }
+    for (u32 i = 0; i < ndevs; i++)
+        if (builtin_id(devs[i]->req_device)) {
+            u32 d = (u32)devs[i];
+            memcpy(p, &d, 4);
+            p[4] = 0;
+            p += 5;
+        }
+    f->eax = (u32)loc_list;
+    f->ecx = n;
+    f->edx = size;
     f->eflags &= ~EFL_CF;
 }
 
@@ -2262,6 +2619,21 @@ static void register_more(void)
     reg(0x113, s_next_thread);
     reg(0x146, s_get_ddb);
     reg(0x179, s_boot_flags);
+    reg(0x0D, s_when_returns);
+    reg(0x1E, s_adjust_prio);
+    reg(0x2B, s_suspend);
+    reg(0x2C, s_resume);
+    reg(0x2D, s_resume);            /* No_Fail_Resume_VM */
+    reg(0xEC, s_close_vm);
+    reg(0x94, s_sim_io);
+    reg(0x130, s_sim_vm_io);
+    reg(0x118, s_unhook_v86_int);
+    creg(0x157, c_get_context);
+    creg(0x132, c_context_switch);
+    creg(0xFA, c_block_on_id);
+    creg(0x127, c_signal_id);
+    creg(0x17E, c_get_vxd_name);
+    reg(0x13E, s_vxd_locations);
     if (!v86_callback_try(nest_return, &nest_seg, &nest_off))
         panic("vmm: no V86 stub for nested execution");
 }
@@ -2355,6 +2727,7 @@ void vmm_init(struct regs *init)
         kprintf("vmm: %.8s version %u.%u, id %x, init order %x, sdk %x%s\n", d->name,
                 d->major, d->minor, d->req_device, d->init_order, d->sdk_version,
                 dynamic ? ", dynamic" : "");
+        st_img[nst_img++] = &img[ndevs];
         u32 k = ndevs++;
         while (k && devs[k - 1]->init_order > d->init_order) {
             devs[k] = devs[k - 1];

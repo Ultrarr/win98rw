@@ -1,0 +1,12 @@
+; RTTEST.INF - installs RTUI.DLL, which imports MFC42.DLL, for the
+; DRVINST note about Microsoft's Visual C++ runtime (tests/drivers/rttest.sh).
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+
+[DestinationDirs]
+DefaultDestDir=11
+
+[DefaultInstall]
+CopyFiles=@RTUI.DLL

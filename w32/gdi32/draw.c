@@ -1115,6 +1115,44 @@ EXPORT BOOL WINAPI GetCharABCWidthsA(HDC h, UINT a, UINT b, ABC *w)
     }
     return TRUE;
 }
+/* GetGlyphOutlineA. Our fonts are bitmap fonts (no TrueType), so there
+ * are no outlines: GGO_METRICS and GGO_BITMAP (the glyph as it is drawn,
+ * rows from the top, each a whole number of DWORDs) are answered from the
+ * bitmap, the transformation in lpmat2 is not applied, and the other
+ * formats fail with GDI_ERROR (our choice; Windows 98 answers only for
+ * TrueType fonts). A synthesized bold glyph is reported as the normal
+ * one. */
+EXPORT DWORD WINAPI GetGlyphOutlineA(HDC h, UINT ch, UINT fmt, LPGLYPHMETRICS gm, DWORD n, LPVOID buf,
+                                     const MAT2 *mat)
+{
+    struct dc *d = dc_get(h);
+    fmt &= ~(UINT)(GGO_GLYPH_INDEX | GGO_UNHINTED);
+    if (!d || !gm || (fmt != GGO_METRICS && fmt != GGO_BITMAP))
+        return GDI_ERROR;
+    const struct face *fc = cur_font(d)->face;
+    const u8 *bits;
+    int w = glyph(fc, (u8)ch, &bits), hgt = fc->h;
+    gm->gmBlackBoxX = (UINT)(w ? w : 1);
+    gm->gmBlackBoxY = (UINT)(hgt ? hgt : 1);
+    gm->gmptGlyphOrigin.x = 0;
+    gm->gmptGlyphOrigin.y = fc->ascent;
+    gm->gmCellIncX = (short)w;
+    gm->gmCellIncY = 0;
+    if (fmt == GGO_METRICS)
+        return 0;
+    DWORD pitch = ((gm->gmBlackBoxX + 31) / 32) * 4, size = pitch * gm->gmBlackBoxY;
+    if (!n || !buf)
+        return size;
+    if (n < size)
+        return GDI_ERROR;
+    u8 *o = buf;
+    memset(o, 0, size);
+    for (int y = 0; bits && y < hgt; y++)
+        for (int c = 0; c < (w + 7) / 8; c++)   /* glyph bits: columns of 8 pixels, h bytes each */
+            o[y * pitch + c] = bits[c * hgt + y];
+    return size;
+}
+
 EXPORT int WINAPI GetTextFaceA(HDC h, int n, LPSTR s)
 {
     struct dc *d = dc_get(h);
