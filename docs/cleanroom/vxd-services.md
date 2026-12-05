@@ -1417,6 +1417,49 @@ handle is valid while the event exists. `OpenVxDHandle` returns 0 for a
 handle that is not an event. DIOCTEST checks a set and a reset through
 a VxD, with SHELL's and VTD's versions and two `Get_Real_Time` reads.
 
+## 16. NTKERN's services for VxDs
+
+`NTKERN.VXD` (device 4Bh) has a service table of its own, and plain VxDs
+link to it (the driver pack's Matrox and PowerVR mini-VDDs call service
+9). Names, order, the stdcall/C split and the stdcall argument counts
+from `ntkern.inc` / `ntkern.h` of the Windows 98 DDK (`NTKERN_Ver_Maj`
+04h, `NTKERN_Ver_Min` 10h; the Windows Me DDK adds three services after
+these 15). The arguments of the stdcall file services are those of the
+NT functions of the same name in the Windows 2000 DDK: `ZwCreateFile`,
+`ZwClose`, `ZwReadFile`, `ZwWriteFile`, `ZwDeviceIoControlFile`,
+`ZwLoadDriver`, `ExQueueWorkItem` and `NtCancelIoFile` (handle, I/O
+status block). `_NtKernSetPhysicalCacheTypeRange` takes a
+PHYSICAL_ADDRESS (two dwords), a length and a `MEMORY_CACHING_TYPE`
+(our reading of its name and argument count).
+`_NtKernPhysicalDeviceObjectToDevNode` takes a PDO and returns the
+device node, as its name says. Implementation:
+[../WDM.md](../WDM.md), "Services for VxDs".
+
+| # | Service | Convention, arguments |
+|---|---|---|
+| 0 | `_NTKERN_Get_Version` | register: EAX = version |
+| 1 | `_NtKernCreateFile` | stdcall, 11 |
+| 2 | `_NtKernClose` | stdcall, 1 |
+| 3 | `_NtKernReadFile` | stdcall, 9 |
+| 4 | `_NtKernWriteFile` | stdcall, 9 |
+| 5 | `_NtKernDeviceIoControl` | stdcall, 10 |
+| 6 | `_NtKernGetWorkerThread` | C (a work queue type): a thread |
+| 7 | `_NtKernLoadDriver` | stdcall, 1 |
+| 8 | `_NtKernQueueWorkItem` | stdcall, 2 |
+| 9 | `_NtKernPhysicalDeviceObjectToDevNode` | C (PDO): device node |
+| 10 | `_NtKernSetPhysicalCacheTypeRange` | stdcall, 4 |
+| 11 | `_NtKernWin9XLoadDriver` | C, not documented |
+| 12 | `_NtKernCancelIoFile` | stdcall, 2 |
+| 13 | `_NtKernGetVPICDHandleFromInterruptObj` | C (interrupt object): VPICD IRQ handle |
+| 14 | `_NtKernInternalDeviceIoControl` | stdcall, 10: as 5, `IRP_MJ_INTERNAL_DEVICE_CONTROL` |
+
+Our choices: EAX = 0410h for the version; the requests are synchronous
+(an event is set when the request is over, APC routines are not called,
+cancel has nothing to do); without NTOSKRNL there are no names or handles,
+and a work item runs in the caller; services 6, 11 and 13 return 0;
+`MmWriteCombined` (2) and `MmUSWCCached` (5) take a free variable MTRR,
+the other types succeed without a change.
+
 ## Summary of points marked "not documented"
 
 1. VXDLDR_GetVersion value in Windows 98 (and the V86 API's DX value).
@@ -1464,3 +1507,6 @@ a VxD, with SHELL's and VTD's versions and two `Get_Real_Time` reads.
     the loader; the load type MMDEVLDR passes to the driver it loads.
 26. How a legacy Sound Blaster's devnode (`*PNPB003`) is created in
     Windows 98.
+27. `_NtKernWin9XLoadDriver`'s arguments and result; what
+    `_NTKERN_Get_Version` returns besides EAX; what
+    `_NtKernGetWorkerThread` returns for each queue type.

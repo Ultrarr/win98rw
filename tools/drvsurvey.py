@@ -130,6 +130,13 @@ def our_vxd_services():
             have[sysdev[m.group(1)]].add(int(e.group(1), 0))
     for m in re.finditer(r'TAB_FN\((\w+)_tab,\s*(0x[0-9A-Fa-f]+|\d+)', t):
         have[sysdev[m.group(1)]].add(int(m.group(2), 0))
+    # NTKERN.VXD's service table (ntkern/vxd/ddb.asm), which the kernel
+    # loads for a VxD that links to it
+    t = open(os.path.join(ROOT, 'ntkern', 'vxd', 'ddb.asm')).read()
+    tab = re.search(r'^services:\n(.*?)^NSERVICES', t, re.M | re.S)
+    if tab:
+        for i, _ in enumerate(re.findall(r'^\s+dd\s+\w+', tab.group(1), re.M)):
+            have[0x4B].add(i)
     return have
 
 def our_vmm_names():

@@ -2338,6 +2338,7 @@ void vmm_init(struct regs *init)
         src[i].name[12] = 0;
     }
     n = ini_vxds(src, n < MAX_VXDS ? n : MAX_VXDS);
+    int want_ntkern = 0;            /* a VxD links to NTKERN's services (ntk.c) */
     for (u32 i = 0; i < n && ndevs < MAX_VXDS; i++) {
         struct vxdsrc b = src[i];
         if (!le_load(P2V(b.phys), b.size, b.name, &img[ndevs]))
@@ -2349,6 +2350,7 @@ void vmm_init(struct regs *init)
             le_unload(&img[ndevs]);
             continue;
         }
+        want_ntkern |= ntk_links(&img[ndevs]);
         int dynamic = (img[ndevs].mflags & 0x38000u) == 0x38000u;
         kprintf("vmm: %.8s version %u.%u, id %x, init order %x, sdk %x%s\n", d->name,
                 d->major, d->minor, d->req_device, d->init_order, d->sdk_version,
@@ -2365,6 +2367,8 @@ void vmm_init(struct regs *init)
         dev_file[k] = files[i];
         dev_dyn[k] = (u8)dynamic;
     }
+    if (want_ntkern)
+        ntk_services();
     for (u32 i = 0; i < n; i++)     /* the file images are not needed now */
         for (u32 p = 0; p < (src[i].size + 4095) / 4096; p++)
             frame_free(src[i].phys + p * 4096);

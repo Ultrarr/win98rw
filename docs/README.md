@@ -14,7 +14,7 @@ Each fact has one home; the other documents link to it.
 | [DOSRUN.md](DOSRUN.md) | DOS programs that need DPMI started from the desktop: the desktop goes out as an LZ4 image (memory or disk) and comes back; measured switch times |
 | [REGSVR32.md](REGSVR32.md) | how installers finish: `REGSVR32.EXE`, the shell's `Run` and `RunOnce`, our DLLs against the system folder's copies |
 | [MOUSE.md](MOUSE.md) | the mouse without a DOS driver: the kernel's PS/2 driver for the desktop, INT 33h in DOS windows, marking, copying and pasting text there |
-| [WDM.md](WDM.md) | WDM drivers (`.SYS`): `NTKERN.VXD`, `NTOSKRNL.EXE` and `HAL.DLL`, loaded only when a driver needs them; what comes from Wine; Win32 access; the edu test |
+| [WDM.md](WDM.md) | WDM drivers (`.SYS`): `NTKERN.VXD`, `NTOSKRNL.EXE` and `HAL.DLL`, loaded only when a driver needs them; NTKERN's services for VxDs; what comes from Wine; Win32 access; the edu test |
 | [WIN98-COMPARISON.ru.md](WIN98-COMPARISON.ru.md) | in Russian: how our design differs from Windows 98's, its advantages, and its drawbacks, current and fundamental |
 
 ## Rules

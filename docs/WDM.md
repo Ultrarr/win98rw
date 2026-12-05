@@ -30,10 +30,13 @@ and no boot time. On a 486 with 20 MB of RAM that matters.
    sends `IRP_MN_START_DEVICE` with the device's resources.
 
 Files are read through DOS, and DOS can only be called while the system
-starts, so every driver loads at boot. Files are looked up in
+starts, so every driver loads at boot.
+
+A VxD can also bring in `NTKERN.VXD` alone, without `NTOSKRNL.EXE`: see
+[Services for VxDs](#services-for-vxds). Files are looked up in
 `SYSTEM32\DRIVERS`, then `SYSTEM`, then the Windows directory.
 
-Measured sizes: `NTKERN.VXD` is 4 KB, `NTOSKRNL.EXE` 82 KB on disk
+Measured sizes: `NTKERN.VXD` is 6 KB, `NTOSKRNL.EXE` 85 KB on disk
 (112 KiB in memory) and `HAL.DLL` 6 KB.
 
 ## Where the code comes from
@@ -106,6 +109,59 @@ Microsoft code is used, and nothing is disassembled.
   environment. The layer always logs an import it does not have and a
   stub that a driver calls, each by name.
 
+## Services for VxDs
+
+Windows 98's `NTKERN.VXD` also has a VxD service table (device 4Bh),
+and plain VxDs link to it. Ten VxDs of the driver pack do: the Matrox
+and PowerVR mini-VDDs call `_NtKernPhysicalDeviceObjectToDevNode`
+([DRIVERPACK-SURVEY.md](DRIVERPACK-SURVEY.md)). Our `NTKERN.VXD` has the
+table with all 15 services of the Windows 98 DDK's `ntkern.inc`
+(`ntkern/vxd/ddb.asm`, `ntkern/vxd/ntkern.c`).
+
+When it loads:
+
+- A VxD links to a service through `INT 20h` and a dword with device
+  4Bh in its code. The kernel looks for that pattern in the code of each
+  VxD it loads: static ones (`kernel/vmm.c`) and VXDLDR's
+  (`kernel/vxdldr.c`). On the first match it loads `NTKERN.VXD` and sends
+  it `W98RW_NTK_SERVICES` with the kernel's table (`kernel/ntk.c`).
+- This happens before the VxD's first control message, while files can
+  still be read. A VxD loaded later, after the system has started, gets
+  the "not implemented" stub for each NTKERN service.
+- Only `NTKERN.VXD` is loaded for this: 6 KB. `NTOSKRNL.EXE` and
+  `HAL.DLL` still load only for a WDM device. A system without such
+  VxDs and without WDM drivers loads nothing.
+- When a WDM device is there too, the same `NTKERN.VXD` starts
+  `NTOSKRNL.EXE` at the end of the boot. From then on, the file and
+  device services go to `NTOSKRNL.EXE` (its export
+  `W98NtkVxdService`).
+
+What each service does:
+
+| Service | Without `NTOSKRNL.EXE` | With it |
+|---|---|---|
+| 0 `_NTKERN_Get_Version` | EAX = 0410h, CF clear | the same |
+| 1 `_NtKernCreateFile` (11 args, stdcall) | `STATUS_OBJECT_NAME_NOT_FOUND` | `ZwCreateFile`: opens a device by its NT name, as `IoCreateFile` |
+| 2 `_NtKernClose` | `STATUS_INVALID_HANDLE` | `IRP_MJ_CLEANUP` and `IRP_MJ_CLOSE` to the driver, then `ZwClose` |
+| 3, 4 `_NtKernReadFile`, `_NtKernWriteFile` (9) | `STATUS_INVALID_HANDLE` | `ZwReadFile`, `ZwWriteFile` |
+| 5 `_NtKernDeviceIoControl` (10) | `STATUS_INVALID_HANDLE` | `ZwDeviceIoControlFile` |
+| 14 `_NtKernInternalDeviceIoControl` (10) | `STATUS_INVALID_HANDLE` | the same with `IRP_MJ_INTERNAL_DEVICE_CONTROL` |
+| 12 `_NtKernCancelIoFile` (2) | `STATUS_INVALID_HANDLE` | `STATUS_SUCCESS`: nothing is ever pending |
+| 7 `_NtKernLoadDriver` (1) | `STATUS_NOT_SUPPORTED` | `ZwLoadDriver`: the service key's `ImagePath`, else `NAME.SYS`; only while the system starts |
+| 8 `_NtKernQueueWorkItem` (2) | the routine runs at once, in the caller | `ExQueueWorkItem`: the worker thread runs it |
+| 9 `_NtKernPhysicalDeviceObjectToDevNode` (C) | 0 | the CONFIGMG device node of one of our PDOs, 0 for any other pointer |
+| 10 `_NtKernSetPhysicalCacheTypeRange` (4) | write combining (`MmWriteCombined`, `MmUSWCCached`) through a free variable MTRR, `STATUS_UNSUCCESSFUL` without one; the other types `STATUS_SUCCESS` with no change; above 4 GB `STATUS_INVALID_PARAMETER` | the same |
+| 6 `_NtKernGetWorkerThread`, 13 `_NtKernGetVPICDHandleFromInterruptObj` (C) | 0: there are no VMM threads or VPICD handles behind them | the same |
+| 11 `_NtKernWin9XLoadDriver` (C) | 0, not loaded: its arguments are not in our sources | the same |
+
+The file services work synchronously. A request is over when the
+service returns, so an event handle in the arguments is set and an APC
+routine is never called. Each service logs its name once, the first
+time a VxD calls it.
+
+The specification is [cleanroom/vxd-services.md](cleanroom/vxd-services.md),
+section 16.
+
 ## Win32 programs
 
 `CreateFile("\\.\NAME")` in KERNEL32 opens the device behind the
@@ -147,6 +203,8 @@ the other KS objects on such a handle.
   PCI device. DRVINST installs it from `tests/wdm/TESTWDM.INF`, the way
   Windows 98 installs a WDM driver.
 - `WDMTEST.EXE` (`tests/wdmtest.c`).
+- `NTKTEST.VXD` (`tests/ntktest.asm`, `tests/ntktest.c`), loaded as a
+  static VxD (`W98RW /T NTKTEST.VXD`).
 
 The driver checks for itself:
 
@@ -158,6 +216,19 @@ The driver checks for itself:
 
 `WDMTEST.EXE` then sends it buffered, direct and neither requests, reads
 and writes, and checks create and close.
+
+`NTKTEST.VXD` (`tests/ntktest.asm`, `tests/ntktest.c`) is a static VxD
+on the same image that calls NTKERN's VxD services. Its links make the
+kernel load `NTKERN.VXD` before the VxD's `Device_Init`. There, before
+`NTOSKRNL.EXE` runs, it checks the answers without the WDM layer. Then
+`WDMTEST.EXE` asks it, through `DeviceIoControl`, to run the services
+against `TESTWDM.SYS`:
+
+- open, device control, write and read;
+- the PDO by an internal device control, and its device node;
+- cancel, a work item, and close.
+
+`WDMTEST.EXE` fails if any of these checks fails.
 
 `scripts/test-qemu.sh` runs it in the `video` group, on the 486 with
 20 MiB and on the Pentium III with 64 MiB. The `edu` device needs MSI,

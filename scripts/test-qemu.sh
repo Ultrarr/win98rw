@@ -268,8 +268,10 @@ want video && for p in "486 20" "pentium3 64"; do
         -drive "file=$b/wdm.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
     rc=$?
     ok=1
-    for want in 'ntk: NTKERN started 1 device(s)' 'TESTWDM: interrupt and DPC: ok' 'TESTWDM: DMA: ok' \
-        'WDMTEST: driver checks 3ff passed, 0 failed' 'WDMTEST: PASS' 'ALL TESTS DONE'; do
+    for want in 'ntk: NTKERN loaded for VxD services' 'NTKTEST: at Device_Init, without NTOSKRNL: passed 0000003f, failed 00000000' \
+        'ntk: NTKERN started 1 device(s)' 'TESTWDM: interrupt and DPC: ok' 'TESTWDM: DMA: ok' \
+        'WDMTEST: driver checks 3ff passed, 0 failed' 'NTKTEST: through NTOSKRNL and TESTWDM.SYS: passed 0000007f, failed 00000000' \
+        'WDMTEST: PASS' 'ALL TESTS DONE'; do
         grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }
     done
     if [[ $rc -eq 1 && $ok -eq 1 ]]; then

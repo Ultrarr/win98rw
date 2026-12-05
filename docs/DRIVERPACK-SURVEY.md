@@ -33,7 +33,7 @@ version information names Microsoft are not examined
 
 | Kind | Judged | Import everything they need |
 |---|---|---|
-| VxD | 300 | 123 |
+| VxD | 300 | 130 |
 | 16-bit `.DRV`/`.DLL` | 233 | 69 |
 | Win32 `.DLL`/`.EXE`/`.CPL` | 483 | 397 |
 | Kernel mode `.SYS`/`.MPD` | 123 | 5 |
@@ -55,24 +55,26 @@ DirectDraw/Direct3D HAL DLL. GDI32 can already run such a driver through
 W16HOST (`W98RW_DISPLAY`, the Cirrus driver), so this is the closest
 class.
 
-Of the judged display files, 430 of 582 link: 38 of 44 display `.DRV`
-files, 59 of 100 VxDs, 307 of 364 Win32 files. Done for them: the DIBENG
+Of the judged display files, 437 of 582 link: 38 of 44 display `.DRV`
+files, 66 of 100 VxDs, 307 of 364 Win32 files. Done for them: the DIBENG
 entries (`DIB_StrBlt`, `DIB_ScanLR`, `DIB_GetCharWidth`, `DIB_DibBlt`,
 `DIB_DibBltExt`, `DIB_BitmapBits`), the 16-bit KERNEL local heap and file
 calls, VMM page services and AGP GART (answered as on a machine without
 AGP), events and time-outs, the `SHELL`, `VWIN32`, `VTD` and `VKD`
 devices ([cleanroom/vxd-services.md](cleanroom/vxd-services.md) 14-15),
-DDRAW's heap manager, KERNEL32 thunk helpers and ToolHelp32.
+DDRAW's heap manager, KERNEL32 thunk helpers and ToolHelp32, and
+`NTKERN`'s VxD services (004Bh; the Matrox and PowerVR mini-VDDs use
+service 9, PDO to device node), which load `NTKERN.VXD` without the rest
+of the WDM layer ([WDM.md](WDM.md), "Services for VxDs").
 
 What still blocks:
 
 1. The DirectDraw VxD (004Ah): 17 mini-VDDs link its services 0 and 1;
    their meaning is not in our sources.
-2. `NTKERN` as a VxD service provider (004Bh, service 9): 10 VxDs.
-3. `C16ThkSL01` (KERNEL.631, 16-bit side of flat thunks): 5 `.DRV`s.
-4. `VMD` (000Ch), `Call_When_VM_Returns`, `Close_VM`, `_GetVxDName` and
+2. `C16ThkSL01` (KERNEL.631, 16-bit side of flat thunks): 5 `.DRV`s.
+3. `VMD` (000Ch), `Call_When_VM_Returns`, `Close_VM`, `_GetVxDName` and
    other single VMM services: a few VxDs each.
-5. Win32: `MFC42.DLL` (control panel pages), `DCIMAN32.DLL`, SETUPAPI INF
+4. Win32: `MFC42.DLL` (control panel pages), `DCIMAN32.DLL`, SETUPAPI INF
    functions, `GetGlyphOutlineA`, `GetRasterizerCaps` (OpenGL ICDs).
 
 ### Sound (41 folders)
@@ -111,7 +113,7 @@ not through WDM.
 
 VxD devices that are not there at all, by number of driver files:
 DirectSound VxD 41, `IFSMGR` 31, DirectDraw VxD 17, `APM` 17, `VMCPD`
-14, `PERF` 14, `NTKERN` (as a VxD service provider) 10.
+14, `PERF` 14.
 
 VMM and device services: `Simulate_IO` 58, `SHELL_Message` 55, boot log
 (`Open/Write/Close_Boot_Log`) 31, `VKD_Local_Disable_Hot_Key` 14,

@@ -19,6 +19,11 @@
  * devices' drivers; CF set if it could not start any. */
 #define W98RW_NTK_START 0x70000000u
 
+/* System_Control message: EDX = struct ntk_kapi *. A VxD links to
+ * NTKERN's VxD services: NTKERN keeps the table for them (it may get
+ * W98RW_NTK_START later). */
+#define W98RW_NTK_SERVICES 0x70000001u
+
 #define NTK_MAX_RES 8
 struct ntk_dev {
     char id[96];                    /* PCI\VEN_v&DEV_d&SUBSYS_s&REV_r\BUS_b&DEV_d&FUNC_f */
@@ -89,6 +94,9 @@ struct ntk_kapi {
     int (*reg_delete_key)(void *k);
     /* a ring-0 data selector for base..base+limit (the KPCR's FS) */
     unsigned short (*pcr_selector)(unsigned base, unsigned limit);
+    /* [phys, phys + len) gets caching type `type` (1: write combining)
+     * through a variable MTRR: 1 done, 0 not possible */
+    int (*cache_range)(unsigned phys, unsigned len, unsigned type);
 };
 
 #endif

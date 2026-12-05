@@ -3,7 +3,8 @@
  * DeviceIoControl with buffered, direct and neither I/O, WriteFile and
  * ReadFile, and CloseHandle; then it asks the driver for the checks it
  * made itself (the device's registers, interrupt and DMA, timers,
- * threads, work items). "WDMTEST /T" writes to the debug console; the
+ * threads, work items). Last, NTKTEST.VXD reports how NTKERN's VxD
+ * services answered a plain VxD. "WDMTEST /T" writes to the debug console; the
  * exit code is the failed check, 0 = pass.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
@@ -82,6 +83,20 @@ void __stdcall start(void)
     CHECK(r.creates == 2 && r.closes == 1, "CREATE and CLOSE: %u, %u", (unsigned)r.creates, (unsigned)r.closes);
     CloseHandle(h);
     note("interrupt, DMA and requests through TESTWDM.SYS");
+
+    /* NTKTEST.VXD, a plain VxD on NTKERN's VxD services: what it saw at
+     * Device_Init, then the same services through NTOSKRNL to TESTWDM */
+    h = CreateFileA("\\\\.\\NTKTEST", 0, 0, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(h != INVALID_HANDLE_VALUE, "\\\\.\\NTKTEST did not open");
+    DWORD bits[2] = { 0, ~0u };
+    CHECK(DeviceIoControl(h, 1, NULL, 0, bits, sizeof bits, &n, NULL) && n == 8, "NTKTEST 1");
+    note("NTKERN's VxD services without NTOSKRNL: %x passed, %x failed", (unsigned)bits[0], (unsigned)bits[1]);
+    CHECK(bits[0] == NB_ALL && !bits[1], "NTKERN's VxD services at Device_Init");
+    bits[0] = 0, bits[1] = ~0u;
+    CHECK(DeviceIoControl(h, 2, NULL, 0, bits, sizeof bits, &n, NULL) && n == 8, "NTKTEST 2");
+    note("NTKERN's VxD services through NTOSKRNL: %x passed, %x failed", (unsigned)bits[0], (unsigned)bits[1]);
+    CHECK(bits[0] == NF_ALL && !bits[1], "NTKERN's VxD services with TESTWDM.SYS");
+    CloseHandle(h);
     note("PASS");
     ExitProcess(0);
 }

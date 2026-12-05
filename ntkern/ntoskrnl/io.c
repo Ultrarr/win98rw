@@ -1780,9 +1780,10 @@ static NTSTATUS vc_open(struct ntk_vcall *c)
     return STATUS_SUCCESS;
 }
 
-/* a read, write or device control from a program: waits for it */
+/* a read, write or device control from a program (or, KernelMode, from a
+ * VxD through NTKERN's services): waits for it */
 static NTSTATUS vc_request(FILE_OBJECT *f, UCHAR major, ULONG code, PVOID in, ULONG nin, PVOID out, ULONG nout,
-                           ULONG_PTR *info)
+                           ULONG_PTR *info, KPROCESSOR_MODE mode)
 {
     DEVICE_OBJECT *top = IoGetRelatedDeviceObject(f);
     IRP *irp = IoAllocateIrp(top->StackSize, FALSE);
@@ -1793,7 +1794,7 @@ static NTSTATUS vc_request(FILE_OBJECT *f, UCHAR major, ULONG code, PVOID in, UL
     KeInitializeEvent(&done, NotificationEvent, FALSE);
     iosb.Status = STATUS_PENDING;
     iosb.Information = 0;
-    irp->RequestorMode = UserMode;
+    irp->RequestorMode = mode;
     irp->UserIosb = &iosb;
     irp->UserEvent = &done;
     irp->Tail.Overlay.OriginalFileObject = f;
@@ -1803,7 +1804,7 @@ static NTSTATUS vc_request(FILE_OBJECT *f, UCHAR major, ULONG code, PVOID in, UL
     sp->MajorFunction = major;
     sp->FileObject = f;
     ULONG method;
-    if (major == IRP_MJ_DEVICE_CONTROL) {
+    if (major == IRP_MJ_DEVICE_CONTROL || major == IRP_MJ_INTERNAL_DEVICE_CONTROL) {
         sp->Parameters.DeviceIoControl.IoControlCode = code;
         sp->Parameters.DeviceIoControl.InputBufferLength = nin;
         sp->Parameters.DeviceIoControl.OutputBufferLength = nout;
@@ -1840,7 +1841,7 @@ static NTSTATUS vc_request(FILE_OBJECT *f, UCHAR major, ULONG code, PVOID in, UL
     }
     case METHOD_IN_DIRECT:
     case METHOD_OUT_DIRECT:
-        if (major == IRP_MJ_DEVICE_CONTROL && nin) {
+        if (major != IRP_MJ_READ && major != IRP_MJ_WRITE && nin) {
             sys = ExAllocatePoolWithTag(NonPagedPool, nin, 'fubI');
             if (!sys) {
                 IoFreeIrp(irp);
@@ -1857,7 +1858,7 @@ static NTSTATUS vc_request(FILE_OBJECT *f, UCHAR major, ULONG code, PVOID in, UL
                 IoFreeIrp(irp);
                 return STATUS_INSUFFICIENT_RESOURCES;
             }
-            MmProbeAndLockPages(mdl, UserMode, method == METHOD_IN_DIRECT ? IoReadAccess : IoWriteAccess);
+            MmProbeAndLockPages(mdl, mode, method == METHOD_IN_DIRECT ? IoReadAccess : IoWriteAccess);
         }
         irp->UserBuffer = out;
         break;
@@ -1876,7 +1877,7 @@ static NTSTATUS vc_request(FILE_OBJECT *f, UCHAR major, ULONG code, PVOID in, UL
     *info = iosb.Information;
     if (*info > nout && major != IRP_MJ_WRITE)
         *info = nout;
-    if (major != IRP_MJ_DEVICE_CONTROL && NT_SUCCESS(s))
+    if ((major == IRP_MJ_READ || major == IRP_MJ_WRITE) && NT_SUCCESS(s))
         f->CurrentByteOffset.QuadPart += *info;
     return s;
 }
@@ -1962,7 +1963,7 @@ static NTSTATUS vc_async(FILE_OBJECT *f, struct ntk_vcall *c)
         uint32_t in = arg[0] ? c->base + arg[0] : 0, nin = arg[1];
         if ((nin && !kapi->user_ok(in, nin)) || (n && !kapi->user_ok(hdrs, n)))
             return STATUS_INVALID_PARAMETER;
-        NTSTATUS s = vc_request(f, IRP_MJ_DEVICE_CONTROL, code, (PVOID)in, nin, (PVOID)hdrs, n, &info);
+        NTSTATUS s = vc_request(f, IRP_MJ_DEVICE_CONTROL, code, (PVOID)in, nin, (PVOID)hdrs, n, &info, UserMode);
         c->ecx = info;
         return s;
     }
@@ -2142,7 +2143,7 @@ static void vcall(struct ntk_vcall *c)
             uint32_t in = a[0] ? c->base + a[0] : 0, nin = a[1], out = a[2] ? c->base + a[2] : 0, nout = a[3];
             if ((nin && !kapi->user_ok(in, nin)) || (nout && !kapi->user_ok(out, nout)))
                 break;
-            s = vc_request(f, IRP_MJ_DEVICE_CONTROL, c->ecx, (PVOID)in, nin, (PVOID)out, nout, &info);
+            s = vc_request(f, IRP_MJ_DEVICE_CONTROL, c->ecx, (PVOID)in, nin, (PVOID)out, nout, &info, UserMode);
             c->ecx = info;
             break;
         }
@@ -2151,7 +2152,7 @@ static void vcall(struct ntk_vcall *c)
             if (c->ecx && !kapi->user_ok(c->esi, c->ecx))
                 break;
             s = vc_request(f, c->fn == 0x433 ? IRP_MJ_READ : IRP_MJ_WRITE, 0,
-                           (PVOID)c->esi, c->ecx, (PVOID)c->esi, c->ecx, &info);
+                           (PVOID)c->esi, c->ecx, (PVOID)c->esi, c->ecx, &info, UserMode);
             c->ecx = info;
             break;
         default:
@@ -2168,6 +2169,174 @@ static void vcall(struct ntk_vcall *c)
 }
 
 void io_vcall(struct ntk_vcall *c) { vcall(c); }
+
+/* --------------------------------- file calls from drivers and VxDs */
+
+/* The Zw file calls of kernel mode, which NTKERN.VXD's VxD services
+ * (W98NtkVxdService below) also reach. Requests are synchronous: they
+ * are over when the call returns, so an event is set and an APC routine
+ * is not called (our choice; nothing is ever pending). The offset of a
+ * read or write is the file's own position unless ByteOffset gives one. */
+NTSTATUS NTAPI ZwCreateFile(PHANDLE h, ACCESS_MASK a, POBJECT_ATTRIBUTES oa, PIO_STATUS_BLOCK iosb,
+                            PLARGE_INTEGER size, ULONG attrs, ULONG share, ULONG disp, ULONG opts, PVOID ea, ULONG ealen)
+{
+    if (!h || !oa || !oa->ObjectName)
+        return STATUS_INVALID_PARAMETER;
+    return IoCreateFile(h, a, oa, iosb, size, attrs, share, disp, opts, ea, ealen, CreateFileTypeNone, NULL, 0);
+}
+
+static NTSTATUS file_request(HANDLE h, HANDLE ev, PIO_STATUS_BLOCK iosb, UCHAR major, ULONG code,
+                             PVOID in, ULONG nin, PVOID out, ULONG nout, PLARGE_INTEGER off)
+{
+    FILE_OBJECT *f = ob_from_handle(h, OBT_FILE);
+    if (!f)
+        return STATUS_INVALID_HANDLE;
+    if (off && off->QuadPart >= 0)      /* -1, -2: at the file's position */
+        f->CurrentByteOffset = *off;
+    ULONG_PTR info = 0;
+    NTSTATUS s = vc_request(f, major, code, in, nin, out, nout, &info, KernelMode);
+    ObfDereferenceObject(f);
+    if (iosb) {
+        iosb->Status = s;
+        iosb->Information = info;
+    }
+    if (ev)
+        ZwSetEvent(ev, NULL);
+    return s;
+}
+
+NTSTATUS NTAPI ZwReadFile(HANDLE h, HANDLE ev, PIO_APC_ROUTINE apc, PVOID apcctx, PIO_STATUS_BLOCK iosb,
+                          PVOID buf, ULONG len, PLARGE_INTEGER off, PULONG key)
+{
+    return file_request(h, ev, iosb, IRP_MJ_READ, 0, buf, len, buf, len, off);
+}
+
+NTSTATUS NTAPI ZwWriteFile(HANDLE h, HANDLE ev, PIO_APC_ROUTINE apc, PVOID apcctx, PIO_STATUS_BLOCK iosb,
+                           PVOID buf, ULONG len, PLARGE_INTEGER off, PULONG key)
+{
+    return file_request(h, ev, iosb, IRP_MJ_WRITE, 0, buf, len, buf, len, off);
+}
+
+NTSTATUS NTAPI ZwDeviceIoControlFile(HANDLE h, HANDLE ev, PIO_APC_ROUTINE apc, PVOID apcctx, PIO_STATUS_BLOCK iosb,
+                                     ULONG code, PVOID in, ULONG nin, PVOID out, ULONG nout)
+{
+    return file_request(h, ev, iosb, IRP_MJ_DEVICE_CONTROL, code, in, nin, out, nout, NULL);
+}
+
+/* nothing is pending, so there is nothing to cancel */
+static NTSTATUS cancel_io(HANDLE h, PIO_STATUS_BLOCK iosb)
+{
+    FILE_OBJECT *f = ob_from_handle(h, OBT_FILE);
+    if (!f)
+        return STATUS_INVALID_HANDLE;
+    ObfDereferenceObject(f);
+    if (iosb) {
+        iosb->Status = STATUS_SUCCESS;
+        iosb->Information = 0;
+    }
+    return STATUS_SUCCESS;
+}
+
+/* A legacy driver by its service key (\Registry\Machine\System\
+ * CurrentControlSet\Services\NAME): the file is the key's ImagePath, else
+ * NAME.SYS; its DriverEntry gets the key. Only while the system starts,
+ * when files can be read. */
+NTSTATUS NTAPI ZwLoadDriver(PUNICODE_STRING path)
+{
+    if (!path || !path->Buffer || !path->Length || path->Length / 2 >= 160)
+        return STATUS_INVALID_PARAMETER;
+    char rp[160], file[96];
+    ULONG n = path->Length / 2, last = 0;
+    for (ULONG i = 0; i < n; i++) {
+        rp[i] = (char)path->Buffer[i];
+        if (rp[i] == '\\')
+            last = i + 1;
+    }
+    rp[n] = 0;
+    struct k_rkey *k = reg_from_path(path, 0);
+    if (!k)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    const struct k_rval *v = kapi->reg_value(k, "ImagePath");
+    if (v && v->len > 1 && v->len < sizeof file && (v->type == REG_SZ || v->type == REG_EXPAND_SZ)) {
+        memcpy(file, v->data, v->len);
+        file[v->len] = 0;
+    } else {
+        ULONG m = astr(file, sizeof file - 4, 0, rp + last);
+        astr(file, sizeof file, m, ".SYS");
+    }
+    DRIVER_OBJECT *d;
+    return io_load_driver(file, rp, &d);
+}
+
+/* NTKERN's _NtKernPhysicalDeviceObjectToDevNode: the CONFIGMG device node
+ * of one of our PDOs, 0 for anything else */
+static ULONG pdo_devnode(DEVICE_OBJECT *pdo)
+{
+    if (!pdo || !pci_driver)
+        return 0;
+    for (DEVICE_OBJECT *d = pci_driver->DeviceObject; d; d = d->NextDevice)
+        if (d == pdo)
+            return DEVEXT(d)->pnp ? DEVEXT(d)->pnp->node : 0;
+    return 0;
+}
+
+/* NTKERN.VXD's VxD services that need us (ntkern/vxd/ntkern.c): service
+ * n of the NTKERN service table, a[] its arguments as the VxD got them */
+uint32_t __cdecl W98NtkVxdService(uint32_t n, const uint32_t *a)
+{
+    USHORT fs = ntk_fs_enter();
+    ntk_depth++;
+    NTSTATUS s = STATUS_NOT_IMPLEMENTED;
+    switch (n) {
+    case 1:
+        s = ZwCreateFile((PHANDLE)a[0], a[1], (POBJECT_ATTRIBUTES)a[2], (PIO_STATUS_BLOCK)a[3],
+                         (PLARGE_INTEGER)a[4], a[5], a[6], a[7], a[8], (PVOID)a[9], a[10]);
+        break;
+    case 2: {
+        FILE_OBJECT *f = ob_from_handle((HANDLE)a[0], OBT_FILE);
+        if (f) {                        /* the driver sees the close, as with a program's */
+            close_file(f);
+            ObfDereferenceObject(f);
+        }
+        s = ZwClose((HANDLE)a[0]);
+        break;
+    }
+    case 3:
+    case 4:
+        s = file_request((HANDLE)a[0], (HANDLE)a[1], (PIO_STATUS_BLOCK)a[4], n == 3 ? IRP_MJ_READ : IRP_MJ_WRITE, 0,
+                         (PVOID)a[5], a[6], (PVOID)a[5], a[6], (PLARGE_INTEGER)a[7]);
+        break;
+    case 5:
+    case 14:
+        s = file_request((HANDLE)a[0], (HANDLE)a[1], (PIO_STATUS_BLOCK)a[4],
+                         n == 5 ? IRP_MJ_DEVICE_CONTROL : IRP_MJ_INTERNAL_DEVICE_CONTROL, a[5],
+                         (PVOID)a[6], a[7], (PVOID)a[8], a[9], NULL);
+        break;
+    case 7:
+        s = ZwLoadDriver((PUNICODE_STRING)a[0]);
+        break;
+    case 8:
+        if (a[0]) {
+            ExQueueWorkItem((PWORK_QUEUE_ITEM)a[0], (WORK_QUEUE_TYPE)a[1]);
+            s = STATUS_SUCCESS;
+        } else {
+            s = STATUS_INVALID_PARAMETER;
+        }
+        break;
+    case 9:
+        s = (NTSTATUS)pdo_devnode((DEVICE_OBJECT *)a[0]);
+        break;
+    case 12:
+        s = cancel_io((HANDLE)a[0], (PIO_STATUS_BLOCK)a[1]);
+        break;
+    }
+    if (NTK_TRACE)
+        ntk_log("ntoskrnl: NTKERN service %u: %x\n", n, s);
+    if (!--ntk_depth)
+        ke_service();
+    ntk_fs_leave(fs);
+    return (uint32_t)s;
+}
 
 /* --------------------------------------------------------------- DMA */
 

@@ -9,6 +9,9 @@
 #define IOCTL_TW_PATTERN TW_CODE(0x802, 2)      /* METHOD_OUT_DIRECT: in a seed, out filled through the MDL */
 #define IOCTL_TW_ECHO TW_CODE(0x803, 3)         /* METHOD_NEITHER: out = in */
 #define IOCTL_TW_DMA TW_CODE(0x804, 0)          /* METHOD_BUFFERED: the device copies 4 KiB there and back */
+/* IRP_MJ_INTERNAL_DEVICE_CONTROL (NTKTEST.VXD through NTKERN), METHOD_NEITHER:
+ * out the driver's PDO */
+#define IOCTL_TW_INTERNAL_PDO TW_CODE(0x810, 3)
 
 /* the checks the driver made itself, one bit each */
 #define TW_ENTRY 0x0001         /* DriverEntry: pool, strings, registry */
@@ -29,4 +32,22 @@ struct tw_results {
     unsigned long creates, closes;  /* IRP_MJ_CREATE and IRP_MJ_CLOSE seen */
     unsigned long ident;            /* the edu's identification register */
 };
+/* NTKTEST.VXD's checks of NTKERN's VxD services (tests/ntktest.c), one
+ * bit each: at Device_Init, before NTOSKRNL runs ... */
+#define NB_VERSION 0x01         /* _NTKERN_Get_Version: 4.10 */
+#define NB_CREATE 0x02          /* _NtKernCreateFile: no such name */
+#define NB_HANDLE 0x04          /* close, read, device control: no such handle */
+#define NB_DEVNODE 0x08         /* _NtKernPhysicalDeviceObjectToDevNode(0): 0 */
+#define NB_WORK 0x10            /* _NtKernQueueWorkItem: the routine ran */
+#define NB_CACHE 0x20           /* _NtKernSetPhysicalCacheTypeRange: defaults, bad ranges */
+#define NB_ALL 0x3F
+/* ... and with TESTWDM.SYS */
+#define NF_OPEN 0x01            /* _NtKernCreateFile: \??\TESTWDM */
+#define NF_IOCTL 0x02           /* _NtKernDeviceIoControl: the device's factorial */
+#define NF_RW 0x04              /* _NtKernWriteFile, _NtKernReadFile */
+#define NF_PDO 0x08             /* _NtKernInternalDeviceIoControl gives the PDO, its device node */
+#define NF_CANCEL 0x10          /* _NtKernCancelIoFile */
+#define NF_WORK 0x20            /* _NtKernQueueWorkItem: NTOSKRNL's worker thread runs it */
+#define NF_CLOSE 0x40           /* _NtKernClose, then the handle is gone */
+#define NF_ALL 0x7F
 #endif
