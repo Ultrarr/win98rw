@@ -1,0 +1,108 @@
+# win98rw Settings
+
+win98rw's own switches (which disk driver, which sound driver, logs for
+finding faults, and so on) are kept in the registry and set on the
+**win98rw Settings** page of the Control Panel (`CONTROL settings`).
+Each one can still be given as a DOS environment variable, which wins
+over the registry.
+
+## Where a setting lives
+
+| | |
+|---|---|
+| Registry | `HKEY_LOCAL_MACHINE\Software\win98rw\Settings`, value `<NAME>` (a string; a DWORD is read as its decimal number), saved in `SYSTEM.DAT` |
+| Environment | `SET W98RW_<NAME>=value` before `W98RW` (the kernel's switches) or before `W32RUN` (the others): wins over the registry |
+| Default | no value and no variable; picking the default on the page removes the value |
+
+Who reads them:
+
+- **The kernel** through `vmm_getenv` (`kernel/vmm.c`): a `W98RW_` name
+  that is not in the loader's environment is looked up with
+  `registry_setting` (`kernel/regapi.c`). The hives are read before the
+  kernel's own drivers start (`registry_hives_early` in `kernel/v86.c`),
+  so even `DISK`, `IDEDMA` and `USB` come from the registry. VxDs that call
+  `Get_Environment_String` for a `W98RW_` name get the same answer.
+- **Win32 DLLs and programs** through `GetEnvironmentVariableA`: KERNEL32
+  answers a `W98RW_` name that is not set from the same key (`k32_setting`,
+  `w32/kernel32/nls.c`). Nothing else in the DLLs had to change.
+  `SetEnvironmentVariable(name, NULL)` removes only the variable; the
+  registry's value is then seen again.
+
+Kernel settings take effect when win98rw starts again; the others when a
+program starts again (each DLL reads its switches once, when it loads).
+The page says which.
+
+## The switches
+
+The page has two lists: **General** and **Advanced** (switches for tests
+and logs). The table is `cpl_opts` in `tools/control/settings.c`.
+
+| Name | Values (default first or as said) | Read by | What it does |
+|---|---|---|---|
+| `DISK` | `ON`, `BIOS` | kernel | `BIOS` leaves every drive to DOS and the BIOS (no kernel disk driver) |
+| `IDEDMA` | `AUTO`, `ON`, `OFF` | kernel | DMA on IDE drives: where the BIOS set it up, always, never ([cleanroom/disk.md](cleanroom/disk.md)) |
+| `VCACHE` | 32–4096, default 256 | kernel | VCACHE's size in KiB |
+| `USB` | `ON`, `OFF` | kernel | `OFF`: no USB stack, the BIOS keeps the controllers ([USB.md](USB.md#environment-variables)) |
+| `P6EMU` | `1`, `0` | kernel | P6 instruction emulation (CMOV and others) |
+| `DOSRUN` | `AUTO`, `RAM`, `DISK`, `OFF` | KERNEL32 | where the desktop's image goes while a DOS program with DPMI has the machine, or no handover ([DOSRUN.md](DOSRUN.md)) |
+| `IMPORTS` | `lazy`, `strict` | KERNEL32 | `strict` refuses to load a program with a missing import (by default the import fails only when called) |
+| `SOUND` | `auto`, `wdm`, `native`, `sb`, `wss`, `ac97`, `spk`, `none` | WINMM | the sound driver ([TESTING.md](TESTING.md#sound-in-win32-programs-winmm)) |
+| `MIDI` | `fm`, `mpu` | WINMM | which MIDI port `MIDI_MAPPER` plays on first |
+| `FM` | `3`, `2`, `0` | WINMM | the OPL chip as an OPL3, as an OPL2, or not used |
+| `PCSPK` | 0–149, default 64 | WINMM | PC speaker: 0 is no sound device; 40–149 PIT counts per tick of the carrier |
+| `AC97` | `AUTO`, `48` | WINMM | `48`: fixed 48 kHz on an AC'97 codec whose variable rate is broken |
+| `WSS` | text, `A530 I5 D1` | WINMM, kernel | a Windows Sound System codec's resources (also the kernel's WSS device node) |
+| `DMPORT` | `auto`, `synth`, `fm`, `mpu` | DMUSIC | the default DirectMusic port ([directx/dmusic.md](directx/dmusic.md)) |
+| `DMLATENCY` | 20–400, default 80 | DMSYNTH | how many ms ahead the synthesizer writes |
+| `ACCEL` | `1`, `compat`, `0` | GDI32, DDRAW | the chip driver: full, the older Cirrus chips' subset, none ([directx/hal.md](directx/hal.md)) |
+| `HWCURSOR` | `1`, `0` | GDI32 | hardware cursor |
+| `OVERLAY` | `1`, `0` | GDI32 | the chip's overlay |
+| `DDHAL` | `1`, `0` | DDRAW | DirectDraw on the chip driver |
+| `MODEX` | `0`, `1` | GDI32 | `1`: VGA Mode X in place of VBE modes of 320x240, 320x400, 360x240, 360x480 at 8 bpp |
+| `D3DHAL` | `0`, `1` | D3DIM, DDRAW | the software device shown as a HAL ([directx/d3d.md](directx/d3d.md)) |
+| `D3DTEXMEM` | KiB, default 0 (by free memory) | D3DIM | the budget for texture copies |
+| Advanced | | | |
+| `VIDEO` | `WxH`, `WxHxBPP`, `off` | GDI32 | desktop mode instead of the Display page's (`HKLM\Config\0001\Display\Settings`), or no graphics |
+| `DISPLAY` | `NAME.DRV` | GDI32 | a Windows 98 display driver as the screen ([cleanroom/win16-display.md](cleanroom/win16-display.md)) |
+| `DRV16` | `FILE.DRV` | WINMM | the native sound backend's driver, chosen by hand |
+| `IOS` | `ON`, `OFF` | kernel | Windows 98 IOS port drivers at start ([cleanroom/ios.md](cleanroom/ios.md)) |
+| `NOPNPBIOS` | `0`, `1` | DRVINST, CONTROL | finding drivers looks at PCI devices only |
+| `DDCPU` | `auto`, `486`, `pentium`, `mmx` | DDRAW | blitter choice (`mmx`: no SSE) ([directx/ddraw.md](directx/ddraw.md)) |
+| `DSCPU` | `auto`, `486`, `pentium` | DSOUND | the mixer's integer kernels on a CPU with MMX ([directx/dsound.md](directx/dsound.md)) |
+| `D3DCPU` | `auto`, `486`, `pentium` | D3DIM | Direct3D's code for an older processor |
+| `D3DSPAN` | `auto`, `generic` | D3DIM | no specialised pixel loops |
+| `DDOVERLAY` | `auto`, `soft` | DDRAW | overlays drawn by the CPU when the chip has none (tests) |
+| `USBCON` | `ON`, `OFF` | kernel | the kernel log on a USB serial adapter |
+| `TRACE` | `0`, `1` | KERNEL32 | loader messages on the debug console |
+| `APITRACE` | `0`, `1` | KERNEL32 | every call a program or its DLLs make to another module (`api MODULE!name from address`): slow, for finding where a program gives up |
+| `W16TRACE` | `0`, `1` | GDI32, WINMM, W16HOST | the 16-bit drivers' calls |
+| `DDTRACE`, `D3DTRACE` | `0`, `1` | DDRAW; D3DIM, D3D8, D3D9 | call logs |
+| `D3DRMTRACE` | `0`, `1`, `2` | D3DRM, D3DXOF | Wine's messages: 1 FIXME/WARN/ERR, 2 TRACE as well ([directx/d3drm.md](directx/d3drm.md)) |
+| `NTKTRACE` | `0`, `1`, `2` | NTOSKRNL | the WDM layer's messages ([WDM.md](WDM.md)) |
+| `LINKS` | `0`, `1` | kernel | every VMM/VxD service a VxD links to, in order |
+| `IFSLOG`, `IOSLOG`, `LFNLOG`, `USBLOG` | `0`, `1` | kernel | every file system driver call, IOS request, long file name call from DOS, USB transfer |
+| `PCSPKTAP` | number | WINMM | tests: the speaker's counts to the kernel log |
+
+`BLASTER` stays a plain DOS variable: DOS programs read it too.
+
+## Adding a switch
+
+1. Read it with `vmm_getenv("W98RW_NAME")` in the kernel or
+   `GetEnvironmentVariableA("W98RW_NAME", ...)` in a DLL; the registry
+   comes with it. Treat a missing value as the default.
+2. Add a row to `cpl_opts` in `tools/control/settings.c`: `CH` (a
+   choice: the values with `|` between them and the default's index),
+   `NUM` (a number: default, lowest, highest) or `TXT` (free text); the
+   group (`GEN` or `ADV`) and 1 if the kernel reads it when it starts.
+3. Give it the next free block in `tools/control/cplres.h`
+   (`#define S_OPT_NAME 1000 + 4 * n`) and three strings in each language
+   of `tools/control/control.rc`: `S_OPT_NAME` the name, `S_OPT_NAME + 1`
+   one line of help, `S_OPT_NAME + 2` the choices' labels with `|`
+   between them, in the order of the values (not for numbers and text).
+4. Add it to the table above.
+
+`make hosttest` checks the table (unique names and strings, defaults in
+range); `CONTROL /T` sets a number and a choice through the page, checks
+that KERNEL32 hands the number to programs, and removes both; the test
+images carry `VCACHE=320` in the registry (`tests/registry/SETTINGS.INF`)
+and the main run checks that the kernel used it.

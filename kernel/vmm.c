@@ -2245,13 +2245,18 @@ static void s_config_dir(struct sregs *f) { f->edx = (u32)config_dir; }
 static void s_system_time(struct sregs *f) { f->eax = vtd_ms(); }
 
 /* Get_Environment_String: ESI = name -> EDX = value (CF if none); the
- * loader's DOS environment. */
+ * loader's DOS environment. A W98RW_ name that is not there is looked up
+ * in the registry's win98rw settings (registry_setting, docs/SETTINGS.md). */
 const char *vmm_getenv(const char *name)
 {
     static char val[256];
     uptr env = (uptr)peek16(((uptr)boot.rm_cs << 4) + 0x2C) << 4;
-    if (!env || !name)
+    if (!name)
         return NULL;
+    int setting = (name[0] | 0x20) == 'w' && name[1] == '9' && name[2] == '8' && (name[3] | 0x20) == 'r' &&
+                  (name[4] | 0x20) == 'w' && name[5] == '_';
+    if (!env)
+        return setting ? registry_setting(name + 6, val, sizeof val) : NULL;
     for (uptr e = env; peek8(e) && e < env + 0x8000;) {
         u32 k = 0;
         while (name[k] && (peek8(e + k) & 0xDF) == ((u8)name[k] & 0xDF))
@@ -2267,7 +2272,7 @@ const char *vmm_getenv(const char *name)
             e++;
         e++;
     }
-    return NULL;
+    return setting ? registry_setting(name + 6, val, sizeof val) : NULL;
 }
 
 static void s_env_string(struct sregs *f)

@@ -221,3 +221,133 @@ void cpl_set_joy(int n, const struct joy_hwconfig *c)
     else
         reg_delete_value(k, v);
 }
+
+/* ------------------------------------------------- win98rw's own switches */
+
+#include "cplres.h"
+
+/* To add a switch: a row here, its S_OPT_* id in cplres.h and three
+ * strings in each language of control.rc (docs/SETTINGS.md). A choice's
+ * default is never stored: picking it removes the value. */
+#define CH(n, g, b, v, d) { #n, OPT_CHOICE, g, b, v, d, 0, 0, S_OPT_##n }
+#define NUM(n, g, b, d, l, h) { #n, OPT_NUMBER, g, b, 0, d, l, h, S_OPT_##n }
+#define TXT(n, g, b) { #n, OPT_TEXT, g, b, 0, 0, 0, 0, S_OPT_##n }
+#define GEN OPT_GENERAL
+#define ADV OPT_ADVANCED
+const struct cpl_opt cpl_opts[] = {
+    /* the kernel, read when it starts */
+    CH(DISK, GEN, 1, "ON|BIOS", 0),
+    CH(IDEDMA, GEN, 1, "AUTO|ON|OFF", 0),
+    NUM(VCACHE, GEN, 1, 256, 32, 4096),
+    CH(USB, GEN, 1, "ON|OFF", 0),
+    CH(P6EMU, GEN, 1, "1|0", 0),
+    /* programs, read when one starts */
+    CH(DOSRUN, GEN, 0, "AUTO|RAM|DISK|OFF", 0),
+    CH(IMPORTS, GEN, 0, "lazy|strict", 0),
+    CH(SOUND, GEN, 0, "auto|wdm|native|sb|wss|ac97|spk|none", 0),
+    CH(MIDI, GEN, 0, "fm|mpu", 0),
+    CH(FM, GEN, 0, "3|2|0", 0),
+    NUM(PCSPK, GEN, 0, 64, 0, 149),
+    CH(AC97, GEN, 0, "AUTO|48", 0),
+    TXT(WSS, GEN, 1),
+    CH(DMPORT, GEN, 0, "auto|synth|fm|mpu", 0),
+    NUM(DMLATENCY, GEN, 0, 80, 20, 400),
+    CH(ACCEL, GEN, 0, "1|compat|0", 0),
+    CH(HWCURSOR, GEN, 0, "1|0", 0),
+    CH(OVERLAY, GEN, 0, "1|0", 0),
+    CH(DDHAL, GEN, 0, "1|0", 0),
+    CH(MODEX, GEN, 0, "0|1", 0),
+    CH(D3DHAL, GEN, 0, "0|1", 0),
+    NUM(D3DTEXMEM, GEN, 0, 0, 0, 262144),
+    /* for testing and finding faults */
+    TXT(VIDEO, ADV, 0),
+    TXT(DISPLAY, ADV, 0),
+    TXT(DRV16, ADV, 0),
+    CH(IOS, ADV, 1, "ON|OFF", 0),
+    CH(NOPNPBIOS, ADV, 0, "0|1", 0),
+    CH(DDCPU, ADV, 0, "auto|486|pentium|mmx", 0),
+    CH(DSCPU, ADV, 0, "auto|486|pentium", 0),
+    CH(D3DCPU, ADV, 0, "auto|486|pentium", 0),
+    CH(D3DSPAN, ADV, 0, "auto|generic", 0),
+    CH(DDOVERLAY, ADV, 0, "auto|soft", 0),
+    CH(USBCON, ADV, 1, "ON|OFF", 0),
+    CH(TRACE, ADV, 0, "0|1", 0),
+    CH(APITRACE, ADV, 0, "0|1", 0),
+    CH(W16TRACE, ADV, 0, "0|1", 0),
+    CH(DDTRACE, ADV, 0, "0|1", 0),
+    CH(D3DTRACE, ADV, 0, "0|1", 0),
+    CH(D3DRMTRACE, ADV, 0, "0|1|2", 0),
+    CH(NTKTRACE, ADV, 1, "0|1|2", 0),
+    CH(LINKS, ADV, 1, "0|1", 0),
+    CH(IFSLOG, ADV, 1, "0|1", 0),
+    CH(IOSLOG, ADV, 1, "0|1", 0),
+    CH(LFNLOG, ADV, 1, "0|1", 0),
+    CH(USBLOG, ADV, 1, "0|1", 0),
+    NUM(PCSPKTAP, ADV, 0, 0, 0, 1000000),
+};
+const int cpl_nopts = sizeof cpl_opts / sizeof cpl_opts[0];
+
+const struct cpl_opt *cpl_opt_find(const char *name)
+{
+    for (int i = 0; i < cpl_nopts; i++)
+        if (!cfg_stricmp(cpl_opts[i].name, name))
+            return &cpl_opts[i];
+    return NULL;
+}
+
+int cpl_get_opt(const char *name, char *out, int cap)
+{
+    struct rval *v = reg_value(reg_open_path(CPL_OPT_KEY, 0), name);
+    out[0] = 0;
+    if (!v || cap < 12)
+        return 0;
+    if (v->type == REG_DWORD && v->len == 4) {
+        unsigned x = v->data[0] | v->data[1] << 8 | v->data[2] << 16 | (unsigned)v->data[3] << 24;
+        snprintf(out, (size_t)cap, "%u", x);
+        return 1;
+    }
+    if (v->type != REG_SZ && v->type != REG_EXPAND_SZ)
+        return 0;
+    snprintf(out, (size_t)cap, "%.*s", (int)(v->len ? v->len - 1 : 0), (const char *)v->data);
+    return out[0] != 0;
+}
+
+void cpl_set_opt(const char *name, const char *value)
+{
+    if (value && *value) {
+        reg_set_str(reg_open_path(CPL_OPT_KEY, 1), name, value);
+        return;
+    }
+    struct rkey *k = reg_open_path(CPL_OPT_KEY, 0);
+    if (k)
+        reg_delete_value(k, name);
+}
+
+int cpl_opt_choice(const struct cpl_opt *o, const char *value)
+{
+    if (!value || !*value)
+        return o->def;
+    const char *p = o->values;
+    for (int i = 0; p && *p; i++) {
+        const char *e = strchr(p, '|');
+        size_t n = e ? (size_t)(e - p) : strlen(p);
+        if (n == strlen(value) && !cfg_strnicmp(p, value, (uint32_t)n))
+            return i;
+        p = e ? e + 1 : 0;
+    }
+    return -1;
+}
+
+void cpl_opt_value(const struct cpl_opt *o, int i, char *out, int cap)
+{
+    const char *p = o->values;
+    out[0] = 0;
+    while (p && i-- > 0) {
+        p = strchr(p, '|');
+        p = p ? p + 1 : 0;
+    }
+    if (p) {
+        const char *e = strchr(p, '|');
+        snprintf(out, (size_t)cap, "%.*s", (int)(e ? e - p : (int)strlen(p)), p);
+    }
+}

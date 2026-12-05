@@ -177,6 +177,9 @@ EAX is 0 on success, 87 for a bad argument.
 | `W98RW_USBLOG=1` | logs every device found and every transfer (slow) |
 | `W98RW_USBCON=OFF` | no kernel log on the first serial adapter |
 
+The same switches are on the Control Panel's win98rw Settings page
+(registry values `USB`, `USBLOG`, `USBCON`; [SETTINGS.md](SETTINGS.md)).
+
 ## Limits
 
 - No USB interrupt; isochronous transfers (audio, cameras) are not done.

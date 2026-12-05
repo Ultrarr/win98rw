@@ -19,6 +19,8 @@
 #include "match.h"
 
 #if defined(_WIN32) && defined(__i386__)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 
 static unsigned long pci_rd(int bus, int dev, int fn, int reg)
 {
@@ -226,7 +228,8 @@ static int scan_pnpbios(struct hw_dev *d, int max)
 int hw_scan(struct hw_dev *d, int max)
 {
     int n = scan_pci(d, max);
-    if (!getenv("W98RW_NOPNPBIOS"))
+    char v[8];                  /* SET or the registry's settings (docs/SETTINGS.md) */
+    if (!GetEnvironmentVariableA("W98RW_NOPNPBIOS", v, sizeof v))
         n += scan_pnpbios(d + n, max - n);
     return n;
 }

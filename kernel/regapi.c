@@ -45,9 +45,12 @@ void registry_boot(void)
 }
 
 /* The hives go over whatever is in the tree (SYSTEM.REG, which config_load
- * reads as an import), so their values win. Called by config_load and
- * once more after vmm_init (without VxDs config_load does not run). */
-void registry_hives(void)
+ * reads as an import), so their values win. registry_hives_early (before
+ * the kernel's own drivers start, so they can read their settings) keeps
+ * the loader's copies; registry_hives, called by config_load and once more
+ * after vmm_init (without VxDs config_load does not run), reads them again
+ * over SYSTEM.REG and frees them. */
+static void hives(int keep)
 {
     static const char *const names[2] = { "SYSTEM.DAT", "USER.DAT" };
     static const u32 roots[2] = { HKEY_LOCAL_MACHINE, HKEY_USERS };
@@ -56,13 +59,44 @@ void registry_hives(void)
         u32 size = boot.reg_size[h], phys = boot.reg_phys[h];
         if (!size)
             continue;
-        boot.reg_size[h] = 0;
         int r = creg_load(reg_predef(roots[h]), P2V(phys), size);
+        if (keep)
+            continue;
+        boot.reg_size[h] = 0;
         kprintf("registry: %s, %u bytes%s\n", names[h], size,
                 r == CREG_BAD ? ", damaged (partly read)" : r ? ", out of memory" : "");
         for (u32 i = 0; i < (size + 4095) / 4096; i++)
             frame_free(phys + i * 4096);
     }
+}
+
+void registry_hives_early(void) { hives(1); }
+void registry_hives(void) { hives(0); }
+
+/* A win98rw setting (docs/SETTINGS.md): W98RW_name in the DOS environment
+ * wins; otherwise the value name of HKLM\Software\win98rw\Settings, a
+ * string or a DWORD (as decimal). NULL when neither has it. */
+const char *registry_setting(const char *name, char *buf, u32 cap)
+{
+    struct rkey *k = reg_open(reg_predef(HKEY_LOCAL_MACHINE), "Software\\win98rw\\Settings", 0);
+    struct rval *v = k ? reg_value(k, name) : NULL;
+    if (!v || cap < 12)
+        return NULL;
+    if (v->type == 4 && v->len == 4) {             /* REG_DWORD */
+        u32 x = v->data[0] | v->data[1] << 8 | v->data[2] << 16 | (u32)v->data[3] << 24, n = 0;
+        char t[12];
+        do t[n++] = (char)('0' + x % 10); while ((x /= 10) && n < sizeof t);
+        for (u32 i = 0; i < n; i++)
+            buf[i] = t[n - 1 - i];
+        buf[n] = 0;
+        return buf;
+    }
+    if (v->type != 1 && v->type != 2)              /* REG_SZ, REG_EXPAND_SZ */
+        return NULL;
+    u32 n = v->len < cap ? v->len : cap - 1;
+    memcpy(buf, v->data, n);
+    buf[n] = 0;
+    return buf;
 }
 
 /* ------------------------------------------------- handles of programs */

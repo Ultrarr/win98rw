@@ -400,10 +400,16 @@ u32 k32_main(struct w32boot *b)
     memcpy(&boot, b, sizeof boot);
     xb = (u8 *)boot.xbuf;
     /* W98RW_TRACE=1 in the environment: loader messages on port E9h */
+    int set = 0;
     for (const char *e = (const char *)((u32)boot.envseg << 4); *e; e += strlen(e) + 1)
-        if (!memcmp(e, "W98RW_TRACE=", 12))
+        if (!memcmp(e, "W98RW_TRACE=", 12)) {
             trace = e[12] == '1';
+            set = 1;
+        }
     k32_init_api();
+    char tv[16];
+    if (!set && k32_setting("TRACE", tv, sizeof tv))  /* the registry's (docs/SETTINGS.md) */
+        trace = tv[0] == '1';
     const char *cmd = (const char *)boot.cmdline;
     char prog[128];
     u32 n = 0;
