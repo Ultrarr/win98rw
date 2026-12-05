@@ -33,17 +33,21 @@ version information names Microsoft are not examined
 
 | Kind | Judged | Import everything they need |
 |---|---|---|
-| VxD | 300 | 133 |
+| VxD | 300 | 160 |
 | 16-bit `.DRV`/`.DLL` | 233 | 79 |
-| Win32 `.DLL`/`.EXE`/`.CPL` | 483 | 397 |
+| Win32 `.DLL`/`.EXE`/`.CPL` | 483 | 415 |
 | Kernel mode `.SYS`/`.MPD` | 123 | 5 |
 
-Driver folders whose every judged file links: 9 of 161: six display
-drivers (`[GFX]_qemu`, `[GFX]_powervr_pcx1_pcx2`, `[GFX]_vbemp` (the
-generic VESA driver), `[GFX]_mediagx`, `[GFX]_3dfx_voodoo_2_(pyrogx_patched)`,
-`[GFX]_s3_unichrome_k8`), the AHCI driver (`[HDC]_rloew_generic_ahci`)
-and two WDM sound drivers (`[SND]_andrew-hoffman_hdaudio`,
-`[SND]_via_vinyl_ac97`).
+Driver folders whose every judged file links: 17 of 161: 14 display
+drivers (`[GFX]_qemu`, `[GFX]_vbemp` (the generic VESA driver),
+`[GFX]_mediagx`, `[GFX]_powervr_pcx1_pcx2`, 3dfx Voodoo 1, Voodoo 2 and
+Banshee, Intel 740, Rendition Verite 1000, S3 Savage 3D, Savage 4 and
+Savage 2000, `[GFX]_s3_unichrome_k8`, XGI Volari), the AHCI driver
+(`[HDC]_rloew_generic_ahci`) and two WDM sound drivers
+(`[SND]_andrew-hoffman_hdaudio`, `[SND]_via_vinyl_ac97`). Win32 files
+that import Microsoft's Visual C++ runtime (`MFC42.DLL` and the like)
+count as linking: `make system VCREDIST=1` brings it
+([VCREDIST.md](VCREDIST.md)), and DRVINST says when it is missing.
 
 The first survey (same month, before the display work of PRs #146-#149)
 had 44 VxDs, 21 16-bit files and 295 Win32 files linking, and 2 folders.
@@ -57,8 +61,8 @@ DirectDraw/Direct3D HAL DLL. GDI32 can already run such a driver through
 W16HOST (`W98RW_DISPLAY`, the Cirrus driver), so this is the closest
 class.
 
-Of the judged display files, 450 of 582 link: 43 of 44 display `.DRV`
-files, 69 of 100 VxDs, 307 of 364 Win32 files. Done for them: the DIBENG
+Of the judged display files, 482 of 582 link: 43 of 44 display `.DRV`
+files, 85 of 100 VxDs, 323 of 364 Win32 files. Done for them: the DIBENG
 entries (`DIB_StrBlt`, `DIB_ScanLR`, `DIB_GetCharWidth`, `DIB_DibBlt`,
 `DIB_DibBltExt`, `DIB_BitmapBits`), the 16-bit KERNEL local heap and file
 calls, VMM page services and AGP GART (answered as on a machine without
@@ -72,14 +76,25 @@ device (004Ah) that 17 mini-VDDs and AGP miniports ask for write
 combining on the frame buffer ([cleanroom/vxd-services.md](cleanroom/vxd-services.md)
 17), and 16 -> 32 flat thunks (`C16ThkSL01`, KERNEL.631) for the 13
 16-bit files that call a 32-bit DLL of their own, 5 of them display
-`.DRV`s ([cleanroom/win16-thunks.md](cleanroom/win16-thunks.md) 6.5).
+`.DRV`s ([cleanroom/win16-thunks.md](cleanroom/win16-thunks.md) 6.5),
+the `VMD` device (000Ch), VMM's `Call_When_VM_Returns`, `Suspend_VM`,
+`Resume_VM`, `Close_VM`, `Simulate_IO`, `Simulate_VM_IO`,
+`Unhook_V86_Int_Chain`, memory contexts, `_BlockOnID`, `_GetVxDName`
+and `VMM_GetVxDLocationList`, `V86MMGR_Get_VM_Flat_Sel` and `VTD_Delay`
+([cleanroom/vxd-services.md](cleanroom/vxd-services.md) 18), and GDI32's
+`GetGlyphOutlineA`, `GetRasterizerCaps`, `GetRandomRgn` and
+`SwapBuffers` for OpenGL drivers (bitmap fonts only, no OpenGL).
 
 What still blocks:
 
-1. `VMD` (000Ch), `Call_When_VM_Returns`, `Close_VM`, `_GetVxDName`,
-   `_ContextSwitch` and other single VMM services: a few VxDs each.
-2. Win32: `MFC42.DLL` (control panel pages), `DCIMAN32.DLL`, SETUPAPI INF
-   functions, `GetGlyphOutlineA`, `GetRasterizerCaps` (OpenGL ICDs).
+1. Video capture (ATI All-in-Wonder, Rage 128): `STREAM.SYS` and
+   `DXAPI.SYS` (18 files), left for later.
+2. Single VxDs: `IFSMGR` (S3 Trio3D/2X, 3Dlabs Wildcat, Trident Blade),
+   V86 page hooks and mapping (Trident Blade), the vendors' own devices
+   (PowerVR Kyro, Trident, Cirrus 546x), `PCI` (0043h, 3dfx Voodoo 3/5),
+   `_VWIN32_WaitSingleObject` (GeForce).
+3. Win32: `DCIMAN32.DLL`, SETUPAPI INF functions in setup programs,
+   `OPENGL32.DLL` for the OpenGL drivers' helper DLLs.
 
 ### Sound (41 folders)
 
@@ -96,7 +111,7 @@ Model: VxD + 16-bit MMSYSTEM installable driver (`DriverProc`), or WDM
   `USER.DefDriverProc`, `MMSYSTEM.DriverCallback`, `midiOutMessage`,
   `mmioOpen/Read/Descend/Close`, the KERNEL local heap, and dialog
   functions of the configuration pages.
-- Their VxDs need `Simulate_IO`, `SHELL_Message`, boot log services,
+- Their VxDs need `SHELL_Message`, boot log services,
   and the DirectSound VxD (357Eh) for DirectSound hardware buffers.
 
 ### Disk controllers (35 folders)
@@ -119,16 +134,14 @@ VxD devices that are not there at all, by number of driver files:
 DirectSound VxD 41, `IFSMGR` 31, DirectDraw VxD 17, `APM` 17, `VMCPD`
 14, `PERF` 14.
 
-VMM and device services: `Simulate_IO` 58, `SHELL_Message` 55, boot log
-(`Open/Write/Close_Boot_Log`) 31, `VKD_Local_Disable_Hot_Key` 14,
-`Simulate_VM_IO` 13, `Call_When_VM_Returns` 11.
+VMM and device services: `SHELL_Message` 55, boot log
+(`Open/Write/Close_Boot_Log`) 31, `VKD_Local_Disable_Hot_Key` 14.
 
 16-bit: USER `DefDriverProc` 105, MMSYSTEM `DriverCallback` 98,
 `midiOutMessage` 42, USER dialog functions (`SendDlgItemMessage` 35).
 
 Win32: SETUPAPI device installer functions (7), OLE32
-`CoRegisterMessageFilter`, `CreateILockBytesOnHGlobal` (7),
-`GetGlyphOutlineA`, `GetRasterizerCaps` (6).
+`CoRegisterMessageFilter`, `CreateILockBytesOnHGlobal` (7).
 
 ## INF directives
 

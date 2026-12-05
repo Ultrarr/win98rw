@@ -41,7 +41,7 @@ const char *vmm_getenv(const char *name);   /* the loader's DOS environment */
 int vmm_control(struct ddb *d, u32 msg, u32 ebx, u32 edx, u32 esi, u32 edi, u32 *eax);
 u32 vmm_ccall5(u32 proc, u32 a, u32 b, u32 c, u32 d, u32 e);  /* cdecl VxD code */
 
-extern struct ddb shell_ddb, vwin32_ddb, vtd_ddb, vkd_ddb, ddraw_ddb;
+extern struct ddb shell_ddb, vwin32_ddb, vtd_ddb, vkd_ddb, vmd_ddb, ddraw_ddb;
 void vxdsys_services(void);
 extern struct ddb vpicd_ddb, vdmad_ddb, configmg_ddb, mmdevldr_ddb, v86mmgr_ddb, vxdldr_ddb, vdd_ddb;
 void vdd_services(void);
@@ -81,7 +81,8 @@ void vxdldr_unload_handle(u32 handle);
 /* A dynamic VxD from a file image in memory (KERNEL32 read it): loaded and
  * initialised, or counted once more if it is loaded. */
 u32 vxdldr_load_image(const u8 *f, u32 len, const char *file, struct ddb **ddb, u32 *handle);
-u32 vxdldr_release(u32 handle);             /* one load less; the last one unloads */
+u32 vxdldr_release(u32 handle);
+int vxdldr_module(u32 i, u32 *ddb, u32 *nobj, u32 *base, u32 *size);  /* 0 after the last */             /* one load less; the last one unloads */
 
 
 /* ios.c */
@@ -101,6 +102,8 @@ u32 config_reg_call(u32 n, const u32 *args);
 void config_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(struct sregs *)));
 void vmmpage_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(struct sregs *)));
 int vmmpage_free(u32 h);                    /* _PageFree of a reservation: 1 if it was one */
+u32 vmmev_vm_timeout(u32 proc, u32 ref, u32 vm, u32 ms);
+void vmmev_cancel_timeout(u32 h);
 void vmmev_services(void (*reg)(u32, void (*)(struct sregs *)));
 u32 vmm_client(struct vm *v);               /* its Client_Reg_Struc */
 u32 configmg_registry_path(struct ddb *d, char *buf, u32 n);  /* bytes with the NUL, 0 if none */

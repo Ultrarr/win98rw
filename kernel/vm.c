@@ -433,7 +433,7 @@ static int gate_open(struct vm *v, u8 fn)
 
 static int eligible(struct vm *v)
 {
-    if (v->wants_full && v != vm_focus)
+    if ((v->wants_full && v != vm_focus) || v->suspended)
         return 0;
     switch (v->state) {
     case VM_READY:
@@ -595,6 +595,8 @@ int vm_int16(struct regs *r)
 
 #define TICK_BACKLOG 4
 
+static void vm_exit(struct regs *r);
+
 void vm_irq0(struct regs *r)
 {
     if (vm_cur == dpmi_vm)
@@ -607,6 +609,11 @@ void vm_irq0(struct regs *r)
     ntk_tick();                     /* WDM timers and DPCs (ntk.c) */
     vmmev_run();                    /* VxD events and time-outs (vmmev.c) */
     kbd_watch();                    /* a key nobody takes (kbd_watch) */
+    if (v->close_req && v->id != 1 && !in_dos(v) && (r->eflags & EFL_VM)) {
+        outb(0x20, 0x60);           /* Close_VM: the VM ends here (vm_close) */
+        vm_exit(r);
+        return;
+    }
     /* Every VM's timer runs in real time, as with VTD in 9x: a VM that is
      * not running collects its ticks and gets them when it runs again
      * (at most TICK_BACKLOG, so a long wait does not turn into a burst). */
@@ -1299,6 +1306,37 @@ static void vm_exit(struct regs *r)
     reap();
     vtd_recalc();
     apply_traps();
+}
+
+/* Suspend_VM / Resume_VM (on = 1 / 0): a count; a suspended VM is not
+ * picked by the scheduler (one that runs now goes on until its slice
+ * ends). The system VM and a VM that is not alive cannot be suspended. */
+int vm_suspend(struct vm *v, int on)
+{
+    if (!alive(v) || (on && v->id == 1))
+        return 0;
+    if (on) {
+        if (v->suspended == 0xFF)
+            return 0;
+        v->suspended++;
+    } else {
+        if (!v->suspended)
+            return 0;
+        v->suspended--;
+    }
+    return 1;
+}
+
+/* Close_VM: the VM ends at its next timer tick when it runs in V86 mode
+ * outside DOS (so DOS's shared state stays whole). A suspended VM is
+ * resumed for it. The system VM cannot be closed. */
+int vm_close(struct vm *v)
+{
+    if (!alive(v) || v->id == 1)
+        return 0;
+    v->close_req = 1;
+    v->suspended = 0;
+    return 1;
 }
 
 /* ------------------------------------------------- DOS windows (API) */

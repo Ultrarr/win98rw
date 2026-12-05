@@ -118,6 +118,17 @@ void __stdcall start(void)
     CHECK(res[0] == 0x400 && res[1] == 0 && res[2] == 0xC000000Du,
           "DDRAW version %lx, uncached range %lx, above 4 GB %lx", res[0], res[1], res[2]);
 
+    /* VMM, VMD, V86MMGR and VTD services display VxDs link to */
+    DWORD v[12] = { 0 };
+    CHECK(DeviceIoControl(b, 6, NULL, 0, v, sizeof v, &n, NULL) && n == 48, "VMM services for display VxDs");
+    CHECK(v[0] == 0x400 && v[1] == 1, "VMD version %lx, mouse owner is the system VM %lu", v[0], v[1]);
+    note("VMD_Get_Mouse_Data AX %04lx", v[2]);
+    CHECK(v[2] == 0 || v[2] == 0x040C, "mouse data: none, or PS/2 on IRQ 12");
+    CHECK(v[3] && v[4] && v[5], "memory context %lu, _GetVxDName %lu, location list %lu", v[3], v[4], v[5]);
+    CHECK(v[6] && v[7], "Get_VM_Flat_Sel %lu, system VM not suspended or closed %lu", v[6], v[7]);
+    CHECK(v[8] && v[9] && v[10], "Simulate_IO %lu, Unhook_V86_Int_Chain %lu, VTD_Delay %lu", v[8], v[9], v[10]);
+    CHECK(v[11], "Call_When_VM_Returns");
+
     CHECK(CloseHandle(b), "close the second handle");
     CHECK(counts(a, &c) && c.closes == 1, "closes %lu", c.closes);
     CHECK(CloseHandle(a), "close the first handle");

@@ -542,3 +542,21 @@ void vxdldr_services(void)
     vmm_builtin(&vxdldr_ddb, vxdldr_tab, NSVC, s, sizeof s / sizeof s[0]);
     vxdldr_ddb.v86_api = vmm_thunk(0x277FFF, s_v86_api);
 }
+
+/* For VMM_GetVxDLocationList and _GetVxDName (vmm.c): the i-th dynamic
+ * VxD's DDB and objects; 0 after the last. */
+int vxdldr_module(u32 i, u32 *ddb, u32 *nobj, u32 *base, u32 *size)
+{
+    struct dyn *d = head;
+    while (d && i--)
+        d = (struct dyn *)d->di.next;
+    if (!d)
+        return 0;
+    *ddb = d->di.ddb;
+    *nobj = d->img.nobj;
+    for (u32 k = 0; k < d->img.nobj; k++) {
+        base[k] = d->obj[k].lin;
+        size[k] = d->obj[k].size;
+    }
+    return 1;
+}

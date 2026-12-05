@@ -13,6 +13,14 @@
 ;   5  the DirectDraw device (4Ah): Get_Version's EAX (0 with carry), then
 ;      the NTSTATUS of its service 1 (set the caching of a physical range)
 ;      for an uncached range and for one above 4 GB (3 dwords)
+;   6  VMM and VMD services display VxDs use (12 dwords): VMD version,
+;      mouse owner = system VM (1), VMD_Get_Mouse_Data's AX, memory
+;      context (1), _GetVxDName of this code (1), this VxD in
+;      VMM_GetVxDLocationList (1), Get_VM_Flat_Sel reads what flat
+;      addressing reads (1), the system VM cannot be suspended or closed
+;      (1), Simulate_IO reads port 21h as IN does (1), Unhook_V86_Int_Chain
+;      (1), VTD_Delay waits (1), Call_When_VM_Returns' callback ran once
+;      with CF clear when the reflected INT returned (1)
 ;   else EAX = 1 (ERROR_INVALID_FUNCTION)
 ; The counters live in the VxD, so they start again at every load.
 ; Built with NASM -f elf32 and tools/mkvxd.py --dynamic.
@@ -44,6 +52,10 @@ SHELL_ID                equ 17h
 VWIN32_ID               equ 2Ah
 VTD_ID                  equ 05h
 DDRAW_ID                equ 4Ah
+VMD_ID                  equ 0Ch
+V86MMGR_ID              equ 06h
+VMM_ID                  equ 01h
+TESTVEC                 equ 0F1h
 
         section .text
         global  DIOCTEST_DDB
@@ -101,6 +113,8 @@ dioc:
         je      .reset
         cmp     eax, 5
         je      .ddraw
+        cmp     eax, 6
+        je      vmmsvc
         mov     eax, 1                  ; ERROR_INVALID_FUNCTION
         jmp     .out
 .open:
@@ -237,5 +251,207 @@ dioc:
         clc
         ret
 
+; code 6 (ESI = DIOCParams; ends at dioc.out)
+vmmsvc:
+        mov     eax, 122
+        cmp     dword [esi + DP_cbOutBuffer], 48
+        jb      dioc.out
+        push    esi
+        push    ebp
+        mov     edi, [esi + DP_lpvOutBuffer]
+        xor     eax, eax
+        mov     ecx, 12
+        push    edi
+        rep stosd
+        pop     edi
+        ; VMD
+        VxDCall VMD_ID, 0               ; VMD_Get_Version
+        mov     [edi + 0], eax
+        VxDCall VMM_ID, 3               ; Get_Sys_VM_Handle
+        mov     edx, ebx
+        VxDCall VMD_ID, 2               ; VMD_Get_Mouse_Owner
+        cmp     ebx, edx
+        sete    byte [edi + 4]
+        VxDCall VMD_ID, 7               ; VMD_Get_Mouse_Data
+        movzx   eax, ax
+        mov     [edi + 8], eax
+        ; memory contexts
+        VxDCall VMM_ID, 157h            ; _GetCurrentContext
+        test    eax, eax
+        jz      .ctx
+        mov     ebx, eax
+        push    eax
+        VxDCall VMM_ID, 132h            ; _ContextSwitch
+        add     esp, 4
+        cmp     eax, ebx
+        sete    byte [edi + 12]
+.ctx:   ; _GetVxDName of our own code: "DIOCTEST(01)+..."
+        push    namebuf
+        push    vmmsvc
+        VxDCall VMM_ID, 17Eh
+        add     esp, 8
+        cmp     eax, namebuf
+        jne     .loc
+        cmp     dword [namebuf], 'DIOC'
+        jne     .loc
+        cmp     dword [namebuf + 4], 'TEST'
+        jne     .loc
+        cmp     dword [namebuf + 8], '(01)'
+        jne     .loc
+        mov     byte [edi + 16], 1
+.loc:   ; VMM_GetVxDLocationList: our DDB with an object holding our code
+        VxDCall VMM_ID, 13Eh
+        jc      .flat
+.lnext: jecxz   .flat
+        movzx   edx, byte [eax + 4]
+        cmp     dword [eax], DIOCTEST_DDB
+        jne     .lskip
+        test    edx, edx
+        jz      .lskip
+        mov     ebx, vmmsvc
+        sub     ebx, [eax + 5]          ; first object's address
+        cmp     ebx, [eax + 9]          ; its size
+        jae     .lskip
+        mov     byte [edi + 20], 1
+        jmp     .flat
+.lskip: lea     edx, [edx * 8 + edx]
+        lea     eax, [eax + edx + 5]
+        dec     ecx
+        jmp     .lnext
+.flat:  ; Get_VM_Flat_Sel of the system VM reads the BIOS data area
+        VxDCall VMM_ID, 3
+        VxDCall V86MMGR_ID, 0Ch
+        jc      .susp
+        push    es
+        mov     es, ax
+        mov     edx, [es:410h]
+        pop     es
+        VxDCall VMM_ID, 3
+        cmp     edx, [410h]
+        sete    byte [edi + 24]
+.susp:  ; the system VM can be neither suspended nor closed
+        VxDCall VMM_ID, 3
+        VxDCall VMM_ID, 2Bh             ; Suspend_VM
+        jnc     .sim
+        VxDCall VMM_ID, 3
+        xor     eax, eax
+        xor     ecx, ecx
+        VxDCall VMM_ID, 0ECh            ; Close_VM
+        jnc     .sim
+        mov     byte [edi + 28], 1
+.sim:   ; Simulate_IO, Byte_Input of port 21h: nobody traps it, so IN
+        in      al, 21h
+        movzx   edx, al
+        push    edx
+        VxDCall VMM_ID, 3
+        mov     edx, 21h
+        xor     ecx, ecx                ; Byte_Input
+        mov     eax, 0FFFFFF00h
+        VxDCall VMM_ID, 94h
+        pop     edx
+        cmp     eax, 0FFFFFF00h
+        jb      .unh
+        cmp     al, dl
+        sete    byte [edi + 32]
+.unh:   ; Hook, then Unhook_V86_Int_Chain twice: once it is there
+        mov     eax, TESTVEC
+        mov     esi, v86hook
+        VxDCall VMM_ID, 41h
+        mov     eax, TESTVEC
+        mov     esi, v86hook
+        VxDCall VMM_ID, 118h
+        jc      .dly
+        mov     eax, TESTVEC
+        mov     esi, v86hook
+        VxDCall VMM_ID, 118h
+        jnc     .dly
+        mov     byte [edi + 36], 1
+.dly:   ; VTD_Delay 2 ms: at least 2386 PIT counts pass, ECX comes back
+        VxDCall VTD_ID, 7
+        push    eax
+        mov     ecx, 2000
+        VxDCall VTD_ID, 0Ah
+        pop     ebx
+        cmp     ecx, 2000
+        jne     .ret
+        push    ebx
+        VxDCall VTD_ID, 7
+        pop     ebx
+        sub     eax, ebx
+        cmp     eax, 2386
+        setae   byte [edi + 40]
+.ret:   ; Call_When_VM_Returns from a V86 interrupt hook, the interrupt
+        ; going to the INT 1Ch handler (which ends with IRET)
+        mov     eax, 1Ch
+        VxDCall VMM_ID, 42h             ; Get_V86_Int_Vector: CX:EDX
+        mov     [oldcs], cx
+        mov     [oldip], dx
+        push    ecx
+        push    edx
+        mov     eax, TESTVEC
+        VxDCall VMM_ID, 42h
+        mov     [savcs], cx
+        mov     [savip], dx
+        pop     edx
+        pop     ecx
+        mov     eax, TESTVEC
+        VxDCall VMM_ID, 43h             ; Set_V86_Int_Vector
+        mov     eax, TESTVEC
+        mov     esi, v86hook
+        VxDCall VMM_ID, 41h
+        mov     dword [rcount], 0
+        mov     dword [rflags], -1
+        mov     eax, TESTVEC
+        VxDCall VMM_ID, 84h             ; Exec_Int
+        mov     eax, TESTVEC
+        mov     esi, v86hook
+        VxDCall VMM_ID, 118h
+        movzx   ecx, word [savcs]
+        movzx   edx, word [savip]
+        mov     eax, TESTVEC
+        VxDCall VMM_ID, 43h
+        cmp     dword [rcount], 1
+        jne     .done
+        test    dword [rflags], 41h     ; CF, ZF clear: a plain return
+        jnz     .done
+        mov     byte [edi + 44], 1
+.done:
+        pop     ebp
+        pop     esi
+        mov     ebx, [esi + DP_lpcbBytesReturned]
+        mov     dword [ebx], 48
+        xor     eax, eax
+        jmp     dioc.out
+
+; the V86 hook: ask to be told when the VM returns, let the VM have it
+v86hook:
+        push    eax
+        push    edx
+        push    esi
+        xor     eax, eax                ; no time-out
+        mov     edx, 1234h
+        mov     esi, vmreturned
+        VxDCall VMM_ID, 0Dh             ; Call_When_VM_Returns
+        pop     esi
+        pop     edx
+        pop     eax
+        stc                             ; not handled: reflect it
+        ret
+
+vmreturned:
+        pushfd
+        pop     dword [rflags]
+        cmp     edx, 1234h
+        jne     .bad
+        inc     dword [rcount]
+.bad:   ret
+
         section .data
 counts: dd      0, 0, 0, 0
+rcount: dd      0
+rflags: dd      0
+oldcs:  dw      0
+oldip:  dw      0
+savcs:  dw      0
+savip:  dw      0
+namebuf: times 64 db 0
