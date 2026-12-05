@@ -7,7 +7,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$root/scripts/dos4gw.env"
 out="$root/build/dos4gw"
 mkdir -p "$out"
-ok() { echo "$2  $1" | sha256sum -c --quiet - 2>/dev/null; }
+ok() { echo "$2  $1" | sha256sum -c --quiet - >/dev/null 2>&1; }
 if ok "$out/DOS4GW.EXE" "$DOS4GW_SHA256" && ok "$out/WMAKE.EXE" "$WMAKE_SHA256"; then
     touch "$out/DOS4GW.EXE"
     exit 0
