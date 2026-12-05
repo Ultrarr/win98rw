@@ -16,7 +16,7 @@
 #                         Cirrus Logic card, with our chip driver
 #   build/ati.img         (2.88 MB) ACCTEST and D3DTEST on QEMU's ATI
 #                         Radeon (ati-vga rv100), with our chip driver
-#   build/native.img      (1.44 MB) SNDTEST and DSTEST through a native 16-bit
+#   build/native.img      (2.88 MB) SNDTEST and DSTEST through a native 16-bit
 #                         sound driver (the hand-made W16SND.DRV)
 #   build/wdm.img         (1.44 MB) the WDM layer: TESTWDM.SYS on QEMU's edu
 #                         device and WDMTEST talking to it
@@ -83,7 +83,7 @@ dd if="$fd/boot.img" of="$tmp/BOOT.BIN" bs=512 count=1 status=none
 # 2.88 MB floppies (QEMU and 86Box take them; real hardware boots the
 # system disk, build/system.img): FreeDOS's boot sector from its 1.44 MB
 # image with a 2.88 MB BPB, then KERNEL.SYS as the first file
-big=(test.img interactive.img input.img video.img ati.img wdmsnd.img wdmrec.img)
+big=(test.img interactive.img input.img video.img ati.img native.img wdmsnd.img wdmrec.img)
 mk() { # image autoexec-lines...  (files: $only if set, else the tests)
     local img=$1; shift
     local files=("${tests[@]}")
