@@ -51,10 +51,11 @@ Measured sizes: `NTKERN.VXD` is 6 KB, `NTOSKRNL.EXE` 85 KB on disk
 | Objects and handles, registry (over the kernel's registry), pool and memory, Rtl, C runtime, SEH, `DbgPrint` | `ob.c`, `reg.c`, `mm.c`, `rtl.c`, `printf.c` | ours |
 | HAL: ports, registers, stall, bus data, interrupt vectors, adapters | `ntkern/ntoskrnl/hal.c`; `HAL.DLL` only forwards to it (`ntkern/hal/hal.def`) | ours |
 | `IoCreateFile` with relative opens (KS pins), security and loader-resource stubs | `io.c`, `se.c` | ours |
-| `KS.SYS`, `PORTCLS.SYS`, `DRMK.SYS`: kernel streaming and the audio port class | built from `drivers/ksfilter/ks`, `drivers/wdm/audio/backpln/portcls` and `drivers/wdm/audio/drm/drmk` of ReactOS at the commit in `scripts/reactos.env` (`scripts/reactos.sh` fetches them) | ReactOS, GPL-2.0 ([THIRD_PARTY.md](../THIRD_PARTY.md)) |
+| `KS.SYS`, `PORTCLS.SYS`, `DRMK.SYS`: kernel streaming and the audio port class | built from `drivers/ksfilter/ks`, `drivers/wdm/audio/backpln/portcls` (without its `miniport_dmus.cpp` and `miniport_fmsynth.cpp`) and `drivers/wdm/audio/drm/drmk` of ReactOS at the commit in `scripts/reactos.env` (`scripts/reactos.sh` fetches them) | ReactOS, GPL-2.0 ([THIRD_PARTY.md](../THIRD_PARTY.md)) |
+| PortCls's own MIDI miniports (`PcNewMiniport`): the MPU-401 UART and the FM synthesizer, whose engine is WINMM's `fm.c` | `ntkern/portcls/` | ours |
 | `KSUSER.DLL` (`KsCreatePin` and the other creates), the device interfaces of `SETUPAPI.DLL` | `w32/ksuser/`, `w32/setupapi/` | ours |
-| PortCls rendering ahead of the hardware | `ntkern/reactos/patches/portcls-render-ahead.patch`, applied by `scripts/reactos.sh` | ours, GPL-2.0 like the file it changes |
-| WINMM's `wdm` backend: waveOut, waveIn, the mixer's volumes, and so DirectSound, through a filter's pins | `w32/winmm/wdm.c` | ours |
+| PortCls rendering ahead of the hardware, MIDI pins that play, subdevices that stay | `ntkern/reactos/patches/*.patch`, applied by `scripts/reactos.sh` | ours, GPL-2.0 like the files they change |
+| WINMM's `wdm` backend: waveOut, waveIn, the mixer through the topology filter, midiOut through a MIDI pin, and so DirectSound | `w32/winmm/wdm.c` | ours |
 
 The headers are mingw-w64's DDK headers (`<ddk/wdm.h>` and others), and
 the drivers link against mingw-w64's `libntoskrnl.a` and `libhal.a`.
@@ -71,15 +72,28 @@ headers are templates: `tools/xdkgen.py` expands them into
 that ReactOS generates or takes from a library: the `_SEH2_` macros
 (`pseh/pseh2.h`: the guarded block runs and the handler never does, since
 our `ProbeForRead` and `ProbeForWrite` do not raise) and `bugcodes.h`.
-One change is made to ReactOS's PortCls (`ntkern/reactos/patches`): a
-WaveCyclic render pin copies its data into the cyclic buffer just behind
+Three changes are made to ReactOS's PortCls (`ntkern/reactos/patches`).
+`portcls-render-ahead.patch`: a WaveCyclic render pin copies its data into the cyclic buffer just behind
 where the hardware is, so what it is given is heard a whole buffer later
 (0.3 s with our AC'97 driver, more with drivers that take a bigger
 buffer), and it copies at most one notification frame per interrupt. The
 patch writes the data right ahead of the hardware, as much as the
 queued writes hold, turns what the hardware just played into silence,
 and makes `KSPROPERTY_AUDIO_POSITION`'s `PlayOffset` the bytes the
-hardware played. `tools/spec2def.py` turns their
+hardware played. `portcls-midi-pin.patch`: the pin of a MIDI port
+answered no request; with the patch it takes `KSPROPERTY_CONNECTION_STATE`
+and `IOCTL_KS_WRITE_STREAM`, whose `KSMUSICFORMAT` events go to the
+miniport's stream in order, after their time. `portcls-subdevice-ref.patch`:
+`PcRegisterSubdevice` let go of the port it registered, so a port the
+adapter released afterwards (as drivers do) was freed while its filter
+could still be opened; the create item now keeps the reference.
+
+PortCls's own MPU-401 and FM synthesizer miniports, which drivers ask for
+with `PcNewMiniport`, are ours (`ntkern/portcls/midiports.cpp`):
+ReactOS's MPU-401 miniport is Microsoft's sample code, so it is not built,
+and its FM synthesizer is an empty stub. The FM synthesizer plays
+through WINMM's own engine (`w32/winmm/fm.c`, built into `PORTCLS.SYS`)
+and has a volume node. `tools/spec2def.py` turns their
 `.spec` files into export tables and import libraries. The toolchain's
 GCC is built with C++ for them (`scripts/toolchain.sh`), without
 `libstdc++`.
@@ -252,12 +266,18 @@ comes through the PIC.
 `DRMK.SYS` and `AC97WDM.SYS` (`tests/wdm/ac97wdm.cpp`, ours): a WaveCyclic
 miniport for the Intel ICH AC'97 controller, installed by DRVINST from
 `tests/wdm/AC97WDM.INF`. It plays 48 kHz 16-bit stereo through a ring of
-32 buffer descriptors, interrupting at the end of each.
+32 buffer descriptors, interrupting at the end of each. A topology
+miniport describes the codec's mixer: wave, CD and line in through
+volume and mute nodes into a sum, then the master volume and mute; the
+microphone through the record gain. Physical connections tie it to the
+wave filter. A MIDI port with PortCls's FM synthesizer miniport plays
+QEMU's AdLib at 388h, as the WDM drivers of ISA-era chips do.
 
 `KSTEST.EXE` (`tests/kstest.c`) plays the way a program does without
 WINMM:
 
-- finds the render filter through SETUPAPI and opens it;
+- finds the render filters through SETUPAPI (the wave filter and the
+  FM synthesizer) and opens the wave filter;
 - counts its pins with `KSPROPERTY_PIN_CTYPES`;
 - creates pin 0 with `KsCreatePin` and runs it;
 - writes 1.5 s of 1000 Hz and 1 s of 500 Hz in 100 ms frames, four
@@ -269,7 +289,10 @@ Then `SNDTEST` and `DSTEST` run on the same driver through WINMM's
 
 `scripts/test-qemu.sh` runs it in the `sound` group on the 486 with
 20 MiB and the Pentium III with 64 MiB, and `scripts/wavcheck.py` looks
-for all the tones in QEMU's recording of the codec. `wdmrec.img` runs
+for all the tones in QEMU's recordings of the codec and of the AdLib.
+The log must show the topology's nodes as WINMM found them, `SNDTEST`'s
+wave volume reaching the codec's register through them, and the FM
+synthesizer's MIDI pin. `wdmrec.img` runs
 `RECTEST /R` through the driver's capture pin (waveIn, DirectSound
 capture, both directions at once) with a tone on QEMU's ALSA input, as
 `rec.img` does for WINMM's own AC'97 driver.
@@ -302,8 +325,25 @@ it. `W98RW_SOUND=wdm` asks for it by name, another name skips it.
   sent.
 - **Recording** queues four reads of 20 ms into the recording ring; the
   ring holds data up to the end of the last read that finished.
-- **The mixer.** Master and wave volume and mute scale the samples as
-  they are sent; the driver's topology filter is not used.
+- **The mixer** is the driver's topology filter, the one of the same
+  device (`KSCATEGORY_TOPOLOGY`). The wave line starts at the pin the
+  wave filter's analog output is physically connected to
+  (`KSPROPERTY_PIN_PHYSICALCONNECTION`), the MIDI, CD and line-in lines
+  at the input pins of those categories. The path from each to the
+  speakers (`KSPROPERTY_TOPOLOGY_CONNECTIONS`) gives the line its volume
+  and mute nodes before the first sum, and the master its nodes after
+  the last one. A level is a place in the node's range of decibels
+  (`KSPROPERTY_AUDIO_VOLUMELEVEL`'s basic support), linear in decibels
+  like the chips' own registers; WINMM starts from what the nodes are
+  set to. What has no node, the master and wave volumes and mutes, scales
+  the samples as they are sent.
+- **MIDI.** A render filter with a sink pin for
+  `KSDATAFORMAT_TYPE_MUSIC` / `_SUBTYPE_MIDI` is the one MIDI device
+  (the chips' own FM and MPU-401 drivers stay off: the chips are the
+  driver's). The range's technology gives the device's (FM synthesizer,
+  port, ...). Each message is written at once as one `KSMUSICFORMAT`
+  event; WINMM keeps the time, for streams and the MCI sequencer as for
+  its own synthesizer. `midiOutSetVolume` sets the filter's volume node.
 - **The handles** belong to the process that opened the device. When
   W32RUN's first program ends, KERNEL32 closes the WDM handles left open,
   so the next program finds the pins free.
@@ -333,5 +373,6 @@ Checked by hand on QEMU (not in CI, the pack is not downloaded there):
 1. **Real drivers.** The WDM drivers of the test laptops' sound chips
    (HD Audio on the VAIOs and the LOOX, the U100's AD1981B). Each missing
    kernel function is logged by name, which shows what to add next.
-2. **The topology filter** for the mixer (hardware volume), and MIDI
-   through a WDM synthesizer.
+2. **MIDI input** and DirectMusic's own kernel path (`IMiniportDMus`,
+   the DMus pin's events with their times): neither is there yet. The
+   MPU-401 miniport is not checked on QEMU, which has no MPU-401.
