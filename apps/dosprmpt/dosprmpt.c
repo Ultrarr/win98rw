@@ -6,7 +6,8 @@
  * to the VM; Alt+Enter puts it full screen (Alt+Enter there brings it back
  * into the window). The window closes when the VM ends; closing the
  * window while the VM runs asks first, and ends the VM by typing EXIT.
- * A VM that sets a graphics mode goes full screen by itself.
+ * A VM that sets a graphics mode the window cannot show goes full screen
+ * by itself.
  *
  * The mouse: while a DOS program uses INT 33h, the pointer and buttons
  * over the window go to it (the kernel's mouse for DOS windows,
@@ -15,6 +16,13 @@
  * Windows 98: Enter or the right button copies it to the clipboard, Esc
  * drops it, and the right button with nothing marked pastes the
  * clipboard's text into the VM's keyboard buffer.
+ *
+ * Graphics: a program in one of the VGA's standard graphics modes (CGA
+ * modes 4-6, 0Dh-12h, 13h and its unchained "mode X") keeps running in
+ * the window, as in Windows 98: the kernel gives the VM a virtual VGA
+ * (kernel/vvga.c) and the window shows its picture, 320-pixel modes and
+ * 200-line modes at double size. Other modes go full screen. Marking
+ * works in graphics too and copies a bitmap (CF_DIB).
  *
  * Uses KERNEL32's W98RW_DosVm* functions (looked up with GetProcAddress,
  * so on another Windows it just says it needs win98rw). No C runtime:
@@ -60,6 +68,7 @@ typedef BOOL (WINAPI *full_t)(DWORD, BOOL);
 typedef BOOL (WINAPI *req_t)(DWORD);
 typedef BOOL (WINAPI *mouse_t)(DWORD, int, int, DWORD, DWORD);
 typedef DWORD (WINAPI *paste_t)(DWORD, const BYTE *, DWORD);
+typedef DWORD (WINAPI *gfx_t)(DWORD, LPVOID, DWORD, BOOL);
 
 static create_t vm_create;
 static screen_t vm_screen;
@@ -68,10 +77,12 @@ static full_t vm_full;
 static req_t vm_request_full;
 static mouse_t vm_mouse;            /* newer kernels only: NULL without */
 static paste_t vm_paste;
+static gfx_t vm_gfx;                /* newer kernels only: NULL without */
 
 #define MAXCOLS 132
 #define MAXROWS 60
 #define SCRSIZE (16 + MAXCOLS * MAXROWS * 2)
+#define GFXSIZE (16 + 768 + 800 * 600)   /* a picture (W98RW_DosVmGraphics) */
 
 /* one DOS window; several can be open in a program that hosts them
  * through DOSPRMPT.DLL */
@@ -90,6 +101,13 @@ struct dw {
     int f_mcap;                         /* the mouse is captured for the VM */
     BYTE f_paste[1024];                 /* pasted text waiting for room in the VM's buffer */
     int f_paste_n, f_paste_r;
+    BYTE *f_gfx;                        /* the picture in a graphics mode, or NULL */
+    int f_gw, f_gh, f_sx, f_sy;         /* its size and how much it is enlarged */
+    int f_shown_gfx;                    /* the window is sized for the picture */
+    struct {
+        BITMAPINFOHEADER h;
+        RGBQUAD c[256];
+    } f_bmi;
 };
 static struct dw *D;                    /* the window being handled */
 #define vm (D->f_vm)
@@ -104,6 +122,7 @@ static struct dw *D;                    /* the window being handled */
 #define sel (D->f_sel)
 #define paste_n (D->f_paste_n)
 #define paste_r (D->f_paste_r)
+#define gfx_mode (have_screen && (scr[3] & 0x20) && D->f_gfx && D->f_gw)
 
 static int cw = 8, ch = 16;             /* character cell in pixels */
 static HFONT font;
@@ -248,6 +267,8 @@ static void type_text(const char *s)
 static void fit_window(void)
 {
     RECT r = { 0, 0, cols * cw, rows * ch };
+    if (D->f_shown_gfx)
+        r.right = D->f_gw * D->f_sx, r.bottom = D->f_gh * D->f_sy;
     DWORD st = (DWORD)GetWindowLongA(main_wnd, GWL_STYLE);
     AdjustWindowRect(&r, st, FALSE);
     SetWindowPos(main_wnd, NULL, 0, 0, r.right - r.left, r.bottom - r.top,
@@ -282,7 +303,47 @@ static int poll_screen(void)
     }
     if (first || (old3 & 2) != (scr[3] & 2))
         set_title();
-    return first || (scr[3] & 4) || (old3 & 0x13) != (scr[3] & 0x13);
+    int changed = first || (scr[3] & 4) || (old3 & 0x33) != (scr[3] & 0x33);
+    if ((scr[3] & 0x20) && vm_gfx) {
+        if (!D->f_gfx)
+            D->f_gfx = HeapAlloc(GetProcessHeap(), 0, GFXSIZE);
+        DWORD n = D->f_gfx ? vm_gfx(vm, D->f_gfx, GFXSIZE, (old3 & 0x20) ? TRUE : FALSE) : 0;
+        if (n > 16 + 768) {
+            const BYTE *h = D->f_gfx;
+            int w = h[2] | h[3] << 8, ht = h[4] | h[5] << 8;
+            for (int i = 0; i < 256; i++) {
+                const BYTE *c = D->f_gfx + 16 + i * 3;
+                D->f_bmi.c[i].rgbRed = (BYTE)(c[0] << 2 | c[0] >> 4);
+                D->f_bmi.c[i].rgbGreen = (BYTE)(c[1] << 2 | c[1] >> 4);
+                D->f_bmi.c[i].rgbBlue = (BYTE)(c[2] << 2 | c[2] >> 4);
+                D->f_bmi.c[i].rgbReserved = 0;
+            }
+            if (w != D->f_gw || ht != D->f_gh || !D->f_shown_gfx) {
+                D->f_gw = w;
+                D->f_gh = ht;
+                D->f_sx = w <= 400 ? 2 : 1;     /* 320 wide: double */
+                D->f_sy = ht <= 300 ? 2 : 1;    /* 200 or 240 lines: double */
+                D->f_shown_gfx = 1;
+                D->f_sel = 0;
+                fit_window();
+            }
+            D->f_bmi.h.biSize = sizeof D->f_bmi.h;
+            D->f_bmi.h.biWidth = w;
+            D->f_bmi.h.biHeight = -ht;      /* top line first */
+            D->f_bmi.h.biPlanes = 1;
+            D->f_bmi.h.biBitCount = 8;
+            D->f_bmi.h.biCompression = BI_RGB;
+            D->f_bmi.h.biClrUsed = 256;
+            changed = 1;
+        }
+    } else if (D->f_shown_gfx && (scr[3] & 1)) {
+        D->f_shown_gfx = 0;                 /* text again */
+        D->f_gw = 0;
+        D->f_sel = 0;
+        fit_window();
+        changed = 1;
+    }
+    return changed;
 }
 
 /* ------------------------------------------------------------ mouse */
@@ -293,13 +354,19 @@ static void sel_rect(int *x0, int *y0, int *x1, int *y1)
     *x1 = D->f_ax < D->f_bx ? D->f_bx : D->f_ax;
     *y0 = D->f_ay < D->f_by ? D->f_ay : D->f_by;
     *y1 = D->f_ay < D->f_by ? D->f_by : D->f_ay;
-    if (*x1 >= cols) *x1 = cols - 1;
-    if (*y1 >= rows) *y1 = rows - 1;
+    int w = gfx_mode ? D->f_gw : cols, h = gfx_mode ? D->f_gh : rows;
+    if (*x1 >= w) *x1 = w - 1;
+    if (*y1 >= h) *y1 = h - 1;
 }
 
 static void cell_at(LPARAM lp, int *x, int *y)
 {
     int px = (short)LOWORD(lp), py = (short)HIWORD(lp);
+    if (gfx_mode) {                     /* graphics: the picture's pixels */
+        *x = px < 0 ? 0 : px / D->f_sx >= D->f_gw ? D->f_gw - 1 : px / D->f_sx;
+        *y = py < 0 ? 0 : py / D->f_sy >= D->f_gh ? D->f_gh - 1 : py / D->f_sy;
+        return;
+    }
     *x = px < 0 ? 0 : px / cw >= cols ? cols - 1 : px / cw;
     *y = py < 0 ? 0 : py / ch >= rows ? rows - 1 : py / ch;
 }
@@ -307,13 +374,49 @@ static void cell_at(LPARAM lp, int *x, int *y)
 /* a DOS program has the mouse (it reset INT 33h), in the window */
 static int vm_has_mouse(void)
 {
-    return vm && vm_mouse && have_screen && (scr[3] & 1) && !(scr[3] & 2) && (scr[11] & 1);
+    return vm && vm_mouse && have_screen && (scr[3] & 0x21) && !(scr[3] & 2) && (scr[11] & 1);
 }
 
 /* the marked block to the clipboard, as text (ANSI) and OEM text */
+/* the marked part of the picture to the clipboard, as a 256-colour DIB */
+static int copy_sel_gfx(void)
+{
+    int x0, y0, x1, y1;
+    sel_rect(&x0, &y0, &x1, &y1);
+    int w = x1 - x0 + 1, h = y1 - y0 + 1, pitch = (w + 3) & ~3;
+    DWORD size = sizeof D->f_bmi + (DWORD)(pitch * h);
+    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE | GMEM_DDESHARE, size);
+    BYTE *p = g ? GlobalLock(g) : NULL;
+    if (!p) {
+        if (g) GlobalFree(g);
+        return 0;
+    }
+    memset(p, 0, size);
+    memcpy(p, &D->f_bmi, sizeof D->f_bmi);
+    BITMAPINFOHEADER *bh = (BITMAPINFOHEADER *)p;
+    bh->biWidth = w;
+    bh->biHeight = h;                   /* bottom-up, as programs expect */
+    bh->biSizeImage = (DWORD)(pitch * h);
+    BYTE *bits = p + sizeof D->f_bmi;
+    const BYTE *pic = D->f_gfx + 16 + 768;
+    for (int y = 0; y < h; y++)
+        memcpy(bits + (h - 1 - y) * pitch, pic + (y0 + y) * D->f_gw + x0, (unsigned)w);
+    GlobalUnlock(g);
+    if (!OpenClipboard(main_wnd)) {
+        GlobalFree(g);
+        return 0;
+    }
+    EmptyClipboard();
+    SetClipboardData(CF_DIB, g);
+    CloseClipboard();
+    return 1;
+}
+
 static int copy_sel(void)
 {
     int x0, y0, x1, y1;
+    if (sel && gfx_mode)
+        return copy_sel_gfx();
     if (!sel || !have_screen || !(scr[3] & 1))
         return 0;
     sel_rect(&x0, &y0, &x1, &y1);
@@ -403,12 +506,18 @@ static void to_vm(LPARAM lp, WPARAM wp, int wheel)
     int x = (short)LOWORD(lp), y = (short)HIWORD(lp), b = 0;
     if (x < 0) x = 0;
     if (y < 0) y = 0;
-    if (x >= cols * cw) x = cols * cw - 1;
-    if (y >= rows * ch) y = rows * ch - 1;
+    DWORD cell = (DWORD)(cw | ch << 8);
+    if (gfx_mode) {                     /* the picture's pixels, no cell */
+        cell_at(MAKELPARAM(x, y), &x, &y);
+        cell = 0;
+    } else {
+        if (x >= cols * cw) x = cols * cw - 1;
+        if (y >= rows * ch) y = rows * ch - 1;
+    }
     if (wp & MK_LBUTTON) b |= 1;
     if (wp & MK_RBUTTON) b |= 2;
     if (wp & MK_MBUTTON) b |= 4;
-    vm_mouse(vm, x, y, (DWORD)b | (DWORD)(wheel & 0xFF) << 8, (DWORD)(cw | ch << 8));
+    vm_mouse(vm, x, y, (DWORD)b | (DWORD)(wheel & 0xFF) << 8, cell);
     if (b && !D->f_mcap) {
         SetCapture(main_wnd);
         D->f_mcap = 1;
@@ -472,6 +581,17 @@ static int on_mouse(UINT m, WPARAM wp, LPARAM lp)
 
 static void paint(HDC dc)
 {
+    if (gfx_mode) {
+        StretchDIBits(dc, 0, 0, D->f_gw * D->f_sx, D->f_gh * D->f_sy, 0, 0, D->f_gw, D->f_gh,
+                      D->f_gfx + 16 + 768, (const BITMAPINFO *)&D->f_bmi, DIB_RGB_COLORS, SRCCOPY);
+        if (sel) {
+            int x0, y0, x1, y1;
+            sel_rect(&x0, &y0, &x1, &y1);
+            RECT r = { x0 * D->f_sx, y0 * D->f_sy, (x1 + 1) * D->f_sx, (y1 + 1) * D->f_sy };
+            InvertRect(dc, &r);
+        }
+        return;
+    }
     HGDIOBJ of = SelectObject(dc, font);
     if (!have_screen || !(scr[3] & 1)) {
         RECT r;
@@ -550,6 +670,157 @@ static int screen_has(const char *s, int col0)
             if (k == n)
                 return 1;
         }
+    return 0;
+}
+
+/* a pixel of the window's picture (a DAC index); -1 outside */
+static int gfx_px(int x, int y)
+{
+    if (!gfx_mode || x < 0 || y < 0 || x >= D->f_gw || y >= D->f_gh)
+        return -1;
+    return D->f_gfx[16 + 768 + y * D->f_gw + x];
+}
+
+static int gfx_is(int mode, int w, int h)
+{
+    return gfx_mode && D->f_gfx[0] == mode && D->f_gw == w && D->f_gh == h;
+}
+
+static void gfx_check(int x, int y, int want, int code)
+{
+    int got = gfx_px(x, y);
+    if (got != want) {
+        char b[96];
+        wsprintfA(b, "DOSPRMPT: pixel %d, %d is %d, not %d\r\n", x, y, got, want);
+        e9(b);
+        test_fail(code, "a pixel of the picture in the window");
+    }
+}
+
+/* the picture of mode 12h as GFXTEST draws it (DAC indexes of the EGA
+ * palette: colour 4 -> 4, 11 -> 3Bh, 9 -> 39h, 15 -> 3Fh, 13 -> 3Dh) */
+static void check_12h(int code)
+{
+    gfx_check(100, 5, 4, code);         /* set/reset */
+    gfx_check(100, 50, 0x3B, code);     /* XOR */
+    gfx_check(8, 200, 0x39, code);      /* write mode 2, bit mask F0h */
+    gfx_check(12, 200, 0, code);
+    gfx_check(100, 305, 4, code);       /* write mode 1 copy */
+    gfx_check(100, 150, 0, code);
+    gfx_check(639, 479, 0x3F, code);    /* BIOS pixel */
+    int yellow = 0;
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 8; x++)
+            yellow += gfx_px(x, y) == 0x3E;
+    if (yellow < 10)
+        test_fail(code, "the BIOS's 'B' in mode 12h");
+}
+
+/* the graphics part of the self-test (GFXTEST.COM): 1 when a step is done */
+static int gfx_step(int *step)
+{
+    switch (*step) {
+    case 20:                            /* mode 4 */
+        if (!gfx_is(4, 320, 200) || gfx_px(319, 199) != 0x15)
+            return 0;
+        gfx_check(0, 0, 0x17, 40);      /* B800:0 = E4h: colours 3, 2, 1, 0 */
+        gfx_check(1, 0, 0x15, 40);
+        gfx_check(2, 0, 0x13, 40);
+        gfx_check(3, 0, 0, 40);
+        gfx_check(10, 10, 0x17, 40);
+        if (D->f_sx != 2 || D->f_sy != 2)
+            test_fail(41, "320x200 is not shown at double size");
+        e9("DOSPRMPT: mode 4 in the window\r\n");
+        type_text(" ");
+        *step = 21;
+        return 1;
+    case 21:                            /* mode 13h */
+        if (!gfx_is(0x13, 320, 200) || gfx_px(0, 199) != 0xAA || !(scr[11] & 1))
+            return 0;
+        gfx_check(300, 150, 1, 42);
+        for (int x = 20; x < 256; x += 47)
+            gfx_check(x, 10, x, 42);
+        gfx_check(100, 100, 0x37, 42);
+        if (D->f_gfx[16 + 3] != 63 || D->f_gfx[16 + 4] || D->f_gfx[16 + 7] != 63 || D->f_gfx[16 + 6])
+            test_fail(43, "the DAC in mode 13h");
+        {
+            int white = 0;
+            for (int y = 0; y < 8; y++)
+                for (int x = 0; x < 8; x++)
+                    white += gfx_px(x, y) == 15;
+            if (white < 8)
+                test_fail(44, "the BIOS's 'A' in mode 13h");
+        }
+        /* the mouse: picture pixel 160, 50 is 320, 50 for INT 33h */
+        vm_mouse(vm, 160, 50, 0, 0);
+        vm_mouse(vm, 160, 50, 1, 0);
+        vm_mouse(vm, 160, 50, 0, 0);
+        e9("DOSPRMPT: mode 13h in the window, clicked at 160, 50\r\n");
+        type_text(" ");
+        *step = 22;
+        return 1;
+    case 22:                            /* mode 12h */
+        if (!gfx_is(0x12, 640, 480) || gfx_px(0, 479) != 0x3D)
+            return 0;
+        check_12h(45);
+        e9("DOSPRMPT: mode 12h in the window\r\n");
+        if (!vm_request_full(vm))
+            test_fail(46, "full screen in mode 12h");
+        *step = 23;
+        return 1;
+    case 23:
+        if (!(scr[3] & 2))
+            return 0;
+        if (!vm_full(vm, FALSE))
+            test_fail(47, "back into the window in mode 12h");
+        *step = 24;
+        return 1;
+    case 24:
+        if ((scr[3] & 2) || !gfx_is(0x12, 640, 480) || GetForegroundWindow() != main_wnd)
+            return 0;
+        check_12h(48);                  /* through the card and back */
+        e9("DOSPRMPT: graphics full screen and back\r\n");
+        /* mark 16x16 pixels from 96, 0 (Shift: the program has no mouse
+         * now, but marking must work either way) and copy them */
+        SendMessageA(main_wnd, WM_LBUTTONDOWN, MK_LBUTTON | MK_SHIFT, MAKELPARAM(96, 0));
+        SendMessageA(main_wnd, WM_MOUSEMOVE, MK_LBUTTON | MK_SHIFT, MAKELPARAM(111, 15));
+        SendMessageA(main_wnd, WM_LBUTTONUP, MK_SHIFT, MAKELPARAM(111, 15));
+        SendMessageA(main_wnd, WM_RBUTTONDOWN, MK_RBUTTON, MAKELPARAM(1, 1));
+        SendMessageA(main_wnd, WM_RBUTTONUP, 0, MAKELPARAM(1, 1));
+        {
+            int ok = 0;
+            if (OpenClipboard(main_wnd)) {
+                HGLOBAL g = GetClipboardData(CF_DIB);
+                const BITMAPINFOHEADER *bh = g ? GlobalLock(g) : NULL;
+                if (bh) {
+                    const RGBQUAD *pal = (const RGBQUAD *)(bh + 1);
+                    const BYTE *bits = (const BYTE *)(pal + 256);
+                    ok = bh->biWidth == 16 && bh->biHeight == 16 && bh->biBitCount == 8 &&
+                         bits[0] == 4 && pal[4].rgbRed == 170 && !pal[4].rgbGreen && !pal[4].rgbBlue;
+                    GlobalUnlock(g);
+                }
+                CloseClipboard();
+            }
+            if (!ok || sel)
+                test_fail(49, "copying a block of the picture (CF_DIB)");
+        }
+        e9("DOSPRMPT: copied a block of the picture\r\n");
+        type_text(" ");
+        *step = 25;
+        return 1;
+    case 25:                            /* mode X */
+        if (!gfx_is(0x13, 320, 200) || gfx_px(0, 199) != 0xAB)
+            return 0;
+        if (D->f_gfx[1] != 2)
+            test_fail(50, "mode X is not unchained");
+        gfx_check(5, 3, 0x2C, 50);
+        gfx_check(6, 3, 0x2D, 50);
+        gfx_check(4, 3, 0, 50);
+        e9("DOSPRMPT: mode X in the window\r\n");
+        type_text(" ");
+        *step = 27;
+        return 1;
+    }
     return 0;
 }
 
@@ -647,11 +918,28 @@ static void test_step(void)
     case 12:
         if (screen_has("pasted ok", 1) && !paste_n) {
             e9("DOSPRMPT: pasted a command\r\n");
+            step = 20, ticks = 0;
+            if (!vm_gfx)
+                test_fail(19, "W98RW_DosVmGraphics");
+            type_text("gfxtest /t\r");
+        } else if (ticks > 300) {
+            test_fail(18, "the pasted command did not run");
+        }
+        break;
+    case 20: case 21: case 22: case 23: case 24: case 25: case 26:
+        if (gfx_step(&step))
+            ticks = 0;
+        else if (ticks > 400)
+            test_fail(30 + step - 20, "graphics in the window (GFXTEST)");
+        break;
+    case 27:                            /* GFXTEST is back in text mode */
+        if (screen_has("GFXTEST: PASS", 1) && !(scr[3] & 0x20) && !D->f_shown_gfx) {
+            e9("DOSPRMPT: GFXTEST ran in the window\r\n");
             step = 2, ticks = 0;
             if (!vm_request_full(vm))
                 test_fail(3, "W98RW_DosVmRequestFullScreen");
         } else if (ticks > 300) {
-            test_fail(18, "the pasted command did not run");
+            test_fail(37, "GFXTEST did not pass in the window");
         }
         break;
     case 2:                             /* USER32 puts it full screen */
@@ -781,6 +1069,8 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     case WM_DESTROY:
         SetWindowLongA(h, GWL_USERDATA, 0);
+        if (D->f_gfx)
+            HeapFree(GetProcessHeap(), 0, D->f_gfx);
         HeapFree(GetProcessHeap(), 0, D);
         D = NULL;
         if (--windows == 0 && standalone)
@@ -824,6 +1114,7 @@ static int setup(void)
         return 0;
     vm_mouse = (mouse_t)GetProcAddress(k32, "W98RW_DosVmMouse");
     vm_paste = (paste_t)GetProcAddress(k32, "W98RW_DosVmPaste");
+    vm_gfx = (gfx_t)GetProcAddress(k32, "W98RW_DosVmGraphics");
 
     font = GetStockObject(OEM_FIXED_FONT);
     HDC dc = GetDC(NULL);

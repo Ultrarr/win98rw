@@ -203,6 +203,7 @@ struct vm {
     u8 wants_full;              /* set a graphics mode in a window: waits */
     u8 scr_seen[12];            /* screen state at the last AL=06h read */
     struct vmouse ms;           /* INT 33h (vmouse.c) */
+    struct vvga *vga;           /* graphics in its window (vvga.c), or NULL */
 };
 extern struct vm vms[MAX_VMS];
 extern struct vm *vm_cur, *vm_focus;
@@ -232,6 +233,37 @@ u16 vm_psp(void);                           /* the current VM's current PSP (0: 
 u8 *vm_text(struct vm *v, u32 off);         /* a byte of its text video memory (B8000h + off) */
 void vm_text_dirty(struct vm *v, u32 off);  /* tell the DOS window it changed */
 struct vm *vm_display_owner(void);          /* the GUI, or NULL */
+
+/* vvga.c: the virtual VGA of a DOS window's VM */
+struct vvga {
+    u32 frame[64];              /* planes 0-3, 16 pages each; chain-4: 0-15 linear */
+    u8 on, mode, kind, dirty, ch;
+    u16 mw, mh;                 /* the mode's size (the BIOS's view) */
+    u16 fw, fh;                 /* the size of the last picture */
+    u8 misc, seq_idx, seq[5], gc_idx, gc[9];
+    u8 att_idx, att_pas, att_ff, att[21];
+    u8 dac_mask, dac_state, dac_widx, dac_wsub, dac_ridx, dac_rsub;
+    u8 dac[768];
+    u8 latch[4];
+};
+int vvga_mode_ok(u8 mode);
+int vvga_set_mode(struct vm *v, u8 mode);   /* INT 10h AH=00h in a window; 0: no memory */
+void vvga_off(struct vm *v);                /* back to a text mode */
+int vvga_on(struct vm *v);
+void vvga_free(struct vm *v);
+void vvga_map(struct vm *v, u32 scratch);   /* its A0000h pages, while not on the screen */
+int vvga_fault(struct regs *r, uptr cr2);   /* #PF in planar video memory */
+int vvga_int10(struct regs *r);             /* the BIOS in a virtual graphics mode */
+u32 vvga_in(struct vm *v, u16 port);
+void vvga_out(struct vm *v, u16 port, u32 val, int size);
+void vvga_status_read(struct vm *v);        /* 3DAh: the attribute flip-flop */
+int vvga_changed(struct vm *v);
+u32 vvga_frame(struct vm *v, u8 *dst, u32 size, int only_changed);
+void vvga_frame_size(struct vm *v, u32 *w, u32 *h);
+void vvga_to_hw(struct vm *v);              /* it gets the screen */
+int vvga_capture(struct vm *v);             /* it leaves the screen */
+int vvga_can_capture(struct vm *v);
+u32 vm_scratch(void);
 
 /* vmouse.c */
 void vmouse_init(void);

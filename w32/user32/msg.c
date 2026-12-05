@@ -1143,11 +1143,13 @@ static void display_poll(void)
     static int looked;
     static DWORD (WINAPI *events)(LPDWORD, LPDWORD);
     static BOOL (WINAPI *full)(DWORD, BOOL);
+    static DWORD (WINAPI *screen)(DWORD, LPVOID, DWORD);
     if (!looked) {
         looked = 1;
         HMODULE k = GetModuleHandleA("KERNEL32.DLL");
         events = (void *)GetProcAddress(k, "W98RW_DisplayEvents");
         full = (void *)GetProcAddress(k, "W98RW_DosVmFullScreen");
+        screen = (void *)GetProcAddress(k, "W98RW_DosVmScreen");
     }
     if (!events)
         return;
@@ -1155,7 +1157,12 @@ static void display_poll(void)
     if ((e & 2) && full) {              /* a VM wants the whole screen */
         gdi_cursor(mouse_x, mouse_y, 0);
         struct rm r = { 0 };
+        BYTE h[16];
         r.eax = 0x0003;
+        /* a VM in a graphics mode in its window (kernel/vvga.c): that mode,
+         * without clearing; the kernel brings its picture and registers */
+        if (screen && screen(vm, h, sizeof h) >= 16 && (h[3] & 0x20))
+            r.eax = (h[0] & 0x7F) | 0x80;
         bios(0x10, &r);
         if (full(vm, TRUE))
             dos_screen = 1;

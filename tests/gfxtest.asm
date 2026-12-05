@@ -1,0 +1,324 @@
+; GFXTEST.COM - graphics in a DOS window (kernel/vvga.c).
+; DOSPRMPT /T types GFXTEST /T in its window and plays the user. This
+; program draws in four modes, one after the other; after each it puts a
+; marker pixel and waits for a key. Meanwhile DOSPRMPT reads the picture
+; the window shows (W98RW_DosVmGraphics) and checks it:
+;   mode 4    CGA memory written directly and with the BIOS
+;   mode 13h  linear memory, the DAC through the ports and the BIOS, BIOS
+;             pixels and teletype; the mouse: DOSPRMPT clicks at picture
+;             pixel 160, 50 and this program checks INT 33h's 320, 50
+;   mode 12h  the VGA's write modes 0 (set/reset, XOR), 1 (latch copy)
+;             and 2, read mode 1 (colour compare) and plane reads, the
+;             BIOS; DOSPRMPT takes it full screen and back (Alt+Enter) and
+;             checks the picture survived, then copies a block of it
+;   mode X    chain-4 turned off: planar 256 colours
+; Then text mode 3 again and GFXTEST: PASS.
+; Usage: GFXTEST [/T]
+;
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+        cpu     386
+        bits    16
+        org     100h
+
+start:
+        cld
+        call    parse_args
+        mov     si, msg_start
+        call    print
+
+        ; ------------------------------------------------ mode 4
+        mov     ax, 0004h
+        int     10h
+        mov     ah, 0Fh
+        int     10h
+        cmp     al, 4
+        mov     al, 1
+        jne     gfail
+        push    0B800h
+        pop     es
+        mov     byte [es:0], 0E4h       ; pixels 3, 2, 1, 0
+        mov     ax, 0C03h               ; (10, 10) colour 3
+        mov     cx, 10
+        mov     dx, 10
+        int     10h
+        mov     ah, 0Dh
+        int     10h
+        cmp     al, 3
+        mov     al, 2
+        jne     gfail
+        mov     ax, 0C02h               ; marker: (319, 199) colour 2
+        mov     cx, 319
+        mov     dx, 199
+        int     10h
+        mov     si, msg_ready4
+        call    e9
+        call    getkey
+
+        ; ------------------------------------------------ mode 13h
+        mov     ax, 0013h
+        int     10h
+        xor     ax, ax                  ; the mouse
+        int     33h
+        cmp     ax, 0FFFFh
+        mov     al, 3
+        jne     gfail
+        push    0A000h
+        pop     es
+        xor     di, di
+        mov     al, 1
+        mov     cx, 64000
+        rep     stosb
+        mov     di, 10 * 320            ; row 10: x = colour, 0..255
+        xor     al, al
+        mov     cx, 256
+.row:   stosb
+        inc     al
+        loop    .row
+        mov     dx, 3C8h                ; DAC 1 = red through the ports
+        mov     al, 1
+        out     dx, al
+        inc     dx
+        mov     al, 63
+        out     dx, al
+        xor     al, al
+        out     dx, al
+        out     dx, al
+        mov     ax, 1010h               ; DAC 2 = green through the BIOS
+        mov     bx, 2
+        mov     dh, 0
+        mov     cx, 3F00h
+        int     10h
+        mov     ax, 1015h               ; read it back
+        mov     bx, 2
+        int     10h
+        cmp     cx, 3F00h
+        mov     al, 4
+        jne     gfail
+        mov     ax, 0C37h               ; (100, 100) colour 37h
+        mov     cx, 100
+        mov     dx, 100
+        int     10h
+        mov     ah, 0Dh
+        int     10h
+        cmp     al, 37h
+        mov     al, 5
+        jne     gfail
+        mov     ah, 2                   ; 'A' at the top left, colour 15
+        xor     bx, bx
+        xor     dx, dx
+        int     10h
+        mov     ax, 0E41h
+        mov     bx, 000Fh
+        int     10h
+        mov     ah, 3
+        xor     bx, bx
+        int     10h
+        cmp     dx, 0001h               ; the cursor moved on
+        mov     al, 6
+        jne     gfail
+        mov     byte [es:199 * 320], 0AAh   ; marker
+        mov     si, msg_ready13
+        call    e9
+        call    getkey
+        mov     ax, 3                   ; DOSPRMPT clicked at pixel 160, 50
+        int     33h
+        cmp     cx, 320
+        mov     al, 7
+        jne     gfail
+        cmp     dx, 50
+        jne     gfail
+        mov     ax, 5                   ; the left button was pressed once
+        xor     bx, bx
+        int     33h
+        cmp     bx, 1
+        mov     al, 8
+        jne     gfail
+        xor     ax, ax                  ; reset: no handler, cursor hidden
+        int     33h
+
+        ; ------------------------------------------------ mode 12h
+        mov     ax, 0012h
+        int     10h
+        push    0A000h
+        pop     es
+        mov     dx, 3CEh
+        mov     ax, 0F01h               ; set/reset on all planes
+        out     dx, ax
+        mov     ax, 0400h               ; colour 4
+        out     dx, ax
+        xor     di, di                  ; rows 0-99
+        mov     cx, 100 * 80
+        rep     stosb
+        mov     ax, 0001h
+        out     dx, ax
+        mov     ax, 1803h               ; XOR: row 50 becomes colour 4 ^ 15 = 11
+        out     dx, ax
+        mov     di, 50 * 80
+        mov     cx, 80
+.xor:   mov     al, [es:di]
+        mov     byte [es:di], 0FFh
+        inc     di
+        loop    .xor
+        mov     ax, 0003h
+        out     dx, ax
+        mov     ax, 0F008h              ; write mode 2, bit mask F0h: row 200
+        out     dx, ax
+        mov     ax, 0205h
+        out     dx, ax
+        mov     di, 200 * 80
+        mov     cx, 80
+.wm2:   mov     al, [es:di]
+        mov     byte [es:di], 9
+        inc     di
+        loop    .wm2
+        mov     ax, 0FF08h
+        out     dx, ax
+        mov     ax, 0105h               ; write mode 1: rows 0-9 to 300-309
+        out     dx, ax
+        push    ds
+        push    es
+        pop     ds
+        xor     si, si
+        mov     di, 300 * 80
+        mov     cx, 10 * 80
+        rep     movsb
+        pop     ds
+        mov     ax, 0805h               ; read mode 1: colour 4 on row 10, not on 150
+        out     dx, ax
+        mov     ax, 0402h
+        out     dx, ax
+        mov     ax, 0F07h
+        out     dx, ax
+        mov     al, [es:10 * 80]
+        cmp     al, 0FFh
+        mov     al, 9
+        jne     gfail
+        mov     al, [es:150 * 80]
+        test    al, al
+        mov     al, 10
+        jne     gfail
+        mov     ax, 0005h
+        out     dx, ax
+        mov     ax, 0204h               ; read map 2 (red) on row 10
+        out     dx, ax
+        mov     al, [es:10 * 80 + 5]
+        cmp     al, 0FFh
+        mov     al, 11
+        jne     gfail
+        mov     ax, 0004h
+        out     dx, ax
+        mov     ah, 2                   ; 'B' in yellow at the top left
+        xor     bx, bx
+        xor     dx, dx
+        int     10h
+        mov     ax, 0E42h
+        mov     bx, 000Eh
+        int     10h
+        mov     ax, 0C0Fh               ; (639, 479) white
+        mov     cx, 639
+        mov     dx, 479
+        int     10h
+        mov     ah, 0Dh
+        int     10h
+        cmp     al, 15
+        mov     al, 12
+        jne     gfail
+        mov     ax, 0C0Dh               ; marker: (0, 479) colour 13
+        xor     cx, cx
+        mov     dx, 479
+        int     10h
+        mov     si, msg_ready12
+        call    e9
+        call    getkey
+
+        ; ------------------------------------------------ mode X
+        mov     ax, 0013h
+        int     10h
+        mov     dx, 3C4h
+        mov     ax, 0604h               ; chain-4 off
+        out     dx, ax
+        mov     dx, 3D4h
+        mov     ax, 0014h               ; no doubleword mode
+        out     dx, ax
+        mov     ax, 0E317h              ; byte mode
+        out     dx, ax
+        mov     dx, 3C4h
+        mov     ax, 0F02h               ; clear all four planes
+        out     dx, ax
+        push    0A000h
+        pop     es
+        xor     di, di
+        xor     ax, ax
+        mov     cx, 8000h
+        rep     stosw
+        mov     ax, 0202h               ; plane 1: pixel (5, 3)
+        out     dx, ax
+        mov     byte [es:3 * 80 + 1], 2Ch
+        mov     ax, 0402h               ; plane 2: pixel (6, 3)
+        out     dx, ax
+        mov     byte [es:3 * 80 + 1], 2Dh
+        mov     ax, 0102h               ; plane 0: marker (0, 199)
+        out     dx, ax
+        mov     byte [es:199 * 80], 0ABh
+        mov     si, msg_readyx
+        call    e9
+        call    getkey
+
+        mov     ax, 0003h
+        int     10h
+        mov     si, msg_pass
+        call    print
+        xor     al, al
+        jmp     finish
+
+; a failure in a graphics mode: text mode first, so the message shows
+gfail:
+        push    ax
+        mov     ax, 0003h
+        int     10h
+        pop     ax
+        mov     ah, 0
+        mov     si, ax
+        shl     si, 1
+        mov     si, [fails + si]
+        jmp     fail
+
+; a key (DOSPRMPT types one when it has checked the picture)
+getkey:
+        xor     ax, ax
+        int     16h
+        ret
+
+; DS:SI -> port E9h only (the screen is graphics)
+e9:     push    ax
+.n:     lodsb
+        test    al, al
+        jz      .e
+        out     0E9h, al
+        jmp     .n
+.e:     pop     ax
+        ret
+
+%include "common.inc"
+
+fails   dw      0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12
+f1      db      "GFXTEST: FAIL 1: mode 4 not set", 13, 10, 0
+f2      db      "GFXTEST: FAIL 2: mode 4 pixel read", 13, 10, 0
+f3      db      "GFXTEST: FAIL 3: no mouse in mode 13h", 13, 10, 0
+f4      db      "GFXTEST: FAIL 4: DAC read back", 13, 10, 0
+f5      db      "GFXTEST: FAIL 5: mode 13h pixel read", 13, 10, 0
+f6      db      "GFXTEST: FAIL 6: teletype cursor", 13, 10, 0
+f7      db      "GFXTEST: FAIL 7: mouse position is not 320, 50", 13, 10, 0
+f8      db      "GFXTEST: FAIL 8: left press count", 13, 10, 0
+f9      db      "GFXTEST: FAIL 9: colour compare did not match", 13, 10, 0
+f10     db      "GFXTEST: FAIL 10: colour compare matched", 13, 10, 0
+f11     db      "GFXTEST: FAIL 11: read map", 13, 10, 0
+f12     db      "GFXTEST: FAIL 12: mode 12h pixel read", 13, 10, 0
+
+msg_start   db  "GFXTEST: graphics in a DOS window", 13, 10, 0
+msg_ready4  db  "GFXTEST: mode 4 READY", 13, 10, 0
+msg_ready13 db  "GFXTEST: mode 13h READY", 13, 10, 0
+msg_ready12 db  "GFXTEST: mode 12h READY", 13, 10, 0
+msg_readyx  db  "GFXTEST: mode X READY", 13, 10, 0
+msg_pass    db  "GFXTEST: PASS", 13, 10, 0
