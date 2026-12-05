@@ -2,7 +2,8 @@
  * NTKERN.VXD: the WDM layer's VxD (docs/WDM.md). The kernel loads it
  * through VXDLDR only when a device has a WDM driver (kernel/ntk.c) and
  * sends it W98RW_NTK_START with the kernel's interface table and the
- * devices. It is a loader of PE images for ring 0: it maps NTOSKRNL.EXE
+ * devices, or earlier, with W98RW_NTK_SERVICES, when a VxD links to
+ * NTKERN's VxD services (below). It is a loader of PE images for ring 0: it maps NTOSKRNL.EXE
  * and HAL.DLL, the kernel-mode API our WDM layer is made of, and the
  * drivers (.SYS) and their export drivers, relocates them, binds their
  * imports and hands over to NTOSKRNL, which starts the drivers.
@@ -343,6 +344,150 @@ static int bind_imports(struct ntk_module *m)
     return ok;
 }
 
+/* -------------------------------------------------- services for VxDs */
+
+/* NTKERN's VxD services (ddb.asm has the table; docs/WDM.md, "Services
+ * for VxDs"). The kernel loads us for them while the system starts when a
+ * VxD links to them, even without a WDM device: then NTOSKRNL.EXE is not
+ * there, nothing has a file or a device object, and the file services
+ * answer as for a name or a handle that does not exist. Once NTOSKRNL
+ * runs (W98RW_NTK_START) they go to W98NtkVxdService. */
+#define STATUS_SUCCESS 0u
+#define STATUS_UNSUCCESSFUL 0xC0000001u
+#define STATUS_INVALID_HANDLE 0xC0000008u
+#define STATUS_INVALID_PARAMETER 0xC000000Du
+#define STATUS_OBJECT_NAME_NOT_FOUND 0xC0000034u
+#define STATUS_NOT_SUPPORTED 0xC00000BBu
+
+#define SC __attribute__((stdcall, used))
+#define CC __attribute__((cdecl, used))
+
+static u32 (*nt_service)(u32 n, const u32 *args);    /* NTOSKRNL's W98NtkVxdService */
+
+static void said(u32 n, const char *name)
+{
+    static u32 seen;
+    if (!(seen >> n & 1) && k)
+        k->log("ntkern: %s from a VxD%s\n", name, nt_service ? "" : " (no WDM layer running)");
+    seen |= 1u << n;
+}
+
+static u32 nt(u32 n, const char *name, const u32 *a, u32 none)
+{
+    said(n, name);
+    return nt_service ? nt_service(n, a) : none;
+}
+
+u32 SC ntk_create_file(u32 h, u32 acc, u32 oa, u32 iosb, u32 size, u32 attrs, u32 share, u32 disp,
+                       u32 opts, u32 ea, u32 ealen)
+{
+    const u32 a[11] = { h, acc, oa, iosb, size, attrs, share, disp, opts, ea, ealen };
+    return nt(1, "_NtKernCreateFile", a, STATUS_OBJECT_NAME_NOT_FOUND);
+}
+
+u32 SC ntk_close(u32 h)
+{
+    return nt(2, "_NtKernClose", &h, STATUS_INVALID_HANDLE);
+}
+
+u32 SC ntk_read_file(u32 h, u32 ev, u32 apc, u32 ctx, u32 iosb, u32 buf, u32 len, u32 off, u32 key)
+{
+    const u32 a[9] = { h, ev, apc, ctx, iosb, buf, len, off, key };
+    return nt(3, "_NtKernReadFile", a, STATUS_INVALID_HANDLE);
+}
+
+u32 SC ntk_write_file(u32 h, u32 ev, u32 apc, u32 ctx, u32 iosb, u32 buf, u32 len, u32 off, u32 key)
+{
+    const u32 a[9] = { h, ev, apc, ctx, iosb, buf, len, off, key };
+    return nt(4, "_NtKernWriteFile", a, STATUS_INVALID_HANDLE);
+}
+
+u32 SC ntk_ioctl(u32 h, u32 ev, u32 apc, u32 ctx, u32 iosb, u32 code, u32 in, u32 nin, u32 out, u32 nout)
+{
+    const u32 a[10] = { h, ev, apc, ctx, iosb, code, in, nin, out, nout };
+    return nt(5, "_NtKernDeviceIoControl", a, STATUS_INVALID_HANDLE);
+}
+
+u32 SC ntk_internal_ioctl(u32 h, u32 ev, u32 apc, u32 ctx, u32 iosb, u32 code, u32 in, u32 nin, u32 out, u32 nout)
+{
+    const u32 a[10] = { h, ev, apc, ctx, iosb, code, in, nin, out, nout };
+    return nt(14, "_NtKernInternalDeviceIoControl", a, STATUS_INVALID_HANDLE);
+}
+
+u32 SC ntk_cancel_io(u32 h, u32 iosb)
+{
+    const u32 a[2] = { h, iosb };
+    return nt(12, "_NtKernCancelIoFile", a, STATUS_INVALID_HANDLE);
+}
+
+/* files are only read while the system starts, and only NTOSKRNL loads
+ * drivers */
+u32 SC ntk_load_driver(u32 path)
+{
+    return nt(7, "_NtKernLoadDriver", &path, STATUS_NOT_SUPPORTED);
+}
+
+/* Without NTOSKRNL there is no worker thread: the item runs now, in the
+ * caller (our choice). A WORK_QUEUE_ITEM is a LIST_ENTRY, then the
+ * routine (stdcall, one argument) and its argument. */
+u32 SC ntk_queue_work_item(u32 item, u32 type)
+{
+    const u32 a[2] = { item, type };
+    said(8, "_NtKernQueueWorkItem");
+    if (nt_service)
+        return nt_service(8, a);
+    if (!item || !((u32 *)item)[2])
+        return STATUS_INVALID_PARAMETER;
+    ((void (__attribute__((stdcall)) *)(u32))((u32 *)item)[2])(((u32 *)item)[3]);
+    return STATUS_SUCCESS;
+}
+
+/* the CONFIGMG device node of a physical device object (our PDOs are
+ * NTOSKRNL's), 0 if it is not one */
+u32 CC ntk_pdo_to_devnode(u32 pdo)
+{
+    return nt(9, "_NtKernPhysicalDeviceObjectToDevNode", &pdo, 0);
+}
+
+/* MEMORY_CACHING_TYPE: MmNonCached 0, MmCached 1, MmWriteCombined 2,
+ * MmHardwareCoherentCached 3, MmNonCachedUnordered 4, MmUSWCCached 5.
+ * Write combining needs a free variable MTRR (the kernel's); the default
+ * types need nothing. */
+u32 SC ntk_set_cache_type(u32 lo, u32 hi, u32 len, u32 type)
+{
+    said(10, "_NtKernSetPhysicalCacheTypeRange");
+    if (hi || !len || len - 1 > ~lo || type > 5)
+        return STATUS_INVALID_PARAMETER;
+    if (type == 2 || type == 5)
+        return k && k->cache_range(lo, len, 1) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+    if (type == 0 || type == 1 || type == 3 || type == 4)
+        return STATUS_SUCCESS;          /* device memory is uncached, RAM write-back */
+    return STATUS_NOT_SUPPORTED;
+}
+
+/* VMM threads and VPICD handles do not stand behind NTOSKRNL's worker
+ * thread and interrupt objects here: 0, "none" (our choice) */
+u32 CC ntk_get_worker_thread(u32 type)
+{
+    (void)type;
+    said(6, "_NtKernGetWorkerThread");
+    return 0;
+}
+
+u32 CC ntk_vpicd_handle(u32 intobj)
+{
+    (void)intobj;
+    said(13, "_NtKernGetVPICDHandleFromInterruptObj");
+    return 0;
+}
+
+/* its arguments are not documented in our sources: 0, not loaded */
+u32 CC ntk_win9x_load_driver(void)
+{
+    said(11, "_NtKernWin9XLoadDriver");
+    return 0;
+}
+
 /* ------------------------------------------------------------- control */
 
 #define SYS_DYNAMIC_DEVICE_INIT 0x1B
@@ -356,11 +501,18 @@ static const struct ntk_loader loader = {
     .export = ntk_export,
 };
 
-static int start(const struct ntk_kapi *api, const struct ntk_devs *devs)
+static int services(const struct ntk_kapi *api)
 {
     if (api->version != NTK_API_VERSION || api->size < sizeof(struct ntk_kapi))
         return 1;
     k = api;
+    return 0;
+}
+
+static int start(const struct ntk_kapi *api, const struct ntk_devs *devs)
+{
+    if (services(api))
+        return 1;
     struct ntk_module *nt = ntk_load("NTOSKRNL.EXE");
     if (!nt)
         return 1;
@@ -371,6 +523,7 @@ static int start(const struct ntk_kapi *api, const struct ntk_devs *devs)
     }
     ntkern_result = ((u32 (*)(const struct ntk_kapi *, const struct ntk_loader *, const struct ntk_devs *))init)(
                         api, &loader, devs);
+    nt_service = (u32 (*)(u32, const u32 *))ntk_export(nt, "W98NtkVxdService");
     return ntkern_result ? 0 : 1;
 }
 
@@ -385,6 +538,8 @@ int ntkern_control(u32 msg, u32 ebx, u32 edx, u32 esi, u32 edi)
         return 1;               /* drivers stay: we cannot be unloaded */
     case W98RW_NTK_START:
         return start((const struct ntk_kapi *)edx, (const struct ntk_devs *)esi);
+    case W98RW_NTK_SERVICES:
+        return services((const struct ntk_kapi *)edx);
     }
     return 0;
 }

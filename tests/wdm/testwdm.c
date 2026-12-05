@@ -436,6 +436,19 @@ static NTSTATUS NTAPI dispatch_ioctl(PDEVICE_OBJECT d, PIRP irp)
     return complete(irp, STATUS_INVALID_DEVICE_REQUEST, 0);
 }
 
+/* from kernel mode only: NTKTEST.VXD asks for the PDO, the rest goes down */
+static NTSTATUS NTAPI dispatch_internal(PDEVICE_OBJECT d, PIRP irp)
+{
+    struct ext *e = d->DeviceExtension;
+    PIO_STACK_LOCATION sp = IoGetCurrentIrpStackLocation(irp);
+    if (sp->Parameters.DeviceIoControl.IoControlCode != IOCTL_TW_INTERNAL_PDO)
+        return dispatch_pass(d, irp);
+    if (sp->Parameters.DeviceIoControl.OutputBufferLength < sizeof(PVOID) || !irp->UserBuffer)
+        return complete(irp, STATUS_BUFFER_TOO_SMALL, 0);
+    *(PDEVICE_OBJECT *)irp->UserBuffer = e->pdo;
+    return complete(irp, STATUS_SUCCESS, sizeof(PVOID));
+}
+
 /* ----------------------------------------------------- AddDevice */
 
 static const GUID tw_guid = { 0x5f0c1a4e, 0x93b2, 0x4c71, { 0x8e, 0x2d, 0x1b, 0x6a, 0x40, 0x9c, 0x77, 0x13 } };
@@ -511,6 +524,7 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT drv, PUNICODE_STRING path)
     drv->MajorFunction[IRP_MJ_READ] = dispatch_rw;
     drv->MajorFunction[IRP_MJ_WRITE] = dispatch_rw;
     drv->MajorFunction[IRP_MJ_DEVICE_CONTROL] = dispatch_ioctl;
+    drv->MajorFunction[IRP_MJ_INTERNAL_DEVICE_CONTROL] = dispatch_internal;
     drv->MajorFunction[IRP_MJ_PNP] = dispatch_pnp;
     drv->MajorFunction[IRP_MJ_POWER] = dispatch_power;
     drv->DriverExtension->AddDevice = add_device;

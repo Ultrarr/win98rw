@@ -593,6 +593,14 @@ $(B)/KSTEST.EXE: tests/kstest.c
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lsetupapi -lksuser -luser32 -lkernel32 -lgcc
+# NTKTEST.VXD: a static VxD calling NTKERN's VxD services (tests/ntktest.c)
+$(B)/NTKTEST.VXD: tests/ntktest.asm tests/ntktest.c tests/wdm/testwdm.h tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(B)/ntktest
+	$(NASM) -f elf32 -w+all -o $(B)/ntktest/ntktesta.o tests/ntktest.asm
+	$(CC) $(CFLAGS) -Os -Itests -c -o $(B)/ntktest/ntktest.o tests/ntktest.c
+	$(LD) -m elf_i386 -q -z noexecstack --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/ntktest/ntktest.elf \
+		$(B)/ntktest/ntktesta.o $(B)/ntktest/ntktest.o $(LIBGCC32)
+	python3 tools/mkvxd.py $(B)/ntktest/ntktest.elf $@ NTKTEST
 $(B)/TESTWDM.SYS: tests/wdm/testwdm.c tests/wdm/testwdm.h
 	@mkdir -p $(B)
 	$(MINGW) -Os -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
@@ -973,7 +981,7 @@ $(B)/MBR.BIN: loader/mbr.asm
 # the DirectDraw HAL DLL of the test drivers (DX-10)
 images: $(B)/W16THAL.DLL $(B)/W16DISP.DRV $(B)/HALTEST.EXE
 # the chip drivers' tests (DX-5)
-images: $(WDM) $(B)/TESTWDM.SYS $(B)/WDMTEST.EXE $(WDMAUDIO) $(B)/AC97WDM.SYS $(B)/KSUSER.DLL $(B)/KSTEST.EXE $(B)/KDRVTEST.EXE $(B)/ACCTEST.EXE $(B)/OVLTEST.EXE $(B)/DRUNTEST.EXE
+images: $(WDM) $(B)/TESTWDM.SYS $(B)/WDMTEST.EXE $(B)/NTKTEST.VXD $(WDMAUDIO) $(B)/AC97WDM.SYS $(B)/KSUSER.DLL $(B)/KSTEST.EXE $(B)/KDRVTEST.EXE $(B)/ACCTEST.EXE $(B)/OVLTEST.EXE $(B)/DRUNTEST.EXE
 images: $(B)/W32PROBE.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/RECTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGSVR32.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/D3D8.DLL $(B)/D3D8TEST.EXE $(B)/D3D9.DLL $(B)/D3D9TEST.EXE $(B)/D3DRM.DLL $(B)/D3DXOF.DLL $(B)/RMTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/OLEAUT32.DLL $(B)/CFGMGR32.DLL $(B)/SETUPAPI.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/FSTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/DSETUP.DLL $(B)/DPLAYX.DLL $(B)/DPLAY.DLL $(B)/DPNET.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/TESTVXD.VXD $(B)/IOSTEST.VXD $(B)/DIOCTEST.VXD $(B)/DIOCTEST.EXE $(TESTCOMS) $(FD)/boot.img $(B)/MSACM32.DLL $(B)/MCIAVI32.DLL $(B)/QUARTZ.DLL $(B)/AMSTREAM.DLL $(B)/QZTEST.EXE $(B)/MPGFILE.DLL $(B)/SHDOCVW.DLL $(B)/RPCRT4.DLL $(B)/IMM32.DLL $(B)/NTDLL.DLL
 	B=$(B) bash scripts/mkimages.sh
 	B=$(B) VCREDIST=$(VCREDIST) DRIVERPACK=$(DRIVERPACK) bash scripts/mksystem.sh

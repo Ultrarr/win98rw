@@ -251,6 +251,8 @@ static u32 load_image(const u8 *f, u32 len, const char *file, u32 flags, struct 
         heap_free(d);
         return ERR_BAD_DEVICE_FILE;
     }
+    if (ntk_links(&d->img))
+        ntk_services();             /* NTKERN for its services, before it starts */
     struct ddb *ddb = (struct ddb *)d->img.ddb;
     if (ddb->req_device && vmm_dev_by_id(ddb->req_device)) {
         kprintf("vxdldr: %s: device id %x is taken\n", file, ddb->req_device);

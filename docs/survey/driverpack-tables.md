@@ -8,7 +8,7 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 
 | Kind | Files in the pack | Installed by a Windows 98 INF | Of those, everything they import is there |
 |---|---|---|---|
-| VxD (LE) | 309 | 300 | 123 |
+| VxD (LE) | 309 | 300 | 130 |
 | 16-bit (NE: .DRV, .DLL) | 312 | 233 | 69 |
 | Win32 (PE: .DLL, .EXE, .CPL) | 549 | 483 | 397 |
 | kernel mode (PE: .SYS, .MPD) | 134 | 123 | 5 |
@@ -18,7 +18,7 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 
 | Class | Driver folders | Folders with every file complete | Files complete |
 |---|---|---|---|
-| GFX | 41 | 2 | 430 of 582 |
+| GFX | 41 | 2 | 437 of 582 |
 | HDC | 35 | 1 | 20 of 87 |
 | MBD | 1 | 0 | 2 of 4 |
 | NIC | 43 | 0 | 3 of 71 |
@@ -34,7 +34,6 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 | APM 0026h | 17 |
 | VMCPD 0011h | 14 |
 | PERF 0048h | 14 |
-| NTKERN 004Bh | 10 |
 | unknown 3AB7h | 7 |
 | VCOMM 002Bh | 7 |
 | VMD 000Ch | 4 |
@@ -252,8 +251,6 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 | NTOSKRNL.EXE!wcscspn | 6 |
 | NTOSKRNL.EXE!IoIsOperationSynchronous | 4 |
 | NTOSKRNL.EXE!IoRegisterFsRegistrationChange | 4 |
-| NTOSKRNL.EXE!ZwCreateFile | 4 |
-| NTOSKRNL.EXE!ZwDeviceIoControlFile | 4 |
 | NTOSKRNL.EXE!ZwMapViewOfSection | 3 |
 | NTOSKRNL.EXE!ZwOpenSection | 3 |
 | NTOSKRNL.EXE!ZwUnmapViewOfSection | 3 |
@@ -374,10 +371,10 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 | base\[HDC]_rloew_generic_ahci | 1 | 1 |  |
 | base\[HDC]_silicon_image_sil0680 | 4 | 0 | NTOSKRNL.EXE!wcscspn, SCSIPORT.SYS (module), APM 0026h (device), SETUPAPI.DLL!SetupDiGetClassInstallParamsA |
 | base\[HDC]_silicon_image_sil0680_raid | 3 | 0 | NTOSKRNL.EXE!wcscspn, SCSIPORT.SYS (module), APM 0026h (device) |
-| base\[HDC]_silicon_image_sil3x12 | 4 | 0 | SCSIPORT.SYS (module), NTOSKRNL.EXE!IoIsOperationSynchronous, NTOSKRNL.EXE!IoRegisterFsRegistrationChange, NTOSKRNL.EXE!ZwCreateFile |
-| base\[HDC]_silicon_image_sil3x12_nonraid | 5 | 1 | SCSIPORT.SYS (module), NTOSKRNL.EXE!IoIsOperationSynchronous, NTOSKRNL.EXE!IoRegisterFsRegistrationChange, NTOSKRNL.EXE!ZwCreateFile |
-| base\[HDC]_silicon_image_sil3x14 | 4 | 0 | SCSIPORT.SYS (module), NTOSKRNL.EXE!IoIsOperationSynchronous, NTOSKRNL.EXE!IoRegisterFsRegistrationChange, NTOSKRNL.EXE!ZwCreateFile |
-| base\[HDC]_silicon_image_sil3x14_nonraid | 4 | 0 | SCSIPORT.SYS (module), NTOSKRNL.EXE!IoIsOperationSynchronous, NTOSKRNL.EXE!IoRegisterFsRegistrationChange, NTOSKRNL.EXE!ZwCreateFile |
+| base\[HDC]_silicon_image_sil3x12 | 4 | 0 | SCSIPORT.SYS (module), NTOSKRNL.EXE!IoIsOperationSynchronous, NTOSKRNL.EXE!IoRegisterFsRegistrationChange, APM 0026h (device) |
+| base\[HDC]_silicon_image_sil3x12_nonraid | 5 | 1 | SCSIPORT.SYS (module), NTOSKRNL.EXE!IoIsOperationSynchronous, NTOSKRNL.EXE!IoRegisterFsRegistrationChange, APM 0026h (device) |
+| base\[HDC]_silicon_image_sil3x14 | 4 | 0 | SCSIPORT.SYS (module), NTOSKRNL.EXE!IoIsOperationSynchronous, NTOSKRNL.EXE!IoRegisterFsRegistrationChange, APM 0026h (device) |
+| base\[HDC]_silicon_image_sil3x14_nonraid | 4 | 0 | SCSIPORT.SYS (module), NTOSKRNL.EXE!IoIsOperationSynchronous, NTOSKRNL.EXE!IoRegisterFsRegistrationChange, APM 0026h (device) |
 | base\[HDC]_sis_18x_raid | 2 | 0 | APM 0026h (device), SCSIPORT.SYS (module) |
 | base\[HDC]_sweetlow_mass_storage | 0 | 0 |  |
 | base\[HDC]_sweetlow_nvme | 2 | 1 | SCSIPORT.SYS (module) |
@@ -458,9 +455,9 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 | extra\[GFX]_ati_radeon_7-8-9xxx_3.06 | 24 | 13 | GDI32.DLL!GetRandomRgn, KERNEL32.DLL!CreateWaitableTimerA, KERNEL32.DLL!SetWaitableTimer, ADVAPI32.DLL!ImpersonateLoggedOnUser |
 | extra\[GFX]_ati_rage_128 | 46 | 29 | STREAM.SYS (module), SETUPX.304, COMMCTRL (module), KERNEL.413 |
 | extra\[GFX]_geforce_7.76 | 34 | 29 | VWIN32._VWIN32_WaitSingleObject, PCI.DLL (module), USER.275, DDRAW (DirectDraw VxD) 004Ah (device) |
-| extra\[GFX]_matrox_all | 64 | 51 | NTKERN 004Bh (device), KERNEL32.DLL!GetFileAttributesExA, SHELL32.DLL!SHLoadInProc, ADVAPI32.DLL!AccessCheck |
+| extra\[GFX]_matrox_all | 64 | 57 | KERNEL32.DLL!GetFileAttributesExA, SHELL32.DLL!SHLoadInProc, ADVAPI32.DLL!AccessCheck, ADVAPI32.DLL!ImpersonateSelf |
 | extra\[GFX]_nvidia_riva128 | 11 | 9 | USER.275, DDRAW (DirectDraw VxD) 004Ah (device), VMM._ContextSwitch, VMM._GetCurrentContext |
-| extra\[GFX]_powervr_kyro | 33 | 22 | ADVAPI32.DLL!InitiateSystemShutdownA, OLEAUT32.DLL!411, WININET.DLL (module), unknown 3DF6h (device) |
+| extra\[GFX]_powervr_kyro | 33 | 23 | ADVAPI32.DLL!InitiateSystemShutdownA, OLEAUT32.DLL!411, WININET.DLL (module), unknown 3DF6h (device) |
 | extra\[GFX]_powervr_pcx1_pcx2 | 11 | 11 |  |
 | extra\[GFX]_s3_unichrome_intel | 12 | 10 | DDRAW (DirectDraw VxD) 004Ah (device), ADVAPI32.DLL!SetEntriesInAclA, POWRPROF.DLL (module) |
 | extra\[GFX]_s3_unichrome_k8 | 11 | 10 | DDRAW (DirectDraw VxD) 004Ah (device) |

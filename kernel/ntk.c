@@ -16,7 +16,8 @@
  *   433h  ReadFile, 434h WriteFile on handle EBX: ESI = buffer, ECX =
  *         bytes: ECX = bytes moved
  * EAX = 0 or a Win32 error code (2 when no WDM layer is loaded). Our
- * design. */
+ * design. NTKERN.VXD is also loaded, earlier and alone, when a VxD links to
+ * NTKERN's VxD services (ntk_links below). */
 #include "kernel.h"
 #include "vmmint.h"
 #include "ntkapi.h"
@@ -189,18 +190,70 @@ static const struct ntk_kapi kapi = {
     .reg_delete_value = k_reg_delete_value,
     .reg_delete_key = k_reg_delete_key,
     .pcr_selector = pcr_selector,
+    .cache_range = kdrv_cache_range,
 };
+
+/* NTKERN's VxD services (docs/WDM.md, "Services for VxDs"). Display
+ * drivers' VxDs link to them without any WDM device in the machine. A
+ * VxD's links are "INT 20h; dd device << 16 | service" pairs in its code,
+ * resolved when they first run; the file can only be read while the
+ * system starts, so the loaders (vmm.c, vxdldr.c) look for links to
+ * device 4Bh in each VxD they load and then load NTKERN.VXD (4 KB, not
+ * NTOSKRNL) before the VxD gets its first control message. Links made
+ * before it was there reach it as well (vmm_add_device). */
+#define NTKERN_ID 0x4Bu
+static struct ddb *ntk_ddb;
+static int ntk_loading;
+
+int ntk_links(const struct le_image *img)
+{
+    if (ntk_ddb || ntk_loading)
+        return 0;
+    for (u32 i = 0; i < img->nobj; i++) {
+        if (!(img->flags[i] & 4) || img->size[i] < 6)   /* executable objects */
+            continue;
+        const u8 *p = (const u8 *)img->base[i];
+        for (u32 j = 0; j + 6 <= img->size[i]; j++)
+            if (p[j] == 0xCD && p[j + 1] == 0x20 && p[j + 4] == NTKERN_ID && p[j + 5] == 0)
+                return 1;
+    }
+    return 0;
+}
+
+void ntk_services(void)
+{
+    if (ntk_ddb || ntk_loading || !vmm_boot_io())
+        return;
+    ntk_loading = 1;
+    struct ddb *dd = NULL;
+    u32 h, e = vxdldr_load("NTKERN.VXD", VXDLDR_INIT_DEVICE, &dd, &h);
+    ntk_loading = 0;
+    if (e) {
+        kprintf("ntk: NTKERN.VXD not loaded for VxD services (VXDLDR error %u)\n", e);
+        return;
+    }
+    u32 eax = 0;
+    if (!vmm_control(dd, W98RW_NTK_SERVICES, 0, (u32)&kapi, 0, 0, &eax)) {
+        kprintf("ntk: NTKERN.VXD refused its VxD services\n");
+        return;
+    }
+    ntk_ddb = dd;
+    kprintf("ntk: NTKERN loaded for VxD services\n");
+}
 
 /* configmg_boot: load NTKERN.VXD and hand it the devices */
 void ntk_boot(void)
 {
     if (!devs.n)
         return;
-    struct ddb *dd = NULL;
-    u32 h, e = vxdldr_load("NTKERN.VXD", VXDLDR_INIT_DEVICE, &dd, &h);
-    if (e) {
-        kprintf("ntk: NTKERN.VXD not loaded (VXDLDR error %u)\n", e);
-        return;
+    struct ddb *dd = ntk_ddb;
+    if (!dd) {
+        u32 h, e = vxdldr_load("NTKERN.VXD", VXDLDR_INIT_DEVICE, &dd, &h);
+        if (e) {
+            kprintf("ntk: NTKERN.VXD not loaded (VXDLDR error %u)\n", e);
+            return;
+        }
+        ntk_ddb = dd;
     }
     u32 eax = 0;
     int ok = vmm_control(dd, W98RW_NTK_START, 0, (u32)&kapi, (u32)&devs, 0, &eax);

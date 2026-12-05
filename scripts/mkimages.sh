@@ -176,7 +176,8 @@ mcopy -o -i "$b/ati.img" "$b/DONE.COM" ::/
 # wdm.img: the WDM layer (docs/WDM.md) with QEMU's edu device: DRVINST
 # installs TESTWDM.INF into a registry of its own (DevLoader=*NTKERN,
 # TESTWDM.SYS in SYSTEM32\DRIVERS), NTKERN.VXD, NTOSKRNL.EXE and HAL.DLL
-# are in SYSTEM; WDMTEST talks to the driver
+# are in SYSTEM; WDMTEST talks to the driver. NTKTEST.VXD, a static VxD
+# on NTKERN's VxD services, makes the kernel load NTKERN.VXD early
 win0=$win config0=("${config[@]}")
 win="$tmp/wdmwin"
 cp -r "$win0" "$win"
@@ -185,8 +186,8 @@ cp "$root/tests/wdm/TESTWDM.INF" "$b/TESTWDM.SYS" "$src/"
 cp "$b/NTKERN.VXD" "$b/NTOSKRNL.EXE" "$b/HAL.DLL" "$win/SYSTEM/"
 [[ -f "$win/SYSTEM32/DRIVERS/TESTWDM.SYS" ]] || { echo 'TESTWDM.INF did not install TESTWDM.SYS' >&2; exit 1; }
 config=("$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT")
-only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/SYS1252.FON" "$b/OEM437.FON" "$b/WDMTEST.EXE")
-mk "$b/wdm.img" '@ECHO OFF' 'W98RW /T' 'W32RUN WDMTEST /T' 'DONE'
+only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/SYS1252.FON" "$b/OEM437.FON" "$b/WDMTEST.EXE" "$b/NTKTEST.VXD")
+mk "$b/wdm.img" '@ECHO OFF' 'W98RW /T NTKTEST.VXD' 'W32RUN WDMTEST /T' 'DONE'
 mcopy -o -s -i "$b/wdm.img" "$win/SYSTEM32" ::/
 mcopy -o -i "$b/wdm.img" "$b/DONE.COM" ::/
 win=$win0 config=("${config0[@]}")

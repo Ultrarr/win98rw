@@ -151,8 +151,10 @@ static inline void wbinvd(void) { __asm__ volatile("wbinvd" ::: "memory"); }
 #define MSR_MTRR_DEFTYPE 0x2FF
 #define MSR_PAT 0x277
 
+static int mtrr_wc(u32 phys, u32 size);
+static u32 mtrr_count(void);
+
 static int wc_how = -1;             /* 0 none, 1 PAT entry 1 is WC, 2 MTRRs */
-static u32 mtrr_vars;
 
 /* the cache off and flushed around a change of the memory types (Intel's
  * documented sequence for MTRRs and the PAT, one processor) */
@@ -189,12 +191,8 @@ static void wc_init(void)
         wrmsr(MSR_PAT, (rdmsr(MSR_PAT) & ~0xFF00ull) | 0x0100ull);
         types_end(fl);
         wc_how = 1;
-    } else if (boot.cpu_features & CPUID_MTRR) {
-        u64 cap = rdmsr(MSR_MTRRCAP);
-        if (cap & 0x400) {          /* WC is a supported type */
-            mtrr_vars = (u32)cap & 0xFF;
-            wc_how = 2;
-        }
+    } else if (mtrr_count()) {
+        wc_how = 2;
     }
     kprintf("kdrv: write combining %s\n", wc_how == 1 ? "through the PAT" : wc_how == 2 ? "through MTRRs" : "not available");
 }
@@ -211,6 +209,35 @@ static u32 wc_range(u32 phys, u32 size, u32 *cache)
     }
     if (wc_how != 2)
         return 0;
+    if (!mtrr_wc(phys, size))
+        return 0;
+    *cache = 0;                     /* the MTRR decides */
+    return 1;
+}
+
+/* The variable MTRRs (Pentium Pro and later; also on CPUs that pick the
+ * PAT above): their number, 0 if write combining cannot be set there. */
+static u32 mtrr_count(void)
+{
+    static int n = -1;
+    if (n < 0) {
+        n = 0;
+        if (boot.has_cpuid && (boot.cpu_features & CPUID_MTRR)) {
+            u64 cap = rdmsr(MSR_MTRRCAP);
+            if (cap & 0x400)        /* WC is a supported type */
+                n = (int)(cap & 0xFF);
+        }
+    }
+    return (u32)n;
+}
+
+/* [phys, phys + size) write combining through a free variable MTRR (one
+ * aligned power of two covers it): 1 if it is (or was already) */
+static int mtrr_wc(u32 phys, u32 size)
+{
+    u32 nvars = mtrr_count();
+    if (!nvars)
+        return 0;
     u64 len = 4096;
     while (len < size)
         len <<= 1;
@@ -218,7 +245,7 @@ static u32 wc_range(u32 phys, u32 size, u32 *cache)
         return 0;                   /* an MTRR covers an aligned power of two */
     u64 mask = 0xFFFFFFFFFull;      /* 36 address bits (Pentium Pro, II) */
     int free_i = -1;
-    for (u32 i = 0; i < mtrr_vars; i++) {
+    for (u32 i = 0; i < nvars; i++) {
         u64 b = rdmsr(MSR_MTRR_BASE + 2 * i), m = rdmsr(MSR_MTRR_BASE + 2 * i + 1);
         if (!(m & 0x800)) {
             if (free_i < 0)
@@ -226,13 +253,9 @@ static u32 wc_range(u32 phys, u32 size, u32 *cache)
             continue;
         }
         u64 rm = m & mask & ~0xFFFull, rb = b & mask & ~0xFFFull, rsize = (~rm & mask) + 1;
-        if (rb < (u64)phys + len && (u64)phys < rb + rsize) {
-            if ((b & 0xFF) == 1 && rb <= phys && (u64)phys + len <= rb + rsize) {
-                *cache = 0;
-                return 1;                   /* already write combining */
-            }
-            return 0;                       /* another type there: it wins or mixes */
-        }
+        if (rb < (u64)phys + len && (u64)phys < rb + rsize)
+            /* already write combining, or another type that wins or mixes */
+            return (b & 0xFF) == 1 && rb <= phys && (u64)phys + len <= rb + rsize;
     }
     if (free_i < 0)
         return 0;
@@ -243,8 +266,18 @@ static u32 wc_range(u32 phys, u32 size, u32 *cache)
     wrmsr(MSR_MTRR_BASE + 2 * (u32)free_i + 1, (~(len - 1) & mask & ~0xFFFull) | 0x800);
     wrmsr(MSR_MTRR_DEFTYPE, def);
     types_end(fl);
-    *cache = 0;                     /* the MTRR decides */
     return 1;
+}
+
+/* NTKERN's _NtKernSetPhysicalCacheTypeRange (ntk.c): type 1 is write
+ * combining, the only one that changes anything */
+int kdrv_cache_range(u32 phys, u32 size, u32 type)
+{
+    if (type != 1 || !size)
+        return 0;
+    int ok = mtrr_wc(phys, size);
+    kprintf("kdrv: %x, %u KiB write combining: %s\n", phys, size / 1024, ok ? "MTRR" : "not possible");
+    return ok;
 }
 
 void kdrv_vendor_call(struct regs *r)
