@@ -210,6 +210,7 @@ extern u32 vm_count;
 void vm_init(void);
 void vm_map_low_all(uptr lin, u32 phys);
 void vm_inst_mod16(uptr lin, u16 clear, u16 set);  /* an instance word, in every VM */
+void vm_inst_put(uptr lin, const void *src, u32 n); /* instance bytes, in every VM */
 int vm_any_in_dos(void);                /* some VM is inside a DOS call */
 void vm_raise(struct regs *r, u32 irq);
 void vm_deliver_pending(struct regs *r);

@@ -132,6 +132,7 @@ is no longer shared.
 | `vpicd.c` (03h), `vdmad.c` (04h), `v86mmgr.c` (06h), `vdd.c` (0Ah), `vxdldr.c` (27h), `configmg.c` (33h, and MMDEVLDR 44Ah; device nodes for the PCI display adapters and the BIOS fixed disks, with their `HKLM\Enum` and `HKEY_DYN_DATA\Config Manager\Enum` keys) | VxDs built into the kernel |
 | `ios.c`, `ios.h`, `iosent.asm` | IOS (10h) ([cleanroom/ios.md](cleanroom/ios.md)): loads Windows 98's port and layer drivers from `SYSTEM\IOSUBSYS`, registers them, keeps the DCBs and their calldown lists and passes I/O packets through them; the kernel's ATA disks are DCBs served from the block cache, and a channel with a CD-ROM drive gets an IDE controller node for `ESDI_506.PDR` |
 | `config.c`, `regapi.c` | SYSTEM.INI and the registry for VxDs; the SYSTEM.DAT/USER.DAT hives and the registry for Win32 |
+| `usb.c`, `usb.h`, `uhci.c`, `ohci.c`, `usbhid.c`, `usbmsd.c`, `usbser.c` | the USB stack ([USB.md](USB.md)): UHCI and OHCI controllers (EHCI handed to its companions), polled from the timer, hubs, HID mice (into `input.c`) and keyboards (scan codes through the 8042), mass storage as disks of `kfs.c` (`DISK_USB0` and up), CDC-ACM and FTDI serial adapters with the kernel log on the first one; vendor API 450h–455h |
 | `ata.c`, `bcache.c`, `fat.c`, `kfs.c`, `kfs.h` | the kernel's own disks ([cleanroom/disk.md](cleanroom/disk.md)): the IDE/ATA driver (PIO, LBA28/48, CHS), the shared disk cache with lazy writes, FAT12/16/32, and the glue: DOS's redirector calls (INT 2Fh AH=11h) for the served drives in every VM, INT 13h/25h/26h from the cache, volume locks that hand a drive back to DOS, and the Win32 file calls (vendor API 420h–42Fh) |
 | `console.c`, `lib.c` | kernel log (port E9h in `/T` mode, a ring in memory, `panic`), a small libc |
 
@@ -215,6 +216,7 @@ with these packages and compilers in `PATH`.
 | `all` (default) | all programs and floppy images; `CPU=pmmx` or `CPU=p2` for the Pentium MMX or Pentium II/Crusoe build in `build/pmmx/` or `build/p2/` ([BUILD.md](BUILD.md)); every target takes `CPU=` |
 | `cpus` | `images` of all three CPU builds |
 | `images` | the floppies and test disks (`scripts/mkimages.sh`) and the `system.img` system disk (`scripts/mksystem.sh`) in `build/`; what each image holds: [TESTING.md](TESTING.md#images) |
+| `usb` | `usb.img` with a USB mouse, keyboard, flash drive and FTDI serial adapter: UHCI on the 486/20 MiB and Pentium III profiles, OHCI on the Pentium III profile (`USBTEST`, [USB.md](USB.md#tests)); `scripts/qemu-input.py` moves the mouse, types and pulls the stick out and back, `scripts/usbser-peer.py` is the far end of the serial line, `fsck.fat` checks the stick |
 | `system` | the same; `SYSTEM_MB=n` sets the size of `system.img`, `VCREDIST=1` adds the Visual C++ runtime installers ([VCREDIST.md](VCREDIST.md)), `DRIVERPACK=1` the driver pack ([DRIVERPACK.md](DRIVERPACK.md)) |
 | `test` | `all` + `hosttest` + running `test.img` in QEMU (`scripts/test-qemu.sh`) |
 | `hosttest` | unit tests on the host under ASan/UBSan |
@@ -276,6 +278,7 @@ line. Its runs are in groups (`TEST_GROUPS=`, all by default):
 | `GUITEST` | `tests/guitest.c`, `guitest.rc` | USER32/GDI32: windows, drawing with pixel checks, messages, controls, menus, resources, a process with a window, the desktop in 16/24/32 bpp through ChangeDisplaySettings |
 | `DRUNTEST` | `tests/druntest.c` | a DOS program with DPMI (`DPMITEST`) started from a desktop with a window, a thread and 3 MiB of memory: the handover with the image where the rule puts it, on disk and in memory, the desktop as it was afterwards; no handover without DPMI or with `W98RW_DOSRUN=OFF` ([DOSRUN.md](DOSRUN.md)) |
 | `DOSPRMPT /T` | `apps/dosprmpt/` | the DOS window: typing, the mouse through `MOUSTEST`, marking, copying and pasting, full screen and back |
+| `USBTEST` | `tests/usbtest.c` (on `usb.img`) | the USB devices, the stick as a drive (writing, reading, listing, hot plugging), the serial line both ways, USB mouse and keyboard input ([USB.md](USB.md#tests)) |
 | `MOUSTEST` | `tests/moustest.asm` | INT 33h in a DOS window, run by `DOSPRMPT /T` ([MOUSE.md](MOUSE.md)) |
 | `CONTROL /T` | `tools/control/` | the control panel (each page, the joystick type saved and put back) |
 | `SHELL /T` | `shell/` | taskbar buttons, Ctrl+Esc, the Start menu, starting DOS and Win32 programs |
@@ -328,6 +331,7 @@ DOS environment variables the system reads (`SET NAME=value` before
 | `W98RW_P6EMU=0` | kernel | turns off P6 instruction emulation |
 | `W98RW_DISK=BIOS` | kernel | leaves every drive to DOS and the BIOS (no kernel disk driver) |
 | `W98RW_DOSRUN=RAM`, `DISK`, `OFF` | KERNEL32 | where the desktop's image goes while a DOS program with DPMI has the machine, or no handover ([DOSRUN.md](DOSRUN.md)) |
+| `W98RW_USB=OFF`, `W98RW_USBLOG=1`, `W98RW_USBCON=OFF` | kernel | no USB stack (the BIOS keeps the controllers); log every USB transfer; no kernel log on the USB serial adapter ([USB.md](USB.md#environment-variables)) |
 | `W98RW_LINKS` (any value) | kernel | logs every VMM/VxD service a VxD links to, in order |
 | `W98RW_TRACE=1` | KERNEL32 | loader messages on the debug console |
 | `W98RW_APITRACE=1` | KERNEL32 | logs every call a program or its own DLLs make to another module (`api MODULE!name from address`): slow, for finding where a program gives up |
@@ -357,7 +361,7 @@ and runs `make test` for its build and groups of runs:
 | `pmmx` | Pentium MMX | `main` | `make bench` on the Pentium MMX profile | `win98rw-images-pmmx`, `win98rw-system-pmmx`, `bench-results-pmmx` |
 | `p2` | Pentium II/Crusoe | `main` | `make bench` on the Pentium III profile | `win98rw-images-p2`, `win98rw-system-p2`, `bench-results-p2` |
 | `486 sound` | 486 | `sound` | | `win98rw-logs-sound` |
-| `486 video, system, wine` | 486 | `video system` | `make winetest dxlog` | `win98rw-logs-video` |
+| `486 video, system, usb, wine` | 486 | `video system usb` | `make winetest dxlog` | `win98rw-logs-video` |
 
 The measuring jobs download `bench-results` of the last green `main` run
 of the same build and put the table against Windows 98 and that run into

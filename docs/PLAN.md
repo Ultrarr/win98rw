@@ -242,7 +242,8 @@ Left:
   playback and recording; tested in CI with `AC97WDM.SYS`, and by hand with
   the HD Audio driver of the driver pack)
 - [ ] The WDM sound drivers of the laptops
-- [ ] USB: not in this layer; win98rw will have its own stack
+- [x] USB: not in this layer; win98rw has its own stack in the kernel
+  ([USB.md](USB.md))
 
 ## Stage 7. Real hardware and speed
 

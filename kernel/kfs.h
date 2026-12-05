@@ -24,7 +24,20 @@ void ata_init(void);
 int ata_rw(u32 dev, u64 lba, u32 n, void *buf, int write);
 void ata_flush(u32 dev);
 
-/* bcache.c: 512-byte sectors of the ATA disks */
+/* the kernel's disks: ata[] numbers 0..ATA_MAX-1, then USB mass storage
+ * (usbmsd.c) from DISK_USB0 */
+#define USBD_MAX 4
+#define DISK_USB0 ATA_MAX
+#define DISK_MAX (ATA_MAX + USBD_MAX)
+u64 disk_sectors(u32 dev);
+int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write);
+int usbmsd_rw(u32 i, u64 lba, u32 n, void *buf, int write);
+u64 usbmsd_sectors(u32 i);
+void kfs_disk_added(u32 dev);       /* a USB disk came: its FAT volumes get drive letters */
+void kfs_disk_gone(u32 dev);        /* it went: its letters go, its cached sectors are dropped */
+int kfs_disk_busy(u32 dev);         /* a file of a volume of a gone disk is still open */
+
+/* bcache.c: 512-byte sectors of the disks */
 struct bcb {
     u32 dev, lba;
     u8 *data;
@@ -45,6 +58,7 @@ int bc_flush(int dev);                             /* -1: all devices; 0 or -1 *
 u32 bc_drain(u32 max, u32 max_ms);                 /* a part of the write-back: sectors written */
 u32 bc_capacity(void);                             /* sectors the cache can hold */
 void bc_forget(u32 dev, u32 lba, u32 n);           /* drop clean copies (after a write past the cache) */
+void bc_drop(u32 dev);                             /* every sector of a disk that went, written or not */
 u32 bc_dirty_count(void);
 u32 bc_dirty_age(void);                            /* ms since the oldest unwritten change */
 extern u32 bc_hits, bc_misses, bc_kb;
@@ -67,6 +81,7 @@ struct vol {
     u8 fsinfo_dirty, mirror;
     u8 locked;                      /* volume locks held by a DOS program: DOS has it */
     u8 remount;                     /* unlocked: back to the kernel when DOS lets go */
+    u8 dead;                        /* its USB disk went: the slot is free once no file of it is open */
 };
 extern struct vol vols[FAT_MAX_VOL];
 extern u32 nvols;

@@ -54,11 +54,11 @@ jobs:
             dir: build
             suffix: -sound
             tests: sound
-          - name: 486 video, system, wine
+          - name: 486 video, system, usb, wine
             cpu: '486'
             dir: build
             suffix: -video
-            tests: video system
+            tests: video system usb
             wine: true
     steps:
       - uses: actions/checkout@v4

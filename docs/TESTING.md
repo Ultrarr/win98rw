@@ -29,7 +29,7 @@ it stops in the loader with `This build of win98rw needs a CPU with ...`
 | `input.img` | a 2.88 MB floppy for the joystick in 86Box: `DITEST` live, then the control panel's game controllers page | yes |
 | `test.img`, `hd.img` | the floppy and the 16 MiB IDE disk of the automatic tests; not needed by hand | yes |
 | `bench.img`, `bench-hd.img` | the floppy and the IDE disk of the speed measurements ([BENCH.md](BENCH.md)) | yes |
-| `sound.img`, `rec.img`, `video.img`, `ati.img`, `wdm.img`, `wdmsnd.img`, `wdmrec.img` | floppies of the automatic runs on QEMU's other sound chips, its AC'97 input, its Cirrus Logic and its ATI Radeon card, its `edu` device for the WDM layer, and its AC'97 for WDM sound and recording | no; `make images` builds them |
+| `sound.img`, `rec.img`, `video.img`, `ati.img`, `wdm.img`, `wdmsnd.img`, `wdmrec.img`, `usb.img` | floppies of the automatic runs on QEMU's other sound chips, its AC'97 input, its Cirrus Logic and its ATI Radeon card, its `edu` device for the WDM layer, its AC'97 for WDM sound and recording, and its USB controllers | no; `make images` builds them |
 
 ## The system disk
 
@@ -571,6 +571,25 @@ switch the power off, and the setting must be there after the next boot.
 `W32RUN REGEDIT /T` walks through the editor window by itself (keys,
 values of all types, renaming, export, deletion, import); expect
 `REGEDIT: PASS`.
+
+## USB
+
+On a laptop with USB (VAIO C1X and later), boot `system.img` with what
+you have plugged in: a USB mouse, a keyboard, a flash drive, a hub.
+
+- The mouse moves the desktop's pointer, the keyboard types in DOS
+  windows and Win32 programs, and its Num Lock and Caps Lock lights
+  follow the keys.
+- The flash drive shows up as the next free drive letter (or keeps the
+  letter the BIOS gave it). Copy a file on and off, wait two seconds,
+  pull the stick, put it back: the letter returns and the file is there.
+- With a Raspberry Pi Pico in a USB port and another computer on its
+  UART pins ([USB.md](USB.md#serial-adapters-and-the-debug-link)), the
+  other computer shows the kernel log from boot on.
+- If something is not found: the laptop's model, what is plugged in and,
+  if the Pico link works, the kernel log's lines starting with `usb`
+  (`SET W98RW_USBLOG=1` before `W98RW` adds every transfer). `SET W98RW_USB=OFF` gives the BIOS
+  back its USB keyboard and disk emulation.
 
 ## Installing drivers
 

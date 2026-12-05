@@ -20,12 +20,12 @@
 # the tests on each profile and the refusal on the CPU below, "sound" the
 # other sound chips, the PC speaker and recording, "video" the Cirrus and
 # ATI chip drivers and the WDM layer on QEMU's edu device, "system" the
-# system disk; CI runs them in parallel jobs.
+# system disk, "usb" the USB stack; CI runs them in parallel jobs.
 set -uo pipefail
 qemu=${QEMU:-qemu-system-i386}
 repeat=${REPEAT:-1}
 profiles=${PROFILES:-}
-groups=" ${TEST_GROUPS:-main sound video system} "
+groups=" ${TEST_GROUPS:-main sound video system usb} "
 want() { [[ $groups == *" $1 "* ]]; }   # a group of TEST_GROUPS
 "$qemu" --version | head -1
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -355,6 +355,79 @@ open(sys.argv[1], "wb").write(one * 1000 * 150)' "$home/tone.raw"
     rm -f "$home/tone.raw"
 else
     echo "SKIP rec-ac97: no ALSA in $qemu"
+fi
+# The USB stack (docs/USB.md, usb.img): QEMU's UHCI (PIIX3) or OHCI
+# controller with a USB mouse, keyboard, flash drive and FTDI serial
+# adapter (QEMU puts a hub in front of them when the root ports run out).
+# The flash drive is made here: an MBR and a FAT16 partition with
+# HELLO.TXT; the BIOS gives it a unit and DOS a drive letter, which the
+# kernel keeps when it takes the controller. scripts/qemu-input.py moves
+# the USB mouse, types on the USB keyboard and pulls the flash drive out
+# and puts it back (device_del, device_add: hence -blockdev); the serial
+# adapter's far end is scripts/usbser-peer.py (the kernel log comes out of
+# it, "PING" goes in). Afterwards fsck.fat checks the flash drive and the
+# files USBTEST and DOS wrote are looked for on it.
+usbrun() { # name cpu ram controller
+    local name=$1 cpu=$2 ram=$3 hc=$4 log="$logs/$1.log" mon="$logs/$1.mon" sock="$logs/$1.ser"
+    local stick="$logs/$1-stick.img" ser="$logs/$1-serial.txt" part="$logs/$1-stick-p.img"
+    rm -f "$log" "$mon" "$sock" "$ser"
+    truncate -s 0 "$stick"; truncate -s 32M "$stick"
+    python3 -c '
+import struct, sys
+with open(sys.argv[1], "r+b") as f:
+    f.seek(446); f.write(struct.pack("<BBBBBBBBII", 0, 0, 0, 0, 6, 0, 0, 0, 2048, 32 * 2048 - 2048))
+    f.seek(510); f.write(b"\x55\xaa")' "$stick"
+    mkfs.fat -F 16 -n USBSTICK --offset 2048 "$stick" > /dev/null
+    printf 'hello from the stick\n' > "$logs/HELLO.TXT"
+    mcopy -i "$stick@@1048576" "$logs/HELLO.TXT" ::/
+    rm -f "$logs/HELLO.TXT"
+    python3 "$root/scripts/qemu-input.py" "$log" "$mon" &
+    local input=$!
+    python3 "$root/scripts/usbser-peer.py" "$sock" "$ser" &
+    local peer=$!
+    timeout 150 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot \
+        -nic none -monitor "unix:$mon,server,nowait" -serial none \
+        -device "$hc",id=hc -device usb-mouse -device usb-kbd \
+        -blockdev driver=file,filename="$stick",node-name=stickf -blockdev driver=raw,file=stickf,node-name=st \
+        -device usb-storage,drive=st,id=stick \
+        -chardev socket,id=ser,path="$sock",server=on,wait=off -device usb-serial,chardev=ser \
+        -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+        -drive "file=$b/usb.img,format=raw,if=floppy,snapshot=on" \
+        -drive "file=$b/hd.img,format=raw,if=ide,snapshot=on" -boot a 2>/dev/null
+    local rc=$?
+    wait "$input" "$peer"
+    rm -f "$mon" "$sock"
+    local ok=1
+    for want in 'USBTEST: PASS' 'USBTEST: DOS on the flash drive: PASS' 'USBTEST: the stick came back as' \
+        'kfs: USB disk 4 is BIOS disk 81' 'ALL TESTS DONE'; do
+        grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }
+    done
+    for want in 'usbser: FTDI serial port, the kernel log goes out of it' 'USBTEST: out of the USB serial port'; do
+        grep -q "$want" "$ser" || { ok=0; echo "    missing on the serial port: $want"; }
+    done
+    dd if="$stick" of="$part" bs=512 skip=2048 status=none
+    if fsck.fat -n "$part" > "$part.txt" 2>&1 && mdir -i "$part" ::/DOSDIR/DONE.COM > /dev/null 2>&1 &&
+        [[ $(mdir -i "$part" -b ::/USBTEST.DAT 2>/dev/null) && $(mtype -i "$part" ::/USBTEST.DAT | wc -c) -eq 307200 ]]; then
+        echo "fsck.fat: the flash drive is clean, with USBTEST.DAT and DOSDIR\DONE.COM" >> "$log"
+    else
+        { echo "fsck.fat: the flash drive has errors or misses files"; cat "$part.txt"; } >> "$log"; ok=0
+    fi
+    rm -f "$stick" "$part" "$part.txt"
+    if [[ $rc -eq 1 && $ok -eq 1 ]]; then
+        echo "PASS $name"; summary+="$name 1/1  "
+        grep -E '^(usb|usbhid|usbmsd|usbser): |USBTEST: ' "$log" | sed 's/^/    /'
+    else
+        echo "FAIL $name (qemu exit $rc)"; fail=1; summary+="$name 0/1  "
+        sed 's/^/    /' "$log"
+    fi
+}
+if want usb; then
+    for p in "486 20 piix3-usb-uhci uhci" "pentium3 64 piix3-usb-uhci uhci" "pentium3 64 pci-ohci ohci"; do
+        set -- $p
+        [[ -n $profiles && " $profiles " != *" $1 "* ]] && continue
+        (( $(qemu_level "$1") < cpu_level )) && continue
+        usbrun "usb-$4-$1-$2m" "$1" "$2" "$3"
+    done
 fi
 # The system disk (build/system.img, scripts/mksystem.sh) as the primary
 # IDE disk, booted from its MBR without a floppy: FreeDOS, W98RW and the

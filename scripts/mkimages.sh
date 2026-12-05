@@ -21,6 +21,8 @@
 #   build/wdmsnd.img      (2.88 MB) kernel streaming: AC97WDM.SYS with KSTEST,
 #                         SNDTEST and DSTEST on QEMU's AC'97
 #   build/wdmrec.img      (2.88 MB) the same driver, RECTEST /R recording
+#   build/usb.img         (1.44 MB) the USB stack: USBTEST with QEMU's USB
+#                         mouse, keyboard, flash drive and serial adapter
 #   build/bench.img       starts DOS, then W98RW and the desktop shell from
 #   build/bench-hd.img    this IDE disk, with W32PROBE /B in the shell's
 #                         [Startup] (scripts/bench.sh, docs/BENCH.md)
@@ -219,6 +221,16 @@ mcopy -o -s -i "$b/wdmrec.img" "$win/SYSTEM32" ::/ ||
     { echo "wdmrec.img does not fit" >&2; exit 1; }
 mcopy -o -i "$b/wdmrec.img" "$b/DONE.COM" ::/
 win=$win0 config=("${config0[@]}")
+# usb.img: the USB stack (docs/USB.md) on QEMU's USB controllers with a
+# mouse, a keyboard, a flash drive and a serial adapter: USBTEST, then DOS
+# on the flash drive's letter (D:, after the IDE disk), a directory made and
+# files copied both ways, which USBTEST /D checks (and waits for the write)
+only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/SYS1252.FON" "$b/OEM437.FON" "$b/USBTEST.EXE")
+mk "$b/usb.img" '@ECHO OFF' 'W98RW /T' 'W32RUN USBTEST /T' 'MD D:\DOSDIR' 'COPY A:\DONE.COM D:\DOSDIR' \
+    'COPY D:\HELLO.TXT A:\HELLO2.TXT' 'W32RUN USBTEST /T /D' 'DONE'
+mcopy -o -i "$b/usb.img" "$b/DONE.COM" ::/
+printf 'FILES=40\r\nLASTDRIVE=Z\r\nSHELL=A:\\COMMAND.COM A:\\ /E:512 /P\r\n' > "$tmp/FDCONFIG.SYS"
+mcopy -o -i "$b/usb.img" "$tmp/FDCONFIG.SYS" ::/
 only=()
 
 # build/bench.img + build/bench-hd.img: boot like a user's machine (no

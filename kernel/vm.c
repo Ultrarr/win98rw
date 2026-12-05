@@ -44,6 +44,7 @@
  *
  * API: INT 2Fh AH=D9h, see vm_int2f. */
 #include "kernel.h"
+#include "usb.h"
 #include "bootinfo.h"
 #include "kfs.h"
 #include "ios.h"
@@ -168,6 +169,14 @@ void vm_inst_mod16(uptr a, u16 clear, u16 set)
             p[0] = (u8)w;
             p[1] = (u8)(w >> 8);
         }
+}
+
+void vm_inst_put(uptr a, const void *src, u32 n)
+{
+    for (u32 i = 0; i < MAX_VMS; i++)
+        if (vms[i].state != VM_FREE)
+            for (u32 k = 0; k < n; k++)
+                *inst_ptr(&vms[i], a + k) = ((const u8 *)src)[k];
 }
 
 int vm_any_in_dos(void)
@@ -606,6 +615,7 @@ void vm_irq0(struct regs *r)
     ntk_tick();                     /* WDM timers and DPCs (ntk.c) */
     vmmev_run();                    /* VxD events and time-outs (vmmev.c) */
     kbd_watch();                    /* a key nobody takes (kbd_watch) */
+    usb_tick();                     /* USB mice, keyboards, serial, ports (usb.c) */
     /* Every VM's timer runs in real time, as with VTD in 9x: a VM that is
      * not running collects its ticks and gets them when it runs again
      * (at most TICK_BACKLOG, so a long wait does not turn into a burst). */

@@ -6,6 +6,7 @@
  * a real-mode CPU would: push FLAGS/CS/IP on the V86 stack and jump through
  * the real-mode IVT. Hardware IRQs are reflected the same way. */
 #include "kernel.h"
+#include "usb.h"
 #include "bootinfo.h"
 #include "kfs.h"
 
@@ -288,6 +289,7 @@ NORETURN void v86_enter_dos(void)
     vdmad_init();
     xms_init();
     dpmi_init();
+    usb_init();                     /* USB (usb.c): its disks wait for kfs_init */
     kfs_init();                     /* the disks the kernel serves itself */
     registry_boot();                /* where SYSTEM.DAT, USER.DAT are */
     vmm_init(&init);                /* VxDs, if the loader brought any */
