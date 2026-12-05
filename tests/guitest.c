@@ -1155,8 +1155,9 @@ void __stdcall start(void)
 
     /* a DOS program a GUI program starts runs in a DOS window, next to the
      * desktop (W98RW_DOSRUN unset: no handover); DPMITEST is a DPMI client
-     * there, with a host of the window's VM */
-    if (testmode) {
+     * there, with a host of the window's VM (on disks that have both) */
+    if (testmode && GetFileAttributesA("DPMITEST.COM") != INVALID_FILE_ATTRIBUTES &&
+        SearchPathA(NULL, "DOSPRMPT.EXE", NULL, 0, NULL, NULL)) {
         STARTUPINFOA si = { .cb = sizeof si };
         PROCESS_INFORMATION pi;
         DWORD code = 1;
