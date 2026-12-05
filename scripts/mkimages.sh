@@ -14,7 +14,7 @@
 #                         panel's game controllers page (86Box)
 #   build/video.img       (2.88 MB) GUITEST, DXTEST and D3DTEST on QEMU's
 #                         Cirrus Logic card, with our chip driver
-#   build/ati.img         (1.44 MB) ACCTEST and D3DTEST on QEMU's ATI
+#   build/ati.img         (2.88 MB) ACCTEST and D3DTEST on QEMU's ATI
 #                         Radeon (ati-vga rv100), with our chip driver
 #   build/wdm.img         (1.44 MB) the WDM layer: TESTWDM.SYS on QEMU's edu
 #                         device and WDMTEST talking to it
@@ -80,7 +80,7 @@ dd if="$fd/boot.img" of="$tmp/BOOT.BIN" bs=512 count=1 status=none
 # 2.88 MB floppies (QEMU and 86Box take them; real hardware boots the
 # system disk, build/system.img): FreeDOS's boot sector from its 1.44 MB
 # image with a 2.88 MB BPB, then KERNEL.SYS as the first file
-big=(test.img interactive.img input.img video.img wdmsnd.img wdmrec.img)
+big=(test.img interactive.img input.img video.img ati.img wdmsnd.img wdmrec.img)
 mk() { # image autoexec-lines...  (files: $only if set, else the tests)
     local img=$1; shift
     local files=("${tests[@]}")
