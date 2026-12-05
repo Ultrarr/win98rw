@@ -21,7 +21,7 @@
 #define LASTLIT 5
 #define MFLIMIT 12
 
-static inline u32 rd32(const u8 *p) { u32 v; memcpy(&v, p, 4); return v; }
+static inline u32 load32(const u8 *p) { u32 v; memcpy(&v, p, 4); return v; }
 static inline u32 hash(u32 v) { return (v * 2654435761u) >> (32 - HBITS); }
 
 
@@ -82,10 +82,10 @@ u32 lz4_pack(const u8 *s, u32 n, u8 *d, u32 cap, u32 *work)
     u32 i = 0, anchor = 0, o = 0;
     if (n >= MFLIMIT + 1) {
         while (i + MFLIMIT <= n) {
-            u32 v = rd32(s + i), h = hash(v), e = tab[h];
+            u32 v = load32(s + i), h = hash(v), e = tab[h];
             tab[h] = gen << 16 | i;
             u32 m = e & 0xFFFF;
-            if ((e >> 16) != gen || rd32(s + m) != v) {
+            if ((e >> 16) != gen || load32(s + m) != v) {
                 i++;
                 continue;
             }
@@ -101,7 +101,7 @@ u32 lz4_pack(const u8 *s, u32 n, u8 *d, u32 cap, u32 *work)
             i += len;
             anchor = i;
             if (i + MFLIMIT <= n)       /* the position just before: often the next match */
-                tab[hash(rd32(s + i - 2))] = gen << 16 | (i - 2);
+                tab[hash(load32(s + i - 2))] = gen << 16 | (i - 2);
         }
     }
     return put_seq(d, o, cap, s + anchor, n - anchor, 0, 0);

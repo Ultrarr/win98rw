@@ -80,8 +80,6 @@ static __attribute__((noinline)) MMRESULT other(HWAVEOUT h, UINT m, DWORD_PTR a,
 
 /* ------------------------------------------------------------ copying */
 
-static int smp(const u8 *p, int bits) { return bits == 8 ? (p[0] - 128) << 8 : *(const short *)p; }
-
 /* Up to n app frames from src into the ring, converted, as long as the
  * card frames they make fit in room; returns the app frames taken. With
  * another rate, each card frame lies between the previous app frame and
@@ -97,7 +95,7 @@ static u32 put_frames(struct wout *w, const u8 *src, u32 n, u32 room)
     u8 tmp[512];
     u32 per = sizeof tmp / w->hw_frame, used = 0, in_tmp = 0;
     while (used < n) {
-        int l = smp(src, w->app.bits), r = w->app.ch == 2 ? smp(src + w->app.bits / 8, w->app.bits) : l;
+        int l = pcm_smp(src, w->app.bits), r = w->app.ch == 2 ? pcm_smp(src + w->app.bits / 8, w->app.bits) : l;
         u32 outs = same_rate ? 1 : w->ph >= 0x10000 ? 0 : (0x10000 - w->ph + w->step - 1) / w->step;
         if (outs > room)
             break;

@@ -45,8 +45,6 @@ int wavein_busy(void) { return open_i && open_i->pid == me() && open_i->running;
 
 /* ------------------------------------------------------------ copying */
 
-static int smp(const u8 *p, int bits) { return bits == 8 ? (p[0] - 128) * 256 : *(const short *)p; }
-
 static void put(struct win *w, u8 **dst, int a, int b)
 {
     if (w->app.ch == 1)
@@ -77,7 +75,7 @@ static u32 take(struct win *w, const u8 *src, u32 n, u8 *dst, u32 room, u32 *mad
     }
     u32 used = 0;
     while (used < n) {
-        int l = smp(src, w->hw.bits), r = w->hw.ch == 2 ? smp(src + w->hw.bits / 8, w->hw.bits) : l;
+        int l = pcm_smp(src, w->hw.bits), r = w->hw.ch == 2 ? pcm_smp(src + w->hw.bits / 8, w->hw.bits) : l;
         if (w->step == 0x10000) {
             if (!room)
                 break;

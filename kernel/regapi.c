@@ -137,15 +137,7 @@ void registry_client_gone(void) { nhk = 0; }
 
 /* ---------------------------------------------- the program's memory */
 
-static int umem(u32 p, u32 n)
-{
-    if (!p || p >= KBASE || n > KBASE - p)
-        return 0;
-    for (u32 a = p & ~0xFFFu; a < p + n; a += 4096)
-        if (mm_lin2phys(a) == 0xFFFFFFFFu)
-            return 0;
-    return 1;
-}
+static int umem(u32 p, u32 n) { return p && mm_mapped_range(p, n); }
 static int uopt(u32 p, u32 n) { return !p || umem(p, n); }
 
 static int ustr(u32 p)              /* NULL or a string of the program */

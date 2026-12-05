@@ -85,10 +85,8 @@ static u32 tds_phys;
 static u8 *bounce;
 static u32 bounce_phys;
 
-static inline void barrier(void) { __asm__ volatile("" ::: "memory"); }
 static u32 rd(struct ohci *o, u32 reg) { return *(volatile u32 *)(o->r + reg); }
 static void wr(struct ohci *o, u32 reg, u32 v) { *(volatile u32 *)(o->r + reg) = v; }
-static u32 phys_of(const void *p) { return V2P(p); }
 
 /* pipe slot i: ED at 512 + 96 i, two TDs after it, 64-byte buffer after them */
 static struct ed *slot_ed(struct ohci *o, u32 i) { return (struct ed *)(o->page + 512 + 96 * i); }

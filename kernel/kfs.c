@@ -869,7 +869,6 @@ static void ret_cf(struct regs *r, int err)
     v86_iret(r);
 }
 
-#define SET16(reg, v) ((reg) = ((reg) & 0xFFFF0000u) | ((v) & 0xFFFF))
 
 int kfs_int2f(struct regs *r)
 {
@@ -1558,17 +1557,7 @@ struct kfind {
 };
 #define KFIND_MAGIC 0x444E4946
 
-static int ucheck(u32 p, u32 n, int write)
-{
-    if (!n)
-        return 1;
-    if (!p || p >= KBASE || n > KBASE - p)
-        return 0;
-    for (u32 a = p & ~0xFFFu; a < p + n; a += 4096)
-        if (!mm_user_access(a, write))
-            return 0;
-    return 1;
-}
+static int ucheck(u32 p, u32 n, int write) { return mm_user_ok(p, n, write); }
 
 static int ustr(u32 p, char *buf, u32 size)
 {

@@ -54,12 +54,11 @@ static int ios_init;                /* IOS initialises its drivers (in Device_In
 static u32 handle(struct vm *v) { return (u32)cbs[v->id - 1]; }
 static struct vmcb *cb(struct vm *v) { return (struct vmcb *)cbs[v->id - 1]; }
 
-static int alive(struct vm *v) { return v->state != VM_FREE && v->state != VM_ZOMBIE; }
 
 static struct vm *vm_of(u32 h)
 {
     for (u32 i = 0; i < MAX_VMS; i++)
-        if (h == (u32)cbs[i] && alive(&vms[i]))
+        if (h == (u32)cbs[i] && vm_alive(&vms[i]))
             return &vms[i];
     return NULL;
 }
@@ -73,7 +72,7 @@ static struct regs *client_of(struct vm *v)
 static void sync_cbs(void)
 {
     for (u32 i = 0; i < MAX_VMS; i++)
-        if (alive(&vms[i]))
+        if (vm_alive(&vms[i]))
             cb(&vms[i])->client = (u32)&client_of(&vms[i])->edi;
 }
 
@@ -170,7 +169,7 @@ static void s_next_vm(struct sregs *f)
     u32 i = v ? v->id : 0;
     for (u32 k = 0; k < MAX_VMS; k++) {
         struct vm *w = &vms[(i + k) % MAX_VMS];
-        if (alive(w)) {
+        if (vm_alive(w)) {
             f->ebx = handle(w);
             return;
         }
@@ -608,7 +607,7 @@ static void global_trapping(struct sregs *f, int on)
         return;
     io_set_off(io_off_new, (u32)slot, !on);
     for (u32 i = 0; i < MAX_VMS; i++)
-        if (alive(&vms[i]))
+        if (vm_alive(&vms[i]))
             set_trapping(&vms[i], (u32)slot, on);
 }
 
@@ -2082,7 +2081,7 @@ static void s_next_thread(struct sregs *f)
         i++;
     for (u32 k = 1; k <= MAX_VMS; k++) {
         struct vm *w = &vms[(i + k) % MAX_VMS];
-        if (alive(w)) {
+        if (vm_alive(w)) {
             f->edi = (u32)thcbs[w->id - 1];
             return;
         }

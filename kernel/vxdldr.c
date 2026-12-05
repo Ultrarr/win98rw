@@ -148,8 +148,6 @@ static void drop(struct dyn *d, int later)
     free_dyn(d);
 }
 
-static u16 rd16(const u8 *p) { return (u16)(p[0] | p[1] << 8); }
-static u32 rd32(const u8 *p) { return (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
 
 /* The LE header of a file image, or NULL; *mflags = its module flags and
  * name = the module name (the first resident name). */

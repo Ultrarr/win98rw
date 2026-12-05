@@ -98,7 +98,6 @@ static void fail(struct regs *r, u8 code)
     r->eax &= 0xFFFF0000u;
     r->ebx = (r->ebx & ~0xFFu) | code;
 }
-#define SET16(f, v) ((f) = ((f) & 0xFFFF0000u) | ((v) & 0xFFFF))
 
 static int alloc(struct regs *r, u32 kb)
 {

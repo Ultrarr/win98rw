@@ -17,8 +17,6 @@ struct vol vols[FAT_MAX_VOL];
 u32 nvols;
 u8 kfs_upcase[128];                 /* 80h..FFh of the DOS code page (kfs.c) */
 
-static u16 rd16(const u8 *p) { return (u16)(p[0] | p[1] << 8); }
-static u32 rd32(const u8 *p) { return p[0] | p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24; }
 static void wr32(u8 *p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); p[3] = (u8)(v >> 24); }
 
 static void walk_forget(void);

@@ -64,7 +64,6 @@ static int fpu_present;
 
 static uptr lin(u32 seg, u32 off) { return (seg << 4) + (off & 0xFFFF); }
 static void *low(uptr a) { LAUNDER(a); return (void *)a; }
-#define SET16(f, v) ((f) = ((f) & 0xFFFF0000u) | ((v) & 0xFFFF))
 
 /* ------------------------------------------------------- instance data */
 
@@ -188,7 +187,6 @@ int vm_any_in_dos(void)
     return 0;
 }
 
-static int alive(struct vm *v) { return v->state != VM_FREE && v->state != VM_ZOMBIE; }
 
 void vm_map_low_all(uptr a, u32 phys)
 {
@@ -432,7 +430,7 @@ static int gate_open(struct vm *v, u8 fn)
     (void)fn;                       /* kept for per-function rules */
     for (u32 i = 0; i < MAX_VMS; i++) {
         struct vm *w = &vms[i];
-        if (w == v || !alive(w) || !in_dos(w))
+        if (w == v || !vm_alive(w) || !in_dos(w))
             continue;
         if (w->state != VM_PARKED)
             return 0;
@@ -682,7 +680,7 @@ void vm_irq_kernel(u32 irq)
         vmmev_run();                /* a VxD may wait for its own time-out */
         for (u32 i = 0; i < MAX_VMS; i++) {
             struct vm *w = &vms[i];
-            if (alive(w) && vtd_tick(w) && w->tick_pending < TICK_BACKLOG)
+            if (vm_alive(w) && vtd_tick(w) && w->tick_pending < TICK_BACKLOG)
                 w->tick_pending++;
         }
         outb(0x20, 0x60);
@@ -899,7 +897,7 @@ static void lfb_fence(int on)
 static int set_focus(struct vm *n, int force)
 {
     struct vm *o = vm_focus;
-    if (!n || n == o || (!force && !alive(n)))
+    if (!n || n == o || (!force && !vm_alive(n)))
         return 0;
     /* text modes only, except that the GUI sets a windowed VM's graphics
      * mode before giving it the screen (vvga.c) */
@@ -910,13 +908,13 @@ static int set_focus(struct vm *n, int force)
     /* a DOS window's VM leaves the screen in a graphics mode: it goes on
      * in its window if the virtual VGA has that mode, else it is stopped
      * there (its INT 10h waits) as before */
-    if (o != owner && o->dosbox && alive(o)) {
+    if (o != owner && o->dosbox && vm_alive(o)) {
         if (text_mode(o))
             vvga_off(o);
         else
             vvga_capture(o);
     }
-    if (alive(o) || o->state == VM_ZOMBIE) {
+    if (vm_alive(o) || o->state == VM_ZOMBIE) {
         for (u32 i = 0; i < 8; i++)
             memcpy(P2V(o->shadow[i]), P2V(0xB8000 + i * 4096), 4096);
         crtc_save(o);
@@ -1303,11 +1301,11 @@ static void vm_exit(struct regs *r)
     v->dosbox = 0;
     if (vm_focus == v) {
         struct vm *t = &vms[v->parent - 1];
-        while (!alive(t) && t->parent)
+        while (!vm_alive(t) && t->parent)
             t = &vms[t->parent - 1];
         if (owner)
             t = owner;
-        set_focus(alive(t) ? t : &vms[0], 1);
+        set_focus(vm_alive(t) ? t : &vms[0], 1);
     }
     struct vm *n = pick_next();
     if (!n)
@@ -1323,7 +1321,7 @@ static void vm_exit(struct regs *r)
  * ends). The system VM and a VM that is not alive cannot be suspended. */
 int vm_suspend(struct vm *v, int on)
 {
-    if (!alive(v) || (on && v->id == 1))
+    if (!vm_alive(v) || (on && v->id == 1))
         return 0;
     if (on) {
         if (v->suspended == 0xFF)
@@ -1342,7 +1340,7 @@ int vm_suspend(struct vm *v, int on)
  * resumed for it. The system VM cannot be closed. */
 int vm_close(struct vm *v)
 {
-    if (!alive(v) || v->id == 1)
+    if (!vm_alive(v) || v->id == 1)
         return 0;
     v->close_req = 1;
     v->suspended = 0;
@@ -1376,7 +1374,7 @@ void vm_text_dirty(struct vm *v, u32 off)
 
 static struct vm *vm_by_id(u32 id)
 {
-    return id >= 1 && id <= MAX_VMS && alive(&vms[id - 1]) ? &vms[id - 1] : NULL;
+    return id >= 1 && id <= MAX_VMS && vm_alive(&vms[id - 1]) ? &vms[id - 1] : NULL;
 }
 
 static int user_range(uptr a, u32 n)
@@ -1665,7 +1663,7 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
         u32 ev = owner_ev, req = 0;
         owner_ev = 0;
         for (u32 i = 0; i < MAX_VMS; i++)
-            if (vms[i].wants_full && alive(&vms[i]) && &vms[i] != vm_focus) {
+            if (vms[i].wants_full && vm_alive(&vms[i]) && &vms[i] != vm_focus) {
                 ev |= EV_WANTFULL;  /* until it is done: level, not edge */
                 req = vms[i].id;
             }

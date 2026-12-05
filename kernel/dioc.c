@@ -47,15 +47,7 @@ static struct dioc {
 } tab[MAX_DIOC];
 
 /* the program's memory (below the kernel, mapped) */
-static int user_ok(u32 p, u32 n)
-{
-    if (p >= KBASE || n > KBASE - p)
-        return 0;
-    for (u32 a = p & ~0xFFFu; n && a < p + n; a += 4096)
-        if (mm_lin2phys(a) == 0xFFFFFFFFu)
-            return 0;
-    return 1;
-}
+static int user_ok(u32 p, u32 n) { return mm_mapped_range(p, n); }
 
 static int user_str(u32 p, char *buf, u32 cap)
 {

@@ -250,17 +250,7 @@ void usbser_panic(const char *msg)
  *   453h  write: ESI = data, ECX = bytes (at most 4096) -> ECX = written
  *   454h  read: ESI = buffer, ECX = room -> ECX = bytes read (no wait)
  *   455h  EBX = 0: the kernel log stops going out, 1: it goes again */
-static int umem(uptr p, u32 n)
-{
-    if (!n)
-        return 1;
-    if (!p || p >= KBASE || n > KBASE - p)
-        return 0;
-    for (u32 a = p & ~0xFFFu; a < p + n; a += 4096)
-        if (!mm_user_access(a, 1))
-            return 0;
-    return 1;
-}
+static int umem(uptr p, u32 n) { return mm_user_ok(p, n, 1); }
 
 void usbser_vendor_call(struct regs *r)
 {

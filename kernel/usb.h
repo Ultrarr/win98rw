@@ -17,7 +17,10 @@ struct regs;
 /* results of transfers: bytes moved (>= 0) or one of these */
 #define USB_ERR (-1)                /* CRC, time-out, babble, buffer error: the device went? */
 #define USB_STALL (-2)              /* the endpoint said STALL */
-#define USB_TIMEOUT (-3)            /* the device kept saying NAK */
+#define USB_TIMEOUT (-3)            /* the device kept saying NAK before any of a bulk transfer went */
+
+/* the address a host controller is given for kernel memory */
+static inline u32 phys_of(const void *p) { return V2P(p); }
 
 /* standard requests (USB 2.0 9.4) */
 #define RT_IN 0x80

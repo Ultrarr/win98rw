@@ -85,12 +85,7 @@ struct uhci {
     u8 slot_used[NPIPE];
 };
 
-static inline u16 inw(u16 p) { u16 v; __asm__ volatile("inw %1,%0" : "=a"(v) : "Nd"(p)); return v; }
-static inline void outw(u16 p, u16 v) { __asm__ volatile("outw %0,%1" :: "a"(v), "Nd"(p)); }
-static inline void outl(u16 p, u32 v) { __asm__ volatile("outl %0,%1" :: "a"(v), "Nd"(p)); }
-static inline void barrier(void) { __asm__ volatile("" ::: "memory"); }
 
-static u32 phys_of(const void *p) { return V2P(p); }
 
 /* a pipe slot: queue head at 64 + 128 * i, its descriptor 16 bytes on, its buffer at + 64 */
 static struct qh *slot_qh(struct uhci *u, u32 i) { return (struct qh *)(u->page + 64 + 128 * i); }

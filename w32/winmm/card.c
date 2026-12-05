@@ -360,6 +360,20 @@ void card_update(void)
     card.last_off = off;
 }
 
+void card_scale(u8 *d, const u8 *src, u32 nb, u32 l, u32 r)
+{
+    int stereo = card.hw.ch == 2;
+    if (card.hw.bits == 16) {
+        const short *s = (const short *)src;
+        short *o = (short *)d;
+        for (u32 i = 0; i < nb / 2; i++)
+            o[i] = (short)(s[i] * (int)(stereo && (i & 1) ? r : l) >> 16);
+    } else {
+        for (u32 i = 0; i < nb; i++)
+            d[i] = (u8)(((int)src[i] - 128) * (int)(stereo && (i & 1) ? r : l) / 65536 + 128);
+    }
+}
+
 void card_mixer_apply(void)
 {
     if (card_probe() && card.drv->mixer)
