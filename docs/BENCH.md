@@ -184,8 +184,8 @@ writing a large file by 4 to 6 %. Writing a large file is close because
 both systems copy the data into their cache; win98rw also links the new
 clusters into the FAT as it goes, a run of clusters at a time (Windows 98
 allocates later). Write-back itself runs in the background (at most 64
-sectors or 2 ms per timer tick) and is not in these numbers on either
-system.
+sectors or 2 ms per timer tick before #170, by the disk's interrupt since)
+and is not in these numbers on either system.
 
 Windows 98's own numbers move between runs where a timer or the disk is
 involved: on the Pentium profile its FM.EXE row came out between 13.6 and
@@ -198,6 +198,49 @@ kernel's scheduler hint page (vendor API 31Ch) and enters the kernel only
 when another thread could run, so a `Sleep(0)` on the idle desktop costs
 about 60 instructions. The rest is the timer tick and the disk cache
 writing back what the probe wrote before it measured.
+
+### The disk by interrupt
+
+Since #170 the kernel's IDE driver is moved on by the disk's interrupt
+(IRQ 14/15, [cleanroom/disk.md](cleanroom/disk.md)): the kernel waits for
+a transfer with interrupts on and writes the cache back in the
+background, instead of polling the drive with interrupts off. QEMU's disk
+answers at once, so the rows above barely move (measured 2026-12-05,
+before and after, same QEMU 8.2):
+
+| Profile | Boot before | Boot after | Idle before | Idle after | File rows |
+|---|---:|---:|---:|---:|---|
+| 486-20m | 2,454 ms | 2,491 ms | 0.4 % | 0.3 % | the same (±4 µs) |
+| pentium-32m | 2,129 ms | 2,146 ms | 0.2 % | 0.1 % | the same |
+| pentium3-64m | 2,001 ms | 2,007 ms | 0.1 % | 0.1 % | the same |
+
+Boot is 0.3 to 1.5 % longer: each block of a PIO transfer now costs an
+interrupt (entry, EOI, return) where the poll cost a few status reads, and
+a drive in QEMU never makes the CPU wait long enough for that to pay off.
+
+What it changes shows on a slow disk.
+[`DISKBG.EXE`](../tools/diskbg/diskbg.c) (on `system.img` in `C:\TESTS`)
+measures how many rounds of a busy loop a program gets per 250 ms after it
+wrote 2 MiB (the cache then writes the rest back), against the same loop
+with no disk work, and how fast a 4 MiB file is read past the cache. On
+the Pentium MMX build in QEMU with the disk throttled to 1 MB/s
+(`-drive ...,throttling.bps-total=1048576`):
+
+| | Before | After |
+|---|---:|---:|
+| CPU the program keeps while the cache is written back (worst 250 ms, `-icount shift=3`) | 80–82 % | 97–99 % |
+| The same over 4 s | 96–97 % | 99 % |
+| Reading 4 MiB past the cache (no `-icount`) | 1,049 KB/s | 1,049 KB/s |
+
+Before, the timer interrupt wrote up to 64 sectors per tick and polled the
+drive until it had them; now the drive takes a run of up to 128 sectors
+while the program runs, and the interrupt that ends one starts the next.
+The read speed is the disk's in both. Under `-icount` QEMU skips the time
+the CPU halts to the next timer, so a throttled disk's waits look far
+longer than they are: timings of requests that wait (WRITE, READ) are
+taken without `-icount`, the CPU shares with it. On a laptop, run
+`C:\TESTS\DISKBG.EXE` with the old and the new system disk; it writes
+`C:\DISKBG.TXT`.
 
 ### What the speed comes from
 

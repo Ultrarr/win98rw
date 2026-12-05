@@ -221,7 +221,7 @@ static void flush_drives(void)
 
 void bc_idle(void)
 {
-    if (drain_devs && !ndirty && vtd_ms() - direct_since >= 1000)
+    if (drain_devs && !ndirty && vtd_ms() - direct_since >= 1000 && ata_idle() && !bc_pump())
         flush_drives();
 }
 
@@ -439,6 +439,7 @@ u32 bc_drain(u32 max, u32 max_ms)
 {
     if (!ndirty || !max)
         return 0;
+    ata_quiesce();                  /* wbuf may still be on its way to the disk */
     if (drain_i >= drain_n) {
         if (!grow_list())
             return bc_flush(-1) ? 0 : max;
@@ -477,10 +478,99 @@ u32 bc_drain(u32 max, u32 max_ms)
     return done;
 }
 
+/* ------------------------------------------- background write-back
+ * Where the disk's interrupt can move a request on by itself (ata.c), the
+ * write-back does not hold the kernel: a run of dirty sectors (at most
+ * RUN, in disk order, from the same list as bc_drain) is copied to wbuf,
+ * marked clean and handed to the disk, and the kernel goes back to the
+ * programs. The interrupt that ends it starts the next run, and once
+ * nothing is dirty a FLUSH CACHE of each disk written. A write that fails
+ * is lost, as in bc_drain. Every other user of wbuf, and every other
+ * request, waits for the run that goes (ata_quiesce), so writes and reads
+ * reach the disk in the order they were made. */
+static u8 pumping;
+
+/* the next piece; 1 if one goes (or one is still going), 0 if there is
+ * nothing to write or the disk cannot do it by itself (the caller then
+ * writes synchronously) */
+static int pump_next(void)
+{
+    if (!ata_idle())
+        return 1;
+    while (ndirty) {
+        if (drain_i >= drain_n) {
+            if (!grow_list())
+                return 0;
+            drain_n = drain_i = 0;
+            for (u32 i = 1; i <= nbcb; i++)
+                if (B(i)->dirty)
+                    list[drain_n++] = i;
+            sort_list(drain_n);
+            if (!drain_n)
+                return 0;
+        }
+        struct bcb *f = B(list[drain_i]);
+        if (!f->dirty) {
+            drain_i++;
+            continue;
+        }
+        if (f->dev >= ATA_MAX)
+            return 0;               /* a USB disk: written synchronously */
+        u32 j = drain_i + 1;
+        while (j < drain_n && j - drain_i < RUN && B(list[j])->dirty && B(list[j])->dev == f->dev &&
+               B(list[j])->lba == f->lba + (j - drain_i))
+            j++;
+        for (u32 k = drain_i; k < j; k++)
+            memcpy(wbuf + (k - drain_i) * 512, B(list[k])->data, 512);
+        if (ata_write_async(f->dev, f->lba, j - drain_i, wbuf))
+            return 0;
+        for (u32 k = drain_i; k < j; k++)
+            B(list[k])->dirty = 0;
+        ndirty -= j - drain_i;
+        drain_i = j;
+        if (!ndirty)
+            drain_n = drain_i = 0;
+        return 1;
+    }
+    for (u32 d = 0; d < ata_count; d++)
+        if (drain_devs & (1u << d)) {
+            if (ata_flush_async(d))
+                return 0;
+            drain_devs &= ~(1u << d);
+            return 1;
+        }
+    return 0;
+}
+
+int bc_pump(void)
+{
+    if (!ata_idle())
+        return 1;
+    ata_quiesce();                  /* the end of the last one is told */
+    pumping = (u8)pump_next();
+    return pumping;
+}
+
+void bc_write_next(void)
+{
+    if (pumping)
+        pumping = (u8)pump_next();
+}
+
+/* the disk has (or has not) taken a background run; dev is written to */
+void bc_write_done(int result, u32 dev)
+{
+    if (result)
+        kprintf("bcache: a background write to disk %u failed: lost\n", dev);
+    else if (dev < 32)
+        drain_devs |= 1u << dev;
+}
+
 u32 bc_capacity(void) { return maxbcb; }
 
 int bc_flush(int dev)
 {
+    ata_quiesce();                  /* a background write ends first: wbuf, and the order of writes */
     if (!ndirty) {
         flush_drives();
         return 0;

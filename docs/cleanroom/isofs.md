@@ -28,8 +28,10 @@ specified there.
   in the cylinder registers, PACKET (A0h), wait for DRQ, write the 12
   command bytes as 6 words; then, while the drive sets DRQ, read the
   number of bytes it puts in the cylinder registers; BSY and DRQ clear
-  end it, ERR means the sense data say why. Interrupts stay off (nIEN)
-  and the kernel polls, as for the disks.
+  end it, ERR means the sense data say why. The drive raises its
+  interrupt for each data piece and at the end; the kernel waits for it
+  as for the disks ([disk.md](disk.md), "Interrupts"), and polls where
+  the interrupt cannot come.
 - REQUEST SENSE (03h, 18 bytes): the sense key (byte 2, low nibble), ASC
   (12) and ASCQ (13). Key 2 is "not ready" (no disc: ASC 3Ah), key 6
   "unit attention" (a new disc): the command is sent once more.
