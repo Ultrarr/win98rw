@@ -177,7 +177,7 @@ PCSRC := adapter api connection dispatcher dll dma_slave drm drm_port filter_top
 	miniport_fmsynth pin_dmus pin_wavecyclic pin_wavepci pin_wavert pool port port_dmus port_topology \
 	port_wavecyclic port_wavepci port_wavert port_wavertstream power propertyhandler purecall registry \
 	resource service_group undoc unregister version
-$(RS)/gen/ddk/wdm.h: scripts/reactos.sh scripts/reactos.env tools/xdkgen.py
+$(RS)/gen/ddk/wdm.h: scripts/reactos.sh scripts/reactos.env tools/xdkgen.py $(wildcard ntkern/reactos/patches/*.patch)
 	bash scripts/reactos.sh
 	@touch $@
 $(RS)/drivers/%: $(RS)/gen/ddk/wdm.h ;

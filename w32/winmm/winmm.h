@@ -72,6 +72,7 @@ struct drv {
     u8 duplex;
 };
 extern const struct drv sb_drv, wss_drv, ac97_drv, spk_drv;
+extern struct drv wdm_drv;            /* wdm.c: rec_start is cleared without a capture pin */
 
 struct card {
     u8 probed, present;

@@ -120,14 +120,14 @@ void __stdcall start(void)
                                 FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED, NULL);
     CHECK(filter != INVALID_HANDLE_VALUE, "the filter did not open");
 
-    /* KSPROPERTY_PIN_CTYPES: two pins, the stream and the speaker */
+    /* KSPROPERTY_PIN_CTYPES: four pins, the streams, the speaker and the microphone */
     KSPROPERTY p;
     p.Set = KSPROPSETID_Pin;
     p.Id = KSPROPERTY_PIN_CTYPES;
     p.Flags = KSPROPERTY_TYPE_GET;
     ULONG pins = 0;
     DWORD n = 0;
-    CHECK(DeviceIoControl(filter, IOCTL_KS_PROPERTY, &p, sizeof p, &pins, sizeof pins, &n, NULL) && pins == 2,
+    CHECK(DeviceIoControl(filter, IOCTL_KS_PROPERTY, &p, sizeof p, &pins, sizeof pins, &n, NULL) && pins == 4,
           "pin count %u", (unsigned)pins);
 
     /* the pin: 16-bit stereo, 48 kHz */

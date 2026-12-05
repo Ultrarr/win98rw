@@ -669,6 +669,11 @@ const char *drv_install(struct drv_ctx *c, const struct drv_model *m, const char
     reg_set_str(hkr, "InfPath", infname);
     reg_set_str(hkr, "InfSection", m->section);
     reg_set_str(hkr, "MatchingDeviceId", hwid);
+    /* a WDM driver whose INF leaves DevLoader to the INFs it names in
+     * AlsoInstall or Needs (KS.Registration in ks.inf, Windows 98's own):
+     * NTKERN loads it (docs/WDM.md) */
+    if (reg_str(hkr, "NTMPDriver") && !reg_str(hkr, "DevLoader"))
+        reg_set_str(hkr, "DevLoader", "*ntkern");
     if (drv_reg_save(c->windir))
         return "cannot write the registry";
     return 0;
