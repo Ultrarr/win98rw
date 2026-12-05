@@ -219,6 +219,117 @@ static void test_install(const char *dir, const char *inf_src, const char *vxd)
 }
 
 /* the control panel's settings on the registry test_install left */
+static char *slurp(const char *path)
+{
+    unsigned long n;
+    return drv_read_file(path, &n);
+}
+
+/* Include/Needs/AlsoInstall, .HW, UpdateIniFields, UpdateAutoBat,
+ * UpdateCfgSys and DRVINST /R (tests/drivers/inc, tools/drvinst/inf) */
+static void test_includes(const char *dir, const char *testdrv)
+{
+    char drivers[300], root[300], img[300], win[300], p[1200];
+    snprintf(drivers, sizeof drivers, "%s", testdrv);
+    char *sl = strrchr(drivers, '/');
+    if (sl)
+        sl[1] = 0;
+    else
+        snprintf(drivers, sizeof drivers, "./");
+    snprintf(root, sizeof root, "%s../../", drivers);
+    snprintf(img, sizeof img, "%s/inc/", dir);
+    snprintf(win, sizeof win, "%sWINDOWS/", img);
+    snprintf(p, sizeof p, "rm -rf '%s' && mkdir -p '%sINF' '%ssrc' && cp '%s'tools/drvinst/inf/*.INF '%sINF/' && cp '%s'inc/* '%ssrc/'",
+             img, win, img, root, win, drivers, img);
+    CHECK(system(p) == 0);
+    snprintf(p, sizeof p, "%sSYSTEM.INI", win);
+    const char *ini = "[boot]\r\nshell=COMMAND.COM\r\ndrivers=mmsystem.dll msmixmgr.dll ; comment\r\n\r\n"
+                      "[386Enh]\r\nEMMExclude=A000-AFFF\r\nWild=old1.dll other.dll\r\n";
+    drv_write_file(p, ini, (unsigned long)strlen(ini));
+    snprintf(p, sizeof p, "%sAUTOEXEC.BAT", img);
+    const char *bat = "@ECHO OFF\r\nSET BLASTER=A220 I5\r\nC:\\OLDINIT.EXE /x\r\nPATH C:\\WINDOWS;C:\\\r\n"
+                      "C:\\WINDOWS\\W98RW\r\n:END\r\n";
+    drv_write_file(p, bat, (unsigned long)strlen(bat));
+    snprintf(p, sizeof p, "%sFDCONFIG.SYS", img);
+    const char *cfg = "FILES=40\r\nBUFFERS=20\r\nLASTDRIVE=Z\r\nDEVICE=C:\\OLDDRV.SYS\r\n";
+    drv_write_file(p, cfg, (unsigned long)strlen(cfg));
+
+    struct drv_ctx c;
+    memset(&c, 0, sizeof c);
+    c.windir = win;
+    c.quiet = 1;
+    snprintf(p, sizeof p, "%ssrc/INCTEST.INF", img);
+    struct inf *inf = drv_open(&c, p);
+    CHECK(inf);
+    if (!inf)
+        return;
+    int n;
+    struct drv_model *m = drv_models(inf, &n);
+    CHECK(n == 2);
+    char key[120];
+    const struct drv_model *wdm = drv_find(m, n, "PCI\\VEN_1234&DEV_5678");
+    CHECK(wdm && !drv_install(&c, wdm, 0, key, sizeof key));
+    CHECK(drv_reg_load(win) == 1);
+    char kp[200];
+    snprintf(kp, sizeof kp, "HKLM\\System\\CurrentControlSet\\Services\\Class\\%s", key);
+    struct rkey *hkr = reg_open_path(kp, 0);
+    CHECK(streq(reg_str(hkr, "DevLoader"), "*ntkern"));     /* KS.INF's KS.Registration */
+    CHECK(streq(reg_str(hkr, "VendorNeeds"), "1"));         /* Needs=DefaultInstall */
+    CHECK(streq(reg_str(hkr, "VendorAlso"), "1"));          /* AlsoInstall */
+    CHECK(streq(reg_str(reg_open_path("HKLM\\Software\\win98rw\\IncTest", 0), "Own"), "own"));
+    CHECK(streq(reg_str(reg_open_path("HKLM\\Enum\\PCI\\VEN_1234&DEV_5678\\0000", 0), "HwValue"), "hw"));
+    CHECK(c.ninc == 0);
+
+    const struct drv_model *dos = drv_find(m, n, "*W98RW02");
+    c.copied = c.missing = 0;
+    CHECK(dos && !drv_install(&c, dos, 0, key, sizeof key));
+    CHECK(c.copied == 1 && c.restart);
+    snprintf(p, sizeof p, "%sSYSTEM.INI", win);
+    char *t = slurp(p);
+    CHECK(t && strstr(t, "drivers=mmsystem.dll new.drv\r\n"));
+    CHECK(t && strstr(t, "EMMExclude=A000-AFFF,C000-CFFF\r\n"));
+    CHECK(t && strstr(t, "Wild=new.dll other.dll\r\n"));
+    CHECK(t && strstr(t, "IncTest=1\r\n"));
+    free(t);
+    snprintf(p, sizeof p, "%sAUTOEXEC.BAT", img);
+    t = slurp(p);
+    char want[600];
+    snprintf(want, sizeof want, "@ECHO OFF\r\nPATH %sSYSTEM;C:\\WINDOWS;C:\\\r\ndosinit.exe /q\r\nC:\\WINDOWS\\W98RW\r\n:END\r\n", win);
+    CHECK(t && streq(t, want));
+    if (t && !streq(t, want))
+        printf("AUTOEXEC.BAT:\n%s", t);
+    free(t);
+    snprintf(p, sizeof p, "%sFDCONFIG.SYS", img);
+    t = slurp(p);
+    CHECK(t && streq(t, "DEVICE=C:\\WINDOWS\\dosdrv.sys /x\r\nFILES=60\r\nBUFFERS=20\r\nLASTDRIVE=Z\r\n"));
+    if (t && !strstr(t, "FILES=60"))
+        printf("FDCONFIG.SYS:\n%s", t);
+    free(t);
+
+    /* removal: the uninstall directives, the driver key and Enum key */
+    snprintf(p, sizeof p, "%sSYSTEM/dosdrv.sys", win);
+    t = slurp(p);
+    CHECK(t != 0);
+    free(t);
+    CHECK(!drv_remove(&c, "*W98RW02"));
+    t = slurp(p);
+    CHECK(!t);
+    free(t);
+    CHECK(drv_reg_load(win) == 1);
+    CHECK(!reg_open_path("HKLM\\Enum\\ROOT\\*W98RW02\\0000", 0));
+    snprintf(kp, sizeof kp, "HKLM\\System\\CurrentControlSet\\Services\\Class\\%s", key);
+    CHECK(!reg_open_path(kp, 0));
+    CHECK(!reg_open_path("HKLM\\Software\\win98rw\\IncDos", 0));
+    CHECK(reg_open_path("HKLM\\Enum\\PCI\\VEN_1234&DEV_5678\\0000", 0) != 0);
+    snprintf(p, sizeof p, "%sSYSTEM.INI", win);
+    t = slurp(p);
+    CHECK(t && !strstr(t, "IncTest=1"));
+    free(t);
+    CHECK(drv_remove(&c, "*W98RW02") != 0);         /* nothing left to remove */
+    free(m);
+    inf_free(inf);
+}
+
 static void test_settings(const char *dir)
 {
     char win[300];
@@ -333,6 +444,7 @@ int main(int argc, char **argv)
     test_reg();
     test_ini();
     test_install(argv[1], argv[2], argv[3]);
+    test_includes(argv[1], argv[2]);
     test_settings(argv[1]);
     test_lang(argv[1]);
     printf("CFGTEST: %s\n", fails ? "FAIL" : "PASS");

@@ -25,6 +25,13 @@ struct drv_ctx {
     const char *instance;       /* the device's Enum key below HKLM\Enum
                                  * (PCI\VEN_..\BUS_..), or 0: from the id */
     char dirbuf[8][260];        /* directory ids handed to the INF parser */
+    /* during an install: the INFs named by Include and AlsoInstall, and
+     * the sections of other INFs already run (Needs, AlsoInstall) */
+    struct inf *inc[8];
+    int ninc;
+    struct { struct inf *inf; const char *sect; } done[32];
+    int ndone;
+    int restart;                /* the INF asked for a restart */
 };
 
 /* Opens the INF with the directory ids of ctx->windir. */
@@ -42,6 +49,13 @@ const char *drv_install(struct drv_ctx *c, const struct drv_model *m, const char
 /* Installs an install section that is not for a device (DefaultInstall);
  * returns 0 on success, else a message. */
 const char *drv_install_section(struct drv_ctx *c, const char *section);
+
+/* Removes a device's driver: the uninstall directives of its install
+ * section, if the INF has them (UninstallFiles, CleanFiles, UninstallReg,
+ * CleanReg, UninstallUpdateInis), then its driver key and Enum key.
+ * dev is a hardware id or the device's key below HKLM\Enum. Returns 0 on
+ * success, else a message. */
+const char *drv_remove(struct drv_ctx *c, const char *dev);
 
 /* The registry into reg.c's tree and back (common/regstore.h): under
  * win98rw the live one, elsewhere SYSTEM.DAT/USER.DAT in windir. */

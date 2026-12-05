@@ -391,8 +391,15 @@ def classify(data):
 
 # ------------------------------------------------------------ INF directives
 
-DRVINST_DIRECTIVES = {'COPYFILES', 'DELFILES', 'RENFILES', 'UPDATEINIS', 'ADDREG', 'DELREG'}
-IGNORED_OK = {'LOGCONFIG', 'DRIVERVER'}
+DRVINST_DIRECTIVES = {'COPYFILES', 'DELFILES', 'RENFILES', 'UPDATEINIS', 'ADDREG', 'DELREG',
+                      'INCLUDE', 'NEEDS', 'ALSOINSTALL', 'UPDATEINIFIELDS', 'UPDATEAUTOBAT',
+                      'UPDATECFGSYS', '[HW section]', 'REBOOT', 'RESTART',
+                      # at removal, DRVINST /R
+                      'UNINSTALLFILES', 'CLEANFILES', 'UNINSTALLREG', 'CLEANREG',
+                      'UNINSTALLUPDATEINIS'}
+# LogConfig and DriverVer need no action; AddService (.Services), BusType,
+# Characteristics and DeviceID are Windows NT's and Windows 98 ignores them
+IGNORED_OK = {'LOGCONFIG', 'DRIVERVER', '[SERVICES section]', 'BUSTYPE', 'CHARACTERISTICS', 'DEVICEID'}
 
 def inf_copied(path):
     """Names of the files a Windows 95/98 INF copies (all CopyFiles lists)."""
