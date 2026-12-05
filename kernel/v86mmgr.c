@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * V86MMGR (device 6), built into the kernel: its version and the API
- * translation buffer that VxDs use to pass data to DOS and the BIOS.
+ * V86MMGR (device 6), built into the kernel: its version, the API
+ * translation buffer that VxDs use to pass data to DOS and the BIOS, and
+ * a flat selector for a VM's V86 memory.
  *
- * Written from docs/cleanroom/vxd-services.md (sections 2 and 6.2) under
+ * Written from docs/cleanroom/vxd-services.md (sections 2, 6.2, 18) under
  * docs/CLEANROOM.md. Every VM starts with the same buffer, which W98RW.COM
  * keeps resident below the VMs' private memory (xlat_buf, 2 KiB). That is
  * enough because VxD code is never preempted here: a buffer is used and
@@ -104,6 +105,37 @@ static void s_free_buf(struct sregs *f)
     x->free += n;
 }
 
+/* Get_VM_Flat_Sel: EBX = VM -> EAX = a selector for its V86 memory (1 MiB
+ * + 64 KiB at its high linear address, which stays put while other VMs
+ * run). A ring-0 data selector in the GDT, one per VM, made on first use
+ * and kept (our choice: Windows gives one in the VM's LDT). CF if EBX is
+ * not a VM or the GDT is full. */
+static u16 flat_sel[MAX_VMS];
+static u32 flat_base[MAX_VMS];
+
+static void s_flat_sel(struct sregs *f)
+{
+    struct vm *v = vmm_vm_of(f->ebx);
+    if (!v) {
+        f->eflags |= EFL_CF;
+        return;
+    }
+    u32 i = v->id - 1, base = vmm_high_linear(v);
+    if (flat_sel[i] && flat_base[i] != base) {
+        gdt_free(flat_sel[i]);
+        flat_sel[i] = 0;
+    }
+    if (!flat_sel[i]) {
+        u32 lim = (0x110000u >> 12) - 1;    /* pages */
+        u64 d = (lim & 0xFFFFu) | (u64)(base & 0xFFFFFFu) << 16 | (u64)0x92 << 40 |
+                (u64)((lim >> 16) & 0xF) << 48 | (u64)0xC << 52 | (u64)(base >> 24) << 56;
+        flat_sel[i] = gdt_alloc(d);
+        flat_base[i] = base;
+    }
+    f->eax = flat_sel[i];
+    SETF(f, EFL_CF, !flat_sel[i]);
+}
+
 struct ddb v86mmgr_ddb = { .req_device = 6, .name = "V86MMGR " };
 
 void v86mmgr_services(void)
@@ -115,6 +147,7 @@ void v86mmgr_services(void)
         { 0x09, s_free_buf },
         { 0x0A, s_get_xlat },
         { 0x0B, s_set_xlat },
+        { 0x0C, s_flat_sel },
     };
     vmm_builtin(&v86mmgr_ddb, tab, sizeof tab / sizeof tab[0], s, sizeof s / sizeof s[0]);
 }

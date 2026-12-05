@@ -87,6 +87,11 @@ void vmmev_run(void)
     running = 0;
 }
 
+/* For the kernel's own services: a VM time-out calling proc (VxD code or
+ * a vmm_thunk) with EDX = ref; the handle, 0 if there is no room. */
+u32 vmmev_vm_timeout(u32 proc, u32 ref, u32 vm, u32 ms) { return add(EV_TO_VM, proc, ref, vm, ms); }
+void vmmev_cancel_timeout(u32 h) { cancel(h, 1); }
+
 /* Schedule_Global_Event / Call_Global_Event: ESI = procedure, EDX =
  * reference data; ESI = handle */
 static void s_global_event(struct sregs *f) { f->esi = add(EV_GLOBAL, f->esi, f->edx, 0, 0); }
