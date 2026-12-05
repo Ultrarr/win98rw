@@ -30,12 +30,12 @@ wizards.
 | # | Stage | Status |
 |---|---|---|
 | 1 | Test bench: container build, CI, tests in QEMU, 86Box profiles, the Windows 98 reference | done |
-| 2 | Kernel instead of VMM32: V86, XMS, DPMI, DOS machines, its own disks and USB | done; left: VCPI, DPMI outside VM 1 |
-| 3 | VxD drivers: LE loader, VMM services, the built-in VxDs, registry and SYSTEM.INI | `SB16.VXD`, display mini-VDDs and Windows 98's disk drivers run, Win32 programs reach VxDs; left: VCACHE and IFSMgr, real-mode initialisation |
+| 2 | Kernel instead of VMM32: V86, XMS, DPMI, DOS machines, its own disks, CD-ROM drives and USB | done; left: VCPI, DPMI outside VM 1 |
+| 3 | VxD drivers: LE loader, VMM services, the built-in VxDs (IOS, IFSMgr and VCACHE among them), registry and SYSTEM.INI | `SB16.VXD`, display mini-VDDs and Windows 98's disk drivers run, Win32 programs reach VxDs, file system drivers mount volumes; left: Windows 98's CDFS and VFAT, real-mode initialisation |
 | 4 | Win32: the system DLLs, processes, threads, exceptions | Winamp, IrfanView, GTA, 3DMark99 Max, 3DMark2000 and PCMark2002 run, the Visual C++ runtimes install; left: see below |
 | 5 | Shell and programs: SHELL, FM, CONTROL, REGEDIT, the DOS window | first versions done |
 | 6 | DirectX 1–9 and display and sound drivers | every interface runs on the software paths, the laptops' 2D chips have drivers, WDM and native 16-bit sound drivers play; left: 3D chip drivers, native display drivers beyond Cirrus, the laptops' WDM sound drivers |
-| 7 | Real hardware and speed | ahead of Windows 98 in QEMU; a system disk for CF/SD cards; left: the laptops themselves |
+| 7 | Real hardware and speed | ahead of Windows 98 on every measured row in QEMU, file calls included; a system disk for CF/SD cards; left: the laptops themselves |
 
 ## Stage 1. Test bench
 
@@ -80,10 +80,15 @@ Done:
   register over the kernel's disks, which stay on the kernel's own
   driver and cache; a channel with a CD-ROM drive goes to
   `ESDI_506.PDR` with the CD-ROM drivers above it.
-- IFSMgr and VCACHE built into the kernel ([cleanroom/ifsmgr.md](cleanroom/ifsmgr.md)):
-  file system drivers register and mount the volumes IOS finds (other
-  partitions of the kernel's disks, CD-ROM drives); their files are reached from Win32, DOS and
-  `IFSMgr_Ring0_FileIO`, and file system API hooks see the calls.
+- IFSMgr and VCACHE built into the kernel (#163,
+  [cleanroom/ifsmgr.md](cleanroom/ifsmgr.md)): file system drivers
+  register and mount the volumes IOS finds (other partitions of the
+  kernel's disks, CD-ROM drives); their files are reached from Win32, DOS
+  and `IFSMgr_Ring0_FileIO`, and file system API hooks see the calls.
+- CD-ROM drives (#164, [cleanroom/isofs.md](cleanroom/isofs.md)): the
+  kernel's own ATAPI driver on a channel with no disk, a CD-ROM DCB with
+  its own letter in IOS, ISO 9660 with Joliet long names as the kernel's
+  own read-only FSD, and MSCDEX's INT 2Fh calls for DOS programs.
 - DOS programs that need DPMI start from the desktop: the desktop goes out
   of memory as an LZ4 image (in memory with 20 MiB or more free, else in a
   file) and comes back when the program ends (#128, [DOSRUN.md](DOSRUN.md)).
@@ -132,14 +137,12 @@ Done:
   (`ESDI_506.PDR`, `DISKTSD`, `DISKVSD`, `CDTSD`, `CDVSD`, `APIX`,
   `VOLTRACK`, `SCSI1HLP`, `SMARTVSD`, `ATAPCHNG`); `SCSIPORT.PDR`,
   `HSFLOP.PDR` and `RMM.PDR` do not yet.
+- IFSMgr and VCACHE (#163) and the CD-ROM path (#164) are built in;
+  see stage 2. They are tested with an FSD of our own (`IFSTEST.VXD`)
+  and an ISO image in CI.
 
 Left:
 
-- [x] VCACHE and IFSMgr on top of IOS: FSDs mount the volumes the TSDs
-  describe (tested with an FSD of our own, `IFSTEST.VXD`)
-- [x] CD-ROM drives: the kernel's ATAPI driver, a CD-ROM DCB in IOS,
-  ISO 9660 + Joliet as the kernel's own FSD, MSCDEX's INT 2Fh calls
-  ([cleanroom/isofs.md](cleanroom/isofs.md))
 - [ ] Windows 98's CDFS and UDF (CDFS fails its init after VCDFSD's
   service 1, which nothing public describes); Windows 98's CD-ROM
   drivers under IOS (ESDI_506, CDVSD, VOLTRACK): their requests (IOS
@@ -305,13 +308,15 @@ Left:
 Done:
 
 - Speed and memory against Windows 98 on every CI run
-  ([BENCH.md](BENCH.md), #45, #54, #57, #68, #76): win98rw boots in a
-  third to a half of the time, uses six to seven times less memory,
-  starts programs 2.8 to 4 times faster and takes less of the idle CPU on
-  all three profiles.
+  ([BENCH.md](BENCH.md), #45, #54, #57, #68, #76, #162): every row
+  beats Windows 98 on all three profiles. win98rw reaches the desktop in
+  a quarter to two thirds of the time, uses about a fifth of the memory,
+  starts small programs 3.5 to 6 times faster, sends a message to
+  another process 4 to 5 times faster and takes less of the idle CPU.
 - File calls on the kernel's own disks are 1.7 to 7 times faster than
-  through DOS and, but for large writes, as fast as Windows 98 or faster
-  (#124).
+  through DOS (#124) and all faster than on Windows 98: opening a file
+  and listing a folder by about 40 %, small files by more than half,
+  reading by 40 %, writing a large file by 4 to 6 % (#162).
 - A profiler for QEMU (`scripts/qprof.sh`, [BENCH.md](BENCH.md)).
 - Three CPU builds, 486, Pentium MMX and Pentium II/Crusoe (#75,
   [BUILD.md](BUILD.md)).
@@ -324,7 +329,6 @@ Left:
 - [ ] Running on the laptops ([HARDWARE.md](HARDWARE.md)), the main tier
   first; the manual checks are collected in [TESTING.md](TESTING.md)
 - [ ] 86Box test machines ([../86box/README.md](../86box/README.md))
-- [ ] Writing a large file is about a third slower than on Windows 98
 - [ ] Real drawing speed (the blitters) on 86Box and the laptops
 
 ## Reliability
