@@ -22,7 +22,8 @@ from a hard disk or CF card straight into its desktop.
   machines, its own IDE disk driver, cache and FAT file system, and its
   own USB stack (mice, keyboards, flash drives, serial adapters).
 - **Windows 98 VxD drivers.** LE loader, VMM services and the built-in
-  VPICD, VDMAD, VXDLDR, V86MMGR, CONFIGMG, VDD and IOS. The real
+  VPICD, VDMAD, VXDLDR, V86MMGR, CONFIGMG, VDD, IOS, IFSMgr and VCACHE
+  (file system drivers mount the volumes IOS finds). The real
   `SB16.VXD` gets its card as a Plug and Play device, and DOS games in a
   DOS window play sound through it; Windows 98's layered disk drivers
   load over the kernel's disks.

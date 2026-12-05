@@ -46,7 +46,9 @@ how everything is built and tested. What is done and what is left:
 5. Disks: the kernel drives IDE disks itself, with its own cache and FAT
    file system. DOS programs in every VM reach those drives through
    DOS's redirector interface, Win32 programs straight through the
-   kernel; other drives (floppies, CD-ROM) stay with DOS and the BIOS.
+   kernel; other drives (floppies, CD-ROM) stay with DOS and the BIOS,
+   unless a file system driver mounts them through IFSMgr
+   ([cleanroom/ifsmgr.md](cleanroom/ifsmgr.md)).
 
 ### Address space
 
@@ -131,6 +133,7 @@ is no longer shared.
 | `vmmev.c` | Global/VM/priority events and time-outs, run from IRQ 0 |
 | `vxdsys.c` | SHELL (17h), VWIN32 (2Ah), VTD (05h), VKD (0Dh) and DDRAW (4Ah, write combining) services that display drivers' VxDs link to; ring-0 event handles |
 | `vpicd.c` (03h), `vdmad.c` (04h), `v86mmgr.c` (06h), `vdd.c` (0Ah), `vxdldr.c` (27h), `configmg.c` (33h, and MMDEVLDR 44Ah; device nodes for the PCI display adapters and the BIOS fixed disks, with their `HKLM\Enum` and `HKEY_DYN_DATA\Config Manager\Enum` keys) | VxDs built into the kernel |
+| `ifsmgr.c`, `vcache.c`, `ifs.h` | IFSMgr (40h) and VCACHE (48Bh) ([cleanroom/ifsmgr.md](cleanroom/ifsmgr.md)): file system drivers register and mount the drives IOS has that the kernel's FAT layer does not serve; requests with parsed Unicode paths, API hooks, events, `IFSMgr_Ring0_FileIO`, the string and time services; the cache blocks FSDs keep their buffers in |
 | `ios.c`, `ios.h`, `iosent.asm` | IOS (10h) ([cleanroom/ios.md](cleanroom/ios.md)): loads Windows 98's port and layer drivers from `SYSTEM\IOSUBSYS`, registers them, keeps the DCBs and their calldown lists and passes I/O packets through them; the kernel's ATA disks are DCBs served from the block cache, and a channel with a CD-ROM drive gets an IDE controller node for `ESDI_506.PDR` |
 | `config.c`, `regapi.c` | SYSTEM.INI and the registry for VxDs; the SYSTEM.DAT/USER.DAT hives and the registry for Win32 |
 | `usb.c`, `usb.h`, `uhci.c`, `ohci.c`, `usbhid.c`, `usbmsd.c`, `usbser.c` | the USB stack ([USB.md](USB.md)): UHCI and OHCI controllers (EHCI handed to its companions), polled from the timer, hubs, HID mice (into `input.c`) and keyboards (scan codes through the 8042), mass storage as disks of `kfs.c` (`DISK_USB0` and up), CDC-ACM, FTDI and CH340 serial adapters with the kernel log on the first one; vendor API 450h–455h |
@@ -257,7 +260,7 @@ line. Its runs are in groups (`TEST_GROUPS=`, all by default):
 | `main` | `test.img` with the `hd.img` IDE disk (16 MiB, one FAT16 partition, C:) and a Sound Blaster 16, on three profiles: 486/20 MiB, Pentium MMX/32 MiB, Pentium III/64 MiB. `scripts/qemu-input.py` types DITEST's keys and moves its mouse through the QEMU monitor, `scripts/wavcheck.py` looks for the tests' tones in QEMU's recording of the card, and `fsck.fat` checks the copy of C: the run wrote to. A build for a newer CPU is also started on the CPU below it, where its loader must refuse |
 | `sound` | `sound.img` (`SNDTEST`, `DSTEST` and `RECTEST`, each twice, and `DMTEST`) with QEMU's `cs4231a` and `AC97` and an `adlib` for FM, on the 486 and Pentium III profiles; once more with no sound device, for the PC speaker (its samples come back from the counts the kernel logs, `W98RW_PCSPKTAP`, `scripts/pcspk2wav.py`); `rec.img` (`RECTEST /R`) with `AC97` recording a tone from ALSA's file plugin, when QEMU has ALSA; `wdmsnd.img` with `AC97` on the 486 and Pentium III profiles (`AC97WDM.SYS` on PortCls and KS, `KSTEST`, then `SNDTEST` and `DSTEST` through WINMM's wdm backend, [WDM.md](WDM.md#sound)); `wdmrec.img` (`RECTEST /R` through the same driver) with the recorded tone, like `rec.img`; `native.img` (`SNDTEST` and `DSTEST` through WINMM's native backend and the test driver `W16SND.DRV`) on the 486 and Pentium III profiles |
 | `video` | `video.img` on QEMU's Cirrus Logic card (`KDRVTEST`, `ACCTEST`, `GUITEST`, `DXTEST`, `D3DTEST`, `OVLTEST`, also as the older Cirrus chips and with DirectDraw on the HEL) and `ati.img` on its Radeon 7000 (`ACCTEST`, `D3DTEST`); `scripts/cursorshot.py` checks the hardware cursor in a screenshot; `wdm.img` with QEMU's `edu` device on the 486 and Pentium III profiles (`TESTWDM.SYS` and `WDMTEST`, [WDM.md](WDM.md#tests)) |
-| `system` | `system.img` as the primary IDE disk: it must reach the shell on the 486 and Pentium III profiles (`scripts/sysboot.py` waits for it and takes a screenshot) and with a CF card's geometry on a BIOS without the INT 13h extensions; then the tests in `C:\TESTS` run from the disk |
+| `system` | `system.img` as the primary IDE disk: it must reach the shell on the 486 and Pentium III profiles (`scripts/sysboot.py` waits for it and takes a screenshot) and with a CF card's geometry on a BIOS without the INT 13h extensions; then the tests in `C:\TESTS` run from the disk; `ifs.img` with `ifs-disk.img` as the second IDE disk on the 486 and Pentium III profiles (`IFSTEST.VXD`, `IFSDOS`, `IFSW32`) |
 
 | Test | Source | What it checks |
 |---|---|---|
@@ -272,6 +275,7 @@ line. Its runs are in groups (`TEST_GROUPS=`, all by default):
 | `DOSWTEST` | `tests/doswtest.asm` | DOS windows for the GUI (INT 2Fh AH=D9h); a key left unread in the keyboard controller still comes |
 | `VXDTEST` + `TESTVXD.VXD` | `tests/vxdtest.asm`, `tests/testvxd.asm` | VMM services, V86 API, INT and port trapping, VPICD, the Sound Blaster node in CONFIGMG, VXDLDR, semaphores, V86MMGR |
 | `IOSTEST.VXD` | `tests/iostest.asm` (in `SYSTEM\IOSUBSYS` of `test.img`) | IOS: a value-added driver in the hard disk's calldown list, IOPs, synchronous and asynchronous reads, a write, an internal request |
+| `IFSTEST.VXD`, `IFSDOS`, `IFSW32` | `tests/ifstest.c`, `tests/ifstest.asm`, `tests/ifsdos.asm`, `tests/ifsw32.c` (on `ifs.img`) | IFSMgr: an FSD of our own mounts a partition of type 7Fh through the VRP and IOS; ring-0 file calls there and on C:, VCACHE blocks; the same files from DOS (the redirector) and Win32 (long names, patterns, a write in place) |
 | `SBTEST`, `SBTEST /V` | `tests/sbtest.asm` | SB16 sound through DMA and IRQ, in VM 1 and in a new VM |
 | `W32TEST` | `tests/w32test.c` | KERNEL32: console, memory (reserving, committing, running out of it), files, modules (with `W32TDLL.DLL` and `W32TDL2.DLL` from `tests/w32tdll.c`: a `DllMain` that refuses, a missing import, unloading), child processes, threads (also priorities: a busy thread above normal leaves one below normal little), exceptions, host calls with bad pointers, a thread without a stack, 30 files open at once, heaps made and destroyed, a current directory for each process |
 | `CONTEST` | `tests/contest.c` | the Win32 console |
@@ -336,6 +340,7 @@ DOS environment variables the system reads (`SET NAME=value` before
 | `BLASTER` | kernel, WINMM | the Sound Blaster node for CONFIGMG; the card's address, IRQ and DMA |
 | `W98RW_P6EMU=0` | kernel | turns off P6 instruction emulation |
 | `W98RW_DISK=BIOS` | kernel | leaves every drive to DOS and the BIOS (no kernel disk driver) |
+| `W98RW_IFSLOG=1`, `W98RW_VCACHE=n` | kernel | log every call to a file system driver; VCACHE's size in KiB (default 256) |
 | `W98RW_DOSRUN=RAM`, `DISK`, `OFF` | KERNEL32 | where the desktop's image goes while a DOS program with DPMI has the machine, or no handover ([DOSRUN.md](DOSRUN.md)) |
 | `W98RW_USB=OFF`, `W98RW_USBLOG=1`, `W98RW_USBCON=OFF` | kernel | no USB stack (the BIOS keeps the controllers); log every USB transfer; no kernel log on the USB serial adapter ([USB.md](USB.md#environment-variables)) |
 | `W98RW_LINKS` (any value) | kernel | logs every VMM/VxD service a VxD links to, in order |

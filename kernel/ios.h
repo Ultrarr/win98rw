@@ -367,6 +367,20 @@ struct PK irs_drivemap { struct irs h; u8 designtr; u32 drivemap; };
 #define IRS_FIRSTNXT_CHAR_DEV 9
 #define IRS_IS_DRVCOMPRESSED 10
 #define IRS_V_G_NO_DEVICE 0xA0
+#define IRS_SUCCESS 0
+#define IRS_V_G_CHAR 0x01
+#define IRS_M_C_R_UNCERTAIN_MEDIA 0xA2
+#define IRS_DRV_INT13_DRIVE 0x01
+#define IRS_DRV_REMOVABLE 0x04
+
+#define VRP_dmd_small_memory 0x0010
+#define VRP_dmd_word_align 0x0200
+#define VRP_dmd_dword_align 0x0400
+#define VRP_dmd_phys_sgd 0x0800
+#define VRP_dmd_phys_sgd_ptr 0x1000
+#define VRP_dmd_removable_supp 0x4000
+#define VRP_dmd_lock_unlock_media 0x00010000
+#define VRP_dmd_load_eject_media 0x00020000
 
 #undef PK
 
@@ -374,4 +388,6 @@ struct PK irs_drivemap { struct irs h; u8 designtr; u32 drivemap; };
 void ios_services(void);            /* the built-in IOS device and the kernel's disks as DCBs */
 void ios_boot(void);                /* after the static VxDs: port and value-added drivers */
 void ios_timer(void);               /* every timer tick: the AEP timer events */
+struct vrp *ios_get_vrp(u32 drive);   /* the drive's volume parameters (IRS_GET_VRP), NULL if no device */
+void ios_poll(void);                /* time-outs and timer events of the drivers, now */
 #endif

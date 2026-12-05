@@ -20,6 +20,7 @@
 #include "bootinfo.h"
 #include "vmmsvc.h"
 #include "vmmint.h"
+#include "ifs.h"
 #include <stddef.h>
 
 #define NSVC (sizeof vmm_svc_name / sizeof vmm_svc_name[0])
@@ -871,7 +872,7 @@ static struct slot *slots;
 
 static struct ddb *const builtins[] = {
     &vpicd_ddb, &vdmad_ddb, &configmg_ddb, &mmdevldr_ddb, &v86mmgr_ddb, &vxdldr_ddb, &vdd_ddb,
-    &ios_ddb, &shell_ddb, &vwin32_ddb, &vtd_ddb, &vkd_ddb, &vmd_ddb, &ddraw_ddb,
+    &ios_ddb, &ifs_ddb, &vcache_ddb, &shell_ddb, &vwin32_ddb, &vtd_ddb, &vkd_ddb, &vmd_ddb, &ddraw_ddb,
 };
 
 static int builtin_id(u32 id)
@@ -2092,6 +2093,10 @@ static u32 init_state;              /* SYSSTATE_* */
 static void s_init_state(struct sregs *f) { f->eax = init_state; }
 static void s_boot_flags(struct sregs *f) { f->eax = 0; }
 
+/* Get_System_Time_Address: the dword the clock tick keeps at the system
+ * time in ms (vtd.c keeps it in the scheduler's hint page) */
+static void s_system_time_addr(struct sregs *f) { f->eax = (u32)&sched_hint.ms; }
+
 static void s_get_ddb(struct sregs *f)
 {
     f->ecx = 0;
@@ -2789,6 +2794,7 @@ static void register_more(void)
     reg(0x10D, s_initial_thread);
     reg(0x111, s_init_state);
     reg(0x113, s_next_thread);
+    reg(0x144, s_system_time_addr);
     reg(0x146, s_get_ddb);
     reg(0x179, s_boot_flags);
     reg(0x0D, s_when_returns);
@@ -2866,6 +2872,8 @@ void vmm_init(struct regs *init)
     vxdldr_services();
     vdd_services();
     ios_services();                 /* the kernel's disks as IOS devices */
+    ifs_services();                 /* IFSMgr: file system drivers */
+    vcache_services();
     vxdsys_services();              /* SHELL, VWIN32, VTD, VKD, DDRAW */
     if (boot.gv86_len) {
         gv86_next = ((uptr)boot.gv86_seg << 4) + boot.gv86_off;
@@ -2950,6 +2958,7 @@ void vmm_init(struct regs *init)
         }
     }
     init_state = 0x40000000;        /* SYSSTATE_VXDINITCOMPLETED */
+    ifs_boot();                     /* the FSDs mount what IOS found */
     vdd_report();
     configmg_boot(devs, dev_file, ndevs);
     broadcast(3, &vms[0]);          /* Sys_VM_Init */

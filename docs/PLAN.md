@@ -80,6 +80,11 @@ Done:
   register over the kernel's disks, which stay on the kernel's own
   driver and cache; a channel with a CD-ROM drive goes to
   `ESDI_506.PDR` with the CD-ROM drivers above it.
+- IFSMgr and VCACHE built into the kernel ([cleanroom/ifsmgr.md](cleanroom/ifsmgr.md)):
+  file system drivers register and mount the volumes IOS finds (other
+  partitions of the kernel's disks, CD-ROM drives under Windows 98's
+  driver stack); their files are reached from Win32, DOS and
+  `IFSMgr_Ring0_FileIO`, and file system API hooks see the calls.
 - DOS programs that need DPMI start from the desktop: the desktop goes out
   of memory as an LZ4 image (in memory with 20 MiB or more free, else in a
   file) and comes back when the program ends (#128, [DOSRUN.md](DOSRUN.md)).
@@ -131,8 +136,13 @@ Done:
 
 Left:
 
-- [ ] VCACHE and IFSMgr on top of IOS, so that VFAT, CDFS and UDF
-  mount the volumes the TSDs describe
+- [x] VCACHE and IFSMgr on top of IOS: FSDs mount the volumes the TSDs
+  describe (tested with an FSD of our own, `IFSTEST.VXD`)
+- [ ] Windows 98's CDFS and UDF on a CD-ROM drive through ESDI_506 and
+  CDTSD; VFAT for FAT volumes the kernel does not serve (floppies).
+  CDFS loads and asks for VCDFSD (device 41h), which is not built in yet;
+  with ESDI_506 and the CD drivers loaded the kernel takes a page fault
+  in the CD stack (also before IFSMgr)
 - [ ] MSSBLST.VXD answers CR_FAILURE to CONFIG_START on an SB16; the
   SB16 child drivers (msopl, msmpu401)
 - [ ] Real-mode initialisation, a bigger global V86 data pool

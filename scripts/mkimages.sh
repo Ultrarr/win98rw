@@ -319,3 +319,41 @@ mcopy -o -i "$hd@@32256" "$b/MSVFW32.DLL" "$b/AVIFIL32.DLL" "$b/MSACM32.DLL" "$b
     "$root/tests/video/MPEG1.MPG" "$root/tests/video/MPEG1.REF" ::/VIDEO/
 
 mdir -i "$b/interactive.img" ::/
+
+# build/ifs.img + build/ifs-disk.img: a file system driver through IFSMgr
+# (kernel/ifsmgr.c). IFSTEST.VXD mounts a partition of type 7Fh of the
+# second IDE disk, in its own small format (tests/ifstest.c): IFSTEST
+# checks ring 0 and VCACHE, IFSW32 the files from Win32, IFSDOS from DOS.
+# The run attaches hd.img as C: beside it.
+only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/IFSTEST.VXD" "$b/IFSW32.EXE" "$b/IFSDOS.COM" "$b/MSVCRT.DLL")
+mk "$b/ifs.img" '@ECHO OFF' 'W98RW /T IFSTEST.VXD' 'IFSDOS /T' 'W32RUN IFSW32 /T' 'DONE'
+mcopy -o -i "$b/ifs.img" "$b/DONE.COM" ::/
+only=()
+python3 - "$b/ifs-disk.img" <<'PY'
+import struct, sys
+start, size = 63, 2048
+img = bytearray(size * 512)
+img[446:462] = bytes([0, 1, 1, 0, 0x7F, 15, 63, 1]) + struct.pack('<II', start, size - start)
+img[510:512] = b'\x55\xaa'
+dt = ((2026 - 1980) << 9 | 12 << 5 | 5) << 16 | (12 << 11 | 0 << 5)
+ents, data, nxt = [], {}, 8
+def add(name, alt, attr, parent, body=b''):
+    global nxt
+    start = nxt if body else 0
+    if body:
+        data[nxt] = body
+        nxt += (len(body) + 511) // 512
+    ents.append(struct.pack('<36s13sBBBIII', name.encode(), alt.encode(), attr, parent, 0, start, len(body), dt))
+add('IFS VOLUME', '', 0x08, 0)
+add('README.TXT', '', 0x20, 0, b'Hello from the IFSTEST file system driver.\r\n')
+add('Long File Name.txt', 'LONGFI~1.TXT', 0x20, 0, b'A long name, served by an FSD.\r\n')
+add('SUB', '', 0x10, 0)
+add('INNER.TXT', '', 0x20, 4, b'Inside SUB: 0123456789\r\n')
+p = start * 512
+img[p:p + 12] = b'W98RWIFS' + struct.pack('<I', len(ents))
+blob = b''.join(ents)
+img[p + 512:p + 512 + len(blob)] = blob
+for s, body in data.items():
+    img[p + s * 512:p + s * 512 + len(body)] = body
+open(sys.argv[1], 'wb').write(img)
+PY

@@ -49,6 +49,7 @@
 #include "bootinfo.h"
 #include "kfs.h"
 #include "ios.h"
+#include "ifs.h"
 
 struct vm vms[MAX_VMS];
 struct vm *vm_cur, *vm_focus;
@@ -613,6 +614,7 @@ void vm_irq0(struct regs *r)
     pcspk_timer();
     kfs_timer();                    /* writes the disk cache out a second after a change */
     ios_timer();                    /* the IOS drivers' time-outs and timer events */
+    ifs_timer();                    /* the FSDs' events */
     ntk_tick();                     /* WDM timers and DPCs (ntk.c) */
     vmmev_run();                    /* VxD events and time-outs (vmmev.c) */
     kbd_watch();                    /* a key nobody takes (kbd_watch) */
