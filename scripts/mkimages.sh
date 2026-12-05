@@ -16,6 +16,8 @@
 #                         Cirrus Logic card, with our chip driver
 #   build/ati.img         (1.44 MB) ACCTEST and D3DTEST on QEMU's ATI
 #                         Radeon (ati-vga rv100), with our chip driver
+#   build/native.img      (1.44 MB) SNDTEST and DSTEST through a native 16-bit
+#                         sound driver (the hand-made W16SND.DRV)
 #   build/wdm.img         (1.44 MB) the WDM layer: TESTWDM.SYS on QEMU's edu
 #                         device and WDMTEST talking to it
 #   build/wdmsnd.img      (2.88 MB) kernel streaming: AC97WDM.SYS with KSTEST,
@@ -33,7 +35,7 @@ source "$root/scripts/cpu.sh"
 fd="$root/build/freedos"
 tests=("$b/SYS1251.FON" "$b/SYS1252.FON" "$b/OEM866.FON" "$b/OEM437.FON" "$b/NLSTEST.EXE" "$b/WINMM.DLL" "$b/SNDTEST.EXE" "$b/DSOUND.DLL" "$b/DSTEST.EXE" "$b/RECTEST.EXE" "$b/DINPUT.DLL" "$b/DINPUT8.DLL" "$b/DITEST.EXE" "$b/W16HOST.DLL" "$b/W16TEST.EXE" "$b/W16TEST.DRV" "$b/ADVAPI32.DLL" "$b/REGEDIT.EXE" "$b/REGTEST.EXE" "$root/tests/registry/REGTEST.REG" "$b/SHELL.EXE" "$b/SHELL.INI" "$b/CONTROL.EXE" "$b/DRVINST.EXE" "$root/tests/drivers/TESTDRV.INF" "$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/W32TEST.EXE" "$b/W32TDLL.DLL" "$b/W32TDL2.DLL" "$b/CONTEST.EXE" "$b/MSVCRT.DLL" "$b/CRTTEST.EXE" "$b/GDI32.DLL" "$b/USER32.DLL" "$b/GUITEST.EXE" "$b/DRUNTEST.EXE" "$b/DDRAW.DLL" "$b/DXTEST.EXE" "$b/D3DIM.DLL" "$b/D3DTEST.EXE" "$b/COMCTL32.DLL" "$b/COMDLG32.DLL" "$b/SHELL32.DLL" "$b/OLE32.DLL" "$b/VERSION.DLL" "$b/WSOCK32.DLL" "$b/WINSPOOL.DRV" "$b/APPTEST.EXE" "$b/DOSPRMPT.EXE" "$b/DOSPRMPT.DLL" "$b/V86TEST.COM" "$b/XMSTEST.COM" "$b/PICTEST.COM" "$b/DPMITEST.COM" "$b/VMTEST.COM" "$b/DOSWTEST.COM" "$b/MOUSTEST.COM" "$b/VXDTEST.COM" "$b/SBTEST.COM" "$b/TESTVXD.VXD" "$b/DIOCTEST.EXE" "$b/DIOCTEST.VXD")
 tests+=("$b/W16THAL.DLL" "$b/W16DISP.DRV" "$b/HALTEST.EXE")       # the test drivers' DirectDraw HAL (DX-10)
-for f in "$b/W32PROBE.EXE" "$b/HDTEST.COM" "$b/CONTROL.EXE" "$b/host/drvinst" "$fd/boot.img" "$fd/KERNEL.SYS" "$fd/COMMAND.COM" "$b/W98RW.COM" "$b/W98RW.SYS" "$b/DONE.COM" "$b/NEWVM.COM" "${tests[@]}"; do
+for f in "$b/W16SND.DRV" "$b/W32PROBE.EXE" "$b/HDTEST.COM" "$b/CONTROL.EXE" "$b/host/drvinst" "$fd/boot.img" "$fd/KERNEL.SYS" "$fd/COMMAND.COM" "$b/W98RW.COM" "$b/W98RW.SYS" "$b/DONE.COM" "$b/NEWVM.COM" "${tests[@]}"; do
     [[ -f "$f" ]] || { echo "Missing $f" >&2; exit 1; }
 done
 tmp=$(mktemp -d)
@@ -187,6 +189,13 @@ cp "$root/tests/wdm/TESTWDM.INF" "$b/TESTWDM.SYS" "$src/"
 cp "$b/NTKERN.VXD" "$b/NTOSKRNL.EXE" "$b/HAL.DLL" "$win/SYSTEM/"
 [[ -f "$win/SYSTEM32/DRIVERS/TESTWDM.SYS" ]] || { echo 'TESTWDM.INF did not install TESTWDM.SYS' >&2; exit 1; }
 config=("$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT")
+# native.img: WINMM's backend for native 16-bit Windows 98 sound drivers
+# (w32/winmm/drv16.c) with the hand-made W16SND.DRV, a "card" that plays
+# by the clock: SNDTEST and DSTEST through it, no sound chip needed
+only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/WINMM.DLL" "$b/DSOUND.DLL" "$b/SNDTEST.EXE" "$b/DSTEST.EXE" "$b/ADVAPI32.DLL"
+      "$b/USER32.DLL" "$b/GDI32.DLL" "$b/W16HOST.DLL" "$b/W16SND.DRV")
+mk "$b/native.img" '@ECHO OFF' 'W98RW /T' 'SET W98RW_SOUND=native' 'SET W98RW_DRV16=W16SND.DRV' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'DONE'
+mcopy -o -i "$b/native.img" "$b/DONE.COM" ::/
 only=("$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/SYS1252.FON" "$b/OEM437.FON" "$b/WDMTEST.EXE" "$b/NTKTEST.VXD")
 mk "$b/wdm.img" '@ECHO OFF' 'W98RW /T NTKTEST.VXD' 'W32RUN WDMTEST /T' 'DONE'
 mcopy -o -s -i "$b/wdm.img" "$win/SYSTEM32" ::/

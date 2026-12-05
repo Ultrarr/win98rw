@@ -35,7 +35,7 @@ void w16_kernel_init(void) { }
 /* --------------------------------------------------------- global heap */
 
 #define MAXGLOBAL 256
-static struct { u16 sel; u32 lin, size; } glob[MAXGLOBAL];
+static struct { u16 sel, tiles; u32 lin, size; } glob[MAXGLOBAL];
 
 static u16 galloc(u32 size, int zero)
 {
@@ -49,7 +49,9 @@ static u16 galloc(u32 size, int zero)
         memset(p, 0, size);
     for (int i = 0; i < MAXGLOBAL; i++)
         if (!glob[i].sel) {
-            glob[i].sel = w16_sel_new((u32)p, size - 1, 0);
+            u32 n = (size + 0xFFFF) >> 16;
+            glob[i].tiles = (u16)n;
+            glob[i].sel = n > 1 ? w16_sel_tiles((u32)p, size, n) : w16_sel_new((u32)p, size - 1, 0);
             glob[i].lin = (u32)p;
             glob[i].size = size;
             return glob[i].sel;
@@ -84,11 +86,14 @@ static u32 GlobalReAlloc16(struct w16frame *f)    /* (h, size, flags) */
     memcpy((void *)glob[j].lin, (void *)glob[i].lin, glob[i].size < size ? glob[i].size : size);
     /* keep the old handle: point it at the new block */
     u16 old = glob[i].sel;
-    w16_sel_set(old, glob[j].lin, size - 1);
+    for (u32 t = 0; t < (glob[i].tiles ? glob[i].tiles : 1u); t++)    /* a huge block keeps its tiles */
+        if ((t << 16) < size)
+            w16_sel_set((u16)(old + 8 * t), glob[j].lin + (t << 16), size - (t << 16) - 1);
     mem_free((void *)glob[i].lin);
     glob[i].lin = glob[j].lin;
     glob[i].size = size;
-    w16_sel_free(glob[j].sel);
+    for (u32 t = 0; t < glob[j].tiles; t++)
+        w16_sel_free((u16)(glob[j].sel + 8 * t));
     glob[j].sel = 0;
     return old;
 }
@@ -98,7 +103,8 @@ static u32 GlobalFree16(struct w16frame *f)
     int i = gfind(A(f, 0));
     if (i < 0)
         return A(f, 0);
-    w16_sel_free(glob[i].sel);
+    for (u32 t = 0; t < (glob[i].tiles ? glob[i].tiles : 1u); t++)
+        w16_sel_free((u16)(glob[i].sel + 8 * t));
     mem_free((void *)glob[i].lin);
     glob[i].sel = 0;
     return 0;
@@ -416,6 +422,9 @@ static u32 GetPrivateProfileString16(struct w16frame *f)  /* (app, key, def, buf
 
 static u32 WritePrivateProfileString16(struct w16frame *f) /* (app, key, s, file) */
 {
+    if (w16_trace)
+        w16_log("WritePrivateProfileString([%s] %s=%s, %s)", P(f, 12) ? P(f, 12) : "", P(f, 8) ? P(f, 8) : "",
+                P(f, 4) ? P(f, 4) : "", P(f, 0) ? P(f, 0) : "");
     return WritePrivateProfileStringA(P(f, 12), P(f, 8), P(f, 4), P(f, 0));
 }
 
@@ -1094,7 +1103,19 @@ static u32 GetWinFlags16(struct w16frame *f) { (void)f; return WINFLAGS; }
 
 static u32 ThunkConnect16(struct w16frame *f);
 
+/* Yield: other threads run (the driver waits for its hardware) */
+static u32 Yield16(struct w16frame *f)
+{
+    (void)f;
+    Sleep(0);
+    return 0;
+}
+
+static u32 SetErrorMode16(struct w16frame *f) { return (u16)SetErrorMode(arg_w(f, 0)); }
+
 static const struct w16entry kernel_e[] = {
+    { 29, 0, "Yield", Yield16, 0 },
+    { 107, 2, "SetErrorMode", SetErrorMode16, 0 },
     { 1, 2, "FatalExit", FatalExit16, 0 },
     { 3, 0, "GetVersion", GetVersion16, 0 },
     { 4, 6, "LocalInit", LocalInit16, 0 },
@@ -1128,6 +1149,7 @@ static const struct w16entry kernel_e[] = {
     { 63, 2, "FreeResource", ret_zero, 0 },
     { 65, 4, "SizeofResource", SizeofResource16, 0 },
     { 74, 10, "OpenFile", OpenFile16, 0 },
+    { 360, 10, "OpenFileEx", OpenFile16, 0 },
     { 81, 2, "_lclose", lclose16, 0 },
     { 82, 8, "_lread", lread16, 0 },
     { 83, 6, "_lcreat", lcreat16, 0 },

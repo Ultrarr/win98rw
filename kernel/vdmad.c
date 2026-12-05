@@ -212,9 +212,8 @@ void vdmad_init(void)
 #define BUF_SIZE 0x10000u
 static u32 buf_phys, buf_user;      /* the DMA buffer below 16 MiB */
 
-static int ch_of(struct sregs *f)
+static int ch_of_h(struct sregs *f, u32 h)
 {
-    u32 h = f->eax;
     if (h < (u32)vch || h >= (u32)(vch + 8) || (h - (u32)vch) % sizeof vch[0] || !((struct vch *)h)->on) {
         kprintf("vdmad: bad DMA handle %p\n", h);
         f->eflags |= EFL_CF;
@@ -222,6 +221,9 @@ static int ch_of(struct sregs *f)
     }
     return (int)((struct vch *)h - vch);
 }
+
+/* the DMA handle is in EAX, but for VDMAD_Phys_Unmask_Channel in EDX */
+static int ch_of(struct sregs *f) { return ch_of_h(f, f->eax); }
 
 static void ok(struct sregs *f) { f->eflags &= ~EFL_CF; }
 static void fail(struct sregs *f, u32 err) { f->eax = (f->eax & ~0xFFu) | err; f->eflags |= EFL_CF; }
@@ -381,7 +383,7 @@ static void s_phys_mask(struct sregs *f)
 
 static void s_phys_unmask(struct sregs *f)
 {
-    int ch = ch_of(f);
+    int ch = ch_of_h(f, f->edx);
     if (ch >= 0) {
         hw_mask(ch, 0);
         ok(f);

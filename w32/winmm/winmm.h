@@ -72,6 +72,9 @@ struct drv {
     u8 duplex;
 };
 extern const struct drv sb_drv, wss_drv, ac97_drv, spk_drv;
+extern struct drv drv16_drv;
+void drv16_unload(void);
+VOID WINAPI W98RW_ProcessEnd(DWORD pid);            /* drv16.c: a native 16-bit Windows 98 driver */
 extern struct drv wdm_drv;            /* wdm.c: rec_start is cleared without a capture pin */
 
 struct card {

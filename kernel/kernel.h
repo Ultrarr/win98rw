@@ -9,6 +9,7 @@ struct regs;
 void registry_boot(void);
 void registry_hives(void);
 void registry_vendor_call(struct regs *r);
+void vmm_pm_app(int begin, int bits32);     /* Begin_PM_App / End_PM_App to the VxDs (vmm.c) */
 void registry_client_gone(void);
 
 /* lib.c */
@@ -94,6 +95,7 @@ void mm_free_pdes(u32 *pdes, u32 n);
 u32 mm_lin2phys(uptr lin);                  /* 0xFFFFFFFF if not mapped */
 u32 mm_pte_get(uptr lin);                   /* the page table entry, 0 without a table */
 int mm_pte_set(uptr lin, u32 v);            /* 0 if no memory for a page table */
+void mm_user_range(uptr lin, u32 len);    /* system pages behind a DPL 3 selector */
 #define LZ4_WORK (4u + (4096u << 2))
 u32 lz4_pack(const u8 *src, u32 n, u8 *dst, u32 cap, u32 *work);   /* lz4.c: size, 0 if over cap */
 int lz4_unpack(const u8 *src, u32 n, u8 *dst, u32 out);  /* 0, or -1 if damaged */
@@ -310,6 +312,9 @@ int dpmi_vxd_ldt_free(u16 sel);
 int dpmi_vxd_desc(u16 sel, u64 *desc, int set);
 u16 dpmi_ldt_alias(u32 *entries);
 int dpmi_v86_frame(struct regs *v);
+u16 dpmi_nest_stack(u32 *top);
+u16 dpmi_nest_ret(u32 *off);
+void vmm_nest_pm_return(struct regs *r);
 int dpmi_ss_big(u16 sel);
 void vdd_pm_api(struct regs *r);                /* vdd.c */
 int vmm_pm_api(struct regs *r, u32 i);          /* vmm.c: PM API stub i */

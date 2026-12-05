@@ -242,8 +242,11 @@ static void s_map_flat(struct sregs *f)
         return;
     }
     f->eax = base + (dpmi_ss_big(seg) ? off : off & 0xFFFF);
-    if (vmm_trace)
+    static u32 logged;              /* drivers poll their VxD through it: the first few */
+    if (vmm_trace && logged < 16) {
+        logged++;
         kprintf("vmm: Map_Flat %x/%x: %x:%x -> %x\n", so, oo, seg, off, f->eax);
+    }
 }
 
 static void s_get_v86_vec(struct sregs *f)
@@ -270,20 +273,52 @@ static struct regs *v86_client(const char *what)
     return r;
 }
 
+/* The client's stack: a V86 segment, or a protected-mode selector whose
+ * descriptor says whether SP or ESP is the stack pointer. */
+static uptr stk_base(const struct regs *r, int *big)
+{
+    *big = 0;
+    if (r->eflags & EFL_VM)
+        return (uptr)(r->ss & 0xFFFF) << 4;
+    u64 d = 0;
+    if (dpmi_vxd_desc((u16)r->ss, &d, 0))
+        *big = (int)((d >> 54) & 1);
+    return dpmi_sel_base((u16)r->ss);
+}
+
 static void push16(struct regs *r, u16 v)
 {
+    int big;
+    uptr b = stk_base(r, &big);
+    if (big) {
+        r->esp -= 2;
+        poke16(b + r->esp, v);
+        return;
+    }
     u16 sp = (u16)(r->esp - 2);
-    poke16((r->ss << 4) + sp, v);
+    poke16(b + sp, v);
     r->esp = (r->esp & 0xFFFF0000u) | sp;
 }
 
 static u16 pop16(struct regs *r)
 {
+    int big;
+    uptr b = stk_base(r, &big);
+    if (big) {
+        u16 v = peek16(b + r->esp);
+        r->esp += 2;
+        return v;
+    }
     u16 sp = (u16)r->esp;
-    u16 v = peek16((r->ss << 4) + sp);
+    u16 v = peek16(b + sp);
     r->esp = (r->esp & 0xFFFF0000u) | (u16)(sp + 2);
     return v;
 }
+
+/* Simulate_Far_Call/Jmp/Ret, Simulate_Push/Pop: V86 or protected mode
+ * (16-bit far frames in both: the protected-mode code VxDs call this way
+ * is a 16-bit driver's) */
+static struct regs *sim_client(void) { return client_of(vm_cur); }
 
 static void s_simulate_int(struct sregs *f)
 {
@@ -300,11 +335,35 @@ static void s_simulate_iret(struct sregs *f)
         v86_iret(r);
 }
 
+/* Protected-mode code segments VxDs called back nested (a 16-bit
+ * driver's): when the client they belong to ends, a VxD may still call
+ * one from an event it scheduled before; then the VM is in V86 and the
+ * call is skipped (Resume_Exec reaches the nesting's end at once). */
+#define MAX_PM_TARGETS 8
+static u16 pm_targets[MAX_PM_TARGETS];
+static u32 n_pm_targets;
+static int pm_targets_dead;
+
 static void s_far_call(struct sregs *f)
 {
-    struct regs *r = v86_client("Simulate_Far_Call");
+    struct regs *r = sim_client();
     if (!r)
         return;
+    u16 seg = (u16)f->ecx;
+    if (!(r->eflags & EFL_VM)) {
+        u32 i = 0;
+        while (i < n_pm_targets && pm_targets[i] != seg)
+            i++;
+        if (i == n_pm_targets && n_pm_targets < MAX_PM_TARGETS)
+            pm_targets[n_pm_targets++] = seg;
+    } else if (pm_targets_dead) {
+        for (u32 i = 0; i < n_pm_targets; i++)
+            if (pm_targets[i] == seg) {
+                kprintf("vmm: a VxD called back %x:%x of a protected-mode client that ended: skipped\n",
+                        seg, f->edx & 0xFFFF);
+                return;
+            }
+    }
     push16(r, (u16)r->cs);
     push16(r, (u16)r->eip);
     r->cs = f->ecx & 0xFFFF;
@@ -313,7 +372,7 @@ static void s_far_call(struct sregs *f)
 
 static void s_far_jmp(struct sregs *f)
 {
-    struct regs *r = v86_client("Simulate_Far_Jmp");
+    struct regs *r = sim_client();
     if (r) {
         r->cs = f->ecx & 0xFFFF;
         r->eip = f->edx & 0xFFFF;
@@ -322,12 +381,14 @@ static void s_far_jmp(struct sregs *f)
 
 static void s_far_ret_n(struct sregs *f, u32 n)
 {
-    struct regs *r = v86_client("Simulate_Far_Ret");
+    struct regs *r = sim_client();
     if (!r)
         return;
     r->eip = pop16(r);
     r->cs = pop16(r);
-    r->esp = (r->esp & 0xFFFF0000u) | (u16)(r->esp + n);
+    int big;
+    stk_base(r, &big);
+    r->esp = big ? r->esp + n : (r->esp & 0xFFFF0000u) | (u16)(r->esp + n);
     (void)f;
 }
 static void s_far_ret(struct sregs *f) { s_far_ret_n(f, 0); }
@@ -335,14 +396,14 @@ static void s_far_ret_nn(struct sregs *f) { s_far_ret_n(f, f->eax); }
 
 static void s_push(struct sregs *f)
 {
-    struct regs *r = v86_client("Simulate_Push");
+    struct regs *r = sim_client();
     if (r)
         push16(r, (u16)f->eax);
 }
 
 static void s_pop(struct sregs *f)
 {
-    struct regs *r = v86_client("Simulate_Pop");
+    struct regs *r = sim_client();
     if (r)
         f->eax = pop16(r);
 }
@@ -903,6 +964,21 @@ static void broadcast(u32 msg, struct vm *v)
     }
 }
 
+/* Begin_PM_App (15h, EDX = BPA_32_BIT for a 32-bit client, EDI = the
+ * application's control block) when a DPMI client enters protected mode
+ * in the current VM, End_PM_App (16h) when it ends */
+void vmm_pm_app(int begin, int bits32)
+{
+    static u32 acb[16];             /* the PM application control block: ours, empty */
+    if (begin)
+        n_pm_targets = 0;
+    pm_targets_dead = !begin;
+    if (!vmm_active)
+        return;
+    for (u32 i = 0; i < ndevs; i++)
+        control(devs[i], begin ? 0x15 : 0x16, handle(vm_cur), begin && bits32 ? 1 : 0, 0, (u32)acb);
+}
+
 #define MAX_API 8
 static struct { struct ddb *d; uptr lin; u16 seg, off; } api[MAX_API];
 static u32 napi;
@@ -983,7 +1059,23 @@ int vmm_pm_api(struct regs *r, u32 i)
         return 1;
     }
     struct cregs c = { r->eax, handle(vm_cur), r->ecx, r->edx, r->esi, r->edi, (u32)&r->edi };
+    /* a protected-mode caller's selectors are its Client_ES..GS, as for
+     * a V86 caller its segments: the VxD may read and change them there */
+    u32 v86[4] = { r->v86_es, r->v86_ds, r->v86_fs, r->v86_gs };
+    if (!(r->eflags & EFL_VM)) {
+        r->v86_es = r->es & 0xFFFF;
+        r->v86_ds = r->ds & 0xFFFF;
+        r->v86_fs = r->fs & 0xFFFF;
+        r->v86_gs = r->gs & 0xFFFF;
+    }
     call(pmapi[i]->pm_api, &c);
+    if (!(r->eflags & EFL_VM)) {
+        r->es = r->v86_es & 0xFFFF;
+        r->ds = r->v86_ds & 0xFFFF;
+        r->fs = r->v86_fs & 0xFFFF;
+        r->gs = r->v86_gs & 0xFFFF;
+        r->v86_es = v86[0]; r->v86_ds = v86[1]; r->v86_fs = v86[2]; r->v86_gs = v86[3];
+    }
     return 1;
 }
 
@@ -1045,6 +1137,8 @@ NORETURN void isr_resume(struct regs *r);
 static struct { struct jbuf jb; struct regs *client; } nest[MAX_NEST];
 static u32 nest_depth;
 static u16 nest_seg, nest_off;
+static struct regs begun[MAX_NEST];  /* the client at each Begin_Nest_Exec */
+static u32 begin_depth;
 
 int vmm_nesting(void) { return nest_depth != 0; }
 
@@ -1062,10 +1156,6 @@ static void nest_return(struct regs *r)
 
 static void resume_exec_on(struct regs *c)
 {
-    if (!(c->eflags & EFL_VM)) {
-        kprintf("vmm: nested execution of a protected-mode client is not supported\n");
-        return;
-    }
     if (nest_depth >= MAX_NEST)
         panic("vmm: nested execution too deep");
     struct regs *save_cur = cur_frame, *save_vmf = vm_frame;
@@ -1077,7 +1167,8 @@ static void resume_exec_on(struct regs *c)
         u32 top = ((sp - 512) & ~15u) - 16;     /* 16 spare bytes, as v86.c */
         struct regs *f = (struct regs *)(top - sizeof(struct regs));
         *f = *c;
-        f->gs = f->fs = f->es = f->ds = 0;
+        if (c->eflags & EFL_VM)     /* V86 segments are the v86_* fields */
+            f->gs = f->fs = f->es = f->ds = 0;
         nest_depth++;
         tss_set_esp0(top);
         cur_frame = vm_frame = f;
@@ -1091,17 +1182,70 @@ static void resume_exec_on(struct regs *c)
 
 static void resume_exec(void) { resume_exec_on(client_of(vm_cur)); }
 
+/* A protected-mode client (the system VM's: a 16-bit driver a VxD calls
+ * back) runs nested on a 16-bit stack of the DPMI host's, below the
+ * frames of an outer nesting on it; its far return reaches a host stub
+ * that ends the nesting (vmm_nest_pm_return). */
 static void s_begin_nest(struct sregs *f)
 {
     (void)f;
-    struct regs *r = v86_client("Begin_Nest_Exec");
-    if (!r)
+    struct regs *r = client_of(vm_cur);
+    /* a VM with a protected-mode application runs the nesting in
+     * protected mode, even while the application is down in V86 */
+    int pm_app = dpmi_active && dpmi_vm == vm_cur;
+    if (begin_depth < MAX_NEST)
+        begun[begin_depth] = *r;    /* End_Nest_Exec brings mode and stack back */
+    begin_depth++;
+    if (!(r->eflags & EFL_VM) || pm_app) {
+        u32 top, off;
+        u16 ss = dpmi_nest_stack(&top), cs = dpmi_nest_ret(&off);
+        if (!ss || !cs) {
+            kprintf("vmm: Begin_Nest_Exec: no stack for the protected-mode client\n");
+            return;
+        }
+        if (r->eflags & EFL_VM) {
+            r->eflags &= ~EFL_VM;
+            r->ds = r->es = r->fs = r->gs = 0;
+        } else if ((r->ss & 0xFFFF) == ss && (r->esp & 0xFFFF) > 0x200) {
+            top = (r->esp & 0xFFFF) - 0x40;
+        }
+        r->ss = ss;
+        r->esp = top;
+        r->cs = cs;
+        r->eip = off;
         return;
+    }
     r->cs = nest_seg;               /* far returns and IRETs end the nesting */
     r->eip = nest_off;
 }
 
-static void s_end_nest(struct sregs *f) { (void)f; }
+/* The nested protected-mode code returned to the host stub */
+void vmm_nest_pm_return(struct regs *r)
+{
+    if (!nest_depth) {
+        kprintf("vmm: nested return without a nesting\n");
+        return;
+    }
+    nest_return(r);
+}
+
+static void s_end_nest(struct sregs *f)
+{
+    (void)f;
+    if (!begin_depth)
+        return;
+    if (--begin_depth < MAX_NEST) {
+        struct regs *r = client_of(vm_cur);
+        const struct regs *b = &begun[begin_depth];
+        if ((r->eflags ^ b->eflags) & EFL_VM) {
+            r->eflags = (r->eflags & ~EFL_VM) | (b->eflags & EFL_VM);
+            r->ds = b->ds; r->es = b->es; r->fs = b->fs; r->gs = b->gs;
+            r->v86_ds = b->v86_ds; r->v86_es = b->v86_es; r->v86_fs = b->v86_fs; r->v86_gs = b->v86_gs;
+        }
+        r->cs = b->cs; r->eip = b->eip;
+        r->ss = b->ss; r->esp = b->esp;
+    }
+}
 
 /* A V86 frame for an interrupt the VxD runs while the VM's client is in
  * protected mode (the display driver calling the VDD, which calls the
@@ -1950,11 +2094,31 @@ u32 vmm_list_files(const char *pattern, char (*names)[13], u32 max)
     return n;
 }
 
-/* _BuildDescriptorDWORDs(base, limit, type, size, flags) -> EDX:EAX */
+/* _BuildDescriptorDWORDs(base, limit, type, size, flags) -> EDX:EAX.
+ * Without BDDExplicitDPL the DPL is the protected-mode applications'
+ * privilege level (ring 3 here), whatever the type byte says. */
+#define BDDExplicitDPL 1
 static u64 c_build_desc(u32 base, u32 limit, u32 type, u32 size, u32 flags)
 {
-    (void)flags;
+    if (!(flags & BDDExplicitDPL))
+        type |= 0x60;
     return seg_desc(base, limit, (u8)type, (u8)((size >> 4) & 0xF));
+}
+
+/* A present DPL 3 code/data descriptor onto the system arena: its pages
+ * are opened to ring 3 (mm_user_range) */
+static void desc_user(u64 d)
+{
+    u32 hi = (u32)(d >> 32), lo = (u32)d;
+    if ((hi & 0xF000) != 0xF000)    /* present, DPL 3, code/data */
+        return;
+    u32 base = (lo >> 16) | (hi & 0xFF) << 16 | (hi & 0xFF000000u);
+    u32 limit = (lo & 0xFFFF) | (hi & 0xF0000);
+    if (hi & 0x800000)
+        limit = limit << 12 | 0xFFF;
+    if ((hi & 0xC00) == 0x400)      /* expand-down data: skip */
+        return;
+    mm_user_range(base, limit + 1 ? limit + 1 : 0xFFFFFFFFu);
 }
 
 /* _Allocate_GDT_Selector(high dword, low dword, flags) -> EAX selector,
@@ -1963,6 +2127,10 @@ static u64 c_alloc_gdt(u32 hi, u32 lo, u32 flags)
 {
     (void)flags;
     u16 sel = gdt_alloc((u64)hi << 32 | lo);
+    if (sel)
+        desc_user((u64)hi << 32 | lo);
+    if (vmm_trace)
+        kprintf("vmm: _Allocate_GDT_Selector(%x:%x, %x) -> %x\n", hi, lo, flags, sel);
     return sel ? ((u64)(64 * 8 - 1) << 48) | sel : 0;
 }
 
@@ -1975,6 +2143,8 @@ static u64 c_alloc_ldt(u32 vm, u32 hi, u32 lo, u32 count, u32 flags)
 {
     (void)vm;
     u16 sel = dpmi_vxd_ldt_alloc((u64)hi << 32 | lo, count, flags & ALDTSpecSel);
+    if (sel)
+        desc_user((u64)hi << 32 | lo);
     u32 n = 0;
     u16 alias = sel ? dpmi_ldt_alias(&n) : 0;
     if (vmm_trace)
@@ -1999,7 +2169,10 @@ static u32 c_set_desc(u32 sel, u32 vm, u32 hi, u32 lo, u32 flags)
     u64 d = (u64)hi << 32 | lo;
     if (vmm_trace)
         kprintf("vmm: _SetDescriptor(%x, %x:%x)\n", sel, hi, lo);
-    return (u32)dpmi_vxd_desc((u16)sel, &d, 1);
+    int ok = dpmi_vxd_desc((u16)sel, &d, 1);
+    if (ok)
+        desc_user((u64)hi << 32 | lo);
+    return (u32)ok;
 }
 
 static u32 c_lstrlen(const char *s) { return s ? strlen(s) : 0; }

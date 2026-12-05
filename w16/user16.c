@@ -280,6 +280,16 @@ static u32 PostMessage16(struct w16frame *f)
     return (u32)U(BOOL, PostMessageA, (HWND, UINT, WPARAM, LPARAM), HW(f, 8), A(f, 6), A(f, 4), (LPARAM)D(f, 0));
 }
 
+static u32 SendMessage16(struct w16frame *f)
+{
+    return (u32)U(LRESULT, SendMessageA, (HWND, UINT, WPARAM, LPARAM), HW(f, 8), A(f, 6), A(f, 4), (LPARAM)D(f, 0));
+}
+
+static u32 RegisterWindowMessage16(struct w16frame *f)
+{
+    return (u16)U(UINT, RegisterWindowMessageA, (LPCSTR), P(f, 0));
+}
+
 /* SetWindowLong(hwnd, index, value): GWL_WNDPROC takes a 16-bit procedure */
 static u32 SetWindowLong16(struct w16frame *f)
 {
@@ -421,6 +431,9 @@ static void rect_to16(const RECT *r, char *p)
 
 static u32 MessageBox16(struct w16frame *f)
 {
+    w16_log("MessageBox \"%s\": %s", P(f, 2) ? P(f, 2) : "", P(f, 6) ? P(f, 6) : "");
+    if (w16_trace)              /* traced runs are headless test runs: answer OK */
+        return 1;
     return (u32)U(int, MessageBoxA, (HWND, LPCSTR, LPCSTR, UINT), HW(f, 10), P(f, 6), P(f, 2), A(f, 0));
 }
 
@@ -688,7 +701,101 @@ static u32 AnsiPrev16(struct w16frame *f)      /* (start, current) */
     return OFFOF(cur) > OFFOF(st) ? cur - 1 : cur;
 }
 
+/* DefDriverProc(dwDriverId, hDriver, msg, lParam1, lParam2): what an
+ * installable driver does not handle itself. DRV_LOAD, DRV_FREE,
+ * DRV_ENABLE, DRV_DISABLE, DRV_OPEN and DRV_CLOSE succeed (1),
+ * DRV_INSTALL and DRV_REMOVE ask for a restart (DRVCNF_RESTART, 2), the
+ * rest answer 0 (docs/cleanroom/mmsystem-drivers.md) */
+static u32 DefDriverProc16(struct w16frame *f)
+{
+    u16 msg = A(f, 8);
+    if (w16_trace)
+        w16_log("DefDriverProc %x", msg);
+    if (msg >= 1 && msg <= 6)
+        return 1;
+    if (msg == 9 || msg == 10)
+        return 2;
+    return 0;
+}
+
+static u32 GetTickCount16(struct w16frame *f)
+{
+    (void)f;
+    return GetTickCount();
+}
+
+static u32 GetDlgItem16(struct w16frame *f)
+{
+    return h16((u32)U(HWND, GetDlgItem, (HWND, int), HW(f, 2), S(f, 0)));
+}
+
+/* (hwnd, id, msg, wParam, lParam) */
+static u32 SendDlgItemMessage16(struct w16frame *f)
+{
+    return (u32)U(LRESULT, SendDlgItemMessageA, (HWND, int, UINT, WPARAM, LPARAM), HW(f, 10), S(f, 8), A(f, 6),
+                  A(f, 4), (LPARAM)D(f, 0));
+}
+
+/* DialogBox(instance, template, parent, dialog procedure): the dialogs of
+ * 16-bit drivers (configuration pages) are not run: -1, as when the
+ * template is missing */
+static u32 DialogBox16(struct w16frame *f)
+{
+    (void)f;
+    w16_log("DialogBox of a 16-bit module: not supported");
+    return 0xFFFF;
+}
+
+static u32 EndDialog16(struct w16frame *f) { return (u16)U(BOOL, EndDialog, (HWND, INT_PTR), HW(f, 2), S(f, 0)); }
+
+static u32 GetWindowLong16(struct w16frame *f)
+{
+    return (u32)U(LONG, GetWindowLongA, (HWND, int), HW(f, 2), S(f, 0));
+}
+
+static u32 ExitWindows16(struct w16frame *f)
+{
+    (void)f;
+    w16_log("ExitWindows from a 16-bit module: refused");
+    return 0;
+}
+
+static u32 FindWindow16(struct w16frame *f)    /* (class, title) */
+{
+    return h16((u32)U(HWND, FindWindowA, (LPCSTR, LPCSTR), P(f, 4), P(f, 0)));
+}
+
+static u32 SetDlgItemText16(struct w16frame *f) /* (hwnd, id, text) */
+{
+    return (u16)U(BOOL, SetDlgItemTextA, (HWND, int, LPCSTR), HW(f, 6), S(f, 4), P(f, 0));
+}
+
+/* WinHelp(hwnd, file, command, data): there is no help viewer */
+static u32 WinHelp16(struct w16frame *f)
+{
+    (void)f;
+    return 0;
+}
+
+static u32 lstrcmp16(struct w16frame *f)
+{
+    const char *a = P(f, 4), *b = P(f, 0);
+    return (u16)(s16)strcmp_(a ? a : "", b ? b : "");
+}
+
 static const struct w16entry user_e[] = {
+    { 7, 6, "ExitWindows", ExitWindows16, 0 },
+    { 50, 8, "FindWindow", FindWindow16, 0 },
+    { 92, 8, "SetDlgItemText", SetDlgItemText16, 0 },
+    { 171, 10, "WinHelp", WinHelp16, 0 },
+    { 430, 8, "lstrcmp", lstrcmp16, 0 },
+    { 13, 0, "GetTickCount", GetTickCount16, 0 },
+    { 87, 10, "DialogBox", DialogBox16, 0 },
+    { 88, 4, "EndDialog", EndDialog16, 0 },
+    { 91, 4, "GetDlgItem", GetDlgItem16, 0 },
+    { 101, 12, "SendDlgItemMessage", SendDlgItemMessage16, 0 },
+    { 135, 4, "GetWindowLong", GetWindowLong16, 0 },
+    { 255, 16, "DefDriverProc", DefDriverProc16, 0 },
     { 1, 12, "MessageBox", MessageBox16, 0 },
     { 10, 10, "SetTimer", SetTimer16, 0 },
     { 12, 4, "KillTimer", KillTimer16, 0 },
@@ -708,6 +815,8 @@ static const struct w16entry user_e[] = {
     { 107, 10, "DefWindowProc", DefWindowProc16, 0 },
     { 109, 12, "PeekMessage", PeekMessage16, 0 },
     { 110, 10, "PostMessage", PostMessage16, 0 },
+    { 111, 10, "SendMessage", SendMessage16, 0 },
+    { 118, 4, "RegisterWindowMessage", RegisterWindowMessage16, 0 },
     { 113, 4, "TranslateMessage", TranslateMessage16, 0 },
     { 114, 4, "DispatchMessage", DispatchMessage16, 0 },
     { 125, 8, "InvalidateRect", InvalidateRect16, 0 },
@@ -777,7 +886,121 @@ static u32 timeGetTime16(struct w16frame *f)
     return CALL("WINMM.DLL", DWORD, timeGetTime, (void));
 }
 
+/* DriverCallback(dwCallback, uFlags, hDevice, uMessage, dwUser, dwParam1,
+ * dwParam2): a driver tells its client that something happened, by the
+ * kind of callback in the low bits of uFlags: none, a window message
+ * (wParam the device, lParam dwParam1), a 16-bit function (hDevice,
+ * uMessage, dwUser, dwParam1, dwParam2) or a Win32 event to set. TRUE if
+ * the client was told. Task callbacks are not supported: no Win16 task
+ * here opens a device. */
+static u32 DriverCallback16(struct w16frame *f)
+{
+    u32 cb = D(f, 18), p1 = D(f, 4), p2 = D(f, 0), user = D(f, 8);
+    u16 flags = A(f, 16), hdev = A(f, 14), msg = A(f, 12);
+    if (w16_trace)
+        w16_log("DriverCallback %x flags %x dev %x msg %x %x %x", cb, flags, hdev, msg, p1, p2);
+    switch (flags & 7) {
+    case 0:                                     /* DCB_NULL */
+        return 1;
+    case 1:                                     /* DCB_WINDOW */
+        return (u32)U(BOOL, PostMessageA, (HWND, UINT, WPARAM, LPARAM), (HWND)(cb & 0xFFFF), msg, hdev, p1);
+    case 3: {                                   /* DCB_FUNCTION */
+        if (!cb)
+            return 0;
+        u16 a[8] = { hdev, msg, (u16)(user >> 16), (u16)user, (u16)(p1 >> 16), (u16)p1, (u16)(p2 >> 16), (u16)p2 };
+        w16_call(cb, NULL, a, 8);
+        return 1;
+    }
+    case 5:                                     /* DCB_EVENT */
+        return SetEvent((HANDLE)cb) ? 1 : 0;
+    }
+    return 0;
+}
+
+/* mmio: the 16-bit calls on WINMM's buffered file I/O. A 16-bit HMMIO is
+ * a slot of the handle table above; MMIOINFO is not passed on (drivers
+ * read their own files with a name and flags), MMCKINFO has the same
+ * layout in both worlds. */
+#define M(ret, name, proto, ...) CALL("WINMM.DLL", ret, name, proto, __VA_ARGS__)
+static u32 mmioOpen16(struct w16frame *f)  /* (name, info, flags) */
+{
+    char *name = P(f, 8);
+    u32 fl = D(f, 0);
+    u32 h = (u32)M(HMMIO, mmioOpenA, (LPSTR, LPMMIOINFO, DWORD), name, NULL, fl);
+    if (w16_trace)
+        w16_log("mmioOpen %s %x: %x", name ? name : "", fl, h);
+    return h ? h16(h) : 0;
+}
+
+static u32 mmioClose16(struct w16frame *f) { return (u16)M(MMRESULT, mmioClose, (HMMIO, UINT), (HMMIO)h32(A(f, 2)), A(f, 0)); }
+
+static u32 mmioRead16(struct w16frame *f)  /* (h, buffer, bytes) */
+{
+    return (u32)M(LONG, mmioRead, (HMMIO, HPSTR, LONG), (HMMIO)h32(A(f, 8)), P(f, 4), (LONG)D(f, 0));
+}
+
+static u32 mmioWrite16(struct w16frame *f)
+{
+    return (u32)M(LONG, mmioWrite, (HMMIO, const char *, LONG), (HMMIO)h32(A(f, 8)), P(f, 4), (LONG)D(f, 0));
+}
+
+static u32 mmioSeek16(struct w16frame *f)  /* (h, offset, origin) */
+{
+    return (u32)M(LONG, mmioSeek, (HMMIO, LONG, int), (HMMIO)h32(A(f, 6)), (LONG)D(f, 2), S(f, 0));
+}
+
+static u32 mmioDescend16(struct w16frame *f)   /* (h, ck, parent, flags) */
+{
+    return (u16)M(MMRESULT, mmioDescend, (HMMIO, LPMMCKINFO, const MMCKINFO *, UINT), (HMMIO)h32(A(f, 10)),
+                  (LPMMCKINFO)P(f, 6), (const MMCKINFO *)P(f, 2), A(f, 0));
+}
+
+static u32 mmioAscend16(struct w16frame *f)    /* (h, ck, flags) */
+{
+    return (u16)M(MMRESULT, mmioAscend, (HMMIO, LPMMCKINFO, UINT), (HMMIO)h32(A(f, 6)), (LPMMCKINFO)P(f, 2), A(f, 0));
+}
+
+static u32 midiOutGetNumDevs16(struct w16frame *f)
+{
+    (void)f;
+    return (u16)M(UINT, midiOutGetNumDevs, (void));
+}
+
+/* (device, MIDIOUTCAPS16 *, size): the 16-bit structure is the 32-bit
+ * one with 16-bit UINTs (50 bytes) */
+static u32 midiOutGetDevCaps16(struct w16frame *f)
+{
+    MIDIOUTCAPSA c;
+    u8 *d = (u8 *)P(f, 2);
+    u16 size = A(f, 0);
+    u32 r = M(MMRESULT, midiOutGetDevCapsA, (UINT_PTR, LPMIDIOUTCAPSA, UINT), (s16)A(f, 6), &c, sizeof c);
+    if (r || !d)
+        return r ? r : MMSYSERR_INVALPARAM;
+    u8 t[50];
+    *(u16 *)t = c.wMid;
+    *(u16 *)(t + 2) = c.wPid;
+    *(u16 *)(t + 4) = (u16)c.vDriverVersion;
+    memcpy(t + 6, c.szPname, 32);
+    *(u16 *)(t + 38) = c.wTechnology;
+    *(u16 *)(t + 40) = c.wVoices;
+    *(u16 *)(t + 42) = c.wNotes;
+    *(u16 *)(t + 44) = c.wChannelMask;
+    *(u32 *)(t + 46) = c.dwSupport;
+    memcpy(d, t, size < sizeof t ? size : sizeof t);
+    return 0;
+}
+
 static const struct w16entry mmsystem_e[] = {
+    { 201, 0, "midiOutGetNumDevs", midiOutGetNumDevs16, 0 },
+    { 202, 8, "midiOutGetDevCaps", midiOutGetDevCaps16, 0 },
+    { 1210, 10, "mmioOpen", mmioOpen16, 0 },
+    { 1211, 4, "mmioClose", mmioClose16, 0 },
+    { 1212, 10, "mmioRead", mmioRead16, 0 },
+    { 1213, 10, "mmioWrite", mmioWrite16, 0 },
+    { 1214, 8, "mmioSeek", mmioSeek16, 0 },
+    { 1223, 12, "mmioDescend", mmioDescend16, 0 },
+    { 1224, 8, "mmioAscend", mmioAscend16, 0 },
+    { 31, 22, "DriverCallback", DriverCallback16, 0 },
     { 607, 0, "timeGetTime", timeGetTime16, 0 },
 };
 const struct w16builtin w16_mmsystem = { "MMSYSTEM", mmsystem_e, sizeof mmsystem_e / sizeof mmsystem_e[0] };

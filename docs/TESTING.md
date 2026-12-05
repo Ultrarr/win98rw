@@ -194,7 +194,7 @@ as `W98RW SB16.VXD`, then `SBTEST /V`.
 | Sound Blaster 2.0/Pro/16 | — | `BLASTER` or 220h | `-device sb16` |
 | PC speaker | Libretto 20CT (no sound chip) | always, when nothing above answers | `-machine pcspk-audiodev=...` (tones only, see below) |
 
-`SET W98RW_SOUND=sb` (or `wdm`, `wss`, `ac97`, `spk`, `none`) selects the driver
+`SET W98RW_SOUND=sb` (or `wdm`, `native`, `wss`, `ac97`, `spk`, `none`) selects the driver
 explicitly; `SET W98RW_AC97=48` forbids variable rate on the AC'97 codec
 (if it is broken there: then WINMM and DirectSound convert everything to
 48 kHz themselves). The kernel log shows what was found: `winmm: Crystal
@@ -259,6 +259,39 @@ again on the MIDI device, and the MIDI stream and sequencer tunes.
 QEMU's speaker plays only square waves, so the samples cannot be heard
 there (the automatic tests read them back from the kernel's log). In
 86Box they can: it emulates the speaker's output as it is.
+
+### Native Windows 98 sound drivers
+
+WINMM can play through a sound card's own Windows 98 driver: the 16-bit
+`.DRV` that its INF installs, loaded by `W16HOST.DLL`, with the card's VxD
+loaded by the kernel ([cleanroom/mmsystem-drivers.md](cleanroom/mmsystem-drivers.md)).
+The backend is `native`, tried after `wdm` and before our own chip
+drivers; it takes the first wave driver the registry lists under a
+`MEDIA` class key. `SET W98RW_SOUND=native` asks for it by name;
+`SET W98RW_DRV16=FILE.DRV` names the driver by hand (it then runs without
+a device node unless the registry has one). The log shows
+`winmm: <device name> (native)`.
+
+Device nodes for the driver's VxD: a PCI card whose driver key names a VxD
+gets one from its PCI resources; a Sound Blaster from `BLASTER`; a Windows
+Sound System codec from `SET W98RW_WSS=A530 I9 D3` (`ROOT\*PNPB007\0000`).
+Install the card with `DRVINST` from its INF first.
+
+Testing locally with Windows 98's own drivers (never commit them): take
+the Sound Blaster 16 section of the CD's `WAVE.INF` with `SB16.VXD`,
+`SB16SND.DRV`, `SBFM.DRV` and `CSPMAN.DLL`, install it with `DRVINST`
+into a scratch `WINDOWS` directory on a hard disk image, then run
+`SNDTEST` and `DSTEST` with `BLASTER=A220 I5 D1 H5 P330 T6` and QEMU
+`-device sb16`.
+Observed: the Sound Blaster 16 driver plays in QEMU and SNDTEST passes;
+its latency check (43: sound within 100 ms after a `Sleep`) sometimes
+fails because that driver queues more ahead. QEMU's `es1370` drops byte
+writes (no interrupts for byte-writing drivers) and its `cs4231a` has no
+WSS ID port, so those native drivers cannot be checked in QEMU.
+
+In CI, `native.img` (group `sound`) runs `SNDTEST` and `DSTEST` through
+the hand-made test driver `W16SND.DRV` (`tests/w16snd.asm`): no hardware,
+it marks headers done by `timeGetTime` and answers `GETPOS`.
 
 ### DirectSound
 
