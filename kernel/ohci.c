@@ -175,10 +175,13 @@ static int xfer(struct usb_hc *hc, struct usb_dev *d, u32 ep, const u8 *setup, u
     int result = 0;
     while (!result) {
         /* IN: one TD of at most 8 KiB (two pages), short packets allowed
-         * (bufferRounding): a short packet retires it and ends the data */
-        u32 chunk = len - done;
-        if (chunk > (in ? 8192u : USB_BOUNCE - 64))
-            chunk = in ? 8192u : USB_BOUNCE - 64;
+         * (bufferRounding): a short packet retires it and ends the data.
+         * OUT: at most 31 packets per round with the setup and status
+         * stages (QEMU's OHCI stops the controller when it moves more
+         * than 33 packets on one ED in one frame) */
+        u32 chunk = len - done, most = in ? 8192u : (setup ? 31u : 32u) * maxp;
+        if (chunk > most)
+            chunk = most;
         if (setup && chunk < len - done)
             return USB_ERR;
         u32 n = 0, toggle = setup ? 1 : (d->toggle >> tbit) & 1;
