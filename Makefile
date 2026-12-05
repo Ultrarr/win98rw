@@ -181,6 +181,8 @@ $(RS)/gen/ddk/wdm.h: scripts/reactos.sh scripts/reactos.env tools/xdkgen.py $(wi
 	bash scripts/reactos.sh
 	@touch $@
 $(RS)/drivers/%: $(RS)/gen/ddk/wdm.h ;
+# the extracted sources are not intermediates: keep them for the next build
+.PRECIOUS: $(RS)/drivers/%
 $(B)/ros/ks/%.o: $(RS)/drivers/ksfilter/ks/%.c $(RS)/gen/ddk/wdm.h
 	@mkdir -p $(@D)
 	$(MINGW) -c $(ROSFLAGS) -D_WIN32_WINNT=0x502 -DNTDDI_VERSION=0x05020400 -DBUILDING_KS -D_COMDDK_ -o $@ $<

@@ -81,10 +81,13 @@ int mm_map_user_cache(uptr lin, u32 phys, u32 cache);
 int mm_block_move(u32 dst, u32 src, u32 n);           /* INT 15h AH=87h for V86 code */   /* writable, PTE bits PWT/PCD from cache */
 u32 mm_unmap(uptr lin);                     /* returns the frame, or 0 */
 int mm_map_demand(uptr lin, int writable, int committed);   /* a zero page on first touch */
+u32 mm_map_demand_n(uptr lin, u32 n, int writable, int committed);  /* n of them: how many were mapped */
+void mm_unmap_n(uptr lin, u32 n, int free_frames);  /* n pages; their frames freed if free_frames */
 int mm_commit(uptr lin, u32 n, u32 spare);  /* promise frames to n pages; 0 if short */
 void mm_decommit(uptr lin, u32 n);          /* frames and promises back */
 int mm_demand_fault(uptr lin);              /* #PF: 1 if handled */
 extern volatile u32 irq_events;            /* hardware interrupts but the timer (cpu.c) */
+void wake_input_waiters(void);             /* as if such an interrupt came (cpu.c) */
 u32 mm_phys_free_frames(void);              /* holding nothing now (with promised ones) */
 
 /* mm.c: kernel mappings for VxDs */

@@ -434,11 +434,17 @@ static void bench_fileio(void)
     for (i = 0; i < (int)sizeof io_buf; i++)
         io_buf[i] = (char)(i % 251);
     for (i = 0; i < 3; i++) {       /* best of three, as for LAUNCH */
+        if (i == 2) PHASE(8);
         t = file_open(); if (t && t < open) open = t;
+        if (i == 2) PHASE(9);
         t = file_find(); if (t && t < find) find = t;
+        if (i == 2) PHASE(10);
         t = file_small(); if (t && t < small) small = t;
+        if (i == 2) PHASE(11);
         t = file_big(1); if (t && t < wr) wr = t;
+        if (i == 2) PHASE(12);
         t = file_big(0); if (t && t < rd) rd = t;
+        PHASE(0);
     }
     DeleteFileA(BENCH_DIR "\\BIG.TMP");
     launch_text(a, open);

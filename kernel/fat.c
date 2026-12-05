@@ -164,8 +164,9 @@ u32 fat_get(struct vol *v, u32 c)
     return val;
 }
 
-/* one copy of the FAT, at the sector offset base */
-static int fat_set1(struct vol *v, u32 base, u32 c, u32 val)
+/* one copy of the FAT, at the sector offset base; *old (FAT16/32) gets
+ * what the entry held */
+static int fat_set1(struct vol *v, u32 base, u32 c, u32 val, u32 *old)
 {
     u32 off = fat_off(v, c), sec = base + off / 512;
     off %= 512;
@@ -198,11 +199,15 @@ static int fat_set1(struct vol *v, u32 base, u32 c, u32 val)
             bc_put(n);
         }
     } else if (v->type == 16) {
+        if (old)
+            *old = rd16(b->data + off);
         b->data[off] = (u8)val;
         b->data[off + 1] = (u8)(val >> 8);
     } else {
-        u32 old = rd32(b->data + off);
-        wr32(b->data + off, (old & 0xF0000000u) | (val & 0x0FFFFFFF));
+        u32 was = rd32(b->data + off);
+        if (old)
+            *old = was & 0x0FFFFFFF;
+        wr32(b->data + off, (was & 0xF0000000u) | (val & 0x0FFFFFFF));
     }
     bc_dirty(b);
     bc_put(b);
@@ -215,10 +220,12 @@ int fat_set(struct vol *v, u32 c, u32 val)
         return -1;
     if (val == 0x0FFFFFFF)
         val = v->type == 12 ? 0xFFF : v->type == 16 ? 0xFFFF : 0x0FFFFFFF;
-    u32 old = fat_get(v, c);
+    /* the old value (for the free count) comes from the first copy as it
+     * is written, except on FAT12, where entries share bytes */
+    u32 old = v->type == 12 ? fat_get(v, c) : 0;
     walk_forget();
     for (u32 i = 0; i < (v->mirror ? v->nfats : 1); i++)
-        if (fat_set1(v, v->fat + i * v->fatsz, c, val))
+        if (fat_set1(v, v->fat + i * v->fatsz, c, val, i || v->type == 12 ? NULL : &old))
             return -1;
     if (v->freec != ~0u) {
         if (!old && val) v->freec--;
@@ -240,8 +247,12 @@ u32 fat_free(struct vol *v)
     return v->freec;
 }
 
+static int free_chain_fast(struct vol *v, u32 c);
+
 int fat_free_chain(struct vol *v, u32 c)
 {
+    if (v->type != 12)
+        return free_chain_fast(v, c);
     u32 guard = v->nclus + 1;
     while (!fat_is_eoc(v, c) && guard--) {
         u32 n = fat_get(v, c);
@@ -277,6 +288,138 @@ u32 fat_alloc(struct vol *v, u32 prev)
         return c;
     }
     v->freec = 0;
+    return 0;
+}
+
+/* FAT16/32: a sector of one FAT copy, kept while consecutive entries are
+ * in it, so a run of clusters costs one cache lookup per sector */
+struct fcur { struct bcb *b; u32 sec; };
+
+static inline __attribute__((always_inline)) u8 *fcur_at(struct vol *v, struct fcur *k, u32 base, u32 c)
+{
+    u32 off = c * (v->type / 8), sec = base + off / 512;
+    if (!k->b || k->sec != sec) {
+        bc_put(k->b);
+        k->b = bc_get(v->dev, sec, 7);
+        k->sec = sec;
+        if (!k->b)
+            return NULL;
+    }
+    return k->b->data + off % 512;
+}
+
+static u32 fcur_get(struct vol *v, struct fcur *k, u32 c)
+{
+    u8 *e = fcur_at(v, k, v->fat, c);
+    if (!e)
+        return 0x0FFFFFFF;
+    return v->type == 16 ? rd16(e) : rd32(e) & 0x0FFFFFFF;
+}
+
+/* clusters c..c+n-1 become a chain in every copy (the last one its end) */
+static int chain_run(struct vol *v, u32 c, u32 n)
+{
+    for (u32 i = 0; i < (v->mirror ? v->nfats : 1); i++) {
+        struct fcur k = { NULL, 0 };
+        for (u32 j = 0; j < n; j++) {
+            u8 *e = fcur_at(v, &k, v->fat + i * v->fatsz, c + j);
+            if (!e)
+                return -1;
+            u32 val = j + 1 < n ? c + j + 1 : 0x0FFFFFFF;
+            if (v->type == 16) {
+                e[0] = (u8)val;
+                e[1] = (u8)(val >> 8);
+            } else
+                wr32(e, (rd32(e) & 0xF0000000u) | val);
+            bc_dirty(k.b);
+        }
+        bc_put(k.b);
+    }
+    return 0;
+}
+
+/* Up to want free clusters that follow each other on the disk, linked
+ * after prev (0: a new chain): the first of them, *got how many; 0 if the
+ * disk is full. A file that grows by more than a cluster at a time gets
+ * them in one pass over the FAT instead of one cluster at a time. */
+u32 fat_alloc_run(struct vol *v, u32 prev, u32 want, u32 *got)
+{
+    *got = 0;
+    if (v->type == 12 || want <= 1) {
+        u32 c = fat_alloc(v, prev);
+        *got = c ? 1 : 0;
+        return c;
+    }
+    if (v->freec == 0)
+        return 0;
+    u32 end = v->nclus + 2, c = v->hint, n = 1;
+    if (prev && prev + 1 < end)
+        c = prev + 1;
+    struct fcur k = { NULL, 0 };
+    u32 i;
+    for (i = 0; i < v->nclus; i++, c++) {
+        if (c >= end)
+            c = 2;
+        if (!fcur_get(v, &k, c))
+            break;
+    }
+    if (i == v->nclus) {
+        bc_put(k.b);
+        v->freec = 0;
+        return 0;
+    }
+    while (n < want && c + n < end && !fcur_get(v, &k, c + n))
+        n++;
+    bc_put(k.b);
+    walk_forget();
+    if (chain_run(v, c, n) || (prev && fat_set(v, prev, c))) {
+        fat_free_chain(v, c);
+        return 0;
+    }
+    if (v->freec != ~0u)
+        v->freec = v->freec > n ? v->freec - n : 0;
+    v->hint = c + n;
+    v->fsinfo_dirty = 1;
+    *got = n;
+    return c;
+}
+
+/* fat_free_chain on FAT16/32: the copies past the first are cleared
+ * while the first still holds the links, then the first; a cursor per
+ * copy, so a long chain costs one cache lookup per FAT sector */
+static int free_chain_fast(struct vol *v, u32 first)
+{
+    u32 nf = v->mirror ? v->nfats : 1, freed = 0;
+    walk_forget();
+    for (u32 i = nf; i-- > 0;) {
+        struct fcur rk = { NULL, 0 }, wk = { NULL, 0 };
+        u32 c = first, guard = v->nclus + 1;
+        freed = 0;
+        while (!fat_is_eoc(v, c) && guard--) {
+            u32 n = fcur_get(v, &rk, c);
+            u8 *e = i ? fcur_at(v, &wk, v->fat + i * v->fatsz, c) : rk.b ? rk.b->data + (c * (v->type / 8)) % 512 : NULL;
+            if (!e) {
+                bc_put(rk.b);
+                bc_put(wk.b);
+                return -1;
+            }
+            if (v->type == 16) {
+                e[0] = e[1] = 0;
+            } else
+                wr32(e, rd32(e) & 0xF0000000u);
+            bc_dirty(i ? wk.b : rk.b);
+            if (c < v->hint)
+                v->hint = c;
+            freed++;
+            c = n >= 0x0FFFFFF7 || (v->type == 16 && n >= 0xFFF7) ? 0x0FFFFFFF : n;
+        }
+        bc_put(rk.b);
+        bc_put(wk.b);
+    }
+    if (v->freec != ~0u && freed) {
+        v->freec += freed;
+        v->fsinfo_dirty = 1;
+    }
     return 0;
 }
 
@@ -386,9 +529,9 @@ int fat_wild(const u8 *pat)
     return 0;
 }
 
-int fat_match(const u8 *pat, const u8 *name)
+static int fat_match(const u8 *pat, const u8 *name, u32 n)
 {
-    for (u32 i = 0; i < 11; i++)
+    for (u32 i = 0; i < n; i++)
         if (pat[i] != '?' && pat[i] != name[i])
             return 0;
     return 1;
@@ -410,13 +553,19 @@ int fat_dir_next(struct vol *v, u32 dir, u32 *idx, const u8 *pat, u8 attr, struc
 {
     struct bcb *b = NULL;
     u32 lfn = ~0u;
+    struct dpos p;
     for (u32 i = *idx;; i++) {
-        struct dpos p;
-        int k = dir_pos(v, dir, i, &p);
-        if (k) {
-            bc_put(b);
-            *idx = i;
-            return k < 0 ? E_GEN : E_NOMORE;
+        if (i == *idx || !(i % 16)) {
+            /* a new sector: where it is (the chain is walked once) */
+            int k = dir_pos(v, dir, i, &p);
+            if (k) {
+                bc_put(b);
+                *idx = i;
+                return k < 0 ? E_GEN : E_NOMORE;
+            }
+        } else {
+            p.idx = p.lfn = i;
+            p.off += 32;
         }
         if (!b || b->lba != p.sec) {
             bc_put(b);
@@ -441,13 +590,16 @@ int fat_dir_next(struct vol *v, u32 dir, u32 *idx, const u8 *pat, u8 attr, struc
                 lfn = i;
             continue;
         }
+        u32 start = lfn == ~0u ? i : lfn;
+        lfn = ~0u;
+        /* the name is compared where it lies: most entries are not it */
+        if (pat[0] != '?' && pat[0] != (d[0] == 0x05 ? 0xE5 : d[0]))
+            continue;
+        if (!attr_ok(d[11], attr) || !fat_match(pat + 1, d + 1, 10))
+            continue;
         memcpy(e, d, 32);
         if (e->name[0] == 0x05)
             e->name[0] = 0xE5;
-        u32 start = lfn == ~0u ? i : lfn;
-        lfn = ~0u;
-        if (!attr_ok(e->attr, attr) || !fat_match(pat, e->name))
-            continue;
         bc_put(b);
         *pos = p;
         pos->lfn = start;
@@ -841,16 +993,22 @@ static u8 up(u8 c)
     return c;
 }
 
+/* the characters DOS does not take in a name: below 20h and
+ * " * + , / : ; < = > ? [ \ ] |, one bit each (80h and up are good) */
+static const u32 bad_chars[4] = {
+    0xFFFFFFFFu,
+    (1u << ('"' - 32)) | (1u << ('*' - 32)) | (1u << ('+' - 32)) | (1u << (',' - 32)) |
+        (1u << ('/' - 32)) | (1u << (':' - 32)) | (1u << (';' - 32)) | (1u << ('<' - 32)) |
+        (1u << ('=' - 32)) | (1u << ('>' - 32)) | (1u << ('?' - 32)),
+    (1u << ('[' - 64)) | (1u << ('\\' - 64)) | (1u << (']' - 64)),
+    1u << ('|' - 96),
+};
+
 static int bad_char(u8 c, int wild)
 {
-    if (c < 0x20)
-        return 1;
-    if (wild && (c == '*' || c == '?'))
+    if (c >= 0x80 || !(bad_chars[c >> 5] & (1u << (c & 31))))
         return 0;
-    for (const char *s = "\"*+,/:;<=>?[\\]|"; *s; s++)
-        if (c == (u8)*s)
-            return 1;
-    return 0;
+    return !(wild && (c == '*' || c == '?'));
 }
 
 /* "DIR\SUB\NAME.EXT" (no drive, no leading backslash) into components;

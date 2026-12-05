@@ -95,8 +95,9 @@ sizes +2 % and 4 KB, idle CPU +1 percentage point (`tools/bench/bench.py`,
 
 ## Results
 
-Both systems measured on 2026-12-01 (commit fd971ce) with the same probe
-and the same FM.EXE, in a local QEMU 8.2.2 (under `-icount` the
+Windows 98 measured on 2026-12-01 and 2026-12-02, win98rw on 2026-12-05
+(each build on its own CPU's profile), with the same probe and the same
+FM.EXE, in a local QEMU 8.2.2 (under `-icount` the
 instruction count does not depend on the QEMU version). The numbers of
 the current code are in the summary of every CI run. ✅ better than
 Windows 98, ❌ worse.
@@ -105,84 +106,86 @@ Windows 98, ❌ worse.
 
 | Metric | Windows 98 | win98rw | vs Windows 98 |
 |---|---:|---:|---:|
-| Boot to desktop (power-on to StartUp) | 8,935 ms | 2,429 ms | ✅ -73 % |
-| Memory used at the desktop | 18,180 KB | 2,704 KB | ✅ -85 % |
-| Memory free at the desktop | 2,300 KB | 17,776 KB | ✅ ×7.7 |
-| CPU taken by the idle system | 0.8 % | 0.5 % | ✅ -0.3 pp |
-| Start and exit of a Win32 program | 23.7 ms | 5.9 ms | ✅ -75 % |
-| Start of a program that opens a window | 32.6 ms | 11.6 ms | ✅ -64 % |
-| Start of FM.EXE until it is ready for input | 55.2 ms | 49.5 ms | ✅ -10 % |
-| Create, paint and close a window | 5.90 ms | 3.79 ms | ✅ -36 % |
-| PostMessage + GetMessage round trip | 88.0 µs | 31.0 µs | ✅ -65 % |
-| SendMessage to the shell (another process) | 322.1 µs | 71.9 µs | ✅ -78 % |
-| System Win32 DLLs in memory | 3,860 KB | 780 KB | ✅ -80 % |
-| Kernel image (VMM32.VXD / W98RW.SYS) | 906 KB | 161 KB | ✅ -82 % |
+| Boot to desktop (power-on to StartUp) | 8,935 ms | 2,439 ms | ✅ -73 % |
+| Memory used at the desktop | 18,180 KB | 3,768 KB | ✅ -79 % |
+| Memory free at the desktop | 2,300 KB | 16,712 KB | ✅ ×7.3 |
+| CPU taken by the idle system | 0.8 % | 0.3 % | ✅ -0.5 pp |
+| Start and exit of a Win32 program | 23.7 ms | 3.8 ms | ✅ -84 % |
+| Start of a program that opens a window | 32.6 ms | 9.2 ms | ✅ -72 % |
+| Start of FM.EXE until it is ready for input | 55.2 ms | 42.8 ms | ✅ -22 % |
+| Create, paint and close a window | 5.90 ms | 3.06 ms | ✅ -48 % |
+| PostMessage + GetMessage round trip | 88.0 µs | 32.3 µs | ✅ -63 % |
+| SendMessage to the shell (another process) | 322.1 µs | 72.3 µs | ✅ -78 % |
+| System Win32 DLLs in memory | 3,860 KB | 916 KB | ✅ -76 % |
+| Kernel image (VMM32.VXD / W98RW.SYS) | 906 KB | 350 KB | ✅ -61 % |
 
 #### pentium-32m (32 MB, 125 MIPS)
 
 | Metric | Windows 98 | win98rw | vs Windows 98 |
 |---|---:|---:|---:|
-| Boot to desktop (power-on to StartUp) | 4,261 ms | 2,123 ms | ✅ -50 % |
-| Memory used at the desktop | 18,424 KB | 2,716 KB | ✅ -85 % |
-| Memory free at the desktop | 14,344 KB | 30,052 KB | ✅ ×2.1 |
-| CPU taken by the idle system | 0.4 % | 0.3 % | ✅ -0.1 pp |
-| Start and exit of a Win32 program | 6.0 ms | 1.5 ms | ✅ -76 % |
-| Start of a program that opens a window | 8.5 ms | 2.9 ms | ✅ -66 % |
-| Start of FM.EXE until it is ready for input | 14.9 ms | 12.4 ms | ✅ -17 % |
-| Create, paint and close a window | 1.03 ms | 0.95 ms | ✅ -8 % |
-| PostMessage + GetMessage round trip | 23.0 µs | 7.7 µs | ✅ -67 % |
+| Boot to desktop (power-on to StartUp) | 4,261 ms | 2,122 ms | ✅ -50 % |
+| Memory used at the desktop | 18,424 KB | 3,780 KB | ✅ -79 % |
+| Memory free at the desktop | 14,344 KB | 28,988 KB | ✅ ×2.0 |
+| CPU taken by the idle system | 0.4 % | 0.1 % | ✅ -0.2 pp |
+| Start and exit of a Win32 program | 6.0 ms | 0.9 ms | ✅ -84 % |
+| Start of a program that opens a window | 8.5 ms | 2.3 ms | ✅ -73 % |
+| Start of FM.EXE until it is ready for input | 14.9 ms | 10.8 ms | ✅ -27 % |
+| Create, paint and close a window | 1.03 ms | 0.77 ms | ✅ -26 % |
+| PostMessage + GetMessage round trip | 23.0 µs | 8.0 µs | ✅ -65 % |
 | SendMessage to the shell (another process) | 79.2 µs | 17.9 µs | ✅ -77 % |
-| System Win32 DLLs in memory | 3,860 KB | 780 KB | ✅ -80 % |
-| Kernel image (VMM32.VXD / W98RW.SYS) | 906 KB | 161 KB | ✅ -82 % |
+| System Win32 DLLs in memory | 3,860 KB | 912 KB | ✅ -76 % |
+| Kernel image (VMM32.VXD / W98RW.SYS) | 906 KB | 337 KB | ✅ -63 % |
 
 #### pentium3-64m (64 MB, 500 MIPS)
 
 | Metric | Windows 98 | win98rw | vs Windows 98 |
 |---|---:|---:|---:|
-| Boot to desktop (power-on to StartUp) | 3,007 ms | 2,000 ms | ✅ -33 % |
-| Memory used at the desktop | 19,120 KB | 2,748 KB | ✅ -86 % |
-| Memory free at the desktop | 46,416 KB | 62,788 KB | ✅ +35 % |
-| CPU taken by the idle system | 0.3 % | 0.2 % | ✅ -0.1 pp |
-| Start and exit of a Win32 program | 1.5 ms | 0.4 ms | ✅ -75 % |
-| Start of a program that opens a window | 2.1 ms | 0.7 ms | ✅ -65 % |
-| Start of FM.EXE until it is ready for input | 3.7 ms | 3.1 ms | ✅ -17 % |
-| Create, paint and close a window | 0.26 ms | 0.24 ms | ✅ -8 % |
+| Boot to desktop (power-on to StartUp) | 3,007 ms | 2,002 ms | ✅ -33 % |
+| Memory used at the desktop | 19,120 KB | 3,888 KB | ✅ -80 % |
+| Memory free at the desktop | 46,416 KB | 61,648 KB | ✅ +33 % |
+| CPU taken by the idle system | 0.3 % | 0.1 % | ✅ -0.2 pp |
+| Start and exit of a Win32 program | 1.5 ms | 0.2 ms | ✅ -84 % |
+| Start of a program that opens a window | 2.1 ms | 0.6 ms | ✅ -73 % |
+| Start of FM.EXE until it is ready for input | 3.7 ms | 2.6 ms | ✅ -30 % |
+| Create, paint and close a window | 0.26 ms | 0.19 ms | ✅ -28 % |
 | PostMessage + GetMessage round trip | 5.2 µs | 1.9 µs | ✅ -63 % |
 | SendMessage to the shell (another process) | 22.5 µs | 4.4 µs | ✅ -80 % |
-| System Win32 DLLs in memory | 3,860 KB | 780 KB | ✅ -80 % |
-| Kernel image (VMM32.VXD / W98RW.SYS) | 906 KB | 161 KB | ✅ -82 % |
+| System Win32 DLLs in memory | 3,860 KB | 912 KB | ✅ -76 % |
+| Kernel image (VMM32.VXD / W98RW.SYS) | 906 KB | 347 KB | ✅ -62 % |
 
 win98rw reaches the desktop in a third to a half of the time Windows 98
-needs and uses six to seven times less physical memory. Programs start
-2.8 to 4 times faster, a window is created, painted and closed 8 %
-faster on the Pentiums and a third faster on the 486, a message to
-another process takes less than a quarter of the time, and the idle
-system takes less of the CPU than on Windows 98 on all three profiles.
+needs and uses about a fifth of the physical memory. Small programs
+start 3.5 to 6 times faster and FM.EXE is ready a fifth to a third
+sooner, a window is created, painted and closed in a quarter less time
+on the Pentiums and in half the time on the 486, a message to another
+process takes less than a quarter of the time, and the idle system takes
+less than half the CPU Windows 98 takes.
 
 ### File calls
 
 The kernel's own disk driver and FAT ([cleanroom/disk.md](cleanroom/disk.md))
-serve Win32 file calls without DOS. Measured on 2026-12-02; "through
-DOS" is the path of `SET W98RW_DISK=BIOS`, where every call goes to DOS
-in V86 mode and DOS reads through the BIOS. The Windows 98 file numbers
-exist for the 486 and Pentium MMX profiles.
+serve Win32 file calls without DOS. "Through DOS" is the path of
+`SET W98RW_DISK=BIOS` (measured 2026-12-02), where every call goes to DOS
+in V86 mode and DOS reads through the BIOS; "own disk" is the default
+(2026-12-05). The Windows 98 file numbers exist for the 486 and Pentium
+MMX profiles.
 
 | Metric | 486: through DOS | 486: own disk | 486: Windows 98 | P-MMX: through DOS | P-MMX: own disk | P-MMX: Windows 98 |
 |---|---:|---:|---:|---:|---:|---:|
-| Open and close a file by name | 864 µs | 491 µs | 475 µs | 216 µs | 123 µs | 119 µs |
-| List a folder of 32 files | 4,254 µs | 3,044 µs | 4,382 µs | 1,063 µs | 760 µs | 1,094 µs |
-| Create, write 1 KB, close, delete | 3,734 µs | 1,299 µs | 1,941 µs | 1,173 µs | 325 µs | 484 µs |
-| Write 256 KB to a new file | 35.1 ms | 14.2 ms | 10.7 ms | 15.5 ms | 3.6 ms | 2.7 ms |
-| Read 256 KB from a file | 27.8 ms | 7.8 ms | 10.7 ms | 13.1 ms | 2.0 ms | 2.7 ms |
+| Open and close a file by name | 864 µs | 302 µs | 475 µs | 216 µs | 75 µs | 119 µs |
+| List a folder of 32 files | 4,254 µs | 2,492 µs | 4,382 µs | 1,063 µs | 623 µs | 1,094 µs |
+| Create, write 1 KB, close, delete | 3,734 µs | 812 µs | 1,941 µs | 1,173 µs | 204 µs | 484 µs |
+| Write 256 KB to a new file | 35.1 ms | 10.0 ms | 10.7 ms | 15.5 ms | 2.6 ms | 2.7 ms |
+| Read 256 KB from a file | 27.8 ms | 6.5 ms | 10.7 ms | 13.1 ms | 1.7 ms | 2.7 ms |
 
-Every file call is 1.7 to 7 times faster than through DOS. Against
-Windows 98, listing a folder, small files and reads are 30 to 35 %
-faster and opening a file is within 3 %. Writing a large file is still
-about a third slower: the kernel copies the data into its cache and
-updates the FAT for each new cluster as it goes, where Windows 98 only
-copies and allocates later. Write-back itself runs in the background
-(at most 64 sectors or 2 ms per timer tick) and is not in these numbers
-on either system.
+Every file call is faster than on Windows 98: opening a file and listing a
+folder by about 40 %, small files by more than half, reading 40 % and
+writing a large file by 4 to 6 %. Writing a large file is close because
+both systems copy the data into their cache; win98rw also links the new
+clusters into the FAT as it goes, a run of clusters at a time (Windows 98
+allocates later). Write-back itself runs in the background (at most 64
+sectors or 2 ms per timer tick) and is not in these numbers on either
+system.
 
 Windows 98's own numbers move between runs where a timer or the disk is
 involved: on the Pentium profile its FM.EXE row came out between 13.6 and
@@ -190,14 +193,11 @@ involved: on the Pentium profile its FM.EXE row came out between 13.6 and
 holds one whole run.
 
 The idle row is mostly the price of the probe's own `Sleep(0)`. On
-Windows 98 that is about 400 instructions. On win98rw a trip through the
-kernel's scheduler costs about 690, but KERNEL32 reads the kernel's
-scheduler hint page (vendor API 31Ch) and makes the trip only when
-another thread could run: two of three `Sleep(0)` calls cost about 60
-instructions. The rest are made while the shell's next wake time
-(it wakes ten times a second for a few hundred instructions) is less than
-one timer period away, when only the kernel can tell from the PIT
-whether it has come.
+Windows 98 that is about 400 instructions. On win98rw KERNEL32 reads the
+kernel's scheduler hint page (vendor API 31Ch) and enters the kernel only
+when another thread could run, so a `Sleep(0)` on the idle desktop costs
+about 60 instructions. The rest is the timer tick and the disk cache
+writing back what the probe wrote before it measured.
 
 ### What the speed comes from
 
@@ -221,19 +221,22 @@ it went in:
 | DOS call (`SetFilePointer`) | 2,195 | 1,925 instructions | the way to DOS and back: no check of the virtual PIC when nothing is requested, no read of the INT instruction for INT 31h, no copy of the frame |
 | Start of FM.EXE until ready | 27.6 ms | 12.5 ms | all of the above for program start; text is drawn glyph by glyph in one loop over the rows that have ink; the last INI file stays in memory; the drive list comes from the DOS drive table instead of one DOS call per letter; the first activation does not read both folders again |
 | | 12.5 ms | 12.4 ms | the program file opened once, cheaper DOS calls |
+| Idle system CPU (486) | 0.8 % | 0.3 % | a program waiting for messages waits up to a second for nothing, not 100 ms: the kernel wakes it for what has no interrupt of its own (the DOS window's display events, USB mice). The idle desktop no longer wakes ten times a second, and `Sleep(0)` no longer finds a thread about to wake |
+| Start and exit of a program | 1.40 ms | 0.95 ms | a memory block's pages are marked "zero on first touch" and cleared again a page table at a time, with no INVLPG for entries that were not present (a program reserves about 800 pages and touches a few) |
+| Open and close a file | 133 µs | 75 µs | a directory is searched comparing names where they lie in the cache, with the sector found once per 16 entries; the characters a name may not hold are a bit table; the open-file table is scanned up to its last used slot |
+| Write 256 KB to a new file | 3.8 ms | 2.6 ms | a file that grows gets its clusters for the whole write in one pass over the FAT, a run at a time, and a freed chain is cleared the same way; the FAT's old value comes from the copy being written; cache entries are 32 bytes (an index is a shift) and a written sector that is cached is overwritten in place |
 
-Where the start of FM.EXE goes now (1.55 million instructions): 45 %
-GDI32 (nearly half of it the text of the two file lists), 23 % KERNEL32
-(formatting dates and numbers, binding imports, sorting), 14 % the kernel,
-10 % DOS in V86 mode (64 `FindNext` calls at about 2,600 instructions
-each, two `FindFirst` and one open at 15,000 each).
+Where the start of FM.EXE goes now (1.38 million instructions): 47 %
+GDI32 (a fifth of all of it the text of the two file lists), 28 % KERNEL32
+(binding imports, comparing and formatting names, dates and numbers),
+15 % the kernel and 0.4 % DOS in V86 mode.
 
-A DOS call from a Win32 program costs about 1,900 instructions before DOS
-does anything useful: about 300 in KERNEL32, 1,250 in the kernel (three
-traps: the INT 31h, the INT 2Ah DOS makes for its critical section, the
-return from V86 mode) and 350 in DOS's own entry and exit. Opening a file
-or looking one up by name is 15,000 to 16,000, almost all of it FreeDOS
-walking the path and the directory.
+DOS calls from Win32 programs are no longer on any measured path: files
+go to the kernel's own FAT, the drive list comes from the DOS drive
+table. A DOS call that is still made costs about 1,900 instructions
+before DOS does anything useful (300 in KERNEL32, 1,250 in the kernel for
+three traps: the INT 31h, the INT 2Ah DOS makes for its critical section,
+the return from V86 mode; 350 in DOS's own entry and exit).
 
 With the native Cirrus driver of Windows 98 (run locally, `W98RW_DISPLAY`)
 a window takes 0.87 ms and FM.EXE 17.6 ms: fills go to the blitter, but
@@ -253,8 +256,9 @@ with the QEMU plugin [`tools/qprof`](../tools/qprof/qprof.c), which counts
 executed instructions by address, and prints the busiest functions in
 each phase. The probe marks the phases itself (`PHASE(n)` in W32PROBE:
 `MOV EAX, 4D5250xxh`): 1 idle, 2 program start, 3 programs with a window,
-4 FM.EXE, 5 window, 6 PostMessage, 7 SendMessage; phases 2 to 4 mark the
-last of the three starts, the one like the best that is reported, and
+4 FM.EXE, 5 window, 6 PostMessage, 7 SendMessage, 8 to 12 the file calls
+(open, list, small file, write 256 KB, read it); phases 2 to 4 and 8 to
+12 mark the last of three rounds, the one like the best that is reported, and
 phase 4 ends when FM.EXE is ready. Symbols come from
 unstripped copies of the DLLs and EXEs, built with the same Makefile
 commands without `-s`, and from `build/kernel.elf`. The numbers are exact
