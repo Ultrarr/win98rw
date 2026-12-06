@@ -18,6 +18,7 @@ static u32 nframes, nfree, nhole;
  * finds one (nfree >= nreserved at all times). */
 static u32 nreserved;
 static u32 *pd;
+static u32 lin2phys(uptr lin, int pin);
 
 u32 boot_pd[1024] __attribute__((aligned(4096), section(".bss.pagealigned")));
 u32 boot_pt0[1024] __attribute__((aligned(4096), section(".bss.pagealigned")));
@@ -52,9 +53,21 @@ static u32 frame_take(void)
 
 /* A zeroed frame, or 0 when all free frames are promised: the caller
  * fails its own request. */
+/* With a swap file (swap.c), promises may go past the free frames as far
+ * as the file has free slots (swap_backing): a promised page that is
+ * touched with no frame free gets one by paging another out. The kernel
+ * then takes frames only while KFLOOR are left, for the faults that page
+ * out (mm_fault). */
+#define KFLOOR 16u
+#define SWAP_LOW 48u                /* a fault with this few frames free pages out first */
+static int may_take(u32 n)
+{
+    return nfree >= nreserved + n || (nfree >= KFLOOR + n && nfree + swap_backing() >= nreserved + n);
+}
+
 u32 frame_alloc(void)
 {
-    return nfree > nreserved ? frame_take() : 0;
+    return may_take(1) ? frame_take() : 0;
 }
 
 /* The same for boot code that cannot go on without it. */
@@ -77,7 +90,18 @@ void frame_free(u32 phys)
 
 /* Frames that can still be promised: free, and not reserved for a
  * demand-zero page. mm_phys_free_frames: frames that hold nothing now. */
-u32 mm_free_frames(void) { return nfree - nreserved; }
+u32 mm_free_frames(void) { return nfree > nreserved ? nfree - nreserved : 0; }
+
+/* What may still be promised to committed pages: the free frames and the
+ * swap file's free slots, less the promises */
+u32 mm_commit_frames(void)
+{
+    u32 s = nfree + swap_backing();
+    return s > nreserved ? s - nreserved : 0;
+}
+
+/* more is promised than memory holds: some of it rests on the swap file */
+int mm_overcommitted(void) { return nreserved > nfree; }
 u32 mm_phys_free_frames(void) { return nfree; }
 
 /* Contiguous runs (XMS blocks), taken from the top of memory down so the
@@ -85,7 +109,7 @@ u32 mm_phys_free_frames(void) { return nfree; }
 u32 frame_alloc_contig(u32 n)
 {
     u32 run = 0;
-    if (!n || n > mm_free_frames())
+    if (!n || !may_take(n))
         return 0;
     for (u32 f = nframes; f-- > 0;) {
         run = is_used(f) ? 0 : run + 1;
@@ -110,7 +134,7 @@ void frame_free_contig(u32 phys, u32 n)
 u32 frame_alloc_aligned(u32 n, u32 align, u32 phase, u32 limit)
 {
     u32 top = limit / 4096 < nframes ? limit / 4096 : nframes;
-    if (!n || n > top || n > mm_free_frames())
+    if (!n || n > top || !may_take(n))
         return 0;
     for (u32 f = top - n + 1; f-- > 0;) {
         if (f % align != phase % align)
@@ -208,12 +232,19 @@ int mm_map_user_cache(uptr lin, u32 phys, u32 cache)
 #define PTE_DEMAND 0x200u           /* two of the bits the CPU leaves to us */
 #define PTE_LAZY 0x400u
 #define LAZY_SPARE 64u              /* frames an uncommitted page does not take */
+/* A page in the swap file (swap.c): not present, the slot in bits 12-31,
+ * the permission and caching bits as they were. Bit 6 (dirty) means
+ * nothing in an entry that is not present; no other entry here sets it. */
+#define PTE_SWAP 0x40u
+/* In a present entry: a device may have its physical address (mm_lin2phys
+ * gave it out), so it never goes to the swap file. */
+#define PTE_PIN 0x200u
 
 /* 0: no memory for a page table */
 int mm_map_demand(uptr lin, int writable, int committed)
 {
     u32 *pt = pt_for(lin);
-    if (!pt || (committed && nfree <= nreserved))
+    if (!pt || (committed && !mm_commit_frames()))
         return 0;
     pt[(lin >> 12) & 1023] = (committed ? PTE_DEMAND : PTE_LAZY) | (writable ? 6 : 4);
     if (committed)
@@ -237,7 +268,7 @@ u32 mm_map_demand_n(uptr lin, u32 n, int writable, int committed)
         if (m > n - done)
             m = n - done;
         for (u32 k = 0; k < m; k++) {
-            if (committed && nfree <= nreserved)
+            if (committed && !mm_commit_frames())
                 return done;
             if (pt[i + k] & 1)
                 invlpg(lin + k * 4096);
@@ -273,18 +304,108 @@ u32 mm_lin_to_phys(uptr lin)
     return (*pte & ~0xFFFu) | (lin & 0xFFFu);
 }
 
-/* #PF at lin (any ring): 1 if it was a demand-zero page, now mapped */
-int mm_demand_fault(uptr lin)
+/* #PF at lin (any ring): 1 if it was a demand-zero page or a page in the
+ * swap file, now mapped. user: the fault came from a program (ring 3 or
+ * V86), not from kernel code that was in the middle of something: the
+ * swap file may then be made. */
+int mm_fault(uptr lin, int user)
 {
     u32 *pte = pte_of(lin);
     if (!pte || (*pte & 1))
         return 0;
-    if (*pte & PTE_DEMAND)
-        nreserved--;
-    else if (!(*pte & PTE_LAZY) || mm_free_frames() <= LAZY_SPARE)
+    u32 v = *pte;
+    if (!(v & (PTE_SWAP | PTE_DEMAND | PTE_LAZY)))
         return 0;
-    *pte = frame_take() | (*pte & 6) | 1;
+    if ((v & PTE_LAZY) && !(v & PTE_SWAP) && mm_commit_frames() <= LAZY_SPARE)
+        return 0;
+    /* few frames left: pages go to the swap file first (nothing happens
+     * without one) */
+    if (nfree <= SWAP_LOW)
+        swap_make_free(SWAP_LOW + 16, user);
+    if (!nfree)
+        return 0;
+    if (v & PTE_SWAP) {
+        u32 f = frame_take();
+        if (swap_read(v >> 12, f)) {
+            frame_free(f);
+            return 0;
+        }
+        swap_slot_free(v >> 12);
+        *pte = f | (v & 0x1Eu) | 1;
+    } else {
+        if (v & PTE_DEMAND)
+            nreserved--;
+        *pte = frame_take() | (v & 6) | 1;
+    }
     invlpg(lin);
+    return 1;
+}
+
+int mm_demand_fault(uptr lin) { return mm_fault(lin, 0); }
+
+/* swap.c: the entry of lin in the running context's page tables, NULL if
+ * it has no page table */
+u32 *mm_pte_ptr(uptr lin) { return pte_of(lin); }
+
+/* swap.c: a present page whose contents are now in slot: the entry
+ * becomes the slot's, the frame is freed */
+void mm_pte_to_swap(u32 *pte, u32 slot)
+{
+    u32 v = *pte;
+    *pte = slot << 12 | (v & 0x1Eu) | PTE_SWAP;
+    frame_free(v & ~0xFFFu);
+}
+
+int mm_pte_swapped(u32 pte) { return !(pte & 1) && (pte & PTE_SWAP); }
+int mm_pte_pinned(u32 pte) { return (pte & PTE_PIN) != 0; }
+
+/* Pages kernel code is working on for a program (a buffer it checked, a
+ * disk transfer into it): they stay in memory until the kernel is entered
+ * from a program again (cpu.c: mm_pins_clear). */
+#define MAX_PINS 8
+static struct { uptr lo, hi; } pins[MAX_PINS];
+static u32 npins;
+
+void mm_pins_clear(void) { npins = 0; }
+
+static void pin_add(uptr lin, u32 n)
+{
+    if (!swap_active())
+        return;
+    if (npins == MAX_PINS) {
+        for (u32 i = 1; i < MAX_PINS; i++)
+            pins[i - 1] = pins[i];
+        npins--;
+    }
+    pins[npins].lo = lin & ~0xFFFu;
+    pins[npins].hi = lin + n;
+    npins++;
+}
+
+int mm_pinned(uptr lin)
+{
+    for (u32 i = 0; i < npins; i++)
+        if (lin >= pins[i].lo && lin < pins[i].hi)
+            return 1;
+    return 0;
+}
+
+/* n bytes at lin that a disk transfer is about to move (kfs.c disk_rw):
+ * every page in memory, and kept there; 0 if one cannot be */
+int mm_user_hold(uptr lin, u32 n, int write)
+{
+    if (lin >= KBASE || !n)
+        return 1;
+    pin_add(lin, n);
+    for (uptr a = lin & ~0xFFFu; a < lin + n && a >= (lin & ~0xFFFu); a += 4096) {
+        u32 *pte = pte_of(a);
+        if (!pte)
+            return 0;
+        if (!(*pte & 1) && !mm_fault(a, 0))
+            return 0;
+        if (write && !(*pte & 2))
+            return 0;
+    }
     return 1;
 }
 
@@ -299,7 +420,7 @@ int mm_commit(uptr lin, u32 n, u32 spare)
         if (pte && !(*pte & 1) && (*pte & PTE_LAZY))
             need++;
     }
-    if (need + spare > mm_free_frames())
+    if (need + spare > mm_commit_frames())
         return 0;
     for (u32 i = 0; i < n; i++) {
         u32 *pte = pte_of(lin + i * 4096);
@@ -320,6 +441,8 @@ void mm_decommit(uptr lin, u32 n)
             continue;
         if (*pte & 1)
             frame_free(*pte & ~0xFFFu);
+        else if (*pte & PTE_SWAP)
+            swap_slot_free(*pte >> 12);
         else if (*pte & PTE_DEMAND)
             nreserved--;
         else
@@ -336,7 +459,9 @@ u32 mm_unmap(uptr lin)
         return 0;
     u32 *pte = &((u32 *)P2V(*pde & ~0xFFFu))[(lin >> 12) & 1023];
     u32 phys = (*pte & 1) ? (*pte & ~0xFFFu) : 0;
-    if (!(*pte & 1) && (*pte & PTE_DEMAND))
+    if (!(*pte & 1) && (*pte & PTE_SWAP))
+        swap_slot_free(*pte >> 12);
+    else if (!(*pte & 1) && (*pte & PTE_DEMAND))
         nreserved--;
     *pte = 0;
     invlpg(lin);
@@ -361,6 +486,8 @@ void mm_unmap_n(uptr lin, u32 n, int free_frames)
                     if (free_frames)
                         frame_free(e & ~0xFFFu);
                     invlpg(lin + k * 4096);
+                } else if (e & PTE_SWAP) {
+                    swap_slot_free(e >> 12);
                 } else if (e & PTE_DEMAND)
                     nreserved--;
                 pt[k] = 0;
@@ -697,6 +824,7 @@ int mm_user_ok(uptr lin, u32 n, int write)
         return 1;
     if (!lin || lin >= KBASE || n > KBASE - lin)
         return 0;
+    pin_add(lin, n);                /* it stays in memory while the kernel uses it */
     for (uptr a = lin & ~0xFFFu; a < lin + n; a += 4096)
         if (!mm_user_access(a, write))
             return 0;
@@ -709,22 +837,28 @@ int mm_mapped_range(uptr lin, u32 n)
     if (lin >= KBASE || n > KBASE - lin)
         return 0;
     for (uptr a = lin & ~0xFFFu; n && a < lin + n; a += 4096)
-        if (mm_lin2phys(a) == 0xFFFFFFFFu)
+        if (lin2phys(a, 0) == 0xFFFFFFFFu)
             return 0;
     return 1;
 }
 
 /* Physical address behind a linear one in the current address space, or
  * 0xFFFFFFFF if it is not mapped. */
-u32 mm_lin2phys(uptr lin)
+static u32 lin2phys(uptr lin, int pin)
 {
     u32 pde = pd[lin >> 22];
     if (!(pde & 1))
         return 0xFFFFFFFFu;
     if (pde & 0x80)
         return (pde & 0xFFC00000u) | (lin & 0x3FFFFFu);
-    u32 pte = ((u32 *)P2V(pde & ~0xFFFu))[(lin >> 12) & 1023];
-    if (!(pte & 1) && mm_demand_fault(lin))
-        pte = ((u32 *)P2V(pde & ~0xFFFu))[(lin >> 12) & 1023];  /* DMA, checks */
-    return (pte & 1) ? (pte & ~0xFFFu) | (lin & 0xFFF) : 0xFFFFFFFFu;
+    u32 *pte = &((u32 *)P2V(pde & ~0xFFFu))[(lin >> 12) & 1023];
+    if (!(*pte & 1))
+        mm_demand_fault(lin);       /* DMA, checks */
+    if (!(*pte & 1))
+        return 0xFFFFFFFFu;
+    if (pin && lin >= 0x400000u && lin < KBASE)
+        *pte |= PTE_PIN;            /* a device may use the address: never swapped */
+    return (*pte & ~0xFFFu) | (lin & 0xFFF);
 }
+
+u32 mm_lin2phys(uptr lin) { return lin2phys(lin, 1); }

@@ -241,6 +241,8 @@ const struct cpl_opt cpl_opts[] = {
     NUM(VCACHE, GEN, 1, 256, 32, 4096),
     CH(USB, GEN, 1, "ON|OFF", 0),
     CH(P6EMU, GEN, 1, "1|0", 0),
+    CH(SWAP, GEN, 1, "ON|OFF", 0),
+    NUM(SWAPSIZE, GEN, 1, 0, 0, 1024),
     /* programs, read when one starts */
     CH(DOSRUN, GEN, 0, "AUTO|RAM|DISK|OFF", 3),
     CH(VMDPMI, GEN, 1, "ON|OFF", 0),
@@ -266,6 +268,7 @@ const struct cpl_opt cpl_opts[] = {
     TXT(DISPLAY, ADV, 0),
     TXT(DRV16, ADV, 0),
     CH(IOS, ADV, 1, "ON|OFF", 0),
+    TXT(SWAPFILE, ADV, 1),
     CH(NOPNPBIOS, ADV, 0, "0|1", 0),
     CH(DDCPU, ADV, 0, "auto|486|pentium|mmx", 0),
     CH(DSCPU, ADV, 0, "auto|486|pentium", 0),

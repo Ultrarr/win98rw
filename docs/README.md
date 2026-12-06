@@ -13,6 +13,7 @@ Each fact has one home; the other documents link to it.
 | [TESTING.md](TESTING.md) | running it by hand: the images, the system disk, 86Box, checks for the laptops, test error codes |
 | [BUILD.md](BUILD.md) | the three CPU builds (486, Pentium MMX, Pentium II/Crusoe): flags, the loader's CPU check, measured gain |
 | [DOSRUN.md](DOSRUN.md) | DOS programs that need DPMI started from the desktop: the desktop goes out as an LZ4 image (memory or disk) and comes back; measured switch times |
+| [SWAP.md](SWAP.md) | the swap file: when pages of programs go to disk and come back, what never does, settings, cost |
 | [REGSVR32.md](REGSVR32.md) | how installers finish: `REGSVR32.EXE`, the shell's `Run` and `RunOnce`, our DLLs against the system folder's copies |
 | [DOSGFX.md](DOSGFX.md) | graphics in a DOS window: the virtual VGA (modes 4-6, 0Dh-13h, mode X), emulated planar memory and BIOS, the picture in the window, full screen and back |
 | [MOUSE.md](MOUSE.md) | the mouse without a DOS driver: the kernel's PS/2 driver for the desktop, INT 33h in DOS windows, marking, copying and pasting text there |

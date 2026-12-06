@@ -151,5 +151,8 @@
 #define S_OPT_PCSPKTAP 1180
 #define S_OPT_TRUETYPE 1184
 #define S_OPT_VMDPMI 1188
+#define S_OPT_SWAP 1192
+#define S_OPT_SWAPSIZE 1196
+#define S_OPT_SWAPFILE 1200
 
 #endif

@@ -337,6 +337,7 @@ NORETURN void v86_enter_dos(void)
     registry_hives_early();         /* the settings (vmm_getenv) for what follows */
     usb_init();                     /* USB (usb.c): its disks wait for kfs_init */
     kfs_init();                     /* the disks the kernel serves itself */
+    swap_init();                    /* the swap file's settings (made when first needed) */
     vmm_init(&init);                /* VxDs, if the loader brought any */
     registry_hives();               /* SYSTEM.DAT, USER.DAT from the loader */
     kprintf("v86: entering VM 1 at %x:%x\n", init.cs, init.eip);
