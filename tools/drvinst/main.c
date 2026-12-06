@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * DRVINST - installs a device driver from a Windows 95/98 INF file.
  *
- *   DRVINST [/L] [/Q] [/T] [/D windir] file.INF [hardware-id]
+ *   DRVINST [/L] [/Q] [/T] [/D windir] [/I device] [/M section] file.INF [hardware-id]
  *   DRVINST [/Q] [/D windir] /S section file.INF
  *   DRVINST /F [/A] [/Q] [/T] [/D windir] [/H device ...] [pack]
  *   DRVINST /X pack
@@ -13,6 +13,11 @@
  *   /Q  quiet
  *   /T  test mode: checks the result and prints DRVINST: PASS (also to
  *       the QEMU debug console)
+ *   /I  installs for this device (its key below HKLM\Enum, such as
+ *       PCI\VEN_1002&DEV_4C4D\BUS_01&DEV_00&FUNC_00) instead of the node
+ *       the hardware id names (SETUPX's DiInstallDevice uses it)
+ *   /M  takes the model whose install section this is (the INF may give
+ *       one hardware id to several models)
  *   /S  installs an install section that is not for a device, such as
  *       DefaultInstall (what InstallHinfSection does on Windows 98)
  *   /F  finds drivers in a driver pack (default C:\DRIVERS) for this
@@ -51,7 +56,7 @@ static void result(const char *s)
 
 static int usage(void)
 {
-    printf("Usage: DRVINST [/L] [/Q] [/T] [/D windir] file.INF [hardware-id]\n"
+    printf("Usage: DRVINST [/L] [/Q] [/T] [/D windir] [/I device] [/M section] file.INF [hardware-id]\n"
            "       DRVINST [/Q] [/D windir] /S section file.INF\n"
            "       DRVINST /F [/A] [/Q] [/T] [/D windir] [/H device ...] [pack]\n"
            "       DRVINST /X pack\n"
@@ -173,7 +178,7 @@ static int find_test(struct hw_dev *d, int n, const char *windir, int installed)
 int main(int argc, char **argv)
 {
     int list = 0, quiet = 0, findm = 0, all = 0, reindex = 0, ngiven = 0, removem = 0;
-    const char *inf_path = 0, *hwid = 0, *dir = 0, *section = 0, *given[16];
+    const char *inf_path = 0, *hwid = 0, *dir = 0, *section = 0, *given[16], *inst = 0, *model = 0;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if ((a[0] == '/' || a[0] == '-') && a[1] && !a[2]) {
@@ -183,6 +188,8 @@ int main(int argc, char **argv)
             case 't': testmode = 1; break;
             case 'd': if (++i >= argc) return usage(); dir = argv[i]; break;
             case 's': if (++i >= argc) return usage(); section = argv[i]; break;
+            case 'i': if (++i >= argc) return usage(); inst = argv[i]; break;
+            case 'm': if (++i >= argc) return usage(); model = argv[i]; break;
             case 'f': findm = 1; break;
             case 'a': all = 1; break;
             case 'x': reindex = 1; break;
@@ -237,6 +244,7 @@ int main(int argc, char **argv)
     }
     c.windir = windir;
     c.quiet = quiet;
+    c.instance = inst;
     if (removem) {
         const char *err = drv_remove(&c, inf_path);
         if (err)
@@ -286,7 +294,23 @@ int main(int argc, char **argv)
         inf_free(inf);
         return 0;
     }
-    const struct drv_model *mod = drv_find(m, n, hwid);
+    const struct drv_model *mod = 0;
+    if (model) {                /* by install section, and the id if given */
+        for (int i = 0; i < n && !mod; i++) {
+            int idok = !hwid;
+            for (int k = 0; k < m[i].nids && !idok; k++)
+                idok = !cfg_stricmp(m[i].ids[k], hwid);
+            if (idok && !cfg_stricmp(m[i].section, model))
+                mod = &m[i];
+        }
+        if (!mod) {
+            printf("No model with install section %s in this INF\n", model);
+            free(m);
+            inf_free(inf);
+            return 1;
+        }
+    } else
+        mod = drv_find(m, n, hwid);
     if (!mod) {
         if (hwid)
             printf("No device with id %s in this INF; DRVINST /L lists them\n", hwid);

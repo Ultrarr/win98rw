@@ -19,6 +19,15 @@ Sources, all allowed by [../CLEANROOM.md](../CLEANROOM.md):
   `LOGDISKDESC`), `infparse.c`, `virtcopy.c`, `setupx_main.c`.
 - The Windows SDK's `setupapi.h` for the `CopyFiles` line flags
   (`COPYFLG_*`), which Windows 95 INFs share, and the `AddReg` flags.
+- The Windows 95 DDK's reference pages for the device installer:
+  `DEVICE_INFO` (field order, the `DI_*` and `DI_FLAGSEX_*` flag names),
+  `DRIVER_NODE` (field order and types), `DiGetClassDevs` and
+  `DiGetClassDevsEx` (arguments, `DIGCF_*` names), `DiCallClassInstaller`.
+  The DDK pages name the flags but give no values; section 5.4 says where
+  ours come from.
+- Strings in ATI's 16-bit `INFSETUP.EXE` / `ATIIISXX.EXE` and its 32-bit
+  `ATIIIEXX.DLL` (which command lines it builds), and the INFs that carry
+  them, to see which calls matter. No code of theirs was read.
 - Observed behaviour: our host's trace of what `W95INF16.DLL` calls, in
   what order and with what arguments, while `VCREDIST.EXE` runs.
 
@@ -41,12 +50,28 @@ All Pascal; `RETERR` is a WORD, 0 for success. Strings and buffers are
 | 201 | `RETERR VcpClose(WORD flags, LPCSTR backupDir)` | do the queued work, close the queue |
 | 210 | `RETERR IpGetProfileString(HINF, LPCSTR section, LPCSTR key, LPSTR buf, int size)` | the line's fields (unquoted, substituted) joined by commas |
 | 213 | `LRESULT vcpUICallbackProc(LPVOID, UINT msg, WPARAM, LPARAM, LPARAM ref)` | the queue's default user interface: we show none and answer `VCPN_OK` (0) |
+| 300 | `RETERR DiBuildCompatDrvList(LPDEVICE_INFO)` | section 5.2 |
+| 301 | `RETERR DiBuildClassDrvList(LPDEVICE_INFO)` | section 5.2 |
+| 302 | `RETERR DiDestroyDriverNodeList(LPDRIVER_NODE)` | |
+| 303 | `RETERR DiCreateDeviceInfo(LPLPDEVICE_INFO, LPCSTR desc, DWORD devnode, HKEY, LPCSTR subkey, LPCSTR class, HWND)` | one `DEVICE_INFO` |
+| 304 | `RETERR DiGetClassDevs(LPLPDEVICE_INFO, LPCSTR class, HWND, int flags)` | section 5.1 |
+| 305 | `RETERR DiDestroyDeviceInfoList(LPDEVICE_INFO)` | the list and the driver lists of each |
+| 306 | `RETERR DiRemoveDevice(LPDEVICE_INFO)` | section 5.3 |
+| 308 | `RETERR DiCallClassInstaller(DI_FUNCTION, LPDEVICE_INFO)` | section 5.3 |
+| 312 | `RETERR DiSelectDevice(LPDEVICE_INFO)` | no dialog: the best compatible driver (section 5.3) |
+| 313 | `RETERR DiInstallDevice(LPDEVICE_INFO)` | section 5.3 |
+| 406 | `RETERR DiGetClassDevsEx(LPLPDEVICE_INFO, LPCSTR class, LPCSTR enumerator, HWND, int flags)` | section 5.1 |
 | 508 | `RETERR CtlSetLddPath(LOGDISKID, LPSTR path)` | set (or add) a logical disk id's path |
+| 527 | `void InstallHinfSection(HWND, HINSTANCE, LPCSTR cmdline, int show)` | section 6 |
 
 Error codes used: `ERR_IP_INVALID_FILENAME` 101, `ERR_IP_ALLOC_ERR` 102,
 `ERR_IP_OUT_OF_HANDLES` 104, `ERR_IP_INF_NOT_FOUND` 105,
 `ERR_IP_INVALID_HINF` 107, `ERR_IP_SECT_NOT_FOUND` 109,
-`ERR_IP_LINE_NOT_FOUND` 112, `ERR_VCP_IOFAIL` 301, `ERR_VCP_QUEUEFULL`
+`ERR_IP_LINE_NOT_FOUND` 112, `ERR_DI_*` from `DI_ERROR` 500 in the
+order of Wine's `setupx16.h` (`ERR_DI_INVALID_DEVICE_ID` 500,
+`ERR_DI_REG_API` 502, `ERR_DI_LOW_MEM` 503, `ERR_DI_BAD_DEV_INFO` 504,
+`ERR_DI_NOFILECOPY` 508, `ERR_DI_BAD_INF` 510, `ERR_DI_NO_INF` 512,
+`ERR_DI_API_ERROR` 518), `ERR_VCP_IOFAIL` 301, `ERR_VCP_QUEUEFULL`
 304, `ERR_VCP_BUSY` 310, `ERR_VCP_LDDINVALID` 318, `ERR_VCP_LDDUNINIT`
 320, `ERR_VCP_NOTOPEN` 323.
 
@@ -155,3 +180,107 @@ For each `ADVPACK` step: `IpOpen` of the INF, `IpGetProfileString`
 `CtlSetLddPath(1, the unpack directory)`, `VcpOpen`, `GenInstall` with
 `DO_FILES | DO_REGSRCPATH` (41h; 40h is not used, our choice), `VcpClose(1Ah)`, then `GenInstall`
 with the INI and registry flags (3Eh), `IpClose`.
+
+## 5. Device installation
+
+### 5.1 Device information
+
+`DEVICE_INFO`, 698 bytes, byte-packed (all fields fall on even offsets,
+so 1- and 2-byte packing agree); `LPSTR` and list pointers are 16:16,
+`HKEY` and `HWND`-sized fields as in Win16 (`HKEY` a DWORD, `HWND` a
+WORD):
+
+| offset | field |
+|-------:|-------|
+| 0 | `WORD cbSize` (698) |
+| 2 | `lpNextDi` |
+| 6 | `char szDescription[256]` (`LINE_LEN`) |
+| 262 | `DWORD dnDevnode` |
+| 266 | `HKEY hRegKey` (`HKEY_LOCAL_MACHINE`, 80000002h) |
+| 270 | `char szRegSubkey[256]` (`MAX_DEVNODE_ID_LEN`): `Enum\<enumerator>\<device>\<instance>` |
+| 526 | `char szClassName[32]` |
+| 558 | `DWORD Flags` |
+| 562 | `HWND hwndParent` |
+| 564 | `lpCompatDrvList`, 568 `lpClassDrvList`, 572 `lpSelectedDriver` |
+| 576 | `ATOM atDriverPath`, 578 `atTempInfFile` |
+| 580 | four `HINSTANCE`s, 588 four `FARPROC`s (class installer, property page providers) |
+| 604 | `dwSetupReserved`, `dwClassInstallReserved`, `gicpGenInstallCallBack`, `gicplParam` |
+| 620 | `WORD InfType`, 622 `hinstPrivateProblemHandler`, 624 `fpPrivateProblemHandler` |
+| 628 | `lpClassInstallParams`, 632 `lpdiChildList`, 636 `DWORD dwFlagsEx` |
+| 640 | `lpCompatDrvInfoList`, 644 `lpClassDrvInfoList`, 648 `char szClassGUID[50]` |
+
+`DiGetClassDevs` walks `HKLM\Enum\*\*\*` and gives every instance
+whose `Class` value is the class (any class with no class name), with
+its `DeviceDesc`; `DiGetClassDevsEx` the same below one enumerator.
+`DIGCF_PRESENT` and `DIGCF_PROFILE` are not told apart: every installed
+device is given (our choice; win98rw keeps no list of present devnodes
+that SETUPX could ask). `dnDevnode` is 0. Each `DEVICE_INFO` is a block
+of its own with a selector of its own.
+
+### 5.2 Driver lists
+
+`DRIVER_NODE`, 44 bytes: `lpNextDN` (0), `WORD Rank` (4), `WORD
+InfType` (6, 0 = text), `WORD InfDate` (8), `lpszDescription` (10),
+`lpszSectionName` (14), `ATOM atInfFileName` (18, the INF's full path),
+`atMfgName` (20), `atProviderName` (22), `DWORD Flags` (24),
+`dwPrivateData` (28), `lpszDrvDescription` (32), `lpszHardwareID` (36,
+the model's hardware id), `lpszCompatIDs` (40, its compatible ids,
+comma-separated).
+
+Which INFs: with `atDriverPath` naming a file, that INF; naming a
+directory, its `*.INF`; otherwise (and without `DI_ENUMSINGLEINF`) the
+INF directory (LDID 17) and its `OTHER` subdirectory. Each model line of
+each `[Manufacturer]` section becomes a node.
+
+- Class list: the models of INFs whose `[Version] Class` is the device's
+  class; rank 0.
+- Compatible list: the models that share an id with the device. The
+  device's ids are its Enum key's `HardwareID` then `CompatibleIDs`
+  (comma-separated); without them the id in the key's name. Rank, as
+  Windows 98 ranks (the same order DRVINST's matcher uses): a model's
+  hardware id is `0 + n`, a model's compatible id `1000h + n`, where n is
+  the position of the matching id in the device's list.
+
+A list is one block (up to 200 nodes and 32 KiB of strings, our
+choice), so `DiDestroyDriverNodeList` frees the whole list. The builders
+set `DI_DIDCOMPAT` (10h) / `DI_DIDCLASS` (20h); with no models the list
+is null and the result `OK`.
+
+### 5.3 The class installer
+
+Class installer DLLs are not loaded. `DiCallClassInstaller` does the
+default action of the function itself:
+
+| function | value | action |
+|----------|------:|--------|
+| `DIF_SELECTDEVICE` | 1 | no dialog: as `DIF_SELECTBESTCOMPATDRV` |
+| `DIF_INSTALLDEVICE` | 2 | `DiInstallDevice` |
+| `DIF_REMOVE` | 5 | `DiRemoveDevice` |
+| `DIF_SELECTBESTCOMPATDRV` | 17h | builds the compatible list if not built, `lpSelectedDriver` = the node with the lowest rank (`ERR_DI_NO_INF` with none) |
+| others | | `OK`, nothing done |
+
+`DiInstallDevice` installs the selected driver (the best compatible one
+when none is selected) with `DRVINST.EXE` from the Windows directory:
+`DRVINST /Q /I <key below HKLM\Enum> /M <install section> <INF>`, the
+Win16 lock dropped while it runs. Its exit code 0 is `OK` (and sets
+`DI_NEEDRESTART`), 1 `ERR_DI_BAD_INF`, 2 (source files missing)
+`ERR_DI_NOFILECOPY` unless `DI_NOFILECOPY` is set; a missing DRVINST
+`ERR_DI_API_ERROR`. `DiRemoveDevice` is `DRVINST /Q /R <key>`.
+
+### 5.4 Where the values come from
+
+The DDK pages give the names of the `DI_*`, `DIF_*` and `DIGCF_*`
+constants in the same order as the Windows NT `setupapi.h`, which
+carried the Windows 95 device installer's interface over; we take the
+`setupapi.h` values for the ones we use (`DI_DIDCOMPAT` 10h,
+`DI_DIDCLASS` 20h, `DI_NEEDRESTART` 80h, `DI_ENUMSINGLEINF` 10000h,
+`DI_NOFILECOPY` 1000000h, the `DIF_*` above). `DIGCF_*` are not looked
+at (section 5.1).
+
+## 6. InstallHinfSection
+
+`InstallHinfSection(hwnd, hinst, "section flags file.inf", show)`: the
+INF (a bare name from the INF directory), LDID 1 = its directory unless
+set, then `GenInstall` of the section with every flag. The reboot flags
+(`HOW_*`, 128 for an INF of one's own) are not acted on. What `RUNDLL
+setupx.dll,InstallHinfSection` runs.

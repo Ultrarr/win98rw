@@ -186,6 +186,16 @@ finds WDM sound cards by their device interfaces, there is no DirectShow
 kernel-streaming proxy or DV codec) and are there so the install finds
 them.
 
+### For a device, by install section
+
+`DRVINST /I device /M section file.INF` installs the model whose install
+section is `section` (an INF may give one hardware id to several models)
+for the device whose key below `HKLM\Enum` is `device` (such as
+`PCI\VEN_1002&DEV_4C4D\BUS_01&DEV_00&FUNC_00`), instead of the node the
+hardware id would name. SETUPX's `DiInstallDevice` installs a 16-bit
+installer's chosen driver this way
+([cleanroom/setupx.md](cleanroom/setupx.md), section 5).
+
 ### Removing a driver
 
 `DRVINST /R device` (a hardware id, or the device's key below
