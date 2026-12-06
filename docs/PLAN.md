@@ -389,10 +389,14 @@ Left:
   fills, so the desktop uses no more memory than before; handles of
   windows and GDI objects stay 16-bit. W32TEST and GUITEST hold 2000
   events, 18 processes, 3000 GDI objects and 1600 windows at once.
-- [ ] Limits that are still fixed tables, now in the kernel
-  (`kernel/dpmi.c`): 512 memory blocks for all processes together (so
-  also the `VirtualAlloc` regions), 32 address spaces (31 Win32
-  processes) and 64 threads
+- [x] The DPMI host's tables grow on demand too (`kernel/dpmi.c`,
+  `host_grow`, kernel heap, per host): memory blocks (up to 16384, for
+  all processes together, so also the `VirtualAlloc` regions), address
+  spaces (254) and threads (1024). A DOS VM's host starts small and
+  dosrun keeps the desktop's tables apart while a DOS program has the
+  machine. W32TEST holds 40 processes, 100 threads and 1000
+  reservations at once. The LDT stays at 1024 selectors (one per
+  thread's TEB).
 - [ ] A Win32 program that hangs while the others wait for it (a
   `SendMessage` to its window) stops them too
 

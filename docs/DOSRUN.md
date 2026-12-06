@@ -173,8 +173,9 @@ the DPMI entry point (INT 2Fh AX=1687h). The host's state lives in a
 real-mode vectors, memory blocks, contexts, exception handlers and the
 client's page tables. The system VM's host (`host0`, `W32RUN` and every
 Win32 program) is one of them, held in the kernel image; a DOS VM's
-(about 40 KiB) is allocated when its program enters protected mode and
-freed when it ends ("dpmi: VM n's host is gone" in the log). With no DPMI
+(about 16 KiB, its tables of memory blocks and threads growing in the
+kernel heap as the program uses them) is allocated when its program
+enters protected mode and freed when it ends ("dpmi: VM n's host is gone" in the log). With no DPMI
 program in a DOS window nothing is allocated.
 
 - Address space: all clients' memory sits in the same linear range
