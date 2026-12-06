@@ -9,7 +9,7 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 | Kind | Files in the pack | Installed by a Windows 98 INF | Of those, everything they import is there |
 |---|---|---|---|
 | VxD (LE) | 309 | 300 | 160 |
-| 16-bit (NE: .DRV, .DLL) | 312 | 233 | 79 |
+| 16-bit (NE: .DRV, .DLL) | 312 | 233 | 168 |
 | Win32 (PE: .DLL, .EXE, .CPL) | 549 | 483 | 415 |
 | kernel mode (PE: .SYS, .MPD) | 134 | 123 | 5 |
 | Microsoft files, not examined | 49 | - | - |
@@ -18,11 +18,11 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 
 | Class | Driver folders | Folders with every file complete | Files complete |
 |---|---|---|---|
-| GFX | 41 | 14 | 482 of 582 |
+| GFX | 41 | 18 | 488 of 582 |
 | HDC | 35 | 1 | 21 of 87 |
 | MBD | 1 | 0 | 2 of 4 |
 | NIC | 43 | 0 | 3 of 71 |
-| SND | 41 | 2 | 151 of 395 |
+| SND | 41 | 2 | 234 of 395 |
 
 ## VxD devices that are not there at all
 
@@ -65,7 +65,6 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 | VMM._PageDiscardPages | 6 |
 | VMM.Install_Mult_IO_Handlers | 4 |
 | VDMAD.VDMAD_Scatter_Lock | 4 |
-| VMM.Get_System_Time_Address | 4 |
 | SHELL._SHELL_ShellExecute | 4 |
 | CONFIGMG._CONFIGMG_Query_Remove_SubTree | 4 |
 | VWIN32.VWIN32_SysErrorBox | 4 |
@@ -108,73 +107,74 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 | CONFIGMG._CONFIGMG_Set_HW_Prof_Flags | 1 |
 | VMM.Wake_Up_VM | 1 |
 | VMM.Call_When_Idle | 1 |
-| ... 14 more | |
+| VMM.Debug_Test_Valid_Handle | 1 |
+| ... 13 more | |
 
 ## 16-bit imports missing from W16HOST
 
 | Missing | Files that need it |
 |---|---|
-| USER.255 (DefDriverProc) | 105 |
-| MMSYSTEM.31 (DriverCallback) | 98 |
-| MMSYSTEM.216 (midiOutMessage) | 42 |
-| USER.101 (SendDlgItemMessage) | 35 |
-| USER.135 (GetWindowLong) | 29 |
-| MMSYSTEM.1210 (mmioOpen) | 26 |
-| MMSYSTEM.1211 (mmioClose) | 26 |
-| MMSYSTEM.1212 (mmioRead) | 26 |
-| MMSYSTEM.1223 (mmioDescend) | 26 |
-| USER.88 (EndDialog) | 25 |
-| KERNEL.112 (GlobalUnWire) | 23 |
-| MMSYSTEM.313 (midiInMessage) | 23 |
-| USER.92 (SetDlgItemText) | 22 |
-| USER.91 (GetDlgItem) | 22 |
-| KERNEL.107 (SetErrorMode) | 21 |
-| KERNEL.111 (GlobalWire) | 20 |
-| USER.32 (GetWindowRect) | 19 |
-| USER.171 (WinHelp) | 18 |
-| USER.111 (SendMessage) | 17 |
+| COMMCTRL.160 | 22 |
+| COMMCTRL.161 | 22 |
 | SETUPX.304 (DiGetClassDevs) | 16 |
-| USER.430 (lstrcmp) | 15 |
-| USER.179 (GetSystemMetrics) | 14 |
-| USER.97 (CheckDlgButton) | 12 |
-| USER.37 (SetWindowText) | 12 |
-| USER.87 (DialogBox) | 12 |
-| KERNEL.30 (WaitEvent) | 12 |
-| USER.5 (InitApp) | 12 |
-| KERNEL.51 (MakeProcInstance) | 11 |
-| USER.239 (DialogBoxParam) | 11 |
-| MMSYSTEM.602 (timeSetEvent) | 11 |
-| MMSYSTEM.603 (timeKillEvent) | 11 |
-| USER.7 (ExitWindows) | 9 |
-| GDI.69 (DeleteObject) | 9 |
-| KERNEL.52 (FreeProcInstance) | 9 |
 | SETUPX.308 (DiCallClassInstaller) | 9 |
-| USER.94 (SetDlgItemInt) | 9 |
-| GDI.45 (SelectObject) | 7 |
-| USER.98 (IsDlgButtonChecked) | 7 |
-| USER.133 (GetWindowWord) | 7 |
 | SETUPX.305 (DiDestroyDeviceInfoList) | 7 |
-| USER.108 (GetMessage) | 7 |
 | SETUPX.50 (SURegQueryValueEx) | 7 |
-| USER.175 (LoadBitmap) | 6 |
-| GDI.1 (SetBkColor) | 6 |
-| USER.29 (ScreenToClient) | 6 |
-| USER.6 (PostQuitMessage) | 6 |
-| USER.50 (FindWindow) | 6 |
-| MMSYSTEM.605 (timeBeginPeriod) | 6 |
-| MMSYSTEM.202 (midiOutGetDevCaps) | 6 |
-| USER.269 (GlobalDeleteAtom) | 5 |
-| GDI.34 (BitBlt) | 5 |
-| GDI.52 (CreateCompatibleDC) | 5 |
-| GDI.68 (DeleteDC) | 5 |
 | SETUPX.375 (SUCreatePropertySheetPage) | 5 |
 | SETUPX.376 (SUDestroyPropertySheetPage) | 5 |
-| GDI.66 (CreateSolidBrush) | 5 |
-| USER.33 (GetClientRect) | 5 |
-| USER.271 (GlobalGetAtomName) | 5 |
-| TOOLHELP.72 | 5 |
 | SETUPX.47 (SURegOpenKey) | 5 |
-| ... 203 more | |
+| SETUPX.39 (SURegCloseKey) | 5 |
+| SETUPX.300 (DiBuildCompatDrvList) | 4 |
+| SETUPX.301 (DiBuildClassDrvList) | 4 |
+| SETUPX.41 (SURegDeleteKey) | 4 |
+| SETUPX.46 (SURegInit) | 4 |
+| USER.252 (OpenDriver) | 4 |
+| KERNEL.413 (FindFirstFile) | 3 |
+| SETUPX.306 (DiRemoveDevice) | 3 |
+| MMSYSTEM.802 (mixerOpen) | 3 |
+| MMSYSTEM.803 (mixerClose) | 3 |
+| MMSYSTEM.401 (waveOutGetNumDevs) | 3 |
+| USER.251 (SendDriverMessage) | 3 |
+| MMSYSTEM.404 (waveOutOpen) | 3 |
+| MMSYSTEM.405 (waveOutClose) | 3 |
+| MMSYSTEM.406 (waveOutPrepareHeader) | 3 |
+| MMSYSTEM.408 (waveOutWrite) | 3 |
+| MMSYSTEM.409 (waveOutPause) | 3 |
+| MMSYSTEM.411 (waveOutReset) | 3 |
+| MMSYSTEM.412 (waveOutGetPosition) | 3 |
+| MMSYSTEM.421 (waveOutMessage) | 3 |
+| SETUPX.303 (DiCreateDeviceInfo) | 2 |
+| SETUPX.319 (DiOpenDevRegKey) | 2 |
+| SETUPX.44 (SURegEnumValue) | 2 |
+| SETUPX.53 (SURegSetValueEx) | 2 |
+| USER.235 (DefHookProc) | 2 |
+| SETUPX.11 (IpFindNextLine) | 2 |
+| SETUPX.112 (SUGetSetSetupFlags) | 2 |
+| SETUPX.6 (IpGetStringField) | 2 |
+| SETUPX.7 (IpFindFirstLine) | 2 |
+| SETUPX.43 (SURegEnumKey) | 2 |
+| MMSYSTEM.808 (mixerGetControlDetails) | 2 |
+| MMSYSTEM.809 (mixerSetControlDetails) | 2 |
+| USER.275 (RepaintScreen) | 2 |
+| MMSYSTEM.407 (waveOutUnprepareHeader) | 2 |
+| MMSYSTEM.804 (mixerMessage) | 2 |
+| GDI.377 (StartDoc) | 1 |
+| KERNEL.55 (Catch) | 1 |
+| KERNEL.56 (Throw) | 1 |
+| SETUPX.344 (DiDeleteDevRegKey) | 1 |
+| USER.121 (SetWindowsHook) | 1 |
+| USER.185 (GrayString) | 1 |
+| USER.196 (TabbedTextOut) | 1 |
+| USER.234 (UnhookWindowsHook) | 1 |
+| USER.260 (DeferWindowPos) | 1 |
+| SETUPX.42 (SURegDeleteValue) | 1 |
+| MMSYSTEM.701 (mciSendCommand) | 1 |
+| MMSYSTEM.706 (mciGetErrorString) | 1 |
+| SETUPX.377 (SUPropertySheet) | 1 |
+| MMSYSTEM.707 (mciSetDriverData) | 1 |
+| MMSYSTEM.708 (mciGetDriverData) | 1 |
+| MMSYSTEM.711 (mciDriverNotify) | 1 |
+| ... 11 more | |
 
 ## Win32 imports missing from our DLLs
 
@@ -261,26 +261,19 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 |---|---|
 | NDIS.SYS | 53 |
 | SCSIPORT.SYS | 35 |
-| COMMCTRL | 26 |
 | STREAM.SYS | 18 |
 | NETDI | 7 |
 | OLEDLG.DLL | 7 |
-| OLE2NLS | 5 |
 | WININET.DLL | 5 |
 | DCIMAN32.DLL | 4 |
 | DXAPI.SYS | 4 |
 | USBD.SYS | 4 |
-| SHELL | 4 |
-| VER | 4 |
 | OPENGL32.DLL | 2 |
-| COMMDLG | 2 |
 | SHLWAPI.DLL | 2 |
 | PCI.DLL | 2 |
 | DCIMAN | 1 |
-| KEYBOARD | 1 |
 | WMILIB.SYS | 1 |
 | NETDTECT.DLL | 1 |
-| LZEXPAND | 1 |
 | LZ32.DLL | 1 |
 | MSIMG32.DLL | 1 |
 | GLU32.DLL | 1 |
@@ -333,10 +326,10 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | base\[GFX]_3dfx_voodoo_1_(pyrogx_patched) | 14 | 14 |  |
 | base\[GFX]_3dfx_voodoo_2_(pyrogx_patched) | 15 | 15 |  |
 | base\[GFX]_3dfx_voodoo_3 | 10 | 8 | USER32.DLL!OemKeyScan, PCI 0043h (device) |
-| base\[GFX]_3dlabs_permedia | 9 | 7 | DCIMAN32.DLL (module), GDI.34, GDI.45, GDI.52 |
-| base\[GFX]_3dlabs_permedia2 | 11 | 7 | DCIMAN32.DLL (module), GDI.38, MMSYSTEM.31, USER.111 |
-| base\[GFX]_ati_rage+xl+aiw+pro+lt | 47 | 30 | STREAM.SYS (module), GDI.1, KERNEL.51, KERNEL.52 |
-| base\[GFX]_cirrus_logic_546x | 15 | 12 | KERNEL.107, USER.255, DCIMAN (module), GDI.360 |
+| base\[GFX]_3dlabs_permedia | 9 | 7 | DCIMAN32.DLL (module), SETUPX.304, SETUPX.375, SETUPX.376 |
+| base\[GFX]_3dlabs_permedia2 | 11 | 8 | DCIMAN32.DLL (module) |
+| base\[GFX]_ati_rage+xl+aiw+pro+lt | 47 | 30 | STREAM.SYS (module), SETUPX.375, SETUPX.376, SETUPX.304 |
+| base\[GFX]_cirrus_logic_546x | 15 | 13 | DCIMAN (module), unknown 3C15h (device) |
 | base\[GFX]_intel_740 | 14 | 14 |  |
 | base\[GFX]_mediagx | 8 | 8 |  |
 | base\[GFX]_qemu | 2 | 2 |  |
@@ -347,8 +340,8 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | base\[GFX]_s3_savage4 | 12 | 12 |  |
 | base\[GFX]_s3_trio3d_2x | 11 | 10 | IFSMGR 0040h (device) |
 | base\[GFX]_siliconmotion_sm712 | 3 | 2 | APM 0026h (device) |
-| base\[GFX]_sis_559x | 5 | 4 | TOOLHELP.72 |
-| base\[GFX]_sis_6326 | 5 | 4 | TOOLHELP.59, TOOLHELP.60, TOOLHELP.72 |
+| base\[GFX]_sis_559x | 5 | 5 |  |
+| base\[GFX]_sis_6326 | 5 | 5 |  |
 | base\[GFX]_trident_3dimage_9x50 | 8 | 6 | GDI32.DLL!ModifyWorldTransform, GDI32.DLL!SetGraphicsMode, unknown 0078h (device) |
 | base\[GFX]_trident_9320_9440_9660_9470_9783_9388_9753 | 6 | 5 | USER32.DLL!SetMessageQueue |
 | base\[GFX]_trident_9385_9382 | 5 | 4 | USER32.DLL!SetMessageQueue |
@@ -358,7 +351,7 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | base\[HDC]_Initio_inic_162x | 1 | 0 | SCSIPORT.SYS (module) |
 | base\[HDC]_adaptec_ash1205 | 3 | 0 | NTOSKRNL.EXE!wcscspn, SCSIPORT.SYS (module), SETUPAPI.DLL!SetupDiGetClassInstallParamsA, SETUPAPI.DLL!SetupDiGetDeviceInstanceIdA |
 | base\[HDC]_adaptec_xx160 | 1 | 0 | SCSIPORT.SYS (module) |
-| base\[HDC]_cmd_64x | 3 | 0 | COMMCTRL (module), USER.111, USER.135, USER.308 |
+| base\[HDC]_cmd_64x | 3 | 0 | COMMCTRL.160, COMMCTRL.161, APM 0026h (device), SCSIPORT.SYS (module) |
 | base\[HDC]_highpoint_hpt_302_370_372 | 3 | 2 | SCSIPORT.SYS (module) |
 | base\[HDC]_highpoint_hpt_374 | 3 | 2 | SCSIPORT.SYS (module) |
 | base\[HDC]_initio_inic_9xx | 1 | 0 | SCSIPORT.SYS (module) |
@@ -398,7 +391,7 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | base\[NIC]_broadcom_4401 | 1 | 0 | NDIS.SYS (module) |
 | base\[NIC]_broadcom_57xx | 1 | 0 | NDIS.SYS (module) |
 | base\[NIC]_compex_rl2000 | 1 | 0 | NDIS.SYS (module) |
-| base\[NIC]_davicom_9102 | 5 | 0 | NDIS.SYS (module), NETDTECT.DLL (module), NETDI (module), USER.430 |
+| base\[NIC]_davicom_9102 | 5 | 0 | NDIS.SYS (module), NETDTECT.DLL (module), NETDI (module) |
 | base\[NIC]_dlink_dfe-538tx_530txp | 1 | 0 | NDIS.SYS (module) |
 | base\[NIC]_dlink_dfe-580tx | 3 | 0 | NDIS.SYS (module), NETDI (module), SETUPX.11, SETUPX.112 |
 | base\[NIC]_dlink_dfe-650tx | 1 | 0 | NDIS.SYS (module) |
@@ -423,42 +416,42 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | base\[NIC]_realtek_8168 | 1 | 0 | NDIS.SYS (module) |
 | base\[NIC]_realtek_8169 | 1 | 0 | NDIS.SYS (module) |
 | base\[NIC]_sis_19x | 1 | 0 | NDIS.SYS (module) |
-| base\[NIC]_sis_900 | 2 | 0 | NDIS.SYS (module), KERNEL.30, KERNEL.420, KERNEL.421 |
+| base\[NIC]_sis_900 | 2 | 0 | NDIS.SYS (module), SETUPX.304, SETUPX.308 |
 | base\[NIC]_surecom_ne34 | 0 | 0 |  |
 | base\[NIC]_uli_lan | 1 | 0 | NDIS.SYS (module) |
 | base\[NIC]_via_amazon_10m | 0 | 0 |  |
 | base\[NIC]_via_lan | 5 | 0 | NDIS.SYS (module), SETUPX.39, SETUPX.46, SETUPX.47 |
 | base\[NIC]_via_velocity_gbit | 7 | 0 | NDIS.SYS (module), SETUPX.39, SETUPX.46, SETUPX.47 |
 | base\[NIC]_winbond_w89c940 | 1 | 0 | NDIS.SYS (module) |
-| base\[SND]_analog_devices_ad1812 | 2 | 0 | KERNEL.111, KERNEL.112, MMSYSTEM.1210, MMSYSTEM.1211 |
-| base\[SND]_analog_devices_ad1815_ad1816 | 7 | 2 | USER.101, USER.92, USER.97, USER.98 |
-| base\[SND]_analog_devices_ad1817 | 3 | 1 | COMMCTRL (module), KERNEL.107, MMSYSTEM.31, USER.101 |
-| base\[SND]_avance_als1xx | 4 | 0 | KERNEL.51, KERNEL.52, MMSYSTEM.31, USER.255 |
-| base\[SND]_aztech_3328_pci168 | 7 | 1 | MMSYSTEM.31, USER.255, SHELL.SHELL_Message, MMSYSTEM.602 |
-| base\[SND]_cmedia_cm8330 | 8 | 2 | USER.255, SHELL.SHELL_Message, COMMCTRL (module), KERNEL.107 |
-| base\[SND]_crystal_cs423x | 8 | 3 | MMSYSTEM.31, USER.255, SHELL.SHELL_Message, MMSYSTEM.216 |
-| base\[SND]_ess_es1938_solo | 7 | 1 | MMSYSTEM.31, USER.255, MMSYSTEM.216, KERNEL.111 |
-| base\[SND]_ess_isa_all | 20 | 0 | MMSYSTEM.31, USER.255, DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message |
-| base\[SND]_fortemedia_fm801 | 13 | 8 | SETUPX.304, SETUPX.50, USER.101, USER.111 |
-| base\[SND]_gus_pnp | 4 | 1 | USER.255, KERNEL.51, MMSYSTEM.602, MMSYSTEM.603 |
-| base\[SND]_mediagx | 4 | 0 | MMSYSTEM.31, USER.255, MMSYSTEM.216, MMSYSTEM.313 |
-| base\[SND]_mozart_601 | 5 | 0 | MMSYSTEM.31, USER.255, MMSYSTEM.216, SHELL.SHELL_Message |
-| base\[SND]_opti_924 | 5 | 0 | MMSYSTEM.31, USER.255, SHELL.SHELL_Message, MMSYSTEM.216 |
-| base\[SND]_opti_929 | 6 | 0 | MMSYSTEM.31, USER.255, SHELL.SHELL_Message, MMSYSTEM.216 |
-| base\[SND]_opti_931 | 6 | 1 | MMSYSTEM.31, USER.255, SHELL.SHELL_Message, MMSYSTEM.216 |
-| base\[SND]_rockwell_riptide_(no_modem) | 17 | 10 | KERNEL.203, USER.255, USER.430, KERNEL.30 |
-| base\[SND]_sis_7018 | 5 | 2 | USER.101, USER.111, USER.7, DSOUND (DirectSound VxD) 357Eh (device) |
-| base\[SND]_via_686 | 4 | 0 | MMSYSTEM.31, USER.255, MMSYSTEM.1210, MMSYSTEM.1211 |
-| base\[SND]_yamaha_dsxg | 10 | 7 | MMSYSTEM.31, USER.255, CONFIGMG._CONFIGMG_Read_Registry_Log_Confs, DSOUND (DirectSound VxD) 357Eh (device) |
-| base\[SND]_yamaha_opl3sax | 5 | 3 | KERNEL.111, KERNEL.112, MMSYSTEM.31, MMSYSTEM.601 |
-| base\[SND]_yamaha_sw1000xg | 2 | 0 | VTD.VTD_Get_Date_And_Time, MMSYSTEM.31, USER.23, USER.255 |
+| base\[SND]_analog_devices_ad1812 | 2 | 0 | USER.235, CONFIGMG._CONFIGMG_Modify_Res_Des |
+| base\[SND]_analog_devices_ad1815_ad1816 | 7 | 4 | SHELL.SHELL_Message, COMMCTRL.160, COMMCTRL.161, VMM.Close_Boot_Log |
+| base\[SND]_analog_devices_ad1817 | 3 | 1 | COMMCTRL.160, COMMCTRL.161, DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message |
+| base\[SND]_avance_als1xx | 4 | 3 | DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message, VKD.VKD_Local_Disable_Hot_Key, VMM.Close_Boot_Log |
+| base\[SND]_aztech_3328_pci168 | 7 | 4 | SHELL.SHELL_Message, DSOUND (DirectSound VxD) 357Eh (device), VDMAD.VDMAD_Scatter_Lock, VDMAD.VDMAD_Scatter_Unlock |
+| base\[SND]_cmedia_cm8330 | 8 | 3 | SHELL.SHELL_Message, COMMCTRL.160, COMMCTRL.161, DSOUND (DirectSound VxD) 357Eh (device) |
+| base\[SND]_crystal_cs423x | 8 | 4 | SHELL.SHELL_Message, MMSYSTEM.802, MMSYSTEM.803, MMSYSTEM.808 |
+| base\[SND]_ess_es1938_solo | 7 | 4 | COMMCTRL.160, COMMCTRL.161, DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message |
+| base\[SND]_ess_isa_all | 20 | 12 | DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message, VMM.Close_Boot_Log, VMM.Open_Boot_Log |
+| base\[SND]_fortemedia_fm801 | 13 | 10 | SETUPX.304, SETUPX.50, MMSYSTEM.701, MMSYSTEM.706 |
+| base\[SND]_gus_pnp | 4 | 1 | MMSYSTEM.707, MMSYSTEM.708, MMSYSTEM.711, USER.252 |
+| base\[SND]_mediagx | 4 | 2 | DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message, VMM.Close_Boot_Log, VMM.Open_Boot_Log |
+| base\[SND]_mozart_601 | 5 | 2 | SHELL.SHELL_Message, COMMCTRL.160, COMMCTRL.161, DSOUND (DirectSound VxD) 357Eh (device) |
+| base\[SND]_opti_924 | 5 | 3 | SHELL.SHELL_Message, CONFIGMG._CONFIGMG_Get_HW_Prof_Flags, VKD.VKD_Local_Disable_Hot_Key, VKD.VKD_Local_Enable_Hot_Key |
+| base\[SND]_opti_929 | 6 | 3 | SHELL.SHELL_Message, CONFIGMG._CONFIGMG_Register_DevLoader, CONFIGMG._CONFIGMG_Set_HW_Prof_Flags |
+| base\[SND]_opti_931 | 6 | 3 | SHELL.SHELL_Message, USER.251, USER.252, CONFIGMG._CONFIGMG_Get_HW_Prof_Flags |
+| base\[SND]_rockwell_riptide_(no_modem) | 17 | 14 | COMMCTRL.160, COMMCTRL.161, CONFIGMG._CONFIGMG_Delete_Range, CONFIGMG._CONFIGMG_Enable_DevNode |
+| base\[SND]_sis_7018 | 5 | 2 | DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message, VKD.VKD_Local_Disable_Hot_Key, VMM.Close_Boot_Log |
+| base\[SND]_via_686 | 4 | 2 | DSOUND (DirectSound VxD) 357Eh (device), PCCARD 097Ch (device), SHELL.SHELL_Message, VKD.VKD_Local_Disable_Hot_Key |
+| base\[SND]_yamaha_dsxg | 10 | 9 | CONFIGMG._CONFIGMG_Read_Registry_Log_Confs, DSOUND (DirectSound VxD) 357Eh (device), unknown 3AB7h (device) |
+| base\[SND]_yamaha_opl3sax | 5 | 4 | DSOUND (DirectSound VxD) 357Eh (device), DWCFGMG 0034h (device), SHELL.SHELL_Message, VMM.Install_Mult_IO_Handlers |
+| base\[SND]_yamaha_sw1000xg | 2 | 1 | VTD.VTD_Get_Date_And_Time |
 | extra\[GFX]_3dfx_voodoo_5 | 10 | 9 | PCI 0043h (device) |
 | extra\[GFX]_3dfx_voodoo_banshee | 11 | 11 |  |
 | extra\[GFX]_3dfx_voodoo_rush | 13 | 12 | KERNEL32.DLL!LocalHandle |
 | extra\[GFX]_3dlabs_wildcat | 12 | 6 | SETUPAPI.DLL!SetupCloseInfFile, SETUPAPI.DLL!SetupFindFirstLineA, SETUPAPI.DLL!SetupFindNextLine, SETUPAPI.DLL!SetupOpenInfFileA |
 | extra\[GFX]_ali_artx_1 | 7 | 3 | SETUPAPI.DLL!SetupPromptReboot, SHLWAPI.DLL (module), MSVCRT.DLL!_getpid, PCI.DLL (module) |
 | extra\[GFX]_ati_radeon_7-8-9xxx_3.06 | 24 | 15 | KERNEL32.DLL!CreateWaitableTimerA, KERNEL32.DLL!SetWaitableTimer, ADVAPI32.DLL!ImpersonateLoggedOnUser, KERNEL32.DLL!CallNamedPipeA |
-| extra\[GFX]_ati_rage_128 | 46 | 32 | STREAM.SYS (module), SETUPX.304, COMMCTRL (module), KERNEL.413 |
+| extra\[GFX]_ati_rage_128 | 46 | 32 | STREAM.SYS (module), SETUPX.304, KERNEL.413, SETUPX.375 |
 | extra\[GFX]_geforce_7.76 | 34 | 30 | VWIN32._VWIN32_WaitSingleObject, PCI.DLL (module), USER.275 |
 | extra\[GFX]_matrox_all | 64 | 57 | KERNEL32.DLL!GetFileAttributesExA, SHELL32.DLL!SHLoadInProc, ADVAPI32.DLL!AccessCheck, ADVAPI32.DLL!ImpersonateSelf |
 | extra\[GFX]_nvidia_riva128 | 11 | 10 | USER.275 |
@@ -466,28 +459,28 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | extra\[GFX]_powervr_pcx1_pcx2 | 11 | 11 |  |
 | extra\[GFX]_s3_unichrome_intel | 12 | 11 | ADVAPI32.DLL!SetEntriesInAclA, POWRPROF.DLL (module) |
 | extra\[GFX]_s3_unichrome_k8 | 11 | 11 |  |
-| extra\[GFX]_sis_unified_3.57 | 8 | 7 | TOOLHELP.59, TOOLHELP.60, TOOLHELP.72 |
+| extra\[GFX]_sis_unified_3.57 | 8 | 8 |  |
 | extra\[GFX]_trident_blade3d_9880 | 19 | 16 | IFSMGR 0040h (device), VDMAD.VDMAD_Scatter_Lock, VMM.Hook_V86_Page, VMM.Unhook_V86_Page |
 | extra\[GFX]_vbemp | 2 | 2 |  |
-| extra\[GFX]_xgi_volari_reactor | 8 | 7 | TOOLHELP.59, TOOLHELP.60, TOOLHELP.72 |
+| extra\[GFX]_xgi_volari_reactor | 8 | 8 |  |
 | extra\[HDC]_mediagx | 0 | 0 |  |
 | extra\[HDC]_via_ata_pata | 2 | 0 | SCSIPORT.SYS (module), APM 0026h (device), IFSMGR 0040h (device), VXDLDR._PELDR_GetEntryPoint |
 | extra\[SND]_andrew-hoffman_hdaudio | 1 | 1 |  |
-| extra\[SND]_aureal_vortex_2 | 34 | 13 | IFSMGR 0040h (device), MMSYSTEM.31, USER.255, VMM.VMM_GetDDBList |
-| extra\[SND]_aureal_vortex_8810 | 36 | 13 | IFSMGR 0040h (device), MMSYSTEM.31, USER.255, VCOMM 002Bh (device) |
-| extra\[SND]_aureal_vortex_8820 | 30 | 12 | IFSMGR 0040h (device), MMSYSTEM.31, USER.255, SHELL._SHELL_LocalAllocEx |
-| extra\[SND]_avance_logic_ac97 | 4 | 0 | MMSYSTEM.31, MMSYSTEM.603, USER.255, MMSYSTEM.216 |
-| extra\[SND]_avance_logic_als300 | 3 | 1 | COMMCTRL (module), KERNEL.112, KERNEL.51, KERNEL.52 |
-| extra\[SND]_avance_logic_als4000 | 4 | 0 | MMSYSTEM.31, USER.255, MMSYSTEM.1210, MMSYSTEM.1211 |
-| extra\[SND]_aztech_waverider_platinum_3d | 14 | 5 | MMSYSTEM.31, USER.255, KERNEL.30, USER.5 |
-| extra\[SND]_cmedia_cm8329 | 2 | 0 | COMMCTRL (module), KERNEL.107, MMSYSTEM.31, USER.101 |
-| extra\[SND]_cmedia_cm8338 | 12 | 4 | USER.255, MMSYSTEM.31, SHELL.SHELL_Message, KERNEL.111 |
-| extra\[SND]_cmedia_cm8378 | 11 | 5 | MMSYSTEM.31, USER.255, SHELL.SHELL_Message, MMSYSTEM.216 |
-| extra\[SND]_creative_sblive | 15 | 7 | USER.255, MMSYSTEM.31, KERNEL.107, MMSYSTEM.216 |
-| extra\[SND]_creative_sbpci128 | 7 | 4 | IFSMGR 0040h (device), COMMCTRL (module), KERNEL.107, KERNEL.148 |
-| extra\[SND]_crystal_cs4280 | 24 | 16 | PERF 0048h (device), MMSYSTEM.31, USER.255, IFSMGR 0040h (device) |
-| extra\[SND]_crystal_cs462x | 22 | 15 | PERF 0048h (device), MMSYSTEM.31, USER.255, DSOUND (DirectSound VxD) 357Eh (device) |
+| extra\[SND]_aureal_vortex_2 | 34 | 18 | IFSMGR 0040h (device), VMM.VMM_GetDDBList, SHELL._SHELL_LocalAllocEx, SHELL._SHELL_LocalFree |
+| extra\[SND]_aureal_vortex_8810 | 36 | 18 | IFSMGR 0040h (device), VCOMM 002Bh (device), VMM.VMM_GetDDBList, SHELL._SHELL_LocalAllocEx |
+| extra\[SND]_aureal_vortex_8820 | 30 | 17 | IFSMGR 0040h (device), SHELL._SHELL_LocalAllocEx, SHELL._SHELL_LocalFree, VMCPD 0011h (device) |
+| extra\[SND]_avance_logic_ac97 | 4 | 2 | MMSYSTEM.401, MMSYSTEM.404, MMSYSTEM.405, MMSYSTEM.406 |
+| extra\[SND]_avance_logic_als300 | 3 | 1 | COMMCTRL.160, COMMCTRL.161, DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message |
+| extra\[SND]_avance_logic_als4000 | 4 | 2 | DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message, VKD.VKD_Local_Disable_Hot_Key, VMM.Close_Boot_Log |
+| extra\[SND]_aztech_waverider_platinum_3d | 14 | 10 | SHELL.SHELL_Message, COMMCTRL.160, COMMCTRL.161, DSOUND (DirectSound VxD) 357Eh (device) |
+| extra\[SND]_cmedia_cm8329 | 2 | 0 | COMMCTRL.160, COMMCTRL.161, PCCARD 097Ch (device), SHELL.SHELL_Message |
+| extra\[SND]_cmedia_cm8338 | 12 | 6 | SHELL.SHELL_Message, DSOUND (DirectSound VxD) 357Eh (device), VKD.VKD_Local_Disable_Hot_Key, VKD.VKD_Local_Enable_Hot_Key |
+| extra\[SND]_cmedia_cm8378 | 11 | 6 | SHELL.SHELL_Message, DSOUND (DirectSound VxD) 357Eh (device), SHELL._SHELL_ShellExecute, VKD.VKD_Local_Disable_Hot_Key |
+| extra\[SND]_creative_sblive | 15 | 10 | MMSYSTEM.421, MMSYSTEM.514, MMSYSTEM.804, PERF 0048h (device) |
+| extra\[SND]_creative_sbpci128 | 7 | 4 | IFSMGR 0040h (device), COMMCTRL.160, COMMCTRL.161, DSOUND (DirectSound VxD) 357Eh (device) |
+| extra\[SND]_crystal_cs4280 | 24 | 18 | PERF 0048h (device), IFSMGR 0040h (device), DSOUND (DirectSound VxD) 357Eh (device), VMCPD 0011h (device) |
+| extra\[SND]_crystal_cs462x | 22 | 17 | PERF 0048h (device), DSOUND (DirectSound VxD) 357Eh (device), VMCPD 0011h (device), CONFIGMG._CONFIGMG_Add_ID |
 | extra\[SND]_ensoniq_ES1370 | 10 | 4 | DSOUND (DirectSound VxD) 357Eh (device), PERF 0048h (device), SHELL.SHELL_Message, VWIN32.VWIN32_SysErrorBox |
-| extra\[SND]_trident_4dwave | 11 | 8 | COMMCTRL (module), COMMDLG (module), USER.111, USER.135 |
+| extra\[SND]_trident_4dwave | 11 | 8 | COMMCTRL.160, COMMCTRL.161, DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message |
 | extra\[SND]_via_vinyl_ac97 | 1 | 1 |  |
-| extra\[SND]_zoltrix_av306 | 2 | 0 | COMMCTRL (module), KERNEL.107, MMSYSTEM.31, USER.101 |
+| extra\[SND]_zoltrix_av306 | 2 | 0 | COMMCTRL.160, COMMCTRL.161, PCCARD 097Ch (device), SHELL.SHELL_Message |

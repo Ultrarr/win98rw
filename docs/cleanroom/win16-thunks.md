@@ -379,3 +379,109 @@ becomes 0 again (calls from 16-bit code fail from then on, our choice);
 W16TEST checks 47-49 run a hand-made pair: `ThunkConnect16`, a call
 before the 32-bit half is connected (the API database's error value),
 `ThunkConnect32`, then calls through the rewritten stub.
+
+## 7. What W16HOST's built-in modules give 16-bit code
+
+Drivers' configuration pages, setup helpers and other 16-bit code run
+inside W16HOST against its built-in modules (Windows 98 has the real
+KRNL386, USER and GDI). Sources as above, plus the Windows 3.1 SDK
+reference for VER, LZEXPAND, COMMDLG, SHELL and the 16-bit dialog
+template layout, and the Windows 3.1 resource format for `VERSIONINFO`.
+
+### 7.1 Entries W16HOST does not have
+
+`w16/spec16.c` (generated from Wine's 16-bit `.spec` files by
+`tools/w16spec.py`, see THIRD_PARTY.md) lists every entry of KERNEL,
+USER, GDI, MMSYSTEM, TOOLHELP, SETUPX, VER, LZEXPAND, COMMDLG, SHELL,
+KEYBOARD, SYSTEM, SOUND, DDEML, OLE2NLS and WIN87EM: ordinal, name, and
+the bytes of Pascal arguments it pops (word 2, long and pointers 4;
+cdecl and varargs entries pop nothing; 255 = not known).
+
+- An import of a known module's entry that W16HOST does not implement
+  gets a stub (our choice; Windows would refuse to load the module):
+  the call logs `MODULE.ord Name: not implemented, returns 0` once,
+  returns `DX:AX` = 0 and pops the entry's argument bytes, so the
+  caller's stack stays right. An entry whose size is not known pops 0.
+- `GetProcAddress` of such an entry, by ordinal or name, gives the same
+  stub.
+- A known module with no built-in code at all (`SYSTEM`, `SOUND`,
+  `DDEML`) loads as an empty built-in, every entry stubbed.
+- `W16_CheckTables()` (an export) compares the argument sizes of the
+  built-in entries with the table and logs each difference; W16TEST
+  check 55 wants none.
+
+### 7.2 The Win16 lock
+
+Windows 98 runs all 16-bit code under one lock (Win16Mutex). Ours: a
+recursive lock with an owner and a depth, taken by every 32 -> 16 call
+(`W16_CallProc`, flat thunks, `W16_LoadModule`, `W16_GetProcAddress`).
+Built-ins that wait (`Yield`, `WaitEvent`, `GetMessage`, `PeekMessage`,
+`WaitMessage`, `MessageBox`, modal dialog boxes) release it completely
+and take it back to the same depth afterwards, so that another thread
+(an MMSYSTEM timer or callback, a second driver thread) can run 16-bit
+code meanwhile. All threads share the one 16-bit stack: a call made
+while another thread waits inside 16-bit code goes below that thread's
+frame.
+
+### 7.3 Windows and messages
+
+- Window handles, GDI objects and menus reach 16-bit code as 16-bit
+  handles from one table (4096 entries, our choice); `DestroyWindow`,
+  `DeleteObject` and `DeleteDC` free theirs.
+- A 16-bit window procedure (`RegisterClass`, `SetWindowLong`
+  `GWL_WNDPROC`, `CreateDialog*`) is called through a 32-bit thunk.
+  Messages are repacked both ways as Win16 sends them: `WM_COMMAND`
+  (`wParam` = id, `lParam` = hwnd low, notification high), `WM_CTLCOLOR`
+  (0019h, the control type in `lParam`'s high word), scroll and menu
+  messages, `WM_CREATE`/`WM_NCCREATE` with a `CREATESTRUCT` of 16-bit
+  fields, `WM_GETMINMAXINFO`, `WM_DRAWITEM`, `WM_MEASUREITEM`,
+  `WM_SETTEXT`/`WM_GETTEXT` with 16:16 strings.
+- Standard control messages have Win16 numbers counted from `WM_USER`:
+  edit 0400h+ (32-bit 00B0h+), button 0400h+ (00F0h+), static (0170h+),
+  combo box (0140h+), list box (0180h+). `SendMessage` and
+  `SendDlgItemMessage` turn them into the 32-bit ones; string
+  arguments of the add/insert/find/get-text messages are 16:16
+  pointers, turned into flat pointers for the call.
+- A 32-bit window procedure handed to 16-bit code (`GetWindowLong`
+  `GWL_WNDPROC` of a system control) is a handle `FFFF:n`;
+  `CallWindowProc` with it calls the 32-bit procedure with the message
+  translated.
+- Dialog boxes (`DialogBox`, `DialogBoxParam`, `CreateDialog*`, the
+  `*Indirect*` forms): the 16-bit template (`DLGTEMPLATE` with byte item
+  count, 8-bit names, items with byte class codes 80h-85h or a class
+  name, the font when `DS_SETFONT`) is rebuilt as a 32-bit one; the
+  16-bit dialog procedure gets `WM_INITDIALOG` with its `lParam`.
+  Modal loops release the Win16 lock.
+
+### 7.4 Small modules
+
+- **VER**: `GetFileVersionInfoSize`, `GetFileVersionInfo` read the
+  `RT_VERSION` (10h) resource of an NE file directly, a PE file through
+  `VERSION.DLL`. `VerQueryValue` walks a 16-bit block (each node: size
+  word, value size word, key, padding to 4 bytes, value, padding to 4,
+  children) and returns a 16:16 pointer in the caller's block.
+- **LZEXPAND**: `LZOpenFile`, `LZInit`, `LZRead`, `LZSeek`, `LZCopy`,
+  `CopyLZFile`, `GetExpandedName`, `LZClose`, `LZStart`, `LZDone`; an
+  SZDD file is expanded whole when opened ([szdd.md](szdd.md)); LZ
+  handles count from 400h (our choice).
+- **SHELL**: the `Reg*` entries 1-7 (KERNEL's registry functions) and
+  `ShellExecute`. **OLE2NLS**: locale and string type functions 1-5.
+  **KEYBOARD**: `ToAscii`, `AnsiToOem`, `OemToAnsi`, `MapVirtualKey`,
+  `OemKeyScan`, `VkKeyScan`. **COMMDLG**: `GetOpenFileName`,
+  `GetSaveFileName` (`OPENFILENAME` converted), `CommDlgExtendedError`.
+  **COMMCTRL**: `InitCommonControls` only.
+- **MMSYSTEM**: MIDI out and in (open, close, short messages, reset,
+  caps, error text; `midiOutMessage`/`midiInMessage` without pointer
+  parameters), `timeSetEvent`/`timeKillEvent` with 16-bit callbacks (run
+  on the timer thread under the Win16 lock), `timeBeginPeriod`,
+  `timeEndPeriod`, `timeGetDevCaps`, `timeGetSystemTime`.
+
+### 7.5 Test
+
+`tests/w16dlg/` is a 16-bit DLL in C, built with Open Watcom
+(`scripts/ow.sh`). W16TEST checks 56-59 load it and call `DlgTest` (a
+dialog from its own template: item text, check box, combo box, list
+box, edit numbers, a posted `WM_COMMAND`), `DrawTest` (brushes, a memory
+DC, bitmap, pixels) and `MiscTest` (`GlobalWire`, `MakeProcInstance`,
+`AnsiUpper`, `GetDriveType`, a stubbed entry, VER on its own file, an
+SZDD file through LZEXPAND, a periodic MMSYSTEM timer).

@@ -148,7 +148,10 @@ segptr w16_proc(struct w16mod *m, u16 ord)
                 }
                 return SEGPTR(w16_thunk_sel(), w16_stub(m->bi, i));
             }
-        return 0;
+        /* one of the module's entries that we lack: a stub that says so */
+        const struct w16known *k = w16_known_ord(m->name, ord);
+        u16 st = k ? w16_unimpl(m->bi->name, k) : 0;
+        return st ? SEGPTR(w16_thunk_sel(), st) : 0;
     }
     u16 segno, off;
     u8 fl;
@@ -194,7 +197,8 @@ segptr w16_proc_name(struct w16mod *m, const char *name)
         for (int i = 0; i < m->bi->n; i++)
             if (!stricmp_(m->bi->e[i].name, name))
                 return w16_proc(m, m->bi->e[i].ord);
-        return 0;
+        const struct w16known *k = w16_known_name(m->name, name);
+        return k ? w16_proc(m, k->ord) : 0;
     }
     u16 ord = name_ord(m, name);
     return ord ? w16_proc(m, ord) : 0;

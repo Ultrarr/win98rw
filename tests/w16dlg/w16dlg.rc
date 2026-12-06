@@ -1,0 +1,37 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include <windows.h>
+#include <ver.h>
+#include "w16dlg.h"
+
+TESTDLG DIALOG 10, 10, 160, 100
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "W16DLG"
+FONT 8, "MS Sans Serif"
+BEGIN
+    EDITTEXT IDC_TEXT, 5, 5, 80, 12
+    CHECKBOX "Check", IDC_CHECK, 5, 20, 60, 10
+    COMBOBOX IDC_COMBO, 5, 34, 80, 50, CBS_DROPDOWNLIST | WS_VSCROLL
+    LISTBOX IDC_LIST, 90, 5, 60, 40
+    EDITTEXT IDC_NUMBER, 5, 50, 40, 12
+    PUSHBUTTON "Go", IDC_GO, 5, 70, 40, 14
+END
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 1, 0, 0, 0
+PRODUCTVERSION 1, 0, 0, 0
+FILEOS VOS_DOS_WINDOWS16
+FILETYPE VFT_DLL
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904E4"
+        BEGIN
+            VALUE "CompanyName", "win98rw"
+            VALUE "ProductName", "W16DLG"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1252
+    END
+END

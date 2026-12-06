@@ -1,0 +1,201 @@
+/* W16DLG.DLL - a 16-bit Windows DLL written in C (Open Watcom, Win16
+ * large model) for W16TEST.EXE: what 16-bit drivers' configuration pages
+ * and helper code do with W16HOST's built-in modules. DlgTest runs a
+ * dialog box from this module's template, DrawTest and MiscTest call
+ * GDI, KERNEL, USER, VER, LZEXPAND and MMSYSTEM functions. Each returns
+ * 0 when everything behaved, else the number of the first thing that
+ * did not (W16TEST reports it).
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include <windows.h>
+#include <mmsystem.h>
+#include <ver.h>
+#include <lzexpand.h>
+#include "w16dlg.h"
+
+static HINSTANCE inst;
+static int bad;                 /* first failed check in the dialog */
+static volatile int ticks;
+
+#define CHECK(n, c) do { if (!(c) && !bad) bad = (n); } while (0)
+
+static int same(LPCSTR a, LPCSTR b) { return lstrcmp(a, b) == 0; }
+
+BOOL FAR PASCAL __export TestDlgProc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    char buf[32];
+    BOOL ok;
+    RECT r;
+    switch (m) {
+    case WM_INITDIALOG:
+        CHECK(1, l == 41L);
+        SetDlgItemText(h, IDC_TEXT, "16-bit");
+        GetDlgItemText(h, IDC_TEXT, buf, sizeof buf);
+        CHECK(2, same(buf, "16-bit"));
+        CheckDlgButton(h, IDC_CHECK, 1);
+        CHECK(3, IsDlgButtonChecked(h, IDC_CHECK) == 1);
+        /* control messages have Win16 numbers and 16:16 strings */
+        SendDlgItemMessage(h, IDC_COMBO, CB_ADDSTRING, 0, (LPARAM)(LPSTR)"one");
+        SendDlgItemMessage(h, IDC_COMBO, CB_ADDSTRING, 0, (LPARAM)(LPSTR)"two");
+        SendDlgItemMessage(h, IDC_COMBO, CB_SETCURSEL, 1, 0);
+        CHECK(4, SendDlgItemMessage(h, IDC_COMBO, CB_GETCURSEL, 0, 0) == 1);
+        buf[0] = 0;
+        SendDlgItemMessage(h, IDC_COMBO, CB_GETLBTEXT, 1, (LPARAM)(LPSTR)buf);
+        CHECK(5, same(buf, "two"));
+        SendDlgItemMessage(h, IDC_LIST, LB_ADDSTRING, 0, (LPARAM)(LPSTR)"alpha");
+        CHECK(6, SendDlgItemMessage(h, IDC_LIST, LB_GETCOUNT, 0, 0) == 1);
+        SetDlgItemInt(h, IDC_NUMBER, (UINT)-5, TRUE);
+        CHECK(7, (int)GetDlgItemInt(h, IDC_NUMBER, &ok, TRUE) == -5 && ok);
+        SendDlgItemMessage(h, IDC_NUMBER, EM_SETSEL, 0, MAKELPARAM(0, 1));
+        CHECK(8, LOWORD(SendDlgItemMessage(h, IDC_NUMBER, EM_GETSEL, 0, 0)) == 0);
+        GetWindowRect(h, &r);
+        CHECK(9, r.right > r.left && r.bottom > r.top);
+        CHECK(10, GetDlgCtrlID(GetDlgItem(h, IDC_CHECK)) == IDC_CHECK);
+        /* a WM_COMMAND posted here comes back in the 16-bit packing */
+        PostMessage(h, WM_COMMAND, IDC_GO, MAKELPARAM(GetDlgItem(h, IDC_GO), BN_CLICKED));
+        return TRUE;
+    case WM_COMMAND:
+        if (w == IDC_GO) {
+            CHECK(11, HIWORD(l) == BN_CLICKED && (HWND)LOWORD(l) == GetDlgItem(h, IDC_GO));
+            EndDialog(h, 42);
+        }
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/* DlgTest(parent): the dialog's result, 42, or 100 + the failed check */
+int FAR PASCAL __export DlgTest(HWND parent)
+{
+    int r;
+    bad = 0;
+    r = DialogBoxParam(inst, "TESTDLG", parent, (DLGPROC)TestDlgProc, 41L);
+    return bad ? 100 + bad : r;
+}
+
+/* DrawTest(): GDI objects, a memory DC and its pixels */
+int FAR PASCAL __export DrawTest(void)
+{
+    HBRUSH br;
+    LOGBRUSH lb;
+    HDC dc;
+    HBITMAP bm, old;
+    BITMAP bi;
+    RECT r;
+    br = CreateSolidBrush(RGB(10, 20, 30));
+    if (!br)
+        return 1;
+    if (GetObject(br, sizeof lb, &lb) != sizeof lb || lb.lbColor != RGB(10, 20, 30))
+        return 2;
+    dc = CreateCompatibleDC(NULL);
+    if (!dc)
+        return 3;
+    bm = CreateCompatibleBitmap(dc, 16, 8);
+    if (!bm || GetObject(bm, sizeof bi, &bi) != sizeof bi || bi.bmWidth != 16 || bi.bmHeight != 8)
+        return 4;
+    old = SelectObject(dc, bm);
+    SetRect(&r, 0, 0, 16, 8);
+    FillRect(dc, &r, GetStockObject(WHITE_BRUSH));
+    SetPixel(dc, 3, 4, RGB(0, 0, 0));
+    if (GetPixel(dc, 3, 4) != RGB(0, 0, 0) || GetPixel(dc, 5, 5) != RGB(255, 255, 255))
+        return 5;
+    SelectObject(dc, old);
+    if (!DeleteObject(bm) || !DeleteObject(br) || !DeleteDC(dc))
+        return 6;
+    return 0;
+}
+
+void CALLBACK __export tick(UINT id, UINT msg, DWORD user, DWORD a, DWORD b)
+{
+    if (user == 0x1234L)
+        ticks++;
+}
+
+/* an SZDD file of "HELLO W16!" (flag bytes, then literals) */
+static const char packed[] = {
+    'S', 'Z', 'D', 'D', (char)0x88, (char)0xF0, 0x27, 0x33, 'A', 'T', 10, 0, 0, 0,
+    (char)0xFF, 'H', 'E', 'L', 'L', 'O', ' ', 'W', '1', 0x03, '6', '!'
+};
+
+/* MiscTest(): KERNEL, USER, VER, LZEXPAND, MMSYSTEM, and a call to a
+ * function W16HOST does not have */
+int FAR PASCAL __export MiscTest(void)
+{
+    HGLOBAL g;
+    char FAR *p;
+    char path[128], text[32];
+    DWORD hv, n;
+    HGLOBAL vb;
+    void FAR *vp;
+    LPSTR val;
+    UINT vl;
+    HFILE f;
+    OFSTRUCT of;
+    int lzh;
+    UINT id;
+    DWORD t0;
+    g = GlobalAlloc(GMEM_MOVEABLE, 64);
+    p = GlobalWire(g);
+    if (!p)
+        return 1;
+    p[0] = 'x';
+    GlobalUnWire(g);
+    GlobalFree(g);
+    if (MakeProcInstance((FARPROC)MiscTest, inst) != (FARPROC)MiscTest)
+        return 2;
+    if (GetSystemMetrics(SM_CXSCREEN) < 320)
+        return 3;
+    lstrcpy(text, "abc");
+    AnsiUpper(text);
+    if (!same(text, "ABC"))
+        return 4;
+    if (GetDriveType(2) != DRIVE_FIXED)
+        return 5;
+    /* GrayString is not built in: its stub returns 0 and pops 22 bytes */
+    if (GrayString(NULL, NULL, NULL, 0L, 0, 0, 0, 0, 0))
+        return 6;
+    /* VER: this module's own version resource (NE layout) */
+    GetModuleFileName(inst, path, sizeof path);
+    n = GetFileVersionInfoSize(path, &hv);
+    if (!n)
+        return 7;
+    vb = GlobalAlloc(GMEM_FIXED, n);
+    vp = GlobalLock(vb);
+    if (!GetFileVersionInfo(path, hv, n, vp))
+        return 8;
+    if (!VerQueryValue(vp, "\\StringFileInfo\\040904E4\\ProductName", (void FAR * FAR *)&val, &vl) ||
+        !same(val, "W16DLG"))
+        return 9;
+    GlobalFree(vb);
+    /* LZEXPAND: a packed file read back */
+    f = _lcreat("W16LZ.TX_", 0);
+    _lwrite(f, packed, sizeof packed);
+    _lclose(f);
+    lzh = LZOpenFile("W16LZ.TX_", &of, OF_READ);
+    if (lzh < 0)
+        return 10;
+    text[LZRead(lzh, text, sizeof text - 1)] = 0;
+    LZClose(lzh);
+    if (!same(text, "HELLO W16!"))
+        return 11;
+    GetExpandedName("W16LZ.TX_", path);
+    if (!same(path, "W16LZ.TXT"))
+        return 12;
+    /* MMSYSTEM: a timer whose 16-bit callback runs on another thread */
+    ticks = 0;
+    id = timeSetEvent(10, 1, (LPTIMECALLBACK)tick, 0x1234L, TIME_PERIODIC);
+    if (!id)
+        return 13;
+    t0 = GetTickCount();
+    while (ticks < 3 && GetTickCount() - t0 < 3000)
+        Yield();
+    timeKillEvent(id);
+    if (ticks < 3)
+        return 14;
+    return 0;
+}
+
+int FAR PASCAL LibMain(HINSTANCE hi, WORD ds, WORD heap, LPSTR cmd)
+{
+    inst = hi;
+    return 1;
+}

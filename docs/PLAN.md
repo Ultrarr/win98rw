@@ -197,7 +197,10 @@ Done:
   `APPTEST` and `COMTEST` check them in CI without third-party files.
 - Flat thunks from Win32 programs to their 16-bit DLLs (`QT_Thunk`,
   thunk compiler pairs), with the Win16 KERNEL, USER, GDI and SETUPX
-  subsets such DLLs call built into `W16HOST.DLL` (#133, #141;
+  subsets such DLLs call built into `W16HOST.DLL` (#133, #141), then
+  dialogs and 16/32 message translation, MMSYSTEM MIDI and timers,
+  VER, LZEXPAND, SHELL, COMMDLG, OLE2NLS, KEYBOARD, logging stubs for
+  every other known Win16 entry and a Win16 lock (W16DLG test DLL in C;
   [cleanroom/win16-thunks.md](cleanroom/win16-thunks.md),
   [cleanroom/setupx.md](cleanroom/setupx.md)).
 - What installers need: NTDLL, RPCRT4 and IMM32, structured storage in
