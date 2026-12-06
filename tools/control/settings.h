@@ -66,6 +66,8 @@ int cpl_get_joy(int n, struct joy_hwconfig *c);
 void cpl_set_joy(int n, const struct joy_hwconfig *c);
 /* Installed devices (with a Driver= key), of one class or all (cls 0). */
 int cpl_devices(struct cpl_dev *out, int max, const char *cls);
+/* A string value of a driver key (MEDIA\0000) below Services\Class, or 0 */
+const char *cpl_driver_value(const char *key, const char *name);
 
 
 /* win98rw's own switches (the page "win98rw Settings", docs/SETTINGS.md).

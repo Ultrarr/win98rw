@@ -28,6 +28,16 @@ MODS = [
 SIZE = {'word': 2, 's_word': 2, 'long': 4, 'ptr': 4, 'str': 4, 'segptr': 4, 'segstr': 4, 'wstr': 4}
 UNKNOWN = 0xFF
 
+# Argument bytes that Wine's specs get wrong or do not know, from what
+# 16-bit callers push (docs/cleanroom/setupx.md, section 7): SETUPX's
+# SUReg* functions take a DWORD HKEY, as the Win32 registry functions do.
+CORRECT = {
+    ('SETUPX', 39): 4, ('SETUPX', 40): 12, ('SETUPX', 41): 8, ('SETUPX', 42): 8,
+    ('SETUPX', 43): 16, ('SETUPX', 44): 32, ('SETUPX', 45): 0, ('SETUPX', 46): 0,
+    ('SETUPX', 47): 12, ('SETUPX', 48): 16, ('SETUPX', 51): 20, ('SETUPX', 53): 24,
+    ('SETUPX', 375): 4, ('SETUPX', 376): 4,     # (LPCPROPSHEETPAGE), (HPROPSHEETPAGE): far pointers
+}
+
 
 def find_spec(root, stem):
     for p in (os.path.join(root, stem + '.spec'),
@@ -81,6 +91,7 @@ def main():
         w('static const struct w16known %s[] = {\n' % var)
         for o in sorted(es):
             n, a = es[o]
+            a = CORRECT.get((mod, o), a)
             w('    { %d, %d, "%s" },\n' % (o, a, n))
         w('};\n\n')
     w('const struct w16knownmod w16_known[] = {\n')

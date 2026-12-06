@@ -58,4 +58,18 @@ segptr w16_proc32_handle(WNDPROC p);
 WNDPROC w16_proc32_of(segptr p);
 u32 DialogBox16(struct w16frame *f), DialogBoxParam16(struct w16frame *f), CreateDialog16(struct w16frame *f), CreateDialogParam16(struct w16frame *f), DialogBoxIndirect16(struct w16frame *f), DialogBoxIndirectParam16(struct w16frame *f), CreateDialogIndirect16(struct w16frame *f), CreateDialogIndirectParam16(struct w16frame *f), IsDialogMessage16(struct w16frame *f), CallWindowProc16(struct w16frame *f), DefDlgProc16(struct w16frame *f);
 
+/* 16-bit PROPSHEETPAGE (COMMCTRL): byte offsets of its fields */
+#define PSP16_FLAGS 4
+#define PSP16_INST 8
+#define PSP16_TEMPLATE 10       /* pszTemplate or pResource */
+#define PSP16_ICON 14
+#define PSP16_TITLE 18
+#define PSP16_PROC 22
+#define PSP16_LPARAM 26
+#define PSP16_CALLBACK 30
+#define PSP16_REFPARENT 34
+#define PSP16_SIZE 38
+void *w16_page32(segptr psp);           /* dialog16.c: a COMCTL32 page for it */
+void w16_psp_destroy(segptr psp);       /* sys16.c: DestroyPropertySheetPage */
+
 #endif

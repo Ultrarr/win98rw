@@ -800,7 +800,8 @@ $(B)/W16DLG.DLL: tests/w16dlg/w16dlg.c tests/w16dlg/w16dlg.h tests/w16dlg/w16dlg
 	$(OWENV) wcc -q -bt=windows -bd -ml -zW -zu -we -fo=$(B)/w16dlg/w16dlg.obj tests/w16dlg/w16dlg.c
 	$(OWENV) wrc -q -bt=windows -r -i=tests/w16dlg -fo=$(B)/w16dlg/w16dlg.res tests/w16dlg/w16dlg.rc
 	$(OWENV) wlink op q system windows_dll name $@ file $(B)/w16dlg/w16dlg.obj \
-		library ver.lib,lzexpand.lib,mmsystem.lib op resource=$(B)/w16dlg/w16dlg.res
+		library ver.lib,lzexpand.lib,mmsystem.lib op resource=$(B)/w16dlg/w16dlg.res \
+		import CREATEPROPERTYSHEETPAGE COMMCTRL.160 import DESTROYPROPERTYSHEETPAGE COMMCTRL.161
 # W16MID.DRV: a 16-bit MIDI output and mixer driver in C for WINMM's
 # native backend (native.img)
 $(B)/W16MID.DRV: tests/w16mid/w16mid.c $(OW)/binl64/wcc

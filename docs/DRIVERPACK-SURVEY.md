@@ -34,7 +34,7 @@ version information names Microsoft are not examined
 | Kind | Judged | Import everything they need |
 |---|---|---|
 | VxD | 300 | 160 |
-| 16-bit `.DRV`/`.DLL` | 233 | 177 |
+| 16-bit `.DRV`/`.DLL` | 233 | 201 |
 | Win32 `.DLL`/`.EXE`/`.CPL` | 483 | 415 |
 | Kernel mode `.SYS`/`.MPD` | 123 | 5 |
 
@@ -113,9 +113,10 @@ Model: VxD + 16-bit MMSYSTEM installable driver (`DriverProc`), or WDM
 - VxD + `.DRV` drivers play through WINMM's `native` backend, which
   hosts the 16-bit installable driver in W16HOST
   ([cleanroom/mmsystem-drivers.md](cleanroom/mmsystem-drivers.md)).
-  What their `.DRV` files still miss is mostly the property sheet
-  pages of their configuration (`COMMCTRL` 160/161, SETUPX
-  `SUCreatePropertySheetPage`).
+  Their property sheet pages (`COMMCTRL` 160/161, the `EnumPropPages`
+  provider of the driver key) show in Control Panel, Drivers,
+  Properties ([cleanroom/win16-thunks.md](cleanroom/win16-thunks.md),
+  section 9).
 - Their VxDs need `SHELL_Message`, boot log services,
   and the DirectSound VxD (357Eh) for DirectSound hardware buffers.
 
@@ -142,11 +143,11 @@ DirectSound VxD 41, `IFSMGR` 31, DirectDraw VxD 17, `APM` 17, `VMCPD`
 VMM and device services: `SHELL_Message` 55, boot log
 (`Open/Write/Close_Boot_Log`) 31, `VKD_Local_Disable_Hot_Key` 14.
 
-16-bit: `COMMCTRL` 160 and 161 (property sheet pages, 22 files),
-SETUPX `SURegQueryValueEx` (7) and the other `SUReg*` functions, USER
-`OpenDriver`/`SendDriverMessage` and MMSYSTEM wave and mixer functions.
-SETUPX's device installer (`DiGetClassDevs` and the rest) is there
-([cleanroom/setupx.md](cleanroom/setupx.md), section 5).
+16-bit: USER `OpenDriver`/`SendDriverMessage`, KERNEL `FindFirstFile`
+and MMSYSTEM wave and mixer functions (3-4 files each). SETUPX's device
+installer (`Di*`), its registry functions (`SUReg*`) and the property
+sheet pages (COMMCTRL 160/161) are there
+([cleanroom/setupx.md](cleanroom/setupx.md), sections 5 and 7).
 
 Win32: SETUPAPI device installer functions (7), OLE32
 `CoRegisterMessageFilter`, `CreateILockBytesOnHGlobal` (7).

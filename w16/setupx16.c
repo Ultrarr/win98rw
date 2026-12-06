@@ -1365,6 +1365,37 @@ static u32 DiGetClassDevsEx16(struct w16frame *f)
     return get_class_devs(out, P(f, 8), P(f, 4), A(f, 2), A(f, 0));
 }
 
+static void free_nodes(segptr list);
+
+segptr w16_devinfo_new(const char *desc, const char *sub, const char *cls)
+{
+    struct devinfo16 *d;
+    return di_new(desc, sub, cls, 0, &d);
+}
+
+u32 w16_devinfo_free(segptr di)
+{
+    struct devinfo16 *d = di ? w16_lin(di) : 0;
+    if (!d)
+        return 0;
+    u32 fl = d->Flags;
+    free_nodes(d->lpCompatDrvList);
+    if (d->lpClassDrvList != d->lpCompatDrvList)
+        free_nodes(d->lpClassDrvList);
+    blk_free(di);
+    return fl;
+}
+
+/* SUCreatePropertySheetPage(LPCPROPSHEETPAGE): COMMCTRL's */
+static u32 SUCreatePropertySheetPage16(struct w16frame *f) { return w16_su_create_page(f); }
+
+/* SUDestroyPropertySheetPage(HPROPSHEETPAGE): COMMCTRL's */
+static u32 SUDestroyPropertySheetPage16(struct w16frame *f)
+{
+    w16_psp_destroy(D(f, 0));
+    return 1;
+}
+
 /* DiCreateDeviceInfo(lplpdi, description, devnode, hkey, subkey, class,
  * hwndParent) */
 static u32 DiCreateDeviceInfo16(struct w16frame *f)
@@ -1877,10 +1908,96 @@ static u32 InstallHinfSection16(struct w16frame *f)
     return 0;
 }
 
+/* ------------------------------------------------------------ SUReg* */
+
+/* The registry functions of SETUPX: the Win32 registry functions with
+ * 16:16 pointers, a DWORD HKEY (HKEY_LOCAL_MACHINE is 80000002h, as the
+ * callers push it) and a LONG result in DX:AX. Argument layouts: section 7
+ * of docs/cleanroom/setupx.md. */
+#define HK(f, o) ((HKEY)(UINT_PTR)D(f, o))
+#define LD(f, o) ((DWORD *)w16_lin(D(f, o)))
+
+static u32 SURegCloseKey16(struct w16frame *f) { return (u32)RegCloseKey(HK(f, 0)); }
+
+static u32 SURegCreateKey16(struct w16frame *f)         /* (hkey, sub, phkey) */
+{
+    HKEY k = 0;
+    LONG r = RegCreateKeyA(HK(f, 8), P(f, 4), &k);
+    if (!r && P(f, 0))
+        *(u32 *)P(f, 0) = (u32)(UINT_PTR)k;
+    return (u32)r;
+}
+
+static u32 SURegOpenKey16(struct w16frame *f)           /* (hkey, sub, phkey) */
+{
+    HKEY k = 0;
+    LONG r = RegOpenKeyA(HK(f, 8), P(f, 4), &k);
+    if (!r && P(f, 0))
+        *(u32 *)P(f, 0) = (u32)(UINT_PTR)k;
+    return (u32)r;
+}
+
+static u32 SURegDeleteKey16(struct w16frame *f) { return (u32)RegDeleteKeyA(HK(f, 4), P(f, 0)); }
+static u32 SURegDeleteValue16(struct w16frame *f) { return (u32)RegDeleteValueA(HK(f, 4), P(f, 0)); }
+
+static u32 SURegEnumKey16(struct w16frame *f)           /* (hkey, index, buffer, size) */
+{
+    return (u32)RegEnumKeyA(HK(f, 12), D(f, 8), P(f, 4), D(f, 0));
+}
+
+/* (hkey, index, name, cbName, reserved, type, data, cbData) */
+static u32 SURegEnumValue16(struct w16frame *f)
+{
+    return (u32)RegEnumValueA(HK(f, 28), D(f, 24), P(f, 20), LD(f, 16), 0, LD(f, 8), (BYTE *)P(f, 4), LD(f, 0));
+}
+
+static u32 SURegNothing16(struct w16frame *f)           /* SURegInit, SURegFlush */
+{
+    (void)f;
+    return 0;
+}
+
+/* (hkey, sub, buffer, LONG FAR *size) */
+static u32 SURegQueryValue16(struct w16frame *f)
+{
+    return (u32)RegQueryValueA(HK(f, 12), P(f, 8), P(f, 4), (LONG *)LD(f, 0));
+}
+
+/* (hkey, name, reserved, type, data, cbData) */
+static u32 SURegQueryValueEx16(struct w16frame *f)
+{
+    return (u32)RegQueryValueExA(HK(f, 20), P(f, 16), 0, LD(f, 8), (BYTE *)P(f, 4), LD(f, 0));
+}
+
+/* (hkey, sub, type, data, cbData) */
+static u32 SURegSetValue16(struct w16frame *f)
+{
+    return (u32)RegSetValueA(HK(f, 16), P(f, 12), D(f, 8), P(f, 4), D(f, 0));
+}
+
+/* (hkey, name, reserved, type, data, cbData) */
+static u32 SURegSetValueEx16(struct w16frame *f)
+{
+    return (u32)RegSetValueExA(HK(f, 20), P(f, 16), 0, D(f, 8), (const BYTE *)P(f, 4), D(f, 0));
+}
+
 static const struct w16entry setupx_e[] = {
     { 2, 8, "IpOpen", IpOpen16, 0 },
     { 4, 2, "IpClose", IpClose16, 0 },
     { 38, 6, "CtlGetLddPath", CtlGetLddPath16, 0 },
+    { 39, 4, "SURegCloseKey", SURegCloseKey16, 0 },
+    { 40, 12, "SURegCreateKey", SURegCreateKey16, 0 },
+    { 41, 8, "SURegDeleteKey", SURegDeleteKey16, 0 },
+    { 42, 8, "SURegDeleteValue", SURegDeleteValue16, 0 },
+    { 43, 16, "SURegEnumKey", SURegEnumKey16, 0 },
+    { 44, 32, "SURegEnumValue", SURegEnumValue16, 0 },
+    { 45, 0, "SURegFlush", SURegNothing16, 0 },
+    { 46, 0, "SURegInit", SURegNothing16, 0 },
+    { 47, 12, "SURegOpenKey", SURegOpenKey16, 0 },
+    { 48, 16, "SURegQueryValue", SURegQueryValue16, 0 },
+    { 50, 24, "SURegQueryValueEx", SURegQueryValueEx16, 0 },
+    { 51, 20, "SURegSetValue", SURegSetValue16, 0 },
+    { 53, 24, "SURegSetValueEx", SURegSetValueEx16, 0 },
     { 61, 4, "suErrorToIds", suErrorToIds16, 0 },
     { 101, 8, "GenInstall", GenInstall16, 0 },
     { 103, 10, "GenFormStrWithoutPlaceHolders", GenFormStr16, 0 },
@@ -1898,6 +2015,8 @@ static const struct w16entry setupx_e[] = {
     { 308, 6, "DiCallClassInstaller", DiCallClassInstaller16, 0 },
     { 312, 4, "DiSelectDevice", DiSelectDevice16, 0 },
     { 313, 4, "DiInstallDevice", DiInstallDevice16, 0 },
+    { 375, 4, "SUCreatePropertySheetPage", SUCreatePropertySheetPage16, 0 },
+    { 376, 4, "SUDestroyPropertySheetPage", SUDestroyPropertySheetPage16, 0 },
     { 406, 16, "DiGetClassDevsEx", DiGetClassDevsEx16, 0 },
     { 508, 6, "CtlSetLddPath", CtlSetLddPath16, 0 },
     { 527, 10, "InstallHinfSection", InstallHinfSection16, 0 },
