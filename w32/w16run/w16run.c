@@ -36,8 +36,8 @@ void __stdcall start(void)
     static char self[MAX_PATH], path[MAX_PATH], tr[4];
     const char *tail = word(word(GetCommandLineA(), self, sizeof self), path, sizeof path);
     HMODULE h = path[0] ? LoadLibraryA("W16HOST.DLL") : NULL;
-    init_fn init = h ? (init_fn)GetProcAddress(h, "W16_Init") : NULL;
-    run_fn run = h ? (run_fn)GetProcAddress(h, "W16_RunTask") : NULL;
+    init_fn init = h ? (init_fn)(void *)GetProcAddress(h, "W16_Init") : NULL;
+    run_fn run = h ? (run_fn)(void *)GetProcAddress(h, "W16_RunTask") : NULL;
     if (!init || !run) {
         MessageBoxA(NULL, path[0] ? "W16HOST.DLL is missing." : "Usage: W16RUN program.exe [arguments]",
                     "W16RUN", MB_OK | MB_ICONSTOP);
