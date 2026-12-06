@@ -137,6 +137,7 @@ void fat_stamp(u16 *date, u16 *time)
 #define MAX_NODES 128
 #define F_DIRTY 1                   /* the directory entry must be written */
 #define F_STAMP 2                   /* date and time set by the program */
+#define F_SWAP 4                    /* the swap file (swap.c): open for good, no hindrance to a volume lock */
 struct fnode {
     u8 used, vol, attr, flags;
     u16 refs;
@@ -1585,7 +1586,7 @@ static int vol_busy(const struct vol *v)
     if (v->locked || v->remount)
         return 0;
     for (u32 i = 0; i < MAX_NODES; i++)
-        if (nodes[i].used && nodes[i].vol == (u32)(v - vols))
+        if (nodes[i].used && nodes[i].vol == (u32)(v - vols) && !(nodes[i].flags & F_SWAP))
             return 1;
     return 0;
 }
@@ -2562,6 +2563,77 @@ int kfs_r0_rw(void *h, u32 pos, void *buf, u32 n, int write, u32 *done)
 u32 kfs_r0_size(void *h) { return ((struct fnode *)h)->size; }
 void kfs_r0_close(void *h) { node_put(h); }
 
+/* The swap file (swap.c): opened, made if need be (hidden, system), and
+ * bytes long, its clusters allocated but not written (what they held
+ * stays: nobody reads it before swap.c writes it). Its sectors go to ext
+ * as runs of the disk (file sector, disk sector, count; n at most max), in
+ * file order; none of them is left in the cache. The file stays open for
+ * good. 0, or a DOS error. */
+int kfs_swapfile(const char *full, u32 bytes, u32 *dev, u32 *vol, struct swext *ext, u32 max, u32 *n)
+{
+    struct fnode *f;
+    u32 taken = 0;
+    if (!kfs_on || path_device(full))
+        return E_ACC;
+    int k = op_open(full, 2, 0x11, A_HID | A_SYS, NULL, &f, &taken);
+    if (k)
+        return k;
+    struct vol *v = &vols[f->vol];
+    u32 cs = cshift(v), ncl = (bytes + (1u << cs) - 1) >> cs;
+    if (f->size > bytes)
+        k = node_truncate(f, bytes);
+    else if (f->size < bytes && !(k = node_grow(f, ncl - 1))) {
+        f->size = bytes;
+        f->attr |= A_ARC;
+        f->flags = (u8)((f->flags | F_DIRTY) & ~F_STAMP);
+    }
+    flush_all();
+    if (k) {
+        node_put(f);
+        return k;
+    }
+    *n = 0;
+    u32 c = f->first, fsec = 0, spc = 1u << v->shift;
+    for (u32 i = 0; i < ncl && c >= 2 && !fat_is_eoc(v, c); i++, c = fat_get(v, c)) {
+        u32 lba = fat_sector(v, c);
+        bc_forget(v->dev, lba, spc);
+        if (*n && ext[*n - 1].lba + ext[*n - 1].n == lba) {
+            ext[*n - 1].n += spc;
+        } else {
+            if (*n == max) {
+                node_put(f);
+                return E_GEN;       /* too many pieces */
+            }
+            ext[*n].fsec = fsec;
+            ext[*n].lba = lba;
+            ext[*n].n = spc;
+            (*n)++;
+        }
+        fsec += spc;
+    }
+    if ((u64)fsec * 512 < bytes) {
+        node_put(f);
+        return E_GEN;
+    }
+    /* a disk checker or a defragmenter may still lock the volume: as
+     * under Windows 98, they leave a hidden system file where it is, and
+     * the kernel pages nothing out while DOS has the volume */
+    f->flags |= F_SWAP;
+    *dev = v->dev;
+    *vol = f->vol;
+    return 0;
+}
+
+/* the volume is the kernel's now (not locked by a DOS program) */
+int kfs_vol_ours(u32 vi) { return vi < nvols && !vols[vi].locked && !vols[vi].dead; }
+
+/* free bytes of the volume of drive (A: = 0), 0 if it is not the kernel's */
+u64 kfs_free_bytes(u32 drive)
+{
+    struct vol *v = kfs_on ? kfs_vol(drive) : NULL;
+    return v ? (u64)fat_free(v) << cshift(v) : 0;
+}
+
 void kfs_kdelete(const char *full)
 {
     if (kfs_on && !op_delete(full))
@@ -2682,6 +2754,12 @@ u64 disk_sectors(u32 dev)
 
 int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
 {
+    /* a program's buffer (a big transfer past the cache): its pages are
+     * brought in from the swap file now and stay, so that the driver (a
+     * PIO copy in an interrupt, a DMA address) never meets one that is
+     * out */
+    if ((uptr)buf < KBASE && !mm_user_hold((uptr)buf, n * 512, !write))
+        return -1;
     if (dev < ATA_MAX)
         return ata_rw(dev, lba, n, buf, write);
     return usbmsd_rw(dev - DISK_USB0, lba, n, buf, write);

@@ -803,8 +803,12 @@ static int mem_alloc_at(u32 size, u32 want, int committed, u32 *lin)
 {
     u32 npages = (size + 4095) / 4096;
     int b = block_new();
-    if (b < 0 || !npages || size > CLIENT_LIN_END - CLIENT_LIN_BASE ||
-        (committed && npages + KERNEL_SPARE > mm_free_frames()))
+    if (b < 0 || !npages || size > CLIENT_LIN_END - CLIENT_LIN_BASE)
+        return 0;
+    /* past the free memory: the swap file backs the promise (made now
+     * if it is the first time) */
+    if (committed && npages + KERNEL_SPARE > mm_commit_frames() &&
+        (!swap_prepare() || npages + KERNEL_SPARE > mm_commit_frames()))
         return 0;
     if (DOSHOST && want == 1)
         want = 0;                   /* a DOS VM's client has no shared arena */
@@ -1493,7 +1497,10 @@ static void as_vendor_call(struct regs *r)
         if (!r->ecx || (a & 0xFFF) + r->ecx < r->ecx || !block_holds(lin, n)) break;
         if (!(r->edx & 1))
             mm_decommit(lin, n);
-        else if (!mm_commit(lin, n, KERNEL_SPARE)) { r->eax = 8; return; }
+        else if (!mm_commit(lin, n, KERNEL_SPARE) && (!swap_prepare() || !mm_commit(lin, n, KERNEL_SPARE))) {
+            r->eax = 8;
+            return;
+        }
         r->eax = 0;
         return;
     }
@@ -1834,7 +1841,10 @@ static void int31(struct regs *r)
         break;
     case 0x0500: {                  /* free memory information */
         uptr p = ptr((u16)r->es, rd(r, r->edi));
-        u32 freep = mm_free_frames() > 64 ? mm_free_frames() - 64 : 0;
+        /* what can be allocated counts the swap file's free room (the
+         * desktop's pages make way, mem_alloc_at) */
+        u32 avail = swap_used() || mm_overcommitted() ? mm_commit_frames() : mm_free_frames() + swap_free_pages();
+        u32 freep = avail > 64 ? avail - 64 : 0;
         for (u32 i = 0; i < 48; i += 4)
             poke32(p + i, 0xFFFFFFFFu);
         poke32(p, freep * 4096);
@@ -1845,6 +1855,8 @@ static void int31(struct regs *r)
         poke32(p + 0x14, mm_phys_free_frames() > 64 ? mm_phys_free_frames() - 64 : 0);
         poke32(p + 0x18, mm_total_frames());
         poke32(p + 0x1C, (CLIENT_LIN_END - LIN_NEXT) / 4096);
+        poke32(p + 0x20, swap_total_pages());   /* the paging file */
+        poke32(p + 0x24, swap_free_pages());    /* ours: its free pages */
         break;
     }
     case 0x0501: {
@@ -1879,9 +1891,16 @@ static void int31(struct regs *r)
         SET16(r->esi, 0); SET16(r->edi, nh);
         break;
     }
-    case 0x0600: case 0x0601: case 0x0602: case 0x0603:
+    case 0x0600: {                  /* lock: the pages stay in memory for good */
+        u32 lin = PAIR(r->ebx, r->ecx), n = PAIR(r->esi, r->edi);
+        if (!DOSHOST && n && lin + n > lin)
+            for (u32 a = lin & ~0xFFFu; a < lin + n && a >= (lin & ~0xFFFu); a += 4096)
+                mm_lin2phys(a);     /* brought in from the swap file and pinned */
+        break;
+    }
+    case 0x0601: case 0x0602: case 0x0603:
     case 0x0702: case 0x0703:
-        break;                      /* nothing is ever paged out */
+        break;                      /* a locked page stays pinned (our choice) */
     case 0x0604:
         SET16(r->ebx, 0);
         SET16(r->ecx, 4096);
@@ -2057,6 +2076,80 @@ static void host_end(void)
 void dpmi_vm_switch(struct vm *next)
 {
     host_map(next->dh ? next->dh : &host0);
+}
+
+/* ------------------------------------------------------------ paging */
+
+/* The entry of page lin of block b of the system client (host0), wherever
+ * its page table is now: in the page directory (the shared arena, and the
+ * running address space while the desktop's client is mapped), in
+ * sys_pdes (its running address space while a DOS VM's client is), or
+ * with the address space's saved entries. */
+static u32 *host0_pte(const struct blk *b, uptr lin, int *live)
+{
+    u32 *pdes;
+    if (b->as == AS_SHARED || (b->as == host0.cur_as && H == &host0)) {
+        *live = 1;
+        return mm_pte_ptr(lin);
+    }
+    *live = 0;
+    pdes = b->as == host0.cur_as ? sys_pdes : host0.as_tab[b->as].pdes;
+    if (!pdes)
+        return NULL;
+    u32 pde = pdes[(lin >> 22) - AS_PDE_FIRST];
+    if (!(pde & 1))
+        return NULL;
+    return &((u32 *)P2V(pde & ~0xFFFu))[(lin >> 12) & 1023];
+}
+
+/* The swap file's next victim (swap.c), by the clock: the pages of the
+ * system client's blocks in turn; one used since the hand last passed
+ * (the accessed bit) is passed over once, with the bit cleared. Never: a
+ * physical map or a bus master's buffer (pinned block), a page a device
+ * has the address of (PTE_PIN), one the kernel works on now (mm_pinned).
+ * NULL if none is found in two turns, or while the desktop is out
+ * (dosrun: its tables are copies). The memory of DOS VMs' clients and of
+ * VM 1 never goes to the swap file. */
+int dpmi_swap_possible(void) { return !ds && host0.blocks; }
+
+u32 *dpmi_swap_victim(uptr *lin, int *live)
+{
+    static int hb;
+    static u32 hp;
+    if (ds || !host0.blocks)
+        return NULL;
+    u32 total = 0;
+    for (int b = 0; b < host0.blocks_top; b++)
+        if (host0.blocks[b].used)
+            total += host0.blocks[b].npages;
+    for (u32 steps = 2 * (total + (u32)host0.blocks_top) + 2; steps; steps--) {
+        if (hb >= host0.blocks_top) {
+            hb = 0;
+            hp = 0;
+        }
+        struct blk *b = &host0.blocks[hb];
+        if (!b->used || b->phys_map || b->pinned || hp >= b->npages) {
+            hb++;
+            hp = 0;
+            continue;
+        }
+        uptr a = b->lin + hp * 4096;
+        hp++;
+        int lv;
+        u32 *pte = host0_pte(b, a, &lv);
+        if (!pte || (*pte & 5) != 5 || mm_pte_pinned(*pte) || mm_pinned(a))
+            continue;
+        if (*pte & 0x20) {          /* used lately: a second chance */
+            *pte &= ~0x20u;
+            if (lv)
+                invlpg(a);
+            continue;
+        }
+        *lin = a;
+        *live = lv;
+        return pte;
+    }
+    return NULL;
 }
 
 int dpmi_sys_client(void) { return host0.active; }
@@ -2958,6 +3051,12 @@ static int dosrun_out(struct regs *r)
     (void)r;
     if (!dr_armed || ds || !H->depth || vm_cur != dpmi_vm || vm_count > 1 || cur_psp() == H->cl.psp)
         return 0;
+    if (swap_used() || mm_overcommitted()) {
+        /* the desktop's image is made of the pages in memory, and its
+         * promises must come back without the swap file */
+        kprintf("dosrun: pages of the desktop are in the swap file: no handover\n");
+        return 0;
+    }
     u64 t0 = vtd_counts();
     ds_pages = (sizeof *ds + 4095) / 4096;
     if (mm_free_frames() < ds_pages + 16 || !(ds_phys = frame_alloc_contig(ds_pages))) {

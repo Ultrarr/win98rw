@@ -2158,7 +2158,14 @@ EXPORT VOID WINAPI GlobalMemoryStatus(LPMEMORYSTATUS ms)
     ms->dwTotalPhys = total;
     ms->dwAvailPhys = freeb;
     ms->dwMemoryLoad = total ? 100 - (u32)((u64)freeb * 100 / total) : 0;
-    ms->dwTotalPageFile = ms->dwAvailPageFile = 0;
+    /* the swap file (0x20: its pages, 0x24: ours, the free ones; FFFFFFFFh
+     * from a host without one). As Windows 98 counts it, the page file is
+     * the memory a program can have: the free memory and the file's room */
+    u32 swt = *(u32 *)(info + 0x20), swf = *(u32 *)(info + 0x24);
+    if (swt == 0xFFFFFFFFu || swf == 0xFFFFFFFFu)
+        swt = swf = 0;
+    ms->dwTotalPageFile = total + swt * 4096;
+    ms->dwAvailPageFile = freeb + swf * 4096;
     ms->dwTotalVirtual = 0x7FC00000;
     ms->dwAvailVirtual = freeb;
 }

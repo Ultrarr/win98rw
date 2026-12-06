@@ -26,6 +26,7 @@ void ata_flush(u32 dev);
 int ata_write_async(u32 dev, u64 lba, u32 n, const void *buf);  /* 0 started, 1 not: write it yourself */
 int ata_flush_async(u32 dev);       /* 0 started, 1 not */
 int ata_idle(void);                 /* no request goes */
+int ata_sync_busy(void);            /* a request the kernel waits for goes (not a background one) */
 void ata_quiesce(void);             /* the background request (if one goes) ends first */
 void ata_irq_start(void);           /* IRQ 14/15 become the kernel's (kfs_init) */
 void ata_irq_give(u32 ch);          /* Windows 98's port driver takes channel ch (ios.c) */
@@ -210,6 +211,10 @@ void *kfs_kopen(const char *full, int create);  /* the kernel's own files (dpmi.
 int kfs_kio(void *h, u32 pos, void *buf, u32 n, int write);
 void kfs_kclose(void *h);
 void kfs_kdelete(const char *full);
+struct swext { u32 fsec, lba, n; };         /* a run of the swap file: file sector, disk sector, count */
+int kfs_swapfile(const char *full, u32 bytes, u32 *dev, u32 *vol, struct swext *ext, u32 max, u32 *n);
+int kfs_vol_ours(u32 vi);
+u64 kfs_free_bytes(u32 drive);
 void kfs_flush(void);                       /* the cache onto the disks */
 struct vol *kfs_vol(u32 drive);                   /* NULL if DOS has it */
 u32 kfs_dos_letters(void);                  /* drive letters DOS uses or has no room for */

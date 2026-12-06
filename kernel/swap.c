@@ -1,0 +1,323 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Paging to disk: the swap file (docs/SWAP.md).
+ *
+ * When a program asks for more memory than is free, pages of the desktop's
+ * memory (the system client's blocks: the processes' private memory and
+ * the shared arena, dpmi.c) are written to a file and their frames given
+ * to the request; a page in the file comes back on its next touch (a page
+ * fault, mm_fault). The kernel's own memory, page tables, VM 1, the DOS
+ * VMs' clients, physical maps, bus master buffers and pages whose physical
+ * address a driver was given never go out.
+ *
+ * The file is C:\WIN386.SWP by default, made the first time it is needed
+ * (not at start, so that a machine that never runs short pays nothing),
+ * hidden and system, with its clusters allocated but not written, and kept
+ * for the next start. Its sectors are read and written straight on the
+ * ATA disk, past the cache, as runs found once from the FAT. A page in the
+ * file has a slot (4 KiB, the slot number in its page table entry); free
+ * slots are a bitmap.
+ *
+ * Which page goes: the clock over the blocks (dpmi_swap_victim), with the
+ * accessed bit as the second chance. Pages go in batches of up to
+ * SWAP_BATCH, one disk request for each run of slots that follow each
+ * other. A page comes back alone, read straight into its new frame.
+ *
+ * When: a page fault (a first touch, or a page of the file touched) finds
+ * SWAP_LOW frames or fewer free (mm.c mm_fault). Committing memory only
+ * promises it (mm.c: nreserved); with the file, promises may go as far
+ * as the free frames and the file's free slots together (swap_backing),
+ * and the file is made when a commit first needs it (swap_prepare, from
+ * dpmi.c). The kernel's own allocations never wait for the disk: they
+ * stop KFLOOR frames short of the end instead.
+ *
+ * Settings (docs/SETTINGS.md): W98RW_SWAP=OFF turns it off;
+ * W98RW_SWAPSIZE the file's size in MiB (0, the default: twice the memory,
+ * 16 to 256 MiB, and at most half of the free room on the drive);
+ * W98RW_SWAPFILE another full path on a drive of the kernel's ATA disks. */
+#include "kernel.h"
+#include "kfs.h"
+
+const char *vmm_getenv(const char *name);   /* vmm.c */
+
+#define SWAP_BATCH 16               /* pages written in one go (our choice) */
+#define MAX_EXT 256                 /* runs of the file on the disk */
+#define SLOT_SECS 8                 /* 4 KiB in 512-byte sectors */
+
+static u32 want_pages;              /* the size asked for (0: off) */
+static char path[128] = "C:\\WIN386.SWP";
+static int opened, failed, busy;
+static u32 dev, vol;
+static struct swext *ext;           /* MAX_EXT of them, from the heap once the file is made */
+static u32 next;                    /* runs */
+static u32 nslots, nfree, hint;
+static u32 *bits;                   /* bit set: slot in use */
+static u8 *bounce;                  /* SWAP_BATCH pages */
+static u32 st_out, st_in, st_writes, st_ms_out, st_ms_in;
+
+static int slot_used(u32 s) { return (bits[s / 32] >> (s % 32)) & 1; }
+
+static int ieq(const char *a, const char *b)
+{
+    for (; *a && (*a | 0x20) == (*b | 0x20); a++, b++)
+        ;
+    return !*a && !*b;
+}
+
+void swap_init(void)
+{
+    const char *e = vmm_getenv("W98RW_SWAP");
+    if (e && (ieq(e, "OFF") || ieq(e, "0"))) {
+        kprintf("swap: off (W98RW_SWAP)\n");
+        return;
+    }
+    u32 mb = 0;
+    if ((e = vmm_getenv("W98RW_SWAPSIZE")) != NULL)
+        for (; *e >= '0' && *e <= '9'; e++)
+            mb = mb * 10 + (u32)(*e - '0');
+    if (!mb) {
+        mb = mm_total_frames() / 128;           /* twice the memory, in MiB */
+        if (mb < 16)
+            mb = 16;
+        if (mb > 256)
+            mb = 256;
+    }
+    if (mb > 1024)
+        mb = 1024;
+    if ((e = vmm_getenv("W98RW_SWAPFILE")) != NULL && e[0] && e[1] == ':' && strlen(e) < sizeof path)
+        memcpy(path, e, strlen(e) + 1);
+    want_pages = mb * 256;
+    kprintf("swap: up to %u MiB in %s, made when first needed\n", mb, path);
+}
+
+int swap_active(void) { return want_pages && !failed; }
+
+/* the file, made or opened: 1 if it can be used */
+static int swap_open(void)
+{
+    if (opened)
+        return 1;
+    if (!want_pages || failed)
+        return 0;
+    failed = 1;                     /* until it works: tried once */
+    u32 drive = (u32)((path[0] | 0x20) - 'a');
+    u64 room = kfs_free_bytes(drive);
+    u32 pages = want_pages;
+    struct dirent de;
+    if (!kfs_lfn_getattr(path, &de))
+        room += de.size;            /* the file of an earlier start is opened, not made again */
+    if ((u64)pages * 4096 > room / 2)
+        pages = (u32)(room / 2 / 4096) & ~255u;
+    if (pages < 256) {
+        kprintf("swap: no room on %c: for a swap file (%u KiB free)\n", path[0], (u32)(room >> 10));
+        return 0;
+    }
+    u32 t0 = vtd_ms();
+    if (!ext && !(ext = heap_alloc(MAX_EXT * sizeof *ext, 0)))
+        return 0;
+    int k = kfs_swapfile(path, pages * 4096, &dev, &vol, ext, MAX_EXT, &next);
+    if (k) {
+        kprintf("swap: %s cannot be made (error %u)\n", path, k);
+        return 0;
+    }
+    if (dev >= ATA_MAX) {
+        kprintf("swap: %s is not on an ATA disk of the kernel's: not used\n", path);
+        return 0;
+    }
+    nslots = pages;
+    bits = heap_alloc((nslots + 31) / 32 * 4, 1);
+    bounce = heap_alloc(SWAP_BATCH * 4096, 0);
+    if (!bits || !bounce) {
+        heap_free(bits);
+        heap_free(bounce);
+        kprintf("swap: no memory for the slot table\n");
+        return 0;
+    }
+    nfree = nslots;
+    opened = 1;
+    failed = 0;
+    kprintf("swap: %s, %u MiB in %u pieces on disk %u, %u ms\n", path, nslots / 256, next, dev, vtd_ms() - t0);
+    return 1;
+}
+
+/* nsec sectors of the file from file sector fsec */
+static int fio(u32 fsec, u32 nsec, u8 *buf, int write)
+{
+    u32 lo = 0, hi = next;
+    while (hi - lo > 1) {           /* the run that holds fsec */
+        u32 mid = (lo + hi) / 2;
+        if (ext[mid].fsec <= fsec)
+            lo = mid;
+        else
+            hi = mid;
+    }
+    for (u32 i = lo; nsec && i < next; i++) {
+        u32 off = fsec - ext[i].fsec, k = ext[i].n - off;
+        if (k > nsec)
+            k = nsec;
+        if (ata_rw(dev, ext[i].lba + off, k, buf, write))
+            return -1;
+        fsec += k;
+        nsec -= k;
+        buf += k * 512;
+    }
+    return nsec ? -1 : 0;
+}
+
+static u32 slot_take(void)
+{
+    for (u32 n = 0; n < nslots; n++) {
+        u32 s = (hint + n) % nslots;
+        if (!slot_used(s)) {
+            bits[s / 32] |= 1u << (s % 32);
+            nfree--;
+            hint = s + 1;
+            return s;
+        }
+    }
+    return ~0u;
+}
+
+void swap_slot_free(u32 slot)
+{
+    if (!opened || slot >= nslots || !slot_used(slot))
+        panic("swap: freeing slot %u, which is not in use", slot);
+    bits[slot / 32] &= ~(1u << (slot % 32));
+    nfree++;
+}
+
+/* Up to SWAP_BATCH pages out: how many. Their contents are written first;
+ * only then do the entries change and the frames go, so a failed write
+ * loses nothing (the swap file is then given up). */
+static u32 evict_batch(u32 want)
+{
+    u32 *pte[SWAP_BATCH], slot[SWAP_BATCH], n = 0;
+    uptr lin[SWAP_BATCH];
+    int live[SWAP_BATCH];
+    if (want > SWAP_BATCH)
+        want = SWAP_BATCH;
+    while (n < want && nfree) {
+        u32 *p = dpmi_swap_victim(&lin[n], &live[n]);
+        if (!p)
+            break;
+        for (u32 i = 0; i < n; i++)
+            if (pte[i] == p)
+                p = NULL;           /* the hand went round: it was taken already */
+        if (!p)
+            break;
+        pte[n] = p;
+        slot[n] = slot_take();
+        memcpy(bounce + n * 4096, P2V(*p & ~0xFFFu), 4096);
+        n++;
+    }
+    /* runs of slots that follow each other: one request each */
+    for (u32 i = 0; i < n;) {
+        u32 j = i + 1;
+        while (j < n && slot[j] == slot[j - 1] + 1)
+            j++;
+        st_writes++;
+        if (fio(slot[i] * SLOT_SECS, (j - i) * SLOT_SECS, bounce + i * 4096, 1)) {
+            kprintf("swap: writing %s failed: no more paging out\n", path);
+            failed = 1;
+            for (u32 k = 0; k < n; k++)
+                swap_slot_free(slot[k]);
+            return 0;
+        }
+        i = j;
+    }
+    for (u32 i = 0; i < n; i++) {
+        mm_pte_to_swap(pte[i], slot[i]);
+        if (live[i])
+            invlpg(lin[i]);
+    }
+    st_out += n;
+    return n;
+}
+
+/* Pages out until want frames are free (mm_phys_free_frames). may_open:
+ * the caller is not inside the file system, so the file may be made now.
+ * 1 if want are free. */
+int swap_make_free(u32 want, int may_open)
+{
+    if (mm_phys_free_frames() >= want)
+        return 1;
+    if (!want_pages || failed || busy || ata_sync_busy() || !dpmi_swap_possible())
+        return 0;
+    if (!opened && (!may_open || !swap_open()))
+        return 0;
+    if (!kfs_vol_ours(vol))
+        return 0;                   /* a DOS program locked the volume */
+    busy = 1;
+    u32 t0 = vtd_ms();
+    while (mm_phys_free_frames() < want && nfree && !failed)
+        if (!evict_batch(SWAP_BATCH))
+            break;
+    st_ms_out += vtd_ms() - t0;
+    busy = 0;
+    return mm_phys_free_frames() >= want;
+}
+
+/* The file, made now if it is to be and is not yet: from a place where
+ * the file system may be used (an allocation for a program). 1 if it is
+ * there. */
+int swap_prepare(void)
+{
+    if (opened)
+        return !failed;
+    if (busy || ata_sync_busy())
+        return 0;
+    busy = 1;
+    int ok = swap_open();
+    busy = 0;
+    return ok;
+}
+
+/* Free slots that may back promises of frames (mm.c): none while the
+ * desktop's pages cannot go out (dosrun has them), or after a failure. A
+ * few are kept back for the pages of the kernel's own needs. */
+u32 swap_backing(void)
+{
+    if (!opened || failed || !dpmi_swap_possible())
+        return 0;
+    return nfree > 64 ? nfree - 64 : 0;
+}
+
+/* A page of the swap file touched (mm_fault): its slot into frame. -1 if
+ * that cannot be done now (the fault is then the program's, or the
+ * kernel's). */
+int swap_read(u32 slot, u32 frame)
+{
+    if (!opened || busy || ata_sync_busy() || slot >= nslots || !slot_used(slot))
+        return -1;
+    busy = 1;
+    u32 t0 = vtd_ms();
+    int k = fio(slot * SLOT_SECS, SLOT_SECS, P2V(frame), 0);
+    st_ms_in += vtd_ms() - t0;
+    busy = 0;
+    if (k) {
+        kprintf("swap: reading slot %u of %s failed\n", slot, path);
+        return -1;
+    }
+    st_in++;
+    return 0;
+}
+
+u32 swap_total_pages(void) { return opened ? nslots : failed ? 0 : want_pages; }
+
+int swap_used(void) { return opened && nfree < nslots; }
+
+/* free room in the file (all of it before it is made) */
+u32 swap_free_pages(void)
+{
+    if (opened)
+        return failed ? 0 : nfree;
+    return failed ? 0 : want_pages;
+}
+
+/* the log line at shutdown and for tests (the vendor API's 43Fh) */
+void swap_report(void)
+{
+    if (!opened)
+        return;
+    kprintf("swap: %u of %u pages in use, %u out (%u writes, %u ms), %u in (%u ms)\n",
+            nslots - nfree, nslots, st_out, st_writes, st_ms_out, st_in, st_ms_in);
+}
