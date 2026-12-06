@@ -9,7 +9,7 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 | Kind | Files in the pack | Installed by a Windows 98 INF | Of those, everything they import is there |
 |---|---|---|---|
 | VxD (LE) | 309 | 300 | 160 |
-| 16-bit (NE: .DRV, .DLL) | 312 | 233 | 168 |
+| 16-bit (NE: .DRV, .DLL) | 312 | 233 | 177 |
 | Win32 (PE: .DLL, .EXE, .CPL) | 549 | 483 | 415 |
 | kernel mode (PE: .SYS, .MPD) | 134 | 123 | 5 |
 | Microsoft files, not examined | 49 | - | - |
@@ -18,11 +18,11 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 
 | Class | Driver folders | Folders with every file complete | Files complete |
 |---|---|---|---|
-| GFX | 41 | 18 | 488 of 582 |
+| GFX | 41 | 18 | 495 of 582 |
 | HDC | 35 | 1 | 21 of 87 |
 | MBD | 1 | 0 | 2 of 4 |
-| NIC | 43 | 0 | 3 of 71 |
-| SND | 41 | 2 | 234 of 395 |
+| NIC | 43 | 0 | 4 of 71 |
+| SND | 41 | 2 | 235 of 395 |
 
 ## VxD devices that are not there at all
 
@@ -116,21 +116,15 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 |---|---|
 | COMMCTRL.160 | 22 |
 | COMMCTRL.161 | 22 |
-| SETUPX.304 (DiGetClassDevs) | 16 |
-| SETUPX.308 (DiCallClassInstaller) | 9 |
-| SETUPX.305 (DiDestroyDeviceInfoList) | 7 |
 | SETUPX.50 (SURegQueryValueEx) | 7 |
 | SETUPX.375 (SUCreatePropertySheetPage) | 5 |
 | SETUPX.376 (SUDestroyPropertySheetPage) | 5 |
 | SETUPX.47 (SURegOpenKey) | 5 |
 | SETUPX.39 (SURegCloseKey) | 5 |
-| SETUPX.300 (DiBuildCompatDrvList) | 4 |
-| SETUPX.301 (DiBuildClassDrvList) | 4 |
 | SETUPX.41 (SURegDeleteKey) | 4 |
 | SETUPX.46 (SURegInit) | 4 |
 | USER.252 (OpenDriver) | 4 |
 | KERNEL.413 (FindFirstFile) | 3 |
-| SETUPX.306 (DiRemoveDevice) | 3 |
 | MMSYSTEM.802 (mixerOpen) | 3 |
 | MMSYSTEM.803 (mixerClose) | 3 |
 | MMSYSTEM.401 (waveOutGetNumDevs) | 3 |
@@ -143,7 +137,6 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 | MMSYSTEM.411 (waveOutReset) | 3 |
 | MMSYSTEM.412 (waveOutGetPosition) | 3 |
 | MMSYSTEM.421 (waveOutMessage) | 3 |
-| SETUPX.303 (DiCreateDeviceInfo) | 2 |
 | SETUPX.319 (DiOpenDevRegKey) | 2 |
 | SETUPX.44 (SURegEnumValue) | 2 |
 | SETUPX.53 (SURegSetValueEx) | 2 |
@@ -174,7 +167,14 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 | MMSYSTEM.707 (mciSetDriverData) | 1 |
 | MMSYSTEM.708 (mciGetDriverData) | 1 |
 | MMSYSTEM.711 (mciDriverNotify) | 1 |
-| ... 11 more | |
+| USER.253 (CloseDriver) | 1 |
+| USER.254 (GetDriverModuleHandle) | 1 |
+| MMSYSTEM.402 (waveOutGetDevCaps) | 1 |
+| MMSYSTEM.501 (waveInGetNumDevs) | 1 |
+| MMSYSTEM.502 (waveInGetDevCaps) | 1 |
+| MMSYSTEM.354 (auxOutMessage) | 1 |
+| MMSYSTEM.800 (mixerGetNumDevs) | 1 |
+| ... 4 more | |
 
 ## Win32 imports missing from our DLLs
 
@@ -326,9 +326,9 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | base\[GFX]_3dfx_voodoo_1_(pyrogx_patched) | 14 | 14 |  |
 | base\[GFX]_3dfx_voodoo_2_(pyrogx_patched) | 15 | 15 |  |
 | base\[GFX]_3dfx_voodoo_3 | 10 | 8 | USER32.DLL!OemKeyScan, PCI 0043h (device) |
-| base\[GFX]_3dlabs_permedia | 9 | 7 | DCIMAN32.DLL (module), SETUPX.304, SETUPX.375, SETUPX.376 |
+| base\[GFX]_3dlabs_permedia | 9 | 7 | DCIMAN32.DLL (module), SETUPX.375, SETUPX.376 |
 | base\[GFX]_3dlabs_permedia2 | 11 | 8 | DCIMAN32.DLL (module) |
-| base\[GFX]_ati_rage+xl+aiw+pro+lt | 47 | 30 | STREAM.SYS (module), SETUPX.375, SETUPX.376, SETUPX.304 |
+| base\[GFX]_ati_rage+xl+aiw+pro+lt | 47 | 32 | STREAM.SYS (module), SETUPX.375, SETUPX.376, DXAPI.SYS (module) |
 | base\[GFX]_cirrus_logic_546x | 15 | 13 | DCIMAN (module), unknown 3C15h (device) |
 | base\[GFX]_intel_740 | 14 | 14 |  |
 | base\[GFX]_mediagx | 8 | 8 |  |
@@ -402,7 +402,7 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | base\[NIC]_dlink_dl2000 | 3 | 0 | NDIS.SYS (module), NETDI (module), SETUPX.11, SETUPX.112 |
 | base\[NIC]_icplus_ip100 | 1 | 0 | NDIS.SYS (module) |
 | base\[NIC]_icplus_ip1000 | 1 | 0 | NDIS.SYS (module) |
-| base\[NIC]_intel_e100 | 5 | 1 | NDIS.SYS (module), NETDI (module), SETUPX.304, SETUPX.305 |
+| base\[NIC]_intel_e100 | 5 | 1 | NDIS.SYS (module), NETDI (module), SETUPX.39, SETUPX.41 |
 | base\[NIC]_intel_pro1000 | 2 | 1 | NDIS.SYS (module) |
 | base\[NIC]_liteon_82c16x | 1 | 0 | NDIS.SYS (module) |
 | base\[NIC]_macronix_mx987xx | 0 | 0 |  |
@@ -416,7 +416,7 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | base\[NIC]_realtek_8168 | 1 | 0 | NDIS.SYS (module) |
 | base\[NIC]_realtek_8169 | 1 | 0 | NDIS.SYS (module) |
 | base\[NIC]_sis_19x | 1 | 0 | NDIS.SYS (module) |
-| base\[NIC]_sis_900 | 2 | 0 | NDIS.SYS (module), SETUPX.304, SETUPX.308 |
+| base\[NIC]_sis_900 | 2 | 1 | NDIS.SYS (module) |
 | base\[NIC]_surecom_ne34 | 0 | 0 |  |
 | base\[NIC]_uli_lan | 1 | 0 | NDIS.SYS (module) |
 | base\[NIC]_via_amazon_10m | 0 | 0 |  |
@@ -432,7 +432,7 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | base\[SND]_crystal_cs423x | 8 | 4 | SHELL.SHELL_Message, MMSYSTEM.802, MMSYSTEM.803, MMSYSTEM.808 |
 | base\[SND]_ess_es1938_solo | 7 | 4 | COMMCTRL.160, COMMCTRL.161, DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message |
 | base\[SND]_ess_isa_all | 20 | 12 | DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message, VMM.Close_Boot_Log, VMM.Open_Boot_Log |
-| base\[SND]_fortemedia_fm801 | 13 | 10 | SETUPX.304, SETUPX.50, MMSYSTEM.701, MMSYSTEM.706 |
+| base\[SND]_fortemedia_fm801 | 13 | 10 | SETUPX.50, MMSYSTEM.701, MMSYSTEM.706, SETUPX.377 |
 | base\[SND]_gus_pnp | 4 | 1 | MMSYSTEM.707, MMSYSTEM.708, MMSYSTEM.711, USER.252 |
 | base\[SND]_mediagx | 4 | 2 | DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message, VMM.Close_Boot_Log, VMM.Open_Boot_Log |
 | base\[SND]_mozart_601 | 5 | 2 | SHELL.SHELL_Message, COMMCTRL.160, COMMCTRL.161, DSOUND (DirectSound VxD) 357Eh (device) |
@@ -440,7 +440,7 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | base\[SND]_opti_929 | 6 | 3 | SHELL.SHELL_Message, CONFIGMG._CONFIGMG_Register_DevLoader, CONFIGMG._CONFIGMG_Set_HW_Prof_Flags |
 | base\[SND]_opti_931 | 6 | 3 | SHELL.SHELL_Message, USER.251, USER.252, CONFIGMG._CONFIGMG_Get_HW_Prof_Flags |
 | base\[SND]_rockwell_riptide_(no_modem) | 17 | 14 | COMMCTRL.160, COMMCTRL.161, CONFIGMG._CONFIGMG_Delete_Range, CONFIGMG._CONFIGMG_Enable_DevNode |
-| base\[SND]_sis_7018 | 5 | 2 | DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message, VKD.VKD_Local_Disable_Hot_Key, VMM.Close_Boot_Log |
+| base\[SND]_sis_7018 | 5 | 3 | DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message, VKD.VKD_Local_Disable_Hot_Key, VMM.Close_Boot_Log |
 | base\[SND]_via_686 | 4 | 2 | DSOUND (DirectSound VxD) 357Eh (device), PCCARD 097Ch (device), SHELL.SHELL_Message, VKD.VKD_Local_Disable_Hot_Key |
 | base\[SND]_yamaha_dsxg | 10 | 9 | CONFIGMG._CONFIGMG_Read_Registry_Log_Confs, DSOUND (DirectSound VxD) 357Eh (device), unknown 3AB7h (device) |
 | base\[SND]_yamaha_opl3sax | 5 | 4 | DSOUND (DirectSound VxD) 357Eh (device), DWCFGMG 0034h (device), SHELL.SHELL_Message, VMM.Install_Mult_IO_Handlers |
@@ -450,10 +450,10 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | extra\[GFX]_3dfx_voodoo_rush | 13 | 12 | KERNEL32.DLL!LocalHandle |
 | extra\[GFX]_3dlabs_wildcat | 12 | 6 | SETUPAPI.DLL!SetupCloseInfFile, SETUPAPI.DLL!SetupFindFirstLineA, SETUPAPI.DLL!SetupFindNextLine, SETUPAPI.DLL!SetupOpenInfFileA |
 | extra\[GFX]_ali_artx_1 | 7 | 3 | SETUPAPI.DLL!SetupPromptReboot, SHLWAPI.DLL (module), MSVCRT.DLL!_getpid, PCI.DLL (module) |
-| extra\[GFX]_ati_radeon_7-8-9xxx_3.06 | 24 | 15 | KERNEL32.DLL!CreateWaitableTimerA, KERNEL32.DLL!SetWaitableTimer, ADVAPI32.DLL!ImpersonateLoggedOnUser, KERNEL32.DLL!CallNamedPipeA |
-| extra\[GFX]_ati_rage_128 | 46 | 32 | STREAM.SYS (module), SETUPX.304, KERNEL.413, SETUPX.375 |
+| extra\[GFX]_ati_radeon_7-8-9xxx_3.06 | 24 | 17 | KERNEL32.DLL!CreateWaitableTimerA, KERNEL32.DLL!SetWaitableTimer, ADVAPI32.DLL!ImpersonateLoggedOnUser, KERNEL32.DLL!CallNamedPipeA |
+| extra\[GFX]_ati_rage_128 | 46 | 34 | STREAM.SYS (module), KERNEL.413, SETUPX.375, SETUPX.376 |
 | extra\[GFX]_geforce_7.76 | 34 | 30 | VWIN32._VWIN32_WaitSingleObject, PCI.DLL (module), USER.275 |
-| extra\[GFX]_matrox_all | 64 | 57 | KERNEL32.DLL!GetFileAttributesExA, SHELL32.DLL!SHLoadInProc, ADVAPI32.DLL!AccessCheck, ADVAPI32.DLL!ImpersonateSelf |
+| extra\[GFX]_matrox_all | 64 | 58 | KERNEL32.DLL!GetFileAttributesExA, SHELL32.DLL!SHLoadInProc, ADVAPI32.DLL!AccessCheck, ADVAPI32.DLL!ImpersonateSelf |
 | extra\[GFX]_nvidia_riva128 | 11 | 10 | USER.275 |
 | extra\[GFX]_powervr_kyro | 33 | 23 | ADVAPI32.DLL!InitiateSystemShutdownA, OLEAUT32.DLL!411, WININET.DLL (module), unknown 3DF6h (device) |
 | extra\[GFX]_powervr_pcx1_pcx2 | 11 | 11 |  |

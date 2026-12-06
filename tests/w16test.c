@@ -965,6 +965,28 @@ void __stdcall start(void)
     GetExitCodeProcess(pi.hProcess, &code);
     if (code != 42)
         fail(61, "the 16-bit program's exit code (42, or 10 + the failed check)", code);
+    /* SETUPX's device installation from a 16-bit program: W16APP finds
+     * TESTDRV.INF's second device, builds its driver lists and installs the
+     * best driver again (through DRVINST); the install writes
+     * Software\win98rw\Test's Value, removed here first */
+    HKEY tk;
+    char tv[64];
+    DWORD tn = sizeof tv;
+    if (!RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\win98rw\\Test", 0, KEY_ALL_ACCESS, &tk)) {
+        RegDeleteValueA(tk, "Value");
+        RegCloseKey(tk);
+    }
+    static char devcmd[] = "W16APP.EXE devices";
+    code = 0;
+    if (!CreateProcessA(NULL, devcmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        fail(62, "CreateProcess of the 16-bit program for SETUPX", GetLastError());
+    WaitForSingleObject(pi.hProcess, 30000);
+    GetExitCodeProcess(pi.hProcess, &code);
+    if (code != 43)
+        fail(63, "SETUPX Di* functions (43, or 50 + the failed check)", code);
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\win98rw\\Test", 0, KEY_READ, &tk) ||
+        RegQueryValueExA(tk, "Value", NULL, NULL, (BYTE *)tv, &tn) || lstrcmpA(tv, "Hello from TESTDRV.INF"))
+        fail(64, "the driver installed by DiCallClassInstaller (TESTDRV.INF's registry value)", 0);
     say("W16TEST: PASS\r\n");
     ExitProcess(0);
 }

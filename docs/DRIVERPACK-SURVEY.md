@@ -34,7 +34,7 @@ version information names Microsoft are not examined
 | Kind | Judged | Import everything they need |
 |---|---|---|
 | VxD | 300 | 160 |
-| 16-bit `.DRV`/`.DLL` | 233 | 168 |
+| 16-bit `.DRV`/`.DLL` | 233 | 177 |
 | Win32 `.DLL`/`.EXE`/`.CPL` | 483 | 415 |
 | Kernel mode `.SYS`/`.MPD` | 123 | 5 |
 
@@ -143,9 +143,10 @@ VMM and device services: `SHELL_Message` 55, boot log
 (`Open/Write/Close_Boot_Log`) 31, `VKD_Local_Disable_Hot_Key` 14.
 
 16-bit: `COMMCTRL` 160 and 161 (property sheet pages, 22 files),
-SETUPX device installer (`DiGetClassDevs` 16, `DiCallClassInstaller` 9)
-and `SURegQueryValueEx` (7), USER `OpenDriver`/`SendDriverMessage` and
-MMSYSTEM wave and mixer functions (3 each).
+SETUPX `SURegQueryValueEx` (7) and the other `SUReg*` functions, USER
+`OpenDriver`/`SendDriverMessage` and MMSYSTEM wave and mixer functions.
+SETUPX's device installer (`DiGetClassDevs` and the rest) is there
+([cleanroom/setupx.md](cleanroom/setupx.md), section 5).
 
 Win32: SETUPAPI device installer functions (7), OLE32
 `CoRegisterMessageFilter`, `CreateILockBytesOnHGlobal` (7).
