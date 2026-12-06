@@ -239,6 +239,7 @@ u32 kfs_lfn_curdrive(void);
 void lfn_init(void);
 int lfn_int21(struct regs *r);              /* at the INT 21h instruction */
 int lfn_int21_entry(struct regs *r);        /* at the handler, the IRET frame on the stack */
-void lfn_exit(u16 psp);                     /* a program ended: its searches go */
+void lfn_exit(u16 psp);
+int lfn_kernel_short(const char *path, char *out, u32 size, u8 attr, int make);   /* a long name's 8.3 path, made if need be */                     /* a program ended: its searches go */
 void kfs_r0_close(void *h);
 #endif

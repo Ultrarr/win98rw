@@ -21,14 +21,14 @@ On the **win98rw Settings** page of the Control Panel
 | Name | Values | What it does |
 |---|---|---|
 | `SWAP` | `ON` (default), `OFF` | `OFF`: no swap file; a program gets only the free memory |
-| `SWAPSIZE` | 0–1024 MiB, default 0 | the most the file takes. 0: twice the memory, at least 16 and at most 256 MiB. Never more than half of the drive's free room (plus the file's own size when it is there from an earlier start) |
-| `SWAPFILE` | a full path (Advanced) | where the file is; default `C:\WIN386.SWP`. It must be on a FAT drive of an IDE disk the kernel drives (not a USB disk, not with `DISK=BIOS`) |
+| `SWAPSIZE` | 1–1024 MiB, default 32 | the file's size. Never more than half of the drive's free room (plus the file's own size when it is there from an earlier start) |
+| `SWAPFILE` | a full path (Advanced) | where the file is; default `C:\pagefile.swap` (a long name; the kernel makes it with its 8.3 alias, `PAGEFI~1.SWA` or the like). It must be on a FAT drive of an IDE disk the kernel drives (not a USB disk, not with `DISK=BIOS`) |
 
 ## The file
 
 - Made (or opened) the first time a program's request goes past the free
   memory; hidden and system; its clusters are allocated in the FAT but
-  not written, so making a 40 MiB file takes a few FAT sectors and about
+  not written, so making a 32 MiB file takes a few FAT sectors and about
   20 ms.
 - Kept when win98rw stops, and opened again (with its size adjusted to
   the setting) the next time it is needed.
@@ -40,7 +40,7 @@ On the **win98rw Settings** page of the Control Panel
 - Slots of 4 KiB; a page in the file keeps its slot number in its page
   table entry (not present, bit 6 set, the slot in bits 12–31, the
   permission and caching bits as they were). Free slots are a bitmap
-  (1.25 KiB for 40 MiB). A page that comes back frees its slot.
+  (1 KiB for 32 MiB). A page that comes back frees its slot.
 
 ## Which memory pages out
 
