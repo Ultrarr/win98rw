@@ -10,6 +10,7 @@
 #define STUB0 16                /* first import stub */
 #define STUBLEN 20
 #define INT21_ID 0xFFFF0000u    /* the stub id of INT 21h from 16-bit code */
+#define UNIMPL_HI 0xFFFEu       /* high word of the stub id of an entry we lack */
 
 u16 w16_stack_sel;
 u32 w16_stack_lin;
@@ -24,9 +25,56 @@ static void int21_hook(void);
 
 /* built-in modules by index (the high word of a stub id) */
 static const struct w16builtin *const builtins[] = { &w16_kernel, &w16_dibeng, &w16_user, &w16_ddhal, &w16_gdi,
-                                                     &w16_mmsystem, &w16_toolhelp, &w16_win87em, &w16_setupx };
+                                                     &w16_mmsystem, &w16_toolhelp, &w16_win87em, &w16_setupx,
+                                                     &w16_commctrl, &w16_ver, &w16_lzexpand, &w16_shell,
+                                                     &w16_ole2nls, &w16_keyboard, &w16_commdlg };
 #define NBUILTIN (int)(sizeof builtins / sizeof builtins[0])
 static u16 *stubs[NBUILTIN];    /* per entry: offset of its stub, 0 none */
+
+/* The Win16 lock (Windows 98's Win16Mutex, our way): one 16-bit stack
+ * per process, so one thread at a time runs 16-bit code. Taken by every
+ * call into 16-bit code (w16_call, W16_CallBytes) and by the loader;
+ * the same thread may enter again (16 -> 32 -> 16). */
+static CRITICAL_SECTION lock16;
+static int lock_ready, lock_depth;
+static DWORD lock_owner;
+void w16_lock(void)
+{
+    if (!lock_ready) {
+        /* first use is in W16_Init or the loader, before a second thread can come */
+        InitializeCriticalSection(&lock16);
+        lock_ready = 1;
+    }
+    EnterCriticalSection(&lock16);
+    lock_owner = GetCurrentThreadId();
+    lock_depth++;
+}
+void w16_unlock(void)
+{
+    if (!--lock_depth)
+        lock_owner = 0;
+    LeaveCriticalSection(&lock16);
+}
+
+/* A built-in entry that waits (Yield, GetMessage, a modal dialog) lets
+ * go of the lock meanwhile, as Windows 98 releases the Win16Mutex: a
+ * callback on another thread (a timer, a MIDI driver) can then run its
+ * 16-bit code. Returns how deep this thread held it. */
+int w16_lock_drop(void)
+{
+    if (!lock_ready || lock_owner != GetCurrentThreadId())
+        return 0;
+    int n = lock_depth;
+    for (int i = 0; i < n; i++)
+        w16_unlock();
+    return n;
+}
+
+void w16_lock_take(int n)
+{
+    for (int i = 0; i < n; i++)
+        w16_lock();
+}
 
 /* The trace goes to the QEMU debug console and into a memory buffer
  * that W16_GetLog hands out (W16TEST /F writes it to a file on real
@@ -203,7 +251,7 @@ static int init(void)
     put32(thunk + RETSTUB + 2, (u32)w16_ret32);
     put16(thunk + RETSTUB + 6, w16_flat_cs);
     for (int i = 0; i < NBUILTIN; i++)
-        stubs[i] = mem_alloc((u32)builtins[i]->n * 2);
+        stubs[i] = mem_alloc((u32)(builtins[i]->n ? builtins[i]->n : 1) * 2);
     w16_kernel_init();
     int21_hook();
     inited = 1;
@@ -269,6 +317,56 @@ u16 w16_stub(const struct w16builtin *b, int idx)
 
 u16 w16_thunk_sel(void) { return thunk_sel; }
 
+/* An entry of a Win16 system module that we do not implement (the list
+ * of entries is spec16.c): a stub like the others that logs its name
+ * the first time, returns 0 in DX:AX and pops the Pascal arguments, so
+ * the caller goes on and the trace says what is missing. */
+#define NUNIMPL 1024
+static struct { const char *mod; const struct w16known *k; u16 stub; u8 said; } unimpl[NUNIMPL];
+static int nunimpl;
+
+u16 w16_unimpl(const char *mod, const struct w16known *k)
+{
+    for (int i = 0; i < nunimpl; i++)
+        if (unimpl[i].k == k)
+            return unimpl[i].stub;
+    if (nunimpl == NUNIMPL || thunk_next + STUBLEN > THUNK_SIZE)
+        return 0;
+    u8 *p = thunk + thunk_next;
+    p[0] = 0x66; p[1] = 0x68;
+    put32(p + 2, (UNIMPL_HI << 16) | (u32)nunimpl);
+    p[6] = 0x66; p[7] = 0xEA;
+    put32(p + 8, (u32)w16_entry32);
+    put16(p + 12, w16_flat_cs);
+    p[14] = 0xCA;                                   /* RETF n; n not known: 0 */
+    put16(p + 15, k->argbytes == 0xFF ? 0 : k->argbytes);
+    unimpl[nunimpl].mod = mod;
+    unimpl[nunimpl].k = k;
+    unimpl[nunimpl].stub = (u16)thunk_next;
+    thunk_next += STUBLEN;
+    return unimpl[nunimpl++].stub;
+}
+
+const struct w16known *w16_known_ord(const char *mod, u16 ord)
+{
+    for (int i = 0; i < w16_nknown; i++)
+        if (!stricmp_(w16_known[i].name, mod))
+            for (int j = 0; j < w16_known[i].n; j++)
+                if (w16_known[i].e[j].ord == ord)
+                    return &w16_known[i].e[j];
+    return 0;
+}
+
+const struct w16known *w16_known_name(const char *mod, const char *name)
+{
+    for (int i = 0; i < w16_nknown; i++)
+        if (!stricmp_(w16_known[i].name, mod))
+            for (int j = 0; j < w16_known[i].n; j++)
+                if (!stricmp_(w16_known[i].e[j].name, name))
+                    return &w16_known[i].e[j];
+    return 0;
+}
+
 /* RETF n for entries that pop a count only known when called
  * (CallProc32W): the handler sets w16_pop */
 int w16_pop = -1;
@@ -310,6 +408,19 @@ void w16_dispatch(u32 sp, u32 ss)
         w16_jret[1] = thunk_sel;
         return;
     }
+    if (f->id >> 16 == UNIMPL_HI) {
+        u32 i = f->id & 0xFFFF;
+        if (!unimpl[i].said || w16_trace)
+            w16_log("%s.%u %s: not implemented, returns 0 (from %x:%x)", unimpl[i].mod, unimpl[i].k->ord,
+                    unimpl[i].k->name, f->cs, f->ip);
+        unimpl[i].said = 1;
+        f->eax &= 0xFFFF0000u;
+        f->edx &= 0xFFFF0000u;
+        sp_top = saved;
+        w16_jret[0] = unimpl[i].stub + 14u;
+        w16_jret[1] = thunk_sel;
+        return;
+    }
     const struct w16builtin *b = builtins[f->id >> 16];
     const struct w16entry *e = &b->e[f->id & 0xFFFF];
     if (w16_trace)
@@ -337,8 +448,10 @@ u32 w16_call(segptr fn, struct w16regs *r, const u16 *args, int n)
     }
     if (!r->ds)
         r->ds = w16_stack_sel;
+    w16_lock();
     u32 sp = (sp_top - 4 - 2 * (u32)n) & ~1u;
     if (sp < 0x800) {
+        w16_unlock();
         w16_log("16-bit stack exhausted");
         return 0;
     }
@@ -351,6 +464,7 @@ u32 w16_call(segptr fn, struct w16regs *r, const u16 *args, int n)
     sp_top = sp;
     w16_call16_asm(OFFOF(fn), SELOF(fn), w16_stack_sel, (u16)sp, r);
     sp_top = saved;
+    w16_unlock();
     return ((r->edx & 0xFFFF) << 16) | (r->eax & 0xFFFF);
 }
 
@@ -368,7 +482,9 @@ EXPORT u16 WINAPI W16_LoadModule(const char *path)
 {
     if (init())
         return 0;
+    w16_lock();
     struct w16mod *m = w16_open(path);
+    w16_unlock();
     return m ? m->hmod : 0;
 }
 
@@ -377,9 +493,10 @@ EXPORT segptr WINAPI W16_GetProcAddress(u16 hmod, const char *name)
     struct w16mod *m = w16_by_handle(hmod);
     if (!m)
         return 0;
-    if ((u32)name < 0x10000)
-        return w16_proc(m, (u16)(u32)name);
-    return w16_proc_name(m, name);
+    w16_lock();
+    segptr p = (u32)name < 0x10000 ? w16_proc(m, (u16)(u32)name) : w16_proc_name(m, name);
+    w16_unlock();
+    return p;
 }
 
 /* Pascal call: args[0] is the first argument; returns DX:AX */
@@ -402,8 +519,10 @@ EXPORT u32 WINAPI W16_CallBytes(segptr fn, u8 *bytes, u32 n, u32 map, struct w16
     if (!r->ds)
         r->ds = w16_stack_sel;
     n &= ~1u;
+    w16_lock();
     u32 sp = (sp_top - 4 - n) & ~1u;
     if (sp < 0x800 || n > 0x400) {
+        w16_unlock();
         w16_log("16-bit stack exhausted");
         return 0;
     }
@@ -422,6 +541,7 @@ EXPORT u32 WINAPI W16_CallBytes(segptr fn, u8 *bytes, u32 n, u32 map, struct w16
     w16_call16_asm(OFFOF(fn), SELOF(fn), w16_stack_sel, (u16)sp, r);
     sp_top = saved;
     memcpy(bytes, st + 4, n);
+    w16_unlock();
     return ((r->edx & 0xFFFF) << 16) | (r->eax & 0xFFFF);
 }
 
@@ -451,4 +571,23 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
 {
     (void)h; (void)why; (void)r;
     return TRUE;
+}
+
+/* Every entry of our built-in modules against the list of the system
+ * modules' entries (spec16.c): the bytes of arguments its RETF pops must
+ * be the same. Returns the number that differ and logs them (W16TEST). */
+EXPORT int WINAPI W16_CheckTables(void)
+{
+    int bad = 0;
+    for (int m = 0; m < NBUILTIN; m++)
+        for (int i = 0; i < builtins[m]->n; i++) {
+            const struct w16entry *e = &builtins[m]->e[i];
+            const struct w16known *k = w16_known_ord(builtins[m]->name, e->ord);
+            if (k && k->argbytes != 0xFF && k->argbytes != e->argbytes && e->fn) {
+                w16_log("%s.%u %s pops %u, the system's %s pops %u", builtins[m]->name, e->ord, e->name,
+                        e->argbytes, k->name, k->argbytes);
+                bad++;
+            }
+        }
+    return bad;
 }

@@ -113,8 +113,23 @@ struct w16builtin {
     int n;
 };
 
+/* spec16.c: every entry of the Win16 system modules, for the stubs of
+ * the ones we do not implement (argbytes 255: not known) */
+struct w16known { u16 ord; u8 argbytes; const char *name; };
+struct w16knownmod { const char *name; const struct w16known *e; int n; };
+extern const struct w16knownmod w16_known[];
+extern const int w16_nknown;
+const struct w16known *w16_known_ord(const char *mod, u16 ord);
+const struct w16known *w16_known_name(const char *mod, const char *name);
+u16 w16_unimpl(const char *mod, const struct w16known *k);
+void w16_lock(void);
+void w16_unlock(void);
+int w16_lock_drop(void);         /* while a built-in entry waits */
+void w16_lock_take(int n);
+
 extern const struct w16builtin w16_kernel, w16_dibeng, w16_user, w16_ddhal, w16_gdi, w16_mmsystem, w16_toolhelp,
-    w16_win87em, w16_setupx;
+    w16_win87em, w16_setupx, w16_commctrl, w16_ver, w16_lzexpand, w16_shell, w16_ole2nls, w16_keyboard,
+    w16_commdlg;
 const struct w16builtin *w16_builtin(const char *name);
 extern int w16_pop;              /* bytes the current entry pops, if not argbytes */
 

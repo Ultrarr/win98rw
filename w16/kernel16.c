@@ -1116,14 +1116,89 @@ static u32 C16ThkSL01(struct w16frame *f);
 static u32 Yield16(struct w16frame *f)
 {
     (void)f;
+    int l = w16_lock_drop();
     Sleep(0);
+    w16_lock_take(l);
     return 0;
 }
 
 static u32 SetErrorMode16(struct w16frame *f) { return (u16)SetErrorMode(arg_w(f, 0)); }
 
+/* GlobalWire / GlobalUnWire: our global blocks never move, so these are
+ * GlobalLock and GlobalUnlock (Win16 SDK: Wire also locks) */
+static u32 GlobalWire16(struct w16frame *f) { return A(f, 0) ? SEGPTR(A(f, 0), 0) : 0; }
+static u32 GlobalUnWire16(struct w16frame *f) { return A(f, 0) != 0; }
+
+/* WaitEvent(task): a task waits until it has an event; one thread runs
+ * here, so it only lets others run (0: did not wait) */
+static u32 WaitEvent16(struct w16frame *f)
+{
+    (void)f;
+    int l = w16_lock_drop();
+    Sleep(0);
+    w16_lock_take(l);
+    return 0;
+}
+
+/* MakeProcInstance(proc, instance): our modules' prologues load DS
+ * themselves (patch_prologues), so the procedure is its own instance
+ * thunk, as for DLLs on Windows 3.1; FreeProcInstance has nothing to free */
+static u32 MakeProcInstance16(struct w16frame *f) { return D(f, 2); }
+
+static u32 DebugBreak16(struct w16frame *f)
+{
+    w16_log("DebugBreak from %x:%x", f->cs, f->ip);
+    return 0;
+}
+
+/* GetDriveType(drive 0 = A:): the Win16 values; a CD-ROM or RAM disk
+ * reads as DRIVE_REMOTE (4) or DRIVE_FIXED (3) as on Windows 3.1 */
+static u32 GetDriveType16(struct w16frame *f)
+{
+    char root[4] = { (char)('A' + (A(f, 0) & 31)), ':', '\\', 0 };
+    switch (GetDriveTypeA(root)) {
+    case DRIVE_REMOVABLE: return 2;
+    case DRIVE_FIXED: case DRIVE_RAMDISK: return 3;
+    case DRIVE_REMOTE: case DRIVE_CDROM: return 4;
+    }
+    return 0;
+}
+
+static u32 GetFileAttributes16(struct w16frame *f) { return GetFileAttributesA(P(f, 0)); }
+static u32 SetFileAttributes16(struct w16frame *f) { return (u16)SetFileAttributesA(P(f, 4), D(f, 0)); }
+static u32 GetLastError16(struct w16frame *f) { (void)f; return GetLastError(); }
+static u32 IsDBCSLeadByte16(struct w16frame *f) { return (u16)IsDBCSLeadByte((BYTE)A(f, 0)); }
+
+/* IsBadHugeReadPtr(ptr, size): a huge block is a run of tiled selectors */
+static u32 IsBadHugeReadPtr16(struct w16frame *f)
+{
+    segptr p = D(f, 4);
+    u32 n = D(f, 0);
+    if (!SELOF(p))
+        return 1;
+    u32 lim = w16_sel_limit(SELOF(p));
+    if ((u32)OFFOF(p) + (n ? n : 1) - 1 <= lim)
+        return 0;
+    /* past the first selector: the block must go on in the next tiles */
+    u32 end = w16_sel_base(SELOF(p)) + OFFOF(p) + n - 1;
+    u16 last = (u16)(SELOF(p) + ((OFFOF(p) + n - 1) >> 16) * 8);
+    return w16_sel_base(last) + w16_sel_limit(last) < end;
+}
+
 static const struct w16entry kernel_e[] = {
     { 29, 0, "Yield", Yield16, 0 },
+    { 30, 2, "WaitEvent", WaitEvent16, 0 },
+    { 51, 6, "MakeProcInstance", MakeProcInstance16, 0 },
+    { 52, 4, "FreeProcInstance", ret_zero, 0 },
+    { 111, 2, "GlobalWire", GlobalWire16, 0 },
+    { 112, 2, "GlobalUnWire", GlobalUnWire16, 0 },
+    { 136, 2, "GetDriveType", GetDriveType16, 0 },
+    { 148, 0, "GetLastError", GetLastError16, 0 },
+    { 203, 0, "DebugBreak", DebugBreak16, 0 },
+    { 207, 2, "IsDBCSLeadByte", IsDBCSLeadByte16, 0 },
+    { 346, 8, "IsBadHugeReadPtr", IsBadHugeReadPtr16, 0 },
+    { 420, 4, "GetFileAttributes", GetFileAttributes16, 0 },
+    { 421, 8, "SetFileAttributes", SetFileAttributes16, 0 },
     { 107, 2, "SetErrorMode", SetErrorMode16, 0 },
     { 1, 2, "FatalExit", FatalExit16, 0 },
     { 3, 0, "GetVersion", GetVersion16, 0 },
@@ -1417,5 +1492,17 @@ const struct w16builtin *w16_builtin(const char *name)
         return &w16_setupx;
     if (!stricmp_(name, "WIN87EM"))
         return &w16_win87em;
+    static const struct w16builtin *const more[] = { &w16_commctrl, &w16_ver, &w16_lzexpand, &w16_shell,
+                                                     &w16_ole2nls, &w16_keyboard, &w16_commdlg };
+    for (u32 i = 0; i < sizeof more / sizeof more[0]; i++)
+        if (!stricmp_(name, more[i]->name))
+            return more[i];
+    /* the other system modules (SYSTEM, SOUND, DDEML): every entry a stub */
+    static struct w16builtin empty[16];
+    for (int i = 0; i < w16_nknown && i < 16; i++)
+        if (!stricmp_(name, w16_known[i].name)) {
+            empty[i].name = w16_known[i].name;
+            return &empty[i];
+        }
     return 0;
 }

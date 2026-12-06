@@ -102,6 +102,13 @@ jobs:
           path: build/dos4gw
           key: dos4gw-${{ hashFiles('scripts/dos4gw.env', 'scripts/dos4gw.sh') }}
 
+      # Open Watcom's 16-bit C compiler for the Win16 test DLL (tests/w16dlg)
+      - name: Cache Open Watcom for Win16
+        uses: actions/cache@v4
+        with:
+          path: build/ow
+          key: ow-${{ hashFiles('scripts/dos4gw.env', 'scripts/ow.sh') }}
+
       - name: Build and boot-test in QEMU
         run: docker run --rm -v "$PWD:/src" -w /src -e "TEST_GROUPS=${{ matrix.tests }}" win98rw-tools make CPU=${{ matrix.cpu }} test
 

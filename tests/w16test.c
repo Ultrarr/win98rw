@@ -930,6 +930,29 @@ void __stdcall start(void)
     DeleteFileA("W16SX.INF");
     wsprintfA(fs, "%s\\W16SX.INI", dir);
     DeleteFileA(fs);
+    /* the argument sizes of the built-in entries agree with the known
+     * Win16 interface (Wine's .spec files, w16/spec16.c) */
+    typedef int (WINAPI *chk_fn)(void);
+    chk_fn W16_CheckTables = (chk_fn)GetProcAddress(h, "W16_CheckTables");
+    int bad = W16_CheckTables ? W16_CheckTables() : -1;
+    if (bad)
+        fail(55, "built-in argument sizes (W16_CheckTables)", (u32)bad);
+    /* a 16-bit DLL in C (tests/w16dlg): a dialog box, GDI, KERNEL, VER,
+     * LZEXPAND, MMSYSTEM timers and a call to a stubbed function */
+    u16 wd = W16_LoadModule("W16DLG.DLL");
+    if (!wd)
+        fail(56, "W16DLG.DLL not loaded", 0);
+    u16 dp[1] = { 0 };
+    r = W16_CallProc(W16_GetProcAddress(wd, "DLGTEST"), dp, 1, 0) & 0xFFFF;
+    if (r != 42)
+        fail(57, "W16DLG DlgTest (42, or 100 + the failed check)", r);
+    r = W16_CallProc(W16_GetProcAddress(wd, "DRAWTEST"), 0, 0, 0) & 0xFFFF;
+    if (r)
+        fail(58, "W16DLG DrawTest", r);
+    r = W16_CallProc(W16_GetProcAddress(wd, "MISCTEST"), 0, 0, 0) & 0xFFFF;
+    DeleteFileA("W16LZ.TX_");
+    if (r)
+        fail(59, "W16DLG MiscTest", r);
     say("W16TEST: PASS\r\n");
     ExitProcess(0);
 }

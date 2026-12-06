@@ -34,15 +34,16 @@ version information names Microsoft are not examined
 | Kind | Judged | Import everything they need |
 |---|---|---|
 | VxD | 300 | 160 |
-| 16-bit `.DRV`/`.DLL` | 233 | 79 |
+| 16-bit `.DRV`/`.DLL` | 233 | 168 |
 | Win32 `.DLL`/`.EXE`/`.CPL` | 483 | 415 |
 | Kernel mode `.SYS`/`.MPD` | 123 | 5 |
 
-Driver folders whose every judged file links: 17 of 161: 14 display
+Driver folders whose every judged file links: 21 of 161: 18 display
 drivers (`[GFX]_qemu`, `[GFX]_vbemp` (the generic VESA driver),
 `[GFX]_mediagx`, `[GFX]_powervr_pcx1_pcx2`, 3dfx Voodoo 1, Voodoo 2 and
 Banshee, Intel 740, Rendition Verite 1000, S3 Savage 3D, Savage 4 and
-Savage 2000, `[GFX]_s3_unichrome_k8`, XGI Volari), the AHCI driver
+Savage 2000, `[GFX]_s3_unichrome_k8`, SiS 559x, 6326 and the unified
+3.57 driver, XGI Volari and Volari Reactor), the AHCI driver
 (`[HDC]_rloew_generic_ahci`) and two WDM sound drivers
 (`[SND]_andrew-hoffman_hdaudio`, `[SND]_via_vinyl_ac97`). Win32 files
 that import Microsoft's Visual C++ runtime (`MFC42.DLL` and the like)
@@ -51,6 +52,12 @@ count as linking: `make system VCREDIST=1` brings it
 
 The first survey (same month, before the display work of PRs #146-#149)
 had 44 VxDs, 21 16-bit files and 295 Win32 files linking, and 2 folders.
+Before the Win16 work (dialogs, MMSYSTEM MIDI and timers, VER,
+LZEXPAND, SHELL, COMMDLG and the other small modules;
+[cleanroom/win16-thunks.md](cleanroom/win16-thunks.md) §7) 95 16-bit
+files linked. A 16-bit import W16HOST does not implement no longer
+stops a module from loading: it becomes a logging stub that returns 0,
+but the survey still counts it as missing.
 
 ## By driver model
 
@@ -101,16 +108,14 @@ What still blocks:
 Model: VxD + 16-bit MMSYSTEM installable driver (`DriverProc`), or WDM
 `.SYS`.
 
-- The two WDM drivers link completely. They still need the WINMM `wdm`
-  backend ([WDM.md](WDM.md), next step) before an application can play
-  through them.
-- VxD + `.DRV` drivers need a host that WINMM does not have: WINMM uses
-  its own chip drivers and never loads a 16-bit MMSYSTEM driver. Hosting
-  them means a 16-bit installable-driver path (`OpenDriver`/`SendDriverMessage`
-  into the `.DRV`, `DriverCallback` back) and the imports it implies:
-  `USER.DefDriverProc`, `MMSYSTEM.DriverCallback`, `midiOutMessage`,
-  `mmioOpen/Read/Descend/Close`, the KERNEL local heap, and dialog
-  functions of the configuration pages.
+- The two WDM drivers link completely and play through WINMM's `wdm`
+  backend ([WDM.md](WDM.md)).
+- VxD + `.DRV` drivers play through WINMM's `native` backend, which
+  hosts the 16-bit installable driver in W16HOST
+  ([cleanroom/mmsystem-drivers.md](cleanroom/mmsystem-drivers.md)).
+  What their `.DRV` files still miss is mostly the property sheet
+  pages of their configuration (`COMMCTRL` 160/161, SETUPX
+  `SUCreatePropertySheetPage`).
 - Their VxDs need `SHELL_Message`, boot log services,
   and the DirectSound VxD (357Eh) for DirectSound hardware buffers.
 
@@ -137,8 +142,10 @@ DirectSound VxD 41, `IFSMGR` 31, DirectDraw VxD 17, `APM` 17, `VMCPD`
 VMM and device services: `SHELL_Message` 55, boot log
 (`Open/Write/Close_Boot_Log`) 31, `VKD_Local_Disable_Hot_Key` 14.
 
-16-bit: USER `DefDriverProc` 105, MMSYSTEM `DriverCallback` 98,
-`midiOutMessage` 42, USER dialog functions (`SendDlgItemMessage` 35).
+16-bit: `COMMCTRL` 160 and 161 (property sheet pages, 22 files),
+SETUPX device installer (`DiGetClassDevs` 16, `DiCallClassInstaller` 9)
+and `SURegQueryValueEx` (7), USER `OpenDriver`/`SendDriverMessage` and
+MMSYSTEM wave and mixer functions (3 each).
 
 Win32: SETUPAPI device installer functions (7), OLE32
 `CoRegisterMessageFilter`, `CreateILockBytesOnHGlobal` (7).
