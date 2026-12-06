@@ -5,3 +5,4 @@
 #define IDC_LIST 104
 #define IDC_NUMBER 105
 #define IDC_GO 106
+#define IDC_PAGETEXT 110

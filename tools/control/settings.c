@@ -356,3 +356,12 @@ void cpl_opt_value(const struct cpl_opt *o, int i, char *out, int cap)
         snprintf(out, (size_t)cap, "%.*s", (int)(e ? e - p : (int)strlen(p)), p);
     }
 }
+
+const char *cpl_driver_value(const char *key, const char *name)
+{
+    char p[200];
+    if (!key || !*key)
+        return 0;
+    snprintf(p, sizeof p, "%s\\%s", CLASS_KEY, key);
+    return reg_str(reg_open_path(p, 0), name);
+}

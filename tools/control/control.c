@@ -24,6 +24,7 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include <mmddk.h>
+#include <prsht.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,7 +48,7 @@ enum {
     ID_NAV = 100,               /* + page */
     ID_LIST = 200, ID_LIST2, ID_APPLY, ID_TEST, ID_EDIT, ID_EDIT2, ID_BROWSE, ID_INSTALL, ID_SWAP,
     ID_LANG_EN, ID_LANG_RU, ID_KEY_ALT, ID_KEY_CTRL, ID_KEY_NONE, ID_LAYOUT_RU, ID_RUDDER, ID_JOYSTATE,
-    ID_JOYCAL, ID_FIND, ID_GRP_GEN, ID_GRP_ADV, ID_HELP, ID_DEFAULT, ID_VALUE,
+    ID_JOYCAL, ID_FIND, ID_GRP_GEN, ID_GRP_ADV, ID_HELP, ID_DEFAULT, ID_VALUE, ID_PROPS,
 };
 enum { TIMER_TEST = 1, TIMER_JOY = 2 };
 
@@ -356,8 +357,9 @@ static void fill_devices(void)
 static void drivers_page(void)
 {
     label(T(S_DRV_INSTALLED_DEVS), X0, 10, 380);
-    add("LISTBOX", "", WS_BORDER | WS_VSCROLL | WS_HSCROLL, X0, 30, 390, 100, ID_LIST);
+    add("LISTBOX", "", WS_BORDER | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY, X0, 30, 390, 100, ID_LIST);
     fill_devices();
+    add("BUTTON", T(S_DRV_PROPS), BS_PUSHBUTTON, X0 + 290, 132, 100, 22, ID_PROPS);
     label(T(S_DRV_INF), X0, 140, 380);
     add("EDIT", "", WS_BORDER | ES_AUTOHSCROLL, X0, 160, 280, 22, ID_EDIT);
     add("BUTTON", T(S_DRV_READ), BS_PUSHBUTTON, X0 + 290, 158, 100, 26, ID_BROWSE);
@@ -472,6 +474,144 @@ static void drivers_install(void)
         snprintf(b, sizeof b, T(S_DRV_DONE), key, dctx.copied, dctx.missing ? T(S_DRV_MISSING) : "");
     say(b);
     fill_devices();
+}
+
+/* ------------------------------------------------------ device properties */
+
+/* The Properties of an installed device: a property sheet (COMCTL32) with
+ * our General page and the pages of the driver's property page provider,
+ * the EnumPropPages value of its driver key ("file,function", Windows 98's
+ * device manager convention). A 16-bit provider runs in W16HOST
+ * (W16_EnumPropPages; docs/cleanroom/win16-thunks.md, section 9). */
+static char gen_text[700];
+
+static INT_PTR CALLBACK general_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    (void)wp; (void)lp;
+    if (m == WM_INITDIALOG) {
+        SetDlgItemTextA(h, 100, gen_text);
+        SendDlgItemMessageA(h, 100, WM_SETFONT, (WPARAM)font, 0);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/* a page template: one static text over the page */
+static WORD gen_tmpl[64];
+
+static const DLGTEMPLATE *general_template(void)
+{
+    WORD *w = gen_tmpl;
+    memset(gen_tmpl, 0, sizeof gen_tmpl);
+    DLGTEMPLATE *t = (DLGTEMPLATE *)w;
+    t->style = WS_CHILD | DS_CONTROL;
+    t->cdit = 1;
+    t->cx = 220;
+    t->cy = 150;
+    w = (WORD *)(t + 1);
+    w += 3;                                 /* no menu, class, title */
+    w = (WORD *)(((UINT_PTR)w + 3) & ~(UINT_PTR)3);
+    DLGITEMTEMPLATE *it = (DLGITEMTEMPLATE *)w;
+    it->style = WS_CHILD | WS_VISIBLE | SS_LEFT;
+    it->x = 7;
+    it->y = 7;
+    it->cx = 206;
+    it->cy = 136;
+    it->id = 100;
+    w = (WORD *)(it + 1);
+    *w++ = 0xFFFF;
+    *w++ = 0x0082;                          /* STATIC */
+    *w++ = 0;                               /* no text */
+    *w++ = 0;                               /* no creation data */
+    return t;
+}
+
+typedef HPROPSHEETPAGE (WINAPI *cpsp_fn)(LPCPROPSHEETPAGEA);
+typedef BOOL (WINAPI *dpsp_fn)(HPROPSHEETPAGE);
+typedef INT_PTR (WINAPI *ps_fn)(LPCPROPSHEETHEADERA);
+typedef int (WINAPI *enum16_fn)(const char *, const char *, const char *, const char *, void **, int, DWORD *);
+typedef DWORD (WINAPI *done16_fn)(DWORD);
+
+/* Shows device i's sheet; returns the number of the driver's pages, -1
+ * if no sheet could be made. With autoclose (the test), the sheet closes
+ * itself once shown. */
+static int show_props(int i, int autoclose);
+static int props_autoclose;
+
+static int CALLBACK sheet_cb(HWND h, UINT m, LPARAM lp)
+{
+    (void)lp;
+    if (m == PSCB_INITIALIZED && props_autoclose)
+        PostMessageA(h, PSM_PRESSBUTTON, PSBTN_OK, 0);
+    return 0;
+}
+
+static int show_props(int i, int autoclose)
+{
+    if (i < 0 || i >= ndevs)
+        return -1;
+    const struct cpl_dev *d = &devs[i];
+    HMODULE cc = LoadLibraryA("COMCTL32.DLL");
+    cpsp_fn cpsp = cc ? (cpsp_fn)(void *)GetProcAddress(cc, "CreatePropertySheetPageA") : NULL;
+    dpsp_fn dpsp = cc ? (dpsp_fn)(void *)GetProcAddress(cc, "DestroyPropertySheetPage") : NULL;
+    ps_fn ps = cc ? (ps_fn)(void *)GetProcAddress(cc, "PropertySheetA") : NULL;
+    if (!cpsp || !dpsp || !ps)
+        return -1;
+    char provider[200] = "";
+    reg_begin();
+    const char *v = cpl_driver_value(d->key, "EnumPropPages");
+    if (v)
+        snprintf(provider, sizeof provider, "%s", v);
+
+    HPROPSHEETPAGE pages[17];
+    int n = 0, drv = 0;
+    snprintf(gen_text, sizeof gen_text, T(S_DRV_GENTEXT), d->desc[0] ? d->desc : "?", d->cls, d->id,
+             d->key[0] ? d->key : "-", d->file[0] ? d->file : T(S_DRV_NOFILE), provider[0] ? provider : T(S_DRV_PROPS_NONE));
+    PROPSHEETPAGEA g;
+    memset(&g, 0, sizeof g);
+    g.dwSize = sizeof g;
+    g.dwFlags = PSP_DLGINDIRECT | PSP_USETITLE;
+    g.hInstance = inst;
+    g.pResource = general_template();
+    g.pszTitle = T(S_DRV_GENERAL);
+    g.pfnDlgProc = general_proc;
+    pages[n] = cpsp(&g);
+    if (pages[n])
+        n++;
+
+    DWORD cookie = 0;
+    done16_fn done = NULL;
+    if (provider[0]) {
+        HMODULE w16 = LoadLibraryA("W16HOST.DLL");
+        enum16_fn en = w16 ? (enum16_fn)(void *)GetProcAddress(w16, "W16_EnumPropPages") : NULL;
+        done = w16 ? (done16_fn)(void *)GetProcAddress(w16, "W16_PropPagesDone") : NULL;
+        if (en)
+            drv = en(provider, d->id, d->cls, d->desc, (void **)(pages + n), 16, &cookie);
+        if (drv > 0)
+            n += drv;
+        else
+            drv = 0;
+    }
+    PROPSHEETHEADERA hd;
+    memset(&hd, 0, sizeof hd);
+    hd.dwSize = sizeof hd;
+    hd.dwFlags = PSH_NOAPPLYNOW | PSH_USECALLBACK;
+    hd.hwndParent = mainwnd;
+    hd.hInstance = inst;
+    hd.pszCaption = d->desc[0] ? d->desc : d->id;
+    hd.nPages = (UINT)n;
+    hd.phpage = pages;
+    hd.pfnCallback = sheet_cb;
+    props_autoclose = autoclose;
+    if (n)
+        ps(&hd);
+    else
+        return -1;
+    DWORD fl = cookie && done ? done(cookie) : 0;
+    char b[300];
+    snprintf(b, sizeof b, T(S_DRV_PROPS_SHOWN), d->desc[0] ? d->desc : d->id, drv);
+    say(fl & 0x180 ? T(S_DRV_RESTART) : b);      /* DI_NEEDRESTART, DI_NEEDREBOOT */
+    return drv;
 }
 
 /* ---------------------------------------------------------------- language */
@@ -1094,6 +1234,11 @@ static void command(int id)
     case PG_DRIVERS * 1000 + ID_BROWSE: drivers_read(); break;
     case PG_DRIVERS * 1000 + ID_INSTALL: drivers_install(); break;
     case PG_DRIVERS * 1000 + ID_FIND: drivers_find(); break;
+    case PG_DRIVERS * 1000 + ID_PROPS: show_props(lb_sel(ID_LIST), 0); break;
+    case PG_DRIVERS * 1000 + ID_LIST:
+        if (note == LBN_DBLCLK)
+            show_props(lb_sel(ID_LIST), 0);
+        break;
     case PG_LANG * 1000 + ID_APPLY: lang_apply(); break;
     case PG_JOY * 1000 + ID_APPLY: joy_apply(); break;
     case PG_JOY * 1000 + ID_JOYCAL: joy_calibrate(); break;

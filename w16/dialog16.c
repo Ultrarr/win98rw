@@ -8,6 +8,7 @@
  * Win16. Specification: docs/cleanroom/win16-thunks.md, section 7.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "api16.h"
+#include <prsht.h>
 
 /* ------------------------------------------------- 16:16 temporaries */
 
@@ -384,9 +385,28 @@ u32 w16_call_wndproc(segptr proc, HWND h, UINT m, WPARAM wp, LPARAM lp, int *han
         mi->itemHeight = *(u16 *)(t + 8);
         return (u16)r;
     }
+    case WM_NOTIFY: {
+        /* the property sheet's notifications (PSN_*, -200 to -299) to a
+         * 16-bit page: NMHDR16 { HWND hwndFrom; UINT idFrom; UINT code }
+         * and PSHNOTIFY's lParam after it; others are not passed on */
+        const NMHDR *nh = (const NMHDR *)lp;
+        if (!nh || (int)nh->code > -200 || (int)nh->code < -299) {
+            *handled = 0;
+            return 0;
+        }
+        u8 t[10];
+        *(u16 *)t = (u16)(u32)nh->hwndFrom;
+        *(u16 *)(t + 2) = (u16)nh->idFrom;
+        *(u16 *)(t + 4) = (u16)nh->code;
+        *(u32 *)(t + 6) = (u32)((const PSHNOTIFY *)lp)->lParam;
+        segptr p = tmp_ptr(t, sizeof t);
+        u32 r = call5(proc, h, m16, w, p);
+        tmp_free(p);
+        return (u32)(s32)(s16)r;
+    }
     case WM_NCCALCSIZE: case WM_WINDOWPOSCHANGING: case WM_WINDOWPOSCHANGED: case WM_STYLECHANGING:
     case WM_STYLECHANGED: case WM_SETTINGCHANGE: case WM_COPYDATA: case WM_DELETEITEM: case WM_COMPAREITEM:
-    case WM_NOTIFY: case WM_HELP: case WM_DEVICECHANGE: case WM_MDICREATE: case WM_NEXTMENU:
+    case WM_HELP: case WM_DEVICECHANGE: case WM_MDICREATE: case WM_NEXTMENU:
     case WM_SIZING: case WM_MOVING: case WM_CAPTURECHANGED: case WM_CONTEXTMENU: case WM_DISPLAYCHANGE:
         *handled = 0;           /* no 16-bit form we pass on (our choice) */
         return 0;
@@ -625,6 +645,21 @@ static u8 *template32(const u8 *t, u32 len)
     return o;
 }
 
+/* a 16-bit dialog procedure's answer to a message, as a 32-bit one */
+static INT_PTR dlg_call(segptr p, HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    int handled = 0;
+    u32 r = w16_call_wndproc(p, h, m, wp, lp, &handled);
+    if (!handled)
+        return FALSE;
+    switch (m) {
+    case WM_CTLCOLORMSGBOX: case WM_CTLCOLOREDIT: case WM_CTLCOLORLISTBOX: case WM_CTLCOLORBTN:
+    case WM_CTLCOLORDLG: case WM_CTLCOLORSCROLLBAR: case WM_CTLCOLORSTATIC:
+        return (INT_PTR)r;
+    }
+    return (INT_PTR)(u16)r;
+}
+
 /* the dialog being created, until its first message names its window */
 static segptr pending_proc;
 static u32 pending_param;
@@ -644,16 +679,7 @@ static INT_PTR CALLBACK dlg_thunk(HWND h, UINT m, WPARAM wp, LPARAM lp)
         forget_window(h);
     if (m == WM_INITDIALOG)
         lp = (LPARAM)pending_param;
-    int handled = 0;
-    u32 r = w16_call_wndproc(p, h, m, wp, lp, &handled);
-    if (!handled)
-        return FALSE;
-    switch (m) {
-    case WM_CTLCOLORMSGBOX: case WM_CTLCOLOREDIT: case WM_CTLCOLORLISTBOX: case WM_CTLCOLORBTN:
-    case WM_CTLCOLORDLG: case WM_CTLCOLORSCROLLBAR: case WM_CTLCOLORSTATIC:
-        return (INT_PTR)r;
-    }
-    return (INT_PTR)(u16)r;
+    return dlg_call(p, h, m, wp, lp);
 }
 
 static struct w16mod *inst_mod(u16 inst)
@@ -761,4 +787,103 @@ u32 IsDialogMessage16(struct w16frame *f)
     m.pt.x = *(const s16 *)(o + 14);
     m.pt.y = *(const s16 *)(o + 16);
     return (u16)U(BOOL, IsDialogMessageA, (HWND, LPMSG), HW(f, 4), &m);
+}
+
+/* ------------------------------------------ 16-bit property sheet pages */
+
+/* A 16-bit page (COMMCTRL's CreatePropertySheetPage, sys16.c) shown in a
+ * 32-bit sheet: a page of our COMCTL32 made from the 16-bit template, whose
+ * dialog procedure passes the messages to the 16-bit one. WM_INITDIALOG's
+ * lParam is the 16-bit PROPSHEETPAGE, as a 16-bit sheet gives it.
+ * Specification: docs/cleanroom/win16-thunks.md, section 9. */
+
+struct page32 {
+    segptr psp;                 /* the 16-bit page (its HPROPSHEETPAGE) */
+    u8 *t32;                    /* its template, made 32-bit */
+    char title[80];
+};
+
+static INT_PTR CALLBACK page_thunk(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    int i = wnd_slot(h);
+    if (i < 0) {                /* messages before WM_INITDIALOG are not passed on */
+        if (m != WM_INITDIALOG || !lp)
+            return FALSE;
+        const struct page32 *pg = (const struct page32 *)((const PROPSHEETPAGEA *)lp)->lParam;
+        const u8 *ps = w16_lin(pg->psp);
+        if (!ps)
+            return FALSE;
+        set_wnd(h, *(const u32 *)(ps + PSP16_PROC), 1);
+        if ((i = wnd_slot(h)) < 0)
+            return FALSE;
+        lp = (LPARAM)pg->psp;
+    }
+    segptr p = wnds[i].proc;
+    if (m == WM_NCDESTROY)
+        forget_window(h);
+    return dlg_call(p, h, m, wp, lp);
+}
+
+/* PSPCB_CREATE goes to the 16-bit page's callback; PSPCB_RELEASE (the
+ * sheet is done with the page) destroys the 16-bit page too */
+static UINT CALLBACK page_cb(HWND h, UINT msg, PROPSHEETPAGEA *p)
+{
+    struct page32 *pg = (struct page32 *)p->lParam;
+    const u8 *ps = pg ? w16_lin(pg->psp) : 0;
+    if (!ps)
+        return 1;
+    u32 fl = *(const u32 *)(ps + PSP16_FLAGS), cb = *(const u32 *)(ps + PSP16_CALLBACK);
+    if (msg == PSPCB_CREATE && (fl & PSP_USECALLBACK) && cb) {
+        u16 a[4] = { (u16)(u32)h, PSPCB_CREATE, (u16)(pg->psp >> 16), (u16)pg->psp };
+        return (u16)w16_call(cb, 0, a, 4);
+    }
+    if (msg == PSPCB_RELEASE) {
+        w16_psp_destroy(pg->psp);
+        mem_free(pg->t32);
+        mem_free(pg);
+        p->lParam = 0;
+    }
+    return 1;
+}
+
+/* a 32-bit page (HPROPSHEETPAGE of COMCTL32) for a 16-bit one, 0 if its
+ * template is not there */
+void *w16_page32(segptr psp)
+{
+    const u8 *ps = w16_lin(psp);
+    if (!ps)
+        return 0;
+    u32 fl = *(const u32 *)(ps + PSP16_FLAGS);
+    segptr tmpl = *(const u32 *)(ps + PSP16_TEMPLATE);
+    u8 *t32 = fl & PSP_DLGINDIRECT ? template_at(tmpl) : find_template(*(const u16 *)(ps + PSP16_INST), tmpl);
+    if (!t32)
+        return 0;
+    struct page32 *pg = mem_alloc(sizeof *pg);
+    if (!pg) {
+        mem_free(t32);
+        return 0;
+    }
+    pg->psp = psp;
+    pg->t32 = t32;
+    PROPSHEETPAGEA p;
+    memset(&p, 0, sizeof p);
+    p.dwSize = sizeof p;
+    p.dwFlags = PSP_DLGINDIRECT | PSP_USECALLBACK;
+    p.hInstance = GetModuleHandleA(NULL);
+    p.pResource = (LPCDLGTEMPLATEA)t32;
+    p.pfnDlgProc = page_thunk;
+    p.lParam = (LPARAM)pg;
+    p.pfnCallback = page_cb;
+    segptr title = *(const u32 *)(ps + PSP16_TITLE);
+    if ((fl & PSP_USETITLE) && (title >> 16) && w16_lin(title)) {   /* a resource id: the template's caption */
+        strncpy_(pg->title, (const char *)w16_lin(title), sizeof pg->title);
+        p.pszTitle = pg->title;
+        p.dwFlags |= PSP_USETITLE;
+    }
+    void *hp = CALL("COMCTL32.DLL", HPROPSHEETPAGE, CreatePropertySheetPageA, (LPCPROPSHEETPAGEA), &p);
+    if (!hp) {
+        mem_free(t32);
+        mem_free(pg);
+    }
+    return hp;
 }

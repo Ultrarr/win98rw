@@ -4,12 +4,16 @@
  * dialog box from this module's template, DrawTest and MiscTest call
  * GDI, KERNEL, USER, VER, LZEXPAND and MMSYSTEM functions. Each returns
  * 0 when everything behaved, else the number of the first thing that
- * did not (W16TEST reports it).
+ * did not (W16TEST reports it). EnumPropPages is a device property page
+ * provider in the Windows 95 way: one page through COMMCTRL's
+ * CreatePropertySheetPage, which on Apply marks the device as needing a
+ * restart when everything it saw was right.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <mmsystem.h>
 #include <ver.h>
 #include <lzexpand.h>
+#include <string.h>
 #include "w16dlg.h"
 
 static HINSTANCE inst;
@@ -193,6 +197,89 @@ int FAR PASCAL __export MiscTest(void)
         return 14;
     return 0;
 }
+
+/* Windows 95 COMMCTRL's 16-bit page (field order of the SDK's
+ * PROPSHEETPAGE, 16-bit sizes), imported by ordinal (the Makefile) */
+typedef struct {
+    DWORD dwSize, dwFlags;
+    HINSTANCE hInstance;
+    LPCSTR pszTemplate;
+    LPCSTR pszIcon;
+    LPCSTR pszTitle;
+    DLGPROC pfnDlgProc;
+    LPARAM lParam;
+    FARPROC pfnCallback;
+    UINT FAR *pcRefParent;
+} PSP16;
+typedef BOOL (FAR PASCAL *ADDPAGE)(DWORD hpage, LPARAM l);
+DWORD FAR PASCAL CreatePropertySheetPage(PSP16 FAR *p);
+BOOL FAR PASCAL DestroyPropertySheetPage(DWORD hpage);
+typedef struct { HWND hwndFrom; UINT idFrom; UINT code; LPARAM lParam; } PSHNOTIFY16;
+#define PSN_SETACTIVE (-200)
+#define PSN_APPLY (-202)
+#define PSM_CHANGED (WM_USER + 104)
+#define DI_NEEDRESTART 0x80L
+#ifndef WM_NOTIFY
+#define WM_NOTIFY 0x004E
+#endif
+#define DI_FLAGS 558                    /* DEVICE_INFO: Flags */
+#define DI_SUBKEY 270                   /* szRegSubkey */
+
+static int page_bad = 1, page_active;
+
+BOOL FAR PASCAL __export PageProc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    static LPSTR lpdi;
+    switch (m) {
+    case WM_INITDIALOG:
+        lpdi = (LPSTR)((PSP16 FAR *)l)->lParam;
+        page_bad = lstrcmpi(lpdi + DI_SUBKEY, "Enum\\ROOT\\W98RW0001\\0000") != 0 ? 2 : 0;
+        if (!GetDlgItem(h, IDC_CHECK) && !page_bad)
+            page_bad = 3;
+        CheckDlgButton(h, IDC_CHECK, 1);
+        SendMessage(GetParent(h), PSM_CHANGED, (WPARAM)h, 0);
+        return TRUE;
+    case WM_NOTIFY: {
+        PSHNOTIFY16 FAR *n = (PSHNOTIFY16 FAR *)l;
+        if ((int)n->code == PSN_SETACTIVE)
+            page_active = 1;
+        if ((int)n->code == PSN_APPLY) {
+            if (!page_active && !page_bad)
+                page_bad = 4;
+            if (!IsDlgButtonChecked(h, IDC_CHECK) && !page_bad)
+                page_bad = 5;
+            if (!page_bad)
+                *(DWORD FAR *)(lpdi + DI_FLAGS) |= DI_NEEDRESTART;
+            SetWindowLong(h, DWL_MSGRESULT, 0);
+            return TRUE;
+        }
+        return FALSE;
+    }
+    }
+    return FALSE;
+}
+
+/* EnumPropPages(lpdi, lpfnAddPropSheetPage, lParam) */
+BOOL FAR PASCAL __export EnumPropPages(LPVOID lpdi, ADDPAGE add, LPARAM l)
+{
+    PSP16 p;
+    DWORD hp;
+    _fmemset(&p, 0, sizeof p);
+    p.dwSize = sizeof p;
+    p.hInstance = inst;
+    p.pszTemplate = "TESTPAGE";
+    p.pfnDlgProc = (DLGPROC)PageProc;
+    p.lParam = (LPARAM)lpdi;
+    hp = CreatePropertySheetPage(&p);
+    if (!hp)
+        return FALSE;
+    if (!add(hp, l))
+        DestroyPropertySheetPage(hp);
+    return TRUE;
+}
+
+/* what the page saw: 0 all right */
+int FAR PASCAL __export PageResult(void) { return page_bad; }
 
 int FAR PASCAL LibMain(HINSTANCE hi, WORD ds, WORD heap, LPSTR cmd)
 {

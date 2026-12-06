@@ -9,21 +9,201 @@
  * docs/cleanroom/win16-thunks.md, section 7.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "api16.h"
+#include <prsht.h>
 
 #define K32(ret, name, proto, ...) CALL("KERNEL32.DLL", ret, name, proto, __VA_ARGS__)
 
 /* ------------------------------------------------------------ COMMCTRL */
 
-/* InitCommonControls(): the 32-bit controls are always registered here.
- * The property sheet entries (ordinals 159 to 161, used by the
- * configuration pages of sound drivers) are left to stubs: no page of a
- * 16-bit driver is shown yet (our choice). */
+/* InitCommonControls(): the 32-bit controls are always registered here. */
 static u32 InitCommonControls16(struct w16frame *f) { (void)f; return 0; }
+
+/* Property sheet pages (Windows 95 COMMCTRL, as device property page
+ * providers use them): CreatePropertySheetPage copies the caller's
+ * PROPSHEETPAGE (16-bit layout, api16.h PSP16_*) into a block of its own
+ * whose 16:16 address is the HPROPSHEETPAGE; a 32-bit sheet shows it
+ * through w16_page32 (dialog16.c). Specification:
+ * docs/cleanroom/win16-thunks.md, section 9. */
+#define MAXPSP 32
+static struct { u16 sel; u8 *p; } psps[MAXPSP];
+
+static u32 CreatePropertySheetPage16(struct w16frame *f)       /* (LPCPROPSHEETPAGE) */
+{
+    const u8 *src = (const u8 *)P(f, 0);
+    if (!src)
+        return 0;
+    u32 size = *(const u32 *)src;
+    if (size < PSP16_REFPARENT || size > 0x400) {
+        w16_log("COMMCTRL: CreatePropertySheetPage: dwSize %u", size);
+        return 0;
+    }
+    for (int i = 0; i < MAXPSP; i++)
+        if (!psps[i].sel) {
+            u32 n = size < PSP16_SIZE ? PSP16_SIZE : size;
+            u8 *p = mem_alloc(n);
+            u16 sel = p ? w16_sel_new((u32)p, n - 1, 0) : 0;
+            if (!sel) {
+                mem_free(p);
+                return 0;
+            }
+            memcpy(p, src, size);
+            if (size < PSP16_SIZE)
+                *(u32 *)(p + PSP16_REFPARENT) = 0;
+            u32 fl = *(const u32 *)(p + PSP16_FLAGS);
+            u16 *ref = (fl & PSP_USEREFPARENT) ? (u16 *)w16_lin(*(const u32 *)(p + PSP16_REFPARENT)) : 0;
+            if (ref)
+                (*ref)++;
+            psps[i].sel = sel;
+            psps[i].p = p;
+            return SEGPTR(sel, 0);
+        }
+    return 0;
+}
+
+void w16_psp_destroy(segptr psp)
+{
+    for (int i = 0; psp && i < MAXPSP; i++)
+        if (psps[i].sel && psps[i].sel == (u16)(psp >> 16)) {
+            u8 *p = psps[i].p;
+            u32 fl = *(const u32 *)(p + PSP16_FLAGS), cb = *(const u32 *)(p + PSP16_CALLBACK);
+            if ((fl & PSP_USECALLBACK) && cb) {     /* PSPCB_RELEASE */
+                u16 a[4] = { 0, 1, (u16)(psp >> 16), (u16)psp };
+                w16_call(cb, 0, a, 4);
+            }
+            u16 *ref = (fl & PSP_USEREFPARENT) ? (u16 *)w16_lin(*(const u32 *)(p + PSP16_REFPARENT)) : 0;
+            if (ref && *ref)
+                (*ref)--;
+            w16_sel_free(psps[i].sel);
+            mem_free(p);
+            psps[i].sel = 0;
+            return;
+        }
+}
+
+static u32 DestroyPropertySheetPage16(struct w16frame *f)      /* (HPROPSHEETPAGE) */
+{
+    w16_psp_destroy(D(f, 0));
+    return 1;
+}
+
+/* The device manager's side (W16_EnumPropPages): a provider's
+ * EnumPropPages(lpdi, lpfnAddPropSheetPage, lParam) gets this entry of
+ * ours (a private ordinal of COMMCTRL) as its add-page function:
+ * BOOL AddPropSheetPageProc(HPROPSHEETPAGE, LPARAM) */
+#define ORD_ADDPAGE 900
+#define MAXADD 16
+static segptr added[MAXADD];
+static int nadded;
+
+static u32 AddPropSheetPage16(struct w16frame *f)              /* (hpage, lParam) */
+{
+    if (!D(f, 4) || nadded >= MAXADD)
+        return 0;
+    added[nadded++] = D(f, 4);
+    return 1;
+}
 
 static const struct w16entry commctrl_e[] = {
     { 17, 0, "InitCommonControls", InitCommonControls16, 0 },
+    { 160, 4, "CreatePropertySheetPage", CreatePropertySheetPage16, 0 },
+    { 161, 4, "DestroyPropertySheetPage", DestroyPropertySheetPage16, 0 },
+    { ORD_ADDPAGE, 8, "W98RW_AddPropSheetPage", AddPropSheetPage16, 0 },
 };
 const struct w16builtin w16_commctrl = { "COMMCTRL", commctrl_e, sizeof commctrl_e / sizeof commctrl_e[0] };
+
+/* SETUPX's SUCreatePropertySheetPage: the same */
+u32 w16_su_create_page(struct w16frame *f) { return CreatePropertySheetPage16(f); }
+
+/* W16_EnumPropPages(provider "file,function", the device's key below
+ * HKLM\Enum, class, description, pages, max, cookie): loads the 16-bit
+ * provider, calls its EnumPropPages with a DEVICE_INFO for the device and
+ * makes a 32-bit page (COMCTL32) of each page it adds. Returns the number
+ * of pages, -1 if the provider is not a 16-bit one we can load or call.
+ * *cookie names the DEVICE_INFO, which the pages may use until the sheet
+ * closes: W16_PropPagesDone gives its Flags (DI_NEEDRESTART ...) back and
+ * frees it. */
+EXPORT int WINAPI W16_Init(int trace);
+EXPORT u16 WINAPI W16_LoadModule(const char *path);
+
+static int find_file(const char *name, char *out, u32 cap)
+{
+    char win[260];
+    UINT n = GetWindowsDirectoryA(win, sizeof win);
+    if (n && win[n - 1] == '\\')
+        win[--n] = 0;
+    for (const char *p = name; *p; p++)
+        if (*p == '\\' || *p == ':') {
+            strncpy_(out, name, cap);
+            return GetFileAttributesA(out) != INVALID_FILE_ATTRIBUTES;
+        }
+    if (GetFileAttributesA(name) != INVALID_FILE_ATTRIBUTES) {     /* the current directory */
+        strncpy_(out, name, cap);
+        return 1;
+    }
+    static const char *const sub[] = { "\\SYSTEM\\", "\\" };
+    for (int i = 0; i < 2; i++) {
+        snprintf_(out, cap, "%s%s%s", win, sub[i], name);
+        if (GetFileAttributesA(out) != INVALID_FILE_ATTRIBUTES)
+            return 1;
+    }
+    return 0;
+}
+
+EXPORT int WINAPI W16_EnumPropPages(const char *provider, const char *enumkey, const char *cls, const char *desc,
+                                    void **pages, int max, u32 *cookie)
+{
+    char file[260], func[64], path[260], sub[300];
+    *cookie = 0;
+    const char *c = provider;
+    u32 n = 0;
+    while (*c && *c != ',' && n + 1 < sizeof file)
+        file[n++] = *c++;
+    file[n] = 0;
+    while (*c == ',' || *c == ' ')
+        c++;
+    strncpy_(func, *c ? c : "EnumPropPages", sizeof func);
+    n = strlen(file);
+    while (n && file[n - 1] == ' ')
+        file[--n] = 0;
+    if (W16_Init(0) || !find_file(file, path, sizeof path))
+        return -1;
+    u16 hm = W16_LoadModule(path);
+    struct w16mod *m = hm ? w16_by_handle(hm) : 0;
+    struct w16mod *cc = w16_find("COMMCTRL");
+    w16_lock();
+    segptr fn = m ? w16_proc_name(m, func) : 0;
+    segptr add = cc ? w16_proc(cc, ORD_ADDPAGE) : 0;
+    w16_unlock();
+    if (!fn || !add) {
+        w16_log("W16_EnumPropPages: %s %s not found", path, func);
+        return -1;
+    }
+    snprintf_(sub, sizeof sub, "Enum\\%s", enumkey ? enumkey : "");
+    segptr di = w16_devinfo_new(desc, sub, cls);
+    if (!di)
+        return -1;
+    nadded = 0;
+    u16 a[6] = { (u16)(di >> 16), (u16)di, (u16)(add >> 16), (u16)add, 0, 0 };
+    u32 ok = w16_call(fn, 0, a, 6) & 0xFFFF;
+    int got = 0;
+    for (int i = 0; i < nadded; i++) {
+        void *hp = ok && got < max ? w16_page32(added[i]) : 0;
+        if (hp)
+            pages[got++] = hp;
+        else
+            w16_psp_destroy(added[i]);
+    }
+    if (w16_trace)
+        w16_log("W16_EnumPropPages %s,%s: %u, %d page(s)", path, func, ok, got);
+    nadded = 0;
+    *cookie = di;
+    return got;
+}
+
+EXPORT u32 WINAPI W16_PropPagesDone(u32 cookie)
+{
+    return w16_devinfo_free(cookie);
+}
 
 /* ----------------------------------------------------------------- VER */
 

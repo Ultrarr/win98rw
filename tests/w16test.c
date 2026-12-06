@@ -15,9 +15,19 @@
  * DirectDraw escapes and loads the driver's 32-bit HAL DLL (observation).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
+#include <prsht.h>
 
 typedef unsigned short u16;
 typedef unsigned int u32;
+
+/* the property sheet of check 66 presses OK as soon as it is shown */
+static int CALLBACK sheet_ok(HWND h, UINT m, LPARAM lp)
+{
+    (void)lp;
+    if (m == PSCB_INITIALIZED)
+        PostMessageA(h, PSM_PRESSBUTTON, PSBTN_OK, 0);
+    return 0;
+}
 
 static int testmode;
 static HANDLE out;
@@ -987,6 +997,40 @@ void __stdcall start(void)
     if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\win98rw\\Test", 0, KEY_READ, &tk) ||
         RegQueryValueExA(tk, "Value", NULL, NULL, (BYTE *)tv, &tn) || lstrcmpA(tv, "Hello from TESTDRV.INF"))
         fail(64, "the driver installed by DiCallClassInstaller (TESTDRV.INF's registry value)", 0);
+    /* a 16-bit property page provider (W16DLG's EnumPropPages) as the
+     * control panel's device Properties run it: its page in a COMCTL32
+     * sheet that presses OK by itself; the page sets DI_NEEDRESTART in the
+     * DEVICE_INFO when it saw the device, PSN_SETACTIVE and its checkbox */
+    typedef int (WINAPI *enumpp_fn)(const char *, const char *, const char *, const char *, void **, int, DWORD *);
+    typedef DWORD (WINAPI *ppdone_fn)(DWORD);
+    enumpp_fn W16_EnumPropPages = (enumpp_fn)GetProcAddress(h, "W16_EnumPropPages");
+    ppdone_fn W16_PropPagesDone = (ppdone_fn)GetProcAddress(h, "W16_PropPagesDone");
+    HMODULE cc = LoadLibraryA("COMCTL32.DLL");
+    typedef INT_PTR (WINAPI *ps_fn)(LPCPROPSHEETHEADERA);
+    ps_fn psheet = cc ? (ps_fn)GetProcAddress(cc, "PropertySheetA") : 0;
+    char prov[160];
+    GetFullPathNameA("W16DLG.DLL", 140, prov, NULL);
+    lstrcatA(prov, ",EnumPropPages");
+    void *pages[4];
+    DWORD cookie = 0;
+    int np = W16_EnumPropPages && psheet ? W16_EnumPropPages(prov, "ROOT\\W98RW0001\\0000", "MEDIA", "W16TEST device",
+                                                          pages, 4, &cookie) : -2;
+    if (np != 1)
+        fail(65, "W16_EnumPropPages: one page from the 16-bit provider", (u32)np);
+    PROPSHEETHEADERA hd;
+    for (unsigned k = 0; k < sizeof hd; k++)
+        ((volatile char *)&hd)[k] = 0;
+    hd.dwSize = sizeof hd;
+    hd.dwFlags = PSH_NOAPPLYNOW | PSH_USECALLBACK;
+    hd.pszCaption = "W16TEST";
+    hd.nPages = 1;
+    hd.phpage = (HPROPSHEETPAGE *)pages;
+    hd.pfnCallback = sheet_ok;
+    psheet(&hd);
+    DWORD fl = W16_PropPagesDone(cookie);
+    r = W16_CallProc(W16_GetProcAddress(wd, "PAGERESULT"), 0, 0, 0) & 0xFFFF;
+    if (r || !(fl & 0x80))
+        fail(66, "the 16-bit page in the sheet (its check, 0 = DI_NEEDRESTART not set)", r);
     say("W16TEST: PASS\r\n");
     ExitProcess(0);
 }

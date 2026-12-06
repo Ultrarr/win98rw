@@ -18,7 +18,11 @@ the machine:
   (the best marked `*`), their rank and date. `DRVINST /F /A` installs
   the best driver of every device that has none.
 
-A driver takes effect at the next start of win98rw.
+A driver takes effect at the next start of win98rw. **Properties** (or a
+double click) on an installed device shows its sheet, with the pages its
+driver brings when the driver key names a 16-bit property page provider
+(`EnumPropPages`; [cleanroom/win16-thunks.md](cleanroom/win16-thunks.md)
+section 9).
 
 ## The pack
 

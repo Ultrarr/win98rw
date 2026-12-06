@@ -58,6 +58,13 @@
 #define S_DRV_NOPACK 76
 #define S_DRV_HAS 77
 #define S_DRV_NOMATCH 78
+/* device properties (the Drivers page's Properties button) */
+#define S_DRV_PROPS 150
+#define S_DRV_GENERAL 151
+#define S_DRV_GENTEXT 152
+#define S_DRV_RESTART 153
+#define S_DRV_PROPS_NONE 154
+#define S_DRV_PROPS_SHOWN 155
 
 #define S_LNG_UI 80
 #define S_LNG_ENGLISH 81

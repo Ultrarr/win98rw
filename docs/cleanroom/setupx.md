@@ -43,6 +43,7 @@ All Pascal; `RETERR` is a WORD, 0 for success. Strings and buffers are
 | 2 | `RETERR IpOpen(LPCSTR file, HINF FAR *)` | open an INF; a bare name not found in the current directory is looked for in the INF directory (LDID 17) |
 | 4 | `RETERR IpClose(HINF)` | |
 | 38 | `RETERR CtlGetLddPath(LOGDISKID, LPSTR path)` | the path of a logical disk id (up to 260 bytes) |
+| 39-53 | `SUReg*` | section 7 |
 | 61 | `DWORD suErrorToIds(WORD value, WORD class)` | the string resource of an error message: 0, we have none |
 | 101 | `RETERR GenInstall(HINF, LPCSTR section, WORD flags)` | section 3 |
 | 103 | `void GenFormStrWithoutPlaceHolders(LPSTR dst, LPCSTR src, HINF)` | `src` with `%...%` substituted (section 2.3) |
@@ -60,6 +61,8 @@ All Pascal; `RETERR` is a WORD, 0 for success. Strings and buffers are
 | 308 | `RETERR DiCallClassInstaller(DI_FUNCTION, LPDEVICE_INFO)` | section 5.3 |
 | 312 | `RETERR DiSelectDevice(LPDEVICE_INFO)` | no dialog: the best compatible driver (section 5.3) |
 | 313 | `RETERR DiInstallDevice(LPDEVICE_INFO)` | section 5.3 |
+| 375 | `HPROPSHEETPAGE SUCreatePropertySheetPage(LPCPROPSHEETPAGE)` | COMMCTRL's `CreatePropertySheetPage` ([win16-thunks.md](win16-thunks.md) section 9) |
+| 376 | `BOOL SUDestroyPropertySheetPage(HPROPSHEETPAGE)` | COMMCTRL's `DestroyPropertySheetPage`; the handle is a far pointer, 4 bytes (callers push two words; Wine's spec says one) |
 | 406 | `RETERR DiGetClassDevsEx(LPLPDEVICE_INFO, LPCSTR class, LPCSTR enumerator, HWND, int flags)` | section 5.1 |
 | 508 | `RETERR CtlSetLddPath(LOGDISKID, LPSTR path)` | set (or add) a logical disk id's path |
 | 527 | `void InstallHinfSection(HWND, HINSTANCE, LPCSTR cmdline, int show)` | section 6 |
@@ -284,3 +287,32 @@ INF (a bare name from the INF directory), LDID 1 = its directory unless
 set, then `GenInstall` of the section with every flag. The reboot flags
 (`HOW_*`, 128 for an INF of one's own) are not acted on. What `RUNDLL
 setupx.dll,InstallHinfSection` runs.
+
+## 7. Registry functions (SUReg*)
+
+The Win32 registry functions with 16:16 pointers: a DWORD `HKEY`
+(`HKEY_LOCAL_MACHINE` 80000002h) and a `LONG` result in `DX:AX`. Wine's
+spec gives `SURegOpenKey` a WORD key, which callers do not push: the
+layouts below are what third-party 16-bit callers in the driver pack push
+before each call (`HKEY` as two words, pointers as segment and offset,
+the reserved pointer as two zero words) and test after it (`DX:AX`);
+`tools/w16spec.py` carries them as corrections to Wine's table.
+
+| ordinal | function | argument bytes |
+|--------:|----------|---:|
+| 39 | `SURegCloseKey(hkey)` | 4 |
+| 40 | `SURegCreateKey(hkey, LPCSTR sub, HKEY FAR *)` | 12 |
+| 41 | `SURegDeleteKey(hkey, LPCSTR sub)` | 8 |
+| 42 | `SURegDeleteValue(hkey, LPCSTR name)` | 8 |
+| 43 | `SURegEnumKey(hkey, DWORD index, LPSTR, DWORD size)` | 16 |
+| 44 | `SURegEnumValue(hkey, DWORD index, LPSTR name, LPDWORD cbName, LPDWORD reserved, LPDWORD type, LPBYTE data, LPDWORD cbData)` | 32 |
+| 45 | `SURegFlush()` | 0 (nothing to do: our registry writes through) |
+| 46 | `SURegInit()` | 0 |
+| 47 | `SURegOpenKey(hkey, LPCSTR sub, HKEY FAR *)` | 12 |
+| 48 | `SURegQueryValue(hkey, LPCSTR sub, LPSTR, LONG FAR *)` | 16 |
+| 50 | `SURegQueryValueEx(hkey, LPCSTR name, LPDWORD reserved, LPDWORD type, LPBYTE data, LPDWORD cbData)` | 24 |
+| 51 | `SURegSetValue(hkey, LPCSTR sub, DWORD type, LPCSTR data, DWORD cb)` | 20 |
+| 53 | `SURegSetValueEx(hkey, LPCSTR name, DWORD reserved, DWORD type, const BYTE *data, DWORD cb)` | 24 |
+
+`SURegQueryValue16`, `SURegSetValue16` (49, 52) and the hive functions
+(54-56) stay stubs: no caller in the pack.

@@ -129,6 +129,11 @@ extern const int w16_nknown;
 const struct w16known *w16_known_ord(const char *mod, u16 ord);
 const struct w16known *w16_known_name(const char *mod, const char *name);
 u16 w16_unimpl(const char *mod, const struct w16known *k);
+/* setupx16.c: a DEVICE_INFO for the device manager's property pages */
+segptr w16_devinfo_new(const char *desc, const char *sub, const char *cls);
+u32 w16_devinfo_free(segptr di);        /* its Flags */
+u32 w16_su_create_page(struct w16frame *f);
+void w16_psp_destroy(segptr psp);
 void w16_lock(void);
 void w16_unlock(void);
 int w16_lock_drop(void);         /* while a built-in entry waits */

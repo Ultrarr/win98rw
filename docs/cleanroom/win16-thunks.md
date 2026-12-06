@@ -469,7 +469,8 @@ frame.
   **KEYBOARD**: `ToAscii`, `AnsiToOem`, `OemToAnsi`, `MapVirtualKey`,
   `OemKeyScan`, `VkKeyScan`. **COMMDLG**: `GetOpenFileName`,
   `GetSaveFileName` (`OPENFILENAME` converted), `CommDlgExtendedError`.
-  **COMMCTRL**: `InitCommonControls` only.
+  **COMMCTRL**: `InitCommonControls`, and the property sheet pages of
+  section 9.
 - **MMSYSTEM**: MIDI out and in (open, close, short messages, reset,
   caps, error text; `midiOutMessage`/`midiInMessage` without pointer
   parameters), `timeSetEvent`/`timeKillEvent` with 16-bit callbacks (run
@@ -539,3 +540,67 @@ W16TEST checks 60-61 start `W16APP.EXE` (`tests/w16app/`, C, Open
 Watcom) with `CreateProcess`. It checks its command line, module name,
 local heap and environment, registers a class, creates a window, sends
 it a message, runs a message loop and ends with exit code 42.
+
+## 9. Device property pages
+
+A device's driver can bring pages for its Properties sheet (Windows 98's
+device manager): the driver key below
+`HKLM\System\CurrentControlSet\Services\Class` has
+`EnumPropPages = "file,function"`, as the sound INFs of the driver pack
+write it (`HKR,,EnumPropPages,,"essolo.drv,DrvEnumPropPages"`).
+
+Sources: the Windows 95 DDK's "Custom Property Page Providers" (the
+provider exports `EnumPropPages(LPDEVICE_INFO, LPFNADDPROPSHEETPAGE,
+LPARAM)`, returns TRUE to show the sheet, makes pages with
+`CreatePropertySheetPage` and hands each to the add-page function with
+the `LPARAM` it got; a page that needs a restart sets `DI_NEEDRESTART` /
+`DI_NEEDREBOOT` in the `DEVICE_INFO`'s `Flags`); the Win32 SDK's property
+sheet reference (`PROPSHEETPAGE`, `PSN_*`, `PSM_*`, `PSPCB_*`).
+
+- **16-bit `PROPSHEETPAGE`** (38 bytes): the SDK's fields in its order with
+  Win16 sizes (our reading): `dwSize` 0, `dwFlags` 4, `hInstance` 8 (a
+  WORD), `pszTemplate`/`pResource` 10, `hIcon`/`pszIcon` 14, `pszTitle`
+  18, `pfnDlgProc` 22, `lParam` 26, `pfnCallback` 30, `pcRefParent` 34.
+  `dwSize` from 34 (no `pcRefParent`) up is taken.
+- **COMMCTRL 160 `CreatePropertySheetPage(LPCPROPSHEETPAGE)`** copies the
+  page into a block of its own; the `HPROPSHEETPAGE` is its 16:16
+  address (a far pointer, as in the 16-bit headers). `PSP_USEREFPARENT`
+  counts `*pcRefParent` up. **161 `DestroyPropertySheetPage`** calls the
+  callback with `PSPCB_RELEASE` (1), counts down and frees. SETUPX 375/376
+  `SUCreatePropertySheetPage` / `SUDestroyPropertySheetPage` are the same
+  as 160/161.
+- **Provider calls.** `W16_EnumPropPages(provider, Enum key, class,
+  description, pages, max, &cookie)` (a W16HOST export) loads the
+  provider's file (as named, else from `SYSTEM` and the Windows
+  directory), makes a `DEVICE_INFO` for the device (`szRegSubkey`
+  `Enum\<key>`; [setupx.md](setupx.md) section 5.1) and calls the
+  function with it and with a private COMMCTRL entry (ordinal 900, our
+  choice) as `AddPropSheetPageProc(HPROPSHEETPAGE, LPARAM)`. A FALSE
+  answer drops the pages. `W16_PropPagesDone(cookie)` gives the
+  `DEVICE_INFO`'s `Flags` back after the sheet and frees it.
+- **The pages in a 32-bit sheet.** Each 16-bit page becomes a page of our
+  COMCTL32 (`PSP_DLGINDIRECT`): its template (the module's `RT_DIALOG`
+  resource, or `pResource` with `PSP_DLGINDIRECT`) made 32-bit as for
+  16-bit dialogs (section 7.3), the title from `pszTitle` with
+  `PSP_USETITLE` (a resource id: the template's caption). Its dialog
+  procedure passes messages on from `WM_INITDIALOG`, whose `lParam` is
+  the 16-bit `PROPSHEETPAGE` (so the page finds its own `lParam`, the
+  `DEVICE_INFO`). `WM_NOTIFY` with a `PSN_*` code (-200 to -299) reaches
+  the page as `NMHDR16 { HWND hwndFrom; UINT idFrom; UINT code }` followed
+  by `PSHNOTIFY`'s `lParam`; the page answers with
+  `SetWindowLong(DWL_MSGRESULT)` as in Win32. Other `WM_NOTIFY`s are not
+  passed on. `PSM_*` messages from the page reach the sheet unchanged
+  (window handles fit 16 bits). `PSPCB_CREATE` goes to the page's
+  callback; when the sheet lets the page go, the 16-bit page is
+  destroyed as by 161.
+- **Control Panel**: Drivers, **Properties** (or a double click on a
+  device) shows the sheet: our General page (description, class, keys,
+  driver file, provider), then the provider's pages. A provider that is
+  not a 16-bit module shows none (32-bit providers are not called yet).
+  `DI_NEEDRESTART`/`DI_NEEDREBOOT` from a page shows "restart" in the
+  status line.
+
+W16TEST checks 65-66: `W16DLG.DLL`'s `EnumPropPages` adds one page made
+with COMMCTRL 160 from its `TESTPAGE` template; the sheet presses OK by
+itself; on `PSN_APPLY` the page sets `DI_NEEDRESTART` when it saw the
+device's key, `PSN_SETACTIVE` and its checkbox.
