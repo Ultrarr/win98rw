@@ -119,7 +119,7 @@ side), the memory used at the desktop the same.
 
 Under pressure, on QEMU (no `-icount`): `SWAPTEST` commits 23 to 31 MiB
 on the 486 with 20 MiB and writes and reads every page twice in 1.3 to
-7 s; 35 to 43 MiB on the Pentium MMX with 32 MiB in 2.4 to 11 s (the
+7 s; 35 to 43 MiB on the Pentium MMX with 32 MiB in 2.4 to 11 s (how
 much depends on what the desktop holds then).
 
 ## Tests
