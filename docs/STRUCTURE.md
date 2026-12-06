@@ -209,7 +209,9 @@ and COMMDLG, `spec16.c` the table of every known Win16 entry (generated
 by `tools/w16spec.py`; stubs for the ones not built in), `task16.c` Win16 tasks (16-bit Windows programs run in a process of `W16RUN.EXE`, `w32/w16run/`), `dos16.c` INT 21h of 16-bit
 code done with Win32 calls, `setupx16.c` the built-in SETUPX (the
 Windows 95 setup engine for 16-bit INF installers: INF files, logical
-disks, `GenInstall`, the copy queue). KERNEL32's side of the thunks
+disks, `GenInstall`, the copy queue; the device installer's `Di*`
+functions, which install a driver through DRVINST, and
+`InstallHinfSection`). KERNEL32's side of the thunks
 (`QT_Thunk`, `LoadLibrary16` and the others by ordinal, `ThunkConnect32`,
 `FT_Prolog`/`FT_Thunk`/`FT_ExitNN`, `SMapLS*`) is
 `w32/kernel32/thunk16.c`.
