@@ -38,7 +38,11 @@ const char *vmm_getenv(const char *name);   /* vmm.c */
 #define CLIENT_LIN_END 0xB0000000u
 #define PRIV_PARAS 0x100            /* host data in the client's DOS memory */
 #define MAX_DEPTH 15
-#define MAX_BLOCKS 512
+/* The tables of memory blocks, address spaces and threads grow on demand
+ * up to these (host_grow): a block's address space is a byte (AS_SHARED
+ * 0FFh is none), KERNEL32 has at most 1024 threads, and a block is one
+ * VirtualAlloc region, heap, stack or image. */
+#define MAX_BLOCKS 16384
 
 /* Blocks at a fixed address (INT 31h/0504h): the client range, or the
  * 9x shared arena below the kernel (where KERNEL32 lives in Windows 98). */
@@ -56,8 +60,8 @@ const char *vmm_getenv(const char *name);   /* vmm.c */
  * enters protected mode gets one of its own (vm->dh), made then and freed
  * when the program ends: no memory while no DOS program uses DPMI. H is
  * the state of the running VM's client (dpmi_vm_switch). */
-#define MAX_AS 32
-#define MAX_CT 64
+#define MAX_AS 255
+#define MAX_CT 1024
 #define CT_PRIO_NORMAL 8
 #define MAX_UP 8
 #define MAX_RMCB 16
@@ -82,6 +86,8 @@ struct ct {
     struct regs regs;
     u8 fpu[108];
 };
+struct blk { u32 lin, size, npages; u8 used, phys_map, as, pinned; };
+struct ast { u8 used; u32 lin_next; u32 *pdes; u16 i21_sel; u32 i21_off; };
 struct dpmi_host {
     u64 ldt[LDT_ENTRIES];           /* first: aligned */
     u8 ldt_used[LDT_ENTRIES];
@@ -99,18 +105,21 @@ struct dpmi_host {
     /* phys_map: pages of someone else's memory (a frame buffer); pinned: the
      * block's own frames, which must stay where they are (a bus master's
      * buffer, kdrv.c) */
-    struct { u32 lin, size, npages; u8 used, phys_map, as, pinned; } blocks[MAX_BLOCKS];
+    struct blk *blocks;             /* kernel heap, blocks_cap of them (host_grow) */
     int blocks_top;                 /* no block in use from here on */
+    u32 blocks_cap;
     /* Address spaces (the processes of a Win32 client, made by KERNEL32
      * through the vendor API): each has its own page tables for the client
      * range CLIENT_LIN_BASE..CLIENT_LIN_END; memory above it is shared by
      * all. i21_sel:i21_off: where INT 21h from 16-bit code of the address
      * space goes (31Eh), 0 none */
-    struct { u8 used; u32 lin_next; u32 *pdes; u16 i21_sel; u32 i21_off; } as_tab[MAX_AS];
+    struct ast *as_tab;             /* kernel heap, as_cap of them; 0 is always there */
+    u32 as_cap;
     u32 cur_as, shared_next;
     struct ctx ctxs[MAX_DEPTH];
     int depth;
-    struct ct cts[MAX_CT];
+    struct ct *cts;                 /* kernel heap, ct_cap of them; 0 is always there */
+    u32 ct_cap;
     u32 ct_cur;
     u32 ct_top;                     /* threads above this one are all free */
     u32 ct_since;                   /* vtd_ms() of the last switch */
@@ -185,7 +194,6 @@ static u32 vxd_sel[256], vxd_off[256];  /* Set_PM_Int_Vector before a client ran
 /* Address spaces (the processes of a Win32 client, made by KERNEL32 through
  * the vendor API): each has its own page tables for the client range
  * CLIENT_LIN_BASE..CLIENT_LIN_END; memory above it is shared by all. */
-#define MAX_AS 32
 #define AS_SHARED 0xFF
 #define AS_PDE_FIRST (CLIENT_LIN_BASE >> 22)
 #define AS_PDE_N ((CLIENT_LIN_END >> 22) - AS_PDE_FIRST)
@@ -654,10 +662,10 @@ static void cleanup(void)
     ct_reset();
     H->exc_eip = H->exc_spare = 0;
     H->exc_spare_ct = -1;
-    for (u32 a = 1; a < MAX_AS; a++)
+    for (u32 a = 1; a < H->as_cap; a++)
         if (H->as_tab[a].used)
             as_drop(a);
-    for (u32 i = 0; i < MAX_BLOCKS; i++) {
+    for (int i = 0; i < H->blocks_top; i++) {
         if (!H->blocks[i].used)
             continue;
         mm_unmap_n(H->blocks[i].lin, H->blocks[i].npages, !H->blocks[i].phys_map);
@@ -701,15 +709,41 @@ static void terminate(struct regs *r, u8 code)
 /* ------------------------------------------------------ memory blocks */
 
 
+/* Table t of the running host (n entries of esize bytes, *cap of them
+ * now) holds at least n: it doubles, the new entries zeroed. 0 if that
+ * is past max or there is no memory (the table stays as it was). The
+ * tables move when they grow: hold an index, not a pointer, across a
+ * call that may add an entry. */
+static int host_grow(void **t, u32 *cap, u32 esize, u32 n, u32 max)
+{
+    if (n <= *cap)
+        return 1;
+    if (n > max)
+        return 0;
+    u32 c = *cap ? *cap : 8;
+    while (c < n)
+        c *= 2;
+    if (c > max)
+        c = max;
+    void *q = *t ? heap_realloc(*t, c * esize, 1) : heap_alloc(c * esize, 1);
+    if (!q)
+        return 0;
+    *t = q;
+    *cap = c;
+    return 1;
+}
+#define GROW(tab, cap, n, max) host_grow((void **)&(tab), &(cap), sizeof *(tab), (n), (max))
+
 static int block_new(void)
 {
-    for (int i = 0; i < MAX_BLOCKS; i++)
-        if (!H->blocks[i].used) {
-            if (i >= H->blocks_top)
-                H->blocks_top = i + 1;
-            return i;
-        }
-    return -1;
+    int i = 0;
+    while (i < H->blocks_top && H->blocks[i].used)
+        i++;
+    if (!GROW(H->blocks, H->blocks_cap, (u32)i + 1, MAX_BLOCKS))
+        return -1;
+    if (i >= H->blocks_top)
+        H->blocks_top = i + 1;
+    return i;
 }
 
 /* The used block that overlaps [lin, lin + npages pages), or -1. Private
@@ -883,7 +917,7 @@ static void mem_free(int b)
 
 static int handle_ok(u32 h)
 {
-    return h >= 1 && h <= MAX_BLOCKS && H->blocks[h - 1].used &&
+    return h >= 1 && h <= (u32)H->blocks_top && H->blocks[h - 1].used &&
            (H->blocks[h - 1].as == AS_SHARED || H->blocks[h - 1].as == H->cur_as);
 }
 
@@ -906,17 +940,16 @@ static u32 as_new(void)
             return 0;
         H->as_tab[0].pdes = P2V(f);
     }
-    for (u32 a = 1; a < MAX_AS; a++)
-        if (!H->as_tab[a].used) {
-            if (!(f = frame_alloc()))
-                return 0;
-            H->as_tab[a].used = 1;
-            H->as_tab[a].lin_next = CLIENT_LIN_BASE;
-            H->as_tab[a].i21_sel = 0;
-            H->as_tab[a].pdes = P2V(f);    /* zeroed: nothing mapped */
-            return a;
-        }
-    return 0;
+    u32 a = 1;
+    while (a < H->as_cap && H->as_tab[a].used)
+        a++;
+    if (!GROW(H->as_tab, H->as_cap, a + 1, MAX_AS) || !(f = frame_alloc()))
+        return 0;
+    H->as_tab[a].used = 1;
+    H->as_tab[a].lin_next = CLIENT_LIN_BASE;
+    H->as_tab[a].i21_sel = 0;
+    H->as_tab[a].pdes = P2V(f);         /* zeroed: nothing mapped */
+    return a;
 }
 
 /* Frees address space a (not the current one) with its memory. */
@@ -924,7 +957,7 @@ static void as_drop(u32 a)
 {
     u32 keep = H->cur_as;
     as_switch(a);
-    for (u32 i = 0; i < MAX_BLOCKS; i++) {
+    for (int i = 0; i < H->blocks_top; i++) {
         if (!H->blocks[i].used || H->blocks[i].as != a)
             continue;
         mm_unmap_n(H->blocks[i].lin, H->blocks[i].npages, !H->blocks[i].phys_map);
@@ -958,7 +991,7 @@ enum { CT_FREE, CT_RUN, CT_SUSPENDED, CT_WAIT };
 
 static void ct_reset(void)
 {
-    memset(H->cts, 0, sizeof H->cts);
+    memset(H->cts, 0, H->ct_cap * sizeof *H->cts);
     H->cts[0].state = CT_RUN;
     H->cts[0].prio = CT_PRIO_NORMAL;
     H->ct_cur = 0;
@@ -1237,9 +1270,9 @@ static void as_vendor_call(struct regs *r)
     case 0x310: {
         u32 as = r->edx == 0xFFFFFFFFu ? H->cur_as : r->edx;
         u32 n = 1;
-        while (n < MAX_CT && H->cts[n].state != CT_FREE)
+        while (n < H->ct_cap && H->cts[n].state != CT_FREE)
             n++;
-        if (n == MAX_CT || as >= MAX_AS || !H->as_tab[as].used) { r->eax = 8; return; }
+        if (!GROW(H->cts, H->ct_cap, n + 1, MAX_CT) || as >= H->as_cap || !H->as_tab[as].used) { r->eax = 8; return; }
         struct ct *t = &H->cts[n];
         memset(t, 0, sizeof *t);
         t->regs = *r;
@@ -1334,7 +1367,7 @@ static void as_vendor_call(struct regs *r)
         t->wake_ms = r->edx == NO_DUE ? NO_DUE : vtd_ms_seen() + r->edx;
         t->wake_input = 0;
         t->state = CT_WAIT;
-        if (a < MAX_CT && a != H->ct_cur) {
+        if (a < H->ct_cap && a != H->ct_cur) {
             if (H->cts[a].state == CT_WAIT) {
                 H->cts[a].state = CT_RUN;
                 H->cts[a].woke = 0;
@@ -1354,7 +1387,7 @@ static void as_vendor_call(struct regs *r)
         /* reply: wake thread EBX if it waits and give it the CPU at once;
          * this one stays ready to run */
         r->eax = 0;
-        if (a < MAX_CT && a != H->ct_cur && H->cts[a].state == CT_WAIT) {
+        if (a < H->ct_cap && a != H->ct_cur && H->cts[a].state == CT_WAIT) {
             H->cts[a].state = CT_RUN;
             H->cts[a].woke = 0;
             H->cts[a].regs.eax = 0;
@@ -1362,7 +1395,7 @@ static void as_vendor_call(struct regs *r)
         }
         return;
     case 0x319:                     /* wake thread EBX, or every waiting one (-1) */
-        for (u32 i = 0; i < MAX_CT; i++)
+        for (u32 i = 0; i < H->ct_top; i++)
             if ((a == 0xFFFFFFFFu || a == i) && H->cts[i].state == CT_WAIT) {
                 H->cts[i].state = CT_RUN;
                 H->cts[i].woke = 0;
@@ -1381,19 +1414,19 @@ static void as_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     case 0x31D:
-        if (a >= MAX_CT || H->cts[a].state == CT_FREE || r->ecx < 1 || r->ecx > 31) break;
+        if (a >= H->ct_cap || H->cts[a].state == CT_FREE || r->ecx < 1 || r->ecx > 31) break;
         H->cts[a].prio = (u8)r->ecx;
         r->eax = 0;
         return;
     case 0x314:
-        if (a >= MAX_CT || a == H->ct_cur || H->cts[a].state == CT_FREE) break;
+        if (a >= H->ct_cap || a == H->ct_cur || H->cts[a].state == CT_FREE) break;
         if (H->exc_spare_ct == (int)a)
             H->exc_spare_ct = -1;
         H->cts[a].state = CT_FREE;
         r->eax = 0;
         return;
     case 0x315:
-        if (a >= MAX_CT || H->cts[a].state == CT_FREE) break;
+        if (a >= H->ct_cap || H->cts[a].state == CT_FREE) break;
         H->cts[a].state = r->ecx ? CT_RUN : CT_SUSPENDED;
         r->eax = 0;
         if (a == H->ct_cur && !r->ecx) {   /* suspends itself: on to another */
@@ -1431,7 +1464,7 @@ static void as_vendor_call(struct regs *r)
         r->ebx = a;
         return;
     case 0x301:
-        if (a >= MAX_AS || !H->as_tab[a].used) break;
+        if (a >= H->as_cap || !H->as_tab[a].used) break;
         as_switch(a);
         r->eax = 0;
         return;
@@ -1439,7 +1472,7 @@ static void as_vendor_call(struct regs *r)
         dosrun_vendor(r);
         return;
     case 0x302:
-        if (!a || a >= MAX_AS || !H->as_tab[a].used || a == H->cur_as) break;
+        if (!a || a >= H->as_cap || !H->as_tab[a].used || a == H->cur_as) break;
         as_drop(a);
         r->eax = 0;
         return;
@@ -1925,14 +1958,50 @@ static void host_map(struct dpmi_host *t)
 
 /* A host for DOS VM v (the running one), mapped; NULL if there is no memory. */
 /* a host as it starts: no client, address space 0 at the client range */
-static void host_reset(struct dpmi_host *h)
+static int host_reset(struct dpmi_host *h)
 {
     memset(h, 0, sizeof *h);
+    if (!GROW(h->as_tab, h->as_cap, 1, MAX_AS) || !GROW(h->cts, h->ct_cap, 1, MAX_CT)) {
+        heap_free(h->as_tab);
+        return 0;
+    }
     h->as_tab[0].used = 1;
     h->as_tab[0].lin_next = CLIENT_LIN_BASE;
     h->shared_next = SHARED_DYN_BASE;
     h->ct_top = 1;
     h->exc_spare_ct = -1;
+    return 1;
+}
+
+/* its tables go (the host itself is the caller's) */
+static void host_tabs_free(struct dpmi_host *h)
+{
+    heap_free(h->blocks);
+    heap_free(h->as_tab);
+    heap_free(h->cts);
+    h->blocks = NULL;
+    h->as_tab = NULL;
+    h->cts = NULL;
+    h->blocks_cap = h->as_cap = h->ct_cap = 0;
+}
+
+/* h's tables become copies of their own (dosrun: the desktop's are kept
+ * apart while a DOS program has the machine); 0 and nothing changed if
+ * there is no memory */
+static int host_tabs_dup(struct dpmi_host *h)
+{
+    u32 nb = h->blocks_cap * sizeof *h->blocks, na = h->as_cap * sizeof *h->as_tab, nc = h->ct_cap * sizeof *h->cts;
+    void *b = nb ? heap_alloc(nb, 0) : NULL, *a = heap_alloc(na, 0), *c = heap_alloc(nc, 0);
+    if ((nb && !b) || !a || !c) {
+        heap_free(b);
+        heap_free(a);
+        heap_free(c);
+        return 0;
+    }
+    h->blocks = nb ? memcpy(b, h->blocks, nb) : NULL;
+    h->as_tab = memcpy(a, h->as_tab, na);
+    h->cts = memcpy(c, h->cts, nc);
+    return 1;
 }
 
 static struct dpmi_host *host_new(struct vm *v)
@@ -1950,7 +2019,11 @@ static struct dpmi_host *host_new(struct vm *v)
         return NULL;
     }
     struct dpmi_host *h = P2V(f);
-    host_reset(h);
+    if (!host_reset(h)) {
+        frame_free(pd);
+        frame_free_contig(f, n);
+        return NULL;
+    }
     h->pdes = P2V(pd);
     h->vm = v;
     h->vif = 1;
@@ -1972,6 +2045,7 @@ static void host_end(void)
     frame_free(V2P(h->pdes));
     h->vm->dh = NULL;
     kprintf("dpmi: VM %u's host is gone\n", h->vm->id);
+    host_tabs_free(h);
     frame_free_contig(V2P(h), host_pages());
     for (u32 i = 0; i < MAX_VMS; i++)
         if (vms[i].dh)
@@ -2900,8 +2974,16 @@ static int dosrun_out(struct regs *r)
         ds = NULL;
         return 0;
     }
-    kfs_flush();
     ds->h = *H;
+    if (!host_tabs_dup(H)) {        /* the program gets copies: the desktop's stay in ds->h */
+        frame_free(V2P(ds->cur_pdes));
+        frame_free(V2P(ds->shared_pdes));
+        frame_free_contig(ds_phys, ds_pages);
+        ds = NULL;
+        kprintf("dosrun: no memory to hand the machine over\n");
+        return 0;
+    }
+    kfs_flush();
     dr_armed = 0;
     memset(&dri, 0, sizeof dri);
     dri.count = ++dr_count;
@@ -2978,9 +3060,9 @@ static int dosrun_out(struct regs *r)
     memset(H->ldt_used, 0, sizeof H->ldt_used);
     H->nseg_cache = 0;
     memset(H->rmvec_saved, 0, sizeof H->rmvec_saved);
-    memset(H->blocks, 0, sizeof H->blocks);
+    memset(H->blocks, 0, H->blocks_cap * sizeof *H->blocks);
     H->blocks_top = 0;
-    memset(H->as_tab, 0, sizeof H->as_tab);
+    memset(H->as_tab, 0, H->as_cap * sizeof *H->as_tab);
     H->as_tab[0].used = 1;
     H->as_tab[0].lin_next = CLIENT_LIN_BASE;
     H->cur_as = 0;
@@ -3025,6 +3107,7 @@ static void dosrun_back(void)
     if (mm_free_frames() < ds->npages + ds->npromised)
         panic("dosrun: %u KiB are missing to bring the desktop back", (ds->npages + ds->npromised - mm_free_frames()) * 4);
 
+    host_tabs_free(H);              /* the program's copies */
     *H = ds->h;
     if (dri.flags & 2) {
         ds->file = kfs_kopen(dr_path, 0);
@@ -3289,7 +3372,8 @@ u16 dpmi_nest_ret(u32 *off)
 
 void dpmi_init(void)
 {
-    host_reset(&host0);
+    if (!host_reset(&host0))
+        panic("dpmi: no memory for the host's tables");
     u32 f = frame_must();
     u8 *p = P2V(f);
     for (u32 v = 0; v < 256; v++) {     /* default PM vectors: INT 30h -> #GP */
