@@ -1034,6 +1034,8 @@ static u32 GetDOSEnvironment16(struct w16frame *f)
     (void)f;
     static u16 sel;
     static char env[4];
+    if (w16_task_env())                 /* a task's own (task16.c) */
+        return (u32)w16_task_env() << 16;
     if (!sel)
         sel = w16_const_sel((u32)env);
     return (u32)sel << 16;
@@ -1243,7 +1245,7 @@ static const struct w16entry kernel_e[] = {
     { 88, 8, "lstrcpy", lstrcpy16, 0 },
     { 89, 8, "lstrcat", lstrcat16, 0 },
     { 90, 4, "lstrlen", lstrlen16, 0 },
-    { 91, 0, "InitTask", ret_one, 0 },
+    { 91, 0, "InitTask", InitTask16, 0 },
     { 95, 4, "LoadLibrary", LoadLibrary16, 0 },
     { 96, 2, "FreeLibrary", ret_zero, 0 },
     { 102, 0, "DOS3Call", DOS3Call16, 0 },

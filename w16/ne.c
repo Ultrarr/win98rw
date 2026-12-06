@@ -545,8 +545,7 @@ struct w16mod *w16_load(const char *path)
     for (int s = 0; s < m->nseg; s++)
         if (m->seg[s].flags & SEGF_RELOC)
             reloc_segment(m, s);
-    if (m->flags & NEF_DLL)
-        patch_prologues(m);
+    patch_prologues(m);                 /* an EXE too: one instance per process (task16.c) */
 
     /* LibMain: DI = instance, DS = data, CX = heap size, ES:SI = the
      * command line, an empty one (a C start-up code reads it) */

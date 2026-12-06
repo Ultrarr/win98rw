@@ -75,6 +75,13 @@ void *w16_lin(segptr p);        /* 16:16 -> flat, 0 for a null pointer */
 u32 w16_call(segptr fn, struct w16regs *r, const u16 *args, int nwords);
 u16 w16_stub(const struct w16builtin *b, int idx);
 u16 w16_thunk_sel(void);
+extern u16 w16_task_ss;
+u32 w16_start_task(segptr fn, struct w16regs *r, u16 ss, u16 sp);
+/* task16.c */
+int w16_task_running(void);
+u16 w16_task_env(void);
+struct w16frame;
+u32 InitTask16(struct w16frame *f);
 
 /* ne.c */
 struct w16mod *w16_load(const char *path);

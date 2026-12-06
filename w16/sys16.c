@@ -496,6 +496,8 @@ static u32 ToAscii16(struct w16frame *f)
 
 static u32 VkKeyScan16(struct w16frame *f) { return (u16)U(SHORT, VkKeyScanA, (CHAR), (CHAR)A(f, 0)); }
 static u32 OemKeyScan16(struct w16frame *f) { return U(DWORD, OemKeyScan, (WORD), A(f, 0)); }
+static u32 GetKBCodePage16(struct w16frame *f) { (void)f; return (u16)GetOEMCP(); }
+
 static u32 MapVirtualKey16(struct w16frame *f) { return (u16)U(UINT, MapVirtualKeyA, (UINT, UINT), A(f, 2), A(f, 0)); }
 
 static const struct w16entry keyboard_e[] = {
@@ -505,6 +507,7 @@ static const struct w16entry keyboard_e[] = {
     { 128, 2, "OemKeyScan", OemKeyScan16, 0 },
     { 129, 2, "VkKeyScan", VkKeyScan16, 0 },
     { 131, 4, "MapVirtualKey", MapVirtualKey16, 0 },
+    { 132, 0, "GetKBCodePage", GetKBCodePage16, 0 },
 };
 const struct w16builtin w16_keyboard = { "KEYBOARD", keyboard_e, sizeof keyboard_e / sizeof keyboard_e[0] };
 

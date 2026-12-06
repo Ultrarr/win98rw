@@ -77,6 +77,43 @@ static int has_strings(HWND h, int kind)
  * PostMessage, SendDlgItemMessage, DefWindowProc, a 32-bit procedure
  * through CallWindowProc): what = 0 send, 1 post, 2 DefWindowProc, 3
  * DefDlgProc, 4 the 32-bit procedure proc32. Returns the 16-bit result. */
+/* Messages w16_call_wndproc is handing to a 16-bit procedure with a
+ * 16-bit copy of their structure: when the procedure passes the same
+ * message on (DefWindowProc, DefDlgProc, CallWindowProc), the original
+ * 32-bit structure goes with it (under the Win16 lock, newest last) */
+#define NPASS 16
+static struct { u16 m; u32 lp16; LPARAM lp32; } pass[NPASS];
+static int npass;
+
+static void pass_push(u16 m, u32 lp16, LPARAM lp32)
+{
+    if (npass < NPASS) {
+        pass[npass].m = m;
+        pass[npass].lp16 = lp16;
+        pass[npass].lp32 = lp32;
+    }
+    npass++;
+}
+
+static void pass_pop(void) { if (npass) npass--; }
+
+static int pass_find(u16 m, u32 lp16, LPARAM *lp32)
+{
+    for (int i = (npass < NPASS ? npass : NPASS) - 1; i >= 0; i--)
+        if (pass[i].m == m && pass[i].lp16 == lp16 && lp16) {
+            *lp32 = pass[i].lp32;
+            return 1;
+        }
+    return 0;
+}
+
+static void mmi_to16(const MINMAXINFO *mi, void *t)
+{
+    const LONG *src = (const LONG *)mi;
+    for (int i = 0; i < 10; i++)
+        ((s16 *)t)[i] = (s16)src[i];
+}
+
 static u32 msg16to32(HWND h, u16 m16, u16 wp16, u32 lp16, int what, WNDPROC proc32)
 {
     UINT m = m16;
@@ -86,6 +123,18 @@ static u32 msg16to32(HWND h, u16 m16, u16 wp16, u32 lp16, int what, WNDPROC proc
     if (kind)
         m = ctl_msg32(kind, m16);
     void *flat = what != 1 ? w16_lin(lp16) : 0;
+    LPARAM orig;
+    if (what >= 2 && pass_find(m16, lp16, &orig)) {
+        LRESULT res;
+        switch (what) {
+        case 2: res = U(LRESULT, DefWindowProcA, (HWND, UINT, WPARAM, LPARAM), h, m16, wp, orig); break;
+        case 3: res = U(LRESULT, DefDlgProcA, (HWND, UINT, WPARAM, LPARAM), h, m16, wp, orig); break;
+        default: res = U(LRESULT, CallWindowProcA, (WNDPROC, HWND, UINT, WPARAM, LPARAM), proc32, h, m16, wp, orig);
+        }
+        if (m16 == WM_GETMINMAXINFO && flat)
+            mmi_to16((const MINMAXINFO *)orig, flat);   /* what the system filled in */
+        return (u32)res;
+    }
     RECT r;
     int tabs[32];
     int ret_h16 = 0, rect_back = 0, ints_back = 0;
@@ -275,7 +324,9 @@ u32 w16_call_wndproc(segptr proc, HWND h, UINT m, WPARAM wp, LPARAM lp, int *han
         if (c)
             cs_to16(c, cs, name, cls);
         segptr p = c ? tmp_ptr(cs, sizeof cs) : 0;
+        pass_push(m16, p, lp);
         u32 r = call5(proc, h, m16, w, p);
+        pass_pop();
         tmp_free(p);
         tmp_free(name);
         if ((u32)c->lpszClass >= 0x10000)
@@ -285,11 +336,11 @@ u32 w16_call_wndproc(segptr proc, HWND h, UINT m, WPARAM wp, LPARAM lp, int *han
     case WM_GETMINMAXINFO: {
         MINMAXINFO *mi = (MINMAXINFO *)lp;
         s16 t[10];
-        const LONG *src = (const LONG *)mi;
-        for (int i = 0; i < 10; i++)
-            t[i] = (s16)src[i];
+        mmi_to16(mi, t);
         segptr p = tmp_ptr(t, sizeof t);
+        pass_push(m16, p, lp);
         call5(proc, h, m16, w, p);
+        pass_pop();
         tmp_free(p);
         LONG *dst = (LONG *)mi;
         for (int i = 0; i < 10; i++)
@@ -309,7 +360,9 @@ u32 w16_call_wndproc(segptr proc, HWND h, UINT m, WPARAM wp, LPARAM lp, int *han
         rect_to16(&d->rcItem, t + 14);
         *(u32 *)(t + 22) = (u32)d->itemData;
         segptr p = tmp_ptr(t, sizeof t);
+        pass_push(m16, p, lp);
         u32 r = call5(proc, h, m16, w, p);
+        pass_pop();
         tmp_free(p);
         return (u16)r;
     }
@@ -323,7 +376,9 @@ u32 w16_call_wndproc(segptr proc, HWND h, UINT m, WPARAM wp, LPARAM lp, int *han
         *(u16 *)(t + 8) = (u16)mi->itemHeight;
         *(u32 *)(t + 10) = (u32)mi->itemData;
         segptr p = tmp_ptr(t, sizeof t);
+        pass_push(m16, p, lp);
         u32 r = call5(proc, h, m16, w, p);
+        pass_pop();
         tmp_free(p);
         mi->itemWidth = *(u16 *)(t + 6);
         mi->itemHeight = *(u16 *)(t + 8);

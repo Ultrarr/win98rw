@@ -485,3 +485,57 @@ box, edit numbers, a posted `WM_COMMAND`), `DrawTest` (brushes, a memory
 DC, bitmap, pixels) and `MiscTest` (`GlobalWire`, `MakeProcInstance`,
 `AnsiUpper`, `GetDriveType`, a stubbed entry, VER on its own file, an
 SZDD file through LZEXPAND, a periodic MMSYSTEM timer).
+
+## 8. Win16 tasks (16-bit Windows programs)
+
+Sources as above, plus Pietrek and Schulman on how KERNEL starts a task
+(`InitTask`, the PSP, the instance data at the start of the automatic
+data segment) and the Windows 3.1 SDK on `WinMain`.
+
+- **Who runs it.** `CreateProcess` (and `WinExec`, `ShellExecute`,
+  which use it) of an NE file that is not a DLL starts `W16RUN.EXE "path"
+  tail` from the Windows folder. W16RUN calls `W16_RunTask(path, tail,
+  nCmdShow)` in W16HOST. One task per process, so `hPrevInstance` is
+  always 0 (our choice; Windows 98 runs every task in one shared Win16
+  space).
+- **Loading.** The module loads like a DLL (segments, relocations,
+  imports). The automatic data segment holds data, local heap and stack
+  (NE header sizes). The exported functions' `MOV AX,DS / NOP` prologues
+  get `MOV AX,<DGROUP>` as in a DLL, since there is one instance.
+- **PSP.** A 256-byte selector: `INT 20h` at 0, the environment selector
+  at 2Ch, the length of the command tail at 80h, the tail from 81h
+  without a leading blank and ended by a 0 (our choice: C start-up code
+  takes `ES:BX` as a C string).
+- **Environment.** The process's `NAME=value` strings, an empty string,
+  the word 1 and the program's path, as DOS has it.
+  `GetDOSEnvironment` returns it.
+- **Start.** `CS:IP` and `SS:SP` from the NE header (SP 0: the end of the
+  automatic data segment). AX = 0, BX = stack size, CX = heap size,
+  DI = instance (the data segment), SI = 0, DS = DGROUP, ES = PSP, BP = 0.
+  The task runs on its own stack. Calls it makes into W16HOST, and calls
+  back into it (window procedures), stay on that stack.
+- **`InitTask` (KERNEL.91, register based).** Returns AX = 1, BX = 81h,
+  CX = stack size, DX = nCmdShow, SI = 0, DI = instance, ES = PSP. It
+  writes the instance data's stack fields: 0Ah top (lowest address),
+  0Ch the SP it was called with, 0Eh bottom (the initial SP).
+- **End.** `INT 21h AH=4Ch` from the task ends the process with AL as its
+  exit code; if the entry point returns, AX is the code.
+- **INT 21h** of 16-bit code goes to W16HOST through a stub that each
+  process registers for its own address space (kernel vendor call 31Eh),
+  so it is registered again by `W16_Init` and `W16_RunTask` in every
+  process.
+- **Threads.** W16HOST is shared by all processes. Its saved FS and GS
+  (the TEB of the thread that called into 16-bit code) are saved and
+  restored with each 32 -> 16 call, so a call back from 16-bit code
+  runs as the thread that made it.
+- **Messages passed on.** When a 16-bit window procedure gets a message
+  whose structure W16HOST copied to 16 bits (`WM_CREATE`, `WM_NCCREATE`,
+  `WM_GETMINMAXINFO`, `WM_DRAWITEM`, `WM_MEASUREITEM`) and hands the same
+  pointer to `DefWindowProc`, `DefDlgProc` or `CallWindowProc`, the
+  original 32-bit structure is passed. The system's changes to
+  `MINMAXINFO` are copied back to the 16-bit copy.
+
+W16TEST checks 60-61 start `W16APP.EXE` (`tests/w16app/`, C, Open
+Watcom) with `CreateProcess`. It checks its command line, module name,
+local heap and environment, registers a class, creates a window, sends
+it a message, runs a message loop and ends with exit code 42.
