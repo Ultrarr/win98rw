@@ -372,7 +372,12 @@ int w16_int21(struct w16frame *f)
         return fail(f, 8);
     case 0x49: case 0x4A:
         return fail(f, 9);
-    case 0x4C:
+    case 0x4C:                      /* a task (task16.c) ends its process; a DLL may not */
+        if (w16_task_running()) {
+            if (w16_trace)
+                w16_log("dos16: the task ends with code %x", AL(f));
+            ExitProcess(AL(f));
+        }
         w16_log("dos16: a 16-bit DLL asked to end the program (code %x); refused", AL(f));
         return fail(f, 5);
     case 0x4E: {

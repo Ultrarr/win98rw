@@ -953,6 +953,18 @@ void __stdcall start(void)
     DeleteFileA("W16LZ.TX_");
     if (r)
         fail(59, "W16DLG MiscTest", r);
+    /* a 16-bit Windows program (tests/w16app) through CreateProcess: a
+     * Win16 task in a W16RUN.EXE process of its own */
+    STARTUPINFOA si = { sizeof si };
+    PROCESS_INFORMATION pi;
+    static char appcmd[] = "W16APP.EXE hello 16";
+    DWORD code = 0;
+    if (!CreateProcessA(NULL, appcmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        fail(60, "CreateProcess of a 16-bit program", GetLastError());
+    WaitForSingleObject(pi.hProcess, 20000);
+    GetExitCodeProcess(pi.hProcess, &code);
+    if (code != 42)
+        fail(61, "the 16-bit program's exit code (42, or 10 + the failed check)", code);
     say("W16TEST: PASS\r\n");
     ExitProcess(0);
 }

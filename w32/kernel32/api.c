@@ -3025,6 +3025,26 @@ static int dos_exec(const char *path, const char *tail, DWORD *code)
     return 1;
 }
 
+/* an NE image (MZ header whose e_lfanew points at "NE"): a 16-bit
+ * Windows program or DLL */
+static int is_ne(const char *p)
+{
+    HANDLE h = CreateFileA(p, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return 0;
+    u8 b[64];
+    DWORD got = 0;
+    int ne = 0;
+    if (ReadFile(h, b, sizeof b, &got, NULL) && got == sizeof b && b[0] == 'M' && b[1] == 'Z') {
+        u32 o = *(u32 *)(b + 0x3C);
+        if (o >= 0x40 && SetFilePointer(h, (LONG)o, NULL, FILE_BEGIN) == o && ReadFile(h, b, 2, &got, NULL) &&
+            got == 2 && b[0] == 'N' && b[1] == 'E')
+            ne = 1;
+    }
+    CloseHandle(h);
+    return ne;
+}
+
 EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES pa,
                                   LPSECURITY_ATTRIBUTES ta, BOOL inherit, DWORD flags,
                                   LPVOID env, LPCSTR dir, LPSTARTUPINFOA si,
@@ -3126,6 +3146,22 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
                            ABOVE_NORMAL_PRIORITY_CLASS | HIGH_PRIORITY_CLASS | REALTIME_PRIORITY_CLASS);
         if (child && pc)
             proc_prio_set(child, pc);
+    } else if (is_ne(path)) {
+        /* a 16-bit Windows program: W16RUN.EXE (in the Windows folder)
+         * runs it as a Win16 task in a process of its own (w16/task16.c) */
+        static char run[MAX_PATH], line[MAX_PATH + 300];
+        if (strlen(path) + strlen(tail) + 16 >= sizeof line) {
+            SETERR(ERROR_FILENAME_EXCED_RANGE);
+        } else if (!find_program(run, "W16RUN.EXE") || prog_kind != 1) {
+            SETERR(ERROR_BAD_EXE_FORMAT);
+        } else {
+            strcpy_(line, "W16RUN \"");
+            strcpy_(line + strlen(line), path);
+            strcpy_(line + strlen(line), tail[0] ? "\" " : "\"");
+            strcpy_(line + strlen(line), tail);
+            child = proc_spawn(run, line);
+            ok = child != NULL;
+        }
     } else {
         child = dos_window(path, tail);
         ok = child ? 1 : dos_exec(path, tail, &code);

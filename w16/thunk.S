@@ -68,6 +68,9 @@ _w16_call16_asm:
         movl    36(%esp), %ecx          /* 16-bit SS */
         movl    40(%esp), %edx          /* 16-bit SP */
         movl    44(%esp), %ebx          /* registers */
+        pushl   _w16_flat_fs            /* and _w16_flat_gs: this thread's TEB comes back */
+        movw    %fs, _w16_flat_fs       /* to the calls the 16-bit code makes into us */
+        movw    %gs, _w16_flat_gs
         pushl   _w16_saved_esp
         pushl   %ebx
         movl    %esp, _w16_saved_esp
@@ -121,6 +124,7 @@ _w16_ret32:
         movl    _w16_ret_es, %ecx
         movw    %cx, 26(%ebx)
         popl    _w16_saved_esp
+        popl    _w16_flat_fs            /* and _w16_flat_gs */
         popl    %gs
         popl    %fs
         popl    %edi
@@ -146,6 +150,8 @@ _w16_entry32:
         movzwl  %sp, %edx
         movl    _w16_saved_esp, %eax
         cmpw    _w16_stack_sel, %cx
+        je      1f
+        cmpw    _w16_task_ss, %cx       /* a Win16 task's own stack (task16.c) */
         je      1f
         movl    $_w16_spare_top, %eax   /* called back on a foreign stack */
 1:      movw    _w16_flat_ss, %ss

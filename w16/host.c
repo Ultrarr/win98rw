@@ -16,12 +16,19 @@ u16 w16_stack_sel;
 u32 w16_stack_lin;
 int w16_trace;
 static u32 sp_top;              /* next 32 -> 16 frame goes below this */
+/* The stack 32 -> 16 calls go on: the shared one, or a Win16 task's own
+ * (its automatic data segment, task16.c) while the task's code has
+ * called out to us */
+u16 w16_task_ss;
+static u16 cur_ss;
+static u32 cur_lin;
 static u16 thunk_sel;
 static u8 *thunk;
 static u32 thunk_next = STUB0;
 static int inited;
 static u16 int21_stub;
 static void int21_hook(void);
+static void int21_register(void);
 
 /* built-in modules by index (the high word of a stub id) */
 static const struct w16builtin *const builtins[] = { &w16_kernel, &w16_dibeng, &w16_user, &w16_ddhal, &w16_gdi,
@@ -226,6 +233,14 @@ void *w16_lin(segptr p)
 static void put16(u8 *p, u16 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); }
 static void put32(u8 *p, u32 v) { put16(p, (u16)v); put16(p + 2, (u16)(v >> 16)); }
 
+static int init(void);
+int w16_host_init(void)
+{
+    if (inited)
+        int21_register();
+    return init();
+}
+
 static int init(void)
 {
     if (inited)
@@ -245,6 +260,8 @@ static int init(void)
     if (!w16_stack_sel || !thunk_sel)
         return -1;
     sp_top = STACK_SIZE - 16;
+    cur_ss = w16_stack_sel;
+    cur_lin = w16_stack_lin;
     /* return stub: JMP FAR w16_ret32 (32-bit offset in 16-bit code) */
     thunk[RETSTUB] = 0x66;
     thunk[RETSTUB + 1] = 0xEA;
@@ -275,6 +292,15 @@ static void int21_hook(void)
     p[14] = 0x66; p[15] = 0xCF;                     /* IRETD */
     int21_stub = (u16)thunk_next;
     thunk_next += STUBLEN;
+    int21_register();
+}
+
+/* the stub for INT 21h of 16-bit code in the current address space (each
+ * process has its own: W16_Init and W16_RunTask call this) */
+static void int21_register(void)
+{
+    if (!int21_stub)
+        return;
     struct { u32 off; u16 sel; } __attribute__((packed)) ve = { 0, 0 };
     u32 eax = 0x168A, edi = 0;
     u16 es = 0;
@@ -392,18 +418,22 @@ void w16_dispatch(u32 sp, u32 ss)
 {
     u32 base = (u16)ss == w16_stack_sel ? w16_stack_lin : w16_sel_base((u16)ss);
     struct w16frame *f = (struct w16frame *)(base + (sp & 0xFFFF));
-    u32 saved = sp_top;
-    if ((u16)ss == w16_stack_sel)
+    u32 saved = sp_top, saved_lin = cur_lin;
+    u16 saved_ss = cur_ss;
+    if ((u16)ss == w16_stack_sel || (w16_task_ss && (u16)ss == w16_task_ss)) {
         sp_top = (sp & 0xFFFF) - 8;
-    else
+        cur_ss = (u16)ss;
+        cur_lin = base;
+    } else
         w16_log("call on a foreign stack %x:%x", ss, sp);
+#define sp_top_restore() (sp_top = saved, cur_ss = saved_ss, cur_lin = saved_lin)
     if (f->id == INT21_ID) {        /* after the id: EIP, CS, EFLAGS of the INT */
         u32 *fl = (u32 *)(f->args + 4);
         if (w16_int21(f))
             *fl |= 1;
         else
             *fl &= ~1u;
-        sp_top = saved;
+        sp_top_restore();
         w16_jret[0] = (u32)int21_stub + 14;
         w16_jret[1] = thunk_sel;
         return;
@@ -416,7 +446,7 @@ void w16_dispatch(u32 sp, u32 ss)
         unimpl[i].said = 1;
         f->eax &= 0xFFFF0000u;
         f->edx &= 0xFFFF0000u;
-        sp_top = saved;
+        sp_top_restore();
         w16_jret[0] = unimpl[i].stub + 14u;
         w16_jret[1] = thunk_sel;
         return;
@@ -428,7 +458,7 @@ void w16_dispatch(u32 sp, u32 ss)
     u32 r = e->fn ? e->fn(f) : 0;
     f->eax = (f->eax & 0xFFFF0000u) | (r & 0xFFFF);
     f->edx = (f->edx & 0xFFFF0000u) | (r >> 16);
-    sp_top = saved;
+    sp_top_restore();
     w16_jret[0] = stubs[f->id >> 16][f->id & 0xFFFF] + 14;
     w16_jret[1] = thunk_sel;
     if (w16_pop >= 0) {             /* a variable argument count */
@@ -450,22 +480,46 @@ u32 w16_call(segptr fn, struct w16regs *r, const u16 *args, int n)
         r->ds = w16_stack_sel;
     w16_lock();
     u32 sp = (sp_top - 4 - 2 * (u32)n) & ~1u;
-    if (sp < 0x800) {
+    if (sp < (cur_ss == w16_stack_sel ? 0x800u : 0x100u) || sp > sp_top) {
         w16_unlock();
         w16_log("16-bit stack exhausted");
         return 0;
     }
-    u16 *st = (u16 *)(w16_stack_lin + sp);
+    u16 *st = (u16 *)(cur_lin + sp);
     st[0] = RETSTUB;
     st[1] = thunk_sel;
     for (int i = 0; i < n; i++)
         st[2 + (n - 1 - i)] = args[i];
     u32 saved = sp_top;
     sp_top = sp;
-    w16_call16_asm(OFFOF(fn), SELOF(fn), w16_stack_sel, (u16)sp, r);
+    w16_call16_asm(OFFOF(fn), SELOF(fn), cur_ss, (u16)sp, r);
     sp_top = saved;
     w16_unlock();
     return ((r->edx & 0xFFFF) << 16) | (r->eax & 0xFFFF);
+}
+
+/* A Win16 task's start: its entry point on its own stack ss:sp (the
+ * registers as the loader sets them); calls the task makes into us and
+ * back stay on that stack. Returns AX if the entry point returns. */
+u32 w16_start_task(segptr fn, struct w16regs *r, u16 ss, u16 sp)
+{
+    w16_lock();
+    u32 saved = sp_top, saved_lin = cur_lin;
+    u16 saved_ss = cur_ss;
+    w16_task_ss = ss;
+    cur_ss = ss;
+    cur_lin = w16_sel_base(ss);
+    sp = (u16)((sp - 4) & ~1u);
+    u16 *st = (u16 *)(cur_lin + sp);
+    st[0] = RETSTUB;
+    st[1] = thunk_sel;
+    sp_top = sp;
+    w16_call16_asm(OFFOF(fn), SELOF(fn), ss, sp, r);
+    sp_top = saved;
+    cur_ss = saved_ss;
+    cur_lin = saved_lin;
+    w16_unlock();
+    return r->eax & 0xFFFF;
 }
 
 /* ----------------------------------------------------------- exported */
@@ -474,6 +528,8 @@ EXPORT int WINAPI W16_Init(int trace)
 {
     if (trace)
         w16_trace = 1;
+    if (inited)
+        int21_register();               /* another process: its own address space */
     return init();
 }
 
@@ -521,12 +577,12 @@ EXPORT u32 WINAPI W16_CallBytes(segptr fn, u8 *bytes, u32 n, u32 map, struct w16
     n &= ~1u;
     w16_lock();
     u32 sp = (sp_top - 4 - n) & ~1u;
-    if (sp < 0x800 || n > 0x400) {
+    if (sp < (cur_ss == w16_stack_sel ? 0x800u : 0x100u) || sp > sp_top || n > 0x400) {
         w16_unlock();
         w16_log("16-bit stack exhausted");
         return 0;
     }
-    u8 *st = (u8 *)(w16_stack_lin + sp);
+    u8 *st = (u8 *)(cur_lin + sp);
     ((u16 *)st)[0] = RETSTUB;
     ((u16 *)st)[1] = thunk_sel;
     memcpy(st + 4, bytes, n);
@@ -534,11 +590,11 @@ EXPORT u32 WINAPI W16_CallBytes(segptr fn, u8 *bytes, u32 n, u32 map, struct w16
         if (map & (1u << i)) {
             u32 p = *(u32 *)(bytes + 4 * i);
             if (p >= (u32)bytes && p < (u32)bytes + n)
-                *(u32 *)(st + 4 + 4 * i) = SEGPTR(w16_stack_sel, sp + 4 + (p - (u32)bytes));
+                *(u32 *)(st + 4 + 4 * i) = SEGPTR(cur_ss, sp + 4 + (p - (u32)bytes));
         }
     u32 saved = sp_top;
     sp_top = sp;
-    w16_call16_asm(OFFOF(fn), SELOF(fn), w16_stack_sel, (u16)sp, r);
+    w16_call16_asm(OFFOF(fn), SELOF(fn), cur_ss, (u16)sp, r);
     sp_top = saved;
     memcpy(bytes, st + 4, n);
     w16_unlock();

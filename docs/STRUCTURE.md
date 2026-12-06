@@ -206,7 +206,7 @@ side of DirectDraw a display driver calls (`W16DDHAL`: `DDHAL_SetInfo`,
 boxes, `gdi16.c` the built-in GDI, `mmsys16.c` MMSYSTEM, TOOLHELP and
 WIN87EM, `sys16.c` COMMCTRL, VER, LZEXPAND, SHELL, OLE2NLS, KEYBOARD
 and COMMDLG, `spec16.c` the table of every known Win16 entry (generated
-by `tools/w16spec.py`; stubs for the ones not built in), `dos16.c` INT 21h of 16-bit
+by `tools/w16spec.py`; stubs for the ones not built in), `task16.c` Win16 tasks (16-bit Windows programs run in a process of `W16RUN.EXE`, `w32/w16run/`), `dos16.c` INT 21h of 16-bit
 code done with Win32 calls, `setupx16.c` the built-in SETUPX (the
 Windows 95 setup engine for 16-bit INF installers: INF files, logical
 disks, `GenInstall`, the copy queue). KERNEL32's side of the thunks
@@ -312,6 +312,7 @@ line. Its runs are in groups (`TEST_GROUPS=`, all by default):
 | `OVLTEST` | `tests/ovltest.c` | DirectDraw overlays: caps, FourCC codes, YUY2 and UYVY surfaces, UpdateOverlay with destination keys and stretching, moving, flipping, hiding, errors; with `W98RW_DDOVERLAY=soft` the overlay drawn by the CPU, read back from the primary |
 | `DXTEST` | `tests/dxtest.c` | DirectDraw: interfaces, modes, surfaces, Blt with colour keys, stretching and clipping, GetDC, palettes, flip, lost surfaces, Alt+Tab, Mode X, speed; a second run with `W98RW_DDCPU=pentium` |
 | `W16DLG.DLL` | `tests/w16dlg/` (Open Watcom C, `scripts/ow.sh`) | a 16-bit DLL in C that W16TEST calls: a dialog box, GDI, VER, LZEXPAND, MMSYSTEM timers |
+| `W16APP.EXE` | `tests/w16app/` (Open Watcom C) | a 16-bit Windows program W16TEST starts with CreateProcess: a Win16 task with a window and a message loop |
 | `W16MID.DRV` | `tests/w16mid/` (Open Watcom C) | a 16-bit MIDI output and mixer driver (modMessage, mxdMessage) for WINMM's native backend in CI |
 | `W16SND.DRV` | `tests/w16snd.asm` | a hand-made 16-bit wave driver (DriverProc, wodMessage) for WINMM's native backend in CI |
 | `HALTEST` + `W16DISP.DRV` | `tests/dxtest.c` built with `DXTEST_HAL`, `tests/w16disp.asm`, `tests/w16thal.c` | DirectDraw over a display driver's own HAL: the hand-made screen driver `W16DISP.DRV` and its HAL DLL `W16THAL.DLL` |
