@@ -219,37 +219,64 @@ static int add_face(HANDLE h, const char *path, u32 off, int index)
     return 1;
 }
 
-static int load_dll(void)
+/* W98TTF.DLL is looked for when the first font is added and loaded only
+ * when the first glyph is made: a process that draws no TrueType text
+ * (and every process with TRUETYPE off) does not map FreeType at all */
+static char dll_path[MAX_PATH];
+static int dll_found = -1;          /* -1: not looked for yet */
+
+static int find_dll(void)
 {
-    if (dll)
-        return 1;
+    if (dll_found >= 0)
+        return dll_found;
     char p[MAX_PATH];
     DWORD n = GetModuleFileNameA(GetModuleHandleA("GDI32.DLL"), p, sizeof p);
     while (n && p[n - 1] != '\\' && p[n - 1] != ':')
         n--;
+    dll_found = 0;
     if (n && n + 11 < sizeof p) {
         memcpy(p + n, "W98TTF.DLL", 11);
-        dll = LoadLibraryA(p);
+        if (GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES) {
+            memcpy(dll_path, p, n + 11);
+            dll_found = 1;
+        }
     }
-    if (!dll)
-        dll = LoadLibraryA("W98TTF.DLL");
-    if (!dll)
+    if (!dll_found) {
+        char *f;
+        if (SearchPathA(NULL, "W98TTF.DLL", NULL, sizeof dll_path, dll_path, &f))
+            dll_found = 1;
+    }
+    return dll_found;
+}
+
+static int load_dll(void)
+{
+    if (dll)
+        return 1;
+    if (!find_dll())
         return 0;
-    ft_open = (void *)GetProcAddress(dll, "W98TT_Open");
-    ft_glyph = (void *)GetProcAddress(dll, "W98TT_Glyph");
-    ft_outline = (void *)GetProcAddress(dll, "W98TT_Outline");
-    ft_hold = (void *)GetProcAddress(dll, "W98TT_Hold");
+    HMODULE h = LoadLibraryA(dll_path);
+    if (!h) {
+        dll_found = 0;
+        return 0;
+    }
+    ft_open = (void *)GetProcAddress(h, "W98TT_Open");
+    ft_glyph = (void *)GetProcAddress(h, "W98TT_Glyph");
+    ft_outline = (void *)GetProcAddress(h, "W98TT_Outline");
+    ft_hold = (void *)GetProcAddress(h, "W98TT_Hold");
     if (!ft_open || !ft_glyph || !ft_outline || !ft_hold) {
-        dll = NULL;
+        FreeLibrary(h);
+        dll_found = 0;
         return 0;
     }
+    dll = h;
     return 1;
 }
 
 /* a .TTF or .TTC file: the faces added (0: none, or no W98TTF.DLL) */
 int tt_add(const char *path)
 {
-    if (!load_dll()) {
+    if (!find_dll()) {
         dbgout("gdi: no W98TTF.DLL for %s\n", path);
         return 0;
     }
@@ -474,7 +501,7 @@ static const struct face *instance(struct ttfont *t, int ppem, int flags, int cp
 const struct face *tt_match(const LOGFONTA *lf, int *score)
 {
     *score = 0;
-    if (!ntt || !dll)
+    if (!ntt || dll_found != 1)
         return NULL;
     const char *want = lf->lfFaceName, *fam = family_of(want);
     int named = fam != NULL;
@@ -604,7 +631,7 @@ static u8 *pool_get(struct ttinst *i, unsigned n)
 static int font_open(struct ttfont *t)
 {
     if (!t->ft && !t->ft_failed) {
-        t->ft = ft_open(t->path, t->index);
+        t->ft = load_dll() ? ft_open(t->path, t->index) : NULL;
         t->ft_failed = !t->ft;
     }
     return t->ft != NULL;
@@ -1116,4 +1143,4 @@ out:
 
 EXPORT DWORD WINAPI GetKerningPairsA(HDC h, DWORD n, LPKERNINGPAIR k) { return 0; }
 
-int tt_available(void) { return ntt && dll; }
+int tt_available(void) { return ntt && dll_found == 1; }

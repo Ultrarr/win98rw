@@ -81,8 +81,10 @@ name them in SYSTEM.INI.
 and metrics of `.TTF` and `.TTC` files itself; the glyphs come from
 `W98TTF.DLL`, which is FreeType 2.14.3 (its TrueType driver, the SFNT
 tables and the monochrome rasterizer only, 103 KiB) with our glue. GDI32
-loads it only when there are TrueType fonts; it lives in the shared
-arena below GDI32 (0BF000000h), one copy for all processes.
+loads it only when the first TrueType glyph is made, so with `TRUETYPE`
+off and no program drawing TrueType text it is not in memory at all
+(about 240 KB less at the desktop); it lives in the shared arena below
+GDI32 (0BF000000h), one copy for all processes.
 
 - Fonts come from the key Windows 98 keeps them in,
   `HKLM\Software\Microsoft\Windows\CurrentVersion\Fonts` (a name
