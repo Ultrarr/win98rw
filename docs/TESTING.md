@@ -303,7 +303,11 @@ WSS ID port, so those native drivers cannot be checked in QEMU.
 
 In CI, `native.img` (group `sound`) runs `SNDTEST` and `DSTEST` through
 the hand-made test driver `W16SND.DRV` (`tests/w16snd.asm`): no hardware,
-it marks headers done by `timeGetTime` and answers `GETPOS`.
+it marks headers done by `timeGetTime` and answers `GETPOS`. A second
+test driver, `W16MID.DRV` (`tests/w16mid/`, C), loaded through
+`W98RW_DRV16MORE`, has a MIDI output device and a mixer: SNDTEST checks
+117-123 send it short and long MIDI messages, set its volume, and see the
+wave volume reach its mixer.
 
 ### DirectSound
 

@@ -700,6 +700,48 @@ static void check_mixer(void)
     mixerClose(mx);
 }
 
+/* A native driver's MIDI output and mixer (native.img: W16MID.DRV, a
+ * 16-bit test driver in C, tests/w16mid): messages reach the driver
+ * whole, running status filled in; a system exclusive comes back done;
+ * the volume is the driver's; the wave line's volume goes to its mixer.
+ * The driver's own DRV_USER messages tell what it got. */
+static void check_native_midi(void)
+{
+    UINT n = midiOutGetNumDevs(), id = n;
+    MIDIOUTCAPSA c;
+    for (UINT i = 0; i < n; i++)
+        if (midiOutGetDevCapsA(i, &c, sizeof c) == 0 && !lstrcmpA(c.szPname, "W16MID synth"))
+            id = i;
+    if (id == n)
+        return;
+    midiOutGetDevCapsA(id, &c, sizeof c);
+    CHECK(117, c.wVoices == 24 && c.wTechnology == MOD_SYNTH, "the native MIDI device's caps");
+    HMIDIOUT h;
+    CHECK(118, midiOutOpen(&h, id, 0, 0, 0) == 0, "midiOutOpen of the native MIDI device");
+    midiOutShortMsg(h, 0x7F3C90);
+    DWORD got = midiOutMessage(h, DRV_USER + 1, 0, 0);
+    midiOutShortMsg(h, 0x403E);         /* running status */
+    DWORD got2 = midiOutMessage(h, DRV_USER + 1, 0, 0);
+    CHECK(119, got == 0x7F3C90 && got2 == 0x403E90, "short messages to the native driver");
+    static char sx[6] = { (char)0xF0, 0x7E, 0x7F, 0x09, 0x01, (char)0xF7 };
+    MIDIHDR mh = { 0 };
+    mh.lpData = sx;
+    mh.dwBufferLength = sizeof sx;
+    CHECK(120, midiOutPrepareHeader(h, &mh, sizeof mh) == 0 && midiOutLongMsg(h, &mh, sizeof mh) == 0 &&
+          (mh.dwFlags & MHDR_DONE) && midiOutMessage(h, DRV_USER + 2, 0, 0) == (6 << 8 | 0xF0),
+          "a system exclusive to the native driver");
+    midiOutUnprepareHeader(h, &mh, sizeof mh);
+    DWORD v = 0;
+    CHECK(121, midiOutSetVolume(h, 0x80004000) == 0 && midiOutGetVolume(h, &v) == 0 && v == 0x80004000,
+          "the native MIDI device's volume");
+    waveOutSetVolume((HWAVEOUT)0, 0x40008000);
+    DWORD wl = midiOutMessage(h, DRV_USER + 3, 0, 0), sp = midiOutMessage(h, DRV_USER + 5, 0, 0);
+    waveOutSetVolume((HWAVEOUT)0, 0xFFFFFFFF);
+    CHECK(122, wl == 0x8000 && sp == 0xFFFF, "the wave volume through the native driver's mixer");
+    CHECK(123, midiOutReset(h) == 0 && midiOutClose(h) == 0, "midiOutClose of the native MIDI device");
+    say("SNDTEST: native MIDI device and mixer\r\n");
+}
+
 void __stdcall start(void)
 {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -729,6 +771,7 @@ void __stdcall start(void)
     num("MIDI ports", (long)midiOutGetNumDevs());
     if (!spk)
         check_fm();
+    check_native_midi();
     say("SNDTEST: PASS\r\n");
     ExitProcess(0);
 }
