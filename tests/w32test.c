@@ -770,11 +770,24 @@ static void long_names(void)
         fail(87, "long-named files and directory deleted");
 }
 
-/* The tables of processes, handles and objects grow on demand (no fixed
- * 16 processes, 256 handles or 256 objects any more): many of each at
- * once, all usable, then all gone and the slots used again. */
+/* The tables of processes, threads, handles, objects and memory blocks
+ * grow on demand, in KERNEL32 and in the kernel (no fixed 16 or 31
+ * processes, 64 threads, 256 handles or objects, 512 memory blocks any
+ * more): many of each at once, all usable, then all gone and the slots
+ * used again. */
 #define N_EVENTS 2000
-#define N_CHILDREN 18
+#define N_CHILDREN 40
+#define N_THREADS 100
+#define N_REGIONS 1000
+
+static volatile LONG th_started;
+static HANDLE th_go;
+
+static DWORD WINAPI th_many(LPVOID p)
+{
+    InterlockedIncrement((LONG *)&th_started);
+    return WaitForSingleObject(th_go, 20000) == WAIT_OBJECT_0 ? (DWORD)p : 0xFFFFFFFFu;
+}
 
 static void stress_test(void)
 {
@@ -808,22 +821,56 @@ static void stress_test(void)
     PROCESS_INFORMATION pi[N_CHILDREN];
     for (int i = 0; i < N_CHILDREN; i++)
         if (!CreateProcessA(me, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi[i]))
-            fail(94, "18 child processes at once");
+            fail(94, "40 child processes at once");
     for (int i = 0; i < N_CHILDREN; i++)
         for (int j = 0; j < i; j++)
             if (pi[i].dwProcessId == pi[j].dwProcessId || pi[i].dwThreadId == pi[j].dwThreadId)
-                fail(94, "18 children: ids of their own");
+                fail(94, "40 children: ids of their own");
     SetEvent(go);
     for (int i = 0; i < N_CHILDREN; i++) {
         DWORD code = 99;
         if (WaitForSingleObject(pi[i].hProcess, 20000) != WAIT_OBJECT_0 ||
             !GetExitCodeProcess(pi[i].hProcess, &code) || code != 0)
-            fail(95, "18 children wait for one event and end");
+            fail(95, "40 children wait for one event and end");
         CloseHandle(pi[i].hThread);
         CloseHandle(pi[i].hProcess);
     }
     CloseHandle(go);
-    say("W32TEST: 2000 events and 18 processes at once\r\n");
+
+    /* more threads at once than the kernel's old 64 */
+    static HANDLE th[N_THREADS];
+    th_go = CreateEventA(NULL, TRUE, FALSE, NULL);
+    th_started = 0;
+    for (int i = 0; i < N_THREADS; i++)
+        if (!(th[i] = CreateThread(NULL, 0x10000, th_many, (LPVOID)(i + 1), 0, NULL)))
+            fail(96, "100 threads at once");
+    for (int i = 0; i < 500 && th_started < N_THREADS; i++)
+        Sleep(10);
+    if (th_started != N_THREADS)
+        fail(96, "100 threads all run");
+    SetEvent(th_go);
+    for (int i = 0; i < N_THREADS; i++) {
+        DWORD code = 0;
+        if (WaitForSingleObject(th[i], 20000) != WAIT_OBJECT_0 || !GetExitCodeThread(th[i], &code) ||
+            code != (DWORD)i + 1)
+            fail(97, "100 threads wait for one event and end");
+        CloseHandle(th[i]);
+    }
+    CloseHandle(th_go);
+
+    /* more VirtualAlloc reservations than the kernel's old 512 memory
+     * blocks (for all processes together), each with a page committed */
+    static char *rg[N_REGIONS];
+    for (int i = 0; i < N_REGIONS; i++) {
+        rg[i] = VirtualAlloc(NULL, 0x10000, MEM_RESERVE, PAGE_READWRITE);
+        if (!rg[i] || VirtualAlloc(rg[i] + 0x1000, 0x1000, MEM_COMMIT, PAGE_READWRITE) != rg[i] + 0x1000)
+            fail(98, "1000 VirtualAlloc reservations at once");
+        rg[i][0x1000] = (char)i;
+    }
+    for (int i = 0; i < N_REGIONS; i++)
+        if (rg[i][0x1000] != (char)i || !VirtualFree(rg[i], 0, MEM_RELEASE))
+            fail(99, "1000 reservations keep their memory and are freed");
+    say("W32TEST: 2000 events, 40 processes, 100 threads and 1000 reservations at once\r\n");
 }
 
 void __stdcall start(void)
