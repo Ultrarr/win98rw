@@ -224,11 +224,11 @@ Left:
 
 - [ ] Starting a PE straight from the DOS command line (without `W32RUN`)
 - [ ] Waitable timers
-- [ ] Memory protection and paging: `VirtualProtect` changes nothing (all
-  pages of a program are writable, no `PAGE_GUARD`); there is no swap
-  file (`GlobalMemoryStatus` reports none); program images and file
-  mappings are read into memory whole when loaded or viewed, not paged
-  in from the file
+- [ ] Memory protection: `VirtualProtect` changes nothing (all pages of a
+  program are writable, no `PAGE_GUARD`)
+- [ ] Program images and file mappings are read into memory whole when
+  loaded or viewed, not paged in from the file (their pages do go to the
+  swap file, [SWAP.md](SWAP.md), like any other memory)
 - [ ] A more compact registry tree (a full 1 MB SYSTEM.DAT takes about as
   much heap)
 - [ ] The Winamp browser window stays empty (it hosts Internet Explorer)

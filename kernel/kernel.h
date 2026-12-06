@@ -88,6 +88,33 @@ void mm_unmap_n(uptr lin, u32 n, int free_frames);  /* n pages; their frames fre
 int mm_commit(uptr lin, u32 n, u32 spare);  /* promise frames to n pages; 0 if short */
 void mm_decommit(uptr lin, u32 n);          /* frames and promises back */
 int mm_demand_fault(uptr lin);              /* #PF: 1 if handled */
+int mm_fault(uptr lin, int user);           /* the same; user: a program's own fault */
+void mm_pins_clear(void);                   /* the kernel was entered from a program */
+int mm_pinned(uptr lin);                    /* the kernel works on that page for a program */
+int mm_user_hold(uptr lin, u32 n, int write);  /* a transfer's buffer: in memory, and kept */
+u32 *mm_pte_ptr(uptr lin);                  /* swap.c: the entry in the running context */
+void mm_pte_to_swap(u32 *pte, u32 slot);    /* swap.c: the page is in slot now, its frame freed */
+int mm_pte_swapped(u32 pte);
+int mm_pte_pinned(u32 pte);
+
+/* swap.c: paging to disk (docs/SWAP.md) */
+void swap_init(void);
+int swap_active(void);                      /* the swap file may be used (made or not) */
+int swap_read(u32 slot, u32 frame);         /* a page of the file into frame: 0 or -1 */
+int swap_make_free(u32 want, int may_open); /* pages out until want frames are free; 1 if they are */
+int swap_prepare(void);                     /* the file made now if it is to be (a safe place) */
+u32 swap_backing(void);                     /* free slots that back promises (mm.c) */
+int dpmi_swap_possible(void);               /* the desktop's pages may go out now */
+u32 mm_commit_frames(void);                 /* what may be promised, the swap file's room with it */
+int mm_overcommitted(void);
+void swap_slot_free(u32 slot);
+int swap_used(void);                        /* a page is in the file */
+u32 swap_total_pages(void);
+u32 swap_free_pages(void);
+void swap_report(void);                     /* counters to the log */
+/* dpmi.c: the next page of the desktop's memory to go out; live: it is in
+ * the running page tables (INVLPG); *lin its address */
+u32 *dpmi_swap_victim(uptr *lin, int *live);
 extern volatile u32 irq_events;            /* hardware interrupts but the timer (cpu.c) */
 void wake_input_waiters(void);             /* as if such an interrupt came (cpu.c) */
 u32 mm_phys_free_frames(void);              /* holding nothing now (with promised ones) */

@@ -8,8 +8,9 @@
  *
  * Linear space for _PageReserve: 0xE0000000-0xF0000000, between the map
  * of all physical memory (at most 512 MiB from 0xC0000000) and device
- * memory (mm_map_device, from 0xF0000000). All memory here is locked:
- * nothing is paged, so the lock services only answer. */
+ * memory (mm_map_device, from 0xF0000000). All memory here is locked;
+ * _LinPageLock on a program's pages keeps them out of the swap file
+ * (docs/SWAP.md). */
 #include "kernel.h"
 #include "vmmint.h"
 
@@ -247,7 +248,13 @@ static u32 global(u32 lin)
  * the address to use in any context */
 static u32 c_lin_page_lock(u32 pg, u32 n, u32 flags)
 {
-    (void)n;
+    /* a program's pages (a VxD's DMA buffer, say): brought in from the
+     * swap file and never sent there again (mm_lin2phys pins them) */
+    for (u32 i = 0; i < n && i < 0x100000; i++) {
+        u32 lin = (pg + i) << 12;
+        if (lin >= 0x400000u && lin < KBASE)
+            mm_lin2phys(lin);
+    }
     return (flags & PAGEMAPGLOBAL) ? global(pg << 12) : 1;
 }
 

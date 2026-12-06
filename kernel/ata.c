@@ -795,6 +795,11 @@ int ata_idle(void)
     return rq.result != 1;
 }
 
+int ata_sync_busy(void)
+{
+    return rq.result == 1 && !rq.async;
+}
+
 /* a request may wait for its interrupt on channel ch now */
 static int by_irq(u32 ch)
 {
