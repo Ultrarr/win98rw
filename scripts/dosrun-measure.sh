@@ -14,7 +14,7 @@ source "$root/scripts/cpu.sh"
 out=$b/dosrun
 mkdir -p "$out"
 hd=$out/hd.img
-cp "$b/bench-hd.img" "$hd"
+cp "$b/bench.img" "$hd"
 
 mtype -i "$hd@@32256" ::/SHELL.INI | sed 's/^Probe=.*$/Fm=FM.EXE\r\nDrun=DRUNTEST.EXE \/M\r/' > "$out/SHELL.INI"
 mcopy -o -i "$hd@@32256" "$out/SHELL.INI" "$b/DRUNTEST.EXE" "$b/DPMITEST.COM" ::/
@@ -26,8 +26,7 @@ for p in "486 486,tsc=on 20 5" "pentium pentium,mmx=on 32 3"; do
     "$qemu" -cpu "$2" -m "$3" -icount "shift=$4,sleep=off" \
         -rtc base=2026-01-15T12:00:00 -vga cirrus -display none -no-reboot \
         -nic none -monitor none -serial none -debugcon "file:$log" \
-        -drive "file=$b/bench.img,format=raw,if=floppy,snapshot=on" \
-        -drive "file=$hd,format=raw,if=ide,index=0,snapshot=on" -boot a &
+        -drive "file=$hd,format=raw,if=ide,index=0,snapshot=on" -boot c &
     pid=$!
     start=$(date +%s)
     until grep -q 'DRUNTEST: measured\|DRUNTEST: FAIL\|panic' "$log" 2>/dev/null; do

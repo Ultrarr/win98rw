@@ -192,8 +192,6 @@ jobs:
             ${{ matrix.dir }}/input.img
             ${{ matrix.dir }}/test.img
             ${{ matrix.dir }}/bench.img
-            ${{ matrix.dir }}/bench-hd.img
-            ${{ matrix.dir }}/hd.img
             ${{ matrix.dir }}/logs/
           if-no-files-found: warn
 

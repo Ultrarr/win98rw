@@ -224,9 +224,9 @@ with these packages and compilers in `PATH`.
 
 | `make` target | What it does |
 |---|---|
-| `all` (default) | all programs and floppy images; `CPU=pmmx` or `CPU=p2` for the Pentium MMX or Pentium II/Crusoe build in `build/pmmx/` or `build/p2/` ([BUILD.md](BUILD.md)); every target takes `CPU=` |
+| `all` (default) | all programs and disk images; `CPU=pmmx` or `CPU=p2` for the Pentium MMX or Pentium II/Crusoe build in `build/pmmx/` or `build/p2/` ([BUILD.md](BUILD.md)); every target takes `CPU=` |
 | `cpus` | `images` of all three CPU builds |
-| `images` | the floppies and test disks (`scripts/mkimages.sh`) and the `system.img` system disk (`scripts/mksystem.sh`) in `build/`; what each image holds: [TESTING.md](TESTING.md#images) |
+| `images` | the test disks (`scripts/mkimages.sh`) and the `system.img` system disk (`scripts/mksystem.sh`), all made by `scripts/disk.sh`, in `build/`; what each image holds: [TESTING.md](TESTING.md#images) |
 | `usb` | `usb.img` with a USB mouse, keyboard, flash drive and FTDI serial adapter: UHCI on the 486/20 MiB and Pentium III profiles, OHCI on the Pentium III profile (`USBTEST`, [USB.md](USB.md#tests)); `scripts/qemu-input.py` moves the mouse, types and pulls the stick out and back, `scripts/usbser-peer.py` is the far end of the serial line, `fsck.fat` checks the stick |
 | `system` | the same; `SYSTEM_MB=n` sets the size of `system.img`, `VCREDIST=1` adds the Visual C++ runtime installers ([VCREDIST.md](VCREDIST.md)), `DRIVERPACK=1` the driver pack ([DRIVERPACK.md](DRIVERPACK.md)) |
 | `test` | `all` + `hosttest` + running `test.img` in QEMU (`scripts/test-qemu.sh`) |
@@ -245,7 +245,7 @@ How the parts are built:
 - Win32: MinGW with `-nostdlib`; the system DLLs import only each other,
   programs import only our DLLs; `.rc` resources are built by
   `tools/mkres.py`;
-- the registry of the test floppies: `tests/registry/base.reg` →
+- the registry of the test disks: `tests/registry/base.reg` →
   `tools/mkreg` → `SYSTEM.DAT`/`USER.DAT`, then the host `drvinst`
   installs `tests/drivers/TESTDRV.INF`;
 - FreeDOS: `scripts/freedos.sh` builds the kernel from freedos-libretto
@@ -261,7 +261,7 @@ line. Its runs are in groups (`TEST_GROUPS=`, all by default):
 
 | Group | Runs |
 |---|---|
-| `main` | `test.img` with the `hd.img` IDE disk (16 MiB, one FAT16 partition, C:) and a Sound Blaster 16, on three profiles: 486/20 MiB, Pentium MMX/32 MiB, Pentium III/64 MiB. `scripts/qemu-input.py` types DITEST's keys and moves its mouse through the QEMU monitor, `scripts/wavcheck.py` looks for the tests' tones in QEMU's recording of the card, and `fsck.fat` checks the copy of C: the run wrote to. A build for a newer CPU is also started on the CPU below it, where its loader must refuse |
+| `main` | `test.img` as the IDE disk C: with `floppy.img` in A: and a Sound Blaster 16, on three profiles: 486/20 MiB, Pentium MMX/32 MiB, Pentium III/64 MiB. `scripts/qemu-input.py` types DITEST's keys and moves its mouse through the QEMU monitor, `scripts/wavcheck.py` looks for the tests' tones in QEMU's recording of the card, and `fsck.fat` checks the copy of C: the run wrote to. A build for a newer CPU is also started on the CPU below it, where its loader must refuse |
 | `sound` | `sound.img` (`SNDTEST`, `DSTEST` and `RECTEST`, each twice, and `DMTEST`) with QEMU's `cs4231a` and `AC97` and an `adlib` for FM, on the 486 and Pentium III profiles; once more with no sound device, for the PC speaker (its samples come back from the counts the kernel logs, `W98RW_PCSPKTAP`, `scripts/pcspk2wav.py`); `rec.img` (`RECTEST /R`) with `AC97` recording a tone from ALSA's file plugin, when QEMU has ALSA; `wdmsnd.img` with `AC97` on the 486 and Pentium III profiles (`AC97WDM.SYS` on PortCls and KS, `KSTEST`, then `SNDTEST` and `DSTEST` through WINMM's wdm backend, [WDM.md](WDM.md#sound)); `wdmrec.img` (`RECTEST /R` through the same driver) with the recorded tone, like `rec.img`; `native.img` (`SNDTEST` and `DSTEST` through WINMM's native backend and the test driver `W16SND.DRV`) on the 486 and Pentium III profiles |
 | `video` | `video.img` on QEMU's Cirrus Logic card (`KDRVTEST`, `ACCTEST`, `GUITEST`, `DXTEST`, `D3DTEST`, `OVLTEST`, also as the older Cirrus chips and with DirectDraw on the HEL) and `ati.img` on its Radeon 7000 (`ACCTEST`, `D3DTEST`); `scripts/cursorshot.py` checks the hardware cursor in a screenshot; `wdm.img` with QEMU's `edu` device on the 486 and Pentium III profiles (`TESTWDM.SYS` and `WDMTEST`, [WDM.md](WDM.md#tests)) |
 | `system` | `system.img` as the primary IDE disk: it must reach the shell on the 486 and Pentium III profiles (`scripts/sysboot.py` waits for it and takes a screenshot) and with a CF card's geometry on a BIOS without the INT 13h extensions; then the tests in `C:\TESTS` run from the disk; `ifs.img` with `ifs-disk.img` as the second IDE disk on the 486 and Pentium III profiles (`IFSTEST.VXD`, `IFSDOS`, `IFSW32`) and `cd.iso` (`scripts/mkiso.py`) in the CD-ROM drive (`CDDOS`, `CDW32`) |
@@ -270,8 +270,8 @@ line. Its runs are in groups (`TEST_GROUPS=`, all by default):
 |---|---|---|
 | loader | `loader/` | `RESULT: PASS`: the kernel is running |
 | `V86TEST` | `tests/v86test.asm` | DOS in V86, the timer ticks, DOS files |
-| `C:\HDTEST` | `tests/hdtest.asm` (on `hd.img`) | the hard disk from VM 1: INT 13h (CHS and LBA) for the disk and the floppy, a program on C: starts, files on C: can be read and written |
-| `C:\FS\FSTEST` + `FSLOCK.COM` | `tests/fstest.c`, `tests/fslock.asm` (on `hd.img`) | the kernel's own disk from Win32 and DOS: files, directories, long names, listing, rename and move, free space, DOS and Win32 on the same file, the volume lock |
+| `HDTEST` | `tests/hdtest.asm` | the hard disk from VM 1: INT 13h (CHS and LBA) for the disk and the floppy, a program on C: starts, files on C: can be read and written |
+| `C:\FS\FSTEST` + `FSLOCK.COM` | `tests/fstest.c`, `tests/fslock.asm` | the kernel's own disk from Win32 and DOS: files, directories, long names, listing, rename and move, free space, DOS and Win32 on the same file, the volume lock |
 | `XMSTEST` | `tests/xmstest.asm` | XMS: blocks, moves, locking, resizing past free memory, HMA, A20 |
 | `PICTEST` | `tests/pictest.asm` | moving the PIC base to 50h and back |
 | `DPMITEST` | `tests/dpmitest.asm` | 32-bit DPMI client: descriptors, memory, IRQs, real-mode calls; `DPMITEST /B` (a stack in unmapped memory) and `/K` (a stack in the kernel) break their own stack and must be ended by the host with DOS going on |
@@ -299,7 +299,7 @@ line. Its runs are in groups (`TEST_GROUPS=`, all by default):
 | `SHELL /T` | `shell/` | taskbar buttons, Ctrl+Esc, the Start menu, starting DOS and Win32 programs |
 | `REGTEST` | `tests/regtest.c`, `tests/registry/REGTEST.REG` | the registry from Win32, REGEDIT import and export, the limits of names and values, the write to `SYSTEM.DAT` after a change |
 | `APPTEST` | `tests/apptest.c`, `apptest.rc` | what Winamp and IrfanView need: file mappings, profile structures, 16-bit file calls, polygon regions, RLE DIBs, hooks, dialog fonts, the common controls and a property sheet that runs itself, COMDLG32, SHELL32, OLE32, VERSION, WSOCK32, WINSPOOL, MSVCRT C++ exports, WM_NCCALCSIZE, class menus, owned window order, GetDIBColorTable, text measured in a proportional face, SendMessage between threads |
-| `C:\COM\COMTEST` + `COMTDLL.DLL` | `tests/comtest.c`, `tests/comtdll.c` (on `hd.img`, with `DSETUP.DLL`, the DirectPlay DLLs, `SHDOCVW.DLL` and `OLEAUT32.DLL`) | COM activation: a server that registers itself, loaded once and unloaded when unused, errors for classes without a server, ProgIDs, TreatAs, CoCreateInstanceEx, class objects of the program, a second thread; the DirectX version (registry, DSETUP, version resources) and DirectDraw, DirectSound, DirectPlay, DirectPlay 8 by CLSID; the WebBrowser control embedded in place as Winamp's Minibrowser does it; structured storage; type libraries (a small MSFT library made by the test: load, read, register, find, unregister) |
+| `COMTEST` + `COMTDLL.DLL` | `tests/comtest.c`, `tests/comtdll.c` (with `DSETUP.DLL`, the DirectPlay DLLs, `SHDOCVW.DLL` and `OLEAUT32.DLL`) | COM activation: a server that registers itself, loaded once and unloaded when unused, errors for classes without a server, ProgIDs, TreatAs, CoCreateInstanceEx, class objects of the program, a second thread; the DirectX version (registry, DSETUP, version resources) and DirectDraw, DirectSound, DirectPlay, DirectPlay 8 by CLSID; the WebBrowser control embedded in place as Winamp's Minibrowser does it; structured storage; type libraries (a small MSFT library made by the test: load, read, register, find, unregister) |
 | `REGEDIT /T` | `w32/regedit/` | the REGEDIT window |
 | `W16TEST` + `W16TEST.DRV` + `W16THAL.DLL` | `tests/w16test.c`, `tests/w16drv.asm`, `tests/w16thal.c` | Win16 host: loading NE, 32↔16 calls, KERNEL imports, DIBENG drawing, the DirectDraw escapes and a HAL DLL |
 | `ACCTEST` | `tests/acctest.c` | our chip drivers' 2D accelerator at 8 to 32 bpp: random fills, copies (overlapping both ways) and keyed copies against the same drawing by the CPU; GDI's fills and copies on the desktop; the hardware cursor, checked in a screenshot by `scripts/cursorshot.py` |
@@ -308,10 +308,10 @@ line. Its runs are in groups (`TEST_GROUPS=`, all by default):
 | `DXTEST` | `tests/dxtest.c` | DirectDraw: interfaces, modes, surfaces, Blt with colour keys, stretching and clipping, GetDC, palettes, flip, lost surfaces, Alt+Tab, Mode X, speed; a second run with `W98RW_DDCPU=pentium` |
 | `W16SND.DRV` | `tests/w16snd.asm` | a hand-made 16-bit wave driver (DriverProc, wodMessage) for WINMM's native backend in CI |
 | `HALTEST` + `W16DISP.DRV` | `tests/dxtest.c` built with `DXTEST_HAL`, `tests/w16disp.asm`, `tests/w16thal.c` | DirectDraw over a display driver's own HAL: the hand-made screen driver `W16DISP.DRV` and its HAL DLL `W16THAL.DLL` |
-| `RMTEST` | `tests/rmtest.c` | Direct3D Retained Mode: frames (positions, orientation, rotation, velocity, move callbacks, LookAt), .X loading (mesh builder and frames), pixel checks (lit and ambient-only face, texture, depth, a cube with two materials), Tick, a device on a window; runs from `C:\RM` |
+| `RMTEST` | `tests/rmtest.c` | Direct3D Retained Mode: frames (positions, orientation, rotation, velocity, move callbacks, LookAt), .X loading (mesh builder and frames), pixel checks (lit and ambient-only face, texture, depth, a cube with two materials), Tick, a device on a window |
 | `D3DTEST` | `tests/d3dtest.c` | Direct3D 3–7: interfaces and enumeration, devices on 16- and 32-bit targets, pixel checks (fill, fill rule, Gouraud, Z, textures, colour key, blending, fog, lighting, clipping), execute buffers, speed; a second run with `W98RW_D3DSPAN=generic` |
-| `C:\D3D8\D3D8TEST` | `tests/d3d8test.c` (on `hd.img`, with `D3D8.DLL`) | Direct3D 8: adapter, caps and formats, a full-screen device, pixel checks (clears, buffers, depth, lights, mipmapped textures), vertex shaders 1.1 (arithmetic, swizzles, relative addressing, clipping), state blocks, `Reset`, reference counts, speed of fixed function against shaders |
-| `C:\D3D9\D3D9TEST` | `tests/d3d9test.c` (on `hd.img`, with `D3D9.DLL`) | Direct3D 9: as D3D8TEST, plus the implicit swap chain, declarations with two streams, samplers, generated mipmaps, surface copies (`ColorFill`, `StretchRect`, `UpdateSurface`, `GetRenderTargetData`, `GetDC`), vertex shaders 2.0 with loops and branches, state block objects, queries |
+| `D3D8TEST` | `tests/d3d8test.c` | Direct3D 8: adapter, caps and formats, a full-screen device, pixel checks (clears, buffers, depth, lights, mipmapped textures), vertex shaders 1.1 (arithmetic, swizzles, relative addressing, clipping), state blocks, `Reset`, reference counts, speed of fixed function against shaders |
+| `D3D9TEST` | `tests/d3d9test.c` | Direct3D 9: as D3D8TEST, plus the implicit swap chain, declarations with two streams, samplers, generated mipmaps, surface copies (`ColorFill`, `StretchRect`, `UpdateSurface`, `GetRenderTargetData`, `GetDC`), vertex shaders 2.0 with loops and branches, state block objects, queries |
 | `AVITEST` | `tests/avitest.c` | Video for Windows: AVI files and streams, every frame of the Cinepak, Video 1 and RLE videos in `tests/video/` against FFmpeg's decoding (`frames.h`, made by `scripts/mkvideo.sh`), seeking, output formats, audio reads, the compression manager, DrawDib; MSACM32: each video's sound to PCM against the expected samples, PCM rate and channel conversion; MCI `avivideo`: status, plays in a window, full screen and with `mciSendCommand`, the picture after a play, notifications; MPEG-1 through MPGFILE.DLL against FFmpeg (`MPEG1.REF`) and an MCI play; MCIWnd |
 | `QZTEST` | `tests/qztest.c` | DirectShow: the filter graph through COM, RenderFile of the test videos, runs to the end and to a stop position, events, seeking, the picture by CRC, the video window owned and full screen; AMSTREAM: a video streamed frame by frame into a DirectDraw surface |
 | `SNDTEST` | `tests/sndtest.c` | WINMM: timers, waveOut, PlaySound, mmio, mixer; on the PC speaker also the clock against the RTC, Beep and its MIDI notes; the tones are checked by `scripts/wavcheck.py` from QEMU's recording |
@@ -325,8 +325,31 @@ line. Its runs are in groups (`TEST_GROUPS=`, all by default):
 
 The images these runs boot, and the ones for people (`system.img`,
 `interactive.img`, `input.img`), are described in
-[TESTING.md](TESTING.md#images). `bench.img` and `bench-hd.img` belong to
-the measurements ([BENCH.md](BENCH.md)).
+[TESTING.md](TESTING.md#images). `bench.img` belongs to the measurements
+([BENCH.md](BENCH.md)).
+
+### Test disks
+
+Every run boots a hard disk image of its own as C: (no floppies; the
+size follows the files). `scripts/mkimages.sh` puts the same files on
+all of them, the "test set": the kernel, the system DLLs and programs,
+the fonts, every test program, the configuration (`SYSTEM.INI` and the
+registry with `TESTDRV.INF` installed) in `C:\`, and the tests that need
+a folder of their own in it (`C:\FS`, `C:\TT`, `C:\VIDEO`, `C:\PACK`,
+`C:\W4G`). A disk differs from the others in its `AUTOEXEC.BAT` and, for
+a few, in its configuration (the WDM disks have a driver installed). To
+add a test:
+
+1. build its program in `make images` (the `images:` prerequisites in
+   the `Makefile`) and add it to `set_files` in `scripts/mkimages.sh`, or
+   copy it into a folder of the test set there if it needs one;
+2. add its `/T` line to the `AUTOEXEC.BAT` of the disk whose run should
+   start it (the `disk NAME.img -- lines...` calls), or add a new disk
+   with a `disk` call of its own;
+3. add its PASS line to the run's list in `scripts/test-qemu.sh` (a new
+   disk needs a run there, in one of the groups);
+4. if it is useful on a laptop too, add it to `tests` in
+   `scripts/mksystem.sh` (`C:\TESTS` on the system disk).
 
 Useful when debugging:
 

@@ -24,23 +24,24 @@ names=("$@")
 for v in "${names[@]}"; do
     img="$tmp/try.img"
     cp "$b/test.img" "$img"
+    c="$img@@32256"                 # the partition of the test disk
     if ((ios)); then
-        mmd -i "$img" ::/SYSTEM/IOSUBSYS 2>/dev/null
-        mcopy -o -i "$img" "$dir/$v" ::/SYSTEM/IOSUBSYS/
+        mmd -i "$c" ::/SYSTEM/IOSUBSYS 2>/dev/null
+        mcopy -o -i "$c" "$dir/$v" ::/SYSTEM/IOSUBSYS/
         run=TESTVXD.VXD
     else
-        mcopy -o -i "$img" "$dir/$v" ::/
+        mcopy -o -i "$c" "$dir/$v" ::/
         run=$v
     fi
     { printf '@ECHO OFF\r\n'
       [[ -n ${BLASTER:-} ]] && printf 'SET BLASTER=%s\r\n' "$BLASTER"
       ((ios)) && printf 'SET W98RW_IOSLOG=1\r\n'
       printf 'W98RW /T %s\r\nDONE\r\n' "$run"; } > "$tmp/AUTOEXEC.BAT"
-    mcopy -o -i "$img" "$tmp/AUTOEXEC.BAT" ::/
+    mcopy -o -i "$c" "$tmp/AUTOEXEC.BAT" ::/
     timeout 20 qemu-system-i386 -cpu pentium3 -m 64 -display none -no-reboot -nic none \
         -monitor none -serial none -debugcon "file:$tmp/log" \
         -device isa-debug-exit,iobase=0xf4,iosize=0x01 ${QEMU_EXTRA:-} \
-        -drive "file=$img,format=raw,if=floppy,snapshot=on" -boot a >/dev/null 2>&1
+        -drive "file=$img,format=raw,if=ide,snapshot=on" -boot c >/dev/null 2>&1
     if grep -q PANIC "$tmp/log"; then st=CRASH
     elif ! grep -q 'ALL TESTS DONE' "$tmp/log"; then st=HANG
     elif ((ios)); then

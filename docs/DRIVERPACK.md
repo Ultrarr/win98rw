@@ -231,7 +231,7 @@ miss, is in [DRIVERPACK-SURVEY.md](DRIVERPACK-SURVEY.md).
 ## Test
 
 `test.img`'s run on QEMU has `W32RUN DRVINST /T /Q /F /A C:\PACK` with the
-small pack in `tests/drivers/pack` (made into `C:\PACK` on `hd.img`, its
+small pack in `tests/drivers/pack` (made into `C:\PACK` on `test.img`, its
 file compressed by `scripts/mkszdd.py`): DRVINST finds the i440FX host
 bridge and the PIIX3 on the PCI bus, makes the index on the machine,
 must rank the exact id over a newer class-code match and the newer of

@@ -207,7 +207,7 @@ Committee, 1991) and Intel's documentation of V86 mode and IOPL, see
 Tests (main group): `DOSPRMPT /T` types `DPMITEST /T` into its window
 (16- and 32-bit clients, ports, CLI/STI, a timer IRQ that comes while the
 client is in real mode, a real-mode callback) and runs Open Watcom's
-`WMAKE.EXE` under `DOS4GW.EXE` (`C:\W4G` on `hd.img`, fetched by
+`WMAKE.EXE` under `DOS4GW.EXE` (`C:\W4G` on `test.img`, fetched by
 `scripts/dos4gw.sh`); `GUITEST` starts `DPMITEST.COM` with
 `CreateProcess`, which opens a DOS window for it.
 

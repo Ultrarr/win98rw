@@ -14,7 +14,7 @@
  *     (device_del, device_add): its letter goes and comes back, and the
  *     file written before is still there.
  * "USBTEST /T /D", after DOS made D:\DOSDIR on the flash drive (D:, after
- * the IDE disk's C:), copied DONE.COM into it and HELLO.TXT to A:\HELLO2.TXT:
+ * the IDE disk's C:), copied DONE.COM into it and HELLO.TXT to C:\HELLO2.TXT:
  * both are checked, then it waits for the kernel to write the changes out.
  * "USBTEST /T" writes to the debug console; the exit code is the failed
  * check, 0 = pass. Without /T it lists the devices (real hardware).
@@ -170,14 +170,14 @@ void __stdcall start(void)
         if (q[0] == '/' && (q[1] | 0x20) == 'd')
             dos = 1;
     if (dos) {
-        HANDLE h2 = CreateFileA("A:\\HELLO2.TXT", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        HANDLE h2 = CreateFileA("C:\\HELLO2.TXT", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
         char t[64];
         DWORD k = 0;
-        CHECK(h2 != INVALID_HANDLE_VALUE, "no A:\\HELLO2.TXT: DOS did not copy from the flash drive");
+        CHECK(h2 != INVALID_HANDLE_VALUE, "no C:\\HELLO2.TXT: DOS did not copy from the flash drive");
         ReadFile(h2, t, sizeof t - 1, &k, NULL);
         CloseHandle(h2);
         t[k] = 0;
-        CHECK(k == 21 && t[0] == 'h' && t[19] == 'k', "A:\\HELLO2.TXT holds %s", t);
+        CHECK(k == 21 && t[0] == 'h' && t[19] == 'k', "C:\\HELLO2.TXT holds %s", t);
         DWORD a = GetFileAttributesA("D:\\DOSDIR\\DONE.COM");
         CHECK(a != 0xFFFFFFFFu && GetFileAttributesA("D:\\DOSDIR") & FILE_ATTRIBUTE_DIRECTORY,
               "D:\\DOSDIR\\DONE.COM is not there");

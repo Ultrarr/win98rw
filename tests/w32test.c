@@ -565,19 +565,19 @@ static void limits_test(void)
     PROCESS_INFORMATION pi;
     DWORD code = 99;
     GetModuleFileNameA(NULL, me, sizeof me);
-    if (lstrcmpiA(me, "A:\\W32TEST.EXE") || GetFileAttributesA("A:\\SYSTEM") == INVALID_FILE_ATTRIBUTES ||
-        GetFileAttributesA("A:\\INF") == INVALID_FILE_ATTRIBUTES)
-        return;                     /* not on the test floppy */
+    if (lstrcmpiA(me, "C:\\W32TEST.EXE") || GetFileAttributesA("C:\\SYSTEM") == INVALID_FILE_ATTRIBUTES ||
+        GetFileAttributesA("C:\\INF") == INVALID_FILE_ATTRIBUTES)
+        return;                     /* not on the test disk */
     if (!GetCurrentDirectoryA(sizeof was, was) ||
-        !CreateProcessA(me, c5, NULL, NULL, FALSE, 0, NULL, "A:\\SYSTEM", &si, &pi))
+        !CreateProcessA(me, c5, NULL, NULL, FALSE, 0, NULL, "C:\\SYSTEM", &si, &pi))
         fail(75, "a child process in another directory");
     if (!GetCurrentDirectoryA(sizeof now, now) || lstrcmpiA(now, was) ||
-        !SetCurrentDirectoryA("A:\\INF"))
+        !SetCurrentDirectoryA("C:\\INF"))
         fail(75, "the parent stays in its directory");
     if (WaitForSingleObject(pi.hProcess, 10000) != WAIT_OBJECT_0 ||
         !GetExitCodeProcess(pi.hProcess, &code) || code != 0)
         fail(76, "the child keeps its directory while the parent moves");
-    if (!GetCurrentDirectoryA(sizeof now, now) || lstrcmpiA(now, "A:\\INF") || !SetCurrentDirectoryA(was))
+    if (!GetCurrentDirectoryA(sizeof now, now) || lstrcmpiA(now, "C:\\INF") || !SetCurrentDirectoryA(was))
         fail(76, "the parent keeps its directory after the child");
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
@@ -898,9 +898,9 @@ void __stdcall start(void)
     }
     if (child == 6) {               /* /C5: started in a directory of its own */
         char d[MAX_PATH];
-        int bad = !GetCurrentDirectoryA(sizeof d, d) || lstrcmpiA(d, "A:\\SYSTEM");
+        int bad = !GetCurrentDirectoryA(sizeof d, d) || lstrcmpiA(d, "C:\\SYSTEM");
         Sleep(300);                 /* the parent moves meanwhile */
-        bad |= !GetCurrentDirectoryA(sizeof d, d) || lstrcmpiA(d, "A:\\SYSTEM");
+        bad |= !GetCurrentDirectoryA(sizeof d, d) || lstrcmpiA(d, "C:\\SYSTEM");
         bad |= GetFileAttributesA("..\\W32TEST.EXE") == INVALID_FILE_ATTRIBUTES;
         ExitProcess(bad ? 1 : 0);
     }

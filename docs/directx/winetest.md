@@ -30,10 +30,9 @@ make winetest                    # or: scripts/winetest.sh [fetch|build|run]
   string helpers and the few functions newer than Windows 98 the tests
   import (`IsWow64Process`, `CoGetApartmentType`, `_strtoi64`,
   `_strtoui64`), looked up when they are called so that the programs load
-  on Windows 98 too. Then it makes `build/wine-hd.img` (C:, everything on
-  `test.img`, `D3D8.DLL` and `D3D9.DLL` (kept off it), the programs, `WINETEST.EXE` and the list) and
-  `build/wine.img`, a floppy that starts DOS, then `W98RW /T` and
-  `WINETEST /T` from C:.
+  on Windows 98 too. Then it makes `build/wine.img`, a disk (C:) with everything
+  on `test.img`, the programs, `WINETEST.EXE` and the list, whose
+  `AUTOEXEC.BAT` runs `W98RW /T` and `WINETEST /T`.
 - **run** boots them in QEMU (Pentium III, 64 MiB, Sound Blaster 16, a
   640x480 desktop at 32 bits per pixel, set in the registry by
   `WINETEST.REG` before the runner starts, since Direct3D 8 and 9 make no

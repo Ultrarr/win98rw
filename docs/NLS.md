@@ -46,8 +46,7 @@ module with FONT resources in the Windows 3.0 format, versions 2.0 and
   `fixedfon.fon`, `oemfonts.fon`; if there are none, our own
   `SYS<ANSI>.FON` and `OEM<OEM>.FON` (for example `SYS1251.FON`,
   `OEM866.FON`); if those are missing, 1252/437, then 1251/866. The
-  `interactive.img` floppy (Russian registry) carries only 1251 and 866;
-  the system disk (`system.img`) has all four. A name without a path is looked up next to
+  test disks and the system disk (`system.img`) have all four. A name without a path is looked up next to
   GDI32.DLL, in the Windows directory, in its `FONTS` and in the system
   directory. `AddFontResourceA` adds files.
 - Font matching in `CreateFont`: character set (OEM or not), face name
@@ -139,8 +138,9 @@ The switch is "TrueType system text" on the Control Panel's **win98rw
 Settings** page: the value `TRUETYPE` ("1" or "0") of
 `HKLM\Software\win98rw\Settings`, or `SET W98RW_TRUETYPE=0`, which wins
 ([SETTINGS.md](SETTINGS.md)). It takes effect at the next start of
-win98rw: the stock fonts are made once. Without `W98TTF.DLL` or without TrueType fonts (the
-1.44 MB floppy) everything is raster, as before.
+win98rw: the stock fonts are made once. Without `W98TTF.DLL` or without TrueType fonts
+everything is raster, as before (the test disks keep them in `C:\TT` for
+TTTEST only).
 
 **Cost** (`make bench`, 486 with 20 MB, against the raster fonts): memory
 used at the desktop +390 KB (the DLL, the fonts' tables and the glyphs of

@@ -377,7 +377,7 @@ supported.
 
 ## Tests
 
-`AVITEST /T` (in `C:\VIDEO` on the test hard disk `hd.img`, after RMTEST) opens the three files of
+`AVITEST /T` (in `C:\VIDEO` on `test.img`, after RMTEST) opens the three files of
 `tests/video/`, made by `scripts/mkvideo.sh` with FFmpeg's encoders and
 committed (CI has no FFmpeg):
 

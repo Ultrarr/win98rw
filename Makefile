@@ -80,7 +80,7 @@ $(B)/TESTVXD.VXD: tests/testvxd.asm tools/mkvxd.py tools/vxd.ld
 	python3 tools/mkvxd.py $(B)/testvxd.elf $@ TESTVXD
 
 # IOSTEST.VXD: an IOS value-added driver, loaded by the kernel's IOS from
-# test.img's SYSTEM\IOSUBSYS (kernel/ios.c)
+# test.img's C:\SYSTEM\IOSUBSYS (kernel/ios.c)
 $(B)/IOSTEST.VXD: tests/iostest.asm tools/mkvxd.py tools/vxd.ld
 	@mkdir -p $(B)
 	$(NASM) -f elf32 -w+all -o $(B)/iostest.o $<
@@ -279,8 +279,8 @@ $(B)/cptab.h: tools/mkcp.py
 	@mkdir -p $(B)
 	python3 tools/mkcp.py $@
 
-# -Os like USER32: about a quarter smaller than -O2, so interactive.img
-# (1.44 MB) keeps room
+# -Os like USER32: about a quarter smaller than -O2, less memory on the
+# 20 MiB 486
 $(B)/KERNEL32.DLL: $(K32SRC) w32/kernel32/kernel32.def w32/kernel32/k32.h common/ini.h w32/lib/dyntab.h $(B)/cptab.h
 	@mkdir -p $(B)
 	$(MINGW) -Os $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
@@ -583,7 +583,8 @@ $(B)/ttf/LSANS.TTF: scripts/ttfonts.sh
 # DirectDraw (docs/directx/plan.md, stage DX-2): DDRAW.DLL, private to each
 # process (base 06A000000h, outside the shared arena), on GDI32's display
 # driver interface (w32/lib/w98disp.h); DXTEST.EXE checks it. Built for
-# size except the blitters (blt.c asks for -O2): the 1.44 MB floppy is full
+# size except the blitters (blt.c asks for -O2): less memory for what is
+# rarely called
 DDSRC := $(wildcard w32/ddraw/*.c) w32/lib/mini.c
 $(B)/DDRAW.DLL: $(DDSRC) w32/ddraw/dd.h w32/lib/mini.h w32/lib/w98disp.h $(B)/obj/ver-DDRAW.o
 	@mkdir -p $(B)
@@ -726,7 +727,7 @@ $(B)/D3D8TEST.EXE: tests/d3d8test.c
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -ld3d8 -luser32 -lgdi32 -lkernel32 -luuid -lgcc
 
 # Direct3D 9 (the same document): D3D9.DLL at 06F800000h on the same core;
-# D3D9TEST.EXE checks it (on hd.img, as test.img is full, like C:\RM).
+# D3D9TEST.EXE checks it.
 D3D9SRC := $(wildcard w32/d3d9/*.c) $(D3DCSRC) w32/lib/mini.c
 $(B)/D3D9.DLL: $(D3D9SRC) w32/d3d9/d3d9i.h w32/d3dc/d3dc.h w32/lib/mini.h
 	@mkdir -p $(B)
@@ -1121,7 +1122,7 @@ cpus:
 
 clean:
 	rm -rf $(B)/kernel $(B)/kernel.elf $(B)/kernel.map
-	rm -f $(B)/*.COM $(B)/*.SYS $(B)/*.VXD $(B)/testvxd.* $(B)/iostest.* $(B)/test.img $(B)/interactive.img $(B)/system.img $(B)/MBR.BIN
+	rm -f $(B)/*.COM $(B)/*.SYS $(B)/*.VXD $(B)/testvxd.* $(B)/iostest.* $(B)/*.img $(B)/cd.iso $(B)/MBR.BIN
 	rm -rf $(B)/logs $(B)/host
 
 distclean:

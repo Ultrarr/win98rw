@@ -25,11 +25,19 @@ it stops in the loader with `This build of win98rw needs a CPU with ...`
 | Image | What it is | In the artifacts |
 |---|---|---|
 | `system.img` | the system disk: a hard disk image with the whole system and the tests worth running on a laptop; boots straight into the desktop. For real hardware, 86Box and QEMU (next section) | yes |
-| `interactive.img` | a 2.88 MB boot floppy for 86Box and QEMU: FreeDOS, the kernel with the `TESTVXD.VXD` test driver, the DOS tests one by one (`V86TEST` … `SBTEST`), `SNDTEST`, `DSTEST`, then the shell with `FM`, `CONTROL`, `REGEDIT`, `DOSPRMPT`, `DRVINST` and `NEWVM` | yes |
-| `input.img` | a 2.88 MB floppy for the joystick in 86Box: `DITEST` live, then the control panel's game controllers page | yes |
-| `test.img`, `hd.img` | the floppy and the 16 MiB IDE disk of the automatic tests; not needed by hand | yes |
-| `bench.img`, `bench-hd.img` | the floppy and the IDE disk of the speed measurements ([BENCH.md](BENCH.md)) | yes |
-| `sound.img`, `rec.img`, `video.img`, `ati.img`, `wdm.img`, `wdmsnd.img`, `wdmrec.img`, `usb.img` | floppies of the automatic runs on QEMU's other sound chips, its AC'97 input, its Cirrus Logic and its ATI Radeon card, its `edu` device for the WDM layer, its AC'97 for WDM sound and recording, and its USB controllers | no; `make images` builds them |
+| `interactive.img` | a test disk for 86Box and QEMU: FreeDOS, the kernel with the `TESTVXD.VXD` test driver, the DOS tests one by one (`V86TEST` … `SBTEST`), `SNDTEST`, `DSTEST`, then the shell with `FM`, `CONTROL`, `REGEDIT`, `DOSPRMPT`, `DRVINST` and `NEWVM` | yes |
+| `input.img` | a test disk for the joystick in 86Box: `DITEST` live, then the control panel's game controllers page | yes |
+| `test.img` | the disk of the automatic tests; not needed by hand | yes |
+| `bench.img` | the disk of the speed measurements ([BENCH.md](BENCH.md)) | yes |
+| `sound.img`, `rec.img`, `native.img`, `video.img`, `ati.img`, `wdm.img`, `wdmsnd.img`, `wdmrec.img`, `usb.img`, `ifs.img` | the disks of the automatic runs on QEMU's other sound chips, its AC'97 input, a native sound driver, its Cirrus Logic and its ATI Radeon card, its `edu` device for the WDM layer, its AC'97 for WDM sound and recording, its USB controllers, and a file system driver with the CD-ROM | no; `make images` builds them |
+
+All the images are hard disk images that boot by themselves (no floppy):
+the test disks hold the same files, the whole system and every test in
+`C:\`, and differ in what their `AUTOEXEC.BAT` runs. Their size follows
+their files (about 20 to 40 MiB); in 86Box and QEMU they are attached as
+the first IDE disk like `system.img` (next section), with 16 heads, 63
+sectors and the cylinders `make images` prints for each (the file's size
+divided by 516096).
 
 ## The system disk
 
@@ -115,16 +123,16 @@ bootable DOS medium: copy them into one folder and run `W98RW`. Boot
 without EMM386, JemmEx and HIMEM: the loader refuses to work under them
 and says so.
 
-## The boot floppy in 86Box
+## The step-by-step disk in 86Box
 
 `interactive.img` shows the start step by step, which helps when the
 system disk does not come up.
 
-1. The machine needs a 3.5" 2.88 MB floppy drive (our profiles have one;
-   drive A: must also be 2.88 MB in the BIOS setup). EMM386/JemmEx are
+1. Attach `interactive.img` as the hard disk instead of `system.img`
+   (Storage, Hard disks, as in the previous section, with the cylinders
+   `make images` printed for it) and boot from C:. EMM386/JemmEx are
    not needed.
-2. Insert `interactive.img` and boot from it.
-3. Expected output: `RESULT: PASS` from the loader, then `V86TEST: PASS`,
+2. Expected output: `RESULT: PASS` from the loader, then `V86TEST: PASS`,
    `XMSTEST: PASS`, `PICTEST: PASS`, `DPMITEST: PASS`, `VMTEST: PASS` and
    `VXDTEST: PASS` (during VMTEST the screen switches to the second VM
    for a second and back). Without the `BLASTER` variable `SBTEST`
@@ -387,8 +395,8 @@ and under Settings > Input devices a joystick type ("2-axis, 4-button
 joystick" first, then "4-axis, 4-button joystick" or a "CH Flightstick
 Pro"), and map a host gamepad or the keyboard to it. On a laptop the
 game port is on the docking station or the port replicator (Libretto
-70CT, VAIO Z505 dock) or a sound card in the dock. Boot `input.img` (on
-the system disk: `W32RUN DITEST`, then `W32RUN CONTROL joystick`):
+70CT, VAIO Z505 dock) or a sound card in the dock. Boot `input.img` as
+the hard disk (on the system disk: `W32RUN DITEST`, then `W32RUN CONTROL joystick`):
 
 1. `DITEST` starts. Without a configured joystick the line under the
    mouse says `No joystick` unless the port answers on X and Y: then
@@ -645,7 +653,7 @@ example with your own copy of Windows 98: find the sound card INF
 start `W98RW` without arguments: CONFIGMG loads `SB16.VXD` from the
 registry by itself. Expect the line
 `configmg: ROOT\*PNPB003\0000 started by SB16.VXD`, then `SBTEST /V`
-gives `SBTEST: PASS`. (The test floppies have the test driver installed
+gives `SBTEST: PASS`. (The test disks have the test driver installed
 this way from `TESTDRV.INF`: their log shows
 `configmg: ROOT\*PNPB003\0000: driver testvxd.vxd (registry)`.)
 
@@ -837,11 +845,11 @@ programs:
   not found (or there are more than 8), 9 the CPU is too old for this
   build.
 - V86TEST: 1 DOS is not in V86, 2 the timer does not tick, 3 file error.
-- HDTEST (`hd.img` only; by hand: copy `HDTEST.COM` and a `HDTEST.TXT`
+- HDTEST (`test.img` only; by hand: copy `HDTEST.COM` and a `HDTEST.TXT`
   holding the line `win98rw hard disk test` to the root of C: and run
   `C:\HDTEST`): 1 the BIOS does not see the hard disk, 2 the MBR cannot
   be read through INT 13h AH=02h, 3 through AH=42h (LBA), 4 the floppy
-  cannot be read, 5 `C:\HDTEST.TXT` cannot be read, 6 `C:\HDTEST.OUT`
+  in A: cannot be read (the automatic run has `floppy.img` there), 5 `C:\HDTEST.TXT` cannot be read, 6 `C:\HDTEST.OUT`
   cannot be written or read back; for a BIOS or DOS error its code is
   added on the screen.
 - FSTEST (`W32RUN FSTEST`): the kernel's own disk from Win32 and DOS, all

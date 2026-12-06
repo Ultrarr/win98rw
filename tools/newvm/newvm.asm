@@ -158,7 +158,7 @@ msg_made  db 'NEWVM: VM '
 msg_vmn   db '?'
           db ' started (Ctrl+Alt+F1..F8 switch screens)', 13, 10, '$'
 s_comspec db 'COMSPEC='
-comspec   db 'A:\COMMAND.COM', 0
+comspec   db 'C:\COMMAND.COM', 0
           times 80 db 0
 interactive db 1
 
