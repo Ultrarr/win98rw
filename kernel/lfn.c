@@ -1379,3 +1379,43 @@ int lfn_int21_entry(struct regs *r)
     *r = save;
     return 0;
 }
+
+/* The kernel's own files by a long name (swap.c's C:\pagefile.swap): the
+ * 8.3 path of path on a drive of the kernel's FAT; with make, made (empty,
+ * with attr) when it is not there. 0, or a DOS error. */
+int lfn_kernel_short(const char *path, char *out, u32 size, u8 attr, int make)
+{
+    static char full[PMAX];
+    static struct walk w;
+    u32 drive;
+    int k;
+    if ((k = full_path(path, full, &drive, 0)) != 0)
+        return k;
+    if ((k = walk(full, &w, 1)) != 0)
+        return k;
+    if (w.kind != 1 || !w.last[0])
+        return E_ACC;
+    char nm[13], p[PMAX];
+    if (!w.found && !make)
+        return E_FNF;
+    if (!w.found) {
+        u8 fcb[11];
+        struct lname ln;
+        if (is_83(w.last)) {
+            upper83(w.last, fcb);
+            name83(fcb, nm);
+            return join(out, size, w.sp, nm) ? 0 : E_PNF;    /* kfs makes it */
+        }
+        basis(w.last, fcb);
+        name83(fcb, nm);
+        if (!make_lname(w.last, &ln) || !join(p, sizeof p, w.sp, nm))
+            return E_PNF;
+        if ((k = kfs_lfn_create(p, attr, &ln, fcb)) != 0)
+            return k;
+        name83(fcb, nm);
+        return join(out, size, w.sp, nm) ? 0 : E_PNF;
+    }
+    if (w.x.attr & A_DIR)
+        return E_ACC;
+    return short_of(&w, p) && slen(p) < size ? (scpy(out, p, size), 0) : E_PNF;
+}

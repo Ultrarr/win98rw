@@ -9,7 +9,8 @@
  * VMs' clients, physical maps, bus master buffers and pages whose physical
  * address a driver was given never go out.
  *
- * The file is C:\WIN386.SWP by default, made the first time it is needed
+ * The file is C:\pagefile.swap by default (Egor's choice; the kernel
+ * makes its long name with an 8.3 alias), made the first time it is needed
  * (not at start, so that a machine that never runs short pays nothing),
  * hidden and system, with its clusters allocated but not written, and kept
  * for the next start. Its sectors are read and written straight on the
@@ -31,8 +32,8 @@
  * stop KFLOOR frames short of the end instead.
  *
  * Settings (docs/SETTINGS.md): W98RW_SWAP=OFF turns it off;
- * W98RW_SWAPSIZE the file's size in MiB (0, the default: twice the memory,
- * 16 to 256 MiB, and at most half of the free room on the drive);
+ * W98RW_SWAPSIZE the file's size in MiB (default 32, at most half of the
+ * free room on the drive);
  * W98RW_SWAPFILE another full path on a drive of the kernel's ATA disks. */
 #include "kernel.h"
 #include "kfs.h"
@@ -44,7 +45,7 @@ const char *vmm_getenv(const char *name);   /* vmm.c */
 #define SLOT_SECS 8                 /* 4 KiB in 512-byte sectors */
 
 static u32 want_pages;              /* the size asked for (0: off) */
-static char path[128] = "C:\\WIN386.SWP";
+static char path[128] = "C:\\pagefile.swap";
 static int opened, failed, busy;
 static u32 dev, vol;
 static struct swext *ext;           /* MAX_EXT of them, from the heap once the file is made */
@@ -74,13 +75,8 @@ void swap_init(void)
     if ((e = vmm_getenv("W98RW_SWAPSIZE")) != NULL)
         for (; *e >= '0' && *e <= '9'; e++)
             mb = mb * 10 + (u32)(*e - '0');
-    if (!mb) {
-        mb = mm_total_frames() / 128;           /* twice the memory, in MiB */
-        if (mb < 16)
-            mb = 16;
-        if (mb > 256)
-            mb = 256;
-    }
+    if (!mb)
+        mb = 32;                    /* Egor's default (06.12) */
     if (mb > 1024)
         mb = 1024;
     if ((e = vmm_getenv("W98RW_SWAPFILE")) != NULL && e[0] && e[1] == ':' && strlen(e) < sizeof path)
@@ -103,7 +99,8 @@ static int swap_open(void)
     u64 room = kfs_free_bytes(drive);
     u32 pages = want_pages;
     struct dirent de;
-    if (!kfs_lfn_getattr(path, &de))
+    char sp0[128];
+    if (!lfn_kernel_short(path, sp0, sizeof sp0, 0, 0) && !kfs_lfn_getattr(sp0, &de))
         room += de.size;            /* the file of an earlier start is opened, not made again */
     if ((u64)pages * 4096 > room / 2)
         pages = (u32)(room / 2 / 4096) & ~255u;
@@ -114,7 +111,11 @@ static int swap_open(void)
     u32 t0 = vtd_ms();
     if (!ext && !(ext = heap_alloc(MAX_EXT * sizeof *ext, 0)))
         return 0;
-    int k = kfs_swapfile(path, pages * 4096, &dev, &vol, ext, MAX_EXT, &next);
+    /* a long name (pagefile.swap) is made with its 8.3 alias, which kfs opens */
+    static char sp[128];
+    int k = lfn_kernel_short(path, sp, sizeof sp, A_HID | A_SYS, 1);
+    if (!k)
+        k = kfs_swapfile(sp, pages * 4096, &dev, &vol, ext, MAX_EXT, &next);
     if (k) {
         kprintf("swap: %s cannot be made (error %u)\n", path, k);
         return 0;

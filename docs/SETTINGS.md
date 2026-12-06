@@ -45,7 +45,7 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `USB` | `ON`, `OFF` | kernel | `OFF`: no USB stack, the BIOS keeps the controllers ([USB.md](USB.md#environment-variables)) |
 | `P6EMU` | `1`, `0` | kernel | P6 instruction emulation (CMOV and others) |
 | `SWAP` | `ON`, `OFF` | kernel | the swap file: pages of programs go to disk when memory runs short ([SWAP.md](SWAP.md)) |
-| `SWAPSIZE` | 0–1024, default 0 | kernel | the swap file's size in MiB; 0: twice the memory (16–256), at most half the drive's free room |
+| `SWAPSIZE` | 1–1024, default 32 | kernel | the swap file's size in MiB, at most half the drive's free room |
 | `DOSRUN` | `OFF`, `AUTO`, `RAM`, `DISK` | KERNEL32 | `OFF` (default): a DOS program a GUI program starts runs in a DOS window next to the desktop; the others hand it the whole machine, with the desktop's image where the kernel decides, in memory or on disk ([DOSRUN.md](DOSRUN.md)) |
 | `VMDPMI` | `ON`, `OFF` | kernel | a DPMI host in every DOS VM ([DOSRUN.md](DOSRUN.md#dpmi-in-dos-windows)); `OFF`: only the system VM has DPMI |
 | `IMPORTS` | `lazy`, `strict` | KERNEL32 | `strict` refuses to load a program with a missing import (by default the import fails only when called) |
@@ -70,7 +70,7 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `DISPLAY` | `NAME.DRV` | GDI32 | a Windows 98 display driver as the screen ([cleanroom/win16-display.md](cleanroom/win16-display.md)) |
 | `DRV16` | `FILE.DRV` | WINMM | the native sound backend's driver, chosen by hand |
 | `IOS` | `ON`, `OFF` | kernel | Windows 98 IOS port drivers at start ([cleanroom/ios.md](cleanroom/ios.md)) |
-| `SWAPFILE` | path, `C:\WIN386.SWP` | kernel | where the swap file is (a FAT drive of the kernel's IDE disks) |
+| `SWAPFILE` | path, `C:\pagefile.swap` | kernel | where the swap file is (a FAT drive of the kernel's IDE disks) |
 | `NOPNPBIOS` | `0`, `1` | DRVINST, CONTROL | finding drivers looks at PCI devices only |
 | `DDCPU` | `auto`, `486`, `pentium`, `mmx` | DDRAW | blitter choice (`mmx`: no SSE) ([directx/ddraw.md](directx/ddraw.md)) |
 | `DSCPU` | `auto`, `486`, `pentium` | DSOUND | the mixer's integer kernels on a CPU with MMX ([directx/dsound.md](directx/dsound.md)) |
