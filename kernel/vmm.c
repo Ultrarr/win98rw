@@ -1264,7 +1264,7 @@ static void s_begin_nest(struct sregs *f)
     struct regs *r = client_of(vm_cur);
     /* a VM with a protected-mode application runs the nesting in
      * protected mode, even while the application is down in V86 */
-    int pm_app = dpmi_active && dpmi_vm == vm_cur;
+    int pm_app = dpmi_vm_client(vm_cur);
     if (begin_depth < MAX_NEST)
         begun[begin_depth] = *r;    /* End_Nest_Exec brings mode and stack back */
     begin_depth++;

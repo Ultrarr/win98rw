@@ -254,6 +254,14 @@ static void type_text(const char *s)
         for (int i = 0; row4[i] && !sc; i++) if (row4[i] == c) sc = (BYTE)(0x2C + i);
         if (c == ' ') sc = 0x39;
         if (c == '\r') sc = 0x1C;
+        if (c == '\\') sc = 0x2B;
+        if (c == ':') {                 /* Shift+; */
+            put_code(0x2A);
+            put_code(0x27);
+            put_code(0xA7);
+            put_code(0xAA);
+            continue;
+        }
         if (!sc)
             continue;
         put_code(sc);
@@ -935,11 +943,29 @@ static void test_step(void)
     case 27:                            /* GFXTEST is back in text mode */
         if (screen_has("GFXTEST: PASS", 1) && !(scr[3] & 0x20) && !D->f_shown_gfx) {
             e9("DOSPRMPT: GFXTEST ran in the window\r\n");
+            step = 28, ticks = 0;
+            type_text("cls\rdpmitest /t\r");
+        } else if (ticks > 300) {
+            test_fail(37, "GFXTEST did not pass in the window");
+        }
+        break;
+    case 28:                            /* a DPMI client in the window, next to the desktop's */
+        if (screen_has("DPMITEST: PASS", 1) && screen_has("In a DOS VM with a host", 1) && !pend_n) {
+            e9("DOSPRMPT: DPMITEST ran in the window\r\n");
+            step = 29, ticks = 0;
+            type_text("cls\rc:\\w4g\\w4gtest\r");
+        } else if (ticks > 400) {
+            test_fail(38, "DPMITEST did not pass in the window");
+        }
+        break;
+    case 29:                            /* a DOS/4GW program (WMAKE) in the window */
+        if (screen_has("W4GTEST: WMAKE under DOS/4GW in a DOS VM: PASS", 1) && !pend_n) {
+            e9("DOSPRMPT: a DOS/4GW program ran in the window\r\n");
             step = 2, ticks = 0;
             if (!vm_request_full(vm))
                 test_fail(3, "W98RW_DosVmRequestFullScreen");
-        } else if (ticks > 300) {
-            test_fail(37, "GFXTEST did not pass in the window");
+        } else if (ticks > 600) {
+            test_fail(39, "the DOS/4GW program (C:\\W4G\\W4GTEST.BAT) did not pass in the window");
         }
         break;
     case 2:                             /* USER32 puts it full screen */

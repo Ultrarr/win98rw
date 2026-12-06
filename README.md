@@ -18,7 +18,7 @@ from a hard disk or CF card straight into its desktop.
 
 - **Our kernel instead of VMM32.** `W98RW.COM` loads the `W98RW.SYS`
   kernel, which turns on paging and continues DOS in V86 mode. Built in:
-  XMS 3.0, a DPMI 0.9 host (DOS/4GW programs run), up to eight DOS
+  XMS 3.0, a DPMI 0.9 host (DOS/4GW programs run, in DOS windows too), up to eight DOS
   machines, its own IDE disk driver, cache and FAT file system, CD-ROM
   drives with ISO 9660 and Joliet, and its own USB stack (mice, keyboards, flash drives, serial adapters).
 - **Windows 98 VxD drivers.** LE loader, VMM services and the built-in

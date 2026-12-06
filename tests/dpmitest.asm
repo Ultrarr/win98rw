@@ -238,7 +238,141 @@ pm32:
         int     31h
         jc      .f11
 
-        mov     esi, msg_pass
+        cli                             ; 12: the interrupt flag (a DOS VM's
+        mov     ax, 0902h               ; client: virtual, CLI/STI trap)
+        int     31h
+        mov     bh, al
+        sti
+        mov     ax, 0902h
+        int     31h
+        cmp     bh, 0
+        jne     .f12
+        cmp     al, 1
+        jne     .f12
+        mov     ax, 0900h               ; disable: was on
+        int     31h
+        cmp     al, 1
+        jne     .f12
+        mov     ax, 0902h
+        int     31h
+        cmp     al, 0
+        jne     .f12
+        mov     ax, 0901h
+        int     31h
+        cmp     al, 0
+        jne     .f12
+
+        mov     dx, 21h                 ; 13: port I/O, plain and string (a
+        in      al, dx                  ; DOS VM's client: its virtual PIC)
+        mov     bl, al
+        push    es
+        push    ds
+        pop     es
+        mov     edi, iobuf
+        mov     ecx, 4
+        cld
+        rep     insb
+        mov     esi, iobuf
+        mov     ecx, 4
+        rep     outsb
+        pop     es
+        in      al, 21h
+        cmp     al, bl
+        jne     .f13
+        mov     ecx, 4
+        mov     esi, iobuf
+.c13:   lodsb
+        cmp     al, bl
+        jne     .f13
+        loop    .c13
+        mov     esi, msg_io
+        call    print32
+
+        mov     ax, 1683h               ; in a DOS VM (not the system VM):
+        int     2Fh
+        cmp     bx, 1
+        je      .pass
+        mov     esi, msg_vm
+        call    print32
+
+        mov     dword [ticks], 0        ; 14: a timer IRQ while the client is
+        mov     ax, 0204h               ; in real mode reaches its protected-
+        mov     bl, 08h                 ; mode handler (and chains to the BIOS)
+        int     31h
+        mov     [old8], edx
+        mov     [old8+4], cx
+        mov     ax, 0205h
+        mov     bl, 08h
+        mov     cx, [code32]
+        mov     edx, timer32
+        int     31h
+        call    clear_rmcs
+        mov     word [rm_ip], rm_wait
+        mov     ax, [rmseg]
+        mov     [rm_cs], ax
+        mov     ax, 0301h
+        xor     bh, bh
+        xor     cx, cx
+        push    es
+        push    ds
+        pop     es
+        mov     edi, rmcs
+        int     31h
+        pop     es
+        pushf
+        mov     ax, 0205h
+        mov     bl, 08h
+        mov     cx, [old8+4]
+        mov     edx, [old8]
+        int     31h
+        popf
+        jc      .f14
+        cmp     dword [ticks], 3
+        jb      .f14
+        mov     esi, msg_rmirq
+        call    print32
+
+        mov     ax, 0303h               ; 15: a real-mode callback: real-mode
+        push    ds                      ; code far-calls it, the protected-
+        push    es                      ; mode procedure runs and returns
+        mov     esi, callback32
+        mov     edi, rmcs2
+        push    ds
+        pop     es
+        mov     ds, [code32]
+        int     31h
+        pop     es
+        pop     ds
+        jc      .f15
+        mov     [cb_addr], dx
+        mov     [cb_addr+2], cx
+        call    clear_rmcs
+        mov     [rm_ip], dx
+        mov     [rm_cs], cx
+        mov     dword [rm_eax], 1234h
+        mov     ax, 0301h
+        xor     bh, bh
+        xor     cx, cx
+        push    es
+        push    ds
+        pop     es
+        mov     edi, rmcs
+        int     31h
+        pop     es
+        jc      .f15
+        cmp     dword [cb_count], 1
+        jne     .f15
+        cmp     word [rm_eax], 4321h    ; the callback's AX came back
+        jne     .f15
+        mov     ax, 0304h
+        mov     dx, [cb_addr]
+        mov     cx, [cb_addr+2]
+        int     31h
+        jc      .f15
+        mov     esi, msg_cb
+        call    print32
+
+.pass:  mov     esi, msg_pass
         call    print32
         mov     ax, 4C00h               ; exit straight from protected mode
         int     21h
@@ -248,6 +382,20 @@ pm32:
 .f11:   mov     al, 11
         mov     esi, msg_f11
         jmp     fail32
+.f12:   sti
+        mov     al, 12
+        mov     esi, msg_f12
+        jmp     fail32
+.f13:   mov     al, 13
+        mov     esi, msg_f13
+        jmp     fail32
+.f14:   mov     al, 14
+        mov     esi, msg_f14
+        jmp     fail32
+.f15:   mov     al, 15
+        mov     esi, msg_f15
+        jmp     fail32
+
 
 ; DPMITEST /B and /K: a client whose stack pointer is garbage (/B: unmapped
 ; memory, /K: the kernel's own) when an interrupt
@@ -285,6 +433,39 @@ pm32:
         out     0F4h, al
         jmp     $
 
+clear_rmcs:
+        push    edi
+        push    ecx
+        push    es
+        push    ds
+        pop     es
+        mov     edi, rmcs
+        mov     ecx, 50
+        xor     al, al
+        cld
+        rep     stosb
+        pop     es
+        pop     ecx
+        pop     edi
+        ret
+
+; the real-mode callback: DS:ESI = the real-mode stack, ES:EDI = the
+; real-mode registers; returns as a RETF there would
+callback32:
+        push    eax
+        push    ds
+        mov     ds, [cs:pm_ds]
+        inc     dword [cb_count]
+        pop     ds
+        mov     word [es:edi+1Ch], 4321h    ; AX for real mode
+        mov     ax, [esi]
+        mov     [es:edi+2Ah], ax            ; IP
+        mov     ax, [esi+2]
+        mov     [es:edi+2Ch], ax            ; CS
+        add     word [es:edi+2Eh], 4        ; SP
+        pop     eax
+        iretd
+
 timer32:
         push    ds
         mov     ds, [cs:pm_ds]
@@ -318,6 +499,27 @@ fail32: call    print32
         int     21h
 
         bits    16
+; real mode, through 0301h: waits for 4 BIOS timer ticks with interrupts on
+rm_wait:
+        sti
+        push    es
+        push    ax
+        push    cx
+        push    dx
+        mov     ax, 40h
+        mov     es, ax
+        mov     cx, 4
+        mov     dx, [es:6Ch]
+.l:     cmp     dx, [es:6Ch]
+        je      .l
+        mov     dx, [es:6Ch]
+        loop    .l
+        pop     dx
+        pop     cx
+        pop     ax
+        pop     es
+        retf
+
 %include "common.inc"
 
 msg_banner db 'DPMITEST', 13, 10, 0
@@ -339,12 +541,23 @@ msg_f8     db 'FAIL 8: INT 21h reflection from 32-bit code failed', 13, 10, 0
 msg_f9     db 'FAIL 9: no timer IRQs in the protected-mode handler', 13, 10, 0
 msg_f10    db 'FAIL 10: DOS memory allocation failed', 13, 10, 0
 msg_f11    db 'FAIL 11: freeing memory failed', 13, 10, 0
+msg_io     db 'Port I/O and string I/O work', 13, 10, 0
+msg_vm     db 'In a DOS VM with a host of its own', 13, 10, 0
+msg_rmirq  db 'Timer IRQs in real mode reach the protected-mode handler', 13, 10, 0
+msg_cb     db 'A real-mode callback ran', 13, 10, 0
+msg_f12    db 'FAIL 12: the interrupt flag (CLI/STI, 0900h-0902h)', 13, 10, 0
+msg_f13    db 'FAIL 13: port I/O', 13, 10, 0
+msg_f14    db 'FAIL 14: no timer IRQs from real mode in the protected-mode handler', 13, 10, 0
+msg_f15    db 'FAIL 15: real-mode callback (0303h)', 13, 10, 0
 msg_pass   db 'DPMITEST: PASS', 13, 10, 0
            align 4
 entry      dd 0
 old8       dd 0
            dw 0
 ticks      dd 0
+cb_count   dd 0
+cb_addr    dd 0
+iobuf      dd 0
 mem_handle dd 0
 rmseg      dw 0
 pm_ds      dw 0
@@ -369,3 +582,5 @@ rm_ip      dw 0
 rm_cs      dw 0
 rm_sp      dw 0
 rm_ss      dw 0
+           align 4
+rmcs2      times 50 db 0

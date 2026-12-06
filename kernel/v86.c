@@ -133,7 +133,7 @@ int v86_trap(struct regs *r)
             return 1;
         }
     }
-    kprintf("v86: unhandled instruction %x %x %x at %x:%x\n",
+    kprintf("v86: VM %u: unhandled instruction %x %x %x at %x:%x\n", vm_cur ? vm_cur->id : 0,
             op, peek8(ip + 1), peek8(ip + 2), r->cs, r->eip);
     return 0;
 }
@@ -271,6 +271,26 @@ void v86_port_unhook(u16 port)
     if (pg)
         pg[port & 0xFF] = 0;
     io_trap(port, 0);
+}
+
+/* a trapped port's handler, for protected-mode code of a DOS VM (dpmi.c):
+ * 0 if nobody hooked the port */
+int v86_port_in(u16 port, int size, u32 *v)
+{
+    u32 i = hook_index(port);
+    if (!i)
+        return 0;
+    *v = hooks[i - 1].in(port, size);
+    return 1;
+}
+
+int v86_port_out(u16 port, int size, u32 v)
+{
+    u32 i = hook_index(port);
+    if (!i)
+        return 0;
+    hooks[i - 1].out(port, v, size);
+    return 1;
 }
 
 static int port_io(struct regs *r, u16 port, int size, int out)

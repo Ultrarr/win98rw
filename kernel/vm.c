@@ -235,10 +235,10 @@ int vm_switchable(u32 own_irq)
 
 void vm_raise(struct regs *r, u32 irq)
 {
-    if (r->eflags & EFL_VM)
-        v86_reflect(r, vpic_vector(irq));
-    else
+    if (!(r->eflags & EFL_VM))
         dpmi_irq(r, vpic_vector(irq));
+    else if (!dpmi_rm_irq(r, vpic_vector(irq)))
+        v86_reflect(r, vpic_vector(irq));
 }
 
 static u16 held;                    /* global IRQs that came while ring 0 waited */
@@ -249,7 +249,7 @@ static void kbd_watch(void);
 
 static void raise_tick(struct regs *r, struct vm *v, int at_pic)
 {
-    v->tick_isr = (r->eflags & EFL_VM) ? (u8)(at_pic ? 2 : 1) : 0;
+    v->tick_isr = !dpmi_direct(r) ? (u8)(at_pic ? 2 : 1) : 0;
     v->tick_at = vtd_ms();
     v->tick_last = 1;
     vm_raise(r, 0);
@@ -299,7 +299,7 @@ static u32 most_urgent(u16 lines)
 void vm_deliver_pending(struct regs *r)
 {
     struct vm *v = vm_cur;
-    if (!(r->eflags & EFL_IF))
+    if (!dpmi_vif(r))
         return;
     if (!held && !v->virr && !v->tick_pending && !v->kbd_pending) {
         if (v->ms.ev)
@@ -333,9 +333,9 @@ void vm_deliver_pending(struct regs *r)
          * In V86 mode the VM reads port 60h from its queue, so the byte
          * goes there now: left in the controller it would stop the
          * keyboard for good (no new IRQ 1 until the byte is read). */
-        if (vm_count > 1 && !v->kq_n && (r->eflags & EFL_VM) && (v != vm_focus || !kbd_fetch(v)))
+        if (vm_count > 1 && !v->kq_n && !dpmi_direct(r) && (v != vm_focus || !kbd_fetch(v)))
             return;
-        if (!v->kq_n && (vm_count == 1 || !(r->eflags & EFL_VM)) && (inb(0x64) & 0x21) != 0x01)
+        if (!v->kq_n && (vm_count == 1 || dpmi_direct(r)) && (inb(0x64) & 0x21) != 0x01)
             return;                 /* the VM polled the byte meanwhile */
         v->kbd_isr = 1;
         vm_raise(r, 1);
@@ -414,6 +414,7 @@ static void vm_switch(struct regs *r, struct vm *next)
     ebda_carry(v, next);
     vm_cur = next;
     mm_set_vm_pt(next->pt);
+    dpmi_vm_switch(next);           /* its DPMI client's descriptors and memory */
     inst_load(next);
     *r = next->regs;
     next->state = VM_READY;
@@ -619,7 +620,8 @@ void vm_irq0(struct regs *r)
     vmmev_run();                    /* VxD events and time-outs (vmmev.c) */
     kbd_watch();                    /* a key nobody takes (kbd_watch) */
     usb_tick();                     /* USB mice, keyboards, serial, ports (usb.c) */
-    if (v->close_req && v->id != 1 && !in_dos(v) && (r->eflags & EFL_VM)) {
+    dpmi_vif_watch(r);              /* a DOS VM's client that left interrupts off */
+    if (v->close_req && v->id != 1 && !in_dos(v) && ((r->eflags & EFL_VM) || v->dh)) {
         outb(0x20, 0x60);           /* Close_VM: the VM ends here (vm_close) */
         vm_exit(r);
         return;
@@ -659,7 +661,7 @@ void vm_irq0(struct regs *r)
             return;
         }
     }
-    if (due && !(v->vimr & 1)) {
+    if (due && !(v->vimr & 1) && dpmi_vif(r)) {
         raise_tick(r, v, 1);        /* the VM's handler sends the EOI */
         return;
     }
@@ -694,7 +696,7 @@ void vm_irq_kernel(u32 irq)
     } else if (irq == 1) {
         struct vm *f = vm_focus;
         const struct regs *fr = f == vm_cur ? vm_frame : &f->regs;
-        if (vm_count > 1 && fr && (fr->eflags & EFL_VM)) {
+        if (vm_count > 1 && fr && ((fr->eflags & EFL_VM) || f->dh)) {
             u8 b = inb(0x60);       /* the VMs read their keys from queues */
             input_kbd_byte(b);
             kq_push(f, b);
@@ -1079,9 +1081,11 @@ static void kbd_watch(void)
     f->kbd_pending = 1;
 }
 
+/* VM v runs a protected-mode client that reads the keyboard itself (the
+ * system VM's, at IOPL 3; a DOS VM's reads its queue as its V86 code does) */
 static int in_pm(struct vm *v, struct regs *r)
 {
-    return !((v == vm_cur ? r->eflags : v->regs.eflags) & EFL_VM);
+    return !((v == vm_cur ? r->eflags : v->regs.eflags) & EFL_VM) && !v->dh;
 }
 
 void vm_irq1(struct regs *r)
@@ -1231,7 +1235,7 @@ static void vm_fork(struct regs *r)
     inst_save(c);
     for (u32 v = 0; v < 256; v++) {     /* no calls back into a DPMI client */
         u16 seg, off;
-        if (dpmi_active && dpmi_vm == p && dpmi_rm_vector_orig((u8)v, &seg, &off)) {
+        if (dpmi_vm_client(p) && dpmi_rm_vector_orig((u8)v, &seg, &off)) {
             memcpy(inst_ptr(c, v * 4), &off, 2);
             memcpy(inst_ptr(c, v * 4 + 2), &seg, 2);
         }
@@ -1295,8 +1299,7 @@ static void vm_exit(struct regs *r)
 {
     struct vm *v = vm_cur;
     if (v->id == 1) { api_fail(r, 1); return; }
-    if (dpmi_active && dpmi_vm == v)
-        dpmi_vm_gone();
+    dpmi_vm_exit(v);                /* its DPMI client and host, if any */
     kprintf("vm: VM %u exits\n", v->id);
     vpicd_vm_gone(v);
     v->state = VM_ZOMBIE;

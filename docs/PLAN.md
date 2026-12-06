@@ -30,7 +30,7 @@ wizards.
 | # | Stage | Status |
 |---|---|---|
 | 1 | Test bench: container build, CI, tests in QEMU, 86Box profiles, the Windows 98 reference | done |
-| 2 | Kernel instead of VMM32: V86, XMS, DPMI, DOS machines, its own disks, CD-ROM drives and USB | done; left: VCPI, DPMI outside VM 1 |
+| 2 | Kernel instead of VMM32: V86, XMS, DPMI, DOS machines, its own disks, CD-ROM drives and USB | done; left: VCPI, several DPMI clients in one VM |
 | 3 | VxD drivers: LE loader, VMM services, the built-in VxDs (IOS, IFSMgr and VCACHE among them), registry and SYSTEM.INI | `SB16.VXD`, display mini-VDDs and Windows 98's disk drivers run, Win32 programs reach VxDs, file system drivers mount volumes; left: Windows 98's CDFS and VFAT, real-mode initialisation |
 | 4 | Win32: the system DLLs, processes, threads, exceptions | Winamp, IrfanView, GTA, 3DMark99 Max, 3DMark2000 and PCMark2002 run, the Visual C++ runtimes install; left: see below |
 | 5 | Shell and programs: SHELL, FM, CONTROL, REGEDIT, the DOS window | first versions done |
@@ -99,18 +99,23 @@ Done:
 - DOS programs that need DPMI start from the desktop: the desktop goes out
   of memory as an LZ4 image (in memory with 20 MiB or more free, else in a
   file) and comes back when the program ends (#128, [DOSRUN.md](DOSRUN.md)).
+  Since every DOS VM has its own DPMI host this is an option, off by
+  default.
+- A DPMI host for every DOS VM ([DOSRUN.md](DOSRUN.md#dpmi-in-dos-windows)):
+  DOS/4GW and other DPMI programs run in a DOS window or a full-screen DOS
+  session next to the desktop; the client runs at IOPL 0 with its ports
+  and interrupt flag virtualised, IRQs reach its protected-mode handlers
+  from real mode too, real-mode callbacks (0303h). A GUI program's DOS
+  child opens in a DOS window.
 - The kernel's own USB 1.1 stack (#156, [USB.md](USB.md)): UHCI and OHCI
   controllers, hubs, HID mice and keyboards, flash drives as disks with
   hot plugging, serial adapters that carry the kernel log.
 
 Left:
 
-- [ ] VCPI; DPMI in VMs other than VM 1 (needs clients at IOPL 0 to
-  virtualise their I/O); several DPMI clients side by side. Today the host
-  takes one client, and while the desktop runs that client is `W32RUN`: a
-  DOS/4GW game started from the desktop gets the machine while the
-  desktop is out ([DOSRUN.md](DOSRUN.md)), one in a DOS window gets no
-  DPMI (`enter_pm` in `kernel/dpmi.c`)
+- [ ] VCPI; several DPMI clients in one VM (a DPMI program that starts
+  another); planar VGA graphics drawn from protected mode in a DOS window
+  (they need full screen today)
 
 ## Stage 3. VxD drivers
 

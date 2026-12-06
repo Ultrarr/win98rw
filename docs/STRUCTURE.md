@@ -13,7 +13,8 @@ how everything is built and tested. What is done and what is left:
                       ▼
  kernel W98RW.SYS  (ring 0, 0xC0100000)                     kernel/
    ├─ VM 1: the same DOS in V86 (identity mapped)
-   ├─ VM 2..8: DOS machines (NEWVM, DOS windows)
+   ├─ VM 2..8: DOS machines (NEWVM, DOS windows), each with a
+   │           DPMI host of its own for a DOS/4GW or DJGPP program
    ├─ VxDs: our built-in ones + ones loaded from Windows 98 (LE)
    └─ DPMI host ── one 32-bit client in VM 1:
                       W32RUN.COM PROG.EXE                   w32/w32run.asm
@@ -119,7 +120,7 @@ is no longer shared.
 | `vm.c` | several VMs: memory, scheduler, shared DOS, screens, keyboard, DOS windows for the GUI (INT 2Fh AH=D9h) |
 | `vpic.c`, `vtd.c`, `vdmad.c` | virtual PIC, timer and DMA for each VM |
 | `xms.c` | XMS 3.0 |
-| `dpmi.c` | DPMI 0.9 host; process address spaces; P6 instruction emulation; the "W98RW" vendor entry (INT 2Fh AX=168Ah); client threads and address spaces (vendor API 300h–31Eh); the scheduler runs the ready thread of the highest priority when a quantum ends; handing the machine to a DOS program with DPMI and bringing the desktop back (vendor API 320h/321h, [DOSRUN.md](DOSRUN.md)) |
+| `dpmi.c` | DPMI 0.9 host; process address spaces; P6 instruction emulation; the "W98RW" vendor entry (INT 2Fh AX=168Ah); client threads and address spaces (vendor API 300h–31Eh); the scheduler runs the ready thread of the highest priority when a quantum ends; a host of its own for every DOS VM's client (IOPL 0, virtual interrupt flag, IRQs from real mode, real-mode callbacks, [DOSRUN.md](DOSRUN.md#dpmi-in-dos-windows)); handing the machine to a DOS program with DPMI and bringing the desktop back (vendor API 320h/321h, an option) |
 | `lz4.c` | LZ4 block compression for the desktop's image ([DOSRUN.md](DOSRUN.md)) |
 | `kdrv.c` | services for ring-3 drivers (vendor API 400h–405h, 40Ch–40Eh): clock, linear to physical address, IRQs with an acknowledge program (ports or memory-mapped registers) and a counter, device memory mapped uncached or write combining (PAT, else a variable MTRR), physically contiguous memory for bus masters |
 | `pcspk.c` | the PC speaker (vendor API 406h–40Bh): samples by pulse width from IRQ 0's fast path in `isr.asm` (the PIT at the carrier, the kernel's timer every k-th tick, `vtd.c`), the clock checked against the RTC while they play, tones |

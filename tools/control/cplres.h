@@ -150,5 +150,6 @@
 #define S_OPT_USBLOG 1176
 #define S_OPT_PCSPKTAP 1180
 #define S_OPT_TRUETYPE 1184
+#define S_OPT_VMDPMI 1188
 
 #endif

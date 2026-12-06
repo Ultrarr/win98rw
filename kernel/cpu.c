@@ -84,6 +84,9 @@ void gdt_init(void)
     tss.iomap = (u16)((uptr)tss.iobitmap - (uptr)&tss);
     tss.iobitmap[8192] = 0xFF;
     gdt[5] = seg_desc((u32)&tss, sizeof tss - 1, 0x89, 0x0);
+    /* 0040h: the BIOS data area for protected-mode clients, as Windows
+     * has it (DOS/4GW reads the timer count with it) */
+    gdt[8] = seg_desc(0x400, 0xFFFF, 0xF2, 0x0);
 
     gdtr.limit = sizeof gdt - 1;
     gdtr.base = (u32)gdt;
@@ -197,9 +200,14 @@ static void dispatch(struct regs *r)
             return;
         }
         if (from_v86) {
-            /* The BIOS/DOS handler in VM 1 does its own EOI. */
+            /* The BIOS/DOS handler in VM 1 does its own EOI (or a DOS
+             * VM's client's protected-mode handler, dpmi_rm_irq). */
             v86_stats_irq++;
-            v86_reflect(r, vpic_vector(irq));
+            vm_raise(r, irq);
+            return;
+        }
+        if (from_client && !dpmi_vif(r)) {
+            vm_irq_kernel(irq);     /* a DOS VM's client with interrupts off: held */
             return;
         }
         if (from_client) {
@@ -248,7 +256,7 @@ static void dispatch(struct regs *r)
 /* see isr.asm: .espfix */
 u32 espfix_frame[5];
 struct { u32 esp; u16 ss; } PACKED espfix_ptr;
-#define SEL_ESPFIX 0x40
+#define SEL_ESPFIX 0x48
 
 int isr_dispatch(struct regs *r)
 {
