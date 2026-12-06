@@ -1058,7 +1058,9 @@ static int bad_char(u8 c, int wild)
 
 /* "DIR\SUB\NAME.EXT" (no drive, no leading backslash) into components;
  * "." and ".." are resolved, names longer than 8.3 are cut as DOS cuts
- * them. 0, E_PNF (a bad directory part) or E_NAME (a bad last part). */
+ * them, doubled backslashes count as one (as DOS and Windows take
+ * "C:\\DIR\\NAME"). 0, E_PNF (a bad directory part) or E_NAME (a bad
+ * last part). */
 int fat_parse(const char *s, struct path *p, int wild)
 {
     p->n = 0;
@@ -1072,7 +1074,8 @@ int fat_parse(const char *s, struct path *p, int wild)
         if (!len) {
             if (last)
                 break;              /* a trailing backslash */
-            return E_PNF;
+            q = e + 1;              /* "\\": an empty component */
+            continue;
         }
         if (len == 1 && q[0] == '.') {
             /* this directory */

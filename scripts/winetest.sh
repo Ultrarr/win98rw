@@ -6,9 +6,9 @@
 #        kept in the repository
 # build  compiles one program per DLL with MinGW (DDRAW_T.EXE, DSOUND_T.EXE,
 #        D3D8_T.EXE, D3D9_T.EXE) and WINETEST.EXE, the runner, then makes
-#        $b/wine-hd.img (C:, everything from test.img plus the tests and
-#        tests/wine/winetest.lst as WINETEST.LST) and $b/wine.img, a floppy
-#        that starts DOS and runs W98RW and WINETEST from C:
+#        $b/wine.img, a disk (C:) with everything from test.img plus the
+#        tests and tests/wine/winetest.lst as WINETEST.LST, whose
+#        AUTOEXEC.BAT runs W98RW and WINETEST
 # run    boots them in QEMU (Pentium III, 64 MiB, Sound Blaster 16) and
 #        checks for "WINETEST: PASS"; the log is $b/logs/winetest.log
 # Needs `make images` first. CPU=, B= as for the other scripts.
@@ -84,43 +84,21 @@ build() {
     done
     $mingw -Os -s -std=gnu11 -march=i486 -Wall -Wextra -Werror -o "$w/WINETEST.EXE" "$root/tests/wine/winetest.c" "$w/obj/support.o"
 
-    # the hard disk: test.img's files and the tests
-    local hd="$b/wine-hd.img" t="$w/tmp/img"
-    rm -rf "$t" "$hd"
+    # the disk: test.img's files and the tests, booting into WINETEST
+    local t="$w/tmp/img"
+    rm -rf "$t" "$b/wine-hd.img" "$b/wine.img"
     mkdir -p "$t"
-    mcopy -s -n -i "$b/test.img" '::/*' "$t/"
-    rm -f "$t/AUTOEXEC.BAT" "$t/FDCONFIG.SYS" "$t/KERNEL.SYS"
-    # and the DLLs that are kept off test.img (on the test run's IDE disk)
-    for f in D3D8.DLL D3D9.DLL; do if [[ -f "$b/$f" ]]; then cp "$b/$f" "$t/"; fi; done
+    mcopy -s -n -i "$b/test.img@@32256" '::/*' "$t/"
+    rm -f "$t/KERNEL.SYS" "$t/COMMAND.COM"
     # a 32-bit desktop, as Direct3D's windowed devices need one (an 8-bit
     # desktop takes none, on Windows 98 too); in the registry, so that the
     # tests that change modes and go back to the registry's come back to it
     printf 'REGEDIT4\r\n\r\n[HKEY_LOCAL_MACHINE\\Config\\0001\\Display\\Settings]\r\n"BitsPerPixel"="32"\r\n' > "$t/WINETEST.REG"
-    truncate -s 64M "$hd"
-    python3 - "$hd" <<'PY'
-import struct, sys
-heads, spt = 16, 63
-def chs(lba):
-    c, r = divmod(lba, heads * spt)
-    h, s = divmod(r, spt)
-    return bytes([h, ((min(c, 1023) >> 2) & 0xC0) | (s + 1), min(c, 1023) & 0xFF])
-size = 64 << 11
-start, count = 63, size - 63
-entry = bytes([0x80]) + chs(start) + bytes([0x06]) + chs(start + count - 1) + struct.pack('<II', start, count)
-with open(sys.argv[1], 'r+b') as f:
-    f.seek(446); f.write(entry)
-    f.seek(510); f.write(b'\x55\xaa')
-PY
-    mkfs.fat -F 16 -n WINETEST -g 16/63 -h 63 --offset 63 "$hd" $(( (64 << 10) - 32 )) >/dev/null
     cp "$root/tests/wine/winetest.lst" "$t/WINETEST.LST"
-    mcopy -s -o -i "$hd@@32256" "$t"/* "$w"/*_T.EXE "$w/WINETEST.EXE" ::/
-    # the floppy: DOS, then everything from C:
-    local fd="$root/build/freedos"
-    cp "$fd/boot.img" "$b/wine.img"
-    for f in TEST.COM RESULT.TXT FDCONFIG.SYS; do mdel -i "$b/wine.img" "::/$f" 2>/dev/null || true; done
-    printf 'FILES=40\r\nSHELL=A:\\COMMAND.COM A:\\ /E:512 /P\r\n' > "$w/tmp/FDCONFIG.SYS"
-    printf '@ECHO OFF\r\nSET BLASTER=A220 I5 D1 H5 P330 T6\r\nC:\r\nW98RW /T TESTVXD.VXD\r\nW32RUN REGEDIT /S WINETEST.REG\r\nW32RUN WINETEST /T\r\nDONE\r\n' > "$w/tmp/AUTOEXEC.BAT"
-    mcopy -o -i "$b/wine.img" "$w/tmp/FDCONFIG.SYS" "$w/tmp/AUTOEXEC.BAT" "$fd/COMMAND.COM" ::/
+    cp "$w"/*_T.EXE "$w/WINETEST.EXE" "$t/"
+    printf '@ECHO OFF\r\nSET BLASTER=A220 I5 D1 H5 P330 T6\r\nW98RW /T TESTVXD.VXD\r\nW32RUN REGEDIT /S WINETEST.REG\r\nW32RUN WINETEST /T\r\nDONE\r\n' > "$t/AUTOEXEC.BAT"
+    source "$root/scripts/disk.sh"
+    mkdisk_from "$b/wine.img" "$t" WINETEST 32
 }
 
 run() {
@@ -130,8 +108,7 @@ run() {
     timeout "${WINETEST_TIMEOUT:-1800}" "$qemu" -cpu pentium3 -m 64 -display none -no-reboot \
         -nic none -monitor none -serial none -audiodev none,id=snd -device sb16,audiodev=snd \
         -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
-        -drive "file=$b/wine.img,format=raw,if=floppy,snapshot=on" \
-        -drive "file=$b/wine-hd.img,format=raw,if=ide,snapshot=on" -boot a || true
+        -drive "file=$b/wine.img,format=raw,if=ide,snapshot=on" -boot c || true
     grep -a '^WINETEST: ' "$log" || true
     if grep -aq 'WINETEST: PASS' "$log"; then
         echo "winetest: PASS"

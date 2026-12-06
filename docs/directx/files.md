@@ -81,7 +81,7 @@ directory: installers bring their own.
 ## What win98rw reports
 
 `w32/directx/DIRECTX.INF`, installed with `DRVINST /S DefaultInstall`
-(the floppies' registry gets it in `scripts/mkimages.sh`):
+(the test disks' registry gets it in `scripts/mkimages.sh`):
 
 - `Version` = `4.09.00.0904` and `InstalledVersion` = `00 00 00 09 00 00
   00 00`, DirectX 9.0c, because Direct3D 9 is planned (DX-8). DirectX

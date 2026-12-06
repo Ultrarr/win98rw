@@ -553,13 +553,13 @@ msg_noexit   db 'DOSWTEST: FAIL: EXIT did not end the window', 13, 10, 0
 msg_stillthere db 'DOSWTEST: FAIL: ended VM still has a screen', 13, 10, 0
 msg_pass     db 'DOSWTEST: PASS', 13, 10, 0
 
-s_prompt  db 'A:\>', 0
+s_prompt  db 'C:\>', 0
 s_typed   db 'echo dosbox ok', 13, 0
 s_echoed  db 'dosbox ok', 0
 s_exit    db 'exit', 13, 0
 sc_letters db 1Eh, 30h, 2Eh, 20h, 12h, 21h, 22h, 23h, 17h, 24h, 25h, 26h, 32h
            db 31h, 18h, 19h, 10h, 13h, 1Fh, 14h, 16h, 2Fh, 11h, 2Dh, 15h, 2Ch
-comspec   db 'A:\COMMAND.COM', 0
+comspec   db 'C:\COMMAND.COM', 0
 
 which   db 0
 align 2

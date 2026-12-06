@@ -48,8 +48,7 @@ for p in "486 486,tsc=on 20 5" "pentium pentium,mmx=on 32 3" "pentium3 pentium3 
     "$qemu" -cpu "$cpu" -m "$ram" -icount "shift=$shift,sleep=off" \
         -rtc base=2026-01-15T12:00:00 -vga cirrus -display none -no-reboot \
         -nic none -monitor none -serial none -debugcon "file:$log" \
-        -drive "file=$b/bench.img,format=raw,if=floppy,snapshot=on" \
-        -drive "file=$b/bench-hd.img,format=raw,if=ide,index=0,snapshot=on" -boot a &
+        -drive "file=$b/bench.img,format=raw,if=ide,index=0,snapshot=on" -boot c &
     pid=$!
     # the probe ends with "PROBE done"; the shell keeps running, so stop QEMU
     until grep -q 'PROBE done' "$log" 2>/dev/null; do

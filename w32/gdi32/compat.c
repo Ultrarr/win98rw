@@ -8,7 +8,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
-#pragma GCC optimize("Os")        /* rarely called: interactive.img needs the room */
+#pragma GCC optimize("Os")        /* rarely called: small rather than fast */
 
 static HRGN rgn_from_rl(const struct rl *l)
 {

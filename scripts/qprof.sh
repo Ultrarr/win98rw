@@ -48,8 +48,7 @@ rm -f "$log" "$out/$p.out"
 "$qemu" -cpu "$qcpu" -m "$ram" -icount "shift=$shift,sleep=off" \
     -rtc base=2026-01-15T12:00:00 -vga cirrus -display none -no-reboot \
     -nic none -monitor none -serial none -debugcon "file:$log" \
-    -drive "file=$b/bench.img,format=raw,if=floppy,snapshot=on" -boot a \
-    -drive "file=$b/bench-hd.img,format=raw,if=ide,index=0,snapshot=on" \
+    -drive "file=$b/bench.img,format=raw,if=ide,index=0,snapshot=on" -boot c \
     -plugin "$out/qprof.so,out=$out/$p.out" &
 pid=$!
 start=$(date +%s)

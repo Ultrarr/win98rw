@@ -327,7 +327,7 @@ static int drv16_probe(void)
         return 0;
     if (!w16_ready())
         return 0;
-    /* the system folder, then SYSTEM next to WINMM.DLL (a boot floppy), then as given */
+    /* the system folder, then SYSTEM next to WINMM.DLL (the test disks), then as given */
     char path[MAX_PATH];
     n.hmod = 0;
     for (int i = 0; i < 3 && !n.hmod; i++) {

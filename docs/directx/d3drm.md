@@ -129,8 +129,7 @@ of them returns `E_NOTIMPL` and, with tracing on, prints a FIXME line.
 
 ## Tests and debugging
 
-`RMTEST.EXE` (`tests/rmtest.c`) runs in CI from `C:\RM` on the test hard
-disk (the three files do not fit on `test.img`): interfaces, frames,
+`RMTEST.EXE` (`tests/rmtest.c`) runs in CI on `test.img`: interfaces, frames,
 `.X` loading from memory, animations (keys, open and closed, splines,
 rotations, animation sets, both ways of loading them from `.X`), pixels
 rendered on a 16-bit surface (scene background, a lit face, ambient

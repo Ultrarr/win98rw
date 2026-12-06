@@ -102,58 +102,23 @@ cp "$b/SYSTEM.DAT" "$b/USER.DAT" "$win/"
 mkdir -p "$win/INF"
 cp "$root"/tools/drvinst/inf/*.INF "$win/INF/"
 
-# The disk: whole cylinders of 16 x 63, one partition from sector 63,
-# type 06h (FAT16 over 32 MiB, CHS) and active. A BIOS may give a card
-# another geometry: the MBR reads the partition by its LBA start and puts
-# the BIOS's geometry in the boot sector's BPB, and FreeDOS goes by the
-# LBA fields too, so only the CHS fields of the table would be off.
+# The disk (scripts/disk.sh): whole cylinders of 16 x 63, one active FAT16
+# partition from sector 63, FreeDOS's boot sector, KERNEL.SYS and COMMAND.COM
+source "$root/scripts/disk.sh"
 heads=16 spt=63
 cyls=$(( (mb << 11) / (heads * spt) ))
 total=$(( cyls * heads * spt ))
 img="$b/system.img"
-rm -f "$img"
-truncate -s $(( total * 512 )) "$img"
-python3 - "$img" "$b/MBR.BIN" $total $heads $spt <<'PY'
-import struct, sys
-img, mbr, total, heads, spt = sys.argv[1], sys.argv[2], *map(int, sys.argv[3:])
-def chs(lba):
-    c, r = divmod(lba, heads * spt)
-    h, s = divmod(r, spt)
-    c = min(c, 1023)
-    return bytes([h, ((c >> 2) & 0xC0) | (s + 1), c & 0xFF])
-code = open(mbr, 'rb').read()
-assert len(code) == 512 and code[510:] == b'\x55\xaa'
-start, count = spt, total - spt
-entry = bytes([0x80]) + chs(start) + bytes([0x06]) + chs(start + count - 1) + struct.pack('<II', start, count)
-with open(img, 'r+b') as f:
-    f.write(code[:446] + entry + bytes(48) + b'\x55\xaa')
-PY
-# mkfs.fat's size is in KiB
-mkfs.fat -F 16 -n WIN98RW -g $heads/$spt -h $spt --offset $spt "$img" $(( (total - spt) / 2 )) >/dev/null
-# FreeDOS's boot sector with the BPB mkfs.fat wrote (bytes 3 to 3Dh), as
-# FreeDOS's SYS does it
-python3 - "$img" "$fd/FAT16.BIN" $spt <<'PY'
-import sys
-img, bs, spt = sys.argv[1], sys.argv[2], int(sys.argv[3])
-code = open(bs, 'rb').read()
-assert len(code) == 512 and code[510:] == b'\x55\xaa'
-with open(img, 'r+b') as f:
-    f.seek(spt * 512)
-    old = f.read(512)
-    assert old[0x36:0x3E] == b'FAT16   ', old[0x36:0x3E]
-    f.seek(spt * 512)
-    f.write(code[:3] + old[3:0x3E] + code[0x3E:])
-PY
+mkdisk "$img" "$mb" WIN98RW
 c="$img@@$(( spt * 512 ))"
 
-# FreeDOS first (KERNEL.SYS is looked up by name, but first is tidy)
 printf 'FILES=40\r\nBUFFERS=20\r\nLASTDRIVE=Z\r\nSHELL=C:\\COMMAND.COM C:\\ /E:512 /P\r\n' > "$tmp/FDCONFIG.SYS"
 # Straight into the shell; if the loader refuses to start (wrong CPU
 # build, too little memory), the DOS prompt stays. F5 at FreeDOS's
 # "Starting" skips FDCONFIG.SYS and AUTOEXEC.BAT, F8 asks line by line.
 printf '%s\r\n' '@ECHO OFF' 'PATH C:\WINDOWS;C:\TESTS;C:\' 'C:\WINDOWS\W98RW' 'IF ERRORLEVEL 1 GOTO END' \
     'C:\WINDOWS\W32RUN C:\WINDOWS\SHELL.EXE' ':END' > "$tmp/AUTOEXEC.BAT"
-mcopy -i "$c" "$fd/KERNEL.SYS" "$fd/COMMAND.COM" "$tmp/FDCONFIG.SYS" "$tmp/AUTOEXEC.BAT" ::/
+mcopy -i "$c" "$tmp/FDCONFIG.SYS" "$tmp/AUTOEXEC.BAT" ::/
 mmd -i "$c" ::/WINDOWS ::/TESTS
 mcopy -i "$c" "${sys[@]/#/$b/}" "$root/apps/fm/FM.INI" "$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT" ::/WINDOWS/
 [[ -d "$win/INF" ]] && mcopy -s -i "$c" "$win/INF" ::/WINDOWS/

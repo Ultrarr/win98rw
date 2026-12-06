@@ -1,5 +1,5 @@
 ; IOSTEST.VXD - a value-added IOS driver (a VSD) for the kernel's IOS
-; (kernel/ios.c). test.img has it in A:\SYSTEM\IOSUBSYS, where IOS loads
+; (kernel/ios.c). test.img has it in C:\SYSTEM\IOSUBSYS, where IOS loads
 ; it at boot and initialises it at its layer. It registers, inserts
 ; itself into the calldown list of the first hard disk's DCB with an
 ; expansion area, and when AEP_BOOT_COMPLETE comes it sends requests to

@@ -327,7 +327,7 @@ nested_tests:
         push    dword 21h
         VMMCall Exec_VxD_Int
         mov     [dos_major], al
-        mov     eax, 3D00h              ; open A:\VXDTEST.COM, read 2 bytes
+        mov     eax, 3D00h              ; open C:\VXDTEST.COM, read 2 bytes
         mov     edx, file_name
         push    dword 21h
         VMMCall Exec_VxD_Int
@@ -1105,9 +1105,9 @@ reg_path   db 'Software\win98rw\Test', 0
 reg_name   db 'Value', 0
 reg_want   db 'Hello from TESTDRV.INF', 0
 reg_want_len equ $ - reg_want
-file_name  db 'A:\VXDTEST.COM', 0
-file_self  db 'A:\TESTVXD.VXD', 0
-no_file    db 'A:\NOSUCH.VXD', 0
+file_name  db 'C:\VXDTEST.COM', 0
+file_self  db 'C:\TESTVXD.VXD', 0
+no_file    db 'C:\NOSUCH.VXD', 0
 sb_id      db 'ROOT\*PNPB003\0000', 0
 sb_id_len  equ $ - sb_id
             align 4

@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Boots build/test.img in QEMU for each CPU/RAM profile and checks the log:
-# the loader starts the kernel, DOS continues in VM 1 and the DOS tests in
-# tests/ pass (each powers QEMU off on failure; DONE.COM on success). The
+# Boots the test disks (scripts/mkimages.sh) in QEMU and checks the logs.
+# The main run boots build/test.img as the IDE disk C: for each CPU/RAM
+# profile: the loader starts the kernel, DOS continues in VM 1 and the
+# tests pass (each powers QEMU off on failure; DONE.COM on success). The
 # machine has a Sound Blaster 16 at 220h, IRQ 5, DMA 1 and 5 for SBTEST and
 # SNDTEST and DSTEST; QEMU records what the card plays (logs/*.wav) and
-# wavcheck.py looks for their tones in it. An IDE hard disk (build/hd.img,
-# C:) is attached for HDTEST, as the laptops have one; the run writes to a
-# copy of it, which fsck.fat checks afterwards. scripts/qemu-input.py
+# wavcheck.py looks for their tones in it. The run writes to a copy of the
+# disk, which fsck.fat checks afterwards; build/floppy.img is in drive A:
+# for HDTEST's BIOS floppy read. The other runs boot their own disks
+# with snapshot=on (their writes are dropped). scripts/qemu-input.py
 # types DITEST's keys and moves its mouse through the QEMU monitor.
 # Profiles follow the core laptops: 486 with 20 MiB (Libretto 20CT),
 # Pentium MMX with 32 MiB (Libretto 70CT), Pentium III class with 64 MiB.
@@ -48,15 +50,15 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         rm -f "$log" "$mon"
         # the IDE disk is written for real (a copy): fsck.fat checks it after
         hd="${log%.log}-hd.img"
-        cp "$b/hd.img" "$hd"
+        cp "$b/test.img" "$hd"
         python3 "$root/scripts/qemu-input.py" "$log" "$mon" &
         input=$!
         timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot \
             -nic none -monitor "unix:$mon,server,nowait" -serial none \
             -audiodev wav,id=snd,path="${log%.log}.wav" -device sb16,audiodev=snd \
             -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
-            -drive "file=$b/test.img,format=raw,if=floppy,snapshot=on" \
-            -drive "file=$hd,format=raw,if=ide" -boot a
+            -drive "file=$hd,format=raw,if=ide" \
+            -drive "file=$b/floppy.img,format=raw,if=floppy,snapshot=on" -boot c
         rc=$?
         wait "$input"
         rm -f "$mon"
@@ -113,7 +115,7 @@ want sound && for snd in cs4231a AC97; do
             -audiodev wav,id=snd,path="$wav" -device "$snd",audiodev=snd \
             -audiodev wav,id=fm,path="${wav%.wav}-fm.wav" -device adlib,audiodev=fm \
             -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
-            -drive "file=$b/sound.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
+            -drive "file=$b/sound.img,format=raw,if=ide,snapshot=on" -boot c 2>/dev/null
         rc=$?
         ok=1
         [[ $(grep -c 'SNDTEST: PASS' "$log") -eq 2 && $(grep -c 'DSTEST: PASS' "$log") -eq 2 ]] || ok=0
@@ -147,7 +149,7 @@ want sound && for p in "486 20" "pentium3 64"; do
     timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot \
         -nic none -monitor none -serial none \
         -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
-        -drive "file=$b/native.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
+        -drive "file=$b/native.img,format=raw,if=ide,snapshot=on" -boot c 2>/dev/null
     rc=$?
     ok=1
     for want in 'winmm: W16SND test wave (native)' 'SNDTEST: device W16SND test wave' 'SNDTEST: PASS' 'DSTEST: PASS' 'ALL TESTS DONE'; do
@@ -180,7 +182,7 @@ want sound && for p in "486 20" "pentium3 64"; do
         -nic none -monitor none -serial none \
         -audiodev wav,id=spk,path="$wav" -machine pcspk-audiodev=spk \
         -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
-        -drive "file=$b/sound.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
+        -drive "file=$b/sound.img,format=raw,if=ide,snapshot=on" -boot c 2>/dev/null
     rc=$?
     ok=1
     for want in 'SNDTEST: PASS' 'DSTEST: PASS' 'RECTEST: PASS' 'SNDTEST: speaker notes played' 'SNDTEST: MIDI stream and MCI sequencer played'; do
@@ -222,7 +224,7 @@ want video && for p in "486 20" "pentium3 64"; do
     timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot -vga cirrus $edu \
         -nic none -monitor "unix:$mon,server,nowait" -serial none \
         -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
-        -drive "file=$b/video.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
+        -drive "file=$b/video.img,format=raw,if=ide,snapshot=on" -boot c 2>/dev/null
     rc=$?
     ok=1
     wait "$shot" || ok=0
@@ -260,7 +262,7 @@ if want video && [[ -z $profiles || " $profiles " == *" pentium3 "* ]] && (( $(q
         -device ati-vga,model=rv100,vgamem_mb=128,guest_hwcursor=true \
         -nic none -monitor "unix:$mon,server,nowait" -serial none \
         -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
-        -drive "file=$b/ati.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
+        -drive "file=$b/ati.img,format=raw,if=ide,snapshot=on" -boot c 2>/dev/null
     rc=$?
     ok=1
     wait "$shot" || ok=0
@@ -292,7 +294,7 @@ want video && for p in "486 20" "pentium3 64"; do
     rm -f "$log"
     timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot -nic none -serial none -device edu \
         -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
-        -drive "file=$b/wdm.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
+        -drive "file=$b/wdm.img,format=raw,if=ide,snapshot=on" -boot c 2>/dev/null
     rc=$?
     ok=1
     for want in 'ntk: NTKERN loaded for VxD services' 'NTKTEST: at Device_Init, without NTOSKRNL: passed 0000003f, failed 00000000' \
@@ -323,7 +325,7 @@ want sound && for p in "486 20" "pentium3 64"; do
         -audiodev wav,id=snd,path="$wav" -device AC97,audiodev=snd \
         -audiodev wav,id=fm,path="${wav%.wav}-fm.wav" -device adlib,audiodev=fm \
         -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
-        -drive "file=$b/wdmsnd.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
+        -drive "file=$b/wdmsnd.img,format=raw,if=ide,snapshot=on" -boot c 2>/dev/null
     rc=$?
     ok=1
     # SNDTEST's wave volume 8000h/4000h reaches the codec through the topology's nodes
@@ -373,7 +375,7 @@ open(sys.argv[1], "wb").write(one * 1000 * 150)' "$home/tone.raw"
         -audiodev alsa,id=snd,in.dev=w98in,out.dev=null,in.try-poll=off,out.try-poll=off,in.buffer-length=40000,timer-period=40000,in.fixed-settings=off \
         -device AC97,audiodev=snd \
         -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
-        -drive "file=$b/${img%%:*}.img,format=raw,if=floppy,snapshot=on" -boot a 2>/dev/null
+        -drive "file=$b/${img%%:*}.img,format=raw,if=ide,snapshot=on" -boot c 2>/dev/null
     rc=$?
     ok=1
     [[ $(grep -c 'RECTEST: PASS' "$log") -eq $runs ]] || ok=0
@@ -427,8 +429,7 @@ with open(sys.argv[1], "r+b") as f:
         -device usb-storage,drive=st,id=stick \
         -chardev socket,id=ser,path="$sock",server=on,wait=off -device usb-serial,chardev=ser \
         -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
-        -drive "file=$b/usb.img,format=raw,if=floppy,snapshot=on" \
-        -drive "file=$b/hd.img,format=raw,if=ide,snapshot=on" -boot a 2>/dev/null
+        -drive "file=$b/usb.img,format=raw,if=ide,snapshot=on" -boot c 2>/dev/null
     local rc=$?
     wait "$input" "$peer"
     rm -f "$mon" "$sock"
@@ -466,7 +467,7 @@ if want usb; then
 fi
 # A file system driver through IFSMgr (ifs.img): IFSTEST.VXD mounts the
 # partition of type 7Fh on the second IDE disk (ifs-disk.img), checks
-# ring-0 file calls there and on C: (hd.img) and VCACHE; IFSDOS and IFSW32
+# ring-0 file calls there and on C: (ifs.img) and VCACHE; IFSDOS and IFSW32
 # read its files from DOS and Win32. The CD-ROM drive holds cd.iso: the
 # kernel's ATAPI driver and ISO 9660 serve it to CDDOS and CDW32; LFNDOS
 # uses long file names from DOS (INT 21h AX=71xxh) on C: and the CD
@@ -478,11 +479,10 @@ want system && for p in "486 20" "pentium3 64"; do
     rm -f "$log"
     timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot -nic none -serial none \
         -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
-        -drive "file=$b/ifs.img,format=raw,if=floppy,snapshot=on" \
-        -drive "file=$b/hd.img,format=raw,if=none,id=c,snapshot=on" -device ide-hd,drive=c,bus=ide.0,unit=0 \
+        -drive "file=$b/ifs.img,format=raw,if=none,id=c,snapshot=on" -device ide-hd,drive=c,bus=ide.0,unit=0 \
         -drive "file=$b/ifs-disk.img,format=raw,if=none,id=d,snapshot=on" -device ide-hd,drive=d,bus=ide.0,unit=1 \
         -drive "file=$b/cd.iso,format=raw,if=none,id=cd,media=cdrom,readonly=on" -device ide-cd,drive=cd,bus=ide.1,unit=0 \
-        -boot a 2>/dev/null
+        -drive "file=$b/floppy.img,format=raw,if=floppy,snapshot=on" -boot c 2>/dev/null
     rc=$?
     ok=1
     for want in 'is the partition of type 7f' 'IFSTEST: mounted on drive' 'ifs: [D-H]: mounted by the FSD' \
@@ -591,7 +591,7 @@ if [[ -n $older ]] && want main; then
     timeout 60 "$qemu" -cpu "$1" -m "$2" -display none -no-reboot \
         -nic none -monitor none -serial none \
         -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
-        -drive "file=$b/test.img,format=raw,if=floppy,snapshot=on" -boot a
+        -drive "file=$b/test.img,format=raw,if=ide,snapshot=on" -boot c
     rc=$?
     if [[ $rc -eq 19 ]] && grep -q 'This build of win98rw needs' "$log" && ! grep -q 'Kernel: starting' "$log"; then
         echo "PASS $name: the loader refuses the ${1%%,*}"; summary+="$name 1/1  "

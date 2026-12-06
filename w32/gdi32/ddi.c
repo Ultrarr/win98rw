@@ -11,7 +11,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
-#pragma GCC optimize("Os")        /* rarely called: interactive.img needs the room */
+#pragma GCC optimize("Os")        /* rarely called: small rather than fast */
 
 #define MAX_MODES 96
 struct w98rw_mode vbe_modes[MAX_MODES];

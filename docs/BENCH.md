@@ -35,15 +35,11 @@ the last `main` run of the same build.
   that the probe can read the clock. Both systems run on the same machine:
   Cirrus VGA, no network, RTC clock starting at 2026-01-15 12:00.
   `-rtc clock=vm` does not work: Windows 98 hangs while booting with it.
-- **win98rw**: `build/bench.img` + `build/bench-hd.img`: FreeDOS from the
-  floppy, then `W98RW` (without `/T`) and `W32RUN SHELL` from C:; the
-  shell's `[Startup]` starts `W32PROBE.EXE /B /D`.
-- **Media.** Both systems run from an IDE disk: for win98rw the
-  `bench.img` floppy only starts DOS, while `W98RW`, the shell and the
-  programs are on `bench-hd.img` (C:); Windows 98 has everything on its
-  own disk. On the same commit, the difference between the floppy and the
-  IDE disk is within 0.3 ms per program start and 20 ms per boot: time
-  here is instructions, not waiting for the disk.
+- **win98rw**: `build/bench.img`, an IDE disk (C:): FreeDOS, then
+  `W98RW` (without `/T`) and `W32RUN SHELL`; the shell's `[Startup]`
+  starts `W32PROBE.EXE /B /D`.
+- **Media.** Both systems boot and run from an IDE disk with everything
+  on it. Time here is instructions, not waiting for the disk.
 - **Windows 98** (the reference image): Windows 98 SE as installed by
   Windows 98 QuickInstall v1.1.0, "micro" with DirectX 8.1, on an IDE
   disk, with `W32PROBE.EXE` in the StartUp folder

@@ -36,8 +36,8 @@ sound cards. Device names were checked against the 86Box sources (master,
 2. Copy the `.cfg` you need into that machine's folder as `86box.cfg`.
 3. Add `system.img` from the CI artifact as the hard disk and boot: it
    starts straight into the desktop, as on a laptop with the image on a
-   CF card. The disk settings and the test floppies (`interactive.img`,
-   `input.img`; the profiles have the 2.88 MB drive A: they need) are
+   CF card. The disk settings and the test disks (`interactive.img`,
+   `input.img`, attached as the hard disk in the same way) are
    described in [TESTING.md](../docs/TESTING.md#the-system-disk).
 4. 86Box asks for the board and video card ROM files if your ROM set does
    not have them.
