@@ -134,12 +134,7 @@ struct dpmi_host {
     u16 rmcb_ss;                    /* DS of a real-mode callback: the real-mode stack */
     struct { u16 sel, rmcs_sel; u32 off, rmcs_off; } rmcb[MAX_RMCB];  /* 0303h */
 };
-static struct dpmi_host host0 = {
-    .as_tab = { { 1, CLIENT_LIN_BASE, 0, 0, 0 } },
-    .shared_next = SHARED_DYN_BASE,
-    .ct_top = 1,
-    .exc_spare_ct = -1,
-};
+static struct dpmi_host host0;      /* in .bss: host_reset at dpmi_init */
 static struct dpmi_host *H = &host0;
 #define DOSHOST (H != &host0)       /* the running client is a DOS VM's */
 
@@ -1929,6 +1924,17 @@ static void host_map(struct dpmi_host *t)
 }
 
 /* A host for DOS VM v (the running one), mapped; NULL if there is no memory. */
+/* a host as it starts: no client, address space 0 at the client range */
+static void host_reset(struct dpmi_host *h)
+{
+    memset(h, 0, sizeof *h);
+    h->as_tab[0].used = 1;
+    h->as_tab[0].lin_next = CLIENT_LIN_BASE;
+    h->shared_next = SHARED_DYN_BASE;
+    h->ct_top = 1;
+    h->exc_spare_ct = -1;
+}
+
 static struct dpmi_host *host_new(struct vm *v)
 {
     if (!sys_pdes) {
@@ -1944,13 +1950,8 @@ static struct dpmi_host *host_new(struct vm *v)
         return NULL;
     }
     struct dpmi_host *h = P2V(f);
-    memset(h, 0, sizeof *h);
+    host_reset(h);
     h->pdes = P2V(pd);
-    h->as_tab[0].used = 1;
-    h->as_tab[0].lin_next = CLIENT_LIN_BASE;
-    h->shared_next = SHARED_DYN_BASE;
-    h->ct_top = 1;
-    h->exc_spare_ct = -1;
     h->vm = v;
     h->vif = 1;
     v->dh = h;
@@ -3288,6 +3289,7 @@ u16 dpmi_nest_ret(u32 *off)
 
 void dpmi_init(void)
 {
+    host_reset(&host0);
     u32 f = frame_must();
     u8 *p = P2V(f);
     for (u32 v = 0; v < 256; v++) {     /* default PM vectors: INT 30h -> #GP */
