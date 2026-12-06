@@ -206,6 +206,17 @@ void wdm_midi_close(void);
 void wdm_midi_send(const u8 *b, u32 n);
 void wdm_midi_set_volume(u32 v);        /* 0xRRRRLLLL */
 u32 wdm_midi_get_volume(void);
+/* MIDI output devices of a native 16-bit driver (drv16.c, modMessage) */
+int n16_midi_count(void);               /* 0 unless the native backend plays */
+void n16_midi_caps(int i, MIDIOUTCAPSA *c);
+int n16_midi_open(int i);               /* MMSYSERR_* */
+void n16_midi_close(int i);
+void n16_midi_short(int i, u32 m);      /* a whole message, status first */
+int n16_midi_long(int i, const u8 *d, u32 n);
+void n16_midi_reset(int i);
+int n16_midi_get_volume(int i, u32 *v);
+int n16_midi_set_volume(int i, u32 v);
+u32 n16_midi_message(int i, u32 m, u32 a, u32 b);
 
 int fm_probe(void);
 int fm_voices(void);

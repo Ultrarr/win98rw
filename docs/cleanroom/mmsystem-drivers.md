@@ -34,7 +34,8 @@ string) and calls these exported names:
 | `DriverProc` | `DWORD dwDriverId, HDRVR hDriver, WORD msg, LPARAM l1, LPARAM l2` (16 bytes) | driver life |
 | `wodMessage` | `WORD id, WORD msg, DWORD dwUser, DWORD p1, DWORD p2` (16 bytes) | wave out |
 | `widMessage` | same | wave in |
-| `modMessage`, `midMessage`, `mxdMessage`, `auxMessage` | same | MIDI out/in, mixer, aux (not used yet) |
+| `modMessage`, `mxdMessage` | same | MIDI out, mixer (section 6) |
+| `midMessage`, `auxMessage` | same | MIDI in, aux (not used yet) |
 
 So after the prologue (`push bp; mov bp, sp`, far return address at bp+2)
 a device entry sees p2 at bp+6, p1 at bp+10, dwUser at bp+14, msg at bp+18,
@@ -151,6 +152,59 @@ named by `W98RW_WSS=A I D` gets `ROOT\*PNPB007\0000` (codec ports A/8,
 AdLib 388h/4, IRQ, DMA), as Windows 98's detection would have made it.
 Both are started at the end of the boot like the BLASTER node. Vendor API
 448h (ESI = device id string) returns the node handle in EBX for WINMM.
+
+## 6. MIDI output and the mixer
+
+Which drivers: the wave driver itself when it exports `modMessage` or
+`mxdMessage`, then the files of the card's `Drivers\midi` and
+`Drivers\mixer` keys (loaded and opened through their `DriverProc` like
+the wave driver), then `W98RW_DRV16MORE=FILE.DRV` (by hand, for tests).
+Each gets `DRVM_INIT` and `DRVM_ENABLE` with the devnode, like the wave
+entry points.
+
+### 6.1 `modMessage`
+
+| msg | Arguments | Notes |
+|---|---|---|
+| 1 `MODM_GETNUMDEVS` | p1 = devnode | |
+| 2 `MODM_GETDEVCAPS` | p1 = `MDEVICECAPSEX` and p2 = devnode, or p1 = `MIDIOUTCAPS`, p2 = size | as for wave (2.3) |
+| 3 `MODM_OPEN` | dwUser = 16:16 DWORD the driver puts its instance in; p1 = `MIDIOPENDESC` (`WORD hMidi; DWORD dwCallback, dwInstance, dnDevNode, cIds`), p2 = flags | we open with `CALLBACK_NULL` |
+| 4 `MODM_CLOSE` | | |
+| 5 / 6 `MODM_PREPARE` / `UNPREPARE` | p1 = `MIDIHDR`, p2 = size | `MMSYSERR_NOTSUPPORTED`: MMSYSTEM marks it prepared itself |
+| 7 `MODM_DATA` | p1 = the message, status in the low byte | a whole message: running status is filled in before |
+| 8 `MODM_LONGDATA` | p1 = `MIDIHDR` (Windows 95 layout, 64 bytes: data, length, recorded, user, flags, next, reserved, offset, 8 reserved), p2 = size | done when the driver sets `MHDR_DONE` (1) |
+| 9 `MODM_RESET` | | all notes off |
+| 10 / 11 `MODM_GETVOLUME` / `SETVOLUME` | p1 = 16:16 DWORD / the volume (left low word) | |
+
+Messages from `DRV_USER` (4000h) up are the driver's own; `midiOutMessage`
+passes them on with their numbers as they are.
+
+The devices come before WINMM's own (the chips belong to the driver):
+with a native driver that has MIDI devices, WINMM lists only those, as
+with a WDM driver's MIDI pin.
+
+### 6.2 `mxdMessage`
+
+`MXDM_GETNUMDEVS` 1, `MXDM_OPEN` 3 (dwUser = 16:16 DWORD for the
+instance, p1 = `MIXEROPENDESC`: `WORD hmx; LPVOID reserved; DWORD
+dwCallback, dwInstance, dnDevNode`), `MXDM_CLOSE` 4, `MXDM_GETLINEINFO` 5,
+`MXDM_GETLINECONTROLS` 6, `MXDM_GETCONTROLDETAILS` 7,
+`MXDM_SETCONTROLDETAILS` 8: p1 = the structure as 16:16, p2 = the
+`MIXER_*` flags, dwUser = the instance. The 16-bit structures are the
+32-bit ones packed on bytes, with `WORD` for `UINT` (the `Target` part of
+`MIXERLINE`: `vDriverVersion` is a `WORD`) and 16:16 pointers.
+
+WINMM's mixer keeps its own five lines (master, wave, MIDI, CD, line;
+[mixer.c]). At start it looks up the driver's line of each component type
+(`MIXER_GETLINEINFOF_COMPONENTTYPE`: `DST_SPEAKERS` 4, `SRC_WAVEOUT`
+1008h, `SRC_SYNTHESIZER` 1004h, `SRC_COMPACTDISC` 1005h, `SRC_LINE`
+1002h) and on it the volume and mute controls
+(`MIXER_GETLINECONTROLSF_ONEBYTYPE`, `VOLUME` 50030001h, `MUTE`
+20010002h). When a line's volume changes it is sent with
+`MXDM_SETCONTROLDETAILS` (`MIXERCONTROLDETAILS_UNSIGNED` per channel,
+scaled to the control's minimum..maximum), the mute as a `BOOLEAN`. The
+master and wave volumes the driver's mixer has are no longer applied to
+the samples by WINMM.
 
 ## 5. Known limits (observed)
 
