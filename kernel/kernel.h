@@ -517,6 +517,14 @@ typedef void (*port_out_fn)(u16 port, u32 val, int size);
 void v86_port_hook(u16 port, port_in_fn in, port_out_fn out);
 void v86_port_unhook(u16 port);             /* untrapped, no handler */
 void v86_port_hook_off(u16 port, port_in_fn in, port_out_fn out); /* not trapped yet */
+int v86_port_is(u32 port, port_in_fn in);   /* the port's handler is this one */
+/* sndarb.c: the sound card between WINMM and DOS VMs */
+void sndarb_init(void);
+void sndarb_traps(struct vm *v);
+void sndarb_exit(struct vm *v, u16 psp);    /* psp 0: whatever program took it */
+void sndarb_vendor_call(struct regs *r);
+u32 sndarb_in(u16 port, int size);          /* the arbiter's port handler */
+void sndarb_yield(u16 port);                /* a VxD takes the port over */
 void v86_reflect(struct regs *r, u8 vec);
 extern u32 v86_stats_int, v86_stats_irq, v86_stats_gp;
 
