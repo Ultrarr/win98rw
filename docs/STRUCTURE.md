@@ -281,7 +281,7 @@ line. Its runs are in groups (`TEST_GROUPS=`, all by default):
 | loader | `loader/` | `RESULT: PASS`: the kernel is running |
 | `V86TEST` | `tests/v86test.asm` | DOS in V86, the timer ticks, DOS files |
 | `HDTEST` | `tests/hdtest.asm` | the hard disk from VM 1: INT 13h (CHS and LBA) for the disk and the floppy, a program on C: starts, files on C: can be read and written |
-| `C:\FS\FSTEST` + `FSLOCK.COM` | `tests/fstest.c`, `tests/fslock.asm` | the kernel's own disk from Win32 and DOS: files, directories, long names, listing, rename and move, free space, DOS and Win32 on the same file, the volume lock |
+| `C:\FS\FSTEST` + `FSLOCK.COM` | `tests/fstest.c`, `tests/fslock.asm` | the kernel's own disk from Win32 and DOS: files, directories, long names, listing, rename and move, free space, another thread running during a long ReadFile/WriteFile, DOS and Win32 on the same file, the volume lock |
 | `XMSTEST` | `tests/xmstest.asm` | XMS: blocks, moves, locking, resizing past free memory, HMA, A20 |
 | `EMSTEST` | `tests/emstest.asm` | EMS 4.0 and upper memory blocks: the driver, mapping, maps, moves, a UMB through DOS, a second VM with its own EMS and UMBs ([EMS.md](EMS.md#tests)); the main run sets `W98RW_UMB=D000-E6FF` (QEMU's free pages read 00h) |
 | `ARBTEST` | `tests/arbtest.asm` | the sound card for one VM at a time: a second VM takes the Sound Blaster, this one does not see it, then gets it when that VM ends ([SOUNDARB.md](SOUNDARB.md)) |
