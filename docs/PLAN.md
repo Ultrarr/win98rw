@@ -244,7 +244,7 @@ Done:
   (16384), windows (12288) and GDI objects (15360). Address space is
   reserved once in the shared arena and pages are committed as a table
   fills; handles of windows and GDI objects stay 16-bit.
-- A program that stops responding holds up no other (#PRNUM,
+- A program that stops responding holds up no other (#188,
   `w32/user32/msg.c`, `taskman.c`): a thread that has not looked for
   messages for 5 s and does not wait is "not responding";
   `SendMessageTimeout` keeps its time, `SMTO_ABORTIFHUNG` and
