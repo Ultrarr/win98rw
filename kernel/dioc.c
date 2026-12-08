@@ -126,6 +126,21 @@ void dioc_vendor_call(struct regs *r)
         e = r->ebx ? 0 : E_FILE_NOT_FOUND;
         break;
     }
+    case 0x449: {                   /* a node's status, problem and CMCONFIG (CFGMGR32): EBX node, ESI buffer of 224 */
+        u32 p = base + r->esi, st = 0, pr = 0;
+        u8 cfg[216];
+        if (!user_ok(p, 224))
+            break;
+        if (configmg_node_info(r->ebx, &st, &pr, cfg)) {
+            e = E_FILE_NOT_FOUND;
+            break;
+        }
+        *(u32 *)p = st;
+        *(u32 *)(p + 4) = pr;
+        memcpy((void *)(p + 8), cfg, sizeof cfg);
+        e = 0;
+        break;
+    }
     case 0x440: {
         char name[16];
         if (!user_str(base + r->esi, name, sizeof name))

@@ -182,7 +182,7 @@ is no longer shared.
 | `ole32/` | `OLE32.DLL` | `com.c` COM activation: CoInitialize(Ex) counts per thread, CoCreateInstance(Ex)/CoGetClassObject through the class objects a process registered and `HKCR\CLSID\{...}\InprocServer32`, a table of loaded servers per process, CoFreeUnusedLibraries, ProgIDs, TreatAs; `ole32.c` the task allocator, GUID strings, drag and drop registration |
 | `version/` | `VERSION.DLL` | version resources: GetFileVersionInfo (a bare file name is searched for as LoadLibrary would), VerQueryValue |
 | `oleaut32/` | `OLEAUT32.DLL` | automation basics, by ordinal (`oleaut32.def`): BSTRs, VARIANTs and their conversions, SAFEARRAYs; `typelib.c` type libraries (MSFT format: load, read attributes, register; [cleanroom/typelib.md](cleanroom/typelib.md)) |
-| `cfgmgr32/` | `CFGMGR32.DLL` | the Configuration Manager calls programs make to list devices: no device nodes found, as on a bare system |
+| `cfgmgr32/` | `CFGMGR32.DLL` | the Configuration Manager calls programs make to find devices: the kernel's CONFIGMG nodes by id, their status and allocated resources (vendor API 448h, 449h; [cleanroom/configmg.md](cleanroom/configmg.md) section 4) |
 | `setupapi/` | `SETUPAPI.DLL` | SetupDi device lists: no devices, so programs fall back to the registry; the device interfaces of WDM drivers (`DIGCF_DEVICEINTERFACE`, [WDM.md](WDM.md#win32-programs)) |
 | `ksuser/` | `KSUSER.DLL` | `KsCreatePin`, `KsCreateAllocator`, `KsCreateClock`, `KsCreateTopologyNode`: kernel streaming objects on a WDM filter's handle |
 | `wsock32/` | `WSOCK32.DLL` | WinSock 1.1 without a network (ordinals in `wsock32.def`) |
@@ -302,7 +302,7 @@ line. Its runs are in groups (`TEST_GROUPS=`, all by default):
 | `GFXTEST` | `tests/gfxtest.asm` | graphics in a DOS window (modes 4, 13h, 12h, mode X), run by `DOSPRMPT /T` ([DOSGFX.md](DOSGFX.md)) |
 | `USBTEST` | `tests/usbtest.c` (on `usb.img`) | the USB devices, the stick as a drive (writing, reading, listing, hot plugging), the serial line both ways, USB mouse and keyboard input ([USB.md](USB.md#tests)) |
 | `MOUSTEST` | `tests/moustest.asm` | INT 33h in a DOS window, run by `DOSPRMPT /T` ([MOUSE.md](MOUSE.md)) |
-| `CONTROL /T` | `tools/control/` | the control panel (each page, the joystick type saved and put back, the device manager and a device's sheet with the 32-bit test provider `W32PROP.DLL` from `tests/w32prop/`) |
+| `CONTROL /T` | `tools/control/` | the control panel (each page, the joystick type saved and put back, the device manager and a device's sheet with the 32-bit test provider `W32PROP.DLL` from `tests/w32prop/`, the Sound Blaster's resources, a device disabled and removed) |
 | `SHELL /T` | `shell/` | taskbar buttons, Ctrl+Esc, the Start menu, starting DOS and Win32 programs |
 | `REGTEST` | `tests/regtest.c`, `tests/registry/REGTEST.REG` | the registry from Win32, REGEDIT import and export, the limits of names and values, the write to `SYSTEM.DAT` after a change |
 | `APPTEST` | `tests/apptest.c`, `apptest.rc` | what Winamp and IrfanView need: file mappings, profile structures, 16-bit file calls, polygon regions, RLE DIBs, hooks, dialog fonts, the common controls and a property sheet that runs itself, COMDLG32, SHELL32, OLE32, VERSION, WSOCK32, WINSPOOL, MSVCRT C++ exports, WM_NCCALCSIZE, class menus, owned window order, GetDIBColorTable, text measured in a proportional face, SendMessage between threads |

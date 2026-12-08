@@ -11,7 +11,9 @@
  *                 mouse settings, installs TESTDRV.INF's second device,
  *                 changes the language, the joystick and two win98rw
  *                 settings and puts them back, opens the device manager
- *                 and a device's sheet with a 32-bit provider's page, and
+ *                 and a device's sheet with a 32-bit provider's page,
+ *                 reads the Sound Blaster's resources, disables and
+ *                 removes a device of its own, and
  *                 prints CONTROL: PASS to the QEMU debug console
  *
  * An ordinary Win32 GUI program on KERNEL32, USER32, GDI32 and MSVCRT.
@@ -29,6 +31,7 @@
 #include <mmddk.h>
 #include <prsht.h>
 #include <commctrl.h>
+#include <cfgmgr32.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,7 +55,7 @@ enum {
     ID_NAV = 100,               /* + page */
     ID_LIST = 200, ID_LIST2, ID_APPLY, ID_TEST, ID_EDIT, ID_EDIT2, ID_BROWSE, ID_INSTALL, ID_SWAP,
     ID_LANG_EN, ID_LANG_RU, ID_KEY_ALT, ID_KEY_CTRL, ID_KEY_NONE, ID_LAYOUT_RU, ID_RUDDER, ID_JOYSTATE,
-    ID_JOYCAL, ID_FIND, ID_GRP_GEN, ID_GRP_ADV, ID_HELP, ID_DEFAULT, ID_VALUE, ID_PROPS, ID_TREE,
+    ID_JOYCAL, ID_FIND, ID_GRP_GEN, ID_GRP_ADV, ID_HELP, ID_DEFAULT, ID_VALUE, ID_PROPS, ID_TREE, ID_REMOVE,
 };
 enum { TIMER_TEST = 1, TIMER_JOY = 2 };
 
@@ -488,47 +491,190 @@ static void drivers_install(void)
  * the EnumPropPages value of its driver key ("file,function", Windows 98's
  * device manager convention). A 16-bit provider runs in W16HOST
  * (W16_EnumPropPages; docs/cleanroom/win16-thunks.md, section 9). */
-static char gen_text[700];
+static char gen_text[700], res_text[700], drv_text[900];
+static const char *gen_id;              /* the sheet's device */
+static int gen_was_disabled, props_restart;
+static int props_tick_disable;          /* the test: the General page ticks "Disable" */
 
-static INT_PTR CALLBACK general_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+/* our pages: a static text (id 100, the page's lParam), the General page
+ * also the "Disable in this hardware profile" box (101) */
+static INT_PTR CALLBACK text_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
-    (void)wp; (void)lp;
+    (void)wp;
     if (m == WM_INITDIALOG) {
-        SetDlgItemTextA(h, 100, gen_text);
+        const PROPSHEETPAGEA *p = (const PROPSHEETPAGEA *)lp;
+        SetDlgItemTextA(h, 100, (const char *)p->lParam);
         SendDlgItemMessageA(h, 100, WM_SETFONT, (WPARAM)font, 0);
+        if (GetDlgItem(h, 101)) {
+            SendDlgItemMessageA(h, 101, WM_SETFONT, (WPARAM)font, 0);
+            SendDlgItemMessageA(h, 101, BM_SETCHECK, gen_was_disabled || props_tick_disable ? BST_CHECKED : BST_UNCHECKED, 0);
+        }
+        return TRUE;
+    }
+    if (m == WM_NOTIFY && ((NMHDR *)lp)->code == (UINT)PSN_APPLY && GetDlgItem(h, 101)) {
+        int on = SendDlgItemMessageA(h, 101, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        if (on != gen_was_disabled && gen_id) {
+            reg_begin();
+            if (cpl_set_dev_disabled(gen_id, on) && reg_end())
+                props_restart = 1;
+        }
+        SetWindowLongA(h, DWL_MSGRESULT, PSNRET_NOERROR);
         return TRUE;
     }
     return FALSE;
 }
 
-/* a page template: one static text over the page */
-static WORD gen_tmpl[64];
-
-static const DLGTEMPLATE *general_template(void)
+/* a page template: a static text over the page, with box a checkbox
+ * under it */
+static WORD *tmpl_item(WORD *w, DWORD style, short x, short y, short cx, short cy, WORD id, WORD cls, const char *text)
 {
-    WORD *w = gen_tmpl;
-    memset(gen_tmpl, 0, sizeof gen_tmpl);
-    DLGTEMPLATE *t = (DLGTEMPLATE *)w;
-    t->style = WS_CHILD | DS_CONTROL;
-    t->cdit = 1;
-    t->cx = 220;
-    t->cy = 150;
-    w = (WORD *)(t + 1);
-    w += 3;                                 /* no menu, class, title */
     w = (WORD *)(((UINT_PTR)w + 3) & ~(UINT_PTR)3);
     DLGITEMTEMPLATE *it = (DLGITEMTEMPLATE *)w;
-    it->style = WS_CHILD | WS_VISIBLE | SS_LEFT;
-    it->x = 7;
-    it->y = 7;
-    it->cx = 206;
-    it->cy = 136;
-    it->id = 100;
+    it->style = style;
+    it->x = x;
+    it->y = y;
+    it->cx = cx;
+    it->cy = cy;
+    it->id = id;
     w = (WORD *)(it + 1);
     *w++ = 0xFFFF;
-    *w++ = 0x0082;                          /* STATIC */
-    *w++ = 0;                               /* no text */
+    *w++ = cls;
+    w += MultiByteToWideChar(CP_ACP, 0, text, -1, (WCHAR *)w, 80);
     *w++ = 0;                               /* no creation data */
+    return w;
+}
+
+static const DLGTEMPLATE *page_template(WORD *buf, size_t size, int box)
+{
+    memset(buf, 0, size);
+    DLGTEMPLATE *t = (DLGTEMPLATE *)buf;
+    t->style = WS_CHILD | DS_CONTROL;
+    t->cdit = (WORD)(box ? 2 : 1);
+    t->cx = 220;
+    t->cy = 150;
+    WORD *w = (WORD *)(t + 1) + 3;          /* no menu, class, title */
+    w = tmpl_item(w, WS_CHILD | WS_VISIBLE | SS_LEFT, 7, 7, 206, box ? 118 : 136, 100, 0x0082, "");
+    if (box)
+        tmpl_item(w, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 7, 130, 206, 12, 101, 0x0080,
+                  T(S_DM_DISABLE));
     return t;
+}
+
+/* CFGMGR32 (loaded at run time) */
+typedef CONFIGRET (WINAPI *cm_locate_fn)(PDEVINST, DEVINSTID_A, ULONG);
+typedef CONFIGRET (WINAPI *cm_status_fn)(PULONG, PULONG, DEVINST, ULONG);
+typedef CONFIGRET (WINAPI *cm_first_lc_fn)(PLOG_CONF, DEVINST, ULONG);
+typedef CONFIGRET (WINAPI *cm_next_rd_fn)(PRES_DES, RES_DES, RESOURCEID, PRESOURCEID, ULONG);
+typedef CONFIGRET (WINAPI *cm_rd_data_fn)(RES_DES, PVOID, ULONG, ULONG);
+static struct {
+    cm_locate_fn locate;
+    cm_status_fn status;
+    cm_first_lc_fn first_lc;
+    cm_next_rd_fn next_rd;
+    cm_rd_data_fn rd_data;
+} cm;
+
+static int cm_load(void)
+{
+    if (cm.locate)
+        return 1;
+    HMODULE m = LoadLibraryA("CFGMGR32.DLL");
+    if (!m)
+        return 0;
+    cm.status = (cm_status_fn)(void *)GetProcAddress(m, "CM_Get_DevNode_Status");
+    cm.first_lc = (cm_first_lc_fn)(void *)GetProcAddress(m, "CM_Get_First_Log_Conf");
+    cm.next_rd = (cm_next_rd_fn)(void *)GetProcAddress(m, "CM_Get_Next_Res_Des");
+    cm.rd_data = (cm_rd_data_fn)(void *)GetProcAddress(m, "CM_Get_Res_Des_Data");
+    cm.locate = (cm_locate_fn)(void *)GetProcAddress(m, "CM_Locate_DevNodeA");
+    return cm.locate && cm.status && cm.first_lc && cm.next_rd && cm.rd_data;
+}
+
+/* the device's node in this session, 0 if none */
+static DEVINST dev_node(const char *id)
+{
+    DEVINST dn = 0;
+    if (!cm_load() || cm.locate(&dn, (DEVINSTID_A)id, 0) != CR_SUCCESS)
+        return 0;
+    return dn;
+}
+
+/* Windows 98's General page status line */
+static const char *dev_status(const struct cpl_dev *d, char *b, int cap)
+{
+    DEVINST dn = dev_node(d->id);
+    ULONG st = 0, pr = 0;
+    if (cpl_dev_disabled(d->id) && (!dn || cm.status(&st, &pr, dn, 0) || pr == CM_PROB_DISABLED))
+        return T(S_DM_ST_DISABLED);
+    if (!dn)
+        return T(d->key[0] ? S_DM_ST_NONODE : S_DM_ST_NODRIVER);
+    if (cm.status(&st, &pr, dn, 0) != CR_SUCCESS)
+        return T(S_DM_ST_NONODE);
+    if (!pr)
+        return T(S_DM_ST_OK);
+    snprintf(b, (size_t)cap, T(S_DM_ST_PROBLEM), (unsigned)pr);
+    return b;
+}
+
+/* the Resources page: the node's allocated configuration */
+static void dev_resources(const struct cpl_dev *d, char *out, int cap)
+{
+    DEVINST dn = dev_node(d->id);
+    LOG_CONF lc = 0;
+    int n = 0;
+    out[0] = 0;
+    if (!dn) {
+        snprintf(out, (size_t)cap, "%s", T(S_DM_RES_NONODE));
+        return;
+    }
+    if (cm.first_lc(&lc, dn, ALLOC_LOG_CONF) != CR_SUCCESS) {
+        snprintf(out, (size_t)cap, "%s", T(S_DM_RES_NONE));
+        return;
+    }
+    n = snprintf(out, (size_t)cap, "%s\r\n\r\n", T(S_DM_RES_HEAD));
+    RES_DES rd = 0, cur = lc;
+    RESOURCEID t = 0;
+    union { MEM_DES m; IO_DES io; DMA_DES dma; IRQ_DES irq; char b[64]; } u;
+    while (n < cap && cm.next_rd(&rd, cur, ResType_All, &t, 0) == CR_SUCCESS) {
+        cur = rd;
+        memset(&u, 0, sizeof u);
+        if (cm.rd_data(rd, &u, sizeof u, 0) != CR_SUCCESS)
+            continue;
+        switch (t) {
+        case ResType_Mem:
+            n += snprintf(out + n, (size_t)(cap - n), T(S_DM_RES_MEM), (unsigned long)u.m.MD_Alloc_Base,
+                          (unsigned long)u.m.MD_Alloc_End);
+            break;
+        case ResType_IO:
+            n += snprintf(out + n, (size_t)(cap - n), T(S_DM_RES_IO), (unsigned)u.io.IOD_Alloc_Base,
+                          (unsigned)u.io.IOD_Alloc_End);
+            break;
+        case ResType_DMA:
+            n += snprintf(out + n, (size_t)(cap - n), T(S_DM_RES_DMA), (unsigned)u.dma.DD_Alloc_Chan);
+            break;
+        case ResType_IRQ:
+            n += snprintf(out + n, (size_t)(cap - n), T(S_DM_RES_IRQ), (unsigned)u.irq.IRQD_Alloc_Num);
+            break;
+        }
+    }
+}
+
+/* the Driver page: what DRVINST wrote to the driver key */
+static void dev_driver(const struct cpl_dev *d, char *out, int cap)
+{
+    char files[300];
+    if (!d->key[0]) {
+        snprintf(out, (size_t)cap, "%s", T(S_DM_DRV_NONE));
+        return;
+    }
+    const char *v[6];
+    static const char *const name[6] = { "DriverDesc", "ProviderName", "DriverDate", "InfPath", "InfSection", "MatchingDeviceId" };
+    for (int k = 0; k < 6; k++) {
+        v[k] = cpl_driver_value(d->key, name[k]);
+        if (!v[k] || !*v[k])
+            v[k] = "-";
+    }
+    cpl_driver_files(d->key, files, sizeof files);
+    snprintf(out, (size_t)cap, T(S_DM_DRV_TEXT), v[0], v[1], v[2], d->key, v[3], v[4], v[5], files[0] ? files : "-");
 }
 
 typedef HPROPSHEETPAGE (WINAPI *cpsp_fn)(LPCPROPSHEETPAGEA);
@@ -557,7 +703,7 @@ static int CALLBACK sheet_cb(HWND h, UINT m, LPARAM lp)
 #define MAXPAGES 16
 #define MAXMODS 4
 struct pagelist {
-    HPROPSHEETPAGE pages[MAXPAGES + 1];     /* + the General page */
+    HPROPSHEETPAGE pages[MAXPAGES + 3];     /* + General, Driver, Resources */
     int n;
     HMODULE mods[MAXMODS];                  /* 32-bit providers, loaded until the sheet closes */
     int nmods;
@@ -568,7 +714,7 @@ struct pagelist {
 static BOOL CALLBACK add_page32(HPROPSHEETPAGE hp, LPARAM lp)
 {
     struct pagelist *l = (struct pagelist *)lp;
-    if (!hp || l->n >= MAXPAGES + 1)
+    if (!hp || l->n >= MAXPAGES + 3)
         return FALSE;
     l->pages[l->n++] = hp;
     return TRUE;
@@ -657,19 +803,32 @@ static int show_props(int i, int autoclose)
     memset(&l, 0, sizeof l);
     l.destroy = dpsp;
     int drv = 0;
+    char st[200];
     snprintf(gen_text, sizeof gen_text, T(S_DRV_GENTEXT), d->desc[0] ? d->desc : "?", d->cls[0] ? d->cls : "-", d->id,
-             d->key[0] ? d->key : "-", d->file[0] ? d->file : T(S_DRV_NOFILE), shown[0] ? shown : T(S_DRV_PROPS_NONE));
-    PROPSHEETPAGEA g;
-    memset(&g, 0, sizeof g);
-    g.dwSize = sizeof g;
-    g.dwFlags = PSP_DLGINDIRECT | PSP_USETITLE;
-    g.hInstance = inst;
-    g.pResource = general_template();
-    g.pszTitle = T(S_DRV_GENERAL);
-    g.pfnDlgProc = general_proc;
-    l.pages[0] = cpsp(&g);
-    if (l.pages[0])
-        l.n = 1;
+             d->key[0] ? d->key : "-", d->file[0] ? d->file : T(S_DRV_NOFILE), shown[0] ? shown : T(S_DRV_PROPS_NONE),
+             dev_status(d, st, sizeof st));
+    dev_resources(d, res_text, sizeof res_text);
+    dev_driver(d, drv_text, sizeof drv_text);
+    gen_id = d->id;
+    gen_was_disabled = cpl_dev_disabled(d->id);
+    props_restart = 0;
+    static WORD tmpl[3][200];
+    static const UINT title[3] = { S_DRV_GENERAL, S_DM_DRIVER, S_DM_RESOURCES };
+    char *text[3] = { gen_text, drv_text, res_text };
+    for (int k = 0; k < 3; k++) {
+        PROPSHEETPAGEA g;
+        memset(&g, 0, sizeof g);
+        g.dwSize = sizeof g;
+        g.dwFlags = PSP_DLGINDIRECT | PSP_USETITLE;
+        g.hInstance = inst;
+        g.pResource = page_template(tmpl[k], sizeof tmpl[k], !k);
+        g.pszTitle = T(title[k]);
+        g.pfnDlgProc = text_proc;
+        g.lParam = (LPARAM)text[k];
+        if ((l.pages[l.n] = cpsp(&g)))
+            l.n++;
+    }
+    int ours = l.n;
 
     DWORD cookie = 0;
     done16_fn done = NULL;
@@ -683,7 +842,7 @@ static int show_props(int i, int autoclose)
         for (int k = 0; k < nprov && info; k++) {
             int got = -1;
             if (!is32[k] && en)
-                got = en(prov[k], cookie, (void **)(l.pages + l.n), MAXPAGES + 1 - l.n);
+                got = en(prov[k], cookie, (void **)(l.pages + l.n), MAXPAGES + 3 - l.n);
             if (got < 0)                    /* not a 16-bit one: try it as a 32-bit one */
                 got = pages32(prov[k], info, &l);
             else
@@ -702,12 +861,15 @@ static int show_props(int i, int autoclose)
     hd.nPages = (UINT)l.n;
     hd.phpage = l.pages;
     hd.pfnCallback = sheet_cb;
-    if (autoclose && l.n)
+    if (autoclose == 1 && l.n > ours)
         hd.nStartPage = (UINT)l.n - 1;      /* the test: the last provider's page is shown */
     props_autoclose = autoclose;
     if (l.n)
         ps(&hd);
     DWORD fl = cookie && done ? done(cookie) : 0;
+    if (props_restart)
+        fl |= 0x80;                         /* DI_NEEDRESTART: enabled or disabled */
+    gen_id = NULL;
     for (int k = 0; k < l.nmods; k++)
         FreeLibrary(l.mods[k]);
     if (!l.n)
@@ -797,8 +959,45 @@ static void devmgr_page(void)
     add(WC_TREEVIEWA, "", WS_BORDER | WS_TABSTOP | TVS_HASLINES | TVS_HASBUTTONS | TVS_LINESATROOT | TVS_SHOWSELALWAYS,
         X0, 30, 390, 222, ID_TREE);
     add("BUTTON", T(S_DM_REFRESH), BS_PUSHBUTTON, X0, 260, 100, 26, ID_APPLY);
+    add("BUTTON", T(S_DM_REMOVE), BS_PUSHBUTTON, X0 + 145, 260, 100, 26, ID_REMOVE);
     add("BUTTON", T(S_DRV_PROPS), BS_PUSHBUTTON, X0 + 290, 260, 100, 26, ID_PROPS);
     fill_tree();
+}
+
+/* Remove: the driver as DRVINST /R removes it (the INF's uninstall
+ * directives, the driver key, the device's key), or for a device without
+ * a driver its key; then the hardware profile's flags. With ask, the user
+ * confirms first. 1 if removed. */
+static int devmgr_remove(int i, int ask)
+{
+    char b[300], id[96];
+    if (i < 0 || i >= ndevs) {
+        say(T(S_DM_PICK));
+        return 0;
+    }
+    const struct cpl_dev *d = &devs[i];
+    snprintf(id, sizeof id, "%s", d->id);
+    snprintf(b, sizeof b, T(S_DM_CONFIRM), d->desc[0] ? d->desc : d->id);
+    if (ask && MessageBoxA(mainwnd, b, T(S_TITLE), MB_YESNO | MB_ICONQUESTION) != IDYES)
+        return 0;
+    const char *err = NULL;
+    if (d->key[0]) {
+        memset(&dctx, 0, sizeof dctx);
+        dctx.windir = windir;
+        dctx.quiet = 1;
+        dctx.sep = '\\';
+        err = drv_remove(&dctx, id);
+    }
+    if (!err) {
+        reg_begin();
+        cpl_remove_device_keys(id);
+        if (!reg_end())
+            err = T(S_REG_WRITE);
+    }
+    fill_tree();
+    snprintf(b, sizeof b, err ? T(S_DM_REMOVE_FAILED) : T(S_DM_REMOVED), err ? err : id);
+    say(b);
+    return !err;
 }
 
 static void devmgr_props(void)
@@ -1405,6 +1604,64 @@ static void test_tick(void)
             }
         }
         break;
+    case 11:                    /* the Resources page's text for the Sound Blaster node (BLASTER=A220 I5 D1) */
+        {
+            int t = -1;
+            for (int i = 0; i < ndevs; i++)
+                if (!_stricmp(devs[i].id, "ROOT\\*PNPB003\\0000"))
+                    t = i;
+            if (t < 0)
+                return test_end(26, "the Sound Blaster in the device manager");
+            char st[200];
+            if (strcmp(dev_status(&devs[t], st, sizeof st), T(S_DM_ST_OK)))
+                return test_end(27, dev_status(&devs[t], st, sizeof st));
+            dev_resources(&devs[t], res_text, sizeof res_text);
+            if (!strstr(res_text, "0220-022F") || !strstr(res_text, ": 05") || !strstr(res_text, ": 01"))
+                return test_end(28, res_text);
+            dev_driver(&devs[t], drv_text, sizeof drv_text);
+            if (!strstr(drv_text, "testvxd.vxd"))
+                return test_end(29, drv_text);
+        }
+        break;
+    case 12:                    /* disable a device on its General page (a device of our own, no driver) */
+        reg_begin();
+        cpl_new_device("ROOT\\W98RWDEL\\0000", "win98rw test device to remove");
+        reg_end();
+        fill_tree();
+        {
+            int t = -1;
+            for (int i = 0; i < ndevs; i++)
+                if (!_stricmp(devs[i].id, "ROOT\\W98RWDEL\\0000"))
+                    t = i;
+            if (t < 0)
+                return test_end(30, "a new device in the device manager");
+            props_tick_disable = 1;
+            show_props(t, 2);
+            props_tick_disable = 0;
+            cpl_load(windir);
+            if (!cpl_dev_disabled("ROOT\\W98RWDEL\\0000") || !(props_flags & 0x80))
+                return test_end(31, "Disable on the General page not saved");
+            char st[200];
+            if (strcmp(dev_status(&devs[t], st, sizeof st), T(S_DM_ST_DISABLED)))
+                return test_end(32, "a disabled device's status");
+        }
+        break;
+    case 13:                    /* and remove it */
+        {
+            int t = -1;
+            for (int i = 0; i < ndevs; i++)
+                if (!_stricmp(devs[i].id, "ROOT\\W98RWDEL\\0000"))
+                    t = i;
+            if (t < 0 || !devmgr_remove(t, 0))
+                return test_end(33, "Remove");
+            for (int i = 0; i < ndevs; i++)
+                if (!_stricmp(devs[i].id, "ROOT\\W98RWDEL\\0000"))
+                    return test_end(34, "a removed device still in the tree");
+            cpl_load(windir);
+            if (cpl_dev_disabled("ROOT\\W98RWDEL\\0000"))
+                return test_end(35, "a removed device's flags left");
+        }
+        break;
     default:
         test_end(0, "");
     }
@@ -1474,6 +1731,7 @@ static void command(int id)
     case PG_SET * 1000 + ID_GRP_ADV: opt_group_set(OPT_ADVANCED); break;
     case PG_DEVMGR * 1000 + ID_APPLY: fill_tree(); break;
     case PG_DEVMGR * 1000 + ID_PROPS: devmgr_props(); break;
+    case PG_DEVMGR * 1000 + ID_REMOVE: devmgr_remove(dm_sel(), 1); break;
     }
 }
 
