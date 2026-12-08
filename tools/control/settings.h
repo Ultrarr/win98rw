@@ -66,6 +66,11 @@ int cpl_get_joy(int n, struct joy_hwconfig *c);
 void cpl_set_joy(int n, const struct joy_hwconfig *c);
 /* Installed devices (with a Driver= key), of one class or all (cls 0). */
 int cpl_devices(struct cpl_dev *out, int max, const char *cls);
+/* Every device of HKLM\Enum, with a driver or not (the device manager) */
+int cpl_all_devices(struct cpl_dev *out, int max);
+/* A string value of a class key (MEDIA) below Services\Class, or 0; name
+ * "" is the key's default value, the class's description */
+const char *cpl_class_value(const char *cls, const char *name);
 /* A string value of a driver key (MEDIA\0000) below Services\Class, or 0 */
 const char *cpl_driver_value(const char *key, const char *name);
 

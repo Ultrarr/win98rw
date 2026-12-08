@@ -593,14 +593,56 @@ sheet reference (`PROPSHEETPAGE`, `PSN_*`, `PSM_*`, `PSPCB_*`).
   (window handles fit 16 bits). `PSPCB_CREATE` goes to the page's
   callback; when the sheet lets the page go, the 16-bit page is
   destroyed as by 161.
+- **Several providers.** `W16_DevInfoNew(Enum key, class, description,
+  &flat)` makes the device's `DEVICE_INFO` once and returns its cookie
+  and its flat address (the block is in the shared arena, so the address
+  is good in every process); `W16_EnumPropPagesDi(provider, cookie,
+  pages, max)` runs one 16-bit provider on it; `W16_EnumPropPages` is the
+  two in one. All providers of a sheet share the `DEVICE_INFO`, so the
+  `Flags` they set add up.
 - **Control Panel**: Drivers, **Properties** (or a double click on a
-  device) shows the sheet: our General page (description, class, keys,
-  driver file, provider), then the provider's pages. A provider that is
-  not a 16-bit module shows none (32-bit providers are not called yet).
+  device), and the Device Manager page (9.2) show the sheet: our General
+  page (description, class, keys, driver file, providers), then the
+  providers' pages: the class key's (`Services\Class\<class>`, for all
+  devices of the class), then the driver key's. In each key
+  `EnumPropPages` names a 16-bit provider (one that is not a 16-bit module
+  is tried as a 32-bit one) and `EnumPropPages32` a 32-bit one (9.1).
   `DI_NEEDRESTART`/`DI_NEEDREBOOT` from a page shows "restart" in the
   status line.
+
+### 9.1 32-bit providers
+
+Windows 98 INFs write `EnumPropPages32 = "file,function"` for a Win32
+provider DLL (in the pack: 3Com's `EL2000x.inf`, Win9x section
+`EL2000x_Addreg`, `"EL2K_CPP.dll,NetPropPageProvider"`). No document we
+found gives the Windows 98 prototype. Our reading, from the 16-bit
+provider's (above) and that third-party provider's code: `BOOL WINAPI
+function(info, LPFNADDPROPSHEETPAGE, LPARAM)`, stdcall, 12 bytes; the
+provider makes Win32 pages with `CreatePropertySheetPageA` and passes
+each to the add function with the `LPARAM`; FALSE drops its pages. That
+provider does not read the first argument. We pass the flat address of
+the device's 16-bit `DEVICE_INFO` (the same block the 16-bit providers
+get, packed, `cbSize` 698; [setupx.md](setupx.md) section 5.1), so a
+page can read the device and set `Flags`. (Windows 2000's providers get a
+`SP_PROPSHEETPAGE_REQUEST` instead; a provider written only for that
+finds a `cbSize` it does not expect.) The DLL is looked up as named, then
+in `SYSTEM` and the Windows directory, and stays loaded until the sheet
+closes.
+
+### 9.2 Device Manager
+
+CONTROL's **Device Manager** page (`CONTROL devices`) shows every device
+of `HKLM\Enum` (bus, device id, instance) in a tree by class; a class
+node is the class key's default value (its description) or the class
+name; devices without a `Driver` value are under "Other devices", marked
+"(no driver)". Properties (or a double click) opens the device's sheet
+as above; Refresh reads the registry again.
 
 W16TEST checks 65-66: `W16DLG.DLL`'s `EnumPropPages` adds one page made
 with COMMCTRL 160 from its `TESTPAGE` template; the sheet presses OK by
 itself; on `PSN_APPLY` the page sets `DI_NEEDRESTART` when it saw the
-device's key, `PSN_SETACTIVE` and its checkbox.
+device's key, `PSN_SETACTIVE` and its checkbox. CONTROL /T step 10
+(checks 22-25): the Device Manager tree holds the devices, and the sheet
+of TESTDRV.INF's second device (its `EnumPropPages32` names
+`W32PROP.DLL,DevPropPages`, a test provider) gets that provider's page,
+which checks the `DEVICE_INFO` and sets `DI_NEEDRESTART` when shown.

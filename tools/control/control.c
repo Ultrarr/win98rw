@@ -1,22 +1,25 @@
 /* CONTROL.EXE - the win98rw control panel: display mode, sound device,
- * mouse, drivers, language and keyboard layouts, game controllers and
- * win98rw's own switches (settings.h cpl_opts). One window with a page per section; the settings go
- * to the registry (the running one, saved as SYSTEM.DAT; see settings.h) and,
- * where USER32 offers it, take effect at once. Drivers are installed from
+ * mouse, drivers, language and keyboard layouts, game controllers,
+ * win98rw's own switches (settings.h cpl_opts) and a device manager. One
+ * window with a page per section; the settings go to the registry (the
+ * running one, saved as SYSTEM.DAT; see settings.h) and, where USER32
+ * offers it, take effect at once. Drivers are installed from
  * Windows 95/98 INF files with the code of DRVINST.EXE.
  *
- *   CONTROL [display | sound | mouse | drivers | language | joystick | settings]
+ *   CONTROL [display | sound | mouse | drivers | language | joystick | settings | devices]
  *   CONTROL /T    test: goes through the pages with a timer, changes the
  *                 mouse settings, installs TESTDRV.INF's second device,
  *                 changes the language, the joystick and two win98rw
- *                 settings and puts them back, and
+ *                 settings and puts them back, opens the device manager
+ *                 and a device's sheet with a 32-bit provider's page, and
  *                 prints CONTROL: PASS to the QEMU debug console
  *
  * An ordinary Win32 GUI program on KERNEL32, USER32, GDI32 and MSVCRT.
  * Functions a minimal USER32 may lack (EnumDisplaySettings, ChangeDisplay-
  * Settings, SystemParametersInfo, SwapMouseButton, SetDoubleClickTime) are
- * looked up at run time. Only standard controls (BUTTON, STATIC, EDIT,
- * LISTBOX) are used; the strings are resources in English and Russian
+ * looked up at run time. Standard controls (BUTTON, STATIC, EDIT,
+ * LISTBOX) are used, and COMCTL32's tree view and property sheets (loaded
+ * at run time); the strings are resources in English and Russian
  * (control.rc), picked by the user's language. The test does not look at
  * the strings, so it works in either.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -25,6 +28,7 @@
 #include <mmsystem.h>
 #include <mmddk.h>
 #include <prsht.h>
+#include <commctrl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,15 +44,15 @@
 #define X0 (NAV_W + 20)
 #define STATUS_H 30             /* two lines of the small font */
 
-enum { PG_DISPLAY, PG_SOUND, PG_MOUSE, PG_DRIVERS, PG_LANG, PG_JOY, PG_SET, NPAGES };
+enum { PG_DISPLAY, PG_SOUND, PG_MOUSE, PG_DRIVERS, PG_LANG, PG_JOY, PG_SET, PG_DEVMGR, NPAGES };
 /* the command line's page names (the window shows S_PAGE + page) */
-static const char *const page_arg[NPAGES] = { "display", "sound", "mouse", "drivers", "language", "joystick", "settings" };
+static const char *const page_arg[NPAGES] = { "display", "sound", "mouse", "drivers", "language", "joystick", "settings", "devices" };
 
 enum {
     ID_NAV = 100,               /* + page */
     ID_LIST = 200, ID_LIST2, ID_APPLY, ID_TEST, ID_EDIT, ID_EDIT2, ID_BROWSE, ID_INSTALL, ID_SWAP,
     ID_LANG_EN, ID_LANG_RU, ID_KEY_ALT, ID_KEY_CTRL, ID_KEY_NONE, ID_LAYOUT_RU, ID_RUDDER, ID_JOYSTATE,
-    ID_JOYCAL, ID_FIND, ID_GRP_GEN, ID_GRP_ADV, ID_HELP, ID_DEFAULT, ID_VALUE, ID_PROPS,
+    ID_JOYCAL, ID_FIND, ID_GRP_GEN, ID_GRP_ADV, ID_HELP, ID_DEFAULT, ID_VALUE, ID_PROPS, ID_TREE,
 };
 enum { TIMER_TEST = 1, TIMER_JOY = 2 };
 
@@ -63,7 +67,8 @@ static char windir[MAX_PATH];
 static struct cpl_display modes[64];
 static int nmodes;
 static struct cpl_mouse mouse;
-static struct cpl_dev devs[64];
+#define MAXDEVS 128
+static struct cpl_dev devs[MAXDEVS];
 static int ndevs;
 static struct inf *cur_inf;
 static struct drv_model *models;
@@ -343,7 +348,7 @@ static void fill_devices(void)
 {
     char b[260];
     reg_begin();
-    ndevs = cpl_devices(devs, 64, NULL);
+    ndevs = cpl_devices(devs, MAXDEVS, NULL);
     lb_clear(ID_LIST);
     for (int i = 0; i < ndevs; i++) {
         snprintf(b, sizeof b, "%s - %s [%s]", devs[i].desc[0] ? devs[i].desc : "?", devs[i].id,
@@ -529,14 +534,17 @@ static const DLGTEMPLATE *general_template(void)
 typedef HPROPSHEETPAGE (WINAPI *cpsp_fn)(LPCPROPSHEETPAGEA);
 typedef BOOL (WINAPI *dpsp_fn)(HPROPSHEETPAGE);
 typedef INT_PTR (WINAPI *ps_fn)(LPCPROPSHEETHEADERA);
-typedef int (WINAPI *enum16_fn)(const char *, const char *, const char *, const char *, void **, int, DWORD *);
+typedef DWORD (WINAPI *dinew_fn)(const char *, const char *, const char *, void **);
+typedef int (WINAPI *enum16_fn)(const char *, DWORD, void **, int);
 typedef DWORD (WINAPI *done16_fn)(DWORD);
+typedef BOOL (WINAPI *enum32_fn)(void *, LPFNADDPROPSHEETPAGE, LPARAM);
 
-/* Shows device i's sheet; returns the number of the driver's pages, -1
+/* Shows device i's sheet; returns the number of the providers' pages, -1
  * if no sheet could be made. With autoclose (the test), the sheet closes
- * itself once shown. */
+ * itself once shown. props_flags: the DEVICE_INFO's Flags afterwards. */
 static int show_props(int i, int autoclose);
 static int props_autoclose;
+static DWORD props_flags;
 
 static int CALLBACK sheet_cb(HWND h, UINT m, LPARAM lp)
 {
@@ -546,8 +554,79 @@ static int CALLBACK sheet_cb(HWND h, UINT m, LPARAM lp)
     return 0;
 }
 
+#define MAXPAGES 16
+#define MAXMODS 4
+struct pagelist {
+    HPROPSHEETPAGE pages[MAXPAGES + 1];     /* + the General page */
+    int n;
+    HMODULE mods[MAXMODS];                  /* 32-bit providers, loaded until the sheet closes */
+    int nmods;
+    dpsp_fn destroy;
+};
+
+/* LPFNADDPROPSHEETPAGE for a 32-bit provider */
+static BOOL CALLBACK add_page32(HPROPSHEETPAGE hp, LPARAM lp)
+{
+    struct pagelist *l = (struct pagelist *)lp;
+    if (!hp || l->n >= MAXPAGES + 1)
+        return FALSE;
+    l->pages[l->n++] = hp;
+    return TRUE;
+}
+
+/* A 32-bit provider ("file,function", function EnumPropPages if none):
+ * BOOL EnumPropPages(info, lpfnAddPropSheetPage, lParam) as Windows 98's
+ * device manager calls its EnumPropPages32 providers; info is the flat
+ * address of the device's DEVICE_INFO (docs/cleanroom/win16-thunks.md,
+ * section 9.1). Returns the number of pages it added, -1 if it could not
+ * be loaded. */
+static int pages32(const char *provider, void *info, struct pagelist *l)
+{
+    char file[MAX_PATH], func[64], path[MAX_PATH];
+    const char *c = strchr(provider, ',');
+    size_t n = c ? (size_t)(c - provider) : strlen(provider);
+    if (n >= sizeof file || l->nmods >= MAXMODS)
+        return -1;
+    memcpy(file, provider, n);
+    file[n] = 0;
+    while (n && file[n - 1] == ' ')
+        file[--n] = 0;
+    for (c = c ? c + 1 : ""; *c == ' ' || *c == '"'; c++)
+        ;
+    snprintf(func, sizeof func, "%s", *c ? c : "EnumPropPages");
+    for (char *e = func + strlen(func); e > func && (e[-1] == ' ' || e[-1] == '"');)
+        *--e = 0;
+    HMODULE m = NULL;
+    if (strchr(file, '\\') || strchr(file, ':'))
+        m = LoadLibraryA(file);
+    else {
+        static const char *const sub[] = { "SYSTEM\\", "" };
+        for (int k = 0; k < 2 && !m; k++) {
+            snprintf(path, sizeof path, "%s%s%s", windir, sub[k], file);
+            if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES)
+                m = LoadLibraryA(path);
+        }
+        if (!m)
+            m = LoadLibraryA(file);
+    }
+    enum32_fn fn = m ? (enum32_fn)(void *)GetProcAddress(m, func) : NULL;
+    if (!fn) {
+        if (m)
+            FreeLibrary(m);
+        return -1;
+    }
+    l->mods[l->nmods++] = m;
+    int before = l->n;
+    if (!fn(info, add_page32, (LPARAM)l)) {          /* FALSE: no sheet from it */
+        while (l->n > before)
+            l->destroy(l->pages[--l->n]);
+    }
+    return l->n - before;
+}
+
 static int show_props(int i, int autoclose)
 {
+    props_flags = 0;
     if (i < 0 || i >= ndevs)
         return -1;
     const struct cpl_dev *d = &devs[i];
@@ -557,16 +636,29 @@ static int show_props(int i, int autoclose)
     ps_fn ps = cc ? (ps_fn)(void *)GetProcAddress(cc, "PropertySheetA") : NULL;
     if (!cpsp || !dpsp || !ps)
         return -1;
-    char provider[200] = "";
+    /* the providers, the class's first (Windows 98: the class key's
+     * EnumPropPages for its devices' common pages), then the driver's;
+     * EnumPropPages names a 16-bit one, EnumPropPages32 a 32-bit one */
+    char prov[4][200], shown[420] = "";
+    int is32[4], nprov = 0;
+    static const char *const vname[2] = { "EnumPropPages", "EnumPropPages32" };
     reg_begin();
-    const char *v = cpl_driver_value(d->key, "EnumPropPages");
-    if (v)
-        snprintf(provider, sizeof provider, "%s", v);
+    for (int lvl = 0; lvl < 2; lvl++)
+        for (int k = 0; k < 2; k++) {
+            const char *v = lvl ? cpl_driver_value(d->key, vname[k]) : cpl_class_value(d->cls, vname[k]);
+            if (!v || !*v)
+                continue;
+            snprintf(prov[nprov], sizeof prov[0], "%s", v);
+            is32[nprov++] = k;
+            snprintf(shown + strlen(shown), sizeof shown - strlen(shown), "%s%s", shown[0] ? "; " : "", v);
+        }
 
-    HPROPSHEETPAGE pages[17];
-    int n = 0, drv = 0;
-    snprintf(gen_text, sizeof gen_text, T(S_DRV_GENTEXT), d->desc[0] ? d->desc : "?", d->cls, d->id,
-             d->key[0] ? d->key : "-", d->file[0] ? d->file : T(S_DRV_NOFILE), provider[0] ? provider : T(S_DRV_PROPS_NONE));
+    struct pagelist l;
+    memset(&l, 0, sizeof l);
+    l.destroy = dpsp;
+    int drv = 0;
+    snprintf(gen_text, sizeof gen_text, T(S_DRV_GENTEXT), d->desc[0] ? d->desc : "?", d->cls[0] ? d->cls : "-", d->id,
+             d->key[0] ? d->key : "-", d->file[0] ? d->file : T(S_DRV_NOFILE), shown[0] ? shown : T(S_DRV_PROPS_NONE));
     PROPSHEETPAGEA g;
     memset(&g, 0, sizeof g);
     g.dwSize = sizeof g;
@@ -575,22 +667,30 @@ static int show_props(int i, int autoclose)
     g.pResource = general_template();
     g.pszTitle = T(S_DRV_GENERAL);
     g.pfnDlgProc = general_proc;
-    pages[n] = cpsp(&g);
-    if (pages[n])
-        n++;
+    l.pages[0] = cpsp(&g);
+    if (l.pages[0])
+        l.n = 1;
 
     DWORD cookie = 0;
     done16_fn done = NULL;
-    if (provider[0]) {
+    if (nprov) {
         HMODULE w16 = LoadLibraryA("W16HOST.DLL");
-        enum16_fn en = w16 ? (enum16_fn)(void *)GetProcAddress(w16, "W16_EnumPropPages") : NULL;
+        dinew_fn dinew = w16 ? (dinew_fn)(void *)GetProcAddress(w16, "W16_DevInfoNew") : NULL;
+        enum16_fn en = w16 ? (enum16_fn)(void *)GetProcAddress(w16, "W16_EnumPropPagesDi") : NULL;
         done = w16 ? (done16_fn)(void *)GetProcAddress(w16, "W16_PropPagesDone") : NULL;
-        if (en)
-            drv = en(provider, d->id, d->cls, d->desc, (void **)(pages + n), 16, &cookie);
-        if (drv > 0)
-            n += drv;
-        else
-            drv = 0;
+        void *info = NULL;
+        cookie = dinew ? dinew(d->id, d->cls, d->desc, &info) : 0;
+        for (int k = 0; k < nprov && info; k++) {
+            int got = -1;
+            if (!is32[k] && en)
+                got = en(prov[k], cookie, (void **)(l.pages + l.n), MAXPAGES + 1 - l.n);
+            if (got < 0)                    /* not a 16-bit one: try it as a 32-bit one */
+                got = pages32(prov[k], info, &l);
+            else
+                l.n += got;
+            if (got > 0)
+                drv += got;
+        }
     }
     PROPSHEETHEADERA hd;
     memset(&hd, 0, sizeof hd);
@@ -599,19 +699,115 @@ static int show_props(int i, int autoclose)
     hd.hwndParent = mainwnd;
     hd.hInstance = inst;
     hd.pszCaption = d->desc[0] ? d->desc : d->id;
-    hd.nPages = (UINT)n;
-    hd.phpage = pages;
+    hd.nPages = (UINT)l.n;
+    hd.phpage = l.pages;
     hd.pfnCallback = sheet_cb;
+    if (autoclose && l.n)
+        hd.nStartPage = (UINT)l.n - 1;      /* the test: the last provider's page is shown */
     props_autoclose = autoclose;
-    if (n)
+    if (l.n)
         ps(&hd);
-    else
-        return -1;
     DWORD fl = cookie && done ? done(cookie) : 0;
+    for (int k = 0; k < l.nmods; k++)
+        FreeLibrary(l.mods[k]);
+    if (!l.n)
+        return -1;
+    props_flags = fl;
     char b[300];
     snprintf(b, sizeof b, T(S_DRV_PROPS_SHOWN), d->desc[0] ? d->desc : d->id, drv);
     say(fl & 0x180 ? T(S_DRV_RESTART) : b);      /* DI_NEEDRESTART, DI_NEEDREBOOT */
     return drv;
+}
+
+/* --------------------------------------------------------- device manager */
+
+/* Windows 98's Device Manager view: every device of HKLM\Enum in a tree
+ * by class (the class key's description), devices without a driver under
+ * "Other devices"; Properties (or a double click) shows the device's
+ * sheet as on the Drivers page. */
+static HTREEITEM dm_item[MAXDEVS];
+
+static LRESULT tv(UINT m, WPARAM wp, LPARAM lp) { return SendMessageA(item(ID_TREE), m, wp, lp); }
+
+static HTREEITEM tv_add(HTREEITEM parent, const char *text, LPARAM lp)
+{
+    TVINSERTSTRUCTA is;
+    memset(&is, 0, sizeof is);
+    is.hParent = parent;
+    is.hInsertAfter = TVI_LAST;
+    is.item.mask = TVIF_TEXT | TVIF_PARAM;
+    is.item.pszText = (char *)text;
+    is.item.lParam = lp;
+    return (HTREEITEM)tv(TVM_INSERTITEMA, 0, (LPARAM)&is);
+}
+
+static int cls_cmp(const void *a, const void *b)
+{
+    return _stricmp(devs[*(const int *)a].cls, devs[*(const int *)b].cls);
+}
+
+static void fill_tree(void)
+{
+    static int order[MAXDEVS];
+    char b[300];
+    tv(TVM_DELETEITEM, 0, (LPARAM)TVI_ROOT);
+    reg_begin();
+    ndevs = cpl_all_devices(devs, MAXDEVS);
+    for (int i = 0; i < ndevs; i++) {
+        order[i] = i;
+        if (!devs[i].key[0])
+            devs[i].cls[0] = 0;             /* no driver: Other devices */
+    }
+    qsort(order, (size_t)ndevs, sizeof order[0], cls_cmp);
+    HTREEITEM cnode = NULL;
+    for (int k = 0; k < ndevs; k++) {
+        const struct cpl_dev *d = &devs[order[k]];
+        if (!k || _stricmp(d->cls, devs[order[k - 1]].cls)) {
+            const char *desc = d->cls[0] ? cpl_class_value(d->cls, "") : T(S_DM_OTHER);
+            cnode = tv_add(TVI_ROOT, desc && *desc ? desc : d->cls, -1);
+        }
+        snprintf(b, sizeof b, "%s%s", d->desc[0] ? d->desc : d->id, d->key[0] ? "" : T(S_DM_NODRIVER));
+        dm_item[order[k]] = tv_add(cnode, b, order[k]);
+    }
+    for (HTREEITEM h = (HTREEITEM)tv(TVM_GETNEXTITEM, TVGN_ROOT, 0); h; h = (HTREEITEM)tv(TVM_GETNEXTITEM, TVGN_NEXT, (LPARAM)h))
+        tv(TVM_EXPAND, TVE_EXPAND, (LPARAM)h);
+    snprintf(b, sizeof b, T(S_DM_COUNT), ndevs);
+    say(b);
+}
+
+/* the device of the tree's selection, -1 for none or a class */
+static int dm_sel(void)
+{
+    TVITEMA it;
+    memset(&it, 0, sizeof it);
+    it.hItem = (HTREEITEM)tv(TVM_GETNEXTITEM, TVGN_CARET, 0);
+    it.mask = TVIF_PARAM;
+    if (!it.hItem || !tv(TVM_GETITEMA, 0, (LPARAM)&it))
+        return -1;
+    return (int)it.lParam;
+}
+
+static void devmgr_page(void)
+{
+    HMODULE cc = LoadLibraryA("COMCTL32.DLL");
+    void (WINAPI *icc)(void) = cc ? (void (WINAPI *)(void))(void *)GetProcAddress(cc, "InitCommonControls") : NULL;
+    if (icc)
+        icc();
+    label(T(S_DM_LABEL), X0, 10, 380);
+    add(WC_TREEVIEWA, "", WS_BORDER | WS_TABSTOP | TVS_HASLINES | TVS_HASBUTTONS | TVS_LINESATROOT | TVS_SHOWSELALWAYS,
+        X0, 30, 390, 222, ID_TREE);
+    add("BUTTON", T(S_DM_REFRESH), BS_PUSHBUTTON, X0, 260, 100, 26, ID_APPLY);
+    add("BUTTON", T(S_DRV_PROPS), BS_PUSHBUTTON, X0 + 290, 260, 100, 26, ID_PROPS);
+    fill_tree();
+}
+
+static void devmgr_props(void)
+{
+    int i = dm_sel();
+    if (i < 0)
+        say(T(S_DM_PICK));
+    else
+        show_props(i, 0);
 }
 
 /* ---------------------------------------------------------------- language */
@@ -1187,6 +1383,28 @@ static void test_tick(void)
             command(ID_GRP_GEN);
         }
         break;
+    case 10:                    /* the device manager: the tree, and the sheet of TESTDRV.INF's second
+                                   device (installed by step 3) with W32PROP.DLL's 32-bit page */
+        show_page(PG_DEVMGR);
+        {
+            int t = -1;
+            if (ndevs < 2 || (int)tv(TVM_GETCOUNT, 0, 0) < ndevs + 1)
+                return test_end(22, "device manager tree");
+            for (int i = 0; i < ndevs; i++)
+                if (!_strnicmp(devs[i].id, "ROOT\\W98RW0001\\", 15))
+                    t = i;
+            if (t < 0)
+                return test_end(23, "the installed test device in the tree");
+            tv(TVM_SELECTITEM, TVGN_CARET, (LPARAM)dm_item[t]);
+            if (dm_sel() != t)
+                return test_end(24, "device manager selection");
+            int np = show_props(t, 1);
+            if (np < 1 || !(props_flags & 0x80)) {      /* DI_NEEDRESTART from W32PROP's page */
+                snprintf(b, sizeof b, "32-bit property page provider: %d page(s), flags %lx", np, (unsigned long)props_flags);
+                return test_end(25, b);
+            }
+        }
+        break;
     default:
         test_end(0, "");
     }
@@ -1213,6 +1431,7 @@ static void show_page(int p)
     case PG_LANG: lang_page(); break;
     case PG_JOY: joy_page(); break;
     case PG_SET: settings_page(); break;
+    case PG_DEVMGR: devmgr_page(); break;
     }
     char t[100];
     snprintf(t, sizeof t, T(S_TITLE_PAGE), T(S_PAGE + p));
@@ -1253,6 +1472,8 @@ static void command(int id)
         break;
     case PG_SET * 1000 + ID_GRP_GEN: opt_group_set(OPT_GENERAL); break;
     case PG_SET * 1000 + ID_GRP_ADV: opt_group_set(OPT_ADVANCED); break;
+    case PG_DEVMGR * 1000 + ID_APPLY: fill_tree(); break;
+    case PG_DEVMGR * 1000 + ID_PROPS: devmgr_props(); break;
     }
 }
 
@@ -1264,6 +1485,12 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         command(LOWORD(wp));
         note = LBN_SELCHANGE;
         return 0;
+    case WM_NOTIFY:
+        if (page == PG_DEVMGR && wp == ID_TREE && ((NMHDR *)lp)->code == NM_DBLCLK && dm_sel() >= 0) {
+            devmgr_props();
+            return 0;
+        }
+        break;
     case WM_TIMER:
         if (wp == TIMER_JOY)
             joy_tick();

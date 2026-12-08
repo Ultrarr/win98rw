@@ -6,7 +6,7 @@
 /* the window and the pages (in the order of the page numbers) */
 #define S_TITLE 1               /* Control Panel */
 #define S_TITLE_PAGE 2          /* Control Panel - %s */
-#define S_PAGE 10               /* + page: Display, Sound, Mouse, Drivers, Language, Game controllers, win98rw Settings */
+#define S_PAGE 10               /* + page: Display, Sound, Mouse, Drivers, Language, Game controllers, win98rw Settings, Device Manager */
 
 #define S_REG_PARTLY 20
 #define S_REG_WRITE 21
@@ -65,6 +65,13 @@
 #define S_DRV_RESTART 153
 #define S_DRV_PROPS_NONE 154
 #define S_DRV_PROPS_SHOWN 155
+/* the Device Manager page */
+#define S_DM_LABEL 160
+#define S_DM_OTHER 161
+#define S_DM_NODRIVER 162
+#define S_DM_COUNT 163
+#define S_DM_REFRESH 164
+#define S_DM_PICK 165
 
 #define S_LNG_UI 80
 #define S_LNG_ENGLISH 81

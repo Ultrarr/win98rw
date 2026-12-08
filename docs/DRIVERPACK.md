@@ -20,9 +20,11 @@ the machine:
 
 A driver takes effect at the next start of win98rw. **Properties** (or a
 double click) on an installed device shows its sheet, with the pages its
-driver brings when the driver key names a 16-bit property page provider
-(`EnumPropPages`; [cleanroom/win16-thunks.md](cleanroom/win16-thunks.md)
-section 9).
+driver or its class brings: a 16-bit property page provider
+(`EnumPropPages`) or a 32-bit one (`EnumPropPages32`;
+[cleanroom/win16-thunks.md](cleanroom/win16-thunks.md) section 9). The
+**Device Manager** page of the Control Panel shows all devices in a tree
+by type, with the same Properties.
 
 ## The pack
 

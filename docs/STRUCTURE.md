@@ -302,7 +302,7 @@ line. Its runs are in groups (`TEST_GROUPS=`, all by default):
 | `GFXTEST` | `tests/gfxtest.asm` | graphics in a DOS window (modes 4, 13h, 12h, mode X), run by `DOSPRMPT /T` ([DOSGFX.md](DOSGFX.md)) |
 | `USBTEST` | `tests/usbtest.c` (on `usb.img`) | the USB devices, the stick as a drive (writing, reading, listing, hot plugging), the serial line both ways, USB mouse and keyboard input ([USB.md](USB.md#tests)) |
 | `MOUSTEST` | `tests/moustest.asm` | INT 33h in a DOS window, run by `DOSPRMPT /T` ([MOUSE.md](MOUSE.md)) |
-| `CONTROL /T` | `tools/control/` | the control panel (each page, the joystick type saved and put back) |
+| `CONTROL /T` | `tools/control/` | the control panel (each page, the joystick type saved and put back, the device manager and a device's sheet with the 32-bit test provider `W32PROP.DLL` from `tests/w32prop/`) |
 | `SHELL /T` | `shell/` | taskbar buttons, Ctrl+Esc, the Start menu, starting DOS and Win32 programs |
 | `REGTEST` | `tests/regtest.c`, `tests/registry/REGTEST.REG` | the registry from Win32, REGEDIT import and export, the limits of names and values, the write to `SYSTEM.DAT` after a change |
 | `APPTEST` | `tests/apptest.c`, `apptest.rc` | what Winamp and IrfanView need: file mappings, profile structures, 16-bit file calls, polygon regions, RLE DIBs, hooks, dialog fonts, the common controls and a property sheet that runs itself, COMDLG32, SHELL32, OLE32, VERSION, WSOCK32, WINSPOOL, MSVCRT C++ exports, WM_NCCALCSIZE, class menus, owned window order, GetDIBColorTable, text measured in a proportional face, SendMessage between threads |
