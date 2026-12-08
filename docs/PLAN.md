@@ -115,7 +115,7 @@ Done:
   pages of Win32 programs go to `C:\pagefile.swap`
   (32 MiB by default) and come back on a fault, so programs can commit
   more memory than the machine has.
-- Expanded memory and upper memory blocks for every DOS VM (#PRNUM,
+- Expanded memory and upper memory blocks for every DOS VM (#187,
   [EMS.md](EMS.md)): LIM EMS 4.0 on INT 67h with the `EMMXXXX0` device,
   a 64 KiB page frame and UMBs linked into DOS's chain, taken from upper
   memory pages where nothing answers (or the ranges `W98RW_UMB` names);
