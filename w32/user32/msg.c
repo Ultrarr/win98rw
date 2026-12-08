@@ -21,8 +21,13 @@
  * QCAP of the queue's QLEN posted messages, so a hung program cannot fill
  * the queue for everyone. Ctrl+Alt+Del opens Close Program (taskman.c).
  *
- * Keyboard input comes from the BIOS (INT 16h): each key gives WM_KEYDOWN
- * and WM_KEYUP, TranslateMessage adds WM_CHAR. The mouse comes from a DOS
+ * Keyboard input comes from the kernel's queue of key events (vendor API
+ * 411h, kernel/input.c), the same one DirectInput reads: each change of a
+ * key gives WM_KEYDOWN or WM_KEYUP with its own scan code, Shift, Ctrl and
+ * Alt included, USER32 repeats a held key itself, TranslateMessage adds
+ * WM_CHAR from USER32's layouts (kbd.c), and GetAsyncKeyState is the keys'
+ * state as the kernel last said. Without the kernel's queue the keys come
+ * from the BIOS (INT 16h) as before. The mouse comes from a DOS
  * mouse driver (INT 33h) when one is loaded, else from the kernel's own
  * PS/2 mouse driver (vendor API 411h-413h, kernel/input.c), as Windows 98
  * has its own; USER32 draws the cursor. While a DOS VM has the whole
@@ -47,7 +52,7 @@ static int mouse_kernel;             /* the kernel's PS/2 driver, not INT 33h */
 static u32 mouse_seq;                 /* its next event wanted (vendor API 411h) */
 static int dos_screen;                /* a DOS VM has the whole screen */
 static u8 keystate[256];
-static u8 char_of[256];             /* scan code -> character, for TranslateMessage */
+static u8 char_of[256];             /* scan code (80h: after E0h) -> character, for TranslateMessage */
 static HWND shell_hook;
 static UINT shell_msg;
 
@@ -768,7 +773,7 @@ static void mod_keys(u8 f)
     }
 }
 
-static void kbd_poll(void)
+static void kbd_poll_bios(void)
 {
     u8 f0 = bios_flags();
     if (!(f0 & 8))
@@ -805,7 +810,7 @@ static void kbd_poll(void)
             post(shell_hook, WM_SYSCOMMAND, SC_TASKLIST, 0);
             continue;
         }
-        char_of[rs] = ch;
+        char_of[(rs & 0x7F) | (ext ? 0x80 : 0)] = ch;
         LPARAM lp = 1 | (LPARAM)rs << 16 | (ext ? 1 << 24 : 0) | (alt ? 1 << 29 : 0);
         int sys = (alt && vk != VK_RETURN) || vk == VK_F10;    /* F10 is a system key, as in Windows */
         key_down((rs & 0x7F) | (ext ? 0x80 : 0), vk, sys, lp);
@@ -820,12 +825,198 @@ static void kbd_poll(void)
             key_up(i);
 }
 
+/* ------------------------------------- keys from the kernel's queue */
+
+static int kin_keys = -1;           /* keys from the kernel's queue: 1, the BIOS's: 0, -1 not looked */
+static const volatile u32 *kin_next;    /* the kernel's next event number (hint page), or NULL */
+static u8 kdown[32];                /* the keys down, by DirectInput code */
+static u8 async_ks[256];            /* GetAsyncKeyState: 80h down, 1 pressed since the last look */
+static u8 rep_dik;                  /* the key USER32 repeats, 0 none */
+static DWORD rep_at;                /* when it repeats next */
+#define KDOWN(d) (kdown[(d) >> 3] & (1u << ((d) & 7)))
+
+static void kin_init(void)
+{
+    if (kin_keys >= 0)
+        return;
+    u32 b = 0, c = 0;
+    kin_keys = kvcall(0x410, &b, &c, NULL, NULL) == 0;
+    if (!kin_keys)
+        return;
+    if (!mouse_kernel)
+        mouse_seq = c;              /* one reader for keys and the kernel's mouse */
+    const volatile u32 *(WINAPI *addr)(void) =
+        (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_InputSeqAddr");
+    kin_next = addr ? addr() : NULL;
+}
+
+/* Shift, Ctrl, Alt as the BIOS's flags have them (1 right Shift, 2 left
+ * Shift, 4 Ctrl, 8 Alt), from the keys down; the locks from the BIOS,
+ * which still sees every key the desktop's VM gets */
+static u8 kin_flags(void)
+{
+    return (u8)((KDOWN(0x36) ? 1 : 0) | (KDOWN(0x2A) ? 2 : 0) | (KDOWN(0x1D) || KDOWN(0x9D) ? 4 : 0) |
+                (KDOWN(0x38) || KDOWN(0xB8) ? 8 : 0) | (bios_flags() & 0x70));
+}
+
+/* the virtual key of DirectInput key d (fl: kin_flags) */
+static int dik_vk(u8 d, u8 fl)
+{
+    static const u8 pad[13] = { VK_NUMPAD7, VK_NUMPAD8, VK_NUMPAD9, VK_SUBTRACT, VK_NUMPAD4, VK_NUMPAD5,
+                                VK_NUMPAD6, VK_ADD, VK_NUMPAD1, VK_NUMPAD2, VK_NUMPAD3, VK_NUMPAD0, VK_DECIMAL };
+    if (d >= 0x47 && d <= 0x53 && (fl & 0x20))
+        return pad[d - 0x47];       /* the keypad with Num Lock */
+    if (d < sizeof scan_vk)
+        return scan_vk[d];
+    switch (d) {
+    case 0x9C: return VK_RETURN;
+    case 0x9D: return VK_CONTROL;
+    case 0xB5: return VK_DIVIDE;
+    case 0xB7: return VK_SNAPSHOT;
+    case 0xB8: return VK_MENU;
+    case 0xC5: return VK_PAUSE;
+    case 0xDB: return VK_LWIN;
+    case 0xDC: return VK_RWIN;
+    case 0xDD: return VK_APPS;
+    }
+    if (d >= 0xC7 && d <= 0xD3)
+        return scan_vk[d & 0x7F];   /* the grey keys: Home ... Delete */
+    return 0;
+}
+
+/* the character of key d on the US keyboard (kbd.c puts the active
+ * layout's over it): Shift and Caps Lock, Ctrl's control characters,
+ * the keypad's with Num Lock; 0 with Alt (TranslateMessage asks the
+ * layout for Alt+letter) */
+static const char us_lo[] = "\0\x1b" "1234567890-=\b\t" "qwertyuiop[]\r\0" "asdfghjkl;'`\0\\" "zxcvbnm,./\0*\0 ";
+static const char us_hi[] = "\0\x1b" "!@#$%^&*()_+\b\t" "QWERTYUIOP{}\r\0" "ASDFGHJKL:\"~\0|" "ZXCVBNM<>?\0*\0 ";
+_Static_assert(sizeof us_lo == 0x3B && sizeof us_hi == 0x3B, "the US keys 00h-39h");
+static u8 us_char(u8 d, u8 fl)
+{
+    int shift = (fl & 3) != 0, ctrl = (fl & 4) != 0, alt = (fl & 8) != 0;
+    if (alt)
+        return 0;
+    if (d == 0x9C)
+        return ctrl ? '\n' : '\r';
+    if (d == 0xB5)
+        return ctrl ? 0 : '/';
+    if (d >= 0x47 && d <= 0x53) {
+        static const char pad[] = "789-456+1230.";
+        return ctrl ? 0 : (fl & 0x20) || d == 0x4A || d == 0x4E ? (u8)pad[d - 0x47] : 0;
+    }
+    if (d >= 0x3A)
+        return 0;
+    u8 c = (u8)us_lo[d];
+    if (c >= 'a' && c <= 'z')
+        return ctrl ? (u8)(c & 0x1F) : shift ^ ((fl & 0x40) != 0) ? (u8)(c - 32) : c;
+    if (ctrl) {
+        switch (c) {
+        case '[': return 0x1B;
+        case ']': return 0x1D;
+        case '\\': return 0x1C;
+        case '\b': return 0x7F;
+        case '\r': return '\n';
+        }
+        return 0;
+    }
+    return shift ? (u8)us_hi[d] : c;
+}
+
+static void async_set(int vk, int down)
+{
+    if (down)
+        async_ks[vk] = 0x81;
+    else
+        async_ks[vk] &= (u8)~0x80;
+}
+
+/* a key went down or up (DirectInput code d) */
+static void kin_key(u8 d, int down)
+{
+    u8 bit = (u8)(1u << (d & 7));
+    int was = KDOWN(d) != 0;
+    kdown[d >> 3] = down ? kdown[d >> 3] | bit : kdown[d >> 3] & (u8)~bit;
+    u8 fl = kin_flags();
+    int vk = dik_vk(d, fl), mod = vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU;
+    if (!vk)
+        return;
+    if (mod) {                      /* the side's key and both together */
+        int side = vk == VK_SHIFT ? (d == 0x36 ? VK_RSHIFT : VK_LSHIFT) :
+                   vk == VK_CONTROL ? (d & 0x80 ? VK_RCONTROL : VK_LCONTROL) : (d & 0x80 ? VK_RMENU : VK_LMENU);
+        async_set(side, down);
+        async_set(vk, down || (vk == VK_SHIFT ? (fl & 3) : vk == VK_CONTROL ? (fl & 4) : (fl & 8)));
+    } else
+        async_set(vk, down);
+    if (!(fl & 8))
+        tab_seq = 0;                /* Alt is up: the next Alt+Tab starts over */
+    if (!down) {
+        if (rep_dik == d)
+            rep_dik = 0;
+        key_up(d);
+        if (mod)
+            kbd_shift_state(fl, 0);     /* a layout switch (Alt+Shift) */
+        return;
+    }
+    if (was)
+        return;
+    int alt = (fl & 8) != 0, ctrl = (fl & 4) != 0, ext = (d & 0x80) && d != 0xC5;
+    u8 rs = d & 0x7F;
+    LPARAM lp = 1 | (LPARAM)rs << 16 | (ext ? 1 << 24 : 0) | (alt ? 1 << 29 : 0);
+    if (mod) {
+        kbd_shift_state(fl, 0);
+        key_down(d, vk, alt, lp);
+        return;
+    }
+    kbd_shift_state(fl, 1);
+    if (vk == VK_TAB && alt && !ctrl) {
+        alt_tab((fl & 3) != 0);
+        return;
+    }
+    if (vk == VK_ESCAPE && ctrl && shell_hook && W(shell_hook)) {
+        post(shell_hook, WM_SYSCOMMAND, SC_TASKLIST, 0);
+        return;
+    }
+    u8 ch = us_char(d, fl);
+    if (!(d & 0x80))
+        ch = kbd_char(rs, ch, fl);
+    char_of[rs | (ext ? 0x80 : 0)] = ch;
+    int sys = (alt && vk != VK_RETURN) || vk == VK_F10;    /* F10 is a system key, as in Windows */
+    key_down(d, vk, sys, lp);
+    if (vk != VK_CAPITAL && vk != VK_NUMLOCK && vk != VK_SCROLL && vk != VK_PAUSE) {
+        int delay = 1;
+        SystemParametersInfoA(SPI_GETKEYBOARDDELAY, 0, &delay, 0);
+        rep_dik = d;
+        rep_at = GetTickCount() + 250 * (DWORD)(delay + 1);
+    }
+}
+
+/* the held key repeats as the keyboard's own repeat would (the kernel
+ * passes on changes only): SPI_GETKEYBOARDDELAY, then SPI_GETKEYBOARDSPEED */
+static void kin_repeat(void)
+{
+    if (!rep_dik || !held[rep_dik].vk || (int)(GetTickCount() - rep_at) < 0)
+        return;
+    DWORD speed = 31;
+    SystemParametersInfoA(SPI_GETKEYBOARDSPEED, 0, &speed, 0);
+    rep_at = GetTickCount() + 400 / (speed + 1) + 20;      /* 31: about 30 a second, 0: 2.5 */
+    key_down(rep_dik, held[rep_dik].vk, held[rep_dik].sys, held[rep_dik].lp);
+}
+
+/* The BIOS of the desktop's VM still reads every key into its buffer;
+ * nobody takes them from there now, so it is emptied (head = tail) */
+static void bios_kbd_flush(void)
+{
+    u32 a = 0x41A;
+    __asm__ volatile("" : "+r"(a));
+    __asm__ volatile("movw 2(%0), %%ax\n\tmovw %%ax, (%0)" :: "r"(a) : "eax", "memory");
+}
+
 EXPORT BOOL WINAPI TranslateMessage(const MSG *m)
 {
     if (m->message != WM_KEYDOWN && m->message != WM_SYSKEYDOWN)
         return FALSE;
     u8 scan = (u8)(m->lParam >> 16);
-    u8 ch = char_of[scan];
+    u8 ch = char_of[(scan & 0x7F) | (m->lParam & (1 << 24) ? 0x80 : 0)];
     if (m->message == WM_SYSKEYDOWN && !ch && m->wParam >= 'A' && m->wParam <= 'Z')
         ch = kbd_char(scan, (u8)(m->wParam + 32), 0);     /* Alt+letter in the active layout */
     if (!ch)
@@ -834,9 +1025,20 @@ EXPORT BOOL WINAPI TranslateMessage(const MSG *m)
     return TRUE;
 }
 
+/* the keys as the messages read so far say (with the kernel's queue;
+ * from the BIOS's flags without it) */
 EXPORT SHORT WINAPI GetKeyState(int vk)
 {
     u8 f = bios_flags();
+    if (kin_keys > 0) {
+        if (vk == VK_LSHIFT || vk == VK_RSHIFT) vk = VK_SHIFT;
+        if (vk == VK_LCONTROL || vk == VK_RCONTROL) vk = VK_CONTROL;
+        if (vk == VK_LMENU || vk == VK_RMENU) vk = VK_MENU;
+        f &= 0x70;
+        f |= keystate[VK_SHIFT] & 0x80 ? 3 : 0;
+        f |= keystate[VK_CONTROL] & 0x80 ? 4 : 0;
+        f |= keystate[VK_MENU] & 0x80 ? 8 : 0;
+    }
     switch (vk) {
     case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT: return (f & 3) ? (SHORT)0xFF80 : 0;
     case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL: return (f & 4) ? (SHORT)0xFF80 : 0;
@@ -852,7 +1054,18 @@ EXPORT SHORT WINAPI GetKeyState(int vk)
         return 0;
     return (SHORT)((keystate[vk] & 0x80 ? 0xFF80 : 0) | (keystate[vk] & 1));
 }
-EXPORT SHORT WINAPI GetAsyncKeyState(int vk) { return (GetKeyState(vk) & 0x80) ? (SHORT)0x8000 : 0; }
+/* The key now, whether or not the program reads its messages (games that
+ * only poll): from the kernel's events, looked at here; the low bit says
+ * it went down since the last look, as in Windows 98 */
+EXPORT SHORT WINAPI GetAsyncKeyState(int vk)
+{
+    input_poll();
+    if (kin_keys <= 0 || vk == VK_LBUTTON || vk == VK_RBUTTON || vk == VK_MBUTTON || vk < 0 || vk > 255)
+        return (GetKeyState(vk) & 0x80) ? (SHORT)0x8000 : 0;
+    u8 s = async_ks[vk];
+    async_ks[vk] &= (u8)~1;
+    return (SHORT)((s & 0x80 ? 0x8000 : 0) | (s & 1));
+}
 EXPORT BOOL WINAPI GetKeyboardState(BYTE *k)
 {
     for (int i = 0; i < 256; i++)
@@ -1131,6 +1344,11 @@ struct kmev { u32 seq, ms; u8 type, code; short dx, dy, dz; };
 
 /* the kernel's events since the last look, in order: moves, buttons and
  * the wheel (WM_MOUSEWHEEL to the window with the focus) */
+static void kin_key(u8 d, int down);
+static void bios_kbd_flush(void);
+
+/* the kernel's events since the last look: the mouse's (mouse_kernel)
+ * and, with kin_keys, the keys' */
 static void mouse_poll_kernel(void)
 {
     struct kmev e[32];
@@ -1139,9 +1357,20 @@ static void mouse_poll_kernel(void)
         if (kvcall(0x411, &from, &n, &lost, e))
             return;
         mouse_seq = from;
-        int x = mouse_x, y = mouse_y, moved = 0;
+        int x = mouse_x, y = mouse_y, moved = 0, keys = 0;
         for (u32 i = 0; i < n; i++) {
-            if (e[i].type != 3)
+            if (e[i].type == 1 || e[i].type == 2) {
+                if (kin_keys > 0 && !dos_screen) {
+                    if (moved) {        /* in order with the mouse */
+                        mouse_moved(x, y, mouse_btn);
+                        x = mouse_x; y = mouse_y; moved = 0;
+                    }
+                    kin_key(e[i].code, e[i].type == 1);
+                    keys = 1;
+                }
+                continue;
+            }
+            if (e[i].type != 3 || !mouse_kernel)
                 continue;
             if (dos_screen || excl_pid[1]) {
                 mouse_btn = e[i].code & 7;
@@ -1168,6 +1397,8 @@ static void mouse_poll_kernel(void)
         }
         if (moved)
             mouse_moved(x, y, mouse_btn);
+        if (keys)
+            bios_kbd_flush();
         if (n < 32)
             return;
     }
@@ -1176,12 +1407,17 @@ static void mouse_poll_kernel(void)
 static void mouse_poll(void)
 {
     mouse_init();
+    if (kin_keys > 0 || mouse_kernel) {
+        /* one look at the kernel's queue for both; none while nothing
+         * came (the hint page's number), so an empty PeekMessage costs
+         * no trip to the kernel */
+        if (!kin_next || *kin_next != mouse_seq)
+            mouse_poll_kernel();
+        if (mouse_kernel)
+            return;
+    }
     if (!mouse_ok)
         return;
-    if (mouse_kernel) {
-        mouse_poll_kernel();
-        return;
-    }
     if (excl_pid[1] || dos_screen)
         return;
     int x, y, b = mouse_read(&x, &y);
@@ -1191,7 +1427,14 @@ static void mouse_poll(void)
 
 void input_poll(void)
 {
-    kbd_poll();
+    mouse_init();
+    kin_init();
+    if (kin_keys > 0) {
+        mouse_poll();               /* the keys come with the mouse's events */
+        kin_repeat();
+        return;
+    }
+    kbd_poll_bios();
     mouse_poll();
 }
 

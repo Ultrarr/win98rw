@@ -36,6 +36,7 @@ static int have_vendor;
 static const volatile struct {
     u32 ms, slack, alone, due;
     u32 cad, stuck;                 /* Ctrl+Alt+Del presses, the watchdog's stuck thread */
+    u32 input;                      /* the kernel's input queue: its next event number */
 } *hint;
 
 #define LOADER_STACK 0xAFFE0000u    /* 64 KiB at the top of a new process */
@@ -458,6 +459,14 @@ EXPORT DWORD WINAPI W98RW_WaitCtrlAltDel(DWORD seen)
         run_hooks();
     }
     return hint->cad;
+}
+
+/* For USER32: where the kernel's input queue keeps its next event number
+ * (vendor 410h), read only; NULL without the kernel. USER32 calls 411h
+ * only when it is not the one it wants next. */
+EXPORT const volatile u32 *WINAPI W98RW_InputSeqAddr(void)
+{
+    return hint ? &hint->input : NULL;
 }
 
 /* Test mode only (W98RW /T, GUITEST): the kernel presses Ctrl+Alt+Del

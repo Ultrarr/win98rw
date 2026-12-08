@@ -363,7 +363,8 @@ struct sched_hint {
     volatile u32 due;                       /* then: the first time a waiting thread wakes, or ~0 */
     volatile u32 cad;                       /* Ctrl+Alt+Del presses the kernel took (input.c) */
     volatile u32 stuck;                     /* the Win32 thread id + 1 the watchdog found stuck in a system DLL, or 0 (dpmi.c) */
-    u8 rest[4096 - 24];                     /* the page holds nothing else */
+    volatile u32 input;                     /* the input queue's next event number (input.c, 410h) */
+    u8 rest[4096 - 28];                     /* the page holds nothing else */
 };
 extern struct sched_hint sched_hint;
 u64 vtd_counts(void);                       /* PIT counts since boot */

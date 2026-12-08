@@ -38,11 +38,11 @@ choice" in the code and listed below.
 
 ### The kernel's input queue (`kernel/input.c`)
 
-DirectInput must see key releases and raw mouse movement. USER32 reads
-typed keys from INT 16h, which knows nothing of releases, so the kernel
-keeps its own queue (USER32 uses its key state too: a key's `WM_KEYUP`
-comes when the kernel sees it released, see `kbd_poll` in
-`w32/user32/msg.c`):
+DirectInput must see key releases and raw mouse movement, which INT 16h
+does not give, so the kernel keeps its own queue. USER32 reads the same
+queue for its window messages and `GetAsyncKeyState` (see `kin_key` in
+`w32/user32/msg.c`); the hint page (31Ch) holds the queue's next event
+number, so a reader that is up to date needs no call:
 
 - **Keys.** Every byte the keyboard controller hands to the focused VM
   passes the kernel: port 60h is always trapped for V86 code (as
