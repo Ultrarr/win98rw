@@ -18,9 +18,12 @@ from a hard disk or CF card straight into its desktop.
 
 - **Our kernel instead of VMM32.** `W98RW.COM` loads the `W98RW.SYS`
   kernel, which turns on paging and continues DOS in V86 mode. Built in:
-  XMS 3.0, a DPMI 0.9 host (DOS/4GW programs run, in DOS windows too), up to eight DOS
-  machines, its own IDE disk driver, cache and FAT file system, CD-ROM
-  drives with ISO 9660 and Joliet, and its own USB stack (mice, keyboards, flash drives, serial adapters).
+  XMS 3.0, up to eight DOS machines, each with a DPMI 0.9 host of its
+  own (DOS/4GW games run in a DOS window next to the desktop), its own
+  IDE disk driver by interrupt, cache and FAT file system with long file
+  names for DOS programs too, CD-ROM drives with ISO 9660 and Joliet, a
+  swap file, and its own USB stack (mice, keyboards, flash drives,
+  serial adapters).
 - **Windows 98 VxD drivers.** LE loader, VMM services and the built-in
   VPICD, VDMAD, VXDLDR, V86MMGR, CONFIGMG, VDD, IOS, IFSMgr and VCACHE
   (file system drivers mount the volumes IOS finds). The real
@@ -30,6 +33,10 @@ from a hard disk or CF card straight into its desktop.
 - **WDM drivers.** `.SYS` drivers load into our own `NTKERN.VXD` and
   `NTOSKRNL.EXE`, only when a device needs them; WDM sound drivers play
   and record through kernel streaming (KS and PortCls from ReactOS).
+- **Win16 for drivers.** 16-bit display and sound drivers, the 16-bit
+  DLLs of Win32 programs (flat thunks), 16-bit INF installers (SETUPX)
+  and drivers' property pages run on our own `W16HOST`; a 16-bit setup
+  program runs as a Win16 task of its own.
 - **A Windows 98 registry.** `SYSTEM.DAT`/`USER.DAT` in the 98 format,
   shared by the kernel, drivers and programs; `SYSTEM.INI`; drivers
   installed from INF files, found for the computer's devices in an
@@ -37,7 +44,9 @@ from a hard disk or CF card straight into its desktop.
 - **Win32.** Our own `KERNEL32`, `USER32`, `GDI32`, `ADVAPI32`, `MSVCRT`,
   `COMCTL32`, `COMDLG32`, `SHELL32`, `OLE32`, `WINMM` and more: processes
   with their own address spaces, threads, structured and C++ exceptions,
-  windows and controls as in Windows 98, a desktop in 8 to 32 bpp, sound
+  tables of processes, handles, windows and GDI objects that grow on
+  demand, windows and controls as in Windows 98, TrueType fonts
+  (FreeType), a desktop in 8 to 32 bpp, sound
   on Sound Blaster, ESS, WSS, AC'97, DS-XG and the PC speaker, or
   through a card's own Windows 98 driver (16-bit or WDM). Winamp 2.9x,
   IrfanView 4.44, Grand Theft Auto, 3DMark99 Max, 3DMark2000 and
@@ -51,7 +60,8 @@ from a hard disk or CF card straight into its desktop.
   also runs: it sets the mode, draws for GDI and serves DirectDraw
   through its own HAL.
 - **Shell and programs.** A desktop with a taskbar and Start menu, a
-  two-panel file manager, a control panel, a registry editor and an
+  two-panel file manager, a control panel with a Device Manager and a
+  page for all of win98rw's own settings, a registry editor and an
   MS-DOS window (text and the VGA's graphics modes, with the mouse and
   the clipboard), in English and Russian.
 - **Speed.** Measured against Windows 98 on every CI run: the desktop
@@ -132,10 +142,12 @@ Corporation.
 ## License
 
 GPL-2.0-or-later (see `LICENSE`). Third-party code and data keep their
-own copyright notices and licenses: Wine's Direct3D Retained Mode code
-and the IRP code of the WDM layer (LGPL-2.1-or-later,
-`LICENSES/LGPL-2.1.txt`) and the Terminus fonts (SIL OFL 1.1,
-`fonts/OFL.txt`). The FreeDOS kernel and FreeCOM in the disk images are
-GPL-2.0-or-later; `KS.SYS`, `PORTCLS.SYS` and `DRMK.SYS` there are built
-from ReactOS sources. The full list, with what is only used as a
+own copyright notices and licenses: Wine's Direct3D Retained Mode code,
+the IRP code of the WDM layer and the Win16 interface table
+(LGPL-2.1-or-later, `LICENSES/LGPL-2.1.txt`) and the Terminus fonts
+(SIL OFL 1.1, `fonts/OFL.txt`). The FreeDOS kernel and FreeCOM in the
+disk images are GPL-2.0-or-later; `KS.SYS`, `PORTCLS.SYS` and
+`DRMK.SYS` there are built from ReactOS sources, `W98TTF.DLL` from
+FreeType (under the GPL-2.0), and the Liberation fonts there are under
+the SIL OFL 1.1. The full list, with what is only used as a
 reference: [THIRD_PARTY.md](THIRD_PARTY.md).

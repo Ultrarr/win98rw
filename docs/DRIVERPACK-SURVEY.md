@@ -50,14 +50,10 @@ that import Microsoft's Visual C++ runtime (`MFC42.DLL` and the like)
 count as linking: `make system VCREDIST=1` brings it
 ([VCREDIST.md](VCREDIST.md)), and DRVINST says when it is missing.
 
-The first survey (same month, before the display work of PRs #146-#149)
-had 44 VxDs, 21 16-bit files and 295 Win32 files linking, and 2 folders.
-Before the Win16 work (dialogs, MMSYSTEM MIDI and timers, VER,
-LZEXPAND, SHELL, COMMDLG and the other small modules;
-[cleanroom/win16-thunks.md](cleanroom/win16-thunks.md) §7) 95 16-bit
-files linked. A 16-bit import W16HOST does not implement no longer
-stops a module from loading: it becomes a logging stub that returns 0,
-but the survey still counts it as missing.
+A 16-bit import W16HOST does not implement does not stop a module from
+loading: it becomes a logging stub that returns 0
+([cleanroom/win16-thunks.md](cleanroom/win16-thunks.md) §7), but the
+survey still counts it as missing.
 
 ## By driver model
 

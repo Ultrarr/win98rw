@@ -2751,8 +2751,10 @@ EXPORT BOOL WINAPI DosDateTimeToFileTime(WORD date, WORD time, LPFILETIME ft)
 /* ------------------------------------------------------------ processes */
 /* Win32 children are processes of their own (proc.c): CreateProcessA
  * returns at once and the child runs whenever its parent waits. DOS
- * programs (.COM, .BAT through COMSPEC, MZ .EXE without a PE header) run
- * synchronously with INT 21h AX=4B00h from here; the screen goes to text
+ * programs (.COM, .BAT through COMSPEC, MZ .EXE without a PE or NE header;
+ * a 16-bit Windows program goes to W16RUN.EXE) that
+ * a GUI program starts run in a DOS window (dos_window below); the others
+ * run synchronously with INT 21h AX=4B00h from here; the screen goes to text
  * mode for them and USER32 gets it back afterwards. Their process handle is
  * already signalled: WaitForSingleObject returns at once, GetExitCodeProcess
  * gives the code from INT 21h AX=4D00h. */
@@ -2867,17 +2869,14 @@ static void dos_screen(int to_dos)
 static u8 user_break;
 static void break_set(u32 on);
 
-/* A DOS program that asks for DPMI gets the whole machine: the kernel
- * puts the desktop's memory into an LZ4 image (in memory, or in a file
- * on one of its drives when less than 20 MiB would be left free) and
- * brings it back when the program ends (vendor API 320h/321h,
- * docs/DOSRUN.md). SET W98RW_DOSRUN=RAM or DISK forces where the image
- * goes, OFF refuses DPMI to DOS programs as before. */
 /* W98RW_DOSRUN: AUTO, RAM or DISK hand the machine to a DOS program that
- * asks for DPMI (the desktop goes out of memory, dosrun_arm); unset or OFF
- * (the default since 2026-12-05) leaves the desktop where it is: a GUI
- * program's DOS program then runs in a DOS window, in a VM with a DPMI
- * host of its own (dos_window). */
+ * asks for DPMI: the kernel puts the desktop's memory into an LZ4 image
+ * (AUTO: in memory, or in a file on one of its drives when less than
+ * 20 MiB would be left free; RAM or DISK force the place) and brings it
+ * back when the program ends (vendor API 320h/321h, dosrun_arm,
+ * docs/DOSRUN.md). Unset or OFF (the default) leaves the desktop where it
+ * is: a GUI program's DOS program then runs in a DOS window, in a VM with
+ * a DPMI host of its own (dos_window). */
 static int dosrun_on(void)
 {
     char v[8];
