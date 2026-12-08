@@ -1417,12 +1417,15 @@ EXPORT BOOL WINAPI ExitWindowsEx(UINT f, DWORD reserved)
 {
     wnd_init();
     int force = (f & EWX_FORCE) != 0;
+    /* a program that does not respond is not asked (and does not hold
+     * the shutdown up); one that answers within 5 s may say no */
+    DWORD_PTR yes;
     if (!force)
         for (struct wnd *w = desktop->child; w; w = w->next)
-            if (!SendMessageA(w->h, WM_QUERYENDSESSION, 0, 0))
+            if (SendMessageTimeoutA(w->h, WM_QUERYENDSESSION, 0, 0, SMTO_ABORTIFHUNG, HUNG_MS, &yes) && !yes)
                 return FALSE;
     for (struct wnd *w = desktop->child; w; w = w->next)
-        SendMessageA(w->h, WM_ENDSESSION, TRUE, 0);
+        SendMessageTimeoutA(w->h, WM_ENDSESSION, TRUE, 0, SMTO_ABORTIFHUNG, HUNG_MS, &yes);
     if (f & EWX_REBOOT)
         __asm__ volatile("outb %b0, $0x64" :: "a"((u8)0xFE));     /* keyboard controller reset */
     ExitProcess(0);

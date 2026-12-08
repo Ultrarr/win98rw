@@ -51,11 +51,23 @@
  *         Interrupts are off during the read (at most 2.5 ms). When none
  *         of the wanted axes answered, the next second's reads of them
  *         answer the same at once (no game port: no cost).
+ *   415h  Ctrl+Alt+Del: ECX = the presses the kernel took so far (as in
+ *         the hint page, 31Ch), EDX = the stuck thread's id + 1 or 0.
+ *         EBX = 1, test mode only (W98RW /T): it is pressed ECX ms from
+ *         now, as if the keys came (GUITEST); EAX = 1 otherwise.
+ * Ctrl+Alt+Del: once a Win32 thread waits for it (318h ECX bit 2, the
+ * shell's Close Program thread in USER32) or the watchdog found a thread
+ * stuck in a system DLL (dpmi.c), the kernel takes the Del key that
+ * comes with Ctrl and Alt down: the BIOS never sees it (it would restart
+ * the machine), the count in the hint page goes up and the waiting thread
+ * runs. Before that, and after the client ends, the keys go to the BIOS
+ * as they always did.
  * Errors: EAX = 87 (bad argument). The mouse driver stops when the client
  * ends. */
 #include "kernel.h"
 #include "../common/joy.h"
 #include "usb.h"
+#include "bootinfo.h"
 
 
 #define RING 256u
@@ -72,6 +84,8 @@ static int mouse_on, wheel;
 static u8 pkt[4], npkt, pktlen = 3;
 static u32 pkt_ms;
 static u8 saved_cb;
+static u32 cad_test_at;             /* 415h: a test press due then (0: none) */
+int input_cad_armed;                /* a thread waits for Ctrl+Alt+Del (dpmi.c) */
 
 static u32 irq_off(void)
 {
@@ -109,35 +123,62 @@ static void key(u8 code, int down)
     push(down ? 1 : 2, code, 0, 0, 0);
 }
 
-/* a byte from the keyboard (not the mouse) as the focused VM gets it */
-void input_kbd_byte(u8 b)
+#define DOWN(c) (keys[(c) >> 3] & (1u << ((c) & 7)))
+
+/* Ctrl+Alt+Del came: 1 if the kernel takes it (see 415h) */
+static int cad(void)
+{
+    if (!input_cad_armed && !sched_hint.stuck)
+        return 0;
+    sched_hint.cad++;               /* the waiting thread sees it (ct_ready) */
+    wake_input_waiters();
+    return 1;
+}
+
+/* a byte from the keyboard (not the mouse) as the focused VM gets it:
+ * 1 when it is Ctrl+Alt+Del and the kernel took it, so the caller hands
+ * the VM a harmless byte instead (the Del key's release) */
+int input_kbd_byte(u8 b)
 {
     if (b == 0xE0) {
         pfx_e0 = 1;
-        return;
+        return 0;
     }
     if (b == 0xE1) {
         pfx_e1 = 2;
-        return;
+        return 0;
     }
     if (pfx_e1) {                   /* E1 1D 45 (make), E1 9D C5 (break) */
         if (--pfx_e1 == 0 && (b & 0x7F) == 0x45)
             key(0xC5, !(b & 0x80));
-        return;
+        return 0;
     }
     if (b == 0x00 || b == 0xFF || b == 0xFA || b == 0xFE || b == 0xEE) {
         pfx_e0 = 0;                 /* overrun, ACK, resend, echo */
-        return;
+        return 0;
     }
     u8 code = b & 0x7F;
     int down = !(b & 0x80);
     if (pfx_e0) {
         pfx_e0 = 0;
         if (code == 0x2A || code == 0x36)
-            return;                 /* the fake shifts around grey keys */
+            return 0;               /* the fake shifts around grey keys */
         code = code == 0x46 ? 0xC5 : (u8)(code | 0x80);    /* Ctrl+Pause */
     }
+    if (down && (code & 0x7F) == 0x53 && !DOWN(code) && (DOWN(0x1D) || DOWN(0x9D)) &&
+        (DOWN(0x38) || DOWN(0xB8)) && cad())
+        return 1;                   /* not down for DirectInput either */
     key(code, down);
+    return 0;
+}
+
+/* IRQ 0: a test press of Ctrl+Alt+Del (415h) that is due */
+void input_timer(void)
+{
+    if (cad_test_at && (int)(vtd_ms_seen() - cad_test_at) >= 0) {
+        cad_test_at = 0;
+        kprintf("input: Ctrl+Alt+Del (test)%s\n", cad() ? "" : " - nobody takes it");
+    }
 }
 
 /* ---------------------------------------------------------- PS/2 mouse */
@@ -433,6 +474,19 @@ void input_vendor_call(struct regs *r)
     case 0x414:
         joy_read(r);
         return;
+    case 0x415:
+        if (r->ebx == 1) {
+            if (!boot.testmode || !r->ecx) {
+                r->eax = 1;
+                return;
+            }
+            cad_test_at = vtd_ms_seen() + r->ecx;
+        } else if (r->ebx)
+            break;
+        r->ecx = sched_hint.cad;
+        r->edx = sched_hint.stuck;
+        r->eax = 0;
+        return;
     }
     r->eax = 87;
 }
@@ -457,5 +511,7 @@ void input_resume(void)
 
 void input_client_gone(void)
 {
+    input_cad_armed = 0;            /* Ctrl+Alt+Del is the BIOS's again */
+    cad_test_at = 0;
     mouse_stop();
 }

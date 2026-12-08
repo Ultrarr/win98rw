@@ -14,6 +14,13 @@
  * usual messages (text, WINDOWPOS, MINMAXINFO, ...) are copied through
  * the shared heap.
  *
+ * Not responding: a thread that has not looked for messages for HUNG_MS
+ * and does not wait in KERNEL32 (W98RW_ThreadHung) is hung. USER32's own
+ * messages to its windows give up at once (wsend), SendMessageTimeout
+ * keeps its time and SMTO_ABORTIFHUNG, and one thread may hold at most
+ * QCAP of the queue's QLEN posted messages, so a hung program cannot fill
+ * the queue for everyone. Ctrl+Alt+Del opens Close Program (taskman.c).
+ *
  * Keyboard input comes from the BIOS (INT 16h): each key gives WM_KEYDOWN
  * and WM_KEYUP, TranslateMessage adds WM_CHAR. The mouse comes from a DOS
  * mouse driver (INT 33h) when one is loaded, else from the kernel's own
@@ -26,6 +33,7 @@
 #include "user.h"
 
 #define QLEN 512
+#define QCAP (QLEN / 2)             /* posted messages one thread may have waiting */
 static MSG q[QLEN];
 static DWORD qpid[QLEN], qtid[QLEN];   /* the process and thread each message is for */
 static int qhead, qlen;
@@ -75,6 +83,8 @@ static void (WINAPI *k32_wake)(DWORD);
 static DWORD (WINAPI *k32_waitmsg)(DWORD);
 static DWORD (WINAPI *k32_sendwait)(DWORD, DWORD);  /* W98RW_SendWait: wake, switch to it, wait */
 static void (WINAPI *k32_reply)(DWORD);             /* W98RW_Reply: wake and switch to it */
+static void (WINAPI *k32_alive)(void);              /* W98RW_ThreadAlive: we look for messages */
+static BOOL (WINAPI *k32_hung)(DWORD, DWORD);       /* W98RW_ThreadHung */
 static void link_wait(void)
 {
     static int looked;
@@ -86,6 +96,23 @@ static void link_wait(void)
     k32_waitmsg = (void *)GetProcAddress(k, "W98RW_WaitMessage");
     k32_sendwait = (void *)GetProcAddress(k, "W98RW_SendWait");
     k32_reply = (void *)GetProcAddress(k, "W98RW_Reply");
+    k32_alive = (void *)GetProcAddress(k, "W98RW_ThreadAlive");
+    k32_hung = (void *)GetProcAddress(k, "W98RW_ThreadHung");
+}
+
+/* tid's thread is not responding (see the top) */
+int thread_hung(DWORD tid)
+{
+    link_wait();
+    return tid && tid != MET() && k32_hung && k32_hung(tid, HUNG_MS);
+}
+
+/* Windows XP's way to ask; Windows 98 has none, programs that look for it
+ * find it */
+EXPORT BOOL WINAPI IsHungAppWindow(HWND h)
+{
+    struct wnd *w = W(h);
+    return w && thread_hung(w->tid);
 }
 
 void wake(DWORD tid)
@@ -95,10 +122,18 @@ void wake(DWORD tid)
         k32_wake(tid);
 }
 
-static void post_to(HWND h, DWORD pid, DWORD tid, UINT m, WPARAM wp, LPARAM lp)
+/* 0 when the queue, or tid's share of it (QCAP), is full */
+static int post_to(HWND h, DWORD pid, DWORD tid, UINT m, WPARAM wp, LPARAM lp)
 {
     if (qlen == QLEN)
-        return;
+        return 0;
+    if (qlen >= QCAP) {             /* only then can one thread have QCAP */
+        int n = 0;
+        for (int i = 0; i < qlen; i++)
+            n += qtid[(qhead + i) % QLEN] == tid;
+        if (n >= QCAP)
+            return 0;
+    }
     wake(tid);
     qpid[(qhead + qlen) % QLEN] = pid;
     qtid[(qhead + qlen) % QLEN] = tid;
@@ -106,15 +141,15 @@ static void post_to(HWND h, DWORD pid, DWORD tid, UINT m, WPARAM wp, LPARAM lp)
     x->hwnd = h; x->message = m; x->wParam = wp; x->lParam = lp;
     x->time = GetTickCount();
     x->pt.x = mouse_x; x->pt.y = mouse_y;
+    return 1;
 }
 
-void post(HWND h, UINT m, WPARAM wp, LPARAM lp)
+int post(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     struct wnd *w = h ? W(h) : NULL;
     if (w && w->tid)
-        post_to(h, w->pid, w->tid, m, wp, lp);
-    else                            /* the desktop's (or a thread message): ours */
-        post_to(h, ME(), MET(), m, wp, lp);
+        return post_to(h, w->pid, w->tid, m, wp, lp);
+    return post_to(h, ME(), MET(), m, wp, lp);  /* the desktop's (or a thread message): ours */
 }
 
 EXPORT BOOL WINAPI PostMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
@@ -129,16 +164,18 @@ EXPORT BOOL WINAPI PostMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
-    post(h, m, wp, lp);
+    if (!post(h, m, wp, lp)) {
+        SetLastError(ERROR_NOT_ENOUGH_QUOTA);
+        return FALSE;
+    }
     return TRUE;
 }
 EXPORT BOOL WINAPI PostThreadMessageA(DWORD t, UINT m, WPARAM wp, LPARAM lp)
 {
-    if (qlen == QLEN) {
+    if (!post_to(NULL, t == MET() ? ME() : 0, t, m, wp, lp)) {
         SetLastError(ERROR_NOT_ENOUGH_QUOTA);
         return FALSE;
     }
-    post_to(NULL, t == MET() ? ME() : 0, t, m, wp, lp);
     return TRUE;
 }
 EXPORT void WINAPI PostQuitMessage(int code)
@@ -164,6 +201,17 @@ static int quit_of(DWORD tid)
     return -1;
 }
 
+/* code address a is in USER32 itself */
+extern IMAGE_DOS_HEADER __ImageBase;
+static int ours(void *a)
+{
+    static u32 size;
+    u32 base = (u32)&__ImageBase;
+    if (!size)
+        size = ((IMAGE_NT_HEADERS *)(base + (u32)__ImageBase.e_lfanew))->OptionalHeader.SizeOfImage;
+    return (u32)a - base < size;
+}
+
 EXPORT LRESULT WINAPI SendMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     if (h == HWND_BROADCAST) {
@@ -182,7 +230,11 @@ EXPORT LRESULT WINAPI SendMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     if (callwnd_hooks && (!w->tid || w->tid == MET()))
         hooks_callwnd(h, m, wp, lp);
-    return wsend(w, m, wp, lp);
+    /* a program's own waits as long as it takes; USER32's own (activation,
+     * focus, text, the default procedures) gives up on a hung thread */
+    LRESULT r;
+    wsend_x(w, m, wp, lp, ours(__builtin_return_address(0)) ? SMTO_ABORTIFHUNG : 0, INFINITE, &r);
+    return r;
 }
 /* To the top-level windows when the recipients include applications
  * (BSM_APPLICATIONS or BSM_ALLCOMPONENTS; there are no installable
@@ -215,9 +267,37 @@ EXPORT long WINAPI BroadcastSystemMessage(DWORD flags, LPDWORD to, UINT m, WPARA
     return BroadcastSystemMessageA(flags, to, m, wp, lp);
 }
 
+/* The answer within t ms (SMTO_NOTIMEOUTIFNOTHUNG: as long as the thread
+ * responds) or not at all; SMTO_ABORTIFHUNG gives up at once, or as soon
+ * as, the receiver is not responding. A message the receiver took and
+ * then did not answer in time is still handled there; its answer goes.
+ * 0 and ERROR_TIMEOUT when it gave up. SMTO_BLOCK changes nothing: the
+ * sender takes messages sent to it while it waits, as Windows 98 does
+ * without it. HWND_BROADCAST: each top-level window gets the same time. */
 EXPORT LRESULT WINAPI SendMessageTimeoutA(HWND h, UINT m, WPARAM wp, LPARAM lp, UINT f, UINT t, PDWORD_PTR r)
 {
-    LRESULT x = SendMessageA(h, m, wp, lp);
+    LRESULT x = 0;
+    if (r) *r = 0;
+    if (h == HWND_BROADCAST) {
+        wnd_init();
+        for (struct wnd *c = desktop->child; c; ) {
+            struct wnd *n = c->next;
+            wsend_x(c, m, wp, lp, f, t, &x);
+            c = n;
+        }
+        return TRUE;
+    }
+    struct wnd *w = W(h);
+    if (!w) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return 0;
+    }
+    if (callwnd_hooks && (!w->tid || w->tid == MET()))
+        hooks_callwnd(h, m, wp, lp);
+    if (!wsend_x(w, m, wp, lp, f, t, &x)) {
+        SetLastError(ERROR_TIMEOUT);
+        return 0;
+    }
     if (r) *r = (DWORD_PTR)x;
     return TRUE;
 }
@@ -244,7 +324,8 @@ static struct xmsg {
     WPARAM wp;
     LPARAM lp;
     LRESULT r;
-    int orphan;                     /* the sender has ended */
+    LPARAM copy;                    /* lp's copy in the shared heap, or 0 */
+    int orphan;                     /* the sender has ended or gave up (frees copy) */
 } xq[MAX_XMSG];
 static void yield(void);
 static void wait_for(int use_timers);
@@ -334,6 +415,8 @@ static void take_sent(void)
         in_send--;
         x->r = r;
         if (x->orphan) {
+            if (x->copy)
+                mem_free((void *)x->copy);
             x->state = X_FREE;
             continue;
         }
@@ -354,10 +437,31 @@ static void take_sent(void)
  * otherwise never take that one's messages, and both would hang */
 EXPORT void WINAPI W98RW_UserTakeSent(void) { take_sent(); }
 
-/* wsend to a window of another process whose procedure is private */
-LRESULT xsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp)
+/* the sender gives up on x: unanswered, or still being handled (then the
+ * receiver frees it and the copy) */
+static void xgive_up(struct xmsg *x)
+{
+    if (x->state == X_TAKEN) {
+        x->orphan = 1;
+        return;
+    }
+    if (x->state == X_WAIT)
+        xwaiting--;
+    x->state = X_FREE;
+    if (x->copy)
+        mem_free((void *)x->copy);
+}
+
+/* wsend to a window of another thread whose procedure must run there: f
+ * and ms as SendMessageTimeout's; 0 if it gave up (*r is 0 then) */
+int xsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, UINT f, UINT ms, LRESULT *r)
 {
     struct xmsg *x = NULL;
+    DWORD start = GetTickCount(), tid = w->tid;
+    int hung_only = (f & SMTO_NOTIMEOUTIFNOTHUNG) != 0;
+    *r = 0;
+    if ((f & SMTO_ABORTIFHUNG) && thread_hung(tid))
+        return 0;
     for (;;) {
         for (int i = 0; i < MAX_XMSG && !x; i++)
             if (xq[i].state == X_FREE)
@@ -366,6 +470,10 @@ LRESULT xsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp)
             break;
         yield();                    /* all slots busy: wait for one */
         if (!W(w->h))
+            return 0;
+        if ((f & SMTO_ABORTIFHUNG) && thread_hung(tid))
+            return 0;
+        if (ms != INFINITE && GetTickCount() - start >= ms && (!hung_only || thread_hung(tid)))
             return 0;
     }
     int n = IS_PRIVATE(lp) ? xsize(m, wp, lp) : 0;
@@ -379,28 +487,40 @@ LRESULT xsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp)
     x->wp = wp;
     x->lp = copy ? copy : lp;
     x->r = 0;
+    x->copy = copy;
     x->orphan = 0;
     x->state = X_WAIT;
     xwaiting++;
     link_wait();
+    int limited = ms != INFINITE || (f & SMTO_ABORTIFHUNG);
+    DWORD step = 100;
+    if (ms != INFINITE && ms < step)
+        step = ms ? ms : 1;
     if (k32_sendwait) {
         /* straight to the receiver and, with its answer, straight back */
         show_cursor();
         for (int first = 1; x->state != X_DONE; first = 0) {
-            if (first ? k32_sendwait(x->to, 100) : k32_waitmsg(100))
+            if (first ? k32_sendwait(x->to, step) : k32_waitmsg(step))
                 display_poll();
             take_sent();            /* messages sent to us meanwhile */
+            if (x->state == X_DONE || !limited)
+                continue;
+            if (((f & SMTO_ABORTIFHUNG) && thread_hung(tid)) ||
+                (ms != INFINITE && GetTickCount() - start >= ms && (!hung_only || thread_hung(tid)))) {
+                xgive_up(x);
+                return 0;
+            }
         }
     } else {
         wake(x->to);
         while (x->state != X_DONE)
             wait_for(0);            /* takes messages sent to us meanwhile */
     }
-    LRESULT r = x->r;
+    *r = x->r;
     x->state = X_FREE;
     if (copy)
         unmarshal(m, wp, lp, copy, n);
-    return r;
+    return 1;
 }
 
 /* --------------------------------------------------------------- timers */
@@ -1251,6 +1371,9 @@ static void note_keys(const MSG *m)
 static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
 {
     wnd_init();
+    link_wait();
+    if (k32_alive)
+        k32_alive();                /* responding (thread_hung) */
     take_sent();
     int remove = flags & PM_REMOVE;
     DWORD me = MET();
@@ -1612,15 +1735,14 @@ void msg_end(DWORD pid, DWORD tid)
             if (xq[i].state == X_WAIT)
                 xwaiting--;
             xq[i].r = 0, xq[i].state = X_DONE;
+            if (xq[i].orphan)       /* its sender gave up on it: nobody waits */
+                xgive_up(&xq[i]);
         }
         if (xq[i].state != X_FREE && ENDED(xq[i].from_p, xq[i].from)) {
             if (xq[i].state == X_TAKEN)
-                xq[i].orphan = 1;   /* the receiver frees it */
-            else {
-                if (xq[i].state == X_WAIT)
-                    xwaiting--;
-                xq[i].state = X_FREE;
-            }
+                xq[i].orphan = 1;   /* the receiver frees it and the copy */
+            else
+                xgive_up(&xq[i]);
         }
     }
 }

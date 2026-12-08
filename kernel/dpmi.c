@@ -77,6 +77,8 @@ struct ct {
     u8 state, fpu_valid;
     u8 wake_input;                  /* CT_WAIT: a hardware interrupt wakes it */
     u8 woke;                        /* 0: woken by a thread, 2: by time or an interrupt */
+    u8 wake_cad;                    /* CT_WAIT: Ctrl+Alt+Del wakes it (318h ECX bit 2) */
+    u32 cad_seen;                   /* then: sched_hint.cad when it began to wait */
     u32 wake_ms;                    /* CT_WAIT: vtd_ms() when it wakes, or NO_DUE */
     u32 wake_irqs;                  /* irq_events when it began to wait */
     u16 fs;                         /* its TEB, for the exception dispatcher */
@@ -123,6 +125,7 @@ struct dpmi_host {
     u32 ct_cur;
     u32 ct_top;                     /* threads above this one are all free */
     u32 ct_since;                   /* vtd_ms() of the last switch */
+    u32 vcalls;                     /* vendor calls 300h-31Fh so far (the watchdog) */
     u32 exc_eip;                    /* KERNEL32's exception dispatcher (316h) */
     u16 exc_cs, exc_ds;             /* and its selectors */
     u32 exc_spare;                  /* top of its stack for a thread whose own is unusable */
@@ -1037,6 +1040,8 @@ static int ct_ready(struct ct *t, u32 *now)
         return 0;
     if (t->wake_input && t->wake_irqs != irq_events)
         goto wake;
+    if (t->wake_cad && t->cad_seen != sched_hint.cad)
+        goto wake;
     if (t->wake_ms != NO_DUE) {
         if (*now == NO_DUE) {
             /* not yet, whatever the PIT says: no port I/O */
@@ -1118,6 +1123,54 @@ static u32 ct_first_due(void)
     return due;
 }
 
+/* The watchdog. The timer never preempts a thread inside the system
+ * DLLs, so one that loops there (a bug of ours) holds up every program.
+ * When the timer finds the same thread in the shared area on every tick
+ * for WD_MS, with no vendor call (a wait, a yield, a message handed over)
+ * in between, the kernel says so in its log once and leaves the thread's
+ * id + 1 in the hint page (stuck). Ctrl+Alt+Del pressed meanwhile ends
+ * that thread's process: the thread gets an exception that KERNEL32 does
+ * not offer to the program's handlers (EXC_KILL, exc.c), as Windows 98's
+ * Close Program ends a program that does not answer. Without the
+ * watchdog only a restart would help; the system DLLs' state may be left
+ * half changed, so this is the last resort, not a cure. */
+#define WD_MS 5000
+#define EXC_KILL 0x200u             /* in vec: end the process, ask no handler */
+static u32 wd_ct = 0xFFFFFFFFu, wd_calls, wd_since, wd_cad, wd_told;
+static int exc_push(struct regs *r, u32 vec);
+
+static void watchdog(struct regs *r)
+{
+    if ((r->eflags & EFL_VM) || (r->cs & 3) != 3 || r->eip < SHARED_LIN_BASE || H->depth) {
+        wd_ct = 0xFFFFFFFFu;        /* in the program's code, DOS or the kernel */
+        sched_hint.stuck = 0;
+        return;
+    }
+    u32 now = vtd_ms_seen();
+    if (wd_ct != H->ct_cur || wd_calls != H->vcalls) {
+        wd_ct = H->ct_cur;
+        wd_calls = H->vcalls;
+        wd_since = now;
+        wd_cad = sched_hint.cad;
+        wd_told = 0;
+        sched_hint.stuck = 0;
+        return;
+    }
+    if (now - wd_since < WD_MS)
+        return;
+    if (!wd_told) {
+        wd_told = 1;
+        sched_hint.stuck = wd_ct + 1;
+        kprintf("watchdog: thread %u has been in system code for %u s, at %x:%x; Ctrl+Alt+Del ends it\n",
+                wd_ct, (now - wd_since) / 1000, r->cs, r->eip);
+    }
+    if (sched_hint.cad != wd_cad && (r->eflags & EFL_IF) && exc_push(r, EXC_KILL)) {
+        kprintf("watchdog: thread %u ended by Ctrl+Alt+Del\n", wd_ct);
+        wd_ct = 0xFFFFFFFFu;
+        sched_hint.stuck = 0;
+    }
+}
+
 /* the timer, while the client's VM runs: another thread, of any process,
  * gets the CPU after a quantum in the program's own code. So a program
  * that computes without waiting for messages does not stop the others,
@@ -1125,6 +1178,8 @@ static u32 ct_first_due(void)
  * done at the latest then. */
 void dpmi_preempt(struct regs *r)
 {
+    if (!DOSHOST && H->active && vm_cur == dpmi_vm)
+        watchdog(r);
     if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 ||
         !(r->eflags & EFL_IF) || r->eip < CLIENT_LIN_BASE || r->eip >= SHARED_LIN_BASE ||
         vtd_ms() - H->ct_since < CT_QUANTUM)
@@ -1183,7 +1238,13 @@ static int exc_deliver(struct regs *r)
     int known = 0;
     for (u32 i = 0; i < sizeof ok; i++)
         known |= r->vec == ok[i];
-    if (!H->exc_eip || !known || H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 || !H->cl.bits32 ||
+    return known && exc_push(r, r->vec);
+}
+
+/* exception vec (or EXC_KILL) for the current thread, at r */
+static int exc_push(struct regs *r, u32 vec)
+{
+    if (!H->exc_eip || H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 || !H->cl.bits32 ||
         sel_base((u16)r->ss) || sel_base(H->exc_ds))
         return 0;
     u32 sp = (r->esp - sizeof(struct exc_block) - 8) & ~3u, flag = 0;
@@ -1195,7 +1256,7 @@ static int exc_deliver(struct regs *r)
         flag = EXC_NO_STACK;
     }
     struct exc_block *b = (struct exc_block *)(sp + 8);
-    b->vec = r->vec | flag; b->err = r->err; b->cr2 = r->vec == 14 ? fault_addr : 0;
+    b->vec = vec | flag; b->err = vec == EXC_KILL ? 0 : r->err; b->cr2 = vec == 14 ? fault_addr : 0;
     b->eax = r->eax; b->ebx = r->ebx; b->ecx = r->ecx; b->edx = r->edx;
     b->esi = r->esi; b->edi = r->edi; b->ebp = r->ebp; b->esp = r->esp;
     b->eip = r->eip; b->eflags = r->eflags;
@@ -1268,6 +1329,7 @@ static int exc_deliver(struct regs *r)
 static void as_vendor_call(struct regs *r)
 {
     u32 a = r->ebx;
+    H->vcalls++;                    /* the watchdog: the thread is not stuck */
     if (!HINT_KEEPS(r->eax))
         sched_hint.alone = 0;
     switch (r->eax) {
@@ -1333,7 +1395,9 @@ static void as_vendor_call(struct regs *r)
     case 0x318: {
         /* wait for messages: EBX = ms to wake after (NO_DUE: none),
          * ECX bit 0 = wake on a hardware interrupt, bit 1 = the same wait
-         * goes on (keeps its time and what it has seen). EAX = 0 when
+         * goes on (keeps its time and what it has seen), bit 2 = wake
+         * when Ctrl+Alt+Del's count (hint page) is no longer EDX (the
+         * Close Program thread; arms the kernel's Ctrl+Alt+Del, 415h). EAX = 0 when
          * another thread woke it, 2 when its time or an interrupt did, 1
          * when no thread can run now (the caller rests the CPU and calls
          * again) */
@@ -1348,6 +1412,11 @@ static void as_vendor_call(struct regs *r)
             t->wake_ms = r->ebx == NO_DUE ? NO_DUE : vtd_ms() + r->ebx;
         }
         t->wake_input = r->ecx & 1;
+        t->wake_cad = (r->ecx >> 2) & 1;
+        if (t->wake_cad) {
+            t->cad_seen = r->edx;
+            input_cad_armed = 1;    /* the kernel takes Ctrl+Alt+Del from now on */
+        }
         t->state = CT_WAIT;
         if (ct_ready(t, &now)) {
             r->eax = t->woke;
@@ -1370,6 +1439,7 @@ static void as_vendor_call(struct regs *r)
         t->wake_irqs = irq_events;
         t->wake_ms = r->edx == NO_DUE ? NO_DUE : vtd_ms_seen() + r->edx;
         t->wake_input = 0;
+        t->wake_cad = 0;
         t->state = CT_WAIT;
         if (a < H->ct_cap && a != H->ct_cur) {
             if (H->cts[a].state == CT_WAIT) {

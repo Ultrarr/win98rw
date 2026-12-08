@@ -251,13 +251,22 @@ Done:
   (16384), windows (12288) and GDI objects (15360). Address space is
   reserved once in the shared arena and pages are committed as a table
   fills; handles of windows and GDI objects stay 16-bit.
+- A program that stops responding holds up no other (#188,
+  `w32/user32/msg.c`, `taskman.c`): a thread that has not looked for
+  messages for 5 s and does not wait is "not responding";
+  `SendMessageTimeout` keeps its time, `SMTO_ABORTIFHUNG` and
+  `SMTO_NOTIMEOUTIFNOTHUNG`, and USER32's own messages (activation,
+  focus, text, shutdown) give up on such a thread at once; one thread
+  holds at most half of the shared 512-message queue. Ctrl+Alt+Del opens
+  Close Program (End Task, Shut Down) in a thread of the shell that runs
+  while every other thread is busy. The kernel's watchdog notes a thread
+  stuck inside a system DLL for 5 s, and Ctrl+Alt+Del then ends its
+  process (`kernel/dpmi.c`).
 
 Left:
 
 - [ ] Starting a PE straight from the DOS command line (without `W32RUN`)
 - [ ] Waitable timers
-- [ ] `SendMessageTimeout` keeps no time-out; there is no Close Program
-  window (Ctrl+Alt+Del) to end a program that hangs
 - [ ] Key presses come from the BIOS (INT 16h) at every look at the
   queue, only releases from the kernel's keyboard state; keys the BIOS
   keeps to itself reach no program, and `GetAsyncKeyState` follows the
@@ -448,13 +457,9 @@ Left:
 
 - [ ] The LDT stays at 1024 selectors per DPMI client (one per thread's
   TEB)
-- [ ] A Win32 program that hangs while the others wait for it (a
-  `SendMessage` to its window) stops them too
-- [ ] All programs share one queue of 512 posted messages (each message
-  marked with its thread): when a program that takes none fills it, new
-  messages are lost for every program
 - [ ] A disk read stops every thread until it is done (the kernel has
-  one stack), and so does a long call inside a system DLL
+  one stack), and so does a long call inside a system DLL (the watchdog
+  only ends one that never comes back, #188)
 
 ## Known problems
 

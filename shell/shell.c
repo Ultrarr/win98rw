@@ -1315,6 +1315,13 @@ void __stdcall start(void)
     if (hook && hook(bar)) shellhook_msg = RegisterWindowMessageA("SHELLHOOK");
     poll_tasks();
     if (!shellhook_msg) SetTimer(bar, TIMER_POLL, 1000, NULL);
+
+    /* Ctrl+Alt+Del: USER32's Close Program window, in a thread of its own
+     * that runs even while the taskbar's thread does not */
+    LPTHREAD_START_ROUTINE cp = user ? (LPTHREAD_START_ROUTINE)(void *)GetProcAddress(user, "W98RW_CloseProgramThread") : NULL;
+    DWORD cp_tid;
+    HANDLE cp_thread = cp ? CreateThread(NULL, 0, cp, NULL, 0, &cp_tid) : NULL;
+    if (cp_thread) CloseHandle(cp_thread);
     clock_arm();
 
     SetWindowPos(desk, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
