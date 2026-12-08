@@ -531,6 +531,8 @@ static void io_out(u16 port, u32 val, int size)
 static void s_install_io(struct sregs *f)
 {
     u32 port = f->edx & 0xFFFF;
+    if (v86_port_is(port, sndarb_in))
+        sndarb_yield((u16)port);    /* a sound VxD arbitrates its card itself */
     if (io_slot(port) >= 0 || v86_port_hooked((u16)port)) {
         kprintf("vmm: Install_IO_Handler: port %x is taken\n", port);
         f->eflags |= EFL_CF;

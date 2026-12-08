@@ -74,6 +74,7 @@ int v86_trap(struct regs *r)
         {
             vmouse_exit(vm_cur, vm_psp());  /* once past the DOS gate */
             lfn_exit(vm_psp());
+            sndarb_exit(vm_cur, vm_psp());
         }
         if (vec == 0x10 && vm_int10(r))
             return 1;
@@ -237,6 +238,12 @@ int v86_port_hooked(u16 port)
     return hook_index(port) != 0;
 }
 
+int v86_port_is(u32 port, port_in_fn in)
+{
+    u32 i = port < 0x10000 ? hook_index((u16)port) : 0;
+    return i && hooks[i - 1].in == in;
+}
+
 void v86_port_hook_off(u16 port, port_in_fn in, port_out_fn out)
 {
     u32 i;
@@ -339,6 +346,7 @@ NORETURN void v86_enter_dos(void)
     kfs_init();                     /* the disks the kernel serves itself */
     swap_init();                    /* the swap file's settings (made when first needed) */
     ems_init();                     /* EMS and upper memory blocks (settings: registry) */
+    sndarb_init();                  /* the sound card between WINMM and DOS VMs */
     vmm_init(&init);                /* VxDs, if the loader brought any */
     registry_hives();               /* SYSTEM.DAT, USER.DAT from the loader */
     kprintf("v86: entering VM 1 at %x:%x\n", init.cs, init.eip);

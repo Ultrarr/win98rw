@@ -452,13 +452,14 @@ start:
         repe    scasw
         pop     es
         CHECK   ne, 13
-        mov     cx, 18 * 20             ; until the VM has ended
+        mov     di, 18 * 20             ; until the VM has ended (D903h returns CX)
 .gone:  mov     ax, 0D903h
         int     2Fh
         cmp     bx, [nvms]
         jbe     .ended
         hlt
-        loop    .gone
+        dec     di
+        jnz     .gone
 .ended:
 
         ; 14: free all: memory back, the UMB too
