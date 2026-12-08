@@ -120,7 +120,7 @@ Done:
   a 64 KiB page frame and UMBs linked into DOS's chain, taken from upper
   memory pages where nothing answers (or the ranges `W98RW_UMB` names);
   each VM has its own handles, mapping and copy of upper memory.
-- The sound card for one user at a time (#PRNUM, [SOUNDARB.md](SOUNDARB.md)):
+- The sound card for one user at a time (#190, [SOUNDARB.md](SOUNDARB.md)):
   a DOS VM that touches the Sound Blaster first has it until its program
   ends, WINMM while it plays or records; the others do not see the card
   or are told it is busy.
