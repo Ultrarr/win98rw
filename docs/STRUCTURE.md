@@ -373,7 +373,8 @@ Useful when debugging:
   hangs; `QEMU=` another binary, `LOGS=` the log folder;
 - `scripts/vxd-survey.sh DIR`: run each VxD from a folder (a local
   Windows 98) and see which services it is missing; with `--iosubsys`
-  each goes to `SYSTEM\IOSUBSYS` and the kernel's IOS loads it;
+  each goes to `SYSTEM\IOSUBSYS` and the kernel's IOS loads it; last
+  results in [VXD-SURVEY.md](VXD-SURVEY.md);
 - in `/T` mode the kernel log goes to the QEMU debug console
   (`-debugcon file:...`); do not use `/T` on real hardware.
 

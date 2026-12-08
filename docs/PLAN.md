@@ -151,12 +151,15 @@ Done:
   VxDs (#150), nested execution into a protected-mode driver (#158)
   ([cleanroom/vxd-services.md](cleanroom/vxd-services.md)).
 - `scripts/vxd-survey.sh DIR` runs each VxD of a local Windows 98 on its
-  own. Last run (after #11): 26 initialise, 39 fail (most need IOS).
-  `--iosubsys` puts each in `SYSTEM\IOSUBSYS` for the kernel's IOS:
-  with IOS, 10 of Windows 98's 13 disk drivers there register
-  (`ESDI_506.PDR`, `DISKTSD`, `DISKVSD`, `CDTSD`, `CDVSD`, `APIX`,
-  `VOLTRACK`, `SCSI1HLP`, `SMARTVSD`, `ATAPCHNG`); `SCSIPORT.PDR`,
-  `HSFLOP.PDR` and `RMM.PDR` do not yet.
+  own ([VXD-SURVEY.md](VXD-SURVEY.md)). Last run (2026-12-08, after
+  #184): of 49 VxDs in `SYSTEM` and `SYSTEM\VMM32`, 23 run alone and 26
+  with VCOMM loaded first; 7 are built into the kernel; the rest are
+  networking and modems, two devices of the `VMM32.VXD` bundle (VFAT,
+  VFD), `PCI`, two joystick minidrivers, and two that need more than the
+  loader's 1 KiB global V86 data pool (`NDIS2SUP`, `VRTWD.386`).
+  `--iosubsys` puts each in `SYSTEM\IOSUBSYS` for the kernel's IOS: 15
+  of the 19 drivers there register; `CDFS` fails its init, and our IOS
+  does not load `SCSIPORT.PDR`, `HSFLOP.PDR` or `RMM.PDR`.
 - IFSMgr, VCACHE and VCDFSD are built in (#163, #164); what they do is
   under stage 2.
 
