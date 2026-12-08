@@ -68,14 +68,14 @@ static void *low(uptr a) { LAUNDER(a); return (void *)a; }
 
 /* ------------------------------------------------------- instance data */
 
-static struct { uptr lin; u32 len; } inst[10];
+static struct { uptr lin; u32 len; } inst[12];
 static u8 text_ext[5];              /* 4B9h-4BDh in text mode, see inst_init */
 static u32 ninst, inst_len;
 static uptr sda_lin, lol_lin;
 
 static void inst_add(uptr a, u32 len)
 {
-    if (ninst < 10 && inst_len + len <= INST_MAX) {
+    if (ninst < 12 && inst_len + len <= INST_MAX) {
         inst[ninst].lin = a;
         inst[ninst++].len = len;
         inst_len += len;
@@ -109,6 +109,10 @@ static void inst_init(void)
             n = boot.sda_always <= 0x7D8 ? 0x7D8 : boot.sda_always;
         sda_lin = lin(boot.sda_seg, boot.sda_off);
         inst_add(sda_lin, n);
+        /* FreeDOS keeps the memory allocation strategy (INT 21h AX=5801h)
+         * 1Eh bytes before the SDA: each VM has its own, as each has its
+         * own upper memory link state (below) */
+        inst_add(sda_lin - 0x1E, 1);
     }
     if (boot.lol_seg) {
         lol_lin = lin(boot.lol_seg, boot.lol_off);
@@ -116,6 +120,7 @@ static void inst_init(void)
         u8 n = peek8(lol_lin + 0x21);
         if (cs && n && n <= 26)
             inst_add(lin(cs, co), n * 0x58u);   /* current directories */
+        inst_add(lol_lin + 0x63, 1);    /* upper memory blocks linked (AX=5803h) */
     }
 }
 
@@ -209,7 +214,9 @@ static int in_bios(const struct regs *r)
     if (!r || !(r->eflags & EFL_VM))
         return 0;
     uptr ip = (r->cs << 4) + (r->eip & 0xFFFF), sp = (r->ss << 4) + (r->esp & 0xFFFF);
-    return (ip >= 0xC0000 && ip < 0x100000) || (sp >= 0xC0000 && sp < 0x100000);
+    /* upper memory blocks and the EMS page frame are RAM of the VM's own */
+    return (ip >= 0xC0000 && ip < 0x100000 && !ems_ram_page(ip)) ||
+           (sp >= 0xC0000 && sp < 0x100000 && !ems_ram_page(sp));
 }
 
 /* May the running VM be switched out now? Not while a hardware interrupt
@@ -1216,6 +1223,17 @@ static void vm_fork(struct regs *r)
         return;
     }
     memcpy(P2V(c->pt), P2V(p->pt), 4096);
+    if (!ems_vm_fork(p, c)) {           /* its own upper memory, EMS fresh */
+        frame_free(V2P(c->inst));
+        for (u32 i = 0; i < 8; i++)
+            frame_free(c->shadow[i]);
+        frame_free(c->pt);
+        frame_free_contig(phys, n);
+        memset(c, 0, sizeof *c);
+        c->id = id;
+        api_fail(r, 5);
+        return;
+    }
     u32 *pt = P2V(c->pt);
     for (u32 i = 0; i < n; i++) {
         memcpy(P2V(phys + i * 4096), low(b + i * 4096), 4096);
@@ -1281,6 +1299,7 @@ static void reap(void)
             if (kids)
                 continue;
             vmm_vm_destroyed(v);
+            ems_vm_gone(v);
             frame_free_contig(v->priv, v->priv_pages);
             for (u32 k = 0; k < 8; k++)
                 frame_free(v->shadow[k]);

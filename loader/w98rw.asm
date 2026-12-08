@@ -57,6 +57,10 @@ V86_POOL_LEN equ $ - v86_pool
         align   16
 xlat_buf:    times 2048 db 0
 XLAT_BUF_LEN equ $ - xlat_buf
+; EMS: INT 67h's segment starts here, with the device header EMMXXXX0 that
+; programs look for at offset 0Ah (the kernel writes it, kernel/ems.c)
+        align   16
+emm_dev:     times 64 db 0
 resident_end:
 
 SEL_CODE32 equ 08h
@@ -489,6 +493,8 @@ cpu_ok:
         mov     [bi_gv86_seg], ax
         mov     [bi_kpath_seg], ax
         mov     [bi_xlat_seg], ax
+        add     ax, (emm_dev - $$ + 100h) >> 4
+        mov     [bi_emm_seg], ax
         mov     ax, [bufseg]
         mov     [bi_temp_seg], ax
         mov     ax, cs
@@ -1070,6 +1076,7 @@ bi_font8        dd 0                    ; the video BIOS's fonts (INT 10h AX=113
 bi_font8hi      dd 0                    ; 8x8 128-255, 8x14, 8x16, as seg:off (0: unknown)
 bi_font14       dd 0
 bi_font16       dd 0
+bi_emm_seg      dw 0                    ; EMS device header (resident, 64 bytes at offset 0)
 
 ; INT 15h/87h block move descriptor table
              align 8

@@ -338,6 +338,7 @@ NORETURN void v86_enter_dos(void)
     usb_init();                     /* USB (usb.c): its disks wait for kfs_init */
     kfs_init();                     /* the disks the kernel serves itself */
     swap_init();                    /* the swap file's settings (made when first needed) */
+    ems_init();                     /* EMS and upper memory blocks (settings: registry) */
     vmm_init(&init);                /* VxDs, if the loader brought any */
     registry_hives();               /* SYSTEM.DAT, USER.DAT from the loader */
     kprintf("v86: entering VM 1 at %x:%x\n", init.cs, init.eip);

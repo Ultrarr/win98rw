@@ -48,6 +48,7 @@ struct bootinfo {
     } PACKED bdisk[4];
     u32 serial[26];                     /* volume serial numbers of A:..Z: (INT 21h 6900h), 0 unknown */
     u32 font8, font8hi, font14, font16; /* the video BIOS's fonts (INT 10h AX=1130h), seg:off, 0 unknown */
+    u16 emm_seg;                        /* 64 resident bytes for EMS's device header (ems.c) */
 } PACKED;
 extern struct bootinfo boot;
 #endif
