@@ -2683,7 +2683,7 @@ int dpmi_trap(struct regs *r)
             kfs_vendor_call(r);
         else if (r->eax >= 0x430 && r->eax < 0x440)
             ntk_vendor_call(r);
-        else if (r->eax >= 0x440 && r->eax < 0x449)
+        else if (r->eax >= 0x440 && r->eax < 0x44A)
             dioc_vendor_call(r);
         else if (r->eax >= 0x450 && r->eax < 0x456)
             usb_vendor_call(r);
@@ -2736,7 +2736,7 @@ int dpmi_trap(struct regs *r)
                     kfs_vendor_call(r);
                 else if (r->eax >= 0x430 && r->eax < 0x440)
                     ntk_vendor_call(r);
-                else if (r->eax >= 0x440 && r->eax < 0x449)
+                else if (r->eax >= 0x440 && r->eax < 0x44A)
                     dioc_vendor_call(r);
                 else if (r->eax >= 0x450 && r->eax < 0x456)
                     usb_vendor_call(r);

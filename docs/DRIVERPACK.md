@@ -24,7 +24,8 @@ driver or its class brings: a 16-bit property page provider
 (`EnumPropPages`) or a 32-bit one (`EnumPropPages32`;
 [cleanroom/win16-thunks.md](cleanroom/win16-thunks.md) section 9). The
 **Device Manager** page of the Control Panel shows all devices in a tree
-by type, with the same Properties.
+by type, with the same Properties (General with the status and a
+Disable box, Driver, Resources) and Remove.
 
 ## The pack
 

@@ -92,7 +92,28 @@ struct devnode {
     struct logconf *lc;
     u32 handler, refdata, drflags, enumh, private_dw;
     struct ddb *driver;
+    u32 problem;                    /* CM_PROB_*, 0 none */
 };
+
+#define CM_PROB_DISABLED 22
+#define DN_HAS_PROBLEM 0x400
+
+/* A device the user disabled (the device manager): CSConfigFlags of
+ * HKLM\Config\0001\Enum\<id> (the hardware profile) or ConfigFlags of
+ * HKLM\Enum\<id> has bit 0 (CSCONFIGFLAG_DISABLED, CONFIGFLAG_DISABLED).
+ * Its node is kept, with problem CM_PROB_DISABLED, and not started. */
+static int flag_set(struct rkey *k, const char *name)
+{
+    struct rval *v = reg_value(k, name);
+    return v && v->len >= 1 && (((const u8 *)v->data)[0] & 1);
+}
+
+static int dev_disabled(const char *id)
+{
+    struct rkey *hk = reg_predef(HKEY_LOCAL_MACHINE);
+    return flag_set(reg_open(reg_open(hk, "Config\\0001\\Enum", 0), id, 0), "CSConfigFlags") ||
+           flag_set(config_dev_key(id, 0, NULL, 0), "ConfigFlags");
+}
 
 #define MAX_DEVNODES 16
 static struct devnode nodes[MAX_DEVNODES];
@@ -105,6 +126,23 @@ static struct devnode *dn_of(u32 h)
         if (h == (u32)&nodes[i])
             return &nodes[i];
     return NULL;
+}
+
+/* The device manager's view of a node (vendor API 449h, dioc.c): status
+ * and problem as CM_Get_DevNode_Status gives them, then the allocated
+ * configuration as a CMCONFIG. 0, or CR_INVALID_DEVNODE. */
+static u32 cm_status(u32 *status, u32 *problem, u32 dn, u32 fl);
+static struct logconf *alloc_lc(struct devnode *d);
+static void to_cmconfig(struct logconf *l, struct cmconfig *c);
+
+u32 configmg_node_info(u32 dn, u32 *status, u32 *problem, void *cmconfig)
+{
+    struct devnode *d = dn_of(dn);
+    if (!d)
+        return CR_INVALID_DEVNODE;
+    cm_status(status, problem, dn, 0);
+    to_cmconfig(d->problem ? NULL : alloc_lc(d), cmconfig);
+    return 0;
 }
 
 /* the handle of the device node with this id (case does not matter), 0
@@ -661,8 +699,8 @@ static u32 cm_status(u32 *status, u32 *problem, u32 dn, u32 fl)
     (void)fl;
     struct devnode *d = dn_of(dn);
     if (!d) return CR_INVALID_DEVNODE;
-    if (status) *status = d->handler ? 0x0E : 0x02; /* DN_ROOT_ENUMERATED | DN_DRIVER_LOADED | DN_STARTED */
-    if (problem) *problem = 0;
+    if (status) *status = d->problem ? DN_HAS_PROBLEM : d->handler ? 0x0E : 0x02; /* DN_ROOT_ENUMERATED | DN_DRIVER_LOADED | DN_STARTED */
+    if (problem) *problem = d->problem;
     return CR_SUCCESS;
 }
 
@@ -902,7 +940,7 @@ static void dyn_key(struct devnode *d)
     struct rkey *dk = reg_open(reg_predef(HKEY_DYN_DATA), key, 1);
     if (dk) {
         reg_set_str(dk, "HardWareKey", d->id);
-        reg_set_dword(dk, "Problem", 0);
+        reg_set_dword(dk, "Problem", d->problem);
         reg_set_dword(dk, "Status", 0x0000600Au); /* DN_DRIVER_LOADED|DN_STARTED|DN_HAS_PROBLEM clear */
     }
 }
@@ -980,6 +1018,12 @@ static void pci_wdm_node(u32 bus, u32 dev, u32 fn)
     struct ntk_dev r;
     memset(&r, 0, sizeof r);
     pci_boot_conf(d, bus, dev, fn, &r);
+    if (dev_disabled(n)) {
+        d->problem = CM_PROB_DISABLED;
+        dyn_key(d);
+        kprintf("configmg: %s: disabled in the device manager, WDM driver not started\n", n);
+        return;
+    }
     struct logconf *a = lc_add(d, ALLOC_LOG_CONF, 1);     /* PCI: what it has is what it gets */
     for (u32 i = 0; a && i < r.nio; i++)
         add_io(a, (u16)r.io_base[i], (u16)r.io_len[i]);
@@ -1038,7 +1082,7 @@ static void disk_nodes(void)
         struct rkey *dk = reg_open(reg_predef(HKEY_DYN_DATA), key, 1);
         if (dk) {
             reg_set_str(dk, "HardWareKey", id);
-            reg_set_dword(dk, "Problem", 0);
+            reg_set_dword(dk, "Problem", d->problem);
             reg_set_dword(dk, "Status", 0x0000600Au);
         }
     }
@@ -1126,7 +1170,7 @@ u32 configmg_ide_node(u32 ch)
     struct rkey *dk = reg_open(reg_predef(HKEY_DYN_DATA), key, 1);
     if (dk) {
         reg_set_str(dk, "HardWareKey", id);
-        reg_set_dword(dk, "Problem", 0);
+        reg_set_dword(dk, "Problem", d->problem);
         reg_set_dword(dk, "Status", 0x0000600Au);
     }
     kprintf("configmg: %s: I/O %x, %x, IRQ %u\n", id, ch ? 0x170 : 0x1F0, ch ? 0x376 : 0x3F6, ch ? 15 : 14);
@@ -1235,6 +1279,11 @@ static void driver_of(struct devnode *d, struct ddb *const *devs, const char *co
 {
     struct rkey *sk = config_dev_key(d->id, 1, NULL, 0);
     const char *rdrv = reg_str(sk, "Driver");
+    if (rdrv && *rdrv && dev_disabled(d->id)) {
+        d->problem = CM_PROB_DISABLED;
+        kprintf("configmg: %s: disabled in the device manager, %s not started\n", d->id, rdrv);
+        return;
+    }
     if (rdrv && *rdrv) {
         struct ddb *dd = NULL;
         for (u32 i = 0; i < n && !dd; i++)

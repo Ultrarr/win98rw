@@ -638,6 +638,20 @@ name; devices without a `Driver` value are under "Other devices", marked
 "(no driver)". Properties (or a double click) opens the device's sheet
 as above; Refresh reads the registry again.
 
+The sheet's own pages, after Windows 98's: **General** (description,
+class, keys, providers, the device status from `CM_Get_DevNode_Status`:
+working, disabled, a problem code, or no node in this session, and a
+"Disable in this hardware profile" box that writes `CSConfigFlags` of
+`HKLM\Config\0001\Enum\<id>` on OK; the change asks for a restart),
+**Driver** (the driver key's `DriverDesc`, `ProviderName`, `DriverDate`,
+`InfPath`, `InfSection`, `MatchingDeviceId` and the files it names:
+`Driver`, `DevLoader`, `NTMPDriver`, `PortDriver`, `MiniPort`,
+`Drivers\<type>\<file>`), **Resources** (the allocated configuration
+through `CFGMGR32`: [configmg.md](configmg.md) sections 3-4). **Remove**
+on the page removes the driver as `DRVINST /R` does (the INF's
+uninstall directives, the driver key, the device's key), or the device's
+key when it has no driver, and the profile's flags.
+
 W16TEST checks 65-66: `W16DLG.DLL`'s `EnumPropPages` adds one page made
 with COMMCTRL 160 from its `TESTPAGE` template; the sheet presses OK by
 itself; on `PSN_APPLY` the page sets `DI_NEEDRESTART` when it saw the
@@ -646,3 +660,6 @@ device's key, `PSN_SETACTIVE` and its checkbox. CONTROL /T step 10
 of TESTDRV.INF's second device (its `EnumPropPages32` names
 `W32PROP.DLL,DevPropPages`, a test provider) gets that provider's page,
 which checks the `DEVICE_INFO` and sets `DI_NEEDRESTART` when shown.
+Steps 11-13 (checks 26-35): the Sound Blaster's status, Resources
+(I/O 0220-022F, IRQ 5, DMA 1) and Driver texts; a device of the test's
+own disabled on its General page, then removed.

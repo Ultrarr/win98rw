@@ -377,3 +377,96 @@ const char *cpl_class_value(const char *cls, const char *name)
     snprintf(p, sizeof p, "%s\\%s", CLASS_KEY, cls);
     return reg_str(reg_open_path(p, 0), name);
 }
+
+/* ---------------------------------------------------- device manager */
+
+#define DISABLE_KEY "HKLM\\Config\\0001\\Enum"     /* the hardware profile's device flags */
+
+static struct rkey *enum_key(const char *id, int create)
+{
+    char p[200];
+    snprintf(p, sizeof p, "HKLM\\Enum\\%s", id);
+    return reg_open_path(p, create);
+}
+
+static struct rkey *profile_key(const char *id, int create)
+{
+    char p[200];
+    snprintf(p, sizeof p, DISABLE_KEY "\\%s", id);
+    return reg_open_path(p, create);
+}
+
+static int flag_bit0(struct rkey *k, const char *name)
+{
+    struct rval *v = reg_value(k, name);
+    return v && v->len >= 1 && (((const unsigned char *)v->data)[0] & 1);
+}
+
+int cpl_dev_disabled(const char *id)
+{
+    return flag_bit0(profile_key(id, 0), "CSConfigFlags") || flag_bit0(enum_key(id, 0), "ConfigFlags");
+}
+
+int cpl_set_dev_disabled(const char *id, int on)
+{
+    struct rkey *k = profile_key(id, on);
+    struct rval *v = reg_value(k, "CSConfigFlags");
+    unsigned char b[4] = { 0, 0, 0, 0 };
+    if (v && v->len >= 4)
+        memcpy(b, v->data, 4);
+    b[0] = (unsigned char)(on ? b[0] | 1 : b[0] & ~1);
+    if (!k)
+        return !on;
+    if (!b[0] && !b[1] && !b[2] && !b[3])
+        reg_delete_value(k, "CSConfigFlags");
+    else if (reg_set(k, "CSConfigFlags", REG_BINARY, b, 4))
+        return 0;
+    if (!on) {
+        struct rval *c = reg_value(enum_key(id, 0), "ConfigFlags");
+        if (c && c->len >= 1)
+            ((unsigned char *)c->data)[0] &= (unsigned char)~1;
+    }
+    return 1;
+}
+
+int cpl_new_device(const char *id, const char *desc)
+{
+    struct rkey *k = enum_key(id, 1);
+    return k && !reg_set_str(k, "DeviceDesc", desc);
+}
+
+int cpl_remove_device_keys(const char *id)
+{
+    struct rkey *k = profile_key(id, 0), *e = enum_key(id, 0);
+    if (k)
+        reg_delete_key(k);
+    if (!e)
+        return 0;
+    struct rkey *parent = e->parent;
+    reg_delete_key(e);
+    if (parent && !parent->child && !parent->vals)  /* the device id's key, with no instance left */
+        reg_delete_key(parent);
+    return 1;
+}
+
+void cpl_driver_files(const char *key, char *out, int cap)
+{
+    char p[200];
+    int n = 0;
+    out[0] = 0;
+    if (!key || !*key)
+        return;
+    snprintf(p, sizeof p, "%s\\%s", CLASS_KEY, key);
+    struct rkey *dk = reg_open_path(p, 0);
+    static const char *const vals[] = { "Driver", "DevLoader", "NTMPDriver", "PortDriver", "MiniPort" };
+    for (unsigned i = 0; i < sizeof vals / sizeof vals[0]; i++) {
+        const char *v = reg_str(dk, vals[i]);
+        if (v && *v && n < cap)
+            n += snprintf(out + n, (size_t)(cap - n), "%s%s", n ? ", " : "", v);
+    }
+    struct rkey *ds = reg_open(dk, "Drivers", 0);    /* Drivers\<type>\<file> (multimedia drivers) */
+    for (struct rkey *t = ds ? ds->child : 0; t; t = t->next)
+        for (struct rkey *f = t->child; f; f = f->next)
+            if (n < cap)
+                n += snprintf(out + n, (size_t)(cap - n), "%s%s", n ? ", " : "", f->name);
+}

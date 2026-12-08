@@ -64,3 +64,44 @@ name, read and write registry values), 44h (bus information).
 through function 3Fh during `Enable(InquireInfo)`: `ChipType`,
 `Revision`, `DACType` (strings), `VideoMemory` (dword, 800000h on
 86Box's 8 MB Rage Pro), `MMIO`, `Linear`, `HWCursor` (binary, one byte).
+
+## 3. Disabled devices
+
+The Windows 98 DDK's `CSCONFIGFLAG_DISABLED` (1) in a device's
+`CSConfigFlags` under `HKLM\Config\<profile>\Enum\<device id>` disables
+the device in that hardware profile; `CONFIGFLAG_DISABLED` (1) in
+`ConfigFlags` of `HKLM\Enum\<device id>` disables it everywhere
+(`regstr.h`). We read profile 0001 (the only one) and the first byte of
+either value (REG_BINARY or REG_DWORD). A disabled device's node is
+still made, with problem `CM_PROB_DISABLED` (22, `cfgmgr32.h`) and
+status `DN_HAS_PROBLEM` (400h), and its driver is not loaded or started:
+the VxD path (`driver_of`: legacy cards, PCI functions with a VxD) and
+the WDM path (no NTKERN start). The display adapter and the IDE
+channels are never disabled. `CM_Get_DevNode_Status` gives status and
+problem.
+
+## 4. User mode: CFGMGR32 and vendor API 449h
+
+`CFGMGR32.DLL` serves the Win32 SDK's `cfgmgr32.h` calls over the
+kernel's nodes:
+
+- `CM_Locate_DevNodeA(&dn, id, flags)`: vendor API 448h (ESI = the id),
+  the node handle.
+- vendor API 449h: EBX = node, ESI = a 224-byte buffer that gets
+  `DWORD status`, `DWORD problem` and the node's allocated configuration
+  as a `CMCONFIG` (216 bytes, `configmg.h`; empty for a disabled node).
+  E_FILE_NOT_FOUND for no such node. Our interface.
+- `CM_Get_DevNode_Status`: status and problem from 449h.
+- `CM_Get_First_Log_Conf(&lc, dn, ALLOC_LOG_CONF or BOOT_LOG_CONF)`:
+  the allocated configuration (both kinds give it), when the node has a
+  resource; `CR_NO_MORE_LOG_CONF` otherwise. `CM_Get_Next_Log_Conf`
+  finds no other.
+- `CM_Get_Next_Res_Des`: one descriptor per range, memory, I/O, DMA,
+  IRQ in that order; `CM_Get_Res_Des_Data(_Size)` gives `MEM_DES`,
+  `IO_DES`, `DMA_DES` or `IRQ_DES` with the allocated values
+  (`*_Alloc_*`), the range count 0 and the type the size of the range
+  structure, as an allocated configuration's descriptors read in the SDK.
+- Handles (our choice): a logical configuration is the node handle + 1;
+  a descriptor is `52440000h` + 2 x a slot of a 64-entry ring.
+- Parent, child and sibling walks still find nothing.
+

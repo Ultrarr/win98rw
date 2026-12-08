@@ -72,6 +72,27 @@
 #define S_DM_COUNT 163
 #define S_DM_REFRESH 164
 #define S_DM_PICK 165
+#define S_DM_DISABLE 166
+#define S_DM_DRIVER 167
+#define S_DM_RESOURCES 168
+#define S_DM_ST_OK 169
+#define S_DM_ST_DISABLED 170
+#define S_DM_ST_NONODE 171
+#define S_DM_ST_NODRIVER 172
+#define S_DM_ST_PROBLEM 173
+#define S_DM_RES_NONODE 174
+#define S_DM_RES_NONE 175
+#define S_DM_RES_HEAD 176
+#define S_DM_RES_MEM 177
+#define S_DM_RES_IO 178
+#define S_DM_RES_DMA 179
+#define S_DM_RES_IRQ 180
+#define S_DM_DRV_NONE 181
+#define S_DM_DRV_TEXT 182
+#define S_DM_REMOVE 183
+#define S_DM_CONFIRM 184
+#define S_DM_REMOVED 185
+#define S_DM_REMOVE_FAILED 186
 
 #define S_LNG_UI 80
 #define S_LNG_ENGLISH 81
