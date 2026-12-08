@@ -19,7 +19,7 @@
 | Под системой | MS-DOS 7.1 (`IO.SYS`), реальный режим | FreeDOS (форк freedos-libretto), реальный режим | `scripts/freedos.sh` |
 | Запуск ядра | `WIN.COM` грузит `VMM32.VXD` | `W98RW.COM` грузит `W98RW.SYS` на 1 МиБ | `loader/w98rw.asm` |
 | Ядро | VMM и десятки VxD, упакованных в `VMM32.VXD` (906 КБ) | своё ядро, оно же VMM (около 350 КБ): страничная память, V86, планировщик, сервисы VMM для VxD, диски, USB | `kernel/` |
-| Сервисы VMM для VxD | все (~440 номеров) | около 200 реализованы по номерам Windows 98, остальные пишут имя в лог и возвращают CF | `kernel/vmm.c`, `vmmpage.c`, `vmmev.c`, `vmmsvc.h` |
+| Сервисы VMM для VxD | все (446 номеров) | 224 реализованы по номерам Windows 98, остальные пишут имя в лог и возвращают CF | `kernel/vmm.c`, `vmmpage.c`, `vmmev.c`, `vmmsvc.h` |
 | Свои VxD | VPICD, VDMAD, V86MMGR, VXDLDR, VDD, CONFIGMG и т. д. | встроены в ядро: VPICD, VDMAD, V86MMGR, VDD, VXDLDR, CONFIGMG, MMDEVLDR, IOS, IFSMgr, VCACHE, VCDFSD и нужные драйверам экрана части SHELL, VWIN32, VTD, VKD, VMD; чужие VxD грузятся LE-загрузчиком | `kernel/vpicd.c`, `vxdldr.c`, `vxdsys.c`, `ios.c`, `le.c` и др. |
 | DOS-машины | сколько позволяет память, у каждой свой DPMI | до 8 (`MAX_VMS`), у каждой свой DPMI, но по одному клиенту на машину | `kernel/kernel.h`, `kernel/dpmi.c` |
 | Диски | IOS с 32-битными драйверами портов (`ESDI_506.PDR`, `HSFLOP.PDR`), VCACHE, IFSMgr, VFAT, CDFS | в ядре: IDE/ATA по прерываниям (PIO блоками и bus master DMA, запись кэша в фоне), USB-флешки, общий кэш, FAT12/16/32; DOS ходит туда через интерфейс сетевого редиректора, Win32 напрямую; поверх — свои IOS, IFSMgr и VCACHE для родных драйверов дисков и файловых систем Windows 98; CD-ROM — свой драйвер ATAPI и своя ISO 9660 + Joliet (только чтение) с вызовами MSCDEX для DOS; дискеты остаются у DOS и BIOS | `kernel/ata.c`, `usbmsd.c`, `bcache.c`, `fat.c`, `kfs.c`, `ios.c`, `ifsmgr.c`, `vcache.c`, `isofs.c` |
@@ -110,12 +110,18 @@ Windows 98 в одинаковых условиях ([BENCH.md](BENCH.md)): за
 
 **Ядро и VxD**
 
-- Реализовано меньше половины сервисов VMM (около 200 из ~440 номеров).
-  Последний прогон `scripts/vxd-survey.sh` по VxD Windows 98 (давно, после
-  PR #11): 26 инициализируются, 39 нет, большинству нужен IOS.
+- Реализована половина сервисов VMM (224 из 446 номеров).
+  Последний прогон `scripts/vxd-survey.sh` по VxD Windows 98 (08.12.2026,
+  [VXD-SURVEY.md](VXD-SURVEY.md)): из 49 VxD в `SYSTEM` и `SYSTEM\VMM32`
+  23 работают поодиночке, 26 — если сначала загрузить VCOMM; 7 встроены
+  в ядро. Не работают сеть и модемы, VFAT и VFD (им нужны устройства из
+  связки `VMM32.VXD`), `PCI`, два мини-драйвера джойстиков и
+  `NDIS2SUP`/`VRTWD.386` (им мало пула глобальных V86-данных загрузчика,
+  1 КБ).
 - IOS, IFSMgr и VCACHE встроены в ядро: родные драйверы дисков
   Windows 98 из `SYSTEM\IOSUBSYS` грузятся поверх собственного диска ядра
-  (10 из 13, `scripts/vxd-survey.sh --iosubsys`), драйверы файловых систем
+  (15 из 19 регистрируются, `scripts/vxd-survey.sh --iosubsys`; наш IOS
+  не грузит `SCSIPORT.PDR`, `HSFLOP.PDR` и `RMM.PDR`), драйверы файловых систем
   регистрируются и монтируют тома (проверено своим `IFSTEST.VXD`). Но
   родные файловые системы Windows 98 пока не работают: `CDFS.VXD` падает
   при инициализации после службы 1 `VCDFSD`, которую ничто публичное не
