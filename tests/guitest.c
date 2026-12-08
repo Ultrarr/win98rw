@@ -6,7 +6,10 @@
  * menus (a menu bar, popups, the keyboard, templates, the system menu),
  * a second GUITEST as a child process (/P) with a window of its own, a
  * failing one (/F) and the box that says so, and a second thread with a
- * window and a message loop.
+ * window and a message loop; a program that stops responding (/H):
+ * SendMessageTimeout, IsHungAppWindow, the queue's share per thread and
+ * Close Program (Ctrl+Alt+Del) ending it; and one stuck in a system DLL
+ * (/S) that the kernel's watchdog ends on Ctrl+Alt+Del (test mode only).
  * Built with -nostdlib: imports only KERNEL32, USER32 and GDI32.
  * Prints "GUITEST: PASS" to the QEMU debug console (port E9h) and, at the
  * end, to standard output; the exit code is the failed check, 0 = pass.
@@ -600,6 +603,171 @@ static int dispi_bpp(void)
  * and back to the registry's mode: the mode list, WM_DISPLAYCHANGE, the
  * card's mode, the window repainted in the new depth, colours, a DIB and a
  * screen-compatible bitmap, and the palette back in the DAC at 8 bpp */
+/* ---- not responding: GUITEST /H stops looking for messages, GUITEST /S
+ * loops in KERNEL32 (W98RW_TestStuck, test mode only) */
+
+static void hung_main(HINSTANCE inst)
+{
+    WNDCLASSA wc = { 0, child_proc, 0, 0, inst, NULL, NULL, (HBRUSH)(COLOR_WINDOW + 1), NULL, "GuiTest" };
+    if (!RegisterClassA(&wc) ||
+        !CreateWindowExA(0, "GuiTest", "GUITEST hung", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 220, 80, 160, 120,
+                         NULL, NULL, inst, NULL))
+        ExitProcess(94);
+    for (volatile int spin = 1; spin; )
+        ;                               /* busy in its own code: preempted, never looks */
+    ExitProcess(95);
+}
+
+static void stuck_main(void)
+{
+    BOOL (WINAPI *stuck)(DWORD) = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_TestStuck");
+    if (stuck)
+        stuck(200);                     /* does not come back in test mode */
+    ExitProcess(93);
+}
+
+static HANDLE run_child(char *line)
+{
+    STARTUPINFOA si = { sizeof si };
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        fail(110, line);
+    CloseHandle(pi.hThread);
+    return pi.hProcess;
+}
+
+static HWND wait_window(const char *cls, const char *title, int ms)
+{
+    HWND h = NULL;
+    for (int i = 0; i < ms / 50 && !(h = FindWindowA(cls, title)); i++) {
+        pump();
+        Sleep(50);
+    }
+    return h;
+}
+
+static void test_hung(HWND w)
+{
+    HMODULE u = GetModuleHandleA("USER32.DLL");
+    BOOL (WINAPI *is_hung)(HWND) = (void *)GetProcAddress(u, "IsHungAppWindow");
+    LPTHREAD_START_ROUTINE cp = (LPTHREAD_START_ROUTINE)(void *)GetProcAddress(u, "W98RW_CloseProgramThread");
+    if (!is_hung || !cp)
+        fail(110, "IsHungAppWindow, W98RW_CloseProgramThread");
+    char b[96];
+
+    /* Close Program waits for Ctrl+Alt+Del in a thread of its own */
+    DWORD tid;
+    HANDLE th = CreateThread(NULL, 0, cp, NULL, 0, &tid);
+    if (!th)
+        fail(110, "the Close Program thread");
+    CloseHandle(th);
+
+    DWORD t0 = GetTickCount();
+    char line[] = "GUITEST.EXE /H";
+    HANDLE child = run_child(line);
+    HWND cw = wait_window("GuiTest", "GUITEST hung", 5000);
+    if (!cw)
+        fail(110, "the hung child's window did not appear");
+    Sleep(300);
+
+    /* the answer does not come: SendMessageTimeout gives up after its time */
+    DWORD_PTR r = 5;
+    DWORD t1 = GetTickCount();
+    SetLastError(0);
+    if (SendMessageTimeoutA(cw, WM_USER + 5, 1, 2, SMTO_NORMAL, 300, &r) || GetLastError() != ERROR_TIMEOUT || r)
+        fail(111, "SendMessageTimeout to a busy thread did not time out");
+    DWORD el = GetTickCount() - t1;
+    if (el < 250 || el > 3000) {
+        wsprintfA(b, "SendMessageTimeout of 300 ms took %d ms", (int)el);
+        fail(111, b);
+    }
+    if (is_hung(cw) && GetTickCount() - t0 < 4000)
+        fail(112, "IsHungAppWindow before 5 s");
+
+    /* stuck in a system DLL (GUITEST /S): nothing else runs, the kernel's
+     * watchdog notes it after 5 s, and the test press of Ctrl+Alt+Del
+     * ends it (and opens Close Program). Meanwhile the hung child's 5 s
+     * pass too. */
+    char line2[] = "GUITEST.EXE /S";
+    DWORD code = 0;
+    t1 = GetTickCount();
+    HANDLE stuck = run_child(line2);
+    if (WaitForSingleObject(stuck, 30000) != WAIT_OBJECT_0 || !GetExitCodeProcess(stuck, &code) || code != 1 ||
+        GetTickCount() - t1 < 5000) {
+        wsprintfA(b, "the watchdog: exit code %d after %d ms", (int)code, (int)(GetTickCount() - t1));
+        fail(118, b);
+    }
+    CloseHandle(stuck);
+    note("the watchdog ended a thread stuck in a system DLL");
+
+    /* not responding after 5 s without looking for messages */
+    while (!is_hung(cw) && GetTickCount() - t0 < 20000) {
+        pump();
+        Sleep(100);
+    }
+    el = GetTickCount() - t0;
+    if (!is_hung(cw) || el < 4800) {
+        wsprintfA(b, "IsHungAppWindow: %d after %d ms", is_hung(cw), (int)el);
+        fail(112, b);
+    }
+    t1 = GetTickCount();
+    if (SendMessageTimeoutA(cw, WM_USER + 5, 1, 2, SMTO_ABORTIFHUNG, 5000, &r) || GetTickCount() - t1 > 1000)
+        fail(113, "SMTO_ABORTIFHUNG waited for a hung thread");
+    t1 = GetTickCount();
+    if (!SendMessageTimeoutA(HWND_BROADCAST, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 5000, &r) || GetTickCount() - t1 > 2000)
+        fail(113, "a broadcast with SMTO_ABORTIFHUNG waited for a hung thread");
+
+    /* its messages fill only its share of the queue */
+    int posted = 0;
+    while (posted < 1000 && PostMessageA(cw, WM_USER + 9, 0, 0))
+        posted++;
+    if (posted < 1 || posted > 256 || GetLastError() != ERROR_NOT_ENOUGH_QUOTA) {
+        wsprintfA(b, "the hung thread's share of the queue: %d posted, error %d", posted, (int)GetLastError());
+        fail(114, b);
+    }
+    if (!PostMessageA(w, WM_NULL, 0, 0))
+        fail(114, "the others still post while a hung thread's share is full");
+    pump();
+
+    /* Close Program (the press opened it) lists the hung child as not
+     * responding (it looks again each second), End Task ends it */
+    HWND dlg = wait_window("W98RWCloseProgram", NULL, 5000);
+    if (!dlg)
+        fail(115, "Ctrl+Alt+Del did not open Close Program");
+    HWND list = GetDlgItem(dlg, 100);
+    char t[160] = "";
+    int at = -1, n = 0;
+    for (int k = 0; k < 40 && len(t) <= 12; k++) {
+        n = (int)SendMessageA(list, LB_GETCOUNT, 0, 0);
+        at = -1;
+        for (int i = 0; i < n; i++)
+            if ((HWND)SendMessageA(list, LB_GETITEMDATA, (WPARAM)i, 0) == cw)
+                at = i;
+        t[0] = 0;
+        if (at >= 0)
+            SendMessageA(list, LB_GETTEXT, (WPARAM)at, (LPARAM)t);
+        if (len(t) <= 12)
+            Sleep(100);
+    }
+    if (at < 0 || !same_prefix(t, "GUITEST hung") || len(t) <= 12) {
+        wsprintfA(b, "Close Program's list: %d of %d, \"%s\"", at, n, t);
+        fail(116, b);
+    }
+    SendMessageA(list, LB_SETCURSEL, (WPARAM)at, 0);
+    PostMessageA(dlg, WM_COMMAND, 101, 0);      /* End Task */
+    if (WaitForSingleObject(child, 5000) != WAIT_OBJECT_0 || !GetExitCodeProcess(child, &code) || code != 1 ||
+        IsWindow(cw)) {
+        wsprintfA(b, "End Task: exit code %d", (int)code);
+        fail(117, b);
+    }
+    CloseHandle(child);
+    for (int i = 0; i < 40 && IsWindow(dlg); i++)
+        Sleep(50);
+    if (IsWindow(dlg))
+        fail(117, "Close Program stayed open after End Task");
+    note("Close Program ended a program that did not respond");
+}
+
 static void test_depths(HWND w, int testmode)
 {
     static const int depth[3] = { 16, 32, 24 };
@@ -832,6 +1000,12 @@ void __stdcall start(void)
     for (const char *c = GetCommandLineA(); *c; c++)
         if (c[0] == '/' && (c[1] | 0x20) == 'p')
             child_main(GetModuleHandleA(NULL));
+    for (const char *c = GetCommandLineA(); *c; c++)
+        if (c[0] == '/' && (c[1] | 0x20) == 'h')
+            hung_main(GetModuleHandleA(NULL));
+    for (const char *c = GetCommandLineA(); *c; c++)
+        if (c[0] == '/' && (c[1] | 0x20) == 's')
+            stuck_main();
     for (const char *c = GetCommandLineA(); *c; c++)
         if (c[0] == '/' && (c[1] | 0x20) == 'f')
             *(volatile int *)0xB0000010 = 1;     /* no handler: the failure box */
@@ -1152,6 +1326,8 @@ void __stdcall start(void)
     test_threads(inst, w);
     test_limits(inst);
     test_depths(w, testmode);
+    if (testmode)
+        test_hung(w);
 
     /* a DOS program a GUI program starts runs in a DOS window, next to the
      * desktop (W98RW_DOSRUN unset: no handover); DPMITEST is a DPMI client

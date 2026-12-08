@@ -63,7 +63,11 @@ void nc_paint(struct wnd *w);
 int hit_test(struct wnd *w, int x, int y);
 void activate(struct wnd *w, int mouse);
 void wnd_init(void);
-LRESULT wsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp);
+LRESULT wsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp);   /* USER32's own: gives up on a hung thread */
+/* with SendMessageTimeout's flags and time (INFINITE: none); 0 if it gave up */
+int wsend_x(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, UINT f, UINT ms, LRESULT *r);
+#define HUNG_MS 5000                /* a thread that took no messages this long is "not responding" */
+int thread_hung(DWORD tid);
 ATOM register_builtin(const char *name, WNDPROC p, UINT style, int extra, HBRUSH bg);
 struct wnd *window_at(int x, int y);
 extern struct wnd *active_w, *focus_w, *capture_w;
@@ -89,11 +93,11 @@ HDC dc_for(struct wnd *w, int client, const RECT *clip);   /* clip: screen coord
 #define ME() GetCurrentProcessId()
 #define MET() GetCurrentThreadId()
 #define IS_PRIVATE(a) ((u32)(a) >= 0x400000 && (u32)(a) < 0xB8000000)
-LRESULT xsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp);
+int xsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, UINT f, UINT ms, LRESULT *r);
 void msg_end(DWORD pid, DWORD tid);   /* a process (tid 0) or a thread ends */
 
 /* messages and input (msg.c) */
-void post(HWND h, UINT m, WPARAM wp, LPARAM lp);
+int post(HWND h, UINT m, WPARAM wp, LPARAM lp);   /* 0: the queue is full */
 void wake(DWORD tid);                   /* msg.c: thread tid (0: all) waits no more */
 void input_poll(void);
 extern int mouse_x, mouse_y, mouse_ok, cursor_count;

@@ -187,6 +187,7 @@ struct thread {
     u32 exc_sp[5];              /* where each of them is dispatched */
     u16 fs;                     /* TEB selector */
     u8 waiting;                 /* in k32_wait: the kernel runs it only when woken */
+    u32 alive_ms;               /* when it last looked for messages (W98RW_ThreadAlive) */
     u32 stack_h;                /* its own stack (CreateThread), freed when it ends */
     void *tls[TLS_SLOTS];
     struct teb teb __attribute__((aligned(16)));

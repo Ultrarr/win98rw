@@ -35,6 +35,7 @@ static int have_vendor;
  * straight back, so it is not made (k32_alone). */
 static const volatile struct {
     u32 ms, slack, alone, due;
+    u32 cad, stuck;                 /* Ctrl+Alt+Del presses, the watchdog's stuck thread */
 } *hint;
 
 #define LOADER_STACK 0xAFFE0000u    /* 64 KiB at the top of a new process */
@@ -410,6 +411,72 @@ EXPORT DWORD WINAPI W98RW_WaitMessage(DWORD ms) { return k32_wait(ms, 1); }
 EXPORT VOID WINAPI W98RW_Wake(DWORD tid) { k32_wake(tid); }
 EXPORT DWORD WINAPI W98RW_SendWait(DWORD tid, DWORD ms) { return k32_send_wait(tid, ms); }
 EXPORT VOID WINAPI W98RW_Reply(DWORD tid) { k32_reply(tid); }
+
+/* "Not responding", for USER32 (SendMessageTimeout's SMTO_ABORTIFHUNG,
+ * IsHungAppWindow, Close Program): USER32 notes each time a thread looks
+ * for messages (W98RW_ThreadAlive); a thread that has not done so for ms
+ * and does not wait in k32_wait (where messages sent to it are taken) is
+ * hung. A thread that waits for an object takes sent messages there too,
+ * so it is not. */
+EXPORT VOID WINAPI W98RW_ThreadAlive(void)
+{
+    if (hint)
+        k32_self()->alive_ms = hint->ms;
+}
+EXPORT BOOL WINAPI W98RW_ThreadHung(DWORD tid, DWORD ms)
+{
+    struct thread *t = thread_of(tid);
+    return t && hint && !t->waiting && (int)(hint->ms - t->alive_ms) >= (int)ms;
+}
+
+/* The Close Program thread (USER32) waits here, not run at all, until
+ * Ctrl+Alt+Del's count in the kernel is no longer seen; it returns the
+ * new count. The first such wait makes the kernel take Ctrl+Alt+Del
+ * from the BIOS (kernel/input.c). */
+EXPORT DWORD WINAPI W98RW_WaitCtrlAltDel(DWORD seen)
+{
+    if (!have_vendor || !hint) {
+        for (;;)
+            k32_wait(INFINITE, 0);
+    }
+    struct thread *t = k32_self();
+    while (hint->cad == seen) {
+        t->waiting = 1;
+        nwaiting++;
+        u32 b = 0xFFFFFFFFu, c = 4, d = seen;
+        while (k32_vcall(0x318, &b, &c, &d, NULL, NULL) == 1) {
+            idle();
+            run_hooks();
+            b = 0xFFFFFFFFu;
+            c = 4 | 2;
+            d = seen;
+        }
+        t->waiting = 0;
+        nwaiting--;
+        proc_reap();
+        take_sent();
+        run_hooks();
+    }
+    return hint->cad;
+}
+
+/* Test mode only (W98RW /T, GUITEST): the kernel presses Ctrl+Alt+Del
+ * in ms (kernel/input.c, 415h). FALSE when it refuses (not test mode). */
+EXPORT BOOL WINAPI W98RW_TestCtrlAltDel(DWORD ms)
+{
+    u32 b = 1, c = ms;
+    return have_vendor && !k32_vcall(0x415, &b, &c, NULL, NULL, NULL);
+}
+
+/* The same, and the thread loops here, in system code, until then: the
+ * watchdog must find it and end its process. */
+EXPORT BOOL WINAPI W98RW_TestStuck(DWORD ms)
+{
+    if (!W98RW_TestCtrlAltDel(ms))
+        return FALSE;
+    for (;;)
+        __asm__ volatile("" ::: "memory");
+}
 
 /* Sleep: Sleep(0) only lets the threads that can run go first; a longer
  * sleep waits without being run until its time */

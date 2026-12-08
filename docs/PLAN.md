@@ -244,13 +244,22 @@ Done:
   (16384), windows (12288) and GDI objects (15360). Address space is
   reserved once in the shared arena and pages are committed as a table
   fills; handles of windows and GDI objects stay 16-bit.
+- A program that stops responding holds up no other (#PRNUM,
+  `w32/user32/msg.c`, `taskman.c`): a thread that has not looked for
+  messages for 5 s and does not wait is "not responding";
+  `SendMessageTimeout` keeps its time, `SMTO_ABORTIFHUNG` and
+  `SMTO_NOTIMEOUTIFNOTHUNG`, and USER32's own messages (activation,
+  focus, text, shutdown) give up on such a thread at once; one thread
+  holds at most half of the shared 512-message queue. Ctrl+Alt+Del opens
+  Close Program (End Task, Shut Down) in a thread of the shell that runs
+  while every other thread is busy. The kernel's watchdog notes a thread
+  stuck inside a system DLL for 5 s, and Ctrl+Alt+Del then ends its
+  process (`kernel/dpmi.c`).
 
 Left:
 
 - [ ] Starting a PE straight from the DOS command line (without `W32RUN`)
 - [ ] Waitable timers
-- [ ] `SendMessageTimeout` keeps no time-out; there is no Close Program
-  window (Ctrl+Alt+Del) to end a program that hangs
 - [ ] Key presses come from the BIOS (INT 16h) at every look at the
   queue, only releases from the kernel's keyboard state; keys the BIOS
   keeps to itself reach no program, and `GetAsyncKeyState` follows the

@@ -2219,10 +2219,23 @@ static int xsend_ok(UINT m)
     return m < 0xB0 || (m >= WM_KEYFIRST && m < 0x140) || (m >= WM_MOUSEFIRST && m < WM_USER);
 }
 
+/* USER32's own messages to windows (activation, focus, sizes, text,
+ * broadcasts) do not wait for a thread that is not responding: they give
+ * up at once and the answer is 0, so that one hung program does not stop
+ * the desktop, the taskbar or the program that activates another window.
+ * A program's own SendMessage waits as long as it takes, as in Windows. */
 LRESULT wsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp)
 {
+    LRESULT r = 0;
+    wsend_x(w, m, wp, lp, SMTO_ABORTIFHUNG, INFINITE, &r);
+    return r;
+}
+
+int wsend_x(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, UINT f, UINT ms, LRESULT *r)
+{
+    *r = 0;
     if (!w->proc)
-        return 0;
+        return 1;
     /* a window's procedure runs in the window's own thread, as in Windows.
      * One of ours for a window of another process does when the message
      * carries no pointer xsend could not copy (else it runs here): our
@@ -2231,8 +2244,9 @@ LRESULT wsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp)
      * address space. */
     if (w->tid && w->tid != MET() &&
         (IS_PRIVATE(w->proc) || w->pid == ME() || xsend_ok(m)))
-        return xsend(w, m, wp, lp);
-    return w->proc(w->h, m, wp, lp);
+        return xsend(w, m, wp, lp, f, ms, r);
+    *r = w->proc(w->h, m, wp, lp);
+    return 1;
 }
 
 /* the windows of a process (tid 0) or a thread that ended are destroyed,

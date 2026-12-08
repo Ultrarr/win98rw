@@ -564,6 +564,13 @@ taskbar with a Start button. The menu and shortcuts come from
   log says `input: PS/2 mouse on`); File Manager opens `FM.EXE`, Control
   Panel opens `CONTROL.EXE`, MS-DOS Prompt opens a DOS window;
 - taskbar buttons: every program gets one, a click activates the window;
+- Ctrl+Alt+Del opens Close Program (also over a DOS program that had the
+  whole screen): the programs' windows, `[Not responding]` after one that
+  stopped taking messages; End Task ends the chosen one, Esc closes the
+  window. A program stuck inside a system DLL freezes everything: after
+  5 s the log says `watchdog: thread ... has been in system code`, and
+  Ctrl+Alt+Del ends it (`... ended by Ctrl+Alt+Del`); please send that
+  log line if it ever appears;
 - the clock in the corner of the taskbar;
 - the DOS window: `DIR`, `VER`; Alt+Enter switches it to full screen and
   back, `EXIT` closes it; drag over text with the mouse, then the right

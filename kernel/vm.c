@@ -619,6 +619,7 @@ void vm_irq0(struct regs *r)
     ntk_tick();                     /* WDM timers and DPCs (ntk.c) */
     vmmev_run();                    /* VxD events and time-outs (vmmev.c) */
     kbd_watch();                    /* a key nobody takes (kbd_watch) */
+    input_timer();                  /* a test press of Ctrl+Alt+Del */
     usb_tick();                     /* USB mice, keyboards, serial, ports (usb.c) */
     dpmi_vif_watch(r);              /* a DOS VM's client that left interrupts off */
     if (v->close_req && v->id != 1 && !in_dos(v) && ((r->eflags & EFL_VM) || v->dh)) {
@@ -698,7 +699,8 @@ void vm_irq_kernel(u32 irq)
         const struct regs *fr = f == vm_cur ? vm_frame : &f->regs;
         if (vm_count > 1 && fr && ((fr->eflags & EFL_VM) || f->dh)) {
             u8 b = inb(0x60);       /* the VMs read their keys from queues */
-            input_kbd_byte(b);
+            if (input_kbd_byte(b))
+                b = 0xD3;           /* Ctrl+Alt+Del, taken: the VM sees Del go up */
             kq_push(f, b);
         }
         f->kbd_pending = 1;
@@ -995,8 +997,8 @@ static u32 kbd_in(u16 port, int size)
     if (v != vm_focus)
         return v->klast;
     u8 st = inb(0x64), b = inb(0x60);
-    if ((st & 0x21) == 0x01)        /* a new byte from the keyboard */
-        input_kbd_byte(b);
+    if ((st & 0x21) == 0x01 && input_kbd_byte(b))   /* a new byte from the keyboard */
+        v->klast = b = 0xD3;        /* Ctrl+Alt+Del, taken: the BIOS sees Del go up */
     return b;
 }
 
@@ -1029,6 +1031,16 @@ static int hotkey(u8 b)
     return 1;
 }
 
+/* The kernel took Ctrl+Alt+Del (input.c): the desktop gets the screen
+ * back from a DOS program that had it, as with Ctrl+Alt+F1, so that the
+ * Close Program window can be seen; the VM gets Del's release instead */
+static u8 cad_taken(void)
+{
+    if (owner && vm_focus != owner)
+        set_focus(owner, 0);
+    return 0xD3;
+}
+
 static void kq_push(struct vm *f, u8 b)
 {
     if (f->kq_n < 16) {
@@ -1044,7 +1056,8 @@ static int kbd_fetch(struct vm *f)
     if ((inb(0x64) & 0x21) != 0x01)
         return 0;
     u8 b = inb(0x60);
-    input_kbd_byte(b);
+    if (input_kbd_byte(b))
+        b = cad_taken();
     if (hotkey(b))
         return 0;
     kq_push(f, b);
@@ -1117,7 +1130,8 @@ void vm_irq1(struct regs *r)
     }
     u8 b = inb(0x60);
     outb(0x20, 0x61);
-    input_kbd_byte(b);
+    if (input_kbd_byte(b))
+        b = cad_taken();
     if (hotkey(b))
         return;
     kq_push(f, b);

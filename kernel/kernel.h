@@ -341,7 +341,9 @@ struct sched_hint {
     volatile u32 slack;                     /* vtd_ms_slack() */
     volatile u32 alone;                     /* thread id + 1 that has nothing to yield to, or 0 */
     volatile u32 due;                       /* then: the first time a waiting thread wakes, or ~0 */
-    u8 rest[4096 - 16];                     /* the page holds nothing else */
+    volatile u32 cad;                       /* Ctrl+Alt+Del presses the kernel took (input.c) */
+    volatile u32 stuck;                     /* the Win32 thread id + 1 the watchdog found stuck in a system DLL, or 0 (dpmi.c) */
+    u8 rest[4096 - 24];                     /* the page holds nothing else */
 };
 extern struct sched_hint sched_hint;
 u64 vtd_counts(void);                       /* PIT counts since boot */
@@ -450,7 +452,9 @@ void kdrv_client_gone(void);
 void kdrv_suspend(void);                    /* a DOS program takes the machine (dpmi.c) */
 void kdrv_resume(void);
 /* input.c: keyboard and mouse queues for DirectInput (vendor API 410h-41Fh) */
-void input_kbd_byte(u8 b);                  /* a keyboard byte the focused VM gets */
+int input_kbd_byte(u8 b);                   /* a keyboard byte the focused VM gets; 1: Ctrl+Alt+Del, taken */
+void input_timer(void);                     /* from IRQ 0 */
+extern int input_cad_armed;                 /* a Win32 thread waits for Ctrl+Alt+Del */
 int input_irq12(void);                      /* 1 if the kernel's mouse driver took it */
 int input_mouse_on(void);
 u16 kdrv_lines(void);                       /* the IRQs ring-3 drivers took */

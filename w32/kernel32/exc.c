@@ -44,6 +44,7 @@ struct xreg {                           /* a frame on the FS:[0] chain */
 #define EXC_STACK_INVALID 8
 #define MAX_NESTED 4
 #define EXC_NO_STACK 0x100              /* in the block's vec: see exc_entry */
+#define EXC_KILL 0x200                  /* the kernel's watchdog: see exc_entry */
 #ifndef EXCEPTION_STACK_OVERFLOW
 #define EXCEPTION_STACK_OVERFLOW 0xC00000FD
 #endif
@@ -294,6 +295,14 @@ static void __attribute__((noreturn, used, cdecl)) exc_entry(struct exc_block *b
     ctx.SegEs = b->es; ctx.SegFs = b->fs; ctx.SegGs = b->gs;
     __asm__ volatile("fnsave %0\n\tfrstor %0" : "=m"(ctx.FloatSave));
     rec.ExceptionAddress = (PVOID)b->eip;
+    if (b->vec & EXC_KILL) {
+        /* the thread looped in a system DLL (the kernel's watchdog) and
+         * Ctrl+Alt+Del was pressed: the process ends, its handlers are
+         * not asked (they could go back into the loop) */
+        note("%s: stuck in system code at %x, ended by Ctrl+Alt+Del\n",
+             cur->exe ? cur->exe->name : "program", b->eip);
+        proc_exit(1);
+    }
     if (b->vec & EXC_NO_STACK) {
         /* the thread's stack could not take the exception (it ran out,
          * or ESP is garbage): we are on the spare stack, the handlers

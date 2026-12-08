@@ -49,6 +49,7 @@ struct thread *thread_new(struct proc *p)
     /* the first thread's id is its process id + 1 (USER32 relies on it) */
     t->tid = first ? p->pid + 1 : 0x80000000u | (++tgen & 0x7FFFF) << 12 | (u32)(t - threads);
     t->exit_code = STILL_ACTIVE;
+    t->alive_ms = k32_ms();         /* not "not responding" before it could look */
     t->teb.seh = (void *)-1;
     t->teb.self = &t->teb;
     t->teb.tls_array = t->tls;
