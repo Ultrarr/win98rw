@@ -30,10 +30,10 @@ wizards.
 | # | Stage | Status |
 |---|---|---|
 | 1 | Test bench: container build, CI, tests in QEMU, 86Box profiles, the Windows 98 reference | done |
-| 2 | Kernel instead of VMM32: V86, XMS, DPMI, DOS machines, its own disks, CD-ROM drives and USB | done; left: VCPI, several DPMI clients in one VM |
+| 2 | Kernel instead of VMM32: V86, XMS, DPMI, DOS machines, its own disks, CD-ROM drives, USB and the swap file | done; left: VCPI, several DPMI clients in one VM |
 | 3 | VxD drivers: LE loader, VMM services, the built-in VxDs (IOS, IFSMgr and VCACHE among them), registry and SYSTEM.INI | `SB16.VXD`, display mini-VDDs and Windows 98's disk drivers run, Win32 programs reach VxDs, file system drivers mount volumes; left: Windows 98's CDFS and VFAT, real-mode initialisation |
-| 4 | Win32: the system DLLs, processes, threads, exceptions | Winamp, IrfanView, GTA, 3DMark99 Max, 3DMark2000 and PCMark2002 run, the Visual C++ runtimes install; left: see below |
-| 5 | Shell and programs: SHELL, FM, CONTROL, REGEDIT, the DOS window | first versions done |
+| 4 | Win32: the system DLLs, processes, threads, exceptions; the Win16 that drivers and installers need | Winamp, IrfanView, GTA, 3DMark99 Max, 3DMark2000 and PCMark2002 run, the Visual C++ runtimes install, 16-bit installers and property pages of drivers run; left: see below |
+| 5 | Shell and programs: SHELL, FM, CONTROL (with the Device Manager), REGEDIT, the DOS window | first versions done |
 | 6 | DirectX 1–9 and display and sound drivers | every interface runs on the software paths, the laptops' 2D chips have drivers, WDM and native 16-bit sound drivers play; left: 3D chip drivers, native display drivers beyond Cirrus, the laptops' WDM sound drivers |
 | 7 | Real hardware and speed | ahead of Windows 98 on every measured row in QEMU, file calls included; a system disk for CF/SD cards; left: the laptops themselves |
 
@@ -92,7 +92,7 @@ Done:
   kernel's own ATAPI driver on a channel with no disk, a CD-ROM DCB with
   its own letter in IOS, ISO 9660 with Joliet long names as the kernel's
   own read-only FSD, and MSCDEX's INT 2Fh calls for DOS programs.
-- Long file names for DOS programs ([cleanroom/lfn.md](cleanroom/lfn.md)):
+- Long file names for DOS programs (#166, [cleanroom/lfn.md](cleanroom/lfn.md)):
   INT 21h AX=71xxh as in Windows 98 on the kernel's FAT drives and the
   drives of file system drivers (Joliet names on CD-ROM discs), from V86
   code and from DPMI programs (INT 31h AX=0300h, as DJGPP calls DOS).
@@ -101,15 +101,20 @@ Done:
   file) and comes back when the program ends (#128, [DOSRUN.md](DOSRUN.md)).
   Since every DOS VM has its own DPMI host this is an option, off by
   default.
-- A DPMI host for every DOS VM ([DOSRUN.md](DOSRUN.md#dpmi-in-dos-windows)):
+- A DPMI host for every DOS VM (#171, [DOSRUN.md](DOSRUN.md#dpmi-in-dos-windows)):
   DOS/4GW and other DPMI programs run in a DOS window or a full-screen DOS
   session next to the desktop; the client runs at IOPL 0 with its ports
   and interrupt flag virtualised, IRQs reach its protected-mode handlers
   from real mode too, real-mode callbacks (0303h). A GUI program's DOS
-  child opens in a DOS window.
+  child opens in a DOS window. The host's tables of memory blocks,
+  address spaces and threads grow on demand (#172).
 - The kernel's own USB 1.1 stack (#156, [USB.md](USB.md)): UHCI and OHCI
   controllers, hubs, HID mice and keyboards, flash drives as disks with
   hot plugging, serial adapters that carry the kernel log.
+- A swap file (#175, #177, [SWAP.md](SWAP.md)): when memory runs short,
+  pages of Win32 programs go to `C:\pagefile.swap`
+  (32 MiB by default) and come back on a fault, so programs can commit
+  more memory than the machine has.
 
 Left:
 
@@ -200,9 +205,19 @@ Done:
   subsets such DLLs call built into `W16HOST.DLL` (#133, #141), then
   dialogs and 16/32 message translation, MMSYSTEM MIDI and timers,
   VER, LZEXPAND, SHELL, COMMDLG, OLE2NLS, KEYBOARD, logging stubs for
-  every other known Win16 entry and a Win16 lock (W16DLG test DLL in C;
-  [cleanroom/win16-thunks.md](cleanroom/win16-thunks.md),
+  every other known Win16 entry and a Win16 lock (#176; W16DLG test DLL
+  in C; [cleanroom/win16-thunks.md](cleanroom/win16-thunks.md),
   [cleanroom/setupx.md](cleanroom/setupx.md)).
+- Win16 tasks: a 16-bit Windows program started with `CreateProcess`
+  runs in a process of its own (`W16RUN.EXE`) with its windows and
+  message loop on W16HOST (#179). This is for the setup programs and
+  tools that come with drivers; Windows 1–3 applications as such are not
+  a goal.
+- The 16-bit device installer: SETUPX's `Di*` functions and
+  `InstallHinfSection`, so 16-bit INF installers install a driver
+  through DRVINST (#180); device property pages, both 16-bit
+  (`EnumPropPages`, COMMCTRL pages) and 32-bit (`EnumPropPages32`), in a
+  Control Panel properties sheet (#181, #182).
 - What installers need: NTDLL, RPCRT4 and IMM32, structured storage in
   OLE32, type libraries in OLEAUT32, `REGSVR32.EXE`, the shell's `Run`
   and `RunOnce`, long file names on the kernel's drives (#139, #142;
@@ -216,9 +231,16 @@ Done:
 - Cyrillic: code pages, locales, fonts, the Russian keyboard layout and
   user interface (#42, #44, #48, [NLS.md](NLS.md)).
 - TrueType fonts: `.TTF`/`.TTC` from the Fonts key, FreeType's hinted
-  monochrome glyphs in `W98TTF.DLL`, the Liberation fonts for Arial,
-  Times New Roman and Courier New, outlines, and the system's text in
-  TrueType unless `W98RW_TRUETYPE=0` ([NLS.md](NLS.md#truetype)).
+  monochrome glyphs in `W98TTF.DLL` (loaded at the first TrueType
+  glyph), the Liberation fonts for Arial, Times New Roman and Courier
+  New, outlines, and the system's text in TrueType unless
+  `W98RW_TRUETYPE=0` (#169, #174, [NLS.md](NLS.md#truetype)).
+- The Win32 tables grow on demand instead of being fixed (#168,
+  `w32/lib/dyntab.h`): processes (up to 255), threads (1024), handles
+  (16384), events, mutexes and semaphores (4096), `VirtualAlloc` regions
+  (16384), windows (12288) and GDI objects (15360). Address space is
+  reserved once in the shared arena and pages are committed as a table
+  fills; handles of windows and GDI objects stay 16-bit.
 
 Left:
 
@@ -232,6 +254,10 @@ Left:
 - [ ] A more compact registry tree (a full 1 MB SYSTEM.DAT takes about as
   much heap)
 - [ ] The Winamp browser window stays empty (it hosts Internet Explorer)
+- [ ] Win16: only what drivers, their installers and thunked DLLs call
+  is built in; a missing entry is a logging stub that returns 0
+  ([cleanroom/win16-thunks.md](cleanroom/win16-thunks.md) §7). Long
+  file names for 16-bit code's INT 21h
 
 ## Stage 5. Shell and programs
 
@@ -244,8 +270,14 @@ Done:
 - `FM.EXE` (#19, #26): a two-panel file manager instead of Explorer
   windows ([../apps/fm/README.md](../apps/fm/README.md)).
 - `CONTROL.EXE` (#22, #25, #95): Display, Sound, Mouse, Game controllers,
-  Language, Drivers and win98rw Settings pages; settings in the registry
-  (win98rw's own switches: [SETTINGS.md](SETTINGS.md)).
+  Language, Drivers, win98rw Settings (#167, [SETTINGS.md](SETTINGS.md))
+  and Device Manager pages; settings in the registry.
+- The Device Manager (#182, #183): every device of `HKLM\Enum` in a tree
+  by class, a device's Properties with Windows 98's General (status,
+  "Disable in this hardware profile"), Driver and Resources pages and the
+  driver's own property pages, and Remove
+  ([cleanroom/configmg.md](cleanroom/configmg.md),
+  [cleanroom/win16-thunks.md](cleanroom/win16-thunks.md) §9).
 - `DRVINST.EXE` (#17, #144, #152): installs a driver from a Windows 95/98
   INF the way the Windows 98 device installer does, and removes it;
   `DRVINST /F` and the Drivers page find drivers for the computer's
@@ -271,6 +303,8 @@ Left:
 - [ ] Program icons from EXE resources; the notification area
   (SHELL32 accepts `Shell_NotifyIcon`, the taskbar shows nothing yet)
 - [ ] REGEDIT: context menus, search by first letters
+- [ ] Device Manager: changing a device's resources, hardware profiles
+  other than the first, "Update Driver"
 
 ## Stage 6. DirectX and drivers
 
@@ -310,9 +344,10 @@ WDM drivers ([WDM.md](WDM.md)). Done:
   `AC97WDM.SYS`, and by hand with the HD Audio driver of the driver pack.
 
 Windows 98's own 16-bit sound drivers (a `.DRV` with its VxD) play and
-record through WINMM's `native` backend (#158,
+record through WINMM's `native` backend (#158), with MIDI output and
+the mixer through the card's 16-bit MIDI and mixer drivers (#178,
 [cleanroom/mmsystem-drivers.md](cleanroom/mmsystem-drivers.md)). CI runs
-it with a driver of ours; by hand the Windows 98 Sound Blaster 16 driver
+it with drivers of ours; by hand the Windows 98 Sound Blaster 16 driver
 plays in QEMU ([TESTING.md](TESTING.md#native-windows-98-sound-drivers)).
 
 Left:
@@ -382,24 +417,20 @@ registry, one program stopping the others. Done (#69–#74):
   are one at a time (a loader lock), client stacks and real-mode call
   structures are checked before the host touches them.
 
+- Tables grow on demand instead of being fixed: KERNEL32's, USER32's
+  and GDI32's (#168, stage 4) and the DPMI host's (#172,
+  `kernel/dpmi.c`, `host_grow`, kernel heap, per host): memory blocks
+  (up to 16384, for all processes together, so also the `VirtualAlloc`
+  regions), address spaces (254) and threads (1024). W32TEST and
+  GUITEST hold 2000 events, 40 processes, 100 threads, 1000
+  reservations, 3000 GDI objects and 1600 windows at once.
+- Programs can commit more memory than the machine has: the swap file
+  backs the promise ([SWAP.md](SWAP.md)).
+
 Left:
 
-- [x] The Win32 tables grow on demand instead of being fixed
-  (`w32/lib/dyntab.h`): processes (up to 255), threads (1024), handles
-  (16384), events, mutexes and semaphores (4096), `VirtualAlloc` regions
-  (16384), windows (12288) and GDI objects (15360). Address space is
-  reserved once in the shared arena and pages are committed as a table
-  fills, so the desktop uses no more memory than before; handles of
-  windows and GDI objects stay 16-bit. W32TEST and GUITEST hold 2000
-  events, 18 processes, 3000 GDI objects and 1600 windows at once.
-- [x] The DPMI host's tables grow on demand too (`kernel/dpmi.c`,
-  `host_grow`, kernel heap, per host): memory blocks (up to 16384, for
-  all processes together, so also the `VirtualAlloc` regions), address
-  spaces (254) and threads (1024). A DOS VM's host starts small and
-  dosrun keeps the desktop's tables apart while a DOS program has the
-  machine. W32TEST holds 40 processes, 100 threads and 1000
-  reservations at once. The LDT stays at 1024 selectors (one per
-  thread's TEB).
+- [ ] The LDT stays at 1024 selectors per DPMI client (one per thread's
+  TEB)
 - [ ] A Win32 program that hangs while the others wait for it (a
   `SendMessage` to its window) stops them too
 
@@ -438,4 +469,16 @@ Left:
   [../THIRD_PARTY.md](../THIRD_PARTY.md) lists it.
 - **Third-party benchmarks** (3DMark, PCMark) are measured on the Pentium
   MMX profile only.
+- **The Windows 9x path first:** programs run the way they do on
+  Windows 98 (WinDirect, `QT_Thunk`, Win16 USER and GDI for GTA), not
+  through NT-style substitutes; the NT kernel layer (WDM) is there only
+  for drivers.
+- **Win16:** 16-bit Windows 1–3 applications are not a goal. What
+  Windows 98 drivers and their installers need in 16-bit code (MMSYSTEM
+  MIDI, COMMCTRL, SETUPX, vendor setup programs) is built in.
+- **Settings:** all of win98rw's own switches are on the win98rw
+  Settings page of the Control Panel ([SETTINGS.md](SETTINGS.md)).
+  Unloading the desktop for a DOS game is off by default; TrueType for
+  the system's text is on.
 - **Documentation** is in English, except the comparison with Windows 98 in Russian ([README.md](README.md)).
+- **Modems and networking** (VCOMM, NDIS) are not planned.

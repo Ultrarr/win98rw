@@ -233,7 +233,7 @@ with them depends on the class:
   ([WDM.md](WDM.md)).
 - Display drivers are used by GDI32 when `W98RW_DISPLAY` names their
   `.DRV` (as with the Cirrus driver,
-  [TESTING.md](TESTING.md#native-display-drivers)).
+  [TESTING.md](TESTING.md#native-windows-98-display-drivers-on-the-laptops)).
 - Sound and other VxD drivers of PCI and PnP BIOS devices are installed
   but not loaded yet: the kernel's CONFIGMG makes device nodes only for
   display adapters, WDM devices, disks and the `BLASTER` card. win98rw's

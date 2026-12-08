@@ -153,7 +153,7 @@ AdLib 388h/4, IRQ, DMA), as Windows 98's detection would have made it.
 Both are started at the end of the boot like the BLASTER node. Vendor API
 448h (ESI = device id string) returns the node handle in EBX for WINMM.
 
-## 6. MIDI output and the mixer
+## 5. MIDI output and the mixer
 
 Which drivers: the wave driver itself when it exports `modMessage` or
 `mxdMessage`, then the files of the card's `Drivers\midi` and
@@ -162,7 +162,7 @@ the wave driver), then `W98RW_DRV16MORE=FILE.DRV` (by hand, for tests).
 Each gets `DRVM_INIT` and `DRVM_ENABLE` with the devnode, like the wave
 entry points.
 
-### 6.1 `modMessage`
+### 5.1 `modMessage`
 
 | msg | Arguments | Notes |
 |---|---|---|
@@ -183,7 +183,7 @@ The devices come before WINMM's own (the chips belong to the driver):
 with a native driver that has MIDI devices, WINMM lists only those, as
 with a WDM driver's MIDI pin.
 
-### 6.2 `mxdMessage`
+### 5.2 `mxdMessage`
 
 `MXDM_GETNUMDEVS` 1, `MXDM_OPEN` 3 (dwUser = 16:16 DWORD for the
 instance, p1 = `MIXEROPENDESC`: `WORD hmx; LPVOID reserved; DWORD
@@ -206,7 +206,7 @@ scaled to the control's minimum..maximum), the mute as a `BOOLEAN`. The
 master and wave volumes the driver's mixer has are no longer applied to
 the samples by WINMM.
 
-## 5. Known limits (observed)
+## 6. Known limits (observed)
 
 - QEMU's `es1370` device implements its registers only as 32-bit accesses
   and drops byte writes at unaligned offsets (for example the byte at

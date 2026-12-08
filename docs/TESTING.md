@@ -55,7 +55,7 @@ Layout (one FAT16 partition, C:, label `WIN98RW`):
 | `C:\` | FreeDOS (`KERNEL.SYS`, `COMMAND.COM`), `FDCONFIG.SYS`, `AUTOEXEC.BAT` |
 | `C:\WINDOWS` | `W98RW.COM`, `W98RW.SYS`, `W32RUN.COM`, `NEWVM.COM`, the system DLLs, the programs `SHELL`, `FM`, `CONTROL`, `REGEDIT`, `DOSPRMPT`, `DRVINST`, the fonts, `SYSTEM.INI` and the registry (Russian) |
 | `C:\WINDOWS\SYSTEM` | DirectX (`DDRAW`, `DSOUND`, `DINPUT`, `D3D*`, `DM*`, `DPLAY*`, `QUARTZ` …), where Windows 98 has it: some games look for `DDRAW.DLL` there before loading it |
-| `C:\TESTS` | the DOS tests (`V86TEST` … `SBTEST`, without `VXDTEST`), `W32TEST`, `CRTTEST`, `GUITEST`, `APPTEST`, `COMTEST`, `FSTEST`, `SNDTEST`, `DSTEST`, `RECTEST`, `DMTEST`, `DITEST`, `DXTEST`, `HALTEST`, `ACCTEST`, `KDRVTEST`, `OVLTEST`, `DRUNTEST`, `SWAPTEST`, `D3DTEST`, `D3D8TEST`, `D3D9TEST`, `RMTEST`, `AVITEST` and `QZTEST` with their video files, `W16TEST` with its test DLL `W16DLG.DLL` and test program `W16APP.EXE`, `W32PROBE`, `DISKBG` |
+| `C:\TESTS` | the DOS tests (`V86TEST` … `SBTEST`, without `VXDTEST`), `W32TEST`, `CONTEST`, `CRTTEST`, `NLSTEST`, `TTTEST`, `GUITEST`, `REGTEST`, `DIOCTEST`, `APPTEST`, `COMTEST`, `FSTEST`, `SNDTEST`, `DSTEST`, `RECTEST`, `DMTEST`, `DITEST`, `DXTEST`, `HALTEST`, `ACCTEST`, `KDRVTEST`, `OVLTEST`, `DRUNTEST`, `SWAPTEST`, `D3DTEST`, `D3D8TEST`, `D3D9TEST`, `RMTEST`, `AVITEST` and `QZTEST` with their video files, `W16TEST` with its test DLL `W16DLG.DLL` and test program `W16APP.EXE`, `W32PROBE`, `DISKBG` |
 
 `C:\WINDOWS` and `C:\TESTS` are on the `PATH`, so a test runs from
 anywhere as `W32RUN DXTEST` (Win32 programs) or `V86TEST` (DOS
@@ -148,8 +148,9 @@ background. Ctrl+Alt+F1 … F8 switch the screen and keyboard between
 VM 1 … 8; `EXIT` in the second shell closes the VM. What to check: `DIR`,
 `VER`, `TYPE` work in both shells, `CD` in one VM does not change the
 current directory in the other, after `EXIT` the screen returns to VM 1.
-Switching works only between VMs in text mode; DOS/4GW programs still
-run only in VM 1.
+Switching works only between VMs in text mode. Every VM has a DPMI
+host of its own, so a DOS/4GW program runs in any of them
+([DOSRUN.md](DOSRUN.md#dpmi-in-dos-windows)).
 
 ## DOS games from the desktop
 
@@ -663,6 +664,16 @@ this way from `TESTDRV.INF`: their log shows
 
 The `CONTROL.EXE` control panel does the same on its Drivers page: path
 to the INF, Read INF, pick the device, Install.
+
+Its Device Manager page (`W32RUN CONTROL devices`) lists every device of
+the registry by class, those without a driver under Other devices. What
+to check on a laptop: each device's Properties opens with General (its
+status), Driver and Resources (the I/O ports, IRQ and DMA it was given),
+and with the driver's own pages where the driver has them; ticking
+"Disable in this hardware profile" and starting win98rw again leaves the
+device stopped (the General page says so); Remove takes a device off the
+list. Send a photo of any device whose status is not "working properly"
+or whose sheet does not open.
 
 On a system disk made with `make system DRIVERPACK=1`, drivers come from
 the pack in `C:\DRIVERS` ([DRIVERPACK.md](DRIVERPACK.md)):

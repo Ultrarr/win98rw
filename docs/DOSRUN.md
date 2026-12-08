@@ -1,4 +1,4 @@
-# DOS programs that need the whole machine
+# DOS programs with DPMI started from the desktop
 
 A DOS program that needs DPMI (a DOS/4GW, DOS/32A, PMODE/W, CauseWay
 or DJGPP game) started from the desktop (FM, the Start menu's Run, or

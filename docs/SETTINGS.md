@@ -89,6 +89,9 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `PCSPKTAP` | number | WINMM | tests: the speaker's counts to the kernel log |
 
 `BLASTER` stays a plain DOS variable: DOS programs read it too.
+`W98RW_DRV16MORE=FILE.DRV` (WINMM: one more 16-bit driver of the card
+for MIDI output and the mixer, [cleanroom/mmsystem-drivers.md](cleanroom/mmsystem-drivers.md))
+is for tests and is not on the page.
 
 ## Adding a switch
 

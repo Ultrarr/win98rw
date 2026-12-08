@@ -1,4 +1,4 @@
-# CONFIGMG for display drivers: PCI devnode and the 16-bit API
+# CONFIGMG: the display devnode, the 16-bit API, disabled devices, CFGMGR32
 
 What the configuration manager (VxD id 33h) offers Windows 98 display
 drivers beyond the services of [vxd-services.md](vxd-services.md). Written

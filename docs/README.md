@@ -12,7 +12,7 @@ Each fact has one home; the other documents link to it.
 | [SETTINGS.md](SETTINGS.md) | win98rw's own switches: the registry key, `SET W98RW_*` overrides, who reads them, the list, how to add one |
 | [TESTING.md](TESTING.md) | running it by hand: the images, the system disk, 86Box, checks for the laptops, test error codes |
 | [BUILD.md](BUILD.md) | the three CPU builds (486, Pentium MMX, Pentium II/Crusoe): flags, the loader's CPU check, measured gain |
-| [DOSRUN.md](DOSRUN.md) | DOS programs that need DPMI started from the desktop: the desktop goes out as an LZ4 image (memory or disk) and comes back; measured switch times |
+| [DOSRUN.md](DOSRUN.md) | DOS programs that need DPMI started from the desktop: a DPMI host in every DOS VM, so they run in a DOS window; the option to unload the desktop as an LZ4 image (memory or disk) instead, with measured switch times |
 | [SWAP.md](SWAP.md) | the swap file: when pages of programs go to disk and come back, what never does, settings, cost |
 | [REGSVR32.md](REGSVR32.md) | how installers finish: `REGSVR32.EXE`, the shell's `Run` and `RunOnce`, our DLLs against the system folder's copies |
 | [DOSGFX.md](DOSGFX.md) | graphics in a DOS window: the virtual VGA (modes 4-6, 0Dh-13h, mode X), emulated planar memory and BIOS, the picture in the window, full screen and back |
@@ -37,7 +37,7 @@ together with its code.
 |---|---|
 | [cleanroom/vxd-services.md](cleanroom/vxd-services.md) | VXDLDR, V86MMGR, semaphores, port trapping, IRQ ownership, EBDA; what display and sound VxDs link to: page services, events and time-outs, the SHELL, VWIN32, VTD, VKD, VMD, NTKERN and DirectDraw devices (`kernel/vxdldr.c`, `v86mmgr.c`, `vmmpage.c`, `vmmev.c`, `vxdsys.c`, parts of `vmm.c`, `vpicd.c`, `vm.c`) |
 | [cleanroom/vdd.md](cleanroom/vdd.md) | VDD, mini-VDD, VFLATD (`kernel/vdd.c`) |
-| [cleanroom/configmg.md](cleanroom/configmg.md) | CONFIGMG for display drivers: the PCI display devnode, the 16-bit protected mode API (`kernel/configmg.c`) |
+| [cleanroom/configmg.md](cleanroom/configmg.md) | CONFIGMG: the PCI display devnode, the 16-bit protected mode API, disabled devices, the device status and resources CFGMGR32 gives programs (`kernel/configmg.c`, `w32/cfgmgr32/`) |
 | [cleanroom/disk.md](cleanroom/disk.md) | the kernel's own disks: ATA, the cache, FAT, DOS's redirector interface, volume locks, the Win32 file calls (`kernel/ata.c`, `bcache.c`, `fat.c`, `kfs.c`) |
 | [cleanroom/ifsmgr.md](cleanroom/ifsmgr.md) | IFSMgr and VCACHE for file system drivers: registration and mounting, requests and parsed paths, Win32, DOS and ring-0 callers, hooks, events, the cache blocks (`kernel/ifsmgr.c`, `vcache.c`, `ifs.h`) |
 | [cleanroom/lfn.md](cleanroom/lfn.md) | long file names for DOS programs: INT 21h AX=71xxh on the kernel's drives, paths, searches, aliases (`kernel/lfn.c`) |
@@ -45,11 +45,11 @@ together with its code.
 | [cleanroom/ios.md](cleanroom/ios.md) | the I/O supervisor for Windows 98's layered disk drivers: registration, DCBs and calldowns, requests, the kernel's disks as IOS devices, ESDI_506.PDR for the CD-ROM channel (`kernel/ios.c`, `ios.h`, `iosent.asm`) |
 | [cleanroom/dioc.md](cleanroom/dioc.md) | `DeviceIoControl` from Win32 programs to VxDs: `\\.\NAME` and `\\.\FILE.VXD`, `W32_DEVICEIOCONTROL`, `DIOCParams` (`kernel/dioc.c`, `w32/kernel32/api.c`) |
 | [cleanroom/win16-display.md](cleanroom/win16-display.md) | the Win16 host for display drivers: NE, 32↔16 transitions, KERNEL, DIBENG (`w16/`) |
-| [cleanroom/win16-thunks.md](cleanroom/win16-thunks.md) | flat thunks from Win32 programs to their 16-bit DLLs: `QT_Thunk`, `LoadLibrary16`, thunk compiler pairs (`ThunkConnect32`, `FT_Thunk`, `SMapLS`), the Win16 USER/GDI subset with `Death`/`Resurrection`, INT 21h of 16-bit code (`w32/kernel32/thunk16.c`, `w16/user16.c`, `w16/dos16.c`) |
+| [cleanroom/win16-thunks.md](cleanroom/win16-thunks.md) | flat thunks from Win32 programs to their 16-bit DLLs: `QT_Thunk`, `LoadLibrary16`, thunk compiler pairs (`ThunkConnect32`, `FT_Thunk`, `SMapLS`), the Win16 USER/GDI subset with `Death`/`Resurrection`, INT 21h of 16-bit code; what W16HOST's built-in modules give (stubs, the Win16 lock, dialogs, small modules); Win16 tasks; device property pages and the Device Manager (`w32/kernel32/thunk16.c`, `w16/`, `w32/w16run/`, `tools/control/`) |
 | [cleanroom/typelib.md](cleanroom/typelib.md) | type libraries in `OLEAUT32.DLL`: the MSFT format, `LoadTypeLib`, `RegisterTypeLib` and the registry keys (`w32/oleaut32/typelib.c`) |
 | [cleanroom/szdd.md](cleanroom/szdd.md) | files compressed by `COMPRESS.EXE` (`.DR_`, `.VX_`) on driver disks: the SZDD header and its LZSS (`tools/drvinst/szdd.c`) |
-| [cleanroom/setupx.md](cleanroom/setupx.md) | the Windows 95 setup engine's 16-bit SETUPX for INF installers: INF files, logical disks, `GenInstall`, the copy queue (`w16/setupx16.c`) |
-| [cleanroom/mmsystem-drivers.md](cleanroom/mmsystem-drivers.md) | native Windows 98 sound drivers: the 16-bit installable driver's entry points and messages, what it calls, what its VxD needs from the kernel (`w32/winmm/drv16.c`, `w16/user16.c`) |
+| [cleanroom/setupx.md](cleanroom/setupx.md) | the Windows 95 setup engine's 16-bit SETUPX for INF installers: INF files, logical disks, `GenInstall`, the copy queue, the device installer's `Di*` functions, `InstallHinfSection`, `SUReg*` (`w16/setupx16.c`) |
+| [cleanroom/mmsystem-drivers.md](cleanroom/mmsystem-drivers.md) | native Windows 98 sound drivers: the 16-bit installable driver's entry points and messages, what it calls, what its VxD needs from the kernel, MIDI output and the mixer (`w32/winmm/drv16.c`, `w16/user16.c`) |
 | [cleanroom/ddhal.md](cleanroom/ddhal.md) | DirectDraw over a display driver's own HAL: the escapes, the 16-bit side, the HAL DLL (`w16/ddhal16.c`, `w32/ddraw/native.c`) |
 
 ## Hardware and measurements
