@@ -223,6 +223,15 @@ void kfs_cds_release(u32 d);
 void *kfs_r0_open(const char *full, u32 mode, u32 action, u32 attr, u32 *taken, int *err);
 int kfs_r0_rw(void *h, u32 pos, void *buf, u32 n, int write, u32 *done);
 u32 kfs_r0_size(void *h);
+/* kfs.c for fmap.c: the files pages come from */
+void *kfs_handle_node(u32 h);               /* the client's handle's node, with a reference; NULL if none */
+void kfs_node_release(void *n);
+void kfs_node_flags(void *n, int image, int mapped);
+u32 kfs_node_size(void *n);
+int kfs_node_readable(void *n);
+int kfs_node_runs(void *n, struct swext *ext, u32 max, u32 *cnt, u32 *dev);
+void fmap_file_changed(void *n);            /* fmap.c: a file pages come from was written */
+int bc_busy(void);                          /* bcache.c: inside a call of the cache */
 /* kfs.c for lfn.c: full paths in 8.3 names on the kernel's FAT drives */
 int kfs_lfn_getattr(const char *full, struct dirent *e);
 int kfs_lfn_setattr(const char *full, u8 attr);

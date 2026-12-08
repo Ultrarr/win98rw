@@ -210,6 +210,8 @@ void proc_prio_set(struct proc *p, DWORD c);    /* its priority class, to its th
 void thread_reap(void);
 void thread_kill_others(struct proc *p, u32 code);  /* all of p's threads but the running one */
 u32 k32_vcall(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, u32 *esi, u32 *edi);
+int pe_file_pages(void);                    /* pe.c: W98RW_FILEPAGES is not OFF */
+u32 k32_kio_handle(HANDLE h);               /* api.c: the kernel's handle behind a file handle, 0 if DOS has it */
 int k32_have_vendor(void);
 int k32_reg_str(HKEY root, const char *key, const char *name, char *out, u32 n);   /* nls.c: a REG_SZ value */
 /* nls.c: a win98rw setting, HKLM\\Software\\win98rw\\Settings (a string or a

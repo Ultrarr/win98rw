@@ -399,12 +399,16 @@ EXPORT HFILE WINAPI OpenFile(LPCSTR name, LPOFSTRUCT of, UINT style)
  * into that copy, so views agree with each other. A mapping of a file
  * reads the file when first viewed and writes the bytes back when a
  * writable view is unmapped or flushed; a mapping without a file is
- * memory in the shared arena, found by name from any process. */
+ * memory in the shared arena, found by name from any process. A file on
+ * one of the kernel's drives is not read at the first view: its pages
+ * come from it when first touched (kernel/fmap.c, vendor API 306h), and a
+ * flush writes back only the pages that were written (307h). */
 #define MAX_MAPS 32
 static struct map {
     int refs;               /* handles and views */
     HANDLE file;            /* a duplicate, or INVALID_HANDLE_VALUE */
     u32 size, loaded;
+    int paged;              /* the pages come from the file (fmap.c) */
     u8 *mem;
     int writable, shared;
     u32 mem_h;
@@ -424,8 +428,23 @@ static void map_flush(struct map *m)
     if (m->file == INVALID_HANDLE_VALUE || !m->writable || !m->mem || !m->loaded)
         return;
     DWORD put;
-    SetFilePointer(m->file, 0, NULL, FILE_BEGIN);
-    WriteFile(m->file, m->mem, m->size, &put, NULL);
+    if (!m->paged) {
+        SetFilePointer(m->file, 0, NULL, FILE_BEGIN);
+        WriteFile(m->file, m->mem, m->size, &put, NULL);
+        return;
+    }
+    u32 pages = (m->size + 4095) / 4096;
+    for (u32 p = 0; p < pages; p += 32) {
+        u32 b = (u32)m->mem + p * 4096, c = pages - p < 32 ? pages - p : 32, d = 0;
+        if (k32_vcall(0x307, &b, &c, &d, NULL, NULL))
+            d = ~0u;
+        for (u32 i = 0; i < c; i++)
+            if (d >> i & 1) {
+                u32 at = (p + i) * 4096, n = m->size - at < 4096 ? m->size - at : 4096;
+                SetFilePointer(m->file, (LONG)at, NULL, FILE_BEGIN);
+                WriteFile(m->file, m->mem + at, n, &put, NULL);
+            }
+    }
 }
 
 void map_release(u16 ref)
@@ -544,9 +563,14 @@ EXPORT LPVOID WINAPI MapViewOfFileEx(HANDLE h, DWORD access, DWORD hi, DWORD lo,
         }
     }
     if (!m->loaded) {
-        DWORD got = 0;
-        SetFilePointer(m->file, 0, NULL, FILE_BEGIN);
-        ReadFile(m->file, m->mem, m->size, &got, NULL);
+        u32 b = (u32)m->mem, c = (m->size + 4095) / 4096, d = k32_kio_handle(m->file), si = 0, di = m->size;
+        if (d && pe_file_pages() && k32_vcall(0x306, &b, &c, &d, &si, &di) == 0 && c == (m->size + 4095) / 4096) {
+            m->paged = 1;
+        } else {
+            DWORD got = 0;
+            SetFilePointer(m->file, 0, NULL, FILE_BEGIN);
+            ReadFile(m->file, m->mem, m->size, &got, NULL);
+        }
         m->loaded = 1;
     }
     int v = 0;

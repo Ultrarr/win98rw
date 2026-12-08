@@ -351,6 +351,8 @@ static u32 kio_of(HANDLE h)
     return handles[i].dos;
 }
 
+u32 k32_kio_handle(HANDLE h) { return kio_of(h); }   /* compat.c: file mappings */
+
 /* a path call (428h with op), or -1 when DOS is to answer */
 static int kio_pathop(LPCSTR name, u32 op, u32 *ecx, u32 *edx, u32 *edi)
 {

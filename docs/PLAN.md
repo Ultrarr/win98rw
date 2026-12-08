@@ -120,6 +120,11 @@ Done:
   a 64 KiB page frame and UMBs linked into DOS's chain, taken from upper
   memory pages where nothing answers (or the ranges `W98RW_UMB` names);
   each VM has its own handles, mapping and copy of upper memory.
+- Pages of files ([SWAP.md](SWAP.md#pages-of-files), `kernel/fmap.c`):
+  programs' code and data and views of file mappings are read from their
+  files when first touched, and unwritten pages are dropped instead of
+  written to the swap file; a running program's file is not opened for
+  writing (`FILEPAGES` on the settings page turns it off).
 - The sound card for one user at a time (#190, [SOUNDARB.md](SOUNDARB.md)):
   a DOS VM that touches the Sound Blaster first has it until its program
   ends, WINMM while it plays or records; the others do not see the card
@@ -271,9 +276,10 @@ Left:
   queue, only releases from the kernel's keyboard state; keys the BIOS
   keeps to itself reach no program, and `GetAsyncKeyState` follows the
   messages a program has read
-- [ ] Program images and file mappings are read into memory whole when
-  loaded or viewed, not paged in from the file (their pages do go to the
-  swap file, [SWAP.md](SWAP.md), like any other memory)
+- [x] Program images and file mappings are paged in from their files
+  when first touched; unwritten pages are dropped, not swapped
+  ([SWAP.md](SWAP.md#pages-of-files)). Programs on a CD or on drives DOS
+  serves are still read whole
 - [ ] A more compact registry tree (a full 1 MB SYSTEM.DAT takes about as
   much heap)
 - [ ] The Winamp browser window stays empty (it hosts Internet Explorer)
@@ -459,8 +465,8 @@ Left:
   TEB)
 - [ ] A disk read stops every thread for one kernel call (the kernel has
   one stack): `ReadFile` and `WriteFile` let the others run between
-  their 32 KiB chunks (#191), but loading a program's image and
-  bringing a page back from the swap file still go in one piece; a long
+  their 32 KiB chunks (#191), but a page brought back from the swap
+  file or from a program's file is still read in one call; a long
   call inside a system DLL stops them too (the watchdog only ends one
   that never comes back, #188)
 

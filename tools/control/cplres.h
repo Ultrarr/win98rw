@@ -192,5 +192,6 @@
 #define S_OPT_EMS 1204
 #define S_OPT_UMB 1208
 #define S_OPT_SNDARB 1212
+#define S_OPT_FILEPAGES 1216
 
 #endif
