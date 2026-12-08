@@ -14,6 +14,9 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #ifdef FM_KERNEL                        /* in PORTCLS.SYS: ntkern/portcls/midiports.cpp */
 #include "fmkern.h"
+#define arb_take() 1                    /* the kernel's arbiter is WINMM's business */
+#define arb_give() ((void)0)
+#define arb_ports(b, n) ((void)0)
 #else
 #include "winmm.h"
 #define FM 0x388
@@ -104,14 +107,27 @@ static void wr(u32 bank, u8 r, u8 d)
         (void)inb(FM);
 }
 
+static int probe_chip(const char *e);
+
 int fm_probe(void)
 {
     if (state)
         return state < 3;
-    state = 3;
     char e[8] = "";
-    if (env_get("W98RW_FM", e, sizeof e) && e[0] == '0')
+    if (env_get("W98RW_FM", e, sizeof e) && e[0] == '0') {
+        state = 3;
         return 0;
+    }
+    if (!arb_take())
+        return 0;                       /* a DOS VM has the card: not now */
+    state = 3;
+    int ok = probe_chip(e);
+    arb_give();
+    return ok;
+}
+
+static int probe_chip(const char *e)
+{
     wr(0, 4, 0x60);                     /* both timers off, then the IRQ flags cleared */
     wr(0, 4, 0x80);
     u8 s1 = inb(FM);
@@ -126,6 +142,7 @@ int fm_probe(void)
     state = (s1 & 0x06) || e[0] == '2' ? 1 : 2;     /* the OPL3 has no bits 1 and 2; W98RW_FM=2: an OPL2 */
     nv = state == 2 ? 18 : 9;
     dbgout("winmm: %s FM synthesizer at %x\n", state == 2 ? "OPL3" : "OPL2", FM);
+    arb_ports(FM, 4);
     fm_reset();
     return 1;
 }

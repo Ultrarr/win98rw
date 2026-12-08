@@ -2134,6 +2134,7 @@ static void host_end(void)
     frame_free(V2P(h->pdes));
     h->vm->dh = NULL;
     kprintf("dpmi: VM %u's host is gone\n", h->vm->id);
+    sndarb_exit(h->vm, 0);          /* its program had the sound card: no more */
     host_tabs_free(h);
     frame_free_contig(V2P(h), host_pages());
     for (u32 i = 0; i < MAX_VMS; i++)

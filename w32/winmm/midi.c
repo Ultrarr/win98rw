@@ -201,6 +201,8 @@ EXPORT MMRESULT WINAPI midiOutOpen(LPHMIDIOUT ph, UINT id, DWORD_PTR cb, DWORD_P
     struct mout *m = &mo[k - 1];
     if (m->magic)
         return MMSYSERR_ALLOCATED;
+    if (k == K_FM && !arb_take())
+        return MMSYSERR_ALLOCATED;      /* a DOS VM has the card (and its OPL) */
     if (k == K_WDM) {
         MMRESULT r = (MMRESULT)wdm_midi_open();
         if (r)
@@ -235,8 +237,10 @@ EXPORT MMRESULT WINAPI midiOutClose(HMIDIOUT h)
     if (!m)
         return MMSYSERR_INVALHANDLE;
     m->magic = 0;
-    if (m->kind == K_FM)
+    if (m->kind == K_FM) {
         fm_all_off();
+        arb_give();
+    }
     if (m->kind == K_SPK)
         spk_all_off();
     if (m->kind == K_WDM)

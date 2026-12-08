@@ -128,6 +128,9 @@ struct rec {
 extern struct rec rec;
 
 int card_probe(void);                   /* 1 if a card answers */
+void arb_ports(u32 base, u32 n);        /* the card's ports, for the kernel's arbiter */
+int arb_take(void);                     /* 0: a DOS VM has the card */
+void arb_give(void);
 int card_supports(const struct pcm *f); /* plays this format natively */
 int card_open(const struct pcm *f);     /* starts the ring playing silence; 0 = MMSYSERR_NOERROR */
 void card_close(void);
