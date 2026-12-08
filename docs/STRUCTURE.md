@@ -120,6 +120,7 @@ is no longer shared.
 | `vm.c` | several VMs: memory, scheduler, shared DOS, screens, keyboard, DOS windows for the GUI (INT 2Fh AH=D9h) |
 | `vpic.c`, `vtd.c`, `vdmad.c` | virtual PIC, timer and DMA for each VM |
 | `xms.c` | XMS 3.0 |
+| `ems.c` | EMS 4.0 (INT 67h) and upper memory blocks, one set per VM ([EMS.md](EMS.md)) |
 | `dpmi.c` | DPMI 0.9 host; process address spaces; P6 instruction emulation; the "W98RW" vendor entry (INT 2Fh AX=168Ah); client threads and address spaces (vendor API 300h–31Eh); the tables of memory blocks, address spaces and threads grow on demand in the kernel heap (`host_grow`); the scheduler runs the ready thread of the highest priority when a quantum ends; a host of its own for every DOS VM's client (IOPL 0, virtual interrupt flag, IRQs from real mode, real-mode callbacks, [DOSRUN.md](DOSRUN.md#dpmi-in-dos-windows)); handing the machine to a DOS program with DPMI and bringing the desktop back (vendor API 320h/321h, an option) |
 | `lz4.c` | LZ4 block compression for the desktop's image ([DOSRUN.md](DOSRUN.md)) |
 | `swap.c` | the swap file: made when first needed, its runs on the disk, slots, paging out by the clock in batches and back in on a fault ([SWAP.md](SWAP.md)) |
@@ -281,6 +282,7 @@ line. Its runs are in groups (`TEST_GROUPS=`, all by default):
 | `HDTEST` | `tests/hdtest.asm` | the hard disk from VM 1: INT 13h (CHS and LBA) for the disk and the floppy, a program on C: starts, files on C: can be read and written |
 | `C:\FS\FSTEST` + `FSLOCK.COM` | `tests/fstest.c`, `tests/fslock.asm` | the kernel's own disk from Win32 and DOS: files, directories, long names, listing, rename and move, free space, DOS and Win32 on the same file, the volume lock |
 | `XMSTEST` | `tests/xmstest.asm` | XMS: blocks, moves, locking, resizing past free memory, HMA, A20 |
+| `EMSTEST` | `tests/emstest.asm` | EMS 4.0 and upper memory blocks: the driver, mapping, maps, moves, a UMB through DOS, a second VM with its own EMS and UMBs ([EMS.md](EMS.md#tests)); the main run sets `W98RW_UMB=D000-E6FF` (QEMU's free pages read 00h) |
 | `PICTEST` | `tests/pictest.asm` | moving the PIC base to 50h and back |
 | `DPMITEST` | `tests/dpmitest.asm` | 32-bit DPMI client: descriptors, memory, IRQs, real-mode calls; `DPMITEST /B` (a stack in unmapped memory) and `/K` (a stack in the kernel) break their own stack and must be ended by the host with DOS going on |
 | `VMTEST` | `tests/vmtest.asm` | two VMs: shared DOS, separate timers and current directories, screen switching |
@@ -373,7 +375,8 @@ Useful when debugging:
   hangs; `QEMU=` another binary, `LOGS=` the log folder;
 - `scripts/vxd-survey.sh DIR`: run each VxD from a folder (a local
   Windows 98) and see which services it is missing; with `--iosubsys`
-  each goes to `SYSTEM\IOSUBSYS` and the kernel's IOS loads it;
+  each goes to `SYSTEM\IOSUBSYS` and the kernel's IOS loads it; last
+  results in [VXD-SURVEY.md](VXD-SURVEY.md);
 - in `/T` mode the kernel log goes to the QEMU debug console
   (`-debugcon file:...`); do not use `/T` on real hardware.
 

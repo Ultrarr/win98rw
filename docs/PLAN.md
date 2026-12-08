@@ -30,7 +30,7 @@ wizards.
 | # | Stage | Status |
 |---|---|---|
 | 1 | Test bench: container build, CI, tests in QEMU, 86Box profiles, the Windows 98 reference | done |
-| 2 | Kernel instead of VMM32: V86, XMS, DPMI, DOS machines, its own disks, CD-ROM drives, USB and the swap file | done; left: EMS and upper memory blocks for DOS VMs |
+| 2 | Kernel instead of VMM32: V86, XMS, DPMI, DOS machines, its own disks, CD-ROM drives, USB and the swap file | done; left: the sound card shared by DOS VMs and WINMM |
 | 3 | VxD drivers: LE loader, VMM services, the built-in VxDs (IOS, IFSMgr and VCACHE among them), registry and SYSTEM.INI | `SB16.VXD`, display mini-VDDs and Windows 98's disk drivers run, Win32 programs reach VxDs, file system drivers mount volumes; left: Windows 98's CDFS and VFAT, real-mode initialisation |
 | 4 | Win32: the system DLLs, processes, threads, exceptions; the Win16 that drivers and installers need | Winamp, IrfanView, GTA, 3DMark99 Max, 3DMark2000 and PCMark2002 run, the Visual C++ runtimes install, 16-bit installers and property pages of drivers run; left: see below |
 | 5 | Shell and programs: SHELL, FM, CONTROL (with the Device Manager), REGEDIT, the DOS window | first versions done |
@@ -115,12 +115,14 @@ Done:
   pages of Win32 programs go to `C:\pagefile.swap`
   (32 MiB by default) and come back on a fault, so programs can commit
   more memory than the machine has.
+- Expanded memory and upper memory blocks for every DOS VM (#187,
+  [EMS.md](EMS.md)): LIM EMS 4.0 on INT 67h with the `EMMXXXX0` device,
+  a 64 KiB page frame and UMBs linked into DOS's chain, taken from upper
+  memory pages where nothing answers (or the ranges `W98RW_UMB` names);
+  each VM has its own handles, mapping and copy of upper memory.
 
 Left:
 
-- [ ] Expanded memory (EMS 4.0, INT 67h) and upper memory blocks for DOS
-  VMs: Windows 98 gives every DOS window EMS, here DOS programs that need
-  it do not run
 - [ ] A DOS VM and WINMM can drive the same sound card at once: nothing
   arbitrates the card's ports unless the card's own VxD is loaded
 - [ ] The swap file does not grow: a fixed size (32 MiB by default)
@@ -151,12 +153,15 @@ Done:
   VxDs (#150), nested execution into a protected-mode driver (#158)
   ([cleanroom/vxd-services.md](cleanroom/vxd-services.md)).
 - `scripts/vxd-survey.sh DIR` runs each VxD of a local Windows 98 on its
-  own. Last run (after #11): 26 initialise, 39 fail (most need IOS).
-  `--iosubsys` puts each in `SYSTEM\IOSUBSYS` for the kernel's IOS:
-  with IOS, 10 of Windows 98's 13 disk drivers there register
-  (`ESDI_506.PDR`, `DISKTSD`, `DISKVSD`, `CDTSD`, `CDVSD`, `APIX`,
-  `VOLTRACK`, `SCSI1HLP`, `SMARTVSD`, `ATAPCHNG`); `SCSIPORT.PDR`,
-  `HSFLOP.PDR` and `RMM.PDR` do not yet.
+  own ([VXD-SURVEY.md](VXD-SURVEY.md)). Last run (2026-12-08, after
+  #184): of 49 VxDs in `SYSTEM` and `SYSTEM\VMM32`, 23 run alone and 26
+  with VCOMM loaded first; 7 are built into the kernel; the rest are
+  networking and modems, two devices of the `VMM32.VXD` bundle (VFAT,
+  VFD), `PCI`, two joystick minidrivers, and two that need more than the
+  loader's 1 KiB global V86 data pool (`NDIS2SUP`, `VRTWD.386`).
+  `--iosubsys` puts each in `SYSTEM\IOSUBSYS` for the kernel's IOS: 15
+  of the 19 drivers there register; `CDFS` fails its init, and our IOS
+  does not load `SCSIPORT.PDR`, `HSFLOP.PDR` or `RMM.PDR`.
 - IFSMgr, VCACHE and VCDFSD are built in (#163, #164); what they do is
   under stage 2.
 
