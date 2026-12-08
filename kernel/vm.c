@@ -362,6 +362,7 @@ static void apply_traps(void)
     vga_traps(vm_cur != vm_focus);
     vdmad_trap(vm_cur->id != 1);
     vmm_io_traps(vm_cur);           /* ports VxDs trap per VM (local trapping) */
+    sndarb_traps(vm_cur);           /* the sound card: direct for the VM that has it */
 }
 
 /* ----------------------------------------------------------- the EBDA
@@ -1319,6 +1320,7 @@ static void vm_exit(struct regs *r)
     struct vm *v = vm_cur;
     if (v->id == 1) { api_fail(r, 1); return; }
     dpmi_vm_exit(v);                /* its DPMI client and host, if any */
+    sndarb_exit(v, 0);              /* the sound card, if it had it */
     kprintf("vm: VM %u exits\n", v->id);
     vpicd_vm_gone(v);
     v->state = VM_ZOMBIE;

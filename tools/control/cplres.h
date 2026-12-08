@@ -191,5 +191,6 @@
 #define S_OPT_SWAPFILE 1200
 #define S_OPT_EMS 1204
 #define S_OPT_UMB 1208
+#define S_OPT_SNDARB 1212
 
 #endif

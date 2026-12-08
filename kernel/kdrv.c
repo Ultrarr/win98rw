@@ -279,6 +279,10 @@ int kdrv_cache_range(u32 phys, u32 size, u32 type)
 void kdrv_vendor_call(struct regs *r)
 {
     u32 irq = r->ebx;
+    if (r->eax >= 0x418 && r->eax <= 0x41B) {
+        sndarb_vendor_call(r);      /* sndarb.c */
+        return;
+    }
     if (r->eax >= 0x410) {
         input_vendor_call(r);       /* input.c */
         return;

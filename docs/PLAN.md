@@ -30,7 +30,7 @@ wizards.
 | # | Stage | Status |
 |---|---|---|
 | 1 | Test bench: container build, CI, tests in QEMU, 86Box profiles, the Windows 98 reference | done |
-| 2 | Kernel instead of VMM32: V86, XMS, DPMI, DOS machines, its own disks, CD-ROM drives, USB and the swap file | done; left: the sound card shared by DOS VMs and WINMM |
+| 2 | Kernel instead of VMM32: V86, XMS, DPMI, DOS machines, its own disks, CD-ROM drives, USB and the swap file | done |
 | 3 | VxD drivers: LE loader, VMM services, the built-in VxDs (IOS, IFSMgr and VCACHE among them), registry and SYSTEM.INI | `SB16.VXD`, display mini-VDDs and Windows 98's disk drivers run, Win32 programs reach VxDs, file system drivers mount volumes; left: Windows 98's CDFS and VFAT, real-mode initialisation |
 | 4 | Win32: the system DLLs, processes, threads, exceptions; the Win16 that drivers and installers need | Winamp, IrfanView, GTA, 3DMark99 Max, 3DMark2000 and PCMark2002 run, the Visual C++ runtimes install, 16-bit installers and property pages of drivers run; left: see below |
 | 5 | Shell and programs: SHELL, FM, CONTROL (with the Device Manager), REGEDIT, the DOS window | first versions done |
@@ -120,11 +120,13 @@ Done:
   a 64 KiB page frame and UMBs linked into DOS's chain, taken from upper
   memory pages where nothing answers (or the ranges `W98RW_UMB` names);
   each VM has its own handles, mapping and copy of upper memory.
+- The sound card for one user at a time (#PRNUM, [SOUNDARB.md](SOUNDARB.md)):
+  a DOS VM that touches the Sound Blaster first has it until its program
+  ends, WINMM while it plays or records; the others do not see the card
+  or are told it is busy.
 
 Left:
 
-- [ ] A DOS VM and WINMM can drive the same sound card at once: nothing
-  arbitrates the card's ports unless the card's own VxD is loaded
 - [ ] The swap file does not grow: a fixed size (32 MiB by default)
 
 ## Stage 3. VxD drivers

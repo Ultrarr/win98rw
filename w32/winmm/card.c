@@ -203,12 +203,40 @@ int pci_find(const u32 *ids, u32 *dev, u32 *id)
     return 0;
 }
 
+/* ------------------------------------------------- the card and DOS VMs
+ * The kernel gives the card to WINMM or to one DOS VM (kernel/sndarb.c,
+ * vendor API 418h-41Ah): we tell it the card's ports, and take the card
+ * while we play, record or have the FM synthesizer open. A DOS VM that
+ * has it makes us answer "allocated". */
+
+void arb_ports(u32 base, u32 n)
+{
+    u32 b = base, c = n;
+    vendor(0x418, &b, &c, NULL, 0);
+}
+
+int arb_take(void)
+{
+    u32 b = 0;
+    if (vendor(0x419, &b, NULL, NULL, 0) != 170)
+        return 1;                       /* ours (or a kernel without the arbiter) */
+    dbgout("winmm: the sound card is in use by DOS VM %u\n", b);
+    return 0;
+}
+
+void arb_give(void)
+{
+    vendor(0x41A, NULL, NULL, NULL, 0);
+}
+
 /* ----------------------------------------------------------- the card */
 
 int card_probe(void)
 {
     if (card.probed)
         return card.present;
+    if (!arb_take())
+        return 0;                       /* a DOS VM has the card: not now */
     card.probed = 1;
     char want[16];
     env_get("W98RW_SOUND", want, sizeof want);  /* wdm, native, sb, wss, ac97, spk or none */
@@ -220,10 +248,18 @@ int card_probe(void)
             card.drv = d;
             card.present = 1;
             dbgout("winmm: %s (%s)\n", card.name, d->id);
-            return 1;
+            if (d == &sb_drv) {
+                arb_ports(card.base, 16);
+                if (card.mpu)
+                    arb_ports(card.mpu, 2);
+            } else if (d == &wss_drv) {
+                arb_ports(card.base, 8);
+            }
+            break;
         }
     }
-    return 0;
+    arb_give();
+    return card.present;
 }
 
 int card_supports(const struct pcm *f)
@@ -296,6 +332,8 @@ int card_open(const struct pcm *f)
         return WAVERR_BADFORMAT;
     if (!card_ring_ready())
         return MMSYSERR_NOMEM;
+    if (!arb_take())
+        return MMSYSERR_ALLOCATED;
     card.hw = *f;
     u32 frame = pcm_frame(f);
     card.guard = (256 + frame - 1) / frame * frame;
@@ -310,6 +348,7 @@ int card_open(const struct pcm *f)
     if (r) {
         card.open = 0;
         card.owner = 0;
+        arb_give();
         return r;
     }
     card.running = 1;
@@ -323,6 +362,7 @@ void card_close(void)
     card.drv->stop();
     card.open = card.running = card.paused = 0;
     card.owner = 0;
+    arb_give();
 }
 
 void card_pause(int on)
@@ -473,6 +513,8 @@ int rec_claim(void)
         return MMSYSERR_ALLOCATED;
     if (!card_ring_ready() || !rec_ring_ready())
         return MMSYSERR_NOMEM;
+    if (!arb_take())
+        return MMSYSERR_ALLOCATED;
     rec.open = 1;
     rec.owner = me();
     return MMSYSERR_NOERROR;
@@ -481,6 +523,8 @@ int rec_claim(void)
 void rec_release(void)
 {
     rec_card_stop();
+    if (rec.open)
+        arb_give();
     rec.open = 0;
     rec.owner = 0;
 }
