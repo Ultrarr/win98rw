@@ -31,9 +31,16 @@
  * dpmi.c). The kernel's own allocations never wait for the disk: they
  * stop KFLOOR frames short of the end instead.
  *
+ * Growth: when a program commits more than the file and the free memory
+ * can back, the file grows (swap_prepare_for, from the same places that
+ * make it): by what is missing, at least GROW_MIN, while it stays within
+ * half of the drive's room (its free room and the file itself) and
+ * MAX_MB. A request that would not fit even then grows nothing. The
+ * next start of win98rw makes it its set size again.
+ *
  * Settings (docs/SETTINGS.md): W98RW_SWAP=OFF turns it off;
  * W98RW_SWAPSIZE the file's size in MiB (default 32, at most half of the
- * free room on the drive);
+ * free room on the drive); W98RW_SWAPGROW=OFF keeps it at that size;
  * W98RW_SWAPFILE another full path on a drive of the kernel's ATA disks. */
 #include "kernel.h"
 #include "kfs.h"
@@ -41,10 +48,14 @@
 const char *vmm_getenv(const char *name);   /* vmm.c */
 
 #define SWAP_BATCH 16               /* pages written in one go (our choice) */
-#define MAX_EXT 256                 /* runs of the file on the disk */
+#define MAX_EXT 1024                /* runs of the file on the disk */
+#define MAX_MB 1024                 /* the most the file is made or grows to */
+#define GROW_MIN 2048               /* pages (8 MiB) the file grows by at least (our choice) */
 #define SLOT_SECS 8                 /* 4 KiB in 512-byte sectors */
 
 static u32 want_pages;              /* the size asked for (0: off) */
+static int grow = 1;                /* W98RW_SWAPGROW */
+static u32 st_grown;
 static char path[128] = "C:\\pagefile.swap";
 static int opened, failed, busy;
 static u32 dev, vol;
@@ -77,12 +88,14 @@ void swap_init(void)
             mb = mb * 10 + (u32)(*e - '0');
     if (!mb)
         mb = 32;                    /* Egor's default (06.12) */
-    if (mb > 1024)
-        mb = 1024;
+    if (mb > MAX_MB)
+        mb = MAX_MB;
+    if ((e = vmm_getenv("W98RW_SWAPGROW")) != NULL && (ieq(e, "OFF") || ieq(e, "0")))
+        grow = 0;
     if ((e = vmm_getenv("W98RW_SWAPFILE")) != NULL && e[0] && e[1] == ':' && strlen(e) < sizeof path)
         memcpy(path, e, strlen(e) + 1);
     want_pages = mb * 256;
-    kprintf("swap: up to %u MiB in %s, made when first needed\n", mb, path);
+    kprintf("swap: %u MiB in %s, made when first needed%s\n", mb, path, grow ? ", grows when short" : "");
 }
 
 int swap_active(void) { return want_pages && !failed; }
@@ -284,6 +297,74 @@ int swap_prepare(void)
     return ok;
 }
 
+/* The file grows so that `need` more pages can be promised: what is
+ * missing (at least GROW_MIN), if half of the drive's room allows it. Only
+ * from a place where the file system may be used. 1 if it grew. */
+static int swap_grow(u32 need)
+{
+    if (!grow || !opened || failed || busy || ata_sync_busy() || !kfs_vol_ours(vol))
+        return 0;
+    u32 have = mm_commit_frames();
+    if (have >= need)
+        return 1;
+    u32 add = need - have;
+    if (add < GROW_MIN)
+        add = GROW_MIN;
+    add = (add + 255) & ~255u;
+    u32 drive = (u32)((path[0] | 0x20) - 'a');
+    u64 room = kfs_free_bytes(drive) + (u64)nslots * 4096;
+    u64 limit = room / 2 / 4096;
+    if (limit > (u64)MAX_MB * 256)
+        limit = (u64)MAX_MB * 256;
+    if (nslots + add > limit) {
+        if (nslots + (need - have) > limit)
+            return 0;               /* not even all of the room would do */
+        add = (u32)limit - nslots;
+    }
+    u32 pages = nslots + add;
+    struct swext *e = heap_alloc(MAX_EXT * sizeof *e, 0);
+    u32 *nb = heap_alloc((pages + 31) / 32 * 4, 1);
+    if (!e || !nb) {
+        heap_free(e);
+        heap_free(nb);
+        return 0;
+    }
+    busy = 1;
+    u32 t0 = vtd_ms(), d, v, n;
+    static char sp[128];
+    int k = lfn_kernel_short(path, sp, sizeof sp, A_HID | A_SYS, 0);
+    if (!k)
+        k = kfs_swapfile(sp, pages * 4096, &d, &v, e, MAX_EXT, &n);
+    busy = 0;
+    if (k || d != dev) {
+        /* the old runs are as they were: the clusters it had come first */
+        kprintf("swap: %s cannot grow to %u MiB (error %u)\n", path, pages / 256, k);
+        heap_free(e);
+        heap_free(nb);
+        return 0;
+    }
+    memcpy(nb, bits, (nslots + 31) / 32 * 4);
+    heap_free(bits);
+    heap_free(ext);
+    bits = nb;
+    ext = e;
+    next = n;
+    nfree += pages - nslots;
+    nslots = pages;
+    st_grown++;
+    kprintf("swap: %s grew to %u MiB in %u pieces, %u ms\n", path, nslots / 256, next, vtd_ms() - t0);
+    return mm_commit_frames() >= need;
+}
+
+/* swap_prepare, and the file grown if `need` pages cannot be promised
+ * yet (dpmi.c: a commit that failed). 1 if they can now. */
+int swap_prepare_for(u32 need)
+{
+    if (!swap_prepare())
+        return 0;
+    return mm_commit_frames() >= need || swap_grow(need);
+}
+
 /* Free slots that may back promises of frames (mm.c): none while the
  * desktop's pages cannot go out (dosrun has them), or after a failure. A
  * few are kept back for the pages of the kernel's own needs. */
@@ -333,7 +414,7 @@ void swap_report(void)
 {
     if (!opened)
         return;
-    kprintf("swap: %u of %u pages in use, %u out (%u writes, %u ms), %u in (%u ms), %u file pages dropped\n",
-            nslots - nfree, nslots, st_out, st_writes, st_ms_out, st_in, st_ms_in, st_dropped);
+    kprintf("swap: %u of %u pages in use (grew %u times), %u out (%u writes, %u ms), %u in (%u ms), %u file pages dropped\n",
+            nslots - nfree, nslots, st_grown, st_out, st_writes, st_ms_out, st_in, st_ms_in, st_dropped);
     fmap_report();
 }

@@ -7,6 +7,9 @@
  *   - a file is written from memory that was paged out and read back into
  *     memory that was paged out (the kernel's disk transfers into a
  *     program's buffer: kfs.c disk_rw);
+ *   - more than the swap file holds is committed: the file grows (the
+ *     setting SWAPGROW, on by default) and every page is right, the new
+ *     part of the file too;
  *   - a second process (SWAPTEST /C) takes most of the memory while the
  *     first one waits: the first one's pages go out while its address
  *     space is not the running one, and are all there afterwards;
@@ -289,6 +292,39 @@ void __stdcall start(void)
     note("%lu MiB with %lu KiB of memory and %lu KiB free: %lu of %lu swap pages in use, %lu ms",
          nblocks, phys, freek, i1.swap - i1.swap_free, i1.swap, GetTickCount() - t0);
     file_pages_after(&i1);
+
+    /* past the file's room: it grows */
+    u32 more = nblocks + i1.swap_free * 4 / 1024 + 8;
+    if (more > MAX_BLOCKS)
+        more = MAX_BLOCKS;
+    u32 had = nblocks;
+    take(more);
+    struct info ig, iu;
+    mem_info(&ig);
+    fill(0x5EED0003);
+    bad = verify(0x5EED0003);
+    CHECK(bad == 0, "%lu pages lost with the grown swap file", bad);
+    mem_info(&iu);
+    /* it may have grown already (W32TEST takes all there is first) and be
+     * at its limit now, half of the drive's room: then its grown part must
+     * be in use */
+    char sz[16];
+    u32 set = 32 * 256;
+    if (GetEnvironmentVariableA("W98RW_SWAPSIZE", sz, sizeof sz) && sz[0] >= '1' && sz[0] <= '9') {
+        set = 0;
+        for (char *q = sz; *q >= '0' && *q <= '9'; q++)
+            set = set * 10 + (u32)(*q - '0');
+        set *= 256;
+    }
+    CHECK((nblocks > had && ig.swap > i0.swap) || (ig.swap > set && iu.swap - iu.swap_free > set),
+          "the swap file did not grow: %lu of %lu MiB, %lu pages (%lu at the start, %lu set, %lu in use)",
+          nblocks, more, ig.swap, i0.swap, set, iu.swap - iu.swap_free);
+    note("the swap file grew from %lu to %lu MiB (%lu set); %lu MiB more committed, %lu MiB of it in use",
+         i0.swap / 256, ig.swap / 256, set / 256, nblocks - had, (iu.swap - iu.swap_free) / 256);
+    while (nblocks > had)
+        VirtualFree(blocks[--nblocks], 0, MEM_RELEASE);
+    fill(0x5EED0001);
+    mem_info(&i1);
 
     /* a file from the first block (paged out by now) and back into the
      * second one (paged out too) */
