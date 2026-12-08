@@ -153,10 +153,11 @@ With the switch off GDI32 still loads the DLL to know the fonts (about
 
 ## Keyboard layout
 
-`w32/user32/kbd.c`. Keys come from the BIOS (which only knows US); while
-the Russian layout is active, the characters of the keys come from the
-ЙЦУКЕН table (code page 1251), and the virtual key codes stay the same, as
-in Windows.
+`w32/user32/kbd.c`. Keys come from the kernel's queue of scan codes
+(`w32/user32/msg.c`), and USER32 gives them the US layout's characters;
+while the Russian layout is active, the characters come from the ЙЦУКЕН
+table (code page 1251), and the virtual key codes stay the same, as in
+Windows.
 
 - Layouts and the switching hotkey are kept where Windows 98 keeps them:
 

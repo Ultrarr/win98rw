@@ -6,7 +6,8 @@
  * moves the mouse through the QEMU monitor (sendkey, mouse_move,
  * mouse_button). Checked: immediate and buffered data, sequence numbers
  * and times, event notification, a DirectInput 8 action map, the
- * exclusive mouse, losing the foreground. Joysticks: QEMU has no game
+ * exclusive mouse, losing the foreground; the same keys as USER32's
+ * window messages and GetAsyncKeyState. Joysticks: QEMU has no game
  * port, so a joystick is configured in the registry as the control panel
  * does it and must show in WINMM and DirectInput as not plugged in.
  *
@@ -97,9 +98,16 @@ static ULONG refs(void *iface)
 static void pump(void)
 {
     MSG m;
-    for (int i = 0; i < 200 && PeekMessageA(&m, NULL, 0, 0, PM_REMOVE); i++)
+    for (int i = 0; i < 200 && PeekMessageA(&m, NULL, 0, 0, PM_REMOVE); i++) {
+        TranslateMessage(&m);
         DispatchMessageA(&m);
+    }
 }
+
+/* the window messages of t_keys' keys */
+static int msg_a_down, msg_a_repeat, msg_a_up, msg_shift, msg_right_ext;
+static char typed[64];
+static int ntyped;
 
 static int same(const GUID *a, const GUID *b)
 {
@@ -381,7 +389,8 @@ static void t_keys(void)
         { DIK_A, 0x80 }, { DIK_A, 0 }, { DIK_LSHIFT, 0x80 }, { DIK_B, 0x80 }, { DIK_B, 0 }, { DIK_LSHIFT, 0 },
         { DIK_RIGHT, 0x80 }, { DIK_RIGHT, 0 },
     };
-    int got = 0, saw_held = 0, signalled = 0;
+    int got = 0, saw_held = 0, signalled = 0, saw_async = 0;
+    msg_a_down = msg_a_repeat = msg_a_up = msg_shift = msg_right_ext = ntyped = 0;
     DWORD last_seq = 0, last_t = 0, t0 = GetTickCount();
     while (got < 8 && GetTickCount() - t0 < 20000) {
         if (WaitForSingleObject(ev, 50) == WAIT_OBJECT_0)
@@ -391,6 +400,8 @@ static void t_keys(void)
         HR(IDirectInputDevice_GetDeviceState(kbd, sizeof keys, keys), DI_OK);
         if (keys[DIK_A] == 0x80 && got == 1)
             saw_held = 1;
+        if (got == 1 && (GetAsyncKeyState('A') & 0x8000))
+            saw_async = 1;
         DIDEVICEOBJECTDATA od[8];
         DWORD n = 8;
         HRESULT r = IDirectInputDevice_GetDeviceData(kbd, sizeof od[0], od, &n, 0);
@@ -412,6 +423,20 @@ static void t_keys(void)
     CHECK(got == 8, "%d of 8 key events came", got);
     CHECK(saw_held, "A held down not seen by GetDeviceState");
     CHECK(signalled > 0, "the notification event was never set");
+    /* and the window's messages: A repeats while held (the keyboard's
+     * delay and speed), WM_CHAR a and B, Shift on its own, the grey Right
+     * as an extended key; GetAsyncKeyState saw A down without a message */
+    for (int i = 0; i < 10; i++) {
+        pump();
+        Sleep(20);
+    }
+    typed[ntyped] = 0;
+    note("messages: A down %d, repeats %d, up %d, Shift %d, Right %d, typed \"%s\"", msg_a_down, msg_a_repeat,
+         msg_a_up, msg_shift, msg_right_ext, typed);
+    CHECK(msg_a_down == 1 && msg_a_repeat >= 3 && msg_a_up == 1, "WM_KEYDOWN/WM_KEYUP of A held for a second");
+    CHECK(ntyped >= 4 && typed[0] == 'a' && typed[ntyped - 1] == 'B', "WM_CHAR: \"%s\"", typed);
+    CHECK(msg_shift == 1 && msg_right_ext == 1, "Shift and the grey Right");
+    CHECK(saw_async, "GetAsyncKeyState('A') while A was held");
     /* the same keys through the DI8 action map: A, A up, Right, Right up */
     DIDEVICEOBJECTDATA od[16];
     DWORD n = 16;
@@ -723,7 +748,25 @@ static void live(void)
         IDirectInputDevice_Release(j);
 }
 
-static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) { return DefWindowProcA(h, m, wp, lp); }
+static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    switch (m) {
+    case WM_KEYDOWN:
+        if (wp == 'A')
+            (lp & 0x40000000) ? msg_a_repeat++ : msg_a_down++;
+        msg_shift += wp == VK_SHIFT && !(lp & 0x40000000);
+        msg_right_ext += wp == VK_RIGHT && (lp & 0x01000000);
+        break;
+    case WM_KEYUP:
+        msg_a_up += wp == 'A';
+        break;
+    case WM_CHAR:
+        if (ntyped < (int)sizeof typed - 1)
+            typed[ntyped++] = (char)wp;
+        break;
+    }
+    return DefWindowProcA(h, m, wp, lp);
+}
 
 void __stdcall start(void)
 {

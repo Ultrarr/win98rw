@@ -267,15 +267,18 @@ Done:
   while every other thread is busy. The kernel's watchdog notes a thread
   stuck inside a system DLL for 5 s, and Ctrl+Alt+Del then ends its
   process (`kernel/dpmi.c`).
+- Keys come from the kernel's queue of scan codes, the one DirectInput
+  reads, not from INT 16h (#193): every key, Shift, Ctrl, Alt and the
+  Windows keys included, gives its own `WM_KEYDOWN`/`WM_KEYUP`; USER32
+  repeats a held key by `SPI_GETKEYBOARDDELAY`/`SPEED`; `GetAsyncKeyState`
+  is the keys' state now, also for a game that reads no messages; an
+  empty `PeekMessage` makes no call (the hint page has the queue's
+  number). Without the kernel's queue, the BIOS as before.
 
 Left:
 
 - [ ] Starting a PE straight from the DOS command line (without `W32RUN`)
 - [ ] Waitable timers
-- [ ] Key presses come from the BIOS (INT 16h) at every look at the
-  queue, only releases from the kernel's keyboard state; keys the BIOS
-  keeps to itself reach no program, and `GetAsyncKeyState` follows the
-  messages a program has read
 - [x] Program images and file mappings are paged in from their files
   when first touched; unwritten pages are dropped, not swapped
   ([SWAP.md](SWAP.md#pages-of-files)). Programs on a CD or on drives DOS

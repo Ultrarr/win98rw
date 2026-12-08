@@ -27,6 +27,7 @@
  * behind still compute the state exactly.
  *
  *   410h  version: EAX = 0, EBX = 1, ECX = the next sequence number
+ *         (also in the hint page, 31Ch, which costs no call to read)
  *   411h  read: EBX = first sequence number wanted (0: from now on),
  *         ESI = buffer, ECX = room in events of 16 bytes:
  *         u32 seq, u32 ms, u8 type, u8 code, s16 dx, s16 dy, s16 dz.
@@ -111,6 +112,7 @@ static void push(u8 type, u8 code, s32 dx, s32 dy, s32 dz)
     e->dy = (s16)dy;
     e->dz = (s16)dz;
     next_seq++;
+    sched_hint.input = next_seq;    /* readers look here before they call 411h */
     wake_input_waiters();           /* USB mice come without an interrupt */
 }
 
@@ -417,6 +419,7 @@ void input_vendor_call(struct regs *r)
     uptr buf = dpmi_sel_base((u16)r->ds) + r->esi;
     switch (r->eax) {
     case 0x410:
+        sched_hint.input = next_seq;
         r->ebx = 1;
         r->ecx = next_seq;
         r->eax = 0;
