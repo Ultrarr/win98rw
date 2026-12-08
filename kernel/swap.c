@@ -53,7 +53,7 @@ static u32 next;                    /* runs */
 static u32 nslots, nfree, hint;
 static u32 *bits;                   /* bit set: slot in use */
 static u8 *bounce;                  /* SWAP_BATCH pages */
-static u32 st_out, st_in, st_writes, st_ms_out, st_ms_in;
+static u32 st_out, st_in, st_writes, st_ms_out, st_ms_in, st_dropped;
 
 static int slot_used(u32 s) { return (bits[s / 32] >> (s % 32)) & 1; }
 
@@ -186,17 +186,19 @@ void swap_slot_free(u32 slot)
     nfree++;
 }
 
-/* Up to SWAP_BATCH pages out: how many. Their contents are written first;
- * only then do the entries change and the frames go, so a failed write
- * loses nothing (the swap file is then given up). */
+/* Up to SWAP_BATCH frames freed: how many. A page that is an unwritten
+ * copy of a page of a file (a program's code, say: fmap.c) is not written:
+ * its entry becomes the file's again. Other pages are written first; only
+ * then do the entries change and the frames go, so a failed write loses
+ * nothing (the swap file is then given up). */
 static u32 evict_batch(u32 want)
 {
-    u32 *pte[SWAP_BATCH], slot[SWAP_BATCH], n = 0;
+    u32 *pte[SWAP_BATCH], slot[SWAP_BATCH], n = 0, dropped = 0;
     uptr lin[SWAP_BATCH];
     int live[SWAP_BATCH];
     if (want > SWAP_BATCH)
         want = SWAP_BATCH;
-    while (n < want && nfree) {
+    for (u32 tries = 0; n + dropped < want && tries < 4 * SWAP_BATCH; tries++) {
         u32 *p = dpmi_swap_victim(&lin[n], &live[n]);
         if (!p)
             break;
@@ -205,6 +207,15 @@ static u32 evict_batch(u32 want)
                 p = NULL;           /* the hand went round: it was taken already */
         if (!p)
             break;
+        if (mm_pte_clean_file(*p)) {
+            mm_pte_to_file_again(p);
+            if (live[n])
+                invlpg(lin[n]);
+            dropped++;
+            continue;
+        }
+        if (!nfree)
+            continue;               /* the file is full: only clean pages can go */
         pte[n] = p;
         slot[n] = slot_take();
         memcpy(bounce + n * 4096, P2V(*p & ~0xFFFu), 4096);
@@ -221,7 +232,7 @@ static u32 evict_batch(u32 want)
             failed = 1;
             for (u32 k = 0; k < n; k++)
                 swap_slot_free(slot[k]);
-            return 0;
+            return dropped;
         }
         i = j;
     }
@@ -231,7 +242,8 @@ static u32 evict_batch(u32 want)
             invlpg(lin[i]);
     }
     st_out += n;
-    return n;
+    st_dropped += dropped;
+    return n + dropped;
 }
 
 /* Pages out until want frames are free (mm_phys_free_frames). may_open:
@@ -249,7 +261,7 @@ int swap_make_free(u32 want, int may_open)
         return 0;                   /* a DOS program locked the volume */
     busy = 1;
     u32 t0 = vtd_ms();
-    while (mm_phys_free_frames() < want && nfree && !failed)
+    while (mm_phys_free_frames() < want && !failed)
         if (!evict_batch(SWAP_BATCH))
             break;
     st_ms_out += vtd_ms() - t0;
@@ -302,6 +314,8 @@ int swap_read(u32 slot, u32 frame)
     return 0;
 }
 
+u32 swap_dropped(void) { return st_dropped; }
+
 u32 swap_total_pages(void) { return opened ? nslots : failed ? 0 : want_pages; }
 
 int swap_used(void) { return opened && nfree < nslots; }
@@ -319,6 +333,7 @@ void swap_report(void)
 {
     if (!opened)
         return;
-    kprintf("swap: %u of %u pages in use, %u out (%u writes, %u ms), %u in (%u ms)\n",
-            nslots - nfree, nslots, st_out, st_writes, st_ms_out, st_in, st_ms_in);
+    kprintf("swap: %u of %u pages in use, %u out (%u writes, %u ms), %u in (%u ms), %u file pages dropped\n",
+            nslots - nfree, nslots, st_out, st_writes, st_ms_out, st_in, st_ms_in, st_dropped);
+    fmap_report();
 }

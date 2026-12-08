@@ -406,7 +406,9 @@ static void relocate(u32 base, IMAGE_NT_HEADERS32 *nt)
  * memory, and later starts read nothing from the disk. A copy is used only
  * while the file has the size and the time it had, and only for files
  * named by a full path. All copies together take at most 1/32 of the
- * memory; the one used longest ago goes first. */
+ * memory; the one used longest ago goes first. Files on the kernel's own
+ * drives are not kept: their pages come from the file when touched
+ * (paged(), kernel/fmap.c), through the kernel's disk cache. */
 #define IMG_SLOTS 4
 struct img {
     char path[128];
@@ -491,8 +493,8 @@ static int src_open(struct src *s, const char *path)
     s->h = f_open(path);
     if (s->h < 0)
         return 0;
-    if (!full_path(path))
-        return 1;
+    if (s->h >= KH || !full_path(path))
+        return 1;                   /* the kernel's file: its pages come from it (paged()) */
     u32 time, size;
     if (f_stat(s->h, &size, &time))
         return 1;
@@ -608,6 +610,61 @@ static int canonical(const char *p)
     return 1;
 }
 
+/* The image's pages come from its file when first touched (kernel/fmap.c,
+ * vendor API 306h): a file on one of the kernel's drives, with sections on
+ * page boundaries. The headers' page and each section's pages are handed
+ * to the kernel; pages past a section's data read as zero, as the loader
+ * leaves them. 1 if that was done (else the loader reads the file). */
+int pe_file_pages(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        char v[8];
+        DWORD k = GetEnvironmentVariableA("W98RW_FILEPAGES", v, sizeof v);
+        on = !(k && k < sizeof v && (!stricmp_(v, "OFF") || !stricmp_(v, "0")));   /* docs/SETTINGS.md */
+    }
+    return on;
+}
+
+static int paged(struct src *f, u32 base, u32 size, IMAGE_NT_HEADERS32 *nt, u32 hsize)
+{
+    if (!pe_file_pages() || f->h < KH || f->mem || nt->OptionalHeader.SectionAlignment < 4096 ||
+        (nt->OptionalHeader.SectionAlignment & 0xFFF))
+        return 0;
+    IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
+    u32 n = nt->FileHeader.NumberOfSections;
+    for (u32 i = 0; i < n; i++)
+        if ((s[i].VirtualAddress & 0xFFF) || s[i].VirtualAddress < hsize || s[i].VirtualAddress >= size)
+            return 0;
+    u32 h = ((u32)f->h - KH) | 0x80000000u;
+    for (u32 i = 0; i <= n; i++) {
+        u32 va, len, pos, end = size;
+        if (!i) {
+            va = 0;
+            pos = 0;
+            len = hsize;
+        } else {
+            const IMAGE_SECTION_HEADER *x = &s[i - 1];
+            va = x->VirtualAddress;
+            pos = x->PointerToRawData;
+            len = x->SizeOfRawData;
+            if (x->Misc.VirtualSize && len > x->Misc.VirtualSize)
+                len = x->Misc.VirtualSize;
+        }
+        for (u32 j = 0; j < n; j++)         /* up to the next section */
+            if (s[j].VirtualAddress > va && s[j].VirtualAddress < end)
+                end = s[j].VirtualAddress;
+        if (!len || (i && !pos))
+            continue;                       /* no data: zero pages, as committed */
+        if (len > end - va)
+            len = end - va;
+        u32 b = base + va, c = (len + 4095) / 4096, d = h, si = pos, di = len;
+        if (k32_vcall(0x306, &b, &c, &d, &si, &di))
+            return 0;                       /* the pages handed over so far stay the file's */
+    }
+    return 1;
+}
+
 static struct module *load_file(const char *path, DWORD *err)
 {
     struct src f;
@@ -644,10 +701,12 @@ static struct module *load_file(const char *path, DWORD *err)
         src_close(&f, 0);
         return NULL;
     }
-    memcpy((void *)base, hdr, hsize < n ? hsize : n);
+    int pg = paged(&f, base, size, nt, hsize);
+    if (!pg)
+        memcpy((void *)base, hdr, hsize < n ? hsize : n);
     nt = nt_of(base);
     IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
-    for (u32 i = 0; i < nt->FileHeader.NumberOfSections; i++, s++) {
+    for (u32 i = 0; !pg && i < nt->FileHeader.NumberOfSections; i++, s++) {
         u32 len = s->SizeOfRawData;
         if (s->Misc.VirtualSize && len > s->Misc.VirtualSize)
             len = s->Misc.VirtualSize;

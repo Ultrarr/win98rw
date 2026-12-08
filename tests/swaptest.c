@@ -12,6 +12,16 @@
  *     space is not the running one, and are all there afterwards;
  *   - everything is freed: its slots in the file are free again, and the
  *     free memory is at least what it was.
+ * Pages of files (kernel/fmap.c, docs/SWAP.md "Pages of files"):
+ *   - programs' pages were read from their files (DPMI 0500h offset 28h);
+ *   - this program's file cannot be opened for writing while it runs
+ *     (ERROR_SHARING_VIOLATION, as on Windows 98);
+ *   - a read-only view of a 64-page file reads only the pages touched,
+ *     with the right contents; a written page of a writable view reaches
+ *     the file on FlushViewOfFile, the others stay as they were;
+ *   - under the memory pressure above, unwritten pages of files are given
+ *     up instead of written to the swap file (offset 2Ch), and come back
+ *     from their files right (the read-only view, this program's code).
  * "SWAPTEST /T" writes to the debug console; the exit code is the failed
  * check, 0 = pass.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -46,7 +56,7 @@ static void note(const char *fmt, ...)
 #define BLOCK (1u << 20)
 #define MAX_BLOCKS 512
 
-struct info { u32 largest, unlocked, locked, lin, total_unlocked, free, total, free_lin, swap, swap_free, r[2]; };
+struct info { u32 largest, unlocked, locked, lin, total_unlocked, free, total, free_lin, swap, swap_free, file_read, file_dropped; };
 
 static void mem_info(struct info *i)
 {
@@ -102,6 +112,115 @@ static void give_back(void)
         VirtualFree(blocks[--nblocks], 0, MEM_RELEASE);
 }
 
+/* ---------------------------------------------------- pages of files */
+
+#define FPAGES 64
+static const char fpath[] = "C:\\FPGTEST.DAT";
+static u32 fword(u32 p, u32 k, u32 seed) { return (p * 0x01000193u) ^ (k * 0x9E3779B1u) ^ seed; }
+
+static void file_make(u32 seed)
+{
+    static u32 page[1024];
+    HANDLE f = CreateFileA(fpath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    CHECK(f != INVALID_HANDLE_VALUE, "CreateFile %s: %lu", fpath, GetLastError());
+    for (u32 p = 0; p < FPAGES; p++) {
+        for (u32 k = 0; k < 1024; k++)
+            page[k] = fword(p, k, seed);
+        DWORD n = 0;
+        CHECK(WriteFile(f, page, sizeof page, &n, NULL) && n == sizeof page, "WriteFile page %lu", p);
+    }
+    CloseHandle(f);
+}
+
+/* bad words in page p of a view */
+static u32 view_bad(const u32 *v, u32 p, u32 seed)
+{
+    u32 bad = 0;
+    for (u32 k = 0; k < 1024; k++)
+        if (v[p * 1024 + k] != fword(p, k, seed))
+            bad++;
+    return bad;
+}
+
+static HANDLE ro_file, ro_map;
+static const u32 *ro_view;
+
+static void file_pages_before(void)
+{
+    struct info a, b;
+    mem_info(&a);
+    CHECK(a.file_read != 0xFFFFFFFFu && a.file_read > 0, "no page was read from a program's file (%lu)", a.file_read);
+
+    /* this program's own file: not for writing while it runs */
+    char exe[MAX_PATH];
+    GetModuleFileNameA(NULL, exe, sizeof exe);
+    HANDLE w = CreateFileA(exe, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    DWORD e = GetLastError();
+    if (w != INVALID_HANDLE_VALUE)
+        CloseHandle(w);
+    CHECK(w == INVALID_HANDLE_VALUE && e == ERROR_SHARING_VIOLATION, "%s opened for writing (error %lu)", exe, e);
+
+    /* a read-only view: only what is touched is read */
+    file_make(0xF11E0000);
+    ro_file = CreateFileA(fpath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    CHECK(ro_file != INVALID_HANDLE_VALUE, "open %s", fpath);
+    ro_map = CreateFileMappingA(ro_file, NULL, PAGE_READONLY, 0, 0, NULL);
+    CHECK(ro_map != NULL, "CreateFileMapping: %lu", GetLastError());
+    ro_view = MapViewOfFile(ro_map, FILE_MAP_READ, 0, 0, 0);
+    CHECK(ro_view != NULL, "MapViewOfFile: %lu", GetLastError());
+    mem_info(&a);
+    static const u32 touch[] = { 0, 10, 37, 63 };
+    for (u32 i = 0; i < sizeof touch / sizeof *touch; i++)
+        CHECK(view_bad(ro_view, touch[i], 0xF11E0000) == 0, "page %lu of the view is wrong", touch[i]);
+    mem_info(&b);
+    u32 got = b.file_read - a.file_read;
+    CHECK(got >= 4 && got < FPAGES / 2, "%lu pages read for 4 touched of %u", got, FPAGES);
+
+    /* a writable view: the page written reaches the file, the others stay */
+    HANDLE f = CreateFileA("C:\\FPGTEST2.DAT", GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    CHECK(f != INVALID_HANDLE_VALUE, "CreateFile FPGTEST2");
+    static u32 page[1024];
+    for (u32 p = 0; p < 8; p++) {
+        for (u32 k = 0; k < 1024; k++)
+            page[k] = fword(p, k, 0xF11E0001);
+        DWORD n = 0;
+        WriteFile(f, page, sizeof page, &n, NULL);
+    }
+    HANDLE m = CreateFileMappingA(f, NULL, PAGE_READWRITE, 0, 0, NULL);
+    CHECK(m != NULL, "CreateFileMapping RW: %lu", GetLastError());
+    u32 *v = MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, 0);
+    CHECK(v != NULL, "MapViewOfFile RW: %lu", GetLastError());
+    CHECK(view_bad(v, 6, 0xF11E0001) == 0, "page 6 of the writable view is wrong");
+    v[5 * 1024 + 7] = 0xC0FFEE;
+    CHECK(FlushViewOfFile(v, 0), "FlushViewOfFile");
+    UnmapViewOfFile(v);
+    CloseHandle(m);
+    SetFilePointer(f, 5 * 4096, NULL, FILE_BEGIN);
+    DWORD n = 0;
+    CHECK(ReadFile(f, page, sizeof page, &n, NULL) && n == sizeof page, "ReadFile page 5");
+    CHECK(page[7] == 0xC0FFEE && page[8] == fword(5, 8, 0xF11E0001), "page 5 in the file: %lx %lx", page[7], page[8]);
+    CHECK(ReadFile(f, page, sizeof page, &n, NULL) && n == sizeof page && page[0] == fword(6, 0, 0xF11E0001),
+          "page 6 in the file changed");
+    CHECK(GetFileSize(f, NULL) == 8 * 4096, "the file is %lu bytes", GetFileSize(f, NULL));
+    CloseHandle(f);
+    DeleteFileA("C:\\FPGTEST2.DAT");
+    note("pages of files: %lu read since the start, %lu for 4 touched of a %u-page view", b.file_read, got, FPAGES);
+}
+
+static void file_pages_after(const struct info *i)
+{
+    CHECK(i->file_dropped > 0, "no unwritten page of a file was given up (%lu read)", i->file_read);
+    u32 bad = 0;
+    for (u32 p = 0; p < FPAGES; p++)
+        bad += view_bad(ro_view, p, 0xF11E0000);
+    CHECK(bad == 0, "%lu words of the read-only view wrong after the pressure", bad);
+    note("pages of files: %lu given up instead of written to the swap file", i->file_dropped);
+    UnmapViewOfFile(ro_view);
+    CloseHandle(ro_map);
+    CloseHandle(ro_file);
+    CHECK(DeleteFileA(fpath), "DeleteFile %s: %lu", fpath, GetLastError());
+}
+
 static DWORD run_child(void)
 {
     char exe[MAX_PATH], cmd[MAX_PATH + 8];
@@ -148,6 +267,8 @@ void __stdcall start(void)
     CHECK(ms.dwTotalPageFile > ms.dwTotalPhys && ms.dwAvailPageFile > ms.dwAvailPhys,
           "page file %lu/%lu KiB", ms.dwAvailPageFile >> 10, ms.dwTotalPageFile >> 10);
 
+    file_pages_before();
+
     /* more than the machine has */
     u32 want = (freek + i0.swap_free * 2) / 1024;
     if (want > MAX_BLOCKS)
@@ -167,6 +288,7 @@ void __stdcall start(void)
     CHECK(i1.swap_free < i0.swap_free, "the swap file was not used (%lu free of %lu)", i1.swap_free, i1.swap);
     note("%lu MiB with %lu KiB of memory and %lu KiB free: %lu of %lu swap pages in use, %lu ms",
          nblocks, phys, freek, i1.swap - i1.swap_free, i1.swap, GetTickCount() - t0);
+    file_pages_after(&i1);
 
     /* a file from the first block (paged out by now) and back into the
      * second one (paged out too) */

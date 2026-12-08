@@ -1287,6 +1287,7 @@ static int exc_push(struct regs *r, u32 vec)
  *         its pages still read as zero when touched, but only committed
  *         ones are sure to get memory; a touch that finds none is a page
  *         fault of the program. Decommitted pages give their memory back.
+ *   306h-308h  pages read from a file when first touched (kernel/fmap.c)
  * and threads (r is the caller's frame just after the vendor stub's INT):
  *   310h  new thread in address space EDX (-1: the current one), running:
  *         CS:EIP = the caller's CS:EBX, ESP = ECX, FS = ESI, EAX = EDI,
@@ -1562,6 +1563,15 @@ static void as_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     }
+    case 0x306: case 0x307: {
+        u32 n = r->ecx;
+        if ((a & 0xFFF) || !n || n > CLIENT_LIN_END / 4096 || DOSHOST || !block_holds(a, n)) break;
+        fmap_vendor(r, a, n);
+        return;
+    }
+    case 0x308:
+        fmap_vendor(r, 0, 0);
+        return;
     case 0x305: {
         u32 lin = a & ~0xFFFu, n = ((a & 0xFFF) + r->ecx + 4095) / 4096;
         if (!r->ecx || (a & 0xFFF) + r->ecx < r->ecx || !block_holds(lin, n)) break;
@@ -1927,6 +1937,8 @@ static void int31(struct regs *r)
         poke32(p + 0x1C, (CLIENT_LIN_END - LIN_NEXT) / 4096);
         poke32(p + 0x20, swap_total_pages());   /* the paging file */
         poke32(p + 0x24, swap_free_pages());    /* ours: its free pages */
+        poke32(p + 0x28, fmap_pages_read());    /* ours: pages read from programs' files */
+        poke32(p + 0x2C, swap_dropped());       /* ours: of them, clean copies given up */
         break;
     }
     case 0x0501: {
