@@ -478,6 +478,17 @@ EXPORT BOOL WINAPI W98RW_TestStuck(DWORD ms)
         __asm__ volatile("" ::: "memory");
 }
 
+/* In the middle of a long system call (ReadFile and WriteFile of many
+ * chunks): the threads that can run go first, as the timer would let
+ * them in a program's own code. Nothing else happens here: no sent
+ * messages are taken and no hooks run, so the call stays a call. */
+void k32_pass(void)
+{
+    u32 b = 0;
+    if (have_vendor && !k32_alone())
+        vcall(0x312, &b, NULL);
+}
+
 /* Sleep: Sleep(0) only lets the threads that can run go first; a longer
  * sleep waits without being run until its time */
 void k32_sleep(u32 ms)

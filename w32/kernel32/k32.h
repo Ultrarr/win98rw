@@ -232,6 +232,7 @@ void k32_yield(void);
 u32 k32_wait(u32 ms, int input);    /* until woken (0), ms passed or input (1) */
 extern u32 k32_reap_due;            /* set when a process or thread ends */
 void k32_sleep(u32 ms);
+void k32_pass(void);                /* the other threads that can run go first, nothing else */
 void proc_reap(void);
 #define HEAP_SHARED_ 0x04000000u    /* HEAP_SHARED of Windows 9x */
 

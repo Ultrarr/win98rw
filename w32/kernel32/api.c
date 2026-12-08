@@ -208,6 +208,14 @@ static int put_str(const char *s, u32 at)
  * a drive a DOS program has locked) goes to DOS as before. */
 #define KFS_DOS 0x100               /* the kernel: a DOS device, ask DOS */
 #define KIO_CHUNK 0x8000            /* bytes per kernel call: interrupts wait while it runs */
+/* Between the chunks of a large ReadFile or WriteFile the other threads
+ * that can run get the CPU (k32_pass): the kernel waits for the disk
+ * inside a call and the system DLLs are not preempted, so without this
+ * every program and the mouse stopped until the whole transfer was done;
+ * now they stop for one chunk at most. The handle is looked up again
+ * afterwards: another thread may have closed it meanwhile. The module
+ * loader's reads (kio_read) do not let others in: loading is not made to
+ * be entered twice. */
 
 u32 kio_drives(int fresh)
 {
@@ -882,6 +890,8 @@ EXPORT BOOL WINAPI ReadFile(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPOVERLA
     DWORD done = 0;
     if (o->code == KIO) {
         while (done < n) {
+            if (done && (k32_pass(), !(o = h_get(h, H_FILE)) || o->code != KIO))
+                return FALSE;       /* closed meanwhile */
             u32 b = o->dos, c = n - done > KIO_CHUNK ? KIO_CHUNK : n - done, want = c, all = n;
             u32 e = kcall(0x423, &b, &c, &all, (u8 *)buf + done, NULL);
             done += c;
@@ -937,6 +947,8 @@ EXPORT BOOL WINAPI WriteFile(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVER
         if (n)
             ini_changed();
         while (done < n) {
+            if (done && (k32_pass(), !(o = h_get(h, H_FILE)) || o->code != KIO))
+                return FALSE;       /* closed meanwhile */
             u32 b = o->dos, c = n - done > KIO_CHUNK ? KIO_CHUNK : n - done, want = c, all = n;
             u32 e = kcall(0x424, &b, &c, &all, (const u8 *)buf + done, NULL);
             done += c;

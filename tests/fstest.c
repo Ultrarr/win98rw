@@ -8,6 +8,8 @@
  *   - read-only files refuse writing and deleting, attributes,
  *   - 90 files in one directory (more than a cluster of entries), listing
  *     with wildcards, rename, move to another directory, delete,
+ *   - another thread runs while one ReadFile or WriteFile moves many
+ *     32 KiB chunks (KERNEL32 lets it in between them),
  *   - GetDriveTypeA is DRIVE_FIXED, free space goes down as files grow,
  *   - DOS's COPY (COMMAND.COM) copies a file Win32 wrote, Win32 reads it,
  *   - FSLOCK.COM's volume lock is refused while a file is open, then works:
@@ -73,6 +75,17 @@ static long run(const char *cmd)
 
 static unsigned char buf[65536], buf2[65536];
 
+/* a thread that only counts, in its own code: it runs while the main
+ * thread is inside a long ReadFile only if KERNEL32 lets it */
+static volatile LONG counted, stop_counting;
+static DWORD WINAPI counter(LPVOID unused)
+{
+    (void)unused;
+    while (!stop_counting)
+        counted++;
+    return 0;
+}
+
 #define BIG 300000u                 /* 147 clusters of 2 KiB */
 
 static void big_file(void)
@@ -105,6 +118,25 @@ static void big_file(void)
     CHECK(5, ReadFile(f, whole, BIG + 100, &n, NULL) && n == BIG, "ReadFile of all of it", n);
     for (DWORD i = 0; i < BIG; i++)
         CHECK(5, whole[i] == pat(i), "ReadFile of all of it: data", i);
+    /* again with a thread that counts: it gets the CPU between the chunks */
+    HANDLE th = CreateThread(NULL, 0, counter, NULL, 0, NULL);
+    CHECK(22, th != NULL, "CreateThread", 0);
+    while (!counted)
+        Sleep(1);
+    SetFilePointer(f, 0, NULL, FILE_BEGIN);
+    LONG before = counted;
+    BOOL ok = ReadFile(f, whole, BIG, &n, NULL);
+    LONG during = counted - before;
+    SetFilePointer(f, 0, NULL, FILE_BEGIN);
+    before = counted;
+    BOOL ok2 = WriteFile(f, whole, BIG, &n, NULL);
+    LONG during_w = counted - before;
+    stop_counting = 1;
+    WaitForSingleObject(th, INFINITE);
+    CloseHandle(th);
+    CHECK(22, ok && ok2 && n == BIG, "ReadFile and WriteFile with another thread", n);
+    CHECK(22, during > 0, "another thread runs during a long ReadFile", during);
+    CHECK(22, during_w > 0, "another thread runs during a long WriteFile", during_w);
     /* a write past the end: the gap is zeros */
     CHECK(6, SetFilePointer(f, BIG + 5000, NULL, FILE_BEGIN) == BIG + 5000, "seek past the end", 0);
     CHECK(6, WriteFile(f, "END", 3, &n, NULL) && n == 3, "write past the end", n);
