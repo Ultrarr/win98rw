@@ -871,7 +871,7 @@ void ems_init(void)
     const char *e = vmm_getenv("W98RW_EMS");
     /* the page frame: the highest free 64 KiB on a 64 KiB boundary, else
      * on a 16 KiB one */
-    for (u32 step = 16; step >= 4 && !is_off(e) && boot.emm_seg; step -= 12)
+    for (u32 step = 16; step && !is_off(e) && boot.emm_seg; step = step == 16 ? 4 : 0)
         for (u32 p = UPPER_END - 16; p >= UPPER_FIRST && !frame_seg; p -= step) {
             int ok = 1;
             for (u32 k = 0; k < 16; k++)
