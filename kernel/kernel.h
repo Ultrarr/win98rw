@@ -96,6 +96,20 @@ u32 *mm_pte_ptr(uptr lin);                  /* swap.c: the entry in the running 
 void mm_pte_to_swap(u32 *pte, u32 slot);    /* swap.c: the page is in slot now, its frame freed */
 int mm_pte_swapped(u32 pte);
 int mm_pte_pinned(u32 pte);
+/* fmap.c: pages of files (program images, views of file mappings) */
+int mm_file_pages_init(void);
+int mm_pte_to_file(u32 *pte, u32 id);       /* an untouched committed page becomes the file's */
+int mm_pte_clean_file(u32 pte);             /* an unwritten copy of a file's page: may just go */
+int mm_pte_files(u32 pte);                  /* still what the file holds (not read, or not written) */
+void mm_pte_to_file_again(u32 *pte);        /* and goes */
+int fmap_read(u32 id, uptr lin, void *dst, int user);   /* a page of segment id into dst: 0 or -1 */
+void fmap_unref(u32 id);
+int fmap_rereadable(u32 id);
+void fmap_report(void);
+u32 fmap_pages_read(void);
+u32 swap_dropped(void);                     /* clean pages of files given up instead of written */
+struct regs;
+void fmap_vendor(struct regs *r, u32 lin, u32 npages);  /* dpmi.c: 306h-308h on a block of the caller's */
 
 /* swap.c: paging to disk (docs/SWAP.md) */
 void swap_init(void);

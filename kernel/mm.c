@@ -79,11 +79,19 @@ u32 frame_must(void)
     return f;
 }
 
+/* frame f holds a clean copy of a page of segment frame_seg[f] of a file
+ * (fmap.c), 0 if it holds anything else; made with the first segment */
+static u16 *frame_seg;
+
 void frame_free(u32 phys)
 {
     u32 f = phys / 4096;
     if (f >= nframes || !is_used(f))
         panic("bad frame_free %p", phys);
+    if (frame_seg && frame_seg[f]) {
+        fmap_unref(frame_seg[f]);   /* the page goes: its segment has one page less */
+        frame_seg[f] = 0;
+    }
     mark(f, 0);
     nfree++;
 }
@@ -239,6 +247,17 @@ int mm_map_user_cache(uptr lin, u32 phys, u32 cache)
 /* In a present entry: a device may have its physical address (mm_lin2phys
  * gave it out), so it never goes to the swap file. */
 #define PTE_PIN 0x200u
+/* A page of a file (fmap.c: a program's image, a view of a file mapping):
+ * not present, bit 8 set (the global bit, meaningless in an entry that is
+ * not present), the file segment in bits 12-31, the permission and caching
+ * bits as they were. It has a frame promised, as a committed demand-zero
+ * page has: its first touch reads it from the file into that frame. The
+ * frame then holds a clean copy (frame_seg); while the page stays
+ * unwritten (the dirty bit clear) the swap file's eviction gives the frame
+ * back without writing it, and the entry becomes the file's again. */
+#define PTE_FILE 0x100u
+#define PTE_OUT_BIT 0x800u            /* PTE_OUT, below */
+#define PTE_DIRTY 0x40u
 
 /* 0: no memory for a page table */
 int mm_map_demand(uptr lin, int writable, int committed)
@@ -314,7 +333,7 @@ int mm_fault(uptr lin, int user)
     if (!pte || (*pte & 1))
         return 0;
     u32 v = *pte;
-    if (!(v & (PTE_SWAP | PTE_DEMAND | PTE_LAZY)))
+    if (!(v & (PTE_SWAP | PTE_DEMAND | PTE_LAZY | PTE_FILE)))
         return 0;
     if ((v & PTE_LAZY) && !(v & PTE_SWAP) && mm_commit_frames() <= LAZY_SPARE)
         return 0;
@@ -331,6 +350,19 @@ int mm_fault(uptr lin, int user)
             return 0;
         }
         swap_slot_free(v >> 12);
+        *pte = f | (v & 0x1Eu) | 1;
+    } else if (v & PTE_FILE) {
+        /* the promised frame, filled from the file (the rest of a page
+         * past the data stays zero); on failure the promise stays and the
+         * fault is the program's */
+        u32 f = frame_take();
+        nreserved--;
+        if (fmap_read(v >> 12, lin, P2V(f), user)) {
+            frame_free(f);
+            nreserved++;
+            return 0;
+        }
+        frame_seg[f / 4096] = (u16)(v >> 12);   /* the entry's reference is the frame's now */
         *pte = f | (v & 0x1Eu) | 1;
     } else {
         if (v & PTE_DEMAND)
@@ -357,6 +389,57 @@ void mm_pte_to_swap(u32 *pte, u32 slot)
 }
 
 int mm_pte_swapped(u32 pte) { return !(pte & 1) && (pte & PTE_SWAP); }
+
+/* fmap.c: segment id (1-65535) for the frame table, made the first time */
+int mm_file_pages_init(void)
+{
+    if (!frame_seg)
+        frame_seg = heap_alloc(nframes * sizeof *frame_seg, 1);
+    return frame_seg != NULL;
+}
+
+/* fmap.c: a committed page not touched yet (pte) becomes page of file
+ * segment id; it keeps its promise. 0 if it is anything else (touched
+ * already: it keeps what it has). */
+int mm_pte_to_file(u32 *pte, u32 id)
+{
+    u32 v = *pte;
+    if ((v & 1) || !(v & PTE_DEMAND) || (v & (PTE_SWAP | PTE_FILE | PTE_OUT_BIT)))
+        return 0;
+    *pte = id << 12 | (v & 0x1Eu) | PTE_FILE;
+    return 1;
+}
+
+/* The page is still what its file holds: not read yet, or an unwritten
+ * copy in memory (fmap.c 307h) */
+int mm_pte_files(u32 pte)
+{
+    if (!(pte & 1))
+        return (pte & (PTE_FILE | PTE_SWAP)) == PTE_FILE;
+    return !(pte & PTE_DIRTY) && frame_seg && frame_seg[(pte & ~0xFFFu) / 4096];
+}
+
+/* swap.c: a present page that is an unwritten copy of a page of a file
+ * that can be read again: its frame can go without being written */
+int mm_pte_clean_file(u32 pte)
+{
+    if ((pte & 1) == 0 || (pte & PTE_DIRTY) || !frame_seg)
+        return 0;
+    u32 id = frame_seg[(pte & ~0xFFFu) / 4096];
+    return id && fmap_rereadable(id);
+}
+
+/* swap.c: such a page goes: the frame is freed, the entry is the file's
+ * again, with a frame promised to it (its next touch reads it again) */
+void mm_pte_to_file_again(u32 *pte)
+{
+    u32 v = *pte, f = (v & ~0xFFFu) / 4096;
+    *pte = (u32)frame_seg[f] << 12 | (v & 0x1Eu) | PTE_FILE;
+    frame_seg[f] = 0;               /* the reference goes back to the entry */
+    mark(f, 0);
+    nfree++;
+    nreserved++;
+}
 int mm_pte_pinned(u32 pte) { return (pte & PTE_PIN) != 0; }
 
 /* Pages kernel code is working on for a program (a buffer it checked, a
@@ -443,7 +526,10 @@ void mm_decommit(uptr lin, u32 n)
             frame_free(*pte & ~0xFFFu);
         else if (*pte & PTE_SWAP)
             swap_slot_free(*pte >> 12);
-        else if (*pte & PTE_DEMAND)
+        else if (*pte & PTE_FILE) {
+            fmap_unref(*pte >> 12);
+            nreserved--;
+        } else if (*pte & PTE_DEMAND)
             nreserved--;
         else
             continue;
@@ -461,7 +547,10 @@ u32 mm_unmap(uptr lin)
     u32 phys = (*pte & 1) ? (*pte & ~0xFFFu) : 0;
     if (!(*pte & 1) && (*pte & PTE_SWAP))
         swap_slot_free(*pte >> 12);
-    else if (!(*pte & 1) && (*pte & PTE_DEMAND))
+    else if (!(*pte & 1) && (*pte & PTE_FILE)) {
+        fmap_unref(*pte >> 12);
+        nreserved--;
+    } else if (!(*pte & 1) && (*pte & PTE_DEMAND))
         nreserved--;
     *pte = 0;
     invlpg(lin);
@@ -488,6 +577,9 @@ void mm_unmap_n(uptr lin, u32 n, int free_frames)
                     invlpg(lin + k * 4096);
                 } else if (e & PTE_SWAP) {
                     swap_slot_free(e >> 12);
+                } else if (e & PTE_FILE) {
+                    fmap_unref(e >> 12);
+                    nreserved--;
                 } else if (e & PTE_DEMAND)
                     nreserved--;
                 pt[k] = 0;
@@ -513,7 +605,7 @@ u32 mm_pte_out(u32 *pte)
         *pte = (v & 0x1Eu) | PTE_OUT;
         return v & ~0xFFFu;
     }
-    if (v & PTE_DEMAND) {
+    if (v & (PTE_DEMAND | PTE_FILE)) {
         nreserved--;
         *pte = v | PTE_OUT;
     }
@@ -529,7 +621,7 @@ int mm_pte_in(u32 *pte, u32 *frame)
     u32 v = *pte;
     if (!(v & PTE_OUT))
         return 0;
-    if (v & PTE_DEMAND) {
+    if (v & (PTE_DEMAND | PTE_FILE)) {
         nreserved++;
         *pte = v & ~PTE_OUT;
         return 0;

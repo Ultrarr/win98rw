@@ -225,7 +225,7 @@ void bc_idle(void)
         flush_drives();
 }
 
-struct bcb *bc_get(u32 dev, u32 lba, u32 ahead)
+static struct bcb *bc_get_(u32 dev, u32 lba, u32 ahead)
 {
     struct bcb *b = find_hot(dev, lba);
     if (b) {
@@ -249,7 +249,7 @@ struct bcb *bc_get(u32 dev, u32 lba, u32 ahead)
     return fill(dev, lba, missing_run(dev, lba, 1 + ahead, RUN));
 }
 
-struct bcb *bc_new(u32 dev, u32 lba)
+static struct bcb *bc_new_(u32 dev, u32 lba)
 {
     struct bcb *b = find(dev, lba);
     if (b)
@@ -271,7 +271,7 @@ void bc_dirty(struct bcb *b)
     mark_dirty(b);
 }
 
-int bc_read(u32 dev, u32 lba, u32 n, void *dst)
+static int bc_read_(u32 dev, u32 lba, u32 n, void *dst)
 {
     u8 *d = dst;
     while (n) {
@@ -300,7 +300,7 @@ int bc_read(u32 dev, u32 lba, u32 n, void *dst)
     return 0;
 }
 
-int bc_write(u32 dev, u32 lba, u32 n, const void *src)
+static int bc_write_(u32 dev, u32 lba, u32 n, const void *src)
 {
     const u8 *s = src;
     if (big(n) && maxbcb) {
@@ -435,7 +435,7 @@ static void sort_list(u32 n)
  * long (IRQ 0): runs from the sorted list, until max sectors are written
  * or max_ms have passed; the list is made again once it is used up.
  * The sectors written. */
-u32 bc_drain(u32 max, u32 max_ms)
+static u32 bc_drain_(u32 max, u32 max_ms)
 {
     if (!ndirty || !max)
         return 0;
@@ -542,7 +542,7 @@ static int pump_next(void)
     return 0;
 }
 
-int bc_pump(void)
+static int bc_pump_(void)
 {
     if (!ata_idle())
         return 1;
@@ -568,7 +568,7 @@ void bc_write_done(int result, u32 dev)
 
 u32 bc_capacity(void) { return maxbcb; }
 
-int bc_flush(int dev)
+static int bc_flush_(int dev)
 {
     ata_quiesce();                  /* a background write ends first: wbuf, and the order of writes */
     if (!ndirty) {
@@ -614,4 +614,67 @@ int bc_flush(int dev)
     if (ndirty)
         dirty_since = vtd_ms();
     return err ? -1 : 0;
+}
+
+/* Inside one of the calls above (busy): a page of a file touched then
+ * (fmap.c) cannot be read through the cache, which is in the middle of
+ * something. The kernel brings a program's buffers in before it gives
+ * them to the cache (mm_user_ok, mm_user_hold), so this is a last guard. */
+static u32 busy;
+int bc_busy(void) { return busy != 0; }
+
+struct bcb *bc_get(u32 dev, u32 lba, u32 ahead)
+{
+    busy++;
+    struct bcb * r = bc_get_(dev, lba, ahead);
+    busy--;
+    return r;
+}
+
+struct bcb *bc_new(u32 dev, u32 lba)
+{
+    busy++;
+    struct bcb * r = bc_new_(dev, lba);
+    busy--;
+    return r;
+}
+
+int bc_read(u32 dev, u32 lba, u32 n, void *dst)
+{
+    busy++;
+    int r = bc_read_(dev, lba, n, dst);
+    busy--;
+    return r;
+}
+
+int bc_write(u32 dev, u32 lba, u32 n, const void *src)
+{
+    busy++;
+    int r = bc_write_(dev, lba, n, src);
+    busy--;
+    return r;
+}
+
+u32 bc_drain(u32 max, u32 max_ms)
+{
+    busy++;
+    u32 r = bc_drain_(max, max_ms);
+    busy--;
+    return r;
+}
+
+int bc_pump(void)
+{
+    busy++;
+    int r = bc_pump_();
+    busy--;
+    return r;
+}
+
+int bc_flush(int dev)
+{
+    busy++;
+    int r = bc_flush_(dev);
+    busy--;
+    return r;
 }

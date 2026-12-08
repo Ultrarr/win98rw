@@ -46,6 +46,7 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `P6EMU` | `1`, `0` | kernel | P6 instruction emulation (CMOV and others) |
 | `SWAP` | `ON`, `OFF` | kernel | the swap file: pages of programs go to disk when memory runs short ([SWAP.md](SWAP.md)) |
 | `SWAPSIZE` | 1–1024, default 32 | kernel | the swap file's size in MiB, at most half the drive's free room |
+| `FILEPAGES` | `ON`, `OFF` | KERNEL32 | programs' code and data and views of mapped files are read from their files when first touched, and unwritten pages are dropped instead of swapped ([SWAP.md](SWAP.md#pages-of-files)); `OFF`: a program's file is read whole when it starts. Read at the next start of win98rw |
 | `DOSRUN` | `OFF`, `AUTO`, `RAM`, `DISK` | KERNEL32 | `OFF` (default): a DOS program a GUI program starts runs in a DOS window next to the desktop; the others hand it the whole machine, with the desktop's image where the kernel decides, in memory or on disk ([DOSRUN.md](DOSRUN.md)) |
 | `VMDPMI` | `ON`, `OFF` | kernel | a DPMI host in every DOS VM ([DOSRUN.md](DOSRUN.md#dpmi-in-dos-windows)); `OFF`: only the system VM has DPMI |
 | `IMPORTS` | `lazy`, `strict` | KERNEL32 | `strict` refuses to load a program with a missing import (by default the import fails only when called) |

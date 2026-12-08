@@ -189,5 +189,6 @@
 #define S_OPT_SWAP 1192
 #define S_OPT_SWAPSIZE 1196
 #define S_OPT_SWAPFILE 1200
+#define S_OPT_FILEPAGES 1204
 
 #endif

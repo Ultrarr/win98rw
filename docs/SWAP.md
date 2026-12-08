@@ -93,7 +93,9 @@ be served: that is why disk transfers bring their buffers in first.
 
 - DPMI 0500h: the largest free block and the pages that can be allocated
   count the file's free room; offset 20h is the file's size in pages, 24h
-  (ours) its free pages.
+  (ours) its free pages, 28h (ours) the pages read from programs' files
+  since the start, 2Ch (ours) the unwritten pages of files given up
+  instead of written to the swap file.
 - `GlobalMemoryStatus`: `dwTotalPageFile` and `dwAvailPageFile` are the
   memory plus the file, the free memory plus the file's room (what a
   program can commit), as Windows 98 reports them. `dwAvailPhys` stays
@@ -106,8 +108,74 @@ be served: that is why disk transfers bring their buffers in first.
   promises. A handover is refused (the program runs in VM 1 as without
   it) while any of the desktop's pages are in the file or its promises
   rest on it.
-- **Program images** are still read whole when loaded; their pages go to
-  the file like any other memory.
+- **Program images** and views of file mappings: their pages come from
+  their files (next section); only the pages that were written go to the
+  swap file.
+
+## Pages of files
+
+A program's code and data and the views of a file mapping are read from
+their files when they are first touched, not when the program starts,
+as Windows 98's pager does for PE images. The kernel's part is
+`kernel/fmap.c`, the loader's `w32/kernel32/pe.c` (`paged`), the file
+mappings' `w32/kernel32/compat.c`.
+
+- **Loading.** KERNEL32 commits the image's memory as before (so a
+  program that does not fit still fails to start, at the same point), then
+  hands the headers' page and each section's pages to the kernel with the
+  place and size of the section's data in the file (vendor API 306h). The
+  pages stay committed (their frames promised) but are not read: each
+  page table entry names a segment of the file (not present, bit 8 set,
+  the segment in bits 12-31). Pages past a section's data read as zero.
+- **The first touch** reads the page through the disk cache. A miss reads
+  the 32 KiB that follow it on the disk too, so the next pages of a
+  section are in the cache when they are touched: one disk request where
+  the loader made one before, but only for what is used.
+- **Clean pages.** A page that was read and not written (its dirty bit
+  clear) is a copy of the file. When the swap file makes room, such a
+  page is not written: its frame is freed and the entry is the file's
+  again, to be read on the next touch. A written page (relocations,
+  imports, data) goes to the swap file like any other. Without a swap
+  file nothing is given up: the pages keep their frames, as before.
+- **Which files.** Files on the kernel's FAT drives (IDE disks, USB
+  disks). A program on a CD, on a drive DOS serves (`DISK=BIOS`) or with
+  sections not on 4 KiB boundaries is read whole as before; so are the
+  file mappings of such files.
+- **The file is not written** while a program's pages come from it: an
+  open for writing gets `ERROR_SHARING_VIOLATION`, as on Windows 98 (a
+  running program's file cannot be deleted or renamed either; that was
+  so before, for every open file). A file mapping's file may be written:
+  pages not read yet read the new data.
+- **File mappings.** A view of a file on the kernel's drives is not read
+  at `MapViewOfFile`: its pages come from the file when touched.
+  `FlushViewOfFile` and the last `UnmapViewOfFile` of a writable view
+  write back only the pages that were written (vendor API 307h), not the
+  whole view.
+- **When the read cannot be made**: the kernel does not read a page from
+  inside its own disk cache code or while it waits for the disk; a fault
+  then is the program's. The kernel brings in the pages of a buffer a
+  program gives it before the disk code uses it, so this is a last guard.
+- **Volume locks.** The pages of running programs do not keep a DOS
+  program from locking the drive (`FSLOCK.COM`, ScanDisk): pages are
+  still read while it has the lock, through the same disk cache its
+  INT 13h calls go through. As with the swap file, a defragmenter must not
+  move these files while win98rw runs.
+
+The setting `FILEPAGES` (`ON` by default; [SETTINGS.md](SETTINGS.md))
+turns it off for programs started after the next start of win98rw: a
+program's file is then read whole when it starts.
+
+What it costs and gives, `make bench` on the 486 build (486, 20 MiB)
+against the commit before: boot to the desktop 2.8 s instead of 3.9 s
+(the shell and the system DLLs read only what they use), memory used at
+the desktop 84 KiB less; the start of a small program 0.5 ms slower
+(4.4 instead of 3.9 ms: a page fault and a cache lookup for each page
+it touches, where a program started before was copied from KERNEL32's
+cache of program files, which no longer holds files of the kernel's
+drives), FM.EXE ready 1.2 ms later (48.0 instead of 46.8 ms); the
+kernel image 5 KiB larger. `SWAPTEST` on the 486 with 20 MiB: of the
+894 pages read from files since the start, 20 are given up instead of
+written while it commits 23 MiB.
 
 ## Cost
 

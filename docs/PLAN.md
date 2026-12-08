@@ -115,6 +115,11 @@ Done:
   pages of Win32 programs go to `C:\pagefile.swap`
   (32 MiB by default) and come back on a fault, so programs can commit
   more memory than the machine has.
+- Pages of files ([SWAP.md](SWAP.md#pages-of-files), `kernel/fmap.c`):
+  programs' code and data and views of file mappings are read from their
+  files when first touched, and unwritten pages are dropped instead of
+  written to the swap file; a running program's file is not opened for
+  writing (`FILEPAGES` on the settings page turns it off).
 
 Left:
 
@@ -248,9 +253,10 @@ Left:
 - [ ] Waitable timers
 - [ ] Memory protection: `VirtualProtect` changes nothing (all pages of a
   program are writable, no `PAGE_GUARD`)
-- [ ] Program images and file mappings are read into memory whole when
-  loaded or viewed, not paged in from the file (their pages do go to the
-  swap file, [SWAP.md](SWAP.md), like any other memory)
+- [x] Program images and file mappings are paged in from their files
+  when first touched; unwritten pages are dropped, not swapped
+  ([SWAP.md](SWAP.md#pages-of-files)). Programs on a CD or on drives DOS
+  serves are still read whole
 - [ ] A more compact registry tree (a full 1 MB SYSTEM.DAT takes about as
   much heap)
 - [ ] The Winamp browser window stays empty (it hosts Internet Explorer)

@@ -138,6 +138,8 @@ void fat_stamp(u16 *date, u16 *time)
 #define F_DIRTY 1                   /* the directory entry must be written */
 #define F_STAMP 2                   /* date and time set by the program */
 #define F_SWAP 4                    /* the swap file (swap.c): open for good, no hindrance to a volume lock */
+#define F_IMAGE 8                   /* a program's image is paged from it (fmap.c): not written while it is */
+#define F_MAPPED 16                 /* pages come from it (fmap.c): a change is told */
 struct fnode {
     u8 used, vol, attr, flags;
     u16 refs;
@@ -382,6 +384,10 @@ static int node_write(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done)
     *done = 0;
     if (!n)
         return 0;
+    if (f->flags & F_IMAGE)
+        return E_SHARE;             /* a running program's file, as Windows 98 refuses it */
+    if (f->flags & F_MAPPED)
+        fmap_file_changed(f);
     if ((u64)pos + n > 0xFFFFFFFFu)
         n = 0xFFFFFFFFu - pos;
     if (pos > f->size) {
@@ -465,6 +471,10 @@ static int node_write(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done)
 static int node_truncate(struct fnode *f, u32 size)
 {
     struct vol *v = &vols[f->vol];
+    if (f->flags & F_IMAGE)
+        return E_SHARE;
+    if (f->flags & F_MAPPED)
+        fmap_file_changed(f);
     if (size > f->size) {
         u32 w;
         return node_write(f, size - 1, zeros, 1, &w);
@@ -590,6 +600,10 @@ static int op_open(const char *full, u32 mode, u32 action, u8 attr, const struct
         struct fnode *f = node_get(t.vi, &pos, &e);
         if (!f)
             return E_MANY;
+        if ((f->flags & F_IMAGE) && ((mode & 7) || ex == 2)) {
+            node_put(f);            /* a running program's file: not for writing */
+            return E_SHARE;
+        }
         if (ex == 2) {
             if ((k = node_truncate(f, 0)) != 0) {
                 node_put(f);
@@ -1586,8 +1600,9 @@ static int vol_busy(const struct vol *v)
     if (v->locked || v->remount)
         return 0;
     for (u32 i = 0; i < MAX_NODES; i++)
-        if (nodes[i].used && nodes[i].vol == (u32)(v - vols) && !(nodes[i].flags & F_SWAP))
-            return 1;
+        if (nodes[i].used && nodes[i].vol == (u32)(v - vols) && !(nodes[i].flags & F_SWAP) &&
+            nodes[i].refs > ((nodes[i].flags & F_MAPPED) ? 1 : 0))
+            return 1;               /* open: only pages of running programs (fmap.c) do not count */
     return 0;
 }
 
@@ -2561,6 +2576,77 @@ int kfs_r0_rw(void *h, u32 pos, void *buf, u32 n, int write, u32 *done)
 }
 
 u32 kfs_r0_size(void *h) { return ((struct fnode *)h)->size; }
+
+/* ------------------------------------------------- pages from files (fmap.c)
+ *
+ * fmap.c keeps a reference to the node of each file pages come from, and
+ * reads them through the cache by the file's runs on the disk. */
+
+/* the node behind handle h of the client (vendor API 421h), with a
+ * reference for the caller; NULL if h is not one */
+void *kfs_handle_node(u32 h)
+{
+    struct kh *k = handle(h);
+    if (!k)
+        return NULL;
+    nodes[k->node].refs++;
+    return &nodes[k->node];
+}
+
+void kfs_node_release(void *n) { node_put(n); }
+
+/* image: not to be written while pages come from it; mapped: changes are
+ * told to fmap.c (fmap_file_changed) */
+void kfs_node_flags(void *n, int image, int mapped)
+{
+    struct fnode *f = n;
+    f->flags = (u8)((f->flags & ~(F_IMAGE | F_MAPPED)) | (image ? F_IMAGE : 0) | (mapped ? F_MAPPED : 0));
+}
+
+u32 kfs_node_size(void *n) { return ((struct fnode *)n)->size; }
+
+/* its pages may be read now: its disk is there. A DOS program that locked
+ * the volume reaches the disk through INT 13h, which goes through the
+ * same cache (int13_hook): what the pages read is what it wrote. Like the
+ * swap file, the files must not be moved by a defragmenter meanwhile. */
+int kfs_node_readable(void *n)
+{
+    u32 vi = ((struct fnode *)n)->vol;
+    return kfs_on && vi < nvols && !vols[vi].dead;
+}
+
+/* The file's runs on the disk (file sector, disk sector, count), at most
+ * max of them into ext (NULL: only counted); *n how many there are, *dev
+ * the disk. 0, or E_GEN for a broken chain. */
+int kfs_node_runs(void *n, struct swext *ext, u32 max, u32 *cnt, u32 *dev)
+{
+    struct fnode *f = n;
+    struct vol *v = &vols[f->vol];
+    u32 sh = v->shift, nc = (f->size + (1u << cshift(v)) - 1) >> cshift(v), c = f->first, k = 0, end = 0;
+    *dev = v->dev;
+    *cnt = 0;
+    for (u32 i = 0; i < nc; i++) {
+        if (c < 2 || fat_is_eoc(v, c))
+            return E_GEN;
+        u32 lba = fat_sector(v, c);
+        if (k && lba == end) {
+            if (ext && k <= max)
+                ext[k - 1].n += 1u << sh;
+        } else {
+            if (ext && k < max) {
+                ext[k].fsec = i << sh;
+                ext[k].lba = lba;
+                ext[k].n = 1u << sh;
+            }
+            k++;
+        }
+        end = lba + (1u << sh);
+        if (i + 1 < nc)
+            c = fat_get(v, c);
+    }
+    *cnt = k;
+    return 0;
+}
 void kfs_r0_close(void *h) { node_put(h); }
 
 /* The swap file (swap.c): opened, made if need be (hidden, system), and
