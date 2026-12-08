@@ -268,7 +268,7 @@ Done:
   stuck inside a system DLL for 5 s, and Ctrl+Alt+Del then ends its
   process (`kernel/dpmi.c`).
 - Keys come from the kernel's queue of scan codes, the one DirectInput
-  reads, not from INT 16h (#D1NUM): every key, Shift, Ctrl, Alt and the
+  reads, not from INT 16h (#193): every key, Shift, Ctrl, Alt and the
   Windows keys included, gives its own `WM_KEYDOWN`/`WM_KEYUP`; USER32
   repeats a held key by `SPI_GETKEYBOARDDELAY`/`SPEED`; `GetAsyncKeyState`
   is the keys' state now, also for a game that reads no messages; an
