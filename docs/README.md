@@ -13,6 +13,7 @@ Each fact has one home; the other documents link to it.
 | [TESTING.md](TESTING.md) | running it by hand: the images, the system disk, 86Box, checks for the laptops, test error codes |
 | [BUILD.md](BUILD.md) | the three CPU builds (486, Pentium MMX, Pentium II/Crusoe): flags, the loader's CPU check, measured gain |
 | [DOSRUN.md](DOSRUN.md) | DOS programs that need DPMI started from the desktop: a DPMI host in every DOS VM, so they run in a DOS window; the option to unload the desktop as an LZ4 image (memory or disk) instead, with measured switch times |
+| [EMS.md](EMS.md) | expanded memory (EMS 4.0) and upper memory blocks for DOS programs: which upper memory pages, the page frame, UMBs linked into DOS, one set per VM |
 | [SWAP.md](SWAP.md) | the swap file: when pages of programs go to disk and come back, what never does, settings, cost |
 | [REGSVR32.md](REGSVR32.md) | how installers finish: `REGSVR32.EXE`, the shell's `Run` and `RunOnce`, our DLLs against the system folder's copies |
 | [DOSGFX.md](DOSGFX.md) | graphics in a DOS window: the virtual VGA (modes 4-6, 0Dh-13h, mode X), emulated planar memory and BIOS, the picture in the window, full screen and back |
@@ -40,6 +41,7 @@ together with its code.
 | [cleanroom/configmg.md](cleanroom/configmg.md) | CONFIGMG: the PCI display devnode, the 16-bit protected mode API, disabled devices, the device status and resources CFGMGR32 gives programs (`kernel/configmg.c`, `w32/cfgmgr32/`) |
 | [cleanroom/disk.md](cleanroom/disk.md) | the kernel's own disks: ATA, the cache, FAT, DOS's redirector interface, volume locks, the Win32 file calls (`kernel/ata.c`, `bcache.c`, `fat.c`, `kfs.c`) |
 | [cleanroom/ifsmgr.md](cleanroom/ifsmgr.md) | IFSMgr and VCACHE for file system drivers: registration and mounting, requests and parsed paths, Win32, DOS and ring-0 callers, hooks, events, the cache blocks (`kernel/ifsmgr.c`, `vcache.c`, `ifs.h`) |
+| [cleanroom/ems.md](cleanroom/ems.md) | LIM EMS 4.0 (INT 67h) as the kernel gives it, the `EMMXXXX0` device, upper memory blocks in DOS's memory chain (`kernel/ems.c`) |
 | [cleanroom/lfn.md](cleanroom/lfn.md) | long file names for DOS programs: INT 21h AX=71xxh on the kernel's drives, paths, searches, aliases (`kernel/lfn.c`) |
 | [cleanroom/isofs.md](cleanroom/isofs.md) | CD-ROM drives: ATAPI, the CD-ROM DCB, ISO 9660 and Joliet, MSCDEX for DOS, why Windows 98's CDFS.VXD stays unused (`kernel/ata.c`, `ios.c`, `isofs.c`, `kfs.c`) |
 | [cleanroom/ios.md](cleanroom/ios.md) | the I/O supervisor for Windows 98's layered disk drivers: registration, DCBs and calldowns, requests, the kernel's disks as IOS devices, ESDI_506.PDR for the CD-ROM channel (`kernel/ios.c`, `ios.h`, `iosent.asm`) |
