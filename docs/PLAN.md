@@ -450,13 +450,9 @@ Left:
 
 - [ ] The LDT stays at 1024 selectors per DPMI client (one per thread's
   TEB)
-- [ ] A Win32 program that hangs while the others wait for it (a
-  `SendMessage` to its window) stops them too
-- [ ] All programs share one queue of 512 posted messages (each message
-  marked with its thread): when a program that takes none fills it, new
-  messages are lost for every program
 - [ ] A disk read stops every thread until it is done (the kernel has
-  one stack), and so does a long call inside a system DLL
+  one stack), and so does a long call inside a system DLL (the watchdog
+  only ends one that never comes back, #188)
 
 ## Known problems
 
