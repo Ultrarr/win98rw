@@ -2664,6 +2664,7 @@ int kfs_swapfile(const char *full, u32 bytes, u32 *dev, u32 *vol, struct swext *
     int k = op_open(full, 2, 0x11, A_HID | A_SYS, NULL, &f, &taken);
     if (k)
         return k;
+    int again = (f->flags & F_SWAP) != 0;  /* open already: swap.c grows it */
     struct vol *v = &vols[f->vol];
     u32 cs = cshift(v), ncl = (bytes + (1u << cs) - 1) >> cs;
     if (f->size > bytes)
@@ -2705,6 +2706,8 @@ int kfs_swapfile(const char *full, u32 bytes, u32 *dev, u32 *vol, struct swext *
      * under Windows 98, they leave a hidden system file where it is, and
      * the kernel pages nothing out while DOS has the volume */
     f->flags |= F_SWAP;
+    if (again)
+        node_put(f);                /* its first reference is enough */
     *dev = v->dev;
     *vol = f->vol;
     return 0;

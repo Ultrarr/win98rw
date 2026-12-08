@@ -401,7 +401,9 @@ static void memory_test(void)
     MEMORYSTATUS m0, m1, m2;
     HANDLE ph = GetProcessHeap();
     GlobalMemoryStatus(&m0);
-    SIZE_T big = m0.dwTotalPhys * 2, mb = 0x100000;
+    /* more than memory and the largest swap file (1 GiB: it grows when
+     * short, kernel/swap.c) together */
+    SIZE_T big = m0.dwTotalPhys * 2 + 0x60000000, mb = 0x100000;
     char *v = VirtualAlloc(NULL, big, MEM_RESERVE, PAGE_READWRITE);
     if (!v)
         fail(50, "a reservation larger than memory");

@@ -809,9 +809,8 @@ static int mem_alloc_at(u32 size, u32 want, int committed, u32 *lin)
     if (b < 0 || !npages || size > CLIENT_LIN_END - CLIENT_LIN_BASE)
         return 0;
     /* past the free memory: the swap file backs the promise (made now
-     * if it is the first time) */
-    if (committed && npages + KERNEL_SPARE > mm_commit_frames() &&
-        (!swap_prepare() || npages + KERNEL_SPARE > mm_commit_frames()))
+     * if it is the first time, grown if it is short) */
+    if (committed && npages + KERNEL_SPARE > mm_commit_frames() && !swap_prepare_for(npages + KERNEL_SPARE))
         return 0;
     if (DOSHOST && want == 1)
         want = 0;                   /* a DOS VM's client has no shared arena */
@@ -1577,7 +1576,8 @@ static void as_vendor_call(struct regs *r)
         if (!r->ecx || (a & 0xFFF) + r->ecx < r->ecx || !block_holds(lin, n)) break;
         if (!(r->edx & 1))
             mm_decommit(lin, n);
-        else if (!mm_commit(lin, n, KERNEL_SPARE) && (!swap_prepare() || !mm_commit(lin, n, KERNEL_SPARE))) {
+        else if (!mm_commit(lin, n, KERNEL_SPARE) &&
+                 (!swap_prepare_for(n + KERNEL_SPARE) || !mm_commit(lin, n, KERNEL_SPARE))) {
             r->eax = 8;
             return;
         }

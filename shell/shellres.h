@@ -18,6 +18,7 @@
 #define IDS_MS_DOS_PROMPT   12
 #define IDS_RUN_ITEM        13
 #define IDS_SHUT_DOWN_ITEM  14
-#define IDS_SHELL_LAST      14
+#define IDS_NO_MEMORY       15  /* "...%s...": a program that found no memory to start */
+#define IDS_SHELL_LAST      15
 
 #endif

@@ -528,7 +528,9 @@ static u32 child_main(void)
         note("W32RUN: cannot load %s%s\r\n", cur->path,
              err == ERROR_BAD_EXE_FORMAT ? " (not a Win32 program)" :
              err == ERROR_NOT_ENOUGH_MEMORY ? " (no memory)" : " (a DLL or function is missing)");
-        proc_exit(255);
+        /* no memory for its image: STATUS_NO_MEMORY, as Windows NT's loader
+         * ends such a process; the shell tells the user (shell.c) */
+        proc_exit(err == ERROR_NOT_ENOUGH_MEMORY ? 0xC0000017u : 255);
     }
     if (m->is_dll)
         proc_exit(254);

@@ -22,6 +22,7 @@ On the **win98rw Settings** page of the Control Panel
 |---|---|---|
 | `SWAP` | `ON` (default), `OFF` | `OFF`: no swap file; a program gets only the free memory |
 | `SWAPSIZE` | 1–1024 MiB, default 32 | the file's size. Never more than half of the drive's free room (plus the file's own size when it is there from an earlier start) |
+| `SWAPGROW` | `ON` (default), `OFF` | the file grows when programs commit more than memory and the file hold together ([Growing](#growing)); `OFF`: it stays at `SWAPSIZE` |
 | `SWAPFILE` | a full path (Advanced) | where the file is; default `C:\pagefile.swap` (a long name; the kernel makes it with its 8.3 alias, `PAGEFI~1.SWA` or the like). It must be on a FAT drive of an IDE disk the kernel drives (not a USB disk, not with `DISK=BIOS`) |
 
 ## The file
@@ -41,6 +42,32 @@ On the **win98rw Settings** page of the Control Panel
   table entry (not present, bit 6 set, the slot in bits 12–31, the
   permission and caching bits as they were). Free slots are a bitmap
   (1 KiB for 32 MiB). A page that comes back frees its slot.
+
+## Growing
+
+With `SWAPGROW` on (the default), a commit that memory and the file
+cannot promise (`VirtualAlloc`, DPMI 0501h/0503h, the vendor commit 305h)
+makes the file larger before it fails, as Windows 98 grows `WIN386.SWP`:
+
+- by what is missing, at least 8 MiB at a time, rounded to 1 MiB;
+- never past half of the drive's room (its free room plus the file
+  itself) and never past 1024 MiB; a request that even that would not
+  cover fails at once, without growing the file;
+- the new clusters are allocated after the old ones in the FAT (the old
+  runs stay where they are, so pages already out stay valid), at most
+  1024 runs in all;
+- the file does not shrink while win98rw runs; the next start opens it
+  again at `SWAPSIZE`.
+
+Growing takes a few FAT sectors, as making the file does: on the 486 the
+8 MiB step takes 6 to 22 ms. The swap line of the kernel's report says
+how many times the file grew.
+
+When nothing more can be promised, the request fails: `VirtualAlloc`
+returns NULL, a program whose image does not fit is not started
+(`CreateProcess` fails with `ERROR_NOT_ENOUGH_MEMORY`), and the shell
+says so in a message box naming the program. A program that is already
+running never loses pages it was promised.
 
 ## Which memory pages out
 

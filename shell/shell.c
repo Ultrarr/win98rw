@@ -35,6 +35,7 @@
 #define TIMER_CLOCK 1
 #define TIMER_POLL 2
 #define TIMER_TEST 3
+#define TIMER_START 4
 #define ICON_W 75           /* desktop shortcut grid */
 #define ICON_H 70
 
@@ -76,6 +77,13 @@ static void fmt1(char *d, int max, const char *fmt, const char *arg)
     if (!fmt[i]) return;
     scat(d, arg, max);
     scat(d, fmt + i + 2, max);
+}
+
+static int memcmp_(const char *a, const char *b, int n)
+{
+    for (int i = 0; i < n; i++)
+        if (a[i] != b[i]) return 1;
+    return 0;
 }
 
 /* gcc may emit calls to these for struct copies and zeroing */
@@ -308,6 +316,68 @@ static void prog_dir(const char *cmd, char *dir, int max)
     dir[last] = 0;
 }
 
+/* The program's file name in cmd (its first word, or the quoted part),
+ * without its directory: the title of a box about it */
+static void prog_name(const char *cmd, char *out, int max)
+{
+    char dir[MAX_PATH];
+    int skip = 0, end = 0;
+    prog_dir(cmd, dir, sizeof dir);
+    if (cmd[0] == '"') cmd++;
+    if (dir[0]) skip = slen(dir) + (dir[slen(dir) - 1] == '\\' ? 0 : 1);
+    cmd += skip;
+    while (cmd[end] && cmd[end] != ' ' && cmd[end] != '"') end++;
+    scpy(out, cmd, end + 1 < max ? end + 1 : max);
+}
+
+/* Programs just started. A Win32 program is loaded in its own process
+ * after CreateProcess has returned; one that finds no memory for its image
+ * ends at once with STATUS_NO_MEMORY (KERNEL32 proc.c), and the shell
+ * says so, as Windows 98 does. A program is watched for START_WATCH_MS. */
+#define MAX_STARTS 8
+#define START_WATCH_MS 15000
+#define STATUS_NO_MEMORY_ 0xC0000017u
+static struct start { HANDLE h; DWORD t0; char name[64]; } starts[MAX_STARTS];
+static int nstarts;
+
+static void no_memory_box(const char *name)
+{
+    static char msg[512];
+    fmt1(msg, sizeof msg, str(IDS_NO_MEMORY, "There is not enough memory to run %s.\n\n"
+                                             "Quit one or more programs, and then try again."), name);
+    MessageBoxA(bar, msg, name, MB_OK | MB_ICONEXCLAMATION);
+}
+
+static void start_watch(HANDLE h, const char *cmd)
+{
+    if (nstarts == MAX_STARTS) {
+        CloseHandle(starts[0].h);
+        for (int i = 1; i < nstarts; i++) starts[i - 1] = starts[i];
+        nstarts--;
+    }
+    struct start *st = &starts[nstarts++];
+    st->h = h;
+    st->t0 = GetTickCount();
+    prog_name(cmd, st->name, sizeof st->name);
+    SetTimer(bar, TIMER_START, 250, NULL);
+}
+
+static void starts_check(void)
+{
+    for (int i = 0; i < nstarts; i++) {
+        DWORD code = STILL_ACTIVE;
+        GetExitCodeProcess(starts[i].h, &code);
+        if (code == STILL_ACTIVE && GetTickCount() - starts[i].t0 < START_WATCH_MS) continue;
+        struct start st = starts[i];
+        for (int k = i + 1; k < nstarts; k++) starts[k - 1] = starts[k];
+        nstarts--;
+        i--;
+        CloseHandle(st.h);
+        if (!nstarts) KillTimer(bar, TIMER_START);
+        if (code == STATUS_NO_MEMORY_) no_memory_box(st.name);   /* the list is consistent: the box's ticks may come here */
+    }
+}
+
 static void launch(const char *cmd)
 {
     if (!cmd || !*cmd) return;
@@ -343,9 +413,10 @@ static void launch(const char *cmd)
     si.cb = sizeof si;
     if (CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, pdir[0] ? pdir : NULL, &si, &pi)) {
         CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
+        start_watch(pi.hProcess, cmd);
         return;
     }
+    DWORD err = GetLastError();
     static char full[MAX_PATH * 2];
     int n = slen(exedir);
     scpy(full, exedir, sizeof full);
@@ -353,7 +424,13 @@ static void launch(const char *cmd)
     if (cmd[0] != '\\' && cmd[1] != ':' &&
         CreateProcessA(NULL, full, NULL, NULL, FALSE, 0, NULL, exedir[0] ? exedir : NULL, &si, &pi)) {
         CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
+        start_watch(pi.hProcess, cmd);
+        return;
+    }
+    if (err == ERROR_NOT_ENOUGH_MEMORY || err == ERROR_OUTOFMEMORY) {
+        static char name[64];
+        prog_name(cmd, name, sizeof name);
+        no_memory_box(name);
         return;
     }
     static char msg[MAX_PATH * 2 + 128];
@@ -812,7 +889,33 @@ static void test_tick(void)
         test_wnd = NULL;
         return;
     }
-    case 7: {
+    case 7:
+        /* a program whose image does not fit in memory and the swap file
+         * (tests/bigimg.c, 1.75 GB of zeros): it ends at once, and the
+         * shell says that memory is short */
+        launch("BIGIMG.EXE");
+        return;
+    case 8: {
+        static int tries;
+        static char text[256];
+        HWND box = FindWindowA(NULL, "BIGIMG.EXE");
+        if (!box) {
+            if (++tries > 100) { test_end(18, "BIGIMG.EXE: no box about the memory"); return; }
+            test_step--;
+            return;
+        }
+        /* the box's text is the IDS_NO_MEMORY string */
+        HWND c = GetWindow(box, GW_CHILD);
+        int seen = 0;
+        for (; c && !seen; c = GetWindow(c, GW_HWNDNEXT))
+            if (GetWindowTextA(c, text, sizeof text) > 0)
+                for (int i = 0; text[i] && !seen; i++)
+                    seen = text[i] == 'B' && !memcmp_(text + i, "BIGIMG.EXE", 10);
+        PostMessageA(box, WM_COMMAND, IDOK, 0);
+        if (!seen) { test_end(18, "BIGIMG.EXE: the box does not name the program"); return; }
+        return;
+    }
+    case 9: {
         /* CreateProcessA: a missing program fails, a DOS program runs (text
          * mode and back) and its exit code arrives */
         static char none[] = "NOSUCH.EXE", dos[] = "XMSTEST.COM";
@@ -840,7 +943,7 @@ static void test_tick(void)
         launch("@dos");             /* the Start menu's MS-DOS Prompt */
         return;
     }
-    case 8: {
+    case 10: {
         /* the DOS window has a task button; EXIT ends its VM and the window */
         static const BYTE exit_keys[] = { 0x12, 0x2D, 0x17, 0x14, 0x1C };   /* e x i t Enter */
         test_wnd = FindWindowA("W98RW_DosPrompt", NULL);
@@ -860,7 +963,7 @@ static void test_tick(void)
         if (!IsWindow(test_wnd)) {
             test_wnd = NULL;
             test_end(0, "");
-        } else if (test_step > 8 + 100) {
+        } else if (test_step > 10 + 100) {
             test_end(12, "MS-DOS Prompt did not end on EXIT");
         }
         return;
@@ -949,6 +1052,8 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
             InvalidateRect(w, &r, FALSE);
         } else if (wp == TIMER_TEST) {
             test_tick();
+        } else if (wp == TIMER_START) {
+            starts_check();
         } else if (wp == TIMER_POLL && poll_tasks()) {
             tasks_changed(0);
         }

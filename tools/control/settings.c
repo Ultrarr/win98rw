@@ -246,6 +246,7 @@ const struct cpl_opt cpl_opts[] = {
     CH(P6EMU, GEN, 1, "1|0", 0),
     CH(SWAP, GEN, 1, "ON|OFF", 0),
     NUM(SWAPSIZE, GEN, 1, 32, 1, 1024),
+    CH(SWAPGROW, GEN, 1, "ON|OFF", 0),
     CH(FILEPAGES, GEN, 1, "ON|OFF", 0),
     CH(EMS, GEN, 1, "ON|OFF", 0),
     TXT(UMB, GEN, 1),

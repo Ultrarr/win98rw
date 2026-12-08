@@ -120,7 +120,7 @@ Done:
   a 64 KiB page frame and UMBs linked into DOS's chain, taken from upper
   memory pages where nothing answers (or the ranges `W98RW_UMB` names);
   each VM has its own handles, mapping and copy of upper memory.
-- Pages of files ([SWAP.md](SWAP.md#pages-of-files), `kernel/fmap.c`):
+- Pages of files (#189, [SWAP.md](SWAP.md#pages-of-files), `kernel/fmap.c`):
   programs' code and data and views of file mappings are read from their
   files when first touched, and unwritten pages are dropped instead of
   written to the swap file; a running program's file is not opened for
@@ -129,10 +129,15 @@ Done:
   a DOS VM that touches the Sound Blaster first has it until its program
   ends, WINMM while it plays or records; the others do not see the card
   or are told it is busy.
+- The swap file grows when programs commit more than it holds, up to half
+  of the drive's room and 1024 MiB (`SWAPGROW`, on by default,
+  [SWAP.md](SWAP.md#growing)); the shell says when a program cannot start
+  for lack of memory. A page table emptied by a release is freed (a 1 GiB
+  reservation kept 1 MiB of them until its process ended).
 
 Left:
 
-- [ ] The swap file does not grow: a fixed size (32 MiB by default)
+- [x] The swap file grows when short (`SWAPGROW`, [SWAP.md](SWAP.md#growing))
 
 ## Stage 3. VxD drivers
 

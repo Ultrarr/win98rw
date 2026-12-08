@@ -46,6 +46,7 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `P6EMU` | `1`, `0` | kernel | P6 instruction emulation (CMOV and others) |
 | `SWAP` | `ON`, `OFF` | kernel | the swap file: pages of programs go to disk when memory runs short ([SWAP.md](SWAP.md)) |
 | `SWAPSIZE` | 1–1024, default 32 | kernel | the swap file's size in MiB, at most half the drive's free room |
+| `SWAPGROW` | `ON`, `OFF` | kernel | the swap file grows when programs commit more than it holds, up to half of the drive's room (its free room and the file) and 1024 MiB; back to `SWAPSIZE` at the next start ([SWAP.md](SWAP.md#settings)). `OFF`: it stays at `SWAPSIZE` |
 | `FILEPAGES` | `ON`, `OFF` | KERNEL32 | programs' code and data and views of mapped files are read from their files when first touched, and unwritten pages are dropped instead of swapped ([SWAP.md](SWAP.md#pages-of-files)); `OFF`: a program's file is read whole when it starts. Read at the next start of win98rw |
 | `EMS` | `ON`, `OFF` | kernel | expanded memory (EMS 4.0) in every DOS VM, with its page frame in upper memory ([EMS.md](EMS.md)) |
 | `UMB` | `AUTO`, `OFF`, ranges | kernel | which upper memory pages the EMS page frame and the upper memory blocks use: the free ones, none, or segment ranges such as `D000-E6FF,C800-CBFF` ([EMS.md](EMS.md#where-it-goes)) |

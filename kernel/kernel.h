@@ -117,6 +117,7 @@ int swap_active(void);                      /* the swap file may be used (made o
 int swap_read(u32 slot, u32 frame);         /* a page of the file into frame: 0 or -1 */
 int swap_make_free(u32 want, int may_open); /* pages out until want frames are free; 1 if they are */
 int swap_prepare(void);                     /* the file made now if it is to be (a safe place) */
+int swap_prepare_for(u32 need);             /* and grown so that need pages can be promised; 1 if they can */
 u32 swap_backing(void);                     /* free slots that back promises (mm.c) */
 int dpmi_swap_possible(void);               /* the desktop's pages may go out now */
 u32 mm_commit_frames(void);                 /* what may be promised, the swap file's room with it */

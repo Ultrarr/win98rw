@@ -558,9 +558,13 @@ u32 mm_unmap(uptr lin)
 }
 
 /* mm_unmap for n pages, a page table at a time; page tables that are not
- * there are skipped whole, and only present entries need an INVLPG */
+ * there are skipped whole, and only present entries need an INVLPG. A
+ * page table of the client range emptied whole is freed: a reservation
+ * of 1 GiB has 256 of them, 1 MiB that would otherwise stay until the
+ * address space ends. */
 void mm_unmap_n(uptr lin, u32 n, int free_frames)
 {
+    int dropped = 0;
     while (n) {
         u32 pde = pd[lin >> 22], i = (lin >> 12) & 1023, m = 1024 - i;
         if (m > n)
@@ -584,10 +588,17 @@ void mm_unmap_n(uptr lin, u32 n, int free_frames)
                     nreserved--;
                 pt[k] = 0;
             }
+            if (m == 1024 && lin >= 0x400000u && lin < 0xB0000000u) {
+                pd[lin >> 22] = 0;
+                frame_free(pde & ~0xFFFu);
+                dropped = 1;
+            }
         }
         lin += m * 4096;
         n -= m;
     }
+    if (dropped)
+        write_cr3(V2P(pd));     /* the CPU may keep the table's entries */
 }
 
 /* The desktop's pages going out while a DOS program has the machine

@@ -193,5 +193,6 @@
 #define S_OPT_UMB 1208
 #define S_OPT_SNDARB 1212
 #define S_OPT_FILEPAGES 1216
+#define S_OPT_SWAPGROW 1220
 
 #endif
