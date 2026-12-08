@@ -19,7 +19,8 @@ from a hard disk or CF card straight into its desktop.
 - **Our kernel instead of VMM32.** `W98RW.COM` loads the `W98RW.SYS`
   kernel, which turns on paging and continues DOS in V86 mode. Built in:
   XMS 3.0, up to eight DOS machines, each with a DPMI 0.9 host of its
-  own (DOS/4GW games run in a DOS window next to the desktop), its own
+  own (DOS/4GW games run in a DOS window next to the desktop) and its
+  own EMS 4.0 and upper memory blocks, its own
   IDE disk driver by interrupt, cache and FAT file system with long file
   names for DOS programs too, CD-ROM drives with ISO 9660 and Joliet, a
   swap file, and its own USB stack (mice, keyboards, flash drives,

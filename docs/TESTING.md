@@ -133,7 +133,7 @@ system disk does not come up.
    `make images` printed for it) and boot from C:. EMM386/JemmEx are
    not needed.
 2. Expected output: `RESULT: PASS` from the loader, then `V86TEST: PASS`,
-   `XMSTEST: PASS`, `PICTEST: PASS`, `DPMITEST: PASS`, `VMTEST: PASS` and
+   `XMSTEST: PASS`, `EMSTEST: PASS`, `PICTEST: PASS`, `DPMITEST: PASS`, `VMTEST: PASS` and
    `VXDTEST: PASS` (during VMTEST the screen switches to the second VM
    for a second and back). Without the `BLASTER` variable `SBTEST`
    prints `SBTEST: SKIP`. Then come `SNDTEST`, `DSTEST` and the shell.
@@ -151,6 +151,28 @@ current directory in the other, after `EXIT` the screen returns to VM 1.
 Switching works only between VMs in text mode. Every VM has a DPMI
 host of its own, so a DOS/4GW program runs in any of them
 ([DOSRUN.md](DOSRUN.md#dpmi-in-dos-windows)).
+
+## EMS and upper memory
+
+Every DOS VM gets expanded memory and upper memory blocks of its own
+([EMS.md](EMS.md)). What to check on a laptop:
+
+1. At the DOS prompt after `Shut Down`: `EMSTEST`. It ends with
+   `EMSTEST: PASS`; a `FAIL` line names the check.
+2. `MEM /U` (or `MEM /C`) lists the upper memory; `LH` of a small TSR
+   (a mouse or keyboard driver) puts it there. In a DOS window
+   (MS-DOS Prompt) the same works, and what one window loads high is not
+   in another.
+3. A game or program that needs EMS (it says so, or its setup has an
+   "EMS" choice) runs in a DOS window.
+
+Send what `MEM /U` shows and, where the kernel log can be read (the
+debug port in 86Box, a USB serial adapter on a laptop: [USB.md](USB.md)),
+its `ems:` lines: they say where the page frame went and how much upper
+memory there is. If a
+device stops working with win98rw (a PC Card, a network card), try the
+setting "Upper memory for DOS" = `OFF` on the win98rw settings page and
+say whether that helps.
 
 ## DOS games from the desktop
 
@@ -880,7 +902,7 @@ programs:
   writes `DOS.TXT` and deletes a file, the kernel reads them back after
   the unlock, 21 cleaning up (all the free space back). Afterwards check
   the card with SCANDISK or fsck.fat on another machine.
-- XMSTEST, PICTEST and DPMITEST: the number of the failed check; the text
+- XMSTEST, EMSTEST, PICTEST and DPMITEST: the number of the failed check; the text
   is printed on the screen. `DPMITEST /B` is a program that breaks on
   purpose (its stack pointer is garbage when the timer interrupt
   arrives): the kernel log shows `dpmi: bad client memory at ...` and the

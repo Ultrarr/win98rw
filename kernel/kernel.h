@@ -260,6 +260,12 @@ struct vm {
     struct dpmi_host *dh;       /* its DPMI client's host (dpmi.c), or NULL */
 };
 extern struct vm vms[MAX_VMS];
+/* ems.c: EMS 4.0 and upper memory blocks for every VM */
+void ems_init(void);
+int ems_ram_page(uptr a);                   /* a UMB or EMS page frame page */
+int ems_vm_fork(struct vm *p, struct vm *c);
+void ems_vm_gone(struct vm *v);
+extern u32 ems_stats_calls;
 extern struct vm *vm_cur, *vm_focus;
 static inline int vm_alive(const struct vm *v) { return v->state != VM_FREE && v->state != VM_ZOMBIE; }
 extern u32 vm_count;
