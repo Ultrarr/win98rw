@@ -149,11 +149,32 @@ static int find_file(const char *name, char *out, u32 cap)
     return 0;
 }
 
-EXPORT int WINAPI W16_EnumPropPages(const char *provider, const char *enumkey, const char *cls, const char *desc,
-                                    void **pages, int max, u32 *cookie)
+/* W16_DevInfoNew(the device's key below HKLM\Enum, class, description,
+ * flat): a DEVICE_INFO for the device's property sheet, made once for all
+ * its providers so that the Flags they set add up. Returns its cookie (0
+ * if none could be made) and in *flat its flat address, which a 32-bit
+ * provider (EnumPropPages32) gets: the block is in the shared arena, so
+ * the address is good in every process. */
+EXPORT u32 WINAPI W16_DevInfoNew(const char *enumkey, const char *cls, const char *desc, void **flat)
 {
-    char file[260], func[64], path[260], sub[300];
-    *cookie = 0;
+    char sub[300];
+    if (flat)
+        *flat = 0;
+    if (W16_Init(0))
+        return 0;
+    snprintf_(sub, sizeof sub, "Enum\\%s", enumkey ? enumkey : "");
+    segptr di = w16_devinfo_new(desc, sub, cls);
+    if (di && flat)
+        *flat = w16_lin(di);
+    return di;
+}
+
+/* W16_EnumPropPagesDi(provider "file,function", cookie from
+ * W16_DevInfoNew, pages, max): the 16-bit provider's pages for that
+ * DEVICE_INFO; -1 if the provider is not a 16-bit one we can load. */
+EXPORT int WINAPI W16_EnumPropPagesDi(const char *provider, u32 cookie, void **pages, int max)
+{
+    char file[260], func[64], path[260];
     const char *c = provider;
     u32 n = 0;
     while (*c && *c != ',' && n + 1 < sizeof file)
@@ -165,7 +186,7 @@ EXPORT int WINAPI W16_EnumPropPages(const char *provider, const char *enumkey, c
     n = strlen(file);
     while (n && file[n - 1] == ' ')
         file[--n] = 0;
-    if (W16_Init(0) || !find_file(file, path, sizeof path))
+    if (!cookie || W16_Init(0) || !find_file(file, path, sizeof path))
         return -1;
     u16 hm = W16_LoadModule(path);
     struct w16mod *m = hm ? w16_by_handle(hm) : 0;
@@ -178,10 +199,7 @@ EXPORT int WINAPI W16_EnumPropPages(const char *provider, const char *enumkey, c
         w16_log("W16_EnumPropPages: %s %s not found", path, func);
         return -1;
     }
-    snprintf_(sub, sizeof sub, "Enum\\%s", enumkey ? enumkey : "");
-    segptr di = w16_devinfo_new(desc, sub, cls);
-    if (!di)
-        return -1;
+    segptr di = cookie;
     nadded = 0;
     u16 a[6] = { (u16)(di >> 16), (u16)di, (u16)(add >> 16), (u16)add, 0, 0 };
     u32 ok = w16_call(fn, 0, a, 6) & 0xFFFF;
@@ -196,7 +214,21 @@ EXPORT int WINAPI W16_EnumPropPages(const char *provider, const char *enumkey, c
     if (w16_trace)
         w16_log("W16_EnumPropPages %s,%s: %u, %d page(s)", path, func, ok, got);
     nadded = 0;
-    *cookie = di;
+    return got;
+}
+
+EXPORT int WINAPI W16_EnumPropPages(const char *provider, const char *enumkey, const char *cls, const char *desc,
+                                    void **pages, int max, u32 *cookie)
+{
+    *cookie = 0;
+    u32 di = W16_DevInfoNew(enumkey, cls, desc, 0);
+    if (!di)
+        return -1;
+    int got = W16_EnumPropPagesDi(provider, di, pages, max);
+    if (got < 0)
+        w16_devinfo_free(di);
+    else
+        *cookie = di;
     return got;
 }
 

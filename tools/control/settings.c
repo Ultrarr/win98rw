@@ -95,7 +95,7 @@ void cpl_set_sound(const char *desc)
 
 static void cp(char *d, size_t cap, const char *s) { snprintf(d, cap, "%s", s ? s : ""); }
 
-int cpl_devices(struct cpl_dev *out, int max, const char *cls)
+static int devices(struct cpl_dev *out, int max, const char *cls, int all)
 {
     int n = 0;
     struct rkey *e = reg_open_path("HKLM\\Enum", 0), *ck = reg_open_path(CLASS_KEY, 0);
@@ -103,7 +103,7 @@ int cpl_devices(struct cpl_dev *out, int max, const char *cls)
         for (struct rkey *dv = en->child; dv; dv = dv->next)
             for (struct rkey *in = dv->child; in; in = in->next) {
                 const char *drv = reg_str(in, "Driver"), *c = reg_str(in, "Class");
-                if (!drv || (cls && (!c || cfg_stricmp(c, cls))))
+                if ((!drv && !all) || (cls && (!c || cfg_stricmp(c, cls))))
                     continue;
                 if (n >= max)
                     return n;
@@ -112,12 +112,15 @@ int cpl_devices(struct cpl_dev *out, int max, const char *cls)
                 cp(d->desc, sizeof d->desc, reg_str(in, "DeviceDesc"));
                 cp(d->cls, sizeof d->cls, c);
                 cp(d->key, sizeof d->key, drv);
-                struct rkey *dk = reg_open(ck, drv, 0);
+                struct rkey *dk = drv ? reg_open(ck, drv, 0) : 0;
                 const char *f = reg_str(dk, "Driver");
                 cp(d->file, sizeof d->file, f ? f : reg_str(dk, "DevLoader"));
             }
     return n;
 }
+
+int cpl_devices(struct cpl_dev *out, int max, const char *cls) { return devices(out, max, cls, 0); }
+int cpl_all_devices(struct cpl_dev *out, int max) { return devices(out, max, 0, 1); }
 
 /* ---------------------------------------------------------- language */
 
@@ -363,5 +366,14 @@ const char *cpl_driver_value(const char *key, const char *name)
     if (!key || !*key)
         return 0;
     snprintf(p, sizeof p, "%s\\%s", CLASS_KEY, key);
+    return reg_str(reg_open_path(p, 0), name);
+}
+
+const char *cpl_class_value(const char *cls, const char *name)
+{
+    char p[200];
+    if (!cls || !*cls)
+        return 0;
+    snprintf(p, sizeof p, "%s\\%s", CLASS_KEY, cls);
     return reg_str(reg_open_path(p, 0), name);
 }

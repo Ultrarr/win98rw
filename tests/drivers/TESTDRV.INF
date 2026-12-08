@@ -66,6 +66,8 @@ HKLM,Software\win98rw\Test,List,0x10000,"one","two"
 
 [TestOther.AddReg]
 HKR,,Driver,,testvxd.vxd
+; the control panel's device Properties: a 32-bit page provider (CONTROL /T)
+HKR,,EnumPropPages32,,"w32prop.dll,DevPropPages"
 
 [TestOther.DelReg]
 HKLM,Software\win98rw\Old
