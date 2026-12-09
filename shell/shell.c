@@ -348,6 +348,21 @@ static void no_memory_box(const char *name)
     MessageBoxA(bar, msg, name, MB_OK | MB_ICONEXCLAMATION);
 }
 
+/* the "starting" pointer until the program looks for input (USER32's
+ * start feedback, as Windows shows it for programs started from the shell) */
+static void start_feedback(DWORD pid)
+{
+    static void (WINAPI *fb)(DWORD);
+    static int looked;
+    if (!looked) {
+        looked = 1;
+        HMODULE u = GetModuleHandleA("USER32.DLL");
+        fb = u ? (void (WINAPI *)(DWORD))(void *)GetProcAddress(u, "W98RW_StartFeedback") : NULL;
+    }
+    if (fb)
+        fb(pid);
+}
+
 static void start_watch(HANDLE h, const char *cmd)
 {
     if (nstarts == MAX_STARTS) {
@@ -413,6 +428,7 @@ static void launch(const char *cmd)
     si.cb = sizeof si;
     if (CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, pdir[0] ? pdir : NULL, &si, &pi)) {
         CloseHandle(pi.hThread);
+        start_feedback(pi.dwProcessId);
         start_watch(pi.hProcess, cmd);
         return;
     }
@@ -424,6 +440,7 @@ static void launch(const char *cmd)
     if (cmd[0] != '\\' && cmd[1] != ':' &&
         CreateProcessA(NULL, full, NULL, NULL, FALSE, 0, NULL, exedir[0] ? exedir : NULL, &si, &pi)) {
         CloseHandle(pi.hThread);
+        start_feedback(pi.dwProcessId);
         start_watch(pi.hProcess, cmd);
         return;
     }

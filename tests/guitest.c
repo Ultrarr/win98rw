@@ -4,7 +4,8 @@
  * sent messages, timers, the shell hook, scroll bars, the EDIT, BUTTON,
  * LISTBOX and COMBOBOX controls, MessageBox closed by a timer pressing Enter, and
  * menus (a menu bar, popups, the keyboard, templates, the system menu),
- * pointers (the animated IDC_WAIT, an .ANI file), OLE32's DoDragDrop,
+ * pointers (the animated IDC_WAIT, an .ANI file, start feedback),
+ * OLE32's DoDragDrop,
  * a second GUITEST as a child process (/P) with a window of its own, a
  * failing one (/F) and the box that says so, and a second thread with a
  * window and a message loop; a program that stops responding (/H):
@@ -981,7 +982,29 @@ static void test_cursors(void)
     if (!b || !DestroyCursor(a) || !DestroyCursor(b))
         fail(120, "LoadImage(LR_LOADFROMFILE) of an .ANI");
     DeleteFileA("C:\\GUITEST.ANI");
-    note("pointers: IDC_WAIT animated, .ANI with rate and seq");
+    /* start feedback: the arrow is the starting pointer until the program
+     * (here one that never comes) takes input, at most 5 s */
+    HMODULE user = GetModuleHandleA("USER32.DLL");
+    void (WINAPI *feedback)(DWORD) = user ? (void *)GetProcAddress(user, "W98RW_StartFeedback") : NULL;
+    HCURSOR starting = LoadCursorA(NULL, (LPCSTR)IDC_APPSTARTING);
+    if (!feedback || !starting)
+        fail(122, "W98RW_StartFeedback, IDC_APPSTARTING");
+    old = SetCursor(arrow);
+    feedback(0x7FFFFFF0);
+    if (GetCursor() != starting)
+        fail(122, "start feedback: no starting pointer");
+    SetCursor(arrow);
+    if (GetCursor() != starting)
+        fail(122, "start feedback: SetCursor(arrow) gave the arrow");
+    DWORD t0 = GetTickCount();
+    while (GetCursor() == starting && GetTickCount() - t0 < 8000) {
+        MsgWaitForMultipleObjects(0, NULL, FALSE, 100, QS_ALLINPUT);
+        pump();
+    }
+    if (GetCursor() != arrow)
+        fail(122, "start feedback did not end");
+    SetCursor(old);
+    note("pointers: IDC_WAIT and IDC_APPSTARTING animated, .ANI with rate and seq, start feedback");
 }
 
 /* OLE32's DoDragDrop (LoadLibrary: GUITEST links only the three system

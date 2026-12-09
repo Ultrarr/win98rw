@@ -336,7 +336,8 @@ Done:
   programs' own icons read from their EXE files. The Start menu and the
   Control Panel's page buttons, the mouse pointers and COMCTL32's toolbar
   images (#196); animated pointers (`.ani`) and OLE32's `DoDragDrop` with
-  its move and copy pointers (#198).
+  its move and copy pointers (#198); the animated starting pointer and
+  start feedback for programs started from the shell (#199).
 
 Left:
 
