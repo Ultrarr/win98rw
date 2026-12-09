@@ -321,6 +321,7 @@ int vvga_on(struct vm *v);
 void vvga_free(struct vm *v);
 void vvga_map(struct vm *v, u32 scratch);   /* its A0000h pages, while not on the screen */
 int vvga_fault(struct regs *r, uptr cr2);   /* #PF in planar video memory */
+int vvga_pm_fault(struct regs *r, uptr cr2);   /* the same from a DPMI client: full screen */
 int vvga_kfault(uptr cr2, u32 err);         /* the same, from kernel code serving the VM */
 int vvga_int10(struct regs *r);             /* the BIOS in a virtual graphics mode */
 u32 vvga_in(struct vm *v, u16 port);

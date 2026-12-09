@@ -650,6 +650,25 @@ static int string_op(struct dec *d, struct vvga *g, u8 op)
 
 static u32 unknown_logged;
 
+/* The same fault of a DPMI client of a windowed VM. Planar memory drawn
+ * from protected mode is not emulated: the VM waits for the full screen,
+ * where the instruction runs again on the real VGA (DOS/4GW games that
+ * set mode 13h and unchain it, as Doom does). 1 if it was such a fault. */
+int vvga_pm_fault(struct regs *r, uptr cr2)
+{
+    struct vm *v = vm_cur;
+    struct vvga *g = v->vga;
+    if (!g || !g->on || v == vm_focus || cr2 < 0xA0000 || cr2 >= 0xB0000 ||
+        (g->kind != K_P16 && g->kind != K_X))
+        return 0;
+    if (!v->wants_full)
+        kprintf("vvga: VM %u draws planar video memory from protected mode, waits for full screen\n", v->id);
+    v->wants_full = 1;
+    wake_input_waiters();
+    vm_yield(r);
+    return 1;
+}
+
 /* A page fault of a windowed VM in planar video memory: run the
  * instruction against the virtual VGA. 1 handled (or the VM now waits for
  * the full screen), 0 not ours. */

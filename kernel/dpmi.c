@@ -215,6 +215,10 @@ static int fits(u32 lin, u32 npages, u32 end)
 
 
 static u16 enter_seg, enter_off, ret_seg, ret_off, raw_seg, raw_off;
+/* INT 10h, then the return stub: how a DOS VM's client reaches the video
+ * BIOS, so that the INT goes through v86.c as a real-mode program's does
+ * (vm_int10: a mode set in a DOS window, the virtual VGA) */
+static u16 i10_seg, i10_off;
 
 /* ---------------------------------------------------------------- helpers */
 
@@ -466,6 +470,8 @@ static int to_rm(struct regs *r, done_fn done, u16 cs, u16 ip, int iret)
 
 static int reflect(struct regs *r, u8 vec, done_fn done)
 {
+    if (vec == 0x10 && DOSHOST && i10_seg)
+        return to_rm(r, done, i10_seg, i10_off, 1);
     return to_rm(r, done, peek16(vec * 4u + 2), peek16(vec * 4u), 1);
 }
 
@@ -1654,6 +1660,13 @@ static void rm_call(struct regs *r, u32 fn)
     if (fn != 0x0300) {
         cs = c2;
         ip = i2;
+    }
+    /* INT 10h, by number (0300h) or as a call of its vector (0302h, as
+     * DOS/4GW passes the client's INT 10h on): through the stub */
+    if (DOSHOST && i10_seg && fn != 0x0301 &&
+        (fn == 0x0300 ? vec == 0x10 : cs == peek16(0x42) && ip == peek16(0x40))) {
+        cs = i10_seg;
+        ip = i10_off;
     }
     r->cs = cs;
     r->eip = ip;
@@ -3594,6 +3607,8 @@ void dpmi_init(void)
     v86_callback_alloc(enter_pm, &enter_seg, &enter_off);
     v86_callback_alloc(rm_return, &ret_seg, &ret_off);
     v86_callback_alloc(raw_to_pm, &raw_seg, &raw_off);
+    if (!v86_int_stub(0x10, rm_return, &i10_seg, &i10_off))
+        i10_seg = 0;
     /* real-mode callbacks of DOS VMs' clients (0303h): consecutive stubs */
     for (u16 seg, off; n_rmcb < MAX_RMCB && v86_callback_try(rmcb_hit, &seg, &off); n_rmcb++) {
         if (!n_rmcb) {
