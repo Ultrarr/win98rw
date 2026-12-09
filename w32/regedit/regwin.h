@@ -4,6 +4,14 @@
 #define REGWIN_H
 
 #define IDR_MENU 1
+
+/* icons (icons/): the program, the tree's root, keys, string and other values */
+#define IDI_REGEDIT 1
+#define IDI_COMPUTER 2
+#define IDI_FOLDER 3
+#define IDI_FOLDER_OPEN 4
+#define IDI_STRING 5
+#define IDI_BINARY 6
 #define IDD_EDIT 10
 #define IDD_DWORD 11
 #define IDD_ASK 12

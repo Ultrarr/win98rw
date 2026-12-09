@@ -15,4 +15,7 @@
 #define IDS_DOS_NEEDS_W98RW     8
 #define IDS_DOS_LAST            8
 
+/* the window icon (icons/dos-prompt.ico) */
+#define IDI_DOSPRMPT            1
+
 #endif

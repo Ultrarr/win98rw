@@ -330,14 +330,21 @@ Done:
   (#155, [DOSGFX.md](DOSGFX.md)).
 - The desktop's mouse without a DOS driver: USER32 reads the kernel's PS/2
   driver or a USB mouse (#140, #156, [MOUSE.md](MOUSE.md)).
+- Icons ([../icons/README.md](../icons/README.md)): the system icons,
+  folders, drives and file types, our programs', the Start button, desktop
+  items, task buttons and title bars; 16 or 256 colours by the screen;
+  programs' own icons read from their EXE files.
 
 Left:
 
 - [ ] DOS window: emulation of INT 10h output in text modes for BIOSes
   with their own mode state; a graphics cursor drawn by the mouse driver
   for full-screen graphics programs; serial mice
-- [ ] Program icons from EXE resources; the notification area
-  (SHELL32 accepts `Shell_NotifyIcon`, the taskbar shows nothing yet)
+- [ ] The notification area (SHELL32 accepts `Shell_NotifyIcon`, the
+  taskbar shows nothing yet)
+- [ ] Icons in the Start menu and on the Control Panel's page buttons;
+  mouse pointers and the COMCTL32 toolbar images (to be drawn,
+  [../icons/README.md](../icons/README.md))
 - [ ] REGEDIT: context menus, search by first letters
 - [ ] Device Manager: changing a device's resources, hardware profiles
   other than the first, "Update Driver"

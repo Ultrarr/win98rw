@@ -536,6 +536,49 @@ static void task_remove(HWND w)
         }
 }
 
+/* ---- icons (shell.rc, pictures in icons/) ------------------------------ */
+
+static HICON res_icon(int id, int size)
+{
+    return LoadImageA(inst, MAKEINTRESOURCEA(id), IMAGE_ICON, size, size, LR_SHARED);
+}
+
+/* a task button's 16x16 icon: what the window or its class has, asked
+ * once per window (WM_GETICON goes to the program's thread) and again
+ * when the program says the button changed (HSHELL_REDRAW) */
+static struct { HWND w; HICON i; } ticons[MAX_TASKS];
+
+static HICON task_icon(HWND w)
+{
+    int slot = -1;
+    for (int i = 0; i < MAX_TASKS; i++) {
+        if (ticons[i].w == w)
+            return ticons[i].i;
+        if (slot < 0 && (!ticons[i].w || !IsWindow(ticons[i].w)))
+            slot = i;
+    }
+    DWORD_PTR r = 0;
+    HICON h = NULL;
+    if (SendMessageTimeoutA(w, WM_GETICON, ICON_SMALL, 0, SMTO_ABORTIFHUNG, 200, &r) && r)
+        h = (HICON)r;
+    else if (SendMessageTimeoutA(w, WM_GETICON, ICON_BIG, 0, SMTO_ABORTIFHUNG, 200, &r) && r)
+        h = (HICON)r;
+    if (!h) h = (HICON)GetClassLongA(w, GCL_HICONSM);
+    if (!h) h = (HICON)GetClassLongA(w, GCL_HICON);
+    if (!h) h = LoadIconA(NULL, (LPCSTR)IDI_APPLICATION);
+    if (slot >= 0) {
+        ticons[slot].w = w;
+        ticons[slot].i = h;
+    }
+    return h;
+}
+
+static void task_icon_forget(HWND w)
+{
+    for (int i = 0; i < MAX_TASKS; i++)
+        if (ticons[i].w == w) ticons[i].w = NULL;
+}
+
 static HWND scan[MAX_TASKS];
 static int nscan;
 
@@ -599,7 +642,7 @@ static void bar_metrics(HDC dc)
     SIZE sz;
     HGDIOBJ old = SelectObject(dc, boldfont);
     GetTextExtentPoint32A(dc, start_label, slen(start_label), &sz);
-    start_w = sz.cx + 22;
+    start_w = sz.cx + 28;
     SelectObject(dc, font);
     /* wide enough for any time: a morning, an evening and a 2-digit hour */
     clock_w = 0;
@@ -618,7 +661,7 @@ static void bar_metrics(HDC dc)
     lang_w = 0;
     if (GetKeyboardLayoutList(0, NULL) > 1) {
         GetTextExtentPoint32A(dc, "Ru", 2, &sz);
-        lang_w = sz.cx + 10;
+        lang_w = sz.cx + 10 > 23 ? sz.cx + 10 : 23;     /* text or a 16x16 flag */
         clock_w += lang_w;
     }
     SelectObject(dc, old);
@@ -657,20 +700,14 @@ static void bar_paint(HDC dc, const RECT *clip)
     SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
     HGDIOBJ old = SelectObject(dc, font);
 
-    /* Start button with a small four-colour flag */
+    /* Start button with the system's logo */
     int y = 4, bh = h - 6;
     if (touches(clip, 2, start_w)) {
         edge3d(dc, 2, y, start_w, bh, start_down, 0);
-        int d = start_down ? 1 : 0, fx = 6 + d, fy = y + (bh - 12) / 2 + d;
-        static const COLORREF flag[4] = { RGB(255, 0, 0), RGB(0, 160, 0), RGB(0, 0, 255), RGB(255, 200, 0) };
-        for (int q = 0; q < 4; q++) {
-            RECT r = { fx + (q & 1) * 6, fy + (q >> 1) * 6, fx + (q & 1) * 6 + 5, fy + (q >> 1) * 6 + 5 };
-            HBRUSH b = CreateSolidBrush(flag[q]);
-            FillRect(dc, &r, b);
-            DeleteObject(b);
-        }
+        int d = start_down ? 1 : 0;
+        DrawIconEx(dc, 5 + d, y + (bh - 16) / 2 + d, res_icon(IDI_START, 16), 16, 16, 0, NULL, DI_NORMAL);
         SelectObject(dc, boldfont);
-        text(dc, start_label, 20 + d, y + d, start_w - 22, bh, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+        text(dc, start_label, 23 + d, y + d, start_w - 25, bh, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
         SelectObject(dc, font);
     }
 
@@ -686,8 +723,9 @@ static void bar_paint(HDC dc, const RECT *clip)
         edge3d(dc, x, y, task_w, bh, down, 0);
         char t[128];
         GetWindowTextA(tasks[i], t, sizeof t);
+        DrawIconEx(dc, x + 4 + down, y + (bh - 16) / 2 + down, task_icon(tasks[i]), 16, 16, 0, NULL, DI_NORMAL);
         if (down) SelectObject(dc, boldfont);
-        text(dc, t, x + 6 + down, y + down, task_w - 10, bh, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+        text(dc, t, x + 23 + down, y + down, task_w - 27, bh, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
         if (down) SelectObject(dc, font);
     }
 
@@ -700,8 +738,11 @@ static void bar_paint(HDC dc, const RECT *clip)
         clock_text(&st, c, sizeof c);
         edge3d(dc, cx, y, clock_w, bh, 1, 1);
         text(dc, c, cx + lang_w, y, clock_w - lang_w, bh, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
-        if (lang_w) {
-            int lang = LOWORD((DWORD)(UINT_PTR)GetKeyboardLayout(0)) & 0x3FF;
+        int lang = LOWORD((DWORD)(UINT_PTR)GetKeyboardLayout(0)) & 0x3FF;
+        if (lang_w && (lang == LANG_RUSSIAN || lang == LANG_ENGLISH)) {   /* the layout's flag */
+            DrawIconEx(dc, cx + 5 + (lang_w - 5 - 16) / 2, y + (bh - 16) / 2,
+                       res_icon(lang == LANG_RUSSIAN ? IDI_LANG_RU : IDI_LANG_EN, 16), 16, 16, 0, NULL, DI_NORMAL);
+        } else if (lang_w) {
             RECT r = { cx + 5, y + 3, cx + lang_w, y + bh - 3 };
             HBRUSH b = CreateSolidBrush(RGB(0, 0, 128));
             FillRect(dc, &r, b);
@@ -978,9 +1019,9 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         HWND was = active;
         switch (wp & 0x7fff) {
         case HSHELL_WINDOWCREATED: task_add(t); break;
-        case HSHELL_WINDOWDESTROYED: task_remove(t); if (active == t) active = NULL; break;
+        case HSHELL_WINDOWDESTROYED: task_icon_forget(t); task_remove(t); if (active == t) active = NULL; break;
         case HSHELL_WINDOWACTIVATED & 0x7fff: active = t; task_add(t); break;
-        case HSHELL_REDRAW: task_changed(t); return 0;
+        case HSHELL_REDRAW: task_icon_forget(t); task_changed(t); return 0;
         case HSHELL_LANGUAGE: bar_metrics_ok = 0; InvalidateRect(w, NULL, FALSE); return 0;
         default: return 0;
         }
@@ -1079,22 +1120,72 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 static const char *icon_name[32], *icon_cmd[32];
 static int nicons, icon_sel = -1;
 
-static void draw_icon_glyph(HDC dc, int x, int y, const char *cmd, int sel)
+static HICON icon_h[32];
+
+/* A desktop item's icon: ours for our programs and the shell's commands,
+ * the DOS prompt's for DOS programs, else the program's own (SHELL32's
+ * ExtractIcon reads it from the EXE) or the generic program icon. */
+static HICON item_icon(const char *cmd)
 {
-    /* 32x32 glyph drawn with GDI, so no icon resources are needed: a DOS box
-     * for .COM/.BAT/.PIF and COMMAND, a little window for everything else. */
-    int n = slen(cmd);
-    int dos = n > 4 && (sieq(cmd + n - 4, ".COM") || sieq(cmd + n - 4, ".BAT") || sieq(cmd + n - 4, ".PIF"));
-    HBRUSH frame = (HBRUSH)GetStockObject(BLACK_BRUSH);
-    RECT r = { x + 2, y + 4, x + 30, y + 28 };
-    FrameRect(dc, &r, frame);
-    RECT t = { x + 3, y + 5, x + 29, y + 10 };
-    FillRect(dc, &t, GetSysColorBrush(sel ? COLOR_HIGHLIGHT : COLOR_ACTIVECAPTION));
-    RECT b = { x + 3, y + 10, x + 29, y + 27 };
-    FillRect(dc, &b, dos ? frame : GetSysColorBrush(COLOR_WINDOW));
-    if (dos) {
-        SetTextColor(dc, RGB(192, 192, 192));
-        text(dc, "C:\\>", x + 3, y + 10, 26, 17, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+    if (sieq(cmd, "@dos")) return res_icon(IDI_DOS, 32);
+    if (sieq(cmd, "@run")) return res_icon(IDI_RUN, 32);
+    if (sieq(cmd, "@exit")) return res_icon(IDI_SHUTDOWN, 32);
+    char name[MAX_PATH];
+    prog_name(cmd, name, sizeof name);
+    int n = slen(name);
+    if ((n > 4 && (sieq(name + n - 4, ".COM") || sieq(name + n - 4, ".BAT") || sieq(name + n - 4, ".PIF"))) ||
+        sieq(name, "COMMAND"))
+        return res_icon(IDI_DOS, 32);
+    static const struct { const char *exe; int id; } ours[] = {
+        { "FM.EXE", IDI_COMPUTER }, { "CONTROL.EXE", IDI_CONTROL }, { "NOTEPAD.EXE", IDI_NOTEPAD },
+        { "REGEDIT.EXE", IDI_REGEDIT }, { "DOSPRMPT.EXE", IDI_DOS },
+    };
+    for (unsigned i = 0; i < sizeof ours / sizeof *ours; i++)
+        if (sieq(name, ours[i].exe)) return res_icon(ours[i].id, 32);
+    HICON h = NULL;
+    HMODULE sh = LoadLibraryA("SHELL32.DLL");
+    HICON (WINAPI *extract)(HINSTANCE, LPCSTR, UINT) =
+        sh ? (HICON (WINAPI *)(HINSTANCE, LPCSTR, UINT))(void *)GetProcAddress(sh, "ExtractIconA") : NULL;
+    if (extract) {
+        char path[MAX_PATH], dir[MAX_PATH];
+        prog_dir(cmd, dir, sizeof dir);
+        if (!dir[0]) scpy(dir, exedir, sizeof dir);
+        n = slen(dir);
+        scpy(path, dir, sizeof path);
+        if (n && path[n - 1] != '\\') scat(path, "\\", sizeof path);
+        scat(path, name, sizeof path);
+        h = extract(inst, path, 0);
+        if ((UINT_PTR)h <= 1) h = NULL;
+    }
+    return h ? h : LoadIconA(NULL, (LPCSTR)IDI_APPLICATION);
+}
+
+static void draw_item_icon(HDC dc, int x, int y, int i, int sel)
+{
+    if (!icon_h[i]) icon_h[i] = item_icon(icon_cmd[i]);
+    DrawIconEx(dc, x, y, icon_h[i], 32, 32, 0, NULL, DI_NORMAL);
+    if (sel) {      /* selected: the picture half covered in the selection colour, as in Windows */
+        static const WORD dots[8] = { 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA };
+        HBITMAP pat = CreateBitmap(8, 8, 1, 1, dots);
+        HBRUSH b = CreatePatternBrush(pat);
+        HDC m = CreateCompatibleDC(dc);
+        HBITMAP mb = CreateCompatibleBitmap(dc, 32, 32);
+        HGDIOBJ om = SelectObject(m, mb), omb = SelectObject(m, b);
+        /* black where the icon is and the dots are, white elsewhere: those
+         * pixels go black, then take the selection colour */
+        PatBlt(m, 0, 0, 32, 32, WHITENESS);
+        DrawIconEx(m, 0, 0, icon_h[i], 32, 32, 0, NULL, DI_MASK);
+        PatBlt(m, 0, 0, 32, 32, 0x00FA0089);           /* DPo */
+        BitBlt(dc, x, y, 32, 32, m, 0, 0, SRCAND);
+        HGDIOBJ obr = SelectObject(dc, GetSysColorBrush(COLOR_HIGHLIGHT));
+        BitBlt(dc, x, y, 32, 32, m, 0, 0, 0x00BA0B09);  /* DPSnao: D | (P & ~S) */
+        SelectObject(dc, obr);
+        SelectObject(m, omb);
+        SelectObject(m, om);
+        DeleteObject(mb);
+        DeleteDC(m);
+        DeleteObject(b);
+        DeleteObject(pat);
     }
 }
 
@@ -1128,7 +1219,7 @@ static void desk_paint(HDC dc, RECT *clip)
         icon_rect(i, &r);
         if (!IntersectRect(&x, &r, clip)) continue;
         int cx = r.left + (ICON_W - 32) / 2;
-        draw_icon_glyph(dc, cx, r.top + 2, icon_cmd[i], i == icon_sel);
+        draw_item_icon(dc, cx, r.top + 2, i, i == icon_sel);
         RECT tr = { r.left + 2, r.top + 38, r.right - 2, r.bottom };
         if (i == icon_sel) {
             RECT m = tr;

@@ -86,6 +86,8 @@ EXPORT ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
         c->wc.lpszMenuName = c->menu;
     }
     c->wc.lpszClassName = c->name;
+    if (c->wc.hIcon && !c->wc.hIconSm)  /* title bar and task button: 16x16 */
+        c->wc.hIconSm = icon_small_of(c->wc.hIcon);
     if (!old) {
         c->atom = next_atom++;
         c->next = classes;
@@ -750,6 +752,27 @@ static void caption_buttons(struct wnd *w, RECT *close, RECT *max, RECT *min)
     }
 }
 
+/* the small icon at the left of the title bar, as in Windows 98: the
+ * window's own (WM_SETICON), else its class's; a main window without one
+ * gets the generic program icon. Dialogs with a modal frame and tool
+ * windows have none. */
+static HICON caption_icon(struct wnd *w)
+{
+    if (!(w->style & WS_SYSMENU) || (w->exstyle & (WS_EX_DLGMODALFRAME | WS_EX_TOOLWINDOW)))
+        return NULL;
+    HICON h = w->icon[0] ? w->icon[0] : w->icon[1] ? w->icon[1] : w->cls->wc.hIconSm ? w->cls->wc.hIconSm : w->cls->wc.hIcon;
+    if (!h && !(w->style & WS_CHILD) && (w->style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) &&
+        w->cls->wc.lpfnWndProc != DefDlgProcA)
+        h = LoadIconA(NULL, (LPCSTR)IDI_APPLICATION);
+    return h;
+}
+
+static void caption_icon_rect(struct wnd *w, RECT *r)
+{
+    int b = border_w(w);
+    rc_set(r, b + 1, b + (cap_h(w) - 1 - 16) / 2, b + 17, b + (cap_h(w) - 1 - 16) / 2 + 16);
+}
+
 static void glyph(HDC dc, const RECT *r, int kind)
 {
     HPEN p = CreatePen(PS_SOLID, 1, RGB(0, 0, 0)), op = SelectObject(dc, p);
@@ -823,6 +846,13 @@ static void nc_draw(struct wnd *w)
         SetTextColor(dc, syscolor(act ? COLOR_CAPTIONTEXT : COLOR_INACTIVECAPTIONTEXT));
         RECT tr = cap;
         tr.left += 3;
+        HICON ic = caption_icon(w);
+        if (ic) {
+            RECT ir;
+            caption_icon_rect(w, &ir);
+            DrawIconEx(dc, ir.left, ir.top, ic, 16, 16, 0, NULL, DI_NORMAL);
+            tr.left = ir.right + 2;
+        }
         tr.right = (w->style & WS_SYSMENU) ? (rc_empty(&mn) ? cl.left : mn.left) - 2 : cap.right;
         DrawTextA(dc, w->text, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         SelectObject(dc, of);
@@ -896,6 +926,9 @@ int hit_test(struct wnd *w, int x, int y)
         caption_buttons(w, &cl, &mx, &mn);
         POINT q = { lx, ly };
         if (w->style & WS_SYSMENU) {
+            RECT ir;
+            caption_icon_rect(w, &ir);
+            if (PtInRect(&ir, q) && caption_icon(w)) return HTSYSMENU;
             if (PtInRect(&cl, q)) return HTCLOSE;
             if (PtInRect(&mx, q)) return HTMAXBUTTON;
             if (PtInRect(&mn, q)) return HTMINBUTTON;
@@ -1998,6 +2031,9 @@ static LRESULT nc_lbutton(struct wnd *w, int hit, LPARAM lp)
     case HTCLOSE:
         SendMessageA(w->h, WM_SYSCOMMAND, SC_CLOSE, lp);
         return 0;
+    case HTSYSMENU:                     /* the title bar icon: the system menu */
+        SendMessageA(w->h, WM_SYSCOMMAND, SC_KEYMENU, ' ');
+        return 0;
     case HTMAXBUTTON:
         SendMessageA(w->h, WM_SYSCOMMAND, (w->style & WS_MAXIMIZE) ? SC_RESTORE : SC_MAXIMIZE, lp);
         return 0;
@@ -2050,6 +2086,8 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_NCLBUTTONDBLCLK:
         if (wp == HTVSCROLL || wp == HTHSCROLL)
             return nc_lbutton(w, (int)wp, lp);
+        if (wp == HTSYSMENU)
+            SendMessageA(h, WM_SYSCOMMAND, SC_CLOSE, lp);
         if (wp == HTCAPTION && (w->style & WS_MAXIMIZEBOX))
             SendMessageA(h, WM_SYSCOMMAND, (w->style & WS_MAXIMIZE) ? SC_RESTORE : SC_MAXIMIZE, lp);
         return 0;
@@ -2087,6 +2125,21 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     case WM_GETTEXTLENGTH:
         return (LRESULT)strlen(w->text);
+    case WM_SETICON: {
+        HICON old = w->icon[wp == ICON_BIG];
+        w->icon[wp == ICON_BIG] = (HICON)lp;
+        if (has_caption(w)) {
+            w->need_nc = 1;
+            nc_paint(w);
+        }
+        if (w->shell)
+            shell_notify(HSHELL_REDRAW, h);
+        return (LRESULT)old;
+    }
+    case WM_GETICON:                    /* ICON_SMALL2 falls back on the big one and the class's */
+        if (wp == ICON_BIG || wp == ICON_SMALL)
+            return (LRESULT)w->icon[wp == ICON_BIG];
+        return (LRESULT)(w->icon[0] ? w->icon[0] : w->icon[1] ? w->icon[1] : w->cls->wc.hIconSm);
     case WM_CLOSE:
         DestroyWindow(h);
         return 0;
@@ -2304,6 +2357,7 @@ EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
             pp = &c->next;
         }
     }
+    icons_end(pid);                 /* the icons from its EXE and DLLs */
 }
 
 /* KERNEL32: thread tid ends and its process goes on. Its windows are

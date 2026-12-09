@@ -6,6 +6,9 @@
 /* the window and the pages (in the order of the page numbers) */
 #define S_TITLE 1               /* Control Panel */
 #define S_TITLE_PAGE 2          /* Control Panel - %s */
+/* the program icon (icons/control-panel.ico) */
+#define IDI_CONTROL 1
+
 #define S_PAGE 10               /* + page: Display, Sound, Mouse, Drivers, Language, Game controllers, win98rw Settings, Device Manager */
 
 #define S_REG_PARTLY 20
