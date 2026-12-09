@@ -910,7 +910,10 @@ programs:
   the unlock, 21 cleaning up (all the free space back). Afterwards check
   the card with SCANDISK or fsck.fat on another machine.
 - XMSTEST, EMSTEST, PICTEST and DPMITEST: the number of the failed check; the text
-  is printed on the screen. `DPMITEST /B` is a program that breaks on
+  is printed on the screen. In a DOS window DPMITEST also prints the
+  conventional memory DOS gave it (`DPMITEST: conventional memory in the
+  DOS window: N KiB`, about 494 on QEMU); below 470 KiB is check 17.
+  `DPMITEST /B` is a program that breaks on
   purpose (its stack pointer is garbage when the timer interrupt
   arrives): the kernel log shows `dpmi: bad client memory at ...` and the
   fault report, the program ends and the DOS prompt comes back.

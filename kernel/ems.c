@@ -3,7 +3,7 @@
  * DOS VM, as Windows 98 gives its DOS boxes (docs/cleanroom/ems.md).
  *
  * Upper memory: 4 KiB pages of C0000h-EFFFFh that hold nothing (no option
- * ROM, every byte reads FFh) or that W98RW_UMB names get frames of our
+ * ROM, every byte reads FFh or 00h) or that W98RW_UMB names get frames of our
  * own in each VM's page table. One 64 KiB window of them, on a 16 KiB
  * boundary, is the EMS page frame; the rest is linked into DOS's memory
  * chain at start, as DOS=UMB would have done, so LOADHIGH and INT 21h
@@ -92,7 +92,9 @@ static int is_off(const char *e)
 
 /* Which pages are free: W98RW_UMB=OFF none, a list of segment ranges
  * ("D000-E6FF,C800-CBFF") exactly those, otherwise (AUTO) the pages no
- * option ROM covers whose bytes all read FFh: nothing answers there. */
+ * option ROM covers whose bytes all read FFh (nothing answers there) or
+ * all read 00h (unused RAM the chipset maps there, as QEMU and boards
+ * with shadow RAM left on do). */
 static void find_free(int *mark)
 {
     const char *e = vmm_getenv("W98RW_UMB");
@@ -116,9 +118,10 @@ static void find_free(int *mark)
         return;
     }
     for (u32 p = UPPER_FIRST; p < UPPER_END; p++) {
-        mark[p] = 1;
-        for (u32 i = 0; i < 4096 && mark[p]; i += 4)
-            if (peek32((p << 12) + i) != 0xFFFFFFFFu)
+        u32 first = peek32(p << 12);
+        mark[p] = first == 0xFFFFFFFFu || first == 0;
+        for (u32 i = 4; i < 4096 && mark[p]; i += 4)
+            if (peek32((p << 12) + i) != first)
                 mark[p] = 0;
     }
     for (u32 a = UPPER_FIRST << 12; a < UPPER_END << 12; a += 2048)
