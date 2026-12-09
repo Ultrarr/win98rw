@@ -68,9 +68,19 @@ have the I-beam.
 | `cur-appstarting` | APPSTARTING 32650 | 0,0 |
 | `cur-help` | HELP 32651 | 0,0 |
 
-Not used yet: `cur-wait.ani` (8 frames; `LoadImage` of an `.ani` file
-gives its first frame, there is no animation), `cur-drag-copy` and
-`cur-drag-move` (for drag and drop).
+`cur-wait.ani` (8 frames, 8/60 s each) is `IDC_WAIT` as well, as an
+`RT_ANICURSOR` resource of the same id: `LoadCursor` takes the animated
+one first, the plain `cur-wait` stays for programs that read the
+`RT_CURSOR` resource. Animated pointers (resources, or `.ani` files through
+`LoadCursorFromFile` / `LoadImage(LR_LOADFROMFILE)`) play their frames with
+the header's rate and the optional `rate` and `seq` chunks: the step moves
+on whenever any thread looks for messages and its time has come
+(`cursor_tick` in `w32/user32/res.c`).
+
+`cur-drag-move` and `cur-drag-copy` are OLE32's resources 1 and 2 (3, link,
+shows the copy one; `w32/ole32/ole32.rc`): `DoDragDrop`'s default pointers
+when the source answers `DRAGDROP_S_USEDEFAULTCURSORS`, `IDC_NO` where
+nothing takes the drop.
 
 ## Toolbar images (`toolbars/`)
 

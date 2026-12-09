@@ -25,3 +25,8 @@
 32649 CURSOR "icons/cursors/cur-hand.cur"
 32650 CURSOR "icons/cursors/cur-appstarting.cur"
 32651 CURSOR "icons/cursors/cur-help.cur"
+
+// Animated pointers (RT_ANICURSOR, a RIFF "ACON" file as is): LoadCursor
+// takes these before the plain one of the same id, which stays for
+// programs that read the RT_CURSOR resource themselves.
+32514 ANICURSOR "icons/cursors/cur-wait.ani"

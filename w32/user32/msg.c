@@ -1448,7 +1448,10 @@ EXPORT BOOL WINAPI GetCursorPos(POINT *p) { mouse_init(); p->x = mouse_x; p->y =
 EXPORT BOOL WINAPI SetCursorPos(int x, int y)
 {
     mouse_init();
+    int moved = x != mouse_x || y != mouse_y;
     mouse_x = x; mouse_y = y;
+    if (moved && desktop)
+        mouse_event_at(x, y, -1, mouse_btn);    /* a move as any other: WM_SETCURSOR, WM_MOUSEMOVE */
     if (mouse_ok && !mouse_kernel) {
         struct rm r = { 0 };
         r.eax = 4; r.ecx = (u32)x; r.edx = (u32)y;
@@ -1557,7 +1560,8 @@ static void yield(void)
 }
 
 /* nothing to do: wait until something happens for this thread, its
- * next timer (use_timers) or, to be safe, a second. Another thread wakes
+ * next timer (use_timers), an animated pointer's next step or, to be
+ * safe, a second. Another thread wakes
  * it for a message, an interrupt for input, and the kernel for the DOS
  * display's events (a VM wants the screen, gave it back, ended) and for
  * USB mice, which have no interrupt of their own. Woken by another thread
@@ -1571,7 +1575,9 @@ static void wait_for(int use_timers)
         return;
     }
     show_cursor();
-    DWORD ms = 1000, me = MET(), now = 0;
+    DWORD ms = cursor_tick(), me = MET(), now = 0;    /* an animated pointer's next step */
+    if (ms > 1000)
+        ms = 1000;
     for (int i = 0; use_timers && i < MAX_TIMERS; i++)
         if (timers[i].used && timers[i].tid == me) {
             if (!now)
@@ -1707,6 +1713,7 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
 
 EXPORT BOOL WINAPI PeekMessageA(MSG *m, HWND h, UINT lo, UINT hi, UINT flags)
 {
+    cursor_tick();
     if (peek(m, h, lo, hi, flags))
         return TRUE;
     input_idle();

@@ -359,9 +359,12 @@ $(B)/WINMM.DLL: $(WINMMSRC) w32/winmm/winmm.h w32/winmm/mcistr.h w32/lib/mini.h 
 # VERSION (file version resources), WSOCK32 (sockets without a network,
 # WinSock 1.1 ordinals), WINSPOOL.DRV (no printers). All in the shared
 # arena below WINMM.
-$(B)/OLE32.DLL: w32/ole32/ole32.c w32/ole32/com.c w32/ole32/storage.c w32/lib/mini.c w32/lib/mini.h
+$(B)/ole32.res.o: w32/ole32/ole32.rc $(ICONS)
 	@mkdir -p $(B)
-	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3C0000 -Wl,-e,_DllMain@12 -o $@ w32/ole32/ole32.c w32/ole32/com.c w32/ole32/storage.c w32/lib/mini.c -ladvapi32 -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+	$(WINDRES) -o $@ $<
+$(B)/OLE32.DLL: w32/ole32/ole32.c w32/ole32/com.c w32/ole32/storage.c w32/lib/mini.c w32/lib/mini.h $(B)/ole32.res.o
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3C0000 -Wl,-e,_DllMain@12 -o $@ w32/ole32/ole32.c w32/ole32/com.c w32/ole32/storage.c w32/lib/mini.c $(B)/ole32.res.o -ladvapi32 -luser32 -lgdi32 -lkernel32 -luuid -lgcc
 $(B)/VERSION.DLL: w32/version/version.c w32/lib/mini.c w32/lib/mini.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3E0000 -Wl,-e,_DllMain@12 -o $@ w32/version/version.c w32/lib/mini.c -lkernel32 -lgcc
