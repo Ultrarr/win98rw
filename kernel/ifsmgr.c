@@ -834,6 +834,13 @@ static void fill_found(const struct w32find *fd, struct ifs_found *f)
         uni_to_bcs(fd->alt, 14, a, sizeof a, 1);
         to_fcb(a, f->name83);
         memcpy(f->lname, s, sizeof f->lname);
+    } else if (f->attr & 0x08) {
+        /* a volume label is 11 characters with no dot: a CD's is the
+         * first 11 of its volume identifier, as MSCDEX gives it
+         * ("WARCRAFT2", not "WARCRAFT" cut at 8) */
+        memset(f->name83, ' ', 11);
+        for (u32 k = 0; k < 11 && s[k]; k++)
+            f->name83[k] = (u8)(s[k] >= 'a' && s[k] <= 'z' ? s[k] - 32 : s[k]);
     } else
         to_fcb(s, f->name83);
 }

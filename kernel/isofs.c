@@ -671,6 +671,39 @@ static int iso_mount(struct ioreq *ir)
     return 0;
 }
 
+/* For MSCDEX's device calls (kfs.c): the mounted disc in drive d (0 = A:) */
+static struct ivol *drive_vol(u32 d)
+{
+    for (u32 i = 0; i < MAX_VOL; i++)
+        if (vols[i].used && vols[i].drive == d)
+            return &vols[i];
+    return NULL;
+}
+
+/* blocks of the disc in drive d, 0 if none is mounted */
+u32 isofs_blocks(u32 d)
+{
+    struct ivol *v = drive_vol(d);
+    return v ? v->blocks : 0;
+}
+
+/* n 2048-byte blocks from lba of the disc in drive d into buf (kernel
+ * memory, or a VM's through its linear address): 0, or -1 */
+int isofs_read(u32 d, u32 lba, u32 n, uptr buf)
+{
+    struct ivol *v = drive_vol(d);
+    if (!v || lba >= v->blocks || n > v->blocks - lba)
+        return -1;
+    for (u32 i = 0; i < n; i++) {
+        const u8 *b = block(v, lba + i);
+        if (!b)
+            return -1;
+        for (u32 k = 0; k < BLK; k++)
+            poke8(buf + i * BLK + k, b[k]);
+    }
+    return 0;
+}
+
 void isofs_init(void)
 {
     ifs_add_fsd((u32)iso_mount, 0x20);

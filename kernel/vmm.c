@@ -2176,6 +2176,9 @@ static u32 c_alloc_global_v86(u32 n, u32 flags)
     return a;
 }
 
+/* For the kernel: n bytes of global V86 data (0 if there is no room) */
+uptr vmm_global_v86(u32 n) { return c_alloc_global_v86(n, 0); }
+
 /* _Allocate_Temp_V86_Data_Area(bytes, flags): one block at a time, from
  * Sys_Critical_Init until Init_Complete has gone to every device and only
  * for static VxDs (our choice of window). Flag 1 (TVDANeedTilInitComplete)

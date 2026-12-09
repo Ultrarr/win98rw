@@ -1207,10 +1207,130 @@ static int ifs_redir(struct regs *r)
     return 1;
 }
 
+/* MSCDEX's device calls (docs/cleanroom/isofs.md, "MSCDEX for DOS"):
+ * a device driver header that stands for our drives (1501h gives its
+ * address, IOCTL input 0 too), and the requests of 1510h answered here,
+ * on the disc IFSMgr mounted. Its strategy and interrupt entries are a
+ * RETF, for a program that calls the driver itself. */
+static uptr cd_hdr;                 /* 0: not made yet, 1: no room */
+
+static u32 cd_header(void)
+{
+    if (!cd_hdr) {
+        uptr a = vmm_global_v86(20);
+        if (a) {
+            static const u8 h[20] = { 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0xC8, 18, 0, 18, 0,
+                                      'W', '9', '8', 'R', 'W', 'C', 'D', ' ', 0xCB, 0 };
+            for (u32 i = 0; i < 20; i++)
+                poke8(a + i, h[i]);
+        }
+        cd_hdr = a ? a : 1;
+    }
+    return cd_hdr == 1 ? 0 : (u32)(cd_hdr >> 4) << 16 | (cd_hdr & 0xF);
+}
+
+/* a Red Book address (frame, second, minute, 0) of block lba */
+static u32 msf(u32 lba)
+{
+    lba += 150;
+    return (lba / 4500) << 16 | (lba / 75 % 60) << 8 | lba % 75;
+}
+
+/* a request header at hb for CD-ROM drive d: its status word */
+static u16 cd_request(u32 d, u32 hb)
+{
+    u8 cmd = peek8(V(hb + 2));
+    u32 xa = LIN(peek16(V(hb + 0x10)), peek16(V(hb + 0x0E)));
+    u32 blocks = isofs_blocks(d);
+    switch (cmd) {
+    case 3: {                       /* IOCTL input: the control block's first byte says what */
+        u8 code = peek8(V(xa));
+        switch (code) {
+        case 0:                     /* the device header's address */
+            poke32(V(xa + 1), cd_header());
+            break;
+        case 1:                     /* where the head is */
+            poke32(V(xa + 2), 0);
+            break;
+        case 4:                     /* audio channels: 0-3 at full volume */
+            for (u32 i = 0; i < 4; i++) {
+                poke8(V(xa + 1 + i * 2), (u8)i);
+                poke8(V(xa + 2 + i * 2), 0xFF);
+            }
+            break;
+        case 5:                     /* the drive's own bytes: none */
+            poke8(V(xa + 1), 0);
+            break;
+        case 6:                     /* door closed and unlocked, cooked and raw, data and
+                                     * audio, HSG and Red Book; bit 11: no disc */
+            poke32(V(xa + 1), 0x0216u | (blocks ? 0 : 0x0800u));
+            break;
+        case 7:                     /* sector size: cooked 2048, raw 2352 */
+            poke16(V(xa + 2), peek8(V(xa + 1)) ? 2352 : 2048);
+            break;
+        case 8:                     /* the volume's size in sectors */
+            poke32(V(xa + 1), blocks);
+            break;
+        case 9:                     /* media changed: 1 no (IFSMgr remounts a new disc) */
+            poke8(V(xa + 1), 1);
+            break;
+        case 10:                    /* audio disc: track 1 (data), the lead-out */
+            poke8(V(xa + 1), 1);
+            poke8(V(xa + 2), 1);
+            poke32(V(xa + 3), msf(blocks));
+            break;
+        case 11:                    /* a track: track 1 starts at 0, a data track */
+            if (peek8(V(xa + 1)) != 1)
+                return 0x8100 | 0x0C;       /* general failure */
+            poke32(V(xa + 2), msf(0));
+            poke8(V(xa + 6), 0x41);
+            break;
+        case 12:                    /* Q channel: track 1, at the start */
+            for (u32 i = 1; i < 11; i++)
+                poke8(V(xa + i), 0);
+            poke8(V(xa + 1), 0x41);
+            poke8(V(xa + 2), 1);
+            poke8(V(xa + 3), 1);
+            break;
+        case 15:                    /* audio status: not paused, nothing played */
+            poke16(V(xa + 1), 0);
+            poke32(V(xa + 3), 0);
+            poke32(V(xa + 7), 0);
+            break;
+        default:
+            return 0x8100 | 0x03;   /* unknown command */
+        }
+        return 0x0100;
+    }
+    case 12:                        /* IOCTL output (eject, lock, reset, ...): done */
+    case 13: case 14:               /* open, close */
+    case 131:                       /* seek */
+    case 133: case 136:             /* stop and resume audio: there is none playing */
+        return 0x0100;
+    case 132:                       /* play audio: no CD audio here (our choice: done, silent) */
+        return 0x0100;
+    case 128: case 130: {           /* read long (130: prefetch) */
+        u32 n = peek16(V(hb + 0x12)), at = peek32(V(hb + 0x14));
+        if (peek8(V(hb + 0x0D)) == 1)        /* Red Book: minute, second, frame */
+            at = ((at >> 16 & 0xFF) * 60 + (at >> 8 & 0xFF)) * 75 + (at & 0xFF) - 150;
+        if (peek8(V(hb + 0x18)))
+            return 0x8100 | 0x03;   /* raw reads: no */
+        if (cmd == 130 || !n)
+            return 0x0100;
+        if (!blocks)
+            return 0x8100 | 0x02;   /* not ready */
+        return isofs_read(d, at, n, V(xa)) ? (0x8100 | 0x08) : 0x0100;  /* sector not found */
+    }
+    }
+    return 0x8100 | 0x03;
+}
+
 /* MSCDEX's INT 2Fh calls for the CD-ROM drives IOS knows, as Windows 98
  * answers them in its virtual machines (docs/cleanroom/isofs.md): the
- * install check (1500h), "is it a CD-ROM drive" (150Bh), the version
- * (150Ch) and the drive letters (150Dh). Others go on to DOS. */
+ * install check (1500h), the drive device list (1501h), the volume
+ * descriptors (1505h), absolute reads (1508h), "is it a CD-ROM drive"
+ * (150Bh), the version (150Ch), the drive letters (150Dh) and device
+ * requests (1510h). Others go on to DOS. */
 static int mscdex(struct regs *r)
 {
     u32 n = 0, first = 0, fn = r->eax & 0xFF;
@@ -1242,6 +1362,59 @@ static int mscdex(struct regs *r)
                 poke8(V(at++), (u8)d);
         return 1;
     }
+    case 0x01: {                    /* subunit and device header of each drive */
+        u32 at = LIN(r->v86_es, r->ebx), h = cd_header(), i = 0;
+        for (u32 d = 0; d < 26; d++)
+            if (ios_drive_cd(d) && ifs_drive_mask() >> d & 1) {
+                poke8(V(at), (u8)i++);
+                poke32(V(at + 1), h);
+                at += 5;
+            }
+        return 1;
+    }
+    }
+    /* calls for one drive (CX): error 15 if it is not one of ours */
+    u32 d = r->ecx & 0xFFFF;
+    int ours = d < 26 && ios_drive_cd(d) && (ifs_drive_mask() >> d & 1);
+    switch (fn) {
+    case 0x05: case 0x08: case 0x10:
+        break;
+    default:
+        return 0;
+    }
+    if (!ours) {
+        if (fn == 0x10)
+            return 0;
+        SET16(r->eax, 15);
+        r->eflags |= EFL_CF;
+        return 1;
+    }
+    r->eflags &= ~EFL_CF;
+    switch (fn) {
+    case 0x05: {                    /* volume descriptor DX into ES:BX: AX 1, or FFh at the end */
+        u32 i = r->edx & 0xFFFF;
+        if (isofs_read(d, 16 + i, 1, V(LIN(r->v86_es, r->ebx)))) {
+            SET16(r->eax, 21);      /* not ready */
+            r->eflags |= EFL_CF;
+            return 1;
+        }
+        u8 t = peek8(V(LIN(r->v86_es, r->ebx)));
+        SET16(r->eax, t == 0xFF ? 0xFF : t == 1 ? 1 : 0);
+        return 1;
+    }
+    case 0x08: {                    /* DX sectors from SI:DI into ES:BX */
+        u32 at = (r->esi & 0xFFFF) << 16 | (r->edi & 0xFFFF);
+        if (isofs_read(d, at, r->edx & 0xFFFF, V(LIN(r->v86_es, r->ebx)))) {
+            SET16(r->eax, 21);
+            r->eflags |= EFL_CF;
+        }
+        return 1;
+    }
+    case 0x10: {                    /* a device request at ES:BX */
+        u32 hb = LIN(r->v86_es, r->ebx);
+        poke16(V(hb + 3), cd_request(d, hb));
+        return 1;
+    }
     }
     return 0;
 }
@@ -1251,6 +1424,8 @@ int kfs_int2f(struct regs *r)
     if (((r->eax >> 8) & 0xFF) == 0x15 && (r->eflags & EFL_VM)) {
         if (!mscdex(r))
             return 0;
+        u32 st = LIN(r->ss, r->esp);    /* the carry flag of the answer */
+        poke16(V(st + 4), (u16)((peek16(V(st + 4)) & ~1u) | (r->eflags & EFL_CF)));
         v86_iret(r);                /* answered: back to the caller of INT 2Fh */
         return 1;
     }

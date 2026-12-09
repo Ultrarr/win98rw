@@ -98,6 +98,31 @@ drives IOS knows and IFSMgr serves; other 15xxh calls go on to DOS.
 - 150Bh, CX a drive: BX = ADADh, AX nonzero if it is a CD-ROM drive.
 - 150Ch: BX the version, 0215h (2.21).
 - 150Dh: ES:BX gets one byte per CD-ROM drive, its number.
+- 1501h: ES:BX gets five bytes per CD-ROM drive: its unit number and
+  the far address of a device header. The kernel makes one 20-byte header
+  in global V86 memory (name `W98RWCD `, attributes C800h, strategy and
+  interrupt entries a RETF); programs only compare or print it.
+- 1505h, CX a drive, DX the descriptor number: the primary volume
+  descriptor (sector 16, then 17 and on) into ES:BX. AX = 1 for a primary
+  descriptor, FFh for the terminator.
+- 1508h, CX a drive: DX sectors from SI:DI into ES:BX (cooked 2048-byte
+  sectors, from the file system's block cache).
+- 1510h, CX a drive: the device request at ES:BX, answered by the kernel
+  without a driver. IOCTL input (command 3) gives the header address,
+  head location, audio channels, device status (216h: door locked, cooked
+  and raw reads, data and audio; 800h more with no disc), sector size,
+  volume size, media changed (always "changed", so programs re-read the
+  disc), audio disc and track information (one data track, control 41h),
+  Q channel and audio status. Read long (128, 130) reads cooked sectors
+  by High Sierra or Red Book address. Open, close, output flush, seek,
+  play, stop and resume answer "done". Games read the status and the
+  disc's size before they look for files: Warcraft II says "insert the CD"
+  without them.
+
+A call for a drive that is not one of these gives AX = 15 (invalid
+drive) and the carry flag, except 1510h, which goes on to DOS. A volume
+label found by a DOS search (attribute 08h) is its first 11 characters
+as one name, not split into 8.3: `WARCRAFT2`, which the game compares.
 
 KERNEL32's `GetDriveType` asks 150Bh first, so these drives are
 `DRIVE_CDROM`.

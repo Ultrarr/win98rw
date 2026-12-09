@@ -220,6 +220,32 @@ static u16 enter_seg, enter_off, ret_seg, ret_off, raw_seg, raw_off;
  * (vm_int10: a mode set in a DOS window, the virtual VGA) */
 static u16 i10_seg, i10_off;
 
+/* The VBE 2.0 protected-mode interface (INT 10h AX=4F0Ah, BL=00h) for a video BIOS that says VBE 2.0 or newer but has none (QEMU's
+ * SeaVGABIOS). Programs that see VBE 2.0 may take the interface for
+ * granted: Warcraft II calls its SetWindow without checking 4F0Ah's answer.
+ * Our table (VBE 2.0 layout: offsets of SetWindow, SetDisplayStart,
+ * SetPrimaryPalette, no port and memory list) lives in the global V86 data
+ * area. SetWindow and SetDisplayStart are INT 10h AX=4F05h/4F07h with the
+ * caller's registers (BX, CX, DX), which the DPMI host reflects to the
+ * BIOS; SetPrimaryPalette writes CX entries (blue, green, red, alignment)
+ * from ES:EDI to the DAC from index DL. Our 32-bit code:
+ *   SetWindow:         push eax / mov ax,4F05h / int 10h / pop eax / ret
+ *   SetDisplayStart:   the same with 4F07h
+ *   SetPrimaryPalette: push eax,ecx,edx,edi / mov al,dl / mov dx,3C8h /
+ *     out dx,al / inc edx / movzx ecx,cx / jecxz done / next: out the
+ *     bytes at es:edi+2, +1, +0 to dx / add edi,4 / loop next / done:
+ *     pop edi,edx,ecx,eax / ret */
+static const u8 vbe_pm[] = {
+    0x08, 0x00, 0x11, 0x00, 0x1A, 0x00, 0x00, 0x00,
+    0x50, 0x66, 0xB8, 0x05, 0x4F, 0xCD, 0x10, 0x58, 0xC3,             /* SetWindow */
+    0x50, 0x66, 0xB8, 0x07, 0x4F, 0xCD, 0x10, 0x58, 0xC3,             /* SetDisplayStart */
+    0x50, 0x51, 0x52, 0x57, 0x88, 0xD0, 0x66, 0xBA, 0xC8, 0x03, 0xEE, /* SetPrimaryPalette */
+    0x42, 0x0F, 0xB7, 0xC9, 0xE3, 0x13, 0x26, 0x8A, 0x47, 0x02, 0xEE,
+    0x26, 0x8A, 0x47, 0x01, 0xEE, 0x26, 0x8A, 0x07, 0xEE, 0x83, 0xC7,
+    0x04, 0xE2, 0xED, 0x5F, 0x5A, 0x59, 0x58, 0xC3,
+};
+static uptr vbe_pm_lin;             /* 0: not made yet, 1: no room */
+
 /* ---------------------------------------------------------------- helpers */
 
 static void set_cf(struct regs *r, int on)
@@ -1613,6 +1639,27 @@ static void rmcs_load(struct regs *r, uptr s, u16 *cs, u16 *ip)
     }
 }
 
+/* INT 10h AX=4F0Ah BL=00h that the BIOS did not answer: ours, into the
+ * real-mode call structure at s (ES:DI = table, CX = its length) */
+static void vbe_pm_answer(uptr s)
+{
+    if (!vbe_pm_lin) {
+        uptr a = vmm_global_v86(sizeof vbe_pm);
+        if (a)
+            for (u32 i = 0; i < sizeof vbe_pm; i++)
+                poke8(a + i, vbe_pm[i]);
+        vbe_pm_lin = a ? a : 1;
+        if (a)
+            kprintf("dpmi: VBE protected-mode interface from the kernel at %x\n", a);
+    }
+    if (vbe_pm_lin == 1)
+        return;
+    poke32(s + 28, 0x004F);         /* EAX */
+    poke32(s + 24, sizeof vbe_pm);  /* ECX */
+    poke32(s, vbe_pm_lin & 0xF);    /* EDI */
+    poke16(s + 34, (u16)(vbe_pm_lin >> 4));
+}
+
 static void done_rmcs(struct regs *r, const struct regs *v, struct ctx *c)
 {
     uptr s = c->rmcs;
@@ -1626,6 +1673,8 @@ static void done_rmcs(struct regs *r, const struct regs *v, struct ctx *c)
     poke16(s + 32, (u16)v->eflags);
     poke16(s + 34, (u16)v->v86_es); poke16(s + 36, (u16)v->v86_ds);
     poke16(s + 38, (u16)v->v86_fs); poke16(s + 40, (u16)v->v86_gs);
+    if (c->arg == 0x4F0A && (u16)v->eax != 0x004F)
+        vbe_pm_answer(s);
     set_cf(r, 0);
 }
 
@@ -1655,6 +1704,7 @@ static void rm_call(struct regs *r, u32 fn)
         return;
     }
     H->ctxs[H->depth - 1].rmcs = s;
+    H->ctxs[H->depth - 1].arg = 0;
     u16 c2, i2;
     rmcs_load(r, s, &c2, &i2);
     if (fn != 0x0300) {
@@ -1667,6 +1717,8 @@ static void rm_call(struct regs *r, u32 fn)
         (fn == 0x0300 ? vec == 0x10 : cs == peek16(0x42) && ip == peek16(0x40))) {
         cs = i10_seg;
         ip = i10_off;
+        if ((u16)r->eax == 0x4F0A && !(u8)r->ebx)
+            H->ctxs[H->depth - 1].arg = 0x4F0A;
     }
     r->cs = cs;
     r->eip = ip;
