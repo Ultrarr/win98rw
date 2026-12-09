@@ -1248,8 +1248,12 @@ static int mscdex(struct regs *r)
 
 int kfs_int2f(struct regs *r)
 {
-    if (((r->eax >> 8) & 0xFF) == 0x15 && (r->eflags & EFL_VM))
-        return mscdex(r);
+    if (((r->eax >> 8) & 0xFF) == 0x15 && (r->eflags & EFL_VM)) {
+        if (!mscdex(r))
+            return 0;
+        v86_iret(r);                /* answered: back to the caller of INT 2Fh */
+        return 1;
+    }
     if (((r->eax >> 8) & 0xFF) != 0x11 || !boot.sda_seg)
         return 0;
     if (ifs_redir(r))

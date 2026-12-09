@@ -1737,8 +1737,12 @@ int vm_int10(struct regs *r)
         r->eip = (r->eip & 0xFFFF0000u) | ((r->eip + 2) & 0xFFFF);
         return 1;                   /* a graphics mode the window can show */
     }
-    if ((ax >> 8) == 0x00 && (m <= 3 || m == 7) && vvga_on(v)) {
-        vvga_off(v);                /* from a graphics mode back to text */
+    /* a text mode: from a graphics mode back to text, or text again (a
+     * setup program's mode 3 at its start). Never through the BIOS: its
+     * mode set would program the real VGA under the desktop. */
+    if ((ax >> 8) == 0x00 && (m <= 3 || m == 7)) {
+        if (vvga_on(v))
+            vvga_off(v);
         text_reset(v);
         if (m <= 1) {
             *inst_ptr(v, 0x449) = m;
