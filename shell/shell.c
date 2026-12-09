@@ -438,6 +438,41 @@ static void launch(const char *cmd)
     MessageBoxA(bar, msg, str(IDS_ERROR_TITLE, "Shell"), MB_OK | MB_ICONEXCLAMATION);
 }
 
+/* The Start menu's 16x16 icons (USER32 asks for them with WM_DRAWITEM,
+ * HBMMENU_CALLBACK): what each item runs or the submenu's section, the
+ * icon found the first time it is drawn (a program's own is read from
+ * its EXE). */
+static HICON res_icon(int id, int size);
+static HICON item_icon(const char *cmd, int size, int menu);
+#define MAX_MICONS 96
+static struct { const char *cmd; HICON h; } micons[MAX_MICONS];
+static int nmicons;
+
+static void menu_icon(HMENU m, const char *cmd)
+{
+    if (nmicons >= MAX_MICONS) return;
+    micons[nmicons].cmd = cmd;
+    MENUITEMINFOA mi;
+    memset(&mi, 0, sizeof mi);
+    mi.cbSize = sizeof mi;
+    mi.fMask = MIIM_BITMAP | MIIM_DATA;
+    mi.hbmpItem = HBMMENU_CALLBACK;
+    mi.dwItemData = (ULONG_PTR)++nmicons;
+    SetMenuItemInfoA(m, (UINT)GetMenuItemCount(m) - 1, TRUE, &mi);
+}
+
+static void menu_icon_draw(const DRAWITEMSTRUCT *di)
+{
+    int i = (int)di->itemData - 1;
+    if (i < 0 || i >= nmicons) return;
+    if (!micons[i].h) {
+        const char *c = micons[i].cmd;
+        micons[i].h = c[0] == '=' ? res_icon(sieq(c + 2, "Games") ? IDI_GAMES : IDI_GROUP, 16) : item_icon(c, 16, 1);
+    }
+    DrawIconEx(di->hDC, di->rcItem.left, di->rcItem.top + (di->rcItem.bottom - di->rcItem.top - 16) / 2,
+               micons[i].h, 16, 16, 0, NULL, DI_NORMAL);
+}
+
 /* Builds a popup menu from a section; depth stops loops between sections */
 static HMENU build_menu(const char *section, int depth)
 {
@@ -454,9 +489,13 @@ static HMENU build_menu(const char *section, int depth)
             if (sub && GetMenuItemCount(sub) == 0)
                 AppendMenuA(sub, MF_GRAYED, 0, str(IDS_EMPTY, "(Empty)"));
             AppendMenuA(m, MF_POPUP, (UINT_PTR)sub, name);
+            menu_icon(m, v);
         } else {
             int id = add_cmd(v);
-            if (id >= 0) AppendMenuA(m, MF_STRING, IDM_FIRST + id, name);
+            if (id >= 0) {
+                AppendMenuA(m, MF_STRING, IDM_FIRST + id, name);
+                menu_icon(m, v);
+            }
         }
     }
     return m;
@@ -1038,6 +1077,12 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     }
     switch (m) {
+    case WM_DRAWITEM:
+        if (((DRAWITEMSTRUCT *)lp)->CtlType == ODT_MENU) {
+            menu_icon_draw((DRAWITEMSTRUCT *)lp);
+            return TRUE;
+        }
+        break;
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(w, &ps);
@@ -1125,27 +1170,29 @@ static HICON icon_h[32];
 /* A desktop item's icon: ours for our programs and the shell's commands,
  * the DOS prompt's for DOS programs, else the program's own (SHELL32's
  * ExtractIcon reads it from the EXE) or the generic program icon. */
-static HICON item_icon(const char *cmd)
+static HICON item_icon(const char *cmd, int size, int menu)
 {
-    if (sieq(cmd, "@dos")) return res_icon(IDI_DOS, 32);
-    if (sieq(cmd, "@run")) return res_icon(IDI_RUN, 32);
-    if (sieq(cmd, "@exit")) return res_icon(IDI_SHUTDOWN, 32);
+    if (sieq(cmd, "@dos")) return res_icon(IDI_DOS, size);
+    if (sieq(cmd, "@run")) return res_icon(IDI_RUN, size);
+    if (sieq(cmd, "@exit")) return res_icon(IDI_SHUTDOWN, size);
     char name[MAX_PATH];
     prog_name(cmd, name, sizeof name);
     int n = slen(name);
     if ((n > 4 && (sieq(name + n - 4, ".COM") || sieq(name + n - 4, ".BAT") || sieq(name + n - 4, ".PIF"))) ||
         sieq(name, "COMMAND"))
-        return res_icon(IDI_DOS, 32);
+        return res_icon(IDI_DOS, size);
+    if (menu && sieq(name, "FM.EXE"))   /* the desktop's My Computer opens FM too */
+        return res_icon(IDI_FM, size);
     static const struct { const char *exe; int id; } ours[] = {
         { "FM.EXE", IDI_COMPUTER }, { "CONTROL.EXE", IDI_CONTROL }, { "NOTEPAD.EXE", IDI_NOTEPAD },
         { "REGEDIT.EXE", IDI_REGEDIT }, { "DOSPRMPT.EXE", IDI_DOS },
     };
     for (unsigned i = 0; i < sizeof ours / sizeof *ours; i++)
-        if (sieq(name, ours[i].exe)) return res_icon(ours[i].id, 32);
+        if (sieq(name, ours[i].exe)) return res_icon(ours[i].id, size);
     HICON h = NULL;
     HMODULE sh = LoadLibraryA("SHELL32.DLL");
-    HICON (WINAPI *extract)(HINSTANCE, LPCSTR, UINT) =
-        sh ? (HICON (WINAPI *)(HINSTANCE, LPCSTR, UINT))(void *)GetProcAddress(sh, "ExtractIconA") : NULL;
+    UINT (WINAPI *extract)(LPCSTR, int, HICON *, HICON *, UINT) =
+        sh ? (UINT (WINAPI *)(LPCSTR, int, HICON *, HICON *, UINT))(void *)GetProcAddress(sh, "ExtractIconExA") : NULL;
     if (extract) {
         char path[MAX_PATH], dir[MAX_PATH];
         prog_dir(cmd, dir, sizeof dir);
@@ -1154,15 +1201,14 @@ static HICON item_icon(const char *cmd)
         scpy(path, dir, sizeof path);
         if (n && path[n - 1] != '\\') scat(path, "\\", sizeof path);
         scat(path, name, sizeof path);
-        h = extract(inst, path, 0);
-        if ((UINT_PTR)h <= 1) h = NULL;
+        if (!extract(path, 0, size > 16 ? &h : NULL, size > 16 ? NULL : &h, 1)) h = NULL;
     }
     return h ? h : LoadIconA(NULL, (LPCSTR)IDI_APPLICATION);
 }
 
 static void draw_item_icon(HDC dc, int x, int y, int i, int sel)
 {
-    if (!icon_h[i]) icon_h[i] = item_icon(icon_cmd[i]);
+    if (!icon_h[i]) icon_h[i] = item_icon(icon_cmd[i], 32, 0);
     DrawIconEx(dc, x, y, icon_h[i], 32, 32, 0, NULL, DI_NORMAL);
     if (sel) {      /* selected: the picture half covered in the selection colour, as in Windows */
         static const WORD dots[8] = { 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA };

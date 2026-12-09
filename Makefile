@@ -117,7 +117,7 @@ $(B)/W98RW.SYS: $(B)/kernel.elf
 MINGW ?= i686-w64-mingw32-gcc
 # The icons (icons/, icons/README.md) are resources of the programs and
 # DLLs that show them; windres finds them from the top directory.
-ICONS := $(wildcard icons/*.ico)
+ICONS := $(wildcard icons/*.ico icons/cursors/*.cur icons/toolbars/*.bmp)
 WINDRES ?= $(patsubst %gcc,%windres,$(MINGW))
 $(B)/W32PROBE.EXE: tools/w32probe/w32probe.c
 	@mkdir -p $(B)

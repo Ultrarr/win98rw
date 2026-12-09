@@ -418,36 +418,51 @@ EXPORT LONG WINAPI W98RW_GdiSetMode(int w, int h, int bpp, BOOL test)
 
 /* -------------------------------------------------------- mouse cursor */
 
-/* the arrow: '#' black, '.' white */
+/* The pointer: 32x32, an AND and an XOR mask of 1 bit (rows of 4 bytes,
+ * top down) and a hotspot, as in a .CUR file. AND 1 XOR 0: the screen
+ * shows through; AND 0: black or white (XOR 0 or 1); AND 1 XOR 1: the
+ * screen inverted. USER32 sets it (SetCursor) with W98RW_GdiCursorShape;
+ * until then the arrow of icons/cursors/cur-arrow.cur below ('#' black,
+ * '.' white). */
 static const char *const arrow[] = {
-    "#", "##", "#.#", "#..#", "#...#", "#....#", "#.....#", "#......#",
-    "#.......#", "#........#", "#.....#####", "#..#..#", "#.# #..#", "##  #..#",
-    "#    #..#", "     #..#", "      ##",
+    "#", "##", "###", "#.##", "#..##", "#...##", "#....##", "#.....##", "#......#", "#......##",
+    "#.......##", "#........##", "#.........##", "#..........##", "#...........##",
+    "#...#..########", "#..##...#", "#.####..##", "###  #...#", "##   ##..##", "#     #...#",
+    "      ##.###", "       ###", "       #",
 };
-#define CUR_W 11
-#define CUR_H 17
+static u8 cur_and[128], cur_xor[128];       /* the shape now */
+static int cur_hx, cur_hy;                  /* its hotspot */
 static int cur_x, cur_y, cur_drawn, cur_on;
-
-static u32 cur_save[CUR_H][CUR_W];
-static u8 cur_and[128], cur_xor[128];       /* the arrow for the chip's own cursor */
+static u32 cur_save[32][32];
+static int cur_sx, cur_sy;                  /* where it was drawn (its top left) */
 static int cur_hw;                          /* the chip draws it */
+static int cur_set;                         /* a shape is there */
+
+static void cursor_default(void)
+{
+    cur_set = 1;
+    memset(cur_and, 0xFF, sizeof cur_and);
+    memset(cur_xor, 0, sizeof cur_xor);
+    for (int y = 0; y < (int)(sizeof arrow / sizeof *arrow); y++)
+        for (int x = 0; arrow[y][x]; x++) {
+            u8 bit = (u8)(0x80 >> (x & 7));
+            if (arrow[y][x] == '#' || arrow[y][x] == '.')
+                cur_and[y * 4 + x / 8] &= (u8)~bit;
+            if (arrow[y][x] == '.' || arrow[y][x] == '~')
+                cur_xor[y * 4 + x / 8] |= bit;
+        }
+    cur_hx = cur_hy = 0;
+}
+
+static int cur_px(const u8 *m, int x, int y) { return (m[y * 4 + x / 8] >> (7 - (x & 7))) & 1; }
 
 /* the chip's hardware cursor (accel.c) where there is one: nothing to
  * hide before drawing then; hidden while DirectDraw has the display */
 static int cursor_chip(void)
 {
-    if (!cur_and[0]) {
-        for (int y = 0; y < 32; y++)
-            for (int x = 0; x < 32; x++) {
-                char c = y < CUR_H && x < (int)strlen(arrow[y]) ? arrow[y][x] : ' ';
-                u8 bit = (u8)(0x80 >> (x & 7));
-                if (c == ' ')
-                    cur_and[y * 4 + x / 8] |= bit;
-                else if (c == '.')
-                    cur_xor[y * 4 + x / 8] |= bit;
-            }
-    }
-    return cur_hw = accel_cursor(cur_and, cur_xor, cur_x, cur_y, cur_on && !dd_owned);
+    if (!cur_set)
+        cursor_default();
+    return cur_hw = accel_cursor(cur_and, cur_xor, cur_x - cur_hx, cur_y - cur_hy, cur_on && !dd_owned);
 }
 
 /* the screen was redrawn under the cursor: its saved pixels are stale (a
@@ -465,7 +480,7 @@ void cursor_update(void)
     if (cur_hw)
         cursor_chip();
 }
-static u32 cur_black, cur_white;            /* in the screen's format */
+static u32 cur_black, cur_white, cur_inv;   /* in the screen's format */
 
 void cursor_hide(void)
 {
@@ -473,10 +488,10 @@ void cursor_hide(void)
         return;
     drv_sync();
     cur_drawn = 0;
-    for (int y = 0; y < CUR_H; y++)
-        for (int x = 0; x < CUR_W; x++) {
-            int sx = cur_x + x, sy = cur_y + y;
-            if (sx < screen.w && sy < screen.h && arrow[y][0] && x < (int)strlen(arrow[y]) && arrow[y][x] != ' ')
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 32; x++) {
+            int sx = cur_sx + x, sy = cur_sy + y;
+            if (sx >= 0 && sy >= 0 && sx < screen.w && sy < screen.h && !(cur_px(cur_and, x, y) && !cur_px(cur_xor, x, y)))
                 px_put(&screen, sx, sy, cur_save[y][x]);
         }
 }
@@ -488,21 +503,47 @@ static void cursor_draw(void)
     drv_sync();
     cur_drawn = 1;
     if (screen.bpp == 8) {
-        cur_black = 0; cur_white = 255;
+        cur_black = 0; cur_white = 255; cur_inv = 0xFF;
     } else {
         cur_black = 0;
         cur_white = px_color(&screen, RGB(255, 255, 255));
+        cur_inv = screen.bpp >= 24 ? 0xFFFFFF : screen.bpp == 16 ? 0xFFFF : 0x7FFF;
     }
-    for (int y = 0; y < CUR_H; y++) {
-        int n = (int)strlen(arrow[y]);
-        for (int x = 0; x < n; x++) {
-            int sx = cur_x + x, sy = cur_y + y;
-            if (arrow[y][x] == ' ' || sx >= screen.w || sy >= screen.h)
+    cur_sx = cur_x - cur_hx;
+    cur_sy = cur_y - cur_hy;
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 32; x++) {
+            int sx = cur_sx + x, sy = cur_sy + y, a = cur_px(cur_and, x, y), xr = cur_px(cur_xor, x, y);
+            if ((a && !xr) || sx < 0 || sy < 0 || sx >= screen.w || sy >= screen.h)
                 continue;
-            cur_save[y][x] = px_get(&screen, sx, sy);
-            px_put(&screen, sx, sy, arrow[y][x] == '#' ? cur_black : cur_white);
+            u32 old = cur_save[y][x] = px_get(&screen, sx, sy);
+            px_put(&screen, sx, sy, a ? old ^ cur_inv : xr ? cur_white : cur_black);
         }
+}
+
+/* USER32's SetCursor: the shape (and[128], xor[128]) and its hotspot;
+ * and NULL: the arrow */
+EXPORT void WINAPI W98RW_GdiCursorShape(const BYTE *andm, const BYTE *xorm, int hx, int hy)
+{
+    if (!screen_ready)
+        return;
+    if (andm && xorm && !memcmp(andm, cur_and, 128) && !memcmp(xorm, cur_xor, 128) && hx == cur_hx && hy == cur_hy)
+        return;
+    int was = cur_drawn;
+    if (was)
+        cursor_hide();
+    if (andm && xorm) {
+        memcpy(cur_and, andm, 128);
+        memcpy(cur_xor, xorm, 128);
+        cur_hx = hx & 31;
+        cur_hy = hy & 31;
+        cur_set = 1;
+    } else {
+        cursor_default();
     }
+    accel_cursor_lost();
+    if (!cursor_chip() && was)
+        cursor_draw();
 }
 
 /* USER32 moves, shows and hides the cursor through this */

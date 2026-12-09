@@ -8,6 +8,14 @@
 #define S_TITLE_PAGE 2          /* Control Panel - %s */
 /* the program icon (icons/control-panel.ico) */
 #define IDI_CONTROL 1
+/* the page buttons' icons */
+#define IDI_CPL_DISPLAY 2
+#define IDI_CPL_SOUND 3
+#define IDI_CPL_MOUSE 4
+#define IDI_CPL_DRIVERS 5
+#define IDI_CPL_LANGUAGE 6
+#define IDI_CPL_JOY 7
+#define IDI_CPL_DEVICES 8
 
 #define S_PAGE 10               /* + page: Display, Sound, Mouse, Drivers, Language, Game controllers, win98rw Settings, Device Manager */
 

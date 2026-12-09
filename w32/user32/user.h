@@ -79,6 +79,7 @@ extern void (WINAPI *gdi_set_vis)(HDC, int, int, const RECT *, int);
 extern void (WINAPI *gdi_reset_dc)(HDC);
 extern HWND (WINAPI *gdi_dc_window)(HDC);
 extern void (WINAPI *gdi_cursor)(int, int, int);
+extern void (WINAPI *gdi_cursor_shape)(const BYTE *, const BYTE *, int, int);   /* SetCursor */
 extern void (WINAPI *gdi_screen_size)(int *, int *);
 extern int (WINAPI *gdi_rgn_rects)(HRGN, RECT *, int);
 extern BOOL (WINAPI *gdi_fill)(HDC, const RECT *, HBRUSH);

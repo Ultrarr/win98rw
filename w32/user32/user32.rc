@@ -1,5 +1,5 @@
-// USER32.DLL's resources: the system icons of LoadIcon(NULL, IDI_*), with
-// the ids Windows gives them (IDI_APPLICATION 32512 to IDI_WINLOGO 32517).
+// USER32.DLL's resources: the system icons of LoadIcon(NULL, IDI_*) and the
+// pointers of LoadCursor(NULL, IDC_*), with the ids Windows gives them.
 // The pictures are in icons/ (icons/README.md).
 // SPDX-License-Identifier: GPL-2.0-or-later
 32512 ICON "icons/sys-app.ico"
@@ -8,3 +8,20 @@
 32515 ICON "icons/sys-warning.ico"
 32516 ICON "icons/sys-info.ico"
 32517 ICON "icons/sys-logo.ico"
+
+// The pointers of LoadCursor(NULL, IDC_*), with Windows' ids. The
+// pictures are in icons/cursors/ (icons/README.md).
+32512 CURSOR "icons/cursors/cur-arrow.cur"
+32513 CURSOR "icons/cursors/cur-ibeam.cur"
+32514 CURSOR "icons/cursors/cur-wait.cur"
+32515 CURSOR "icons/cursors/cur-cross.cur"
+32516 CURSOR "icons/cursors/cur-uparrow.cur"
+32642 CURSOR "icons/cursors/cur-sizenwse.cur"
+32643 CURSOR "icons/cursors/cur-sizenesw.cur"
+32644 CURSOR "icons/cursors/cur-sizewe.cur"
+32645 CURSOR "icons/cursors/cur-sizens.cur"
+32646 CURSOR "icons/cursors/cur-sizeall.cur"
+32648 CURSOR "icons/cursors/cur-no.cur"
+32649 CURSOR "icons/cursors/cur-hand.cur"
+32650 CURSOR "icons/cursors/cur-appstarting.cur"
+32651 CURSOR "icons/cursors/cur-help.cur"

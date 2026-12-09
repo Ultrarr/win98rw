@@ -4,6 +4,18 @@
 #include <windows.h>
 #include "res.h"
 
+// the standard toolbar images (res.h): strips of 16x16 and 24x24 cells,
+// silver (192,192,192) is transparent
+300 BITMAP "icons/toolbars/tb-std_16.bmp"
+301 BITMAP "icons/toolbars/tb-std_24.bmp"
+304 BITMAP "icons/toolbars/tb-view_16.bmp"
+305 BITMAP "icons/toolbars/tb-view_24.bmp"
+308 BITMAP "icons/toolbars/tb-hist_16.bmp"
+309 BITMAP "icons/toolbars/tb-hist_24.bmp"
+316 BITMAP "icons/toolbars/tb-std_16x15.bmp"
+320 BITMAP "icons/toolbars/tb-view_16x15.bmp"
+324 BITMAP "icons/toolbars/tb-hist_16x15.bmp"
+
 // the sheet is resized to its largest page at WM_INITDIALOG
 LANGUAGE 0x09, 0x01
 IDD_SHEET DIALOG 0, 0, 226, 230
