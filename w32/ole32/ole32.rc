@@ -1,0 +1,8 @@
+// OLE32.DLL's resources: the default pointers of DoDragDrop
+// (DRAGDROP_S_USEDEFAULTCURSORS): move, copy and link. The pictures are
+// in icons/cursors/ (icons/README.md); link has no picture of its own
+// and shows the copy one.
+// SPDX-License-Identifier: GPL-2.0-or-later
+1 CURSOR "icons/cursors/cur-drag-move.cur"
+2 CURSOR "icons/cursors/cur-drag-copy.cur"
+3 CURSOR "icons/cursors/cur-drag-copy.cur"

@@ -1448,7 +1448,10 @@ EXPORT BOOL WINAPI GetCursorPos(POINT *p) { mouse_init(); p->x = mouse_x; p->y =
 EXPORT BOOL WINAPI SetCursorPos(int x, int y)
 {
     mouse_init();
+    int moved = x != mouse_x || y != mouse_y;
     mouse_x = x; mouse_y = y;
+    if (moved && desktop)
+        mouse_event_at(x, y, -1, mouse_btn);    /* a move as any other: WM_SETCURSOR, WM_MOUSEMOVE */
     if (mouse_ok && !mouse_kernel) {
         struct rm r = { 0 };
         r.eax = 4; r.ecx = (u32)x; r.edx = (u32)y;
@@ -1557,7 +1560,8 @@ static void yield(void)
 }
 
 /* nothing to do: wait until something happens for this thread, its
- * next timer (use_timers) or, to be safe, a second. Another thread wakes
+ * next timer (use_timers), an animated pointer's next step or, to be
+ * safe, a second. Another thread wakes
  * it for a message, an interrupt for input, and the kernel for the DOS
  * display's events (a VM wants the screen, gave it back, ended) and for
  * USB mice, which have no interrupt of their own. Woken by another thread
@@ -1571,7 +1575,9 @@ static void wait_for(int use_timers)
         return;
     }
     show_cursor();
-    DWORD ms = 1000, me = MET(), now = 0;
+    DWORD ms = cursor_tick(), me = MET(), now = 0;    /* an animated pointer's next step */
+    if (ms > 1000)
+        ms = 1000;
     for (int i = 0; use_timers && i < MAX_TIMERS; i++)
         if (timers[i].used && timers[i].tid == me) {
             if (!now)
@@ -1707,6 +1713,7 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
 
 EXPORT BOOL WINAPI PeekMessageA(MSG *m, HWND h, UINT lo, UINT hi, UINT flags)
 {
+    cursor_tick();
     if (peek(m, h, lo, hi, flags))
         return TRUE;
     input_idle();
@@ -1763,6 +1770,38 @@ EXPORT DWORD WINAPI MsgWaitForMultipleObjectsEx(DWORD n, const HANDLE *h, DWORD 
 #define MAX_IDLE 16                 /* KERNEL32 runs no more processes */
 static DWORD idle_pids[MAX_IDLE];
 static DWORD idle_last;             /* the one that went idle last: nothing to note */
+
+/* Start feedback, as in Windows: from W98RW_StartFeedback (the shell, as
+ * it starts a program) until that program first looks for input, ends or
+ * 5 s pass, the arrow is the "starting" pointer (res.c, SetCursor) */
+#define FEEDBACK_MS 5000
+static DWORD fb_pid, fb_until;
+
+int start_feedback(void)
+{
+    DWORD p = fb_pid;
+    if (!p)
+        return 0;
+    int on = (int)(GetTickCount() - fb_until) < 0;
+    for (int i = 0; on && i < MAX_IDLE; i++)
+        if (idle_pids[i] == p)
+            on = 0;
+    if (!on)
+        fb_pid = 0;
+    return on;
+}
+
+EXPORT void WINAPI W98RW_StartFeedback(DWORD pid)
+{
+    if (!pid)
+        return;
+    for (int i = 0; i < MAX_IDLE; i++)
+        if (idle_pids[i] == pid)
+            return;                     /* already took input */
+    fb_until = GetTickCount() + FEEDBACK_MS;
+    fb_pid = pid;
+    SetCursor(GetCursor());             /* the arrow becomes the starting pointer now */
+}
 
 static void input_idle(void)
 {
@@ -1963,6 +2002,8 @@ void msg_end(DWORD pid, DWORD tid)
                 idle_pids[i] = 0;
         if (idle_last == pid)
             idle_last = 0;
+        if (fb_pid == pid)
+            fb_pid = 0;                 /* ended before it took input */
     }
     for (int i = 0; i < qlen; i++)
         if (ENDED(qpid[(qhead + i) % QLEN], qtid[(qhead + i) % QLEN]))

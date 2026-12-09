@@ -68,9 +68,23 @@ have the I-beam.
 | `cur-appstarting` | APPSTARTING 32650 | 0,0 |
 | `cur-help` | HELP 32651 | 0,0 |
 
-Not used yet: `cur-wait.ani` (8 frames; `LoadImage` of an `.ani` file
-gives its first frame, there is no animation), `cur-drag-copy` and
-`cur-drag-move` (for drag and drop).
+`cur-wait.ani` and `cur-appstarting.ani` (8 frames, 8/60 s each; only the
+sand moves) are `IDC_WAIT` and `IDC_APPSTARTING` as well, as
+`RT_ANICURSOR` resources of the same ids: `LoadCursor` takes the animated
+one first, the plain `.cur` stays for programs that read the `RT_CURSOR`
+resource. The starting pointer is also USER32's start feedback, as in
+Windows: when the shell starts a program (`W98RW_StartFeedback`), the
+arrow is `IDC_APPSTARTING` until that program first looks for input, ends,
+or 5 s pass (`w32/user32/msg.c`). Animated pointers (resources, or `.ani` files through
+`LoadCursorFromFile` / `LoadImage(LR_LOADFROMFILE)`) play their frames with
+the header's rate and the optional `rate` and `seq` chunks: the step moves
+on whenever any thread looks for messages and its time has come
+(`cursor_tick` in `w32/user32/res.c`).
+
+`cur-drag-move` and `cur-drag-copy` are OLE32's resources 1 and 2 (3, link,
+shows the copy one; `w32/ole32/ole32.rc`): `DoDragDrop`'s default pointers
+when the source answers `DRAGDROP_S_USEDEFAULTCURSORS`, `IDC_NO` where
+nothing takes the drop.
 
 ## Toolbar images (`toolbars/`)
 
