@@ -174,6 +174,8 @@ static void dispatch(struct regs *r)
         return;                     /* first touch of a demand-zero page, or a page in the swap file */
     if (r->vec == 14 && from_v86 && vvga_fault(r, read_cr2()))
         return;                     /* planar video memory of a DOS window */
+    if (r->vec == 14 && from_client && vvga_pm_fault(r, read_cr2()))
+        return;                     /* the same from protected mode: waits for the full screen */
     if (r->vec == 14 && !from_v86 && !from_client && vvga_kfault(read_cr2(), r->err))
         return;                     /* the same, touched by the kernel for the VM (a file read) */
 

@@ -292,6 +292,38 @@ pm32:
         int     2Fh
         cmp     bx, 1
         je      .pass
+        ; 16: in a DOS window, INT 10h passed on as a call of its vector
+        ; (0302h, as DOS/4GW does) still reaches the window: mode 13h is
+        ; shown there. Done before the messages DOSPRMPT looks for, as
+        ; mode 3 clears the screen.
+        mov     ax, 0D903h
+        int     2Fh
+        mov     [my_vm], ax
+        call    read_hdr
+        jc      .f16
+        test    byte [hdr+3], 8         ; not a DOS window: nothing to check
+        jz      .no16
+        mov     eax, 13h
+        call    vbios
+        jc      .f16
+        call    read_hdr
+        jc      .f16
+        mov     bl, [hdr+3]
+        push    ebx
+        mov     eax, 3
+        call    vbios
+        pop     ebx
+        jc      .f16
+        test    bl, 20h                 ; the window shows the graphics mode
+        jz      .f16
+        call    read_hdr
+        jc      .f16
+        test    byte [hdr+3], 1         ; and text again after mode 3
+        jz      .f16
+        mov     esi, msg_vbios
+        call    print32
+
+.no16:
         mov     esi, msg_vm
         call    print32
 
@@ -395,6 +427,9 @@ pm32:
 .f15:   mov     al, 15
         mov     esi, msg_f15
         jmp     fail32
+.f16:   mov     al, 16
+        mov     esi, msg_f16
+        jmp     fail32
 
 
 ; DPMITEST /B and /K: a client whose stack pointer is garbage (/B: unmapped
@@ -432,6 +467,41 @@ pm32:
         mov     al, 12
         out     0F4h, al
         jmp     $
+
+; the header of this VM's screen (INT 2Fh AX=D906h) into hdr; CF on error
+read_hdr:
+        push    es
+        push    ds
+        pop     es
+        mov     ax, 0D906h
+        mov     bx, [my_vm]
+        mov     ecx, 16
+        mov     edi, hdr
+        int     2Fh
+        pop     es
+        ret
+
+; INT 10h AX=EAX the way DOS/4GW passes it on: 0302h to the vector
+vbios:
+        push    eax
+        call    clear_rmcs
+        pop     eax
+        mov     [rm_eax], eax
+        mov     ax, 0200h
+        mov     bl, 10h
+        int     31h
+        mov     [rm_ip], dx
+        mov     [rm_cs], cx
+        mov     ax, 0302h
+        xor     bh, bh
+        xor     cx, cx
+        push    es
+        push    ds
+        pop     es
+        mov     edi, rmcs
+        int     31h
+        pop     es
+        ret
 
 clear_rmcs:
         push    edi
@@ -549,6 +619,8 @@ msg_f12    db 'FAIL 12: the interrupt flag (CLI/STI, 0900h-0902h)', 13, 10, 0
 msg_f13    db 'FAIL 13: port I/O', 13, 10, 0
 msg_f14    db 'FAIL 14: no timer IRQs from real mode in the protected-mode handler', 13, 10, 0
 msg_f15    db 'FAIL 15: real-mode callback (0303h)', 13, 10, 0
+msg_vbios  db 'INT 10h through 0302h sets a mode the DOS window shows', 13, 10, 0
+msg_f16    db 'FAIL 16: INT 10h through 0302h in a DOS window', 13, 10, 0
 msg_pass   db 'DPMITEST: PASS', 13, 10, 0
            align 4
 entry      dd 0
@@ -560,6 +632,8 @@ cb_addr    dd 0
 iobuf      dd 0
 mem_handle dd 0
 rmseg      dw 0
+my_vm      dw 0
+hdr        times 16 db 0
 pm_ds      dw 0
 code32     dw 0
 mem_sel    dw 0

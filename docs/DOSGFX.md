@@ -68,6 +68,15 @@ between the two layouts as the VGA addresses it (plane = address AND 3,
 offset = address / 4), so a game that sets mode 13h and then unchains it
 runs in the window too.
 
+**DPMI programs.** A DPMI client's INT 10h reaches the window the same
+way, whether it comes as an INT from protected mode or as a call of the
+real-mode vector (INT 31h/0302h, as DOS/4GW passes it on): the host runs
+it through a V86 stub that executes INT 10h, so `vm_int10` sees it. The
+emulation of planar memory decodes real-mode instructions only: a client
+that touches planar video memory from protected mode (Doom in its
+unchained mode 13h) makes the VM wait for the full screen
+(`vvga_pm_fault`), and the instruction runs again on the real VGA there.
+
 **Ports.** Ports 3C0h-3CFh and 3DAh of a windowed VM come to its virtual
 VGA (the attribute flip-flop, which reading 3DAh resets; DAC read and
 write indexes; 16-bit `OUT DX, AX` to an index and data pair). The CRTC
