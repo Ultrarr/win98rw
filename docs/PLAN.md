@@ -330,7 +330,7 @@ Done:
   (#155, [DOSGFX.md](DOSGFX.md)).
 - The desktop's mouse without a DOS driver: USER32 reads the kernel's PS/2
   driver or a USB mouse (#140, #156, [MOUSE.md](MOUSE.md)).
-- Icons ([../icons/README.md](../icons/README.md)): the system icons,
+- Icons (#195, [../icons/README.md](../icons/README.md)): the system icons,
   folders, drives and file types, our programs', the Start button, desktop
   items, task buttons and title bars; 16 or 256 colours by the screen;
   programs' own icons read from their EXE files.
