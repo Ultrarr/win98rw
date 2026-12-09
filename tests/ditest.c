@@ -340,6 +340,32 @@ static void t_mouse_static(void)
     note("mouse objects, formats, properties: ok");
 }
 
+/* A DirectX 3 program's mouse format: its dinput.h had 8-bit instances,
+ * so "any instance" is 0000FF00h (Fallout's c_dfDIMouse). DirectX 3 takes
+ * it, from DirectX 5 on FFh is a real instance the mouse does not have. */
+static void t_dx3_format(void)
+{
+    static DIOBJECTDATAFORMAT o[7] = {
+        { &GUID_XAxis, 0, 0x0000FF03, 0 }, { &GUID_YAxis, 4, 0x0000FF03, 0 },
+        { &GUID_ZAxis, 8, 0x8000FF03, 0 }, { NULL, 12, 0x0000FF0C, 0 }, { NULL, 13, 0x0000FF0C, 0 },
+        { NULL, 14, 0x8000FF0C, 0 }, { NULL, 15, 0x8000FF0C, 0 },
+    };
+    DIDATAFORMAT f = { sizeof f, sizeof o[0], DIDF_RELAXIS, 16, 7, o };
+    IDirectInputA *d = NULL;
+    IDirectInputDeviceA *m = NULL;
+    HR(DirectInputCreateA(inst, 0x0300, &d, NULL), DI_OK);
+    HR(IDirectInput_CreateDevice(d, &GUID_SysMouse, &m, NULL), DI_OK);
+    HR(IDirectInputDevice_SetDataFormat(m, &f), DI_OK);
+    IDirectInputDevice_Release(m);
+    IDirectInput_Release(d);
+    HR(DirectInputCreateA(inst, 0x0500, &d, NULL), DI_OK);
+    HR(IDirectInput_CreateDevice(d, &GUID_SysMouse, &m, NULL), DI_OK);
+    HR(IDirectInputDevice_SetDataFormat(m, &f), DIERR_INVALIDPARAM);
+    IDirectInputDevice_Release(m);
+    IDirectInput_Release(d);
+    note("DirectX 3 data format: ok");
+}
+
 /* the DI8 keyboard with an action map: A and Right */
 #define ACT_A 7
 #define ACT_RIGHT 9
@@ -793,6 +819,7 @@ void __stdcall start(void)
     t_enum();
     t_keyboard();
     t_mouse_static();
+    t_dx3_format();
     t_joystick();
     if (!test_mode) {
         live();

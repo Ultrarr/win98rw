@@ -397,6 +397,10 @@ static HRESULT WINAPI v_set_data_format(void *self, LPCDIDATAFORMAT f)
     for (DWORD j = 0; j < f->dwNumObjs; j++) {
         const DIOBJECTDATAFORMAT *e = &f->rgodf[j];
         DWORD et = e->dwType, inst = inst_of(et);
+        /* DirectX 3's dinput.h had 8-bit instances: its DIDFT_ANYINSTANCE
+         * is 0000FF00h (Fallout's c_dfDIMouse), DirectX 5 made it 00FFFF00h */
+        if (d->version < 0x0500 && inst == 0x00FF)
+            inst = 0xFFFF;
         int found = -1;
         for (int i = 0; i < n && found < 0; i++) {
             const struct diobj *o = &d->k->obj[i];

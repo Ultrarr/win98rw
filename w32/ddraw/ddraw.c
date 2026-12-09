@@ -387,13 +387,17 @@ static HRESULT WINAPI dd_GetDisplayMode(void *This, void *out)
 
 void dd_restore_mode(struct ddraw *dd)
 {
-    if (!dd->set_mode)
+    if (!dd->set_mode) {
+        if (!excl_owner || excl_owner == dd)
+            hel_desktop_palette();
         return;
+    }
     dd->set_mode = 0;
     if (!disp_owned)
         return;
     DDHAL_SETMODEDATA m = { &dd_gbl, HEL_MODE_DESKTOP, DD_OK, NULL, FALSE, FALSE };
     ddrv->cb.SetMode(&m);
+    hel_desktop_palette();
     TRACE("display mode restored\n");
 }
 
