@@ -7,6 +7,13 @@
 #include <windows.h>
 #include "regwin.h"
 
+IDI_REGEDIT ICON "icons/app-regedit.ico"
+IDI_COMPUTER ICON "icons/my-computer.ico"
+IDI_FOLDER ICON "icons/folder.ico"
+IDI_FOLDER_OPEN ICON "icons/folder-open.ico"
+IDI_STRING ICON "icons/reg-string.ico"
+IDI_BINARY ICON "icons/reg-binary.ico"
+
 /* ---------------------------------------------------------------- English */
 LANGUAGE 0x09, 0x01
 

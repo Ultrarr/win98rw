@@ -1750,11 +1750,12 @@ void __stdcall start(void)
     wc.style = CS_DBLCLKS;
     wc.lpfnWndProc = wnd_proc;
     wc.hInstance = inst;
-    wc.hIcon = LoadIconA(0, (LPCSTR)IDI_APPLICATION);
+    wc.hIcon = LoadIconA(inst, MAKEINTRESOURCEA(IDI_FM));
     wc.hCursor = LoadCursorA(0, (LPCSTR)IDC_ARROW);
     wc.lpszClassName = "FMMain";
     RegisterClassA(&wc);
     wc.style = 0;
+    wc.hIcon = NULL;
     wc.lpfnWndProc = ib_proc;
     wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
     wc.lpszClassName = "FMInput";

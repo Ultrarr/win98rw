@@ -4,6 +4,15 @@
 #pragma code_page(65001)
 #include "cplres.h"
 
+IDI_CONTROL ICON "icons/control-panel.ico"
+IDI_CPL_DISPLAY ICON "icons/cpl-display.ico"
+IDI_CPL_SOUND ICON "icons/cpl-sound.ico"
+IDI_CPL_MOUSE ICON "icons/cpl-mouse.ico"
+IDI_CPL_DRIVERS ICON "icons/app-drvinst.ico"
+IDI_CPL_LANGUAGE ICON "icons/cpl-language.ico"
+IDI_CPL_JOY ICON "icons/games-group.ico"
+IDI_CPL_DEVICES ICON "icons/my-computer.ico"
+
 LANGUAGE 0x09, 0x01
 STRINGTABLE
 BEGIN

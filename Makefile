@@ -115,6 +115,9 @@ $(B)/W98RW.SYS: $(B)/kernel.elf
 	$(OBJCOPY) -O binary $< $@
 
 MINGW ?= i686-w64-mingw32-gcc
+# The icons (icons/, icons/README.md) are resources of the programs and
+# DLLs that show them; windres finds them from the top directory.
+ICONS := $(wildcard icons/*.ico icons/cursors/*.cur icons/toolbars/*.bmp)
 WINDRES ?= $(patsubst %gcc,%windres,$(MINGW))
 $(B)/W32PROBE.EXE: tools/w32probe/w32probe.c
 	@mkdir -p $(B)
@@ -243,7 +246,7 @@ $(B)/AC97WDM.SYS: tests/wdm/ac97wdm.cpp $(RS)/gen/ddk/wdm.h $(B)/ros/libportcls.
 # Applications. FM.EXE, the file manager: no C runtime, imports only
 # KERNEL32, USER32 and GDI32, so it also runs on a bare Windows 95/98.
 # Its texts are in fm.rc, in English and in Russian.
-$(B)/fm.res.o: apps/fm/fm.rc apps/fm/fmres.h
+$(B)/fm.res.o: apps/fm/fm.rc apps/fm/fmres.h $(ICONS)
 	@mkdir -p $(B)
 	$(WINDRES) -o $@ $<
 $(B)/FM.EXE: apps/fm/fm.c apps/fm/fmres.h $(B)/fm.res.o
@@ -336,9 +339,12 @@ $(B)/W98TTF.DLL: $(addprefix $(B)/obj/ft/,$(FTFILES:.c=.o)) w32/w98ttf/ttf.c w32
 		w32/w98ttf/ttlibc.c w32/lib/mini.c $(addprefix $(B)/obj/ft/,$(FTFILES:.c=.o)) -lkernel32 -lgcc
 
 USERSRC := $(wildcard w32/user32/*.c) w32/lib/mini.c
-$(B)/USER32.DLL: $(USERSRC) w32/user32/user.h w32/lib/mini.h w32/lib/dyntab.h
+$(B)/user32.res.o: w32/user32/user32.rc $(ICONS)
 	@mkdir -p $(B)
-	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF900000 -Wl,-e,_DllMain@12 -o $@ $(USERSRC) -lgdi32 -lkernel32 -lgcc
+	$(WINDRES) -o $@ $<
+$(B)/USER32.DLL: $(USERSRC) $(B)/user32.res.o w32/user32/user.h w32/lib/mini.h w32/lib/dyntab.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF900000 -Wl,-e,_DllMain@12 -o $@ $(USERSRC) $(B)/user32.res.o -lgdi32 -lkernel32 -lgcc
 
 # WINMM.DLL: multimedia timers, waveOut on the Sound Blaster, mixer, MIDI
 # (w32/winmm), in the shared arena at 0BF600000h
@@ -409,7 +415,7 @@ $(B)/WINSPOOL.DRV: w32/winspool/winspool.c w32/lib/mini.c w32/lib/mini.h
 # folders, item ID lists, SHGetFileInfo, SHFileOperation, the folder
 # browser, Shell_NotifyIcon; shared at 0BF400000h
 SHELLSRC := $(wildcard w32/shell32/*.c) w32/lib/mini.c
-$(B)/shell32.res.o: w32/shell32/shell32.rc w32/shell32/shell.h
+$(B)/shell32.res.o: w32/shell32/shell32.rc w32/shell32/shell.h $(ICONS)
 	@mkdir -p $(B)
 	$(WINDRES) -o $@ $<
 $(B)/SHELL32.DLL: $(SHELLSRC) $(B)/shell32.res.o w32/shell32/shell.h w32/shell32/shell32.def w32/lib/mini.h
@@ -863,7 +869,7 @@ $(B)/DRVINST.EXE: $(DRVSRC) $(DRVHDR)
 
 # Control panel: a Win32 GUI program with the settings and installer code
 CPLSRC := tools/control/control.c tools/control/settings.c tools/drvinst/inf.c tools/drvinst/install.c tools/drvinst/dosedit.c tools/drvinst/szdd.c tools/drvinst/match.c tools/drvinst/hwscan.c tools/drvinst/dirlist.c common/reg.c common/ini.c common/creg.c common/regstore.c common/joymap.c
-$(B)/control.res.o: tools/control/control.rc tools/control/cplres.h
+$(B)/control.res.o: tools/control/control.rc tools/control/cplres.h $(ICONS)
 	@mkdir -p $(B)
 	$(WINDRES) -o $@ $<
 $(B)/CONTROL.EXE: $(CPLSRC) $(B)/control.res.o $(DRVHDR) tools/control/settings.h tools/control/cplres.h
@@ -883,7 +889,7 @@ $(B)/ADVAPI32.DLL: w32/advapi32/advapi32.c
 		-o $@ $< -lkernel32 -lgcc
 
 REGEDITSRC := w32/regedit/regedit.c w32/regedit/regtext.c w32/regedit/regwin.c
-$(B)/regedit.res.o: w32/regedit/regedit.rc w32/regedit/regwin.h
+$(B)/regedit.res.o: w32/regedit/regedit.rc w32/regedit/regwin.h $(ICONS)
 	@mkdir -p $(B)
 	$(WINDRES) -o $@ $<
 
@@ -991,7 +997,7 @@ hosttest: $(B)/host/cfgtest $(B)/host/cregtest $(B)/host/mixtest $(B)/host/joyte
 
 # Desktop shell: an ordinary Win32 GUI program, no C runtime (shell/);
 # its strings in English and Russian are resources (shell/shell.rc)
-$(B)/shell.res.o: shell/shell.rc shell/shellres.h
+$(B)/shell.res.o: shell/shell.rc shell/shellres.h $(ICONS)
 	@mkdir -p $(B)
 	$(WINDRES) -o $@ $<
 $(B)/SHELL.EXE: shell/shell.c shell/shellres.h apps/dosprmpt/dosprmptres.h $(B)/shell.res.o shell/SHELL.INI
@@ -1015,7 +1021,7 @@ $(B)/GUITEST.EXE: tests/guitest.c $(B)/guitest.res.o
 
 # MS-DOS Prompt: a DOS VM in a window (KERNEL32's W98RW_DosVm* functions);
 # the EXE and the DLL link the same string resources (apps/dosprmpt/dosprmpt.rc)
-$(B)/dosprmpt.res.o: apps/dosprmpt/dosprmpt.rc apps/dosprmpt/dosprmptres.h
+$(B)/dosprmpt.res.o: apps/dosprmpt/dosprmpt.rc apps/dosprmpt/dosprmptres.h $(ICONS)
 	@mkdir -p $(B)
 	$(WINDRES) -o $@ $<
 $(B)/DOSPRMPT.EXE: apps/dosprmpt/dosprmpt.c apps/dosprmpt/dosprmptres.h $(B)/dosprmpt.res.o

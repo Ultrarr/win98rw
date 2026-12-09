@@ -733,20 +733,6 @@ EXPORT BOOL WINAPI MessageBeep(UINT t)
     return TRUE;
 }
 
-/* ------------------------------------------------- cursors (icons: res.c) */
-
-#define FAKE_CURSOR(id) ((HCURSOR)(0x60000 + (u32)(id)))
-static HCURSOR cur_cursor;
-
-EXPORT HCURSOR WINAPI LoadCursorA(HINSTANCE h, LPCSTR name)
-{
-    return FAKE_CURSOR(IS_INTRESOURCE(name) && !h ? (u32)name & 0xFFFF : 0x7F00);
-}
-EXPORT HCURSOR WINAPI SetCursor(HCURSOR c) { HCURSOR o = cur_cursor; cur_cursor = c; return o; }
-EXPORT HCURSOR WINAPI GetCursor(void) { return cur_cursor; }
-EXPORT HCURSOR WINAPI CreateCursor(HINSTANCE h, int x, int y, int w, int ht, const void *a, const void *b) { return FAKE_CURSOR(0x7F00); }
-EXPORT BOOL WINAPI DestroyCursor(HCURSOR c) { return TRUE; }
-
 /* ------------------------------------------------------------- clipboard */
 
 static struct { UINT fmt; HANDLE h; } clip[16];

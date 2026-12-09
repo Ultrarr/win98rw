@@ -4,6 +4,37 @@
 #include <windows.h>
 #include "shell.h"
 
+// The shell's icons (fileinfo.c): SI_ICON_BASE (200) + the SI_* number
+// in shell.h, in that order. The pictures are in icons/ (icons/README.md).
+200 ICON "icons/file-generic.ico"
+201 ICON "icons/folder.ico"
+202 ICON "icons/sys-app.ico"
+203 ICON "icons/drive-hdd.ico"
+204 ICON "icons/drive-floppy35.ico"
+205 ICON "icons/folder-open.ico"
+206 ICON "icons/drive-cdrom.ico"
+207 ICON "icons/drive-removable.ico"
+208 ICON "icons/drive-ram.ico"
+209 ICON "icons/drive-floppy525.ico"
+210 ICON "icons/my-computer.ico"
+211 ICON "icons/desktop.ico"
+212 ICON "icons/file-dos.ico"
+213 ICON "icons/file-batch.ico"
+214 ICON "icons/file-text.ico"
+215 ICON "icons/file-settings.ico"
+216 ICON "icons/file-system.ico"
+217 ICON "icons/file-library.ico"
+218 ICON "icons/file-registry.ico"
+219 ICON "icons/file-image.ico"
+220 ICON "icons/file-wave.ico"
+221 ICON "icons/file-music.ico"
+222 ICON "icons/file-midi.ico"
+223 ICON "icons/file-video.ico"
+224 ICON "icons/file-archive.ico"
+225 ICON "icons/file-font.ico"
+226 ICON "icons/file-help.ico"
+227 ICON "icons/file-cdaudio.ico"
+
 LANGUAGE 0x09, 0x01
 IDD_BROWSE DIALOG 0, 0, 200, 170
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU

@@ -26,6 +26,7 @@ void (WINAPI *gdi_set_vis)(HDC, int, int, const RECT *, int);
 void (WINAPI *gdi_reset_dc)(HDC);
 HWND (WINAPI *gdi_dc_window)(HDC);
 void (WINAPI *gdi_cursor)(int, int, int);
+void (WINAPI *gdi_cursor_shape)(const BYTE *, const BYTE *, int, int);
 void (WINAPI *gdi_screen_size)(int *, int *);
 int (WINAPI *gdi_rgn_rects)(HRGN, RECT *, int);
 BOOL (WINAPI *gdi_fill)(HDC, const RECT *, HBRUSH);
@@ -86,6 +87,8 @@ EXPORT ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
         c->wc.lpszMenuName = c->menu;
     }
     c->wc.lpszClassName = c->name;
+    if (c->wc.hIcon && !c->wc.hIconSm)  /* title bar and task button: 16x16 */
+        c->wc.hIconSm = icon_small_of(c->wc.hIcon);
     if (!old) {
         c->atom = next_atom++;
         c->next = classes;
@@ -115,7 +118,10 @@ ATOM register_builtin(const char *name, WNDPROC p, UINT style, int extra, HBRUSH
     x.cbSize = sizeof x;
     x.style = style; x.lpfnWndProc = p; x.cbWndExtra = extra; x.hbrBackground = bg;
     x.lpszClassName = name;
-    x.hCursor = LoadCursorA(NULL, IDC_ARROW);
+    /* the cursor comes in wnd_init once the screen is there: loading it
+     * needs a DC, and GetDC(NULL) itself starts wnd_init */
+    if (desktop)
+        x.hCursor = LoadCursorA(NULL, strcmp_(name, "Edit") ? IDC_ARROW : IDC_IBEAM);
     ATOM a = RegisterClassExA(&x);
     struct cls *c = cls_find(name);
     c->builtin = 1;
@@ -750,6 +756,27 @@ static void caption_buttons(struct wnd *w, RECT *close, RECT *max, RECT *min)
     }
 }
 
+/* the small icon at the left of the title bar, as in Windows 98: the
+ * window's own (WM_SETICON), else its class's; a main window without one
+ * gets the generic program icon. Dialogs with a modal frame and tool
+ * windows have none. */
+static HICON caption_icon(struct wnd *w)
+{
+    if (!(w->style & WS_SYSMENU) || (w->exstyle & (WS_EX_DLGMODALFRAME | WS_EX_TOOLWINDOW)))
+        return NULL;
+    HICON h = w->icon[0] ? w->icon[0] : w->icon[1] ? w->icon[1] : w->cls->wc.hIconSm ? w->cls->wc.hIconSm : w->cls->wc.hIcon;
+    if (!h && !(w->style & WS_CHILD) && (w->style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) &&
+        w->cls->wc.lpfnWndProc != DefDlgProcA)
+        h = LoadIconA(NULL, (LPCSTR)IDI_APPLICATION);
+    return h;
+}
+
+static void caption_icon_rect(struct wnd *w, RECT *r)
+{
+    int b = border_w(w);
+    rc_set(r, b + 1, b + (cap_h(w) - 1 - 16) / 2, b + 17, b + (cap_h(w) - 1 - 16) / 2 + 16);
+}
+
 static void glyph(HDC dc, const RECT *r, int kind)
 {
     HPEN p = CreatePen(PS_SOLID, 1, RGB(0, 0, 0)), op = SelectObject(dc, p);
@@ -823,6 +850,13 @@ static void nc_draw(struct wnd *w)
         SetTextColor(dc, syscolor(act ? COLOR_CAPTIONTEXT : COLOR_INACTIVECAPTIONTEXT));
         RECT tr = cap;
         tr.left += 3;
+        HICON ic = caption_icon(w);
+        if (ic) {
+            RECT ir;
+            caption_icon_rect(w, &ir);
+            DrawIconEx(dc, ir.left, ir.top, ic, 16, 16, 0, NULL, DI_NORMAL);
+            tr.left = ir.right + 2;
+        }
         tr.right = (w->style & WS_SYSMENU) ? (rc_empty(&mn) ? cl.left : mn.left) - 2 : cap.right;
         DrawTextA(dc, w->text, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         SelectObject(dc, of);
@@ -896,6 +930,9 @@ int hit_test(struct wnd *w, int x, int y)
         caption_buttons(w, &cl, &mx, &mn);
         POINT q = { lx, ly };
         if (w->style & WS_SYSMENU) {
+            RECT ir;
+            caption_icon_rect(w, &ir);
+            if (PtInRect(&ir, q) && caption_icon(w)) return HTSYSMENU;
             if (PtInRect(&cl, q)) return HTCLOSE;
             if (PtInRect(&mx, q)) return HTMAXBUTTON;
             if (PtInRect(&mn, q)) return HTMINBUTTON;
@@ -2029,6 +2066,9 @@ static LRESULT nc_lbutton(struct wnd *w, int hit, LPARAM lp)
     case HTCLOSE:
         SendMessageA(w->h, WM_SYSCOMMAND, SC_CLOSE, lp);
         return 0;
+    case HTSYSMENU:                     /* the title bar icon: the system menu */
+        SendMessageA(w->h, WM_SYSCOMMAND, SC_KEYMENU, ' ');
+        return 0;
     case HTMAXBUTTON:
         SendMessageA(w->h, WM_SYSCOMMAND, (w->style & WS_MAXIMIZE) ? SC_RESTORE : SC_MAXIMIZE, lp);
         return 0;
@@ -2081,6 +2121,8 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_NCLBUTTONDBLCLK:
         if (wp == HTVSCROLL || wp == HTHSCROLL)
             return nc_lbutton(w, (int)wp, lp);
+        if (wp == HTSYSMENU)
+            SendMessageA(h, WM_SYSCOMMAND, SC_CLOSE, lp);
         if (wp == HTCAPTION && (w->style & WS_MAXIMIZEBOX))
             SendMessageA(h, WM_SYSCOMMAND, (w->style & WS_MAXIMIZE) ? SC_RESTORE : SC_MAXIMIZE, lp);
         return 0;
@@ -2118,6 +2160,21 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     case WM_GETTEXTLENGTH:
         return (LRESULT)strlen(w->text);
+    case WM_SETICON: {
+        HICON old = w->icon[wp == ICON_BIG];
+        w->icon[wp == ICON_BIG] = (HICON)lp;
+        if (has_caption(w)) {
+            w->need_nc = 1;
+            nc_paint(w);
+        }
+        if (w->shell)
+            shell_notify(HSHELL_REDRAW, h);
+        return (LRESULT)old;
+    }
+    case WM_GETICON:                    /* ICON_SMALL2 falls back on the big one and the class's */
+        if (wp == ICON_BIG || wp == ICON_SMALL)
+            return (LRESULT)w->icon[wp == ICON_BIG];
+        return (LRESULT)(w->icon[0] ? w->icon[0] : w->icon[1] ? w->icon[1] : w->cls->wc.hIconSm);
     case WM_CLOSE:
         DestroyWindow(h);
         return 0;
@@ -2148,10 +2205,30 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if ((w->style & WS_CHILD) && w->parent != desktop)
             return SendMessageA(w->parent->h, WM_MOUSEACTIVATE, wp, lp);
         return MA_ACTIVATE;
-    case WM_SETCURSOR:
+    case WM_SETCURSOR: {
         if ((w->style & WS_CHILD) && w->parent != desktop && SendMessageA(w->parent->h, WM_SETCURSOR, wp, lp))
             return TRUE;
-        return FALSE;
+        /* the client: the class's pointer (none: the program sets it);
+         * a frame: the resize arrows; elsewhere the arrow */
+        LPCSTR id;
+        switch ((short)LOWORD(lp)) {
+        case HTCLIENT: {                /* the window under the pointer is wp's, not ours if asked by a child */
+            struct wnd *t = W((HWND)wp) ? W((HWND)wp) : w;
+            if (t->cls->wc.hCursor) {
+                SetCursor(t->cls->wc.hCursor);
+                return TRUE;
+            }
+            return FALSE;
+        }
+        case HTLEFT: case HTRIGHT: id = IDC_SIZEWE; break;
+        case HTTOP: case HTBOTTOM: id = IDC_SIZENS; break;
+        case HTTOPLEFT: case HTBOTTOMRIGHT: id = IDC_SIZENWSE; break;
+        case HTTOPRIGHT: case HTBOTTOMLEFT: id = IDC_SIZENESW; break;
+        default: id = IDC_ARROW; break;
+        }
+        SetCursor(LoadCursorA(NULL, id));
+        return TRUE;
+    }
     case WM_WINDOWPOSCHANGED: {
         WINDOWPOS *p = (WINDOWPOS *)lp;
         if (!(p->flags & SWP_NOSIZE))
@@ -2205,6 +2282,7 @@ void gdi_link(void)
     gdi_reset_dc = (void *)GetProcAddress(g, "W98RW_GdiResetDC");
     gdi_dc_window = (void *)GetProcAddress(g, "W98RW_GdiDCWindow");
     gdi_cursor = (void *)GetProcAddress(g, "W98RW_GdiCursor");
+    gdi_cursor_shape = (void *)GetProcAddress(g, "W98RW_GdiCursorShape");
     gdi_screen_size = (void *)GetProcAddress(g, "W98RW_GdiScreenSize");
     gdi_rgn_rects = (void *)GetProcAddress(g, "W98RW_GdiRgnRects");
     gdi_fill = (void *)GetProcAddress(g, "W98RW_GdiFill");
@@ -2232,6 +2310,9 @@ void wnd_init(void)
     w->cr = w->wr;
     desktop = w;
     w->need_nc = 0;
+    for (struct cls *c = classes; c; c = c->next)
+        if (c->builtin && !c->wc.hCursor)
+            c->wc.hCursor = LoadCursorA(NULL, strcmp_(c->name, "Edit") ? IDC_ARROW : IDC_IBEAM);  /* the text cursor over edits */
     invalidate(w, NULL, 1, 0);
 }
 
@@ -2335,6 +2416,7 @@ EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
             pp = &c->next;
         }
     }
+    icons_end(pid);                 /* the icons from its EXE and DLLs */
 }
 
 /* KERNEL32: thread tid ends and its process goes on. Its windows are

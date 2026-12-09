@@ -731,6 +731,33 @@ static void arrow_glyph(HDC dc, const RECT *r, COLORREF c)
     DeleteObject(b);
 }
 
+/* MIIM_BITMAP's picture in the check mark column: a bitmap, or with
+ * HBMMENU_CALLBACK drawn by the owner (WM_DRAWITEM for the column, as in
+ * Windows 98; the shell's Start menu icons) */
+static void item_bitmap(HDC dc, struct mitem *it, const RECT *r, int sel, struct level *l)
+{
+    RECT b;
+    rc_set(&b, r->left + 1, r->top, r->left + 18, r->bottom);
+    if (it->bmp == HBMMENU_CALLBACK) {
+        DRAWITEMSTRUCT di = { ODT_MENU, 0, it->id, ODA_DRAWENTIRE, (sel ? ODS_SELECTED : 0) | (it->state & MFS_GRAYED ? ODS_GRAYED : 0),
+                              (HWND)l->m, dc, b, it->data };
+        if (tk && W(tk->owner->h))
+            SendMessageA(tk->owner->h, WM_DRAWITEM, 0, (LPARAM)&di);
+        return;
+    }
+    if ((u32)it->bmp < 12)
+        return;                         /* the other HBMMENU_* pictures: none */
+    BITMAP bm;
+    if (!GetObjectA(it->bmp, sizeof bm, &bm))
+        return;
+    HDC m = CreateCompatibleDC(dc);
+    HGDIOBJ o = SelectObject(m, it->bmp);
+    int w = imin(bm.bmWidth, 16), h = imin(bm.bmHeight, r->bottom - r->top);
+    BitBlt(dc, b.left, b.top + (b.bottom - b.top - h) / 2, w, h, m, 0, 0, SRCCOPY);
+    SelectObject(m, o);
+    DeleteDC(m);
+}
+
 static void popup_paint(struct level *l, HDC dc)
 {
     struct menu *m = M(l->m);
@@ -765,6 +792,8 @@ static void popup_paint(struct level *l, HDC dc)
         COLORREF fg = syscolor(it->state & MFS_GRAYED ? COLOR_GRAYTEXT : sel ? COLOR_HIGHLIGHTTEXT : COLOR_MENUTEXT);
         if (it->state & MFS_CHECKED)
             check_glyph(dc, &r, (it->type & MFT_RADIOCHECK) != 0, fg);
+        else if (it->bmp && !(it->type & MFT_BITMAP))
+            item_bitmap(dc, it, &r, sel, l);
         if (it->sub)
             arrow_glyph(dc, &r, fg);
         draw_item_text(dc, it, &r, sel, 0);

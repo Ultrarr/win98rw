@@ -46,6 +46,7 @@ struct wnd {
     SCROLLINFO sbi[2];              /* SB_HORZ, SB_VERT (a SCROLLBAR control uses [0]) */
     DWORD pid;                      /* the process that made it (desktop: 0) */
     DWORD tid;                      /* its thread: gets its messages (desktop: 0) */
+    HICON icon[2];                  /* WM_SETICON: ICON_SMALL, ICON_BIG */
 };
 #define SHELL_TOP(w) ((w)->parent == desktop && !(w)->owner && !((w)->exstyle & WS_EX_TOOLWINDOW))
 extern struct wnd *desktop;
@@ -78,6 +79,7 @@ extern void (WINAPI *gdi_set_vis)(HDC, int, int, const RECT *, int);
 extern void (WINAPI *gdi_reset_dc)(HDC);
 extern HWND (WINAPI *gdi_dc_window)(HDC);
 extern void (WINAPI *gdi_cursor)(int, int, int);
+extern void (WINAPI *gdi_cursor_shape)(const BYTE *, const BYTE *, int, int);   /* SetCursor */
 extern void (WINAPI *gdi_screen_size)(int *, int *);
 extern int (WINAPI *gdi_rgn_rects)(HRGN, RECT *, int);
 extern BOOL (WINAPI *gdi_fill)(HDC, const RECT *, HBRUSH);
@@ -160,6 +162,8 @@ void mouse_restore(void);                       /* after a DOS program */
 void input_process_end(DWORD pid);              /* msg.c: DirectInput exclusive use ends */
 void WINAPI W98RW_UserScreenRestored(void);
 void WINAPI W98RW_UserDisplayChange(int w, int h, int bpp);
+void icons_end(DWORD pid);           /* res.c: a process ended */
+HICON icon_small_of(HICON big);     /* res.c: the 16x16 of a resource icon */
 void draw_stock_icon(HDC dc, int x, int y, int id);   /* IDI_* at 32x32 */                        /* f or the system font */
 /* USER's own words in the user's language (lang.c); lang 0: the user's */
 enum { UI_OK, UI_CANCEL, UI_ABORT, UI_RETRY, UI_IGNORE, UI_YES, UI_NO, UI_ERROR,

@@ -1158,7 +1158,7 @@ static int setup(void)
     wc.lpfnWndProc = wnd_proc;
     wc.hInstance = inst;
     wc.hCursor = LoadCursorA(NULL, (LPCSTR)IDC_ARROW);
-    wc.hIcon = LoadIconA(NULL, (LPCSTR)IDI_APPLICATION);
+    wc.hIcon = LoadIconA(inst, MAKEINTRESOURCEA(IDI_DOSPRMPT));
     wc.lpszClassName = "W98RW_DosPrompt";
     if (!RegisterClassA(&wc))
         return 0;

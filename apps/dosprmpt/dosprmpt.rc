@@ -4,6 +4,8 @@
 #pragma code_page(65001)
 #include "dosprmptres.h"
 
+IDI_DOSPRMPT ICON "icons/dos-prompt.ico"
+
 LANGUAGE 0x09, 0x01
 STRINGTABLE
 BEGIN

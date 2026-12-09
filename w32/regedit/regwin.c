@@ -955,27 +955,13 @@ static int key(HWND h, WPARAM vk)
 
 /* -------------------------------------------------------------- drawing */
 
-static void folder(HDC dc, int x, int y, int open)
+/* a 16x16 icon of ours (regedit.rc), loaded once */
+static void icon16(HDC dc, int x, int y, int id)
 {
-    HBRUSH b = CreateSolidBrush(open ? RGB(255, 255, 160) : RGB(255, 255, 0));
-    HPEN p = CreatePen(PS_SOLID, 1, RGB(128, 128, 0));
-    HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, p);
-    Rectangle(dc, x, y + 2, x + 6, y + 4);
-    Rectangle(dc, x, y + 3, x + 14, y + 12);
-    SelectObject(dc, ob);
-    SelectObject(dc, op);
-    DeleteObject(b);
-    DeleteObject(p);
-}
-
-static void computer(HDC dc, int x, int y)
-{
-    RECT r = { x, y, x + 14, y + 10 };
-    FillRect(dc, &r, GetSysColorBrush(COLOR_BTNSHADOW));
-    InflateRect(&r, -2, -2);
-    FillRect(dc, &r, GetSysColorBrush(COLOR_HIGHLIGHT));
-    r.left = x + 3, r.right = x + 11, r.top = y + 11, r.bottom = y + 13;
-    FillRect(dc, &r, GetSysColorBrush(COLOR_BTNSHADOW));
+    static HICON icons[8];
+    if (!icons[id])
+        icons[id] = LoadImageA(inst, MAKEINTRESOURCEA(id), IMAGE_ICON, 16, 16, LR_SHARED);
+    DrawIconEx(dc, x, y, icons[id], 16, 16, 0, NULL, DI_NORMAL);
 }
 
 static void draw_text(HDC dc, const char *s, RECT r, int sel, int focus)
@@ -1023,21 +1009,17 @@ static void draw_item(const DRAWITEMSTRUCT *di)
                 FillRect(dc, &v, GetSysColorBrush(COLOR_WINDOWTEXT));
             }
         }
-        if (n->depth)
-            folder(dc, x + 13, r.top + 2, n->open);
-        else
-            computer(dc, x + 13, r.top + 2);
+        icon16(dc, x + 13, r.top + (ROW_H - 16) / 2,
+               !n->depth ? IDI_COMPUTER : n->open ? IDI_FOLDER_OPEN : IDI_FOLDER);
         SendMessageA(tree, LB_GETTEXT, di->itemID, (LPARAM)text);
         RECT t = r;
-        t.left = x + 30;
+        t.left = x + 31;
         draw_text(dc, text, t, sel, focus);
         return;
     }
     struct val *v = (struct val *)di->itemData;
     int str = v->type == REG_SZ || v->type == REG_EXPAND_SZ;
-    SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, str ? RGB(192, 0, 0) : RGB(0, 0, 192));
-    TextOutA(dc, r.left + 2, r.top + 1, str ? "ab" : "01", 2);
+    icon16(dc, r.left + 2, r.top + (ROW_H - 16) / 2, str ? IDI_STRING : IDI_BINARY);
     RECT t = r;
     t.left += 22;
     t.right = r.left + name_w - 4;
@@ -1352,6 +1334,7 @@ int regwin_main(int test)
     wc.hInstance = inst;
     wc.hCursor = LoadCursorA(NULL, (LPCSTR)IDC_ARROW);
     wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+    wc.hIcon = LoadIconA(inst, MAKEINTRESOURCEA(IDI_REGEDIT));
     wc.lpszClassName = "RegEdit_RegEdit";
     if (!RegisterClassA(&wc))
         return -1;
