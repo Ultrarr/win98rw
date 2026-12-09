@@ -1433,6 +1433,7 @@ static void destroy_tree(struct wnd *w)
     w->destroying = 2;
     wins[H2I(w->h)] = NULL;
     wnd_set_text(w, NULL);
+    mem_free(w->props);
     mem_free(w->extra);
     mem_free(w);
 }
@@ -2005,44 +2006,58 @@ EXPORT HWND WINAPI GetDlgItem(HWND h, int id)
     return NULL;
 }
 
+static ATOM prop_atom(LPCSTR name)
+{
+    return IS_INTRESOURCE(name) ? (ATOM)(u32)name : (ATOM)RegisterWindowMessageA(name);
+}
+static struct prop *prop_find(struct wnd *w, ATOM a)
+{
+    for (int i = 0; a && i < w->nprops; i++)
+        if (w->props[i].a == a)
+            return &w->props[i];
+    return NULL;
+}
+
 EXPORT BOOL WINAPI SetPropA(HWND h, LPCSTR name, HANDLE v)
 {
     struct wnd *w = W(h);
-    if (!w)
+    ATOM a = prop_atom(name);
+    if (!w || !a)
         return FALSE;
-    ATOM a = IS_INTRESOURCE(name) ? (ATOM)(u32)name : (ATOM)RegisterWindowMessageA(name);
-    for (int i = 0; i < 8; i++)
-        if (w->props[i].a == a || !w->props[i].a) {
-            w->props[i].a = a;
-            w->props[i].v = v;
-            return TRUE;
+    struct prop *p = prop_find(w, a);
+    if (!p) {
+        if (w->nprops == w->cprops) {
+            int c = w->cprops ? w->cprops * 2 : 8;
+            struct prop *n = mem_alloc(c * sizeof *n);
+            if (!n)
+                return FALSE;
+            if (w->nprops)
+                memcpy(n, w->props, w->nprops * sizeof *n);
+            mem_free(w->props);
+            w->props = n;
+            w->cprops = c;
         }
-    return FALSE;
+        p = &w->props[w->nprops++];
+        p->a = a;
+    }
+    p->v = v;
+    return TRUE;
 }
 EXPORT HANDLE WINAPI GetPropA(HWND h, LPCSTR name)
 {
     struct wnd *w = W(h);
-    if (!w)
-        return NULL;
-    ATOM a = IS_INTRESOURCE(name) ? (ATOM)(u32)name : (ATOM)RegisterWindowMessageA(name);
-    for (int i = 0; a && i < 8; i++)
-        if (w->props[i].a == a)
-            return w->props[i].v;
-    return NULL;
+    struct prop *p = w ? prop_find(w, prop_atom(name)) : NULL;
+    return p ? p->v : NULL;
 }
 EXPORT HANDLE WINAPI RemovePropA(HWND h, LPCSTR name)
 {
     struct wnd *w = W(h);
-    if (!w)
+    struct prop *p = w ? prop_find(w, prop_atom(name)) : NULL;
+    if (!p)
         return NULL;
-    ATOM a = IS_INTRESOURCE(name) ? (ATOM)(u32)name : (ATOM)RegisterWindowMessageA(name);
-    for (int i = 0; a && i < 8; i++)
-        if (w->props[i].a == a) {
-            HANDLE v = w->props[i].v;
-            w->props[i].a = 0;
-            return v;
-        }
-    return NULL;
+    HANDLE v = p->v;
+    *p = w->props[--w->nprops];
+    return v;
 }
 
 EXPORT DWORD WINAPI GetWindowThreadProcessId(HWND h, DWORD *pid)

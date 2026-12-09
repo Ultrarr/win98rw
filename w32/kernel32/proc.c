@@ -537,7 +537,9 @@ void k32_sleep(u32 ms)
 static u32 child_main(void)
 {
     DWORD err = 0;
+    cur->static_load = 1;
     struct module *m = pe_load(cur->path, &err);
+    cur->static_load = 0;
     if (!m) {
         note("W32RUN: cannot load %s%s\r\n", cur->path,
              err == ERROR_BAD_EXE_FORMAT ? " (not a Win32 program)" :

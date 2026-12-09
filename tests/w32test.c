@@ -523,7 +523,7 @@ static void loader_test(void)
     HMODULE h = LoadLibraryA("W32TDLL.DLL");
     count_t c = h ? (count_t)GetProcAddress(h, "TdllCount") : NULL;
     if (!c || c() != 1 || c() != 2)
-        fail(68, "LoadLibrary after failed loads");
+        fail(68, "LoadLibrary after failed loads (DllMain's lpReserved is NULL)");
     if (LoadLibraryA("W32TDLL.DLL") != h || !FreeLibrary(h) || GetModuleHandleA("W32TDLL.DLL") != h || c() != 3)
         fail(69, "a DLL loaded twice stays after one FreeLibrary");
     if (!FreeLibrary(h) || GetModuleHandleA("W32TDLL.DLL"))
@@ -767,6 +767,14 @@ static void long_names(void)
             has_c = 1;
     if (!rn || rn >= sizeof roots || !has_c || GetLogicalDriveStringsA(1, roots) != rn + 1)
         fail(100, "GetLogicalDriveStrings lists C:\\ and asks for room");
+    DCB dcb = { sizeof dcb };
+    char self[MAX_PATH];
+    GetModuleFileNameA(NULL, self, sizeof self);
+    HANDLE fh = CreateFileA(self, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (fh == INVALID_HANDLE_VALUE || GetCommState(fh, &dcb) || GetLastError() != ERROR_INVALID_HANDLE)
+        fail(100, "GetCommState on a file fails with ERROR_INVALID_HANDLE");
+    if (fh != INVALID_HANDLE_VALUE)
+        CloseHandle(fh);
     if (CreateFileA(f1, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL) != INVALID_HANDLE_VALUE ||
         GetLastError() != ERROR_FILE_EXISTS)
         fail(87, "CREATE_NEW on a long name that is there");

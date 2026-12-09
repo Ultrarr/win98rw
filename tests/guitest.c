@@ -1068,6 +1068,40 @@ static int cb_saw(int code)
 }
 
 /* the three COMBOBOX styles, with the keyboard and a mouse on the list */
+/* window properties: more than a handful on one window (Storm's dialogs,
+ * Diablo's name box), a removed one is gone, EnumProps sees the rest */
+static int props_seen;
+static BOOL CALLBACK count_prop(HWND h, LPCSTR name, HANDLE v)
+{
+    (void)h; (void)name; (void)v;
+    props_seen++;
+    return TRUE;
+}
+static void test_props(HWND w)
+{
+    char name[16] = "GTPROP";
+    for (int i = 0; i < 20; i++) {
+        name[6] = (char)('A' + i);
+        if (!SetPropA(w, name, (HANDLE)(UINT_PTR)(i + 1)))
+            fail(123, "SetProp of the 20th property");
+    }
+    SetPropA(w, "GTPROPC", (HANDLE)33);
+    RemovePropA(w, "GTPROPB");
+    int ok = GetPropA(w, "GTPROPB") == NULL && GetPropA(w, "GTPROPC") == (HANDLE)33;
+    for (int i = 3; i < 20; i++) {
+        name[6] = (char)('A' + i);
+        ok &= GetPropA(w, name) == (HANDLE)(UINT_PTR)(i + 1);
+    }
+    props_seen = 0;
+    EnumPropsA(w, count_prop);
+    for (int i = 0; i < 20; i++) {
+        name[6] = (char)('A' + i);
+        RemovePropA(w, name);
+    }
+    if (!ok || props_seen < 19 || GetPropA(w, "GTPROPT"))
+        fail(123, "20 window properties: set, get, remove, enumerate");
+}
+
 static void test_combo(HWND w, HINSTANCE inst)
 {
     char tx[32];
@@ -1377,6 +1411,7 @@ void __stdcall start(void)
         fail(37, "LISTBOX keyboard");
     pump();
     test_combo(w, inst);
+    test_props(w);
     test_cursors();
     test_dragdrop(w);
 

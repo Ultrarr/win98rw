@@ -2505,7 +2505,10 @@ EXPORT HMODULE WINAPI LoadLibraryA(LPCSTR name)
     /* one thread of a process at a time: a DllMain can be preempted, and
      * a load that fails takes back what it loaded */
     EnterCriticalSection(&cur->loader);
+    u8 was = cur->static_load;
+    cur->static_load = 0;              /* a DllMain's own LoadLibrary */
     struct module *m = name ? pe_load(name, &err) : NULL;
+    cur->static_load = was;
     LeaveCriticalSection(&cur->loader);
     if (!m) {
         SETERR(err ? err : ERROR_MOD_NOT_FOUND);

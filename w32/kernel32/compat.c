@@ -1145,6 +1145,23 @@ EXPORT BOOL WINAPI SetVolumeLabelA(LPCSTR root, LPCSTR label)
     return FALSE;
 }
 
+/* Serial ports: there is no VCOMM, so no handle is ever a COM port and
+ * these fail as Windows does for a handle that is not one. Programs import
+ * them for null-modem play (Diablo's STANDARD.SNP) and go on without. */
+static BOOL not_comm(void)
+{
+    SetLastError(ERROR_INVALID_HANDLE);
+    return FALSE;
+}
+EXPORT BOOL WINAPI GetCommState(HANDLE h, LPDCB d) { (void)h; (void)d; return not_comm(); }
+EXPORT BOOL WINAPI SetCommState(HANDLE h, LPDCB d) { (void)h; (void)d; return not_comm(); }
+EXPORT BOOL WINAPI GetCommTimeouts(HANDLE h, LPCOMMTIMEOUTS t) { (void)h; (void)t; return not_comm(); }
+EXPORT BOOL WINAPI SetCommTimeouts(HANDLE h, LPCOMMTIMEOUTS t) { (void)h; (void)t; return not_comm(); }
+EXPORT BOOL WINAPI SetupComm(HANDLE h, DWORD in, DWORD out) { (void)h; (void)in; (void)out; return not_comm(); }
+EXPORT BOOL WINAPI PurgeComm(HANDLE h, DWORD f) { (void)h; (void)f; return not_comm(); }
+EXPORT BOOL WINAPI EscapeCommFunction(HANDLE h, DWORD f) { (void)h; (void)f; return not_comm(); }
+EXPORT BOOL WINAPI ClearCommError(HANDLE h, LPDWORD e, LPCOMSTAT st) { (void)h; (void)e; (void)st; return not_comm(); }
+
 /* The global atom table: one for all processes (KERNEL32's data is
  * shared). Atoms C000h up; integer atoms ("#123" or below C000h) are
  * their own value. Names compare without case, as documented. */

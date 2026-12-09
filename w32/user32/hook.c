@@ -568,8 +568,8 @@ EXPORT int WINAPI EnumPropsExA(HWND h, PROPENUMPROCEXA fn, LPARAM lp)
     if (!w || !fn)
         return -1;
     int r = -1;
-    for (int i = 0; i < 8; i++)
-        if (w->props[i].a) {
+    for (int i = w->nprops - 1; i >= 0; i--)    /* the callback may remove the one it is given */
+        if (i < w->nprops) {
             r = fn(h, (LPSTR)(u32)w->props[i].a, w->props[i].v, lp);
             if (!r)
                 break;

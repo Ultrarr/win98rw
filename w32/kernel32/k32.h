@@ -149,6 +149,7 @@ struct proc {
     u8 env_own;                 /* the copy is this process's, freed with it */
     char cmdline[300];
     CRITICAL_SECTION loader;    /* held while modules are loaded, unloaded or told about threads */
+    u8 static_load;             /* loading the program and its imports: DllMain gets a non-NULL lpReserved */
     char cwd[68];               /* its current directory, as DOS names it ("": not asked yet) */
     char path[MAX_PATH];
     u8 tls_used[TLS_SLOTS];
