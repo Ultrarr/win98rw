@@ -1636,7 +1636,11 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
             if (qtid[(qhead + i) % QLEN] != me || !matches(m, h, lo, hi))
                 continue;
             *out = *m;
-            if (remove) {
+            /* a key a WH_KEYBOARD hook eats is gone even for PM_NOREMOVE
+             * (HC_NOREMOVE), or GetMessage would wait for a message that
+             * PeekMessage said was there (Fallout's hook eats Esc) */
+            int eaten = !remove && !hooks_filter(out, 0);
+            if (remove || eaten) {
                 for (int j = i; j > 0; j--) {
                     q[(qhead + j) % QLEN] = q[(qhead + j - 1) % QLEN];
                     qpid[(qhead + j) % QLEN] = qpid[(qhead + j - 1) % QLEN];
@@ -1645,7 +1649,7 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
                 qhead = (qhead + 1) % QLEN;
                 qlen--;
                 note_keys(out);
-                if (!hooks_filter(out, 1)) {
+                if (eaten || !hooks_filter(out, 1)) {
                     i--;
                     continue;
                 }

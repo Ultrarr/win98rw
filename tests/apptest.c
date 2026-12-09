@@ -286,6 +286,18 @@ static LRESULT CALLBACK getmsg_hook(int code, WPARAM wp, LPARAM lp)
     return CallNextHookEx(NULL, code, wp, lp);
 }
 
+/* WH_KEYBOARD that eats Q, as Fallout's hook eats Esc */
+static int kbd_noremove, kbd_action;
+static LRESULT CALLBACK kbd_hook(int code, WPARAM wp, LPARAM lp)
+{
+    if (wp == 'Q') {
+        if (code == HC_NOREMOVE) kbd_noremove++;
+        if (code == HC_ACTION) kbd_action++;
+        return 1;
+    }
+    return CallNextHookEx(NULL, code, wp, lp);
+}
+
 /* a dialog template in memory: no controls, optionally a font */
 static int cbt_create, cbt_destroy;
 static LRESULT CALLBACK cbt_hook(int code, WPARAM wp, LPARAM lp)
@@ -348,6 +360,16 @@ static void user(void)
     CHECK(20, UnhookWindowsHookEx(h1) && UnhookWindowsHookEx(h2), "UnhookWindowsHookEx", 0);
     SendMessageA(mainw, WM_USER + 5, 77, 0);
     CHECK(20, hook_seen == 11, "unhooked", hook_seen);
+
+    /* a key the keyboard hook eats is gone for PeekMessage(PM_NOREMOVE)
+     * too, so GetMessage does not wait for it */
+    HHOOK kh = SetWindowsHookExA(WH_KEYBOARD, kbd_hook, NULL, GetCurrentThreadId());
+    PostMessageA(mainw, WM_KEYDOWN, 'Q', 0x00100001);
+    BOOL seen = PeekMessageA(&m, mainw, WM_KEYDOWN, WM_KEYDOWN, PM_NOREMOVE);
+    BOOL left = PeekMessageA(&m, mainw, WM_KEYDOWN, WM_KEYDOWN, PM_REMOVE);
+    UnhookWindowsHookEx(kh);
+    CHECK(57, kh && !seen && !left && kbd_noremove == 1 && kbd_action == 0, "WH_KEYBOARD eats with HC_NOREMOVE",
+          kbd_noremove * 10 + kbd_action);
 
     /* DS_SETFONT: dialog units come from the dialog's own font */
     HWND sys = CreateDialogIndirectParamA(NULL, make_tmpl(WS_POPUP, 0), NULL, empty_dlg, 0);

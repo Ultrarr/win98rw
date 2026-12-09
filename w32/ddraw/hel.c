@@ -257,10 +257,35 @@ void hel_shown(const RECT *r)
         disp_update(r);
 }
 
+/* A program that keeps the desktop's own 8-bit mode (Fallout, its
+ * installer) sets its colours into GDI's palette: the desktop's are kept
+ * here from the first change and come back when it is done
+ * (hel_desktop_palette), as Windows realizes the system palette again */
+static PALETTEENTRY desk_pal[256];
+static int desk_pal_kept;
+
 void hel_set_palette(int first, int n, const PALETTEENTRY *e)
 {
-    if (disp_setpal)
-        disp_setpal(first, n, e);
+    if (!disp_setpal)
+        return;
+    if (!disp_owned && !desk_pal_kept && disp.bpp == 8) {
+        HDC dc = GetDC(NULL);
+        desk_pal_kept = GetSystemPaletteEntries(dc, 0, 256, desk_pal) == 256;
+        ReleaseDC(NULL, dc);
+    }
+    disp_setpal(first, n, e);
+}
+
+void hel_desktop_palette(void)
+{
+    if (!desk_pal_kept)
+        return;
+    desk_pal_kept = 0;
+    if (disp_owned)
+        return;                     /* GDI's mode comes back with its own palette */
+    disp_setpal(0, 256, desk_pal);
+    /* what was drawn meanwhile took the program's colours */
+    RedrawWindow(GetDesktopWindow(), NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
 }
 
 static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)

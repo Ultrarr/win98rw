@@ -107,6 +107,7 @@ void vram_free(DWORD off);
 DWORD vram_free_bytes(void);
 DWORD vram_total(void);
 void hel_set_palette(int first, int n, const PALETTEENTRY *e);
+void hel_desktop_palette(void);         /* the desktop's colours again */
 void hel_shown(const RECT *r);          /* Mode X: the primary's copy changed in r (NULL: all) */
 #define SHOWN(s, r) do { if ((s)->is_primary && (disp.flags & W98RW_DISP_SHADOW)) hel_shown(r); } while (0)
 int hel_find_mode(DWORD w, DWORD h, DWORD bpp);
