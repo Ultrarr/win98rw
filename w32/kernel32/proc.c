@@ -186,6 +186,16 @@ EXPORT BOOL WINAPI W98RW_AddIdleHook(void (WINAPI *fn)(void))
     return FALSE;
 }
 
+/* A module leaves memory: its idle hooks go with it (a shared DLL such as
+ * WINMM that a failed load brought in and dropped again would leave one
+ * behind for every other process to call) */
+void idle_hooks_forget(u32 base, u32 size)
+{
+    for (u32 i = 0; i < nhooks; i++)
+        if ((u32)hooks[i] - base < size)
+            hooks[i] = NULL;
+}
+
 static void run_hooks(void)
 {
     if (!nhooks || cur->in_hooks)

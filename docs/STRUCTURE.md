@@ -69,8 +69,8 @@ how everything is built and tested. What is done and what is left:
 | 71000000, 71200000, 71400000, 71600000 | DMUSIC.DLL, DMSYNTH.DLL, DMIME.DLL, DMLOADER.DLL (in process memory, a copy for each process; 71800000–71E00000 kept for the other DirectMusic DLLs) |
 | 78000000 | MSVCRT.DLL (in process memory) |
 | B8000000–BFFFFFFF | shared area of the system DLLs, one copy for all processes; shared heap and shared memory blocks from B8000000, the DLLs at the top |
-| BF350000, BF360000, BF370000 | NTDLL.DLL, RPCRT4.DLL, IMM32.DLL |
-| BF380000, BF390000, BF3A0000 | OLEAUT32.DLL, CFGMGR32.DLL, SETUPAPI.DLL |
+| BF340000, BF350000, BF360000, BF370000 | OLEDLG.DLL, NTDLL.DLL, RPCRT4.DLL, IMM32.DLL |
+| BF380000, BF390000, BF3A0000, BF3B0000 | OLEAUT32.DLL, CFGMGR32.DLL, SETUPAPI.DLL, SHLWAPI.DLL |
 | BF3C0000, BF3D0000, BF3E0000, BF3F0000 | OLE32.DLL, WINSPOOL.DRV, VERSION.DLL, WSOCK32.DLL |
 | BF400000 | SHELL32.DLL |
 | BF480000 | COMDLG32.DLL |
@@ -182,9 +182,11 @@ is no longer shared.
 | `dsetup/` | `DSETUP.DLL` | DirectSetup: `DirectXSetup` installs nothing, `DirectXSetupGetVersion` gives 4.09.00.0904 |
 | `dplay/` | `DPLAYX.DLL`, `DPLAY.DLL`, `DPNET.DLL` | DirectPlay 1–7 (`dplayx.c`; `DPLAY.DLL` forwards to it) and 8 (`dpnet.c`) without a network: objects, no service providers, never lobbied |
 | `directx/` | `DIRECTX.INF` | the DirectX registry entries (version, component keys, COM classes), installed by `DRVINST /S DefaultInstall`; see [directx/files.md](directx/files.md) |
-| `ole32/` | `OLE32.DLL` | `com.c` COM activation: CoInitialize(Ex) counts per thread, CoCreateInstance(Ex)/CoGetClassObject through the class objects a process registered and `HKCR\CLSID\{...}\InprocServer32`, a table of loaded servers per process, CoFreeUnusedLibraries, ProgIDs, TreatAs; `ole32.c` the task allocator, GUID strings, drag and drop registration |
+| `ole32/` | `OLE32.DLL` | `com.c` COM activation: CoInitialize(Ex) counts per thread, CoCreateInstance(Ex)/CoGetClassObject through the class objects a process registered and `HKCR\CLSID\{...}\InprocServer32`, a table of loaded servers per process, CoFreeUnusedLibraries, ProgIDs, TreatAs; `ole32.c` the task allocator, GUID strings, drag and drop registration; `storage.c` compound files, streams and ILockBytes on HGLOBALs |
+| `shlwapi/` | `SHLWAPI.DLL` | the shell's light-weight helpers MFC programs import: paths (PathIsUNC, PathFindFileName, PathRemoveFileSpec, PathCombine, PathMatchSpec, ...), strings (StrChr, StrStrI, StrToInt, ...), registry shortcuts (SHGetValue, SHDeleteKey, ...), wnsprintf, DllGetVersion |
+| `oledlg/` | `OLEDLG.DLL` | the OLE dialogs by Windows' ordinals (`oledlg.def`); without OLE embedding each one answers Cancel |
 | `version/` | `VERSION.DLL` | version resources: GetFileVersionInfo (a bare file name is searched for as LoadLibrary would), VerQueryValue |
-| `oleaut32/` | `OLEAUT32.DLL` | automation basics, by ordinal (`oleaut32.def`): BSTRs, VARIANTs and their conversions, SAFEARRAYs; `typelib.c` type libraries (MSFT format: load, read attributes, register; [cleanroom/typelib.md](cleanroom/typelib.md)) |
+| `oleaut32/` | `OLEAUT32.DLL` | automation basics, by ordinal (`oleaut32.def`): BSTRs, VARIANTs and their conversions, SAFEARRAYs, variant dates, OleTranslateColor (OLE fonts and pictures fail with E_NOTIMPL); `typelib.c` type libraries (MSFT format: load, read attributes, register; [cleanroom/typelib.md](cleanroom/typelib.md)) |
 | `cfgmgr32/` | `CFGMGR32.DLL` | the Configuration Manager calls programs make to find devices: the kernel's CONFIGMG nodes by id, their status and allocated resources (vendor API 448h, 449h; [cleanroom/configmg.md](cleanroom/configmg.md) section 4) |
 | `setupapi/` | `SETUPAPI.DLL` | SetupDi device lists: no devices, so programs fall back to the registry; the device interfaces of WDM drivers (`DIGCF_DEVICEINTERFACE`, [WDM.md](WDM.md#win32-programs)) |
 | `ksuser/` | `KSUSER.DLL` | `KsCreatePin`, `KsCreateAllocator`, `KsCreateClock`, `KsCreateTopologyNode`: kernel streaming objects on a WDM filter's handle |

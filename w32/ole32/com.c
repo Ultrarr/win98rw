@@ -360,6 +360,15 @@ EXPORT HRESULT WINAPI CoCreateInstance(REFCLSID c, LPUNKNOWN outer, DWORD ctx, R
 
 /* ----------------------------------------------- registered class objects */
 
+/* calls between apartments never wait here (one apartment per process),
+ * so a message filter would never be asked: keep none */
+EXPORT HRESULT WINAPI CoRegisterMessageFilter(LPMESSAGEFILTER f, LPMESSAGEFILTER *old)
+{
+    if (old)
+        *old = NULL;
+    return S_OK;
+}
+
 EXPORT HRESULT WINAPI CoRegisterClassObject(REFCLSID c, LPUNKNOWN obj, DWORD ctx, DWORD flags, LPDWORD cookie)
 {
     if (!cookie || !obj || !c)

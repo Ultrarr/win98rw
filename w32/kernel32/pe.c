@@ -910,6 +910,7 @@ static void mod_drop(struct module *m)
     if (exe_mod == m)
         exe_mod = NULL;
     dbg("k32: %s unloaded\n", m->name);
+    idle_hooks_forget(m->base, m->size);
     dpmi_free(m->handle);
     HeapFree(m->shared ? W98RW_SharedHeap() : GetProcessHeap(), 0, m);
 }

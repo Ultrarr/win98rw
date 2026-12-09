@@ -978,6 +978,35 @@ static int raise_owned(struct wnd *w)
     return moved;
 }
 
+/* A window made topmost (or not) takes the windows it owns along: they
+ * would otherwise be left below it, out of reach of the mouse (Worms
+ * Armageddon's menu dialog, owned by its topmost frame). Owned windows
+ * are moved to the top of their new band; raise_owned then keeps them
+ * above w. */
+static void set_topmost(struct wnd *w, int on)
+{
+    if (on)
+        w->exstyle |= WS_EX_TOPMOST;
+    else
+        w->exstyle &= ~WS_EX_TOPMOST;
+    if (w->parent != desktop)
+        return;
+    for (int again = 1, n = 0; again && n < 64; n++) {
+        again = 0;
+        for (struct wnd *x = desktop->child; x; x = x->next)
+            if (x != w && owned_by(x, w) && !(x->exstyle & WS_EX_TOPMOST) != !on) {
+                if (on)
+                    x->exstyle |= WS_EX_TOPMOST;
+                else
+                    x->exstyle &= ~WS_EX_TOPMOST;
+                unlink_w(x);
+                link_w(x, NULL, 0);
+                again = 1;
+                break;
+            }
+    }
+}
+
 static void move_children(struct wnd *w, int dx, int dy)
 {
     for (struct wnd *c = w->child; c; c = c->next) {
@@ -1017,8 +1046,8 @@ EXPORT BOOL WINAPI SetWindowPos(HWND h, HWND after, int x, int y, int cx, int cy
     if (!(f & SWP_NOZORDER)) {
         struct wnd *a = NULL;
         int bottom = 0;
-        if (after == HWND_TOPMOST) w->exstyle |= WS_EX_TOPMOST;
-        else if (after == HWND_NOTOPMOST) w->exstyle &= ~WS_EX_TOPMOST;
+        if (after == HWND_TOPMOST || after == HWND_NOTOPMOST)
+            set_topmost(w, after == HWND_TOPMOST);
         else if (after == HWND_BOTTOM) bottom = 1;
         else if (after != HWND_TOP) a = W(after);
         if (!(a && a->parent != w->parent)) {
@@ -1257,6 +1286,8 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
         style |= WS_DLGFRAME;
     if (style & WS_CHILD)
         ex &= ~WS_EX_TOPMOST;
+    else if (owner && (owner->exstyle & WS_EX_TOPMOST))
+        ex |= WS_EX_TOPMOST;            /* a topmost window's owned windows are topmost too */
     w->style = style & ~WS_VISIBLE;
     w->exstyle = ex;
     w->parent = parent;
