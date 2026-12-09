@@ -1119,6 +1119,15 @@ EXPORT BOOL WINAPI GetVolumeInformationA(LPCSTR root, LPSTR name, DWORD nname, L
     return TRUE;
 }
 
+/* Labels are not written: CDs are read-only and FAT labels stay as
+ * formatted. Installers that call it (Diablo's) go on when it fails. */
+EXPORT BOOL WINAPI SetVolumeLabelA(LPCSTR root, LPCSTR label)
+{
+    (void)root; (void)label;
+    SetLastError(ERROR_ACCESS_DENIED);
+    return FALSE;
+}
+
 /* The global atom table: one for all processes (KERNEL32's data is
  * shared). Atoms C000h up; integer atoms ("#123" or below C000h) are
  * their own value. Names compare without case, as documented. */
