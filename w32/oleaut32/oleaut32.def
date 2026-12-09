@@ -12,6 +12,8 @@ VariantClear @9
 VariantCopy @10
 VariantCopyInd @11
 VariantChangeType @12
+VariantTimeToDosDateTime @13
+DosDateTimeToVariantTime @14
 SafeArrayCreate @15
 SafeArrayDestroy @16
 SafeArrayGetDim @17
@@ -38,7 +40,13 @@ LoadRegTypeLib @162
 RegisterTypeLib @163
 QueryPathOfRegTypeLib @164
 LoadTypeLibEx @183
+SystemTimeToVariantTime @184
+VariantTimeToSystemTime @185
 UnRegisterTypeLib @186
 OleCreatePropertyFrame @417
+OleLoadPicture @418
+OleCreatePictureIndirect @419
+OleCreateFontIndirect @420
+OleTranslateColor @421
 DllRegisterServer @320 PRIVATE
 DllUnregisterServer @321 PRIVATE

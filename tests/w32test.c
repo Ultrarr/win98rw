@@ -523,7 +523,7 @@ static void loader_test(void)
     HMODULE h = LoadLibraryA("W32TDLL.DLL");
     count_t c = h ? (count_t)GetProcAddress(h, "TdllCount") : NULL;
     if (!c || c() != 1 || c() != 2)
-        fail(68, "LoadLibrary after failed loads");
+        fail(68, "LoadLibrary after failed loads (DllMain's lpReserved is NULL)");
     if (LoadLibraryA("W32TDLL.DLL") != h || !FreeLibrary(h) || GetModuleHandleA("W32TDLL.DLL") != h || c() != 3)
         fail(69, "a DLL loaded twice stays after one FreeLibrary");
     if (!FreeLibrary(h) || GetModuleHandleA("W32TDLL.DLL"))
@@ -751,6 +751,30 @@ static void long_names(void)
     if (h == INVALID_HANDLE_VALUE || !ReadFile(h, b, sizeof b, &w, NULL) || w != 4 || !same(b, "two!", 4))
         fail(87, "a long-named file opened by its long name");
     CloseHandle(h);
+    /* Windows 98's answers installers count on: a directory that is
+     * there, the attributes with the size, the list of drive roots */
+    if (CreateDirectoryA(dir, NULL) || GetLastError() != ERROR_ALREADY_EXISTS)
+        fail(100, "CreateDirectory on a directory that is there: ERROR_ALREADY_EXISTS");
+    WIN32_FILE_ATTRIBUTE_DATA fa;
+    if (!GetFileAttributesExA(f2, GetFileExInfoStandard, &fa) || fa.nFileSizeLow != 4 ||
+        (fa.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+        fail(100, "GetFileAttributesEx gives the size");
+    char roots[128];
+    DWORD rn = GetLogicalDriveStringsA(sizeof roots, roots);
+    int has_c = 0;
+    for (DWORD i = 0; i + 3 < rn; i += 4)
+        if (same(roots + i, "C:\\", 4))
+            has_c = 1;
+    if (!rn || rn >= sizeof roots || !has_c || GetLogicalDriveStringsA(1, roots) != rn + 1)
+        fail(100, "GetLogicalDriveStrings lists C:\\ and asks for room");
+    DCB dcb = { sizeof dcb };
+    char self[MAX_PATH];
+    GetModuleFileNameA(NULL, self, sizeof self);
+    HANDLE fh = CreateFileA(self, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (fh == INVALID_HANDLE_VALUE || GetCommState(fh, &dcb) || GetLastError() != ERROR_INVALID_HANDLE)
+        fail(100, "GetCommState on a file fails with ERROR_INVALID_HANDLE");
+    if (fh != INVALID_HANDLE_VALUE)
+        CloseHandle(fh);
     if (CreateFileA(f1, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL) != INVALID_HANDLE_VALUE ||
         GetLastError() != ERROR_FILE_EXISTS)
         fail(87, "CREATE_NEW on a long name that is there");

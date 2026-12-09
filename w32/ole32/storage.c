@@ -2041,6 +2041,171 @@ EXPORT HRESULT WINAPI GetHGlobalFromStream(LPSTREAM t, HGLOBAL *h)
     return S_OK;
 }
 
+/* ------------------------------------------- ILockBytes on an HGLOBAL
+ * What MFC's COleDocument (and so WA.EXE) builds a compound file in
+ * memory on: StgCreateDocfileOnILockBytes(CreateILockBytesOnHGlobal()). */
+
+struct hlb {
+    ILockBytes i;
+    LONG refs;
+    HGLOBAL h;
+    BOOL del;
+    u32 size;
+};
+
+static const ILockBytesVtbl hlb_vt;
+#define HLB(t) ((struct hlb *)(t))
+
+static HRESULT STDMETHODCALLTYPE l_qi(ILockBytes *t, REFIID r, void **o)
+{
+    if (!o)
+        return E_POINTER;
+    if (IsEqualIID(r, &IID_IUnknown) || IsEqualIID(r, &IID_ILockBytes)) {
+        *o = t;
+        InterlockedIncrement(&HLB(t)->refs);
+        return S_OK;
+    }
+    *o = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE l_addref(ILockBytes *t) { return (ULONG)InterlockedIncrement(&HLB(t)->refs); }
+
+static ULONG STDMETHODCALLTYPE l_release(ILockBytes *t)
+{
+    struct hlb *l = HLB(t);
+    LONG r = InterlockedDecrement(&l->refs);
+    if (!r) {
+        if (l->del)
+            GlobalFree(l->h);
+        zfree(l);
+    }
+    return (ULONG)r;
+}
+
+static HRESULT l_grow(struct hlb *l, u32 n)
+{
+    if (n > GlobalSize(l->h)) {
+        HGLOBAL x = GlobalReAlloc(l->h, n, GMEM_MOVEABLE);
+        if (!x)
+            return E_OUTOFMEMORY;
+        l->h = x;
+    }
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE l_readat(ILockBytes *t, ULARGE_INTEGER at, void *buf, ULONG n, ULONG *got)
+{
+    struct hlb *l = HLB(t);
+    if (got)
+        *got = 0;
+    if (!buf)
+        return STG_E_INVALIDPOINTER;
+    if (at.QuadPart >= l->size)
+        return S_OK;
+    u32 o = (u32)at.QuadPart;
+    if (n > l->size - o)
+        n = l->size - o;
+    u8 *p = GlobalLock(l->h);
+    if (!p)
+        return STG_E_READFAULT;
+    memcpy(buf, p + o, n);
+    GlobalUnlock(l->h);
+    if (got)
+        *got = n;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE l_writeat(ILockBytes *t, ULARGE_INTEGER at, const void *buf, ULONG n, ULONG *put)
+{
+    struct hlb *l = HLB(t);
+    if (put)
+        *put = 0;
+    if (!buf)
+        return STG_E_INVALIDPOINTER;
+    if (at.QuadPart + n > 0x7FFFFFFF)
+        return STG_E_MEDIUMFULL;
+    u32 o = (u32)at.QuadPart, end = o + n;
+    if (FAILED(l_grow(l, end)))
+        return STG_E_MEDIUMFULL;
+    u8 *p = GlobalLock(l->h);
+    if (!p)
+        return STG_E_WRITEFAULT;
+    if (o > l->size)
+        memset(p + l->size, 0, o - l->size);
+    memcpy(p + o, buf, n);
+    GlobalUnlock(l->h);
+    if (end > l->size)
+        l->size = end;
+    if (put)
+        *put = n;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE l_flush(ILockBytes *t) { return S_OK; }
+
+static HRESULT STDMETHODCALLTYPE l_setsize(ILockBytes *t, ULARGE_INTEGER sz)
+{
+    struct hlb *l = HLB(t);
+    if (sz.QuadPart > 0x7FFFFFFF || FAILED(l_grow(l, (u32)sz.QuadPart)))
+        return STG_E_MEDIUMFULL;
+    l->size = (u32)sz.QuadPart;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE l_lock(ILockBytes *t, ULARGE_INTEGER o, ULARGE_INTEGER n, DWORD type)
+{
+    return STG_E_INVALIDFUNCTION;       /* as Windows: no region locks in memory */
+}
+
+static HRESULT STDMETHODCALLTYPE l_stat(ILockBytes *t, STATSTG *st, DWORD flag)
+{
+    if (!st)
+        return STG_E_INVALIDPOINTER;
+    memset(st, 0, sizeof *st);
+    st->type = STGTY_LOCKBYTES;
+    st->cbSize.QuadPart = HLB(t)->size;
+    st->grfMode = STGM_READWRITE;
+    return S_OK;
+}
+
+static const ILockBytesVtbl hlb_vt = {
+    l_qi, l_addref, l_release, l_readat, l_writeat, l_flush, l_setsize, l_lock, l_lock, l_stat,
+};
+
+EXPORT HRESULT WINAPI CreateILockBytesOnHGlobal(HGLOBAL h, BOOL del, ILockBytes **out)
+{
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    struct hlb *l = zalloc(sizeof *l);
+    if (!l)
+        return E_OUTOFMEMORY;
+    if (!h && !(h = GlobalAlloc(GMEM_MOVEABLE | GMEM_NODISCARD | GMEM_SHARE, 0))) {
+        zfree(l);
+        return E_OUTOFMEMORY;
+    }
+    l->i.lpVtbl = (ILockBytesVtbl *)&hlb_vt;
+    l->refs = 1;
+    l->h = h;
+    l->del = del;
+    l->size = (u32)GlobalSize(h);
+    *out = &l->i;
+    return S_OK;
+}
+
+EXPORT HRESULT WINAPI GetHGlobalFromILockBytes(ILockBytes *t, HGLOBAL *h)
+{
+    if (!t || !h)
+        return E_INVALIDARG;
+    if (t->lpVtbl != &hlb_vt) {
+        *h = NULL;
+        return E_INVALIDARG;
+    }
+    *h = HLB(t)->h;
+    return S_OK;
+}
+
 /* ------------------------------------- handing an interface to a thread
  * There is one apartment per process here (com.c), so marshalling an
  * interface for another thread only passes the pointer: the stream holds

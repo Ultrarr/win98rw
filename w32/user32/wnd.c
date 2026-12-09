@@ -1015,6 +1015,35 @@ static int raise_owned(struct wnd *w)
     return moved;
 }
 
+/* A window made topmost (or not) takes the windows it owns along: they
+ * would otherwise be left below it, out of reach of the mouse (Worms
+ * Armageddon's menu dialog, owned by its topmost frame). Owned windows
+ * are moved to the top of their new band; raise_owned then keeps them
+ * above w. */
+static void set_topmost(struct wnd *w, int on)
+{
+    if (on)
+        w->exstyle |= WS_EX_TOPMOST;
+    else
+        w->exstyle &= ~WS_EX_TOPMOST;
+    if (w->parent != desktop)
+        return;
+    for (int again = 1, n = 0; again && n < 64; n++) {
+        again = 0;
+        for (struct wnd *x = desktop->child; x; x = x->next)
+            if (x != w && owned_by(x, w) && !(x->exstyle & WS_EX_TOPMOST) != !on) {
+                if (on)
+                    x->exstyle |= WS_EX_TOPMOST;
+                else
+                    x->exstyle &= ~WS_EX_TOPMOST;
+                unlink_w(x);
+                link_w(x, NULL, 0);
+                again = 1;
+                break;
+            }
+    }
+}
+
 static void move_children(struct wnd *w, int dx, int dy)
 {
     for (struct wnd *c = w->child; c; c = c->next) {
@@ -1054,8 +1083,8 @@ EXPORT BOOL WINAPI SetWindowPos(HWND h, HWND after, int x, int y, int cx, int cy
     if (!(f & SWP_NOZORDER)) {
         struct wnd *a = NULL;
         int bottom = 0;
-        if (after == HWND_TOPMOST) w->exstyle |= WS_EX_TOPMOST;
-        else if (after == HWND_NOTOPMOST) w->exstyle &= ~WS_EX_TOPMOST;
+        if (after == HWND_TOPMOST || after == HWND_NOTOPMOST)
+            set_topmost(w, after == HWND_TOPMOST);
         else if (after == HWND_BOTTOM) bottom = 1;
         else if (after != HWND_TOP) a = W(after);
         if (!(a && a->parent != w->parent)) {
@@ -1246,6 +1275,11 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
     wnd_init();
     struct cls *c = cls_find(cname);
     if (!c) {
+        /* on the debug console: which class a program expected */
+        if (IS_INTRESOURCE(cname))
+            dbgout("user32: no window class #%x\n", (unsigned)(UINT_PTR)cname);
+        else
+            dbgout("user32: no window class \"%s\"\n", cname);
         SetLastError(ERROR_CANNOT_FIND_WND_CLASS);
         return NULL;
     }
@@ -1294,6 +1328,8 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
         style |= WS_DLGFRAME;
     if (style & WS_CHILD)
         ex &= ~WS_EX_TOPMOST;
+    else if (owner && (owner->exstyle & WS_EX_TOPMOST))
+        ex |= WS_EX_TOPMOST;            /* a topmost window's owned windows are topmost too */
     w->style = style & ~WS_VISIBLE;
     w->exstyle = ex;
     w->parent = parent;
@@ -1397,6 +1433,7 @@ static void destroy_tree(struct wnd *w)
     w->destroying = 2;
     wins[H2I(w->h)] = NULL;
     wnd_set_text(w, NULL);
+    mem_free(w->props);
     mem_free(w->extra);
     mem_free(w);
 }
@@ -1969,44 +2006,58 @@ EXPORT HWND WINAPI GetDlgItem(HWND h, int id)
     return NULL;
 }
 
+static ATOM prop_atom(LPCSTR name)
+{
+    return IS_INTRESOURCE(name) ? (ATOM)(u32)name : (ATOM)RegisterWindowMessageA(name);
+}
+static struct prop *prop_find(struct wnd *w, ATOM a)
+{
+    for (int i = 0; a && i < w->nprops; i++)
+        if (w->props[i].a == a)
+            return &w->props[i];
+    return NULL;
+}
+
 EXPORT BOOL WINAPI SetPropA(HWND h, LPCSTR name, HANDLE v)
 {
     struct wnd *w = W(h);
-    if (!w)
+    ATOM a = prop_atom(name);
+    if (!w || !a)
         return FALSE;
-    ATOM a = IS_INTRESOURCE(name) ? (ATOM)(u32)name : (ATOM)RegisterWindowMessageA(name);
-    for (int i = 0; i < 8; i++)
-        if (w->props[i].a == a || !w->props[i].a) {
-            w->props[i].a = a;
-            w->props[i].v = v;
-            return TRUE;
+    struct prop *p = prop_find(w, a);
+    if (!p) {
+        if (w->nprops == w->cprops) {
+            int c = w->cprops ? w->cprops * 2 : 8;
+            struct prop *n = mem_alloc(c * sizeof *n);
+            if (!n)
+                return FALSE;
+            if (w->nprops)
+                memcpy(n, w->props, w->nprops * sizeof *n);
+            mem_free(w->props);
+            w->props = n;
+            w->cprops = c;
         }
-    return FALSE;
+        p = &w->props[w->nprops++];
+        p->a = a;
+    }
+    p->v = v;
+    return TRUE;
 }
 EXPORT HANDLE WINAPI GetPropA(HWND h, LPCSTR name)
 {
     struct wnd *w = W(h);
-    if (!w)
-        return NULL;
-    ATOM a = IS_INTRESOURCE(name) ? (ATOM)(u32)name : (ATOM)RegisterWindowMessageA(name);
-    for (int i = 0; a && i < 8; i++)
-        if (w->props[i].a == a)
-            return w->props[i].v;
-    return NULL;
+    struct prop *p = w ? prop_find(w, prop_atom(name)) : NULL;
+    return p ? p->v : NULL;
 }
 EXPORT HANDLE WINAPI RemovePropA(HWND h, LPCSTR name)
 {
     struct wnd *w = W(h);
-    if (!w)
+    struct prop *p = w ? prop_find(w, prop_atom(name)) : NULL;
+    if (!p)
         return NULL;
-    ATOM a = IS_INTRESOURCE(name) ? (ATOM)(u32)name : (ATOM)RegisterWindowMessageA(name);
-    for (int i = 0; a && i < 8; i++)
-        if (w->props[i].a == a) {
-            HANDLE v = w->props[i].v;
-            w->props[i].a = 0;
-            return v;
-        }
-    return NULL;
+    HANDLE v = p->v;
+    *p = w->props[--w->nprops];
+    return v;
 }
 
 EXPORT DWORD WINAPI GetWindowThreadProcessId(HWND h, DWORD *pid)

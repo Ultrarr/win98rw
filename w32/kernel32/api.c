@@ -1128,7 +1128,17 @@ static BOOL path_op(u32 op, u32 ax, LPCSTR n)
 }
 
 EXPORT BOOL WINAPI DeleteFileA(LPCSTR n) { return path_op(2, 0x4100, n); }
-EXPORT BOOL WINAPI CreateDirectoryA(LPCSTR n, LPSECURITY_ATTRIBUTES sa) { (void)sa; return path_op(3, 0x3900, n); }
+EXPORT BOOL WINAPI CreateDirectoryA(LPCSTR n, LPSECURITY_ATTRIBUTES sa)
+{
+    (void)sa;
+    if (path_op(3, 0x3900, n))
+        return TRUE;
+    /* DOS says "access denied" for a name that exists; Win32 says so
+     * (installers create every level of a path and skip that error) */
+    if (GetFileAttributesA(n) != INVALID_FILE_ATTRIBUTES)
+        SETERR(ERROR_ALREADY_EXISTS);
+    return FALSE;
+}
 EXPORT BOOL WINAPI RemoveDirectoryA(LPCSTR n) { return path_op(4, 0x3A00, n); }
 EXPORT BOOL WINAPI SetCurrentDirectoryA(LPCSTR n)
 {
@@ -1475,7 +1485,7 @@ EXPORT DWORD WINAPI GetLogicalDrives(void)
     return mask | m;
 }
 
-EXPORT BOOL WINAPI GetDiskFreeSpaceA(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPDWORD totc)
+static BOOL free_space(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPDWORD totc)
 {
     u32 drv;
     if (root && root[0] && root[1] == ':')
@@ -1515,6 +1525,28 @@ EXPORT BOOL WINAPI GetDiskFreeSpaceA(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDW
     if (bps) *bps = r.ecx & 0xFFFF;
     if (freec) *freec = r.ebx & 0xFFFF;
     if (totc) *totc = r.edx & 0xFFFF;
+    return TRUE;
+}
+
+/* a CD as Windows 98's CDFS gives it: 2048-byte sectors, one to a
+ * cluster, none free (Diablo's STORM.DLL checks this before it opens an
+ * archive on a CD) */
+EXPORT BOOL WINAPI GetDiskFreeSpaceA(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPDWORD totc)
+{
+    DWORD b = 0, c = 0, d = 0, t = 0;
+    if (!free_space(root, &b, &c, &d, &t))
+        return FALSE;
+    if (GetDriveTypeA(root) == DRIVE_CDROM) {
+        u32 bytes = b * c;
+        t = bytes >= 2048 ? (u32)((u64)t * bytes / 2048) : t;
+        b = 1;
+        c = 2048;
+        d = 0;
+    }
+    if (spc) *spc = b;
+    if (bps) *bps = c;
+    if (freec) *freec = d;
+    if (totc) *totc = t;
     return TRUE;
 }
 
@@ -2473,7 +2505,10 @@ EXPORT HMODULE WINAPI LoadLibraryA(LPCSTR name)
     /* one thread of a process at a time: a DllMain can be preempted, and
      * a load that fails takes back what it loaded */
     EnterCriticalSection(&cur->loader);
+    u8 was = cur->static_load;
+    cur->static_load = 0;              /* a DllMain's own LoadLibrary */
     struct module *m = name ? pe_load(name, &err) : NULL;
+    cur->static_load = was;
     LeaveCriticalSection(&cur->loader);
     if (!m) {
         SETERR(err ? err : ERROR_MOD_NOT_FOUND);
@@ -3440,6 +3475,25 @@ void k32_init_api(void)
     memcpy(cur->cmdline, c, n);
     cur->cmdline[n] = 0;
     env_block = (char *)((u32)boot.envseg << 4);    /* DOS's own block */
+    /* what Windows 98 puts in the environment: windir (setup
+     * programs look the Windows folder up there) and,
+     * unless AUTOEXEC.BAT set them, TEMP and TMP in the Windows folder */
+    char w[MAX_PATH], t[MAX_PATH + 8];
+    if (GetWindowsDirectoryA(w, sizeof w - 6)) {
+        if (!GetEnvironmentVariableA("windir", t, sizeof t))
+            SetEnvironmentVariableA("windir", w);
+        if (!GetEnvironmentVariableA("TEMP", t, sizeof t) && !GetEnvironmentVariableA("TMP", t, sizeof t)) {
+            u32 l = strlen(w);
+            memcpy(t, w, l);
+            if (w[l - 1] == '\\')
+                memcpy(t + l, "TEMP", 5);
+            else
+                memcpy(t + l, "\\TEMP", 6);
+            CreateDirectoryA(t, NULL);
+            SetEnvironmentVariableA("TEMP", t);
+            SetEnvironmentVariableA("TMP", t);
+        }
+    }
 }
 
 u32 k32_run_exe(struct module *m)

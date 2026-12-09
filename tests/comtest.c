@@ -8,8 +8,10 @@
  * CLSID, the DirectX version in the registry, in DSETUP.DLL and in the
  * DLLs' version resources; the WebBrowser control (SHDOCVW.DLL) embedded
  * in place as Winamp's Minibrowser does it; structured storage; type
- * libraries. Prints "COMTEST: PASS"; the exit code is the number of
- * the failed check. /T also sends the result line to the QEMU debug
+ * libraries; what MFC programs take from SHLWAPI, OLEDLG and OLEAUT32
+ * (paths, the OLE dialogs, dates, colours); shell links (.lnk files) and
+ * the desktop folder as installers use them. Prints "COMTEST: PASS"; the
+ * exit code is the number of the failed check. /T also sends the result line to the QEMU debug
  * console.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
@@ -17,7 +19,9 @@
 #include <windows.h>
 #include <ole2.h>
 #include <ocidl.h>
+#include <olectl.h>
 #include <exdisp.h>
+#include <shlobj.h>
 #include <initguid.h>
 #include <mmsystem.h>
 #include <ddraw.h>
@@ -689,6 +693,88 @@ static int wieq(const WCHAR *a, const WCHAR *b)
     }
 }
 
+/* 29: what MFC 6 and later programs (Worms Armageddon) take from OLE32,
+ * OLEAUT32, SHLWAPI and OLEDLG: a compound file in memory, the message
+ * filter, dates, colours, path helpers and the OLE dialogs by ordinal */
+static void mfc_bits(void)
+{
+    ILockBytes *lb = NULL;
+    HRESULT hr = CreateILockBytesOnHGlobal(NULL, TRUE, &lb);
+    CHECK(29, hr == S_OK && lb, "CreateILockBytesOnHGlobal", hr);
+    IStorage *stg = NULL;
+    hr = StgCreateDocfileOnILockBytes(lb, STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE, 0, &stg);
+    CHECK(29, hr == S_OK && stg, "StgCreateDocfileOnILockBytes", hr);
+    IStream *st = NULL;
+    hr = IStorage_CreateStream(stg, L"Worms", STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE, 0, 0, &st);
+    CHECK(29, hr == S_OK && st, "CreateStream on the lock bytes", hr);
+    ULONG put = 0;
+    IStream_Write(st, "armageddon", 10, &put);
+    IStream_Release(st);
+    hr = IStorage_Commit(stg, STGC_DEFAULT);
+    CHECK(29, hr == S_OK && put == 10, "Commit", hr);
+    IStorage_Release(stg);
+    HGLOBAL g = NULL;
+    hr = GetHGlobalFromILockBytes(lb, &g);
+    CHECK(29, hr == S_OK && g && GlobalSize(g) >= 512, "GetHGlobalFromILockBytes", GlobalSize(g));
+    STATSTG ss;
+    hr = ILockBytes_Stat(lb, &ss, STATFLAG_NONAME);
+    CHECK(29, hr == S_OK && ss.cbSize.QuadPart >= 512, "ILockBytes Stat", ss.cbSize.LowPart);
+    stg = NULL;
+    hr = StgOpenStorageOnILockBytes(lb, NULL, STGM_READ | STGM_SHARE_EXCLUSIVE, NULL, 0, &stg);
+    CHECK(29, hr == S_OK && stg, "StgOpenStorageOnILockBytes", hr);
+    st = NULL;
+    hr = IStorage_OpenStream(stg, L"Worms", NULL, STGM_READ | STGM_SHARE_EXCLUSIVE, 0, &st);
+    CHECK(29, hr == S_OK && st, "OpenStream", hr);
+    char buf[16] = { 0 };
+    ULONG got = 0;
+    IStream_Read(st, buf, sizeof buf, &got);
+    CHECK(29, got == 10 && !memcmp(buf, "armageddon", 10), "read back", got);
+    IStream_Release(st);
+    IStorage_Release(stg);
+    CHECK(29, ILockBytes_Release(lb) == 0, "ILockBytes Release", 0);
+
+    LPMESSAGEFILTER old = (LPMESSAGEFILTER)1;
+    CHECK(29, CoRegisterMessageFilter(NULL, &old) == S_OK && !old, "CoRegisterMessageFilter", 0);
+
+    SYSTEMTIME t = { 2000, 1, 6, 1, 12, 30, 0, 0 }, t2;
+    double d = 0;
+    CHECK(29, SystemTimeToVariantTime(&t, &d) && d > 36526.52 && d < 36526.53, "SystemTimeToVariantTime", (long)d);
+    CHECK(29, VariantTimeToSystemTime(-1.25, &t2) && t2.wYear == 1899 && t2.wMonth == 12 && t2.wDay == 29 &&
+              t2.wHour == 6 && t2.wDayOfWeek == 5, "VariantTimeToSystemTime", t2.wDay);
+    USHORT dd, dt;
+    CHECK(29, VariantTimeToDosDateTime(d, &dd, &dt) && dd == ((20 << 9) | (1 << 5) | 1) && dt == ((12 << 11) | (30 << 5)),
+          "VariantTimeToDosDateTime", dd);
+    COLORREF c = 0;
+    CHECK(29, OleTranslateColor(0x80000000 | COLOR_WINDOW, NULL, &c) == S_OK && c == GetSysColor(COLOR_WINDOW),
+          "OleTranslateColor", c);
+    CHECK(29, OleTranslateColor(0x7F000000, NULL, &c) == E_INVALIDARG, "OleTranslateColor bad", 0);
+
+    HMODULE sh = LoadLibraryA("SHLWAPI.DLL");
+    CHECK(29, sh != NULL, "SHLWAPI.DLL", GetLastError());
+    BOOL (WINAPI *unc)(LPCSTR) = (void *)GetProcAddress(sh, "PathIsUNCA");
+    LPSTR (WINAPI *fname)(LPCSTR) = (void *)GetProcAddress(sh, "PathFindFileNameA");
+    LPSTR (WINAPI *ext)(LPCSTR) = (void *)GetProcAddress(sh, "PathFindExtensionA");
+    BOOL (WINAPI *root)(LPSTR) = (void *)GetProcAddress(sh, "PathStripToRootA");
+    BOOL (WINAPI *spec)(LPSTR) = (void *)GetProcAddress(sh, "PathRemoveFileSpecA");
+    LPSTR (WINAPI *comb)(LPSTR, LPCSTR, LPCSTR) = (void *)GetProcAddress(sh, "PathCombineA");
+    BOOL (WINAPI *match)(LPCSTR, LPCSTR) = (void *)GetProcAddress(sh, "PathMatchSpecA");
+    CHECK(29, unc && fname && ext && root && spec && comb && match, "SHLWAPI exports", 0);
+    CHECK(29, unc("\\\\srv\\share") && !unc("C:\\WA"), "PathIsUNCA", 0);
+    CHECK(29, !strcmp(fname("C:\\WA\\WA.EXE"), "WA.EXE"), "PathFindFileNameA", 0);
+    CHECK(29, !strcmp(ext("C:\\W.A\\README"), "") && !strcmp(ext("A.B.TXT"), ".TXT"), "PathFindExtensionA", 0);
+    char p[MAX_PATH] = "C:\\WA\\DATA\\GFX";
+    CHECK(29, spec(p) && !strcmp(p, "C:\\WA\\DATA"), "PathRemoveFileSpecA", 0);
+    CHECK(29, root(p) && !strcmp(p, "C:\\"), "PathStripToRootA", 0);
+    CHECK(29, comb(p, "C:\\WA\\DATA", "..\\USER\\.\\X.WAG") && !strcmp(p, "C:\\WA\\USER\\X.WAG"), "PathCombineA", 0);
+    CHECK(29, match("LEVEL.BMP", "*.png;*.bmp") && !match("LEVEL.BMP", "*.png"), "PathMatchSpecA", 0);
+
+    HMODULE od = LoadLibraryA("OLEDLG.DLL");
+    UINT (WINAPI *busy)(void *) = od ? (void *)GetProcAddress(od, (LPCSTR)8) : NULL;
+    CHECK(29, busy && busy(NULL) == 2, "OleUIBusyA (ordinal 8) cancels", 0);
+    FreeLibrary(od);
+    FreeLibrary(sh);
+}
+
 static void typelibs(void)
 {
     static const char path[] = "C:\\COMTL.TLB";
@@ -787,6 +873,70 @@ static void typelibs(void)
     hr = LoadRegTypeLib(&tl_lib, 1, 2, 0, &tl);
     CHECK(28, hr == TYPE_E_LIBNOTREGISTERED, "LoadRegTypeLib after UnRegisterTypeLib", hr);
     DeleteFileA(path);
+}
+
+/* 30: a shell link as installers make one (Diablo's): CLSID_ShellLink,
+ * IShellLink::Set*, IPersistFile::Save; then loaded back. 31: the desktop
+ * folder lists the drives. */
+static void shell_bits(void)
+{
+    static const WCHAR wpath[] = L"C:\\COMLINK.LNK";
+    IShellLinkA *sl = NULL;
+    IPersistFile *pf = NULL;
+    char buf[MAX_PATH];
+    HRESULT hr;
+
+    CHECK(30, SUCCEEDED(CoInitialize(NULL)), "CoInitialize", 0);
+    hr = CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkA, (void **)&sl);
+    CHECK(30, hr == S_OK && sl, "CoCreateInstance(CLSID_ShellLink)", hr);
+    IShellLinkA_SetPath(sl, "C:\\WINDOWS\\SHELL.EXE");
+    IShellLinkA_SetArguments(sl, "/x 1");
+    IShellLinkA_SetWorkingDirectory(sl, "C:\\WINDOWS");
+    IShellLinkA_SetDescription(sl, "Shell");
+    hr = IShellLinkA_QueryInterface(sl, &IID_IPersistFile, (void **)&pf);
+    CHECK(30, hr == S_OK && pf, "IPersistFile", hr);
+    hr = IPersistFile_Save(pf, wpath, TRUE);
+    CHECK(30, hr == S_OK && GetFileAttributesA("C:\\COMLINK.LNK") != INVALID_FILE_ATTRIBUTES, "Save", hr);
+    IPersistFile_Release(pf);
+    IShellLinkA_Release(sl);
+
+    sl = NULL;
+    pf = NULL;
+    CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkA, (void **)&sl);
+    CHECK(30, sl && IShellLinkA_QueryInterface(sl, &IID_IPersistFile, (void **)&pf) == S_OK, "a second link", 0);
+    hr = IPersistFile_Load(pf, wpath, STGM_READ);
+    CHECK(30, hr == S_OK, "Load", hr);
+    buf[0] = 0;
+    IShellLinkA_GetPath(sl, buf, sizeof buf, NULL, 0);
+    CHECK(30, !lstrcmpiA(buf, "C:\\WINDOWS\\SHELL.EXE"), "GetPath after Load", 0);
+    IShellLinkA_GetArguments(sl, buf, sizeof buf);
+    CHECK(30, !strcmp(buf, "/x 1"), "GetArguments after Load", 0);
+    IShellLinkA_GetWorkingDirectory(sl, buf, sizeof buf);
+    CHECK(30, !lstrcmpiA(buf, "C:\\WINDOWS"), "GetWorkingDirectory after Load", 0);
+    IPersistFile_Release(pf);
+    IShellLinkA_Release(sl);
+    DeleteFileA("C:\\COMLINK.LNK");
+
+    IShellFolder *desk = NULL;
+    IEnumIDList *en = NULL;
+    hr = SHGetDesktopFolder(&desk);
+    CHECK(31, hr == S_OK && desk, "SHGetDesktopFolder", hr);
+    hr = IShellFolder_EnumObjects(desk, NULL, SHCONTF_FOLDERS, &en);
+    CHECK(31, hr == S_OK && en, "EnumObjects", hr);
+    int found_c = 0;
+    LPITEMIDLIST id;
+    ULONG got;
+    while (IEnumIDList_Next(en, 1, &id, &got) == S_OK && got == 1) {
+        STRRET sr;
+        if (IShellFolder_GetDisplayNameOf(desk, id, SHGDN_FORPARSING, &sr) == S_OK && sr.uType == STRRET_CSTR &&
+            !lstrcmpiA(sr.cStr, "C:\\"))
+            found_c = 1;
+        CoTaskMemFree(id);
+    }
+    CHECK(31, found_c, "the desktop folder lists C:\\", 0);
+    IEnumIDList_Release(en);
+    IShellFolder_Release(desk);
+    CoUninitialize();
 }
 
 int main(int argc, char **argv)
@@ -973,7 +1123,9 @@ int main(int argc, char **argv)
     browser();
 
     storage();
+    mfc_bits();
     typelibs();
+    shell_bits();
 
     const char *ok = "COMTEST: PASS\r\n";
     fputs(ok, stdout);

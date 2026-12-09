@@ -37,3 +37,17 @@ REGEDIT4
 "DPILogicalY"="96"
 "DPIPhysicalX"="96"
 "DPIPhysicalY"="96"
+
+[HKEY_USERS\.DEFAULT\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders]
+"Desktop"="C:\\WINDOWS\\Desktop"
+"Programs"="C:\\WINDOWS\\Start Menu\\Programs"
+"Start Menu"="C:\\WINDOWS\\Start Menu"
+"Startup"="C:\\WINDOWS\\Start Menu\\Programs\\StartUp"
+"Fonts"="C:\\WINDOWS\\Fonts"
+"Favorites"="C:\\WINDOWS\\Favorites"
+"Personal"="C:\\My Documents"
+"Recent"="C:\\WINDOWS\\Recent"
+"SendTo"="C:\\WINDOWS\\SendTo"
+"Templates"="C:\\WINDOWS\\ShellNew"
+"AppData"="C:\\WINDOWS\\Application Data"
+"NetHood"="C:\\WINDOWS\\NetHood"

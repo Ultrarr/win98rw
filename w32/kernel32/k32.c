@@ -473,7 +473,9 @@ u32 k32_main(struct w32boot *b)
     if (!ext)
         strcpy_(prog + n, ".EXE");
     DWORD err = 0;
+    cur->static_load = 1;
     struct module *m = pe_load(prog, &err);
+    cur->static_load = 0;
     if (!m) {
         note("W32RUN: cannot load %s%s\r\n", prog,
              err == ERROR_FILE_NOT_FOUND ? " (not found)" : err == ERROR_BAD_EXE_FORMAT ? " (not a Win32 program)" : " (a DLL or function is missing)");

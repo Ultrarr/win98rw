@@ -1,0 +1,24 @@
+; SHELL32.INF - registers the shell link class of win98rw's SHELL32.DLL
+; (CLSID_ShellLink, w32/shell32/link.c) and the .lnk file type, as the
+; Platform SDK documents them. Installed with "DRVINST /S DefaultInstall
+; SHELL32.INF" (scripts/mkimages.sh, scripts/mksystem.sh).
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+Provider=%W98RW%
+
+[DefaultInstall]
+AddReg=Shell.Link
+
+[Shell.Link]
+HKCR,CLSID\{00021401-0000-0000-C000-000000000046},,,"Shortcut"
+HKCR,CLSID\{00021401-0000-0000-C000-000000000046}\InprocServer32,,,"shell32.dll"
+HKCR,CLSID\{00021401-0000-0000-C000-000000000046}\InprocServer32,ThreadingModel,,"Apartment"
+HKCR,.lnk,,,"lnkfile"
+HKCR,lnkfile,,,"Shortcut"
+HKCR,lnkfile,IsShortcut,,""
+HKCR,lnkfile\CLSID,,,"{00021401-0000-0000-C000-000000000046}"
+
+[Strings]
+W98RW="win98rw"

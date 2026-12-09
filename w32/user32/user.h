@@ -39,7 +39,8 @@ struct wnd {
     RECT upd;                       /* invalid part, client coordinates */
     int upd_erase, need_nc, painting, destroying, created;
     HDC owndc;
-    struct prop props[8];
+    struct prop *props;             /* SetProp: grows as needed (Storm's dialogs set many) */
+    int nprops, cprops;
     void *ctl;                      /* built-in control data */
     int iconic;
     int shell;                      /* announced to the shell hook (taskbar) */

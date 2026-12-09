@@ -5,11 +5,12 @@
 ;   - FindFirst/FindNext of X:\*.* with directories lists four entries:
 ;     BIG.BIN, CDTEST.TXT, LONGFI~1.TXT and _____~1 (a directory, the
 ;     alias of a Cyrillic name),
-;   - X:\_____~1\INNERF~1.TXT opens and reads, a file cannot be created.
+;   - X:\_____~1\INNERF~1.TXT opens and reads, a file cannot be created,
+;   - MSCDEX's INT 2Fh 1500h and 150Bh answer and return to the caller.
 ; Usage: CDDOS [/T]   /T: also log to the QEMU debug console and power
 ;                     QEMU off on failure.
 ; Exit codes: 0 pass, 1 no drive, 2 CDTEST.TXT, 3 the listing,
-; 4 the file in the directory, 5 a file was created.
+; 4 the file in the directory, 5 a file was created, 6 MSCDEX.
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -136,12 +137,38 @@ start:
         xor     cx, cx
         mov     dx, newf
         int     21h
-        jc      .pass
+        jc      .mscdex
         mov     bx, ax
         mov     ah, 3Eh
         int     21h
         mov     si, msg_create
         mov     al, 5
+        jmp     fail
+
+        ; ---- MSCDEX's install check answers (and returns: CDPATCH of
+        ; Dune II's CD hung here) with the CD's drive ----
+.mscdex:
+        mov     ax, 1500h
+        xor     bx, bx
+        int     2Fh
+        test    bx, bx
+        jz      .bad_mscdex
+        mov     al, [path]
+        sub     al, 'A'
+        cmp     cl, al
+        ja      .bad_mscdex
+        mov     ax, 150Bh
+        xor     ch, ch
+        mov     cl, [path]
+        sub     cl, 'A'
+        int     2Fh
+        cmp     bx, 0ADADh
+        jne     .bad_mscdex
+        test    ax, ax
+        jnz     .pass
+.bad_mscdex:
+        mov     si, msg_mscdex
+        mov     al, 6
         jmp     fail
 
 .pass:  mov     si, msg_pass
@@ -169,6 +196,7 @@ msg_text    db 'CDDOS: FAIL 2 CDTEST.TXT', 13, 10, 0
 msg_list    db 'CDDOS: FAIL 3 the listing of the root', 13, 10, 0
 msg_inner   db 'CDDOS: FAIL 4 _____~1\INNERF~1.TXT', 13, 10, 0
 msg_create  db 'CDDOS: FAIL 5 a file was created on the CD', 13, 10, 0
+msg_mscdex  db 'CDDOS: FAIL 6 MSCDEX install check (INT 2Fh 1500h, 150Bh)', 13, 10, 0
 msg_pass    db 'CDDOS: PASS', 13, 10, 0
 path        db 'D:\CDTEST.TXT', 0
 pat         db 'D:\*.*', 0

@@ -849,6 +849,11 @@ static struct module *find_and_load(const char *name, DWORD *err)
 
 typedef BOOL (WINAPI *dllmain_t)(HINSTANCE, DWORD, LPVOID);
 
+/* DllMain's lpReserved on attach is non-NULL for the DLLs a program loads
+ * when it starts and NULL for LoadLibrary. Programs depend on it: Diablo's
+ * STORM.DLL builds a second key table over its MPQ one when it is NULL. */
+#define ATTACH_RESERVED ((LPVOID)(u32)(cur->static_load != 0))
+
 /* A shared DLL is attached once while any process uses it: when the last
  * one ends it is detached (GDI32 gives the screen back), and attached again
  * when a process needs it later. */
@@ -864,7 +869,7 @@ static int use_shared(struct module *m, DWORD *err)
         m->users++;
     }
     if (!m->attached && m->is_dll && m->entry) {
-        if (!((dllmain_t)m->entry)((HINSTANCE)m->base, DLL_PROCESS_ATTACH, NULL)) {
+        if (!((dllmain_t)m->entry)((HINSTANCE)m->base, DLL_PROCESS_ATTACH, ATTACH_RESERVED)) {
             *err = ERROR_DLL_INIT_FAILED;
             return 0;
         }
@@ -910,6 +915,7 @@ static void mod_drop(struct module *m)
     if (exe_mod == m)
         exe_mod = NULL;
     dbg("k32: %s unloaded\n", m->name);
+    idle_hooks_forget(m->base, m->size);
     dpmi_free(m->handle);
     HeapFree(m->shared ? W98RW_SharedHeap() : GetProcessHeap(), 0, m);
 }
@@ -1000,7 +1006,7 @@ struct module *pe_load(const char *name, DWORD *err)
             return NULL;
         }
     } else if (m->is_dll && m->entry) {
-        if (!((dllmain_t)m->entry)((HINSTANCE)m->base, DLL_PROCESS_ATTACH, NULL)) {
+        if (!((dllmain_t)m->entry)((HINSTANCE)m->base, DLL_PROCESS_ATTACH, ATTACH_RESERVED)) {
             dbg("k32: %s: DllMain failed\n", m->name);
             *err = ERROR_DLL_INIT_FAILED;
             load_undo(own_was, shared_was);

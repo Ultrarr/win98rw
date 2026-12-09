@@ -106,7 +106,8 @@ void pe_probe_end(void);
 u32 pe_export(struct module *m, const char *name, u32 ordinal);
 struct module *mod_by_base(u32 base);
 struct module *mod_by_name(const char *name);
-void pe_release_shared(struct proc *p);    /* p ends: detach DLLs nobody else uses */
+void pe_release_shared(struct proc *p);
+void idle_hooks_forget(u32 base, u32 size);  /* a module's W98RW_AddIdleHook hooks go */    /* p ends: detach DLLs nobody else uses */
 
 /* processes (proc.c). Everything in KERNEL32's image is shared by all
  * processes (the image is in the shared arena); what belongs to one
@@ -148,6 +149,7 @@ struct proc {
     u8 env_own;                 /* the copy is this process's, freed with it */
     char cmdline[300];
     CRITICAL_SECTION loader;    /* held while modules are loaded, unloaded or told about threads */
+    u8 static_load;             /* loading the program and its imports: DllMain gets a non-NULL lpReserved */
     char cwd[68];               /* its current directory, as DOS names it ("": not asked yet) */
     char path[MAX_PATH];
     u8 tls_used[TLS_SLOTS];

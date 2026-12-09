@@ -39,7 +39,11 @@ static const volatile struct {
     u32 input;                      /* the kernel's input queue: its next event number */
 } *hint;
 
-#define LOADER_STACK 0xAFFE0000u    /* 64 KiB at the top of a new process */
+/* 64 KiB for a new process until its program runs: the DLLs' DllMain
+ * runs on it, so it is below 2 GiB, where Windows 98 keeps a process's
+ * own memory (Diablo's STORM.DLL tells its list ends from pointers by
+ * the sign of ~address) */
+#define LOADER_STACK 0x7FFE0000u
 
 int k32_have_vendor(void) { return have_vendor; }
 
@@ -184,6 +188,16 @@ EXPORT BOOL WINAPI W98RW_AddIdleHook(void (WINAPI *fn)(void))
             return TRUE;
         }
     return FALSE;
+}
+
+/* A module leaves memory: its idle hooks go with it (a shared DLL such as
+ * WINMM that a failed load brought in and dropped again would leave one
+ * behind for every other process to call) */
+void idle_hooks_forget(u32 base, u32 size)
+{
+    for (u32 i = 0; i < nhooks; i++)
+        if ((u32)hooks[i] - base < size)
+            hooks[i] = NULL;
 }
 
 static void run_hooks(void)
@@ -523,7 +537,9 @@ void k32_sleep(u32 ms)
 static u32 child_main(void)
 {
     DWORD err = 0;
+    cur->static_load = 1;
     struct module *m = pe_load(cur->path, &err);
+    cur->static_load = 0;
     if (!m) {
         note("W32RUN: cannot load %s%s\r\n", cur->path,
              err == ERROR_BAD_EXE_FORMAT ? " (not a Win32 program)" :

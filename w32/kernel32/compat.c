@@ -1110,6 +1110,23 @@ EXPORT BOOL WINAPI GetVolumeInformationA(LPCSTR root, LPSTR name, DWORD nname, L
         name[0] = 0;
     if (serial)
         *serial = 0x1998u << 16 | (u32)((root[0] | 0x20) - 'a');
+    /* the label and serial number of a drive the kernel serves (games
+     * find their CD by its label) */
+    u32 drv = (u32)((root[0] | 0x20) - 'a');
+    if (drv < 26 && (kio_drives(0) & (1u << drv))) {
+        char lab[12];
+        u32 b = drv, c = 0, d = 0, si = (u32)lab;
+        if (!k32_vcall(0x42E, &b, &c, &d, &si, NULL)) {
+            int k = 11;
+            while (k && (lab[k - 1] == ' ' || !lab[k - 1]))
+                k--;
+            lab[k] = 0;
+            if (name && nname)
+                lstrcpynA(name, lab, (int)nname);
+            if (serial && c)
+                *serial = c;
+        }
+    }
     if (maxlen)
         *maxlen = 255;
     if (flags)
@@ -1118,6 +1135,32 @@ EXPORT BOOL WINAPI GetVolumeInformationA(LPCSTR root, LPSTR name, DWORD nname, L
         lstrcpynA(fs, t == DRIVE_CDROM ? "CDFS" : "FAT", (int)nfs);
     return TRUE;
 }
+
+/* Labels are not written: CDs are read-only and FAT labels stay as
+ * formatted. Installers that call it (Diablo's) go on when it fails. */
+EXPORT BOOL WINAPI SetVolumeLabelA(LPCSTR root, LPCSTR label)
+{
+    (void)root; (void)label;
+    SetLastError(ERROR_ACCESS_DENIED);
+    return FALSE;
+}
+
+/* Serial ports: there is no VCOMM, so no handle is ever a COM port and
+ * these fail as Windows does for a handle that is not one. Programs import
+ * them for null-modem play (Diablo's STANDARD.SNP) and go on without. */
+static BOOL not_comm(void)
+{
+    SetLastError(ERROR_INVALID_HANDLE);
+    return FALSE;
+}
+EXPORT BOOL WINAPI GetCommState(HANDLE h, LPDCB d) { (void)h; (void)d; return not_comm(); }
+EXPORT BOOL WINAPI SetCommState(HANDLE h, LPDCB d) { (void)h; (void)d; return not_comm(); }
+EXPORT BOOL WINAPI GetCommTimeouts(HANDLE h, LPCOMMTIMEOUTS t) { (void)h; (void)t; return not_comm(); }
+EXPORT BOOL WINAPI SetCommTimeouts(HANDLE h, LPCOMMTIMEOUTS t) { (void)h; (void)t; return not_comm(); }
+EXPORT BOOL WINAPI SetupComm(HANDLE h, DWORD in, DWORD out) { (void)h; (void)in; (void)out; return not_comm(); }
+EXPORT BOOL WINAPI PurgeComm(HANDLE h, DWORD f) { (void)h; (void)f; return not_comm(); }
+EXPORT BOOL WINAPI EscapeCommFunction(HANDLE h, DWORD f) { (void)h; (void)f; return not_comm(); }
+EXPORT BOOL WINAPI ClearCommError(HANDLE h, LPDWORD e, LPCOMSTAT st) { (void)h; (void)e; (void)st; return not_comm(); }
 
 /* The global atom table: one for all processes (KERNEL32's data is
  * shared). Atoms C000h up; integer atoms ("#123" or below C000h) are
@@ -1500,4 +1543,55 @@ EXPORT LPWSTR WINAPI lstrcpynW(LPWSTR d, LPCWSTR s, int n)
         d[i] = s[i];
     d[i] = 0;
     return d;
+}
+
+/* Windows 98's attribute call with times and size: what FindFirstFile
+ * says of the one name (a root or a name with wildcards is not one) */
+EXPORT BOOL WINAPI GetFileAttributesExA(LPCSTR n, GET_FILEEX_INFO_LEVELS level, LPVOID out)
+{
+    if (level != GetFileExInfoStandard || !n || !out) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    WIN32_FILE_ATTRIBUTE_DATA *d = out;
+    memset(d, 0, sizeof *d);
+    DWORD a = GetFileAttributesA(n);
+    if (a == INVALID_FILE_ATTRIBUTES)
+        return FALSE;
+    d->dwFileAttributes = a;
+    for (const char *p = n; *p; p++)
+        if (*p == '*' || *p == '?')
+            return TRUE;
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(n, &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        FindClose(h);
+        d->ftCreationTime = fd.ftCreationTime;
+        d->ftLastAccessTime = fd.ftLastAccessTime;
+        d->ftLastWriteTime = fd.ftLastWriteTime;
+        d->nFileSizeHigh = fd.nFileSizeHigh;
+        d->nFileSizeLow = fd.nFileSizeLow;
+    }
+    return TRUE;
+}
+
+/* the roots of the drives there are ("A:\", "C:\", ...), each ended by
+ * a zero and the list by one more; the length it needs if n is short */
+EXPORT DWORD WINAPI GetLogicalDriveStringsA(DWORD n, LPSTR buf)
+{
+    DWORD m = GetLogicalDrives(), need = 0;
+    for (int d = 0; d < 26; d++)
+        if (m >> d & 1)
+            need += 4;
+    if (!buf || n < need + 1)
+        return need + 1;
+    for (int d = 0; d < 26; d++)
+        if (m >> d & 1) {
+            *buf++ = (char)('A' + d);
+            *buf++ = ':';
+            *buf++ = '\\';
+            *buf++ = 0;
+        }
+    *buf = 0;
+    return need;
 }

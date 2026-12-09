@@ -579,6 +579,149 @@ EXPORT HRESULT WINAPI OleCreatePropertyFrame(HWND owner, UINT x, UINT y, LPCOLES
     return E_NOTIMPL;
 }
 
+/* ------------------------------------------------------------ dates
+ * A variant date is days since 30 December 1899, the time of day as the
+ * fraction (for days before that, the fraction still counts forward). */
+
+static int days_from_civil(int y, u32 m, u32 d)        /* days since 1 March 0 */
+{
+    y -= m <= 2;
+    int era = (y >= 0 ? y : y - 399) / 400;
+    u32 yoe = (u32)(y - era * 400);
+    u32 doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    u32 doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + (int)doe;
+}
+#define DAY0 693899                     /* days_from_civil(1899, 12, 30) */
+
+static void civil_from_days(int z, WORD *y, WORD *m, WORD *d)
+{
+    int era = (z >= 0 ? z : z - 146096) / 146097;
+    u32 doe = (u32)(z - era * 146097);
+    u32 yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    u32 doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    u32 mp = (5 * doy + 2) / 153;
+    *d = (WORD)(doy - (153 * mp + 2) / 5 + 1);
+    *m = (WORD)(mp < 10 ? mp + 3 : mp - 9);
+    *y = (WORD)((int)yoe + era * 400 + (*m <= 2));
+}
+
+static int make_date(u32 y, u32 mo, u32 d, u32 h, u32 mi, u32 sec, double *out)
+{
+    if (y < 100 || y > 9999 || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || sec > 59)
+        return 0;
+    double day = days_from_civil((int)y, mo, d) - DAY0;
+    double t = (h * 3600 + mi * 60 + sec) / 86400.0;
+    *out = day >= 0 ? day + t : day - t;
+    return 1;
+}
+
+static int split_date(double v, SYSTEMTIME *st)
+{
+    if (v <= -657435.0 || v >= 2958466.0)       /* years 100 to 9999 */
+        return 0;
+    int day = (int)v;
+    double frac = v - day;
+    if (frac < 0)
+        frac = -frac;
+    u32 secs = (u32)(frac * 86400.0 + 0.5);
+    if (secs >= 86400) {
+        secs -= 86400;
+        day += v < 0 ? -1 : 1;
+    }
+    memset(st, 0, sizeof *st);
+    civil_from_days(day + DAY0, &st->wYear, &st->wMonth, &st->wDay);
+    st->wDayOfWeek = (WORD)(((day + DAY0) % 7 + 10) % 7);   /* 1 March 0 was a Wednesday */
+    st->wHour = (WORD)(secs / 3600);
+    st->wMinute = (WORD)(secs / 60 % 60);
+    st->wSecond = (WORD)(secs % 60);
+    return 1;
+}
+
+EXPORT INT WINAPI SystemTimeToVariantTime(LPSYSTEMTIME st, double *v)
+{
+    return st && v && make_date(st->wYear, st->wMonth, st->wDay, st->wHour, st->wMinute, st->wSecond, v);
+}
+
+EXPORT INT WINAPI VariantTimeToSystemTime(double v, LPSYSTEMTIME st)
+{
+    return st && split_date(v, st);
+}
+
+EXPORT INT WINAPI DosDateTimeToVariantTime(USHORT date, USHORT time, double *v)
+{
+    return v && make_date(1980 + (date >> 9), date >> 5 & 15, date & 31, time >> 11, time >> 5 & 63,
+                          (time & 31) * 2u, v);
+}
+
+EXPORT INT WINAPI VariantTimeToDosDateTime(double v, USHORT *date, USHORT *time)
+{
+    SYSTEMTIME st;
+    if (!date || !time || !split_date(v, &st) || st.wYear < 1980 || st.wYear > 2107)
+        return 0;
+    *date = (USHORT)((st.wYear - 1980) << 9 | st.wMonth << 5 | st.wDay);
+    *time = (USHORT)(st.wHour << 11 | st.wMinute << 5 | st.wSecond / 2);
+    return 1;
+}
+
+/* ------------------------------------------- fonts, pictures, colours
+ * No OLE font or picture objects: their creation fails, as on a system
+ * without them, and MFC falls back to plain GDI fonts. */
+
+EXPORT HRESULT WINAPI OleCreateFontIndirect(LPVOID desc, REFIID riid, LPVOID *out)
+{
+    if (out)
+        *out = NULL;
+    return E_NOTIMPL;
+}
+
+EXPORT HRESULT WINAPI OleCreatePictureIndirect(LPVOID desc, REFIID riid, BOOL own, LPVOID *out)
+{
+    if (out)
+        *out = NULL;
+    return E_NOTIMPL;
+}
+
+EXPORT HRESULT WINAPI OleLoadPicture(LPSTREAM s, LONG size, BOOL runmode, REFIID riid, LPVOID *out)
+{
+    if (out)
+        *out = NULL;
+    return E_NOTIMPL;
+}
+
+/* OLE_COLOR: an RGB, a system colour (0x80000000 | index) or a palette
+ * index (0x01000000 | index, with a palette) */
+EXPORT HRESULT WINAPI OleTranslateColor(DWORD c, HPALETTE pal, COLORREF *out)
+{
+    COLORREF r;
+    switch (c >> 24) {
+    case 0x00:
+        r = c;
+        break;
+    case 0x01:
+        if (pal) {
+            PALETTEENTRY e;
+            if (!GetPaletteEntries(pal, c & 0xFFFF, 1, &e))
+                return E_INVALIDARG;
+        }
+        r = c;
+        break;
+    case 0x02:
+        r = c;
+        break;
+    case 0x80:
+        if ((c & 0xFFFFFF) > COLOR_GRADIENTINACTIVECAPTION)
+            return E_INVALIDARG;
+        r = GetSysColor((int)(c & 0xFFFFFF));
+        break;
+    default:
+        return E_INVALIDARG;
+    }
+    if (out)
+        *out = r;
+    return S_OK;
+}
+
 /* REGSVR32 (an installer's RunOnce entry for the system folder's
  * OLEAUT32.DLL lands here): nothing to write, the automation classes are
  * ours and in-process */

@@ -36,8 +36,8 @@ mb=${SYSTEM_MB:-120}
 (( mb >= 16 && mb <= 2047 )) || { echo "SYSTEM_MB must be 16 to 2047" >&2; exit 1; }
 
 # C:\WINDOWS: the system DLLs and programs
-sys=(W98RW.COM W98RW.SYS W32RUN.COM NEWVM.COM KERNEL32.DLL USER32.DLL GDI32.DLL ADVAPI32.DLL MSVCRT.DLL
-     SHELL32.DLL COMCTL32.DLL COMDLG32.DLL OLE32.DLL OLEAUT32.DLL CFGMGR32.DLL SETUPAPI.DLL VERSION.DLL WSOCK32.DLL WINSPOOL.DRV SHDOCVW.DLL W16HOST.DLL W16RUN.EXE
+sys=(W98RW.COM W98RW.SYS W32RUN.COM NEWVM.COM KERNEL32.DLL USER32.DLL GDI32.DLL ADVAPI32.DLL MSVCRT.DLL CRTDLL.DLL
+     SHELL32.DLL COMCTL32.DLL COMDLG32.DLL OLE32.DLL OLEAUT32.DLL CFGMGR32.DLL SETUPAPI.DLL SHLWAPI.DLL OLEDLG.DLL VERSION.DLL WSOCK32.DLL WINSPOOL.DRV SHDOCVW.DLL W16HOST.DLL W16RUN.EXE
      RPCRT4.DLL IMM32.DLL NTDLL.DLL
      WINMM.DLL MSVFW32.DLL AVIFIL32.DLL MSACM32.DLL MCIAVI32.DLL MPGFILE.DLL
      SHELL.EXE SHELL.INI FM.EXE CONTROL.EXE DOSPRMPT.EXE DOSPRMPT.DLL REGEDIT.EXE DRVINST.EXE
@@ -88,7 +88,8 @@ fi
 
 # The Windows directory's configuration: the base registry (Russian, as on
 # interactive.img), DirectX's COM classes from DIRECTX.INF and the
-# WebBrowser control's from SHDOCVW.INF. No test drivers: the test images
+# WebBrowser control's from SHDOCVW.INF, the shell link class from
+# SHELL32.INF. No test drivers: the test images
 # install TESTVXD.VXD for the Sound Blaster.
 win="$tmp/win"
 mkdir -p "$win"
@@ -96,6 +97,7 @@ printf '[boot]\r\nshell=COMMAND.COM\r\n\r\n[386Enh]\r\n' > "$win/SYSTEM.INI"
 cp "$b/SYSTEM.DAT" "$b/USER.DAT" "$win/"
 "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/directx/DIRECTX.INF"
 "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/shdocvw/SHDOCVW.INF"
+"$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/shell32/SHELL32.INF"
 "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/fonts/TTFONTS.INF"
 # win98rw's own versions of the system INFs that drivers' INFs include
 # (KS.INF, WDMAUDIO.INF...: tools/drvinst/inf/), where DRVINST looks
@@ -124,6 +126,10 @@ mcopy -i "$c" "${sys[@]/#/$b/}" "$root/apps/fm/FM.INI" "$win/SYSTEM.INI" "$win/S
 [[ -d "$win/INF" ]] && mcopy -s -i "$c" "$win/INF" ::/WINDOWS/
 [[ -d "$win/SYSTEM" ]] && mcopy -s -i "$c" "$win/SYSTEM" ::/WINDOWS/
 mmd -i "$c" ::/WINDOWS/SYSTEM ::/WINDOWS/FONTS 2>/dev/null || true
+# the shell folders the registry names (base.reg, Explorer\Shell Folders):
+# installers look for the Start menu's Programs folder before they copy
+mmd -i "$c" "::/WINDOWS/Desktop" "::/WINDOWS/Start Menu" "::/WINDOWS/Start Menu/Programs" \
+    "::/WINDOWS/Start Menu/Programs/StartUp" "::/My Documents" 2>/dev/null || true
 mcopy -o -i "$c" "${ttf[@]/#/$b/ttf/}" ::/WINDOWS/FONTS/
 mcopy -o -i "$c" "${dx[@]/#/$b/}" "${wdm[@]/#/$b/}" ::/WINDOWS/SYSTEM/
 mmd -i "$c" ::/WINDOWS/SYSTEM32 ::/WINDOWS/SYSTEM32/DRIVERS 2>/dev/null || true
