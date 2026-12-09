@@ -26,6 +26,7 @@ void (WINAPI *gdi_set_vis)(HDC, int, int, const RECT *, int);
 void (WINAPI *gdi_reset_dc)(HDC);
 HWND (WINAPI *gdi_dc_window)(HDC);
 void (WINAPI *gdi_cursor)(int, int, int);
+void (WINAPI *gdi_cursor_shape)(const BYTE *, const BYTE *, int, int);
 void (WINAPI *gdi_screen_size)(int *, int *);
 int (WINAPI *gdi_rgn_rects)(HRGN, RECT *, int);
 BOOL (WINAPI *gdi_fill)(HDC, const RECT *, HBRUSH);
@@ -117,7 +118,10 @@ ATOM register_builtin(const char *name, WNDPROC p, UINT style, int extra, HBRUSH
     x.cbSize = sizeof x;
     x.style = style; x.lpfnWndProc = p; x.cbWndExtra = extra; x.hbrBackground = bg;
     x.lpszClassName = name;
-    x.hCursor = LoadCursorA(NULL, IDC_ARROW);
+    /* the cursor comes in wnd_init once the screen is there: loading it
+     * needs a DC, and GetDC(NULL) itself starts wnd_init */
+    if (desktop)
+        x.hCursor = LoadCursorA(NULL, strcmp_(name, "Edit") ? IDC_ARROW : IDC_IBEAM);
     ATOM a = RegisterClassExA(&x);
     struct cls *c = cls_find(name);
     c->builtin = 1;
@@ -2170,10 +2174,30 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if ((w->style & WS_CHILD) && w->parent != desktop)
             return SendMessageA(w->parent->h, WM_MOUSEACTIVATE, wp, lp);
         return MA_ACTIVATE;
-    case WM_SETCURSOR:
+    case WM_SETCURSOR: {
         if ((w->style & WS_CHILD) && w->parent != desktop && SendMessageA(w->parent->h, WM_SETCURSOR, wp, lp))
             return TRUE;
-        return FALSE;
+        /* the client: the class's pointer (none: the program sets it);
+         * a frame: the resize arrows; elsewhere the arrow */
+        LPCSTR id;
+        switch ((short)LOWORD(lp)) {
+        case HTCLIENT: {                /* the window under the pointer is wp's, not ours if asked by a child */
+            struct wnd *t = W((HWND)wp) ? W((HWND)wp) : w;
+            if (t->cls->wc.hCursor) {
+                SetCursor(t->cls->wc.hCursor);
+                return TRUE;
+            }
+            return FALSE;
+        }
+        case HTLEFT: case HTRIGHT: id = IDC_SIZEWE; break;
+        case HTTOP: case HTBOTTOM: id = IDC_SIZENS; break;
+        case HTTOPLEFT: case HTBOTTOMRIGHT: id = IDC_SIZENWSE; break;
+        case HTTOPRIGHT: case HTBOTTOMLEFT: id = IDC_SIZENESW; break;
+        default: id = IDC_ARROW; break;
+        }
+        SetCursor(LoadCursorA(NULL, id));
+        return TRUE;
+    }
     case WM_WINDOWPOSCHANGED: {
         WINDOWPOS *p = (WINDOWPOS *)lp;
         if (!(p->flags & SWP_NOSIZE))
@@ -2227,6 +2251,7 @@ void gdi_link(void)
     gdi_reset_dc = (void *)GetProcAddress(g, "W98RW_GdiResetDC");
     gdi_dc_window = (void *)GetProcAddress(g, "W98RW_GdiDCWindow");
     gdi_cursor = (void *)GetProcAddress(g, "W98RW_GdiCursor");
+    gdi_cursor_shape = (void *)GetProcAddress(g, "W98RW_GdiCursorShape");
     gdi_screen_size = (void *)GetProcAddress(g, "W98RW_GdiScreenSize");
     gdi_rgn_rects = (void *)GetProcAddress(g, "W98RW_GdiRgnRects");
     gdi_fill = (void *)GetProcAddress(g, "W98RW_GdiFill");
@@ -2254,6 +2279,9 @@ void wnd_init(void)
     w->cr = w->wr;
     desktop = w;
     w->need_nc = 0;
+    for (struct cls *c = classes; c; c = c->next)
+        if (c->builtin && !c->wc.hCursor)
+            c->wc.hCursor = LoadCursorA(NULL, strcmp_(c->name, "Edit") ? IDC_ARROW : IDC_IBEAM);  /* the text cursor over edits */
     invalidate(w, NULL, 1, 0);
 }
 

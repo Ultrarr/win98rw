@@ -23,10 +23,29 @@ import zlib
 log, mon, png = sys.argv[1:4]
 limit = float(sys.argv[4]) if len(sys.argv) > 4 else 80
 MARK = re.compile(rb'ACCTEST: cursor shown at (\d+),(\d+)')
-# w32/gdi32/disp.c's arrow: '#' black, '.' white
-ARROW = ["#", "##", "#.#", "#..#", "#...#", "#....#", "#.....#", "#......#",
-         "#.......#", "#........#", "#.....#####", "#..#..#", "#.# #..#", "##  #..#",
-         "#    #..#", "     #..#", "      ##"]
+# GDI32's arrow (w32/gdi32/disp.c) is icons/cursors/cur-arrow.cur: '#' black,
+# '.' white, '~' the screen inverted, ' ' the screen
+
+
+def load_arrow():
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'icons', 'cursors', 'cur-arrow.cur')
+    b = open(path, 'rb').read()
+    off = struct.unpack('<I', b[18:22])[0]
+    d = b[off:]
+    xor, andm = d[48:176], d[176:304]       # 40-byte header, 2 colours, rows bottom up
+    rows = []
+    for y in range(32):
+        x_row, a_row = xor[(31 - y) * 4:(32 - y) * 4], andm[(31 - y) * 4:(32 - y) * 4]
+        row = ''
+        for x in range(32):
+            a = (a_row[x // 8] >> (7 - x % 8)) & 1
+            v = (x_row[x // 8] >> (7 - x % 8)) & 1
+            row += (' ' if not v else '~') if a else ('.' if v else '#')
+        rows.append(row)
+    return rows
+
+
+ARROW = load_arrow()
 
 
 def connect():
@@ -60,6 +79,8 @@ def check(w, h, pix, cx, cy):
                 good = max(r, g, b) <= 40
             elif c == '.':
                 good = min(r, g, b) >= 215
+            elif c == '~':
+                good = r >= 200 and g >= 200 and b <= 40       # blue inverted: yellow
             else:
                 good = b >= 200 and max(r, g) <= 40
             if not good:

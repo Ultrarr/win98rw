@@ -41,9 +41,9 @@
 #include "../drvinst/match.h"
 #include "../../common/joy.h"
 
-#define W 560
+#define W 590
 #define H 380
-#define NAV_W 120
+#define NAV_W 150             /* room for the page icon and the longest name */
 #define X0 (NAV_W + 20)
 #define STATUS_H 30             /* two lines of the small font */
 
@@ -1678,7 +1678,11 @@ static void show_page(int p)
     nctl = 0;
     if (page == PG_JOY)
         KillTimer(mainwnd, TIMER_JOY);
+    int old = page;
     page = p;
+    if (old >= 0 && old < NPAGES)       /* the page buttons show which one is open */
+        InvalidateRect(nav[old], NULL, FALSE);
+    InvalidateRect(nav[p], NULL, FALSE);
     say("");
     switch (p) {
     case PG_DISPLAY: display_page(); break;
@@ -1735,9 +1739,43 @@ static void command(int id)
     }
 }
 
+/* a page button: its icon (control.rc, icons/) and name; the open page's
+ * looks pressed */
+static void nav_draw(const DRAWITEMSTRUCT *di)
+{
+    static const int icon[NPAGES] = { IDI_CPL_DISPLAY, IDI_CPL_SOUND, IDI_CPL_MOUSE, IDI_CPL_DRIVERS,
+                                      IDI_CPL_LANGUAGE, IDI_CPL_JOY, IDI_CONTROL, IDI_CPL_DEVICES };
+    static HICON icons[NPAGES];
+    int p = (int)di->CtlID - ID_NAV, down = (di->itemState & ODS_SELECTED) || p == page;
+    RECT r = di->rcItem;
+    DrawFrameControl(di->hDC, &r, DFC_BUTTON, DFCS_BUTTONPUSH | (down ? DFCS_PUSHED : 0));
+    if (!icons[p])
+        icons[p] = LoadImageA(inst, MAKEINTRESOURCEA(icon[p]), IMAGE_ICON, 16, 16, LR_SHARED);
+    int d = down ? 1 : 0;
+    DrawIconEx(di->hDC, r.left + 6 + d, r.top + (r.bottom - r.top - 16) / 2 + d, icons[p], 16, 16, 0, NULL, DI_NORMAL);
+    char t[64];
+    GetWindowTextA(di->hwndItem, t, sizeof t);
+    HGDIOBJ of = SelectObject(di->hDC, font);
+    SetBkMode(di->hDC, TRANSPARENT);
+    SetTextColor(di->hDC, GetSysColor(COLOR_BTNTEXT));
+    RECT tr = { r.left + 27 + d, r.top + d, r.right - 4 + d, r.bottom + d };
+    DrawTextA(di->hDC, t, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    if (di->itemState & ODS_FOCUS) {
+        InflateRect(&r, -4, -4);
+        DrawFocusRect(di->hDC, &r);
+    }
+    SelectObject(di->hDC, of);
+}
+
 static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     switch (m) {
+    case WM_DRAWITEM:
+        if (wp >= ID_NAV && wp < ID_NAV + NPAGES) {
+            nav_draw((const DRAWITEMSTRUCT *)lp);
+            return TRUE;
+        }
+        break;
     case WM_COMMAND:
         note = HIWORD(wp);
         command(LOWORD(wp));
@@ -1790,7 +1828,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE prev, LPSTR cmd, int show)
         return 1;
     font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
     for (int i = 0; i < NPAGES; i++)
-        nav[i] = child("BUTTON", T(S_PAGE + i), BS_PUSHBUTTON, 10, 12 + i * 36, NAV_W, 30, ID_NAV + i);
+        nav[i] = child("BUTTON", T(S_PAGE + i), BS_OWNERDRAW, 10, 12 + i * 36, NAV_W, 30, ID_NAV + i);
     RECT rc;
     GetClientRect(mainwnd, &rc);
     status = child("STATIC", "", SS_LEFT, 10, rc.bottom - STATUS_H - 4, rc.right - 20, STATUS_H, -1);

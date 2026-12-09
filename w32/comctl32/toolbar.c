@@ -13,6 +13,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "cc.h"
+#include "res.h"
 
 struct btn {
     int image, cmd;
@@ -282,9 +283,25 @@ static int add_bitmap(struct tb *t, int n, const TBADDBITMAP *ab)
     HBITMAP bm = NULL;
     int del = 0;
     if (ab->hInst == HINST_COMMCTRL) {
-        /* the standard images are not provided: blank slots keep the
-         * program's numbering */
-        ImageList_SetImageCount(t->own, (UINT)(first + (n > 0 ? n : 15)));
+        /* the standard images (comctl32.rc): the strip of the list's
+         * height, all its images whatever n says, as in Windows */
+        UINT id = (UINT)ab->nID;
+        static const int count[10] = { 15, 15, 0, 0, 13, 13, 0, 0, 5, 5 };
+        if (id > 9 || !count[id]) {
+            ImageList_SetImageCount(t->own, (UINT)(first + (n > 0 ? n : 15)));
+            return first;       /* unknown: blank slots keep the program's numbering */
+        }
+        int cx, cy;
+        ImageList_GetIconSize(t->own, &cx, &cy);
+        UINT res = IDB_TB_BASE + id + (!(id & 1) && cy < 16 ? 16 : 0);
+        bm = LoadBitmapA(cc_inst, MAKEINTRESOURCEA(res));
+        if (!bm) {
+            ImageList_SetImageCount(t->own, (UINT)(first + count[id]));
+            return first;
+        }
+        ImageList_AddMasked(t->own, bm, RGB(192, 192, 192));
+        DeleteObject(bm);
+        ImageList_SetImageCount(t->own, (UINT)(first + count[id]));
         return first;
     }
     if (ab->hInst) {
@@ -573,6 +590,20 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return TRUE;
     case TB_GETBUTTONSIZE:
         return MAKELONG(t->bw, t->bh);
+    case TB_LOADIMAGES: {           /* the standard images, at their own size if none are there yet */
+        if ((HINSTANCE)lp != HINST_COMMCTRL)
+            return 0;
+        int sz = (wp & 1) ? 24 : 16;
+        if ((!t->own || !ImageList_GetImageCount(t->own)) && t->iw != sz) {
+            SendMessageA(h, TB_SETBITMAPSIZE, 0, MAKELONG(sz, sz == 16 ? 15 : 24));
+            if (t->own) {
+                ImageList_Destroy(t->own);
+                t->own = NULL;
+            }
+        }
+        TBADDBITMAP ab = { HINST_COMMCTRL, (UINT_PTR)wp };
+        return add_bitmap(t, 0, &ab);
+    }
     case TB_SETBITMAPSIZE:
         t->iw = imax(LOWORD(lp), 1);
         t->ih = imax(HIWORD(lp), 1);
