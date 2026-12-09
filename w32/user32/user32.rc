@@ -1,0 +1,10 @@
+// USER32.DLL's resources: the system icons of LoadIcon(NULL, IDI_*), with
+// the ids Windows gives them (IDI_APPLICATION 32512 to IDI_WINLOGO 32517).
+// The pictures are in icons/ (icons/README.md).
+// SPDX-License-Identifier: GPL-2.0-or-later
+32512 ICON "icons/sys-app.ico"
+32513 ICON "icons/sys-error.ico"
+32514 ICON "icons/sys-question.ico"
+32515 ICON "icons/sys-warning.ico"
+32516 ICON "icons/sys-info.ico"
+32517 ICON "icons/sys-logo.ico"

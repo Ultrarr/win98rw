@@ -21,4 +21,21 @@
 #define IDS_NO_MEMORY       15  /* "...%s...": a program that found no memory to start */
 #define IDS_SHELL_LAST      15
 
+/* icons (icons/, icons/README.md): SHELL.EXE's own, the Start button's,
+ * the desktop items' and the language indicator's */
+#define IDI_SHELL           1
+#define IDI_START           2
+#define IDI_COMPUTER        3
+#define IDI_CONTROL         4
+#define IDI_DOS             5
+#define IDI_RUN             6
+#define IDI_SHUTDOWN        7
+#define IDI_GROUP           8
+#define IDI_GAMES           9
+#define IDI_NOTEPAD         10
+#define IDI_FM              11
+#define IDI_REGEDIT         12
+#define IDI_LANG_EN         13
+#define IDI_LANG_RU         14
+
 #endif

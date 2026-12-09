@@ -1,8 +1,8 @@
 /* SHELL32.DLL for win98rw: file information (SHGetFileInfo), icons
  * (ExtractIcon and the shell's own icons) and the system image list.
  *
- * The shell's icons are drawn with GDI the first time they are asked for
- * (a folder, a document, a program window, a drive), 32x32 and 16x16.
+ * The shell's icons are SHELL32's resources (shell32.rc, pictures in
+ * icons/), 32x32 and 16x16: folders, drives and file types by extension.
  * SHGFI_SYSICONINDEX hands out a COMCTL32 image list holding them, in the
  * order of the SI_* numbers; COMCTL32 is loaded only then.
  *
@@ -11,68 +11,9 @@
 #include <commctrl.h>
 
 static HICON icons[2][SI_N];
-static int mono;                /* drawing the mask: every shape black */
 
-static void poly(HDC dc, const POINT *p, int n, COLORREF fill)
-{
-    HBRUSH b = CreateSolidBrush(mono ? RGB(0, 0, 0) : fill);
-    HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, GetStockObject(BLACK_PEN));
-    Polygon(dc, p, n);
-    SelectObject(dc, ob);
-    SelectObject(dc, op);
-    DeleteObject(b);
-}
-
-static void box(HDC dc, int l, int t, int r, int b, COLORREF fill)
-{
-    POINT p[4] = { { l, t }, { r, t }, { r, b }, { l, b } };
-    poly(dc, p, 4, fill);
-}
-
-/* the image at size s (32 or 16), scaled from a 32-unit design */
-static void draw_icon(HDC dc, int which, int s)
-{
-#define S(v) ((v) * s / 32)
-    switch (which) {
-    case SI_FOLDER: {
-        POINT tab[5] = { { S(2), S(8) }, { S(4), S(5) }, { S(12), S(5) }, { S(14), S(8) }, { S(2), S(8) } };
-        poly(dc, tab, 5, RGB(255, 255, 0));
-        box(dc, S(2), S(8), S(29), S(26), RGB(255, 255, 0));
-        MoveToEx(dc, S(3), S(10), NULL);
-        LineTo(dc, S(29), S(10));
-        break;
-    }
-    case SI_DOC: {
-        POINT pg[5] = { { S(7), S(2) }, { S(19), S(2) }, { S(25), S(8) }, { S(25), S(29) }, { S(7), S(29) } };
-        poly(dc, pg, 5, RGB(255, 255, 255));
-        POINT fold[3] = { { S(19), S(2) }, { S(19), S(8) }, { S(25), S(8) } };
-        poly(dc, fold, 3, RGB(192, 192, 192));
-        if (s >= 32)
-            for (int y = 12; y < 27; y += 3) {
-                MoveToEx(dc, S(10), S(y), NULL);
-                LineTo(dc, S(22), S(y));
-            }
-        break;
-    }
-    case SI_PROGRAM:
-        box(dc, S(2), S(4), S(29), S(27), RGB(255, 255, 255));
-        box(dc, S(2), S(4), S(29), S(9), RGB(0, 0, 128));
-        break;
-    case SI_DRIVE:
-    case SI_FLOPPY:
-        if (which == SI_FLOPPY) {
-            box(dc, S(4), S(4), S(27), S(27), RGB(64, 64, 64));
-            box(dc, S(9), S(4), S(22), S(12), RGB(192, 192, 192));
-            box(dc, S(8), S(17), S(23), S(27), RGB(255, 255, 255));
-        } else {
-            box(dc, S(2), S(11), S(29), S(22), RGB(192, 192, 192));
-            box(dc, S(22), S(16), S(26), S(18), RGB(0, 255, 0));
-        }
-        break;
-    }
-#undef S
-}
-
+/* SHELL32's icon resources (shell32.rc), loaded the first time they are
+ * asked for; shared, so they stay for every program */
 HICON shell_icon(int which, int small)
 {
     if (which < 0 || which >= SI_N)
@@ -80,29 +21,14 @@ HICON shell_icon(int which, int small)
     if (icons[small][which])
         return icons[small][which];
     int s = small ? 16 : 32;
-    HDC scr = GetDC(NULL);
-    HDC dc = CreateCompatibleDC(scr), mdc = CreateCompatibleDC(scr);
-    HBITMAP color = CreateCompatibleBitmap(scr, s, s), mask = CreateBitmap(s, s, 1, 1, NULL);
-    ReleaseDC(NULL, scr);
-    /* the image on black, and the same shapes all black on white as the mask */
-    HGDIOBJ oc = SelectObject(dc, color), om = SelectObject(mdc, mask);
-    PatBlt(dc, 0, 0, s, s, BLACKNESS);
-    draw_icon(dc, which, s);
-    PatBlt(mdc, 0, 0, s, s, WHITENESS);
-    mono = 1;
-    draw_icon(mdc, which, s);
-    mono = 0;
-    SelectObject(dc, oc);
-    SelectObject(mdc, om);
-    DeleteDC(dc);
-    DeleteDC(mdc);
-    ICONINFO ii = { TRUE, 0, 0, mask, color };
-    HICON h = CreateIconIndirect(&ii);
-    DeleteObject(color);
-    DeleteObject(mask);
+    HICON h = LoadImageA(shell_inst, MAKEINTRESOURCEA(SI_ICON_BASE + which), IMAGE_ICON, s, s, LR_SHARED);
+    if (!h)
+        h = LoadIconA(NULL, (LPCSTR)IDI_APPLICATION);
     icons[small][which] = h;
     return h;
 }
+
+static HICON file_icon(const char *path, int n, int px, int *count);
 
 /* ------------------------------------------------- system image list */
 
@@ -129,19 +55,47 @@ static HIMAGELIST system_list(int small)
 
 /* ------------------------------------------------------- SHGetFileInfo */
 
+/* file types by extension: the icon of each */
+static const struct { const char *ext; u8 si; } ext_icons[] = {
+    { "exe", SI_PROGRAM }, { "com", SI_DOS }, { "pif", SI_DOS }, { "bat", SI_BATCH },
+    { "txt", SI_TEXT }, { "log", SI_TEXT }, { "diz", SI_TEXT }, { "nfo", SI_TEXT },
+    { "ini", SI_SETTINGS }, { "inf", SI_SETTINGS }, { "cfg", SI_SETTINGS },
+    { "sys", SI_SYSTEM }, { "vxd", SI_SYSTEM }, { "drv", SI_SYSTEM }, { "386", SI_SYSTEM },
+    { "dll", SI_LIBRARY }, { "ocx", SI_LIBRARY }, { "cpl", SI_LIBRARY }, { "reg", SI_REGISTRY },
+    { "bmp", SI_IMAGE }, { "jpg", SI_IMAGE }, { "jpeg", SI_IMAGE }, { "gif", SI_IMAGE }, { "pcx", SI_IMAGE },
+    { "png", SI_IMAGE }, { "tga", SI_IMAGE }, { "tif", SI_IMAGE }, { "ico", SI_IMAGE },
+    { "wav", SI_WAVE }, { "voc", SI_WAVE }, { "au", SI_WAVE },
+    { "mp3", SI_MUSIC }, { "mp2", SI_MUSIC }, { "mod", SI_MUSIC }, { "s3m", SI_MUSIC }, { "xm", SI_MUSIC },
+    { "it", SI_MUSIC }, { "mid", SI_MIDI }, { "midi", SI_MIDI }, { "rmi", SI_MIDI },
+    { "avi", SI_VIDEO }, { "mpg", SI_VIDEO }, { "mpeg", SI_VIDEO }, { "mov", SI_VIDEO },
+    { "zip", SI_ARCHIVE }, { "arj", SI_ARCHIVE }, { "rar", SI_ARCHIVE }, { "lzh", SI_ARCHIVE },
+    { "cab", SI_ARCHIVE }, { "7z", SI_ARCHIVE }, { "gz", SI_ARCHIVE },
+    { "ttf", SI_FONT }, { "fon", SI_FONT }, { "fot", SI_FONT },
+    { "hlp", SI_HELP }, { "chm", SI_HELP }, { "cda", SI_CDAUDIO },
+};
+
 static int icon_index(const char *path, DWORD attr)
 {
     if (attr & FILE_ATTRIBUTE_DIRECTORY) {
-        if (path[0] && path[1] == ':' && (!path[2] || (path[2] == '\\' && !path[3])))
+        if (path[0] && path[1] == ':' && (!path[2] || (path[2] == '\\' && !path[3]))) {
+            char root[4] = { path[0], ':', '\\', 0 };
+            switch (GetDriveTypeA(root)) {
+            case DRIVE_CDROM: return SI_CDROM;
+            case DRIVE_RAMDISK: return SI_RAMDISK;
+            case DRIVE_REMOVABLE: return (path[0] | 0x20) <= 'b' ? SI_FLOPPY : SI_REMOVABLE;
+            }
             return (path[0] | 0x20) <= 'b' ? SI_FLOPPY : SI_DRIVE;
+        }
         return SI_FOLDER;
     }
     const char *e = NULL;
     for (const char *p = path; *p; p++)
         if (*p == '.') e = p;
         else if (*p == '\\') e = NULL;
-    if (e && (!stricmp_(e, ".exe") || !stricmp_(e, ".com") || !stricmp_(e, ".bat") || !stricmp_(e, ".pif")))
-        return SI_PROGRAM;
+    if (e)
+        for (unsigned i = 0; i < sizeof ext_icons / sizeof *ext_icons; i++)
+            if (!stricmp_(e + 1, ext_icons[i].ext))
+                return ext_icons[i].si;
     return SI_DOC;
 }
 
@@ -205,8 +159,11 @@ EXPORT DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR p, DWORD attr, SHFILEINFOA *fi, UI
     int idx = icon_index(path, attr);
     int small = (f & SHGFI_SMALLICON) != 0;
     if (fi && cb >= sizeof *fi) {
-        if (f & SHGFI_ICON)
-            fi->hIcon = CopyIcon(shell_icon(idx, small));
+        if (f & SHGFI_ICON) {           /* a program: its own icon */
+            fi->hIcon = idx == SI_PROGRAM && !(f & SHGFI_USEFILEATTRIBUTES) ? file_icon(path, 0, small ? 16 : 32, NULL) : NULL;
+            if (!fi->hIcon)
+                fi->hIcon = CopyIcon(shell_icon(idx, small));
+        }
         if (f & (SHGFI_ICON | SHGFI_SYSICONINDEX))
             fi->iIcon = idx;
         if (f & SHGFI_ATTRIBUTES)
@@ -228,31 +185,160 @@ EXPORT DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR p, DWORD attr, SHFILEINFOA *fi, UI
         return (DWORD_PTR)system_list(small);
     if (f & SHGFI_EXETYPE) {
         idx = icon_index(path, attr);
-        return idx == SI_PROGRAM ? MAKELONG(0x4550, 0x0400) : 0;
+        return idx == SI_PROGRAM ? MAKELONG(0x4550, 0x0400) : idx == SI_DOS || idx == SI_BATCH ? 0x5A4D : 0;
     }
     return 1;
 }
 
 /* ------------------------------------------------------------ icons */
 
+/* An icon of a Win32 program or DLL file, read from its resources without
+ * loading it: group icon number n (negative: the one with id -n) at px x px,
+ * or with count set the number of group icons. Not a PE file or no such
+ * icon: NULL (count 0). The resource section is read whole (at most
+ * RES_MAX), as the data may lie past the directories. */
+#define RES_MAX (4u << 20)
+#define RES_DIR 0x80000000u
+
+struct rsrc { const BYTE *p; DWORD len, rva; };
+
+/* the entries of the directory at offset dir: their number, *e the first */
+static int res_entries(const struct rsrc *r, DWORD dir, const DWORD **e)
+{
+    if (dir > r->len || r->len - dir < 16)
+        return 0;
+    const WORD *h = (const WORD *)(r->p + dir + 12);
+    unsigned n = (unsigned)h[0] + h[1];
+    if (n > (r->len - dir - 16) / 8)
+        return 0;
+    *e = (const DWORD *)(r->p + dir + 16);
+    return (int)n;
+}
+
+/* entry id (id > 0) or number nth (id 0) of a directory: its offset word
+ * (RES_DIR set: a subdirectory), or 0 */
+static DWORD res_entry(const struct rsrc *r, DWORD dir, int id, int nth)
+{
+    const DWORD *e;
+    int n = res_entries(r, dir, &e);
+    for (int i = 0; i < n; i++)
+        if (id ? !(e[2 * i] & RES_DIR) && (int)(e[2 * i] & 0xFFFF) == id : i == nth)
+            return e[2 * i + 1] ? e[2 * i + 1] : 0;
+    return 0;
+}
+
+/* the data under a name entry (a directory of languages: the first) */
+static const BYTE *res_data(const struct rsrc *r, DWORD name, DWORD *size)
+{
+    if (!(name & RES_DIR))
+        return NULL;
+    DWORD lang = res_entry(r, name & ~RES_DIR, 0, 0);
+    if (!lang || (lang & RES_DIR) || lang > r->len || r->len - lang < 16)
+        return NULL;
+    DWORD rva = *(const DWORD *)(r->p + lang);
+    *size = *(const DWORD *)(r->p + lang + 4);
+    if (rva < r->rva || rva - r->rva > r->len || *size > r->len - (rva - r->rva))
+        return NULL;
+    return r->p + (rva - r->rva);
+}
+
+static HICON file_icon(const char *path, int n, int px, int *count)
+{
+    if (count)
+        *count = 0;
+    HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+        return NULL;
+    HICON icon = NULL;
+    BYTE hdr[1024], *buf = NULL;
+    DWORD got = 0;
+    if (!ReadFile(f, hdr, sizeof hdr, &got, NULL) || got < 0x40 || hdr[0] != 'M' || hdr[1] != 'Z')
+        goto out;
+    DWORD pe = *(const DWORD *)(hdr + 0x3C);
+    if (pe > got || got - pe < 24 + 96 + 24 || memcmp(hdr + pe, "PE\0\0", 4))
+        goto out;
+    unsigned nsec = *(const WORD *)(hdr + pe + 6), opt = *(const WORD *)(hdr + pe + 20);
+    const BYTE *oh = hdr + pe + 24, *sec = oh + opt;
+    if (*(const WORD *)oh != 0x10B || opt < 96 + 24 || sec > hdr + got || (unsigned)(hdr + got - sec) / 40 < nsec)
+        goto out;
+    DWORD rva = *(const DWORD *)(oh + 96 + 16);
+    for (unsigned i = 0; rva && i < nsec; i++, sec += 40) {
+        DWORD va = *(const DWORD *)(sec + 12), raw = *(const DWORD *)(sec + 16), ptr = *(const DWORD *)(sec + 20);
+        if (rva < va || rva - va >= raw)
+            continue;
+        struct rsrc r = { NULL, raw - (rva - va), rva };
+        if (r.len > RES_MAX)
+            r.len = RES_MAX;
+        if (!(buf = mem_alloc(r.len)) || SetFilePointer(f, (LONG)(ptr + (rva - va)), NULL, FILE_BEGIN) == INVALID_SET_FILE_POINTER ||
+            !ReadFile(f, buf, r.len, &got, NULL) || got != r.len)
+            break;
+        r.p = buf;
+        DWORD groups = res_entry(&r, 0, 14, 0), icons = res_entry(&r, 0, 3, 0);   /* RT_GROUP_ICON, RT_ICON */
+        if (!(groups & RES_DIR) || !(icons & RES_DIR))
+            break;
+        const DWORD *e;
+        if (count) {
+            *count = res_entries(&r, groups & ~RES_DIR, &e);
+            break;
+        }
+        DWORD g = n < 0 ? res_entry(&r, groups & ~RES_DIR, -n, 0) : res_entry(&r, groups & ~RES_DIR, 0, n), gsize, isize;
+        const BYTE *gd = res_data(&r, g, &gsize);
+        int id = gd && gsize >= 6 ? LookupIconIdFromDirectoryEx((PBYTE)gd, TRUE, px, px, 0) : -1;
+        const BYTE *id_data = id >= 0 ? res_data(&r, res_entry(&r, icons & ~RES_DIR, id, 0), &isize) : NULL;
+        if (id_data)
+            icon = CreateIconFromResourceEx((PBYTE)id_data, isize, TRUE, 0x30000, px, px, 0);
+        break;
+    }
+out:
+    mem_free(buf);
+    CloseHandle(f);
+    return icon;
+}
+
+/* A program's or DLL's own icons; any other file (or a program without
+ * icons) gives the shell's icon of its type, as the only one. */
 EXPORT HICON WINAPI ExtractIconA(HINSTANCE h, LPCSTR file, UINT i)
 {
-    if (i == 0xFFFFFFFF)
-        return (HICON)1;                    /* the number of icons */
     char path[MAX_PATH];
     strncpy_(path, file ? file : "", sizeof path);
     DWORD a = GetFileAttributesA(path);
     if (a == INVALID_FILE_ATTRIBUTES)
         return NULL;
-    return CopyIcon(shell_icon(icon_index(path, a), 0));
+    if (i == 0xFFFFFFFF) {
+        int count;
+        file_icon(path, 0, 32, &count);
+        return (HICON)(UINT_PTR)(count ? count : 1);    /* the number of icons */
+    }
+    HICON r = file_icon(path, (int)i, 32, NULL);
+    return r || i ? r : CopyIcon(shell_icon(icon_index(path, a), 0));
 }
 
 EXPORT UINT WINAPI ExtractIconExA(LPCSTR file, int i, HICON *large, HICON *small, UINT n)
 {
-    if (i == -1)
-        return 1;
     DWORD a = GetFileAttributesA(file);
-    if (a == INVALID_FILE_ATTRIBUTES || !n)
+    if (a == INVALID_FILE_ATTRIBUTES)
+        return 0;
+    int count;
+    file_icon(file, 0, 32, &count);
+    if (i == -1)
+        return count ? (UINT)count : 1;
+    if (!n)
+        return 0;
+    if (count) {
+        UINT got = 0;
+        for (UINT k = 0; k < n; k++) {
+            int at = i < 0 ? i : i + (int)k;
+            if (i >= 0 && at >= count)
+                break;
+            if (large) large[k] = file_icon(file, at, 32, NULL);
+            if (small) small[k] = file_icon(file, at, 16, NULL);
+            got++;
+            if (i < 0)
+                break;
+        }
+        return got;
+    }
+    if (i)
         return 0;
     int idx = icon_index(file, a);
     if (large) large[0] = CopyIcon(shell_icon(idx, 0));

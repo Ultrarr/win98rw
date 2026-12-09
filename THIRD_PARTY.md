@@ -75,6 +75,13 @@ The fonts made from Terminus carry names of their own (W98RW System,
 Fixed, Sans, Small, Terminal), as the OFL asks for modified versions.
 Details: [fonts/README.md](fonts/README.md).
 
+### Icons
+
+`icons/*.ico` were made for win98rw: generated with an image model from
+the project's own brief (original pictures, no third-party artwork, no
+trademarks) and cut to exact pixels and palettes. They are ours, under
+the repository's license. Details: [icons/README.md](icons/README.md).
+
 ### Test media
 
 `tests/video/` (`*.AVI`, `*.MPG`, `*.MP2`, `*.REF`) and

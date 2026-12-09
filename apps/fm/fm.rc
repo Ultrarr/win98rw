@@ -5,6 +5,8 @@
 #pragma code_page(65001)
 #include "fmres.h"
 
+IDI_FM ICON "icons/app-fm.ico"
+
 LANGUAGE 0x09, 0x01
 STRINGTABLE
 BEGIN

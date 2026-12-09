@@ -129,7 +129,10 @@ static BYTE *read_file(LPCSTR name, DWORD *size)
 
 /* ------------------------------------------------------------------- icons */
 
-struct icon { int used, shared, w, h, hx, hy, cursor; HBITMAP color, mask; HINSTANCE inst; u32 id; };
+/* inst and id: the resource it was loaded from (0: made some other way).
+ * pid: the process whose own module (EXE or private DLL) it came from; it
+ * goes when that process ends. 0: a system DLL's or made by a program. */
+struct icon { int used, shared, w, h, hx, hy, cursor; HBITMAP color, mask; HINSTANCE inst; u32 id; DWORD pid; };
 #define MAX_ICONS 256
 #define ICON_BASE 0x62000u
 #define STOCK_BASE 0x61000u
@@ -146,7 +149,7 @@ static HICON new_icon(HBITMAP color, HBITMAP mask, int w, int h, int cursor, int
 {
     for (int i = 0; i < MAX_ICONS; i++)
         if (!icons[i].used) {
-            struct icon x = { 1, 0, w, h, hx, hy, cursor, color, mask, NULL, 0 };
+            struct icon x = { 1, 0, w, h, hx, hy, cursor, color, mask, NULL, 0, 0 };
             icons[i] = x;
             return (HICON)(ICON_BASE + i * 4);
         }
@@ -194,11 +197,22 @@ EXPORT HICON WINAPI CreateIconFromResource(PBYTE bits, DWORD size, BOOL icon, DW
     return CreateIconFromResourceEx(bits, size, icon, ver, 0, 0, 0);
 }
 
-/* the best image in a group: the size asked for, the most colours up to 8 bits */
+/* the colour depth icons are picked for: the screen's, at most 8 bits
+ * (a 16-colour screen takes the 16-colour images, which do not dither) */
+static int icon_depth(void)
+{
+    HDC dc = GetDC(NULL);
+    int bpp = dc ? GetDeviceCaps(dc, BITSPIXEL) * GetDeviceCaps(dc, PLANES) : 8;
+    ReleaseDC(NULL, dc);
+    return bpp <= 1 ? 1 : bpp <= 4 ? 4 : 8;
+}
+
+/* the best image in a group: the size asked for, then the most colours up
+ * to the screen's depth (at most 8 bits) */
 EXPORT int WINAPI LookupIconIdFromDirectoryEx(PBYTE dir, BOOL icon, int cx, int cy, UINT f)
 {
     const WORD *d = (const WORD *)dir;
-    int n = d[2], best = -1, best_score = 0x7FFFFFFF;
+    int n = d[2], best = -1, best_score = 0x7FFFFFFF, depth = icon_depth();
     if (!cx) cx = 32;
     if (!cy) cy = 32;
     for (int i = 0; i < n; i++) {
@@ -208,7 +222,7 @@ EXPORT int WINAPI LookupIconIdFromDirectoryEx(PBYTE dir, BOOL icon, int cx, int 
         int bpp = *(const WORD *)(e + 6);
         if (icon && !bpp)
             bpp = e[2] == 2 ? 1 : e[2] == 16 ? 4 : 8;
-        int score = (w > cx ? w - cx : cx - w) * 100 + (h > cy ? h - cy : cy - h) * 100 + (bpp <= 8 ? 8 - bpp : 40 + bpp);
+        int score = (w > cx ? w - cx : cx - w) * 100 + (h > cy ? h - cy : cy - h) * 100 + (bpp <= depth ? depth - bpp : 40 + bpp);
         if (score < best_score) {
             best_score = score;
             best = *(const WORD *)(e + 12);
@@ -222,10 +236,12 @@ EXPORT int WINAPI LookupIconIdFromDirectory(PBYTE dir, BOOL icon) { return Looku
 /* an icon from a module, shared: loading it twice gives the same handle */
 static HICON load_icon(HINSTANCE inst, LPCSTR name, int cx, int cy, int shared)
 {
+    /* every program's EXE is at the same address: its icons are its own */
+    DWORD pid = IS_PRIVATE(inst) ? ME() : 0;
     if (shared && IS_INTRESOURCE(name))
         for (int i = 0; i < MAX_ICONS; i++)
             if (icons[i].used && icons[i].shared && icons[i].inst == inst && icons[i].id == (u32)name &&
-                icons[i].w == (cx ? cx : 32))
+                icons[i].pid == pid && icons[i].w == (cx ? cx : 32))
                 return (HICON)(ICON_BASE + i * 4);
     HRSRC r = FindResourceA(inst, name, (LPCSTR)RT_GROUP_ICON);
     BYTE *dir = r ? LoadResource(inst, r) : NULL;
@@ -234,12 +250,60 @@ static HICON load_icon(HINSTANCE inst, LPCSTR name, int cx, int cy, int shared)
     BYTE *p = r ? LoadResource(inst, r) : NULL;
     HICON h = p ? CreateIconFromResourceEx(p, SizeofResource(inst, r), TRUE, 0x30000, cx, cy, 0) : NULL;
     struct icon *ic = I(h);
-    if (ic && shared && IS_INTRESOURCE(name)) {
-        ic->shared = 1;
+    if (ic && IS_INTRESOURCE(name)) {
+        ic->shared = shared;
         ic->inst = inst;
         ic->id = (u32)name;
+        ic->pid = pid;
     }
     return h;
+}
+
+/* the icons from a process's own modules go when it ends */
+void icons_end(DWORD pid)
+{
+    for (int i = 0; i < MAX_ICONS; i++)
+        if (icons[i].used && icons[i].pid == pid) {
+            DeleteObject(icons[i].color);
+            DeleteObject(icons[i].mask);
+            icons[i].used = 0;
+        }
+}
+
+/* the system icons (LoadIcon(NULL, IDI_*)) are USER32's own resources,
+ * 32512 to 32517 as in Windows (user32.rc); loaded at first use, 32x32 and
+ * 16x16. Without them the GDI drawings of draw_stock_icon stand in. */
+static struct icon *stock_icon(int id, int size)
+{
+    static HINSTANCE user;
+    if (!user)
+        user = GetModuleHandleA("USER32.DLL");
+    if (id < 0x7F00 || id > 0x7F05)
+        id = 0x7F00;
+    int s = size <= 16 ? 16 : 32;
+    return I(load_icon(user, MAKEINTRESOURCEA(id), s, s, 1));
+}
+
+/* an icon loaded from a resource, again at another size: what Windows
+ * draws on title bars and task buttons from a program's 32x32 icon. The
+ * same icon if there is no better image (or the module is another
+ * process's). */
+static struct icon *icon_at_size(struct icon *ic, int cx, int cy)
+{
+    if (!ic->id || ic->cursor || (ic->w == cx && ic->h == cy) || (ic->pid && ic->pid != ME()))
+        return ic;
+    struct icon *o = I(load_icon(ic->inst, MAKEINTRESOURCEA(ic->id), cx, cy, 1));
+    return o && o->w == cx ? o : ic;
+}
+
+/* RegisterClass: the small icon of a class that names only a big one */
+HICON icon_small_of(HICON big)
+{
+    struct icon *ic = I(big);
+    if (!ic)
+        return big;                     /* a system icon: drawn at any size */
+    struct icon *s = icon_at_size(ic, 16, 16);
+    return s == ic ? big : (HICON)(ICON_BASE + (u32)(s - icons) * 4);
 }
 
 EXPORT HICON WINAPI LoadIconA(HINSTANCE h, LPCSTR name)
@@ -390,6 +454,8 @@ EXPORT BOOL WINAPI GetIconInfo(HICON h, ICONINFO *ii)
     struct icon *ic = I(h);
     memset(ii, 0, sizeof *ii);
     ii->fIcon = TRUE;
+    if (!ic && stock_id(h))
+        ic = stock_icon(stock_id(h), 32);
     if (!ic)
         return stock_id(h) != 0;
     ii->fIcon = !ic->cursor;
@@ -406,9 +472,15 @@ EXPORT BOOL WINAPI DrawIconEx(HDC dc, int x, int y, HICON h, int cx, int cy, UIN
     int id = stock_id(h);
     if (!ic && !id)
         return FALSE;
+    if (!ic)
+        ic = stock_icon(id, cx ? cx : 32);
     int w = ic ? ic->w : 32, ht = ic ? ic->h : 32;
     if (!cx) cx = (f & DI_DEFAULTSIZE) ? 32 : w;
     if (!cy) cy = (f & DI_DEFAULTSIZE) ? 32 : ht;
+    if (ic && (cx != w || cy != ht)) {
+        ic = icon_at_size(ic, cx, cy);
+        w = ic->w, ht = ic->h;
+    }
     if (!(f & DI_NORMAL))
         f |= DI_NORMAL;
     HDC tgt = dc;

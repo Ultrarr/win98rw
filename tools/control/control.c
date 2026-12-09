@@ -1779,6 +1779,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE prev, LPSTR cmd, int show)
     wc.hInstance = hi;
     wc.hCursor = LoadCursorA(NULL, (LPCSTR)IDC_ARROW);
     wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+    wc.hIcon = LoadIconA(hi, MAKEINTRESOURCEA(IDI_CONTROL));
     wc.lpszClassName = "W98RWControl";
     if (!RegisterClassA(&wc))
         return 1;

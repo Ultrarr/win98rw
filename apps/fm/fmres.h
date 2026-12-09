@@ -63,4 +63,7 @@
 
 #define IDS_COUNT           70
 
+/* the program icon (icons/app-fm.ico) */
+#define IDI_FM              1
+
 #endif

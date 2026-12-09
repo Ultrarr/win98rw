@@ -4,6 +4,21 @@
 #pragma code_page(65001)
 #include "shellres.h"
 
+IDI_SHELL ICON "icons/app-shell.ico"
+IDI_START ICON "icons/shell-start.ico"
+IDI_COMPUTER ICON "icons/my-computer.ico"
+IDI_CONTROL ICON "icons/control-panel.ico"
+IDI_DOS ICON "icons/dos-prompt.ico"
+IDI_RUN ICON "icons/run.ico"
+IDI_SHUTDOWN ICON "icons/shut-down.ico"
+IDI_GROUP ICON "icons/program-group.ico"
+IDI_GAMES ICON "icons/games-group.ico"
+IDI_NOTEPAD ICON "icons/notepad.ico"
+IDI_FM ICON "icons/app-fm.ico"
+IDI_REGEDIT ICON "icons/app-regedit.ico"
+IDI_LANG_EN ICON "icons/tray-lang-en-us.ico"
+IDI_LANG_RU ICON "icons/tray-lang-ru.ico"
+
 LANGUAGE 0x09, 0x01
 STRINGTABLE
 BEGIN

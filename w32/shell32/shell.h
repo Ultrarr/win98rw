@@ -31,8 +31,13 @@ static inline const char *strchr_(const char *s, int c)
 LPITEMIDLIST pidl_of_path(const char *path);
 int is_dir_(const char *p);
 
-/* the shell's own icons (fileinfo.c): folder, document, program, drive */
-enum { SI_DOC, SI_FOLDER, SI_PROGRAM, SI_DRIVE, SI_FLOPPY, SI_N };
+/* the shell's own icons (fileinfo.c): the order of the system image list.
+ * Each is ICON resource SI_ICON_BASE + its number in shell32.rc. */
+enum { SI_DOC, SI_FOLDER, SI_PROGRAM, SI_DRIVE, SI_FLOPPY, SI_FOLDER_OPEN, SI_CDROM, SI_REMOVABLE,
+       SI_RAMDISK, SI_FLOPPY525, SI_MYCOMPUTER, SI_DESKTOP, SI_DOS, SI_BATCH, SI_TEXT, SI_SETTINGS,
+       SI_SYSTEM, SI_LIBRARY, SI_REGISTRY, SI_IMAGE, SI_WAVE, SI_MUSIC, SI_MIDI, SI_VIDEO,
+       SI_ARCHIVE, SI_FONT, SI_HELP, SI_CDAUDIO, SI_N };
+#define SI_ICON_BASE 200
 HICON shell_icon(int which, int small);
 
 /* resources (shell32.rc) */

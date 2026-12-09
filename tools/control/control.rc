@@ -4,6 +4,8 @@
 #pragma code_page(65001)
 #include "cplres.h"
 
+IDI_CONTROL ICON "icons/control-panel.ico"
+
 LANGUAGE 0x09, 0x01
 STRINGTABLE
 BEGIN
