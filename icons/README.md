@@ -68,10 +68,14 @@ have the I-beam.
 | `cur-appstarting` | APPSTARTING 32650 | 0,0 |
 | `cur-help` | HELP 32651 | 0,0 |
 
-`cur-wait.ani` (8 frames, 8/60 s each) is `IDC_WAIT` as well, as an
-`RT_ANICURSOR` resource of the same id: `LoadCursor` takes the animated
-one first, the plain `cur-wait` stays for programs that read the
-`RT_CURSOR` resource. Animated pointers (resources, or `.ani` files through
+`cur-wait.ani` and `cur-appstarting.ani` (8 frames, 8/60 s each; only the
+sand moves) are `IDC_WAIT` and `IDC_APPSTARTING` as well, as
+`RT_ANICURSOR` resources of the same ids: `LoadCursor` takes the animated
+one first, the plain `.cur` stays for programs that read the `RT_CURSOR`
+resource. The starting pointer is also USER32's start feedback, as in
+Windows: when the shell starts a program (`W98RW_StartFeedback`), the
+arrow is `IDC_APPSTARTING` until that program first looks for input, ends,
+or 5 s pass (`w32/user32/msg.c`). Animated pointers (resources, or `.ani` files through
 `LoadCursorFromFile` / `LoadImage(LR_LOADFROMFILE)`) play their frames with
 the header's rate and the optional `rate` and `seq` chunks: the step moves
 on whenever any thread looks for messages and its time has come

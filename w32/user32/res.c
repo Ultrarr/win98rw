@@ -856,8 +856,23 @@ static void cursor_show(struct icon *ic)
         gdi_cursor_shape(NULL, NULL, 0, 0);
 }
 
+/* the arrow and the starting pointer, for start feedback (msg.c) */
+static HCURSOR fb_arrow, fb_start;
+static int fb_shown;
+
 EXPORT HCURSOR WINAPI SetCursor(HCURSOR c)
 {
+    if (c && (fb_shown || start_feedback())) {
+        if (!fb_arrow) {
+            fb_arrow = sys_cursor(32512);
+            fb_start = sys_cursor(32650);
+        }
+        fb_shown = start_feedback();
+        if (c == fb_arrow && fb_shown)
+            c = fb_start;
+        else if (c == fb_start && cur_cursor == fb_start && !fb_shown)
+            c = fb_arrow;
+    }
     HCURSOR o = cur_cursor;
     if (c == o && !cur_none == !!c)
         return o;
@@ -881,6 +896,11 @@ EXPORT HCURSOR WINAPI SetCursor(HCURSOR c)
  * one after (INFINITE: the pointer is not animated) */
 DWORD cursor_tick(void)
 {
+    if (fb_shown && !start_feedback()) {
+        fb_shown = 0;                   /* the program is up: the arrow again */
+        if (cur_cursor == fb_start)
+            SetCursor(fb_arrow);
+    }
     DWORD due = cur_due;
     if (!due)
         return INFINITE;

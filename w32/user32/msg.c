@@ -1771,6 +1771,38 @@ EXPORT DWORD WINAPI MsgWaitForMultipleObjectsEx(DWORD n, const HANDLE *h, DWORD 
 static DWORD idle_pids[MAX_IDLE];
 static DWORD idle_last;             /* the one that went idle last: nothing to note */
 
+/* Start feedback, as in Windows: from W98RW_StartFeedback (the shell, as
+ * it starts a program) until that program first looks for input, ends or
+ * 5 s pass, the arrow is the "starting" pointer (res.c, SetCursor) */
+#define FEEDBACK_MS 5000
+static DWORD fb_pid, fb_until;
+
+int start_feedback(void)
+{
+    DWORD p = fb_pid;
+    if (!p)
+        return 0;
+    int on = (int)(GetTickCount() - fb_until) < 0;
+    for (int i = 0; on && i < MAX_IDLE; i++)
+        if (idle_pids[i] == p)
+            on = 0;
+    if (!on)
+        fb_pid = 0;
+    return on;
+}
+
+EXPORT void WINAPI W98RW_StartFeedback(DWORD pid)
+{
+    if (!pid)
+        return;
+    for (int i = 0; i < MAX_IDLE; i++)
+        if (idle_pids[i] == pid)
+            return;                     /* already took input */
+    fb_until = GetTickCount() + FEEDBACK_MS;
+    fb_pid = pid;
+    SetCursor(GetCursor());             /* the arrow becomes the starting pointer now */
+}
+
 static void input_idle(void)
 {
     DWORD p = ME();
@@ -1970,6 +2002,8 @@ void msg_end(DWORD pid, DWORD tid)
                 idle_pids[i] = 0;
         if (idle_last == pid)
             idle_last = 0;
+        if (fb_pid == pid)
+            fb_pid = 0;                 /* ended before it took input */
     }
     for (int i = 0; i < qlen; i++)
         if (ENDED(qpid[(qhead + i) % QLEN], qtid[(qhead + i) % QLEN]))
