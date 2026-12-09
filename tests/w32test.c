@@ -751,6 +751,22 @@ static void long_names(void)
     if (h == INVALID_HANDLE_VALUE || !ReadFile(h, b, sizeof b, &w, NULL) || w != 4 || !same(b, "two!", 4))
         fail(87, "a long-named file opened by its long name");
     CloseHandle(h);
+    /* Windows 98's answers installers count on: a directory that is
+     * there, the attributes with the size, the list of drive roots */
+    if (CreateDirectoryA(dir, NULL) || GetLastError() != ERROR_ALREADY_EXISTS)
+        fail(100, "CreateDirectory on a directory that is there: ERROR_ALREADY_EXISTS");
+    WIN32_FILE_ATTRIBUTE_DATA fa;
+    if (!GetFileAttributesExA(f2, GetFileExInfoStandard, &fa) || fa.nFileSizeLow != 4 ||
+        (fa.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+        fail(100, "GetFileAttributesEx gives the size");
+    char roots[128];
+    DWORD rn = GetLogicalDriveStringsA(sizeof roots, roots);
+    int has_c = 0;
+    for (DWORD i = 0; i + 3 < rn; i += 4)
+        if (same(roots + i, "C:\\", 4))
+            has_c = 1;
+    if (!rn || rn >= sizeof roots || !has_c || GetLogicalDriveStringsA(1, roots) != rn + 1)
+        fail(100, "GetLogicalDriveStrings lists C:\\ and asks for room");
     if (CreateFileA(f1, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL) != INVALID_HANDLE_VALUE ||
         GetLastError() != ERROR_FILE_EXISTS)
         fail(87, "CREATE_NEW on a long name that is there");

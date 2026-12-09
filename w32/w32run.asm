@@ -25,6 +25,9 @@ start:
         mov     bx, 1000h
         int     21h
         mov     [rmseg], cs
+        mov     ax, 2524h               ; critical errors: fail the call
+        mov     dx, crit                ; instead of the shell's prompt
+        int     21h                     ; on the text screen
         mov     ax, [2Ch]
         mov     [envseg], ax
 
@@ -303,6 +306,16 @@ pm_fail:
         call    pstr
         mov     ah, 4Ch
         int     21h
+
+; INT 24h: a Win32 program sees a DOS critical error (no disk in the
+; drive) as a failed call. Fail when DOS allows it, else ignore.
+crit:   mov     al, 3
+        test    ah, 8
+        jnz     .r
+        test    ah, 20h
+        jz      .r
+        mov     al, 0
+.r:     iret
 
 pstr:   push    ax
 .p:     lodsb

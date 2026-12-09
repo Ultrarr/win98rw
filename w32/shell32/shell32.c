@@ -175,6 +175,16 @@ static int shell_exec(HWND h, const char *verb, const char *file, const char *pa
         return SE_ERR_FNF;
     }
 found:
+    if (ext_of(path) && ieq(ext_of(path), ".lnk") && (!verb || ieq(verb, "open"))) {
+        /* a shell link (link.c): its target, with its arguments and folder */
+        static char t[MAX_PATH], a[MAX_PATH], d[MAX_PATH];
+        int s;
+        if (!lnk_read(path, t, a, d, &s))
+            return SE_ERR_FNF;
+        if (params && *params)
+            strncpy_(a, params, sizeof a);
+        return shell_exec(h, NULL, t, a, d[0] ? d : dir, show == SW_SHOWNORMAL && s ? s : show, proc);
+    }
     if (is_dir(path)) {
         snprintf_(line, sizeof line, "FM.EXE \"%s\"", path);
         return run(line, NULL, show, proc);
@@ -430,9 +440,9 @@ EXPORT LPITEMIDLIST WINAPI ILClone(LPCITEMIDLIST l)
 EXPORT LPITEMIDLIST WINAPI ILCombine(LPCITEMIDLIST a, LPCITEMIDLIST b)
 {
     char pa[MAX_PATH], pb[MAX_PATH];
-    if (!a)
+    if (!a || *(const u16 *)a == 0)
         return ILClone(b);
-    if (!b)
+    if (!b || *(const u16 *)b == 0)
         return ILClone(a);
     if (!SHGetPathFromIDListA(a, pa) || !SHGetPathFromIDListA(b, pb))
         return NULL;
@@ -536,7 +546,6 @@ EXPORT HRESULT WINAPI SHGetMalloc(LPMALLOC *m)
     return get(1, m);
 }
 
-EXPORT HRESULT WINAPI SHGetDesktopFolder(IShellFolder **f) { *f = NULL; return E_NOTIMPL; }
 EXPORT HRESULT WINAPI SHGetInstanceExplorer(IUnknown **u) { *u = NULL; return E_FAIL; }
 
 /* ---------------------------------------------------- small shell calls */
@@ -611,10 +620,16 @@ EXPORT LPWSTR *WINAPI CommandLineToArgvW(LPCWSTR cmd, int *argc)
 
 /* ------------------------------------------------------------- DllMain */
 
+/* SHELL32 imports COMCTL32 as Windows' does, so a program that loads
+ * only SHELL32 still finds the common controls' window classes (Diablo's
+ * installer makes a SysTreeView32 without calling InitCommonControls) */
+
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
 {
-    if (why == DLL_PROCESS_ATTACH)
+    if (why == DLL_PROCESS_ATTACH) {
         shell_inst = h;
+        InitCommonControls();
+    }
     return TRUE;
 }
 

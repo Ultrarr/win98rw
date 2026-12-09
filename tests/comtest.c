@@ -9,7 +9,8 @@
  * DLLs' version resources; the WebBrowser control (SHDOCVW.DLL) embedded
  * in place as Winamp's Minibrowser does it; structured storage; type
  * libraries; what MFC programs take from SHLWAPI, OLEDLG and OLEAUT32
- * (paths, the OLE dialogs, dates, colours). Prints "COMTEST: PASS"; the
+ * (paths, the OLE dialogs, dates, colours); shell links (.lnk files) and
+ * the desktop folder as installers use them. Prints "COMTEST: PASS"; the
  * exit code is the number of the failed check. /T also sends the result line to the QEMU debug
  * console.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -20,6 +21,7 @@
 #include <ocidl.h>
 #include <olectl.h>
 #include <exdisp.h>
+#include <shlobj.h>
 #include <initguid.h>
 #include <mmsystem.h>
 #include <ddraw.h>
@@ -873,6 +875,70 @@ static void typelibs(void)
     DeleteFileA(path);
 }
 
+/* 30: a shell link as installers make one (Diablo's): CLSID_ShellLink,
+ * IShellLink::Set*, IPersistFile::Save; then loaded back. 31: the desktop
+ * folder lists the drives. */
+static void shell_bits(void)
+{
+    static const WCHAR wpath[] = L"C:\\COMLINK.LNK";
+    IShellLinkA *sl = NULL;
+    IPersistFile *pf = NULL;
+    char buf[MAX_PATH];
+    HRESULT hr;
+
+    CHECK(30, SUCCEEDED(CoInitialize(NULL)), "CoInitialize", 0);
+    hr = CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkA, (void **)&sl);
+    CHECK(30, hr == S_OK && sl, "CoCreateInstance(CLSID_ShellLink)", hr);
+    IShellLinkA_SetPath(sl, "C:\\WINDOWS\\SHELL.EXE");
+    IShellLinkA_SetArguments(sl, "/x 1");
+    IShellLinkA_SetWorkingDirectory(sl, "C:\\WINDOWS");
+    IShellLinkA_SetDescription(sl, "Shell");
+    hr = IShellLinkA_QueryInterface(sl, &IID_IPersistFile, (void **)&pf);
+    CHECK(30, hr == S_OK && pf, "IPersistFile", hr);
+    hr = IPersistFile_Save(pf, wpath, TRUE);
+    CHECK(30, hr == S_OK && GetFileAttributesA("C:\\COMLINK.LNK") != INVALID_FILE_ATTRIBUTES, "Save", hr);
+    IPersistFile_Release(pf);
+    IShellLinkA_Release(sl);
+
+    sl = NULL;
+    pf = NULL;
+    CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkA, (void **)&sl);
+    CHECK(30, sl && IShellLinkA_QueryInterface(sl, &IID_IPersistFile, (void **)&pf) == S_OK, "a second link", 0);
+    hr = IPersistFile_Load(pf, wpath, STGM_READ);
+    CHECK(30, hr == S_OK, "Load", hr);
+    buf[0] = 0;
+    IShellLinkA_GetPath(sl, buf, sizeof buf, NULL, 0);
+    CHECK(30, !lstrcmpiA(buf, "C:\\WINDOWS\\SHELL.EXE"), "GetPath after Load", 0);
+    IShellLinkA_GetArguments(sl, buf, sizeof buf);
+    CHECK(30, !strcmp(buf, "/x 1"), "GetArguments after Load", 0);
+    IShellLinkA_GetWorkingDirectory(sl, buf, sizeof buf);
+    CHECK(30, !lstrcmpiA(buf, "C:\\WINDOWS"), "GetWorkingDirectory after Load", 0);
+    IPersistFile_Release(pf);
+    IShellLinkA_Release(sl);
+    DeleteFileA("C:\\COMLINK.LNK");
+
+    IShellFolder *desk = NULL;
+    IEnumIDList *en = NULL;
+    hr = SHGetDesktopFolder(&desk);
+    CHECK(31, hr == S_OK && desk, "SHGetDesktopFolder", hr);
+    hr = IShellFolder_EnumObjects(desk, NULL, SHCONTF_FOLDERS, &en);
+    CHECK(31, hr == S_OK && en, "EnumObjects", hr);
+    int found_c = 0;
+    LPITEMIDLIST id;
+    ULONG got;
+    while (IEnumIDList_Next(en, 1, &id, &got) == S_OK && got == 1) {
+        STRRET sr;
+        if (IShellFolder_GetDisplayNameOf(desk, id, SHGDN_FORPARSING, &sr) == S_OK && sr.uType == STRRET_CSTR &&
+            !lstrcmpiA(sr.cStr, "C:\\"))
+            found_c = 1;
+        CoTaskMemFree(id);
+    }
+    CHECK(31, found_c, "the desktop folder lists C:\\", 0);
+    IEnumIDList_Release(en);
+    IShellFolder_Release(desk);
+    CoUninitialize();
+}
+
 int main(int argc, char **argv)
 {
     for (int i = 1; i < argc; i++)
@@ -1059,6 +1125,7 @@ int main(int argc, char **argv)
     storage();
     mfc_bits();
     typelibs();
+    shell_bits();
 
     const char *ok = "COMTEST: PASS\r\n";
     fputs(ok, stdout);

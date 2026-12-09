@@ -53,7 +53,7 @@ trap 'rm -rf "$tmp"' EXIT
 # The test set: in C:\ (the current directory of the tests, and the
 # Windows directory: W98RW's configuration is the directory of W98RW.COM)
 set_files=(W98RW.COM W98RW.SYS W32RUN.COM NEWVM.COM DONE.COM
-    KERNEL32.DLL USER32.DLL GDI32.DLL ADVAPI32.DLL MSVCRT.DLL COMCTL32.DLL COMDLG32.DLL SHELL32.DLL OLE32.DLL OLEAUT32.DLL
+    KERNEL32.DLL USER32.DLL GDI32.DLL ADVAPI32.DLL MSVCRT.DLL CRTDLL.DLL COMCTL32.DLL COMDLG32.DLL SHELL32.DLL OLE32.DLL OLEAUT32.DLL
     VERSION.DLL WSOCK32.DLL WINSPOOL.DRV CFGMGR32.DLL SETUPAPI.DLL SHLWAPI.DLL OLEDLG.DLL SHDOCVW.DLL W16HOST.DLL
     SYS1251.FON SYS1252.FON OEM866.FON OEM437.FON
     WINMM.DLL DSOUND.DLL DINPUT.DLL DINPUT8.DLL DDRAW.DLL D3DIM.DLL D3D8.DLL D3D9.DLL D3DRM.DLL D3DXOF.DLL
@@ -112,7 +112,8 @@ cp "$root/build/dos4gw/WMAKE.EXE" "$root/build/dos4gw/DOS4GW.EXE" "$set/W4G/"
 # DRVINST installs TESTDRV.INF (TESTVXD.VXD as the driver of the Sound
 # Blaster node) into SYSTEM.INI and the base registry (SYSTEM.DAT and
 # USER.DAT from tests/registry/base.reg), DIRECTX.INF the DirectX
-# version and COM classes, SHDOCVW.INF the WebBrowser control and
+# version and COM classes, SHDOCVW.INF the WebBrowser control,
+# SHELL32.INF the shell link class and
 # SETTINGS.INF a win98rw setting the kernel must find (docs/SETTINGS.md).
 win="$tmp/win"; src="$tmp/src"
 mkdir -p "$win" "$src"
@@ -122,6 +123,7 @@ cp "$b/SYSTEM.DAT" "$b/USER.DAT" "$win/"
 "$b/host/drvinst" /Q /D "$win" "$src/TESTDRV.INF" '*PNPB003'
 "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/directx/DIRECTX.INF"
 "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/shdocvw/SHDOCVW.INF"
+"$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/shell32/SHELL32.INF"
 "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/tests/registry/SETTINGS.INF"
 cp -r "$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT" "$win/SYSTEM" "$win/INF" "$set/"
 

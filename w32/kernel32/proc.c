@@ -39,7 +39,11 @@ static const volatile struct {
     u32 input;                      /* the kernel's input queue: its next event number */
 } *hint;
 
-#define LOADER_STACK 0xAFFE0000u    /* 64 KiB at the top of a new process */
+/* 64 KiB for a new process until its program runs: the DLLs' DllMain
+ * runs on it, so it is below 2 GiB, where Windows 98 keeps a process's
+ * own memory (Diablo's STORM.DLL tells its list ends from pointers by
+ * the sign of ~address) */
+#define LOADER_STACK 0x7FFE0000u
 
 int k32_have_vendor(void) { return have_vendor; }
 

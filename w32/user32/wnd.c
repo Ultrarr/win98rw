@@ -1275,6 +1275,11 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
     wnd_init();
     struct cls *c = cls_find(cname);
     if (!c) {
+        /* on the debug console: which class a program expected */
+        if (IS_INTRESOURCE(cname))
+            dbgout("user32: no window class #%x\n", (unsigned)(UINT_PTR)cname);
+        else
+            dbgout("user32: no window class \"%s\"\n", cname);
         SetLastError(ERROR_CANNOT_FIND_WND_CLASS);
         return NULL;
     }
