@@ -4,6 +4,7 @@
  * sent messages, timers, the shell hook, scroll bars, the EDIT, BUTTON,
  * LISTBOX and COMBOBOX controls, MessageBox closed by a timer pressing Enter, and
  * menus (a menu bar, popups, the keyboard, templates, the system menu),
+ * pointers (the animated IDC_WAIT, an .ANI file), OLE32's DoDragDrop,
  * a second GUITEST as a child process (/P) with a window of its own, a
  * failing one (/F) and the box that says so, and a second thread with a
  * window and a message loop; a program that stops responding (/H):
@@ -17,6 +18,14 @@
 #include <windows.h>
 
 static int imin_(int a, int b) { return a < b ? a : b; }
+void *memcpy(void *d, const void *s, size_t n)   /* -nostdlib: the compiler's copies come here */
+{
+    BYTE *o = d;
+    const BYTE *i = s;
+    while (n--)
+        *o++ = *i++;
+    return d;
+}
 static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
 static int same(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
 static int same_prefix(const char *s, const char *p) { while (*p && *p == *s) p++, s++; return !*p; }
@@ -884,6 +893,149 @@ static void test_depths(HWND w, int testmode)
     ReleaseDC(w, dc);
 }
 
+/* ------------------------------------------------ pointers, drag and drop */
+
+/* a .CUR file in memory: one 32x32 1-bit image, hot spot hx, hy, a
+ * filled square of side n in the corner (to tell the frames apart) */
+static int make_cur(BYTE *o, int hx, int hy, int n)
+{
+    const int bits = 40 + 8 + 128 + 128;
+    BYTE *p = o;
+    WORD hd[3] = { 0, 2, 1 };
+    memcpy(p, hd, 6); p += 6;
+    p[0] = 32; p[1] = 32; p[2] = 2; p[3] = 0;
+    *(WORD *)(p + 4) = (WORD)hx; *(WORD *)(p + 6) = (WORD)hy;
+    *(DWORD *)(p + 8) = bits; *(DWORD *)(p + 12) = 22;
+    p += 16;
+    BITMAPINFOHEADER bh = { sizeof bh, 32, 64, 1, 1, BI_RGB, 0, 0, 0, 2, 0 };
+    memcpy(p, &bh, sizeof bh); p += sizeof bh;
+    DWORD pal[2] = { 0, 0xFFFFFF };
+    memcpy(p, pal, 8); p += 8;
+    for (int y = 0; y < 32; y++)            /* XOR: white square, bottom up */
+        *(DWORD *)(p + y * 4) = 31 - y < n ? 0xFF : 0;
+    p += 128;
+    for (int y = 0; y < 32; y++)            /* AND: transparent but the square */
+        *(DWORD *)(p + y * 4) = 31 - y < n ? 0xFFFFFF00 : 0xFFFFFFFF;
+    p += 128;
+    return (int)(p - o);
+}
+
+static BYTE *chunk(BYTE *p, const char *id, const void *data, DWORD n)
+{
+    memcpy(p, id, 4);
+    *(DWORD *)(p + 4) = n;
+    memcpy(p + 8, data, n);
+    return p + 8 + ((n + 1) & ~1u);
+}
+
+static void test_cursors(void)
+{
+    HCURSOR wait = LoadCursorA(NULL, (LPCSTR)IDC_WAIT), arrow = LoadCursorA(NULL, (LPCSTR)IDC_ARROW);
+    ICONINFO ii;
+    if (!wait || !arrow || wait == arrow || !GetIconInfo(wait, &ii) || ii.fIcon)
+        fail(119, "LoadCursor(IDC_WAIT)");
+    DeleteObject(ii.hbmColor);
+    DeleteObject(ii.hbmMask);
+    HCURSOR old = SetCursor(wait);
+    if (GetCursor() != wait)
+        fail(119, "SetCursor of the animated pointer");
+    Sleep(300);
+    pump();                                 /* its steps go on: nothing to see from here, nothing must break */
+    SetCursor(old);
+
+    /* an .ANI file: 2 frames, 3 steps (rate, seq), written and loaded back */
+    static BYTE f[2048], cur[400];
+    BYTE *p = f + 12;
+    DWORD anih[9] = { 36, 2, 3, 32, 32, 1, 1, 6, 3 };   /* AF_ICON | AF_SEQUENCE */
+    DWORD rate[3] = { 6, 12, 6 }, seq[3] = { 0, 1, 0 };
+    p = chunk(p, "anih", anih, sizeof anih);
+    p = chunk(p, "rate", rate, sizeof rate);
+    p = chunk(p, "seq ", seq, sizeof seq);
+    BYTE *list = p;
+    memcpy(p, "LIST", 4);
+    memcpy(p + 8, "fram", 4);
+    p += 12;
+    int n = make_cur(cur, 3, 4, 4);
+    p = chunk(p, "icon", cur, (DWORD)n);
+    n = make_cur(cur, 5, 6, 8);
+    p = chunk(p, "icon", cur, (DWORD)n);
+    *(DWORD *)(list + 4) = (DWORD)(p - list - 8);
+    memcpy(f, "RIFF", 4);
+    *(DWORD *)(f + 4) = (DWORD)(p - f - 8);
+    memcpy(f + 8, "ACON", 4);
+    HANDLE h = CreateFileA("C:\\GUITEST.ANI", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    DWORD wr;
+    if (h == INVALID_HANDLE_VALUE || !WriteFile(h, f, (DWORD)(p - f), &wr, NULL))
+        fail(120, "writing C:\\GUITEST.ANI");
+    CloseHandle(h);
+    HCURSOR a = LoadCursorFromFileA("C:\\GUITEST.ANI");
+    if (!a || !GetIconInfo(a, &ii) || ii.fIcon || ii.xHotspot != 3 || ii.yHotspot != 4)
+        fail(120, "LoadCursorFromFile of an .ANI");
+    DeleteObject(ii.hbmColor);
+    DeleteObject(ii.hbmMask);
+    HCURSOR b = LoadImageA(NULL, "C:\\GUITEST.ANI", IMAGE_CURSOR, 0, 0, LR_LOADFROMFILE);
+    old = SetCursor(b);
+    Sleep(250);
+    pump();
+    SetCursor(old);
+    if (!b || !DestroyCursor(a) || !DestroyCursor(b))
+        fail(120, "LoadImage(LR_LOADFROMFILE) of an .ANI");
+    DeleteFileA("C:\\GUITEST.ANI");
+    note("pointers: IDC_WAIT animated, .ANI with rate and seq");
+}
+
+/* OLE32's DoDragDrop (LoadLibrary: GUITEST links only the three system
+ * DLLs) from a source that drops at its third look, on a target window */
+static int dt_enter, dt_over, dt_leave, dt_drop, ds_feedback;
+static int ds_looks;
+static HRESULT STDMETHODCALLTYPE x_qi(void *t, REFIID r, void **o) { *o = t; return S_OK; }
+static ULONG STDMETHODCALLTYPE x_ref(void *t) { return 1; }
+static HRESULT STDMETHODCALLTYPE ds_query(void *t, BOOL esc, DWORD keys) { return ++ds_looks >= 3 ? DRAGDROP_S_DROP : S_OK; }
+static HRESULT STDMETHODCALLTYPE ds_feedback_(void *t, DWORD e) { ds_feedback++; return DRAGDROP_S_USEDEFAULTCURSORS; }
+static HRESULT STDMETHODCALLTYPE dt_enter_(void *t, void *d, DWORD k, POINTL p, DWORD *e) { dt_enter++; *e &= DROPEFFECT_COPY; return S_OK; }
+static HRESULT STDMETHODCALLTYPE dt_over_(void *t, DWORD k, POINTL p, DWORD *e) { dt_over++; *e &= DROPEFFECT_COPY; return S_OK; }
+static HRESULT STDMETHODCALLTYPE dt_leave_(void *t) { dt_leave++; return S_OK; }
+static HRESULT STDMETHODCALLTYPE dt_drop_(void *t, void *d, DWORD k, POINTL p, DWORD *e) { dt_drop++; *e &= DROPEFFECT_COPY; return S_OK; }
+static void *ds_vt[] = { x_qi, x_ref, x_ref, ds_query, ds_feedback_ };
+static void *dt_vt[] = { x_qi, x_ref, x_ref, dt_enter_, dt_over_, dt_leave_, dt_drop_ };
+static void *do_vt[12] = { x_qi, x_ref, x_ref };     /* the data: never asked for here */
+static void *ds_obj = ds_vt, *dt_obj = dt_vt, *do_obj = do_vt;
+
+static void test_dragdrop(HWND w)
+{
+    HMODULE ole = LoadLibraryA("OLE32.DLL");
+    HRESULT (WINAPI *reg)(HWND, void *) = ole ? (void *)GetProcAddress(ole, "RegisterDragDrop") : NULL;
+    HRESULT (WINAPI *revoke)(HWND) = ole ? (void *)GetProcAddress(ole, "RevokeDragDrop") : NULL;
+    HRESULT (WINAPI *drag)(void *, void *, DWORD, DWORD *) = ole ? (void *)GetProcAddress(ole, "DoDragDrop") : NULL;
+    if (!reg || !revoke || !drag)
+        fail(121, "OLE32 drag and drop entry points");
+    if (reg(w, &dt_obj) != S_OK || reg(w, &dt_obj) != DRAGDROP_E_ALREADYREGISTERED)
+        fail(121, "RegisterDragDrop");
+    RECT r;
+    GetWindowRect(w, &r);
+    POINT was;
+    GetCursorPos(&was);
+    SetCursorPos((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+    DWORD e = 0;
+    HRESULT hr = drag(&do_obj, &ds_obj, DROPEFFECT_COPY | DROPEFFECT_MOVE, &e);
+    char b[96];
+    wsprintfA(b, "DoDragDrop %08x effect %d: enter %d over %d leave %d drop %d feedback %d",
+              (unsigned)hr, (int)e, dt_enter, dt_over, dt_leave, dt_drop, ds_feedback);
+    if (hr != DRAGDROP_S_DROP || e != DROPEFFECT_COPY || dt_enter != 1 || dt_drop != 1 || dt_leave || !ds_feedback)
+        fail(121, b);
+    note(b);
+    if (revoke(w) != S_OK || revoke(w) != DRAGDROP_E_NOTREGISTERED)
+        fail(121, "RevokeDragDrop");
+    /* nothing under the pointer: cancelled */
+    ds_looks = 0;
+    SetCursorPos(1, 1);
+    hr = drag(&do_obj, &ds_obj, DROPEFFECT_COPY, &e);
+    if (hr != DRAGDROP_S_CANCEL || e != DROPEFFECT_NONE)
+        fail(121, "DoDragDrop without a target");
+    SetCursorPos(was.x, was.y);
+    FreeLibrary(ole);
+}
+
 static int cb_saw(int code)
 {
     for (int i = 0; i < cb_n; i++)
@@ -1202,6 +1354,8 @@ void __stdcall start(void)
         fail(37, "LISTBOX keyboard");
     pump();
     test_combo(w, inst);
+    test_cursors();
+    test_dragdrop(w);
 
     /* MessageBox: a timer presses Enter on the focused (second) button */
     SetTimer(NULL, 0, 100, press_enter);

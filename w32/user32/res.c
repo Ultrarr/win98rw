@@ -132,12 +132,23 @@ static BYTE *read_file(LPCSTR name, DWORD *size)
 /* inst and id: the resource it was loaded from (0: made some other way).
  * pid: the process whose own module (EXE or private DLL) it came from; it
  * goes when that process ends. 0: a system DLL's or made by a program. */
-/* cbits: a cursor's 32x32 AND and XOR masks for GDI32 (W98RW_GdiCursorShape) */
-struct icon { int used, shared, w, h, hx, hy, cursor; HBITMAP color, mask; HINSTANCE inst; u32 id; DWORD pid; u8 *cbits; };
+/* cbits: a cursor's 32x32 AND and XOR masks for GDI32 (W98RW_GdiCursorShape);
+ * ani: an animated cursor's steps (the icon itself is its first frame) */
+#define ANI_MAX 64
+struct ani {
+    int steps, frames;
+    u8 *bits;                           /* 256 bytes a frame */
+    short hx[ANI_MAX], hy[ANI_MAX];     /* each frame's hot spot */
+    u8 frame[ANI_MAX];                  /* each step's frame */
+    WORD ms[ANI_MAX];                   /* and how long it shows */
+};
+struct icon { int used, shared, w, h, hx, hy, cursor; HBITMAP color, mask; HINSTANCE inst; u32 id; DWORD pid; u8 *cbits; struct ani *ani; };
 #define MAX_ICONS 256
 #define ICON_BASE 0x62000u
 #define STOCK_BASE 0x61000u
 static struct icon icons[MAX_ICONS];
+static void ani_free(struct ani *a);
+static HCURSOR ani_load(const BYTE *f, DWORD size);
 
 static struct icon *I(HICON h)
 {
@@ -150,7 +161,7 @@ static HICON new_icon(HBITMAP color, HBITMAP mask, int w, int h, int cursor, int
 {
     for (int i = 0; i < MAX_ICONS; i++)
         if (!icons[i].used) {
-            struct icon x = { 1, 0, w, h, hx, hy, cursor, color, mask, NULL, 0, 0, NULL };
+            struct icon x = { 1, 0, w, h, hx, hy, cursor, color, mask, NULL, 0, 0, NULL, NULL };
             icons[i] = x;
             return (HICON)(ICON_BASE + i * 4);
         }
@@ -282,12 +293,20 @@ static HICON load_image(HINSTANCE inst, LPCSTR name, int cx, int cy, int shared,
             if (icons[i].used && icons[i].shared && icons[i].inst == inst && icons[i].id == (u32)name &&
                 icons[i].pid == pid && icons[i].cursor == cursor && icons[i].w == (cx ? cx : 32))
                 return (HICON)(ICON_BASE + i * 4);
-    HRSRC r = FindResourceA(inst, name, (LPCSTR)(cursor ? RT_GROUP_CURSOR : RT_GROUP_ICON));
-    BYTE *dir = r ? LoadResource(inst, r) : NULL;
-    int id = dir ? LookupIconIdFromDirectoryEx(dir, !cursor, cx, cy, 0) : -1;
-    r = id >= 0 ? FindResourceA(inst, MAKEINTRESOURCEA(id), (LPCSTR)(cursor ? RT_CURSOR : RT_ICON)) : NULL;
-    BYTE *p = r ? LoadResource(inst, r) : NULL;
-    HICON h = p ? CreateIconFromResourceEx(p, SizeofResource(inst, r), !cursor, 0x30000, cx, cy, 0) : NULL;
+    HICON h = NULL;
+    HRSRC r = cursor ? FindResourceA(inst, name, (LPCSTR)RT_ANICURSOR) : NULL;   /* an animated one first */
+    if (r) {
+        BYTE *a = LoadResource(inst, r);
+        h = a ? ani_load(a, SizeofResource(inst, r)) : NULL;
+    }
+    if (!h) {
+        r = FindResourceA(inst, name, (LPCSTR)(cursor ? RT_GROUP_CURSOR : RT_GROUP_ICON));
+        BYTE *dir = r ? LoadResource(inst, r) : NULL;
+        int id = dir ? LookupIconIdFromDirectoryEx(dir, !cursor, cx, cy, 0) : -1;
+        r = id >= 0 ? FindResourceA(inst, MAKEINTRESOURCEA(id), (LPCSTR)(cursor ? RT_CURSOR : RT_ICON)) : NULL;
+        BYTE *p = r ? LoadResource(inst, r) : NULL;
+        h = p ? CreateIconFromResourceEx(p, SizeofResource(inst, r), !cursor, 0x30000, cx, cy, 0) : NULL;
+    }
     struct icon *ic = I(h);
     if (ic && IS_INTRESOURCE(name)) {
         ic->shared = shared;
@@ -306,6 +325,7 @@ void icons_end(DWORD pid)
             DeleteObject(icons[i].color);
             DeleteObject(icons[i].mask);
             mem_free(icons[i].cbits);
+            ani_free(icons[i].ani);
             icons[i].used = 0;
         }
 }
@@ -491,6 +511,7 @@ EXPORT BOOL WINAPI DestroyIcon(HICON h)
     DeleteObject(ic->color);
     DeleteObject(ic->mask);
     mem_free(ic->cbits);
+    ani_free(ic->ani);
     ic->used = 0;
     return TRUE;
 }
@@ -690,47 +711,150 @@ EXPORT HCURSOR WINAPI LoadCursorW(HINSTANCE h, LPCWSTR name)
     return LoadCursorA(h, a);
 }
 
-/* a .CUR file, or the first frame of an animated .ANI one */
+/* a cursor from the bytes of a .CUR file (or a .ICO one: hot spot 0, 0) */
+static HCURSOR cur_data(const BYTE *c, DWORD size)
+{
+    const WORD *d = (const WORD *)c;
+    if (!c || size < 22 || (d[1] != 1 && d[1] != 2) || !d[2])
+        return NULL;
+    /* the first image; the hotspot is in the entry, ahead of the bits in a resource */
+    DWORD len = *(DWORD *)(c + 14), off = *(DWORD *)(c + 18);
+    BYTE *r = off < size && len <= size - off ? mem_alloc(len + 4) : NULL;
+    if (!r)
+        return NULL;
+    *(WORD *)r = d[1] == 2 ? *(WORD *)(c + 10) : 0;
+    *(WORD *)(r + 2) = d[1] == 2 ? *(WORD *)(c + 12) : 0;
+    memcpy(r + 4, c + off, len);
+    HCURSOR h = CreateIconFromResourceEx(r, len + 4, FALSE, 0x30000, 0, 0, 0);
+    mem_free(r);
+    return h;
+}
+
+static void ani_free(struct ani *a)
+{
+    if (a) {
+        mem_free(a->bits);
+        mem_free(a);
+    }
+}
+
+/* an animated cursor: a RIFF "ACON" file (or RT_ANICURSOR resource) with
+ * a header ("anih": frames, steps, the rate in 1/60 s, flags), the frames
+ * as .CUR or .ICO files ("icon" chunks in a LIST "fram"), and optionally
+ * each step's rate ("rate") and frame ("seq "). The handle is the first
+ * frame's cursor with the steps attached; SetCursor plays them. */
+static HCURSOR ani_load(const BYTE *f, DWORD size)
+{
+    if (size < 12 || memcmp(f, "RIFF", 4) || memcmp(f + 8, "ACON", 4))
+        return NULL;
+    DWORD end = *(const DWORD *)(f + 4);
+    end = end < size - 8 ? end + 8 : size;
+    const DWORD *hdr = NULL, *rate = NULL, *seq = NULL;
+    DWORD nrate = 0, nseq = 0, nf = 0, flen[ANI_MAX];
+    const BYTE *fr[ANI_MAX];
+    for (DWORD at = 12; at + 8 <= end; ) {
+        DWORD len = *(const DWORD *)(f + at + 4);
+        const BYTE *p = f + at + 8;
+        if (len > end - at - 8)
+            break;
+        if (!memcmp(f + at, "LIST", 4) && len >= 4) {
+            at += 12;                   /* the chunks inside, in turn */
+            continue;
+        }
+        if (!memcmp(f + at, "anih", 4) && len >= 36)
+            hdr = (const DWORD *)p;
+        else if (!memcmp(f + at, "rate", 4))
+            rate = (const DWORD *)p, nrate = len / 4;
+        else if (!memcmp(f + at, "seq ", 4))
+            seq = (const DWORD *)p, nseq = len / 4;
+        else if (!memcmp(f + at, "icon", 4) && nf < ANI_MAX)
+            fr[nf] = p, flen[nf++] = len;
+        at += 8 + ((len + 1) & ~1u);
+    }
+    if (!nf || (hdr && !(hdr[8] & 1)))
+        return NULL;                    /* no frames, or raw bitmaps (not AF_ICON) */
+    struct ani *a = mem_alloc(sizeof *a);
+    if (!a)
+        return NULL;
+    memset(a, 0, sizeof *a);
+    a->bits = mem_alloc(nf * 256);
+    HCURSOR first = NULL;
+    int ok[ANI_MAX];
+    for (DWORD i = 0; i < nf; i++) {
+        HCURSOR h = cur_data(fr[i], flen[i]);
+        struct icon *ic = I(h);
+        ok[i] = ic && ic->cbits && a->bits;
+        if (ok[i]) {
+            memcpy(a->bits + i * 256, ic->cbits, 256);
+            a->hx[i] = (short)ic->hx;
+            a->hy[i] = (short)ic->hy;
+        }
+        if (!first)
+            first = h;
+        else if (h)
+            DestroyIcon(h);
+        if (!i && !ok[0])
+            break;
+    }
+    struct icon *ic = I(first);
+    if (!ic || !ok[0]) {
+        DestroyIcon(first);
+        ani_free(a);
+        return NULL;
+    }
+    DWORD steps = hdr && hdr[2] ? hdr[2] : nf, jif = hdr && hdr[7] ? hdr[7] : 10;
+    if (steps > ANI_MAX)
+        steps = ANI_MAX;
+    a->frames = (int)nf;
+    a->steps = (int)steps;
+    for (DWORD i = 0; i < steps; i++) {
+        DWORD k = seq && i < nseq ? seq[i] : i % nf;
+        a->frame[i] = (u8)(k < nf && ok[k] ? k : 0);
+        DWORD j = rate && i < nrate && rate[i] ? rate[i] : jif;
+        DWORD ms = j * 1000 / 60;
+        a->ms[i] = (WORD)(ms < 16 ? 16 : ms > 60000 ? 60000 : ms);
+    }
+    if (steps > 1)
+        ic->ani = a;
+    else
+        ani_free(a);
+    return first;
+}
+
+/* a .CUR file, or an animated .ANI one */
 static HCURSOR cur_file(LPCSTR name)
 {
     DWORD size;
-    BYTE *f = read_file(name, &size), *c = f;
+    BYTE *f = read_file(name, &size);
     if (!f)
         return NULL;
-    if (size >= 12 && !memcmp(f, "RIFF", 4) && !memcmp(f + 8, "ACON", 4)) {
-        c = NULL;                       /* the first "icon" chunk, anywhere */
-        for (DWORD at = 12; at + 8 <= size; ) {
-            DWORD len = *(DWORD *)(f + at + 4);
-            if (!memcmp(f + at, "icon", 4)) {
-                if (len <= size - at - 8) { c = f + at + 8; size = len; }
-                break;
-            }
-            at += !memcmp(f + at, "LIST", 4) ? 12 : 8 + ((len + 1) & ~1u);
-        }
-    }
-    HCURSOR h = NULL;
-    const WORD *d = (const WORD *)c;
-    if (c && size >= 22 && d[1] == 2 && d[2]) {
-        /* the first image; the hotspot is in the entry, ahead of the bits in a resource */
-        DWORD len = *(DWORD *)(c + 14), off = *(DWORD *)(c + 18);
-        BYTE *r = off < size && len <= size - off ? mem_alloc(len + 4) : NULL;
-        if (r) {
-            *(WORD *)r = *(WORD *)(c + 10);
-            *(WORD *)(r + 2) = *(WORD *)(c + 12);
-            memcpy(r + 4, c + off, len);
-            h = CreateIconFromResourceEx(r, len + 4, FALSE, 0x30000, 0, 0, 0);
-            mem_free(r);
-        }
-    }
+    HCURSOR h = size >= 12 && !memcmp(f, "RIFF", 4) ? ani_load(f, size) : cur_data(f, size);
     mem_free(f);
     return h;
 }
 
 EXPORT HCURSOR WINAPI LoadCursorFromFileA(LPCSTR name) { return cur_file(name); }
 
-/* the pointer, for every process (USER32 is one copy): GDI32 draws it */
+/* the pointer, for every process (USER32 is one copy): GDI32 draws it.
+ * An animated one moves to its next step whenever a thread looks for
+ * messages (cursor_tick, from msg.c) and its time has come. */
 static HCURSOR cur_cursor;
-static int cur_none;
+static int cur_none, cur_step;
+static DWORD cur_due;
+
+static void cursor_show(struct icon *ic)
+{
+    if (!gdi_cursor_shape)
+        return;
+    struct ani *a = ic ? ic->ani : NULL;
+    if (a) {
+        int k = a->frame[cur_step];
+        gdi_cursor_shape(a->bits + k * 256, a->bits + k * 256 + 128, a->hx[k], a->hy[k]);
+    } else if (ic && ic->cbits)
+        gdi_cursor_shape(ic->cbits, ic->cbits + 128, ic->hx, ic->hy);
+    else
+        gdi_cursor_shape(NULL, NULL, 0, 0);
+}
 
 EXPORT HCURSOR WINAPI SetCursor(HCURSOR c)
 {
@@ -743,15 +867,39 @@ EXPORT HCURSOR WINAPI SetCursor(HCURSOR c)
     if (!hidden[0])
         memset(hidden, 0xFF, 128);
     cur_none = !c;
-    if (gdi_cursor_shape) {
-        if (!c)
+    cur_step = 0;
+    cur_due = ic && ic->ani ? (GetTickCount() + ic->ani->ms[0]) | 1 : 0;
+    if (!c) {
+        if (gdi_cursor_shape)
             gdi_cursor_shape(hidden, hidden + 128, 0, 0);   /* SetCursor(NULL): no pointer */
-        else if (ic && ic->cbits)
-            gdi_cursor_shape(ic->cbits, ic->cbits + 128, ic->hx, ic->hy);
-        else
-            gdi_cursor_shape(NULL, NULL, 0, 0);
-    }
+    } else
+        cursor_show(ic);
     return o;
+}
+
+/* the animated pointer's next step if it is time: how many ms until the
+ * one after (INFINITE: the pointer is not animated) */
+DWORD cursor_tick(void)
+{
+    DWORD due = cur_due;
+    if (!due)
+        return INFINITE;
+    struct icon *ic = I(cur_cursor);
+    struct ani *a = ic ? ic->ani : NULL;
+    if (!a) {
+        cur_due = 0;
+        return INFINITE;
+    }
+    DWORD now = GetTickCount();
+    int left = (int)(due - now);
+    if (left > 0)
+        return (DWORD)left;
+    int s = cur_step + 1 < a->steps ? cur_step + 1 : 0;
+    cur_step = s;
+    /* late by more than a step (nobody looked): from now, not catching up */
+    cur_due = (left < -(int)a->ms[s] ? now + a->ms[s] : due + a->ms[s]) | 1;
+    cursor_show(ic);
+    return a->ms[s];
 }
 
 EXPORT HCURSOR WINAPI GetCursor(void) { return cur_cursor; }

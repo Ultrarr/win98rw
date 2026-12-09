@@ -335,7 +335,8 @@ Done:
   items, task buttons and title bars; 16 or 256 colours by the screen;
   programs' own icons read from their EXE files. The Start menu and the
   Control Panel's page buttons, the mouse pointers and COMCTL32's toolbar
-  images (#196).
+  images (#196); animated pointers (`.ani`) and OLE32's `DoDragDrop` with
+  its move and copy pointers (#198).
 
 Left:
 
@@ -344,7 +345,6 @@ Left:
   for full-screen graphics programs; serial mice
 - [ ] The notification area (SHELL32 accepts `Shell_NotifyIcon`, the
   taskbar shows nothing yet)
-- [ ] The animated busy pointer (`.ani`), drag and drop pointers
 - [ ] REGEDIT: context menus, search by first letters
 - [ ] Device Manager: changing a device's resources, hardware profiles
   other than the first, "Update Driver"
