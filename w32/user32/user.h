@@ -74,6 +74,8 @@ void wnd_init(void);
 LRESULT wsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp);   /* USER32's own: gives up on a hung thread */
 /* with SendMessageTimeout's flags and time (INFINITE: none); 0 if it gave up */
 int wsend_x(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, UINT f, UINT ms, LRESULT *r);
+BOOL wsend_async(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, ULONG_PTR d);
+int xsend_async(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, ULONG_PTR d);
 #define HUNG_MS 5000                /* a thread that took no messages this long is "not responding" */
 int thread_hung(DWORD tid);
 ATOM register_builtin(const char *name, WNDPROC p, UINT style, int extra, HBRUSH bg);
