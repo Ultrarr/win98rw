@@ -113,11 +113,25 @@ finds XMS and keeps only about 2 KiB resident, with `BUFFERS=5`.
 `W98RW` started again at the prompt finds the kernel running and ends
 with 0.
 
+## Sound
+
+Privateer under VCPI plays OPL music and Sound Blaster speech and
+effects with `SOUND.CFG` set to Sound Blaster Pro (port 220h, IRQ 5,
+DMA 1) for speech. Its driver finds the card by starting a 4-byte DMA
+transfer and waiting for IRQ 5 for 34 vertical retraces of the VGA
+(port 3DAh, about half a second); a card that has not interrupted by
+then is reported as `D002-FFFF`.
+
+On QEMU, QEMU's VGA flips the retrace bit on every read unless it is
+started with `-vga std,retrace=precise` (or `-vga cirrus,retrace=precise`),
+so the driver's wait takes microseconds, while QEMU's Sound Blaster
+starts DMA only at its next audio timer tick (10 ms by default): the
+check fails there, in plain FreeDOS as well. With precise retrace it
+passes. Only the Sound Blaster Pro setting was tried on QEMU.
+
 ## Known problems
 
-- Privateer: the mouse moves the pointer and the game sees buttons, but
-  clicks on its screens are not taken yet.
-- Sound under VCPI (Sound Blaster with JEMM) is not tested yet.
+- None known for Privateer; other VCPI programs are untested.
 
 ## Tests
 
