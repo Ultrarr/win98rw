@@ -488,6 +488,10 @@ EXPORT void WINAPI W98RW_GdiVisHook(const volatile u32 *gen, void (WINAPI *refre
     vis_gen = gen;
 }
 
+/* USER32: whether a window is the foreground window or inside it */
+static BOOL (WINAPI *in_foreground)(HWND);
+EXPORT void WINAPI W98RW_GdiForegroundHook(BOOL (WINAPI *fn)(HWND)) { in_foreground = fn; }
+
 /* the DC of a window (client area or whole window) follows the window
  * from now on; clip (screen coordinates) stays part of it */
 EXPORT void WINAPI W98RW_GdiTrackVis(HDC h, int client, const RECT *clip)
@@ -885,6 +889,28 @@ static void pal_changed(struct gpal *p)
  * the DC's logical palette this way, so a program that converts its
  * bitmaps before it realizes its palette (Winamp) gets them right. ~0 for
  * the default palette. */
+/* Where logical entry i of p goes in the hardware palette: a PC_EXPLICIT
+ * entry names a hardware entry itself; an entry with exactly a static
+ * colour (black, white...) uses that static entry, as Windows matches it
+ * unless PC_NOCOLLAPSE or PC_RESERVED says to keep it apart; the others
+ * go to entry first + i. InstallShield 5 realizes a palette of the static
+ * colours and black for its full-screen window: it must not wipe the
+ * picture's colours that its wizard panel realized. */
+static int pal_slot(const struct gpal *p, int i, int first)
+{
+    const PALETTEENTRY *e = &p->e[i];
+    if (e->peFlags & PC_EXPLICIT)
+        return (e->peRed | e->peGreen << 8) & 0xFF;
+    if (!nostatic && !(e->peFlags & (PC_NOCOLLAPSE | PC_RESERVED)))
+        for (int k = 0; k < 20; k++) {
+            int j = k < 10 ? k : 236 + k;
+            if (screen_pal[j].rgbRed == e->peRed && screen_pal[j].rgbGreen == e->peGreen &&
+                screen_pal[j].rgbBlue == e->peBlue)
+                return j;
+        }
+    return first + i;
+}
+
 u32 pal_screen_index(HGDIOBJ hp, COLORREF c)
 {
     struct gpal *p = hp && hp != stock(DEFAULT_PALETTE) ? pal(hp) : NULL;
@@ -892,7 +918,7 @@ u32 pal_screen_index(HGDIOBJ hp, COLORREF c)
         return ~0u;
     int first = nostatic ? 0 : 10, n = imin(p->n, nostatic ? 256 : 236);
     if (c & 0x01000000)                     /* PALETTEINDEX */
-        return (u32)((int)(c & 0xFFFF) < n ? first + (int)(c & 0xFFFF) : 0);
+        return (u32)((int)(c & 0xFFFF) < n ? pal_slot(p, (int)(c & 0xFFFF), first) : 0);
     int r = GetRValue(c), g = GetGValue(c), b = GetBValue(c);
     u32 key = (u32)(r >> 3) << 10 | (u32)(g >> 3) << 5 | (u32)(b >> 3);
     if (!p->map15 && !(p->map15 = mem_alloc(32768 + 4096)))
@@ -903,6 +929,8 @@ u32 pal_screen_index(HGDIOBJ hp, COLORREF c)
     u32 bd = ~0u;
     int best = 0;
     for (int i = 0; i < n && bd; i++) {
+        if (pal_slot(p, i, first) != first + i)
+            continue;                       /* a static or explicit one: the screen's colour counts */
         int dr = r - p->e[i].peRed, dg = g - p->e[i].peGreen, db = b - p->e[i].peBlue;
         u32 d = (u32)(dr * dr * 3 + dg * dg * 4 + db * db * 2);
         if (d < bd) { bd = d; best = first + i; }
@@ -927,10 +955,20 @@ EXPORT UINT WINAPI RealizePalette(HDC h)
     struct gpal *p = pal(d->pal);
     if (!p || d->pal == stock(DEFAULT_PALETTE) || !d->s->pal_is_screen)
         return 0;
+    /* a window behind the foreground one realizes in the background: its
+     * colours map to what the hardware palette has, nothing changes there
+     * (InstallShield 5's full-screen window repaints with a black palette
+     * under its wizard panel, whose picture keeps its colours) */
+    if (d->hwnd && in_foreground && !in_foreground(d->hwnd))
+        return 0;
     RGBQUAD q[256];
     int first = nostatic ? 0 : 10, max = nostatic ? 256 : 236;
     int n = imin(p->n, max);
     for (int i = 0; i < n; i++) {
+        if (pal_slot(p, i, first) != first + i) {
+            q[i] = screen_pal[first + i];   /* it lands elsewhere: this hardware entry stays */
+            continue;
+        }
         q[i].rgbRed = p->e[i].peRed; q[i].rgbGreen = p->e[i].peGreen; q[i].rgbBlue = p->e[i].peBlue; q[i].rgbReserved = 0;
     }
     /* programs realize their palette at every paint: the DAC and the
