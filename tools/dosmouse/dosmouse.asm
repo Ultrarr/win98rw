@@ -208,13 +208,15 @@ clamp:
         popa
         ret
 
-; CX, DX = the position as the program sees it (whole cells in text)
+; CX, DX = the position as the program sees it (whole cells in text).
+; Keeps AX: call_handler passes the event mask in it, and text_mode's AL
+; (the video mode, 13h in mode 13h) would read as press events.
 pos:
+        push    ax
         mov     cx, [s_x]
         mov     dx, [s_y]
         call    text_mode
         jne     .r
-        push    ax
         push    bx
         push    cx
         call    cols_cell               ; BX = cell width
@@ -226,8 +228,8 @@ pos:
         mov     dx, [s_y]
         and     dx, 0FFF8h
         pop     bx
-        pop     ax
-.r:     ret
+.r:     pop     ax
+        ret
 
 ; the text cursor: put the cell back / draw it
 undraw:
