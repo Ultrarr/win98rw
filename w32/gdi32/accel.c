@@ -18,6 +18,7 @@
 #pragma GCC optimize("Os")        /* waits on port I/O: size matters, not speed */
 
 int accel_on;                       /* GDI draws through the accelerator */
+int screen_away;                    /* a DOS VM has the screen: the chip is its */
 static int probed;
 static struct w98rw_accel acc;
 static struct accel_ops ops;
@@ -361,7 +362,7 @@ static void shifted(u8 *out, const u8 *m, int sx, int sy, u8 fill)
 
 int accel_cursor(const u8 *andm, const u8 *xorm, int x, int y, int show)
 {
-    if (!accel_on || drv_on || !ops.cur_load)
+    if (!accel_on || drv_on || !ops.cur_load || screen_away)
         return 0;
     if (cur_loaded && x == cur_x && y == cur_y && show == cur_show)
         return cur_ok;                  /* USER32 calls this often (SendMessage): no port I/O then */
@@ -387,13 +388,35 @@ int accel_cursor(const u8 *andm, const u8 *xorm, int x, int y, int show)
 
 void accel_cursor_lost(void) { cur_loaded = 0; }
 
+/* A DOS VM takes the whole screen (USER32, before it lets the VM have
+ * it): the frame buffer the CPU draws into is then a scratch page
+ * (kernel/vm.c), but the accelerator would still draw into the card's
+ * memory, over the DOS program's picture. Until W98RW_GdiRestoreMode GDI
+ * draws with the CPU only, and the chip's cursor is off. */
+EXPORT void WINAPI W98RW_GdiScreenAway(void)
+{
+    if (screen_away)
+        return;
+    accel_init();
+    if (accel_on && !drv_on) {
+        accel_sync();
+        if (ops.cur_load && cur_loaded && cur_show) {
+            lock();
+            ops.cur_set(cur_x + cur_sx, cur_y + cur_sy, 0);
+            cur_show = 0;
+            unlock();
+        }
+    }
+    screen_away = 1;
+}
+
 /* ------------------------------------------------- GDI's own drawing */
 
 /* where screen pixel (x, y) is in the card's memory; 0 if the screen is
  * not there (DirectDraw has the display: GDI draws into a shadow) */
 static int screen_off(int x, int y, DWORD *off)
 {
-    if (!accel_on || drv_on || dd_owned || !screen.is_screen || screen.bits < acc.vram ||
+    if (!accel_on || drv_on || dd_owned || screen_away || !screen.is_screen || screen.bits < acc.vram ||
         screen.bits >= acc.vram + acc.vram_size)
         return 0;
     *off = (DWORD)(screen.bits - acc.vram) + (DWORD)y * (DWORD)screen.pitch + (DWORD)x * (DWORD)((screen.bpp + 7) / 8);

@@ -118,6 +118,21 @@ button copies it to the clipboard as a 256-colour DIB (`CF_DIB`) with
 the DAC's colours. Paste (the right button with nothing marked) types
 the clipboard's text, as in text modes.
 
+## VBE protected-mode interface
+
+DOS/4GW games that use VESA modes (Warcraft II) ask INT 10h AX=4F0Ah for
+the VBE 2.0 protected-mode table and call its SetWindow entry for every
+bank. Some BIOSes (SeaVGABIOS in QEMU) report VBE 3.0 but have no 4F0Ah,
+and such games then call a null address. When the BIOS fails 4F0Ah for
+a DPMI client's real-mode call, the kernel answers with its own table in
+global V86 memory: SetWindow, SetDisplayStart and SetPrimaryPalette, each
+a few instructions that call INT 10h 4F05h/4F07h or write the DAC ports.
+The log says `dpmi: VBE protected-mode interface from the kernel`.
+
+QEMU's standard VGA lists 72 VBE modes; Warcraft II copies the list into
+a fixed buffer that holds fewer and crashes. Run it
+with `-vga cirrus`.
+
 ## Full screen and back
 
 Alt+Enter (or `W98RW_DosVmRequestFullScreen`) asks USER32 for the

@@ -186,6 +186,7 @@ void vmm_vm_created(struct vm *v);
 void vmm_vm_destroyed(struct vm *v);
 void vmm_io_traps(struct vm *v);            /* v's VxD port trapping into the TSS */
 u32 vmm_high_linear(struct vm *v);
+uptr vmm_global_v86(u32 n);           /* global V86 data for the kernel (0: no room) */
 
 /* mm.c: VM address spaces */
 u32 frame_alloc_aligned(u32 n, u32 align, u32 phase, u32 limit);

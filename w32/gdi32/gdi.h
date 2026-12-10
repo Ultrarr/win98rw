@@ -53,6 +53,7 @@ int drv_text(const RECT *clip, int x, int y, const char *s, int n, const short *
 #define DRV_TEXT_MAX 256
 /* our own drivers for the chips' 2D accelerators (accel.c; DX-5) */
 extern int accel_on;
+extern int screen_away;             /* a full-screen DOS VM has the display (accel.c) */
 void accel_init(void);
 void accel_sync(void);                       /* before the CPU touches the card's memory */
 int accel_fill(const RECT *r, u32 v);        /* a screen rectangle; 0: draw it yourself */

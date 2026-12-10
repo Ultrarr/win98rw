@@ -356,6 +356,7 @@ void disp_exit(void)
 static void cursor_forget(void);
 EXPORT void WINAPI W98RW_GdiRestoreMode(void)
 {
+    screen_away = 0;                    /* the chip draws on the screen again */
     if (!mode_set || dd_owned || drv_on)    /* a driver: not yet */
         return;
     if (desk_mode)

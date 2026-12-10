@@ -1510,7 +1510,9 @@ static void display_poll(void)
     static DWORD (WINAPI *events)(LPDWORD, LPDWORD);
     static BOOL (WINAPI *full)(DWORD, BOOL);
     static DWORD (WINAPI *screen)(DWORD, LPVOID, DWORD);
+    static void (WINAPI *away)(void);
     if (!looked) {
+        away = (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiScreenAway");
         looked = 1;
         HMODULE k = GetModuleHandleA("KERNEL32.DLL");
         events = (void *)GetProcAddress(k, "W98RW_DisplayEvents");
@@ -1522,6 +1524,8 @@ static void display_poll(void)
     DWORD vm = 0, focus = 0, e = events(&vm, &focus);
     if ((e & 2) && full) {              /* a VM wants the whole screen */
         gdi_cursor(mouse_x, mouse_y, 0);
+        if (away)                       /* GDI's accelerator keeps off the VM's picture */
+            away();
         struct rm r = { 0 };
         BYTE h[16];
         r.eax = 0x0003;
@@ -1533,8 +1537,11 @@ static void display_poll(void)
         if (full(vm, TRUE))
             dos_screen = 1;
     }
-    if (e & 8)                          /* a VM went full screen: the mouse is its */
+    if (e & 8) {                        /* a VM went full screen: the mouse is its */
+        if (away)
+            away();
         dos_screen = 1;
+    }
     if (e & 1) {                        /* the screen is ours again */
         dos_screen = 0;
         W98RW_UserScreenRestored();

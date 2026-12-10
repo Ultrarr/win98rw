@@ -18,6 +18,8 @@ void ifs_timer(void);               /* scheduled FSD events, removable media */
 void vcache_services(void);
 void vcdfsd_services(void);
 void isofs_init(void);               /* the kernel's ISO 9660 FSD (isofs.c) */
+u32 isofs_blocks(u32 d);             /* blocks of the disc in drive d, 0: none */
+int isofs_read(u32 d, u32 lba, u32 n, uptr buf);  /* n blocks into buf: 0 or -1 */
 
 int ifs_drive(u32 d);               /* an FSD has drive d (0 = A:): mounted now if need be */
 u32 ifs_drive_mask(void);           /* drives an FSD has, or may have (removable) */

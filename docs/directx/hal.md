@@ -99,6 +99,17 @@ so CI tests that path too. Whether the 7548 has everything the 5430
 subset assumes is still to be checked on the Libretto 20CT
 ([TESTING.md](../TESTING.md#chip-drivers-on-the-laptops)).
 
+## A DOS program on the screen
+
+While a DOS VM has the screen, the kernel points the desktop's frame
+buffer at a scratch page, but the blitter writes video memory directly.
+So before USER32 hands the screen over it calls GDI32's
+`W98RW_GdiScreenAway`: the accelerator finishes what it has queued, the
+hardware cursor is hidden, and GDI draws (into the scratch page) with
+the CPU until `W98RW_GdiRestoreMode` brings the desktop back. Without
+it, a window repainting under a full-screen game draws rectangles over
+the game's picture.
+
 ## The start-up check
 
 Before the first blit (and before DirectDraw gets the accelerator), with
