@@ -158,9 +158,12 @@ start:
         cmp     ax, 1
         CHECK   ne, 10
         mov     [hnd], dx
-        mov     ah, 0Fh
-        mov     bx, [free0]
-        inc     bx
+        mov     ah, 88h                 ; everything free (08h stops at 32767 KiB)
+        call    far [xms]
+        mov     ebx, eax
+        inc     ebx
+        mov     ah, 8Fh
+        mov     dx, [hnd]
         call    far [xms]
         test    ax, ax
         CHECK   nz, 10
