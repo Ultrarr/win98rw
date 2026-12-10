@@ -2447,8 +2447,11 @@ void wnd_init(void)
 
 /* messages whose parameters are numbers, handles or what xsend copies:
  * safe to hand to a thread in another address space. The others (control
- * messages, WM_NOTIFY, owner draw, anything from WM_USER) may point into
- * the sender's memory. */
+ * messages, WM_NOTIFY, owner draw, WM_USER to 0BFFFh) may point into the
+ * sender's memory. Registered messages (0C000h up) are how programs talk
+ * to each other: their parameters are passed on as numbers, as in Windows
+ * (an InstallShield 3 setup broadcasts one to the dialog of its 32-bit
+ * engine). */
 static int xsend_ok(UINT m)
 {
     switch (m) {
@@ -2457,7 +2460,7 @@ static int xsend_ok(UINT m)
     case WM_MDICREATE: case WM_GETDLGCODE: case WM_ASKCBFORMATNAME:
         return 0;
     }
-    return m < 0xB0 || (m >= WM_KEYFIRST && m < 0x140) || (m >= WM_MOUSEFIRST && m < WM_USER);
+    return m < 0xB0 || (m >= WM_KEYFIRST && m < 0x140) || (m >= WM_MOUSEFIRST && m < WM_USER) || m >= 0xC000;
 }
 
 /* USER32's own messages to windows (activation, focus, sizes, text,

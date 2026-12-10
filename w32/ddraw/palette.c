@@ -82,6 +82,23 @@ static ULONG WINAPI p_AddRef(void *This)
     return (ULONG)++P(This)->ref;
 }
 
+static void pal_free(struct palette *p)
+{
+    TRACE("palette %p goes\n", p);
+    IUnknown *ddi = p->dd_iface;
+    p->iface.lpVtbl = NULL;
+    HeapFree(GetProcessHeap(), 0, p);
+    if (ddi)
+        IUnknown_Release(ddi);
+}
+
+/* A palette set on a surface holds a reference (SetPalette adds one), and
+ * the surface gives it back when it lets go of the palette. Some programs
+ * release a palette once more than they own while it is still set
+ * (Dungeon Keeper: CreatePalette, SetPalette on the primary, two Releases,
+ * then the primary's Release). On Windows 98 that goes unnoticed; here
+ * such a palette stays as long as a surface has it, with no references
+ * left, and goes with the last surface. */
 static ULONG WINAPI p_Release(void *This)
 {
     DD_LOCK();
@@ -89,14 +106,25 @@ static ULONG WINAPI p_Release(void *This)
     if (p->ref <= 0)
         return 0;
     ULONG r = (ULONG)--p->ref;
-    if (!r) {
-        IUnknown *ddi = p->dd_iface;
-        p->iface.lpVtbl = NULL;
-        HeapFree(GetProcessHeap(), 0, p);
-        if (ddi)
-            IUnknown_Release(ddi);
-    }
+    TRACE("palette %p Release -> %u\n", p, r);
+    if (!r && !p->attached)
+        pal_free(p);
     return r;
+}
+
+void pal_attach(struct palette *p)
+{
+    p->ref++;
+    p->attached++;
+}
+
+void pal_detach(struct palette *p)
+{
+    p->attached--;
+    if (p->ref > 0)
+        p->ref--;
+    if (!p->ref && !p->attached)
+        pal_free(p);
 }
 
 static HRESULT WINAPI p_GetCaps(void *This, DWORD *caps)
@@ -176,6 +204,7 @@ HRESULT pal_create(struct ddraw *dd, int ver, DWORD flags, const PALETTEENTRY *e
         p->dd_iface = dd_iface(dd, ver);
         IUnknown_AddRef(p->dd_iface);
     }
+    TRACE("palette %p, caps %x\n", p, p->caps);
     *out = &p->iface;
     return DD_OK;
 }
