@@ -1051,6 +1051,21 @@ u32 atapi_ready(u32 i)
     return 0;
 }
 
+/* READ TOC (43h), format 0 with MSF addresses: the 4-byte header (length,
+ * first and last track) and 8 bytes per track and the lead-out (AAh) */
+u32 atapi_toc(u32 i, void *buf, u32 len)
+{
+    if (i >= atapi_count)
+        return 0x20000;
+    struct atapi_dev *c = &atapi[i];
+    u8 cmd[12] = { 0x43, 0x02, 0, 0, 0, 0, 0, (u8)(len >> 8), (u8)len };
+    memset(buf, 0, len);
+    u32 e = command(c, cmd, buf, len);
+    if ((e >> 16) == 6)
+        e = command(c, cmd, buf, len);
+    return e;
+}
+
 u32 atapi_read(u32 i, u32 lba, u32 n, void *buf)
 {
     if (i >= atapi_count)
