@@ -137,7 +137,22 @@ int v86_trap(struct regs *r)
     }
     kprintf("v86: VM %u: unhandled instruction %x %x %x at %x:%x\n", vm_cur ? vm_cur->id : 0,
             op, peek8(ip + 1), peek8(ip + 2), r->cs, r->eip);
-    return 0;
+    if (vmm_nesting())
+        return 0;                   /* the kernel's own call into V86 code: a bug of ours */
+    /* A DOS program did what V86 mode does not allow (a privileged
+     * instruction such as LGDT: a DOS extender switching to protected
+     * mode by itself, with no DPMI or VCPI it would take). As Windows 98
+     * does, the program ends, not the machine: DOS function 4Ch, code
+     * FFh. */
+    kprintf("v86: VM %u: the program ends\n", vm_cur ? vm_cur->id : 0);
+    vmouse_exit(vm_cur, vm_psp());
+    vm_cur->vcpi_no = 0;
+    lfn_exit(vm_psp());
+    sndarb_exit(vm_cur, vm_psp());
+    r->eax = 0x4CFFu;
+    r->eflags |= EFL_IF;
+    v86_reflect(r, 0x21);
+    return 1;
 }
 
 /* ---- calls from V86 code into the kernel ----
