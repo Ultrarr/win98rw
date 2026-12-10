@@ -33,13 +33,16 @@ const char *vmm_getenv(const char *name);   /* vmm.c */
 #define STUB_UPRET 0x7E8            /* end of an interrupt taken from real mode */
 #define STUB_IRQRET 0x7EC           /* end of an interrupt taken in protected mode */
 #define STUB_VENDOR 0x7F0           /* vendor API (registry): INT 30h ; RETF */
+#define STUB_MSDOS 0x7F4            /* the "MS-DOS" extensions (LDT selector): INT 30h ; RETF */
 #define STUB_EXCRET 0x7F8           /* a client's exception handler returns here (RETF): INT 30h */
 #define STUB_EXC 0x800              /* the host's own exception handlers, 4 bytes each: INT 30h */
 #define N_EXC 32
 #define MAX_PMCB 64
 #define CLIENT_LIN_BASE 0x00400000u
 #define CLIENT_LIN_END 0xB0000000u
-#define PRIV_PARAS 0x100            /* host data in the client's DOS memory */
+#define PRIV_PARAS 0x200            /* host data in the client's DOS memory: the
+                                     * INT 21h translation buffer (XB bytes at
+                                     * offset 0), then the real-mode stacks */
 #define MAX_DEPTH 15
 /* The tables of memory blocks, address spaces and threads grow on demand
  * up to these (host_grow): a block's address space is a byte (AS_SHARED
@@ -135,6 +138,8 @@ struct dpmi_host {
     u32 exc_spare;                  /* top of its stack for a thread whose own is unusable */
     int exc_spare_ct;               /* the thread on it now */
     u16 nest_sel;
+    u16 ldt_ro_sel;                 /* the "MS-DOS" extensions' LDT selector, 0 none yet */
+    u8 ldt_shared;                  /* the LDT's pages are open to ring 3 (until the host goes) */
     int active;                     /* a client runs */
     /* a DOS VM's own host (not host0) */
     struct vm *vm;
@@ -143,10 +148,21 @@ struct dpmi_host {
     u8 vif;                         /* the client's virtual interrupt flag */
     u32 vif_off_ms;                 /* when it was cleared (vtd_ms) */
     u16 up_sel;                     /* the locked stack for interrupts and callbacks from real mode */
+    u16 exc_sel;                    /* the locked stack for a 16-bit client's exception handlers */
+    /* INT 21h translation for a 16-bit client (xl_call): its DTA (1Ah, sel
+     * 0: DOS's own) and the call in progress */
+    u16 dta_sel;
+    u32 dta_off;
+    struct { u8 op, stub, fcb; u32 total, done, chunk; } xl;
     u32 up_lin, up_sp;
     u32 nup;                        /* real-mode contexts interrupted (up) */
     struct regs up[MAX_UP];
     u8 up_vif[MAX_UP];              /* vif of the protected-mode code below each */
+    u8 up_mouse[MAX_UP];            /* the level is a mouse handler's (mouse_call) */
+    u8 mouse_cb;                    /* 1 + the callback stub of a 16-bit client's
+                                     * INT 33h handler, 0 none */
+    u16 mouse_sel;
+    u32 mouse_off;
     u8 vif_lost;                    /* the watchdog turned vif on once (logged) */
     u16 rmcb_ss;                    /* DS of a real-mode callback: the real-mode stack */
     struct { u16 sel, rmcs_sel; u32 off, rmcs_off; } rmcb[MAX_RMCB];  /* 0303h */
@@ -434,6 +450,20 @@ static int desc_ok(u64 d)
 }
 
 static u32 rd(struct regs *r, u32 v) { (void)r; return H->cl.bits32 ? v : LO16(v); }
+
+/* The one selector for a real-mode segment (0002h): 64 KiB from seg:0 */
+static u16 seg_sel(u16 seg)
+{
+    for (u32 i = 0; i < H->nseg_cache; i++)
+        if (H->seg_cache_seg[i] == seg)
+            return H->seg_cache_sel[i];
+    u16 sel = new_sel((u32)seg << 4, 0xFFFF, 0xF2, 0);
+    if (sel && H->nseg_cache < 32) {
+        H->seg_cache_seg[H->nseg_cache] = seg;
+        H->seg_cache_sel[H->nseg_cache++] = sel;
+    }
+    return sel;
+}
 /* The linear address of sel:off in the client. One that reaches into the
  * kernel's memory, or the VxDs' views of the VMs below the shared arena,
  * becomes an address that is never mapped: the access faults, and the
@@ -519,6 +549,20 @@ static int reflect(struct regs *r, u8 vec, done_fn done)
     return to_rm(r, done, peek16(vec * 4u + 2), peek16(vec * 4u), 1);
 }
 
+/* the same for an INT 21h the client makes itself: long file names
+ * (AH=71h), which the kernel does at V86 code's INT 21h, are done here
+ * as at INT 31h AX=0300h */
+static int reflect21(struct regs *r, done_fn done)
+{
+    if (!reflect(r, 0x21, done))
+        return 0;
+    if ((r->eax & 0xFF00) == 0x7100)
+        lfn_int21_entry(r);
+    else
+        winx_int21_entry(r);        /* a Windows program from a DOS VM */
+    return 1;
+}
+
 /* Return stub hit in V86: restore the client and post-process. */
 static void dosrun_back(void);
 static void dosrun_vendor(struct regs *r);
@@ -550,6 +594,32 @@ static void done_int(struct regs *r, const struct regs *v, struct ctx *c)
     r->eflags = (r->eflags & ~FLAG_MASK) | (v->eflags & FLAG_MASK);
     if (dpmi_trace)
         kprintf("dpmi:  -> ax=%x bx=%x cx=%x dx=%x si=%x di=%x es=%x cf=%u\n", v->eax, v->ebx, v->ecx, v->edx, v->esi, v->edi, v->v86_es, v->eflags & 1);
+}
+
+/* INT 21h AH=51h/62h of a 16-bit client: the PSP as a selector, as
+ * Windows gives it (Borland's RTM keeps it in a segment register) */
+static u16 seg_sel(u16 seg);
+static void done_psp(struct regs *r, const struct regs *v, struct ctx *c)
+{
+    done_int(r, v, c);
+    u16 sel = seg_sel(LO16(v->ebx));
+    if (sel)
+        SET16(r->ebx, sel | 3);
+}
+
+static int psp_call(struct regs *r)
+{
+    u8 ah = (u8)(r->eax >> 8);
+    if (!DOSHOST || H->cl.bits32)
+        return 0;
+    if (ah == 0x51 || ah == 0x62)
+        return 1;
+    if (ah == 0x50) {
+        u64 *d = desc((u16)r->ebx);
+        if (d && d_base(*d) < 0x100000 && !(d_base(*d) & 15))
+            SET16(r->ebx, d_base(*d) >> 4);
+    }
+    return 0;
 }
 
 static void done_irq(struct regs *r, const struct regs *v, struct ctx *c)
@@ -679,6 +749,20 @@ static void done_stub(struct regs *r, const struct regs *v, struct ctx *c)
     pm_pop_iret(r, hw);
 }
 
+/* the same through the default handler the client chained to */
+static void done_psp(struct regs *r, const struct regs *v, struct ctx *c);
+static void done_stub_psp(struct regs *r, const struct regs *v, struct ctx *c)
+{
+    done_psp(r, v, c);
+    pm_pop_iret(r, 0);
+}
+
+/* INT 21h AH=50h/51h/62h of a 16-bit DOS client: the PSP is a selector
+ * in protected mode, as in Windows (Borland's RTM sets the PSP of the
+ * program it loads and keeps it in a segment register). 50h: BX becomes
+ * the segment; 1 for 51h/62h, whose result becomes a selector. */
+static int psp_call(struct regs *r);
+
 static int is_default(u32 vec)
 {
     return H->pmvec_sel[vec] == SEL_HOSTCODE && H->pmvec_off[vec] == vec * 4;
@@ -767,6 +851,8 @@ static void cleanup(void)
     H->nup = 0;
     H->nirqf = 0;
     H->up_sel = H->rmcb_ss = 0;
+    H->exc_sel = H->ldt_ro_sel = H->dta_sel = 0;
+    H->mouse_cb = 0;
     memset(H->rmcb, 0, sizeof H->rmcb);
     H->vif = 1;
     H->active = 0;
@@ -1901,6 +1987,8 @@ static void rm_call(struct regs *r, u32 fn)
     /* long file names (DJGPP's transfer buffer): done by the kernel */
     if (fn == 0x0300 && vec == 0x21 && (r->eax & 0xFF00) == 0x7100)
         lfn_int21_entry(r);
+    else if (fn == 0x0300 && vec == 0x21)
+        winx_int21_entry(r);        /* a Windows program from a DOS VM */
 }
 
 /* ------------------------------------------------------- DOS memory */
@@ -1963,8 +2051,20 @@ static void dos_call(struct regs *r, u8 ah, done_fn done, u32 arg, u16 es)
  * AL = 0 and ES:EDI = its entry point. See regapi.c. */
 static int vendor_entry(struct regs *r)
 {
-    static const char name[] = "W98RW";
+    static const char name[] = "W98RW", msdos[] = "MS-DOS";
     uptr p = ptr((u16)r->ds, r->esi);
+    u32 k = 0;
+    while (k < sizeof msdos && peek8(p + k) == (u8)msdos[k])
+        k++;
+    if (k == sizeof msdos && DOSHOST) {
+        /* Windows' "MS-DOS" extensions, which Borland's RTM.EXE (16-bit
+         * DPMI programs) and 32RTM look for: an entry point whose
+         * function 0100h gives a selector for the LDT */
+        r->eax &= ~0xFFu;
+        r->es = H->cl.bits32 || !sel_host16 ? SEL_HOSTCODE : sel_host16;
+        r->edi = STUB_MSDOS;
+        return 1;
+    }
     if (ds || DOSHOST)
         return 0;                   /* a DOS program (the desktop out, or in a DOS VM): not for it */
     if (dpmi_trace)
@@ -2014,17 +2114,7 @@ static void int31(struct regs *r)
             }
         break;
     case 0x0002: {                  /* real-mode segment to descriptor */
-        u16 seg = (u16)r->ebx, sel = 0;
-        for (u32 i = 0; i < H->nseg_cache; i++)
-            if (H->seg_cache_seg[i] == seg)
-                sel = H->seg_cache_sel[i];
-        if (!sel) {
-            sel = new_sel((u32)seg << 4, 0xFFFF, 0xF2, 0);
-            if (sel && H->nseg_cache < 32) {
-                H->seg_cache_seg[H->nseg_cache] = seg;
-                H->seg_cache_sel[H->nseg_cache++] = sel;
-            }
-        }
+        u16 sel = seg_sel((u16)r->ebx);
         if (!sel) err(r, 0x8011); else SET16(r->eax, sel);
         break;
     }
@@ -2148,7 +2238,9 @@ static void int31(struct regs *r)
         SET16(r->eax, 0);
         SET16(r->ebx, ret_seg);
         SET16(r->ecx, (u16)(ret_off + 2));  /* the stub's RETF */
-        SET16(r->esi, SEL_HOSTCODE);
+        /* a 16-bit client calls it with a 16-bit far call: the RETF in the
+         * 16-bit view of the stubs page (Borland's RTM.EXE) */
+        SET16(r->esi, H->cl.bits32 || !sel_host16 ? SEL_HOSTCODE : sel_host16);
         r->edi = STUB_RETF;
         break;
     case 0x0306:                    /* raw mode switch addresses */
@@ -2446,6 +2538,8 @@ static void host_end(void)
     if (!h->outer)
         sndarb_exit(h->vm, 0);      /* its program had the sound card: no more */
     host_tabs_free(h);
+    if (h->ldt_shared)
+        mm_user_unshare((u32)h->ldt, sizeof h->ldt);
     frame_free_contig(V2P(h), host_pages());
     for (u32 i = 0; i < MAX_VMS; i++)
         if (vms[i].dh)
@@ -2577,6 +2671,7 @@ static int up_enter(struct regs *r, u16 sel, u32 off, u32 stub)
     if (sp < 0x400 || sp > UP_STACK)
         return 0;
     H->up_vif[H->nup] = H->vif;
+    H->up_mouse[H->nup] = 0;
     H->up[H->nup++] = *r;
     r->eflags = pm_fl(r->eflags & ~(EFL_VM | EFL_TF | 0x4000u)) | 2;
     r->ss = H->up_sel;
@@ -2616,6 +2711,17 @@ static void rmcb_hit(struct regs *r)
     u32 i = (u32)((u16)r->eip - rmcb_off0) / 4;
     if (!DOSHOST || !H->active || i >= n_rmcb || !H->rmcb[i].sel) {
         v86_retf(r);                /* nobody's: a far return */
+        return;
+    }
+    if (H->mouse_cb == i + 1) {     /* the mouse driver calls the client's handler */
+        struct regs v = *r;
+        if (!up_enter(r, H->mouse_sel, H->mouse_off, STUB_CBRET)) {
+            v86_retf(r);
+            return;
+        }
+        H->up_mouse[H->nup - 1] = 1;
+        r->eax = LO16(v.eax); r->ebx = LO16(v.ebx); r->ecx = LO16(v.ecx);
+        r->edx = LO16(v.edx); r->esi = LO16(v.esi); r->edi = LO16(v.edi);
         return;
     }
     uptr s = ptr(H->rmcb[i].rmcs_sel, H->rmcb[i].rmcs_off);
@@ -3091,9 +3197,17 @@ static int dpmi_exc_push(struct regs *r)
     u32 n = r->vec;
     if (n >= N_EXC || !H->exc_hsel[n] || (r->eflags & EFL_VM) || (r->cs & 3) != 3)
         return 0;
-    uptr base = sel_base((u16)r->ss);
-    int big = sel_big((u16)r->ss), w = H->cl.bits32 ? 4 : 2;
-    u32 sp = big ? r->esp : LO16(r->esp), low = sp - 8 * (u32)w;
+    u16 ss = (u16)r->ss;
+    u32 sp = r->esp;
+    if (H->exc_sel && (ss | 3) != (H->exc_sel | 3)) {
+        ss = H->exc_sel;            /* the locked stack; a nested fault stays on it */
+        sp = UP_STACK - 16;
+    }
+    uptr base = sel_base(ss);
+    int big = sel_big(ss), w = H->cl.bits32 ? 4 : 2;
+    if (!big)
+        sp = LO16(sp);
+    u32 low = sp - 8 * (u32)w;
     if ((!big && (sp < 8u * (u32)w || low > 0x10000 - 8u * (u32)w)) || !client_mem(base + low, 8u * (u32)w, 1))
         return 0;
     u32 f[8] = { STUB_EXCRET, SEL_HOSTCODE, r->err, r->eip, r->cs, cur_flags(r), r->esp, r->ss };
@@ -3103,7 +3217,8 @@ static int dpmi_exc_push(struct regs *r)
         else
             poke16(base + LO16(low + i * 2), (u16)f[i]);
     }
-    r->esp = big ? low : (r->esp & 0xFFFF0000u) | LO16(low);
+    r->esp = big ? low : (ss == (u16)r->ss ? r->esp & 0xFFFF0000u : 0) | LO16(low);
+    r->ss = ss;
     r->cs = H->exc_hsel[n];
     r->eip = H->exc_hoff[n];
     r->eflags &= ~EFL_TF;
@@ -3198,6 +3313,415 @@ static void client_fault_end(struct regs *r)
     terminate(r, 0xFF);
 }
 
+/* The "MS-DOS" extensions' entry (INT 2Fh AX=168Ah): AX=0100h gives in AX
+ * a read-only ring-3 selector for the client's LDT, which RTM reads its
+ * descriptors through; CF set for anything else. The LDT is the first
+ * two pages of the host, opened to ring 3 until the host goes. */
+static void msdos_call(struct regs *r)
+{
+    if (LO16(r->eax) != 0x0100) {
+        set_cf(r, 1);
+        return;
+    }
+    if (!H->ldt_ro_sel) {
+        H->ldt_ro_sel = new_sel((u32)H->ldt, sizeof H->ldt - 1, 0xF0, 0);
+        if (H->ldt_ro_sel && !H->ldt_shared) {
+            mm_user_share((u32)H->ldt, sizeof H->ldt);
+            H->ldt_shared = 1;
+        }
+    }
+    if (!H->ldt_ro_sel) {
+        set_cf(r, 1);
+        return;
+    }
+    SET16(r->eax, H->ldt_ro_sel | 3);
+    set_cf(r, 0);
+}
+
+/* INT 33h AX=000Ch of a 16-bit DOS client: its handler ES:DX is called
+ * from protected mode, with the driver's registers, as under Windows (the
+ * driver in real mode gets a callback stub instead; the handler's RETF
+ * ends the driver's far call). 1: done or on its way to the driver. */
+static void done_mouse(struct regs *r, const struct regs *v, struct ctx *c)
+{
+    u32 dx = r->edx;
+    done_int(r, v, c);
+    r->edx = dx;
+    if (H->xl.stub)
+        pm_pop_iret(r, 0);
+}
+
+static int mouse_call(struct regs *r, int stub)
+{
+    if (!DOSHOST || H->cl.bits32 || LO16(r->eax) != 0x000C)
+        return 0;
+    int set = LO16(r->ecx) && (LO16(r->es) & ~3);
+    if (set && !H->mouse_cb)
+        for (u32 i = 0; i < n_rmcb; i++)
+            if (!H->rmcb[i].sel) {
+                H->rmcb[i].sel = 0xFFFF;    /* taken: the mouse handler's */
+                H->mouse_cb = (u8)(i + 1);
+                break;
+            }
+    if (set && !H->mouse_cb)
+        return 0;
+    if (set) {
+        H->mouse_sel = LO16(r->es) | 3;
+        H->mouse_off = LO16(r->edx);
+    }
+    H->xl.stub = (u8)stub;
+    if (!reflect(r, 0x33, done_mouse)) {
+        terminate(r, 0xFF);
+        return 1;
+    }
+    r->v86_es = set ? rmcb_seg : 0;
+    SET16(r->edx, set ? rmcb_off0 + (H->mouse_cb - 1) * 4 : 0);
+    return 1;
+}
+
+/* --------------------------------- INT 21h translation, 16-bit clients */
+
+/* A 16-bit client of a DOS VM calls DOS in protected mode with pointers
+ * that are selector:offset, as under Windows, whose DPMI host translates
+ * these calls (the "MS-DOS" extensions; Borland's RTM passes its
+ * program's file calls on unchanged when it finds them). The host copies
+ * what a call reads to a buffer in the client's private DOS memory
+ * (privseg:0000, XB bytes), runs DOS on it there and copies what DOS
+ * wrote back. Reads and writes bigger than the buffer go in parts. Calls
+ * without pointers go to DOS as they are. The DTA set with 1Ah stays the
+ * client's: find calls copy DOS's DTA to it (and from it, 4Fh). */
+#define XB 0x1000u
+#define XB2 0x200u                  /* the second buffer of calls that take two */
+enum { X_DOLLAR = 1, X_STR_DX, X_STR_SI, X_READ, X_WRITE, X_CWD, X_FIND, X_FNEXT, X_RENAME,
+       X_TEMP, X_TRUENAME, X_COUNTRY, X_PARSE, X_IOBLK, X_LFIND, X_LFNEXT, X_LSHORT,
+       X_LCWD, X_LVOL, X_LINFO, X_EXEC };
+#define P_DX 1
+#define P_SI 2
+#define P_DI 4
+/* the registers each kind holds pointers in (the client keeps its own) */
+static const u8 xl_ptrs[] = {
+    0, P_DX, P_DX, P_SI, P_DX, P_DX, P_SI, P_DX, 0, P_DX | P_DI,
+    P_DX, P_SI | P_DI, P_DX, P_SI | P_DI, P_DX, P_DX | P_DI, P_DI, P_SI | P_DI,
+    P_SI, P_DI, P_DX, P_DX };
+
+static uptr xb(void) { return (uptr)H->cl.privseg << 4; }
+
+/* n bytes of the client at sel:off to or from lin; 0 if it cannot */
+static int xl_copy(u16 sel, u32 off, uptr lin, u32 n, int out)
+{
+    uptr c = ptr(sel, off);
+    if (!n)
+        return 1;
+    if (!client_mem(c, n, out))
+        return 0;
+    if (out)
+        memcpy((void *)c, (const void *)lin, n);
+    else
+        memcpy((void *)lin, (const void *)c, n);
+    return 1;
+}
+
+/* an ASCIZ string (at most max bytes with the NUL, or up to a '$') */
+static int xl_str(u16 sel, u32 off, uptr lin, u32 max, char end)
+{
+    uptr c = ptr(sel, off);
+    for (u32 i = 0; i < max; i++) {
+        if (!client_mem(c + i, 1, 0))
+            return 0;
+        u8 b = peek8(c + i);
+        poke8(lin + i, b);
+        if (b == (u8)end)
+            return 1;
+    }
+    poke8(lin + max - 1, (u8)end);
+    return 1;
+}
+
+/* a string DOS wrote to lin back to the client (with its NUL) */
+static void xl_str_out(u16 sel, u32 off, uptr lin, u32 max)
+{
+    u32 n = 0;
+    while (n < max - 1 && peek8(lin + n))
+        n++;
+    xl_copy(sel, off, lin, n + 1, 1);
+}
+
+static uptr dos_dta(void)
+{
+    if (!boot.sda_seg)
+        return 0;
+    u32 d = peek32(((uptr)boot.sda_seg << 4) + boot.sda_off + 0x0C);
+    return ((d >> 16) << 4) + (d & 0xFFFF);
+}
+
+static int xl_kind(const struct regs *r)
+{
+    u8 ah = (u8)(r->eax >> 8), al = (u8)r->eax;
+    switch (ah) {
+    case 0x09: return X_DOLLAR;
+    case 0x29: return X_PARSE;
+    case 0x38: return LO16(r->edx) != 0xFFFF ? X_COUNTRY : 0;
+    case 0x39: case 0x3A: case 0x3B: case 0x3C: case 0x3D: case 0x41: case 0x43: case 0x5B:
+        return X_STR_DX;
+    case 0x3F: return X_READ;
+    case 0x40: return X_WRITE;
+    case 0x44:
+        return al == 2 || al == 4 ? X_READ : al == 3 || al == 5 ? X_WRITE :
+               al == 0x0C || al == 0x0D ? X_IOBLK : 0;
+    case 0x47: return X_CWD;
+    case 0x4B: return al == 0 ? X_EXEC : 0;
+    case 0x4E: return X_FIND;
+    case 0x4F: return X_FNEXT;
+    case 0x56: return X_RENAME;
+    case 0x5A: return X_TEMP;
+    case 0x60: return X_TRUENAME;
+    case 0x6C: return X_STR_SI;
+    case 0x71:
+        switch (al) {
+        case 0x39: case 0x3A: case 0x3B: case 0x41: case 0x43: return X_STR_DX;
+        case 0x47: return X_LCWD;
+        case 0x4E: return X_LFIND;
+        case 0x4F: return X_LFNEXT;
+        case 0x56: return X_RENAME;
+        case 0x60: return X_LSHORT;
+        case 0x6C: return X_STR_SI;
+        case 0xA0: return X_LVOL;
+        case 0xA6: return X_LINFO;
+        }
+    }
+    return 0;
+}
+
+static void xl_finish(struct regs *r, u32 ax, int cf)
+{
+    SET16(r->eax, ax);
+    set_cf(r, cf);
+    if (H->xl.stub)
+        pm_pop_iret(r, 0);
+}
+
+static void done_xl(struct regs *r, const struct regs *v, struct ctx *c);
+
+/* the next part of a read or write; 0 if DOS could not be called */
+static int xl_part(struct regs *r)
+{
+    u32 n = H->xl.total - H->xl.done;
+    if (n > XB)
+        n = XB;
+    H->xl.chunk = n;
+    if (H->xl.op == X_WRITE && !xl_copy((u16)r->ds, LO16(r->edx) + H->xl.done, xb(), n, 0))
+        return -1;
+    if (!reflect(r, 0x21, done_xl))
+        return 0;
+    SET16(r->ecx, n);
+    SET16(r->edx, 0);
+    return 1;
+}
+
+static void done_xl(struct regs *r, const struct regs *v, struct ctx *c)
+{
+    (void)c;
+    u8 op = H->xl.op;
+    int cf = v->eflags & EFL_CF;
+    u32 ax = LO16(v->eax);
+    if (dpmi_trace)
+        kprintf("dpmi:  -> ax=%x bx=%x cx=%x dx=%x cf=%u (translated)\n", v->eax, v->ebx, v->ecx, v->edx, cf);
+    if (op == X_READ || op == X_WRITE) {
+        if (!cf) {
+            if (ax > H->xl.chunk)
+                ax = H->xl.chunk;
+            if (op == X_READ && !xl_copy((u16)r->ds, LO16(r->edx) + H->xl.done, xb(), ax, 1)) {
+                xl_finish(r, 5, 1);
+                return;
+            }
+            H->xl.done += ax;
+            int more = ax == H->xl.chunk && H->xl.done < H->xl.total && (u8)(r->eax >> 8) != 0x44;
+            if (more) {
+                int k = xl_part(r);
+                if (k > 0)
+                    return;
+            }
+        }
+        if (cf && !H->xl.done) {
+            xl_finish(r, ax, 1);
+            return;
+        }
+        xl_finish(r, H->xl.done, 0);
+        return;
+    }
+    u8 pr = xl_ptrs[op];
+    if (op != X_EXEC)
+        r->ebx = v->ebx;
+    r->ecx = v->ecx;
+    if (!(pr & P_DX))
+        r->edx = v->edx;
+    if (!(pr & P_SI))
+        r->esi = v->esi;
+    if (!(pr & P_DI))
+        r->edi = v->edi;
+    r->ebp = v->ebp;
+    r->eflags = (r->eflags & ~FLAG_MASK) | (v->eflags & FLAG_MASK);
+    uptr b = xb();
+    u16 ds = (u16)r->ds, es = (u16)r->es;
+    if (!cf)
+        switch (op) {
+        case X_CWD: xl_copy(ds, LO16(r->esi), b, 64, 1); break;
+        case X_FIND: case X_FNEXT: {
+            uptr d = dos_dta();
+            if (H->dta_sel && d)
+                xl_copy(H->dta_sel, H->dta_off, d, 43, 1);
+            break;
+        }
+        case X_TEMP: xl_str_out(ds, LO16(r->edx), b, XB2); break;
+        case X_TRUENAME: xl_str_out(es, LO16(r->edi), b + XB2, 128); break;
+        case X_COUNTRY: xl_copy(ds, LO16(r->edx), b, 34, 1); break;
+        case X_IOBLK: xl_copy(ds, LO16(r->edx), b, H->xl.total, 1); break;
+        case X_LFIND: case X_LFNEXT: xl_copy(es, LO16(r->edi), b + XB2, 318, 1); break;
+        case X_LSHORT: xl_str_out(es, LO16(r->edi), b + XB2, 261); break;
+        case X_LCWD: xl_str_out(ds, LO16(r->esi), b, 261); break;
+        case X_LVOL: xl_copy(es, LO16(r->edi), b + XB2, H->xl.total, 1); break;
+        case X_LINFO: xl_copy(ds, LO16(r->edx), b, 52, 1); break;
+        }
+    if (op == X_PARSE) {
+        xl_copy(es, LO16(r->edi), b + XB2, H->xl.fcb, 1);
+        SET16(r->esi, LO16(r->esi) + LO16(v->esi));
+    }
+    r->eax = v->eax;
+    if (H->xl.stub)
+        pm_pop_iret(r, 0);
+}
+
+/* INT 21h of a 16-bit DOS client that takes pointers: translated (1),
+ * done or on its way to DOS; 0 for DOS as it is. stub: the client chained
+ * to the host's default handler (its IRET frame is on its stack). */
+static int xl_call(struct regs *r, int stub)
+{
+    if (!DOSHOST || H->cl.bits32 || !H->cl.privseg)
+        return 0;
+    u8 ah = (u8)(r->eax >> 8);
+    H->xl.stub = (u8)stub;
+    if (ah == 0x1A) {               /* set DTA: the client's own */
+        H->dta_sel = (u16)r->ds;
+        H->dta_off = LO16(r->edx);
+        if (stub)
+            pm_pop_iret(r, 0);
+        return 1;
+    }
+    if (ah == 0x2F) {               /* get DTA */
+        if (H->dta_sel) {
+            r->es = H->dta_sel;
+            SET16(r->ebx, H->dta_off);
+        } else if (boot.sda_seg) {
+            u32 d = peek32(((uptr)boot.sda_seg << 4) + boot.sda_off + 0x0C);
+            u16 sel = seg_sel((u16)(d >> 16));
+            r->es = sel ? sel | 3 : 0;
+            SET16(r->ebx, d);
+        }
+        if (stub)
+            pm_pop_iret(r, 0);
+        return 1;
+    }
+    int op = xl_kind(r);
+    if (!op)
+        return 0;
+    H->xl.op = (u8)op;
+    uptr b = xb();
+    u16 ds = (u16)r->ds, es = (u16)r->es;
+    u32 dx = LO16(r->edx), si = LO16(r->esi), di = LO16(r->edi);
+    if (op == X_READ || op == X_WRITE) {
+        H->xl.total = LO16(r->ecx);
+        H->xl.done = 0;
+        int k = xl_part(r);
+        if (k < 0)
+            xl_finish(r, 5, 1);
+        else if (!k)
+            terminate(r, 0xFF);
+        return 1;
+    }
+    int ok = 1;
+    switch (op) {
+    case X_DOLLAR: ok = xl_str(ds, dx, b, XB, '$'); break;
+    case X_STR_DX: case X_FIND: case X_TEMP: case X_LFIND: case X_LVOL:
+        ok = xl_str(ds, dx, b, XB2, 0); break;
+    case X_STR_SI: case X_TRUENAME: case X_LSHORT: ok = xl_str(ds, si, b, XB2, 0); break;
+    case X_RENAME: ok = xl_str(ds, dx, b, XB2, 0) && xl_str(es, di, b + XB2, XB2, 0); break;
+    case X_FNEXT: {
+        uptr d = dos_dta();
+        if (H->dta_sel && d)
+            ok = xl_copy(H->dta_sel, H->dta_off, d, 43, 0);
+        break;
+    }
+    case X_LFNEXT: ok = xl_copy(es, di, b + XB2, 318, 0); break;
+    case X_EXEC: {
+        /* the parameter block's environment selector and far pointers
+         * (command tail, two FCBs): their data in the buffer, the
+         * environment as its segment (0: the caller's) */
+        u32 pb = LO16(r->ebx), xp = b + 0x300;
+        u16 w[7];
+        ok = xl_str(ds, dx, b, XB2, 0) && xl_copy(es, pb, (uptr)w, sizeof w, 0);
+        if (!ok)
+            break;
+        u64 *d = (w[0] & ~3) ? desc(w[0]) : NULL;
+        poke16(xp, d && d_base(*d) < 0x100000 && !(d_base(*d) & 15) ? (u16)(d_base(*d) >> 4) : 0);
+        static const u16 at[3] = { XB2, 0x280, 0x2C0 }, len[3] = { 128, 37, 37 };
+        for (u32 k = 0; k < 3; k++) {
+            uptr q = b + at[k];
+            memset((void *)q, 0, len[k]);
+            if (w[2 + 2 * k] & ~3) {
+                u32 n = 0;      /* what of it can be read */
+                while (n < len[k] && client_mem(ptr(w[2 + 2 * k], w[1 + 2 * k] + n), 1, 0))
+                    n++;
+                xl_copy(w[2 + 2 * k], w[1 + 2 * k], q, n, 0);
+            }
+            poke16(xp + 2 + 4 * k, at[k]);
+            poke16(xp + 4 + 4 * k, H->cl.privseg);
+        }
+        break;
+    }
+    case X_PARSE:
+        ok = xl_str(ds, si, b, 0x100, 0) && xl_copy(es, di, b + XB2, 1, 0);
+        H->xl.fcb = ok && peek8(b + XB2) == 0xFF ? 44 : 37;
+        ok = ok && xl_copy(es, di, b + XB2, H->xl.fcb, 0);
+        break;
+    case X_IOBLK: {
+        u32 n = 0;
+        while (n < 256 && client_mem(ptr(ds, dx + n), 1, 0))
+            n++;
+        H->xl.total = n;
+        ok = xl_copy(ds, dx, b, n, 0);
+        break;
+    }
+    }
+    if (op == X_LVOL)
+        H->xl.total = LO16(r->ecx) > XB - XB2 ? XB - XB2 : LO16(r->ecx);
+    if (!ok) {
+        xl_finish(r, op == X_LFNEXT || op == X_PARSE || op == X_IOBLK ? 9 : 3, 1);
+        return 1;
+    }
+    if (!reflect(r, 0x21, done_xl)) {
+        terminate(r, 0xFF);
+        return 1;
+    }
+    u8 pr = xl_ptrs[op];
+    if (pr & P_DX)
+        SET16(r->edx, 0);
+    if (pr & P_SI)
+        SET16(r->esi, 0);
+    if (pr & P_DI)
+        SET16(r->edi, XB2);
+    if (op == X_LVOL) {
+        SET16(r->edx, 0);
+        SET16(r->ecx, H->xl.total);
+    }
+    if (op == X_EXEC)
+        SET16(r->ebx, 0x300);       /* ES = privseg already */
+    if (ah == 0x71)
+        lfn_int21_entry(r);         /* as reflect21 */
+    else if (op == X_EXEC)
+        winx_int21_entry(r);
+    return 1;
+}
+
 int dpmi_trap(struct regs *r)
 {
     if (!H->active)
@@ -3219,6 +3743,12 @@ int dpmi_trap(struct regs *r)
             usb_vendor_call(r);
         else
             registry_vendor_call(r);
+        return 1;
+    }
+    if (r->vec == 13 && (r->err & 2) && r->eip == STUB_MSDOS &&
+        ((r->cs & ~3) == (SEL_HOSTCODE & ~3) || (sel_host16 && (r->cs & ~3) == (sel_host16 & ~3)))) {
+        r->eip += 2;                /* on to the RETF */
+        msdos_call(r);
         return 1;
     }
     if (r->vec == 13 && (r->err & 2)) { /* INT n hit a DPL-0 gate */
@@ -3246,7 +3776,10 @@ int dpmi_trap(struct regs *r)
             (r->eip == STUB_IRQRET || r->eip == STUB_UPRET || r->eip == STUB_CBRET)) {
             if (r->eip == STUB_IRQRET)
                 irq_return(r);
-            else if (r->eip == STUB_CBRET && H->nup)
+            else if (r->eip == STUB_CBRET && H->nup && H->up_mouse[H->nup - 1]) {
+                up_leave(r);        /* the mouse handler's RETF: the driver's far call returns */
+                v86_retf(r);
+            } else if (r->eip == STUB_CBRET && H->nup)
                 rmcb_back(r);
             else if (H->nup)
                 up_leave(r);
@@ -3288,9 +3821,28 @@ int dpmi_trap(struct regs *r)
             }
             /* default vector stub: the client chained to us */
             u32 n = r->eip / 4;
+            if (n == 0x31 && r->eip == 0x31 * 4) {
+                /* INT 31h chained to (Borland's RTM hooks it and passes
+                 * on what it does not handle): the DPMI services, then
+                 * back to the caller through its IRET frame */
+                u32 fn = LO16(r->eax);
+                /* a call that waits for DOS waits here, at the stub (int31
+                 * would rewind to an INT 31h that is not there) */
+                if (fn >= 0x0100 && fn <= 0x0102 &&
+                    vm_dos_gate(r, fn == 0x0100 ? 0x48 : fn == 0x0101 ? 0x49 : 0x4A, 0))
+                    return 1;
+                if (fn == 0x0300 && (u8)r->ebx == 0x21 && vm_count > 1 &&
+                    vm_dos_gate(r, peek8(ptr((u16)r->es, rd(r, r->edi)) + 29), 0))
+                    return 1;
+                pm_pop_iret(r, 0);
+                int31(r);
+                return 1;
+            }
             if (n == 0x21 && vm_dos_gate(r, (u8)(r->eax >> 8), 0))
                 return 1;
-            if (!reflect(r, (u8)n, done_stub))
+            if ((n == 0x21 && xl_call(r, 1)) || (n == 0x33 && mouse_call(r, 1)))
+                return 1;
+            if (n == 0x21 ? !reflect21(r, psp_call(r) ? done_stub_psp : done_stub) : !reflect(r, (u8)n, done_stub))
                 terminate(r, 0xFF);
             return 1;
         }
@@ -3348,7 +3900,9 @@ int dpmi_trap(struct regs *r)
             terminate(r, (u8)r->eax);
             return 1;
         }
-        if (!reflect(r, vec, done_int))
+        if ((vec == 0x21 && xl_call(r, 0)) || (vec == 0x33 && mouse_call(r, 0)))
+            return 1;
+        if (vec == 0x21 ? !reflect21(r, psp_call(r) ? done_psp : done_int) : !reflect(r, vec, done_int))
             terminate(r, 0xFF);
         return 1;
     }
@@ -3885,6 +4439,12 @@ static void enter_pm(struct regs *r)
         H->nup = H->nirqf = 0;
         if (mem_alloc(UP_STACK, &lin))
             H->up_sel = new_sel(lin, UP_STACK - 1, 0xF2, H->cl.bits32 ? 0x4 : 0);
+        /* and for a 16-bit client's exception handlers (DPMI 0.9: they run
+         * on a locked stack of the host's). Borland's RTM writes below
+         * the faulting SS:SP from its handler (a far call to its segment
+         * loader); on the client's own stack that overwrote the frame. */
+        if (!H->cl.bits32 && mem_alloc(UP_STACK, &lin))
+            H->exc_sel = new_sel(lin, UP_STACK - 1, 0xF2, 0);
     }
     kprintf("dpmi: %u-bit client, PSP %x, VM %u, entering protected mode\n",
             H->cl.bits32 ? 32 : 16, H->cl.psp, vm_cur->id);
@@ -4033,6 +4593,9 @@ void dpmi_init(void)
     p[STUB_VENDOR] = 0xCD;
     p[STUB_VENDOR + 1] = 0x30;
     p[STUB_VENDOR + 2] = 0xCB;
+    p[STUB_MSDOS] = 0xCD;
+    p[STUB_MSDOS + 1] = 0x30;
+    p[STUB_MSDOS + 2] = 0xCB;
     p[STUB_EXCRET] = 0xCD;
     p[STUB_EXCRET + 1] = 0x30;
     for (u32 i = 0; i < N_EXC; i++) {

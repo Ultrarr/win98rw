@@ -3,26 +3,29 @@
 ; AX=0301h: it creates the DOS VM and, in the new VM, runs the program.
 ; The Makefile assembles it into $(B)/dosvmstub.h.
 ;
-; It sits in a 200h-byte block at the end of W32RUN's transfer buffer,
+; It sits in a 210h-byte block at the end of W32RUN's transfer buffer,
 ; with the program's path, command tail, FCB and EXEC parameter block at
 ; the offsets below (filled in by dosvm.c for the block's place after the
 ; move: 100h + offset). In the parent it only creates the VM. In the new
 ; VM, which is a copy of W32RUN's memory, W32RUN itself is not needed:
 ; the block moves to 100h (over W32RUN's code), takes its own stack there,
 ; frees W32RUN's blocks above its PSP (the DPMI host's) and shrinks W32RUN's 64 KiB
-; to these 1.25 KiB before it starts the program. That leaves the program
+; to these 1.25 KiB (and the environment after the block, when dosvm.c put
+; the caller's there) before it starts the program. That leaves the program
 ; about 68 KiB more conventional memory.
 
         bits    16
         cpu     386
         org     0
 
-PATH    equ     0C0h
-TAIL    equ     140h
-FCB     equ     1C0h
-PB      equ     1D0h
+PATH    equ     0E0h
+TAIL    equ     160h
+FCB     equ     1E0h
+PB      equ     1F0h
+KEEPW   equ     200h                    ; paragraphs kept: PSP, block, environment, stack
+ENVP    equ     202h                    ; the environment's paragraph in the segment, 0 none
+SIZE    equ     204h                    ; bytes of the block with the environment
 MOVED   equ     100h                    ; the block's offset in the new VM
-KEEP    equ     50h                     ; paragraphs kept: PSP, block, stack
 
         mov     ax, 0D901h
         int     2Fh
@@ -37,7 +40,7 @@ KEEP    equ     50h                     ; paragraphs kept: PSP, block, stack
         push    cs
         pop     es
         mov     di, MOVED
-        mov     cx, 200h
+        mov     cx, [si + SIZE]
         cld
         rep     movsb
         push    cs
@@ -48,7 +51,8 @@ KEEP    equ     50h                     ; paragraphs kept: PSP, block, stack
 child:  cli
         mov     ax, cs
         mov     ss, ax                  ; off the DPMI host's stack
-        mov     sp, KEEP * 16
+        mov     sp, [cs:MOVED + KEEPW]
+        shl     sp, 4
         sti
         mov     ax, 2524h               ; W32RUN's handler is going away
         mov     dx, MOVED + crit
@@ -84,9 +88,17 @@ child:  cli
         jmp     .free
 .shrink:
         mov     es, bp
-        mov     bx, KEEP
+        mov     bx, [cs:MOVED + KEEPW]
         mov     ah, 4Ah
         int     21h
+        mov     ax, [cs:MOVED + ENVP]   ; the caller's environment, as Windows
+        test    ax, ax                  ; gives a DOS program its parent's
+        jz      .env
+        mov     bx, cs
+        add     ax, bx
+        mov     di, ax
+        mov     [cs:MOVED + PB], ax
+.env:
         ; W32RUN's PSP gets its environment segment back (the DPMI host
         ; put a selector there): COMMAND.COM reads its parent's
         mov     [es:2Ch], di

@@ -154,6 +154,7 @@ int mm_pte_is_out(u32 pte);
 int mm_user_access(uptr lin, int write);    /* a mapped page ring 3 may read (write) */
 int mm_user_ok(uptr lin, u32 n, int write);  /* n bytes of a program's memory (none: yes) */
 u32 mm_user_share(uptr lin, u32 len);       /* system pages ring 3 may use (Win9x arena) */
+void mm_user_unshare(uptr lin, u32 len);    /* ... and no longer */
 
 /* heap.c */
 void *heap_alloc(u32 n, int zero);
@@ -270,6 +271,14 @@ struct vm {
     u8 suspended;               /* Suspend_VM count: not scheduled while set */
     u8 close_req;               /* Close_VM: ends at its next tick outside DOS */
     struct dpmi_host *dh;       /* its DPMI client's host (dpmi.c), or NULL */
+    /* a Windows program it starts (winexec.c) */
+    u8 wx_state;                /* 0 none, 1 asked (its window sees flag 80h), 2 taken, 3 answered */
+    u16 wx_flags;               /* WX_* */
+    u16 wx_err;                 /* the answer: 0 started (or ended), else a DOS error */
+    u32 wx_code;                /* ... the exit code, when it was waited for */
+    u16 wx_ret_cs, wx_ret_ip;   /* an INT 21h that reached DOS's handler returns here */
+    u16 wx_len;                 /* bytes in wx_text */
+    char wx_text[400];          /* program, arguments, folder, each ended by a zero */
 };
 extern struct vm vms[MAX_VMS];
 /* ems.c: EMS 4.0 and upper memory blocks for every VM */
@@ -279,6 +288,16 @@ int ems_vm_fork(struct vm *p, struct vm *c);
 void ems_vm_gone(struct vm *v);
 u8 vcpi_call(struct regs *r);
 void vm_wants_vcpi(struct regs *r);
+/* winexec.c: Windows programs started from DOS VMs */
+#define WX_WAIT 1                   /* the caller waits until it ends */
+#define WX_SHELL 2                  /* START: a document or a program by name, as the shell opens it */
+#define WX_INT21 4                  /* INT 21h AX=4B00h (else INT 2Fh AX=D912h) */
+#define WX_SHOW 0xF0                /* START's window: 10h minimized, 20h maximized, 30h restored */
+void winx_init(void);
+int winx_int21(struct regs *r);           /* V86 INT 21h instruction */
+int winx_int21_entry(struct regs *r);     /* at DOS's handler, the IRET frame on the stack */
+u32 winx_api(struct vm *t, u32 fn, struct regs *r, uptr es_base, uptr ds_base, int pm);
+void winx_reset(struct vm *v);
 int vm_fault_exit(struct regs *r, u32 vec);   /* a DOS VM's fatal V86 fault: it ends */
 int vm_irq_owed(void);
 u16 pic_pending(void);

@@ -233,6 +233,40 @@ program in a DOS window nothing is allocated.
 - `SET W98RW_VMDPMI=OFF` ("DPMI in DOS windows" on the settings page)
   turns it off: then only VM 1 has DPMI.
 
+### 16-bit clients and Windows' "MS-DOS" extensions
+
+A 16-bit client (Borland's `RTM.EXE`/`DPMI16BI.OVL` programs, as Dune
+Runner's installer) sees what Windows 9x gives a 16-bit DPMI program in a
+DOS box:
+
+- INT 2Fh AX=168Ah with "MS-DOS" returns an entry point whose function
+  0100h gives a read-only selector for the client's LDT.
+- INT 21h calls that take pointers (file names, buffers, the DTA, FCB
+  parsing, EXEC, long file names) are translated: the host copies what
+  DOS reads to a 4 KiB buffer at the start of the client's private DOS
+  memory (INT 2Fh AX=1687h asks for 8 KiB), runs DOS there and copies what
+  DOS wrote back; reads and writes bigger than the buffer go in parts.
+  The DTA set with 1Ah stays the client's (find calls copy DOS's DTA to
+  and from it). INT 21h AH=50h/51h/62h take and give the PSP as a
+  selector.
+- INT 33h AX=000Ch: the mouse driver calls the client's protected-mode
+  handler, with the driver's registers, through a real-mode callback.
+- Exception handlers run on a locked stack of the host (RTM's segment
+  loader writes below the faulting SS:SP).
+- An INT 31h the client chains to the host's default vector runs the
+  DPMI services; 0305h gives a 16-bit RETF to 16-bit clients.
+
+32-bit clients (DOS/4GW and the like) translate DOS calls themselves and
+get none of this.
+
+A DOS VM other than VM 1 answers INT 2Fh AX=1600h with Windows 4.10 in
+enhanced mode (and 160Ah alike), as a Windows 98 DOS box does: setup
+programs then write their Windows shortcuts. A DOS program that a
+Windows program starts gets that program's environment (`windir`,
+`TEMP`). A Windows program that a DOS program in a window runs (INT 21h
+AX=4B00h of a PE or NE file, also from a DPMI client, or `START`) starts
+on the desktop ([cleanroom/winexec.md](cleanroom/winexec.md)).
+
 The specification it follows is the public DPMI 0.9 standard (DPMI
 Committee, 1991) and Intel's documentation of V86 mode and IOPL, see
 [CLEANROOM.md](CLEANROOM.md).
