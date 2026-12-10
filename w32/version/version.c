@@ -307,4 +307,64 @@ EXPORT DWORD WINAPI VerLanguageNameA(DWORD lang, LPSTR s, DWORD n)
     return strlen(name);
 }
 
+/* VerFindFile: where an installer should put a file (dest: the program's
+ * folder, the system folder for a shared file) and where a copy is now
+ * (cur: the system folder, the Windows folder or the program's folder,
+ * the first that has it; empty when none). InstallShield 5 asks it while
+ * it sets up its uninstaller. */
+static int ver_put(LPSTR out, PUINT len, const char *s)
+{
+    UINT n = (UINT)strlen(s) + 1, room = *len;
+    *len = n;
+    if (!out || room < n) {
+        if (out && room)
+            out[0] = 0;
+        return VFF_BUFFTOOSMALL;
+    }
+    memcpy(out, s, n);
+    return 0;
+}
+
+static int has_file(const char *dir, LPCSTR name)
+{
+    char p[MAX_PATH];
+    size_t n = strlen(dir);
+    if (!n || n + strlen(name) + 2 > sizeof p)
+        return 0;
+    memcpy(p, dir, n);
+    if (p[n - 1] != '\\')
+        p[n++] = '\\';
+    memcpy(p + n, name, strlen(name) + 1);
+    DWORD a = GetFileAttributesA(p);
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+EXPORT DWORD WINAPI VerFindFileA(DWORD flags, LPSTR name, LPSTR windir, LPSTR appdir,
+                                 LPSTR cur, PUINT curlen, LPSTR dest, PUINT destlen)
+{
+    char sys[MAX_PATH], win[MAX_PATH];
+    GetSystemDirectoryA(sys, sizeof sys);
+    if (windir && *windir)
+        strncpy_(win, windir, sizeof win);
+    else
+        GetWindowsDirectoryA(win, sizeof win);
+    const char *app = appdir ? appdir : "";
+    const char *d = flags & VFFF_ISSHAREDFILE ? sys : app;
+    const char *c = "";
+    if (name && *name) {
+        if (has_file(sys, name))
+            c = sys;
+        else if (has_file(win, name))
+            c = win;
+        else if (has_file(app, name))
+            c = app;
+    }
+    DWORD r = 0;
+    if (*c && lstrcmpiA(c, d))
+        r |= VFF_CURNEDEST;
+    r |= ver_put(cur, curlen, c);
+    r |= ver_put(dest, destlen, d);
+    return r;
+}
+
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { return TRUE; }

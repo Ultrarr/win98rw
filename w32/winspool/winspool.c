@@ -54,3 +54,12 @@ EXPORT BOOL WINAPI AbortPrinter(HANDLE h) { return FALSE; }
 EXPORT BOOL WINAPI PrinterProperties(HWND w, HANDLE h) { return FALSE; }
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { return TRUE; }
+
+/* the ports printers could use: none (InstallShield 5 asks while it sets up) */
+EXPORT BOOL WINAPI EnumPortsA(LPSTR name, DWORD level, LPBYTE buf, DWORD n, LPDWORD need, LPDWORD ret)
+{
+    (void)name; (void)level; (void)buf; (void)n;
+    if (need) *need = 0;
+    if (ret) *ret = 0;
+    return TRUE;
+}

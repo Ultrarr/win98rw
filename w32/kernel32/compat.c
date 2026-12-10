@@ -1070,6 +1070,15 @@ EXPORT BOOL WINAPI FlushInstructionCache(HANDLE p, LPCVOID a, SIZE_T n)
     return TRUE;
 }
 EXPORT UINT WINAPI GlobalFlags(HGLOBAL h) { (void)h; return 0; }
+/* Win32 memory does not move: the largest free block is what is free */
+EXPORT SIZE_T WINAPI GlobalCompact(DWORD min)
+{
+    (void)min;
+    MEMORYSTATUS m;
+    m.dwLength = sizeof m;
+    GlobalMemoryStatus(&m);
+    return m.dwAvailPhys;
+}
 EXPORT int WINAPI lstrlenW(LPCWSTR s)
 {
     int n = 0;
