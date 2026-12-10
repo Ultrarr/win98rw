@@ -373,3 +373,28 @@ wcstol = MSVCRT.wcstol
 wcstombs = MSVCRT.wcstombs
 wcstoul = MSVCRT.wcstoul
 wctomb = MSVCRT.wctomb
+; CRTDLL's own names for the C library's variables (Windows 95/98), the
+; same objects as MSVCRT's; __GetMainArgs is __getmainargs without the
+; start-up information argument, which ours does not read
+__GetMainArgs = MSVCRT.__getmainargs
+__argc_dll = MSVCRT.__argc DATA
+__argv_dll = MSVCRT.__argv DATA
+__mb_cur_max_dll = MSVCRT.__mb_cur_max DATA
+_acmdln_dll = MSVCRT._acmdln DATA
+_baseversion_dll = MSVCRT._osver DATA
+_commode_dll = MSVCRT._commode DATA
+_environ_dll = MSVCRT._environ DATA
+_fmode_dll = MSVCRT._fmode DATA
+_osmajor_dll = MSVCRT._winmajor DATA
+_osminor_dll = MSVCRT._winminor DATA
+_osver_dll = MSVCRT._osver DATA
+_osversion_dll = MSVCRT._winver DATA
+_pctype_dll = MSVCRT._pctype DATA
+_pgmptr_dll = MSVCRT._pgmptr DATA
+_winmajor_dll = MSVCRT._winmajor DATA
+_winminor_dll = MSVCRT._winminor DATA
+_winver_dll = MSVCRT._winver DATA
+_basemajor_dll DATA
+_baseminor_dll DATA
+_cpumode_dll DATA
+_osmode_dll DATA

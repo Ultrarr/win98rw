@@ -14,6 +14,12 @@
 #include "../lib/mini.h"
 #include <winver.h>
 
+#define malloc mem_alloc_raw
+#define free mem_free
+#include "../../tools/drvinst/szdd.c"
+#undef malloc
+#undef free
+
 /* a bare file name is looked for the way LoadLibrary looks (programs ask
  * for "DDRAW.DLL" to learn the DirectX version) */
 static HANDLE f_open(LPCSTR path)
@@ -364,6 +370,176 @@ EXPORT DWORD WINAPI VerFindFileA(DWORD flags, LPSTR name, LPSTR windir, LPSTR ap
         r |= VFF_CURNEDEST;
     r |= ver_put(cur, curlen, c);
     r |= ver_put(dest, destlen, d);
+    return r;
+}
+
+/* the fixed version of a file and its first language/code page; 0 when
+ * it has no version information */
+static int file_ver(const char *path, VS_FIXEDFILEINFO *fi, DWORD *langcp)
+{
+    DWORD hd, n = GetFileVersionInfoSizeA(path, &hd);
+    if (!n)
+        return 0;
+    void *b = mem_alloc_raw(n);
+    int ok = 0;
+    if (b && GetFileVersionInfoA(path, 0, n, b)) {
+        VS_FIXEDFILEINFO *f;
+        DWORD *t;
+        UINT l;
+        if (VerQueryValueA(b, "\\", (LPVOID *)&f, &l) && l >= sizeof *f) {
+            *fi = *f;
+            ok = 1;
+        }
+        *langcp = VerQueryValueA(b, "\\VarFileInfo\\Translation", (LPVOID *)&t, &l) && l >= 4 ? *t : 0;
+    }
+    mem_free(b);
+    return ok;
+}
+
+static void join(char *out, const char *dir, const char *name)
+{
+    size_t n = dir ? strlen(dir) : 0;
+    if (n + strlen(name) + 2 > MAX_PATH) {
+        out[0] = 0;
+        return;
+    }
+    memcpy(out, dir, n);
+    if (n && out[n - 1] != '\\' && out[n - 1] != ':')
+        out[n++] = '\\';
+    memcpy(out + n, name, strlen(name) + 1);
+}
+
+/* the source file, expanded when COMPRESS.EXE packed it, written to a new
+ * temporary file in the destination directory */
+static DWORD copy_to_temp(const char *src, const char *destdir, char *tmp)
+{
+    HANDLE f = CreateFileA(src, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+        return VIF_CANNOTREADSRC;
+    DWORD hi = 0, n = GetFileSize(f, &hi), got = 0;
+    u8 *b = n != INVALID_FILE_SIZE && !hi && n < (64u << 20) ? mem_alloc_raw(n + 1) : NULL;
+    int ok = b && ReadFile(f, b, n, &got, NULL) && got == n;
+    CloseHandle(f);
+    if (!ok) {
+        mem_free(b);
+        return b ? VIF_CANNOTREADSRC : VIF_OUTOFMEMORY;
+    }
+    if (szdd_is(b, n)) {
+        unsigned char *x;
+        unsigned long xn;
+        if (szdd_expand(b, n, &x, &xn)) {
+            mem_free(b);
+            return VIF_CANNOTREADSRC;
+        }
+        mem_free(b);
+        b = x;
+        n = (DWORD)xn;
+    }
+    DWORD r = 0;
+    if (!GetTempFileNameA(destdir, "VER", 0, tmp))
+        r = VIF_CANNOTCREATE;
+    else {
+        HANDLE o = CreateFileA(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+        DWORD put = 0;
+        if (o == INVALID_HANDLE_VALUE)
+            r = VIF_CANNOTCREATE;
+        else {
+            if (!WriteFile(o, b, n, &put, NULL) || put != n)
+                r = VIF_OUTOFSPACE;
+            CloseHandle(o);
+        }
+        if (r)
+            DeleteFileA(tmp);
+    }
+    mem_free(b);
+    return r;
+}
+
+/* VerInstallFile: copies (and expands) the source into a temporary file
+ * in the destination directory, compares it with the file there or in
+ * the current directory, and unless the existing file is newer or of
+ * another language, code page or type (or VIFF_FORCEINSTALL) puts it in
+ * place under its destination name; otherwise the temporary file stays
+ * and its name is returned with VIF_TEMPFILE. A second call with
+ * VIFF_FORCEINSTALL and that name in tmp installs the temporary file. */
+EXPORT DWORD WINAPI VerInstallFileA(DWORD flags, LPSTR srcname, LPSTR destname, LPSTR srcdir,
+                                    LPSTR destdir, LPSTR curdir, LPSTR tmpfile, PUINT tmplen)
+{
+    char src[MAX_PATH], dst[MAX_PATH], cur[MAX_PATH], tmp[MAX_PATH], tname[MAX_PATH];
+    if (!srcname || !destname || !destdir || !tmplen)
+        return VIF_ACCESSVIOLATION;
+    join(src, srcdir, srcname);
+    join(dst, destdir, destname);
+    cur[0] = 0;
+    if (curdir && *curdir)
+        join(cur, curdir, destname);
+    DWORD r = 0;
+    if (flags & VIFF_FORCEINSTALL && tmpfile && *tmpfile && *tmplen) {
+        join(tmp, destdir, tmpfile);     /* the earlier call's temporary file */
+        if (GetFileAttributesA(tmp) == INVALID_FILE_ATTRIBUTES)
+            return VIF_CANNOTREADSRC;
+    } else {
+        r = copy_to_temp(src, destdir, tmp);
+        if (r)
+            return r;
+    }
+    const char *old = cur[0] && GetFileAttributesA(cur) != INVALID_FILE_ATTRIBUTES ? cur
+                    : GetFileAttributesA(dst) != INVALID_FILE_ATTRIBUTES ? dst : NULL;
+    if (old) {
+        VS_FIXEDFILEINFO a, b;
+        DWORD la = 0, lb = 0;
+        int ha = file_ver(old, &a, &la), hb = file_ver(tmp, &b, &lb);
+        if (ha && hb) {
+            if (a.dwFileVersionMS > b.dwFileVersionMS ||
+                (a.dwFileVersionMS == b.dwFileVersionMS && a.dwFileVersionLS > b.dwFileVersionLS))
+                r |= VIF_SRCOLD;
+            if (a.dwFileType != b.dwFileType || a.dwFileSubtype != b.dwFileSubtype)
+                r |= VIF_DIFFTYPE;
+        }
+        if (la && lb && LOWORD(la) != LOWORD(lb))
+            r |= VIF_DIFFLANG;
+        if (la && lb && HIWORD(la) != HIWORD(lb))
+            r |= VIF_DIFFCODEPG;
+    }
+    /* the temporary file's name, without its directory */
+    const char *base = tmp;
+    for (const char *p = tmp; *p; p++)
+        if (*p == '\\' || *p == ':')
+            base = p + 1;
+    lstrcpyA(tname, base);
+    if (r && !(flags & VIFF_FORCEINSTALL)) {
+        r |= VIF_TEMPFILE;
+        if (tmpfile && *tmplen > strlen(tname))
+            lstrcpyA(tmpfile, tname);
+        else {
+            if (tmpfile && *tmplen)
+                tmpfile[0] = 0;
+            r |= VIF_BUFFTOOSMALL;
+        }
+        *tmplen = (UINT)strlen(tname) + 1;
+        return r;
+    }
+    r = 0;
+    if (GetFileAttributesA(dst) != INVALID_FILE_ATTRIBUTES) {
+        SetFileAttributesA(dst, FILE_ATTRIBUTE_NORMAL);
+        if (!DeleteFileA(dst)) {
+            r = VIF_TEMPFILE | VIF_FILEINUSE;
+            if (tmpfile && *tmplen > strlen(tname))
+                lstrcpyA(tmpfile, tname);
+            *tmplen = (UINT)strlen(tname) + 1;
+            return r;
+        }
+    }
+    if (!MoveFileA(tmp, dst)) {
+        DeleteFileA(tmp);
+        return VIF_CANNOTRENAME;
+    }
+    if (cur[0] && lstrcmpiA(cur, dst) && !(flags & VIFF_DONTDELETEOLD) &&
+        GetFileAttributesA(cur) != INVALID_FILE_ATTRIBUTES && !DeleteFileA(cur))
+        r |= VIF_CANNOTDELETE;
+    if (tmpfile && *tmplen)
+        tmpfile[0] = 0;
+    *tmplen = 0;
     return r;
 }
 

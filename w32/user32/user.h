@@ -178,4 +178,8 @@ void draw_stock_icon(HDC dc, int x, int y, int id);   /* IDI_* at 32x32 */      
 enum { UI_OK, UI_CANCEL, UI_ABORT, UI_RETRY, UI_IGNORE, UI_YES, UI_NO, UI_ERROR,
        UI_RESTORE, UI_MOVE, UI_SIZE, UI_MINIMIZE, UI_MAXIMIZE, UI_CLOSE, UI_N };
 const char *ui_text(int id, WORD lang);
+const char *regmsg_name(UINT m);    /* msg.c: a registered message's name, NULL if none */
+void clip_window_gone(HWND w);      /* draw.c: the clipboard forgets a destroyed window */
+LRESULT dir_fill(HWND h, UINT add, UINT attr, LPCSTR spec);     /* list.c: LB_DIR / CB_DIR */
+LPARAM msg_extra_info(void);        /* misc98.c: SetMessageExtraInfo's value */
 #endif

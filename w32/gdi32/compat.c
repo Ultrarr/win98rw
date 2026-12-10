@@ -262,7 +262,22 @@ EXPORT BOOL WINAPI ArcTo(HDC dc, int l, int t, int r, int b, int x1, int y1, int
 EXPORT BOOL WINAPI PolyBezierTo(HDC dc, const POINT *p, DWORD n) { return FALSE; }
 EXPORT BOOL WINAPI PolyDraw(HDC dc, const POINT *p, const BYTE *t, int n) { return FALSE; }
 EXPORT BOOL WINAPI SelectClipPath(HDC dc, int mode) { return FALSE; }
-EXPORT int WINAPI SetArcDirection(HDC dc, int d) { return AD_COUNTERCLOCKWISE; }
+EXPORT int WINAPI SetArcDirection(HDC h, int dir)
+{
+    struct dc *d = dc_get(h);
+    if (!d || (dir != AD_COUNTERCLOCKWISE && dir != AD_CLOCKWISE)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    int o = d->arcdir ? d->arcdir : AD_COUNTERCLOCKWISE;
+    d->arcdir = dir;
+    return o;
+}
+EXPORT int WINAPI GetArcDirection(HDC h)
+{
+    struct dc *d = dc_get(h);
+    return d ? (d->arcdir ? d->arcdir : AD_COUNTERCLOCKWISE) : 0;
+}
 EXPORT BOOL WINAPI SetColorAdjustment(HDC dc, const COLORADJUSTMENT *c) { return TRUE; }
 EXPORT BOOL WINAPI SetTextJustification(HDC dc, int extra, int breaks) { return TRUE; }
 /* mapping modes are not kept: extents stay 1:1 */

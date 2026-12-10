@@ -1155,6 +1155,73 @@ static void test_mpr(void)
         fail(126, "MPR.DLL WNetGetConnection, WNetOpenEnum");
 }
 
+/* what Windows 98 has and win98rw lacked until the stub sweep: the
+ * clipboard's text formats made from each other, delayed rendering
+ * aside; wsprintfW; character sets; LZ32 and CTL3D32 */
+static void test_win98_extras(HWND w)
+{
+    if (!OpenClipboard(w) || !EmptyClipboard())
+        fail(127, "OpenClipboard/EmptyClipboard");
+    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE | GMEM_DDESHARE, 16);
+    char *p = GlobalLock(g);
+    lstrcpyA(p, "Clip text");
+    GlobalUnlock(g);
+    DWORD seq = GetClipboardSequenceNumber();
+    if (!SetClipboardData(CF_TEXT, g) || !CloseClipboard() || GetClipboardSequenceNumber() == seq)
+        fail(127, "SetClipboardData(CF_TEXT)");
+    if (!IsClipboardFormatAvailable(CF_TEXT) || !IsClipboardFormatAvailable(CF_OEMTEXT) ||
+        !IsClipboardFormatAvailable(CF_UNICODETEXT))
+        fail(128, "CF_TEXT on the clipboard offers CF_OEMTEXT and CF_UNICODETEXT too");
+    if (GetClipboardData(CF_TEXT))
+        fail(128, "GetClipboardData without OpenClipboard fails");
+    UINT pri[2] = { CF_BITMAP, CF_UNICODETEXT };
+    if (GetPriorityClipboardFormat(pri, 2) != (int)CF_UNICODETEXT)
+        fail(128, "GetPriorityClipboardFormat");
+    OpenClipboard(w);
+    HANDLE u = GetClipboardData(CF_UNICODETEXT), o = GetClipboardData(CF_OEMTEXT);
+    WCHAR *wp = u ? GlobalLock(u) : NULL;
+    char *op = o ? GlobalLock(o) : NULL;
+    if (!wp || wp[0] != 'C' || wp[8] != 't' || wp[9] || !op || !same(op, "Clip text"))
+        fail(128, "CF_UNICODETEXT and CF_OEMTEXT made from CF_TEXT");
+    if (u) GlobalUnlock(u);
+    if (o) GlobalUnlock(o);
+    if (GetClipboardOwner() != w)
+        fail(128, "GetClipboardOwner");
+    UINT rf = RegisterClipboardFormatA("W98RW Test Format");
+    char nm[32];
+    if (rf < 0xC000 || GetClipboardFormatNameA(rf, nm, sizeof nm) != 17 || !same(nm, "W98RW Test Format"))
+        fail(128, "GetClipboardFormatName of a registered format");
+    EmptyClipboard();
+    CloseClipboard();
+    /* wsprintfW */
+    WCHAR wb[32];
+    if (wsprintfW(wb, L"%d-%s-%04X", -12, L"ab", 0xBEEF) != 11 || wb[0] != '-' || wb[4] != 'a' || wb[7] != 'B' || wb[11])
+        fail(129, "wsprintfW");
+    /* character sets */
+    CHARSETINFO ci;
+    if (!TranslateCharsetInfo((DWORD *)(UINT_PTR)RUSSIAN_CHARSET, &ci, TCI_SRCCHARSET) || ci.ciACP != 1251 ||
+        !TranslateCharsetInfo((DWORD *)(UINT_PTR)1252, &ci, TCI_SRCCODEPAGE) || ci.ciCharset != ANSI_CHARSET)
+        fail(130, "TranslateCharsetInfo");
+    /* LZ32 reads an unpacked file as it is; CTL3D32 leaves the look to
+     * the system */
+    HMODULE lz = LoadLibraryA("LZ32.DLL"), c3 = LoadLibraryA("CTL3D32.DLL");
+    INT (WINAPI *lzopen)(LPSTR, LPOFSTRUCT, WORD) = lz ? (void *)GetProcAddress(lz, "LZOpenFileA") : NULL;
+    INT (WINAPI *lzread)(INT, LPSTR, INT) = lz ? (void *)GetProcAddress(lz, "LZRead") : NULL;
+    void (WINAPI *lzclose)(INT) = lz ? (void *)GetProcAddress(lz, "LZClose") : NULL;
+    BOOL (WINAPI *reg3d)(HINSTANCE) = c3 ? (void *)GetProcAddress(c3, "Ctl3dRegister") : NULL;
+    char me[MAX_PATH], hd[2];
+    OFSTRUCT of;
+    GetModuleFileNameA(NULL, me, sizeof me);
+    INT h = lzopen ? lzopen(me, &of, OF_READ) : -1;
+    if (h < 0 || lzread(h, hd, 2) != 2 || hd[0] != 'M' || hd[1] != 'Z')
+        fail(131, "LZ32.DLL LZOpenFile/LZRead of an unpacked file");
+    lzclose(h);
+    if (!reg3d || !reg3d(GetModuleHandleA(NULL)))
+        fail(131, "CTL3D32.DLL Ctl3dRegister");
+    FreeLibrary(lz);
+    FreeLibrary(c3);
+}
+
 static void test_combo(HWND w, HINSTANCE inst)
 {
     char tx[32];
@@ -1473,6 +1540,7 @@ void __stdcall start(void)
     test_mpr();
     test_cursors();
     test_dragdrop(w);
+    test_win98_extras(w);
 
     /* MessageBox: a timer presses Enter on the focused (second) button */
     SetTimer(NULL, 0, 100, press_enter);

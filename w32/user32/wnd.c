@@ -1536,6 +1536,7 @@ void wnd_set_text(struct wnd *w, const char *s)
 static void destroy_tree(struct wnd *w)
 {
     w->destroying = 1;
+    clip_window_gone(w->h);
     SendMessageA(w->h, WM_DESTROY, 0, 0);
     while (w->child) {
         struct wnd *c = w->child;

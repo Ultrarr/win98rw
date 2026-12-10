@@ -65,6 +65,7 @@ how everything is built and tested. What is done and what is left:
 | 00400000–AFFFFFFF | memory of a Win32 process; each process has its own (DPMI, vendor API 300h–304h; committing memory 305h; threads 310h–315h, the registers of another thread 309h (GetThreadContext/SetThreadContext), exceptions 316h/317h, waiting for messages 318h/319h, handing the CPU to the receiver of a message and back 31Ah/31Bh, the scheduler's read-only hint page 31Ch, thread priorities 31Dh; INT 21h of 16-bit code to W16HOST 31Eh; the multimedia timers' resolution 31Fh); pages get memory on first touch: committed pages are sure to, reserved ones (stacks, heap arenas, `MEM_RESERVE`) while there is some |
 | 6A000000, 6B000000, 6C000000 | DDRAW.DLL, DSOUND.DLL, D3DIM.DLL (in process memory, a copy for each process) |
 | 72000000, 72800000 | D3DRM.DLL, D3DXOF.DLL (in process memory, a copy for each process) |
+| 73000000, 73100000 | LZ32.DLL, CTL3D32.DLL (in process memory, a copy for each process) |
 | 6D000000, 6D200000 | DINPUT.DLL, DINPUT8.DLL (in process memory, a copy for each process) |
 | 6E000000, 6E100000, 6E200000, 6E300000 | DSETUP.DLL, DPLAYX.DLL, DPLAY.DLL, DPNET.DLL (in process memory) |
 | 6F000000 | D3D8.DLL (in process memory, a copy for each process) |
@@ -196,7 +197,9 @@ is no longer shared.
 | `ole32/` | `OLE32.DLL` | `com.c` COM activation: CoInitialize(Ex) counts per thread, CoCreateInstance(Ex)/CoGetClassObject through the class objects a process registered and `HKCR\CLSID\{...}\InprocServer32`, a table of loaded servers per process, CoFreeUnusedLibraries, ProgIDs, TreatAs; `ole32.c` the task allocator, GUID strings, drag and drop (RegisterDragDrop, DoDragDrop's modal loop), `ole32.rc` its move/copy pointers |
 | `shlwapi/` | `SHLWAPI.DLL` | the shell's light-weight helpers MFC programs import: paths (PathIsUNC, PathFindFileName, PathRemoveFileSpec, PathCombine, PathMatchSpec, ...), strings (StrChr, StrStrI, StrToInt, ...), registry shortcuts (SHGetValue, SHDeleteKey, ...), wnsprintf, DllGetVersion |
 | `oledlg/` | `OLEDLG.DLL` | the OLE dialogs by Windows' ordinals (`oledlg.def`); without OLE embedding each one answers Cancel |
-| `version/` | `VERSION.DLL` | version resources: GetFileVersionInfo (a bare file name is searched for as LoadLibrary would), VerQueryValue |
+| `version/` | `VERSION.DLL` | version resources: GetFileVersionInfo (a bare file name is searched for as LoadLibrary would), VerQueryValue; VerFindFile and VerInstallFile (packed sources expanded, the installed file's version and language compared) |
+| `lz32/` | `LZ32.DLL` | files packed by `COMPRESS.EXE` ([cleanroom/szdd.md](cleanroom/szdd.md)): LZOpenFile, LZRead, LZSeek, LZCopy, GetExpandedName |
+| `ctl3d32/` | `CTL3D32.DLL` | the 3D-controls library of Windows 3.1-era programs; on Windows 95 and 98 it leaves the look to the system |
 | `oleaut32/` | `OLEAUT32.DLL` | automation basics, by ordinal (`oleaut32.def`): BSTRs, VARIANTs and their conversions, SAFEARRAYs, variant dates, OleTranslateColor (OLE fonts and pictures fail with E_NOTIMPL); `typelib.c` type libraries (MSFT format: load, read attributes, register; [cleanroom/typelib.md](cleanroom/typelib.md)) |
 | `cfgmgr32/` | `CFGMGR32.DLL` | the Configuration Manager calls programs make to find devices: the kernel's CONFIGMG nodes by id, their status and allocated resources (vendor API 448h, 449h; [cleanroom/configmg.md](cleanroom/configmg.md) section 4) |
 | `setupapi/` | `SETUPAPI.DLL` | SetupDi device lists: no devices, so programs fall back to the registry; the device interfaces of WDM drivers (`DIGCF_DEVICEINTERFACE`, [WDM.md](WDM.md#win32-programs)) |

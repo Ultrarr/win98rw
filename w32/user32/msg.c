@@ -1895,7 +1895,7 @@ EXPORT LRESULT WINAPI DispatchMessageA(const MSG *m)
 
 EXPORT LONG WINAPI GetMessageTime(void) { return (LONG)last_time; }
 EXPORT DWORD WINAPI GetMessagePos(void) { return MAKELONG(last_pos.x, last_pos.y); }
-EXPORT LPARAM WINAPI GetMessageExtraInfo(void) { return 0; }
+EXPORT LPARAM WINAPI GetMessageExtraInfo(void) { return msg_extra_info(); }
 static int queued_for_me(void)
 {
     for (int i = 0; i < qlen; i++)
@@ -1930,6 +1930,13 @@ EXPORT UINT WINAPI RegisterWindowMessageA(LPCSTR name)
     return 0;
 }
 EXPORT UINT WINAPI RegisterClipboardFormatA(LPCSTR name) { return RegisterWindowMessageA(name); }
+
+/* the name of a registered message or clipboard format, NULL if none */
+const char *regmsg_name(UINT m)
+{
+    u32 i = m - 0xC000;
+    return m >= 0xC000 && i < MAX_REGMSG && regmsg[i][0] ? regmsg[i] : NULL;
+}
 
 /* ------------------------------------------------------------- shell hook */
 

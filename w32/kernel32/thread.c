@@ -486,7 +486,62 @@ EXPORT BOOL WINAPI SwitchToThread(void)
 
 EXPORT VOID WINAPI Sleep(DWORD ms) { k32_sleep(ms); }
 
-EXPORT DWORD WINAPI SleepEx(DWORD ms, BOOL a) { (void)a; Sleep(ms); return 0; }
+/* Asynchronous procedure calls (QueueUserAPC): each thread has a short
+ * queue; the calls run when the thread waits alertably (SleepEx,
+ * WaitFor...ObjectsEx, MsgWaitForMultipleObjectsEx with MWMO_ALERTABLE),
+ * which then returns WAIT_IO_COMPLETION. */
+static int run_apcs(void)
+{
+    struct thread *me = k32_self();
+    int n = 0;
+    while (me->napc) {
+        PAPCFUNC fn = me->apc[0].fn;
+        ULONG_PTR arg = me->apc[0].arg;
+        me->napc--;
+        memmove(&me->apc[0], &me->apc[1], me->napc * sizeof me->apc[0]);
+        fn(arg);
+        n++;
+    }
+    return n;
+}
+
+EXPORT DWORD WINAPI QueueUserAPC(PAPCFUNC fn, HANDLE h, ULONG_PTR arg)
+{
+    struct thread *t = thread_of(h);
+    if (!t || t->state != T_RUN || !fn) {
+        SETERR(ERROR_INVALID_HANDLE);
+        return 0;
+    }
+    if (t->napc >= sizeof t->apc / sizeof t->apc[0]) {
+        SETERR(ERROR_NOT_ENOUGH_MEMORY);
+        return 0;
+    }
+    t->apc[t->napc].fn = fn;
+    t->apc[t->napc].arg = arg;
+    t->napc++;
+    k32_wake(t->tid);
+    return 1;
+}
+
+/* W98RW_RunApcs: USER32's alertable MsgWaitForMultipleObjectsEx */
+EXPORT DWORD WINAPI W98RW_RunApcs(void) { return (DWORD)run_apcs(); }
+
+EXPORT DWORD WINAPI SleepEx(DWORD ms, BOOL a)
+{
+    if (!a) {
+        Sleep(ms);
+        return 0;
+    }
+    DWORD end = GetTickCount() + ms;
+    for (;;) {
+        if (run_apcs())
+            return WAIT_IO_COMPLETION;
+        DWORD now = GetTickCount();
+        if (ms != INFINITE && (int)(now - end) >= 0)
+            return 0;
+        k32_wait(ms == INFINITE || end - now > 1000 ? 1000 : end - now, 0);
+    }
+}
 
 /* -------------------------------------------------------------- TLS */
 
@@ -944,7 +999,7 @@ static int sig(HANDLE h, int take)
     return -1;
 }
 
-EXPORT DWORD WINAPI WaitForMultipleObjects(DWORD n, const HANDLE *h, BOOL all, DWORD ms)
+static DWORD wait_objs(DWORD n, const HANDLE *h, BOOL all, DWORD ms, BOOL alertable)
 {
     if (!n || n > MAXIMUM_WAIT_OBJECTS) {
         SETERR(ERROR_INVALID_PARAMETER);
@@ -957,6 +1012,8 @@ EXPORT DWORD WINAPI WaitForMultipleObjects(DWORD n, const HANDLE *h, BOOL all, D
         }
     DWORD end = GetTickCount() + ms;
     for (;;) {
+        if (alertable && run_apcs())
+            return WAIT_IO_COMPLETION;
         if (all) {
             int ok = 1, ab = 0;
             for (DWORD i = 0; i < n && ok; i++)
@@ -997,12 +1054,97 @@ EXPORT DWORD WINAPI WaitForMultipleObjects(DWORD n, const HANDLE *h, BOOL all, D
     }
 }
 
-EXPORT DWORD WINAPI WaitForSingleObject(HANDLE h, DWORD ms) { return WaitForMultipleObjects(1, &h, FALSE, ms); }
-EXPORT DWORD WINAPI WaitForSingleObjectEx(HANDLE h, DWORD ms, BOOL a) { (void)a; return WaitForSingleObject(h, ms); }
+EXPORT DWORD WINAPI WaitForMultipleObjects(DWORD n, const HANDLE *h, BOOL all, DWORD ms)
+{
+    return wait_objs(n, h, all, ms, FALSE);
+}
+EXPORT DWORD WINAPI WaitForSingleObject(HANDLE h, DWORD ms) { return wait_objs(1, &h, FALSE, ms, FALSE); }
+EXPORT DWORD WINAPI WaitForSingleObjectEx(HANDLE h, DWORD ms, BOOL a) { return wait_objs(1, &h, FALSE, ms, a); }
 EXPORT DWORD WINAPI WaitForMultipleObjectsEx(DWORD n, const HANDLE *h, BOOL all, DWORD ms, BOOL a)
 {
-    (void)a;
-    return WaitForMultipleObjects(n, h, all, ms);
+    return wait_objs(n, h, all, ms, a);
+}
+
+/* ------------------------------------------- directory change notification
+ * FindFirstChangeNotification gives a manual-reset event. It is set when a
+ * call through KERNEL32 or DOS creates, deletes or renames a file
+ * anywhere (lfn_changed): coarser than Windows 98, which looks at the
+ * directory and the filter, but a notification only tells a program to
+ * look again, so an extra one costs a directory read. */
+#define MAX_CHN 32
+static struct { u16 ref; u32 pid; } chn[MAX_CHN];
+
+EXPORT HANDLE WINAPI FindFirstChangeNotificationA(LPCSTR path, BOOL sub, DWORD filter)
+{
+    (void)sub;
+    DWORD a = path ? GetFileAttributesA(path) : INVALID_FILE_ATTRIBUTES;
+    if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY)) {
+        SETERR(ERROR_PATH_NOT_FOUND);
+        return INVALID_HANDLE_VALUE;
+    }
+    if (!filter) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return INVALID_HANDLE_VALUE;
+    }
+    int i = 0;
+    while (i < MAX_CHN && chn[i].ref && k32_proc_alive(chn[i].pid))
+        i++;
+    if (i == MAX_CHN) {
+        SETERR(ERROR_TOO_MANY_OPEN_FILES);
+        return INVALID_HANDLE_VALUE;
+    }
+    if (chn[i].ref)
+        obj_release(H_EVENT, chn[i].ref);   /* its process is gone */
+    HANDLE h = CreateEventA(NULL, TRUE, FALSE, NULL);
+    int r = h ? h_ref(h, H_EVENT) : -1;
+    if (r <= 0)
+        return INVALID_HANDLE_VALUE;
+    obj_addref(H_EVENT, (u16)r);
+    chn[i].ref = (u16)r;
+    chn[i].pid = GetCurrentProcessId();
+    return h;
+}
+
+static int chn_of(HANDLE h)
+{
+    int r = h_ref(h, H_EVENT);
+    for (int i = 0; r > 0 && i < MAX_CHN; i++)
+        if (chn[i].ref == r && chn[i].pid == GetCurrentProcessId())
+            return i;
+    SETERR(ERROR_INVALID_HANDLE);
+    return -1;
+}
+
+EXPORT BOOL WINAPI FindNextChangeNotification(HANDLE h)
+{
+    return chn_of(h) >= 0 && ResetEvent(h);
+}
+
+EXPORT BOOL WINAPI FindCloseChangeNotification(HANDLE h)
+{
+    int i = chn_of(h);
+    if (i < 0)
+        return FALSE;
+    obj_release(H_EVENT, chn[i].ref);
+    chn[i].ref = 0;
+    return CloseHandle(h);
+}
+
+void k32_files_changed(void)
+{
+    int any = 0;
+    for (int i = 0; i < MAX_CHN; i++)
+        if (chn[i].ref) {
+            if (!k32_proc_alive(chn[i].pid)) {
+                obj_release(H_EVENT, chn[i].ref);
+                chn[i].ref = 0;
+                continue;
+            }
+            objs[chn[i].ref - 1].signaled = 1;
+            any = 1;
+        }
+    if (any)
+        obj_wake();
 }
 
 EXPORT BOOL WINAPI DuplicateHandle(HANDLE sp, HANDLE src, HANDLE tp, LPHANDLE dst, DWORD acc, BOOL inh, DWORD opt)

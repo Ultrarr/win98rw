@@ -163,7 +163,39 @@ EXPORT HBRUSH WINAPI CreateBrushIndirect(const LOGBRUSH *l)
         return new_brush(BS_PATTERN, 0, 0, (HBITMAP)l->lbHatch);
     return new_brush((int)l->lbStyle, l->lbColor, (int)l->lbHatch, NULL);
 }
-EXPORT HBRUSH WINAPI CreateDIBPatternBrushPt(const void *p, UINT u) { return new_brush(BS_SOLID, 0, 0, NULL); }
+/* a packed DIB (header, colours, bits) as a pattern: the brush keeps
+ * its own bitmap made from it */
+EXPORT HBRUSH WINAPI CreateDIBPatternBrushPt(const void *p, UINT u)
+{
+    const BITMAPINFO *bi = p;
+    if (!bi || bi->bmiHeader.biSize < sizeof(BITMAPCOREHEADER)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    const BITMAPINFOHEADER *h = &bi->bmiHeader;
+    u32 ncol = h->biClrUsed ? h->biClrUsed : h->biBitCount <= 8 ? 1u << h->biBitCount : 0;
+    u32 off = h->biSize + ncol * (u == DIB_PAL_COLORS ? 2 : 4);
+    if (h->biCompression == BI_BITFIELDS && h->biSize == sizeof(BITMAPINFOHEADER))
+        off += 12;
+    HDC dc = CreateCompatibleDC(NULL);     /* the screen's format */
+    HBITMAP bm = CreateDIBitmap(dc, h, CBM_INIT, (const u8 *)p + off, bi, u);
+    DeleteDC(dc);
+    if (!bm)
+        return NULL;
+    HBRUSH b = new_brush(BS_PATTERN, 0, 0, bm);
+    if (!b) {
+        DeleteObject(bm);
+        return NULL;
+    }
+    obj_get(b, 0)->u.brush.own = 1;
+    return b;
+}
+EXPORT HBRUSH WINAPI CreateDIBPatternBrush(HGLOBAL g, UINT u)
+{
+    HBRUSH b = CreateDIBPatternBrushPt(GlobalLock(g), u);
+    GlobalUnlock(g);
+    return b;
+}
 EXPORT HFONT WINAPI CreateFontIndirectA(const LOGFONTA *lf) { disp_init(); return new_font(lf); }
 EXPORT HFONT WINAPI CreateFontA(int h, int w, int esc, int ori, int weight, DWORD it, DWORD ul, DWORD so,
                                 DWORD cs, DWORD op, DWORD cp, DWORD q, DWORD pf, LPCSTR face)
@@ -580,6 +612,10 @@ EXPORT BOOL WINAPI DeleteObject(HGDIOBJ h)
         return TRUE;
     switch (o->type) {
     case O_BITMAP: surf_free(o->u.bmp); break;
+    case O_BRUSH:
+        if (o->u.brush.own && o->u.brush.pattern)
+            DeleteObject(o->u.brush.pattern);
+        break;
     case O_PAL: mem_free(o->u.pal->map15); mem_free(o->u.pal); break;
     case O_RGN: mem_free(o->u.rgn); break;
     }
