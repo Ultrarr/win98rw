@@ -100,6 +100,10 @@ struct ast { u8 used; u32 lin_next; u32 *pdes; u16 i21_sel; u32 i21_off; };
 struct dpmi_host {
     u64 ldt[LDT_ENTRIES];           /* first: aligned */
     u8 ldt_used[LDT_ENTRIES];
+    /* debug watchpoints (INT 31h AX=0B00h-0B03h): linear address, DR7's
+     * R/W and LEN bits, in use, triggered (bits 0-3) */
+    u32 wp_addr[4];
+    u8 wp_rwlen[4], wp_used[4], wp_hit;
     u16 seg_cache_seg[32], seg_cache_sel[32];
     u32 nseg_cache;
     u32 pmvec_sel[256], pmvec_off[256];
@@ -332,9 +336,64 @@ static int sel_big(u16 sel)
 
 int dpmi_ss_big(u16 sel) { return sel_big(sel); }
 
-static int ldt_alloc(u32 n)
+static int is_default(u32 vec);
+
+/* The running host's watchpoints into the debug registers (only when
+ * some host has had one: DR7 stays as it is otherwise). */
+static u32 dr7_now;
+static void wp_load(void)
 {
-    for (u32 i = 1; i + n <= LDT_ENTRIES; i++) {
+    u32 d7 = 0;
+    for (u32 i = 0; i < 4; i++)
+        if (H->wp_used[i]) {
+            u32 a = H->wp_addr[i];
+            switch (i) {
+            case 0: __asm__ volatile("mov %0, %%dr0" :: "r"(a)); break;
+            case 1: __asm__ volatile("mov %0, %%dr1" :: "r"(a)); break;
+            case 2: __asm__ volatile("mov %0, %%dr2" :: "r"(a)); break;
+            default: __asm__ volatile("mov %0, %%dr3" :: "r"(a)); break;
+            }
+            d7 |= 1u << (i * 2) | (u32)H->wp_rwlen[i] << (16 + i * 4);
+        }
+    if (d7)
+        d7 |= 0x100;                /* LE: exact data breakpoints */
+    if (d7 != dr7_now) {
+        __asm__ volatile("mov %0, %%dr7" :: "r"(d7));
+        dr7_now = d7;
+    }
+}
+
+/* A debug exception (vector 1): the watchpoints that triggered are
+ * recorded for INT 31h AX=0B02h. 1 if it was only a watchpoint the kernel
+ * itself touched (it goes on); else the exception goes on to the program
+ * as always (an execute watchpoint resumes past it, RF). */
+int dpmi_debug_trap(struct regs *r)
+{
+    u32 d6;
+    if (!dr7_now)
+        return 0;
+    __asm__ volatile("mov %%dr6, %0" : "=r"(d6));
+    u32 hit = d6 & 0xF & (u32)(H->wp_used[0] | H->wp_used[1] << 1 | H->wp_used[2] << 2 | H->wp_used[3] << 3);
+    if (!hit)
+        return 0;
+    H->wp_hit |= (u8)hit;
+    __asm__ volatile("mov %0, %%dr6" :: "r"(d6 & ~0xFu));
+    for (u32 i = 0; i < 4; i++)
+        if ((hit >> i & 1) && !(H->wp_rwlen[i] & 3))
+            r->eflags |= 0x10000;   /* RF: the instruction runs on return */
+    if (!(r->eflags & EFL_VM) && (r->cs & 3) != 3)
+        return 1;
+    /* a client with no exception 1 handler and no interrupt 1
+     * handler of its own: as the real-mode INT 1 (DOS's IRET), it goes on */
+    return !(r->eflags & EFL_VM) && !H->exc_hsel[1] && is_default(1);
+}
+
+/* The first 16 descriptors are kept for INT 31h AX=000Dh (as DPMI 0.9
+ * has it), unless all others are taken. */
+#define LDT_SPECIFIC 16
+static int ldt_alloc_from(u32 n, u32 first)
+{
+    for (u32 i = first; i + n <= LDT_ENTRIES; i++) {
         u32 k = 0;
         while (k < n && !H->ldt_used[i + k])
             k++;
@@ -348,6 +407,12 @@ static int ldt_alloc(u32 n)
         i += k;
     }
     return -1;
+}
+
+static int ldt_alloc(u32 n)
+{
+    int i = ldt_alloc_from(n, LDT_SPECIFIC);
+    return i >= 0 ? i : ldt_alloc_from(n, 1);
 }
 
 /* For VxDs: count contiguous LDT selectors with one descriptor, or with
@@ -1971,8 +2036,16 @@ static void rm_call(struct regs *r, u32 fn)
 {
     uptr s = ptr((u16)r->es, rd(r, r->edi));
     u8 vec = (u8)r->ebx;
-    if (LO16(r->ecx)) {             /* copying stack words is not supported */
-        err(r, 0x8021);
+    /* CX words from the client's stack go onto the real-mode stack, above
+     * the return frame (the host's own real-mode stack has room for 64) */
+    u32 nw = LO16(r->ecx);
+    uptr sw = ptr((u16)r->ss, dpmi_ss_big((u16)r->ss) ? r->esp : LO16(r->esp));
+    if (nw > 64 && !peek16(s + 46) && !peek16(s + 48)) {
+        err(r, 0x8012);
+        return;
+    }
+    if (nw && !client_mem(sw, nw * 2, 0)) {
+        client_bad_mem(r, sw, 0);
         return;
     }
     /* the structure is read now and written when the call returns: a
@@ -2015,7 +2088,13 @@ static void rm_call(struct regs *r, u32 fn)
     r->cs = cs;
     r->eip = ip;
     r->eflags = (r->eflags & ~(EFL_IF | EFL_TF)) | (fn == 0x0300 ? 0 : (fl & EFL_IF));
-    if (r->ss != H->cl.privseg) {      /* caller's own stack: push the return frame there */
+    if (r->ss != H->cl.privseg || nw) {
+        /* the caller's own stack gets the frame; on the host's, to_rm's
+         * frame goes below the words */
+        if (r->ss == H->cl.privseg)
+            r->esp = LO16(r->esp + (fn != 0x0301 ? 6 : 4));
+        for (u32 i = nw; i-- > 0;)
+            v86_push16(r, peek16(sw + i * 2));
         if (fn != 0x0301)
             v86_push16(r, (u16)fl);
         v86_push16(r, ret_seg);
@@ -2207,6 +2286,14 @@ static void int31(struct regs *r)
         u64 n = peek32(v) | ((u64)peek32(v + 4) << 32);
         if (!desc_ok(n)) { err(r, 0x8021); break; }
         *d = n;
+        break;
+    }
+    case 0x000D: {                  /* allocate specific LDT descriptor BX (one of the first 16) */
+        u32 i = LDT_IDX(r->ebx & 0xFFFF);
+        if (!(r->ebx & 4) || !i || i >= LDT_SPECIFIC) { err(r, 0x8022); break; }
+        if (H->ldt_used[i]) { err(r, 0x8011); break; }
+        H->ldt_used[i] = 1;
+        H->ldt[i] = seg_desc(0, 0, 0xF2, 0x4);
         break;
     }
     case 0x0100:                    /* allocate DOS memory, BX paragraphs */
@@ -2401,6 +2488,37 @@ static void int31(struct regs *r)
         r->eax = (r->eax & ~0xFFu) | was;
         break;
     }
+    case 0x0B00: {                  /* set debug watchpoint at BX:CX, DL bytes, DH type */
+        u32 len = r->edx & 0xFF, type = (r->edx >> 8) & 0xFF, i;
+        if ((len != 1 && len != 2 && len != 4) || type > 2) { err(r, 0x8021); break; }
+        for (i = 0; i < 4 && H->wp_used[i]; i++)
+            ;
+        if (i == 4) { err(r, 0x8016); break; }
+        /* DR7: R/W 00 execute, 01 write, 11 read or write; LEN 00, 01, 11 */
+        H->wp_addr[i] = PAIR(r->ebx, r->ecx);
+        H->wp_rwlen[i] = (u8)((type == 0 ? 0 : type == 1 ? 1 : 3) | (len == 1 ? 0 : len == 2 ? 1 : 3) << 2);
+        if (type == 0)
+            H->wp_rwlen[i] = 0;         /* execute: length 1 */
+        H->wp_used[i] = 1;
+        H->wp_hit &= (u8)~(1u << i);
+        SET16(r->ebx, i);
+        wp_load();
+        break;
+    }
+    case 0x0B01: case 0x0B02: case 0x0B03: {    /* clear, state, reset watchpoint BX */
+        u32 i = r->ebx & 0xFFFF;
+        if (i >= 4 || !H->wp_used[i]) { err(r, 0x8023); break; }
+        if (fn == 0x0B02) {
+            SET16(r->eax, H->wp_hit >> i & 1);
+        } else {
+            H->wp_hit &= (u8)~(1u << i);
+            if (fn == 0x0B01) {
+                H->wp_used[i] = 0;
+                wp_load();
+            }
+        }
+        break;
+    }
     case 0x0E00: {                  /* coprocessor status (DPMI 0.9) */
         /* bit 0: MP for the client, bit 2: a coprocessor is there, bits
          * 4-7 its type (3: 387, 4: 486 and later). A DOS extender asks
@@ -2443,6 +2561,7 @@ static void host_map(struct dpmi_host *t)
     gdt_set(SEL_LDT >> 3, seg_desc((u32)t->ldt, sizeof t->ldt - 1, 0x82, 0));
     __asm__ volatile("lldt %w0" :: "r"(SEL_LDT));
     H = t;
+    wp_load();
 }
 
 /* a host as it starts: no client, address space 0 at the client range */
@@ -2458,6 +2577,8 @@ static int host_reset(struct dpmi_host *h)
     h->shared_next = SHARED_DYN_BASE;
     h->ct_top = 1;
     h->exc_spare_ct = -1;
+    if (h == H)
+        wp_load();                  /* its watchpoints are gone */
     return 1;
 }
 
@@ -3912,6 +4033,8 @@ int dpmi_trap(struct regs *r)
             SET16(r->ebx, DOSHOST ? H->vm->id : dpmi_vm ? dpmi_vm->id : 1);
             return 1;
         }
+        if (vec == 0x2F && DOSHOST && vm_int2f_pm(r))  /* critical section, titles */
+            return 1;
         /* the client's own start-up code (the DOS extender's) keeps DOS */
         if (vec == 0x21 && H->as_tab[H->cur_as].i21_sel && !sel_big((u16)r->cs) &&
             ((u16)r->cs | 3) != (H->cl.cs0 | 3)) {

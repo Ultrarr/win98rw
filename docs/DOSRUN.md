@@ -235,6 +235,17 @@ program in a DOS window nothing is allocated.
   skips the instruction in its own handler.
 - 0E00h/0E01h: the coprocessor status (present, its type) and emulation
   (the FPU is used as it is).
+- 000Dh allocates one of the first 16 LDT descriptors by selector
+  (04h-7Ch); other allocations leave those 16 alone while there is room
+  elsewhere.
+- 0300h-0302h copy CX words of the client's stack onto the real-mode
+  stack, above the return address (64 at most on the host's own
+  real-mode stack).
+- 0B00h-0B03h: four debug watchpoints (execute, write, read/write; 1, 2
+  or 4 bytes) in the debug registers while the client's VM runs. A hit
+  is recorded for 0B02h and goes to the client's exception 1 handler, or
+  its interrupt 1 handler; with neither the client goes on, as with
+  DOS's own INT 1. The kernel touching a watched address only records it.
 - Selector 0040h is the BIOS data area, as DOS extenders expect.
 - `MOV r32, CRn` in V86 mode reads CR0 (and CR2; other control
   registers read 0), as memory managers allow it: PMODE/W (Rayman's
@@ -273,7 +284,13 @@ get none of this.
 
 A DOS VM other than VM 1 answers INT 2Fh AX=1600h with Windows 4.10 in
 enhanced mode (and 160Ah alike), as a Windows 98 DOS box does: setup
-programs then write their Windows shortcuts. A DOS program that a
+programs then write their Windows shortcuts. Such a VM also takes
+INT 2Fh AX=1681h/1682h (a critical section: the VM is not switched out
+until the matching 1682h, or 2 s at most, our limit) and AX=168Eh (DX=0/1
+set the program's or the VM's title from ES:DI, 79 and 31 characters at
+most, DX=2/3 read them into ES:DI, CX bytes; AX=1 done). The DOS window
+shows "VM title - program title" (either alone), the program's title
+goes when the program that set it ends. A DOS program that a
 Windows program starts gets that program's environment (`windir`,
 `TEMP`). A Windows program that a DOS program in a window runs (INT 21h
 AX=4B00h of a PE or NE file, also from a DPMI client, or `START`) starts

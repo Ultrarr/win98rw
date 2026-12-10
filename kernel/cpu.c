@@ -179,6 +179,8 @@ static void dispatch(struct regs *r)
     if (r->vec == 14 && !from_v86 && !from_client && vvga_kfault(read_cr2(), r->err))
         return;                     /* the same, touched by the kernel for the VM (a file read) */
 
+    if (r->vec == 1 && dpmi_debug_trap(r))
+        return;                     /* a DPMI watchpoint the kernel touched */
     if (r->vec == 0x20 && !from_v86 && !from_client) {
         vmm_int20(r);               /* VxD dynalink (VMMCall/VxDCall) */
         return;
