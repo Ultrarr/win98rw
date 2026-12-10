@@ -65,7 +65,8 @@ static u32 shell_tab[28];
 /* A ring-0 event handle is what KERNEL32's OpenVxDHandle gives: the flat
  * address of the event object, which starts with three bytes: type (6,
  * an event), manual reset, signalled. Waiters in KERNEL32 look at the
- * signalled byte, so setting it from ring 0 wakes them. */
+ * signalled byte when they run: setting it from ring 0 wakes every
+ * waiting Win32 thread so that they look. */
 #define EV_TYPE 6
 
 static u8 *event_of(u32 h)
@@ -81,8 +82,10 @@ static void w32_version(struct sregs *f) { f->eax = 0x0400; f->eflags &= ~EFL_CF
 static void w32_set_event(struct sregs *f)
 {
     u8 *e = event_of(f->eax);
-    if (e)
+    if (e) {
         e[2] = 1;
+        dpmi_wake_all();            /* KERNEL32's blocked waits look again */
+    }
     f->eax = e != NULL;
 }
 
@@ -98,8 +101,10 @@ static void w32_reset_event(struct sregs *f)
 static void w32_dioc_done(struct sregs *f)
 {
     u8 *e = event_of(f->ebx);
-    if (e)
+    if (e) {
         e[2] = 1;
+        dpmi_wake_all();
+    }
 }
 
 /* the handle belongs to the Win32 handle it came from; nothing to free */

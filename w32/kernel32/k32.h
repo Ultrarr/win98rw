@@ -192,6 +192,7 @@ struct thread {
     u32 exc_sp[5];              /* where each of them is dispatched */
     u16 fs;                     /* TEB selector */
     u8 waiting;                 /* in k32_wait: the kernel runs it only when woken */
+    u8 obj_wait;                /* blocked in WaitForMultipleObjects (obj_wake) */
     u32 alive_ms;               /* when it last looked for messages (W98RW_ThreadAlive) */
     u32 stack_h;                /* its own stack (CreateThread), freed when it ends */
     u32 dr[6];                  /* DR0-DR3, DR6, DR7 as SetThreadContext left them (not in the CPU) */
@@ -236,6 +237,8 @@ u32 k32_ms(void);                   /* milliseconds since boot (kernel clock) */
 u64 k32_counts(void);               /* PIT counts since boot */
 void k32_yield(void);
 u32 k32_wait(u32 ms, int input);    /* until woken (0), ms passed or input (1) */
+void k32_wake(u32 tid);             /* a thread in k32_wait goes on (0: all) */
+void obj_wake(void);                /* threads blocked on objects look again */
 extern u32 k32_reap_due;            /* set when a process or thread ends */
 void k32_sleep(u32 ms);
 void k32_pass(void);                /* the other threads that can run go first, nothing else */
