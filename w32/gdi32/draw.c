@@ -284,7 +284,7 @@ void brush_rect(struct dc *d, const RECT *rc, HBRUSH hb, DWORD rop)
 {
     struct gobj *o = obj_get(hb, O_BRUSH);
     u32 code = rop >> 16 & 0xFF;
-    struct brush nb = { BS_SOLID, 0, NULL, 0 };
+    struct brush nb = { BS_SOLID, 0, NULL, 0, 0 };
     struct brush *b = o ? &o->u.brush : &nb;
     if (b->style == BS_NULL && (code == 0xF0 || code == 0x5A))
         return;

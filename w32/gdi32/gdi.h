@@ -137,7 +137,7 @@ void vbe_set_vram_bytes(u32 n); /* less: a chip driver keeps the end for itself 
 /* objects (obj.c) */
 enum { O_FREE, O_PEN, O_BRUSH, O_FONT, O_BITMAP, O_PAL, O_RGN, O_DC, O_MEMDC };
 struct pen { int style, width; COLORREF color; };
-struct brush { int style; COLORREF color; HBITMAP pattern; int hatch; };
+struct brush { int style; COLORREF color; HBITMAP pattern; int hatch; int own; };   /* own: the pattern goes with it */
 /* a raster font: a font resource of a .FON file, or a BIOS character set */
 struct face {
     const u8 *fnt, *bios;       /* the font resource; or BIOS glyphs (8 wide, h bytes each) */
@@ -227,6 +227,7 @@ struct dc {
     int has_clip;
     COLORREF text, bk;
     int bkmode, rop2, align, stretch, mapmode, relabs, polyfill;
+    int arcdir;                 /* SetArcDirection (0: counterclockwise) */
     POINT cur;
     int brush_x, brush_y;
     int extra;                  /* character extra spacing */

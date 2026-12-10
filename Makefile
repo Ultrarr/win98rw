@@ -383,7 +383,7 @@ $(B)/ole32.res.o: w32/ole32/ole32.rc $(ICONS)
 $(B)/OLE32.DLL: w32/ole32/ole32.c w32/ole32/com.c w32/ole32/storage.c w32/lib/mini.c w32/lib/mini.h $(B)/ole32.res.o
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3C0000 -Wl,-e,_DllMain@12 -o $@ w32/ole32/ole32.c w32/ole32/com.c w32/ole32/storage.c w32/lib/mini.c $(B)/ole32.res.o -ladvapi32 -luser32 -lgdi32 -lkernel32 -luuid -lgcc
-$(B)/VERSION.DLL: w32/version/version.c w32/lib/mini.c w32/lib/mini.h
+$(B)/VERSION.DLL: w32/version/version.c tools/drvinst/szdd.c w32/lib/mini.c w32/lib/mini.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3E0000 -Wl,-e,_DllMain@12 -o $@ w32/version/version.c w32/lib/mini.c -lkernel32 -lgcc
 $(B)/WSOCK32.DLL: w32/wsock32/wsock32.c w32/wsock32/wsock32.def w32/lib/mini.c w32/lib/mini.h
@@ -424,6 +424,16 @@ $(B)/IMM32.DLL: w32/imm32/imm32.c w32/lib/mini.c w32/lib/mini.h
 $(B)/MPR.DLL: w32/mpr/mpr.c w32/lib/mini.c w32/lib/mini.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF330000 -Wl,-e,_DllMain@12 -o $@ w32/mpr/mpr.c w32/lib/mini.c -lkernel32 -lgcc
+# LZ32.DLL: expanding files packed by COMPRESS.EXE (SZDD), for the
+# installers of the time; process memory, its handle table is per process
+$(B)/LZ32.DLL: w32/lz32/lz32.c tools/drvinst/szdd.c w32/lib/mini.c w32/lib/mini.h
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x73000000 -Wl,-e,_DllMain@12 -o $@ w32/lz32/lz32.c w32/lib/mini.c -lkernel32 -lgcc
+# CTL3D32.DLL: the 3D-controls library of Windows 3.1-era programs, which
+# leaves the look to the system on Windows 95 and 98
+$(B)/CTL3D32.DLL: w32/ctl3d32/ctl3d32.c
+	@mkdir -p $(B)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x73100000 -Wl,-e,_DllMain@12 -o $@ w32/ctl3d32/ctl3d32.c -luser32 -lkernel32 -lgcc
 # NTDLL.DLL: the few Rtl functions Windows 98's NTDLL offers, RtlUnwind
 # forwarded to KERNEL32 (ADVPACK.DLL imports it, docs/VCREDIST.md)
 $(B)/NTDLL.DLL: w32/ntdll/ntdll.c w32/ntdll/ntdll.def w32/lib/mini.c w32/lib/mini.h
@@ -1166,7 +1176,7 @@ images: $(B)/W16THAL.DLL $(B)/W16DISP.DRV $(B)/W16SND.DRV $(B)/HALTEST.EXE
 # the chip drivers' tests (DX-5)
 images: $(WDM) $(B)/TESTWDM.SYS $(B)/WDMTEST.EXE $(B)/NTKTEST.VXD $(WDMAUDIO) $(B)/AC97WDM.SYS $(B)/KSUSER.DLL $(B)/KSTEST.EXE $(B)/KDRVTEST.EXE $(B)/ACCTEST.EXE $(B)/OVLTEST.EXE $(B)/DRUNTEST.EXE $(B)/SWAPTEST.EXE $(B)/BIGIMG.EXE
 images: $(B)/W98TTF.DLL $(B)/TTTEST.EXE $(B)/ttf/LSANS.TTF
-images: $(B)/USBTEST.EXE $(B)/W32PROBE.EXE $(B)/DISKBG.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/RECTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/W16DLG.DLL $(B)/W16MID.DRV $(B)/W16APP.EXE $(B)/W16RUN.EXE $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGSVR32.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/W32PROP.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTDLL.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/D3D8.DLL $(B)/D3D8TEST.EXE $(B)/D3D9.DLL $(B)/D3D9TEST.EXE $(B)/D3DRM.DLL $(B)/D3DXOF.DLL $(B)/RMTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/OLEAUT32.DLL $(B)/CFGMGR32.DLL $(B)/SETUPAPI.DLL $(B)/SHLWAPI.DLL $(B)/OLEDLG.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/FSTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/DSETUP.DLL $(B)/DPLAYX.DLL $(B)/DPLAY.DLL $(B)/DPNET.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/DOSMOUSE.COM $(B)/TESTVXD.VXD $(B)/IOSTEST.VXD $(B)/IFSTEST.VXD $(B)/IFSW32.EXE $(B)/CDW32.EXE $(B)/DIOCTEST.VXD $(B)/DIOCTEST.EXE $(TESTCOMS) $(FD)/boot.img $(B)/MSACM32.DLL $(B)/MCIAVI32.DLL $(B)/QUARTZ.DLL $(B)/AMSTREAM.DLL $(B)/QZTEST.EXE $(B)/MPGFILE.DLL $(B)/SHDOCVW.DLL $(B)/RPCRT4.DLL $(B)/IMM32.DLL $(B)/MPR.DLL $(B)/NTDLL.DLL
+images: $(B)/USBTEST.EXE $(B)/W32PROBE.EXE $(B)/DISKBG.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/RECTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/W16DLG.DLL $(B)/W16MID.DRV $(B)/W16APP.EXE $(B)/W16RUN.EXE $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGSVR32.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/W32PROP.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTDLL.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/D3D8.DLL $(B)/D3D8TEST.EXE $(B)/D3D9.DLL $(B)/D3D9TEST.EXE $(B)/D3DRM.DLL $(B)/D3DXOF.DLL $(B)/RMTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/OLEAUT32.DLL $(B)/CFGMGR32.DLL $(B)/SETUPAPI.DLL $(B)/SHLWAPI.DLL $(B)/OLEDLG.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/FSTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/DSETUP.DLL $(B)/DPLAYX.DLL $(B)/DPLAY.DLL $(B)/DPNET.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/DOSMOUSE.COM $(B)/TESTVXD.VXD $(B)/IOSTEST.VXD $(B)/IFSTEST.VXD $(B)/IFSW32.EXE $(B)/CDW32.EXE $(B)/DIOCTEST.VXD $(B)/DIOCTEST.EXE $(TESTCOMS) $(FD)/boot.img $(B)/MSACM32.DLL $(B)/MCIAVI32.DLL $(B)/QUARTZ.DLL $(B)/AMSTREAM.DLL $(B)/QZTEST.EXE $(B)/MPGFILE.DLL $(B)/SHDOCVW.DLL $(B)/RPCRT4.DLL $(B)/IMM32.DLL $(B)/MPR.DLL $(B)/NTDLL.DLL $(B)/LZ32.DLL $(B)/CTL3D32.DLL
 	B=$(B) bash scripts/mkimages.sh
 	B=$(B) VCREDIST=$(VCREDIST) DRIVERPACK=$(DRIVERPACK) bash scripts/mksystem.sh
 

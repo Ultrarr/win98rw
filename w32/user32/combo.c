@@ -621,7 +621,7 @@ LRESULT WINAPI combo_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             return CB_ERR;
         SendMessageA(c->edit, EM_SETSEL, (WPARAM)(short)LOWORD(lp), (LPARAM)(short)HIWORD(lp));
         return TRUE;
-    case CB_DIR: return CB_ERR;
+    case CB_DIR: return c->list ? dir_fill(c->list, LB_ADDSTRING, (UINT)wp, (LPCSTR)lp) : CB_ERR;
     case CB_INITSTORAGE: return (LRESULT)wp;
     case CB_GETLOCALE: return 0x0409;
     case CB_SETLOCALE: return 0x0409;

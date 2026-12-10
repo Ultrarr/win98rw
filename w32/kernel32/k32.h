@@ -196,6 +196,8 @@ struct thread {
     u32 alive_ms;               /* when it last looked for messages (W98RW_ThreadAlive) */
     u32 stack_h;                /* its own stack (CreateThread), freed when it ends */
     u32 dr[6];                  /* DR0-DR3, DR6, DR7 as SetThreadContext left them (not in the CPU) */
+    u8 napc;                    /* QueueUserAPC calls waiting for an alertable wait */
+    struct { PAPCFUNC fn; ULONG_PTR arg; } apc[8];
     void *tls[TLS_SLOTS];
     struct teb teb __attribute__((aligned(16)));
 };
@@ -239,6 +241,9 @@ void k32_yield(void);
 u32 k32_wait(u32 ms, int input);    /* until woken (0), ms passed or input (1) */
 void k32_wake(u32 tid);             /* a thread in k32_wait goes on (0: all) */
 void obj_wake(void);                /* threads blocked on objects look again */
+void k32_files_changed(void);       /* thread.c: change notifications fire (lfn_changed) */
+int k32_proc_alive(u32 pid);        /* proc.c */
+int k32_atom_int(LPCSTR s, ATOM *a);   /* compat.c: "#123" or MAKEINTATOM */
 extern u32 k32_reap_due;            /* set when a process or thread ends */
 void k32_sleep(u32 ms);
 void k32_pass(void);                /* the other threads that can run go first, nothing else */

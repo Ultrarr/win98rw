@@ -512,7 +512,50 @@ LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case LB_GETHORIZONTALEXTENT:
         return 0;
     case LB_DIR:
-        return LB_ERR;
+        return dir_fill(h, LB_ADDSTRING, (UINT)wp, (LPCSTR)lp);
     }
     return DefWindowProcA(h, m, wp, lp);
+}
+
+/* LB_DIR / CB_DIR: the files of spec (wildcards) whose attributes attr
+ * allows, "[dir]" for directories with DDL_DIRECTORY, "[-c-]" for the
+ * drives with DDL_DRIVES; DDL_EXCLUSIVE leaves out the plain files.
+ * Returns the index of the last name added, LB_ERR if none could be. */
+LRESULT dir_fill(HWND h, UINT add, UINT attr, LPCSTR spec)
+{
+    WIN32_FIND_DATAA fd;
+    LRESULT last = LB_ERR;
+    char t[MAX_PATH + 3];
+    if (!spec || !*spec)
+        spec = "*.*";
+    HANDLE f = FindFirstFileA(spec, &fd);
+    if (f != INVALID_HANDLE_VALUE) {
+        do {
+            DWORD a = fd.dwFileAttributes;
+            if (a & FILE_ATTRIBUTE_DIRECTORY) {
+                if (!(attr & DDL_DIRECTORY) || !lstrcmpA(fd.cFileName, "."))
+                    continue;
+                snprintf_(t, sizeof t, "[%s]", fd.cFileName);
+            } else {
+                if (attr & DDL_EXCLUSIVE) {
+                    if (!(a & attr & (DDL_READONLY | DDL_HIDDEN | DDL_SYSTEM | DDL_ARCHIVE)))
+                        continue;
+                } else if (a & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) & ~attr)
+                    continue;
+                strncpy_(t, fd.cFileName, sizeof t);
+            }
+            CharLowerA(t);
+            last = SendMessageA(h, add, 0, (LPARAM)t);
+        } while (FindNextFileA(f, &fd));
+        FindClose(f);
+    }
+    if (attr & DDL_DRIVES) {
+        DWORD d = GetLogicalDrives();
+        for (int i = 0; i < 26; i++)
+            if (d & (1u << i)) {
+                snprintf_(t, sizeof t, "[-%c-]", 'a' + i);
+                last = SendMessageA(h, add, 0, (LPARAM)t);
+            }
+    }
+    return last;
 }

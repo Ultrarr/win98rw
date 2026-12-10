@@ -707,3 +707,12 @@ void proc_release(struct proc *p)
     if (!p->refs && p->state == P_DONE && !p->as_live)
         p->state = P_FREE;
 }
+
+/* a process with this id has not ended */
+int k32_proc_alive(u32 pid)
+{
+    for (u32 i = 0; i < proc_tab.cap; i++)
+        if (procs[i].state == P_RUN && procs[i].pid == pid)
+            return 1;
+    return 0;
+}

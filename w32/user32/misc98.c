@@ -1,0 +1,639 @@
+/* USER32.DLL for win98rw: Windows 98 calls that programs of the time
+ * import and we did not have (tools/apigap.py lists what is still
+ * missing): wsprintfW and MessageBoxW (Windows 98 has these Unicode calls
+ * for real), the unsuffixed names of old import libraries, keyboard
+ * layout and window information calls, window arrangement, SendInput,
+ * directory lists in list and combo boxes. Written from the Win32 SDK
+ * reference.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "user.h"
+
+/* ------------------------------------------------------- wsprintfW
+ * The format of wsprintfA (draw.c) on wide strings: %s is a wide string
+ * here and %S / %hs a narrow one; at most 1024 characters, as Windows. */
+static int put_num(WCHAR *t, unsigned v, int base, int upper, int prec)
+{
+    char d[16];
+    int k = 0;
+    do {
+        unsigned g = v % (unsigned)base;
+        d[k++] = (char)(g < 10 ? '0' + g : (upper ? 'A' : 'a') + g - 10);
+        v /= (unsigned)base;
+    } while (v);
+    while (prec > k && k < 15)
+        d[k++] = '0';
+    for (int j = 0; j < k; j++)
+        t[j] = (WCHAR)d[k - 1 - j];
+    return k;
+}
+
+EXPORT int WINAPI wvsprintfW(LPWSTR out, LPCWSTR f, va_list ap)
+{
+    WCHAR *o = out;
+    const int max = 1024;
+    for (; *f && o - out < max - 1; f++) {
+        if (*f != '%') { *o++ = *f; continue; }
+        f++;
+        int left = 0, zero = 0, alt = 0, w = 0, prec = -1, narrow = 0, wide = 0;
+        for (;; f++) {
+            if (*f == '-') left = 1;
+            else if (*f == '0') zero = 1;
+            else if (*f == '#') alt = 1;
+            else break;
+        }
+        while (*f >= '0' && *f <= '9') w = w * 10 + *f++ - '0';
+        if (*f == '.') { prec = 0; f++; while (*f >= '0' && *f <= '9') prec = prec * 10 + *f++ - '0'; }
+        if (*f == 'h') { narrow = 1; f++; }
+        else if (*f == 'l') { wide = 1; f++; }
+        WCHAR tmp[40];
+        const WCHAR *s = tmp;
+        const char *ns = NULL;
+        int n = 0;
+        switch (*f) {
+        case 'c': case 'C':
+            tmp[0] = (WCHAR)va_arg(ap, int);
+            if ((*f == 'C' && !wide) || narrow) {
+                char c = (char)tmp[0];
+                MultiByteToWideChar(CP_ACP, 0, &c, 1, tmp, 1);
+            }
+            n = 1;
+            break;
+        case 's': case 'S':
+            if ((*f == 'S' && !wide) || narrow) {
+                ns = va_arg(ap, const char *);
+                if (!ns) ns = "(null)";
+                n = (int)strlen(ns);
+            } else {
+                s = va_arg(ap, const WCHAR *);
+                if (!s) s = L"(null)";
+                n = lstrlenW(s);
+            }
+            if (prec >= 0 && n > prec) n = prec;
+            break;
+        case 'd': case 'i': case 'u': case 'x': case 'X': {
+            unsigned v = va_arg(ap, unsigned);
+            int neg = (*f == 'd' || *f == 'i') && (int)v < 0;
+            int base = (*f == 'x' || *f == 'X') ? 16 : 10;
+            int pre = 0;
+            if (neg) { tmp[pre++] = '-'; v = -v; }
+            else if (alt && base == 16) { tmp[pre++] = '0'; tmp[pre++] = *f; }
+            n = pre + put_num(tmp + pre, v, base, *f == 'X', prec);
+            if (zero && !left && w > n) {
+                int pad = w - n;
+                memmove(tmp + pre + pad, tmp + pre, (unsigned)(n - pre) * 2);
+                for (int j = 0; j < pad; j++) tmp[pre + j] = '0';
+                n = w;
+            }
+            break;
+        }
+        case 'p':
+            n = put_num(tmp, va_arg(ap, unsigned), 16, 1, 8);
+            break;
+        case '%': tmp[0] = '%'; n = 1; break;
+        case 0: f--; continue;
+        default: tmp[0] = *f; n = 1; break;
+        }
+        int pad = w > n ? w - n : 0;
+        if (!left) while (pad-- > 0 && o - out < max - 1) *o++ = ' ';
+        if (ns) {
+            int k = MultiByteToWideChar(CP_ACP, 0, ns, n, o, (int)(max - 1 - (o - out)));
+            o += k;
+        } else
+            for (int j = 0; j < n && o - out < max - 1; j++) *o++ = s[j];
+        if (left) while (pad-- > 0 && o - out < max - 1) *o++ = ' ';
+    }
+    *o = 0;
+    return (int)(o - out);
+}
+
+EXPORT int WINAPIV wsprintfW(LPWSTR out, LPCWSTR f, ...)
+{
+    va_list ap;
+    va_start(ap, f);
+    int r = wvsprintfW(out, f, ap);
+    va_end(ap);
+    return r;
+}
+
+/* ---------------------------------------------------------- MessageBoxW */
+
+static char *narrow(LPCWSTR w)
+{
+    if (!w)
+        return NULL;
+    int n = WideCharToMultiByte(CP_ACP, 0, w, -1, NULL, 0, NULL, NULL);
+    char *s = mem_alloc((unsigned)(n > 0 ? n : 1));
+    if (s && n > 0)
+        WideCharToMultiByte(CP_ACP, 0, w, -1, s, n, NULL, NULL);
+    return s;
+}
+
+EXPORT int WINAPI MessageBoxExW(HWND owner, LPCWSTR text, LPCWSTR caption, UINT type, WORD lang)
+{
+    char *t = narrow(text), *c = narrow(caption);
+    int r = MessageBoxExA(owner, t, c, type, lang);
+    mem_free(t);
+    mem_free(c);
+    return r;
+}
+
+EXPORT int WINAPI MessageBoxW(HWND owner, LPCWSTR text, LPCWSTR caption, UINT type)
+{
+    return MessageBoxExW(owner, text, caption, type, 0);
+}
+
+/* ------------------------------------------- names of old import libraries */
+#undef IsDialogMessage
+#undef TranslateAccelerator
+#undef CallMsgFilter
+EXPORT BOOL WINAPI IsDialogMessage(HWND d, LPMSG m) { return IsDialogMessageA(d, m); }
+EXPORT int WINAPI TranslateAccelerator(HWND h, HACCEL a, LPMSG m) { return TranslateAcceleratorA(h, a, m); }
+EXPORT BOOL WINAPI CallMsgFilter(LPMSG m, int code) { return CallMsgFilterA(m, code); }
+
+/* Win32 queues grow as needed: the size a program asks for is enough */
+EXPORT BOOL WINAPI SetMessageQueue(int n) { return n > 0; }
+
+EXPORT VOID WINAPI SetLastErrorEx(DWORD e, DWORD type) { (void)type; SetLastError(e); }
+
+/* the last value set for the thread's messages (GetMessageExtraInfo) */
+static LPARAM extra_info;
+EXPORT LPARAM WINAPI SetMessageExtraInfo(LPARAM v)
+{
+    LPARAM old = extra_info;
+    extra_info = v;
+    return old;
+}
+LPARAM msg_extra_info(void) { return extra_info; }
+
+EXPORT DWORD WINAPI InSendMessageEx(LPVOID r)
+{
+    (void)r;
+    return InSendMessage() ? ISMEX_SEND : ISMEX_NOSEND;
+}
+
+EXPORT LPSTR WINAPI CharPrevExA(WORD cp, LPCSTR start, LPCSTR cur, DWORD flags)
+{
+    (void)cp; (void)flags;
+    return CharPrevA(start, cur);   /* our code pages are single-byte */
+}
+
+/* ---------------------------------------------------- keyboard layout
+ * One layout at a time (kbd.c): the HKL argument names it. */
+EXPORT UINT WINAPI MapVirtualKeyExA(UINT c, UINT t, HKL l) { (void)l; return MapVirtualKeyA(c, t); }
+EXPORT SHORT WINAPI VkKeyScanExA(CHAR c, HKL l) { (void)l; return VkKeyScanA(c); }
+EXPORT int WINAPI ToAsciiEx(UINT vk, UINT sc, const BYTE *ks, LPWORD out, UINT f, HKL l)
+{
+    (void)l;
+    return ToAscii(vk, sc, ks, out, f);
+}
+EXPORT UINT WINAPI GetKBCodePage(void) { return GetOEMCP(); }
+
+/* the scan code and shift state of an OEM character (-1: not on the keyboard) */
+EXPORT DWORD WINAPI OemKeyScan(WORD oem)
+{
+    char o = (char)oem, a;
+    OemToCharBuffA(&o, &a, 1);
+    SHORT v = VkKeyScanA(a);
+    if (v == -1)
+        return 0xFFFFFFFF;
+    UINT sc = MapVirtualKeyA(v & 0xFF, 0);
+    if (!sc)
+        return 0xFFFFFFFF;
+    return sc | (DWORD)(v & 0xFF00) << 8;
+}
+
+/* ------------------------------------------------- input from programs */
+
+EXPORT UINT WINAPI SendInput(UINT n, LPINPUT in, int size)
+{
+    if (!in || size != (int)sizeof(INPUT)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    for (UINT i = 0; i < n; i++) {
+        if (in[i].type == INPUT_KEYBOARD) {
+            const KEYBDINPUT *k = &in[i].ki;
+            BYTE vk = (BYTE)k->wVk, sc = (BYTE)k->wScan;
+            if (!vk && sc)
+                vk = (BYTE)MapVirtualKeyA(sc, 1);
+            else if (!sc)
+                sc = (BYTE)MapVirtualKeyA(vk, 0);
+            keybd_event(vk, sc, k->dwFlags, k->dwExtraInfo);
+        } else if (in[i].type == INPUT_MOUSE) {
+            const MOUSEINPUT *m = &in[i].mi;
+            mouse_event(m->dwFlags, (DWORD)m->dx, (DWORD)m->dy, m->mouseData, m->dwExtraInfo);
+        }
+        /* INPUT_HARDWARE: nothing to give it to */
+    }
+    return n;
+}
+
+/* ----------------------------------------------------- about windows */
+
+EXPORT HWND WINAPI RealChildWindowFromPoint(HWND h, POINT p) { return ChildWindowFromPointEx(h, p, CWP_SKIPTRANSPARENT); }
+EXPORT UINT WINAPI RealGetWindowClassA(HWND h, LPSTR out, UINT n) { return (UINT)GetClassNameA(h, out, (int)n); }
+#undef RealGetWindowClass
+EXPORT UINT WINAPI RealGetWindowClass(HWND h, LPSTR out, UINT n) { return RealGetWindowClassA(h, out, n); }
+
+EXPORT UINT WINAPI GetWindowModuleFileNameA(HWND h, LPSTR out, UINT n)
+{
+    struct wnd *w = W(h);
+    if (!w) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return 0;
+    }
+    /* only the caller's own modules can be named (as Windows 98) */
+    if (w->pid != GetCurrentProcessId())
+        return 0;
+    return GetModuleFileNameA(w->inst, out, n);
+}
+
+EXPORT BOOL WINAPI AnyPopup(void)
+{
+    for (struct wnd *w = desktop->child; w; w = w->next)
+        if (ISVIS(w) && (w->owner || (w->style & WS_POPUP)))
+            return TRUE;
+    return FALSE;
+}
+
+EXPORT BOOL WINAPI GetWindowInfo(HWND h, PWINDOWINFO wi)
+{
+    struct wnd *w = W(h);
+    if (!w || !wi) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    wi->rcWindow = w->wr;
+    wi->rcClient = w->cr;
+    wi->dwStyle = w->style;
+    wi->dwExStyle = w->exstyle;
+    wi->dwWindowStatus = GetActiveWindow() == h ? WS_ACTIVECAPTION : 0;
+    int thick = (w->style & WS_THICKFRAME) != 0, dlg = (w->style & WS_DLGFRAME) || (w->exstyle & WS_EX_DLGMODALFRAME);
+    wi->cxWindowBorders = (UINT)((w->cr.left - w->wr.left));
+    wi->cyWindowBorders = (UINT)((w->wr.bottom - w->cr.bottom));
+    (void)thick; (void)dlg;
+    wi->atomWindowType = w->cls ? w->cls->atom : 0;
+    wi->wCreatorVersion = 0x0400;
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI GetTitleBarInfo(HWND h, PTITLEBARINFO ti)
+{
+    struct wnd *w = W(h);
+    if (!w || !ti || ti->cbSize != sizeof *ti) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    memset(ti->rgstate, 0, sizeof ti->rgstate);
+    ti->rcTitleBar = w->wr;
+    if ((w->style & WS_CAPTION) != WS_CAPTION) {
+        ti->rcTitleBar.bottom = ti->rcTitleBar.top;
+        ti->rgstate[0] = STATE_SYSTEM_INVISIBLE;
+        for (int i = 2; i < 6; i++)
+            ti->rgstate[i] = STATE_SYSTEM_INVISIBLE;
+        return TRUE;
+    }
+    int bx = (int)GetSystemMetrics(w->style & WS_THICKFRAME ? SM_CXFRAME : SM_CXDLGFRAME);
+    int by = (int)GetSystemMetrics(w->style & WS_THICKFRAME ? SM_CYFRAME : SM_CYDLGFRAME);
+    int cap = (int)GetSystemMetrics(w->exstyle & WS_EX_TOOLWINDOW ? SM_CYSMCAPTION : SM_CYCAPTION) - 1;
+    ti->rcTitleBar.left += bx;
+    ti->rcTitleBar.right -= bx;
+    ti->rcTitleBar.top += by;
+    ti->rcTitleBar.bottom = ti->rcTitleBar.top + cap;
+    ti->rgstate[0] = GetActiveWindow() == h ? STATE_SYSTEM_FOCUSABLE : 0;
+    ti->rgstate[2] = w->style & WS_MINIMIZEBOX ? 0 : STATE_SYSTEM_INVISIBLE;   /* minimize */
+    ti->rgstate[3] = w->style & WS_MAXIMIZEBOX ? 0 : STATE_SYSTEM_INVISIBLE;   /* maximize */
+    ti->rgstate[4] = STATE_SYSTEM_INVISIBLE;                                   /* help */
+    ti->rgstate[5] = w->style & WS_SYSMENU ? 0 : STATE_SYSTEM_INVISIBLE;       /* close */
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI GetGUIThreadInfo(DWORD tid, LPGUITHREADINFO gi)
+{
+    if (!gi || gi->cbSize != sizeof *gi) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    HWND fg = GetForegroundWindow();
+    if (tid && fg && GetWindowThreadProcessId(fg, NULL) != tid && tid != GetCurrentThreadId()) {
+        memset(&gi->flags, 0, sizeof *gi - sizeof gi->cbSize);
+        return TRUE;
+    }
+    gi->flags = 0;
+    gi->hwndActive = tid == GetCurrentThreadId() ? GetActiveWindow() : fg;
+    gi->hwndFocus = GetFocus();
+    gi->hwndCapture = GetCapture();
+    gi->hwndMenuOwner = NULL;
+    gi->hwndMoveSize = NULL;
+    POINT cp;
+    gi->hwndCaret = NULL;
+    memset(&gi->rcCaret, 0, sizeof gi->rcCaret);
+    if (GetCaretPos(&cp) && gi->hwndFocus) {
+        gi->hwndCaret = gi->hwndFocus;
+        gi->flags |= GUI_CARETBLINKING;
+        gi->rcCaret.left = gi->rcCaret.right = cp.x;
+        gi->rcCaret.top = gi->rcCaret.bottom = cp.y;
+    }
+    return TRUE;
+}
+
+EXPORT DWORD WINAPI GetListBoxInfo(HWND h)
+{
+    RECT r;
+    int ih = (int)SendMessageA(h, LB_GETITEMHEIGHT, 0, 0);
+    if (!GetClientRect(h, &r) || ih <= 0)
+        return 0;
+    return (DWORD)((r.bottom - r.top) / ih);
+}
+
+/* Windows 98 asks the taskbar for this; the caller's own Alt+Tab list is
+ * not shown by ours, so there is none to describe */
+EXPORT BOOL WINAPI GetAltTabInfo(HWND h, int i, PALTTABINFO a, LPSTR t, UINT n)
+{
+    (void)h; (void)i; (void)a; (void)t; (void)n;
+    SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    return FALSE;
+}
+
+EXPORT BOOL WINAPI FlashWindowEx(PFLASHWINFO f)
+{
+    if (!f || f->cbSize != sizeof *f) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    return FlashWindow(f->hwnd, f->dwFlags != FLASHW_STOP);
+}
+
+EXPORT VOID WINAPI SwitchToThisWindow(HWND h, BOOL alt)
+{
+    (void)alt;
+    if (IsIconic(h))
+        ShowWindow(h, SW_RESTORE);
+    SetForegroundWindow(h);
+}
+
+/* no animation: the window simply appears where it goes (Windows 98
+ * also skips it when the user has turned window animation off) */
+EXPORT BOOL WINAPI DrawAnimatedRects(HWND h, int id, const RECT *from, const RECT *to)
+{
+    (void)h; (void)id; (void)from; (void)to;
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI PaintDesktop(HDC dc)
+{
+    RECT r;
+    if (GetClipBox(dc, &r) == ERROR)
+        return FALSE;
+    FillRect(dc, &r, GetSysColorBrush(COLOR_DESKTOP));
+    return TRUE;
+}
+
+/* the mouse moves more than SM_CXDRAG/SM_CYDRAG from p with the left
+ * button down: TRUE; the button goes up or Esc: FALSE */
+EXPORT BOOL WINAPI DragDetect(HWND h, POINT p)
+{
+    int dx = GetSystemMetrics(SM_CXDRAG), dy = GetSystemMetrics(SM_CYDRAG);
+    MSG m;
+    SetCapture(h);
+    for (;;) {
+        if (!GetMessageA(&m, NULL, 0, 0)) {
+            PostQuitMessage((int)m.wParam);
+            break;
+        }
+        if (m.message == WM_MOUSEMOVE || m.message == WM_LBUTTONUP) {
+            POINT q = { (short)LOWORD(m.lParam), (short)HIWORD(m.lParam) };
+            ClientToScreen(m.hwnd, &q);
+            if (m.message == WM_LBUTTONUP)
+                break;
+            if (iabs(q.x - p.x) > dx || iabs(q.y - p.y) > dy) {
+                ReleaseCapture();
+                return TRUE;
+            }
+        } else if (m.message == WM_KEYDOWN && m.wParam == VK_ESCAPE)
+            break;
+        else
+            DispatchMessageA(&m);
+    }
+    ReleaseCapture();
+    return FALSE;
+}
+
+/* --------------------------------------------- arranging windows
+ * Tile and cascade the visible, not minimized children of parent (the
+ * top-level windows when it is NULL) in rect (its client area by
+ * default), as the MDI Window menu does. */
+static int arrange_list(HWND parent, UINT n, const HWND *kids, HWND *out, int max)
+{
+    int k = 0;
+    if (kids) {
+        for (UINT i = 0; i < n && k < max; i++)
+            if (IsWindowVisible(kids[i]) && !IsIconic(kids[i]))
+                out[k++] = kids[i];
+        return k;
+    }
+    struct wnd *p = parent ? W(parent) : desktop;
+    for (struct wnd *w = p ? p->child : NULL; w && k < max; w = w->next)
+        if (ISVIS(w) && !w->iconic && !w->owner && !(w->exstyle & WS_EX_TOPMOST) && w->tid)
+            out[k++] = w->h;
+    return k;
+}
+
+static void arrange_area(HWND parent, const RECT *r, RECT *a)
+{
+    if (r)
+        *a = *r;
+    else if (parent)
+        GetClientRect(parent, a);
+    else
+        SystemParametersInfoA(SPI_GETWORKAREA, 0, a, 0);
+}
+
+EXPORT WORD WINAPI CascadeWindows(HWND parent, UINT how, const RECT *r, UINT n, const HWND *kids)
+{
+    HWND list[64];
+    RECT a;
+    (void)how;
+    int k = arrange_list(parent, n, kids, list, 64);
+    arrange_area(parent, r, &a);
+    int step = GetSystemMetrics(SM_CYCAPTION) + GetSystemMetrics(SM_CYFRAME);
+    int w = (a.right - a.left) * 3 / 4, h = (a.bottom - a.top) * 3 / 4;
+    for (int i = 0; i < k; i++) {
+        int j = k - 1 - i;          /* the top window ends up in front */
+        int x = a.left + (i * step) % imax(1, a.right - a.left - w);
+        int y = a.top + (i * step) % imax(1, a.bottom - a.top - h);
+        if (IsZoomed(list[j]))
+            ShowWindow(list[j], SW_RESTORE);
+        SetWindowPos(list[j], HWND_TOP, x, y, w, h, SWP_NOACTIVATE);
+    }
+    return (WORD)k;
+}
+
+EXPORT WORD WINAPI TileWindows(HWND parent, UINT how, const RECT *r, UINT n, const HWND *kids)
+{
+    HWND list[64];
+    RECT a;
+    int k = arrange_list(parent, n, kids, list, 64);
+    if (!k)
+        return 0;
+    arrange_area(parent, r, &a);
+    int cols = 1;
+    while (cols * cols < k)
+        cols++;
+    int rows = (k + cols - 1) / cols;
+    if (how & MDITILE_HORIZONTAL) {     /* one above the other first */
+        int t = cols;
+        cols = rows;
+        rows = t;
+    }
+    int W_ = a.right - a.left, H_ = a.bottom - a.top;
+    for (int i = 0; i < k; i++) {
+        int c = (how & MDITILE_HORIZONTAL) ? i / rows : i % cols;
+        int rr = (how & MDITILE_HORIZONTAL) ? i % rows : i / cols;
+        /* the last row (column) shares its space among fewer windows */
+        int inrow = (how & MDITILE_HORIZONTAL) ? (c == cols - 1 ? k - c * rows : rows)
+                                               : (rr == rows - 1 ? k - rr * cols : cols);
+        int x, y, w, h;
+        if (how & MDITILE_HORIZONTAL) {
+            w = W_ / cols, h = H_ / inrow;
+            x = a.left + c * w, y = a.top + rr * h;
+        } else {
+            w = W_ / inrow, h = H_ / rows;
+            x = a.left + c * w, y = a.top + rr * h;
+        }
+        if (IsZoomed(list[i]))
+            ShowWindow(list[i], SW_RESTORE);
+        SetWindowPos(list[i], NULL, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
+    }
+    return (WORD)k;
+}
+
+EXPORT WORD WINAPI CascadeChildWindows(HWND parent, UINT how) { return CascadeWindows(parent, how, NULL, 0, NULL); }
+EXPORT WORD WINAPI TileChildWindows(HWND parent, UINT how) { return TileWindows(parent, how, NULL, 0, NULL); }
+
+/* minimized children in a row along the bottom of the parent, left to
+ * right, wrapping upwards */
+EXPORT UINT WINAPI ArrangeIconicWindows(HWND parent)
+{
+    struct wnd *p = W(parent);
+    if (!p)
+        return 0;
+    RECT a;
+    GetClientRect(parent, &a);
+    int iw = GetSystemMetrics(SM_CXMINIMIZED) + GetSystemMetrics(SM_CXMINSPACING) / 4;
+    int ih = GetSystemMetrics(SM_CYMINIMIZED) + GetSystemMetrics(SM_CYMINSPACING) / 4;
+    int x = a.left, y = a.bottom - ih, n = 0;
+    for (struct wnd *w = p->child; w; w = w->next)
+        if (w->iconic && ISVIS(w)) {
+            SetWindowPos(w->h, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            n++;
+            x += iw;
+            if (x + iw > a.right) {
+                x = a.left;
+                y -= ih;
+            }
+        }
+    return (UINT)(n ? ih : 0);
+}
+
+/* ------------------------------------------- ChangeMenu (Windows 3.0) */
+EXPORT BOOL WINAPI ChangeMenuA(HMENU m, UINT cmd, LPCSTR item, UINT cmdins, UINT f)
+{
+    if (f & MF_APPEND)
+        return AppendMenuA(m, f & ~MF_APPEND, cmdins, item);
+    if (f & MF_DELETE)
+        return DeleteMenu(m, cmd, f & ~MF_DELETE);
+    if (f & MF_CHANGE)
+        return ModifyMenuA(m, cmd, f & ~MF_CHANGE, cmdins, item);
+    if (f & MF_REMOVE)
+        return RemoveMenu(m, f & MF_BYPOSITION ? cmd : cmdins, f & ~MF_REMOVE);
+    return InsertMenuA(m, cmd, f, cmdins, item);
+}
+
+/* ------------------------------------------- DDE lParam packing
+ * Windows 9x packs the two words into the lParam itself (no global
+ * handle), so there is nothing to free. */
+EXPORT LPARAM WINAPI PackDDElParam(UINT msg, UINT_PTR lo, UINT_PTR hi) { (void)msg; return (LPARAM)MAKELONG(lo, hi); }
+EXPORT BOOL WINAPI FreeDDElParam(UINT msg, LPARAM l) { (void)msg; (void)l; return TRUE; }
+
+/* ------------------------------------------- directory lists
+ * DlgDirList and DlgDirListComboBox fill a list or combo box with the
+ * files of a path (LB_DIR / CB_DIR, list.c), change to its directory and
+ * show the directory in a static control; DlgDirSelectEx reads the
+ * selection back: "[dir]" and "[-c-]" mean a directory or a drive. */
+static int dir_list(HWND dlg, LPSTR path, int id, int idstatic, UINT attr, int combo)
+{
+    HWND c = id ? GetDlgItem(dlg, id) : NULL;
+    char spec[MAX_PATH] = "*.*";
+    if (path && *path) {
+        char *last = NULL;
+        for (char *p = path; *p; p++)
+            if (*p == '\\' || *p == '/' || *p == ':')
+                last = p;
+        const char *file = last ? last + 1 : path;
+        int wild = 0;
+        for (const char *p = file; *p; p++)
+            wild |= *p == '*' || *p == '?';
+        if (!wild && !last) {               /* a directory name alone */
+            if (SetCurrentDirectoryA(path))
+                file = "";
+        } else if (last) {
+            char dir[MAX_PATH];
+            unsigned n = (unsigned)(last - path) + (*last == ':' ? 1 : 0);
+            if (n >= sizeof dir)
+                return FALSE;
+            memcpy(dir, path, n);
+            dir[n] = 0;
+            if (!n)
+                dir[0] = '\\', dir[1] = 0;
+            if (!SetCurrentDirectoryA(dir))
+                return FALSE;
+        }
+        if (*file)
+            strncpy_(spec, file, sizeof spec);
+        lstrcpyA(path, spec);
+    }
+    if (c) {
+        SendMessageA(c, combo ? CB_RESETCONTENT : LB_RESETCONTENT, 0, 0);
+        SendMessageA(c, combo ? CB_DIR : LB_DIR, attr & ~DDL_POSTMSGS, (LPARAM)spec);
+    }
+    if (idstatic) {
+        char cwd[MAX_PATH];
+        GetCurrentDirectoryA(sizeof cwd, cwd);
+        CharLowerA(cwd);
+        SetDlgItemTextA(dlg, idstatic, cwd);
+    }
+    return TRUE;
+}
+
+EXPORT int WINAPI DlgDirListA(HWND d, LPSTR path, int id, int st, UINT attr) { return dir_list(d, path, id, st, attr, 0); }
+EXPORT int WINAPI DlgDirListComboBoxA(HWND d, LPSTR path, int id, int st, UINT attr) { return dir_list(d, path, id, st, attr, 1); }
+
+static BOOL dir_select(HWND dlg, LPSTR out, int n, int id, int combo)
+{
+    HWND c = GetDlgItem(dlg, id);
+    char t[MAX_PATH];
+    int i = (int)SendMessageA(c, combo ? CB_GETCURSEL : LB_GETCURSEL, 0, 0);
+    if (!c || i < 0 || SendMessageA(c, combo ? CB_GETLBTEXT : LB_GETTEXT, (WPARAM)i, (LPARAM)t) <= 0)
+        return FALSE;
+    int len = lstrlenA(t);
+    BOOL dir = FALSE;
+    if (t[0] == '[' && len > 2 && t[len - 1] == ']') {
+        dir = TRUE;
+        if (t[1] == '-' && len == 5) {      /* [-c-] */
+            t[0] = t[2];
+            t[1] = ':';
+            t[2] = 0;
+        } else {
+            memmove(t, t + 1, (unsigned)len - 2);
+            t[len - 2] = '\\';
+            t[len - 1] = 0;
+        }
+    }
+    if (out && n > 0)
+        lstrcpynA(out, t, n);
+    return dir;
+}
+
+EXPORT BOOL WINAPI DlgDirSelectExA(HWND d, LPSTR out, int n, int id) { return dir_select(d, out, n, id, 0); }
+EXPORT BOOL WINAPI DlgDirSelectComboBoxExA(HWND d, LPSTR out, int n, int id) { return dir_select(d, out, n, id, 1); }

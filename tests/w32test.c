@@ -944,6 +944,76 @@ static void stress_test(void)
     say("W32TEST: 2000 events, 40 processes, 100 threads and 1000 reservations at once\r\n");
 }
 
+/* ------------------------------------------------- Windows 98 extras */
+
+static volatile LONG apc_ran;
+static void WINAPI apc_fn(ULONG_PTR arg) { apc_ran += (LONG)arg; }
+
+/* what Windows 98's KERNEL32 has and win98rw lacked until the stub sweep:
+ * local atoms, APCs, change notifications, comm strings, currency, and
+ * the soft stub of an import we do not export (CreateFileMappingW is a
+ * stub on Windows 98 too) */
+static void win98_extras(void)
+{
+    char b[64];
+    /* local atoms: the process's own table */
+    ATOM a = AddAtomA("W32Test Atom"), a2 = AddAtomA("w32test atom");
+    if (!a || a != a2 || FindAtomA("W32TEST ATOM") != a || GetAtomNameA(a, b, sizeof b) != 12 ||
+        !same(b, "W32Test Atom", 12))
+        fail(102, "AddAtom/FindAtom/GetAtomName");
+    if (AddAtomA("#1234") != 1234 || DeleteAtom(a) || DeleteAtom(a) || FindAtomA("W32Test Atom"))
+        fail(102, "integer atoms and DeleteAtom's reference count");
+    /* APCs run in an alertable wait */
+    apc_ran = 0;
+    if (!QueueUserAPC(apc_fn, GetCurrentThread(), 5) || !QueueUserAPC(apc_fn, GetCurrentThread(), 2) || apc_ran)
+        fail(103, "QueueUserAPC queues");
+    if (SleepEx(0, FALSE) != 0 || apc_ran)
+        fail(103, "a wait that is not alertable leaves APCs queued");
+    if (SleepEx(1000, TRUE) != WAIT_IO_COMPLETION || apc_ran != 7)
+        fail(103, "an alertable SleepEx runs the APCs and returns WAIT_IO_COMPLETION");
+    HANDLE ev = CreateEventA(NULL, TRUE, FALSE, NULL);
+    QueueUserAPC(apc_fn, GetCurrentThread(), 1);
+    if (WaitForSingleObjectEx(ev, 1000, TRUE) != WAIT_IO_COMPLETION || apc_ran != 8)
+        fail(103, "WaitForSingleObjectEx alertable");
+    CloseHandle(ev);
+    /* change notifications: signalled when a file is made */
+    CreateDirectoryA("C:\\W32CHG", NULL);
+    HANDLE cn = FindFirstChangeNotificationA("C:\\W32CHG", FALSE, FILE_NOTIFY_CHANGE_FILE_NAME);
+    if (cn == INVALID_HANDLE_VALUE || WaitForSingleObject(cn, 0) != WAIT_TIMEOUT)
+        fail(104, "FindFirstChangeNotification");
+    HANDLE f = CreateFileA("C:\\W32CHG\\NEW.TXT", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    CloseHandle(f);
+    if (WaitForSingleObject(cn, 1000) != WAIT_OBJECT_0 || !FindNextChangeNotification(cn) ||
+        WaitForSingleObject(cn, 0) != WAIT_TIMEOUT)
+        fail(104, "a change notification is signalled by a new file and rearmed");
+    DeleteFileA("C:\\W32CHG\\NEW.TXT");
+    if (WaitForSingleObject(cn, 1000) != WAIT_OBJECT_0 || !FindCloseChangeNotification(cn))
+        fail(104, "a change notification is signalled by a deleted file");
+    RemoveDirectoryA("C:\\W32CHG");
+    /* the comm strings of MODE and of the SDK */
+    DCB dcb;
+    COMMTIMEOUTS to;
+    dcb.DCBlength = sizeof dcb;
+    if (!BuildCommDCBA("COM1: baud=9600 parity=N data=8 stop=1", &dcb) || dcb.BaudRate != 9600 ||
+        dcb.ByteSize != 8 || dcb.Parity != NOPARITY || dcb.StopBits != ONESTOPBIT)
+        fail(105, "BuildCommDCB with key=value");
+    if (!BuildCommDCBA("2400,e,7,2", &dcb) || dcb.BaudRate != 2400 || dcb.ByteSize != 7 ||
+        dcb.Parity != EVENPARITY || dcb.StopBits != TWOSTOPBITS)
+        fail(105, "BuildCommDCB in MODE's short form");
+    if (!BuildCommDCBAndTimeoutsA("baud=19200 to=on", &dcb, &to) || dcb.BaudRate != 19200 || !to.WriteTotalTimeoutConstant)
+        fail(105, "BuildCommDCBAndTimeouts");
+    if (BuildCommDCBA("baud=x", &dcb))
+        fail(105, "BuildCommDCB of nonsense fails");
+    /* money in the US locale */
+    if (GetCurrencyFormatA(0x0409, 0, "-1234.5", NULL, b, sizeof b) <= 0 || lstrcmpA(b, "($1,234.50)"))
+        fail(106, "GetCurrencyFormat");
+    /* an import our KERNEL32 does not export: the soft stub */
+    SetLastError(0);
+    if (CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 4096, NULL) ||
+        GetLastError() != ERROR_CALL_NOT_IMPLEMENTED)
+        fail(107, "a function Windows 98 only has as a stub fails softly");
+}
+
 void __stdcall start(void)
 {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -1159,6 +1229,7 @@ void __stdcall start(void)
     installer_test();
     long_names();
     driver_helpers();
+    win98_extras();
 
     say("W32TEST: PASS\r\n");
     ExitProcess(0);

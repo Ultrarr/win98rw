@@ -230,11 +230,11 @@ u32 kio_drives(int fresh)
 
 static u32 kcall(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, const void *esi, void *edi)
 {
-    u32 si = (u32)esi, di = (u32)edi;
+    u32 si = (u32)esi, di = (u32)edi, access = ebx ? *ebx : 0;   /* the call returns the handle in ebx */
     u32 e = k32_vcall(fn, ebx, ecx, edx, &si, &di);
     if (e == 0x0F)
         kio_drives(1);              /* locked by a DOS program, or gone: DOS from now on */
-    if (fn == 0x428 || fn == 0x429 || (fn == 0x421 && ebx && (*ebx & 3)))
+    if (fn == 0x428 || fn == 0x429 || (fn == 0x421 && (access & 3)))
         lfn_changed();              /* the directories may have changed */
     return e;
 }
@@ -375,8 +375,10 @@ static int kio_pathop(LPCSTR name, u32 op, u32 *ecx, u32 *edx, u32 *edi)
     }
     if (e == KFS_DOS)
         return -1;
-    if (op >= 1 && op <= 4 && !e)
+    if (op >= 1 && op <= 4 && !e) {
         ini_changed();
+        lfn_changed();              /* the directory listing and change notifications */
+    }
     if (ecx) *ecx = c;
     if (edx) *edx = d;
     if (edi) *edi = di;
@@ -2182,13 +2184,14 @@ EXPORT HGLOBAL WINAPI GlobalFree(HGLOBAL p) { return HeapFree(GetProcessHeap(), 
 EXPORT LPVOID WINAPI GlobalLock(HGLOBAL p) { return p; }
 EXPORT BOOL WINAPI GlobalUnlock(HGLOBAL p) { (void)p; return TRUE; }
 EXPORT SIZE_T WINAPI GlobalSize(HGLOBAL p) { return HeapSize(GetProcessHeap(), 0, p); }
-EXPORT HGLOBAL WINAPI GlobalReAlloc(HGLOBAL p, SIZE_T n, UINT f) { return HeapReAlloc(GetProcessHeap(), (f & GMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, p, n); }
+/* GMEM_MODIFY / LMEM_MODIFY change the flags only: the block stays */
+EXPORT HGLOBAL WINAPI GlobalReAlloc(HGLOBAL p, SIZE_T n, UINT f) { if (f & GMEM_MODIFY) return p; return HeapReAlloc(GetProcessHeap(), (f & GMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, p, n); }
 EXPORT HLOCAL WINAPI LocalAlloc(UINT f, SIZE_T n) { return HeapAlloc(GetProcessHeap(), (f & LMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, n); }
 EXPORT HLOCAL WINAPI LocalFree(HLOCAL p) { return HeapFree(GetProcessHeap(), 0, p) ? NULL : p; }
 EXPORT LPVOID WINAPI LocalLock(HLOCAL p) { return p; }
 EXPORT BOOL WINAPI LocalUnlock(HLOCAL p) { (void)p; return TRUE; }
 EXPORT SIZE_T WINAPI LocalSize(HLOCAL p) { return HeapSize(GetProcessHeap(), 0, p); }
-EXPORT HLOCAL WINAPI LocalReAlloc(HLOCAL p, SIZE_T n, UINT f) { return HeapReAlloc(GetProcessHeap(), (f & LMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, p, n); }
+EXPORT HLOCAL WINAPI LocalReAlloc(HLOCAL p, SIZE_T n, UINT f) { if (f & LMEM_MODIFY) return p; return HeapReAlloc(GetProcessHeap(), (f & LMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, p, n); }
 
 EXPORT VOID WINAPI GlobalMemoryStatus(LPMEMORYSTATUS ms)
 {
@@ -2254,10 +2257,11 @@ EXPORT DECLSPEC_NORETURN VOID WINAPI ExitProcess(UINT code)
  * by position (our choice: the process and module tables are small and
  * a program walks them right after taking the snapshot). Processes are
  * the running Win32 ones; modules those of the one asked for (0: this
- * one), its own first, then the shared DLLs. Heaps and threads are not
- * listed (no entries). */
+ * one), its own first, then the shared DLLs. Threads are those of every
+ * process; the heap list has each process's one heap, whose blocks are
+ * not listed (Heap32First finds none). */
 #define MAX_SNAPS 8
-static struct snap { u8 used; DWORD flags, pid; u32 pi, mi; } snaps[MAX_SNAPS];
+static struct snap { u8 used; DWORD flags, pid; u32 pi, mi, ti, hi; } snaps[MAX_SNAPS];
 
 static void snap_free(u32 i)
 {
@@ -2286,7 +2290,7 @@ EXPORT HANDLE WINAPI CreateToolhelp32Snapshot(DWORD flags, DWORD pid)
             snaps[i].used = 1;
             snaps[i].flags = flags;
             snaps[i].pid = pid ? pid : cur->pid;
-            snaps[i].pi = snaps[i].mi = 0;
+            snaps[i].pi = snaps[i].mi = snaps[i].ti = snaps[i].hi = 0;
             return h;
         }
     SETERR(ERROR_NOT_ENOUGH_MEMORY);
@@ -2374,6 +2378,84 @@ static BOOL mod_entry(HANDLE h, LPMODULEENTRY32 e, int first)
 
 EXPORT BOOL WINAPI Module32First(HANDLE h, LPMODULEENTRY32 e) { return mod_entry(h, e, 1); }
 EXPORT BOOL WINAPI Module32Next(HANDLE h, LPMODULEENTRY32 e) { return mod_entry(h, e, 0); }
+
+static BOOL thread_entry(HANDLE h, LPTHREADENTRY32 e, int first)
+{
+    struct snap *sn = snap_get(h);
+    if (!sn || !e || e->dwSize < sizeof *e)
+        return FALSE;
+    if (first)
+        sn->ti = 0;
+    while ((sn->flags & TH32CS_SNAPTHREAD) && sn->ti < threads_top) {
+        struct thread *t = &threads[sn->ti++];
+        if (t->state != T_RUN || !t->proc)
+            continue;
+        DWORD size = e->dwSize;
+        memset(e, 0, size);
+        e->dwSize = size;
+        e->cntUsage = 1;
+        e->th32ThreadID = t->tid;
+        e->th32OwnerProcessID = t->proc->pid;
+        e->tpBasePri = 8;
+        e->tpDeltaPri = t->priority;
+        return TRUE;
+    }
+    SETERR(ERROR_NO_MORE_FILES);
+    return FALSE;
+}
+
+EXPORT BOOL WINAPI Thread32First(HANDLE h, LPTHREADENTRY32 e) { return thread_entry(h, e, 1); }
+EXPORT BOOL WINAPI Thread32Next(HANDLE h, LPTHREADENTRY32 e) { return thread_entry(h, e, 0); }
+
+static BOOL heaplist_entry(HANDLE h, LPHEAPLIST32 e, int first)
+{
+    struct snap *sn = snap_get(h);
+    if (!sn || !e || e->dwSize < sizeof *e)
+        return FALSE;
+    if (first)
+        sn->hi = 0;
+    if ((sn->flags & TH32CS_SNAPHEAPLIST) && sn->hi == 0) {
+        struct proc *p = NULL;
+        for (u32 i = 0; i < proc_tab.cap; i++)
+            if (procs[i].state == P_RUN && procs[i].pid == sn->pid)
+                p = &procs[i];
+        if (p && p->heap) {
+            sn->hi++;
+            e->th32ProcessID = sn->pid;
+            e->th32HeapID = (ULONG_PTR)p->heap;
+            e->dwFlags = HF32_DEFAULT;
+            return TRUE;
+        }
+    }
+    SETERR(ERROR_NO_MORE_FILES);
+    return FALSE;
+}
+
+EXPORT BOOL WINAPI Heap32ListFirst(HANDLE h, LPHEAPLIST32 e) { return heaplist_entry(h, e, 1); }
+EXPORT BOOL WINAPI Heap32ListNext(HANDLE h, LPHEAPLIST32 e) { return heaplist_entry(h, e, 0); }
+EXPORT BOOL WINAPI Heap32First(LPHEAPENTRY32 e, DWORD pid, ULONG_PTR id)
+{
+    (void)e; (void)pid; (void)id;
+    SETERR(ERROR_NO_MORE_FILES);
+    return FALSE;
+}
+EXPORT BOOL WINAPI Heap32Next(LPHEAPENTRY32 e)
+{
+    (void)e;
+    SETERR(ERROR_NO_MORE_FILES);
+    return FALSE;
+}
+
+EXPORT BOOL WINAPI Toolhelp32ReadProcessMemory(DWORD pid, LPCVOID base, LPVOID buf, SIZE_T n, SIZE_T *got)
+{
+    HANDLE p = pid && pid != GetCurrentProcessId() ? OpenProcess(PROCESS_VM_READ, FALSE, pid) : GetCurrentProcess();
+    if (!p)
+        return FALSE;
+    BOOL ok = ReadProcessMemory(p, base, buf, n, got);
+    if (p != GetCurrentProcess())
+        CloseHandle(p);
+    return ok;
+}
 
 struct proc *proc_of(HANDLE h)
 {

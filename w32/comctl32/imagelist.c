@@ -505,3 +505,148 @@ EXPORT BOOL WINAPI ImageList_Copy(HIMAGELIST d, int id, HIMAGELIST s, int is, UI
     DestroyIcon(ic);
     return r;
 }
+
+/* ---- streams (docs/cleanroom/imagelist-stream.md) ---- */
+
+#pragma pack(push, 2)
+struct ilhead {
+    WORD magic, version, count, max, grow, cx, cy;
+    COLORREF bk;
+    WORD flags;
+    SHORT ovls[4];
+};
+#pragma pack(pop)
+#define IL_TILES 4
+
+static int s_read(IStream *s, void *p, ULONG n)
+{
+    ULONG got = 0;
+    return s->lpVtbl->Read(s, p, n, &got) == S_OK && got == n;
+}
+static int s_write(IStream *s, const void *p, ULONG n)
+{
+    ULONG put = 0;
+    return s->lpVtbl->Write(s, p, n, &put) == S_OK && put == n;
+}
+
+/* one bitmap file from the stream, drawn tile by tile into the list's
+ * strip (image i at column i % cols, row i / cols of the file) */
+static int read_strip(IStream *s, struct _IMAGELIST *l, HBITMAP into, int n)
+{
+    BITMAPFILEHEADER fh;
+    if (!s_read(s, &fh, sizeof fh) || fh.bfType != 0x4D42 || fh.bfSize <= sizeof fh + sizeof(BITMAPINFOHEADER) ||
+        fh.bfSize > (64u << 20))
+        return 0;
+    u32 len = fh.bfSize - sizeof fh;
+    u8 *b = mem_alloc_raw(len);
+    if (!b || !s_read(s, b, len)) {
+        mem_free(b);
+        return 0;
+    }
+    BITMAPINFO *bi = (BITMAPINFO *)b;
+    u32 bits = fh.bfOffBits > sizeof fh && fh.bfOffBits - sizeof fh < len ? fh.bfOffBits - sizeof fh : 0;
+    if (!bits) {
+        u32 colors = bi->bmiHeader.biClrUsed ? bi->bmiHeader.biClrUsed
+                   : bi->bmiHeader.biBitCount <= 8 ? 1u << bi->bmiHeader.biBitCount : 0;
+        bits = bi->bmiHeader.biSize + colors * 4 + (bi->bmiHeader.biCompression == BI_BITFIELDS ? 12 : 0);
+    }
+    int w = bi->bmiHeader.biWidth, h = bi->bmiHeader.biHeight < 0 ? -bi->bmiHeader.biHeight : bi->bmiHeader.biHeight;
+    int cols = w / l->cx;
+    if (cols < 1 || bits >= len) {
+        mem_free(b);
+        return 0;
+    }
+    HDC sc = GetDC(NULL), t = CreateCompatibleDC(sc), d = CreateCompatibleDC(sc);
+    HBITMAP tb = bi->bmiHeader.biBitCount == 1 ? CreateBitmap(w, h, 1, 1, NULL) : CreateCompatibleBitmap(sc, w, h);
+    ReleaseDC(NULL, sc);
+    HGDIOBJ ot = SelectObject(t, tb), od = SelectObject(d, into);
+    SetDIBitsToDevice(t, 0, 0, w, h, 0, 0, 0, h, b + bits, bi, DIB_RGB_COLORS);
+    for (int i = 0; i < n; i++)
+        BitBlt(d, i * l->cx, 0, l->cx, l->cy, t, (i % cols) * l->cx, (i / cols) * l->cy, SRCCOPY);
+    SelectObject(t, ot);
+    SelectObject(d, od);
+    DeleteDC(t);
+    DeleteDC(d);
+    DeleteObject(tb);
+    mem_free(b);
+    return 1;
+}
+
+EXPORT HIMAGELIST WINAPI ImageList_Read(LPSTREAM s)
+{
+    struct ilhead hd;
+    if (!s || !s_read(s, &hd, sizeof hd) || hd.magic != 0x4C49 || !hd.cx || !hd.cy)
+        return NULL;
+    struct _IMAGELIST *l = ImageList_Create(hd.cx, hd.cy, hd.flags, hd.max > hd.count ? hd.max : hd.count, hd.grow);
+    if (!l || !reserve(l, hd.count ? hd.count : 1))
+        goto fail;
+    if (!read_strip(s, l, l->img, hd.count))
+        goto fail;
+    if (hd.flags & ILC_MASK && !read_strip(s, l, l->mask, hd.count))
+        goto fail;
+    l->n = hd.count;
+    l->bk = hd.bk;
+    for (int i = 0; i < 4; i++)
+        l->overlay[i + 1] = hd.ovls[i];
+    return l;
+fail:
+    if (l)
+        ImageList_Destroy(l);
+    return NULL;
+}
+
+/* the strip as a bitmap file, four images to a row; bpp 1 for the mask */
+static int write_strip(IStream *s, struct _IMAGELIST *l, HBITMAP from, int bpp, int n)
+{
+    int rows = (n + IL_TILES - 1) / IL_TILES;
+    if (rows < 1)
+        rows = 1;
+    int w = l->cx * IL_TILES, h = l->cy * rows;
+    u32 stride = ((u32)w * bpp + 31) / 32 * 4, colors = bpp == 1 ? 2 : 0;
+    u32 off = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER) + colors * 4, size = off + stride * h;
+    u8 *b = mem_alloc(size);
+    if (!b)
+        return 0;
+    BITMAPFILEHEADER *fh = (BITMAPFILEHEADER *)b;
+    BITMAPINFO *bi = (BITMAPINFO *)(b + sizeof *fh);
+    fh->bfType = 0x4D42;
+    fh->bfSize = size;
+    fh->bfOffBits = off;
+    bi->bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi->bmiHeader.biWidth = w;
+    bi->bmiHeader.biHeight = h;
+    bi->bmiHeader.biPlanes = 1;
+    bi->bmiHeader.biBitCount = (WORD)bpp;
+    bi->bmiHeader.biSizeImage = stride * h;
+    if (bpp == 1)
+        bi->bmiColors[1].rgbRed = bi->bmiColors[1].rgbGreen = bi->bmiColors[1].rgbBlue = 255;
+    HDC sc = GetDC(NULL), t = CreateCompatibleDC(sc), d = CreateCompatibleDC(sc);
+    HBITMAP tb = bpp == 1 ? CreateBitmap(w, h, 1, 1, NULL) : CreateCompatibleBitmap(sc, w, h);
+    ReleaseDC(NULL, sc);
+    HGDIOBJ ot = SelectObject(t, tb), od = SelectObject(d, from);
+    PatBlt(t, 0, 0, w, h, bpp == 1 ? WHITENESS : BLACKNESS);
+    for (int i = 0; i < n; i++)
+        BitBlt(t, (i % IL_TILES) * l->cx, (i / IL_TILES) * l->cy, l->cx, l->cy, d, i * l->cx, 0, SRCCOPY);
+    SelectObject(t, ot);
+    GetDIBits(t, tb, 0, h, b + off, bi, DIB_RGB_COLORS);
+    SelectObject(d, od);
+    DeleteDC(t);
+    DeleteDC(d);
+    DeleteObject(tb);
+    int ok = s_write(s, b, size);
+    mem_free(b);
+    return ok;
+}
+
+EXPORT BOOL WINAPI ImageList_Write(HIMAGELIST h, LPSTREAM s)
+{
+    struct _IMAGELIST *l = IL(h);
+    if (!l || !s)
+        return FALSE;
+    struct ilhead hd = { 0x4C49, 0x0101, (WORD)l->n, (WORD)(l->cap > l->n ? l->cap : l->n), (WORD)l->grow,
+                         (WORD)l->cx, (WORD)l->cy, l->bk, (WORD)l->flags, { 0 } };
+    for (int i = 0; i < 4; i++)
+        hd.ovls[i] = (SHORT)l->overlay[i + 1];
+    return s_write(s, &hd, sizeof hd) && write_strip(s, l, l->img, 24, l->n) &&
+           (!(l->flags & ILC_MASK) || write_strip(s, l, l->mask, 1, l->n));
+}

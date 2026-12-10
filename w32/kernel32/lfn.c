@@ -537,7 +537,11 @@ static struct {
 } dc;
 static u32 gen = 1;
 
-void lfn_changed(void) { gen++; }
+void lfn_changed(void)
+{
+    gen++;
+    k32_files_changed();
+}
 
 /* the directory part of a FindFirstFile pattern, absolute (ANSI) */
 void lfn_find_dir(const char *pat, char *key, u32 size)

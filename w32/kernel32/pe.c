@@ -215,11 +215,15 @@ u32 pe_export(struct module *m, const char *name, u32 ord)
 
 /* ------------------------------------------------------------ loading */
 
-/* the stub for one missing import: mov eax, imm32 / jmp missing_called */
+/* the stub for one missing import: mov eax, imm32 / jmp missing_called
+ * (or soft_entry) */
 struct missing {
     u8 code[12];
     const char *dll, *fn;
     u32 ord;
+    u16 pop;                    /* soft stub: argument bytes to remove */
+    u8 minus1;                  /* soft stub: fails with -1, not 0 */
+    u8 told;                    /* soft stub: logged once */
 };
 
 static __attribute__((regparm(1), noreturn, used)) void missing_called(struct missing *ms)
@@ -232,6 +236,61 @@ static __attribute__((regparm(1), noreturn, used)) void missing_called(struct mi
     RaiseException(0xC0000139 /* STATUS_ENTRYPOINT_NOT_FOUND */, EXCEPTION_NONCONTINUABLE, 2, a);
     ExitProcess(0xC0000139);
 }
+
+/* A soft stub: a system function we do not have yet, whose arguments
+ * tools/w32stubs.py knows (stubtab.c). It fails the call the way
+ * Windows 98 fails the functions it only has as stubs (the Unicode and
+ * NT-only ones): 0 or -1, ERROR_CALL_NOT_IMPLEMENTED. */
+extern const u32 k32_stubtab[], k32_stubtab_n;
+
+/* the entry's argument dwords and -1 flag (bits 0-5), bit 8 set; 0: none */
+static u32 stub_word(const char *dll, const char *fn)
+{
+    u32 h = 0x811C9DC5u;
+    const char *p = base_of(dll);
+    for (; *p && *p != '.'; p++) {
+        char c = *p >= 'a' && *p <= 'z' ? (char)(*p - 32) : *p;
+        h = (h ^ (u8)c) * 0x01000193u;
+    }
+    h = (h ^ '!') * 0x01000193u;
+    for (p = fn; *p; p++)
+        h = (h ^ (u8)*p) * 0x01000193u;
+    u32 lo = 0, hi = k32_stubtab_n;
+    while (lo < hi) {
+        u32 mid = (lo + hi) / 2, w = k32_stubtab[mid];
+        if (w >> 6 == h >> 6)
+            return (w & 0x3F) | 0x100;    /* bit 8: found */
+        if (w >> 6 < h >> 6)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return 0;
+}
+
+static __attribute__((cdecl, used)) u32 soft_called(struct missing *ms)
+{
+    if (!ms->told) {
+        ms->told = 1;
+        note("W32RUN: %s!%s is not implemented: it fails as on Windows 98\r\n", ms->dll, ms->fn);
+    }
+    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+    return ms->minus1 ? 0xFFFFFFFFu : 0;
+}
+
+/* EAX = the struct missing; the caller's return address on the stack */
+void soft_entry(void);
+__asm__(".text\n"
+        "_soft_entry:\n\t"
+        "pushl %eax\n\t"
+        "call _soft_called\n\t"
+        "popl %ecx\n\t"
+        "movzwl 24(%ecx), %ecx\n\t"
+        "popl %edx\n\t"
+        "addl %ecx, %esp\n\t"
+        "xorl %ecx, %ecx\n\t"
+        "jmp *%edx\n");
+_Static_assert(__builtin_offsetof(struct missing, pop) == 24, "soft_entry reads pop at 24");
 
 static int lax_imports(void)
 {
@@ -248,10 +307,14 @@ static u32 missing_stub(struct module *m, const char *dll, const char *fn, u32 o
     ms->dll = dll;
     ms->fn = fn;
     ms->ord = ord;
+    ms->told = 0;
+    u32 w = fn ? stub_word(dll, fn) : 0;
+    ms->pop = (u16)((w & 0x1F) * 4);
+    ms->minus1 = (u8)(w >> 5 & 1);
     ms->code[0] = 0xB8;                         /* mov eax, ms */
     *(u32 *)(ms->code + 1) = (u32)ms;
-    ms->code[5] = 0xE9;                         /* jmp missing_called */
-    *(u32 *)(ms->code + 6) = (u32)missing_called - (u32)(ms->code + 10);
+    ms->code[5] = 0xE9;                         /* jmp missing_called / soft_entry */
+    *(u32 *)(ms->code + 6) = (w ? (u32)soft_entry : (u32)missing_called) - (u32)(ms->code + 10);
     ms->code[10] = ms->code[11] = 0xCC;
     return (u32)ms->code;
 }
@@ -369,9 +432,10 @@ static int bind_imports(struct module *m, DWORD *err)
                 a = pe_export(t, fn, 0);
             }
             if (!a) {
-                if (fn)
-                    note("W32RUN: %s: %s!%s is missing\r\n", m->name, t->name, fn);
-                else
+                if (fn) {
+                    if (!stub_word(t->name, fn))     /* a soft stub logs when it is called */
+                        note("W32RUN: %s: %s!%s is missing\r\n", m->name, t->name, fn);
+                } else
                     note("W32RUN: %s: %s!#%u is missing\r\n", m->name, t->name, *ilt & 0xFFFF);
                 if (lax)
                     a = missing_stub(m, t->name, fn, *ilt & 0xFFFF);

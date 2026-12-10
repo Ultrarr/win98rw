@@ -583,6 +583,29 @@ instructions (CMOV, FCMOV, FCOMI) if a program uses them; CPUID does not
 change. To turn the emulation off: `SET W98RW_P6EMU=0` before starting
 `W98RW`.
 
+### API gaps
+
+A program that imports a function our DLLs do not export still loads.
+When `tools/w32stubs.py` knows the function (from Wine's `.spec` files:
+the Windows 98 DLLs' exports and the size of their arguments), the
+import is bound to a stub that behaves like the stubs of Windows 98
+itself: it returns 0 (or -1 for the functions that return a handle that
+way, `CreateFileW`, `FindFirstFileW`, ...), sets
+`ERROR_CALL_NOT_IMPLEMENTED` and logs `W32RUN: DLL!function is not
+implemented: it fails as on Windows 98` once. An import it does not know
+raises exception C0000139 when called, as before. Regenerate the table
+after adding exports:
+
+    python3 tools/w32stubs.py WINE_SPEC_DIR build WIN98_EXPORTS.tsv > w32/kernel32/stubtab.c
+
+`tools/apigap.py` lists what is still missing: `apigap.py exports DIR`
+writes the exports of a Windows 98 installation (names and ordinals
+only) as the reference, `apigap.py imports DIR` the imports of a game's
+or program's files, and `apigap.py gap REF.tsv build [IMP.tsv]` what of
+either our DLLs lack. Functions that Windows 98 really implements are to
+be implemented for real; the soft stub is a safety net, logged so that
+the gap shows.
+
 ## Shell and programs
 
 The system disk boots into `SHELL`: a desktop with shortcuts and a

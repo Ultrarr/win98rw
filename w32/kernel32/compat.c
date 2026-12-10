@@ -1177,6 +1177,18 @@ EXPORT BOOL WINAPI GetCommModemStatus(HANDLE h, LPDWORD m) { (void)h; (void)m; r
 EXPORT BOOL WINAPI TransmitCommChar(HANDLE h, char c) { (void)h; (void)c; return not_comm(); }
 EXPORT BOOL WINAPI SetCommBreak(HANDLE h) { (void)h; return not_comm(); }
 EXPORT BOOL WINAPI ClearCommBreak(HANDLE h) { (void)h; return not_comm(); }
+EXPORT BOOL WINAPI GetCommProperties(HANDLE h, LPCOMMPROP p) { (void)h; (void)p; return not_comm(); }
+EXPORT BOOL WINAPI GetCommConfig(HANDLE h, LPCOMMCONFIG c, LPDWORD n) { (void)h; (void)c; (void)n; return not_comm(); }
+EXPORT BOOL WINAPI SetCommConfig(HANDLE h, LPCOMMCONFIG c, DWORD n) { (void)h; (void)c; (void)n; return not_comm(); }
+/* the same by the port's name: there is no such device */
+static BOOL no_port(void)
+{
+    SetLastError(ERROR_FILE_NOT_FOUND);
+    return FALSE;
+}
+EXPORT BOOL WINAPI GetDefaultCommConfigA(LPCSTR n, LPCOMMCONFIG c, LPDWORD s) { (void)n; (void)c; (void)s; return no_port(); }
+EXPORT BOOL WINAPI SetDefaultCommConfigA(LPCSTR n, LPCOMMCONFIG c, DWORD s) { (void)n; (void)c; (void)s; return no_port(); }
+EXPORT BOOL WINAPI CommConfigDialogA(LPCSTR n, HWND w, LPCOMMCONFIG c) { (void)n; (void)w; (void)c; return no_port(); }
 
 /* The global atom table: one for all processes (KERNEL32's data is
  * shared). Atoms C000h up; integer atoms ("#123" or below C000h) are
@@ -1184,7 +1196,7 @@ EXPORT BOOL WINAPI ClearCommBreak(HANDLE h) { (void)h; return not_comm(); }
 #define GATOMS 512
 static struct { char name[64]; u16 refs; } gatoms[GATOMS];
 
-static int atom_int(LPCSTR s, ATOM *a)
+int k32_atom_int(LPCSTR s, ATOM *a)
 {
     if (IS_INTRESOURCE(s)) {
         *a = (ATOM)(UINT_PTR)s;
@@ -1213,7 +1225,7 @@ static int atom_find(LPCSTR s)
 EXPORT ATOM WINAPI GlobalFindAtomA(LPCSTR s)
 {
     ATOM a;
-    if (atom_int(s, &a))
+    if (k32_atom_int(s, &a))
         return a;
     int i = atom_find(s);
     return i < 0 ? 0 : (ATOM)(0xC000 + i);
@@ -1222,7 +1234,7 @@ EXPORT ATOM WINAPI GlobalFindAtomA(LPCSTR s)
 EXPORT ATOM WINAPI GlobalAddAtomA(LPCSTR s)
 {
     ATOM a;
-    if (atom_int(s, &a))
+    if (k32_atom_int(s, &a))
         return a;
     if (!s[0] || lstrlenA(s) >= (int)sizeof gatoms[0].name) {
         SetLastError(ERROR_INVALID_PARAMETER);
