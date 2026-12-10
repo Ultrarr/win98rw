@@ -2222,12 +2222,23 @@ EXPORT LPSTR WINAPI GetCommandLineA(void) { return cur->cmdline; }
 
 EXPORT DECLSPEC_NORETURN VOID WINAPI ExitProcess(UINT code)
 {
-    /* DLL_PROCESS_DETACH, newest DLL first (the lists are newest first):
-     * the process's own DLLs; the shared ones (attached once, by whoever
+    /* DLL_PROCESS_DETACH, the process's own DLLs in the reverse order of
+     * their attach, as Windows does: a DLL is attached after the DLLs it
+     * imports, so it is detached while they still work (MechWarrior 2's
+     * MW2SHELL.DLL frees memory into its MSVCRT.DLL's heap). Loaded is not
+     * attached: the module list is in load order, and a DLL is loaded
+     * before its imports. The shared ones (attached once, by whoever
      * loaded them first) only when the first process ends, with all */
-    for (struct module *m = cur->mods; m; m = m->next)
-        if (m->is_dll && m->entry)
-            ((BOOL (WINAPI *)(HINSTANCE, DWORD, LPVOID))m->entry)((HINSTANCE)m->base, DLL_PROCESS_DETACH, (LPVOID)1);
+    for (;;) {
+        struct module *last = NULL;
+        for (struct module *m = cur->mods; m; m = m->next)
+            if (m->is_dll && m->entry && m->attached && (!last || m->attach_seq > last->attach_seq))
+                last = m;
+        if (!last)
+            break;
+        last->attached = 0;
+        ((BOOL (WINAPI *)(HINSTANCE, DWORD, LPVOID))last->entry)((HINSTANCE)last->base, DLL_PROCESS_DETACH, (LPVOID)1);
+    }
     if (cur != procs)
         proc_exit(code);
     for (struct module *m = shared_mods; m; m = m->next)

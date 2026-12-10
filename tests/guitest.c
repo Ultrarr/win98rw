@@ -1335,8 +1335,11 @@ void __stdcall start(void)
     HDC mdc = CreateCompatibleDC(NULL);
     HGDIOBJ old = SelectObject(mdc, bm);
     dc = GetDC(w);
-    if (!BitBlt(dc, 100, 10, 8, 8, mdc, 0, 0, SRCCOPY))
+    int blt = BitBlt(dc, 100, 10, 8, 8, mdc, 0, 0, SRCCOPY);
+    if (!blt)
         fail(20, "BitBlt");
+    if (blt != 8)                       /* Windows 98: the rows (MechWarrior 2 checks it) */
+        fail(125, "BitBlt did not answer the number of rows");
     check_pixel(21, dc, 103, 13, GREEN, "BitBlt from a DIB section");
     /* StretchDIBits: a 2x2 24-bit image to 20x20 */
     BITMAPINFO b2 = { { sizeof(BITMAPINFOHEADER), 2, 2, 1, 24, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } } };

@@ -88,6 +88,8 @@ struct module {
     int shared;         /* in the shared arena: one copy for all processes */
     int users;          /* shared: processes that use it */
     int attached;       /* DllMain(DLL_PROCESS_ATTACH) ran (and no detach since) */
+    u32 attach_seq;     /* when it was attached: a process's own DLLs are detached
+                         * newest attach first, so a DLL goes before those it imports */
     int pinned;         /* another module imports from it: FreeLibrary keeps it */
     u32 handle;         /* of the image's memory */
     char path[128];

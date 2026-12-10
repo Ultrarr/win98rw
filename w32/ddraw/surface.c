@@ -285,7 +285,10 @@ static HRESULT place_backs(struct surface *root)
 HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct surface **out)
 {
     DDSURFACEDESC2 d = *in;
-    DWORD caps = (d.dwFlags & DDSD_CAPS) ? d.ddsCaps.dwCaps : 0;
+    /* the caps count without DDSD_CAPS too, as on Windows 98: MechWarrior 2
+     * asks for its primary flipping chain with DDSD_BACKBUFFERCOUNT alone */
+    d.dwFlags |= DDSD_CAPS;
+    DWORD caps = d.ddsCaps.dwCaps;
     int nback = (d.dwFlags & DDSD_BACKBUFFERCOUNT) ? (int)d.dwBackBufferCount : 0;
     *out = NULL;
     if ((caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY)) == (DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY))

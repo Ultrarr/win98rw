@@ -1330,9 +1330,13 @@ EXPORT BOOL WINAPI StretchBlt(HDC hd, int x, int y, int w, int h, HDC hs, int sx
     return TRUE;
 }
 
+/* Windows 98 answers a BitBlt that worked with the number of rows, not
+ * with TRUE (the 16-bit GDI's result comes back as it is): MechWarrior 2's
+ * shell checks that its test blit of a 640x480 DIB section answered 480 */
 EXPORT BOOL WINAPI BitBlt(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy, DWORD rop)
 {
-    return StretchBlt(hd, x, y, w, h, hs, sx, sy, w, h, rop);
+    BOOL r = StretchBlt(hd, x, y, w, h, hs, sx, sy, w, h, rop);
+    return r && h ? (h < 0 ? -h : h) : r;
 }
 
 EXPORT BOOL WINAPI MaskBlt(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy, HBITMAP m, int mx, int my, DWORD rop)

@@ -1067,6 +1067,30 @@ static void test_tick(void)
     }
 }
 
+/* The bar goes behind an active window that covers the whole screen (a
+ * full-screen game), as Windows 98's taskbar does, and comes back on top
+ * when another window is active. Checked on activation and with the
+ * clock, since a game often sizes its window after it got active. */
+static int bar_behind;
+static void bar_fullscreen_check(void)
+{
+    HWND f = GetForegroundWindow();
+    int cover = 0;
+    RECT r;
+    if (f && f != bar && f != desk && IsWindowVisible(f) && GetWindowRect(f, &r))
+        cover = r.left <= 0 && r.top <= 0 && r.right >= GetSystemMetrics(SM_CXSCREEN) &&
+                r.bottom >= GetSystemMetrics(SM_CYSCREEN);
+    if (cover == bar_behind)
+        return;
+    bar_behind = cover;
+    UINT sw = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    if (cover) {
+        SetWindowPos(bar, HWND_NOTOPMOST, 0, 0, 0, 0, sw);
+        SetWindowPos(bar, HWND_BOTTOM, 0, 0, 0, 0, sw);
+    } else
+        SetWindowPos(bar, HWND_TOPMOST, 0, 0, 0, 0, sw);
+}
+
 static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
     if (shellhook_msg && m == shellhook_msg) {
@@ -1076,7 +1100,7 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         switch (wp & 0x7fff) {
         case HSHELL_WINDOWCREATED: task_add(t); break;
         case HSHELL_WINDOWDESTROYED: task_icon_forget(t); task_remove(t); if (active == t) active = NULL; break;
-        case HSHELL_WINDOWACTIVATED & 0x7fff: active = t; task_add(t); break;
+        case HSHELL_WINDOWACTIVATED & 0x7fff: active = t; task_add(t); bar_fullscreen_check(); break;
         case HSHELL_REDRAW: task_icon_forget(t); task_changed(t); return 0;
         case HSHELL_LANGUAGE: bar_metrics_ok = 0; InvalidateRect(w, NULL, FALSE); return 0;
         default: return 0;
@@ -1149,6 +1173,7 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
     case WM_TIMER:
         if (wp == TIMER_CLOCK) {
             clock_arm();
+            bar_fullscreen_check();
             RECT r;
             GetClientRect(w, &r);
             r.left = r.right - clock_w - 2;
