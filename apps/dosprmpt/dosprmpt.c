@@ -69,6 +69,7 @@ typedef BOOL (WINAPI *req_t)(DWORD);
 typedef BOOL (WINAPI *mouse_t)(DWORD, int, int, DWORD, DWORD);
 typedef DWORD (WINAPI *paste_t)(DWORD, const BYTE *, DWORD);
 typedef DWORD (WINAPI *gfx_t)(DWORD, LPVOID, DWORD, BOOL);
+typedef BOOL (WINAPI *vcpi_t)(DWORD, BOOL);
 
 static create_t vm_create;
 static screen_t vm_screen;
@@ -78,6 +79,7 @@ static req_t vm_request_full;
 static mouse_t vm_mouse;            /* newer kernels only: NULL without */
 static paste_t vm_paste;
 static gfx_t vm_gfx;                /* newer kernels only: NULL without */
+static vcpi_t vm_vcpi;              /* newer kernels only: NULL without */
 
 #define MAXCOLS 132
 #define MAXROWS 60
@@ -104,6 +106,8 @@ struct dw {
     BYTE *f_gfx;                        /* the picture in a graphics mode, or NULL */
     int f_gw, f_gh, f_sx, f_sy;         /* its size and how much it is enlarged */
     int f_shown_gfx;                    /* the window is sized for the picture */
+    char f_prog[128], f_args[128];      /* what it runs ("": the command shell) */
+    int f_vcpi;                         /* 1 its program's VCPI question is open, 2 answered */
     struct {
         BITMAPINFOHEADER h;
         RGBQUAD c[256];
@@ -176,7 +180,7 @@ static void test_fail(int n, const char *what)
  * its own), loaded once; def (English) when it is missing */
 static const char *str(UINT id, const char *def)
 {
-    static char pool[1024];
+    static char pool[4096];
     static int used;
     static const char *s[IDS_DOS_LAST + 1];
     if (id > IDS_DOS_LAST)
@@ -190,6 +194,159 @@ static const char *str(UINT id, const char *def)
     s[id] = pool + used;
     used += n + 1;
     return s[id];
+}
+
+/* ------------------------------------------------------------ MS-DOS mode */
+
+/* A DOS program that needs VCPI (Origin's JEMM, older DOS extenders)
+ * cannot run in a DOS window: the kernel gives VCPI only to a program
+ * that has the machine (docs/VCPI.md). Such a program runs in "MS-DOS
+ * mode", as in Windows 98: the desktop ends, AUTOEXEC.BAT runs
+ * DOSMODE.BAT in the Windows directory (the mouse driver, the program in
+ * its folder) and starts the desktop again. The programs set to run so
+ * are values of HKLM\Software\win98rw\DosMode: the full path in capitals,
+ * DWORD 1. The kernel stops a program that asks for VCPI in a window and
+ * the window asks the user (W98RW_DosVmVcpi answers); the system menu
+ * sets or clears it by hand. */
+#define IDM_DOSMODE 0x7F10
+static const char dm_key[] = "Software\\win98rw\\DosMode";
+static int went_dos;                    /* DosPromptOpen: the desktop ends for it */
+static int vcpi_seen;                   /* the self-test: a VCPI question came */
+
+static void dm_name(const char *prog, char *out, DWORD n)
+{
+    if (!GetFullPathNameA(prog, n, out, NULL))
+        lstrcpynA(out, prog, (int)n);
+    CharUpperA(out);
+}
+
+static int dm_get(const char *prog)
+{
+    char name[MAX_PATH];
+    HKEY k;
+    DWORD v = 0, t, n = sizeof v;
+    if (!prog[0] || RegOpenKeyExA(HKEY_LOCAL_MACHINE, dm_key, 0, KEY_READ, &k))
+        return 0;
+    dm_name(prog, name, sizeof name);
+    if (RegQueryValueExA(k, name, NULL, &t, (BYTE *)&v, &n) || t != REG_DWORD)
+        v = 0;
+    RegCloseKey(k);
+    return v == 1;
+}
+
+static void dm_set(const char *prog, int on)
+{
+    char name[MAX_PATH];
+    HKEY k;
+    DWORD one = 1;
+    if (!prog[0] || RegCreateKeyExA(HKEY_LOCAL_MACHINE, dm_key, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &k, NULL))
+        return;
+    dm_name(prog, name, sizeof name);
+    if (on)
+        RegSetValueExA(k, name, 0, REG_DWORD, (const BYTE *)&one, sizeof one);
+    else
+        RegDeleteValueA(k, name);
+    RegCloseKey(k);
+}
+
+static const char *base_name(const char *p)
+{
+    const char *b = p;
+    for (; *p; p++)
+        if (*p == '\\' || *p == '/' || *p == ':')
+            b = p + 1;
+    return b;
+}
+
+static void put(HANDLE f, const char *a, const char *b)
+{
+    DWORD w;
+    WriteFile(f, a, (DWORD)lstrlenA(a), &w, NULL);
+    if (b)
+        WriteFile(f, b, (DWORD)lstrlenA(b), &w, NULL);
+    WriteFile(f, "\r\n", 2, &w, NULL);
+}
+
+/* DOSMODE.BAT for prog (in its own folder) and asks the desktop
+ * shell to end; owner: the window for messages */
+static void dos_mode(HWND owner, const char *prog, const char *args)
+{
+    char win[MAX_PATH], bat[MAX_PATH], dir[MAX_PATH], sdir[MAX_PATH], full[MAX_PATH], sprog[MAX_PATH], line[600];
+    if (!GetWindowsDirectoryA(win, sizeof win - 16))
+        lstrcpyA(win, "C:\\WINDOWS");
+    wsprintfA(bat, "%s\\DOSMODE.BAT", win);
+    if (!GetFullPathNameA(prog, sizeof full, full, NULL))
+        lstrcpynA(full, prog, sizeof full);
+    if (!GetShortPathNameA(full, sprog, sizeof sprog))
+        lstrcpyA(sprog, full);
+    lstrcpyA(dir, sprog);               /* it runs in its own folder, as a PIF's default */
+    *(char *)base_name(dir) = 0;
+    int n = lstrlenA(dir);
+    if (n > 3 && dir[n - 1] == '\\')
+        dir[n - 1] = 0;
+    lstrcpyA(sdir, dir);
+    HANDLE f = CreateFileA(bat, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+        return;
+    put(f, "@ECHO OFF", NULL);
+    put(f, "REM MS-DOS mode (DOSPRMPT): AUTOEXEC.BAT runs this, then the desktop again", NULL);
+    wsprintfA(line, "%s\\DOSMOUSE", win);
+    put(f, line, NULL);
+    if (sdir[0] && sdir[1] == ':') {
+        wsprintfA(line, "%c:", sdir[0]);
+        put(f, line, NULL);
+        put(f, "CD ", sdir);
+    }
+    wsprintfA(line, "%s %s", sprog, args ? args : "");
+    put(f, line, NULL);
+    wsprintfA(line, "%s\\DOSMOUSE /U", win);
+    put(f, line, NULL);
+    wsprintfA(line, "%c:", win[0]);
+    put(f, line, NULL);
+    put(f, "CD \\", NULL);
+    CloseHandle(f);
+    HWND shell = FindWindowA("Shell_TrayWnd", NULL);
+    if (shell)
+        PostMessageA(shell, RegisterWindowMessageA("W98RW_DosMode"), 0, 0);
+    else
+        MessageBoxA(owner, str(IDS_DOS_MODE_NO_SHELL, "The program runs when the desktop is shut down (Start, Shut Down)."),
+                    str(IDS_DOS_TITLE, "MS-DOS Prompt"), MB_OK | MB_ICONINFORMATION);
+}
+
+/* the window's program asked for VCPI and waits for the answer */
+static void vcpi_asked(void)
+{
+    struct dw *d = D;
+    if (d->f_vcpi)
+        return;
+    d->f_vcpi = 1;
+    if (test_mode) {
+        e9("DOSPRMPT: a program asked for VCPI in the window, answered no\r\n");
+        vcpi_seen = 1;
+        vm_vcpi(vm, FALSE);
+        d->f_vcpi = 2;
+        return;
+    }
+    char msg[700];
+    int yes = 0;
+    if (d->f_prog[0]) {
+        wsprintfA(msg, str(IDS_DOS_VCPI_ASK, "%s needs MS-DOS mode (VCPI). Run it without the desktop?"), base_name(d->f_prog));
+        yes = MessageBoxA(d->f_wnd, msg, str(IDS_DOS_TITLE, "MS-DOS Prompt"), MB_YESNO | MB_ICONQUESTION) == IDYES;
+    } else {
+        MessageBoxA(d->f_wnd, str(IDS_DOS_VCPI_NO_PROG, "This program needs MS-DOS mode (VCPI)."),
+                    str(IDS_DOS_TITLE, "MS-DOS Prompt"), MB_OK | MB_ICONINFORMATION);
+    }
+    D = d;                              /* the box's messages may have changed it */
+    d->f_vcpi = 2;
+    if (!vm)
+        return;
+    if (!yes) {
+        vm_vcpi(vm, FALSE);
+        return;
+    }
+    dm_set(d->f_prog, 1);
+    vm_vcpi(vm, TRUE);
+    dos_mode(d->f_wnd, d->f_prog, d->f_args);
 }
 
 /* ------------------------------------------------------------ keys */
@@ -961,11 +1118,22 @@ static void test_step(void)
     case 29:                            /* a DOS/4GW program (WMAKE) in the window */
         if (screen_has("W4GTEST: WMAKE under DOS/4GW in a DOS VM: PASS", 1) && !pend_n) {
             e9("DOSPRMPT: a DOS/4GW program ran in the window\r\n");
+            step = 30, ticks = 0;
+            if (!vm_vcpi)
+                test_fail(40, "W98RW_DosVmVcpi");
+            type_text("cls\rvcpitest /t /w\r");
+        } else if (ticks > 600) {
+            test_fail(39, "the DOS/4GW program (C:\\W4G\\W4GTEST.BAT) did not pass in the window");
+        }
+        break;
+    case 30:                            /* VCPI asked for in the window: it waits, we say no */
+        if (screen_has("VCPITEST: no VCPI in a DOS window: PASS", 1) && vcpi_seen && !pend_n) {
+            e9("DOSPRMPT: a VCPI program waited in the window for its answer\r\n");
             step = 2, ticks = 0;
             if (!vm_request_full(vm))
                 test_fail(3, "W98RW_DosVmRequestFullScreen");
-        } else if (ticks > 600) {
-            test_fail(39, "the DOS/4GW program (C:\\W4G\\W4GTEST.BAT) did not pass in the window");
+        } else if (ticks > 300) {
+            test_fail(41, "VCPITEST /W did not wait for its window's answer");
         }
         break;
     case 2:                             /* USER32 puts it full screen */
@@ -1011,6 +1179,10 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             flush_paste();
             if (poll_screen())
                 InvalidateRect(h, NULL, FALSE);
+            if (vm && have_screen && (scr[3] & 0x40) && vm_vcpi)
+                vcpi_asked();           /* its program waits for VCPI */
+            else if (vm && !(scr[3] & 0x40) && D->f_vcpi == 2)
+                D->f_vcpi = 0;          /* ready for the next one */
             if (!vm) {
                 KillTimer(h, TIMER_POLL);
                 if (!test_mode) {
@@ -1084,6 +1256,14 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_KILLFOCUS:
         InvalidateRect(h, NULL, FALSE);
         return 0;
+    case WM_SYSCOMMAND:
+        if ((wp & 0xFFF0) == IDM_DOSMODE) {
+            int on = !dm_get(D->f_prog);
+            dm_set(D->f_prog, on);
+            CheckMenuItem(GetSystemMenu(h, FALSE), IDM_DOSMODE, MF_BYCOMMAND | (on ? MF_CHECKED : MF_UNCHECKED));
+            return 0;
+        }
+        break;
     case WM_CLOSE:
         if (vm && !test_mode) {
             if (MessageBoxA(h, str(IDS_DOS_STILL_RUNNING, "The DOS session is still running. Type EXIT in it to end it?"),
@@ -1141,6 +1321,7 @@ static int setup(void)
     vm_mouse = (mouse_t)GetProcAddress(k32, "W98RW_DosVmMouse");
     vm_paste = (paste_t)GetProcAddress(k32, "W98RW_DosVmPaste");
     vm_gfx = (gfx_t)GetProcAddress(k32, "W98RW_DosVmGraphics");
+    vm_vcpi = (vcpi_t)GetProcAddress(k32, "W98RW_DosVmVcpi");
 
     font = GetStockObject(OEM_FIXED_FONT);
     HDC dc = GetDC(NULL);
@@ -1188,9 +1369,20 @@ __declspec(dllexport) HWND WINAPI DosPromptOpen(LPCSTR cmd)
             a++;
         pargs = *a ? a : NULL;
     }
+    if (prog[0] && !test_mode && dm_get(prog)) {    /* set to run in MS-DOS mode */
+        char msg[700];
+        wsprintfA(msg, str(IDS_DOS_MODE_ASK, "%s is set to run in MS-DOS mode. Continue?"), base_name(prog));
+        if (MessageBoxA(NULL, msg, str(IDS_DOS_TITLE, "MS-DOS Prompt"), MB_YESNO | MB_ICONQUESTION) == IDYES) {
+            dos_mode(NULL, prog, pargs);
+            went_dos = 1;
+            return NULL;
+        }
+    }
     struct dw *d = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *d);
     if (!d)
         return NULL;
+    lstrcpynA(d->f_prog, prog, sizeof d->f_prog);
+    lstrcpynA(d->f_args, pargs ? pargs : "", sizeof d->f_args);
     d->f_cols = 80;
     d->f_rows = 25;
     d->f_blink_on = 1;
@@ -1213,6 +1405,14 @@ __declspec(dllexport) HWND WINAPI DosPromptOpen(LPCSTR cmd)
     }
     SetWindowLongA(h, GWL_USERDATA, (LONG)d);
     windows++;
+    if (prog[0] && vm_vcpi) {           /* MS-DOS mode for this program, by hand */
+        HMENU sm = GetSystemMenu(h, FALSE);
+        if (sm) {
+            AppendMenuA(sm, MF_SEPARATOR, 0, NULL);
+            AppendMenuA(sm, MF_STRING | (dm_get(prog) ? MF_CHECKED : 0), IDM_DOSMODE,
+                        str(IDS_DOS_MODE_ITEM, "MS-DOS mode (without the desktop)"));
+        }
+    }
     ShowWindow(h, SW_SHOW);
     UpdateWindow(h);
     SetFocus(h);
@@ -1241,6 +1441,8 @@ void __stdcall start(void)
         a += 2;
     }
     if (!DosPromptOpen(a)) {
+        if (went_dos)
+            ExitProcess(0);             /* the desktop ends for the program */
         if (test_mode)
             test_fail(10, "DosPromptOpen");
         MessageBoxA(NULL, setup() ? str(IDS_DOS_CANNOT_START, "Could not start a DOS session.") :

@@ -22,7 +22,27 @@ another VM next to VM 1) every DEh call answers 84h, "no such function",
 as under Windows 98, and `DE00h` logs
 `vcpi: a program asks for VCPI where there is none (VM n)`.
 
-Running a game this way today:
+## MS-DOS mode
+
+A program started from the desktop (the file manager, Start's Run) runs
+in a DOS window. When it asks for VCPI there (`DE00h`), the kernel holds
+it at that call (the VM is not scheduled, `vm_wants_vcpi`) and its window
+(`DOSPRMPT`) sees flag 40h in the screen header and asks the user:
+
+- **Yes**: the program is remembered (HKLM\Software\win98rw\DosMode,
+  value = its full path in capitals, DWORD 1), its VM ends, `DOSPRMPT`
+  writes `DOSMODE.BAT` in the Windows directory and asks the shell to end
+  (registered message `W98RW_DosMode`). `AUTOEXEC.BAT` on `system.img`
+  then runs it once (renamed `DOSMODE_.BAT`): `DOSMOUSE`, the program in
+  its own folder, `DOSMOUSE /U`, and starts the desktop again;
+- **No**: the call answers 84h and the program goes on (most then say
+  they need VCPI and end). Until the program ends, its VM asks no more.
+
+A remembered program goes this way at once (after a question whose "No"
+opens it in a window). The window's system menu has "MS-DOS mode
+(without the desktop)" to set or clear the flag by hand. A plain MS-DOS
+Prompt (no program named) only says to start the program from the file
+manager or from DOS. Without the desktop the same works by hand:
 
 ```
 (Shut Down in the shell: the DOS prompt)
@@ -31,10 +51,8 @@ CD \PRIVATER
 PRIV
 ```
 
-Next step (planned): a DOS window whose program asks for VCPI (`DE00h`)
-ends the desktop and runs the program in its place, as Windows 98's
-MS-DOS mode did, remembering the program in the registry, with a manual
-"run instead of the desktop" flag.
+The kernel's API: INT 2Fh AX=D90Fh, BX = the VM, CL = 0 no, 1 end the VM;
+KERNEL32 exports `W98RW_DosVmVcpi(vm, end)`.
 
 ## Functions
 
@@ -111,3 +129,7 @@ protected mode of its own (its GDT with a TSS, an empty IDT, its page
 directory over DE01h's page table) and back, with a page from the
 protected-mode entry and EBX kept, while the timer ticks; last a second
 VM, where VCPI is not there, nor in VM 1 while it runs.
+
+`DOSPRMPT /T` runs `VCPITEST /W` in its window: the program must wait at
+its question until the window answers no, then get 84h
+(`DOSPRMPT: a VCPI program waited in the window for its answer`).

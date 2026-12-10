@@ -73,6 +73,7 @@ int v86_trap(struct regs *r)
         if ((vec == 0x21 && (r->eax & 0xFF00) == 0x4C00) || vec == 0x20)
         {
             vmouse_exit(vm_cur, vm_psp());  /* once past the DOS gate */
+            vm_cur->vcpi_no = 0;            /* a VCPI program's window said no: it ends */
             lfn_exit(vm_psp());
             sndarb_exit(vm_cur, vm_psp());
         }

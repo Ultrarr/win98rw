@@ -254,6 +254,8 @@ struct vm {
     u8 fpu[108];
     u8 dosbox;                  /* has a window in the GUI (display owner) */
     u8 wants_full;              /* set a graphics mode in a window: waits */
+    u8 wants_vcpi;              /* asked for VCPI in a window: waits for its answer (vcpi.c) */
+    u8 vcpi_no;                 /* ... which was no: VCPI answers 84h until the program ends */
     u8 scr_seen[12];            /* screen state at the last AL=06h read */
     struct vmouse ms;           /* INT 33h (vmouse.c) */
     struct vvga *vga;           /* graphics in its window (vvga.c), or NULL */
@@ -268,6 +270,7 @@ int ems_ram_page(uptr a);                   /* a UMB or EMS page frame page */
 int ems_vm_fork(struct vm *p, struct vm *c);
 void ems_vm_gone(struct vm *v);
 u8 vcpi_call(struct regs *r);
+void vm_wants_vcpi(struct regs *r);
 int vm_irq_owed(void);
 u16 pic_pending(void);
 void vm_irq_kernel(u32 irq);              /* vcpi.c: INT 67h AH=DEh */
