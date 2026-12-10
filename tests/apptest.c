@@ -715,19 +715,26 @@ static void others(void)
      * (old setup programs, Parkan's among them) */
     {
         char ini[MAX_PATH], exe[MAX_PATH + 16], prg[MAX_PATH], lnk[MAX_PATH * 2], top[MAX_PATH + 2];
-        /* the test disks have no C:\WINDOWS: the directory of APPTEST
-         * (C:\, where GRPCONV.EXE is) stands in as %WINDIR%, for the
-         * child too */
-        GetModuleFileNameA(NULL, ini, sizeof ini);
-        char *bs = strrchr(ini, '\\');
-        if (bs)
-            *bs = 0;
+        /* GRPCONV.EXE is in the Windows directory (the system disk); the
+         * test disks have no C:\WINDOWS, so there the directory of APPTEST
+         * (C:\, with GRPCONV.EXE) stands in as %WINDIR%, for the child too */
+        char olddir[MAX_PATH];
+        DWORD hadwin = GetEnvironmentVariableA("WINDIR", olddir, sizeof olddir);
+        GetWindowsDirectoryA(ini, sizeof ini);
         size_t k = strlen(ini);
         if (k && ini[k - 1] == '\\')
             ini[--k] = 0;
-        char olddir[MAX_PATH];
-        DWORD hadwin = GetEnvironmentVariableA("WINDIR", olddir, sizeof olddir);
-        SetEnvironmentVariableA("WINDIR", k == 2 ? strcat(strcpy(top, ini), "\\") : ini);
+        snprintf(exe, sizeof exe, "%s\\GRPCONV.EXE", ini);
+        if (GetFileAttributesA(exe) == INVALID_FILE_ATTRIBUTES) {
+            GetModuleFileNameA(NULL, ini, sizeof ini);
+            char *bs = strrchr(ini, '\\');
+            if (bs)
+                *bs = 0;
+            k = strlen(ini);
+            if (k && ini[k - 1] == '\\')
+                ini[--k] = 0;
+            SetEnvironmentVariableA("WINDIR", k == 2 ? strcat(strcpy(top, ini), "\\") : ini);
+        }
         snprintf(exe, sizeof exe, "%s\\GRPCONV.EXE -o", ini);
         strcat(ini, "\\SETUP.INI");
         FILE *f = fopen(ini, "w");
