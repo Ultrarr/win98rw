@@ -82,6 +82,13 @@ VGA (the attribute flip-flop, which reading 3DAh resets; DAC read and
 write indexes; 16-bit `OUT DX, AX` to an index and data pair). The CRTC
 (3D4h/3D5h) was already virtual for the text modes.
 
+**Retrace.** Bit 3 of 3DAh (vertical retrace) in a windowed VM follows
+the clock: 70 frames a second, the retrace about 1 ms of each frame.
+Bit 0 toggles on every read and is on during the vertical retrace.
+Programs time things in frames: the Sound Blaster drivers of The 7th
+Guest wait 34 frames for the card's test interrupt, which never came
+when every read was a new frame. GFXTEST checks both (14, 15).
+
 **The BIOS.** The VM's video BIOS would program the real card (and some
 BIOSes keep their own mode state), so while the virtual VGA is in a
 graphics mode the kernel answers the INT 10h functions programs use

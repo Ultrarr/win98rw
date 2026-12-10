@@ -41,28 +41,39 @@ static const u8 static20[20][3] = {
     {255, 255, 0}, {0, 0, 255}, {255, 0, 255}, {0, 255, 255}, {255, 255, 255},
 };
 
-static void default_pal(void)
+static void default_pal_in(RGBQUAD *pal)
 {
     for (int i = 0; i < 10; i++) {
-        screen_pal[i].rgbRed = static20[i][0];
-        screen_pal[i].rgbGreen = static20[i][1];
-        screen_pal[i].rgbBlue = static20[i][2];
-        screen_pal[246 + i].rgbRed = static20[10 + i][0];
-        screen_pal[246 + i].rgbGreen = static20[10 + i][1];
-        screen_pal[246 + i].rgbBlue = static20[10 + i][2];
+        pal[i].rgbRed = static20[i][0];
+        pal[i].rgbGreen = static20[i][1];
+        pal[i].rgbBlue = static20[i][2];
+        pal[246 + i].rgbRed = static20[10 + i][0];
+        pal[246 + i].rgbGreen = static20[10 + i][1];
+        pal[246 + i].rgbBlue = static20[10 + i][2];
     }
     int k = 10;
     for (int r = 0; r < 6; r++)
         for (int g = 0; g < 6; g++)
             for (int b = 0; b < 6; b++, k++) {
-                screen_pal[k].rgbRed = (u8)(r * 51);
-                screen_pal[k].rgbGreen = (u8)(g * 51);
-                screen_pal[k].rgbBlue = (u8)(b * 51);
+                pal[k].rgbRed = (u8)(r * 51);
+                pal[k].rgbGreen = (u8)(g * 51);
+                pal[k].rgbBlue = (u8)(b * 51);
             }
     for (int i = 0; k < 246; k++, i++) {
         u8 v = (u8)(8 + i * 12);
-        screen_pal[k].rgbRed = screen_pal[k].rgbGreen = screen_pal[k].rgbBlue = v;
+        pal[k].rgbRed = pal[k].rgbGreen = pal[k].rgbBlue = v;
     }
+}
+
+static void default_pal(void) { default_pal_in(screen_pal); }
+
+/* the hardware palette as the desktop starts with it (statics, colour
+ * cube, greys): a program that realized its own palette has ended */
+void disp_default_pal(void)
+{
+    RGBQUAD q[256];
+    default_pal_in(q);
+    disp_set_pal(0, 256, q);
 }
 
 /* exact colours through a small hash of the palette, the rest through the

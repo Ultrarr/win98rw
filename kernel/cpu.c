@@ -245,6 +245,8 @@ static void dispatch(struct regs *r)
             return;
         }
     }
+    if (from_v86 && vm_fault_exit(r, r->vec))
+        return;
     if (!from_v86 && !from_client && r->vec == 14 && client_armed && client_armed == vm_frame &&
         !vmm_nesting() && r->eip >= KBASE && r->eip < (u32)_kernel_end) {
         client_cr2 = read_cr2();

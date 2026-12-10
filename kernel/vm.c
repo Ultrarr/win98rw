@@ -826,6 +826,24 @@ static void vga_traps(int on)
         io_trap(p, on);
 }
 
+/* Input status 1 (3DAh) of a windowed VM. Bit 3, the vertical retrace,
+ * follows the clock: 70 frames a second, the retrace about 1 ms of each
+ * (a real card's is shorter, but a trapped read takes a while). Programs
+ * time things in frames: the Sound Blaster drivers of The 7th Guest and
+ * Privateer wait 34 frames for the card's test interrupt, which never
+ * came when every other read was a new frame. Bit 0 (display disabled,
+ * the horizontal retrace) toggles on every read and is on during the
+ * vertical retrace. */
+#define VGA_FRAME (1193182u / 70u)          /* PIT counts a frame */
+#define VGA_VRETRACE (1193182u / 1000u)     /* about 1 ms */
+
+static u8 vga_status(struct vm *v)
+{
+    u32 phase = (u32)vtd_counts() % VGA_FRAME;
+    v->vflip ^= 1;
+    return phase < VGA_VRETRACE ? 9 : (v->vflip & 1);
+}
+
 /* A DOS window in a text mode keeps its own VGA registers: a program reads
  * back what it wrote, as on a VGA (an EGA's registers are write-only, and
  * setup programs tell the two apart that way). The text mode on screen
@@ -859,18 +877,10 @@ static u32 vga_in(u16 port, int size)
     switch (port) {
     case 0x3B4: case 0x3D4: return v->crtc_idx;
     case 0x3B5: case 0x3D5: return v->crtc[v->crtc_idx & 31];
-    case 0x3BA: case 0x3DA: {
-        /* Input status 1. The vertical retrace (bit 3) comes 70 times a
-         * second for about 1.4 ms, in real time: setup programs time
-         * their waits by counting retraces (Miles' Sound Blaster driver
-         * gives the card's IRQ 35 of them). Bit 0 (display disabled)
-         * toggles on each read and is set during the retrace. */
+    case 0x3BA: case 0x3DA:
         vvga_status_read(v);
-        v->tatt_ff = 0;
-        u32 phase = (u32)vtd_counts() % (1193182u / 70);
-        v->vflip ^= 1;
-        return phase < 1670 ? 9u : v->vflip & 1u;
-    }
+        v->tatt_ff = 0;                     /* the attribute controller's flip-flop is reset */
+        return vga_status(v);
     }
     if (v->vga)
         return vvga_in(v, port);
@@ -1493,6 +1503,22 @@ static void vm_exit(struct regs *r)
     reap();
     vtd_recalc();
     apply_traps();
+}
+
+/* A DOS VM's V86 program did something we cannot do for it (an
+ * exception with nobody to take it, a privileged instruction): that VM
+ * ends, the rest of the machine goes on (Windows 98 shows "This program
+ * has performed an illegal operation" and closes the DOS box). Returns 0
+ * for the system VM, which has nobody to fall back to. */
+int vm_fault_exit(struct regs *r, u32 vec)
+{
+    struct vm *v = vm_cur;
+    if (v->id == 1)
+        return 0;
+    kprintf("vm: VM %u: exception %u at %x:%x that nobody handles: the VM ends\n",
+            v->id, vec, r->cs, r->eip);
+    vm_exit(r);
+    return 1;
 }
 
 /* Suspend_VM / Resume_VM (on = 1 / 0): a count; a suspended VM is not

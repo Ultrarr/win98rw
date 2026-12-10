@@ -219,6 +219,12 @@ program in a DOS window nothing is allocated.
 - 0E00h/0E01h: the coprocessor status (present, its type) and emulation
   (the FPU is used as it is).
 - Selector 0040h is the BIOS data area, as DOS extenders expect.
+- `MOV r32, CRn` in V86 mode reads CR0 (and CR2; other control
+  registers read 0), as memory managers allow it: PMODE/W (Rayman's
+  CONFIG.EXE) reads CR0 after VCPI says no, then uses DPMI.
+- A fault in V86 mode that nothing handles ends that DOS VM with a line
+  in the kernel log, as Windows 98 closes the DOS box; the rest of the
+  system goes on. VM 1 (the desktop) still stops the machine.
 - `SET W98RW_VMDPMI=OFF` ("DPMI in DOS windows" on the settings page)
   turns it off: then only VM 1 has DPMI.
 
