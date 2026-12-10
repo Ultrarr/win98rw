@@ -497,9 +497,9 @@ Switches for comparing code paths: `SET W98RW_DDCPU=486` (or `pentium`,
 ## Video
 
 `W32RUN AVITEST` checks Video for Windows ([directx/video.md](directx/video.md))
-with the files next to it. It decodes every frame of three videos
+with the files next to it. It decodes every frame of four videos
 (`CVID.AVI` Cinepak, `MSVC.AVI` Microsoft Video 1, `RLE.AVI` Microsoft
-RLE) and compares them with the expected pictures, draws an RLE frame
+RLE, `IV32.AVI` Intel Indeo 3) and compares them with the expected pictures, draws an RLE frame
 twice its size and plays the Cinepak video in its window. It converts
 each video's sound (IMA ADPCM, Microsoft ADPCM, 8-bit PCM) to 16-bit PCM
 with `MSACM32.DLL` and plays the ADPCM sounds through the wave mapper.

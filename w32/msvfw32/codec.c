@@ -1,8 +1,8 @@
 /* The driver side of our built-in video decompressors: the ICM messages
  * a decompressor answers (DriverProc of an installable compressor, as the
  * Video for Windows DDK describes it), shared by Cinepak, Microsoft
- * Video 1 and Microsoft RLE. Each codec only says which formats it takes
- * and decodes a frame into the output format chosen here.
+ * Video 1, Microsoft RLE and Indeo 3. Each codec only says which formats
+ * it takes and decodes a frame into the output format chosen here.
  * Our choices: true-colour video asked for 8 bits per pixel is dithered
  * (a 2x2 ordered dither) to a fixed palette with a 6x6x6 colour cube at
  * entries 10-225 and a grey ramp, which ICM_DECOMPRESS_GET_PALETTE
@@ -10,8 +10,8 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "msvfw.h"
 
-const struct vcodec *const builtin_codecs[] = { &codec_cvid, &codec_msvc, &codec_mrle };
-const int n_builtin_codecs = 3;
+const struct vcodec *const builtin_codecs[] = { &codec_cvid, &codec_msvc, &codec_mrle, &codec_iv32 };
+const int n_builtin_codecs = 4;
 
 /* thresholds of the 2x2 ordered dither, by position x + 2y */
 const u8 dither_bias[4] = { 32, 160, 224, 96 };
@@ -311,8 +311,9 @@ static LRESULT dispatch(const struct vcodec *c, DWORD_PTR id, UINT msg, LPARAM a
 PROC(cvid)
 PROC(msvc)
 PROC(mrle)
+PROC(iv32)
 
 DRIVERPROC builtin_proc(const struct vcodec *c)
 {
-    return c == &codec_cvid ? cvid_proc : c == &codec_msvc ? msvc_proc : mrle_proc;
+    return c == &codec_cvid ? cvid_proc : c == &codec_msvc ? msvc_proc : c == &codec_iv32 ? iv32_proc : mrle_proc;
 }

@@ -37,8 +37,8 @@ looked at ([CLEANROOM.md](../CLEANROOM.md)).
  MSVFW32 compression manager (icm.c): HIC handles, built-in and
   |  installable decompressors, ICInfo/ICOpen/ICLocate/ICGetDisplayFormat
   |  DriverProc(DRV_*, ICM_*)
- our decompressors (codec.c + cvid.c, msvc.c, rle.c) or a codec DLL from
-    SYSTEM.INI [drivers32] ("vidc.iv41=ir41_32.dll")
+ our decompressors (codec.c + cvid.c, msvc.c, rle.c, iv32.c) or a codec
+    DLL from SYSTEM.INI [drivers32] ("vidc.iv41=ir41_32.dll")
  DrawDib (drawdib.c): DrawDibBegin picks a decompressor and an output
     format for the screen, DrawDibDraw decompresses into its buffer and
     draws with SetDIBitsToDevice / StretchDIBits
@@ -59,7 +59,7 @@ handler, mode)` looks for one in this order:
 
 1. functions and drivers the program installed with `ICInstall`;
 2. our built-in decompressors (handlers `cvid`; `msvc`, `cram`, `wham`;
-   `mrle`, `rle `, BI_RLE8, BI_RLE4);
+   `mrle`, `rle `, BI_RLE8, BI_RLE4; `iv32`, `iv31`);
 3. `SYSTEM.INI [drivers32]`, key `vidc.xxxx`: the DLL is loaded and its
    exported `DriverProc` is called just like ours. So a user who installs
    a codec of their own (Indeo from their own copy of Windows 98, for
@@ -70,14 +70,14 @@ then the format's `biCompression`, then every decompressor in `ICInfo`
 order, each with `ICM_DECOMPRESS_QUERY`.
 
 Our choices: the built-in decompressors stand in for Windows' own
-ICCVID.DLL, MSVIDC32.DLL and MSRLE32.DLL, so `[drivers32]` entries for
-them are not loaded; `VideoForWindowsVersion` returns 040003B6h;
+ICCVID.DLL, MSVIDC32.DLL, MSRLE32.DLL and IR32_32.DLL, so `[drivers32]`
+entries for them are not loaded; `VideoForWindowsVersion` returns 040003B6h;
 compressing is not built in (`ICCompress` passes the message on, our
 decompressors refuse it), `ICCompressorChoose` reports a cancel.
 
 ## Our decompressors
 
-All three decompress into 8, 16 (5-5-5, or 5-6-5 with BI_BITFIELDS), 24
+All four decompress into 8, 16 (5-5-5, or 5-6-5 with BI_BITFIELDS), 24
 and 32 bits per pixel, bottom-up or top-down. Inter frames draw over the
 previous picture in the caller's buffer, as Video for Windows expects.
 
@@ -86,6 +86,15 @@ previous picture in the caller's buffer, as Video for Windows expects.
 | Cinepak (`cvid.c`) | strips, each with two 256-entry codebooks (V4: 2x2 blocks, V1: one entry stretched over 4x4), luma + one chroma pair per entry, key and inter frames; also the 8-bit palettized variant | 24 bits |
 | Microsoft Video 1 (`msvc.c`) | 4x4 blocks bottom-up: skip runs, 1, 2 or 8 colours per block; 8-bit (palette) and 16-bit (RGB 5-5-5) | as stored |
 | Microsoft RLE (`rle.c`) | the DIB run-length codes of BI_RLE8 and BI_RLE4, deltas keep the old pixels | 8 bits |
+| Intel Indeo 3 (`iv32.c`, `IV31`, `IV32`) | YUV 4:1:0 with 7-bit samples in two buffers (the current picture and its reference); each plane cut by a binary tree into cells, moved by motion vectors or intra, coded as lines of 4x4, 4x8 or 8x8 blocks: the line above or the reference plus deltas from 24 tables, with run codes; null frames repeat the picture | 24 bits |
+
+Indeo 3 is adapted from FFmpeg's decoder (LGPL-2.1-or-later, so
+`iv32.c` and its tables `iv32tab.h` carry that licence): it gives the same
+planes as FFmpeg for every frame of Age of Wonders' intro (2033 frames,
+640x480). YUV to RGB is the BT.601 integer formula of MPGFILE, each U, V
+sample covering 4x4 pixels. The two buffers live in the decompressor
+instance, so a skipped block of an intra frame keeps what the buffer held
+before, as in Intel's codec.
 
 Cinepak keeps each codebook entry already converted to the output format,
 so a block is a copy of ready pixels; YUV to RGB is the format's own
@@ -386,12 +395,14 @@ committed (CI has no FFmpeg):
 | `CVID.AVI` | Cinepak 160x120, 10 frames | IMA ADPCM 22050 Hz, 660 Hz tone |
 | `MSVC.AVI` | Video 1, RGB 5-5-5, 128x96, 8 frames | MS ADPCM 22050 Hz, 880 Hz |
 | `RLE.AVI` | RLE8 128x96, 8 frames | 8-bit PCM 11025 Hz, 550 Hz |
+| `IV32.AVI` | Indeo 3 160x120, 6 frames (intra, inter, null), put together by `scripts/mkiv32.py` (FFmpeg has no Indeo 3 encoder) | none |
 
 It checks file and stream information, formats, key frames, every frame
 in the native format by CRC-32 against FFmpeg's decoders
 (`tests/video/frames.h`: bit-exact), frames again after seeking
 backwards, the other output formats (32, 24, 16 as 5-5-5 and 5-6-5, 8
-dithered) against the native one within what they can hold, audio read in
+dithered) against the native one within what they can hold, the frames of
+`IV32.AVI` (`tests/video/iv32.h`) the same way, audio read in
 pieces across chunks against the stored bytes, the compression manager
 (`ICInfo`, `ICOpen`, `ICGetInfo`, `ICLocate`, `ICGetDisplayFormat`,
 `ICImageDecompress`) and DrawDib into a 32-bit DIB section and stretched

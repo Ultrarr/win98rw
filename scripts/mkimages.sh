@@ -90,7 +90,7 @@ cp "$b/FSTEST.EXE" "$b/FSLOCK.COM" "$set/FS/"
 mkdir -p "$set/VIDEO"
 cp "$b/MSVFW32.DLL" "$b/AVIFIL32.DLL" "$b/MSACM32.DLL" "$b/MCIAVI32.DLL" "$b/AVITEST.EXE" \
     "$b/QUARTZ.DLL" "$b/AMSTREAM.DLL" "$b/QZTEST.EXE" "$b/MPGFILE.DLL" \
-    "$root/tests/video/CVID.AVI" "$root/tests/video/MSVC.AVI" "$root/tests/video/RLE.AVI" \
+    "$root/tests/video/CVID.AVI" "$root/tests/video/MSVC.AVI" "$root/tests/video/RLE.AVI" "$root/tests/video/IV32.AVI" \
     "$root/tests/video/MPEG1.MPG" "$root/tests/video/MPEG1.REF" "$set/VIDEO/"
 # C:\PACK: the driver pack test (docs/DRIVERPACK.md): INFs for QEMU's i440FX
 # host bridge and PIIX3 and a file compressed as COMPRESS.EXE does; DRVINST
