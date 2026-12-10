@@ -433,6 +433,71 @@ EXPORT BOOL WINAPI GetUserNameA(LPSTR buf, LPDWORD n)
     return TRUE;
 }
 
+/* Security descriptors are plain data: building one works on Windows 98
+ * too, and the objects it is then given to ignore it. InstallShield 5
+ * builds one for its uninstaller log and gives up if it cannot. */
+EXPORT BOOL WINAPI InitializeSecurityDescriptor(PSECURITY_DESCRIPTOR d, DWORD rev)
+{
+    if (!d || rev != SECURITY_DESCRIPTOR_REVISION) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    SECURITY_DESCRIPTOR z = { .Revision = SECURITY_DESCRIPTOR_REVISION };
+    *(SECURITY_DESCRIPTOR *)d = z;
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI IsValidSecurityDescriptor(PSECURITY_DESCRIPTOR d)
+{
+    return d && ((SECURITY_DESCRIPTOR *)d)->Revision == SECURITY_DESCRIPTOR_REVISION;
+}
+
+static SECURITY_DESCRIPTOR *sd_abs(PSECURITY_DESCRIPTOR d)
+{
+    SECURITY_DESCRIPTOR *s = d;
+    if (!IsValidSecurityDescriptor(d)) {
+        SetLastError(ERROR_INVALID_SECURITY_DESCR);
+        return NULL;
+    }
+    if (s->Control & SE_SELF_RELATIVE) {
+        SetLastError(ERROR_INVALID_SECURITY_DESCR);
+        return NULL;
+    }
+    return s;
+}
+
+EXPORT BOOL WINAPI SetSecurityDescriptorDacl(PSECURITY_DESCRIPTOR d, BOOL present, PACL acl, BOOL def)
+{
+    SECURITY_DESCRIPTOR *s = sd_abs(d);
+    if (!s)
+        return FALSE;
+    s->Control &= ~(SE_DACL_PRESENT | SE_DACL_DEFAULTED);
+    s->Dacl = present ? acl : NULL;
+    if (present)
+        s->Control |= SE_DACL_PRESENT | (def ? SE_DACL_DEFAULTED : 0);
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI SetSecurityDescriptorOwner(PSECURITY_DESCRIPTOR d, PSID o, BOOL def)
+{
+    SECURITY_DESCRIPTOR *s = sd_abs(d);
+    if (!s)
+        return FALSE;
+    s->Owner = o;
+    s->Control = (s->Control & ~SE_OWNER_DEFAULTED) | (def ? SE_OWNER_DEFAULTED : 0);
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI SetSecurityDescriptorGroup(PSECURITY_DESCRIPTOR d, PSID g, BOOL def)
+{
+    SECURITY_DESCRIPTOR *s = sd_abs(d);
+    if (!s)
+        return FALSE;
+    s->Group = g;
+    s->Control = (s->Control & ~SE_GROUP_DEFAULTED) | (def ? SE_GROUP_DEFAULTED : 0);
+    return TRUE;
+}
+
 /* NT security: not on Windows 98 */
 #define NT_ONLY(name, ...) EXPORT BOOL WINAPI name(__VA_ARGS__) { SetLastError(ERROR_CALL_NOT_IMPLEMENTED); return FALSE; }
 #pragma GCC diagnostic push
@@ -442,8 +507,6 @@ NT_ONLY(OpenThreadToken, HANDLE p, DWORD a, BOOL s, PHANDLE t)
 NT_ONLY(LookupPrivilegeValueA, LPCSTR s, LPCSTR n, PLUID l)
 NT_ONLY(AdjustTokenPrivileges, HANDLE t, BOOL d, PTOKEN_PRIVILEGES n, DWORD l, PTOKEN_PRIVILEGES p, PDWORD r)
 NT_ONLY(GetTokenInformation, HANDLE t, TOKEN_INFORMATION_CLASS c, LPVOID i, DWORD l, PDWORD r)
-NT_ONLY(InitializeSecurityDescriptor, PSECURITY_DESCRIPTOR d, DWORD r)
-NT_ONLY(SetSecurityDescriptorDacl, PSECURITY_DESCRIPTOR d, BOOL p, PACL a, BOOL f)
 NT_ONLY(AllocateAndInitializeSid, PSID_IDENTIFIER_AUTHORITY a, BYTE n, DWORD s0, DWORD s1, DWORD s2, DWORD s3, DWORD s4, DWORD s5, DWORD s6, DWORD s7, PSID *s)
 NT_ONLY(CheckTokenMembership, HANDLE t, PSID s, PBOOL m)
 NT_ONLY(EqualSid, PSID a, PSID b)
@@ -456,9 +519,6 @@ NT_ONLY(PrivilegeCheck, HANDLE t, PPRIVILEGE_SET p, LPBOOL r)
 NT_ONLY(MakeSelfRelativeSD, PSECURITY_DESCRIPTOR a, PSECURITY_DESCRIPTOR r, LPDWORD n)
 NT_ONLY(MakeAbsoluteSD, PSECURITY_DESCRIPTOR r, PSECURITY_DESCRIPTOR a, LPDWORD an, PACL d, LPDWORD dn,
         PACL s, LPDWORD sn, PSID o, LPDWORD on, PSID g, LPDWORD gn)
-NT_ONLY(IsValidSecurityDescriptor, PSECURITY_DESCRIPTOR d)
-NT_ONLY(SetSecurityDescriptorOwner, PSECURITY_DESCRIPTOR d, PSID o, BOOL f)
-NT_ONLY(SetSecurityDescriptorGroup, PSECURITY_DESCRIPTOR d, PSID g, BOOL f)
 NT_ONLY(GetSecurityDescriptorOwner, PSECURITY_DESCRIPTOR d, PSID *o, LPBOOL f)
 NT_ONLY(GetSecurityDescriptorGroup, PSECURITY_DESCRIPTOR d, PSID *g, LPBOOL f)
 NT_ONLY(GetSecurityDescriptorControl, PSECURITY_DESCRIPTOR d, PSECURITY_DESCRIPTOR_CONTROL c, LPDWORD r)

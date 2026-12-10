@@ -1425,10 +1425,22 @@ static void mouse_poll(void)
     mouse_buttons(b);
 }
 
+/* Windows under the pointer changed (a top-level window went, a process
+ * ended): the next thread that looks for messages makes a move where the
+ * pointer is, so the window now under it sets its shape (WM_SETCURSOR),
+ * as Windows does. Else the hourglass of a program that ended stays until
+ * the mouse moves (InstallShield's setup). */
+static volatile int pointer_stale;
+void pointer_recheck(void) { pointer_stale = 1; }
+
 void input_poll(void)
 {
     mouse_init();
     kin_init();
+    if (pointer_stale && desktop && mouse_ok && !excl_pid[1] && !dos_screen) {
+        pointer_stale = 0;
+        mouse_event_at(mouse_x, mouse_y, -1, mouse_btn);
+    }
     if (kin_keys > 0) {
         mouse_poll();               /* the keys come with the mouse's events */
         kin_repeat();

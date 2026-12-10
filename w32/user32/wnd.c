@@ -391,6 +391,17 @@ HDC dc_for(struct wnd *w, int client, const RECT *clip)
     return dc;
 }
 
+/* GDI32: is h the foreground window or inside it (RealizePalette) */
+static BOOL WINAPI in_foreground(HWND h)
+{
+    struct wnd *w = W(h);
+    if (!w || !active_w)
+        return TRUE;
+    while (w->style & WS_CHILD && w->parent)
+        w = w->parent;
+    return w == active_w || w == desktop;
+}
+
 /* GDI32 asks again for a window DC's visible part (W98RW_GdiVisHook) */
 static void WINAPI vis_refresh(HDC dc, HWND h, int client, const RECT *clip)
 {
@@ -1272,6 +1283,10 @@ void activate(struct wnd *w, int mouse)
         SetWindowPos(w->h, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     SendMessageA(w->h, WM_NCACTIVATE, TRUE, 0);
     SendMessageA(w->h, WM_ACTIVATE, mouse ? WA_CLICKACTIVE : WA_ACTIVE, (LPARAM)(old ? old->h : NULL));
+    /* now in the foreground: its palette can go into the hardware (GDI32
+     * realizes the palettes of background windows without changing it) */
+    if (W(w->h))
+        SendMessageA(w->h, WM_QUERYNEWPALETTE, 0, 0);
     if (w->shell)
         shell_notify(HSHELL_WINDOWACTIVATED, w->h);
 }
@@ -1515,6 +1530,8 @@ EXPORT BOOL WINAPI DestroyWindow(HWND h)
             DestroyWindow(wins[i]->h);
     int was_vis = visible_chain(w);
     RECT r = w->wr;
+    if (was_vis && !(w->style & WS_CHILD) && PtInRect(&r, (POINT){ mouse_x, mouse_y }))
+        pointer_recheck();
     int was_active = w == active_w;
     if ((w->style & WS_CHILD) && !(w->exstyle & WS_EX_NOPARENTNOTIFY) && w->parent != desktop)
         SendMessageA(w->parent->h, WM_PARENTNOTIFY, MAKEWPARAM(WM_DESTROY, (u32)w->menu), (LPARAM)h);
@@ -2379,6 +2396,9 @@ void gdi_link(void)
         (void *)GetProcAddress(g, "W98RW_GdiVisHook");
     if (hook)
         hook(&vis_gen, vis_refresh);
+    void (WINAPI *fg)(BOOL (WINAPI *)(HWND)) = (void *)GetProcAddress(g, "W98RW_GdiForegroundHook");
+    if (fg)
+        fg(in_foreground);
 }
 
 /* the screen, the desktop window and the built-in classes come on first use */
@@ -2500,6 +2520,7 @@ EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
     wake(0);                        /* its senders and receivers go on */
     input_process_end(pid);         /* DirectInput's exclusive keyboard or mouse */
     end_windows(pid, 0);
+    pointer_recheck();
     for (struct cls **pp = &classes; *pp; ) {
         struct cls *c = *pp;
         if (c->pid == pid) {
