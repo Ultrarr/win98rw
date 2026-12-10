@@ -561,7 +561,10 @@ that calls nothing, structured exceptions (handlers, RtlUnwind, a child
 process that crashes). Expect `W32TEST: PASS`. It opens 30 files at once:
 on a disk of your own, `FDCONFIG.SYS` (or `CONFIG.SYS`) needs `FILES=40`
 or more, as on our images, or it stops with `FAIL 72`. `W32RUN CRTTEST`
-is an ordinary C program through our `MSVCRT.DLL`.
+is an ordinary C program through our `MSVCRT.DLL`; checks 24-36 look up
+by name the calls Windows 98's `MSVCRT.DLL` has beyond the basics
+(finding files, `_dup`, drives, `_ecvt`, the extra math, `_spawnl` of
+itself, the wide calls, the C++ classes' vftables and `type_info`).
 
 `W32RUN GUITEST` is a windowed program through our `USER32.DLL` and
 `GDI32.DLL`. The screen switches to 640x480 graphics and the program runs

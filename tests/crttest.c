@@ -163,6 +163,91 @@ static void more_checks(const char *self)
         fail(32, "_getpid", NULL);
 }
 
+/* the wide calls and the C++ classes */
+typedef unsigned short wch;
+struct wfdata { unsigned attrib; long create, access, write; unsigned long size; wch name[260]; };
+static void wide_cxx_checks(void)
+{
+    wch w[128];
+    char b[128];
+    typedef int (*wcmp_t)(const wch *, const wch *);
+    if (F(33, wcmp_t, "_wcsicmp")(L"Hello", L"hELLO") || !F(33, wcmp_t, "_wcsicmp")(L"a", L"b") ||
+        F(33, wch *(*)(const wch *, const wch *), "wcsstr")(L"abcdef", L"cd") == NULL ||
+        F(33, size_t (*)(const wch *, const wch *), "wcscspn")(L"abc;d", L";") != 3)
+        fail(33, "_wcsicmp/wcsstr/wcscspn", NULL);
+    wch *(*itow)(int, wch *, int) = F(33, wch *(*)(int, wch *, int), "_itow");
+    if (wcscmp(itow(-255, w, 10), L"-255") || wcscmp(itow(255, w, 16), L"ff"))
+        fail(33, "_itow", NULL);
+    wch *end;
+    double d = F(33, double (*)(const wch *, wch **), "wcstod")(L"2.5e1xyz", &end);
+    if (d != 25 || *end != 'x')
+        fail(33, "wcstod", NULL);
+    int i = 0;
+    if (F(33, int (*)(const wch *, const wch *, ...), "swscanf")(L"42 w\x0436rd", L"%d %s", &i, w) != 2 ||
+        i != 42 || wcscmp(w, L"w\x0436rd"))
+        fail(33, "swscanf", NULL);
+    wcscpy(w, L"a,b,,c");
+    wch *(*tok)(wch *, const wch *) = F(33, wch *(*)(wch *, const wch *), "wcstok");
+    if (wcscmp(tok(w, L","), L"a") || wcscmp(tok(NULL, L","), L"b") || wcscmp(tok(NULL, L","), L"c") || tok(NULL, L","))
+        fail(33, "wcstok", NULL);
+
+    /* a file through the wide calls */
+    FILE *f = F(34, FILE *(*)(const wch *, const wch *), "_wfopen")(L"CRTTEST.TMW", L"w");
+    if (!f)
+        fail(34, "_wfopen", NULL);
+    F(34, int (*)(FILE *, const wch *, ...), "fwprintf")(f, L"%d-%s-%hs\n", 7, L"wide", "narrow");
+    F(34, int (*)(const wch *, FILE *), "fputws")(L"line2\n", f);
+    fclose(f);
+    f = fopen("CRTTEST.TMW", "r");
+    if (!f || !fgets(b, sizeof b, f) || strcmp(b, "7-wide-narrow\n"))
+        fail(34, "fwprintf", b);
+    if (!F(34, wch *(*)(wch *, int, FILE *), "fgetws")(w, 64, f) || wcscmp(w, L"line2\n"))
+        fail(34, "fgetws", NULL);
+    fclose(f);
+    struct wfdata fd;
+    long h = F(34, long (*)(const wch *, struct wfdata *), "_wfindfirst")(L"CRTTEST.TM?", &fd);
+    if (h == -1 || _wcsicmp(fd.name, L"CRTTEST.TMW") || fd.size < 15)
+        fail(34, "_wfindfirst", NULL);
+    F(34, int (*)(long), "_findclose")(h);
+    if (F(34, int (*)(const wch *), "_wremove")(L"CRTTEST.TMW"))
+        fail(34, "_wremove", NULL);
+
+    /* environment and arguments */
+    int ac;
+    wch **av, **ev;
+    F(35, int (*)(int *, wch ***, wch ***, int, void *), "__wgetmainargs")(&ac, &av, &ev, 0, &i);
+    wch *path = F(35, wch *(*)(const wch *), "_wgetenv")(L"PATH");
+    if (ac < 1 || !av[0] || !ev || !path || !F(35, wch **, "_wpgmptr")[0])
+        fail(35, "__wgetmainargs/_wgetenv", NULL);
+    F(35, int (*)(const wch *), "_wputenv")(L"CRTW=1\x0436");
+    path = F(35, wch *(*)(const wch *), "_wgetenv")(L"CRTW");
+    if (!path || wcscmp(path, L"1\x0436") || !getenv("CRTW"))
+        fail(35, "_wputenv", NULL);
+
+    /* C++: the classes' vftables carry RTTI, type_info names them */
+    typedef struct { void *vft; void *undecorated; char name[1]; } tdesc;
+    typedef struct { unsigned sig, off, cdoff; tdesc *type; } locator;
+    const void **vft = F(36, const void **, "??_7bad_cast@@6B@");
+    const locator *col = vft[-1];
+    if (!col || strcmp(col->type->name, ".?AVbad_cast@@"))
+        fail(36, "bad_cast vftable RTTI", NULL);
+    const char *(__thiscall *tname)(void *) = F(36, const char *(__thiscall *)(void *), "?name@type_info@@QBEPBDXZ");
+    const char *n = tname(col->type);
+    if (strcmp(n, "class bad_cast"))
+        fail(36, "type_info::name", n);
+    struct { void **vft; const char *what; int own; } e;
+    const char *msg = "cast!";
+    F(36, void *(__thiscall *)(void *, const char *const *), "??0bad_cast@@QAE@ABQBD@Z")(&e, &msg);
+    const char *(__thiscall *what)(void *) = (const char *(__thiscall *)(void *))e.vft[1];
+    if ((const void **)e.vft != vft || strcmp(what(&e), "cast!"))
+        fail(36, "bad_cast", NULL);
+    ((void *(__thiscall *)(void *, unsigned))e.vft[0])(&e, 0);
+    char *u = F(36, char *(*)(char *, const char *, int, void *, void *, unsigned short), "__unDName")(
+        b, "?Run@Engine@game@@QAEXH@Z", sizeof b, NULL, NULL, 0);
+    if (!u || strcmp(b, "game::Engine::Run"))
+        fail(36, "__unDName", b);
+}
+
 static int cmp(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
 static int exited;
 static void at_end(void) { exited = 1; }
@@ -260,6 +345,7 @@ int main(int argc, char **argv)
     char self[MAX_PATH];
     GetModuleFileNameA(NULL, self, sizeof self);
     more_checks(self);
+    wide_cxx_checks();
 
     atexit(at_end);
     printf("CRTTEST: PASS\n");

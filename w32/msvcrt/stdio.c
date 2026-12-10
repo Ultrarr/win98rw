@@ -1226,6 +1226,7 @@ int crt_vformat(void (*put)(void *, char), void *ctx, const char *f, va_list ap)
         for (;;) {
             if (*f == 'h') { size = -1; f++; }
             else if (*f == 'l') { size = size == 1 ? 2 : 1; f++; }
+            else if (*f == 'w') { size = 1; f++; }
             else if (*f == 'L' || *f == 'q' || *f == 'j') { size = 2; f++; }
             else if (*f == 'z' || *f == 't') { size = 0; f++; }
             else if (f[0] == 'I' && f[1] == '6' && f[2] == '4') { size = 2; f += 3; }
@@ -1379,10 +1380,32 @@ EXPORT void CDECL perror(const char *s)
 
 /* ----------------------------------------------------------- scanf */
 
-struct in { int (*get)(void *); void (*unget)(void *, int); void *ctx; int n; };
+/* wide: the input is UTF-16 code units (wscanf and friends); %s, %c and
+ * %[ then store wide strings unless 'h' says narrow (narrow input: wide
+ * only with 'l' or 'w') */
+struct in { int (*get)(void *); void (*unget)(void *, int); void *ctx; int n; int wide; };
 static int in_get(struct in *i) { int c = i->get(i->ctx); if (c != -1) i->n++; return c; }
 static void in_unget(struct in *i, int c) { if (c != -1) { i->unget(i->ctx, c); i->n--; } }
 static int sp_(int c) { return c == ' ' || (c >= 9 && c <= 13); }
+/* a character of the input as the other width: ANSI <-> Unicode */
+static u16 in_wch(struct in *i, int c)
+{
+    if (i->wide || c < 0x80)
+        return (u16)c;
+    char b = (char)c;
+    u16 w = '?';
+    MultiByteToWideChar(0, 0, &b, 1, &w, 1);
+    return w;
+}
+static char in_ch(struct in *i, int c)
+{
+    if (!i->wide || c < 0x80)
+        return (char)c;
+    u16 w = (u16)c;
+    char b = '?';
+    WideCharToMultiByte(0, 0, &w, 1, &b, 1, NULL, NULL);
+    return b;
+}
 
 double CDECL strtod(const char *, char **);
 
@@ -1413,6 +1436,7 @@ static int vscan(struct in *in, const char *f, va_list ap)
         for (;;) {
             if (*f == 'h') { size = -1; f++; }
             else if (*f == 'l') { size = size == 1 ? 2 : 1; f++; }
+            else if (*f == 'w') { size = 1; f++; }
             else if (*f == 'L') { size = 2; f++; }
             else if (f[0] == 'I' && f[1] == '6' && f[2] == '4') { size = 2; f += 3; }
             else break;
@@ -1427,6 +1451,8 @@ static int vscan(struct in *in, const char *f, va_list ap)
         }
         char buf[512];
         int k = 0;
+        int wout = in->wide ? size != -1 : size == 1;
+#define STORE(d, k, c) do { if (wout) ((u16 *)(d))[k] = in_wch(in, c); else ((char *)(d))[k] = in_ch(in, c); } while (0)
         switch (conv) {
         case 'd': case 'i': case 'u': case 'x': case 'X': case 'o': {
             int base = conv == 'x' || conv == 'X' ? 16 : conv == 'o' ? 8 : conv == 'i' ? 0 : 10;
@@ -1479,12 +1505,12 @@ static int vscan(struct in *in, const char *f, va_list ap)
             if (c == -1)
                 return assigned ? assigned : -1;
             while (c != -1 && !sp_(c) && k < width) {
-                if (d) d[k] = (char)c;
+                if (d) STORE(d, k, c);
                 k++;
                 c = in_get(in);
             }
             in_unget(in, c);
-            if (d) { d[k] = 0; assigned++; }
+            if (d) { STORE(d, k, 0); assigned++; }
             break;
         }
         case 'c': {
@@ -1494,7 +1520,7 @@ static int vscan(struct in *in, const char *f, va_list ap)
                 c = in_get(in);
                 if (c == -1)
                     return assigned ? assigned : -1;
-                if (d) d[k] = (char)c;
+                if (d) STORE(d, k, c);
             }
             if (d) assigned++;
             break;
@@ -1514,15 +1540,15 @@ static int vscan(struct in *in, const char *f, va_list ap)
             }
             char *d = skip ? NULL : va_arg(ap, char *);
             c = in_get(in);
-            while (c != -1 && k < width && (set[c] ^ neg)) {
-                if (d) d[k] = (char)c;
+            while (c != -1 && k < width && ((c < 256 && set[c]) ^ neg)) {
+                if (d) STORE(d, k, c);
                 k++;
                 c = in_get(in);
             }
             in_unget(in, c);
             if (!k)
                 return assigned ? assigned : (c == -1 ? -1 : 0);
-            if (d) { d[k] = 0; assigned++; }
+            if (d) { STORE(d, k, 0); assigned++; }
             break;
         }
         case 'n':
@@ -1531,8 +1557,17 @@ static int vscan(struct in *in, const char *f, va_list ap)
         default:
             return assigned;
         }
+#undef STORE
     }
     return assigned;
+}
+
+/* the scanner for the wide calls (wide98.c): the format converted to
+ * narrow, the input read as wide characters */
+int crt_vscan(int (*get)(void *), void (*unget)(void *, int), void *ctx, int wide, const char *fmt, va_list ap)
+{
+    struct in in = { get, unget, ctx, 0, wide };
+    return vscan(&in, fmt, ap);
 }
 
 static int sget(void *ctx) { const char **p = ctx; return **p ? (u8)*(*p)++ : -1; }
@@ -1542,14 +1577,17 @@ static void funget(void *ctx, int c) { ungetc(c, ctx); }
 
 EXPORT int CDECL vsscanf(const char *s, const char *fmt, va_list ap)
 {
-    struct in in = { sget, sunget, &s, 0 };
+    struct in in = { sget, sunget, &s, 0, 0 };
     return vscan(&in, fmt, ap);
 }
 EXPORT int CDECL sscanf(const char *s, const char *fmt, ...) { va_list ap; va_start(ap, fmt); int r = vsscanf(s, fmt, ap); va_end(ap); return r; }
 EXPORT int CDECL vfscanf(FILE *f, const char *fmt, va_list ap)
 {
-    struct in in = { fget, funget, f, 0 };
+    struct in in = { fget, funget, f, 0, 0 };
     return vscan(&in, fmt, ap);
 }
 EXPORT int CDECL fscanf(FILE *f, const char *fmt, ...) { va_list ap; va_start(ap, fmt); int r = vfscanf(f, fmt, ap); va_end(ap); return r; }
 EXPORT int CDECL scanf(const char *fmt, ...) { va_list ap; va_start(ap, fmt); int r = vfscanf(&_iob[0], fmt, ap); va_end(ap); return r; }
+
+/* stdin, stdout, stderr for the other files */
+void *crt_iob(int i) { return &_iob[i]; }

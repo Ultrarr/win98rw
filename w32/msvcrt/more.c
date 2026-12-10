@@ -292,7 +292,7 @@ EXPORT u16 CDECL fputwc(u16 c, void *f)
 
 /* swprintf: each conversion goes through the narrow formatter; %s and %c
  * take wide arguments (and %hs, %hc narrow ones), as in the wide calls */
-static int wvformat(u16 *out, size_t max, const u16 *f, va_list ap)
+int crt_wvformat(u16 *out, size_t max, const u16 *f, va_list ap)
 {
     size_t o = 0;
     char spec[32], tmp[512];
@@ -390,18 +390,18 @@ EXPORT int CDECL swprintf(u16 *out, const u16 *f, ...)
 {
     va_list ap;
     va_start(ap, f);
-    int r = wvformat(out, 0x7FFFFFFF, f, ap);
+    int r = crt_wvformat(out, 0x7FFFFFFF, f, ap);
     va_end(ap);
     return r;
 }
 
-EXPORT int CDECL vswprintf(u16 *out, const u16 *f, va_list ap) { return wvformat(out, 0x7FFFFFFF, f, ap); }
+EXPORT int CDECL vswprintf(u16 *out, const u16 *f, va_list ap) { return crt_wvformat(out, 0x7FFFFFFF, f, ap); }
 
 EXPORT int CDECL _snwprintf(u16 *out, size_t n, const u16 *f, ...)
 {
     va_list ap;
     va_start(ap, f);
-    int r = wvformat(out, n, f, ap);
+    int r = crt_wvformat(out, n, f, ap);
     va_end(ap);
     return (size_t)r >= n ? -1 : r;
 }

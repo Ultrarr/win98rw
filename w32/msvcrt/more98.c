@@ -849,7 +849,7 @@ EXPORT long CDECL _cwait(int *status, long h, int action)
 
 /* system(command): COMSPEC /c command, waited for; system(NULL) asks
  * whether there is a command interpreter */
-EXPORT int CDECL crt_system(const char *c)
+int CDECL crt_system(const char *c)
 {
     const char *sh = getenv("COMSPEC");
     if (!c)
@@ -1133,7 +1133,7 @@ EXPORT int CDECL __STRINGTOLD(void *out, const char **end, const char *s, int fl
  * long double for printf: { short exponent, char sign, char ndigits,
  * char digits[...] }; 1 if a normal number */
 struct i10 { short exp; char sign, n; char dig[24]; };
-EXPORT int CDECL crt_i10_output(long double v, int ndig, unsigned flags, struct i10 *o)
+int CDECL crt_i10_output(long double v, int ndig, unsigned flags, struct i10 *o)
 {
     int dec, sign;
     if (ndig > 21)
@@ -1599,10 +1599,17 @@ int crt_set_new_mode(int m)
     return o;
 }
 /* _callnewh(size): 1 if the handler freed something (try again) */
+extern void (CDECL *crt_std_new_handler)(void);
 EXPORT int CDECL _callnewh(size_t n)
 {
     int (CDECL *h)(size_t) = new_handler;
-    return h && h(n);
+    if (h)
+        return h(n);
+    if (crt_std_new_handler) {          /* std::set_new_handler's: it frees or throws */
+        crt_std_new_handler();
+        return 1;
+    }
+    return 0;
 }
 
 void crt_more98_init(void)
