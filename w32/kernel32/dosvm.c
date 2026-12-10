@@ -43,7 +43,8 @@ EXPORT DWORD WINAPI W98RW_DisplayEvents(LPDWORD vm, LPDWORD focus)
  * text 2 full screen 4 changed 8 in a window 10h waits for full screen,
  * cursor column/row, cursor start/end line, start offset, VM id, mouse
  * flags: 1 a program uses INT 33h, 2 its cursor is shown; flag 20h: a
- * graphics mode shown in the window, W98RW_DosVmGraphics) and the
+ * graphics mode shown in the window, W98RW_DosVmGraphics; 40h waits for
+ * VCPI's answer; 80h starts a Windows program, W98RW_DosVmWinRequest) and the
  * character/attribute pairs. Bytes stored, 0 if there is no such VM. */
 EXPORT DWORD WINAPI W98RW_DosVmScreen(DWORD vm, LPVOID buf, DWORD size)
 {
@@ -100,6 +101,28 @@ EXPORT DWORD WINAPI W98RW_DosVmPaste(DWORD vm, const BYTE *text, DWORD n)
 EXPORT BOOL WINAPI W98RW_DosVmVcpi(DWORD vm, BOOL end)
 {
     return !d9(0xD90F, vm, end ? 1 : 0, 0, 0, NULL, NULL, NULL, NULL);
+}
+
+/* A Windows program a DOS window's VM starts (screen header flag 80h:
+ * INT 21h AX=4B00h of a PE or NE file, or START.COM; kernel/winexec.c).
+ * buf gets a word of flags (1 the VM waits until it ends, 2 a command
+ * line for the shell: a document or a program by name, then arguments,
+ * 4 from INT 21h, F0h START's window: 10h minimized, 20h maximized, 30h
+ * restored), then the program, its arguments and the VM's current
+ * folder, each ended by a zero. Bytes stored, 0 if it asks for nothing. */
+EXPORT DWORD WINAPI W98RW_DosVmWinRequest(DWORD vm, LPVOID buf, DWORD size)
+{
+    u32 ax;
+    if (d9(0xD910, vm, size, 0, 0, buf, &ax, NULL, NULL))
+        return 0;
+    return ax;
+}
+
+/* The answer to it: error 0 (the program started, or ended if the VM
+ * waited for it) or a DOS error code; code: its exit code. */
+EXPORT BOOL WINAPI W98RW_DosVmWinDone(DWORD vm, DWORD error, DWORD code)
+{
+    return !d9(0xD911, vm, error & 0xFFFF, code, 0, NULL, NULL, NULL, NULL);
 }
 
 /* Full screen or back into the window. The screen must be in text mode 3,

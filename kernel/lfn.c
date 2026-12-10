@@ -1380,6 +1380,50 @@ int lfn_int21_entry(struct regs *r)
     return 0;
 }
 
+/* A file a DOS program names, read by the kernel (winexec.c: is it a
+ * Windows program?). lfn_full: the full path, with the program's current
+ * drive and folder for a relative name; 0, or a DOS error. lfn_kread: n
+ * bytes at pos of a file by its full path, on a drive the kernel serves
+ * (its FAT or an FSD's); the bytes read, -1 if the file cannot be read
+ * here (DOS's drives: floppies). */
+int lfn_full(const char *path, char *out, u32 size)
+{
+    static char full[PMAX];
+    u32 drive;
+    int k = full_path(path, full, &drive, 0);
+    if (k)
+        return k;
+    if (slen(full) + 2 > size)
+        return E_PNF;
+    scpy(out, full, size);
+    if (!out[2]) {                      /* "C:": the root */
+        out[2] = '\\';
+        out[3] = 0;
+    }
+    return 0;
+}
+
+int lfn_kread(const char *full, u32 pos, void *buf, u32 n)
+{
+    u32 taken = 0, done = 0;
+    int e = 0, kind = full[0] && full[1] == ':' ? kind_of((u32)(upper_oem((u8)full[0]) - 'A')) : 0;
+    if (kind == 1) {
+        void *f = kfs_r0_open(full, 0, 0x01, 0, &taken, &e);
+        if (!f)
+            return -1;
+        e = kfs_r0_rw(f, pos, buf, n, 0, &done);
+        kfs_r0_close(f);
+    } else if (kind == 2) {
+        u32 h;
+        if (ifs_open(full, 0, 0x01, 0, 0, &h, &taken))
+            return -1;
+        e = ifs_rw(h, pos, buf, n, 0, &done);
+        ifs_close(h);
+    } else
+        return -1;
+    return e ? -1 : (int)done;
+}
+
 /* The kernel's own files by a long name (swap.c's C:\pagefile.swap): the
  * 8.3 path of path on a drive of the kernel's FAT; with make, made (empty,
  * with attr) when it is not there. 0, or a DOS error. */

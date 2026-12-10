@@ -3261,6 +3261,7 @@ void kfs_init(void)
     }
     upcase_init();
     lfn_init();
+    winx_init();
     clock_init();
     ata_init();
     if (!ata_count && !usb_nhc)

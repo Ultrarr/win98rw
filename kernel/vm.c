@@ -482,6 +482,8 @@ static int eligible(struct vm *v)
 {
     if ((v->wants_full && v != vm_focus) || v->suspended || v->wants_vcpi)
         return 0;
+    if (v->wx_state == 1 || v->wx_state == 2)
+        return 0;                   /* starting a Windows program (winexec.c) */
     switch (v->state) {
     case VM_READY:
         return 1;
@@ -1493,6 +1495,7 @@ static void vm_exit(struct regs *r)
     v->state = VM_ZOMBIE;
     v->wants_full = 0;
     v->wants_vcpi = v->vcpi_no = 0;
+    winx_reset(v);
     vm_count--;
     if (owner && v->dosbox) {
         owner_ev |= EV_ENDED;
@@ -1659,7 +1662,7 @@ static u32 api_screen(struct vm *t, u8 *dst, u32 size)
         mm_set_vm_pt(vm_cur->pt);   /* drop TLB entries with the dirty bit */
     if (gfx)
         changed = vvga_changed(t);  /* the picture is read with AL=0Eh */
-    seen[0] = mode; seen[1] = (u8)cols; seen[2] = (u8)rows; seen[3] = (u8)(1 | t->wants_vcpi << 1);
+    seen[0] = mode; seen[1] = (u8)cols; seen[2] = (u8)rows; seen[3] = (u8)(1 | t->wants_vcpi << 1 | (t->wx_state == 1) << 2);
     memcpy(seen + 4, c + 0x0A, 6);
     seen[10] = t == vm_focus; seen[11] = (u8)(t->wants_full | vmouse_flags(t) << 1);
     for (u32 i = 0; i < sizeof seen; i++)
@@ -1675,7 +1678,7 @@ static u32 api_screen(struct vm *t, u8 *dst, u32 size)
     h[2] = (u8)rows;
     h[3] = (text_mode(t) ? 1 : 0) | (t == vm_focus ? 2 : 0) | (changed ? 4 : 0) |
            (t->dosbox ? 8 : 0) | (t->wants_full ? 0x10 : 0) | (gfx ? 0x20 : 0) |
-           (t->wants_vcpi ? 0x40 : 0);
+           (t->wants_vcpi ? 0x40 : 0) | (t->wx_state == 1 ? 0x80 : 0);
     h[4] = (u8)(pos % cols);
     h[5] = (u8)(pos / cols < 255 ? pos / cols : 255);
     h[6] = c[0x0A];
@@ -1898,6 +1901,8 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
         if (pm) r->eax = n; else SET16(r->eax, n);
         return 0;
     }
+    case 0x10: case 0x11: case 0x12: case 0x13:     /* Windows programs from DOS VMs */
+        return winx_api(t, r->eax & 0xFF, r, es_base, ds_base, pm);
     case 0x0D:                      /* test mode: lose the next keyboard IRQ */
         if (!boot.testmode)
             return 1;
@@ -2084,6 +2089,11 @@ int vm_int10(struct regs *r)
  *   AL=0F BX=VM whose program asked for VCPI (screen header flag 40h):
  *         CL=0 no (VCPI answers 84h until the program ends), CL=1 end the
  *         VM (its program is to run without the desktop)
+ *   AL=10h-13h a Windows program that a DOS VM starts (winexec.c,
+ *         winx_api): the window takes the request (10h) and answers (11h);
+ *         START.COM asks (12h) and gets the answer (13h)
+ * The screen header's byte 3 has flag 80h while the VM waits for its
+ * window to start a Windows program (AL=10h).
  * The screen header's byte 11 (AL=06h) is the VM's mouse: 1 a program
  * reset INT 33h, 2 its cursor is shown.
  * Errors: CF=1, AX=1 no free VM or unknown function, 3 called inside

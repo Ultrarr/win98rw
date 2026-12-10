@@ -58,6 +58,8 @@ int v86_trap(struct regs *r)
         u8 vec = peek8(ip + 1);
         v86_stats_int++;
         /* Only one VM at a time may be inside DOS (see vm.c). */
+        if (vec == 0x21 && winx_int21(r))
+            return 1;               /* a Windows program (winexec.c) */
         if (vec == 0x21 && kfs_int21(r))
             return 1;               /* a drive query about one of the kernel's disks */
         if (vec == 0x21 && vm_dos_gate(r, (u8)(r->eax >> 8), 0))
