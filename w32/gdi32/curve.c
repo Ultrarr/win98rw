@@ -1,0 +1,639 @@
+/* GDI32 for win98rw: curves and paths.
+ *
+ * Arcs, pies, chords and rounded rectangles are flattened into polygons
+ * of the ellipse (more points for bigger ones) and drawn as polylines and
+ * polygons; Bezier curves are flattened by halving. Between BeginPath
+ * and EndPath the drawing functions add figures to the DC's path instead
+ * of drawing; the path is kept in device units (relative to the DC's
+ * origin), as Windows keeps it, so a later change of mapping mode does
+ * not move it. Polygons and paths are filled by the polygon fill mode
+ * (ALTERNATE or WINDING), several figures as one area.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include "gdi.h"
+
+struct gpath {
+    int n, cap;
+    POINT *p;                   /* device units, relative to the DC's origin */
+    BYTE *t;                    /* PT_MOVETO / PT_LINETO, | PT_CLOSEFIGURE */
+};
+
+/* ------------------------------------------------------------- numbers */
+
+static double sq_root(double x)
+{
+    double r;
+    __asm__("fsqrt" : "=t"(r) : "0"(x));
+    return r;
+}
+
+/* sin and cos of a small angle (a full turn / 16 or less) */
+static void sin_cos(double x, double *s, double *c)
+{
+    double x2 = x * x;
+    *s = x * (1 - x2 / 6 * (1 - x2 / 20 * (1 - x2 / 42 * (1 - x2 / 72))));
+    *c = 1 - x2 / 2 * (1 - x2 / 12 * (1 - x2 / 30 * (1 - x2 / 56)));
+}
+
+static int round_(double v) { return v >= 0 ? (int)(v + 0.5) : -(int)(-v + 0.5); }
+
+/* an angle-like value in [0, 4) that grows with the true angle */
+static double pseudo(double x, double y)
+{
+    double ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
+    if (ax + ay == 0)
+        return 0;
+    double r = y / (ax + ay);
+    return x >= 0 ? (y >= 0 ? r : 4 + r) : 2 - r;
+}
+
+#define TWO_PI 6.283185307179586
+
+/* ------------------------------------------------------------ ellipses */
+
+/* the number of points for an ellipse of these logical radii */
+static int ellipse_n(struct dc *d, double a, double b)
+{
+    int da = iabs(lwx(d, round_(a))), db = iabs(lwy(d, round_(b)));
+    int n = (da + db) / 2 + 16;
+    n = (n + 7) & ~7;
+    return n > 256 ? 256 : n;
+}
+
+/* point k of n on the ellipse, counterclockwise as seen on the screen
+ * (y grows downwards in logical units here) from 3 o'clock */
+struct ell { double cx, cy, a, b; int n; double s1, c1; };
+
+static void ell_init(struct dc *d, struct ell *e, int l, int t, int r, int b)
+{
+    if (r < l) { int z = l; l = r; r = z; }
+    if (b < t) { int z = t; t = b; b = z; }
+    e->cx = (l + r - 1) / 2.0;
+    e->cy = (t + b - 1) / 2.0;
+    e->a = (r - l - 1) / 2.0;
+    e->b = (b - t - 1) / 2.0;
+    if (e->a < 0) e->a = 0;
+    if (e->b < 0) e->b = 0;
+    e->n = ellipse_n(d, e->a, e->b);
+    sin_cos(TWO_PI / e->n, &e->s1, &e->c1);
+}
+
+/* all n points, in order */
+static void ell_points(const struct ell *e, double *xs, double *ys)
+{
+    double c = 1, s = 0;
+    for (int k = 0; k < e->n; k++) {
+        xs[k] = e->cx + e->a * c;
+        ys[k] = e->cy - e->b * s;
+        double nc = c * e->c1 - s * e->s1, ns = s * e->c1 + c * e->s1;
+        c = nc;
+        s = ns;
+    }
+}
+
+int ellipse_points(struct dc *d, int l, int t, int r, int b, POINT *out, int max)
+{
+    struct ell e;
+    double xs[256], ys[256];
+    ell_init(d, &e, l, t, r, b);
+    ell_points(&e, xs, ys);
+    int n = e.n < max ? e.n : max;
+    for (int k = 0; k < n; k++) {
+        out[k].x = round_(xs[k]);
+        out[k].y = round_(ys[k]);
+    }
+    return n;
+}
+
+/* where the ray from the centre through (x, y) meets the ellipse */
+static void radial(const struct ell *e, int x, int y, double *px, double *py)
+{
+    double dx = x - e->cx, dy = y - e->cy;
+    double q = (e->a > 0 ? dx * dx / (e->a * e->a) : 0) + (e->b > 0 ? dy * dy / (e->b * e->b) : 0);
+    if (q <= 0) {
+        *px = e->cx + e->a;
+        *py = e->cy;
+        return;
+    }
+    double k = 1 / sq_root(q);
+    *px = e->cx + dx * k;
+    *py = e->cy + dy * k;
+}
+
+/* the arc of the ellipse in l,t,r,b from the radial (x1,y1) to (x2,y2)
+ * in the DC's arc direction: its points, start and end included */
+static int arc_points(struct dc *d, int l, int t, int r, int b, int x1, int y1, int x2, int y2,
+                      POINT *out, int max)
+{
+    struct ell e;
+    double xs[256], ys[256], sx, sy, ex, ey;
+    ell_init(d, &e, l, t, r, b);
+    ell_points(&e, xs, ys);
+    radial(&e, x1, y1, &sx, &sy);
+    radial(&e, x2, y2, &ex, &ey);
+    int cw = d->arcdir == AD_CLOCKWISE;
+    /* angles as the parameter of the ellipse, counterclockwise on screen */
+    double a = e.a > 0 ? e.a : 1, bb = e.b > 0 ? e.b : 1;
+    double ps = pseudo((sx - e.cx) / a, -(sy - e.cy) / bb);
+    double pe = pseudo((ex - e.cx) / a, -(ey - e.cy) / bb);
+    double span = cw ? ps - pe : pe - ps;
+    while (span <= 0)
+        span += 4;                  /* the same point twice: the whole ellipse */
+    int n = 0;
+    out[n].x = round_(sx);
+    out[n++].y = round_(sy);
+    /* the ellipse's own points within the arc, in drawing order */
+    double best = 5;
+    int first = 0;
+    for (int k = 0; k < e.n; k++) {
+        double pk = pseudo((xs[k] - e.cx) / a, -(ys[k] - e.cy) / bb);
+        double off = cw ? ps - pk : pk - ps;
+        while (off < 0)
+            off += 4;
+        while (off >= 4)
+            off -= 4;
+        if (off > 0 && off < best) {
+            best = off;
+            first = k;
+        }
+    }
+    for (int i = 0; i < e.n && n < max - 1; i++) {
+        int k = cw ? (first - i + e.n) % e.n : (first + i) % e.n;
+        double pk = pseudo((xs[k] - e.cx) / a, -(ys[k] - e.cy) / bb);
+        double off = cw ? ps - pk : pk - ps;
+        while (off < 0)
+            off += 4;
+        while (off >= 4)
+            off -= 4;
+        if (off <= 0 || off >= span)
+            break;
+        out[n].x = round_(xs[k]);
+        out[n++].y = round_(ys[k]);
+    }
+    out[n].x = round_(ex);
+    out[n++].y = round_(ey);
+    return n;
+}
+
+#define ARCMAX 260
+
+EXPORT BOOL WINAPI Arc(HDC h, int l, int t, int r, int b, int x1, int y1, int x2, int y2)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    POINT p[ARCMAX];
+    int n = arc_points(d, l, t, r, b, x1, y1, x2, y2, p, ARCMAX);
+    return Polyline(h, p, n);
+}
+
+EXPORT BOOL WINAPI ArcTo(HDC h, int l, int t, int r, int b, int x1, int y1, int x2, int y2)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    POINT p[ARCMAX];
+    int n = arc_points(d, l, t, r, b, x1, y1, x2, y2, p, ARCMAX);
+    return PolylineTo(h, p, (DWORD)n);  /* a line from the current position to its start */
+}
+
+EXPORT BOOL WINAPI Pie(HDC h, int l, int t, int r, int b, int x1, int y1, int x2, int y2)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    POINT p[ARCMAX + 1];
+    int n = arc_points(d, l, t, r, b, x1, y1, x2, y2, p, ARCMAX);
+    p[n].x = (l + r) / 2;
+    p[n].y = (t + b) / 2;
+    return Polygon(h, p, n + 1);
+}
+
+EXPORT BOOL WINAPI Chord(HDC h, int l, int t, int r, int b, int x1, int y1, int x2, int y2)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    POINT p[ARCMAX];
+    int n = arc_points(d, l, t, r, b, x1, y1, x2, y2, p, ARCMAX);
+    return Polygon(h, p, n);
+}
+
+/* the corners are quarters of a w x h ellipse */
+EXPORT BOOL WINAPI RoundRect(HDC h, int l, int t, int r, int b, int w, int hh)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    if (r < l) { int z = l; l = r; r = z; }
+    if (b < t) { int z = t; t = b; b = z; }
+    w = imin(iabs(w), r - l);
+    hh = imin(iabs(hh), b - t);
+    if (w < 2 || hh < 2)
+        return Rectangle(h, l, t, r, b);
+    POINT e[256], p[256];
+    int n = ellipse_points(d, 0, 0, w, hh, e, 256), m = 0;
+    /* quarter by quarter, counterclockwise from 3 o'clock: top right,
+     * top left, bottom left, bottom right; the polygon's edges between
+     * them are the straight sides */
+    for (int k = 0; k < n; k++) {
+        int q = k * 4 / n;
+        int ox = q == 0 || q == 3 ? r - w : l, oy = q < 2 ? t : b - hh;
+        p[m].x = e[k].x + ox;
+        p[m].y = e[k].y + oy;
+        m++;
+    }
+    return Polygon(h, p, m);
+}
+
+/* -------------------------------------------------------------- Beziers */
+
+/* the curve from p0 through controls p1, p2 to p3, flattened by halving
+ * until the controls are within a pixel of the chord */
+static int bez(struct dc *d, double x0, double y0, double x1, double y1, double x2, double y2,
+               double x3, double y3, POINT *out, int n, int max, int depth)
+{
+    double ux = 3 * x1 - 2 * x0 - x3, uy = 3 * y1 - 2 * y0 - y3;
+    double vx = 3 * x2 - 2 * x3 - x0, vy = 3 * y2 - 2 * y3 - y0;
+    if (ux * ux < vx * vx) ux = vx;
+    if (uy * uy < vy * vy) uy = vy;
+    double sx = lwx(d, 1000) / 1000.0, sy = lwy(d, 1000) / 1000.0;    /* device per logical */
+    double flat = ux * ux * sx * sx + uy * uy * sy * sy;
+    if (depth >= 10 || flat <= 16 || n >= max - 1) {
+        if (n < max) {
+            out[n].x = round_(x3);
+            out[n].y = round_(y3);
+            n++;
+        }
+        return n;
+    }
+    double ax = (x0 + x1) / 2, ay = (y0 + y1) / 2, bx = (x1 + x2) / 2, by = (y1 + y2) / 2;
+    double cx = (x2 + x3) / 2, cy = (y2 + y3) / 2, dx = (ax + bx) / 2, dy = (ay + by) / 2;
+    double ex = (bx + cx) / 2, ey = (by + cy) / 2, mx = (dx + ex) / 2, my = (dy + ey) / 2;
+    n = bez(d, x0, y0, ax, ay, dx, dy, mx, my, out, n, max, depth + 1);
+    return bez(d, mx, my, ex, ey, cx, cy, x3, y3, out, n, max, depth + 1);
+}
+
+#define BEZMAX 4096
+
+/* the points of the curves after p[0] (p: 1 + 3k points); NULL when too many */
+static POINT *flatten(struct dc *d, const POINT *p, DWORD n, int *out_n)
+{
+    POINT *o = mem_alloc_raw(BEZMAX * sizeof *o);
+    int m = 0;
+    if (!o)
+        return NULL;
+    for (DWORD i = 0; i + 3 < n; i += 3)
+        m = bez(d, p[i].x, p[i].y, p[i + 1].x, p[i + 1].y, p[i + 2].x, p[i + 2].y,
+                p[i + 3].x, p[i + 3].y, o, m, BEZMAX, 0);
+    *out_n = m;
+    return o;
+}
+
+EXPORT BOOL WINAPI PolyBezier(HDC h, const POINT *p, DWORD n)
+{
+    struct dc *d = dc_get(h);
+    if (!d || !p || n < 4 || (n - 1) % 3)
+        return FALSE;
+    int m;
+    POINT *o = flatten(d, p, n, &m);
+    if (!o)
+        return FALSE;
+    POINT *all = mem_alloc_raw((unsigned)(m + 1) * sizeof *all);
+    BOOL r = FALSE;
+    if (all) {
+        all[0] = p[0];
+        memcpy(all + 1, o, (unsigned)m * sizeof *o);
+        r = Polyline(h, all, m + 1);
+        mem_free(all);
+    }
+    mem_free(o);
+    return r;
+}
+
+EXPORT BOOL WINAPI PolyBezierTo(HDC h, const POINT *p, DWORD n)
+{
+    struct dc *d = dc_get(h);
+    if (!d || !p || !n || n % 3)
+        return FALSE;
+    POINT *all = mem_alloc_raw((n + 1) * sizeof *all);
+    if (!all)
+        return FALSE;
+    all[0] = d->cur;
+    memcpy(all + 1, p, n * sizeof *p);
+    int m;
+    POINT *o = flatten(d, all, n + 1, &m);
+    BOOL r = o && PolylineTo(h, o, (DWORD)m);
+    mem_free(o);
+    mem_free(all);
+    return r;
+}
+
+EXPORT BOOL WINAPI PolyDraw(HDC h, const POINT *p, const BYTE *t, int n)
+{
+    struct dc *d = dc_get(h);
+    if (!d || !p || !t || n < 0)
+        return FALSE;
+    for (int i = 0; i < n; i++)     /* checked first: nothing is drawn for a bad list */
+        if ((t[i] & ~PT_CLOSEFIGURE) == PT_BEZIERTO) {
+            if (i + 2 >= n || (t[i + 1] & ~PT_CLOSEFIGURE) != PT_BEZIERTO || (t[i + 2] & ~PT_CLOSEFIGURE) != PT_BEZIERTO)
+                return FALSE;
+            i += 2;
+        } else if (t[i] != PT_MOVETO && (t[i] & ~PT_CLOSEFIGURE) != PT_LINETO) {
+            return FALSE;
+        }
+    POINT start = d->cur;
+    for (int i = 0; i < n; i++) {
+        BYTE k = t[i] & ~PT_CLOSEFIGURE;
+        if (t[i] == PT_MOVETO) {
+            MoveToEx(h, p[i].x, p[i].y, NULL);
+            start = p[i];
+            continue;
+        }
+        if (k == PT_LINETO) {
+            LineTo(h, p[i].x, p[i].y);
+        } else {
+            PolyBezierTo(h, p + i, 3);
+            i += 2;
+        }
+        if (t[i] & PT_CLOSEFIGURE) {
+            if (d->path_open)
+                CloseFigure(h);
+            else
+                LineTo(h, start.x, start.y);
+        }
+    }
+    return TRUE;
+}
+
+/* ----------------------------------------------------- polygon filling */
+
+void fill_polys(struct dc *d, const POINT *dev, const INT *counts, int npoly)
+{
+    int total = 0, top = 0x7FFFFFFF, bottom = -0x7FFFFFFF;
+    for (int k = 0; k < npoly; k++)
+        total += counts[k];
+    for (int i = 0; i < total; i++) {
+        top = imin(top, dev[i].y);
+        bottom = imax(bottom, dev[i].y);
+    }
+    int mode = d->polyfill == WINDING ? WINDING : ALTERNATE;
+    for (int y = top; y < bottom; y++) {
+        int xs[MAXX], m = poly_spans(dev, counts, npoly, mode, y, xs);
+        for (int i = 0; i + 1 < m; i += 2)
+            if (xs[i + 1] > xs[i])
+                gdi_span(d, xs[i], xs[i + 1], y);
+    }
+}
+
+/* ---------------------------------------------------------------- paths */
+
+void path_free(struct dc *d)
+{
+    if (d->path) {
+        mem_free(d->path->p);
+        mem_free(d->path->t);
+        mem_free(d->path);
+    }
+    d->path = NULL;
+    d->path_open = 0;
+}
+
+static int path_put(struct dc *d, int x, int y, BYTE t)
+{
+    struct gpath *g = d->path;
+    if (g->n == g->cap) {
+        int cap = g->cap ? g->cap * 2 : 64;
+        POINT *p = mem_alloc_raw((unsigned)cap * sizeof *p);
+        BYTE *tt = mem_alloc_raw((unsigned)cap);
+        if (!p || !tt) {
+            mem_free(p);
+            mem_free(tt);
+            return 0;
+        }
+        if (g->n) {
+            memcpy(p, g->p, (unsigned)g->n * sizeof *p);
+            memcpy(tt, g->t, (unsigned)g->n);
+        }
+        mem_free(g->p);
+        mem_free(g->t);
+        g->p = p;
+        g->t = tt;
+        g->cap = cap;
+    }
+    g->p[g->n].x = x;
+    g->p[g->n].y = y;
+    g->t[g->n++] = t;
+    return 1;
+}
+
+int path_add(struct dc *d, const POINT *p, int n, int close)
+{
+    for (int i = 0; i < n; i++)
+        if (!path_put(d, lpx(d, p[i].x), lpy(d, p[i].y), i ? PT_LINETO : PT_MOVETO))
+            return 0;
+    if (close && n)
+        d->path->t[d->path->n - 1] |= PT_CLOSEFIGURE;
+    return 1;
+}
+
+/* a line from the current position: a figure starts there if none is open */
+int path_lineto(struct dc *d, int x, int y)
+{
+    struct gpath *g = d->path;
+    if (!g->n || (g->t[g->n - 1] & PT_CLOSEFIGURE) || d->path_open == 2) {
+        if (!path_put(d, lpx(d, d->cur.x), lpy(d, d->cur.y), PT_MOVETO))
+            return 0;
+        d->path_open = 1;
+    }
+    return path_put(d, lpx(d, x), lpy(d, y), PT_LINETO);
+}
+
+EXPORT BOOL WINAPI BeginPath(HDC h)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    path_free(d);
+    d->path = mem_alloc(sizeof *d->path);
+    if (!d->path)
+        return FALSE;
+    d->path_open = 2;               /* 2: open, the next line starts a figure */
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI EndPath(HDC h)
+{
+    struct dc *d = dc_get(h);
+    if (!d || !d->path || !d->path_open) {
+        SetLastError(ERROR_CAN_NOT_COMPLETE);
+        return FALSE;
+    }
+    d->path_open = 0;
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI AbortPath(HDC h)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    path_free(d);
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI CloseFigure(HDC h)
+{
+    struct dc *d = dc_get(h);
+    if (!d || !d->path || !d->path_open || !d->path->n) {
+        SetLastError(ERROR_CAN_NOT_COMPLETE);
+        return FALSE;
+    }
+    d->path->t[d->path->n - 1] |= PT_CLOSEFIGURE;
+    d->path_open = 2;
+    return TRUE;
+}
+
+/* the closed path's figures as polygons: counts per figure */
+static int figures(struct gpath *g, INT *counts, int max)
+{
+    int k = 0, start = 0;
+    for (int i = 1; i <= g->n; i++)
+        if (i == g->n || g->t[i] == PT_MOVETO) {
+            if (i - start >= 2 && k < max)
+                counts[k++] = i - start;
+            else if (i - start < 2 && k < max && i - start == 1)
+                counts[k++] = 1;
+            start = i;
+        }
+    return k;
+}
+
+static struct gpath *closed_path(struct dc *d)
+{
+    if (!d->path || d->path_open || !d->path->n) {
+        SetLastError(ERROR_CAN_NOT_COMPLETE);
+        return NULL;
+    }
+    return d->path;
+}
+
+static void stroke(struct dc *d, struct gpath *g)
+{
+    gdi_begin(d);
+    int start = 0;
+    for (int i = 0; i < g->n; i++) {
+        if (g->t[i] == PT_MOVETO) {
+            start = i;
+            continue;
+        }
+        gdi_line(d, g->p[i - 1].x + d->org_x, g->p[i - 1].y + d->org_y, g->p[i].x + d->org_x, g->p[i].y + d->org_y, 0);
+        if (g->t[i] & PT_CLOSEFIGURE)
+            gdi_line(d, g->p[i].x + d->org_x, g->p[i].y + d->org_y, g->p[start].x + d->org_x, g->p[start].y + d->org_y, 0);
+    }
+}
+
+static void fill(struct dc *d, struct gpath *g)
+{
+    INT counts[256];
+    int k = figures(g, counts, 256);
+    POINT *dev = mem_alloc_raw((unsigned)g->n * sizeof *dev);
+    if (!dev)
+        return;
+    for (int i = 0; i < g->n; i++) {
+        dev[i].x = g->p[i].x + d->org_x;
+        dev[i].y = g->p[i].y + d->org_y;
+    }
+    gdi_begin(d);
+    fill_polys(d, dev, counts, k);
+    mem_free(dev);
+}
+
+EXPORT BOOL WINAPI StrokePath(HDC h)
+{
+    struct dc *d = dc_get(h);
+    struct gpath *g = d ? closed_path(d) : NULL;
+    if (!g)
+        return FALSE;
+    stroke(d, g);
+    path_free(d);
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI FillPath(HDC h)
+{
+    struct dc *d = dc_get(h);
+    struct gpath *g = d ? closed_path(d) : NULL;
+    if (!g)
+        return FALSE;
+    fill(d, g);
+    path_free(d);
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI StrokeAndFillPath(HDC h)
+{
+    struct dc *d = dc_get(h);
+    struct gpath *g = d ? closed_path(d) : NULL;
+    if (!g)
+        return FALSE;
+    fill(d, g);
+    for (int i = 0; i + 1 < g->n; i++)   /* every figure closed, as filled */
+        if (g->t[i + 1] == PT_MOVETO)
+            g->t[i] |= PT_CLOSEFIGURE;
+    g->t[g->n - 1] |= PT_CLOSEFIGURE;
+    stroke(d, g);
+    path_free(d);
+    return TRUE;
+}
+
+/* the path is made of lines already */
+EXPORT BOOL WINAPI FlattenPath(HDC h)
+{
+    struct dc *d = dc_get(h);
+    return d && closed_path(d) != NULL;
+}
+
+EXPORT int WINAPI GetPath(HDC h, POINT *p, BYTE *t, int n)
+{
+    struct dc *d = dc_get(h);
+    struct gpath *g = d ? closed_path(d) : NULL;
+    if (!g)
+        return -1;
+    if (!n)
+        return g->n;
+    if (n < g->n) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return -1;
+    }
+    for (int i = 0; i < g->n; i++) {
+        p[i].x = dpx(d, g->p[i].x);     /* in logical units */
+        p[i].y = dpy(d, g->p[i].y);
+        t[i] = g->t[i];
+    }
+    return g->n;
+}
+
+/* the region of the closed path, in device units; the path is used up */
+EXPORT HRGN WINAPI PathToRegion(HDC h)
+{
+    struct dc *d = dc_get(h);
+    struct gpath *g = d ? closed_path(d) : NULL;
+    if (!g)
+        return NULL;
+    INT counts[256];
+    int k = figures(g, counts, 256);
+    HRGN r = CreatePolyPolygonRgn(g->p, counts, k, d->polyfill == WINDING ? WINDING : ALTERNATE);
+    path_free(d);
+    return r;
+}
+
+EXPORT BOOL WINAPI SelectClipPath(HDC h, int mode)
+{
+    HRGN r = PathToRegion(h);
+    if (!r)
+        return FALSE;
+    int k = ExtSelectClipRgn(h, r, mode);
+    DeleteObject(r);
+    return k != ERROR;
+}
