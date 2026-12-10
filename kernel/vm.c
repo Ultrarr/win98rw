@@ -765,6 +765,11 @@ static void fpu_init(void)
     fpu_owner = vm_cur;
 }
 
+int vm_fpu_present(void)
+{
+    return fpu_present;
+}
+
 int vm_nm(struct regs *r)
 {
     (void)r;
@@ -832,6 +837,18 @@ static u32 vga_in(u16 port, int size)
     }
     if (v->vga)
         return vvga_in(v, port);
+    if (port == 0x3C9) {            /* the text modes' DAC, read back */
+        u8 x = vvga_text_dac(v->tdac_idx * 3u + v->tdac_sub);
+        if (++v->tdac_sub == 3) {
+            v->tdac_sub = 0;
+            v->tdac_idx++;
+        }
+        return x;
+    }
+    if (port == 0x3C6)
+        return 0xFF;
+    if (port == 0x3C7 || port == 0x3C8)
+        return port == 0x3C8 ? v->tdac_idx : 3;
     return port == 0x3CC ? 0x67 : 0xFFFF;
 }
 
@@ -846,6 +863,9 @@ static void vga_out(u16 port, u32 val, int size)
         v->crtc[v->crtc_idx & 31] = (u8)val;
     } else if (v->vga) {
         vvga_out(v, port, val, size);
+    } else if (port == 0x3C7 || port == 0x3C8) {
+        v->tdac_idx = (u8)val;
+        v->tdac_sub = 0;
     }
 }
 

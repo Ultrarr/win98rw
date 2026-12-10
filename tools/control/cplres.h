@@ -206,5 +206,6 @@
 #define S_OPT_FILEPAGES 1216
 #define S_OPT_SWAPGROW 1220
 #define S_OPT_VCPI 1224
+#define S_OPT_VMDPMIMEM 1228
 
 #endif

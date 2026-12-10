@@ -33,6 +33,9 @@ const char *vmm_getenv(const char *name);   /* vmm.c */
 #define STUB_UPRET 0x7E8            /* end of an interrupt taken from real mode */
 #define STUB_IRQRET 0x7EC           /* end of an interrupt taken in protected mode */
 #define STUB_VENDOR 0x7F0           /* vendor API (registry): INT 30h ; RETF */
+#define STUB_EXCRET 0x7F8           /* a client's exception handler returns here (RETF): INT 30h */
+#define STUB_EXC 0x800              /* the host's own exception handlers, 4 bytes each: INT 30h */
+#define N_EXC 32
 #define MAX_PMCB 64
 #define CLIENT_LIN_BASE 0x00400000u
 #define CLIENT_LIN_END 0xB0000000u
@@ -146,6 +149,13 @@ struct dpmi_host {
     u8 vif_lost;                    /* the watchdog turned vif on once (logged) */
     u16 rmcb_ss;                    /* DS of a real-mode callback: the real-mode stack */
     struct { u16 sel, rmcs_sel; u32 off, rmcs_off; } rmcb[MAX_RMCB];  /* 0303h */
+    /* a DOS VM's client: pages of its memory blocks, and how many it may
+     * have (W98RW_VMDPMIMEM, the "DPMI memory" of a Windows 98 DOS box);
+     * 0 for the system client, which has no such limit */
+    u32 dos_pages, dos_quota;
+    /* exception handlers the client set with 0203h; sel 0: the host's */
+    u16 exc_hsel[N_EXC];
+    u32 exc_hoff[N_EXC];
 };
 static struct dpmi_host host0;      /* in .bss: host_reset at dpmi_init */
 static struct dpmi_host *H = &host0;
@@ -603,8 +613,11 @@ static int pm_push_int(struct regs *r, u32 sel, u32 off)
     return 1;
 }
 
-/* IRET from the client stack (used after a default host vector stub). */
-static void pm_pop_iret(struct regs *r)
+/* IRET from the client stack (used after a default host vector stub).
+ * hw: the vector is a hardware interrupt's, so the interrupted code gets
+ * its own flags back from the frame; else the arithmetic flags are the
+ * handler's result (CF of INT 21h and so on). */
+static void pm_pop_iret(struct regs *r, int hw)
 {
     uptr base = sel_base((u16)r->ss);
     int big = sel_big((u16)r->ss);
@@ -628,14 +641,35 @@ static void pm_pop_iret(struct regs *r)
     }
     if (DOSHOST)
         vif_set(r->eflags & EFL_IF);
+    if (hw)
+        keep = r->eflags & FLAG_MASK;
     r->eflags = pm_fl((r->eflags & ~FLAG_MASK) | keep | 2) & ~(EFL_VM | 0x4000u);
     r->esp = big ? sp : (r->esp & 0xFFFF0000u) | LO16(sp);
 }
 
+/* Is vec where the client sees one of the 16 hardware interrupts? */
+static int irq_vector(u32 vec)
+{
+    for (u32 i = 0; i < 16; i++)
+        if (vpic_vector(i) == vec)
+            return 1;
+    return 0;
+}
+
+/* The client chained to the host's default handler of a vector (r: at
+ * the stub, whose offset is the vector times 4). For a software interrupt
+ * the real-mode handler's registers and arithmetic flags are its result.
+ * A hardware interrupt has no result: the code it interrupted gets its
+ * registers and flags back as they were, whatever the real-mode handler
+ * (the BIOS's 32-bit code among them) left in them. Else a failed 0501h
+ * (CF set) looked as if it had worked, and System Shock, whose timer
+ * handler chains down, divided by a register the BIOS had cleared. */
 static void done_stub(struct regs *r, const struct regs *v, struct ctx *c)
 {
-    done_int(r, v, c);
-    pm_pop_iret(r);
+    int hw = irq_vector(r->eip / 4);
+    if (!hw)
+        done_int(r, v, c);
+    pm_pop_iret(r, hw);
 }
 
 static int is_default(u32 vec)
@@ -850,6 +884,8 @@ static int mem_alloc_at(u32 size, u32 want, int committed, u32 *lin)
     int b = block_new();
     if (b < 0 || !npages || size > CLIENT_LIN_END - CLIENT_LIN_BASE)
         return 0;
+    if (H->dos_quota && npages > H->dos_quota - H->dos_pages)
+        return 0;                   /* the VM's DPMI memory is used up */
     /* past the free memory: the swap file backs the promise (made now
      * if it is the first time, grown if it is short) */
     if (committed && npages + KERNEL_SPARE > mm_commit_frames() && !swap_prepare_for(npages + KERNEL_SPARE))
@@ -876,6 +912,7 @@ static int mem_alloc_at(u32 size, u32 want, int committed, u32 *lin)
     H->blocks[b].phys_map = 0;
     H->blocks[b].pinned = 0;
     H->blocks[b].as = want >= CLIENT_LIN_END ? AS_SHARED : (u8)H->cur_as;
+    H->dos_pages += H->dos_quota ? npages : 0;
     *lin = want;
     return b + 1;
 }
@@ -951,6 +988,8 @@ static void mem_free(int b)
 {
     mm_unmap_n(H->blocks[b].lin, H->blocks[b].npages, !H->blocks[b].phys_map);
     H->blocks[b].used = 0;
+    if (H->dos_quota && !H->blocks[b].phys_map)
+        H->dos_pages -= H->blocks[b].npages;
     /* the block taken last gives its range back at once (a reservation
      * that could not be committed, a temporary buffer): the same page
      * tables serve the next one */
@@ -1976,12 +2015,22 @@ static void int31(struct regs *r)
         poke16(n * 4 + 2, (u16)r->ecx);
         break;
     }
-    case 0x0202:                    /* exception handlers: accepted, see dpmi_trap */
-        SET16(r->ecx, SEL_HOSTCODE);
-        r->edx = 0x800;
+    case 0x0202: {                  /* get exception handler BL */
+        u32 n = r->ebx & 0xFF;
+        if (n >= N_EXC) { err(r, 0x8021); break; }
+        SET16(r->ecx, H->exc_hsel[n] ? H->exc_hsel[n] : SEL_HOSTCODE);
+        v = H->exc_hsel[n] ? H->exc_hoff[n] : STUB_EXC + n * 4;
+        r->edx = H->cl.bits32 ? v : (r->edx & 0xFFFF0000u) | LO16(v);
         break;
-    case 0x0203:
+    }
+    case 0x0203: {                  /* set exception handler BL to CX:(E)DX */
+        u32 n = r->ebx & 0xFF, off = rd(r, r->edx);
+        if (n >= N_EXC) { err(r, 0x8021); break; }
+        int host = (LO16(r->ecx) & ~3) == (SEL_HOSTCODE & ~3) && off == STUB_EXC + n * 4;
+        H->exc_hsel[n] = host ? 0 : LO16(r->ecx) | 3;
+        H->exc_hoff[n] = host ? 0 : off;
         break;
+    }
     case 0x0204:
         SET16(r->ecx, H->pmvec_sel[r->ebx & 0xFF]);
         r->edx = H->cl.bits32 ? H->pmvec_off[r->ebx & 0xFF] : (r->edx & 0xFFFF0000u) | LO16(H->pmvec_off[r->ebx & 0xFF]);
@@ -2065,7 +2114,11 @@ static void int31(struct regs *r)
     case 0x0503: {                  /* resize: new block, copy, free old */
         u32 h = PAIR(r->esi, r->edi), lin, size = PAIR(r->ebx, r->ecx);
         if (!handle_ok(h)) { err(r, 0x8023); break; }
+        /* the old block's pages count as free for the new one */
+        u32 old = H->blocks[h - 1].npages;
+        H->dos_pages -= H->dos_quota ? old : 0;
         u32 nh = (u32)mem_alloc(size, &lin);
+        H->dos_pages += H->dos_quota ? old : 0;
         if (!nh) { err(r, 0x8013); break; }
         u32 n = H->blocks[h - 1].size < size ? H->blocks[h - 1].size : size;
         memcpy((void *)lin, (void *)H->blocks[h - 1].lin, n);
@@ -2125,6 +2178,17 @@ static void int31(struct regs *r)
         r->eax = (r->eax & ~0xFFu) | was;
         break;
     }
+    case 0x0E00: {                  /* coprocessor status (DPMI 0.9) */
+        /* bit 0: MP for the client, bit 2: a coprocessor is there, bits
+         * 4-7 its type (3: 387, 4: 486 and later). A DOS extender asks
+         * this before it lets the program use the FPU. */
+        u32 fam = boot.has_cpuid ? (boot.cpu_sig >> 8) & 0xF : 4;
+        u32 st = vm_fpu_present() ? 0x1 | 0x4 | ((fam >= 4 ? 4u : 3u) << 4) : 0;
+        SET16(r->eax, st);
+        break;
+    }
+    case 0x0E01:                    /* set coprocessor emulation: the FPU is used as it is */
+        break;
     default:
         err(r, 0x8001);
         break;
@@ -2205,6 +2269,24 @@ static int host_tabs_dup(struct dpmi_host *h)
     return 1;
 }
 
+/* How many pages of memory blocks a DOS VM's client may have: the
+ * setting W98RW_VMDPMIMEM in KiB, or by default (AUTO) as a Windows 98
+ * DOS box's "Auto": 16 MiB on a machine with up to 64 MiB, else all of it
+ * but 5 MiB. Some programs take blocks until the host refuses and then
+ * want free memory left for later (System Shock's "Not enough memory to
+ * make email cursor" with no limit). */
+static u32 vm_dpmi_quota(void)
+{
+    const char *e = vmm_getenv("W98RW_VMDPMIMEM");
+    u32 kb = 0;
+    for (; e && *e >= '0' && *e <= '9' && kb < 0x400000u; e++)
+        kb = kb * 10 + (u32)(*e - '0');
+    if (kb)
+        return kb < 1024 ? 256 : kb / 4;
+    u32 total = mm_total_frames();
+    return total <= 64u * 256 ? 16u * 256 : total - 5u * 256;
+}
+
 /* A host for DOS VM v (the running one), mapped; NULL if there is no
  * memory. With a client there already (a DPMI program that started
  * another one, as Fallout's DOS installer starts SOUND.EXE, both under
@@ -2234,6 +2316,7 @@ static struct dpmi_host *host_new(struct vm *v)
     h->pdes = P2V(pd);
     h->vm = v;
     h->vif = 1;
+    h->dos_quota = vm_dpmi_quota();
     h->outer = v->dh;
     if (h->outer)
         h->shared_next = h->outer->shared_next;     /* the outer client's shared blocks stay */
@@ -2823,17 +2906,102 @@ static int emulate_cmov(struct regs *r)
 /* mapped memory below the kernel, for the fault report */
 static int readable(uptr lin, u32 n) { return mm_mapped_range(lin, n); }
 
+static void client_fault_end(struct regs *r);
+
+/* DPMI 0.9 exception handlers (0202h/0203h). The handler is called with
+ * a frame on the client's stack: the return address (the host's
+ * STUB_EXCRET, for a far return), the error code, then CS:EIP, EFLAGS and
+ * SS:ESP of the fault, dwords for a 32-bit client and words for a 16-bit
+ * one. It returns with RETF, and the host resumes at the frame's CS:EIP,
+ * EFLAGS and SS:ESP, which it may have changed; or it chains to the
+ * handler 0202h gave it (the host's). A DOS extender's handler so passes
+ * a divide error on to the program's own INT 0 handler: System Shock's
+ * 3D code divides by zero now and then and has one. */
+static int dpmi_exc_push(struct regs *r)
+{
+    u32 n = r->vec;
+    if (n >= N_EXC || !H->exc_hsel[n] || (r->eflags & EFL_VM) || (r->cs & 3) != 3)
+        return 0;
+    uptr base = sel_base((u16)r->ss);
+    int big = sel_big((u16)r->ss), w = H->cl.bits32 ? 4 : 2;
+    u32 sp = big ? r->esp : LO16(r->esp), low = sp - 8 * (u32)w;
+    if ((!big && (sp < 8u * (u32)w || low > 0x10000 - 8u * (u32)w)) || !client_mem(base + low, 8u * (u32)w, 1))
+        return 0;
+    u32 f[8] = { STUB_EXCRET, SEL_HOSTCODE, r->err, r->eip, r->cs, cur_flags(r), r->esp, r->ss };
+    for (u32 i = 0; i < 8; i++) {
+        if (w == 4)
+            poke32(base + low + i * 4, f[i]);
+        else
+            poke16(base + LO16(low + i * 2), (u16)f[i]);
+    }
+    r->esp = big ? low : (r->esp & 0xFFFF0000u) | LO16(low);
+    r->cs = H->exc_hsel[n];
+    r->eip = H->exc_hoff[n];
+    r->eflags &= ~EFL_TF;
+    return 1;
+}
+
+/* Back from a client's exception handler (at STUB_EXCRET, the return
+ * address popped: SS:ESP at the error code), or (host: the handler
+ * chained to STUB_EXC + n * 4, SS:ESP at the return address) the host's
+ * own handling of exception n: exceptions 0-5 and 7 go on to the
+ * client's protected-mode interrupt handler if it set one, as an
+ * interrupt at the faulting instruction; anything else ends the client. */
+static void dpmi_exc_back(struct regs *r, int host, u32 n)
+{
+    uptr base = sel_base((u16)r->ss);
+    int big = sel_big((u16)r->ss), w = H->cl.bits32 ? 4 : 2;
+    u32 sp = (big ? r->esp : LO16(r->esp)) + (host ? 2u * (u32)w : 0);
+    if (!client_mem(base + (big ? sp : LO16(sp)), 6u * (u32)w, 0)) {
+        client_bad_mem(r, base + sp, 0);
+        return;
+    }
+    u32 f[6];
+    for (u32 i = 0; i < 6; i++)
+        f[i] = w == 4 ? peek32(base + sp + i * 4) : peek16(base + LO16(sp + i * 2));
+    r->err = f[0];
+    r->eip = f[1];
+    r->cs = f[2] & 0xFFFF;
+    u32 fl = w == 4 ? f[3] : (r->eflags & 0xFFFF0000u) | f[3];
+    r->esp = w == 4 ? f[4] : (r->esp & 0xFFFF0000u) | f[4];
+    r->ss = f[5] & 0xFFFF;
+    if ((r->cs & 3) != 3 || (r->ss & 3) != 3) {     /* the handler wrote nonsense */
+        r->vec = 13;
+        client_fault_end(r);
+        return;
+    }
+    if (DOSHOST)
+        vif_set(fl & EFL_IF);
+    r->eflags = pm_fl((fl & 0x0CD5u) | 2) & ~(EFL_VM | 0x4000u);
+    if (!host)
+        return;
+    r->vec = n;
+    if ((n <= 5 || n == 7) && !is_default(n)) {
+        pm_push_int(r, H->pmvec_sel[n], H->pmvec_off[n]);
+        return;
+    }
+    client_fault_end(r);
+}
+
 /* A fault of the client that nothing above took: KERNEL32's exception
  * dispatcher gets it (a Win32 program: its process ends, or its handler
- * goes on); any other client ends with the usual report. */
+ * goes on), else the client's DPMI exception handler; with neither the
+ * client ends with the usual report. */
 static void client_fault(struct regs *r)
+{
+    if (exc_deliver(r) || dpmi_exc_push(r))
+        return;
+    client_fault_end(r);
+}
+
+/* No handler of the client's takes the exception: the report, and the
+ * client ends. */
+static void client_fault_end(struct regs *r)
 {
     static const char *const names[] = { "divide error", "debug", "NMI", "breakpoint",
         "overflow", "bound", "invalid opcode", "no FPU", "double fault", "?",
         "invalid TSS", "segment not present", "stack fault", "general protection",
         "page fault" };
-    if (exc_deliver(r))
-        return;
     kprintf("dpmi: client %s at %x:%p err %x\n", r->vec < 15 ? names[r->vec] : "exception",
             r->cs, r->eip, r->err);
     dump_regs(r);
@@ -2898,10 +3066,17 @@ int dpmi_trap(struct regs *r)
                 r->eip += 2;            /* on to the 16-bit RETF */
             return 1;
         }
+        if ((r->cs & ~3) == (SEL_HOSTCODE & ~3) &&
+            (r->eip == STUB_EXCRET || (r->eip >= STUB_EXC && r->eip < STUB_EXC + N_EXC * 4 && !(r->eip & 3)))) {
+            dpmi_exc_back(r, r->eip != STUB_EXCRET, (r->eip - STUB_EXC) / 4);
+            if (DOSHOST)
+                vm_deliver_pending(r);
+            return 1;
+        }
         if ((r->cs & ~3) == (SEL_HOSTCODE & ~3) && DOSHOST &&
             (r->eip == STUB_IRQRET || r->eip == STUB_UPRET || r->eip == STUB_CBRET)) {
             if (r->eip == STUB_IRQRET)
-                pm_pop_iret(r);
+                pm_pop_iret(r, 1);
             else if (r->eip == STUB_CBRET && H->nup)
                 rmcb_back(r);
             else if (H->nup)
@@ -3685,6 +3860,12 @@ void dpmi_init(void)
     p[STUB_VENDOR] = 0xCD;
     p[STUB_VENDOR + 1] = 0x30;
     p[STUB_VENDOR + 2] = 0xCB;
+    p[STUB_EXCRET] = 0xCD;
+    p[STUB_EXCRET + 1] = 0x30;
+    for (u32 i = 0; i < N_EXC; i++) {
+        p[STUB_EXC + i * 4] = 0xCD;
+        p[STUB_EXC + i * 4 + 1] = 0x30;
+    }
     for (u32 i = 0; i < MAX_PMCB; i++) {
         p[STUB_PMCB + i * 4] = 0xCD;
         p[STUB_PMCB + i * 4 + 1] = 0x30;

@@ -196,6 +196,27 @@ program in a DOS window nothing is allocated.
   to the handler on a locked stack and back down. Real-mode callbacks
   (INT 31h AX=0303h/0304h, 16 per VM) take a real-mode far call into
   the client.
+- A hardware interrupt that the client's handler passes on to the
+  host's default handler (a DOS extender's timer handler chaining down)
+  goes to real mode and back without touching the interrupted code's
+  registers and flags; a software interrupt returns the real-mode
+  handler's registers and arithmetic flags as its result.
+- Memory: a DOS VM's client may allocate `W98RW_VMDPMIMEM` KiB ("DPMI
+  memory of a DOS program" on the settings page); by default as the
+  "Auto" of a Windows 98 DOS box: 16 MiB on a machine with up to 64 MiB,
+  else all but 5 MiB. Programs that take blocks until the host refuses
+  (System Shock) then still find memory for the rest of the machine.
+  0500h still reports the machine's free memory.
+- Exceptions: handlers set with 0202h/0203h get DPMI 0.9's frame on the
+  client stack (return address to the host, error code, CS:EIP, EFLAGS,
+  SS:ESP) and return with RETF; the host resumes at the frame, which the
+  handler may change. A handler that chains to the host's own (the one
+  0202h gave) sends exceptions 0-5 and 7 on to the client's
+  protected-mode interrupt handler; any other ends the client with the
+  fault report. System Shock's 3D code divides by zero now and then and
+  skips the instruction in its own handler.
+- 0E00h/0E01h: the coprocessor status (present, its type) and emulation
+  (the FPU is used as it is).
 - Selector 0040h is the BIOS data area, as DOS extenders expect.
 - `SET W98RW_VMDPMI=OFF` ("DPMI in DOS windows" on the settings page)
   turns it off: then only VM 1 has DPMI.

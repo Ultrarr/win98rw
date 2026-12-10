@@ -249,6 +249,7 @@ struct vm {
     u32 iret_ret[16];                       /* where an IRET_Proc IRET goes */
     u8 kq[16], kq_r, kq_n, klast;           /* keyboard bytes (vkd) */
     u8 crtc_idx, vflip, crtc[32];           /* CRTC while not focused */
+    u8 tdac_idx, tdac_sub;                  /* DAC reads in a window in text mode (vvga_text_dac) */
     struct pit pit;
     u8 fpu_valid;
     u8 fpu[108];
@@ -462,6 +463,8 @@ void io_trap(u16 port, int trap);
 /* vpic.c */
 void vpic_init(void);
 u8 vpic_vector(u32 irq);
+int vm_fpu_present(void);
+u8 vvga_text_dac(u32 i);              /* byte i (index * 3 + R/G/B) of the text modes' DAC */            /* a math coprocessor (or the CPU's own FPU) */
 u32 vpic_prio(u32 irq);                     /* 0 is the most urgent: IRQ 0, 1, 8-15, 3-7 */
 /* vpicd.c: VPICD services for VxDs */
 int vpicd_hw_int(u32 irq, int in_vm);       /* 1 if a VxD or a VM's virtual PIC takes it */
