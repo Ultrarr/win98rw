@@ -392,7 +392,7 @@ void ios_timer(void);               /* every timer tick: the AEP timer events */
 struct vrp *ios_get_vrp(u32 drive);   /* the drive's volume parameters (IRS_GET_VRP), NULL if no device */
 int ios_vrp_io(struct vrp *v, u32 lba, u32 n, void *buf, int write);  /* blocks of a volume, synchronously */
 int ios_vrp_ours(struct vrp *v);
-int ios_drive_atapi(u32 d);          /* drive d's index in atapi[] (kernel/ata.c), or -1 */
+int ios_drive_atapi(u32 d);          /* drive d's atapi[] index, if the kernel's driver serves it, else -1 */
 int ios_drive_cd(u32 d);             /* drive d (0 = A:) is a CD-ROM drive */     /* the volume is on the kernel's own device */
 void ios_poll(void);                /* time-outs and timer events of the drivers, now */
 #endif

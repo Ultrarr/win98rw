@@ -99,9 +99,13 @@ drives IOS knows and IFSMgr serves; other 15xxh calls go on to DOS.
 - 150Ch: BX the version, 0215h (2.21).
 - 150Dh: ES:BX gets one byte per CD-ROM drive, its number.
 - 1501h: ES:BX gets five bytes per CD-ROM drive: its unit number and
-  the far address of a device header. The kernel makes one 20-byte header
-  in global V86 memory (name `W98RWCD `, attributes C800h, strategy and
-  interrupt entries a RETF); programs only compare or print it.
+  the far address of a device header. The kernel makes one header in
+  global V86 memory (name `W98RWCD `, attributes C800h). Most programs
+  only compare or print it; some call the driver themselves (Mortal
+  Kombat 3): its strategy entry keeps the request's address, its
+  interrupt entry passes the request to 1510h with CX = FFFFh, and the
+  kernel takes the drive from the request's unit number (byte 1), counted
+  as in this list.
 - 1505h, CX a drive, DX the descriptor number: the primary volume
   descriptor (sector 16, then 17 and on) into ES:BX. AX = 1 for a primary
   descriptor, FFh for the terminator.
@@ -112,7 +116,10 @@ drives IOS knows and IFSMgr serves; other 15xxh calls go on to DOS.
   head location, audio channels, device status (216h: door locked, cooked
   and raw reads, data and audio; 800h more with no disc), sector size,
   volume size, media changed (always "changed", so programs re-read the
-  disc), audio disc and track information (one data track, control 41h),
+  disc), audio disc and track information (from the drive's READ TOC on
+  the kernel's ATAPI driver, so a game that checks its disc's audio tracks
+  sees them, as Mortal Kombat 3 does; one data track with control 41h if
+  the drive cannot say),
   Q channel and audio status. Read long (128, 130) reads cooked sectors
   by High Sierra or Red Book address. Open, close, output flush, seek,
   play, stop and resume answer "done". Games read the status and the

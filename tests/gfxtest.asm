@@ -1,6 +1,6 @@
 ; GFXTEST.COM - graphics in a DOS window (kernel/vvga.c).
 ; DOSPRMPT /T types GFXTEST /T in its window and plays the user. This
-; program draws in four modes, one after the other; after each it puts a
+; program selects text page 1 and back, then draws in four modes, one after the other; after each it puts a
 ; marker pixel and waits for a key. Meanwhile DOSPRMPT reads the picture
 ; the window shows (W98RW_DosVmGraphics) and checks it:
 ;   mode 4    CGA memory written directly and with the BIOS
@@ -9,12 +9,12 @@
 ;             pixel 160, 50 and this program checks INT 33h's 320, 50
 ;   mode 12h  the VGA's write modes 0 (set/reset, XOR), 1 (latch copy)
 ;             and 2, read mode 1 (colour compare) and plane reads, a file
-;             read by DOS straight into video memory, the BIOS; DOSPRMPT takes it full screen and back (Alt+Enter) and
+;             read by DOS straight into video memory (one plane, then all four), the BIOS; DOSPRMPT takes it full screen and back (Alt+Enter) and
 ;             checks the picture survived, then copies a block of it
 ;   mode X    chain-4 turned off: planar 256 colours
 ; Then text mode 3 again: the vertical retrace bit of 3DAh follows the
 ; clock, MOV EAX,CR0 works in V86 mode, the VBE window function keeps
-; interrupts on, and GFXTEST: PASS.
+; interrupts on, the VGA registers read back, and GFXTEST: PASS.
 ; Usage: GFXTEST [/T]
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
@@ -28,6 +28,29 @@ start:
         call    parse_args
         mov     si, msg_start
         call    print
+
+        ; ------------------------------------------------ text page 1
+        ; the kernel answers INT 10h AH=05h for the window: the BIOS would
+        ; also move the real card's display start under the desktop
+        mov     ax, 0501h
+        int     10h
+        push    0040h
+        pop     es
+        cmp     byte [es:62h], 1
+        mov     al, 20
+        jne     gfail
+        cmp     word [es:4Eh], 1000h
+        jne     gfail
+        mov     ah, 0Fh
+        int     10h
+        cmp     bh, 1
+        mov     al, 20
+        jne     gfail
+        mov     ax, 0500h
+        int     10h
+        cmp     word [es:4Eh], 0
+        mov     al, 20
+        jne     gfail
 
         ; ------------------------------------------------ mode 4
         mov     ax, 0004h
@@ -270,6 +293,67 @@ start:
         test    al, al
         mov     al, 13
         jne     gfail
+        ; the same read with all four planes on, over planes that differ:
+        ; plane 0 already holds the file's bytes and plane 1 FFh, so every
+        ; byte must still reach plane 1 (Dangerous Dave 2 loads its levels
+        ; into video memory this way)
+        mov     dx, 3C4h
+        mov     ax, 0102h
+        out     dx, ax
+        mov     si, fbuf
+        mov     di, 410 * 80
+        mov     cx, [fcount]
+        rep     movsb
+        mov     ax, 0202h
+        out     dx, ax
+        mov     di, 410 * 80
+        mov     cx, [fcount]
+        mov     al, 0FFh
+        rep     stosb
+        mov     ax, 0F02h
+        out     dx, ax
+        mov     ax, 3D00h
+        mov     dx, hd_name
+        int     21h
+        jnc     .opened2
+        mov     ax, 3D00h
+        mov     dx, own_name
+        int     21h
+        mov     al, 19
+        jc      gfail
+.opened2:
+        mov     bx, ax
+        push    ds
+        push    es
+        pop     ds
+        mov     dx, 410 * 80
+        mov     cx, 16
+        mov     ah, 3Fh
+        int     21h
+        pop     ds
+        mov     ah, 3Eh
+        int     21h
+        mov     dx, 3CEh
+        mov     ax, 0104h               ; read plane 1
+        out     dx, ax
+        mov     si, fbuf
+        mov     di, 410 * 80
+        mov     cx, [fcount]
+        jcxz    .f2done
+.f2cmp: mov     al, [es:di]
+        cmp     al, [si]
+        mov     al, 19
+        jne     gfail
+        inc     si
+        inc     di
+        loop    .f2cmp
+.f2done:
+        mov     ax, 0004h
+        out     dx, ax
+        mov     di, 410 * 80            ; the row is empty again
+        mov     cx, 16
+        xor     al, al
+        rep     stosb
 .nofile:
         mov     dx, 3C4h
         mov     ax, 0F02h
@@ -398,6 +482,28 @@ start:
         jz      gfail
 .novbe:
 
+        ; the text mode's VGA registers read back what was written (an
+        ; EGA's cannot: MK3's installer tells the two apart so)
+        mov     dx, 3CEh
+        mov     al, 08h                 ; bit mask
+        out     dx, al
+        inc     dx
+        mov     al, 5Ah
+        out     dx, al
+        dec     dx
+        in      al, dx
+        mov     ah, al
+        inc     dx
+        in      al, dx
+        mov     bl, al
+        mov     al, 0FFh
+        out     dx, al
+        cmp     ah, 08h
+        mov     al, 18
+        jne     gfail
+        cmp     bl, 5Ah
+        jne     gfail
+
         mov     si, msg_pass
         call    print
         xor     al, al
@@ -433,7 +539,7 @@ e9:     push    ax
 
 %include "common.inc"
 
-fails   dw      0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17
+fails   dw      0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18, f19, f20
 f1      db      "GFXTEST: FAIL 1: mode 4 not set", 13, 10, 0
 f2      db      "GFXTEST: FAIL 2: mode 4 pixel read", 13, 10, 0
 f3      db      "GFXTEST: FAIL 3: no mouse in mode 13h", 13, 10, 0
@@ -451,6 +557,9 @@ f14     db      "GFXTEST: FAIL 14: 3DAh retrace bit changes on every read", 13, 
 f15     db      "GFXTEST: FAIL 15: no vertical retrace in 3 ticks", 13, 10, 0
 f16     db      "GFXTEST: FAIL 16: MOV EAX,CR0 gave no PE", 13, 10, 0
 f17     db      "GFXTEST: FAIL 17: the VBE window function turned interrupts off", 13, 10, 0
+f18     db      "GFXTEST: FAIL 18: VGA registers do not read back in text mode", 13, 10, 0
+f19     db      "GFXTEST: FAIL 19: file read into four planes", 13, 10, 0
+f20     db      "GFXTEST: FAIL 20: text display page 1", 13, 10, 0
 winfunc     dd  0
 vbuf        times 256 db 0
 hd_name     db  "C:\HDTEST.TXT", 0

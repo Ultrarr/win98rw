@@ -10,6 +10,8 @@
 #include "kernel.h"
 #include "kfs.h"
 
+const char *vmm_getenv(const char *name);   /* vmm.c */
+
 #define XMS_HANDLES 32
 #define RESERVE_KB 512      /* kept back for the kernel's own needs */
 
@@ -48,6 +50,28 @@ static u32 largest_kb(void)
 {
     u32 kb = mm_largest_free_run() * 4, f = free_kb();
     return kb < f ? kb : f;
+}
+
+/* How much free memory the size queries report (W98RW_VMXMS, KiB, as
+ * the "XMS memory" of a Windows 98 DOS box). By default the XMS 2.0 query
+ * (08h) says at most 32767 KiB: games that read it as a signed number
+ * (Aladdin: "XMS allocation error") fail with more, as on a DOS machine
+ * with over 32 MiB under HIMEM.SYS; the XMS 3.0 query (88h) says it all. */
+static u32 report_cap(int xms3)
+{
+    const char *e = vmm_getenv("W98RW_VMXMS");
+    u32 kb = 0;
+    for (; e && *e >= '0' && *e <= '9' && kb < 0x400000u; e++)
+        kb = kb * 10 + (u32)(*e - '0');
+    if (kb)
+        return kb;
+    return xms3 ? ~0u : 0x7FFF;
+}
+
+static u32 capped(u32 kb, int xms3)
+{
+    u32 c = report_cap(xms3);
+    return kb < c ? kb : c;
 }
 
 static struct emb *handle(u32 h)
@@ -105,7 +129,7 @@ static int alloc(struct regs *r, u32 kb)
         if (embs[i].used)
             continue;
         u32 phys = 0;
-        if (kb && (kb > free_kb() || !(phys = frame_alloc_contig((kb + 3) / 4)))) {
+        if (kb && (kb > free_kb() || !(phys = frame_alloc_xms((kb + 3) / 4)))) {
             fail(r, 0xA0);
             return 0;
         }
@@ -139,7 +163,7 @@ static int resize(struct regs *r, struct emb *e, u32 kb)
     }
     /* the old run is held until the copy is done: the new one must fit
      * beside it, and leave the kernel its reserve as a new block does */
-    u32 phys = want && want * 4 <= free_kb() ? frame_alloc_contig(want) : 0;
+    u32 phys = want && want * 4 <= free_kb() ? frame_alloc_xms(want) : 0;
     if (want && !phys) {
         fail(r, 0xA0);
         return 0;
@@ -227,12 +251,12 @@ static void xms_entry(struct regs *r)
         SET16(r->eax, (a20_global || a20_local > 0) ? 1 : 0);
         break;
     case 0x08:                      /* query free memory, KiB */
-        SET16(r->eax, largest_kb() > 0xFFFF ? 0xFFFF : largest_kb());
-        SET16(r->edx, free_kb() > 0xFFFF ? 0xFFFF : free_kb());
+        SET16(r->eax, capped(largest_kb(), 0) > 0xFFFF ? 0xFFFF : capped(largest_kb(), 0));
+        SET16(r->edx, capped(free_kb(), 0) > 0xFFFF ? 0xFFFF : capped(free_kb(), 0));
         break;
     case 0x88:
-        r->eax = largest_kb();
-        r->edx = free_kb();
+        r->eax = capped(largest_kb(), 1);
+        r->edx = capped(free_kb(), 1);
         r->ecx = mm_top_frame() * 4096 - 1;
         break;
     case 0x09:                      /* allocate DX KiB */

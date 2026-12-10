@@ -67,6 +67,7 @@ const char *vmm_getenv(const char *name);   /* vmm.c */
 #define MAX_CT 1024
 #define CT_PRIO_NORMAL 8
 #define MAX_UP 8
+#define MAX_IRQF 32                 /* nested hardware interrupts of a DOS VM's client */
 #define MAX_RMCB 16
 struct ctx;
 typedef void (*done_fn)(struct regs *r, const struct regs *v, struct ctx *c);
@@ -156,6 +157,12 @@ struct dpmi_host {
     /* exception handlers the client set with 0203h; sel 0: the host's */
     u16 exc_hsel[N_EXC];
     u32 exc_hoff[N_EXC];
+    /* hardware interrupts taken by a DOS VM's client: the interrupted
+     * code's frame, also kept here, and where its copy on the client stack
+     * is (STUB_IRQRET checks it against the one it pops) */
+    struct { u32 eip, cs, eflags, ss, esp, at; } irqf[MAX_IRQF];
+    u32 nirqf;
+    u8 irqf_bad;                    /* a bad frame was replaced (logged once) */
 };
 static struct dpmi_host host0;      /* in .bss: host_reset at dpmi_init */
 static struct dpmi_host *H = &host0;
@@ -758,6 +765,7 @@ static void cleanup(void)
     LIN_NEXT = CLIENT_LIN_BASE;
     H->shared_next = SHARED_DYN_BASE;
     H->nup = 0;
+    H->nirqf = 0;
     H->up_sel = H->rmcb_ss = 0;
     memset(H->rmcb, 0, sizeof H->rmcb);
     H->vif = 1;
@@ -2794,12 +2802,76 @@ static int dos_gp(struct regs *r)
 
 /* ----------------------------------------------------- traps from ring 3 */
 
+/* Remembers the frame of the code a hardware interrupt stopped (eip..esp:
+ * before the frames were pushed; at: esp with its copy on top). The
+ * oldest go when the client never returns from that many. */
+static void irqf_save(u32 eip, u32 cs, u32 fl, u32 ss, u32 esp, u32 at)
+{
+    if (H->nirqf == MAX_IRQF) {
+        for (u32 i = 1; i < MAX_IRQF; i++)
+            H->irqf[i - 1] = H->irqf[i];
+        H->nirqf--;
+    }
+    H->irqf[H->nirqf].eip = eip;
+    H->irqf[H->nirqf].cs = cs;
+    H->irqf[H->nirqf].eflags = fl;
+    H->irqf[H->nirqf].ss = ss;
+    H->irqf[H->nirqf].esp = esp;
+    H->irqf[H->nirqf].at = at;
+    H->nirqf++;
+}
+
+/* A client code selector the interrupted code could have run in. */
+static int irq_cs_ok(u32 cs)
+{
+    return (cs & 3) == 3 && ((cs & 4) || cs == SEL_HOSTCODE ||
+                             (sel_host16 && (cs & ~3) == (sel_host16 & ~3)));
+}
+
+/* STUB_IRQRET: back to the code the interrupt stopped. That frame is on
+ * the client stack, where the handler's IRET leaves esp; a handler that
+ * switched stacks and came back on another one (or wrote over the frame)
+ * would send the client to a selector it never ran in, so the host's own
+ * copy is used then. */
+static void irq_return(struct regs *r)
+{
+    int k = (int)H->nirqf - 1;
+    while (k >= 0 && !(H->irqf[k].ss == (r->ss & 0xFFFF) && H->irqf[k].at == r->esp))
+        k--;
+    if (k >= 0) {
+        H->nirqf = (u32)k;          /* frames above it were abandoned */
+        u32 eip0 = r->eip;
+        pm_pop_iret(r, 1);
+        if (r->eip != eip0 && irq_cs_ok(r->cs))
+            return;
+    } else if (!H->nirqf) {
+        pm_pop_iret(r, 1);
+        return;
+    } else {
+        k = (int)--H->nirqf;
+    }
+    if (!H->irqf_bad) {
+        kprintf("dpmi: interrupt handler left a bad frame (%x:%x at %x:%x), back to %x:%x\n",
+                r->cs, r->eip, r->ss, r->esp, H->irqf[k].cs, H->irqf[k].eip);
+        H->irqf_bad = 1;
+    }
+    u32 fl = H->irqf[k].eflags;
+    r->eip = H->irqf[k].eip;
+    r->cs = H->irqf[k].cs;
+    r->ss = H->irqf[k].ss;
+    r->esp = H->irqf[k].esp;
+    vif_set(fl & EFL_IF);
+    r->eflags = pm_fl((fl & ~(EFL_VM | 0x4000u)) | 2);
+}
+
 int dpmi_irq(struct regs *r, u8 vec)
 {
     if (DOSHOST && !is_default(vec)) {
         /* two frames: the interrupted code's, and one that returns to
          * STUB_IRQRET, which takes the first one off with its vif */
+        u32 eip = r->eip, cs = r->cs, fl = cur_flags(r), ss = r->ss, esp = r->esp;
         if (pm_push_int(r, SEL_HOSTCODE, STUB_IRQRET)) {
+            irqf_save(eip, cs, fl, ss, esp, r->esp);
             vif_set(0);
             pm_push_int(r, H->pmvec_sel[vec], H->pmvec_off[vec]);
         } else if ((r->eflags & EFL_VM) && vec != vpic_vector(1)) {
@@ -3173,7 +3245,7 @@ int dpmi_trap(struct regs *r)
         if ((r->cs & ~3) == (SEL_HOSTCODE & ~3) && DOSHOST &&
             (r->eip == STUB_IRQRET || r->eip == STUB_UPRET || r->eip == STUB_CBRET)) {
             if (r->eip == STUB_IRQRET)
-                pm_pop_iret(r, 1);
+                irq_return(r);
             else if (r->eip == STUB_CBRET && H->nup)
                 rmcb_back(r);
             else if (H->nup)
@@ -3810,7 +3882,7 @@ static void enter_pm(struct regs *r)
         /* the locked stack for interrupts and callbacks from real mode */
         u32 lin;
         H->vif = (r->eflags & EFL_IF) != 0;
-        H->nup = 0;
+        H->nup = H->nirqf = 0;
         if (mem_alloc(UP_STACK, &lin))
             H->up_sel = new_sel(lin, UP_STACK - 1, 0xF2, H->cl.bits32 ? 0x4 : 0);
     }

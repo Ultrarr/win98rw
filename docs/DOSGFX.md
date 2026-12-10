@@ -56,8 +56,11 @@ so does an operand past 64 KiB of its segment (32-bit addressing), which
 the CPU does not allow in V86 mode.
 
 Kernel code that works for the VM reaches the same pages without the
-emulator: a file read with its buffer in video memory is a copy in the
-file system. A fault of the kernel there gets an ordinary page for a
+emulator. A DOS file read with its buffer in planar video memory goes
+through the write logic byte by byte (`vvga_kwrite`), as the CPU's
+`REP MOVSB` would: every plane the map mask selects gets every byte
+(Dangerous Dave 2 loads its levels into spare video memory this way).
+Any other kernel access there faults and gets an ordinary page for a
 while (`vvga_kfault`), filled from the plane a read sees, or for a write
 from the first plane the map mask selects. Before the VM or the window
 looks at the virtual VGA again, the bytes that changed go through the
@@ -80,7 +83,12 @@ unchained mode 13h) makes the VM wait for the full screen
 **Ports.** Ports 3C0h-3CFh and 3DAh of a windowed VM come to its virtual
 VGA (the attribute flip-flop, which reading 3DAh resets; DAC read and
 write indexes; 16-bit `OUT DX, AX` to an index and data pair). The CRTC
-(3D4h/3D5h) was already virtual for the text modes.
+(3D4h/3D5h) was already virtual for the text modes. In a text mode the
+window keeps the sequencer, graphics, attribute, miscellaneous and DAC
+registers too and reads back what the program wrote, as a VGA does (an
+EGA's are write-only, and setup programs such as MK3's tell the two apart
+so); the text on screen still comes from the BDA and text memory.
+GFXTEST checks it (18).
 
 **Retrace.** Bit 3 of 3DAh (vertical retrace) in a windowed VM follows
 the clock: 70 frames a second, the retrace about 1 ms of each frame.

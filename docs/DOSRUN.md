@@ -201,6 +201,11 @@ program in a DOS window nothing is allocated.
   goes to real mode and back without touching the interrupted code's
   registers and flags; a software interrupt returns the real-mode
   handler's registers and arithmetic flags as its result.
+- The host also keeps the frame of the code a hardware interrupt stopped
+  (up to 32 nested). When the handler's IRET reaches the host's return
+  stub with the stack somewhere else, or the frame there names no client
+  code selector (a handler that switched stacks, Carmageddon), the client
+  goes back to the kept frame instead of a CS of 0 (logged once).
 - Memory: a DOS VM's client may allocate `W98RW_VMDPMIMEM` KiB ("DPMI
   memory of a DOS program" on the settings page); by default half the
   machine's RAM, no more than what is free when the program starts less
