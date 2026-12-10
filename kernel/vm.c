@@ -1075,8 +1075,12 @@ static int hotkey(u8 b)
         mod_alt = !(b & 0x80);
     if (make == 0x1C && mod_alt && !mod_ctrl && owner && vm_focus != owner && vm_focus->dosbox) {
         /* Alt+Enter: back into the window (graphics modes stay full screen) */
-        if (!(b & 0x80) && (text_mode(vm_focus) || vvga_can_capture(vm_focus)))
+        if (!(b & 0x80) && (text_mode(vm_focus) || vvga_can_capture(vm_focus))) {
+            /* Alt goes up on the desktop's side: the VM sees it go up now */
+            kq_push(vm_focus, 0xB8);
+            vm_focus->kbd_pending = 1;
             set_focus(owner, 1);
+        }
         return 1;
     }
     if (!mod_ctrl || !mod_alt || make < 0x3B || make > 0x42)
@@ -1114,10 +1118,12 @@ static int kbd_fetch(struct vm *f)
     if ((inb(0x64) & 0x21) != 0x01)
         return 0;
     u8 b = inb(0x60);
+    if (hotkey(b)) {
+        input_kbd_skip();           /* nor a key for the desktop's queue (input.c) */
+        return 0;
+    }
     if (input_kbd_byte(b))
         b = cad_taken();
-    if (hotkey(b))
-        return 0;
     kq_push(f, b);
     return 1;
 }
@@ -1188,10 +1194,15 @@ void vm_irq1(struct regs *r)
     }
     u8 b = inb(0x60);
     outb(0x20, 0x61);
+    if (hotkey(b)) {
+        /* Alt+Enter or Ctrl+Alt+Fn: the desktop must not see the key go
+         * down either, or USER32 would send it on to the window that has
+         * just got the VM back, and Alt+Enter would go full screen again */
+        input_kbd_skip();
+        return;
+    }
     if (input_kbd_byte(b))
         b = cad_taken();
-    if (hotkey(b))
-        return;
     kq_push(f, b);
     f->kbd_pending = 1;
     if (f != v && vm_switchable(0xFF) && eligible(f))

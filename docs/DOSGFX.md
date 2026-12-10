@@ -56,8 +56,11 @@ so does an operand past 64 KiB of its segment (32-bit addressing), which
 the CPU does not allow in V86 mode.
 
 Kernel code that works for the VM reaches the same pages without the
-emulator: a file read with its buffer in video memory is a copy in the
-file system. A fault of the kernel there gets an ordinary page for a
+emulator. A DOS file read with its buffer in planar video memory goes
+through the write logic byte by byte (`vvga_kwrite`), as the CPU's
+`REP MOVSB` would: every plane the map mask selects gets every byte
+(Dangerous Dave 2 loads its levels into spare video memory this way).
+Any other kernel access there faults and gets an ordinary page for a
 while (`vvga_kfault`), filled from the plane a read sees, or for a write
 from the first plane the map mask selects. Before the VM or the window
 looks at the virtual VGA again, the bytes that changed go through the

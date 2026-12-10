@@ -9,7 +9,7 @@
 ;             pixel 160, 50 and this program checks INT 33h's 320, 50
 ;   mode 12h  the VGA's write modes 0 (set/reset, XOR), 1 (latch copy)
 ;             and 2, read mode 1 (colour compare) and plane reads, a file
-;             read by DOS straight into video memory, the BIOS; DOSPRMPT takes it full screen and back (Alt+Enter) and
+;             read by DOS straight into video memory (one plane, then all four), the BIOS; DOSPRMPT takes it full screen and back (Alt+Enter) and
 ;             checks the picture survived, then copies a block of it
 ;   mode X    chain-4 turned off: planar 256 colours
 ; Then text mode 3 again and GFXTEST: PASS.
@@ -268,6 +268,67 @@ start:
         test    al, al
         mov     al, 13
         jne     gfail
+        ; the same read with all four planes on, over planes that differ:
+        ; plane 0 already holds the file's bytes and plane 1 FFh, so every
+        ; byte must still reach plane 1 (Dangerous Dave 2 loads its levels
+        ; into video memory this way)
+        mov     dx, 3C4h
+        mov     ax, 0102h
+        out     dx, ax
+        mov     si, fbuf
+        mov     di, 410 * 80
+        mov     cx, [fcount]
+        rep     movsb
+        mov     ax, 0202h
+        out     dx, ax
+        mov     di, 410 * 80
+        mov     cx, [fcount]
+        mov     al, 0FFh
+        rep     stosb
+        mov     ax, 0F02h
+        out     dx, ax
+        mov     ax, 3D00h
+        mov     dx, hd_name
+        int     21h
+        jnc     .opened2
+        mov     ax, 3D00h
+        mov     dx, own_name
+        int     21h
+        mov     al, 14
+        jc      gfail
+.opened2:
+        mov     bx, ax
+        push    ds
+        push    es
+        pop     ds
+        mov     dx, 410 * 80
+        mov     cx, 16
+        mov     ah, 3Fh
+        int     21h
+        pop     ds
+        mov     ah, 3Eh
+        int     21h
+        mov     dx, 3CEh
+        mov     ax, 0104h               ; read plane 1
+        out     dx, ax
+        mov     si, fbuf
+        mov     di, 410 * 80
+        mov     cx, [fcount]
+        jcxz    .f2done
+.f2cmp: mov     al, [es:di]
+        cmp     al, [si]
+        mov     al, 14
+        jne     gfail
+        inc     si
+        inc     di
+        loop    .f2cmp
+.f2done:
+        mov     ax, 0004h
+        out     dx, ax
+        mov     di, 410 * 80            ; the row is empty again
+        mov     cx, 16
+        xor     al, al
+        rep     stosb
 .nofile:
         mov     dx, 3C4h
         mov     ax, 0F02h
@@ -366,7 +427,7 @@ e9:     push    ax
 
 %include "common.inc"
 
-fails   dw      0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13
+fails   dw      0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14
 f1      db      "GFXTEST: FAIL 1: mode 4 not set", 13, 10, 0
 f2      db      "GFXTEST: FAIL 2: mode 4 pixel read", 13, 10, 0
 f3      db      "GFXTEST: FAIL 3: no mouse in mode 13h", 13, 10, 0
@@ -380,6 +441,7 @@ f10     db      "GFXTEST: FAIL 10: colour compare matched", 13, 10, 0
 f11     db      "GFXTEST: FAIL 11: read map", 13, 10, 0
 f12     db      "GFXTEST: FAIL 12: mode 12h pixel read", 13, 10, 0
 f13     db      "GFXTEST: FAIL 13: file read into planar video memory", 13, 10, 0
+f14     db      "GFXTEST: FAIL 14: file read into four planes", 13, 10, 0
 hd_name     db  "C:\HDTEST.TXT", 0
 own_name    db  "GFXTEST.COM", 0
 fcount      dw  0

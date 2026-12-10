@@ -1558,7 +1558,17 @@ int kfs_int2f(struct regs *r)
         u32 pos = peek32(V(esdi + 0x15)), n = r->ecx & 0xFFFF, done = 0;
         u32 dta = LIN(peek16(V(s + SDA_DTA + 2)), peek16(V(s + SDA_DTA)));
         u8 *buf = (u8 *)V(dta);
-        if (fn == 0x08)
+        if (fn == 0x08 && vvga_planar((uptr)dta, n)) {
+            u8 tmp[512];            /* into planar video memory (Dangerous Dave 2's levels) */
+            for (k = 0; !k && done < n;) {
+                u32 m = n - done > sizeof tmp ? sizeof tmp : n - done, got = 0;
+                k = node_read(f, pos + done, tmp, m, &got);
+                vvga_kwrite((uptr)dta + done, tmp, got);
+                done += got;
+                if (got < m)
+                    break;
+            }
+        } else if (fn == 0x08)
             k = node_read(f, pos, buf, n, &done);
         else if (n) {
             k = node_write(f, pos, buf, n, &done);
