@@ -262,6 +262,11 @@ EXPORT UINT WINAPI SetDIBColorTable(HDC h, UINT first, UINT n, const RGBQUAD *c)
 EXPORT int WINAPI StretchDIBits(HDC h, int x, int y, int w, int ht, int sx, int sy, int sw, int sh,
                                 const void *bits, const BITMAPINFO *bmi, UINT usage, DWORD rop)
 {
+    struct dc *md = dc_get(h);
+    if (md && md->mf) {
+        mf_stretchdib(md, x, y, w, ht, sx, sy, sw, sh, bits, bmi, usage, rop);
+        return MF_QUIET(md, int, StretchDIBits(h, x, y, w, ht, sx, sy, sw, sh, bits, bmi, usage, rop));
+    }
     if (rle_is(bmi)) {
         struct rle_dib r;
         int n = rle_expand(&r, bmi, bits, usage) ? StretchDIBits(h, x, y, w, ht, sx, sy, sw, sh, r.bits, (BITMAPINFO *)&r.bi, usage, rop) : 0;
@@ -283,6 +288,21 @@ EXPORT int WINAPI StretchDIBits(HDC h, int x, int y, int w, int ht, int sx, int 
 EXPORT int WINAPI SetDIBitsToDevice(HDC h, int x, int y, DWORD w, DWORD ht, int sx, int sy, UINT start, UINT lines,
                                     const void *bits, const BITMAPINFO *bmi, UINT usage)
 {
+    struct dc *md = dc_get(h);
+    if (md && md->mf && bmi && bits && bmi->bmiHeader.biSize >= sizeof(BITMAPINFOHEADER) &&
+        bmi->bmiHeader.biSize <= sizeof(BITMAPV5HEADER) && !rle_is(bmi)) {
+        /* recorded as a StretchDIBits of the band: a DIB of the lines given */
+        struct { BITMAPV5HEADER h; RGBQUAD c[259]; } b;
+        const BITMAPINFOHEADER *bh = &bmi->bmiHeader;
+        u32 hs = bh->biSize, nc = bh->biClrUsed ? bh->biClrUsed : bh->biBitCount <= 8 ? 1u << bh->biBitCount : 0;
+        u32 tail = (nc > 256 ? 256 : nc) * (usage == DIB_PAL_COLORS ? 2 : 4) + (bh->biCompression == BI_BITFIELDS ? 12 : 0);
+        memcpy(&b, bmi, hs);
+        memcpy((u8 *)&b + hs, (const u8 *)bmi + hs, tail);
+        b.h.bV5Height = bmi->bmiHeader.biHeight < 0 ? -(LONG)lines : (LONG)lines;
+        b.h.bV5SizeImage = 0;
+        mf_stretchdib(md, x, y, (int)w, (int)ht, sx, sy - (int)start, (int)w, (int)ht, bits, (BITMAPINFO *)&b, usage, SRCCOPY);
+        return MF_QUIET(md, int, SetDIBitsToDevice(h, x, y, w, ht, sx, sy, start, lines, bits, bmi, usage));
+    }
     if (rle_is(bmi)) {
         struct rle_dib r;
         int n = rle_expand(&r, bmi, bits, usage) ? SetDIBitsToDevice(h, x, y, w, ht, sx, sy, start, lines, r.bits, (BITMAPINFO *)&r.bi, usage) : 0;

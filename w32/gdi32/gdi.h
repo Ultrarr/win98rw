@@ -135,7 +135,7 @@ u32 vbe_vram_bytes(void);       /* the card's memory (VBE 4F00h) */
 void vbe_set_vram_bytes(u32 n); /* less: a chip driver keeps the end for itself */
 
 /* objects (obj.c) */
-enum { O_FREE, O_PEN, O_BRUSH, O_FONT, O_BITMAP, O_PAL, O_RGN, O_DC, O_MEMDC };
+enum { O_FREE, O_PEN, O_BRUSH, O_FONT, O_BITMAP, O_PAL, O_RGN, O_DC, O_MEMDC, O_EMF, O_WMF };
 struct pen { int style, width; COLORREF color; };
 struct brush { int style; COLORREF color; HBITMAP pattern; int hatch; int own; };   /* own: the pattern goes with it */
 /* a raster font: a font resource of a .FON file, or a BIOS character set */
@@ -206,6 +206,7 @@ struct gobj {
         struct gpal *pal;
         struct rl *rgn;
         struct dc *dc;
+        void *meta;             /* meta.c: an enhanced or Windows metafile */
     } u;
 };
 /* objects grow on demand (w32/lib/dyntab.h) up to MAX_OBJ: a handle stays a
@@ -216,6 +217,7 @@ extern struct dyntab obj_tab;
 extern int obj_top;                     /* no object from here on was ever used */
 struct gobj *obj_get(HGDIOBJ h, int type);   /* NULL if not that type */
 HGDIOBJ obj_new(int type);
+void obj_free(struct gobj *o);
 HGDIOBJ stock(int i);
 
 struct dc {
@@ -236,6 +238,7 @@ struct dc {
     POINT cur;
     int brush_x, brush_y;
     int extra;                  /* character extra spacing */
+    int jextra, jbreaks;        /* SetTextJustification: device units over so many break characters */
     HWND hwnd;                  /* set by USER32 */
     /* A window DC's visible part follows the windows: USER32 counts every
      * change of their places (vis_gen) and recomputes vis on the DC's next
@@ -244,6 +247,7 @@ struct dc {
     u32 vis_gen;
     RECT vis_clip;              /* screen; BeginPaint's update rectangle */
     int saved;                  /* SaveDC level */
+    struct mfrec *mf;           /* meta.c: a metafile DC's recorder */
     struct dc *save_next;
     /* the lists stay last: obj.c zeroes and copies a DC only up to here */
     struct rl vis;              /* visible part, surface coordinates */
@@ -252,6 +256,49 @@ struct dc {
 };
 struct dc *dc_get(HDC h);
 void dc_update(struct dc *d);           /* recompute eff */
+
+/* metafile recording (meta.c): the drawing and attribute calls tell a
+ * metafile DC's recorder what they were asked, in logical coordinates */
+enum {
+    MFO_MOVETO, MFO_LINETO, MFO_RECTANGLE, MFO_ELLIPSE, MFO_ROUNDRECT, MFO_ARC, MFO_CHORD,
+    MFO_PIE, MFO_ARCTO, MFO_SETPIXEL, MFO_EXTFLOODFILL, MFO_SETBKCOLOR, MFO_SETTEXTCOLOR,
+    MFO_SETBKMODE, MFO_SETROP2, MFO_SETTEXTALIGN, MFO_SETPOLYFILLMODE, MFO_SETSTRETCHBLTMODE,
+    MFO_SETMAPMODE, MFO_SETMAPPERFLAGS, MFO_SETTEXTCHAREXTRA, MFO_SETTEXTJUSTIFICATION,
+    MFO_SETRELABS, MFO_SETWINDOWORG, MFO_SETWINDOWEXT, MFO_SETVIEWPORTORG, MFO_SETVIEWPORTEXT,
+    MFO_SCALEWINDOWEXT, MFO_SCALEVIEWPORTEXT, MFO_SETBRUSHORG, MFO_SAVEDC, MFO_RESTOREDC,
+    MFO_INTERSECTCLIP, MFO_EXCLUDECLIP, MFO_OFFSETCLIP, MFO_SETARCDIRECTION, MFO_BEGINPATH,
+    MFO_ENDPATH, MFO_CLOSEFIGURE, MFO_FLATTENPATH, MFO_WIDENPATH, MFO_ABORTPATH,
+    MFO_SELECTCLIPPATH, MFO_FILLPATH, MFO_STROKEANDFILLPATH, MFO_STROKEPATH,
+    MFO_REALIZEPALETTE, MFO_POLYLINE, MFO_POLYGON, MFO_POLYLINETO, MFO_POLYBEZIER,
+    MFO_POLYBEZIERTO
+};
+struct mfrec;
+void mf_op(struct dc *d, int op, int a0, int a1, int a2, int a3, int a4, int a5, int a6, int a7);
+#define MF0(d, op) do { if ((d)->mf) mf_op(d, op, 0, 0, 0, 0, 0, 0, 0, 0); } while (0)
+#define MF1(d, op, a) do { if ((d)->mf) mf_op(d, op, (int)(a), 0, 0, 0, 0, 0, 0, 0); } while (0)
+#define MF2(d, op, a, b) do { if ((d)->mf) mf_op(d, op, (int)(a), (int)(b), 0, 0, 0, 0, 0, 0); } while (0)
+#define MF3(d, op, a, b, c) do { if ((d)->mf) mf_op(d, op, (int)(a), (int)(b), (int)(c), 0, 0, 0, 0, 0); } while (0)
+#define MF4(d, op, a, b, c, e) do { if ((d)->mf) mf_op(d, op, (int)(a), (int)(b), (int)(c), (int)(e), 0, 0, 0, 0); } while (0)
+#define MF6(d, op, a, b, c, e, f, g) do { if ((d)->mf) mf_op(d, op, a, b, c, e, f, g, 0, 0); } while (0)
+#define MF8(d, op, a, b, c, e, f, g, h, i) do { if ((d)->mf) mf_op(d, op, a, b, c, e, f, g, h, i); } while (0)
+#define MF(d, call) do { if ((d)->mf) call; } while (0)
+void mf_select(struct dc *d, HGDIOBJ h);
+void mf_deleted(HGDIOBJ h);                     /* an object is gone: recorders forget it */
+void mf_poly(struct dc *d, int op, const POINT *p, int n);
+void mf_polypoly(struct dc *d, int polygon, const POINT *p, const int *counts, int npoly);
+void mf_polydraw(struct dc *d, const POINT *p, const BYTE *t, int n);
+void mf_text(struct dc *d, HDC h, int x, int y, UINT opt, const RECT *rc, const char *s, UINT n, const INT *dx);
+void mf_comment(struct dc *d, UINT n, const BYTE *p);
+void mf_blt(struct dc *d, int x, int y, int w, int h, HDC hs, int sx, int sy, int sw, int sh, DWORD rop, int stretch);
+void mf_stretchdib(struct dc *d, int x, int y, int w, int h, int sx, int sy, int sw, int sh,
+                   const void *bits, const BITMAPINFO *bmi, UINT usage, DWORD rop);
+void mf_fill(struct dc *d, const RECT *rc, int n, HBRUSH b, DWORD rop);
+void mf_cliprgn(struct dc *d, HRGN r, int mode);
+void mf_dc_deleted(struct dc *d);
+int mf_is_wmf(const struct dc *d);
+/* a recorded call that draws through other GDI calls: those are not recorded again */
+#define MF_QUIET(d, T, call) __extension__ ({ struct mfrec *mfq_ = (d)->mf; (d)->mf = NULL; \
+                                              T mfr_ = (call); (d)->mf = mfq_; mfr_; })
 
 /* drawing (draw.c): coordinates are surface coordinates */
 u32 px_color(struct surf *s, COLORREF c);

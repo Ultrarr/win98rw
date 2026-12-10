@@ -568,7 +568,8 @@ itself, the wide calls, the C++ classes' vftables and `type_info`).
 
 `W32RUN GUITEST` is a windowed program through our `USER32.DLL` and
 `GDI32.DLL`. The screen switches to 640x480 graphics and the program runs
-its checks (windows, drawing with pixel checks, messages, timers, the
+its checks (windows, drawing with pixel checks, mapping modes, curves and
+paths, metafiles recorded and played back, messages, timers, the
 controls, MessageBox, menus, resources, a second GUITEST as a separate
 process, a third one that crashes and its fault box, a second thread with
 its own window), then leaves a "GUITEST: all checks passed" window: you

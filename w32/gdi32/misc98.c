@@ -70,7 +70,14 @@ EXPORT BOOL WINAPI SetObjectOwner(HGDIOBJ h, HANDLE owner) { (void)owner; return
  * 8 bpp). Ours keep the static colours where they are. */
 EXPORT BOOL WINAPI SetMagicColors(HDC h, COLORREF c, UINT i) { (void)c; (void)i; return dc_get(h) != NULL; }
 EXPORT DWORD WINAPI GdiGetBatchLimit(void) { return 1; }   /* calls are not batched */
-EXPORT BOOL WINAPI GdiComment(HDC h, UINT n, const BYTE *d) { (void)n; (void)d; return dc_get(h) != NULL; }
+EXPORT BOOL WINAPI GdiComment(HDC h, UINT n, const BYTE *p)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    MF(d, mf_comment(d, n, p));
+    return TRUE;
+}
 /* nothing draws in the background, so there is nothing to cancel */
 EXPORT BOOL WINAPI CancelDC(HDC h) { return dc_get(h) != NULL; }
 
