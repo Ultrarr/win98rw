@@ -55,6 +55,7 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `DOSRUN` | `OFF`, `AUTO`, `RAM`, `DISK` | KERNEL32 | `OFF` (default): a DOS program a GUI program starts runs in a DOS window next to the desktop; the others hand it the whole machine, with the desktop's image where the kernel decides, in memory or on disk ([DOSRUN.md](DOSRUN.md)) |
 | `VMDPMI` | `ON`, `OFF` | kernel | a DPMI host in every DOS VM ([DOSRUN.md](DOSRUN.md#dpmi-in-dos-windows)); `OFF`: only the system VM has DPMI |
 | `VMDPMIMEM` | KiB, default 0 (auto) | kernel | how much memory a DOS VM's DPMI program may allocate; 0 (auto): half the RAM, at most what is free less 4 MiB, at most 64 MiB ([DOSRUN.md](DOSRUN.md#dpmi-in-dos-windows)) |
+| `VMXMS` | KiB, default 0 (auto) | kernel | the most free extended memory XMS reports to DOS programs; 0 (auto): at most 32767 KiB through the XMS 2.0 query (08h), as games that read it as a signed number need (Aladdin), everything through the XMS 3.0 query (88h). Allocation is not limited |
 | `IMPORTS` | `lazy`, `strict` | KERNEL32 | `strict` refuses to load a program with a missing import (by default the import fails only when called) |
 | `SOUND` | `auto`, `wdm`, `native`, `sb`, `wss`, `ac97`, `spk`, `none` | WINMM | the sound driver ([TESTING.md](TESTING.md#sound-in-win32-programs-winmm)) |
 | `MIDI` | `fm`, `mpu` | WINMM | which MIDI port `MIDI_MAPPER` plays on first |
