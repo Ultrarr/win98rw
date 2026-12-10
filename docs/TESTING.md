@@ -920,6 +920,9 @@ programs:
   Check 18 (in a DOS window) starts a copy of DPMITEST from protected
   mode (`DPMITEST /N`, which exits with 42 as soon as it is a client):
   a nested client, `DPMITEST: a nested client ran` on the screen.
+  Check 19 (in a DOS window): a 64 KiB block freed between two others and
+  allocated again comes back at its address (first fit, as Windows 98's
+  host; Fallout's sound driver keeps using a freed music buffer).
   `DPMITEST /B` is a program that breaks on
   purpose (its stack pointer is garbage when the timer interrupt
   arrives): the kernel log shows `dpmi: bad client memory at ...` and the

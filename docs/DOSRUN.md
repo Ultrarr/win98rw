@@ -219,6 +219,13 @@ range of its own, and when it ends the outer client's are mapped back
 `/N`). The outer client's protected-mode interrupt handlers do not run
 while the inner one does.
 
+A DOS VM's client gets memory blocks (0501h) at the lowest free range
+that fits, so a block freed and allocated again with the same size comes
+back at its old address, as from Windows 98's host: Fallout's DOS version
+frees its music stream buffers and makes new ones while the HMI sound
+driver still mixes from the old address (DPMITEST check 19). The system
+client (Win32) keeps next fit.
+
 There is no VCPI in a DOS window, as in Windows 98; only a program that
 has the machine gets it ([VCPI.md](VCPI.md)). Not there yet:
 planar 16-colour graphics

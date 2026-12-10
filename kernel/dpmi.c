@@ -821,9 +821,18 @@ static u32 shared_take(u32 npages)
     return range_take(&H->shared_next, SHARED_DYN_BASE, SHARED_DYN_END, npages);
 }
 
-/* Next free client range of npages pages, with an unmapped guard page. */
+/* Next free client range of npages pages, with an unmapped guard page.
+ * A DOS VM's client gets the lowest range that fits (first fit), so a
+ * block freed and allocated again with the same size comes back at the
+ * same address, as from Windows 98's DPMI host: Fallout's DOS version
+ * frees its music stream buffers (0502h) and makes new ones while the
+ * HMI sound driver may still hold a pointer into the old ones. */
 static u32 lin_take(u32 npages)
 {
+    if (DOSHOST) {
+        u32 at = CLIENT_LIN_BASE;
+        return range_take(&at, CLIENT_LIN_BASE, CLIENT_LIN_END, npages);
+    }
     return range_take(&LIN_NEXT, CLIENT_LIN_BASE, CLIENT_LIN_END, npages);
 }
 
