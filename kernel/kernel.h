@@ -280,6 +280,13 @@ struct vm {
     u16 wx_ret_cs, wx_ret_ip;   /* an INT 21h that reached DOS's handler returns here */
     u16 wx_len;                 /* bytes in wx_text */
     char wx_text[400];          /* program, arguments, folder, each ended by a zero */
+    /* INT 2Fh AX=1681h/1682h: a critical section (no switch to other VMs) */
+    u8 crit;                    /* nesting count */
+    u32 crit_at;                /* when it began (vtd_ms) */
+    /* INT 2Fh AX=168Eh: titles for its window */
+    u8 title_gen;               /* counts changes (screen header byte 12) */
+    u16 app_title_psp;          /* the program that set app_title */
+    char app_title[80], vm_title[32];
 };
 extern struct vm vms[MAX_VMS];
 /* ems.c: EMS 4.0 and upper memory blocks for every VM */
@@ -290,6 +297,8 @@ void ems_vm_gone(struct vm *v);
 u8 vcpi_call(struct regs *r);
 void vm_wants_vcpi(struct regs *r);
 void vm_vcpi_end(u16 psp);
+void vm_prog_end(u16 psp);              /* a DOS program ends (INT 21h 4Ch, INT 20h) */
+int vm_int2f_pm(struct regs *r);        /* INT 2Fh AX=1681h/1682h/168Eh from a DPMI client */
 void vm_vcpi_dpmi(void);         /* a DPMI client starts in this VM */      /* a program ends (INT 21h 4Ch, INT 20h) */
 /* winexec.c: Windows programs started from DOS VMs */
 #define WX_WAIT 1                   /* the caller waits until it ends */
@@ -464,6 +473,7 @@ u16 dpmi_nest_stack(u32 *top);
 u16 dpmi_nest_ret(u32 *off);
 void vmm_nest_pm_return(struct regs *r);
 int dpmi_ss_big(u16 sel);
+int dpmi_debug_trap(struct regs *r);     /* vector 1: watchpoints (INT 31h 0B00h) */
 void vdd_pm_api(struct regs *r);                /* vdd.c */
 int vmm_pm_api(struct regs *r, u32 i);          /* vmm.c: PM API stub i */
 int vmm_pm_api_slot(u32 dev);                   /* -1 if the device has no PM API */

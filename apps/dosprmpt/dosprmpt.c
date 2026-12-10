@@ -75,6 +75,7 @@ typedef DWORD (WINAPI *gfx_t)(DWORD, LPVOID, DWORD, BOOL);
 typedef BOOL (WINAPI *vcpi_t)(DWORD, BOOL);
 typedef DWORD (WINAPI *winreq_t)(DWORD, LPVOID, DWORD);
 typedef BOOL (WINAPI *windone_t)(DWORD, DWORD, DWORD);
+typedef DWORD (WINAPI *titles_t)(DWORD, LPVOID, DWORD);
 
 static create_t vm_create;
 static screen_t vm_screen;
@@ -87,6 +88,7 @@ static gfx_t vm_gfx;                /* newer kernels only: NULL without */
 static vcpi_t vm_vcpi;              /* newer kernels only: NULL without */
 static winreq_t vm_winreq;          /* newer kernels only: NULL without */
 static windone_t vm_windone;
+static titles_t vm_titles;          /* newer kernels only: NULL without */
 
 #define MAXCOLS 132
 #define MAXROWS 60
@@ -102,6 +104,7 @@ struct dw {
     int f_cols, f_rows;
     HWND f_wnd;
     int f_blink_on;
+    BYTE f_title_gen;                   /* screen header byte 12 at the last title */
     BYTE f_pend[256];                   /* keys waiting for room in the VM's queue (16) */
     int f_pend_n;
     BYTE f_down[32];                    /* keys the VM was told are down (key_id) */
@@ -627,8 +630,33 @@ static void fit_window(void)
 static void set_title(void)
 {
     int full = have_screen && (scr[3] & 2);
-    SetWindowTextA(main_wnd, full ? str(IDS_DOS_TITLE_FULL, "MS-DOS Prompt (full screen)") :
-                                    str(IDS_DOS_TITLE, "MS-DOS Prompt"));
+    const char *def = full ? str(IDS_DOS_TITLE_FULL, "MS-DOS Prompt (full screen)") :
+                             str(IDS_DOS_TITLE, "MS-DOS Prompt");
+    /* the titles its programs set (INT 2Fh AX=168Eh): "VM - program",
+     * either alone, or ours */
+    char t[128], w[128];
+    DWORD n = vm && vm_titles ? vm_titles(vm, t, sizeof t - 1) : 0;
+    D->f_title_gen = have_screen ? scr[12] : 0;
+    if (n >= 2) {
+        const char *app = t, *vmt = t + lstrlenA(t) + 1;
+        int k = 0;
+        t[n] = 0;
+        for (const char *p = *vmt ? vmt : app; *p && k < (int)sizeof w - 1; p++)
+            w[k++] = *p;
+        if (*vmt && *app) {
+            for (const char *p = " - "; *p && k < (int)sizeof w - 1; p++)
+                w[k++] = *p;
+            for (const char *p = app; *p && k < (int)sizeof w - 1; p++)
+                w[k++] = *p;
+        }
+        w[k] = 0;
+        if (k) {
+            OemToCharBuffA(w, w, (DWORD)k);
+            SetWindowTextA(main_wnd, w);
+            return;
+        }
+    }
+    SetWindowTextA(main_wnd, def);
 }
 
 /* reads the screen; returns 1 if it changed */
@@ -650,7 +678,7 @@ static int poll_screen(void)
         rows = scr[2];
         fit_window();
     }
-    if (first || (old3 & 2) != (scr[3] & 2))
+    if (first || (old3 & 2) != (scr[3] & 2) || scr[12] != D->f_title_gen)
         set_title();
     int changed = first || (scr[3] & 4) || (old3 & 0x33) != (scr[3] & 0x33);
     if ((scr[3] & 0x20) && vm_gfx) {
@@ -1537,6 +1565,7 @@ static int setup(void)
     vm_vcpi = (vcpi_t)GetProcAddress(k32, "W98RW_DosVmVcpi");
     vm_winreq = (winreq_t)GetProcAddress(k32, "W98RW_DosVmWinRequest");
     vm_windone = (windone_t)GetProcAddress(k32, "W98RW_DosVmWinDone");
+    vm_titles = (titles_t)GetProcAddress(k32, "W98RW_DosVmTitles");
 
     font = GetStockObject(OEM_FIXED_FONT);
     HDC dc = GetDC(NULL);

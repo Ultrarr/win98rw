@@ -225,12 +225,24 @@ static int in_bios(const struct regs *r)
            (sp >= 0xC0000 && sp < 0x100000 && !ems_ram_page(sp));
 }
 
+/* INT 2Fh AX=1681h holds the VM switch at most this long (our choice) */
+#define CRIT_MAX_MS 2000
+
 /* May the running VM be switched out now? Not while a hardware interrupt
  * handler (other than own_irq's) is still running, nor inside the BIOS. */
 int vm_switchable(u32 own_irq)
 {
     if (in_bios(vm_frame) || vmm_nesting())
         return 0;
+    if (vm_cur && vm_cur->crit && vm_count > 1) {
+        if (vtd_ms() - vm_cur->crit_at < CRIT_MAX_MS)
+            return 0;
+        /* our safety limit: a program that never ends its critical
+         * section must not stop every other VM for good */
+        kprintf("vm: VM %u held a critical section (INT 2Fh 1681h) for %u ms: ended\n",
+                vm_cur->id, CRIT_MAX_MS);
+        vm_cur->crit = 0;
+    }
     outb(0x20, 0x0B);
     u8 m = inb(0x20);
     outb(0x20, 0x0A);
@@ -1710,6 +1722,7 @@ static u32 api_screen(struct vm *t, u8 *dst, u32 size)
     h[9] = (u8)(start >> 8);
     h[10] = (u8)t->id;
     h[11] = vmouse_flags(t);
+    h[12] = t->title_gen;
     u32 n = size < 16 ? size : 16;
     memcpy(dst, h, n);
     if (!(h[3] & 1))
@@ -1923,6 +1936,22 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
     }
     case 0x10: case 0x11: case 0x12: case 0x13:     /* Windows programs from DOS VMs */
         return winx_api(t, r->eax & 0xFF, r, es_base, ds_base, pm);
+    case 0x14: {                    /* the titles its programs set (INT 2Fh AX=168Eh) */
+        uptr d = es_base + di;
+        u32 a, b;
+        if (!t)
+            return 6;
+        if (!user_range(d, cx))
+            return 7;
+        a = strlen(t->app_title) + 1;
+        b = strlen(t->vm_title) + 1;
+        if (cx < a + b)
+            return 7;
+        memcpy((char *)d, t->app_title, a);
+        memcpy((char *)d + a, t->vm_title, b);
+        if (pm) r->eax = a + b; else SET16(r->eax, a + b);
+        return 0;
+    }
     case 0x0D:                      /* test mode: lose the next keyboard IRQ */
         if (!boot.testmode)
             return 1;
@@ -2112,6 +2141,10 @@ int vm_int10(struct regs *r)
  *   AL=10h-13h a Windows program that a DOS VM starts (winexec.c,
  *         winx_api): the window takes the request (10h) and answers (11h);
  *         START.COM asks (12h) and gets the answer (13h)
+ *   AL=14h BX=VM, ES:DI=buffer, CX=size: the titles its programs set
+ *         with INT 2Fh AX=168Eh, the program's and the VM's, each ended
+ *         by a zero (empty: none); AX=bytes stored. The screen header's
+ *         byte 12 changes when one does
  * The screen header's byte 3 has flag 80h while the VM waits for its
  * window to start a Windows program (AL=10h).
  * The screen header's byte 11 (AL=06h) is the VM's mouse: 1 a program
@@ -2120,9 +2153,103 @@ int vm_int10(struct regs *r)
  * DOS, 4 DOS not supported, 5 not enough memory, 6 no such VM, 7 bad
  * buffer, 8 not possible now, 9 not from protected mode. INT 2Fh AX=1680h
  * (release time slice) also yields. */
+/* INT 2Fh AX=1681h/1682h (begin and end a critical section: the VM is
+ * not switched out meanwhile) and AX=168Eh (DX=0 set the program's title
+ * from ES:DI, DX=1 set the VM's title, DX=2 and 3 read them into ES:DI,
+ * CX bytes; AX=1 done, 0 not), in the VM as in Windows 98's DOS boxes.
+ * es: ES's base, di: DI or EDI. 1 if done here. */
+static int title_call(struct regs *r, uptr es, u32 di)
+{
+    struct vm *v = vm_cur;
+    u32 fn = r->edx & 0xFFFF, cx = r->ecx & 0xFFFF;
+    char *t = fn & 1 ? v->vm_title : v->app_title;
+    u32 max = fn & 1 ? sizeof v->vm_title : sizeof v->app_title;
+    uptr a = es + di;
+    if (fn > 3) {
+        SET16(r->eax, 0);
+        return 1;
+    }
+    if (fn < 2) {
+        u32 n = 0;
+        while (n < max - 1 && user_range(a + n, 1) && *(const char *)(a + n))
+            n++;
+        if (!user_range(a, n + 1)) {
+            SET16(r->eax, 0);
+            return 1;
+        }
+        memcpy(t, (const char *)a, n);
+        t[n] = 0;
+        if (fn == 0)
+            v->app_title_psp = vm_psp();
+        v->title_gen++;
+        wake_input_waiters();
+    } else {
+        if (!cx || !user_range(a, cx)) {
+            SET16(r->eax, 0);
+            return 1;
+        }
+        u32 n = strlen(t);
+        if (n > cx - 1)
+            n = cx - 1;
+        memcpy((char *)a, t, n);
+        ((char *)a)[n] = 0;
+    }
+    SET16(r->eax, 1);
+    return 1;
+}
+
+static void crit_call(struct regs *r)
+{
+    struct vm *v = vm_cur;
+    if ((u8)r->eax == 0x81) {
+        if (!v->crit++)
+            v->crit_at = vtd_ms();
+        if (!v->crit)
+            v->crit = 255;
+    } else if (v->crit) {
+        v->crit--;
+    }
+}
+
+int vm_int2f_pm(struct regs *r)
+{
+    u16 ax = (u16)r->eax;
+    if (!vm_cur || vm_cur->id == 1)
+        return 0;
+    if (ax == 0x1681 || ax == 0x1682) {
+        crit_call(r);
+        return 1;
+    }
+    if (ax == 0x168E)
+        return title_call(r, dpmi_sel_base((u16)r->es), dpmi_ss_big((u16)r->cs) ? r->edi : (r->edi & 0xFFFF));
+    return 0;
+}
+
+/* A DOS program ends: what it held of the VM goes. */
+void vm_prog_end(u16 psp)
+{
+    struct vm *v = vm_cur;
+    if (!v)
+        return;
+    v->crit = 0;
+    if (v->app_title[0] && v->app_title_psp == psp) {
+        v->app_title[0] = 0;
+        v->title_gen++;
+        wake_input_waiters();
+    }
+}
+
 int vm_int2f(struct regs *r)
 {
     u16 ax = (u16)r->eax;
+    if ((ax == 0x1681 || ax == 0x1682 || ax == 0x168E) && vm_cur && vm_cur->id != 1) {
+        if (ax == 0x168E)
+            title_call(r, (uptr)r->v86_es << 4, r->edi & 0xFFFF);
+        else
+            crit_call(r);
+        v86_iret(r);
+        return 1;
+    }
     if (ax == 0x1680) {
         r->eax &= ~0xFFu;
         v86_iret(r);

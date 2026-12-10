@@ -42,7 +42,8 @@ EXPORT DWORD WINAPI W98RW_DisplayEvents(LPDWORD vm, LPDWORD focus)
 /* A DOS VM's text screen: a 16-byte header (mode, columns, rows, flags 1
  * text 2 full screen 4 changed 8 in a window 10h waits for full screen,
  * cursor column/row, cursor start/end line, start offset, VM id, mouse
- * flags: 1 a program uses INT 33h, 2 its cursor is shown; flag 20h: a
+ * flags: 1 a program uses INT 33h, 2 its cursor is shown, then a count
+ * that changes with the titles, W98RW_DosVmTitles; flag 20h: a
  * graphics mode shown in the window, W98RW_DosVmGraphics; 40h a program
  * ended soon after it got no VCPI; 80h starts a Windows program, W98RW_DosVmWinRequest) and the
  * character/attribute pairs. Bytes stored, 0 if there is no such VM. */
@@ -114,6 +115,18 @@ EXPORT DWORD WINAPI W98RW_DosVmWinRequest(DWORD vm, LPVOID buf, DWORD size)
 {
     u32 ax;
     if (d9(0xD910, vm, size, 0, 0, buf, &ax, NULL, NULL))
+        return 0;
+    return ax;
+}
+
+/* The titles a DOS VM's programs set (INT 2Fh AX=168Eh, as in a Windows
+ * 98 DOS box): the program's, then the VM's, each ended by a zero, empty
+ * when not set. The screen header's byte 12 changes when one does.
+ * Bytes stored, 0 if there is no such VM or buf is too small. */
+EXPORT DWORD WINAPI W98RW_DosVmTitles(DWORD vm, LPVOID buf, DWORD size)
+{
+    u32 ax;
+    if (d9(0xD914, vm, size, 0, 0, buf, &ax, NULL, NULL))
         return 0;
     return ax;
 }

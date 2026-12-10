@@ -76,6 +76,7 @@ int v86_trap(struct regs *r)
         {
             vmouse_exit(vm_cur, vm_psp());  /* once past the DOS gate */
             vm_vcpi_end(vm_psp());          /* it may have ended for want of VCPI */
+            vm_prog_end(vm_psp());
             lfn_exit(vm_psp());
             sndarb_exit(vm_cur, vm_psp());
         }
@@ -164,6 +165,7 @@ int v86_trap(struct regs *r)
     kprintf("v86: VM %u: the program ends\n", vm_cur ? vm_cur->id : 0);
     vmouse_exit(vm_cur, vm_psp());
     vm_vcpi_end(vm_psp());
+    vm_prog_end(vm_psp());
     lfn_exit(vm_psp());
     sndarb_exit(vm_cur, vm_psp());
     r->eax = 0x4CFFu;

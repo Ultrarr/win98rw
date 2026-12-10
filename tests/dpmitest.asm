@@ -469,6 +469,90 @@ pm32:
         cmp     al, 30h
         jb      .f22
 
+        mov     ax, 000Dh               ; 24: a specific descriptor (one of
+        mov     bx, 7Fh                 ; the first 16): free, then taken
+        int     31h
+        jc      .f24
+        mov     ax, 000Dh
+        mov     bx, 7Fh
+        int     31h
+        jnc     .f24
+        mov     ax, 0001h
+        mov     bx, 7Fh
+        int     31h
+        jc      .f24
+
+        call    clear_rmcs              ; 25: 0301h copies CX words of the
+        mov     ax, [rmseg]             ; stack for the real-mode procedure
+        mov     [rm_cs], ax
+        mov     word [rm_ip], rm_words
+        push    es
+        push    ds
+        pop     es
+        push    word 1234h              ; the second word
+        push    word 4321h              ; the first, at SS:SP
+        mov     edi, rmcs
+        mov     ax, 0301h
+        xor     bx, bx
+        mov     cx, 2
+        int     31h
+        lea     esp, [esp + 4]
+        pop     es
+        jc      .f25
+        cmp     word [rm_eax], 4321h
+        jne     .f25
+        cmp     word [rm_edx], 1234h
+        jne     .f25
+
+        mov     ax, 0B00h               ; 26: a write watchpoint (0B00h-0B03h)
+        movzx   ebx, word [rmseg]
+        shl     ebx, 4
+        add     ebx, wpvar
+        mov     cx, bx
+        shr     ebx, 16
+        mov     dx, 0102h               ; 2 bytes, write
+        int     31h
+        jc      .f26
+        mov     [wp_handle], bx
+        mov     ax, 0B02h
+        int     31h
+        jc      .f26
+        test    ax, 1
+        jnz     .f26
+        mov     ax, [wpvar]             ; a read: not triggered
+        mov     ax, 0B02h
+        mov     bx, [wp_handle]
+        int     31h
+        test    ax, 1
+        jnz     .f26
+        mov     word [wpvar], 5         ; a write: triggered, goes on
+        mov     ax, 0B02h
+        mov     bx, [wp_handle]
+        int     31h
+        jc      .f26
+        test    ax, 1
+        jz      .f26
+        mov     ax, 0B03h
+        mov     bx, [wp_handle]
+        int     31h
+        mov     ax, 0B02h
+        mov     bx, [wp_handle]
+        int     31h
+        test    ax, 1
+        jnz     .f26
+        mov     ax, 0B01h
+        mov     bx, [wp_handle]
+        int     31h
+        jc      .f26
+        mov     ax, 0B02h               ; cleared: no such watchpoint
+        mov     bx, [wp_handle]
+        int     31h
+        jnc     .f26
+        cmp     word [wpvar], 5
+        jne     .f26
+        mov     esi, msg_wp
+        call    print32
+
         mov     ax, 1683h               ; in a DOS VM (not the system VM):
         int     2Fh
         cmp     bx, 1
@@ -514,6 +598,48 @@ pm32:
 
 .no16:
         mov     esi, msg_vm
+        call    print32
+
+        ; 27: INT 2Fh AX=1681h/1682h (a critical section) and AX=168Eh
+        ; (the program's title, which its window reads with AX=D914h)
+        mov     ax, 1681h
+        int     2Fh
+        mov     ax, 1682h
+        int     2Fh
+        push    es
+        push    ds
+        pop     es
+        mov     ax, 168Eh
+        xor     dx, dx
+        mov     edi, title27
+        int     2Fh
+        cmp     ax, 1
+        jne     .f27p
+        mov     ax, 168Eh
+        mov     dx, 2
+        mov     cx, 32
+        mov     edi, tbuf27
+        int     2Fh
+        cmp     ax, 1
+        jne     .f27p
+        mov     esi, title27
+        mov     edi, tbuf27
+        mov     ecx, title27_len
+        repe    cmpsb
+        jne     .f27p
+        mov     ax, 0D914h
+        mov     bx, [my_vm]
+        mov     ecx, 64
+        mov     edi, tbuf27
+        int     2Fh
+        jc      .f27p
+        mov     esi, title27
+        mov     edi, tbuf27
+        mov     ecx, title27_len
+        repe    cmpsb
+        jne     .f27p
+        pop     es
+        mov     esi, msg_title
         call    print32
 
         ; 23: a DOS VM's DPMI memory has a limit (half the RAM: 16 MiB with
@@ -751,6 +877,19 @@ pm32:
 .f23:   mov     al, 23
         mov     esi, msg_f23
         jmp     fail32
+.f24:   mov     al, 24
+        mov     esi, msg_f24
+        jmp     fail32
+.f25:   mov     al, 25
+        mov     esi, msg_f25
+        jmp     fail32
+.f26:   mov     al, 26
+        mov     esi, msg_f26
+        jmp     fail32
+.f27p:  pop     es
+        mov     al, 27
+        mov     esi, msg_f27
+        jmp     fail32
 
 
 ; DPMITEST /B and /K: a client whose stack pointer is garbage (/B: unmapped
@@ -875,6 +1014,18 @@ clear_rmcs:
         pop     ecx
         pop     edi
         ret
+
+; check 25's real-mode procedure (0301h, CX=2): AX, DX = the words the
+; host copied above the return address
+        bits    16
+rm_words:
+        push    bp
+        mov     bp, sp
+        mov     ax, [bp + 6]
+        mov     dx, [bp + 8]
+        pop     bp
+        retf
+        bits    32
 
 ; the real-mode callback: DS:ESI = the real-mode stack, ES:EDI = the
 ; real-mode registers; returns as a RETF there would
@@ -1019,6 +1170,18 @@ msg_f21    db 'FAIL 21: exception handlers (0202h/0203h)', 13, 10, 0
 msg_f22    db 'FAIL 22: coprocessor status (0E00h)', 13, 10, 0
 msg_limit  db 'DPMITEST: the DOS VM', 39, 's DPMI memory has a limit, the machine has more', 13, 10, 0
 msg_f23    db 'FAIL 23: DPMI memory limit of a DOS VM (0501h until refused, then 0500h)', 13, 10, 0
+msg_f24    db 'FAIL 24: a specific LDT descriptor (000Dh)', 13, 10, 0
+msg_f25    db 'FAIL 25: 0301h with words of the stack copied', 13, 10, 0
+msg_wp     db 'DPMITEST: a watchpoint (0B00h) triggered on a write', 13, 10, 0
+msg_f26    db 'FAIL 26: debug watchpoints (0B00h-0B03h)', 13, 10, 0
+msg_title  db 'DPMITEST: INT 2Fh AX=168Eh sets the title its window reads', 13, 10, 0
+msg_f27    db 'FAIL 27: INT 2Fh AX=1681h/1682h/168Eh in a DOS VM', 13, 10, 0
+title27    db 'DPMITEST title', 0
+title27_len equ $ - title27
+tbuf27     times 64 db 0
+           align 2
+wpvar      dw 0
+wp_handle  dw 0
 msg_pass   db 'DPMITEST: PASS', 13, 10, 0
 nested     db 0
 handed     db 0                 ; /D
