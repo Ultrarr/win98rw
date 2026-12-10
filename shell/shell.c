@@ -14,6 +14,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <shellapi.h>
 #include "shellres.h"
 #include "../apps/dosprmpt/dosprmptres.h"     /* SHELL /T checks DOSPRMPT.DLL's title */
 
@@ -27,10 +28,14 @@
 #define HSHELL_LANGUAGE 8
 #endif
 
+#ifndef CSIDL_PROGRAMS
+#define CSIDL_PROGRAMS 2
+#endif
+
 #define SHELL_TITLE "win98rw shell"   /* tells our taskbar from another shell's */
 #define BAR_H 28            /* taskbar height, as in Windows 98 */
 #define MAX_TASKS 64
-#define MAX_CMDS 256
+#define MAX_CMDS 512
 #define IDM_FIRST 100          /* menu command ids: IDM_FIRST + index into cmds */
 #define TIMER_CLOCK 1
 #define TIMER_POLL 2
@@ -414,6 +419,17 @@ static void launch(const char *cmd)
             return;
         cmd = "COMMAND.COM";        /* no window: full screen, as before */
     }
+    /* A shortcut or a document of the Start Menu folder (a path with no
+     * arguments that is not a program): opened as Windows opens it */
+    int cl = slen(cmd);
+    if (cl > 4 && cmd[1] == ':' && !sieq(cmd + cl - 4, ".EXE") && !sieq(cmd + cl - 4, ".COM") &&
+        !sieq(cmd + cl - 4, ".BAT") && GetFileAttributesA(cmd) != INVALID_FILE_ATTRIBUTES) {
+        HMODULE sh = LoadLibraryA("SHELL32.DLL");
+        HINSTANCE (WINAPI *exec)(HWND, LPCSTR, LPCSTR, LPCSTR, LPCSTR, INT) =
+            sh ? (HINSTANCE (WINAPI *)(HWND, LPCSTR, LPCSTR, LPCSTR, LPCSTR, INT))(void *)GetProcAddress(sh, "ShellExecuteA") : NULL;
+        if (exec && (UINT_PTR)exec(bar, NULL, cmd, NULL, NULL, SW_SHOWNORMAL) > 32)
+            return;
+    }
     /* Relative program names are looked up next to SHELL.EXE first, then on
      * the PATH by CreateProcess itself. A program given with its path starts
      * in its own directory, as from a Windows 98 shortcut: games open their
@@ -461,7 +477,7 @@ static void launch(const char *cmd)
  * its EXE). */
 static HICON res_icon(int id, int size);
 static HICON item_icon(const char *cmd, int size, int menu);
-#define MAX_MICONS 96
+#define MAX_MICONS 512
 static struct { const char *cmd; HICON h; } micons[MAX_MICONS];
 static int nmicons;
 
@@ -469,6 +485,7 @@ static void menu_icon(HMENU m, const char *cmd)
 {
     if (nmicons >= MAX_MICONS) return;
     micons[nmicons].cmd = cmd;
+    micons[nmicons].h = NULL;       /* the menu was built again: from icache */
     MENUITEMINFOA mi;
     memset(&mi, 0, sizeof mi);
     mi.cbSize = sizeof mi;
@@ -478,16 +495,141 @@ static void menu_icon(HMENU m, const char *cmd)
     SetMenuItemInfoA(m, (UINT)GetMenuItemCount(m) - 1, TRUE, &mi);
 }
 
+/* icons of the Start menu's items by command, kept while the menu is
+ * built again (each time it opens: installers add shortcuts) */
+#define MAX_ICACHE 192
+static struct { char cmd[MAX_PATH]; HICON h; } icache[MAX_ICACHE];
+static int nicache;
+
+static HICON cached_icon(const char *c)
+{
+    for (int i = 0; i < nicache; i++)
+        if (sieq(icache[i].cmd, c)) return icache[i].h;
+    HICON h = c[0] == '=' ? res_icon(sieq(c + 2, "Games") ? IDI_GAMES : IDI_GROUP, 16) : item_icon(c, 16, 1);
+    if (nicache < MAX_ICACHE && slen(c) < MAX_PATH) {
+        scpy(icache[nicache].cmd, c, MAX_PATH);
+        icache[nicache++].h = h;
+    }
+    return h;
+}
+
 static void menu_icon_draw(const DRAWITEMSTRUCT *di)
 {
     int i = (int)di->itemData - 1;
     if (i < 0 || i >= nmicons) return;
-    if (!micons[i].h) {
-        const char *c = micons[i].cmd;
-        micons[i].h = c[0] == '=' ? res_icon(sieq(c + 2, "Games") ? IDI_GAMES : IDI_GROUP, 16) : item_icon(c, 16, 1);
-    }
+    if (!micons[i].h)
+        micons[i].h = cached_icon(micons[i].cmd);
     DrawIconEx(di->hDC, di->rcItem.left, di->rcItem.top + (di->rcItem.bottom - di->rcItem.top - 16) / 2,
                micons[i].h, 16, 16, 0, NULL, DI_NORMAL);
+}
+
+/* ---- the Start Menu folder ---------------------------------------------- */
+/* What installers put in the Start Menu's Programs folder (shortcuts made
+ * through IShellLink, PIFs, folders of them) shows in Programs after the
+ * entries of SHELL.INI, as in Windows 98: a folder is a submenu, a file an
+ * item without its .lnk/.pif/.url extension that the shell opens
+ * (ShellExecute). Folders first, then files, each by name. The commands
+ * and names are kept in fpool until the menu is built again. */
+static char fpool[24576];
+static int fpool_n;
+
+static char *fpool_add(const char *a, const char *b)
+{
+    int na = slen(a), nb = b ? slen(b) : 0;
+    if (fpool_n + na + nb + 1 > (int)sizeof fpool) return NULL;
+    char *p = fpool + fpool_n;
+    memcpy(p, a, na);
+    if (nb) memcpy(p + na, b, nb);
+    p[na + nb] = 0;
+    fpool_n += na + nb + 1;
+    return p;
+}
+
+/* "dir\\name" in fpool */
+static char *fpool_path(const char *dir, const char *name)
+{
+    int nd = slen(dir), nn = slen(name);
+    if (fpool_n + nd + 1 + nn + 1 > (int)sizeof fpool || nd + 1 + nn >= MAX_PATH) return NULL;
+    char *p = fpool + fpool_n;
+    memcpy(p, dir, nd);
+    p[nd] = '\\';
+    memcpy(p + nd + 1, name, nn + 1);
+    fpool_n += nd + nn + 2;
+    return p;
+}
+
+/* the length of a name without the extension the menu does not show */
+static int shown_len(const char *n)
+{
+    int l = slen(n);
+    if (l > 4 && (sieq(n + l - 4, ".lnk") || sieq(n + l - 4, ".pif") || sieq(n + l - 4, ".url")))
+        l -= 4;
+    return l;
+}
+
+static int name_before(const char *a, const char *b)
+{
+    int la = shown_len(a), lb = shown_len(b);
+    for (int i = 0;; i++) {
+        char x = i < la ? a[i] : 0, y = i < lb ? b[i] : 0;
+        if (x >= 'a' && x <= 'z') x -= 32;
+        if (y >= 'a' && y <= 'z') y -= 32;
+        if (x != y) return (unsigned char)x < (unsigned char)y;
+        if (!x) return 0;
+    }
+}
+
+static void folder_menu(HMENU m, const char *dir, int depth)
+{
+    enum { MAXN = 64 };
+    static char pat[MAX_PATH];
+    char *names[MAXN];
+    int dirs[MAXN], n = 0;
+    if (depth > 6 || slen(dir) + 4 >= MAX_PATH) return;
+    scpy(pat, dir, sizeof pat);
+    scat(pat, "\\*", sizeof pat);
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (fd.cFileName[0] == '.' || (fd.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) ||
+            sieq(fd.cFileName, "desktop.ini") || n >= MAXN)
+            continue;
+        char *nm = fpool_add(fd.cFileName, NULL);
+        if (!nm) break;
+        int isdir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        int k = n++;                    /* in order: folders, then by name */
+        while (k > 0 && (dirs[k - 1] < isdir || (dirs[k - 1] == isdir && name_before(nm, names[k - 1])))) {
+            names[k] = names[k - 1];
+            dirs[k] = dirs[k - 1];
+            k--;
+        }
+        names[k] = nm;
+        dirs[k] = isdir;
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+    for (int i = 0; i < n; i++) {
+        char *full = fpool_path(dir, names[i]);
+        if (!full) break;
+        if (dirs[i]) {
+            HMENU sub = CreatePopupMenu();
+            if (!sub) break;
+            folder_menu(sub, full, depth + 1);
+            if (GetMenuItemCount(sub) == 0)
+                AppendMenuA(sub, MF_GRAYED, 0, str(IDS_EMPTY, "(Empty)"));
+            AppendMenuA(m, MF_POPUP, (UINT_PTR)sub, names[i]);
+            menu_icon(m, "=>");
+            continue;
+        }
+        int nl = slen(names[i]);
+        if (nl > 4 && (sieq(names[i] + nl - 4, ".lnk") || sieq(names[i] + nl - 4, ".pif") ||
+                       sieq(names[i] + nl - 4, ".url")))
+            names[i][nl - 4] = 0;       /* shown without it, as Windows does */
+        int id = add_cmd(full);
+        if (id < 0) break;
+        AppendMenuA(m, MF_STRING, IDM_FIRST + id, names[i]);
+        menu_icon(m, full);
+    }
 }
 
 /* Builds a popup menu from a section; depth stops loops between sections */
@@ -515,7 +657,39 @@ static HMENU build_menu(const char *section, int depth)
             }
         }
     }
+    if (sieq(section, "Programs")) {    /* and the Start Menu's Programs folder */
+        char dir[MAX_PATH];
+        HMODULE sh = LoadLibraryA("SHELL32.DLL");
+        BOOL (WINAPI *special)(HWND, LPSTR, int, BOOL) =
+            sh ? (BOOL (WINAPI *)(HWND, LPSTR, int, BOOL))(void *)GetProcAddress(sh, "SHGetSpecialFolderPathA") : NULL;
+        if (special && special(NULL, dir, CSIDL_PROGRAMS, FALSE)) {
+            if (GetMenuItemCount(m) > 0) {
+                HANDLE h;
+                WIN32_FIND_DATAA fd;
+                char pat[MAX_PATH];
+                scpy(pat, dir, sizeof pat);
+                scat(pat, "\\*", sizeof pat);
+                int any = 0;
+                if ((h = FindFirstFileA(pat, &fd)) != INVALID_HANDLE_VALUE) {
+                    do any |= fd.cFileName[0] != '.';
+                    while (!any && FindNextFileA(h, &fd));
+                    FindClose(h);
+                }
+                if (any) AppendMenuA(m, MF_SEPARATOR, 0, NULL);
+            }
+            folder_menu(m, dir, 0);
+        }
+    }
     return m;
+}
+
+/* The Start menu, built again each time it opens */
+static HMENU start_build(void)
+{
+    ncmds = 0;
+    nmicons = 0;
+    fpool_n = 0;
+    return build_menu("Start", 0);
 }
 
 /* ---- drawing helpers ---------------------------------------------------- */
@@ -854,6 +1028,13 @@ static void open_start(void)
     RECT r;
     GetWindowRect(bar, &r);
     SetForegroundWindow(bar);
+    HMENU fresh = start_build();       /* with what installers added meanwhile */
+    if (fresh && GetMenuItemCount(fresh) > 0) {
+        if (startmenu) DestroyMenu(startmenu);
+        startmenu = fresh;
+    } else if (fresh) {
+        DestroyMenu(fresh);
+    }
     int id = TrackPopupMenu(startmenu, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD | TPM_LEFTBUTTON,
                             r.left + 2, r.top + 2, 0, bar, NULL);
     PostMessageA(bar, WM_NULL, 0, 0);
@@ -881,7 +1062,8 @@ static void task_click(int i)
 /* Driven by a timer: a top-level window must get a task button through the
  * shell hook (or polling) and lose it when destroyed, Ctrl+Esc's
  * SC_TASKLIST must open the Start menu and EndMenu close it, and the work
- * area must leave room for the bar. The strings must come from our
+ * area must leave room for the bar, a folder of the Start Menu folder must
+ * show in Programs. The strings must come from our
  * resources in the user's language, DOSPRMPT.DLL's from its own (the
  * checks compare with LoadStringA, so they pass in any language). Prints SHELL: PASS or SHELL: FAIL n to
  * the QEMU debug console (port E9h) and quits. */
@@ -919,6 +1101,48 @@ static int has_task(HWND w)
     return 0;
 }
 
+/* a submenu named name somewhere in m */
+static HMENU find_sub(HMENU m, const char *name, int depth)
+{
+    char t[128];
+    int n = GetMenuItemCount(m);
+    for (int i = 0; i < n && depth < 4; i++) {
+        HMENU sub = GetSubMenu(m, i);
+        if (!sub) continue;
+        if (GetMenuStringA(m, (UINT)i, t, sizeof t, MF_BYPOSITION) && sieq(t, name)) return sub;
+        HMENU r = find_sub(sub, name, depth + 1);
+        if (r) return r;
+    }
+    return NULL;
+}
+
+/* a folder with a PIF in the Start Menu's Programs folder shows in
+ * Programs as a submenu with "Test" in it */
+static int test_start_folder(void)
+{
+    char dir[MAX_PATH], file[MAX_PATH], t[64];
+    HMODULE sh = LoadLibraryA("SHELL32.DLL");
+    BOOL (WINAPI *special)(HWND, LPSTR, int, BOOL) =
+        sh ? (BOOL (WINAPI *)(HWND, LPSTR, int, BOOL))(void *)GetProcAddress(sh, "SHGetSpecialFolderPathA") : NULL;
+    if (!special || !special(NULL, dir, CSIDL_PROGRAMS, TRUE)) return 0;
+    scat(dir, "\\W98RW Shell Test", sizeof dir);
+    CreateDirectoryA(dir, NULL);
+    scpy(file, dir, sizeof file);
+    scat(file, "\\Test.pif", sizeof file);
+    HANDLE h = CreateFileA(file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    CloseHandle(h);
+    HMENU m = start_build();
+    HMENU sub = m ? find_sub(m, "W98RW Shell Test", 0) : NULL;
+    int ok = sub && GetMenuItemCount(sub) == 1 && GetMenuStringA(sub, 0, t, sizeof t, MF_BYPOSITION) && sieq(t, "Test");
+    if (m) DestroyMenu(m);
+    DeleteFileA(file);
+    RemoveDirectoryA(dir);
+    if (startmenu) DestroyMenu(startmenu);
+    startmenu = start_build();          /* the old one's commands were replaced */
+    return ok;
+}
+
 static void test_tick(void)
 {
     RECT r;
@@ -926,6 +1150,7 @@ static void test_tick(void)
     switch (test_step++) {
     case 0:
         if (!startmenu || GetMenuItemCount(startmenu) < 1) { test_end(1, "empty Start menu"); return; }
+        if (!test_start_folder()) { test_end(19, "the Start Menu folder is not in Programs"); return; }
         if (LoadStringA(inst, IDS_START, want, sizeof want) <= 0 ||
             LoadStringA(inst, IDS_SHELL_LAST, got, sizeof got) <= 0) {
             test_end(16, "no string resources");
@@ -1224,6 +1449,21 @@ static HICON item_icon(const char *cmd, int size, int menu)
     if (sieq(cmd, "@dos")) return res_icon(IDI_DOS, size);
     if (sieq(cmd, "@run")) return res_icon(IDI_RUN, size);
     if (sieq(cmd, "@exit")) return res_icon(IDI_SHUTDOWN, size);
+    int cl = slen(cmd);
+    if (cl > 4 && cmd[1] == ':' && (sieq(cmd + cl - 4, ".LNK") || sieq(cmd + cl - 4, ".URL") ||
+                                    sieq(cmd + cl - 4, ".TXT") || sieq(cmd + cl - 4, ".RTF") ||
+                                    sieq(cmd + cl - 4, ".HLP") || sieq(cmd + cl - 4, ".DOC"))) {
+        /* a shortcut or a document of the Start Menu folder: SHELL32's icon
+         * for it (a shortcut's is its target's) */
+        HMODULE sh = LoadLibraryA("SHELL32.DLL");
+        DWORD_PTR (WINAPI *info)(LPCSTR, DWORD, SHFILEINFOA *, UINT, UINT) =
+            sh ? (DWORD_PTR (WINAPI *)(LPCSTR, DWORD, SHFILEINFOA *, UINT, UINT))(void *)GetProcAddress(sh, "SHGetFileInfoA") : NULL;
+        SHFILEINFOA fi;
+        memset(&fi, 0, sizeof fi);
+        if (info && info(cmd, 0, &fi, sizeof fi, SHGFI_ICON | (size > 16 ? SHGFI_LARGEICON : SHGFI_SMALLICON)) && fi.hIcon)
+            return fi.hIcon;
+        return LoadIconA(NULL, (LPCSTR)IDI_APPLICATION);
+    }
     char name[MAX_PATH];
     prog_name(cmd, name, sizeof name);
     int n = slen(name);
@@ -1594,7 +1834,7 @@ void __stdcall start(void)
     if (!desk || !bar) ExitProcess(3);
 
     load_icons();
-    startmenu = build_menu("Start", 0);
+    startmenu = start_build();
 
     SystemParametersInfoA(SPI_GETWORKAREA, 0, &oldwork, 0);
     RECT work = { 0, 0, scr_w, scr_h - BAR_H };
