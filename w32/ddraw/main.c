@@ -6,6 +6,7 @@
 #include <d3d.h>
 
 int dd_trace;
+int dd_detaching;
 CRITICAL_SECTION dd_cs;
 
 /* the DirectDraw lock for drivers and helper DLLs (Direct3D) */
@@ -264,6 +265,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
     } else if (why == DLL_PROCESS_DETACH) {
         /* a program that ends without releasing gets the desktop back */
         DD_LOCK();
+        dd_detaching = 1;
         ovl_hide_all();                 /* and no overlay of its left on the screen */
         for (struct ddraw *d = all_dd; d; d = d->next)
             dd_restore_mode(d);

@@ -828,6 +828,24 @@ static int mpeg_blocks(BITMAPINFOHEADER *b, int k)
     return worst;
 }
 
+/* the ANSI functions under their plain names too, as Windows 98 exports
+ * them (programs that load AVIFIL32 themselves ask for those) */
+static void test_names(void)
+{
+    static const char *const names[][2] = {
+        { "AVIFileOpen", "AVIFileOpenA" }, { "AVIFileInfo", "AVIFileInfoA" },
+        { "AVIFileCreateStream", "AVIFileCreateStreamA" }, { "AVIStreamInfo", "AVIStreamInfoA" },
+        { "AVIStreamOpenFromFile", "AVIStreamOpenFromFileA" }, { "AVISave", "AVISaveA" },
+        { "AVISaveV", "AVISaveVA" }, { "AVIBuildFilter", "AVIBuildFilterA" },
+        { "EditStreamSetName", "EditStreamSetNameA" }, { "EditStreamSetInfo", "EditStreamSetInfoA" },
+    };
+    HMODULE m = GetModuleHandleA("AVIFIL32.DLL");
+    for (unsigned i = 0; i < sizeof names / sizeof *names; i++) {
+        FARPROC a = GetProcAddress(m, names[i][0]);
+        CHECK(a && a == GetProcAddress(m, names[i][1]), "AVIFIL32!%s", names[i][0]);
+    }
+}
+
 static void test_mpeg(void)
 {
     HMODULE dll = LoadLibraryA("MPGFILE.DLL");
@@ -1017,6 +1035,7 @@ void WINAPI start(void)
     win = CreateWindowA("AVITEST", "AVITEST", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 20, 20, 400, 300, NULL, NULL, wc.hInstance, NULL);
     pump();
     AVIFileInit();
+    test_names();
     for (unsigned i = 0; i < sizeof vidchecks / sizeof *vidchecks; i++)
         test_file(&vidchecks[i]);
     test_icm();

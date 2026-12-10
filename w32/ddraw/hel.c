@@ -296,7 +296,8 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
             disp_setmode(NULL, NULL);
             disp_owned = 0;
             void (WINAPI *dc)(int, int, int) =
-                (void *)GetProcAddress(GetModuleHandleA("USER32.DLL"), "W98RW_UserDisplayChange");
+                (void *)GetProcAddress(GetModuleHandleA("USER32.DLL"), dd_detaching ? "W98RW_UserDisplayChangePosted"
+                                                                                    : "W98RW_UserDisplayChange");
             void (WINAPI *restored)(void) =
                 (void *)GetProcAddress(GetModuleHandleA("USER32.DLL"), "W98RW_UserScreenRestored");
             if (dc) dc(0, 0, 0);

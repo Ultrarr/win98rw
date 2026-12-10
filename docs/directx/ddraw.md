@@ -49,7 +49,15 @@ whole video memory once (the DPMI mapping is shared by all processes).
 While DirectDraw has a mode set, GDI draws into a shadow buffer and does
 not touch the DAC; `DispSetMode(NULL)` gives the screen back, and USER32
 (`W98RW_UserDisplayChange`, `W98RW_UserScreenRestored`) resizes the
-desktop, sends `WM_DISPLAYCHANGE` and repaints.
+desktop, sends `WM_DISPLAYCHANGE` and repaints. Every mode change
+(`SetDisplayMode`, giving the screen back, `ChangeDisplaySettings`) sends
+`WM_DISPLAYCHANGE` to the calling thread's top-level windows before it
+returns, as Windows 98 does, and posts it to the other threads' windows.
+Programs rely on the order: Age of Wonders' DirectDraw wrapper raises a
+flag around its own `SetDisplayMode` and leaves full screen on a
+`WM_DISPLAYCHANGE` that comes without it. When a program ends without
+releasing DirectDraw, the screen comes back from `DLL_PROCESS_DETACH` with
+every `WM_DISPLAYCHANGE` posted (its window procedures may be gone).
 
 GDI's desktop can be 8, 16, 24 or 32 bpp (`disp.c`): the mode named in
 `HKLM\Config\0001\Display\Settings` (`Resolution`, `BitsPerPixel`,

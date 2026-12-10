@@ -70,6 +70,7 @@ how everything is built and tested. What is done and what is left:
 | 78000000 | MSVCRT.DLL (in process memory) |
 | 78100000 | CRTDLL.DLL (forwarders to MSVCRT.DLL) |
 | B8000000–BFFFFFFF | shared area of the system DLLs, one copy for all processes; shared heap and shared memory blocks from B8000000, the DLLs at the top |
+| BF330000 | MPR.DLL |
 | BF340000, BF350000, BF360000, BF370000 | OLEDLG.DLL, NTDLL.DLL, RPCRT4.DLL, IMM32.DLL |
 | BF380000, BF390000, BF3A0000, BF3B0000 | OLEAUT32.DLL, CFGMGR32.DLL, SETUPAPI.DLL, SHLWAPI.DLL |
 | BF3C0000, BF3D0000, BF3E0000, BF3F0000 | OLE32.DLL, WINSPOOL.DRV, VERSION.DLL, WSOCK32.DLL |
@@ -199,6 +200,7 @@ is no longer shared.
 | `ntdll/` | `NTDLL.DLL` | the few `Rtl` functions programs built for both Windows lines import (memory functions; `RtlUnwind` forwarded to KERNEL32) |
 | `rpcrt4/` | `RPCRT4.DLL` | the RPC run time without a network: UUID functions and the proxy/stub DLL entry points of MIDL's `dlldata.c` (nothing is marshalled) |
 | `imm32/` | `IMM32.DLL` | the Input Method Manager of a system without input method editors |
+| `mpr/` | `MPR.DLL` | the WNet functions of a system without a network client |
 | `shdocvw/` | `SHDOCVW.DLL`, `SHDOCVW.INF` | the WebBrowser control (`Shell.Explorer`) as a stub: it embeds in place in a container's window, shows an empty white page, takes Navigate and reports the page complete (`NavigateComplete2`, `DocumentComplete`); there is no HTML engine and no network. `SHDOCVW.INF` registers the classes and ProgIDs, installed by `DRVINST /S DefaultInstall` |
 | `w16run/` | `W16RUN.EXE` | the process of a 16-bit Windows program: KERNEL32's `CreateProcess` starts it for an NE `.EXE`, and it hands the program to W16HOST as a Win16 task (`w16/task16.c`) |
 | `w98ttf/` | `W98TTF.DLL` | TrueType glyphs for GDI32: FreeType's TrueType driver, SFNT tables and monochrome rasterizer (fetched by `scripts/freetype.sh`), with `ttf.c` the glue and `ttlibc.c` the C functions FreeType needs; loaded at the first TrueType glyph ([NLS.md](NLS.md#truetype)) |

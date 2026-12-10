@@ -1017,8 +1017,11 @@ static void t_hal(IDirectDraw *dd)
 static int got_activateapp = -1;
 static IDirectDrawSurface *app_primary;
 static HRESULT app_restore = 1;
+static LPARAM display_change;           /* the last WM_DISPLAYCHANGE's size */
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
+    if (m == WM_DISPLAYCHANGE && h == win)
+        display_change = lp;
     if (m == WM_ACTIVATEAPP && h == win) {
         got_activateapp = (int)wp;
         /* as games do: restore the surfaces when the program comes back;
@@ -1181,8 +1184,14 @@ void __stdcall start(void)
     /* full screen */
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN), DD_OK);
     IDirectDrawSurface *old = mk_primary(dd, 0);
+    display_change = 0;
     HR(IDirectDraw_SetDisplayMode(dd, 640, 480, 16), DD_OK);
     if (desk_w != 640 || desk_h != 480 || desk_bpp != 16) {
+        /* sent to the calling thread's windows before SetDisplayMode
+         * returns, as on Windows 98 (Age of Wonders leaves full screen on
+         * one that comes later) */
+        CHECK(display_change == MAKELPARAM(640, 480), "WM_DISPLAYCHANGE during SetDisplayMode: %x",
+              (unsigned)display_change);
         HR(IDirectDrawSurface_IsLost(old), DDERR_SURFACELOST);
         HR(IDirectDrawSurface_Restore(old), DDERR_WRONGMODE);
     }

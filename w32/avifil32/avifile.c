@@ -1107,3 +1107,21 @@ EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID c, REFIID id, void **out)
 }
 
 EXPORT HRESULT WINAPI DllCanUnloadNow(void) { return dll_refs ? S_FALSE : S_OK; }
+
+/* Windows 98's AVIFIL32 also exports the ANSI functions under their plain
+ * names (AVIFileInfo is AVIFileInfoA, and so on), from before the A/W
+ * split. Programs that load the DLL themselves ask for those names: the
+ * video player of Age of Wonders (Delphi) gives up on the DLL when
+ * GetProcAddress misses one. */
+__asm__(".section .drectve\n"
+        ".ascii \" -export:AVIFileOpen=AVIFileOpenA@16\"\n"
+        ".ascii \" -export:AVIFileInfo=AVIFileInfoA@12\"\n"
+        ".ascii \" -export:AVIFileCreateStream=AVIFileCreateStreamA@12\"\n"
+        ".ascii \" -export:AVIStreamInfo=AVIStreamInfoA@12\"\n"
+        ".ascii \" -export:AVIStreamOpenFromFile=AVIStreamOpenFromFileA@24\"\n"
+        ".ascii \" -export:AVISave=AVISaveA\"\n"
+        ".ascii \" -export:AVISaveV=AVISaveVA@24\"\n"
+        ".ascii \" -export:AVIBuildFilter=AVIBuildFilterA@12\"\n"
+        ".ascii \" -export:EditStreamSetName=EditStreamSetNameA@8\"\n"
+        ".ascii \" -export:EditStreamSetInfo=EditStreamSetInfoA@12\"\n"
+        ".text\n");

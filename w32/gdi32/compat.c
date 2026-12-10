@@ -165,6 +165,8 @@ EXPORT UINT WINAPI GetEnhMetaFilePaletteEntries(HENHMETAFILE m, UINT n, LPPALETT
 EXPORT UINT WINAPI GetEnhMetaFileBits(HENHMETAFILE m, UINT n, LPBYTE b) { return 0; }
 EXPORT HENHMETAFILE WINAPI SetEnhMetaFileBits(UINT n, const BYTE *b) { return NULL; }
 EXPORT BOOL WINAPI PlayEnhMetaFile(HDC dc, HENHMETAFILE m, const RECT *r) { return FALSE; }
+EXPORT HENHMETAFILE WINAPI CopyEnhMetaFileA(HENHMETAFILE m, LPCSTR file) { return NULL; }
+EXPORT UINT WINAPI GetEnhMetaFileDescriptionA(HENHMETAFILE m, UINT n, LPSTR d) { return GDI_ERROR; }
 EXPORT HENHMETAFILE WINAPI SetWinMetaFileBits(UINT n, const BYTE *b, HDC ref, const METAFILEPICT *mp) { return NULL; }
 EXPORT UINT WINAPI GetWinMetaFileBits(HENHMETAFILE m, UINT n, LPBYTE b, INT mode, HDC ref) { return 0; }
 EXPORT HMETAFILE WINAPI GetMetaFileA(LPCSTR file) { return NULL; }
