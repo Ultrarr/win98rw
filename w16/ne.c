@@ -486,7 +486,13 @@ struct w16mod *w16_load(const char *path)
     if (!(m = slot()))
         return 0;
     *m = tmp;
-    strncpy_(m->path, path, sizeof m->path);
+    /* the full path, as Windows keeps it for GetModuleFileName: programs
+     * take their source directory from it (an InstallShield 3 SETUP.EXE
+     * started as KEEPER\WINSETUP\ENGLISH\SETUP.EXE from D:\ passes it on
+     * to its 32-bit engine, which wrote it to Dungeon Keeper's KEEPER.CFG) */
+    char full[MAX_PATH];
+    DWORD fl = GetFullPathNameA(path, sizeof full, full, NULL);
+    strncpy_(m->path, fl && fl < sizeof full && fl < sizeof m->path ? full : path, sizeof m->path);
     m->flags = h16(m, NE_FLAGS);
     m->nseg = h16(m, NE_NSEG);
     m->autods = h16(m, NE_AUTODATA);

@@ -6,7 +6,9 @@
 ; (DE0Ch), with a page from the server's protected-mode entry on the way,
 ; many times while the timer ticks. Last, a second VM (INT 2Fh AX=D901h):
 ; VCPI is not there for it, nor for us while it runs.
-; Usage: VCPITEST [/T]. Exit code = number of the failed check, 0 = pass.
+; VCPITEST /W, in a DOS window (DOSPRMPT /T): VCPI is not there; the
+; kernel holds the program at its question until the window answers no.
+; Usage: VCPITEST [/T] [/W]. Exit code = number of the failed check, 0 = pass.
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -46,6 +48,17 @@ start:
         shl     eax, 4
         mov     [base], eax
         mov     [v86_seg], cs
+        call    parse_w
+        cmp     byte [window], 0
+        je      .full
+        VCPI    0                       ; held until the window says no
+        cmp     ah, 84h
+        CHECK   ne, 10
+        mov     si, msg_win
+        call    print
+        xor     al, al
+        jmp     finish
+.full:
 
         ; 1: presence, version 1.0
         VCPI    0
@@ -276,6 +289,25 @@ child:
 .hang:  hlt
         jmp     .hang
 
+; /W in the command line -> [window]
+parse_w:
+        mov     si, 81h
+        movzx   cx, byte [80h]
+.n:     jcxz    .e
+        lodsb
+        dec     cx
+        cmp     al, '/'
+        jne     .n
+        jcxz    .e
+        lodsb
+        dec     cx
+        or      al, 20h
+        cmp     al, 'w'
+        jne     .n
+        mov     byte [window], 1
+        jmp     .n
+.e:     ret
+
 ; ------------------------------------------------------- protected mode
 ; our GDT (code and data based at us, 16-bit; the server's three; a TSS),
 ; IDT (empty: interrupts stay off) and the switch structure
@@ -359,6 +391,8 @@ msg_f6     db 'FAIL 6: protected-mode interface', 13, 10, 0
 msg_f7     db 'FAIL 7: switch to protected mode and back', 13, 10, 0
 msg_f8     db 'FAIL 8 (0): protected mode: CR3, a page or registers', 13, 10, 0
 msg_f9     db 'FAIL 9: VCPI with a second VM', 13, 10, 0
+msg_f10    db 'FAIL 10: VCPI in a DOS window', 13, 10, 0
+msg_win    db 'VCPITEST: no VCPI in a DOS window: PASS', 13, 10, 0
 msg_pass   db 'VCPITEST: PASS (protected mode and back 200 times)', 13, 10, 0
 
            align 8
@@ -400,6 +434,7 @@ v86_seg    dw 0
 rounds     dw 0
 nvms       dw 0
 pm_did     db 0
+window     db 0
            align 4
 tss:       times 104 db 0
 

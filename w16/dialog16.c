@@ -454,6 +454,14 @@ void w16_class_forget(const char *name)
             cls[i].name[0] = 0;
 }
 
+segptr w16_class_proc_of(const char *name)
+{
+    for (int i = 0; i < NCLS; i++)
+        if (cls[i].name[0] && !stricmp_(cls[i].name, name))
+            return cls[i].proc;
+    return 0;
+}
+
 static int wnd_slot(HWND h)
 {
     for (int i = 0; i < NWND; i++)

@@ -62,6 +62,39 @@ static HANDLE file(u16 h)
     return 0;
 }
 
+/* The same handles for KERNEL's _lopen, OpenFile, _lread... and LZ:
+ * a 16-bit C runtime mixes them with its own INT 21h calls and checks a
+ * handle against its table of 20 (InstallShield's filelength) */
+HANDLE w16_file(u16 h)
+{
+    HANDLE w = file(h);
+    return w ? w : INVALID_HANDLE_VALUE;
+}
+
+u16 w16_file_new(HANDLE w)
+{
+    if (w == INVALID_HANDLE_VALUE || !w)
+        return 0xFFFF;
+    for (int i = 0; i < NFH; i++)
+        if (!fh[i]) {
+            fh[i] = w;
+            return (u16)(FH0 + i);
+        }
+    w16_log("dos16: no free DOS file handle");
+    CloseHandle(w);
+    return 0xFFFF;
+}
+
+int w16_file_close(u16 h)
+{
+    HANDLE w = file(h);
+    if (!w)
+        return 0;
+    CloseHandle(w);
+    fh[h - FH0] = 0;
+    return 1;
+}
+
 static int new_handle(struct w16frame *f, HANDLE w)
 {
     for (int i = 0; i < NFH; i++)

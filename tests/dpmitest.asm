@@ -6,7 +6,8 @@
 ; In a DOS window it also checks that the program got at least 470 KiB of
 ; conventional memory (check 17), and starts a copy of itself that becomes
 ; a DPMI client too while this one waits in real mode (check 18, a nested
-; client: /N makes the copy exit with code 42 once in protected mode).
+; client: /N makes the copy exit with code 42 once in protected mode), and
+; that a freed block comes back at its address (check 19).
 ; Usage: DPMITEST [/T]. Exit code = number of the failed check, 0 = pass.
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
@@ -496,6 +497,37 @@ pm32:
         mov     esi, msg_nest
         call    print32
 
+        ; 19: a block freed and allocated again with the same size comes
+        ; back at the same address, as from Windows 98's host (Fallout's
+        ; HMI sound driver goes on using a freed music buffer)
+        call    alloc64k                ; A, and B above it
+        jc      .f19
+        mov     [blk_lin], ebx
+        push    dword [mem_handle]
+        call    alloc64k
+        pop     dword [blk_a]
+        jc      .f19
+        push    dword [mem_handle]      ; B's handle
+        mov     eax, [blk_a]
+        mov     [mem_handle], eax
+        call    free_blk                ; A goes
+        jc      .f19b
+        call    alloc64k                ; and comes back where it was
+        jc      .f19b
+        push    ebx
+        call    free_blk
+        pop     ebx
+        pop     dword [mem_handle]
+        jc      .f19
+        push    ebx
+        call    free_blk                ; B
+        pop     ebx
+        jc      .f19
+        cmp     ebx, [blk_lin]
+        jne     .f19
+        mov     esi, msg_reuse
+        call    print32
+
 .pass:  mov     esi, msg_pass
         call    print32
         mov     ax, 4C00h               ; exit straight from protected mode
@@ -527,6 +559,10 @@ pm32:
         jmp     fail32
 .f18:   mov     al, 18
         mov     esi, msg_f18
+        jmp     fail32
+.f19b:  pop     dword [mem_handle]
+.f19:   mov     al, 19
+        mov     esi, msg_f19
         jmp     fail32
 
 
@@ -599,6 +635,29 @@ vbios:
         mov     edi, rmcs
         int     31h
         pop     es
+        ret
+
+; 64 KiB through 0501h: EBX = its linear address, the handle in
+; mem_handle; CF on error
+alloc64k:
+        mov     ax, 0501h
+        mov     bx, 1
+        xor     cx, cx
+        int     31h
+        jc      .x
+        mov     [mem_handle], di
+        mov     [mem_handle+2], si
+        shl     ebx, 16
+        mov     bx, cx
+        clc                             ; SHL left a bit of EBX in CF
+.x:     ret
+
+; the block of mem_handle back (0502h); CF on error
+free_blk:
+        mov     ax, 0502h
+        mov     di, [mem_handle]
+        mov     si, [mem_handle+2]
+        int     31h
         ret
 
 ; INT 21h with the registers in rmcs (0300h)
@@ -738,6 +797,10 @@ msg_vbios  db 'INT 10h through 0302h sets a mode the DOS window shows', 13, 10, 
 msg_f16    db 'FAIL 16: INT 10h through 0302h in a DOS window', 13, 10, 0
 msg_nest   db 'DPMITEST: a nested client ran', 13, 10, 0
 msg_f18    db 'FAIL 18: a nested client (a DPMI program started by a client)', 13, 10, 0
+msg_reuse  db 'DPMITEST: a freed block comes back at its address', 13, 10, 0
+msg_f19    db 'FAIL 19: a block allocated again after 0502h is somewhere else', 13, 10, 0
+blk_lin    dd 0
+blk_a      dd 0
 msg_pass   db 'DPMITEST: PASS', 13, 10, 0
 nested     db 0
 exec_tail  db 3, ' /N', 13

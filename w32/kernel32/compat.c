@@ -1170,6 +1170,13 @@ EXPORT BOOL WINAPI SetupComm(HANDLE h, DWORD in, DWORD out) { (void)h; (void)in;
 EXPORT BOOL WINAPI PurgeComm(HANDLE h, DWORD f) { (void)h; (void)f; return not_comm(); }
 EXPORT BOOL WINAPI EscapeCommFunction(HANDLE h, DWORD f) { (void)h; (void)f; return not_comm(); }
 EXPORT BOOL WINAPI ClearCommError(HANDLE h, LPDWORD e, LPCOMSTAT st) { (void)h; (void)e; (void)st; return not_comm(); }
+EXPORT BOOL WINAPI SetCommMask(HANDLE h, DWORD m) { (void)h; (void)m; return not_comm(); }
+EXPORT BOOL WINAPI GetCommMask(HANDLE h, LPDWORD m) { (void)h; (void)m; return not_comm(); }
+EXPORT BOOL WINAPI WaitCommEvent(HANDLE h, LPDWORD m, LPOVERLAPPED o) { (void)h; (void)m; (void)o; return not_comm(); }
+EXPORT BOOL WINAPI GetCommModemStatus(HANDLE h, LPDWORD m) { (void)h; (void)m; return not_comm(); }
+EXPORT BOOL WINAPI TransmitCommChar(HANDLE h, char c) { (void)h; (void)c; return not_comm(); }
+EXPORT BOOL WINAPI SetCommBreak(HANDLE h) { (void)h; return not_comm(); }
+EXPORT BOOL WINAPI ClearCommBreak(HANDLE h) { (void)h; return not_comm(); }
 
 /* The global atom table: one for all processes (KERNEL32's data is
  * shared). Atoms C000h up; integer atoms ("#123" or below C000h) are

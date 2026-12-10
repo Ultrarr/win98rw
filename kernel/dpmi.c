@@ -821,9 +821,18 @@ static u32 shared_take(u32 npages)
     return range_take(&H->shared_next, SHARED_DYN_BASE, SHARED_DYN_END, npages);
 }
 
-/* Next free client range of npages pages, with an unmapped guard page. */
+/* Next free client range of npages pages, with an unmapped guard page.
+ * A DOS VM's client gets the lowest range that fits (first fit), so a
+ * block freed and allocated again with the same size comes back at the
+ * same address, as from Windows 98's DPMI host: Fallout's DOS version
+ * frees its music stream buffers (0502h) and makes new ones while the
+ * HMI sound driver may still hold a pointer into the old ones. */
 static u32 lin_take(u32 npages)
 {
+    if (DOSHOST) {
+        u32 at = CLIENT_LIN_BASE;
+        return range_take(&at, CLIENT_LIN_BASE, CLIENT_LIN_END, npages);
+    }
     return range_take(&LIN_NEXT, CLIENT_LIN_BASE, CLIENT_LIN_END, npages);
 }
 
@@ -1351,6 +1360,11 @@ static int exc_push(struct regs *r, u32 vec)
  *         than slack ms after ms: KERNEL32 does not make it then.
  *   31Dh  thread EBX gets priority ECX (1-31, 8 normal: Win32's levels),
  *         which decides who runs when a quantum ends (see MAX_CT)
+ *   309h  the registers of thread EBX (not the caller) to (ECX = 0) or
+ *         from (ECX = 1) the struct exc_block at DS:EDX (KERNEL32's
+ *         GetThreadContext / SetThreadContext of a suspended thread).
+ *         Writing sets the general registers, EIP, ESP and the flags of
+ *         EXC_FLAGS; the segment registers stay
  *   31Eh  INT 21h from 16-bit code segments of the current address space
  *         goes to CX:EDX (CX = 0: as everyone's), before the vectors of
  *         0205h: W16HOST translates the DOS calls of Win16 DLLs there, as
@@ -1520,6 +1534,27 @@ static void as_vendor_call(struct regs *r)
         H->as_tab[H->cur_as].i21_off = r->edx;
         r->eax = 0;
         return;
+    case 0x309: {
+        struct exc_block *b = (struct exc_block *)ptr((u16)r->ds, r->edx);
+        if (a >= H->ct_cap || a == H->ct_cur || H->cts[a].state == CT_FREE ||
+            !user_range((uptr)b, sizeof *b) || (r->ecx == 0 && !user_writable((uptr)b, sizeof *b)))
+            break;
+        struct regs *t = &H->cts[a].regs;
+        if (r->ecx == 0) {
+            b->vec = b->err = b->cr2 = 0;
+            b->eax = t->eax; b->ebx = t->ebx; b->ecx = t->ecx; b->edx = t->edx;
+            b->esi = t->esi; b->edi = t->edi; b->ebp = t->ebp; b->esp = t->esp;
+            b->eip = t->eip; b->eflags = t->eflags;
+            b->cs = t->cs; b->ss = t->ss; b->ds = t->ds; b->es = t->es; b->fs = t->fs; b->gs = t->gs;
+        } else {
+            t->eax = b->eax; t->ebx = b->ebx; t->ecx = b->ecx; t->edx = b->edx;
+            t->esi = b->esi; t->edi = b->edi; t->ebp = b->ebp; t->esp = b->esp;
+            t->eip = b->eip;
+            t->eflags = (t->eflags & ~EXC_FLAGS) | (b->eflags & EXC_FLAGS) | EFL_IF;
+        }
+        r->eax = 0;
+        return;
+    }
     case 0x31D:
         if (a >= H->ct_cap || H->cts[a].state == CT_FREE || r->ecx < 1 || r->ecx > 31) break;
         H->cts[a].prio = (u8)r->ecx;

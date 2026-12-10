@@ -603,6 +603,7 @@ struct proc *proc_spawn(const char *path, const char *cmd)
     p->as_live = 1;
     p->pid = 0x100000 | (++gen & 0xFFF) << 8 | (u32)(p - procs);
     p->exit_code = STILL_ACTIVE;
+    p->parent = me->pid;
     for (u32 i = 0; i < 3; i++)
         p->std_h[i] = me->std_h[i];     /* inherited: the same handles */
     p->env = env;

@@ -547,5 +547,5 @@ Left:
   offline game machines.
 - **VCPI** only for a DOS program that has the machine (no desktop, no
   other VM), as Windows 98's MS-DOS mode; never in DOS windows, where
-  Windows 98 has none either ([VCPI.md](VCPI.md)). Next: a DOS window
-  whose program asks for VCPI ends the desktop and runs it instead.
+  Windows 98 has none either ([VCPI.md](VCPI.md)); a program that asks
+  for it in a window runs in MS-DOS mode (the desktop ends and comes back).

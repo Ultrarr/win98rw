@@ -668,7 +668,7 @@ static void alt_tab(int back)
     if (t->iconic)
         ShowWindow(t->h, SW_RESTORE);
     else
-        activate(t, 0);
+        activate(t, ACT_USER);
 }
 
 /* The kernel's keyboard state (vendor API 412h, kernel/input.c): which
@@ -742,6 +742,10 @@ static void key_up(int dik)
 static void key_down(int dik, int vk, int sys, LPARAM lp)
 {
     struct wnd *t = key_target();
+    if (t) {
+        fg_input_pid = t->pid;
+        fg_input_ms = GetTickCount();
+    }
     if (held[dik].vk && held[dik].vk != vk)
         key_up(dik);
     post(t ? t->h : NULL, sys ? WM_SYSKEYDOWN : WM_KEYDOWN, (WPARAM)vk, lp | (held[dik].vk ? 0x40000000 : 0));
@@ -1226,10 +1230,12 @@ static void mouse_event_at(int x, int y, int ev, int buttons)
         struct wnd *top = t;
         while (top->style & WS_CHILD)
             top = top->parent;
+        fg_input_pid = top->pid;
+        fg_input_ms = GetTickCount();
         if (top != desktop && top != active_w && !capture_w) {
             LRESULT a = SendMessageA(t->h, WM_MOUSEACTIVATE, (WPARAM)top->h, MAKELPARAM(hit, m));
             if (a == MA_ACTIVATE || a == MA_ACTIVATEANDEAT)
-                activate(top, 1);
+                activate(top, ACT_CLICK | ACT_USER);
             if (a == MA_ACTIVATEANDEAT || a == MA_NOACTIVATEANDEAT)
                 return;
         }

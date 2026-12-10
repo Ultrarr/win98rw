@@ -225,6 +225,7 @@ struct surface {
 struct palette {
     IDirectDrawPalette iface;
     LONG ref;
+    int attached;                   /* surfaces it is set on (each holds one ref) */
     struct ddraw *dd;
     IUnknown *dd_iface;
     DWORD caps;
@@ -280,6 +281,8 @@ void ovl_hide_all(void);                            /* a mode change */
 /* palette.c */
 HRESULT pal_create(struct ddraw *dd, int ver, DWORD flags, const PALETTEENTRY *e, IDirectDrawPalette **out);
 struct palette *pal_from(IDirectDrawPalette *p);
+void pal_attach(struct palette *p);
+void pal_detach(struct palette *p);
 void pal_to_dac(struct palette *p, const DDGAMMARAMP *ramp);
 
 /* clipper.c */
