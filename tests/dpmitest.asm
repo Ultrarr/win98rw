@@ -11,7 +11,8 @@
 ; DPMI memory has a limit (check 23). Everywhere it also checks that a
 ; timer IRQ chained to the host keeps registers and flags (20), exception
 ; handlers (21) and the coprocessor status (22).
-; Usage: DPMITEST [/T]. Exit code = number of the failed check, 0 = pass.
+; Usage: DPMITEST [/T] [/D]. /D: in VM 1 that the desktop handed over (DRUNTEST),
+; also checks 14 and 15. Exit code = number of the failed check, 0 = pass.
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -40,7 +41,11 @@ start:
         jne     .notn
         mov     byte [nested], 1
         jmp     .sw
-.notn:  cmp     al, 'b'
+.notn:  cmp     al, 'd'                 ; /D: VM 1 that the desktop handed over
+        jne     .notd
+        mov     byte [handed], 1
+        jmp     .sw
+.notd:  cmp     al, 'b'
         jne     .sw
         mov     byte [badstack], 1
 .sw_done:
@@ -467,7 +472,11 @@ pm32:
         mov     ax, 1683h               ; in a DOS VM (not the system VM):
         int     2Fh
         cmp     bx, 1
-        je      .pass
+        jne     .dosvm
+        cmp     byte [handed], 0        ; VM 1 that the desktop handed to us
+        je      .pass                   ; (/D, DRUNTEST): checks 14 and 15,
+        jmp     .c14                    ; real-mode IRQs and callbacks go up
+.dosvm:
         ; 16: in a DOS window, INT 10h passed on as a call of its vector
         ; (0302h, as DOS/4GW does) still reaches the window: mode 13h is
         ; shown there. Done before the messages DOSPRMPT looks for, as
@@ -546,7 +555,7 @@ pm32:
         mov     esi, msg_limit
         call    print32
 
-        mov     dword [ticks], 0        ; 14: a timer IRQ while the client is
+.c14:   mov     dword [ticks], 0        ; 14: a timer IRQ while the client is
         mov     ax, 0204h               ; in real mode reaches its protected-
         mov     bl, 08h                 ; mode handler (and chains to the BIOS)
         int     31h
@@ -622,6 +631,8 @@ pm32:
         jc      .f15
         mov     esi, msg_cb
         call    print32
+        cmp     byte [handed], 0
+        jne     .pass
 
         ; 18: a copy of this program, started from protected mode through
         ; 0300h, enters protected mode while this client waits in real
@@ -1010,6 +1021,7 @@ msg_limit  db 'DPMITEST: the DOS VM', 39, 's DPMI memory has a limit, the machin
 msg_f23    db 'FAIL 23: DPMI memory limit of a DOS VM (0501h until refused, then 0500h)', 13, 10, 0
 msg_pass   db 'DPMITEST: PASS', 13, 10, 0
 nested     db 0
+handed     db 0                 ; /D
 exec_tail  db 3, ' /N', 13
 execpb     dw 0, exec_tail, 0, exec_fcb, 0, exec_fcb, 0
 exec_fcb   times 16 db 0

@@ -3,7 +3,8 @@
  * comes back when the program ends.
  *   - a window, a second thread and 3 MiB of memory (random, text,
  *     zeros) are what the desktop has;
- *   - DPMITEST.COM /T (a 32-bit DPMI client) runs through CreateProcess,
+ *   - DPMITEST.COM /T /D (a 32-bit DPMI client; /D: with the real-mode
+ *     IRQ and callback checks a DOS VM has) runs through CreateProcess,
  *     with the image where the kernel chooses (W98RW_DOSRUN=AUTO), then on
  *     disk (DISK), then in memory (RAM);
  *   - each time: the program's exit code is 0, the handover happened,
@@ -113,7 +114,7 @@ static void handover(const char *mode, int want_disk)
     u32 h = sum();
     LONG t0 = ticks;
     DWORD ms = GetTickCount();
-    DWORD code = run("DPMITEST.COM /T", in);
+    DWORD code = run("DPMITEST.COM /T /D", in);
     ms = GetTickCount() - ms;
     CHECK(code == 0, "DPMITEST failed with %lu (%s)", code, mode ? mode : "default");
     CHECK((in[0] & 1) && in[6] == count0 + 1, "no handover (flags %lx, count %lu)", in[0], in[6]);

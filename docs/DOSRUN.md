@@ -55,6 +55,18 @@ The program runs alone: it has the DPMI host, the free memory, the
 interrupts and the ports. Its files go through the kernel's disk driver
 as any DOS program's do.
 
+As in a DOS window's host (below), an IRQ that comes while the program
+is in real mode and is hooked in protected mode goes up to its handler,
+and real-mode callbacks (INT 31h AX=0303h/0304h) work; the desktop's own
+client has neither. Without 0303h, DOS/4GW passes real-mode interrupts up
+by switching modes itself, with LGDT in V86 mode, which V86 mode does not
+allow (Duke Nukem 3D's sound and keyboard).
+
+INT 10h AX=4F09h (set palette data) through 0300h/0302h that the video
+BIOS does not answer is done by the host through the VGA DAC ports.
+SeaVGABIOS 1.16 (QEMU 8) and VBE 1.2 BIOSes have no 4F09h, and Duke
+Nukem 3D's VESA modes set their colours with it alone.
+
 When the real-mode call that started it returns (the program has ended,
 and with it anything it ran), `dosrun_back`:
 
