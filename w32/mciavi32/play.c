@@ -404,7 +404,7 @@ again:
         snd_feed(&s, a->as);
     for (;;) {
         pump_windows(a);
-        if (a->stop) {
+        if (a->stop || (a->flags & MCI_WAIT && mciDriverYield(a->id))) {  /* the break key ends a wait */
             result = MCI_NOTIFY_ABORTED;
             break;
         }

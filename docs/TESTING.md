@@ -265,7 +265,10 @@ RIFF RMID): an E6, 0.6 s, from a small SNDTEST.MID it writes; the log
 shows `SNDTEST: MIDI stream and MCI sequencer played`. Through MCI
 `waveaudio` (PCM .WAV files): 0.4 s and 0.2 s of a 1400 Hz tone, and
 `SNDTEST: MCI wave audio played`. AVI files play through the `avivideo`
-driver (see "Video" below); CD audio through MCI is not there yet.
+driver (see "Video" below). CD audio through MCI (`cdaudio`) is checked
+by CDW32 on the system images' CD (see the IFS run): QEMU's drive has one
+data track and no audio, so the checks are the table of contents, the
+time formats and a silent play that ends after its length.
 
 ### PC speaker
 

@@ -45,6 +45,7 @@ extern struct atapi_dev atapi[ATAPI_MAX];
 extern u32 atapi_count;
 /* 0, or the sense key << 16 | ASC << 8 | ASCQ (2 = not ready, 6 = the disc changed) */
 u32 atapi_read(u32 i, u32 lba, u32 n, void *buf);   /* n 2048-byte blocks */
+u32 atapi_audio(u32 i, const u8 *cdb, void *buf, u32 len);   /* CD audio commands (ata.c) */
 u32 atapi_toc(u32 i, void *buf, u32 len);   /* READ TOC, MSF (format 0) */
 u32 atapi_ready(u32 i);             /* TEST UNIT READY, and the capacity then */
 

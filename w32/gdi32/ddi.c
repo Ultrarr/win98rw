@@ -5,9 +5,12 @@
  * (the mapping is in the shared arena, as GDI32 is, so every process uses
  * the same one) and sets modes through the video BIOS.
  *
- * While DirectDraw has the display, GDI keeps drawing, but into a shadow
- * buffer of the desktop's size, and leaves the DAC alone; when DirectDraw
- * gives the display back, USER32 sets GDI's mode again and repaints.
+ * While DirectDraw has the display in a linear mode of 8, 16, 24 or 32
+ * bits, GDI draws on the screen in that mode, as in Windows 98 (a game's
+ * GDI menu or message box shows over its full-screen mode). In Mode X,
+ * mode 13h and other depths GDI keeps drawing, but into a shadow buffer of
+ * the desktop's size, and leaves the DAC alone. When DirectDraw gives the
+ * display back, USER32 sets GDI's mode again and repaints.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
@@ -18,6 +21,7 @@ struct w98rw_mode vbe_modes[MAX_MODES];
 int vbe_nmodes;
 u16 vbe_ver;
 int dd_owned;
+int dd_follow;
 static int scanned;
 static u32 vram_bytes;                  /* VBE total memory */
 static struct { u32 phys; u8 *lin; } maps[2];
@@ -297,6 +301,14 @@ EXPORT BOOL WINAPI W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_di
     if (!m) {
         if (!dd_owned)
             return TRUE;
+        if (dd_follow) {
+            disp_unfollow();
+            dd_follow = 0;
+            dd_owned = 0;
+            cur_mode = NULL;
+            cursor_update();
+            return TRUE;            /* USER32's W98RW_UserScreenRestored sets GDI's mode */
+        }
         screen.bits = desk_bits;
         mem_free(shadow);
         shadow = NULL;
@@ -316,6 +328,19 @@ EXPORT BOOL WINAPI W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_di
     u8 *fb = vbe_map(k);
     if (!fb)
         return FALSE;
+    if ((!dd_owned || dd_follow) && disp_follow(k)) {
+        dd_owned = dd_follow = 1;
+        cursor_update();
+        mem_free(mx_shadow);
+        mx_shadow = NULL;
+        fb = screen.bits;
+        goto mode_is_set;
+    }
+    if (dd_follow) {                    /* one GDI cannot draw in: a shadow from here */
+        disp_unfollow();
+        dd_follow = 0;
+        dd_owned = 0;
+    }
     if (!dd_owned) {
         if (screen.is_screen) {
             cursor_hide();
@@ -356,6 +381,7 @@ EXPORT BOOL WINAPI W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_di
         }
     }
     dac_vga = !(k->flags & W98RW_MODE_NOVGA);
+mode_is_set:
     cur_mode = k;
     memset(&cur, 0, sizeof cur);
     cur.w = k->w; cur.h = k->h; cur.bpp = k->bpp; cur.pitch = (int)k->pitch;
@@ -363,6 +389,8 @@ EXPORT BOOL WINAPI W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_di
     cur.fb = fb;
     cur.vram_size = vram_of(k);
     cur.flags = W98RW_DISP_DD;
+    if (dd_follow)
+        cur.flags |= W98RW_DISP_GDI;
     if (k->flags & W98RW_MODE_X)
         cur.flags |= W98RW_DISP_SHADOW;
     else if (!(k->flags & W98RW_MODE_13H) && can_pan != 0)

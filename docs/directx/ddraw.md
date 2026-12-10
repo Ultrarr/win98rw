@@ -46,8 +46,15 @@ GDI32 owns the screen. `ddi.c` scans the VBE mode list once (8, 15/16,
 adds VGA mode 13h when the BIOS has no 320x200x8 VBE mode. It maps the
 whole video memory once (the DPMI mapping is shared by all processes).
 
-While DirectDraw has a mode set, GDI draws into a shadow buffer and does
-not touch the DAC; `DispSetMode(NULL)` gives the screen back, and USER32
+While DirectDraw has a linear mode of 8, 16, 24 or 32 bpp set, GDI takes
+that mode as its own and draws on the screen, as in Windows 98: a game's
+GDI windows (Half-Life 1.0's main menu, a message box) show over its
+full-screen mode, and its full-screen window covers the desktop (the
+taskbar goes behind it). `W98RW_DispInfo` reports such a mode with
+`W98RW_DISP_GDI`, and HEL repaints every window after the change. In Mode
+X, mode 13h and other depths GDI draws into a shadow buffer of the
+desktop's size and does not touch the DAC. `DispSetMode(NULL)` gives the
+screen back, and USER32
 (`W98RW_UserDisplayChange`, `W98RW_UserScreenRestored`) resizes the
 desktop, sends `WM_DISPLAYCHANGE` and repaints. Every mode change
 (`SetDisplayMode`, giving the screen back, `ChangeDisplaySettings`) sends

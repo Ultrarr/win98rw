@@ -3,7 +3,7 @@
  * and 1, and RIFF RMID) through a MIDI stream (mstream.c) on the MIDI
  * mapper, and waveaudio plays PCM .WAV files through waveOut. Other
  * device types go to installable MCI drivers (mcidrv.c; "avivideo" is
- * our MCIAVI32.DLL); CD audio is not installed. A command string that
+ * our MCIAVI32.DLL) and "cdaudio" to mcicda.c. A command string that
  * names a file nobody opened opens it for that command (play: until the
  * end of the play), as Windows does.
  *
@@ -585,6 +585,7 @@ void mci_process_end(DWORD pid)
         if (seq[i].id && seq[i].pid == pid)
             seq[i].id = 0;              /* the heap and the stream go with the process */
     mcidrv_process_end(pid);
+    mcicda_process_end(pid);
 }
 
 /* ------------------------------------------------------- the commands */
@@ -686,17 +687,24 @@ static MCIERROR cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p)
             return MCIERR_DUPLICATE_ALIAS;
         if (!stricmp_(type, "sequencer") || !stricmp_(type, "waveaudio"))
             return do_open(f, o);
+        if (!stricmp_(type, "cdaudio"))
+            return mcicda_open(f, o);
         return mcidrv_open(f, o, type);
     }
+    if (m == MCI_BREAK && !mcidrv_owns(id))   /* our own devices: waits end with the play */
+        return dev(id) || mcicda_owns(id) ? 0 : MCIERR_INVALID_DEVICE_ID;
     if (m == MCI_CLOSE && id == MCI_ALL_DEVICE_ID) {
         for (int i = 0; i < MAX_MCI; i++)
             if (seq[i].id && seq[i].pid == me())
                 do_close(&seq[i], 0, 0);
         mcidrv_close_all();
+        mcicda_close_all();
         return 0;
     }
     if (mcidrv_owns(id))
         return mcidrv_cmd(id, m, f, p, 0);
+    if (mcicda_owns(id))
+        return mcicda_cmd(id, m, f, p);
     struct seq *s = dev(id);
     if (!s)
         return MCIERR_INVALID_DEVICE_ID;
@@ -960,7 +968,8 @@ static MCIDEVICEID by_name(const char *n)
     for (int i = 0; i < MAX_MCI; i++)
         if (seq[i].id && seq[i].pid == me() && (eq(seq[i].alias, n) || eq(seq[i].file, n)))
             return seq[i].id;
-    return mcidrv_by_name(n);
+    MCIDEVICEID id = mcidrv_by_name(n);
+    return id ? id : mcicda_by_name(n);
 }
 
 EXPORT MCIDEVICEID WINAPI mciGetDeviceIDA(LPCSTR n)
@@ -1084,6 +1093,8 @@ static MCIERROR command(MCIDEVICEID id, char **t, u32 n, DWORD f, HWND cbw, char
         const char *c = t[0];
         if (mcidrv_owns(id)) {
             r = mcidrv_string(id, t, n, f, out, on, cbw);
+        } else if (mcicda_owns(id)) {
+            r = mcicda_string(id, t, n, f, out, on, cbw);
         } else if (eq(c, "close")) {
             MCI_GENERIC_PARMS g = { (DWORD_PTR)cbw };
             r = cmd(id, MCI_CLOSE, f, (DWORD_PTR)&g);

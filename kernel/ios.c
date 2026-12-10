@@ -1908,17 +1908,17 @@ void ios_boot(void)
     atapi_dcbs();
 }
 
+/* drive d (0 = A:) is a CD-ROM drive IOS knows */
 int ios_drive_atapi(u32 d)
 {
     struct dcb_common *c;
     struct dcb *pd = drive_pdcb(d, &c);
-    if (!pd || pd->c.device_type != DCB_type_cdrom || pd->port_specific < ATAPI0 ||
-        pd->port_specific >= ATAPI0 + atapi_count)
+    if (!pd || pd->c.device_type != DCB_type_cdrom || !is_dcb((u32)pd) ||
+        pd->port_specific < ATAPI0 || pd->port_specific >= ATAPI0 + atapi_count)
         return -1;
     return (int)(pd->port_specific - ATAPI0);
 }
 
-/* drive d (0 = A:) is a CD-ROM drive IOS knows */
 int ios_drive_cd(u32 d)
 {
     struct dcb_common *c;

@@ -811,7 +811,12 @@ static void test_mci(void)
     CHECK(mci("put v destination at 200 10 160 120") == 0 && mci("where v destination") == 0 &&
           is(mci_out, "200 10 160 120"), "destination %s", mci_out);
     DWORD t0 = GetTickCount();
+    /* the break key (Half-Life: "break v on 27 wait" before its intro);
+     * nobody presses it here, so the wait goes on to the end */
+    CHECK(mci("break v on 27 wait") == 0, "break on Esc: error %d", (int)mci("break v on 27 wait"));
+    CHECK(mci("break v on x") == MCIERR_BAD_CONSTANT, "break with a bad key");
     CHECK(mci("play v wait") == 0, "play wait");
+    CHECK(mci("break v off") == 0, "break off");
     DWORD took = GetTickCount() - t0;
     CHECK(took >= 800 && took < 8000, "a play of 1 s took %d ms", (int)took);
     CHECK(mci("status v position") == 0 && is(mci_out, "9"), "position after the play %s", mci_out);

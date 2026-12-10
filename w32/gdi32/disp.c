@@ -393,6 +393,50 @@ static void clip_screen_dcs(void)
         }
 }
 
+/* DirectDraw sets mode k (ddi.c): GDI takes it as its own, as Windows 98
+ * does, so what windows draw (a program's GDI menu over its full-screen
+ * mode, a message box) is on the screen; the program's full-screen window
+ * covers the rest. Only linear modes of a depth GDI draws in; the desktop's
+ * mode is kept for disp_unfollow. 0: GDI cannot (a shadow then). */
+static const struct w98rw_mode *follow_desk;
+int disp_follow(const struct w98rw_mode *k)
+{
+    if (!mode_set || drv_on || !rm_int || !map_phys || !screen.is_screen || !desk_mode)
+        return 0;
+    if (k->flags & (W98RW_MODE_X | W98RW_MODE_13H) || (k->bpp != 8 && k->bpp != 16 && k->bpp != 24 && k->bpp != 32))
+        return 0;
+    const struct w98rw_mode *old = desk_mode;
+    cursor_hide();
+    drv_sync();
+    if (!vbe_mode(k)) {
+        vbe_mode(old);
+        return 0;
+    }
+    if (!follow_desk)
+        follow_desk = old;
+    desk_mode = follow_desk;            /* GdiRestoreMode and GdiSetMode mean the desktop's */
+    cursor_forget();
+    memset(screen.bits, 0, (unsigned)(screen.pitch * screen.h));
+    clip_screen_dcs();
+    return 1;
+}
+
+/* DirectDraw gives the display back, or sets a mode GDI cannot draw in:
+ * GDI describes the desktop's mode again; W98RW_GdiRestoreMode sets it
+ * (or DirectDraw sets its own and GDI draws into a shadow) */
+void disp_unfollow(void)
+{
+    if (!follow_desk)
+        return;
+    cursor_hide();
+    drv_sync();
+    screen_of(follow_desk, vbe_map(follow_desk));
+    desk_mode = follow_desk;
+    dac_vga = !(follow_desk->flags & W98RW_MODE_NOVGA);
+    follow_desk = NULL;
+    cursor_forget();
+}
+
 /* ChangeDisplaySettings (USER32): the desktop in w x h x bpp.
  * DISP_CHANGE_SUCCESSFUL (0), DISP_CHANGE_BADMODE (-2) when the card has no
  * such mode, DISP_CHANGE_FAILED (-1) when it cannot be set now (DirectDraw
@@ -474,7 +518,7 @@ static int cursor_chip(void)
 {
     if (!cur_set)
         cursor_default();
-    return cur_hw = accel_cursor(cur_and, cur_xor, cur_x - cur_hx, cur_y - cur_hy, cur_on && !dd_owned);
+    return cur_hw = accel_cursor(cur_and, cur_xor, cur_x - cur_hx, cur_y - cur_hy, cur_on && (!dd_owned || dd_follow));
 }
 
 /* the screen was redrawn under the cursor: its saved pixels are stale (a
