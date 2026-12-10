@@ -556,7 +556,9 @@ static u32 src_read(struct src *s, void *dst, u32 n)
 /* The first 4096 bytes of the file being loaded, and the file CreateProcess
  * has looked at (pe_probe): it stays open with its headers read, so the
  * loader does not find and open it again. */
-static u8 hdr[4096];
+static u8 hdr0[4096];
+static u8 *hdr = hdr0;
+static u32 hdr_cap = sizeof hdr0;
 static struct src probe = { .h = -1 };
 static int probe_on;
 static u32 probe_n;
@@ -578,6 +580,35 @@ static int pe_headers(u32 n)
     return nt->Signature == IMAGE_NT_SIGNATURE;
 }
 
+/* Reads the start of the file into hdr: 4096 bytes, or up to the PE
+ * headers and room for the section table when the DOS stub in front of
+ * them is bigger (Dungeon Keeper's SETUP.EXE has its PE header at 2AB8h).
+ * Returns the bytes in hdr. */
+static u32 read_hdr(struct src *f)
+{
+    u32 n = src_read(f, hdr, hdr_cap);
+    IMAGE_DOS_HEADER *mz = (IMAGE_DOS_HEADER *)hdr;
+    if (n < sizeof *mz || mz->e_magic != IMAGE_DOS_SIGNATURE)
+        return n;
+    u32 o = (u32)mz->e_lfanew, need = o + 4096;
+    if (o + sizeof(IMAGE_NT_HEADERS32) <= n || o < sizeof *mz || o > 0x100000 ||
+        (f->size && o + sizeof(IMAGE_NT_HEADERS32) > f->size))
+        return n;
+    if (need > hdr_cap) {
+        /* from the shared arena, not the process heap: that one would
+         * take the address the program is about to be loaded at */
+        u8 *b = HeapAlloc(W98RW_SharedHeap(), 0, need);
+        if (!b)
+            return n;
+        if (hdr != hdr0)
+            HeapFree(W98RW_SharedHeap(), 0, hdr);
+        hdr = b;
+        hdr_cap = need;
+    }
+    f->pos = 0;
+    return src_read(f, hdr, need);
+}
+
 /* What path is: 0 no file, 1 a PE image (it stays open for the pe_load of
  * the same path that follows, or until pe_probe_end), 2 another file */
 int pe_probe(const char *path)
@@ -585,7 +616,7 @@ int pe_probe(const char *path)
     pe_probe_end();
     if (strlen(path) >= sizeof probe_path || !src_open(&probe, path))
         return 0;
-    probe_n = src_read(&probe, hdr, sizeof hdr);
+    probe_n = read_hdr(&probe);
     if (!pe_headers(probe_n)) {
         src_close(&probe, 0);
         return 2;
@@ -679,7 +710,7 @@ static struct module *load_file(const char *path, DWORD *err)
             *err = ERROR_FILE_NOT_FOUND;
             return NULL;
         }
-        n = src_read(&f, hdr, sizeof hdr);
+        n = read_hdr(&f);
     }
     *err = ERROR_BAD_EXE_FORMAT;
     IMAGE_DOS_HEADER *mz = (IMAGE_DOS_HEADER *)hdr;

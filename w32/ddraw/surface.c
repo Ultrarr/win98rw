@@ -507,8 +507,9 @@ static void surf_free_parts(struct surface *s)
     if (s->dc)
         dc_release(s);
     if (s->pal) {
-        IDirectDrawPalette_Release(&s->pal->iface);
+        struct palette *p = s->pal;
         s->pal = NULL;
+        pal_detach(p);
     }
     if (s->clip) {
         IDirectDrawClipper_Release(&s->clip->iface);
@@ -1373,11 +1374,13 @@ static HRESULT WINAPI s_SetPalette(void *This, IDirectDrawPalette *pi)
         return DDERR_SURFACELOST;
     if (s->desc.ddpfPixelFormat.dwRGBBitCount > 8)
         return DDERR_INVALIDPIXELFORMAT;
+    TRACE("surface %p SetPalette %p (was %p)\n", s, p, s->pal);
     if (p)
-        IDirectDrawPalette_AddRef(pi);
-    if (s->pal)
-        IDirectDrawPalette_Release(&s->pal->iface);
+        pal_attach(p);
+    struct palette *old = s->pal;
     s->pal = p;
+    if (old)
+        pal_detach(old);
     if (p && on_screen(s))
         pal_to_dac(p, chain_root(s)->has_ramp ? &chain_root(s)->ramp : NULL);
     return DD_OK;

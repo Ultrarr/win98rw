@@ -590,6 +590,20 @@ static void t_palette(IDirectDraw *dd)
     IDirectDrawSurface_Release(p);
     t_flip(dd, 1);
     CHECK(IDirectDrawPalette_Release(pal) == 0, "palette still referenced");
+    /* Dungeon Keeper releases the palette set on its primary once more
+     * than it owns, then the primary: the palette has to stay until the
+     * primary lets go of it (on Windows 98 the freed memory goes unnoticed) */
+    if (on_w98rw) {
+        HR(IDirectDraw_CreatePalette(dd, DDPCAPS_8BIT | DDPCAPS_ALLOW256, e, &pal, NULL), DD_OK);
+        p = mk_primary(dd, 1);
+        HR(IDirectDrawSurface_SetPalette(p, pal), DD_OK);
+        IDirectDrawPalette_Release(pal);
+        CHECK(IDirectDrawPalette_Release(pal) == 0, "palette released once too often");
+        IDirectDrawPalette *got = NULL;
+        HR(IDirectDrawSurface_GetPalette(p, &got), DD_OK);
+        CHECK(got == pal, "the primary keeps its palette");
+        IDirectDrawSurface_Release(p);  /* frees the palette; must not crash */
+    }
 }
 
 static void t_32(IDirectDraw *dd)
