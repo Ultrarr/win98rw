@@ -49,6 +49,7 @@ struct wnd {
     DWORD pid;                      /* the process that made it (desktop: 0) */
     DWORD tid;                      /* its thread: gets its messages (desktop: 0) */
     HICON icon[2];                  /* WM_SETICON: ICON_SMALL, ICON_BIG */
+    HWND last_popup;                /* the window of its owner chain active last (GetLastActivePopup) */
 };
 #define SHELL_TOP(w) ((w)->parent == desktop && !(w)->owner && !((w)->exstyle & WS_EX_TOOLWINDOW))
 extern struct wnd *desktop;
