@@ -77,8 +77,14 @@ LRESULT FAR PASCAL __export DriverProc(DWORD id, HANDLE h, UINT msg, LPARAM p1, 
     switch (msg) {
     case DRV_LOAD:
     case DRV_ENABLE:
-    case DRV_OPEN:
+    case DRV_CLOSE:
+    case DRV_DISABLE:
+    case DRV_FREE:
         return 1;
+    case DRV_OPEN:
+        return 0x1234;                  /* the instance's id */
+    case DRV_USER:                      /* W16DLG's ApiTest (USER's SendDriverMessage): */
+        return id == 0x1234 && h ? p1 + 1 : 0;  /* the id and handle came */
     }
     return 0;
 }

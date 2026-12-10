@@ -963,6 +963,9 @@ void __stdcall start(void)
     DeleteFileA("W16LZ.TX_");
     if (r)
         fail(59, "W16DLG MiscTest", r);
+    r = W16_CallProc(W16_GetProcAddress(wd, "APITEST"), 0, 0, 0) & 0xFFFF;
+    if (r)
+        fail(67, "W16DLG ApiTest (rectangles, files, IsTask, OpenDriver)", r);
     /* a 16-bit Windows program (tests/w16app) through CreateProcess: a
      * Win16 task in a W16RUN.EXE process of its own */
     STARTUPINFOA si = { sizeof si };

@@ -363,7 +363,52 @@ static u32 mciDriverYield16(struct w16frame *f) { (void)f; return 0; }
  * interrupt-time callbacks; our callbacks already run on a thread */
 static u32 nothing16(struct w16frame *f) { (void)f; return 0; }
 
+/* mciSendString(command, return buffer, its size, callback window) */
+static u32 mciSendString16(struct w16frame *f)
+{
+    return M(MCIERROR, mciSendStringA, (LPCSTR, LPSTR, UINT, HWND), P(f, 8), P(f, 4), A(f, 2), HW(f, 0));
+}
+
+static u32 mciGetErrorString16(struct w16frame *f)     /* (error, buffer, size) */
+{
+    return (u16)M(BOOL, mciGetErrorStringA, (MCIERROR, LPSTR, UINT), D(f, 6), P(f, 2), A(f, 0));
+}
+
+static u32 mixerGetNumDevs16(struct w16frame *f) { (void)f; return (u16)M(UINT, mixerGetNumDevs, (void)); }
+
+/* mixerOpen(HMIXER16 *, id, callback, instance, flags): a window gets
+ * MM_MIXM_ messages as from WINMM; a 16-bit callback function cannot be
+ * called from WINMM's thread, so it is refused (MMSYSERR_INVALFLAG) */
+static u32 mixerOpen16(struct w16frame *f)
+{
+    u32 fl = D(f, 0), cb = D(f, 8);
+    u16 *o = (u16 *)P(f, 14);
+    HMIXER h = 0;
+    if ((fl & CALLBACK_TYPEMASK) == CALLBACK_FUNCTION)
+        return MMSYSERR_INVALFLAG;
+    if ((fl & CALLBACK_TYPEMASK) == CALLBACK_WINDOW)
+        cb = (u32)(u16)cb;
+    MMRESULT r = M(MMRESULT, mixerOpen, (LPHMIXER, UINT, DWORD_PTR, DWORD_PTR, DWORD), &h, A(f, 12), cb, D(f, 4), fl);
+    if (o)
+        *o = r ? 0 : h16((u32)h);
+    return (u16)r;
+}
+
+static u32 mixerClose16(struct w16frame *f)
+{
+    HMIXER h = (HMIXER)h32(A(f, 0));
+    MMRESULT r = M(MMRESULT, mixerClose, (HMIXER), h);
+    if (!r)
+        h16_drop((u32)h);
+    return (u16)r;
+}
+
 static const struct w16entry mmsystem_e[] = {
+    { 702, 12, "mciSendString", mciSendString16, 0 },
+    { 706, 10, "mciGetErrorString", mciGetErrorString16, 0 },
+    { 800, 0, "mixerGetNumDevs", mixerGetNumDevs16, 0 },
+    { 802, 18, "mixerOpen", mixerOpen16, 0 },
+    { 803, 2, "mixerClose", mixerClose16, 0 },
     { 201, 0, "midiOutGetNumDevs", midiOutGetNumDevs16, 0 },
     { 202, 8, "midiOutGetDevCaps", midiOutGetDevCaps16, 0 },
     { 1210, 12, "mmioOpen", mmioOpen16, 0 },

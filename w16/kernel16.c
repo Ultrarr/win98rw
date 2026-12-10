@@ -4,6 +4,7 @@
  * Pascal arguments: the last one is at offset 0 of the frame's args.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "w16.h"
+#include <tlhelp32.h>
 
 #define A(f, o) arg_w(f, o)
 #define D(f, o) arg_d(f, o)
@@ -225,7 +226,8 @@ static u32 GlobalDOSFree16(struct w16frame *f)
 
 /* -------------------------------------------------------------- modules */
 
-static u16 mod_handle(struct w16mod *m) { return m->autods ? m->seg[m->autods - 1].sel : m->hmod; }
+u16 w16_mod_handle(struct w16mod *m) { return m->autods ? m->seg[m->autods - 1].sel : m->hmod; }
+#define mod_handle w16_mod_handle
 
 static u32 GetModuleHandle16(struct w16frame *f)  /* (name) */
 {
@@ -278,11 +280,8 @@ static u32 GetProcAddress16(struct w16frame *f)   /* (h, name) */
 
 /* LoadLibrary(name): a name without a directory is looked for as given,
  * then next to the calling module, then in the system directory */
-static u32 LoadLibrary16(struct w16frame *f)
+struct w16mod *w16_load_lib(const char *name, u16 caller_cs)
 {
-    const char *name = P(f, 0);
-    if (!name)
-        return 2;
     struct w16mod *m = 0;
     int bare = 1;
     for (const char *p = name; *p; p++)
@@ -303,7 +302,7 @@ static u32 LoadLibrary16(struct w16frame *f)
     if (!m)
         m = w16_load(name);
     char path[160];
-    struct w16mod *caller = bare && !m ? w16_by_sel(f->cs) : 0;
+    struct w16mod *caller = bare && !m ? w16_by_sel(caller_cs) : 0;
     if (caller) {
         strncpy_(path, caller->path, sizeof path - 16);
         int cut = 0;
@@ -325,6 +324,13 @@ static u32 LoadLibrary16(struct w16frame *f)
             m = w16_load(path);
         }
     }
+    return m;
+}
+
+static u32 LoadLibrary16(struct w16frame *f)
+{
+    const char *name = P(f, 0);
+    struct w16mod *m = name ? w16_load_lib(name, f->cs) : 0;
     return m ? mod_handle(m) : 2;
 }
 
@@ -1195,7 +1201,99 @@ static u32 IsBadHugeReadPtr16(struct w16frame *f)
     return w16_sel_base(last) + w16_sel_limit(last) < end;
 }
 
+
+/* ------------------------------------------- files and tasks (Win95's) */
+
+u16 h16(u32 h);                     /* user16.c */
+u32 h32(u16 h);
+void h16_drop(u32 h);
+
+static u32 CreateDirectory16(struct w16frame *f) { return (u16)CreateDirectoryA(P(f, 4), NULL); }
+static u32 RemoveDirectory16(struct w16frame *f) { return (u16)RemoveDirectoryA(P(f, 0)); }
+static u32 DeleteFile16(struct w16frame *f) { return (u16)DeleteFileA(P(f, 0)); }
+
+/* FindFirstFile(pattern, WIN32_FIND_DATA *): the structure has the same
+ * layout in 16-bit code; the handle is a 16-bit one, FFFFh none */
+static u32 FindFirstFile16(struct w16frame *f)
+{
+    HANDLE h = FindFirstFileA(P(f, 4), (LPWIN32_FIND_DATAA)P(f, 0));
+    return h == INVALID_HANDLE_VALUE ? 0xFFFF : h16((u32)h);
+}
+
+static u32 FindNextFile16(struct w16frame *f)
+{
+    return (u16)FindNextFileA((HANDLE)h32(A(f, 4)), (LPWIN32_FIND_DATAA)P(f, 0));
+}
+
+static u32 FindClose16(struct w16frame *f)
+{
+    HANDLE h = (HANDLE)h32(A(f, 0));
+    BOOL r = FindClose(h);
+    if (r)
+        h16_drop((u32)h);
+    return (u16)r;
+}
+
+/* GetTempDrive(drive): AL = the temporary folder's drive letter, AH = ':' */
+static u32 GetTempDrive16(struct w16frame *f)
+{
+    char t[MAX_PATH];
+    (void)f;
+    u8 d = GetTempPathA(sizeof t, t) && t[1] == ':' ? (u8)(t[0] & ~0x20) : 'C';
+    return d | (u32)':' << 8;
+}
+
+/* GetTempFileName(drive, prefix, unique, buffer): in the temporary folder
+ * (with TF_FORCEDRIVE, 80h, the root of drive's letter) */
+static u32 GetTempFileName16(struct w16frame *f)
+{
+    char dir[MAX_PATH];
+    u8 drv = (u8)A(f, 10);
+    char *buf = P(f, 0);
+    if (!buf)
+        return 0;
+    if (drv & 0x80) {
+        dir[0] = (char)(drv & 0x7F);
+        if (dir[0] >= 'a' && dir[0] <= 'z')
+            dir[0] = (char)(dir[0] - 32);
+        dir[1] = ':'; dir[2] = '\\'; dir[3] = 0;
+    } else if (!GetTempPathA(sizeof dir, dir)) {
+        strncpy_(dir, "C:\\", sizeof dir);
+    }
+    return (u16)GetTempFileNameA(dir, P(f, 6) ? P(f, 6) : "~", A(f, 4), buf);
+}
+
+/* IsTask(task): our tasks are threads (GetCurrentTask: the low word of
+ * the thread id, bit 15 set); one of a thread that runs */
+static u32 IsTask16(struct w16frame *f)
+{
+    u16 t = A(f, 0);
+    if (!(t & 0x8000))
+        return 0;
+    if (t == ((u16)GetCurrentThreadId() | 0x8000))
+        return 1;
+    HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    THREADENTRY32 e;
+    int found = 0;
+    if (s == INVALID_HANDLE_VALUE)
+        return 0;
+    e.dwSize = sizeof e;
+    for (BOOL ok = Thread32First(s, &e); ok && !found; ok = Thread32Next(s, &e))
+        found = ((u16)e.th32ThreadID | 0x8000) == t;
+    CloseHandle(s);
+    return (u32)found;
+}
+
 static const struct w16entry kernel_e[] = {
+    { 144, 8, "CreateDirectory", CreateDirectory16, 0 },
+    { 145, 4, "RemoveDirectory", RemoveDirectory16, 0 },
+    { 146, 4, "DeleteFile", DeleteFile16, 0 },
+    { 413, 8, "FindFirstFile", FindFirstFile16, 0 },
+    { 414, 6, "FindNextFile", FindNextFile16, 0 },
+    { 415, 2, "FindClose", FindClose16, 0 },
+    { 92, 2, "GetTempDrive", GetTempDrive16, 0 },
+    { 97, 12, "GetTempFileName", GetTempFileName16, 0 },
+    { 320, 2, "IsTask", IsTask16, 0 },
     { 29, 0, "Yield", Yield16, 0 },
     { 30, 2, "WaitEvent", WaitEvent16, 0 },
     { 51, 6, "MakeProcInstance", MakeProcInstance16, 0 },

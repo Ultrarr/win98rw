@@ -873,7 +873,10 @@ $(B)/W16DLG.DLL: tests/w16dlg/w16dlg.c tests/w16dlg/w16dlg.h tests/w16dlg/w16dlg
 	$(OWENV) wrc -q -bt=windows -r -i=tests/w16dlg -fo=$(B)/w16dlg/w16dlg.res tests/w16dlg/w16dlg.rc
 	$(OWENV) wlink op q system windows_dll name $@ file $(B)/w16dlg/w16dlg.obj \
 		library ver.lib,lzexpand.lib,mmsystem.lib op resource=$(B)/w16dlg/w16dlg.res \
-		import CREATEPROPERTYSHEETPAGE COMMCTRL.160 import DESTROYPROPERTYSHEETPAGE COMMCTRL.161
+		import CREATEPROPERTYSHEETPAGE COMMCTRL.160 import DESTROYPROPERTYSHEETPAGE COMMCTRL.161 \
+		import CREATEDIRECTORY KERNEL.144 import REMOVEDIRECTORY KERNEL.145 import DELETEFILE KERNEL.146 \
+		import ISTASK KERNEL.320 import OPENDRIVER USER.252 import CLOSEDRIVER USER.253 \
+		import SENDDRIVERMESSAGE USER.251 import GETDRIVERMODULEHANDLE USER.254
 # W16MID.DRV: a 16-bit MIDI output and mixer driver in C for WINMM's
 # native backend (native.img)
 $(B)/W16MID.DRV: tests/w16mid/w16mid.c $(OW)/binl64/wcc

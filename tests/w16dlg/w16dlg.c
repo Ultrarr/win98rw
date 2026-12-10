@@ -198,6 +198,72 @@ int FAR PASCAL __export MiscTest(void)
     return 0;
 }
 
+/* ApiTest(): what installers' SETUP.EXEs and sound drivers use: the
+ * rectangle helpers, GetTextExtentPoint, MulDiv, IsTask, Win95's file
+ * functions (imported by ordinal, the Makefile) and an installable driver
+ * (W16MID.DRV) through OpenDriver */
+BOOL FAR PASCAL CreateDirectory(LPCSTR path, LPVOID sec);
+BOOL FAR PASCAL RemoveDirectory(LPCSTR path);
+BOOL FAR PASCAL DeleteFile(LPCSTR path);
+BOOL FAR PASCAL IsTask(HTASK t);
+HDRVR FAR PASCAL OpenDriver(LPCSTR name, LPCSTR sect, LPARAM l);
+LRESULT FAR PASCAL CloseDriver(HDRVR h, LPARAM l1, LPARAM l2);
+LRESULT FAR PASCAL SendDriverMessage(HDRVR h, UINT msg, LPARAM l1, LPARAM l2);
+HINSTANCE FAR PASCAL GetDriverModuleHandle(HDRVR h);
+
+int FAR PASCAL __export ApiTest(void)
+{
+    RECT a, b, c;
+    SIZE sz;
+    HDC dc;
+    HDRVR d;
+    HFILE f;
+    SetRect(&a, 0, 0, 10, 10);
+    SetRect(&b, 5, 5, 20, 20);
+    if (!IntersectRect(&c, &a, &b) || c.left != 5 || c.right != 10 || c.bottom != 10)
+        return 1;
+    SetRect(&b, 20, 20, 30, 30);
+    if (IntersectRect(&c, &a, &b) || !IsRectEmpty(&c))
+        return 2;
+    InflateRect(&a, 2, 3);
+    OffsetRect(&a, 1, 1);
+    if (a.left != -1 || a.top != -2 || a.right != 13 || a.bottom != 14)
+        return 3;
+    SetRect(&a, 0, 0, 10, 10);
+    SetRect(&b, 0, 0, 10, 5);
+    if (!SubtractRect(&c, &a, &b) || c.top != 5 || c.bottom != 10)
+        return 4;
+    UnionRect(&c, &a, &b);
+    CopyRect(&b, &c);
+    SetRectEmpty(&c);
+    if (!EqualRect(&a, &b) || !IsRectEmpty(&c))
+        return 5;
+    dc = GetDC(NULL);
+    if (!GetTextExtentPoint(dc, "Setup", 5, &sz) || sz.cx <= 0 || sz.cy <= 0)
+        return 6;
+    ReleaseDC(NULL, dc);
+    if (MulDiv(10, 3, 4) != 8 || MulDiv(-10, 3, 4) != -8 || MulDiv(1, 2, 0) != -32768)
+        return 7;
+    if (!IsTask(GetCurrentTask()) || IsTask((HTASK)0x1234))
+        return 8;
+    if (!CreateDirectory("W16DIR", NULL))
+        return 9;
+    f = _lcreat("W16DIR\\A.TXT", 0);
+    _lclose(f);
+    if (!DeleteFile("W16DIR\\A.TXT") || DeleteFile("W16DIR\\A.TXT") || !RemoveDirectory("W16DIR"))
+        return 10;
+    d = OpenDriver("W16MID.DRV", NULL, 0L);
+    if (!d)
+        return 11;
+    if (!GetDriverModuleHandle(d) || SendDriverMessage(d, DRV_USER, 41L, 0L) != 42L)
+        return 12;
+    if (!CloseDriver(d, 0L, 0L))
+        return 13;
+    if (OpenDriver("NOSUCH.DRV", NULL, 0L))
+        return 14;
+    return 0;
+}
+
 /* Windows 95 COMMCTRL's 16-bit page (field order of the SDK's
  * PROPSHEETPAGE, 16-bit sizes), imported by ordinal (the Makefile) */
 typedef struct {
