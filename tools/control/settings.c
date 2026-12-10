@@ -251,6 +251,7 @@ const struct cpl_opt cpl_opts[] = {
     CH(EMS, GEN, 1, "ON|OFF", 0),
     TXT(UMB, GEN, 1),
     CH(SNDARB, GEN, 1, "ON|OFF", 0),
+    CH(VCPI, GEN, 1, "ON|OFF", 0),
     /* programs, read when one starts */
     CH(DOSRUN, GEN, 0, "AUTO|RAM|DISK|OFF", 3),
     CH(VMDPMI, GEN, 1, "ON|OFF", 0),

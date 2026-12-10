@@ -60,8 +60,9 @@ comes from the same free memory as XMS and DPMI, keeping 512 KiB back for
 the kernel, at most 32 MiB per VM. All of a VM's EMS is freed when it ends
 (`ems_vm_gone`, logged); the system VM's lasts as long as win98rw. The
 functions for an operating system (59h, 5Bh, 5Dh) answer A4h as under
-Windows, and VCPI is not there (Windows 98 has none in DOS windows
-either), so DOS extenders use DPMI.
+Windows. VCPI (DEh) is there only for a DOS program that has the machine
+to itself, as in MS-DOS mode ([VCPI.md](VCPI.md)); in DOS windows, as under
+Windows 98, it is not, so DOS extenders use DPMI there.
 
 Programs find the manager both ways: the `EMMXXXX0` device header at
 INT 67h's segment (64 bytes the loader keeps resident, `emm_dev` in
@@ -72,6 +73,6 @@ INT 67h's segment (64 bytes the loader keeps resident, `emm_dev` in
 `EMSTEST.COM` (`tests/emstest.asm`, main run, also in `C:\TESTS`): the
 driver both ways, allocate, map, map several, save and restore, the whole
 and the partial map, reallocate, names, move and exchange across pages,
-the mappable pages, VCPI refused, a UMB through DOS, then a second VM
+the mappable pages, a UMB through DOS, then a second VM
 (INT 2Fh AX=D901h) that must see no handles of ours, its own page frame
 mapping and its own copy of the UMB; at the end the pages are free again.

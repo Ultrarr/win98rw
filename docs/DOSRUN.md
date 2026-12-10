@@ -226,7 +226,8 @@ frees its music stream buffers and makes new ones while the HMI sound
 driver still mixes from the old address (DPMITEST check 19). The system
 client (Win32) keeps next fit.
 
-There is no VCPI, as in a DOS window of Windows 98. Not there yet:
+There is no VCPI in a DOS window, as in Windows 98; only a program that
+has the machine gets it ([VCPI.md](VCPI.md)). Not there yet:
 planar 16-colour graphics
 drawn from protected mode in a window (mode 13h and text work, the other
 VGA modes need full screen); a DJGPP program in the tests (no DJGPP

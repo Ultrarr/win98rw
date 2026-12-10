@@ -545,5 +545,7 @@ Left:
   (all pages of a program are writable, no `PAGE_GUARD`) and page 0
   stays open to Win32 programs (see Known problems). The system is for
   offline game machines.
-- **VCPI** is not planned: Windows 98 gives none to programs in a DOS
-  window either.
+- **VCPI** only for a DOS program that has the machine (no desktop, no
+  other VM), as Windows 98's MS-DOS mode; never in DOS windows, where
+  Windows 98 has none either ([VCPI.md](VCPI.md)). Next: a DOS window
+  whose program asks for VCPI ends the desktop and runs it instead.
