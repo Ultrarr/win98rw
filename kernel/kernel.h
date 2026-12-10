@@ -309,6 +309,7 @@ int vm_int28(struct regs *r);
 int vm_int16(struct regs *r);
 int vm_int2f(struct regs *r);
 int vm_int10(struct regs *r);
+int vbe_int10(struct regs *r);   /* 4F01h: the window function made IF-safe */
 void vm_api_pm(struct regs *r, uptr es_base, uptr ds_base);  /* INT 2Fh AH=D9h from a DPMI client */
 void vm_owner_gone(void);                  /* the DPMI client ended */
 int vm_switchable(u32 own_irq);
@@ -518,6 +519,8 @@ void vmmev_run(void);                       /* vmmev.c: VxD events and time-outs
 void ntk_vendor_call(struct regs *r);       /* vendor API 430h-43Fh */
 void dioc_vendor_call(struct regs *r);      /* vendor API 440h-447h (dioc.c) */
 extern u32 ntk_period;                      /* PIT counts NTKERN's timers want, 0: none */
+void dpmi_wake_all(void);                  /* Win32 threads waiting run again (VWIN32 events) */
+extern u32 mm_period;                       /* PIT counts WINMM's timers want (dpmi.c 31Fh), 0: none */
 void input_vendor_call(struct regs *r);
 void input_client_gone(void);
 void input_suspend(void);

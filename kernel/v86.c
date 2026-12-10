@@ -77,6 +77,8 @@ int v86_trap(struct regs *r)
             lfn_exit(vm_psp());
             sndarb_exit(vm_cur, vm_psp());
         }
+        if (vec == 0x10 && vbe_int10(r))
+            return 1;
         if (vec == 0x10 && vm_int10(r))
             return 1;
         if (vec == 0x15 && (u8)(r->eax >> 8) == 0x87) {

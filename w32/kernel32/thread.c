@@ -228,6 +228,7 @@ EXPORT DECLSPEC_NORETURN VOID WINAPI ExitThread(DWORD code)
     me->exit_code = code;
     me->state = T_DONE;
     k32_reap_due = 1;
+    obj_wake();                         /* its handle is signalled now */
     u32 b = code;
     k32_vcall(0x311, &b, NULL, NULL, NULL, NULL);
     ExitProcess(code);                  /* the host refused: cannot happen */
@@ -255,6 +256,7 @@ EXPORT BOOL WINAPI TerminateThread(HANDLE h, DWORD code)
     t->exit_code = code;
     t->state = T_DONE;
     k32_reap_due = 1;
+    obj_wake();
     return TRUE;
 }
 
@@ -756,6 +758,7 @@ EXPORT BOOL WINAPI SetEvent(HANDLE h)
     if (!o)
         return FALSE;
     o->signaled = 1;
+    obj_wake();
     return TRUE;
 }
 
@@ -784,14 +787,16 @@ EXPORT BOOL WINAPI ResetEvent(HANDLE h)
 }
 
 /* the waiting threads run once with it set (our choice: a turn round all
- * threads), then it is reset */
+ * threads, which the waiters it woke are among), then it is reset */
 EXPORT BOOL WINAPI PulseEvent(HANDLE h)
 {
     struct kobj *o = obj_of(h, H_EVENT);
     if (!o)
         return FALSE;
     o->signaled = 1;
-    k32_yield();
+    obj_wake();
+    for (u32 i = 0; i < threads_top; i++)     /* a turn round the threads */
+        k32_yield();
     o->signaled = 0;
     return TRUE;
 }
@@ -827,8 +832,10 @@ EXPORT BOOL WINAPI ReleaseMutex(HANDLE h)
         SETERR(ERROR_NOT_OWNER);
         return FALSE;
     }
-    if (!--o->rec)
+    if (!--o->rec) {
         o->owner = NULL;
+        obj_wake();
+    }
     return TRUE;
 }
 
@@ -870,10 +877,24 @@ EXPORT BOOL WINAPI ReleaseSemaphore(HANDLE h, LONG n, LPLONG prev)
     if (prev)
         *prev = o->count;
     o->count += n;
+    obj_wake();
     return TRUE;
 }
 
 /* ------------------------------------------------------------- waits */
+
+#define OBJ_SLICE 50                    /* ms a blocked wait looks again at most */
+static u32 obj_waiters;                 /* threads blocked in WaitForMultipleObjects */
+
+/* something was signalled: the threads blocked on objects look again */
+void obj_wake(void)
+{
+    if (!obj_waiters)
+        return;
+    for (u32 i = 0; i < threads_top; i++)
+        if (threads[i].state == T_RUN && threads[i].obj_wait)
+            k32_wake(threads[i].tid);
+}
 
 /* 1: signalled (taken when take), 2: an abandoned mutex, 0: not, -1: bad */
 static int sig(HANDLE h, int take)
@@ -952,9 +973,27 @@ EXPORT DWORD WINAPI WaitForMultipleObjects(DWORD n, const HANDLE *h, BOOL all, D
                     return (s == 2 ? WAIT_ABANDONED_0 : WAIT_OBJECT_0) + i;
             }
         }
-        if (ms != INFINITE && (int)(GetTickCount() - end) >= 0)
+        DWORD now = GetTickCount();
+        if (ms != INFINITE && (int)(now - end) >= 0)
             return WAIT_TIMEOUT;
-        k32_yield();
+        /* blocked, not polling: the thread runs again when something it
+         * may wait for is signalled (obj_wake) or after OBJ_SLICE ms at
+         * most, for what changes without telling (a handle of a file is
+         * always signalled, a process or thread that ended, an event a
+         * VxD set from ring 0 wakes all, see the kernel). A thread that
+         * polled here kept a CPU-bound program's other threads from
+         * their turn (Need for Speed III's timer thread). Nothing runs
+         * between the check above and the wait: system DLLs are not
+         * preempted. */
+        u32 slice = OBJ_SLICE;
+        if (ms != INFINITE && end - now < slice)
+            slice = end - now;
+        struct thread *me = k32_self();
+        me->obj_wait = 1;
+        obj_waiters++;
+        k32_wait(slice, 0);
+        obj_waiters--;
+        me->obj_wait = 0;
     }
 }
 
