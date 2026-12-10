@@ -7,7 +7,8 @@
  * into the window). The window closes when the VM ends; closing the
  * window while the VM runs asks first, and ends the VM by typing EXIT.
  * A VM that sets a graphics mode the window cannot show goes full screen
- * by itself.
+ * by itself. A Windows program its DOS program runs (EXEC of a PE or NE
+ * file, START.COM) starts on the desktop (wx_take).
  *
  * The mouse: while a DOS program uses INT 33h, the pointer and buttons
  * over the window go to it (the kernel's mouse for DOS windows,
@@ -33,7 +34,8 @@
  * DOSPRMPT /T is the CI self-test: it types a command, checks the output
  * in the window, runs MOUSTEST.COM and clicks it through the window,
  * copies a line with the mouse and pastes a command, goes full screen and
- * back, types EXIT and checks that the VM and the window end, and that
+ * back, has WINXTEST.COM and START /W start Windows programs from the
+ * window, types EXIT and checks that the VM and the window end, and that
  * the title is our resource string. It
  * prints DOSPRMPT: PASS or DOSPRMPT: FAIL n to the QEMU debug console
  * (port E9h).
@@ -42,6 +44,7 @@
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <shellapi.h>
 #include "dosprmptres.h"
 
 void *memset(void *d, int c, unsigned n)
@@ -70,6 +73,8 @@ typedef BOOL (WINAPI *mouse_t)(DWORD, int, int, DWORD, DWORD);
 typedef DWORD (WINAPI *paste_t)(DWORD, const BYTE *, DWORD);
 typedef DWORD (WINAPI *gfx_t)(DWORD, LPVOID, DWORD, BOOL);
 typedef BOOL (WINAPI *vcpi_t)(DWORD, BOOL);
+typedef DWORD (WINAPI *winreq_t)(DWORD, LPVOID, DWORD);
+typedef BOOL (WINAPI *windone_t)(DWORD, DWORD, DWORD);
 
 static create_t vm_create;
 static screen_t vm_screen;
@@ -80,6 +85,8 @@ static mouse_t vm_mouse;            /* newer kernels only: NULL without */
 static paste_t vm_paste;
 static gfx_t vm_gfx;                /* newer kernels only: NULL without */
 static vcpi_t vm_vcpi;              /* newer kernels only: NULL without */
+static winreq_t vm_winreq;          /* newer kernels only: NULL without */
+static windone_t vm_windone;
 
 #define MAXCOLS 132
 #define MAXROWS 60
@@ -110,6 +117,7 @@ struct dw {
     int f_shown_gfx;                    /* the window is sized for the picture */
     char f_prog[128], f_args[128];      /* what it runs ("": the command shell) */
     int f_vcpi;                         /* 1 its program's VCPI question is open, 2 answered */
+    HANDLE f_wx_proc;                   /* a Windows program the VM waits for (START /W) */
     struct {
         BITMAPINFOHEADER h;
         RGBQUAD c[256];
@@ -349,6 +357,130 @@ static void vcpi_asked(void)
     dm_set(d->f_prog, 1);
     vm_vcpi(vm, TRUE);
     dos_mode(d->f_wnd, d->f_prog, d->f_args);
+}
+
+/* ------------------------------------------------- Windows programs */
+
+/* The VM's program starts a Windows program (screen header flag 80h): a
+ * PE or NE file it runs with INT 21h AX=4B00h, or START.COM's command
+ * line (kernel/winexec.c). It starts on the desktop, as from a Windows 98
+ * DOS box; the VM waits for the answer: at once, or with START /W when
+ * the program has ended. */
+#define WX_WAIT 1
+#define WX_SHELL 2
+static int wx_seen;                     /* the self-test: a request came */
+
+static DWORD wx_error(void)
+{
+    DWORD e = GetLastError();
+    if (e == ERROR_BAD_EXE_FORMAT || !e || e > 0xFF)
+        return 11;                      /* DOS: invalid format */
+    return e;                           /* 2, 3, 5, 8: the same codes as DOS's */
+}
+
+/* "prog args" -> prog (unquoted) and the rest */
+static const char *wx_split(char *line, char **prog)
+{
+    char *c = line;
+    while (*c == ' ' || *c == '\t')
+        c++;
+    if (*c == '"') {
+        *prog = ++c;
+        while (*c && *c != '"')
+            c++;
+    } else {
+        *prog = c;
+        while (*c && *c != ' ' && *c != '\t')
+            c++;
+    }
+    if (*c)
+        *c++ = 0;
+    while (*c == ' ' || *c == '\t')
+        c++;
+    return c;
+}
+
+static void wx_take(void)
+{
+    static BYTE req[2 + 400];
+    struct dw *d = D;
+    DWORD n = vm_winreq(vm, req, sizeof req - 1);
+    if (n < 3)
+        return;
+    req[n] = 0;
+    WORD flags = (WORD)(req[0] | req[1] << 8);
+    char *prog = (char *)req + 2, *args = prog + lstrlenA(prog) + 1, *dir = args + lstrlenA(args) + 1;
+    DWORD err = 0, code = 0;
+    HANDLE proc = NULL;
+    static const int shows[4] = { SW_SHOWNORMAL, SW_SHOWMINNOACTIVE, SW_SHOWMAXIMIZED, SW_SHOWNORMAL };
+    int show = shows[(flags >> 4) & 3];
+    wx_seen = 1;
+    if (test_mode) {
+        e9("DOSPRMPT: the VM starts a Windows program: ");
+        e9(prog);
+        e9("\r\n");
+    }
+    if ((scr[3] & 3) == 3 && vm_full)
+        vm_full(vm, FALSE);             /* full screen in text: back to the desktop, where it starts */
+    if (flags & WX_SHELL) {
+        /* START: a program found as the Run box finds it, or a document */
+        static char line[400];
+        lstrcpynA(line, prog, sizeof line);
+        char *file;
+        const char *params = wx_split(line, &file);
+        HMODULE sh = LoadLibraryA("SHELL32.DLL");
+        BOOL (WINAPI *exec)(LPSHELLEXECUTEINFOA) =
+            sh ? (BOOL (WINAPI *)(LPSHELLEXECUTEINFOA))(void *)GetProcAddress(sh, "ShellExecuteExA") : NULL;
+        SHELLEXECUTEINFOA e;
+        memset(&e, 0, sizeof e);
+        e.cbSize = sizeof e;
+        e.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+        e.hwnd = d->f_wnd;
+        e.lpFile = file;
+        e.lpParameters = *params ? params : NULL;
+        e.lpDirectory = *dir ? dir : NULL;
+        e.nShow = show;
+        if (!exec)
+            err = 2;
+        else if (!exec(&e))
+            err = wx_error();
+        else
+            proc = e.hProcess;
+    } else {
+        static char cmd[400];
+        STARTUPINFOA si;
+        PROCESS_INFORMATION pi;
+        memset(&si, 0, sizeof si);
+        si.cb = sizeof si;
+        wsprintfA(cmd, *args ? "\"%s\" %s" : "\"%s\"", prog, args);
+        if (!CreateProcessA(prog, cmd, NULL, NULL, FALSE, 0, NULL, *dir ? dir : NULL, &si, &pi)) {
+            err = wx_error();
+        } else {
+            CloseHandle(pi.hThread);
+            proc = pi.hProcess;
+        }
+    }
+    if (!err && (flags & WX_WAIT) && proc) {
+        d->f_wx_proc = proc;            /* answered when it ends (wx_poll) */
+        return;
+    }
+    if (proc)
+        CloseHandle(proc);
+    vm_windone(vm, err, code);
+}
+
+/* START /W: has its program ended? */
+static void wx_poll(void)
+{
+    struct dw *d = D;
+    if (!d->f_wx_proc || WaitForSingleObject(d->f_wx_proc, 0) != WAIT_OBJECT_0)
+        return;
+    DWORD code = 0;
+    GetExitCodeProcess(d->f_wx_proc, &code);
+    CloseHandle(d->f_wx_proc);
+    d->f_wx_proc = NULL;
+    if (vm)
+        vm_windone(vm, 0, code);
 }
 
 /* ------------------------------------------------------------ keys */
@@ -1180,11 +1312,31 @@ static void test_step(void)
     case 30:                            /* VCPI asked for in the window: it waits, we say no */
         if (screen_has("VCPITEST: no VCPI in a DOS window: PASS", 1) && vcpi_seen && !pend_n) {
             e9("DOSPRMPT: a VCPI program waited in the window for its answer\r\n");
+            step = 31, ticks = 0;
+            if (!vm_winreq || !vm_windone)
+                test_fail(51, "W98RW_DosVmWinRequest");
+            type_text("cls\rwinxtest /t\r");
+        } else if (ticks > 300) {
+            test_fail(41, "VCPITEST /W did not wait for its window's answer");
+        }
+        break;
+    case 31:                            /* Windows programs from the window's VM */
+        if (screen_has("WINXTEST: PASS", 1) && wx_seen && !pend_n) {
+            e9("DOSPRMPT: WINXTEST started Windows programs from the window\r\n");
+            step = 32, ticks = 0;
+            type_text("cls\rstart /w winxw exit 7\rif errorlevel 7 echo start-w-ok\r");
+        } else if (ticks > 600) {
+            test_fail(52, "WINXTEST did not pass in the window");
+        }
+        break;
+    case 32:                            /* START.COM by a name: found, waited for, its exit code */
+        if (screen_has("start-w-ok", 1) && !pend_n) {
+            e9("DOSPRMPT: START /W waited for a Windows program\r\n");
             step = 2, ticks = 0;
             if (!vm_request_full(vm))
                 test_fail(3, "W98RW_DosVmRequestFullScreen");
-        } else if (ticks > 300) {
-            test_fail(41, "VCPITEST /W did not wait for its window's answer");
+        } else if (ticks > 400) {
+            test_fail(53, "START /W WINXW EXIT 7 did not set ERRORLEVEL 7");
         }
         break;
     case 2:                             /* USER32 puts it full screen */
@@ -1234,6 +1386,9 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                 vcpi_asked();           /* its program waits for VCPI */
             else if (vm && !(scr[3] & 0x40) && D->f_vcpi == 2)
                 D->f_vcpi = 0;          /* ready for the next one */
+            if (vm && have_screen && (scr[3] & 0x80) && vm_winreq && vm_windone)
+                wx_take();              /* it starts a Windows program */
+            wx_poll();
             if (!vm) {
                 KillTimer(h, TIMER_POLL);
                 if (!test_mode) {
@@ -1330,6 +1485,8 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     case WM_DESTROY:
         SetWindowLongA(h, GWL_USERDATA, 0);
+        if (D->f_wx_proc)
+            CloseHandle(D->f_wx_proc);
         if (D->f_gfx)
             HeapFree(GetProcessHeap(), 0, D->f_gfx);
         HeapFree(GetProcessHeap(), 0, D);
@@ -1377,6 +1534,8 @@ static int setup(void)
     vm_paste = (paste_t)GetProcAddress(k32, "W98RW_DosVmPaste");
     vm_gfx = (gfx_t)GetProcAddress(k32, "W98RW_DosVmGraphics");
     vm_vcpi = (vcpi_t)GetProcAddress(k32, "W98RW_DosVmVcpi");
+    vm_winreq = (winreq_t)GetProcAddress(k32, "W98RW_DosVmWinRequest");
+    vm_windone = (windone_t)GetProcAddress(k32, "W98RW_DosVmWinDone");
 
     font = GetStockObject(OEM_FIXED_FONT);
     HDC dc = GetDC(NULL);

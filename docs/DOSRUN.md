@@ -263,7 +263,9 @@ A DOS VM other than VM 1 answers INT 2Fh AX=1600h with Windows 4.10 in
 enhanced mode (and 160Ah alike), as a Windows 98 DOS box does: setup
 programs then write their Windows shortcuts. A DOS program that a
 Windows program starts gets that program's environment (`windir`,
-`TEMP`).
+`TEMP`). A Windows program that a DOS program in a window runs (INT 21h
+AX=4B00h of a PE or NE file, also from a DPMI client, or `START`) starts
+on the desktop ([cleanroom/winexec.md](cleanroom/winexec.md)).
 
 The specification it follows is the public DPMI 0.9 standard (DPMI
 Committee, 1991) and Intel's documentation of V86 mode and IOPL, see

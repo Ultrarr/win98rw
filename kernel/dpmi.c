@@ -558,6 +558,8 @@ static int reflect21(struct regs *r, done_fn done)
         return 0;
     if ((r->eax & 0xFF00) == 0x7100)
         lfn_int21_entry(r);
+    else
+        winx_int21_entry(r);        /* a Windows program from a DOS VM */
     return 1;
 }
 
@@ -1985,6 +1987,8 @@ static void rm_call(struct regs *r, u32 fn)
     /* long file names (DJGPP's transfer buffer): done by the kernel */
     if (fn == 0x0300 && vec == 0x21 && (r->eax & 0xFF00) == 0x7100)
         lfn_int21_entry(r);
+    else if (fn == 0x0300 && vec == 0x21)
+        winx_int21_entry(r);        /* a Windows program from a DOS VM */
 }
 
 /* ------------------------------------------------------- DOS memory */
@@ -3713,6 +3717,8 @@ static int xl_call(struct regs *r, int stub)
         SET16(r->ebx, 0x300);       /* ES = privseg already */
     if (ah == 0x71)
         lfn_int21_entry(r);         /* as reflect21 */
+    else if (op == X_EXEC)
+        winx_int21_entry(r);
     return 1;
 }
 
