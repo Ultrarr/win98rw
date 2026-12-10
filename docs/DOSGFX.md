@@ -119,11 +119,29 @@ up to 300 lines at double size.
 mode's virtual screen (640 wide). The window shows the system's pointer;
 the driver draws no cursor of its own in graphics modes.
 
+**The keyboard.** The window gives the VM a key's make code when it goes
+down (again for each repeat) and its break code when it goes up, as
+USER32 reports them from the kernel's key events, so a game sees how
+long a key is held: Rayman reads a table of held keys once a frame and
+missed keys whose make and break came together. Keys still held when
+the window loses the focus go up.
+
 **Marking and copying.** Dragging (or Shift-dragging while the program
 has the mouse) marks a rectangle of the picture; Enter or the right
 button copies it to the clipboard as a 256-colour DIB (`CF_DIB`) with
 the DAC's colours. Paste (the right button with nothing marked) types
 the clipboard's text, as in text modes.
+
+## The VBE window function
+
+Real-mode programs that switch banks often call the window function the
+mode information names (4F01h, WinFuncPtr) instead of INT 10h AX=4F05h.
+SeaVGABIOS's entry for that call starts with CLI and returns with RETF,
+so the caller goes on with interrupts off; The 7th Guest then waits for
+ever for a frame its timer counts. A VESA BIOS leaves IF as it was. The
+kernel passes 4F01h through a stub of its own and puts its own entry in
+WinFuncPtr: it makes the call as INT 10h AX=4F05h, whose IRET gives the
+caller its flags back (`vbe_int10`, `kernel/vm.c`). GFXTEST check 17.
 
 ## VBE protected-mode interface
 

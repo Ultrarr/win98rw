@@ -1840,6 +1840,66 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
     return 1;
 }
 
+/* VBE bank switching through the window function. A program that takes
+ * the far pointer from the mode information (4F01h, WinFuncPtr at 0Ch)
+ * calls it with BX = window and DX = position, as 4F05h. SeaVGABIOS's
+ * entry for that call starts with CLI and ends with RETF, so the caller
+ * goes on with interrupts off: The 7th Guest then waits for ever for a
+ * frame its timer interrupt counts. A VESA BIOS leaves IF as it was. So
+ * mode information that names a window function gets the kernel's own
+ * instead: it makes the call as INT 10h AX=4F05h, whose IRET gives the
+ * caller its flags back. */
+static u16 vbe_seg, vbe_info_off, vbe_win_off, vbe_call_off;
+
+static void vbe_info_back(struct regs *r)
+{
+    u32 wf = r->v86_es * 16u + (u16)r->edi + 0x0C;
+    if ((u16)r->eax == 0x004F && peek32(wf))
+        poke32(wf, (u32)vbe_seg << 16 | vbe_win_off);
+    v86_iret(r);                        /* the frame vbe_int10 pushed */
+}
+
+static void vbe_win(struct regs *r)
+{
+    SET16(r->eax, 0x4F05);
+    r->cs = vbe_seg;                    /* the caller's far return stays */
+    r->eip = vbe_call_off;
+}
+
+static void vbe_call_back(struct regs *r)
+{
+    v86_retf(r);
+}
+
+static void vbe_init(void)
+{
+    u16 s1, s2, s3;
+    if (!v86_int_stub(0x10, vbe_info_back, &s1, &vbe_info_off) ||
+        !v86_callback_try(vbe_win, &s2, &vbe_win_off) ||
+        !v86_int_stub(0x10, vbe_call_back, &s3, &vbe_call_off) || s1 != s2 || s2 != s3) {
+        kprintf("vm: no V86 stubs: VBE window functions go to the BIOS\n");
+        return;
+    }
+    vbe_seg = s1;
+}
+
+/* INT 10h AX=4F01h (any VM): through the stub, so that vbe_info_back
+ * sees the mode information. r is at the INT instruction. */
+int vbe_int10(struct regs *r)
+{
+    if ((u16)r->eax != 0x4F01 || !vbe_seg || (r->cs == vbe_seg && (u16)r->eip == vbe_info_off))
+        return 0;
+    u16 sp = (u16)(r->esp - 6);
+    uptr st = r->ss << 4;
+    poke16(st + sp, (u16)(r->eip + 2));
+    poke16(st + (u16)(sp + 2), (u16)r->cs);
+    poke16(st + (u16)(sp + 4), (u16)r->eflags);
+    r->esp = (r->esp & 0xFFFF0000u) | sp;
+    r->cs = vbe_seg;
+    r->eip = vbe_info_off;
+    return 1;
+}
+
 /* INT 10h from a VM in a DOS window: a graphics mode needs the real
  * screen. The VM waits (retrying the INT) until the GUI has made it full
  * screen, as 9x suspends a windowed DOS box that cannot run in a window. */
@@ -2022,6 +2082,7 @@ void vm_init(void)
     kbd_traps(0);
     vga_traps(0);
     vmouse_init();
+    vbe_init();
     kprintf("vm: VM 1 ready, %u bytes of instance data, FPU %s\n",
             inst_len, fpu_present ? "yes" : "no");
 }

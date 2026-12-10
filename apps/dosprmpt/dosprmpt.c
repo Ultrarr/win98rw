@@ -97,6 +97,8 @@ struct dw {
     int f_blink_on;
     BYTE f_pend[256];                   /* keys waiting for room in the VM's queue (16) */
     int f_pend_n;
+    BYTE f_down[32];                    /* keys the VM was told are down (key_id) */
+    BYTE f_synth;                       /* Shift 1, Ctrl 2, Alt 4 pressed around a BIOS key */
     int f_sel;                          /* marking text: 0 no, 1 dragging, 2 marked */
     int f_ax, f_ay, f_bx, f_by;         /* the block: where it started, where it ends (cells) */
     int f_mbtn;                         /* buttons the VM's mouse has */
@@ -369,28 +371,77 @@ static void put_code(BYTE c)
         pend[pend_n++] = c;
 }
 
-/* one key press: modifiers down, the key down and up, modifiers up. Our
- * USER32 gets keys from the BIOS, so it reports a key with its
- * modifiers rather than separate Shift/Ctrl/Alt presses. */
-static void send_key(UINT vk, LPARAM lp)
+/* Keys go to the VM as a keyboard sends them: the make code when a key
+ * goes down (again for each repeat), the break code when it goes up.
+ * USER32 says when a key is released (the kernel's key events), and games
+ * that look at which keys are held (Rayman) need the time in between:
+ * a make and break together came and went between two of their frames.
+ * Shift, Ctrl and Alt come as keys of their own. Where USER32 has only
+ * the BIOS (a key with its modifiers, its up at once) the modifiers are
+ * pressed around the key. */
+static const BYTE mod_scan[3] = { 0x2A, 0x1D, 0x38 };
+
+static int key_id(LPARAM lp) { return (int)((lp >> 16) & 0x7F) | ((lp >> 24) & 1 ? 0x80 : 0); }
+static int key_is_down(int id) { return D->f_down[id >> 3] >> (id & 7) & 1; }
+
+static void key_code(int id, int up)
 {
-    BYTE scan = (BYTE)(lp >> 16);
-    int ext = (lp >> 24) & 1;
-    if (!scan)
+    if (id & 0x80)
+        put_code(0xE0);
+    put_code((BYTE)((id & 0x7F) | (up ? 0x80 : 0)));
+    if (up)
+        D->f_down[id >> 3] &= (BYTE)~(1u << (id & 7));
+    else
+        D->f_down[id >> 3] |= (BYTE)(1u << (id & 7));
+}
+
+static void synth_up(void)
+{
+    for (int i = 2; i >= 0; i--)
+        if (D->f_synth >> i & 1)
+            key_code(mod_scan[i], 1);
+    D->f_synth = 0;
+}
+
+static void key_press(UINT vk, LPARAM lp)
+{
+    int id = key_id(lp);
+    if (!(id & 0x7F))
         return;
-    int shift = vk != VK_SHIFT && (GetKeyState(VK_SHIFT) & 0x8000);
-    int ctrl = vk != VK_CONTROL && (GetKeyState(VK_CONTROL) & 0x8000);
-    int alt = vk != VK_MENU && ((lp >> 29) & 1 || (GetKeyState(VK_MENU) & 0x8000));
-    if (shift) put_code(0x2A);
-    if (ctrl) put_code(0x1D);
-    if (alt) put_code(0x38);
-    if (ext) put_code(0xE0);
-    put_code(scan);
-    if (ext) put_code(0xE0);
-    put_code((BYTE)(scan | 0x80));
-    if (alt) put_code(0xB8);
-    if (ctrl) put_code(0x9D);
-    if (shift) put_code(0xAA);
+    if (vk != VK_SHIFT && vk != VK_CONTROL && vk != VK_MENU) {
+        int want[3] = { GetKeyState(VK_SHIFT) & 0x8000, GetKeyState(VK_CONTROL) & 0x8000,
+                        (lp >> 29) & 1 || (GetKeyState(VK_MENU) & 0x8000) };
+        int held[3] = { key_is_down(0x2A) || key_is_down(0x36), key_is_down(0x1D) || key_is_down(0x9D),
+                        key_is_down(0x38) || key_is_down(0xB8) };
+        for (int i = 0; i < 3; i++)
+            if (want[i] && !held[i]) {
+                key_code(mod_scan[i], 0);
+                D->f_synth |= (BYTE)(1u << i);
+            }
+    }
+    key_code(id, 0);
+    flush_keys();
+}
+
+static void key_release(LPARAM lp)
+{
+    int id = key_id(lp);
+    if (!key_is_down(id))
+        return;                         /* its press was ours (Alt+Enter, a marked block) */
+    key_code(id, 1);
+    synth_up();
+    flush_keys();
+}
+
+/* the window loses the keyboard: what the VM holds goes up */
+static void keys_release_all(void)
+{
+    if (!vm)
+        return;
+    for (int id = 0; id < 256; id++)
+        if (key_is_down(id) && !(D->f_synth && (id == 0x2A || id == 0x1D || id == 0x38)))
+            key_code(id, 1);
+    synth_up();
     flush_keys();
 }
 
@@ -1219,7 +1270,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             break;                      /* Alt+F4 closes the window */
         if (wp == VK_SPACE)
             break;                      /* the system menu */
-        send_key((UINT)wp, lp);
+        key_press((UINT)wp, lp);
         return 0;
     case WM_MOUSEMOVE:
     case WM_LBUTTONDOWN:
@@ -1245,15 +1296,19 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                 vm_request_full(vm);
             return 0;
         }
-        send_key((UINT)wp, lp);
+        key_press((UINT)wp, lp);
         return 0;
     case WM_KEYUP:
     case WM_SYSKEYUP:
+        key_release(lp);
+        return 0;
     case WM_CHAR:
     case WM_SYSCHAR:
         return 0;
-    case WM_SETFOCUS:
     case WM_KILLFOCUS:
+        keys_release_all();
+        /* fall through */
+    case WM_SETFOCUS:
         InvalidateRect(h, NULL, FALSE);
         return 0;
     case WM_SYSCOMMAND:

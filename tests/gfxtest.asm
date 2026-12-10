@@ -13,7 +13,8 @@
 ;             checks the picture survived, then copies a block of it
 ;   mode X    chain-4 turned off: planar 256 colours
 ; Then text mode 3 again: the vertical retrace bit of 3DAh follows the
-; clock, MOV EAX,CR0 works in V86 mode, and GFXTEST: PASS.
+; clock, MOV EAX,CR0 works in V86 mode, the VBE window function keeps
+; interrupts on, and GFXTEST: PASS.
 ; Usage: GFXTEST [/T]
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
@@ -372,6 +373,31 @@ start:
         mov     al, 16
         jz      gfail
 
+        ; the VBE window function (4F01h's WinFuncPtr) leaves IF as it
+        ; was (kernel/vm.c, vbe_int10): bank 0 of window A
+        push    ds
+        pop     es
+        mov     ax, 4F01h
+        mov     cx, 0101h
+        mov     di, vbuf
+        int     10h
+        cmp     ax, 004Fh
+        jne     .novbe
+        mov     eax, [vbuf + 0Ch]
+        test    eax, eax
+        jz      .novbe
+        mov     [winfunc], eax
+        xor     bx, bx
+        xor     dx, dx
+        sti
+        call    far [winfunc]
+        pushf
+        pop     ax
+        test    ah, 2
+        mov     al, 17
+        jz      gfail
+.novbe:
+
         mov     si, msg_pass
         call    print
         xor     al, al
@@ -407,7 +433,7 @@ e9:     push    ax
 
 %include "common.inc"
 
-fails   dw      0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16
+fails   dw      0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17
 f1      db      "GFXTEST: FAIL 1: mode 4 not set", 13, 10, 0
 f2      db      "GFXTEST: FAIL 2: mode 4 pixel read", 13, 10, 0
 f3      db      "GFXTEST: FAIL 3: no mouse in mode 13h", 13, 10, 0
@@ -424,6 +450,9 @@ f13     db      "GFXTEST: FAIL 13: file read into planar video memory", 13, 10, 
 f14     db      "GFXTEST: FAIL 14: 3DAh retrace bit changes on every read", 13, 10, 0
 f15     db      "GFXTEST: FAIL 15: no vertical retrace in 3 ticks", 13, 10, 0
 f16     db      "GFXTEST: FAIL 16: MOV EAX,CR0 gave no PE", 13, 10, 0
+f17     db      "GFXTEST: FAIL 17: the VBE window function turned interrupts off", 13, 10, 0
+winfunc     dd  0
+vbuf        times 256 db 0
 hd_name     db  "C:\HDTEST.TXT", 0
 own_name    db  "GFXTEST.COM", 0
 fcount      dw  0
