@@ -206,14 +206,21 @@ Committee, 1991) and Intel's documentation of V86 mode and IOPL, see
 
 Tests (main group): `DOSPRMPT /T` types `DPMITEST /T` into its window
 (16- and 32-bit clients, ports, CLI/STI, a timer IRQ that comes while the
-client is in real mode, a real-mode callback) and runs Open Watcom's
+client is in real mode, a real-mode callback, a nested client) and runs Open Watcom's
 `WMAKE.EXE` under `DOS4GW.EXE` (`C:\W4G` on `test.img`, fetched by
 `scripts/dos4gw.sh`); `GUITEST` starts `DPMITEST.COM` with
 `CreateProcess`, which opens a DOS window for it.
 
-There is no VCPI, as in a DOS window of Windows 98. Not there yet: more
-than one client per VM at a time (a DPMI program that starts another
-DPMI program); planar 16-colour graphics
+A client's program may start another DPMI program while it waits in real
+mode (Fallout's DOS installer, under DOS/4GW, starts `SOUND.EXE`, under
+DOS/4GW too): the new program gets a nested host with an LDT and a client
+range of its own, and when it ends the outer client's are mapped back
+(`host_new`, `host_end`; DPMITEST check 18 starts a copy of itself with
+`/N`). The outer client's protected-mode interrupt handlers do not run
+while the inner one does.
+
+There is no VCPI, as in a DOS window of Windows 98. Not there yet:
+planar 16-colour graphics
 drawn from protected mode in a window (mode 13h and text work, the other
 VGA modes need full screen); a DJGPP program in the tests (no DJGPP
 binary in the build's downloads yet; DJGPP's calls are the same 0.9 ones

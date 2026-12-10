@@ -4,7 +4,9 @@
 ; and tests 1 MiB of extended memory, handles timer IRQs with its own
 ; protected-mode handler, uses DOS memory, and exits from protected mode.
 ; In a DOS window it also checks that the program got at least 470 KiB of
-; conventional memory (check 17).
+; conventional memory (check 17), and starts a copy of itself that becomes
+; a DPMI client too while this one waits in real mode (check 18, a nested
+; client: /N makes the copy exit with code 42 once in protected mode).
 ; Usage: DPMITEST [/T]. Exit code = number of the failed check, 0 = pass.
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
@@ -30,10 +32,33 @@ start:
         jne     .notk
         mov     byte [badstack], 2
         jmp     .sw_done
-.notk:  cmp     al, 'b'
+.notk:  cmp     al, 'n'                 ; /N: the nested copy of check 18
+        jne     .notn
+        mov     byte [nested], 1
+        jmp     .sw
+.notn:  cmp     al, 'b'
         jne     .sw
         mov     byte [badstack], 1
 .sw_done:
+        push    es                      ; this program's path, after the
+        mov     es, [2Ch]               ; environment's strings and a count
+        xor     di, di
+.env:   cmp     word [es:di], 0
+        je      .env_end
+        inc     di
+        cmp     di, 8000h
+        jb      .env
+.env_end:
+        add     di, 4
+        mov     si, selfpath
+        mov     cx, 127
+.path:  mov     al, [es:di]
+        mov     [si], al
+        inc     di
+        inc     si
+        test    al, al
+        loopnz  .path
+        pop     es
         mov     si, msg_banner
         call    print
         mov     [rmseg], cs
@@ -89,6 +114,11 @@ pm16:
         mov     [pm_ds], ds
         mov     si, msg_pm
         call    print                   ; INT 21h/02h reflected to real mode
+        cmp     byte [nested], 0
+        je      .outer
+        mov     ax, 4C2Ah               ; the nested copy: protected mode reached
+        int     21h
+.outer:
 
         mov     dword [rm_eax], 0900h   ; 3: INT 31h/0300h: DOS print string
         mov     dword [rm_edx], msg_dollar
@@ -428,6 +458,44 @@ pm32:
         mov     esi, msg_cb
         call    print32
 
+        ; 18: a copy of this program, started from protected mode through
+        ; 0300h, enters protected mode while this client waits in real
+        ; mode (a nested client: Fallout's DOS installer, under DOS/4GW,
+        ; starts SOUND.EXE, under DOS/4GW too). This client goes on
+        ; after it with its own descriptors.
+        call    clear_rmcs
+        mov     ax, [rmseg]
+        mov     [rm_ds], ax
+        mov     [rm_es], ax
+        mov     [execpb+4], ax
+        mov     [execpb+8], ax
+        mov     [execpb+12], ax
+        mov     dword [rm_eax], 4B00h
+        mov     dword [rm_edx], selfpath
+        mov     dword [rm_ebx], execpb
+        call    rm_int21
+        jc      .f18
+        test    byte [rm_flags], 1
+        jnz     .f18
+        call    clear_rmcs
+        mov     dword [rm_eax], 4D00h   ; its exit code
+        call    rm_int21
+        jc      .f18
+        cmp     byte [rm_eax], 42
+        jne     .f18
+        mov     ax, 0006h               ; our descriptors are ours again
+        mov     bx, [code32]
+        int     31h
+        jc      .f18
+        shl     ecx, 16
+        mov     cx, dx
+        movzx   eax, word [rmseg]
+        shl     eax, 4
+        cmp     ecx, eax
+        jne     .f18
+        mov     esi, msg_nest
+        call    print32
+
 .pass:  mov     esi, msg_pass
         call    print32
         mov     ax, 4C00h               ; exit straight from protected mode
@@ -456,6 +524,9 @@ pm32:
         jmp     fail32
 .f17:   mov     al, 17
         mov     esi, msg_f17
+        jmp     fail32
+.f18:   mov     al, 18
+        mov     esi, msg_f18
         jmp     fail32
 
 
@@ -526,6 +597,19 @@ vbios:
         push    ds
         pop     es
         mov     edi, rmcs
+        int     31h
+        pop     es
+        ret
+
+; INT 21h with the registers in rmcs (0300h)
+rm_int21:
+        push    es
+        push    ds
+        pop     es
+        mov     edi, rmcs
+        mov     ax, 0300h
+        mov     bx, 21h
+        xor     cx, cx
         int     31h
         pop     es
         ret
@@ -652,7 +736,14 @@ conv_kb    dw 0
 msg_f17    db 'FAIL 17: less than 470 KiB of conventional memory in the DOS window', 13, 10, 0
 msg_vbios  db 'INT 10h through 0302h sets a mode the DOS window shows', 13, 10, 0
 msg_f16    db 'FAIL 16: INT 10h through 0302h in a DOS window', 13, 10, 0
+msg_nest   db 'DPMITEST: a nested client ran', 13, 10, 0
+msg_f18    db 'FAIL 18: a nested client (a DPMI program started by a client)', 13, 10, 0
 msg_pass   db 'DPMITEST: PASS', 13, 10, 0
+nested     db 0
+exec_tail  db 3, ' /N', 13
+execpb     dw 0, exec_tail, 0, exec_fcb, 0, exec_fcb, 0
+exec_fcb   times 16 db 0
+selfpath   times 128 db 0
            align 4
 entry      dd 0
 old8       dd 0

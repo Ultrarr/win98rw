@@ -135,6 +135,8 @@ isr_common:
         mov     es, ax
         mov     fs, ax
         mov     gs, ax
+        cld                             ; the C code's string instructions go up:
+                                        ; a gate leaves the interrupted DF as it was
         push    esp
         call    isr_dispatch
         add     esp, 4
