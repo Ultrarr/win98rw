@@ -311,6 +311,7 @@ EXPORT COLORREF WINAPI SetPixel(HDC h, int x, int y, COLORREF c)
     struct dc *d = dc_get(h);
     if (!d)
         return CLR_INVALID;
+    MF3(d, MFO_SETPIXEL, x, y, c);
     begin(d);
     u32 v = px_color(d->s, c);
     int X = lx(d, x), Y = ly(d, y);
@@ -400,6 +401,7 @@ EXPORT BOOL WINAPI MoveToEx(HDC h, int x, int y, POINT *o)
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
+    MF2(d, MFO_MOVETO, x, y);
     if (o) *o = d->cur;
     d->cur.x = x; d->cur.y = y;
     if (d->path_open)
@@ -412,6 +414,7 @@ EXPORT BOOL WINAPI LineTo(HDC h, int x, int y)
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
+    MF2(d, MFO_LINETO, x, y);
     if (d->path_open) {
         if (!path_lineto(d, x, y))
             return FALSE;
@@ -427,6 +430,7 @@ EXPORT BOOL WINAPI Polyline(HDC h, const POINT *p, int n)
     struct dc *d = dc_get(h);
     if (!d || n < 2)
         return FALSE;
+    MF(d, mf_poly(d, MFO_POLYLINE, p, n));
     if (d->path_open)
         return path_add(d, p, n, 0);
     for (int i = 1; i < n; i++)
@@ -434,19 +438,39 @@ EXPORT BOOL WINAPI Polyline(HDC h, const POINT *p, int n)
     return TRUE;
 }
 
-EXPORT BOOL WINAPI PolylineTo(HDC h, const POINT *p, DWORD n)
+static BOOL lines_to(HDC h, const POINT *p, DWORD n)
 {
     for (DWORD i = 0; i < n; i++)
         if (!LineTo(h, p[i].x, p[i].y))
             return FALSE;
     return TRUE;
 }
+EXPORT BOOL WINAPI PolylineTo(HDC h, const POINT *p, DWORD n)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    if (!d->mf)
+        return lines_to(h, p, n);
+    mf_poly(d, MFO_POLYLINETO, p, (int)n);
+    return MF_QUIET(d, BOOL, lines_to(h, p, n));
+}
 
-EXPORT BOOL WINAPI PolyPolyline(HDC h, const POINT *p, const DWORD *c, DWORD n)
+static BOOL polylines(HDC h, const POINT *p, const DWORD *c, DWORD n)
 {
     for (DWORD i = 0; i < n; p += c[i], i++)
         Polyline(h, p, (int)c[i]);
     return TRUE;
+}
+EXPORT BOOL WINAPI PolyPolyline(HDC h, const POINT *p, const DWORD *c, DWORD n)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    if (!d->mf)
+        return polylines(h, p, c, n);
+    mf_polypoly(d, 0, p, (const int *)c, (int)n);
+    return MF_QUIET(d, BOOL, polylines(h, p, c, n));
 }
 
 /* --------------------------------------------------------------- shapes */
@@ -472,6 +496,7 @@ EXPORT BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
+    MF4(d, MFO_RECTANGLE, l, t, r, b);
     if (d->path_open) {
         POINT q[4] = { { l, t }, { r - 1, t }, { r - 1, b - 1 }, { l, b - 1 } };
         return path_add(d, q, 4, 1);
@@ -513,6 +538,7 @@ EXPORT BOOL WINAPI Ellipse(HDC h, int l, int t, int r, int b)
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
+    MF4(d, MFO_ELLIPSE, l, t, r, b);
     if (d->path_open) {
         POINT q[256];
         return path_add(d, q, ellipse_points(d, l, t, r, b, q, 256), 1);
@@ -561,6 +587,7 @@ EXPORT BOOL WINAPI PolyPolygon(HDC h, const POINT *pt, const INT *c, int n)
             return FALSE;
         total += c[k];
     }
+    MF(d, mf_polypoly(d, 1, pt, c, n));
     if (d->path_open) {
         for (int k = 0; k < n; pt += c[k], k++)
             if (!path_add(d, pt, c[k], 1))
@@ -588,7 +615,14 @@ EXPORT BOOL WINAPI PolyPolygon(HDC h, const POINT *pt, const INT *c, int n)
 
 EXPORT BOOL WINAPI Polygon(HDC h, const POINT *pt, int n)
 {
-    return PolyPolygon(h, pt, &n, 1);
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    if (!d->mf)
+        return PolyPolygon(h, pt, &n, 1);
+    if (n >= 2)
+        mf_poly(d, MFO_POLYGON, pt, n);
+    return MF_QUIET(d, BOOL, PolyPolygon(h, pt, &n, 1));
 }
 
 EXPORT BOOL WINAPI PatBlt(HDC h, int x, int y, int w, int hh, DWORD rop)
@@ -596,6 +630,7 @@ EXPORT BOOL WINAPI PatBlt(HDC h, int x, int y, int w, int hh, DWORD rop)
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
+    MF(d, mf_blt(d, x, y, w, hh, NULL, 0, 0, 0, 0, rop, 0));
     if (w < 0) { x += w; w = -w; }
     if (hh < 0) { y += hh; hh = -hh; }
     RECT r;
@@ -611,6 +646,7 @@ EXPORT BOOL WINAPI W98RW_GdiFill(HDC h, const RECT *rc, HBRUSH b)
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
+    MF(d, mf_fill(d, rc, 1, b, PATCOPY));
     RECT r;
     lrect(d, &r, rc->left, rc->top, rc->right, rc->bottom);
     if (r.left > r.right) { int t = r.left; r.left = r.right; r.right = t; }
@@ -635,6 +671,7 @@ EXPORT BOOL WINAPI FillRgn(HDC h, HRGN r, HBRUSH b)
         return FALSE;
     RECT rc[RL_MAX];
     int n = rgn_rects(r, rc);
+    MF(d, mf_fill(d, rc, n, b, PATCOPY));
     for (int i = 0; i < n; i++) {
         RECT x = rc[i];
         lrect(d, &x, x.left, x.top, x.right, x.bottom);
@@ -650,6 +687,7 @@ EXPORT BOOL WINAPI InvertRgn(HDC h, HRGN r)
         return FALSE;
     RECT rc[RL_MAX];
     int n = rgn_rects(r, rc);
+    MF(d, mf_fill(d, rc, n, NULL, DSTINVERT));
     for (int i = 0; i < n; i++) {
         RECT x = rc[i];
         lrect(d, &x, x.left, x.top, x.right, x.bottom);
@@ -664,6 +702,14 @@ EXPORT BOOL WINAPI FrameRgn(HDC h, HRGN r, HBRUSH b, int w, int hh)
         return FALSE;
     RECT rc[RL_MAX];
     int n = rgn_rects(r, rc);
+    for (int i = 0; d->mf && i < n; i++) {
+        RECT a = rc[i], e[4];
+        e[0] = a; e[0].bottom = a.top + hh;
+        e[1] = a; e[1].top = a.bottom - hh;
+        e[2] = a; e[2].right = a.left + w;
+        e[3] = a; e[3].left = a.right - w;
+        mf_fill(d, e, 4, b, PATCOPY);
+    }
     for (int i = 0; i < n; i++) {
         RECT a = rc[i], e;
         lrect(d, &a, a.left, a.top, a.right, a.bottom);
@@ -1057,14 +1103,35 @@ static void draw_text(struct dc *d, struct font *f, int x, int y, const char *s,
             text_part(d, f, x, y, s, n, dx, &e, fg);
 }
 
+/* SetTextJustification: the advances of s with the extra space given to
+ * its spaces (device units); 0 when s has none */
+static int justify(struct dc *d, const struct face *fc, const char *s, int n, INT *out)
+{
+    int spaces = 0;
+    for (int i = 0; i < n; i++)
+        spaces += s[i] == ' ';
+    if (!spaces)
+        return 0;
+    int each = d->jextra / d->jbreaks, rest = d->jextra % d->jbreaks, k = 0;
+    for (int i = 0; i < n; i++) {
+        out[i] = char_w(fc, (u8)s[i]) + d->extra;
+        if (s[i] == ' ' && k < d->jbreaks) {
+            out[i] += each + (k < rest ? 1 : 0);
+            k++;
+        }
+    }
+    return 1;
+}
+
 EXPORT BOOL WINAPI ExtTextOutA(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UINT n, const INT *dx)
 {
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
-    struct font *f = cur_font(d);
     if (!s)
         n = 0;
+    MF(d, mf_text(d, h, x, y, opt, rc, s, n, dx));
+    struct font *f = cur_font(d);
     face_prep(f->face, s, (int)n);
     if (d->align & TA_UPDATECP) { x = d->cur.x; y = d->cur.y; }
     INT sdx[512];
@@ -1073,6 +1140,8 @@ EXPORT BOOL WINAPI ExtTextOutA(HDC h, int x, int y, UINT opt, const RECT *rc, LP
             sdx[i] = lwx(d, dx[i]);
         dx = sdx;
     }
+    if (!dx && d->jbreaks && n <= 512 && justify(d, f->face, s, (int)n, sdx))
+        dx = sdx;
     int w = text_width(d, f->face, s, (int)n, dx);
     int X = lx(d, x), Y = ly(d, y);
     switch (d->align & (TA_LEFT | TA_RIGHT | TA_CENTER)) {
@@ -1110,7 +1179,9 @@ EXPORT BOOL WINAPI GetTextExtentPoint32A(HDC h, LPCSTR s, int n, SIZE *sz)
     if (!d || !sz || n < 0 || (n && !s))
         return FALSE;
     face_prep(cur_font(d)->face, s, n);
-    sz->cx = iabs(dwx(d, text_width(d, cur_font(d)->face, s, n, NULL)));
+    INT jdx[512];
+    const INT *dx = d->jbreaks && n <= 512 && justify(d, cur_font(d)->face, s, n, jdx) ? jdx : NULL;
+    sz->cx = iabs(dwx(d, text_width(d, cur_font(d)->face, s, n, dx)));
     sz->cy = iabs(dwy(d, cur_font(d)->face->h));
     return TRUE;
 }
@@ -1264,7 +1335,7 @@ EXPORT int WINAPI GetTextCharset(HDC h)
     return d ? cur_font(d)->face->charset : DEFAULT_CHARSET;
 }
 EXPORT DWORD WINAPI GetFontLanguageInfo(HDC h) { return 0; }
-EXPORT DWORD WINAPI SetMapperFlags(HDC h, DWORD f) { return 0; }
+EXPORT DWORD WINAPI SetMapperFlags(HDC h, DWORD f) { struct dc *d = dc_get(h); if (!d) return GDI_ERROR; MF1(d, MFO_SETMAPPERFLAGS, f); return 0; }
 
 /* ------------------------------------------------------------------ blits */
 
@@ -1390,6 +1461,7 @@ EXPORT BOOL WINAPI StretchBlt(HDC hd, int x, int y, int w, int h, HDC hs, int sx
     struct dc *s = dc_get(hs);
     if (!s && uses_src(rop >> 16 & 0xFF))
         return FALSE;
+    MF(d, mf_blt(d, x, y, w, h, s ? hs : NULL, sx, sy, sw, sh, rop, sw != w || sh != h));
     int X = lx(d, x), Y = ly(d, y), SX = s ? lx(s, sx) : 0, SY = s ? ly(s, sy) : 0;
     blit(d, X, Y, lx(d, x + w) - X, ly(d, y + h) - Y, s ? s->s : NULL, s,
          SX, SY, s ? lx(s, sx + sw) - SX : sw, s ? ly(s, sy + sh) - SY : sh, rop);
@@ -1419,6 +1491,7 @@ EXPORT BOOL WINAPI ExtFloodFill(HDC h, int x, int y, COLORREF c, UINT t)
     struct dc *d = dc_get(h);
     if (!d || (t != FLOODFILLBORDER && t != FLOODFILLSURFACE))
         return FALSE;
+    MF4(d, MFO_EXTFLOODFILL, x, y, c, t);
     int X = lx(d, x), Y = ly(d, y);
     struct surf *sf = d->s;
     if (!rl_hit(&d->eff, X, Y) || X < 0 || Y < 0 || X >= sf->w || Y >= sf->h)

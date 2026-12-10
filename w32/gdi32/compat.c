@@ -152,30 +152,6 @@ EXPORT HRGN WINAPI ExtCreateRegion(const XFORM *x, DWORD size, const RGNDATA *d)
     return rgn_from_rl(&l);
 }
 
-/* ----------------------------------------------------- metafiles: none */
-
-EXPORT HDC WINAPI CreateEnhMetaFileA(HDC ref, LPCSTR file, const RECT *r, LPCSTR desc) { return NULL; }
-EXPORT HENHMETAFILE WINAPI CloseEnhMetaFile(HDC dc) { return NULL; }
-EXPORT BOOL WINAPI DeleteEnhMetaFile(HENHMETAFILE m) { return m != NULL; }
-EXPORT HENHMETAFILE WINAPI GetEnhMetaFileA(LPCSTR file) { return NULL; }
-EXPORT HENHMETAFILE WINAPI GetEnhMetaFileW(LPCWSTR file) { return NULL; }
-EXPORT UINT WINAPI GetEnhMetaFileHeader(HENHMETAFILE m, UINT n, LPENHMETAHEADER h) { return 0; }
-EXPORT UINT WINAPI GetEnhMetaFilePaletteEntries(HENHMETAFILE m, UINT n, LPPALETTEENTRY e) { return 0; }
-EXPORT UINT WINAPI GetEnhMetaFileBits(HENHMETAFILE m, UINT n, LPBYTE b) { return 0; }
-EXPORT HENHMETAFILE WINAPI SetEnhMetaFileBits(UINT n, const BYTE *b) { return NULL; }
-EXPORT BOOL WINAPI PlayEnhMetaFile(HDC dc, HENHMETAFILE m, const RECT *r) { return FALSE; }
-EXPORT HENHMETAFILE WINAPI CopyEnhMetaFileA(HENHMETAFILE m, LPCSTR file) { return NULL; }
-EXPORT UINT WINAPI GetEnhMetaFileDescriptionA(HENHMETAFILE m, UINT n, LPSTR d) { return GDI_ERROR; }
-EXPORT HENHMETAFILE WINAPI SetWinMetaFileBits(UINT n, const BYTE *b, HDC ref, const METAFILEPICT *mp) { return NULL; }
-EXPORT UINT WINAPI GetWinMetaFileBits(HENHMETAFILE m, UINT n, LPBYTE b, INT mode, HDC ref) { return 0; }
-EXPORT HMETAFILE WINAPI GetMetaFileA(LPCSTR file) { return NULL; }
-EXPORT UINT WINAPI GetMetaFileBitsEx(HMETAFILE m, UINT n, LPVOID b) { return 0; }
-EXPORT HMETAFILE WINAPI SetMetaFileBitsEx(UINT n, const BYTE *b) { return NULL; }
-EXPORT BOOL WINAPI DeleteMetaFile(HMETAFILE m) { return m != NULL; }
-EXPORT BOOL WINAPI PlayMetaFile(HDC dc, HMETAFILE m) { return FALSE; }
-EXPORT HDC WINAPI CreateMetaFileA(LPCSTR file) { return NULL; }
-EXPORT HMETAFILE WINAPI CloseMetaFile(HDC dc) { return NULL; }
-
 /* ------------------------------------------------------ printing: none */
 
 EXPORT int WINAPI StartDocA(HDC dc, const DOCINFOA *di) { SetLastError(ERROR_NOT_SUPPORTED); return SP_ERROR; }
@@ -262,6 +238,7 @@ EXPORT int WINAPI SetArcDirection(HDC h, int dir)
         SetLastError(ERROR_INVALID_PARAMETER);
         return 0;
     }
+    MF1(d, MFO_SETARCDIRECTION, dir);
     int o = d->arcdir ? d->arcdir : AD_COUNTERCLOCKWISE;
     d->arcdir = dir;
     return o;
@@ -272,10 +249,19 @@ EXPORT int WINAPI GetArcDirection(HDC h)
     return d ? (d->arcdir ? d->arcdir : AD_COUNTERCLOCKWISE) : 0;
 }
 EXPORT BOOL WINAPI SetColorAdjustment(HDC dc, const COLORADJUSTMENT *c) { return TRUE; }
-EXPORT BOOL WINAPI SetTextJustification(HDC dc, int extra, int breaks) { return TRUE; }
-EXPORT HMETAFILE WINAPI CopyMetaFileA(HMETAFILE m, LPCSTR file) { return NULL; }
-EXPORT BOOL WINAPI EnumMetaFile(HDC dc, HMETAFILE m, MFENUMPROC p, LPARAM lp) { return FALSE; }
-EXPORT BOOL WINAPI PlayMetaFileRecord(HDC dc, LPHANDLETABLE t, LPMETARECORD r, UINT n) { return FALSE; }
+/* the extra space goes to the break characters (spaces) of the next
+ * text output and extent: extra / breaks each, the rest one unit each to
+ * the first ones */
+EXPORT BOOL WINAPI SetTextJustification(HDC h, int extra, int breaks)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    MF2(d, MFO_SETTEXTJUSTIFICATION, extra, breaks);
+    d->jextra = breaks > 0 ? lwx(d, extra) : 0;
+    d->jbreaks = breaks > 0 ? breaks : 0;
+    return TRUE;
+}
 
 /* ------------------------------------------------------ the gamma ramp */
 

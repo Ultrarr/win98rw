@@ -1326,6 +1326,144 @@ static void test_gdi_curves(void)
 #undef CLEAR
 }
 
+static int CALLBACK count_emr(HDC dc, HANDLETABLE *ht, const ENHMETARECORD *r, int nobj, LPARAM lp)
+{
+    (*(int *)lp)++;
+    return PlayEnhMetaFileRecord(dc, ht, r, (UINT)nobj);
+}
+
+/* metafiles (recorded and played back), WidenPath, AngleArc and
+ * SetTextJustification: stubs before the stub sweep */
+static void test_gdi_metafiles(void)
+{
+    HDC sc = GetDC(NULL), m = CreateCompatibleDC(sc);
+    HBITMAP bm = CreateCompatibleBitmap(sc, 100, 100);
+    ReleaseDC(NULL, sc);
+    HGDIOBJ ob = SelectObject(m, bm);
+    const COLORREF W = RGB(255, 255, 255), K = 0, R = RGB(255, 0, 0);
+#define CLEAR() PatBlt(m, 0, 0, 100, 100, WHITENESS)
+    /* an enhanced metafile: a black square and a red line */
+    HDC e = CreateEnhMetaFileA(NULL, NULL, NULL, "GUITEST\0square\0");
+    if (!e || GetObjectType(e) != OBJ_ENHMETADC || GetDeviceCaps(e, TECHNOLOGY) != DT_METAFILE)
+        fail(138, "CreateEnhMetaFileA");
+    HPEN rp = CreatePen(PS_SOLID, 1, R);
+    SelectObject(e, GetStockObject(BLACK_BRUSH));
+    Rectangle(e, 10, 10, 40, 40);
+    SelectObject(e, rp);
+    MoveToEx(e, 10, 60, NULL);
+    LineTo(e, 90, 60);
+    HDC src = CreateCompatibleDC(m);
+    HBITMAP sb = CreateCompatibleBitmap(m, 10, 10);
+    HGDIOBJ osb = SelectObject(src, sb);
+    HBRUSH rb = CreateSolidBrush(R);
+    RECT sr = { 0, 0, 10, 10 };
+    FillRect(src, &sr, rb);
+    BitBlt(e, 60, 10, 10, 10, src, 0, 0, SRCCOPY);
+    SelectObject(src, osb);
+    DeleteObject(sb);
+    DeleteDC(src);
+    DeleteObject(rb);
+    SetBkMode(e, TRANSPARENT);
+    TextOutA(e, 10, 70, "Hi", 2);
+    HENHMETAFILE emf = CloseEnhMetaFile(e);
+    ENHMETAHEADER eh;
+    if (!emf || GetObjectType(emf) != OBJ_ENHMETAFILE || GetEnhMetaFileHeader(emf, sizeof eh, &eh) != sizeof eh ||
+        eh.iType != EMR_HEADER || eh.dSignature != ENHMETA_SIGNATURE || eh.nRecords < 6 ||
+        eh.rclBounds.left != 10 || eh.rclBounds.top != 10 || eh.rclBounds.right < 89 || eh.rclBounds.bottom < 75)
+        fail(138, "CloseEnhMetaFile and its header");
+    CLEAR();
+    RECT to = { eh.rclBounds.left, eh.rclBounds.top, eh.rclBounds.right + 1, eh.rclBounds.bottom + 1 };
+    if (!PlayEnhMetaFile(m, emf, &to))
+        fail(138, "PlayEnhMetaFile");
+    check_pixel(138, m, 25, 25, K, "PlayEnhMetaFile: the square");
+    /* the frame is kept in .01 mm: a pixel either way is as Windows does */
+    if (GetPixel(m, 50, 59) != R && GetPixel(m, 50, 60) != R && GetPixel(m, 50, 61) != R)
+        fail(138, "PlayEnhMetaFile: the line");
+    check_pixel(138, m, 65, 15, R, "PlayEnhMetaFile: the bitmap");
+    check_pixel(138, m, 50, 30, W, "PlayEnhMetaFile: nothing else");
+    int ink = 0;
+    for (int y = 70; y < 90; y++)
+        for (int x = 10; x < 30; x++)
+            ink += GetPixel(m, x, y) == K;
+    if (!ink)
+        fail(138, "PlayEnhMetaFile: the text");
+    /* its bits, a copy from them, the description, the records */
+    UINT n = GetEnhMetaFileBits(emf, 0, NULL);
+    BYTE *bits = HeapAlloc(GetProcessHeap(), 0, n);
+    char desc[32];
+    HENHMETAFILE copy = bits && GetEnhMetaFileBits(emf, n, bits) == n ? SetEnhMetaFileBits(n, bits) : NULL;
+    if (!copy || n != eh.nBytes || GetEnhMetaFileDescriptionA(copy, sizeof desc, desc) != 16 || !same(desc, "GUITEST"))
+        fail(139, "GetEnhMetaFileBits / SetEnhMetaFileBits / description");
+    int recs = 0;
+    CLEAR();
+    if (!EnumEnhMetaFile(m, copy, count_emr, &recs, &to) || recs != (int)eh.nRecords)
+        fail(139, "EnumEnhMetaFile visits every record");
+    check_pixel(139, m, 25, 25, K, "EnumEnhMetaFile plays the records");
+    DeleteEnhMetaFile(copy);
+    HeapFree(GetProcessHeap(), 0, bits);
+    /* a Windows metafile, played with the target's own mapping */
+    HDC w = CreateMetaFileA(NULL);
+    SelectObject(w, GetStockObject(BLACK_BRUSH));
+    Rectangle(w, 10, 10, 40, 40);
+    HMETAFILE wmf = CloseMetaFile(w);
+    if (!w || !wmf || GetObjectType(wmf) != OBJ_METAFILE || GetMetaFileBitsEx(wmf, 0, NULL) <= 18)
+        fail(140, "CreateMetaFile / CloseMetaFile");
+    CLEAR();
+    if (!PlayMetaFile(m, wmf))
+        fail(140, "PlayMetaFile");
+    check_pixel(140, m, 25, 25, K, "PlayMetaFile: the square");
+    check_pixel(140, m, 5, 5, W, "PlayMetaFile: nothing else");
+    DeleteMetaFile(wmf);
+    /* an EMF as a WMF and back */
+    METAFILEPICT mp = { MM_ANISOTROPIC, eh.rclFrame.right - eh.rclFrame.left, eh.rclFrame.bottom - eh.rclFrame.top, NULL };
+    UINT wn = GetWinMetaFileBits(emf, 0, NULL, MM_ANISOTROPIC, m);
+    BYTE *wb = wn ? HeapAlloc(GetProcessHeap(), 0, wn) : NULL;
+    HENHMETAFILE back = wb && GetWinMetaFileBits(emf, wn, wb, MM_ANISOTROPIC, m) == wn ? SetWinMetaFileBits(wn, wb, m, &mp) : NULL;
+    CLEAR();
+    if (!back || !PlayEnhMetaFile(m, back, &to))
+        fail(141, "GetWinMetaFileBits / SetWinMetaFileBits");
+    check_pixel(141, m, 25, 25, K, "an EMF through a WMF: the square");
+    DeleteEnhMetaFile(back);
+    HeapFree(GetProcessHeap(), 0, wb);
+    DeleteEnhMetaFile(emf);
+    SelectObject(m, GetStockObject(BLACK_PEN));
+    DeleteObject(rp);
+    /* WidenPath: a line 10 wide becomes an area */
+    CLEAR();
+    HPEN wide = CreatePen(PS_SOLID, 10, K);
+    HGDIOBJ op = SelectObject(m, wide);
+    HGDIOBJ obr = SelectObject(m, GetStockObject(BLACK_BRUSH));
+    BeginPath(m);
+    MoveToEx(m, 20, 50, NULL);
+    LineTo(m, 80, 50);
+    EndPath(m);
+    if (!WidenPath(m) || !FillPath(m))
+        fail(142, "WidenPath");
+    check_pixel(142, m, 50, 53, K, "WidenPath: the area of the pen");
+    check_pixel(142, m, 50, 60, W, "WidenPath: no wider than the pen");
+    SelectObject(m, op);
+    SelectObject(m, obr);
+    DeleteObject(wide);
+    /* AngleArc ends a quarter turn on */
+    POINT cp;
+    MoveToEx(m, 50, 50, NULL);
+    if (!AngleArc(m, 50, 50, 20, 0.0f, 90.0f) || !GetCurrentPositionEx(m, &cp) || cp.x < 49 || cp.x > 51 ||
+        cp.y < 29 || cp.y > 31)
+        fail(143, "AngleArc");
+    /* SetTextJustification widens the spaces */
+    SIZE s0, s1;
+    GetTextExtentPoint32A(m, "a b c", 5, &s0);
+    SetTextJustification(m, 9, 2);
+    GetTextExtentPoint32A(m, "a b c", 5, &s1);
+    SetTextJustification(m, 0, 0);
+    if (s1.cx != s0.cx + 9)
+        fail(144, "SetTextJustification");
+    SelectObject(m, ob);
+    DeleteObject(bm);
+    DeleteDC(m);
+#undef CLEAR
+}
+
 static void test_combo(HWND w, HINSTANCE inst)
 {
     char tx[32];
@@ -1646,6 +1784,7 @@ void __stdcall start(void)
     test_dragdrop(w);
     test_win98_extras(w);
     test_gdi_curves();
+    test_gdi_metafiles();
 
     /* MessageBox: a timer presses Enter on the focused (second) button */
     SetTimer(NULL, 0, 100, press_enter);

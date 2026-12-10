@@ -16,6 +16,7 @@ struct gpath {
     int n, cap;
     POINT *p;                   /* device units, relative to the DC's origin */
     BYTE *t;                    /* PT_MOVETO / PT_LINETO, | PT_CLOSEFIGURE */
+    int winding;                /* WidenPath: filled WINDING whatever the DC's mode */
 };
 
 /* ------------------------------------------------------------- numbers */
@@ -177,11 +178,16 @@ static int arc_points(struct dc *d, int l, int t, int r, int b, int x1, int y1, 
 
 #define ARCMAX 260
 
+/* a metafile DC records the call, then draws it without recording the
+ * calls it is drawn with */
+#define MF_AGAIN(d, record, call) do { if ((d)->mf) { record; return MF_QUIET(d, BOOL, call); } } while (0)
+
 EXPORT BOOL WINAPI Arc(HDC h, int l, int t, int r, int b, int x1, int y1, int x2, int y2)
 {
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
+    MF_AGAIN(d, mf_op(d, MFO_ARC, l, t, r, b, x1, y1, x2, y2), Arc(h, l, t, r, b, x1, y1, x2, y2));
     POINT p[ARCMAX];
     int n = arc_points(d, l, t, r, b, x1, y1, x2, y2, p, ARCMAX);
     return Polyline(h, p, n);
@@ -192,6 +198,7 @@ EXPORT BOOL WINAPI ArcTo(HDC h, int l, int t, int r, int b, int x1, int y1, int 
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
+    MF_AGAIN(d, mf_op(d, MFO_ARCTO, l, t, r, b, x1, y1, x2, y2), ArcTo(h, l, t, r, b, x1, y1, x2, y2));
     POINT p[ARCMAX];
     int n = arc_points(d, l, t, r, b, x1, y1, x2, y2, p, ARCMAX);
     return PolylineTo(h, p, (DWORD)n);  /* a line from the current position to its start */
@@ -202,6 +209,7 @@ EXPORT BOOL WINAPI Pie(HDC h, int l, int t, int r, int b, int x1, int y1, int x2
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
+    MF_AGAIN(d, mf_op(d, MFO_PIE, l, t, r, b, x1, y1, x2, y2), Pie(h, l, t, r, b, x1, y1, x2, y2));
     POINT p[ARCMAX + 1];
     int n = arc_points(d, l, t, r, b, x1, y1, x2, y2, p, ARCMAX);
     p[n].x = (l + r) / 2;
@@ -214,9 +222,59 @@ EXPORT BOOL WINAPI Chord(HDC h, int l, int t, int r, int b, int x1, int y1, int 
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
+    MF_AGAIN(d, mf_op(d, MFO_CHORD, l, t, r, b, x1, y1, x2, y2), Chord(h, l, t, r, b, x1, y1, x2, y2));
     POINT p[ARCMAX];
     int n = arc_points(d, l, t, r, b, x1, y1, x2, y2, p, ARCMAX);
     return Polygon(h, p, n);
+}
+
+/* sin and cos of any angle (radians), by small steps from 0 */
+static void sin_cos_any(double x, double *s, double *c)
+{
+    int k = 1;
+    double ax = x < 0 ? -x : x;
+    while (ax / k > 0.39)
+        k *= 2;
+    double ss, cs;
+    sin_cos(x / k, &ss, &cs);
+    for (; k > 1; k /= 2) {             /* double the angle */
+        double s2 = 2 * ss * cs, c2 = cs * cs - ss * ss;
+        ss = s2;
+        cs = c2;
+    }
+    *s = ss;
+    *c = cs;
+}
+
+/* a line from the current position to the arc's start, then the arc of
+ * the circle around (x, y), counterclockwise for a positive sweep
+ * (degrees); the current position ends at the arc's end. Drawn (and
+ * recorded) as LineTo and PolylineTo. */
+EXPORT BOOL WINAPI AngleArc(HDC h, int x, int y, DWORD r, FLOAT start, FLOAT sweep)
+{
+    struct dc *d = dc_get(h);
+    if (!d || (int)r < 0)
+        return FALSE;
+    const double rad = 3.14159265358979323846 / 180;
+    double a0 = start * rad, sw = sweep * rad, s, c;
+    double asw = sw < 0 ? -sw : sw;
+    int n = (int)(asw / (3.14159265358979323846 / 32)) + 2;   /* 64 steps a full turn */
+    if (n > ARCMAX)
+        n = ARCMAX;
+    POINT p[ARCMAX];
+    sin_cos_any(a0, &s, &c);
+    if (!LineTo(h, x + round_(r * c), y - round_(r * s)))
+        return FALSE;
+    double ss, cs;
+    sin_cos_any(sw / (n - 1), &ss, &cs);
+    for (int i = 0; i < n - 1; i++) {   /* turn by the step */
+        double s2 = s * cs + c * ss, c2 = c * cs - s * ss;
+        s = s2;
+        c = c2;
+        p[i].x = x + round_(r * c);
+        p[i].y = y - round_(r * s);
+    }
+    return PolylineTo(h, p, (DWORD)(n - 1));
 }
 
 /* the corners are quarters of a w x h ellipse */
@@ -225,6 +283,7 @@ EXPORT BOOL WINAPI RoundRect(HDC h, int l, int t, int r, int b, int w, int hh)
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
+    MF_AGAIN(d, mf_op(d, MFO_ROUNDRECT, l, t, r, b, w, hh, 0, 0), RoundRect(h, l, t, r, b, w, hh));
     if (r < l) { int z = l; l = r; r = z; }
     if (b < t) { int z = t; t = b; b = z; }
     w = imin(iabs(w), r - l);
@@ -295,6 +354,7 @@ EXPORT BOOL WINAPI PolyBezier(HDC h, const POINT *p, DWORD n)
     struct dc *d = dc_get(h);
     if (!d || !p || n < 4 || (n - 1) % 3)
         return FALSE;
+    MF_AGAIN(d, mf_poly(d, MFO_POLYBEZIER, p, (int)n), PolyBezier(h, p, n));
     int m;
     POINT *o = flatten(d, p, n, &m);
     if (!o)
@@ -316,6 +376,7 @@ EXPORT BOOL WINAPI PolyBezierTo(HDC h, const POINT *p, DWORD n)
     struct dc *d = dc_get(h);
     if (!d || !p || !n || n % 3)
         return FALSE;
+    MF_AGAIN(d, mf_poly(d, MFO_POLYBEZIERTO, p, (int)n), PolyBezierTo(h, p, n));
     POINT *all = mem_alloc_raw((n + 1) * sizeof *all);
     if (!all)
         return FALSE;
@@ -342,6 +403,7 @@ EXPORT BOOL WINAPI PolyDraw(HDC h, const POINT *p, const BYTE *t, int n)
         } else if (t[i] != PT_MOVETO && (t[i] & ~PT_CLOSEFIGURE) != PT_LINETO) {
             return FALSE;
         }
+    MF_AGAIN(d, mf_polydraw(d, p, t, n), PolyDraw(h, p, t, n));
     POINT start = d->cur;
     for (int i = 0; i < n; i++) {
         BYTE k = t[i] & ~PT_CLOSEFIGURE;
@@ -454,6 +516,7 @@ EXPORT BOOL WINAPI BeginPath(HDC h)
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
+    MF0(d, MFO_BEGINPATH);
     path_free(d);
     d->path = mem_alloc(sizeof *d->path);
     if (!d->path)
@@ -469,6 +532,7 @@ EXPORT BOOL WINAPI EndPath(HDC h)
         SetLastError(ERROR_CAN_NOT_COMPLETE);
         return FALSE;
     }
+    MF0(d, MFO_ENDPATH);
     d->path_open = 0;
     return TRUE;
 }
@@ -478,6 +542,7 @@ EXPORT BOOL WINAPI AbortPath(HDC h)
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
+    MF0(d, MFO_ABORTPATH);
     path_free(d);
     return TRUE;
 }
@@ -489,6 +554,7 @@ EXPORT BOOL WINAPI CloseFigure(HDC h)
         SetLastError(ERROR_CAN_NOT_COMPLETE);
         return FALSE;
     }
+    MF0(d, MFO_CLOSEFIGURE);
     d->path->t[d->path->n - 1] |= PT_CLOSEFIGURE;
     d->path_open = 2;
     return TRUE;
@@ -535,8 +601,8 @@ static void stroke(struct dc *d, struct gpath *g)
 
 static void fill(struct dc *d, struct gpath *g)
 {
-    INT counts[256];
-    int k = figures(g, counts, 256);
+    INT counts[2048];
+    int k = figures(g, counts, 2048);
     POINT *dev = mem_alloc_raw((unsigned)g->n * sizeof *dev);
     if (!dev)
         return;
@@ -545,7 +611,11 @@ static void fill(struct dc *d, struct gpath *g)
         dev[i].y = g->p[i].y + d->org_y;
     }
     gdi_begin(d);
+    int mode = d->polyfill;
+    if (g->winding)
+        d->polyfill = WINDING;
     fill_polys(d, dev, counts, k);
+    d->polyfill = mode;
     mem_free(dev);
 }
 
@@ -555,6 +625,7 @@ EXPORT BOOL WINAPI StrokePath(HDC h)
     struct gpath *g = d ? closed_path(d) : NULL;
     if (!g)
         return FALSE;
+    MF0(d, MFO_STROKEPATH);
     stroke(d, g);
     path_free(d);
     return TRUE;
@@ -566,6 +637,7 @@ EXPORT BOOL WINAPI FillPath(HDC h)
     struct gpath *g = d ? closed_path(d) : NULL;
     if (!g)
         return FALSE;
+    MF0(d, MFO_FILLPATH);
     fill(d, g);
     path_free(d);
     return TRUE;
@@ -577,6 +649,7 @@ EXPORT BOOL WINAPI StrokeAndFillPath(HDC h)
     struct gpath *g = d ? closed_path(d) : NULL;
     if (!g)
         return FALSE;
+    MF0(d, MFO_STROKEANDFILLPATH);
     fill(d, g);
     for (int i = 0; i + 1 < g->n; i++)   /* every figure closed, as filled */
         if (g->t[i + 1] == PT_MOVETO)
@@ -591,7 +664,69 @@ EXPORT BOOL WINAPI StrokeAndFillPath(HDC h)
 EXPORT BOOL WINAPI FlattenPath(HDC h)
 {
     struct dc *d = dc_get(h);
-    return d && closed_path(d) != NULL;
+    if (!d || !closed_path(d))
+        return FALSE;
+    MF0(d, MFO_FLATTENPATH);
+    return TRUE;
+}
+
+/* the area the pen would cover stroking the path, as the new path: every
+ * segment becomes a closed quadrilateral as wide as the pen (with WINDING
+ * their union is the stroke; joins and ends are square). A pen one unit
+ * wide leaves the path as it is. */
+EXPORT BOOL WINAPI WidenPath(HDC h)
+{
+    struct dc *d = dc_get(h);
+    struct gpath *g = d ? closed_path(d) : NULL;
+    if (!g)
+        return FALSE;
+    MF0(d, MFO_WIDENPATH);
+    struct gobj *o = obj_get(d->pen, O_PEN);
+    int w = o ? iabs(lwx(d, o->u.pen.width)) : 1;
+    if (w <= 1)
+        return TRUE;
+    int segs = 0;
+    for (int i = 0; i < g->n; i++)
+        if (g->t[i] != PT_MOVETO)
+            segs += (g->t[i] & PT_CLOSEFIGURE) ? 2 : 1;
+    struct gpath *n = mem_alloc(sizeof *n);
+    if (!n)
+        return FALSE;
+    n->cap = segs * 4 + 1;
+    n->p = mem_alloc_raw((unsigned)n->cap * sizeof *n->p);
+    n->t = mem_alloc_raw((unsigned)n->cap);
+    if (!n->p || !n->t) {
+        mem_free(n->p);
+        mem_free(n->t);
+        mem_free(n);
+        return FALSE;
+    }
+    double half = w / 2.0;
+    int start = 0;
+    for (int i = 0; i < g->n; i++) {
+        if (g->t[i] == PT_MOVETO) {
+            start = i;
+            continue;
+        }
+        for (int k = 0; k < ((g->t[i] & PT_CLOSEFIGURE) ? 2 : 1); k++) {
+            POINT a = k ? g->p[i] : g->p[i - 1], b = k ? g->p[start] : g->p[i];
+            double dx = b.x - a.x, dy = b.y - a.y, len = sq_root(dx * dx + dy * dy);
+            double ux = len > 0 ? dx / len * half : half, uy = len > 0 ? dy / len * half : 0;
+            /* the segment extended by half the pen at both ends, then widened */
+            double ax = a.x - ux, ay = a.y - uy, bx = b.x + ux, by = b.y + uy;
+            POINT q[4] = { { round_(ax - uy), round_(ay + ux) }, { round_(bx - uy), round_(by + ux) },
+                           { round_(bx + uy), round_(by - ux) }, { round_(ax + uy), round_(ay - ux) } };
+            for (int j = 0; j < 4; j++) {
+                n->p[n->n] = q[j];
+                n->t[n->n++] = j ? (j == 3 ? PT_LINETO | PT_CLOSEFIGURE : PT_LINETO) : PT_MOVETO;
+            }
+        }
+    }
+    path_free(d);
+    d->path = n;
+    d->path_open = 0;
+    n->winding = 1;
+    return TRUE;
 }
 
 EXPORT int WINAPI GetPath(HDC h, POINT *p, BYTE *t, int n)
@@ -621,15 +756,19 @@ EXPORT HRGN WINAPI PathToRegion(HDC h)
     struct gpath *g = d ? closed_path(d) : NULL;
     if (!g)
         return NULL;
-    INT counts[256];
-    int k = figures(g, counts, 256);
-    HRGN r = CreatePolyPolygonRgn(g->p, counts, k, d->polyfill == WINDING ? WINDING : ALTERNATE);
+    INT counts[2048];
+    int k = figures(g, counts, 2048);
+    HRGN r = CreatePolyPolygonRgn(g->p, counts, k, d->polyfill == WINDING || g->winding ? WINDING : ALTERNATE);
     path_free(d);
     return r;
 }
 
 EXPORT BOOL WINAPI SelectClipPath(HDC h, int mode)
 {
+    struct dc *d = dc_get(h);
+    if (!d)
+        return FALSE;
+    MF_AGAIN(d, mf_op(d, MFO_SELECTCLIPPATH, mode, 0, 0, 0, 0, 0, 0, 0), SelectClipPath(h, mode));
     HRGN r = PathToRegion(h);
     if (!r)
         return FALSE;
