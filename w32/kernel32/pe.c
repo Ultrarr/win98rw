@@ -396,7 +396,9 @@ static void relocate(u32 base, IMAGE_NT_HEADERS32 *nt)
         }
         p += br->SizeOfBlock;
     }
-    nt->OptionalHeader.ImageBase = base;
+    /* the header keeps the file's ImageBase, as on Windows 98: packed DLLs
+     * (MechWarrior 2's ANET2.DLL) relocate their unpacked code by the
+     * module handle minus this field, and do nothing when it is 0 */
 }
 
 /* ------------------------------------------- program files kept in memory
@@ -1044,6 +1046,8 @@ struct module *pe_load(const char *name, DWORD *err)
             return NULL;
         }
         m->attached = 1;
+        static u32 seq;
+        m->attach_seq = ++seq;
     }
     return m;
 }

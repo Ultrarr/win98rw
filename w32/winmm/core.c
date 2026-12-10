@@ -139,10 +139,23 @@ static struct cbq {
     volatile u32 head, tail;            /* head: next to call, tail: next free */
     /* fin: the number (tail after it was queued) of the last entry of this
      * slot whose callback has returned */
-    struct { mmcb_t cb; HANDLE h; UINT msg; DWORD_PTR inst, p1, p2; volatile u32 fin; } q[CBQ_LEN];
+    struct { mmcb_t cb; HANDLE h; UINT msg; DWORD_PTR inst, p1, p2; UINT timer; volatile u32 fin; } q[CBQ_LEN];
 } cbqs[CBQ_PROCS];
 
 extern IMAGE_DOS_HEADER __ImageBase;
+
+/* Timers killed lately: a tick of theirs still in the queue is dropped,
+ * so that nothing fires after timeKillEvent returns. */
+static volatile UINT killed[16];
+static volatile u32 killed_n;
+
+static int was_killed(UINT id)
+{
+    for (u32 i = 0; i < 16; i++)
+        if (killed[i] == id)
+            return 1;
+    return 0;
+}
 
 static int ours(DWORD_PTR a)
 {
@@ -160,6 +173,31 @@ static void wake(DWORD tid)
         fn(tid);
 }
 
+/* Makes a program's callback. Some do not keep to the stdcall rules (an
+ * old Miles Sound System timer callback of MechWarrior 2 changes EDI and
+ * ESI, or leaves its arguments on the stack): the registers and the stack
+ * pointer are put back after it, as Windows 98's callers survive them. */
+void cb_call(mmcb_t cb, HANDLE h, UINT msg, DWORD_PTR inst, DWORD_PTR p1, DWORD_PTR p2);
+__asm__(".text\n"
+        "_cb_call:\n\t"
+        "push %ebp\n\t"
+        "push %ebx\n\t"
+        "push %esi\n\t"
+        "push %edi\n\t"
+        "mov %esp, %ebp\n\t"
+        "push 40(%ebp)\n\t"
+        "push 36(%ebp)\n\t"
+        "push 32(%ebp)\n\t"
+        "push 28(%ebp)\n\t"
+        "push 24(%ebp)\n\t"
+        "call *20(%ebp)\n\t"
+        "mov %ebp, %esp\n\t"
+        "pop %edi\n\t"
+        "pop %esi\n\t"
+        "pop %ebx\n\t"
+        "pop %ebp\n\t"
+        "ret\n");
+
 static void cbq_run(struct cbq *c)
 {
     while (c->head != c->tail) {
@@ -168,9 +206,11 @@ static void cbq_run(struct cbq *c)
         HANDLE h = c->q[i].h;
         UINT msg = c->q[i].msg;
         DWORD_PTR inst = c->q[i].inst, p1 = c->q[i].p1, p2 = c->q[i].p2;
+        UINT timer = c->q[i].timer;
         u32 n = ++c->head;              /* taken before the call: a callback
                                          * that calls WINMM runs the rest */
-        cb(h, msg, inst, p1, p2);
+        if (!timer || !was_killed(timer))
+            cb_call(cb, h, msg, inst, p1, p2);
         c->q[i].fin = n;
     }
 }
@@ -262,13 +302,13 @@ static int in_sync(void)
     return 0;
 }
 
-static void call_function(mmcb_t cb, HANDLE h, UINT msg, DWORD_PTR inst, DWORD_PTR p1, DWORD_PTR p2)
+static void call_queued(mmcb_t cb, HANDLE h, UINT msg, DWORD_PTR inst, DWORD_PTR p1, DWORD_PTR p2, UINT timer)
 {
     struct cbq *c = ours((DWORD_PTR)cb) ? NULL : cbq_of(me(), 1);
     if (!c || GetCurrentThreadId() == c->tid) {
         if (c)
             cbq_run(c);                 /* what was queued before goes first */
-        cb(h, msg, inst, p1, p2);
+        cb_call(cb, h, msg, inst, p1, p2);
         return;
     }
     while (c->tail - c->head >= CBQ_LEN) {     /* full: let the thread catch up */
@@ -282,6 +322,7 @@ static void call_function(mmcb_t cb, HANDLE h, UINT msg, DWORD_PTR inst, DWORD_P
     c->q[i].inst = inst;
     c->q[i].p1 = p1;
     c->q[i].p2 = p2;
+    c->q[i].timer = timer;
     u32 mine = ++c->tail;
     wake(c->tid);
     /* opening and closing are done when the call returns, as on Windows:
@@ -291,6 +332,11 @@ static void call_function(mmcb_t cb, HANDLE h, UINT msg, DWORD_PTR inst, DWORD_P
         msg == WOM_CLOSE || msg == WIM_CLOSE || msg == MOM_CLOSE || msg == MIM_CLOSE || in_sync())
         while ((int)(mine - c->q[i].fin) > 0 && c->pid == me())
             Sleep(1);
+}
+
+static void call_function(mmcb_t cb, HANDLE h, UINT msg, DWORD_PTR inst, DWORD_PTR p1, DWORD_PTR p2)
+{
+    call_queued(cb, h, msg, inst, p1, p2, 0);
 }
 
 void notify(DWORD flags, DWORD_PTR cb, DWORD_PTR inst, HANDLE h, UINT msg, DWORD_PTR p1, DWORD_PTR p2)
@@ -414,6 +460,7 @@ EXPORT MMRESULT WINAPI timeKillEvent(UINT id)
     for (u32 i = 0; i < MAX_TIMERS; i++)
         if (id && timers[i].id == id && timers[i].pid == me()) {
             timers[i].id = 0;
+            killed[killed_n++ % 16] = id;
             return TIMERR_NOERROR;
         }
     return MMSYSERR_INVALPARAM;
@@ -459,7 +506,11 @@ void timer_pump(void)
                 break;
             }
             default:
-                t->fn(id, 0, t->user, 0, 0);
+                /* on WINMM's callback thread, as Windows 98 runs them on a
+                 * timer thread of its own: the Miles Sound System's timer
+                 * suspends the program's main thread, which may be the one
+                 * driving this pump */
+                call_queued((mmcb_t)(void *)t->fn, (HANDLE)(DWORD_PTR)id, 0, t->user, 0, 0, id);
             }
             if (t->id == id && (t->flags & TIME_PERIODIC) && n == 3 && (int)(now_ms() - t->due) > 0)
                 t->due = now_ms() + t->delay;

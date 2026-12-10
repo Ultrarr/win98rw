@@ -1183,6 +1183,8 @@ void __stdcall start(void)
     d.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX;
     d.dwBackBufferCount = 1;
     HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_NOEXCLUSIVEMODE);
+    d.dwFlags = DDSD_BACKBUFFERCOUNT;   /* the caps count without DDSD_CAPS (MechWarrior 2) */
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_NOEXCLUSIVEMODE);
     d.dwFlags = DDSD_CAPS | DDSD_WIDTH;
     d.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE;
     d.dwWidth = 100;

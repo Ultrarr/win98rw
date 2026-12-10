@@ -942,6 +942,9 @@ EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT ty
 {
     wnd_init();
     struct mbox b = { text ? text : "", type, { 0 }, 0 };
+    /* on the debug console too: a box behind a full-screen game is
+     * otherwise invisible */
+    dbgout("user32: MessageBox \"%s\": %s\n", caption ? caption : "", b.text);
     switch (type & MB_TYPEMASK) {
     case MB_OKCANCEL: b.ids[0] = IDOK; b.ids[1] = IDCANCEL; b.n = 2; break;
     case MB_ABORTRETRYIGNORE: b.ids[0] = IDABORT; b.ids[1] = IDRETRY; b.ids[2] = IDIGNORE; b.n = 3; break;
