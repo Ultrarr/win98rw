@@ -212,9 +212,6 @@ start:
         CHECK   c, 9
         test    ax, ax                  ; 0 in the new VM
         jz      child
-        VCPI    0
-        cmp     ah, 84h
-        CHECK   ne, 9
         push    es
         mov     ax, 40h
         mov     es, ax
@@ -228,6 +225,16 @@ start:
         loop    .wait
 .got:   pop     es
         cmp     al, 1
+        CHECK   ne, 9
+        VCPI    0                       ; the child waits: none for us now
+        push    es
+        push    ax
+        mov     ax, 40h
+        mov     es, ax
+        mov     byte [es:COMM], 0FFh    ; the child may end
+        pop     ax
+        pop     es
+        cmp     ah, 84h
         CHECK   ne, 9
         mov     di, 18 * 20             ; until the VM has ended
 .gone:  mov     ax, 0D903h
@@ -246,7 +253,8 @@ start:
         xor     al, al
         jmp     finish
 
-; the second VM reports at 0040:00F0: 1 = no VCPI here, 2 = there was
+; the second VM reports at 0040:00F0: 1 = no VCPI here, 2 = there was;
+; it stays until VM 1 has asked too (0FFh there)
 child:
         VCPI    0
         mov     al, 1
@@ -256,7 +264,14 @@ child:
 .rep:   push    40h
         pop     es
         mov     [es:COMM], al
-        mov     ax, 0D902h              ; end this VM
+        mov     cx, 18 * 20             ; until VM 1 has asked too
+.wait:  cmp     byte [es:COMM], 0FFh
+        je      .end
+        mov     ax, 0D905h
+        int     2Fh
+        hlt
+        loop    .wait
+.end:   mov     ax, 0D902h              ; end this VM
         int     2Fh
 .hang:  hlt
         jmp     .hang
