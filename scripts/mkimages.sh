@@ -150,7 +150,9 @@ mkdir -p "$tmp/add"
 # test.img, the main run: all the tests on the Sound Blaster 16, with an
 # IOS driver where IOS looks for them, SYSTEM\IOSUBSYS (IOSTEST.VXD). Room
 # for what the tests write: REGTEST's hive, FSTEST's files, DRUNTEST's
-# image of the desktop
+# image of the desktop. LASTDRIVE=Z as on the system disk: 26 current
+# directories, which each VM must still have of its own (VMTEST)
+fdconfig=$'FILES=40\r\nLASTDRIVE=Z'
 mkdir -p "$tmp/add/SYSTEM/IOSUBSYS"
 cp "$b/IOSTEST.VXD" "$tmp/add/SYSTEM/IOSUBSYS/"
 disk test.img 96 -- '@ECHO OFF' 'SET BLASTER=A220 I5 D1 H5 P330 T6' 'SET W98RW_IDEDMA=ON' 'SET W98RW_UMB=D000-E6FF' 'W98RW /T TESTVXD.VXD' \
@@ -166,6 +168,7 @@ disk test.img 96 -- '@ECHO OFF' 'SET BLASTER=A220 I5 D1 H5 P330 T6' 'SET W98RW_I
     'SET W98RW_DISPLAY=W16DISP.DRV' 'W32RUN HALTEST /T' 'SET W98RW_DISPLAY=' 'W32RUN D3DTEST /T' \
     'SET W98RW_D3DSPAN=generic' 'W32RUN D3DTEST /T' 'SET W98RW_D3DSPAN=' 'W32RUN D3D8TEST /T' 'W32RUN D3D9TEST /T' \
     'W32RUN RMTEST /T' 'W32RUN C:\VIDEO\AVITEST /T' 'W32RUN C:\VIDEO\QZTEST /T' 'DONE'
+fdconfig='FILES=40'
 cp "$fd/boot.img" "$b/floppy.img"
 
 # interactive.img: the start step by step, then the shell (docs/TESTING.md)

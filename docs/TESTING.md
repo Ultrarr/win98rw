@@ -913,6 +913,9 @@ programs:
   is printed on the screen. In a DOS window DPMITEST also prints the
   conventional memory DOS gave it (`DPMITEST: conventional memory in the
   DOS window: N KiB`, about 494 on QEMU); below 470 KiB is check 17.
+  Check 18 (in a DOS window) starts a copy of DPMITEST from protected
+  mode (`DPMITEST /N`, which exits with 42 as soon as it is a client):
+  a nested client, `DPMITEST: a nested client ran` on the screen.
   `DPMITEST /B` is a program that breaks on
   purpose (its stack pointer is garbage when the timer interrupt
   arrives): the kernel log shows `dpmi: bad client memory at ...` and the
@@ -921,7 +924,10 @@ programs:
   `win98rw PANIC` or a hang there is the failure.
 - VMTEST: 1 no VM API, 2 a VM cannot be created, 3 file error in VM 1,
   4 error in the second VM, 5 the second VM did not exit, 6 the timer is
-  shared, 7 the current directory is shared, 8 the screen did not switch.
+  shared, 7 the current directory is shared, 8 the screen did not switch (`test.img` has
+  `LASTDRIVE=Z`, as the system disk: the 26 current directories must still
+  fit each VM's instance data, or the log says `vm: no room for N bytes of
+  instance data`).
 - IOSTEST (`test.img`, in the kernel log as `IOSTEST: FAIL at check N`):
   1 the hard disk's DCB was not offered to it or its calldown could not
   be inserted, 2 `ISP_GET_FIRST_NEXT_DCB`, 3 `ISP_CREATE_IOP`, 4 a
