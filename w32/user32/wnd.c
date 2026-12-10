@@ -524,6 +524,11 @@ static struct wnd *pending_in(struct wnd *w, DWORD me)
 
 struct wnd *paint_pending(struct wnd *from)
 {
+    /* A DOS VM has the whole screen: what would be painted is not seen,
+     * and all of it is painted again when the screen comes back
+     * (W98RW_UserScreenRestored). Windows 98 does not paint then either. */
+    if (dos_screen)
+        return NULL;
     return pending_in(from ? from : desktop, MET());
 }
 

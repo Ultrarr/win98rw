@@ -520,6 +520,21 @@ static void int33(struct regs *r)
     }
 }
 
+/* A DPMI client's INT 33h as a real-mode call (INT 31h AX=0300h BL=33h:
+ * DOS/4GW passes on a game's INT 33h this way, once or twice a frame)
+ * while the VM's vector is still ours: done at once, without going down
+ * to V86 mode and back. r: the call structure's registers. 0: not ours. */
+int vmouse_rm_int33(struct regs *r)
+{
+    if (!ready || !vm_cur)
+        return 0;
+    const u8 *ivt = vm_inst(vm_cur, 0x33 * 4);
+    if ((ivt[0] | ivt[1] << 8) != int33_off || (ivt[2] | ivt[3] << 8) != stub_seg)
+        return 0;                   /* a program hooked it: through V86 to its handler */
+    int33(r);
+    return 1;
+}
+
 static void int33_cb(struct regs *r)
 {
     int33(r);

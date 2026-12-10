@@ -61,6 +61,7 @@ void vis_region(struct wnd *w, int client, struct rl *out);
 void expose(const RECT *r);         /* screen area to repaint everywhere */
 void invalidate(struct wnd *w, const RECT *client_rect, int erase, int children);
 struct wnd *paint_pending(struct wnd *from);
+extern int dos_screen;              /* msg.c: a DOS VM has the whole screen */
 void nc_metrics(struct wnd *w, RECT *client);   /* from wr */
 void calc_client(struct wnd *w, const RECT *old_wr, const RECT *old_cr, WINDOWPOS *pos);  /* w->cr by WM_NCCALCSIZE */
 void nc_paint(struct wnd *w);

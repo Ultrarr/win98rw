@@ -135,6 +135,7 @@ void fat_stamp(u16 *date, u16 *time)
 /* One node for each open file, whoever opened it: DOS (an SFT entry points
  * to it) or Win32 (a kernel handle does). */
 #define MAX_NODES 128
+#define NODE_RUNS 6                 /* runs of consecutive clusters a node remembers */
 #define F_DIRTY 1                   /* the directory entry must be written */
 #define F_STAMP 2                   /* date and time set by the program */
 #define F_SWAP 4                    /* the swap file (swap.c): open for good, no hindrance to a volume lock */
@@ -147,6 +148,8 @@ struct fnode {
     struct dpos pos;
     u32 first, size;
     u32 ck, cc;                     /* the ck-th cluster of the chain is cc (0: none known) */
+    u32 nrun;                       /* runs of the chain seen so far (node_clus) */
+    struct crun { u32 k, c, n; } run[NODE_RUNS];   /* clusters k..k+n-1 are c..c+n-1 */
 };
 static struct fnode nodes[MAX_NODES];
 static u32 nodes_top;               /* no node at or past it has been used */
@@ -274,22 +277,84 @@ static void write_paced(u32 n)
 
 static u32 cshift(const struct vol *v) { return 9 + v->shift; }
 
+/* clusters k..k+n-1 of f's chain are c..c+n-1: remembered, so that a
+ * seek back (a game reading its data file here and there) does not walk
+ * the FAT from the first cluster again. Clusters are only added to the
+ * end of a chain, so a run stays true until the chain is cut
+ * (node_truncate forgets them all). */
+static void run_note(struct fnode *f, u32 k, u32 c, u32 n)
+{
+    if (n < 2)
+        return;
+    u32 w = NODE_RUNS;
+    for (u32 i = 0; i < f->nrun; i++) {
+        struct crun *r = &f->run[i];
+        if (k >= r->k && k <= r->k + r->n && c - k == r->c - r->k) {
+            if (k + n > r->k + r->n)
+                r->n = k + n - r->k;            /* the same run, longer */
+            return;
+        }
+        if (w == NODE_RUNS || r->n < f->run[w].n)
+            w = i;
+    }
+    if (f->nrun < NODE_RUNS)
+        w = f->nrun++;
+    else if (f->run[w].n >= n)
+        return;                                 /* the ones known are longer */
+    f->run[w].k = k;
+    f->run[w].c = c;
+    f->run[w].n = n;
+}
+
+/* the run that holds the k-th cluster, NULL if none known */
+static struct crun *run_find(struct fnode *f, u32 k)
+{
+    for (u32 i = 0; i < f->nrun; i++)
+        if (k - f->run[i].k < f->run[i].n)
+            return &f->run[i];
+    return NULL;
+}
+
 /* the k-th cluster of f's chain, 0 if the chain is shorter */
 static u32 node_clus(struct fnode *f, u32 k)
 {
     struct vol *v = &vols[f->vol];
     if (!f->first)
         return 0;
+    struct crun *r = run_find(f, k);
+    if (r) {
+        f->ck = k;
+        f->cc = r->c + (k - r->k);
+        return f->cc;
+    }
+    /* walk from the nearest cluster known before k */
     u32 c = f->first, i = 0;
     if (f->cc && f->ck <= k) {
         c = f->cc;
         i = f->ck;
     }
-    for (; i < k; i++) {
-        c = fat_get(v, c);
-        if (fat_is_eoc(v, c))
-            return 0;
+    for (u32 j = 0; j < f->nrun; j++) {
+        u32 e = f->run[j].k + f->run[j].n - 1;
+        if (e <= k && e > i) {
+            i = e;
+            c = f->run[j].c + f->run[j].n - 1;
+        }
     }
+    u32 rk = i, rc = c;
+    for (; i < k; i++) {
+        u32 n = fat_get(v, c);
+        if (fat_is_eoc(v, n)) {
+            run_note(f, rk, rc, i - rk + 1);
+            return 0;
+        }
+        if (n != c + 1) {
+            run_note(f, rk, rc, i - rk + 1);
+            rk = i + 1;
+            rc = n;
+        }
+        c = n;
+    }
+    run_note(f, rk, rc, k - rk + 1);
     f->ck = k;
     f->cc = c;
     return c;
@@ -309,6 +374,17 @@ static int node_read(struct fnode *f, u32 pos, u8 *buf, u32 n, u32 *done)
         if (!c)
             return E_GEN;
         u32 in = p & (csize - 1), avail = csize - in, cc = c;
+        struct crun *r = run_find(f, k);
+        if (r && avail < n - *done) {       /* the clusters known to follow on the disk */
+            u32 more = r->n - (k - r->k) - 1, want = (n - *done - avail + csize - 1) >> cs;
+            if (more > want)
+                more = want;
+            avail += more << cs;
+            cc += more;
+            k += more;
+            f->ck = k;
+            f->cc = cc;
+        }
         while (avail < n - *done) {         /* the clusters that follow on the disk */
             u32 nx = fat_get(v, cc);
             if (nx != cc + 1)
@@ -496,6 +572,7 @@ static int node_truncate(struct fnode *f, u32 size)
     }
     f->size = size;
     f->ck = f->cc = 0;
+    f->nrun = 0;
     f->attr |= A_ARC;
     f->flags = (u8)((f->flags | F_DIRTY) & ~F_STAMP);
     return 0;

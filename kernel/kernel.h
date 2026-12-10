@@ -393,6 +393,7 @@ u32 vm_scratch(void);
 void vmouse_init(void);
 void vmouse_vm_created(struct vm *v);       /* a DOS window's VM: its INT 33h is ours */
 int vmouse_deliver(struct regs *r);         /* call the current VM's event handler */
+int vmouse_rm_int33(struct regs *r);        /* DPMI 0300h INT 33h done in place: 1 if it was */
 void vmouse_abs(struct vm *v, s32 px, s32 py, u32 cell, u8 buttons, s8 wheel);
 void vmouse_ps2(s32 dx, s32 dy, s32 dz, u8 buttons);   /* the kernel driver's packet */
 void vmouse_mode_set(struct vm *v);         /* INT 10h AH=00h */

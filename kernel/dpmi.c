@@ -2055,6 +2055,16 @@ static void rm_call(struct regs *r, u32 fn)
         client_bad_mem(r, s, 1);
         return;
     }
+    if (fn == 0x0300 && vec == 0x33 && !nw && DOSHOST) {
+        struct regs t = *r;         /* the mouse of the VM, answered here */
+        u16 c2, i2;
+        rmcs_load(&t, s, &c2, &i2);
+        if (vmouse_rm_int33(&t)) {
+            struct ctx c = { .rmcs = s };
+            done_rmcs(r, &t, &c);
+            return;
+        }
+    }
     u16 cs = 0, ip = 0;
     u32 fl = cur_flags(r);
     if (fn == 0x0300) {
