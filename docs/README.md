@@ -14,6 +14,7 @@ Each fact has one home; the other documents link to it.
 | [BUILD.md](BUILD.md) | the three CPU builds (486, Pentium MMX, Pentium II/Crusoe): flags, the loader's CPU check, measured gain |
 | [DOSRUN.md](DOSRUN.md) | DOS programs that need DPMI started from the desktop: a DPMI host in every DOS VM, so they run in a DOS window; the option to unload the desktop as an LZ4 image (memory or disk) instead, with measured switch times |
 | [EMS.md](EMS.md) | expanded memory (EMS 4.0) and upper memory blocks for DOS programs: which upper memory pages, the page frame, UMBs linked into DOS, one set per VM |
+| [VCPI.md](VCPI.md) | VCPI for DOS extenders that need it (Privateer's JEMM): only when a DOS program has the machine, the functions, the mode switch, `DOSMOUSE.COM`, memory |
 | [SOUNDARB.md](SOUNDARB.md) | the sound card shared by DOS programs and Windows programs: one user at a time, who takes it and when it comes back, the vendor API |
 | [SWAP.md](SWAP.md) | the swap file: when pages of programs go to disk and come back, what never does, settings, cost |
 | [REGSVR32.md](REGSVR32.md) | how installers finish: `REGSVR32.EXE`, the shell's `Run` and `RunOnce`, our DLLs against the system folder's copies |

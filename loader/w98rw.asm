@@ -16,7 +16,8 @@
 ;   Up to 8 VxD files (static virtual device drivers) are loaded after the
 ;   kernel, which initialises them before DOS continues.
 ;
-; Exit codes: 0 ok, 1 CPU older than 386, 2 already in V86 mode,
+; Exit codes: 0 ok (also: the kernel already runs, loaded by INSTALL=
+;             in CONFIG.SYS), 1 CPU older than 386, 2 under another V86 monitor,
 ;             3 A20 could not be enabled, 5 XMS driver loaded,
 ;             6 kernel missing or unreadable, 7 not in V86 after the kernel,
 ;             8 a VxD file is missing or there are too many,
@@ -245,6 +246,13 @@ cpu_ok:
         smsw    ax
         test    al, 1
         jz      .realmode
+        mov     ax, 0D900h              ; our kernel, loaded by CONFIG.SYS
+        int     2Fh                     ; (INSTALL=): nothing to do, ok
+        cmp     bx, 5739h
+        jne     .monitor
+        mov     ax, 4C00h               ; not finish: /T must not stop QEMU
+        int     21h
+.monitor:
         mov     si, msg_v86
         call    print
         mov     al, 2

@@ -755,7 +755,9 @@ static u8 ems_call(struct regs *r, struct ems_vm *e)
     case 0x5B:                              /* Windows keeps them for itself */
     case 0x5D:
         return 0xA4;
-    default:                                /* VCPI (DEh) and the rest */
+    case 0xDE:                              /* VCPI (vcpi.c) */
+        return vcpi_call(r);
+    default:
         return 0x84;
     }
 }
