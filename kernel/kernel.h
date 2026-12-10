@@ -274,6 +274,7 @@ int ems_vm_fork(struct vm *p, struct vm *c);
 void ems_vm_gone(struct vm *v);
 u8 vcpi_call(struct regs *r);
 void vm_wants_vcpi(struct regs *r);
+int vm_fault_exit(struct regs *r, u32 vec);   /* a DOS VM's fatal V86 fault: it ends */
 int vm_irq_owed(void);
 u16 pic_pending(void);
 void vm_irq_kernel(u32 irq);              /* vcpi.c: INT 67h AH=DEh */
