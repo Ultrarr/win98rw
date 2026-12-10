@@ -115,30 +115,12 @@ EXPORT BOOL WINAPI W98RW_DosVmRequestFullScreen(DWORD vm)
  * an argument line. It starts in the background; for the display owner it
  * is a DOS window. Returns its VM id, 0 on failure. The VM is a copy of
  * this program's real-mode side (W32RUN); a real-mode stub in the DOS
- * transfer buffer creates it and, in the new VM, runs the program and
- * ends the VM when the program ends. */
+ * transfer buffer (dosvm.asm) creates it and, in the new VM, gives back
+ * W32RUN's memory, runs the program and ends the VM when the program
+ * ends. */
+#include "dosvmstub.h"
 EXPORT DWORD WINAPI W98RW_DosVmCreate(LPCSTR program, LPCSTR args)
 {
-    static const u8 stub[] = {
-        0xB8, 0x01, 0xD9,           /* mov ax, 0D901h */
-        0xCD, 0x2F,                 /* int 2Fh */
-        0x72, 0x27,                 /* jc .ret */
-        0x85, 0xC0,                 /* test ax, ax */
-        0x75, 0x23,                 /* jnz .ret (the parent) */
-        0x0E, 0x1F,                 /* push cs / pop ds */
-        0xB8, 0, 0,                 /* mov ax, psp         (+14) */
-        0x8E, 0xC0,                 /* mov es, ax */
-        0x26, 0xC7, 0x06, 0x2C, 0x00, 0, 0,  /* mov word [es:2Ch], env (+23) */
-        0x0E, 0x07,                 /* push cs / pop es */
-        0xB8, 0x00, 0x4B,           /* mov ax, 4B00h */
-        0xBA, 0, 0,                 /* mov dx, path        (+31) */
-        0xBB, 0, 0,                 /* mov bx, pblock      (+34) */
-        0xCD, 0x21,                 /* int 21h */
-        0xB8, 0x02, 0xD9,           /* mov ax, 0D902h */
-        0xCD, 0x2F,                 /* int 2Fh */
-        0xF4, 0xEB, 0xFD,           /* .hang: hlt / jmp .hang */
-        0xCB,                       /* .ret: retf */
-    };
     char path[128];
     cwd_sync();                     /* the new machine starts in the caller's directory */
     if (!program || !*program) {
@@ -154,19 +136,19 @@ EXPORT DWORD WINAPI W98RW_DosVmCreate(LPCSTR program, LPCSTR args)
     if (alen > 125)
         return 0;
 
-    /* at the end of the transfer buffer: stub, path, tail, FCB, block */
+    /* at the end of the transfer buffer: stub, path, tail, FCB, block;
+     * the new VM uses them at offset MOVED of W32RUN's segment */
     u8 *b = xb + XB_DATA - 0x200;
     u16 base = xb_off(b);
-    memcpy(b, stub, sizeof stub);
-    enum { PATH = 0x30, TAIL = 0xB0, FCB = 0x130, PB = 0x140 };
-    u16 o_path = (u16)(base + PATH), o_tail = (u16)(base + TAIL), o_fcb = (u16)(base + FCB);
-    u16 o_pb = (u16)(base + PB);
-    /* In the new VM W32RUN's PSP gets its environment segment back (the
-     * DPMI host put a selector there): COMMAND.COM reads its parent's. */
-    b[14] = (u8)boot.psp; b[15] = (u8)(boot.psp >> 8);
-    b[23] = (u8)boot.envseg; b[24] = (u8)(boot.envseg >> 8);
-    b[31] = (u8)o_path; b[32] = (u8)(o_path >> 8);
-    b[34] = (u8)o_pb; b[35] = (u8)(o_pb >> 8);
+    memset(b, 0, 0x200);
+    memcpy(b, dosvm_stub, sizeof dosvm_stub);
+    enum { PATH = 0xC0, TAIL = 0x140, FCB = 0x1C0, PB = 0x1D0, MOVED = 0x100 };
+    _Static_assert(sizeof dosvm_stub <= PATH, "dosvm.asm runs into its data");
+    u16 o_tail = MOVED + TAIL, o_fcb = MOVED + FCB;
+    /* the environment the stub gives back to W32RUN's PSP (the stub's
+     * last word, envseg in dosvm.asm) */
+    b[sizeof dosvm_stub - 2] = (u8)boot.envseg;
+    b[sizeof dosvm_stub - 1] = (u8)(boot.envseg >> 8);
     memcpy(b + PATH, path, strlen(path) + 1);
     u8 *t = b + TAIL;
     t[0] = (u8)(alen ? alen + 1 : 0);

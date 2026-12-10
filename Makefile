@@ -282,9 +282,15 @@ $(B)/cptab.h: tools/mkcp.py
 	@mkdir -p $(B)
 	python3 tools/mkcp.py $@
 
+# the real-mode stub that starts a DOS VM (w32/kernel32/dosvm.asm)
+$(B)/dosvmstub.h: w32/kernel32/dosvm.asm
+	@mkdir -p $(B)
+	$(NASM) -f bin -o $(B)/dosvmstub.bin $<
+	python3 -c 'import sys; b = open(sys.argv[1], "rb").read(); open(sys.argv[2], "w").write("static const u8 dosvm_stub[] = {" + ",".join(str(x) for x in b) + "};\n")' $(B)/dosvmstub.bin $@
+
 # -Os like USER32: about a quarter smaller than -O2, less memory on the
 # 20 MiB 486
-$(B)/KERNEL32.DLL: $(K32SRC) w32/kernel32/kernel32.def w32/kernel32/k32.h common/ini.h w32/lib/dyntab.h $(B)/cptab.h
+$(B)/KERNEL32.DLL: $(K32SRC) w32/kernel32/kernel32.def w32/kernel32/k32.h common/ini.h w32/lib/dyntab.h $(B)/cptab.h $(B)/dosvmstub.h
 	@mkdir -p $(B)
 	$(MINGW) -Os $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 		-ffreestanding -fno-builtin -nostdlib -shared -fno-asynchronous-unwind-tables -Icommon -I$(B) \

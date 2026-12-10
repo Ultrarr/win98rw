@@ -3,6 +3,8 @@
 ; INT 21h reflection), creates 32-bit code and data descriptors, allocates
 ; and tests 1 MiB of extended memory, handles timer IRQs with its own
 ; protected-mode handler, uses DOS memory, and exits from protected mode.
+; In a DOS window it also checks that the program got at least 470 KiB of
+; conventional memory (check 17).
 ; Usage: DPMITEST [/T]. Exit code = number of the failed check, 0 = pass.
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
@@ -35,6 +37,24 @@ start:
         mov     si, msg_banner
         call    print
         mov     [rmseg], cs
+
+        mov     ax, cs                  ; conventional memory DOS gave us,
+        dec     ax                      ; in KiB, before giving it back
+        mov     es, ax
+        mov     ax, [es:3]
+        shr     ax, 6
+        mov     [conv_kb], ax
+        mov     di, conv_txt + 3        ; as text for the window's line
+        mov     bx, 10
+.kb:    xor     dx, dx
+        div     bx
+        add     dl, '0'
+        mov     [di], dl
+        dec     di
+        test    ax, ax
+        jnz     .kb
+        push    cs
+        pop     es
 
         mov     ah, 4Ah                 ; keep 64 KiB, give the rest back
         mov     bx, 1000h
@@ -322,6 +342,10 @@ pm32:
         jz      .f16
         mov     esi, msg_vbios
         call    print32
+        mov     esi, msg_conv           ; 17: memory for DOS programs
+        call    print32
+        cmp     word [conv_kb], 470
+        jb      .f17
 
 .no16:
         mov     esi, msg_vm
@@ -429,6 +453,9 @@ pm32:
         jmp     fail32
 .f16:   mov     al, 16
         mov     esi, msg_f16
+        jmp     fail32
+.f17:   mov     al, 17
+        mov     esi, msg_f17
         jmp     fail32
 
 
@@ -619,6 +646,10 @@ msg_f12    db 'FAIL 12: the interrupt flag (CLI/STI, 0900h-0902h)', 13, 10, 0
 msg_f13    db 'FAIL 13: port I/O', 13, 10, 0
 msg_f14    db 'FAIL 14: no timer IRQs from real mode in the protected-mode handler', 13, 10, 0
 msg_f15    db 'FAIL 15: real-mode callback (0303h)', 13, 10, 0
+msg_conv   db 'DPMITEST: conventional memory in the DOS window: '
+conv_txt   db '     KiB', 13, 10, 0
+conv_kb    dw 0
+msg_f17    db 'FAIL 17: less than 470 KiB of conventional memory in the DOS window', 13, 10, 0
 msg_vbios  db 'INT 10h through 0302h sets a mode the DOS window shows', 13, 10, 0
 msg_f16    db 'FAIL 16: INT 10h through 0302h in a DOS window', 13, 10, 0
 msg_pass   db 'DPMITEST: PASS', 13, 10, 0

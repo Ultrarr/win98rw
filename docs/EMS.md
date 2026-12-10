@@ -12,13 +12,13 @@ The upper memory area is C0000h–EFFFFh. At start (`ems_init`) the kernel
 picks the 4 KiB pages it may use:
 
 - `W98RW_UMB` empty or `AUTO` (default): every page no option ROM covers
-  (55AAh signature and its length) and whose bytes all read FFh, so
-  nothing answers there;
+  (55AAh signature and its length) and whose bytes all read FFh (nothing
+  answers there) or all read 00h (unused RAM: QEMU's SeaBIOS leaves
+  CC000h–E6FFFh so, as do boards that keep shadow RAM on there);
 - `W98RW_UMB=OFF`: none (no UMBs, and no EMS, which needs a page frame);
 - `W98RW_UMB=D000-E6FF,C800-CBFF`: exactly those segment ranges (whole
-  pages), for a machine where something sits in a page that reads FFh,
-  or where free pages read 00h (QEMU's SeaBIOS: the tests use
-  `D000-E6FF`).
+  pages), for a machine where something sits in a page that reads FFh
+  or 00h.
 
 Of those pages the EMS page frame takes 64 KiB, the highest free window on
 a 64 KiB boundary, else on a 16 KiB one (`W98RW_EMS=OFF`: no EMS, the
@@ -27,7 +27,7 @@ RAM of the VM's own; the physical address behind it is never touched.
 
 **Risk on hardware.** A device that maps memory there only later (a PC
 Card window opened by card services, a network card's shared memory
-enabled by its DOS driver) reads FFh at start and would be covered: its
+enabled by its DOS driver) reads FFh or 00h at start and would be covered: its
 DOS driver then sees our RAM. `W98RW_UMB` with ranges that leave the
 device out, or `OFF`, is the way around.
 
