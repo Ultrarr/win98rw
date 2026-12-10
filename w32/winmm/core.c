@@ -722,12 +722,6 @@ EXPORT MMRESULT WINAPI midiDisconnect(HMIDI a, HMIDIOUT b, LPVOID r) { return MM
 
 /* ------------------------------------------- auxiliary devices: none */
 
-EXPORT UINT WINAPI auxGetNumDevs(void) { return 0; }
-EXPORT MMRESULT WINAPI auxGetDevCapsA(UINT_PTR d, LPAUXCAPSA c, UINT n) { return MMSYSERR_BADDEVICEID; }
-EXPORT MMRESULT WINAPI auxGetDevCapsW(UINT_PTR d, LPAUXCAPSW c, UINT n) { return MMSYSERR_BADDEVICEID; }
-EXPORT MMRESULT WINAPI auxGetVolume(UINT d, LPDWORD v) { return MMSYSERR_BADDEVICEID; }
-EXPORT MMRESULT WINAPI auxSetVolume(UINT d, DWORD v) { return MMSYSERR_BADDEVICEID; }
-EXPORT MMRESULT WINAPI auxOutMessage(UINT d, UINT m, DWORD_PTR a, DWORD_PTR b) { return MMSYSERR_BADDEVICEID; }
 
 /* joysticks: joy.c */
 

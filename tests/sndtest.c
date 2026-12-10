@@ -692,6 +692,14 @@ static void check_mmio(void)
 static void check_mixer(void)
 {
     CHECK(70, mixerGetNumDevs() == 1, "mixerGetNumDevs");
+    /* the auxiliary devices: CD audio first, its volume the mixer's CD line */
+    AUXCAPSA ac;
+    DWORD av = 0, was = 0;
+    CHECK(126, auxGetNumDevs() == 2 && auxGetDevCapsA(0, &ac, sizeof ac) == 0 &&
+               ac.wTechnology == AUXCAPS_CDAUDIO && (ac.dwSupport & AUXCAPS_LRVOLUME), "auxGetDevCaps: CD audio");
+    CHECK(126, auxGetVolume(0, &was) == 0 && auxSetVolume(0, 0x80004000) == 0 && auxGetVolume(0, &av) == 0 &&
+               av == 0x80004000 && auxSetVolume(0, was) == 0, "auxSetVolume/auxGetVolume of the CD");
+    CHECK(126, auxGetVolume(2, &av) == MMSYSERR_BADDEVICEID, "auxGetVolume of a device that is not there");
     HMIXER mx;
     CHECK(71, mixerOpen(&mx, 0, 0, 0, MIXER_OBJECTF_MIXER) == 0, "mixerOpen");
     MIXERLINEA l = { 0 };

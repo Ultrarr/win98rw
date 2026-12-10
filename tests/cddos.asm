@@ -165,16 +165,62 @@ start:
         cmp     bx, 0ADADh
         jne     .bad_mscdex
         test    ax, ax
-        jnz     .pass
+        jnz     .audio
 .bad_mscdex:
         mov     si, msg_mscdex
         mov     al, 6
+        jmp     fail
+
+        ; ---- CD audio by device requests (1510h): the test disc has only
+        ; its data track, so a play fails; stop is done and the audio
+        ; status says nothing plays ----
+.audio:
+        mov     byte [req + 2], 132         ; play audio, HSG, 75 blocks from 0
+        mov     byte [req + 0Dh], 0
+        mov     dword [req + 0Eh], 0
+        mov     dword [req + 12h], 75
+        call    devreq
+        test    word [req + 3], 8000h
+        jz      .bad_audio
+        mov     byte [req + 2], 133         ; stop audio
+        call    devreq
+        cmp     word [req + 3], 0100h
+        jne     .bad_audio
+        mov     byte [req + 2], 3           ; IOCTL input 15: audio status
+        mov     word [req + 0Eh], ctl
+        mov     [req + 10h], ds
+        mov     word [req + 12h], 11
+        mov     byte [ctl], 15
+        mov     word [ctl + 1], 0FFFFh
+        call    devreq
+        cmp     word [req + 3], 0100h
+        jne     .bad_audio
+        cmp     word [ctl + 1], 0
+        jne     .bad_audio
+        cmp     dword [ctl + 7], 0
+        je      .pass
+.bad_audio:
+        mov     si, msg_audio
+        mov     al, 7
         jmp     fail
 
 .pass:  mov     si, msg_pass
         call    print
         xor     al, al
         jmp     finish
+
+; the request at req to the CD's drive through MSCDEX
+devreq: mov     byte [req], 1Ah
+        mov     word [req + 3], 0
+        mov     ax, 1510h
+        xor     ch, ch
+        mov     cl, [path]
+        sub     cl, 'A'
+        push    ds
+        pop     es
+        mov     bx, req
+        int     2Fh
+        ret
 
 ; DS:SI = the found name (ASCIIZ), BX = the wanted one: ZF if the same
 same:   push    si
@@ -197,6 +243,7 @@ msg_list    db 'CDDOS: FAIL 3 the listing of the root', 13, 10, 0
 msg_inner   db 'CDDOS: FAIL 4 _____~1\INNERF~1.TXT', 13, 10, 0
 msg_create  db 'CDDOS: FAIL 5 a file was created on the CD', 13, 10, 0
 msg_mscdex  db 'CDDOS: FAIL 6 MSCDEX install check (INT 2Fh 1500h, 150Bh)', 13, 10, 0
+msg_audio   db 'CDDOS: FAIL 7 CD audio requests (1510h: play, stop, audio status)', 13, 10, 0
 msg_pass    db 'CDDOS: PASS', 13, 10, 0
 path        db 'D:\CDTEST.TXT', 0
 pat         db 'D:\*.*', 0
@@ -211,3 +258,5 @@ text_len    equ $ - text
 inner_len   equ 24
 dta         times 43 db 0
 buf         times 256 db 0
+req         times 32 db 0
+ctl         times 16 db 0

@@ -343,3 +343,96 @@ static MMRESULT details(HMIXEROBJ h, LPMIXERCONTROLDETAILS d, DWORD flags, int s
 EXPORT MMRESULT WINAPI mixerGetControlDetailsA(HMIXEROBJ h, LPMIXERCONTROLDETAILS d, DWORD f) { return details(h, d, f, 0); }
 EXPORT MMRESULT WINAPI mixerGetControlDetailsW(HMIXEROBJ h, LPMIXERCONTROLDETAILS d, DWORD f) { return details(h, d, f, 0); }
 EXPORT MMRESULT WINAPI mixerSetControlDetails(HMIXEROBJ h, LPMIXERCONTROLDETAILS d, DWORD f) { return details(h, d, f, 1); }
+
+/* ---------------------------------------------------------------- aux */
+
+/* The auxiliary audio devices of the card's mixer, as Windows 98's sound
+ * card drivers offer them: 0 the CD's audio input (what games turn up or
+ * down for their CD music), 1 line in. Their volumes are the mixer's CD
+ * and line volumes (0xRRRRLLLL). */
+#define NAUX 2
+#ifndef AUXDM_GETNUMDEVS
+#define AUXDM_GETNUMDEVS 3     /* the driver messages (mmddk.h) */
+#define AUXDM_GETDEVCAPS 4
+#define AUXDM_GETVOLUME 5
+#define AUXDM_SETVOLUME 6
+#endif
+
+EXPORT UINT WINAPI auxGetNumDevs(void) { return have() ? NAUX : 0; }
+
+EXPORT MMRESULT WINAPI auxGetDevCapsA(UINT_PTR d, LPAUXCAPSA c, UINT n)
+{
+    if (!c)
+        return MMSYSERR_INVALPARAM;
+    if (d == (UINT_PTR)-1)
+        d = 0;                      /* AUX_MAPPER: the first device */
+    if (!have() || d >= NAUX)
+        return MMSYSERR_BADDEVICEID;
+    AUXCAPSA a;
+    memset(&a, 0, sizeof a);
+    a.wMid = card.mid;
+    a.wPid = card.pid_mixer;
+    a.vDriverVersion = 0x0400;
+    snprintf_(a.szPname, sizeof a.szPname, d ? "%s Line In" : "%s CD Audio", card.name);
+    a.wTechnology = d ? AUXCAPS_AUXIN : AUXCAPS_CDAUDIO;
+    a.dwSupport = AUXCAPS_VOLUME | AUXCAPS_LRVOLUME;
+    memcpy(c, &a, n < sizeof a ? n : sizeof a);
+    return MMSYSERR_NOERROR;
+}
+
+EXPORT MMRESULT WINAPI auxGetDevCapsW(UINT_PTR d, LPAUXCAPSW c, UINT n)
+{
+    AUXCAPSA a;
+    MMRESULT r = auxGetDevCapsA(d, &a, sizeof a);
+    if (r)
+        return r;
+    if (!c)
+        return MMSYSERR_INVALPARAM;
+    AUXCAPSW w;
+    memset(&w, 0, sizeof w);
+    w.wMid = a.wMid;
+    w.wPid = a.wPid;
+    w.vDriverVersion = a.vDriverVersion;
+    wide_from(w.szPname, a.szPname, MAXPNAMELEN);
+    w.wTechnology = a.wTechnology;
+    w.dwSupport = a.dwSupport;
+    memcpy(c, &w, n < sizeof w ? n : sizeof w);
+    return MMSYSERR_NOERROR;
+}
+
+static u32 *aux_vol(UINT d)
+{
+    return !have() || d >= NAUX ? NULL : d ? &card.vol_line : &card.vol_cd;
+}
+
+EXPORT MMRESULT WINAPI auxGetVolume(UINT d, LPDWORD v)
+{
+    u32 *p = aux_vol(d);
+    if (!p)
+        return MMSYSERR_BADDEVICEID;
+    if (!v)
+        return MMSYSERR_INVALPARAM;
+    *v = *p;
+    return MMSYSERR_NOERROR;
+}
+
+EXPORT MMRESULT WINAPI auxSetVolume(UINT d, DWORD v)
+{
+    u32 *p = aux_vol(d);
+    if (!p)
+        return MMSYSERR_BADDEVICEID;
+    *p = v;
+    card_mixer_apply();
+    return MMSYSERR_NOERROR;
+}
+
+EXPORT MMRESULT WINAPI auxOutMessage(UINT d, UINT m, DWORD_PTR a, DWORD_PTR b)
+{
+    switch (m) {
+    case AUXDM_GETNUMDEVS: return auxGetNumDevs();
+    case AUXDM_GETDEVCAPS: return auxGetDevCapsA(d, (LPAUXCAPSA)a, (UINT)b);
+    case AUXDM_GETVOLUME: return auxGetVolume(d, (LPDWORD)a);
+    case AUXDM_SETVOLUME: return auxSetVolume(d, (DWORD)a);
+    }
+    return aux_vol(d) ? MMSYSERR_NOTSUPPORTED : MMSYSERR_BADDEVICEID;
+}
