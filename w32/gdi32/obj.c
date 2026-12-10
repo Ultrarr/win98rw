@@ -303,10 +303,18 @@ EXPORT int WINAPI W98RW_GdiRgnRects(HRGN h, RECT *out, int max)
 
 /* ------------------------------------------------------- device contexts */
 
+static const volatile u32 *vis_gen;     /* USER32's count of window changes */
+static void (WINAPI *vis_refresh)(HDC h, HWND hwnd, int client, const RECT *clip);
+
 struct dc *dc_get(HDC h)
 {
     struct gobj *o = obj_get(h, O_DC);
-    return o ? o->u.dc : NULL;
+    struct dc *d = o ? o->u.dc : NULL;
+    if (d && d->vis_track && vis_gen && d->vis_gen != *vis_gen) {
+        d->vis_gen = *vis_gen;          /* before: the refresh comes back here */
+        vis_refresh(h, d->hwnd, d->vis_client, d->vis_has_clip ? &d->vis_clip : NULL);
+    }
+    return d;
 }
 
 void dc_update(struct dc *d)
@@ -471,6 +479,30 @@ EXPORT void WINAPI W98RW_GdiResetDC(HDC h)
 }
 
 EXPORT HWND WINAPI W98RW_GdiDCWindow(HDC h) { struct dc *d = dc_get(h); return d ? d->hwnd : NULL; }
+
+/* USER32: where its count of window changes is, and what recomputes a
+ * window DC's visible part (it calls W98RW_GdiSetVis) */
+EXPORT void WINAPI W98RW_GdiVisHook(const volatile u32 *gen, void (WINAPI *refresh)(HDC, HWND, int, const RECT *))
+{
+    vis_refresh = refresh;
+    vis_gen = gen;
+}
+
+/* the DC of a window (client area or whole window) follows the window
+ * from now on; clip (screen coordinates) stays part of it */
+EXPORT void WINAPI W98RW_GdiTrackVis(HDC h, int client, const RECT *clip)
+{
+    struct gobj *o = obj_get(h, O_DC);
+    struct dc *d = o ? o->u.dc : NULL;
+    if (!d)
+        return;
+    d->vis_track = 1;
+    d->vis_client = client;
+    d->vis_has_clip = clip != NULL;
+    if (clip)
+        d->vis_clip = *clip;
+    d->vis_gen = vis_gen ? *vis_gen : 0;
+}
 
 EXPORT HGDIOBJ WINAPI SelectObject(HDC h, HGDIOBJ o)
 {
