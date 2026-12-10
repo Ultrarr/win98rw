@@ -674,3 +674,13 @@ EXPORT HRESULT WINAPI SHGetDataFromIDListA(IShellFolder *folder, LPCITEMIDLIST l
     FindClose(h);
     return S_OK;
 }
+
+/* Windows 95's SHELL32 also exports these under their names without the
+ * A (programs built with its first SDK import them so: InstallShield 3's
+ * _WUTL95.DLL) */
+#undef SHGetPathFromIDList
+#undef SHBrowseForFolder
+#undef SHFileOperation
+EXPORT BOOL WINAPI SHGetPathFromIDList(LPCITEMIDLIST l, LPSTR out) { return SHGetPathFromIDListA(l, out); }
+EXPORT LPITEMIDLIST WINAPI SHBrowseForFolder(LPBROWSEINFOA bi) { return SHBrowseForFolderA(bi); }
+EXPORT int WINAPI SHFileOperation(LPSHFILEOPSTRUCTA op) { return SHFileOperationA(op); }

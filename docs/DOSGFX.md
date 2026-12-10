@@ -80,7 +80,12 @@ unchained mode 13h) makes the VM wait for the full screen
 **Ports.** Ports 3C0h-3CFh and 3DAh of a windowed VM come to its virtual
 VGA (the attribute flip-flop, which reading 3DAh resets; DAC read and
 write indexes; 16-bit `OUT DX, AX` to an index and data pair). The CRTC
-(3D4h/3D5h) was already virtual for the text modes.
+(3D4h/3D5h) was already virtual for the text modes. In a text mode the
+window keeps the sequencer, graphics, attribute, miscellaneous and DAC
+registers too and reads back what the program wrote, as a VGA does (an
+EGA's are write-only, and setup programs such as MK3's tell the two apart
+so); the text on screen still comes from the BDA and text memory.
+GFXTEST checks it (18).
 
 **Retrace.** Bit 3 of 3DAh (vertical retrace) in a windowed VM follows
 the clock: 70 frames a second, the retrace about 1 ms of each frame.

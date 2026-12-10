@@ -14,7 +14,7 @@
 ;   mode X    chain-4 turned off: planar 256 colours
 ; Then text mode 3 again: the vertical retrace bit of 3DAh follows the
 ; clock, MOV EAX,CR0 works in V86 mode, the VBE window function keeps
-; interrupts on, and GFXTEST: PASS.
+; interrupts on, the VGA registers read back, and GFXTEST: PASS.
 ; Usage: GFXTEST [/T]
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
@@ -398,6 +398,28 @@ start:
         jz      gfail
 .novbe:
 
+        ; the text mode's VGA registers read back what was written (an
+        ; EGA's cannot: MK3's installer tells the two apart so)
+        mov     dx, 3CEh
+        mov     al, 08h                 ; bit mask
+        out     dx, al
+        inc     dx
+        mov     al, 5Ah
+        out     dx, al
+        dec     dx
+        in      al, dx
+        mov     ah, al
+        inc     dx
+        in      al, dx
+        mov     bl, al
+        mov     al, 0FFh
+        out     dx, al
+        cmp     ah, 08h
+        mov     al, 18
+        jne     gfail
+        cmp     bl, 5Ah
+        jne     gfail
+
         mov     si, msg_pass
         call    print
         xor     al, al
@@ -433,7 +455,7 @@ e9:     push    ax
 
 %include "common.inc"
 
-fails   dw      0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17
+fails   dw      0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15, f16, f17, f18
 f1      db      "GFXTEST: FAIL 1: mode 4 not set", 13, 10, 0
 f2      db      "GFXTEST: FAIL 2: mode 4 pixel read", 13, 10, 0
 f3      db      "GFXTEST: FAIL 3: no mouse in mode 13h", 13, 10, 0
@@ -451,6 +473,7 @@ f14     db      "GFXTEST: FAIL 14: 3DAh retrace bit changes on every read", 13, 
 f15     db      "GFXTEST: FAIL 15: no vertical retrace in 3 ticks", 13, 10, 0
 f16     db      "GFXTEST: FAIL 16: MOV EAX,CR0 gave no PE", 13, 10, 0
 f17     db      "GFXTEST: FAIL 17: the VBE window function turned interrupts off", 13, 10, 0
+f18     db      "GFXTEST: FAIL 18: VGA registers do not read back in text mode", 13, 10, 0
 winfunc     dd  0
 vbuf        times 256 db 0
 hd_name     db  "C:\HDTEST.TXT", 0
