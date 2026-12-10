@@ -192,7 +192,12 @@ static u32 DispatchMessage16(struct w16frame *f)
     if (!P(f, 0))
         return 0;
     msg_from16((const u8 *)P(f, 0), &m);
-    return (u32)U(LRESULT, DispatchMessageA, (const MSG *), &m);
+    /* a 16-bit window procedure takes the lock again (w16_call); a 32-bit
+     * one may wait for another thread that needs it */
+    int l = w16_lock_drop();
+    LRESULT r = U(LRESULT, DispatchMessageA, (const MSG *), &m);
+    w16_lock_take(l);
+    return (u32)r;
 }
 
 static u32 PostMessage16(struct w16frame *f) { return (u32)w16_send16(HW(f, 8), A(f, 6), A(f, 4), D(f, 0), 1); }

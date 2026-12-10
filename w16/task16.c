@@ -12,20 +12,46 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "w16.h"
 
-/* W16HOST's data is shared by all processes: the task is the one of the
- * process that started it */
-static struct {
+/* W16HOST's data is shared by all processes: a task per process, found
+ * by the process id (two can run at once: InstallShield's SETUP.EXE and
+ * the _ISDEL.EXE it starts) */
+#define NTASK 8
+static struct task {
     DWORD pid;
     struct w16mod *m;
     u16 inst, psp, env, show;
     u16 stack, sp0;
-} task;
+} tasks[NTASK];
+static int task_next;
+
+static struct task *mine(void)
+{
+    DWORD pid = GetCurrentProcessId();
+    for (int i = 0; i < NTASK; i++)
+        if (tasks[i].m && tasks[i].pid == pid)
+            return &tasks[i];
+    return NULL;
+}
+
+/* the slot for a new task of this process: its old one, a free one, or
+ * (all taken, by processes that may have ended) the oldest */
+static struct task *task_slot(void)
+{
+    struct task *t = mine();
+    for (int i = 0; !t && i < NTASK; i++)
+        if (!tasks[i].m)
+            t = &tasks[i];
+    if (!t) {
+        t = &tasks[task_next];
+        task_next = (task_next + 1) % NTASK;
+    }
+    return t;
+}
 
 static u16 ne16(struct w16mod *m, u32 off) { const u8 *p = m->image + m->ne + off; return (u16)(p[0] | p[1] << 8); }
 
-static int mine(void) { return task.m && task.pid == GetCurrentProcessId(); }
-int w16_task_running(void) { return mine(); }
-u16 w16_task_env(void) { return mine() ? task.env : 0; }
+int w16_task_running(void) { return mine() != NULL; }
+u16 w16_task_env(void) { struct task *t = mine(); return t ? t->env : 0; }
 
 /* the environment as DOS keeps it: NAME=value strings, an empty one,
  * the word 1 and the program's path */
@@ -84,21 +110,22 @@ static u16 make_psp(const char *tail, u16 env)
  * 0Ah top, 0Ch minimum, 0Eh bottom) are filled in */
 u32 InitTask16(struct w16frame *f)
 {
-    if (!mine()) {
-        w16_log("InitTask outside a task (task %x of %x, here %x, thread %x)", task.m ? task.m->hmod : 0, task.pid, GetCurrentProcessId(), GetCurrentThreadId());
+    struct task *t = mine();
+    if (!t) {
+        w16_log("InitTask outside a task (process %x, thread %x)", GetCurrentProcessId(), GetCurrentThreadId());
         return 0;
     }
-    u8 *ds = (u8 *)w16_sel_base(task.inst);
-    u16 top = (u16)(task.sp0 > task.stack ? task.sp0 - task.stack : 0x10);
+    u8 *ds = (u8 *)w16_sel_base(t->inst);
+    u16 top = (u16)(t->sp0 > t->stack ? t->sp0 - t->stack : 0x10);
     *(u16 *)(ds + 0x0A) = top;
     *(u16 *)(ds + 0x0C) = (u16)f->esp;
-    *(u16 *)(ds + 0x0E) = task.sp0;
+    *(u16 *)(ds + 0x0E) = t->sp0;
     f->ebx = (f->ebx & 0xFFFF0000u) | 0x81;
-    f->ecx = (f->ecx & 0xFFFF0000u) | task.stack;
+    f->ecx = (f->ecx & 0xFFFF0000u) | t->stack;
     f->esi &= 0xFFFF0000u;
-    f->edi = (f->edi & 0xFFFF0000u) | task.inst;
-    f->es = task.psp;
-    return (u32)task.show << 16 | 1;
+    f->edi = (f->edi & 0xFFFF0000u) | t->inst;
+    f->es = t->psp;
+    return (u32)t->show << 16 | 1;
 }
 
 /* the program at path, its command tail and nCmdShow: the task's exit
@@ -125,27 +152,31 @@ EXPORT int WINAPI W16_RunTask(const char *path, const char *tail, int show)
     struct w16seg *sg = &m->seg[ss - 1];
     if (!sp)
         sp = (u16)(sg->size >= 0x10000 ? 0xFFFE : sg->size & ~1u);
-    if (task.m && task.pid != GetCurrentProcessId())
-        w16_log("task %s: the task of process %x is replaced", m->name, task.pid);
-    task.pid = GetCurrentProcessId();
-    task.m = m;
-    task.inst = m->seg[m->autods - 1].sel;
-    task.env = make_env(path);
-    task.psp = make_psp(tail ? tail : "", task.env);
-    task.show = (u16)(show ? show : SW_SHOWNORMAL);
-    task.stack = ne16(m, 0x12);
-    task.sp0 = sp;
+    w16_lock();
+    struct task *t = task_slot();
+    if (t->m && t->pid != GetCurrentProcessId())
+        w16_log("task %s: the task of process %x is replaced", m->name, t->pid);
+    t->pid = GetCurrentProcessId();
+    t->m = m;
+    w16_unlock();
+    t->inst = m->seg[m->autods - 1].sel;
+    t->env = make_env(path);
+    t->psp = make_psp(tail ? tail : "", t->env);
+    t->show = (u16)(show ? show : SW_SHOWNORMAL);
+    t->stack = ne16(m, 0x12);
+    t->sp0 = sp;
     if (w16_trace)
-        w16_log("task %s: entry %x:%x, stack %x:%x (%x bytes), PSP %x", m->name, cs, ip, ss, sp, task.stack,
-                task.psp);
+        w16_log("task %s: entry %x:%x, stack %x:%x (%x bytes), PSP %x", m->name, cs, ip, ss, sp, t->stack,
+                t->psp);
     struct w16regs r;
     memset(&r, 0, sizeof r);
-    r.ebx = task.stack;
+    r.ebx = t->stack;
     r.ecx = ne16(m, 0x10);
-    r.edi = task.inst;
-    r.ds = task.inst;
-    r.es = task.psp;
+    r.edi = t->inst;
+    r.ds = t->inst;
+    r.es = t->psp;
     u32 code = w16_start_task(SEGPTR(m->seg[cs - 1].sel, ip), &r, sg->sel, sp);
     w16_log("task %s: the entry point returned %x", m->name, code);
+    t->m = NULL;
     return (int)code;
 }
