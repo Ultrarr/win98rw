@@ -73,6 +73,9 @@ VXD_ENTRY      equ 24               ; struct bootvxd
 
 start:
         cld
+        call    autoexec_env
+        push    cs
+        pop     es
         ; ---- command line: /T, /H, and VxD file names ----
         mov     si, 81h
         movzx   cx, byte [80h]
@@ -702,16 +705,161 @@ v86_entry:
         jnz     .pe
         mov     si, msg_notv86
         call    print
-        mov     ax, 4C07h
+        cmp     byte [aexmade], 0
+        je      .exit7
+        mov     word [2Ch], 0
+.exit7: mov     ax, 4C07h
         int     21h
 .pe:    mov     si, msg_done
         call    print
+        cmp     byte [aexmade], 0       ; that environment is not kept
+        je      .keepenv
+        mov     word [2Ch], 0
+.keepenv:
         mov     dx, (resident_end - $$ + 100h + 15) >> 4
         mov     ax, 3100h               ; stay resident (stubs); DOS keeps running in VM 1
         int     21h
 
-; Builds kpath = directory of this program + "W98RW.SYS".
+; INSTALL= in FDCONFIG.SYS starts us before the shell, with an empty
+; environment. The kernel reads BLASTER and W98RW_* there at its start
+; (vmm_getenv), and AUTOEXEC.BAT is where they are set (SET lines that
+; drivers' INFs add too): its plain SET lines become our environment, in
+; memory 128 KiB above us, for the kernel's start only (it is given up
+; before we stay resident).
+ENV_SEG equ 2000h                       ; paragraphs above CS: the file
+ENV_OFF equ 8000h                       ; text, then the environment
+autoexec_env:
+        mov     ax, [2Ch]               ; FreeDOS gives an empty block or none
+        test    ax, ax
+        jz      .none
+        mov     es, ax
+        cmp     byte [es:0], 0
+        jne     .ret
+.none:
+        mov     ax, 3305h               ; the boot drive (1 = A:)
+        int     21h
+        add     dl, 'A' - 1
+        mov     [aexname], dl
+        mov     ax, 3D00h
+        mov     dx, aexname
+        int     21h
+        jc      .ret
+        mov     bx, ax
+        mov     ax, cs
+        add     ax, ENV_SEG
+        push    ds
+        mov     ds, ax
+        xor     dx, dx
+        mov     cx, ENV_OFF - 1
+        mov     ah, 3Fh
+        int     21h
+        jnc     .read
+        xor     ax, ax
+.read:  mov     si, ax
+        mov     byte [si], 0            ; the text ends with a zero
+        mov     ah, 3Eh
+        int     21h
+        push    ds
+        pop     es
+        xor     si, si
+        mov     di, ENV_OFF
+.line:  lodsb                           ; blanks and @ before the command
+        cmp     al, ' '
+        je      .line
+        cmp     al, 9
+        je      .line
+        cmp     al, '@'
+        je      .line
+        dec     si
+        mov     ax, [si]
+        or      ax, 2020h
+        cmp     ax, 'se'
+        jne     .skip
+        mov     al, [si + 2]
+        or      al, 20h
+        cmp     al, 't'
+        jne     .skip
+        cmp     byte [si + 3], ' '
+        jne     .skip
+        add     si, 4
+.blank: lodsb
+        cmp     al, ' '
+        je      .blank
+        dec     si
+        mov     bx, di                  ; this entry, if it is taken back
+.name:  cmp     di, 0FF00h
+        jae     .back
+        lodsb
+        cmp     al, '='
+        je      .eq
+        cmp     al, 13
+        jbe     .back                   ; 0, line ends, controls: no '='
+        cmp     al, '%'
+        je      .back                   ; no %VARIABLE% expansion
+        cmp     al, 'a'
+        jb      .up
+        cmp     al, 'z'
+        ja      .up
+        sub     al, 20h
+.up:    stosb
+        jmp     .name
+.eq:    cmp     di, bx
+        je      .back                   ; no name
+        stosb
+.val:   cmp     di, 0FF00h
+        jae     .back
+        lodsb
+        cmp     al, '%'
+        je      .back
+        cmp     al, 13
+        jbe     .vend
+        stosb
+        jmp     .val
+.vend:  dec     si
+        cmp     byte [di - 1], '='
+        je      .back                   ; SET X= clears X
+        mov     al, 0
+        stosb
+        jmp     .skip
+.back:  mov     di, bx
+.skip:  lodsb                           ; to the next line
+        test    al, al
+        jz      .done
+        cmp     al, 10
+        jne     .skip
+        jmp     .line
+.done:  xor     ax, ax                  ; end of the list, no strings
+        stosb                           ; after it, an empty program path
+        stosw
+        stosb
+        pop     ds
+        mov     ax, cs
+        add     ax, ENV_SEG + (ENV_OFF >> 4)
+        mov     [2Ch], ax
+        mov     byte [aexmade], 1
+.ret:   ret
+
+; Builds kpath = directory of this program + "W98RW.SYS" (C:\WINDOWS\
+; on the boot drive when the environment does not name it).
 kernel_path:
+        cmp     word [2Ch], 0           ; no environment: no own path
+        jne     .haveenv
+.default:
+        mov     ah, 33h
+        mov     al, 05h                 ; the boot drive (1 = A:)
+        int     21h
+        add     dl, 'A' - 1
+        mov     [kdefault], dl
+        mov     si, kdefault
+        mov     di, kpath
+        push    ds
+        pop     es
+.dc:    lodsb
+        stosb
+        test    al, al
+        jnz     .dc
+        ret
+.haveenv:
         push    ds
         mov     es, [2Ch]               ; environment segment
         xor     di, di
@@ -740,6 +888,8 @@ kernel_path:
 .nsep:  test    al, al
         jnz     .cp
         pop     ds                      ; DS = our segment
+        cmp     bx, kpath               ; no path in the environment
+        je      .default
         mov     di, bx
         mov     si, kname
 .cn:    lodsb
@@ -868,7 +1018,10 @@ finish:
         je      .dos
         ; QEMU isa-debug-exit: host exit status = (value << 1) | 1
         out     0F4h, al
-.dos:   mov     ah, 4Ch
+.dos:   cmp     byte [aexmade], 0       ; not a DOS block: DOS must not
+        je      .exit                   ; free it
+        mov     word [2Ch], 0
+.exit:  mov     ah, 4Ch
         int     21h
 
 ; ZF clear (NZ) if A20 is enabled.
@@ -982,6 +1135,9 @@ msg_extmem   db 'Extended memory: ', 0
 msg_kib      db ' KiB', 13, 10, 0
 msg_a20      db 'A20: enabled', 13, 10, 0
 msg_a20fail  db 'A20: could not be enabled', 13, 10, 0
+aexname      db 'C:\AUTOEXEC.BAT', 0
+aexmade      db 0
+kdefault     db 'C:\WINDOWS\W98RW.SYS', 0
 msg_nokernel db 'Kernel W98RW.SYS not found next to W98RW.COM', 13, 10, 0
 msg_kreaderr db 'Kernel W98RW.SYS could not be read', 13, 10, 0
 msg_kloaded  db 'Kernel: loaded ', 0

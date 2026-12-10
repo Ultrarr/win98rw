@@ -1263,6 +1263,8 @@ void activate(struct wnd *w, int mouse)
         SendMessageA(old->h, WM_ACTIVATE, WA_INACTIVE, (LPARAM)(w ? w->h : NULL));
     }
     active_w = w;
+    for (struct wnd *o = w; o; o = o->owner)
+        o->last_popup = w->h;
     DWORD ntid = w ? w->tid : 0;
     if (ntid != app_tid) {
         DWORD otid = app_tid;
@@ -1763,7 +1765,21 @@ EXPORT HWND WINAPI GetTopWindow(HWND h)
     return w && w->child ? w->child->h : NULL;
 }
 
-EXPORT HWND WINAPI GetLastActivePopup(HWND h) { return h; }
+/* The owned window (popup, dialog) of h's that was active last, if it is
+ * still there; else h. MFC finds the owner of a new dialog this way
+ * (CWnd::GetSafeOwner): Worms Armageddon's dialogs are owned by the menu
+ * dialog that was active, and the game reads that owner's members. */
+EXPORT HWND WINAPI GetLastActivePopup(HWND h)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return NULL;
+    struct wnd *p = w->last_popup ? W(w->last_popup) : NULL;
+    for (struct wnd *o = p; o; o = o->owner)
+        if (o == w)
+            return p->h;
+    return h;
+}
 
 EXPORT BOOL WINAPI EnumChildWindows(HWND h, WNDENUMPROC fn, LPARAM lp)
 {
