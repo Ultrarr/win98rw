@@ -134,6 +134,7 @@ struct dpmi_host {
     int active;                     /* a client runs */
     /* a DOS VM's own host (not host0) */
     struct vm *vm;
+    struct dpmi_host *outer;        /* the client that started this one's program (nested), or NULL */
     u32 *pdes;                      /* its client range, out of the directory while another VM runs */
     u8 vif;                         /* the client's virtual interrupt flag */
     u32 vif_off_ms;                 /* when it was cleared (vtd_ms) */
@@ -2122,7 +2123,6 @@ static void host_map(struct dpmi_host *t)
     H = t;
 }
 
-/* A host for DOS VM v (the running one), mapped; NULL if there is no memory. */
 /* a host as it starts: no client, address space 0 at the client range */
 static int host_reset(struct dpmi_host *h)
 {
@@ -2170,6 +2170,12 @@ static int host_tabs_dup(struct dpmi_host *h)
     return 1;
 }
 
+/* A host for DOS VM v (the running one), mapped; NULL if there is no
+ * memory. With a client there already (a DPMI program that started
+ * another one, as Fallout's DOS installer starts SOUND.EXE, both under
+ * DOS/4GW): the new host is nested, its client gets an LDT and a client
+ * range of its own, and the outer client's come back when it ends, as in
+ * a Windows 98 DOS box, which takes any number of clients in a VM. */
 static struct dpmi_host *host_new(struct vm *v)
 {
     if (!sys_pdes) {
@@ -2193,9 +2199,12 @@ static struct dpmi_host *host_new(struct vm *v)
     h->pdes = P2V(pd);
     h->vm = v;
     h->vif = 1;
+    h->outer = v->dh;
+    if (h->outer)
+        h->shared_next = h->outer->shared_next;     /* the outer client's shared blocks stay */
     v->dh = h;
     host_map(h);
-    kprintf("dpmi: VM %u gets a host of its own (%u KiB)\n", v->id, n * 4);
+    kprintf("dpmi: VM %u gets a host of its own (%u KiB)%s\n", v->id, n * 4, h->outer ? ", nested" : "");
     return h;
 }
 
@@ -2206,12 +2215,13 @@ static void host_end(void)
     if (!DOSHOST || H->active)
         return;
     struct dpmi_host *h = H;
-    host_map(&host0);
+    host_map(h->outer ? h->outer : &host0);
     mm_free_pdes(h->pdes, AS_PDE_N);
     frame_free(V2P(h->pdes));
-    h->vm->dh = NULL;
-    kprintf("dpmi: VM %u's host is gone\n", h->vm->id);
-    sndarb_exit(h->vm, 0);          /* its program had the sound card: no more */
+    h->vm->dh = h->outer;
+    kprintf("dpmi: VM %u's host is gone%s\n", h->vm->id, h->outer ? ", the outer client's is back" : "");
+    if (!h->outer)
+        sndarb_exit(h->vm, 0);      /* its program had the sound card: no more */
     host_tabs_free(h);
     frame_free_contig(V2P(h), host_pages());
     for (u32 i = 0; i < MAX_VMS; i++)
@@ -3442,10 +3452,11 @@ static void dosrun_vendor(struct regs *r)
 
 static void enter_pm(struct regs *r)
 {
-    /* A DOS VM's program gets a host of its own. One client per VM: in
+    /* A DOS VM's program gets a host of its own, and so does a program
+     * that a client started while it waits in real mode (host_new). In
      * the system VM a program KERNEL32 started gets the machine
      * (dosrun_out), others are refused. */
-    if (vm_cur->id != 1 && !vm_cur->dh && !host_new(vm_cur)) {
+    if (vm_cur->id != 1 && (!vm_cur->dh || (vm_cur->dh == H && H->active && H->depth)) && !host_new(vm_cur)) {
         kprintf("dpmi: no memory for VM %u's host\n", vm_cur->id);
         set_cf(r, 1);
         v86_retf(r);
@@ -3560,11 +3571,11 @@ void dpmi_vm_gone(void)
 /* VM v (the running one) ends: its client and host go with it */
 void dpmi_vm_exit(struct vm *v)
 {
-    if (!v->dh || v->dh != H)
-        return;
-    if (H->active)
-        cleanup();
-    host_end();
+    while (v->dh && v->dh == H) {   /* nested clients too, innermost first */
+        if (H->active)
+            cleanup();
+        host_end();
+    }
 }
 
 int dpmi_int2f(struct regs *r)

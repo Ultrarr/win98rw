@@ -56,7 +56,10 @@ struct vm *vm_cur, *vm_focus;
 u32 vm_count;
 
 #define SLICE 23864                 /* PIT counts in 20 ms */
-#define INST_MAX 4096
+/* Instance data: the IVT, BIOS bytes, DOS's swappable data area and its
+ * current directory structures (88 bytes a drive, 2288 with LASTDRIVE=Z) */
+#define INST_PAGES 2
+#define INST_MAX (INST_PAGES * 4096)
 static u32 slice_used;
 int vm_trace;                         /* log every VM switch */
 static u32 scratch;                 /* background VMs' graphics memory */
@@ -79,6 +82,9 @@ static void inst_add(uptr a, u32 len)
         inst[ninst].lin = a;
         inst[ninst++].len = len;
         inst_len += len;
+    } else {
+        /* shared by all VMs: one VM's change shows in the others */
+        kprintf("vm: no room for %u bytes of instance data at %x\n", len, a);
     }
 }
 
@@ -1182,18 +1188,21 @@ static int ensure_extra(struct vm *v)
 {
     if (v->inst && v->shadow[0])
         return 1;
-    u32 f[9], n = 0;
-    while (n < 9 && (f[n] = frame_alloc()))
+    u32 f[8], n = 0;
+    while (n < 8 && (f[n] = frame_alloc()))
         n++;
-    if (n < 9) {
+    u32 in = v->inst ? 0 : frame_alloc_contig(INST_PAGES);
+    if (n < 8 || (!v->inst && !in)) {
         while (n)
             frame_free(f[--n]);
+        if (in)
+            frame_free_contig(in, INST_PAGES);
         return 0;
     }
-    if (!v->inst)
-        v->inst = P2V(f[8]);
-    else
-        frame_free(f[8]);
+    if (!v->inst) {
+        v->inst = P2V(in);
+        memset(v->inst, 0, INST_MAX);
+    }
     for (u32 i = 0; i < 8; i++)
         v->shadow[i] = f[i];
     return 1;
@@ -1251,7 +1260,7 @@ static void vm_fork(struct regs *r)
     c->id = id;
     if (!ensure_extra(p) || !ensure_extra(c) || !(c->pt = frame_alloc())) {
         if (c->inst) {              /* no memory: the caller gets an error */
-            frame_free(V2P(c->inst));
+            frame_free_contig(V2P(c->inst), INST_PAGES);
             for (u32 i = 0; i < 8; i++)
                 frame_free(c->shadow[i]);
         }
@@ -1263,7 +1272,7 @@ static void vm_fork(struct regs *r)
     }
     memcpy(P2V(c->pt), P2V(p->pt), 4096);
     if (!ems_vm_fork(p, c)) {           /* its own upper memory, EMS fresh */
-        frame_free(V2P(c->inst));
+        frame_free_contig(V2P(c->inst), INST_PAGES);
         for (u32 i = 0; i < 8; i++)
             frame_free(c->shadow[i]);
         frame_free(c->pt);
@@ -1343,7 +1352,7 @@ static void reap(void)
             for (u32 k = 0; k < 8; k++)
                 frame_free(v->shadow[k]);
             vvga_free(v);
-            frame_free(V2P(v->inst));
+            frame_free_contig(V2P(v->inst), INST_PAGES);
             frame_free(v->pt);
             if (fpu_owner == v)
                 fpu_owner = NULL;
