@@ -1286,7 +1286,52 @@ static u32 toc_msf(u32 k)
     return (u32)e[5] << 16 | (u32)e[6] << 8 | e[7];
 }
 
+/* CD audio through the drive (MMC PLAY AUDIO MSF, PAUSE/RESUME, STOP,
+ * READ SUB-CHANNEL): the drive plays to its analogue output, as under
+ * MSCDEX. One play at a time for all VMs, as there is one drive head. */
+static struct {
+    u8 playing, paused;
+    u32 start, end;                 /* blocks (LBA) of the last play: [start, end) */
+} cda;
+
+static u32 lba_of(u32 rb)           /* Red Book frame, second, minute -> block */
+{
+    u32 f = ((rb >> 16 & 0xFF) * 60 + (rb >> 8 & 0xFF)) * 75 + (rb & 0xFF);
+    return f >= 150 ? f - 150 : 0;
+}
+
+static u32 cd_cmd(u32 d, const u8 *cdb, void *buf, u32 len)
+{
+    int i = ios_drive_atapi(d);
+    return i < 0 ? 0x20000 : atapi_audio((u32)i, cdb, buf, len);
+}
+
+/* READ SUB-CHANNEL, current position (MSF): the drive's audio status
+ * (11h playing, 12h paused, 13h done, 14h error, 15h none) */
+static u8 subq[16];
+static int cd_subq(u32 d)
+{
+    u8 c[12] = { 0x42, 0x02, 0x40, 0x01, 0, 0, 0, 0, sizeof subq };
+    memset(subq, 0, sizeof subq);
+    if (cd_cmd(d, c, subq, sizeof subq))
+        return -1;
+    if (cda.playing && subq[1] != 0x11 && subq[1] != 0x12)
+        cda.playing = cda.paused = 0;          /* the play has ended */
+    return subq[1];
+}
+
+static u8 to_bcd(u32 v) { return (u8)(v / 10 << 4 | v % 10); }
+
 /* a request header at hb for CD-ROM drive d: its status word */
+static u16 cd_request(u32 d, u32 hb);
+static u16 cd_request_busy(u32 d, u32 hb)
+{
+    u16 st = cd_request(d, hb);
+    if (cda.playing && !cda.paused && cd_subq(d) == 0x11)
+        st |= 0x0200;               /* busy: audio is playing */
+    return st;
+}
+
 static u16 cd_request(u32 d, u32 hb)
 {
     u8 cmd = peek8(V(hb + 2));
@@ -1355,17 +1400,32 @@ static u16 cd_request(u32 d, u32 hb)
         track_done:
             break;
         }
-        case 12:                    /* Q channel: track 1, at the start */
+        case 12:                    /* Q channel: control/ADR, track and index (BCD),
+                                     * the time in the track and on the disc */
             for (u32 i = 1; i < 11; i++)
                 poke8(V(xa + i), 0);
-            poke8(V(xa + 1), 0x41);
-            poke8(V(xa + 2), 1);
-            poke8(V(xa + 3), 1);
+            if (cd_subq(d) < 0) {
+                poke8(V(xa + 1), 0x41);
+                poke8(V(xa + 2), 1);
+                poke8(V(xa + 3), 1);
+                break;
+            }
+            poke8(V(xa + 1), (u8)(subq[5] << 4 | subq[5] >> 4));
+            poke8(V(xa + 2), to_bcd(subq[6]));
+            poke8(V(xa + 3), to_bcd(subq[7]));
+            poke8(V(xa + 4), subq[13]);     /* relative: minute, second, frame */
+            poke8(V(xa + 5), subq[14]);
+            poke8(V(xa + 6), subq[15]);
+            poke8(V(xa + 8), subq[9]);      /* absolute */
+            poke8(V(xa + 9), subq[10]);
+            poke8(V(xa + 10), subq[11]);
             break;
-        case 15:                    /* audio status: not paused, nothing played */
-            poke16(V(xa + 1), 0);
-            poke32(V(xa + 3), 0);
-            poke32(V(xa + 7), 0);
+        case 15:                    /* audio status: paused, where the last play or
+                                     * resume starts and ends */
+            cd_subq(d);
+            poke16(V(xa + 1), cda.paused ? 1 : 0);
+            poke32(V(xa + 3), cda.end ? msf(cda.start) : 0);
+            poke32(V(xa + 7), cda.end ? msf(cda.end) : 0);
             break;
         default:
             return 0x8100 | 0x03;   /* unknown command */
@@ -1375,10 +1435,46 @@ static u16 cd_request(u32 d, u32 hb)
     case 12:                        /* IOCTL output (eject, lock, reset, ...): done */
     case 13: case 14:               /* open, close */
     case 131:                       /* seek */
-    case 133: case 136:             /* stop and resume audio: there is none playing */
         return 0x0100;
-    case 132:                       /* play audio: no CD audio here (our choice: done, silent) */
+    case 132: {                     /* play audio from a block, so many blocks */
+        u32 at = peek32(V(hb + 0x0E)), n = peek32(V(hb + 0x12));
+        if (peek8(V(hb + 0x0D)) == 1)
+            at = lba_of(at);
+        if (!n)
+            return 0x0100;
+        u32 a = msf(at), b = msf(at + n);
+        u8 c[12] = { 0x47, 0, 0, (u8)(a >> 16), (u8)(a >> 8), (u8)a, (u8)(b >> 16), (u8)(b >> 8), (u8)b };
+        if (cd_cmd(d, c, NULL, 0))
+            return 0x8100 | 0x0C;   /* general failure: no audio there, or no drive */
+        cda.playing = 1;
+        cda.paused = 0;
+        cda.start = at;
+        cda.end = at + n;
+        return 0x0300;              /* done, busy: playing */
+    }
+    case 133: {                     /* stop audio: a play pauses, a paused one is reset */
+        if (cda.playing && !cda.paused && cd_subq(d) == 0x11) {
+            u8 c[12] = { 0x4B, 0, 0, 0, 0, 0, 0, 0, 0 };
+            cd_cmd(d, c, NULL, 0);
+            cda.paused = 1;
+            return 0x0100;
+        }
+        u8 c[12] = { 0x4E };
+        if (cda.playing)
+            cd_cmd(d, c, NULL, 0);
+        cda.playing = cda.paused = 0;
+        cda.start = cda.end = 0;
         return 0x0100;
+    }
+    case 136: {                     /* resume a paused play */
+        if (!cda.playing || !cda.paused)
+            return 0x8100 | 0x0C;
+        u8 c[12] = { 0x4B, 0, 0, 0, 0, 0, 0, 0, 1 };
+        if (cd_cmd(d, c, NULL, 0))
+            return 0x8100 | 0x0C;
+        cda.paused = 0;
+        return 0x0300;
+    }
     case 128: case 130: {           /* read long (130: prefetch) */
         u32 n = peek16(V(hb + 0x12)), at = peek32(V(hb + 0x14));
         if (peek8(V(hb + 0x0D)) == 1)        /* Red Book: minute, second, frame */
@@ -1496,7 +1592,7 @@ static int mscdex(struct regs *r)
     }
     case 0x10: {                    /* a device request at ES:BX */
         u32 hb = LIN(r->v86_es, r->ebx);
-        poke16(V(hb + 3), cd_request(d, hb));
+        poke16(V(hb + 3), cd_request_busy(d, hb));
         return 1;
     }
     }

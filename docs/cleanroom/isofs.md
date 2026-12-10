@@ -120,9 +120,18 @@ drives IOS knows and IFSMgr serves; other 15xxh calls go on to DOS.
   the kernel's ATAPI driver, so a game that checks its disc's audio tracks
   sees them, as Mortal Kombat 3 does; one data track with control 41h if
   the drive cannot say),
-  Q channel and audio status. Read long (128, 130) reads cooked sectors
-  by High Sierra or Red Book address. Open, close, output flush, seek,
-  play, stop and resume answer "done". Games read the status and the
+  Q channel (the drive's READ SUB-CHANNEL: control/ADR, track and index
+  in BCD, the time in the track and on the disc) and audio status
+  (paused, and where the last play starts and ends). Read long (128, 130)
+  reads cooked sectors by High Sierra or Red Book address. Play audio
+  (132: a start by High Sierra or Red Book address and a count of
+  sectors) is the drive's PLAY AUDIO MSF, to the drive's analogue output
+  as with MSCDEX; it fails (810Ch) where the drive refuses, as on a data
+  track. Stop audio (133) pauses a play (PAUSE) and, when already
+  paused, ends it (STOP PLAY); resume audio (136) continues a paused
+  play. While audio plays the status word of every request has the busy
+  bit (200h), which games poll for the end of a track. Open, close,
+  output flush and seek answer "done". Games read the status and the
   disc's size before they look for files: Warcraft II says "insert the CD"
   without them.
 
