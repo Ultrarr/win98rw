@@ -4448,6 +4448,7 @@ static void enter_pm(struct regs *r)
     }
     kprintf("dpmi: %u-bit client, PSP %x, VM %u, entering protected mode\n",
             H->cl.bits32 ? 32 : 16, H->cl.psp, vm_cur->id);
+    vm_vcpi_dpmi();
     vmm_pm_app(1, H->cl.bits32);
 
     /* The frame came from V86; turn it into a ring-3 protected-mode frame. */

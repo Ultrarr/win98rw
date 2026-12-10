@@ -323,7 +323,8 @@ static void dos_mode(HWND owner, const char *prog, const char *args)
                     str(IDS_DOS_TITLE, "MS-DOS Prompt"), MB_OK | MB_ICONINFORMATION);
 }
 
-/* the window's program asked for VCPI and waits for the answer */
+/* the window's program got no VCPI (none in a DOS window) and soon ended:
+ * it may need MS-DOS mode. Programs that go on with DPMI never come here. */
 static void vcpi_asked(void)
 {
     struct dw *d = D;
@@ -331,7 +332,7 @@ static void vcpi_asked(void)
         return;
     d->f_vcpi = 1;
     if (test_mode) {
-        e9("DOSPRMPT: a program asked for VCPI in the window, answered no\r\n");
+        e9("DOSPRMPT: a program ended without VCPI in the window\r\n");
         vcpi_seen = 1;
         vm_vcpi(vm, FALSE);
         d->f_vcpi = 2;
@@ -1309,15 +1310,15 @@ static void test_step(void)
             test_fail(39, "the DOS/4GW program (C:\\W4G\\W4GTEST.BAT) did not pass in the window");
         }
         break;
-    case 30:                            /* VCPI asked for in the window: it waits, we say no */
+    case 30:                            /* VCPI asked for in the window: no at once, the offer after */
         if (screen_has("VCPITEST: no VCPI in a DOS window: PASS", 1) && vcpi_seen && !pend_n) {
-            e9("DOSPRMPT: a VCPI program waited in the window for its answer\r\n");
+            e9("DOSPRMPT: a VCPI program got no VCPI in the window, then MS-DOS mode was offered\r\n");
             step = 31, ticks = 0;
             if (!vm_winreq || !vm_windone)
                 test_fail(51, "W98RW_DosVmWinRequest");
             type_text("cls\rwinxtest /t\r");
         } else if (ticks > 300) {
-            test_fail(41, "VCPITEST /W did not wait for its window's answer");
+            test_fail(41, "VCPITEST /W: no VCPI answer, or no MS-DOS mode offer after it");
         }
         break;
     case 31:                            /* Windows programs from the window's VM */
@@ -1383,7 +1384,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             if (poll_screen())
                 InvalidateRect(h, NULL, FALSE);
             if (vm && have_screen && (scr[3] & 0x40) && vm_vcpi)
-                vcpi_asked();           /* its program waits for VCPI */
+                vcpi_asked();           /* its program ended without VCPI */
             else if (vm && !(scr[3] & 0x40) && D->f_vcpi == 2)
                 D->f_vcpi = 0;          /* ready for the next one */
             if (vm && have_screen && (scr[3] & 0x80) && vm_winreq && vm_windone)

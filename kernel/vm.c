@@ -480,7 +480,7 @@ static int gate_open(struct vm *v, u8 fn)
 
 static int eligible(struct vm *v)
 {
-    if ((v->wants_full && v != vm_focus) || v->suspended || v->wants_vcpi)
+    if ((v->wants_full && v != vm_focus) || v->suspended)
         return 0;
     if (v->wx_state == 1 || v->wx_state == 2)
         return 0;                   /* starting a Windows program (winexec.c) */
@@ -1494,7 +1494,8 @@ static void vm_exit(struct regs *r)
     vpicd_vm_gone(v);
     v->state = VM_ZOMBIE;
     v->wants_full = 0;
-    v->wants_vcpi = v->vcpi_no = 0;
+    v->wants_vcpi = 0;
+    v->vcpi_psp = 0;
     winx_reset(v);
     vm_count--;
     if (owner && v->dosbox) {
@@ -1568,18 +1569,40 @@ int vm_close(struct vm *v)
 }
 
 /* VCPI asked for in a DOS window (vcpi.c): there is none next to the
- * desktop, but its program may run without it. The VM waits, not
- * scheduled, at the INT 67h call (r is left at the call, which comes
- * again); its window sees flag 40h in the screen header and answers with
- * AL=0Fh: no (the call then answers 84h), or end the VM. */
+ * desktop, and the answer is no at once, as in a Windows 98 DOS box.
+ * Many extenders (PMODE/W: Rayman) then use DPMI. A program that needs
+ * VCPI (Privateer's JEMM) gives up and ends soon after: then its window
+ * sees flag 40h in the screen header and offers MS-DOS mode, and clears
+ * the flag with AL=0Fh (CL=1 ends the VM). */
+#define VCPI_GIVES_UP_MS 15000
+
 void vm_wants_vcpi(struct regs *r)
 {
     struct vm *v = vm_cur;
-    if (!v->wants_vcpi)
-        kprintf("vcpi: VM %u asks for VCPI: its window decides\n", v->id);
+    (void)r;
+    if (!v->vcpi_psp)
+        kprintf("vcpi: VM %u asks for VCPI in a window: none\n", v->id);
+    v->vcpi_psp = vm_psp();
+    v->vcpi_at = vtd_ms();
+}
+
+/* (dpmi.c) a client starts in this VM: its program went on without VCPI */
+void vm_vcpi_dpmi(void)
+{
+    vm_cur->vcpi_psp = 0;
+}
+
+void vm_vcpi_end(u16 psp)
+{
+    struct vm *v = vm_cur;
+    if (!v->vcpi_psp || v->vcpi_psp != psp)
+        return;
+    v->vcpi_psp = 0;
+    if (vtd_ms() - v->vcpi_at >= VCPI_GIVES_UP_MS)
+        return;
+    kprintf("vcpi: VM %u's program ended without VCPI: its window offers MS-DOS mode\n", v->id);
     v->wants_vcpi = 1;
     wake_input_waiters();
-    vm_yield(r);
 }
 
 /* ------------------------------------------------- DOS windows (API) */
@@ -1830,16 +1853,13 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
         if (t != vm_focus)
             return 0;
         return owner && set_focus(owner, 1) ? 0 : 8;
-    case 0x0F:                      /* a VM waiting for VCPI (vm_wants_vcpi): CL=0 no, 1 end it */
+    case 0x0F:                      /* a program ended for want of VCPI (vm_vcpi_end): CL=0 seen, 1 end the VM */
         if (!t || t->id == 1 || !t->wants_vcpi)
             return 6;
+        t->wants_vcpi = 0;
         if (r->ecx & 1) {
             kprintf("vm: VM %u ends: its program runs without the desktop\n", t->id);
             vm_close(t);
-            t->vcpi_no = 1;         /* its call answers no while it goes */
-        } else {
-            t->wants_vcpi = 0;
-            t->vcpi_no = 1;
         }
         return 0;
     case 0x09:

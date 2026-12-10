@@ -6,8 +6,8 @@
 ; (DE0Ch), with a page from the server's protected-mode entry on the way,
 ; many times while the timer ticks. Last, a second VM (INT 2Fh AX=D901h):
 ; VCPI is not there for it, nor for us while it runs.
-; VCPITEST /W, in a DOS window (DOSPRMPT /T): VCPI is not there; the
-; kernel holds the program at its question until the window answers no.
+; VCPITEST /W, in a DOS window (DOSPRMPT /T): VCPI is not there, the
+; answer is no at once; once the program ends, its window is told.
 ; Usage: VCPITEST [/T] [/W]. Exit code = number of the failed check, 0 = pass.
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
@@ -51,7 +51,7 @@ start:
         call    parse_w
         cmp     byte [window], 0
         je      .full
-        VCPI    0                       ; held until the window says no
+        VCPI    0                       ; no at once
         cmp     ah, 84h
         CHECK   ne, 10
         mov     si, msg_win

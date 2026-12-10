@@ -263,8 +263,9 @@ struct vm {
     u8 fpu[108];
     u8 dosbox;                  /* has a window in the GUI (display owner) */
     u8 wants_full;              /* set a graphics mode in a window: waits */
-    u8 wants_vcpi;              /* asked for VCPI in a window: waits for its answer (vcpi.c) */
-    u8 vcpi_no;                 /* ... which was no: VCPI answers 84h until the program ends */
+    u8 wants_vcpi;              /* a program that got no VCPI in its window soon ended (vm_vcpi_end) */
+    u16 vcpi_psp;               /* the program that asked for VCPI in a window, 0 none */
+    u32 vcpi_at;                /* ... when (vtd_ms) */
     u8 scr_seen[12];            /* screen state at the last AL=06h read */
     struct vmouse ms;           /* INT 33h (vmouse.c) */
     struct vvga *vga;           /* graphics in its window (vvga.c), or NULL */
@@ -288,6 +289,8 @@ int ems_vm_fork(struct vm *p, struct vm *c);
 void ems_vm_gone(struct vm *v);
 u8 vcpi_call(struct regs *r);
 void vm_wants_vcpi(struct regs *r);
+void vm_vcpi_end(u16 psp);
+void vm_vcpi_dpmi(void);         /* a DPMI client starts in this VM */      /* a program ends (INT 21h 4Ch, INT 20h) */
 /* winexec.c: Windows programs started from DOS VMs */
 #define WX_WAIT 1                   /* the caller waits until it ends */
 #define WX_SHELL 2                  /* START: a document or a program by name, as the shell opens it */
