@@ -484,7 +484,44 @@ frame.
   caps, error text; `midiOutMessage`/`midiInMessage` without pointer
   parameters), `timeSetEvent`/`timeKillEvent` with 16-bit callbacks (run
   on the timer thread under the Win16 lock), `timeBeginPeriod`,
-  `timeEndPeriod`, `timeGetDevCaps`, `timeGetSystemTime`.
+  `timeEndPeriod`, `timeGetDevCaps`, `timeGetSystemTime`, `mciSendString`,
+  `mciGetErrorString`, `mixerOpen` (window callbacks; a 16-bit callback
+  function is refused with `MMSYSERR_INVALFLAG`), `mixerClose`.
+- **USER, installable drivers**: `OpenDriver(name, section, lParam)`
+  looks the name up in SYSTEM.INI's section (default `[drivers]`; the
+  value is a file and optional arguments) or takes it as a file, loads it
+  as `LoadLibrary` does and calls its `DriverProc`: the module's first
+  open sends `DRV_LOAD` (0: the open fails) and `DRV_ENABLE`, every open
+  `DRV_OPEN` with the arguments as a 16:16 string in lParam1 and lParam in
+  lParam2; its answer is the instance's id (0: the open fails), passed as
+  the first argument of every later call. `SendDriverMessage` calls
+  `DriverProc(id, hdrvr, msg, l1, l2)`; `CloseDriver` sends `DRV_CLOSE`
+  and returns its answer, then for the module's last instance
+  `DRV_DISABLE` and `DRV_FREE`. Driver handles count from 4000h (our
+  choice). `GetDriverModuleHandle` gives the module's handle.
+- **USER, the rest for installers**: the `RECT16` helpers (`SetRectEmpty`,
+  `CopyRect`, `IsRectEmpty`, `OffsetRect`, `InflateRect`, `IntersectRect`,
+  `UnionRect`, `SubtractRect`, `FrameRect`, `InvertRect`,
+  `DrawFocusRect`), `MapWindowPoints`, properties, capture,
+  `SetWindowWord`, `IsChar*`, `DefHookProc` (as `CallNextHookEx`), and
+  `ExitWindowsExec`: Windows 98 leaves Windows to run the program and
+  starts again without the caller; here the program runs in a DOS window
+  while the caller waits, then the caller's process ends.
+- **GDI**: `GetTextExtentPoint`, `CreateFont` (its BYTE arguments are
+  words on the stack), `MulDiv` (rounded half away from zero, -32768 when
+  the divisor is 0 or the result is out of range), palettes (system
+  entries, entries, nearest index), DIB functions (`StretchDIBits`,
+  `SetDIBitsToDevice`, `Get/SetDIBits`, `Get/SetBitmapBits`), region
+  helpers, arcs, pies, chords, rounded rectangles, flood fills,
+  `GetCharWidth` (16-bit widths), modes (`ROP2`, fill mode, text align,
+  character extra).
+- **KERNEL (Windows 95)**: `CreateDirectory`, `RemoveDirectory`,
+  `DeleteFile`, `FindFirstFile`/`FindNextFile`/`FindClose` (the
+  `WIN32_FIND_DATA` layout is the same; the handle is a 16-bit one, FFFFh
+  for none), `GetTempDrive` (AL the drive letter, AH ':'),
+  `GetTempFileName` (bit 80h of the drive: that drive's root), `IsTask`
+  (a task is a thread: the low word of its id with bit 15 set).
+  **KEYBOARD**: `GetKeyboardType`, `ScreenSwitchEnable` (nothing to keep).
 
 ### 7.5 Test
 
@@ -494,7 +531,11 @@ dialog from its own template: item text, check box, combo box, list
 box, edit numbers, a posted `WM_COMMAND`), `DrawTest` (brushes, a memory
 DC, bitmap, pixels) and `MiscTest` (`GlobalWire`, `MakeProcInstance`,
 `AnsiUpper`, `GetDriveType`, a stubbed entry, VER on its own file, an
-SZDD file through LZEXPAND, a periodic MMSYSTEM timer).
+SZDD file through LZEXPAND, a periodic MMSYSTEM timer). Check 67 calls
+`ApiTest`: rectangles, `GetTextExtentPoint`, `MulDiv`, `IsTask`, Windows
+95's file functions and `W16MID.DRV` through `OpenDriver`,
+`SendDriverMessage` (`DRV_USER` answers with the id it got) and
+`CloseDriver`.
 
 ## 8. Win16 tasks (16-bit Windows programs)
 

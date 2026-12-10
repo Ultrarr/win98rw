@@ -1195,7 +1195,363 @@ static u32 SelectPalette16(struct w16frame *f)     /* (hdc, palette, background)
 
 static u32 RealizePalette16(struct w16frame *f) { return (u16)G(UINT, RealizePalette, (HDC), (HDC)h32(A(f, 0))); }
 
+
+/* ------------------------------------------------------ rectangles (RECT16) */
+
+/* the rectangle functions on RECT16s, through USER32's on RECTs */
+static u32 SetRectEmpty16(struct w16frame *f)
+{
+    s16 *o = (s16 *)P(f, 0);
+    if (o)
+        o[0] = o[1] = o[2] = o[3] = 0;
+    return 1;
+}
+
+static u32 CopyRect16(struct w16frame *f)       /* (dst, src) */
+{
+    s16 *d = (s16 *)P(f, 4);
+    const s16 *r = (const s16 *)P(f, 0);
+    if (!d || !r)
+        return 0;
+    memcpy(d, r, 8);
+    return 1;
+}
+
+static u32 IsRectEmpty16(struct w16frame *f)
+{
+    const s16 *r = (const s16 *)P(f, 0);
+    return !r || r[2] <= r[0] || r[3] <= r[1];
+}
+
+static u32 OffsetRect16(struct w16frame *f)     /* (rect, dx, dy) */
+{
+    s16 *r = (s16 *)P(f, 4);
+    if (!r)
+        return 0;
+    r[0] = (s16)(r[0] + S(f, 2)); r[2] = (s16)(r[2] + S(f, 2));
+    r[1] = (s16)(r[1] + S(f, 0)); r[3] = (s16)(r[3] + S(f, 0));
+    return 1;
+}
+
+static u32 InflateRect16(struct w16frame *f)    /* (rect, dx, dy) */
+{
+    s16 *r = (s16 *)P(f, 4);
+    if (!r)
+        return 0;
+    r[0] = (s16)(r[0] - S(f, 2)); r[2] = (s16)(r[2] + S(f, 2));
+    r[1] = (s16)(r[1] - S(f, 0)); r[3] = (s16)(r[3] + S(f, 0));
+    return 1;
+}
+
+/* IntersectRect, UnionRect, SubtractRect: (dst, a, b) */
+static u32 rect_op(struct w16frame *f, int op)
+{
+    void *d = P(f, 8), *pa = P(f, 4), *pb = P(f, 0);
+    RECT a, b, o;
+    if (!d || !pa || !pb)
+        return 0;
+    rect_from16(pa, &a);
+    rect_from16(pb, &b);
+    BOOL r = op == 0 ? U(BOOL, IntersectRect, (LPRECT, const RECT *, const RECT *), &o, &a, &b)
+           : op == 1 ? U(BOOL, UnionRect, (LPRECT, const RECT *, const RECT *), &o, &a, &b)
+                     : U(BOOL, SubtractRect, (LPRECT, const RECT *, const RECT *), &o, &a, &b);
+    rect_to16(&o, d);
+    return (u16)r;
+}
+static u32 IntersectRect16(struct w16frame *f) { return rect_op(f, 0); }
+static u32 UnionRect16(struct w16frame *f) { return rect_op(f, 1); }
+static u32 SubtractRect16(struct w16frame *f) { return rect_op(f, 2); }
+
+static u32 FrameRect16(struct w16frame *f)      /* (hdc, rect, brush) */
+{
+    RECT r;
+    void *o = P(f, 2);
+    if (!o)
+        return 0;
+    rect_from16(o, &r);
+    return (u16)U(int, FrameRect, (HDC, const RECT *, HBRUSH), (HDC)h32(A(f, 6)), &r, (HBRUSH)h32(A(f, 0)));
+}
+
+static u32 InvertRect16(struct w16frame *f)     /* (hdc, rect) */
+{
+    RECT r;
+    void *o = P(f, 0);
+    if (!o)
+        return 0;
+    rect_from16(o, &r);
+    U(BOOL, InvertRect, (HDC, const RECT *), (HDC)h32(A(f, 4)), &r);
+    return 0;
+}
+
+static u32 DrawFocusRect16(struct w16frame *f)  /* (hdc, rect) */
+{
+    RECT r;
+    void *o = P(f, 0);
+    if (!o)
+        return 0;
+    rect_from16(o, &r);
+    U(BOOL, DrawFocusRect, (HDC, const RECT *), (HDC)h32(A(f, 4)), &r);
+    return 0;
+}
+
+/* MapWindowPoints(from, to, POINT16 *, count) */
+static u32 MapWindowPoints16(struct w16frame *f)
+{
+    s16 *p = (s16 *)P(f, 2);
+    int n = S(f, 0);
+    POINT q;
+    q.x = q.y = 0;
+    U(int, MapWindowPoints, (HWND, HWND, LPPOINT, UINT), HW(f, 8), HW(f, 6), &q, 1);
+    for (int i = 0; p && i < n; i++) {
+        p[2 * i] = (s16)(p[2 * i] + q.x);
+        p[2 * i + 1] = (s16)(p[2 * i + 1] + q.y);
+    }
+    return (u16)q.x | (u32)(u16)q.y << 16;
+}
+
+/* -------------------------------------------------- windows, misc */
+
+static u32 GetWindowTextLength16(struct w16frame *f)
+{
+    return (u16)U(int, GetWindowTextLengthA, (HWND), HW(f, 0));
+}
+
+static u32 SetWindowWord16(struct w16frame *f)  /* (hwnd, index, value) */
+{
+    int idx = S(f, 2);
+    u16 v = A(f, 0);
+    if (idx == -8)                  /* GWW_HWNDPARENT: the owner */
+        return (u16)U(LONG, SetWindowLongA, (HWND, int, LONG), HW(f, 4), GWL_HWNDPARENT, v);
+    if (idx == -12)                 /* GWW_ID */
+        return (u16)U(LONG, SetWindowLongA, (HWND, int, LONG), HW(f, 4), GWL_ID, v);
+    if (idx == -6)                  /* GWW_HINSTANCE: a 16-bit instance means nothing to USER32 */
+        return (u16)f->ds;
+    return (u16)U(WORD, SetWindowWord, (HWND, int, WORD), HW(f, 4), idx, v);
+}
+
+static u32 DestroyIcon16(struct w16frame *f)
+{
+    HICON h = (HICON)h32(A(f, 0));
+    BOOL r = U(BOOL, DestroyIcon, (HICON), h);
+    if (r)
+        h16_drop((u32)h);
+    return (u16)r;
+}
+
+static u32 SetCapture16(struct w16frame *f) { return (u16)(u32)U(HWND, SetCapture, (HWND), HW(f, 0)); }
+static u32 ReleaseCapture16(struct w16frame *f) { (void)f; U(BOOL, ReleaseCapture, (void)); return 0; }
+static u32 GetWindowDC16(struct w16frame *f) { return h16((u32)U(HDC, GetWindowDC, (HWND), HW(f, 0))); }
+
+/* properties: the name is a string or an atom (selector 0) */
+static LPCSTR prop_name(segptr p) { return SELOF(p) ? (LPCSTR)w16_lin(p) : (LPCSTR)(u32)OFFOF(p); }
+static u32 GetProp16(struct w16frame *f)        /* (hwnd, name) */
+{
+    return (u16)(u32)U(HANDLE, GetPropA, (HWND, LPCSTR), HW(f, 4), prop_name(D(f, 0)));
+}
+static u32 SetProp16(struct w16frame *f)        /* (hwnd, name, handle) */
+{
+    return (u16)U(BOOL, SetPropA, (HWND, LPCSTR, HANDLE), HW(f, 6), prop_name(D(f, 2)), (HANDLE)(u32)A(f, 0));
+}
+static u32 RemoveProp16(struct w16frame *f)     /* (hwnd, name) */
+{
+    return (u16)(u32)U(HANDLE, RemovePropA, (HWND, LPCSTR), HW(f, 4), prop_name(D(f, 0)));
+}
+
+/* IsCharAlpha and the like: a character of the ANSI code page */
+static u32 IsCharAlpha16(struct w16frame *f) { return (u16)U(BOOL, IsCharAlphaA, (CHAR), (CHAR)A(f, 0)); }
+static u32 IsCharAlphaNumeric16(struct w16frame *f)
+{
+    return (u16)U(BOOL, IsCharAlphaNumericA, (CHAR), (CHAR)A(f, 0));
+}
+static u32 IsCharUpper16(struct w16frame *f) { return (u16)U(BOOL, IsCharUpperA, (CHAR), (CHAR)A(f, 0)); }
+static u32 IsCharLower16(struct w16frame *f) { return (u16)U(BOOL, IsCharLowerA, (CHAR), (CHAR)A(f, 0)); }
+
+/* DefHookProc(code, wParam, lParam, HHOOK FAR *): the Windows 3.0 way of
+ * passing a hook on */
+static u32 DefHookProc16(struct w16frame *f)
+{
+    return (u32)U(LRESULT, CallNextHookEx, (HHOOK, int, WPARAM, LPARAM), NULL, S(f, 10), A(f, 8), (LPARAM)D(f, 4));
+}
+
+/* ExitWindowsExec(program, parameters): Windows 98 leaves Windows, runs
+ * the (DOS) program and starts Windows again, so the caller is gone. Here
+ * the program runs in a DOS window while the caller waits, then the
+ * caller's process ends as it would have; FALSE if it cannot start. */
+static u32 ExitWindowsExec16(struct w16frame *f)
+{
+    const char *exe = P(f, 4), *par = P(f, 0);
+    char cmd[300];
+    if (!exe || !*exe)
+        return 0;
+    int n = 0;
+    for (const char *s = exe; *s && n < 200; s++)
+        cmd[n++] = *s;
+    if (par && *par) {
+        cmd[n++] = ' ';
+        for (const char *s = par; *s && n < (int)sizeof cmd - 1; s++)
+            cmd[n++] = *s;
+    }
+    cmd[n] = 0;
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    w16_log("ExitWindowsExec(%s): runs it, then the caller ends", cmd);
+    if (!CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        return 0;
+    int k = w16_lock_drop();
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    w16_lock_take(k);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    ExitProcess(0);
+}
+
+/* ------------------------------------------------ installable drivers */
+
+/* OpenDriver, SendDriverMessage, CloseDriver: 16-bit installable drivers
+ * (.DRV with a DriverProc) that a 16-bit module opens, as Windows 98's
+ * USER does: the name is a key of SYSTEM.INI's section (default
+ * [drivers]) or a file; the first open of a module sends DRV_LOAD and
+ * DRV_ENABLE, every open DRV_OPEN (its answer is the instance's id), the
+ * last close DRV_DISABLE and DRV_FREE.
+ * Specification: docs/cleanroom/mmsystem-drivers.md. */
+#define NDRV 32
+static struct { struct w16mod *m; segptr proc; u32 id; } drvs[NDRV];
+#define HDRV16(i) ((u16)(0x4000 + (i)))     /* our choice */
+
+static u32 drv_call(int i, u16 msg, u32 l1, u32 l2)
+{
+    u16 a[8] = { (u16)(drvs[i].id >> 16), (u16)drvs[i].id, HDRV16(i), msg, (u16)(l1 >> 16), (u16)l1,
+                 (u16)(l2 >> 16), (u16)l2 };
+    return call16(drvs[i].proc, a, 8);
+}
+
+static int drv_of(u16 h)
+{
+    int i = h - 0x4000;
+    return i >= 0 && i < NDRV && drvs[i].m ? i : -1;
+}
+
+static int drv_users(struct w16mod *m)
+{
+    int n = 0;
+    for (int i = 0; i < NDRV; i++)
+        n += drvs[i].m == m;
+    return n;
+}
+
+static u32 OpenDriver16(struct w16frame *f)     /* (name, section, lParam) */
+{
+    const char *name = P(f, 8), *sect = P(f, 4);
+    char file[128], *args = 0;
+    int i;
+    if (!name)
+        return 0;
+    for (i = 0; i < NDRV && drvs[i].m; i++)
+        ;
+    if (i == NDRV)
+        return 0;
+    if (!GetPrivateProfileStringA(sect && *sect ? sect : "drivers", name, "", file, sizeof file, "system.ini"))
+        lstrcpynA(file, name, sizeof file);
+    for (char *p = file; *p; p++)
+        if (*p == ' ') {
+            *p = 0;
+            args = p + 1;
+            break;
+        }
+    struct w16mod *m = w16_load_lib(file, f->cs);
+    segptr proc = m ? w16_proc_name(m, "DriverProc") : 0;
+    if (w16_trace)
+        w16_log("OpenDriver(%s, %s) -> %s %s", name, sect ? sect : "", file, proc ? "" : "(no DriverProc)");
+    if (!proc)
+        return 0;
+    int first = !drv_users(m);
+    drvs[i].m = m;
+    drvs[i].proc = proc;
+    drvs[i].id = 0;
+    if (first) {
+        if (!drv_call(i, 1, 0, 0)) {            /* DRV_LOAD */
+            drvs[i].m = 0;
+            return 0;
+        }
+        drv_call(i, 2, 0, 0);                   /* DRV_ENABLE */
+    }
+    u16 asel = args && *args ? w16_sel_new((u32)args, (u32)strlen(args), 0) : 0;
+    u32 id = drv_call(i, 3, asel ? SEGPTR(asel, 0) : 0, D(f, 0));  /* DRV_OPEN */
+    if (asel)
+        w16_sel_free(asel);
+    if (!id) {
+        if (first) {
+            drv_call(i, 5, 0, 0);
+            drv_call(i, 6, 0, 0);
+        }
+        drvs[i].m = 0;
+        return 0;
+    }
+    drvs[i].id = id;
+    return HDRV16(i);
+}
+
+static u32 SendDriverMessage16(struct w16frame *f)  /* (hdrv, msg, l1, l2) */
+{
+    int i = drv_of(A(f, 10));
+    return i < 0 ? 0 : drv_call(i, A(f, 8), D(f, 4), D(f, 0));
+}
+
+static u32 CloseDriver16(struct w16frame *f)    /* (hdrv, l1, l2) */
+{
+    int i = drv_of(A(f, 8));
+    if (i < 0)
+        return 0;
+    u32 r = drv_call(i, 4, D(f, 4), D(f, 0));   /* DRV_CLOSE */
+    struct w16mod *m = drvs[i].m;
+    if (drv_users(m) == 1) {
+        drv_call(i, 5, 0, 0);                   /* DRV_DISABLE */
+        drv_call(i, 6, 0, 0);                   /* DRV_FREE */
+    }
+    drvs[i].m = 0;
+    return (u16)r;
+}
+
+static u32 GetDriverModuleHandle16(struct w16frame *f)
+{
+    int i = drv_of(A(f, 0));
+    return i < 0 ? 0 : w16_mod_handle(drvs[i].m);
+}
+
 static const struct w16entry user_e[] = {
+    { 73, 4, "SetRectEmpty", SetRectEmpty16, 0 },
+    { 74, 8, "CopyRect", CopyRect16, 0 },
+    { 75, 4, "IsRectEmpty", IsRectEmpty16, 0 },
+    { 77, 8, "OffsetRect", OffsetRect16, 0 },
+    { 78, 8, "InflateRect", InflateRect16, 0 },
+    { 79, 12, "IntersectRect", IntersectRect16, 0 },
+    { 80, 12, "UnionRect", UnionRect16, 0 },
+    { 373, 12, "SubtractRect", SubtractRect16, 0 },
+    { 82, 6, "InvertRect", InvertRect16, 0 },
+    { 83, 8, "FrameRect", FrameRect16, 0 },
+    { 466, 6, "DrawFocusRect", DrawFocusRect16, 0 },
+    { 258, 10, "MapWindowPoints", MapWindowPoints16, 0 },
+    { 38, 2, "GetWindowTextLength", GetWindowTextLength16, 0 },
+    { 134, 6, "SetWindowWord", SetWindowWord16, 0 },
+    { 457, 2, "DestroyIcon", DestroyIcon16, 0 },
+    { 18, 2, "SetCapture", SetCapture16, 0 },
+    { 19, 0, "ReleaseCapture", ReleaseCapture16, 0 },
+    { 67, 2, "GetWindowDC", GetWindowDC16, 0 },
+    { 24, 6, "RemoveProp", RemoveProp16, 0 },
+    { 25, 6, "GetProp", GetProp16, 0 },
+    { 26, 8, "SetProp", SetProp16, 0 },
+    { 433, 2, "IsCharAlpha", IsCharAlpha16, 0 },
+    { 434, 2, "IsCharAlphaNumeric", IsCharAlphaNumeric16, 0 },
+    { 435, 2, "IsCharUpper", IsCharUpper16, 0 },
+    { 436, 2, "IsCharLower", IsCharLower16, 0 },
+    { 235, 12, "DefHookProc", DefHookProc16, 0 },
+    { 246, 8, "ExitWindowsExec", ExitWindowsExec16, 0 },
+    { 251, 12, "SendDriverMessage", SendDriverMessage16, 0 },
+    { 252, 12, "OpenDriver", OpenDriver16, 0 },
+    { 253, 10, "CloseDriver", CloseDriver16, 0 },
+    { 254, 2, "GetDriverModuleHandle", GetDriverModuleHandle16, 0 },
     { 5, 2, "InitApp", InitApp16, 0 },
     { 6, 2, "PostQuitMessage", PostQuitMessage16, 0 },
     { 15, 0, "GetCurrentTime", GetTickCount16, 0 },

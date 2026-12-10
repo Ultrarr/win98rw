@@ -712,7 +712,16 @@ static u32 GetKBCodePage16(struct w16frame *f) { (void)f; return (u16)GetOEMCP()
 
 static u32 MapVirtualKey16(struct w16frame *f) { return (u16)U(UINT, MapVirtualKeyA, (UINT, UINT), A(f, 2), A(f, 0)); }
 
+static u32 GetKeyboardType16(struct w16frame *f) { return (u16)U(int, GetKeyboardType, (int), S(f, 0)); }
+
+/* ScreenSwitchEnable(enable): a display driver tells the keyboard driver
+ * whether a switch to a DOS box may happen now; the kernel decides that
+ * here, so there is nothing to keep */
+static u32 ScreenSwitchEnable16(struct w16frame *f) { (void)f; return 0; }
+
 static const struct w16entry keyboard_e[] = {
+    { 130, 2, "GetKeyboardType", GetKeyboardType16, 0 },
+    { 100, 2, "ScreenSwitchEnable", ScreenSwitchEnable16, 0 },
     { 4, 14, "ToAscii", ToAscii16, 0 },
     { 5, 8, "AnsiToOem", AnsiToOem16, 0 },
     { 6, 8, "OemToAnsi", OemToAnsi16, 0 },

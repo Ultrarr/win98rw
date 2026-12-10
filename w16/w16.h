@@ -89,6 +89,10 @@ struct w16mod *w16_open(const char *path);
 struct w16mod *w16_find(const char *name);
 struct w16mod *w16_by_handle(u16 h);
 struct w16mod *w16_by_sel(u16 sel);            /* the module owning a segment selector */
+/* kernel16.c: LoadLibrary's search (as given, next to the caller, the
+ * system directory) and the handle it returns */
+struct w16mod *w16_load_lib(const char *name, u16 caller_cs);
+u16 w16_mod_handle(struct w16mod *m);
 segptr w16_proc(struct w16mod *m, u16 ord);
 segptr w16_proc_name(struct w16mod *m, const char *name);
 int w16_resource(struct w16mod *m, segptr type, segptr name, u32 *off, u32 *len);

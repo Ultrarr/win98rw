@@ -501,7 +501,271 @@ static u32 Escape16(struct w16frame *f)
                   P(f, 0));
 }
 
+
+/* ------------------------------------------------ more of GDI (installers) */
+
+#define HO(f, o) ((HGDIOBJ)h32(A(f, o)))
+
+static u32 GetTextExtentPoint16(struct w16frame *f)    /* (hdc, string, count, SIZE16 *) */
+{
+    SIZE s = { 0, 0 };
+    const char *t = P(f, 6);
+    s16 *o = (s16 *)P(f, 0);
+    BOOL r = t && G(BOOL, GetTextExtentPoint32A, (HDC, LPCSTR, int, LPSIZE), DC(f, 10), t, S(f, 4), &s);
+    if (o) {
+        o[0] = (s16)s.cx;
+        o[1] = (s16)s.cy;
+    }
+    return (u16)r;
+}
+
+static u32 UnrealizeObject16(struct w16frame *f) { return (u16)G(BOOL, UnrealizeObject, (HGDIOBJ), HO(f, 0)); }
+
+static u32 IsGDIObject16(struct w16frame *f)
+{
+    return (u16)G(DWORD, GetObjectType, (HGDIOBJ), HO(f, 0));
+}
+
+/* (hdc, start, count, PALETTEENTRY *): the same layout */
+static u32 GetSystemPaletteEntries16(struct w16frame *f)
+{
+    return (u16)G(UINT, GetSystemPaletteEntries, (HDC, UINT, UINT, LPPALETTEENTRY), DC(f, 8), A(f, 6), A(f, 4),
+                  (LPPALETTEENTRY)P(f, 0));
+}
+
+static u32 GetPaletteEntries16(struct w16frame *f)     /* (hpal, start, count, entries) */
+{
+    return (u16)G(UINT, GetPaletteEntries, (HPALETTE, UINT, UINT, LPPALETTEENTRY), (HPALETTE)HO(f, 8), A(f, 6),
+                  A(f, 4), (LPPALETTEENTRY)P(f, 0));
+}
+
+static u32 SetPaletteEntries16(struct w16frame *f)
+{
+    return (u16)G(UINT, SetPaletteEntries, (HPALETTE, UINT, UINT, const PALETTEENTRY *), (HPALETTE)HO(f, 8),
+                  A(f, 6), A(f, 4), (const PALETTEENTRY *)P(f, 0));
+}
+
+static u32 AnimatePalette16(struct w16frame *f)
+{
+    G(BOOL, AnimatePalette, (HPALETTE, UINT, UINT, const PALETTEENTRY *), (HPALETTE)HO(f, 8), A(f, 6), A(f, 4),
+      (const PALETTEENTRY *)P(f, 0));
+    return 0;
+}
+
+static u32 GetNearestPaletteIndex16(struct w16frame *f)    /* (hpal, color) */
+{
+    return (u16)G(UINT, GetNearestPaletteIndex, (HPALETTE, COLORREF), (HPALETTE)HO(f, 4), D(f, 0));
+}
+
+static u32 GetNearestColor16(struct w16frame *f) { return G(COLORREF, GetNearestColor, (HDC, COLORREF), DC(f, 4), D(f, 0)); }
+
+/* CreateFont: the BYTE arguments are words on the 16-bit stack */
+static u32 CreateFont16(struct w16frame *f)
+{
+    LOGFONTA l;
+    const char *face = P(f, 0);
+    memset(&l, 0, sizeof l);
+    l.lfHeight = S(f, 28);
+    l.lfWidth = S(f, 26);
+    l.lfEscapement = S(f, 24);
+    l.lfOrientation = S(f, 22);
+    l.lfWeight = S(f, 20);
+    l.lfItalic = (BYTE)A(f, 18);
+    l.lfUnderline = (BYTE)A(f, 16);
+    l.lfStrikeOut = (BYTE)A(f, 14);
+    l.lfCharSet = (BYTE)A(f, 12);
+    l.lfOutPrecision = (BYTE)A(f, 10);
+    l.lfClipPrecision = (BYTE)A(f, 8);
+    l.lfQuality = (BYTE)A(f, 6);
+    l.lfPitchAndFamily = (BYTE)A(f, 4);
+    if (face)
+        lstrcpynA(l.lfFaceName, face, LF_FACESIZE);
+    return h16((u32)G(HFONT, CreateFontIndirectA, (const LOGFONTA *), &l));
+}
+
+/* MulDiv(a, b, c): rounded; -32768 when c is 0 or the result does not fit */
+static u32 MulDiv16(struct w16frame *f)
+{
+    int c = S(f, 0);
+    if (!c)
+        return 0x8000;
+    int v = S(f, 4) * S(f, 2);
+    int av = v < 0 ? -v : v, ac = c < 0 ? -c : c;
+    int q = (av + ac / 2) / ac;             /* rounded half away from zero */
+    if ((v < 0) != (c < 0))
+        q = -q;
+    return q > 32767 || q < -32767 ? 0x8000 : (u16)(s16)q;
+}
+
+static u32 GetStretchBltMode16(struct w16frame *f) { return (u16)G(int, GetStretchBltMode, (HDC), DC(f, 0)); }
+static u32 GetBkMode16(struct w16frame *f) { return (u16)G(int, GetBkMode, (HDC), DC(f, 0)); }
+static u32 GetTextAlign16(struct w16frame *f) { return (u16)G(UINT, GetTextAlign, (HDC), DC(f, 0)); }
+static u32 SetTextAlign16(struct w16frame *f) { return (u16)G(UINT, SetTextAlign, (HDC, UINT), DC(f, 2), A(f, 0)); }
+static u32 GetROP216(struct w16frame *f) { return (u16)G(int, GetROP2, (HDC), DC(f, 0)); }
+static u32 SetROP216(struct w16frame *f) { return (u16)G(int, SetROP2, (HDC, int), DC(f, 2), S(f, 0)); }
+static u32 GetPolyFillMode16(struct w16frame *f) { return (u16)G(int, GetPolyFillMode, (HDC), DC(f, 0)); }
+static u32 SetPolyFillMode16(struct w16frame *f) { return (u16)G(int, SetPolyFillMode, (HDC, int), DC(f, 2), S(f, 0)); }
+static u32 GetTextCharacterExtra16(struct w16frame *f) { return (u16)G(int, GetTextCharacterExtra, (HDC), DC(f, 0)); }
+static u32 SetTextCharacterExtra16(struct w16frame *f)
+{
+    return (u16)G(int, SetTextCharacterExtra, (HDC, int), DC(f, 2), S(f, 0));
+}
+
+/* (hdc, xd, yd, wd, hd, xs, ys, ws, hs, bits, BITMAPINFO *, usage, rop) */
+static u32 StretchDIBits16(struct w16frame *f)
+{
+    return (u16)G(int, StretchDIBits, (HDC, int, int, int, int, int, int, int, int, const void *, const BITMAPINFO *, UINT, DWORD),
+                  DC(f, 30), S(f, 28), S(f, 26), S(f, 24), S(f, 22), S(f, 20), S(f, 18), S(f, 16), S(f, 14),
+                  P(f, 10), (const BITMAPINFO *)P(f, 6), A(f, 4), D(f, 0));
+}
+
+/* (hdc, xd, yd, cx, cy, xs, ys, start, lines, bits, BITMAPINFO *, usage) */
+static u32 SetDIBitsToDevice16(struct w16frame *f)
+{
+    return (u16)G(int, SetDIBitsToDevice, (HDC, int, int, DWORD, DWORD, int, int, UINT, UINT, const void *, const BITMAPINFO *, UINT),
+                  DC(f, 26), S(f, 24), S(f, 22), A(f, 20), A(f, 18), S(f, 16), S(f, 14), A(f, 12), A(f, 10),
+                  P(f, 6), (const BITMAPINFO *)P(f, 2), A(f, 0));
+}
+
+/* (hdc, bitmap, start, lines, bits, BITMAPINFO *, usage) */
+static u32 GetDIBits16(struct w16frame *f)
+{
+    return (u16)G(int, GetDIBits, (HDC, HBITMAP, UINT, UINT, LPVOID, LPBITMAPINFO, UINT), DC(f, 16),
+                  (HBITMAP)HO(f, 14), A(f, 12), A(f, 10), P(f, 6), (LPBITMAPINFO)P(f, 2), A(f, 0));
+}
+
+static u32 SetDIBits16(struct w16frame *f)
+{
+    return (u16)G(int, SetDIBits, (HDC, HBITMAP, UINT, UINT, const void *, const BITMAPINFO *, UINT), DC(f, 16),
+                  (HBITMAP)HO(f, 14), A(f, 12), A(f, 10), P(f, 6), (const BITMAPINFO *)P(f, 2), A(f, 0));
+}
+
+static u32 GetBitmapBits16(struct w16frame *f)     /* (bitmap, count, bits) */
+{
+    return (u32)G(LONG, GetBitmapBits, (HBITMAP, LONG, LPVOID), (HBITMAP)HO(f, 8), (LONG)D(f, 4), P(f, 0));
+}
+
+static u32 SetBitmapBits16(struct w16frame *f)
+{
+    return (u32)G(LONG, SetBitmapBits, (HBITMAP, DWORD, const void *), (HBITMAP)HO(f, 8), D(f, 4), P(f, 0));
+}
+
+/* regions */
+static u32 SetRectRgn16(struct w16frame *f)        /* (rgn, l, t, r, b) */
+{
+    G(BOOL, SetRectRgn, (HRGN, int, int, int, int), (HRGN)HO(f, 8), S(f, 6), S(f, 4), S(f, 2), S(f, 0));
+    return 0;
+}
+
+static u32 GetRgnBox16(struct w16frame *f)         /* (rgn, RECT16 *) */
+{
+    RECT r = { 0, 0, 0, 0 };
+    int k = G(int, GetRgnBox, (HRGN, LPRECT), (HRGN)HO(f, 4), &r);
+    void *o = P(f, 0);
+    if (o)
+        rect_to16(&r, o);
+    return (u16)k;
+}
+
+static u32 OffsetRgn16(struct w16frame *f) { return (u16)G(int, OffsetRgn, (HRGN, int, int), (HRGN)HO(f, 4), S(f, 2), S(f, 0)); }
+static u32 PtInRegion16(struct w16frame *f) { return (u16)G(BOOL, PtInRegion, (HRGN, int, int), (HRGN)HO(f, 4), S(f, 2), S(f, 0)); }
+static u32 EqualRgn16(struct w16frame *f) { return (u16)G(BOOL, EqualRgn, (HRGN, HRGN), (HRGN)HO(f, 2), (HRGN)HO(f, 0)); }
+static u32 PaintRgn16(struct w16frame *f) { return (u16)G(BOOL, PaintRgn, (HDC, HRGN), DC(f, 2), (HRGN)HO(f, 0)); }
+static u32 InvertRgn16(struct w16frame *f) { return (u16)G(BOOL, InvertRgn, (HDC, HRGN), DC(f, 2), (HRGN)HO(f, 0)); }
+static u32 FrameRgn16(struct w16frame *f)          /* (hdc, rgn, brush, w, h) */
+{
+    return (u16)G(BOOL, FrameRgn, (HDC, HRGN, HBRUSH, int, int), DC(f, 8), (HRGN)HO(f, 6), (HBRUSH)HO(f, 4), S(f, 2),
+                  S(f, 0));
+}
+
+/* curves: (hdc, l, t, r, b, x1, y1, x2, y2) */
+static u32 Arc16(struct w16frame *f)
+{
+    return (u16)G(BOOL, Arc, (HDC, int, int, int, int, int, int, int, int), DC(f, 16), S(f, 14), S(f, 12), S(f, 10),
+                  S(f, 8), S(f, 6), S(f, 4), S(f, 2), S(f, 0));
+}
+static u32 Pie16(struct w16frame *f)
+{
+    return (u16)G(BOOL, Pie, (HDC, int, int, int, int, int, int, int, int), DC(f, 16), S(f, 14), S(f, 12), S(f, 10),
+                  S(f, 8), S(f, 6), S(f, 4), S(f, 2), S(f, 0));
+}
+static u32 Chord16(struct w16frame *f)
+{
+    return (u16)G(BOOL, Chord, (HDC, int, int, int, int, int, int, int, int), DC(f, 16), S(f, 14), S(f, 12), S(f, 10),
+                  S(f, 8), S(f, 6), S(f, 4), S(f, 2), S(f, 0));
+}
+static u32 RoundRect16(struct w16frame *f)         /* (hdc, l, t, r, b, w, h) */
+{
+    return (u16)G(BOOL, RoundRect, (HDC, int, int, int, int, int, int), DC(f, 12), S(f, 10), S(f, 8), S(f, 6),
+                  S(f, 4), S(f, 2), S(f, 0));
+}
+static u32 FloodFill16(struct w16frame *f)         /* (hdc, x, y, color) */
+{
+    return (u16)G(BOOL, FloodFill, (HDC, int, int, COLORREF), DC(f, 8), S(f, 6), S(f, 4), D(f, 0));
+}
+static u32 ExtFloodFill16(struct w16frame *f)      /* (hdc, x, y, color, type) */
+{
+    return (u16)G(BOOL, ExtFloodFill, (HDC, int, int, COLORREF, UINT), DC(f, 10), S(f, 8), S(f, 6), D(f, 2), A(f, 0));
+}
+
+/* GetCharWidth(hdc, first, last, INT16 *) */
+static u32 GetCharWidth16(struct w16frame *f)
+{
+    u16 first = A(f, 6), last = A(f, 4);
+    s16 *o = (s16 *)P(f, 0);
+    INT w[256];
+    if (!o || last < first || last - first >= 256)
+        return 0;
+    if (!G(BOOL, GetCharWidthA, (HDC, UINT, UINT, LPINT), DC(f, 8), first, last, w))
+        return 0;
+    for (u32 i = 0; i <= (u32)(last - first); i++)
+        o[i] = (s16)w[i];
+    return 1;
+}
+
 static const struct w16entry gdi_e[] = {
+    { 471, 12, "GetTextExtentPoint", GetTextExtentPoint16, 0 },
+    { 150, 2, "UnrealizeObject", UnrealizeObject16, 0 },
+    { 462, 2, "IsGDIObject", IsGDIObject16, 0 },
+    { 375, 10, "GetSystemPaletteEntries", GetSystemPaletteEntries16, 0 },
+    { 363, 10, "GetPaletteEntries", GetPaletteEntries16, 0 },
+    { 364, 10, "SetPaletteEntries", SetPaletteEntries16, 0 },
+    { 367, 10, "AnimatePalette", AnimatePalette16, 0 },
+    { 370, 6, "GetNearestPaletteIndex", GetNearestPaletteIndex16, 0 },
+    { 154, 6, "GetNearestColor", GetNearestColor16, 0 },
+    { 56, 30, "CreateFont", CreateFont16, 0 },
+    { 128, 6, "MulDiv", MulDiv16, 0 },
+    { 88, 2, "GetStretchBltMode", GetStretchBltMode16, 0 },
+    { 76, 2, "GetBkMode", GetBkMode16, 0 },
+    { 345, 2, "GetTextAlign", GetTextAlign16, 0 },
+    { 346, 4, "SetTextAlign", SetTextAlign16, 0 },
+    { 85, 2, "GetROP2", GetROP216, 0 },
+    { 4, 4, "SetROP2", SetROP216, 0 },
+    { 84, 2, "GetPolyFillMode", GetPolyFillMode16, 0 },
+    { 6, 4, "SetPolyFillMode", SetPolyFillMode16, 0 },
+    { 89, 2, "GetTextCharacterExtra", GetTextCharacterExtra16, 0 },
+    { 8, 4, "SetTextCharacterExtra", SetTextCharacterExtra16, 0 },
+    { 439, 32, "StretchDIBits", StretchDIBits16, 0 },
+    { 443, 28, "SetDIBitsToDevice", SetDIBitsToDevice16, 0 },
+    { 441, 18, "GetDIBits", GetDIBits16, 0 },
+    { 440, 18, "SetDIBits", SetDIBits16, 0 },
+    { 74, 10, "GetBitmapBits", GetBitmapBits16, 0 },
+    { 106, 10, "SetBitmapBits", SetBitmapBits16, 0 },
+    { 172, 10, "SetRectRgn", SetRectRgn16, 0 },
+    { 134, 6, "GetRgnBox", GetRgnBox16, 0 },
+    { 101, 6, "OffsetRgn", OffsetRgn16, 0 },
+    { 161, 6, "PtInRegion", PtInRegion16, 0 },
+    { 72, 4, "EqualRgn", EqualRgn16, 0 },
+    { 43, 4, "PaintRgn", PaintRgn16, 0 },
+    { 42, 4, "InvertRgn", InvertRgn16, 0 },
+    { 41, 10, "FrameRgn", FrameRgn16, 0 },
+    { 23, 18, "Arc", Arc16, 0 },
+    { 26, 18, "Pie", Pie16, 0 },
+    { 348, 18, "Chord", Chord16, 0 },
+    { 28, 14, "RoundRect", RoundRect16, 0 },
+    { 25, 10, "FloodFill", FloodFill16, 0 },
+    { 372, 12, "ExtFloodFill", ExtFloodFill16, 0 },
+    { 350, 10, "GetCharWidth", GetCharWidth16, 0 },
     { 1, 6, "SetBkColor", SetBkColor16, 0 },
     { 2, 4, "SetBkMode", SetBkMode16, 0 },
     { 3, 4, "SetMapMode", SetMapMode16, 0 },
