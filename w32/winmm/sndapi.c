@@ -25,6 +25,13 @@ EXPORT BOOL WINAPI W98RW_SndSupports(const WAVEFORMATEX *f)
 
 EXPORT LPCSTR WINAPI W98RW_SndName(void) { return card_probe() ? card.name : NULL; }
 
+/* The driver behind the card (W98RW_SOUND's names: sb, wss, ac97, spk,
+ * wdm, native), NULL without a card. DSOUND reports DSCAPS_EMULDRIVER
+ * only for "native", where the ring goes through a Windows 98 wave
+ * driver's buffers; the others play the ring itself, as a DirectSound
+ * driver plays its DMA buffer. */
+EXPORT LPCSTR WINAPI W98RW_SndDriver(void) { return card_probe() ? card.drv->id : NULL; }
+
 /* Opens the card at format f for this process; pump runs from WINMM's
  * pump in this process while it is open. */
 EXPORT MMRESULT WINAPI W98RW_SndOpen(const WAVEFORMATEX *f, void (WINAPI *pump)(void))

@@ -180,8 +180,14 @@ static void check_create(void)
     memset(&c, 0, sizeof c);
     c.dwSize = sizeof c;
     OK(5, IDirectSound_GetCaps(ds, &c), "GetCaps");
-    DWORD want = (spk ? DSCAPS_PRIMARY8BIT | DSCAPS_PRIMARYMONO : DSCAPS_PRIMARY16BIT) | DSCAPS_EMULDRIVER;
-    CHECK(5, (c.dwFlags & want) == want && c.dwMaxSecondarySampleRate >= 44100, "GetCaps: flags and rates");
+    /* our own chip drivers are a DirectSound driver; a native Windows 98
+     * wave driver (W98RW_SOUND=native) is emulation */
+    char sv[16];
+    DWORD nat = GetEnvironmentVariableA("W98RW_SOUND", sv, sizeof sv);
+    int emul = nat && nat < sizeof sv && !lstrcmpiA(sv, "native");
+    DWORD want = spk ? DSCAPS_PRIMARY8BIT | DSCAPS_PRIMARYMONO : DSCAPS_PRIMARY16BIT;
+    CHECK(5, (c.dwFlags & want) == want && !(c.dwFlags & DSCAPS_EMULDRIVER) == !emul &&
+          c.dwMaxSecondarySampleRate >= 44100, "GetCaps: flags, rates, DSCAPS_EMULDRIVER only for a native driver");
     OK(6, IDirectSound_SetCooperativeLevel(ds, NULL, DSSCL_PRIORITY), "SetCooperativeLevel(PRIORITY)");
 
     DSBUFFERDESC d;

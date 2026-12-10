@@ -103,6 +103,7 @@ struct sndapi {
     DWORD (WINAPI *played)(void);
     LPBYTE (WINAPI *ring)(LPDWORD size, LPDWORD guard);
     VOID (WINAPI *pause)(BOOL on);
+    LPCSTR (WINAPI *driver)(void);      /* may be NULL */
 };
 extern struct sndapi snd;
 int snd_load(void);

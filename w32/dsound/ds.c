@@ -35,6 +35,7 @@ int snd_load(void)
     snd.ring = (void *)GetProcAddress(m, "W98RW_SndRing");
     snd.pause = (void *)GetProcAddress(m, "W98RW_SndPause");
     snd.open = (void *)GetProcAddress(m, "W98RW_SndOpen");
+    snd.driver = (void *)GetProcAddress(m, "W98RW_SndDriver");
     if (!snd.supports || !snd.name || !snd.close || !snd.played || !snd.ring || !snd.pause)
         snd.open = NULL;
     return snd.open != NULL;
@@ -895,7 +896,12 @@ static HRESULT WINAPI d_getcaps(void *self, LPDSCAPS c)
     memset(c, 0, sizeof *c);
     c->dwSize = sz;
     WAVEFORMATEX t;
-    DWORD fl = DSCAPS_EMULDRIVER | DSCAPS_CONTINUOUSRATE | DSCAPS_SECONDARYMONO | DSCAPS_SECONDARYSTEREO |
+    /* a card we play ourselves is a DirectSound driver, as SB16.VXD is on
+     * Windows 98: the primary buffer is the ring the chip plays (Quake II
+     * takes DSCAPS_EMULDRIVER for "no DirectSound driver" and leaves for
+     * waveOut); a native Windows 98 wave driver is emulation */
+    LPCSTR drv = snd.driver ? snd.driver() : NULL;
+    DWORD fl = (!drv || !strcmp_(drv, "native") ? DSCAPS_EMULDRIVER : 0) | DSCAPS_CONTINUOUSRATE | DSCAPS_SECONDARYMONO | DSCAPS_SECONDARYSTEREO |
                DSCAPS_SECONDARY8BIT | DSCAPS_SECONDARY16BIT;
     static const u32 rates[] = { 11025, 22050, 44100, 48000 };     /* 11025: the PC speaker */
     for (u32 i = 0; i < 4; i++)
