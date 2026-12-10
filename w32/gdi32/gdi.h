@@ -161,7 +161,8 @@ struct gtab {
     u8 w[256], adv[256], top[256], bot[256];
     const u8 *bits[256];
 };
-struct font { LOGFONTA lf; const struct face *face; int bold; };   /* bold: made up from a normal face */
+struct font { LOGFONTA lf; const struct face *face; int bold;   /* bold: made up from a normal face */
+              int sh; const struct face *sface; };          /* the face for device height sh (mapping modes) */
 void font_init(void);
 const struct face *font_match(const LOGFONTA *lf);
 int glyph(const struct face *f, u8 c, const u8 **bits);  /* width; bits: columns of 8 pixels, h bytes each */
@@ -224,10 +225,14 @@ struct dc {
     HBITMAP def_bitmap;
     int org_x, org_y;           /* surface position of device (0,0) */
     int vp_x, vp_y, win_x, win_y; /* viewport and window origins */
+    int wex, wey, vex, vey;     /* window and viewport extents (SetMapMode) */
+    struct font sfont;          /* the selected font at the scaled height (cur_font) */
     int has_clip;
     COLORREF text, bk;
     int bkmode, rop2, align, stretch, mapmode, relabs, polyfill;
     int arcdir;                 /* SetArcDirection (0: counterclockwise) */
+    struct gpath *path;         /* BeginPath..EndPath (curve.c); not saved by SaveDC */
+    int path_open;              /* drawing goes into the path */
     POINT cur;
     int brush_x, brush_y;
     int extra;                  /* character extra spacing */
@@ -258,8 +263,48 @@ void fill_rect(struct dc *d, const RECT *r, u32 v, int rop2);
 void brush_rect(struct dc *d, const RECT *r, HBRUSH b, DWORD rop);   /* rop: ternary, with D and P */
 void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
           int sx, int sy, int sw, int sh, DWORD rop);
-static inline int lx(struct dc *d, int x) { return x - d->win_x + d->vp_x + d->org_x; }
-static inline int ly(struct dc *d, int y) { return y - d->win_y + d->vp_y + d->org_y; }
+/* a * n / dn rounded to nearest (the mapping modes' scaling) */
+static inline int mdiv(int a, int n, int dn)
+{
+    long long num = (long long)a * n, den = dn;
+    if (den < 0) { num = -num; den = -den; }
+    if (!den) return a;
+    return (int)(num >= 0 ? (num + den / 2) / den : -((-num + den / 2) / den));
+}
+/* logical to device (relative to the DC's origin), lengths, and back */
+static inline int lpx(struct dc *d, int x) { return (d->wex == d->vex ? x - d->win_x : mdiv(x - d->win_x, d->vex, d->wex)) + d->vp_x; }
+static inline int lpy(struct dc *d, int y) { return (d->wey == d->vey ? y - d->win_y : mdiv(y - d->win_y, d->vey, d->wey)) + d->vp_y; }
+/* scan line spans of polygons (compat.c): pairs [x0, x1) at row y */
+#define MAXX 64
+int poly_spans(const POINT *pts, const INT *counts, int npoly, int mode, int y, int *xs);
+/* draw.c's primitives in surface coordinates, for curve.c */
+void gdi_begin(struct dc *d);
+void gdi_line(struct dc *d, int x0, int y0, int x1, int y1, int last);
+void gdi_span(struct dc *d, int x0, int x1, int y);       /* the brush, x1 excluded */
+/* curve.c */
+struct gpath;
+void path_free(struct dc *d);
+int path_add(struct dc *d, const POINT *p, int n, int close);   /* logical points, a new figure */
+int path_lineto(struct dc *d, int x, int y);
+void fill_polys(struct dc *d, const POINT *dev, const INT *counts, int npoly);  /* surface coordinates */
+int ellipse_points(struct dc *d, int l, int t, int r, int b, POINT *out, int max);
+
+static inline int lx(struct dc *d, int x) { return lpx(d, x) + d->org_x; }
+static inline int ly(struct dc *d, int y) { return lpy(d, y) + d->org_y; }
+static inline int lwx(struct dc *d, int w) { return d->wex == d->vex ? w : mdiv(w, d->vex, d->wex); }
+static inline int lwy(struct dc *d, int h) { return d->wey == d->vey ? h : mdiv(h, d->vey, d->wey); }
+static inline int dpx(struct dc *d, int x) { return (d->wex == d->vex ? x - d->vp_x : mdiv(x - d->vp_x, d->wex, d->vex)) + d->win_x; }
+static inline int dpy(struct dc *d, int y) { return (d->wey == d->vey ? y - d->vp_y : mdiv(y - d->vp_y, d->wey, d->vey)) + d->win_y; }
+static inline int dwx(struct dc *d, int w) { return d->wex == d->vex ? w : mdiv(w, d->wex, d->vex); }
+static inline int dwy(struct dc *d, int h) { return d->wey == d->vey ? h : mdiv(h, d->wey, d->vey); }
+static inline int scaled(struct dc *d) { return d->wex != d->vex || d->wey != d->vey; }
+/* a logical rectangle in device units of the surface, ordered */
+static inline void lrect(struct dc *d, RECT *r, int l, int t, int ri, int b)
+{
+    int L = lx(d, l), T = ly(d, t), R = lx(d, ri), B = ly(d, b);
+    r->left = L < R ? L : R; r->right = L < R ? R : L;
+    r->top = T < B ? T : B; r->bottom = T < B ? B : T;
+}
 
 /* DIBs (dib.c) */
 struct surf *surf_new(int w, int h, int bpp, const RGBQUAD *pal, int npal);

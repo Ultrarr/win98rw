@@ -1222,6 +1222,110 @@ static void test_win98_extras(HWND w)
     FreeLibrary(c3);
 }
 
+/* GDI that was missing or faked until the stub sweep: mapping modes,
+ * arcs, paths, polygon fill modes, flood fill, Bezier curves */
+static void test_gdi_curves(void)
+{
+    HDC sc = GetDC(NULL), m = CreateCompatibleDC(sc);
+    HBITMAP bm = CreateCompatibleBitmap(sc, 100, 100);
+    ReleaseDC(NULL, sc);
+    HGDIOBJ ob = SelectObject(m, bm);
+    const COLORREF W = RGB(255, 255, 255), K = 0, R = RGB(255, 0, 0);
+#define CLEAR() PatBlt(m, 0, 0, 100, 100, WHITENESS)
+    /* anisotropic: 10 logical units are 20 pixels */
+    CLEAR();
+    SetMapMode(m, MM_ANISOTROPIC);
+    SetWindowExtEx(m, 10, 10, NULL);
+    SetViewportExtEx(m, 20, 20, NULL);
+    POINT pt = { 5, 5 };
+    LPtoDP(m, &pt, 1);
+    if (pt.x != 10 || pt.y != 10)
+        fail(132, "LPtoDP with window 10x10 and viewport 20x20");
+    PatBlt(m, 0, 0, 5, 5, BLACKNESS);
+    SetMapMode(m, MM_TEXT);
+    check_pixel(132, m, 9, 9, K, "PatBlt scaled by the mapping mode");
+    check_pixel(132, m, 10, 10, W, "PatBlt scaled by the mapping mode");
+    /* isotropic: the viewport shrinks to keep units square */
+    SIZE ve;
+    SetMapMode(m, MM_ISOTROPIC);
+    SetWindowExtEx(m, 100, 100, NULL);
+    SetViewportExtEx(m, 50, 200, NULL);
+    GetViewportExtEx(m, &ve);
+    if (ve.cx != 50 || ve.cy != 50)
+        fail(132, "MM_ISOTROPIC keeps logical units square");
+    /* metric: y grows upwards */
+    SetMapMode(m, MM_LOMETRIC);
+    pt.x = 0; pt.y = 10;
+    DPtoLP(m, &pt, 1);
+    if (pt.y >= 0)
+        fail(132, "MM_LOMETRIC: y grows upwards");
+    SetMapMode(m, MM_TEXT);
+    /* a pie: the top right quarter, counterclockwise from 3 o'clock */
+    CLEAR();
+    HGDIOBJ obr = SelectObject(m, GetStockObject(BLACK_BRUSH));
+    Pie(m, 10, 10, 90, 90, 90, 50, 50, 10);
+    check_pixel(133, m, 70, 30, K, "Pie fills its sector");
+    check_pixel(133, m, 30, 70, W, "Pie leaves the rest");
+    /* a path of two rectangles, the inner one a hole when ALTERNATE */
+    CLEAR();
+    BeginPath(m);
+    Rectangle(m, 10, 10, 40, 40);
+    Rectangle(m, 20, 20, 30, 30);
+    EndPath(m);
+    SetPolyFillMode(m, ALTERNATE);
+    if (!FillPath(m))
+        fail(134, "BeginPath/EndPath/FillPath");
+    check_pixel(134, m, 12, 12, K, "FillPath");
+    check_pixel(134, m, 25, 25, W, "FillPath in ALTERNATE mode leaves the hole");
+    BeginPath(m);
+    MoveToEx(m, 1, 2, NULL);
+    LineTo(m, 3, 4);
+    EndPath(m);
+    POINT pp[4];
+    BYTE tt[4];
+    if (GetPath(m, NULL, NULL, 0) != 2 || GetPath(m, pp, tt, 4) != 2 || tt[0] != PT_MOVETO || tt[1] != PT_LINETO ||
+        pp[1].x != 3 || pp[1].y != 4)
+        fail(134, "GetPath");
+    AbortPath(m);
+    /* WINDING fills both nested squares drawn the same way round */
+    CLEAR();
+    POINT sq[8] = { { 10, 10 }, { 40, 10 }, { 40, 40 }, { 10, 40 }, { 20, 20 }, { 30, 20 }, { 30, 30 }, { 20, 30 } };
+    INT cnt[2] = { 4, 4 };
+    SelectObject(m, GetStockObject(NULL_PEN));
+    SetPolyFillMode(m, WINDING);
+    PolyPolygon(m, sq, cnt, 2);
+    check_pixel(135, m, 25, 25, K, "PolyPolygon in WINDING mode");
+    SetPolyFillMode(m, ALTERNATE);
+    CLEAR();
+    PolyPolygon(m, sq, cnt, 2);
+    check_pixel(135, m, 25, 25, W, "PolyPolygon in ALTERNATE mode");
+    check_pixel(135, m, 15, 15, K, "PolyPolygon in ALTERNATE mode");
+    SelectObject(m, GetStockObject(BLACK_PEN));
+    /* flood fill inside a frame */
+    CLEAR();
+    SelectObject(m, GetStockObject(NULL_BRUSH));
+    Rectangle(m, 10, 10, 50, 50);
+    HBRUSH red = CreateSolidBrush(R);
+    SelectObject(m, red);
+    if (!FloodFill(m, 30, 30, K))
+        fail(136, "FloodFill");
+    check_pixel(136, m, 30, 30, R, "FloodFill inside the frame");
+    check_pixel(136, m, 11, 11, R, "FloodFill to the frame");
+    check_pixel(136, m, 10, 10, K, "FloodFill keeps the frame");
+    check_pixel(136, m, 60, 60, W, "FloodFill stays inside");
+    /* a straight Bezier */
+    CLEAR();
+    POINT bz[4] = { { 0, 50 }, { 33, 50 }, { 66, 50 }, { 99, 50 } };
+    PolyBezier(m, bz, 4);
+    check_pixel(137, m, 50, 50, K, "PolyBezier");
+    SelectObject(m, obr);
+    DeleteObject(red);
+    SelectObject(m, ob);
+    DeleteObject(bm);
+    DeleteDC(m);
+#undef CLEAR
+}
+
 static void test_combo(HWND w, HINSTANCE inst)
 {
     char tx[32];
@@ -1541,6 +1645,7 @@ void __stdcall start(void)
     test_cursors();
     test_dragdrop(w);
     test_win98_extras(w);
+    test_gdi_curves();
 
     /* MessageBox: a timer presses Enter on the focused (second) button */
     SetTimer(NULL, 0, 100, press_enter);
