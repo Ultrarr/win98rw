@@ -4,6 +4,7 @@
 #ifndef MCI_H
 #define MCI_H
 #define MDEV_BASE 0x20                  /* device IDs of driver devices */
+#define CDA_BASE 0x30                   /* device IDs of cdaudio (mcicda.c) */
 HDRVR driver_open(const char *name, const char *section, LPARAM lp);
 int mcidrv_owns(MCIDEVICEID id);
 MCIDEVICEID mcidrv_by_name(const char *n);
@@ -14,4 +15,11 @@ void mci_open_type(DWORD f, const MCI_OPEN_PARMSA *o, char *type, u32 n);
 MCIERROR mcidrv_open(DWORD f, MCI_OPEN_PARMSA *o, const char *type);
 MCIERROR mcidrv_cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p, int wide);
 MCIERROR mcidrv_string(MCIDEVICEID id, char **t, u32 n, DWORD f, char *out, u32 on, HWND cbw);
+MCIERROR mcicda_open(DWORD f, MCI_OPEN_PARMSA *o);
+int mcicda_owns(MCIDEVICEID id);
+MCIDEVICEID mcicda_by_name(const char *n);
+void mcicda_process_end(DWORD pid);
+void mcicda_close_all(void);
+MCIERROR mcicda_cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p);
+MCIERROR mcicda_string(MCIDEVICEID id, char **t, u32 n, DWORD f, char *out, u32 on, HWND cbw);
 #endif

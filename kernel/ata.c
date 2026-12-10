@@ -1051,6 +1051,26 @@ u32 atapi_ready(u32 i)
     return 0;
 }
 
+/* the audio commands of a CD-ROM drive (MMC): READ SUB-CHANNEL (42h),
+ * READ TOC (43h), PLAY AUDIO (45h), PLAY AUDIO MSF (47h), PAUSE/RESUME
+ * (4Bh), STOP PLAY/SCAN (4Eh); others are refused (0x50000). For WINMM's
+ * cdaudio device, through the vendor API 41Ch (kdrv.c). */
+u32 atapi_audio(u32 i, const u8 *cdb, void *buf, u32 len)
+{
+    if (i >= atapi_count)
+        return 0x20000;
+    switch (cdb[0]) {
+    case 0x42: case 0x43: case 0x45: case 0x47: case 0x4B: case 0x4E:
+        break;
+    default:
+        return 0x50000;
+    }
+    u32 e = command(&atapi[i], cdb, len ? buf : NULL, len);
+    if ((e >> 16) == 6)
+        e = command(&atapi[i], cdb, len ? buf : NULL, len);
+    return e;
+}
+
 u32 atapi_read(u32 i, u32 lba, u32 n, void *buf)
 {
     if (i >= atapi_count)

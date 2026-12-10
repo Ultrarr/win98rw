@@ -7,12 +7,17 @@
  *     (a Cyrillic directory name too), a pattern narrows it,
  *   - files open by long name and by alias, BIG.BIN (100000 bytes over
  *     49 blocks) reads back whole and from the middle,
- *   - nothing opens for writing or is created; free space is none.
+ *   - nothing opens for writing or is created; free space is none,
+ *   - MCI's cdaudio device (w32/winmm/mcicda.c) opens by type ID and by
+ *     command string, sees the disc (QEMU's table of contents: one data
+ *     track, as long as the volume), converts its time formats, and a
+ *     play of the data track is silent and over after its length.
  * Prints "CDW32: PASS"; the exit code is the number of the failed check.
  * /T also sends the result line to the QEMU debug console.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <mmsystem.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -151,6 +156,49 @@ int main(int argc, char **argv)
     snprintf(p, sizeof p, "%c:\\", d);
     CHECK(21, GetDiskFreeSpaceA(p, &spc, &bps, &fr, &tot) && bps == 2048 && fr == 0 && tot > 0, "GetDiskFreeSpace",
           bps);
+
+    /* MCI cdaudio, as games open it: by type ID */
+    MCI_OPEN_PARMSA op = { 0, 0, (LPCSTR)(DWORD_PTR)MCI_DEVTYPE_CD_AUDIO, NULL, NULL };
+    MCIERROR e = mciSendCommandA(0, MCI_OPEN, MCI_OPEN_TYPE | MCI_OPEN_TYPE_ID, (DWORD_PTR)&op);
+    CHECK(22, !e && op.wDeviceID, "MCI_OPEN cdaudio", e);
+    MCI_SET_PARMS setp = { 0, MCI_FORMAT_TMSF, 0 };
+    e = mciSendCommandA(op.wDeviceID, MCI_SET, MCI_SET_TIME_FORMAT, (DWORD_PTR)&setp);
+    MCI_STATUS_PARMS st = { 0, 0, MCI_STATUS_NUMBER_OF_TRACKS, 0 };
+    if (!e)
+        e = mciSendCommandA(op.wDeviceID, MCI_STATUS, MCI_STATUS_ITEM, (DWORD_PTR)&st);
+    CHECK(23, !e && st.dwReturn == 1, "MCI_STATUS number of tracks", e ? (long)e : (long)st.dwReturn);
+    MCI_PLAY_PARMS pl = { 0, MCI_MAKE_TMSF(2, 0, 0, 0), 0 };
+    e = mciSendCommandA(op.wDeviceID, MCI_PLAY, MCI_FROM, (DWORD_PTR)&pl);
+    CHECK(24, e == MCIERR_OUTOFRANGE, "MCI_PLAY from track 2", e);
+    mciSendCommandA(op.wDeviceID, MCI_CLOSE, 0, 0);
+
+    /* and by command string */
+    char r[64], want[64];
+    e = mciSendStringA("open cdaudio alias cd", r, sizeof r, NULL);
+    CHECK(25, !e, "open cdaudio alias cd", e);
+    e = mciSendStringA("status cd media present", r, sizeof r, NULL);
+    CHECK(26, !e && !strcmp(r, "true"), "status cd media present", e);
+    e = mciSendStringA("status cd type track 1", r, sizeof r, NULL);
+    CHECK(27, !e && !strcmp(r, "other"), "status cd type track 1", e);
+    e = mciSendStringA("set cd time format msf", NULL, 0, NULL);
+    if (!e)
+        e = mciSendStringA("status cd position track 1", r, sizeof r, NULL);
+    CHECK(28, !e && !strcmp(r, "00:02:00"), "status cd position track 1", e);
+    unsigned frames = tot * (spc * bps / 2048);
+    snprintf(want, sizeof want, "%02u:%02u:%02u", frames / 4500, frames / 75 % 60, frames % 75);
+    e = mciSendStringA("status cd length", r, sizeof r, NULL);
+    CHECK(29, !e && !strcmp(r, want), "status cd length = the volume", e);
+    e = mciSendStringA("play cd from 00:02:00 to 00:02:30", NULL, 0, NULL);
+    if (!e)
+        e = mciSendStringA("status cd mode", r, sizeof r, NULL);
+    CHECK(30, !e && !strcmp(r, "playing"), "a silent play is playing", e);
+    Sleep(1000);
+    e = mciSendStringA("status cd mode", r, sizeof r, NULL);
+    CHECK(31, !e && !strcmp(r, "stopped"), "and over after its length", e);
+    e = mciSendStringA("status cd position", r, sizeof r, NULL);
+    CHECK(32, !e && !strcmp(r, "00:02:30"), "at its end", e);
+    e = mciSendStringA("close cd", NULL, 0, NULL);
+    CHECK(33, !e, "close cd", e);
 
     const char *ok = "CDW32: PASS\r\n";
     fputs(ok, stdout);

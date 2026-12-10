@@ -46,11 +46,18 @@
  *         for a bus master or ISA DMA: EBX = linear address in the shared
  *         area, ECX = physical address. EAX = 8 if there is none.
  *   40Eh  unmap (and free, for 40Dh) the block at linear EBX
+ *   41Ch  CD audio: drive EBX (0 = A:), the 12-byte ATAPI command at DS:ESI
+ *         (only the audio ones of ata.c's atapi_audio), ECX bytes (at most
+ *         2048) of data in at DS:EDX -> EAX = 0, or the sense (key << 16 |
+ *         ASC << 8 | ASCQ), 20000h no drive there, 50000h refused; for
+ *         WINMM's cdaudio device (w32/winmm/mcicda.c)
  * Errors: EAX = 87 (bad argument). IRQs still taken when the client ends
  * are given back; its 40Ch/40Dh blocks go with its other memory (the
  * DPMI host's cleanup). */
 #include "kernel.h"
 #include "bootinfo.h"
+#include "kfs.h"
+#include "ios.h"
 #pragma GCC optimize("Os")         /* calls from drivers, rarely: size matters */
 
 #define KIRQ_OPS 6
@@ -276,11 +283,37 @@ int kdrv_cache_range(u32 phys, u32 size, u32 type)
     return ok;
 }
 
+static void cd_audio_call(struct regs *r)
+{
+    static u8 data[2048];
+    u8 cdb[12];
+    uptr base = dpmi_sel_base((u16)r->ds);
+    int i = r->ebx < 26 ? ios_drive_atapi(r->ebx) : -1;
+    u32 n = r->ecx;
+    if (n > sizeof data || !mm_user_ok(base + r->esi, 12, 0) || (n && !mm_user_ok(base + r->edx, n, 1))) {
+        r->eax = 87;
+        return;
+    }
+    if (i < 0) {
+        r->eax = 0x20000;
+        return;
+    }
+    memcpy(cdb, (const void *)(base + r->esi), 12);
+    memset(data, 0, n);
+    r->eax = atapi_audio((u32)i, cdb, data, n);
+    if (n)
+        memcpy((void *)(base + r->edx), data, n);
+}
+
 void kdrv_vendor_call(struct regs *r)
 {
     u32 irq = r->ebx;
     if (r->eax >= 0x418 && r->eax <= 0x41B) {
         sndarb_vendor_call(r);      /* sndarb.c */
+        return;
+    }
+    if (r->eax == 0x41C) {
+        cd_audio_call(r);
         return;
     }
     if (r->eax >= 0x410) {
