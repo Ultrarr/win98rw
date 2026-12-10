@@ -318,6 +318,15 @@ static u32 most_urgent(u16 lines)
  * at a time: after a tick the other lines go first (our choice), so a VM
  * that collected ticks while it did not run still gets its keyboard and
  * its devices' IRQs. */
+/* VCPI (vcpi.c): does VM 1 owe its programs an interrupt before the
+ * client takes the machine? Lines held at the real PIC, or requested at
+ * the virtual one, would wait there (the device unanswered) for as long
+ * as the client runs. */
+int vm_irq_owed(void)
+{
+    return held || deliverable(vm_cur);
+}
+
 void vm_deliver_pending(struct regs *r)
 {
     struct vm *v = vm_cur;

@@ -267,6 +267,12 @@ void ems_init(void);
 int ems_ram_page(uptr a);                   /* a UMB or EMS page frame page */
 int ems_vm_fork(struct vm *p, struct vm *c);
 void ems_vm_gone(struct vm *v);
+u8 vcpi_call(struct regs *r);
+int vm_irq_owed(void);
+u16 pic_pending(void);
+void vm_irq_kernel(u32 irq);              /* vcpi.c: INT 67h AH=DEh */
+void vcpi_reset(void);
+void pic_bases(u8 master, u8 slave);      /* pic.c */
 extern u32 ems_stats_calls;
 extern struct vm *vm_cur, *vm_focus;
 static inline int vm_alive(const struct vm *v) { return v->state != VM_FREE && v->state != VM_ZOMBIE; }

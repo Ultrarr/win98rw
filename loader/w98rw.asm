@@ -16,7 +16,8 @@
 ;   Up to 8 VxD files (static virtual device drivers) are loaded after the
 ;   kernel, which initialises them before DOS continues.
 ;
-; Exit codes: 0 ok, 1 CPU older than 386, 2 already in V86 mode,
+; Exit codes: 0 ok (also: the kernel already runs, loaded by INSTALL=
+;             in CONFIG.SYS), 1 CPU older than 386, 2 under another V86 monitor,
 ;             3 A20 could not be enabled, 5 XMS driver loaded,
 ;             6 kernel missing or unreadable, 7 not in V86 after the kernel,
 ;             8 a VxD file is missing or there are too many,
@@ -242,6 +243,13 @@ cpu_ok:
         smsw    ax
         test    al, 1
         jz      .realmode
+        mov     ax, 0D900h              ; our kernel, loaded by CONFIG.SYS
+        int     2Fh                     ; (INSTALL=): nothing to do, ok
+        cmp     bx, 5739h
+        jne     .monitor
+        mov     ax, 4C00h               ; not finish: /T must not stop QEMU
+        int     21h
+.monitor:
         mov     si, msg_v86
         call    print
         mov     al, 2
@@ -710,8 +718,12 @@ v86_entry:
         mov     ax, 3100h               ; stay resident (stubs); DOS keeps running in VM 1
         int     21h
 
-; Builds kpath = directory of this program + "W98RW.SYS".
+; Builds kpath = directory of this program + "W98RW.SYS". Started from
+; CONFIG.SYS (INSTALL=) there may be no environment or no program name in
+; it: then the directory is \WINDOWS on the boot drive.
 kernel_path:
+        cmp     word [2Ch], 0
+        je      .nopath
         push    ds
         mov     es, [2Ch]               ; environment segment
         xor     di, di
@@ -740,13 +752,31 @@ kernel_path:
 .nsep:  test    al, al
         jnz     .cp
         pop     ds                      ; DS = our segment
-        mov     di, bx
+        cmp     bx, kpath
+        je      .nopath                 ; no directory in it
+.name:  mov     di, bx
         mov     si, kname
 .cn:    lodsb
         stosb
         test    al, al
         jnz     .cn
         ret
+.nopath:
+        push    ds
+        pop     es
+        mov     ax, 3305h               ; the boot drive
+        int     21h
+        mov     al, dl
+        add     al, 'A' - 1
+        mov     di, kpath
+        stosb
+        mov     si, windir
+.cw:    lodsb
+        stosb
+        test    al, al
+        jnz     .cw
+        lea     bx, [di - 1]
+        jmp     .name
 
 ; SI = file name, DI = its bi_reg_phys slot (the size goes 8 bytes on).
 ; Loads the file from the kernel's directory to next_phys; a missing file
@@ -994,6 +1024,7 @@ msg_vxd      db 'VxD: loaded ', 0
 msg_vxdfail  db 'VxD file not found or unreadable: ', 0
 msg_vxdmany  db 'Too many VxD files (at most 8)', 13, 10, 0
 kname        db 'W98RW.SYS', 0
+windir       db ':\WINDOWS\', 0
 regname_sys  db 'SYSTEM.DAT', 0
 regname_usr  db 'USER.DAT', 0
 msg_reg      db 'Registry: loaded ', 0

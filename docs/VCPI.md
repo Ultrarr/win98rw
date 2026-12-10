@@ -1,0 +1,112 @@
+# VCPI for DOS programs that have the machine
+
+Some DOS extenders switch the processor into protected mode of their own
+and know only VCPI (Virtual Control Program Interface 1.0, INT 67h AH=DEh,
+the public specification by Phar Lap and Quarterdeck) to do it under an
+EMS manager: Origin's JEMM in Wing Commander Privateer and Strike
+Commander, older Phar Lap and Rational extenders. They do not speak DPMI.
+Windows 98 has no VCPI in its DOS boxes at all; such games ran there in
+MS-DOS mode, with Windows unloaded and EMM386 as the VCPI server.
+
+win98rw does the same in its kernel (`kernel/vcpi.c`, `kernel/vcpisw.asm`):
+VCPI is there only for a DOS program that has the machine to itself.
+
+## When VCPI is there
+
+INT 67h AH=DEh answers in VM 1 when no other VM runs, VM 1 has no DPMI
+client and `W98RW_VCPI` is not `OFF` ([SETTINGS.md](SETTINGS.md)). That
+is the DOS prompt without the desktop: after `Shut Down` in the shell
+(which ends `SHELL.EXE` and leaves FreeDOS running on the kernel), or on a
+disk whose `AUTOEXEC.BAT` starts no desktop. Elsewhere (a DOS window,
+another VM next to VM 1) every DEh call answers 84h, "no such function",
+as under Windows 98, and `DE00h` logs
+`vcpi: a program asks for VCPI where there is none (VM n)`.
+
+Running a game this way today:
+
+```
+(Shut Down in the shell: the DOS prompt)
+C:\WINDOWS\DOSMOUSE     (if the game wants a mouse)
+CD \PRIVATER
+PRIV
+```
+
+Next step (planned): a DOS window whose program asks for VCPI (`DE00h`)
+ends the desktop and runs the program in its place, as Windows 98's
+MS-DOS mode did, remembering the program in the registry, with a manual
+"run instead of the desktop" flag.
+
+## Functions
+
+| AX | What the kernel does |
+|---|---|
+| DE00h | present: BX = 0100h (version 1.0) |
+| DE01h | the protected-mode interface: ES:DI gets a copy of VM 1's first page table entries up to the trampoline (1 MiB, the HMA and two pages at 110000h), DI moves past them; DS:SI gets three descriptors (code, data, data) for the trampoline; EBX = 0, the entry's offset. Pages an earlier client took are freed |
+| DE02h | EDX = the highest physical page's address |
+| DE03h | EDX = free pages (the kernel's free memory less 1 MiB it keeps, plus the pool) |
+| DE04h / DE05h | allocate / free a 4 KiB page (the kernel remembers which are the client's and frees them when a client sets up again) |
+| DE06h | EDX = the physical address of page CX of the first megabyte and the HMA (8Bh past 10Fh) |
+| DE07h | EBX = CR0 |
+| DE08h / DE09h | the debug registers read; writes are ignored (they are the kernel's) |
+| DE0Ah | BX, CX = the PICs' vectors as VM 1 has them (08h, 70h) |
+| DE0Bh | the client says where it moved the PICs |
+| DE0Ch | from V86 mode: ESI = the linear address of the client's CR3, GDTR and IDTR addresses, LDTR, TR, EIP and CS; into its protected mode with interrupts off. From protected mode (far call to the entry, AX = DE0Ch): back to V86 mode with the frame on the client's stack (EIP, CS, EFLAGS, ESP, SS, ES, DS, FS, GS) |
+
+From protected mode the entry also takes DE03h, DE04h and DE05h, served
+from a pool of pages the kernel tops up at each switch into the client
+(`POOL_KEEP`).
+
+## How a switch works
+
+The kernel maps two pages of its own at 110000h, in VM 1's page table and
+so in the copy DE01h gives the client: the trampoline. Into the client:
+the kernel waits for the disk's background write (no kernel request may
+wait for an interrupt the client takes), lets the interrupts already
+requested come in and gives VM 1 what it is owed first (its handler runs
+and calls DE0Ch again), moves the PICs to the client's vectors and jumps
+to the trampoline, which loads the client's CR3, GDT, IDT, TSS and LDT.
+Back: the trampoline keeps the V86 frame and registers, loads the
+kernel's CR3, GDT and IDT and returns to V86 mode through the kernel,
+which moves the PICs back to its own vectors and hands VM 1 the
+interrupts that came meanwhile.
+
+While the client runs, the kernel does not: hardware interrupts go to the
+client's IDT, which reflects them into V86 mode itself (JEMM is a V86
+monitor of its own), where the BIOS and DOS handle them. Reprogramming
+the PICs forgets an edge that is waiting; a byte that waits in the
+keyboard controller for more than 20 ms gets its IRQ again, so the
+keyboard and mouse do not stop.
+
+## The mouse
+
+The kernel's INT 33h (`kernel/vmouse.c`) is for DOS windows; a VCPI
+client owns IRQ 12 and the kernel never sees it. `DOSMOUSE.COM`
+(`tools/dosmouse/dosmouse.asm`, in `C:\WINDOWS`) is a small real-mode
+INT 33h driver on the BIOS pointing device services (INT 15h C2xxh), so it
+works under any V86 monitor, about 1.8 KiB resident. `DOSMOUSE /U`
+unloads it. It refuses to load where a mouse driver is already there.
+
+## Memory
+
+JEMM's loader wants to sit low in conventional memory (below segment
+13B8h). `system.img` therefore starts the loader from `FDCONFIG.SYS`
+(`INSTALL=C:\WINDOWS\W98RW.COM`), before the command shell, which then
+finds XMS and keeps only about 2 KiB resident, with `BUFFERS=5`.
+`W98RW` in `AUTOEXEC.BAT` finds the kernel running and ends with 0.
+
+## Known problems
+
+- Privateer: the mouse moves the pointer and the game sees buttons, but
+  clicks on its screens are not taken yet.
+- Sound under VCPI (Sound Blaster with JEMM) is not tested yet.
+
+## Tests
+
+`VCPITEST.COM` (`tests/vcpitest.asm`, main run after `EMSTEST`, also in
+`C:\TESTS`): presence, the PIC's vectors, the highest page, free pages,
+CR0, a page allocated and freed once, physical addresses, the interface
+(DE01h maps us where we are, three descriptors), then 200 switches into a
+protected mode of its own (its GDT with a TSS, an empty IDT, its page
+directory over DE01h's page table) and back, with a page from the
+protected-mode entry and EBX kept, while the timer ticks; last a second
+VM, where VCPI is not there, nor in VM 1 while it runs.

@@ -125,6 +125,13 @@ The screen header (INT 2Fh AX=D906h) says in its byte 11 whether a
 program uses the mouse (1) and shows its cursor (2), so the window knows
 where the mouse goes.
 
+## Without the desktop
+
+A DOS program that has the machine to itself, such as a VCPI game whose
+extender owns the interrupts, gets no INT 33h from the kernel:
+`DOSMOUSE.COM` is a small real-mode driver on the BIOS pointing device
+services for that case ([VCPI.md](VCPI.md#the-mouse)).
+
 ## Tests
 
 - `DITEST /T` (test image): while DirectInput has the mouse exclusively

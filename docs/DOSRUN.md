@@ -211,7 +211,7 @@ client is in real mode, a real-mode callback) and runs Open Watcom's
 `scripts/dos4gw.sh`); `GUITEST` starts `DPMITEST.COM` with
 `CreateProcess`, which opens a DOS window for it.
 
-There is no VCPI, as in a DOS window of Windows 98. Not there yet: more
+There is no VCPI in a DOS window, as in Windows 98; only a program that has the machine gets it ([VCPI.md](VCPI.md)). Not there yet: more
 than one client per VM at a time (a DPMI program that starts another
 DPMI program); planar 16-colour graphics
 drawn from protected mode in a window (mode 13h and text work, the other

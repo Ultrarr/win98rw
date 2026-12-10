@@ -355,9 +355,6 @@ start:
         mov     ax, [frame]
         cmp     [mapbuf], ax
         CHECK   ne, 11
-        EMS     0DEh                    ; no VCPI
-        cmp     ah, 84h
-        CHECK   ne, 11
 
         ; 12: an upper memory block through DOS
         mov     ax, 5800h
@@ -620,7 +617,7 @@ msg_f7     db 'FAIL 7: the whole or the partial page map', 13, 10, 0
 msg_f8     db 'FAIL 8: reallocation', 13, 10, 0
 msg_f9     db 'FAIL 9: handle names', 13, 10, 0
 msg_f10    db 'FAIL 10: move or exchange', 13, 10, 0
-msg_f11    db 'FAIL 11: mappable pages or VCPI', 13, 10, 0
+msg_f11    db 'FAIL 11: mappable pages', 13, 10, 0
 msg_f12    db 'FAIL 12: no upper memory block from DOS', 13, 10, 0
 msg_f13    db 'FAIL 13: the second VM saw our EMS or UMB', 13, 10, 0
 msg_child  db 'FAIL 13: child step ?', 13, 10, 0
