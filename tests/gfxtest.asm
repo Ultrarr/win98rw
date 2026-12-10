@@ -1,6 +1,6 @@
 ; GFXTEST.COM - graphics in a DOS window (kernel/vvga.c).
 ; DOSPRMPT /T types GFXTEST /T in its window and plays the user. This
-; program draws in four modes, one after the other; after each it puts a
+; program selects text page 1 and back, then draws in four modes, one after the other; after each it puts a
 ; marker pixel and waits for a key. Meanwhile DOSPRMPT reads the picture
 ; the window shows (W98RW_DosVmGraphics) and checks it:
 ;   mode 4    CGA memory written directly and with the BIOS
@@ -26,6 +26,29 @@ start:
         call    parse_args
         mov     si, msg_start
         call    print
+
+        ; ------------------------------------------------ text page 1
+        ; the kernel answers INT 10h AH=05h for the window: the BIOS would
+        ; also move the real card's display start under the desktop
+        mov     ax, 0501h
+        int     10h
+        push    0040h
+        pop     es
+        cmp     byte [es:62h], 1
+        mov     al, 15
+        jne     gfail
+        cmp     word [es:4Eh], 1000h
+        jne     gfail
+        mov     ah, 0Fh
+        int     10h
+        cmp     bh, 1
+        mov     al, 15
+        jne     gfail
+        mov     ax, 0500h
+        int     10h
+        cmp     word [es:4Eh], 0
+        mov     al, 15
+        jne     gfail
 
         ; ------------------------------------------------ mode 4
         mov     ax, 0004h
@@ -427,7 +450,7 @@ e9:     push    ax
 
 %include "common.inc"
 
-fails   dw      0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14
+fails   dw      0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12, f13, f14, f15
 f1      db      "GFXTEST: FAIL 1: mode 4 not set", 13, 10, 0
 f2      db      "GFXTEST: FAIL 2: mode 4 pixel read", 13, 10, 0
 f3      db      "GFXTEST: FAIL 3: no mouse in mode 13h", 13, 10, 0
@@ -442,6 +465,7 @@ f11     db      "GFXTEST: FAIL 11: read map", 13, 10, 0
 f12     db      "GFXTEST: FAIL 12: mode 12h pixel read", 13, 10, 0
 f13     db      "GFXTEST: FAIL 13: file read into planar video memory", 13, 10, 0
 f14     db      "GFXTEST: FAIL 14: file read into four planes", 13, 10, 0
+f15     db      "GFXTEST: FAIL 15: text display page 1", 13, 10, 0
 hd_name     db  "C:\HDTEST.TXT", 0
 own_name    db  "GFXTEST.COM", 0
 fcount      dw  0

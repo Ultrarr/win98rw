@@ -1846,6 +1846,26 @@ int vm_int10(struct regs *r)
         r->eip = (r->eip & 0xFFFF0000u) | ((r->eip + 2) & 0xFFFF);
         return 1;
     }
+    if ((ax >> 8) == 0x05 && !vvga_on(v)) {
+        /* the display page of a text mode. The BIOS would also move the
+         * card's own display start (SeaVGABIOS writes QEMU's VBE offset
+         * registers), shifting the desktop: set what it sets in the VM */
+        u8 pg = (u8)ax;
+        if (pg < 8) {
+            u32 size = *inst_ptr(v, 0x44C) | (u32)*inst_ptr(v, 0x44D) << 8;
+            u32 start = (pg * size) & 0xFFFF, cols = *inst_ptr(v, 0x44A);
+            u32 at = start / 2 + *inst_ptr(v, 0x451 + pg * 2u) * cols + *inst_ptr(v, 0x450 + pg * 2u);
+            *inst_ptr(v, 0x44E) = (u8)start;
+            *inst_ptr(v, 0x44F) = (u8)(start >> 8);
+            *inst_ptr(v, 0x462) = pg;
+            v->crtc[0x0C] = (u8)(start >> 9);
+            v->crtc[0x0D] = (u8)(start >> 1);
+            v->crtc[0x0E] = (u8)(at >> 8);
+            v->crtc[0x0F] = (u8)at;
+        }
+        r->eip = (r->eip & 0xFFFF0000u) | ((r->eip + 2) & 0xFFFF);
+        return 1;
+    }
     if (vvga_on(v) && ax != 0x4F02 && (ax >> 8) != 0x00 && vvga_int10(r))
         return 1;
     if (!((ax >> 8) == 0x00 && m > 3 && m != 7) && ax != 0x4F02)
