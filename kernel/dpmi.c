@@ -570,6 +570,15 @@ static void host_end(void);
 static void rmcb_alloc(struct regs *r);
 static void rmcb_free(struct regs *r);
 static struct dsave *ds;
+/* Interrupts and callbacks from real mode go up to the client (0303h,
+ * an IRQ in V86 mode to its protected-mode handler): a DOS VM's client,
+ * and the DOS program the desktop handed the machine to (dosrun_out),
+ * which runs in the system VM's host. DOS/4GW without 0303h passes
+ * real-mode interrupts up by switching modes itself (LGDT in V86 mode:
+ * Duke Nukem 3D's sound IRQ). The desktop's own client needs neither.
+ * (A function: some functions have a local `ds`.) */
+static int handed_over(void) { return ds != NULL; }
+#define UPCALLS (DOSHOST || handed_over())
 
 static void rm_return(struct regs *r)
 {
@@ -1915,6 +1924,28 @@ static void vbe_pm_answer(uptr s)
     poke16(s + 34, (u16)(vbe_pm_lin >> 4));
 }
 
+/* INT 10h AX=4F09h BL=00h/80h (set palette data) that the BIOS did not
+ * answer, for the DOS program the desktop handed the machine to: the
+ * entries (blue, green, red, alignment) at ES:DI go to the DAC from index
+ * DL through the VGA ports, as our VBE table's SetPrimaryPalette does.
+ * SeaVGABIOS 1.16 (QEMU 8) has no 4F09h, nor VBE 1.2 BIOSes; Duke
+ * Nukem 3D's VESA modes set their colours with it alone. s: the real-mode
+ * call structure as the caller filled it. */
+static int vbe_dac_answer(uptr s)
+{
+    u32 dx = peek32(s + 20), n = (u16)peek32(s + 24), first = (u8)dx;
+    uptr p = ((uptr)peek16(s + 34) << 4) + (u16)peek32(s);
+    if ((dx & 0xFF00) || first + n > 256 || p + n * 4 > 0x110000)
+        return 0;
+    outb(0x3C8, (u8)first);
+    for (u32 i = 0; i < n; i++, p += 4) {
+        outb(0x3C9, peek8(p + 2));
+        outb(0x3C9, peek8(p + 1));
+        outb(0x3C9, peek8(p));
+    }
+    return 1;
+}
+
 static void done_rmcs(struct regs *r, const struct regs *v, struct ctx *c)
 {
     uptr s = c->rmcs;
@@ -1922,6 +1953,7 @@ static void done_rmcs(struct regs *r, const struct regs *v, struct ctx *c)
         client_bad_mem(r, s, 1);
         return;
     }
+    int dac = c->arg == 0x4F09 && (u16)v->eax != 0x004F && vbe_dac_answer(s);
     poke32(s, v->edi); poke32(s + 4, v->esi); poke32(s + 8, v->ebp);
     poke32(s + 16, v->ebx); poke32(s + 20, v->edx);
     poke32(s + 24, v->ecx); poke32(s + 28, v->eax);
@@ -1930,6 +1962,8 @@ static void done_rmcs(struct regs *r, const struct regs *v, struct ctx *c)
     poke16(s + 38, (u16)v->v86_fs); poke16(s + 40, (u16)v->v86_gs);
     if (c->arg == 0x4F0A && (u16)v->eax != 0x004F)
         vbe_pm_answer(s);
+    if (dac)
+        poke32(s + 28, (v->eax & 0xFFFF0000u) | 0x004F);
     set_cf(r, 0);
 }
 
@@ -1975,6 +2009,9 @@ static void rm_call(struct regs *r, u32 fn)
         if ((u16)r->eax == 0x4F0A && !(u8)r->ebx)
             H->ctxs[H->depth - 1].arg = 0x4F0A;
     }
+    if (handed_over() && fn != 0x0301 && (fn == 0x0300 ? vec == 0x10 : cs == peek16(0x42) && ip == peek16(0x40)) &&
+        (u16)r->eax == 0x4F09 && !((u8)r->ebx & 0x7F))
+        H->ctxs[H->depth - 1].arg = 0x4F09;
     r->cs = cs;
     r->eip = ip;
     r->eflags = (r->eflags & ~(EFL_IF | EFL_TF)) | (fn == 0x0300 ? 0 : (fl & EFL_IF));
@@ -2226,12 +2263,12 @@ static void int31(struct regs *r)
     case 0x0300: case 0x0301: case 0x0302:
         rm_call(r, fn);
         break;
-    case 0x0303:                    /* real-mode callback (a DOS VM's client) */
-        if (!DOSHOST) { err(r, 0x8001); break; }
+    case 0x0303:                    /* real-mode callback (UPCALLS) */
+        if (!UPCALLS) { err(r, 0x8001); break; }
         rmcb_alloc(r);
         break;
     case 0x0304:
-        if (!DOSHOST) { err(r, 0x8001); break; }
+        if (!UPCALLS) { err(r, 0x8001); break; }
         rmcb_free(r);
         break;
     case 0x0305:                    /* no state to save */
@@ -2700,7 +2737,7 @@ static void up_leave(struct regs *r)
  * the real-mode vector otherwise. */
 int dpmi_rm_irq(struct regs *r, u8 vec)
 {
-    if (!DOSHOST || !H->active || !(r->eflags & EFL_VM) || is_default(vec))
+    if (!UPCALLS || !H->active || !(r->eflags & EFL_VM) || is_default(vec))
         return 0;
     return up_enter(r, (u16)H->pmvec_sel[vec], H->pmvec_off[vec], STUB_UPRET);
 }
@@ -2709,7 +2746,7 @@ int dpmi_rm_irq(struct regs *r, u8 vec)
 static void rmcb_hit(struct regs *r)
 {
     u32 i = (u32)((u16)r->eip - rmcb_off0) / 4;
-    if (!DOSHOST || !H->active || i >= n_rmcb || !H->rmcb[i].sel) {
+    if (!UPCALLS || !H->active || i >= n_rmcb || !H->rmcb[i].sel) {
         v86_retf(r);                /* nobody's: a far return */
         return;
     }
@@ -3772,7 +3809,7 @@ int dpmi_trap(struct regs *r)
                 vm_deliver_pending(r);
             return 1;
         }
-        if ((r->cs & ~3) == (SEL_HOSTCODE & ~3) && DOSHOST &&
+        if ((r->cs & ~3) == (SEL_HOSTCODE & ~3) && UPCALLS &&
             (r->eip == STUB_IRQRET || r->eip == STUB_UPRET || r->eip == STUB_CBRET)) {
             if (r->eip == STUB_IRQRET)
                 irq_return(r);
@@ -3785,7 +3822,8 @@ int dpmi_trap(struct regs *r)
                 up_leave(r);
             else
                 terminate(r, 0xFF);
-            vm_deliver_pending(r);
+            if (DOSHOST)
+                vm_deliver_pending(r);
             return 1;
         }
         if ((r->cs & ~3) == (SEL_HOSTCODE & ~3)) {
@@ -4432,7 +4470,7 @@ static void enter_pm(struct regs *r)
         dpmi_vm = vm_cur;
     ct_reset();                     /* the client is thread 0, and it runs */
     H->exc_eip = 0;
-    if (DOSHOST) {
+    if (UPCALLS) {
         /* the locked stack for interrupts and callbacks from real mode */
         u32 lin;
         H->vif = (r->eflags & EFL_IF) != 0;
