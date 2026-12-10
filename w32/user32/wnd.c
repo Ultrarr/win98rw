@@ -2484,6 +2484,13 @@ void wnd_init(void)
         if (c->builtin && !c->wc.hCursor)
             c->wc.hCursor = LoadCursorA(NULL, strcmp_(c->name, "Edit") ? IDC_ARROW : IDC_IBEAM);  /* the text cursor over edits */
     invalidate(w, NULL, 1, 0);
+    /* the desktop's depth, before DirectDraw changes it (GDI draws in
+     * DirectDraw's mode then: WM_DISPLAYCHANGE compares with this) */
+    HDC dc = GetDC(NULL);
+    if (dc) {
+        scr_bpp = GetDeviceCaps(dc, BITSPIXEL);
+        ReleaseDC(NULL, dc);
+    }
 }
 
 /* messages whose parameters are numbers, handles or what xsend copies:

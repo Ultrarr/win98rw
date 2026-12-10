@@ -733,8 +733,6 @@ EXPORT MMRESULT WINAPI auxOutMessage(UINT d, UINT m, DWORD_PTR a, DWORD_PTR b) {
 
 /* ------------------------------------- MCI: the sequencer is mciseq.c */
 
-EXPORT BOOL WINAPI mciSetYieldProc(MCIDEVICEID id, YIELDPROC p, DWORD d) { return FALSE; }
-EXPORT YIELDPROC WINAPI mciGetYieldProc(MCIDEVICEID id, LPDWORD d) { return NULL; }
 EXPORT HTASK WINAPI mciGetCreatorTask(MCIDEVICEID id) { return NULL; }
 
 /* ------------------------------------------------------------- DLL */

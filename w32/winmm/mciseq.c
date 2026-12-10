@@ -691,6 +691,8 @@ static MCIERROR cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p)
             return mcicda_open(f, o);
         return mcidrv_open(f, o, type);
     }
+    if (m == MCI_BREAK && !mcidrv_owns(id))   /* our own devices: waits end with the play */
+        return dev(id) || mcicda_owns(id) ? 0 : MCIERR_INVALID_DEVICE_ID;
     if (m == MCI_CLOSE && id == MCI_ALL_DEVICE_ID) {
         for (int i = 0; i < MAX_MCI; i++)
             if (seq[i].id && seq[i].pid == me())

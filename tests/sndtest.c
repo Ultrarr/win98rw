@@ -528,7 +528,8 @@ static void check_mci(void)
     CHECK(93, f != INVALID_HANDLE_VALUE && WriteFile(f, mid, sizeof mid, &w, NULL) && w == sizeof mid, "writing a MIDI file");
     CloseHandle(f);
     char r[64];
-    CHECK(94, mciSendStringA("open cdaudio", r, sizeof r, NULL) == MCIERR_DEVICE_NOT_INSTALLED, "an MCI CD player");
+    CHECK(94, mciSendStringA("open cdaudio alias cd", r, sizeof r, NULL) == 0 &&
+              mciSendStringA("close cd", r, sizeof r, NULL) == 0, "an MCI CD player");
     CHECK(94, mciSendStringA("open SNDTEST.MID type sequencer alias tune", r, sizeof r, NULL) == 0, "MCI open");
     CHECK(95, mciSendStringA("status tune time format", r, sizeof r, NULL) == 0 && same(r, "song pointer"),
           "the sequencer's time format");

@@ -319,6 +319,8 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
     void (WINAPI *dc)(int, int, int) = (void *)GetProcAddress(GetModuleHandleA("USER32.DLL"), "W98RW_UserDisplayChange");
     if (dc)
         dc(disp.w, disp.h, disp.bpp);
+    if (disp.flags & W98RW_DISP_GDI)    /* GDI draws in the new mode: every window again */
+        RedrawWindow(GetDesktopWindow(), NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
     d->ddRVal = DD_OK;
     return DDHAL_DRIVER_HANDLED;
 }

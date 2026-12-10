@@ -28,6 +28,9 @@ static struct mdev {
     HDRVR h;
     DWORD_PTR data;                     /* mciSetDriverData */
     UINT type;                          /* MCI_DEVTYPE_* the driver gave */
+    YIELDPROC yield;                    /* asked during waits (mciDriverYield) */
+    DWORD ydata;                        /* its data: the break key for ours */
+    HWND bwnd;                          /* MCI_BREAK_HWND */
 } md[MAX_MDEV];
 
 static struct mdev *mdev_of(MCIDEVICEID id)
@@ -37,6 +40,26 @@ static struct mdev *mdev_of(MCIDEVICEID id)
 }
 
 int mcidrv_owns(MCIDEVICEID id) { return mdev_of(id) != NULL; }
+
+/* The yield procedure MCI_BREAK sets: nonzero (end the wait) while the
+ * break key is down. The low word of the data is the virtual key, the
+ * high word nonzero when the key counts only with the window MCI_BREAK
+ * named in front. */
+static UINT CALLBACK break_yield(MCIDEVICEID id, DWORD data)
+{
+    static SHORT (WINAPI *key)(int);
+    static HWND (WINAPI *fg)(void);
+    if (!key) {
+        key = (void *)user32("GetAsyncKeyState");
+        fg = (void *)user32("GetForegroundWindow");
+    }
+    struct mdev *d = mdev_of(id);
+    if (!key || !d || (data & 0xFFFF) == 0)
+        return 0;
+    if (data >> 16 && fg && d->bwnd && fg() != d->bwnd)
+        return 0;
+    return key((int)(data & 0xFFFF)) & 0x8000 ? (UINT)-1 : 0;
+}
 
 MCIDEVICEID mcidrv_by_name(const char *n)
 {
@@ -118,6 +141,8 @@ MCIERROR mcidrv_open(DWORD f, MCI_OPEN_PARMSA *o, const char *type)
     memset(d, 0, sizeof *d);
     d->id = (MCIDEVICEID)(MDEV_BASE + (d - md));
     d->pid = me();
+    d->yield = break_yield;             /* Ctrl+Break ends a wait until MCI_BREAK */
+    d->ydata = VK_CANCEL;
     MCI_OPEN_DRIVER_PARMS odp = { d->id, L"", MCI_TABLE_NOT_PRESENT, 0 };
     /* the driver: SYSTEM.INI [mci32] type=file, else our own */
     const char *name = type, *section = "mci32";
@@ -189,6 +214,25 @@ MCIERROR mcidrv_cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p, int wide)
         return MCIERR_INVALID_DEVICE_ID;
     if (m == MCI_CLOSE)
         return close_dev(d, f, p);
+    if (m == MCI_BREAK) {               /* MCI's own: the driver never sees it */
+        MCI_BREAK_PARMS *b = (MCI_BREAK_PARMS *)p;
+        if (f & MCI_BREAK_OFF && f & MCI_BREAK_KEY)
+            return MCIERR_FLAGS_NOT_COMPATIBLE;
+        if (f & MCI_BREAK_OFF) {
+            d->yield = NULL;
+        } else if (f & MCI_BREAK_KEY) {
+            if (!b)
+                return MCIERR_NULL_PARAMETER_BLOCK;
+            d->yield = break_yield;
+            d->bwnd = f & MCI_BREAK_HWND ? b->hwndBreak : NULL;
+            d->ydata = (DWORD)(b->nVirtKey & 0xFFFF) | (d->bwnd ? 0x10000u : 0);
+        } else {
+            return MCIERR_MISSING_PARAMETER;
+        }
+        if (f & MCI_NOTIFY && b)
+            mciDriverNotify((HANDLE)b->dwCallback, id, MCI_NOTIFY_SUCCESSFUL);
+        return 0;
+    }
     if (!wide && p && m == MCI_INFO) {
         MCI_DGV_INFO_PARMSA *a = (MCI_DGV_INFO_PARMSA *)p;
         WCHAR b[MAX_PATH];
@@ -236,11 +280,51 @@ EXPORT BOOL WINAPI mciDriverNotify(HANDLE wnd, MCIDEVICEID id, UINT status)
     return wnd && pm && pm((HWND)wnd, MM_MCINOTIFY, status, id);
 }
 
-EXPORT UINT WINAPI mciDriverYield(MCIDEVICEID id) { return 0; }
+/* a driver in a wait asks whether to go on: nonzero ends the wait */
+EXPORT UINT WINAPI mciDriverYield(MCIDEVICEID id)
+{
+    struct mdev *d = mdev_of(id);
+    return d && d->yield ? d->yield(id, d->ydata) : 0;
+}
+
+EXPORT BOOL WINAPI mciSetYieldProc(MCIDEVICEID id, YIELDPROC p, DWORD data)
+{
+    struct mdev *d = mdev_of(id);
+    if (!d)
+        return FALSE;
+    d->yield = p;
+    d->ydata = data;
+    d->bwnd = NULL;
+    return TRUE;
+}
+
+EXPORT YIELDPROC WINAPI mciGetYieldProc(MCIDEVICEID id, LPDWORD data)
+{
+    struct mdev *d = mdev_of(id);
+    if (!d)
+        return NULL;
+    if (data)
+        *data = d->ydata;
+    return d->yield;
+}
 EXPORT UINT WINAPI mciLoadCommandResource(HANDLE h, LPCWSTR name, UINT type) { return MCI_NO_COMMAND_TABLE; }
 EXPORT BOOL WINAPI mciFreeCommandResource(UINT table) { return TRUE; }
 
 /* ------------------------------------------------ command strings */
+
+static int dec(const char *s, int *v)
+{
+    int r = 0;
+    if (!*s)
+        return 0;
+    for (; *s; s++) {
+        if (*s < '0' || *s > '9' || r > 0xFFFF)
+            return 0;
+        r = r * 10 + (*s - '0');
+    }
+    *v = r;
+    return 1;
+}
 
 /* A command string for a driver's device: "close" here (the driver may be
  * unloaded by it), the rest goes to the driver as MCI_DRV_STRING (mcistr.h).
@@ -253,6 +337,21 @@ MCIERROR mcidrv_string(MCIDEVICEID id, char **t, u32 n, DWORD f, char *out, u32 
     if (!stricmp_(t[0], "close")) {
         MCI_GENERIC_PARMS g = { (DWORD_PTR)cbw };
         return close_dev(d, f, (DWORD_PTR)&g);
+    }
+    if (!stricmp_(t[0], "break")) {     /* "break dev on 27", "break dev off" */
+        MCI_BREAK_PARMS b = { (DWORD_PTR)cbw, 0, NULL };
+        DWORD bf = f;
+        for (u32 i = 2; i < n; i++) {
+            if (!t[i][0])
+                continue;
+            if (!stricmp_(t[i], "off"))
+                bf |= MCI_BREAK_OFF;
+            else if (!stricmp_(t[i], "on") && i + 1 < n && dec(t[i + 1], &b.nVirtKey))
+                bf |= MCI_BREAK_KEY, i++;
+            else
+                return MCIERR_BAD_CONSTANT;
+        }
+        return mcidrv_cmd(id, MCI_BREAK, bf, (DWORD_PTR)&b, 0);
     }
     struct mci_string s = { sizeof s, t, n, f, out, on, cbw, 0 };
     MCIERROR r = (MCIERROR)SendDriverMessage(d->h, MCI_DRV_STRING, 0, (LPARAM)&s);

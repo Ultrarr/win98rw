@@ -1217,6 +1217,12 @@ void __stdcall start(void)
     HR(IDirectDraw_GetDisplayMode(dd, &d), DD_OK);
     CHECK(d.dwWidth == 640 && d.ddpfPixelFormat.dwRGBBitCount == 16, "display mode %ux%ux%u", (unsigned)d.dwWidth,
           (unsigned)d.dwHeight, (unsigned)d.ddpfPixelFormat.dwRGBBitCount);
+    {   /* GDI draws in DirectDraw's mode, as on Windows 98 (Half-Life's menu) */
+        HDC sdc = GetDC(NULL);
+        CHECK(GetDeviceCaps(sdc, BITSPIXEL) == 16 && GetDeviceCaps(sdc, HORZRES) == 640, "GDI in the mode: %d bits",
+              GetDeviceCaps(sdc, BITSPIXEL));
+        ReleaseDC(NULL, sdc);
+    }
     note("640x480x16: masks %x %x %x", (unsigned)d.ddpfPixelFormat.dwRBitMask, (unsigned)d.ddpfPixelFormat.dwGBitMask,
          (unsigned)d.ddpfPixelFormat.dwBBitMask);
     t_flip(dd, 1);
