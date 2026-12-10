@@ -694,11 +694,12 @@ EXPORT wc **__winitenv;
 EXPORT wc **__wargv;
 EXPORT wc *_wcmdln;
 EXPORT wc *_wpgmptr;
-EXPORT wc ***CDECL __p__wenviron(void) { return &_wenviron; }
-EXPORT wc ***CDECL __p___winitenv(void) { return &__winitenv; }
+static void wide_ready(void);
+EXPORT wc ***CDECL __p__wenviron(void) { wide_ready(); return &_wenviron; }
+EXPORT wc ***CDECL __p___winitenv(void) { wide_ready(); return &__winitenv; }
 EXPORT wc ***CDECL __p___wargv(void) { return &__wargv; }
-EXPORT wc **CDECL __p__wcmdln(void) { return &_wcmdln; }
-EXPORT wc **CDECL __p__wpgmptr(void) { return &_wpgmptr; }
+EXPORT wc **CDECL __p__wcmdln(void) { wide_ready(); return &_wcmdln; }
+EXPORT wc **CDECL __p__wpgmptr(void) { wide_ready(); return &_wpgmptr; }
 
 static wc **wlist(char **v)
 {
@@ -733,6 +734,7 @@ static void wenv_sync(void)
 
 EXPORT wc *CDECL _wgetenv(const wc *name)
 {
+    wide_ready();
     if (!name)
         return NULL;
     size_t n = wcslen(name);
@@ -743,6 +745,7 @@ EXPORT wc *CDECL _wgetenv(const wc *name)
 }
 EXPORT int CDECL _wputenv(const wc *s)
 {
+    wide_ready();
     char *a = ndup(s);
     if (!a)
         return -1;
@@ -759,6 +762,7 @@ EXPORT int CDECL __wgetmainargs(int *argc, wc ***argv, wc ***envp, int glob, sta
     int ac;
     char **av, **ev;
     __getmainargs(&ac, &av, &ev, glob, si);
+    wide_ready();
     if (!__wargv)
         __wargv = wlist(av);
     *argc = ac;
@@ -767,8 +771,15 @@ EXPORT int CDECL __wgetmainargs(int *argc, wc ***argv, wc ***envp, int glob, sta
     return 0;
 }
 
-void crt_wide98_init(void)
+/* the wide environment and names are made on first use, as Windows 98's
+ * run-time library does for a program whose main is not wmain: until
+ * then _wenviron is NULL */
+static void wide_ready(void)
 {
+    static int done;
+    if (done)
+        return;
+    done = 1;
     __winitenv = _wenviron = wlist(_environ);
     _wcmdln = wdup(_acmdln);
     _wpgmptr = wdup(_pgmptr);

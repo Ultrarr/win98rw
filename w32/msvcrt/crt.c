@@ -790,7 +790,6 @@ static void args_init(void)
 
 void crt_more98_init(void);
 void crt_cxx98_init(void);
-void crt_wide98_init(void);
 static int inited;
 static void crt_init(void)
 {
@@ -803,7 +802,6 @@ static void crt_init(void)
     crt_stdio_init();
     crt_more98_init();
     crt_cxx98_init();
-    crt_wide98_init();
 }
 
 typedef struct { int newmode; } startupinfo_t;
