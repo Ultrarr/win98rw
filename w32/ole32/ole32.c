@@ -361,3 +361,8 @@ EXPORT HRESULT WINAPI CreateBindCtx(DWORD r, LPBC *b) { *b = NULL; return E_NOTI
 EXPORT HRESULT WINAPI OleLoadPicture(LPSTREAM s, LONG n, BOOL r, REFIID i, LPVOID *o) { *o = NULL; return E_NOTIMPL; }
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { return TRUE; }
+
+/* IsEqualGUID is a macro in the SDK headers, but Windows 98's OLE32 also
+ * exports it, and Delphi's VCL (VCLDB30.DPL) imports it. */
+BOOL WINAPI ole_IsEqualGUID(REFGUID a, REFGUID b) { return !memcmp(a, b, sizeof(GUID)); }
+__asm__(".section .drectve\n.ascii \" -export:IsEqualGUID=ole_IsEqualGUID@8\"\n.text\n");

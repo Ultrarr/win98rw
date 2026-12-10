@@ -299,8 +299,20 @@ static int api_tracing(void)
     return v;
 }
 
+/* Delphi packages (.DPL, .BPL) keep class VMTs and typed constants in
+ * their code section and export them as data: a trace thunk in place of
+ * such an import breaks the program, so they are never traced. */
+static int is_package(struct module *t)
+{
+    unsigned n = strlen(t->name);
+    return n > 4 && t->name[n - 4] == '.' && (t->name[n - 2] | 0x20) == 'p' && (t->name[n - 1] | 0x20) == 'l' &&
+           ((t->name[n - 3] | 0x20) == 'd' || (t->name[n - 3] | 0x20) == 'b');
+}
+
 static int in_code(struct module *t, u32 a)
 {
+    if (is_package(t))
+        return 0;
     IMAGE_NT_HEADERS32 *nt = nt_of(t->base);
     IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
     for (u32 i = 0; i < nt->FileHeader.NumberOfSections; i++, s++)

@@ -1119,6 +1119,42 @@ static void test_last_popup(void)
         fail(124, "GetLastActivePopup");
 }
 
+/* CreateHalftonePalette: 256 colours, the default palette's 20 static ones
+ * at both ends, black and white among them */
+static void test_halftone(void)
+{
+    HPALETTE p = CreateHalftonePalette(NULL);
+    PALETTEENTRY e[256], st[20];
+    int ok = p && GetPaletteEntries(p, 0, 256, e) == 256 &&
+             GetPaletteEntries(GetStockObject(DEFAULT_PALETTE), 0, 20, st) == 20;
+#define SAMEPE(a, b) ((a).peRed == (b).peRed && (a).peGreen == (b).peGreen && (a).peBlue == (b).peBlue)
+    for (int i = 0; ok && i < 10; i++)
+        ok = SAMEPE(e[i], st[i]) && SAMEPE(e[246 + i], st[10 + i]);
+    ok = ok && GetNearestPaletteIndex(p, RGB(0, 0, 0)) == 0 && e[255].peRed == 255 && e[255].peBlue == 255 &&
+         e[GetNearestPaletteIndex(p, RGB(51, 102, 153))].peRed == 51 &&
+         e[GetNearestPaletteIndex(p, RGB(51, 102, 153))].peBlue == 153;
+    DeleteObject(p);
+    if (!ok)
+        fail(125, "CreateHalftonePalette");
+}
+
+/* MPR.DLL without a network: a local drive is not a connection, the rest
+ * has no network */
+static void test_mpr(void)
+{
+    HMODULE m = LoadLibraryA("MPR.DLL");
+    DWORD (WINAPI *conn)(LPCSTR, LPSTR, LPDWORD) =
+        m ? (DWORD (WINAPI *)(LPCSTR, LPSTR, LPDWORD))(void *)GetProcAddress(m, "WNetGetConnectionA") : NULL;
+    DWORD (WINAPI *open)(DWORD, DWORD, DWORD, LPVOID, LPHANDLE) =
+        m ? (DWORD (WINAPI *)(DWORD, DWORD, DWORD, LPVOID, LPHANDLE))(void *)GetProcAddress(m, "WNetOpenEnumA") : NULL;
+    char b[64];
+    DWORD n = sizeof b;
+    HANDLE h = (HANDLE)1;
+    if (!conn || !open || conn("C:", b, &n) != ERROR_NOT_CONNECTED || conn("\\\\srv\\x", b, &n) != ERROR_NO_NETWORK ||
+        open(RESOURCE_GLOBALNET, RESOURCETYPE_ANY, 0, NULL, &h) != ERROR_NO_NETWORK || h)
+        fail(126, "MPR.DLL WNetGetConnection, WNetOpenEnum");
+}
+
 static void test_combo(HWND w, HINSTANCE inst)
 {
     char tx[32];
@@ -1433,6 +1469,8 @@ void __stdcall start(void)
     test_combo(w, inst);
     test_props(w);
     test_last_popup();
+    test_halftone();
+    test_mpr();
     test_cursors();
     test_dragdrop(w);
 

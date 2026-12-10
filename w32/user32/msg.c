@@ -2066,7 +2066,13 @@ void msg_end(DWORD pid, DWORD tid)
  * metrics, the desktop window and the mouse, and WM_DISPLAYCHANGE for the
  * top-level windows, as Windows does on a mode change */
 int scr_bpp;
-EXPORT void WINAPI W98RW_UserDisplayChange(int w, int h, int bpp)
+static void display_change(int w, int h, int bpp, int send);
+EXPORT void WINAPI W98RW_UserDisplayChange(int w, int h, int bpp) { display_change(w, h, bpp, 1); }
+/* the same with every window's WM_DISPLAYCHANGE posted: for DDRAW giving
+ * the screen back while its process ends (DLL_PROCESS_DETACH), when the
+ * program's window procedures may be gone with their DLLs */
+EXPORT void WINAPI W98RW_UserDisplayChangePosted(int w, int h, int bpp) { display_change(w, h, bpp, 0); }
+static void display_change(int w, int h, int bpp, int send)
 {
     wnd_init();
     if (!scr_bpp) {
@@ -2088,5 +2094,20 @@ EXPORT void WINAPI W98RW_UserDisplayChange(int w, int h, int bpp)
     if (mouse_x >= w) mouse_x = w - 1;
     if (mouse_y >= h) mouse_y = h - 1;
     mouse_restore();
-    PostMessageA(HWND_BROADCAST, WM_DISPLAYCHANGE, (WPARAM)bpp, MAKELPARAM(w, h));
+    /* The calling thread's own windows get it sent, before the mode change
+     * returns, as from Windows 98's ChangeDisplaySettings: DirectDraw
+     * wrappers (Age of Wonders' DCPACK) raise a flag around their own
+     * SetDisplayMode and take a WM_DISPLAYCHANGE that comes without the
+     * flag for someone else's change, and leave full screen. The other
+     * threads' windows get it posted (no cross-process round trip). */
+    HWND own[64];
+    int n = 0;
+    for (struct wnd *c = desktop->child; c; c = c->next)
+        if (send && c->tid == MET() && n < 64)
+            own[n++] = c->h;
+        else
+            post(c->h, WM_DISPLAYCHANGE, (WPARAM)bpp, MAKELPARAM(w, h));
+    for (int i = 0; i < n; i++)
+        if (W(own[i]))
+            SendMessageA(own[i], WM_DISPLAYCHANGE, (WPARAM)bpp, MAKELPARAM(w, h));
 }

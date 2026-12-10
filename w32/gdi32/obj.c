@@ -193,6 +193,39 @@ EXPORT HPALETTE WINAPI CreatePalette(const LOGPALETTE *lp)
     return h;
 }
 
+/* The halftone palette: the 20 static colours at both ends (taken from
+ * the default palette, so they map one to one onto the system palette),
+ * a 6x6x6 colour cube and 20 greys between. Programs select it into a
+ * DC for HALFTONE stretching or, as Delphi's VCL does on 8 bpp screens,
+ * to give pictures without a palette of their own a spread of colours. */
+EXPORT HPALETTE WINAPI CreateHalftonePalette(HDC dc)
+{
+    struct { WORD ver, n; PALETTEENTRY e[256]; } lp;
+    lp.ver = 0x300;
+    lp.n = 256;
+    PALETTEENTRY st[20];
+    GetPaletteEntries(GetStockObject(DEFAULT_PALETTE), 0, 20, st);
+    for (int i = 0; i < 10; i++) {
+        lp.e[i] = st[i];
+        lp.e[246 + i] = st[10 + i];
+    }
+    int k = 10;
+    for (int r = 0; r < 6; r++)
+        for (int g = 0; g < 6; g++)
+            for (int b = 0; b < 6; b++, k++) {
+                lp.e[k].peRed = (BYTE)(r * 51);
+                lp.e[k].peGreen = (BYTE)(g * 51);
+                lp.e[k].peBlue = (BYTE)(b * 51);
+                lp.e[k].peFlags = 0;
+            }
+    for (int i = 0; i < 20; i++, k++) {         /* greys between the cube's steps of 51 */
+        BYTE v = (BYTE)(((i / 4) * 51) + (i % 4 + 1) * 51 / 5);
+        lp.e[k].peRed = lp.e[k].peGreen = lp.e[k].peBlue = v;
+        lp.e[k].peFlags = 0;
+    }
+    return CreatePalette((LOGPALETTE *)&lp);
+}
+
 /* ------------------------------------------------------------- regions */
 
 static struct rl *rgn(HRGN h)

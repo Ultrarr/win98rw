@@ -65,6 +65,7 @@ typedef struct _DDHAL_SETOVERLAYPOSITIONDATA {
 
 #define TRACE(...) do { if (dd_trace) dbgout("ddraw: " __VA_ARGS__); } while (0)
 extern int dd_trace;
+extern int dd_detaching;               /* DLL_PROCESS_DETACH: the program's windows get no sent messages */
 
 /* ------------------------------------------------------------- driver */
 
