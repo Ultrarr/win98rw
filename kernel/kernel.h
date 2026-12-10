@@ -305,6 +305,7 @@ int vm_int28(struct regs *r);
 int vm_int16(struct regs *r);
 int vm_int2f(struct regs *r);
 int vm_int10(struct regs *r);
+int vbe_int10(struct regs *r);   /* 4F01h: the window function made IF-safe */
 void vm_api_pm(struct regs *r, uptr es_base, uptr ds_base);  /* INT 2Fh AH=D9h from a DPMI client */
 void vm_owner_gone(void);                  /* the DPMI client ended */
 int vm_switchable(u32 own_irq);
