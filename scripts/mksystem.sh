@@ -40,7 +40,7 @@ sys=(W98RW.COM W98RW.SYS W32RUN.COM NEWVM.COM DOSMOUSE.COM START.COM KERNEL32.DL
      SHELL32.DLL COMCTL32.DLL COMDLG32.DLL OLE32.DLL OLEAUT32.DLL CFGMGR32.DLL SETUPAPI.DLL SHLWAPI.DLL OLEDLG.DLL VERSION.DLL WSOCK32.DLL WINSPOOL.DRV SHDOCVW.DLL W16HOST.DLL W16RUN.EXE
      RPCRT4.DLL IMM32.DLL MPR.DLL NTDLL.DLL LZ32.DLL CTL3D32.DLL
      WINMM.DLL MSVFW32.DLL AVIFIL32.DLL MSACM32.DLL MCIAVI32.DLL MPGFILE.DLL
-     SHELL.EXE SHELL.INI FM.EXE CONTROL.EXE DOSPRMPT.EXE DOSPRMPT.DLL REGEDIT.EXE DRVINST.EXE
+     SHELL.EXE SHELL.INI FM.EXE CONTROL.EXE DOSPRMPT.EXE DOSPRMPT.DLL REGEDIT.EXE DRVINST.EXE GRPCONV.EXE
      SYS1251.FON SYS1252.FON OEM866.FON OEM437.FON W98TTF.DLL)
 # C:\WINDOWS\FONTS: the TrueType fonts (scripts/ttfonts.sh), named in the
 # registry's Fonts key by TTFONTS.INF, and their licence
@@ -94,6 +94,9 @@ fi
 win="$tmp/win"
 mkdir -p "$win"
 printf '[boot]\r\nshell=COMMAND.COM\r\n\r\n[386Enh]\r\n' > "$win/SYSTEM.INI"
+# WIN.INI is there on every Windows 98: installers copy or edit it (Parkan's
+# copies it to its own SMAG.INI and stops when the copy fails)
+printf '[windows]\r\nload=\r\nrun=\r\nNullPort=None\r\n\r\n[Desktop]\r\nWallpaper=(None)\r\nTileWallpaper=0\r\n' > "$win/WIN.INI"
 cp "$b/SYSTEM.DAT" "$b/USER.DAT" "$win/"
 "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/directx/DIRECTX.INF"
 "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/shdocvw/SHDOCVW.INF"
@@ -132,7 +135,7 @@ printf '%s\r\n' '@ECHO OFF' 'PATH C:\WINDOWS;C:\TESTS;C:\' ':DESKTOP' 'C:\WINDOW
     'REN C:\WINDOWS\DOSMODE.BAT DOSMODE_.BAT' 'CALL C:\WINDOWS\DOSMODE_.BAT' 'GOTO DESKTOP' ':END' > "$tmp/AUTOEXEC.BAT"
 mcopy -i "$c" "$tmp/FDCONFIG.SYS" "$tmp/AUTOEXEC.BAT" ::/
 mmd -i "$c" ::/WINDOWS ::/TESTS
-mcopy -i "$c" "${sys[@]/#/$b/}" "$root/apps/fm/FM.INI" "$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT" ::/WINDOWS/
+mcopy -i "$c" "${sys[@]/#/$b/}" "$root/apps/fm/FM.INI" "$win/SYSTEM.INI" "$win/WIN.INI" "$win/SYSTEM.DAT" "$win/USER.DAT" ::/WINDOWS/
 [[ -d "$win/INF" ]] && mcopy -s -i "$c" "$win/INF" ::/WINDOWS/
 [[ -d "$win/SYSTEM" ]] && mcopy -s -i "$c" "$win/SYSTEM" ::/WINDOWS/
 mmd -i "$c" ::/WINDOWS/SYSTEM ::/WINDOWS/FONTS 2>/dev/null || true

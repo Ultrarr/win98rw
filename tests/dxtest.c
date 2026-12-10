@@ -346,6 +346,29 @@ static void t_windowed(IDirectDraw *dd)
     HR(IDirectDraw_CreateClipper(dd, 0, &c, NULL), DD_OK);
     HR(IDirectDrawClipper_SetHWnd(c, 0, win), DD_OK);
     HR(IDirectDrawSurface_SetClipper(p, c), DD_OK);
+    /* programs that keep a copy of the clip list (Parkan's NGI32) ask
+     * IsClipListChanged each frame and copy only into the listed rects */
+    {
+        WINBOOL ch = FALSE;
+        DWORD sz = 0;
+        struct { RGNDATAHEADER h; RECT r[16]; } rg;
+        RECT wr;
+        GetWindowRect(win, &wr);
+        HR(IDirectDrawClipper_GetClipList(c, NULL, NULL, &sz), DD_OK);
+        sz = sizeof rg;
+        HR(IDirectDrawClipper_GetClipList(c, NULL, (RGNDATA *)&rg, &sz), DD_OK);
+        CHECK(rg.h.nCount == 1, "clip list of the window: %u rects", (unsigned)rg.h.nCount);
+        HR(IDirectDrawClipper_IsClipListChanged(c, &ch), DD_OK);
+        CHECK(!ch, "clip list changed right after GetClipList");
+        SetWindowPos(win, NULL, wr.left + 8, wr.top + 8, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        HR(IDirectDrawClipper_IsClipListChanged(c, &ch), DD_OK);
+        CHECK(ch, "clip list not changed after the window moved");
+        SetWindowPos(win, NULL, wr.left, wr.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        sz = sizeof rg;
+        HR(IDirectDrawClipper_GetClipList(c, NULL, (RGNDATA *)&rg, &sz), DD_OK);
+        HR(IDirectDrawClipper_IsClipListChanged(c, &ch), DD_OK);
+        CHECK(!ch, "clip list changed after a fresh GetClipList");
+    }
     int bpp = (int)d.ddpfPixelFormat.dwRGBBitCount;
     IDirectDrawSurface *s = mk_surface(dd, 32, 32, 0, DDSCAPS_OFFSCREENPLAIN);
     HDC dc;

@@ -42,6 +42,19 @@ int clip_rects(struct clipper *c, const RECT *bound, RECT *out, int max)
     return max > 0;
 }
 
+/* a checksum of the current list, to tell a change of it */
+static DWORD clip_sum(struct clipper *c)
+{
+    RECT all, r[64];
+    rc_set(&all, -32768, -32768, 32767, 32767);
+    int n = clip_rects(c, &all, r, 64);
+    DWORD h = 2166136261u ^ (DWORD)n;
+    const BYTE *b = (const BYTE *)r;
+    for (unsigned i = 0; i < (unsigned)n * sizeof(RECT); i++)
+        h = (h ^ b[i]) * 16777619u;
+    return h;
+}
+
 static HRESULT WINAPI c_QueryInterface(void *This, REFIID riid, void **out)
 {
     DD_LOCK();
@@ -109,6 +122,10 @@ static HRESULT WINAPI c_GetClipList(void *This, RECT *rect, RGNDATA *rgn, DWORD 
     }
     memcpy(rgn->Buffer, rects, (unsigned)n * sizeof(RECT));
     *size = need;
+    if (!rect) {
+        c->fetched = 1;
+        c->sum = clip_sum(c);
+    }
     return DD_OK;
 }
 
@@ -136,9 +153,12 @@ static HRESULT WINAPI c_Initialize(void *This, IDirectDraw *dd, DWORD flags)
 static HRESULT WINAPI c_IsClipListChanged(void *This, WINBOOL *changed)
 {
     DD_LOCK();
+    struct clipper *c = C(This);
     if (!changed)
         return DDERR_INVALIDPARAMS;
-    *changed = FALSE;
+    /* the window moved, was shown or hidden, or the list was set since the
+     * last GetClipList (programs that keep a copy of the list ask this) */
+    *changed = !c->fetched || clip_sum(c) != c->sum;
     return DD_OK;
 }
 

@@ -15,6 +15,7 @@
 #include <commctrl.h>
 #include <commdlg.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <objbase.h>
 #include <winsock.h>
 #include <winspool.h>
@@ -677,6 +678,123 @@ static void others(void)
     memset(&sfi, 0, sizeof sfi);
     CHECK(41, SHGetFileInfoA("C:\\", 0, &sfi, sizeof sfi, SHGFI_ATTRIBUTES | SHGFI_DISPLAYNAME), "SHGetFileInfoA", 0);
     CHECK(41, (INT_PTR)ShellExecuteA(NULL, "open", "C:\\NOFILE.XYZ", NULL, NULL, SW_SHOW) <= 32, "ShellExecuteA fails", 0);
+
+    /* a copy into a folder that is not there yet makes it (Parkan's
+     * installer copies WIN.INI into its new folder first) */
+    {
+        char tmp[MAX_PATH], from[MAX_PATH + 2], to[MAX_PATH + 2], top[MAX_PATH + 2];
+        GetTempPathA(sizeof tmp, tmp);
+        memset(from, 0, sizeof from);
+        memset(to, 0, sizeof to);
+        memset(top, 0, sizeof top);
+        snprintf(from, MAX_PATH, "%sAPTSRC.TXT", tmp);
+        snprintf(top, MAX_PATH, "%sAPTNEW", tmp);
+        snprintf(to, MAX_PATH, "%sAPTNEW\\SUB\\COPY.TXT", tmp);
+        HANDLE f = CreateFileA(from, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+        DWORD w = 0;
+        WriteFile(f, "abc", 3, &w, NULL);
+        CloseHandle(f);
+        SHFILEOPSTRUCTA op;
+        memset(&op, 0, sizeof op);
+        op.wFunc = FO_COPY;
+        op.pFrom = from;
+        op.pTo = to;
+        op.fFlags = FOF_SILENT | FOF_NOCONFIRMMKDIR;
+        int r = SHFileOperationA(&op);
+        CHECK(58, r == 0 && GetFileAttributesA(to) != INVALID_FILE_ATTRIBUTES, "SHFileOperation copy makes the folders", r);
+        memset(&op, 0, sizeof op);
+        op.wFunc = FO_DELETE;
+        op.pFrom = top;
+        op.fFlags = FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOERRORUI;
+        r = SHFileOperationA(&op);
+        CHECK(58, r == 0 && GetFileAttributesA(top) == INVALID_FILE_ATTRIBUTES, "SHFileOperation delete of a folder", r);
+        DeleteFileA(from);
+    }
+
+    /* GRPCONV -o: SETUP.INI's [progman.groups] into Start Menu\\Programs
+     * (old setup programs, Parkan's among them) */
+    {
+        char ini[MAX_PATH], exe[MAX_PATH + 16], prg[MAX_PATH], lnk[MAX_PATH * 2], top[MAX_PATH + 2];
+        /* GRPCONV.EXE is in the Windows directory (the system disk); the
+         * test disks have no C:\WINDOWS, so there the directory of APPTEST
+         * (C:\, with GRPCONV.EXE) stands in as %WINDIR%, for the child too */
+        char olddir[MAX_PATH];
+        DWORD hadwin = GetEnvironmentVariableA("WINDIR", olddir, sizeof olddir);
+        GetWindowsDirectoryA(ini, sizeof ini);
+        size_t k = strlen(ini);
+        if (k && ini[k - 1] == '\\')
+            ini[--k] = 0;
+        snprintf(exe, sizeof exe, "%s\\GRPCONV.EXE", ini);
+        if (GetFileAttributesA(exe) == INVALID_FILE_ATTRIBUTES) {
+            GetModuleFileNameA(NULL, ini, sizeof ini);
+            char *bs = strrchr(ini, '\\');
+            if (bs)
+                *bs = 0;
+            k = strlen(ini);
+            if (k && ini[k - 1] == '\\')
+                ini[--k] = 0;
+            SetEnvironmentVariableA("WINDIR", k == 2 ? strcat(strcpy(top, ini), "\\") : ini);
+        }
+        snprintf(exe, sizeof exe, "%s\\GRPCONV.EXE -o", ini);
+        strcat(ini, "\\SETUP.INI");
+        FILE *f = fopen(ini, "w");
+        if (f) {
+            fputs("[progman.groups]\ngroupX=APTGRP\\Sub\n[groupX]\n"
+                  "\"App Item (CD!)\",\"C:\\APP\\APP.EXE /a\",,,,\"C:\\APP\\\"\n\"Gone\"\n", f);
+            fclose(f);
+        }
+        STARTUPINFOA si;
+        PROCESS_INFORMATION pi;
+        memset(&si, 0, sizeof si);
+        si.cb = sizeof si;
+        DWORD code = 99;
+        if (CreateProcessA(NULL, exe, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+            WaitForSingleObject(pi.hProcess, 20000);
+            GetExitCodeProcess(pi.hProcess, &code);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        } else
+            code = 1000 + GetLastError();
+        CHECK(59, code == 0, exe, code);
+        SHGetSpecialFolderPathA(NULL, prg, CSIDL_PROGRAMS, FALSE);
+        snprintf(lnk, sizeof lnk, "%s\\APTGRP\\Sub\\App Item (CD!).lnk", prg);
+        CHECK(59, GetFileAttributesA(lnk) != INVALID_FILE_ATTRIBUTES, "GRPCONV made the shortcut", GetLastError());
+        CoInitialize(NULL);
+        IShellLinkA *sl = NULL;
+        char path[MAX_PATH] = "", args[MAX_PATH] = "", wd[MAX_PATH] = "";
+        if (SUCCEEDED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkA, (void **)&sl))) {
+            IPersistFile *pf = NULL;
+            if (SUCCEEDED(sl->lpVtbl->QueryInterface(sl, &IID_IPersistFile, (void **)&pf))) {
+                WCHAR w[MAX_PATH];
+                MultiByteToWideChar(CP_ACP, 0, lnk, -1, w, MAX_PATH);
+                pf->lpVtbl->Load(pf, w, 0);
+                pf->lpVtbl->Release(pf);
+            }
+            sl->lpVtbl->GetPath(sl, path, sizeof path, NULL, 0);
+            sl->lpVtbl->GetArguments(sl, args, sizeof args);
+            sl->lpVtbl->GetWorkingDirectory(sl, wd, sizeof wd);
+            sl->lpVtbl->Release(sl);
+        }
+        CoUninitialize();
+        CHECK(59, !lstrcmpiA(path, "C:\\APP\\APP.EXE") && !strcmp(args, "/a") && !lstrcmpiA(wd, "C:\\APP\\"),
+              "GRPCONV shortcut's target", path[0]);
+        memset(top, 0, sizeof top);
+        snprintf(top, MAX_PATH, "%s\\APTGRP", prg);
+        SHFILEOPSTRUCTA op;
+        memset(&op, 0, sizeof op);
+        op.wFunc = FO_DELETE;
+        op.pFrom = top;
+        op.fFlags = FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOERRORUI;
+        SHFileOperationA(&op);
+        DeleteFileA(ini);
+        RemoveDirectoryA(prg);                       /* left only if empty */
+        char *sm = strrchr(prg, '\\');
+        if (sm) {
+            *sm = 0;
+            RemoveDirectoryA(prg);
+        }
+        SetEnvironmentVariableA("WINDIR", hadwin && hadwin < sizeof olddir ? olddir : NULL);
+    }
 
     CHECK(42, SUCCEEDED(CoInitialize(NULL)), "CoInitialize", 0);
     static const GUID g = { 0x12345678, 0x9abc, 0xdef0, { 1, 2, 3, 4, 5, 6, 7, 8 } };
