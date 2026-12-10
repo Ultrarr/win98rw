@@ -511,6 +511,8 @@ void vmmev_run(void);                       /* vmmev.c: VxD events and time-outs
 void ntk_vendor_call(struct regs *r);       /* vendor API 430h-43Fh */
 void dioc_vendor_call(struct regs *r);      /* vendor API 440h-447h (dioc.c) */
 extern u32 ntk_period;                      /* PIT counts NTKERN's timers want, 0: none */
+void dpmi_wake_all(void);                  /* Win32 threads waiting run again (VWIN32 events) */
+extern u32 mm_period;                       /* PIT counts WINMM's timers want (dpmi.c 31Fh), 0: none */
 void input_vendor_call(struct regs *r);
 void input_client_gone(void);
 void input_suspend(void);
