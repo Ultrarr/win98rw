@@ -129,7 +129,7 @@ static int alloc(struct regs *r, u32 kb)
         if (embs[i].used)
             continue;
         u32 phys = 0;
-        if (kb && (kb > free_kb() || !(phys = frame_alloc_contig((kb + 3) / 4)))) {
+        if (kb && (kb > free_kb() || !(phys = frame_alloc_xms((kb + 3) / 4)))) {
             fail(r, 0xA0);
             return 0;
         }
@@ -163,7 +163,7 @@ static int resize(struct regs *r, struct emb *e, u32 kb)
     }
     /* the old run is held until the copy is done: the new one must fit
      * beside it, and leave the kernel its reserve as a new block does */
-    u32 phys = want && want * 4 <= free_kb() ? frame_alloc_contig(want) : 0;
+    u32 phys = want && want * 4 <= free_kb() ? frame_alloc_xms(want) : 0;
     if (want && !phys) {
         fail(r, 0xA0);
         return 0;
