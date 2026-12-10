@@ -214,6 +214,7 @@ is no longer shared.
 | `w16run/` | `W16RUN.EXE` | the process of a 16-bit Windows program: KERNEL32's `CreateProcess` starts it for an NE `.EXE`, and it hands the program to W16HOST as a Win16 task (`w16/task16.c`) |
 | `w98ttf/` | `W98TTF.DLL` | TrueType glyphs for GDI32: FreeType's TrueType driver, SFNT tables and monochrome rasterizer (fetched by `scripts/freetype.sh`), with `ttf.c` the glue and `ttlibc.c` the C functions FreeType needs; loaded at the first TrueType glyph ([NLS.md](NLS.md#truetype)) |
 | `regsvr32/` | `REGSVR32.EXE` | registers COM servers, in `C:\WINDOWS\SYSTEM` ([REGSVR32.md](REGSVR32.md)) |
+| `grpconv/` | `GRPCONV.EXE` | turns the program groups of `SETUP.INI` `[progman.groups]` into Start menu shortcuts, in `C:\WINDOWS` ([GRPCONV.md](GRPCONV.md)) |
 | `regedit/` | `REGEDIT.EXE` | `regwin.c` window; `regtext.c` .REG; `regedit.c` command line and text mode |
 | `lib/` | (linked into each system DLL) | `mini.c` small shared functions (memory, strings, rectangle lists, `dyntab_grow`); `dyntab.h` tables that grow on demand (KERNEL32's processes, threads, handles, sync objects and `VirtualAlloc` regions, USER32's windows, GDI32's objects): address space reserved once in the shared arena, pages committed as the table fills (`tab_grow` in `kernel32/k32.c`, exported as `W98RW_TableGrow`); `w98disp.h` the display interface between GDI32 and DDRAW; `w98d3d.h` the Direct3D driver interface between DDRAW and D3DIM; `dxver.rc` the version resource of the DirectX DLLs |
 

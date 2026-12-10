@@ -15,6 +15,7 @@
 #include <commctrl.h>
 #include <commdlg.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <objbase.h>
 #include <winsock.h>
 #include <winspool.h>
@@ -708,6 +709,84 @@ static void others(void)
         r = SHFileOperationA(&op);
         CHECK(58, r == 0 && GetFileAttributesA(top) == INVALID_FILE_ATTRIBUTES, "SHFileOperation delete of a folder", r);
         DeleteFileA(from);
+    }
+
+    /* GRPCONV -o: SETUP.INI's [progman.groups] into Start Menu\\Programs
+     * (old setup programs, Parkan's among them) */
+    {
+        char ini[MAX_PATH], exe[MAX_PATH + 16], prg[MAX_PATH], lnk[MAX_PATH * 2], top[MAX_PATH + 2];
+        /* the test disks have no C:\WINDOWS: the directory of APPTEST
+         * (C:\, where GRPCONV.EXE is) stands in as %WINDIR%, for the
+         * child too */
+        GetModuleFileNameA(NULL, ini, sizeof ini);
+        char *bs = strrchr(ini, '\\');
+        if (bs)
+            *bs = 0;
+        size_t k = strlen(ini);
+        if (k && ini[k - 1] == '\\')
+            ini[--k] = 0;
+        char olddir[MAX_PATH];
+        DWORD hadwin = GetEnvironmentVariableA("WINDIR", olddir, sizeof olddir);
+        SetEnvironmentVariableA("WINDIR", k == 2 ? strcat(strcpy(top, ini), "\\") : ini);
+        snprintf(exe, sizeof exe, "%s\\GRPCONV.EXE -o", ini);
+        strcat(ini, "\\SETUP.INI");
+        FILE *f = fopen(ini, "w");
+        if (f) {
+            fputs("[progman.groups]\ngroupX=APTGRP\\Sub\n[groupX]\n"
+                  "\"App Item (CD!)\",\"C:\\APP\\APP.EXE /a\",,,,\"C:\\APP\\\"\n\"Gone\"\n", f);
+            fclose(f);
+        }
+        STARTUPINFOA si;
+        PROCESS_INFORMATION pi;
+        memset(&si, 0, sizeof si);
+        si.cb = sizeof si;
+        DWORD code = 99;
+        if (CreateProcessA(NULL, exe, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+            WaitForSingleObject(pi.hProcess, 20000);
+            GetExitCodeProcess(pi.hProcess, &code);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        } else
+            code = 1000 + GetLastError();
+        CHECK(59, code == 0, exe, code);
+        SHGetSpecialFolderPathA(NULL, prg, CSIDL_PROGRAMS, FALSE);
+        snprintf(lnk, sizeof lnk, "%s\\APTGRP\\Sub\\App Item (CD!).lnk", prg);
+        CHECK(59, GetFileAttributesA(lnk) != INVALID_FILE_ATTRIBUTES, "GRPCONV made the shortcut", GetLastError());
+        CoInitialize(NULL);
+        IShellLinkA *sl = NULL;
+        char path[MAX_PATH] = "", args[MAX_PATH] = "", wd[MAX_PATH] = "";
+        if (SUCCEEDED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkA, (void **)&sl))) {
+            IPersistFile *pf = NULL;
+            if (SUCCEEDED(sl->lpVtbl->QueryInterface(sl, &IID_IPersistFile, (void **)&pf))) {
+                WCHAR w[MAX_PATH];
+                MultiByteToWideChar(CP_ACP, 0, lnk, -1, w, MAX_PATH);
+                pf->lpVtbl->Load(pf, w, 0);
+                pf->lpVtbl->Release(pf);
+            }
+            sl->lpVtbl->GetPath(sl, path, sizeof path, NULL, 0);
+            sl->lpVtbl->GetArguments(sl, args, sizeof args);
+            sl->lpVtbl->GetWorkingDirectory(sl, wd, sizeof wd);
+            sl->lpVtbl->Release(sl);
+        }
+        CoUninitialize();
+        CHECK(59, !lstrcmpiA(path, "C:\\APP\\APP.EXE") && !strcmp(args, "/a") && !lstrcmpiA(wd, "C:\\APP\\"),
+              "GRPCONV shortcut's target", path[0]);
+        memset(top, 0, sizeof top);
+        snprintf(top, MAX_PATH, "%s\\APTGRP", prg);
+        SHFILEOPSTRUCTA op;
+        memset(&op, 0, sizeof op);
+        op.wFunc = FO_DELETE;
+        op.pFrom = top;
+        op.fFlags = FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOERRORUI;
+        SHFileOperationA(&op);
+        DeleteFileA(ini);
+        RemoveDirectoryA(prg);                       /* left only if empty */
+        char *sm = strrchr(prg, '\\');
+        if (sm) {
+            *sm = 0;
+            RemoveDirectoryA(prg);
+        }
+        SetEnvironmentVariableA("WINDIR", hadwin && hadwin < sizeof olddir ? olddir : NULL);
     }
 
     CHECK(42, SUCCEEDED(CoInitialize(NULL)), "CoInitialize", 0);
