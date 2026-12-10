@@ -507,8 +507,8 @@ pm32:
         mov     esi, msg_vm
         call    print32
 
-        ; 23: a DOS VM's DPMI memory has a limit (Windows 98's Auto: 16 MiB
-        ; with 64 MiB): 1 MiB blocks until the host refuses, then the
+        ; 23: a DOS VM's DPMI memory has a limit (half the RAM: 16 MiB with
+        ; 32 MiB, 32 MiB with 64 MiB): 1 MiB blocks until the host refuses, then the
         ; machine still has memory, as System Shock wants
         xor     ebp, ebp
 .a23:   mov     ax, 0501h

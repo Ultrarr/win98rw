@@ -2283,8 +2283,19 @@ static u32 vm_dpmi_quota(void)
         kb = kb * 10 + (u32)(*e - '0');
     if (kb)
         return kb < 1024 ? 256 : kb / 4;
-    u32 total = mm_total_frames();
-    return total <= 64u * 256 ? 16u * 256 : total - 5u * 256;
+    /* half the machine, no more than what is free now less 4 MiB for
+     * the desktop, and 64 MiB at most: late DOS games ask for 16-32 MiB,
+     * and one that takes blocks until refused (System Shock) must not
+     * push the rest of the machine into the swap file */
+    u32 q = mm_total_frames() / 2;
+    u32 free = mm_free_frames();
+    if (q > 64u * 256)
+        q = 64u * 256;
+    if (free < 5u * 256)
+        free = 5u * 256;
+    if (q > free - 4u * 256)
+        q = free - 4u * 256;
+    return q;
 }
 
 /* A host for DOS VM v (the running one), mapped; NULL if there is no

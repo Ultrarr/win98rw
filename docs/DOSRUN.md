@@ -202,9 +202,10 @@ program in a DOS window nothing is allocated.
   registers and flags; a software interrupt returns the real-mode
   handler's registers and arithmetic flags as its result.
 - Memory: a DOS VM's client may allocate `W98RW_VMDPMIMEM` KiB ("DPMI
-  memory of a DOS program" on the settings page); by default as the
-  "Auto" of a Windows 98 DOS box: 16 MiB on a machine with up to 64 MiB,
-  else all but 5 MiB. Programs that take blocks until the host refuses
+  memory of a DOS program" on the settings page); by default half the
+  machine's RAM, no more than what is free when the program starts less
+  4 MiB, and 64 MiB at most (16 MiB with 32 MiB of RAM, as the "Auto" of
+  a Windows 98 DOS box; late DOS games ask for 16-32 MiB). Programs that take blocks until the host refuses
   (System Shock) then still find memory for the rest of the machine.
   0500h still reports the machine's free memory.
 - Exceptions: handlers set with 0202h/0203h get DPMI 0.9's frame on the
