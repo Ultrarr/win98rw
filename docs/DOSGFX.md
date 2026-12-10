@@ -80,7 +80,12 @@ unchained mode 13h) makes the VM wait for the full screen
 **Ports.** Ports 3C0h-3CFh and 3DAh of a windowed VM come to its virtual
 VGA (the attribute flip-flop, which reading 3DAh resets; DAC read and
 write indexes; 16-bit `OUT DX, AX` to an index and data pair). The CRTC
-(3D4h/3D5h) was already virtual for the text modes.
+(3D4h/3D5h) was already virtual for the text modes. In a text mode the
+window keeps the sequencer, graphics, attribute, miscellaneous and DAC
+registers too and reads back what the program wrote, as a VGA does (an
+EGA's are write-only, and setup programs such as MK3's tell the two apart
+so); the text on screen still comes from the BDA and text memory.
+GFXTEST checks it (17).
 
 **Retrace.** Bit 3 of 3DAh (vertical retrace) in a windowed VM follows
 the clock: 70 frames a second, the retrace about 1 ms of each frame.
@@ -118,6 +123,13 @@ up to 300 lines at double size.
 (`W98RW_DosVmMouse` with a cell size of 0); INT 33h turns them into the
 mode's virtual screen (640 wide). The window shows the system's pointer;
 the driver draws no cursor of its own in graphics modes.
+
+**The keyboard.** The window gives the VM a key's make code when USER32
+says it went down (again on each repeat) and its break code when it
+went up, Shift, Ctrl and Alt included; keys still down when the window
+loses the focus go up. Games that read port 60h keep a table of held
+keys and look at it once a frame (Carmageddon), so a key that went down
+and up at once was never seen.
 
 **Marking and copying.** Dragging (or Shift-dragging while the program
 has the mouse) marks a rectangle of the picture; Enter or the right
