@@ -678,6 +678,38 @@ static void others(void)
     CHECK(41, SHGetFileInfoA("C:\\", 0, &sfi, sizeof sfi, SHGFI_ATTRIBUTES | SHGFI_DISPLAYNAME), "SHGetFileInfoA", 0);
     CHECK(41, (INT_PTR)ShellExecuteA(NULL, "open", "C:\\NOFILE.XYZ", NULL, NULL, SW_SHOW) <= 32, "ShellExecuteA fails", 0);
 
+    /* a copy into a folder that is not there yet makes it (Parkan's
+     * installer copies WIN.INI into its new folder first) */
+    {
+        char tmp[MAX_PATH], from[MAX_PATH + 2], to[MAX_PATH + 2], top[MAX_PATH + 2];
+        GetTempPathA(sizeof tmp, tmp);
+        memset(from, 0, sizeof from);
+        memset(to, 0, sizeof to);
+        memset(top, 0, sizeof top);
+        snprintf(from, MAX_PATH, "%sAPTSRC.TXT", tmp);
+        snprintf(top, MAX_PATH, "%sAPTNEW", tmp);
+        snprintf(to, MAX_PATH, "%sAPTNEW\\SUB\\COPY.TXT", tmp);
+        HANDLE f = CreateFileA(from, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+        DWORD w = 0;
+        WriteFile(f, "abc", 3, &w, NULL);
+        CloseHandle(f);
+        SHFILEOPSTRUCTA op;
+        memset(&op, 0, sizeof op);
+        op.wFunc = FO_COPY;
+        op.pFrom = from;
+        op.pTo = to;
+        op.fFlags = FOF_SILENT | FOF_NOCONFIRMMKDIR;
+        int r = SHFileOperationA(&op);
+        CHECK(58, r == 0 && GetFileAttributesA(to) != INVALID_FILE_ATTRIBUTES, "SHFileOperation copy makes the folders", r);
+        memset(&op, 0, sizeof op);
+        op.wFunc = FO_DELETE;
+        op.pFrom = top;
+        op.fFlags = FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOERRORUI;
+        r = SHFileOperationA(&op);
+        CHECK(58, r == 0 && GetFileAttributesA(top) == INVALID_FILE_ATTRIBUTES, "SHFileOperation delete of a folder", r);
+        DeleteFileA(from);
+    }
+
     CHECK(42, SUCCEEDED(CoInitialize(NULL)), "CoInitialize", 0);
     static const GUID g = { 0x12345678, 0x9abc, 0xdef0, { 1, 2, 3, 4, 5, 6, 7, 8 } };
     WCHAR ws[40];

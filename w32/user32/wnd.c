@@ -727,7 +727,29 @@ EXPORT BOOL WINAPI RedrawWindow(HWND h, const RECT *r, HRGN rgn, UINT f)
     return TRUE;
 }
 
-EXPORT BOOL WINAPI LockWindowUpdate(HWND h) { return TRUE; }
+/* One window at a time may be locked. We do not hold back its drawing
+ * while it is locked; unlocking repaints it with all its children, as on
+ * Windows 98: Half-Life locks its menu while it changes the page, then
+ * invalidates only the menu window, which clips its children, and counts
+ * on the unlock to repaint the new page's buttons. */
+static HWND locked_wnd;
+
+EXPORT BOOL WINAPI LockWindowUpdate(HWND h)
+{
+    if (locked_wnd && !IsWindow(locked_wnd))
+        locked_wnd = NULL;
+    if (h) {
+        if (locked_wnd || !W(h))
+            return FALSE;
+        locked_wnd = h;
+        return TRUE;
+    }
+    HWND was = locked_wnd;
+    locked_wnd = NULL;
+    if (was)
+        RedrawWindow(was, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    return TRUE;
+}
 
 EXPORT BOOL WINAPI ScrollWindowEx(HWND h, int dx, int dy, const RECT *scroll, const RECT *clip, HRGN upd, RECT *ur, UINT f)
 {

@@ -240,6 +240,8 @@ struct clipper {
     int initialized;
     HWND hwnd;
     RGNDATA *list;
+    int fetched;                    /* GetClipList has filled a buffer */
+    DWORD sum;                      /* ... with this list (IsClipListChanged) */
 };
 
 extern struct ddraw *excl_owner;    /* the object in exclusive mode */

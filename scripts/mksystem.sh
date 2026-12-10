@@ -94,6 +94,9 @@ fi
 win="$tmp/win"
 mkdir -p "$win"
 printf '[boot]\r\nshell=COMMAND.COM\r\n\r\n[386Enh]\r\n' > "$win/SYSTEM.INI"
+# WIN.INI is there on every Windows 98: installers copy or edit it (Parkan's
+# copies it to its own SMAG.INI and stops when the copy fails)
+printf '[windows]\r\nload=\r\nrun=\r\nNullPort=None\r\n\r\n[Desktop]\r\nWallpaper=(None)\r\nTileWallpaper=0\r\n' > "$win/WIN.INI"
 cp "$b/SYSTEM.DAT" "$b/USER.DAT" "$win/"
 "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/directx/DIRECTX.INF"
 "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/shdocvw/SHDOCVW.INF"
@@ -132,7 +135,7 @@ printf '%s\r\n' '@ECHO OFF' 'PATH C:\WINDOWS;C:\TESTS;C:\' ':DESKTOP' 'C:\WINDOW
     'REN C:\WINDOWS\DOSMODE.BAT DOSMODE_.BAT' 'CALL C:\WINDOWS\DOSMODE_.BAT' 'GOTO DESKTOP' ':END' > "$tmp/AUTOEXEC.BAT"
 mcopy -i "$c" "$tmp/FDCONFIG.SYS" "$tmp/AUTOEXEC.BAT" ::/
 mmd -i "$c" ::/WINDOWS ::/TESTS
-mcopy -i "$c" "${sys[@]/#/$b/}" "$root/apps/fm/FM.INI" "$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT" ::/WINDOWS/
+mcopy -i "$c" "${sys[@]/#/$b/}" "$root/apps/fm/FM.INI" "$win/SYSTEM.INI" "$win/WIN.INI" "$win/SYSTEM.DAT" "$win/USER.DAT" ::/WINDOWS/
 [[ -d "$win/INF" ]] && mcopy -s -i "$c" "$win/INF" ::/WINDOWS/
 [[ -d "$win/SYSTEM" ]] && mcopy -s -i "$c" "$win/SYSTEM" ::/WINDOWS/
 mmd -i "$c" ::/WINDOWS/SYSTEM ::/WINDOWS/FONTS 2>/dev/null || true

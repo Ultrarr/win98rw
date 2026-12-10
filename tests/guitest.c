@@ -1119,6 +1119,28 @@ static void test_last_popup(void)
         fail(124, "GetLastActivePopup");
 }
 
+/* LockWindowUpdate: one window at a time; the unlock repaints the window
+ * and its children, also under a WS_CLIPCHILDREN parent (Half-Life's menu
+ * pages) */
+static void test_lock_update(void)
+{
+    HWND p = CreateWindowExA(0, "STATIC", "lock", WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN, 0, 0, 60, 60, NULL, NULL, NULL, NULL);
+    HWND c = CreateWindowExA(0, "STATIC", "", WS_CHILD | WS_VISIBLE, 10, 10, 20, 20, p, NULL, NULL, NULL);
+    HWND o = CreateWindowExA(0, "STATIC", "other", WS_POPUP, 0, 0, 10, 10, NULL, NULL, NULL, NULL);
+    pump();
+    ValidateRect(p, NULL);
+    ValidateRect(c, NULL);
+    int ok = LockWindowUpdate(p) && !LockWindowUpdate(o);
+    InvalidateRect(p, NULL, TRUE);
+    RECT r;
+    ok &= !GetUpdateRect(c, &r, FALSE);          /* the parent clips its children */
+    ok &= LockWindowUpdate(NULL) && GetUpdateRect(c, &r, FALSE) && LockWindowUpdate(o) && LockWindowUpdate(NULL);
+    DestroyWindow(o);
+    DestroyWindow(p);
+    if (!ok)
+        fail(127, "LockWindowUpdate");
+}
+
 /* CreateHalftonePalette: 256 colours, the default palette's 20 static ones
  * at both ends, black and white among them */
 static void test_halftone(void)
@@ -1640,6 +1662,7 @@ void __stdcall start(void)
     test_combo(w, inst);
     test_props(w);
     test_last_popup();
+    test_lock_update();
     test_halftone();
     test_mpr();
     test_cursors();

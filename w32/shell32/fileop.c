@@ -19,6 +19,7 @@ struct op {
     HWND w;
     FILEOP_FLAGS f;
     int yes_all, aborted;
+    int mkdir_ok;                   /* the user let us make a missing folder */
 };
 
 static void join(char *d, unsigned n, const char *dir, const char *name)
@@ -78,11 +79,40 @@ static int del_tree(struct op *o, const char *path)
     return RemoveDirectoryA(path) ? 0 : (int)GetLastError();
 }
 
+/* the folders above PATH that do not exist yet; a copy or move makes them
+ * (after asking, unless FOF_NOCONFIRMMKDIR) */
+static int make_parents(struct op *o, const char *path)
+{
+    char d[MAX_PATH];
+    strncpy_(d, path, sizeof d);
+    char *b = (char *)base(d);
+    if (b <= d + 3)                         /* "C:\file": the root */
+        return 0;
+    b[-1] = 0;
+    if (is_dir_(d))
+        return 0;
+    if (!(o->f & FOF_NOCONFIRMMKDIR) && !o->mkdir_ok) {
+        if (!ask(o, "The folder '%s' does not exist.\n\nDo you want to create it?", d))
+            return ERROR_CANCELLED;
+        o->mkdir_ok = 1;
+    }
+    for (char *p = d + 3; *p; p++)
+        if (*p == '\\') {
+            *p = 0;
+            CreateDirectoryA(d, NULL);
+            *p = '\\';
+        }
+    return CreateDirectoryA(d, NULL) || is_dir_(d) ? 0 : (int)GetLastError();
+}
+
 static int copy_tree(struct op *o, const char *src, const char *dst, int move)
 {
     DWORD a = GetFileAttributesA(src);
     if (a == INVALID_FILE_ATTRIBUTES)
         return ERROR_FILE_NOT_FOUND;
+    int pe = make_parents(o, dst);
+    if (pe)
+        return pe;
     if (!(a & FILE_ATTRIBUTE_DIRECTORY)) {
         if (GetFileAttributesA(dst) != INVALID_FILE_ATTRIBUTES) {
             if (o->f & FOF_RENAMEONCOLLISION)
@@ -200,7 +230,7 @@ EXPORT int WINAPI SHFileOperationA(LPSHFILEOPSTRUCTA op)
 {
     if (!op || !op->pFrom)
         return ERROR_INVALID_PARAMETER;
-    struct op o = { op->hwnd, op->fFlags, 0, 0 };
+    struct op o = { op->hwnd, op->fFlags, 0, 0, 0 };
     op->fAnyOperationsAborted = FALSE;
     /* one confirmation for many items */
     int count = 0;
