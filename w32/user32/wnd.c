@@ -1230,6 +1230,39 @@ EXPORT BOOL WINAPI EndDeferWindowPos(HDWP d) { return TRUE; }
  * (our choice: no cross-process round trip for every activation, the
  * other thread sees it in order with its other messages). */
 static DWORD app_tid;                   /* the thread that has the active window (0: none yet) */
+
+/* The foreground lock of Windows 98 (SetForegroundWindow in the SDK): a
+ * process may take the active window from another process only if it
+ * is the foreground process, got the last user input, was started by
+ * one of those two, the foreground's thread is hung or gone, or the
+ * user has not touched the keyboard or mouse for the lock's timeout
+ * (Windows 98's ForegroundLockTimeout default, 200 s). Otherwise its
+ * window is shown where it is asked but stays inactive (an installer's
+ * last dialog does not pause the video it has just started). The
+ * user's own switches (a click, Alt+Tab, Close Program) always go. */
+DWORD fg_input_pid, fg_input_ms;        /* the process that got the last key or button (msg.c) */
+#define FG_LOCK_MS 200000u
+
+static DWORD parent_of(DWORD pid)
+{
+    static DWORD (WINAPI *get)(DWORD);
+    if (!get)
+        get = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_ProcessParent");
+    return get && pid ? get(pid) : 0;
+}
+
+static int may_take_foreground(struct wnd *w, int how)
+{
+    struct wnd *a = active_w;
+    if ((how & ACT_USER) || !w || !a || w->pid == a->pid || a->destroying || !ISVIS(a))
+        return 1;
+    DWORD me = GetCurrentProcessId(), up = parent_of(me);
+    if (me == a->pid || me == fg_input_pid || (up && (up == a->pid || up == fg_input_pid)))
+        return 1;
+    if (!a->tid || thread_hung(a->tid))
+        return 1;
+    return GetTickCount() - fg_input_ms > FG_LOCK_MS;
+}
 static void activate_app(DWORD tid, BOOL on, DWORD other)
 {
     HWND list[64];
@@ -1249,14 +1282,19 @@ static void activate_app(DWORD tid, BOOL on, DWORD other)
     }
 }
 
-void activate(struct wnd *w, int mouse)
+void activate(struct wnd *w, int how)
 {
+    int mouse = how & ACT_CLICK;
     while (w && (w->style & WS_CHILD))
         w = w->parent;
     if (w == desktop)
         w = NULL;
     if (w == active_w)
         return;
+    if (!may_take_foreground(w, how))
+        return;
+    if (w && w->pid != fg_input_pid)
+        fg_input_pid = w->pid;          /* the new foreground process has the input's right now */
     struct wnd *old = active_w;
     if (old && W(old->h)) {
         SendMessageA(old->h, WM_NCACTIVATE, FALSE, 0);
@@ -1321,6 +1359,8 @@ EXPORT HWND WINAPI SetFocus(HWND h)
             top = top->parent;
         if (top != active_w)
             activate(top, 0);
+        if (top != active_w)            /* the foreground lock kept it inactive */
+            return NULL;
     }
     focus_w = w;
     if (o && W(oh))
@@ -1542,7 +1582,8 @@ EXPORT BOOL WINAPI DestroyWindow(HWND h)
         SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     if (!W(h))
         return TRUE;
-    if (was_active || active_w == w) {
+    /* hiding it above may have passed the activation on already */
+    if (active_w == w || (was_active && !active_w)) {
         struct wnd *n = w->owner;
         if (!n || !ISVIS(n))
             for (struct wnd *s = desktop->child; s; s = s->next)

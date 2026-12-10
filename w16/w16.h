@@ -151,6 +151,10 @@ static inline u32 arg_d(struct w16frame *f, int off) { return *(u32 *)(f->args +
 
 /* dos16.c: INT 21h of 16-bit code; CF out */
 int w16_int21(struct w16frame *f);
+/* DOS file handles (5-19) of 16-bit code, shared by INT 21h, KERNEL and LZ */
+HANDLE w16_file(u16 h);
+u16 w16_file_new(HANDLE w);         /* FFFFh (and w closed) when full or invalid */
+int w16_file_close(u16 h);
 
 /* kernel16.c */
 u16 w16_const_sel(u32 lin);

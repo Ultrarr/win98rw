@@ -65,7 +65,10 @@ void nc_metrics(struct wnd *w, RECT *client);   /* from wr */
 void calc_client(struct wnd *w, const RECT *old_wr, const RECT *old_cr, WINDOWPOS *pos);  /* w->cr by WM_NCCALCSIZE */
 void nc_paint(struct wnd *w);
 int hit_test(struct wnd *w, int x, int y);
-void activate(struct wnd *w, int mouse);
+#define ACT_CLICK 1                     /* activate(): by a mouse click (WA_CLICKACTIVE) */
+#define ACT_USER 2                      /* the user's own switch: past the foreground lock */
+void activate(struct wnd *w, int how);
+extern DWORD fg_input_pid, fg_input_ms; /* who got the last key or button, when (wnd.c) */
 void wnd_init(void);
 LRESULT wsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp);   /* USER32's own: gives up on a hung thread */
 /* with SendMessageTimeout's flags and time (INFINITE: none); 0 if it gave up */

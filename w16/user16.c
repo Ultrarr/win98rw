@@ -90,12 +90,15 @@ static u32 RegisterClass16(struct w16frame *f)
     w.lpszMenuName = NULL;
     segptr nm = *(const u32 *)(c + 22);
     w.lpszClassName = SELOF(nm) ? (const char *)w16_lin(nm) : (const char *)(u32)OFFOF(nm);
-    w.lpfnWndProc = w16_wp_thunk;
+    /* a 32-bit class's procedure that GetClassInfo gave (a superclass):
+     * the class keeps it, no 16-bit code in between */
+    WNDPROC p32 = w16_proc32_of(proc);
+    w.lpfnWndProc = p32 ? p32 : w16_wp_thunk;
     ATOM a = U(ATOM, RegisterClassA, (const WNDCLASSA *), &w);
     if (w16_trace)
         w16_log("RegisterClass %s proc %x: %x", SELOF(nm) ? w.lpszClassName : "#", proc, a);
-    if (!a)
-        return 0;
+    if (!a || p32)
+        return a;
     char cn[64];
     if (SELOF(nm))
         strncpy_(cn, w.lpszClassName, sizeof cn);
@@ -103,6 +106,40 @@ static u32 RegisterClass16(struct w16frame *f)
         snprintf_(cn, sizeof cn, "#%u", OFFOF(nm));
     w16_class_proc(cn, a, proc);
     return a;
+}
+
+/* GetClassInfo(inst, name, WNDCLASS16 FAR *): a class of the program or
+ * a system one; a 32-bit procedure as GetWindowLong(GWL_WNDPROC) gives it */
+static u32 GetClassInfo16(struct w16frame *f)
+{
+    segptr nm = D(f, 4);
+    u8 *o = (u8 *)P(f, 0);
+    const char *name = SELOF(nm) ? (const char *)w16_lin(nm) : (const char *)(u32)OFFOF(nm);
+    if (!o || !name)
+        return 0;
+    WNDCLASSA w;
+    if (!U(BOOL, GetClassInfoA, (HINSTANCE, LPCSTR, LPWNDCLASSA), GetModuleHandleA(NULL), name, &w) &&
+        !U(BOOL, GetClassInfoA, (HINSTANCE, LPCSTR, LPWNDCLASSA), NULL, name, &w))
+        return 0;
+    char cn[64];
+    if (SELOF(nm))
+        strncpy_(cn, name, sizeof cn);
+    else
+        snprintf_(cn, sizeof cn, "#%u", OFFOF(nm));
+    segptr p = w.lpfnWndProc == w16_wp_thunk ? w16_class_proc_of(cn) : 0;
+    if (!p)
+        p = w16_proc32_handle(w.lpfnWndProc);
+    *(u16 *)o = (u16)w.style;
+    *(u32 *)(o + 2) = p;
+    *(u16 *)(o + 6) = (u16)w.cbClsExtra;
+    *(u16 *)(o + 8) = (u16)w.cbWndExtra;
+    *(u16 *)(o + 10) = A(f, 8);
+    *(u16 *)(o + 12) = h16((u32)w.hIcon);
+    *(u16 *)(o + 14) = h16((u32)w.hCursor);
+    *(u16 *)(o + 16) = h16((u32)w.hbrBackground);
+    *(u32 *)(o + 18) = 0;
+    *(u32 *)(o + 22) = nm;
+    return 1;
 }
 
 static int coord(int v) { return v == (s16)0x8000 ? (int)CW_USEDEFAULT : v; }
@@ -1275,6 +1312,7 @@ static const struct w16entry user_e[] = {
     { 42, 4, "ShowWindow", ShowWindow16, 0 },
     { 53, 2, "DestroyWindow", DestroyWindow16, 0 },
     { 57, 4, "RegisterClass", RegisterClass16, 0 },
+    { 404, 10, "GetClassInfo", GetClassInfo16, 0 },
     { 59, 2, "SetActiveWindow", SetActiveWindow16, 0 },
     { 66, 2, "GetDC", GetDC16, 0 },
     { 68, 4, "ReleaseDC", ReleaseDC16, 0 },

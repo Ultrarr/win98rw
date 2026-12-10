@@ -140,6 +140,7 @@ struct proc {
     u8 state;
     u8 as_live;                 /* its address space still exists */
     u32 as, pid, exit_code, refs;
+    u32 parent;                 /* the pid of the process that started it (0: none) */
     HANDLE std_h[3];
     void *heap;
     struct module *mods, *exe;
@@ -191,6 +192,7 @@ struct thread {
     u8 waiting;                 /* in k32_wait: the kernel runs it only when woken */
     u32 alive_ms;               /* when it last looked for messages (W98RW_ThreadAlive) */
     u32 stack_h;                /* its own stack (CreateThread), freed when it ends */
+    u32 dr[6];                  /* DR0-DR3, DR6, DR7 as SetThreadContext left them (not in the CPU) */
     void *tls[TLS_SLOTS];
     struct teb teb __attribute__((aligned(16)));
 };

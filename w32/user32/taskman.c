@@ -174,7 +174,7 @@ static void open_window(void)
     fill();
     SetTimer(dlg, 1, 1000, NULL);
     ShowWindow(dlg, SW_SHOW);
-    SetForegroundWindow(dlg);
+    activate(W(dlg), ACT_USER);         /* Ctrl+Alt+Del: the user's, past the foreground lock */
     SetFocus(list);
 }
 

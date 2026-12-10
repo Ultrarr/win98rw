@@ -492,7 +492,7 @@ static u32 LZOpenFile16(struct w16frame *f)
     if (style & 0x0003) {               /* OF_WRITE / OF_READWRITE: not an LZ file */
         HANDLE h = CreateFileA(name, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, 0,
                                style & 0x1000 ? CREATE_ALWAYS : OPEN_EXISTING, 0, 0);
-        return h == INVALID_HANDLE_VALUE ? (u16)-1 : (u16)(u32)h;
+        return h == INVALID_HANDLE_VALUE ? (u16)-1 : w16_file_new(h);
     }
     HANDLE h = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
     if (h == INVALID_HANDLE_VALUE)
@@ -505,12 +505,12 @@ static u32 LZOpenFile16(struct w16frame *f)
 /* LZInit(DOS file handle): takes the open file */
 static u32 LZInit16(struct w16frame *f)
 {
-    HANDLE h = (HANDLE)(u32)A(f, 0);
+    HANDLE h = w16_file(A(f, 0));
     SetFilePointer(h, 0, 0, FILE_BEGIN);
     int i = lz_take(h);
     if (i < 0)
         return (u16)-5;
-    CloseHandle(h);
+    w16_file_close(A(f, 0));
     return (u16)(LZBASE + i);
 }
 
@@ -521,7 +521,7 @@ static u32 LZRead16(struct w16frame *f)    /* (h, buffer, count) */
     u32 n = A(f, 0);
     if (i < 0) {
         DWORD got = 0;
-        return o && ReadFile((HANDLE)(u32)A(f, 6), o, n, &got, 0) ? (u16)got : (u16)-1;
+        return o && ReadFile(w16_file(A(f, 6)), o, n, &got, 0) ? (u16)got : (u16)-1;
     }
     if (n > lz[i].len - lz[i].pos)
         n = lz[i].len - lz[i].pos;
@@ -536,7 +536,7 @@ static u32 LZSeek16(struct w16frame *f)    /* (h, offset, origin) */
     int i = lz_slot(A(f, 6));
     s32 off = (s32)D(f, 2);
     if (i < 0)
-        return SetFilePointer((HANDLE)(u32)A(f, 6), off, 0, A(f, 0));
+        return SetFilePointer(w16_file(A(f, 6)), off, 0, A(f, 0));
     s32 base = A(f, 0) == 1 ? (s32)lz[i].pos : A(f, 0) == 2 ? (s32)lz[i].len : 0;
     if (base + off < 0 || (u32)(base + off) > lz[i].len)
         return (u32)-7;                 /* LZERROR_BADVALUE */
@@ -548,7 +548,7 @@ static u32 LZClose16(struct w16frame *f)
 {
     int i = lz_slot(A(f, 0));
     if (i < 0) {
-        CloseHandle((HANDLE)(u32)A(f, 0));
+        w16_file_close(A(f, 0));
         return 0;
     }
     mem_free(lz[i].data);
@@ -560,12 +560,12 @@ static u32 LZClose16(struct w16frame *f)
 static u32 LZCopy16(struct w16frame *f)
 {
     u16 src = A(f, 2);
-    HANDLE dst = (HANDLE)(u32)A(f, 0);
+    HANDLE dst = w16_file(A(f, 0));
     int i = lz_slot(src);
     int own = 0;
     if (i < 0) {
-        SetFilePointer((HANDLE)(u32)src, 0, 0, FILE_BEGIN);
-        if ((i = lz_take((HANDLE)(u32)src)) < 0)
+        SetFilePointer(w16_file(src), 0, 0, FILE_BEGIN);
+        if ((i = lz_take(w16_file(src))) < 0)
             return (u32)-5;
         own = 1;
     }

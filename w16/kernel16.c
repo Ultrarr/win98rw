@@ -823,17 +823,9 @@ static u32 LocalSize16(struct w16frame *f)
 
 /* ------------------------------------------------------------ files */
 
-static HANDLE fh(u16 h) { return (HANDLE)(u32)h; }
+static HANDLE fh(u16 h) { return w16_file(h); }
 
-static u32 small_handle(HANDLE h)
-{
-    if (h == INVALID_HANDLE_VALUE || (u32)h > 0xFFFE) {
-        if (h != INVALID_HANDLE_VALUE)
-            CloseHandle(h);
-        return 0xFFFF;
-    }
-    return (u32)h;
-}
+static u32 small_handle(HANDLE h) { return w16_file_new(h); }
 
 static u32 rw(u16 h, void *buf, u32 n, int write)
 {
@@ -844,10 +836,24 @@ static u32 rw(u16 h, void *buf, u32 n, int write)
     return ok ? done : 0xFFFFFFFFu;
 }
 
-static u32 lread16(struct w16frame *f) { u32 r = rw(A(f, 6), P(f, 2), A(f, 0), 0); return r == 0xFFFFFFFFu ? 0xFFFF : r; }
-static u32 lwrite16(struct w16frame *f) { u32 r = rw(A(f, 6), P(f, 2), A(f, 0), 1); return r == 0xFFFFFFFFu ? 0xFFFF : r; }
-static u32 hread16(struct w16frame *f) { return rw(A(f, 8), P(f, 4), D(f, 0), 0); }
-static u32 hwrite16(struct w16frame *f) { return rw(A(f, 8), P(f, 4), D(f, 0), 1); }
+/* a count cut to what the buffer's selector reaches: Windows would
+ * fault on the selector's limit; here the read would land in the
+ * memory past the block (another program's heap, in the shared arena) */
+static u32 fit(segptr p, u32 n)
+{
+    u32 lim = w16_sel_limit(SELOF(p));
+    u32 room = OFFOF(p) <= lim ? lim - OFFOF(p) + 1 : 0;
+    if (n > room) {
+        w16_log("file I/O of %x bytes at %x:%x cut to %x (the end of the block)", n, SELOF(p), OFFOF(p), room);
+        n = room;
+    }
+    return n;
+}
+
+static u32 lread16(struct w16frame *f) { u32 r = rw(A(f, 6), P(f, 2), fit(D(f, 2), A(f, 0)), 0); return r == 0xFFFFFFFFu ? 0xFFFF : r; }
+static u32 lwrite16(struct w16frame *f) { u32 r = rw(A(f, 6), P(f, 2), fit(D(f, 2), A(f, 0)), 1); return r == 0xFFFFFFFFu ? 0xFFFF : r; }
+static u32 hread16(struct w16frame *f) { return rw(A(f, 8), P(f, 4), fit(D(f, 4), D(f, 0)), 0); }
+static u32 hwrite16(struct w16frame *f) { return rw(A(f, 8), P(f, 4), fit(D(f, 4), D(f, 0)), 1); }
 
 static u32 llseek16(struct w16frame *f)          /* (h, offset, origin) */
 {
@@ -1086,7 +1092,7 @@ static u32 GetVersionEx16(struct w16frame *f)
     return 1;
 }
 
-/* _lopen(path, mode) and _lclose(h): Win32 handles fit 16 bits here */
+/* _lopen(path, mode) and _lclose(h): DOS handles of dos16.c */
 static u32 lopen16(struct w16frame *f)
 {
     const char *path = P(f, 2);
@@ -1096,17 +1102,12 @@ static u32 lopen16(struct w16frame *f)
                     : INVALID_HANDLE_VALUE;
     if (w16_trace)
         w16_log("_lopen(%s, %x) -> %x", path ? path : "", mode, (u32)h);
-    if (h == INVALID_HANDLE_VALUE || (u32)h > 0xFFFE) {
-        if (h != INVALID_HANDLE_VALUE)
-            CloseHandle(h);
-        return 0xFFFF;
-    }
-    return (u32)h;
+    return w16_file_new(h);
 }
 
 static u32 lclose16(struct w16frame *f)
 {
-    return CloseHandle((HANDLE)(u32)A(f, 0)) ? 0 : 0xFFFF;
+    return w16_file_close(A(f, 0)) ? 0 : 0xFFFF;
 }
 
 /* one task per thread of the program (our choice: the thread id's low word, never 0) */

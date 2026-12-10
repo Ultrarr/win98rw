@@ -337,6 +337,16 @@ static u32 CreateBitmap16(struct w16frame *f)  /* (cx, cy, planes, bpp, bits): r
                       A(f, 4), P(f, 0)));
 }
 
+/* CreateDIBitmap(hdc, header, init, bits, info, usage): the structures
+ * are the same in Win16 and Win32; the bits of a huge block are one run
+ * of linear memory here */
+static u32 CreateDIBitmap16(struct w16frame *f)
+{
+    return h16((u32)G(HBITMAP, CreateDIBitmap, (HDC, const BITMAPINFOHEADER *, DWORD, const void *, const BITMAPINFO *, UINT),
+                      DC(f, 18), (const BITMAPINFOHEADER *)P(f, 14), D(f, 10), P(f, 6), (const BITMAPINFO *)P(f, 2),
+                      A(f, 0)));
+}
+
 static u32 CreateSolidBrush16(struct w16frame *f) { return h16((u32)G(HBRUSH, CreateSolidBrush, (COLORREF), D(f, 0))); }
 static u32 CreateHatchBrush16(struct w16frame *f)
 {
@@ -526,6 +536,7 @@ static const struct w16entry gdi_e[] = {
     { 45, 4, "SelectObject", SelectObject16, 0 },
     { 47, 8, "CombineRgn", CombineRgn16, 0 },
     { 48, 12, "CreateBitmap", CreateBitmap16, 0 },
+    { 442, 20, "CreateDIBitmap", CreateDIBitmap16, 0 },
     { 50, 4, "CreateBrushIndirect", CreateBrushIndirect16, 0 },
     { 51, 6, "CreateCompatibleBitmap", CreateCompatibleBitmap16, 0 },
     { 52, 2, "CreateCompatibleDC", CreateCompatibleDC16, 0 },
