@@ -25,8 +25,12 @@ as under Windows 98, and `DE00h` logs
 ## MS-DOS mode
 
 A program started from the desktop (the file manager, Start's Run) runs
-in a DOS window. When it asks for VCPI there (`DE00h`), the kernel holds
-it at that call (the VM is not scheduled, `vm_wants_vcpi`) and its window
+in a DOS window. When it asks for VCPI there (`DE00h`), the answer is
+84h (none) at once, as in a Windows 98 DOS box: many extenders (PMODE/W
+in Rayman) then use DPMI and never bother the user. The kernel notes the
+program (`vm_wants_vcpi`); if it starts a DPMI client the note goes. If
+it ends within 15 seconds of the question with the note still there, it
+most likely gave up for want of VCPI (Privateer's JEMM), and its window
 (`DOSPRMPT`) sees flag 40h in the screen header and asks the user:
 
 - **Yes**: the program is remembered (HKLM\Software\win98rw\DosMode,
@@ -35,8 +39,7 @@ it at that call (the VM is not scheduled, `vm_wants_vcpi`) and its window
   (registered message `W98RW_DosMode`). `AUTOEXEC.BAT` on `system.img`
   then runs it once (renamed `DOSMODE_.BAT`): `DOSMOUSE`, the program in
   its own folder, `DOSMOUSE /U`, and starts the desktop again;
-- **No**: the call answers 84h and the program goes on (most then say
-  they need VCPI and end). Until the program ends, its VM asks no more.
+- **No**: nothing more; the window stays.
 
 A remembered program goes this way at once (after a question whose "No"
 opens it in a window). The window's system menu has "MS-DOS mode
@@ -51,7 +54,7 @@ CD \PRIVATER
 PRIV
 ```
 
-The kernel's API: INT 2Fh AX=D90Fh, BX = the VM, CL = 0 no, 1 end the VM;
+The kernel's API: INT 2Fh AX=D90Fh, BX = the VM, CL = 0 seen (flag 40h goes), 1 end the VM;
 KERNEL32 exports `W98RW_DosVmVcpi(vm, end)`.
 
 ## Functions
@@ -144,6 +147,6 @@ directory over DE01h's page table) and back, with a page from the
 protected-mode entry and EBX kept, while the timer ticks; last a second
 VM, where VCPI is not there, nor in VM 1 while it runs.
 
-`DOSPRMPT /T` runs `VCPITEST /W` in its window: the program must wait at
-its question until the window answers no, then get 84h
-(`DOSPRMPT: a VCPI program waited in the window for its answer`).
+`DOSPRMPT /T` runs `VCPITEST /W` in its window: the program must get 84h
+at once and end, then the window must see flag 40h
+(`DOSPRMPT: a VCPI program got no VCPI in the window, then MS-DOS mode was offered`).

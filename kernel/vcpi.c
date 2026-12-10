@@ -312,11 +312,9 @@ u8 vcpi_call(struct regs *r)
     u8 al = (u8)r->eax;
     uptr esdi = ((r->v86_es & 0xFFFF) << 4) + (r->edi & 0xFFFF);
     if (!enabled()) {
-        if (al == 0 && vm_cur->dosbox && vm_cur->id != 1 && !vm_cur->vcpi_no && vmm_getenv_on()) {
-            vm_wants_vcpi(r);       /* a DOS window: it asks the user */
-            return 0xFF;
-        }
-        if (al == 0)
+        if (al == 0 && vm_cur->dosbox && vm_cur->id != 1 && vmm_getenv_on())
+            vm_wants_vcpi(r);       /* a DOS window: noted, the answer is no */
+        else if (al == 0)
             kprintf("vcpi: a program asks for VCPI where there is none (VM %u)\n", vm_cur->id);
         return 0x84;
     }

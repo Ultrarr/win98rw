@@ -43,8 +43,8 @@ EXPORT DWORD WINAPI W98RW_DisplayEvents(LPDWORD vm, LPDWORD focus)
  * text 2 full screen 4 changed 8 in a window 10h waits for full screen,
  * cursor column/row, cursor start/end line, start offset, VM id, mouse
  * flags: 1 a program uses INT 33h, 2 its cursor is shown; flag 20h: a
- * graphics mode shown in the window, W98RW_DosVmGraphics; 40h waits for
- * VCPI's answer; 80h starts a Windows program, W98RW_DosVmWinRequest) and the
+ * graphics mode shown in the window, W98RW_DosVmGraphics; 40h a program
+ * ended soon after it got no VCPI; 80h starts a Windows program, W98RW_DosVmWinRequest) and the
  * character/attribute pairs. Bytes stored, 0 if there is no such VM. */
 EXPORT DWORD WINAPI W98RW_DosVmScreen(DWORD vm, LPVOID buf, DWORD size)
 {
@@ -95,9 +95,9 @@ EXPORT DWORD WINAPI W98RW_DosVmPaste(DWORD vm, const BYTE *text, DWORD n)
     return cx;
 }
 
-/* A DOS VM whose program asked for VCPI waits (screen header flag 40h):
- * end = FALSE answers no (VCPI is not there, the program goes on),
- * TRUE ends the VM (the program is to run without the desktop). */
+/* A DOS VM whose program ended soon after it got no VCPI (screen header
+ * flag 40h): end = FALSE clears the flag, TRUE also ends the VM (the
+ * program is to run without the desktop). */
 EXPORT BOOL WINAPI W98RW_DosVmVcpi(DWORD vm, BOOL end)
 {
     return !d9(0xD90F, vm, end ? 1 : 0, 0, 0, NULL, NULL, NULL, NULL);
