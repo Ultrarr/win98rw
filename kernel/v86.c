@@ -163,7 +163,7 @@ int v86_trap(struct regs *r)
      * FFh. */
     kprintf("v86: VM %u: the program ends\n", vm_cur ? vm_cur->id : 0);
     vmouse_exit(vm_cur, vm_psp());
-    vm_cur->vcpi_no = 0;
+    vm_vcpi_end(vm_psp());
     lfn_exit(vm_psp());
     sndarb_exit(vm_cur, vm_psp());
     r->eax = 0x4CFFu;
