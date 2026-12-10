@@ -226,6 +226,8 @@ struct vmouse {
     u16 ev;                     /* events for the handler, not yet delivered */
     u16 ev_buttons;             /* buttons at the last event; s8 wheel with it */
     s8 ev_wheel;
+    u8 nq;                      /* more calls of the handler waiting, oldest first */
+    struct { u16 ev, buttons, x, y; } q[8];
     u32 cell, cell_saved, cell_drawn;   /* the text cursor's cell and its words */
     struct regs saved;          /* the VM, while the handler runs */
 };

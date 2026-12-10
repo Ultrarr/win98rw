@@ -2591,6 +2591,12 @@ EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
         }
     }
     icons_end(pid);                 /* the icons from its EXE and DLLs */
+    /* its 256-colour palette goes out of the hardware with it */
+    static int (WINAPI *pal_end)(DWORD);
+    if (!pal_end)
+        pal_end = (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiPaletteProcessEnd");
+    if (pal_end && pal_end(pid))
+        RedrawWindow(desktop->h, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
 }
 
 /* KERNEL32: thread tid ends and its process goes on. Its windows are
