@@ -9,7 +9,8 @@
  * up to 64 characters); else the primary one does (d-characters, ";1"
  * and a lone trailing dot dropped). Names that are not 8.3 get an alias
  * "BASIS~n.EXT", n counting the earlier names in the directory with the
- * same basis (our choice). The volume is read only.
+ * same basis (our choice); 8.3 names in mixed case ("Dune") get their
+ * upper-case form ("DUNE"). The volume is read only.
  *
  * Blocks are read through IOS (ios_vrp_io) on the volume's VRP; a few
  * recent ones are kept. */
@@ -210,7 +211,12 @@ static int walk_dir(struct ivol *v, u32 extent, u32 size, visit_fn fn, void *ctx
             u16 upn[66];
             for (u32 k = 0; k <= e.n; k++)
                 upn[k] = up(e.name[k]);
-            if (!is83(upn, e.n) || !ueq(upn, e.name)) {
+            if (is83(upn, e.n) && !ueq(upn, e.name)) {
+                /* 8.3 but not upper case (Joliet "Dune"): the alias is
+                 * the name in upper case, with no numeric tail, as
+                 * Windows 9x gives such names */
+                memcpy(alias, upn, (e.n + 1) * sizeof *upn);
+            } else if (!is83(upn, e.n)) {
                 u16 b6[7], ext[4];
                 basis(&e, b6, ext);
                 u32 same = 1;

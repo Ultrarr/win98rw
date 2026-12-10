@@ -1903,6 +1903,21 @@ int vm_int2f(struct regs *r)
         vm_yield(r);
         return 1;
     }
+    if ((ax == 0x1600 || ax == 0x160A) && vm_cur && vm_cur->id != 1) {
+        /* a DOS VM runs under Windows 98 (4.10, enhanced mode), as its
+         * programs see in a Windows 98 DOS box: setup programs then
+         * write their Windows shortcuts. VM 1 (the desktop's, or a program
+         * that runs without it) answers as plain DOS. */
+        if (ax == 0x1600)
+            SET16(r->eax, 0x0A04);
+        else {
+            SET16(r->eax, 0);
+            SET16(r->ebx, 0x040A);
+            SET16(r->ecx, 3);
+        }
+        v86_iret(r);
+        return 1;
+    }
     if ((ax >> 8) != 0xD9)
         return 0;
     switch (ax & 0xFF) {

@@ -153,6 +153,7 @@ int mm_pte_is_out(u32 pte);
 int mm_user_access(uptr lin, int write);    /* a mapped page ring 3 may read (write) */
 int mm_user_ok(uptr lin, u32 n, int write);  /* n bytes of a program's memory (none: yes) */
 u32 mm_user_share(uptr lin, u32 len);       /* system pages ring 3 may use (Win9x arena) */
+void mm_user_unshare(uptr lin, u32 len);    /* ... and no longer */
 
 /* heap.c */
 void *heap_alloc(u32 n, int zero);
