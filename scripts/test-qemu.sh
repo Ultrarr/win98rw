@@ -555,13 +555,15 @@ fi
 if want system && [[ -z $profiles || " $profiles " == *" pentium3 "* ]]; then
     name=system-tests-pentium3-64m log="$logs/system-tests-pentium3-64m.log" img="$logs/system-tests.img"
     cp "$b/system.img" "$img"
-    printf '%s\r\n' '@ECHO OFF' 'PATH C:\WINDOWS;C:\TESTS;C:\' 'SET BLASTER=A220 I5 D1 H5 P330 T6' 'C:\WINDOWS\W98RW /T' \
+    # the loader from FDCONFIG.SYS as on the system disk, with /T
+    printf 'FILES=40\r\nBUFFERS=20\r\nLASTDRIVE=Z\r\nINSTALL=C:\\WINDOWS\\W98RW.COM /T\r\nSHELL=C:\\COMMAND.COM C:\\ /E:512 /P\r\n' > "$logs/FDCONFIG.SYS"
+    printf '%s\r\n' '@ECHO OFF' 'PATH C:\WINDOWS;C:\TESTS;C:\' 'SET BLASTER=A220 I5 D1 H5 P330 T6' \
         'W32RUN C:\TESTS\W32TEST /T' 'W32RUN C:\TESTS\TTTEST /T' 'W32RUN C:\TESTS\GUITEST /T' 'W32RUN C:\TESTS\DXTEST /T' 'W32RUN C:\TESTS\D3DTEST /T' \
         'W32RUN C:\TESTS\D3D8TEST /T' 'W32RUN C:\TESTS\D3D9TEST /T' 'W32RUN C:\TESTS\RMTEST /T' 'W32RUN C:\TESTS\AVITEST /T' \
         'W32RUN C:\TESTS\QZTEST /T' 'W32RUN C:\TESTS\COMTEST /T' 'W32RUN C:\TESTS\APPTEST /T' 'W32RUN C:\WINDOWS\REGEDIT /T' \
         'C:\DONE' > "$logs/AUTOEXEC.BAT"
-    mcopy -o -i "$img@@32256" "$logs/AUTOEXEC.BAT" "$b/DONE.COM" ::/
-    rm -f "$logs/AUTOEXEC.BAT"
+    mcopy -o -i "$img@@32256" "$logs/AUTOEXEC.BAT" "$logs/FDCONFIG.SYS" "$b/DONE.COM" ::/
+    rm -f "$logs/AUTOEXEC.BAT" "$logs/FDCONFIG.SYS"
     timeout 200 "$qemu" -cpu pentium3 -m 64 -display none -no-reboot \
         -nic none -monitor none -serial none \
         -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \

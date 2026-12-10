@@ -114,12 +114,15 @@ img="$b/system.img"
 mkdisk "$img" "$mb" WIN98RW
 c="$img@@$(( spt * 512 ))"
 
-printf 'FILES=40\r\nBUFFERS=20\r\nLASTDRIVE=Z\r\nSHELL=C:\\COMMAND.COM C:\\ /E:512 /P\r\n' > "$tmp/FDCONFIG.SYS"
-# Straight into the shell; if the loader refuses to start (wrong CPU
-# build, too little memory), the DOS prompt stays. F5 at FreeDOS's
-# "Starting" skips FDCONFIG.SYS and AUTOEXEC.BAT, F8 asks line by line.
-printf '%s\r\n' '@ECHO OFF' 'PATH C:\WINDOWS;C:\TESTS;C:\' 'C:\WINDOWS\W98RW' 'IF ERRORLEVEL 1 GOTO END' \
-    'C:\WINDOWS\W32RUN C:\WINDOWS\SHELL.EXE' ':END' > "$tmp/AUTOEXEC.BAT"
+# W98RW goes resident from FDCONFIG.SYS (INSTALL=), before the shell:
+# COMMAND.COM then finds XMS and swaps itself out while a program runs,
+# so it keeps 2 KiB of conventional memory instead of 70 KiB in every DOS
+# window (Dune II needs about 530 KiB free). If the loader refuses to
+# start (wrong CPU build, too little memory), W32RUN says so and the DOS
+# prompt stays. F5 at FreeDOS's "Starting" skips FDCONFIG.SYS and
+# AUTOEXEC.BAT, F8 asks line by line.
+printf 'FILES=40\r\nBUFFERS=20\r\nLASTDRIVE=Z\r\nINSTALL=C:\\WINDOWS\\W98RW.COM\r\nSHELL=C:\\COMMAND.COM C:\\ /E:512 /P\r\n' > "$tmp/FDCONFIG.SYS"
+printf '%s\r\n' '@ECHO OFF' 'PATH C:\WINDOWS;C:\TESTS;C:\' 'C:\WINDOWS\W32RUN C:\WINDOWS\SHELL.EXE' > "$tmp/AUTOEXEC.BAT"
 mcopy -i "$c" "$tmp/FDCONFIG.SYS" "$tmp/AUTOEXEC.BAT" ::/
 mmd -i "$c" ::/WINDOWS ::/TESTS
 mcopy -i "$c" "${sys[@]/#/$b/}" "$root/apps/fm/FM.INI" "$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT" ::/WINDOWS/
