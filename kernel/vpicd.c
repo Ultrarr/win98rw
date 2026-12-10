@@ -155,12 +155,15 @@ int vpicd_hw_int(u32 irq, int in_vm)
         return 1;
     }
     if (!q->on && owner[irq] == vm_cur && in_vm && !(vm_cur->visr & (1u << irq)) &&
-        (!vm_frame || dpmi_vif(vm_frame)))
+        (!vm_frame || dpmi_vif(vm_frame)) && !vm_busy_above(vm_cur, irq))
         return 0;                   /* the owner runs: straight in, as in VM 1 */
     if (!q->on && owner[irq]) {
-        /* An owned IRQ while another VM (or ring 0) runs: masked until
-         * the owner's virtual EOI, so it never stays in service at the
-         * real PIC meanwhile. */
+        /* An owned IRQ while another VM (or ring 0) runs, or while the
+         * owner is in the handler of a more urgent virtual line (its
+         * timer tick, which a real PIC would let finish first: the
+         * handler's EOI ends the tick, not this IRQ): masked until the
+         * owner's virtual EOI, so it never stays in service at the real
+         * PIC meanwhile. */
         q->in_phys = 1;
         set_hw(q);
         phys_eoi(irq);
