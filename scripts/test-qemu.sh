@@ -560,8 +560,10 @@ if want system && [[ -z $profiles || " $profiles " == *" pentium3 "* ]]; then
         'W32RUN C:\TESTS\D3D8TEST /T' 'W32RUN C:\TESTS\D3D9TEST /T' 'W32RUN C:\TESTS\RMTEST /T' 'W32RUN C:\TESTS\AVITEST /T' \
         'W32RUN C:\TESTS\QZTEST /T' 'W32RUN C:\TESTS\COMTEST /T' 'W32RUN C:\TESTS\APPTEST /T' 'W32RUN C:\WINDOWS\REGEDIT /T' \
         'C:\DONE' > "$logs/AUTOEXEC.BAT"
-    mcopy -o -i "$img@@32256" "$logs/AUTOEXEC.BAT" "$b/DONE.COM" ::/
-    rm -f "$logs/AUTOEXEC.BAT"
+    # the loader with /T from AUTOEXEC.BAT, not from FDCONFIG.SYS's INSTALL=
+    mtype -i "$img@@32256" ::/FDCONFIG.SYS | grep -v '^INSTALL=' > "$logs/FDCONFIG.SYS"
+    mcopy -o -i "$img@@32256" "$logs/AUTOEXEC.BAT" "$logs/FDCONFIG.SYS" "$b/DONE.COM" ::/
+    rm -f "$logs/AUTOEXEC.BAT" "$logs/FDCONFIG.SYS"
     timeout 200 "$qemu" -cpu pentium3 -m 64 -display none -no-reboot \
         -nic none -monitor none -serial none \
         -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
