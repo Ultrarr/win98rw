@@ -29,6 +29,7 @@ struct surf {
 /* the display (disp.c) */
 extern struct surf screen;
 extern RGBQUAD screen_pal[256];
+void disp_default_pal(void);
 extern u32 screen_pal_gen;
 extern int screen_ready;
 extern u8 font16[256 * 16], font8[256 * 8];

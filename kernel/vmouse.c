@@ -160,6 +160,7 @@ static void defaults(struct vm *v)
     m->sens[0] = m->sens[1] = m->sens[2] = 50;
     m->thresh = 64;
     m->ev = 0;
+    m->nq = 0;
     m->owner_psp = 0;
 }
 
@@ -180,11 +181,28 @@ static void clamp(struct vm *v)
     if (m->y > y1) m->y = (s16)y1;
 }
 
+/* An event for the handler. Motion merges with motion that waits, but a
+ * button that went down or up gets a call of its own, with the buttons and
+ * the position as they were then: a program whose handler only keeps BX
+ * (Dungeon Keeper's DOS setup) would otherwise see a quick click, whose
+ * press and release both came before the handler could run, as no click.
+ * A real driver calls the handler from the mouse interrupt, once each. */
 static void event(struct vm *v, u16 what)
 {
     struct vmouse *m = M(v);
-    if ((m->h_off || m->h_seg) && (what & m->h_mask))
-        m->ev |= what & m->h_mask;
+    if (!(m->h_off || m->h_seg) || !(what & m->h_mask))
+        return;
+    what &= m->h_mask;
+    if (m->nq && (((m->q[m->nq - 1].ev | what) & ~1u) == 0 || m->nq == sizeof m->q / sizeof m->q[0])) {
+        m->q[m->nq - 1].ev |= what;     /* motion after motion, or no room */
+    } else {
+        m->q[m->nq].ev = what;
+        m->nq++;
+    }
+    m->q[m->nq - 1].buttons = m->buttons;
+    m->q[m->nq - 1].x = px(v);
+    m->q[m->nq - 1].y = py(v);
+    m->ev = 1;                          /* something waits */
 }
 
 /* a new position (virtual coordinates) with its motion in mickeys */
@@ -211,6 +229,7 @@ static void set_buttons(struct vm *v, u8 b, s8 wheel)
     for (u32 i = 0; i < 3; i++) {
         u8 bit = (u8)(1u << i);
         if ((b ^ m->buttons) & bit) {
+            m->buttons ^= bit;          /* the handler gets the buttons after this change */
             if (b & bit) {
                 m->press_n[i]++;
                 m->press_x[i] = px(v);
@@ -312,6 +331,7 @@ void vmouse_exit(struct vm *v, u16 psp)
     if ((m->h_off || m->h_seg) && m->h_seg >= psp) {
         m->h_off = m->h_seg = m->h_mask = 0;
         m->ev = 0;
+        m->nq = 0;
     }
     if (m->used && m->owner_psp == psp)
         defaults(v);
@@ -399,6 +419,7 @@ static void int33(struct regs *r)
         m->h_off = dx;
         m->h_seg = (u16)r->v86_es;
         m->ev = 0;
+        m->nq = 0;
         break;
     case 0x0F:                          /* mickeys per 8 coordinates */
         if (cx) m->ratio_x = cx;
@@ -426,6 +447,7 @@ static void int33(struct regs *r)
         m->h_off = dx;
         m->h_seg = (u16)r->v86_es;
         m->ev = 0;
+        m->nq = 0;
         SET16(r->ecx, om);
         SET16(r->edx, oo);
         r->v86_es = os;
@@ -512,8 +534,9 @@ int vmouse_deliver(struct regs *r)
     struct vmouse *m = M(v);
     if (!m->ev || m->in_handler || !ready || !(r->eflags & EFL_VM) || !(r->eflags & EFL_IF))
         return 0;
-    if (!m->h_off && !m->h_seg) {
+    if ((!m->h_off && !m->h_seg) || !m->nq) {
         m->ev = 0;
+        m->nq = 0;
         return 0;
     }
     m->saved = *r;
@@ -522,15 +545,18 @@ int vmouse_deliver(struct regs *r)
     poke16(st + sp, done_off);
     poke16(st + (u16)(sp + 2), stub_seg);
     r->esp = (r->esp & 0xFFFF0000u) | sp;
-    SET16(r->eax, m->ev);
-    SET16(r->ebx, m->buttons | (u16)((u8)m->ev_wheel << 8));
-    SET16(r->ecx, px(v));
-    SET16(r->edx, py(v));
+    SET16(r->eax, m->q[0].ev);
+    SET16(r->ebx, m->q[0].buttons | (u16)((u8)m->ev_wheel << 8));
+    SET16(r->ecx, m->q[0].x);
+    SET16(r->edx, m->q[0].y);
     SET16(r->esi, m->raw_x);
     SET16(r->edi, m->raw_y);
     r->cs = m->h_seg;
     r->eip = m->h_off;
-    m->ev = 0;
+    m->nq--;
+    for (u32 i = 0; i < m->nq; i++)
+        m->q[i] = m->q[i + 1];
+    m->ev = m->nq != 0;                 /* the next call when the VM runs again */
     m->ev_wheel = 0;
     m->in_handler = 1;
     return 1;

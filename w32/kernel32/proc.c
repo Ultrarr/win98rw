@@ -664,6 +664,7 @@ static void proc_end(struct proc *p, u32 code)
     api_proc_end(p);
     p->exit_code = code;
     p->state = P_DONE;
+    obj_wake();                         /* its handle is signalled now */
     if (p->env_own)
         HeapFree(W98RW_SharedHeap(), 0, p->env);
     p->env_own = 0;
