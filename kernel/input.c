@@ -174,6 +174,13 @@ int input_kbd_byte(u8 b)
     return 0;
 }
 
+/* a byte the kernel took for itself (vm.c's hot keys): no key event, and
+ * an E0h before it prefixes nothing else */
+void input_kbd_skip(void)
+{
+    pfx_e0 = 0;
+}
+
 /* IRQ 0: a test press of Ctrl+Alt+Del (415h) that is due */
 void input_timer(void)
 {

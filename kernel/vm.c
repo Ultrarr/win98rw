@@ -1164,8 +1164,12 @@ static int hotkey(u8 b)
         mod_alt = !(b & 0x80);
     if (make == 0x1C && mod_alt && !mod_ctrl && owner && vm_focus != owner && vm_focus->dosbox) {
         /* Alt+Enter: back into the window (graphics modes stay full screen) */
-        if (!(b & 0x80) && (text_mode(vm_focus) || vvga_can_capture(vm_focus)))
+        if (!(b & 0x80) && (text_mode(vm_focus) || vvga_can_capture(vm_focus))) {
+            /* Alt goes up on the desktop's side: the VM sees it go up now */
+            kq_push(vm_focus, 0xB8);
+            vm_focus->kbd_pending = 1;
             set_focus(owner, 1);
+        }
         return 1;
     }
     if (!mod_ctrl || !mod_alt || make < 0x3B || make > 0x42)
@@ -1203,10 +1207,12 @@ static int kbd_fetch(struct vm *f)
     if ((inb(0x64) & 0x21) != 0x01)
         return 0;
     u8 b = inb(0x60);
+    if (hotkey(b)) {
+        input_kbd_skip();           /* nor a key for the desktop's queue (input.c) */
+        return 0;
+    }
     if (input_kbd_byte(b))
         b = cad_taken();
-    if (hotkey(b))
-        return 0;
     kq_push(f, b);
     return 1;
 }
@@ -1277,10 +1283,15 @@ void vm_irq1(struct regs *r)
     }
     u8 b = inb(0x60);
     outb(0x20, 0x61);
+    if (hotkey(b)) {
+        /* Alt+Enter or Ctrl+Alt+Fn: the desktop must not see the key go
+         * down either, or USER32 would send it on to the window that has
+         * just got the VM back, and Alt+Enter would go full screen again */
+        input_kbd_skip();
+        return;
+    }
     if (input_kbd_byte(b))
         b = cad_taken();
-    if (hotkey(b))
-        return;
     kq_push(f, b);
     f->kbd_pending = 1;
     if (f != v && vm_switchable(0xFF) && eligible(f))
@@ -1996,6 +2007,26 @@ int vm_int10(struct regs *r)
             *inst_ptr(v, 0x449) = m;
             *inst_ptr(v, 0x44A) = 40;
             *inst_ptr(v, 0x44C) = 0x08;
+        }
+        r->eip = (r->eip & 0xFFFF0000u) | ((r->eip + 2) & 0xFFFF);
+        return 1;
+    }
+    if ((ax >> 8) == 0x05 && !vvga_on(v)) {
+        /* the display page of a text mode. The BIOS would also move the
+         * card's own display start (SeaVGABIOS writes QEMU's VBE offset
+         * registers), shifting the desktop: set what it sets in the VM */
+        u8 pg = (u8)ax;
+        if (pg < 8) {
+            u32 size = *inst_ptr(v, 0x44C) | (u32)*inst_ptr(v, 0x44D) << 8;
+            u32 start = (pg * size) & 0xFFFF, cols = *inst_ptr(v, 0x44A);
+            u32 at = start / 2 + *inst_ptr(v, 0x451 + pg * 2u) * cols + *inst_ptr(v, 0x450 + pg * 2u);
+            *inst_ptr(v, 0x44E) = (u8)start;
+            *inst_ptr(v, 0x44F) = (u8)(start >> 8);
+            *inst_ptr(v, 0x462) = pg;
+            v->crtc[0x0C] = (u8)(start >> 9);
+            v->crtc[0x0D] = (u8)(start >> 1);
+            v->crtc[0x0E] = (u8)(at >> 8);
+            v->crtc[0x0F] = (u8)at;
         }
         r->eip = (r->eip & 0xFFFF0000u) | ((r->eip + 2) & 0xFFFF);
         return 1;

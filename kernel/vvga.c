@@ -415,6 +415,34 @@ int vvga_kfault(uptr cr2, u32 err)
     return 1;
 }
 
+/* Does lin..lin+n of the current VM reach its planar video memory? Then a
+ * copy into it by the kernel (a file read) must go through vvga_kwrite:
+ * the page vvga_kfault lends has one plane's bytes only, and a byte the
+ * file gives that equals that plane would never reach the other planes. */
+int vvga_planar(uptr lin, u32 n)
+{
+    struct vm *v = vm_cur;
+    struct vvga *g = v ? v->vga : NULL;
+    return g && g->on && v != vm_focus && (g->kind == K_P16 || g->kind == K_X) &&
+           lin < 0xB0000 && lin + n > 0xA0000;
+}
+
+/* the kernel's copy of n bytes to lin, a byte at a time through the VGA's
+ * write logic where it lands in A0000h-AFFFFh, as the CPU's REP MOVSB */
+void vvga_kwrite(uptr lin, const u8 *src, u32 n)
+{
+    struct vm *v = vm_cur;
+    struct vvga *g = v->vga;
+    kflush(v, g);
+    for (u32 i = 0; i < n; i++, lin++) {
+        if (lin >= 0xA0000 && lin < 0xB0000)
+            vga_wr(g, (u32)(lin - 0xA0000), src[i]);
+        else
+            *(u8 *)lin = src[i];
+    }
+    g->dirty = 1;
+}
+
 static void kflush(struct vm *v, struct vvga *g)
 {
     if (!g->kmask)

@@ -75,6 +75,7 @@ u32 mm_top_frame(void);
 u32 mm_lin_to_phys(uptr lin);                /* ~0 if not mapped */
 int mm_frame_is_ram(u32 f);
 u32 frame_alloc_contig(u32 n);              /* 0 if no run of n frames */
+u32 frame_alloc_xms(u32 n);                 /* same, low in the top free run */
 void frame_free_contig(u32 phys, u32 n);
 u32 mm_largest_free_run(void);
 void mm_map_vm(uptr lin, u32 phys);
@@ -342,6 +343,8 @@ void vvga_free(struct vm *v);
 void vvga_map(struct vm *v, u32 scratch);   /* its A0000h pages, while not on the screen */
 int vvga_fault(struct regs *r, uptr cr2);   /* #PF in planar video memory */
 int vvga_pm_fault(struct regs *r, uptr cr2);   /* the same from a DPMI client: full screen */
+int vvga_planar(uptr lin, u32 n);           /* lin..+n is a windowed VM's planar video memory */
+void vvga_kwrite(uptr lin, const u8 *src, u32 n);  /* the kernel's copy there, through the write logic */
 int vvga_kfault(uptr cr2, u32 err);         /* the same, from kernel code serving the VM */
 int vvga_int10(struct regs *r);             /* the BIOS in a virtual graphics mode */
 u32 vvga_in(struct vm *v, u16 port);
@@ -497,6 +500,7 @@ void kdrv_client_gone(void);
 void kdrv_suspend(void);                    /* a DOS program takes the machine (dpmi.c) */
 void kdrv_resume(void);
 /* input.c: keyboard and mouse queues for DirectInput (vendor API 410h-41Fh) */
+void input_kbd_skip(void);                 /* the kernel took a key byte (hot keys) */
 int input_kbd_byte(u8 b);                   /* a keyboard byte the focused VM gets; 1: Ctrl+Alt+Del, taken */
 void input_timer(void);                     /* from IRQ 0 */
 extern int input_cad_armed;                 /* a Win32 thread waits for Ctrl+Alt+Del */
