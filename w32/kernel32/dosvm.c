@@ -94,6 +94,14 @@ EXPORT DWORD WINAPI W98RW_DosVmPaste(DWORD vm, const BYTE *text, DWORD n)
     return cx;
 }
 
+/* A DOS VM whose program asked for VCPI waits (screen header flag 40h):
+ * end = FALSE answers no (VCPI is not there, the program goes on),
+ * TRUE ends the VM (the program is to run without the desktop). */
+EXPORT BOOL WINAPI W98RW_DosVmVcpi(DWORD vm, BOOL end)
+{
+    return !d9(0xD90F, vm, end ? 1 : 0, 0, 0, NULL, NULL, NULL, NULL);
+}
+
 /* Full screen or back into the window. The screen must be in text mode 3,
  * or, for a VM in a graphics mode in its window, in that mode (the BIOS's
  * mode set without clearing, AL bit 7). */

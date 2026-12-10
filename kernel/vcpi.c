@@ -94,10 +94,15 @@ static int is_owned(u32 phys)
     return f < MAX_FRAMES && (owned[f / 32] >> (f % 32) & 1);
 }
 
-static int enabled(void)
+static int vmm_getenv_on(void)
 {
     const char *e = vmm_getenv("W98RW_VCPI");
-    if (e && (e[0] | 0x20) == 'o' && (e[1] | 0x20) == 'f')
+    return !(e && (e[0] | 0x20) == 'o' && (e[1] | 0x20) == 'f');
+}
+
+static int enabled(void)
+{
+    if (!vmm_getenv_on())
         return 0;
     return vm_cur->id == 1 && vm_count == 1 && !dpmi_vm_client(vm_cur);
 }
@@ -307,6 +312,10 @@ u8 vcpi_call(struct regs *r)
     u8 al = (u8)r->eax;
     uptr esdi = ((r->v86_es & 0xFFFF) << 4) + (r->edi & 0xFFFF);
     if (!enabled()) {
+        if (al == 0 && vm_cur->dosbox && vm_cur->id != 1 && !vm_cur->vcpi_no && vmm_getenv_on()) {
+            vm_wants_vcpi(r);       /* a DOS window: it asks the user */
+            return 0xFF;
+        }
         if (al == 0)
             kprintf("vcpi: a program asks for VCPI where there is none (VM %u)\n", vm_cur->id);
         return 0x84;

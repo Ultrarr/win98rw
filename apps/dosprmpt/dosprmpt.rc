@@ -17,6 +17,11 @@ BEGIN
     IDS_DOS_STILL_RUNNING,  "The DOS session is still running. Type EXIT in it to end it?"
     IDS_DOS_CANNOT_START,   "Could not start a DOS session."
     IDS_DOS_NEEDS_W98RW,    "MS-DOS Prompt needs win98rw."
+    IDS_DOS_VCPI_ASK,       "%s needs MS-DOS mode (VCPI): it cannot run next to the desktop.\n\nClose all programs and run it without the desktop? The desktop comes back when it ends, and win98rw starts it this way from now on."
+    IDS_DOS_MODE_ASK,       "%s is set to run in MS-DOS mode: all programs close, it runs without the desktop, and the desktop comes back when it ends.\n\nContinue? (No opens it in a window.)"
+    IDS_DOS_VCPI_NO_PROG,   "This program needs MS-DOS mode (VCPI), which a DOS window cannot give it. Start it from the file manager, or shut the desktop down (Start, Shut Down) and run it from DOS."
+    IDS_DOS_MODE_ITEM,      "MS-DOS mode (without the desktop)"
+    IDS_DOS_MODE_NO_SHELL,  "The program runs when the desktop is shut down (Start, Shut Down)."
 END
 
 LANGUAGE 0x19, 0x01
@@ -30,4 +35,9 @@ BEGIN
     IDS_DOS_STILL_RUNNING,  "Сеанс DOS еще работает. Завершить его командой EXIT?"
     IDS_DOS_CANNOT_START,   "Не удалось запустить сеанс DOS."
     IDS_DOS_NEEDS_W98RW,    "Для сеанса MS-DOS нужна система win98rw."
+    IDS_DOS_VCPI_ASK,       "Программе %s нужен режим MS-DOS (VCPI): рядом с рабочим столом она работать не может.\n\nЗакрыть все программы и запустить ее без рабочего стола? Когда она завершится, рабочий стол вернется, а win98rw и дальше будет запускать ее так."
+    IDS_DOS_MODE_ASK,       "Программа %s настроена на запуск в режиме MS-DOS: все программы закроются, она запустится без рабочего стола, а после ее завершения рабочий стол вернется.\n\nПродолжить? (Кнопка «Нет» откроет ее в окне.)"
+    IDS_DOS_VCPI_NO_PROG,   "Этой программе нужен режим MS-DOS (VCPI), которого в окне DOS нет. Запустите ее из файлового менеджера или завершите работу рабочего стола («Пуск», «Завершение работы») и запустите ее из DOS."
+    IDS_DOS_MODE_ITEM,      "Режим MS-DOS (без рабочего стола)"
+    IDS_DOS_MODE_NO_SHELL,  "Программа запустится, когда рабочий стол завершит работу («Пуск», «Завершение работы»)."
 END

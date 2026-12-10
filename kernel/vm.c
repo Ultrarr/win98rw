@@ -480,7 +480,7 @@ static int gate_open(struct vm *v, u8 fn)
 
 static int eligible(struct vm *v)
 {
-    if ((v->wants_full && v != vm_focus) || v->suspended)
+    if ((v->wants_full && v != vm_focus) || v->suspended || v->wants_vcpi)
         return 0;
     switch (v->state) {
     case VM_READY:
@@ -1372,6 +1372,7 @@ static void vm_exit(struct regs *r)
     vpicd_vm_gone(v);
     v->state = VM_ZOMBIE;
     v->wants_full = 0;
+    v->wants_vcpi = v->vcpi_no = 0;
     vm_count--;
     if (owner && v->dosbox) {
         owner_ev |= EV_ENDED;
@@ -1423,7 +1424,23 @@ int vm_close(struct vm *v)
         return 0;
     v->close_req = 1;
     v->suspended = 0;
+    v->wants_vcpi = 0;
     return 1;
+}
+
+/* VCPI asked for in a DOS window (vcpi.c): there is none next to the
+ * desktop, but its program may run without it. The VM waits, not
+ * scheduled, at the INT 67h call (r is left at the call, which comes
+ * again); its window sees flag 40h in the screen header and answers with
+ * AL=0Fh: no (the call then answers 84h), or end the VM. */
+void vm_wants_vcpi(struct regs *r)
+{
+    struct vm *v = vm_cur;
+    if (!v->wants_vcpi)
+        kprintf("vcpi: VM %u asks for VCPI: its window decides\n", v->id);
+    v->wants_vcpi = 1;
+    wake_input_waiters();
+    vm_yield(r);
 }
 
 /* ------------------------------------------------- DOS windows (API) */
@@ -1506,7 +1523,7 @@ static u32 api_screen(struct vm *t, u8 *dst, u32 size)
         mm_set_vm_pt(vm_cur->pt);   /* drop TLB entries with the dirty bit */
     if (gfx)
         changed = vvga_changed(t);  /* the picture is read with AL=0Eh */
-    seen[0] = mode; seen[1] = (u8)cols; seen[2] = (u8)rows; seen[3] = 1;
+    seen[0] = mode; seen[1] = (u8)cols; seen[2] = (u8)rows; seen[3] = (u8)(1 | t->wants_vcpi << 1);
     memcpy(seen + 4, c + 0x0A, 6);
     seen[10] = t == vm_focus; seen[11] = (u8)(t->wants_full | vmouse_flags(t) << 1);
     for (u32 i = 0; i < sizeof seen; i++)
@@ -1521,7 +1538,8 @@ static u32 api_screen(struct vm *t, u8 *dst, u32 size)
     h[1] = (u8)cols;
     h[2] = (u8)rows;
     h[3] = (text_mode(t) ? 1 : 0) | (t == vm_focus ? 2 : 0) | (changed ? 4 : 0) |
-           (t->dosbox ? 8 : 0) | (t->wants_full ? 0x10 : 0) | (gfx ? 0x20 : 0);
+           (t->dosbox ? 8 : 0) | (t->wants_full ? 0x10 : 0) | (gfx ? 0x20 : 0) |
+           (t->wants_vcpi ? 0x40 : 0);
     h[4] = (u8)(pos % cols);
     h[5] = (u8)(pos / cols < 255 ? pos / cols : 255);
     h[6] = c[0x0A];
@@ -1673,6 +1691,18 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
         if (t != vm_focus)
             return 0;
         return owner && set_focus(owner, 1) ? 0 : 8;
+    case 0x0F:                      /* a VM waiting for VCPI (vm_wants_vcpi): CL=0 no, 1 end it */
+        if (!t || t->id == 1 || !t->wants_vcpi)
+            return 6;
+        if (r->ecx & 1) {
+            kprintf("vm: VM %u ends: its program runs without the desktop\n", t->id);
+            vm_close(t);
+            t->vcpi_no = 1;         /* its call answers no while it goes */
+        } else {
+            t->wants_vcpi = 0;
+            t->vcpi_no = 1;
+        }
+        return 0;
     case 0x09:
         if (!(r->ecx & 1)) {
             if (owner != vm_cur)
@@ -1835,6 +1865,9 @@ int vm_int10(struct regs *r)
  *   AL=0E BX=VM in a window in a graphics mode, ES:DI=buffer, CX=size,
  *         DX bit 0 = only if it changed: its picture (vvga_frame: 16-byte
  *         header, the DAC, a byte per pixel), AX=bytes stored
+ *   AL=0F BX=VM whose program asked for VCPI (screen header flag 40h):
+ *         CL=0 no (VCPI answers 84h until the program ends), CL=1 end the
+ *         VM (its program is to run without the desktop)
  * The screen header's byte 11 (AL=06h) is the VM's mouse: 1 a program
  * reset INT 33h, 2 its cursor is shown.
  * Errors: CF=1, AX=1 no free VM or unknown function, 3 called inside

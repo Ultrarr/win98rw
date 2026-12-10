@@ -560,6 +560,7 @@ static int ntasks;
 static HWND active;          /* last active task window */
 static int start_down;       /* Start menu open */
 static UINT shellhook_msg;   /* 0: polling with EnumWindows */
+static UINT dosmode_msg;     /* "W98RW_DosMode": DOSPRMPT wrote DOSMODE.BAT, the desktop ends for it */
 static int scr_w, scr_h;
 static HMENU startmenu;
 static const char *start_label;
@@ -1069,6 +1070,12 @@ static void test_tick(void)
 
 static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
+    if (dosmode_msg && m == dosmode_msg) {
+        /* MS-DOS mode: AUTOEXEC.BAT runs DOSMODE.BAT and starts us again */
+        ExitWindowsEx(EWX_SHUTDOWN, 0);
+        PostQuitMessage(0);
+        return 1;
+    }
     if (shellhook_msg && m == shellhook_msg) {
         HWND t = (HWND)lp;
         int n = ntasks, slot = task_slot;
@@ -1572,6 +1579,7 @@ void __stdcall start(void)
     HMODULE user = GetModuleHandleA("USER32.DLL");
     BOOL (WINAPI *hook)(HWND) = user ? (BOOL (WINAPI *)(HWND))(void *)GetProcAddress(user, "RegisterShellHookWindow") : NULL;
     if (hook && hook(bar)) shellhook_msg = RegisterWindowMessageA("SHELLHOOK");
+    dosmode_msg = RegisterWindowMessageA("W98RW_DosMode");
     poll_tasks();
     if (!shellhook_msg) SetTimer(bar, TIMER_POLL, 1000, NULL);
 
