@@ -104,6 +104,51 @@ static DWORD WINAPI th_exit(LPVOID p)
     return 0;
 }
 
+/* where SetThreadContext sends a suspended thread (fail 101) */
+static volatile int redirected;
+static void th_redirected(void)
+{
+    redirected = 1;
+    ExitThread(9);
+}
+
+static void clear(void *p, unsigned n)
+{
+    volatile char *b = p;
+    while (n--)
+        *b++ = 0;
+}
+
+static void context_test(void)
+{
+    DWORD code = 0;
+    HANDLE h = CreateThread(NULL, 0, th_exit, NULL, CREATE_SUSPENDED, NULL);
+    CONTEXT c;
+    clear(&c, sizeof c);
+    c.ContextFlags = CONTEXT_FULL | CONTEXT_DEBUG_REGISTERS;
+    if (!h || !GetThreadContext(h, &c) || !c.Esp || !c.Eip || c.Dr7)
+        fail(101, "GetThreadContext of a suspended thread");
+    c.ContextFlags = CONTEXT_CONTROL | CONTEXT_DEBUG_REGISTERS;
+    c.Eip = (DWORD)th_redirected;
+    c.Esp = (c.Esp - 64) & ~15u;
+    c.Dr0 = 0x1234;
+    if (!SetThreadContext(h, &c))
+        fail(101, "SetThreadContext of a suspended thread");
+    clear(&c, sizeof c);
+    c.ContextFlags = CONTEXT_CONTROL | CONTEXT_DEBUG_REGISTERS;
+    if (!GetThreadContext(h, &c) || c.Eip != (DWORD)th_redirected || c.Dr0 != 0x1234)
+        fail(101, "GetThreadContext gives what SetThreadContext set");
+    ResumeThread(h);
+    if (WaitForSingleObject(h, 5000) != WAIT_OBJECT_0 || !GetExitCodeThread(h, &code) || code != 9 || !redirected)
+        fail(101, "a thread goes on where SetThreadContext put it");
+    CloseHandle(h);
+    /* the caller's own: segment registers and its debug registers (none) */
+    clear(&c, sizeof c);
+    c.ContextFlags = CONTEXT_SEGMENTS | CONTEXT_DEBUG_REGISTERS;
+    if (!GetThreadContext(GetCurrentThread(), &c) || !c.SegFs || c.Dr7)
+        fail(101, "GetThreadContext of the calling thread");
+}
+
 static void threads_test(void)
 {
     DWORD id = 0, code = 0;
@@ -1063,6 +1108,7 @@ void __stdcall start(void)
         fail(28, "a child changed our memory");
 
     threads_test();
+    context_test();
     seh_test();
     memory_test();
     loader_test();

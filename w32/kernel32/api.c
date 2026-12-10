@@ -2448,6 +2448,16 @@ EXPORT DWORD WINAPI W98RW_ProcessId(HANDLE p)
     return q && q->state == P_RUN ? q->pid : 0;
 }
 
+/* win98rw, for USER32's foreground lock: the process that started
+ * running process pid, 0 if none or pid has ended */
+EXPORT DWORD WINAPI W98RW_ProcessParent(DWORD pid)
+{
+    for (u32 i = 0; i < proc_tab.cap; i++)
+        if (procs[i].state == P_RUN && procs[i].pid == pid)
+            return procs[i].parent;
+    return 0;
+}
+
 EXPORT BOOL WINAPI GetExitCodeProcess(HANDLE p, LPDWORD c)
 {
     if (p == GetCurrentProcess()) {
@@ -2512,6 +2522,8 @@ EXPORT HMODULE WINAPI LoadLibraryA(LPCSTR name)
     LeaveCriticalSection(&cur->loader);
     if (!m) {
         SETERR(err ? err : ERROR_MOD_NOT_FOUND);
+        if (k32_trace_on())
+            note("k32: LoadLibrary %s: error %u\r\n", name ? name : "", (unsigned)(err ? err : ERROR_MOD_NOT_FOUND));
         return NULL;
     }
     return (HMODULE)m->base;
@@ -2540,8 +2552,15 @@ EXPORT FARPROC WINAPI GetProcAddress(HMODULE h, LPCSTR name)
     u32 a = 0;
     if (m)
         a = (u32)name < 0x10000 ? pe_export(m, NULL, (u32)name) : pe_export(m, name, 0);
-    if (!a)
+    if (!a) {
         SETERR(ERROR_PROC_NOT_FOUND);
+        if (k32_trace_on()) {
+            if ((u32)name < 0x10000)
+                note("k32: GetProcAddress %s!#%u: not found\r\n", m ? m->name : "?", (unsigned)(u32)name);
+            else
+                note("k32: GetProcAddress %s!%s: not found\r\n", m ? m->name : "?", name);
+        }
+    }
     return (FARPROC)a;
 }
 
@@ -2556,6 +2575,20 @@ EXPORT VOID WINAPI GetStartupInfoA(LPSTARTUPINFOA si)
     si->hStdInput = std_h[0];
     si->hStdOutput = std_h[1];
     si->hStdError = std_h[2];
+}
+
+/* Windows 98 exports it too; its strings are left out (NULL) */
+EXPORT VOID WINAPI GetStartupInfoW(LPSTARTUPINFOW si)
+{
+    STARTUPINFOA a;
+    GetStartupInfoA(&a);
+    memset(si, 0, sizeof *si);
+    si->cb = sizeof *si;
+    si->dwFlags = a.dwFlags;
+    si->wShowWindow = a.wShowWindow;
+    si->hStdInput = a.hStdInput;
+    si->hStdOutput = a.hStdOutput;
+    si->hStdError = a.hStdError;
 }
 
 EXPORT LPSTR WINAPI GetEnvironmentStrings(void) { return env_block; }

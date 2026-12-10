@@ -295,6 +295,100 @@ EXPORT DWORD WINAPI ResumeThread(HANDLE h)
     return old;
 }
 
+/* GetThreadContext / SetThreadContext. Another thread (suspended, as
+ * the SDK asks) has its registers in the kernel (vendor 309h). For the
+ * calling thread the values are those of the call, as the SDK leaves
+ * them undefined. Debug registers: the host does not give hardware
+ * breakpoints to programs, so DR0-DR7 are what the thread was last set
+ * to (0 at first: no breakpoints, which is what copy protection checks
+ * for) and change nothing. */
+struct kregs {                          /* struct exc_block of kernel/dpmi.c */
+    u32 vec, err, cr2;
+    u32 eax, ebx, ecx, edx, esi, edi, ebp, esp, eip, eflags;
+    u32 cs, ss, ds, es, fs, gs;
+};
+
+static int kregs_io(struct thread *t, struct kregs *b, u32 write)
+{
+    u32 k = t->kid, w = write, p = (u32)b;
+    return k32_vcall(0x309, &k, &w, &p, NULL, NULL) == 0;
+}
+
+EXPORT BOOL WINAPI GetThreadContext(HANDLE h, LPCONTEXT c)
+{
+    struct thread *t = thread_of(h);
+    if (!t || !c) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    DWORD f = c->ContextFlags;
+    struct kregs b;
+    memset(&b, 0, sizeof b);
+    if (t == k32_self()) {
+        u16 sel;
+        __asm__ volatile("mov %%cs, %0" : "=r"(sel)); b.cs = sel;
+        __asm__ volatile("mov %%ss, %0" : "=r"(sel)); b.ss = sel;
+        __asm__ volatile("mov %%ds, %0" : "=r"(sel)); b.ds = sel;
+        __asm__ volatile("mov %%es, %0" : "=r"(sel)); b.es = sel;
+        __asm__ volatile("mov %%fs, %0" : "=r"(sel)); b.fs = sel;
+        __asm__ volatile("mov %%gs, %0" : "=r"(sel)); b.gs = sel;
+        __asm__ volatile("pushfl; popl %0" : "=r"(b.eflags));
+        b.ebp = *(u32 *)__builtin_frame_address(0);
+        b.eip = (u32)__builtin_return_address(0);
+        b.esp = (u32)__builtin_frame_address(0) + 16;       /* past the return address and 2 arguments */
+    } else if (!kregs_io(t, &b, 0)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if ((f & CONTEXT_CONTROL) == CONTEXT_CONTROL) {
+        c->Ebp = b.ebp; c->Eip = b.eip; c->SegCs = b.cs; c->EFlags = b.eflags; c->Esp = b.esp; c->SegSs = b.ss;
+    }
+    if ((f & CONTEXT_INTEGER) == CONTEXT_INTEGER) {
+        c->Edi = b.edi; c->Esi = b.esi; c->Ebx = b.ebx; c->Edx = b.edx; c->Ecx = b.ecx; c->Eax = b.eax;
+    }
+    if ((f & CONTEXT_SEGMENTS) == CONTEXT_SEGMENTS) {
+        c->SegGs = b.gs; c->SegFs = b.fs; c->SegEs = b.es; c->SegDs = b.ds;
+    }
+    if ((f & CONTEXT_DEBUG_REGISTERS) == CONTEXT_DEBUG_REGISTERS) {
+        c->Dr0 = t->dr[0]; c->Dr1 = t->dr[1]; c->Dr2 = t->dr[2]; c->Dr3 = t->dr[3];
+        c->Dr6 = t->dr[4]; c->Dr7 = t->dr[5];
+    }
+    if ((f & CONTEXT_FLOATING_POINT) == CONTEXT_FLOATING_POINT && t == k32_self())
+        __asm__ volatile("fnsave %0; frstor %0" : "+m"(c->FloatSave));
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI SetThreadContext(HANDLE h, const CONTEXT *c)
+{
+    struct thread *t = thread_of(h);
+    if (!t || !c) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    DWORD f = c->ContextFlags;
+    if ((f & CONTEXT_DEBUG_REGISTERS) == CONTEXT_DEBUG_REGISTERS) {
+        t->dr[0] = c->Dr0; t->dr[1] = c->Dr1; t->dr[2] = c->Dr2; t->dr[3] = c->Dr3;
+        t->dr[4] = c->Dr6; t->dr[5] = c->Dr7;
+        if (c->Dr7 & 0xFF)
+            note("k32: SetThreadContext: hardware breakpoints (DR7 %x) are not supported\r\n", (unsigned)c->Dr7);
+    }
+    int ctl = (f & CONTEXT_CONTROL) == CONTEXT_CONTROL, in = (f & CONTEXT_INTEGER) == CONTEXT_INTEGER;
+    if (!ctl && !in)
+        return TRUE;
+    if (t == k32_self())            /* the caller's own registers: not changed (undefined in the SDK) */
+        return TRUE;
+    struct kregs b;
+    if (!kregs_io(t, &b, 0))
+        return FALSE;
+    if (ctl) {
+        b.ebp = c->Ebp; b.eip = c->Eip; b.eflags = c->EFlags; b.esp = c->Esp;
+    }
+    if (in) {
+        b.edi = c->Edi; b.esi = c->Esi; b.ebx = c->Ebx; b.edx = c->Edx; b.ecx = c->Ecx; b.eax = c->Eax;
+    }
+    return kregs_io(t, &b, 1) ? TRUE : FALSE;
+}
+
 EXPORT int WINAPI GetThreadPriority(HANDLE h)
 {
     struct thread *t = thread_of(h);

@@ -170,6 +170,15 @@ INT 21h pointers, so W16HOST does:
 | 4Ch | refused and logged: a DLL does not end the program |
 | 71h | long names: refused (AX = 7100h), so the runtime uses 8.3 calls |
 
+KERNEL's file functions (`_lopen`, `_lcreat`, `OpenFile`, `_lread`,
+`_hread`, `_lwrite`, `_hwrite`, `_llseek`, `_lclose`) and LZEXPAND's
+use the same DOS handles 5-19: a 16-bit C runtime mixes them with its
+own INT 21h calls and checks a handle against its table of 20 (an
+InstallShield 5 `SETUP.EXE` asks `filelength` of an `OpenFile` handle).
+`_lread`, `_hread` and the writes are cut to the end of the buffer's
+selector (Windows would fault there; the memory past a block may be
+another program's).
+
 Writes to handles 0-4 go to the host's log; reads from them return 0
 bytes. Other functions without pointers go to DOS as they are (DPMI
 0300h); the rest are refused with error 1 and logged. Win32 error codes

@@ -50,6 +50,7 @@ u32 w16_call_wndproc(segptr proc, HWND h, UINT m, WPARAM wp, LPARAM lp, int *han
 LRESULT w16_send16(HWND h, u16 m, u16 wp, u32 lp, int post);
 u32 w16_send_from16(struct w16frame *f, HWND h, int o);  /* (msg, wParam, lParam) at o */
 segptr w16_proc_of(HWND h);
+segptr w16_class_proc_of(const char *name);     /* a 16-bit class's procedure, 0 none */
 void w16_set_proc(HWND h, segptr p);
 LRESULT CALLBACK w16_wp_thunk(HWND h, UINT m, WPARAM wp, LPARAM lp);
 void w16_class_proc(const char *name, ATOM a, segptr proc);
