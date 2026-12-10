@@ -7,7 +7,10 @@
 ; conventional memory (check 17), and starts a copy of itself that becomes
 ; a DPMI client too while this one waits in real mode (check 18, a nested
 ; client: /N makes the copy exit with code 42 once in protected mode), and
-; that a freed block comes back at its address (check 19).
+; that a freed block comes back at its address (check 19) and that its
+; DPMI memory has a limit (check 23). Everywhere it also checks that a
+; timer IRQ chained to the host keeps registers and flags (20), exception
+; handlers (21) and the coprocessor status (22).
 ; Usage: DPMITEST [/T]. Exit code = number of the failed check, 0 = pass.
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
@@ -339,6 +342,128 @@ pm32:
         mov     esi, msg_io
         call    print32
 
+        ; 20: a timer IRQ whose protected-mode handler chains to the
+        ; host's default one (to real mode, the BIOS) leaves the
+        ; interrupted code's registers and flags as they were
+        mov     ax, 0204h
+        mov     bl, 08h
+        int     31h
+        mov     [old8], edx
+        mov     [old8+4], cx
+        mov     ax, 0205h
+        mov     bl, 08h
+        mov     cx, [code32]
+        mov     edx, timer32
+        int     31h
+        mov     dword [ticks], 0
+        mov     dword [spins], 400000000
+        sti
+        mov     byte [ok20], 0          ; why it failed: 1..4, 0 if it did not
+.l20:   mov     ebp, 5A5AA5A5h
+        mov     ebx, 3C3CC3C3h
+        stc
+        times 24 nop
+        jnc     .c20                    ; 1: CF lost
+        cmp     ebp, 5A5AA5A5h
+        jne     .r20
+        cmp     ebx, 3C3CC3C3h
+        jne     .r20
+        clc
+        times 24 nop
+        jc      .s20                    ; 2: CF appeared
+        cmp     ebp, 5A5AA5A5h
+        jne     .r20
+        cmp     ebx, 3C3CC3C3h
+        jne     .r20
+        dec     dword [spins]
+        jz      .t20                    ; 4: too few ticks
+        cmp     dword [ticks], 6
+        jb      .l20
+        jmp     .y20
+.c20:   mov     byte [ok20], 1
+        jmp     .y20
+.s20:   mov     byte [ok20], 2
+        jmp     .y20
+.r20:   mov     byte [ok20], 3          ; 3: EBP or EBX changed
+        jmp     .y20
+.t20:   mov     byte [ok20], 4
+.y20:   mov     ax, 0205h
+        mov     bl, 08h
+        mov     cx, [old8+4]
+        mov     edx, [old8]
+        int     31h
+        cmp     byte [ok20], 0
+        jne     .f20
+        mov     esi, msg_irqregs
+        call    print32
+
+        ; 21: exception handlers (0202h/0203h): a divide error goes to
+        ; ours, which skips the DIV in the frame and returns with RETF;
+        ; then one that chains to the host's handler, which passes it on
+        ; to our protected-mode INT 0 handler
+        mov     ax, 0202h
+        mov     bl, 0
+        int     31h
+        jc      .f21
+        mov     [oldexc0], edx
+        mov     [oldexc0+4], cx
+        mov     ax, 0203h
+        mov     bl, 0
+        mov     cx, [code32]
+        mov     edx, exc0
+        int     31h
+        jc      .f21
+        mov     dword [exc_count], 0
+        mov     eax, 1
+        xor     edx, edx
+        xor     ebx, ebx
+        div     ebx                     ; 2 bytes, skipped by exc0
+        cmp     dword [exc_count], 1
+        jne     .f21
+        mov     ax, 0203h               ; chain to the host's handler
+        mov     bl, 0
+        mov     cx, [code32]
+        mov     edx, exc0_chain
+        int     31h
+        jc      .f21
+        mov     ax, 0204h
+        mov     bl, 0
+        int     31h
+        mov     [oldint0], edx
+        mov     [oldint0+4], cx
+        mov     ax, 0205h
+        mov     bl, 0
+        mov     cx, [code32]
+        mov     edx, int0
+        int     31h
+        mov     eax, 1
+        xor     edx, edx
+        xor     ebx, ebx
+        div     ebx                     ; 2 bytes, skipped by int0
+        mov     ax, 0205h
+        mov     bl, 0
+        mov     cx, [oldint0+4]
+        mov     edx, [oldint0]
+        int     31h
+        mov     ax, 0203h
+        mov     bl, 0
+        mov     cx, [oldexc0+4]
+        mov     edx, [oldexc0]
+        int     31h
+        jc      .f21
+        cmp     dword [exc_count], 102
+        jne     .f21
+        mov     esi, msg_exc
+        call    print32
+
+        mov     ax, 0E00h               ; 22: the coprocessor (QEMU has one)
+        int     31h
+        jc      .f22
+        test    al, 4
+        jz      .f22
+        cmp     al, 30h
+        jb      .f22
+
         mov     ax, 1683h               ; in a DOS VM (not the system VM):
         int     2Fh
         cmp     bx, 1
@@ -380,6 +505,45 @@ pm32:
 
 .no16:
         mov     esi, msg_vm
+        call    print32
+
+        ; 23: a DOS VM's DPMI memory has a limit (Windows 98's Auto: 16 MiB
+        ; with 64 MiB): 1 MiB blocks until the host refuses, then the
+        ; machine still has memory, as System Shock wants
+        xor     ebp, ebp
+.a23:   mov     ax, 0501h
+        mov     bx, 10h
+        xor     cx, cx
+        int     31h
+        jc      .e23
+        mov     [blocks23 + ebp * 4], di
+        mov     [blocks23 + ebp * 4 + 2], si
+        inc     ebp
+        cmp     ebp, 64
+        jb      .a23
+.e23:   mov     [n23], ebp
+        push    es
+        push    ds
+        pop     es
+        mov     edi, meminfo
+        mov     ax, 0500h
+        int     31h
+        pop     es
+.r23:   test    ebp, ebp                ; give them back
+        jz      .c23
+        dec     ebp
+        mov     di, [blocks23 + ebp * 4]
+        mov     si, [blocks23 + ebp * 4 + 2]
+        mov     ax, 0502h
+        int     31h
+        jmp     .r23
+.c23:   cmp     dword [n23], 64
+        jae     .f23
+        cmp     dword [n23], 8
+        jb      .f23
+        cmp     dword [meminfo], 100000h
+        jb      .f23
+        mov     esi, msg_limit
         call    print32
 
         mov     dword [ticks], 0        ; 14: a timer IRQ while the client is
@@ -564,6 +728,18 @@ pm32:
 .f19:   mov     al, 19
         mov     esi, msg_f19
         jmp     fail32
+.f20:   mov     al, 20
+        mov     esi, msg_f20
+        jmp     fail32
+.f21:   mov     al, 21
+        mov     esi, msg_f21
+        jmp     fail32
+.f22:   mov     al, 22
+        mov     esi, msg_f22
+        jmp     fail32
+.f23:   mov     al, 23
+        mov     esi, msg_f23
+        jmp     fail32
 
 
 ; DPMITEST /B and /K: a client whose stack pointer is garbage (/B: unmapped
@@ -706,6 +882,30 @@ callback32:
         pop     eax
         iretd
 
+; exception 0, DPMI frame: return CS:EIP, error code, EIP, CS, EFLAGS, ESP, SS
+exc0:   push    ds
+        mov     ds, [cs:pm_ds]
+        inc     dword [exc_count]
+        pop     ds
+        add     dword [esp+12], 2       ; past the DIV
+        retf
+
+; exception 0 passed on to the host's handler, which sends it to int0
+exc0_chain:
+        push    ds
+        mov     ds, [cs:pm_ds]
+        add     dword [exc_count], 100
+        pop     ds
+        jmp     far [cs:oldexc0]
+
+; INT 0 in protected mode: an interrupt frame at the DIV
+int0:   push    ds
+        mov     ds, [cs:pm_ds]
+        inc     dword [exc_count]
+        pop     ds
+        add     dword [esp], 2
+        iretd
+
 timer32:
         push    ds
         mov     ds, [cs:pm_ds]
@@ -801,6 +1001,13 @@ msg_reuse  db 'DPMITEST: a freed block comes back at its address', 13, 10, 0
 msg_f19    db 'FAIL 19: a block allocated again after 0502h is somewhere else', 13, 10, 0
 blk_lin    dd 0
 blk_a      dd 0
+msg_irqregs db 'A chained timer IRQ keeps the registers and flags', 13, 10, 0
+msg_f20    db 'FAIL 20: a chained timer IRQ changed registers or flags', 13, 10, 0
+msg_exc    db 'Exception handlers (0203h) and the host', 39, 's (to INT 0) work', 13, 10, 0
+msg_f21    db 'FAIL 21: exception handlers (0202h/0203h)', 13, 10, 0
+msg_f22    db 'FAIL 22: coprocessor status (0E00h)', 13, 10, 0
+msg_limit  db 'DPMITEST: the DOS VM', 39, 's DPMI memory has a limit, the machine has more', 13, 10, 0
+msg_f23    db 'FAIL 23: DPMI memory limit of a DOS VM (0501h until refused, then 0500h)', 13, 10, 0
 msg_pass   db 'DPMITEST: PASS', 13, 10, 0
 nested     db 0
 exec_tail  db 3, ' /N', 13
@@ -812,6 +1019,19 @@ entry      dd 0
 old8       dd 0
            dw 0
 ticks      dd 0
+spins      dd 0
+ok20       db 0
+           align 4
+exc_count  dd 0
+oldexc0    dd 0
+           dw 0
+           align 4
+oldint0    dd 0
+           dw 0
+           align 4
+n23        dd 0
+meminfo    times 48 db 0
+blocks23   times 64 dd 0
 cb_count   dd 0
 cb_addr    dd 0
 iobuf      dd 0

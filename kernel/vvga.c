@@ -189,6 +189,19 @@ static u8 *plane(struct vvga *g, u32 p, u32 off)
 
 static u8 *lin8(struct vvga *g, u32 off) { return plane(g, 0, off); }
 
+/* Byte i of the DAC a VGA BIOS loads for the text modes (the 64 EGA
+ * colours, the rest black): what a windowed VM in a text mode reads from
+ * port 3C9h. A program that saves the palette at its start and puts it
+ * back when it ends (System Shock) must not save white. */
+u8 vvga_text_dac(u32 i)
+{
+    u32 n = i / 3, c = i % 3;
+    if (n >= 64)
+        return 0;
+    u32 lo = c == 0 ? 4 : c == 1 ? 2 : 1, hi = lo << 3;
+    return (u8)(((n & lo) ? 42 : 0) + ((n & hi) ? 21 : 0));
+}
+
 static struct vvga *get(struct vm *v)
 {
     if (v->vga)
