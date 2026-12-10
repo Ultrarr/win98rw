@@ -22,6 +22,7 @@ static struct ev {
     u32 proc, ref, vm, due, seq;
 } evs[MAX_EV];
 static u32 seq;
+static u32 nev;                     /* slots in use: the timer tick looks at none when 0 */
 static int running;
 
 static u32 add(int kind, u32 proc, u32 ref, u32 vm, u32 ms)
@@ -32,6 +33,7 @@ static u32 add(int kind, u32 proc, u32 ref, u32 vm, u32 ms)
         if (!evs[i].kind) {
             struct ev *e = &evs[i];
             e->kind = (u8)kind;
+            nev++;
             e->proc = proc;
             e->ref = ref;
             e->vm = vm;
@@ -48,15 +50,17 @@ static int is_to(int k) { return k >= EV_TO_GLOBAL; }
 static void cancel(u32 h, int to)
 {
     for (u32 i = 0; i < MAX_EV; i++)
-        if (h == (u32)&evs[i] && evs[i].kind && is_to(evs[i].kind) == to)
+        if (h == (u32)&evs[i] && evs[i].kind && is_to(evs[i].kind) == to) {
             evs[i].kind = 0;
+            nev--;
+        }
 }
 
 /* Run what is due. Each runs once, in the order it was made; a callback
  * may make new ones (they wait for the next run). */
 void vmmev_run(void)
 {
-    if (running)
+    if (running || !nev)
         return;
     running = 1;
     u32 now = vtd_ms(), limit = seq;
@@ -75,6 +79,7 @@ void vmmev_run(void)
             break;
         struct ev c = *e;
         e->kind = 0;
+        nev--;
         struct vm *v = c.vm ? vmm_vm_of(c.vm) : vm_cur;
         if (!v && c.kind != EV_RESTR)
             continue;               /* its VM is gone */

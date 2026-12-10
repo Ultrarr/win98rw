@@ -37,6 +37,7 @@ static const volatile struct {
     u32 ms, slack, alone, due;
     u32 cad, stuck;                 /* Ctrl+Alt+Del presses, the watchdog's stuck thread */
     u32 input;                      /* the kernel's input queue: its next event number */
+    u32 irqs[16];                   /* interrupts counted per IRQ a ring-3 driver took (405h) */
 } *hint;
 
 /* 64 KiB for a new process until its program runs: the DLLs' DllMain
@@ -151,9 +152,16 @@ static int kclock(u32 *ms, u64 *counts)
     return 1;
 }
 
+/* With the PIT at 1 ms or faster (a program asked timeBeginPeriod, or
+ * sound), the kernel's clock on the hint page is never more than a
+ * millisecond behind the PIT: it is read there, without a vendor call.
+ * The kernel updates it at least once a period (IRQ 0) and on each 401h,
+ * so the time never goes back between the two ways. */
 u32 k32_ms(void)
 {
     u32 ms;
+    if (hint && hint->slack <= 2)
+        return hint->ms;
     if (kclock(&ms, NULL))
         return ms;
     return (u32)((u64)bios_ticks() * 54925 / 1000);
@@ -481,6 +489,14 @@ EXPORT DWORD WINAPI W98RW_WaitCtrlAltDel(DWORD seen)
 EXPORT const volatile u32 *WINAPI W98RW_InputSeqAddr(void)
 {
     return hint ? &hint->input : NULL;
+}
+
+/* For WINMM's sound drivers: the count of IRQ irq that the kernel takes
+ * for a ring-3 driver (vendor 403h/405h), read only; NULL without the
+ * kernel's hint page. Reading it costs no vendor call. */
+EXPORT const volatile u32 *WINAPI W98RW_IrqCountAddr(DWORD irq)
+{
+    return hint && irq < 16 ? &hint->irqs[irq] : NULL;
 }
 
 /* Test mode only (W98RW /T, GUITEST): the kernel presses Ctrl+Alt+Del

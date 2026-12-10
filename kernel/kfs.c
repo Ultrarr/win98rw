@@ -152,6 +152,7 @@ struct fnode {
     struct crun { u32 k, c, n; } run[NODE_RUNS];   /* clusters k..k+n-1 are c..c+n-1 */
 };
 static struct fnode nodes[MAX_NODES];
+static int nodes_dirty;             /* a node may have F_DIRTY: kfs_timer looks */
 static u32 nodes_top;               /* no node at or past it has been used */
 
 static struct fnode *node_find(u32 vi, const struct dpos *p)
@@ -256,11 +257,15 @@ void kfs_timer(void)
             bc_drain(RUN_TICK, 2);
     } else if (!bc_dirty_count()) {
         bc_idle();
-        for (u32 i = 0; i < MAX_NODES; i++)
-            if (nodes[i].used && (nodes[i].flags & F_DIRTY)) {
-                sync_all();         /* the entry changes, the cache then waits its second */
-                break;
-            }
+        if (!nodes_dirty)
+            return;
+        u32 i = 0;
+        while (i < MAX_NODES && !(nodes[i].used && (nodes[i].flags & F_DIRTY)))
+            i++;
+        if (i < MAX_NODES)
+            sync_all();             /* the entry changes, the cache then waits its second */
+        else
+            nodes_dirty = 0;        /* looked again only after the next change */
     }
 }
 
@@ -427,7 +432,7 @@ static int node_grow(struct fnode *f, u32 k)
         f->first = c;
         f->ck = got - 1;
         f->cc = c + got - 1;
-        f->flags |= F_DIRTY;
+        f->flags |= F_DIRTY; nodes_dirty = 1;
     }
     u32 c = f->first, i = 0;
     if (f->cc && f->ck <= k) {
@@ -539,7 +544,7 @@ static int node_write(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done)
             f->size = pos + *done;
     }
     f->attr |= A_ARC;
-    f->flags = (u8)((f->flags | F_DIRTY) & ~F_STAMP);
+    f->flags = (u8)((f->flags | F_DIRTY) & ~F_STAMP); nodes_dirty = 1;
     return 0;
 }
 
@@ -574,7 +579,7 @@ static int node_truncate(struct fnode *f, u32 size)
     f->ck = f->cc = 0;
     f->nrun = 0;
     f->attr |= A_ARC;
-    f->flags = (u8)((f->flags | F_DIRTY) & ~F_STAMP);
+    f->flags = (u8)((f->flags | F_DIRTY) & ~F_STAMP); nodes_dirty = 1;
     return 0;
 }
 
@@ -1796,7 +1801,7 @@ int kfs_int2f(struct regs *r)
         if (peek16(V(esdi + 5)) & 0x4000) {     /* time set by INT 21h AX=5701h */
             f->date = peek16(V(esdi + 0x0F));
             f->time = peek16(V(esdi + 0x0D));
-            f->flags |= F_DIRTY | F_STAMP;
+            f->flags |= F_DIRTY | F_STAMP; nodes_dirty = 1;
             poke16(V(esdi + 5), (u16)(peek16(V(esdi + 5)) & ~0x4000));
         }
         if (!n) {
@@ -2781,7 +2786,7 @@ void kfs_vendor_call(struct regs *r)
         struct fnode *f = &nodes[h->node];
         f->date = (u16)(r->ecx >> 16);
         f->time = (u16)r->ecx;
-        f->flags |= F_DIRTY | F_STAMP;
+        f->flags |= F_DIRTY | F_STAMP; nodes_dirty = 1;
         break;
     }
     case 0x428: {
@@ -3118,7 +3123,7 @@ int kfs_swapfile(const char *full, u32 bytes, u32 *dev, u32 *vol, struct swext *
     else if (f->size < bytes && !(k = node_grow(f, ncl - 1))) {
         f->size = bytes;
         f->attr |= A_ARC;
-        f->flags = (u8)((f->flags | F_DIRTY) & ~F_STAMP);
+        f->flags = (u8)((f->flags | F_DIRTY) & ~F_STAMP); nodes_dirty = 1;
     }
     flush_all();
     if (k) {
