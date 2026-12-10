@@ -1102,6 +1102,23 @@ static void test_props(HWND w)
         fail(123, "20 window properties: set, get, remove, enumerate");
 }
 
+/* GetLastActivePopup: the owned window active last, the owner itself
+ * once that one is gone */
+static void test_last_popup(void)
+{
+    HWND top = CreateWindowExA(0, "STATIC", "top", WS_POPUP | WS_VISIBLE, 0, 0, 40, 40, NULL, NULL, NULL, NULL);
+    HWND pop = CreateWindowExA(0, "STATIC", "pop", WS_POPUP | WS_VISIBLE, 10, 10, 20, 20, top, NULL, NULL, NULL);
+    SetActiveWindow(top);
+    int ok = GetLastActivePopup(top) == top;
+    SetActiveWindow(pop);
+    ok &= GetLastActivePopup(top) == pop && GetLastActivePopup(pop) == pop;
+    DestroyWindow(pop);
+    ok &= GetLastActivePopup(top) == top;
+    DestroyWindow(top);
+    if (!ok)
+        fail(124, "GetLastActivePopup");
+}
+
 static void test_combo(HWND w, HINSTANCE inst)
 {
     char tx[32];
@@ -1412,6 +1429,7 @@ void __stdcall start(void)
     pump();
     test_combo(w, inst);
     test_props(w);
+    test_last_popup();
     test_cursors();
     test_dragdrop(w);
 

@@ -44,7 +44,10 @@ divided by 516096).
 `system.img` is a hard disk image with the whole system, made to be
 written to a CF or SD card in a CF/SD-to-IDE adapter (or to the laptop's
 own hard disk) and booted directly: there is no install step. FreeDOS
-starts, `AUTOEXEC.BAT` starts `W98RW` and then the desktop shell. Its
+starts `W98RW` from `FDCONFIG.SYS` (`INSTALL=`, before the shell, so
+`COMMAND.COM` finds XMS and swaps itself out while a program runs:
+about 570 KiB stay free in a DOS window), then `AUTOEXEC.BAT` starts
+the desktop shell. Its
 `Shut Down` returns to the DOS prompt, with our kernel still running
 under it.
 
@@ -106,7 +109,8 @@ it is harmless.
 `No boot sector` come from the boot record: send a photo. At FreeDOS's
 `Starting FreeDOS` F5 skips `FDCONFIG.SYS` and `AUTOEXEC.BAT` and F8
 asks about each line. If `W98RW` refuses to start (a build for a newer
-CPU, too little memory), the DOS prompt stays; `C:\WINDOWS\W98RW` can be
+CPU, too little memory), `W32RUN` says there is no DPMI host and the
+DOS prompt stays; `C:\WINDOWS\W98RW` can be
 started by hand. A red `win98rw PANIC` line at any time: send a photo.
 
 **86Box.** Set the machine up from one of our profiles

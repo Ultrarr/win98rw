@@ -36,7 +36,7 @@ mb=${SYSTEM_MB:-120}
 (( mb >= 16 && mb <= 2047 )) || { echo "SYSTEM_MB must be 16 to 2047" >&2; exit 1; }
 
 # C:\WINDOWS: the system DLLs and programs
-sys=(W98RW.COM W98RW.SYS W32RUN.COM NEWVM.COM DOSMOUSE.COM KERNEL32.DLL USER32.DLL GDI32.DLL ADVAPI32.DLL MSVCRT.DLL CRTDLL.DLL
+sys=(W98RW.COM W98RW.SYS W32RUN.COM NEWVM.COM KERNEL32.DLL USER32.DLL GDI32.DLL ADVAPI32.DLL MSVCRT.DLL CRTDLL.DLL
      SHELL32.DLL COMCTL32.DLL COMDLG32.DLL OLE32.DLL OLEAUT32.DLL CFGMGR32.DLL SETUPAPI.DLL SHLWAPI.DLL OLEDLG.DLL VERSION.DLL WSOCK32.DLL WINSPOOL.DRV SHDOCVW.DLL W16HOST.DLL W16RUN.EXE
      RPCRT4.DLL IMM32.DLL NTDLL.DLL
      WINMM.DLL MSVFW32.DLL AVIFIL32.DLL MSACM32.DLL MCIAVI32.DLL MPGFILE.DLL
@@ -55,7 +55,7 @@ dx=(REGSVR32.EXE DSOUND.DLL DINPUT.DLL DINPUT8.DLL DMUSIC.DLL DMSYNTH.DLL DMIME.
     QUARTZ.DLL AMSTREAM.DLL)
 # C:\TESTS: what checks the hardware of a laptop (docs/TESTING.md); the
 # DLLs that only the tests load sit next to them
-tests=(V86TEST.COM XMSTEST.COM EMSTEST.COM VCPITEST.COM ARBTEST.COM PICTEST.COM DPMITEST.COM VMTEST.COM DOSWTEST.COM SBTEST.COM
+tests=(V86TEST.COM XMSTEST.COM EMSTEST.COM ARBTEST.COM PICTEST.COM DPMITEST.COM VMTEST.COM DOSWTEST.COM SBTEST.COM
        W32TEST.EXE W32TDLL.DLL W32TDL2.DLL CONTEST.EXE CRTTEST.EXE NLSTEST.EXE GUITEST.EXE
        SNDTEST.EXE DSTEST.EXE RECTEST.EXE DMTEST.EXE DITEST.EXE DXTEST.EXE HALTEST.EXE W16THAL.DLL W16DISP.DRV
        D3DTEST.EXE D3D8TEST.EXE D3D9TEST.EXE RMTEST.EXE AVITEST.EXE QZTEST.EXE APPTEST.EXE FSTEST.EXE FSLOCK.COM
@@ -114,18 +114,17 @@ img="$b/system.img"
 mkdisk "$img" "$mb" WIN98RW
 c="$img@@$(( spt * 512 ))"
 
-# The loader comes from CONFIG.SYS (INSTALL=), before the command shell:
-# FreeCOM then finds XMS and keeps only about 2 KiB resident, and few DOS
-# buffers stay low (the kernel's drives do not use them). A VCPI game's
-# loader has to sit low in memory (Origin's JEMM: below segment 13B8h,
-# docs/VCPI.md). AUTOEXEC.BAT's W98RW then finds the kernel running and
-# ends with 0, or loads it if INSTALL= could not.
+# W98RW goes resident from FDCONFIG.SYS (INSTALL=), before the shell:
+# COMMAND.COM then finds XMS and swaps itself out while a program runs,
+# so it keeps 2 KiB of conventional memory instead of 70 KiB in every DOS
+# window (Dune II needs about 530 KiB free). BUFFERS=5: the kernel's
+# drives do not use DOS's buffers, and a VCPI game's loader has to sit low
+# (Origin's JEMM: below segment 13B8h, docs/VCPI.md). If the loader refuses to
+# start (wrong CPU build, too little memory), W32RUN says so and the DOS
+# prompt stays. F5 at FreeDOS's "Starting" skips FDCONFIG.SYS and
+# AUTOEXEC.BAT, F8 asks line by line.
 printf 'FILES=40\r\nBUFFERS=5\r\nLASTDRIVE=Z\r\nINSTALL=C:\\WINDOWS\\W98RW.COM\r\nSHELL=C:\\COMMAND.COM C:\\ /E:512 /P\r\n' > "$tmp/FDCONFIG.SYS"
-# Straight into the shell; if the loader refuses to start (wrong CPU
-# build, too little memory), the DOS prompt stays. F5 at FreeDOS's
-# "Starting" skips FDCONFIG.SYS and AUTOEXEC.BAT, F8 asks line by line.
-printf '%s\r\n' '@ECHO OFF' 'PATH C:\WINDOWS;C:\TESTS;C:\' 'C:\WINDOWS\W98RW' 'IF ERRORLEVEL 1 GOTO END' \
-    'C:\WINDOWS\W32RUN C:\WINDOWS\SHELL.EXE' ':END' > "$tmp/AUTOEXEC.BAT"
+printf '%s\r\n' '@ECHO OFF' 'PATH C:\WINDOWS;C:\TESTS;C:\' 'C:\WINDOWS\W32RUN C:\WINDOWS\SHELL.EXE' > "$tmp/AUTOEXEC.BAT"
 mcopy -i "$c" "$tmp/FDCONFIG.SYS" "$tmp/AUTOEXEC.BAT" ::/
 mmd -i "$c" ::/WINDOWS ::/TESTS
 mcopy -i "$c" "${sys[@]/#/$b/}" "$root/apps/fm/FM.INI" "$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT" ::/WINDOWS/

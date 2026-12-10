@@ -92,9 +92,8 @@ JEMM's loader wants to sit low in conventional memory (below segment
 13B8h). `system.img` therefore starts the loader from `FDCONFIG.SYS`
 (`INSTALL=C:\WINDOWS\W98RW.COM`), before the command shell, which then
 finds XMS and keeps only about 2 KiB resident, with `BUFFERS=5`.
-`W98RW` in `AUTOEXEC.BAT` finds the kernel running and ends with 0 (so
-`W98RW /T` there does nothing either: for the kernel's test mode drop the
-`INSTALL=` line, as the `system` test run does).
+`W98RW` started again at the prompt finds the kernel running and ends
+with 0.
 
 ## Known problems
 
