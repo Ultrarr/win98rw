@@ -844,6 +844,32 @@ static u8 vga_status(struct vm *v)
     return phase < VGA_VRETRACE ? 9 : (v->vflip & 1);
 }
 
+/* A DOS window in a text mode keeps its own VGA registers: a program reads
+ * back what it wrote, as on a VGA (an EGA's registers are write-only, and
+ * setup programs tell the two apart that way). The text mode on screen
+ * is still drawn by the window from the BDA and the text memory. */
+static void tregs(struct vm *v)
+{
+    static const u8 seq[5] = { 0x03, 0x00, 0x03, 0x00, 0x02 };
+    static const u8 gc[9] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x0E, 0x00, 0xFF };
+    static const u8 att[21] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x14, 0x07, 0x38, 0x39, 0x3A,
+                                0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x0C, 0x00, 0x0F, 0x08, 0x00 };
+    if (v->tregs_ok)
+        return;
+    memset(v->tseq, 0, sizeof v->tseq);
+    memset(v->tgc, 0, sizeof v->tgc);
+    memset(v->tatt, 0, sizeof v->tatt);
+    memcpy(v->tseq, seq, sizeof seq);
+    memcpy(v->tgc, gc, sizeof gc);
+    memcpy(v->tatt, att, sizeof att);
+    for (u32 i = 0; i < sizeof v->tdac; i++)
+        v->tdac[i] = vvga_text_dac(i);
+    v->tseq_idx = v->tgc_idx = v->tatt_idx = v->tatt_ff = 0;
+    v->tdac_widx = v->tdac_wsub = 0;
+    v->tmisc = 0x67;
+    v->tregs_ok = 1;
+}
+
 static u32 vga_in(u16 port, int size)
 {
     struct vm *v = vm_cur;
@@ -851,23 +877,35 @@ static u32 vga_in(u16 port, int size)
     switch (port) {
     case 0x3B4: case 0x3D4: return v->crtc_idx;
     case 0x3B5: case 0x3D5: return v->crtc[v->crtc_idx & 31];
-    case 0x3BA: case 0x3DA: vvga_status_read(v); return vga_status(v);
+    case 0x3BA: case 0x3DA:
+        vvga_status_read(v);
+        v->tatt_ff = 0;                     /* the attribute controller's flip-flop is reset */
+        return vga_status(v);
     }
     if (v->vga)
         return vvga_in(v, port);
-    if (port == 0x3C9) {            /* the text modes' DAC, read back */
-        u8 x = vvga_text_dac(v->tdac_idx * 3u + v->tdac_sub);
+    tregs(v);
+    switch (port) {
+    case 0x3C0: return v->tatt_idx;
+    case 0x3C1: return v->tatt[v->tatt_idx & 31];
+    case 0x3C4: return v->tseq_idx;
+    case 0x3C5: return v->tseq[v->tseq_idx & 7];
+    case 0x3C6: return 0xFF;
+    case 0x3C7: return 3;
+    case 0x3C8: return v->tdac_widx;
+    case 0x3C9: {                   /* the text modes' DAC, read back */
+        u8 x = v->tdac[v->tdac_idx * 3u + v->tdac_sub];
         if (++v->tdac_sub == 3) {
             v->tdac_sub = 0;
             v->tdac_idx++;
         }
         return x;
     }
-    if (port == 0x3C6)
-        return 0xFF;
-    if (port == 0x3C7 || port == 0x3C8)
-        return port == 0x3C8 ? v->tdac_idx : 3;
-    return port == 0x3CC ? 0x67 : 0xFFFF;
+    case 0x3CC: return v->tmisc;
+    case 0x3CE: return v->tgc_idx;
+    case 0x3CF: return v->tgc[v->tgc_idx & 15];
+    }
+    return 0xFFFF;
 }
 
 static void vga_out(u16 port, u32 val, int size)
@@ -877,13 +915,45 @@ static void vga_out(u16 port, u32 val, int size)
         v->crtc_idx = (u8)val;
         if (size >= 2)
             v->crtc[val & 31] = (u8)(val >> 8);
-    } else if (port == 0x3B5 || port == 0x3D5) {
+        return;
+    }
+    if (port == 0x3B5 || port == 0x3D5) {
         v->crtc[v->crtc_idx & 31] = (u8)val;
-    } else if (v->vga) {
+        return;
+    }
+    if (v->vga) {
         vvga_out(v, port, val, size);
-    } else if (port == 0x3C7 || port == 0x3C8) {
-        v->tdac_idx = (u8)val;
-        v->tdac_sub = 0;
+        return;
+    }
+    tregs(v);
+    if (size >= 2 && (port == 0x3C4 || port == 0x3CE)) {
+        vga_out(port, val & 0xFF, 1);
+        vga_out((u16)(port + 1), (val >> 8) & 0xFF, 1);
+        return;
+    }
+    u8 b = (u8)val;
+    switch (port) {
+    case 0x3C0:
+        if (!v->tatt_ff)
+            v->tatt_idx = b & 0x3F;
+        else
+            v->tatt[v->tatt_idx & 31] = b;
+        v->tatt_ff ^= 1;
+        break;
+    case 0x3C2: v->tmisc = b; break;
+    case 0x3C4: v->tseq_idx = b; break;
+    case 0x3C5: v->tseq[v->tseq_idx & 7] = b; break;
+    case 0x3C7: v->tdac_idx = b; v->tdac_sub = 0; break;
+    case 0x3C8: v->tdac_widx = b; v->tdac_wsub = 0; break;
+    case 0x3C9:
+        v->tdac[v->tdac_widx * 3u + v->tdac_wsub] = b & 0x3F;
+        if (++v->tdac_wsub == 3) {
+            v->tdac_wsub = 0;
+            v->tdac_widx++;
+        }
+        break;
+    case 0x3CE: v->tgc_idx = b; break;
+    case 0x3CF: v->tgc[v->tgc_idx & 15] = b; break;
     }
 }
 
@@ -932,6 +1002,7 @@ static void text_reset(struct vm *v)
     memset(v->crtc + 0x0C, 0, 4);
     v->crtc[0x0A] = 0x0D;
     v->crtc[0x0B] = 0x0E;
+    v->tregs_ok = 0;                        /* the mode's VGA registers again (tregs) */
 }
 
 static void crtc_save(struct vm *v)
@@ -1851,6 +1922,66 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
     return 1;
 }
 
+/* VBE bank switching through the window function. A program that takes
+ * the far pointer from the mode information (4F01h, WinFuncPtr at 0Ch)
+ * calls it with BX = window and DX = position, as 4F05h. SeaVGABIOS's
+ * entry for that call starts with CLI and ends with RETF, so the caller
+ * goes on with interrupts off: The 7th Guest then waits for ever for a
+ * frame its timer interrupt counts. A VESA BIOS leaves IF as it was. So
+ * mode information that names a window function gets the kernel's own
+ * instead: it makes the call as INT 10h AX=4F05h, whose IRET gives the
+ * caller its flags back. */
+static u16 vbe_seg, vbe_info_off, vbe_win_off, vbe_call_off;
+
+static void vbe_info_back(struct regs *r)
+{
+    u32 wf = r->v86_es * 16u + (u16)r->edi + 0x0C;
+    if ((u16)r->eax == 0x004F && peek32(wf))
+        poke32(wf, (u32)vbe_seg << 16 | vbe_win_off);
+    v86_iret(r);                        /* the frame vbe_int10 pushed */
+}
+
+static void vbe_win(struct regs *r)
+{
+    SET16(r->eax, 0x4F05);
+    r->cs = vbe_seg;                    /* the caller's far return stays */
+    r->eip = vbe_call_off;
+}
+
+static void vbe_call_back(struct regs *r)
+{
+    v86_retf(r);
+}
+
+static void vbe_init(void)
+{
+    u16 s1, s2, s3;
+    if (!v86_int_stub(0x10, vbe_info_back, &s1, &vbe_info_off) ||
+        !v86_callback_try(vbe_win, &s2, &vbe_win_off) ||
+        !v86_int_stub(0x10, vbe_call_back, &s3, &vbe_call_off) || s1 != s2 || s2 != s3) {
+        kprintf("vm: no V86 stubs: VBE window functions go to the BIOS\n");
+        return;
+    }
+    vbe_seg = s1;
+}
+
+/* INT 10h AX=4F01h (any VM): through the stub, so that vbe_info_back
+ * sees the mode information. r is at the INT instruction. */
+int vbe_int10(struct regs *r)
+{
+    if ((u16)r->eax != 0x4F01 || !vbe_seg || (r->cs == vbe_seg && (u16)r->eip == vbe_info_off))
+        return 0;
+    u16 sp = (u16)(r->esp - 6);
+    uptr st = r->ss << 4;
+    poke16(st + sp, (u16)(r->eip + 2));
+    poke16(st + (u16)(sp + 2), (u16)r->cs);
+    poke16(st + (u16)(sp + 4), (u16)r->eflags);
+    r->esp = (r->esp & 0xFFFF0000u) | sp;
+    r->cs = vbe_seg;
+    r->eip = vbe_info_off;
+    return 1;
+}
+
 /* INT 10h from a VM in a DOS window: a graphics mode needs the real
  * screen. The VM waits (retrying the INT) until the GUI has made it full
  * screen, as 9x suspends a windowed DOS box that cannot run in a window. */
@@ -2053,6 +2184,7 @@ void vm_init(void)
     kbd_traps(0);
     vga_traps(0);
     vmouse_init();
+    vbe_init();
     kprintf("vm: VM 1 ready, %u bytes of instance data, FPU %s\n",
             inst_len, fpu_present ? "yes" : "no");
 }

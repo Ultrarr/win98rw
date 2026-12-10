@@ -96,8 +96,9 @@ struct dw {
     HWND f_wnd;
     int f_blink_on;
     BYTE f_pend[256];                   /* keys waiting for room in the VM's queue (16) */
-    BYTE f_held[256];                   /* keys down in the VM, by scan code + 80h after E0h */
     int f_pend_n;
+    BYTE f_down[32];                    /* keys the VM was told are down (key_id) */
+    BYTE f_synth;                       /* Shift 1, Ctrl 2, Alt 4 pressed around a BIOS key */
     int f_sel;                          /* marking text: 0 no, 1 dragging, 2 marked */
     int f_ax, f_ay, f_bx, f_by;         /* the block: where it started, where it ends (cells) */
     int f_mbtn;                         /* buttons the VM's mouse has */
@@ -124,7 +125,6 @@ static struct dw *D;                    /* the window being handled */
 #define blink_on (D->f_blink_on)
 #define pend (D->f_pend)
 #define pend_n (D->f_pend_n)
-#define held (D->f_held)
 #define sel (D->f_sel)
 #define paste_n (D->f_paste_n)
 #define paste_r (D->f_paste_r)
@@ -371,40 +371,77 @@ static void put_code(BYTE c)
         pend[pend_n++] = c;
 }
 
-/* A key goes down or up in the VM as on the keyboard: USER32 gives every
- * key its own WM_KEYDOWN (again while it is held, as the keyboard's
- * typematic repeat) and WM_KEYUP, Shift, Ctrl and Alt included, so a game
- * that moves while an arrow is held sees the key down until it is let go.
- * held[] remembers what went down here, so that a key let go after the
- * window lost the focus still goes up in the VM. */
+/* Keys go to the VM as a keyboard sends them: the make code when a key
+ * goes down (again for each repeat), the break code when it goes up.
+ * USER32 says when a key is released (the kernel's key events), and games
+ * that look at which keys are held (Rayman) need the time in between:
+ * a make and break together came and went between two of their frames.
+ * Shift, Ctrl and Alt come as keys of their own. Where USER32 has only
+ * the BIOS (a key with its modifiers, its up at once) the modifiers are
+ * pressed around the key. */
+static const BYTE mod_scan[3] = { 0x2A, 0x1D, 0x38 };
 
-static void key_code(BYTE scan, int ext, int up)
+static int key_id(LPARAM lp) { return (int)((lp >> 16) & 0x7F) | ((lp >> 24) & 1 ? 0x80 : 0); }
+static int key_is_down(int id) { return D->f_down[id >> 3] >> (id & 7) & 1; }
+
+static void key_code(int id, int up)
 {
-    if (ext) put_code(0xE0);
-    put_code((BYTE)(up ? scan | 0x80 : scan));
+    if (id & 0x80)
+        put_code(0xE0);
+    put_code((BYTE)((id & 0x7F) | (up ? 0x80 : 0)));
+    if (up)
+        D->f_down[id >> 3] &= (BYTE)~(1u << (id & 7));
+    else
+        D->f_down[id >> 3] |= (BYTE)(1u << (id & 7));
 }
 
-static void send_key(LPARAM lp, int up)
+static void synth_up(void)
 {
-    BYTE scan = (BYTE)(lp >> 16) & 0x7F;
-    int ext = (lp >> 24) & 1;
-    if (!scan)
+    for (int i = 2; i >= 0; i--)
+        if (D->f_synth >> i & 1)
+            key_code(mod_scan[i], 1);
+    D->f_synth = 0;
+}
+
+static void key_press(UINT vk, LPARAM lp)
+{
+    int id = key_id(lp);
+    if (!(id & 0x7F))
         return;
-    BYTE *h = &held[scan | ext << 7];
-    if (up && !*h)
-        return;                     /* went down before the window had the focus */
-    *h = (BYTE)!up;
-    key_code(scan, ext, up);
+    if (vk != VK_SHIFT && vk != VK_CONTROL && vk != VK_MENU) {
+        int want[3] = { GetKeyState(VK_SHIFT) & 0x8000, GetKeyState(VK_CONTROL) & 0x8000,
+                        (lp >> 29) & 1 || (GetKeyState(VK_MENU) & 0x8000) };
+        int held[3] = { key_is_down(0x2A) || key_is_down(0x36), key_is_down(0x1D) || key_is_down(0x9D),
+                        key_is_down(0x38) || key_is_down(0xB8) };
+        for (int i = 0; i < 3; i++)
+            if (want[i] && !held[i]) {
+                key_code(mod_scan[i], 0);
+                D->f_synth |= (BYTE)(1u << i);
+            }
+    }
+    key_code(id, 0);
     flush_keys();
 }
 
-static void keys_up(void)
+static void key_release(LPARAM lp)
 {
-    for (int i = 0; i < 256; i++)
-        if (held[i]) {
-            held[i] = 0;
-            key_code((BYTE)(i & 0x7F), i >> 7, 1);
-        }
+    int id = key_id(lp);
+    if (!key_is_down(id))
+        return;                         /* its press was ours (Alt+Enter, a marked block) */
+    key_code(id, 1);
+    synth_up();
+    flush_keys();
+}
+
+/* the window loses the keyboard: what the VM holds goes up */
+static void keys_release_all(void)
+{
+    if (!vm)
+        return;
+    for (int id = 0; id < 256; id++)
+        if (key_is_down(id) && !(D->f_synth && (id == 0x2A || id == 0x1D || id == 0x38)))
+            key_code(id, 1);
+    synth_up();
     flush_keys();
 }
 
@@ -1233,7 +1270,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             break;                      /* Alt+F4 closes the window */
         if (wp == VK_SPACE)
             break;                      /* the system menu */
-        send_key(lp, 0);
+        key_press((UINT)wp, lp);
         return 0;
     case WM_MOUSEMOVE:
     case WM_LBUTTONDOWN:
@@ -1259,17 +1296,17 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                 vm_request_full(vm);
             return 0;
         }
-        send_key(lp, 0);
+        key_press((UINT)wp, lp);
         return 0;
     case WM_KEYUP:
     case WM_SYSKEYUP:
-        send_key(lp, 1);
+        key_release(lp);
         return 0;
     case WM_CHAR:
     case WM_SYSCHAR:
         return 0;
     case WM_KILLFOCUS:
-        keys_up();
+        keys_release_all();
         /* fall through */
     case WM_SETFOCUS:
         InvalidateRect(h, NULL, FALSE);

@@ -253,6 +253,10 @@ struct vm {
     u8 kq[16], kq_r, kq_n, klast;           /* keyboard bytes (vkd) */
     u8 crtc_idx, vflip, crtc[32];           /* CRTC while not focused */
     u8 tdac_idx, tdac_sub;                  /* DAC reads in a window in text mode (vvga_text_dac) */
+    u8 tdac_widx, tdac_wsub, tregs_ok;      /* text mode in a window: DAC writes, registers set up */
+    u8 tseq_idx, tgc_idx, tatt_idx, tatt_ff, tmisc;
+    u8 tseq[8], tgc[16], tatt[32];          /* sequencer, graphics, attribute registers (read back) */
+    u8 tdac[768];                           /* the text modes' DAC as the program wrote it */
     struct pit pit;
     u8 fpu_valid;
     u8 fpu[108];
@@ -306,6 +310,7 @@ int vm_int28(struct regs *r);
 int vm_int16(struct regs *r);
 int vm_int2f(struct regs *r);
 int vm_int10(struct regs *r);
+int vbe_int10(struct regs *r);   /* 4F01h: the window function made IF-safe */
 void vm_api_pm(struct regs *r, uptr es_base, uptr ds_base);  /* INT 2Fh AH=D9h from a DPMI client */
 void vm_owner_gone(void);                  /* the DPMI client ended */
 int vm_switchable(u32 own_irq);

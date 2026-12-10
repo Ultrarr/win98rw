@@ -1210,23 +1210,42 @@ static int ifs_redir(struct regs *r)
 /* MSCDEX's device calls (docs/cleanroom/isofs.md, "MSCDEX for DOS"):
  * a device driver header that stands for our drives (1501h gives its
  * address, IOCTL input 0 too), and the requests of 1510h answered here,
- * on the disc IFSMgr mounted. Its strategy and interrupt entries are a
- * RETF, for a program that calls the driver itself. */
+ * on the disc IFSMgr mounted. A program may also call the driver itself
+ * (Mortal Kombat 3 does): the strategy entry keeps the request's address,
+ * the interrupt entry hands it to INT 2Fh AX=1510h with CX=FFFFh, which
+ * finds the drive from the request's subunit (mscdex). */
 static uptr cd_hdr;                 /* 0: not made yet, 1: no room */
+
+#define CD_HDR_SIZE 0x3B
+#define CD_REQ 0x37                 /* where the strategy entry keeps ES:BX */
 
 static u32 cd_header(void)
 {
     if (!cd_hdr) {
-        uptr a = vmm_global_v86(20);
+        uptr a = vmm_global_v86(CD_HDR_SIZE + 16);
         if (a) {
-            static const u8 h[20] = { 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0xC8, 18, 0, 18, 0,
-                                      'W', '9', '8', 'R', 'W', 'C', 'D', ' ', 0xCB, 0 };
-            for (u32 i = 0; i < 20; i++)
+            a = (a + 15) & ~(uptr)15;   /* offset 0 of its segment: entries are offsets from it */
+            static const u8 h[CD_HDR_SIZE] = {
+                0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0xC8, 0x14, 0, 0x1F, 0,
+                'W', '9', '8', 'R', 'W', 'C', 'D', ' ', 0, 0,
+                0x2E, 0x89, 0x1E, CD_REQ, 0,        /* 14: mov cs:[req], bx */
+                0x2E, 0x8C, 0x06, CD_REQ + 2, 0,    /*     mov cs:[req+2], es */
+                0xCB,                               /*     retf */
+                0x9C, 0x50, 0x53, 0x51, 0x06,       /* 1F: pushf, push ax bx cx es */
+                0x2E, 0xC4, 0x1E, CD_REQ, 0,        /*     les bx, cs:[req] */
+                0xB8, 0x10, 0x15,                   /*     mov ax, 1510h */
+                0xB9, 0xFF, 0xFF,                   /*     mov cx, FFFFh: by subunit */
+                0xCD, 0x2F,                         /*     int 2Fh */
+                0x07, 0x59, 0x5B, 0x58, 0x9D,       /*     pop es cx bx ax, popf */
+                0xCB,                               /*     retf */
+                0, 0, 0, 0,                         /* 37: the request */
+            };
+            for (u32 i = 0; i < CD_HDR_SIZE; i++)
                 poke8(a + i, h[i]);
         }
         cd_hdr = a ? a : 1;
     }
-    return cd_hdr == 1 ? 0 : (u32)(cd_hdr >> 4) << 16 | (cd_hdr & 0xF);
+    return cd_hdr == 1 ? 0 : (u32)(cd_hdr >> 4) << 16;
 }
 
 /* a Red Book address (frame, second, minute, 0) of block lba */
@@ -1234,6 +1253,31 @@ static u32 msf(u32 lba)
 {
     lba += 150;
     return (lba / 4500) << 16 | (lba / 75 % 60) << 8 | lba % 75;
+}
+
+/* The disc's table of contents from the drive (READ TOC), for the audio
+ * disc and track IOCTLs: games look at the tracks of their disc (Mortal
+ * Kombat 3 checks all 47 before it starts). 0 if the drive cannot say
+ * (not the kernel's driver, an error): then one data track is answered. */
+static u8 toc[4 + 100 * 8];
+
+static u32 cd_toc(u32 d)
+{
+    int i = ios_drive_atapi(d);
+    if (i < 0 || atapi_toc((u32)i, toc, sizeof toc))
+        return 0;
+    u32 n = ((u32)toc[0] << 8 | toc[1]) + 2;
+    if (n < 12 || toc[2] < 1 || toc[3] < toc[2] || toc[3] > 99)
+        return 0;
+    n = (n - 4) / 8;
+    return n > 100 ? 100 : n;
+}
+
+/* entry k of the TOC as MSCDEX gives an address: frame, second, minute, 0 */
+static u32 toc_msf(u32 k)
+{
+    const u8 *e = &toc[4 + k * 8];
+    return (u32)e[5] << 16 | (u32)e[6] << 8 | e[7];
 }
 
 /* a request header at hb for CD-ROM drive d: its status word */
@@ -1274,17 +1318,37 @@ static u16 cd_request(u32 d, u32 hb)
         case 9:                     /* media changed: 1 no (IFSMgr remounts a new disc) */
             poke8(V(xa + 1), 1);
             break;
-        case 10:                    /* audio disc: track 1 (data), the lead-out */
-            poke8(V(xa + 1), 1);
+        case 10: {                  /* audio disc: first and last track, the lead-out */
+            u32 n = cd_toc(d);
+            for (u32 k = 0; k < n; k++)
+                if (toc[4 + k * 8 + 2] == 0xAA) {
+                    poke8(V(xa + 1), toc[2]);
+                    poke8(V(xa + 2), toc[3]);
+                    poke32(V(xa + 3), toc_msf(k));
+                    goto toc_done;
+                }
+            poke8(V(xa + 1), 1);    /* the drive did not say: track 1 (data) */
             poke8(V(xa + 2), 1);
             poke32(V(xa + 3), msf(blocks));
+        toc_done:
             break;
-        case 11:                    /* a track: track 1 starts at 0, a data track */
-            if (peek8(V(xa + 1)) != 1)
-                return 0x8100 | 0x0C;       /* general failure */
+        }
+        case 11: {                  /* a track: its start and control/ADR (41h data) */
+            u32 t = peek8(V(xa + 1)), n = cd_toc(d);
+            for (u32 k = 0; k < n; k++)
+                if (toc[4 + k * 8 + 2] == t && t != 0xAA) {
+                    u8 ca = toc[4 + k * 8 + 1];     /* ADR high nibble, control low */
+                    poke32(V(xa + 2), toc_msf(k));
+                    poke8(V(xa + 6), (u8)(ca << 4 | ca >> 4));
+                    goto track_done;
+                }
+            if (n || t != 1)
+                return 0x8100 | 0x0C;       /* general failure: no such track */
             poke32(V(xa + 2), msf(0));
             poke8(V(xa + 6), 0x41);
+        track_done:
             break;
+        }
         case 12:                    /* Q channel: track 1, at the start */
             for (u32 i = 1; i < 11; i++)
                 poke8(V(xa + i), 0);
@@ -1373,8 +1437,22 @@ static int mscdex(struct regs *r)
         return 1;
     }
     }
-    /* calls for one drive (CX): error 15 if it is not one of ours */
+    /* calls for one drive (CX): error 15 if it is not one of ours. The
+     * driver's own interrupt entry (cd_header) passes FFFFh: the drive
+     * is the request's subunit, counted as in 1501h. */
     u32 d = r->ecx & 0xFFFF;
+    if (fn == 0x10 && d == 0xFFFF) {
+        u32 sub = peek8(V(LIN(r->v86_es, r->ebx) + 1)), i = 0;
+        for (u32 k = 0; k < 26; k++)
+            if (ios_drive_cd(k) && ifs_drive_mask() >> k & 1 && i++ == sub) {
+                d = k;
+                break;
+            }
+        if (d == 0xFFFF) {
+            poke16(V(LIN(r->v86_es, r->ebx) + 3), 0x8100 | 0x01);  /* unknown unit */
+            return 1;
+        }
+    }
     int ours = d < 26 && ios_drive_cd(d) && (ifs_drive_mask() >> d & 1);
     switch (fn) {
     case 0x05: case 0x08: case 0x10:
@@ -1422,7 +1500,7 @@ static int mscdex(struct regs *r)
 int kfs_int2f(struct regs *r)
 {
     if (((r->eax >> 8) & 0xFF) == 0x15 && (r->eflags & EFL_VM)) {
-        if (!mscdex(r))
+                if (!mscdex(r))
             return 0;
         u32 st = LIN(r->ss, r->esp);    /* the carry flag of the answer */
         poke16(V(st + 4), (u16)((peek16(V(st + 4)) & ~1u) | (r->eflags & EFL_CF)));
