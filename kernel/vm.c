@@ -289,6 +289,21 @@ static u16 deliverable(struct vm *v)
     return ready;
 }
 
+/* Whether VM v has a line in service, at its virtual PIC, that is more
+ * urgent than `irq` (a real 8259 would hold irq back until its EOI). */
+int vm_busy_above(struct vm *v, u32 irq)
+{
+    u16 isr = (u16)(v->visr & ~4u);
+    if (v->tick_isr)
+        isr |= 1;
+    if (v->kbd_isr)
+        isr |= 2;
+    for (u32 i = 0; i < 16; i++)
+        if ((isr >> i & 1) && vpic_prio(i) < vpic_prio(irq))
+            return 1;
+    return 0;
+}
+
 static u32 most_urgent(u16 lines)
 {
     u32 best = 16;

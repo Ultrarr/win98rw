@@ -948,7 +948,17 @@ kernel if IOS.VXD and VCACHE.VXD are ever to be loaded:
    the IRQ (a game driving a Sound Blaster) is exactly case 3: the DOS
    box becomes the owner and receives every interrupt of that IRQ, which
    is what the program expects.
-7. Once a VxD virtualises the IRQ, none of this applies to it.
+7. While the owner runs with interrupts enabled, an interrupt goes
+   straight in and the program's handler ends it at the real PIC, as
+   without Windows. Not while the owner is in the handler of a more
+   urgent virtual line (its virtual timer tick, which a program can run
+   with interrupts enabled): a real 8259 would hold the IRQ back until
+   the tick's EOI, and a non-specific EOI from the IRQ's handler would
+   be taken as the end of the tick and never reach the real PIC (Mortal
+   Kombat 2's Sound Blaster stopped that way). Then the interrupt goes
+   the way it does while another VM runs: masked, ended at the PIC and
+   requested in the owner, which gets it after the tick's EOI.
+8. Once a VxD virtualises the IRQ, none of this applies to it.
 
 ---
 

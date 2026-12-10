@@ -278,6 +278,7 @@ void vm_inst_put(uptr lin, const void *src, u32 n); /* instance bytes, in every 
 int vm_any_in_dos(void);                /* some VM is inside a DOS call */
 void vm_raise(struct regs *r, u32 irq);
 void vm_deliver_pending(struct regs *r);
+int vm_busy_above(struct vm *v, u32 irq);  /* a more urgent virtual line in service */
 void vm_irq0(struct regs *r);
 void vm_irq1(struct regs *r);
 void vm_irq_kernel(u32 irq);                /* an IRQ while ring-0 code waits */
