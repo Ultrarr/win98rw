@@ -302,7 +302,9 @@ Done:
 
 - `SHELL.EXE` (#18, #28): a desktop with shortcuts, a taskbar with the
   Start button, task buttons, a clock and the En/Ru indicator; menu,
-  shortcuts and autostart from `SHELL.INI`. No C runtime, no CPU use when
+  shortcuts and autostart from `SHELL.INI`; Programs also lists the
+  `Start Menu\Programs` folder (installers' shortcuts and their folders,
+  read each time the menu opens). No C runtime, no CPU use when
   idle. Window classes `Progman` and `Shell_TrayWnd`, as in 95/98.
 - `FM.EXE` (#19, #26): a two-panel file manager instead of Explorer
   windows ([../apps/fm/README.md](../apps/fm/README.md)).

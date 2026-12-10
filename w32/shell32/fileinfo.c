@@ -132,6 +132,15 @@ static void type_name(const char *path, DWORD attr, char *out, unsigned n)
     }
 }
 
+static int ext_is(const char *path, const char *ext)
+{
+    const char *e = NULL;
+    for (const char *p = path; *p; p++)
+        if (*p == '.') e = p;
+        else if (*p == '\\') e = NULL;
+    return e && !stricmp_(e + 1, ext);
+}
+
 EXPORT DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR p, DWORD attr, SHFILEINFOA *fi, UINT cb, UINT f)
 {
     char path[MAX_PATH];
@@ -158,6 +167,17 @@ EXPORT DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR p, DWORD attr, SHFILEINFOA *fi, UI
     }
     int idx = icon_index(path, attr);
     int small = (f & SHGFI_SMALLICON) != 0;
+    if (fi && cb >= sizeof *fi && (f & SHGFI_ICON) && !(attr & FILE_ATTRIBUTE_DIRECTORY) &&
+        !(f & SHGFI_USEFILEATTRIBUTES) && ext_is(path, "lnk")) {
+        /* a shell link shows its target's icon (link.c) */
+        char t[MAX_PATH], a[MAX_PATH], d[MAX_PATH];
+        int show;
+        SHFILEINFOA ti;
+        if (lnk_read(path, t, a, d, &show) && SHGetFileInfoA(t, 0, &ti, sizeof ti, f & (SHGFI_ICON | SHGFI_SMALLICON | SHGFI_LARGEICON))) {
+            fi->hIcon = ti.hIcon;
+            f &= ~SHGFI_ICON;
+        }
+    }
     if (fi && cb >= sizeof *fi) {
         if (f & SHGFI_ICON) {           /* a program: its own icon */
             fi->hIcon = idx == SI_PROGRAM && !(f & SHGFI_USEFILEATTRIBUTES) ? file_icon(path, 0, small ? 16 : 32, NULL) : NULL;
