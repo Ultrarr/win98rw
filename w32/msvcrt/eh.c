@@ -114,6 +114,12 @@ EXPORT int CDECL _except_handler3(xrecord *rec, struct eh3 *f, void *ctx, void *
     return 1;
 }
 
+/* the handler of older compilers' __try frames, laid out as above */
+EXPORT int CDECL _except_handler2(xrecord *rec, struct eh3 *f, void *ctx, void *dc)
+{
+    return _except_handler3(rec, f, ctx, dc);
+}
+
 /* for the compiler's code that leaves a __try by return or goto */
 EXPORT void CDECL _local_unwind2(struct eh3 *f, int stop) { local_unwind(f, (u32)stop); }
 EXPORT void CDECL _global_unwind2(struct eh3 *f) { RtlUnwind(f, NULL, NULL, NULL); }
@@ -130,15 +136,39 @@ int CDECL _write(int fd, const void *b, unsigned n);
 void CDECL _exit(int code) __attribute__((noreturn));
 void CDECL abort(void) __attribute__((noreturn));
 
-void *CDECL crt_new(size_t n) { return malloc(n ? n : 1); }
+int CDECL _callnewh(size_t n);
+/* operator new: the new handler gets its chance to free memory */
+void *CDECL crt_new(size_t n)
+{
+    for (;;) {
+        void *p = malloc(n ? n : 1);
+        if (p || !_callnewh(n))
+            return p;
+    }
+}
 void CDECL crt_delete(void *p) { free(p); }
 
 /* a type_info's name is kept in the object by the compiler: nothing to free */
 void __attribute__((thiscall)) crt_type_info_dtor(void *self) { }
-int __attribute__((thiscall)) crt_type_info_eq(void *self, const void *o) { return self == o; }
-int __attribute__((thiscall)) crt_type_info_ne(void *self, const void *o) { return self != o; }
+/* types from different modules are different objects with the same
+ * decorated name (after the vftable and the cached name) */
+int CDECL strcmp(const char *, const char *);
+static int ti_same(const void *a, const void *b)
+{
+    return a == b || !strcmp((const char *)a + 8, (const char *)b + 8);
+}
+int __attribute__((thiscall)) crt_type_info_eq(void *self, const void *o) { return ti_same(self, o); }
+int __attribute__((thiscall)) crt_type_info_ne(void *self, const void *o) { return !ti_same(self, o); }
 
-void CDECL crt_terminate(void) { abort(); }
+/* terminate() calls the handler set_terminate() gave (cxx98.c), which
+ * must not return; abort() if there is none or it does */
+void (CDECL *crt_term_handler)(void);
+void CDECL crt_terminate(void)
+{
+    if (crt_term_handler)
+        crt_term_handler();
+    abort();
+}
 
 EXPORT int CDECL _purecall(void)
 {

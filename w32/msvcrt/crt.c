@@ -722,7 +722,6 @@ EXPORT int CDECL _putenv(const char *s)
     return 0;
 }
 
-EXPORT int CDECL system(const char *c) { (void)c; crt_errno = ENOENT; return -1; }
 
 /* ----------------------------------------------------- startup, exit */
 
@@ -789,6 +788,8 @@ static void args_init(void)
     _pgmptr = path;
 }
 
+void crt_more98_init(void);
+void crt_cxx98_init(void);
 static int inited;
 static void crt_init(void)
 {
@@ -799,6 +800,8 @@ static void crt_init(void)
     env_init();
     args_init();
     crt_stdio_init();
+    crt_more98_init();
+    crt_cxx98_init();
 }
 
 typedef struct { int newmode; } startupinfo_t;

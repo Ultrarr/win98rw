@@ -127,6 +127,13 @@ static int same_type(const type_desc *a, const type_desc *b)
     return a == b || !strcmp(a->name, b->name);
 }
 
+/* _set_se_translator's function: turns a system exception into a C++
+ * one by throwing it (cxx98.c) */
+void (CDECL *crt_se_translator)(u32, void *);
+void __attribute__((noreturn)) crt_throw_bad_cast(void);
+void __attribute__((noreturn)) crt_throw_bad_typeid(const char *);
+void __attribute__((noreturn)) crt_throw_non_rtti(const char *);
+
 /* the exception being handled, for "throw;" */
 static void *cur_obj;
 static throw_info *cur_info;
@@ -198,6 +205,16 @@ int CDECL cxx_frame_handler(xrecord *rec, cxx_frame *f, void *ctx, void *dc, con
     int cxx = rec->code == CXX_CODE && rec->nparams >= 3 && (rec->info[0] & ~3u) == 0x19930520u;
     throw_info *ti = cxx ? (throw_info *)rec->info[2] : NULL;
     int state = f->state;
+    if (!cxx && rec->code != CXX_CODE && crt_se_translator)
+        for (u32 i = 0; i < fi->ntry; i++)
+            if (state >= fi->tries[i].low && state <= fi->tries[i].high) {
+                /* a C++ exception thrown here comes back through this
+                 * frame as one of ours; on return the handlers below see
+                 * the system exception (catch (...) takes it) */
+                void *xp[2] = { rec, ctx };
+                crt_se_translator(rec->code, xp);
+                break;
+            }
     for (u32 i = 0; i < fi->ntry; i++) {
         const try_block *tb = &fi->tries[i];
         if (state < tb->low || state > tb->high)
@@ -326,6 +343,15 @@ void __stdcall __CxxLongjmpUnwind(u32 *jb)
         unwind_to(f, fi, (int)jb[JB_LEVEL]);
 }
 
+/* a __try frame's part (_except_handler3 frames): run the __finally
+ * blocks above the try level the setjmp saw */
+void CDECL _local_unwind2(void *, int);
+void __stdcall crt_seh_longjmp_unwind(u32 *jb)
+{
+    if (jb[JB_REG])
+        _local_unwind2((void *)jb[JB_REG], (int)jb[JB_LEVEL]);
+}
+
 EXPORT void CDECL longjmp(u32 *jb, int val)
 {
     u32 fs0;
@@ -370,15 +396,17 @@ EXPORT void *CDECL __RTDynamicCast(void *obj, long vfdelta, void *src, void *dst
             return adjust(full, &b->where);
     }
     if (is_ref)
-        RaiseException(CXX_CODE, 1, 0, NULL);       /* bad_cast */
+        crt_throw_bad_cast();
     return NULL;
 }
 
 EXPORT void *CDECL __RTtypeid(void *obj)
 {
     if (!obj)
-        return NULL;
+        crt_throw_bad_typeid("Attempted a typeid of NULL pointer!");
     const obj_locator *col = (*(obj_locator ***)obj)[-1];
+    if (!col)
+        crt_throw_non_rtti("Bad read pointer - no RTTI data!");
     return col->type;
 }
 
@@ -419,7 +447,11 @@ static const char *__attribute__((thiscall)) exc_what(const exception_ *e)
     return e->what ? e->what : "Unknown exception";
 }
 
-static const void *const exc_vft[2] = { (void *)exc_vdtor, (void *)exc_what };
+/* the vftable is cxx98.c's (with its RTTI locator before it, exported
+ * as exception's); this one serves until cxx98.c's init fills that */
+extern const void *crt_vft_exception[];
+static const void *const exc_vft0[2] = { (void *)exc_vdtor, (void *)exc_what };
+#define exc_vft (crt_vft_exception[0] ? (const void *)crt_vft_exception : (const void *)exc_vft0)
 
 static void exc_set(exception_ *e, const char *s)
 {
@@ -465,6 +497,8 @@ __asm__(".section .drectve\n\t"
         ".ascii \" -export:_setjmp\"\n\t"
         ".ascii \" -export:_CxxThrowException=_CxxThrowException@8\"\n\t"
         ".ascii \" -export:__CxxLongjmpUnwind=__CxxLongjmpUnwind@4\"\n\t"
+        ".ascii \" -export:_seh_longjmp_unwind=crt_seh_longjmp_unwind@4\"\n\t"
+        ".ascii \" -export:_longjmpex=longjmp\"\n\t"
         ".ascii \" -export:\\\"??0exception@@QAE@XZ\\\"=crt_exc_ctor\"\n\t"
         ".ascii \" -export:\\\"??0exception@@QAE@ABQBD@Z\\\"=crt_exc_ctor_str\"\n\t"
         ".ascii \" -export:\\\"??0exception@@QAE@ABV0@@Z\\\"=crt_exc_copy\"\n\t"

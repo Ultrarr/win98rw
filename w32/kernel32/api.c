@@ -2053,8 +2053,17 @@ EXPORT LPVOID WINAPI HeapAlloc(HANDLE h, DWORD flags, SIZE_T n)
         SETERR(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
+    u32 steps = 0;
     for (int pass = 0; pass < 2; pass++) {
         for (struct blk *b = hp->first; b; b = b->next) {
+            /* a block list that loops (a program wrote over a header):
+             * say so and fail, rather than spin in here for ever */
+            if (++steps == 2000000) {
+                dbg("HeapAlloc: heap %x (%s) is damaged: its block list loops at %x\n", (u32)hp,
+                    hp == (struct heap *)proc_heap ? "process" : (hp->flags & HEAP_SHARED_) ? "shared" : "own",
+                    (u32)b);
+                break;
+            }
             if (!blk_free(b) || b->size < need)
                 continue;
             int split = b->size >= need + sizeof *b + 32;
@@ -2088,7 +2097,7 @@ EXPORT LPVOID WINAPI HeapAlloc(HANDLE h, DWORD flags, SIZE_T n)
                 memset(b + 1, 0, b->size);
             return b + 1;
         }
-        if (pass || !arena_new(hp, need))
+        if (pass || steps >= 2000000 || !arena_new(hp, need))
             break;
     }
     {
