@@ -135,6 +135,8 @@ void vtd_recalc(void)
     }
     if (ntk_period && ntk_period < m)
         m = ntk_period;             /* WDM timers (ntk.c) */
+    if (mm_period && mm_period < m)
+        m = mm_period;              /* multimedia timers of Win32 programs (dpmi.c) */
     if (usb_period && usb_period < m)
         m = usb_period;             /* USB input and serial devices (usb.c) */
     if (m < 64)
