@@ -23,6 +23,13 @@ static ATOM next_atom = 0xC100;
 
 HDC (WINAPI *gdi_screen_dc)(HWND);
 void (WINAPI *gdi_set_vis)(HDC, int, int, const RECT *, int);
+static void (WINAPI *gdi_track_vis)(HDC, int, const RECT *);
+/* counts the changes of where windows are and which show (places, sizes,
+ * order, shown or hidden): a window DC whose visible part is older is
+ * recomputed on its next use (GDI32 dc_get), so a DC taken before
+ * ShowWindow or before a move draws where the window is now, as in
+ * Windows. InstallShield 5 takes its wizard panel's DC before showing it. */
+static volatile u32 vis_gen = 1;
 void (WINAPI *gdi_reset_dc)(HDC);
 HWND (WINAPI *gdi_dc_window)(HDC);
 void (WINAPI *gdi_cursor)(int, int, int);
@@ -379,7 +386,25 @@ HDC dc_for(struct wnd *w, int client, const RECT *clip)
         rl_and(&v, clip);
     RECT *o = client ? &w->cr : &w->wr;
     gdi_set_vis(dc, o->left, o->top, v.r, v.n);
+    if (gdi_track_vis)
+        gdi_track_vis(dc, client, clip);
     return dc;
+}
+
+/* GDI32 asks again for a window DC's visible part (W98RW_GdiVisHook) */
+static void WINAPI vis_refresh(HDC dc, HWND h, int client, const RECT *clip)
+{
+    struct wnd *w = h ? W(h) : NULL;
+    if (!w) {
+        gdi_set_vis(dc, 0, 0, NULL, 0);
+        return;
+    }
+    struct rl v;
+    vis_region(w, client, &v);
+    if (clip)
+        rl_and(&v, clip);
+    RECT *o = client ? &w->cr : &w->wr;
+    gdi_set_vis(dc, o->left, o->top, v.r, v.n);
 }
 
 /* ------------------------------------------------------------ painting */
@@ -569,9 +594,9 @@ EXPORT HDC WINAPI BeginPaint(HWND h, PAINTSTRUCT *ps)
         nc_paint(w);
     RECT u = w->upd, scr = u;
     rc_off(&scr, w->cr.left, w->cr.top);
-    int erase = w->upd_erase;
+    int erase = w->upd_erase, erased = w->upd_erased;
     rc_set(&w->upd, 0, 0, 0, 0);
-    w->upd_erase = 0;
+    w->upd_erase = w->upd_erased = 0;
     /* without WS_CLIPCHILDREN the parent paints over its children: they
      * paint again afterwards, even if they already did (UpdateWindow) */
     if (!(w->style & WS_CLIPCHILDREN) && w != desktop && !rc_empty(&u))
@@ -594,7 +619,7 @@ EXPORT HDC WINAPI BeginPaint(HWND h, PAINTSTRUCT *ps)
     memset(ps, 0, sizeof *ps);
     ps->hdc = dc;
     ps->rcPaint = u;
-    ps->fErase = !erase;
+    ps->fErase = !erase && !erased;
     if (erase)
         ps->fErase = !SendMessageA(h, WM_ERASEBKGND, (WPARAM)dc, 0);
     w->painting++;
@@ -954,6 +979,7 @@ static void unlink_w(struct wnd *w)
 {
     if (!w->parent)
         return;
+    vis_gen++;
     struct wnd **pp = &w->parent->child;
     while (*pp && *pp != w)
         pp = &(*pp)->next;
@@ -965,6 +991,7 @@ static void unlink_w(struct wnd *w)
 /* after: NULL = top (below the topmost windows unless w is topmost), HWND_BOTTOM */
 static void link_w(struct wnd *w, struct wnd *after, int bottom)
 {
+    vis_gen++;
     struct wnd **pp = &w->parent->child;
     if (bottom) {
         while (*pp) pp = &(*pp)->next;
@@ -1062,6 +1089,39 @@ static void repaint_whole(struct wnd *w)
             repaint_whole(c);
 }
 
+/* SetWindowPos that shows, moves or sizes a window of this thread draws
+ * its frame and erases its background before it returns, the children's
+ * too (WM_NCPAINT, WM_ERASEBKGND); WM_PAINT comes later, from the queue.
+ * So does Windows (other threads' windows get it as WM_SYNCPAINT; not
+ * with SWP_DEFERERASE), and programs draw into a window with GetDC right
+ * after ShowWindow: InstallShield 5's full-screen wizard panel paints its
+ * picture that way, and a later erase made it black. */
+static void erase_now(struct wnd *w)
+{
+    if (!ISVIS(w) || w->iconic || w->tid != GetCurrentThreadId())
+        return;
+    HWND h = w->h;
+    if (w->need_nc)
+        nc_paint(w);
+    if (!W(h))
+        return;
+    if (w->upd_erase && !rc_empty(&w->upd)) {
+        RECT scr = w->upd;
+        rc_off(&scr, w->cr.left, w->cr.top);
+        HDC dc = dc_for(w, 1, &scr);
+        if (w->owndc == dc)
+            gdi_reset_dc(dc), dc_for(w, 1, &scr);
+        w->upd_erase = 0;
+        w->upd_erased = SendMessageA(h, WM_ERASEBKGND, (WPARAM)dc, 0) != 0;
+        if (dc != w->owndc)
+            DeleteDC(dc);
+        if (!W(h))
+            return;
+    }
+    for (struct wnd *c = w->child; c; c = c->next)
+        erase_now(c);
+}
+
 EXPORT BOOL WINAPI SetWindowPos(HWND h, HWND after, int x, int y, int cx, int cy, UINT f)
 {
     struct wnd *w = W(h);
@@ -1123,8 +1183,12 @@ EXPORT BOOL WINAPI SetWindowPos(HWND h, HWND after, int x, int y, int cx, int cy
             if (s != w && ISVIS(s) && !s->iconic && !(s->exstyle & WS_EX_TOOLWINDOW)) { n = s; break; }
         activate(n, 0);
     }
+    vis_gen++;
     wp.flags = f | (moved ? 0 : SWP_NOMOVE) | (sized ? 0 : SWP_NOSIZE);
     SendMessageA(h, WM_WINDOWPOSCHANGED, 0, (LPARAM)&wp);
+    if (!(f & (SWP_NOREDRAW | SWP_DEFERERASE)) && now_vis && (moved || sized || !was_vis || (f & SWP_FRAMECHANGED)) &&
+        (w = W(h)) != NULL)
+        erase_now(w);
     return TRUE;
 }
 
@@ -1480,6 +1544,7 @@ EXPORT BOOL WINAPI ShowWindow(HWND h, int cmd)
     if (!w)
         return FALSE;
     BOOL was = (w->style & WS_VISIBLE) != 0;
+    vis_gen++;
     switch (cmd) {
     case SW_HIDE:
         if (!was)
@@ -1491,6 +1556,7 @@ EXPORT BOOL WINAPI ShowWindow(HWND h, int cmd)
         if (!w->iconic) {
             RECT r = w->wr;
             w->iconic = 1;
+            vis_gen++;
             w->style |= WS_MINIMIZE | WS_VISIBLE;
             expose_under(w, &r, 0);
             if (w == active_w) {
@@ -1513,6 +1579,7 @@ EXPORT BOOL WINAPI ShowWindow(HWND h, int cmd)
             int b = border_w(w);
             w->style |= WS_MAXIMIZE;
             w->iconic = 0;
+            vis_gen++;
             w->style &= ~WS_MINIMIZE;
             c = wa;
             InflateRect(&c, b, b);
@@ -1522,6 +1589,7 @@ EXPORT BOOL WINAPI ShowWindow(HWND h, int cmd)
     case SW_RESTORE: case SW_SHOWNORMAL:
         if (w->iconic) {
             w->iconic = 0;
+            vis_gen++;
             w->style &= ~WS_MINIMIZE;
             repaint_whole(w);
             activate(w, 0);
@@ -2306,6 +2374,11 @@ void gdi_link(void)
     gdi_screen_size = (void *)GetProcAddress(g, "W98RW_GdiScreenSize");
     gdi_rgn_rects = (void *)GetProcAddress(g, "W98RW_GdiRgnRects");
     gdi_fill = (void *)GetProcAddress(g, "W98RW_GdiFill");
+    gdi_track_vis = (void *)GetProcAddress(g, "W98RW_GdiTrackVis");
+    void (WINAPI *hook)(const volatile u32 *, void (WINAPI *)(HDC, HWND, int, const RECT *)) =
+        (void *)GetProcAddress(g, "W98RW_GdiVisHook");
+    if (hook)
+        hook(&vis_gen, vis_refresh);
 }
 
 /* the screen, the desktop window and the built-in classes come on first use */

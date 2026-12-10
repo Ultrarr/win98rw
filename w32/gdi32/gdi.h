@@ -227,6 +227,12 @@ struct dc {
     int brush_x, brush_y;
     int extra;                  /* character extra spacing */
     HWND hwnd;                  /* set by USER32 */
+    /* A window DC's visible part follows the windows: USER32 counts every
+     * change of their places (vis_gen) and recomputes vis on the DC's next
+     * use (W98RW_GdiTrackVis, dc_get) */
+    int vis_track, vis_client, vis_has_clip;
+    u32 vis_gen;
+    RECT vis_clip;              /* screen; BeginPaint's update rectangle */
     int saved;                  /* SaveDC level */
     struct dc *save_next;
     /* the lists stay last: obj.c zeroes and copies a DC only up to here */

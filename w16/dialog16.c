@@ -213,7 +213,15 @@ static u32 msg16to32(HWND h, u16 m16, u16 wp16, u32 lp16, int what, WNDPROC proc
     case 2: res = U(LRESULT, DefWindowProcA, (HWND, UINT, WPARAM, LPARAM), h, m, wp, lp); break;
     case 3: res = U(LRESULT, DefDlgProcA, (HWND, UINT, WPARAM, LPARAM), h, m, wp, lp); break;
     case 4: res = U(LRESULT, CallWindowProcA, (WNDPROC, HWND, UINT, WPARAM, LPARAM), proc32, h, m, wp, lp); break;
-    default: res = U(LRESULT, SendMessageA, (HWND, UINT, WPARAM, LPARAM), h, m, wp, lp); break;
+    default: {
+        /* to another thread (another task, a 32-bit program, a broadcast):
+         * it waits for that thread, which may need the Win16 lock first
+         * to answer (Windows 98 lets go of the Win16Mutex in such a wait) */
+        int l = U(DWORD, GetWindowThreadProcessId, (HWND, LPDWORD), h, NULL) != GetCurrentThreadId() ? w16_lock_drop() : 0;
+        res = U(LRESULT, SendMessageA, (HWND, UINT, WPARAM, LPARAM), h, m, wp, lp);
+        w16_lock_take(l);
+        break;
+    }
     }
     if (rect_back && flat)
         rect_to16(&r, flat);

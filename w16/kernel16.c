@@ -1047,12 +1047,19 @@ static u32 GetModuleUsage16(struct w16frame *f)
     return m ? m->refs : 0;
 }
 
-/* WinExec(cmd, show): no programs are started from a driver here */
+/* WinExec(cmd, show): starts the program as KERNEL32's WinExec does (a
+ * Win32 program, or a Win16 one through W16RUN in a process of its own).
+ * 16-bit installer stubs (InstallShield 5's SETUP.EXE) start their 32-bit
+ * engine this way. Above 31 is success: Windows 98 returns the new
+ * task's instance handle, a value the caller only compares with 32. */
 static u32 WinExec16(struct w16frame *f)
 {
     const char *c = P(f, 2);
-    w16_log("WinExec(%s) refused", c ? c : "");
-    return 2;
+    if (!c || !*c)
+        return 2;
+    UINT r = WinExec(c, A(f, 0));
+    w16_log("WinExec(%s) = %u", c, r);
+    return r > 31 ? 33 : (r ? r : 2);
 }
 
 /* DOS3Call: INT 21h with the caller's registers, as dos16.c serves it

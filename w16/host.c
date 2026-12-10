@@ -45,6 +45,86 @@ static u16 *stubs[NBUILTIN];    /* per entry: offset of its stub, 0 none */
 static CRITICAL_SECTION lock16;
 static int lock_ready, lock_depth;
 static DWORD lock_owner;
+
+/* Where 16-bit code of a thread stands: which 16-bit stack the next
+ * 32 -> 16 call goes on and how deep (sp_top, cur_ss, cur_lin; a Win16
+ * task's own stack is w16_task_ss), and thunk.S's flat side (the flat
+ * stack its 16 -> 32 calls run on, the TEB). W16HOST's data is shared by
+ * every process, and a thread that lets go of the lock while it waits
+ * (GetMessage, DispatchMessage) may be inside 16-bit code: another thread,
+ * of this process or another Win16 task's (InstallShield's SETUP.EXE and
+ * the _ISDEL.EXE it starts), then runs 16-bit code of its own. So the
+ * holder of the lock has these globals: letting go of the lock keeps them
+ * for its thread and taking it again brings them back. */
+#define NTCTX 32
+static struct tctx {
+    DWORD tid, pid;
+    u32 seq;                            /* when it was kept: the oldest goes when all are taken */
+    u32 sp_top, cur_lin, saved_esp;
+    u16 cur_ss, task_ss, flat_ss, flat_fs, flat_gs;
+} tctx[NTCTX];
+static u32 tctx_seq;
+
+static void ctx_save(void)
+{
+    DWORD tid = GetCurrentThreadId();
+    struct tctx *c = NULL, *old = &tctx[0];
+    for (int i = 0; i < NTCTX && !c; i++)
+        if (tctx[i].tid == tid)
+            c = &tctx[i];
+    for (int i = 0; i < NTCTX && !c; i++)
+        if (!tctx[i].tid)
+            c = &tctx[i];
+        else if (tctx[i].seq < old->seq)
+            old = &tctx[i];
+    if (!c)
+        c = old;
+    c->tid = tid;
+    c->pid = GetCurrentProcessId();
+    c->seq = ++tctx_seq;
+    c->sp_top = sp_top;
+    c->cur_ss = cur_ss;
+    c->cur_lin = cur_lin;
+    c->task_ss = w16_task_ss;
+    c->saved_esp = w16_saved_esp;
+    c->flat_ss = w16_flat_ss;
+    c->flat_fs = w16_flat_fs;
+    c->flat_gs = w16_flat_gs;
+}
+
+static void ctx_load(void)
+{
+    DWORD tid = GetCurrentThreadId(), pid = GetCurrentProcessId();
+    for (int i = 0; i < NTCTX; i++)
+        if (tctx[i].tid == tid) {
+            struct tctx *c = &tctx[i];
+            sp_top = c->sp_top;
+            cur_ss = c->cur_ss;
+            cur_lin = c->cur_lin;
+            w16_task_ss = c->task_ss;
+            w16_saved_esp = c->saved_esp;
+            w16_flat_ss = c->flat_ss;
+            w16_flat_fs = c->flat_fs;
+            w16_flat_gs = c->flat_gs;
+            return;
+        }
+    /* a thread new to 16-bit code: the shared stack, below the frames
+     * that waiting threads left on it; its process's task stack is known
+     * (thunk.S w16_call16_asm sets the flat side) */
+    u32 top = STACK_SIZE - 16;
+    u16 tss = 0;
+    for (int i = 0; i < NTCTX; i++) {
+        if (tctx[i].tid && tctx[i].cur_ss == w16_stack_sel && tctx[i].sp_top < top)
+            top = tctx[i].sp_top;
+        if (tctx[i].tid && tctx[i].pid == pid && tctx[i].task_ss)
+            tss = tctx[i].task_ss;
+    }
+    sp_top = top;
+    cur_ss = w16_stack_sel;
+    cur_lin = w16_stack_lin;
+    w16_task_ss = tss;
+}
+
 void w16_lock(void)
 {
     if (!lock_ready) {
@@ -53,13 +133,22 @@ void w16_lock(void)
         lock_ready = 1;
     }
     EnterCriticalSection(&lock16);
-    lock_owner = GetCurrentThreadId();
-    lock_depth++;
+    DWORD me = GetCurrentThreadId();
+    if (lock_depth && lock_owner != me)
+        lock_depth = 0;                 /* its holder ended while it held it (ExitProcess from a
+                                         * task's INT 21h 4Ch, a crash): KERNEL32 handed us the
+                                         * critical section, the globals are ours to load */
+    if (!lock_depth++ && w16_stack_sel)
+        ctx_load();
+    lock_owner = me;
 }
 void w16_unlock(void)
 {
-    if (!--lock_depth)
+    if (!--lock_depth) {
+        if (w16_stack_sel)
+            ctx_save();
         lock_owner = 0;
+    }
     LeaveCriticalSection(&lock16);
 }
 

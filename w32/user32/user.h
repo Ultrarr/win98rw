@@ -38,6 +38,7 @@ struct wnd {
     int nextra;
     RECT upd;                       /* invalid part, client coordinates */
     int upd_erase, need_nc, painting, destroying, created;
+    int upd_erased;                     /* erase_now erased the update region already */
     HDC owndc;
     struct prop *props;             /* SetProp: grows as needed (Storm's dialogs set many) */
     int nprops, cprops;
