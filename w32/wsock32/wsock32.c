@@ -31,8 +31,11 @@ int WINAPI WSAStartup(WORD ver, LPWSADATA d)
     d->wHighVersion = MAKEWORD(1, 1);
     strncpy_(d->szDescription, "win98rw sockets (no network)", sizeof d->szDescription);
     strncpy_(d->szSystemStatus, "Not connected", sizeof d->szSystemStatus);
-    d->iMaxSockets = 0;
-    d->iMaxUdpDg = 0;
+    /* the limits Windows 9x's WinSock 1.1 reports: programs check them
+     * even when they never connect (Half-Life: "Insufficient number of
+     * windows sockets") */
+    d->iMaxSockets = 256;
+    d->iMaxUdpDg = 65467;
     return 0;
 }
 int WINAPI WSACleanup(void) { return 0; }

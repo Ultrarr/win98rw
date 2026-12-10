@@ -1189,11 +1189,11 @@ static u32 LoadBitmap16(struct w16frame *f)
 
 static u32 SelectPalette16(struct w16frame *f)     /* (hdc, palette, background) */
 {
-    return h16((u32)U(HPALETTE, SelectPalette, (HDC, HPALETTE, BOOL), (HDC)h32(A(f, 4)), (HPALETTE)h32(A(f, 2)),
+    return h16((u32)G(HPALETTE, SelectPalette, (HDC, HPALETTE, BOOL), (HDC)h32(A(f, 4)), (HPALETTE)h32(A(f, 2)),
                       A(f, 0)));
 }
 
-static u32 RealizePalette16(struct w16frame *f) { return (u16)U(UINT, RealizePalette, (HDC), (HDC)h32(A(f, 0))); }
+static u32 RealizePalette16(struct w16frame *f) { return (u16)G(UINT, RealizePalette, (HDC), (HDC)h32(A(f, 0))); }
 
 static const struct w16entry user_e[] = {
     { 5, 2, "InitApp", InitApp16, 0 },
