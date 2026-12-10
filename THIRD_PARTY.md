@@ -82,12 +82,28 @@ the project's own brief (original pictures, no third-party artwork, no
 trademarks) and cut to exact pixels and palettes. They are ours, under
 the repository's license. Details: [icons/README.md](icons/README.md).
 
+### FFmpeg: the Indeo 3 decoder
+
+| | |
+|---|---|
+| Where | `w32/msvfw32/iv32.c` and `w32/msvfw32/iv32tab.h` (in `MSVFW32.DLL`) |
+| Origin | FFmpeg, `libavcodec/indeo3.c` and `libavcodec/indeo3data.h`, <https://ffmpeg.org/> |
+| License | LGPL-2.1-or-later, text in [`LICENSES/LGPL-2.1.txt`](LICENSES/LGPL-2.1.txt) |
+| Copyright | Maxim Poliakovski, 2009 - 2011 |
+
+The decoder was adapted to our decompressor interface (`codec.c`): the
+same bitstream parsing and delta tables, our own output to 8, 16, 24 and
+32 bits per pixel.
+
 ### Test media
 
 `tests/video/` (`*.AVI`, `*.MPG`, `*.MP2`, `*.REF`) and
 `tests/video/frames.h` are ours. `scripts/mkvideo.sh` made them with
 FFmpeg's encoders from FFmpeg's built-in test pattern and tone generators;
-no FFmpeg code is in the repository.
+`IV32.AVI` and `iv32.h` come from `scripts/mkiv32.py`, which writes the
+Indeo 3 bitstream itself (random deltas from a fixed seed) and takes the
+expected pictures from FFmpeg's decoder. No FFmpeg code is in the test
+media.
 
 ## Downloaded by the build
 

@@ -1,6 +1,6 @@
 /* Our MSVFW32.DLL: Video for Windows' installable compression manager
  * (ICM), DrawDib, and the built-in video decompressors (Cinepak,
- * Microsoft Video 1, Microsoft RLE). A private DLL at 70000000h.
+ * Microsoft Video 1, Microsoft RLE, Intel Indeo 3). A private DLL at 70000000h.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef MSVFW_H
 #define MSVFW_H
@@ -62,7 +62,7 @@ struct cinst {
     u8 state[];
 };
 
-extern const struct vcodec codec_cvid, codec_msvc, codec_mrle;
+extern const struct vcodec codec_cvid, codec_msvc, codec_mrle, codec_iv32;
 extern const struct vcodec *const builtin_codecs[];
 extern const int n_builtin_codecs;
 DRIVERPROC builtin_proc(const struct vcodec *c);

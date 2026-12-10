@@ -30,6 +30,7 @@
 #include <msacm.h>
 #include <digitalv.h>
 #include "video/frames.h"
+#include "video/iv32.h"
 
 void *memset(void *d, int c, size_t n) { char *p = d; while (n--) *p++ = (char)c; return d; }
 void *memcpy(void *d, const void *s, size_t n) { char *p = d; const char *q = s; while (n--) *p++ = *q++; return d; }
@@ -594,6 +595,61 @@ static void test_icm(void)
     AVIStreamRelease(s);
 }
 
+/* Intel Indeo 3: IV32.AVI (scripts/mkiv32.py) has intra, inter and null
+ * frames; each one against FFmpeg's decoding, again after a seek back,
+ * and at 16 bits per pixel within what 5-5-5 holds */
+static void test_iv32(void)
+{
+    ICINFO ii;
+    CHECK(ICInfo(ICTYPE_VIDEO, fcc("IV32"), &ii) && (ii.fccHandler | 0x20202020u) == fcc("iv32"), "ICInfo iv32");
+    PAVISTREAM s;
+    CHECK(AVIStreamOpenFromFileA(&s, "IV32.AVI", streamtypeVIDEO, 0, OF_READ, NULL) == 0, "open IV32.AVI");
+    const LONG n = sizeof iv32_crc / sizeof *iv32_crc;
+    CHECK(AVIStreamLength(s) == n, "IV32.AVI: %d frames", (int)AVIStreamLength(s));
+    PGETFRAME g = AVIStreamGetFrameOpen(s, NULL);
+    CHECK(g != NULL, "AVIStreamGetFrameOpen IV32.AVI");
+    BITMAPINFOHEADER *last = NULL;
+    for (LONG k = 0; k < n; k++) {
+        BITMAPINFOHEADER *fr = AVIStreamGetFrame(g, k);
+        CHECK(fr && fr->biBitCount == 24 && fr->biWidth == 160 && fr->biHeight == 120, "IV32.AVI frame %d", (int)k);
+        CHECK(frame_crc(fr) == iv32_crc[k], "IV32.AVI frame %d: crc %x, want %x", (int)k, frame_crc(fr), iv32_crc[k]);
+        if (k == n - 1)
+            last = copy_frame(fr);
+    }
+    for (LONG k = n - 2; k >= 0; k -= 2) {
+        BITMAPINFOHEADER *fr = AVIStreamGetFrame(g, k);
+        CHECK(fr && frame_crc(fr) == iv32_crc[k], "IV32.AVI frame %d after a seek back", (int)k);
+    }
+    AVIStreamGetFrameClose(g);
+
+    BITMAPINFOHEADER w;
+    memset(&w, 0, sizeof w);
+    w.biSize = sizeof w;
+    w.biWidth = 160;
+    w.biHeight = 120;
+    w.biPlanes = 1;
+    w.biBitCount = 16;
+    g = AVIStreamGetFrameOpen(s, &w);
+    CHECK(g != NULL, "IV32.AVI at 16 bits");
+    BITMAPINFOHEADER *fr = AVIStreamGetFrame(g, n - 1);
+    CHECK(fr && fr->biBitCount == 16, "IV32.AVI frame at 16 bits");
+    const unsigned char *a = dib_bits(last), *b = dib_bits(fr);
+    int worst = 0;
+    for (int y = 0; y < 120; y++)
+        for (int x = 0; x < 160; x++) {
+            unsigned v = ((const unsigned short *)(b + y * pitch(160, 16)))[x];
+            const unsigned char *p = a + y * pitch(160, 24) + 3 * x;
+            int d[3] = { p[0] - (int)(v & 31) * 255 / 31, p[1] - (int)(v >> 5 & 31) * 255 / 31, p[2] - (int)(v >> 10 & 31) * 255 / 31 };
+            for (int c = 0; c < 3; c++)
+                if (iabs(d[c]) > worst)
+                    worst = iabs(d[c]);
+        }
+    CHECK(worst <= 8, "IV32.AVI at 16 bits differs by %d", worst);
+    AVIStreamGetFrameClose(g);
+    HeapFree(GetProcessHeap(), 0, last);
+    AVIStreamRelease(s);
+}
+
 /* DrawDib into a 32-bit DIB section, then onto the window */
 static void test_drawdib(void)
 {
@@ -1039,6 +1095,7 @@ void WINAPI start(void)
     for (unsigned i = 0; i < sizeof vidchecks / sizeof *vidchecks; i++)
         test_file(&vidchecks[i]);
     test_icm();
+    test_iv32();
     test_drawdib();
     test_acm_info();
     for (unsigned i = 0; i < sizeof vidchecks / sizeof *vidchecks; i++)

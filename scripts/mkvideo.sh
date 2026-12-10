@@ -14,6 +14,8 @@
 #             30 frames at 29.97 fps, three B pictures in a row, Layer II
 #             44100 Hz stereo, 440 Hz
 #   TONE.MP2  a Layer II elementary stream, 48000 Hz stereo, 1000 Hz
+#   IV32.AVI  Intel Indeo 3, made by scripts/mkiv32.py (FFmpeg has no
+#             encoder for it), with its checksums in iv32.h
 # FFmpeg's own decoders give the expected frames: Cinepak as 24-bit BGR,
 # Video 1 as RGB 5-5-5 (bit 15 cleared), RLE as palette indices, all
 # bottom-up as DIBs store them; AVITEST checksums its frames the same way.
@@ -150,4 +152,5 @@ for name in ('MPEG1.MPG', 'STEREO.MPG', 'TONE.MP2'):
     ref = b'MREF' + struct.pack('<5I', w, h, n, chans, len(samples) // chans) + blocks + struct.pack('<%dh' % len(samples[::16]), *samples[::16])
     open(f'{out}/{name.split(".")[0]}.REF', 'wb').write(ref)
 PY
+python3 "$root/scripts/mkiv32.py" "$out"
 ls -l "$out"

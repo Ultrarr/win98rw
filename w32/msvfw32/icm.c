@@ -8,9 +8,10 @@
  * functions and drivers a program installs with ICInstall. ICOpen looks
  * in that order: installed by the program, built in, SYSTEM.INI.
  * Our choices: our built-in decompressors stand in for Windows' own
- * ICCVID.DLL, MSVIDC32.DLL and MSRLE32.DLL, so SYSTEM.INI entries for
- * cvid, msvc and mrle are not loaded; VideoForWindowsVersion returns
- * 040003B6h; compressor dialogs (ICCompressorChoose) report a cancel.
+ * ICCVID.DLL, MSVIDC32.DLL, MSRLE32.DLL and IR32_32.DLL, so SYSTEM.INI
+ * entries for cvid, msvc, mrle, iv31 and iv32 are not loaded;
+ * VideoForWindowsVersion returns 040003B6h; compressor dialogs
+ * (ICCompressorChoose) report a cancel.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "msvfw.h"
 
@@ -31,6 +32,7 @@ static const struct { DWORD fcc; const struct vcodec *c; } aliases[] = {
     { FCC('m', 's', 'v', 'c'), &codec_msvc }, { FCC('c', 'r', 'a', 'm'), &codec_msvc }, { FCC('w', 'h', 'a', 'm'), &codec_msvc },
     { FCC('m', 'r', 'l', 'e'), &codec_mrle }, { FCC('r', 'l', 'e', ' '), &codec_mrle },
     { BI_RLE8, &codec_mrle }, { BI_RLE4, &codec_mrle },
+    { FCC('i', 'v', '3', '2'), &codec_iv32 }, { FCC('i', 'v', '3', '1'), &codec_iv32 },
 };
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
