@@ -29,6 +29,7 @@ struct surf {
 /* the display (disp.c) */
 extern struct surf screen;
 extern RGBQUAD screen_pal[256];
+void disp_default_pal(void);
 extern u32 screen_pal_gen;
 extern int screen_ready;
 extern u8 font16[256 * 16], font8[256 * 8];
@@ -121,6 +122,9 @@ extern void *(WINAPI *map_phys)(DWORD, DWORD);
 extern struct w98rw_mode vbe_modes[];
 extern int vbe_nmodes;
 extern u16 vbe_ver;
+extern int dd_follow;           /* ...and GDI draws on the screen in DirectDraw's mode */
+int disp_follow(const struct w98rw_mode *k);    /* disp.c: GDI takes DirectDraw's mode k */
+void disp_unfollow(void);                       /* disp.c: back to the desktop's mode (not set yet) */
 extern int dd_owned;            /* DirectDraw has the display: GDI draws into a shadow */
 void vbe_scan(void);
 const struct w98rw_mode *disp_find(int w, int h, int bpp);   /* disp.c: a desktop mode */

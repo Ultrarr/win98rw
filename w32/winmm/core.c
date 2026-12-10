@@ -122,6 +122,10 @@ static void WINAPI idle_hook(void)
 
 /* ------------------------------------------------ the callback thread */
 
+static u32 timer_next(DWORD pid);
+void timer_pump(void);
+static void timer_fire(DWORD pid);
+
 /* CALLBACK_FUNCTION callbacks run on a thread of WINMM's own in the
  * program's process, as on Windows 98, never on whichever thread of the
  * program happened to drive the pump: a callback may suspend the program's
@@ -215,6 +219,10 @@ static void cbq_run(struct cbq *c)
     }
 }
 
+/* This thread is also the process's timer thread, as Windows 98 has one:
+ * a due timer fires here even while the program's own threads never stop
+ * to wait (Need for Speed II's main thread spins on a counter that its
+ * 100 Hz one-shot timer chain advances). */
 static DWORD WINAPI cb_thread(LPVOID arg)
 {
     struct cbq *c = arg;
@@ -223,11 +231,16 @@ static DWORD WINAPI cb_thread(LPVOID arg)
         wait = (void *)kernel32("W98RW_WaitMessage");
     for (;;) {
         cbq_run(c);
+        u32 ms = timer_next(c->pid);
+        if (!ms) {
+            timer_pump();
+            ms = 1;                     /* another thread may be firing them */
+        }
         /* a wake that came between the check and the wait is caught by
          * the timeout at the latest */
         if (c->head == c->tail) {
             if (wait)
-                wait(10);
+                wait(ms);
             else
                 Sleep(1);
         }
@@ -408,20 +421,75 @@ EXPORT MMRESULT WINAPI timeGetDevCaps(LPTIMECAPS c, UINT size)
     return MMSYSERR_NOERROR;
 }
 
-/* The kernel's clock already counts milliseconds: nothing to change. */
-EXPORT MMRESULT WINAPI timeBeginPeriod(UINT p) { return p ? TIMERR_NOERROR : TIMERR_NOCANDO; }
-EXPORT MMRESULT WINAPI timeEndPeriod(UINT p) { return p ? TIMERR_NOERROR : TIMERR_NOCANDO; }
+/* The timer resolution. The kernel's clock counts milliseconds, but the
+ * scheduler lets a thread whose wait ended in only at a timer tick, and
+ * the PIT ticks 18.2 times a second unless someone wants it faster. As on
+ * Windows 98, timeBeginPeriod and the multimedia timers (for as long as
+ * they exist, at their resolution) make it tick faster: the kernel is
+ * told the shortest period any process wants (vendor 31Fh). Periods over
+ * 55 ms change nothing. */
+#define MAX_PERIODS 32
+static struct { DWORD pid; UINT ms; } periods[MAX_PERIODS];
+static volatile UINT res_told;
+static void res_update(void);
+
+EXPORT MMRESULT WINAPI timeBeginPeriod(UINT p)
+{
+    if (!p)
+        return TIMERR_NOCANDO;
+    if (p > 55)
+        return TIMERR_NOERROR;
+    for (u32 i = 0; i < MAX_PERIODS; i++)
+        if (!periods[i].pid) {
+            periods[i].ms = p;
+            periods[i].pid = me();
+            break;
+        }
+    res_update();
+    return TIMERR_NOERROR;
+}
+
+EXPORT MMRESULT WINAPI timeEndPeriod(UINT p)
+{
+    if (!p)
+        return TIMERR_NOCANDO;
+    DWORD pid = me();
+    for (u32 i = 0; i < MAX_PERIODS; i++)
+        if (periods[i].pid == pid && periods[i].ms == p) {
+            periods[i].pid = 0;
+            break;
+        }
+    res_update();
+    return TIMERR_NOERROR;
+}
 
 #define MAX_TIMERS 32
 static struct mmtimer {
     UINT id;                            /* 0 = free */
     DWORD pid;
-    UINT delay, flags;
+    UINT delay, flags, res;
     u32 due;
     LPTIMECALLBACK fn;
     DWORD_PTR user;
 } timers[MAX_TIMERS];
 static UINT next_id = 1;
+
+/* tells the kernel the shortest period wanted now, when it changed */
+static void res_update(void)
+{
+    UINT m = 0;
+    for (u32 i = 0; i < MAX_PERIODS; i++)
+        if (periods[i].pid && (!m || periods[i].ms < m))
+            m = periods[i].ms;
+    for (u32 i = 0; i < MAX_TIMERS; i++)
+        if (timers[i].id && timers[i].res && (!m || timers[i].res < m))
+            m = timers[i].res;
+    if (m != res_told) {
+        res_told = m;
+        u32 b = m;
+        vendor(0x31F, &b, NULL, NULL, 0);
+    }
+}
 
 int timers_busy(void)
 {
@@ -443,13 +511,19 @@ EXPORT MMRESULT WINAPI timeSetEvent(UINT delay, UINT res, LPTIMECALLBACK fn, DWO
             t->pid = me();
             t->delay = delay;
             t->flags = flags;
+            t->res = res > 55 ? 0 : res ? res : 1;
             t->fn = fn;
             t->user = user;
             t->due = now_ms() + delay;
             if (!next_id)
                 next_id = 1;
             t->id = next_id++;
+            res_update();
             pump_soon();
+            /* the callback thread times it (cb_thread) */
+            struct cbq *c = cbq_of(t->pid, 1);
+            if (c && c->tid != GetCurrentThreadId())
+                wake(c->tid);
             return t->id;
         }
     return 0;
@@ -461,6 +535,7 @@ EXPORT MMRESULT WINAPI timeKillEvent(UINT id)
         if (id && timers[i].id == id && timers[i].pid == me()) {
             timers[i].id = 0;
             killed[killed_n++ % 16] = id;
+            res_update();
             return TIMERR_NOERROR;
         }
     return MMSYSERR_INVALPARAM;
@@ -471,6 +546,10 @@ void timers_process_end(DWORD pid)
     for (u32 i = 0; i < MAX_TIMERS; i++)
         if (timers[i].pid == pid)
             timers[i].id = 0;
+    for (u32 i = 0; i < MAX_PERIODS; i++)
+        if (periods[i].pid == pid)
+            periods[i].pid = 0;
+    res_update();
     extern void midi_process_end(DWORD pid);
     extern void mci_process_end(DWORD pid);
     extern void driver_process_end(DWORD pid);
@@ -480,11 +559,53 @@ void timers_process_end(DWORD pid)
     midi_process_end(pid);
 }
 
+/* Milliseconds until the next timer of process pid is due: 0 when one is
+ * due now, at most 10 (the callback thread looks again by then anyway). */
+static u32 timer_next(DWORD pid)
+{
+    u32 best = 10, now = now_ms();
+    for (u32 i = 0; i < MAX_TIMERS; i++) {
+        struct mmtimer *t = &timers[i];
+        if (!t->id || t->pid != pid)
+            continue;
+        int d = (int)(t->due - now);
+        if (d <= 0)
+            return 0;
+        if ((u32)d < best)
+            best = d;
+    }
+    return best;
+}
+
 /* Due timers of this process. A periodic timer that fell behind fires up
  * to four times to catch up, then skips (our choice). */
+static volatile DWORD in_timers[8];   /* processes firing their timers now */
+
 void timer_pump(void)
 {
     DWORD pid = me();
+    u32 slot = 8;
+    for (u32 i = 0; i < 8; i++)
+        if (in_timers[i] == pid)
+            return;                     /* on another of its threads */
+    for (u32 i = 0; i < 8 && slot == 8; i++)
+        if (InterlockedCompareExchange((LONG *)&in_timers[i], (LONG)pid, 0) == 0)
+            slot = i;
+    if (slot == 8)
+        return;
+    for (u32 i = 0; i < 8; i++)
+        if (i != slot && in_timers[i] == pid) {     /* both got in at once */
+            in_timers[slot] = 0;
+            return;
+        }
+    timer_fire(pid);
+    in_timers[slot] = 0;
+    res_update();                       /* one-shot timers that ended (after
+                                         * their callbacks set the next) */
+}
+
+static void timer_fire(DWORD pid)
+{
     for (u32 i = 0; i < MAX_TIMERS; i++) {
         struct mmtimer *t = &timers[i];
         for (int n = 0; n < 4 && t->id && t->pid == pid; n++) {
@@ -612,8 +733,6 @@ EXPORT MMRESULT WINAPI auxOutMessage(UINT d, UINT m, DWORD_PTR a, DWORD_PTR b) {
 
 /* ------------------------------------- MCI: the sequencer is mciseq.c */
 
-EXPORT BOOL WINAPI mciSetYieldProc(MCIDEVICEID id, YIELDPROC p, DWORD d) { return FALSE; }
-EXPORT YIELDPROC WINAPI mciGetYieldProc(MCIDEVICEID id, LPDWORD d) { return NULL; }
 EXPORT HTASK WINAPI mciGetCreatorTask(MCIDEVICEID id) { return NULL; }
 
 /* ------------------------------------------------------------- DLL */

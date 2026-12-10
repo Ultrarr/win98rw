@@ -732,7 +732,7 @@ $(B)/CDW32.EXE: tests/cdw32.c
 	@mkdir -p $(B)
 	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -Wno-unused-parameter \
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
-		-Wl,--disable-dynamicbase -o $@ $<
+		-Wl,--disable-dynamicbase -o $@ $< -lwinmm
 # NTKTEST.VXD: a static VxD calling NTKERN's VxD services (tests/ntktest.c)
 $(B)/NTKTEST.VXD: tests/ntktest.asm tests/ntktest.c tests/wdm/testwdm.h tools/mkvxd.py tools/vxd.ld
 	@mkdir -p $(B)/ntktest

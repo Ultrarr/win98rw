@@ -201,6 +201,11 @@ program in a DOS window nothing is allocated.
   goes to real mode and back without touching the interrupted code's
   registers and flags; a software interrupt returns the real-mode
   handler's registers and arithmetic flags as its result.
+- The host also keeps the frame of the code a hardware interrupt stopped
+  (up to 32 nested). When the handler's IRET reaches the host's return
+  stub with the stack somewhere else, or the frame there names no client
+  code selector (a handler that switched stacks, Carmageddon), the client
+  goes back to the kept frame instead of a CS of 0 (logged once).
 - Memory: a DOS VM's client may allocate `W98RW_VMDPMIMEM` KiB ("DPMI
   memory of a DOS program" on the settings page); by default half the
   machine's RAM, no more than what is free when the program starts less
@@ -219,6 +224,12 @@ program in a DOS window nothing is allocated.
 - 0E00h/0E01h: the coprocessor status (present, its type) and emulation
   (the FPU is used as it is).
 - Selector 0040h is the BIOS data area, as DOS extenders expect.
+- `MOV r32, CRn` in V86 mode reads CR0 (and CR2; other control
+  registers read 0), as memory managers allow it: PMODE/W (Rayman's
+  CONFIG.EXE) reads CR0 after VCPI says no, then uses DPMI.
+- A fault in V86 mode that nothing handles ends that DOS VM with a line
+  in the kernel log, as Windows 98 closes the DOS box; the rest of the
+  system goes on. VM 1 (the desktop) still stops the machine.
 - `SET W98RW_VMDPMI=OFF` ("DPMI in DOS windows" on the settings page)
   turns it off: then only VM 1 has DPMI.
 

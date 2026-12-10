@@ -26,6 +26,7 @@ struct w98rw_mode {
 #define W98RW_DISP_PAN   1      /* the display start can move (VBE 4F07) */
 #define W98RW_DISP_DD    2      /* DirectDraw set it */
 #define W98RW_DISP_SHADOW 4     /* fb is system memory: W98RW_DispUpdate shows a part of it (Mode X) */
+#define W98RW_DISP_GDI   8      /* GDI draws on the screen in this mode too: windows show over it */
 struct w98rw_disp {
     int w, h, bpp, pitch;
     DWORD rmask, gmask, bmask;

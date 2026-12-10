@@ -41,28 +41,39 @@ static const u8 static20[20][3] = {
     {255, 255, 0}, {0, 0, 255}, {255, 0, 255}, {0, 255, 255}, {255, 255, 255},
 };
 
-static void default_pal(void)
+static void default_pal_in(RGBQUAD *pal)
 {
     for (int i = 0; i < 10; i++) {
-        screen_pal[i].rgbRed = static20[i][0];
-        screen_pal[i].rgbGreen = static20[i][1];
-        screen_pal[i].rgbBlue = static20[i][2];
-        screen_pal[246 + i].rgbRed = static20[10 + i][0];
-        screen_pal[246 + i].rgbGreen = static20[10 + i][1];
-        screen_pal[246 + i].rgbBlue = static20[10 + i][2];
+        pal[i].rgbRed = static20[i][0];
+        pal[i].rgbGreen = static20[i][1];
+        pal[i].rgbBlue = static20[i][2];
+        pal[246 + i].rgbRed = static20[10 + i][0];
+        pal[246 + i].rgbGreen = static20[10 + i][1];
+        pal[246 + i].rgbBlue = static20[10 + i][2];
     }
     int k = 10;
     for (int r = 0; r < 6; r++)
         for (int g = 0; g < 6; g++)
             for (int b = 0; b < 6; b++, k++) {
-                screen_pal[k].rgbRed = (u8)(r * 51);
-                screen_pal[k].rgbGreen = (u8)(g * 51);
-                screen_pal[k].rgbBlue = (u8)(b * 51);
+                pal[k].rgbRed = (u8)(r * 51);
+                pal[k].rgbGreen = (u8)(g * 51);
+                pal[k].rgbBlue = (u8)(b * 51);
             }
     for (int i = 0; k < 246; k++, i++) {
         u8 v = (u8)(8 + i * 12);
-        screen_pal[k].rgbRed = screen_pal[k].rgbGreen = screen_pal[k].rgbBlue = v;
+        pal[k].rgbRed = pal[k].rgbGreen = pal[k].rgbBlue = v;
     }
+}
+
+static void default_pal(void) { default_pal_in(screen_pal); }
+
+/* the hardware palette as the desktop starts with it (statics, colour
+ * cube, greys): a program that realized its own palette has ended */
+void disp_default_pal(void)
+{
+    RGBQUAD q[256];
+    default_pal_in(q);
+    disp_set_pal(0, 256, q);
 }
 
 /* exact colours through a small hash of the palette, the rest through the
@@ -382,6 +393,50 @@ static void clip_screen_dcs(void)
         }
 }
 
+/* DirectDraw sets mode k (ddi.c): GDI takes it as its own, as Windows 98
+ * does, so what windows draw (a program's GDI menu over its full-screen
+ * mode, a message box) is on the screen; the program's full-screen window
+ * covers the rest. Only linear modes of a depth GDI draws in; the desktop's
+ * mode is kept for disp_unfollow. 0: GDI cannot (a shadow then). */
+static const struct w98rw_mode *follow_desk;
+int disp_follow(const struct w98rw_mode *k)
+{
+    if (!mode_set || drv_on || !rm_int || !map_phys || !screen.is_screen || !desk_mode)
+        return 0;
+    if (k->flags & (W98RW_MODE_X | W98RW_MODE_13H) || (k->bpp != 8 && k->bpp != 16 && k->bpp != 24 && k->bpp != 32))
+        return 0;
+    const struct w98rw_mode *old = desk_mode;
+    cursor_hide();
+    drv_sync();
+    if (!vbe_mode(k)) {
+        vbe_mode(old);
+        return 0;
+    }
+    if (!follow_desk)
+        follow_desk = old;
+    desk_mode = follow_desk;            /* GdiRestoreMode and GdiSetMode mean the desktop's */
+    cursor_forget();
+    memset(screen.bits, 0, (unsigned)(screen.pitch * screen.h));
+    clip_screen_dcs();
+    return 1;
+}
+
+/* DirectDraw gives the display back, or sets a mode GDI cannot draw in:
+ * GDI describes the desktop's mode again; W98RW_GdiRestoreMode sets it
+ * (or DirectDraw sets its own and GDI draws into a shadow) */
+void disp_unfollow(void)
+{
+    if (!follow_desk)
+        return;
+    cursor_hide();
+    drv_sync();
+    screen_of(follow_desk, vbe_map(follow_desk));
+    desk_mode = follow_desk;
+    dac_vga = !(follow_desk->flags & W98RW_MODE_NOVGA);
+    follow_desk = NULL;
+    cursor_forget();
+}
+
 /* ChangeDisplaySettings (USER32): the desktop in w x h x bpp.
  * DISP_CHANGE_SUCCESSFUL (0), DISP_CHANGE_BADMODE (-2) when the card has no
  * such mode, DISP_CHANGE_FAILED (-1) when it cannot be set now (DirectDraw
@@ -463,7 +518,7 @@ static int cursor_chip(void)
 {
     if (!cur_set)
         cursor_default();
-    return cur_hw = accel_cursor(cur_and, cur_xor, cur_x - cur_hx, cur_y - cur_hy, cur_on && !dd_owned);
+    return cur_hw = accel_cursor(cur_and, cur_xor, cur_x - cur_hx, cur_y - cur_hy, cur_on && (!dd_owned || dd_follow));
 }
 
 /* the screen was redrawn under the cursor: its saved pixels are stale (a

@@ -112,8 +112,8 @@ u32 mm_commit_frames(void)
 int mm_overcommitted(void) { return nreserved > nfree; }
 u32 mm_phys_free_frames(void) { return nfree; }
 
-/* Contiguous runs (XMS blocks), taken from the top of memory down so the
- * low frames stay for page tables and the kernel. */
+/* Contiguous runs, taken from the top of memory down so the low frames
+ * stay for page tables and the kernel. */
 u32 frame_alloc_contig(u32 n)
 {
     u32 run = 0;
@@ -127,6 +127,32 @@ u32 frame_alloc_contig(u32 n)
             nfree -= n;
             return f * 4096;
         }
+    }
+    return 0;
+}
+
+/* XMS blocks: from the highest free run that holds one, but at that
+ * run's start, as HIMEM.SYS puts blocks low in extended memory. Some DOS
+ * programs depend on it: Flashback's swapper moves its memory to the
+ * offset that equals the block's locked physical address, which fits in
+ * the block only when the block starts low. */
+u32 frame_alloc_xms(u32 n)
+{
+    u32 run = 0;
+    if (!n || !may_take(n))
+        return 0;
+    for (u32 f = nframes + 1; f-- > 0;) {
+        if (f && !is_used(f - 1)) {
+            run++;
+            continue;
+        }
+        if (run >= n) {             /* frames f .. f + run - 1 are free */
+            for (u32 i = 0; i < n; i++)
+                mark(f + i, 1);
+            nfree -= n;
+            return f * 4096;
+        }
+        run = 0;
     }
     return 0;
 }

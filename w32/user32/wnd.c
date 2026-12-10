@@ -2484,6 +2484,13 @@ void wnd_init(void)
         if (c->builtin && !c->wc.hCursor)
             c->wc.hCursor = LoadCursorA(NULL, strcmp_(c->name, "Edit") ? IDC_ARROW : IDC_IBEAM);  /* the text cursor over edits */
     invalidate(w, NULL, 1, 0);
+    /* the desktop's depth, before DirectDraw changes it (GDI draws in
+     * DirectDraw's mode then: WM_DISPLAYCHANGE compares with this) */
+    HDC dc = GetDC(NULL);
+    if (dc) {
+        scr_bpp = GetDeviceCaps(dc, BITSPIXEL);
+        ReleaseDC(NULL, dc);
+    }
 }
 
 /* messages whose parameters are numbers, handles or what xsend copies:
@@ -2591,6 +2598,12 @@ EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
         }
     }
     icons_end(pid);                 /* the icons from its EXE and DLLs */
+    /* its 256-colour palette goes out of the hardware with it */
+    static int (WINAPI *pal_end)(DWORD);
+    if (!pal_end)
+        pal_end = (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiPaletteProcessEnd");
+    if (pal_end && pal_end(pid))
+        RedrawWindow(desktop->h, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
 }
 
 /* KERNEL32: thread tid ends and its process goes on. Its windows are

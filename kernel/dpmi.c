@@ -70,6 +70,7 @@ const char *vmm_getenv(const char *name);   /* vmm.c */
 #define MAX_CT 1024
 #define CT_PRIO_NORMAL 8
 #define MAX_UP 8
+#define MAX_IRQF 32                 /* nested hardware interrupts of a DOS VM's client */
 #define MAX_RMCB 16
 struct ctx;
 typedef void (*done_fn)(struct regs *r, const struct regs *v, struct ctx *c);
@@ -172,6 +173,12 @@ struct dpmi_host {
     /* exception handlers the client set with 0203h; sel 0: the host's */
     u16 exc_hsel[N_EXC];
     u32 exc_hoff[N_EXC];
+    /* hardware interrupts taken by a DOS VM's client: the interrupted
+     * code's frame, also kept here, and where its copy on the client stack
+     * is (STUB_IRQRET checks it against the one it pops) */
+    struct { u32 eip, cs, eflags, ss, esp, at; } irqf[MAX_IRQF];
+    u32 nirqf;
+    u8 irqf_bad;                    /* a bad frame was replaced (logged once) */
 };
 static struct dpmi_host host0;      /* in .bss: host_reset at dpmi_init */
 static struct dpmi_host *H = &host0;
@@ -840,6 +847,7 @@ static void cleanup(void)
     LIN_NEXT = CLIENT_LIN_BASE;
     H->shared_next = SHARED_DYN_BASE;
     H->nup = 0;
+    H->nirqf = 0;
     H->up_sel = H->rmcb_ss = 0;
     H->exc_sel = H->ldt_ro_sel = H->dta_sel = 0;
     H->mouse_cb = 0;
@@ -1141,6 +1149,8 @@ static void as_drop(u32 a)
     H->as_tab[a].used = 0;
 }
 
+u32 mm_period;                       /* PIT counts the Win32 programs' timers want (31Fh), 0: none */
+
 /* ------------------------------------------------------------ threads */
 
 /* Threads of the client (made by KERNEL32 through the vendor API): each
@@ -1153,9 +1163,11 @@ static void as_drop(u32 a)
  * (our choice). When a quantum ends, the ready thread of the highest
  * priority (31Dh, 1-31 as Win32 counts them, 8 normal) runs next, round
  * robin among equals; one that has waited CT_STARVED ms runs before them
- * all, once. Yields and waits go round robin, whatever the priority: a
- * thread waiting for an object polls with 312h and must let the others
- * run (our choice). */
+ * all, once. A thread that starts to wait (318h) hands the CPU on by
+ * priority too (ct_next_wait). Yields (312h) go round robin, whatever
+ * the priority: a thread that polls (a critical section held by another)
+ * must let the others run (our choice). The timer also lets a thread of
+ * a higher priority in at once when its wait ends (dpmi_preempt). */
 #define CT_QUANTUM 20               /* ms */
 #define CT_STARVED 2000             /* ms */
 enum { CT_FREE, CT_RUN, CT_SUSPENDED, CT_WAIT };
@@ -1276,6 +1288,51 @@ static int ct_next_prio(void)
     return best;
 }
 
+/* When the current thread starts to wait (318h): the ready thread of the
+ * highest priority, and of those the one that got the CPU longest ago
+ * (one starved for CT_STARVED ms counts as the highest); -1 if none. As
+ * Windows does when a thread blocks: with plain round robin here, a
+ * time-critical thread that waits for its next tick handed the CPU back
+ * to the busy thread it had just interrupted, and a waiting thread of the
+ * same priority as that one never got its turn (Need for Speed II's
+ * timer thread, behind its spinning main thread). */
+static int ct_next_wait(void)
+{
+    u32 now = NO_DUE, seen = vtd_ms_seen();
+    int best = -1, best_p = -1;
+    u32 best_age = 0;
+    for (u32 k = 1; k < H->ct_top; k++) {
+        u32 j = H->ct_cur + k < H->ct_top ? H->ct_cur + k : H->ct_cur + k - H->ct_top;
+        if (H->cts[j].state == CT_FREE || !ct_ready(&H->cts[j], &now))
+            continue;
+        u32 age = seen - H->cts[j].ran_ms;
+        int p = (int)age >= CT_STARVED ? 32 : H->cts[j].prio;
+        if (p > best_p || (p == best_p && age > best_age)) {
+            best = (int)j;
+            best_p = p;
+            best_age = age;
+        }
+    }
+    return best;
+}
+
+/* Every waiting thread of the Win32 programs (host0) runs again, as 319h
+ * with -1: for an event set from ring 0 (VWIN32), which KERNEL32's
+ * blocked waits do not hear of otherwise. */
+void dpmi_wake_all(void)
+{
+    struct dpmi_host *h = &host0;
+    if (!h->active)
+        return;
+    for (u32 i = 0; i < h->ct_top; i++)
+        if (h->cts[i].state == CT_WAIT) {
+            h->cts[i].state = CT_RUN;
+            h->cts[i].woke = 0;
+            if (i != h->ct_cur)
+                h->cts[i].regs.eax = 0;
+        }
+}
+
 /* The earliest time a waiting thread wakes, NO_DUE if none has one. */
 static u32 ct_first_due(void)
 {
@@ -1335,6 +1392,8 @@ static void watchdog(struct regs *r)
     }
 }
 
+static int user_range(uptr lin, u32 n);
+
 /* the timer, while the client's VM runs: another thread, of any process,
  * gets the CPU after a quantum in the program's own code. So a program
  * that computes without waiting for messages does not stop the others,
@@ -1345,9 +1404,33 @@ void dpmi_preempt(struct regs *r)
     if (!DOSHOST && H->active && vm_cur == dpmi_vm)
         watchdog(r);
     if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 ||
-        !(r->eflags & EFL_IF) || r->eip < CLIENT_LIN_BASE || r->eip >= SHARED_LIN_BASE ||
-        vtd_ms() - H->ct_since < CT_QUANTUM)
+        !(r->eflags & EFL_IF))
         return;
+    u32 eip = r->eip;
+    /* Just back from the vendor API, at its RETF: the timer's interrupt,
+     * held while the call ran, comes in here. A thread that calls the
+     * kernel in a loop (Need for Speed II reads DirectInput while it waits
+     * for its timer thread) is mostly found here, so where the RETF
+     * returns to counts. */
+    if ((r->cs & ~3) == (SEL_HOSTCODE & ~3) && eip == STUB_VENDOR + 2 && !sel_base((u16)r->ss) &&
+        user_range(r->esp, 8))
+        eip = *(u32 *)r->esp;
+    if (eip < CLIENT_LIN_BASE || eip >= SHARED_LIN_BASE)
+        return;
+    if (vtd_ms() - H->ct_since < CT_QUANTUM) {
+        /* before the quantum ends: only for a thread of a higher priority
+         * whose wait just ended (its time came), as Windows lets a timer
+         * thread in at once (WINMM's timer thread, ticking a game's clock
+         * at 100 Hz, behind a main thread that computes) */
+        u32 now = NO_DUE, cp = H->cts[H->ct_cur].prio;
+        for (u32 j = 0; j < H->ct_top; j++)
+            if (j != H->ct_cur && H->cts[j].state == CT_WAIT && H->cts[j].prio > cp &&
+                ct_ready(&H->cts[j], &now)) {
+                ct_switch(r, j);
+                return;
+            }
+        return;
+    }
     int n = ct_next_prio();
     if (n >= 0)
         ct_switch(r, (u32)n);
@@ -1592,7 +1675,7 @@ static void as_vendor_call(struct regs *r)
             r->eax = t->woke;
             return;
         }
-        int n = ct_next(0, NULL);
+        int n = ct_next_wait();
         r->eax = 1;                     /* still waiting, nothing else runs */
         if (n >= 0)
             ct_switch(r, (u32)n);       /* back here once it is woken */
@@ -1650,6 +1733,17 @@ static void as_vendor_call(struct regs *r)
         return;
     case 0x313:
         r->ebx = H->ct_cur;
+        r->eax = 0;
+        return;
+    case 0x31F:
+        /* the multimedia timers' resolution (WINMM: timeBeginPeriod, its
+         * timers): EBX = ms the PIT should tick at most, 0 = none. Windows
+         * 98 speeds the timer up the same way; the scheduler sees a thread
+         * whose wait ended only at a tick (dpmi_preempt) */
+        if (DOSHOST || r->ebx > 55)
+            break;
+        mm_period = r->ebx ? r->ebx * 1193u : 0;
+        vtd_recalc();
         r->eax = 0;
         return;
     case 0x31E:
@@ -2810,12 +2904,76 @@ static int dos_gp(struct regs *r)
 
 /* ----------------------------------------------------- traps from ring 3 */
 
+/* Remembers the frame of the code a hardware interrupt stopped (eip..esp:
+ * before the frames were pushed; at: esp with its copy on top). The
+ * oldest go when the client never returns from that many. */
+static void irqf_save(u32 eip, u32 cs, u32 fl, u32 ss, u32 esp, u32 at)
+{
+    if (H->nirqf == MAX_IRQF) {
+        for (u32 i = 1; i < MAX_IRQF; i++)
+            H->irqf[i - 1] = H->irqf[i];
+        H->nirqf--;
+    }
+    H->irqf[H->nirqf].eip = eip;
+    H->irqf[H->nirqf].cs = cs;
+    H->irqf[H->nirqf].eflags = fl;
+    H->irqf[H->nirqf].ss = ss;
+    H->irqf[H->nirqf].esp = esp;
+    H->irqf[H->nirqf].at = at;
+    H->nirqf++;
+}
+
+/* A client code selector the interrupted code could have run in. */
+static int irq_cs_ok(u32 cs)
+{
+    return (cs & 3) == 3 && ((cs & 4) || cs == SEL_HOSTCODE ||
+                             (sel_host16 && (cs & ~3) == (sel_host16 & ~3)));
+}
+
+/* STUB_IRQRET: back to the code the interrupt stopped. That frame is on
+ * the client stack, where the handler's IRET leaves esp; a handler that
+ * switched stacks and came back on another one (or wrote over the frame)
+ * would send the client to a selector it never ran in, so the host's own
+ * copy is used then. */
+static void irq_return(struct regs *r)
+{
+    int k = (int)H->nirqf - 1;
+    while (k >= 0 && !(H->irqf[k].ss == (r->ss & 0xFFFF) && H->irqf[k].at == r->esp))
+        k--;
+    if (k >= 0) {
+        H->nirqf = (u32)k;          /* frames above it were abandoned */
+        u32 eip0 = r->eip;
+        pm_pop_iret(r, 1);
+        if (r->eip != eip0 && irq_cs_ok(r->cs))
+            return;
+    } else if (!H->nirqf) {
+        pm_pop_iret(r, 1);
+        return;
+    } else {
+        k = (int)--H->nirqf;
+    }
+    if (!H->irqf_bad) {
+        kprintf("dpmi: interrupt handler left a bad frame (%x:%x at %x:%x), back to %x:%x\n",
+                r->cs, r->eip, r->ss, r->esp, H->irqf[k].cs, H->irqf[k].eip);
+        H->irqf_bad = 1;
+    }
+    u32 fl = H->irqf[k].eflags;
+    r->eip = H->irqf[k].eip;
+    r->cs = H->irqf[k].cs;
+    r->ss = H->irqf[k].ss;
+    r->esp = H->irqf[k].esp;
+    vif_set(fl & EFL_IF);
+    r->eflags = pm_fl((fl & ~(EFL_VM | 0x4000u)) | 2);
+}
+
 int dpmi_irq(struct regs *r, u8 vec)
 {
     if (DOSHOST && !is_default(vec)) {
         /* two frames: the interrupted code's, and one that returns to
          * STUB_IRQRET, which takes the first one off with its vif */
+        u32 eip = r->eip, cs = r->cs, fl = cur_flags(r), ss = r->ss, esp = r->esp;
         if (pm_push_int(r, SEL_HOSTCODE, STUB_IRQRET)) {
+            irqf_save(eip, cs, fl, ss, esp, r->esp);
             vif_set(0);
             pm_push_int(r, H->pmvec_sel[vec], H->pmvec_off[vec]);
         } else if ((r->eflags & EFL_VM) && vec != vpic_vector(1)) {
@@ -3611,7 +3769,7 @@ int dpmi_trap(struct regs *r)
         if ((r->cs & ~3) == (SEL_HOSTCODE & ~3) && DOSHOST &&
             (r->eip == STUB_IRQRET || r->eip == STUB_UPRET || r->eip == STUB_CBRET)) {
             if (r->eip == STUB_IRQRET)
-                pm_pop_iret(r, 1);
+                irq_return(r);
             else if (r->eip == STUB_CBRET && H->nup && H->up_mouse[H->nup - 1]) {
                 up_leave(r);        /* the mouse handler's RETF: the driver's far call returns */
                 v86_retf(r);
@@ -4098,6 +4256,10 @@ static int dosrun_out(struct regs *r)
     H->exc_spare_ct = -1;
     ct_reset();
     H->active = 0;
+    if (!DOSHOST && mm_period) {    /* its timers went with it */
+        mm_period = 0;
+        vtd_recalc();
+    }
 
     dri.flags |= 1;
     dri.out_us = us_since(t0);
@@ -4268,7 +4430,7 @@ static void enter_pm(struct regs *r)
         /* the locked stack for interrupts and callbacks from real mode */
         u32 lin;
         H->vif = (r->eflags & EFL_IF) != 0;
-        H->nup = 0;
+        H->nup = H->nirqf = 0;
         if (mem_alloc(UP_STACK, &lin))
             H->up_sel = new_sel(lin, UP_STACK - 1, 0xF2, H->cl.bits32 ? 0x4 : 0);
         /* and for a 16-bit client's exception handlers (DPMI 0.9: they run

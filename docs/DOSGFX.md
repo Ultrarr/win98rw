@@ -56,8 +56,11 @@ so does an operand past 64 KiB of its segment (32-bit addressing), which
 the CPU does not allow in V86 mode.
 
 Kernel code that works for the VM reaches the same pages without the
-emulator: a file read with its buffer in video memory is a copy in the
-file system. A fault of the kernel there gets an ordinary page for a
+emulator. A DOS file read with its buffer in planar video memory goes
+through the write logic byte by byte (`vvga_kwrite`), as the CPU's
+`REP MOVSB` would: every plane the map mask selects gets every byte
+(Dangerous Dave 2 loads its levels into spare video memory this way).
+Any other kernel access there faults and gets an ordinary page for a
 while (`vvga_kfault`), filled from the plane a read sees, or for a write
 from the first plane the map mask selects. Before the VM or the window
 looks at the virtual VGA again, the bytes that changed go through the
@@ -80,7 +83,19 @@ unchained mode 13h) makes the VM wait for the full screen
 **Ports.** Ports 3C0h-3CFh and 3DAh of a windowed VM come to its virtual
 VGA (the attribute flip-flop, which reading 3DAh resets; DAC read and
 write indexes; 16-bit `OUT DX, AX` to an index and data pair). The CRTC
-(3D4h/3D5h) was already virtual for the text modes.
+(3D4h/3D5h) was already virtual for the text modes. In a text mode the
+window keeps the sequencer, graphics, attribute, miscellaneous and DAC
+registers too and reads back what the program wrote, as a VGA does (an
+EGA's are write-only, and setup programs such as MK3's tell the two apart
+so); the text on screen still comes from the BDA and text memory.
+GFXTEST checks it (18).
+
+**Retrace.** Bit 3 of 3DAh (vertical retrace) in a windowed VM follows
+the clock: 70 frames a second, the retrace about 1 ms of each frame.
+Bit 0 toggles on every read and is on during the vertical retrace.
+Programs time things in frames: the Sound Blaster drivers of The 7th
+Guest wait 34 frames for the card's test interrupt, which never came
+when every read was a new frame. GFXTEST checks both (14, 15).
 
 **The BIOS.** The VM's video BIOS would program the real card (and some
 BIOSes keep their own mode state), so while the virtual VGA is in a
@@ -112,11 +127,29 @@ up to 300 lines at double size.
 mode's virtual screen (640 wide). The window shows the system's pointer;
 the driver draws no cursor of its own in graphics modes.
 
+**The keyboard.** The window gives the VM a key's make code when it goes
+down (again for each repeat) and its break code when it goes up, as
+USER32 reports them from the kernel's key events, so a game sees how
+long a key is held: Rayman reads a table of held keys once a frame and
+missed keys whose make and break came together. Keys still held when
+the window loses the focus go up.
+
 **Marking and copying.** Dragging (or Shift-dragging while the program
 has the mouse) marks a rectangle of the picture; Enter or the right
 button copies it to the clipboard as a 256-colour DIB (`CF_DIB`) with
 the DAC's colours. Paste (the right button with nothing marked) types
 the clipboard's text, as in text modes.
+
+## The VBE window function
+
+Real-mode programs that switch banks often call the window function the
+mode information names (4F01h, WinFuncPtr) instead of INT 10h AX=4F05h.
+SeaVGABIOS's entry for that call starts with CLI and returns with RETF,
+so the caller goes on with interrupts off; The 7th Guest then waits for
+ever for a frame its timer counts. A VESA BIOS leaves IF as it was. The
+kernel passes 4F01h through a stub of its own and puts its own entry in
+WinFuncPtr: it makes the call as INT 10h AX=4F05h, whose IRET gives the
+caller its flags back (`vbe_int10`, `kernel/vm.c`). GFXTEST check 17.
 
 ## VBE protected-mode interface
 

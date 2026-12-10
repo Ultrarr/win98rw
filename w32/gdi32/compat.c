@@ -302,3 +302,19 @@ EXPORT BOOL WINAPI SetDeviceGammaRamp(HDC dc, LPVOID r)
     gamma_set = 1;
     return TRUE;
 }
+
+/* Bounds accumulation: never on here, so the bounds are always empty;
+ * GetBoundsRect answers DCB_RESET (an empty rectangle), SetBoundsRect
+ * the state before (reset, disabled). Half-Life's HL.EXE imports them. */
+EXPORT UINT WINAPI GetBoundsRect(HDC dc, LPRECT r, UINT flags)
+{
+    if (!dc || !r)
+        return 0;
+    r->left = r->top = r->right = r->bottom = 0;
+    return DCB_RESET;
+}
+
+EXPORT UINT WINAPI SetBoundsRect(HDC dc, const RECT *r, UINT flags)
+{
+    return dc ? DCB_RESET | DCB_DISABLE : 0;
+}
