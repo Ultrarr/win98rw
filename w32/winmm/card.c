@@ -445,7 +445,10 @@ void ring_fill_silence(void)
     u32 from = (int)(card.written - card.silenced) > 0 ? card.written : card.silenced;
     if ((int)(lim - from) <= 0)
         return;
-    u32 n = lim - from, r = card.ring_size, o = from % r, a = n < r - o ? n : r - o;
+    u32 r = card.ring_size;
+    if (lim - from > r)                 /* far behind (the card played on while nobody wrote): the whole ring */
+        from = lim - r;
+    u32 n = lim - from, o = from % r, a = n < r - o ? n : r - o;
     memset(card.ring + o, silence(), a);
     if (n > a)
         memset(card.ring, silence(), n - a);
