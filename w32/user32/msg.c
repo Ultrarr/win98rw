@@ -50,7 +50,7 @@ int mouse_x, mouse_y, mouse_ok, cursor_count;
 static int mouse_inited, mouse_btn;
 static int mouse_kernel;             /* the kernel's PS/2 driver, not INT 33h */
 static u32 mouse_seq;                 /* its next event wanted (vendor API 411h) */
-static int dos_screen;                /* a DOS VM has the whole screen */
+int dos_screen;                       /* a DOS VM has the whole screen: no painting (all is repainted when it ends) */
 static u8 keystate[256];
 static u8 char_of[256];             /* scan code (80h: after E0h) -> character, for TranslateMessage */
 static HWND shell_hook;
@@ -1459,7 +1459,7 @@ void input_poll(void)
 static void show_cursor(void)
 {
     if (desktop)
-        gdi_cursor(mouse_x, mouse_y, mouse_ok && cursor_count >= 0 && !excl_pid[1]);
+        gdi_cursor(mouse_x, mouse_y, mouse_ok && cursor_count >= 0 && !excl_pid[1] && !dos_screen);
 }
 
 EXPORT BOOL WINAPI GetCursorPos(POINT *p) { mouse_init(); p->x = mouse_x; p->y = mouse_y; return TRUE; }
