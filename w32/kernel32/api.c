@@ -3129,12 +3129,102 @@ static int is_ne(const char *p)
     int ne = 0;
     if (ReadFile(h, b, sizeof b, &got, NULL) && got == sizeof b && b[0] == 'M' && b[1] == 'Z') {
         u32 o = *(u32 *)(b + 0x3C);
-        if (o >= 0x40 && SetFilePointer(h, (LONG)o, NULL, FILE_BEGIN) == o && ReadFile(h, b, 2, &got, NULL) &&
-            got == 2 && b[0] == 'N' && b[1] == 'E')
+        /* the target system at 36h: 2 Windows, 4 Windows/386, 0 not given
+         * (early Windows programs); 1 (OS/2) and the rest run their DOS
+         * part, as on Windows 9x: Borland's 16-bit DPMI programs are NE
+         * files for OS/2 with a stub that loads RTM.EXE (Dune Runner's
+         * INSTALL.EXE) */
+        if (o >= 0x40 && SetFilePointer(h, (LONG)o, NULL, FILE_BEGIN) == o && ReadFile(h, b, 0x38, &got, NULL) &&
+            got == 0x38 && b[0] == 'N' && b[1] == 'E' && (b[0x36] == 0 || b[0x36] == 2 || b[0x36] == 4))
             ne = 1;
     }
     CloseHandle(h);
     return ne;
+}
+
+/* A program information file (.PIF, Windows 3.x/9x) names a DOS program;
+ * starting the PIF starts that program. Its basic section (the first 171h
+ * bytes) holds the program at 24h (63 bytes), the start folder at 65h (64)
+ * and the parameters at A5h (64), each ended by a zero or padded with
+ * blanks. A program or folder that starts with "\" is on the PIF's drive;
+ * a bare program name is looked for next to the PIF first. With no start
+ * folder the program's own folder is used. line gets the command line
+ * (the program quoted, then tail, else the PIF's parameters), dir the
+ * folder; 0 if the file is no PIF or names no program. */
+static void pif_field(char *out, const u8 *b, u32 at, u32 len)
+{
+    u32 n = 0;
+    while (n < len && b[at + n] && b[at + n] != '\r' && b[at + n] != '\n') {
+        out[n] = (char)b[at + n];
+        n++;
+    }
+    while (n && out[n - 1] == ' ')
+        n--;
+    out[n] = 0;
+}
+
+static int pif_has_dir(const char *p)
+{
+    for (; *p; p++)
+        if (*p == '\\' || *p == '/' || *p == ':')
+            return 1;
+    return 0;
+}
+
+static int pif_target(const char *pif, const char *tail, char *line, u32 linesz, char *dir)
+{
+    u8 b[0x171];
+    char full[MAX_PATH], prog[MAX_PATH], sdir[MAX_PATH], parm[80];
+    HANDLE f = CreateFileA(pif, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+        return 0;
+    DWORD got = 0;
+    BOOL rd = ReadFile(f, b, sizeof b, &got, NULL);
+    CloseHandle(f);
+    if (!rd || got < 0xE5 || !GetFullPathNameA(pif, sizeof full, full, NULL))
+        return 0;
+    pif_field(prog, b, 0x24, 63);
+    pif_field(sdir, b, 0x65, 64);
+    pif_field(parm, b, 0xA5, 64);
+    if (!prog[0])
+        return 0;
+    u32 pl = strlen(full);              /* the PIF's folder, with its "\" */
+    while (pl && full[pl - 1] != '\\' && full[pl - 1] != '/' && full[pl - 1] != ':')
+        pl--;
+    static char res[MAX_PATH];
+    const char *use = prog;
+    if (prog[0] == '\\' && full[1] == ':') {
+        res[0] = full[0]; res[1] = ':';
+        memcpy(res + 2, prog, strlen(prog) + 1);
+        use = res;
+    } else if (!pif_has_dir(prog) && pl + strlen(prog) < MAX_PATH) {
+        memcpy(res, full, pl);
+        memcpy(res + pl, prog, strlen(prog) + 1);
+        if (GetFileAttributesA(res) != INVALID_FILE_ATTRIBUTES)
+            use = res;
+    }
+    if (sdir[0] == '\\' && full[1] == ':') {
+        dir[0] = full[0]; dir[1] = ':';
+        memcpy(dir + 2, sdir, strlen(sdir) + 1);
+    } else if (sdir[0]) {
+        memcpy(dir, sdir, strlen(sdir) + 1);
+    } else {
+        u32 dl = strlen(use);
+        while (dl && use[dl - 1] != '\\' && use[dl - 1] != ':')
+            dl--;
+        if (dl > 1 && use[dl - 1] == '\\' && use[dl - 2] != ':')
+            dl--;                   /* "C:\GAMES\X.EXE" -> "C:\GAMES", "C:\X" -> "C:\" */
+        memcpy(dir, use, dl);
+        dir[dl] = 0;
+    }
+    const char *args = tail && *tail ? tail : parm;
+    if (strlen(use) + strlen(args) + 4 >= linesz)
+        return 0;
+    line[0] = '"';
+    strcpy_(line + 1, use);
+    strcpy_(line + strlen(line), args[0] ? "\" " : "\"");
+    strcpy_(line + strlen(line), args);
+    return 1;
 }
 
 EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES pa,
@@ -3210,8 +3300,16 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
             tail[n] = 0;
         }
     }
+    static int pif_depth;
+    char pif_line[MAX_PATH + 300], pif_dir[MAX_PATH];
+    int pif = 0;
     if (!found) {
         SETERR(ERROR_FILE_NOT_FOUND);
+    } else if (!stricmp_(ext_of(path), ".PIF")) {
+        pe_probe_end();
+        pif = pif_depth < 2 && pif_target(path, tail, pif_line, sizeof pif_line, pif_dir);
+        if (!pif)
+            SETERR(ERROR_BAD_FORMAT);
     } else if (!stricmp_(ext_of(path), ".BAT")) {
         static char comspec[MAX_PATH], args[260];
         pe_probe_end();
@@ -3264,6 +3362,15 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
         DWORD e = last_error;
         SetCurrentDirectoryA(olddir);
         last_error = e;
+    }
+    if (pif) {
+        /* the PIF's program, as if it had been named (a PIF naming a PIF
+         * goes one level, no further) */
+        pif_depth++;
+        BOOL r = CreateProcessA(NULL, pif_line, pa, ta, inherit, flags, env,
+                                pif_dir[0] ? pif_dir : NULL, si, pi);
+        pif_depth--;
+        return r;
     }
     if (!ok)
         return FALSE;

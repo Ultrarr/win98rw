@@ -937,6 +937,20 @@ u32 mm_user_share(uptr lin, u32 len)
     return n;
 }
 
+/* The reverse of mm_user_share: the pages are the system's alone again
+ * (their frames go back to the kernel). The page directory entry keeps
+ * its user bit; the page table's entries decide. */
+void mm_user_unshare(uptr lin, u32 len)
+{
+    for (uptr p = lin & ~0xFFFu; len && p < lin + len; p += 0x1000) {
+        u32 *pte = pte_of(p);
+        if (pte && (*pte & 4)) {
+            *pte &= ~4u;
+            invlpg(p);
+        }
+    }
+}
+
 int mm_user_access(uptr lin, int write)
 {
     u32 *pte = pte_of(lin), need = write ? 7 : 5;

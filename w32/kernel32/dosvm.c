@@ -144,13 +144,37 @@ EXPORT DWORD WINAPI W98RW_DosVmCreate(LPCSTR program, LPCSTR args)
     if (alen > 125)
         return 0;
 
-    /* at the end of the transfer buffer: stub, path, tail, FCB, block;
-     * the new VM uses them at offset MOVED of W32RUN's segment */
-    u8 *b = xb + XB_DATA - 0x200;
+    /* the caller's environment goes with the program, as Windows gives a
+     * DOS program its parent's (windir, TEMP: DOS setup programs look the
+     * Windows folder up there); one that does not fit: W32RUN's */
+    enum { ENVMAX = 0x1000, HDR = 0x210 };
+    u32 envn = 0;
+    char *es = GetEnvironmentStringsA();
+    if (es) {
+        while (es[envn] || es[envn + 1])
+            envn++;
+        envn += 2;
+        if (envn > ENVMAX)
+            envn = 0;
+    }
+    u32 blk = HDR + ((envn + 15) & ~15u);
+
+    /* at the end of the transfer buffer: stub, path, tail, FCB, block,
+     * environment; the new VM uses them at offset MOVED of W32RUN's
+     * segment */
+    u8 *b = xb + XB_DATA - blk;
     u16 base = xb_off(b);
-    memset(b, 0, 0x200);
+    memset(b, 0, blk);
+    if (envn)
+        memcpy(b + HDR, es, envn);
+    if (es)
+        FreeEnvironmentStringsA(es);
     memcpy(b, dosvm_stub, sizeof dosvm_stub);
-    enum { PATH = 0xC0, TAIL = 0x140, FCB = 0x1C0, PB = 0x1D0, MOVED = 0x100 };
+    enum { PATH = 0xE0, TAIL = 0x160, FCB = 0x1E0, PB = 0x1F0, KEEPW = 0x200, ENVP = 0x202,
+           SIZE = 0x204, MOVED = 0x100 };
+    *(u16 *)(b + KEEPW) = (u16)((MOVED + blk) / 16 + 0x20);   /* and a 512-byte stack */
+    *(u16 *)(b + ENVP) = envn ? (MOVED + HDR) / 16 : 0;
+    *(u16 *)(b + SIZE) = (u16)blk;
     _Static_assert(sizeof dosvm_stub <= PATH, "dosvm.asm runs into its data");
     u16 o_tail = MOVED + TAIL, o_fcb = MOVED + FCB;
     /* the environment the stub gives back to W32RUN's PSP (the stub's
