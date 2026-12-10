@@ -79,9 +79,11 @@ in CI and creates DirectDraw, DirectSound and DirectPlay objects by
 CLSID.
 
 `SetThreadPriority` and `SetPriorityClass` reach the scheduler: when a
-quantum ends the ready thread of the highest priority runs, and one that
-has not run for 2 s goes first once, so a busy high-priority thread does
-not stop the others for good.
+quantum ends or a thread starts to wait, the ready thread of the highest
+priority runs (of equals, the one that waited longest), a higher-priority
+thread whose wait ends gets in at the next timer tick, and one that has
+not run for 2 s goes first once, so a busy high-priority thread does not
+stop the others for good.
 
 ### DX-7: 3D chip drivers
 

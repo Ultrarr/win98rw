@@ -909,6 +909,7 @@ EXPORT HPALETTE WINAPI SelectPalette(HDC h, HPALETTE p, BOOL bg)
 }
 
 static int nostatic;
+static DWORD pal_pid;                /* who put colours into the hardware palette last */
 
 static void pal_changed(struct gpal *p)
 {
@@ -1006,9 +1007,27 @@ EXPORT UINT WINAPI RealizePalette(HDC h)
     }
     /* programs realize their palette at every paint: the DAC and the
      * colour caches stay as they are when nothing changes */
-    if (memcmp(&screen_pal[first], q, (unsigned)n * sizeof q[0]))
+    if (memcmp(&screen_pal[first], q, (unsigned)n * sizeof q[0])) {
         disp_set_pal(first, n, q);
+        pal_pid = GetCurrentProcessId();
+    }
     return (UINT)n;
+}
+
+/* USER32, when process pid ends: if it was the last to put its colours
+ * into the hardware palette, the desktop gets its own palette back (as
+ * Windows 98's desktop looks again after a 256-colour installer ends) and
+ * 1 says that everything has to be repainted */
+EXPORT int WINAPI W98RW_GdiPaletteProcessEnd(DWORD pid)
+{
+    if (!pal_pid || pid != pal_pid)
+        return 0;
+    pal_pid = 0;
+    nostatic = 0;
+    if (!screen.pal_is_screen || screen.bpp != 8)
+        return 0;
+    disp_default_pal();
+    return 1;
 }
 EXPORT UINT WINAPI SetSystemPaletteUse(HDC h, UINT u)
 {
@@ -1075,6 +1094,7 @@ EXPORT BOOL WINAPI AnimatePalette(HPALETTE h, UINT first, UINT n, const PALETTEE
         q[k].rgbRed = e[k].peRed; q[k].rgbGreen = e[k].peGreen; q[k].rgbBlue = e[k].peBlue; q[k].rgbReserved = 0;
     }
     disp_set_pal(base + (int)first, (int)k, q);
+    pal_pid = GetCurrentProcessId();
     return TRUE;
 }
 EXPORT UINT WINAPI GetNearestPaletteIndex(HPALETTE h, COLORREF c)

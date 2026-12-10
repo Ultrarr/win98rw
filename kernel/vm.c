@@ -826,6 +826,24 @@ static void vga_traps(int on)
         io_trap(p, on);
 }
 
+/* Input status 1 (3DAh) of a windowed VM. Bit 3, the vertical retrace,
+ * follows the clock: 70 frames a second, the retrace about 1 ms of each
+ * (a real card's is shorter, but a trapped read takes a while). Programs
+ * time things in frames: the Sound Blaster drivers of The 7th Guest and
+ * Privateer wait 34 frames for the card's test interrupt, which never
+ * came when every other read was a new frame. Bit 0 (display disabled,
+ * the horizontal retrace) toggles on every read and is on during the
+ * vertical retrace. */
+#define VGA_FRAME (1193182u / 70u)          /* PIT counts a frame */
+#define VGA_VRETRACE (1193182u / 1000u)     /* about 1 ms */
+
+static u8 vga_status(struct vm *v)
+{
+    u32 phase = (u32)vtd_counts() % VGA_FRAME;
+    v->vflip ^= 1;
+    return phase < VGA_VRETRACE ? 9 : (v->vflip & 1);
+}
+
 static u32 vga_in(u16 port, int size)
 {
     struct vm *v = vm_cur;
@@ -833,7 +851,7 @@ static u32 vga_in(u16 port, int size)
     switch (port) {
     case 0x3B4: case 0x3D4: return v->crtc_idx;
     case 0x3B5: case 0x3D5: return v->crtc[v->crtc_idx & 31];
-    case 0x3BA: case 0x3DA: vvga_status_read(v); v->vflip ^= 9; return v->vflip; /* retrace toggles */
+    case 0x3BA: case 0x3DA: vvga_status_read(v); return vga_status(v);
     }
     if (v->vga)
         return vvga_in(v, port);
@@ -1416,6 +1434,22 @@ static void vm_exit(struct regs *r)
     apply_traps();
 }
 
+/* A DOS VM's V86 program did something we cannot do for it (an
+ * exception with nobody to take it, a privileged instruction): that VM
+ * ends, the rest of the machine goes on (Windows 98 shows "This program
+ * has performed an illegal operation" and closes the DOS box). Returns 0
+ * for the system VM, which has nobody to fall back to. */
+int vm_fault_exit(struct regs *r, u32 vec)
+{
+    struct vm *v = vm_cur;
+    if (v->id == 1)
+        return 0;
+    kprintf("vm: VM %u: exception %u at %x:%x that nobody handles: the VM ends\n",
+            v->id, vec, r->cs, r->eip);
+    vm_exit(r);
+    return 1;
+}
+
 /* Suspend_VM / Resume_VM (on = 1 / 0): a count; a suspended VM is not
  * picked by the scheduler (one that runs now goes on until its slice
  * ends). The system VM and a VM that is not alive cannot be suspended. */
@@ -1806,6 +1840,66 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
     return 1;
 }
 
+/* VBE bank switching through the window function. A program that takes
+ * the far pointer from the mode information (4F01h, WinFuncPtr at 0Ch)
+ * calls it with BX = window and DX = position, as 4F05h. SeaVGABIOS's
+ * entry for that call starts with CLI and ends with RETF, so the caller
+ * goes on with interrupts off: The 7th Guest then waits for ever for a
+ * frame its timer interrupt counts. A VESA BIOS leaves IF as it was. So
+ * mode information that names a window function gets the kernel's own
+ * instead: it makes the call as INT 10h AX=4F05h, whose IRET gives the
+ * caller its flags back. */
+static u16 vbe_seg, vbe_info_off, vbe_win_off, vbe_call_off;
+
+static void vbe_info_back(struct regs *r)
+{
+    u32 wf = r->v86_es * 16u + (u16)r->edi + 0x0C;
+    if ((u16)r->eax == 0x004F && peek32(wf))
+        poke32(wf, (u32)vbe_seg << 16 | vbe_win_off);
+    v86_iret(r);                        /* the frame vbe_int10 pushed */
+}
+
+static void vbe_win(struct regs *r)
+{
+    SET16(r->eax, 0x4F05);
+    r->cs = vbe_seg;                    /* the caller's far return stays */
+    r->eip = vbe_call_off;
+}
+
+static void vbe_call_back(struct regs *r)
+{
+    v86_retf(r);
+}
+
+static void vbe_init(void)
+{
+    u16 s1, s2, s3;
+    if (!v86_int_stub(0x10, vbe_info_back, &s1, &vbe_info_off) ||
+        !v86_callback_try(vbe_win, &s2, &vbe_win_off) ||
+        !v86_int_stub(0x10, vbe_call_back, &s3, &vbe_call_off) || s1 != s2 || s2 != s3) {
+        kprintf("vm: no V86 stubs: VBE window functions go to the BIOS\n");
+        return;
+    }
+    vbe_seg = s1;
+}
+
+/* INT 10h AX=4F01h (any VM): through the stub, so that vbe_info_back
+ * sees the mode information. r is at the INT instruction. */
+int vbe_int10(struct regs *r)
+{
+    if ((u16)r->eax != 0x4F01 || !vbe_seg || (r->cs == vbe_seg && (u16)r->eip == vbe_info_off))
+        return 0;
+    u16 sp = (u16)(r->esp - 6);
+    uptr st = r->ss << 4;
+    poke16(st + sp, (u16)(r->eip + 2));
+    poke16(st + (u16)(sp + 2), (u16)r->cs);
+    poke16(st + (u16)(sp + 4), (u16)r->eflags);
+    r->esp = (r->esp & 0xFFFF0000u) | sp;
+    r->cs = vbe_seg;
+    r->eip = vbe_info_off;
+    return 1;
+}
+
 /* INT 10h from a VM in a DOS window: a graphics mode needs the real
  * screen. The VM waits (retrying the INT) until the GUI has made it full
  * screen, as 9x suspends a windowed DOS box that cannot run in a window. */
@@ -1988,6 +2082,7 @@ void vm_init(void)
     kbd_traps(0);
     vga_traps(0);
     vmouse_init();
+    vbe_init();
     kprintf("vm: VM 1 ready, %u bytes of instance data, FPU %s\n",
             inst_len, fpu_present ? "yes" : "no");
 }

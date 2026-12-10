@@ -77,6 +77,8 @@ int v86_trap(struct regs *r)
             lfn_exit(vm_psp());
             sndarb_exit(vm_cur, vm_psp());
         }
+        if (vec == 0x10 && vbe_int10(r))
+            return 1;
         if (vec == 0x10 && vm_int10(r))
             return 1;
         if (vec == 0x15 && (u8)(r->eax >> 8) == 0x87) {
@@ -108,6 +110,19 @@ int v86_trap(struct regs *r)
     case 0xF4:                          /* HLT: idle, let another VM run */
         r->eip = (u16)(r->eip + 1);
         vm_yield(r);
+        return 1;
+    }
+    /* MOV r32,CRn (0F 20 /r): DOS extenders read CR0 to see whether they
+     * run in V86 mode (PMODE/W after VCPI said no), as EMM386 lets them.
+     * They see the real CR0 (PE set: V86 mode) and CR2, 0 for the rest.
+     * Writes to control registers and other privileged instructions stay
+     * unhandled. */
+    if (op == 0x0F && peek8(ip + 1) == 0x20 && (peek8(ip + 2) & 0xC0) == 0xC0) {
+        u8 m = peek8(ip + 2);
+        u32 cr = (m >> 3) & 7, val = cr == 0 ? read_cr0() : cr == 2 ? read_cr2() : 0;
+        u32 *gpr[8] = { &r->eax, &r->ecx, &r->edx, &r->ebx, &r->esp, &r->ebp, &r->esi, &r->edi };
+        *gpr[m & 7] = val;
+        r->eip = (u16)(r->eip + 3);
         return 1;
     }
     /* IN/OUT on a trapped port, with an optional operand-size prefix */
