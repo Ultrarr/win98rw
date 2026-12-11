@@ -15,6 +15,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
+#include "../lib/portio.h"
 #include "../lib/vendor.h"
 #pragma GCC optimize("Os")        /* waits on port I/O: size matters, not speed */
 
@@ -28,27 +29,25 @@ static volatile int pending;        /* the blitter may still be drawing */
 
 /* ------------------------------------------------------------- PCI */
 
-static inline void outl_(u16 p, u32 v) { __asm__ volatile("outl %0, %w1" :: "a"(v), "Nd"(p)); }
-static inline u32 inl_(u16 p) { u32 v; __asm__ volatile("inl %w1, %0" : "=a"(v) : "Nd"(p)); return v; }
 
 /* configuration mechanism 1 (ports CF8h/CFCh); the Win32 client runs with IOPL 3 */
 u32 pci_read(int bus, int dev, int fn, int reg)
 {
-    outl_(0xCF8, 0x80000000u | (u32)bus << 16 | (u32)dev << 11 | (u32)fn << 8 | (u32)(reg & 0xFC));
-    return inl_(0xCFC);
+    outl(0xCF8, 0x80000000u | (u32)bus << 16 | (u32)dev << 11 | (u32)fn << 8 | (u32)(reg & 0xFC));
+    return inl(0xCFC);
 }
 
 void pci_write(int bus, int dev, int fn, int reg, u32 v)
 {
-    outl_(0xCF8, 0x80000000u | (u32)bus << 16 | (u32)dev << 11 | (u32)fn << 8 | (u32)(reg & 0xFC));
-    outl_(0xCFC, v);
+    outl(0xCF8, 0x80000000u | (u32)bus << 16 | (u32)dev << 11 | (u32)fn << 8 | (u32)(reg & 0xFC));
+    outl(0xCFC, v);
 }
 
 /* the first display controller (class 03h) on buses 0 to 3 */
 static int pci_display(struct pci_dev *p)
 {
-    outl_(0xCF8, 0x80000000u);
-    if (inl_(0xCF8) != 0x80000000u)
+    outl(0xCF8, 0x80000000u);
+    if (inl(0xCF8) != 0x80000000u)
         return 0;                   /* no mechanism 1 */
     for (int bus = 0; bus < 4; bus++)
         for (int dev = 0; dev < 32; dev++) {

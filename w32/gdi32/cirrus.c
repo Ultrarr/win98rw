@@ -52,20 +52,18 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
+#include "../lib/portio.h"
 #pragma GCC optimize("Os")        /* waits on port I/O: size matters, not speed */
 
-static inline void outw_(u16 p, u16 v) { __asm__ volatile("outw %0, %w1" :: "a"(v), "Nd"(p)); }
-static inline void outb_(u16 p, u8 v) { __asm__ volatile("outb %0, %w1" :: "a"(v), "Nd"(p)); }
-static inline u8 inb_(u16 p) { u8 v; __asm__ volatile("inb %w1, %0" : "=a"(v) : "Nd"(p)); return v; }
 
-static void gr(u8 idx, u32 v) { outw_(0x3CE, (u16)(idx | (v & 0xFF) << 8)); }
-static u8 gr_get(u8 idx) { outb_(0x3CE, idx); return inb_(0x3CF); }
+static void gr(u8 idx, u32 v) { outw(0x3CE, (u16)(idx | (v & 0xFF) << 8)); }
+static u8 gr_get(u8 idx) { outb(0x3CE, idx); return inb(0x3CF); }
 
-static void sr(u8 idx, u8 v) { outw_(0x3C4, (u16)(idx | v << 8)); }
-static u8 sr_get(u8 idx) { outb_(0x3C4, idx); return inb_(0x3C5); }
+static void sr(u8 idx, u8 v) { outw(0x3C4, (u16)(idx | v << 8)); }
+static u8 sr_get(u8 idx) { outb(0x3C4, idx); return inb(0x3C5); }
 
-static void cr(u8 idx, u8 v) { outw_(0x3D4, (u16)(idx | v << 8)); }
-static u8 cr_get(u8 idx) { outb_(0x3D4, idx); return inb_(0x3D5); }
+static void cr(u8 idx, u8 v) { outw(0x3D4, (u16)(idx | v << 8)); }
+static u8 cr_get(u8 idx) { outb(0x3D4, idx); return inb(0x3D5); }
 
 static int solid;                   /* GR33 solid fill (5436 and later) */
 static DWORD pattern;               /* older chips: 8 bytes of FFh for pattern fills */
@@ -148,18 +146,18 @@ static void c_cur_load(u8 *img, const u8 *andm, const u8 *xorm)
     }
     u8 a = sr_get(0x12) & ~0x07;
     sr(0x12, a | 0x02);
-    outb_(0x3C8, 0x00);
-    outb_(0x3C9, 0); outb_(0x3C9, 0); outb_(0x3C9, 0);
-    outb_(0x3C8, 0x0F);
-    outb_(0x3C9, 0x3F); outb_(0x3C9, 0x3F); outb_(0x3C9, 0x3F);
+    outb(0x3C8, 0x00);
+    outb(0x3C9, 0); outb(0x3C9, 0); outb(0x3C9, 0);
+    outb(0x3C8, 0x0F);
+    outb(0x3C9, 0x3F); outb(0x3C9, 0x3F); outb(0x3C9, 0x3F);
     sr(0x12, a);
     sr(0x13, 0x38);
 }
 
 static int c_cur_set(int x, int y, int show)
 {
-    outw_(0x3C4, (u16)(0x10 | (x & 7) << 5 | (x >> 3) << 8));
-    outw_(0x3C4, (u16)(0x11 | (y & 7) << 5 | (y >> 3) << 8));
+    outw(0x3C4, (u16)(0x10 | (x & 7) << 5 | (x >> 3) << 8));
+    outw(0x3C4, (u16)(0x11 | (y & 7) << 5 | (y >> 3) << 8));
     sr(0x12, (u8)((sr_get(0x12) & ~0x07) | (show ? 0x01 : 0)));
     return 1;
 }
@@ -200,7 +198,7 @@ int cirrus_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_op
         return 0;
     if (vram > (4u << 20))
         vram = 4u << 20;            /* 22 address bits */
-    outw_(0x3C4, 0x1206);           /* SR6 = 12h: the extended registers */
+    outw(0x3C4, 0x1206);           /* SR6 = 12h: the extended registers */
     gr(0x31, 0x04);                 /* reset the engine */
     gr(0x31, 0x00);
     strncpy_(a->name, name, sizeof a->name);

@@ -68,8 +68,7 @@
 #pragma GCC optimize("Os")
 
 #ifndef CHIP_HOST                   /* chiptest models the ports */
-static inline void outb_(u16 p, u8 v) { __asm__ volatile("outb %0, %w1" :: "a"(v), "Nd"(p)); }
-static inline u8 inb_(u16 p) { u8 v; __asm__ volatile("inb %w1, %0" : "=a"(v) : "Nd"(p)); return v; }
+#include "../lib/portio.h"
 #endif
 
 #define BR(n) ((n) * 4u)
@@ -78,12 +77,12 @@ static volatile u32 *regs;
 static int new_busy;                /* 69000, 69030: BR04 bit 31 */
 
 static void wr(u32 r, u32 v) { regs[r / 4] = v; }
-static u8 xr(u8 i) { outb_(0x3D6, i); return inb_(0x3D7); }
-static void xr_set(u8 i, u8 v) { outb_(0x3D6, i); outb_(0x3D7, v); }
-static u8 fr(u8 i) { outb_(0x3D0, i); return inb_(0x3D1); }
-static u8 mr(u8 i) { outb_(0x3D2, i); return inb_(0x3D3); }
-static void mr_set(u8 i, u8 v) { outb_(0x3D2, i); outb_(0x3D3, v); }
-static u8 cr(u8 i) { outb_(0x3D4, i); return inb_(0x3D5); }
+static u8 xr(u8 i) { outb(0x3D6, i); return inb(0x3D7); }
+static void xr_set(u8 i, u8 v) { outb(0x3D6, i); outb(0x3D7, v); }
+static u8 fr(u8 i) { outb(0x3D0, i); return inb(0x3D1); }
+static u8 mr(u8 i) { outb(0x3D2, i); return inb(0x3D3); }
+static void mr_set(u8 i, u8 v) { outb(0x3D2, i); outb(0x3D3, v); }
+static u8 cr(u8 i) { outb(0x3D4, i); return inb(0x3D5); }
 
 static int t_busy(void)
 {
@@ -163,9 +162,9 @@ static void t_cur_load(u8 *img, const u8 *andm, const u8 *xorm)
     xr_set(0xA3, (u8)(cur_at >> 16 & 0x3F));
     u8 x80 = xr(0x80), white = (x80 & 0x80) ? 0xFF : 0x3F;
     xr_set(0x80, x80 | 1);
-    outb_(0x3C8, 4);
+    outb(0x3C8, 4);
     for (int i = 0; i < 6; i++)
-        outb_(0x3C9, i < 3 ? 0 : white);
+        outb(0x3C9, i < 3 ? 0 : white);
     xr_set(0x80, x80);
 }
 

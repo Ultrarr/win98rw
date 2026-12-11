@@ -675,11 +675,6 @@ EXPORT void WINAPI AVIFileExit(void) { InterlockedDecrement(&init_count); }
  * caller gives: the DLL of the class's InprocServer32 key, its
  * DllGetClassObject, an IAVIFile from that factory, and IPersistFile::Load
  * of the file. The DLL stays loaded. */
-static int hexval(char c)
-{
-    return c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
-}
-
 /* "{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}" */
 static int guid_parse(const char *s, GUID *g)
 {

@@ -43,12 +43,7 @@ void ansi_from(char *d, const WCHAR *s, unsigned n);
 struct pcm { u32 rate; u16 bits, ch; };
 static inline u32 pcm_frame(const struct pcm *f) { return (u32)f->bits / 8 * f->ch; }
 
-static inline void outb(u16 p, u8 v) { __asm__ volatile("outb %0,%1" :: "a"(v), "Nd"(p)); }
-static inline void outw(u16 p, u16 v) { __asm__ volatile("outw %0,%1" :: "a"(v), "Nd"(p)); }
-static inline void outl(u16 p, u32 v) { __asm__ volatile("outl %0,%1" :: "a"(v), "Nd"(p)); }
-static inline u8 inb(u16 p) { u8 v; __asm__ volatile("inb %1,%0" : "=a"(v) : "Nd"(p)); return v; }
-static inline u16 inw(u16 p) { u16 v; __asm__ volatile("inw %1,%0" : "=a"(v) : "Nd"(p)); return v; }
-static inline u32 inl(u16 p) { u32 v; __asm__ volatile("inl %1,%0" : "=a"(v) : "Nd"(p)); return v; }
+#include "../lib/portio.h"
 
 /* A sound chip's driver. The card plays card.ring (DOS memory, physical
  * card.ring_phys) over and over and reports each half it finishes. */

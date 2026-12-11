@@ -705,15 +705,6 @@ void be_draw_cursor(be_surf *s, const DWORD *argb, int w, int h, int x, int y)
     be_unlock(s);
 }
 
-void be_surf_palette(struct be *b, be_surf *s, const PALETTEENTRY *pal)
-{
-    IDirectDrawPalette *p = NULL;
-    if (SUCCEEDED(IDirectDraw7_CreatePalette(b->dd, DDPCAPS_8BIT | DDPCAPS_ALLOW256, (PALETTEENTRY *)pal, &p, NULL))) {
-        IDirectDrawSurface7_SetPalette((IDirectDrawSurface7 *)s, p);
-        IDirectDrawPalette_Release(p);
-    }
-}
-
 /* ------------------------------------------------------------------ state */
 
 void be_rs(struct be *b, DWORD s, DWORD v) { IDirect3DDevice7_SetRenderState(b->dev, (D3DRENDERSTATETYPE)s, v); }

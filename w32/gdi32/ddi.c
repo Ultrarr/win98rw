@@ -14,6 +14,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
+#include "../lib/portio.h"
 #pragma GCC optimize("Os")        /* rarely called: small rather than fast */
 
 #define MAX_MODES 96
@@ -200,24 +201,22 @@ static u32 vram_of(const struct w98rw_mode *m)
 static u8 *mx_shadow;
 static int mx_w, mx_h;
 
-static inline void outb_(u16 port, u8 v) { __asm__ volatile("outb %b0, %w1" :: "a"(v), "d"(port)); }
-static inline u8 inb_(u16 port) { u8 v; __asm__ volatile("inb %w1, %b0" : "=a"(v) : "d"(port)); return v; }
-static void crtc(u8 i, u8 v) { outb_(0x3D4, i); outb_(0x3D5, v); }
+static void crtc(u8 i, u8 v) { outb(0x3D4, i); outb(0x3D5, v); }
 
 static void modex_set(const struct w98rw_mode *m)
 {
     struct rm r = { 0 };
     r.eax = 0x0013;
     rm_int(0x10, &r);
-    outb_(0x3C4, 4); outb_(0x3C5, 0x06);        /* chain-4 and odd/even off */
-    outb_(0x3D4, 0x11); outb_(0x3D5, inb_(0x3D5) & 0x7F);  /* unlock CRTC 0-7 */
+    outb(0x3C4, 4); outb(0x3C5, 0x06);        /* chain-4 and odd/even off */
+    outb(0x3D4, 0x11); outb(0x3D5, inb(0x3D5) & 0x7F);  /* unlock CRTC 0-7 */
     crtc(0x14, 0x00);                           /* no doubleword addressing */
     crtc(0x17, 0xE3);                           /* byte mode */
     int lines480 = m->h == 240 || m->h == 480;
     if (m->w == 360 || lines480) {
-        outb_(0x3C4, 0); outb_(0x3C5, 0x01);    /* synchronous reset for the clock change */
-        outb_(0x3C2, (u8)((lines480 ? 0xE3 : 0x63) | (m->w == 360 ? 0x04 : 0x00)));
-        outb_(0x3C4, 0); outb_(0x3C5, 0x03);
+        outb(0x3C4, 0); outb(0x3C5, 0x01);    /* synchronous reset for the clock change */
+        outb(0x3C2, (u8)((lines480 ? 0xE3 : 0x63) | (m->w == 360 ? 0x04 : 0x00)));
+        outb(0x3C4, 0); outb(0x3C5, 0x03);
     }
     if (m->w == 360) {
         static const u8 hv[6] = { 0x6B, 0x59, 0x5A, 0x8E, 0x5E, 0x8A };
@@ -230,7 +229,7 @@ static void modex_set(const struct w98rw_mode *m)
     }
     crtc(0x09, (u8)(m->h == 240 ? 0x41 : 0x40));   /* 240: each line twice; 400/480: once */
     crtc(0x13, (u8)(m->w / 8));                 /* offset: words of a row */
-    outb_(0x3C4, 2); outb_(0x3C5, 0x0F);        /* all planes: clear the memory */
+    outb(0x3C4, 2); outb(0x3C5, 0x0F);        /* all planes: clear the memory */
     memset((void *)0xA0000, 0, 65536);
     mx_w = m->w; mx_h = m->h;
 }
@@ -248,7 +247,7 @@ static void modex_update(const RECT *rc)
         return;
     int bpl = mx_w / 4;                         /* bytes of a row in each plane */
     for (int p = 0; p < 4; p++) {
-        outb_(0x3C4, 2); outb_(0x3C5, (u8)(1 << p));
+        outb(0x3C4, 2); outb(0x3C5, (u8)(1 << p));
         for (int y = y0; y < y1; y++) {
             const u8 *s = mx_shadow + y * mx_w + x0 + p;
             u8 *d = (u8 *)0xA0000 + y * bpl + x0 / 4;

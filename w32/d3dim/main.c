@@ -22,12 +22,6 @@ int ifloor(float f)
     return (float)i > f ? i - 1 : i;
 }
 
-int iceil(float f)
-{
-    int i = f2i(f);
-    return (float)i < f ? i + 1 : i;
-}
-
 /* 2^x with the x87: f2xm1 works on |x| <= 1, fscale adds the integer part */
 static float exp2f_(float x)
 {

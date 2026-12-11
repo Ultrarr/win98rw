@@ -68,8 +68,8 @@ void vbe_set_vram_bytes(u32 n);
 /* port I/O and the engine, modelled by chiptest: chip_written after each
  * register write of a chip file that starts several blits at a time */
 #define CHIP_HOST
-void outb_(u16 p, u8 v);
-u8 inb_(u16 p);
+void outb(u16 p, u8 v);
+u8 inb(u16 p);
 void chip_written(u32 r);
 #define VBE_MAP_MAX (64u << 20)
 static inline void Sleep(DWORD ms) { (void)ms; }

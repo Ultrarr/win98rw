@@ -107,14 +107,6 @@ EXPORT HRESULT WINAPI StringFromCLSID(REFCLSID c, LPOLESTR *s)
 }
 EXPORT HRESULT WINAPI StringFromIID(REFIID r, LPOLESTR *s) { return StringFromCLSID(r, s); }
 
-static int hexval(WCHAR c)
-{
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-
 EXPORT HRESULT WINAPI CLSIDFromString(LPCOLESTR s, LPCLSID g)
 {
     if (!g)
