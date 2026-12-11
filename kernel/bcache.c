@@ -225,6 +225,18 @@ void bc_idle(void)
         flush_drives();
 }
 
+/* During a probe (kio.c) a miss reads nothing: the run the call would
+ * read is noted and the caller sees a read error, unless a slot of kio.c
+ * has the run already (read in the background for this call): then it is
+ * taken into the cache as the call would, from the slot. */
+static int probe_miss(u32 dev, u32 lba, u32 k)
+{
+    if (kio_has(dev, lba, k))
+        return 0;
+    kio_miss(dev, lba, k);
+    return -1;
+}
+
 static struct bcb *bc_get_(u32 dev, u32 lba, u32 ahead)
 {
     struct bcb *b = find_hot(dev, lba);
@@ -246,7 +258,10 @@ static struct bcb *bc_get_(u32 dev, u32 lba, u32 ahead)
         ahead = lba < size ? (u32)(size - lba - 1) : 0;
     if (ahead > maxbcb / 4)
         ahead = maxbcb / 4;
-    return fill(dev, lba, missing_run(dev, lba, 1 + ahead, RUN));
+    u32 k = missing_run(dev, lba, 1 + ahead, RUN);
+    if (kio_probing && probe_miss(dev, lba, k))
+        return NULL;
+    return fill(dev, lba, k);
 }
 
 static struct bcb *bc_new_(u32 dev, u32 lba)
@@ -278,15 +293,35 @@ static int bc_read_(u32 dev, u32 lba, u32 n, void *dst)
         struct bcb *b = find(dev, lba);
         if (b) {
             bc_hits++;
-            memcpy(d, b->data, 512);
+            if (d) {
+                memcpy(d, b->data, 512);
+                d += 512;
+            }
             touch(b);
-            d += 512, lba++, n--;
+            lba++, n--;
             continue;
         }
         /* a run of misses: one disk request, straight into dst, and kept
          * unless the transfer is big */
         int keep = !big(n);
         u32 k = missing_run(dev, lba, n, keep ? RUN : 256);
+        if (kio_probing) {
+            if (probe_miss(dev, lba, k))
+                return -1;
+            /* in a slot: kept as the call would keep it; the call reads
+             * it from there */
+            for (u32 i = 0; keep && i < k; i++) {
+                struct bcb *e = install(dev, lba + i);
+                if (e)
+                    memcpy(e->data, kio_sector(dev, lba + i), 512);
+            }
+            if (d) {
+                kio_take(dev, lba, k, d);   /* the call itself is the probe (KIO_TRY) */
+                d += k * 512;
+            }
+            lba += k, n -= k;
+            continue;
+        }
         bc_misses += k;
         if (disk_rw(dev, lba, k, d, 0))
             return -1;

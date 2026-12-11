@@ -251,6 +251,7 @@ void kfs_timer(void)
 {
     if (!kfs_on)
         return;
+    kio_timer();
     if (bc_dirty_age() >= 1000) {
         sync_all();
         if (!bc_pump())             /* in the background, by the disk's interrupt */
@@ -407,13 +408,14 @@ static int node_read(struct fnode *f, u32 pos, u8 *buf, u32 n, u32 *done)
             struct bcb *b = bc_get(v->dev, lba, (csize - in) / 512);
             if (!b)
                 return E_GEN;
-            memcpy(buf + *done, b->data + so, m);
+            if (buf)                /* NULL: kio.c's probe */
+                memcpy(buf + *done, b->data + so, m);
             bc_put(b);
             *done += m;
             continue;
         }
         u32 ns = avail / 512;
-        if (bc_read(v->dev, lba, ns, buf + *done))
+        if (bc_read(v->dev, lba, ns, buf ? buf + *done : NULL))
             return E_GEN;
         *done += ns * 512;
     }
@@ -648,6 +650,39 @@ static int path_device(const char *full)
            is_device(p.c[p.n - 1]);
 }
 
+/* ------------------------------------------------- probes (kio.c)
+ * The reads a call would make, made over the cache in kio.c's probe mode:
+ * a sector that is not there is noted, nothing is read or changed. */
+
+static void probe_path(const char *full, int wild, u8 attr)
+{
+    struct target t;
+    if (resolve(full, &t, wild))
+        return;
+    struct dirent e;
+    struct dpos pos;
+    u32 idx = 0;
+    static const u8 all[11] = { '?', '?', '?', '?', '?', '?', '?', '?', '?', '?', '?' };
+    if (wild)
+        fat_dir_next(t.v, attr == A_VOL ? 0 : t.dir, &idx, t.name ? t.name : all, attr, &e, &pos);
+    else if (t.name)
+        fat_lookup(t.v, t.dir, t.name, &e, &pos);
+}
+
+static void probe_next(struct vol *v, u32 dir, u32 idx, const u8 *pat, u8 attr)
+{
+    struct dirent e;
+    struct dpos pos;
+    if (v && idx != 0xFFFF)
+        fat_dir_next(v, dir, &idx, pat, attr, &e, &pos);
+}
+
+static void probe_read(struct fnode *f, u32 pos, u32 n)
+{
+    u32 done;
+    node_read(f, pos, NULL, n, &done);
+}
+
 /* ------------------------------------------------------------- the operations */
 
 /* open or create (DOS's extended open): action low nibble 0 fail, 1 open,
@@ -667,6 +702,8 @@ static int op_open(const char *full, u32 mode, u32 action, u8 attr, const struct
     /* a long name: KERNEL32 looked for it, and t.name is the basis of a
      * new 8.3 name */
     k = ln ? E_FNF : fat_lookup(t.v, t.dir, t.name, &e, &pos);
+    if (kio_point())
+        return E_GEN;               /* a miss (KIO_TRY): nothing changed */
     if (k && k != E_FNF)
         return k;
     if (!k) {
@@ -952,6 +989,16 @@ static int find_next(u32 sdb, u32 out)
     poke16(V(sdb + 13), idx > 0xFFFE ? 0xFFFF : (u16)idx);
     put_dirent(out, &e);
     return 0;
+}
+
+static void probe_dnext(u32 sdb)
+{
+    u8 pat[11];
+    if (peek16(V(sdb + 19)) != SDB_MAGIC)
+        return;
+    for (u32 i = 0; i < 11; i++)
+        pat[i] = peek8(V(sdb + 1 + i));
+    probe_next(kfs_vol(peek8(V(sdb)) & 0x1F), peek32(V(sdb + 15)), peek16(V(sdb + 13)), pat, peek8(V(sdb + 12)));
 }
 
 static int find_first(const char *full, u8 attr, u32 sdb, u32 out)
@@ -1251,6 +1298,8 @@ static int ifs_redir(struct regs *r)
     case 0x08: case 0x09: {
         u32 pos = peek32(V(esdi + 0x15)), n = r->ecx & 0xFFFF, done = 0, sz = 0;
         u32 dta = LIN(peek16(V(s + SDA_DTA + 2)), peek16(V(s + SDA_DTA)));
+        if (fn == 0x08)
+            KIO_GATE(r, ifs_probe_rw(h, pos, n), return 1);
         k = ifs_rw(h, pos, (void *)V(dta), n, fn == 0x09, &done);
         if (!k) {
             poke32(V(esdi + 0x15), pos + done);
@@ -1666,6 +1715,7 @@ static int mscdex(struct regs *r)
     }
     case 0x08: {                    /* DX sectors from SI:DI into ES:BX */
         u32 at = (r->esi & 0xFFFF) << 16 | (r->edi & 0xFFFF);
+        KIO_GATE(r, isofs_probe_blocks(d, at, r->edx & 0xFFFF), return 2);
         if (isofs_read(d, at, r->edx & 0xFFFF, V(LIN(r->v86_es, r->ebx)))) {
             SET16(r->eax, 21);
             r->eflags |= EFL_CF;
@@ -1674,6 +1724,12 @@ static int mscdex(struct regs *r)
     }
     case 0x10: {                    /* a device request at ES:BX */
         u32 hb = LIN(r->v86_es, r->ebx);
+        if (peek8(V(hb + 2)) == 128 && !peek8(V(hb + 0x18))) {     /* read long (cd_request) */
+            u32 n = peek16(V(hb + 0x12)), at = peek32(V(hb + 0x14));
+            if (peek8(V(hb + 0x0D)) == 1)
+                at = ((at >> 16 & 0xFF) * 60 + (at >> 8 & 0xFF)) * 75 + (at & 0xFF) - 150;
+            KIO_GATE(r, isofs_probe_blocks(d, at, n), return 2);
+        }
         poke16(V(hb + 3), cd_request_busy(d, hb));
         return 1;
     }
@@ -1681,11 +1737,31 @@ static int mscdex(struct regs *r)
     return 0;
 }
 
+static int kfs_int2f_(struct regs *r);
+
+/* INT 2Fh from V86 (the redirector, MSCDEX): a call that waits for the
+ * disk gives the VM up and is made again (kio.c); the hook's stub is
+ * where it traps, so the VM simply runs it again */
 int kfs_int2f(struct regs *r)
 {
+    if (!(r->eflags & EFL_VM) || kio_ctx.kind)
+        return kfs_int2f_(r);
+    kio_ctx.kind = KIO_VMK;
+    kio_ctx.rewind = 0;
+    kio_ctx.eax = r->eax;
+    int k = kfs_int2f_(r);
+    kio_ctx.kind = KIO_NONE;
+    return k;
+}
+
+static int kfs_int2f_(struct regs *r)
+{
     if (((r->eax >> 8) & 0xFF) == 0x15 && (r->eflags & EFL_VM)) {
-                if (!mscdex(r))
+        int m = mscdex(r);
+        if (!m)
             return 0;
+        if (m == 2)
+            return 1;               /* given up for a read (kio.c): another VM runs */
         u32 st = LIN(r->ss, r->esp);    /* the carry flag of the answer */
         poke16(V(st + 4), (u16)((peek16(V(st + 4)) & ~1u) | (r->eflags & EFL_CF)));
         v86_iret(r);                /* answered: back to the caller of INT 2Fh */
@@ -1727,6 +1803,23 @@ int kfs_int2f(struct regs *r)
         return 0;
     default:
         return 0;
+    }
+    switch (fn) {                   /* the calls that read: probed first (kio.c) */
+    case 0x05: case 0x0F: case 0x16: case 0x17: case 0x2E:
+        KIO_GATE(r, probe_path(full, 0, 0), return 1);
+        break;
+    case 0x1B:
+        KIO_GATE(r, probe_path(full, 1, peek8(V(s + SDA_SATTR))), return 1);
+        break;
+    case 0x1C:
+        KIO_GATE(r, probe_dnext(esdi), return 1);
+        break;
+    case 0x08: {
+        u32 dta = LIN(peek16(V(s + SDA_DTA + 2)), peek16(V(s + SDA_DTA)));
+        if (!vvga_planar((uptr)dta, r->ecx & 0xFFFF))
+            KIO_GATE(r, probe_read(f, peek32(V(esdi + 0x15)), r->ecx & 0xFFFF), return 1);
+        break;
+    }
     }
     switch (fn) {
     case 0x01:                      /* remove directory */
@@ -1999,6 +2092,7 @@ static void try_remount(void)
             continue;
         dos_buffers_out(v, v->drive);
         bc_flush(-1);
+        kio_drop_all();
         struct vol keep = *v;
         if (fat_mount(keep.dev, keep.start, keep.sectors, v)) {
             *v = keep;              /* not a FAT volume now: DOS keeps it */
@@ -2027,6 +2121,7 @@ static void vol_lock(struct vol *v)
         return;
     }
     flush_all();
+    kio_drop_all();                 /* DOS writes the disk past the kernel now */
     v->locked = 1;
     cds_flag(v->drive, 0);
     if (cds_lin && v->drive < ncds) {
@@ -2393,6 +2488,40 @@ struct kfind {
     char lname[260];                /* an FSD's long name (DOS code page), "" if none */
 };
 #define KFIND_MAGIC 0x444E4946
+
+/* FindFirst (full: the pattern, attr: kf starts again) or FindNext (kf:
+ * the search so far): 0 found (e, pos, *vp), E_NOMORE at the end, else an
+ * error. Its own probe (KIO_TRY): kf's place moves on only once the
+ * directory was read (a new search's fields are written again anyway). */
+static int find_step(const char *full, u8 attr, struct kfind *kf, struct vol **vp, struct dirent *e,
+                     struct dpos *pos)
+{
+    if (full) {
+        struct target t;
+        int k = resolve(full, &t, 1);
+        if (k)
+            return k == E_NAME ? E_FNF : k;
+        kf->magic = KFIND_MAGIC;
+        kf->drive = t.v->drive;
+        kf->dir = attr == A_VOL ? 0 : t.dir;
+        kf->idx = 0;
+        if (t.name)
+            memcpy(kf->pat, t.name, 11);
+        else
+            memset(kf->pat, '?', 11);
+        kf->attr = attr;
+    }
+    struct vol *v = kfs_vol(kf->drive);
+    if (kf->magic != KFIND_MAGIC || !v)
+        return E_NOMORE;
+    u32 idx = kf->idx;
+    int k = fat_dir_next(v, kf->dir, &idx, kf->pat, kf->attr, e, pos);
+    if (kio_point())
+        return E_GEN;               /* a miss: nothing changed */
+    kf->idx = idx;
+    *vp = v;
+    return k ? E_NOMORE : 0;
+}
 #define KFIND_IFS 0x444E4649        /* "IFND": dir is the ifs search handle */
 
 static int ucheck(u32 p, u32 n, int write) { return mm_user_ok(p, n, write); }
@@ -2522,6 +2651,8 @@ static int ifs_vendor(struct regs *r, u32 base)
             k = 0x1E + wr;
             break;
         }
+        if (!wr)
+            KIO_GATE(r, ifs_probe_rw(h, *pos, n), return 1);
         k = ifs_rw(h, *pos, (void *)p, n, wr, &done);
         *pos += done;
         r->ecx = done;
@@ -2691,7 +2822,7 @@ void kfs_vendor_call(struct regs *r)
             k = E_NAME;
             break;
         }
-        k = op_open(a, r->ebx, r->ecx, (u8)r->edx, ln, &f, &taken);
+        KIO_TRY(r, k = op_open(a, r->ebx, r->ecx, (u8)r->edx, ln, &f, &taken), return);
         if (k)
             break;
         kh[i].used = 1;
@@ -2728,7 +2859,7 @@ void kfs_vendor_call(struct regs *r)
         struct fnode *f = &nodes[h->node];
         bc_hint(r->edx > n ? r->edx / 512 : 0);    /* this call is part of a bigger one */
         if (!wr)
-            k = node_read(f, h->pos, (u8 *)p, n, &done);
+            KIO_TRY(r, (done = 0, k = node_read(f, h->pos, (u8 *)p, n, &done)), { bc_hint(0); return; });
         else if (n) {
             k = node_write(f, h->pos, (const u8 *)p, n, &done);
             write_paced(done);
@@ -2801,7 +2932,8 @@ void kfs_vendor_call(struct regs *r)
         switch (r->ebx) {
         case 0: {
             struct dirent e;
-            if (!(k = op_getattr(a, &e))) {
+            KIO_TRY(r, k = op_getattr(a, &e), return);
+            if (!k) {
                 r->ecx = e.attr;
                 r->edx = e.size;
                 r->edi = (u32)e.date << 16 | e.time;
@@ -2817,7 +2949,7 @@ void kfs_vendor_call(struct regs *r)
             break;
         }
         case 4: k = op_mkdir(a, 0, NULL); break;
-        case 5: k = op_isdir(a); break;
+        case 5: KIO_TRY(r, k = op_isdir(a), return); break;
         default: k = 1;
         }
         break;
@@ -2840,41 +2972,16 @@ void kfs_vendor_call(struct regs *r)
             break;
         }
         struct kfind *kf = (struct kfind *)p;
-        struct target t;
-        if (r->eax == 0x42A) {
-            if (!ustr(base + r->esi, a, sizeof a)) {
-                k = E_PNF;
-                break;
-            }
-            if ((k = resolve(a, &t, 1)) != 0) {
-                if (k == E_NAME)
-                    k = E_FNF;
-                break;
-            }
-            kf->magic = KFIND_MAGIC;
-            kf->drive = t.v->drive;
-            kf->dir = (u8)r->ecx == A_VOL ? 0 : t.dir;
-            kf->idx = 0;
-            if (t.name)
-                memcpy(kf->pat, t.name, 11);
-            else
-                memset(kf->pat, '?', 11);
-            kf->attr = (u8)r->ecx;
-        }
-        struct vol *v = kfs_vol(kf->drive);
-        if (kf->magic != KFIND_MAGIC || !v) {
-            k = E_NOMORE;
+        if (r->eax == 0x42A && !ustr(base + r->esi, a, sizeof a)) {
+            k = E_PNF;
             break;
         }
         struct dirent e;
         struct dpos pos;
-        u32 idx = kf->idx;
-        k = fat_dir_next(v, kf->dir, &idx, kf->pat, kf->attr, &e, &pos);
-        kf->idx = idx;
-        if (k) {
-            k = E_NOMORE;
+        struct vol *v = NULL;
+        KIO_TRY(r, k = find_step(r->eax == 0x42A ? a : NULL, (u8)r->ecx, kf, &v, &e, &pos), return);
+        if (k)
             break;
-        }
         struct fnode *f = node_find((u32)(v - vols), &pos);
         if (f) {
             e.size = f->size;

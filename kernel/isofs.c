@@ -356,6 +356,44 @@ static int f_read(struct ioreq *ir)
     return 0;
 }
 
+/* kio.c's probe of a read of ours (ifs_probe_rw): the first blocks
+ * f_read would read from the drive that neither the block cache nor a
+ * slot of kio.c has are noted (with the rest of the file after them, up
+ * to one CD command: read ahead into the slot). Nothing is read. */
+int isofs_reads(u32 fn) { return fn == (u32)f_read; }
+
+static int cached(const struct ivol *v, u32 lba)
+{
+    for (u32 k = 0; k < NCACHE; k++)
+        if (cache[k].data && cache[k].gen == v->gen && cache[k].lba == lba)
+            return 1;
+    return 0;
+}
+
+void isofs_probe(u32 fh, u32 pos, u32 n)
+{
+    struct fil *f = (struct fil *)fh;
+    int i = ios_drive_atapi(f->v->drive);
+    if (i < 0 || pos >= f->size)
+        return;
+    if (n > f->size - pos)
+        n = f->size - pos;
+    u32 end = f->extent + (f->size + BLK - 1) / BLK;
+    for (u32 done = 0; done < n;) {
+        u32 at = pos + done, s = at / BLK, o = at % BLK, lba = f->extent + s;
+        u32 nb = (o + (n - done) + BLK - 1) / BLK;
+        if (nb > RUN)
+            nb = RUN;
+        int have = kio_has(KIO_CD + (u32)i, lba, nb) || (nb == 1 && cached(f->v, lba));
+        if (!have) {
+            kio_miss(KIO_CD + (u32)i, lba, end - lba > nb ? end - lba : nb);
+            return;
+        }
+        u32 k = nb * BLK - o;
+        done += k < n - done ? k : n - done;
+    }
+}
+
 static int f_write(struct ioreq *ir) { return fail(ir, E_ACC); }
 
 static int f_seek(struct ioreq *ir)
@@ -708,6 +746,20 @@ int isofs_read(u32 d, u32 lba, u32 n, uptr buf)
             poke8(buf + i * BLK + k, b[k]);
     }
     return 0;
+}
+
+/* kio.c's probe of isofs_read (MSCDEX's absolute reads) */
+void isofs_probe_blocks(u32 d, u32 lba, u32 n)
+{
+    struct ivol *v = drive_vol(d);
+    int i = ios_drive_atapi(d);
+    if (!v || i < 0 || lba >= v->blocks || n > v->blocks - lba)
+        return;
+    for (u32 k = 0; k < n; k++)
+        if (!cached(v, lba + k) && !kio_has(KIO_CD + (u32)i, lba + k, 1)) {
+            kio_miss(KIO_CD + (u32)i, lba + k, v->blocks - (lba + k));
+            return;
+        }
 }
 
 void isofs_init(void)

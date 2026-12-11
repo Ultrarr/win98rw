@@ -20,6 +20,9 @@ void vcdfsd_services(void);
 void isofs_init(void);               /* the kernel's ISO 9660 FSD (isofs.c) */
 u32 isofs_blocks(u32 d);             /* blocks of the disc in drive d, 0: none */
 int isofs_read(u32 d, u32 lba, u32 n, uptr buf);  /* n blocks into buf: 0 or -1 */
+int isofs_reads(u32 fn);             /* fn is the FSD's read function (kio.c's probes) */
+void isofs_probe(u32 fh, u32 pos, u32 n);   /* what a read of file fh would read (kio.c) */
+void isofs_probe_blocks(u32 d, u32 lba, u32 n);    /* ... and isofs_read */
 
 int ifs_drive(u32 d);               /* an FSD has drive d (0 = A:): mounted now if need be */
 u32 ifs_drive_mask(void);           /* drives an FSD has, or may have (removable) */
@@ -35,6 +38,7 @@ struct ifs_stat { u32 attr, size, datetime, drive, serial, index; };
 /* lfn: long name semantics (Win32, ring 0); 0 for DOS's 8.3 calls */
 int ifs_open(const char *full, u32 mode, u32 action, u32 attr, int lfn, u32 *h, u32 *taken);
 int ifs_rw(u32 h, u32 pos, void *buf, u32 n, int write, u32 *done);   /* n 0, write: end of file at pos */
+void ifs_probe_rw(u32 h, u32 pos, u32 n);   /* kio.c's probe of a read */
 int ifs_size(u32 h, u32 *size);
 int ifs_stat(u32 h, struct ifs_stat *s);
 int ifs_set_time(u32 h, u32 datetime);  /* date << 16 | time */

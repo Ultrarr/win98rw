@@ -344,6 +344,14 @@ int mm_fault(uptr lin, int user)
         return 0;
     if ((v & PTE_LAZY) && !(v & PTE_SWAP) && mm_commit_frames() <= LAZY_SPARE)
         return 0;
+    /* a program's thread may wait for the read while others run (kio.c):
+     * then the fault is done (the thread touches the page again later) */
+    if (kio_ctx.kind && kio_ctx.r) {
+        if (v & PTE_SWAP)
+            KIO_GATE(kio_ctx.r, swap_probe(v >> 12), return 1);
+        else if (v & PTE_FILE)
+            KIO_GATE(kio_ctx.r, fmap_probe(v >> 12, lin), return 1);
+    }
     /* few frames left: pages go to the swap file first (nothing happens
      * without one) */
     if (nfree <= SWAP_LOW)

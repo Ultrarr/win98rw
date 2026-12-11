@@ -76,6 +76,7 @@ struct ct {
     u32 wake_irqs;                  /* irq_events when it began to wait */
     u16 fs;                         /* its TEB, for the exception dispatcher */
     u8 prio;                        /* 1-31, CT_PRIO_NORMAL by default */
+    u32 io_gen;                     /* CT_IOWAIT: kio_gen when it began to wait for the disk */
     u32 ran_ms;                     /* vtd_ms_seen() when it last got the CPU */
     u32 as;
     struct regs regs;

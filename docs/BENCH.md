@@ -265,6 +265,36 @@ taken without `-icount`, the CPU shares with it. On a laptop, run
 `C:\TESTS\DISKBG.EXE` with the old and the new system disk; it writes
 `C:\DISKBG.TXT`.
 
+Since the kernel waits for the disk without stopping the others
+([cleanroom/disk.md](cleanroom/disk.md), section 10), a read that misses
+the cache no longer holds every thread and DOS machine until the drive
+answers. `DISKBG.EXE`'s RDBG phase shows it: a second thread reads a
+2 MiB file nobody read before while the program spins, and a
+time-critical thread that sleeps 10 ms at a time (as a sound thread does)
+notes how late it woke. [`scripts/diskbg.sh`](../scripts/diskbg.sh) runs
+it on `bench.img` with the disk throttled (`DISKBG_BPS`, default 1 MB/s;
+`CPU=pmmx` for the build, `SET=DISKWAIT=OFF` for the old way,
+`ICOUNT=3` for a deterministic clock). Pentium MMX build:
+
+| Reads of | CPU the program keeps, before | after | Sound thread late at most, before | after |
+|---|---:|---:|---:|---:|
+| 4 KiB | 0 % | 99 % | 18,267 ms | 1 ms |
+| 64 KiB | 0 % | 99 % | 793 ms | 0 ms |
+| 256 KiB | 1 % | 99 % | 624 ms | 1 ms |
+
+These are with `-icount shift=3` (the CPU shares are exact; the waits of
+a throttled disk look longer than they are, see above). Without
+`-icount` the read takes as long as before (1.92 to 1.99 s for 2 MiB, the
+disk's speed), the sound thread is late by at most 12 to 39 ms against 53
+ms to 2 s, and the CPU share moves between 70 and 100 % with the host's
+load against 1 to 4 % before. WRITE and READ above do not change.
+
+The rows of the tables above stay within 5 % of the code before (local
+QEMU 8.2, Pentium MMX: boot 2,244 against 2,364 ms, listing a folder 742
+against 712 µs, the other rows within 3.5 %): a call that finds everything in
+the cache runs once, as before (section 10 of
+[cleanroom/disk.md](cleanroom/disk.md)).
+
 ### What the speed comes from
 
 What each technique is worth on the Pentium MMX profile, measured when

@@ -606,6 +606,15 @@ int ifs_rw(u32 h, u32 pos, void *buf, u32 n, int write, u32 *done)
     return 0;
 }
 
+/* kio.c's probe of ifs_rw (a read): only our own ISO 9660 driver can
+ * say what it would read */
+void ifs_probe_rw(u32 h, u32 pos, u32 n)
+{
+    struct ih *ih = ih_get(h);
+    if (ih && ih->kind == 1 && isofs_reads(ih->hf.read))
+        isofs_probe(ih->fh, pos, n);
+}
+
 int ifs_size(u32 h, u32 *size)
 {
     struct ih *ih = ih_get(h);
