@@ -34,6 +34,24 @@ format (8 or 16 bits, mono or stereo). All of it is integer fixed point:
 On a 486 the mixer takes the nearest frame instead of interpolating; the
 Pentium and later CPUs interpolate linearly.
 
+### The ring, the lead and late mixing
+
+WINMM's ring is 64 KiB (`w32/winmm/card.c`; 32 KiB where DOS memory has
+no 64 KiB-aligned room for it): about 0.37 s of 44.1 kHz 16-bit stereo.
+`waveOut` and MCI waveaudio fill all of it ahead of the card, up to a
+guard behind its position, so a program or a system held up for that
+long is still heard without a gap. `waveOutReset` drops what was written
+after the guard; `waveOutPause` pauses the chip, and what was written
+plays on after `waveOutRestart`.
+
+The mixer stays only its lead ahead of the card (40 ms, growing in 20 ms
+steps each time it was late, up to 16 KiB), so `Stop`, volume and pan
+are heard soon. Behind the mixed part the ring is silence up to the
+guard (`silence_ahead` in `mix.c`): when the mixer runs late anyway, the
+card plays silence there and not the sound of one ring ago, and the
+buffers skip what the card played meanwhile. DSTEST check 29 looks at
+the ring for it.
+
 ### Kernels
 
 The loops over the samples are separate functions, the kernels

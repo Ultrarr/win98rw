@@ -12,6 +12,7 @@
 #define BLOCK 256                       /* frames mixed at a time */
 #define LEAD_MS 40
 #define LEAD_STEP_MS 20
+#define LEAD_MAX 16384                  /* bytes: the lead grows no further, so Stop is heard soon */
 
 /* 10^(-i/2000) for one 6.02 dB step, as 2^30 fixed point */
 static u32 dbtab[602];
@@ -101,6 +102,27 @@ void mix_init(struct dsdev *d)
     d->nearest = nearest;
     /* silence from here on */
     memset(d->ring, d->pfmt.wBitsPerSample == 8 ? 0x80 : 0, d->ring_size);
+    d->silenced = p - d->guard + d->ring_size;
+}
+
+/* Silence after what was mixed, up to the guard behind the card's
+ * position: when the mixer runs late (the program or the system held
+ * it up), the card plays this and not the sound of one ring ago. Only
+ * what the card freed since the last call is written. */
+static void silence_ahead(struct dsdev *d, u32 p)
+{
+    u32 r = d->ring_size, lim = p + r - d->guard;
+    u32 from = (int)(d->mixed - d->silenced) > 0 ? d->mixed : d->silenced;
+    if ((int)(lim - from) <= 0)
+        return;
+    if (lim - from > r)
+        from = lim - r;
+    u8 z = d->pfmt.wBitsPerSample == 8 ? 0x80 : 0;
+    u32 n = lim - from, o = from % r, a = n < r - o ? n : r - o;
+    memset(d->ring + o, z, a);
+    if (n > a)
+        memset(d->ring, z, n - a);
+    d->silenced = lim;
 }
 
 static u32 step_of(struct dsbuf *b, struct dsdev *d)
@@ -251,13 +273,13 @@ void mix_update(struct dsdev *d)
         }
     }
     u32 low = p + d->guard;
-    if ((int)(d->mixed - low) < 0) {    /* late: the card played old data */
+    if ((int)(d->mixed - low) < 0) {    /* late: the card played silence (silence_ahead) */
         u32 n = (low - d->mixed + d->hw_frame - 1) / d->hw_frame;
         for (struct dsbuf *b = d->bufs; b; b = b->next)
             if (b->playing && !b->ending && !b->primary)
                 skip(d, b, n, low);
         d->mixed += n * d->hw_frame;
-        u32 max = d->ring_size / 2 / d->hw_frame * d->hw_frame;
+        u32 max = (d->ring_size / 2 < LEAD_MAX ? d->ring_size / 2 : LEAD_MAX) / d->hw_frame * d->hw_frame;
         u32 more = d->pfmt.nAvgBytesPerSec * LEAD_STEP_MS / 1000 / d->hw_frame * d->hw_frame;
         if (d->lead + more <= max)
             d->lead += more;
@@ -274,6 +296,7 @@ void mix_update(struct dsdev *d)
                 mix_one(d, b, acc, n, d->mixed);
         put(d, acc, n);
     }
+    silence_ahead(d, p);
     for (struct dsbuf *b = d->bufs; b; b = b->next)
         if (b->playing && !b->primary)
             check_notify(b, buf_play_cursor(b));
