@@ -81,7 +81,10 @@ tree_build() {
         for m in $tree_modules; do rm -f "$o/dlls/$m/tests/i386-windows/"*.o; done
         touch "$o/tree.stamp"
     fi
-    make -s -C "$o" -j"$(nproc)" i386_CFLAGS="-O2 -include $root/tests/wine/tree.h" "${targets[@]}" >/dev/null
+    # tree.h reads the headers without __WINESRC__, which leaves a few
+    # warnings in the tests (RT_* as ANSI names) that GCC 14 makes errors
+    local relax="-Wno-error=int-conversion -Wno-error=incompatible-pointer-types -Wno-error=implicit-function-declaration"
+    make -s -C "$o" -j"$(nproc)" i386_CFLAGS="-O2 $relax -include $root/tests/wine/tree.h" "${targets[@]}" >/dev/null
     $mingw -c -O1 -Wall -Werror -o "$o/late.o" "$root/tests/wine/late.c"
     python3 "$root/tools/winelate.py" asm "$root/tests/wine/late.lst" "$o" > "$o/late.s"
     $mingw -c -o "$o/late_s.o" "$o/late.s"
