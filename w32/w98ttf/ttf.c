@@ -220,6 +220,17 @@ EXPORT int WINAPI W98TT_Outline(void *face, int ppem, int flags, unsigned code, 
     return 1;
 }
 
+/* the glyph index of character code (flags: W98TT_SYMBOL), 0 if the font has none */
+EXPORT unsigned WINAPI W98TT_Index(void *face, int flags, unsigned code)
+{
+    struct ttface *t = face;
+    if (!t)
+        return 0;
+    unsigned i = index_of(t, flags & ~W98TT_INDEX, code);
+    file_done(t);
+    return i;
+}
+
 /* the kerning of a pair of glyph indexes at ppem, in pixels */
 EXPORT int WINAPI W98TT_Kern(void *face, int ppem, unsigned left, unsigned right)
 {

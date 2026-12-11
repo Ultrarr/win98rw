@@ -123,7 +123,10 @@ GDI32 (0BF000000h), one copy for all processes.
   (`TT_AVAILABLE | TT_ENABLED`), `EnumFontFamilies(Ex)` and `EnumFonts`
   (`TRUETYPE_FONTTYPE`; `EnumFontFamiliesEx` lists each family once for
   each of Western, Central European and Cyrillic it covers).
-  `GetKerningPairs` returns none.
+  `GetKerningPairs` returns the pairs of the font's `kern` table (format 0,
+  horizontal; Liberation Sans and Serif have one, Liberation Mono none)
+  between characters of the font's character set, scaled to its size;
+  text output does not apply them, as in Windows 98.
 - A glyph may reach past its advance (italics); one that starts left of
   its origin is cut there.
 

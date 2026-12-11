@@ -66,6 +66,7 @@ static w98tt_open_t ft_open;
 static w98tt_glyph_t ft_glyph;
 static w98tt_outline_t ft_outline;
 static w98tt_hold_t ft_hold;
+static w98tt_index_t ft_index;
 
 static u16 be16(const u8 *p) { return (u16)(p[0] << 8 | p[1]); }
 static s16 bes16(const u8 *p) { return (s16)be16(p); }
@@ -264,6 +265,7 @@ static int load_dll(void)
     ft_glyph = (void *)GetProcAddress(h, "W98TT_Glyph");
     ft_outline = (void *)GetProcAddress(h, "W98TT_Outline");
     ft_hold = (void *)GetProcAddress(h, "W98TT_Hold");
+    ft_index = (void *)GetProcAddress(h, "W98TT_Index");    /* GetKerningPairs only */
     if (!ft_open || !ft_glyph || !ft_outline || !ft_hold) {
         FreeLibrary(h);
         dll_found = 0;
@@ -1141,6 +1143,75 @@ out:
     return r;
 }
 
-EXPORT DWORD WINAPI GetKerningPairsA(HDC h, DWORD n, LPKERNINGPAIR k) { return 0; }
+/* the pairs of the selected font's 'kern' table (format 0, horizontal
+ * subtables) between the characters of its character set, scaled to the
+ * font's size in logical units. Raster fonts, and TrueType fonts without
+ * the table, have none. k NULL: how many there are; else at most n are
+ * copied and the answer is how many were. */
+EXPORT DWORD WINAPI GetKerningPairsA(HDC h, DWORD n, LPKERNINGPAIR k)
+{
+    struct dc *d = dc_get(h);
+    struct ttinst *i = d ? cur_tt(h) : NULL;
+    if (!d)
+        return 0;
+    if (!i || !font_open(i->font) || !ft_index)
+        return 0;
+    DWORD len = GetFontData(h, 0x6E72656B, 0, NULL, 0);     /* 'kern' */
+    if (len == GDI_ERROR || len < 4 || len > (4u << 20))
+        return 0;
+    u8 *t = mem_alloc_raw(len);
+    if (!t)
+        return 0;
+    DWORD found = 0;
+    if (GetFontData(h, 0x6E72656B, 0, t, len) != len)
+        goto out;
+    /* the glyph of each byte of the character set */
+    u16 gi[256];
+    for (int c = 0; c < 256; c++) {
+        int fl;
+        unsigned code = code_of(i, (u8)c, &fl);
+        unsigned g = code ? ft_index(i->font->ft, fl, code) : 0;
+        gi[c] = (u16)(g < 0x10000 ? g : 0);
+    }
+    u32 at = 4, ntab = be16(t + 2);
+    if (be16(t))                    /* version 0 only (Apple's 1.0 is not Windows') */
+        goto out;
+    for (u32 s = 0; s < ntab && at + 6 <= len; s++) {
+        u32 slen = be16(t + at + 2), cov = be16(t + at + 4);
+        if (slen < 6 || at + slen > len)
+            slen = len - at;       /* one big subtable: its length does not fit 16 bits */
+        /* format 0, horizontal, kerning values (not minimums), not cross-stream */
+        if ((cov >> 8) == 0 && (cov & 0xF) == 1 && slen >= 14) {
+            u32 np = be16(t + at + 6);
+            const u8 *p = t + at + 14;
+            for (u32 e = 0; e < np && (u32)(p + 6 - t) <= at + slen; e++, p += 6) {
+                u16 l = be16(p), r = be16(p + 2);
+                int v = bes16(p + 4);
+                if (!l || !r || !v)
+                    continue;
+                for (int a = 0; a < 256; a++) {
+                    if (gi[a] != l)
+                        continue;
+                    for (int b = 0; b < 256; b++) {
+                        if (gi[b] != r)
+                            continue;
+                        if (k) {
+                            if (found >= n)
+                                goto out;
+                            k[found].wFirst = (WORD)a;
+                            k[found].wSecond = (WORD)b;
+                            k[found].iKernAmount = dwx(d, scale(i, v));
+                        }
+                        found++;
+                    }
+                }
+            }
+        }
+        at += slen;
+    }
+out:
+    mem_free(t);
+    return found;
+}
 
 int tt_available(void) { return ntt && dll_found == 1; }
