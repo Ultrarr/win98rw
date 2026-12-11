@@ -117,7 +117,7 @@ struct td_ls32 {
 
 void QT_Thunk(void);
 void FT_Prolog(void);
-void *WINAPI MapSL(DWORD p);
+EXPORT void *WINAPI MapSL(DWORD p);
 
 static u8 *put4(u8 *p, u32 v) { memcpy(p, &v, 4); return p + 4; }
 
