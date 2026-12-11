@@ -472,3 +472,72 @@ EXPORT BOOL WINAPI WriteProfileStringA(LPCSTR sec, LPCSTR key, LPCSTR val)
 {
     return WritePrivateProfileStringA(sec, key, val, "WIN.INI");
 }
+
+/* ------------------------------------------- structures in profiles */
+
+/* the bytes in hexadecimal, then their sum modulo 256 as a check */
+EXPORT BOOL WINAPI WritePrivateProfileStructA(LPCSTR sec, LPCSTR key, LPVOID data, UINT size, LPCSTR file)
+{
+    if (!data)
+        return WritePrivateProfileStringA(sec, key, NULL, file);
+    char *s = alloc(size * 2 + 3);
+    if (!s)
+        return FALSE;
+    u8 sum = 0;
+    const u8 *p = data;
+    for (UINT i = 0; i < size; i++) {
+        s[2 * i] = "0123456789ABCDEF"[p[i] >> 4];
+        s[2 * i + 1] = "0123456789ABCDEF"[p[i] & 15];
+        sum = (u8)(sum + p[i]);
+    }
+    s[2 * size] = "0123456789ABCDEF"[sum >> 4];
+    s[2 * size + 1] = "0123456789ABCDEF"[sum & 15];
+    BOOL r = file ? WritePrivateProfileStringA(sec, key, s, file) : WriteProfileStringA(sec, key, s);
+    release(s);
+    return r;
+}
+
+static int hexval(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    c |= 0x20;
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+
+EXPORT BOOL WINAPI GetPrivateProfileStructA(LPCSTR sec, LPCSTR key, LPVOID data, UINT size, LPCSTR file)
+{
+    u32 need = size * 2 + 2;
+    char *s = alloc(need + 2);
+    if (!s)
+        return FALSE;
+    DWORD n = file ? GetPrivateProfileStringA(sec, key, "", s, need + 2, file)
+                   : GetProfileStringA(sec, key, "", s, need + 2);
+    BOOL ok = n == need;
+    u8 sum = 0, *p = data;
+    for (UINT i = 0; ok && i <= size; i++) {
+        int hi = hexval(s[2 * i]), lo = hexval(s[2 * i + 1]);
+        if (hi < 0 || lo < 0) {
+            ok = FALSE;
+            break;
+        }
+        u8 b = (u8)(hi << 4 | lo);
+        if (i < size) {
+            sum = (u8)(sum + b);
+        } else if (b != sum) {
+            ok = FALSE;
+        }
+    }
+    if (ok)
+        for (UINT i = 0; i < size; i++)
+            p[i] = (u8)(hexval(s[2 * i]) << 4 | hexval(s[2 * i + 1]));
+    release(s);
+    if (!ok)
+        SETERR(ERROR_INVALID_DATA);
+    return ok;
+}
+
+EXPORT DWORD WINAPI GetPrivateProfileSectionNamesA(LPSTR out, DWORD n, LPCSTR file)
+{
+    return GetPrivateProfileStringA(NULL, NULL, "", out, n, file);
+}

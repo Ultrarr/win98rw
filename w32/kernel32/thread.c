@@ -1183,3 +1183,10 @@ EXPORT BOOL WINAPI DuplicateHandle(HANDLE sp, HANDLE src, HANDLE tp, LPHANDLE ds
         CloseHandle(src);
     return TRUE;
 }
+
+EXPORT VOID WINAPI ReinitializeCriticalSection(LPCRITICAL_SECTION cs) { InitializeCriticalSection(cs); }
+EXPORT VOID WINAPI UninitializeCriticalSection(LPCRITICAL_SECTION cs) { DeleteCriticalSection(cs); }
+/* Windows 9x: lets other processes use the section. Ours live where the
+ * program put them; a section in shared memory works across processes
+ * as it is (the owner is a thread id). */
+EXPORT VOID WINAPI MakeCriticalSectionGlobal(LPCRITICAL_SECTION cs) { (void)cs; }

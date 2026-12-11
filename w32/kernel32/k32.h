@@ -17,8 +17,12 @@ typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
 typedef unsigned long long u64;
+typedef signed long long s64;
 
 #define EXPORT __declspec(dllexport)
+/* a helper that several files of the DLL share: arguments in registers, the
+ * way the compiler calls a function that only one file sees */
+#define LOCALCALL __attribute__((regparm(3)))
 
 /* Handed over by W32RUN.COM (w32/w32run.asm) */
 struct w32boot {
@@ -168,12 +172,18 @@ extern struct proc *cwd_owner;      /* whose current directory DOS has now */
 extern int cwd_on;
 void cwd_read(struct proc *p);
 void cwd_sync(void);
-u32 kio_drives(int fresh);          /* api.c: the drives the kernel serves itself (fresh: ask again) */
+u32 kio_drives(int fresh);          /* file.c: the drives the kernel serves itself (fresh: ask again) */
 u32 kio_open_ro(const char *dos_name);      /* the loader's reads: a kernel handle, 0 if DOS is to open it */
 u32 kio_read(u32 kh, void *dst, u32 n);
 int kio_seek(u32 kh, u32 pos);
 int kio_stat(u32 kh, u32 *size, u32 *datetime);
 void kio_close(u32 kh);
+LOCALCALL u32 kio_call(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, const void *esi, void *edi);
+LOCALCALL int kio_path(const char *name, char *out);
+LOCALCALL int kio_pathop(LPCSTR name, u32 op, u32 *ecx, u32 *edx, u32 *edi);   /* a path call (428h with op), or -1 when DOS is to answer */
+#define KFS_DOS 0x100               /* the kernel: a DOS device, ask DOS */
+LOCALCALL int xb_put_name(const char *s, u32 at);     /* file.c: a name for DOS into the transfer buffer */
+LOCALCALL void dos_to_ft(u16 date, u16 time, LPFILETIME ft);
 
 /* threads (thread.c): one kernel thread each (vendor API 310h-316h) */
 /* threads grow on demand (dyntab.h) up to MAX_THREADS: the slot is in the
@@ -220,7 +230,7 @@ void thread_reap(void);
 void thread_kill_others(struct proc *p, u32 code);  /* all of p's threads but the running one */
 u32 k32_vcall(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, u32 *esi, u32 *edi);
 int pe_file_pages(void);                    /* pe.c: W98RW_FILEPAGES is not OFF */
-u32 k32_kio_handle(HANDLE h);               /* api.c: the kernel's handle behind a file handle, 0 if DOS has it */
+u32 k32_kio_handle(HANDLE h);               /* file.c: the kernel's handle behind a file handle, 0 if DOS has it */
 int k32_have_vendor(void);
 int k32_reg_str(HKEY root, const char *key, const char *name, char *out, u32 n);   /* nls.c: a REG_SZ value */
 /* nls.c: a win98rw setting, HKLM\\Software\\win98rw\\Settings (a string or a
@@ -243,22 +253,59 @@ void k32_wake(u32 tid);             /* a thread in k32_wait goes on (0: all) */
 void obj_wake(void);                /* threads blocked on objects look again */
 void k32_files_changed(void);       /* thread.c: change notifications fire (lfn_changed) */
 int k32_proc_alive(u32 pid);        /* proc.c */
-int k32_atom_int(LPCSTR s, ATOM *a);   /* compat.c: "#123" or MAKEINTATOM */
+int k32_atom_int(LPCSTR s, ATOM *a);   /* atom.c: "#123" or MAKEINTATOM */
 extern u32 k32_reap_due;            /* set when a process or thread ends */
 void k32_sleep(u32 ms);
 void k32_pass(void);                /* the other threads that can run go first, nothing else */
 void proc_reap(void);
 #define HEAP_SHARED_ 0x04000000u    /* HEAP_SHARED of Windows 9x */
+/* zeroed memory from the process heap; release takes NULL */
+static inline void *alloc(u32 n) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n); }
+static inline void release(void *p) { if (p) HeapFree(GetProcessHeap(), 0, p); }
 
 /* handles (api.c) */
 enum { H_FREE, H_FILE, H_FIND, H_PROC, H_CON, H_THREAD, H_EVENT, H_MUTEX, H_SEM, H_MAP };
 HANDLE h_new(u8 type, u16 ref);
+
+/* The handle table (api.c), one for all processes (they share W32RUN's
+ * PSP, so DOS file handles are common too); owner: the process that made
+ * it, which closes it when it ends. dos: DOS file handle (H_CON: the
+ * console object; H_PROC: 1 + the index of a Win32 child in procs[], 0
+ * for a finished DOS child); code: a DOS child's exit code */
+struct hobj { u8 type, owner; u16 dos; u32 code; };   /* H_FILE: code KIO, a kernel handle; H_FIND: code its struct find */
+#define KIO 1                       /* an H_FILE's code: the kernel's handle, not DOS's */
+#define WDM 2                       /* an H_FILE's code: a WDM device (vendor API 430h), dos = its handle / 4 */
+#define VXD 3                       /* an H_FILE's code: a VxD (vendor API 440h), dos = the kernel's handle */
+#define SNAP 0x100                  /* an H_FILE's code from here on: a Toolhelp snapshot (code - SNAP), dos 0 */
+extern struct dyntab h_tab;
+#define handles ((struct hobj *)h_tab.base)
+#define h_cap (h_tab.cap)
+LOCALCALL void h_free(struct hobj *o);
+static inline struct hobj *h_get(HANDLE h, u8 type)
+{
+    u32 i = (u32)h / 4;
+    if ((u32)h & 3 || i >= h_cap || handles[i].type != type) {
+        SETERR(ERROR_INVALID_HANDLE);
+        return NULL;
+    }
+    return &handles[i];
+}
+LOCALCALL void snap_free(u32 i);              /* toolhelp.c: CloseHandle on a snapshot */
+LOCALCALL void mem_proc_end(struct proc *p);  /* mem.c: a process's VirtualAlloc reservations */
+LOCALCALL DWORD dos_err(u32 ax);              /* file.c: the Win32 error of a DOS error */
+EXPORT HANDLE WINAPI W98RW_SharedHeap(void);
+/* devices behind file handles (device.c) */
+static inline u32 wdm_handle(const struct hobj *o) { return 0x80000000u | (u32)o->dos << 2; }
+LOCALCALL HANDLE wdm_open(const char *dev);
+LOCALCALL BOOL wdm_rw(const struct hobj *o, u32 fn, const void *buf, DWORD n, LPDWORD done);
+LOCALCALL void wdm_forget(u32 kh);
+LOCALCALL HANDLE vxd_open(const char *dev, DWORD flags);
 int h_ref(HANDLE h, u8 type);               /* its reference, or -1 */
 HANDLE h_dup(HANDLE h, struct proc *owner);
 struct proc *proc_of(HANDLE h);             /* a Win32 child's process handle */
 void obj_addref(u8 type, u16 ref);          /* thread.c: threads and sync objects */
 void obj_release(u8 type, u16 ref);
-void map_addref(u16 ref);                  /* compat.c: file mappings */
+void map_addref(u16 ref);                  /* mapping.c */
 void map_release(u16 ref);
 void k32_init_api(void);
 int wdm_ioctl_async(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWORD nout, LPDWORD got,
@@ -282,6 +329,7 @@ void con_exit(void);
 void k32_exit_to_dos(u32 code) __attribute__((noreturn));
 void k32_unwind(u32 code) __attribute__((noreturn));
 void k32_break_restore(void);
+void k32_break_again(void);
 void ini_changed(void);                     /* profile.c: drops the cached INI file */
 u32 k32_call_on_stack(u32 fn, u32 sp);
 u32 k32_run_exe(struct module *m);      /* api.c: TEB, stack, entry point */
