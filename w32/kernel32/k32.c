@@ -186,6 +186,15 @@ void dbg(const char *fmt, ...)
     __builtin_va_end(ap);
 }
 
+/* the debug port only, traced or not: what the log of a run must show */
+void klog(const char *fmt, ...)
+{
+    __builtin_va_list ap;
+    __builtin_va_start(ap, fmt);
+    vlog(0, fmt, ap);
+    __builtin_va_end(ap);
+}
+
 void note(const char *fmt, ...)
 {
     __builtin_va_list ap;

@@ -539,7 +539,7 @@ static ULONG WINAPI sc_Release(IDirect3DSwapChain8 *This)
     if (!r) {
         struct dev8 *d = s->dev;
         if (s->back)
-            IDirect3DSurface8_Release((IDirect3DSurface8 *)s->back);
+            obj_unbind(&s->back->o);
         mem_free(s);
         IDirect3DDevice8_Release(&d->iface);
     }
@@ -581,9 +581,14 @@ HRESULT swap8_create(struct dev8 *d, D3DPRESENT_PARAMETERS *pp, IDirect3DSwapCha
     hr = surf8_create(d, p.w, p.h, p.fmt, BE_TARGET, D3DUSAGE_RENDERTARGET, D3DPOOL_DEFAULT, &bs);
     if (FAILED(hr))
         return hr;
+    /* the chain owns its back buffer: the program's count starts at 0
+     * and its last Release leaves the surface (Wine's device test) */
+    struct obj8 *bo = &surf8_from(bs)->o;
+    obj_bind(bo);
+    obj_release(bo);
     struct swap8 *s = mem_alloc(sizeof *s);
     if (!s) {
-        IDirect3DSurface8_Release(bs);
+        obj_unbind(bo);
         return E_OUTOFMEMORY;
     }
     s->iface.lpVtbl = (IDirect3DSwapChain8Vtbl *)&swap8_vt;

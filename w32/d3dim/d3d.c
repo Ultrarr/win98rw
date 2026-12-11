@@ -233,12 +233,21 @@ static HRESULT WINAPI d3d_QueryInterface(void *This, REFIID riid, void **out)
         return IUnknown_QueryInterface(d->dd, riid, out);    /* back to DirectDraw */
     if (!want || (want == 7) != (ver == 7))
         return E_NOINTERFACE;
-    d->ref++;
     *out = d3d_iface(d, want);
+    IUnknown_AddRef((IUnknown *)*out);
     return S_OK;
 }
 
-static ULONG WINAPI d3d_AddRef(void *This) { return (ULONG)++d3d_from(This, NULL)->ref; }
+/* The Direct3D object is part of its DirectDraw object, as on Windows:
+ * every reference to it is one to the DirectDraw object too, and the
+ * counts they answer are DirectDraw's (Wine's refcount test). It lives
+ * as long as its DirectDraw object, or its own last reference after that. */
+static ULONG WINAPI d3d_AddRef(void *This)
+{
+    struct d3d *d = d3d_from(This, NULL);
+    d->ref++;
+    return d->dd_gone ? (ULONG)d->ref : IUnknown_AddRef(d->dd);
+}
 
 static ULONG WINAPI d3d_Release(void *This)
 {
@@ -246,17 +255,13 @@ static ULONG WINAPI d3d_Release(void *This)
     if (d->ref <= 0)
         return 0;
     ULONG r = (ULONG)--d->ref;
-    if (!r) {
+    IUnknown *dd = d->dd;
+    int gone = d->dd_gone;
+    if (!r && gone) {
         TRACE("Direct3D object %p goes\n", d);
-        if (d->slot)
-            *d->slot = NULL;
-        IUnknown *dd = d->dd;
-        int gone = d->dd_gone;
         mem_free(d);
-        if (!gone)
-            IUnknown_Release(dd);
-    }
-    return r;
+    }   /* else it stays with DirectDraw, which asks for it again (h_ddraw_gone frees it) */
+    return gone ? r : IUnknown_Release(dd);
 }
 
 static HRESULT WINAPI d3d_Initialize(void *This, REFIID riid) { return DDERR_ALREADYINITIALIZED; }

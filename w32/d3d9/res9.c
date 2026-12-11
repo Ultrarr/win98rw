@@ -625,7 +625,7 @@ static ULONG WINAPI sc_Release(IDirect3DSwapChain9 *This)
         if (!s->implicit) {
             if (s->back) {
                 s->back->swap = NULL;
-                IDirect3DSurface9_Release((IDirect3DSurface9 *)s->back);
+                obj9_unbind(&s->back->o);
             }
             mem_free(s);
         }
@@ -743,12 +743,15 @@ HRESULT swap9_create(struct dev9 *d, D3DPRESENT_PARAMETERS *pp, int implicit, st
         if (FAILED(hr))
             return hr;
         back = surf9_from(bs);
+        /* the chain owns its back buffer: the program's count starts at 0 */
+        obj9_bind(&back->o);
+        obj9_release(&back->o);
         *pp = np;
     }
     struct swap9 *s = mem_alloc(sizeof *s);
     if (!s) {
         if (back)
-            IDirect3DSurface9_Release((IDirect3DSurface9 *)back);
+            obj9_unbind(&back->o);
         return E_OUTOFMEMORY;
     }
     s->iface.lpVtbl = (IDirect3DSwapChain9Vtbl *)&swap9_vt;

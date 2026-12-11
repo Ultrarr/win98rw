@@ -197,14 +197,19 @@ static HRESULT h_ddraw_qi(IUnknown *dd, int ddver, void **slot, REFIID riid, voi
         d->i3.lpVtbl = (IDirect3D3Vtbl *)&d3d3_vt;
         d->i7.lpVtbl = (IDirect3D7Vtbl *)&d3d7_vt;
         d->dd = dd;
-        IUnknown_AddRef(dd);
+        d->v7 = want == 7;
         d->slot = slot;
         *slot = d;
         TRACE("Direct3D object %p for DirectDraw %d\n", d, ddver);
-    } else
-        d->ref++;
-    if (!d->ref)
-        d->ref = 1;
+    }
+    /* the object belongs to the DirectDraw interface that made it: after
+     * IDirect3D7 the older ones are not there and the other way round
+     * (Wine's refcount test on Windows) */
+    else if (d->v7 != (want == 7))
+        return E_NOINTERFACE;
+    /* one reference to it is one to that interface too (d3d_AddRef) */
+    d->ref++;
+    IUnknown_AddRef(d->dd);
     *out = d3d_iface(d, want);
     return S_OK;
 }
@@ -247,6 +252,10 @@ static void h_surface_gone(void *slot, LPDDRAWI_DDRAWSURFACE_LCL lcl)
 static void h_ddraw_gone(void *slot)
 {
     struct d3d *d = slot;
+    if (d->ref <= 0) {
+        mem_free(d);
+        return;
+    }
     d->dd_gone = 1;
     d->slot = NULL;
 }

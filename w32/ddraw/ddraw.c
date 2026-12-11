@@ -164,6 +164,11 @@ static LRESULT CALLBACK dd_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 
 static void dd_hook(struct ddraw *dd, HWND h)
 {
+    /* only our own windows: a hook on another process's window (the
+     * desktop's, say) would call into this DLL after the process ends */
+    DWORD pid = 0;
+    if (!GetWindowThreadProcessId(h, &pid) || pid != GetCurrentProcessId())
+        return;
     for (int i = 0; i < MAX_HOOKS; i++)
         if (hooks[i].h == h) {
             hooks[i].dd = dd;
@@ -195,6 +200,18 @@ void dd_unhook(struct ddraw *dd)
             hooks[i].h = NULL;
         }
     }
+}
+
+/* the process ends: its windows get their own procedures back */
+void dd_unhook_all(void)
+{
+    for (int i = 0; i < MAX_HOOKS; i++)
+        if (hooks[i].h) {
+            if ((WNDPROC)GetWindowLongA(hooks[i].h, GWL_WNDPROC) == dd_wndproc)
+                SetWindowLongA(hooks[i].h, GWL_WNDPROC, (LONG)hooks[i].old);
+            hooks[i].h = NULL;
+            hooks[i].dd = NULL;
+        }
 }
 
 static void dd_destroy(struct ddraw *dd)

@@ -256,6 +256,7 @@ void dd_fill_format(DDPIXELFORMAT *pf, int bpp, DWORD r, DWORD g, DWORD b);
 
 /* ddraw.c: the exclusive window's procedure is hooked for WM_ACTIVATEAPP */
 void dd_unhook(struct ddraw *dd);
+void dd_unhook_all(void);
 
 /* surface.c */
 HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct surface **out);

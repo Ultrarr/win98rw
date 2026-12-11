@@ -636,6 +636,26 @@ either our DLLs lack. Functions that Windows 98 really implements are to
 be implemented for real; the soft stub is a safety net, logged so that
 the gap shows.
 
+### Heap damage
+
+System DLLs (DirectDraw, Direct3D, DirectSound, USER32, GDI32) keep their
+objects on KERNEL32's shared heap, as Windows 98 does. A program that
+still uses an object a DLL has already freed (a reference count that is
+too low) writes into that shared heap, and another process may hang or
+crash much later. KERNEL32 then logs `heap ... is damaged` instead of
+looping. To find such a write, build with the heap checker:
+
+    make images MINGW="i686-w64-mingw32-gcc -DK32_HEAPCHECK"
+
+Every block then gets a guard after its end, a freed block is filled with
+FEh and keeps the addresses of the calls that made and freed it, and heap
+calls check the guards and the freed blocks. The first damage found is
+logged to the debug port as `heapcheck: ...` with both addresses; a
+program that calls a method of a freed COM object crashes at once, at an
+address made of code bytes. Wine's conformance tests
+(`scripts/winetest.sh`) are a good load for it: they check the reference
+counts of the DirectX objects.
+
 ## Shell and programs
 
 The system disk boots into `SHELL`: a desktop with shortcuts and a

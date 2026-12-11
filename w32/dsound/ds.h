@@ -53,7 +53,9 @@ struct dsbuf {
 
 struct dsdev {
     const void *const *vt;              /* IDirectSound8 */
-    LONG ref;
+    const void *const *vtunk;           /* IUnknown: a count of its own */
+    LONG ref, unkref;
+    LONG all;                           /* both: the device goes at 0 */
     u8 is8, open, inited;
     DWORD level, speaker;
     HWND hwnd;
