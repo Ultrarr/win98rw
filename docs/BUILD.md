@@ -64,7 +64,9 @@ family 5 (like a Pentium) but has CMOV. The banner names the build
 
 ## Tests and measurements
 
-CI runs one job per build (`.github/workflows/ci.yml`):
+The full CI run (`.github/workflows/full.yml`) has one job per build;
+the quick check of every PR (`ci.yml`) has only the Pentium MMX build on
+the Pentium MMX profile, unmeasured:
 
 | Build | Tests (`test.img`) | Must be refused on | Benchmark profile |
 |---|---|---|---|

@@ -1,0 +1,197 @@
+name: build-test
+
+# One build of win98rw, booted in QEMU (docs/STRUCTURE.md#ci). Called by
+# ci.yml (the quick check of every PR) and full.yml (every build, every
+# group of runs, Wine's tests and the measurements against Windows 98).
+on:
+  workflow_call:
+    inputs:
+      cpu:          # Makefile CPU=: 486, pmmx or p2 (docs/BUILD.md)
+        type: string
+        required: true
+      dir:          # its build folder
+        type: string
+        required: true
+      suffix:       # of the artifacts' names
+        type: string
+        default: ''
+      tests:        # scripts/test-qemu.sh TEST_GROUPS=
+        type: string
+        default: main
+      profiles:     # scripts/test-qemu.sh PROFILES= (empty: all the build can run)
+        type: string
+        default: ''
+      bench:        # make bench against Windows 98 and the last full run
+        type: boolean
+        default: false
+      wine:         # Wine's conformance tests and the call logger
+        type: boolean
+        default: false
+      images:       # upload the images and the system disk (else only the logs)
+        type: boolean
+        default: false
+
+jobs:
+  build-test:
+    name: build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      # The compiler stage (GCC, binutils, mingw-w64, NASM from source) takes
+      # about half an hour, the QEMU stage a few minutes; their layers are
+      # cached until scripts/toolchain.*, scripts/qemu.* or the base change.
+      - name: Build toolchain container
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: win98rw-tools
+          cache-from: type=gha,scope=tools
+          cache-to: type=gha,scope=tools,mode=max
+
+      - name: Compiler versions
+        run: |
+          docker run --rm win98rw-tools sh -c \
+            'i686-elf-gcc --version | head -1; i686-elf-ld --version | head -1; i686-w64-mingw32-gcc --version | head -1; nasm -v; qemu-system-i386 --version | head -1'
+
+      - name: Cache FreeDOS base
+        uses: actions/cache@v4
+        with:
+          path: build/freedos
+          key: freedos-${{ hashFiles('scripts/freedos.env', 'scripts/freedos.sh') }}
+
+      # ReactOS's KS, PortCls and DRMK sources for the WDM sound layer
+      - name: Cache ReactOS sources
+        uses: actions/cache@v4
+        with:
+          path: build/reactos-src
+          key: reactos-${{ hashFiles('scripts/reactos.env', 'scripts/reactos.sh', 'tools/xdkgen.py', 'ntkern/reactos/patches/*.patch') }}
+
+      # DOS4GW.EXE and WMAKE.EXE from Open Watcom for the DPMI test in a DOS window
+      - name: Cache DOS/4GW test program
+        uses: actions/cache@v4
+        with:
+          path: build/dos4gw
+          key: dos4gw-${{ hashFiles('scripts/dos4gw.env', 'scripts/dos4gw.sh') }}
+
+      # Open Watcom's 16-bit C compiler for the Win16 test DLL (tests/w16dlg)
+      - name: Cache Open Watcom for Win16
+        uses: actions/cache@v4
+        with:
+          path: build/ow
+          key: ow-${{ hashFiles('scripts/dos4gw.env', 'scripts/ow.sh') }}
+
+      - name: Build and boot-test in QEMU
+        run: docker run --rm -v "$PWD:/src" -w /src -e "TEST_GROUPS=${{ inputs.tests }}" -e "PROFILES=${{ inputs.profiles }}" win98rw-tools make CPU=${{ inputs.cpu }} test
+
+      # Wine's conformance tests for DirectX and the system DLLs
+      # (docs/directx/winetest.md), on the 486 build (the sources and the
+      # tree of the pinned Wine release are cached),
+      # and the call logger is built (docs/directx/dxlog.md).
+      - name: Cache Wine test sources
+        if: inputs.wine
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/wine/src
+            build/wine/tree
+          key: wine-tests-${{ hashFiles('tests/wine/SHA256SUMS', 'scripts/winetest.sh') }}
+
+      - name: Wine conformance tests
+        if: inputs.wine
+        run: docker run --rm -v "$PWD:/src" -w /src win98rw-tools make winetest dxlog
+
+      # Speed and memory against Windows 98 (docs/BENCH.md): the numbers of
+      # the last full run on main for the same CPU build are the "previous"
+      # column, so a change that makes win98rw slower or bigger shows up as
+      # a warning.
+      - name: Fetch the benchmark of the last full run on main
+        if: inputs.bench
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # the newest finished full run on main that measured this build
+          # (a run that failed elsewhere still has its numbers)
+          # (ci.yml's runs measured every build until full.yml existed)
+          ids=$(for wf in full.yml ci.yml; do
+            gh api "repos/${{ github.repository }}/actions/workflows/$wf/runs?branch=main&status=completed&per_page=10" \
+              --jq '.workflow_runs[] | select(.id != ${{ github.run_id }}) | .id'
+          done)
+          for id in $ids; do
+            gh run download "$id" -R "${{ github.repository }}" -n "bench-results${{ inputs.suffix }}" -D build/bench-prev 2>/dev/null && {
+              echo "previous numbers: run $id"; break; }
+          done
+          [ -f build/bench-prev/results.json ] || echo "no earlier full run has bench-results${{ inputs.suffix }}"
+
+      - name: Speed and memory in QEMU
+        if: inputs.bench
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src -e GITHUB_ACTIONS -e GITHUB_SHA \
+            -e CPU=${{ inputs.cpu }} -e B=${{ inputs.dir }} \
+            -e BENCH_PREV=build/bench-prev/results.json win98rw-tools bash scripts/bench.sh
+
+      - name: Benchmark report
+        if: always() && inputs.bench
+        run: |
+          [ -f ${{ inputs.dir }}/bench/report.md ] && cat ${{ inputs.dir }}/bench/report.md >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Upload benchmark results
+        if: always() && inputs.bench
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-results${{ inputs.suffix }}
+          path: ${{ inputs.dir }}/bench/
+          if-no-files-found: warn
+
+      # The system disk alone, for a CF/SD card (docs/TESTING.md, "The
+      # system disk"): a small download, as the 120 MiB image is mostly empty
+      - name: Upload the system disk
+        if: always() && inputs.images
+        uses: actions/upload-artifact@v4
+        with:
+          name: win98rw-system${{ inputs.suffix }}
+          path: ${{ inputs.dir }}/system.img
+          if-no-files-found: warn
+
+      - name: Upload images and logs
+        if: always() && inputs.images
+        uses: actions/upload-artifact@v4
+        with:
+          name: win98rw-images${{ inputs.suffix }}
+          path: |
+            ${{ inputs.dir }}/W98RW.COM
+            ${{ inputs.dir }}/W98RW.SYS
+            ${{ inputs.dir }}/V86TEST.COM
+            ${{ inputs.dir }}/NEWVM.COM
+            ${{ inputs.dir }}/TESTVXD.VXD
+            ${{ inputs.dir }}/W32PROBE.EXE
+            ${{ inputs.dir }}/SHELL.EXE
+            ${{ inputs.dir }}/SHELL.INI
+            ${{ inputs.dir }}/FM.EXE
+            apps/fm/FM.INI
+            ${{ inputs.dir }}/kernel.map
+            ${{ inputs.dir }}/W16HOST.DLL
+            ${{ inputs.dir }}/W16TEST.EXE
+            ${{ inputs.dir }}/DINPUT.DLL
+            ${{ inputs.dir }}/DINPUT8.DLL
+            ${{ inputs.dir }}/DITEST.EXE
+            ${{ inputs.dir }}/system.img
+            ${{ inputs.dir }}/interactive.img
+            ${{ inputs.dir }}/input.img
+            ${{ inputs.dir }}/test.img
+            ${{ inputs.dir }}/bench.img
+            ${{ inputs.dir }}/logs/
+          if-no-files-found: warn
+
+      # the logs of the other groups of runs and of Wine's tests
+      - name: Upload logs
+        if: always() && !inputs.images
+        uses: actions/upload-artifact@v4
+        with:
+          name: win98rw-logs${{ inputs.suffix }}
+          path: ${{ inputs.dir }}/logs/
+          if-no-files-found: warn

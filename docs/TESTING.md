@@ -6,8 +6,10 @@ CI runs them: [STRUCTURE.md](STRUCTURE.md#tests).
 
 ## Images
 
-Every build in GitHub Actions (Actions tab → the run you want →
-Artifacts) publishes its images, once per CPU build ([BUILD.md](BUILD.md)):
+GitHub Actions (Actions tab → the run you want → Artifacts) publishes
+the images of each CPU build ([BUILD.md](BUILD.md)). The quick check of
+every PR and push (workflow `CI`) builds only the Pentium MMX one; the
+full run (workflow `Full`, [STRUCTURE.md](STRUCTURE.md#ci)) has all three:
 
 | Artifacts | Build | Laptops |
 |---|---|---|

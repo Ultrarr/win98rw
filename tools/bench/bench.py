@@ -308,12 +308,12 @@ def main():
         head += [f"> - {x}" for x in behind]
         head.append("")
     if regressions:
-        head.append(f"> [!WARNING]\n> **Worse than the last `main` run on {len(regressions)} "
+        head.append(f"> [!WARNING]\n> **Worse than the last full run on `main` on {len(regressions)} "
                     f"metric{'s' if len(regressions) > 1 else ''}:**")
         head += [f"> - {x}" for x in regressions]
         head.append("")
     if not behind and not regressions and base:
-        head.append("Ahead of Windows 98 on every metric, nothing worse than the last `main` run.\n")
+        head.append("Ahead of Windows 98 on every metric, nothing worse than the last full run on `main`.\n")
     lines[2:2] = head
     with open(os.path.join(a.out, "report.md"), "w") as f:
         f.write("\n".join(lines))
