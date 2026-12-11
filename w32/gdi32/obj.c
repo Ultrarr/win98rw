@@ -157,24 +157,49 @@ EXPORT HPEN WINAPI ExtCreatePen(DWORD style, DWORD width, const LOGBRUSH *lb, DW
     return new_pen((int)(style & PS_STYLE_MASK), (int)width, lb ? lb->lbColor : 0);
 }
 EXPORT HBRUSH WINAPI CreateSolidBrush(COLORREF c) { return new_brush(BS_SOLID, c, 0, NULL); }
-EXPORT HBRUSH WINAPI CreateHatchBrush(int hatch, COLORREF c) { return new_brush(BS_HATCHED, c, hatch, NULL); }
+/* hatches past HS_DIAGCROSS, up to HS_API_MAX, give a solid brush */
+EXPORT HBRUSH WINAPI CreateHatchBrush(int hatch, COLORREF c)
+{
+    if (hatch < 0 || hatch >= 12)
+        return NULL;
+    if (hatch > HS_DIAGCROSS)
+        return new_brush(BS_SOLID, c, 0, NULL);
+    return new_brush(BS_HATCHED, c, hatch, NULL);
+}
 EXPORT HBRUSH WINAPI CreatePatternBrush(HBITMAP b) { return new_brush(BS_PATTERN, 0, 0, b); }
+EXPORT HBRUSH WINAPI CreateDIBPatternBrush(HGLOBAL g, UINT u);
 EXPORT HBRUSH WINAPI CreateBrushIndirect(const LOGBRUSH *l)
 {
-    if (l->lbStyle == BS_PATTERN)
+    if (!l)
+        return NULL;
+    switch (l->lbStyle) {
+    case BS_HATCHED:
+        return CreateHatchBrush((int)l->lbHatch, l->lbColor);
+    case BS_SOLID:
+    case BS_NULL:
+        return new_brush((int)l->lbStyle, l->lbColor, (int)l->lbHatch, NULL);
+    case BS_PATTERN:
+    case BS_PATTERN8X8:
         return new_brush(BS_PATTERN, 0, 0, (HBITMAP)l->lbHatch);
-    return new_brush((int)l->lbStyle, l->lbColor, (int)l->lbHatch, NULL);
+    case BS_DIBPATTERN:             /* lbColor: DIB_RGB_COLORS or DIB_PAL_COLORS */
+        return CreateDIBPatternBrush((HGLOBAL)l->lbHatch, l->lbColor);
+    case BS_DIBPATTERNPT:
+        return CreateDIBPatternBrushPt((const void *)l->lbHatch, l->lbColor);
+    }
+    return NULL;                    /* BS_DIBPATTERN8X8, BS_MONOPATTERN, BS_INDEXED... */
 }
 /* a packed DIB (header, colours, bits) as a pattern: the brush keeps
  * its own bitmap made from it */
 EXPORT HBRUSH WINAPI CreateDIBPatternBrushPt(const void *p, UINT u)
 {
     const BITMAPINFO *bi = p;
-    if (!bi || bi->bmiHeader.biSize < sizeof(BITMAPCOREHEADER)) {
+    if (!bi || bi->bmiHeader.biSize < sizeof(BITMAPCOREHEADER) || u > DIB_PAL_COLORS + 1) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
     const BITMAPINFOHEADER *h = &bi->bmiHeader;
+    if (h->biSize >= sizeof(BITMAPINFOHEADER) && (h->biCompression == BI_RLE8 || h->biCompression == BI_RLE4))
+        return NULL;                /* a pattern is not compressed */
     u32 ncol = h->biClrUsed ? h->biClrUsed : h->biBitCount <= 8 ? 1u << h->biBitCount : 0;
     u32 off = h->biSize + ncol * (u == DIB_PAL_COLORS ? 2 : 4);
     if (h->biCompression == BI_BITFIELDS && h->biSize == sizeof(BITMAPINFOHEADER))
