@@ -10,5 +10,3 @@
 #include <windef.h>
 #include <winbase.h>
 #define __WINESRC__
-/* what winbase.h declares only with __WINESRC__ (winecrt0 calls it) */
-BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved);
