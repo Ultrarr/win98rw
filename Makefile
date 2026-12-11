@@ -482,7 +482,7 @@ $(B)/comctl32.res.o: w32/comctl32/comctl32.rc w32/comctl32/res.h
 	$(WINDRES) -o $@ $<
 $(B)/COMCTL32.DLL: $(CCSRC) $(B)/comctl32.res.o w32/comctl32/cc.h w32/comctl32/res.h w32/comctl32/comctl32.def w32/lib/mini.h
 	@mkdir -p $(B)
-	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF500000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(CCSRC) $(B)/comctl32.res.o w32/comctl32/comctl32.def -luser32 -lgdi32 -lkernel32 -lgcc
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF500000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(CCSRC) $(B)/comctl32.res.o w32/comctl32/comctl32.def -luser32 -lgdi32 -ladvapi32 -lkernel32 -lgcc
 
 # Version resources of the DirectX DLLs: w32/lib/dxver.rc with the file
 # name and description of each (they report DirectX 9.0c, 4.09.00.0904)

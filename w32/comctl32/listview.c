@@ -46,6 +46,9 @@ struct lv {
     int rowh, hdrh, colw, cellw, cellh, measured;
     int in_scroll, lbutton_item, rclick;
     int listcolw;                   /* LVM_SETCOLUMNWIDTH in list view */
+    int noredraw;                   /* WM_SETREDRAW FALSE */
+    HWND edit;                      /* label being edited */
+    int edit_item, ending;
 };
 
 static DWORD view(HWND h) { return GetWindowLongA(h, GWL_STYLE) & LVS_TYPEMASK; }
@@ -354,11 +357,89 @@ static void ensure_visible(HWND h, struct lv *v, int i, int partial)
         scroll_to(h, v, l - pg + 1);
 }
 
+/* Which part of a row's first column x (from the row's left) is on:
+ * the state image (or check box), the small icon, or the label. */
+static UINT icon_part(struct lv *v, int x)
+{
+    int sx, sy;
+    if (v->il[LVSIL_STATE] || (v->exs & LVS_EX_CHECKBOXES)) {
+        sx = 16;
+        if (v->il[LVSIL_STATE])
+            ImageList_GetIconSize(v->il[LVSIL_STATE], &sx, &sy);
+        if (x < sx)
+            return LVHT_ONITEMSTATEICON;
+        x -= sx;
+    }
+    if (v->il[LVSIL_SMALL]) {
+        ImageList_GetIconSize(v->il[LVSIL_SMALL], &sx, &sy);
+        if (x < sx + 2)
+            return LVHT_ONITEMICON;
+    }
+    return LVHT_ONITEMLABEL;
+}
+
+/* Report view hit tests. The row is worked out by truncating division,
+ * as Windows does: LVM_SUBITEMHITTEST takes a point a little above the
+ * first row as row 0 and further up gives negative rows; LVM_HITTEST
+ * says where outside the window a point is. */
+static int report_hit(HWND h, struct lv *v, int x, int y, int sub, UINT *flags, int *subitem)
+{
+    RECT c, cl;
+    client(h, v, &c);
+    GetClientRect(h, &cl);
+    int left = -v->hpos, col = -1, cx = left;
+    for (int k = 0; k < v->ncol; k++) {
+        int w = col_width(v, k);
+        if (x >= cx && x < cx + w) {
+            col = k;
+            break;
+        }
+        cx += w;
+    }
+    int row = (y - c.top) / imax(v->rowh, 1) + v->top;
+    *flags = LVHT_NOWHERE;
+    if (sub) {
+        *subitem = col;
+        if (col < 0 || row == -1 || row >= v->n)
+            return -1;
+        *flags = col == 0 ? icon_part(v, x - left) : LVHT_ONITEMLABEL;
+        return row;
+    }
+    UINT out = 0;
+    if (x < 0)
+        out |= LVHT_TOLEFT;
+    else if (x >= cl.right)
+        out |= LVHT_TORIGHT;
+    if (y < 0)
+        out |= LVHT_ABOVE;
+    else if (y >= cl.bottom)
+        out |= LVHT_BELOW;
+    if (out) {
+        *flags = out;
+        return -1;
+    }
+    if (y < c.top || row < 0 || row >= v->n)
+        return -1;
+    if (col == 0) {
+        *flags = icon_part(v, x - left);
+        return row;
+    }
+    if (col > 0 && (v->exs & LVS_EX_FULLROWSELECT)) {
+        *flags = LVHT_ONITEM;
+        return row;
+    }
+    return -1;
+}
+
 static int hit_item(HWND h, struct lv *v, int x, int y, UINT *flags)
 {
     RECT c;
     client(h, v, &c);
     *flags = LVHT_NOWHERE;
+    if (view(h) == LVS_REPORT) {
+        int sub;
+        return report_hit(h, v, x, y, 0, flags, &sub);
+    }
     if (y < c.top)
         return -1;
     for (int i = 0; i < v->n; i++) {
@@ -441,6 +522,48 @@ static void select_range(HWND h, struct lv *v, int a, int b)
         if (in != !!(v->it[k].state & LVIS_SELECTED))
             set_state(h, v, k, in ? LVIS_SELECTED : 0, LVIS_SELECTED);
     }
+}
+
+/* LVS_OWNERDATA lists change many items at once with one notice:
+ * LVN_ITEMCHANGED for item -1 when all are deselected, and
+ * LVN_ODSTATECHANGED for a range that becomes selected. */
+static int ownerdata(HWND h) { return (GetWindowLongA(h, GWL_STYLE) & LVS_OWNERDATA) != 0; }
+
+static void od_deselect_all(HWND h, struct lv *v)
+{
+    int any = 0;
+    for (int k = 0; k < v->n; k++)
+        if (v->it[k].state & LVIS_SELECTED) {
+            v->it[k].state &= ~LVIS_SELECTED;
+            any = 1;
+        }
+    if (any) {
+        lvnotify(h, LVN_ITEMCHANGED, -1, 0, 0, LVIS_SELECTED, LVIF_STATE, 0);
+        InvalidateRect(h, NULL, TRUE);
+    }
+}
+
+static void od_select_range(HWND h, struct lv *v, int a, int b)
+{
+    if (a > b) {
+        int t = a;
+        a = b;
+        b = t;
+    }
+    if (a == b) {
+        set_state(h, v, a, LVIS_SELECTED, LVIS_SELECTED);
+        return;
+    }
+    for (int k = a; k <= b && k < v->n; k++)
+        v->it[k].state |= LVIS_SELECTED;
+    NMLVODSTATECHANGE n;
+    memset(&n, 0, sizeof n);
+    n.iFrom = a;
+    n.iTo = b;
+    n.uNewState = LVIS_SELECTED;
+    n.uOldState = 0;
+    cc_notify(h, LVN_ODSTATECHANGED, &n.hdr);
+    InvalidateRect(h, NULL, TRUE);
 }
 
 static void toggle_check(HWND h, struct lv *v, int i)
@@ -550,8 +673,10 @@ static int insert_item(HWND h, struct lv *v, const LVITEMA *li)
         it->lp = li->lParam;
     if (li->mask & LVIF_INDENT)
         it->indent = li->iIndent;
-    if (li->mask & LVIF_STATE)
-        it->state = li->state & li->stateMask & ~LVIS_FOCUSED;
+    /* the state mask does not matter here, as in Windows; selection and
+     * focus go through LVN_ITEMCHANGING/CHANGED before LVN_INSERTITEM */
+    UINT want = (li->mask & LVIF_STATE) ? li->state : 0;
+    it->state = want & ~(LVIS_FOCUSED | LVIS_SELECTED);
     if (v->exs & LVS_EX_CHECKBOXES && !(it->state & LVIS_STATEIMAGEMASK))
         it->state |= INDEXTOSTATEIMAGEMASK(1);
     v->n++;
@@ -559,9 +684,9 @@ static int insert_item(HWND h, struct lv *v, const LVITEMA *li)
         v->focus++;
     if (v->anchor >= i)
         v->anchor++;
-    lvnotify(h, LVN_INSERTITEM, i, 0, 0, 0, 0, it->lp);
-    if ((li->mask & LVIF_STATE) && (li->state & li->stateMask & LVIS_FOCUSED))
-        set_state(h, v, i, LVIS_FOCUSED, LVIS_FOCUSED);
+    if (want & (LVIS_FOCUSED | LVIS_SELECTED))
+        set_state(h, v, i, want, LVIS_FOCUSED | LVIS_SELECTED);
+    lvnotify(h, LVN_INSERTITEM, i, 0, 0, 0, 0, v->it[i].lp);
     if (!v->listcolw && view(h) != LVS_REPORT && view(h) != LVS_ICON) {
         char b[260];
         int sx = 0, sy = 0;
@@ -606,7 +731,7 @@ static void delete_all(HWND h, struct lv *v)
     }
     v->n = 0;
     v->focus = -1;
-    v->anchor = 0;
+    v->anchor = -1;
     v->top = v->hpos = 0;
     if (!v->listcolw)
         v->colw = 40;
@@ -629,13 +754,13 @@ static int get_item(HWND h, struct lv *v, LVITEMA *li)
     if (li->iSubItem == 0) {
         if (li->mask & LVIF_IMAGE)
             li->iImage = it->image;
-        if (li->mask & LVIF_PARAM)
-            li->lParam = it->lp;
         if (li->mask & LVIF_INDENT)
             li->iIndent = it->indent;
     }
-    if (li->mask & LVIF_STATE)
-        li->state = it->state & li->stateMask;
+    if (li->mask & LVIF_PARAM)      /* the item's, for any column */
+        li->lParam = it->lp;
+    if (li->mask & LVIF_STATE)      /* columns have no state */
+        li->state = li->iSubItem ? 0 : it->state & li->stateMask;
     return TRUE;
 }
 
@@ -728,7 +853,8 @@ static void draw_check(HDC dc, int x, int y, int checked)
     DrawFrameControl(dc, &r, DFC_BUTTON, DFCS_BUTTONCHECK | (checked ? DFCS_CHECKED : 0));
 }
 
-static void draw_item(HWND h, struct lv *v, HDC dc, int i, RECT r, int hasfocus, COLORREF fg, COLORREF bk)
+/* Draws row i, or with only >= 0 just that column of a report row. */
+static void draw_item(HWND h, struct lv *v, HDC dc, int i, RECT r, int hasfocus, COLORREF fg, COLORREF bk, int only)
 {
     struct lvitem *it = &v->it[i];
     DWORD st = GetWindowLongA(h, GWL_STYLE);
@@ -738,8 +864,8 @@ static void draw_item(HWND h, struct lv *v, HDC dc, int i, RECT r, int hasfocus,
     COLORREF selbk = hasfocus || (it->state & LVIS_DROPHILITED) ? GetSysColor(COLOR_HIGHLIGHT) : GetSysColor(COLOR_3DFACE);
     COLORREF selfg = hasfocus || (it->state & LVIS_DROPHILITED) ? GetSysColor(COLOR_HIGHLIGHTTEXT) : GetSysColor(COLOR_BTNTEXT);
     char buf[260];
-    const char *t = item_text(h, v, i, 0, buf, sizeof buf);
-    int img = item_image(h, v, i);
+    const char *t = only > 0 ? "" : item_text(h, v, i, 0, buf, sizeof buf);
+    int img = only > 0 ? -1 : item_image(h, v, i);
     if (vw == LVS_ICON) {
         int cx = 32, cy = 32;
         if (v->il[LVSIL_NORMAL])
@@ -777,19 +903,22 @@ static void draw_item(HWND h, struct lv *v, HDC dc, int i, RECT r, int hasfocus,
         x += it->indent * sx;
     }
     if (v->exs & LVS_EX_CHECKBOXES) {
-        draw_check(dc, x + 1, r.top + (r.bottom - r.top - 13) / 2, ((it->state & LVIS_STATEIMAGEMASK) >> 12) == 2);
+        if (only <= 0)
+            draw_check(dc, x + 1, r.top + (r.bottom - r.top - 13) / 2, ((it->state & LVIS_STATEIMAGEMASK) >> 12) == 2);
         x += 16;
-    } else if (v->il[LVSIL_STATE] && (it->state & LVIS_STATEIMAGEMASK)) {
+    } else if (v->il[LVSIL_STATE]) {
+        /* the state image's place is kept even without one */
         int sx, sy;
         ImageList_GetIconSize(v->il[LVSIL_STATE], &sx, &sy);
-        ImageList_Draw(v->il[LVSIL_STATE], ((it->state & LVIS_STATEIMAGEMASK) >> 12) - 1, dc, x,
-                       r.top + (r.bottom - r.top - sy) / 2, ILD_TRANSPARENT);
+        if ((it->state & LVIS_STATEIMAGEMASK) && only <= 0)
+            ImageList_Draw(v->il[LVSIL_STATE], ((it->state & LVIS_STATEIMAGEMASK) >> 12) - 1, dc, x,
+                           r.top + (r.bottom - r.top - sy) / 2, ILD_TRANSPARENT);
         x += sx;
     }
     if (v->il[LVSIL_SMALL]) {
         int sx, sy;
         ImageList_GetIconSize(v->il[LVSIL_SMALL], &sx, &sy);
-        if (img >= 0)
+        if (img >= 0 && only <= 0)
             ImageList_Draw(v->il[LVSIL_SMALL], img, dc, x + 1, r.top + (r.bottom - r.top - sy) / 2,
                            (sel ? ILD_SELECTED : 0) | ILD_TRANSPARENT | (it->state & LVIS_OVERLAYMASK));
         x += sx + 2;
@@ -798,6 +927,13 @@ static void draw_item(HWND h, struct lv *v, HDC dc, int i, RECT r, int hasfocus,
     RECT lr = { x, r.top, c0r, r.bottom };
     if (vw != LVS_REPORT)
         lr.right = imin(r.right, x + text_width(h, v, t) + 6);
+    if (only > 0)
+        goto subitems;
+    if (!sel && bk != CLR_NONE && bk != CLR_DEFAULT) {
+        HBRUSH b = CreateSolidBrush(bk);
+        FillRect(dc, &lr, b);
+        DeleteObject(b);
+    }
     if (sel) {
         RECT sr = full ? (RECT){ x, r.top, r.left + total_width(v), r.bottom } : lr;
         HBRUSH b = CreateSolidBrush(selbk);
@@ -810,13 +946,15 @@ static void draw_item(HWND h, struct lv *v, HDC dc, int i, RECT r, int hasfocus,
     tr.left += 2;
     tr.right -= 2;
     DrawTextA(dc, t, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
-    if (vw == LVS_REPORT) {
+subitems:
+    if (vw == LVS_REPORT && only != 0) {
         int cx = c0r;
+        SetBkMode(dc, TRANSPARENT);
         for (int c = 1; c < v->ncol; c++) {
             int w = col_width(v, c);
             RECT cr = { cx + 6, r.top, cx + w - 6, r.bottom };
             cx += w;
-            if (cr.right <= cr.left)
+            if (cr.right <= cr.left || (only > 0 && c != only))
                 continue;
             const char *s = item_text(h, v, i, v->col[c].sub, buf, sizeof buf);
             UINT al = (v->col[c].fmt & LVCFMT_JUSTIFYMASK) == LVCFMT_RIGHT ? DT_RIGHT
@@ -824,7 +962,7 @@ static void draw_item(HWND h, struct lv *v, HDC dc, int i, RECT r, int hasfocus,
             SetTextColor(dc, sel && full ? selfg : fg);
             DrawTextA(dc, s, -1, &cr, al | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         }
-        if (v->exs & LVS_EX_GRIDLINES) {
+        if ((v->exs & LVS_EX_GRIDLINES) && only < 0) {
             HPEN p = CreatePen(PS_SOLID, 1, GetSysColor(COLOR_3DFACE));
             HGDIOBJ o = SelectObject(dc, p);
             MoveToEx(dc, r.left, r.bottom - 1, NULL);
@@ -839,44 +977,49 @@ static void draw_item(HWND h, struct lv *v, HDC dc, int i, RECT r, int hasfocus,
             DeleteObject(p);
         }
     }
-    (void)bk;
-    if (i == v->focus && hasfocus) {
+    if (i == v->focus && hasfocus && only <= 0) {
         RECT fr = full ? (RECT){ x, r.top, r.left + total_width(v), r.bottom } : lr;
         DrawFocusRect(dc, &fr);
     }
 }
 
-static LRESULT custom_draw(HWND h, DWORD stage, HDC dc, RECT *r, int i, UINT state, LPARAM lp, NMLVCUSTOMDRAW *cd)
+static LRESULT cd_send(HWND h, NMLVCUSTOMDRAW *cd, DWORD stage)
 {
-    memset(cd, 0, sizeof *cd);
     cd->nmcd.dwDrawStage = stage;
-    cd->nmcd.hdc = dc;
-    cd->nmcd.rc = *r;
-    cd->nmcd.dwItemSpec = (DWORD_PTR)i;
-    cd->nmcd.uItemState = state;
-    cd->nmcd.lItemlParam = lp;
-    cd->clrText = CLR_DEFAULT;
-    cd->clrTextBk = CLR_DEFAULT;
     return cc_notify(h, NM_CUSTOMDRAW, &cd->nmcd.hdr);
 }
 
+/* Painting with NM_CUSTOMDRAW: the whole control, each item, and in
+ * report view each column of an item when asked (CDRF_NOTIFYSUBITEMDRAW).
+ * One NMLVCUSTOMDRAW goes through an item's stages, so colours set at
+ * CDDS_ITEMPREPAINT are what its columns see. Text is drawn with a
+ * transparent background; the label's own background is filled. */
 static void paint(HWND h, struct lv *v, HDC given)
 {
     PAINTSTRUCT ps;
+    if (v->noredraw) {          /* WM_SETREDRAW FALSE: validate only */
+        if (!given) {
+            BeginPaint(h, &ps);
+            EndPaint(h, &ps);
+        }
+        return;
+    }
     HDC dc = given ? given : BeginPaint(h, &ps);
     RECT c, cl;
     GetClientRect(h, &c);
     client(h, v, &cl);
-    HBRUSH bkb = v->bk == CLR_NONE ? NULL : CreateSolidBrush(v->bk);
-    if (bkb) {
-        FillRect(dc, &cl, bkb);
-        DeleteObject(bkb);
-    }
     HGDIOBJ of = SelectObject(dc, v->font ? v->font : cc_font());
     int hasfocus = GetFocus() == h;
     DWORD st = GetWindowLongA(h, GWL_STYLE);
+    int report = view(h) == LVS_REPORT;
+    SetBkMode(dc, TRANSPARENT);
     NMLVCUSTOMDRAW cd;
-    LRESULT cdr = custom_draw(h, CDDS_PREPAINT, dc, &c, 0, 0, 0, &cd);
+    memset(&cd, 0, sizeof cd);
+    cd.nmcd.hdc = dc;
+    cd.nmcd.rc = c;
+    cd.clrText = v->fg;
+    cd.clrTextBk = v->textbk;
+    LRESULT cdr = cd_send(h, &cd, CDDS_PREPAINT);
     if (!(cdr & CDRF_SKIPDEFAULT)) {
         HRGN clip = CreateRectRgnIndirect(&cl);
         SelectClipRgn(dc, clip);
@@ -886,12 +1029,12 @@ static void paint(HWND h, struct lv *v, HDC given)
             if (r.bottom <= cl.top || r.right <= 0)
                 continue;
             if (r.top >= cl.bottom || r.left >= c.right) {
-                if (view(h) == LVS_REPORT || view(h) == LVS_SMALLICON || view(h) == LVS_ICON)
+                if (report || view(h) == LVS_SMALLICON || view(h) == LVS_ICON)
                     if (r.top >= cl.bottom)
                         break;
                 continue;
             }
-            if ((st & LVS_OWNERDRAWFIXED) && view(h) == LVS_REPORT) {
+            if ((st & LVS_OWNERDRAWFIXED) && report) {
                 DRAWITEMSTRUCT di;
                 memset(&di, 0, sizeof di);
                 di.CtlType = ODT_LISTVIEW;
@@ -908,28 +1051,56 @@ static void paint(HWND h, struct lv *v, HDC given)
                 continue;
             }
             COLORREF fg = v->fg, bk = v->textbk;
-            if (cdr & CDRF_NOTIFYITEMDRAW) {
-                LRESULT ir = custom_draw(h, CDDS_ITEMPREPAINT, dc, &r, i,
-                                         ((v->it[i].state & LVIS_SELECTED) ? CDIS_SELECTED : 0) |
-                                         (i == v->focus ? CDIS_FOCUS : 0), v->it[i].lp, &cd);
-                if (ir & CDRF_SKIPDEFAULT)
-                    continue;
-                if (cd.clrText != CLR_DEFAULT)
-                    fg = cd.clrText;
-                if (cd.clrTextBk != CLR_DEFAULT && cd.clrTextBk != CLR_NONE) {
-                    RECT br = r;
-                    HBRUSH b = CreateSolidBrush(cd.clrTextBk);
-                    FillRect(dc, &br, b);
-                    DeleteObject(b);
-                }
-                /* CDRF_NEWFONT: the caller selected its font into dc */
+            if (!(cdr & CDRF_NOTIFYITEMDRAW)) {
+                draw_item(h, v, dc, i, r, hasfocus, fg, bk, -1);
+                continue;
             }
-            draw_item(h, v, dc, i, r, hasfocus, fg, bk);
+            memset(&cd, 0, sizeof cd);
+            cd.nmcd.hdc = dc;
+            cd.nmcd.rc = r;
+            cd.nmcd.dwItemSpec = (DWORD_PTR)i;
+            cd.nmcd.uItemState = ((v->it[i].state & LVIS_SELECTED) ? CDIS_SELECTED : 0) |
+                                 (i == v->focus && hasfocus ? CDIS_FOCUS : 0);
+            cd.nmcd.lItemlParam = v->it[i].lp;
+            cd.clrText = v->fg;
+            cd.clrTextBk = v->textbk;
+            LRESULT ir = cd_send(h, &cd, CDDS_ITEMPREPAINT);
+            if (ir & CDRF_SKIPDEFAULT)
+                continue;
+            if (cd.clrText != CLR_DEFAULT)
+                fg = cd.clrText;
+            if (cd.clrTextBk != CLR_DEFAULT)
+                bk = cd.clrTextBk;
+            if (report && (ir & CDRF_NOTIFYSUBITEMDRAW)) {
+                int x = r.left;
+                for (int k = 0; k < imax(v->ncol, 1); k++) {
+                    int w = v->ncol ? col_width(v, k) : r.right - r.left;
+                    cd.iSubItem = k;
+                    SetRect(&cd.nmcd.rc, x, r.top, x + w, r.bottom);
+                    x += w;
+                    LRESULT sr = cd_send(h, &cd, CDDS_ITEMPREPAINT | CDDS_SUBITEM);
+                    if (!(sr & CDRF_SKIPDEFAULT))
+                        draw_item(h, v, dc, i, r, hasfocus, cd.clrText != CLR_DEFAULT ? cd.clrText : fg,
+                                  cd.clrTextBk != CLR_DEFAULT ? cd.clrTextBk : bk, k);
+                    if (sr & CDRF_NOTIFYPOSTPAINT)
+                        cd_send(h, &cd, CDDS_ITEMPOSTPAINT | CDDS_SUBITEM);
+                }
+                cd.iSubItem = 0;
+                cd.nmcd.rc = r;
+            } else {
+                draw_item(h, v, dc, i, r, hasfocus, fg, bk, -1);
+            }
+            if (ir & CDRF_NOTIFYPOSTPAINT)
+                cd_send(h, &cd, CDDS_ITEMPOSTPAINT);
         }
         SelectClipRgn(dc, NULL);
         DeleteObject(clip);
-        if (cdr & CDRF_NOTIFYPOSTPAINT)
-            custom_draw(h, CDDS_POSTPAINT, dc, &c, 0, 0, 0, &cd);
+        if (cdr & CDRF_NOTIFYPOSTPAINT) {
+            memset(&cd, 0, sizeof cd);
+            cd.nmcd.hdc = dc;
+            cd.nmcd.rc = c;
+            cd_send(h, &cd, CDDS_POSTPAINT);
+        }
     }
     SelectObject(dc, of);
     if (!given)
@@ -1088,7 +1259,7 @@ static void click(HWND h, struct lv *v, int x, int y, int dbl, int right)
         select_only(h, v, i);
         v->anchor = i;
     } else if (shift && !right) {
-        select_range(h, v, v->anchor, i);
+        select_range(h, v, v->anchor < 0 ? i : v->anchor, i);
         set_state(h, v, i, LVIS_FOCUSED, LVIS_FOCUSED);
     } else if (ctrl && !right) {
         set_state(h, v, i, (v->it[i].state ^ LVIS_SELECTED) | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
@@ -1156,12 +1327,22 @@ static void key(HWND h, struct lv *v, WPARAM vk)
     to = imax(0, imin(to, v->n - 1));
     DWORD st = GetWindowLongA(h, GWL_STYLE);
     if ((GetKeyState(VK_SHIFT) & 0x8000) && !(st & LVS_SINGLESEL)) {
-        select_range(h, v, v->anchor, to);
+        if (ownerdata(h)) {
+            od_deselect_all(h, v);
+            od_select_range(h, v, v->anchor < 0 ? to : v->anchor, to);
+        } else {
+            select_range(h, v, v->anchor < 0 ? to : v->anchor, to);
+        }
         set_state(h, v, to, LVIS_FOCUSED, LVIS_FOCUSED);
     } else if (GetKeyState(VK_CONTROL) & 0x8000) {
         set_state(h, v, to, LVIS_FOCUSED, LVIS_FOCUSED);
     } else {
-        select_only(h, v, to);
+        if (ownerdata(h)) {
+            od_deselect_all(h, v);
+            set_state(h, v, to, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+        } else {
+            select_only(h, v, to);
+        }
         v->anchor = to;
     }
     ensure_visible(h, v, to, 0);
@@ -1224,8 +1405,134 @@ static void make_header(HWND h, struct lv *v)
                              WS_CHILD | HDS_HORZ | ((st & LVS_NOSORTHEADER) ? 0 : HDS_BUTTONS) |
                              (view(h) == LVS_REPORT && !(st & LVS_NOCOLUMNHEADER) ? WS_VISIBLE : 0),
                              0, 0, 0, 0, h, (HMENU)0, cc_inst, NULL);
-    if (v->hdr && v->font)
-        SendMessageA(v->hdr, WM_SETFONT, (WPARAM)v->font, 0);
+    /* a header alone would use the system font; ours shows the list's */
+    if (v->hdr)
+        SendMessageA(v->hdr, WM_SETFONT, (WPARAM)(v->font ? v->font : cc_font()), 0);
+}
+
+/* --------------------------------------------------------- label edit */
+
+static void label_rect(HWND h, struct lv *v, int i, RECT *r)
+{
+    r->left = LVIR_LABEL;
+    SendMessageA(h, LVM_GETITEMRECT, (WPARAM)i, (LPARAM)r);
+}
+
+/* Ends the edit: with save the text goes to the parent in
+ * LVN_ENDLABELEDIT and becomes the label if it answers TRUE. */
+static void end_edit(HWND h, struct lv *v, int save)
+{
+    HWND e = v->edit;
+    if (!e || v->ending)
+        return;
+    v->ending = 1;
+    int i = v->edit_item, focus = GetFocus() == e;
+    char buf[260];
+    buf[0] = 0;
+    GetWindowTextA(e, buf, sizeof buf);
+    NMLVDISPINFOA di;
+    memset(&di, 0, sizeof di);
+    di.item.mask = LVIF_TEXT | LVIF_PARAM;
+    di.item.iItem = i;
+    di.item.pszText = save ? buf : NULL;
+    di.item.cchTextMax = save ? (int)strlen(buf) + 1 : 0;
+    di.item.lParam = i >= 0 && i < v->n ? v->it[i].lp : 0;
+    LRESULT ok = cc_notify(h, LVN_ENDLABELEDITA, &di.hdr);   /* the edit is still there */
+    v->edit = NULL;
+    if (save && ok && i >= 0 && i < v->n && v->it[i].text != CB_TEXT) {
+        LVITEMA li;
+        memset(&li, 0, sizeof li);
+        li.mask = LVIF_TEXT;
+        li.iItem = i;
+        li.pszText = buf;
+        set_item(h, v, &li);
+    }
+    DestroyWindow(e);
+    if (focus)
+        SetFocus(h);
+    v->ending = 0;
+}
+
+/* The edit class's own procedure (GWL_USERDATA belongs to the program,
+ * which may subclass the edit box too). */
+static WNDPROC edit_old;
+
+static LRESULT WINAPI edit_sub(HWND e, UINT m, WPARAM wp, LPARAM lp)
+{
+    WNDPROC old = edit_old;
+    HWND h = GetParent(e);
+    struct lv *v = h ? DATA(h) : NULL;
+    if (m == WM_GETDLGCODE)
+        return DLGC_WANTALLKEYS | DLGC_WANTARROWS;
+    if (m == WM_KEYDOWN && (wp == VK_RETURN || wp == VK_ESCAPE) && v && v->edit == e) {
+        end_edit(h, v, wp == VK_RETURN);
+        return 0;
+    }
+    if (m == WM_CHAR && (wp == '\r' || wp == 27))
+        return 0;
+    return CallWindowProcA(old, e, m, wp, lp);
+}
+
+/* The edit box follows the text's width. */
+static void fit_edit(HWND h, struct lv *v)
+{
+    if (!v->edit)
+        return;
+    char buf[260];
+    GetWindowTextA(v->edit, buf, sizeof buf);
+    RECT r;
+    label_rect(h, v, v->edit_item, &r);
+    int w = imax(text_width(h, v, buf) + 16, r.right - r.left);
+    SetWindowPos(v->edit, NULL, r.left, r.top - 1, w, r.bottom - r.top + 2,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+static HWND edit_label(HWND h, struct lv *v, int i)
+{
+    HWND f = GetFocus();
+    int had = v->edit != NULL;
+    if (had)
+        end_edit(h, v, 1);
+    if (i < 0 || i >= v->n)
+        return NULL;
+    if (!had && f != h)
+        return NULL;    /* only a focused list edits */
+    ensure_visible(h, v, i, 0);
+    char buf[260];
+    const char *t = item_text(h, v, i, 0, buf, sizeof buf);
+    RECT r;
+    label_rect(h, v, i, &r);
+    HWND e = CreateWindowExA(0, "Edit", t, WS_CHILD | WS_BORDER | ES_AUTOHSCROLL | ES_LEFT, r.left, r.top - 1,
+                             r.right - r.left, r.bottom - r.top + 2, h, (HMENU)1, cc_inst, NULL);
+    if (!e)
+        return NULL;
+    SendMessageA(e, WM_SETFONT, (WPARAM)(v->font ? v->font : cc_font()), FALSE);
+    SendMessageA(e, EM_LIMITTEXT, 259, 0);
+    edit_old = (WNDPROC)SetWindowLongA(e, GWL_WNDPROC, (LONG)edit_sub);
+    if (v->hdr)
+        SetWindowPos(e, v->hdr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    v->edit = e;
+    v->edit_item = i;
+    NMLVDISPINFOA di;
+    memset(&di, 0, sizeof di);
+    di.item.mask = LVIF_TEXT | LVIF_PARAM | LVIF_STATE;
+    di.item.iItem = i;
+    di.item.state = v->it[i].state;
+    di.item.lParam = v->it[i].lp;
+    di.item.pszText = (char *)t;
+    di.item.cchTextMax = (int)strlen(t) + 1;
+    if (cc_notify(h, LVN_BEGINLABELEDITA, &di.hdr) || v->edit != e) {
+        if (v->edit == e) {
+            v->edit = NULL;
+            DestroyWindow(e);
+        }
+        return NULL;
+    }
+    fit_edit(h, v);
+    ShowWindow(e, SW_SHOW);
+    SendMessageA(e, EM_SETSEL, 0, -1);
+    SetFocus(e);
+    return e;
 }
 
 LRESULT WINAPI listview_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
@@ -1239,6 +1546,7 @@ LRESULT WINAPI listview_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (!v)
             return FALSE;
         v->focus = -1;
+        v->anchor = -1;     /* no selection mark yet */
         v->bk = GetSysColor(COLOR_WINDOW);
         v->fg = GetSysColor(COLOR_WINDOWTEXT);
         v->textbk = GetSysColor(COLOR_WINDOW);
@@ -1251,6 +1559,7 @@ LRESULT WINAPI listview_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         relayout(h, v);
         return 0;
     case WM_NCDESTROY:
+        v->edit = NULL;
         delete_all(h, v);
         mem_free(v->it);
         mem_free(v->col);
@@ -1273,8 +1582,16 @@ LRESULT WINAPI listview_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_PAINT: case WM_PRINTCLIENT:
         paint(h, v, (HDC)wp);
         return 0;
+    case WM_SETREDRAW:
+        /* kept here: DefWindowProc would clear WS_VISIBLE */
+        v->noredraw = !wp;
+        if (wp)
+            InvalidateRect(h, NULL, TRUE);
+        return 0;
     case WM_ERASEBKGND: {
         RECT c;
+        if (v->noredraw)
+            return TRUE;
         GetClientRect(h, &c);
         if (v->bk != CLR_NONE) {
             HBRUSH b = CreateSolidBrush(v->bk);
@@ -1443,22 +1760,12 @@ LRESULT WINAPI listview_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         LVHITTESTINFO *hi = (LVHITTESTINFO *)lp;
         if (!hi)
             return -1;
-        hi->iItem = hit_item(h, v, hi->pt.x, hi->pt.y, &hi->flags);
-        if (m == LVM_SUBITEMHITTEST) {
-            hi->iSubItem = 0;
-            if (hi->iItem >= 0 && view(h) == LVS_REPORT) {
-                RECT r;
-                item_rect(h, v, hi->iItem, &r);
-                int x = r.left;
-                for (int c = 0; c < v->ncol; c++) {
-                    int w = col_width(v, c);
-                    if (hi->pt.x >= x && hi->pt.x < x + w) {
-                        hi->iSubItem = c;
-                        break;
-                    }
-                    x += w;
-                }
-            }
+        if (m == LVM_SUBITEMHITTEST && view(h) == LVS_REPORT) {
+            hi->iItem = report_hit(h, v, hi->pt.x, hi->pt.y, 1, &hi->flags, &hi->iSubItem);
+        } else {
+            hi->iItem = hit_item(h, v, hi->pt.x, hi->pt.y, &hi->flags);
+            if (m == LVM_SUBITEMHITTEST)
+                hi->iSubItem = 0;
         }
         return hi->iItem;
     }
@@ -1573,7 +1880,19 @@ LRESULT WINAPI listview_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return set_item(h, v, &c);
     }
     case LVM_SORTITEMS: sort_items(h, v, wp, (PFNLVCOMPARE)lp); return TRUE;
-    case LVM_GETEDITCONTROL: case LVM_EDITLABELA: case LVM_CREATEDRAGIMAGE: return 0;
+    case LVM_GETEDITCONTROL: return (LRESULT)v->edit;
+    case LVM_EDITLABELA: return (LRESULT)edit_label(h, v, (int)wp);
+    case WM_COMMAND:
+        /* the label's edit box: kept to the text's size, ended when it
+         * loses the focus; nothing goes on to the parent */
+        if (v->edit && (HWND)lp == v->edit) {
+            if (HIWORD(wp) == EN_KILLFOCUS)
+                end_edit(h, v, 1);
+            else if (HIWORD(wp) == EN_UPDATE || HIWORD(wp) == EN_CHANGE)
+                fit_edit(h, v);
+        }
+        return 0;
+    case LVM_CREATEDRAGIMAGE: return 0;
     case LVM_GETISEARCHSTRINGA: return 0;
     case LVM_SETICONSPACING: {
         LRESULT o = MAKELONG(v->cellw, v->cellh);

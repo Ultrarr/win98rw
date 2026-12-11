@@ -15,6 +15,31 @@
 
 struct pb { int min, max, pos, step; COLORREF bar, bk; };
 
+/* A new position is drawn at once; the background is erased only when the
+ * bar got shorter. */
+static void pb_move(HWND h, struct pb *p, int pos)
+{
+    pos = imax(p->min, imin(p->max, pos));
+    if (pos == p->pos)
+        return;
+    int shrink = pos < p->pos;
+    p->pos = pos;
+    InvalidateRect(h, NULL, shrink);
+    UpdateWindow(h);
+}
+
+/* A new range repaints later, or at once if the position had to move. */
+static void pb_range(HWND h, struct pb *p)
+{
+    int pos = p->max >= p->min ? imax(p->min, imin(p->max, p->pos)) : p->min;
+    if (pos != p->pos) {
+        p->pos = pos;
+        InvalidateRect(h, NULL, TRUE);
+        UpdateWindow(h);
+    } else
+        InvalidateRect(h, NULL, TRUE);
+}
+
 LRESULT WINAPI progress_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     struct pb *p = DATA(h);
@@ -74,28 +99,33 @@ LRESULT WINAPI progress_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         LRESULT o = MAKELONG(p->min, p->max);
         p->min = LOWORD(lp);
         p->max = HIWORD(lp);
-        InvalidateRect(h, NULL, TRUE);
+        pb_range(h, p);
         return o;
     }
     case PBM_SETRANGE32: {
         LRESULT o = MAKELONG(p->min, p->max);
         p->min = (int)wp;
         p->max = (int)lp;
-        InvalidateRect(h, NULL, TRUE);
+        pb_range(h, p);
         return o;
     }
     case PBM_GETRANGE:
         if (lp) { ((PBRANGE *)lp)->iLow = p->min; ((PBRANGE *)lp)->iHigh = p->max; }
         return wp ? p->min : p->max;
-    case PBM_SETPOS: { int o = p->pos; p->pos = imax(p->min, imin(p->max, (int)wp)); InvalidateRect(h, NULL, TRUE); return o; }
-    case PBM_DELTAPOS: { int o = p->pos; p->pos = imax(p->min, imin(p->max, p->pos + (int)wp)); InvalidateRect(h, NULL, TRUE); return o; }
+    case PBM_SETPOS: { int o = p->pos; pb_move(h, p, (int)wp); return o; }
+    case PBM_DELTAPOS: { int o = p->pos; pb_move(h, p, p->pos + (int)wp); return o; }
     case PBM_SETSTEP: { int o = p->step; p->step = (int)wp; return o; }
     case PBM_STEPIT: {
-        int o = p->pos;
-        p->pos += p->step;
-        if (p->pos > p->max)
-            p->pos = p->min + (p->pos - p->max);
-        InvalidateRect(h, NULL, TRUE);
+        /* Past either end the position wraps round inside the range. */
+        int o = p->pos, n = p->pos + p->step, span = p->max - p->min;
+        if (span) {
+            if (n > p->max)
+                n = (n - p->min) % span + p->min;
+            if (n < p->min)
+                n = (n - p->min) % span + p->max;
+        } else
+            n = p->min;
+        pb_move(h, p, n);
         return o;
     }
     case PBM_GETPOS: return p->pos;
@@ -110,55 +140,125 @@ LRESULT WINAPI progress_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 struct ud {
     int min, max, pos, base;
     HWND buddy;
+    WNDPROC buddy_proc;  /* the buddy's own procedure while we subclass it */
+    int bint;           /* UDS_SETBUDDYINT as created (later changes ignored) */
+    int keys;           /* UDS_ARROWKEYS as created */
     int held;           /* 0 none, 1 up, -1 down */
+    DWORD held_since;   /* GetTickCount when the arrow went down */
     UDACCEL acc[8];
     int nacc;
+    BOOL unicode;
 };
 
 #define TIMER_UD 1
+#define UD_WIDTH 16
+static const char ud_prop[] = "W98RW_UpDown";
 
 static int ud_horz(HWND h) { return (GetWindowLongA(h, GWL_STYLE) & UDS_HORZ) != 0; }
+static int ud_lo(struct ud *u) { return imin(u->min, u->max); }
+static int ud_hi(struct ud *u) { return imax(u->min, u->max); }
+static int ud_clamp(struct ud *u, int v) { return imax(ud_lo(u), imin(ud_hi(u), v)); }
 
-static void ud_show(HWND h, struct ud *u)
+/* The position as the buddy shows it: decimal with thousands separators
+ * (unless UDS_NOTHOUSANDS), or 0x-prefixed hex. */
+static void ud_format(HWND h, struct ud *u, char *t, int n)
 {
-    if (u->buddy && (GetWindowLongA(h, GWL_STYLE) & UDS_SETBUDDYINT)) {
-        char t[16];
-        if (u->base == 16)
-            snprintf_(t, sizeof t, "0x%04X", u->pos);
-        else
-            snprintf_(t, sizeof t, "%d", u->pos);
-        SetWindowTextA(u->buddy, t);
+    if (u->base == 16) {
+        snprintf_(t, (unsigned)n, "0x%04X", (unsigned)u->pos);
+        return;
     }
+    char d[16];
+    unsigned v = u->pos < 0 ? 0u - (unsigned)u->pos : (unsigned)u->pos;
+    int k = 0, grp = !(GetWindowLongA(h, GWL_STYLE) & UDS_NOTHOUSANDS);
+    do {
+        if (grp && k && k % 4 == 3)
+            d[k++] = ',';
+        d[k++] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v);
+    int o = 0;
+    if (u->pos < 0 && o < n - 1)
+        t[o++] = '-';
+    while (k && o < n - 1)
+        t[o++] = d[--k];
+    t[o] = 0;
 }
 
-static void ud_read_buddy(HWND h, struct ud *u)
+/* Writes the position into the buddy, only when its text differs. */
+static void ud_show(HWND h, struct ud *u)
 {
-    if (!u->buddy || !(GetWindowLongA(h, GWL_STYLE) & UDS_SETBUDDYINT))
+    if (!u->buddy || !u->bint || !IsWindow(u->buddy))
         return;
+    char t[24], cur[32];
+    ud_format(h, u, t, sizeof t);
+    GetWindowTextA(u->buddy, cur, sizeof cur);
+    if (lstrcmpA(cur, t))
+        SetWindowTextA(u->buddy, t);
+}
+
+/* Reads the buddy's number; FALSE when it does not hold one. */
+static BOOL ud_read_buddy(struct ud *u)
+{
+    if (!u->buddy || !u->bint || !IsWindow(u->buddy))
+        return FALSE;
     char t[32];
     GetWindowTextA(u->buddy, t, sizeof t);
-    int v = 0, neg = 0, any = 0;
     const char *p = t;
+    while (*p == ' ')
+        p++;
+    int neg = 0, any = 0;
+    long long v = 0;
     if (*p == '-') { neg = 1; p++; }
-    for (; *p; p++) {
-        if (*p >= '0' && *p <= '9') { v = v * 10 + (*p - '0'); any = 1; }
-        else if (*p != ',' && *p != ' ' && *p != '.') break;
+    if (u->base == 16) {
+        if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X'))
+            p += 2;
+        for (; *p; p++) {
+            int c = *p >= '0' && *p <= '9' ? *p - '0' : *p >= 'a' && *p <= 'f' ? *p - 'a' + 10
+                  : *p >= 'A' && *p <= 'F' ? *p - 'A' + 10 : -1;
+            if (c < 0)
+                break;
+            v = v * 16 + c;
+            any = 1;
+        }
+    } else {
+        for (; *p; p++) {
+            if (*p >= '0' && *p <= '9') { v = v * 10 + (*p - '0'); any = 1; }
+            else if (*p != ',') break;
+            if (v > 0x7fffffff) return FALSE;
+        }
     }
-    if (any)
-        u->pos = neg ? -v : v;
+    while (*p == ' ')
+        p++;
+    if (!any || *p)
+        return FALSE;
+    u->pos = (int)(neg ? -v : v);
+    return TRUE;
+}
+
+/* The increment after the arrow has been held for a while (UDM_SETACCEL). */
+static int ud_inc(struct ud *u)
+{
+    if (!u->nacc)
+        return 1;
+    DWORD secs = u->held ? (GetTickCount() - u->held_since) / 1000 : 0;
+    int inc = (int)u->acc[0].nInc;
+    for (int i = 0; i < u->nacc; i++)
+        if (secs >= u->acc[i].nSec)
+            inc = (int)u->acc[i].nInc;
+    return inc ? inc : 1;
 }
 
 static void ud_step(HWND h, struct ud *u, int dir)
 {
-    ud_read_buddy(h, u);
-    int lo = imin(u->min, u->max), hi = imax(u->min, u->max);
-    int delta = (u->max >= u->min ? dir : -dir) * (u->nacc ? (int)u->acc[0].nInc : 1);
+    ud_read_buddy(u);
+    int delta = (u->max >= u->min ? dir : -dir) * ud_inc(u);
     NMUPDOWN nm;
     memset(&nm, 0, sizeof nm);
     nm.iPos = u->pos;
     nm.iDelta = delta;
     if (cc_notify(h, UDN_DELTAPOS, &nm.hdr))
         return;
+    int lo = ud_lo(u), hi = ud_hi(u);
     int v = u->pos + nm.iDelta;
     if (v < lo || v > hi) {
         if (GetWindowLongA(h, GWL_STYLE) & UDS_WRAP)
@@ -171,22 +271,73 @@ static void ud_step(HWND h, struct ud *u, int dir)
     SendMessageA(GetParent(h), ud_horz(h) ? WM_HSCROLL : WM_VSCROLL, MAKEWPARAM(SB_THUMBPOSITION, v), (LPARAM)h);
 }
 
+/* UDS_ARROWKEYS: the buddy's up and down keys move the position. */
+static LRESULT WINAPI ud_buddy_proc(HWND b, UINT m, WPARAM wp, LPARAM lp)
+{
+    HWND h = (HWND)GetPropA(b, ud_prop);
+    struct ud *u = h ? DATA(h) : NULL;
+    if (!u || !u->buddy_proc)
+        return DefWindowProcA(b, m, wp, lp);
+    WNDPROC old = u->buddy_proc;
+    if (m == WM_KEYDOWN && (wp == VK_UP || wp == VK_DOWN) && IsWindowEnabled(h)) {
+        ud_step(h, u, wp == VK_UP ? 1 : -1);
+        return 0;
+    }
+    if (m == WM_NCDESTROY) {
+        SetWindowLongA(b, GWL_WNDPROC, (LONG)old);
+        RemovePropA(b, ud_prop);
+        u->buddy_proc = NULL;
+        u->buddy = NULL;
+    }
+    return CallWindowProcA(old, b, m, wp, lp);
+}
+
+static void ud_unhook(struct ud *u)
+{
+    if (u->buddy_proc && IsWindow(u->buddy)) {
+        if (GetWindowLongA(u->buddy, GWL_WNDPROC) == (LONG)ud_buddy_proc)
+            SetWindowLongA(u->buddy, GWL_WNDPROC, (LONG)u->buddy_proc);
+        RemovePropA(u->buddy, ud_prop);
+    }
+    u->buddy_proc = NULL;
+}
+
+/* UDS_ALIGNRIGHT/LEFT: the buddy gives up room for the arrows, which sit
+ * beside it at its height. */
 static void ud_attach(HWND h, struct ud *u)
 {
     DWORD st = GetWindowLongA(h, GWL_STYLE);
     if (!u->buddy || !(st & (UDS_ALIGNRIGHT | UDS_ALIGNLEFT)))
         return;
-    RECT b;
+    RECT b, me;
     GetWindowRect(u->buddy, &b);
+    GetWindowRect(h, &me);
     MapWindowPoints(NULL, GetParent(h), (POINT *)&b, 2);
-    int w = 16;
+    int w = me.right - me.left;
+    if (w <= 0)
+        w = UD_WIDTH;
     if (st & UDS_ALIGNRIGHT) {
-        SetWindowPos(u->buddy, NULL, b.left, b.top, b.right - b.left - w + 2, b.bottom - b.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(u->buddy, NULL, b.left, b.top, b.right - b.left - w, b.bottom - b.top, SWP_NOZORDER | SWP_NOACTIVATE);
         SetWindowPos(h, NULL, b.right - w, b.top, w, b.bottom - b.top, SWP_NOZORDER | SWP_NOACTIVATE);
     } else {
-        SetWindowPos(u->buddy, NULL, b.left + w - 2, b.top, b.right - b.left - w + 2, b.bottom - b.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(u->buddy, NULL, b.left + w, b.top, b.right - b.left - w, b.bottom - b.top, SWP_NOZORDER | SWP_NOACTIVATE);
         SetWindowPos(h, NULL, b.left, b.top, w, b.bottom - b.top, SWP_NOZORDER | SWP_NOACTIVATE);
     }
+}
+
+static HWND ud_set_buddy(HWND h, struct ud *u, HWND b)
+{
+    HWND o = u->buddy;
+    ud_unhook(u);
+    u->buddy = b && IsWindow(b) ? b : NULL;
+    if (!u->buddy)
+        return o;
+    if (u->keys && !GetPropA(b, ud_prop)) {
+        SetPropA(b, ud_prop, h);
+        u->buddy_proc = (WNDPROC)SetWindowLongA(b, GWL_WNDPROC, (LONG)ud_buddy_proc);
+    }
+    ud_attach(h, u);
+    return o;
 }
 
 LRESULT WINAPI updown_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
@@ -195,7 +346,7 @@ LRESULT WINAPI updown_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     if (!u && m != WM_NCCREATE)
         return DefWindowProcA(h, m, wp, lp);
     switch (m) {
-    case WM_NCCREATE:
+    case WM_NCCREATE: {
         u = mem_alloc(sizeof *u);
         if (!u)
             return FALSE;
@@ -203,17 +354,35 @@ LRESULT WINAPI updown_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         u->min = 100;           /* the documented default range: 100 down to 0 */
         u->max = 0;
         u->base = 10;
+        static const UDACCEL def[3] = { { 0, 1 }, { 2, 5 }, { 5, 20 } };
+        memcpy(u->acc, def, sizeof def);
+        u->nacc = 3;
+        DWORD st = ((CREATESTRUCTA *)lp)->style;
+        u->bint = (st & UDS_SETBUDDYINT) != 0;
+        u->keys = (st & UDS_ARROWKEYS) != 0;
         return DefWindowProcA(h, m, wp, lp);
-    case WM_CREATE:
-        if (GetWindowLongA(h, GWL_STYLE) & UDS_AUTOBUDDY) {
+    }
+    case WM_CREATE: {
+        CREATESTRUCTA *cs = (CREATESTRUCTA *)lp;
+        u->unicode = cc_notifyformat(h);
+        /* A vertical control is always the standard width; a horizontal one
+         * no taller than that. */
+        if (!(cs->style & UDS_HORZ) && cs->cx != UD_WIDTH)
+            SetWindowPos(h, NULL, 0, 0, UD_WIDTH, cs->cy, SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE);
+        else if ((cs->style & UDS_HORZ) && cs->cy > UD_WIDTH)
+            SetWindowPos(h, NULL, 0, 0, cs->cx, UD_WIDTH, SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE);
+        if (cs->style & UDS_AUTOBUDDY) {
             HWND prev = GetWindow(h, GW_HWNDPREV);
-            if (prev) {
-                u->buddy = prev;
-                ud_attach(h, u);
-            }
+            if (prev)
+                ud_set_buddy(h, u, prev);
         }
         return 0;
+    }
+    case WM_DESTROY:
+        ud_unhook(u);
+        return DefWindowProcA(h, m, wp, lp);
     case WM_NCDESTROY:
+        ud_unhook(u);
         mem_free(u);
         SET_DATA(h, NULL);
         return DefWindowProcA(h, m, wp, lp);
@@ -243,6 +412,7 @@ LRESULT WINAPI updown_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         GetClientRect(h, &r);
         int up = ud_horz(h) ? GET_X_LPARAM_(lp) >= r.right / 2 : GET_Y_LPARAM_(lp) < r.bottom / 2;
         u->held = up ? 1 : -1;
+        u->held_since = GetTickCount();
         SetCapture(h);
         InvalidateRect(h, NULL, FALSE);
         if (u->buddy)
@@ -266,6 +436,12 @@ LRESULT WINAPI updown_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             SendMessageA(GetParent(h), ud_horz(h) ? WM_HSCROLL : WM_VSCROLL, MAKEWPARAM(SB_ENDSCROLL, u->pos), (LPARAM)h);
         }
         return 0;
+    case WM_KEYDOWN:
+        if ((GetWindowLongA(h, GWL_STYLE) & UDS_ARROWKEYS) && (wp == VK_UP || wp == VK_DOWN)) {
+            ud_step(h, u, wp == VK_UP ? 1 : -1);
+            return 0;
+        }
+        break;
     case UDM_SETRANGE:
         u->max = (short)LOWORD(lp);
         u->min = (short)HIWORD(lp);
@@ -280,40 +456,58 @@ LRESULT WINAPI updown_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (wp) *(int *)wp = u->min;
         if (lp) *(int *)lp = u->max;
         return 0;
-    case UDM_SETPOS: {
+    case UDM_SETPOS:
+    case UDM_SETPOS32: {
         int o = u->pos;
-        u->pos = (short)LOWORD(lp);
+        int v = m == UDM_SETPOS ? (short)LOWORD(lp) : (int)lp;
+        if (u->bint)
+            ud_read_buddy(u), o = u->pos;
+        u->pos = ud_clamp(u, v);
         ud_show(h, u);
-        return o;
+        return m == UDM_SETPOS ? (LRESULT)(WORD)o : o;
     }
-    case UDM_GETPOS:
-        ud_read_buddy(h, u);
-        return MAKELONG(u->pos, 0);
-    case UDM_SETBUDDY: {
-        HWND o = u->buddy;
-        u->buddy = (HWND)wp;
-        ud_attach(h, u);
-        return (LRESULT)o;
+    case UDM_GETPOS: {
+        BOOL ok = ud_read_buddy(u);
+        return MAKELONG(u->pos, !ok);
     }
+    case UDM_GETPOS32: {
+        BOOL ok = ud_read_buddy(u);
+        if (lp)
+            *(BOOL *)lp = !ok;
+        return u->pos;
+    }
+    case UDM_SETBUDDY:
+        return (LRESULT)ud_set_buddy(h, u, (HWND)wp);
     case UDM_GETBUDDY:
         return (LRESULT)u->buddy;
     case UDM_SETBASE: {
+        if (wp != 10 && wp != 16)
+            return 0;
         int o = u->base;
-        if (wp == 10 || wp == 16)
-            u->base = (int)wp;
+        ud_read_buddy(u);
+        u->base = (int)wp;
+        ud_show(h, u);
         return o;
     }
     case UDM_GETBASE:
         return u->base;
     case UDM_SETACCEL:
+        if (!wp || !lp)
+            return FALSE;
         u->nacc = imin((int)wp, 8);
-        if (lp)
-            memcpy(u->acc, (void *)lp, (unsigned)u->nacc * sizeof(UDACCEL));
+        memcpy(u->acc, (void *)lp, (unsigned)u->nacc * sizeof(UDACCEL));
         return TRUE;
     case UDM_GETACCEL:
         if (lp)
             memcpy((void *)lp, u->acc, (unsigned)imin((int)wp, u->nacc) * sizeof(UDACCEL));
         return u->nacc;
+    case UDM_SETUNICODEFORMAT: {
+        BOOL o = u->unicode;
+        u->unicode = wp != 0;
+        return o;
+    }
+    case UDM_GETUNICODEFORMAT:
+        return u->unicode;
     }
     return DefWindowProcA(h, m, wp, lp);
 }

@@ -22,8 +22,19 @@ struct cb {
     int dropped, focus, ext_ui;
     int opening;                    /* the button press that dropped the list is down */
     int sel_on_drop;
+    int quiet;                      /* our own text change: no CBN_EDIT* */
     HFONT font;
 };
+
+/* Puts text into the edit field without the EN_UPDATE/EN_CHANGE the edit
+ * sends for WM_SETTEXT turning into CBN_EDITUPDATE/CBN_EDITCHANGE. */
+static BOOL quiet_text(struct cb *c, const char *s)
+{
+    c->quiet++;
+    BOOL r = SetWindowTextA(c->edit, s);
+    c->quiet--;
+    return r;
+}
 
 static struct cb *C(struct wnd *w) { return (struct cb *)w->ctl; }
 static int kind(struct wnd *w) { return (int)(w->style & 3); }   /* CBS_SIMPLE 1, DROPDOWN 2, DROPDOWNLIST 3 */
@@ -59,7 +70,7 @@ static void edit_from_list(struct wnd *w)
         s[0] = 0;
         if (i >= 0)
             lb(c, LB_GETTEXT, (WPARAM)i, (LPARAM)s);
-        SetWindowTextA(c->edit, s);
+        quiet_text(c, s);
         SendMessageA(c->edit, EM_SETSEL, 0, -1);
         mem_free(s);
     }
@@ -490,8 +501,8 @@ LRESULT WINAPI combo_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         int id = LOWORD(wp), code = HIWORD(wp);
         if (id == ID_EDIT && (HWND)lp == c->edit) {
             switch (code) {
-            case EN_CHANGE: notify(w, CBN_EDITCHANGE); break;
-            case EN_UPDATE: notify(w, CBN_EDITUPDATE); break;
+            case EN_CHANGE: if (!c->quiet) notify(w, CBN_EDITCHANGE); break;
+            case EN_UPDATE: if (!c->quiet) notify(w, CBN_EDITUPDATE); break;
             case EN_SETFOCUS: c->focus = 1; notify(w, CBN_SETFOCUS); break;
             case EN_KILLFOCUS: c->focus = 0; close_up(w, 0); notify(w, CBN_KILLFOCUS); break;
             }
@@ -523,7 +534,7 @@ LRESULT WINAPI combo_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         break;
     case WM_SETTEXT:
         if (c->edit)
-            return SetWindowTextA(c->edit, (LPCSTR)lp);
+            return quiet_text(c, (LPCSTR)lp);
         if (lp) {
             int i = (int)lb(c, LB_FINDSTRINGEXACT, (WPARAM)-1, lp);
             if (i < 0)
@@ -551,7 +562,7 @@ LRESULT WINAPI combo_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case CB_RESETCONTENT:
         lb(c, LB_RESETCONTENT, 0, 0);
         if (c->edit)
-            SetWindowTextA(c->edit, "");
+            quiet_text(c, "");
         InvalidateRect(h, NULL, FALSE);
         return CB_OKAY;
     case CB_GETCOUNT: return lb(c, LB_GETCOUNT, 0, 0);

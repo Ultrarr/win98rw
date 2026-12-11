@@ -14,7 +14,8 @@
 struct item {
     char *text;
     int image;
-    LPARAM lp;
+    LPARAM lp;          /* the TCM_SETITEMEXTRA bytes when they fit */
+    unsigned char *ext; /* ... or here when there are more */
     DWORD state;
     RECT r;             /* laid out, in client coordinates */
     int row;
@@ -28,7 +29,17 @@ struct tab {
     HIMAGELIST il;
     HFONT font;
     HWND tips;
+    HWND owner;         /* WM_DRAWITEM goes to the window named at create */
+    int cbx;            /* item data bytes (TCM_SETITEMEXTRA) */
+    DWORD exstyle;
+    int unicode;
 };
+
+/* notifications go to the parent only: an owned top-level tab sends none */
+static LRESULT tnotify(HWND h, UINT code, NMHDR *nm)
+{
+    return GetParent(h) ? cc_notify(h, code, nm) : 0;
+}
 
 static int text_w(HWND h, struct tab *t, const char *s)
 {
@@ -70,9 +81,11 @@ static void layout(HWND h, struct tab *t)
     for (int i = 0; i < t->n; i++) {
         struct item *it = &t->it[i];
         int w;
-        if (st & TCS_FIXEDWIDTH)
-            w = t->fixw ? t->fixw : 96;
-        else
+        if (st & TCS_FIXEDWIDTH) {
+            w = t->fixw;
+            if (t->il && w < icx + 4)
+                w = icx + 4;    /* room for the icon at least */
+        } else
             w = text_w(h, t, it->text) + 2 * t->padx + (it->image >= 0 && t->il ? icx + 3 : 0);
         if ((st & TCS_MULTILINE) && x > x0 && x + w > maxx) {
             row++;
@@ -147,6 +160,25 @@ static void draw_item(HWND h, HDC dc, struct tab *t, int i, DWORD st)
     struct item *it = &t->it[i];
     RECT r = it->r;
     int sel = i == t->sel;
+    if (st & TCS_OWNERDRAWFIXED) {
+        DRAWITEMSTRUCT d;
+        memset(&d, 0, sizeof d);
+        d.CtlType = ODT_TAB;
+        d.CtlID = GetWindowLongA(h, GWL_ID);
+        d.itemID = i;
+        d.itemAction = ODA_DRAWENTIRE;
+        d.itemState = sel ? ODS_SELECTED : 0;
+        d.hwndItem = h;
+        d.hDC = dc;
+        d.rcItem = r;
+        d.itemData = t->cbx > (int)sizeof(LPARAM) ? (ULONG_PTR)it->ext : (ULONG_PTR)it->lp;
+        if (!(st & TCS_BUTTONS))
+            DrawEdge(dc, &r, EDGE_RAISED, BF_LEFT | BF_TOP | BF_RIGHT | BF_SOFT);
+        HWND o = t->owner ? t->owner : cc_parent(h);
+        if (o)
+            SendMessageA(o, WM_DRAWITEM, d.CtlID, (LPARAM)&d);
+        return;
+    }
     if (st & TCS_BUTTONS) {
         DrawEdge(dc, &r, sel ? EDGE_SUNKEN : EDGE_RAISED, BF_RECT | BF_SOFT | BF_ADJUST);
         if (sel)
@@ -241,15 +273,42 @@ static int select_item(HWND h, struct tab *t, int i, int notify)
 {
     if (i < 0 || i >= t->n || i == t->sel)
         return 0;
-    if (notify && cc_notify(h, TCN_SELCHANGING, NULL))
+    if (notify && tnotify(h, TCN_SELCHANGING, NULL))
         return 0;
     t->sel = t->focus = i;
     make_visible(h, t, i);
     layout(h, t);
     InvalidateRect(h, NULL, TRUE);
     if (notify)
-        cc_notify(h, TCN_SELCHANGE, NULL);
+        tnotify(h, TCN_SELCHANGE, NULL);
     return 1;
+}
+
+/* item data: TCM_SETITEMEXTRA bytes starting at the lParam member */
+static void put_data(struct tab *t, struct item *it, const TCITEMA *ti)
+{
+    const unsigned char *src = (const unsigned char *)&ti->lParam;
+    if (t->cbx > (int)sizeof(LPARAM)) {
+        if (!it->ext)
+            it->ext = mem_alloc(t->cbx);
+        if (it->ext)
+            memcpy(it->ext, src, t->cbx);
+    } else {
+        memcpy(&it->lp, src, t->cbx);
+    }
+}
+
+static void get_data(struct tab *t, struct item *it, TCITEMA *ti)
+{
+    unsigned char *dst = (unsigned char *)&ti->lParam;
+    if (t->cbx > (int)sizeof(LPARAM)) {
+        if (it->ext)
+            memcpy(dst, it->ext, t->cbx);
+        else
+            memset(dst, 0, t->cbx);
+    } else {
+        memcpy(dst, &it->lp, t->cbx);
+    }
 }
 
 static void set_item(struct tab *t, struct item *it, const TCITEMA *ti)
@@ -261,7 +320,7 @@ static void set_item(struct tab *t, struct item *it, const TCITEMA *ti)
     if (ti->mask & TCIF_IMAGE)
         it->image = ti->iImage;
     if (ti->mask & TCIF_PARAM)
-        it->lp = ti->lParam;
+        put_data(t, it, ti);
     if (ti->mask & TCIF_STATE)
         it->state = (it->state & ~ti->dwStateMask) | (ti->dwState & ti->dwStateMask);
 }
@@ -279,16 +338,27 @@ LRESULT WINAPI tab_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         t->sel = t->focus = -1;
         t->padx = 6;
         t->pady = 3;
+        t->fixw = 96;
+        t->cbx = sizeof(LPARAM);
+        t->owner = ((CREATESTRUCTA *)lp)->hwndParent;
         SET_DATA(h, t);
+        {
+            /* vertical tabs are always multi-line */
+            DWORD st = GetWindowLongA(h, GWL_STYLE) | WS_CLIPSIBLINGS;
+            if (st & TCS_VERTICAL)
+                st |= TCS_MULTILINE;
+            SetWindowLongA(h, GWL_STYLE, st);
+        }
         return DefWindowProcA(h, m, wp, lp);
     case WM_NCDESTROY:
         for (int i = 0; i < t->n; i++)
-            mem_free(t->it[i].text);
+            mem_free(t->it[i].text), mem_free(t->it[i].ext);
         mem_free(t->it);
         mem_free(t);
         SET_DATA(h, NULL);
         return DefWindowProcA(h, m, wp, lp);
     case WM_CREATE:
+        t->unicode = cc_notifyformat(h);
         layout(h, t);
         return 0;
     case WM_SIZE:
@@ -330,14 +400,14 @@ LRESULT WINAPI tab_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (!(st & TCS_FOCUSNEVER))
             SetFocus(h);
         if (i >= 0) {
-            cc_notify(h, NM_CLICK, NULL);
+            tnotify(h, NM_CLICK, NULL);
             select_item(h, t, i, 1);
         }
         return 0;
     }
     case WM_RBUTTONUP:
-        cc_notify(h, NM_RCLICK, NULL);
-        return 0;
+        tnotify(h, NM_RCLICK, NULL);
+        break;      /* DefWindowProc then offers WM_CONTEXTMENU */
     case WM_KEYDOWN:
         if (wp == VK_LEFT && t->sel > 0)
             select_item(h, t, t->sel - 1, 1);
@@ -352,7 +422,7 @@ LRESULT WINAPI tab_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             memset(&k, 0, sizeof k);
             k.wVKey = (WORD)wp;
             k.flags = (UINT)lp;
-            cc_notify(h, TCN_KEYDOWN, &k.hdr);
+            tnotify(h, TCN_KEYDOWN, &k.hdr);
         }
         return 0;
 
@@ -390,29 +460,43 @@ LRESULT WINAPI tab_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         t->it[i].image = -1;
         set_item(t, &t->it[i], ti);
         t->n++;
-        if (t->sel >= i)
-            t->sel++;
-        if (t->sel < 0 || t->sel >= t->n)
-            t->sel = 0;
-        if (t->focus >= i || t->focus < 0)
-            t->focus = t->sel;
+        if (t->n == 1) {
+            t->sel = t->focus = 0;      /* the first tab is selected */
+        } else {
+            if (t->sel >= i)
+                t->sel++;
+            if (t->focus < 0)
+                t->focus = i;           /* no focus yet: the new tab gets it */
+            else if (t->focus >= i)
+                t->focus++;
+        }
         layout(h, t);
         InvalidateRect(h, NULL, TRUE);
         return i;
     }
     case TCM_GETITEMA: {
         TCITEMA *ti = (TCITEMA *)lp;
-        if (!ti || (int)wp < 0 || (int)wp >= t->n)
+        if (!ti)
             return FALSE;
+        if ((int)wp < 0 || (int)wp >= t->n) {
+            /* the members asked for are cleared; the text is left alone */
+            if (ti->mask & TCIF_PARAM)
+                memset(&ti->lParam, 0, t->cbx);
+            if (ti->mask & TCIF_IMAGE)
+                ti->iImage = 0;
+            if (ti->mask & TCIF_STATE)
+                ti->dwState = 0;
+            return FALSE;
+        }
         struct item *it = &t->it[wp];
         if ((ti->mask & TCIF_TEXT) && ti->pszText && ti->cchTextMax > 0)
             strncpy_(ti->pszText, it->text ? it->text : "", (unsigned)ti->cchTextMax);
         if (ti->mask & TCIF_IMAGE)
             ti->iImage = it->image;
         if (ti->mask & TCIF_PARAM)
-            ti->lParam = it->lp;
+            get_data(t, it, ti);
         if (ti->mask & TCIF_STATE)
-            ti->dwState = it->state & ti->dwStateMask;
+            ti->dwState = (it->state | ((int)wp == t->sel ? TCIS_BUTTONPRESSED : 0)) & ti->dwStateMask;
         return TRUE;
     }
     case TCM_SETITEMA:
@@ -427,13 +511,17 @@ LRESULT WINAPI tab_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (i < 0 || i >= t->n)
             return FALSE;
         mem_free(t->it[i].text);
+        mem_free(t->it[i].ext);
         memmove(&t->it[i], &t->it[i + 1], (t->n - i - 1) * sizeof *t->it);
         t->n--;
-        if (t->sel > i || t->sel >= t->n)
+        if (t->sel == i)
+            t->sel = -1;                /* nothing is selected after that */
+        else if (t->sel > i)
             t->sel--;
-        if (t->n && t->sel < 0)
-            t->sel = 0;
-        t->focus = t->sel;
+        if (t->focus == i)
+            t->focus = -1;
+        else if (t->focus > i)
+            t->focus--;
         if (t->first >= t->n)
             t->first = 0;
         layout(h, t);
@@ -442,7 +530,7 @@ LRESULT WINAPI tab_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     case TCM_DELETEALLITEMS:
         for (int i = 0; i < t->n; i++)
-            mem_free(t->it[i].text);
+            mem_free(t->it[i].text), mem_free(t->it[i].ext);
         t->n = 0;
         t->sel = t->focus = -1;
         t->first = 0;
@@ -457,10 +545,18 @@ LRESULT WINAPI tab_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case TCM_GETCURSEL:
         return t->sel;
     case TCM_SETCURSEL: {
-        int o = t->sel;
-        if ((int)wp < 0 || (int)wp >= t->n)
+        int o = t->sel, i = (int)wp;
+        if (i >= t->n)
             return -1;
-        t->sel = t->focus = (int)wp;
+        if (i < 0) {
+            /* deselect: focus goes too */
+            t->sel = t->focus = -1;
+            InvalidateRect(h, NULL, TRUE);
+            return o;
+        }
+        t->sel = i;
+        if (!(GetWindowLongA(h, GWL_STYLE) & TCS_BUTTONS))
+            t->focus = i;
         make_visible(h, t, t->sel);
         layout(h, t);
         InvalidateRect(h, NULL, TRUE);
@@ -468,16 +564,27 @@ LRESULT WINAPI tab_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     case TCM_GETCURFOCUS:
         return t->focus;
-    case TCM_SETCURFOCUS:
-        if ((int)wp >= 0 && (int)wp < t->n) {
-            if (GetWindowLongA(h, GWL_STYLE) & TCS_BUTTONS) {
-                t->focus = (int)wp;
+    case TCM_SETCURFOCUS: {
+        int i = (int)wp;
+        if (GetWindowLongA(h, GWL_STYLE) & TCS_BUTTONS) {
+            if (i >= 0 && i < t->n && i != t->focus) {
+                t->focus = i;
                 InvalidateRect(h, NULL, FALSE);
-            } else {
-                select_item(h, t, (int)wp, 1);
+                tnotify(h, TCN_FOCUSCHANGE, NULL);
             }
+        } else if (i < 0) {
+            /* no focus, no selection: only TCN_SELCHANGE is sent */
+            t->sel = t->focus = -1;
+            InvalidateRect(h, NULL, TRUE);
+            tnotify(h, TCN_SELCHANGE, NULL);
+        } else if (i < t->n && i != t->focus) {
+            if (i == t->sel)
+                t->focus = i;
+            else
+                select_item(h, t, i, 1);
         }
         return 0;
+    }
     case TCM_HITTEST: {
         TCHITTESTINFO *hi = (TCHITTESTINFO *)lp;
         if (!hi)
@@ -489,7 +596,7 @@ LRESULT WINAPI tab_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case TCM_ADJUSTRECT: {
         RECT *r = (RECT *)lp;
         if (!r)
-            return 0;
+            return -1;
         /* the display area: inside the page's 2-pixel frame, below the tabs */
         int top = tabs_bottom(t) + 1, d = wp ? -1 : 1;
         r->left += 2 * d;
@@ -499,7 +606,7 @@ LRESULT WINAPI tab_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     }
     case TCM_SETITEMSIZE: {
-        LRESULT o = MAKELONG(t->n ? t->it[0].r.right - t->it[0].r.left : 0, t->rowh);
+        LRESULT o = MAKELONG(t->fixw, t->fixh ? t->fixh : t->rowh);
         t->fixw = LOWORD(lp);
         t->fixh = HIWORD(lp);
         layout(h, t);
@@ -519,13 +626,42 @@ LRESULT WINAPI tab_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         t->tips = (HWND)wp;
         return 0;
     case TCM_SETITEMEXTRA:
-        return wp <= sizeof(LPARAM);    /* the extra bytes live in lParam */
-    case TCM_REMOVEIMAGE:
+        /* only before the first item */
+        if ((int)wp < 0 || t->n)
+            return FALSE;
+        t->cbx = (int)wp;
+        return TRUE;
+    case TCM_REMOVEIMAGE: {
+        int img = (int)wp;
+        if (t->il)
+            ImageList_Remove(t->il, img);
+        for (int i = 0; i < t->n; i++) {
+            if (t->it[i].image == img)
+                t->it[i].image = -1;
+            else if (t->it[i].image > img)
+                t->it[i].image--;
+        }
+        layout(h, t);
+        InvalidateRect(h, NULL, TRUE);
+        return 0;
+    }
+    case TCM_SETEXTENDEDSTYLE: {
+        DWORD o = t->exstyle, mask = wp ? (DWORD)wp : ~0u;
+        t->exstyle = (t->exstyle & ~mask) | ((DWORD)lp & mask);
+        return o;
+    }
+    case TCM_GETEXTENDEDSTYLE:
+        return t->exstyle;
+    case CCM_SETUNICODEFORMAT: {
+        int o = t->unicode;
+        t->unicode = wp != 0;
+        return o;
+    }
+    case CCM_GETUNICODEFORMAT:
+        return t->unicode;
     case TCM_DESELECTALL:
     case TCM_HIGHLIGHTITEM:
     case TCM_SETMINTABWIDTH:
-    case TCM_SETEXTENDEDSTYLE:
-    case TCM_GETEXTENDEDSTYLE:
         return 0;
     }
     return DefWindowProcA(h, m, wp, lp);
