@@ -36,6 +36,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "user.h"
+#include "../lib/vendor.h"
 
 #define QLEN 512
 #define QCAP (QLEN / 2)             /* posted messages one thread may have waiting */
@@ -787,43 +788,11 @@ static void alt_tab(int back)
  * when the kernel sees it released: games that move while an arrow is
  * held (GTA) need the time between down and up. Without the kernel's
  * queue the up follows the down at once, as before. */
-static struct { u32 off; u16 sel; } __attribute__((packed)) kv;
-static int kv_state;                /* 0 not looked, 1 have it, -1 none */
-
-/* a call of the kernel's vendor API (INT 2Fh AX=168Ah "W98RW"): EAX, or
- * ~0 without it */
-static u32 kvcall(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, void *esi)
-{
-    if (!kv_state) {
-        u32 eax = 0x168A, edi = 0;
-        u16 es = 0;
-        __asm__ volatile("push %%es\n\t"
-                         "int $0x2f\n\t"
-                         "movw %%es, %w1\n\t"
-                         "pop %%es"
-                         : "+a"(eax), "=r"(es), "+D"(edi)
-                         : "S"("W98RW")
-                         : "memory", "cc");
-        kv_state = (eax & 0xFF) || !es ? -1 : 1;
-        kv.sel = es;
-        kv.off = edi;
-    }
-    if (kv_state < 0)
-        return ~0u;
-    u32 a = fn, b = ebx ? *ebx : 0, c = ecx ? *ecx : 0, d = edx ? *edx : 0, s = (u32)esi;
-    __asm__ volatile("lcall *%[ep]" : "+a"(a), "+b"(b), "+c"(c), "+d"(d), "+S"(s)
-                     : [ep] "m"(kv) : "memory", "cc", "edi");
-    if (ebx) *ebx = b;
-    if (ecx) *ecx = c;
-    if (edx) *edx = d;
-    return a;
-}
-
 static int kernel_keys(u8 keys[32])
 {
     static int broken;
     u8 buf[52];
-    if (broken || kvcall(0x412, NULL, NULL, NULL, buf)) {
+    if (broken || vendor(0x412, NULL, NULL, NULL, (u32)buf)) {
         broken = 1;
         return 0;
     }
@@ -954,7 +923,7 @@ static void kin_init(void)
     if (kin_keys >= 0)
         return;
     u32 b = 0, c = 0;
-    kin_keys = kvcall(0x410, &b, &c, NULL, NULL) == 0;
+    kin_keys = vendor(0x410, &b, &c, NULL, 0) == 0;
     if (!kin_keys)
         return;
     if (!mouse_kernel)
@@ -1246,8 +1215,6 @@ EXPORT void WINAPI keybd_event(BYTE vk, BYTE scan, DWORD f, ULONG_PTR x)
 
 /* ----------------------------------------------------------------- mouse */
 
-static u32 kvcall(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, void *esi);
-
 static void mouse_init(void)
 {
     if (mouse_inited)
@@ -1263,7 +1230,7 @@ static void mouse_init(void)
     if (!mouse_ok) {
         /* no DOS driver: the kernel's, from its next event on */
         u32 on = 1, b = 0, c = 0;
-        if (kvcall(0x413, &on, NULL, NULL, NULL) == 0 && kvcall(0x410, &b, &c, NULL, NULL) == 0) {
+        if (vendor(0x413, &on, NULL, NULL, 0) == 0 && vendor(0x410, &b, &c, NULL, 0) == 0) {
             mouse_ok = mouse_kernel = 1;
             mouse_seq = c;
         }
@@ -1470,7 +1437,7 @@ static void mouse_poll_kernel(void)
     struct kmev e[32];
     for (int round = 0; round < 8; round++) {
         u32 from = mouse_seq, n = 32, lost = 0;
-        if (kvcall(0x411, &from, &n, &lost, e))
+        if (vendor(0x411, &from, &n, &lost, (u32)e))
             return;
         mouse_seq = from;
         int x = mouse_x, y = mouse_y, moved = 0, keys = 0;

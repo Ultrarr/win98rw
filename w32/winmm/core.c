@@ -1,41 +1,9 @@
-/* WINMM core: the DLL, the kernel vendor API, the pump, callbacks,
+/* WINMM core: the DLL, the pump, callbacks,
  * multimedia timers (timeGetTime, timeSetEvent ...), error texts and the
  * stubs for the parts we do not have (aux, MIDI input,
  * installable drivers).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
-
-/* ---------------------------------------------------------- vendor API */
-
-static struct { u32 off; u16 sel; } __attribute__((packed)) ventry;
-static int vstate;                      /* 0 not looked, 1 have it, -1 none */
-
-u32 vendor(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, u32 esi)
-{
-    if (!vstate) {
-        u32 eax = 0x168A, edi = 0;
-        u16 es = 0;
-        __asm__ volatile("push %%es\n\t"
-                         "int $0x2f\n\t"
-                         "movw %%es, %w1\n\t"
-                         "pop %%es"
-                         : "+a"(eax), "=r"(es), "+D"(edi)
-                         : "S"("W98RW")
-                         : "memory", "cc");
-        vstate = (eax & 0xFF) || !es ? -1 : 1;
-        ventry.sel = es;
-        ventry.off = edi;
-    }
-    if (vstate < 0)
-        return 1;
-    u32 a = fn, b = ebx ? *ebx : 0, c = ecx ? *ecx : 0, d = edx ? *edx : 0, s = esi;
-    __asm__ volatile("lcall *%[ep]" : "+a"(a), "+b"(b), "+c"(c), "+d"(d), "+S"(s)
-                     : [ep] "m"(ventry) : "memory", "cc", "edi");
-    if (ebx) *ebx = b;
-    if (ecx) *ecx = c;
-    if (edx) *edx = d;
-    return a;
-}
 
 /* KERNEL32's clock: the kernel's (vendor 401h), read from its hint page
  * without a call when the PIT runs at 1 ms (k32_ms) */

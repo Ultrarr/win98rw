@@ -121,7 +121,7 @@ ULONG dev_release(void *iface);
 
 /* kbm.c: the keyboard and the mouse */
 extern const struct dikind kind_keyboard, kind_mouse;
-u32 kin(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, void *esi);  /* kernel vendor API, EAX */
+#include "../lib/vendor.h"                  /* vendor(): the kernel's vendor API */
 DWORD di_seq(void);                 /* the next sequence number for input made here */
 void kbm_init(void);
 

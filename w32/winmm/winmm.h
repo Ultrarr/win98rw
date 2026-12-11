@@ -26,7 +26,7 @@
 #endif
 
 /* ---------------------------------------------------------------- core.c */
-u32 vendor(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, u32 esi);  /* kernel vendor API, EAX result */
+#include "../lib/vendor.h"                  /* vendor(): the kernel's vendor API */
 u32 now_ms(void);
 DWORD me(void);                         /* current process id */
 void pump(void);                        /* service everything of this process */

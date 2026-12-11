@@ -18,44 +18,22 @@
 #define WIN32_LEAN_AND_MEAN
 #define _ADVAPI32_
 #include <windows.h>
+#include "../lib/vendor.h"
 
 #define EXPORT __declspec(dllexport)
 typedef unsigned int u32;
 
 /* ------------------------------------------------- the kernel's API */
 
-static struct { u32 off; unsigned short sel; } __attribute__((packed)) entry;
-static int have_entry = -1;
-
-static int vendor_init(void)
-{
-    if (have_entry >= 0)
-        return have_entry;
-    u32 eax = 0x168A, edi = 0;
-    unsigned short es = 0;
-    __asm__ volatile("push %%es\n\t"
-                     "int $0x2f\n\t"
-                     "movw %%es, %w1\n\t"
-                     "pop %%es"
-                     : "+a"(eax), "=r"(es), "+D"(edi)
-                     : "S"("W98RW")
-                     : "memory", "cc");
-    have_entry = (eax & 0xFF) == 0 && es;
-    entry.sel = es;
-    entry.off = edi;
-    return have_entry;
-}
-
-/* fn with up to 12 dword arguments; a Win32 error code */
+/* the registry calls of the vendor API (kernel/regapi.c):
+ * fn with up to 12 dword arguments; a Win32 error code */
 static LONG kcall(u32 fn, u32 a0, u32 a1, u32 a2, u32 a3, u32 a4, u32 a5, u32 a6, u32 a7,
                   u32 a8, u32 a9, u32 a10, u32 a11)
 {
-    u32 args[12] = { a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11 };
-    if (!vendor_init())
+    u32 args[12] = { a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11 }, b = (u32)args;
+    if (!vendor_have())
         return ERROR_CALL_NOT_IMPLEMENTED;
-    u32 eax = fn;
-    __asm__ volatile("lcall *%[ep]" : "+a"(eax) : "b"(args), [ep] "m"(entry) : "memory", "cc");
-    return (LONG)eax;
+    return (LONG)vendor(fn, &b, NULL, NULL, 0);
 }
 #define K(fn, ...) kcall_n(fn, __VA_ARGS__, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 #define kcall_n(fn, a, b, c, d, e, f, g, h, i, j, k, l, ...) \
@@ -568,7 +546,7 @@ EXPORT BOOL WINAPI ReportEventA(HANDLE h, WORD type, WORD cat, DWORD id, PSID si
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID res)
 {
     (void)h; (void)res;
-    if (why == DLL_PROCESS_DETACH && have_entry > 0) {
+    if (why == DLL_PROCESS_DETACH && vendor_have()) {
         save_changed();
         K(0x103, 0);
     }
