@@ -1228,7 +1228,6 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         TBREPLACEBITMAP *rb = (TBREPLACEBITMAP *)lp;
         if (!rb)
             return FALSE;
-        int start = 0;
         for (int i = 0; i < t->nblk; i++) {
             struct blk *k = &t->blk[i];
             if (k->inst == rb->hInstOld && k->id == rb->nIDOld) {
@@ -1241,7 +1240,6 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                 InvalidateRect(h, NULL, TRUE);
                 return TRUE;
             }
-            start += k->n;
         }
         return FALSE;
     }
