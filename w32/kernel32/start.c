@@ -543,6 +543,8 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
     handles[(u32)h / 4].code = code;
     if (child)
         child->refs++;
+    if (child && (flags & CREATE_DEFAULT_ERROR_MODE))
+        child->error_mode = 0;
     if (pi) {
         pi->hProcess = h;
         pi->hThread = h_new(H_PROC, ref);

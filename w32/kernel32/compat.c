@@ -1,6 +1,6 @@
 /* KERNEL32.DLL for win98rw: small calls that have no subject file of
  * their own: MulDiv, the wide-character calls (the few that work and the
- * ones that fail as Windows 98's do), FormatMessageA, the speaker, the
+ * ones that fail as Windows 98's do), the speaker, the
  * computer name, the power status, a few process and handle calls of
  * Windows 9x and the lstr names without a suffix. All are built on the
  * documented calls of the other files, as the SDK describes them.
@@ -122,116 +122,6 @@ EXPORT int WINAPI lstrlenW(LPCWSTR s)
     return n;
 }
 EXPORT BOOL WINAPI IsBadStringPtrW(LPCWSTR p, UINT_PTR n) { return !p && n; }
-/* FormatMessageA: from a string (FORMAT_MESSAGE_FROM_STRING), or a plain
- * "Error N" for system codes (there is no message table). Inserts %1 to
- * %99, each optionally %n!printf format! with s, d, i, u, x, X, c; %0
- * ends without a line break, %n %r %t %% %. %! are the escapes. */
-static void fm_put(char **o, char *end, char c) { if (*o < end) *(*o)++ = c; }
-
-static void fm_num(char **o, char *end, u32 v, int sgn, int base, int upper)
-{
-    char t[12];
-    int k = 0;
-    if (sgn && (int)v < 0) {
-        fm_put(o, end, '-');
-        v = (u32)(-(int)v);
-    }
-    do {
-        u32 d = v % (u32)base;
-        t[k++] = (char)(d < 10 ? '0' + d : (upper ? 'A' : 'a') + d - 10);
-    } while ((v /= (u32)base));
-    while (k)
-        fm_put(o, end, t[--k]);
-}
-
-EXPORT DWORD WINAPI FormatMessageA(DWORD flags, LPCVOID src, DWORD id, DWORD lang, LPSTR buf, DWORD n,
-                                   va_list *args)
-{
-    (void)lang;
-    char sys[40];
-    const char *f;
-    if (flags & FORMAT_MESSAGE_FROM_STRING)
-        f = src;
-    else if (flags & FORMAT_MESSAGE_FROM_SYSTEM) {
-        char *o = sys;
-        lstrcpynA(sys, "Error ", sizeof sys);
-        o += 6;
-        fm_num(&o, sys + sizeof sys - 3, id, 0, 10, 0);
-        *o++ = '\r';
-        *o++ = '\n';
-        *o = 0;
-        f = sys;
-    } else {
-        SetLastError(ERROR_RESOURCE_TYPE_NOT_FOUND);
-        return 0;
-    }
-    u32 cap = (flags & FORMAT_MESSAGE_ALLOCATE_BUFFER) ? 4096 : n;
-    char *out = (flags & FORMAT_MESSAGE_ALLOCATE_BUFFER) ? LocalAlloc(LMEM_FIXED, cap) : buf;
-    if (!out || !cap) {
-        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-        return 0;
-    }
-    char *o = out, *end = out + cap - 1;
-    int ignore = (flags & FORMAT_MESSAGE_IGNORE_INSERTS) || !args;
-    for (const char *p = f; *p; p++) {
-        if (*p != '%') {
-            fm_put(&o, end, *p);
-            continue;
-        }
-        p++;
-        if (*p >= '1' && *p <= '9') {
-            int k = *p - '0';
-            const char *start = p - 1;
-            if (p[1] >= '0' && p[1] <= '9')
-                k = k * 10 + (*++p - '0');
-            char conv = 's';
-            const char *fend = p;
-            if (p[1] == '!') {
-                const char *q = p + 2;
-                while (*q && *q != '!')
-                    q++;
-                if (*q == '!') {
-                    conv = q[-1];
-                    fend = q;
-                }
-            }
-            if (ignore) {
-                for (const char *q = start; q <= fend; q++)
-                    fm_put(&o, end, *q);
-                p = fend;
-                continue;
-            }
-            p = fend;
-            DWORD_PTR v = (flags & FORMAT_MESSAGE_ARGUMENT_ARRAY) ? ((DWORD_PTR *)args)[k - 1]
-                                                                 : ((DWORD_PTR *)*args)[k - 1];
-            switch (conv) {
-            case 'd': case 'i': fm_num(&o, end, (u32)v, 1, 10, 0); break;
-            case 'u': fm_num(&o, end, (u32)v, 0, 10, 0); break;
-            case 'x': fm_num(&o, end, (u32)v, 0, 16, 0); break;
-            case 'X': fm_num(&o, end, (u32)v, 0, 16, 1); break;
-            case 'c': fm_put(&o, end, (char)v); break;
-            default:
-                for (const char *s = v ? (const char *)v : "(null)"; *s; s++)
-                    fm_put(&o, end, *s);
-            }
-            continue;
-        }
-        switch (*p) {
-        case '0': goto done;
-        case 'n': fm_put(&o, end, '\r'); fm_put(&o, end, '\n'); break;
-        case 'r': fm_put(&o, end, '\r'); break;
-        case 't': fm_put(&o, end, '\t'); break;
-        case 0: p--; break;
-        default: fm_put(&o, end, *p); break;
-        }
-    }
-done:
-    *o = 0;
-    if (flags & FORMAT_MESSAGE_ALLOCATE_BUFFER)
-        *(char **)buf = out;
-    return (DWORD)(o - out);
-}
-
 /* ------------------------------------- what Microsoft's MSVCRT imports */
 
 /* Windows 98 has these wide-character calls only as stubs that fail;

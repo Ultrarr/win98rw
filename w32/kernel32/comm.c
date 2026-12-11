@@ -42,42 +42,172 @@ EXPORT BOOL WINAPI CommConfigDialogA(LPCSTR n, HWND w, LPCOMMCONFIG c) { (void)n
 
 /* ------------------------------------------------- serial port strings
  * BuildCommDCB fills a DCB from a MODE-style string; it works without a
- * port ("COM1: baud=9600 parity=N data=8 stop=1" or "96,n,8,1"). */
+ * port. Two forms, never mixed: "96,n,8,1[,x|p]" (all four fields, the
+ * two-digit baud short forms of MODE) and "baud=9600 parity=n data=8
+ * stop=1 to=on xon=off odsr= octs= dtr= rts= idsr=". Either may start with
+ * "COMn:" (any n from 1). Parity sets Parity only, not fParity; a string
+ * that does not parse leaves the DCB and the time-outs as they were
+ * (DCBlength aside) and fails with ERROR_INVALID_PARAMETER. */
 static int word_eq(const char *p, const char *w, int n)
 {
     for (int i = 0; i < n; i++)
-        if ((p[i] | 0x20) != w[i])
+        if (!p[i] || (p[i] | 0x20) != w[i])
             return 0;
     return 1;
 }
 
-static DWORD baud_of(DWORD v)
+static const char *skip_sp(const char *p)
 {
-    /* MODE's two-digit short forms */
-    switch (v) {
-    case 11: return 110;
-    case 15: return 150;
-    case 30: return 300;
-    case 60: return 600;
-    case 12: return 1200;
-    case 24: return 2400;
-    case 48: return 4800;
-    case 96: return 9600;
-    case 19: return 19200;
-    }
-    return v;
+    while (*p == ' ')
+        p++;
+    return p;
 }
 
-static int parity_of(char c)
+static const char *parse_num(const char *p, DWORD *v)
 {
-    switch (c | 0x20) {
-    case 'n': return NOPARITY;
-    case 'o': return ODDPARITY;
-    case 'e': return EVENPARITY;
-    case 'm': return MARKPARITY;
-    case 's': return SPACEPARITY;
+    if (*p < '0' || *p > '9')
+        return NULL;
+    DWORD n = 0;
+    while (*p >= '0' && *p <= '9')
+        n = n * 10 + (DWORD)(*p++ - '0');
+    *v = n;
+    return p;
+}
+
+static const char *parse_parity(const char *p, BYTE *par)
+{
+    switch (*p | 0x20) {
+    case 'n': *par = NOPARITY; break;
+    case 'o': *par = ODDPARITY; break;
+    case 'e': *par = EVENPARITY; break;
+    case 'm': *par = MARKPARITY; break;
+    case 's': *par = SPACEPARITY; break;
+    default: return NULL;
     }
-    return -1;
+    return p + 1;
+}
+
+static const char *parse_data(const char *p, BYTE *size)
+{
+    DWORD v;
+    if (!(p = parse_num(p, &v)) || v < 5 || v > 8)
+        return NULL;
+    *size = (BYTE)v;
+    return p;
+}
+
+static const char *parse_stop(const char *p, BYTE *stop)
+{
+    DWORD v;
+    if (p[0] == '1' && p[1] == '.' && p[2] == '5') {
+        *stop = ONE5STOPBITS;
+        return p + 3;
+    }
+    if (!(p = parse_num(p, &v)) || (v != 1 && v != 2))
+        return NULL;
+    *stop = v == 1 ? ONESTOPBIT : TWOSTOPBITS;
+    return p;
+}
+
+static const char *parse_onoff(const char *p, DWORD *on)
+{
+    if (word_eq(p, "on", 2)) {
+        *on = 1;
+        return p + 2;
+    }
+    if (word_eq(p, "off", 3)) {
+        *on = 0;
+        return p + 3;
+    }
+    return NULL;
+}
+
+/* "96,n,8,1[,x|p]" */
+static BOOL dcb_old(const char *p, DCB *d)
+{
+    if (!(p = parse_num(p, &d->BaudRate)))
+        return FALSE;
+    switch (d->BaudRate) {     /* MODE's short forms */
+    case 11: case 30: case 60: d->BaudRate *= 10; break;
+    case 12: case 24: case 48: case 96: d->BaudRate *= 100; break;
+    case 19: d->BaudRate = 19200; break;
+    }
+    p = skip_sp(p);
+    if (*p++ != ',' || !(p = parse_parity(skip_sp(p), &d->Parity)))
+        return FALSE;
+    p = skip_sp(p);
+    if (*p++ != ',' || !(p = parse_data(skip_sp(p), &d->ByteSize)))
+        return FALSE;
+    p = skip_sp(p);
+    if (*p++ != ',' || !(p = parse_stop(skip_sp(p), &d->StopBits)))
+        return FALSE;
+    char last = 0;
+    p = skip_sp(p);
+    if (*p == ',') {
+        p = skip_sp(p + 1);
+        if (*p)
+            last = (char)(*p++ | 0x20);
+        p = skip_sp(p);
+    }
+    if (last && last != 'x' && last != 'p')
+        return FALSE;
+    /* the flow control follows the last field (none: no handshake) */
+    d->fInX = d->fOutX = last == 'x';
+    d->fOutxCtsFlow = d->fOutxDsrFlow = last == 'p';
+    d->fDtrControl = last == 'p' ? DTR_CONTROL_HANDSHAKE : DTR_CONTROL_ENABLE;
+    d->fRtsControl = last == 'p' ? RTS_CONTROL_HANDSHAKE : RTS_CONTROL_ENABLE;
+    return !*p;
+}
+
+/* "baud=9600 parity=n data=8 stop=1 ..." */
+static BOOL dcb_new(const char *p, DCB *d, COMMTIMEOUTS *to)
+{
+    int baud = 0, stop = 0;
+    DWORD on;
+    while (*p) {
+        p = skip_sp(p);
+        if (word_eq(p, "baud=", 5)) {
+            baud = 1;
+            p = parse_num(p + 5, &d->BaudRate);
+        } else if (word_eq(p, "parity=", 7)) {
+            p = parse_parity(p + 7, &d->Parity);
+        } else if (word_eq(p, "data=", 5)) {
+            p = parse_data(p + 5, &d->ByteSize);
+        } else if (word_eq(p, "stop=", 5)) {
+            stop = 1;
+            p = parse_stop(p + 5, &d->StopBits);
+        } else if (word_eq(p, "to=", 3)) {
+            if ((p = parse_onoff(p + 3, &on))) {
+                memset(to, 0, sizeof *to);
+                to->WriteTotalTimeoutConstant = on ? 60000 : 0;
+            }
+        } else if (word_eq(p, "xon=", 4)) {
+            if ((p = parse_onoff(p + 4, &on)))
+                d->fOutX = d->fInX = on;
+        } else if (word_eq(p, "odsr=", 5)) {
+            if ((p = parse_onoff(p + 5, &on)))
+                d->fOutxDsrFlow = on;
+        } else if (word_eq(p, "octs=", 5)) {
+            if ((p = parse_onoff(p + 5, &on)))
+                d->fOutxCtsFlow = on;
+        } else if (word_eq(p, "dtr=", 4)) {
+            if ((p = parse_onoff(p + 4, &on)))
+                d->fDtrControl = on;
+        } else if (word_eq(p, "rts=", 4)) {
+            if ((p = parse_onoff(p + 4, &on)))
+                d->fRtsControl = on;
+        } else if (word_eq(p, "idsr=", 5)) {
+            if ((p = parse_onoff(p + 5, &on)))
+                d->fDsrSensitivity = on;
+        } else {
+            return FALSE;
+        }
+        if (!p || (*p && *p != ' '))
+            return FALSE;
+    }
+    if (!stop)                      /* two stop bits at 110 baud, else one */
+        d->StopBits = baud && d->BaudRate == 110 ? TWOSTOPBITS : ONESTOPBIT;
+    return TRUE;
 }
 
 static BOOL build_dcb(LPCSTR s, LPDCB d, LPCOMMTIMEOUTS to)
@@ -86,127 +216,43 @@ static BOOL build_dcb(LPCSTR s, LPDCB d, LPCOMMTIMEOUTS to)
         SETERR(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    const char *p = s;
-    while (*p == ' ')
-        p++;
-    if (word_eq(p, "com", 3) || word_eq(p, "lpt", 3)) {     /* "COM1:" in front */
-        p += 3;
-        while (*p >= '0' && *p <= '9')
-            p++;
-        if (*p == ':')
-            p++;
-    }
-    while (*p == ' ')
-        p++;
     d->DCBlength = sizeof *d;
-    d->fBinary = 1;
-    if (*p >= '0' && *p <= '9') {   /* baud[,parity[,data[,stop[,x|p]]]] */
-        DWORD v = 0;
+    DCB nd = *d;
+    COMMTIMEOUTS nt;
+    if (to)
+        nt = *to;
+    else
+        memset(&nt, 0, sizeof nt);
+    const char *p = s;
+    BOOL ok = TRUE;
+    if (word_eq(p, "com", 3)) {     /* "COMn:" or "COMn " in front */
+        p += 3;
+        if (*p < '1' || *p > '9')
+            ok = FALSE;
         while (*p >= '0' && *p <= '9')
-            v = v * 10 + (DWORD)(*p++ - '0');
-        d->BaudRate = baud_of(v);
-        if (*p == ',' && *++p != ',' && *p) {
-            int par = parity_of(*p++);
-            if (par < 0)
-                goto bad;
-            d->Parity = (BYTE)par;
-            d->fParity = par != NOPARITY;
-        }
-        if (*p == ',' && *++p != ',' && *p) {
-            if (*p < '4' || *p > '8')
-                goto bad;
-            d->ByteSize = (BYTE)(*p++ - '0');
-        }
-        if (*p == ',' && *++p != ',' && *p) {
-            if (p[0] == '1' && p[1] == '.' && p[2] == '5')
-                d->StopBits = ONE5STOPBITS, p += 3;
-            else if (*p == '1' || *p == '2')
-                d->StopBits = *p++ == '1' ? ONESTOPBIT : TWOSTOPBITS;
-            else
-                goto bad;
-        }
-        if (*p == ',' && *++p) {
-            char c = (char)(*p++ | 0x20);
-            d->fOutX = d->fInX = c == 'x';
-            d->fOutxCtsFlow = c == 'p';
-            d->fOutxDsrFlow = c == 'p';
-            d->fDtrControl = c == 'p' ? DTR_CONTROL_HANDSHAKE : DTR_CONTROL_ENABLE;
-            d->fRtsControl = c == 'p' ? RTS_CONTROL_HANDSHAKE : RTS_CONTROL_ENABLE;
-        }
-        while (*p == ' ')
             p++;
-        if (*p)
-            goto bad;
-        return TRUE;
+        if (*p != ':' && *p != ' ')
+            ok = FALSE;
+        p = skip_sp(p);
+        if (*p == ':')
+            p = skip_sp(p + 1);
+    } else if (*p == ' ') {
+        ok = FALSE;
     }
-    while (*p) {                    /* key=value ... */
-        const char *k = p;
-        while (*p && *p != '=' && *p != ' ')
-            p++;
-        int kn = (int)(p - k);
-        if (*p != '=')
-            goto bad;
-        const char *v = ++p;
-        while (*p && *p != ' ')
-            p++;
-        int vn = (int)(p - v);
-        DWORD num = 0;
-        int digits = 0;
-        while (digits < vn && v[digits] >= '0' && v[digits] <= '9')
-            num = num * 10 + (DWORD)(v[digits++] - '0');
-        int isnum = vn > 0 && digits == vn;
-        int on = vn == 2 && word_eq(v, "on", 2);
-        int off = vn == 3 && word_eq(v, "off", 3);
-        if (kn == 4 && word_eq(k, "baud", 4)) {
-            if (!isnum || !num)
-                goto bad;
-            d->BaudRate = baud_of(num);
-        }
-        else if (kn == 6 && word_eq(k, "parity", 6)) {
-            int par = vn == 1 ? parity_of(*v) : -1;
-            if (par < 0)
-                goto bad;
-            d->Parity = (BYTE)par;
-            d->fParity = par != NOPARITY;
-        } else if (kn == 4 && word_eq(k, "data", 4)) {
-            if (!isnum || num < 4 || num > 8)
-                goto bad;
-            d->ByteSize = (BYTE)num;
-        } else if (kn == 4 && word_eq(k, "stop", 4)) {
-            if (vn == 3 && v[0] == '1' && v[1] == '.' && v[2] == '5')
-                d->StopBits = ONE5STOPBITS;
-            else if (isnum && (num == 1 || num == 2))
-                d->StopBits = num == 1 ? ONESTOPBIT : TWOSTOPBITS;
-            else
-                goto bad;
-        } else if (kn == 2 && word_eq(k, "to", 2) && (on || off)) {
-            if (to) {
-                memset(to, 0, sizeof *to);
-                if (on)
-                    to->ReadTotalTimeoutConstant = to->WriteTotalTimeoutConstant = 60000;
-            }
-        } else if (kn == 3 && word_eq(k, "xon", 3) && (on || off))
-            d->fOutX = d->fInX = on;
-        else if (kn == 4 && word_eq(k, "odsr", 4) && (on || off))
-            d->fOutxDsrFlow = on;
-        else if (kn == 4 && word_eq(k, "octs", 4) && (on || off))
-            d->fOutxCtsFlow = on;
-        else if (kn == 3 && word_eq(k, "dtr", 3))
-            d->fDtrControl = on ? DTR_CONTROL_ENABLE : off ? DTR_CONTROL_DISABLE : DTR_CONTROL_HANDSHAKE;
-        else if (kn == 3 && word_eq(k, "rts", 3))
-            d->fRtsControl = on ? RTS_CONTROL_ENABLE : off ? RTS_CONTROL_DISABLE
-                             : vn == 2 && word_eq(v, "hs", 2) ? RTS_CONTROL_HANDSHAKE : RTS_CONTROL_TOGGLE;
-        else if (kn == 4 && word_eq(k, "idsr", 4) && (on || off))
-            d->fDsrSensitivity = on;
-        else
-            goto bad;
-        while (*p == ' ')
-            p++;
+    if (ok) {
+        const char *c = p;
+        while (*c && *c != ',')
+            c++;
+        ok = *c ? dcb_old(p, &nd) : dcb_new(p, &nd, &nt);
     }
+    if (!ok) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    *d = nd;
+    if (to)
+        *to = nt;
     return TRUE;
-bad:
-    SETERR(ERROR_INVALID_PARAMETER);
-    return FALSE;
 }
 
 EXPORT BOOL WINAPI BuildCommDCBA(LPCSTR s, LPDCB d) { return build_dcb(s, d, NULL); }

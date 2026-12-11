@@ -620,12 +620,15 @@ struct proc *proc_spawn(const char *path, const char *cmd)
     p->pid = 0x100000 | (++gen & 0xFFF) << 8 | (u32)(p - procs);
     p->exit_code = STILL_ACTIVE;
     p->parent = me->pid;
+    p->error_mode = me->error_mode;     /* inherited, as SetErrorMode says */
     for (u32 i = 0; i < 3; i++)
         p->std_h[i] = me->std_h[i];     /* inherited: the same handles */
     p->env = env;
     if (!me->cwd[0] && cwd_owner == me)
         cwd_read(me);
     strcpy_(p->cwd, me->cwd);      /* starts in its parent's directory */
+    strcpy_(p->lcwd, me->lcwd);
+    strcpy_(p->lcwd_of, me->lcwd_of);
     p->env_own = me->env_own;
     strcpy_(p->path, path);
     u32 n = strlen(cmd);

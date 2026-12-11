@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# Wine's conformance tests for DirectX on win98rw (docs/directx/winetest.md).
+# Wine's conformance tests on win98rw (docs/directx/winetest.md).
 #   scripts/winetest.sh [fetch|build|run]...   (default: all three)
+#   scripts/winetest.sh late WIN98-EXPORTS.tsv  (remakes tests/wine/late.lst)
 # fetch  downloads the test sources of the Wine release named below into
-#        $b/wine/src (checked against tests/wine/SHA256SUMS); they are not
-#        kept in the repository
-# build  compiles one program per DLL with MinGW (DDRAW_T.EXE, DSOUND_T.EXE,
-#        D3D8_T.EXE, D3D9_T.EXE) and WINETEST.EXE, the runner, then makes
+#        $b/wine/src (checked against tests/wine/SHA256SUMS), and clones
+#        that release's tree into $b/wine/tree (checked against its commit);
+#        neither is kept in the repository
+# build  compiles one program per DLL: the DirectX ones with MinGW's headers
+#        (DDRAW_T.EXE, DSOUND_T.EXE, D3D8_T.EXE, D3D9_T.EXE), the system DLLs'
+#        ones in Wine's own tree, by Wine's build, with its headers
+#        (KERNEL32_T.EXE, USER32_T.EXE, GDI32_T.EXE, COMCTL32_T.EXE), and
+#        WINETEST.EXE, the runner, then makes
 #        $b/wine.img, a disk (C:) with everything from test.img plus the
 #        tests and tests/wine/winetest.lst as WINETEST.LST, whose
 #        AUTOEXEC.BAT runs W98RW and WINETEST
@@ -16,6 +21,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$root/scripts/cpu.sh"
 wine_tag=wine-11.0
+wine_commit=db11d0fe6a169c457e23d007e20404643d067aa8
 url="https://raw.githubusercontent.com/wine-mirror/wine/$wine_tag"
 w="$b/wine"
 mingw=${MINGW:-i686-w64-mingw32-gcc}
@@ -27,6 +33,11 @@ declare -A sources=(
     [d3d9]="d3d9ex.c device.c stateblock.c visual.c utils.h"
 )
 modules="ddraw dsound d3d8 d3d9"
+# the tests built in Wine's tree, by Wine's own build
+tree_modules="kernel32 user32 gdi32 comctl32"
+# what Wine's configure may leave out: the tests need none of it
+wine_without="x freetype gstreamer wayland vulkan pulse alsa dbus cups gnutls sane usb v4l2 pcap krb5
+              netapi sdl capi opencl oss udev unwind fontconfig inotify ffmpeg"
 
 fetch() {
     mkdir -p "$w/src/include/wine"
@@ -41,6 +52,69 @@ fetch() {
         done
     done
     (cd "$w/src" && sha256sum --quiet -c "$root/tests/wine/SHA256SUMS")
+    if [[ ! -d $w/tree/.git ]]; then
+        rm -rf "$w/tree"
+        git -c advice.detachedHead=false clone -q --depth 1 --branch "$wine_tag" \
+            https://github.com/wine-mirror/wine.git "$w/tree"
+    fi
+    [[ $(git -C "$w/tree" rev-parse HEAD) == "$wine_commit" ]] ||
+        { echo "winetest: $w/tree is not $wine_tag ($wine_commit)" >&2; exit 1; }
+}
+
+# The system DLLs' tests, built as Wine builds them (out of its tree, in
+# $w/wbuild), then linked again with tests/wine/late.c and the thunks of
+# tools/winelate.py, so that they start on Windows 98, and marked as
+# Windows 4.0 programs (Wine marks them 5.2 or 6.0, which Windows 98 does
+# not start).
+tree_build() {
+    local o="$w/wbuild" m targets=()
+    mkdir -p "$o"
+    if [[ ! -f $o/Makefile ]]; then
+        local opts=() x
+        for x in $wine_without; do opts+=("--without-$x"); done
+        (cd "$o" && "$w/tree/configure" -q --enable-archs=i386 "${opts[@]}" >/dev/null)
+    fi
+    for m in $tree_modules; do targets+=("dlls/$m/tests/i386-windows/${m}_test-stripped.exe"); done
+    # the tests' objects again when tests/wine/tree.h changes (make does
+    # not see it: it comes in by the command line)
+    if [[ ! $o/tree.stamp -nt $root/tests/wine/tree.h ]]; then
+        for m in $tree_modules; do rm -f "$o/dlls/$m/tests/i386-windows/"*.o; done
+        touch "$o/tree.stamp"
+    fi
+    make -s -C "$o" -j"$(nproc)" i386_CFLAGS="-O2 -include $root/tests/wine/tree.h" "${targets[@]}" >/dev/null
+    $mingw -c -O1 -Wall -Werror -o "$o/late.o" "$root/tests/wine/late.c"
+    python3 "$root/tools/winelate.py" asm "$root/tests/wine/late.lst" "$o" > "$o/late.s"
+    $mingw -c -o "$o/late_s.o" "$o/late.s"
+    for m in $tree_modules; do
+        local t="dlls/$m/tests/i386-windows" up=${m^^} cmd
+        # Wine's own command for the stripped program, printed by make
+        cmd=$(make -s -n -C "$o" -W "$t/testlist.o" "$t/${m}_test-stripped.exe" | tr -d '\\\n')
+        cmd=${cmd/-o $t\/${m}_test-stripped.exe/-o $w/${up}_T.EXE $o/late.o $o/late_s.o}
+        (cd "$o" && eval "$cmd")
+        python3 - "$w/${up}_T.EXE" <<'PY'
+import struct, sys
+f = open(sys.argv[1], 'r+b')
+d = f.read(0x400)
+pe = struct.unpack_from('<I', d, 0x3c)[0]
+opt = pe + 24
+# MajorOperatingSystemVersion .. MinorSubsystemVersion
+f.seek(opt + 40); f.write(struct.pack('<HH', 4, 0))
+f.seek(opt + 48); f.write(struct.pack('<HH', 4, 0))
+PY
+    done
+}
+
+# tests/wine/late.lst again, from the exports of Windows 98's DLLs
+# (tools/apigap.py exports of its SYSTEM folder; local only)
+late() {
+    local ref=${1:?usage: $0 late WIN98-EXPORTS.tsv} o="$w/wbuild" m exes=()
+    for m in $tree_modules; do exes+=("$o/dlls/$m/tests/i386-windows/${m}_test-stripped.exe"); done
+    {
+        sed -n '/^#/p' "$root/tests/wine/late.lst"
+        # late.c gives __iob_func itself
+        python3 "$root/tools/winelate.py" list "$ref" "${exes[@]}" | grep -v $'\t__iob_func$'
+    } > "$w/late.lst"
+    mv "$w/late.lst" "$root/tests/wine/late.lst"
 }
 
 build() {
@@ -82,6 +156,7 @@ build() {
         done
         $mingw "${cflags[@]}" -o "$w/${up}_T.EXE" "$list" "${objs[@]}" "$w/obj/support.o" "${libs[@]}"
     done
+    tree_build
     $mingw -Os -s -std=gnu11 -march=i486 -Wall -Wextra -Werror -o "$w/WINETEST.EXE" "$root/tests/wine/winetest.c" "$w/obj/support.o"
 
     # the disk: test.img's files and the tests, booting into WINETEST
@@ -119,6 +194,10 @@ run() {
     fi
 }
 
+if [[ ${1:-} == late ]]; then
+    late "${2:-}"
+    exit
+fi
 steps=("$@")
 [[ ${#steps[@]} -gt 0 ]] || steps=(fetch build run)
 for s in "${steps[@]}"; do

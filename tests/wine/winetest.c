@@ -9,11 +9,14 @@
  * where Win32 programs reach that port), then reads the summary line the
  * test prints at its end. A test passes when it ends by itself with no more
  * failures than the list allows, or ends no worse than the list records
- * (nostart, then timeout, then crash, then any count of failures). WINETEST.TXT gets one line per test in
+ * (nostart, then timeout, then crash, then any count of failures). A test
+ * recorded as "hang" (it stops the whole system, so the runner's own time
+ * limit never comes) is not started; it passes as long as it stays so. WINETEST.TXT gets one line per test in
  * the list's format, with the failures counted (and port E9h the same
  * lines after "WINETEST-LST: "), so a run on another system (Windows 98,
  * scripts/winetest-ref.sh) gives its own list.
- *     WINETEST [/T] [/A] [list]      /A: all output, not the first lines
+ *     WINETEST [/T] [/A] [/L] [list]
+ * /A: all output, not the first lines; /L: the output also as it comes
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <io.h>
@@ -21,7 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static int testmode, alllines;
+static int testmode, alllines, live;
 static FILE *report;
 
 static void out(const char *s)
@@ -136,7 +139,21 @@ static int run(const char *exe, const char *test, int allowed, int secs)
         return allowed == NOSTART;
     }
     int timedout = 0;
-    if (WaitForSingleObject(pi.hProcess, secs * 1000) == WAIT_TIMEOUT) {
+    if (live) {
+        /* /L: the test's output as it comes, so that a test that stops
+         * the whole system shows how far it got */
+        HANDLE lh = CreateFileA(outname, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+        DWORD waited = 0, got;
+        char b[512];
+        while (WaitForSingleObject(pi.hProcess, 500) == WAIT_TIMEOUT && (waited += 500) < (DWORD)secs * 1000)
+            while (lh != INVALID_HANDLE_VALUE && ReadFile(lh, b, sizeof b - 1, &got, NULL) && got) {
+                b[got] = 0;
+                outf("%s", b);
+            }
+        if (lh != INVALID_HANDLE_VALUE)
+            CloseHandle(lh);
+    }
+    if (WaitForSingleObject(pi.hProcess, live ? 0 : secs * 1000) == WAIT_TIMEOUT) {
         TerminateProcess(pi.hProcess, 0xDEAD);
         WaitForSingleObject(pi.hProcess, 5000);
         timedout = 1;
@@ -155,8 +172,24 @@ static int run(const char *exe, const char *test, int allowed, int secs)
     int fd = rh != INVALID_HANDLE_VALUE ? _open_osfhandle((intptr_t)rh, 0) : -1;
     if (fd >= 0)
         r = _fdopen(fd, "r");
+    /* a long output (a test with many failures): the first lines, then
+     * only its end, where the summary is, as reading it all through DOS
+     * takes minutes */
+    long size = 0;
+    if (r && !alllines && !fseek(r, 0, SEEK_END)) {
+        size = ftell(r);
+        fseek(r, 0, SEEK_SET);
+    }
     while (r && fgets(line, sizeof line, r)) {
         lines++;
+        if (size > 262144 && shown >= 200) {
+            fseek(r, size - 16384, SEEK_SET);
+            fgets(line, sizeof line, r);    /* the rest of a line cut in two */
+            outf("  ... (%ld bytes in all)\r\n", size);
+            size = 0;
+            lines = shown;
+            continue;
+        }
         int t, fl, sk;
         if (summary(line, test, &t, &fl, &sk)) {
             tests = t;
@@ -220,6 +253,8 @@ int main(int argc, char **argv)
             testmode = 1;
         else if (!stricmp(argv[i], "/A"))
             alllines = 1;
+        else if (!stricmp(argv[i], "/L"))
+            live = 1;
         else
             list = argv[i];
     }
@@ -239,6 +274,12 @@ int main(int argc, char **argv)
         if (line[0] == '#' || sscanf(line, "%99s %99s %19s %d", exe, test, rec, &secs) < 3)
             continue;
         count++;
+        if (!strcmp(rec, "hang")) {
+            outf("WINETEST: %s %s: not run, it stops the system (list: hang)\r\n", exe, test);
+            fprintf(report, "%s %s hang %d\n", exe, test, secs);
+            outf("WINETEST-LST: %s %s hang %d\r\n", exe, test, secs);
+            continue;
+        }
         if (!run(exe, test, ending(rec), secs))
             failed++;
     }

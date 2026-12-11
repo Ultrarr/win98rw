@@ -159,6 +159,9 @@ struct proc {
     CRITICAL_SECTION loader;    /* held while modules are loaded, unloaded or told about threads */
     u8 static_load;             /* loading the program and its imports: DllMain gets a non-NULL lpReserved */
     char cwd[68];               /* its current directory, as DOS names it ("": not asked yet) */
+    /* the same as SetCurrentDirectory was given it (long names, case),
+     * which GetCurrentDirectory returns while DOS is still in lcwd_of */
+    char lcwd[MAX_PATH], lcwd_of[68];
     char path[MAX_PATH];
     u8 tls_used[TLS_SLOTS];
     u8 in_hooks;                /* running the idle hooks */
