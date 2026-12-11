@@ -218,7 +218,8 @@ int drv_init(void)
     call16 = (void *)GetProcAddress(h, "W16_CallProc");
     map_ls = (void *)GetProcAddress(h, "W16_MapLS");
     map_sl = (void *)GetProcAddress(h, "W16_MapSL");
-    if (!init || !load || !proc || !call16 || !map_ls || !map_sl || init(GetEnvironmentVariableA("W98RW_W16TRACE", tr, sizeof tr) != 0))
+    if (!init || !load || !proc || !call16 || !map_ls || !map_sl ||
+        init(GetEnvironmentVariableA("W98RW_W16TRACE", tr, sizeof tr) == 1 && tr[0] == '1'))
         return 0;
     u16 m = load(name);
     if (!m) {

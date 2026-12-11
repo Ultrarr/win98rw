@@ -246,11 +246,26 @@ static DWORD run_child(void)
 
 void __stdcall start(void)
 {
-    for (const char *c = GetCommandLineA(); *c; c++)
+    int usb = 0;
+    for (const char *c = GetCommandLineA(); *c; c++) {
         if (c[0] == '/' && (c[1] | 0x20) == 'c')
             child = 1;
+        if (c[0] == '/' && (c[1] | 0x20) == 'u')
+            usb = 1;
+    }
     struct info i0;
     mem_info(&i0);
+    if (usb) {
+        /* Isolated USB boot image. Force the first attempt to open swap.
+         * The host checks both logs and the swap path after power-off. */
+        CHECK(i0.total && i0.total <= 65536, "unexpected RAM size");
+        CHECK(!VirtualAlloc(NULL, i0.total * 4096, MEM_COMMIT, PAGE_READWRITE),
+              "committed all physical memory with USB swap");
+        mem_info(&i0);
+        CHECK(!i0.swap, "USB swap still advertised");
+        note("USB swap refused: PASS");
+        ExitProcess(0);
+    }
     if (child) {
         /* most of what is free now: the parent's pages make way */
         u32 want = (i0.largest >> 20) * 3 / 4;

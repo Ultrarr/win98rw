@@ -20,7 +20,8 @@
  * Imports only AVIFIL32, MSVFW32, MSACM32, WINMM, USER32, GDI32 and KERNEL32 and runs on
  * Windows 98 too, for comparison: there it writes AVITEST.LOG instead of
  * the debug console. "AVITEST /T" runs the checks and exits; without /T
- * the last video stays on the screen a little longer.
+ * the last video stays on the screen a little longer. /AVI omits MPEG-1
+ * and the registration of MPGFILE.DLL on a reference system.
  * The exit code is the failed check, 0 = pass.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
@@ -1080,9 +1081,16 @@ void WINAPI start(void)
         dir[dn > 3 ? dn - 1 : dn] = 0;
         SetCurrentDirectoryA(dir);
     }
-    for (const char *p = cmd; *p; p++)
-        if (p[0] == '/' && (p[1] == 'T' || p[1] == 't'))
+    int avi_only = 0;
+    for (const char *p = cmd; *p; p++) {
+        if (*p != '/' || (p != cmd && p[-1] != ' ' && p[-1] != '\t'))
+            continue;
+        if ((p[1] | 0x20) == 't' && (!p[2] || p[2] == ' ' || p[2] == '\t'))
             test_mode = 1;
+        if ((p[1] | 0x20) == 'a' && (p[2] | 0x20) == 'v' && (p[3] | 0x20) == 'i' &&
+            (!p[4] || p[4] == ' ' || p[4] == '\t'))
+            avi_only = 1;
+    }
     on_w98rw = GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_Yield") != NULL;
     if (!on_w98rw)
         logf = CreateFileA("AVITEST.LOG", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
@@ -1109,7 +1117,10 @@ void WINAPI start(void)
     test_mapper(&vidchecks[1], 1);
     pump();
     test_mci();
-    test_mpeg();
+    if (avi_only)
+        note("AVI only: skipping MPEG-1 and handler registration");
+    else
+        test_mpeg();
     test_mciwnd();
     pump();
     play_speed();

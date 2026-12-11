@@ -58,9 +58,9 @@ our choice:
 
 1. the registry's `HKLM\Software\Microsoft\DirectMusic\Defaults\DefaultOutputPort`, as on Windows;
 2. else `SET W98RW_DMPORT=synth` (or `fm`, `mpu`);
-3. else the software synthesizer on a CPU with MMX, and the first FM
-   port on a 486 or a Pentium without MMX, where the synthesizer would
-   take too much of the CPU.
+3. with `auto` or no setting, the software synthesizer on a CPU with MMX,
+   otherwise the FM port if present, falling back to the first MIDI port.
+   Without a MIDI port the software synthesizer remains the default.
 
 ## The software synthesizer
 

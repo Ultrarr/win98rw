@@ -272,7 +272,7 @@ static int w16_ready(void)
     w_unmap = (void *)GetProcAddress(h, "W16_UnMapLS");
     char tr[4];
     return init && w_load && w_proc && w_call && w_map && w_unmap &&
-           !init(env_get("W98RW_W16TRACE", tr, sizeof tr));
+           !init(GetEnvironmentVariableA("W98RW_W16TRACE", tr, sizeof tr) == 1 && tr[0] == '1');
 }
 
 static void side_setup(struct side *s, const char *entry)

@@ -355,7 +355,9 @@ DOS error code.
 ## 9. Switching it off
 
 `SET W98RW_DISK=BIOS` before `W98RW` leaves every disk with DOS and the
-BIOS, as before this work.
+BIOS. The kernel skips USB controller setup too. Otherwise BIOS access
+to a USB boot disk would stop before a replacement INT 13h handler
+could be installed.
 
 ## 10. Waiting for the disk without stopping the others
 

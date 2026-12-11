@@ -170,8 +170,8 @@ void klog_init(void)
         kprintf("klog: no log file (W98RW_LOGFILE)\n");
         return;
     }
-    if (!kfs_vol(2)) {
-        kprintf("klog: C: is not on the kernel's disks: no log file\n");
+    if (!kfs_ata_drive(2)) {
+        kprintf("klog: C: is not on a kernel ATA disk: no log file\n");
         return;
     }
     u32 t0 = vtd_ms();
@@ -184,10 +184,6 @@ void klog_init(void)
     int k = kfs_fixedfile(LOG_PATH, A_RO | A_ARC, LOG_BYTES, &dev, &vol, ext, MAX_EXT, &next);
     if (k) {
         kprintf("klog: %s cannot be made (error %u)\n", LOG_PATH, k);
-        return;
-    }
-    if (dev >= ATA_MAX) {
-        kprintf("klog: %s is not on an ATA disk: not written\n", LOG_PATH);
         return;
     }
     /* spaces in all of it: what the clusters held before is not shown */

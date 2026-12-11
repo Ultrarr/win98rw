@@ -100,6 +100,10 @@ static void find_free(int *mark)
     const char *e = vmm_getenv("W98RW_UMB");
     if (is_off(e))
         return;
+    /* AUTO begins with a valid hex digit, unlike OFF. */
+    if (e && (e[0] | 0x20) == 'a' && (e[1] | 0x20) == 'u' &&
+        (e[2] | 0x20) == 't' && (e[3] | 0x20) == 'o' && !e[4])
+        e = NULL;
     if (e && ((e[0] >= '0' && e[0] <= '9') || ((e[0] | 0x20) >= 'a' && (e[0] | 0x20) <= 'f'))) {
         while (*e) {
             u32 s = hexnum(&e), t = s;

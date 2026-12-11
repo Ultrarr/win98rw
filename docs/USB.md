@@ -24,7 +24,9 @@ itself is about 30 KB of the kernel image.
 
 `SET W98RW_USB=OFF` before `W98RW` leaves every controller to the BIOS:
 its legacy keyboard and boot-disk emulation then keep working as under
-DOS.
+DOS. `SET W98RW_DISK=BIOS` also leaves all USB controllers with the BIOS,
+including keyboards, mice and serial adapters. Taking over a controller
+would cut off BIOS access to any boot disk attached to it.
 
 ## Design: everything is polled
 
@@ -110,7 +112,8 @@ up, at most four), behind the same cache as the IDE disks. Its FAT volume
 gets a drive letter:
 
 - A BIOS that booted from the stick, or that emulates it as a hard disk,
-  gave it a DOS drive letter. At boot the stack takes the controller over
+  gave it a DOS drive letter. With the kernel disk and USB drivers enabled,
+  the stack takes the controller over
   (the BIOS path is dead from then on), finds which BIOS unit the stick
   was by the sum of sector 0 and its volume serial number, and serves it
   under the same letter.

@@ -39,11 +39,11 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 
 | Name | Values (default first or as said) | Read by | What it does |
 |---|---|---|---|
-| `DISK` | `ON`, `BIOS` | kernel | `BIOS` leaves every drive to DOS and the BIOS (no kernel disk driver) |
+| `DISK` | `ON`, `BIOS` | kernel | `BIOS` leaves every drive and USB controller to DOS and the BIOS, even with `USB=ON` |
 | `IDEDMA` | `AUTO`, `ON`, `OFF` | kernel | DMA on IDE drives: where the BIOS set it up, always, never ([cleanroom/disk.md](cleanroom/disk.md)) |
 | `DISKWAIT` | `ON`, `OFF` | kernel | a Win32 thread or a DOS VM that waits for a read of the disk or CD lets the others run meanwhile ([cleanroom/disk.md](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others)); `OFF`: the kernel waits inside the call, and everything waits with it |
 | `VCACHE` | 32–4096, default 256 | kernel | VCACHE's size in KiB |
-| `USB` | `ON`, `OFF` | kernel | `OFF`: no USB stack, the BIOS keeps the controllers ([USB.md](USB.md#environment-variables)) |
+| `USB` | `ON`, `OFF` | kernel | `ON` enables the USB stack with `DISK=ON`. `OFF` leaves the controllers with the BIOS ([USB.md](USB.md#environment-variables)) |
 | `P6EMU` | `1`, `0` | kernel | P6 instruction emulation (CMOV and others) |
 | `SWAP` | `ON`, `OFF` | kernel | the swap file: pages of programs go to disk when memory runs short ([SWAP.md](SWAP.md)) |
 | `SWAPSIZE` | 1–1024, default 32 | kernel | the swap file's size in MiB, at most half the drive's free room |
@@ -87,7 +87,7 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `D3DSPAN` | `auto`, `generic` | D3DIM | no specialised pixel loops |
 | `DDOVERLAY` | `auto`, `soft` | DDRAW | overlays drawn by the CPU when the chip has none (tests) |
 | `USBCON` | `ON`, `OFF` | kernel | the kernel log on a USB serial adapter |
-| `LOGFILE` | `ON`, `OFF` | kernel | the kernel log in `C:\W98RW.LOG` (the previous start's in `C:\W98RW.OLD`), see [TESTING.md](TESTING.md#the-kernel-log) |
+| `LOGFILE` | `ON`, `OFF` | kernel | the kernel log on a kernel-managed IDE FAT drive C: in `C:\W98RW.LOG` (the previous start's in `C:\W98RW.OLD`), see [TESTING.md](TESTING.md#the-kernel-log) |
 | `TRACE` | `0`, `1` | KERNEL32 | loader messages on the debug console |
 | `APITRACE` | `0`, `1` | KERNEL32 | every call a program or its DLLs make to another module (`api MODULE!name from address`), except calls into Delphi packages (`.DPL`, `.BPL`), which export class tables as data: slow, for finding where a program gives up |
 | `W16TRACE` | `0`, `1` | GDI32, WINMM, W16HOST | the 16-bit drivers' calls |
@@ -97,6 +97,13 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `LINKS` | `0`, `1` | kernel | every VMM/VxD service a VxD links to, in order |
 | `IFSLOG`, `IOSLOG`, `LFNLOG`, `USBLOG` | `0`, `1` | kernel | every file system driver call, IOS request, long file name call from DOS, USB transfer |
 | `PCSPKTAP` | number | WINMM | tests: the speaker's counts to the kernel log |
+
+For `UMB`, `SOUND` and `DMPORT`, an explicit `auto` (any case) selects
+the same automatic choice as the default. A valid DirectMusic
+`DefaultOutputPort` in the registry still takes precedence.
+Use an explicit `0` in the environment to disable
+`NOPNPBIOS`, `LINKS`, `IFSLOG`, `IOSLOG` or `W16TRACE` even if the registry
+sets it to `1`.
 
 `BLASTER` stays a plain DOS variable: DOS programs read it too.
 `W98RW_DRV16MORE=FILE.DRV` (WINMM: one more 16-bit driver of the card

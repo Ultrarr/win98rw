@@ -44,8 +44,10 @@ for it.
   without the two variants left out above. Its value is the guarantee of MMX
   for hand-written code (blitters, mixer, rasterizer spans), which then
   need no fallback.
-- No SSE anywhere: the Crusoe has none, and the Pentium III is the only
-  main-tier CPU with it.
+- None of the builds requires SSE. DirectDraw
+  checks CPUID at runtime. With both MMX and SSE it uses `copy_sse` and
+  `fill_sse` for video memory (`prefetchnta`, `movntq`, `sfence`).
+  `W98RW_DDCPU=mmx` turns that path off.
 
 ## The loader's check
 

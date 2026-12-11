@@ -109,6 +109,10 @@ static int swap_open(void)
         return 0;
     failed = 1;                     /* until it works: tried once */
     u32 drive = (u32)((path[0] | 0x20) - 'a');
+    if (!kfs_ata_drive(drive)) {
+        kprintf("swap: %s is not on an ATA disk of the kernel's: not used\n", path);
+        return 0;
+    }
     u64 room = kfs_free_bytes(drive);
     u32 pages = want_pages;
     struct dirent de;
@@ -131,10 +135,6 @@ static int swap_open(void)
         k = kfs_swapfile(sp, pages * 4096, &dev, &vol, ext, MAX_EXT, &next);
     if (k) {
         kprintf("swap: %s cannot be made (error %u)\n", path, k);
-        return 0;
-    }
-    if (dev >= ATA_MAX) {
-        kprintf("swap: %s is not on an ATA disk of the kernel's: not used\n", path);
         return 0;
     }
     nslots = pages;

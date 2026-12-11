@@ -260,6 +260,14 @@ static void check_ports(void)
         }
     }
     CHECK(4, have_synth, "EnumPort: the software synthesizer");
+    if (testmode) {
+        GUID implicit, automatic;
+        OK(4, IDirectMusic8_GetDefaultPort(dm, &implicit), "default port");
+        CHECK(4, SetEnvironmentVariableA("W98RW_DMPORT", "AuTo"), "set auto port");
+        OK(4, IDirectMusic8_GetDefaultPort(dm, &automatic), "auto port");
+        CHECK(4, IsEqualGUID(&implicit, &automatic), "auto must use the default port");
+        SetEnvironmentVariableA("W98RW_DMPORT", NULL);
+    }
     IReferenceClock *ck;
     OK(5, IDirectMusic8_GetMasterClock(dm, NULL, &ck), "GetMasterClock");
     REFERENCE_TIME a, b;

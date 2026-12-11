@@ -339,6 +339,6 @@ void __stdcall start(void)
     GlobalMemoryStatus(&ms1);
     sayn("TTTEST: memory after 5 faces, 64 sizes ", (int)((ms0.dwAvailPhys - ms1.dwAvailPhys) / 1024), " KiB\r\n");
     cleanup();
-    say("TTTEST: PASS\r\n");
+    say(off ? "TTTEST: PASS (raster)\r\n" : "TTTEST: PASS (TrueType)\r\n");
     ExitProcess(0);
 }

@@ -65,7 +65,7 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         ms=$(( ($(date +%s%N) - start) / 1000000 ))
         # isa-debug-exit: status = (code << 1) | 1, so loader code 0 -> 1
         ok=1
-        for want in 'RESULT: PASS' 'V86TEST: PASS' 'HDTEST: PASS' 'LBA, DMA, "' 'XMSTEST: PASS' 'EMSTEST: PASS' 'ems: EMS 4.0, page frame at d000' 'PICTEST: PASS' 'DPMITEST: PASS' 'dpmi: bad client memory' 'dpmi: bad client memory at c0100ff4 (to be written' 'VMTEST: PASS' 'DOSWTEST: PASS' 'DOSWTEST: a key left in the keyboard controller still comes' 'VXDTEST: PASS' 'IOSTEST: PASS' 'SBTEST: PASS' 'ARBTEST: PASS' 'sndarb: VM 2 takes the sound card' 'W32TEST: PASS' 'DIOCTEST: PASS' 'CONTEST: PASS' 'CRTTEST: PASS' 'NLSTEST: PASS' 'TTTEST: PASS' 'TTTEST: MS Sans Serif is W98RW' 'DRVINST: PASS' 'DRVFIND: PASS' 'CONTROL: PASS' 'GUITEST: PASS' 'GUITEST: a DOS program with DPMI ran in a DOS window' 'GUITEST: Close Program ended a program that did not respond' 'watchdog: thread [0-9]* ended by Ctrl+Alt+Del' 'GUITEST: the watchdog ended a thread stuck in a system DLL' 'DRUNTEST: PASS' 'dosrun: the desktop is back' 'SWAPTEST: PASS' 'swap: C:.pagefile.swap, ' 'DOSPRMPT: PASS' 'MOUSTEST: PASS' 'GFXTEST: PASS' 'DOSPRMPT: graphics full screen and back' 'DOSPRMPT: a DOS/4GW program ran in the window' 'DOSPRMPT: a VCPI program got no VCPI in the window, then MS-DOS mode was offered' 'WINXTEST: PASS' 'DOSPRMPT: START /W waited for a Windows program' 'CLIPTEST: PASS' 'DOSPRMPT: CLIPTEST copied text between a DOS program and the desktop' 'DOSPRMPT: DPMITEST ran in the window' 'INT 10h through 0302h sets a mode the DOS window shows' "dpmi: VM [0-9]*'s host is gone" 'driver testvxd.vxd (registry)' 'SHELL: PASS' 'REGTEST: PASS' 'APPTEST: PASS' 'FSTEST: PASS' 'COMTEST: PASS' 'REGEDIT: PASS' 'W16TEST: PASS' 'SNDTEST: PASS' 'DSTEST: PASS' 'DSTEST: mixer forced by W98RW_DSCPU=pentium: PASS' 'RECTEST: PASS' 'DITEST: PASS' 'DXTEST: PASS' 'DXTEST: blitters forced by W98RW_DDCPU=pentium: PASS' 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' 'D3DTEST: PASS' 'D3DTEST: pixel loops forced by W98RW_D3DSPAN=generic: PASS' 'D3D8TEST: PASS' 'D3D9TEST: PASS' 'RMTEST: PASS' 'AVITEST: PASS' 'QZTEST: PASS' 'registry: SYSTEM.DAT' 'vcache: 320 KiB from the settings' 'ALL TESTS DONE'; do
+        for want in 'RESULT: PASS' 'V86TEST: PASS' 'HDTEST: PASS' 'LBA, DMA, "' 'XMSTEST: PASS' 'EMSTEST: PASS' 'VCPITEST: PASS' 'ems: EMS 4.0, page frame at d000' 'PICTEST: PASS' 'DPMITEST: PASS' 'dpmi: bad client memory' 'dpmi: bad client memory at c0100ff4 (to be written' 'VMTEST: PASS' 'DOSWTEST: PASS' 'DOSWTEST: a key left in the keyboard controller still comes' 'VXDTEST: PASS' 'IOSTEST: PASS' 'SBTEST: PASS' 'ARBTEST: PASS' 'sndarb: VM 2 takes the sound card' 'W32TEST: PASS' 'DIOCTEST: PASS' 'CONTEST: PASS' 'CRTTEST: PASS' 'NLSTEST: PASS' 'TTTEST: PASS (TrueType)' 'TTTEST: PASS (raster)' 'TTTEST: MS Sans Serif is W98RW' 'DRVINST: PASS' 'DRVFIND: PASS' 'CONTROL: PASS' 'GUITEST: PASS' 'GUITEST: a DOS program with DPMI ran in a DOS window' 'GUITEST: Close Program ended a program that did not respond' 'watchdog: thread [0-9]* ended by Ctrl+Alt+Del' 'GUITEST: the watchdog ended a thread stuck in a system DLL' 'DRUNTEST: PASS' 'dosrun: the desktop is back' 'SWAPTEST: PASS' 'swap: C:.pagefile.swap, ' 'DOSPRMPT: PASS' 'MOUSTEST: PASS' 'GFXTEST: PASS' 'DOSPRMPT: graphics full screen and back' 'DOSPRMPT: a DOS/4GW program ran in the window' 'DOSPRMPT: a VCPI program got no VCPI in the window, then MS-DOS mode was offered' 'WINXTEST: PASS' 'DOSPRMPT: START /W waited for a Windows program' 'CLIPTEST: PASS' 'DOSPRMPT: CLIPTEST copied text between a DOS program and the desktop' 'DOSPRMPT: DPMITEST ran in the window' 'INT 10h through 0302h sets a mode the DOS window shows' "dpmi: VM [0-9]*'s host is gone" 'driver testvxd.vxd (registry)' 'SHELL: PASS' 'REGTEST: PASS' 'APPTEST: PASS' 'FSTEST: PASS' 'COMTEST: PASS' 'REGEDIT: PASS' 'W16TEST: PASS' 'SNDTEST: PASS' 'DSTEST: PASS' 'DSTEST: mixer forced by W98RW_DSCPU=pentium: PASS' 'RECTEST: PASS' 'DITEST: PASS' 'DXTEST: PASS' 'DXTEST: blitters forced by W98RW_DDCPU=pentium: PASS' 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' 'D3DTEST: PASS' 'D3DTEST: pixel loops forced by W98RW_D3DSPAN=generic: PASS' 'D3D8TEST: PASS' 'D3D9TEST: PASS' 'RMTEST: PASS' 'AVITEST: PASS' 'QZTEST: PASS' 'registry: SYSTEM.DAT' 'vcache: 320 KiB from the settings' 'ALL TESTS DONE'; do
             grep -q "$want" "$log" || ok=0
         done
         # the tones SNDTEST played, in QEMU's recording of the card, and
@@ -101,6 +101,64 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
     done
     summary+="$name $passed/$repeat  "
 done
+# Boot disposable USB copies. With DISK=BIOS FreeDOS must still read C:.
+# With the kernel in charge neither log rotation nor swap may touch C:.
+# The regular main run above covers the explicit UMB range.
+if want main && [[ -z $profiles || " $profiles " == *" pentium "* ]] && (( cpu_level <= $(qemu_level pentium,mmx=on) )); then
+    for mode in bios existing absent; do
+        name=usb-boot-$mode
+        log="$logs/$name.log"
+        tmp=$(mktemp -d "$logs/$name.XXXXXX") || exit 1
+        img="$tmp/boot.img"
+        fat="$img@@32256"
+        cp "$b/usb.img" "$img" || exit 1
+        printf 'current\r\n' > "$tmp/W98RW.LOG"
+        printf 'previous\r\n' > "$tmp/W98RW.OLD"
+        disk=ON
+        checks=('W32RUN SWAPTEST /T /U')
+        if [[ $mode == bios ]]; then
+            disk=BIOS
+            checks=()
+        fi
+        printf '%s\r\n' '@ECHO OFF' "SET W98RW_DISK=$disk" 'SET W98RW_UMB=AuTo' \
+            'SET W98RW_SWAPFILE=C:\pagefile.swap' 'SET W98RW_SWAPSIZE=1' 'W98RW /T' \
+            'EMSTEST /T' "${checks[@]}" 'DONE' > "$tmp/AUTOEXEC.BAT"
+        mcopy -o -i "$fat" "$tmp/AUTOEXEC.BAT" "$tmp/W98RW.LOG" "$tmp/W98RW.OLD" ::/ || exit 1
+        if [[ $mode == existing ]]; then
+            truncate -s 2M "$tmp/pagefile.swap"
+            printf 'end' >> "$tmp/pagefile.swap"
+            mcopy -i "$fat" "$tmp/pagefile.swap" ::/ || exit 1
+        fi
+        timeout 60 "$qemu" -cpu pentium,mmx=on -m 32 -display none -no-reboot -nic none -monitor none -serial none \
+            -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+            -device piix3-usb-uhci -drive "file=$img,format=raw,if=none,id=stick" \
+            -device usb-storage,drive=stick,bootindex=1
+        rc=$?
+        ok=1
+        grep -q 'EMSTEST: PASS' "$log" && grep -q 'ALL TESTS DONE' "$log" || ok=0
+        if [[ $mode == bios ]]; then
+            grep -q 'kfs: the disks stay with DOS and the BIOS' "$log" || ok=0
+        else
+            grep -q 'kfs: C: is FAT.* on USB disk' "$log" && grep -q 'SWAPTEST: USB swap refused: PASS' "$log" || ok=0
+        fi
+        for f in W98RW.LOG W98RW.OLD; do
+            mtype -i "$fat" "::/$f" | cmp - "$tmp/$f" || ok=0
+        done
+        if [[ $mode == existing ]]; then
+            mtype -i "$fat" ::/pagefile.swap | cmp - "$tmp/pagefile.swap" || ok=0
+        elif mdir -i "$fat" ::/pagefile.swap >/dev/null 2>&1; then
+            ok=0
+        fi
+        rm -f "$img" "$tmp/AUTOEXEC.BAT" "$tmp/W98RW.LOG" "$tmp/W98RW.OLD" "$tmp/pagefile.swap"
+        rmdir "$tmp"
+        if [[ $rc -eq 1 && $ok -eq 1 ]]; then
+            echo "PASS $name"; summary+="$name 1/1  "
+        else
+            echo "FAIL $name (qemu exit $rc)"; fail=1; summary+="$name 0/1  "
+            sed 's/^/    /' "$log"
+        fi
+    done
+fi
 # The other sound chips QEMU has, with sound.img (SNDTEST, DSTEST and
 # RECTEST twice: the second time AC'97 plays only 48 kHz; DMTEST once, its
 # synthesizer's notes on the codec, its FM notes on the AdLib): the WSS codec of the
@@ -565,7 +623,7 @@ if want system && [[ -z $profiles || " $profiles " == *" pentium3 "* ]]; then
     # the loader from FDCONFIG.SYS as on the system disk, with /T
     printf 'FILES=40\r\nBUFFERS=20\r\nLASTDRIVE=Z\r\nINSTALL=C:\\WINDOWS\\W98RW.COM /T\r\nSHELL=C:\\COMMAND.COM C:\\ /E:512 /P\r\n' > "$logs/FDCONFIG.SYS"
     printf '%s\r\n' '@ECHO OFF' 'PATH C:\WINDOWS;C:\TESTS;C:\' 'SET BLASTER=A220 I5 D1 H5 P330 T6' \
-        'W32RUN C:\TESTS\W32TEST /T' 'W32RUN C:\TESTS\TTTEST /T' 'W32RUN C:\TESTS\GUITEST /T' 'W32RUN C:\TESTS\DXTEST /T' 'W32RUN C:\TESTS\D3DTEST /T' \
+        'W32RUN C:\TESTS\W32TEST /T' 'W32RUN C:\TESTS\TTTEST /T' 'W32RUN C:\TESTS\GUITEST /T' 'W32RUN DXTEST /T' 'W32RUN C:\TESTS\D3DTEST /T' \
         'W32RUN C:\TESTS\D3D8TEST /T' 'W32RUN C:\TESTS\D3D9TEST /T' 'W32RUN C:\TESTS\RMTEST /T' 'W32RUN C:\TESTS\AVITEST /T' \
         'W32RUN C:\TESTS\QZTEST /T' 'W32RUN C:\TESTS\COMTEST /T' 'W32RUN C:\TESTS\APPTEST /T' 'W32RUN C:\WINDOWS\REGEDIT /T' \
         'C:\DONE' > "$logs/AUTOEXEC.BAT"

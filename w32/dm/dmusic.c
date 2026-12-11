@@ -157,7 +157,7 @@ static int cpu_has_mmx(void)
 }
 
 /* The default port: the registry's DefaultOutputPort as on Windows, else
- * W98RW_DMPORT=synth|fm|mpu, else our choice: the software synthesizer
+ * W98RW_DMPORT=auto|synth|fm|mpu, else our choice: the software synthesizer
  * where the CPU has MMX, and on a 486 or a Pentium without it the first
  * MIDI output (the FM synthesizer) when there is one. */
 static HRESULT WINAPI d_getdefault(IDirectMusic8 *t, LPGUID g)
@@ -184,12 +184,17 @@ static HRESULT WINAPI d_getdefault(IDirectMusic8 *t, LPGUID g)
     char e[8];
     DWORD n = GetEnvironmentVariableA("W98RW_DMPORT", e, sizeof e);
     int want = 0;                       /* 0 our choice, 1 synth, 2 a MIDI port */
-    if (n && n < sizeof e)
-        want = (e[0] | 0x20) == 's' ? 1 : 2;
+    int mpu = n && n < sizeof e && !stricmp_(e, "mpu");
+    if (n && n < sizeof e) {
+        if (!stricmp_(e, "synth"))
+            want = 1;
+        else if (mpu || !stricmp_(e, "fm"))
+            want = 2;
+    }
     if (!want)
         want = cpu_has_mmx() ? 1 : 2;
     if (want == 2 && midi_port_count()) {
-        int i = midi_port_find(!(n && (e[0] | 0x20) == 'm'));  /* mpu: the port that is not FM */
+        int i = midi_port_find(!mpu);  /* mpu: the port that is not FM */
         *g = GUID_W98RW_MidiPortBase;
         g->Data4[7] = (BYTE)((i < 0 ? 0 : i) + 1);
     }

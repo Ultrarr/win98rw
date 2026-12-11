@@ -167,9 +167,14 @@ directives of an install section, in this order:
 The syntax is the Windows 95/98 one (Resource Kit appendix on INF files,
 the DDK's INF reference). Where those say nothing, our choices:
 
-- `CmdAdd` lines go before the line that starts win98rw (`W98RW`,
-  `W32RUN`, or `WIN`), so a sound card's DOS set-up runs first; a line
-  that is there already is not added again.
+- `CmdAdd` inserts each new command before the first `W98RW`, `W32RUN`
+  or `WIN` in `AUTOEXEC.BAT`, or appends it if none is present. Existing
+  lines are skipped. On `system.img` the kernel has already started via
+  `INSTALL=` in `FDCONFIG.SYS`. The inserted commands run before the
+  desktop, too late for CONFIGMG's boot scan. Save kernel settings in
+  the registry before restarting. If hardware needs a DOS utility before
+  the kernel starts, run that utility before starting `W98RW` manually
+  on a boot without the `INSTALL=` line.
 - `DevAddDev` with a bare file name loads it from `C:\WINDOWS\`; flag 1
   puts the line first, otherwise last; a driver already loaded is not
   added twice.
@@ -234,11 +239,14 @@ with them depends on the class:
 - Display drivers are used by GDI32 when `W98RW_DISPLAY` names their
   `.DRV` (as with the Cirrus driver,
   [TESTING.md](TESTING.md#native-windows-98-display-drivers-on-the-laptops)).
-- Sound and other VxD drivers of PCI and PnP BIOS devices are installed
-  but not loaded yet: the kernel's CONFIGMG makes device nodes only for
-  display adapters, WDM devices, disks and the `BLASTER` card. win98rw's
-  own drivers (WINMM's sound drivers, the chip drivers of DirectDraw) keep
-  working as before.
+- CONFIGMG makes up to four PCI VxD nodes for functions with a
+  `Driver=*.vxd` entry outside the display and `DevLoader=*NTKERN` paths.
+  At boot it looks for the named VxD among the loaded drivers, then
+  tries VXDLDR if necessary. Disabling the device in Device Manager
+  skips that start. Check the `configmg:` log lines for load errors.
+- A PnP BIOS match alone does not create a kernel node. CONFIGMG handles
+  the Sound Blaster (`BLASTER`) and the Windows Sound System codec
+  (`W98RW_WSS`) separately.
 
 ## Compatibility
 
