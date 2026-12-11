@@ -1200,3 +1200,63 @@ u32 atapi_read(u32 i, u32 lba, u32 n, void *buf)
     }
     return 0;
 }
+
+/* ------------------------------------------------------------------ panic
+ * panic() writes the end of the kernel's log to its file (klog.c) with
+ * interrupts off, whatever the disk was doing: a bus master transfer is
+ * stopped, a command still going gets some time, then a software reset
+ * (SRST) if the drive stays busy or still wants data. Then one sector at
+ * a time by programmed I/O, the drive's interrupt off (nIEN), and FLUSH
+ * CACHE at the end. Only for drives addressed by LBA: a reset would undo
+ * the geometry a CHS drive was given by the BIOS. 0, or -1. */
+#define PANIC_SPIN 2000000u         /* status polls: a second or so */
+
+static u8 panic_wait(u16 io, u8 want)
+{
+    for (u32 i = 0; i < PANIC_SPIN; i++) {
+        u8 s = inb(io + 7);
+        if (!(s & ST_BSY) && (!want || (s & (want | ST_ERR | ST_DF))))
+            return s;
+    }
+    return 0xFF;
+}
+
+int ata_panic_write(u32 dev, u32 lba, u32 n, const void *buf)
+{
+    if (dev >= ata_count || !ata[dev].lba)
+        return -1;
+    struct ata_dev *d = &ata[dev];
+    if (d->bm)
+        outb(d->bm, 0);             /* no bus master transfer */
+    outb(d->ctl, 2);                /* nIEN */
+    u8 s = panic_wait(d->io, 0);
+    if (s == 0xFF || (s & ST_DRQ)) {
+        outb(d->ctl, 2 | 4);        /* SRST */
+        delay400(d->ctl);
+        delay400(d->ctl);
+        outb(d->ctl, 2);
+        for (u32 i = 0; i < 2000; i++)
+            delay400(d->ctl);       /* the drive may be busy for a while after it */
+        if (panic_wait(d->io, 0) == 0xFF)
+            return -1;
+    }
+    const u8 *p = buf;
+    for (u32 i = 0; i < n; i++, p += 512) {
+        if (issue(d, lba + i, 1, 0x30, 0x34))  /* WRITE SECTORS (EXT) */
+            return -1;
+        delay400(d->ctl);
+        s = panic_wait(d->io, ST_DRQ);
+        if (s == 0xFF || (s & (ST_ERR | ST_DF)) || !(s & ST_DRQ))
+            return -1;
+        outs16(d->io, p, 256);
+        delay400(d->ctl);
+        s = panic_wait(d->io, 0);
+        if (s == 0xFF || (s & (ST_ERR | ST_DF)))
+            return -1;
+    }
+    select(d, 0);
+    outb(d->io + 7, d->lba48 ? 0xEA : 0xE7);
+    delay400(d->ctl);
+    panic_wait(d->io, 0);
+    return 0;
+}

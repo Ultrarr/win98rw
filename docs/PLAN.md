@@ -36,7 +36,7 @@ wizards.
 | 4 | Win32: the system DLLs, processes, threads, exceptions; the Win16 that drivers and installers need | Winamp, IrfanView, 3DMark99 Max, 3DMark2000, PCMark2002 and the Windows games of [GAMES.md](GAMES.md) run, most of them installed by their own InstallShield setup; the Visual C++ runtimes install, 16-bit installers and property pages of drivers run; left: see below |
 | 5 | Shell and programs: SHELL, FM, CONTROL (with the Device Manager), REGEDIT, the DOS window | first versions done; DOS games run in the DOS window or full screen ([GAMES.md](GAMES.md)) |
 | 6 | DirectX 1–9 and display and sound drivers | every interface runs on the software paths, the laptops' 2D chips have drivers, WDM and native 16-bit sound drivers play; left: 3D chip drivers, native display drivers beyond Cirrus, the laptops' WDM sound drivers |
-| 7 | Real hardware and speed | in QEMU ahead of Windows 98 in boot time, memory, program start, messages and file calls, behind it in making and painting windows; games within a few percent of it; a system disk for CF/SD cards; left: the window rows, the laptops themselves |
+| 7 | Real hardware and speed | in QEMU ahead of Windows 98 on every measured row (boot time, memory, program start, windows, messages, file calls); games within a few percent of it; a system disk for CF/SD cards; the kernel log in a file on it; left: the laptops themselves |
 
 ## Stage 1. Test bench
 
@@ -167,10 +167,12 @@ Done:
 - The DOS program that gets the machine with the desktop unloaded has
   real-mode callbacks and its interrupt handlers called from real mode,
   as a DOS VM's program has (#235).
+- The Windows clipboard for DOS programs (INT 2Fh AX=1700h–1709h, #254,
+  [cleanroom/dosclip.md](cleanroom/dosclip.md)): one clipboard for all
+  DOS VMs, whose text the DOS window passes to and from the desktop's.
 
 Left:
 
-- [ ] The Windows clipboard for DOS programs (INT 2Fh AX=17xxh)
 - [ ] The protected-mode interrupt handlers of an outer DPMI client
   while a nested one runs
 
@@ -334,7 +336,8 @@ Done:
   curves, paths, fill modes and flood fill (#234), enhanced and Windows
   metafiles (#242), palettes shared between the foreground window and
   the others as in Windows (#205), drawing in DirectDraw's full-screen
-  mode (#225), DIB calls that answer with the lines done (#243).
+  mode (#225), DIB calls that answer with the lines done (#243),
+  kerning pairs of TrueType fonts from their `kern` table (#253).
 - USER32 as installers and games use it: Windows 98's foreground lock
   (#213), `SendNotifyMessage`, `SendMessageCallback` and `ReplyMessage`
   that do not wait (#243), `WM_DISPLAYCHANGE` sent during the mode
@@ -369,8 +372,7 @@ Left:
   start, not paged in from their files
   ([SWAP.md](SWAP.md#pages-of-files))
 - [ ] The exports of Windows 98's KERNEL32, USER32 and GDI32 that no
-  program has asked for yet (`tools/apigap.py` lists them); kerning
-  pairs of TrueType fonts (`GetKerningPairs` answers none)
+  program has asked for yet (`tools/apigap.py` lists them)
 - [ ] A more compact registry tree (a full 1 MB SYSTEM.DAT takes about as
   much heap)
 - [ ] The Winamp browser window stays empty (it hosts Internet Explorer)
@@ -503,8 +505,10 @@ Done:
   profiles win98rw reaches the desktop in a third to two thirds of the
   time, uses about a quarter of the memory, starts and ends a small
   program 5 times faster, sends a message to another process 3.5 to 4
-  times faster and takes half of the idle CPU. Three rows are behind
-  Windows 98, see Left.
+  times faster and takes half of the idle CPU. Making and painting a
+  window, starting a program that opens one and starting FM.EXE are
+  ahead again since #248 (they fell behind with the icons, #195, and the
+  erase when a window is shown, #203).
 - File calls on the kernel's own disks are 1.7 to 7 times faster than
   through DOS (#124) and all faster than on Windows 98: opening a file
   and listing a folder by about 35 %, small files by more than half,
@@ -523,15 +527,16 @@ Done:
 - The system disk boots in QEMU on the 486 and Pentium III profiles and
   with a CF card's geometry on a BIOS without LBA (#118).
 - Small and lit Direct3D triangles are faster than on Windows 98 (#135).
+- The kernel log in `C:\W98RW.LOG` (`kernel/klog.c`,
+  [TESTING.md](TESTING.md#the-kernel-log)): written every 2 seconds, when
+  the desktop ends and on a panic, so the first runs on a laptop need no
+  serial port or USB serial adapter; the previous start's log stays in
+  `C:\W98RW.OLD`.
 
 Left:
 
 - [ ] Running on the laptops ([HARDWARE.md](HARDWARE.md)), the main tier
   first; the manual checks are collected in [TESTING.md](TESTING.md)
-- [ ] Making and painting a window, starting a program that opens one
-  and starting FM.EXE take longer than on Windows 98 (by a quarter to
-  3.7 times, [BENCH.md](BENCH.md#results)): they were ahead until the
-  icons (#195) and the erase when a window is shown (#203)
 - [ ] Need for Speed II SE's race with sound: WINMM's mixing and the PC
   speaker's timer ([BENCH.md](BENCH.md#games))
 - [ ] 86Box test machines ([../86box/README.md](../86box/README.md));

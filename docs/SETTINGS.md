@@ -87,6 +87,7 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `D3DSPAN` | `auto`, `generic` | D3DIM | no specialised pixel loops |
 | `DDOVERLAY` | `auto`, `soft` | DDRAW | overlays drawn by the CPU when the chip has none (tests) |
 | `USBCON` | `ON`, `OFF` | kernel | the kernel log on a USB serial adapter |
+| `LOGFILE` | `ON`, `OFF` | kernel | the kernel log in `C:\W98RW.LOG` (the previous start's in `C:\W98RW.OLD`), see [TESTING.md](TESTING.md#the-kernel-log) |
 | `TRACE` | `0`, `1` | KERNEL32 | loader messages on the debug console |
 | `APITRACE` | `0`, `1` | KERNEL32 | every call a program or its DLLs make to another module (`api MODULE!name from address`), except calls into Delphi packages (`.DPL`, `.BPL`), which export class tables as data: slow, for finding where a program gives up |
 | `W16TRACE` | `0`, `1` | GDI32, WINMM, W16HOST | the 16-bit drivers' calls |

@@ -13,7 +13,14 @@
 
 struct card card;
 
-#define RING 32768u                     /* bytes; two halves */
+/* The ring: 64 KiB, about 0.37 s of 44.1 kHz 16-bit stereo and more at
+ * lower rates, so a program (or the whole system, while the kernel reads
+ * a disk) that is late by that much is still heard without a gap. An
+ * 8-bit ISA DMA channel cannot cross 64 KiB, so this one starts on a
+ * 64 KiB boundary. Where DOS memory has no such room, 32 KiB as before. */
+#define RING 65536u                     /* bytes; two halves */
+#define RING_SMALL 32768u
+static u32 ring_cap;                    /* RING or RING_SMALL, as allocated */
 
 /* A WDM driver's filter first (the chip is the driver's then), AC'97 next (PCI, found for sure), then WSS (16-bit where an OPL3-SA or
  * a CS4231 also has SB Pro emulation), then the Sound Blaster family; the
@@ -292,6 +299,12 @@ static int dos_alloc(u32 bytes, u16 *seg, u16 *sel)
     return 1;
 }
 
+static void dos_free(u16 sel)
+{
+    u32 a = 0x101, d = sel;
+    __asm__ volatile("int $0x31" : "+a"(a), "+d"(d) :: "memory", "cc");
+}
+
 static u32 phys_of(void *p)
 {
     u32 b = (u32)p;
@@ -300,35 +313,64 @@ static u32 phys_of(void *p)
 
 static int crosses(u32 phys, u32 n) { return (phys >> 16) != ((phys + n - 1) >> 16); }
 
-/* RING bytes plus a page for the drivers' tables (AC'97's buffer
+static u8 *seg_ptr(u16 seg) { return (u8 *)((u32)seg << 4); }
+
+/* size bytes of ring that do not cross 64 KiB, plus a page for the
+ * drivers' tables. A block that does is freed, and a filler that ends
+ * right before the next boundary makes DOS (first fit) put the second
+ * try there; the filler goes again. Last, a block twice the size, which
+ * holds an aligned ring somewhere. */
+static u8 *ring_alloc(u32 size)
+{
+    u32 need = size + 4096;
+    u16 seg, sel, fseg, fsel, s2, l2;
+    if (!dos_alloc(need, &seg, &sel))
+        return NULL;
+    if (!crosses(phys_of(seg_ptr(seg)), size))
+        return seg_ptr(seg);
+    u32 step = size >> 4, at = ((u32)seg + step) & ~(step - 1);  /* paragraphs */
+    dos_free(sel);
+    int filler = at - seg >= 2 && dos_alloc((at - seg - 1) << 4, &fseg, &fsel);
+    if (filler && dos_alloc(need, &s2, &l2)) {
+        dos_free(fsel);
+        if (!crosses(phys_of(seg_ptr(s2)), size))
+            return seg_ptr(s2);
+        dos_free(l2);
+    } else if (filler) {
+        dos_free(fsel);
+    }
+    if (!dos_alloc(size * 2 + 4096, &s2, &l2))
+        return NULL;
+    u8 *p = seg_ptr(s2);
+    if (crosses(phys_of(p), size))
+        p += size - (phys_of(p) & (size - 1));
+    return p;
+}
+
+/* the ring plus a page for the drivers' tables (AC'97's buffer
  * descriptors), kept for the life of the client */
 int card_ring_ready(void)
 {
     if (card.ring)
         return 1;
-    u16 seg, sel;
-    u32 need = RING + 4096;
-    if (!dos_alloc(need, &seg, &sel))
-        return 0;
-    u8 *p = (u8 *)((u32)seg << 4);
-    if (crosses(phys_of(p), RING)) {
-        u16 seg2, sel2;                 /* twice the size holds an aligned half */
-        if (!dos_alloc(RING * 2 + 4096, &seg2, &sel2))
-            return 0;
-        p = (u8 *)((u32)seg2 << 4);
-        if (crosses(phys_of(p), RING))
-            p += RING - (phys_of(p) & (RING - 1));
+    u8 *p = ring_alloc(RING);
+    ring_cap = RING;
+    if (!p) {
+        p = ring_alloc(RING_SMALL);
+        ring_cap = RING_SMALL;
     }
+    if (!p)
+        return 0;
     card.ring = p;
     card.ring_phys = phys_of(p);
-    card.ring_size = RING;
+    card.ring_size = ring_cap;
     return 1;
 }
 
 u8 *card_table(u32 *phys)               /* 4 KiB after the ring, 8-byte aligned */
 {
-    *phys = card.ring_phys + RING;
-    return card.ring + RING;
+    *phys = card.ring_phys + ring_cap;
+    return card.ring + ring_cap;
 }
 
 static u8 silence(void) { return card.hw.bits == 8 ? 0x80 : 0; }
@@ -348,8 +390,8 @@ int card_open(const struct pcm *f)
     card.hw = *f;
     u32 frame = pcm_frame(f);
     card.guard = (256 + frame - 1) / frame * frame;
-    card.ring_size = RING / (frame * 4) * (frame * 4);  /* halves of whole frames, even sample counts */
-    memset(card.ring, silence(), RING);
+    card.ring_size = ring_cap / (frame * 4) * (frame * 4);  /* halves of whole frames, even sample counts */
+    memset(card.ring, silence(), ring_cap);
     card.played = card.written = card.last_off = 0;
     card.silenced = card.ring_size;
     card.paused = 0;

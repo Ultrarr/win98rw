@@ -3215,11 +3215,18 @@ void kfs_r0_close(void *h) { node_put(h); }
  * good. 0, or a DOS error. */
 int kfs_swapfile(const char *full, u32 bytes, u32 *dev, u32 *vol, struct swext *ext, u32 max, u32 *n)
 {
+    return kfs_fixedfile(full, A_HID | A_SYS, bytes, dev, vol, ext, max, n);
+}
+
+/* the same for a file of the attributes attr (the kernel's log, klog.c:
+ * read-only, so that no program writes to it or cuts it short) */
+int kfs_fixedfile(const char *full, u8 attr, u32 bytes, u32 *dev, u32 *vol, struct swext *ext, u32 max, u32 *n)
+{
     struct fnode *f;
     u32 taken = 0;
     if (!kfs_on || path_device(full))
         return E_ACC;
-    int k = op_open(full, 2, 0x11, A_HID | A_SYS, NULL, &f, &taken);
+    int k = op_open(full, 2, 0x11, attr, NULL, &f, &taken);
     if (k)
         return k;
     int again = (f->flags & F_SWAP) != 0;  /* open already: swap.c grows it */

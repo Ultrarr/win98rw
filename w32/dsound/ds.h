@@ -69,6 +69,7 @@ struct dsdev {
     DWORD ring_size, guard;
     u32 mixed;                          /* ring bytes mixed since the open */
     u32 lead;                           /* bytes to stay ahead of the card */
+    u32 silenced;                       /* the ring is mixed data or silence up to here */
     u8 nearest;                         /* 486: no interpolation */
 };
 

@@ -288,6 +288,7 @@ const struct cpl_opt cpl_opts[] = {
     CH(D3DSPAN, ADV, 0, "auto|generic", 0),
     CH(DDOVERLAY, ADV, 0, "auto|soft", 0),
     CH(USBCON, ADV, 1, "ON|OFF", 0),
+    CH(LOGFILE, ADV, 1, "ON|OFF", 0),
     CH(TRACE, ADV, 0, "0|1", 0),
     CH(APITRACE, ADV, 0, "0|1", 0),
     CH(W16TRACE, ADV, 0, "0|1", 0),

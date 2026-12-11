@@ -115,6 +115,11 @@ void fmap_vendor(struct regs *r, u32 lin, u32 npages);  /* dpmi.c: 306h-308h on 
 
 /* swap.c: paging to disk (docs/SWAP.md) */
 void swap_init(void);
+void klog_init(void);                       /* klog.c: the log file C:\W98RW.LOG */
+void klog_timer(void);
+void klog_sync(void);
+void klog_panic(void);
+void klog_vendor_call(struct regs *r);
 int swap_active(void);                      /* the swap file may be used (made or not) */
 int swap_read(u32 slot, u32 frame);         /* a page of the file into frame: 0 or -1 */
 void swap_probe(u32 slot);                  /* what swap_read would read (kio.c) */

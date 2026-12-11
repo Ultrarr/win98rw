@@ -668,6 +668,7 @@ static void cleanup(void)
         vmm_pm_app(0, H->cl.bits32);   /* End_PM_App */
     if (!handed_over() && !DOSHOST) {          /* not a DOS program (desktop out, DOS VM): these are the desktop's */
         registry_client_gone();
+        klog_sync();                /* the log file, before the last flush */
         kfs_client_gone();
         kdrv_client_gone();
         input_client_gone();
@@ -3241,6 +3242,8 @@ static inline __attribute__((always_inline)) void vendor_dispatch(struct regs *r
         dioc_vendor_call(r);
     else if (r->eax >= 0x450 && r->eax < 0x456)
         usb_vendor_call(r);
+    else if (r->eax == 0x456)
+        klog_vendor_call(r);
     else
         registry_vendor_call(r);
 }
