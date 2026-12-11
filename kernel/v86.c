@@ -380,6 +380,7 @@ NORETURN void v86_enter_dos(void)
     usb_init();                     /* USB (usb.c): its disks wait for kfs_init */
     kfs_init();                     /* the disks the kernel serves itself */
     swap_init();                    /* the swap file's settings (made when first needed) */
+    klog_init();                    /* C:\W98RW.LOG (klog.c) */
     ems_init();                     /* EMS and upper memory blocks (settings: registry) */
     sndarb_init();                  /* the sound card between WINMM and DOS VMs */
     vmm_init(&init);                /* VxDs, if the loader brought any */

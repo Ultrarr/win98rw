@@ -1,0 +1,249 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * The kernel's log in a file: C:\W98RW.LOG (docs/TESTING.md, "The kernel
+ * log"). On a laptop without a serial port or a USB serial adapter the
+ * log is otherwise lost; this file is read after the machine stops, on
+ * the machine itself or with the CF/SD card in another computer.
+ *
+ * The file is made when the kernel starts (after kfs_init), 256 KiB
+ * long, its clusters allocated at once and filled with spaces, read-only
+ * (no program writes to it or cuts it short) and open for good (nobody
+ * deletes or renames it; a volume lock is not held up by it, as by the
+ * swap file). The log of the previous start becomes C:\W98RW.OLD, so a
+ * crash's log is still there after the machine is started again.
+ *
+ * What goes in: the kernel's log ring (console.c) from its start, lines
+ * ending in CR LF, followed by a line "----- end of log -----" and the
+ * spaces of the rest of the file. When the file is full the log goes on
+ * from a quarter of it (the start of the boot stays): the newest line
+ * is then the one before the end marker, and what follows the marker is
+ * older.
+ *
+ * When it is written:
+ *  - every LOG_MS (2 s) when there is something new, through the disk
+ *    cache, by the timer (vm_irq0, where the file system may be used); the
+ *    cache writes it out a second later (kfs_timer), so a program that
+ *    reads the file sees the same text;
+ *  - when the desktop ends (dpmi.c, before the file system's last flush)
+ *    and before a restart (the vendor API's 456h, from ExitWindowsEx);
+ *  - on a panic: the sectors written last (KEEP of them, which the cache
+ *    may not have written yet) and the end with the panic's message, by
+ *    programmed I/O with interrupts off (ata_panic_write).
+ *
+ * Only on C: of one of the kernel's ATA disks. SET W98RW_LOGFILE=OFF
+ * (or the switch "Kernel log file" in the control panel's win98rw
+ * settings) turns it off. */
+#include "kernel.h"
+#include "kfs.h"
+
+const char *vmm_getenv(const char *name);   /* vmm.c */
+u32 con_ring_copy(u32 *pos, char *buf, u32 n);  /* console.c */
+u32 con_ring_end(void);
+
+#define LOG_PATH "C:\\W98RW.LOG"
+#define OLD_PATH "C:\\W98RW.OLD"
+#define LOG_BYTES (256 * 1024)      /* our choice: a boot is 10 to 30 KiB */
+#define NSEC (LOG_BYTES / 512)
+#define WRAP (NSEC / 4)             /* where a full file goes on */
+#define KEEP 32                     /* sectors kept for a panic (16 KiB) */
+#define LOG_MS 2000
+#define MAX_EXT 64
+
+static const char end_mark[] = "\r\n----- end of log -----\r\n";
+
+static int on, in_panic;
+static u32 dev, vol;
+static struct swext ext[MAX_EXT];
+static u32 next;
+static u32 rpos;                    /* the ring's position read up to */
+static u32 sec;                     /* the file sector being filled */
+static u8 cur[512];
+static u32 fill;
+static u8 keep[KEEP][512];          /* the last full sectors, by file sector % KEEP */
+static u32 keep_sec[KEEP];          /* + 1; 0: none */
+static u32 last_ms;
+
+static u32 lba_of(u32 fsec)
+{
+    for (u32 i = 0; i < next; i++)
+        if (fsec >= ext[i].fsec && fsec < ext[i].fsec + ext[i].n)
+            return ext[i].lba + (fsec - ext[i].fsec);
+    return 0;
+}
+
+static void put_sector(u32 fsec, const u8 *data, int panic)
+{
+    u32 lba = lba_of(fsec);
+    if (!lba)
+        return;
+    if (panic)
+        ata_panic_write(dev, lba, 1, data);
+    else
+        bc_write(dev, lba, 1, data);
+}
+
+static void put(char c, int panic)
+{
+    cur[fill++] = (u8)c;
+    if (fill < sizeof cur)
+        return;
+    u32 k = sec % KEEP;
+    memcpy(keep[k], cur, sizeof cur);
+    keep_sec[k] = sec + 1;
+    if (!panic)
+        put_sector(sec, cur, 0);
+    fill = 0;
+    if (++sec == NSEC)
+        sec = WRAP;
+}
+
+static void puts_(const char *s, int panic)
+{
+    for (; *s; s++)
+        put(*s, panic);
+}
+
+static void put_num(u32 v, int panic)
+{
+    char d[12];
+    int i = 0;
+    do d[i++] = (char)('0' + v % 10); while ((v /= 10) != 0);
+    while (i)
+        put(d[--i], panic);
+}
+
+/* the ring's new text into the file's sectors (full ones written, or
+ * kept for the panic's write) */
+static void take(int panic)
+{
+    char buf[256];
+    for (;;) {
+        u32 was = rpos, n = con_ring_copy(&rpos, buf, sizeof buf);
+        if (rpos - n != was) {
+            puts_("\r\n[", panic);
+            put_num(rpos - n - was, panic);
+            puts_(" bytes of the log lost]\r\n", panic);
+        }
+        if (!n)
+            break;
+        for (u32 i = 0; i < n; i++) {
+            if (buf[i] == '\n' && !(fill ? cur[fill - 1] == '\r' : 0))
+                put('\r', panic);
+            put(buf[i], panic);
+        }
+    }
+}
+
+/* the sector being filled, ended by the marker and spaces */
+static void tail(u8 *out)
+{
+    memcpy(out, cur, fill);
+    u32 i = fill;
+    const char *m = end_mark;
+    if (!fill || cur[fill - 1] == '\n')
+        m += 2;                     /* at the start of a line already */
+    for (; *m && i < 512; m++)
+        out[i++] = (u8)*m;
+    while (i < 512)
+        out[i++] = ' ';
+}
+
+static void write_now(void)
+{
+    static u8 t[512];
+    take(0);
+    tail(t);
+    put_sector(sec, t, 0);
+    last_ms = vtd_ms();
+}
+
+static int ieq(const char *a, const char *b)
+{
+    for (; *a && (*a | 0x20) == (*b | 0x20); a++, b++)
+        ;
+    return !*a && !*b;
+}
+
+void klog_init(void)
+{
+    const char *e = vmm_getenv("W98RW_LOGFILE");
+    if (e && (ieq(e, "OFF") || ieq(e, "0"))) {
+        kprintf("klog: no log file (W98RW_LOGFILE)\n");
+        return;
+    }
+    if (!kfs_vol(2)) {
+        kprintf("klog: C: is not on the kernel's disks: no log file\n");
+        return;
+    }
+    u32 t0 = vtd_ms();
+    /* the previous start's log is kept once */
+    kfs_lfn_setattr(OLD_PATH, A_ARC);
+    kfs_lfn_delete(OLD_PATH);
+    if (!kfs_lfn_setattr(LOG_PATH, A_ARC))
+        kfs_lfn_rename(LOG_PATH, OLD_PATH, NULL);
+    kfs_lfn_delete(LOG_PATH);       /* when it could not be renamed */
+    int k = kfs_fixedfile(LOG_PATH, A_RO | A_ARC, LOG_BYTES, &dev, &vol, ext, MAX_EXT, &next);
+    if (k) {
+        kprintf("klog: %s cannot be made (error %u)\n", LOG_PATH, k);
+        return;
+    }
+    if (dev >= ATA_MAX) {
+        kprintf("klog: %s is not on an ATA disk: not written\n", LOG_PATH);
+        return;
+    }
+    /* spaces in all of it: what the clusters held before is not shown */
+    memset(keep, ' ', sizeof keep);
+    for (u32 i = 0; i < next; i++)
+        for (u32 s = 0; s < ext[i].n; s += KEEP) {
+            u32 n = ext[i].n - s < KEEP ? ext[i].n - s : KEEP;
+            if (ata_rw(dev, ext[i].lba + s, n, keep, 1)) {
+                kprintf("klog: %s cannot be written\n", LOG_PATH);
+                return;
+            }
+        }
+    on = 1;
+    puts_("----- win98rw kernel log -----\r\n", 0);
+    write_now();
+    kprintf("klog: %s, %u KiB in %u pieces, %u ms\n", LOG_PATH, LOG_BYTES / 1024, next, vtd_ms() - t0);
+}
+
+/* vm_irq0: what is new, every LOG_MS */
+void klog_timer(void)
+{
+    if (!on || vtd_ms() - last_ms < LOG_MS || rpos == con_ring_end() ||
+        !kfs_vol_ours(vol) || bc_busy())
+        return;
+    write_now();
+}
+
+/* the desktop ends, or the machine restarts: all of it now (the caller
+ * then writes the cache out) */
+void klog_sync(void)
+{
+    if (on && kfs_vol_ours(vol) && !bc_busy())
+        write_now();
+}
+
+/* panic(): interrupts are off, the disk may be in the middle of anything */
+void klog_panic(void)
+{
+    if (!on || in_panic || !kfs_vol_ours(vol))
+        return;
+    in_panic = 1;
+    take(1);
+    for (u32 i = 1; i <= KEEP; i++) {       /* oldest first */
+        u32 k = (sec + i) % KEEP;
+        if (keep_sec[k])
+            put_sector(keep_sec[k] - 1, keep[k], 1);
+    }
+    static u8 t[512];
+    tail(t);
+    put_sector(sec, t, 1);
+}
+
+/* the vendor API's 456h (USER32's ExitWindowsEx before a restart) */
+void klog_vendor_call(struct regs *r)
+{
+    klog_sync();
+    kfs_flush();
+    r->eax = 0;
+}
