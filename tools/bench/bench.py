@@ -242,7 +242,7 @@ def main():
 
     base = json.load(open(a.baseline)) if a.baseline and os.path.exists(a.baseline) else None
     prev = json.load(open(a.prev)) if a.prev and os.path.exists(a.prev) else None
-    lines, regressions = [], []
+    lines, regressions, behind = [], [], []
     title = "win98rw" + (f" {res['commit']}" if res.get("commit") else "")
     if res.get("cpu"):
         title += f", {CPU_BUILDS.get(res['cpu'], res['cpu'])} build"
@@ -286,6 +286,9 @@ def main():
             else:
                 c98, _ = compare_cell(key, new, old98, 0.0, 0.0, True)
                 c98 = c98.replace("⚠️", "❌")
+            if c98.startswith("❌"):
+                behind.append(f"{name}: {label} {fmt(new, digits)} {unit} against "
+                              f"{fmt(old98, digits)} {unit} on Windows 98 ({c98[2:]})")
             row = f"| {label} | {val(old98, digits, unit)} | {val(new, digits, unit)} | {c98} |"
             if prev:
                 cp, bad = compare_cell(key, new, oldp, rel, absd, judge)
@@ -297,13 +300,27 @@ def main():
         lines.append("")
     if res.get("dlls"):
         lines.append("win98rw DLLs at the desktop: " + ", ".join(res["dlls"]) + ".\n")
+    # what needs a look goes first, where the summary is opened
+    head = []
+    if behind:
+        head.append(f"> [!CAUTION]\n> **Behind Windows 98 on {len(behind)} "
+                    f"metric{'s' if len(behind) > 1 else ''}** (speed is the point of win98rw):")
+        head += [f"> - {x}" for x in behind]
+        head.append("")
     if regressions:
-        lines.append("### Regressions\n")
-        lines += [f"- {x}" for x in regressions]
-        lines.append("")
+        head.append(f"> [!WARNING]\n> **Worse than the last `main` run on {len(regressions)} "
+                    f"metric{'s' if len(regressions) > 1 else ''}:**")
+        head += [f"> - {x}" for x in regressions]
+        head.append("")
+    if not behind and not regressions and base:
+        head.append("Ahead of Windows 98 on every metric, nothing worse than the last `main` run.\n")
+    lines[2:2] = head
     with open(os.path.join(a.out, "report.md"), "w") as f:
         f.write("\n".join(lines))
     if os.environ.get("GITHUB_ACTIONS"):
+        # annotations: on the run's page and in the pull request's checks
+        for x in behind:
+            print(f"::error title=Behind Windows 98::{x}")
         for x in regressions:
             print(f"::warning title=Speed regression::{x}")
     return 1 if regressions and a.strict else 0

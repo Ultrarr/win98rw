@@ -333,16 +333,88 @@ EXPORT int WINAPI SetDIBitsToDevice(HDC h, int x, int y, DWORD w, DWORD ht, int 
     return (int)lines;
 }
 
+/* A palette source's colours in dst's. The tables made for the screen's
+ * format are kept, two of them: a program's icon has its 32x32 and 16x16
+ * images, each with a palette of its own, and both come again at its next
+ * start (256 nearest-colour searches per bitmap otherwise). A thread that
+ * finds the tables in use by another makes its own. */
+struct pal_entry {
+    int ok, sbpp, npal, dbpp;
+    u32 gen, gmask;
+    RGBQUAD pal[256];
+    u32 map[256];
+};
+static struct { volatile LONG busy; int next; struct pal_entry e[2]; } pal_cache;
+
+static void pal_map(struct surf *dst, struct surf *src, u32 *map)
+{
+    int n = 1 << src->bpp;
+    int cacheable = !src->pal_is_screen && (dst->bpp > 8 || dst->pal_is_screen) && src->npal <= 256;
+    if (cacheable && !__sync_lock_test_and_set(&pal_cache.busy, 1)) {
+        struct pal_entry *e = NULL;
+        for (int k = 0; k < 2 && !e; k++) {
+            struct pal_entry *c = &pal_cache.e[k];
+            if (c->ok && c->sbpp == src->bpp && c->npal == src->npal && c->dbpp == dst->bpp &&
+                c->gmask == dst->gmask && c->gen == screen_pal_gen && !memcmp(c->pal, src->pal, (unsigned)src->npal * 4))
+                e = c;
+        }
+        if (!e) {
+            e = &pal_cache.e[pal_cache.next];
+            pal_cache.next ^= 1;
+            for (int i = 0; i < n; i++)
+                e->map[i] = px_color(dst, px_rgb(src, (u32)i));
+            e->ok = 1;
+            e->sbpp = src->bpp;
+            e->npal = src->npal;
+            e->dbpp = dst->bpp;
+            e->gmask = dst->gmask;
+            e->gen = screen_pal_gen;
+            memcpy(e->pal, src->pal, (unsigned)src->npal * 4);
+        }
+        memcpy(map, e->map, (unsigned)n * 4);
+        __sync_lock_release(&pal_cache.busy);
+        return;
+    }
+    for (int i = 0; i < n; i++)
+        map[i] = px_color(dst, px_rgb(src, (u32)i));
+}
+
+/* rows of src into dst, converted to dst's colours (a table for palette
+ * sources; the same value when both have the same colours) */
 static void convert_rows(struct surf *dst, int dy0, struct surf *src, int sy0, int n)
 {
+    u32 map[256], v[ROW_CHUNK];
+    int pal = src->bpp <= 8;
+    int same = pal ? src->bpp == dst->bpp && src->pal_is_screen == dst->pal_is_screen &&
+                     !memcmp(src->pal, dst->pal, (unsigned)src->npal * 4)
+                   : src->bpp == dst->bpp && src->gmask == dst->gmask;
+    if (pal && !same)
+        pal_map(dst, src, map);
+    else if (pal)
+        for (int i = 0; i < 1 << src->bpp; i++)
+            map[i] = (u32)i;
+    int w = dst->w < src->w ? dst->w : src->w;
     for (int y = 0; y < n; y++) {
         if (sy0 + y < 0 || sy0 + y >= src->h || dy0 + y < 0 || dy0 + y >= dst->h)
             continue;
-        for (int x = 0; x < dst->w && x < src->w; x++) {
-            u32 v = px_get(src, x, sy0 + y);
-            px_put(dst, x, dy0 + y, src->bpp == dst->bpp && src->bpp <= 8 && src->pal_is_screen == dst->pal_is_screen &&
-                                    !memcmp(src->pal, dst->pal, (unsigned)src->npal * 4)
-                                    ? v : px_color(dst, px_rgb(src, v)));
+        if (pal && dst->bpp == 8 && (src->bpp == 8 || src->bpp == 1)) {   /* icons and masks on 256 colours */
+            const u8 *sp = src->bits + (sy0 + y) * src->pitch;
+            u8 *dp = dst->bits + (dy0 + y) * dst->pitch;
+            if (src->bpp == 8)
+                for (int x = 0; x < w; x++)
+                    dp[x] = (u8)map[sp[x]];
+            else
+                for (int x = 0; x < w; x++)
+                    dp[x] = (u8)map[sp[x >> 3] >> (7 - (x & 7)) & 1];
+            continue;
+        }
+        for (int x = 0; x < w; x += ROW_CHUNK) {
+            int k = w - x < ROW_CHUNK ? w - x : ROW_CHUNK;
+            src_pixels(src, sy0 + y, x, k, pal ? map : NULL, v);
+            if (!pal && !same)
+                for (int i = 0; i < k; i++)
+                    v[i] = px_color(dst, px_rgb(src, v[i]));
+            px_row_put(dst, dy0 + y, x, k, v);
         }
     }
 }

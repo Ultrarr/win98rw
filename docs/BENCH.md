@@ -4,8 +4,12 @@ Every CI run boots win98rw to the desktop in QEMU, measures it with the
 [`W32PROBE /B`](../tools/w32probe/w32probe.c) probe and compares it with a
 reference Windows 98, measured once the same way, and with the last green
 run of `main`. The table is in the run summary and in the `bench-results`
-artifact. A metric that got worse than on `main` by more than its
-threshold is marked ⚠️ and raises a warning in the run.
+artifact. What needs a look comes first in the summary: every metric
+behind Windows 98 (❌) is listed in a red box and raises an error
+annotation ("Behind Windows 98"), and a metric that got worse than on
+`main` by more than its threshold is marked ⚠️, listed in a yellow box and
+raises a warning. Both show on the run's page and in a pull request's
+checks; the run stays green (`BENCH_STRICT=1` fails it on a regression).
 
     make bench                      # the build's own profile, build/bench/report.md
     PROFILES="486 pentium3" make bench   # these profiles
