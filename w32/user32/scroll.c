@@ -8,15 +8,28 @@
 
 #define SBW 16
 
+#define SIF_RETPREV 0x1000          /* SetScrollInfo returns the position before */
+
+/* a bar's info; the window bars' are made together, from 0 to 100, by
+ * the first call that sets one (Windows 98 makes none when the window is
+ * made: GetScrollInfo fails until then) */
 static SCROLLINFO *info(struct wnd *w, int bar)
 {
     SCROLLINFO *s = &w->sbi[bar == SB_VERT ? 1 : 0];
     if (!s->cbSize) {
-        s->cbSize = sizeof *s;
-        s->nMax = bar == SB_CTL ? 0 : 100;
+        if (bar == SB_CTL) {
+            s->cbSize = sizeof *s;
+        } else {
+            for (int i = 0; i < 2; i++) {
+                w->sbi[i].cbSize = sizeof *s;
+                w->sbi[i].nMax = 100;
+            }
+        }
     }
     return s;
 }
+
+static int flags_of(struct wnd *w, int bar) { return w->sbflags[bar == SB_VERT]; }
 
 static int vertical(struct wnd *w, int bar)
 {
@@ -62,7 +75,7 @@ static void geometry(struct wnd *w, int bar, struct geo *g, int pos)
     g->arrow = imin(thick, g->len / 2);
     int track = g->len - 2 * g->arrow;
     int rg = range(s);
-    if (rg <= 0 || track < 8 || (w->style & WS_DISABLED)) {
+    if (rg <= 0 || track < 8 || (w->style & WS_DISABLED) || flags_of(w, bar) == ESB_DISABLE_BOTH) {
         g->t0 = g->t1 = g->a0 + g->arrow;
         return;
     }
@@ -107,16 +120,16 @@ static void paint_geo(struct wnd *w, int bar, HDC dc, struct geo *g, int ox, int
         th.left = g->t0; th.right = g->t1;
     }
     rc_off(&a1, -ox, -oy); rc_off(&a2, -ox, -oy); rc_off(&tr, -ox, -oy); rc_off(&th, -ox, -oy);
-    int en = g->t1 > g->t0;
+    int en = g->t1 > g->t0, f = flags_of(w, bar);
     int pp = (pressed_w == w && pressed_bar == bar) ? pressed_part : -1;
     FillRect(dc, &tr, sysbrush(COLOR_SCROLLBAR));
     if (!rc_empty(&a1)) {
         draw_button_face(dc, &a1, pp == SB_LINEUP, 0);
-        sb_arrow(dc, &a1, g->vert ? 0 : 2, en, pp == SB_LINEUP);
+        sb_arrow(dc, &a1, g->vert ? 0 : 2, en && !(f & ESB_DISABLE_LTUP), pp == SB_LINEUP);
     }
     if (!rc_empty(&a2)) {
         draw_button_face(dc, &a2, pp == SB_LINEDOWN, 0);
-        sb_arrow(dc, &a2, g->vert ? 1 : 3, en, pp == SB_LINEDOWN);
+        sb_arrow(dc, &a2, g->vert ? 1 : 3, en && !(f & ESB_DISABLE_RTDN), pp == SB_LINEDOWN);
     }
     if (en)
         draw_button_face(dc, &th, 0, 0);
@@ -169,8 +182,8 @@ void sb_track(struct wnd *w, int bar, int x, int y)
         return;
     SCROLLINFO *s = info(w, bar);
     geometry(w, bar, &g, s->nPos);
-    int part = part_at(&g, x, y);
-    if (part < 0)
+    int part = part_at(&g, x, y), f = flags_of(w, bar);
+    if (part < 0 || (part == SB_LINEUP && (f & ESB_DISABLE_LTUP)) || (part == SB_LINEDOWN && (f & ESB_DISABLE_RTDN)))
         return;
     pressed_w = w; pressed_bar = bar; pressed_part = part;
     int grab = (g.vert ? y : x) - g.t0;
@@ -216,6 +229,126 @@ void sb_track(struct wnd *w, int bar, int x, int y)
 
 /* ---------------------------------------------------------------- the API */
 
+/* A SCROLLBAR control keeps its own info: the functions ask it with SBM_*
+ * messages (so a subclassed control sees them, as on Windows 98); the bars
+ * in a window's frame are done here. */
+
+static int set_info(struct wnd *w, int bar, const SCROLLINFO *si, BOOL redraw)
+{
+    SCROLLINFO *s = info(w, bar);
+    int old = s->nPos, i = bar == SB_VERT;
+    UINT m = si->fMask;
+    if (bar != SB_CTL)
+        w->sbmade = 1;
+    if (m & SIF_RANGE) { s->nMin = si->nMin; s->nMax = si->nMax; }
+    if (m & SIF_PAGE) s->nPage = si->nPage;
+    if (m & SIF_POS) s->nPos = si->nPos;
+    if ((int)s->nPage > s->nMax - s->nMin + 1) s->nPage = (UINT)imax(s->nMax - s->nMin + 1, 0);
+    int rg = range(s);
+    if (s->nPos > s->nMin + imax(rg, 0)) s->nPos = s->nMin + imax(rg, 0);
+    if (s->nPos < s->nMin) s->nPos = s->nMin;
+    int ret = m & SIF_RETPREV ? old : s->nPos;
+    /* nothing to scroll: a window's bar goes away, or with
+     * SIF_DISABLENOSCROLL its arrows are disabled; something to scroll
+     * shows it again (not for a change of the page alone) */
+    int show = -1;
+    if (m & (SIF_RANGE | SIF_PAGE | SIF_DISABLENOSCROLL)) {
+        int f = w->sbflags[i];
+        if (rg <= 0) {
+            if (m & SIF_DISABLENOSCROLL)
+                f = ESB_DISABLE_BOTH;
+            else if (bar != SB_CTL && (m & (SIF_RANGE | SIF_PAGE)))
+                show = 0;
+        } else if ((m & ~SIF_RETPREV) != SIF_PAGE) {
+            f = ESB_ENABLE_BOTH;
+            if (bar != SB_CTL)
+                show = 1;
+        }
+        w->sbflags[i] = (unsigned char)f;
+        /* a control's window follows, when it is seen and redrawn */
+        if (bar == SB_CTL && redraw && IsWindowVisible(w->h))
+            EnableWindow(w->h, f != ESB_DISABLE_BOTH);
+    }
+    HWND h = w->h;
+    if (show >= 0 && !!(w->style & (i ? WS_VSCROLL : WS_HSCROLL)) != show)
+        ShowScrollBar(h, bar, show);
+    else if (redraw)
+        sb_paint(w, bar);
+    return ret;
+}
+
+static BOOL get_info(struct wnd *w, int bar, LPSCROLLINFO si)
+{
+    if (bar != SB_CTL && !w->sbmade)
+        return FALSE;
+    SCROLLINFO *s = info(w, bar);
+    if (si->fMask & SIF_RANGE) { si->nMin = s->nMin; si->nMax = s->nMax; }
+    if (si->fMask & SIF_PAGE) si->nPage = s->nPage;
+    if (si->fMask & SIF_POS) si->nPos = s->nPos;
+    if (si->fMask & SIF_TRACKPOS)
+        si->nTrackPos = pressed_w == w && pressed_bar == bar ? s->nTrackPos : s->nPos;
+    return TRUE;
+}
+
+/* ESB_*: TRUE when the bar's state changed */
+static BOOL enable_bar(struct wnd *w, int bar, UINT f)
+{
+    f &= ESB_DISABLE_BOTH;
+    info(w, bar);
+    if (bar != SB_CTL)
+        w->sbmade = 1;
+    int i = bar == SB_VERT;
+    /* a control's window follows both arrows (its flags may have changed
+     * while it was hidden, without the window) */
+    int win = bar == SB_CTL && (f == ESB_ENABLE_BOTH || f == ESB_DISABLE_BOTH);
+    if (w->sbflags[i] == f && (!win || !IsWindowEnabled(w->h) == (f == ESB_DISABLE_BOTH)))
+        return FALSE;
+    w->sbflags[i] = (unsigned char)f;
+    if (win)
+        EnableWindow(w->h, f == ESB_ENABLE_BOTH);
+    sb_paint(w, bar);
+    return TRUE;
+}
+
+static BOOL bar_info(struct wnd *w, int bar, PSCROLLBARINFO p)
+{
+    if (!p || p->cbSize != sizeof *p)
+        return FALSE;
+    struct geo g;
+    int shown = bar_rect(w, bar, &g.r);
+    if (!shown) {                   /* where it would be */
+        if (bar == SB_VERT) rc_set(&g.r, w->cr.right, w->cr.top, w->cr.right, w->cr.bottom);
+        else rc_set(&g.r, w->cr.left, w->cr.bottom, w->cr.right, w->cr.bottom);
+    }
+    if (bar == SB_CTL && !(w->style & WS_VISIBLE))
+        shown = 0;
+    SCROLLINFO *s = info(w, bar);
+    geometry(w, bar, &g, pressed_w == w && pressed_bar == bar && pressed_part == SB_THUMBTRACK ? s->nTrackPos : s->nPos);
+    p->rcScrollBar = g.r;
+    p->dxyLineButton = g.arrow;
+    p->xyThumbTop = g.t0 - g.a0;
+    p->xyThumbBottom = g.t1 - g.a0;
+    p->reserved = 0;
+    memset(p->rgstate, 0, sizeof p->rgstate);
+    int f = flags_of(w, bar);
+    if (!shown)
+        p->rgstate[0] |= STATE_SYSTEM_INVISIBLE;
+    if (f == ESB_DISABLE_BOTH || (w->style & WS_DISABLED))
+        p->rgstate[0] |= STATE_SYSTEM_UNAVAILABLE;
+    if (f & ESB_DISABLE_LTUP)
+        p->rgstate[1] |= STATE_SYSTEM_UNAVAILABLE;
+    if (f & ESB_DISABLE_RTDN)
+        p->rgstate[5] |= STATE_SYSTEM_UNAVAILABLE;
+    if (g.t1 <= g.t0)
+        p->rgstate[2] |= STATE_SYSTEM_INVISIBLE, p->rgstate[3] |= STATE_SYSTEM_INVISIBLE, p->rgstate[4] |= STATE_SYSTEM_INVISIBLE;
+    if (pressed_w == w && pressed_bar == bar) {
+        static const unsigned char idx[] = { [SB_LINEUP] = 1, [SB_LINEDOWN] = 5, [SB_PAGEUP] = 2, [SB_PAGEDOWN] = 4, [SB_THUMBTRACK] = 3 };
+        if (pressed_part >= 0 && pressed_part <= SB_THUMBTRACK && idx[pressed_part])
+            p->rgstate[idx[pressed_part]] |= STATE_SYSTEM_PRESSED;
+    }
+    return TRUE;
+}
+
 static struct wnd *bar_window(HWND h, int bar)
 {
     struct wnd *w = W(h);
@@ -229,17 +362,9 @@ EXPORT int WINAPI SetScrollInfo(HWND h, int bar, LPCSCROLLINFO si, BOOL redraw)
     struct wnd *w = bar_window(h, bar);
     if (!w || !si)
         return 0;
-    SCROLLINFO *s = info(w, bar);
-    if (si->fMask & SIF_RANGE) { s->nMin = si->nMin; s->nMax = si->nMax; }
-    if (si->fMask & SIF_PAGE) s->nPage = si->nPage;
-    if (si->fMask & SIF_POS) s->nPos = si->nPos;
-    if ((int)s->nPage > s->nMax - s->nMin + 1) s->nPage = (UINT)imax(s->nMax - s->nMin + 1, 0);
-    int rg = range(s);
-    if (s->nPos > s->nMin + imax(rg, 0)) s->nPos = s->nMin + imax(rg, 0);
-    if (s->nPos < s->nMin) s->nPos = s->nMin;
-    if (redraw)
-        sb_paint(w, bar);
-    return s->nPos;
+    if (bar == SB_CTL)
+        return (int)SendMessageA(h, SBM_SETSCROLLINFO, redraw, (LPARAM)si);
+    return set_info(w, bar, si, redraw);
 }
 
 EXPORT BOOL WINAPI GetScrollInfo(HWND h, int bar, LPSCROLLINFO si)
@@ -247,44 +372,51 @@ EXPORT BOOL WINAPI GetScrollInfo(HWND h, int bar, LPSCROLLINFO si)
     struct wnd *w = bar_window(h, bar);
     if (!w || !si)
         return FALSE;
-    SCROLLINFO *s = info(w, bar);
-    if (si->fMask & SIF_RANGE) { si->nMin = s->nMin; si->nMax = s->nMax; }
-    if (si->fMask & SIF_PAGE) si->nPage = s->nPage;
-    if (si->fMask & SIF_POS) si->nPos = s->nPos;
-    if (si->fMask & SIF_TRACKPOS) si->nTrackPos = s->nTrackPos;
-    return TRUE;
+    if (bar == SB_CTL)
+        return (BOOL)SendMessageA(h, SBM_GETSCROLLINFO, 0, (LPARAM)si);
+    return get_info(w, bar, si);
 }
 
 EXPORT int WINAPI SetScrollPos(HWND h, int bar, int pos, BOOL redraw)
 {
-    struct wnd *w = bar_window(h, bar);
-    if (!w)
-        return 0;
-    int old = info(w, bar)->nPos;
-    SCROLLINFO si = { sizeof si, SIF_POS, 0, 0, 0, pos, 0 };
-    SetScrollInfo(h, bar, &si, redraw);
-    return old;
+    SCROLLINFO si = { sizeof si, SIF_POS | SIF_RETPREV, 0, 0, 0, pos, 0 };
+    return SetScrollInfo(h, bar, &si, redraw);
 }
 
 EXPORT int WINAPI GetScrollPos(HWND h, int bar)
 {
     struct wnd *w = bar_window(h, bar);
-    return w ? info(w, bar)->nPos : 0;
+    if (!w)
+        return 0;
+    if (bar == SB_CTL)
+        return (int)SendMessageA(h, SBM_GETPOS, 0, 0);
+    return w->sbmade ? info(w, bar)->nPos : 0;
 }
 
 EXPORT BOOL WINAPI SetScrollRange(HWND h, int bar, int lo, int hi, BOOL redraw)
 {
+    struct wnd *w = bar_window(h, bar);
+    if (!w)
+        return FALSE;
+    if (bar == SB_CTL)
+        return SendMessageA(h, redraw ? SBM_SETRANGEREDRAW : SBM_SETRANGE, lo, hi), TRUE;
     SCROLLINFO si = { sizeof si, SIF_RANGE, lo, hi, 0, 0, 0 };
-    return bar_window(h, bar) && (SetScrollInfo(h, bar, &si, redraw), TRUE);
+    set_info(w, bar, &si, redraw);
+    return TRUE;
 }
 
 EXPORT BOOL WINAPI GetScrollRange(HWND h, int bar, int *lo, int *hi)
 {
     struct wnd *w = bar_window(h, bar);
-    if (!w)
+    if (!w || !lo || !hi)
         return FALSE;
-    *lo = info(w, bar)->nMin;
-    *hi = info(w, bar)->nMax;
+    if (bar == SB_CTL)
+        return (BOOL)SendMessageA(h, SBM_GETRANGE, (WPARAM)lo, (LPARAM)hi);
+    *lo = *hi = 0;
+    if (w->sbmade) {
+        *lo = info(w, bar)->nMin;
+        *hi = info(w, bar)->nMax;
+    }
     return TRUE;
 }
 
@@ -300,14 +432,39 @@ EXPORT BOOL WINAPI ShowScrollBar(HWND h, int bar, BOOL show)
     if (ns != w->style) {
         w->style = ns;
         SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-        SendMessageA(h, WM_SIZE, SIZE_RESTORED, MAKELPARAM(w->cr.right - w->cr.left, w->cr.bottom - w->cr.top));
+        if ((w = W(h)))
+            SendMessageA(h, WM_SIZE, SIZE_RESTORED, MAKELPARAM(w->cr.right - w->cr.left, w->cr.bottom - w->cr.top));
     }
     return TRUE;
 }
 
-EXPORT BOOL WINAPI EnableScrollBar(HWND h, UINT bar, UINT arrows) { return W(h) != NULL; }
+EXPORT BOOL WINAPI EnableScrollBar(HWND h, UINT bar, UINT arrows)
+{
+    struct wnd *w = W(h);
+    if (!w || bar > SB_BOTH)
+        return FALSE;
+    if (bar == SB_CTL)
+        return (BOOL)SendMessageA(h, SBM_ENABLE_ARROWS, arrows, 0);
+    if (bar == SB_BOTH) {
+        BOOL a = enable_bar(w, SB_HORZ, arrows);
+        return enable_bar(w, SB_VERT, arrows) | a;
+    }
+    return enable_bar(w, (int)bar, arrows);
+}
 
-EXPORT BOOL WINAPI GetScrollBarInfo(HWND h, LONG id, PSCROLLBARINFO p) { return FALSE; }
+EXPORT BOOL WINAPI GetScrollBarInfo(HWND h, LONG id, PSCROLLBARINFO p)
+{
+    struct wnd *w = W(h);
+    if (!w || !p)
+        return FALSE;
+    switch (id) {
+    case OBJID_CLIENT:          /* a SCROLLBAR control (Windows 98 has no SBM_GETSCROLLBARINFO) */
+        return GetClassLongA(h, GCL_WNDPROC) == (DWORD)(ULONG_PTR)scrollbar_proc && bar_info(w, SB_CTL, p);
+    case OBJID_HSCROLL: return bar_info(w, SB_HORZ, p);
+    case OBJID_VSCROLL: return bar_info(w, SB_VERT, p);
+    }
+    return FALSE;
+}
 
 /* the SCROLLBAR control */
 LRESULT WINAPI scrollbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
@@ -331,16 +488,27 @@ LRESULT WINAPI scrollbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         sb_track(w, SB_CTL, p.x, p.y);
         return 0;
     }
-    case SBM_SETPOS: return SetScrollPos(h, SB_CTL, (int)wp, (BOOL)lp);
-    case SBM_GETPOS: return GetScrollPos(h, SB_CTL);
-    case SBM_SETRANGE: case SBM_SETRANGEREDRAW:
-        SetScrollRange(h, SB_CTL, (int)wp, (int)lp, m == SBM_SETRANGEREDRAW);
-        return 0;
-    case SBM_GETRANGE: return GetScrollRange(h, SB_CTL, (int *)wp, (int *)lp);
-    case SBM_SETSCROLLINFO: return SetScrollInfo(h, SB_CTL, (LPCSCROLLINFO)lp, (BOOL)wp);
-    case SBM_GETSCROLLINFO: return GetScrollInfo(h, SB_CTL, (LPSCROLLINFO)lp);
-    case SBM_ENABLE_ARROWS: return TRUE;
+    case SBM_SETPOS: {
+        SCROLLINFO si = { sizeof si, SIF_POS | SIF_RETPREV, 0, 0, 0, (int)wp, 0 };
+        return set_info(w, SB_CTL, &si, (BOOL)lp);
+    }
+    case SBM_GETPOS: return info(w, SB_CTL)->nPos;
+    case SBM_SETRANGE: case SBM_SETRANGEREDRAW: {
+        /* the new position if the range moved it, else 0 */
+        int old = info(w, SB_CTL)->nPos;
+        SCROLLINFO si = { sizeof si, SIF_RANGE, (int)wp, (int)lp, 0, 0, 0 };
+        set_info(w, SB_CTL, &si, m == SBM_SETRANGEREDRAW);
+        return info(w, SB_CTL)->nPos != old ? info(w, SB_CTL)->nPos : 0;
+    }
+    case SBM_GETRANGE:
+        if (wp) *(int *)wp = info(w, SB_CTL)->nMin;
+        if (lp) *(int *)lp = info(w, SB_CTL)->nMax;
+        return TRUE;
+    case SBM_SETSCROLLINFO: return lp ? set_info(w, SB_CTL, (LPCSCROLLINFO)lp, (BOOL)wp) : 0;
+    case SBM_GETSCROLLINFO: return lp ? get_info(w, SB_CTL, (LPSCROLLINFO)lp) : FALSE;
+    case SBM_ENABLE_ARROWS: return enable_bar(w, SB_CTL, (UINT)wp);
     case WM_ENABLE:
+        w->sbflags[0] = wp ? ESB_ENABLE_BOTH : ESB_DISABLE_BOTH;
         InvalidateRect(h, NULL, FALSE);
         return 0;
     }

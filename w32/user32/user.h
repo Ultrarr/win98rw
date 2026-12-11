@@ -46,6 +46,8 @@ struct wnd {
     int iconic;
     int shell;                      /* announced to the shell hook (taskbar) */
     SCROLLINFO sbi[2];              /* SB_HORZ, SB_VERT (a SCROLLBAR control uses [0]) */
+    unsigned char sbflags[2];       /* ESB_DISABLE_* of each bar */
+    unsigned char sbmade;           /* the window bars' info exists (the first Set*, as Windows 98) */
     DWORD pid;                      /* the process that made it (desktop: 0) */
     DWORD tid;                      /* its thread: gets its messages (desktop: 0) */
     HICON icon[2];                  /* WM_SETICON: ICON_SMALL, ICON_BIG */

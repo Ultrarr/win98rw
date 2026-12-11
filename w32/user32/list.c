@@ -10,6 +10,7 @@ struct lb {
     int n, cap;
     int cur, top, anchor;
     int lh, focus;
+    int vs;                         /* made with WS_VSCROLL: the bar hides and comes back */
     HFONT font;
 };
 
@@ -30,9 +31,10 @@ static int page(struct wnd *w)
 static void bars(struct wnd *w)
 {
     struct lb *l = L(w);
-    if (!(w->style & WS_VSCROLL))
+    if (!l->vs)
         return;
-    SCROLLINFO si = { sizeof si, SIF_RANGE | SIF_PAGE | SIF_POS, 0, imax(l->n - 1, 0), (UINT)page(w), l->top, 0 };
+    UINT m = SIF_RANGE | SIF_PAGE | SIF_POS | (w->style & LBS_DISABLENOSCROLL ? SIF_DISABLENOSCROLL : 0);
+    SCROLLINFO si = { sizeof si, m, 0, imax(l->n - 1, 0), (UINT)page(w), l->top, 0 };
     SetScrollInfo(w->h, SB_VERT, &si, TRUE);
 }
 
@@ -266,6 +268,7 @@ LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         w->ctl = l;
         l->cur = -1;
         l->lh = 16;
+        l->vs = (w->style & WS_VSCROLL) != 0;
         if ((w->style & (LBS_OWNERDRAWFIXED | LBS_OWNERDRAWVARIABLE)) && drawer(w)) {
             MEASUREITEMSTRUCT mi = { ODT_LISTBOX, (UINT)(u32)w->menu, 0, 0, 16, 0 };
             SendMessageA(drawer(w)->h, WM_MEASUREITEM, mi.CtlID, (LPARAM)&mi);

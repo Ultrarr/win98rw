@@ -184,7 +184,8 @@ static void update_scroll(HWND h, struct tv *t)
     int need = total > pg && !(GetWindowLongA(h, GWL_STYLE) & TVS_NOSCROLL);
     ShowScrollBar(h, SB_VERT, need);
     SCROLLINFO si = { sizeof si, SIF_ALL, 0, total - 1, (UINT)pg, t->top, 0 };
-    SetScrollInfo(h, SB_VERT, &si, TRUE);
+    if (need)       /* a range to scroll shows the bar (TVS_NOSCROLL) */
+        SetScrollInfo(h, SB_VERT, &si, TRUE);
     t->in_scroll = 0;
 }
 
