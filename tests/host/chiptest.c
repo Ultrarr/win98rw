@@ -47,7 +47,7 @@ static int fails;
 static u8 xr_index, xrs[256], gr_index, grs[256], sr_index, srs[256];
 static u8 fr_index, frs[256], mr_index, mrs[256], cr_index, crs[256];   /* C&T */
 static u8 dac_index, dac_n, dac_ext[256 * 3];   /* C&T: the DAC with XR80 bit 0 */
-void outb_(u16 p, u8 v)
+void outb(u16 p, u8 v)
 {
     if (p == 0x3C8)
         dac_index = v, dac_n = 0;
@@ -79,7 +79,7 @@ void outb_(u16 p, u8 v)
     else
         printf("chiptest: out %x\n", p), exit(1);
 }
-u8 inb_(u16 p)
+u8 inb(u16 p)
 {
     if (p == 0x3D7)
         return xrs[xr_index];

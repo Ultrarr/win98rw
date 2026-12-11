@@ -65,10 +65,10 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
-#include "../lib/portio.h"
 #pragma GCC optimize("Os")
 
 #ifndef CHIP_HOST                   /* chiptest models the ports */
+#include "../lib/portio.h"
 #endif
 
 #define BR(n) ((n) * 4u)
