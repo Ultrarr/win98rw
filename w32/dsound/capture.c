@@ -27,7 +27,9 @@ static void zfree(void *p) { if (p) HeapFree(GetProcessHeap(), 0, p); }
 struct capbuf;
 struct capdev {
     const void *const *vt;              /* IDirectSoundCapture */
-    LONG ref;
+    const void *const *vtunk;           /* IUnknown: a count of its own */
+    LONG ref, unkref;
+    LONG all;                           /* every reference, the buffer's too */
     u8 is8, inited;
     struct capbuf *buf;                 /* the one buffer (one waveIn stream) */
 };
@@ -35,7 +37,8 @@ struct capdev {
 struct capbuf {
     const void *const *vt;              /* IDirectSoundCaptureBuffer8 */
     const void *const *vtnot;           /* IDirectSoundNotify */
-    LONG ref;
+    LONG ref, notref;                   /* each interface counts on its own */
+    LONG all;                           /* the object goes when both are 0 */
     struct capdev *dev;
     WAVEFORMATEX fmt;
     u8 *mem;
@@ -138,6 +141,8 @@ static void CALLBACK on_data(HWAVEIN h, UINT msg, DWORD_PTR inst, DWORD_PTR p1, 
     unlock();
 }
 
+static ULONG dev_drop(struct capdev *d, LONG *count);
+
 static HRESULT WINAPI cb_qi(void *self, REFIID iid, void **out)
 {
     struct capbuf *b = CB(self);
@@ -151,11 +156,16 @@ static HRESULT WINAPI cb_qi(void *self, REFIID iid, void **out)
         *out = &b->vtnot;
     if (!*out)
         return E_NOINTERFACE;
-    InterlockedIncrement(&b->ref);
+    InterlockedIncrement(*out == &b->vtnot ? &b->notref : &b->ref);
+    InterlockedIncrement(&b->all);
     return S_OK;
 }
 
-static ULONG WINAPI cb_addref(void *self) { return (ULONG)InterlockedIncrement(&CB(self)->ref); }
+static ULONG WINAPI cb_addref(void *self)
+{
+    InterlockedIncrement(&CB(self)->all);
+    return (ULONG)InterlockedIncrement(&CB(self)->ref);
+}
 
 /* Stop gives back the full headers and the one being filled through
  * on_data, still counted; Reset then the empty rest */
@@ -179,11 +189,12 @@ static void halt(struct capbuf *b)
         signal_stop(b);
 }
 
-static ULONG WINAPI cb_release(void *self)
+static ULONG buf_drop(struct capbuf *b, LONG *count)
 {
-    struct capbuf *b = CB(self);
-    LONG r = InterlockedDecrement(&b->ref);
-    if (r)
+    if (*count <= 0)
+        return 0;
+    LONG r = InterlockedDecrement(count);
+    if (InterlockedDecrement(&b->all))
         return (ULONG)r;
     lock();
     halt(b);
@@ -196,9 +207,11 @@ static ULONG WINAPI cb_release(void *self)
     unlock();
     zfree(b->mem);
     zfree(b);
-    ((ULONG (WINAPI *)(void *))d->vt[2])(d);    /* the buffer held its device */
+    dev_drop(d, NULL);                  /* the buffer held its device */
     return 0;
 }
+
+static ULONG WINAPI cb_release(void *self) { return buf_drop(CB(self), &CB(self)->ref); }
 
 static HRESULT WINAPI cb_getcaps(void *self, LPDSCBCAPS c)
 {
@@ -344,8 +357,12 @@ static const void *const cbuf_vt[] = {
 };
 
 static HRESULT WINAPI cn_qi(void *self, REFIID iid, void **out) { return cb_qi(CBNOT(self), iid, out); }
-static ULONG WINAPI cn_addref(void *self) { return cb_addref(CBNOT(self)); }
-static ULONG WINAPI cn_release(void *self) { return cb_release(CBNOT(self)); }
+static ULONG WINAPI cn_addref(void *self)
+{
+    InterlockedIncrement(&CBNOT(self)->all);
+    return (ULONG)InterlockedIncrement(&CBNOT(self)->notref);
+}
+static ULONG WINAPI cn_release(void *self) { return buf_drop(CBNOT(self), &CBNOT(self)->notref); }
 static HRESULT WINAPI cn_set(void *self, DWORD n, LPCDSBPOSITIONNOTIFY p)
 {
     struct capbuf *b = CBNOT(self);
@@ -369,29 +386,54 @@ static const void *const cnot_vt[] = { cn_qi, cn_addref, cn_release, cn_set };
 /* ------------------------------------------------------ the device */
 
 #define CD(p) ((struct capdev *)(p))
+#define CDUNK(p) ((struct capdev *)((char *)(p) - __builtin_offsetof(struct capdev, vtunk)))
+
+static ULONG dev_drop(struct capdev *d, LONG *count)
+{
+    LONG r = 0;
+    if (count) {
+        if (*count <= 0)
+            return 0;
+        r = InterlockedDecrement(count);
+    }
+    if (!InterlockedDecrement(&d->all))
+        zfree(d);
+    return (ULONG)r;
+}
 
 static HRESULT WINAPI cd_qi(void *self, REFIID iid, void **out)
 {
+    struct capdev *d = CD(self);
     if (!out)
         return E_POINTER;
     *out = NULL;
-    if (!same(iid, &IID_IUnknown__) && !same(iid, &IID_IDirectSoundCapture))
+    if (same(iid, &IID_IUnknown__)) {
+        *out = &d->vtunk;
+        InterlockedIncrement(&d->unkref);
+    } else if (same(iid, &IID_IDirectSoundCapture)) {
+        *out = self;
+        InterlockedIncrement(&d->ref);
+    } else
         return E_NOINTERFACE;
-    *out = self;
-    InterlockedIncrement(&CD(self)->ref);
+    InterlockedIncrement(&d->all);
     return S_OK;
 }
 
-static ULONG WINAPI cd_addref(void *self) { return (ULONG)InterlockedIncrement(&CD(self)->ref); }
-static ULONG WINAPI cd_release(void *self)
+static ULONG WINAPI cd_addref(void *self)
 {
-    struct capdev *d = CD(self);
-    LONG r = InterlockedDecrement(&d->ref);
-    if (r)
-        return (ULONG)r;
-    zfree(d);
-    return 0;
+    InterlockedIncrement(&CD(self)->all);
+    return (ULONG)InterlockedIncrement(&CD(self)->ref);
 }
+static ULONG WINAPI cd_release(void *self) { return dev_drop(CD(self), &CD(self)->ref); }
+
+static HRESULT WINAPI cu_qi(void *self, REFIID iid, void **out) { return cd_qi(CDUNK(self), iid, out); }
+static ULONG WINAPI cu_addref(void *self)
+{
+    InterlockedIncrement(&CDUNK(self)->all);
+    return (ULONG)InterlockedIncrement(&CDUNK(self)->unkref);
+}
+static ULONG WINAPI cu_release(void *self) { return dev_drop(CDUNK(self), &CDUNK(self)->unkref); }
+static const void *const cunk_vt[] = { cu_qi, cu_addref, cu_release };
 
 static int fmt_ok(const WAVEFORMATEX *f)
 {
@@ -406,9 +448,9 @@ static HRESULT WINAPI cd_create(void *self, LPCDSCBUFFERDESC desc, LPDIRECTSOUND
     struct capdev *d = CD(self);
     if (!out)
         return DSERR_INVALIDPARAM;
-    *out = NULL;
     if (outer)
-        return DSERR_NOAGGREGATION;
+        return DSERR_NOAGGREGATION;     /* *out stays as it was, as in Win98 */
+    *out = NULL;
     if (!d->inited)
         return DSERR_UNINITIALIZED;
     if (!desc || (desc->dwSize != sizeof(DSCBUFFERDESC) && desc->dwSize != sizeof(DSCBUFFERDESC1)) ||
@@ -431,6 +473,7 @@ static HRESULT WINAPI cd_create(void *self, LPCDSCBUFFERDESC desc, LPDIRECTSOUND
     b->vt = cbuf_vt;
     b->vtnot = cnot_vt;
     b->ref = 1;
+    b->all = 1;
     b->dev = d;
     memcpy(&b->fmt, f, sizeof(PCMWAVEFORMAT));
     b->fmt.wFormatTag = WAVE_FORMAT_PCM;
@@ -458,7 +501,7 @@ static HRESULT WINAPI cd_create(void *self, LPCDSCBUFFERDESC desc, LPDIRECTSOUND
         waveInPrepareHeader(b->wi, &b->hdr[i], sizeof b->hdr[i]);
     }
     d->buf = b;
-    InterlockedIncrement(&d->ref);      /* the buffer keeps its device */
+    InterlockedIncrement(&d->all);      /* the buffer keeps its device */
     *out = (LPDIRECTSOUNDCAPTUREBUFFER)b;
     return DS_OK;
 }
@@ -503,7 +546,9 @@ static struct capdev *new_cap(int is8)
     struct capdev *d = zalloc(sizeof *d);
     if (d) {
         d->vt = cdev_vt;
+        d->vtunk = cunk_vt;
         d->ref = 1;
+        d->all = 1;
         d->is8 = (u8)is8;
     }
     return d;
@@ -513,9 +558,9 @@ static HRESULT cap_create(LPCGUID g, void **out, LPUNKNOWN outer, int is8)
 {
     if (!out)
         return DSERR_INVALIDPARAM;
-    *out = NULL;
     if (outer)
-        return DSERR_NOAGGREGATION;
+        return DSERR_NOAGGREGATION;     /* *out stays as it was */
+    *out = NULL;
     struct capdev *d = new_cap(is8);
     if (!d)
         return DSERR_OUTOFMEMORY;

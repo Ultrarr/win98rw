@@ -530,6 +530,8 @@ static void dev_destroy(struct device *d)
     mem_free(d->beg_v);
     mem_free(d->beg_i);
     IUnknown_Release(d->target);
+    if (d->asked)
+        IUnknown_Release(d->asked);
     IUnknown_Release(d->d3d_iface);
     mem_free(d);
 }
@@ -671,8 +673,20 @@ static HRESULT set_target(struct device *d, IUnknown *surf)
     LPDDRAWI_DDRAWSURFACE_LCL l = dd_lcl(surf);
     if (!l)
         return DDERR_INVALIDPARAMS;
-    if (!target_ok(surf, l, d->ver))
+    if (!target_ok(surf, l, d->ver)) {
+        /* Windows takes the reference all the same and GetRenderTarget
+         * answers the surface (a program releases it as often as Wine's
+         * test does); drawing stays on the last good target */
+        IUnknown_AddRef(surf);
+        if (d->asked)
+            IUnknown_Release(d->asked);
+        d->asked = surf;
         return DDERR_INVALIDPIXELFORMAT;
+    }
+    if (d->asked) {
+        IUnknown_Release(d->asked);
+        d->asked = NULL;
+    }
     pipe_flush(d, NULL, 0, 0);
     IUnknown_AddRef(surf);
     IUnknown_Release(d->target);
@@ -700,7 +714,7 @@ static HRESULT WINAPI d_GetRenderTarget(void *This, IUnknown **out)
     struct device *d = DEV(This);
     if (!out)
         return DDERR_INVALIDPARAMS;
-    *out = d->target;
+    *out = d->asked ? d->asked : d->target;
     IUnknown_AddRef(*out);
     return D3D_OK;
 }

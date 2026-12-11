@@ -165,12 +165,8 @@ static void unlink_buf(struct dsbuf *b)
         d->primary = NULL;
 }
 
-static ULONG WINAPI b_release_u(void *self)
+static void free_buf(struct dsbuf *b)
 {
-    struct dsbuf *b = BUF(self);
-    LONG r = InterlockedDecrement(&b->ref);
-    if (r > 0)
-        return (ULONG)r;
     struct dsdev *d = b->dev;
     unlink_buf(b);
     if (b->data && --b->data->ref <= 0) {
@@ -179,6 +175,21 @@ static ULONG WINAPI b_release_u(void *self)
     }
     zfree(b);
     dev_release_check(d);
+}
+
+static ULONG WINAPI b_release_u(void *self)
+{
+    struct dsbuf *b = BUF(self);
+    if (b->ref <= 0)
+        return 0;
+    LONG r = InterlockedDecrement(&b->ref);
+    if (r > 0)
+        return (ULONG)r;
+    /* the primary buffer stays with its device, which gives it out again
+     * (a program may AddRef it after its last Release, as on Windows) */
+    if (b->primary && b->dev->all > 0)
+        return 0;
+    free_buf(b);
     return 0;
 }
 static ULONG WINAPI b_release(void *self)
@@ -746,42 +757,71 @@ static HRESULT WINAPI d_qi(void *self, REFIID iid, void **out)
     if (!out)
         return E_POINTER;
     *out = NULL;
-    if (same(iid, &IID_IUnknown_) || same(iid, &IID_IDirectSound) || (same(iid, &IID_IDirectSound8) && d->is8)) {
+    if (same(iid, &IID_IUnknown_)) {     /* a count of its own, as on Windows */
+        InterlockedIncrement(&d->unkref);
+        *out = &d->vtunk;
+    } else if (same(iid, &IID_IDirectSound) || (same(iid, &IID_IDirectSound8) && d->is8)) {
         InterlockedIncrement(&d->ref);
         *out = d;
-        return S_OK;
-    }
-    return E_NOINTERFACE;
+    } else
+        return E_NOINTERFACE;
+    InterlockedIncrement(&d->all);
+    return S_OK;
 }
 
-static ULONG WINAPI d_addref(void *self) { return (ULONG)InterlockedIncrement(&DEV(self)->ref); }
+static ULONG WINAPI d_addref(void *self)
+{
+    InterlockedIncrement(&DEV(self)->all);
+    return (ULONG)InterlockedIncrement(&DEV(self)->ref);
+}
 
 static void dev_release_check(struct dsdev *d)
 {
-    if (d->ref <= 0 && !d->bufs)
+    if (d->all <= 0 && !d->bufs)
         zfree(d);
 }
 
-static ULONG WINAPI d_release_u(void *self)
+/* one of the counts goes down; the last reference closes the card */
+static ULONG dev_drop(struct dsdev *d, LONG *count)
 {
-    struct dsdev *d = DEV(self);
-    LONG r = InterlockedDecrement(&d->ref);
-    if (r > 0)
+    if (*count <= 0)
+        return 0;
+    LONG r = InterlockedDecrement(count);
+    if (InterlockedDecrement(&d->all) > 0)
         return (ULONG)r;
     /* the buffers the program still holds stop working (DSERR_BUFFERLOST) */
     for (struct dsbuf *b = d->bufs; b; b = b->next)
         b->playing = 0;
     close_card(d);
-    dev_release_check(d);
-    return 0;
+    if (d->primary && d->primary->ref <= 0)
+        free_buf(d->primary);           /* which frees d when no buffer is left */
+    else
+        dev_release_check(d);
+    return (ULONG)r;
 }
 static ULONG WINAPI d_release(void *self)
 {
     ds_lock();
-    ULONG r = d_release_u(self);
+    ULONG r = dev_drop(DEV(self), &DEV(self)->ref);
     ds_unlock();
     return r;
 }
+
+#define DEVUNK(p) ((struct dsdev *)((char *)(p) - __builtin_offsetof(struct dsdev, vtunk)))
+static HRESULT WINAPI du_qi(void *self, REFIID iid, void **out) { return d_qi(DEVUNK(self), iid, out); }
+static ULONG WINAPI du_addref(void *self)
+{
+    InterlockedIncrement(&DEVUNK(self)->all);
+    return (ULONG)InterlockedIncrement(&DEVUNK(self)->unkref);
+}
+static ULONG WINAPI du_release(void *self)
+{
+    ds_lock();
+    ULONG r = dev_drop(DEVUNK(self), &DEVUNK(self)->unkref);
+    ds_unlock();
+    return r;
+}
+static const void *const devunk_vt[] = { du_qi, du_addref, du_release };
 
 static struct dsbuf *new_buf(struct dsdev *d, DWORD flags)
 {
@@ -1033,7 +1073,9 @@ static struct dsdev *new_dev(int is8)
     struct dsdev *d = zalloc(sizeof *d);
     if (d) {
         d->vt = dev_vt;
+        d->vtunk = devunk_vt;
         d->ref = 1;
+        d->all = 1;
         d->is8 = (u8)is8;
         d->level = DSSCL_NORMAL;
     }

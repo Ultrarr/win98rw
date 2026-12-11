@@ -2041,11 +2041,99 @@ EXPORT HANDLE WINAPI W98RW_SharedHeap(void)
     return h;
 }
 
+static struct blk *blk_of(LPCVOID p) { return p ? (struct blk *)p - 1 : NULL; }
+
+#ifdef K32_HEAPCHECK
+/* debugging (docs/TESTING.md, "Heap damage"): every block has at least
+ * 16 bytes of slack after what was asked, filled with FDh but for the
+ * last 4 (the caller); a freed block's body is FEh after the freeing and
+ * the allocating caller; heap calls check the links and guards (and every
+ * 32nd the freed bodies), and the first damage found is logged */
+static int hc_told;
+static void hc_fill(struct blk *b, u32 caller)
+{
+    u8 *p = (u8 *)(b + 1);
+    for (u32 i = b->used; i + 4 < b->size; i++)
+        p[i] = 0xFD;
+    *(u32 *)(p + b->size - 4) = caller;
+}
+static void hc_bad(struct heap *hp, struct blk *b, const char *what, u32 caller)
+{
+    if (hc_told++)
+        return;
+    u32 made = !((u32)b & 15) && b->size >= 16 && b->size < 0x10000000 ? *(u32 *)((u8 *)(b + 1) + b->size - 4) : 0;
+    klog("heapcheck: heap %x block %x (size %x used %x next %x prev %x, made at %x): %s; found at call from %x\n",
+         (u32)hp, (u32)b, b->size, b->used, (u32)b->next, (u32)b->prev, made, what, caller);
+    const u32 *w = (const u32 *)b - 8;
+    klog("heapcheck: before: %x %x %x %x %x %x %x %x\n", w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+}
+/* a free block's body: the freeing caller, the allocating one, then FEh
+ * (or 0: memory committed since) up to what is committed */
+static int hc_free_ok(const struct blk *b)
+{
+    const u8 *p = (const u8 *)(b + 1);
+    u32 have = blk_have(b);
+    for (u32 i = 8; i < have; i++)
+        if (p[i] != 0xFE && p[i] != 0)
+            return (int)i;
+    return 0;
+}
+static u32 hc_calls;
+static void hc_check(struct heap *hp, u32 caller)
+{
+    if (hc_told)
+        return;
+    int frees = !(++hc_calls & 31);
+    u32 steps = 0;
+    for (struct blk *b = hp->first, *pv = NULL; b; pv = b, b = b->next) {
+        if (++steps > 1000000) { hc_bad(hp, b, "list loops", caller); return; }
+        if (((u32)b & 15) || b->prev != pv || ((u32)b->next & 15)) { hc_bad(hp, b, "links", caller); return; }
+        if (b->next && (u32)b->next < (u32)b && b->next->prev != b) { hc_bad(hp, b, "next's prev", caller); return; }
+        if (blk_free(b)) {
+            int at = frees && blk_have(b) > 8 ? hc_free_ok(b) : 0;
+            if (at) {
+                klog("heapcheck: freed block %x written at +%x after it was freed (by %x; made at %x)\n",
+                     (u32)b, at, *(u32 *)(b + 1), *((u32 *)(b + 1) + 1));
+                hc_bad(hp, b, "use after free", caller);
+                return;
+            }
+            continue;
+        }
+        if (b->used > b->size || b->size - b->used < 16) { hc_bad(hp, b, "used/size", caller); return; }
+        const u8 *p = (const u8 *)(b + 1);
+        for (u32 i = b->used; i + 4 < b->size; i++)
+            if (p[i] != 0xFD) {
+                hc_bad(hp, b, "written past its end", caller);
+                return;
+            }
+    }
+}
+#endif
+
 EXPORT LPVOID WINAPI HeapAlloc(HANDLE h, DWORD flags, SIZE_T n)
 {
+#ifdef K32_HEAPCHECK
+    struct heap *hcp = heap_of(h);
+    if (!hcp)
+        return NULL;
+    hc_check(hcp, (u32)__builtin_return_address(0));
+    void *heap_alloc(struct heap *hp, DWORD flags, SIZE_T n, SIZE_T ask);
+    u8 *r = heap_alloc(hcp, flags, n + 20, n);
+    if (r) {
+        struct blk *b = blk_of(r);
+        b->used = n ? n : 1;
+        hc_fill(b, (u32)__builtin_return_address(0));
+    }
+    return r;
+}
+void *heap_alloc(struct heap *hp, DWORD flags, SIZE_T n, SIZE_T ask)
+{
+    (void)ask;
+#else
     struct heap *hp = heap_of(h);
     if (!hp)
         return NULL;
+#endif
     u32 need = (n + 15) & ~15u;
     if (!need)
         need = 16;
@@ -2059,7 +2147,7 @@ EXPORT LPVOID WINAPI HeapAlloc(HANDLE h, DWORD flags, SIZE_T n)
             /* a block list that loops (a program wrote over a header):
              * say so and fail, rather than spin in here for ever */
             if (++steps == 2000000) {
-                dbg("HeapAlloc: heap %x (%s) is damaged: its block list loops at %x\n", (u32)hp,
+                klog("HeapAlloc: heap %x (%s) is damaged: its block list loops at %x\n", (u32)hp,
                     hp == (struct heap *)proc_heap ? "process" : (hp->flags & HEAP_SHARED_) ? "shared" : "own",
                     (u32)b);
                 break;
@@ -2109,7 +2197,6 @@ EXPORT LPVOID WINAPI HeapAlloc(HANDLE h, DWORD flags, SIZE_T n)
     return NULL;
 }
 
-static struct blk *blk_of(LPCVOID p) { return p ? (struct blk *)p - 1 : NULL; }
 
 /* a block we handed out: blocks are 16-byte aligned and linked to aligned
  * neighbours. Programs pass other pointers (Windows fails the call, it
@@ -2132,6 +2219,16 @@ EXPORT BOOL WINAPI HeapFree(HANDLE h, DWORD flags, LPVOID p)
         SETERR(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
+#ifdef K32_HEAPCHECK
+    hc_check(heap_of(h), (u32)__builtin_return_address(0));
+    {
+        u8 *bp = (u8 *)(b + 1);
+        u32 made = *(u32 *)(bp + b->size - 4);
+        memset(bp, 0xFE, b->size);
+        ((u32 *)bp)[0] = (u32)__builtin_return_address(0);
+        ((u32 *)bp)[1] = made;
+    }
+#endif
     b->used = BLK_FREE | b->size;       /* its body stays committed */
     /* merge with free neighbours that are adjacent in memory */
     if (b->next && blk_free(b->next) && (u8 *)(b + 1) + b->size == (u8 *)b->next) {
@@ -2141,6 +2238,12 @@ EXPORT BOOL WINAPI HeapFree(HANDLE h, DWORD flags, LPVOID p)
         b->next = n->next;
         if (n->next)
             n->next->prev = b;
+#ifdef K32_HEAPCHECK
+        {
+            u32 nh = blk_have(n);
+            memset(n, 0xFE, sizeof *n + (nh >= 8 ? 8 : 0));    /* its header and notes */
+        }
+#endif
     }
     if (b->prev && blk_free(b->prev) && (u8 *)(b->prev + 1) + b->prev->size == (u8 *)b) {
         struct blk *pv = b->prev;
@@ -2150,6 +2253,9 @@ EXPORT BOOL WINAPI HeapFree(HANDLE h, DWORD flags, LPVOID p)
         pv->next = b->next;
         if (b->next)
             b->next->prev = pv;
+#ifdef K32_HEAPCHECK
+        memset((u8 *)b, 0xFE, sizeof *b + 8);
+#endif
     }
     return TRUE;
 }
@@ -2167,7 +2273,19 @@ EXPORT LPVOID WINAPI HeapReAlloc(HANDLE h, DWORD flags, LPVOID p, SIZE_T n)
         return HeapAlloc(h, flags, n);
     struct blk *b = blk_of(p);
     u32 old = b->used;
+#ifdef K32_HEAPCHECK
+    hc_check(heap_of(h), (u32)__builtin_return_address(0));
+    if (n + 20 <= b->size) {
+        if ((flags & HEAP_ZERO_MEMORY) && n > old)
+            memset((u8 *)p + old, 0, n - old);
+        b->used = n ? n : 1;
+        hc_fill(b, (u32)__builtin_return_address(0));
+        return p;
+    }
+    if (0) {
+#else
     if (n <= b->size) {
+#endif
         if ((flags & HEAP_ZERO_MEMORY) && n > old)
             memset((u8 *)p + old, 0, n - old);
         b->used = n ? n : 1;

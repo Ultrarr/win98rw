@@ -132,6 +132,7 @@ struct d3d {
     IUnknown *dd;                       /* the DirectDraw interface we hold */
     void **slot;                        /* DDRAW's pointer to us */
     int dd_gone;
+    int v7;                             /* made for IDirectDraw7 */
 };
 struct d3d *d3d_from(void *iface, int *ver);
 void *d3d_iface(struct d3d *d, int ver);
@@ -257,6 +258,7 @@ struct device {
     const struct d3d_driver *drv;
     ULONG_PTR ctx;                      /* the driver's context */
     IUnknown *target;                   /* render target, the interface we hold */
+    IUnknown *asked;                    /* a target SetRenderTarget refused: held, and what GetRenderTarget answers */
     LPDDRAWI_DDRAWSURFACE_LCL rt, zb;
     IUnknown *zbuf;                     /* its attached z-buffer (no reference) */
     int in_scene;

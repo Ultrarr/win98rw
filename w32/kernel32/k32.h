@@ -45,6 +45,7 @@ static inline u16 xb_off(const void *p) { return (u16)((u32)p - ((u32)boot.rmseg
 
 int rm_int(u8 vec, struct rm *r);           /* 0 or -1 if the call failed */
 int dos(struct rm *r);                      /* INT 21h; returns CF */
+void klog(const char *fmt, ...);            /* QEMU debug console, always */
 void dbg(const char *fmt, ...);             /* QEMU debug console when tracing */
 int k32_probe_copy(void *dst, const void *src, u32 n);   /* exc.c: 1 if a page faulted */
 void note(const char *fmt, ...);            /* debug console and stderr, always */

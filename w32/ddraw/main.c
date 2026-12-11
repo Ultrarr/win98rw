@@ -269,6 +269,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
         ovl_hide_all();                 /* and no overlay of its left on the screen */
         for (struct ddraw *d = all_dd; d; d = d->next)
             dd_restore_mode(d);
+        dd_unhook_all();
         if (hal_name())
             dbgout("ddraw: %s did %u copies and %u fills\n", hal_name(), hal_blts, hal_fills);
     }

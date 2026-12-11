@@ -353,7 +353,9 @@ static void check_capture(void)
     LPDIRECTSOUNDCAPTUREBUFFER8 b8 = NULL;
     CHECK(94, IDirectSoundCaptureBuffer_QueryInterface(b, &IID_IDirectSoundCaptureBuffer8, (void **)&b8) == E_NOINTERFACE,
           "IDirectSoundCaptureBuffer8 from a DirectSound 7 capture device");
-    CHECK(95, IDirectSoundCapture_Release(c) == 1, "Release of the capture device while its buffer lives");
+    /* the count answered is the interface's own; the buffer still holds the device */
+    CHECK(95, IDirectSoundCapture_Release(c) == 0, "Release of the capture device while its buffer lives");
+    OK(95, IDirectSoundCaptureBuffer_GetCaps(b, &bc), "the capture buffer after its device's Release");
     CHECK(95, IDirectSoundCaptureBuffer_Release(b) == 0, "Release of the capture buffer");
     /* the class factory, as CoCreateInstance uses it */
     typedef HRESULT (WINAPI *gco_fn)(REFCLSID, REFIID, LPVOID *);
