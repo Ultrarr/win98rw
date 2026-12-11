@@ -40,4 +40,5 @@ typedef int (WINAPI *w98tt_glyph_t)(void *face, int ppem, int flags, unsigned co
 typedef int (WINAPI *w98tt_outline_t)(void *face, int ppem, int flags, unsigned code, struct w98tt_outline *o);
 typedef void (WINAPI *w98tt_hold_t)(void *face, int on);   /* keep the file open across calls (one process) */
 typedef int (WINAPI *w98tt_kern_t)(void *face, int ppem, unsigned left, unsigned right);   /* pixels */
+typedef unsigned (WINAPI *w98tt_index_t)(void *face, int flags, unsigned code);   /* the glyph index of a character, 0: none */
 #endif

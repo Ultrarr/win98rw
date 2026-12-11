@@ -291,6 +291,15 @@ void __stdcall start(void)
           head[12] == 0x5F && head[13] == 0x0F && head[14] == 0x3C && head[15] == 0xF5, "GetFontData head");
     ABC abc;
     CHECK(28, GetCharABCWidthsA(dc, 'O', 'O', &abc) && abc.abcA + (int)abc.abcB + abc.abcC == wo, "ABC widths");
+    /* the kerning pairs of the font's 'kern' table, at its size */
+    static KERNINGPAIR kp[4096];
+    DWORD nk = GetKerningPairsA(dc, 0, NULL), neg = 0, odd = 0;
+    DWORD got = nk && nk <= 4096 ? GetKerningPairsA(dc, nk, kp) : 0;
+    for (DWORD i = 0; i < got; i++) {
+        neg += kp[i].iKernAmount < 0;
+        odd += kp[i].wFirst > 255 || kp[i].wSecond > 255 || kp[i].iKernAmount < -40 || kp[i].iKernAmount > 40;
+    }
+    CHECK(34, nk > 100 && got == nk && neg && !odd && GetKerningPairsA(dc, 5, kp) == 5, "GetKerningPairs");
     styles = 0;
     EnumFontFamiliesA(dc, "Liberation Sans", style_cb, 0);
     CHECK(29, styles == 4, "the four styles of Liberation Sans");
@@ -317,6 +326,7 @@ void __stdcall start(void)
     SelectObject(dc, font("Terminal", 16, FW_NORMAL, 0, OEM_CHARSET));
     GetTextMetricsA(dc, &tm);
     CHECK(33, !(tm.tmPitchAndFamily & TMPF_TRUETYPE) && tm.tmCharSet == OEM_CHARSET, "Terminal stays raster");
+    CHECK(35, GetKerningPairsA(dc, 0, NULL) == 0, "a raster font has no kerning pairs");
 
     /* many sizes: the glyph memory stays within its budget */
     for (int h = 8; h < 72; h++) {
