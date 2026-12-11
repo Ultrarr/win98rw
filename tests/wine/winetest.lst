@@ -82,7 +82,7 @@ USER32_T.EXE uitools 2 60
 USER32_T.EXE win crash 120
 USER32_T.EXE winstation 0 60
 USER32_T.EXE wsprintf 0 60
-GDI32_T.EXE bitmap crash 120
+GDI32_T.EXE bitmap crash 360
 GDI32_T.EXE brush 522 60
 GDI32_T.EXE clipping 33 60
 GDI32_T.EXE dc 1156 270

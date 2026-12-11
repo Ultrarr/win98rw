@@ -215,6 +215,19 @@ EXPORT HBITMAP WINAPI CreateDIBSection(HDC h, const BITMAPINFO *bmi, UINT usage,
     struct surf *s = surf_new(t.w, t.h, t.bpp, t.bpp <= 8 ? t.pal : NULL, t.npal);
     if (!s)
         return NULL;
+    /* the bits in whole pages, as Windows gives them (memory of its own):
+     * a program that writes a little past the end of its DIB, as Wine's
+     * tests do, writes into the rest of its page and not into the heap */
+    u32 len = (u32)(s->pitch * s->h), pages = (len + 0xFFF) & ~0xFFFu;
+    if (pages != len) {
+        u8 *nb = mem_alloc(pages);
+        if (!nb) {
+            surf_free(s);
+            return NULL;
+        }
+        mem_free(s->bits);
+        s->bits = nb;
+    }
     s->is_dib = 1;
     s->pal_is_screen = 0;
     if (t.bpp <= 8) { s->npal = t.npal; memcpy(s->pal, t.pal, sizeof t.pal); }
