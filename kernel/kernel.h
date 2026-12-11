@@ -572,20 +572,33 @@ int kio_probe_end(struct regs *r, u32 tries);
             break;                                                  \
         }                                                           \
         for (u32 kio_t_ = 0;; kio_t_++) {                           \
-            kio_probe_begin();                                      \
+            kio_missing.n = 0;                                      \
+            kio_probing = 1;                                        \
             call;                                                   \
+            kio_probing = 0;                                        \
+            if (!kio_missing.n)                                     \
+                break;              /* all there: it was the call */ \
             int kio_k_ = kio_probe_end(r, kio_t_);                  \
             if (kio_k_ == KIO_SWITCHED)                             \
                 ret;                                                \
             if (kio_k_ == KIO_AGAIN)                                \
                 continue;                                           \
-            if (kio_missed())                                       \
-                call;                                               \
+            call;                   /* the old way */               \
             break;                                                  \
         }                                                           \
     } while (0)
-int kio_missed(void);                       /* the last probe noted a miss */
-int kio_point(void);                        /* a call that is its own probe is about to change things: 1 stop (a miss) */
+extern struct kio_run { u32 dev, n; u64 lba; } kio_missing;
+/* KIO_TRY: the call read everything it needs and now changes things: it
+ * goes on for real (0), or stops before any change after a miss (1) */
+static inline int kio_point(void)
+{
+    if (!kio_probing)
+        return 0;
+    if (kio_missing.n)
+        return 1;
+    kio_probing = 0;
+    return 0;
+}
 void kio_miss(u32 dev, u64 lba, u32 n);     /* during a probe: not there */
 int kio_has(u32 dev, u64 lba, u32 n);       /* a slot holds them */
 const u8 *kio_sector(u32 dev, u64 lba);     /* the sector in a slot, NULL */
