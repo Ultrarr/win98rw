@@ -1928,6 +1928,11 @@ struct blk { u32 size; u32 used; struct blk *next, *prev; };  /* size without he
 struct heap {                       /* at the start of a page of its own */
     u32 magic, flags;
     struct blk *first;
+    /* where HeapAlloc's first-fit search starts: no block before it in
+     * the list is free (NULL: from the first). Blocks that live as long as
+     * the system (windows, DCs, bitmaps in the shared heap) are not walked
+     * again on every allocation. */
+    struct blk *ff;
     u32 handle;                     /* of this page */
     u32 narenas, arenas[];          /* the arenas' handles, for HeapDestroy */
 };
@@ -1976,6 +1981,7 @@ static struct blk *arena_new(struct heap *hp, u32 need)
     if (hp->first)
         hp->first->prev = b;
     hp->first = b;
+    hp->ff = NULL;                /* a free block at the head */
     return b;
 }
 
@@ -2001,6 +2007,7 @@ EXPORT HANDLE WINAPI HeapCreate(DWORD flags, SIZE_T init, SIZE_T max)
     hp->magic = HEAP_MAGIC;
     hp->flags = flags;
     hp->first = NULL;
+    hp->ff = NULL;
     hp->handle = h;
     hp->narenas = 0;
     return (HANDLE)hp;
@@ -2055,7 +2062,13 @@ EXPORT LPVOID WINAPI HeapAlloc(HANDLE h, DWORD flags, SIZE_T n)
     }
     u32 steps = 0;
     for (int pass = 0; pass < 2; pass++) {
-        for (struct blk *b = hp->first; b; b = b->next) {
+        int seen_free = 0;
+        /* a start that is no longer in the list (a block freed with
+         * another heap's handle merged it away): from the first */
+        struct blk *st = hp->ff;
+        if (st && (st->prev ? st->prev->next != st : hp->first != st))
+            st = NULL;
+        for (struct blk *b = st ? st : hp->first; b; b = b->next) {
             /* a block list that loops (a program wrote over a header):
              * say so and fail, rather than spin in here for ever */
             if (++steps == 2000000) {
@@ -2064,7 +2077,13 @@ EXPORT LPVOID WINAPI HeapAlloc(HANDLE h, DWORD flags, SIZE_T n)
                     (u32)b);
                 break;
             }
-            if (!blk_free(b) || b->size < need)
+            if (!blk_free(b))
+                continue;
+            if (!seen_free) {
+                seen_free = 1;
+                hp->ff = b;             /* every block before it is in use */
+            }
+            if (b->size < need)
                 continue;
             int split = b->size >= need + sizeof *b + 32;
             /* what must be committed: the body, or the part handed out
@@ -2133,9 +2152,16 @@ EXPORT BOOL WINAPI HeapFree(HANDLE h, DWORD flags, LPVOID p)
         return FALSE;
     }
     b->used = BLK_FREE | b->size;       /* its body stays committed */
+    struct heap *hp = (struct heap *)h;
+    /* the search's start stays before every free block: within one arena
+     * the list is in address order; with several, start from the first */
+    if (hp->ff && (b < hp->ff || hp->narenas > 1))
+        hp->ff = NULL;
     /* merge with free neighbours that are adjacent in memory */
     if (b->next && blk_free(b->next) && (u8 *)(b + 1) + b->size == (u8 *)b->next) {
         struct blk *n = b->next;
+        if (hp->ff == n)
+            hp->ff = b;
         b->used += sizeof *n + blk_have(n);
         b->size += n->size + sizeof *n;
         b->next = n->next;
@@ -2144,6 +2170,8 @@ EXPORT BOOL WINAPI HeapFree(HANDLE h, DWORD flags, LPVOID p)
     }
     if (b->prev && blk_free(b->prev) && (u8 *)(b->prev + 1) + b->prev->size == (u8 *)b) {
         struct blk *pv = b->prev;
+        if (hp->ff == b)
+            hp->ff = pv;
         if (blk_have(pv) == pv->size)
             pv->used += sizeof *b + blk_have(b);
         pv->size += b->size + sizeof *b;

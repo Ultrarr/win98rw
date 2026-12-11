@@ -305,6 +305,9 @@ u32 px_color(struct surf *s, COLORREF c);
 COLORREF px_rgb(struct surf *s, u32 v);
 u32 px_get(struct surf *s, int x, int y);
 void px_put(struct surf *s, int x, int y, u32 v);
+#define ROW_CHUNK 128               /* pixels per call of the row helpers */
+void src_pixels(struct surf *s, int sy, int sx, int n, const u32 *map, u32 *out);  /* map: for <= 8 bpp, or NULL */
+void px_row_put(struct surf *d, int y, int x, int n, const u32 *v);
 void fill_span(struct dc *d, int x0, int x1, int y, u32 v, int rop2);
 void fill_rect(struct dc *d, const RECT *r, u32 v, int rop2);
 void brush_rect(struct dc *d, const RECT *r, HBRUSH b, DWORD rop);   /* rop: ternary, with D and P */
@@ -346,11 +349,22 @@ static inline int dwx(struct dc *d, int w) { return d->wex == d->vex ? w : mdiv(
 static inline int dwy(struct dc *d, int h) { return d->wey == d->vey ? h : mdiv(h, d->wey, d->vey); }
 static inline int scaled(struct dc *d) { return d->wex != d->vex || d->wey != d->vey; }
 /* a logical rectangle in device units of the surface, ordered */
-static inline void lrect(struct dc *d, RECT *r, int l, int t, int ri, int b)
+static __attribute__((noinline, unused)) void lrect_scaled(struct dc *d, RECT *r, int l, int t, int ri, int b)
 {
     int L = lx(d, l), T = ly(d, t), R = lx(d, ri), B = ly(d, b);
     r->left = L < R ? L : R; r->right = L < R ? R : L;
     r->top = T < B ? T : B; r->bottom = T < B ? B : T;
+}
+static inline __attribute__((always_inline)) void lrect(struct dc *d, RECT *r, int l, int t, int ri, int b)
+{
+    if (scaled(d)) {
+        lrect_scaled(d, r, l, t, ri, b);
+        return;
+    }
+    /* MM_TEXT and the like: an offset */
+    int ox = d->vp_x - d->win_x + d->org_x, oy = d->vp_y - d->win_y + d->org_y;
+    r->left = (l < ri ? l : ri) + ox; r->right = (l < ri ? ri : l) + ox;
+    r->top = (t < b ? t : b) + oy; r->bottom = (t < b ? b : t) + oy;
 }
 
 /* DIBs (dib.c) */

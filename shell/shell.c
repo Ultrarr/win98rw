@@ -790,9 +790,9 @@ static HICON task_icon(HWND w)
     }
     DWORD_PTR r = 0;
     HICON h = NULL;
-    if (SendMessageTimeoutA(w, WM_GETICON, ICON_SMALL, 0, SMTO_ABORTIFHUNG, 200, &r) && r)
-        h = (HICON)r;
-    else if (SendMessageTimeoutA(w, WM_GETICON, ICON_BIG, 0, SMTO_ABORTIFHUNG, 200, &r) && r)
+    /* one question to the program's thread: ICON_SMALL2 is the small icon,
+     * else the big one, else the class's (DefWindowProc) */
+    if (SendMessageTimeoutA(w, WM_GETICON, ICON_SMALL2, 0, SMTO_ABORTIFHUNG, 200, &r) && r)
         h = (HICON)r;
     if (!h) h = (HICON)GetClassLongA(w, GCL_HICONSM);
     if (!h) h = (HICON)GetClassLongA(w, GCL_HICON);
