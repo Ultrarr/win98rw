@@ -33,7 +33,9 @@
  *         clear), 10 read dword and write it to the offset in the value's
  *         low word (a status register and its acknowledge register).
  *   404h  give IRQ EBX back (masked at the PIC again)
- *   405h  EBX = IRQ -> EBX = interrupts counted, ECX = ms at the last one
+ *   405h  EBX = IRQ -> EBX = interrupts counted, ECX = ms at the last one.
+ *         The count is also in the hint page (31Ch, sched_hint.irqs):
+ *         read there, it costs no call
  *   406h-40Bh  the PC speaker (pcspk.c)
  *   40Ch  map EBX = physical address, ECX bytes of device memory (a frame
  *         buffer, registers) into the shared area, EDX = caching: 0
@@ -119,7 +121,7 @@ int kdrv_irq(u32 irq)
         case 10: *(volatile u32 *)(k->mmio + (o->val & 0xFFFC)) = *(volatile u32 *)(k->mmio + o->port); break;
         }
     }
-    k->count++;
+    sched_hint.irqs[irq] = ++k->count;
     k->last_ms = vtd_ms();
     return 1;
 }
@@ -379,6 +381,7 @@ void kdrv_vendor_call(struct regs *r)
         k->mmio_phys = r->edx;
         k->nops = (u8)r->ecx;
         k->count = 0;
+        sched_hint.irqs[irq] = 0;
         k->last_ms = vtd_ms();
         k->on = 1;
         vpicd_kernel_line(irq, 1);

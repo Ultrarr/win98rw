@@ -318,7 +318,7 @@ vendor entry of INT 2Fh AX=168Ah "W98RW") for what it cannot do there:
 
 | | |
 |---|---|
-| 403h, 404h, 405h | take an IRQ with a short acknowledge program, give it back, read its counter. Besides port reads and writes the program can read and write a 64 KiB window of memory-mapped registers (EDX = its physical address): op 7 reads a dword, 8 writes one, 9 writes back what it read (status registers cleared by writing ones), 10 writes the value read at one offset to another (read the status, write it to the acknowledge register) |
+| 403h, 404h, 405h | take an IRQ with a short acknowledge program, give it back, read its counter. Besides port reads and writes the program can read and write a 64 KiB window of memory-mapped registers (EDX = its physical address): op 7 reads a dword, 8 writes one, 9 writes back what it read (status registers cleared by writing ones), 10 writes the value read at one offset to another (read the status, write it to the acknowledge register). The counter is also on the scheduler's read-only hint page (31Ch): KERNEL32's `W98RW_IrqCountAddr` gives its address, and WINMM reads it there without a call |
 | 40Ch | map device memory: EBX = physical address, ECX = size, EDX = 0 uncached, 1 write combining, 2 the default caching; returns EBX = linear address in the shared arena (every process sees it) and ECX = the caching it got |
 | 40Dh | physically contiguous memory for a bus master: ECX = size (at most 4 MiB), EDX = the highest address the device reaches (0: 4 GiB); returns EBX = linear address, ECX = physical address, zeroed |
 | 40Eh | free what 40Ch or 40Dh gave |

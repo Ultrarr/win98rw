@@ -80,6 +80,17 @@ void irq_give(u8 irq)
 
 u32 irq_count(u8 irq)
 {
+    static const volatile u32 *(WINAPI *addr)(DWORD);
+    static const volatile u32 *cnt[16];
+    static u8 looked[16];
+    if (irq < 16 && !looked[irq]) {             /* the kernel's hint page: no call */
+        if (!addr)
+            addr = (void *)kernel32("W98RW_IrqCountAddr");
+        cnt[irq] = addr ? addr(irq) : NULL;
+        looked[irq] = 1;
+    }
+    if (irq < 16 && cnt[irq])
+        return *cnt[irq];
     u32 b = irq;
     return vendor(0x405, &b, NULL, NULL, 0) == 0 ? b : 0;
 }

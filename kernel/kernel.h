@@ -421,7 +421,8 @@ struct sched_hint {
     volatile u32 cad;                       /* Ctrl+Alt+Del presses the kernel took (input.c) */
     volatile u32 stuck;                     /* the Win32 thread id + 1 the watchdog found stuck in a system DLL, or 0 (dpmi.c) */
     volatile u32 input;                     /* the input queue's next event number (input.c, 410h) */
-    u8 rest[4096 - 28];                     /* the page holds nothing else */
+    volatile u32 irqs[16];                  /* interrupts counted per IRQ a ring-3 driver took (as 405h, kdrv.c) */
+    u8 rest[4096 - 28 - 64];                /* the page holds nothing else */
 };
 extern struct sched_hint sched_hint;
 u64 vtd_counts(void);                       /* PIT counts since boot */

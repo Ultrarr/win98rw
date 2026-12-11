@@ -37,11 +37,10 @@ u32 vendor(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, u32 esi)
     return a;
 }
 
+/* KERNEL32's clock: the kernel's (vendor 401h), read from its hint page
+ * without a call when the PIT runs at 1 ms (k32_ms) */
 u32 now_ms(void)
 {
-    u32 ms;
-    if (vendor(0x401, &ms, NULL, NULL, 0) == 0)
-        return ms;
     return GetTickCount();
 }
 
