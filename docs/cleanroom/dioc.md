@@ -2,7 +2,7 @@
 
 How a Win32 program reaches a VxD through `CreateFile` and
 `DeviceIoControl`, the interface that VWIN32 provides on Windows 95/98.
-Written for `kernel/dioc.c`, the VxD part of `w32/kernel32/api.c`, the
+Written for `kernel/dioc.c`, the VxD part of `w32/kernel32/device.c`, the
 image loader in `kernel/vxdldr.c` and the tests `tests/dioctest.asm`
 and `tests/dioctest.c`.
 

@@ -22,7 +22,7 @@ over lets it be the only one.
 ## What happens
 
 KERNEL32 runs DOS programs synchronously in VM 1 (`dos_exec` in
-`w32/kernel32/api.c`): it sets text mode 3, calls INT 21h AX=4B00h
+`w32/kernel32/start.c`): it sets text mode 3, calls INT 21h AX=4B00h
 through the DPMI host and gives the screen back to USER32 afterwards.
 Around that call it arms the handover (vendor API 320h). A program that
 never asks for DPMI runs as before, with the desktop in memory.
