@@ -221,6 +221,12 @@ int kfs_vol_ours(u32 vi);
 u64 kfs_free_bytes(u32 drive);
 void kfs_flush(void);                       /* the cache onto the disks */
 struct vol *kfs_vol(u32 drive);                   /* NULL if DOS has it */
+/* Swap and the log use raw ATA sectors. Check before even making a name. */
+static inline int kfs_ata_drive(u32 drive)
+{
+    struct vol *v = kfs_vol(drive);
+    return v && v->dev < ATA_MAX;
+}
 u32 kfs_dos_letters(void);                  /* drive letters DOS uses or has no room for */
 int kfs_cds_claim(u32 d);                   /* a redirected drive in DOS's table (ifsmgr.c) */
 void *kfs_r0_open(const char *full, u32 mode, u32 action, u32 attr, u32 *taken, int *err);

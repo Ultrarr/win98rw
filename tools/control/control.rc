@@ -161,7 +161,7 @@ BEGIN
     S_SET_ENV, "SET W98RW_%s=%s in the DOS environment wins over this."
 
     S_OPT_DISK, "Disk driver"
-    S_OPT_DISK + 1, "The kernel's own IDE driver and cache, or the drives left to DOS and the BIOS (slower)."
+    S_OPT_DISK + 1, "The kernel's own IDE driver and cache, or the drives and USB controllers left to DOS and the BIOS."
     S_OPT_DISK + 2, "Kernel|DOS and BIOS"
     S_OPT_IDEDMA, "IDE DMA"
     S_OPT_IDEDMA + 1, "DMA for IDE drives: where the BIOS set it up, always, or never (PIO)."
@@ -479,7 +479,7 @@ BEGIN
     S_SET_ENV, "SET W98RW_%s=%s в окружении DOS важнее этой настройки."
 
     S_OPT_DISK, "Драйвер диска"
-    S_OPT_DISK + 1, "Свой IDE-драйвер ядра с кэшем или диски через DOS и BIOS (медленнее)."
+    S_OPT_DISK + 1, "Свой IDE-драйвер ядра с кэшем или диски и контроллеры USB под управлением DOS и BIOS."
     S_OPT_DISK + 2, "Ядро|DOS и BIOS"
     S_OPT_IDEDMA, "DMA для IDE"
     S_OPT_IDEDMA + 1, "DMA для IDE-дисков: где его настроил BIOS, всегда или никогда (PIO)."

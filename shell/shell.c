@@ -41,6 +41,8 @@
 #define TIMER_POLL 2
 #define TIMER_TEST 3
 #define TIMER_START 4
+#define TIMER_RUNONCE 5
+static void runonce_check(void);
 #define ICON_W 75           /* desktop shortcut grid */
 #define ICON_H 70
 
@@ -1414,6 +1416,8 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
             test_tick();
         } else if (wp == TIMER_START) {
             starts_check();
+        } else if (wp == TIMER_RUNONCE) {
+            runonce_check();
         } else if (wp == TIMER_POLL && poll_tasks()) {
             tasks_changed(0);
         }
@@ -1711,12 +1715,14 @@ typedef LONG (WINAPI *RegCloseKey_t)(HKEY);
 static RegOpenKeyExA_t pRegOpenKeyExA;
 static RegEnumValueA_t pRegEnumValueA;
 static RegDeleteValueA_t pRegDeleteValueA;
+typedef LONG (WINAPI *RegQueryValueExA_t)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD);
+static RegQueryValueExA_t pRegQueryValueExA;
 static RegCloseKey_t pRegCloseKey;
 
 static const char run_key[] = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 static const char runonce_key[] = "Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce";
 
-static void run_one(char *line, int wait)
+static HANDLE run_one(char *line)
 {
     STARTUPINFOA si;
     PROCESS_INFORMATION pi;
@@ -1728,11 +1734,51 @@ static void run_one(char *line, int wait)
         OutputDebugStringA("shell: cannot run ");
         OutputDebugStringA(line);
         OutputDebugStringA("\n");
-        return;
+        return NULL;
     }
-    if (wait) WaitForSingleObject(pi.hProcess, INFINITE);
     CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
+    return pi.hProcess;
+}
+
+/* HKCU RunOnce must leave the desktop responsive while a ! command runs.
+ * A new command written under the same name belongs to the next boot. */
+static struct pending_once {
+    struct pending_once *next;
+    HANDLE process;
+    char name[256], data[MAX_PATH * 2];
+    DWORD type;
+} *pending_once;
+
+static int delete_if_same(HKEY k, const char *name, DWORD type, const char *data)
+{
+    char now[MAX_PATH * 2];
+    DWORD n = sizeof now, t;
+    if (pRegQueryValueExA(k, name, NULL, &t, (BYTE *)now, &n) || t != type)
+        return 0;
+    now[n < sizeof now ? n : sizeof now - 1] = 0;
+    return !lstrcmpA(now, data) && !pRegDeleteValueA(k, name);
+}
+
+static void runonce_check(void)
+{
+    struct pending_once **link = &pending_once;
+    while (*link) {
+        struct pending_once *p = *link;
+        DWORD rc = WaitForSingleObject(p->process, 0);
+        if (rc == WAIT_TIMEOUT) {
+            link = &p->next;
+            continue;
+        }
+        HKEY k;
+        if (rc == WAIT_OBJECT_0 && !pRegOpenKeyExA(HKEY_CURRENT_USER, runonce_key, 0, KEY_ALL_ACCESS, &k)) {
+            delete_if_same(k, p->name, p->type, p->data);
+            pRegCloseKey(k);
+        }
+        *link = p->next;
+        CloseHandle(p->process);
+        HeapFree(GetProcessHeap(), 0, p);
+    }
+    if (!pending_once) KillTimer(bar, TIMER_RUNONCE);
 }
 
 static void run_key_values(HKEY root, const char *sub, int once, int wait)
@@ -1740,22 +1786,47 @@ static void run_key_values(HKEY root, const char *sub, int once, int wait)
     HKEY k;
     if (!pRegOpenKeyExA || pRegOpenKeyExA(root, sub, 0, KEY_ALL_ACCESS, &k)) return;
     static char name[256], data[MAX_PATH * 2], line[MAX_PATH * 2];
-    /* RunOnce: the first value each time, since each one is deleted; a
-     * value that cannot be deleted ends the loop */
+    /* Deletion shifts the next value into this slot. Skip retained entries
+     * so one failed launch cannot starve the rest or loop forever. */
+    DWORD index = 0;
     for (DWORD i = 0; i < 256; i++) {
         DWORD nn = sizeof name, dn = sizeof data - 1, type = 0;
-        if (pRegEnumValueA(k, once ? 0 : i, name, &nn, NULL, &type, (BYTE *)data, &dn)) break;
+        if (pRegEnumValueA(k, index, name, &nn, NULL, &type, (BYTE *)data, &dn)) break;
         data[dn < sizeof data ? dn : sizeof data - 1] = 0;
-        if (once && name[0] != '!' && pRegDeleteValueA(k, name)) break;
+        int late = once && name[0] == '!';
+        if (once && !late && pRegDeleteValueA(k, name)) {
+            index++;
+            continue;
+        }
+        if (!once || late) index++;
         if (type == REG_EXPAND_SZ) {
-            if (!ExpandEnvironmentStringsA(data, line, sizeof line)) line[0] = 0;
+            DWORD len = ExpandEnvironmentStringsA(data, line, sizeof line);
+            if (!len || len > sizeof line) line[0] = 0;
         } else if (type == REG_SZ) {
             scpy(line, data, sizeof line);
         } else {
             line[0] = 0;
         }
-        if (line[0]) run_one(line, wait);
-        if (once && name[0] == '!' && pRegDeleteValueA(k, name)) break;
+        if (!line[0]) continue;
+        HANDLE process = run_one(line);
+        if (!process) continue;
+        if (late && !wait) {
+            struct pending_once *p = HeapAlloc(GetProcessHeap(), 0, sizeof *p);
+            if (p && SetTimer(bar, TIMER_RUNONCE, 250, NULL)) {
+                p->process = process;
+                scpy(p->name, name, sizeof p->name);
+                scpy(p->data, data, sizeof p->data);
+                p->type = type;
+                p->next = pending_once;
+                pending_once = p;
+                continue;
+            }
+            if (p) HeapFree(GetProcessHeap(), 0, p);
+            /* No watcher: leave the value for the next boot. */
+        } else if (wait && WaitForSingleObject(process, INFINITE) == WAIT_OBJECT_0 && late) {
+            if (delete_if_same(k, name, type, data)) index--;
+        }
+        CloseHandle(process);
     }
     pRegCloseKey(k);
 }
@@ -1768,8 +1839,9 @@ static void run_registry(int before_desktop)
         pRegOpenKeyExA = (RegOpenKeyExA_t)(void *)GetProcAddress(a, "RegOpenKeyExA");
         pRegEnumValueA = (RegEnumValueA_t)(void *)GetProcAddress(a, "RegEnumValueA");
         pRegDeleteValueA = (RegDeleteValueA_t)(void *)GetProcAddress(a, "RegDeleteValueA");
+        pRegQueryValueExA = (RegQueryValueExA_t)(void *)GetProcAddress(a, "RegQueryValueExA");
         pRegCloseKey = (RegCloseKey_t)(void *)GetProcAddress(a, "RegCloseKey");
-        if (!pRegOpenKeyExA || !pRegEnumValueA || !pRegDeleteValueA || !pRegCloseKey) {
+        if (!pRegOpenKeyExA || !pRegEnumValueA || !pRegDeleteValueA || !pRegQueryValueExA || !pRegCloseKey) {
             pRegOpenKeyExA = NULL;
             return;
         }

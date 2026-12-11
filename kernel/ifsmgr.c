@@ -1628,7 +1628,7 @@ void ifs_services(void)
         { 0x77, s_dostime },        /* IFSMgr_Get_DOSTimeRounded */
         { 0x7B, s_nc },             /* IFSMgr_Ring0IsCPSingleByte: our code pages are */
     };
-    ifs_log = vmm_getenv("W98RW_IFSLOG") != NULL;
+    ifs_log = vmm_flag("W98RW_IFSLOG");
     vmm_builtin(&ifs_ddb, ifs_tab, NSVC, s, sizeof s / sizeof s[0]);
     ifs_ddb.init_order = 0x10100000;    /* after IOS */
     ifs_ddb.major = 4;

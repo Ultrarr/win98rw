@@ -1667,7 +1667,7 @@ void ios_services(void)
         { 0x0F, s_map_i21 },
         { 0x10, s_nop },            /* PrintLog */
     };
-    ios_log = vmm_getenv("W98RW_IOSLOG") != NULL;
+    ios_log = vmm_flag("W98RW_IOSLOG");
     vmm_builtin(&ios_ddb, ios_tab, NSVC, s, sizeof s / sizeof s[0]);
     ios_tab[0x07] = (u32)c_register;
     ios_tab[0x08] = (u32)c_requestor;

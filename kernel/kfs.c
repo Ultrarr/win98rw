@@ -3224,7 +3224,7 @@ int kfs_fixedfile(const char *full, u8 attr, u32 bytes, u32 *dev, u32 *vol, stru
 {
     struct fnode *f;
     u32 taken = 0;
-    if (!kfs_on || path_device(full))
+    if (!kfs_on || path_device(full) || !kfs_ata_drive((u32)((full[0] | 0x20) - 'a')))
         return E_ACC;
     int k = op_open(full, 2, 0x11, attr, NULL, &f, &taken);
     if (k)
@@ -3542,6 +3542,9 @@ void kfs_init(void)
         kprintf("kfs: the disks stay with DOS and the BIOS\n");
         return;
     }
+    /* Taking the controller disables BIOS USB disk access. Do this only
+     * when we can take over the disks too, before matching BIOS drives. */
+    usb_init();
     upcase_init();
     lfn_init();
     winx_init();

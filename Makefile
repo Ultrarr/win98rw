@@ -446,7 +446,7 @@ $(B)/NTDLL.DLL: w32/ntdll/ntdll.c w32/ntdll/ntdll.def w32/lib/mini.c w32/lib/min
 # KSUSER.DLL: kernel streaming's object creation for programs (docs/WDM.md)
 $(B)/KSUSER.DLL: w32/ksuser/ksuser.c w32/lib/mini.c w32/lib/mini.h
 	@mkdir -p $(B)
-	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3B0000 -Wl,-e,_DllMain@12 -o $@ w32/ksuser/ksuser.c w32/lib/mini.c -lkernel32 -lgcc
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF320000 -Wl,-e,_DllMain@12 -o $@ w32/ksuser/ksuser.c w32/lib/mini.c -lkernel32 -lgcc
 $(B)/WINSPOOL.DRV: w32/winspool/winspool.c w32/lib/mini.c w32/lib/mini.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3D0000 -Wl,-e,_DllMain@12 -o $@ w32/winspool/winspool.c w32/lib/mini.c -lkernel32 -lgcc

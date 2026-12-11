@@ -229,7 +229,7 @@ int hw_scan(struct hw_dev *d, int max)
 {
     int n = scan_pci(d, max);
     char v[8];                  /* SET or the registry's settings (docs/SETTINGS.md) */
-    if (!GetEnvironmentVariableA("W98RW_NOPNPBIOS", v, sizeof v))
+    if (GetEnvironmentVariableA("W98RW_NOPNPBIOS", v, sizeof v) != 1 || v[0] != '1')
         n += scan_pnpbios(d + n, max - n);
     return n;
 }
