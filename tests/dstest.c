@@ -303,6 +303,45 @@ static void check_loop(void)
     CHECK(28, IDirectSoundBuffer_Release(a) == 0, "Release");
 }
 
+/* What the mixer has not reached yet is silence in the card's ring, so a
+ * mixer held up past its lead lets the card play silence, not the sound
+ * of one ring ago. A loud buffer (a constant level) plays for longer than
+ * the ring lasts; then the half of the ring the card comes to after the
+ * mixed part, up to the guard behind its position, must be silent. */
+static void check_silence(void)
+{
+    typedef LPBYTE (WINAPI *ring_fn)(LPDWORD, LPDWORD);
+    ring_fn ring = (ring_fn)GetProcAddress(GetModuleHandleA("WINMM.DLL"), "W98RW_SndRing");
+    CHECK(29, ring != NULL, "W98RW_SndRing");
+    LPDIRECTSOUNDBUFFER a = make(29, 0, 22050, 16, 4410, 440);
+    void *p1, *p2;
+    DWORD n1, n2;
+    OK(29, IDirectSoundBuffer_Lock(a, 0, 0, &p1, &n1, &p2, &n2, DSBLOCK_ENTIREBUFFER), "Lock");
+    for (DWORD i = 0; i < n1 / 2; i++)
+        ((short *)p1)[i] = 0x2000;
+    IDirectSoundBuffer_Unlock(a, p1, n1, p2, n2);
+    OK(29, IDirectSoundBuffer_Play(a, 0, 0, DSBPLAY_LOOPING), "Play of a loud buffer");
+    DWORD t0 = timeGetTime(), play = 0, write = 0, size = 0, guard = 0;
+    while (timeGetTime() - t0 < 1200)   /* the ring around at least once */
+        Sleep(10);
+    OK(29, IDirectSoundBuffer_GetCurrentPosition(prim, &play, &write), "primary GetCurrentPosition");
+    LPBYTE r = ring(&size, &guard);
+    CHECK(29, r && size && size < 0x100000, "the card's ring");
+    BYTE z = spk ? 0x80 : 0;
+    DWORD loud = 0, stale = 0;
+    for (DWORD o = play; o != write; o = (o + 1) % size)
+        loud += r[o] != z;
+    for (DWORD k = size / 2; k + guard + 1024 < size; k++)
+        stale += r[(play + k) % size] != z;
+    IDirectSoundBuffer_Stop(a);
+    IDirectSoundBuffer_Release(a);
+    num("ring bytes", (long)size);
+    num("loud bytes between the play and the write cursor", (long)loud);
+    num("bytes not silent ahead of the mixer", (long)stale);
+    CHECK(29, loud > 0, "the loud buffer is in the ring");
+    CHECK(29, stale == 0, "old sound in the ring ahead of the mixer");
+}
+
 /* 2000 Hz streamed into a 0.5 s buffer behind the play cursor, as games
  * and players do: the locks wrap around the end */
 static void check_stream(void)
@@ -504,6 +543,7 @@ void __stdcall start(void)
     } else {
         check_create();
         check_loop();
+        check_silence();
         check_stream();
         check_oneshot();
         check_3d();

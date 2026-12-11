@@ -1005,6 +1005,7 @@ static HRESULT WINAPI d_setcoop_u(void *self, HWND h, DWORD level)
     } else if (level != DSSCL_WRITEPRIMARY && d->level == DSSCL_WRITEPRIMARY && d->open) {
         d->mixed = snd.played() + d->guard;
         d->mixed = (d->mixed + d->hw_frame - 1) / d->hw_frame * d->hw_frame;
+        d->silenced = d->mixed;         /* the program's own data after it goes */
     }
     d->level = level;
     d->hwnd = h;
