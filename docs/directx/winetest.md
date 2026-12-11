@@ -108,7 +108,11 @@ runner copies to port E9h (QEMU's debug console), the first 200 lines of
 each test (`/A`: all of them; `/L`: as the test writes them, for a test
 that stops the system). Of a long output (over 256 KiB) without `/A` the
 runner reads the first 200 lines and the last 16 KiB, where the summary
-is. The summary line per test is
+is. Only the test's own summary counts: a test that starts copies of
+itself (user32 `msg`, `dde`) gets one summary line from each, and the
+line starts with the process id, so the runner takes the one of the
+process it started; a test whose own process dies is a `crash` even
+when its children finished. The summary line per test is
 `WINETEST: dsound:ds3d8: 757 tests, 26 failures, 0 skipped, 100 ms (list:
 26): same`. The runner also writes `WINETEST.TXT` and, on port E9h,
 `WINETEST-LST:` lines: the results in the list's format.
@@ -174,7 +178,7 @@ written against later Windows versions.
 | DLL | Test: win98rw / Windows 98 |
 |---|---|
 | kernel32 | `actctx` 0 / 0, `atom` 98306 / timeout, `change` 149 / 148, `codepage` 109 / 500, `comm` 0 / 0, `console` timeout / timeout, `debugger` timeout / crash, `directory` crash / crash, `drive` 4 / 56, `environ` 239 / 244, `fiber` 0 / crash, `file` crash / crash, `format_msg` 12 / 402, `generated` 0 / 0, `heap` crash / crash, `loader` crash / crash, `locale` timeout / timeout, `mailslot` 91 / 56, `module` crash / crash, `path` 99478 / timeout, `pipe` 0 / 0, `power` 0 / 0, `process` timeout / timeout, `profile` 183 / 181, `resource` 0 / 0, `sync` crash / crash, `thread` crash / crash, `time` 18 / 54, `timer` 4 / 5, `toolhelp` 0 / 0, `version` 67 / 66, `virtual` timeout / 1, `volume` crash / crash |
-| user32 | `broadcast` 10 / 10, `class` crash / crash, `clipboard` timeout / timeout, `combo` crash / 57, `cursoricon` crash / timeout, `dce` 60 / 11, `dde` 0 / 0, `dialog` crash / crash, `edit` timeout / timeout, `generated` 0 / 0, `input` 660 / timeout, `listbox` 436 / 120, `menu` timeout / timeout, `monitor` timeout / 110, `msg` timeout / 0, `resource` 2 / 3, `scroll` 12 (some runs: timeout) / 12, `static` 36 / 45, `sysparams` 187 / 78, `text` 610 / 542, `uitools` 2 / 0, `win` crash / crash, `winstation` 0 / 0, `wsprintf` 0 / 0 |
+| user32 | `broadcast` 10 / 10, `class` crash / crash, `clipboard` timeout / timeout, `combo` crash / 57, `cursoricon` crash / timeout, `dce` 60 / 11, `dde` crash / 0 (Windows 98's count may be a child's: it was measured before the runner looked at the process id), `dialog` crash / crash, `edit` timeout / timeout, `generated` 0 / 0, `input` 660 / timeout, `listbox` 436 / 120, `menu` timeout / timeout, `monitor` timeout / 110, `msg` timeout / 0 (the same caveat), `resource` 2 / 3, `scroll` 12 (some runs: timeout) / 12, `static` 36 / 45, `sysparams` 187 / 78, `text` 610 / 542, `uitools` 2 / 0, `win` crash / crash, `winstation` 0 / 0, `wsprintf` 0 / 0 |
 | gdi32 | `bitmap` crash / crash, `brush` 522 / 100, `clipping` 33 / 6, `dc` 1156 / crash, `dib` 3530 / timeout, `font` 330 / crash, `gdiobj` 11 / 4, `generated` 0 / 0, `icm` 10 / 8, `mapping` 5 / 9, `metafile` 2573 / crash, `palette` 1435 / 1048, `path` 940 / 67, `pen` 432 / 704 |
 | comctl32 | `animate` 3 / 1, `button` 3 / 3, `combo` 67 / 72, `datetime` 4 / 4, `dpa` 4 / 3, `edit` 3 / 3, `header` 18 / 4, `imagelist` crash / crash, `ipaddress` 21 / 23, `listbox` 3 / 3, `listview` 425 / 37, `misc` crash / timeout, `monthcal` 44 / 3, `mru` 0 / 3, `pager` 379 / 342, `progress` 8 / 3, `propsheet` crash / crash, `rebar` 16 / 441, `static` 3 / 3, `status` 13 / 23, `subclass` 0 / 62, `syslink` 3 / 3, `tab` 3066 / 1460, `taskdialog` 3 / 3, `toolbar` 31 / 31, `tooltips` 22 / 30, `trackbar` 6 / 3, `treeview` crash / crash, `updown` 12 / 3 |
 

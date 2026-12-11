@@ -189,7 +189,9 @@ static struct hook {
     int id;
     HOOKPROC fn;
     DWORD tid, pid;
+    DWORD seq;                  /* when it was set: the newest is called first */
 } hooks[MAX_HOOKS];
+static DWORD hook_seq;
 
 #define HOOK_H(i) ((HHOOK)(u32)(0x6800 + (i)))
 int callwnd_hooks;              /* WH_CALLWNDPROC hooks set, for msg.c */
@@ -203,15 +205,22 @@ EXPORT HHOOK WINAPI SetWindowsHookExA(int id, HOOKPROC fn, HINSTANCE mod, DWORD 
         SetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
+    if (tid && (id == WH_JOURNALRECORD || id == WH_JOURNALPLAYBACK || id == WH_SYSMSGFILTER ||
+                id == WH_KEYBOARD_LL || id == WH_MOUSE_LL)) {
+        SetLastError(ERROR_GLOBAL_ONLY_HOOK);   /* these act on the whole system only */
+        return NULL;
+    }
     for (int i = 0; i < MAX_HOOKS; i++)
         if (!hooks[i].fn) {
             hooks[i].id = id;
             hooks[i].fn = fn;
             hooks[i].tid = tid ? tid : MET();   /* a system-wide hook acts on the caller's thread */
             hooks[i].pid = ME();
+            hooks[i].seq = ++hook_seq;
             callwnd_hooks += id == WH_CALLWNDPROC;
             queue_hooks += QUEUE_HOOK(id);
             cbt_hooks += id == WH_CBT;
+            SetLastError(NO_ERROR);
             return HOOK_H(i);
         }
     SetLastError(ERROR_NOT_ENOUGH_MEMORY);
@@ -223,8 +232,10 @@ EXPORT HHOOK WINAPI SetWindowsHookA(int id, HOOKPROC fn) { return SetWindowsHook
 EXPORT BOOL WINAPI UnhookWindowsHookEx(HHOOK h)
 {
     u32 i = (u32)h - 0x6800;
-    if (i >= MAX_HOOKS || !hooks[i].fn)
+    if (i >= MAX_HOOKS || !hooks[i].fn) {
+        SetLastError(ERROR_INVALID_HOOK_HANDLE);
         return FALSE;
+    }
     callwnd_hooks -= hooks[i].id == WH_CALLWNDPROC;
     queue_hooks -= QUEUE_HOOK(hooks[i].id);
     cbt_hooks -= hooks[i].id == WH_CBT;
@@ -245,32 +256,46 @@ EXPORT BOOL WINAPI UnhookWindowsHook(int id, HOOKPROC fn)
     return FALSE;
 }
 
-/* the hook after `after` (index, -1: from the start) for id on this thread */
+/* the hook after `after` (index, -1: from the start) for id on this
+ * thread: the chain runs from the newest hook to the oldest */
 static int hook_next(int id, int after)
 {
-    DWORD me = MET();
-    for (int i = after + 1; i < MAX_HOOKS; i++)
-        if (hooks[i].fn && hooks[i].id == id && hooks[i].tid == me)
-            return i;
-    return -1;
+    DWORD me = MET(), below = after >= 0 ? hooks[after].seq : 0xFFFFFFFFu;
+    int best = -1;
+    for (int i = 0; i < MAX_HOOKS; i++)
+        if (hooks[i].fn && hooks[i].id == id && hooks[i].tid == me && hooks[i].seq < below &&
+            (best < 0 || hooks[i].seq > hooks[best].seq))
+            best = i;
+    return best;
 }
 
 static int hook_cur = -1;       /* the hook that runs (for CallNextHookEx) */
 
+/* A hook that makes the call it hooks again (a WH_GETMESSAGE hook that
+ * peeks) is not called deeper than this, as in Windows */
+#define MAX_HOOK_DEPTH 25
+
 static LRESULT hook_call(int i, int code, WPARAM wp, LPARAM lp)
 {
+    int *depth = hook_depth_of_thread();
+    if (*depth >= MAX_HOOK_DEPTH)
+        return 0;
     int save = hook_cur;
     hook_cur = i;
+    ++*depth;
     LRESULT r = hooks[i].fn(code, wp, lp);
+    --*depth;
     hook_cur = save;
     return r;
 }
 
 EXPORT LRESULT WINAPI CallNextHookEx(HHOOK h, int code, WPARAM wp, LPARAM lp)
 {
-    u32 cur = (u32)h - 0x6800;
+    /* the hook that runs now: the handle the program passes may be one
+     * it unhooked long ago (Windows ignores it) */
+    u32 cur = (u32)hook_cur;
     if (cur >= MAX_HOOKS)
-        cur = (u32)hook_cur;
+        cur = (u32)h - 0x6800;
     if (cur >= MAX_HOOKS)
         return 0;
     int n = hook_next(hooks[cur].id, (int)cur);

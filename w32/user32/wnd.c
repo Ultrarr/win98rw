@@ -52,9 +52,26 @@ struct wnd *W(HWND h)
 
 /* ---------------------------------------------------------------- classes */
 
+/* "#32770" and the others are the classes whose atoms are those numbers
+ * (MAKEINTATOM(32770) names the dialog class, as in Windows) */
+static int cls_num(const char *n)
+{
+    if (n[0] != '#' || !n[1])
+        return -1;
+    int v = 0;
+    for (const char *p = n + 1; *p; p++) {
+        if (*p < '0' || *p > '9')
+            return -1;
+        v = v * 10 + (*p - '0');
+    }
+    return v;
+}
+
 static int cls_is(struct cls *c, LPCSTR name)
 {
-    return IS_INTRESOURCE(name) ? c->atom == (ATOM)(u32)name : !stricmp_(c->name, name);
+    if (IS_INTRESOURCE(name))
+        return c->atom == (ATOM)(u32)name || cls_num(c->name) == (int)(u32)name;
+    return !stricmp_(c->name, name);
 }
 
 /* the process's own class first, then a global one (the built-in ones) */
@@ -430,6 +447,7 @@ void invalidate(struct wnd *w, const RECT *cl, int erase, int children)
     rc_union(&w->upd, &w->upd, &r);
     w->upd_erase |= erase;
     wake(w->tid);                   /* it has painting to do */
+    qs_mark(w->tid, QS_PAINT);
     if (!children && (w->style & WS_CLIPCHILDREN))
         return;
     RECT scr = r;
@@ -1587,7 +1605,20 @@ static void destroy_tree(struct wnd *w)
     mem_free(w);
 }
 
+static BOOL destroy_window(HWND h);
+
+/* only the thread that made a window destroys it, as in Windows */
 EXPORT BOOL WINAPI DestroyWindow(HWND h)
+{
+    struct wnd *w = W(h);
+    if (w && w->tid && w->tid != MET()) {
+        SetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    return destroy_window(h);
+}
+
+static BOOL destroy_window(HWND h)
 {
     struct wnd *w = W(h);
     if (!w || w == desktop || w->destroying)
@@ -1597,7 +1628,7 @@ EXPORT BOOL WINAPI DestroyWindow(HWND h)
     /* owned windows go first */
     for (int i = 1; i < wins_top; i++)
         if (wins[i] && wins[i]->owner == w && !wins[i]->destroying)
-            DestroyWindow(wins[i]->h);
+            destroy_window(wins[i]->h);
     int was_vis = visible_chain(w);
     RECT r = w->wr;
     if (was_vis && !(w->style & WS_CHILD) && PtInRect(&r, (POINT){ mouse_x, mouse_y }))
@@ -1783,6 +1814,11 @@ EXPORT HWND WINAPI SetParent(HWND h, HWND np)
     struct wnd *w = W(h), *p = np ? W(np) : desktop;
     if (!w || !p || w == desktop)
         return NULL;
+    for (struct wnd *a = p; a; a = a->parent)
+        if (a == w) {               /* its own parent or a child's child */
+            SetLastError(ERROR_INVALID_PARAMETER);
+            return NULL;
+        }
     HWND old = w->parent->h;
     int vis = ISVIS(w);
     if (vis) ShowWindow(h, SW_HIDE);
@@ -2647,7 +2683,7 @@ static void end_windows(DWORD pid, DWORD tid)
             struct wnd *w = wins[i];
             if (w && doomed[i] && !w->destroying &&
                 (w->parent == desktop || (int)H2I(w->parent->h) >= top || !doomed[H2I(w->parent->h)])) {
-                DestroyWindow(w->h);
+                destroy_window(w->h);
                 again = 1;
             }
         }

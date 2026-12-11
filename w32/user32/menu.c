@@ -1174,6 +1174,13 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int bar_item, int keyboa
     capture_w = owner;
     MSG m;
     while (!t.done && W(oh) && t.n > 0) {
+        /* nothing to do: the owner hears that the menu waits (a program
+         * may end the menu there), as in Windows */
+        if (!PeekMessageA(&m, NULL, 0, 0, PM_NOREMOVE | PM_NOYIELD)) {
+            SendMessageA(oh, WM_ENTERIDLE, MSGF_MENU, (LPARAM)t.l[t.n - 1].w);
+            if (t.done || !W(oh) || t.n <= 0)
+                break;
+        }
         if (!GetMessageA(&m, NULL, 0, 0)) {
             PostQuitMessage((int)m.wParam);
             break;

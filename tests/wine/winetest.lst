@@ -64,7 +64,7 @@ USER32_T.EXE clipboard timeout 60
 USER32_T.EXE combo crash 120
 USER32_T.EXE cursoricon crash 120
 USER32_T.EXE dce 60 60
-USER32_T.EXE dde 0 60
+USER32_T.EXE dde crash 60
 USER32_T.EXE dialog crash 120
 USER32_T.EXE edit timeout 60
 USER32_T.EXE generated 0 60

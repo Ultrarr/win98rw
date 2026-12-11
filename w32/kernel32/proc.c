@@ -270,15 +270,22 @@ static void idle(void)
 /* USER32's W98RW_UserTakeSent: messages other threads sent to this one */
 static void take_sent(void)
 {
-    static void (WINAPI *fn)(void);
+    static void (WINAPI *fn)(void), (WINAPI *other)(void);
     if (!fn) {
         for (struct module *m = shared_mods; m && !fn; m = m->next)
-            if (!stricmp_(m->name, "USER32.DLL"))
+            if (!stricmp_(m->name, "USER32.DLL")) {
                 fn = (void (WINAPI *)(void))pe_export(m, "W98RW_UserTakeSent", 0);
+                other = (void (WINAPI *)(void))pe_export(m, "W98RW_UserTakeSentOther", 0);
+            }
         if (!fn)
             return;
     }
-    fn();
+    /* in Sleep only other processes' messages: a thread of this one that
+     * sends waits until we look for messages, as in Windows */
+    if (k32_self()->sleeping && other)
+        other();
+    else
+        fn();
 }
 
 /* the kernel's 312h would find no other thread to run: it was the last
@@ -312,6 +319,17 @@ void k32_yield(void)
 
 /* win98rw: for USER32's message loop and other waits */
 EXPORT VOID WINAPI W98RW_Yield(void) { k32_yield(); }
+
+/* the same for USER32's MsgWaitForMultipleObjects: messages this
+ * process's threads send are left for GetMessage/PeekMessage */
+EXPORT VOID WINAPI W98RW_YieldQuiet(void)
+{
+    struct thread *t = k32_self();
+    u8 was = t->sleeping;
+    t->sleeping = 1;
+    k32_yield();
+    t->sleeping = was;
+}
 
 /* The thread waits without being run: until another thread wakes it
  * (k32_wake, USER32 when it posts, sends or invalidates something), until
@@ -530,7 +548,16 @@ void k32_pass(void)
 
 /* Sleep: Sleep(0) only lets the threads that can run go first; a longer
  * sleep waits without being run until its time */
+static void k32_sleep_in(u32 ms);
 void k32_sleep(u32 ms)
+{
+    struct thread *t = k32_self();
+    t->sleeping = 1;
+    k32_sleep_in(ms);
+    t->sleeping = 0;
+}
+
+static void k32_sleep_in(u32 ms)
 {
     if (!ms) {
         u32 b = 0;

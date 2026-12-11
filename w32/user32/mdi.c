@@ -19,7 +19,13 @@ struct mdi {
     HWND kids[MAX_KIDS];            /* creation order: kids[i] has id first + i */
 };
 
-static struct mdi *M(HWND client) { return (struct mdi *)GetWindowLongA(client, 0); }
+/* the MDI state of an MDI client window (kept in struct wnd: the
+ * program may use the window's extra bytes); NULL for any other window */
+static struct mdi *M(HWND client)
+{
+    struct wnd *w = client ? W(client) : NULL;
+    return w ? (struct mdi *)w->mdi : NULL;
+}
 
 static void forget(struct mdi *m, HWND h)
 {
@@ -135,7 +141,7 @@ static LRESULT CALLBACK client_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         m = mem_alloc(sizeof *m);
         if (!m)
             return FALSE;
-        SetWindowLongA(h, 0, (LONG)m);
+        W(h)->mdi = m;
         {
             CREATESTRUCTA *c = (CREATESTRUCTA *)lp;
             CLIENTCREATESTRUCT *cc = c->lpCreateParams;
@@ -147,7 +153,7 @@ static LRESULT CALLBACK client_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         break;
     case WM_NCDESTROY:
         if (m)
-            mem_free(m), SetWindowLongA(h, 0, 0);
+            mem_free(m), W(h)->mdi = NULL;
         break;
     case WM_MDICREATE:
         return m ? (LRESULT)create_child(h, m, (const MDICREATESTRUCTA *)lp, 0) : 0;
