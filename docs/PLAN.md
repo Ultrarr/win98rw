@@ -18,7 +18,7 @@ compatibility tests from the start. On top of the kernel come our own
 Win32 layer, our own shell and system programs, DirectX and drivers for
 the hardware of the test laptops ([HARDWARE.md](HARDWARE.md)). The point
 of the project is to do the same work with less memory and CPU than the
-original, which is measured on every CI run.
+original, which is measured in every full CI run.
 
 The system is minimal. Our own programs: a shell with a taskbar, a file
 manager, a control panel, a registry editor, a DOS window. The media
@@ -500,7 +500,7 @@ Left:
 
 Done:
 
-- Speed and memory against Windows 98 on every CI run
+- Speed and memory against Windows 98 in every full CI run
   ([BENCH.md](BENCH.md), #45, #54, #57, #68, #76, #162). On all three
   profiles win98rw reaches the desktop in a third to two thirds of the
   time, uses about a quarter of the memory, starts and ends a small

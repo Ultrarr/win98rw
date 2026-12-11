@@ -422,12 +422,36 @@ card's address, IRQ and DMA for WINMM and DOS programs).
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every push to `main` and every PR.
-Each job builds the container (the compiler and QEMU layers are cached in
-GitHub Actions; the first build takes about half an hour), caches FreeDOS
-and runs `make test` for its build and groups of runs:
+CI has two levels. Both use `.github/workflows/build-test.yml`, one
+build booted in QEMU: it builds the container (the compiler and QEMU
+layers are cached in GitHub Actions; the first build takes about half an
+hour), caches FreeDOS and runs `make test` (the host tests and
+`scripts/test-qemu.sh`) for its build, groups of runs and profiles.
 
-| Job | Build | `TEST_GROUPS` | Also | Artifacts |
+**The quick check** (`.github/workflows/ci.yml`, workflow `CI`) runs on
+every PR and every push to `main`, in about 6 minutes: the Pentium MMX
+build, its host tests and the `main` group on the Pentium MMX profile
+only (`PROFILES=pentium`), plus the loader's refusal on the 486. It does
+not measure. Artifacts: `win98rw-images-pmmx`, `win98rw-system-pmmx`.
+
+**The full run** (`.github/workflows/full.yml`, workflow `Full`) has
+every build, every group of runs, Wine's tests and the measurements
+against Windows 98 and the previous full run. It runs:
+
+- by hand: Actions → Full → Run workflow, on `main` or any branch (a
+  change that may cost speed, or touches what only the 486 build, the
+  other sound chips, the chip drivers, USB or Wine's tests check, should
+  get one before it is merged);
+- on a release tag `v*` (prepare a release by tagging a commit that has
+  passed a full run, or run one on the tag);
+- after every 10 merges into `main`: the `full-every` job of the quick
+  check on `main` counts the commits since the commit of the last
+  finished full run on `main` (PRs are squash-merged, so one commit is one
+  PR) and starts the full run when there are `FULL_EVERY` (10) or more,
+  unless one is already queued or running. Its job summary says how many
+  merges are left. A full run is never cancelled by a newer push.
+
+| Job of the full run | Build | `TEST_GROUPS` | Also | Artifacts |
 |---|---|---|---|---|
 | `486` | 486 | `main` | `make bench` on the 486 profile | `win98rw-images`, `win98rw-system`, `bench-results` |
 | `pmmx` | Pentium MMX | `main` | `make bench` on the Pentium MMX profile | `win98rw-images-pmmx`, `win98rw-system-pmmx`, `bench-results-pmmx` |
@@ -435,7 +459,10 @@ and runs `make test` for its build and groups of runs:
 | `486 sound` | 486 | `sound` | | `win98rw-logs-sound` |
 | `486 video, system, usb, wine` | 486 | `video system usb` | `make winetest dxlog` | `win98rw-logs-video` |
 
-The measuring jobs download `bench-results` of the last green `main` run
-of the same build and put the table against Windows 98 and that run into
-the job summary ([BENCH.md](BENCH.md)). What the artifacts hold:
-[TESTING.md](TESTING.md#images).
+The measuring jobs download `bench-results` of the newest finished full
+run on `main` that has them for the same build and put the table against
+Windows 98 and that run into the job summary ([BENCH.md](BENCH.md)): a
+metric behind Windows 98 is listed in a red box with an error annotation,
+a regression against the previous full run in a yellow box. Look at
+the summary of each full run; the run stays green either way. What the
+artifacts hold: [TESTING.md](TESTING.md#images).

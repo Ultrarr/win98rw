@@ -1,5 +1,11 @@
 name: CI
 
+# The quick check of every PR and every push to main: the Pentium MMX build,
+# its host tests and the main run on the Pentium MMX profile (and the
+# loader's refusal on the 486). Everything else (the 486 and P2/Crusoe
+# builds, the other groups of runs, Wine's tests, the measurements against
+# Windows 98) runs in full.yml: by hand, on a release tag, and after every
+# FULL_EVERY merges into main (docs/STRUCTURE.md#ci).
 on:
   push:
     branches: [main]
@@ -8,208 +14,57 @@ on:
 
 permissions:
   contents: read
-  actions: write   # the toolchain layer cache
+  actions: write   # the toolchain layer cache; starting full.yml
 
 concurrency:
   group: ci-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
+env:
+  FULL_EVERY: 10   # merges into main between two full runs
+
 jobs:
-  # One job per CPU build (Makefile CPU=, docs/BUILD.md): 486 (build/),
-  # Pentium MMX (build/pmmx/) and Pentium II/Crusoe (build/p2/). Each boots
-  # the test images on the profiles its CPU can run, and on the CPU just
-  # below its own, where its loader must refuse to start, and is measured
-  # on its own CPU's profile (486, Pentium MMX, Pentium III; QEMU has no
-  # Crusoe). The 486 build's other groups of runs (scripts/test-qemu.sh
-  # TEST_GROUPS=: the other sound chips, the chip drivers, the system disk) and
-  # Wine's tests run in jobs of their own next to it.
-  build-test:
-    name: build-test (${{ matrix.name }})
+  pmmx:
+    uses: ./.github/workflows/build-test.yml
+    with:
+      cpu: pmmx
+      dir: build/pmmx
+      suffix: -pmmx
+      tests: main
+      profiles: pentium
+      images: true
+
+  # On main: start the full run once FULL_EVERY commits (squash merges, one
+  # per PR) have landed since the last full run on main finished, unless one
+  # is queued or running.
+  full-every:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: '486'
-            cpu: '486'
-            dir: build
-            suffix: ''
-            tests: main
-            bench: true
-          - name: pmmx
-            cpu: pmmx
-            dir: build/pmmx
-            suffix: -pmmx
-            tests: main
-            bench: true
-          - name: p2
-            cpu: p2
-            dir: build/p2
-            suffix: -p2
-            tests: main
-            bench: true
-          - name: 486 sound
-            cpu: '486'
-            dir: build
-            suffix: -sound
-            tests: sound
-          - name: 486 video, system, usb, wine
-            cpu: '486'
-            dir: build
-            suffix: -video
-            tests: video system usb
-            wine: true
     steps:
       - uses: actions/checkout@v4
-
-      - uses: docker/setup-buildx-action@v3
-
-      # The compiler stage (GCC, binutils, mingw-w64, NASM from source) takes
-      # about half an hour, the QEMU stage a few minutes; their layers are
-      # cached until scripts/toolchain.*, scripts/qemu.* or the base change.
-      - name: Build toolchain container
-        uses: docker/build-push-action@v6
         with:
-          context: .
-          load: true
-          tags: win98rw-tools
-          cache-from: type=gha,scope=tools
-          cache-to: type=gha,scope=tools,mode=max
-
-      - name: Compiler versions
-        run: |
-          docker run --rm win98rw-tools sh -c \
-            'i686-elf-gcc --version | head -1; i686-elf-ld --version | head -1; i686-w64-mingw32-gcc --version | head -1; nasm -v; qemu-system-i386 --version | head -1'
-
-      - name: Cache FreeDOS base
-        uses: actions/cache@v4
-        with:
-          path: build/freedos
-          key: freedos-${{ hashFiles('scripts/freedos.env', 'scripts/freedos.sh') }}
-
-      # ReactOS's KS, PortCls and DRMK sources for the WDM sound layer
-      - name: Cache ReactOS sources
-        uses: actions/cache@v4
-        with:
-          path: build/reactos-src
-          key: reactos-${{ hashFiles('scripts/reactos.env', 'scripts/reactos.sh', 'tools/xdkgen.py', 'ntkern/reactos/patches/*.patch') }}
-
-      # DOS4GW.EXE and WMAKE.EXE from Open Watcom for the DPMI test in a DOS window
-      - name: Cache DOS/4GW test program
-        uses: actions/cache@v4
-        with:
-          path: build/dos4gw
-          key: dos4gw-${{ hashFiles('scripts/dos4gw.env', 'scripts/dos4gw.sh') }}
-
-      # Open Watcom's 16-bit C compiler for the Win16 test DLL (tests/w16dlg)
-      - name: Cache Open Watcom for Win16
-        uses: actions/cache@v4
-        with:
-          path: build/ow
-          key: ow-${{ hashFiles('scripts/dos4gw.env', 'scripts/ow.sh') }}
-
-      - name: Build and boot-test in QEMU
-        run: docker run --rm -v "$PWD:/src" -w /src -e "TEST_GROUPS=${{ matrix.tests }}" win98rw-tools make CPU=${{ matrix.cpu }} test
-
-      # Wine's conformance tests for DirectX and the system DLLs
-      # (docs/directx/winetest.md), on the 486 build (the sources and the
-      # tree of the pinned Wine release are cached),
-      # and the call logger is built (docs/directx/dxlog.md).
-      - name: Cache Wine test sources
-        if: matrix.wine
-        uses: actions/cache@v4
-        with:
-          path: |
-            build/wine/src
-            build/wine/tree
-          key: wine-tests-${{ hashFiles('tests/wine/SHA256SUMS', 'scripts/winetest.sh') }}
-
-      - name: Wine conformance tests
-        if: matrix.wine
-        run: docker run --rm -v "$PWD:/src" -w /src win98rw-tools make winetest dxlog
-
-      # Speed and memory against Windows 98 (docs/BENCH.md): the numbers of
-      # the last green run on main for the same CPU build are the "previous"
-      # column, so a change that makes win98rw slower or bigger shows up as
-      # a warning.
-      - name: Fetch the benchmark of the last main run
-        if: matrix.bench
+          fetch-depth: 0
+      - name: Start the full run after ${{ env.FULL_EVERY }} merges
         env:
           GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
         run: |
-          id=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=10" \
-            --jq '[.workflow_runs[] | select(.id != ${{ github.run_id }})][0].id // empty')
-          if [ -n "$id" ]; then
-            gh run download "$id" -R "${{ github.repository }}" -n "bench-results${{ matrix.suffix }}" -D build/bench-prev ||
-              echo "run $id has no bench-results"
+          runs="repos/$R/actions/workflows/full.yml/runs?branch=main&per_page=30"
+          busy=$(gh api "$runs" --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+          if [ "$busy" -gt 0 ]; then
+            echo "a full run is already queued or running"; exit 0
           fi
-
-      - name: Speed and memory in QEMU
-        if: matrix.bench
-        run: |
-          docker run --rm -v "$PWD:/src" -w /src -e GITHUB_ACTIONS -e GITHUB_SHA \
-            -e CPU=${{ matrix.cpu }} -e B=${{ matrix.dir }} \
-            -e BENCH_PREV=build/bench-prev/results.json win98rw-tools bash scripts/bench.sh
-
-      - name: Benchmark report
-        if: always() && matrix.bench
-        run: |
-          [ -f ${{ matrix.dir }}/bench/report.md ] && cat ${{ matrix.dir }}/bench/report.md >> "$GITHUB_STEP_SUMMARY" || true
-
-      - name: Upload benchmark results
-        if: always() && matrix.bench
-        uses: actions/upload-artifact@v4
-        with:
-          name: bench-results${{ matrix.suffix }}
-          path: ${{ matrix.dir }}/bench/
-          if-no-files-found: warn
-
-      # The system disk alone, for a CF/SD card (docs/TESTING.md, "The
-      # system disk"): a small download, as the 120 MiB image is mostly empty
-      - name: Upload the system disk
-        if: always() && matrix.bench
-        uses: actions/upload-artifact@v4
-        with:
-          name: win98rw-system${{ matrix.suffix }}
-          path: ${{ matrix.dir }}/system.img
-          if-no-files-found: warn
-
-      - name: Upload images and logs
-        if: always() && matrix.bench
-        uses: actions/upload-artifact@v4
-        with:
-          name: win98rw-images${{ matrix.suffix }}
-          path: |
-            ${{ matrix.dir }}/W98RW.COM
-            ${{ matrix.dir }}/W98RW.SYS
-            ${{ matrix.dir }}/V86TEST.COM
-            ${{ matrix.dir }}/NEWVM.COM
-            ${{ matrix.dir }}/TESTVXD.VXD
-            ${{ matrix.dir }}/W32PROBE.EXE
-            ${{ matrix.dir }}/SHELL.EXE
-            ${{ matrix.dir }}/SHELL.INI
-            ${{ matrix.dir }}/FM.EXE
-            apps/fm/FM.INI
-            ${{ matrix.dir }}/kernel.map
-            ${{ matrix.dir }}/W16HOST.DLL
-            ${{ matrix.dir }}/W16TEST.EXE
-            ${{ matrix.dir }}/DINPUT.DLL
-            ${{ matrix.dir }}/DINPUT8.DLL
-            ${{ matrix.dir }}/DITEST.EXE
-            ${{ matrix.dir }}/system.img
-            ${{ matrix.dir }}/interactive.img
-            ${{ matrix.dir }}/input.img
-            ${{ matrix.dir }}/test.img
-            ${{ matrix.dir }}/bench.img
-            ${{ matrix.dir }}/logs/
-          if-no-files-found: warn
-
-      # the logs of the other groups of runs and of Wine's tests
-      - name: Upload logs
-        if: always() && !matrix.bench
-        uses: actions/upload-artifact@v4
-        with:
-          name: win98rw-logs${{ matrix.suffix }}
-          path: ${{ matrix.dir }}/logs/
-          if-no-files-found: warn
+          last=$(gh api "$runs&status=completed" \
+            --jq '[.workflow_runs[] | select(.conclusion != "cancelled")][0].head_sha // empty')
+          if [ -n "$last" ] && git cat-file -e "$last^{commit}" 2>/dev/null; then
+            n=$(git rev-list --count "$last..HEAD")
+          else
+            n=$FULL_EVERY   # no full run on main yet
+          fi
+          echo "$n commits on main since the last full run ($last)"
+          if [ "$n" -ge "$FULL_EVERY" ]; then
+            gh workflow run full.yml -R "$R" --ref main
+            echo "Started the full run: $n merges since the last one" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Full run after $((FULL_EVERY - n)) more merges into main" >> "$GITHUB_STEP_SUMMARY"
+          fi

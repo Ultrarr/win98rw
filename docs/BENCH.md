@@ -1,9 +1,11 @@
 # Speed and memory against Windows 98
 
-Every CI run boots win98rw to the desktop in QEMU, measures it with the
+Every full CI run ([STRUCTURE.md](STRUCTURE.md#ci): by hand, on a
+release tag and after every 10 merges into `main`) boots win98rw to the
+desktop in QEMU, measures it with the
 [`W32PROBE /B`](../tools/w32probe/w32probe.c) probe and compares it with a
-reference Windows 98, measured once the same way, and with the last green
-run of `main`. The table is in the run summary and in the `bench-results`
+reference Windows 98, measured once the same way, and with the last full
+run of `main`. The quick check of a PR does not measure. The table is in the run summary and in the `bench-results`
 artifact. What needs a look comes first in the summary: every metric
 behind Windows 98 (❌) is listed in a red box and raises an error
 annotation ("Behind Windows 98"), and a metric that got worse than on
@@ -101,7 +103,7 @@ win98rw on 2026-12-11 after #254 and the kernel's log file (a local run
 of `make bench` with QEMU 8.2.2; under `-icount` the instruction count
 does not depend on the QEMU version), each build on its own CPU's profile, with the same probe and
 the same FM.EXE. The numbers of the current code are in the summary of
-every CI run. ✅ better than Windows 98, ❌ worse.
+every full CI run. ✅ better than Windows 98, ❌ worse.
 
 #### 486-20m (20 MB, 31 MIPS)
 

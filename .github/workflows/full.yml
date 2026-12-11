@@ -1,0 +1,50 @@
+name: Full
+
+# Every build, every group of runs, Wine's tests and the measurements
+# against Windows 98 and the previous full run (docs/STRUCTURE.md#ci,
+# docs/BENCH.md). Runs by hand (Actions → Full → Run workflow, on any
+# branch), on a release tag v*, and when ci.yml starts it on main after
+# every FULL_EVERY merges.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+  actions: write   # the toolchain layer cache; the previous measurements
+
+# never cancel a full run: the next one waits for it
+concurrency:
+  group: full-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # One job per CPU build (Makefile CPU=, docs/BUILD.md): 486 (build/),
+  # Pentium MMX (build/pmmx/) and Pentium II/Crusoe (build/p2/). Each boots
+  # the test images on the profiles its CPU can run, and on the CPU just
+  # below its own, where its loader must refuse to start, and is measured
+  # on its own CPU's profile (486, Pentium MMX, Pentium III; QEMU has no
+  # Crusoe). The 486 build's other groups of runs (scripts/test-qemu.sh
+  # TEST_GROUPS=: the other sound chips, the chip drivers, the system disk,
+  # USB) and Wine's tests run in jobs of their own next to it.
+  build-test:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: '486', cpu: '486', dir: build, suffix: '', tests: main, bench: true }
+          - { name: pmmx, cpu: pmmx, dir: build/pmmx, suffix: -pmmx, tests: main, bench: true }
+          - { name: p2, cpu: p2, dir: build/p2, suffix: -p2, tests: main, bench: true }
+          - { name: 486 sound, cpu: '486', dir: build, suffix: -sound, tests: sound }
+          - { name: '486 video, system, usb, wine', cpu: '486', dir: build, suffix: -video, tests: video system usb, wine: true }
+    uses: ./.github/workflows/build-test.yml
+    with:
+      cpu: ${{ matrix.cpu }}
+      dir: ${{ matrix.dir }}
+      suffix: ${{ matrix.suffix }}
+      tests: ${{ matrix.tests }}
+      bench: ${{ matrix.bench || false }}
+      wine: ${{ matrix.wine || false }}
+      images: ${{ matrix.bench || false }}

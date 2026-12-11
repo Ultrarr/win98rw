@@ -76,7 +76,7 @@ from a hard disk or CF card straight into its desktop.
   MS-DOS window (text and the VGA's graphics modes, with the mouse and
   the clipboard; Windows programs start from it too), in English and
   Russian.
-- **Speed.** Measured against Windows 98 on every CI run: the desktop
+- **Speed.** Measured against Windows 98 in every full CI run: the desktop
   comes up in a third to two thirds of the time and takes about a
   quarter of the memory; starting a small program, messages and file
   calls are faster, while making and painting a window is slower at the
@@ -90,7 +90,8 @@ is organised: [docs/STRUCTURE.md](docs/STRUCTURE.md). All documents:
 ## Trying it
 
 Every CI run publishes `system.img`, a disk image with the whole system
-(artifacts `win98rw-system`, `-pmmx` and `-p2`, one per CPU build). Write
+(artifact `win98rw-system-pmmx`; a full run also has `win98rw-system` and
+`win98rw-system-p2`, one per CPU build). Write
 it to a CF or SD card in an IDE adapter, or attach it to QEMU or 86Box,
 and it boots into the desktop; there is no install step. Details, the
 other images and the manual checks: [docs/TESTING.md](docs/TESTING.md).
