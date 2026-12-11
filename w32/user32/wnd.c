@@ -1759,7 +1759,8 @@ EXPORT HWND WINAPI GetParent(HWND h)
         return NULL;
     if (w->style & WS_CHILD)
         return w->parent->h;
-    return w->owner ? w->owner->h : NULL;
+    /* only a pop-up reports its owner; an owned overlapped window has none */
+    return (w->style & WS_POPUP) && w->owner ? w->owner->h : NULL;
 }
 
 EXPORT HWND WINAPI GetAncestor(HWND h, UINT how)
@@ -2386,8 +2387,27 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_SYSKEYDOWN:
         if (wp == VK_F4 && (lp & (1 << 29)))
             SendMessageA(GetAncestor(h, GA_ROOT), WM_SYSCOMMAND, SC_CLOSE, 0);
+        else if (wp == VK_F10 && (GetKeyState(VK_SHIFT) & 0x8000))
+            SendMessageA(h, WM_CONTEXTMENU, (WPARAM)h, (LPARAM)-1);
         else if (wp == VK_F10)
             SendMessageA(GetAncestor(h, GA_ROOT), WM_SYSCOMMAND, SC_KEYMENU, 0);
+        return 0;
+    /* A right click (or the Menu key, or Shift+F10 above) asks the window
+     * for its shortcut menu; a child that does not show one passes the
+     * request to its parent. */
+    case WM_RBUTTONUP: {
+        POINT pt = { (short)LOWORD(lp), (short)HIWORD(lp) };
+        ClientToScreen(h, &pt);
+        SendMessageA(h, WM_CONTEXTMENU, (WPARAM)h, MAKELPARAM(pt.x, pt.y));
+        return 0;
+    }
+    case WM_NCRBUTTONUP:
+        if (wp != HTCAPTION && wp != HTSYSMENU)
+            SendMessageA(h, WM_CONTEXTMENU, (WPARAM)h, lp);
+        return 0;
+    case WM_CONTEXTMENU:
+        if ((w->style & WS_CHILD) && GetParent(h))
+            SendMessageA(GetParent(h), WM_CONTEXTMENU, wp, lp);
         return 0;
     case WM_SYSCHAR:
         if (wp != VK_RETURN && wp != VK_ESCAPE && wp != VK_TAB)
@@ -2443,11 +2463,17 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     case WM_GETMINMAXINFO: case WM_SHOWWINDOW: case WM_CANCELMODE:
         return 0;
+    case WM_NOTIFYFORMAT:
+        return lp == NF_QUERY ? NFR_ANSI : 0;
     case WM_QUERYENDSESSION: case WM_QUERYOPEN:
         return TRUE;
     case WM_GETFONT:
         return 0;
-    case WM_KEYDOWN: case WM_KEYUP: case WM_CHAR: case WM_SYSKEYUP:
+    case WM_KEYUP:
+        if (wp == VK_APPS)
+            SendMessageA(h, WM_CONTEXTMENU, (WPARAM)h, (LPARAM)-1);
+        return 0;
+    case WM_KEYDOWN: case WM_CHAR: case WM_SYSKEYUP:
         return 0;
     }
     return 0;

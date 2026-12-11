@@ -688,6 +688,13 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     case WM_SETTEXT:
         set_text(w, (const char *)lp);
+        /* A single-line edit reports the new text like typing does; a
+         * multiline one stays quiet. */
+        if (!multi(w)) {
+            changed(w);
+            if (W(h))
+                E(w)->modified = 0;
+        }
         return TRUE;
     case WM_GETTEXT: {
         if (!wp || !lp)

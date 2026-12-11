@@ -16,13 +16,27 @@ struct part {
     UINT type;          /* SBT_* */
     HICON icon;
     int right;
+    char *tip;          /* SB_SETTIPTEXT */
 };
 struct sb {
     int n, simple;
     struct part p[MAXP], sp;
     HFONT font;
     int minh;
+    COLORREF bk;        /* SB_SETBKCOLOR, CLR_DEFAULT = button face */
+    int placing;        /* inside our own MoveWindow */
+    BOOL unicode;
 };
+
+/* The size grip shows (and is hit) only while the parent is not
+ * maximized. */
+static int grip(HWND h)
+{
+    if (!(GetWindowLongA(h, GWL_STYLE) & SBARS_SIZEGRIP))
+        return 0;
+    HWND p = GetParent(h);
+    return !p || !(GetWindowLongA(p, GWL_STYLE) & WS_MAXIMIZE);
+}
 
 static int bar_height(HWND h, struct sb *s)
 {
@@ -45,10 +59,12 @@ static void place(HWND h, struct sb *s)
     if (!p || !GetClientRect(p, &r))
         return;
     int ht = bar_height(h, s);
+    s->placing = 1;
     if (st & CCS_TOP)
         MoveWindow(h, 0, 0, r.right, ht, TRUE);
     else
         MoveWindow(h, 0, r.bottom - ht, r.right, ht, TRUE);
+    s->placing = 0;
 }
 
 static void part_rect(HWND h, struct sb *s, int i, RECT *r)
@@ -104,7 +120,10 @@ static void paint(HWND h, struct sb *s)
     HDC dc = BeginPaint(h, &ps);
     RECT c;
     GetClientRect(h, &c);
-    FillRect(dc, &c, GetSysColorBrush(COLOR_3DFACE));
+    HBRUSH bk = s->bk == CLR_DEFAULT ? GetSysColorBrush(COLOR_3DFACE) : CreateSolidBrush(s->bk);
+    FillRect(dc, &c, bk);
+    if (s->bk != CLR_DEFAULT)
+        DeleteObject(bk);
     HGDIOBJ o = SelectObject(dc, s->font ? s->font : cc_font());
     SetTextColor(dc, GetSysColor(COLOR_BTNTEXT));
     if (s->simple) {
@@ -132,23 +151,36 @@ static void paint(HWND h, struct sb *s)
             }
         }
     }
-    if (GetWindowLongA(h, GWL_STYLE) & SBARS_SIZEGRIP) {
-        RECT g = { c.right - 14, c.bottom - 14, c.right, c.bottom };
+    if (grip(h)) {
+        int gw = GetSystemMetrics(SM_CXVSCROLL);
+        RECT g = { c.right - gw, imax(0, c.bottom - gw), c.right, c.bottom };
         DrawFrameControl(dc, &g, DFC_SCROLL, DFCS_SCROLLSIZEGRIP);
     }
     SelectObject(dc, o);
     EndPaint(h, &ps);
 }
 
+/* Control characters other than tab show as spaces, so they are stored
+ * that way. */
 static void set_text(struct part *p, WPARAM wp, LPARAM lp)
 {
     if (!(p->type & SBT_OWNERDRAW))
         mem_free(p->text);
     p->type = (UINT)(wp & 0xFF00);
-    if (p->type & SBT_OWNERDRAW)
+    if (p->type & SBT_OWNERDRAW) {
         p->text = (char *)lp;
-    else
-        p->text = cc_strdup((const char *)lp);
+        return;
+    }
+    p->text = cc_strdup((const char *)lp);
+    if (p->text)
+        for (unsigned char *c = (unsigned char *)p->text; *c; c++)
+            if (*c < 0x20 && *c != '\t')
+                *c = ' ';
+}
+
+static struct part *part_of(struct sb *s, int i)
+{
+    return i == 255 ? &s->sp : (i >= 0 && i < s->n ? &s->p[i] : NULL);
 }
 
 LRESULT WINAPI status_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
@@ -164,24 +196,29 @@ LRESULT WINAPI status_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         SET_DATA(h, s);
         s->n = 1;
         s->p[0].right = -1;
+        s->bk = CLR_DEFAULT;
         return DefWindowProcA(h, m, wp, lp);
     case WM_CREATE: {
+        /* The bar moves to the parent's edge on the WM_SIZE that follows. */
         CREATESTRUCTA *cs = (CREATESTRUCTA *)lp;
+        s->unicode = cc_notifyformat(h);
         if (cs->lpszName && *cs->lpszName)
-            s->p[0].text = cc_strdup(cs->lpszName);
-        place(h, s);
+            set_text(&s->p[0], 0, (LPARAM)cs->lpszName);
         return 0;
     }
     case WM_NCDESTROY:
         for (int i = 0; i < MAXP; i++)
             if (!p_owner_impl(s, i))
                 mem_free(s->p[i].text);
+        for (int i = 0; i < MAXP; i++)
+            mem_free(s->p[i].tip);
         mem_free(s->sp.text);
         mem_free(s);
         SET_DATA(h, NULL);
         return DefWindowProcA(h, m, wp, lp);
     case WM_SIZE:
-        place(h, s);
+        if (!s->placing)
+            place(h, s);
         return 0;
     case WM_PAINT:
         paint(h, s);
@@ -200,24 +237,33 @@ LRESULT WINAPI status_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         InvalidateRect(h, NULL, TRUE);
         return TRUE;
     case WM_GETTEXT: {
-        const char *t = s->p[0].text ? s->p[0].text : "";
-        strncpy_((char *)lp, t, (unsigned)wp);
-        return (LRESULT)strlen((char *)lp);
+        /* the first part's text; a zero size gives its length */
+        const char *t = s->p[0].text && !(s->p[0].type & SBT_OWNERDRAW) ? s->p[0].text : "";
+        int len = (int)strlen(t);
+        if (!wp || !lp)
+            return len;
+        int n = imin(len, (int)wp - 1);
+        memcpy((char *)lp, t, (unsigned)n);
+        ((char *)lp)[n] = 0;
+        return n;
     }
     case WM_GETTEXTLENGTH:
-        return s->p[0].text ? (LRESULT)strlen(s->p[0].text) : 0;
-    case WM_NCHITTEST: {
-        RECT c;
-        GetWindowRect(h, &c);
-        if ((GetWindowLongA(h, GWL_STYLE) & SBARS_SIZEGRIP) &&
-            GET_X_LPARAM_(lp) >= c.right - 14 && GET_Y_LPARAM_(lp) >= c.bottom - 14)
-            return HTBOTTOMRIGHT;
-        return HTCLIENT;
-    }
+        return s->p[0].text && !(s->p[0].type & SBT_OWNERDRAW) ? (LRESULT)strlen(s->p[0].text) : 0;
+    case WM_NCHITTEST:
+        /* the grip column, whatever the height */
+        if (grip(h)) {
+            RECT c;
+            GetClientRect(h, &c);
+            POINT p = { c.right, 0 };
+            ClientToScreen(h, &p);
+            if (GET_X_LPARAM_(lp) >= p.x - GetSystemMetrics(SM_CXVSCROLL))
+                return HTBOTTOMRIGHT;
+        }
+        return DefWindowProcA(h, m, wp, lp);
     case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_LBUTTONDBLCLK: case WM_RBUTTONDBLCLK: {
         UINT code = m == WM_LBUTTONUP ? NM_CLICK : m == WM_RBUTTONUP ? NM_RCLICK : m == WM_LBUTTONDBLCLK ? NM_DBLCLK : NM_RDBLCLK;
         cc_notify(h, code, NULL);
-        return 0;
+        return DefWindowProcA(h, m, wp, lp);
     }
 
     case SB_SETPARTS: {
@@ -243,8 +289,9 @@ LRESULT WINAPI status_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return s->n;
     }
     case SB_SETTEXTA: {
+        /* the new text is drawn before the message returns */
         int i = (int)(wp & 0xFF);
-        struct part *p = i == 255 ? &s->sp : (i < s->n ? &s->p[i] : NULL);
+        struct part *p = part_of(s, i);
         if (!p)
             return FALSE;
         set_text(p, wp, lp);
@@ -255,6 +302,7 @@ LRESULT WINAPI status_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             part_rect(h, s, i, &r);
             InvalidateRect(h, &r, TRUE);
         }
+        UpdateWindow(h);
         return TRUE;
     }
     case SB_GETTEXTA:
@@ -264,7 +312,7 @@ LRESULT WINAPI status_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (!p)
             return 0;
         if ((p->type & SBT_OWNERDRAW))
-            return (LRESULT)p->text;
+            return m == SB_GETTEXTA ? (LRESULT)p->text : MAKELONG(0, p->type);
         const char *t = p->text ? p->text : "";
         if (m == SB_GETTEXTA && lp)
             strncpy_((char *)lp, t, 0x7FFFFFFF);
@@ -305,13 +353,36 @@ LRESULT WINAPI status_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     case SB_GETICON: {
         int i = (int)wp;
-        return i >= 0 && i < s->n ? (LRESULT)s->p[i].icon : 0;
+        return i == -1 ? (LRESULT)s->sp.icon : i >= 0 && i < s->n ? (LRESULT)s->p[i].icon : 0;
     }
-    case SB_SETBKCOLOR:
-        return CLR_DEFAULT;
-    case SB_SETTIPTEXTA:
-    case SB_GETTIPTEXTA:
+    case SB_SETBKCOLOR: {
+        COLORREF o = s->bk;
+        s->bk = (COLORREF)lp;
+        InvalidateRect(h, NULL, TRUE);
+        return o;
+    }
+    case SB_SETTIPTEXTA: {
+        int i = (int)wp;
+        if (i < 0 || i >= MAXP)
+            return 0;
+        mem_free(s->p[i].tip);
+        s->p[i].tip = lp ? cc_strdup((const char *)lp) : NULL;
         return 0;
+    }
+    case SB_GETTIPTEXTA: {
+        int i = LOWORD(wp), n = HIWORD(wp);
+        if (i < 0 || i >= MAXP || !lp || !n)
+            return 0;
+        strncpy_((char *)lp, s->p[i].tip ? s->p[i].tip : "", (unsigned)n);
+        return 0;
+    }
+    case SB_SETUNICODEFORMAT: {
+        BOOL o = s->unicode;
+        s->unicode = wp != 0;
+        return o;
+    }
+    case SB_GETUNICODEFORMAT:
+        return s->unicode;
     }
     return DefWindowProcA(h, m, wp, lp);
 }
@@ -323,7 +394,7 @@ EXPORT HWND WINAPI CreateStatusWindowA(LONG style, LPCSTR text, HWND parent, UIN
 
 EXPORT void WINAPI DrawStatusTextA(HDC dc, LPCRECT r, LPCSTR text, UINT flags)
 {
-    struct part p = { (char *)text, flags, NULL, 0 };
+    struct part p = { (char *)text, flags, NULL, 0, NULL };
     RECT rr = *r;
     draw_part(dc, &p, rr);
 }

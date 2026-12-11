@@ -707,6 +707,8 @@ EXPORT BOOL WINAPI IsDialogMessageW(HWND dlg, LPMSG m)
 /* WM_SETTEXT and WM_GETTEXT carry text: through the ANSI code page */
 static LRESULT send_w(HWND h, UINT msg, WPARAM wp, LPARAM lp, int def)
 {
+    if (def && msg == WM_NOTIFYFORMAT && lp == NF_QUERY)
+        return NFR_UNICODE;         /* a Unicode window procedure asks for Unicode */
     if (msg == WM_SETTEXT && lp) {
         char *s = narrow((LPCWSTR)lp);
         LRESULT r = def ? DefWindowProcA(h, msg, wp, (LPARAM)s) : SendMessageA(h, msg, wp, (LPARAM)s);

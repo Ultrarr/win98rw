@@ -15,3 +15,53 @@ LBItemFromPt @14
 DrawInsert @15
 CreateUpDownControl @16
 InitCommonControls @17
+DPA_LoadStream @9 NONAME
+DPA_SaveStream @10 NONAME
+DPA_Merge @11 NONAME
+Alloc @71 NONAME
+ReAlloc @72 NONAME
+Free @73 NONAME
+GetSize @74 NONAME
+CreateMRUListA @151 NONAME
+FreeMRUList @152 NONAME
+AddMRUStringA @153 NONAME
+EnumMRUListA @154 NONAME
+FindMRUStringA @155 NONAME
+DelMRUString @156 NONAME
+CreateMRUListLazyA @157 NONAME
+AddMRUData @167 NONAME
+FindMRUData @169 NONAME
+Str_GetPtrA @233 NONAME
+Str_SetPtrA @234 NONAME
+Str_GetPtrW @235 NONAME
+Str_SetPtrW @236 NONAME
+DSA_Create @320
+DSA_Destroy @321
+DSA_GetItem @322
+DSA_GetItemPtr @323
+DSA_InsertItem @324
+DSA_SetItem @325
+DSA_DeleteItem @326
+DSA_DeleteAllItems @327
+DPA_Create @328
+DPA_Destroy @329
+DPA_Grow @330
+DPA_Clone @331
+DPA_GetPtr @332
+DPA_GetPtrIndex @333
+DPA_InsertPtr @334
+DPA_SetPtr @335
+DPA_DeletePtr @336
+DPA_DeleteAllPtrs @337
+DPA_Sort @338
+DPA_Search @339
+DPA_CreateEx @340
+DPA_EnumCallback @385
+DPA_DestroyCallback @386
+DSA_EnumCallback @387
+DSA_DestroyCallback @388
+CreateMRUListW @400
+AddMRUStringW @401
+FindMRUStringW @402 NONAME
+EnumMRUListW @403
+CreateMRUListLazyW @404 NONAME

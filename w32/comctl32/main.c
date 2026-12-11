@@ -16,11 +16,21 @@
  *   tooltip.c   tooltips_class32
  *   imagelist.c image lists
  *   animate.c   SysAnimate32
+ *   monthcal.c  SysMonthCal32
+ *   datetime.c  SysDateTimePick32
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "cc.h"
 
 HINSTANCE cc_inst;
+
+/* The window that gets a control's notifications: its parent, or for a
+ * control made as a top-level window, the owner it was created with. */
+HWND cc_parent(HWND h)
+{
+    HWND p = GetParent(h);
+    return p ? p : GetWindow(h, GW_OWNER);
+}
 
 LRESULT cc_notify(HWND h, UINT code, NMHDR *nm)
 {
@@ -30,8 +40,16 @@ LRESULT cc_notify(HWND h, UINT code, NMHDR *nm)
     nm->hwndFrom = h;
     nm->idFrom = (UINT_PTR)GetDlgCtrlID(h);
     nm->code = code;
-    HWND p = GetParent(h);
+    HWND p = cc_parent(h);
     return p ? SendMessageA(p, WM_NOTIFY, nm->idFrom, (LPARAM)nm) : 0;
+}
+
+/* Asks the parent whether it wants ANSI or Unicode notifications, as every
+ * control does while it is being created. TRUE = Unicode. */
+BOOL cc_notifyformat(HWND h)
+{
+    HWND p = cc_parent(h);
+    return p && SendMessageA(p, WM_NOTIFYFORMAT, (WPARAM)h, NF_QUERY) == NFR_UNICODE;
 }
 
 HFONT cc_font(void)
@@ -97,6 +115,8 @@ static const struct {
     { WC_HEADERA, header_proc, CS_DBLCLKS, COLOR_3DFACE + 1 },
     { WC_TREEVIEWA, treeview_proc, CS_DBLCLKS, COLOR_WINDOW + 1 },
     { ANIMATE_CLASSA, animate_proc, CS_DBLCLKS, COLOR_3DFACE + 1 },
+    { MONTHCAL_CLASSA, monthcal_proc, CS_DBLCLKS, COLOR_WINDOW + 1 },
+    { DATETIMEPICK_CLASSA, datetime_proc, CS_DBLCLKS, COLOR_WINDOW + 1 },
 };
 
 static void register_classes(void)
