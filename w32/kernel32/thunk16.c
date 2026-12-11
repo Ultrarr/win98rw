@@ -381,3 +381,76 @@ __asm__(".globl _SMapLS\n"
             "    popl %eax\n"                                               \
             "    ret\n");
 SMAP(8) SMAP(12) SMAP(16) SMAP(20) SMAP(24) SMAP(28) SMAP(32) SMAP(36) SMAP(40)
+
+/* ------------------------------------------------- 16:16 <-> flat (thunks) */
+
+/* MapSL: a 16:16 pointer (selector in the high word) as a flat one;
+ * Windows 98 display drivers' 32-bit DirectDraw HAL DLLs use it on the
+ * context their 16-bit half hands them */
+EXPORT void *WINAPI MapSL(DWORD p)
+{
+    u32 sel = p >> 16, hi = 0, lo = 0, cf;
+    if (!sel)
+        return NULL;
+    __asm__ volatile("int $0x31\n setc %%al\n movzbl %%al, %0"
+                     : "=a"(cf), "=c"(hi), "=d"(lo) : "a"(0x0006), "b"(sel) : "memory", "cc");
+    if (cf)
+        return NULL;
+    return (void *)(((hi & 0xFFFF) << 16 | (lo & 0xFFFF)) + (p & 0xFFFF));
+}
+
+/* MapLS: a 16:16 alias of flat memory (a 64 KiB data selector); UnMapLS
+ * frees it */
+EXPORT DWORD WINAPI MapLS(const void *p)
+{
+    if (!p)
+        return 0;
+    u16 sel = dpmi_sel((u32)p, 0xFFFF, 0x00F2);
+    return sel ? (DWORD)sel << 16 : 0;
+}
+
+EXPORT void WINAPI UnMapLS(DWORD p)
+{
+    u32 sel = p >> 16, ax = 0x0001;
+    if (sel)
+        __asm__ volatile("int $0x31" : "+a"(ax) : "b"(sel) : "memory", "cc");
+}
+
+/* MapSLFix: MapSL that also fixes the segment in memory; our 16-bit
+ * segments never move, so it is MapSL. UnMapSLFixArray(count, array)
+ * undoes it for an array of pointers: nothing to do, and the thunk code
+ * that calls it expects EAX kept (a register-preserving function). */
+EXPORT void *WINAPI MapSLFix(DWORD p) { return MapSL(p); }
+EXPORT __attribute__((naked)) void WINAPI UnMapSLFixArray(DWORD n, DWORD *p)
+{
+    __asm__ volatile("ret $8");
+}
+
+/* Called by flat-thunk code around a call into 16-bit code, to give up
+ * and take back the Win16 lock; we have no Win16 lock. Every register is
+ * kept. */
+EXPORT __attribute__((naked)) void WINAPI K32Thk1632Prolog(void) { __asm__ volatile("ret"); }
+EXPORT __attribute__((naked)) void WINAPI K32Thk1632Epilog(void) { __asm__ volatile("ret"); }
+
+/* a selector's descriptor (DPMI 000Bh), for any thread of ours: they
+ * share one LDT */
+EXPORT BOOL WINAPI GetThreadSelectorEntry(HANDLE t, DWORD sel, LPLDT_ENTRY e)
+{
+    (void)t;
+    u32 cf;
+    if (!e) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!(sel & ~3u)) {                 /* the null selector: an empty entry */
+        memset(e, 0, sizeof *e);
+        return TRUE;
+    }
+    __asm__ volatile("push %%es\n push %%ds\n pop %%es\n int $0x31\n setc %%al\n movzbl %%al, %0\n pop %%es"
+                     : "=a"(cf) : "a"(0x000B), "b"(sel), "D"(e) : "memory", "cc");
+    if (cf) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    return TRUE;
+}

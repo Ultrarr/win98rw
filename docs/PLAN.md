@@ -6,6 +6,7 @@ only; how things work is described elsewhere:
 
 - the code, module by module: [STRUCTURE.md](STRUCTURE.md);
 - the DirectX stages DX-0…DX-10: [directx/plan.md](directx/plan.md);
+- the games and programs that were run: [GAMES.md](GAMES.md);
 - speed and memory against Windows 98: [BENCH.md](BENCH.md).
 
 ## Goal and approach
@@ -30,12 +31,12 @@ wizards.
 | # | Stage | Status |
 |---|---|---|
 | 1 | Test bench: container build, CI, tests in QEMU, 86Box profiles, the Windows 98 reference | done |
-| 2 | Kernel instead of VMM32: V86, XMS, DPMI, DOS machines, its own disks, CD-ROM drives, USB and the swap file | done |
+| 2 | Kernel instead of VMM32: V86, XMS, EMS, DPMI, VCPI, DOS machines, its own disks, CD-ROM drives, USB and the swap file | done |
 | 3 | VxD drivers: LE loader, VMM services, the built-in VxDs (IOS, IFSMgr and VCACHE among them), registry and SYSTEM.INI | `SB16.VXD`, display mini-VDDs and Windows 98's disk drivers run, Win32 programs reach VxDs, file system drivers mount volumes; left: Windows 98's CDFS and VFAT, real-mode initialisation |
-| 4 | Win32: the system DLLs, processes, threads, exceptions; the Win16 that drivers and installers need | Winamp, IrfanView, GTA, 3DMark99 Max, 3DMark2000 and PCMark2002 run, the Visual C++ runtimes install, 16-bit installers and property pages of drivers run; left: see below |
-| 5 | Shell and programs: SHELL, FM, CONTROL (with the Device Manager), REGEDIT, the DOS window | first versions done |
+| 4 | Win32: the system DLLs, processes, threads, exceptions; the Win16 that drivers and installers need | Winamp, IrfanView, 3DMark99 Max, 3DMark2000, PCMark2002 and the Windows games of [GAMES.md](GAMES.md) run, most of them installed by their own InstallShield setup; the Visual C++ runtimes install, 16-bit installers and property pages of drivers run; left: see below |
+| 5 | Shell and programs: SHELL, FM, CONTROL (with the Device Manager), REGEDIT, the DOS window | first versions done; DOS games run in the DOS window or full screen ([GAMES.md](GAMES.md)) |
 | 6 | DirectX 1–9 and display and sound drivers | every interface runs on the software paths, the laptops' 2D chips have drivers, WDM and native 16-bit sound drivers play; left: 3D chip drivers, native display drivers beyond Cirrus, the laptops' WDM sound drivers |
-| 7 | Real hardware and speed | ahead of Windows 98 on every measured row in QEMU, file calls included; a system disk for CF/SD cards; left: the laptops themselves |
+| 7 | Real hardware and speed | in QEMU ahead of Windows 98 in boot time, memory, program start, messages and file calls, behind it in making and painting windows; games within a few percent of it; a system disk for CF/SD cards; left: the window rows, the laptops themselves |
 
 ## Stage 1. Test bench
 
@@ -132,19 +133,53 @@ Done:
 - The swap file grows when programs commit more than it holds, up to half
   of the drive's room and 1024 MiB (`SWAPGROW`, on by default,
   [SWAP.md](SWAP.md#growing)); the shell says when a program cannot start
-  for lack of memory. A page table emptied by a release is freed (a 1 GiB
-  reservation kept 1 MiB of them until its process ended).
+  for lack of memory (#192). A page table emptied by a release is freed
+  (a 1 GiB reservation kept 1 MiB of them until its process ended).
+- DOS VMs as Windows 98's DOS boxes
+  ([DOSRUN.md](DOSRUN.md#dpmi-in-dos-windows)): a DPMI program may start
+  another one (a nested host) and each VM has its own current
+  directories (#207), a freed memory block comes back at its address
+  (#209), exception handlers get DPMI 0.9's frame and a chained IRQ
+  keeps the interrupted code's flags (#216), a DOS VM's program may take
+  half the RAM, 64 MiB at most (#217), 16-bit clients get Windows'
+  "MS-DOS" extensions and translated DOS calls (#227), INT 2Fh answers
+  as Windows 4.10 with critical sections and window titles, DPMI has
+  000Dh and the watchpoints 0B00h–0B03h (#237). A fault or a privileged
+  instruction in V86 mode ends that VM or program, not the machine
+  (#221, #229).
+- More conventional memory (#200, #206): a new DOS VM gives W32RUN's
+  memory back, and the system disk starts the kernel from `FDCONFIG.SYS`
+  so that FreeCOM swaps itself out; a DOS window has about 570 KiB free.
+- VCPI 1.0 for a DOS program that has the machine (#208,
+  [VCPI.md](VCPI.md)), and MS-DOS mode (#210, #231,
+  [VCPI.md](VCPI.md#ms-dos-mode)): a program that gives up in a DOS
+  window for want of VCPI is offered a run without the desktop, which is
+  remembered for it; `DOSMOUSE.COM` is the mouse there (#212).
+- XMS as DOS games expect it (#222): the XMS 2.0 query reports at most
+  32767 KiB (`VMXMS`), and blocks start low in the top free run.
+- CDs for DOS programs ([cleanroom/isofs.md](cleanroom/isofs.md)):
+  MSCDEX's device requests and the driver's own entry points, the table
+  of contents, and CD audio played by the drive (#197, #202, #226, #236).
+- Windows programs from DOS windows (#228,
+  [cleanroom/winexec.md](cleanroom/winexec.md)): a DOS program's EXEC of
+  a PE or NE file starts it on the desktop, and `START [/W]` starts a
+  program or document by name.
+- The DOS program that gets the machine with the desktop unloaded has
+  real-mode callbacks and its interrupt handlers called from real mode,
+  as a DOS VM's program has (#235).
 
 Left:
 
-- [x] The swap file grows when short (`SWAPGROW`, [SWAP.md](SWAP.md#growing))
+- [ ] The Windows clipboard for DOS programs (INT 2Fh AX=17xxh)
+- [ ] The protected-mode interrupt handlers of an outer DPMI client
+  while a nested one runs
 
 ## Stage 3. VxD drivers
 
 Done:
 
 - LE loader, INT 20h dynamic links patched in place, the VMM service
-  table with Windows 98 numbering: about 200 of its 446 numbers are
+  table with Windows 98 numbering: 224 of its 446 numbers are
   implemented, an unknown service is logged by name and returns CF
   (`kernel/vmm.c`, names in `kernel/vmmsvc.h`), VM control blocks and life cycle messages, V86 and PM
   APIs; `tools/mkvxd.py` builds our own VxDs from ELF (#7, #8, #10, #39).
@@ -247,7 +282,8 @@ Done:
 - Programs that run: Winamp 2.9x (MP3, skins, preferences), IrfanView
   4.44 (BMP, JPEG), Grand Theft Auto's Windows version through SciTech
   WinDirect (#132, #133), 3DMark99 Max and 3DMark2000 on the software
-  rasterizer, PCMark2002 with its HDD test (#134, #137).
+  rasterizer, PCMark2002 with its HDD test (#134, #137), and the games
+  listed in [GAMES.md](GAMES.md) with what each one needed (#194–#241).
 - Cyrillic: code pages, locales, fonts, the Russian keyboard layout and
   user interface (#42, #44, #48, [NLS.md](NLS.md)).
 - TrueType fonts: `.TTF`/`.TTC` from the Fonts key, FreeType's hinted
@@ -279,22 +315,70 @@ Done:
   is the keys' state now, also for a game that reads no messages; an
   empty `PeekMessage` makes no call (the hint page has the queue's
   number). Without the kernel's queue, the BIOS as before.
+- The scheduler and timers games rely on (#214, #223,
+  [STRUCTURE.md](STRUCTURE.md#how-it-works)): a thread that starts to
+  wait hands the CPU to the ready thread of the highest priority,
+  `WaitForMultipleObjects` blocks in the kernel, WINMM's timers fire on
+  a timer thread of the program, and `timeBeginPeriod` and live timers
+  make the timer tick faster, as on Windows 98.
+- The exports Windows 98 has. `tools/apigap.py` compares our DLLs'
+  export lists with Windows 98's and with what programs import. From it
+  came local atoms, `QueueUserAPC`, change notifications, the clipboard
+  with delayed rendering, the W message-loop calls and more in KERNEL32,
+  USER32 and GDI32 (#230), every export of Windows 98's `MSVCRT.DLL`
+  (#239), and the DLLs `SHLWAPI`, `OLEDLG` and `CRTDLL` (#197), `MPR`
+  (#215), `LZ32` and `CTL3D32` (#230). An import we still lack fails
+  softly when it is called, as Windows 98's own stubs do (0 or -1 with
+  `ERROR_CALL_NOT_IMPLEMENTED`, logged once; `tools/w32stubs.py`).
+- GDI32 beyond what the desktop draws: mapping modes, arcs, Bezier
+  curves, paths, fill modes and flood fill (#234), enhanced and Windows
+  metafiles (#242), palettes shared between the foreground window and
+  the others as in Windows (#205), drawing in DirectDraw's full-screen
+  mode (#225), DIB calls that answer with the lines done (#243).
+- USER32 as installers and games use it: Windows 98's foreground lock
+  (#213), `SendNotifyMessage`, `SendMessageCallback` and `ReplyMessage`
+  that do not wait (#243), `WM_DISPLAYCHANGE` sent during the mode
+  change (#215), registered messages across processes (#211), the
+  background erased when a window is shown (#203), any number of window
+  properties (#197).
+- KERNEL32's loader and threads as programs rely on them: PE headers
+  wherever the DOS stub puts them (#211), `DllMain`'s `lpReserved` and a
+  loader stack below 2 GiB (#197), DLLs detached in reverse order and
+  the file's `ImageBase` kept in the header (#214),
+  `GetThreadContext`/`SetThreadContext` (#213).
+- The shell's side of installers: shell links (`.lnk`), the desktop
+  folder and the shell folders in the registry (#197), `.PIF` files
+  (#227), `SHFileOperation` making folders, `WIN.INI`, and
+  `GRPCONV.EXE` for setup programs that write program groups (#241,
+  [GRPCONV.md](GRPCONV.md)).
+- Win16 for setup programs (#203, #213, #238): two tasks at once under
+  a Win16 lock that keeps each thread's 16-bit state, DOS file handles,
+  installable drivers (`OpenDriver`), and the rectangle, GDI and file
+  functions their 16-bit parts import. InstallShield 3 and 5 setups run
+  to the end.
+- WINMM: the MCI `cdaudio` device on the kernel's CD-ROM drives and
+  `MCI_BREAK` (#225), auxiliary devices for the CD and line volumes
+  (#236).
 
 Left:
 
-- [ ] Starting a PE straight from the DOS command line (without `W32RUN`)
+- [ ] Starting a PE from the DOS prompt without the desktop (there it
+  needs `W32RUN`; in a DOS window its name is enough, #228)
 - [ ] Waitable timers
-- [x] Program images and file mappings are paged in from their files
-  when first touched; unwritten pages are dropped, not swapped
-  ([SWAP.md](SWAP.md#pages-of-files)). Programs on a CD or on drives DOS
-  serves are still read whole
+- [ ] Programs on a CD or on drives DOS serves are read whole when they
+  start, not paged in from their files
+  ([SWAP.md](SWAP.md#pages-of-files))
+- [ ] The exports of Windows 98's KERNEL32, USER32 and GDI32 that no
+  program has asked for yet (`tools/apigap.py` lists them); kerning
+  pairs of TrueType fonts (`GetKerningPairs` answers none)
 - [ ] A more compact registry tree (a full 1 MB SYSTEM.DAT takes about as
   much heap)
 - [ ] The Winamp browser window stays empty (it hosts Internet Explorer)
 - [ ] Win16: only what drivers, their installers and thunked DLLs call
   is built in; a missing entry is a logging stub that returns 0
   ([cleanroom/win16-thunks.md](cleanroom/win16-thunks.md) §7). Long
-  file names for 16-bit code's INT 21h
+  file names for 16-bit code's INT 21h; serial ports and printing for
+  16-bit code
 
 ## Stage 5. Shell and programs
 
@@ -304,8 +388,9 @@ Done:
   Start button, task buttons, a clock and the En/Ru indicator; menu,
   shortcuts and autostart from `SHELL.INI`; Programs also lists the
   `Start Menu\Programs` folder (installers' shortcuts and their folders,
-  read each time the menu opens). No C runtime, no CPU use when
-  idle. Window classes `Progman` and `Shell_TrayWnd`, as in 95/98.
+  read each time the menu opens, #232). No C runtime, no CPU use when
+  idle. Window classes `Progman` and `Shell_TrayWnd`, as in 95/98. The
+  taskbar goes behind a full-screen window (#214).
 - `FM.EXE` (#19, #26): a two-panel file manager instead of Explorer
   windows ([../apps/fm/README.md](../apps/fm/README.md)).
 - `CONTROL.EXE` (#22, #25, #95): Display, Sound, Mouse, Game controllers,
@@ -325,11 +410,17 @@ Done:
 - `REGEDIT.EXE` (#23, #34): the window as in Windows 98, .REG import and
   export, a text mode, the Windows 98 command line.
 - `DOSPRMPT.EXE` (#32): the MS-DOS window, Alt+Enter for full screen; the
-  mouse (INT 33h from the kernel), marking, copying and pasting text
-  (#140, [MOUSE.md](MOUSE.md)).
+  mouse (INT 33h from the kernel, clicks queued, #220), marking, copying
+  and pasting text (#140, [MOUSE.md](MOUSE.md)); a key goes down and up
+  in the VM when it does on the keyboard (#224), the title the program
+  sets (#237), the offer of MS-DOS mode (#210).
 - Graphics in the DOS window: a virtual VGA for modes 4-6, 0Dh-13h and
   mode X, planar memory and the video BIOS emulated, Alt+Enter both ways
-  (#155, [DOSGFX.md](DOSGFX.md)).
+  (#155, [DOSGFX.md](DOSGFX.md)); mode sets of DPMI programs, which go
+  to the full screen when they draw planar graphics from protected mode
+  (#194); what games probe: the retrace bit by the clock (#221), the
+  VGA's registers read back (#226), the VBE window function and
+  protected-mode table (#202, #224), files read into EGA memory (#222).
 - The desktop's mouse without a DOS driver: USER32 reads the kernel's PS/2
   driver or a USB mouse (#140, #156, [MOUSE.md](MOUSE.md)).
 - Icons (#195, [../icons/README.md](../icons/README.md)): the system icons,
@@ -408,15 +499,20 @@ Left:
 Done:
 
 - Speed and memory against Windows 98 on every CI run
-  ([BENCH.md](BENCH.md), #45, #54, #57, #68, #76, #162): every row
-  beats Windows 98 on all three profiles. win98rw reaches the desktop in
-  a quarter to two thirds of the time, uses about a fifth of the memory,
-  starts small programs 3.5 to 6 times faster, sends a message to
-  another process 4 to 5 times faster and takes less of the idle CPU.
+  ([BENCH.md](BENCH.md), #45, #54, #57, #68, #76, #162). On all three
+  profiles win98rw reaches the desktop in a third to two thirds of the
+  time, uses about a quarter of the memory, starts and ends a small
+  program 5 times faster, sends a message to another process 3.5 to 4
+  times faster and takes half of the idle CPU. Three rows are behind
+  Windows 98, see Left.
 - File calls on the kernel's own disks are 1.7 to 7 times faster than
   through DOS (#124) and all faster than on Windows 98: opening a file
-  and listing a folder by about 40 %, small files by more than half,
-  reading by 40 %, writing a large file by 4 to 6 % (#162).
+  and listing a folder by about 35 %, small files by more than half,
+  reading by a third, writing a large file by 1 to 4 % (#162).
+- Games against Windows 98 and FreeDOS on the Pentium MMX profile
+  ([BENCH.md](BENCH.md#games)): Doom II's and Quake II's time demos are
+  within 1 to 2 % of Windows 98 (#240), Need for Speed II SE's race
+  draws 6 to 8 % less with sound and 1 % less without (#244).
 - The IDE driver works by interrupt (#170): the cache is written back in
   the background, and on a disk throttled to 1 MB/s a program keeps
   97–99 % of the CPU during the write-back instead of 80 %
@@ -432,7 +528,15 @@ Left:
 
 - [ ] Running on the laptops ([HARDWARE.md](HARDWARE.md)), the main tier
   first; the manual checks are collected in [TESTING.md](TESTING.md)
-- [ ] 86Box test machines ([../86box/README.md](../86box/README.md))
+- [ ] Making and painting a window, starting a program that opens one
+  and starting FM.EXE take longer than on Windows 98 (by a quarter to
+  3.7 times, [BENCH.md](BENCH.md#results)): they were ahead until the
+  icons (#195) and the erase when a window is shown (#203)
+- [ ] Need for Speed II SE's race with sound: WINMM's mixing and the PC
+  speaker's timer ([BENCH.md](BENCH.md#games))
+- [ ] 86Box test machines ([../86box/README.md](../86box/README.md));
+  so far Parkan and Half-Life were run there for their CD audio checks
+  ([GAMES.md](GAMES.md))
 - [ ] Power management (APM): the battery's charge
   (`GetSystemPowerStatus` says "on mains, battery unknown"), standby
 - [ ] PC Card (PCMCIA, CardBus) sockets: no driver, so no CF card in an
@@ -499,11 +603,19 @@ Left:
 - In VM 1 `SB16.VXD` takes the program for Windows (the system VM) and
   keeps the IRQ to itself: DOS games with the sound VxD must be run in a
   DOS window.
+- The shared heap's block list was found looping once (Wine's Direct3D 9
+  state block test while #239 was in work). `HeapAlloc` now notices it,
+  logs `heap ... is damaged` and fails the call; what damaged the heap
+  is not found.
+- QEMU's own limits, met in several DOS games (not ours, the same in
+  plain FreeDOS there): its Sound Blaster 16's digital output is not
+  found by some sound drivers, and a CD image has one data track, so
+  games that check their audio tracks or play music from them need
+  86Box with a cue sheet or a real drive ([GAMES.md](GAMES.md)).
 - DOS windows, left as they are for now:
-  - one DPMI client per VM: a DPMI program that starts another DPMI
-    program gets no second host;
   - planar VGA graphics drawn from protected mode, mode 0Fh and VESA
-    modes are not shown in a window, they need full screen;
+    modes are not shown in a window: the program waits for the full
+    screen or goes there by itself;
   - a DOS program started by a console Win32 program runs in VM 1 and
     the desktop waits until it ends.
 
@@ -549,5 +661,15 @@ Left:
   offline game machines.
 - **VCPI** only for a DOS program that has the machine (no desktop, no
   other VM), as Windows 98's MS-DOS mode; never in DOS windows, where
-  Windows 98 has none either ([VCPI.md](VCPI.md)); a program that asks
-  for it in a window runs in MS-DOS mode (the desktop ends and comes back).
+  Windows 98 has none either ([VCPI.md](VCPI.md)). A program that asks
+  for it in a window is told there is none, and only one that then gives
+  up is offered MS-DOS mode (the desktop ends and comes back).
+- **Missing Win32 and Win16 functions** are implemented for real, not as
+  stubs. A call fails with "not implemented" only where Windows 98's own
+  does, or as a logged safety net for what is not done yet.
+- **A DOS program's DPMI memory:** half the RAM by default, no more than
+  what is free less 4 MiB, 64 MiB at most ([SETTINGS.md](SETTINGS.md)).
+- **Test images** are hard disk images with no size limit: what matters
+  is what they can check ([STRUCTURE.md](STRUCTURE.md#test-disks)).
+- **Game speed** is measured by hand on the Pentium MMX profile, not in
+  CI ([BENCH.md](BENCH.md#games)).

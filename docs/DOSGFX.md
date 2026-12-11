@@ -201,5 +201,6 @@ for the full screen.
   character) returns 0; split screen (line compare) and horizontal
   panning are not shown; mode 0Fh and VESA modes need the full screen.
 - A graphics cursor drawn by the mouse driver (full screen).
-- DPMI programs in a window (they run full screen from the desktop,
-  [DOSRUN.md](DOSRUN.md)).
+- Planar graphics a DPMI program draws from protected mode: the
+  emulator of planar memory decodes real-mode instructions only, so such
+  a program goes to the full screen (above).

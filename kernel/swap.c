@@ -285,7 +285,7 @@ int swap_make_free(u32 want, int may_open)
 /* The file, made now if it is to be and is not yet: from a place where
  * the file system may be used (an allocation for a program). 1 if it is
  * there. */
-int swap_prepare(void)
+static int swap_prepare(void)
 {
     if (opened)
         return !failed;

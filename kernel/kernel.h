@@ -20,6 +20,10 @@ void *memcpy(void *d, const void *s, u32 n);
 u32 strlen(const char *s);
 int vsnprintf(char *buf, u32 size, const char *fmt, va_list ap);
 
+/* pci.c: PCI configuration space (a register's dword) */
+u32 pci_read(u32 bus, u32 dev, u32 fn, u32 reg);
+void pci_write(u32 bus, u32 dev, u32 fn, u32 reg, u32 v);
+
 /* console.c */
 void con_init(int debugcon);
 void kprintf(const char *fmt, ...);
@@ -78,24 +82,20 @@ u32 frame_alloc_contig(u32 n);              /* 0 if no run of n frames */
 u32 frame_alloc_xms(u32 n);                 /* same, low in the top free run */
 void frame_free_contig(u32 phys, u32 n);
 u32 mm_largest_free_run(void);
-void mm_map_vm(uptr lin, u32 phys);
 int mm_map_user(uptr lin, u32 phys, int writable);  /* 0 if no memory */
-int mm_map_user_cache(uptr lin, u32 phys, u32 cache);
-int mm_block_move(u32 dst, u32 src, u32 n);           /* INT 15h AH=87h for V86 code */   /* writable, PTE bits PWT/PCD from cache */
+int mm_map_user_cache(uptr lin, u32 phys, u32 cache);   /* writable, PTE bits PWT/PCD from cache */
+int mm_block_move(u32 dst, u32 src, u32 n);           /* INT 15h AH=87h for V86 code */
 u32 mm_unmap(uptr lin);                     /* returns the frame, or 0 */
-int mm_map_demand(uptr lin, int writable, int committed);   /* a zero page on first touch */
-u32 mm_map_demand_n(uptr lin, u32 n, int writable, int committed);  /* n of them: how many were mapped */
+u32 mm_map_demand_n(uptr lin, u32 n, int writable, int committed);  /* n pages zeroed on first touch: how many were mapped */
 void mm_unmap_n(uptr lin, u32 n, int free_frames);  /* n pages; their frames freed if free_frames */
 int mm_commit(uptr lin, u32 n, u32 spare);  /* promise frames to n pages; 0 if short */
 void mm_decommit(uptr lin, u32 n);          /* frames and promises back */
-int mm_demand_fault(uptr lin);              /* #PF: 1 if handled */
 int mm_fault(uptr lin, int user);           /* the same; user: a program's own fault */
 void mm_pins_clear(void);                   /* the kernel was entered from a program */
 int mm_pinned(uptr lin);                    /* the kernel works on that page for a program */
 int mm_user_hold(uptr lin, u32 n, int write);  /* a transfer's buffer: in memory, and kept */
 u32 *mm_pte_ptr(uptr lin);                  /* swap.c: the entry in the running context */
 void mm_pte_to_swap(u32 *pte, u32 slot);    /* swap.c: the page is in slot now, its frame freed */
-int mm_pte_swapped(u32 pte);
 int mm_pte_pinned(u32 pte);
 /* fmap.c: pages of files (program images, views of file mappings) */
 int mm_file_pages_init(void);
@@ -117,7 +117,6 @@ void swap_init(void);
 int swap_active(void);                      /* the swap file may be used (made or not) */
 int swap_read(u32 slot, u32 frame);         /* a page of the file into frame: 0 or -1 */
 int swap_make_free(u32 want, int may_open); /* pages out until want frames are free; 1 if they are */
-int swap_prepare(void);                     /* the file made now if it is to be (a safe place) */
 int swap_prepare_for(u32 need);             /* and grown so that need pages can be promised; 1 if they can */
 u32 swap_backing(void);                     /* free slots that back promises (mm.c) */
 int dpmi_swap_possible(void);               /* the desktop's pages may go out now */
@@ -314,7 +313,6 @@ int vm_fault_exit(struct regs *r, u32 vec);   /* a DOS VM's fatal V86 fault: it 
 int vm_irq_owed(void);
 u16 pic_pending(void);
 void vm_irq_kernel(u32 irq);              /* vcpi.c: INT 67h AH=DEh */
-void vcpi_reset(void);
 void pic_bases(u8 master, u8 slave);      /* pic.c */
 extern u32 ems_stats_calls;
 extern struct vm *vm_cur, *vm_focus;
@@ -344,7 +342,6 @@ int vm_int10(struct regs *r);
 int vbe_int10(struct regs *r);   /* 4F01h: the window function made IF-safe */
 void vm_api_pm(struct regs *r, uptr es_base, uptr ds_base);  /* INT 2Fh AH=D9h from a DPMI client */
 void vm_owner_gone(void);                  /* the DPMI client ended */
-int vm_switchable(u32 own_irq);
 u8 *vm_inst(struct vm *v, uptr a);          /* an instance byte of any VM */
 u16 vm_psp(void);                           /* the current VM's current PSP (0: unknown) */
 u8 *vm_text(struct vm *v, u32 off);         /* a byte of its text video memory (B8000h + off) */
@@ -421,7 +418,8 @@ struct sched_hint {
     volatile u32 cad;                       /* Ctrl+Alt+Del presses the kernel took (input.c) */
     volatile u32 stuck;                     /* the Win32 thread id + 1 the watchdog found stuck in a system DLL, or 0 (dpmi.c) */
     volatile u32 input;                     /* the input queue's next event number (input.c, 410h) */
-    u8 rest[4096 - 28];                     /* the page holds nothing else */
+    volatile u32 irqs[16];                  /* interrupts counted per IRQ a ring-3 driver took (as 405h, kdrv.c) */
+    u8 rest[4096 - 28 - 64];                /* the page holds nothing else */
 };
 extern struct sched_hint sched_hint;
 u64 vtd_counts(void);                       /* PIT counts since boot */
@@ -458,7 +456,6 @@ void vdmad_trap(int on);
 
 /* dpmi.c */
 extern struct vm *dpmi_vm;
-void dpmi_vm_gone(void);
 int dpmi_rm_vector_orig(u8 v, u16 *seg, u16 *off);  /* RM vector before the client hooked it */
 int dpmi_pm_callback_addr(u32 i, u16 *sel, u32 *off);
 u32 dpmi_sel_base(u16 sel);
@@ -489,7 +486,6 @@ int dpmi_irq(struct regs *r, u8 vec);       /* IRQ while the client runs */
 void dpmi_preempt(struct regs *r);          /* timer: switch client threads */
 int dpmi_int2f(struct regs *r);             /* INT 2Fh AX=1687h */
 void dpmi_v86_int(struct regs *r, u8 vec);  /* INT n from V86 code */
-int dpmi_sys_client(void);                  /* the system VM's client runs */
 int dpmi_vm_client(struct vm *v);           /* VM v has a protected-mode client */
 void dpmi_vm_switch(struct vm *next);       /* vm.c: next runs now */
 void dpmi_vm_exit(struct vm *v);            /* vm.c: VM v ends (the running one) */
@@ -545,7 +541,6 @@ int kdrv_cache_range(u32 phys, u32 size, u32 type);   /* 1: write combining by M
 /* ntk.c: the kernel's side of the WDM layer (ntkapi.h) */
 struct ntk_dev;
 void ntk_add(const struct ntk_dev *d);      /* CONFIGMG: a device with a WDM driver */
-int ntk_wanted(void);
 void ntk_boot(void);                        /* loads NTKERN.VXD if a device needs it */
 struct le_image;
 int ntk_links(const struct le_image *img);  /* the VxD links to NTKERN's services */

@@ -62,8 +62,7 @@
 #pragma GCC optimize("Os")
 
 #ifndef CHIP_HOST                   /* chiptest models the ports and the engine */
-static inline void outb_(u16 p, u8 v) { __asm__ volatile("outb %0, %w1" :: "a"(v), "Nd"(p)); }
-static inline u8 inb_(u16 p) { u8 v; __asm__ volatile("inb %w1, %0" : "=a"(v) : "Nd"(p)); return v; }
+#include "../lib/portio.h"
 #define chip_written(r) ((void)0)
 #endif
 
@@ -89,9 +88,9 @@ static inline u8 inb_(u16 p) { u8 v; __asm__ volatile("inb %w1, %0" : "=a"(v) : 
 static volatile u32 *regs;
 
 static void wr(u32 r, u32 v) { regs[r / 4] = v; chip_written(r); }
-static u8 gr(u8 i) { outb_(0x3CE, i); return inb_(0x3CF); }
-static void grw(u8 i, u8 v) { outb_(0x3CE, i); outb_(0x3CF, v); }
-static void srw(u8 i, u8 v) { outb_(0x3C4, i); outb_(0x3C5, v); }
+static u8 gr(u8 i) { outb(0x3CE, i); return inb(0x3CF); }
+static void grw(u8 i, u8 v) { outb(0x3CE, i); outb(0x3CF, v); }
+static void srw(u8 i, u8 v) { outb(0x3C4, i); outb(0x3C5, v); }
 static int n_busy(void) { return regs[BLTSTAT / 4] & 1; }
 
 static void idle(void)
@@ -268,8 +267,8 @@ int neomagic_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_
     u32 vram = vbe_vram_bytes(), mmio = p->bar[1] & ~0xFu;
     if (vram < 65536 || !mmio || (p->bar[1] & 1))
         return 0;
-    outb_(0x3CE, 0x09);
-    outb_(0x3CF, 0x26);             /* unlock the extended registers */
+    outb(0x3CE, 0x09);
+    outb(0x3CF, 0x26);             /* unlock the extended registers */
     regs = kdrv_map(mmio, 8192, 0);
     if (!regs)
         return 0;

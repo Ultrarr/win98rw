@@ -12,13 +12,15 @@ Each fact has one home; the other documents link to it.
 | [SETTINGS.md](SETTINGS.md) | win98rw's own switches: the registry key, `SET W98RW_*` overrides, who reads them, the list, how to add one |
 | [TESTING.md](TESTING.md) | running it by hand: the images, the system disk, 86Box, checks for the laptops, test error codes |
 | [BUILD.md](BUILD.md) | the three CPU builds (486, Pentium MMX, Pentium II/Crusoe): flags, the loader's CPU check, measured gain |
-| [DOSRUN.md](DOSRUN.md) | DOS programs that need DPMI started from the desktop: a DPMI host in every DOS VM, so they run in a DOS window; the option to unload the desktop as an LZ4 image (memory or disk) instead, with measured switch times |
+| [GAMES.md](GAMES.md) | the games and other third-party programs that were run: how far each got, what it needed, what is still wrong, what the emulators cannot show |
+| [DOSRUN.md](DOSRUN.md) | DOS programs that need DPMI started from the desktop: a DPMI host in every DOS VM, so they run in a DOS window (nested and 16-bit clients, the memory limit, Windows' INT 2Fh calls); the option to unload the desktop as an LZ4 image (memory or disk) instead, with measured switch times |
 | [EMS.md](EMS.md) | expanded memory (EMS 4.0) and upper memory blocks for DOS programs: which upper memory pages, the page frame, UMBs linked into DOS, one set per VM |
-| [VCPI.md](VCPI.md) | VCPI for DOS extenders that need it (Privateer's JEMM): only when a DOS program has the machine, the functions, the mode switch, `DOSMOUSE.COM`, memory |
+| [VCPI.md](VCPI.md) | VCPI for DOS extenders that need it (Privateer's JEMM): only when a DOS program has the machine, MS-DOS mode for a program started from the desktop, the functions, the mode switch, `DOSMOUSE.COM`, memory |
 | [SOUNDARB.md](SOUNDARB.md) | the sound card shared by DOS programs and Windows programs: one user at a time, who takes it and when it comes back, the vendor API |
 | [SWAP.md](SWAP.md) | the swap file: when pages of programs go to disk and come back, what never does, settings, cost |
 | [REGSVR32.md](REGSVR32.md) | how installers finish: `REGSVR32.EXE`, the shell's `Run` and `RunOnce`, our DLLs against the system folder's copies |
-| [DOSGFX.md](DOSGFX.md) | graphics in a DOS window: the virtual VGA (modes 4-6, 0Dh-13h, mode X), emulated planar memory and BIOS, the picture in the window, full screen and back |
+| [GRPCONV.md](GRPCONV.md) | `GRPCONV.EXE`: the program groups old setup programs write to `SETUP.INI` become Start menu shortcuts |
+| [DOSGFX.md](DOSGFX.md) | graphics in a DOS window: the virtual VGA (modes 4-6, 0Dh-13h, mode X), emulated planar memory and BIOS, the picture in the window, the keyboard there, the VBE window function and protected-mode table, full screen and back |
 | [MOUSE.md](MOUSE.md) | the mouse without a DOS driver: the kernel's PS/2 driver for the desktop, INT 33h in DOS windows, marking, copying and pasting text there |
 | [USB.md](USB.md) | the kernel's own USB stack: UHCI and OHCI, hubs, HID mice and keyboards, flash drives as disks with hot plugging, CDC-ACM/FTDI/CH340 serial adapters carrying the kernel log (a cable link to another computer), vendor API 450h–455h, the `usb` test |
 | [WDM.md](WDM.md) | WDM drivers (`.SYS`): `NTKERN.VXD`, `NTOSKRNL.EXE` and `HAL.DLL`, loaded only when a driver needs them; NTKERN's services for VxDs; what comes from Wine and ReactOS (KS, PortCls); Win32 access; WINMM on a WDM sound driver (wave, mixer, MIDI); the edu and sound tests |
@@ -66,7 +68,7 @@ together with its code.
 | [DRIVERPACK-SURVEY.md](DRIVERPACK-SURVEY.md) | static check of every driver in the pack against our interfaces (VxD services, 16-bit and Win32 imports, WDM, INF directives): what is missing, by class and by how many drivers need it; `tools/drvsurvey.py`, tables in [survey/driverpack-tables.md](survey/driverpack-tables.md) |
 | [VXD-SURVEY.md](VXD-SURVEY.md) | Windows 98's own VxDs run one by one under the kernel (`scripts/vxd-survey.sh`): which run, which fail and why, the VMM and device services they miss |
 | [VCREDIST.md](VCREDIST.md) | opt-in: Microsoft's Visual C++ runtime installers on the system disk (`make system VCREDIST=1`), where they come from, what they do |
-| [BENCH.md](BENCH.md) | speed and memory against Windows 98 on every CI run: method, metrics, results, the profiler, the reference image |
+| [BENCH.md](BENCH.md) | speed and memory against Windows 98 on every CI run: method, metrics, results, games measured by hand, the profiler, the reference image |
 | [../86box/README.md](../86box/README.md) | 86Box profiles for the laptops and how they differ from the real ones |
 
 ## DirectX, programs, localisation
@@ -83,10 +85,11 @@ together with its code.
 
 | When you | Update |
 |---|---|
-| finish a notable piece of work | its stage in [PLAN.md](PLAN.md): move it from "Left" to "Done" with the PR number (a DirectX stage: the table in [directx/plan.md](directx/plan.md)) |
+| finish a notable piece of work | its stage in [PLAN.md](PLAN.md): move it from "Left" to "Done" with the PR number, and check the stage table at the top and "Known problems" (a DirectX stage: the table in [directx/plan.md](directx/plan.md)) |
 | add a directory, module, test, DLL base, environment variable or CI job | [STRUCTURE.md](STRUCTURE.md) |
 | add a disk image or a check to do by hand | [TESTING.md](TESTING.md) |
-| change what is measured, or measure again | [BENCH.md](BENCH.md) |
+| change what is measured, or measure again | [BENCH.md](BENCH.md); if a row changes sides against Windows 98, also the speed lines of [../README.md](../README.md), stage 7 of [PLAN.md](PLAN.md) and the comparison |
+| run a game or another third-party program, or fix what one showed | its row in [GAMES.md](GAMES.md) |
 | add third-party code, data or a download | [../THIRD_PARTY.md](../THIRD_PARTY.md), in the same pull request |
 | describe how a component works | its own document (as in `directx/`); PLAN.md gets only the status and a link |
 

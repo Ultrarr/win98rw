@@ -16,8 +16,6 @@
 
 static char up(char c) { return c >= 'a' && c <= 'z' ? (char)(c - 32) : c; }
 static WCHAR upw(WCHAR c) { return c >= 'a' && c <= 'z' ? (WCHAR)(c - 32) : c; }
-static unsigned wlen(const WCHAR *s) { unsigned n = 0; while (s[n]) n++; return n; }
-
 /* ---------------------------------------------------------------- paths */
 
 EXPORT BOOL WINAPI PathIsUNCA(LPCSTR p) { return p && p[0] == '\\' && p[1] == '\\'; }

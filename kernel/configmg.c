@@ -802,21 +802,6 @@ void configmg_services(void)
  * buses right behind its PCI-to-PCI (AGP) bridges are looked at. */
 static struct devnode *display_dn;
 
-static u32 pci_rd(u32 bus, u32 dev, u32 fn, u32 reg)
-{
-    u32 v, a = 0x80000000u | bus << 16 | dev << 11 | fn << 8 | (reg & 0xFC);
-    __asm__ volatile("outl %0, %w1" :: "a"(a), "Nd"((u16)0xCF8));
-    __asm__ volatile("inl %w1, %0" : "=a"(v) : "Nd"((u16)0xCFC));
-    return v;
-}
-
-static void pci_wr(u32 bus, u32 dev, u32 fn, u32 reg, u32 v)
-{
-    u32 a = 0x80000000u | bus << 16 | dev << 11 | fn << 8 | (reg & 0xFC);
-    __asm__ volatile("outl %0, %w1" :: "a"(a), "Nd"((u16)0xCF8));
-    __asm__ volatile("outl %0, %w1" :: "a"(v), "Nd"((u16)0xCFC));
-}
-
 static void hex_to(char *o, u32 v, int digits)
 {
     for (int i = digits - 1; i >= 0; i--, v >>= 4)
@@ -868,8 +853,8 @@ static void pnp_match(const char *node, u32 id)
 /* The node id Windows 98's PCI enumerator gives a function. */
 static void pci_node_id(u32 bus, u32 dev, u32 fn, char *n, u32 cap)
 {
-    u32 id = pci_rd(bus, dev, fn, 0), sub = pci_rd(bus, dev, fn, 0x2C);
-    u32 rev = pci_rd(bus, dev, fn, 8) & 0xFF;
+    u32 id = pci_read(bus, dev, fn, 0), sub = pci_read(bus, dev, fn, 0x2C);
+    u32 rev = pci_read(bus, dev, fn, 8) & 0xFF;
     char h[12];
     u32 k = 0;
     const char *parts[] = { "PCI\\VEN_", 0, "&DEV_", 0, "&SUBSYS_", 0, "&REV_", 0,
@@ -892,16 +877,16 @@ static void pci_node_id(u32 bus, u32 dev, u32 fn, char *n, u32 cap)
  * configuration of d (and, if r, for NTKERN). */
 static void pci_boot_conf(struct devnode *d, u32 bus, u32 dev, u32 fn, struct ntk_dev *r)
 {
-    u32 irq = pci_rd(bus, dev, fn, 0x3C) & 0xFF;
+    u32 irq = pci_read(bus, dev, fn, 0x3C) & 0xFF;
     struct logconf *l = lc_add(d, BOOT_LOG_CONF, 1);
     for (u32 b = 0; l && b < 6; b++) {
-        u32 reg = 0x10 + 4 * b, v = pci_rd(bus, dev, fn, reg);
+        u32 reg = 0x10 + 4 * b, v = pci_read(bus, dev, fn, reg);
         if (!v || v == ~0u)
             continue;
         /* the size: write all ones, read the mask back, restore */
-        pci_wr(bus, dev, fn, reg, ~0u);
-        u32 m = pci_rd(bus, dev, fn, reg);
-        pci_wr(bus, dev, fn, reg, v);
+        pci_write(bus, dev, fn, reg, ~0u);
+        u32 m = pci_read(bus, dev, fn, reg);
+        pci_write(bus, dev, fn, reg, v);
         if (vmm_trace)
             kprintf("configmg: BAR%u %x, mask %x\n", b, v, m);
         if (v & 1) {
@@ -949,7 +934,7 @@ static int same_file(const char *a, const char *b);
 
 static void pci_display_node(u32 bus, u32 dev, u32 fn)
 {
-    u32 id = pci_rd(bus, dev, fn, 0), irq = pci_rd(bus, dev, fn, 0x3C) & 0xFF;
+    u32 id = pci_read(bus, dev, fn, 0), irq = pci_read(bus, dev, fn, 0x3C) & 0xFF;
     char n[96];
     pci_node_id(bus, dev, fn, n, sizeof n);
     struct devnode *d = dn_new(n, root);
@@ -990,7 +975,7 @@ static void pci_vxd_node(u32 bus, u32 dev, u32 fn, const char *n, struct rkey *s
         add_mem(a, r.mem_base[i], r.mem_len[i]);
     if (a && r.irq)
         add_irq(a, (u8)r.irq);
-    pci_wr(bus, dev, fn, 4, pci_rd(bus, dev, fn, 4) | 7);  /* I/O, memory, bus master: the BIOS may leave them off */
+    pci_write(bus, dev, fn, 4, pci_read(bus, dev, fn, 4) | 7);  /* I/O, memory, bus master: the BIOS may leave them off */
     dyn_key(d);
     pcivxd[npcivxd++] = d;
     kprintf("configmg: %s (node %x), IRQ %u: driver %s\n", n, (u32)d, r.irq, drv);
@@ -1002,7 +987,7 @@ static void pci_vxd_node(u32 bus, u32 dev, u32 fn, const char *n, struct rkey *s
  * (ntk.c). Other functions are left alone, as before. */
 static void pci_wdm_node(u32 bus, u32 dev, u32 fn)
 {
-    u32 id = pci_rd(bus, dev, fn, 0);
+    u32 id = pci_read(bus, dev, fn, 0);
     char n[96];
     pci_node_id(bus, dev, fn, n, sizeof n);
     pnp_match(n, id);
@@ -1092,23 +1077,22 @@ static void disk_nodes(void)
 void configmg_pci(void)
 {
     disk_nodes();
-    u32 old;
-    __asm__ volatile("inl %w1, %0" : "=a"(old) : "Nd"((u16)0xCF8));
-    pci_wr(0, 0, 0, 0, pci_rd(0, 0, 0, 0)); /* any configuration cycle: is there a host bridge? */
-    if ((pci_rd(0, 0, 0, 0) & 0xFFFF) == 0xFFFF)
+    u32 old = inl(0xCF8);
+    pci_write(0, 0, 0, 0, pci_read(0, 0, 0, 0)); /* any configuration cycle: is there a host bridge? */
+    if ((pci_read(0, 0, 0, 0) & 0xFFFF) == 0xFFFF)
         return;
     u32 buses[8] = { 0 }, nb = 1;
     for (u32 bi = 0; bi < nb; bi++) {
         u32 bus = buses[bi];
         for (u32 dev = 0; dev < 32; dev++) {
-            u32 nf = (pci_rd(bus, dev, 0, 0x0C) >> 16 & 0x80) ? 8 : 1;
+            u32 nf = (pci_read(bus, dev, 0, 0x0C) >> 16 & 0x80) ? 8 : 1;
             for (u32 fn = 0; fn < nf; fn++) {
-                u32 id = pci_rd(bus, dev, fn, 0);
+                u32 id = pci_read(bus, dev, fn, 0);
                 if ((id & 0xFFFF) == 0xFFFF)
                     continue;
-                u32 cls = pci_rd(bus, dev, fn, 8) >> 16;
+                u32 cls = pci_read(bus, dev, fn, 8) >> 16;
                 if (cls == 0x0604 && nb < 8)        /* PCI-to-PCI bridge */
-                    buses[nb++] = pci_rd(bus, dev, fn, 0x18) >> 8 & 0xFF;
+                    buses[nb++] = pci_read(bus, dev, fn, 0x18) >> 8 & 0xFF;
                 else if ((cls >> 8) == 0x03)        /* display controller */
                     pci_display_node(bus, dev, fn);
                 else
@@ -1116,7 +1100,7 @@ void configmg_pci(void)
             }
         }
     }
-    __asm__ volatile("outl %0, %w1" :: "a"(old), "Nd"((u16)0xCF8));
+    outl(0xCF8, old);
 }
 
 /* ----------------------------------------------- IDE controller channels */

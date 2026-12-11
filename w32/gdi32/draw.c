@@ -1341,6 +1341,97 @@ EXPORT DWORD WINAPI SetMapperFlags(HDC h, DWORD f) { struct dc *d = dc_get(h); i
 
 static int uses_src(u32 code) { return ((code >> 2) ^ code) & 0x33; }
 
+/* The unstretched blits with the raster operations icons, masks and
+ * bitmaps use (SRCCOPY, SRCAND, SRCINVERT, SRCPAINT) onto an 8, 16 or 32
+ * bit surface: a row at a time instead of a pixel at a time. */
+static int fast_dst(int bpp) { return bpp == 8 || bpp == 16 || bpp == 32; }
+static int fast_rop(u32 code) { return code == 0xCC || code == 0x88 || code == 0x66 || code == 0xEE; }
+
+/* n source pixels of row sy from sx, through map when there is one
+ * (ROW_CHUNK at most, gdi.h) */
+void src_pixels(struct surf *s, int sy, int sx, int n, const u32 *map, u32 *out)
+{
+    const u8 *p = row(s, sy);
+    int i;
+    switch (s->bpp) {
+    case 1:
+        for (i = 0; i < n; i++, sx++) out[i] = p[sx >> 3] >> (7 - (sx & 7)) & 1;
+        break;
+    case 4:
+        for (i = 0; i < n; i++, sx++) out[i] = sx & 1 ? p[sx >> 1] & 15 : p[sx >> 1] >> 4;
+        break;
+    case 8:
+        for (i = 0; i < n; i++) out[i] = p[sx + i];
+        break;
+    case 16:
+        for (i = 0; i < n; i++) out[i] = ((const u16 *)p)[sx + i];
+        break;
+    case 24:
+        for (i = 0, p += sx * 3; i < n; i++, p += 3) out[i] = (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16;
+        break;
+    default:
+        for (i = 0; i < n; i++) out[i] = ((const u32 *)p)[sx + i] & 0xFFFFFF;
+        break;
+    }
+    if (map && s->bpp <= 8)
+        for (i = 0; i < n; i++) out[i] = map[out[i]];
+}
+
+/* n pixel values onto row y of d from x */
+void px_row_put(struct surf *d, int y, int x, int n, const u32 *v)
+{
+    u8 *p = row(d, y);
+    int i;
+    switch (d->bpp) {
+    case 8:
+        for (i = 0; i < n; i++) p[x + i] = (u8)v[i];
+        break;
+    case 16:
+        for (i = 0; i < n; i++) ((u16 *)p)[x + i] = (u16)v[i];
+        break;
+    case 24:
+        for (i = 0, p += x * 3; i < n; i++, p += 3) p[0] = (u8)v[i], p[1] = (u8)(v[i] >> 8), p[2] = (u8)(v[i] >> 16);
+        break;
+    case 32:
+        for (i = 0; i < n; i++) ((u32 *)p)[x + i] = v[i];
+        break;
+    default:
+        for (i = 0; i < n; i++) px_put(d, x + i, y, v[i]);
+        break;
+    }
+}
+
+static void blit_row(struct surf *ds, int y, int x, int n, struct surf *src, int sy, int sx,
+                     const u32 *map, u32 code, int back)
+{
+    u32 v[ROW_CHUNK];
+    u8 *d = row(ds, y);
+    /* a copy within one row to the right goes from the right end */
+    int step = back ? -ROW_CHUNK : ROW_CHUNK;
+    int off = back ? ((n - 1) / ROW_CHUNK) * ROW_CHUNK : 0;
+    for (; off >= 0 && off < n; off += step) {
+        int k = n - off < ROW_CHUNK ? n - off : ROW_CHUNK, dx = x + off;
+        src_pixels(src, sy, sx + off, k, map, v);
+        switch (ds->bpp) {
+#define ROP_LOOP(T, M)                                                                  \
+        {                                                                               \
+            T *q = (T *)d + dx;                                                         \
+            switch (code) {                                                             \
+            case 0xCC: for (int i = 0; i < k; i++) q[i] = (T)(v[i] & (M)); break;       \
+            case 0x88: for (int i = 0; i < k; i++) q[i] = (T)(q[i] & v[i] & (M)); break; \
+            case 0x66: for (int i = 0; i < k; i++) q[i] = (T)((q[i] ^ v[i]) & (M)); break; \
+            default:   for (int i = 0; i < k; i++) q[i] = (T)((q[i] | v[i]) & (M)); break; \
+            }                                                                           \
+            break;                                                                      \
+        }
+        case 8: ROP_LOOP(u8, 0xFFu)
+        case 16: ROP_LOOP(u16, 0xFFFFu)
+        default: ROP_LOOP(u32, 0xFFFFFFu)
+#undef ROP_LOOP
+        }
+    }
+}
+
 /* src (may be the same surface as dd's) at sx..sx+sw, stretched to dx..dx+dw
  * on dd (all surface coordinates; negative sizes mirror) */
 void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
@@ -1417,7 +1508,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
         for (int yi = 0; yi < x.bottom - x.top; yi++) {
             int y = back_y ? x.bottom - 1 - yi : x.top + yi;
             int ry = y - dy;
-            int syy = sy + (int)((long long)(fy ? dh - 1 - ry : ry) * sh / dh);
+            int syy = sy + (sh == dh ? (fy ? dh - 1 - ry : ry) : (int)((long long)(fy ? dh - 1 - ry : ry) * sh / dh));
             if (syy < 0 || syy >= src->h)
                 continue;
             if (!stretch && !fx && code == 0xCC && raw && ds->bpp >= 8) {
@@ -1430,10 +1521,18 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
                 }
                 continue;
             }
+            if (!stretch && !fx && (raw || use_map) && fast_dst(ds->bpp) && fast_rop(code)) {
+                int a = x.left, b = x.right, sa = sx + (a - dx);
+                if (sa < 0) { a -= sa; sa = 0; }
+                if (sa + (b - a) > src->w) b = a + (src->w - sa);
+                if (a < b)
+                    blit_row(ds, y, a, b - a, src, syy, sa, raw ? NULL : map, code, back_x);
+                continue;
+            }
             for (int xi = 0; xi < x.right - x.left; xi++) {
                 int xx = back_x ? x.right - 1 - xi : x.left + xi;
                 int rx = xx - dx;
-                int sxx = sx + (int)((long long)(fx ? dw - 1 - rx : rx) * sw / dw);
+                int sxx = stretch ? sx + (int)((long long)(fx ? dw - 1 - rx : rx) * sw / dw) : sx + (fx ? dw - 1 - rx : rx);
                 if (sxx < 0 || sxx >= src->w)
                     continue;
                 u32 sv = px_get(src, sxx, syy), s;
@@ -1465,6 +1564,61 @@ EXPORT BOOL WINAPI StretchBlt(HDC hd, int x, int y, int w, int h, HDC hs, int sx
     int X = lx(d, x), Y = ly(d, y), SX = s ? lx(s, sx) : 0, SY = s ? ly(s, sy) : 0;
     blit(d, X, Y, lx(d, x + w) - X, ly(d, y + h) - Y, s ? s->s : NULL, s,
          SX, SY, s ? lx(s, sx + sw) - SX : sw, s ? ly(s, sy + sh) - SY : sh, rop);
+    return TRUE;
+}
+
+/* win98rw, for USER32's DrawIconEx: an icon at its own size, the mask
+ * ANDed and the colour XORed in one pass, as the two blits would. Only
+ * where both bitmaps are already in the surface's format (what
+ * CreateIconFromResource makes for the screen) or the mask has 1 bit;
+ * FALSE: the caller blits. */
+EXPORT BOOL WINAPI W98RW_GdiDrawIcon(HDC h, int x, int y, HBITMAP color, HBITMAP mask)
+{
+    struct dc *d = dc_get(h);
+    struct gobj *co = obj_get(color, O_BITMAP), *mo = obj_get(mask, O_BITMAP);
+    if (!d || d->mf || !co || !mo)
+        return FALSE;
+    struct surf *ds = d->s, *c = co->u.bmp, *m = mo->u.bmp;
+    int w = c->w, ht = c->h;
+    if (!fast_dst(ds->bpp) || c->bpp != ds->bpp || m->w < w || m->h < ht || (m->bpp != 1 && m->bpp != ds->bpp))
+        return FALSE;
+    if (ds->bpp <= 8 ? !(c->pal_is_screen && ds->pal_is_screen && (m->bpp == 1 || m->pal_is_screen))
+                     : c->gmask != ds->gmask || (m->bpp != 1 && m->gmask != ds->gmask))
+        return FALSE;
+    int X = lx(d, x), Y = ly(d, y);
+    if (lx(d, x + w) - X != w || ly(d, y + ht) - Y != ht)
+        return FALSE;                   /* a mapping mode that scales or mirrors */
+    begin(d);
+    u32 all = bpp_mask(ds->bpp);
+    for (int i = 0; i < d->eff.n; i++) {
+        RECT r, full;
+        rc_set(&full, X, Y, X + w, Y + ht);
+        if (!rc_and(&r, &d->eff.r[i], &full))
+            continue;
+        int a = r.left - X, n = r.right - r.left;
+        for (int yy = r.top; yy < r.bottom; yy++) {
+            const u8 *cr = row(c, yy - Y), *mr = row(m, yy - Y);
+            u8 *q = row(ds, yy);
+            if (ds->bpp == 8 && m->bpp == 1) {
+                cr += a, q += r.left;
+                for (int k = 0, sx = a; k < n; k++, sx++)
+                    q[k] = (u8)(((mr[sx >> 3] << (sx & 7)) & 0x80 ? q[k] : 0) ^ cr[k]);
+            } else if (ds->bpp == 8) {
+                cr += a, mr += a, q += r.left;
+                for (int k = 0; k < n; k++)
+                    q[k] = (u8)((q[k] & mr[k]) ^ cr[k]);
+            } else
+                for (int k = 0; k < n; k++) {
+                    int sx = a + k, dx = r.left + k;
+                    u32 mv = m->bpp == 1 ? (mr[sx >> 3] >> (7 - (sx & 7)) & 1 ? all : 0)
+                           : ds->bpp == 16 ? ((const u16 *)mr)[sx] : ((const u32 *)mr)[sx];
+                    if (ds->bpp == 16)
+                        ((u16 *)q)[dx] = (u16)((((u16 *)q)[dx] & mv) ^ ((const u16 *)cr)[sx]);
+                    else
+                        ((u32 *)q)[dx] = ((((u32 *)q)[dx] & mv) ^ ((const u32 *)cr)[sx]) & 0xFFFFFF;
+                }
+        }
+    }
     return TRUE;
 }
 

@@ -34,7 +34,6 @@ LRESULT WINAPI hotkey_proc(HWND, UINT, WPARAM, LPARAM);
 LRESULT WINAPI animate_proc(HWND, UINT, WPARAM, LPARAM);
 
 /* drawing helpers */
-void cc_frame(HDC dc, RECT *r, int sunken);     /* a 3D frame, r shrinks inside it */
 void cc_text(HDC dc, const char *s, RECT *r, UINT fmt, int disabled);
 /* text: a resource string id or a pointer (LPSTR_TEXTCALLBACK aside) */
 char *cc_strdup(const char *s);

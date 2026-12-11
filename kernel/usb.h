@@ -126,11 +126,8 @@ struct usb_pipe *usb_pipe_open(struct usb_dev *d, u8 ep, u8 maxp,
 void usb_pipe_close(struct usb_pipe *p);
 struct usb_pipe *usb_pipe_at(u32 i);  /* the i-th open pipe slot, NULL if free */
 const u8 *usb_next_desc(const u8 *p, const u8 *end, u8 type);   /* the next descriptor of a type, before the next interface */
-u32 usb_dev_index(const struct usb_dev *d);
 void usb_want_fast_tick(int on);    /* the timer at 8 ms while input devices are there */
 extern u32 usb_period;              /* PIT counts the stack wants (vtd.c), 0: none */
-u32 usb_pci_read(u32 bus, u32 dev, u32 fn, u32 reg);
-void usb_pci_write(u32 bus, u32 dev, u32 fn, u32 reg, u32 v);
 void *usb_dma_page(u32 *phys);       /* a zeroed page below 4 GiB for a controller */
 #define USB_BOUNCE 16384
 u8 *usb_bounce(u32 *phys);          /* the 16 KiB all transfers' data goes through (one at a time) */
@@ -138,7 +135,6 @@ u8 *usb_bounce(u32 *phys);          /* the 16 KiB all transfers' data goes throu
 /* uhci.c, ohci.c: 1 if the controller is set up and added to usb_hcs */
 int uhci_attach(u32 bus, u32 dev, u32 fn);
 int ohci_attach(u32 bus, u32 dev, u32 fn);
-void usb_release_ehci(u32 bus, u32 dev, u32 fn);    /* usb.c: its ports to the companions */
 
 /* class drivers */
 extern const struct usb_driver usb_hub_driver, usb_hid_driver, usb_msd_driver, usb_acm_driver, usb_ftdi_driver,

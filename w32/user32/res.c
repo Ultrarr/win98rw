@@ -563,6 +563,17 @@ EXPORT BOOL WINAPI DrawIconEx(HDC dc, int x, int y, HICON h, int cx, int cy, UIN
         tgt = off;
     }
     int tx = bg ? 0 : x, ty = bg ? 0 : y;
+    /* the usual case, an icon at its size: GDI32 does it in one pass */
+    static BOOL (WINAPI *draw_icon)(HDC, int, int, HBITMAP, HBITMAP);
+    static int draw_icon_looked;
+    if (!draw_icon_looked) {
+        draw_icon_looked = 1;
+        HMODULE g = GetModuleHandleA("GDI32.DLL");
+        draw_icon = g ? (void *)GetProcAddress(g, "W98RW_GdiDrawIcon") : NULL;
+    }
+    if (ic && !off && (f & DI_NORMAL) == DI_NORMAL && cx == w && cy == ht && draw_icon &&
+        draw_icon(tgt, tx, ty, ic->color, ic->mask))
+        return TRUE;
     if (ic) {
         HDC m = CreateCompatibleDC(dc);
         HGDIOBJ o = SelectObject(m, ic->mask);

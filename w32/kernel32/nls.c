@@ -1079,3 +1079,87 @@ EXPORT BOOL WINAPI GetStringTypeA(LCID l, DWORD t, LPCSTR s, int n, LPWORD out)
 {
     return GetStringTypeExA(l, t, s, n, out);
 }
+
+EXPORT int WINAPI GetLocaleInfoW(LCID lcid, LCTYPE t, LPWSTR out, int n)
+{
+    char b[256];
+    int r = GetLocaleInfoA(lcid, t, b, sizeof b);
+    if (!r)
+        return 0;
+    int need = MultiByteToWideChar(CP_ACP, 0, b, -1, NULL, 0);
+    if (!n)
+        return need;
+    if (n < need) {
+        SETERR(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
+    return MultiByteToWideChar(CP_ACP, 0, b, -1, out, n);
+}
+
+/* ------------------------------------------------------- code pages */
+
+EXPORT BOOL WINAPI GetCPInfoExA(UINT cp, DWORD flags, LPCPINFOEXA ci)
+{
+    CPINFO c;
+    (void)flags;
+    if (!ci) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (cp == CP_ACP)
+        cp = GetACP();
+    else if (cp == CP_OEMCP)
+        cp = GetOEMCP();
+    if (!GetCPInfo(cp, &c))
+        return FALSE;
+    memset(ci, 0, sizeof *ci);
+    ci->MaxCharSize = c.MaxCharSize;
+    memcpy(ci->DefaultChar, c.DefaultChar, sizeof ci->DefaultChar);
+    memcpy(ci->LeadByte, c.LeadByte, sizeof ci->LeadByte);
+    ci->UnicodeDefaultChar = '?';
+    ci->CodePage = cp;
+    char *o = ci->CodePageName, d[8];
+    int k = 0;
+    UINT v = cp;
+    do d[k++] = (char)('0' + v % 10); while (v /= 10);
+    while (k)
+        *o++ = d[--k];
+    const char *name = cp == 1251 ? "  (ANSI - Cyrillic)" : cp == 1252 ? "  (ANSI - Latin I)"
+                     : cp == 866 ? "  (OEM - Russian)" : cp == 437 ? "  (OEM - United States)"
+                     : cp == 850 ? "  (OEM - Multilingual Latin I)" : "";
+    lstrcpynA(o, name, (int)(sizeof ci->CodePageName - (u32)(o - ci->CodePageName)));
+    return TRUE;
+}
+
+/* The single-byte code pages we have hold no compatibility zone,
+ * ligatures or native digits to fold: the string comes back as it is. */
+EXPORT int WINAPI FoldStringA(DWORD flags, LPCSTR src, int ns, LPSTR dst, int nd)
+{
+    if (!src || !flags || nd < 0 || (nd && !dst) || (flags & MAP_PRECOMPOSED && flags & MAP_COMPOSITE)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    int len = ns < 0 ? lstrlenA(src) + 1 : ns;
+    if (!nd)
+        return len;
+    if (len > nd) {
+        SETERR(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
+    memmove(dst, src, (u32)len);
+    return len;
+}
+
+/* VerLanguageNameA: KERNEL32 has it on Windows 9x (VERSION.DLL calls it).
+ * The name of the language in the user's language, as the locale has it;
+ * a language we have no locale for is "Language Neutral" (an
+ * unknown language, the SDK says). */
+EXPORT DWORD WINAPI VerLanguageNameA(DWORD lang, LPSTR out, DWORD n)
+{
+    char b[80];
+    if (!GetLocaleInfoA(MAKELCID(lang, SORT_DEFAULT), LOCALE_SLANGUAGE, b, sizeof b))
+        lstrcpynA(b, "Language Neutral", sizeof b);
+    if (out && n)
+        lstrcpynA(out, b, (int)n);
+    return (DWORD)lstrlenA(b);
+}

@@ -219,14 +219,6 @@ IReferenceClock *dm_new_sysclock(void)
 
 /* ---------------------------------------------------------- strings */
 
-unsigned wlen(const WCHAR *s)
-{
-    unsigned n = 0;
-    while (s && s[n])
-        n++;
-    return n;
-}
-
 void wcopy(WCHAR *d, const WCHAR *s, unsigned n)
 {
     unsigned i = 0;
@@ -428,47 +420,3 @@ void desc_copy(DMUS_OBJECTDESC *d, const DMUS_OBJECTDESC *s)
     d->dwValidData |= v;
 }
 
-HRESULT ref_load(const struct chunk *refs, IStream *src, REFIID r, void **out)
-{
-    *out = NULL;
-    DMUS_OBJECTDESC d;
-    memset(&d, 0, sizeof d);
-    d.dwSize = sizeof d;
-    struct chunk c;
-    u32 pos = 0;
-    while (riff_next(refs, &pos, &c)) {
-        if (c.id == DMUS_FOURCC_REF_CHUNK && c.size >= sizeof(GUID)) {
-            memcpy(&d.guidClass, c.data, sizeof(GUID));
-            d.dwValidData |= DMUS_OBJ_CLASS;
-        } else if (c.id == DMUS_FOURCC_GUID_CHUNK && c.size >= sizeof(GUID)) {
-            memcpy(&d.guidObject, c.data, sizeof(GUID));
-            d.dwValidData |= DMUS_OBJ_OBJECT;
-        } else if (c.id == DMUS_FOURCC_NAME_CHUNK || c.id == DMUS_FOURCC_FILE_CHUNK ||
-                   c.id == DMUS_FOURCC_CATEGORY_CHUNK) {
-            WCHAR *w = c.id == DMUS_FOURCC_NAME_CHUNK ? d.wszName :
-                       c.id == DMUS_FOURCC_FILE_CHUNK ? d.wszFileName : d.wszCategory;
-            unsigned max = c.id == DMUS_FOURCC_FILE_CHUNK ? DMUS_MAX_FILENAME :
-                           c.id == DMUS_FOURCC_NAME_CHUNK ? DMUS_MAX_NAME : DMUS_MAX_CATEGORY;
-            wfield(w, &c, max);
-            d.dwValidData |= c.id == DMUS_FOURCC_NAME_CHUNK ? DMUS_OBJ_NAME :
-                             c.id == DMUS_FOURCC_FILE_CHUNK ? DMUS_OBJ_FILENAME : DMUS_OBJ_CATEGORY;
-        } else if (c.id == DMUS_FOURCC_VERSION_CHUNK && c.size >= 8) {
-            d.vVersion.dwVersionMS = rd32(c.data);
-            d.vVersion.dwVersionLS = rd32(c.data + 4);
-            d.dwValidData |= DMUS_OBJ_VERSION;
-        }
-    }
-    if (!src)
-        return DMUS_E_LOADER_NOCLASSID;
-    IDirectMusicGetLoader *gl;
-    if (IStream_QueryInterface(src, &IID_IDirectMusicGetLoader, (void **)&gl) != S_OK)
-        return DMUS_E_LOADER_FAILEDOPEN;
-    IDirectMusicLoader *l;
-    HRESULT hr = IDirectMusicGetLoader_GetLoader(gl, &l);
-    IDirectMusicGetLoader_Release(gl);
-    if (hr != S_OK)
-        return hr;
-    hr = IDirectMusicLoader_GetObject(l, &d, r, out);
-    IDirectMusicLoader_Release(l);
-    return hr;
-}

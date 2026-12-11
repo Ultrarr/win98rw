@@ -137,7 +137,6 @@ HRESULT be_getdc(be_surf *s, HDC *dc);
 void be_releasedc(be_surf *s, HDC dc);
 /* a 32-bit ARGB cursor image onto a surface (alpha >= 128 is drawn) */
 void be_draw_cursor(be_surf *s, const DWORD *argb, int w, int h, int x, int y);
-void be_surf_palette(struct be *b, be_surf *s, const PALETTEENTRY *pal);   /* P8 textures */
 
 /* state, in DirectX 7 numbers (D3DRENDERSTATE_*, D3DTSS_*, D3DTRANSFORMSTATE_*) */
 void be_rs(struct be *b, DWORD s, DWORD v);

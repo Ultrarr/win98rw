@@ -61,7 +61,6 @@ IReferenceClock *dm_new_sysclock(void); /* a reference clock on it */
 
 /* ------------------------------------------------------------ strings */
 
-unsigned wlen(const WCHAR *s);
 void wcopy(WCHAR *d, const WCHAR *s, unsigned n);       /* always ends with 0 */
 int wieq(const WCHAR *a, const WCHAR *b);               /* case-insensitive equal (ASCII) */
 void wtoa(char *d, const WCHAR *s, unsigned n);         /* ANSI code page */
@@ -106,5 +105,4 @@ void desc_from_riff(const struct chunk *form, DMUS_OBJECTDESC *d);
 void desc_copy(DMUS_OBJECTDESC *d, const DMUS_OBJECTDESC *s);   /* only the valid fields */
 
 /* reads an object reference list (DMRF): the loader loads it */
-HRESULT ref_load(const struct chunk *refs, IStream *src, REFIID r, void **out);
 #endif

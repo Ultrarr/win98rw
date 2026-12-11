@@ -32,14 +32,6 @@ static BSTR bstr_new(const void *src, UINT bytes)
     return (BSTR)d;
 }
 
-static UINT wlen(LPCOLESTR s)
-{
-    UINT n = 0;
-    while (s[n])
-        n++;
-    return n;
-}
-
 EXPORT BSTR WINAPI SysAllocString(LPCOLESTR s) { return s ? bstr_new(s, wlen(s) * sizeof(WCHAR)) : NULL; }
 EXPORT BSTR WINAPI SysAllocStringLen(const OLECHAR *s, UINT n) { return bstr_new(s, n * sizeof(WCHAR)); }
 EXPORT BSTR WINAPI SysAllocStringByteLen(LPCSTR s, UINT n) { return bstr_new(s, n); }

@@ -226,19 +226,6 @@ int vsrc_from_strided(struct vsrc *s, DWORD fvf, const D3DDRAWPRIMITIVESTRIDEDDA
     return 1;
 }
 
-DWORD prim_vertices(D3DPRIMITIVETYPE pt, DWORD n)
-{
-    switch (pt) {
-    case D3DPT_POINTLIST: return n;
-    case D3DPT_LINELIST: return n * 2;
-    case D3DPT_LINESTRIP: return n + 1;
-    case D3DPT_TRIANGLELIST: return n * 3;
-    case D3DPT_TRIANGLESTRIP:
-    case D3DPT_TRIANGLEFAN: return n + 2;
-    default: return 0;
-    }
-}
-
 static DWORD prim_count(D3DPRIMITIVETYPE pt, DWORD nv)
 {
     switch (pt) {
@@ -664,10 +651,3 @@ HRESULT pipe_draw_processed(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, con
     return draw_tlv(d, pt, nv, idx, ni);
 }
 
-HRESULT pipe_draw_tl(struct device *d, D3DPRIMITIVETYPE pt, const struct tlv *v, DWORD nv,
-                     const WORD *idx, DWORD ni)
-{
-    struct vsrc s;
-    vsrc_from_fvf(&s, TLV_FVF, v, 0);
-    return draw_tl(d, pt, &s, nv, idx, ni);
-}

@@ -22,13 +22,13 @@ over lets it be the only one.
 ## What happens
 
 KERNEL32 runs DOS programs synchronously in VM 1 (`dos_exec` in
-`w32/kernel32/api.c`): it sets text mode 3, calls INT 21h AX=4B00h
+`w32/kernel32/start.c`): it sets text mode 3, calls INT 21h AX=4B00h
 through the DPMI host and gives the screen back to USER32 afterwards.
 Around that call it arms the handover (vendor API 320h). A program that
 never asks for DPMI runs as before, with the desktop in memory.
 
 When the program calls the DPMI entry point (INT 2Fh AX=1687h, then a
-far call), the kernel (`dosrun_out` in `kernel/dpmi.c`):
+far call), the kernel (`dosrun_out` in `kernel/dosrun.c`):
 
 1. writes the disk cache out (`kfs_flush`);
 2. keeps the host's state of the desktop aside: the LDT, the
@@ -181,7 +181,7 @@ program without DPMI must run without a handover, and with
 Every DOS VM other than VM 1 (a DOS window, a full-screen DOS session,
 `NEWVM`) gets its own DPMI 0.9 host when a program there first calls
 the DPMI entry point (INT 2Fh AX=1687h). The host's state lives in a
-`struct dpmi_host` (`kernel/dpmi.c`): the LDT, the protected-mode and
+`struct dpmi_host` (`kernel/dpmi.h`): the LDT, the protected-mode and
 real-mode vectors, memory blocks, contexts, exception handlers and the
 client's page tables. The system VM's host (`host0`, `W32RUN` and every
 Win32 program) is one of them, held in the kernel image; a DOS VM's

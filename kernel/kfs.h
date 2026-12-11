@@ -180,7 +180,6 @@ struct lname {
     u16 c[255];
 };
 int fat_long_name(struct vol *v, const struct dpos *pos, const struct dirent *e, struct lname *ln);
-int fat_create(struct vol *v, u32 dir, const u8 *name, u8 attr, u32 clus, struct dirent *e, struct dpos *pos);
 int fat_create_long(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, u8 attr, u32 clus,
                     struct dirent *e, struct dpos *pos);
 int fat_put_dirent(struct vol *v, const struct dpos *pos, const struct dirent *e);
@@ -189,11 +188,9 @@ int fat_unlink(struct vol *v, const struct dpos *pos, int free_chain);
 int fat_mkdir(struct vol *v, u32 dir, const u8 *name, const struct lname *ln);
 int fat_rmdir(struct vol *v, u32 dir, const u8 *name);
 int fat_rename(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dname, const struct lname *ln);
-int fat_dir_empty(struct vol *v, u32 clus);
 u32 fat_get(struct vol *v, u32 c);
 int fat_set(struct vol *v, u32 c, u32 val);
 int fat_free_chain(struct vol *v, u32 c);
-u32 fat_alloc(struct vol *v, u32 prev);           /* a cluster linked after prev (0: new chain); 0 if full */
 u32 fat_alloc_run(struct vol *v, u32 prev, u32 want, u32 *got);  /* up to want clusters in a row */
 int fat_is_eoc(const struct vol *v, u32 c);
 u32 fat_sector(const struct vol *v, u32 clus);
@@ -221,7 +218,6 @@ void kfs_flush(void);                       /* the cache onto the disks */
 struct vol *kfs_vol(u32 drive);                   /* NULL if DOS has it */
 u32 kfs_dos_letters(void);                  /* drive letters DOS uses or has no room for */
 int kfs_cds_claim(u32 d);                   /* a redirected drive in DOS's table (ifsmgr.c) */
-void kfs_cds_release(u32 d);
 void *kfs_r0_open(const char *full, u32 mode, u32 action, u32 attr, u32 *taken, int *err);
 int kfs_r0_rw(void *h, u32 pos, void *buf, u32 n, int write, u32 *done);
 u32 kfs_r0_size(void *h);

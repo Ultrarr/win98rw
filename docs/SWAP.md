@@ -145,7 +145,7 @@ A program's code and data and the views of a file mapping are read from
 their files when they are first touched, not when the program starts,
 as Windows 98's pager does for PE images. The kernel's part is
 `kernel/fmap.c`, the loader's `w32/kernel32/pe.c` (`paged`), the file
-mappings' `w32/kernel32/compat.c`.
+mappings' `w32/kernel32/mapping.c`.
 
 - **Loading.** KERNEL32 commits the image's memory as before (so a
   program that does not fit still fails to start, at the same point), then

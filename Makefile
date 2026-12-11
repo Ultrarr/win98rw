@@ -52,7 +52,7 @@ CFLAGS := -m32 $(ARCH) -O2 -std=gnu11 -Wall -Wextra -Werror \
 	-ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin \
 	-fno-asynchronous-unwind-tables -fno-omit-frame-pointer -mgeneral-regs-only \
 	-fno-delete-null-pointer-checks
-KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o vmouse.o vvga.o xms.o ems.o sndarb.o dpmi.o heap.o le.o vmm.o vmmpage.o vmmev.o vxdsys.o vpicd.o configmg.o ntk.o vxdldr.o dioc.o v86mmgr.o config.o regapi.o vxdcall.o console.o vdd.o kdrv.o pcspk.o input.o ata.o bcache.o fat.o kfs.o usb.o uhci.o ohci.o usbhid.o usbmsd.o usbser.o ios.o iosent.o ifsmgr.o vcache.o isofs.o lfn.o winexec.o lz4.o swap.o vcpi.o vcpisw.o fmap.o lib.o) \
+KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o vmouse.o vvga.o xms.o ems.o sndarb.o dpmi.o dpmi21.o dosrun.o p6emu.o heap.o le.o vmm.o vmmpage.o vmmev.o vxdsys.o vpicd.o configmg.o ntk.o vxdldr.o dioc.o v86mmgr.o config.o regapi.o vxdcall.o console.o vdd.o kdrv.o pcspk.o input.o ata.o bcache.o fat.o kfs.o usb.o uhci.o ohci.o usbhid.o usbmsd.o usbser.o ios.o iosent.o ifsmgr.o vcache.o isofs.o lfn.o winexec.o lz4.o swap.o vcpi.o vcpisw.o fmap.o pci.o lib.o) \
 	$(B)/kernel/reg.o $(B)/kernel/creg.o $(B)/kernel/ini.o $(B)/kernel/joy.o
 
 all: images $(B)/W32PROBE.EXE $(B)/FM.EXE $(B)/CONTROL.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL
@@ -334,8 +334,8 @@ GUIFLAGS := -O2 $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 	-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib -shared \
 	-fno-asynchronous-unwind-tables -Wl,--kill-at -Wl,--disable-dynamicbase \
 	-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s
-GDISRC := $(wildcard w32/gdi32/*.c) w32/lib/mini.c
-$(B)/GDI32.DLL: $(GDISRC) w32/gdi32/gdi.h w32/lib/mini.h w32/lib/dyntab.h
+GDISRC := $(wildcard w32/gdi32/*.c) w32/lib/mini.c w32/lib/vendor.c
+$(B)/GDI32.DLL: $(GDISRC) w32/gdi32/gdi.h w32/lib/mini.h w32/lib/dyntab.h w32/lib/vendor.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Wl,--image-base,0xBF800000 -Wl,-e,_DllMain@12 -o $@ $(GDISRC) -lkernel32 -lgcc
 
@@ -360,18 +360,18 @@ $(B)/W98TTF.DLL: $(addprefix $(B)/obj/ft/,$(FTFILES:.c=.o)) w32/w98ttf/ttf.c w32
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF000000 -Wl,-e,_DllMain@12 -o $@ $(B)/obj/ft/ttf.o \
 		w32/w98ttf/ttlibc.c w32/lib/mini.c $(addprefix $(B)/obj/ft/,$(FTFILES:.c=.o)) -lkernel32 -lgcc
 
-USERSRC := $(wildcard w32/user32/*.c) w32/lib/mini.c
+USERSRC := $(wildcard w32/user32/*.c) w32/lib/mini.c w32/lib/vendor.c
 $(B)/user32.res.o: w32/user32/user32.rc $(ICONS)
 	@mkdir -p $(B)
 	$(WINDRES) -o $@ $<
-$(B)/USER32.DLL: $(USERSRC) $(B)/user32.res.o w32/user32/user.h w32/lib/mini.h w32/lib/dyntab.h
+$(B)/USER32.DLL: $(USERSRC) $(B)/user32.res.o w32/user32/user.h w32/lib/mini.h w32/lib/dyntab.h w32/lib/vendor.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF900000 -Wl,-e,_DllMain@12 -o $@ $(USERSRC) $(B)/user32.res.o -lgdi32 -lkernel32 -lgcc
 
 # WINMM.DLL: multimedia timers, waveOut on the Sound Blaster, mixer, MIDI
 # (w32/winmm), in the shared arena at 0BF600000h
-WINMMSRC := $(wildcard w32/winmm/*.c) w32/lib/mini.c common/joy.c common/joymap.c
-$(B)/WINMM.DLL: $(WINMMSRC) w32/winmm/winmm.h w32/winmm/mcistr.h w32/lib/mini.h common/joy.h
+WINMMSRC := $(wildcard w32/winmm/*.c) w32/lib/mini.c w32/lib/vendor.c common/joy.c common/joymap.c
+$(B)/WINMM.DLL: $(WINMMSRC) w32/winmm/winmm.h w32/winmm/mcistr.h w32/lib/mini.h w32/lib/vendor.h common/joy.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -D_WINMM_ -Wl,--image-base,0xBF600000 -Wl,-e,_DllMain@12 -o $@ $(WINMMSRC) -lkernel32 -lgcc
 
@@ -408,9 +408,9 @@ $(B)/SHLWAPI.DLL: w32/shlwapi/shlwapi.c w32/lib/mini.c w32/lib/mini.h
 $(B)/OLEDLG.DLL: w32/oledlg/oledlg.c w32/oledlg/oledlg.def w32/lib/mini.c w32/lib/mini.h
 	@mkdir -p $(B)
 	$(MINGW) $(filter-out -Wl$(comma)--kill-at,$(GUIFLAGS)) -Os -Wl,--image-base,0xBF340000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ w32/oledlg/oledlg.c w32/lib/mini.c w32/oledlg/oledlg.def -luser32 -lkernel32 -lgcc
-$(B)/CFGMGR32.DLL: w32/cfgmgr32/cfgmgr32.c w32/lib/mini.c w32/lib/mini.h
+$(B)/CFGMGR32.DLL: w32/cfgmgr32/cfgmgr32.c w32/lib/mini.c w32/lib/mini.h w32/lib/vendor.c w32/lib/vendor.h
 	@mkdir -p $(B)
-	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF390000 -Wl,-e,_DllMain@12 -o $@ w32/cfgmgr32/cfgmgr32.c w32/lib/mini.c -lkernel32 -lgcc
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF390000 -Wl,-e,_DllMain@12 -o $@ w32/cfgmgr32/cfgmgr32.c w32/lib/mini.c w32/lib/vendor.c -lkernel32 -lgcc
 $(B)/SETUPAPI.DLL: w32/setupapi/setupapi.c w32/lib/mini.c w32/lib/mini.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3A0000 -Wl,-e,_DllMain@12 -o $@ w32/setupapi/setupapi.c w32/lib/mini.c -lkernel32 -lgcc
@@ -527,11 +527,11 @@ $(B)/DSOUND.DLL: $(DSSRC) w32/dsound/mix.c w32/dsound/mixk.c w32/dsound/mixmmx.c
 # DINPUT8.DLL, private to each process at 06D000000h and 06D200000h, both
 # from w32/dinput (DI8BUILD makes the second); on the kernel's input queue
 # (vendor API 410h-413h, kernel/input.c). DITEST.EXE checks them.
-DISRC := $(wildcard w32/dinput/*.c) w32/lib/mini.c
-$(B)/DINPUT.DLL: $(DISRC) w32/dinput/di.h w32/dinput/dinput.def w32/lib/mini.h
+DISRC := $(wildcard w32/dinput/*.c) w32/lib/mini.c w32/lib/vendor.c
+$(B)/DINPUT.DLL: $(DISRC) w32/dinput/di.h w32/dinput/dinput.def w32/lib/mini.h w32/lib/vendor.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x6D000000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(DISRC) w32/dinput/dinput.def -ladvapi32 -luser32 -lkernel32 -lgcc
-$(B)/DINPUT8.DLL: $(DISRC) w32/dinput/di.h w32/dinput/dinput8.def w32/lib/mini.h
+$(B)/DINPUT8.DLL: $(DISRC) w32/dinput/di.h w32/dinput/dinput8.def w32/lib/mini.h w32/lib/vendor.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -DDI8BUILD -Wl,--image-base,0x6D200000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(DISRC) w32/dinput/dinput8.def -ladvapi32 -luser32 -lkernel32 -lgcc
 $(B)/DITEST.EXE: tests/ditest.c common/joy.h
@@ -848,8 +848,8 @@ $(B)/RMTEST.EXE: tests/rmtest.c
 # docs/directx/plan.md stage DX-10): W16HOST.DLL in the shared arena at
 # 0BF700000h, and its test: W16TEST.EXE loads the hand-made NE DLL
 # W16TEST.DRV (tests/w16drv.asm) through it
-W16SRC := $(wildcard w16/*.c) w16/thunk.S w32/lib/mini.c
-$(B)/W16HOST.DLL: $(W16SRC) w16/w16.h w16/api16.h tools/drvinst/szdd.c w32/lib/mini.h
+W16SRC := $(wildcard w16/*.c) w16/thunk.S w32/lib/mini.c w32/lib/vendor.c
+$(B)/W16HOST.DLL: $(W16SRC) w16/w16.h w16/api16.h tools/drvinst/szdd.c w32/lib/mini.h w32/lib/vendor.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Wl,--image-base,0xBF700000 -Wl,-e,_DllMain@12 -o $@ $(W16SRC) -ladvapi32 -lkernel32 -lgcc
 $(B)/W16TEST.EXE: tests/w16test.c
@@ -930,13 +930,13 @@ $(B)/CONTROL.EXE: $(CPLSRC) $(B)/control.res.o $(DRVHDR) tools/control/settings.
 
 # Registry for Win32 programs: our ADVAPI32.DLL (no imports but KERNEL32),
 # REGEDIT.EXE and the REGTEST.EXE program (MinGW C on our MSVCRT.DLL)
-$(B)/ADVAPI32.DLL: w32/advapi32/advapi32.c
+$(B)/ADVAPI32.DLL: w32/advapi32/advapi32.c w32/lib/vendor.c w32/lib/vendor.h
 	@mkdir -p $(B)
 	$(MINGW) -O2 $(ARCH) -std=gnu11 -Wall -Wextra -Werror \
 		-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib -shared \
 		-fno-asynchronous-unwind-tables -Wl,--image-base,0xBFE80000 -Wl,--kill-at -Wl,-e,_DllMain@12 \
 		-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s \
-		-o $@ $< -lkernel32 -lgcc
+		-o $@ $< w32/lib/vendor.c -lkernel32 -lgcc
 
 REGEDITSRC := w32/regedit/regedit.c w32/regedit/regtext.c w32/regedit/regwin.c
 $(B)/regedit.res.o: w32/regedit/regedit.rc w32/regedit/regwin.h $(ICONS)

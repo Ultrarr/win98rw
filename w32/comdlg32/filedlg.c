@@ -25,15 +25,6 @@ struct fd {
     char pat[128];          /* the current type's patterns: "*.mp3;*.mp2" */
 };
 
-static const char *base(const char *p)
-{
-    const char *b = p;
-    for (; *p; p++)
-        if (*p == '\\' || *p == '/' || *p == ':')
-            b = p + 1;
-    return b;
-}
-
 static void join(char *d, unsigned n, const char *dir, const char *name)
 {
     unsigned l = strlen(dir);
@@ -202,7 +193,7 @@ static int go_dir(HWND d, struct fd *f, const char *to)
     char nd[MAX_PATH];
     if (!strcmp_(to, "..")) {
         strncpy_(nd, f->dir, sizeof nd);
-        char *b = (char *)base(nd);
+        char *b = (char *)path_base(nd);
         if (b > nd + 3)
             b[-1] = 0;
         else
@@ -252,7 +243,7 @@ static int store_one(HWND d, struct fd *f, const char *full)
         return 1;
     }
     strncpy_(o->lpstrFile, full, o->nMaxFile);
-    o->nFileOffset = (WORD)(base(full) - full);
+    o->nFileOffset = (WORD)(path_base(full) - full);
     const char *e = NULL;
     for (const char *p = full + o->nFileOffset; *p; p++)
         if (*p == '.')
@@ -323,10 +314,10 @@ static int finish(HWND d, struct fd *f)
     if (!*s)
         return 0;
     if (has_wild(s)) {                      /* a new pattern */
-        strncpy_(f->pat, base(s), sizeof f->pat);
-        if (base(s) != s) {
+        strncpy_(f->pat, path_base(s), sizeof f->pat);
+        if (path_base(s) != s) {
             char dir[MAX_PATH];
-            strncpy_(dir, s, (unsigned)(base(s) - s) + 1);
+            strncpy_(dir, s, (unsigned)(path_base(s) - s) + 1);
             go_dir(d, f, dir);
         } else {
             fill(d, f);
@@ -348,7 +339,7 @@ static int finish(HWND d, struct fd *f)
         return 0;
     }
     /* the extension: from lpstrDefExt when the name has none */
-    if (o->lpstrDefExt && *o->lpstrDefExt && !strchr_(base(full), '.')) {
+    if (o->lpstrDefExt && *o->lpstrDefExt && !strchr_(path_base(full), '.')) {
         unsigned n = strlen(full);
         snprintf_(full + n, sizeof full - n, ".%s", o->lpstrDefExt);
     }
@@ -356,7 +347,7 @@ static int finish(HWND d, struct fd *f)
     DWORD a = GetFileAttributesA(full);
     if ((o->Flags & OFN_PATHMUSTEXIST) || (o->Flags & OFN_FILEMUSTEXIST)) {
         char dir[MAX_PATH];
-        strncpy_(dir, full, (unsigned)(base(full) - full) + 1);
+        strncpy_(dir, full, (unsigned)(path_base(full) - full) + 1);
         if (dir[0] && !is_dir(dir) && strlen(dir) > 3) {
             load_str(IDS_BADNAME, fmt, sizeof fmt, "%s\nThe path does not exist.");
             snprintf_(msg, sizeof msg, fmt, full);
@@ -442,9 +433,9 @@ static INT_PTR CALLBACK fd_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
             }
         /* the starting folder and name */
         char init[MAX_PATH] = "";
-        if (o->lpstrFile && o->lpstrFile[0] && base(o->lpstrFile) != o->lpstrFile) {
-            strncpy_(init, o->lpstrFile, (unsigned)(base(o->lpstrFile) - o->lpstrFile) + 1);
-            SetDlgItemTextA(d, IDC_FD_NAME, base(o->lpstrFile));
+        if (o->lpstrFile && o->lpstrFile[0] && path_base(o->lpstrFile) != o->lpstrFile) {
+            strncpy_(init, o->lpstrFile, (unsigned)(path_base(o->lpstrFile) - o->lpstrFile) + 1);
+            SetDlgItemTextA(d, IDC_FD_NAME, path_base(o->lpstrFile));
         } else if (o->lpstrFile && o->lpstrFile[0]) {
             SetDlgItemTextA(d, IDC_FD_NAME, o->lpstrFile);
         }
@@ -563,7 +554,7 @@ EXPORT BOOL WINAPI GetSaveFileNameA(LPOPENFILENAMEA o) { return run(o, 1); }
 
 EXPORT short WINAPI GetFileTitleA(LPCSTR file, LPSTR title, WORD n)
 {
-    const char *b = base(file);
+    const char *b = path_base(file);
     unsigned l = strlen(b) + 1;
     if (!*b)
         return -1;

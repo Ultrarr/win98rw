@@ -1698,16 +1698,22 @@ EXPORT BOOL WINAPI ShowWindow(HWND h, int cmd)
         int noact = cmd == SW_SHOWNA || cmd == SW_SHOWNOACTIVATE || cmd == SW_SHOWMINNOACTIVE ||
                     (w->style & WS_CHILD) || (w->exstyle & WS_EX_NOACTIVATE);
         /* shown first and activated below, so that the shell hears of the
-         * new window before it hears that it is the active one */
-        SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+         * new window before it hears that it is the active one. A window
+         * that is activated draws its frame and erases its background once,
+         * after the activation: not first as inactive and then again. */
+        SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                     (noact ? 0 : SWP_DEFERERASE));
         if (!W(h))
             return was;
         if (SHELL_TOP(w) && !w->shell) {
             w->shell = 1;
             shell_notify(HSHELL_WINDOWCREATED, h);
         }
-        if (!noact && !(w->style & WS_CHILD))
+        if (!noact) {
             activate(w, 0);
+            if ((w = W(h)) != NULL)
+                erase_now(w);
+        }
     } else if (cmd == SW_SHOW || cmd == SW_SHOWNORMAL || cmd == SW_RESTORE) {
         if (!(w->style & WS_CHILD))
             activate(w, 0);

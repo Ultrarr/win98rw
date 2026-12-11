@@ -73,7 +73,6 @@ static inline int f2i(float f) { int i; __asm__("fistpl %0" : "=m"(i) : "t"(f) :
 float powf_(float x, float y);          /* x > 0 */
 float expf_(float x);
 int ifloor(float f);
-int iceil(float f);
 void mat_mul(D3DMATRIX *d, const D3DMATRIX *a, const D3DMATRIX *b);   /* d = a * b (d may be a or b) */
 void mat_identity(D3DMATRIX *m);
 int mat_invert3(float out[3][3], const D3DMATRIX *m);                 /* inverse transpose of the 3x3 part */
@@ -359,8 +358,6 @@ void pipe_cmd(struct device *d, BYTE op, WORD count, const void *data, DWORD len
 HRESULT pipe_flush(struct device *d, const void *verts, DWORD fvf, DWORD nverts);
 HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *src, DWORD nv,
                   const WORD *idx, DWORD ni, DWORD flags);
-HRESULT pipe_draw_tl(struct device *d, D3DPRIMITIVETYPE pt, const struct tlv *v, DWORD nv,
-                     const WORD *idx, DWORD ni);
 /* draw from d->tl / d->clipc as geom_process left them */
 HRESULT pipe_draw_processed(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const WORD *idx, DWORD ni);
 int pipe_tl_reserve(struct device *d, DWORD n);
@@ -370,7 +367,6 @@ int vsrc_from_fvf(struct vsrc *s, DWORD fvf, const void *v, DWORD stride);
 int vsrc_from_strided(struct vsrc *s, DWORD fvf, const D3DDRAWPRIMITIVESTRIDEDDATA *sd);
 DWORD fvf_size(DWORD fvf);
 DWORD fvf_of_vt(D3DVERTEXTYPE vt);
-DWORD prim_vertices(D3DPRIMITIVETYPE pt, DWORD count);      /* vertices for count primitives */
 
 /* geom.c */
 void geom_update(struct device *d);

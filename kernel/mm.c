@@ -227,13 +227,6 @@ static int map(uptr lin, u32 phys, u32 flags)
     return 1;
 }
 
-/* Remap one page of VM 1 (user accessible); its page table always exists. */
-void mm_map_vm(uptr lin, u32 phys)
-{
-    map(lin, phys, 6);
-    invlpg(lin);
-}
-
 /* 0: no memory for a page table */
 int mm_map_user(uptr lin, u32 phys, int writable)
 {
@@ -285,20 +278,8 @@ int mm_map_user_cache(uptr lin, u32 phys, u32 cache)
 #define PTE_OUT_BIT 0x800u            /* PTE_OUT, below */
 #define PTE_DIRTY 0x40u
 
-/* 0: no memory for a page table */
-int mm_map_demand(uptr lin, int writable, int committed)
-{
-    u32 *pt = pt_for(lin);
-    if (!pt || (committed && !mm_commit_frames()))
-        return 0;
-    pt[(lin >> 12) & 1023] = (committed ? PTE_DEMAND : PTE_LAZY) | (writable ? 6 : 4);
-    if (committed)
-        nreserved++;
-    invlpg(lin);
-    return 1;
-}
-
-/* mm_map_demand for n pages, a page table at a time: how many were
+/* n pages that get a zero page on first touch (committed: sure to; else
+ * while there is memory), a page table at a time: how many were
  * mapped (fewer: no memory for a page table, or for the promises). An
  * entry that was not present needs no INVLPG: the TLB keeps only present
  * ones. */
@@ -399,7 +380,8 @@ int mm_fault(uptr lin, int user)
     return 1;
 }
 
-int mm_demand_fault(uptr lin) { return mm_fault(lin, 0); }
+/* a page that waits for its first touch gets its frame: 1 if lin was one */
+static int mm_demand_fault(uptr lin) { return mm_fault(lin, 0); }
 
 /* swap.c: the entry of lin in the running context's page tables, NULL if
  * it has no page table */
@@ -414,7 +396,6 @@ void mm_pte_to_swap(u32 *pte, u32 slot)
     frame_free(v & ~0xFFFu);
 }
 
-int mm_pte_swapped(u32 pte) { return !(pte & 1) && (pte & PTE_SWAP); }
 
 /* fmap.c: segment id (1-65535) for the frame table, made the first time */
 int mm_file_pages_init(void)
