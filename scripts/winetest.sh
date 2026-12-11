@@ -180,7 +180,10 @@ build() {
     cp "$w"/*_T.EXE "$w/WINETEST.EXE" "$t/"
     printf '@ECHO OFF\r\nSET BLASTER=A220 I5 D1 H5 P330 T6\r\nW98RW /T TESTVXD.VXD\r\nW32RUN REGEDIT /S WINETEST.REG\r\nW32RUN WINETEST /T\r\nDONE\r\n' > "$t/AUTOEXEC.BAT"
     source "$root/scripts/disk.sh"
-    mkdisk_from "$b/wine.img" "$t" WINETEST 32
+    # room for a swap file that backs what the tests commit past the
+    # 64 MiB of RAM (user32 msg: 64 MiB in each of two processes and
+    # the copy between them); the file is at most half of the free room
+    mkdisk_from "$b/wine.img" "$t" WINETEST 384
 }
 
 run() {

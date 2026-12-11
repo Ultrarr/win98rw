@@ -349,6 +349,11 @@ static EXCEPTION_DISPOSITION __cdecl pass_it(EXCEPTION_RECORD *r, void *frame, C
     return ExceptionContinueSearch;
 }
 
+static void bad_read(void *p)
+{
+    after = *(volatile int *)p;
+}
+
 static void bad_write(void *p)
 {
     *(volatile int *)p = 1;
@@ -413,6 +418,22 @@ static void seh_test(void)
         seen.ExceptionCode != EXCEPTION_ACCESS_VIOLATION || seen.NumberParameters != 2 ||
         seen.ExceptionInformation[0] != 1 || seen.ExceptionInformation[1] != (ULONG_PTR)NOWHERE)
         fail(42, "an access violation caught by a handler");
+    /* a write through a null pointer (and up to the interrupt table's
+     * end) is the program's access violation, as on Windows 98, not a
+     * change to VM 1's interrupt table. The data selector's limit does
+     * it, which QEMU does not check: a read of offset 0 that does not
+     * fault says so, and the writes are not tried there. */
+    after = 0;
+    if (guarded(bad_read, NULL, catch_it) != 1) {
+        say("W32TEST: segment limits are not checked here (QEMU): 108 skipped\r\n");
+    } else {
+        for (int k = 0; k < 2; k++) {
+            after = 0;
+            if (guarded(bad_write, (void *)(k ? 0x3FC : 0), catch_it) != 1 || after ||
+                seen.ExceptionCode != EXCEPTION_ACCESS_VIOLATION)
+                fail(108, "a write through a null pointer must be an access violation");
+        }
+    }
     if (guarded(div_zero, NULL, fix_it) != 0 || after != 77 || seen.ExceptionCode != EXCEPTION_INT_DIVIDE_BY_ZERO)
         fail(43, "a handler goes on after a division by zero");
     if (guarded(raise_it, NULL, fix_it) != 0 || after != 5 || seen.ExceptionCode != 0xE0001234 ||
