@@ -296,7 +296,8 @@ static void update_scroll(HWND h, struct lv *v)
     ShowScrollBar(h, vert ? SB_HORZ : SB_VERT, FALSE);
     ShowScrollBar(h, vert ? SB_VERT : SB_HORZ, need);
     SCROLLINFO si = { sizeof si, SIF_ALL, 0, total - 1, (UINT)pg, v->top, 0 };
-    SetScrollInfo(h, vert ? SB_VERT : SB_HORZ, &si, TRUE);
+    if (need)       /* a range to scroll shows the bar (LVS_NOSCROLL) */
+        SetScrollInfo(h, vert ? SB_VERT : SB_HORZ, &si, TRUE);
     if (view(h) == LVS_REPORT) {
         RECT c;
         GetClientRect(h, &c);
@@ -306,7 +307,8 @@ static void update_scroll(HWND h, struct lv *v)
         v->hpos = imin(v->hpos, imax(0, tw - c.right));
         ShowScrollBar(h, SB_HORZ, hneed);
         SCROLLINFO hi = { sizeof hi, SIF_ALL, 0, tw - 1, (UINT)c.right, v->hpos, 0 };
-        SetScrollInfo(h, SB_HORZ, &hi, TRUE);
+        if (hneed)
+            SetScrollInfo(h, SB_HORZ, &hi, TRUE);
         if (v->hdr)
             SendMessageA(v->hdr, WM_USER + 300, v->hpos, 0);
     }
