@@ -71,6 +71,7 @@ LOCALCALL u32 kio_call(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, const void *esi, vo
 {
     u32 si = (u32)esi, di = (u32)edi, access = ebx ? *ebx : 0;   /* the call returns the handle in ebx */
     u32 e = k32_vcall(fn, ebx, ecx, edx, &si, &di);
+    fn &= ~KIO_MAYWAIT;
     if (e == 0x0F)
         kio_drives(1);              /* locked by a DOS program, or gone: DOS from now on */
     if (fn == 0x428 || fn == 0x429 || (fn == 0x421 && (access & 3)))
@@ -193,7 +194,7 @@ static u32 kio_of(HANDLE h)
 u32 k32_kio_handle(HANDLE h) { return kio_of(h); }   /* mapping.c */
 
 /* a path call (428h with op), or -1 when DOS is to answer */
-LOCALCALL int kio_pathop(LPCSTR name, u32 op, u32 *ecx, u32 *edx, u32 *edi)
+LOCALCALL int kio_pathop(LPCSTR name, u32 op, u32 *ecx, u32 *edx, u32 *edi, u32 wait)
 {
     char full[128];
     static struct k32_lname ln;
@@ -207,7 +208,7 @@ LOCALCALL int kio_pathop(LPCSTR name, u32 op, u32 *ecx, u32 *edx, u32 *edi)
         return -1;
     u32 b = op, c = ecx ? *ecx : 0, d = 0;
     u32 si = (u32)full;
-    u32 e = k32_vcall(0x428, &b, &c, &d, &si, &di);
+    u32 e = k32_vcall(0x428 | (di ? 0 : wait), &b, &c, &d, &si, &di);
     if (e == 0x0F) {
         kio_drives(1);
         return -1;
@@ -229,10 +230,11 @@ void kio_close(u32 kh)
     k32_vcall(0x422, &kh, NULL, NULL, NULL, NULL);
 }
 
-EXPORT HANDLE WINAPI CreateFileA(LPCSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa,
+__attribute__((noinline)) EXPORT HANDLE WINAPI CreateFileA(LPCSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa,
                                  DWORD disp, DWORD flags, HANDLE tmpl)
 {
     (void)sa; (void)flags; (void)tmpl;
+    u32 wait = K32_WAITS();
     if (!name || !xb_put_name(name, 0)) {
         SETERR(ERROR_INVALID_PARAMETER);
         return INVALID_HANDLE_VALUE;
@@ -266,7 +268,7 @@ EXPORT HANDLE WINAPI CreateFileA(LPCSTR name, DWORD access, DWORD share, LPSECUR
         lp = &ln;                   /* a new file with a long name */
     if (lp || kio_path(name, full)) {
         u32 b = mode, c = action, d = flags & 7;
-        u32 e = kio_call(0x421, &b, &c, &d, full, lp);
+        u32 e = kio_call(0x421 | (lp ? 0 : wait), &b, &c, &d, full, lp);
         if (!e) {
             if ((mode & 3) || c != 1)
                 ini_changed();
@@ -308,7 +310,7 @@ EXPORT HANDLE WINAPI CreateFileA(LPCSTR name, DWORD access, DWORD share, LPSECUR
     return h;
 }
 
-EXPORT BOOL WINAPI ReadFile(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPOVERLAPPED ov)
+__attribute__((noinline)) EXPORT BOOL WINAPI ReadFile(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPOVERLAPPED ov)
 {
     (void)ov;
     int c = con_obj(h);
@@ -327,11 +329,12 @@ EXPORT BOOL WINAPI ReadFile(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPOVERLA
     }
     DWORD done = 0;
     if (o->code == KIO) {
+        u32 wait = K32_WAITS();
         while (done < n) {
             if (done && (k32_pass(), !(o = h_get(h, H_FILE)) || o->code != KIO))
                 return FALSE;       /* closed meanwhile */
             u32 b = o->dos, c = n - done > KIO_CHUNK ? KIO_CHUNK : n - done, want = c, all = n;
-            u32 e = kio_call(0x423, &b, &c, &all, (u8 *)buf + done, NULL);
+            u32 e = kio_call(0x423 | wait, &b, &c, &all, (u8 *)buf + done, NULL);
             done += c;
             if (got)
                 *got = done;

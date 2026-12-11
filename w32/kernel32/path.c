@@ -24,7 +24,7 @@ static BOOL path_call(u32 ax, LPCSTR name)
 /* a path call to the kernel (428h op) or else to DOS (ax) */
 static BOOL path_op(u32 op, u32 ax, LPCSTR n)
 {
-    int e = kio_pathop(n, op, NULL, NULL, NULL);
+    int e = kio_pathop(n, op, NULL, NULL, NULL, 0);
     if (e < 0)
         return path_call(ax, n);
     if (e)
@@ -59,10 +59,10 @@ EXPORT BOOL WINAPI SetCurrentDirectoryA(LPCSTR n)
     return TRUE;
 }
 
-EXPORT DWORD WINAPI GetFileAttributesA(LPCSTR name)
+__attribute__((noinline)) EXPORT DWORD WINAPI GetFileAttributesA(LPCSTR name)
 {
     u32 c = 0;
-    int e = kio_pathop(name, 0, &c, NULL, NULL);
+    int e = kio_pathop(name, 0, &c, NULL, NULL, K32_WAITS());
     if (e >= 0) {
         if (e) {
             SETERR(dos_err((u32)e));
@@ -212,7 +212,7 @@ EXPORT BOOL WINAPI SetFileAttributesA(LPCSTR name, DWORD attr)
 {
     u32 c = attr & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN |
                     FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE);
-    int e = kio_pathop(name, 1, &c, NULL, NULL);
+    int e = kio_pathop(name, 1, &c, NULL, NULL, 0);
     if (e >= 0) {
         if (e)
             SETERR(dos_err((u32)e));
@@ -487,8 +487,9 @@ static LPCSTR win32_star(LPCSTR pat, char *buf)
     return buf;
 }
 
-EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN32_FIND_DATAA fd)
+__attribute__((noinline)) EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN32_FIND_DATAA fd)
 {
+    u32 wait = K32_WAITS();
     char full[128];
     char star[MAX_PATH];
     pat = win32_star(pat, star);
@@ -499,7 +500,7 @@ EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN32_FIND_DATAA fd)
             return INVALID_HANDLE_VALUE;
         }
         u32 c = 0x37;
-        u32 e = kio_call(0x42A, NULL, &c, NULL, full, &f->k);
+        u32 e = kio_call(0x42A | wait, NULL, &c, NULL, full, &f->k);
         if (e != 0x0F) {
             if (e) {
                 HeapFree(GetProcessHeap(), 0, f);
@@ -549,13 +550,13 @@ EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN32_FIND_DATAA fd)
     return h;
 }
 
-EXPORT BOOL WINAPI FindNextFileA(HANDLE h, LPWIN32_FIND_DATAA fd)
+__attribute__((noinline)) EXPORT BOOL WINAPI FindNextFileA(HANDLE h, LPWIN32_FIND_DATAA fd)
 {
     if (!h_get(h, H_FIND))
         return FALSE;
     struct find *f = find_of(h);
     if (f->kio) {
-        if (kio_call(0x42B, NULL, NULL, NULL, NULL, &f->k)) {
+        if (kio_call(0x42B | K32_WAITS(), NULL, NULL, NULL, NULL, &f->k)) {
             SETERR(ERROR_NO_MORE_FILES);
             return FALSE;
         }

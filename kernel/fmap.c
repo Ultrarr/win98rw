@@ -216,6 +216,30 @@ int fmap_read(u32 id, uptr lin, void *dst, int user)
     return 0;
 }
 
+/* kio.c's probe of fmap_read: the sectors file_sectors would read, over
+ * the cache in probe mode (a miss is noted, nothing is read) */
+void fmap_probe(u32 id, uptr lin)
+{
+    static u8 page[4608];
+    struct fseg *s = seg_of(id);
+    struct ffile *f = &files[s->file - 1];
+    if (bc_busy() || ata_sync_busy() || !kfs_node_readable(f->node))
+        return;
+    u32 at = (u32)(lin & ~0xFFFu) - (u32)s->lin;
+    if (at >= s->len)
+        return;
+    u32 n = s->len - at < 4096 ? s->len - at : 4096, size = kfs_node_size(f->node);
+    u32 pos = s->off + at;
+    if (pos >= size)
+        return;
+    if (n > size - pos)
+        n = size - pos;
+    if (!f->ext && find_runs(f))
+        return;
+    u32 first = pos / 512, last = (pos + n - 1) / 512;
+    file_sectors(f, first, last - first + 1, page);
+}
+
 /* a free segment id, the table grown if need be; 0 if there is none */
 static u32 seg_new(void)
 {

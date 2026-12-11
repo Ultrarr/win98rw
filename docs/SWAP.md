@@ -178,6 +178,10 @@ mappings' `w32/kernel32/mapping.c`.
   `FlushViewOfFile` and the last `UnmapViewOfFile` of a writable view
   write back only the pages that were written (vendor API 307h), not the
   whole view.
+- **Waiting for the page**: a page touched by a program's own code (not
+  a system DLL's) is read in the background while the program's other
+  threads, other programs and DOS windows run; the thread touches it
+  again when it is in ([cleanroom/disk.md](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others)).
 - **When the read cannot be made**: the kernel does not read a page from
   inside its own disk cache code or while it waits for the disk; a fault
   then is the program's. The kernel brings in the pages of a buffer a

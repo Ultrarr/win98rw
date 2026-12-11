@@ -41,6 +41,7 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 |---|---|---|---|
 | `DISK` | `ON`, `BIOS` | kernel | `BIOS` leaves every drive to DOS and the BIOS (no kernel disk driver) |
 | `IDEDMA` | `AUTO`, `ON`, `OFF` | kernel | DMA on IDE drives: where the BIOS set it up, always, never ([cleanroom/disk.md](cleanroom/disk.md)) |
+| `DISKWAIT` | `ON`, `OFF` | kernel | a Win32 thread or a DOS VM that waits for a read of the disk or CD lets the others run meanwhile ([cleanroom/disk.md](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others)); `OFF`: the kernel waits inside the call, and everything waits with it |
 | `VCACHE` | 32–4096, default 256 | kernel | VCACHE's size in KiB |
 | `USB` | `ON`, `OFF` | kernel | `OFF`: no USB stack, the BIOS keeps the controllers ([USB.md](USB.md#environment-variables)) |
 | `P6EMU` | `1`, `0` | kernel | P6 instruction emulation (CMOV and others) |

@@ -8,6 +8,10 @@
  *         to the disk: per 250 ms and in total, in % of BASE
  *   FLUSH FlushFileBuffers once that is over
  *   READ  the time to read a 4 MiB file in 256 KiB calls (past the cache)
+ *   RDBG  another thread reads a 2 MiB file nobody read before, in calls of
+ *         4, 64 or 256 KiB, while this one spins: the CPU it keeps meanwhile
+ *         in % of BASE, and the longest a time-critical thread that sleeps
+ *         10 ms at a time (as a sound thread does) waited past its time
  *
  * The program's loop runs between kernel calls: what it loses is what the
  * kernel took (interrupts, write-back). Output to the QEMU debug console
@@ -70,6 +74,66 @@ static int make_file(const char *name, unsigned long bytes, unsigned long chunk,
     return 0;
 }
 
+/* ------------------------------------------- RDBG: reading meanwhile */
+
+static volatile LONG rd_over;
+static unsigned long rd_ms, rd_bytes, tick_n, tick_late;
+
+static DWORD WINAPI reader(LPVOID arg)
+{
+    unsigned long chunk = (unsigned long)arg, got = 0;
+    char name[] = "C:\\DISKBG.R?";
+    name[11] = (char)('0' + chunk / 65536 % 10);
+    unsigned long long t0 = tsc();
+    HANDLE h = CreateFileA(name, GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    static char rbuf[256 * 1024];
+    DWORD n;
+    while (h != INVALID_HANDLE_VALUE && ReadFile(h, rbuf, chunk, &n, NULL) && n)
+        got += n;
+    CloseHandle(h);
+    rd_ms = ms_since(t0);
+    rd_bytes = got;
+    rd_over = 1;
+    return 0;
+}
+
+static DWORD WINAPI ticker(LPVOID arg)
+{
+    (void)arg;
+    while (!rd_over) {
+        unsigned long long t0 = tsc();
+        Sleep(10);
+        unsigned long late = ms_since(t0);
+        late = late > 10 ? late - 10 : 0;
+        if (late > tick_late)
+            tick_late = late;
+        tick_n++;
+    }
+    return 0;
+}
+
+static void rdbg(unsigned long chunk, unsigned long base)
+{
+    char line[160];
+    rd_over = 0;
+    tick_n = tick_late = 0;
+    HANDLE t = CreateThread(NULL, 0, ticker, NULL, 0, NULL);
+    SetThreadPriority(t, THREAD_PRIORITY_TIME_CRITICAL);
+    HANDLE r = CreateThread(NULL, 0, reader, (LPVOID)chunk, 0, NULL);
+    unsigned long long t0 = tsc();
+    unsigned long rounds = 0;
+    while (!rd_over)
+        rounds += spin(50);
+    unsigned long ms = ms_since(t0);
+    WaitForSingleObject(r, 5000);
+    WaitForSingleObject(t, 5000);
+    CloseHandle(r);
+    CloseHandle(t);
+    wsprintfA(line, "DISKBG RDBG chunk=%lu bytes=%lu ms=%lu cpu_pct=%lu tick_late_max_ms=%lu ticks=%lu\r\n",
+              chunk, rd_bytes, rd_ms, base && ms ? rounds * 100 / (base * ms / 100) : 0, tick_late, tick_n);
+    emit(line);
+}
+
 void __stdcall start(void)
 {
     char line[160];
@@ -84,10 +148,18 @@ void __stdcall start(void)
         ;
     tpm = (tsc() - c0) / (GetTickCount() - t);
     /* a file to read later, written out now */
-    if (make_file("C:\\DISKBG.RD", 4u << 20, 256 * 1024, 1)) {
+    if (make_file("C:\\DISKBG.RD", 4u << 20, 256 * 1024, 1) ||
+        make_file("C:\\DISKBG.R0", 2u << 20, 256 * 1024, 1) ||
+        make_file("C:\\DISKBG.R1", 2u << 20, 256 * 1024, 1) ||
+        make_file("C:\\DISKBG.R4", 2u << 20, 256 * 1024, 1)) {
         emit("DISKBG FAIL create\r\n");
         ExitProcess(1);
     }
+    /* sounds and timers as a game has them: the system clock at 1 ms */
+    HMODULE mm = LoadLibraryA("WINMM.DLL");
+    FARPROC tbp = mm ? GetProcAddress(mm, "timeBeginPeriod") : NULL;
+    if (tbp)
+        ((UINT (WINAPI *)(UINT))tbp)(1);
     Sleep(3000);                    /* anything left goes out */
     unsigned long base = spin(1000) / 10;
     wsprintfA(line, "DISKBG BASE rounds_per_100ms=%lu tsc_per_ms=%lu\r\n", base, (unsigned long)tpm);
@@ -127,8 +199,14 @@ void __stdcall start(void)
     unsigned long ms = ms_since(t0);
     wsprintfA(line, "DISKBG READ bytes=%lu ms=%lu kb_per_s=%lu\r\n", got, ms, ms ? got / ms * 1000 / 1024 : 0);
     emit(line);
+    rdbg(4096, base);
+    rdbg(65536, base);
+    rdbg(262144, base);
     DeleteFileA("C:\\DISKBG.WR");
     DeleteFileA("C:\\DISKBG.RD");
+    DeleteFileA("C:\\DISKBG.R0");
+    DeleteFileA("C:\\DISKBG.R1");
+    DeleteFileA("C:\\DISKBG.R4");
     emit("DISKBG done\r\n");
     if (out != INVALID_HANDLE_VALUE)
         CloseHandle(out);

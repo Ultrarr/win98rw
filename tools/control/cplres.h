@@ -209,5 +209,6 @@
 #define S_OPT_VMDPMIMEM 1228
 #define S_OPT_VMXMS 1232
 #define S_OPT_LOGFILE 1236
+#define S_OPT_DISKWAIT 1240
 
 #endif

@@ -104,6 +104,7 @@ int mm_pte_clean_file(u32 pte);             /* an unwritten copy of a file's pag
 int mm_pte_files(u32 pte);                  /* still what the file holds (not read, or not written) */
 void mm_pte_to_file_again(u32 *pte);        /* and goes */
 int fmap_read(u32 id, uptr lin, void *dst, int user);   /* a page of segment id into dst: 0 or -1 */
+void fmap_probe(u32 id, uptr lin);           /* what fmap_read would read (kio.c) */
 void fmap_unref(u32 id);
 int fmap_rereadable(u32 id);
 void fmap_report(void);
@@ -121,6 +122,7 @@ void klog_panic(void);
 void klog_vendor_call(struct regs *r);
 int swap_active(void);                      /* the swap file may be used (made or not) */
 int swap_read(u32 slot, u32 frame);         /* a page of the file into frame: 0 or -1 */
+void swap_probe(u32 slot);                  /* what swap_read would read (kio.c) */
 int swap_make_free(u32 want, int may_open); /* pages out until want frames are free; 1 if they are */
 int swap_prepare_for(u32 need);             /* and grown so that need pages can be promised; 1 if they can */
 u32 swap_backing(void);                     /* free slots that back promises (mm.c) */
@@ -248,6 +250,8 @@ struct vm {
     u32 shadow[8];              /* text video memory while not focused */
     u8 *inst;                   /* instance data while not running */
     u8 blocked_fn;
+    u8 io_wait;                 /* given up for the disk (kio.c): 1, 2 also until a Win32 thread can run */
+    u32 io_gen;                 /* ... kio_gen then */
     u8 vbase[2], icw1[2], step[2], vimr;    /* vpic.c */
     u8 tick_pending, kbd_pending, kbd_isr;
     u8 tick_isr;                /* a timer IRQ in service: 1 virtual, 2 also at the PIC */
@@ -530,6 +534,88 @@ int vpicd_line_busy(u32 irq);               /* a VxD or a VM owns it */
 int ata_irq(u32 irq, int in_vm);            /* IRQ 14/15 of the kernel's disks (ata.c) */
 extern u16 ata_lines;                       /* the IRQs ata.c took */
 extern volatile u8 ata_waiting;             /* a disk request waits with interrupts on */
+/* kio.c: reads that do not stop the machine. An entry point that may be
+ * repeated sets kio_ctx while it runs: KIO_THREAD a Win32 thread at a
+ * point where others may run (rewind: bytes back to the call, eax: its
+ * EAX as made), KIO_VMK a VM (the whole VM waits). KIO_GATE runs probe
+ * first, then the call, or gives the caller up (ret). */
+enum { KIO_NONE, KIO_THREAD, KIO_VMK };
+struct kio_ctx { u8 kind, rewind; u32 eax; struct regs *r; };   /* r: mm_fault's frame */
+extern struct kio_ctx kio_ctx;
+extern volatile u32 kio_gen;
+extern u8 kio_probing;
+#define KIO_CD 0x80                         /* kio dev of CD drive i: KIO_CD + i */
+enum { KIO_GO, KIO_AGAIN, KIO_SWITCHED };
+void kio_probe_begin(void);
+int kio_probe_end(struct regs *r, u32 tries);
+#define KIO_GATE(r, probe, ret)                                     \
+    do {                                                            \
+        if (!kio_ctx.kind)                                          \
+            break;                                                  \
+        int kio_k_ = KIO_AGAIN;                                     \
+        for (u32 kio_t_ = 0; kio_k_ == KIO_AGAIN; kio_t_++) {       \
+            kio_probe_begin();                                      \
+            (void)(probe);                                          \
+            kio_k_ = kio_probe_end(r, kio_t_);                      \
+        }                                                           \
+        if (kio_k_ == KIO_SWITCHED)                                 \
+            ret;                                                    \
+    } while (0)
+/* As KIO_GATE, for a call whose reads come before anything it changes
+ * (or that stops at kio_point first): the call itself is the probe, so
+ * when everything is in the cache it runs once, not twice. After a miss
+ * it is given up as above, or made again the old way. */
+#define KIO_TRY(r, call, ret)                                       \
+    do {                                                            \
+        if (!kio_ctx.kind) {                                        \
+            call;                                                   \
+            break;                                                  \
+        }                                                           \
+        for (u32 kio_t_ = 0;; kio_t_++) {                           \
+            kio_missing.n = 0;                                      \
+            kio_probing = 1;                                        \
+            call;                                                   \
+            kio_probing = 0;                                        \
+            if (!kio_missing.n)                                     \
+                break;              /* all there: it was the call */ \
+            int kio_k_ = kio_probe_end(r, kio_t_);                  \
+            if (kio_k_ == KIO_SWITCHED)                             \
+                ret;                                                \
+            if (kio_k_ == KIO_AGAIN)                                \
+                continue;                                           \
+            call;                   /* the old way */               \
+            break;                                                  \
+        }                                                           \
+    } while (0)
+extern struct kio_run { u32 dev, n; u64 lba; } kio_missing;
+/* KIO_TRY: the call read everything it needs and now changes things: it
+ * goes on for real (0), or stops before any change after a miss (1) */
+static inline int kio_point(void)
+{
+    if (!kio_probing)
+        return 0;
+    if (kio_missing.n)
+        return 1;
+    kio_probing = 0;
+    return 0;
+}
+void kio_miss(u32 dev, u64 lba, u32 n);     /* during a probe: not there */
+int kio_has(u32 dev, u64 lba, u32 n);       /* a slot holds them */
+const u8 *kio_sector(u32 dev, u64 lba);     /* the sector in a slot, NULL */
+int kio_take(u32 dev, u64 lba, u32 n, void *buf);  /* from a slot: 1 if it had them */
+void kio_forget(u32 dev, u64 lba, u32 n);   /* written: a slot's copy is old */
+void kio_drop_all(void);
+void kio_timer(void);
+void kio_ended(int read, int result);       /* ata.c: a background request ended */
+int kio_holds_writes(void);                 /* ata.c: hold the write-back's next run */
+void kio_report(void);
+int dpmi_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax);   /* another thread runs */
+int vm_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax, int threads);  /* another VM runs */
+int dpmi_host0_ready(void);                 /* vm.c: a Win32 thread can run */
+int dpmi_io_wake(struct regs *r);           /* a thread whose read ended runs now (if r may be preempted) */
+void vm_io_wake(struct regs *r);            /* ... a VM */
+void kio_irq_wake(struct regs *r);          /* cpu.c: after the drive's interrupt */
+int dpmi_fault_may_wait(const struct regs *r);  /* cpu.c: a page fault may wait for the disk */
 
 /* kdrv.c: services for ring-3 drivers (vendor API 400h-40Fh) */
 int kdrv_irq(u32 irq);                      /* 1 if a driver took the IRQ */
