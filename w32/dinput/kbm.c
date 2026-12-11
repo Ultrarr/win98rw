@@ -7,45 +7,13 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "di.h"
 
-/* ---------------------------------------------------------- vendor API */
-
-static struct { u32 off; u16 sel; } __attribute__((packed)) ventry;
-static int vstate;                  /* 0 not looked, 1 have it, -1 none */
-
-u32 kin(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, void *esi)
-{
-    if (!vstate) {
-        u32 eax = 0x168A, edi = 0;
-        u16 es = 0;
-        __asm__ volatile("push %%es\n\t"
-                         "int $0x2f\n\t"
-                         "movw %%es, %w1\n\t"
-                         "pop %%es"
-                         : "+a"(eax), "=r"(es), "+D"(edi)
-                         : "S"("W98RW")
-                         : "memory", "cc");
-        vstate = (eax & 0xFF) || !es ? -1 : 1;
-        ventry.sel = es;
-        ventry.off = edi;
-    }
-    if (vstate < 0)
-        return 1;
-    u32 a = fn, b = ebx ? *ebx : 0, c = ecx ? *ecx : 0, d = edx ? *edx : 0, s = (u32)esi;
-    __asm__ volatile("lcall *%[ep]" : "+a"(a), "+b"(b), "+c"(c), "+d"(d), "+S"(s)
-                     : [ep] "m"(ventry) : "memory", "cc", "edi");
-    if (ebx) *ebx = b;
-    if (ecx) *ecx = c;
-    if (edx) *edx = d;
-    return a;
-}
-
 struct kev { u32 seq, ms; u8 type, code; s16 dx, dy, dz; };
 struct kstate { u8 keys[32]; u32 seq; int sx, sy, sz; u8 buttons, flags, pad[2]; };
 
 static int kstate(struct kstate *s)
 {
     memset(s, 0, sizeof *s);
-    return kin(0x412, NULL, NULL, NULL, s) == 0;
+    return vendor(0x412, NULL, NULL, NULL, (u32)s) == 0;
 }
 
 /* sequence numbers for input that does not come from the kernel queue
@@ -55,7 +23,7 @@ static DWORD own_seq;
 DWORD di_seq(void)
 {
     u32 b = 0, c = 0;
-    if (kin(0x410, &b, &c, NULL, NULL) == 0 && (int)(c - own_seq) > 0)
+    if (vendor(0x410, &b, &c, NULL, 0) == 0 && (int)(c - own_seq) > 0)
         own_seq = c;
     return own_seq++;
 }
@@ -98,7 +66,7 @@ static int kernel_events(struct didev *d, void (*fn)(struct didev *, const struc
     int lost = 0;
     for (int round = 0; round < 64; round++) {
         u32 b = d->kseq, c = 32, x = 0;
-        if (kin(0x411, &b, &c, &x, ev) != 0)
+        if (vendor(0x411, &b, &c, &x, (u32)ev) != 0)
             return lost;
         d->kseq = b;
         if (x) {
@@ -239,7 +207,7 @@ static int mouse_source(void)
         msrc = 2;
     else {
         u32 on = 1;
-        msrc = kin(0x413, &on, NULL, NULL, NULL) == 0 ? 1 : 0;
+        msrc = vendor(0x413, &on, NULL, NULL, 0) == 0 ? 1 : 0;
     }
     return msrc;
 }

@@ -3,6 +3,7 @@
  * exported API. Specification: docs/cleanroom/win16-display.md.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "w16.h"
+#include "../w32/lib/vendor.h"
 
 #define STACK_SIZE 0x8000u
 #define THUNK_SIZE 0x10000u
@@ -390,19 +391,12 @@ static void int21_register(void)
 {
     if (!int21_stub)
         return;
-    struct { u32 off; u16 sel; } __attribute__((packed)) ve = { 0, 0 };
-    u32 eax = 0x168A, edi = 0;
-    u16 es = 0;
-    __asm__ volatile("push %%es\n\t int $0x2f\n\t movw %%es, %w1\n\t pop %%es"
-                     : "+a"(eax), "=r"(es), "+D"(edi) : "S"("W98RW") : "memory", "cc");
-    if ((eax & 0xFF) || !es) {
+    if (!vendor_have()) {
         w16_log("no vendor API: INT 21h of 16-bit code goes to DOS as it is");
         return;
     }
-    ve.off = edi;
-    ve.sel = es;
-    u32 a = 0x31E, c = thunk_sel, d = int21_stub;
-    __asm__ volatile("lcall *%[ep]" : "+a"(a), "+c"(c), "+d"(d) : [ep] "m"(ve) : "memory", "cc", "ebx", "esi", "edi");
+    u32 c = thunk_sel, d = int21_stub;
+    vendor(0x31E, NULL, &c, &d, 0);
 }
 
 /* the 16-bit entry point of entry idx of built-in module b */

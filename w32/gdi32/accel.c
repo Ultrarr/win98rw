@@ -15,6 +15,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
+#include "../lib/vendor.h"
 #pragma GCC optimize("Os")        /* waits on port I/O: size matters, not speed */
 
 int accel_on;                       /* GDI draws through the accelerator */
@@ -73,17 +74,8 @@ static int pci_display(struct pci_dev *p)
  * cache: 0 uncached, 1 write combining */
 void *kdrv_map(u32 phys, u32 size, u32 cache)
 {
-    u32 eax = 0x168A, edi = 0;
-    u16 es = 0;
-    __asm__ volatile("push %%es\n\tint $0x2f\n\tmovw %%es, %w1\n\tpop %%es"
-                     : "+a"(eax), "=r"(es), "+D"(edi) : "S"("W98RW") : "memory", "cc");
-    if ((eax & 0xFF) || !es)
-        return NULL;
-    struct { u32 off; u16 sel; } __attribute__((packed)) ep = { edi, es };
-    u32 a = 0x40C, b = phys, c = size, d = cache;
-    __asm__ volatile("lcall *%[ep]" : "+a"(a), "+b"(b), "+c"(c), "+d"(d)
-                     : [ep] "m"(ep) : "memory", "cc", "esi", "edi");
-    return a ? NULL : (void *)b;
+    u32 b = phys, c = size, d = cache;
+    return vendor(0x40C, &b, &c, &d, 0) ? NULL : (void *)b;
 }
 
 /* ------------------------------------------------------------- lock */
