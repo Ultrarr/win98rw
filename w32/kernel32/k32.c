@@ -484,6 +484,22 @@ u32 k32_main(struct w32boot *b)
     DWORD err = 0;
     cur->static_load = 1;
     struct module *m = pe_load(prog, &err);
+    /* W32RUN takes bare program names on DOS's PATH too. Keep pe_load's
+     * normal search order, explicit paths and DLL resolution unchanged. */
+    if (!m && err == ERROR_FILE_NOT_FOUND) {
+        const char *p = prog;
+        while (*p && *p != '\\' && *p != '/' && *p != ':')
+            p++;
+        if (!*p) {
+            char path[1024], found[MAX_PATH];
+            DWORD len = GetEnvironmentVariableA("PATH", path, sizeof path);
+            if (len && len < sizeof path) {
+                len = SearchPathA(path, prog, NULL, sizeof found, found, NULL);
+                if (len && len < sizeof found)
+                    m = pe_load(found, &err);
+            }
+        }
+    }
     cur->static_load = 0;
     if (!m) {
         note("W32RUN: cannot load %s%s\r\n", prog,

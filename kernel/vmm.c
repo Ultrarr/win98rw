@@ -973,7 +973,7 @@ void vmm_int20(struct regs *r)
     u32 *slot = service_slot(id);
     static int links = -1;
     if (links < 0)
-        links = vmm_getenv("W98RW_LINKS") != NULL;
+        links = vmm_flag("W98RW_LINKS");
     if (links) {                    /* which services a VxD asks for, in order */
         u32 dev = id >> 16, n = id & 0x7FFF;
         if (dev == 1 && n < NSVC)

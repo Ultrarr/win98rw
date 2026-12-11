@@ -604,10 +604,14 @@ Left:
 
 - A rare VMTEST hang on the Pentium III profile (about 1 in 50–100
   boots): the VM spins in SeaBIOS's stack switch (F000:D3D2, IF=0).
-- The first megabyte is the DOS VM's and a Win32 program can write there:
-  a write through a null pointer changes the interrupt table instead of
-  faulting. Protecting page 0 means switching its protection at every
-  change between the program and V86 mode.
+- The first megabyte is the DOS VM's. A Win32 program's data selector
+  (DS, ES, SS, made by W32RUN) is expand-down and refuses offsets 0-3FFh,
+  as Windows 98's stops programs below 4 MiB: a write through a null
+  pointer is the program's access violation, not a new interrupt table
+  for VM 1 (W32TEST 108). Only the interrupt table is guarded, as our
+  system DLLs read the BIOS data area at 400h. QEMU does not check
+  segment limits, so there such a write still lands in VM 1 (which then
+  fails, at its next interrupt); real CPUs and 86Box check them.
 - In VM 1 `SB16.VXD` takes the program for Windows (the system VM) and
   keeps the IRQ to itself: DOS games with the sound VxD must be run in a
   DOS window.

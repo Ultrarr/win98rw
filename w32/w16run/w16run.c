@@ -43,7 +43,7 @@ void __stdcall start(void)
                     "W16RUN", MB_OK | MB_ICONSTOP);
         ExitProcess(1);
     }
-    init(GetEnvironmentVariableA("W98RW_W16TRACE", tr, sizeof tr) != 0);
+    init(GetEnvironmentVariableA("W98RW_W16TRACE", tr, sizeof tr) == 1 && tr[0] == '1');
     STARTUPINFOA si;
     si.cb = sizeof si;
     GetStartupInfoA(&si);

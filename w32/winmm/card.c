@@ -258,6 +258,8 @@ int card_probe(void)
     card.probed = 1;
     char want[16];
     env_get("W98RW_SOUND", want, sizeof want);  /* wdm, native, sb, wss, ac97, spk or none */
+    if (!stricmp_(want, "auto"))
+        want[0] = 0;
     for (u32 i = 0; i < sizeof drivers / sizeof drivers[0]; i++) {
         const struct drv *d = drivers[i];
         if (want[0] && stricmp_(want, d->id))

@@ -386,9 +386,9 @@ supported.
 
 ## Tests
 
-`AVITEST /T` (in `C:\VIDEO` on `test.img`, after RMTEST) opens the three files of
-`tests/video/`, made by `scripts/mkvideo.sh` with FFmpeg's encoders and
-committed (CI has no FFmpeg):
+`AVITEST /T` (in `C:\VIDEO` on `test.img`, after RMTEST) opens four AVI files
+from `tests/video/`. `scripts/mkvideo.sh` uses FFmpeg for the first
+three. The files are committed so CI can run without FFmpeg.
 
 | File | Video | Audio |
 |---|---|---|
@@ -432,7 +432,11 @@ speed, and plays the file through MCI (its 1650 Hz tone is checked in
 the recording too). The host test `mpgtest` (in `make hosttest`) runs the
 decoders on `MPEG1.MPG`, `STEREO.MPG` (200x90, three B pictures in a row,
 stereo) and `TONE.MP2` against their `.REF` files, with every frame read
-out of order as well. It runs on Windows 98 too and writes `AVITEST.LOG` there.
+out of order as well.
+
+On Windows 98, run `AVITEST /AVI` with the four AVI files to skip the
+MPEG test and avoid registering MPGFILE.DLL. AVITEST writes `AVITEST.LOG`
+there. See [the file list for a full run](../TESTING.md#video).
 
 `QZTEST /T` (after AVITEST) registers QUARTZ.DLL as setup would, makes
 the graph through `CoCreateInstance` and renders `CVID.AVI` into a child

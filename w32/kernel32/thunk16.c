@@ -37,7 +37,7 @@ static int w16(void)
     if (!w16_init || !w16_load || !w16_proc || !w16_callproc || !w16_callft)
         return 0;
     char t[4];
-    if (w16_init(GetEnvironmentVariableA("W98RW_W16TRACE", t, sizeof t) > 0))
+    if (w16_init(GetEnvironmentVariableA("W98RW_W16TRACE", t, sizeof t) == 1 && t[0] == '1'))
         return 0;
     w16_state = 1;
     return 1;
@@ -117,7 +117,7 @@ struct td_ls32 {
 
 void QT_Thunk(void);
 void FT_Prolog(void);
-void *WINAPI MapSL(DWORD p);
+EXPORT void *WINAPI MapSL(DWORD p);
 
 static u8 *put4(u8 *p, u32 v) { memcpy(p, &v, 4); return p + 4; }
 

@@ -17,6 +17,7 @@
 BUF     equ     1000h                   ; 32 KiB file and transfer buffer
 BUFLEN  equ     8000h
 MAXSECT equ     16
+NULLGUARD equ   3FFh                    ; the last offset the data selector refuses (the interrupt table; our choice)
 
 start:
         cld
@@ -124,9 +125,19 @@ pm:
         mov     cx, 0C0FAh
         call    flatdesc
         jc      oom
+        ; the data selector (DS, ES, SS) is expand-down: offsets from
+        ; 0 to NULLGUARD fault, as Windows 98's flat data selector stops
+        ; programs below its 4 MiB line, so that a write through a null
+        ; pointer is the program's access violation instead of a new
+        ; interrupt table for VM 1 (docs/PLAN.md, "Known problems")
         mov     bx, [flatds]
-        mov     cx, 0C0F2h
+        mov     cx, 0C0F6h
         call    flatdesc
+        jc      oom
+        mov     ax, 0008h
+        xor     cx, cx
+        mov     dx, NULLGUARD
+        int     31h
         jc      oom
 
         ; ---- KERNEL32.DLL: headers ----

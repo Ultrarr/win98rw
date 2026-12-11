@@ -36,6 +36,11 @@ struct builtin_svc { u32 n; void (*h)(struct sregs *); };
 void vmm_builtin(struct ddb *d, u32 *tab, u32 n, const struct builtin_svc *s, u32 ns);
 
 const char *vmm_getenv(const char *name);   /* the loader's DOS environment */
+static inline int vmm_flag(const char *name)
+{
+    const char *v = vmm_getenv(name);
+    return v && v[0] == '1' && !v[1];
+}
 /* System_Control message to one device; EAX it returned in *eax. */
 int vmm_control(struct ddb *d, u32 msg, u32 ebx, u32 edx, u32 esi, u32 edi, u32 *eax);
 u32 vmm_ccall5(u32 proc, u32 a, u32 b, u32 c, u32 d, u32 e);  /* cdecl VxD code */
