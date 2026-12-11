@@ -139,11 +139,11 @@ static void update_bars(struct wnd *w)
 {
     struct edit *e = E(w);
     if (w->style & WS_VSCROLL) {
-        SCROLLINFO si = { sizeof si, SIF_RANGE | SIF_PAGE | SIF_POS, 0, line_count(e) - 1, (UINT)visible_lines(w), e->top, 0 };
+        SCROLLINFO si = { sizeof si, SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL, 0, line_count(e) - 1, (UINT)visible_lines(w), e->top, 0 };
         SetScrollInfo(w->h, SB_VERT, &si, TRUE);
     }
     if (w->style & WS_HSCROLL) {
-        SCROLLINFO si = { sizeof si, SIF_RANGE | SIF_PAGE | SIF_POS, 0, 1023, (UINT)(visible_cols(w) / e->cw), e->left / e->cw, 0 };
+        SCROLLINFO si = { sizeof si, SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL, 0, 1023, (UINT)(visible_cols(w) / e->cw), e->left / e->cw, 0 };
         SetScrollInfo(w->h, SB_HORZ, &si, TRUE);
     }
 }

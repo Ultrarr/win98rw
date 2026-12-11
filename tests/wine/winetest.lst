@@ -74,7 +74,7 @@ USER32_T.EXE menu timeout 60
 USER32_T.EXE monitor timeout 60
 USER32_T.EXE msg timeout 60
 USER32_T.EXE resource 2 60
-USER32_T.EXE scroll 70 210
+USER32_T.EXE scroll timeout 60
 USER32_T.EXE static 36 60
 USER32_T.EXE sysparams 187 120
 USER32_T.EXE text 610 60
