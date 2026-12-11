@@ -111,7 +111,40 @@ it is harmless.
 asks about each line. If `W98RW` refuses to start (a build for a newer
 CPU, too little memory), `W32RUN` says there is no DPMI host and the
 DOS prompt stays; `C:\WINDOWS\W98RW` can be
-started by hand. A red `win98rw PANIC` line at any time: send a photo.
+started by hand. A red `win98rw PANIC` line at any time: send a photo
+and the kernel log (next section).
+
+## The kernel log
+
+The kernel writes its log to `C:\W98RW.LOG` on the disk it started
+from, so a laptop needs no serial port or USB serial adapter to show
+what happened (`kernel/klog.c`):
+
+- every 2 seconds when there is something new, when the desktop ends
+  (`Shut Down`) and before a restart;
+- on a kernel panic, at once: the red `win98rw PANIC` line is the
+  file's last line. The disk is written by polling with interrupts off,
+  whatever it was doing (only on IDE disks addressed by LBA, which every
+  CF/SD adapter is);
+- what the log said before the file could be made (the boot up to the
+  disk driver) comes first: the kernel keeps 32 KiB of it in memory.
+
+The file is 256 KiB, read-only, made again at each start; the log of the
+previous start becomes `C:\W98RW.OLD`. So after a crash the log is in
+`W98RW.LOG` until the next start, and in `W98RW.OLD` after it: restart
+once at most before copying it. Lines end in CR LF; the text ends at
+the line `----- end of log -----`, followed by spaces up to 256 KiB.
+When the file is full the log goes on from a quarter of it (the start
+of the boot stays), and the newest line is again the one before the end
+line.
+
+To read it, take the CF/SD card out and copy the file on another
+computer, or at the DOS prompt `TYPE C:\W98RW.LOG | MORE`, or open it in
+`FM`. The setting "Kernel log file" on the win98rw settings page
+(`LOGFILE`, [SETTINGS.md](SETTINGS.md)) turns it off. The kernel also
+writes its log to QEMU's and 86Box's debug port (`-debugcon`, test
+images only) and to a USB serial adapter ([USB.md](USB.md)); the file
+holds the same lines.
 
 **86Box.** Set the machine up from one of our profiles
 ([../86box/README.md](../86box/README.md)). In its settings, Storage,
@@ -170,9 +203,8 @@ Every DOS VM gets expanded memory and upper memory blocks of its own
 3. A game or program that needs EMS (it says so, or its setup has an
    "EMS" choice) runs in a DOS window.
 
-Send what `MEM /U` shows and, where the kernel log can be read (the
-debug port in 86Box, a USB serial adapter on a laptop: [USB.md](USB.md)),
-its `ems:` lines: they say where the page frame went and how much upper
+Send what `MEM /U` shows and the kernel log's `ems:` lines
+(`C:\W98RW.LOG`, [above](#the-kernel-log)): they say where the page frame went and how much upper
 memory there is. If a
 device stops working with win98rw (a PC Card, a network card), try the
 setting "Upper memory for DOS" = `OFF` on the win98rw settings page and
@@ -576,7 +608,7 @@ To try one on a laptop or in an emulator:
   `START [/W] NAME` starts a program or opens a document.
 
 Send the game's name and version, how far it got, a photo of what went
-wrong and, where the kernel log can be read, its last lines.
+wrong and the kernel log ([`C:\W98RW.LOG`](#the-kernel-log)), or at least its last lines.
 
 ## Win32
 

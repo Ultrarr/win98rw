@@ -25,6 +25,7 @@ int ata_rw(u32 dev, u64 lba, u32 n, void *buf, int write);
 void ata_flush(u32 dev);
 int ata_write_async(u32 dev, u64 lba, u32 n, const void *buf);  /* 0 started, 1 not: write it yourself */
 int ata_flush_async(u32 dev);       /* 0 started, 1 not */
+int ata_panic_write(u32 dev, u32 lba, u32 n, const void *buf);   /* panic(): by polling, whatever the disk was doing */
 int ata_idle(void);                 /* no request goes */
 int ata_sync_busy(void);            /* a request the kernel waits for goes (not a background one) */
 void ata_quiesce(void);             /* the background request (if one goes) ends first */
@@ -212,6 +213,7 @@ void kfs_kclose(void *h);
 void kfs_kdelete(const char *full);
 struct swext { u32 fsec, lba, n; };         /* a run of the swap file: file sector, disk sector, count */
 int kfs_swapfile(const char *full, u32 bytes, u32 *dev, u32 *vol, struct swext *ext, u32 max, u32 *n);
+int kfs_fixedfile(const char *full, u8 attr, u32 bytes, u32 *dev, u32 *vol, struct swext *ext, u32 max, u32 *n);
 int kfs_vol_ours(u32 vi);
 u64 kfs_free_bytes(u32 drive);
 void kfs_flush(void);                       /* the cache onto the disks */

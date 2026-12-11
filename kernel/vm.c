@@ -665,6 +665,7 @@ void vm_irq0(struct regs *r)
     struct vm *v = vm_cur;
     vtd_ms();                       /* keeps the system clock going */
     pcspk_timer();
+    klog_timer();                   /* the log file (klog.c), every 2 s */
     kfs_timer();                    /* writes the disk cache out a second after a change */
     ios_timer();                    /* the IOS drivers' time-outs and timer events */
     ifs_timer();                    /* the FSDs' events */

@@ -81,6 +81,13 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         else
             { echo "fsck.fat: C: has errors"; cat "$part.txt"; } >> "$log"; ok=0
         fi
+        # the kernel's log file (kernel/klog.c) against the debug console
+        klog="${log%.log}-W98RW.LOG"
+        if mcopy -o -n -i "$part" ::/W98RW.LOG "$klog" 2>> "$log"; then
+            python3 "$root/scripts/klogcheck.py" "$klog" "$log" >> "$log" 2>&1 || ok=0
+        else
+            echo "klogcheck: no C:\\W98RW.LOG" >> "$log"; ok=0
+        fi
         rm -f "$hd" "$part" "$part.txt"
         wav="${log%.log}.wav"
         python3 "$root/scripts/wavcheck.py" "$wav" 1000:400 500:500 750:400 440:400 440+1500:300 880:300 2000:450 1200:200 660:600 550:500 1400:400 1650:600 >> "$log" 2>&1 || ok=0

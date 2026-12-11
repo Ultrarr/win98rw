@@ -6,7 +6,7 @@
 #include "usb.h"
 
 static int use_e9;
-static char ring[4096];
+static char ring[32768];            /* the boot's log until klog.c opens its file */
 static u32 ring_pos;
 
 void con_init(int debugcon)
@@ -22,6 +22,8 @@ static void emit(const char *s)
             outb(0xE9, (u8)*s);
     }
 }
+
+u32 con_ring_end(void) { return ring_pos; }
 
 /* the log from *pos on (at most n bytes, from what the ring still holds);
  * *pos moves past them */
@@ -57,6 +59,7 @@ NORETURN void panic(const char *fmt, ...)
     emit(buf);
     emit("\n");
     usbser_panic(buf);              /* out of a USB serial adapter too (usbser.c) */
+    klog_panic();                   /* and into C:\W98RW.LOG (klog.c) */
     /* text screen, row 0, white on red */
     volatile u16 *vga = (volatile u16 *)P2V(0xB8000);
     const char *msg = "win98rw PANIC: ";
