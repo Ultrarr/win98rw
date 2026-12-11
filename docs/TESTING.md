@@ -34,12 +34,13 @@ it stops in the loader with `This build of win98rw needs a CPU with ...`
 | `sound.img`, `rec.img`, `native.img`, `video.img`, `ati.img`, `wdm.img`, `wdmsnd.img`, `wdmrec.img`, `usb.img`, `ifs.img` | the disks of the automatic runs on QEMU's other sound chips, its AC'97 input, a native sound driver, its Cirrus Logic and its ATI Radeon card, its `edu` device for the WDM layer, its AC'97 for WDM sound and recording, its USB controllers, and a file system driver with the CD-ROM | no; `make images` builds them |
 
 All the images are hard disk images that boot by themselves (no floppy):
-the test disks hold the same files, the whole system and every test in
-`C:\`, and differ in what their `AUTOEXEC.BAT` runs. Their size follows
-their files (about 20 to 40 MiB); in 86Box and QEMU they are attached as
-the first IDE disk like `system.img` (next section), with 16 heads, 63
-sectors and the cylinders `make images` prints for each (the file's size
-divided by 516096).
+the test disks share a base set of files, with different startup
+commands and some extra files per image. The builder adds 96 MiB to
+`test.img` for the main tests and usually 16 MiB to the other images.
+For example, a build with a 104 MiB `test.img` had a 24 MiB
+`interactive.img`. Attach the image as the first IDE disk in 86Box or
+QEMU with 16 heads, 63 sectors per track and the cylinder count printed
+by `make images` for that build (image size in bytes divided by 516096).
 
 ## The system disk
 
@@ -64,8 +65,11 @@ Layout (one FAT16 partition, C:, label `WIN98RW`):
 
 `C:\WINDOWS` and `C:\TESTS` are on the `PATH`, so a test runs from
 anywhere as `W32RUN DXTEST` (Win32 programs) or `V86TEST` (DOS
-programs); a Win32 program anywhere on the disk finds the system DLLs
-next to `KERNEL32.DLL` and in the system folder (`GetSystemDirectory`). All the commands in this document are typed at
+programs). For a bare program name, W32RUN tries the regular loader
+directories and the current directory before searching `PATH`. Use
+`W32RUN C:\TESTS\DXTEST` to select that copy explicitly. System DLLs
+are found next to `KERNEL32.DLL` and in the system folder
+(`GetSystemDirectory`). All the commands in this document are typed at
 the DOS prompt after `Shut Down`, unless a section says otherwise.
 Programs of your own (Winamp, IrfanView, games) go anywhere on C:.
 
@@ -118,9 +122,11 @@ and the kernel log (next section).
 
 ## The kernel log
 
-The kernel writes its log to `C:\W98RW.LOG` on the disk it started
-from, so a laptop needs no serial port or USB serial adapter to show
-what happened (`kernel/klog.c`):
+The kernel writes `C:\W98RW.LOG` only when C: is a writable FAT volume
+on an IDE disk managed by the kernel. With a USB drive as C: or with
+`DISK=BIOS`, the kernel leaves both log files untouched. An existing
+file can then be from an older boot. On a supported drive the kernel
+saves the log as follows (`kernel/klog.c`):
 
 - every 2 seconds when there is something new, when the desktop ends
   (`Shut Down`) and before a restart;
@@ -545,8 +551,15 @@ tone), `MSVC.AVI` full screen (880 Hz), `RLE.AVI` (550 Hz), and `RLE.AVI`
 again in an MCIWnd window. Last, it decodes the MPEG-1 file `MPEG1.MPG`
 through AVIFile and plays it through MCI (1650 Hz). Expect
 `AVITEST: PASS` and a `speed:` line with frames per second. To compare
-with Windows 98, copy `AVITEST.EXE` and the three `.AVI` files to the
-reference machine and run it there: it writes `AVITEST.LOG`.
+with Windows 98, put `AVITEST.EXE`, `CVID.AVI`, `MSVC.AVI`, `RLE.AVI`
+and `IV32.AVI` in a writable directory and run `AVITEST /AVI`. This
+requires an Indeo 3 decoder and writes `AVITEST.LOG`. It skips MPEG-1
+and leaves the registered MPEG handler alone.
+
+For the full test on Windows 98, also supply `MPEG1.MPG`, `MPEG1.REF`
+and `MPGFILE.DLL` alongside the program. Use a disposable copy of the
+reference system. Running without `/AVI` calls `DllRegisterServer` in
+`MPGFILE.DLL`, which changes the registered MPEG handler.
 
 `W32RUN QZTEST` plays the same videos through DirectShow: the filter
 graph from `CoCreateInstance`, `CVID.AVI` in a child window (to the end,
@@ -908,8 +921,10 @@ Windows 98 packages have them:
   M1 only, `ATI2DRAB.DRV` with `ATI2VXAB.VXD`, `ATI2I9AB.DLL` and
   `ATII9XAB.INF`: try it if the first one fails. If DRVINST says the
   INF has no device with id `4C4D`, the laptop's chip is another
-  Mobility (`4C52`): send the line with `PCI\VEN_1002` that win98rw
-  prints at boot with `W98RW /T`.
+  Mobility. Check the actual ID (for example `4C52`) and send the
+  `configmg:` line containing `PCI\VEN_1002` from the current kernel log
+  or the ID from `W32RUN DRVINST /F`. The loader's `W98RW /T` switch is
+  for QEMU only.
 
 Checked in emulators: the Cirrus 5446 in QEMU works (the same
 `CIRRUSMM.DRV` as for the 7548); the ATI Rage Pro drivers (Windows 98's

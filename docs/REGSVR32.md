@@ -36,11 +36,13 @@ The shell (`shell/shell.c`) starts the programs listed under
 | `HKLM\...\RunOnce` | before the desktop appears; one after the other, each waited for |
 | `HKLM\...\Run` | once the desktop is up, without waiting |
 | `HKCU\...\Run` | the same |
-| `HKCU\...\RunOnce` | the same |
+| `HKCU\...\RunOnce` | the desktop stays responsive while the shell tracks entries with `!` |
 
-A `RunOnce` entry is deleted before it runs, so a program that hangs or
-crashes is not started again at the next start; an entry whose name
-starts with `!` is deleted after it has run. `REG_EXPAND_SZ` values have
+Ordinary `RunOnce` entries are deleted before launch. For names starting
+with `!`, the shell keeps the entry if the program cannot start and
+continues with the other entries. Once the process exits, regardless of
+its exit code, the shell deletes the entry if its command is unchanged.
+For HKCU this happens while the shell is running. `REG_EXPAND_SZ` values have
 their environment variables expanded. A program is started in its own
 directory. `SHELL /T` (the test run) runs none of them. The `[Startup]`
 section of `SHELL.INI` runs after `Run`.

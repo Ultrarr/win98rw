@@ -27,6 +27,10 @@ On the **win98rw Settings** page of the Control Panel
 
 ## The file
 
+- The kernel checks the drive before creating even a long name or changing
+  the file's size. An unsupported drive leaves the file untouched and
+  disables paging to disk for this boot. Use a dedicated file on a
+  supported drive, since its old contents can be lost.
 - Made (or opened) the first time a program's request goes past the free
   memory; hidden and system; its clusters are allocated in the FAT but
   not written, so making a 32 MiB file takes a few FAT sectors and about
@@ -34,7 +38,7 @@ On the **win98rw Settings** page of the Control Panel
 - Kept when win98rw stops, and opened again (with its size adjusted to
   the setting) the next time it is needed.
 - Its sectors are found once from the FAT as runs of the disk (at most
-  256 runs) and read and written straight on the ATA disk, past the disk
+  1024 runs) and read and written straight on the ATA disk, past the disk
   cache, which keeps none of them. A defragmenter must not move it while
   win98rw runs (the kernel does not page out while a DOS program holds
   the volume lock, but pages already out are read from where they were).
@@ -230,3 +234,9 @@ paged-out memory and reads it back into paged-out memory; a second
 process takes most of the memory while the first one waits (its pages go
 out while its address space is not the running one); everything is freed.
 The run's `fsck.fat` checks the drive with the file on it.
+
+The main Pentium MMX run also boots disposable USB images. On the
+kernel-managed USB volume, `SWAPTEST /T /U` requests all physical RAM
+to trigger the first attempt to open the file. The host checks that an
+existing file is unchanged, a missing file stays absent and neither
+kernel log is rotated. The BIOS case must still load programs from C:.
