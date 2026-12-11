@@ -221,11 +221,17 @@ int post(HWND h, UINT m, WPARAM wp, LPARAM lp)
     return post_to(h, ME(), MET(), m, wp, lp);  /* the desktop's (or a thread message): ours */
 }
 
+/* HWND_BROADCAST, and HWND_TOPMOST (-1) as Windows 98 takes it: every
+ * top-level window. Private messages (WM_USER to 0BFFFh) mean nothing
+ * to other windows: a broadcast of one goes nowhere and succeeds. */
+static int is_bcast(HWND h) { return h == HWND_BROADCAST || h == HWND_TOPMOST; }
+static int bcast_private(UINT m) { return m >= WM_USER && m < 0xC000; }
+
 EXPORT BOOL WINAPI PostMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
-    if (h == HWND_BROADCAST) {
+    if (is_bcast(h)) {
         wnd_init();
-        for (struct wnd *c = desktop->child; c; c = c->next)
+        for (struct wnd *c = bcast_private(m) ? NULL : desktop->child; c; c = c->next)
             post(c->h, m, wp, lp);
         return TRUE;
     }
@@ -283,9 +289,9 @@ static int ours(void *a)
 
 EXPORT LRESULT WINAPI SendMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
-    if (h == HWND_BROADCAST) {
+    if (is_bcast(h)) {
         wnd_init();
-        for (struct wnd *c = desktop->child; c; ) {
+        for (struct wnd *c = bcast_private(m) ? NULL : desktop->child; c; ) {
             struct wnd *n = c->next;
             wsend(c, m, wp, lp);
             c = n;
@@ -347,9 +353,9 @@ EXPORT LRESULT WINAPI SendMessageTimeoutA(HWND h, UINT m, WPARAM wp, LPARAM lp, 
 {
     LRESULT x = 0;
     if (r) *r = 0;
-    if (h == HWND_BROADCAST) {
+    if (is_bcast(h)) {
         wnd_init();
-        for (struct wnd *c = desktop->child; c; ) {
+        for (struct wnd *c = bcast_private(m) ? NULL : desktop->child; c; ) {
             struct wnd *n = c->next;
             wsend_x(c, m, wp, lp, f, t, &x);
             c = n;
@@ -377,9 +383,9 @@ EXPORT LRESULT WINAPI SendMessageTimeoutA(HWND h, UINT m, WPARAM wp, LPARAM lp, 
  * when it next takes messages. HWND_BROADCAST: every top-level window. */
 static BOOL send_async(HWND h, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, ULONG_PTR d)
 {
-    if (h == HWND_BROADCAST) {
+    if (is_bcast(h)) {
         wnd_init();
-        for (struct wnd *c = desktop->child; c; ) {
+        for (struct wnd *c = bcast_private(m) ? NULL : desktop->child; c; ) {
             struct wnd *n = c->next;
             wsend_async(c, m, wp, lp, cb, d);
             c = n;
@@ -1918,6 +1924,12 @@ EXPORT BOOL WINAPI PeekMessageA(MSG *m, HWND h, UINT lo, UINT hi, UINT flags)
 {
     if (bad_filter(h))
         return FALSE;
+    if (!m) {                       /* fails, but PM_REMOVE still takes the message */
+        MSG t;
+        if (flags & PM_REMOVE)
+            peek(&t, h, lo, hi, flags);
+        return FALSE;
+    }
     cursor_tick();
     if (peek(m, h, lo, hi, flags))
         return TRUE;

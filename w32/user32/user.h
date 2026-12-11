@@ -44,6 +44,7 @@ struct wnd {
     int nprops, cprops;
     void *ctl;                      /* built-in control data */
     int iconic;
+    int need_size;                  /* overlapped: WM_SIZE, WM_MOVE wait for the first ShowWindow */
     int shell;                      /* announced to the shell hook (taskbar) */
     SCROLLINFO sbi[2];              /* SB_HORZ, SB_VERT (a SCROLLBAR control uses [0]) */
     unsigned char sbflags[2];       /* ESB_DISABLE_* of each bar */
