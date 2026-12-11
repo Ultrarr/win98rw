@@ -440,6 +440,10 @@ void fill_polys(struct dc *d, const POINT *dev, const INT *counts, int npoly)
         bottom = imax(bottom, dev[i].y);
     }
     int mode = d->polyfill == WINDING ? WINDING : ALTERNATE;
+    int vx0, vy0, vx1, vy1;
+    gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
+    top = imax(top, vy0);
+    bottom = imin(bottom, vy1);
     for (int y = top; y < bottom; y++) {
         int xs[MAXX], m = poly_spans(dev, counts, npoly, mode, y, xs);
         for (int i = 0; i + 1 < m; i += 2)
