@@ -1509,6 +1509,7 @@ static void vm_exit(struct regs *r)
     v->wants_vcpi = 0;
     v->vcpi_psp = 0;
     winx_reset(v);
+    vmclip_vm_gone(v);
     vm_count--;
     if (owner && v->dosbox) {
         owner_ev |= EV_ENDED;
@@ -1936,6 +1937,8 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
     }
     case 0x10: case 0x11: case 0x12: case 0x13:     /* Windows programs from DOS VMs */
         return winx_api(t, r->eax & 0xFF, r, es_base, ds_base, pm);
+    case 0x15: case 0x16:           /* the DOS programs' clipboard and the desktop's */
+        return vmclip_api(r->eax & 0xFF, r, es_base, ds_base, pm);
     case 0x14: {                    /* the titles its programs set (INT 2Fh AX=168Eh) */
         uptr d = es_base + di;
         u32 a, b;
@@ -2222,6 +2225,8 @@ int vm_int2f_pm(struct regs *r)
     }
     if (ax == 0x168E)
         return title_call(r, dpmi_sel_base((u16)r->es), dpmi_ss_big((u16)r->cs) ? r->edi : (r->edi & 0xFFFF));
+    if ((ax >> 8) == 0x17)          /* the clipboard */
+        return vmclip_call(r, dpmi_sel_base((u16)r->es), dpmi_ss_big((u16)r->cs) ? r->ebx : (r->ebx & 0xFFFF));
     return 0;
 }
 
@@ -2247,6 +2252,10 @@ int vm_int2f(struct regs *r)
             title_call(r, (uptr)r->v86_es << 4, r->edi & 0xFFFF);
         else
             crit_call(r);
+        v86_iret(r);
+        return 1;
+    }
+    if ((ax >> 8) == 0x17 && vmclip_call(r, (uptr)r->v86_es << 4, r->ebx & 0xFFFF)) {
         v86_iret(r);
         return 1;
     }

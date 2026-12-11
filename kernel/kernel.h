@@ -309,6 +309,10 @@ int winx_int21(struct regs *r);           /* V86 INT 21h instruction */
 int winx_int21_entry(struct regs *r);     /* at DOS's handler, the IRET frame on the stack */
 u32 winx_api(struct vm *t, u32 fn, struct regs *r, uptr es_base, uptr ds_base, int pm);
 void winx_reset(struct vm *v);
+/* vmclip.c: the clipboard of DOS programs (INT 2Fh AX=17xxh) */
+int vmclip_call(struct regs *r, uptr es, u32 bx);
+void vmclip_vm_gone(struct vm *v);
+u32 vmclip_api(u32 fn, struct regs *r, uptr es_base, uptr ds_base, int pm);
 int vm_fault_exit(struct regs *r, u32 vec);   /* a DOS VM's fatal V86 fault: it ends */
 int vm_irq_owed(void);
 u16 pic_pending(void);

@@ -47,6 +47,7 @@ together with its code.
 | [cleanroom/ifsmgr.md](cleanroom/ifsmgr.md) | IFSMgr and VCACHE for file system drivers: registration and mounting, requests and parsed paths, Win32, DOS and ring-0 callers, hooks, events, the cache blocks (`kernel/ifsmgr.c`, `vcache.c`, `ifs.h`) |
 | [cleanroom/ems.md](cleanroom/ems.md) | LIM EMS 4.0 (INT 67h) as the kernel gives it, the `EMMXXXX0` device, upper memory blocks in DOS's memory chain (`kernel/ems.c`) |
 | [cleanroom/winexec.md](cleanroom/winexec.md) | Windows programs started from a DOS window: INT 21h AX=4B00h of a PE or NE file, `START [/W]`, the request the DOS window answers (`kernel/winexec.c`, `apps/dosprmpt/`, `tools/start/`) |
+| [cleanroom/dosclip.md](cleanroom/dosclip.md) | The clipboard of DOS programs: INT 2Fh AX=1700h-1709h, shared with Windows programs through the DOS window (`kernel/vmclip.c`, `apps/dosprmpt/`) |
 | [cleanroom/lfn.md](cleanroom/lfn.md) | long file names for DOS programs: INT 21h AX=71xxh on the kernel's drives, paths, searches, aliases (`kernel/lfn.c`) |
 | [cleanroom/isofs.md](cleanroom/isofs.md) | CD-ROM drives: ATAPI, the CD-ROM DCB, ISO 9660 and Joliet, MSCDEX for DOS, why Windows 98's CDFS.VXD stays unused (`kernel/ata.c`, `ios.c`, `isofs.c`, `kfs.c`) |
 | [cleanroom/ios.md](cleanroom/ios.md) | the I/O supervisor for Windows 98's layered disk drivers: registration, DCBs and calldowns, requests, the kernel's disks as IOS devices, ESDI_506.PDR for the CD-ROM channel (`kernel/ios.c`, `ios.h`, `iosent.asm`) |

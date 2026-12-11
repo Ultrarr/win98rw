@@ -76,6 +76,8 @@ typedef BOOL (WINAPI *vcpi_t)(DWORD, BOOL);
 typedef DWORD (WINAPI *winreq_t)(DWORD, LPVOID, DWORD);
 typedef BOOL (WINAPI *windone_t)(DWORD, DWORD, DWORD);
 typedef DWORD (WINAPI *titles_t)(DWORD, LPVOID, DWORD);
+typedef DWORD (WINAPI *clipget_t)(LPVOID, DWORD);
+typedef BOOL (WINAPI *clipput_t)(LPCVOID, DWORD);
 
 static create_t vm_create;
 static screen_t vm_screen;
@@ -89,6 +91,8 @@ static vcpi_t vm_vcpi;              /* newer kernels only: NULL without */
 static winreq_t vm_winreq;          /* newer kernels only: NULL without */
 static windone_t vm_windone;
 static titles_t vm_titles;          /* newer kernels only: NULL without */
+static clipget_t clip_get;          /* newer kernels only: NULL without */
+static clipput_t clip_put;
 
 #define MAXCOLS 132
 #define MAXROWS 60
@@ -474,6 +478,104 @@ static void wx_take(void)
 }
 
 /* START /W: has its program ended? */
+/* ------------------------------------------- the DOS programs' clipboard */
+
+/* DOS programs' INT 2Fh AX=17xxh clipboard lives in the kernel
+ * (docs/cleanroom/dosclip.md); the window copies text between it and
+ * USER32's: the desktop's text in when USER32's clipboard changes, a DOS
+ * program's change out once. Every window of the process shares this. */
+static DWORD clip_seq = 0xFFFFFFFFu;    /* USER32's, at the last copy either way */
+
+static void clip_to_dos(HWND h)
+{
+    static const UINT fmts[2] = { CF_TEXT, CF_OEMTEXT };
+    DWORD n = 2;
+    BYTE *list = NULL;
+    if (!OpenClipboard(h))
+        return;
+    for (int pass = 0; pass < 2; pass++) {
+        DWORD at = 0;
+        for (int i = 0; i < 2; i++) {
+            HGLOBAL g = IsClipboardFormatAvailable(fmts[i]) ? GetClipboardData(fmts[i]) : NULL;
+            const char *t = g ? GlobalLock(g) : NULL;
+            if (!t)
+                continue;
+            DWORD len = (DWORD)lstrlenA(t) + 1;
+            if (len > 128 * 1024)
+                len = 0;                /* the kernel keeps 256 KiB in all */
+            if (len && list) {
+                WORD f = (WORD)fmts[i];
+                memcpy(list + at, &f, 2);
+                memcpy(list + at + 2, &len, 4);
+                memcpy(list + at + 6, t, len - 1);
+                list[at + 6 + len - 1] = 0;
+            }
+            if (len)
+                at += 6 + len;
+            GlobalUnlock(g);
+        }
+        if (!pass) {
+            n = at + 2;
+            list = HeapAlloc(GetProcessHeap(), 0, n);
+            if (!list)
+                break;
+        } else {
+            list[at] = list[at + 1] = 0;
+        }
+    }
+    CloseClipboard();
+    if (list && clip_put(list, n))
+        clip_seq = GetClipboardSequenceNumber();
+    if (list)
+        HeapFree(GetProcessHeap(), 0, list);
+}
+
+static void clip_from_dos(HWND h)
+{
+    DWORD n = clip_get(NULL, 0);
+    if (!n)
+        return;
+    BYTE *list = HeapAlloc(GetProcessHeap(), 0, n);
+    if (!list)
+        return;
+    if (clip_get(list, n) == n && OpenClipboard(h)) {
+        EmptyClipboard();
+        for (DWORD at = 0; at + 6 <= n;) {
+            WORD f;
+            DWORD len;
+            memcpy(&f, list + at, 2);
+            if (!f)
+                break;
+            memcpy(&len, list + at + 2, 4);
+            if (len > n - at - 6)
+                break;
+            if (f == CF_TEXT || f == CF_OEMTEXT) {
+                HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE | GMEM_DDESHARE, len + 1);
+                char *t = g ? GlobalLock(g) : NULL;
+                if (t) {
+                    memcpy(t, list + at + 6, len);
+                    t[len] = 0;         /* text ends with its zero, whatever DOS gave */
+                    GlobalUnlock(g);
+                    SetClipboardData(f, g);
+                }
+            }
+            at += 6 + len;
+        }
+        CloseClipboard();
+        clip_seq = GetClipboardSequenceNumber();
+    }
+    HeapFree(GetProcessHeap(), 0, list);
+}
+
+static void clip_sync(HWND h)
+{
+    if (!clip_get || !clip_put)
+        return;
+    clip_from_dos(h);
+    if (GetClipboardSequenceNumber() != clip_seq)
+        clip_to_dos(h);
+}
+
 static void wx_poll(void)
 {
     struct dw *d = D;
@@ -1361,13 +1463,44 @@ static void test_step(void)
     case 32:                            /* START.COM by a name: found, waited for, its exit code */
         if (screen_has("start-w-ok", 1) && !pend_n) {
             e9("DOSPRMPT: START /W waited for a Windows program\r\n");
-            step = 2, ticks = 0;
-            if (!vm_request_full(vm))
-                test_fail(3, "W98RW_DosVmRequestFullScreen");
+            step = 33, ticks = 0;
+            if (!clip_get || !clip_put)
+                test_fail(55, "W98RW_DosClipGet, W98RW_DosClipPut");
+            static const char w2d[] = "win-to-dos";
+            HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE | GMEM_DDESHARE, sizeof w2d);
+            char *t = g ? GlobalLock(g) : NULL;
+            if (!t || !OpenClipboard(main_wnd))
+                test_fail(16, "clipboard");
+            memcpy(t, w2d, sizeof w2d);
+            GlobalUnlock(g);
+            EmptyClipboard();
+            SetClipboardData(CF_TEXT, g);
+            CloseClipboard();
+            type_text("cls\rcliptest /t\r");
         } else if (ticks > 400) {
             test_fail(53, "START /W WINXW EXIT 7 did not set ERRORLEVEL 7");
         }
         break;
+    case 33: {                          /* the clipboard of DOS programs, both ways */
+        int ok = 0;
+        if (screen_has("CLIPTEST: PASS", 1) && OpenClipboard(main_wnd)) {
+            HGLOBAL g = GetClipboardData(CF_TEXT);
+            const char *t = g ? GlobalLock(g) : NULL;
+            ok = t && !lstrcmpA(t, "dos-to-win");
+            if (t)
+                GlobalUnlock(g);
+            CloseClipboard();
+        }
+        if (ok && !pend_n) {
+            e9("DOSPRMPT: CLIPTEST copied text between a DOS program and the desktop\r\n");
+            step = 2, ticks = 0;
+            if (!vm_request_full(vm))
+                test_fail(3, "W98RW_DosVmRequestFullScreen");
+        } else if (ticks > 500) {
+            test_fail(54, "CLIPTEST did not pass, or its text did not reach the desktop's clipboard");
+        }
+        break;
+    }
     case 2:                             /* USER32 puts it full screen */
         if (scr[3] & 2) {
             step = 3, ticks = 0;
@@ -1418,6 +1551,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             if (vm && have_screen && (scr[3] & 0x80) && vm_winreq && vm_windone)
                 wx_take();              /* it starts a Windows program */
             wx_poll();
+            clip_sync(h);
             if (!vm) {
                 KillTimer(h, TIMER_POLL);
                 if (!test_mode) {
@@ -1566,6 +1700,8 @@ static int setup(void)
     vm_winreq = (winreq_t)GetProcAddress(k32, "W98RW_DosVmWinRequest");
     vm_windone = (windone_t)GetProcAddress(k32, "W98RW_DosVmWinDone");
     vm_titles = (titles_t)GetProcAddress(k32, "W98RW_DosVmTitles");
+    clip_get = (clipget_t)GetProcAddress(k32, "W98RW_DosClipGet");
+    clip_put = (clipput_t)GetProcAddress(k32, "W98RW_DosClipPut");
 
     font = GetStockObject(OEM_FIXED_FONT);
     HDC dc = GetDC(NULL);
