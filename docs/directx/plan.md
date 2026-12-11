@@ -7,7 +7,7 @@ part works is in its own document (the last column); the background is in
 [driver-model.md](driver-model.md) (how drivers are reached) and
 [hardware.md](hardware.md) (the chips).
 
-## Where the plan stands (2026-12-05)
+## Where the plan stands (2026-12-11)
 
 Every DirectX interface a Windows 98 game calls exists and runs on the
 software paths, and the 2D chips of the main laptops have drivers. What
@@ -16,7 +16,7 @@ it.
 
 | Stage | State | Left | Described in |
 |---|---|---|---|
-| DX-0 prerequisites in Win32 and the kernel | done | MCI CD audio (a stub) | [../STRUCTURE.md](../STRUCTURE.md) |
+| DX-0 prerequisites in Win32 and the kernel | done, with MCI CD audio on the kernel's CD-ROM drives (#225) | CD audio heard on a real drive (the emulators in CI have no audio tracks) | [../STRUCTURE.md](../STRUCTURE.md) |
 | DX-1 identity, stubs, tests | done: COM activation, the DirectX keys and versions, DSETUP and DirectPlay without a network, Wine's tests, the call logger | the failures Wine's tests still find | [files.md](files.md), [winetest.md](winetest.md), [dxlog.md](dxlog.md) |
 | DX-2 DirectDraw 1–7 | done on the HEL, with overlay surfaces for the chips that have overlays | cheaper calls into the chip driver, flips without a VBE call on the chips other than Cirrus, speed on the laptops | [ddraw.md](ddraw.md) |
 | DX-3 DirectSound 1–8 | done on the software mixer, with capture | native DS-XG with hardware mixing; recording checked on the laptops | [dsound.md](dsound.md) |
@@ -143,9 +143,7 @@ mmdevapi, GStreamer decoders) do not fit a 486 without OpenGL.
   as a description of the behaviour, next to the SDK documentation and
   the reference image.
 
-## Open questions for Egor
+## Games
 
-1. The game list: which games he owns and wants first; they become the
-   manual checks of each stage and decide what DX-9 still needs.
-2. CD audio (MCI `cdaudio`): many games of the period play their music
-   from CD tracks. In scope for the laptops' drives?
+The games that were run on these DLLs, with what each one needed, are
+listed in [../GAMES.md](../GAMES.md).
