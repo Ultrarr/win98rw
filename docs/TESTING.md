@@ -56,7 +56,7 @@ Layout (one FAT16 partition, C:, label `WIN98RW`):
 | Path | Contents |
 |---|---|
 | `C:\` | FreeDOS (`KERNEL.SYS`, `COMMAND.COM`), `FDCONFIG.SYS`, `AUTOEXEC.BAT` |
-| `C:\WINDOWS` | `W98RW.COM`, `W98RW.SYS`, `W32RUN.COM`, `NEWVM.COM`, `DOSMOUSE.COM`, `START.COM`, the system DLLs, the programs `SHELL`, `FM`, `CONTROL`, `REGEDIT`, `DOSPRMPT`, `DRVINST`, the fonts, `SYSTEM.INI` and the registry (Russian) |
+| `C:\WINDOWS` | `W98RW.COM`, `W98RW.SYS`, `W32RUN.COM`, `NEWVM.COM`, `DOSMOUSE.COM`, `START.COM`, the system DLLs, the programs `SHELL`, `FM`, `CONTROL`, `REGEDIT`, `DOSPRMPT`, `DRVINST`, `GRPCONV`, the fonts, `SYSTEM.INI`, `WIN.INI` and the registry (Russian); the folders installers look for: `Desktop`, `Start Menu\Programs` (shown under Start → Programs), `StartUp`, and `C:\My Documents` |
 | `C:\WINDOWS\SYSTEM` | DirectX (`DDRAW`, `DSOUND`, `DINPUT`, `D3D*`, `DM*`, `DPLAY*`, `QUARTZ` …), where Windows 98 has it: some games look for `DDRAW.DLL` there before loading it |
 | `C:\TESTS` | the DOS tests (`V86TEST` … `SBTEST`, without `VXDTEST`), `W32TEST`, `CONTEST`, `CRTTEST`, `NLSTEST`, `TTTEST`, `GUITEST`, `REGTEST`, `DIOCTEST`, `APPTEST`, `COMTEST`, `FSTEST`, `SNDTEST`, `DSTEST`, `RECTEST`, `DMTEST`, `DITEST`, `DXTEST`, `HALTEST`, `ACCTEST`, `KDRVTEST`, `OVLTEST`, `DRUNTEST`, `SWAPTEST`, `D3DTEST`, `D3D8TEST`, `D3D9TEST`, `RMTEST`, `AVITEST` and `QZTEST` with their video files, `W16TEST` with its test DLL `W16DLG.DLL` and test program `W16APP.EXE`, `W32PROBE`, `DISKBG` |
 
@@ -533,9 +533,9 @@ IrfanView in `C:\PROGRA~1\IRFANV~1`. Or start them from DOS with
 through WINMM (set `BLASTER` for a Sound Blaster) with its skin,
 equalizer, playlist and preferences; IrfanView opens BMP and JPEG. Known
 flaw: the Winamp browser window stays empty. `W32RUN APPTEST` checks the
-same APIs without the programs. A call to a function we do not have ends
-the program with a box and the line `W32RUN: called DLL!Function, which
-is not implemented`; send it.
+same APIs without the programs. A call to a function we do not have
+fails and leaves a line in the log, or ends the program with a box
+([API gaps](#api-gaps)); send the line.
 
 ## GTA (Windows version)
 
@@ -551,6 +551,32 @@ thunks to the 16-bit `WDIR16.DLL`, see
 QEMU on the P-MMX profile: menus, the city, sound, the arrows and Ctrl.
 `SET W98RW_W16TRACE=1` in `AUTOEXEC.BAT` logs the 16-bit side (every
 Win16 call and INT 21h) to the debug console.
+
+## Games
+
+Which games were run, how far each got and what is open:
+[GAMES.md](GAMES.md). None is part of the project; use your own copies.
+To try one on a laptop or in an emulator:
+
+- **Room.** `make system SYSTEM_MB=2000` makes a system disk with room
+  for installed games (at most 500 on a BIOS without LBA, see above).
+- **The CD.** A real drive on the laptop; in QEMU `-cdrom GAME.ISO`, in
+  86Box an image with a cue sheet, which keeps the audio tracks. With
+  one partition on the disk the drive is D:.
+- **A Windows game.** Start → Run (or the file manager): the CD's setup
+  program. The shortcuts it makes show under Start → Programs.
+- **A DOS game.** Start it from the file manager, or type its name in
+  MS-DOS Prompt; Alt+Enter takes it to the full screen and back. For
+  sound set `BLASTER` first ([Sound](#sound-blaster-16-from-dos)).
+- **A DOS game that needs VCPI** (it ends at once in the window, and the
+  window then offers MS-DOS mode): Yes ends the desktop, runs the game
+  alone and starts the desktop again when it ends; the game is
+  remembered ([VCPI.md](VCPI.md#ms-dos-mode)).
+- **From a DOS window** a Windows program starts by its name, and
+  `START [/W] NAME` starts a program or opens a document.
+
+Send the game's name and version, how far it got, a photo of what went
+wrong and, where the kernel log can be read, its last lines.
 
 ## Win32
 

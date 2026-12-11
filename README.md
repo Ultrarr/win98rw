@@ -20,11 +20,12 @@ from a hard disk or CF card straight into its desktop.
   kernel, which turns on paging and continues DOS in V86 mode. Built in:
   XMS 3.0, up to eight DOS machines, each with a DPMI 0.9 host of its
   own (DOS/4GW games run in a DOS window next to the desktop) and its
-  own EMS 4.0 and upper memory blocks, its own
+  own EMS 4.0 and upper memory blocks, VCPI for a DOS program that gets
+  the machine to itself (MS-DOS mode), its own
   IDE disk driver by interrupt, cache and FAT file system with long file
-  names for DOS programs too, CD-ROM drives with ISO 9660 and Joliet, a
-  swap file, and its own USB stack (mice, keyboards, flash drives,
-  serial adapters).
+  names for DOS programs too, CD-ROM drives with ISO 9660, Joliet and CD
+  audio, a swap file, and its own USB stack (mice, keyboards, flash
+  drives, serial adapters).
 - **Windows 98 VxD drivers.** LE loader, VMM services and the built-in
   VPICD, VDMAD, VXDLDR, V86MMGR, CONFIGMG, VDD, IOS, IFSMgr and VCACHE
   (file system drivers mount the volumes IOS finds). The real
@@ -49,9 +50,18 @@ from a hard disk or CF card straight into its desktop.
   demand, windows and controls as in Windows 98, TrueType fonts
   (FreeType), a desktop in 8 to 32 bpp, sound
   on Sound Blaster, ESS, WSS, AC'97, DS-XG and the PC speaker, or
-  through a card's own Windows 98 driver (16-bit or WDM). Winamp 2.9x,
-  IrfanView 4.44, Grand Theft Auto, 3DMark99 Max, 3DMark2000 and
-  PCMark2002 run; the Visual C++ 6.0 and 2005 runtime installers work.
+  through a card's own Windows 98 driver (16-bit or WDM). Every export
+  of Windows 98's C runtime is there, and what the other system DLLs
+  still lack fails softly, as Windows 98's own stubs do. Winamp 2.9x,
+  IrfanView 4.44, 3DMark99 Max, 3DMark2000 and PCMark2002 run; the
+  Visual C++ 6.0 and 2005 runtime installers and InstallShield setups
+  work.
+- **Games.** More than thirty DOS and Windows games have been run, many
+  of them installed by their own setup programs: Doom II, Duke Nukem 3D, Warcraft II
+  and Privateer among the DOS ones, Diablo, Fallout, Quake II, Dungeon
+  Keeper, Need for Speed II and III, Half-Life and Grand Theft Auto
+  among the Windows ones. The list, with what does not work yet:
+  [docs/GAMES.md](docs/GAMES.md).
 - **DirectX 1 to 9.** DirectDraw, DirectSound with capture, DirectInput
   with joysticks, Direct3D 3 to 9 on a software rasterizer, retained
   mode, DirectMusic, Video for Windows, DirectShow and MPEG-1.
@@ -64,11 +74,14 @@ from a hard disk or CF card straight into its desktop.
   two-panel file manager, a control panel with a Device Manager and a
   page for all of win98rw's own settings, a registry editor and an
   MS-DOS window (text and the VGA's graphics modes, with the mouse and
-  the clipboard), in English and Russian.
+  the clipboard; Windows programs start from it too), in English and
+  Russian.
 - **Speed.** Measured against Windows 98 on every CI run: the desktop
-  comes up in a quarter to two thirds of the time, takes about a fifth of
-  the memory, and every measured row, file calls included, is faster
-  ([docs/BENCH.md](docs/BENCH.md)).
+  comes up in a third to two thirds of the time and takes about a
+  quarter of the memory; starting a small program, messages and file
+  calls are faster, while making and painting a window is slower at the
+  moment. Doom II and Quake II run within 1 to 2 % of their speed on
+  Windows 98 ([docs/BENCH.md](docs/BENCH.md)).
 
 What is done and what is left: [docs/PLAN.md](docs/PLAN.md). How the code
 is organised: [docs/STRUCTURE.md](docs/STRUCTURE.md). All documents:
@@ -144,7 +157,8 @@ Corporation.
 
 GPL-2.0-or-later (see `LICENSE`). Third-party code and data keep their
 own copyright notices and licenses: Wine's Direct3D Retained Mode code,
-the IRP code of the WDM layer and the Win16 interface table
+the IRP code of the WDM layer and the Win16 and Win32 interface tables,
+and FFmpeg's Indeo 3 decoder
 (LGPL-2.1-or-later, `LICENSES/LGPL-2.1.txt`) and the Terminus fonts
 (SIL OFL 1.1, `fonts/OFL.txt`). The FreeDOS kernel and FreeCOM in the
 disk images are GPL-2.0-or-later; `KS.SYS`, `PORTCLS.SYS` and

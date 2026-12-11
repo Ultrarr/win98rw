@@ -1,0 +1,98 @@
+# Games and programs that were run
+
+Which third-party programs have been run on win98rw, how far each one
+got, what it needed from us and what is still wrong with it. The speed of
+some of them against Windows 98 is in [BENCH.md](BENCH.md#games); how to
+check Winamp, IrfanView and GTA by hand is in
+[TESTING.md](TESTING.md#winamp-and-irfanview).
+
+None of these programs is in the repository or in a CI artifact: each
+was run from its owner's own copy (a CD image or an installed folder).
+They are checks done by hand, not automatic tests. What a program showed
+us missing went into the system and, where a test could hold it, into
+the automatic tests; the pull request numbers say where.
+
+Unless a row says otherwise, a program was run in QEMU on the Pentium
+MMX profile (32 or 64 MiB, a Sound Blaster 16) from the system disk
+(`make CPU=pmmx system SYSTEM_MB=...` for room, [TESTING.md](TESTING.md#the-system-disk)),
+with its CD image in QEMU's CD-ROM drive, and installed with its own
+setup program where it has one.
+
+## Windows programs
+
+| Program | What was run | What it needed | Open |
+|---|---|---|---|
+| Winamp 2.9x, IrfanView 4.44 | MP3 playing, skins, preferences; BMP and JPEG viewing | #65, #77 | Winamp's browser window stays empty (it hosts Internet Explorer) |
+| 3DMark99 Max, 3DMark2000, PCMark2002 | the benchmarks on the software rasterizer, PCMark's HDD test | #134, #135, #137 | |
+| Grand Theft Auto (Windows version) | menu and game through SciTech WinDirect, as on Windows 98 | #132, #133 | |
+| Diablo 1.08 | setup, the game | #197 | |
+| Worms Armageddon 3.6 | menus, a quick match | #197, #206 | |
+| Jazz Jackrabbit 2 | the game | nothing | |
+| Fallout (`FALLOUTW.EXE`) | setup, the movies with sound, menu, a new game | #201 | |
+| Quake II 3.24 | InstallShield 5 setup from the CD, the software renderer at 640x480 in 8 bpp, DirectSound, the time demo | #203, #205 | |
+| Dungeon Keeper (`KEEPER95.EXE`) | InstallShield 3 setup, intro, menu, the map, level 1 | #211 | the setup makes no program group |
+| MechWarrior 2: Mercenaries | setup, the Smacker intro, menu, Instant Action | #214 | the setup takes the CD-ROM drive for slower than 2X (Next still works) |
+| Age of Wonders | InstallShield 5 setup, the launcher, the intro video (Indeo 3), menu, a campaign scenario | #215, #218 | |
+| Need for Speed II SE, Need for Speed III | intro, menu, a race on the software renderer | #223, #244 | |
+| Carmageddon (`CARM95.EXE`) | setup, menus, a race | #226 | the car gains speed very slowly in QEMU, in the DOS version too; to be checked on hardware |
+| Carmageddon 2 | setup, the registration program, the launcher | #213 | the game itself is not run: its SafeDisc 1 loader takes ring 0 by writing to the interrupt table, which the kernel does not allow, and checks the disc in a way a CD image cannot pass |
+| Parkan | its installer with the program group; the intro and the cockpit | #225, #241 | starts only from a disc with its audio tracks (86Box, a real drive); the installer divides by zero on a machine that draws a frame in under 1 ms |
+| Half-Life 1.0 | setup, the menu full screen and in a window, a new game on the software renderer | #225 | a new game needs the disc's audio tracks (86Box, a real drive); the buttons of the difficulty menu show the background until the focus has passed over them |
+| X-COM Collector's Edition (UFO Defense, Terror from the Deep) | InstallShield 5 setup, both games: menu, the globe, a base | nothing | battles were not tried |
+| Dune Runner, Windows version | the CD's autorun and installer (a 16-bit DPMI program in a DOS window), its Start menu shortcuts, intro, menus, a race | #227, #228, #232 | the race runs in a 320x240 window; the "bail out" question is not shown |
+
+## DOS programs
+
+They run in a DOS window (MS-DOS Prompt, or started from the file
+manager) with Alt+Enter for the full screen, unless a row says MS-DOS
+mode.
+
+| Program | What was run | What it needed | Open |
+|---|---|---|---|
+| Doom II 1.9 | the game and its time demo; it takes the full screen itself (planar graphics from protected mode) | #194, #240 | |
+| Duke Nukem 3D | the game in a DOS window, and with the desktop unloaded (`DOSRUN=AUTO`) | #194, #229, #235 | |
+| Wing Commander: Privateer | the game in MS-DOS mode (its JEMM needs VCPI), mouse, music and speech | #200, #208, #210, #212 | its floppy installer's PKUNZIP stops at the last disk, in plain FreeDOS too |
+| Dune II (CD) | the CD's setup, the game starts | #197, #206 | |
+| Warcraft II (DOS, CD) | install, menu, the CD check, intro, a campaign mission | #202 | on QEMU only with `-vga cirrus` (see below) |
+| Mortal Kombat II | fights with Sound Blaster sound | #204 | |
+| Mortal Kombat 3 (CD) | install, sound setup, intro, menu, a fight | #226 | its CD check needs the disc's own table of contents (47 tracks) |
+| Fallout (`FALLOUT.EXE`) | install, the movies with sound, menu, a new game | #201, #207, #209 | |
+| Dungeon Keeper (`KEEPER.EXE`) | the DOS setup, intro, menu, the map, level 1 | #211, #220 | the setup's sound test with the Sound Blaster 16 driver hangs on QEMU |
+| System Shock (enhanced CD) | install from the CD, intro, menu, a new game | #216, #217 | the mouse moves about twice as fast across as it should at 640x400, four times as fast up and down |
+| The Need for Speed | demo, menu, a race | nothing | |
+| Carmageddon (DOS) | install, sound setup, a race in a window and full screen | #226 | see the Windows version |
+| The 7th Guest | install, menu, the intro with sound, the first rooms | #221, #224 | |
+| Rayman | menu, the map, level 1 | #221, #224, #231 | |
+| Dangerous Dave 2 | the game in a window and full screen, also on the 486 profile with 20 MiB | #222 | in a window on an 8 bpp desktop the EGA colours are approximate, and horizontal panning is not shown |
+| Another World (CD) | install, the intro up to the code wheel | #222 | |
+| Aladdin | up to its question from the manual | #222 | |
+| Flashback (CD) | the intro and cut scenes full screen | #222 | in a window the screen stays black until Alt+Enter |
+| Dune Runner, DOS version | menus (VESA), a race | #227 | |
+
+## What the emulators cannot show
+
+- **CD audio.** QEMU's CD-ROM drive takes an ISO image, which is one
+  data track. Games that check their audio tracks (Parkan, Half-Life,
+  Mortal Kombat 3) or play music from them need 86Box with a cue sheet
+  or a real drive. Parkan and Half-Life passed their checks in 86Box
+  (a Pentium II machine with an ATI Rage Pro and a Sound Blaster 16).
+- **The Sound Blaster 16's digital sound in QEMU.** Some sound drivers do
+  not find it or wait for its DMA for ever (System Shock, Another World,
+  Flashback with digital effects); the same happens in plain FreeDOS on
+  the same QEMU.
+- **The VGA's retrace bit in QEMU.** Without `retrace=precise`
+  (`-vga std,retrace=precise`) QEMU flips the bit on every read, and
+  sound drivers that time their card detection by it fail when the
+  program has the machine ([VCPI.md](VCPI.md#sound)). In a DOS window the
+  kernel's virtual VGA gives the bit by the clock
+  ([DOSGFX.md](DOSGFX.md)).
+- **QEMU's standard VGA lists 72 VBE modes**, more than Warcraft II's
+  buffer holds; QEMU's Cirrus card lists fewer
+  ([DOSGFX.md](DOSGFX.md#vbe-protected-mode-interface)).
+
+## Adding a program
+
+Run it, fix what it shows, and add a row here in the same pull request:
+what was run, the pull request, what is still open. A check that can be
+done without the program's files belongs in an automatic test
+([STRUCTURE.md](STRUCTURE.md#tests)).
