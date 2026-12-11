@@ -297,6 +297,7 @@ static inline struct hobj *h_get(HANDLE h, u8 type)
 LOCALCALL void snap_free(u32 i);              /* toolhelp.c: CloseHandle on a snapshot */
 LOCALCALL void mem_proc_end(struct proc *p);  /* mem.c: a process's VirtualAlloc reservations */
 LOCALCALL DWORD dos_err(u32 ax);              /* file.c: the Win32 error of a DOS error */
+LOCALCALL void file_closed(HANDLE h);         /* file.c: FILE_FLAG_DELETE_ON_CLOSE */
 EXPORT HANDLE WINAPI W98RW_SharedHeap(void);
 /* devices behind file handles (device.c) */
 static inline u32 wdm_handle(const struct hobj *o) { return 0x80000000u | (u32)o->dos << 2; }

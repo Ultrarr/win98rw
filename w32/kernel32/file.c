@@ -229,10 +229,46 @@ void kio_close(u32 kh)
     k32_vcall(0x422, &kh, NULL, NULL, NULL, NULL);
 }
 
+/* FILE_FLAG_DELETE_ON_CLOSE: the files to delete when their handle is
+ * closed (handles are one table for all processes) */
+#define DOC_MAX 32
+static struct { HANDLE h; char path[MAX_PATH]; } doc[DOC_MAX];
+
+static HANDLE doc_note(HANDLE h, LPCSTR name, DWORD flags)
+{
+    if (h == INVALID_HANDLE_VALUE || !(flags & FILE_FLAG_DELETE_ON_CLOSE))
+        return h;
+    DWORD e = GetLastError();
+    for (int i = 0; i < DOC_MAX; i++)
+        if (!doc[i].h) {
+            if (GetFullPathNameA(name, MAX_PATH, doc[i].path, NULL))
+                doc[i].h = h;
+            break;
+        }
+    SETERR(e);
+    return h;
+}
+
+/* CloseHandle: h is closed */
+LOCALCALL void file_closed(HANDLE h)
+{
+    for (int i = 0; i < DOC_MAX; i++)
+        if (doc[i].h == h) {
+            doc[i].h = NULL;
+            DeleteFileA(doc[i].path);
+        }
+}
+
+static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DWORD flags);
 EXPORT HANDLE WINAPI CreateFileA(LPCSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa,
                                  DWORD disp, DWORD flags, HANDLE tmpl)
 {
-    (void)sa; (void)flags; (void)tmpl;
+    (void)sa; (void)tmpl;
+    return doc_note(create_file(name, access, share, disp, flags), name, flags);
+}
+
+static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DWORD flags)
+{
     if (!name || !xb_put_name(name, 0)) {
         SETERR(ERROR_INVALID_PARAMETER);
         return INVALID_HANDLE_VALUE;

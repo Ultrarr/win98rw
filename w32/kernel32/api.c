@@ -187,6 +187,7 @@ EXPORT BOOL WINAPI CloseHandle(HANDLE h)
     }
     o->code = 0;
     h_free(o);
+    file_closed(h);
     return TRUE;
 }
 
