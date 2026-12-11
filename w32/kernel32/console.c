@@ -415,9 +415,11 @@ static void pump(void)
     }
 }
 
+/* waiting for input: other threads and processes run meanwhile (a
+ * console program that waits for a key does not stop the system) */
 static void idle(void)
 {
-    __asm__ volatile("int $0x2f" :: "a"(0x1680) : "memory", "cc");
+    k32_wait(50, 1);
 }
 
 /* The next key-down character from the queue (waiting for it); key-ups and
