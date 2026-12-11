@@ -556,6 +556,31 @@ int kio_probe_end(struct regs *r, u32 tries);
         if (kio_k_ == KIO_SWITCHED)                                 \
             ret;                                                    \
     } while (0)
+/* As KIO_GATE, for a call whose reads come before anything it changes
+ * (or that stops at kio_point first): the call itself is the probe, so
+ * when everything is in the cache it runs once, not twice. After a miss
+ * it is given up as above, or made again the old way. */
+#define KIO_TRY(r, call, ret)                                       \
+    do {                                                            \
+        if (!kio_ctx.kind) {                                        \
+            call;                                                   \
+            break;                                                  \
+        }                                                           \
+        for (u32 kio_t_ = 0;; kio_t_++) {                           \
+            kio_probe_begin();                                      \
+            call;                                                   \
+            int kio_k_ = kio_probe_end(r, kio_t_);                  \
+            if (kio_k_ == KIO_SWITCHED)                             \
+                ret;                                                \
+            if (kio_k_ == KIO_AGAIN)                                \
+                continue;                                           \
+            if (kio_missed())                                       \
+                call;                                               \
+            break;                                                  \
+        }                                                           \
+    } while (0)
+int kio_missed(void);                       /* the last probe noted a miss */
+int kio_point(void);                        /* a call that is its own probe is about to change things: 1 stop (a miss) */
 void kio_miss(u32 dev, u64 lba, u32 n);     /* during a probe: not there */
 int kio_has(u32 dev, u64 lba, u32 n);       /* a slot holds them */
 const u8 *kio_sector(u32 dev, u64 lba);     /* the sector in a slot, NULL */

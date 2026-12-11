@@ -702,6 +702,8 @@ static int op_open(const char *full, u32 mode, u32 action, u8 attr, const struct
     /* a long name: KERNEL32 looked for it, and t.name is the basis of a
      * new 8.3 name */
     k = ln ? E_FNF : fat_lookup(t.v, t.dir, t.name, &e, &pos);
+    if (kio_point())
+        return E_GEN;               /* a miss (KIO_TRY): nothing changed */
     if (k && k != E_FNF)
         return k;
     if (!k) {
@@ -2486,6 +2488,40 @@ struct kfind {
     char lname[260];                /* an FSD's long name (DOS code page), "" if none */
 };
 #define KFIND_MAGIC 0x444E4946
+
+/* FindFirst (full: the pattern, attr: kf starts again) or FindNext (kf:
+ * the search so far): 0 found (e, pos, *vp), E_NOMORE at the end, else an
+ * error. Its own probe (KIO_TRY): kf's place moves on only once the
+ * directory was read (a new search's fields are written again anyway). */
+static int find_step(const char *full, u8 attr, struct kfind *kf, struct vol **vp, struct dirent *e,
+                     struct dpos *pos)
+{
+    if (full) {
+        struct target t;
+        int k = resolve(full, &t, 1);
+        if (k)
+            return k == E_NAME ? E_FNF : k;
+        kf->magic = KFIND_MAGIC;
+        kf->drive = t.v->drive;
+        kf->dir = attr == A_VOL ? 0 : t.dir;
+        kf->idx = 0;
+        if (t.name)
+            memcpy(kf->pat, t.name, 11);
+        else
+            memset(kf->pat, '?', 11);
+        kf->attr = attr;
+    }
+    struct vol *v = kfs_vol(kf->drive);
+    if (kf->magic != KFIND_MAGIC || !v)
+        return E_NOMORE;
+    u32 idx = kf->idx;
+    int k = fat_dir_next(v, kf->dir, &idx, kf->pat, kf->attr, e, pos);
+    if (kio_point())
+        return E_GEN;               /* a miss: nothing changed */
+    kf->idx = idx;
+    *vp = v;
+    return k ? E_NOMORE : 0;
+}
 #define KFIND_IFS 0x444E4649        /* "IFND": dir is the ifs search handle */
 
 static int ucheck(u32 p, u32 n, int write) { return mm_user_ok(p, n, write); }
@@ -2786,8 +2822,7 @@ void kfs_vendor_call(struct regs *r)
             k = E_NAME;
             break;
         }
-        KIO_GATE(r, probe_path(a, 0, 0), return);
-        k = op_open(a, r->ebx, r->ecx, (u8)r->edx, ln, &f, &taken);
+        KIO_TRY(r, k = op_open(a, r->ebx, r->ecx, (u8)r->edx, ln, &f, &taken), return);
         if (k)
             break;
         kh[i].used = 1;
@@ -2824,9 +2859,7 @@ void kfs_vendor_call(struct regs *r)
         struct fnode *f = &nodes[h->node];
         bc_hint(r->edx > n ? r->edx / 512 : 0);    /* this call is part of a bigger one */
         if (!wr)
-            KIO_GATE(r, probe_read(f, h->pos, n), { bc_hint(0); return; });
-        if (!wr)
-            k = node_read(f, h->pos, (u8 *)p, n, &done);
+            KIO_TRY(r, (done = 0, k = node_read(f, h->pos, (u8 *)p, n, &done)), { bc_hint(0); return; });
         else if (n) {
             k = node_write(f, h->pos, (const u8 *)p, n, &done);
             write_paced(done);
@@ -2896,12 +2929,11 @@ void kfs_vendor_call(struct regs *r)
             k = KFS_DOS;
             break;
         }
-        if (r->ebx == 0 || r->ebx == 5)
-            KIO_GATE(r, probe_path(a, 0, 0), return);
         switch (r->ebx) {
         case 0: {
             struct dirent e;
-            if (!(k = op_getattr(a, &e))) {
+            KIO_TRY(r, k = op_getattr(a, &e), return);
+            if (!k) {
                 r->ecx = e.attr;
                 r->edx = e.size;
                 r->edi = (u32)e.date << 16 | e.time;
@@ -2917,7 +2949,7 @@ void kfs_vendor_call(struct regs *r)
             break;
         }
         case 4: k = op_mkdir(a, 0, NULL); break;
-        case 5: k = op_isdir(a); break;
+        case 5: KIO_TRY(r, k = op_isdir(a), return); break;
         default: k = 1;
         }
         break;
@@ -2940,44 +2972,16 @@ void kfs_vendor_call(struct regs *r)
             break;
         }
         struct kfind *kf = (struct kfind *)p;
-        struct target t;
-        if (r->eax == 0x42A) {
-            if (!ustr(base + r->esi, a, sizeof a)) {
-                k = E_PNF;
-                break;
-            }
-            KIO_GATE(r, probe_path(a, 1, (u8)r->ecx), return);
-            if ((k = resolve(a, &t, 1)) != 0) {
-                if (k == E_NAME)
-                    k = E_FNF;
-                break;
-            }
-            kf->magic = KFIND_MAGIC;
-            kf->drive = t.v->drive;
-            kf->dir = (u8)r->ecx == A_VOL ? 0 : t.dir;
-            kf->idx = 0;
-            if (t.name)
-                memcpy(kf->pat, t.name, 11);
-            else
-                memset(kf->pat, '?', 11);
-            kf->attr = (u8)r->ecx;
-        }
-        struct vol *v = kfs_vol(kf->drive);
-        if (kf->magic != KFIND_MAGIC || !v) {
-            k = E_NOMORE;
+        if (r->eax == 0x42A && !ustr(base + r->esi, a, sizeof a)) {
+            k = E_PNF;
             break;
         }
-        if (r->eax == 0x42B)
-            KIO_GATE(r, probe_next(v, kf->dir, kf->idx, kf->pat, kf->attr), return);
         struct dirent e;
         struct dpos pos;
-        u32 idx = kf->idx;
-        k = fat_dir_next(v, kf->dir, &idx, kf->pat, kf->attr, &e, &pos);
-        kf->idx = idx;
-        if (k) {
-            k = E_NOMORE;
+        struct vol *v = NULL;
+        KIO_TRY(r, k = find_step(r->eax == 0x42A ? a : NULL, (u8)r->ecx, kf, &v, &e, &pos), return);
+        if (k)
             break;
-        }
         struct fnode *f = node_find((u32)(v - vols), &pos);
         if (f) {
             e.size = f->size;

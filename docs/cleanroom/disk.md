@@ -386,7 +386,14 @@ the whole VM when another VM can run.
 cache, but a sector that is not cached is noted (with the sectors the
 real call would read after it: the read-ahead of section 3) instead of
 read, and the code sees a read error. Nothing is written or changed by a
-probe. If nothing was missing, the call runs as before. Else:
+probe. If nothing was missing, the call runs as before. A call whose
+reads all come before its first change (a Win32 read, open, attributes,
+search) is its own probe instead, so a call that finds everything cached
+runs once, not twice: it reads in probe mode, and at the point where it
+would start to change something (`kio_point`) it stops if a sector was
+missing, else goes on for real; a search moves its place in the program's
+block only then. Running every call twice cost 15 to 35 % on the cached
+file rows of BENCH.md. Else:
 
 1. The run noted is read in the background (by the drive's interrupt,
    section 2) into one of two slots of up to 64 KiB (a CD: one command
@@ -412,8 +419,16 @@ probe. If nothing was missing, the call runs as before. Else:
    directly (`ata_rw` and `atapi_read` look at the slots before the
    drive).
 
-If no one else can run, the kernel waits for the background read with
-the CPU halted, as it always waited. After six rounds (a fragmented file,
+If the drive answered its last four background reads within 2 ms each
+(an emulator, a CF card), the
+caller first waits up to 2 ms with the CPU on and the drive polled, as
+section 2 waits: handing the CPU over and back would cost more than the
+read, and in an emulator with a deterministic clock an idle VM's HLT jumps
+to the next timer tick (the boot took 36 % longer without this). A drive
+that took longer even once lately (a seek, a disk that answers in
+bursts) is not waited for that way. If no one
+else can run, the kernel waits for the background read with the CPU
+halted, as it always waited. After six rounds (a fragmented file,
 a cache too small for a call) the call is done the old way. A slot's
 copy is dropped when any of its sectors is written, when DOS locks a
 volume (section 7) and half a second after it was read (our choice). While

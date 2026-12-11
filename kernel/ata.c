@@ -699,6 +699,19 @@ static void tell(void)
 }
 
 /* until the request ends: 0, or its result */
+/* kio.c: spin with interrupts on for at most ms while the background
+ * request goes, touching the drive as wait_req does; 1 if it ended */
+int ata_spin(u32 ms)
+{
+    u32 start = vtd_ms();
+    while (rq.result == 1 && rq.async && vtd_ms() - start < ms)
+        for (u32 k = 0; k < 64 && rq.result == 1; k++) {
+            __asm__ volatile("sti; nop; nop; nop; nop; nop; nop; nop; nop; cli" ::: "memory");
+            inb(ctl_of(rq.ch));
+        }
+    return rq.result != 1 || !rq.async;
+}
+
 static int wait_req(void)
 {
     u32 t0 = vtd_ms(), polls = 0;

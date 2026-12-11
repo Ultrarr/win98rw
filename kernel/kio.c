@@ -31,6 +31,7 @@
 #define KIO_SLOT_BYTES 65536        /* at most: a cache run (128 sectors), a DOS read, 31 CD blocks */
 #define KIO_TRIES 6                 /* our choice */
 #define KIO_KEEP_MS 500
+#define KIO_SPIN_MS 2               /* as ata.c's SPIN_MS */
 #define KIO_WAIT_MS 15000           /* past the drive's own time-out (ata.c WAIT_MS) */
 
 enum { S_FREE, S_READING, S_READY };
@@ -49,6 +50,8 @@ static u32 wanted_at;               /* when a caller began to wait for its read 
 static u8 wanted;
 u8 kio_probing;
 static u8 woke;                     /* a request ended since kio_irq_wake looked */
+static u32 began_at;                /* vtd_ms when the last read into a slot began */
+static u8 quick[2];                 /* a disk's / a CD's last four reads: bit set if it ended within KIO_SPIN_MS */
 static struct { u32 dev, n; u64 lba; } miss;
 u32 kio_waits, kio_switches, kio_idle_waits, kio_sync;     /* statistics (kio_report) */
 
@@ -143,6 +146,8 @@ void kio_ended(int read, int result)
         if (s) {
             s->state = result ? S_FREE : S_READY;
             s->at = vtd_ms_seen();
+            u8 *q = &quick[s->dev >= KIO_CD];
+            *q = (u8)((*q << 1 | (s->at - began_at <= KIO_SPIN_MS)) & 0xF);
         }
         wanted = 0;
     }
@@ -176,6 +181,7 @@ static int start(void)
     s->dev = miss.dev;
     s->lba = miss.lba;
     s->n = miss.n;
+    began_at = vtd_ms();
     int k = miss.dev >= KIO_CD ? atapi_read_async(miss.dev - KIO_CD, (u32)miss.lba, miss.n, s->buf)
                                : ata_read_async(miss.dev, miss.lba, miss.n, s->buf);
     if (k) {
@@ -205,6 +211,20 @@ void kio_miss(u32 dev, u64 lba, u32 n)
     miss.dev = dev;
     miss.lba = lba;
     miss.n = n;
+}
+
+int kio_missed(void) { return miss.n != 0; }
+
+/* KIO_TRY: the call read everything it needs and now changes things: it
+ * goes on for real (0), or stops before any change after a miss (1) */
+int kio_point(void)
+{
+    if (!kio_probing)
+        return 0;
+    if (miss.n)
+        return 1;
+    kio_probing = 0;
+    return 0;
 }
 
 void kio_probe_begin(void)
@@ -264,6 +284,14 @@ int kio_probe_end(struct regs *r, u32 tries)
     wanted = 1;
     wanted_at = vtd_ms_seen();
     u32 t0 = vtd_ms();
+    /* A drive that answered its last four reads at once (a CF card, an
+     * emulator) is waited for a moment with the CPU on, as ata.c waits:
+     * handing the CPU over and back would cost more than the read, and an
+     * idle VM's HLT would wait for the next timer tick. A drive that took
+     * longer even once lately (a seek, a disk that answers in bursts) is
+     * not. */
+    if (quick[miss.dev >= KIO_CD] == 0xF && ata_spin(KIO_SPIN_MS) && kio_gen != gen)
+        return KIO_AGAIN;
     for (;;) {
         if (kio_gen != gen)
             return KIO_AGAIN;

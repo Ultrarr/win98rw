@@ -6,7 +6,7 @@
 # CPU= picks the build (scripts/cpu.sh), PROFILE=486|pentium|pentium3 the
 # machine (default the build's own), ICOUNT=shift runs it with -icount
 # (deterministic CPU shares, but the disk's waits look longer), SET="NAME=VALUE ..."
-# puts W98RW_ switches into AUTOEXEC.BAT (W98RW_DISKWAIT=OFF: the old way).
+# puts W98RW_ switches into AUTOEXEC.BAT without the prefix (DISKWAIT=OFF: the old way).
 set -uo pipefail
 qemu=${QEMU:-qemu-system-i386}
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)

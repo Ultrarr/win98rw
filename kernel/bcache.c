@@ -315,8 +315,10 @@ static int bc_read_(u32 dev, u32 lba, u32 n, void *dst)
                 if (e)
                     memcpy(e->data, kio_sector(dev, lba + i), 512);
             }
-            if (d)
+            if (d) {
+                kio_take(dev, lba, k, d);   /* the call itself is the probe (KIO_TRY) */
                 d += k * 512;
+            }
             lba += k, n -= k;
             continue;
         }

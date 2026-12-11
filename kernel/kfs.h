@@ -27,6 +27,7 @@ int ata_write_async(u32 dev, u64 lba, u32 n, const void *buf);  /* 0 started, 1 
 int ata_flush_async(u32 dev);       /* 0 started, 1 not */
 int ata_read_async(u32 dev, u64 lba, u32 n, void *buf);  /* 0 started (kio_ended), -1 not */
 int ata_idle(void);                 /* no request goes */
+int ata_spin(u32 ms);               /* kio.c: the background request ended within ms */
 int ata_sync_busy(void);            /* a request the kernel waits for goes (not a background one) */
 void ata_quiesce(void);             /* the background request (if one goes) ends first */
 void ata_irq_start(void);           /* IRQ 14/15 become the kernel's (kfs_init) */
