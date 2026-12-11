@@ -121,6 +121,13 @@ goes into the VM's BIOS keyboard buffer as typed keys (INT 2Fh AX=D90Ch,
 Enter; what does not fit in the 15-key buffer follows as the program
 reads.
 
+DOS programs that use the clipboard themselves (INT 2Fh AX=1700h-1709h,
+as in a Windows DOS box: editors, file managers) share it with Windows
+programs: the DOS window copies `CF_TEXT` and `CF_OEMTEXT` between the
+kernel's copy and USER32's clipboard
+([cleanroom/dosclip.md](cleanroom/dosclip.md)). `DOSPRMPT /T` checks it
+with `CLIPTEST /T` (`tests/cliptest.asm`) both ways.
+
 The screen header (INT 2Fh AX=D906h) says in its byte 11 whether a
 program uses the mouse (1) and shows its cursor (2), so the window knows
 where the mouse goes.

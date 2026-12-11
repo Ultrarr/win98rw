@@ -131,6 +131,26 @@ EXPORT DWORD WINAPI W98RW_DosVmTitles(DWORD vm, LPVOID buf, DWORD size)
     return ax;
 }
 
+/* The DOS programs' clipboard (INT 2Fh AX=17xxh, kernel/vmclip.c,
+ * docs/cleanroom/dosclip.md). DosClipGet: what DOS programs changed, as
+ * a list (word format, doubleword size, bytes; a word 0 ends it); the
+ * answer is the list's size, copied and taken only when it fits; 0 when
+ * nothing changed. DosClipPut: the desktop's formats, the same list;
+ * FALSE while a DOS change waits to be taken or a program has it open. */
+EXPORT DWORD WINAPI W98RW_DosClipGet(LPVOID buf, DWORD size)
+{
+    u32 dx = 0, ax = 0xD915, bx = 0, si = 0;
+    __asm__ volatile("push %%es\n push %%ds\n pop %%es\n int $0x2f\n pop %%es"
+                     : "+a"(ax), "+b"(bx), "+c"(size), "+d"(dx), "+S"(si), "+D"(buf)
+                     : : "memory", "cc");
+    return dx;
+}
+
+EXPORT BOOL WINAPI W98RW_DosClipPut(LPCVOID list, DWORD size)
+{
+    return !d9(0xD916, 0, size, 0, (u32)list, NULL, NULL, NULL, NULL);
+}
+
 /* The answer to it: error 0 (the program started, or ended if the VM
  * waited for it) or a DOS error code; code: its exit code. */
 EXPORT BOOL WINAPI W98RW_DosVmWinDone(DWORD vm, DWORD error, DWORD code)
