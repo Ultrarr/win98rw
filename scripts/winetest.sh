@@ -180,7 +180,7 @@ run() {
     local qemu=${QEMU:-qemu-system-i386} logs=${LOGS:-$b/logs}
     mkdir -p "$logs"
     local log="$logs/winetest.log"
-    timeout "${WINETEST_TIMEOUT:-1800}" "$qemu" -cpu pentium3 -m 64 -display none -no-reboot \
+    timeout "${WINETEST_TIMEOUT:-3600}" "$qemu" -cpu pentium3 -m 64 -display none -no-reboot \
         -nic none -monitor none -serial none -audiodev none,id=snd -device sb16,audiodev=snd \
         -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
         -drive "file=$b/wine.img,format=raw,if=ide,snapshot=on" -boot c || true

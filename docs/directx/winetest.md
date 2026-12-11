@@ -42,7 +42,8 @@ make winetest                    # or: scripts/winetest.sh [fetch|build|run]
   `WINETEST.REG` before the runner starts, since Direct3D 8 and 9 make no
   windowed device on an 8-bit desktop, as on Windows 98) and
   passes when the log (`build/logs/winetest.log`) has `WINETEST: PASS`. The
-  whole run takes about 15 seconds.
+  DirectX tests take about 15 seconds, the system DLLs' about 25 minutes
+  (most of it tests that run to their time limit, on Windows 98 too).
 
 CI runs `make winetest` on the 486 build after `make test`; the sources
 and the tree are cached by the hash of `SHA256SUMS` and of the script.
@@ -162,3 +163,30 @@ programs (`tests/wine/win98.lst`):
 | dsound | `capture`, `ds3d`, `ds3d8`, `propset` (0), `dsound` (4), `dsound8` (6) | `duplex` | |
 | d3d8 | `device` (12), `stateblock` (0), `visual` (0) | | |
 | d3d9 | | | all: DirectX 8.1 has no `D3D9.DLL` |
+
+### The system DLLs
+
+The same for the system DLLs' tests (Wine 11.0, 2026-12-11): the record
+on win98rw, then what Windows 98 gives. A count is the number of
+failures; Windows 98 fails many of Wine's tests too, since they are
+written against later Windows versions.
+
+| DLL | Test: win98rw / Windows 98 |
+|---|---|
+| kernel32 | `actctx` 0 / 0, `atom` 98306 / timeout, `change` 149 / 148, `codepage` 109 / 500, `comm` 0 / 0, `console` timeout / timeout, `debugger` timeout / crash, `directory` crash / crash, `drive` 4 / 56, `environ` 239 / 244, `fiber` 0 / crash, `file` crash / crash, `format_msg` 12 / 402, `generated` 0 / 0, `heap` crash / crash, `loader` crash / crash, `locale` timeout / timeout, `mailslot` 91 / 56, `module` crash / crash, `path` 99478 / timeout, `pipe` 0 / 0, `power` 0 / 0, `process` timeout / timeout, `profile` 183 / 181, `resource` 0 / 0, `sync` crash / crash, `thread` crash / crash, `time` 18 / 54, `timer` 4 / 5, `toolhelp` 0 / 0, `version` 67 / 66, `virtual` timeout / 1, `volume` crash / crash |
+| user32 | `broadcast` 10 / 10, `class` crash / crash, `clipboard` timeout / timeout, `combo` crash / 57, `cursoricon` crash / timeout, `dce` 60 / 11, `dde` 0 / 0, `dialog` crash / crash, `edit` timeout / timeout, `generated` 0 / 0, `input` 660 / timeout, `listbox` 436 / 120, `menu` timeout / timeout, `monitor` timeout / 110, `msg` timeout / 0, `resource` 2 / 3, `scroll` 66 / 12, `static` 36 / 45, `sysparams` 187 / 78, `text` 610 / 542, `uitools` 2 / 0, `win` crash / crash, `winstation` 0 / 0, `wsprintf` 0 / 0 |
+| gdi32 | `bitmap` crash / crash, `brush` 522 / 100, `clipping` 33 / 6, `dc` 1156 / crash, `dib` 3530 / timeout, `font` 294 / crash, `gdiobj` 11 / 4, `generated` 0 / 0, `icm` 10 / 8, `mapping` 5 / 9, `metafile` 2573 / crash, `palette` 1435 / 1048, `path` 940 / 67, `pen` 432 / 704 |
+| comctl32 | `animate` 3 / 1, `button` 3 / 3, `combo` 67 / 72, `datetime` 107 / 4, `dpa` crash / 3, `edit` 3 / 3, `header` 138 / 4, `imagelist` crash / crash, `ipaddress` 21 / 23, `listbox` 3 / 3, `listview` 906 / 37, `misc` crash / timeout, `monthcal` timeout / 3, `mru` 0 / 3, `pager` 379 / 342, `progress` 55 / 3, `propsheet` crash / crash, `rebar` 16 / 441, `static` 3 / 3, `status` 66 / 23, `subclass` 0 / 62, `syslink` 3 / 3, `tab` 3066 / 1460, `taskdialog` 3 / 3, `toolbar` 635 / 31, `tooltips` 88 / 30, `trackbar` 66 / 3, `treeview` crash / crash, `updown` 45 / 3 |
+
+Where win98rw does worse than Windows 98, by theme (the next fixes):
+
+- USER32: scroll bars (`EnableScrollBar`, `GetScrollBarInfo`, the bars
+  showing and hiding with their range), messages (`msg` runs to its
+  limit), `monitor`, `listbox`, `dce`, `sysparams` (frame metrics a pixel
+  off), the `combo` crash.
+- GDI32: `brush` (pattern brushes from `DIB_PAL_COLORS` bits), `clipping`,
+  `path`, `palette`, `gdiobj`.
+- COMCTL32: `tab`, `listview`, `toolbar`, `header`, `datetime`,
+  `progress`, `trackbar`, `updown`, `status`, `tooltips`; `monthcal` runs
+  to its limit, `dpa` crashes.
+- KERNEL32: `mailslot`, the `debugger` test runs to its limit.
