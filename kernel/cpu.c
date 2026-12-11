@@ -170,8 +170,25 @@ static void dispatch(struct regs *r)
 
     if (from_v86 || from_client)
         mm_pins_clear();            /* what the kernel worked on for a program is done */
-    if (r->vec == 14 && mm_fault(read_cr2(), from_v86 || from_client))
-        return;                     /* first touch of a demand-zero page, or a page in the swap file */
+    if (r->vec == 14) {
+        /* a page of the swap file or of a file, touched by a Win32
+         * program's own code: the thread may wait for it while others
+         * run (kio.c), and touches it again then */
+        int k;
+        if (from_client && !kio_ctx.kind && dpmi_fault_may_wait(r)) {
+            kio_ctx.kind = KIO_THREAD;
+            kio_ctx.rewind = 0;
+            kio_ctx.eax = r->eax;
+            kio_ctx.r = r;
+            k = mm_fault(read_cr2(), 1);
+            kio_ctx.kind = KIO_NONE;
+            kio_ctx.r = NULL;
+        } else {
+            k = mm_fault(read_cr2(), from_v86 || from_client);
+        }
+        if (k)
+            return;                 /* first touch of a demand-zero page, or a page in the swap file */
+    }
     if (r->vec == 14 && from_v86 && vvga_fault(r, read_cr2()))
         return;                     /* planar video memory of a DOS window */
     if (r->vec == 14 && from_client && vvga_pm_fault(r, read_cr2()))
@@ -195,8 +212,11 @@ static void dispatch(struct regs *r)
             irq_events++;           /* wakes threads waiting for input (dpmi.c) */
             sched_hint.alone = 0;
         }
-        if (irq > 2 && vpicd_hw_int(irq, from_v86 || from_client))
+        if (irq > 2 && vpicd_hw_int(irq, from_v86 || from_client)) {
+            if ((ata_lines >> irq & 1) && (from_v86 || from_client))
+                kio_irq_wake(r);    /* a thread or VM whose read just ended */
             return;                 /* a VxD owns it, or a VM that does not run */
+        }
         if ((from_v86 || from_client) && irq <= 1) {
             v86_stats_irq++;
             if (irq == 0)

@@ -395,6 +395,33 @@ int swap_read(u32 slot, u32 frame)
     return 0;
 }
 
+/* kio.c's probe of swap_read: the first piece fio would read that no
+ * slot of kio.c holds */
+void swap_probe(u32 slot)
+{
+    if (!opened || busy || slot >= nslots || !slot_used(slot))
+        return;
+    u32 fsec = slot * SLOT_SECS, nsec = SLOT_SECS, lo = 0, hi = next;
+    while (hi - lo > 1) {
+        u32 mid = (lo + hi) / 2;
+        if (ext[mid].fsec <= fsec)
+            lo = mid;
+        else
+            hi = mid;
+    }
+    for (u32 i = lo; nsec && i < next; i++) {
+        u32 off = fsec - ext[i].fsec, k = ext[i].n - off;
+        if (k > nsec)
+            k = nsec;
+        if (!kio_has(dev, ext[i].lba + off, k)) {
+            kio_miss(dev, ext[i].lba + off, k);
+            return;
+        }
+        fsec += k;
+        nsec -= k;
+    }
+}
+
 u32 swap_dropped(void) { return st_dropped; }
 
 u32 swap_total_pages(void) { return opened ? nslots : failed ? 0 : want_pages; }

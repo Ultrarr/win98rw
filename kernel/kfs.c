@@ -251,6 +251,7 @@ void kfs_timer(void)
 {
     if (!kfs_on)
         return;
+    kio_timer();
     if (bc_dirty_age() >= 1000) {
         sync_all();
         if (!bc_pump())             /* in the background, by the disk's interrupt */
@@ -407,13 +408,14 @@ static int node_read(struct fnode *f, u32 pos, u8 *buf, u32 n, u32 *done)
             struct bcb *b = bc_get(v->dev, lba, (csize - in) / 512);
             if (!b)
                 return E_GEN;
-            memcpy(buf + *done, b->data + so, m);
+            if (buf)                /* NULL: kio.c's probe */
+                memcpy(buf + *done, b->data + so, m);
             bc_put(b);
             *done += m;
             continue;
         }
         u32 ns = avail / 512;
-        if (bc_read(v->dev, lba, ns, buf + *done))
+        if (bc_read(v->dev, lba, ns, buf ? buf + *done : NULL))
             return E_GEN;
         *done += ns * 512;
     }
@@ -646,6 +648,39 @@ static int path_device(const char *full)
     struct path p;
     return full[0] && full[1] == ':' && !fat_parse(full[2] ? full + 3 : "", &p, 0) && p.n &&
            is_device(p.c[p.n - 1]);
+}
+
+/* ------------------------------------------------- probes (kio.c)
+ * The reads a call would make, made over the cache in kio.c's probe mode:
+ * a sector that is not there is noted, nothing is read or changed. */
+
+static void probe_path(const char *full, int wild, u8 attr)
+{
+    struct target t;
+    if (resolve(full, &t, wild))
+        return;
+    struct dirent e;
+    struct dpos pos;
+    u32 idx = 0;
+    static const u8 all[11] = "???????????";
+    if (wild)
+        fat_dir_next(t.v, attr == A_VOL ? 0 : t.dir, &idx, t.name ? t.name : all, attr, &e, &pos);
+    else if (t.name)
+        fat_lookup(t.v, t.dir, t.name, &e, &pos);
+}
+
+static void probe_next(struct vol *v, u32 dir, u32 idx, const u8 *pat, u8 attr)
+{
+    struct dirent e;
+    struct dpos pos;
+    if (v && idx != 0xFFFF)
+        fat_dir_next(v, dir, &idx, pat, attr, &e, &pos);
+}
+
+static void probe_read(struct fnode *f, u32 pos, u32 n)
+{
+    u32 done;
+    node_read(f, pos, NULL, n, &done);
 }
 
 /* ------------------------------------------------------------- the operations */
@@ -954,6 +989,16 @@ static int find_next(u32 sdb, u32 out)
     return 0;
 }
 
+static void probe_dnext(u32 sdb)
+{
+    u8 pat[11];
+    if (peek16(V(sdb + 19)) != SDB_MAGIC)
+        return;
+    for (u32 i = 0; i < 11; i++)
+        pat[i] = peek8(V(sdb + 1 + i));
+    probe_next(kfs_vol(peek8(V(sdb)) & 0x1F), peek32(V(sdb + 15)), peek16(V(sdb + 13)), pat, peek8(V(sdb + 12)));
+}
+
 static int find_first(const char *full, u8 attr, u32 sdb, u32 out)
 {
     struct target t;
@@ -1251,6 +1296,8 @@ static int ifs_redir(struct regs *r)
     case 0x08: case 0x09: {
         u32 pos = peek32(V(esdi + 0x15)), n = r->ecx & 0xFFFF, done = 0, sz = 0;
         u32 dta = LIN(peek16(V(s + SDA_DTA + 2)), peek16(V(s + SDA_DTA)));
+        if (fn == 0x08)
+            KIO_GATE(r, ifs_probe_rw(h, pos, n), return 1);
         k = ifs_rw(h, pos, (void *)V(dta), n, fn == 0x09, &done);
         if (!k) {
             poke32(V(esdi + 0x15), pos + done);
@@ -1666,6 +1713,7 @@ static int mscdex(struct regs *r)
     }
     case 0x08: {                    /* DX sectors from SI:DI into ES:BX */
         u32 at = (r->esi & 0xFFFF) << 16 | (r->edi & 0xFFFF);
+        KIO_GATE(r, isofs_probe_blocks(d, at, r->edx & 0xFFFF), return 2);
         if (isofs_read(d, at, r->edx & 0xFFFF, V(LIN(r->v86_es, r->ebx)))) {
             SET16(r->eax, 21);
             r->eflags |= EFL_CF;
@@ -1674,6 +1722,12 @@ static int mscdex(struct regs *r)
     }
     case 0x10: {                    /* a device request at ES:BX */
         u32 hb = LIN(r->v86_es, r->ebx);
+        if (peek8(V(hb + 2)) == 128 && !peek8(V(hb + 0x18))) {     /* read long (cd_request) */
+            u32 n = peek16(V(hb + 0x12)), at = peek32(V(hb + 0x14));
+            if (peek8(V(hb + 0x0D)) == 1)
+                at = ((at >> 16 & 0xFF) * 60 + (at >> 8 & 0xFF)) * 75 + (at & 0xFF) - 150;
+            KIO_GATE(r, isofs_probe_blocks(d, at, n), return 2);
+        }
         poke16(V(hb + 3), cd_request_busy(d, hb));
         return 1;
     }
@@ -1681,11 +1735,31 @@ static int mscdex(struct regs *r)
     return 0;
 }
 
+static int kfs_int2f_(struct regs *r);
+
+/* INT 2Fh from V86 (the redirector, MSCDEX): a call that waits for the
+ * disk gives the VM up and is made again (kio.c); the hook's stub is
+ * where it traps, so the VM simply runs it again */
 int kfs_int2f(struct regs *r)
 {
+    if (!(r->eflags & EFL_VM) || kio_ctx.kind)
+        return kfs_int2f_(r);
+    kio_ctx.kind = KIO_VMK;
+    kio_ctx.rewind = 0;
+    kio_ctx.eax = r->eax;
+    int k = kfs_int2f_(r);
+    kio_ctx.kind = KIO_NONE;
+    return k;
+}
+
+static int kfs_int2f_(struct regs *r)
+{
     if (((r->eax >> 8) & 0xFF) == 0x15 && (r->eflags & EFL_VM)) {
-                if (!mscdex(r))
+        int m = mscdex(r);
+        if (!m)
             return 0;
+        if (m == 2)
+            return 1;               /* given up for a read (kio.c): another VM runs */
         u32 st = LIN(r->ss, r->esp);    /* the carry flag of the answer */
         poke16(V(st + 4), (u16)((peek16(V(st + 4)) & ~1u) | (r->eflags & EFL_CF)));
         v86_iret(r);                /* answered: back to the caller of INT 2Fh */
@@ -1727,6 +1801,23 @@ int kfs_int2f(struct regs *r)
         return 0;
     default:
         return 0;
+    }
+    switch (fn) {                   /* the calls that read: probed first (kio.c) */
+    case 0x05: case 0x0F: case 0x16: case 0x17: case 0x2E:
+        KIO_GATE(r, probe_path(full, 0, 0), return 1);
+        break;
+    case 0x1B:
+        KIO_GATE(r, probe_path(full, 1, peek8(V(s + SDA_SATTR))), return 1);
+        break;
+    case 0x1C:
+        KIO_GATE(r, probe_dnext(esdi), return 1);
+        break;
+    case 0x08: {
+        u32 dta = LIN(peek16(V(s + SDA_DTA + 2)), peek16(V(s + SDA_DTA)));
+        if (!vvga_planar((uptr)dta, r->ecx & 0xFFFF))
+            KIO_GATE(r, probe_read(f, peek32(V(esdi + 0x15)), r->ecx & 0xFFFF), return 1);
+        break;
+    }
     }
     switch (fn) {
     case 0x01:                      /* remove directory */
@@ -1999,6 +2090,7 @@ static void try_remount(void)
             continue;
         dos_buffers_out(v, v->drive);
         bc_flush(-1);
+        kio_drop_all();
         struct vol keep = *v;
         if (fat_mount(keep.dev, keep.start, keep.sectors, v)) {
             *v = keep;              /* not a FAT volume now: DOS keeps it */
@@ -2027,6 +2119,7 @@ static void vol_lock(struct vol *v)
         return;
     }
     flush_all();
+    kio_drop_all();                 /* DOS writes the disk past the kernel now */
     v->locked = 1;
     cds_flag(v->drive, 0);
     if (cds_lin && v->drive < ncds) {
@@ -2522,6 +2615,8 @@ static int ifs_vendor(struct regs *r, u32 base)
             k = 0x1E + wr;
             break;
         }
+        if (!wr)
+            KIO_GATE(r, ifs_probe_rw(h, *pos, n), return 1);
         k = ifs_rw(h, *pos, (void *)p, n, wr, &done);
         *pos += done;
         r->ecx = done;
@@ -2691,6 +2786,7 @@ void kfs_vendor_call(struct regs *r)
             k = E_NAME;
             break;
         }
+        KIO_GATE(r, probe_path(a, 0, 0), return);
         k = op_open(a, r->ebx, r->ecx, (u8)r->edx, ln, &f, &taken);
         if (k)
             break;
@@ -2727,6 +2823,8 @@ void kfs_vendor_call(struct regs *r)
         }
         struct fnode *f = &nodes[h->node];
         bc_hint(r->edx > n ? r->edx / 512 : 0);    /* this call is part of a bigger one */
+        if (!wr)
+            KIO_GATE(r, probe_read(f, h->pos, n), { bc_hint(0); return; });
         if (!wr)
             k = node_read(f, h->pos, (u8 *)p, n, &done);
         else if (n) {
@@ -2798,6 +2896,8 @@ void kfs_vendor_call(struct regs *r)
             k = KFS_DOS;
             break;
         }
+        if (r->ebx == 0 || r->ebx == 5)
+            KIO_GATE(r, probe_path(a, 0, 0), return);
         switch (r->ebx) {
         case 0: {
             struct dirent e;
@@ -2846,6 +2946,7 @@ void kfs_vendor_call(struct regs *r)
                 k = E_PNF;
                 break;
             }
+            KIO_GATE(r, probe_path(a, 1, (u8)r->ecx), return);
             if ((k = resolve(a, &t, 1)) != 0) {
                 if (k == E_NAME)
                     k = E_FNF;
@@ -2866,6 +2967,8 @@ void kfs_vendor_call(struct regs *r)
             k = E_NOMORE;
             break;
         }
+        if (r->eax == 0x42B)
+            KIO_GATE(r, probe_next(v, kf->dir, kf->idx, kf->pat, kf->attr), return);
         struct dirent e;
         struct dpos pos;
         u32 idx = kf->idx;

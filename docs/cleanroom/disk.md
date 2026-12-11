@@ -356,3 +356,71 @@ DOS error code.
 
 `SET W98RW_DISK=BIOS` before `W98RW` leaves every disk with DOS and the
 BIOS, as before this work.
+
+## 10. Waiting for the disk without stopping the others
+
+The kernel has one stack, so a call that waits for the drive inside it
+holds every thread and VM until the data is there: a program reading a
+file stopped the sound, the mouse and the DOS windows for as long as the
+drive took. Since this step (`kio.c`), a read that misses the cache gives
+its caller up instead, and the call is made again when the data is in.
+Our own design; Windows 98 does it with blocking threads in ring 0,
+which we do not have.
+
+**Which calls.** Only calls that can be made a second time with nothing
+changed by the first, from a caller that may be switched out there:
+
+| Caller | Calls | Given up |
+|---|---|---|
+| A Win32 thread, through KERNEL32, when the API was called from below the shared arena (the program's own code and its per-process DLLs, where the timer may switch threads anyway) | `ReadFile` (423h), `CreateFile` without a new long name (421h), `GetFileAttributes` (428h EBX 0), `FindFirstFile`, `FindNextFile` (42Ah, 42Bh); on the kernel's FAT drives and on CDs (423h through IFSMgr, our ISO 9660 driver) | the thread: another thread runs |
+| A Win32 thread's page fault in the program's own code (same range, interrupts on) | a page of the swap file, a page of a file (SWAP.md) | the thread |
+| A DOS VM in V86 mode | the redirector: open, create, extended open, get attributes, change directory, find first and next, read (INT 2Fh 1105h, 110Fh, 1116h, 1117h, 112Eh, 111Bh, 111Ch, 1108h; also on CDs); MSCDEX absolute reads (1508h) and READ LONG device requests (1510h) | the whole VM: another VM runs |
+
+KERNEL32 asks for it with bit 16 of EAX (KIO_MAYWAIT) on the vendor call;
+calls the system DLLs make for themselves never do, since another thread
+must not find their state half changed. The module loader's reads never
+do either. A thread that cannot be switched (none other ready) gives up
+the whole VM when another VM can run.
+
+**The probe.** Such a call first runs as a probe: the same code over the
+cache, but a sector that is not cached is noted (with the sectors the
+real call would read after it: the read-ahead of section 3) instead of
+read, and the code sees a read error. Nothing is written or changed by a
+probe. If nothing was missing, the call runs as before. Else:
+
+1. The run noted is read in the background (by the drive's interrupt,
+   section 2) into one of two slots of up to 64 KiB (a CD: one command
+   of up to 31 blocks). A slot's memory is taken from the kernel heap for
+   the run and given back once the slot is free again, so the kernel
+   keeps none while no one waits (a 20 MiB machine counts every page).
+2. The caller's registers go back to the call (the vendor entry's
+   `INT 30h`, the V86 stub of the INT 2Fh hook, the faulting
+   instruction), and a thread of the same or another process runs (the
+   ready one of the highest priority), or another VM. A thread waits as
+   `CT_IOWAIT`, a VM with `io_wait`.
+3. When any background request of the drive ends, the waiters may run
+   again; at the drive's interrupt a waiting thread of the running one's
+   priority or higher gets the CPU at once if the running one may be
+   preempted there (as Windows raises a thread whose I/O completed);
+   else at the next switch. KERNEL32's hint that a thread is alone
+   (no other could run, so it rests the CPU instead of yielding) is
+   cleared then too: else a thread of a higher priority that polls kept
+   the CPU and the waiter never ran again.
+4. The call is made again, probe first. A sector of the slot counts as
+   cached for the probe: a run the cache would keep is put into it from
+   the slot; a read past the cache (section 3) takes the slot's copy
+   directly (`ata_rw` and `atapi_read` look at the slots before the
+   drive).
+
+If no one else can run, the kernel waits for the background read with
+the CPU halted, as it always waited. After six rounds (a fragmented file,
+a cache too small for a call) the call is done the old way. A slot's
+copy is dropped when any of its sectors is written, when DOS locks a
+volume (section 7) and half a second after it was read (our choice). While
+a caller waits for its read, the write-back of section 3 does not start
+its next run from the interrupt (for at most 100 ms). Writes are never
+given up.
+
+`SET W98RW_DISKWAIT=OFF` (or the setting `DISKWAIT`) makes every call
+wait inside the kernel again. The kernel's log says once of each kind
+when a page, a file call or a VM first waited this way (`kio:`).

@@ -263,6 +263,26 @@ taken without `-icount`, the CPU shares with it. On a laptop, run
 `C:\TESTS\DISKBG.EXE` with the old and the new system disk; it writes
 `C:\DISKBG.TXT`.
 
+Since the kernel waits for the disk without stopping the others
+([cleanroom/disk.md](cleanroom/disk.md), section 10), a read that misses
+the cache no longer holds every thread and DOS machine until the drive
+answers. `DISKBG.EXE`'s RDBG phase shows it: a second thread reads a
+2 MiB file nobody read before while the program spins, and a
+time-critical thread that sleeps 10 ms at a time (as a sound thread does)
+notes how late it woke. [`scripts/diskbg.sh`](../scripts/diskbg.sh) runs
+it on `bench.img` with the disk throttled (`DISKBG_BPS`, default 1 MB/s;
+`PROFILE=pmmx`, `SET=W98RW_DISKWAIT=OFF` for the old way). Pentium MMX
+build, no `-icount`:
+
+| Reads of | CPU the program keeps, before | after | Sound thread late at most, before | after |
+|---|---:|---:|---:|---:|
+| 4 KiB | 1 % | 94 % | 1,969 ms | 17 ms |
+| 64 KiB | 4 % | 93 % | 56 ms | 17 ms |
+| 256 KiB | 3 % | 93 % | 52 ms | 12 ms |
+
+The read itself takes as long as before (1.93 to 1.99 s for 2 MiB, the
+disk's speed), and WRITE and READ above do not change.
+
 ### What the speed comes from
 
 What each technique is worth on the Pentium MMX profile, measured when

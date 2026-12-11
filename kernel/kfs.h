@@ -25,6 +25,7 @@ int ata_rw(u32 dev, u64 lba, u32 n, void *buf, int write);
 void ata_flush(u32 dev);
 int ata_write_async(u32 dev, u64 lba, u32 n, const void *buf);  /* 0 started, 1 not: write it yourself */
 int ata_flush_async(u32 dev);       /* 0 started, 1 not */
+int ata_read_async(u32 dev, u64 lba, u32 n, void *buf);  /* 0 started (kio_ended), -1 not */
 int ata_idle(void);                 /* no request goes */
 int ata_sync_busy(void);            /* a request the kernel waits for goes (not a background one) */
 void ata_quiesce(void);             /* the background request (if one goes) ends first */
@@ -48,6 +49,7 @@ u32 atapi_read(u32 i, u32 lba, u32 n, void *buf);   /* n 2048-byte blocks */
 u32 atapi_audio(u32 i, const u8 *cdb, void *buf, u32 len);   /* CD audio commands (ata.c) */
 u32 atapi_toc(u32 i, void *buf, u32 len);   /* READ TOC, MSF (format 0) */
 u32 atapi_ready(u32 i);             /* TEST UNIT READY, and the capacity then */
+int atapi_read_async(u32 i, u32 lba, u32 n, void *buf);  /* 0 started (kio_ended), -1 not */
 
 /* the kernel's disks: ata[] numbers 0..ATA_MAX-1, then USB mass storage
  * (usbmsd.c) from DISK_USB0 */

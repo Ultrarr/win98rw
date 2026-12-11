@@ -1,0 +1,303 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Reads that do not stop the machine (docs/cleanroom/disk.md, "Waiting
+ * for the disk without stopping the others").
+ *
+ * The kernel has one stack: a call that waits for the disk inside it
+ * holds every thread and every VM until the drive answers. Instead, a
+ * call that may be repeated (a file read or a search of a Win32 thread at
+ * a point where KERNEL32 lets others run, a DOS machine's redirector
+ * call, a page touched by a program's own code) first runs as a probe:
+ * the same code over the cache, but a sector that is not there is noted,
+ * not read (bcache.c). Nothing has changed then, so the call can be given
+ * up: the noted run is read in the background into a slot here (by the
+ * drive's interrupt, ata.c), the caller's registers are put back to the
+ * call, and another thread or VM runs. When the read ends the caller
+ * becomes ready again, makes the same call, and this time the probe finds
+ * everything: the call runs as before, and where it reads from the disk
+ * the sectors come from the slot (ata_rw, atapi_read). A call that misses
+ * again and again (a fragmented file, a cache too small) is done the old
+ * way after KIO_TRIES rounds. With no one else to run, the kernel waits
+ * for the read with the CPU halted, as it always did.
+ *
+ * A slot holds what the disk had when it was read: a write to any of its
+ * sectors drops it, and so do a volume lock (DOS takes the disk) and
+ * KIO_KEEP_MS (our choice: the caller comes back long before). A slot's
+ * memory is held only while the slot is in use (kio_timer). */
+#include "kernel.h"
+#include "kfs.h"
+#include "dpmi.h"
+
+#define KIO_SLOTS 2
+#define KIO_SLOT_BYTES 65536        /* at most: a cache run (128 sectors), a DOS read, 31 CD blocks */
+#define KIO_TRIES 6                 /* our choice */
+#define KIO_KEEP_MS 500
+#define KIO_WAIT_MS 15000           /* past the drive's own time-out (ata.c WAIT_MS) */
+
+enum { S_FREE, S_READING, S_READY };
+static struct slot {
+    u8 state;
+    u32 dev;                        /* ata[] number, or KIO_CD + the CD drive */
+    u64 lba;                        /* 512-byte sectors; CD: 2048-byte blocks */
+    u32 n, at;                      /* units held; vtd_ms when the read ended */
+    u8 *buf;
+    u32 size;                       /* of buf */
+} slots[KIO_SLOTS];
+
+struct kio_ctx kio_ctx;
+volatile u32 kio_gen;               /* background requests ended (wakes the waiters) */
+static u32 wanted_at;               /* when a caller began to wait for its read */
+static u8 wanted;
+u8 kio_probing;
+static u8 woke;                     /* a request ended since kio_irq_wake looked */
+static struct { u32 dev, n; u64 lba; } miss;
+u32 kio_waits, kio_switches, kio_idle_waits, kio_sync;     /* statistics (kio_report) */
+
+static u32 unit(u32 dev) { return dev >= KIO_CD ? 2048 : 512; }
+static u32 cap(u32 dev) { return dev >= KIO_CD ? 31 : KIO_SLOT_BYTES / 512; }   /* a CD command: 31 */
+
+/* ------------------------------------------------------------ the slots */
+
+static int expired(const struct slot *s)
+{
+    return s->state == S_READY && vtd_ms_seen() - s->at > KIO_KEEP_MS;
+}
+
+static struct slot *holding(u32 dev, u64 lba, u32 n)
+{
+    for (u32 i = 0; i < KIO_SLOTS; i++) {
+        struct slot *s = &slots[i];
+        if (s->state != S_READY || s->dev != dev || lba < s->lba || lba + n > s->lba + s->n)
+            continue;
+        if (expired(s)) {
+            s->state = S_FREE;
+            continue;
+        }
+        return s;
+    }
+    return NULL;
+}
+
+int kio_has(u32 dev, u64 lba, u32 n) { return holding(dev, lba, n) != NULL; }
+
+const u8 *kio_sector(u32 dev, u64 lba)
+{
+    struct slot *s = holding(dev, lba, 1);
+    return s ? s->buf + (u32)(lba - s->lba) * unit(dev) : NULL;
+}
+
+/* n units at lba from a slot into buf: 1 if a slot had them all */
+int kio_take(u32 dev, u64 lba, u32 n, void *buf)
+{
+    struct slot *s = holding(dev, lba, n);
+    if (!s)
+        return 0;
+    memcpy(buf, s->buf + (u32)(lba - s->lba) * unit(dev), n * unit(dev));
+    return 1;
+}
+
+/* sectors written (or about to be): what a slot has of them is old */
+void kio_forget(u32 dev, u64 lba, u32 n)
+{
+    for (u32 i = 0; i < KIO_SLOTS; i++) {
+        struct slot *s = &slots[i];
+        if (s->state == S_READY && s->dev == dev && lba < s->lba + s->n && s->lba < lba + n)
+            s->state = S_FREE;
+    }
+}
+
+void kio_drop_all(void)
+{
+    for (u32 i = 0; i < KIO_SLOTS; i++)
+        if (slots[i].state == S_READY)
+            slots[i].state = S_FREE;
+}
+
+/* kfs.c, every tick: a slot's memory goes back to the heap once the slot
+ * is no longer in use, so the kernel holds none while no one waits */
+void kio_timer(void)
+{
+    for (u32 i = 0; i < KIO_SLOTS; i++) {
+        struct slot *s = &slots[i];
+        if (expired(s))
+            s->state = S_FREE;
+        if (s->state == S_FREE && s->buf) {
+            heap_free(s->buf);
+            s->buf = NULL;
+        }
+    }
+}
+
+static struct slot *reading(void)
+{
+    for (u32 i = 0; i < KIO_SLOTS; i++)
+        if (slots[i].state == S_READING)
+            return &slots[i];
+    return NULL;
+}
+
+/* ata.c: a background request ended (a read into a slot: result 0 ok) */
+void kio_ended(int read, int result)
+{
+    if (read) {
+        struct slot *s = reading();
+        if (s) {
+            s->state = result ? S_FREE : S_READY;
+            s->at = vtd_ms_seen();
+        }
+        wanted = 0;
+    }
+    kio_gen++;
+    woke = 1;
+    sched_hint.alone = 0;           /* a thread waiting for it may run: KERNEL32 must not rest */
+}
+
+/* the run noted by the probe goes to the disk: 0 started, -1 if it
+ * cannot go in the background */
+static int start(void)
+{
+    struct slot *s = NULL;
+    for (u32 i = 0; i < KIO_SLOTS && !s; i++)
+        if (slots[i].state == S_FREE || expired(&slots[i]))
+            s = &slots[i];
+    for (u32 i = 0; i < KIO_SLOTS && !s; i++)
+        if (!s || slots[i].at < s->at)
+            s = &slots[i];          /* the oldest ready one */
+    u32 bytes = miss.n * unit(miss.dev);   /* as much as the run: memory is tight on small machines */
+    if (s->buf && s->size < bytes) {
+        heap_free(s->buf);
+        s->buf = NULL;
+    }
+    if (!s->buf) {
+        if (!(s->buf = heap_alloc(bytes, 0)))
+            return -1;
+        s->size = bytes;
+    }
+    s->state = S_READING;
+    s->dev = miss.dev;
+    s->lba = miss.lba;
+    s->n = miss.n;
+    int k = miss.dev >= KIO_CD ? atapi_read_async(miss.dev - KIO_CD, (u32)miss.lba, miss.n, s->buf)
+                               : ata_read_async(miss.dev, miss.lba, miss.n, s->buf);
+    if (k) {
+        s->state = S_FREE;
+        return -1;
+    }
+    return 0;
+}
+
+/* ata.c: may the background write-back go on from the interrupt that
+ * ended a run? Not while a caller waits to start its read (for at most
+ * 100 ms, our choice: kfs_timer starts it again anyway) */
+int kio_holds_writes(void)
+{
+    return wanted && vtd_ms_seen() - wanted_at < 100;
+}
+
+/* ------------------------------------------------------------ the probe */
+
+/* bcache.c, isofs.c: during a probe, n units from lba are not there */
+void kio_miss(u32 dev, u64 lba, u32 n)
+{
+    if (!kio_probing || miss.n || !n)
+        return;
+    if (n > cap(dev))
+        n = cap(dev);
+    miss.dev = dev;
+    miss.lba = lba;
+    miss.n = n;
+}
+
+void kio_probe_begin(void)
+{
+    miss.n = 0;
+    kio_probing = 1;
+}
+
+/* the caller is given up: back to its call, and someone else runs */
+static int give_up(struct regs *r, u32 gen)
+{
+    static u8 told;                 /* the log says once of each kind (tests look for it) */
+    struct kio_ctx c = kio_ctx;
+    u32 kind;
+    if (c.kind == KIO_THREAD && dpmi_io_block(r, gen, c.rewind, c.eax))
+        kind = c.r ? 0 : 1;
+    else if (vm_io_block(r, gen, c.rewind, c.eax, c.kind == KIO_THREAD))
+        kind = 2;
+    else
+        return 0;
+    if (!(told >> kind & 1)) {
+        told |= (u8)(1u << kind);
+        static const char *const what[3] = { "a page of a program", "a file call of a thread", "a VM" };
+        kprintf("kio: %s waits for the disk, the others run\n", what[kind]);
+    }
+    return 1;
+}
+
+/* After the probe: KIO_GO (do the call), KIO_AGAIN (probe once more: the
+ * read is in) or KIO_SWITCHED (r is someone else now). */
+int kio_probe_end(struct regs *r, u32 tries)
+{
+    static u8 off = 2;              /* W98RW_DISKWAIT=OFF: as before (read once) */
+    kio_probing = 0;
+    if (!miss.n)
+        return KIO_GO;
+    if (off == 2) {
+        const char *e = vmm_getenv("W98RW_DISKWAIT");
+        off = e && (e[0] == 'O' || e[0] == 'o') && (e[1] == 'F' || e[1] == 'f');
+        if (off)
+            kprintf("kio: off (W98RW_DISKWAIT)\n");
+    }
+    if (off || !kio_ctx.kind || tries >= KIO_TRIES) {
+        kio_sync++;
+        return KIO_GO;
+    }
+    if (miss.dev < KIO_CD ? miss.dev >= ata_count : miss.dev - KIO_CD >= atapi_count)
+        return KIO_GO;              /* a USB disk: read as before */
+    u32 gen = kio_gen;
+    if (!reading()) {
+        if (ata_idle() && start())
+            return KIO_GO;          /* no interrupt on its channel: read as before */
+        /* else a background write (or another wait's read) goes: its end
+         * is waited for, then the probe runs again */
+    }
+    kio_waits++;
+    wanted = 1;
+    wanted_at = vtd_ms_seen();
+    u32 t0 = vtd_ms();
+    for (;;) {
+        if (kio_gen != gen)
+            return KIO_AGAIN;
+        if (give_up(r, gen)) {
+            kio_switches++;
+            return KIO_SWITCHED;
+        }
+        if (vtd_ms() - t0 > KIO_WAIT_MS)
+            return KIO_GO;          /* the drive is gone: the call finds out */
+        /* nobody else can run: the CPU rests until an interrupt (the
+         * drive's, a timer that wakes a thread, a key) */
+        kio_idle_waits++;
+        ata_waiting++;
+        __asm__ volatile("sti; hlt; cli" ::: "memory");
+        ata_waiting--;
+    }
+}
+
+/* cpu.c: the drive's interrupt came while a program or VM ran. A thread
+ * or VM whose read just ended gets the CPU at once if the running one may
+ * be switched out there (as Windows lifts a thread whose I/O completed):
+ * else a program that reads in small pieces would wait a whole time slice
+ * for each one. */
+void kio_irq_wake(struct regs *r)
+{
+    if (!woke)
+        return;
+    woke = 0;
+    if (!dpmi_io_wake(r))
+        vm_io_wake(r);
+}
+
+void kio_report(void)
+{
+    kprintf("kio: %u waits for the disk, %u let others run, %u idle rounds, %u done the old way\n",
+            kio_waits, kio_switches, kio_idle_waits, kio_sync);
+}

@@ -585,12 +585,15 @@ Left:
 
 - [ ] The LDT stays at 1024 selectors per DPMI client (one per thread's
   TEB)
-- [ ] A disk read stops every thread for one kernel call (the kernel has
-  one stack): `ReadFile` and `WriteFile` let the others run between
-  their 32 KiB chunks (#191), but a page brought back from the swap
-  file or from a program's file is still read in one call; a long
-  call inside a system DLL stops them too (the watchdog only ends one
-  that never comes back, #188)
+- [x] A disk read no longer stops every thread: a file call, a page of
+  the swap file or of a program's file, a DOS VM's redirector call or a
+  CD read that misses the cache gives its caller up while the drive
+  reads in the background, and is made again then
+  ([cleanroom/disk.md](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others))
+- [ ] Reads the system DLLs make for themselves, the module loader's and
+  writes past the cache still wait inside the kernel; a long call inside
+  a system DLL stops the others too (the watchdog only ends one that
+  never comes back, #188)
 
 ## Known problems
 

@@ -179,9 +179,17 @@ u32 kio_read(u32 kh, void *dst, u32 n);
 int kio_seek(u32 kh, u32 pos);
 int kio_stat(u32 kh, u32 *size, u32 *datetime);
 void kio_close(u32 kh);
+/* fn | KIO_MAYWAIT: a file call made for the program's own code (an API
+ * whose caller is below the shared arena, where the timer may switch
+ * threads anyway): the kernel may let other threads run while it waits
+ * for the disk, and makes the call again then (kernel/kio.c). Never for
+ * calls the system DLLs make, which other threads must not see half
+ * done. Use it at the API's entry: K32_WAITS() */
+#define KIO_MAYWAIT 0x10000u
+#define K32_WAITS() ((u32)__builtin_return_address(0) < SHARED_ARENA ? KIO_MAYWAIT : 0u)
 LOCALCALL u32 kio_call(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, const void *esi, void *edi);
 LOCALCALL int kio_path(const char *name, char *out);
-LOCALCALL int kio_pathop(LPCSTR name, u32 op, u32 *ecx, u32 *edx, u32 *edi);   /* a path call (428h with op), or -1 when DOS is to answer */
+LOCALCALL int kio_pathop(LPCSTR name, u32 op, u32 *ecx, u32 *edx, u32 *edi, u32 wait);   /* a path call (428h with op), or -1 when DOS is to answer */
 #define KFS_DOS 0x100               /* the kernel: a DOS device, ask DOS */
 LOCALCALL int xb_put_name(const char *s, u32 at);     /* file.c: a name for DOS into the transfer buffer */
 LOCALCALL void dos_to_ft(u16 date, u16 time, LPFILETIME ft);

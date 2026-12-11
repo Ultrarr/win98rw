@@ -451,6 +451,8 @@ static struct req {
     volatile s8 result;             /* 1 going, 0 done, -1 error, -2 no answer */
     u8 ch, write, by_irq, async;
     u8 reported;                    /* an asynchronous request's end was handed to the cache */
+    u8 told;                        /* ... and to kio.c */
+    u8 rd;                          /* an asynchronous read (into a slot of kio.c) */
     struct ata_dev *d;
     u64 lba;                        /* the current command: n sectors at lba */
     u32 n, i, blk;                  /* i of them moved; blk sectors per block */
@@ -686,6 +688,16 @@ static int would_interrupt(void)
     }
 }
 
+/* A background request ended: kio.c hears of it at once (a read into one
+ * of its slots, or the disk free again for one), wherever that is. */
+static void tell(void)
+{
+    if (rq.async && !rq.told && rq.result != 1) {
+        rq.told = 1;
+        kio_ended(rq.rd, rq.result);
+    }
+}
+
 /* until the request ends: 0, or its result */
 static int wait_req(void)
 {
@@ -749,6 +761,7 @@ static int wait_req(void)
         rq.phase = PH_IDLE;
         rq.result = -2;
     }
+    tell();
     return rq.result;
 }
 
@@ -756,6 +769,7 @@ static int wait_req(void)
  * may be touched (not while the kernel is inside it). */
 static void reap(void)
 {
+    tell();
     if (rq.async && !rq.reported && rq.result != 1) {
         rq.reported = 1;
         if (rq.write)               /* not a FLUSH CACHE */
@@ -805,6 +819,8 @@ static int begin(struct ata_dev *d, u64 lba, u32 n, u8 *p, int write, int async)
     rq.write = (u8)write;
     rq.async = (u8)async;
     rq.reported = 0;
+    rq.told = 0;
+    rq.rd = (u8)(async && !write);
     rq.by_irq = (u8)(async ? chans[rq.ch].on : by_irq(rq.ch));
     rq.since = vtd_ms();
     rq.ready_at = 0;
@@ -825,9 +841,30 @@ int ata_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
         return -1;
     if (!n)
         return 0;
+    if (write)
+        kio_forget(dev, lba, n);
+    else if (kio_take(dev, lba, n, buf))
+        return 0;                   /* read in the background for this call (kio.c) */
     if (begin(&ata[dev], lba, n, buf, write, 0))
         return -1;
     return wait_req() ? -1 : 0;
+}
+
+/* A read the kernel does not wait for, into a buffer of kio.c: 0 if it
+ * was started (kio_ended tells its end), -1 if not (the disk is busy, or
+ * its channel is polled). */
+int ata_read_async(u32 dev, u64 lba, u32 n, void *buf)
+{
+    if (dev >= ata_count || !n || lba + n > ata[dev].sectors || !ata_idle())
+        return -1;
+    if (!chans[ch_of(ata[dev].io)].on)
+        return -1;
+    reap();
+    if (begin(&ata[dev], lba, n, (u8 *)buf, 0, 1)) {
+        rq.told = rq.reported = 1;  /* failed at once: nothing to tell */
+        return -1;
+    }
+    return 0;
 }
 
 /* The same as a write the kernel does not wait for: 0 if it was started
@@ -841,6 +878,7 @@ int ata_write_async(u32 dev, u64 lba, u32 n, const void *buf)
     if (!chans[ch_of(ata[dev].io)].on)
         return 1;                   /* its interrupt may come later (after the timer's) */
     reap();
+    kio_forget(dev, lba, n);
     if (begin(&ata[dev], lba, n, (u8 *)buf, 1, 1)) {
         reap();                     /* failed at once: told as any other end */
         return 0;
@@ -869,6 +907,8 @@ static int flush(u32 dev, int async)
     rq.write = 0;
     rq.async = (u8)async;
     rq.reported = 0;
+    rq.told = 0;
+    rq.rd = 0;
     rq.by_irq = (u8)(async ? chans[ch].on : by_irq(ch));
     rq.since = vtd_ms();
     rq.ready_at = 0;
@@ -905,9 +945,12 @@ int ata_irq(u32 irq, int in_vm)
     } else {
         inb(io_of(ch) + 7);         /* nobody waits: acknowledged and dropped */
     }
+    if (rq.ch == ch)
+        tell();                     /* a thread or VM waiting for this read may run */
     if (in_vm && rq.async && rq.result != 1 && !vmm_nesting()) {
         reap();
-        bc_write_next();            /* the next run of the background write-back */
+        if (!kio_holds_writes())
+            bc_write_next();        /* the next run of the background write-back */
     }
     return 1;
 }
@@ -1002,6 +1045,53 @@ static u32 packet(struct atapi_dev *c, const u8 *cmd, void *buf, u32 len)
     return !r ? 0 : r == -1 ? ~0u : 0x20000;
 }
 
+/* READ (10) of n blocks (at most 31) into a buffer of kio.c, not waited
+ * for: 0 if the drive took the command (kio_ended tells the end; an
+ * error there just means the caller reads it the usual way), -1 if not. */
+int atapi_read_async(u32 i, u32 lba, u32 n, void *buf)
+{
+    if (i >= atapi_count || !n || n > 31 || !ata_idle())
+        return -1;
+    struct atapi_dev *c = &atapi[i];
+    u32 ch = ch_of(c->io);
+    if (!chans[ch].on || !c->blocks || lba + n > c->blocks)
+        return -1;
+    struct ata_dev d = { .io = c->io, .ctl = c->ctl, .slave = c->slave };
+    reap();
+    if (wait_idle(c->io) == 0xFF)
+        return -1;
+    select(&d, 0);
+    if (wait_idle(c->io) == 0xFF)
+        return -1;
+    rq.ch = (u8)ch;
+    rq.d = NULL;
+    rq.c = c;
+    rq.write = 0;
+    rq.async = 1;
+    rq.rd = 1;
+    rq.told = rq.reported = 0;
+    rq.by_irq = 1;
+    rq.p = buf;
+    rq.len = n * 2048;
+    rq.done = 0;
+    rq.since = vtd_ms();
+    rq.ready_at = 0;
+    nien(ch, 1);
+    outb(c->io + 1, 0);             /* PIO */
+    outb(c->io + 4, (u8)0x00);
+    outb(c->io + 5, (u8)0xF8);      /* 0F800h, as packet() */
+    outb(c->io + 7, 0xA0);
+    delay400(c->ctl);
+    u8 s = wait_drq(c->io);
+    if (s == 0xFF || (s & ST_ERR) || !(s & ST_DRQ))
+        return -1;
+    u8 cmd[12] = { 0x28, 0, (u8)(lba >> 24), (u8)(lba >> 16), (u8)(lba >> 8), (u8)lba, 0, 0, (u8)n };
+    rq.result = 1;
+    rq.phase = PH_PACKET;
+    outs16(c->io, cmd, 6);
+    return 0;
+}
+
 static u32 command(struct atapi_dev *c, const u8 *cmd, void *buf, u32 len)
 {
     u32 e = packet(c, cmd, buf, len);
@@ -1079,6 +1169,12 @@ u32 atapi_read(u32 i, u32 lba, u32 n, void *buf)
     u8 *p = buf;
     while (n) {
         u32 k = n > 31 ? 31 : n;    /* within the byte count limit's 0F800h */
+        if (kio_take(KIO_CD + i, lba, k, p)) {
+            lba += k;               /* read in the background for this call (kio.c) */
+            n -= k;
+            p += k * 2048;
+            continue;
+        }
         u8 cmd[12] = { 0x28, 0, (u8)(lba >> 24), (u8)(lba >> 16), (u8)(lba >> 8), (u8)lba, 0, 0, (u8)k };
         u32 e = command(c, cmd, p, k * 2048);
         if ((e >> 16) == 6)

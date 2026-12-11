@@ -1027,7 +1027,10 @@ u32 mm_period;                       /* PIT counts the Win32 programs' timers wa
  * a higher priority in at once when its wait ends (dpmi_preempt). */
 #define CT_QUANTUM 20               /* ms */
 #define CT_STARVED 2000             /* ms */
-enum { CT_FREE, CT_RUN, CT_SUSPENDED, CT_WAIT };
+/* CT_IOWAIT: given up in a call that waits for the disk (kio.c), its
+ * registers back at the call; it runs (and makes the call again) when a
+ * background request of the disk ends. */
+enum { CT_FREE, CT_RUN, CT_SUSPENDED, CT_WAIT, CT_IOWAIT };
 
 void ct_reset(void)
 {
@@ -1069,6 +1072,10 @@ static int ct_ready(struct ct *t, u32 *now)
 {
     if (t->state == CT_RUN)
         return 1;
+    if (t->state == CT_IOWAIT && t->io_gen != kio_gen) {
+        t->state = CT_RUN;          /* its call is made again */
+        return 1;
+    }
     if (t->state != CT_WAIT)
         return 0;
     if (t->wake_input && t->wake_irqs != irq_events)
@@ -1107,7 +1114,7 @@ static int ct_next_any(int same_as, int *wrapped, int any)
         if (H->cts[j].state == CT_FREE || (same_as && H->cts[j].as != H->cts[H->ct_cur].as))
             continue;
         if (!ct_ready(&H->cts[j], &now)) {
-            if (H->cts[j].state == CT_WAIT && waiting < 0)
+            if ((H->cts[j].state == CT_WAIT || H->cts[j].state == CT_IOWAIT) && waiting < 0)
                 waiting = (int)j;
             continue;
         }
@@ -1118,6 +1125,8 @@ static int ct_next_any(int same_as, int *wrapped, int any)
     if (any && waiting >= 0) {
         if (wrapped)
             *wrapped = 1;
+        if (H->cts[waiting].state == CT_IOWAIT)
+            H->cts[waiting].state = CT_RUN;     /* it makes its call again and waits there */
         return waiting;
     }
     return -1;
@@ -1188,6 +1197,72 @@ void dpmi_wake_all(void)
             if (i != h->ct_cur)
                 h->cts[i].regs.eax = 0;
         }
+}
+
+/* kio.c: the running thread waits for the disk (a background read, gen
+ * as kio_gen was): if another thread can run, it does, and this one's
+ * registers go back to its call (rewind bytes, EAX as made). 0 if none
+ * can (the caller then waits as before, or gives the whole VM up). */
+int dpmi_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax)
+{
+    if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth)
+        return 0;
+    struct ct *t = &H->cts[H->ct_cur];
+    int n = ct_next_wait();
+    if (n < 0)
+        return 0;
+    t->state = CT_IOWAIT;
+    t->io_gen = gen;
+    r->eip -= rewind;
+    r->eax = eax;
+    ct_switch(r, (u32)n);
+    return 1;
+}
+
+/* kio.c, at the drive's interrupt: a thread whose wait for the disk
+ * ended, of the running one's priority or higher, gets the CPU now, if
+ * the running thread may be preempted here (as on the timer) */
+int dpmi_io_wake(struct regs *r)
+{
+    if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 ||
+        !(r->eflags & EFL_IF) || r->eip < CLIENT_LIN_BASE || r->eip >= SHARED_LIN_BASE)
+        return 0;
+    int best = -1;
+    u32 bp = H->cts[H->ct_cur].prio;
+    for (u32 j = 0; j < H->ct_top; j++)
+        if (j != H->ct_cur && H->cts[j].state == CT_IOWAIT && H->cts[j].io_gen != kio_gen &&
+            H->cts[j].prio >= bp) {
+            best = (int)j;
+            bp = H->cts[j].prio;
+        }
+    if (best < 0)
+        return 0;
+    H->cts[best].state = CT_RUN;
+    ct_switch(r, (u32)best);
+    return 1;
+}
+
+/* vm.c: a thread of the Win32 programs other than the current one can
+ * run (VM 1 given up for the disk runs again then) */
+int dpmi_host0_ready(void)
+{
+    struct dpmi_host *h = &host0;
+    u32 now = NO_DUE;
+    if (!h->active)
+        return 0;
+    for (u32 i = 0; i < h->ct_top; i++)
+        if (i != h->ct_cur && h->cts[i].state != CT_FREE && ct_ready(&h->cts[i], &now))
+            return 1;
+    return 0;
+}
+
+/* cpu.c: a page fault of the running thread in the program's own code,
+ * where the timer could switch threads anyway: it may wait for the disk
+ * as another thread runs (kio.c) */
+int dpmi_fault_may_wait(const struct regs *r)
+{
+    return !DOSHOST && H->active && vm_cur == dpmi_vm && !H->depth && !(r->eflags & EFL_VM) &&
+           (r->cs & 3) == 3 && (r->eflags & EFL_IF) && r->eip >= CLIENT_LIN_BASE && r->eip < SHARED_LIN_BASE;
 }
 
 /* The earliest time a waiting thread wakes, NO_DUE if none has one. */
@@ -1281,7 +1356,8 @@ void dpmi_preempt(struct regs *r)
          * at 100 Hz, behind a main thread that computes) */
         u32 now = NO_DUE, cp = H->cts[H->ct_cur].prio;
         for (u32 j = 0; j < H->ct_top; j++)
-            if (j != H->ct_cur && H->cts[j].state == CT_WAIT && H->cts[j].prio > cp &&
+            if (j != H->ct_cur && (H->cts[j].state == CT_WAIT || H->cts[j].state == CT_IOWAIT) &&
+                H->cts[j].prio > cp &&
                 ct_ready(&H->cts[j], &now)) {
                 ct_switch(r, j);
                 return;
@@ -3169,6 +3245,30 @@ static inline __attribute__((always_inline)) void vendor_dispatch(struct regs *r
         registry_vendor_call(r);
 }
 
+/* EAX bit 16 (KIO_MAYWAIT, KERNEL32): the caller is at a point where
+ * other threads may run (called from the program's own code): a file
+ * call that has to wait for the disk may let them, and is made again
+ * (kio.c) */
+#define KIO_MAYWAIT 0x10000u
+static void vendor_call(struct regs *r)
+{
+    if (!(r->eax & KIO_MAYWAIT)) {
+        vendor_dispatch(r);
+        return;
+    }
+    u32 eax = r->eax;
+    r->eax &= ~KIO_MAYWAIT;
+    if (!DOSHOST && vm_cur == dpmi_vm && !H->depth && !kio_ctx.kind) {
+        kio_ctx.kind = KIO_THREAD;
+        kio_ctx.rewind = 2;
+        kio_ctx.eax = eax;
+        vendor_dispatch(r);
+        kio_ctx.kind = KIO_NONE;
+        return;
+    }
+    vendor_dispatch(r);
+}
+
 int dpmi_trap(struct regs *r)
 {
     if (!H->active)
@@ -3176,7 +3276,7 @@ int dpmi_trap(struct regs *r)
     if (r->vec == 13 && (r->err & 2) && r->eip == STUB_VENDOR &&
         (r->cs & ~3) == (SEL_HOSTCODE & ~3)) {
         r->eip += 2;                /* the vendor API, KERNEL32's way in: first */
-        vendor_dispatch(r);
+        vendor_call(r);
         return 1;
     }
     if (r->vec == 13 && (r->err & 2) && r->eip == STUB_MSDOS &&
@@ -3233,7 +3333,7 @@ int dpmi_trap(struct regs *r)
             }
             if (r->eip == STUB_VENDOR) {
                 r->eip += 2;            /* on to the RETF (before a thread switch) */
-                vendor_dispatch(r);
+                vendor_call(r);
                 return 1;
             }
             if (r->eip == STUB_RAW) {   /* raw switch to real mode */

@@ -494,6 +494,13 @@ static int eligible(struct vm *v)
 {
     if ((v->wants_full && v != vm_focus) || v->suspended)
         return 0;
+    if (v->io_wait) {
+        /* waits for the disk: until a background request ends (or, for
+         * the Win32 programs' VM, one of their other threads can run) */
+        if (kio_gen == v->io_gen && !(v->io_wait == 2 && dpmi_host0_ready()))
+            return 0;
+        v->io_wait = 0;
+    }
     if (v->wx_state == 1 || v->wx_state == 2)
         return 0;                   /* starting a Windows program (winexec.c) */
     switch (v->state) {
@@ -538,6 +545,65 @@ void vm_yield(struct regs *r)
         vm_switch(r, n);
 }
 
+/* kio.c: the running VM waits for the disk (gen: kio_gen then): another
+ * VM runs, and this one's registers go back to its call (rewind bytes,
+ * EAX as made). threads: the call is a Win32 thread's (VM 1 may run as
+ * soon as another of its threads can). 0 if no other VM can run now. */
+int vm_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax, int threads)
+{
+    struct vm *v = vm_cur;
+    if (vm_count < 2 || !vm_switchable(0xFF))
+        return 0;
+    v->io_wait = (u8)(threads ? 2 : 1);
+    v->io_gen = gen;
+    struct vm *n = pick_next();
+    if (!n) {
+        v->io_wait = 0;
+        return 0;
+    }
+    r->eip -= rewind;
+    r->eax = eax;
+    vm_switch(r, n);
+    return 1;
+}
+
+/* kio.c, at the drive's interrupt: a VM whose wait for the disk ended
+ * runs now, if the running one may be switched out */
+void vm_io_wake(struct regs *r)
+{
+    if (vm_count < 2 || !vm_switchable(0xFF))
+        return;
+    for (u32 i = 0; i < MAX_VMS; i++) {
+        struct vm *w = &vms[i];
+        if (w != vm_cur && w->io_wait && w->io_gen != kio_gen && eligible(w)) {
+            vm_switch(r, w);
+            return;
+        }
+    }
+}
+
+/* vm_dos_gate with no other VM to run: a VM inside DOS that waits for
+ * the disk (kio.c) is not eligible until its read ends, but v must not
+ * enter DOS before it has left: the kernel waits for that read here (as it
+ * waited for the disk before) and that VM goes on. NULL if there is none. */
+static struct vm *io_holder(struct vm *v)
+{
+    for (u32 i = 0; i < MAX_VMS; i++) {
+        struct vm *w = &vms[i];
+        if (w == v || !vm_alive(w) || !w->io_wait || !in_dos(w))
+            continue;
+        u32 t0 = vtd_ms();
+        while (kio_gen == w->io_gen && vtd_ms() - t0 < 15000) {
+            ata_waiting++;
+            __asm__ volatile("sti; hlt; cli" ::: "memory");
+            ata_waiting--;
+        }
+        w->io_wait = 0;
+        return w;
+    }
+    return NULL;
+}
+
 /* INT 21h (fn = AH) or another DOS entry: 1 if the VM has to wait; then r
  * is another VM. rewind = bytes to step back so the VM retries the call. */
 int vm_dos_gate(struct regs *r, u8 fn, u32 rewind)
@@ -565,6 +631,8 @@ int vm_dos_gate(struct regs *r, u8 fn, u32 rewind)
     v->state = VM_BLOCKED;
     v->blocked_fn = fn;
     struct vm *n = pick_next();
+    if (!n)
+        n = io_holder(v);           /* DOS's owner waits for the disk: it goes on first */
     if (!n) {
         v->state = VM_READY;
         return 0;
