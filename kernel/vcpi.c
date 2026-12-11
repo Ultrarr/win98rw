@@ -147,7 +147,7 @@ static int tramp_init(void)
 }
 
 /* frames of a client that went away: all of them back */
-void vcpi_reset(void)
+static void vcpi_reset(void)
 {
     if (!nowned)
         return;

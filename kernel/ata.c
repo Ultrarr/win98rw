@@ -135,21 +135,6 @@ static int same(const u8 *a, const u8 *b, u32 n)
     return 1;
 }
 
-static u32 pci_read(u32 bus, u32 dev, u32 fn, u32 reg)
-{
-    u32 v, a = 0x80000000u | bus << 16 | dev << 11 | fn << 8 | (reg & 0xFC);
-    __asm__ volatile("outl %0, %w1" :: "a"(a), "Nd"((u16)0xCF8));
-    __asm__ volatile("inl %w1, %0" : "=a"(v) : "Nd"((u16)0xCFC));
-    return v;
-}
-
-static void pci_write(u32 bus, u32 dev, u32 fn, u32 reg, u32 v)
-{
-    u32 a = 0x80000000u | bus << 16 | dev << 11 | fn << 8 | (reg & 0xFC);
-    __asm__ volatile("outl %0, %w1" :: "a"(a), "Nd"((u16)0xCF8));
-    __asm__ volatile("outl %0, %w1" :: "a"(v), "Nd"((u16)0xCFC));
-}
-
 /* The bus master registers of the PCI IDE controller that decodes the
  * legacy channels (class 01h, subclass 01h, programming interface bit 7
  * "bus master", bits 0 and 2 clear: both channels in compatibility mode).

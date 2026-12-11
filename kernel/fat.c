@@ -265,7 +265,8 @@ int fat_free_chain(struct vol *v, u32 c)
     return 0;
 }
 
-u32 fat_alloc(struct vol *v, u32 prev)
+/* a cluster linked after prev (0: a new chain); 0 if the volume is full */
+static u32 fat_alloc(struct vol *v, u32 prev)
 {
     if (v->freec == 0)
         return 0;
@@ -834,11 +835,6 @@ static int put_long(struct vol *v, u32 dir, const struct lname *ln, const struct
     return fat_put_dirent(v, pos, e);
 }
 
-int fat_create(struct vol *v, u32 dir, const u8 *name, u8 attr, u32 clus, struct dirent *e, struct dpos *pos)
-{
-    return fat_create_long(v, dir, name, NULL, attr, clus, e, pos);
-}
-
 /* ln: a long name (name is then the basis of the 8.3 name), or NULL */
 int fat_create_long(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, u8 attr, u32 clus,
                     struct dirent *e, struct dpos *pos)
@@ -883,7 +879,7 @@ int fat_unlink(struct vol *v, const struct dpos *pos, int free_chain)
     return 0;
 }
 
-int fat_dir_empty(struct vol *v, u32 clus)
+static int fat_dir_empty(struct vol *v, u32 clus)
 {
     static const u8 any[12] = "???????????";
     u32 idx = 0;

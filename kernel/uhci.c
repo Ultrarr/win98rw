@@ -369,14 +369,14 @@ static const struct usb_hc_ops ops = { "UHCI", port_status, port_reset, port_dis
 
 int uhci_attach(u32 bus, u32 dev, u32 fn)
 {
-    u32 bar = usb_pci_read(bus, dev, fn, 0x20);
+    u32 bar = pci_read(bus, dev, fn, 0x20);
     if (!(bar & 1) || !(bar & ~3u))
         return 0;
     u16 io = (u16)(bar & 0xFFE0);
     /* the BIOS's legacy keyboard emulation (SMI) and the PIRQ off, its status cleared */
-    u32 leg = usb_pci_read(bus, dev, fn, 0xC0);
-    usb_pci_write(bus, dev, fn, 0xC0, (leg & 0xFFFF0000u) | 0x8F00);
-    usb_pci_write(bus, dev, fn, 4, (usb_pci_read(bus, dev, fn, 4) & ~0x400u) | 5);   /* I/O, bus master, INTx off */
+    u32 leg = pci_read(bus, dev, fn, 0xC0);
+    pci_write(bus, dev, fn, 0xC0, (leg & 0xFFFF0000u) | 0x8F00);
+    pci_write(bus, dev, fn, 4, (pci_read(bus, dev, fn, 4) & ~0x400u) | 5);   /* I/O, bus master, INTx off */
     if (!tds) {
         u32 a = frame_alloc_contig(2);
         if (!a || !(bounce = usb_bounce(&bounce_phys))) {
