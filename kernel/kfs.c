@@ -662,7 +662,7 @@ static void probe_path(const char *full, int wild, u8 attr)
     struct dirent e;
     struct dpos pos;
     u32 idx = 0;
-    static const u8 all[11] = "???????????";
+    static const u8 all[11] = { '?', '?', '?', '?', '?', '?', '?', '?', '?', '?', '?' };
     if (wild)
         fat_dir_next(t.v, attr == A_VOL ? 0 : t.dir, &idx, t.name ? t.name : all, attr, &e, &pos);
     else if (t.name)
