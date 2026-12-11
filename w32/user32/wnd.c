@@ -1327,6 +1327,20 @@ static void activate_app(DWORD tid, BOOL on, DWORD other)
     }
 }
 
+/* activation messages to a window of another thread go without waiting
+ * for it (that thread handles them in its own loop, as in Windows 98):
+ * one that sleeps or is hung does not hold up the thread that activates */
+static void act_send(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return;
+    if (!w->tid || w->tid == MET())
+        SendMessageA(h, m, wp, lp);
+    else
+        SendNotifyMessageA(h, m, wp, lp);
+}
+
 void activate(struct wnd *w, int how)
 {
     int mouse = how & ACT_CLICK;
@@ -1342,8 +1356,8 @@ void activate(struct wnd *w, int how)
         fg_input_pid = w->pid;          /* the new foreground process has the input's right now */
     struct wnd *old = active_w;
     if (old && W(old->h)) {
-        SendMessageA(old->h, WM_NCACTIVATE, FALSE, 0);
-        SendMessageA(old->h, WM_ACTIVATE, WA_INACTIVE, (LPARAM)(w ? w->h : NULL));
+        act_send(old->h, WM_NCACTIVATE, FALSE, 0);
+        act_send(old->h, WM_ACTIVATE, WA_INACTIVE, (LPARAM)(w ? w->h : NULL));
     }
     active_w = w;
     for (struct wnd *o = w; o; o = o->owner)
@@ -1360,18 +1374,18 @@ void activate(struct wnd *w, int how)
             struct wnd *f = focus_w;
             focus_w = NULL;
             if (W(f->h))
-                SendMessageA(f->h, WM_KILLFOCUS, 0, 0);
+                act_send(f->h, WM_KILLFOCUS, 0, 0);
         }
         return;
     }
     if (w != desktop->child && ISVIS(w))
         SetWindowPos(w->h, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    SendMessageA(w->h, WM_NCACTIVATE, TRUE, 0);
-    SendMessageA(w->h, WM_ACTIVATE, mouse ? WA_CLICKACTIVE : WA_ACTIVE, (LPARAM)(old ? old->h : NULL));
+    act_send(w->h, WM_NCACTIVATE, TRUE, 0);
+    act_send(w->h, WM_ACTIVATE, mouse ? WA_CLICKACTIVE : WA_ACTIVE, (LPARAM)(old ? old->h : NULL));
     /* now in the foreground: its palette can go into the hardware (GDI32
      * realizes the palettes of background windows without changing it) */
     if (W(w->h))
-        SendMessageA(w->h, WM_QUERYNEWPALETTE, 0, 0);
+        act_send(w->h, WM_QUERYNEWPALETTE, 0, 0);
     if (w->shell)
         shell_notify(HSHELL_WINDOWACTIVATED, w->h);
 }
