@@ -34,22 +34,6 @@ static const struct usb_driver *const drivers[] = {
 
 /* ------------------------------------------------------------ helpers */
 
-u32 usb_pci_read(u32 bus, u32 dev, u32 fn, u32 reg)
-{
-    u32 v;
-    __asm__ volatile("outl %0, %w1" :: "a"(0x80000000u | bus << 16 | dev << 11 | fn << 8 | (reg & 0xFC)),
-                     "Nd"((u16)0xCF8));
-    __asm__ volatile("inl %w1, %0" : "=a"(v) : "Nd"((u16)0xCFC));
-    return v;
-}
-
-void usb_pci_write(u32 bus, u32 dev, u32 fn, u32 reg, u32 v)
-{
-    __asm__ volatile("outl %0, %w1" :: "a"(0x80000000u | bus << 16 | dev << 11 | fn << 8 | (reg & 0xFC)),
-                     "Nd"((u16)0xCF8));
-    __asm__ volatile("outl %0, %w1" :: "a"(v), "Nd"((u16)0xCFC));
-}
-
 void usb_delay(u32 ms)
 {
     u32 t = vtd_ms();
@@ -81,7 +65,7 @@ u8 *usb_bounce(u32 *phys)
     return b;
 }
 
-u32 usb_dev_index(const struct usb_dev *d) { return (u32)(d - usb_devs); }
+static u32 usb_dev_index(const struct usb_dev *d) { return (u32)(d - usb_devs); }
 
 static struct usb_hc *hc_of(const struct usb_dev *d) { return &usb_hcs[d->hc]; }
 
@@ -441,25 +425,25 @@ const struct usb_driver usb_hub_driver = { "hub", hub_probe, hub_gone };
 /* EHCI (USB 2.0): the BIOS gives it up, then every port goes to the
  * companion UHCI/OHCI controllers (CONFIGFLAG 0), where this stack drives
  * all devices at full or low speed */
-void usb_release_ehci(u32 bus, u32 dev, u32 fn)
+static void usb_release_ehci(u32 bus, u32 dev, u32 fn)
 {
-    u32 bar = usb_pci_read(bus, dev, fn, 0x10);
+    u32 bar = pci_read(bus, dev, fn, 0x10);
     if (bar & 1 || !(bar & ~0xFFu))
         return;
-    usb_pci_write(bus, dev, fn, 4, usb_pci_read(bus, dev, fn, 4) | 6);
+    pci_write(bus, dev, fn, 4, pci_read(bus, dev, fn, 4) | 6);
     u32 lin = mm_map_device(bar & ~0xFFu, 4096);
     if (!lin)
         return;
     volatile u8 *cap = (volatile u8 *)lin;
     u32 eecp = *(volatile u32 *)(cap + 8) >> 8 & 0xFF;
     for (u32 guard = 0; eecp >= 0x40 && guard < 8; guard++) {
-        u32 v = usb_pci_read(bus, dev, fn, eecp);
+        u32 v = pci_read(bus, dev, fn, eecp);
         if ((v & 0xFF) == 1) {      /* USB legacy support: the OS takes it */
-            usb_pci_write(bus, dev, fn, eecp, v | 1u << 24);
+            pci_write(bus, dev, fn, eecp, v | 1u << 24);
             u32 t = vtd_ms();
-            while ((usb_pci_read(bus, dev, fn, eecp) & 1u << 16) && vtd_ms() - t < 1000)
+            while ((pci_read(bus, dev, fn, eecp) & 1u << 16) && vtd_ms() - t < 1000)
                 io_wait();
-            usb_pci_write(bus, dev, fn, eecp + 4, 0xE0000000u);    /* SMIs off, their status cleared */
+            pci_write(bus, dev, fn, eecp + 4, 0xE0000000u);    /* SMIs off, their status cleared */
         }
         eecp = v >> 8 & 0xFF;
     }
@@ -482,20 +466,20 @@ void usb_init(void)
     }
     const char *lg = vmm_getenv("W98RW_USBLOG");
     usb_log = lg && lg[0] == '1';
-    if ((usb_pci_read(0, 0, 0, 0) & 0xFFFF) == 0xFFFF)
+    if ((pci_read(0, 0, 0, 0) & 0xFFFF) == 0xFFFF)
         return;
     for (u32 pass = 0; pass < 2; pass++) {
         u32 found = 0;
         for (u32 bus = 0; bus < 4; bus++)
             for (u32 dev = 0; dev < 32; dev++) {
-                u32 nf = (usb_pci_read(bus, dev, 0, 0x0C) >> 16 & 0x80) ? 8 : 1;
-                if ((usb_pci_read(bus, dev, 0, 0) & 0xFFFF) == 0xFFFF)
+                u32 nf = (pci_read(bus, dev, 0, 0x0C) >> 16 & 0x80) ? 8 : 1;
+                if ((pci_read(bus, dev, 0, 0) & 0xFFFF) == 0xFFFF)
                     continue;
                 for (u32 fn = 0; fn < nf; fn++) {
-                    u32 id = usb_pci_read(bus, dev, fn, 0);
+                    u32 id = pci_read(bus, dev, fn, 0);
                     if ((id & 0xFFFF) == 0xFFFF)
                         continue;
-                    u32 cls = usb_pci_read(bus, dev, fn, 8) >> 8;
+                    u32 cls = pci_read(bus, dev, fn, 8) >> 8;
                     if (cls >> 8 != 0x0C03)
                         continue;
                     u32 pi = cls & 0xFF;

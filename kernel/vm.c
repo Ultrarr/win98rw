@@ -230,7 +230,7 @@ static int in_bios(const struct regs *r)
 
 /* May the running VM be switched out now? Not while a hardware interrupt
  * handler (other than own_irq's) is still running, nor inside the BIOS. */
-int vm_switchable(u32 own_irq)
+static int vm_switchable(u32 own_irq)
 {
     if (in_bios(vm_frame) || vmm_nesting())
         return 0;

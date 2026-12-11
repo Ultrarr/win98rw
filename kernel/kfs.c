@@ -3370,15 +3370,6 @@ int kfs_cds_claim(u32 d)
     return 1;
 }
 
-void kfs_cds_release(u32 d)
-{
-    if (!cds_lin || d >= ncds || d >= 26 || drv_vol[d])
-        return;
-    u8 z[0x58];
-    memset(z, 0, sizeof z);
-    vm_inst_put(cds_lin + d * 0x58, z, sizeof z);
-}
-
 void kfs_disk_added(u32 dev)
 {
     if (!kfs_on) {

@@ -418,10 +418,10 @@ static const struct usb_hc_ops ops = { "OHCI", port_status, port_reset, port_dis
 
 int ohci_attach(u32 bus, u32 dev, u32 fn)
 {
-    u32 bar = usb_pci_read(bus, dev, fn, 0x10);
+    u32 bar = pci_read(bus, dev, fn, 0x10);
     if ((bar & 1) || !(bar & ~0xFFFu))
         return 0;
-    usb_pci_write(bus, dev, fn, 4, (usb_pci_read(bus, dev, fn, 4) & ~0x400u) | 6);   /* memory, bus master, INTx off */
+    pci_write(bus, dev, fn, 4, (pci_read(bus, dev, fn, 4) & ~0x400u) | 6);   /* memory, bus master, INTx off */
     if (!tds) {
         u32 a = frame_alloc();
         if (!a || !(bounce = usb_bounce(&bounce_phys))) {

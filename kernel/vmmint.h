@@ -30,7 +30,6 @@ u32 vmm_handle(struct vm *v);               /* VM handle (control block) */
 struct vm *vmm_vm_of(u32 handle);           /* NULL if not a live VM */
 u32 vmm_call(u32 proc, struct cregs *c);    /* call VxD code; returns EFLAGS */
 u32 vmm_thunk(u32 id, void (*h)(struct sregs *));
-void vmm_unimpl(struct sregs *f);           /* log once, CF = 1 */
 
 /* Built-in devices: DDB with a service table of thunks. */
 struct builtin_svc { u32 n; void (*h)(struct sregs *); };

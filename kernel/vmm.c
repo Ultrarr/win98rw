@@ -149,7 +149,6 @@ static void svc_unimpl(struct sregs *f)
     f->eflags |= EFL_CF;
 }
 
-void vmm_unimpl(struct sregs *f) { svc_unimpl(f); }
 
 /* ------------------------------------------------- VM handle services */
 

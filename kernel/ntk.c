@@ -42,24 +42,6 @@ void ntk_add(const struct ntk_dev *d)
         kprintf("ntk: %s: too many WDM devices\n", d->id);
 }
 
-int ntk_wanted(void) { return devs.n != 0; }
-
-/* configuration cycles, as CONFIGMG's */
-static u32 pci_read(u32 bus, u32 dev, u32 fn, u32 reg)
-{
-    u32 v, a = 0x80000000u | bus << 16 | dev << 11 | fn << 8 | (reg & 0xFC);
-    __asm__ volatile("outl %0, %w1" :: "a"(a), "Nd"((u16)0xCF8));
-    __asm__ volatile("inl %w1, %0" : "=a"(v) : "Nd"((u16)0xCFC));
-    return v;
-}
-
-static void pci_write(u32 bus, u32 dev, u32 fn, u32 reg, u32 v)
-{
-    u32 a = 0x80000000u | bus << 16 | dev << 11 | fn << 8 | (reg & 0xFC);
-    __asm__ volatile("outl %0, %w1" :: "a"(a), "Nd"((u16)0xCF8));
-    __asm__ volatile("outl %0, %w1" :: "a"(v), "Nd"((u16)0xCFC));
-}
-
 static u32 pages(u32 n, u32 below, u32 align, u32 *phys)
 {
     u32 p = frame_alloc_aligned(n, align ? align : 1, 0, below ? below : 0xFFFFFFFFu);

@@ -2795,7 +2795,6 @@ u32 *dpmi_swap_victim(uptr *lin, int *live)
     return NULL;
 }
 
-int dpmi_sys_client(void) { return host0.active; }
 
 int dpmi_vm_client(struct vm *v)
 {
@@ -4676,11 +4675,6 @@ int dpmi_rm_vector_orig(u8 v, u16 *seg, u16 *off)
     *seg = H->rmvec_orig[v][0];
     *off = H->rmvec_orig[v][1];
     return 1;
-}
-
-void dpmi_vm_gone(void)
-{
-    cleanup();
 }
 
 /* VM v (the running one) ends: its client and host go with it */
