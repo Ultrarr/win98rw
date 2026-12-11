@@ -122,14 +122,6 @@ static int name_cmp(const WCHAR *a, u32 al, const WCHAR *b, u32 bl)
     return 0;
 }
 
-static u32 wlen(const WCHAR *s)
-{
-    u32 n = 0;
-    while (s[n])
-        n++;
-    return n;
-}
-
 static struct node *kid_find(struct node *dir, const WCHAR *name)
 {
     u32 l = wlen(name);

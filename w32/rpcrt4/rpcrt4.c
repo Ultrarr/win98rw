@@ -116,14 +116,6 @@ EXPORT RPC_STATUS RPC_ENTRY UuidToStringA(const UUID *u, RPC_CSTR *out)
     return RPC_S_OK;
 }
 
-static int hexv(char c)
-{
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-
 /* NULL or "" is the nil UUID */
 EXPORT RPC_STATUS RPC_ENTRY UuidFromStringA(RPC_CSTR str, UUID *u)
 {
@@ -140,7 +132,7 @@ EXPORT RPC_STATUS RPC_ENTRY UuidFromStringA(RPC_CSTR str, UUID *u)
                 return RPC_S_INVALID_STRING_UUID;
             continue;
         }
-        int h = hexv(s[i]), l = hexv(s[i + 1]);
+        int h = hexval(s[i]), l = hexval(s[i + 1]);
         if (h < 0 || l < 0)
             return RPC_S_INVALID_STRING_UUID;
         b[k++] = (u8)(h << 4 | l);

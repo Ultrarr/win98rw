@@ -31,6 +31,29 @@ void mem_free(void *p);
 int dyntab_grow(struct dyntab *t, unsigned n);          /* room for n entries; 0: not possible */
 void dbgout(const char *fmt, ...);                      /* QEMU debug console */
 
+/* the name after the last \, / or : of a path */
+static inline const char *path_base(const char *p)
+{
+    const char *b = p;
+    for (; *p; p++)
+        if (*p == '\\' || *p == '/' || *p == ':')
+            b = p + 1;
+    return b;
+}
+/* the value of a hexadecimal digit, -1 for anything else */
+static inline int hexval(int c)
+{
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+/* characters of a wide string (NULL: 0) */
+static inline unsigned wlen(const WCHAR *s)
+{
+    unsigned n = 0;
+    while (s && s[n])
+        n++;
+    return n;
+}
+
 static inline int imin(int a, int b) { return a < b ? a : b; }
 static inline int imax(int a, int b) { return a > b ? a : b; }
 static inline int iabs(int a) { return a < 0 ? -a : a; }

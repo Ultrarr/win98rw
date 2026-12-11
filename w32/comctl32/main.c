@@ -50,11 +50,6 @@ HFONT cc_font(void)
     return f;
 }
 
-void cc_frame(HDC dc, RECT *r, int sunken)
-{
-    DrawEdge(dc, r, sunken ? EDGE_SUNKEN : EDGE_RAISED, BF_RECT | BF_ADJUST);
-}
-
 void cc_text(HDC dc, const char *s, RECT *r, UINT fmt, int disabled)
 {
     int mode = SetBkMode(dc, TRANSPARENT);

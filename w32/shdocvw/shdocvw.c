@@ -74,14 +74,6 @@ static int class_done;
 
 static int same(REFIID a, const GUID *b) { return !memcmp(a, b, sizeof(GUID)); }
 
-static unsigned wlen(const WCHAR *s)
-{
-    unsigned n = 0;
-    while (s && s[n])
-        n++;
-    return n;
-}
-
 /* --------------------------------------------------------------- object */
 
 #define MAX_SINKS 4
