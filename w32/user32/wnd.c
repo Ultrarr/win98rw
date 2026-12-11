@@ -2569,6 +2569,24 @@ int wsend_x(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, UINT f, UINT ms, LRESUL
     return 1;
 }
 
+/* SendNotifyMessage, SendMessageCallback: wsend_x without waiting for a
+ * window of another thread; FALSE only when no message slot was free */
+BOOL wsend_async(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, ULONG_PTR d)
+{
+    if (w->proc && w->tid && w->tid != MET() &&
+        (IS_PRIVATE(w->proc) || w->pid == ME() || xsend_ok(m))) {
+        if (xsend_async(w, m, wp, lp, cb, d))
+            return TRUE;
+        SetLastError(ERROR_NOT_ENOUGH_QUOTA);
+        return FALSE;
+    }
+    LRESULT r = 0;
+    wsend_x(w, m, wp, lp, 0, INFINITE, &r);
+    if (cb)
+        cb(w->h, m, d, r);
+    return TRUE;
+}
+
 /* the windows of a process (tid 0) or a thread that ended are destroyed,
  * here in the caller's thread. In another process their procedures go
  * (its memory is not ours); our own process's run here. */

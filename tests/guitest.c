@@ -472,8 +472,10 @@ static void test_fault(void)
 }
 
 /* a second thread of this process with a window and a message loop */
-static HANDLE thr_ready;
-static volatile int thr_got_post;
+static HANDLE thr_ready, thr_go;
+static volatile int thr_got_post, thr_notified;
+static volatile LRESULT cb_result = -1;
+static volatile ULONG_PTR cb_data;
 
 /* USER32's windows and GDI32's objects grow on demand (no fixed 1024
  * windows or 2048 objects any more): more of each at once than that, all
@@ -548,6 +550,16 @@ static LRESULT CALLBACK thr_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     if (m == WM_USER + 8)
         return (LRESULT)GetCurrentThreadId();   /* runs in the window's thread */
+    if (m == WM_USER + 10) {                    /* busy until the test says go */
+        thr_notified = 1;
+        WaitForSingleObject(thr_go, 5000);
+        return 0;
+    }
+    if (m == WM_USER + 11) {                    /* answers first, then is busy */
+        BOOL ok = ReplyMessage(55);
+        WaitForSingleObject(thr_go, 5000);
+        return ok ? 66 : 0;
+    }
     return DefWindowProcA(h, m, wp, lp);
 }
 
@@ -566,6 +578,23 @@ static DWORD WINAPI thr_main(LPVOID inst)
     return (DWORD)m.wParam;         /* its window goes with it */
 }
 
+static void CALLBACK send_cb(HWND h, UINT m, ULONG_PTR d, LRESULT r)
+{
+    cb_data = d;
+    cb_result = r;
+}
+
+/* pump until *flag is set, at most ms */
+static int pump_until(volatile int *flag, DWORD ms)
+{
+    DWORD t0 = GetTickCount();
+    while (!*flag && GetTickCount() - t0 < ms) {
+        pump();
+        Sleep(10);
+    }
+    return *flag;
+}
+
 static void test_threads(HINSTANCE inst, HWND mine)
 {
     thr_ready = CreateEventA(NULL, TRUE, FALSE, NULL);
@@ -581,6 +610,35 @@ static void test_threads(HINSTANCE inst, HWND mine)
         fail(71, "a window of another thread (MsgWaitForMultipleObjects, GetWindowThreadProcessId)");
     if ((DWORD)SendMessageA(tw, WM_USER + 8, 0, 0) != tid)
         fail(72, "SendMessage to a window of another thread");
+    /* SendNotifyMessage does not wait for a busy receiver */
+    thr_go = CreateEventA(NULL, FALSE, FALSE, NULL);
+    DWORD t0 = GetTickCount();
+    if (!SendNotifyMessageA(tw, WM_USER + 10, 0, 0) || GetTickCount() - t0 > 1000)
+        fail(145, "SendNotifyMessage to a window of another thread returns at once");
+    if (!pump_until(&thr_notified, 3000))
+        fail(145, "SendNotifyMessage: the other thread gets the message");
+    SetEvent(thr_go);
+    /* SendMessageCallback: the answer comes back to the callback here */
+    static volatile int got_cb;
+    if (!SendMessageCallbackA(tw, WM_USER + 8, 0, 0, send_cb, 0x1234))
+        fail(146, "SendMessageCallback");
+    DWORD t1 = GetTickCount();
+    while (cb_result == -1 && GetTickCount() - t1 < 3000) {
+        MSG pm;
+        PeekMessageA(&pm, NULL, 0, 0, PM_NOREMOVE);
+        Sleep(10);
+    }
+    got_cb = cb_result == (LRESULT)tid && cb_data == 0x1234;
+    if (!got_cb)
+        fail(146, "SendMessageCallback: the callback gets the answer");
+    /* ReplyMessage: the sender goes on before the receiver is done */
+    if (ReplyMessage(1))
+        fail(147, "ReplyMessage outside a message from another thread");
+    t0 = GetTickCount();
+    LRESULT rr = SendMessageA(tw, WM_USER + 11, 0, 0);
+    if (rr != 55 || GetTickCount() - t0 > 2000)
+        fail(147, "ReplyMessage answers the sender at once");
+    SetEvent(thr_go);
     if (!PostThreadMessageA(tid, WM_USER + 9, 0, 0) || !PostThreadMessageA(tid, WM_QUIT, 6, 0))
         fail(73, "PostThreadMessageA");
     if (WaitForSingleObject(th, 5000) != WAIT_OBJECT_0 || !GetExitCodeThread(th, &code) || code != 6 ||
@@ -590,6 +648,7 @@ static void test_threads(HINSTANCE inst, HWND mine)
         fail(74, "the windows of a thread that ended");
     CloseHandle(th);
     CloseHandle(thr_ready);
+    CloseHandle(thr_go);
 }
 
 /* The Bochs VBE registers of QEMU's VGA (index 3: bits per pixel), to see
@@ -1480,6 +1539,20 @@ static void test_gdi_metafiles(void)
     SetTextJustification(m, 0, 0);
     if (s1.cx != s0.cx + 9)
         fail(144, "SetTextJustification");
+    /* scan line calls answer with the lines there were */
+    struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } dbi = { 0 };
+    dbi.h.biSize = sizeof dbi.h;
+    dbi.h.biWidth = 8;
+    dbi.h.biHeight = 8;
+    dbi.h.biPlanes = 1;
+    dbi.h.biBitCount = 32;
+    static DWORD px[8 * 8];
+    HBITMAP small = CreateCompatibleBitmap(m, 8, 4);
+    if (SetDIBits(m, small, 6, 10, px, (BITMAPINFO *)&dbi, DIB_RGB_COLORS) != 2 ||
+        GetDIBits(m, small, 0, 8, px, (BITMAPINFO *)&dbi, DIB_RGB_COLORS) != 4 ||
+        SetDIBitsToDevice(m, 0, 0, 8, 8, 0, 0, 0, 20, px, (BITMAPINFO *)&dbi, DIB_RGB_COLORS) != 8)
+        fail(148, "SetDIBits / GetDIBits / SetDIBitsToDevice answer with the scan lines done");
+    DeleteObject(small);
     SelectObject(m, ob);
     DeleteObject(bm);
     DeleteDC(m);

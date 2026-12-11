@@ -306,20 +306,42 @@ EXPORT LRESULT WINAPI SendMessageTimeoutA(HWND h, UINT m, WPARAM wp, LPARAM lp, 
     if (r) *r = (DWORD_PTR)x;
     return TRUE;
 }
-EXPORT BOOL WINAPI SendNotifyMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp) { SendMessageA(h, m, wp, lp); return TRUE; }
+/* A window of this thread gets the message at once; one of another
+ * thread gets it when that thread next takes sent messages, and the
+ * sender does not wait (a hung or busy receiver cannot stop it).
+ * SendMessageCallback's callback gets the answer in the sending thread
+ * when it next takes messages. HWND_BROADCAST: every top-level window. */
+static BOOL send_async(HWND h, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, ULONG_PTR d)
+{
+    if (h == HWND_BROADCAST) {
+        wnd_init();
+        for (struct wnd *c = desktop->child; c; ) {
+            struct wnd *n = c->next;
+            wsend_async(c, m, wp, lp, cb, d);
+            c = n;
+        }
+        return TRUE;
+    }
+    struct wnd *w = W(h);
+    if (!w) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if (callwnd_hooks && (!w->tid || w->tid == MET()))
+        hooks_callwnd(h, m, wp, lp);
+    return wsend_async(w, m, wp, lp, cb, d);
+}
+EXPORT BOOL WINAPI SendNotifyMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp) { return send_async(h, m, wp, lp, NULL, 0); }
 EXPORT BOOL WINAPI SendMessageCallbackA(HWND h, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, ULONG_PTR d)
 {
-    LRESULT r = SendMessageA(h, m, wp, lp);
-    if (cb) cb(h, m, d, r);
-    return TRUE;
+    return send_async(h, m, wp, lp, cb, d);
 }
 EXPORT BOOL WINAPI InSendMessage(void) { return in_send > 0; }
-EXPORT BOOL WINAPI ReplyMessage(LRESULT r) { return FALSE; }
 
 /* ------------------------------------------- messages between processes */
 
 #define MAX_XMSG 32
-enum { X_FREE, X_WAIT, X_TAKEN, X_DONE };
+enum { X_FREE, X_WAIT, X_TAKEN, X_DONE, X_CALLBACK };   /* X_CALLBACK: answered, the sender's callback is due */
 static struct xmsg {
     int state;
     DWORD from, to;                 /* threads */
@@ -330,8 +352,13 @@ static struct xmsg {
     LPARAM lp;
     LRESULT r;
     LPARAM copy;                    /* lp's copy in the shared heap, or 0 */
-    int orphan;                     /* the sender has ended or gave up (frees copy) */
+    int orphan;                     /* the sender has ended, gave up or does not wait (frees copy) */
+    SENDASYNCPROC cb;               /* SendMessageCallback: called in the sender with the answer */
+    ULONG_PTR cbdata;
+    u32 seq;                        /* the order the receiver took them in (ReplyMessage) */
+    int *replied;                   /* the receiver's: ReplyMessage answered it */
 } xq[MAX_XMSG];
+static u32 xseq;
 static void yield(void);
 static void wait_for(int use_timers);
 static void show_cursor(void);
@@ -403,38 +430,118 @@ static void unmarshal(UINT m, WPARAM wp, LPARAM lp, LPARAM copy, int n)
  * sender goes on as soon as its answer is there (W98RW_Reply switches to
  * it): what this thread has left to do, such as painting, comes after. */
 static int xwaiting;                /* messages in xq nobody has taken yet */
+static int xcallbacks;              /* answers in xq for SendMessageCallback */
+static void xanswer(struct xmsg *x, LRESULT r);
 static void take_sent(void)
 {
-    if (!xwaiting)
+    if (!xwaiting && !xcallbacks)
         return;
     DWORD me = MET();
     for (int i = 0; i < MAX_XMSG; i++) {
         struct xmsg *x = &xq[i];
+        if (x->state == X_CALLBACK && x->from == me) {
+            /* our SendMessageCallback was answered */
+            SENDASYNCPROC cb = x->cb;
+            HWND h = x->h;
+            UINT m = x->m;
+            ULONG_PTR d = x->cbdata;
+            LRESULT r = x->r;
+            if (x->copy)
+                mem_free((void *)x->copy);
+            x->state = X_FREE;
+            xcallbacks--;
+            cb(h, m, d, r);
+            continue;
+        }
+        if (!xwaiting)
+            continue;
         if (x->state != X_WAIT || x->to != me)
             continue;
         x->state = X_TAKEN;
+        x->seq = ++xseq;
         xwaiting--;
+        int replied = 0;
+        x->replied = &replied;
         struct wnd *w = W(x->h);
         in_send++;
         LRESULT r = w && w->proc ? w->proc(x->h, x->m, x->wp, x->lp) : 0;
         in_send--;
-        x->r = r;
-        if (x->orphan) {
-            if (x->copy)
-                mem_free((void *)x->copy);
-            x->state = X_FREE;
-            continue;
-        }
-        x->state = X_DONE;
-        link_wait();
-        if (k32_reply)
-            k32_reply(x->from);
-        else
-            wake(x->from);
-        if (!xwaiting)
-            return;
+        if (!replied)
+            xanswer(x, r);
         i = -1;                     /* others may have come meanwhile */
     }
+}
+
+/* the receiver's answer to x: to the sender that waits, to the sender's
+ * callback, or nowhere */
+static void xanswer(struct xmsg *x, LRESULT r)
+{
+    *x->replied = 1;
+    x->r = r;
+    if (x->cb) {
+        x->state = X_CALLBACK;
+        xcallbacks++;
+        wake(x->from);
+        return;
+    }
+    if (x->orphan) {
+        if (x->copy)
+            mem_free((void *)x->copy);
+        x->state = X_FREE;
+        return;
+    }
+    x->state = X_DONE;
+    link_wait();
+    if (k32_reply)
+        k32_reply(x->from);
+    else
+        wake(x->from);
+}
+
+/* ReplyMessage: the message from another thread this one is handling
+ * (the innermost) is answered now; the sender goes on */
+EXPORT BOOL WINAPI ReplyMessage(LRESULT r)
+{
+    struct xmsg *in = NULL;
+    for (int i = 0; i < MAX_XMSG; i++)
+        if (xq[i].state == X_TAKEN && xq[i].to == MET() && !*xq[i].replied && (!in || xq[i].seq > in->seq))
+            in = &xq[i];
+    if (!in)
+        return FALSE;
+    xanswer(in, r);
+    return TRUE;
+}
+
+/* SendNotifyMessage and SendMessageCallback to a window of another
+ * thread: queued for its thread, and nobody waits for the answer (the
+ * callback, if any, gets it in this thread). 0: no free slot. */
+int xsend_async(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, ULONG_PTR d)
+{
+    struct xmsg *x = NULL;
+    for (int i = 0; i < MAX_XMSG && !x; i++)
+        if (xq[i].state == X_FREE)
+            x = &xq[i];
+    if (!x)
+        return 0;
+    int n = IS_PRIVATE(lp) ? xsize(m, wp, lp) : 0;
+    LPARAM copy = n ? marshal(m, wp, lp, n) : 0;
+    x->from = MET();
+    x->to = w->tid;
+    x->from_p = ME();
+    x->to_p = w->pid;
+    x->h = w->h;
+    x->m = m;
+    x->wp = wp;
+    x->lp = copy ? copy : lp;
+    x->r = 0;
+    x->copy = copy;
+    x->orphan = 1;
+    x->cb = cb;
+    x->cbdata = d;
+    x->state = X_WAIT;
+    xwaiting++;
+    wake(x->to);
+    return 1;
 }
 
 /* KERNEL32 calls this when a process waits elsewhere (Sleep,
@@ -452,6 +559,8 @@ static void xgive_up(struct xmsg *x)
     }
     if (x->state == X_WAIT)
         xwaiting--;
+    if (x->state == X_CALLBACK)
+        xcallbacks--;
     x->state = X_FREE;
     if (x->copy)
         mem_free((void *)x->copy);
@@ -494,6 +603,7 @@ int xsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, UINT f, UINT ms, LRESULT 
     x->r = 0;
     x->copy = copy;
     x->orphan = 0;
+    x->cb = NULL;
     x->state = X_WAIT;
     xwaiting++;
     link_wait();
@@ -2055,10 +2165,17 @@ void msg_end(DWORD pid, DWORD tid)
             if (xq[i].state == X_WAIT)
                 xwaiting--;
             xq[i].r = 0, xq[i].state = X_DONE;
-            if (xq[i].orphan)       /* its sender gave up on it: nobody waits */
+            if (xq[i].cb && !ENDED(xq[i].from_p, xq[i].from)) {
+                xq[i].state = X_CALLBACK;   /* the callback still gets its 0 */
+                xcallbacks++;
+                wake(xq[i].from);
+            } else if (xq[i].orphan) {      /* its sender gave up on it: nobody waits */
                 xgive_up(&xq[i]);
+            }
         }
         if (xq[i].state != X_FREE && ENDED(xq[i].from_p, xq[i].from)) {
+            if (xq[i].state != X_CALLBACK)
+                xq[i].cb = NULL;    /* nobody to call back */
             if (xq[i].state == X_TAKEN)
                 xq[i].orphan = 1;   /* the receiver frees it and the copy */
             else

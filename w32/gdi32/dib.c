@@ -313,8 +313,12 @@ EXPORT int WINAPI SetDIBitsToDevice(HDC h, int x, int y, DWORD w, DWORD ht, int 
     struct surf s;
     if (!d || !bits || !bmi || !surf_from_bmi(&s, bmi, bits, usage, d))
         return 0;
-    /* only scan lines start..start+lines are in bits */
+    /* only scan lines start..start+lines are in bits, and only the DIB's own */
     int full = s.h;
+    if (start >= (UINT)full)
+        return 0;
+    if (lines > (UINT)full - start)
+        lines = (UINT)full - start;
     if (bmi->bmiHeader.biHeight > 0) {
         int pitch = -s.pitch;
         s.h = (int)lines;
@@ -354,10 +358,15 @@ EXPORT int WINAPI SetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, const voi
     struct surf *b = bmp(hb), s;
     if (!b || !bits || !surf_from_bmi(&s, bmi, bits, usage, dc_get(h)))
         return 0;
+    int full = s.h;
+    /* only the DIB's own rows: the answer is how many there were */
+    if (start >= (UINT)full)
+        return 0;
+    if (lines > (UINT)full - start)
+        lines = (UINT)full - start;
     if (b->is_screen)
         cursor_hide();
     drv_sync();
-    int full = s.h;
     if (bmi->bmiHeader.biHeight > 0) {
         /* bottom-up: bits hold rows full-start-lines .. full-start-1 */
         s.h = (int)lines;
@@ -412,7 +421,11 @@ EXPORT int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void *bit
     if (b->is_screen)
         cursor_hide();
     drv_sync();
-    int full = s.h;
+    int full = s.h, copied = 0;
+    if (start >= (UINT)full)
+        return 0;
+    if (lines > (UINT)full - start)
+        lines = (UINT)full - start;
     struct surf t = s;
     t.w = imin(s.w, b->w);
     if (hd->biHeight > 0) {
@@ -420,19 +433,19 @@ EXPORT int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void *bit
         t.bits = (u8 *)bits + (t.h - 1) * (-s.pitch);
         int src_top = full - (int)start - (int)lines;
         for (int y = 0; y < (int)lines; y++)
-            if (src_top + y >= 0 && src_top + y < b->h)
+            if (src_top + y >= 0 && src_top + y < b->h && ++copied)
                 for (int x = 0; x < t.w; x++)
                     px_put(&t, x, y, b->bpp == t.bpp && b->bpp <= 8 ? px_get(b, x, src_top + y)
                                                                 : px_color(&t, px_rgb(b, px_get(b, x, src_top + y))));
     } else {
         t.h = (int)lines;
         for (int y = 0; y < (int)lines; y++)
-            if ((int)start + y < b->h)
+            if ((int)start + y < b->h && ++copied)
                 for (int x = 0; x < t.w; x++)
                     px_put(&t, x, y, b->bpp == t.bpp && b->bpp <= 8 ? px_get(b, x, (int)start + y)
                                                                 : px_color(&t, px_rgb(b, px_get(b, x, (int)start + y))));
     }
-    return (int)lines;
+    return copied;          /* the scan lines there were in the bitmap */
 }
 
 EXPORT HBITMAP WINAPI CreateDIBitmap(HDC h, const BITMAPINFOHEADER *hd, DWORD init, const void *bits, const BITMAPINFO *bmi, UINT usage)
