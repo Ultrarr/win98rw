@@ -7,12 +7,28 @@
  * shared). Atoms C000h up; integer atoms ("#123" or below C000h) are
  * their own value. Names compare without case, as documented. */
 #define GATOMS 512
-static struct { char name[64]; u16 refs; } gatoms[GATOMS];
+#define ATOM_MAX 255                /* longest name, as in Windows */
+static struct { char *name; u16 refs; } gatoms[GATOMS];
+
+/* names live in the shared heap: the tables are seen by every process */
+static char *atom_name(char *old, LPCSTR s)
+{
+    HANDLE h = W98RW_SharedHeap();
+    if (old)
+        HeapFree(h, 0, old);
+    char *n = HeapAlloc(h, 0, (u32)lstrlenA(s) + 1);
+    if (n)
+        lstrcpyA(n, s);
+    return n;
+}
 
 int k32_atom_int(LPCSTR s, ATOM *a)
 {
     if (IS_INTRESOURCE(s)) {
-        *a = (ATOM)(UINT_PTR)s;
+        /* integer atoms are 1 to BFFFh: C000h up are string atoms */
+        *a = (ATOM)((UINT_PTR)s < 0xC000 ? (UINT_PTR)s : 0);
+        if ((UINT_PTR)s >= 0xC000)
+            SETERR(ERROR_INVALID_PARAMETER);
         return 1;
     }
     if (s[0] != '#')
@@ -49,7 +65,7 @@ EXPORT ATOM WINAPI GlobalAddAtomA(LPCSTR s)
     ATOM a;
     if (k32_atom_int(s, &a))
         return a;
-    if (!s[0] || lstrlenA(s) >= (int)sizeof gatoms[0].name) {
+    if (!s[0] || lstrlenA(s) > ATOM_MAX) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return 0;
     }
@@ -60,7 +76,8 @@ EXPORT ATOM WINAPI GlobalAddAtomA(LPCSTR s)
     }
     for (i = 0; i < GATOMS; i++)
         if (!gatoms[i].refs) {
-            lstrcpynA(gatoms[i].name, s, sizeof gatoms[i].name);
+            if (!(gatoms[i].name = atom_name(gatoms[i].name, s)))
+                break;
             gatoms[i].refs = 1;
             return (ATOM)(0xC000 + i);
         }
@@ -113,7 +130,7 @@ EXPORT UINT WINAPI GlobalGetAtomNameA(ATOM a, LPSTR buf, int n)
  * entries of a process that is gone are taken again). Atoms are C000h
  * and up, as global ones; InitAtomTable's size is a hint only. */
 #define LATOMS 256
-static struct { u32 pid; u16 refs; char name[64]; } latoms[LATOMS];
+static struct { u32 pid; u16 refs; char *name; } latoms[LATOMS];
 
 static int latom_find(LPCSTR s)
 {
@@ -152,7 +169,7 @@ EXPORT ATOM WINAPI AddAtomA(LPCSTR s)
     ATOM a;
     if (k32_atom_int(s, &a))
         return a;
-    if (!s || !s[0] || lstrlenA(s) >= (int)sizeof latoms[0].name) {
+    if (!s || !s[0] || lstrlenA(s) > ATOM_MAX) {
         SETERR(ERROR_INVALID_PARAMETER);
         return 0;
     }
@@ -163,7 +180,8 @@ EXPORT ATOM WINAPI AddAtomA(LPCSTR s)
     }
     for (i = 0; i < LATOMS; i++)
         if (!latoms[i].refs || !k32_proc_alive(latoms[i].pid)) {
-            lstrcpynA(latoms[i].name, s, sizeof latoms[i].name);
+            if (!(latoms[i].name = atom_name(latoms[i].name, s)))
+                break;
             latoms[i].pid = GetCurrentProcessId();
             latoms[i].refs = 1;
             return (ATOM)(0xC000 + i);
@@ -213,5 +231,7 @@ EXPORT UINT WINAPI GetAtomNameA(ATOM a, LPSTR buf, int n)
         s = latoms[i].name;
     }
     lstrcpynA(buf, s, n);
+    if (lstrlenA(s) >= n)            /* cut: what fits is returned */
+        SETERR(ERROR_INSUFFICIENT_BUFFER);
     return (UINT)lstrlenA(buf);
 }

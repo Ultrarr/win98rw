@@ -116,11 +116,11 @@ static int screen_bpp(void)
 
 static void fill_dm(DEVMODEA *dm, int w, int h, int bpp)
 {
-    WORD size = dm->dmSize >= sizeof(DEVMODEA) - 8 ? dm->dmSize : sizeof(DEVMODEA) - 8;
-    WORD extra = dm->dmDriverExtra;
+    /* the fields up to the display frequency, whatever dmSize the caller
+     * put in (Windows writes no further and sets dmSize itself) */
+    WORD size = (WORD)__builtin_offsetof(DEVMODEA, dmICMMethod);
     memset(dm, 0, size);
     dm->dmSize = size;
-    dm->dmDriverExtra = extra;
     dm->dmSpecVersion = DM_SPECVERSION;
     strncpy_((char *)dm->dmDeviceName, "DISPLAY", sizeof dm->dmDeviceName);
     dm->dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFLAGS | DM_DISPLAYFREQUENCY;
@@ -229,10 +229,8 @@ EXPORT LONG WINAPI ChangeDisplaySettingsExA(LPCSTR dev, DEVMODEA *dm, HWND hwnd,
  * modes as the ANSI forms give them, the names widened. */
 static void dm_a2w(const DEVMODEA *a, DEVMODEW *w)
 {
-    WORD size = w->dmSize, extra = w->dmDriverExtra;
-    memset(w, 0, size >= FIELD_OFFSET(DEVMODEW, dmICMMethod) ? FIELD_OFFSET(DEVMODEW, dmICMMethod) : size);
-    w->dmSize = size;
-    w->dmDriverExtra = extra;
+    memset(w, 0, FIELD_OFFSET(DEVMODEW, dmICMMethod));
+    w->dmSize = FIELD_OFFSET(DEVMODEW, dmICMMethod);
     for (int i = 0; i < CCHDEVICENAME && a->dmDeviceName[i]; i++)
         w->dmDeviceName[i] = a->dmDeviceName[i];
     w->dmSpecVersion = a->dmSpecVersion;
@@ -247,7 +245,7 @@ static void dm_a2w(const DEVMODEA *a, DEVMODEW *w)
 EXPORT BOOL WINAPI EnumDisplaySettingsW(LPCWSTR dev, DWORD mode, DEVMODEW *dm)
 {
     DEVMODEA a;
-    if (!dm || dm->dmSize < FIELD_OFFSET(DEVMODEW, dmICMMethod))
+    if (!dm)
         return FALSE;
     memset(&a, 0, sizeof a);
     a.dmSize = sizeof a;

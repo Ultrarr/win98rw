@@ -159,6 +159,9 @@ struct proc {
     CRITICAL_SECTION loader;    /* held while modules are loaded, unloaded or told about threads */
     u8 static_load;             /* loading the program and its imports: DllMain gets a non-NULL lpReserved */
     char cwd[68];               /* its current directory, as DOS names it ("": not asked yet) */
+    /* the same as SetCurrentDirectory was given it (long names, case),
+     * which GetCurrentDirectory returns while DOS is still in lcwd_of */
+    char lcwd[MAX_PATH], lcwd_of[68];
     char path[MAX_PATH];
     u8 tls_used[TLS_SLOTS];
     u8 in_hooks;                /* running the idle hooks */
@@ -302,6 +305,7 @@ static inline struct hobj *h_get(HANDLE h, u8 type)
 LOCALCALL void snap_free(u32 i);              /* toolhelp.c: CloseHandle on a snapshot */
 LOCALCALL void mem_proc_end(struct proc *p);  /* mem.c: a process's VirtualAlloc reservations */
 LOCALCALL DWORD dos_err(u32 ax);              /* file.c: the Win32 error of a DOS error */
+LOCALCALL void file_closed(HANDLE h);         /* file.c: FILE_FLAG_DELETE_ON_CLOSE */
 EXPORT HANDLE WINAPI W98RW_SharedHeap(void);
 /* devices behind file handles (device.c) */
 static inline u32 wdm_handle(const struct hobj *o) { return 0x80000000u | (u32)o->dos << 2; }

@@ -267,6 +267,7 @@ static u32 cp_resolve(u32 cp)
     case CP_ACP: case CP_THREAD_ACP: case CP_MACCP: return acp;
     case CP_OEMCP: return oemcp;
     case CP_UTF8: return CP_UTF8;
+    case CP_UTF7: return CP_UTF7;
     }
     return cp_find(cp) ? cp : 0;
 }
@@ -283,7 +284,7 @@ EXPORT BOOL WINAPI GetCPInfo(UINT cp, LPCPINFO ci)
         return FALSE;
     }
     memset(ci, 0, sizeof *ci);
-    ci->MaxCharSize = c == CP_UTF8 ? 4 : 1;
+    ci->MaxCharSize = c == CP_UTF8 ? 4 : c == CP_UTF7 ? 5 : 1;
     ci->DefaultChar[0] = '?';
     return TRUE;
 }
@@ -310,6 +311,141 @@ static int utf8_decode(const u8 *s, int n, int *i)
     return (int)v;
 }
 
+/* UTF-7 (RFC 2152) as Windows writes and reads it. Written directly: the
+ * characters below with a 1, "+-" for '+'; a run of others is base64 after
+ * '+', ended by '-' (with the bits left over, zero filled) before the next
+ * direct character and at the end. */
+static const u8 utf7_direct[128] = {
+    1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1,
+    0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
+    0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
+};
+static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+static int b64_value(u8 c)
+{
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+}
+
+/* the output so far, or -1: the buffer is full (error set) */
+struct u7out { char *d; int dn, n; };
+static int u7_put(struct u7out *o, const char *c, int k)
+{
+    if (o->dn && o->n + k > o->dn) {
+        SETERR(ERROR_INSUFFICIENT_BUFFER);
+        return -1;
+    }
+    if (o->dn)
+        memcpy(o->d + o->n, c, (u32)k);
+    o->n += k;
+    return 0;
+}
+
+static int utf7_encode(LPCWCH s, int n, char *d, int dn)
+{
+    struct u7out o = { d, dn, 0 };
+    u32 bits = 0;
+    int nb = 0, in64 = 0;
+    for (int i = 0; i <= n; i++) {
+        u32 c = i < n ? s[i] : 0;
+        int direct = i == n || (c < 0x80 && (utf7_direct[c] || c == '+'));
+        if (in64 && direct) {           /* the last bits and '-' go together */
+            char e[2];
+            int k = 0;
+            if (nb)
+                e[k++] = b64[(bits << (6 - nb)) & 0x3F];
+            e[k++] = '-';
+            if (u7_put(&o, e, k))
+                return 0;
+            in64 = 0;
+            nb = 0;
+        }
+        if (i == n)
+            break;
+        if (c == '+') {
+            if (u7_put(&o, "+", 1) || u7_put(&o, "-", 1))
+                return 0;
+        } else if (direct) {
+            char ch = (char)c;
+            if (u7_put(&o, &ch, 1))
+                return 0;
+        } else {
+            if (!in64) {
+                if (u7_put(&o, "+", 1))
+                    return 0;
+                in64 = 1;
+                bits = 0;
+            }
+            bits = bits << 16 | c;
+            nb += 16;
+            while (nb >= 6) {
+                nb -= 6;
+                if (u7_put(&o, &b64[(bits >> nb) & 0x3F], 1))
+                    return 0;
+            }
+        }
+    }
+    return o.n;
+}
+
+/* Reading: a character that is not base64 ends a run ('-' is taken with
+ * it); an ASCII one drops the bits left over, a byte from 80h up keeps
+ * them for the next run. Bytes outside runs are their own values. */
+static int utf7_decode(const u8 *s, int n, LPWSTR d, int dn)
+{
+    int out = 0, nb = 0;
+    u32 bits = 0;
+    for (int i = 0; i < n;) {
+        u8 c = s[i++];
+        if (c == '+') {
+            if (i < n && s[i] == '-') {
+                i++;
+            } else {
+                for (; i < n; i++) {
+                    int v = b64_value(s[i]);
+                    if (v < 0) {
+                        if (s[i] == '-') {
+                            i++;
+                            nb = 0;
+                        } else if (s[i] < 0x80)
+                            nb = 0;
+                        break;
+                    }
+                    bits = bits << 6 | (u32)v;
+                    nb += 6;
+                    if (nb >= 16) {
+                        nb -= 16;
+                        if (dn) {
+                            if (out >= dn) {
+                                SETERR(ERROR_INSUFFICIENT_BUFFER);
+                                return 0;
+                            }
+                            d[out] = (WCHAR)(bits >> nb);
+                        }
+                        out++;
+                    }
+                }
+                continue;
+            }
+        }
+        if (dn) {
+            if (out >= dn) {
+                SETERR(ERROR_INSUFFICIENT_BUFFER);
+                return 0;
+            }
+            d[out] = c;
+        }
+        out++;
+    }
+    return out;
+}
+
 EXPORT int WINAPI MultiByteToWideChar(UINT cp, DWORD f, LPCCH s, int n, LPWSTR d, int dn)
 {
     u32 c = cp_resolve(cp);
@@ -321,6 +457,8 @@ EXPORT int WINAPI MultiByteToWideChar(UINT cp, DWORD f, LPCCH s, int n, LPWSTR d
         n = (int)strlen(s) + 1;
     const u8 *p = (const u8 *)s;
     int out = 0;
+    if (c == CP_UTF7)
+        return utf7_decode(p, n, d, dn);
     if (c == CP_UTF8) {
         for (int i = 0; i < n;) {
             int v = utf8_decode(p, n, &i);
@@ -365,6 +503,8 @@ EXPORT int WINAPI WideCharToMultiByte(UINT cp, DWORD f, LPCWCH s, int n, LPSTR d
     if (used)
         *used = FALSE;
     int out = 0;
+    if (c == CP_UTF7)
+        return utf7_encode(s, n, d, dn);
     if (c == CP_UTF8) {
         for (int i = 0; i < n; i++) {
             u32 v = s[i];

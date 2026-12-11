@@ -331,6 +331,7 @@ int poly_spans(const POINT *pts, const INT *counts, int npoly, int mode, int y, 
 void gdi_begin(struct dc *d);
 void gdi_line(struct dc *d, int x0, int y0, int x1, int y1, int last);
 void gdi_span(struct dc *d, int x0, int x1, int y);       /* the brush, x1 excluded */
+void gdi_vis_box(struct dc *d, int *x0, int *y0, int *x1, int *y1);   /* draw.c: what drawing can touch */
 /* curve.c */
 struct gpath;
 void path_free(struct dc *d);

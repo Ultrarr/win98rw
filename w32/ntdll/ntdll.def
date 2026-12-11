@@ -1,7 +1,54 @@
-; NTDLL.DLL: the Rtl functions Windows 98's NTDLL.DLL offers programs
+; NTDLL.DLL: the functions Windows 98's NTDLL.DLL offers programs
 LIBRARY NTDLL.DLL
 EXPORTS
+DbgBreakPoint = DbgBreakPoint@0
+DbgPrint
+DbgPrompt = DbgPrompt@12
+IoUnregisterDeviceInterface = IoUnregisterDeviceInterface@4
+NtCreateFile = NtCreateFile@44
+NtCurrentTeb = NtCurrentTeb@0
+NtGetDevnodeFromFileHandle = NtGetDevnodeFromFileHandle@8
+NtInitiatePowerAction = NtInitiatePowerAction@16
+NtPowerInformation = NtPowerInformation@20
+NtQueryPerformanceCounter = NtQueryPerformanceCounter@8
+NtRequestWakeupLatency = NtRequestWakeupLatency@4
+NtSetSystemPowerState = NtSetSystemPowerState@12
+RtlAllocateHeap = RtlAllocateHeap@12
+RtlAnsiStringToUnicodeString = RtlAnsiStringToUnicodeString@12
+RtlConvertLongToLargeInteger = RtlConvertLongToLargeInteger@4
+RtlConvertUlongToLargeInteger = RtlConvertUlongToLargeInteger@4
+RtlCreateHeap = RtlCreateHeap@24
+RtlDestroyHeap = RtlDestroyHeap@4
+RtlEnlargedIntegerMultiply = RtlEnlargedIntegerMultiply@8
+RtlEnlargedUnsignedDivide = RtlEnlargedUnsignedDivide@16
+RtlEnlargedUnsignedMultiply = RtlEnlargedUnsignedMultiply@8
+RtlExAllocateHeap = RtlExAllocateHeap@12
+RtlExFreeHeap = RtlExFreeHeap@12
+RtlExReAllocateHeap = RtlExReAllocateHeap@16
+RtlExSizeHeap = RtlExSizeHeap@12
+RtlExtendedIntegerMultiply = RtlExtendedIntegerMultiply@12
+RtlExtendedLargeIntegerDivide = RtlExtendedLargeIntegerDivide@16
+RtlExtendedMagicDivide = RtlExtendedMagicDivide@20
+RtlFreeHeap = RtlFreeHeap@12
+RtlGetHandleValueHeap = RtlGetHandleValueHeap@16
+RtlGrowHeap = RtlGrowHeap@12
+RtlImageNtHeader = RtlImageNtHeader@4
+RtlLargeIntegerAdd = RtlLargeIntegerAdd@16
+RtlLargeIntegerArithmeticShift = RtlLargeIntegerArithmeticShift@12
+RtlLargeIntegerDivide = RtlLargeIntegerDivide@20
+RtlLargeIntegerNegate = RtlLargeIntegerNegate@8
+RtlLargeIntegerShiftLeft = RtlLargeIntegerShiftLeft@12
+RtlLargeIntegerShiftRight = RtlLargeIntegerShiftRight@12
+RtlLargeIntegerSubtract = RtlLargeIntegerSubtract@16
+RtlMultiByteToUnicodeN = RtlMultiByteToUnicodeN@20
+RtlNtStatusToDosError = RtlNtStatusToDosError@4
+RtlReAllocateHeap = RtlReAllocateHeap@16
+RtlSetHandleValueHeap = RtlSetHandleValueHeap@16
+RtlSizeHeap = RtlSizeHeap@12
+RtlUnicodeStringToAnsiString = RtlUnicodeStringToAnsiString@12
+RtlUnicodeToMultiByteN = RtlUnicodeToMultiByteN@20
 RtlUnwind = KERNEL32.RtlUnwind
+RtlValidateHeap = RtlValidateHeap@12
 RtlZeroMemory = RtlZeroMemory@8
 RtlFillMemory = RtlFillMemory@12
 RtlMoveMemory = RtlMoveMemory@12

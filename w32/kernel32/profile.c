@@ -185,6 +185,8 @@ static DWORD list_names(const char *b, u32 len, const char *sec, LPSTR out, DWOR
         } else if (sec && in && l[s] && l[s] != ';') {
             for (e = s; e < n && l[e] != '='; e++)
                 ;
+            if (e == n)             /* a line without '=' is no key */
+                goto next;
             while (e > s && (l[e - 1] == ' ' || l[e - 1] == '\t'))
                 e--;
             name = l + s, nl = e - s;
@@ -202,6 +204,7 @@ static DWORD list_names(const char *b, u32 len, const char *sec, LPSTR out, DWOR
             o += nl;
             out[o++] = 0;
         }
+    next:
         i += n + 1;
     }
     out[o] = 0;
@@ -213,7 +216,9 @@ EXPORT DWORD WINAPI GetPrivateProfileStringA(LPCSTR sec, LPCSTR key, LPCSTR def,
 {
     u32 len = 0;
     int own = 0;
+    DWORD err = GetLastError();     /* reading a profile leaves it as it was */
     char *b = file ? load(file, &len, 1, &own) : 0;
+    SETERR(err);
     DWORD r;
     if (!def)
         def = "";
@@ -222,8 +227,10 @@ EXPORT DWORD WINAPI GetPrivateProfileStringA(LPCSTR sec, LPCSTR key, LPCSTR def,
             r = list_names(b, len, sec, out, size);
         else {
             r = 0;
-            if (size > 1)
+            if (size > 1 && sec)
                 out[0] = out[1] = 0;
+            else if (size)
+                out[0] = 0;         /* section names of no file: one NUL */
         }
     } else {
         const char *v = b ? ini_get(b, len, sec, key, 0) : 0;
@@ -420,9 +427,17 @@ EXPORT BOOL WINAPI WritePrivateProfileStringA(LPCSTR sec, LPCSTR key, LPCSTR val
 {
     char path[MAX_PATH], old[300], nw[600];
     u32 len = 0, outlen = 0;
-    if (!sec || !file) {
+    if (!sec && !key && !val) {
         ini_changed();          /* the flush request */
         return TRUE;
+    }
+    if (!sec || !file) {
+        SETERR(ERROR_FILE_NOT_FOUND);
+        return FALSE;
+    }
+    if (!file[0]) {
+        SETERR(ERROR_ACCESS_DENIED);
+        return FALSE;
     }
     if (!key)
         return WritePrivateProfileSectionA(sec, NULL, file);   /* deletes it */

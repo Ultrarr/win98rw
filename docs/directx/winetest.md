@@ -1,9 +1,10 @@
 # Wine's conformance tests
 
-Wine's test suite checks the DirectX DLLs against what Windows does, test
-by test. win98rw runs the tests for DirectDraw, Direct3D 1–7 (`ddraw`),
-DirectSound (`dsound`), Direct3D 8 (`d3d8`) and Direct3D 9 (`d3d9`) and
-records how far each gets, so a change that breaks something that worked
+Wine's test suite checks DLLs against what Windows does, test by test.
+win98rw runs the tests for DirectDraw, Direct3D 1–7 (`ddraw`),
+DirectSound (`dsound`), Direct3D 8 (`d3d8`), Direct3D 9 (`d3d9`) and the
+system DLLs `kernel32`, `user32`, `gdi32` and `comctl32`, and records how
+far each gets, so a change that breaks something that worked
 shows up in CI, and a change that fixes something shows up as "better".
 The tests are Wine's source code (LGPL), fetched when they are built and
 not kept in the repository; they are run as programs, so nothing of
@@ -20,7 +21,9 @@ make winetest                    # or: scripts/winetest.sh [fetch|build|run]
 
 - **fetch** downloads the test files of the Wine release it names
   (`wine-11.0`) into `build/wine/src` and checks them against
-  `tests/wine/SHA256SUMS`. A new release means new sums and new records.
+  `tests/wine/SHA256SUMS`, and clones that release's whole tree into
+  `build/wine/tree`, checked against its commit. A new release means new
+  sums, a new commit and new records.
 - **build** compiles one program per DLL with MinGW, as Wine builds its
   tests: `DDRAW_T.EXE`, `DSOUND_T.EXE`, `D3D8_T.EXE`, `D3D9_T.EXE`, each
   with all the test files of its DLL and a generated test list. MinGW's
@@ -30,7 +33,8 @@ make winetest                    # or: scripts/winetest.sh [fetch|build|run]
   string helpers and the few functions newer than Windows 98 the tests
   import (`IsWow64Process`, `CoGetApartmentType`, `_strtoi64`,
   `_strtoui64`), looked up when they are called so that the programs load
-  on Windows 98 too. Then it makes `build/wine.img`, a disk (C:) with everything
+  on Windows 98 too. The system DLLs' tests are built differently, see
+  below. Then it makes `build/wine.img`, a disk (C:) with everything
   on `test.img`, the programs, `WINETEST.EXE` and the list, whose
   `AUTOEXEC.BAT` runs `W98RW /T` and `WINETEST /T`.
 - **run** boots them in QEMU (Pentium III, 64 MiB, Sound Blaster 16, a
@@ -38,10 +42,43 @@ make winetest                    # or: scripts/winetest.sh [fetch|build|run]
   `WINETEST.REG` before the runner starts, since Direct3D 8 and 9 make no
   windowed device on an 8-bit desktop, as on Windows 98) and
   passes when the log (`build/logs/winetest.log`) has `WINETEST: PASS`. The
-  whole run takes about 15 seconds.
+  DirectX tests take about 15 seconds, the system DLLs' about 25 minutes
+  (most of it tests that run to their time limit, on Windows 98 too).
 
 CI runs `make winetest` on the 486 build after `make test`; the sources
-are cached by the hash of `SHA256SUMS`.
+and the tree are cached by the hash of `SHA256SUMS` and of the script.
+
+## The system DLLs' tests
+
+The tests of `kernel32`, `user32`, `gdi32` and `comctl32` lean on Wine's
+own headers and test framework far more than the DirectX ones, so they are
+built in Wine's tree, by Wine's build: `configure --enable-archs=i386`
+with everything the tests do not need left out (`wine_without` in the
+script), then `make` of `dlls/<dll>/tests/i386-windows/<dll>_test-stripped.exe`.
+Wine's build is given `-include tests/wine/tree.h`: with `__WINESRC__`
+defined, Wine's `winbase.h` reads the thread's last error, the process
+heap and the process and thread ids straight from the NT thread and
+process blocks, which Windows 98 does not have; `tree.h` includes those
+declarations first without it, so the calls go to KERNEL32.
+
+Each program is then linked again with Wine's own command line and two
+more objects:
+
+- `tests/wine/late.c`: the program's start (Wine's reads the NT process
+  block), and the lookup of the functions in `tests/wine/late.lst`.
+- the code `tools/winelate.py asm` makes from `tests/wine/late.lst`: the
+  functions the tests import that Windows 98 lacks. Each gets its own
+  import slot and a jump, so the program loads on Windows 98 and on
+  win98rw; the first call looks the function up, and if it is not there it
+  fails as a Windows 98 stub does (`ERROR_CALL_NOT_IMPLEMENTED`, 0) after
+  taking its arguments off the stack. `scripts/winetest.sh late
+  WIN98-EXPORTS.tsv` makes the list again from the export list of Windows
+  98's DLLs (`tools/apigap.py exports`, made locally from the reference
+  image and never kept in the repository).
+
+The programs' headers say Windows 4.0, as Windows 98 wants. They are
+`KERNEL32_T.EXE`, `USER32_T.EXE`, `GDI32_T.EXE` and `COMCTL32_T.EXE`
+(`COMCTL~1.EXE` in 8.3 names).
 
 ## The runner and the records
 
@@ -58,16 +95,20 @@ D3D8_T.EXE device nostart 300
 The record is the most failures the test may have, or how it ends today
 when it gives no count: `crash` (it ends without the summary line Wine's
 tests print, by an exception or by calling a function we do not have),
-`timeout` (still running at the limit; the runner ends it) or `nostart`
-(a DLL it needs is not there). From worst to best: nostart, timeout,
-crash, then any count of failures, fewer being better. A test passes when
+`timeout` (still running at the limit; the runner ends it), `nostart`
+(a DLL it needs is not there) or `hang`: the test stops the whole system,
+so the runner does not start it at all (a known bug to fix, never a
+record to keep). From worst to best: hang, nostart, timeout, crash, then any count of failures, fewer being better. A test passes when
 it does no worse than its record; the log says `same`, `better` or
 `WORSE` for each. When a change makes a test better, lower its record in
 the same change, so it cannot slip back unnoticed.
 
 Each test runs as a child process with its output in a file, which the
 runner copies to port E9h (QEMU's debug console), the first 200 lines of
-each test (`/A`: all of them). The summary line per test is
+each test (`/A`: all of them; `/L`: as the test writes them, for a test
+that stops the system). Of a long output (over 256 KiB) without `/A` the
+runner reads the first 200 lines and the last 16 KiB, where the summary
+is. The summary line per test is
 `WINETEST: dsound:ds3d8: 757 tests, 26 failures, 0 skipped, 100 ms (list:
 26): same`. The runner also writes `WINETEST.TXT` and, on port E9h,
 `WINETEST-LST:` lines: the results in the list's format.
@@ -81,7 +122,11 @@ raw disk image with Windows 98 installed that boots to the desktop, such as
 the reference image of [../BENCH.md](../BENCH.md#the-reference-image) after its first
 boot; the script works on a copy, puts the tests in `C:\WINETEST`, starts
 the runner from a batch file in the Start Menu's StartUp folder and stops
-QEMU at the runner's last line. Win32 programs reach port E9h on Windows 98, so the log comes out the
+QEMU at the runner's last line. After a test that times out Windows 98
+starts no more programs, so the script then boots a fresh copy and goes
+on with the tests left (also when a test stops the system: no progress
+for the test's limit and two minutes more). `WINETEST_LIST=` runs another
+list than `tests/wine/winetest.lst`. Win32 programs reach port E9h on Windows 98, so the log comes out the
 same way. This runs locally only: the Windows image is never part of the
 repository or of CI.
 
@@ -118,3 +163,30 @@ programs (`tests/wine/win98.lst`):
 | dsound | `capture`, `ds3d`, `ds3d8`, `propset` (0), `dsound` (4), `dsound8` (6) | `duplex` | |
 | d3d8 | `device` (12), `stateblock` (0), `visual` (0) | | |
 | d3d9 | | | all: DirectX 8.1 has no `D3D9.DLL` |
+
+### The system DLLs
+
+The same for the system DLLs' tests (Wine 11.0, 2026-12-11): the record
+on win98rw, then what Windows 98 gives. A count is the number of
+failures; Windows 98 fails many of Wine's tests too, since they are
+written against later Windows versions.
+
+| DLL | Test: win98rw / Windows 98 |
+|---|---|
+| kernel32 | `actctx` 0 / 0, `atom` 98306 / timeout, `change` 149 / 148, `codepage` 109 / 500, `comm` 0 / 0, `console` timeout / timeout, `debugger` timeout / crash, `directory` crash / crash, `drive` 4 / 56, `environ` 239 / 244, `fiber` 0 / crash, `file` crash / crash, `format_msg` 12 / 402, `generated` 0 / 0, `heap` crash / crash, `loader` crash / crash, `locale` timeout / timeout, `mailslot` 91 / 56, `module` crash / crash, `path` 99478 / timeout, `pipe` 0 / 0, `power` 0 / 0, `process` timeout / timeout, `profile` 183 / 181, `resource` 0 / 0, `sync` crash / crash, `thread` crash / crash, `time` 18 / 54, `timer` 4 / 5, `toolhelp` 0 / 0, `version` 67 / 66, `virtual` timeout / 1, `volume` crash / crash |
+| user32 | `broadcast` 10 / 10, `class` crash / crash, `clipboard` timeout / timeout, `combo` crash / 57, `cursoricon` crash / timeout, `dce` 60 / 11, `dde` 0 / 0, `dialog` crash / crash, `edit` timeout / timeout, `generated` 0 / 0, `input` 660 / timeout, `listbox` 436 / 120, `menu` timeout / timeout, `monitor` timeout / 110, `msg` timeout / 0, `resource` 2 / 3, `scroll` 70 / 12, `static` 36 / 45, `sysparams` 187 / 78, `text` 610 / 542, `uitools` 2 / 0, `win` crash / crash, `winstation` 0 / 0, `wsprintf` 0 / 0 |
+| gdi32 | `bitmap` crash / crash, `brush` 522 / 100, `clipping` 33 / 6, `dc` 1156 / crash, `dib` 3530 / timeout, `font` 330 / crash, `gdiobj` 11 / 4, `generated` 0 / 0, `icm` 10 / 8, `mapping` 5 / 9, `metafile` 2573 / crash, `palette` 1435 / 1048, `path` 940 / 67, `pen` 432 / 704 |
+| comctl32 | `animate` 3 / 1, `button` 3 / 3, `combo` 67 / 72, `datetime` 107 / 4, `dpa` crash / 3, `edit` 3 / 3, `header` 138 / 4, `imagelist` crash / crash, `ipaddress` 21 / 23, `listbox` 3 / 3, `listview` 906 / 37, `misc` crash / timeout, `monthcal` timeout / 3, `mru` 0 / 3, `pager` 379 / 342, `progress` 55 / 3, `propsheet` crash / crash, `rebar` 16 / 441, `static` 3 / 3, `status` 66 / 23, `subclass` 0 / 62, `syslink` 3 / 3, `tab` 3066 / 1460, `taskdialog` 3 / 3, `toolbar` 635 / 31, `tooltips` 88 / 30, `trackbar` 66 / 3, `treeview` crash / crash, `updown` 45 / 3 |
+
+Where win98rw does worse than Windows 98, by theme (the next fixes):
+
+- USER32: scroll bars (`EnableScrollBar`, `GetScrollBarInfo`, the bars
+  showing and hiding with their range), messages (`msg` runs to its
+  limit), `monitor`, `listbox`, `dce`, `sysparams` (frame metrics a pixel
+  off), the `combo` crash.
+- GDI32: `brush` (pattern brushes from `DIB_PAL_COLORS` bits), `clipping`,
+  `path`, `palette`, `gdiobj`.
+- COMCTL32: `tab`, `listview`, `toolbar`, `header`, `datetime`,
+  `progress`, `trackbar`, `updown`, `status`, `tooltips`; `monthcal` runs
+  to its limit, `dpa` crashes.
+- KERNEL32: `mailslot`, the `debugger` test runs to its limit.

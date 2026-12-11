@@ -475,6 +475,16 @@ EXPORT BOOL WINAPI PolyPolyline(HDC h, const POINT *p, const DWORD *c, DWORD n)
 
 /* --------------------------------------------------------------- shapes */
 
+/* the rows [*y0, *y1) and columns [*x0, *x1) drawing can touch: shapes
+ * walk only those, so a shape far larger than the surface (coordinates
+ * from a mapping mode or a metafile) costs no more than one that fits */
+void gdi_vis_box(struct dc *d, int *x0, int *y0, int *x1, int *y1)
+{
+    RECT b;
+    rl_box(&d->eff, &b);
+    *x0 = b.left; *y0 = b.top; *x1 = b.right; *y1 = b.bottom;
+}
+
 static void fill_with_brush(struct dc *d, int x0, int x1, int y)
 {
     struct gobj *o = obj_get(d->brush, O_BRUSH);
@@ -505,13 +515,15 @@ EXPORT BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
     RECT q;
     lrect(d, &q, l, t, r, b);
     int L = q.left, T = q.top, R = q.right, B = q.bottom;
+    int vx0, vy0, vx1, vy1;
+    gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
     struct pen *p = cur_pen(d);
     if (!p || p->style == PS_NULL) {
-        for (int y = T; y < B - 1; y++)
+        for (int y = imax(T, vy0); y < imin(B - 1, vy1); y++)
             fill_with_brush(d, L, R - 1, y);
         return TRUE;
     }
-    for (int y = T + 1; y < B - 1; y++)
+    for (int y = imax(T + 1, vy0); y < imin(B - 1, vy1); y++)
         fill_with_brush(d, L + 1, R - 1, y);
     line(d, L, T, R - 1, T, 0);
     line(d, R - 1, T, R - 1, B - 1, 0);
@@ -555,7 +567,9 @@ EXPORT BOOL WINAPI Ellipse(HDC h, int l, int t, int r, int b)
     int pen = p && p->style != PS_NULL;
     u32 v = pen ? px_color(d->s, p->color) : 0;
     int prev_l = -1, prev_r = -1;
-    for (int y = T; y <= B; y++) {
+    int vx0, vy0, vx1, vy1;
+    gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
+    for (int y = imax(T, vy0 - 1); y <= imin(B, vy1); y++) {
         int dy2 = 2 * y - cy2;                  /* doubled distance from the centre */
         u32 q = (u32)b2 * (u32)b2 > (u32)(dy2 * dy2) ? (u32)b2 * (u32)b2 - (u32)(dy2 * dy2) : 0;
         int hw2 = b2 ? (int)((u64)a2 * (u32)isqrt(q) / (u32)b2) : a2;   /* doubled half width */
@@ -563,10 +577,10 @@ EXPORT BOOL WINAPI Ellipse(HDC h, int l, int t, int r, int b)
         fill_with_brush(d, xl + pen, xr + 1 - pen, y);
         if (pen) {
             int fl = prev_l < 0 ? xl : imin(xl, prev_l), fr = prev_r < 0 ? xr : imax(xr, prev_r);
-            for (int x = imin(xl, fl); x <= xl; x++) plot(d, x, y, v);
-            for (int x = xr; x <= imax(xr, fr); x++) plot(d, x, y, v);
+            for (int x = imax(imin(xl, fl), vx0 - 1); x <= imin(xl, vx1); x++) plot(d, x, y, v);
+            for (int x = imax(xr, vx0 - 1); x <= imin(imax(xr, fr), vx1); x++) plot(d, x, y, v);
             if (y == T || y == B)
-                for (int x = xl; x <= xr; x++) plot(d, x, y, v);
+                for (int x = imax(xl, vx0 - 1); x <= imin(xr, vx1); x++) plot(d, x, y, v);
         }
         prev_l = xl; prev_r = xr;
     }

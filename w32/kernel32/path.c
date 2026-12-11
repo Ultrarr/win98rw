@@ -47,6 +47,8 @@ EXPORT BOOL WINAPI CreateDirectoryA(LPCSTR n, LPSECURITY_ATTRIBUTES sa)
 EXPORT BOOL WINAPI RemoveDirectoryA(LPCSTR n) { return path_op(4, 0x3A00, n); }
 EXPORT BOOL WINAPI SetCurrentDirectoryA(LPCSTR n)
 {
+    char full[MAX_PATH];
+    DWORD fl = n ? GetFullPathNameA(n, sizeof full, full, NULL) : 0;
     if (!path_call(0x3B00, n))
         return FALSE;
     if (n[0] && n[1] == ':') {      /* the drive too, as in Win32 */
@@ -56,6 +58,13 @@ EXPORT BOOL WINAPI SetCurrentDirectoryA(LPCSTR n)
         dos(&r);
     }
     cwd_read(cur);                  /* this process's directory from now on */
+    cur->lcwd[0] = 0;
+    if (fl && fl < sizeof full) {   /* GetCurrentDirectory gives it back as it was named */
+        if (fl > 3 && full[fl - 1] == '\\')
+            full[fl - 1] = 0;
+        strcpy_(cur->lcwd, full);
+        strcpy_(cur->lcwd_of, cur->cwd);
+    }
     return TRUE;
 }
 
@@ -152,45 +161,144 @@ EXPORT BOOL WINAPI MoveFileExA(LPCSTR from, LPCSTR to, DWORD flags)
     return FALSE;
 }
 
-EXPORT DWORD WINAPI GetCurrentDirectoryA(DWORD n, LPSTR buf)
+/* the current directory of drive d (1 = A:, 0 = the current drive) into
+ * out, MAX_PATH bytes, as "X:\\dir"; 0 if DOS has none */
+static u32 cwd_of(u32 d, char *out)
 {
     struct rm r = { 0 };
-    r.eax = 0x1900;
-    dos(&r);
-    char d = (char)('A' + (r.eax & 0xFF));
-    r.eax = 0x4700; r.edx = 0; r.esi = xb_off(xb + 3);
+    if (!d) {
+        r.eax = 0x1900;
+        dos(&r);
+        d = (r.eax & 0xFF) + 1;
+    }
+    r.eax = 0x4700; r.edx = d; r.esi = xb_off(xb + 3);
     if (dos(&r))
         return 0;
-    xb[0] = (u8)d; xb[1] = ':'; xb[2] = '\\';
+    xb[0] = (u8)('A' + d - 1); xb[1] = ':'; xb[2] = '\\';
+    if (cur->lcwd[0] && !stricmp_((char *)xb, cur->lcwd_of)) {
+        strcpy_(out, cur->lcwd);    /* where SetCurrentDirectory was told */
+        return strlen(out);
+    }
     nls_name_from_dos((char *)xb);
     u32 l = strlen((char *)xb);
-    if (l + 1 > n)
-        return l + 1;
-    memcpy(buf, xb, l + 1);
+    if (l >= MAX_PATH)
+        return 0;
+    memcpy(out, xb, l + 1);
     return l;
 }
 
-EXPORT DWORD WINAPI GetFullPathNameA(LPCSTR name, DWORD n, LPSTR buf, LPSTR *file)
+EXPORT DWORD WINAPI GetCurrentDirectoryA(DWORD n, LPSTR buf)
 {
-    if (!name || !xb_put_name(name, 0))
+    char d[MAX_PATH];
+    u32 l = cwd_of(0, d);
+    if (!l)
         return 0;
-    struct rm r = { 0 };
-    r.eax = 0x6000; r.esi = xb_off(xb); r.edi = xb_off(xb + 512);
-    if (dos(&r)) {
-        SETERR(dos_err(r.eax));
-        return 0;
-    }
-    char *p = (char *)xb + 512;
-    nls_name_from_dos(p);
-    u32 l = strlen(p);
     if (l + 1 > n)
         return l + 1;
-    memcpy(buf, p, l + 1);
+    memcpy(buf, d, l + 1);
+    return l;
+}
+
+/* As in Windows, from the name alone: the current directory of the drive
+ * in front of a relative name, then "." and ".." taken out. The file
+ * system is not asked, so long names stay long and case stays as given. */
+EXPORT DWORD WINAPI GetFullPathNameA(LPCSTR name, DWORD n, LPSTR buf, LPSTR *file)
+{
+    char t[MAX_PATH * 2 + 4];
+    u32 root, l;                    /* t[0, root): what ".." does not go above */
+    if (!name || !name[0]) {
+        SETERR(ERROR_INVALID_NAME);
+        return 0;
+    }
+    int sl0 = name[0] == '\\' || name[0] == '/';
+    const char *rest;
+    if (sl0 && (name[1] == '\\' || name[1] == '/')) {
+        /* \\server\share or \\.\device: up to the share is the root */
+        const char *q = name + 2;
+        int parts = 0;
+        l = 0;
+        t[l++] = '\\'; t[l++] = '\\';
+        while (*q && parts < 2 && l < MAX_PATH) {
+            if (*q == '\\' || *q == '/') {
+                if (++parts == 2)
+                    break;
+                t[l++] = '\\';
+            } else
+                t[l++] = *q;
+            q++;
+        }
+        root = l;
+        rest = q;
+    } else if (name[0] && name[1] == ':') {
+        char c = (char)(name[0] & ~0x20);
+        if (name[2] == '\\' || name[2] == '/') {
+            t[0] = c; t[1] = ':';
+            l = 2;
+            rest = name + 2;
+        } else {                    /* X:name: from X:'s own directory */
+            l = (c >= 'A' && c <= 'Z') ? cwd_of((u32)(c - 'A' + 1), t) : 0;
+            if (!l) {
+                t[0] = c; t[1] = ':';
+                l = 2;
+            }
+            rest = name + 2;
+        }
+        root = 2;
+    } else {
+        l = cwd_of(0, t);
+        if (!l) {
+            SETERR(ERROR_INVALID_NAME);
+            return 0;
+        }
+        root = 2;
+        if (sl0)
+            l = 2;                  /* \name: the current drive's root */
+        rest = name;
+    }
+    /* t[root, l) is "\\a\\b" or empty; add rest's parts */
+    if (l > root && t[l - 1] == '\\')
+        l--;
+    const char *q = rest;
+    while (*q) {
+        while (*q == '\\' || *q == '/')
+            q++;
+        const char *e = q;
+        while (*e && *e != '\\' && *e != '/')
+            e++;
+        u32 k = (u32)(e - q);
+        if (!k)
+            break;
+        if (k == 1 && q[0] == '.') {
+            /* nothing */
+        } else if (k == 2 && q[0] == '.' && q[1] == '.') {
+            while (l > root && t[l - 1] != '\\')
+                l--;
+            if (l > root)
+                l--;
+        } else {
+            if (l + 1 + k >= sizeof t - 2) {
+                SETERR(ERROR_FILENAME_EXCED_RANGE);
+                return 0;
+            }
+            t[l++] = '\\';
+            memcpy(t + l, q, k);
+            l += k;
+        }
+        q = e;
+    }
+    int dir = l == root || (q > name && (q[-1] == '\\' || q[-1] == '/'));
+    if (dir)
+        t[l++] = '\\';
+    t[l] = 0;
+    if (l + 1 > n)
+        return l + 1;
+    memcpy(buf, t, l + 1);
     if (file) {
-        *file = buf;
-        for (char *q = buf; *q; q++)
-            if (*q == '\\')
-                *file = q + 1;
+        *file = NULL;
+        if (!dir)
+            for (char *c = buf; *c; c++)
+                if (*c == '\\')
+                    *file = c + 1;
     }
     return l;
 }
@@ -633,6 +741,11 @@ EXPORT UINT WINAPI GetTempFileNameA(LPCSTR path, LPCSTR prefix, UINT unique, LPS
         SETERR(ERROR_BUFFER_OVERFLOW);
         return 0;
     }
+    DWORD at = GetFileAttributesA(path);
+    if (at == INVALID_FILE_ATTRIBUTES || !(at & FILE_ATTRIBUTE_DIRECTORY)) {
+        SETERR(ERROR_PATH_NOT_FOUND);   /* as Windows 98, also with a number given */
+        return 0;
+    }
     memcpy(b, path, n);
     if (n && b[n - 1] != '\\' && b[n - 1] != ':')
         b[n++] = '\\';
@@ -713,23 +826,95 @@ EXPORT UINT WINAPI GetDriveTypeW(LPCWSTR root)
     return GetDriveTypeA(root ? b : NULL);
 }
 
-/* our file system has only 8.3 names: the short name is the name */
-EXPORT DWORD WINAPI GetShortPathNameA(LPCSTR in, LPSTR out, DWORD n)
+/* GetShortPathName and GetLongPathName: each part of the name looked up
+ * as it is (FindFirstFile has both names), what comes before the first
+ * part ("C:\\", "..\\", "\\\\server\\share\\") kept as written; "/" becomes "\\" */
+static DWORD path_names(LPCSTR in, LPSTR out, DWORD n, int lng)
 {
     if (!in) {
         SETERR(ERROR_INVALID_PARAMETER);
         return 0;
     }
-    if (GetFileAttributesA(in) == INVALID_FILE_ATTRIBUTES)
+    if (!in[0]) {
+        SETERR(ERROR_PATH_NOT_FOUND);
         return 0;
-    u32 len = strlen(in);
-    if (n <= len)
-        return len + 1;
-    memmove(out, in, len + 1);
-    return len;
+    }
+    char t[MAX_PATH * 2];
+    u32 l = 0;
+    const char *q = in;
+    if ((q[0] == '\\' || q[0] == '/') && (q[1] == '\\' || q[1] == '/')) {
+        int parts = 0;
+        t[l++] = '\\'; t[l++] = '\\';
+        q += 2;
+        while (*q && parts < 2) {
+            if (*q == '\\' || *q == '/') {
+                parts++;
+                t[l++] = '\\';
+            } else
+                t[l++] = *q;
+            q++;
+        }
+    } else if (q[0] && q[1] == ':') {
+        t[l++] = q[0];
+        t[l++] = ':';
+        q += 2;
+    }
+    while (*q) {
+        if (*q == '\\' || *q == '/') {
+            t[l++] = '\\';
+            q++;
+            continue;
+        }
+        const char *e = q;
+        while (*e && *e != '\\' && *e != '/')
+            e++;
+        u32 k = (u32)(e - q);
+        if (l + k + 2 >= MAX_PATH) {
+            SETERR(ERROR_FILENAME_EXCED_RANGE);
+            return 0;
+        }
+        memcpy(t + l, q, k);
+        t[l + k] = 0;
+        int dots = (k == 1 && q[0] == '.') || (k == 2 && q[0] == '.' && q[1] == '.');
+        if (!dots) {
+            for (u32 i = 0; i < k; i++)
+                if (q[i] == '*' || q[i] == '?') {
+                    SETERR(ERROR_INVALID_NAME);
+                    return 0;
+                }
+            WIN32_FIND_DATAA fd;
+            HANDLE h = FindFirstFileA(t, &fd);
+            if (h == INVALID_HANDLE_VALUE) {
+                const char *m = e;      /* a part follows: its directory is missing */
+                while (*m == '\\' || *m == '/')
+                    m++;
+                SETERR(*m ? ERROR_PATH_NOT_FOUND : ERROR_FILE_NOT_FOUND);
+                return 0;
+            }
+            FindClose(h);
+            const char *nm = lng || !fd.cAlternateFileName[0] ? fd.cFileName : fd.cAlternateFileName;
+            k = strlen(nm);
+            if (l + k + 2 >= sizeof t) {
+                SETERR(ERROR_FILENAME_EXCED_RANGE);
+                return 0;
+            }
+            memcpy(t + l, nm, k);
+        }
+        l += k;
+        q = e;
+    }
+    t[l] = 0;
+    /* the name must be there, even when it is only a root or "." */
+    if (GetFileAttributesA(t) == INVALID_FILE_ATTRIBUTES)
+        return 0;
+    if (!out || n <= l)
+        return l + 1;
+    memcpy(out, t, l + 1);
+    return l;
 }
 
-EXPORT DWORD WINAPI GetLongPathNameA(LPCSTR in, LPSTR out, DWORD n) { return GetShortPathNameA(in, out, n); }
+EXPORT DWORD WINAPI GetShortPathNameA(LPCSTR in, LPSTR out, DWORD n) { return path_names(in, out, n, 0); }
+EXPORT DWORD WINAPI GetLongPathNameA(LPCSTR in, LPSTR out, DWORD n) { return path_names(in, out, n, 1); }
 
 /* there are no wide-character names to find */
 EXPORT BOOL WINAPI FindNextFileW(HANDLE h, LPWIN32_FIND_DATAW fd)

@@ -452,6 +452,18 @@ static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             } else
                 s->image = LoadBitmapA(inst, name);
         }
+        /* an etched line is its border alone: no client height (width) */
+        if (t == SS_ETCHEDHORZ || t == SS_ETCHEDVERT) {
+            RECT wr, cr;
+            GetWindowRect(h, &wr);
+            GetClientRect(h, &cr);
+            int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
+            if (t == SS_ETCHEDHORZ)
+                wh -= cr.bottom;
+            else
+                ww -= cr.right;
+            SetWindowPos(h, NULL, 0, 0, ww, wh, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
         return 0;
     }
     case WM_NCDESTROY:
@@ -468,6 +480,8 @@ static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         RECT r;
         GetClientRect(h, &r);
         int t = (int)(w->style & SS_TYPEMASK);
+        /* the parent's WM_CTLCOLORSTATIC sees the control clipped to itself */
+        IntersectClipRect(dc, r.left, r.top, r.right, r.bottom);
         HFONT of = SelectObject(dc, ctl_font(s->font));
         if (w->style & SS_SUNKEN) {
             draw_edge(dc, &r, BDR_SUNKENOUTER, BF_RECT | BF_ADJUST);
@@ -483,7 +497,12 @@ static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         case SS_ETCHEDVERT: r.right = r.left + 2; draw_edge(dc, &r, EDGE_ETCHED, BF_LEFT | BF_RIGHT); break;
         case SS_ETCHEDFRAME: draw_edge(dc, &r, EDGE_ETCHED, BF_RECT); break;
         case SS_ICON: case SS_BITMAP: case SS_ENHMETAFILE: {
-            FillRect(dc, &r, ctl_color(w, dc, WM_CTLCOLORSTATIC));
+            /* a bitmap covers its place: the brush only around a centred one */
+            HBRUSH bg = ctl_color(w, dc, WM_CTLCOLORSTATIC);
+            if (t != SS_BITMAP || !s->image || (w->style & SS_CENTERIMAGE))
+                FillRect(dc, &r, bg);
+            if (t == SS_ENHMETAFILE && s->image)
+                PlayEnhMetaFile(dc, s->image, &r);
             BITMAP bm;
             if (t == SS_ICON && s->image)
                 DrawIconEx(dc, 0, 0, s->image, 0, 0, 0, NULL, DI_NORMAL | DI_DEFAULTSIZE);
@@ -551,13 +570,27 @@ static LRESULT WINAPI static_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             notify_parent(w, STN_DBLCLK);
         return 0;
     case STM_SETICON: case STM_SETIMAGE: {
+        /* only an image of the control's own kind, drawn at once */
+        int t = (int)(w->style & SS_TYPEMASK);
+        UINT kind = m == STM_SETICON ? IMAGE_ICON : (UINT)wp;
+        int fits = t == SS_ICON ? kind == IMAGE_ICON || kind == IMAGE_CURSOR :
+                   t == SS_BITMAP ? kind == IMAGE_BITMAP : t == SS_ENHMETAFILE && kind == IMAGE_ENHMETAFILE;
+        if (!fits)
+            return 0;
         HANDLE o = s->image;
         s->image = m == STM_SETICON ? (HANDLE)wp : (HANDLE)lp;
-        InvalidateRect(h, NULL, FALSE);
+        InvalidateRect(h, NULL, TRUE);
+        UpdateWindow(h);
         return (LRESULT)o;
     }
-    case STM_GETICON: case STM_GETIMAGE:
-        return (LRESULT)s->image;
+    case STM_GETICON:
+        return (w->style & SS_TYPEMASK) == SS_ICON ? (LRESULT)s->image : 0;
+    case STM_GETIMAGE: {
+        int t = (int)(w->style & SS_TYPEMASK);
+        int fits = t == SS_ICON ? wp == IMAGE_ICON || wp == IMAGE_CURSOR :
+                   t == SS_BITMAP ? wp == IMAGE_BITMAP : t == SS_ENHMETAFILE && wp == IMAGE_ENHMETAFILE;
+        return fits ? (LRESULT)s->image : 0;
+    }
     }
     return DefWindowProcA(h, m, wp, lp);
 }

@@ -36,9 +36,9 @@ int poly_spans(const POINT *pts, const INT *counts, int npoly, int mode, int y, 
             if (y < y0 || y >= y1)
                 continue;
             /* x at y + 0.5, rounded */
-            int num = (2 * y + 1 - 2 * a.y) * (b.x - a.x);
-            int den = 2 * (b.y - a.y);
-            int x = a.x + (num + (num >= 0 ? den / 2 : -den / 2)) / den;
+            long long num = (2LL * y + 1 - 2LL * a.y) * ((long long)b.x - a.x);
+            long long den = 2LL * ((long long)b.y - a.y);
+            int x = (int)(a.x + (num + (num >= 0 ? den / 2 : -den / 2)) / den);
             if (n < MAXX) {
                 xc[n] = x;
                 dir[n] = up ? 1 : -1;
@@ -84,6 +84,19 @@ EXPORT HRGN WINAPI CreatePolyPolygonRgn(const POINT *pts, const INT *counts, int
             return NULL;
         total += counts[k];
     }
+    /* Windows 98 keeps region coordinates in 16 bits: points beyond are
+     * taken at the edge of that range */
+    POINT *own = NULL;
+    for (int i = 0; i < total && !own; i++)
+        if (pts[i].x < -0x8000 || pts[i].x > 0x7FFF || pts[i].y < -0x8000 || pts[i].y > 0x7FFF) {
+            if (!(own = mem_alloc_raw((unsigned)total * sizeof *own)))
+                return NULL;
+            for (int j = 0; j < total; j++) {
+                own[j].x = imax(-0x8000, imin(0x7FFF, pts[j].x));
+                own[j].y = imax(-0x8000, imin(0x7FFF, pts[j].y));
+            }
+            pts = own;
+        }
     for (int i = 0; i < total; i++) {
         top = imin(top, pts[i].y);
         bottom = imax(bottom, pts[i].y);
@@ -108,6 +121,7 @@ EXPORT HRGN WINAPI CreatePolyPolygonRgn(const POINT *pts, const INT *counts, int
             band = y;
         }
     }
+    mem_free(own);
     return rgn_from_rl(&l);
 }
 

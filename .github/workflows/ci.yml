@@ -112,15 +112,18 @@ jobs:
       - name: Build and boot-test in QEMU
         run: docker run --rm -v "$PWD:/src" -w /src -e "TEST_GROUPS=${{ matrix.tests }}" win98rw-tools make CPU=${{ matrix.cpu }} test
 
-      # Wine's conformance tests for DirectX (docs/directx/winetest.md), on
-      # the 486 build (the sources of the pinned Wine release are cached),
+      # Wine's conformance tests for DirectX and the system DLLs
+      # (docs/directx/winetest.md), on the 486 build (the sources and the
+      # tree of the pinned Wine release are cached),
       # and the call logger is built (docs/directx/dxlog.md).
       - name: Cache Wine test sources
         if: matrix.wine
         uses: actions/cache@v4
         with:
-          path: build/wine/src
-          key: wine-tests-${{ hashFiles('tests/wine/SHA256SUMS') }}
+          path: |
+            build/wine/src
+            build/wine/tree
+          key: wine-tests-${{ hashFiles('tests/wine/SHA256SUMS', 'scripts/winetest.sh') }}
 
       - name: Wine conformance tests
         if: matrix.wine

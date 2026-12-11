@@ -35,6 +35,25 @@ static u32 va_block(u32 a, u32 len, DWORD type, u32 *h)
     return (type & MEM_COMMIT) ? dpmi_alloc(a, len, h) : dpmi_reserve(a, len, h);
 }
 
+/* a block at a, or anywhere on a 64 KiB boundary. Windows starts every
+ * reservation (and every heap) there, and programs' own heaps count on it
+ * (Windows Installer's MSI.DLL finds a block's header by masking an
+ * address): when the host's block is not aligned, take one 60 KiB larger
+ * to learn where a free aligned range is, then that range */
+static u32 va_aligned(u32 a, u32 len, DWORD type, u32 *h)
+{
+    u32 b = va_block(a, len, type, h);
+    if (b & 0xFFFF) {
+        dpmi_free(*h);
+        b = va_block(0, len + 0xF000, 0, h);
+        if (b) {
+            dpmi_free(*h);
+            b = va_block((b + 0xFFFF) & ~0xFFFFu, len, type, h);
+        }
+    }
+    return b;
+}
+
 EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD prot)
 {
     (void)prot;
@@ -78,20 +97,7 @@ EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD pr
     /* a reservation alone takes address space; its pages get memory as
      * they are committed (they can be touched before that, as before, but
      * only committed ones are sure to find memory) */
-    u32 h, b = va_block(a, len, type, &h);
-    if (b & 0xFFFF) {
-        /* Windows starts every reservation on a 64 KiB boundary, and
-         * programs' own heaps count on it (Windows Installer's MSI.DLL
-         * finds a block's header by masking an address): take a block
-         * 60 KiB larger to learn where a free aligned range is, then
-         * that range */
-        dpmi_free(h);
-        b = va_block(0, len + 0xF000, 0, &h);
-        if (b) {
-            dpmi_free(h);
-            b = va_block((b + 0xFFFF) & ~0xFFFFu, len, type, &h);
-        }
-    }
+    u32 h, b = va_aligned(a, len, type, &h);
     if (!b) {
         SETERR(a ? ERROR_INVALID_ADDRESS : ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
@@ -242,7 +248,8 @@ static struct heap *heap_of(HANDLE h)
 EXPORT HANDLE WINAPI HeapCreate(DWORD flags, SIZE_T init, SIZE_T max)
 {
     (void)init; (void)max;
-    u32 h, a = heap_mem(flags, 0x1000, &h, 0);
+    /* a private heap starts on a 64 KiB boundary, as in Windows */
+    u32 h, a = (flags & HEAP_SHARED_) ? heap_mem(flags, 0x1000, &h, 0) : va_aligned(0, 0x1000, MEM_COMMIT, &h);
     if (!a) {
         SETERR(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
@@ -541,8 +548,10 @@ EXPORT SIZE_T WINAPI HeapSize(HANDLE h, DWORD flags, LPCVOID p)
 
 EXPORT LPVOID WINAPI HeapReAlloc(HANDLE h, DWORD flags, LPVOID p, SIZE_T n)
 {
-    if (!p)
-        return HeapAlloc(h, flags, n);
+    if (!p) {                       /* Windows does not allocate here */
+        SETERR(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
     struct blk *b = blk_of(p);
     u32 old = b->used;
 #ifdef K32_HEAPCHECK

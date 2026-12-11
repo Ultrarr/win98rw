@@ -147,9 +147,11 @@ static void sync_shape(void)
     int10(0x0100, 0, start << 8 | end, 0);
 }
 
+/* the cells of a buffer off screen: in the shared heap, as the console and
+ * its buffers are the same for every process */
 static u16 *heap_cells(u32 n, u16 attr)
 {
-    u16 *p = HeapAlloc(GetProcessHeap(), 0, n * 2 + 2);
+    u16 *p = HeapAlloc(W98RW_SharedHeap(), 0, n * 2 + 2);
     if (p)
         for (u32 i = 0; i < n; i++)
             p[i] = (u16)(attr << 8 | ' ');
@@ -189,7 +191,7 @@ static void sb_show(int i, int on)
         for (u32 y = 0; y < vid_h; y++)
             for (u32 x = 0; x < vid_w; x++)
                 vid[y * vid_w + x] = x < b->w && y < b->h ? b->mem[y * b->w + x] : (u16)(b->attr << 8 | ' ');
-        HeapFree(GetProcessHeap(), 0, b->mem);
+        HeapFree(W98RW_SharedHeap(), 0, b->mem);
         b->mem = vid;
         b->w = vid_w;
         b->h = vid_h;
@@ -415,9 +417,11 @@ static void pump(void)
     }
 }
 
+/* waiting for input: other threads and processes run meanwhile (a
+ * console program that waits for a key does not stop the system) */
 static void idle(void)
 {
-    __asm__ volatile("int $0x2f" :: "a"(0x1680) : "memory", "cc");
+    k32_wait(50, 1);
 }
 
 /* The next key-down character from the queue (waiting for it); key-ups and
@@ -723,7 +727,7 @@ EXPORT BOOL WINAPI SetConsoleScreenBufferSize(HANDLE h, COORD size)
             m[y * 80 + x] = *cell(b, x, y);
     int on = b->onscreen;
     if (!on)
-        HeapFree(GetProcessHeap(), 0, b->mem);
+        HeapFree(W98RW_SharedHeap(), 0, b->mem);
     b->mem = m;
     b->onscreen = 0;
     b->w = 80;
