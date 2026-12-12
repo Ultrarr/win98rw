@@ -44,10 +44,12 @@ struct wnd {
     int nprops, cprops;
     void *ctl;                      /* built-in control data */
     int iconic;
+    int need_size;                  /* overlapped: WM_SIZE, WM_MOVE wait for the first ShowWindow */
     int shell;                      /* announced to the shell hook (taskbar) */
     SCROLLINFO sbi[2];              /* SB_HORZ, SB_VERT (a SCROLLBAR control uses [0]) */
     unsigned char sbflags[2];       /* ESB_DISABLE_* of each bar */
     unsigned char sbmade;           /* the window bars' info exists (the first Set*, as Windows 98) */
+    void *mdi;                      /* an MDI client's state (mdi.c), not in its extra bytes */
     DWORD pid;                      /* the process that made it (desktop: 0) */
     DWORD tid;                      /* its thread: gets its messages (desktop: 0) */
     HICON icon[2];                  /* WM_SETICON: ICON_SMALL, ICON_BIG */
@@ -113,6 +115,8 @@ void msg_end(DWORD pid, DWORD tid);   /* a process (tid 0) or a thread ends */
 
 /* messages and input (msg.c) */
 int post(HWND h, UINT m, WPARAM wp, LPARAM lp);   /* 0: the queue is full */
+void qs_mark(DWORD tid, UINT bits);
+int *hook_depth_of_thread(void);         /* msg.c: nesting of hook calls */      /* msg.c: GetQueueStatus' new bits */
 void wake(DWORD tid);                   /* msg.c: thread tid (0: all) waits no more */
 void input_poll(void);
 void pointer_recheck(void);                     /* msg.c: windows under the pointer changed */

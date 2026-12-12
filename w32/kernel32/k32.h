@@ -214,6 +214,7 @@ struct thread {
     u32 exc_sp[5];              /* where each of them is dispatched */
     u16 fs;                     /* TEB selector */
     u8 waiting;                 /* in k32_wait: the kernel runs it only when woken */
+    u8 sleeping;                /* in Sleep: takes only other processes' sent messages */
     u8 obj_wait;                /* blocked in WaitForMultipleObjects (obj_wake) */
     u32 alive_ms;               /* when it last looked for messages (W98RW_ThreadAlive) */
     u32 stack_h;                /* its own stack (CreateThread), freed when it ends */

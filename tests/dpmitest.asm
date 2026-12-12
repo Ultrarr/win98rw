@@ -644,7 +644,9 @@ pm32:
 
         ; 23: a DOS VM's DPMI memory has a limit (half the RAM: 16 MiB with
         ; 32 MiB, 32 MiB with 64 MiB): 1 MiB blocks until the host refuses, then the
-        ; machine still has memory, as System Shock wants
+        ; machine still has memory, as System Shock wants. The limit is also
+        ; at most the free memory less 4 MiB: on the 20 MB 486 that is about
+        ; 8 MiB and moves with what the earlier tests left, so 4 is the floor
         xor     ebp, ebp
 .a23:   mov     ax, 0501h
         mov     bx, 10h
@@ -674,7 +676,7 @@ pm32:
         jmp     .r23
 .c23:   cmp     dword [n23], 64
         jae     .f23
-        cmp     dword [n23], 8
+        cmp     dword [n23], 4
         jb      .f23
         cmp     dword [meminfo], 100000h
         jb      .f23
@@ -874,7 +876,16 @@ pm32:
 .f22:   mov     al, 22
         mov     esi, msg_f22
         jmp     fail32
-.f23:   mov     al, 23
+.f23:   mov     eax, [n23]              ; what it got, for the log
+        mov     edi, d23a + 5
+        call    dec32
+        mov     eax, [meminfo]
+        shr     eax, 10
+        mov     edi, d23b + 7
+        call    dec32
+        mov     esi, msg_d23
+        call    print32
+        mov     al, 23
         mov     esi, msg_f23
         jmp     fail32
 .f24:   mov     al, 24
@@ -1076,6 +1087,21 @@ timer32:
         jmp     far [cs:old8]           ; chain to the host's default handler
 
 ; ESI = string, printed with INT 21h/02h (reflected) and to port 0E9h
+; eax as decimal digits ending at edi
+dec32:  push    ecx
+        push    edx
+        mov     ecx, 10
+.l:     xor     edx, edx
+        div     ecx
+        add     dl, '0'
+        mov     [edi], dl
+        dec     edi
+        test    eax, eax
+        jnz     .l
+        pop     edx
+        pop     ecx
+        ret
+
 print32:
         push    eax
         push    edx
@@ -1169,6 +1195,9 @@ msg_exc    db 'Exception handlers (0203h) and the host', 39, 's (to INT 0) work'
 msg_f21    db 'FAIL 21: exception handlers (0202h/0203h)', 13, 10, 0
 msg_f22    db 'FAIL 22: coprocessor status (0E00h)', 13, 10, 0
 msg_limit  db 'DPMITEST: the DOS VM', 39, 's DPMI memory has a limit, the machine has more', 13, 10, 0
+msg_d23    db 'DPMITEST 23: 1 MiB blocks '
+d23a       db '      , largest free block KiB '
+d23b       db '        ', 13, 10, 0
 msg_f23    db 'FAIL 23: DPMI memory limit of a DOS VM (0501h until refused, then 0500h)', 13, 10, 0
 msg_f24    db 'FAIL 24: a specific LDT descriptor (000Dh)', 13, 10, 0
 msg_f25    db 'FAIL 25: 0301h with words of the stack copied', 13, 10, 0

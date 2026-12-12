@@ -158,7 +158,7 @@ static int run(const char *exe, const char *test, int allowed, int secs)
         WaitForSingleObject(pi.hProcess, 5000);
         timedout = 1;
     }
-    DWORD code = 0;
+    DWORD code = 0, pid = pi.dwProcessId;
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
@@ -192,9 +192,13 @@ static int run(const char *exe, const char *test, int allowed, int secs)
         }
         int t, fl, sk;
         if (summary(line, test, &t, &fl, &sk)) {
-            tests = t;
-            fails = fl;
-            skips = sk;
+            /* the test's own summary, not that of a child it started
+             * (they print one each): the line starts with the pid */
+            if (strtoul(line, NULL, 16) == pid) {
+                tests = t;
+                fails = fl;
+                skips = sk;
+            }
         }
         if (strstr(line, "W32RUN: cannot load "))      /* win98rw's loader */
             noload = 1;
