@@ -1175,8 +1175,10 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int bar_item, int keyboa
     MSG m;
     while (!t.done && W(oh) && t.n > 0) {
         /* nothing to do: the owner hears that the menu waits (a program
-         * may end the menu there), as in Windows */
-        if (!PeekMessageA(&m, NULL, 0, 0, PM_NOREMOVE | PM_NOYIELD)) {
+         * may end the menu there), as in Windows. The look yields: a
+         * program that answers each WM_ENTERIDLE with posted messages
+         * does not keep the other threads from running. */
+        if (!PeekMessageA(&m, NULL, 0, 0, PM_NOREMOVE)) {
             SendMessageA(oh, WM_ENTERIDLE, MSGF_MENU, (LPARAM)t.l[t.n - 1].w);
             if (t.done || !W(oh) || t.n <= 0)
                 break;

@@ -322,6 +322,16 @@ EXPORT VOID WINAPI W98RW_Yield(void) { k32_yield(); }
 
 /* the same for USER32's MsgWaitForMultipleObjects: messages this
  * process's threads send are left for GetMessage/PeekMessage */
+/* USER32's MsgWaitForMultipleObjects: while on, the thread's waits take
+ * only what other processes send; returns the old setting */
+EXPORT DWORD WINAPI W98RW_QuietWaits(DWORD on)
+{
+    struct thread *t = k32_self();
+    DWORD was = t->sleeping;
+    t->sleeping = on != 0;
+    return was;
+}
+
 EXPORT VOID WINAPI W98RW_YieldQuiet(void)
 {
     struct thread *t = k32_self();

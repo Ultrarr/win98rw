@@ -1965,6 +1965,12 @@ EXPORT BOOL WINAPI WaitMessage(void)
  * queue (MWMO_INPUTAVAILABLE: when there is any) */
 static DWORD msgwait(DWORD n, const HANDLE *h, BOOL all, DWORD ms, DWORD mask, DWORD f)
 {
+    static DWORD (WINAPI *quiet)(DWORD);
+    static int looked;
+    if (!looked) {
+        quiet = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_QuietWaits");
+        looked = 1;
+    }
     DWORD end = GetTickCount() + ms;
     DWORD me = MET();
     wnd_init();
@@ -1979,11 +1985,28 @@ static DWORD msgwait(DWORD n, const HANDLE *h, BOOL all, DWORD ms, DWORD mask, D
         UINT got = (f & MWMO_INPUTAVAILABLE) ? now_bits : qs_new(me, now_bits);
         if (got & mask)
             return WAIT_OBJECT_0 + n;
-        if (!ms || (ms != INFINITE && (int)(GetTickCount() - end) >= 0))
+        DWORD now = GetTickCount();
+        if (!ms || (ms != INFINITE && (int)(now - end) >= 0))
             return WAIT_TIMEOUT;
-        /* what this process's threads send waits for GetMessage or
-         * PeekMessage, as in Windows (QS_SENDMESSAGE wakes us) */
-        yield_how(1);
+        /* a real wait (a busy one kept the threads that wait with a time
+         * limit from running), in short steps for timers and input; what
+         * this process's threads send waits for GetMessage or PeekMessage,
+         * as in Windows (QS_SENDMESSAGE wakes us) */
+        DWORD step = ms == INFINITE || end - now > 10 ? 10 : end - now;
+        DWORD was = quiet ? quiet(1) : 0;
+        DWORD r = WAIT_TIMEOUT;
+        if (n)
+            r = WaitForMultipleObjects(n, h, all, step);
+        else if (k32_waitmsg)
+            k32_waitmsg(step);
+        else
+            yield_how(1);
+        if (quiet)
+            quiet(was);
+        if (r != WAIT_TIMEOUT)
+            return r;
+        show_cursor();
+        display_poll();
     }
 }
 
