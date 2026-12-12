@@ -26,14 +26,17 @@ looked at ([CLEANROOM.md](../CLEANROOM.md)).
     DispSetStart / DispSetPalette; VBE 4F00-4F09, mode 13h, the VGA DAC
 ```
 
-The front end talks to the driver only through the DDK's structures and
-callback signatures, so a chip driver (DX-5) or a host for a vendor's
+The front end uses the DDK's structures and callback signatures for
+driver calls, so a chip driver (DX-5) or a host for a vendor's
 Windows 98 driver (DX-10) fills in a `struct dd_driver` of its own and the
 COM side does not change. The front end calls the driver `ddrv` points at
 (`&hel` when there is no other); `GetCaps` reports `ddrv`'s caps as the
 driver's and the HEL's as the emulation's, and `GetBltStatus`/
 `GetFlipStatus` ask the driver. The chip driver (`hal.c`, [hal.md](hal.md))
 is the HEL's table with the blits the chip can do in hardware.
+With the HEL alone, `Blt` and `BltFast` pass validated rectangles and
+keys straight to `hel_blt`. Hardware callbacks that fall back to software
+use the same routine after unpacking the driver packet.
 Attachments (flip chains, mipmap levels, an attached depth buffer) are
 also listed the DDK's way, in each surface's `lpAttachList`
 (`DDAL_IMPLICIT` for those created with it), so drivers walk them as
@@ -96,6 +99,32 @@ and the flip copy hand the changed rectangle to `W98RW_DispUpdate`, which
 writes it to the four planes (one plane per pass, the map mask at 3C4h
 index 2). There is no page flipping in Mode X: back buffers are in system
 memory and a flip is a copy.
+
+The original `IDirectDraw` and `IDirectDraw2` return the same surface
+interface. `Lock` writes its short descriptor directly into the caller's
+buffer. A read-only lock still goes through the driver but leaves the
+surface stamp, overlays and VGA planes alone. For a partial write in
+Mode X, `Unlock` uses the rectangle saved by `Lock`.
+
+For an explicit clip list, `GetClipList` and `Blt` walk all the rectangles
+in the clipper's private copy. `IsClipListChanged` checks whether the
+list has been replaced since the last full read. A window clipper
+compares its current visible client rectangle to the saved one. A
+destination clipper makes `BltFast` return `DDERR_UNSUPPORTED` before
+any write.
+
+For an HWND clipper on the desktop primary, GDI handles plain copies
+and stretches between indexed 8-bit, RGB555, RGB565 and conventional
+24/32-bit RGB formats. `StretchDIBits` reads the source memory directly
+with a top-down header and the current colour table. A screen palette
+or a nonstandard pitch still uses a wrapped bitmap and `StretchBlt`.
+The HEL's memory-to-memory copies still require matching formats.
+
+`SetEntries` on an exclusive 8-bit primary sends the span from the first
+changed entry to the last to the DAC. On the shared desktop it sends
+the requested range, since GDI may have realized another palette.
+Restoring a lost 8-bit primary reloads its attached palette and gamma
+ramp.
 
 ## Threads, Alt+Tab and lost surfaces
 
@@ -162,8 +191,9 @@ and -1 only when all are (a word of two different bytes packs to neither).
 No key: four `movq` stores; all key: nothing; mixed: those 32 bytes by
 the C loop. A sprite's inside and its transparent border are mostly
 whole blocks, so it costs about two instructions per 16-bit pixel and
-the frame buffer is never read. Widths that are not a multiple of 32
-bytes go row by row with the C loop for the rest.
+the frame buffer is never read. In system memory MMX merges eight
+bytes at a time across all rows with one `emms` per rectangle. Both
+paths finish any narrow right edge in a separate scalar pass.
 
 There is no run-time code generation (Crusoe). `W98RW_DDCPU=486`,
 `pentium` or `mmx` forces the slower paths for tests. The speed of the
@@ -173,8 +203,25 @@ SSE stores counts only on the laptops (docs/TESTING.md).
 three bytes are equal), copy as bytes like the other depths, and use the
 per-pixel loop for colour keys.
 
-Stretching is nearest-neighbour in 16.16 fixed point; mirroring, source
-and destination colour keys and both together work at every depth.
+Full-width fills and source-key copies with no row padding run as
+one block. Downward scrolling copies disjoint rows from bottom to top
+using the selected CPU loop.
+
+An unclipped 2x stretch without keys or mirroring expands an 8 or
+16 bpp source row directly into two destination rows. MMX duplicates
+eight indices or four 16-bit pixels at once. The scalar loop handles
+remaining pixels and CPUs without MMX. Neither path reads back the
+destination.
+
+Other stretches use nearest-neighbour sampling in 16.16 fixed point.
+Mirroring, source and destination colour keys and both together work
+at every depth. `DDCKEY_COLORSPACE` and blit overrides use inclusive
+ranges of packed pixel values or palette indices. A range goes to the
+HEL even on chips that accelerate single-key copies. Simple clipped
+copies and fills go to the driver one rectangle at a time. For clipped stretches, mirrors and overlapping
+self-copies, the HEL walks the region with the original source and
+destination rectangles. Every piece uses the same sampling grid and
+mirror axes. Overlapping pieces share one snapshot of the source.
 
 ## Against Windows 98
 
@@ -253,6 +300,8 @@ exports (`W98RW_DDSurfaceLcl`, `W98RW_DDSurfaceStamp`,
 `W98RW_DDSurfaceManaged`). The stamp changes with
 the pixels (Unlock, Blt, ReleaseDC), the colour key and the palette,
 including a palette inherited from the top level of a mipmap chain.
+Each palette has its own generation. An identical `SetEntries` call or
+an update to an unrelated palette leaves the surface stamp alone.
 The separate `W98RW_DDSoftwareHAL` export gives device enumeration the
 same cached setting as `GetCaps`. See [d3d.md](d3d.md).
 
@@ -311,12 +360,21 @@ it did).
 
 ## Tests
 
+`test.img` also runs `DXTEST /T /W` with `W98RW_VIDEO=640x480x16`
+to check the windowed primary on a 16-bit desktop. It reads pixels
+after stretching an 8-bit image, changing its palette, and presenting
+RGB565 with a caller-supplied pitch. The regular 640x480x16 speed
+test reports three consecutive 100 ms flip rates alongside the total.
+
 `DXTEST /T` (on `test.img`, three QEMU profiles, once with the CPU's
 blitters and once with `W98RW_DDCPU=pentium`): interfaces and reference
 counts, cooperative levels, mode list, modes 640x480x8/16, 320x200x8 and
 a 32 bpp mode, Lock/Unlock, colour fills, copies, overlapping copies,
-colour keys, stretching, mirroring, clipping, GetDC, palettes read back
-from the DAC, flip chains of one and two back buffers, lost surfaces, Alt+Tab to a
+colour key ranges and overrides, keyed sprites of widths 1 to 37 at
+8/16/32 bpp, stretching (including 2x widths 1 to 19), mirroring,
+clipping with 70 rectangles, GetDC, windowed indexed and padded RGB565
+copies, palette stamps and DAC readback after a mode switch, flip
+chains of one and two back buffers, lost surfaces, Alt+Tab to a
 window of another thread and back (`WM_ACTIVATEAPP`, the desktop mode,
 `DDERR_SURFACELOST`, `TestCooperativeLevel`, minimizing, `Restore`), the
 Mode X modes (hidden without `DDSCL_ALLOWMODEX`, the four planes read
@@ -328,6 +386,12 @@ the desktop and GDI working again, and speed numbers. Without `/T` it
 also shows eight seconds of moving sprites at 640x480x16 and prints the
 speed lines and the result on the console at the end. On Windows 98 it
 writes `DXTEST.LOG` instead.
+
+The `DD2 primary` line measures full and partial `Lock`/`Unlock` pairs
+on a 640x480x16 primary in groups of twenty. It separately reports
+320x240 to 640x480 blits from system memory. The lock loop excludes
+drawing, flipping and sound. See the [game measurements](../BENCH.md#games)
+for the difference between lock counts and frame rates.
 
 `OVLTEST /T` (on `video.img`, with `W98RW_DDOVERLAY=soft`): overlay caps
 and FourCC codes, the formats and caps that are refused, a YUY2 chain

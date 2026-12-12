@@ -69,10 +69,12 @@ void desc_from1(DDSURFACEDESC2 *d, const DDSURFACEDESC *s)
 
 void desc_to1(DDSURFACEDESC *d, const DDSURFACEDESC2 *s)
 {
-    memset(d, 0, sizeof *d);
-    memcpy(d, s, offsetof(DDSURFACEDESC, ddsCaps));
+    /* The old descriptor ends after the first caps word of the new one. */
+    _Static_assert(offsetof(DDSURFACEDESC2, ddsCaps) + sizeof(DWORD) == sizeof *d &&
+                   offsetof(DDSURFACEDESC, ddsCaps) == offsetof(DDSURFACEDESC2, ddsCaps),
+                   "DirectDraw descriptor prefix");
+    memcpy(d, s, sizeof *d);
     d->dwSize = sizeof *d;
-    d->ddsCaps.dwCaps = s->ddsCaps.dwCaps;
 }
 
 int surf_is_lost(struct surface *s)
@@ -667,17 +669,39 @@ static int rect_ok(const RECT *r, struct surface *s)
            r->right <= (LONG)s->desc.dwWidth && r->bottom <= (LONG)s->desc.dwHeight;
 }
 
+static int desc_ok(int slot, const void *desc)
+{
+    return desc && *(const DWORD *)desc == (slot_desc2(slot) ? sizeof(DDSURFACEDESC2) : sizeof(DDSURFACEDESC));
+}
+
+/* Fill the caller's descriptor directly. Lock only overrides the address
+ * and the corresponding flag, leaving GetSurfaceDesc unchanged. */
+static void describe(const struct surface *s, int slot, void *desc, const DDHAL_LOCKDATA *lock)
+{
+    if (slot_desc2(slot)) {
+        DDSURFACEDESC2 *out = desc;
+        *out = s->desc;
+        if (lock) {
+            out->dwFlags |= DDSD_LPSURFACE;
+            out->lpSurface = lock->lpSurfData;
+        }
+    } else {
+        DDSURFACEDESC *out = desc;
+        desc_to1(out, &s->desc);
+        if (lock) {
+            out->dwFlags |= DDSD_LPSURFACE;
+            out->lpSurface = lock->lpSurfData;
+        }
+    }
+}
+
 static HRESULT WINAPI s_Lock(void *This, RECT *rect, void *desc, DWORD flags, HANDLE ev)
 {
     DD_LOCK();
     int slot = SF7;
     struct surface *s = surf_from(This, &slot);
-    if (!desc)
+    if (!desc_ok(slot, desc))
         return DDERR_INVALIDPARAMS;
-    DWORD size = *(DWORD *)desc;
-    if (size != (slot_desc2(slot) ? sizeof(DDSURFACEDESC2) : sizeof(DDSURFACEDESC)))
-        return DDERR_INVALIDPARAMS;
-    ALIVE(s);
     if (surf_is_lost(s))
         return DDERR_SURFACELOST;
     if (rect && !rect_ok(rect, s))
@@ -694,14 +718,14 @@ static HRESULT WINAPI s_Lock(void *This, RECT *rect, void *desc, DWORD flags, HA
     ddrv->surf.Lock(&l);
     if (FAILED(l.ddRVal))
         return l.ddRVal;
-    s->locked = 1;
-    DDSURFACEDESC2 d = s->desc;
-    d.dwFlags |= DDSD_LPSURFACE;
-    d.lpSurface = l.lpSurfData;
-    if (slot_desc2(slot))
-        *(DDSURFACEDESC2 *)desc = d;
-    else
-        desc_to1(desc, &d);
+    if ((flags & (DDLOCK_READONLY | DDLOCK_WRITEONLY)) == DDLOCK_READONLY)
+        s->locked = SURF_READ;
+    else if (rect && s->is_primary && (disp.flags & W98RW_DISP_SHADOW)) {
+        s->locked = SURF_WRITE_RECT;
+        s->lock_rect = *rect;
+    } else
+        s->locked = SURF_WRITE;
+    describe(s, slot, desc, &l);
     return DD_OK;
 }
 
@@ -714,57 +738,73 @@ static HRESULT WINAPI s_Unlock(void *This, void *p)
         return DDERR_NOTLOCKED;
     DDHAL_UNLOCKDATA u = { &dd_gbl, &s->lcl, DD_OK, NULL };
     ddrv->surf.Unlock(&u);
-    s->locked = 0;
-    TOUCH(s);
-    SHOWN(s, NULL);
-    ovl_changed(s, 0);
+    int how = s->locked;
+    s->locked = SURF_UNLOCKED;
+    if (how != SURF_READ) {
+        TOUCH(s);
+        SHOWN(s, how == SURF_WRITE_RECT ? &s->lock_rect : NULL);
+        if (s->ovl_on)
+            ovl_changed(s, 0);
+    }
     return u.ddRVal;
 }
 
 typedef HBITMAP (WINAPI *WRAPBITS)(const BITMAPINFO *, void *, LONG, BOOL);
 
-/* a DC on the surface memory, through GDI32's W98RW_GdiWrapBits */
-static HDC make_dc(struct surface *s, HBITMAP *bmp, HBITMAP *old)
+struct surface_dib {
+    BITMAPINFOHEADER h;
+    RGBQUAD c[256];
+    BOOL screen_pal;
+};
+
+/* Top-down for both GetDC and windowed copies. Only indexed formats
+ * need a colour table. Rebuild it from the current palette. */
+static void describe_dib(struct surface *s, struct surface_dib *bi)
 {
-    static WRAPBITS wrap;
-    if (!wrap)
-        wrap = (WRAPBITS)(void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiWrapBits");
-    if (!wrap)
-        return NULL;
     dd_sync();                          /* GDI draws (or reads) with the CPU */
-    struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } bi;
-    memset(&bi, 0, sizeof bi);
+    memset(&bi->h, 0, sizeof bi->h);
     const DDPIXELFORMAT *f = &s->desc.ddpfPixelFormat;
-    bi.h.biSize = sizeof bi.h;
-    bi.h.biWidth = (LONG)s->desc.dwWidth;
-    bi.h.biHeight = -(LONG)s->desc.dwHeight;
-    bi.h.biPlanes = 1;
-    bi.h.biBitCount = (WORD)f->dwRGBBitCount;
-    bi.h.biCompression = BI_RGB;
-    BOOL screen_pal = FALSE;
+    bi->h.biSize = sizeof bi->h;
+    bi->h.biWidth = (LONG)s->desc.dwWidth;
+    bi->h.biHeight = -(LONG)s->desc.dwHeight;
+    bi->h.biPlanes = 1;
+    bi->h.biBitCount = (WORD)f->dwRGBBitCount;
+    bi->h.biCompression = BI_RGB;
+    bi->screen_pal = FALSE;
     if (f->dwRGBBitCount <= 8) {
-        struct palette *p = s->pal;
+        struct palette *p = s->pal ? s->pal : chain_root(s)->pal;
         if (!p) {
             struct surface *pr = surf_primary();
             if (pr && pr->pal && f->dwRGBBitCount == 8)
                 p = pr->pal;
         }
         int n = 1 << f->dwRGBBitCount;
+        memset(bi->c, 0, (unsigned)n * sizeof bi->c[0]);
         if (p) {
             for (int i = 0; i < n && i < p->n; i++) {
-                bi.c[i].rgbRed = p->e[i].peRed;
-                bi.c[i].rgbGreen = p->e[i].peGreen;
-                bi.c[i].rgbBlue = p->e[i].peBlue;
+                bi->c[i].rgbRed = p->e[i].peRed;
+                bi->c[i].rgbGreen = p->e[i].peGreen;
+                bi->c[i].rgbBlue = p->e[i].peBlue;
             }
-            bi.h.biClrUsed = (DWORD)n;
+            bi->h.biClrUsed = (DWORD)n;
         } else
-            screen_pal = f->dwRGBBitCount == 8;
+            bi->screen_pal = f->dwRGBBitCount == 8;
     } else if (f->dwRGBBitCount == 16 || f->dwRGBBitCount == 32) {
-        bi.h.biCompression = BI_BITFIELDS;
-        DWORD *m = (DWORD *)bi.c;
+        bi->h.biCompression = BI_BITFIELDS;
+        DWORD *m = (DWORD *)bi->c;
         m[0] = f->dwRBitMask; m[1] = f->dwGBitMask; m[2] = f->dwBBitMask;
     }
-    HBITMAP b = wrap((BITMAPINFO *)&bi, s->bits, s->desc.lPitch, screen_pal);
+}
+
+/* a DC on the surface memory, through GDI32's W98RW_GdiWrapBits */
+static HDC make_dc(struct surface *s, const struct surface_dib *bi, HBITMAP *bmp, HBITMAP *old)
+{
+    static WRAPBITS wrap;
+    if (!wrap)
+        wrap = (WRAPBITS)(void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiWrapBits");
+    if (!wrap)
+        return NULL;
+    HBITMAP b = wrap((const BITMAPINFO *)bi, s->bits, s->desc.lPitch, bi->screen_pal);
     if (!b)
         return NULL;
     HDC dc = CreateCompatibleDC(NULL);
@@ -807,7 +847,9 @@ static HRESULT WINAPI s_GetDC(void *This, HDC *out)
         return DDERR_SURFACEBUSY;
     if (s->desc.ddpfPixelFormat.dwFlags & DDPF_ZBUFFER)
         return DDERR_CANTCREATEDC;
-    s->dc = make_dc(s, &s->dc_bmp, &s->dc_old);
+    struct surface_dib bi;
+    describe_dib(s, &bi);
+    s->dc = make_dc(s, &bi, &s->dc_bmp, &s->dc_old);
     if (!s->dc)
         return DDERR_CANTCREATEDC;
     s->lcl.hDC = (ULONG_PTR)s->dc;
@@ -843,7 +885,8 @@ static int same_format(const DDPIXELFORMAT *a, const DDPIXELFORMAT *b)
     return a->dwRBitMask == b->dwRBitMask && a->dwGBitMask == b->dwGBitMask && a->dwBBitMask == b->dwBBitMask;
 }
 
-static HRESULT hal_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr, DWORD flags, const DDBLTFX *fx)
+static HRESULT hal_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr,
+                       DWORD flags, const DDBLTFX *fx)
 {
     DDHAL_BLTDATA b;
     memset(&b, 0, sizeof b);
@@ -860,9 +903,42 @@ static HRESULT hal_blt(struct surface *d, const RECT *dr, struct surface *s, con
     b.rOrigDest = b.rDest;
     b.rOrigSrc = b.rSrc;
     ddrv->surf.Blt(&b);
-    SHOWN(d, dr);
-    ovl_changed(d, 0);
     return b.ddRVal;
+}
+
+static HRESULT do_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr,
+                      DWORD flags, const DDBLTFX *fx, struct clip_iter *clips)
+{
+    struct blt_keys keys = blt_keys(d, s, flags, fx);
+    HRESULT hr;
+    /* A single hardware comparison cannot represent a colour range. */
+    if (ddrv == &hel || clips || key_range(keys.src) || key_range(keys.dst)) {
+        if (ddrv != &hel)
+            dd_sync();
+        hr = hel_blt(d, dr, s, sr, flags, fx, keys, clips);
+    } else
+        hr = hal_blt(d, dr, s, sr, flags, fx);
+    if (SUCCEEDED(hr)) {
+        TOUCH(d);
+        SHOWN(d, dr);
+        if (d->ovl_on)
+            ovl_changed(d, 0);
+    }
+    return hr;
+}
+
+/* The GDI pixel converters understand these packed RGB layouts. */
+static int dib_rgb(const DDPIXELFORMAT *f)
+{
+    if (!(f->dwFlags & DDPF_RGB) || (f->dwFlags & (DDPF_FOURCC | DDPF_ZBUFFER)))
+        return 0;
+    switch (f->dwRGBBitCount) {
+    case 8: return 1;
+    case 16: return f->dwBBitMask == 0x1F && ((f->dwRBitMask == 0xF800 && f->dwGBitMask == 0x7E0) ||
+                                               (f->dwRBitMask == 0x7C00 && f->dwGBitMask == 0x3E0));
+    case 24: case 32: return f->dwRBitMask == 0xFF0000 && f->dwGBitMask == 0xFF00 && f->dwBBitMask == 0xFF;
+    default: return 0;
+    }
 }
 
 /* a windowed program blits to the primary through its window's clipper:
@@ -873,18 +949,28 @@ static int gdi_blt(struct surface *d, const RECT *dr, struct surface *s, const R
     POINT o = { 0, 0 };
     if (!ClientToScreen(hwnd, &o))
         return 0;
-    HBITMAP bmp, old;
-    HDC sdc = make_dc(s, &bmp, &old);
-    if (!sdc)
-        return 0;
     HDC wdc = GetDC(hwnd);
+    if (!wdc)
+        return 0;
+    struct surface_dib bi;
+    describe_dib(s, &bi);
+    int x = dr->left - o.x, y = dr->top - o.y, w = dr->right - dr->left, h = dr->bottom - dr->top;
+    int sw = sr->right - sr->left, sh = sr->bottom - sr->top;
     int ok = 0;
-    if (wdc) {
-        ok = StretchBlt(wdc, dr->left - o.x, dr->top - o.y, dr->right - dr->left, dr->bottom - dr->top,
-                        sdc, sr->left, sr->top, sr->right - sr->left, sr->bottom - sr->top, SRCCOPY) != 0;
-        ReleaseDC(hwnd, wdc);
+    LONG pitch = ((bi.h.biWidth * bi.h.biBitCount + 31) / 32) * 4;
+    if (!bi.screen_pal && pitch == s->desc.lPitch) {
+        /* The usual case needs neither a temporary DC nor a bitmap handle. */
+        ok = StretchDIBits(wdc, x, y, w, h, sr->left, sr->top, sw, sh, s->bits,
+                           (BITMAPINFO *)&bi, DIB_RGB_COLORS, SRCCOPY) > 0;
+    } else {
+        HBITMAP bmp, old;
+        HDC sdc = make_dc(s, &bi, &bmp, &old);
+        if (sdc) {
+            ok = StretchBlt(wdc, x, y, w, h, sdc, sr->left, sr->top, sw, sh, SRCCOPY) != 0;
+            free_dc(sdc, bmp, old);
+        }
     }
-    free_dc(sdc, bmp, old);
+    ReleaseDC(hwnd, wdc);
     return ok;
 }
 
@@ -914,12 +1000,8 @@ static HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srec
         return DDERR_SURFACEBUSY;
     int fill = (flags & (DDBLT_COLORFILL | DDBLT_DEPTHFILL)) ||
                ((flags & DDBLT_ROP) && (fx->dwROP == BLACKNESS || fx->dwROP == WHITENESS));
-    if (!fill) {
-        if (!s)
-            return DDERR_INVALIDPARAMS;
-        if (!same_format(&d->desc.ddpfPixelFormat, &s->desc.ddpfPixelFormat))
-            return DDERR_UNSUPPORTED;      /* the HEL does not convert formats */
-    }
+    if (!fill && !s)
+        return DDERR_INVALIDPARAMS;
     if (d->desc.ddpfPixelFormat.dwRGBBitCount < 8)
         return DDERR_UNSUPPORTED;
     RECT dr, sr;
@@ -940,34 +1022,46 @@ static HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srec
     if ((flags & DDBLT_KEYDEST) && !(d->desc.dwFlags & DDSD_CKDESTBLT))
         flags &= ~DDBLT_KEYDEST;
     flags &= BLT_KNOWN;
-    TOUCH(d);
+    if (!fill && d->clip && d->is_primary && !disp_owned && d->clip->hwnd && !d->clip->list &&
+        !(flags & ~(DDBLT_WAIT | DDBLT_DONOTWAIT | DDBLT_ASYNC | DDBLT_ROP | DDBLT_DDFX)) &&
+        (!(flags & DDBLT_ROP) || fx->dwROP == SRCCOPY) && (!(flags & DDBLT_DDFX) || !fx->dwDDFX) &&
+        dib_rgb(&s->desc.ddpfPixelFormat) && dib_rgb(&d->desc.ddpfPixelFormat)) {
+        if (!gdi_blt(d, &dr, s, &sr))
+            return DDERR_GENERIC;
+        TOUCH(d);
+        return DD_OK;
+    }
+    if (!fill && !same_format(&d->desc.ddpfPixelFormat, &s->desc.ddpfPixelFormat))
+        return DDERR_UNSUPPORTED;      /* the HEL does not convert formats */
     if (!d->clip) {
         if (!rect_ok(&dr, d))
             return DDERR_INVALIDRECT;
-        return hal_blt(d, &dr, s, &sr, flags, fx);
+        return do_blt(d, &dr, s, &sr, flags, fx, NULL);
     }
-    if (!fill && d->is_primary && !disp_owned && d->clip->hwnd && !d->clip->list &&
-        !(flags & (DDBLT_KEYSRC | DDBLT_KEYDEST | DDBLT_KEYSRCOVERRIDE | DDBLT_KEYDESTOVERRIDE | DDBLT_DDFX)) &&
-        gdi_blt(d, &dr, s, &sr))
-        return DD_OK;
     /* clip: each piece of the destination with its part of the source */
-    RECT bound, pieces[64];
+    RECT bound, p;
     rc_set(&bound, 0, 0, (int)d->desc.dwWidth, (int)d->desc.dwHeight);
     if (!rc_and(&bound, &bound, &dr))
         return DD_OK;
-    int n = clip_rects(d->clip, &bound, pieces, 64);
-    int dw = dr.right - dr.left, dh = dr.bottom - dr.top, sw = sr.right - sr.left, sh = sr.bottom - sr.top;
-    for (int i = 0; i < n; i++) {
-        RECT p = pieces[i], q = sr;
+    struct clip_iter it;
+    clip_begin(&it, d->clip, &bound);
+    /* Stretching and mirroring need the original mapping across all
+     * pieces. Overlapping copies also need one stable source image. */
+    if (!fill) {
+        RECT overlap;
+        if ((DWORD)dr.right - (DWORD)dr.left != (DWORD)(sr.right - sr.left) ||
+            (DWORD)dr.bottom - (DWORD)dr.top != (DWORD)(sr.bottom - sr.top) ||
+            ((flags & DDBLT_DDFX) && (fx->dwDDFX & (DDBLTFX_MIRRORLEFTRIGHT | DDBLTFX_MIRRORUPDOWN))) ||
+            (s->bits == d->bits && rc_and(&overlap, &sr, &bound)))
+            return do_blt(d, &dr, s, &sr, flags, fx, &it);
+    }
+    while (clip_next(&it, &p)) {
+        RECT q = sr;
         if (!fill) {
-            q.left = sr.left + (int)((s64)(p.left - dr.left) * sw / dw);
-            q.right = sr.left + (int)((s64)(p.right - dr.left) * sw / dw);
-            q.top = sr.top + (int)((s64)(p.top - dr.top) * sh / dh);
-            q.bottom = sr.top + (int)((s64)(p.bottom - dr.top) * sh / dh);
-            if (q.right <= q.left || q.bottom <= q.top)
-                continue;
+            q = p;
+            rc_off(&q, sr.left - dr.left, sr.top - dr.top);
         }
-        HRESULT hr = hal_blt(d, &p, s, &q, flags, fx);
+        HRESULT hr = do_blt(d, &p, s, &q, flags, fx, NULL);
         if (FAILED(hr))
             return hr;
     }
@@ -997,16 +1091,18 @@ static HRESULT WINAPI s_BltFast(void *This, DWORD x, DWORD y, void *src_iface, R
     else rc_set(&sr, 0, 0, (int)s->desc.dwWidth, (int)s->desc.dwHeight);
     if (!rect_ok(&sr, s))
         return DDERR_INVALIDRECT;
-    RECT dr = { (LONG)x, (LONG)y, (LONG)x + sr.right - sr.left, (LONG)y + sr.bottom - sr.top };
-    if ((LONG)x < 0 || (LONG)y < 0 || !rect_ok(&dr, d))
+    if (d->clip)
+        return DDERR_UNSUPPORTED;       /* BltFast cannot clip */
+    DWORD w = (DWORD)(sr.right - sr.left), h = (DWORD)(sr.bottom - sr.top);
+    if (x >= d->desc.dwWidth || y >= d->desc.dwHeight || w > d->desc.dwWidth - x || h > d->desc.dwHeight - y)
         return DDERR_INVALIDRECT;
-    DWORD flags = DDBLT_WAIT;
+    RECT dr = { (LONG)x, (LONG)y, (LONG)(x + w), (LONG)(y + h) };
+    DWORD flags = (trans & DDBLTFAST_WAIT) ? DDBLT_WAIT : (trans & DDBLTFAST_DONOTWAIT) ? DDBLT_DONOTWAIT : 0;
     if ((trans & DDBLTFAST_SRCCOLORKEY) && (s->desc.dwFlags & DDSD_CKSRCBLT))
         flags |= DDBLT_KEYSRC;
     if ((trans & DDBLTFAST_DESTCOLORKEY) && (d->desc.dwFlags & DDSD_CKDESTBLT))
         flags |= DDBLT_KEYDEST;
-    TOUCH(d);
-    return hal_blt(d, &dr, s, &sr, flags, NULL);
+    return do_blt(d, &dr, s, &sr, flags, NULL, NULL);
 }
 
 static HRESULT WINAPI s_BltBatch(void *This, DDBLTBATCH *b, DWORD n, DWORD flags) { return DDERR_UNSUPPORTED; }
@@ -1237,15 +1333,9 @@ static HRESULT WINAPI s_GetSurfaceDesc(void *This, void *desc)
     DD_LOCK();
     int slot = SF7;
     struct surface *s = surf_from(This, &slot);
-    if (!desc)
+    if (!desc_ok(slot, desc))
         return DDERR_INVALIDPARAMS;
-    DWORD size = *(DWORD *)desc;
-    if (size != (slot_desc2(slot) ? sizeof(DDSURFACEDESC2) : sizeof(DDSURFACEDESC)))
-        return DDERR_INVALIDPARAMS;
-    if (slot_desc2(slot))
-        *(DDSURFACEDESC2 *)desc = s->desc;
-    else
-        desc_to1(desc, &s->desc);
+    describe(s, slot, desc, NULL);
     return DD_OK;
 }
 
@@ -1473,6 +1563,8 @@ static HRESULT WINAPI s_Restore(void *This)
             if (FAILED(place_backs(r)))
                 return DDERR_OUTOFMEMORY;
         }
+        if (r->pal && disp.bpp == 8)
+            pal_to_dac(r->pal, r->has_ramp ? &r->ramp : NULL);
         return DD_OK;
     }
     for (struct surface *c = r->dd->surfaces; c; c = c->next) {

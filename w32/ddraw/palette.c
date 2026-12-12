@@ -5,6 +5,7 @@
 #include "dd.h"
 
 static const void *const pal_vt[7];
+static DWORD serial;                    /* also distinguishes reused allocations */
 
 struct palette *pal_from(IDirectDrawPalette *p)
 {
@@ -26,27 +27,24 @@ static int pal_size(DWORD caps)
     return 0;
 }
 
-/* without DDPCAPS_ALLOW256, entry 0 stays black and 255 white (the
- * system's colours) */
-static void reserve(struct palette *p)
+/* With no ALLOW256, indices 0 and 255 stay black and white. */
+static int reserved(const struct palette *p)
 {
-    if (p->n != 256 || (p->caps & DDPCAPS_ALLOW256))
-        return;
-    memset(&p->e[0], 0, sizeof p->e[0]);
-    p->e[255].peRed = p->e[255].peGreen = p->e[255].peBlue = 255;
-    p->e[255].peFlags = 0;
+    return p->n == 256 && !(p->caps & DDPCAPS_ALLOW256);
 }
 
 static void to_dac(struct palette *p, int first, int n, const DDGAMMARAMP *ramp)
 {
+    if (!ramp) {
+        hel_set_palette(first, n, &p->e[first]);
+        return;
+    }
     PALETTEENTRY e[256];
     for (int i = 0; i < n; i++) {
         e[i] = p->e[first + i];
-        if (ramp) {
-            e[i].peRed = (BYTE)(ramp->red[e[i].peRed] >> 8);
-            e[i].peGreen = (BYTE)(ramp->green[e[i].peGreen] >> 8);
-            e[i].peBlue = (BYTE)(ramp->blue[e[i].peBlue] >> 8);
-        }
+        e[i].peRed = (BYTE)(ramp->red[e[i].peRed] >> 8);
+        e[i].peGreen = (BYTE)(ramp->green[e[i].peGreen] >> 8);
+        e[i].peBlue = (BYTE)(ramp->blue[e[i].peBlue] >> 8);
     }
     hel_set_palette(first, n, e);
 }
@@ -59,8 +57,10 @@ void pal_to_dac(struct palette *p, const DDGAMMARAMP *ramp)
 
 static struct surface *screen_of(struct palette *p)
 {
+    if (!p->attached || disp.bpp != 8 || (p->caps & DDPCAPS_8BITENTRIES))
+        return NULL;
     struct surface *s = surf_primary();
-    return s && s->pal == p && disp.bpp == 8 ? s : NULL;
+    return s && s->pal == p ? s : NULL;
 }
 
 static HRESULT WINAPI p_QueryInterface(void *This, REFIID riid, void **out)
@@ -156,16 +156,35 @@ static HRESULT WINAPI p_SetEntries(void *This, DWORD flags, DWORD base, DWORD n,
     struct palette *p = P(This);
     if (flags || !in || base + n > (DWORD)p->n || base + n < base)
         return DDERR_INVALIDPARAMS;
-    if (p->caps & DDPCAPS_8BITENTRIES) {
-        for (DWORD i = 0; i < n; i++)
-            p->e[base + i].peRed = ((BYTE *)in)[i];
-    } else
-        memcpy(&p->e[base], in, n * sizeof *in);
-    reserve(p);
-    pal_gen++;
-    struct surface *s = screen_of(p);
-    if (s && n && !(p->caps & DDPCAPS_8BITENTRIES))
-        to_dac(p, (int)base, (int)n, s->has_ramp ? &s->ramp : NULL);
+    if (!n)
+        return DD_OK;
+    int keep = reserved(p);
+    DWORD first = base + n, end = base;
+    for (DWORD i = base; i < base + n; i++) {
+        if (keep && (i == 0 || i == 255))
+            continue;
+        PALETTEENTRY *old = &p->e[i], e = *old;
+        if (p->caps & DDPCAPS_8BITENTRIES)
+            e.peRed = ((const BYTE *)in)[i - base];
+        else
+            e = in[i - base];
+        if (e.peRed == old->peRed && e.peGreen == old->peGreen && e.peBlue == old->peBlue && e.peFlags == old->peFlags)
+            continue;
+        *old = e;
+        if (i < first)
+            first = i;
+        end = i + 1;
+    }
+    if (first < end)
+        p->generation = ++serial;
+    /* GDI may have realized other colours on the shared desktop. In
+     * exclusive mode just animate the span that actually changed. */
+    if (!disp_owned || first < end) {
+        struct surface *s = screen_of(p);
+        if (s)
+            to_dac(p, disp_owned ? (int)first : (int)base, disp_owned ? (int)(end - first) : (int)n,
+                   s->has_ramp ? &s->ramp : NULL);
+    }
     return DD_OK;
 }
 
@@ -199,7 +218,12 @@ HRESULT pal_create(struct ddraw *dd, int ver, DWORD flags, const PALETTEENTRY *e
             p->e[i].peRed = ((const BYTE *)e)[i];
     else
         memcpy(p->e, e, (unsigned)n * sizeof *e);
-    reserve(p);
+    if (reserved(p)) {
+        memset(&p->e[0], 0, sizeof p->e[0]);
+        p->e[255].peRed = p->e[255].peGreen = p->e[255].peBlue = 255;
+        p->e[255].peFlags = 0;
+    }
+    p->generation = ++serial;
     if (ver == DD4 || ver == DD7) {
         p->dd_iface = dd_iface(dd, ver);
         IUnknown_AddRef(p->dd_iface);

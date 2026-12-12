@@ -657,7 +657,7 @@ DDSRC := $(wildcard w32/ddraw/*.c) w32/lib/mini.c
 $(B)/DDRAW.DLL: $(DDSRC) w32/ddraw/dd.h w32/lib/mini.h w32/lib/w98disp.h w32/lib/w98d3d.h $(B)/obj/ver-DDRAW.o
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x6A000000 -Wl,-e,_DllMain@12 -o $@ $(DDSRC) $(B)/obj/ver-DDRAW.o -luser32 -lgdi32 -lkernel32 -luuid -lgcc
-$(B)/DXTEST.EXE: tests/dxtest.c
+$(B)/DXTEST.EXE: tests/dxtest.c w32/lib/w98d3d.h
 	@mkdir -p $(B)
 	$(MINGW) -Os -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
@@ -669,7 +669,7 @@ $(B)/OVLTEST.EXE: tests/ovltest.c
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lddraw -luser32 -lgdi32 -lkernel32 -luuid -lgcc
 # HALTEST.EXE: DXTEST's checks of a display driver's own HAL (test.img only)
-$(B)/HALTEST.EXE: tests/dxtest.c
+$(B)/HALTEST.EXE: tests/dxtest.c w32/lib/w98d3d.h
 	@mkdir -p $(B)
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -Wno-unused-function \
 		-DDXTEST_HAL -e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
