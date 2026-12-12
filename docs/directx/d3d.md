@@ -105,6 +105,9 @@ primitives become DrawPrimitives2 commands.
 - `Clear` clips rectangles to the viewport and appends them directly to
   the command buffer. Lists that exceed 64 KiB continue in a new command
   after the driver processes the previous batch.
+- Each batch of an indexed draw carries the same vertex stream. For
+  transformed vertices the core copies list indices directly to the
+  command buffer and expands strips and fans there.
 - States: `RENDERSTATE` and `TEXTURESTAGESTATE` are sent only when the
   driver has a different value (the core remembers the driver's values in
   `lpdwRStates`); consecutive ones are merged into one command.
@@ -439,7 +442,8 @@ corners by the fill rule, two triangles with a shared edge under
 additive blending, Gouraud and flat shading, Z test, a
 texture with point and bilinear sampling, wrapping, modulation, colour
 key, alpha blending and alpha test, fog, specular, projection and
-near-plane clipping, indexed primitives, lighting and ambient light, face
+near-plane clipping, indexed primitives (including draws with 32,772
+indices on win98rw), lighting and ambient light, face
 culling, a 32-bit target. Then the newer rasterizer features (each
 skipped with a note on a device whose caps do not report it, as on
 Windows 98): the mipmap levels a quad of 64, 8, 6 and 4 pixels takes

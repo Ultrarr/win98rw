@@ -582,6 +582,45 @@ static void t_dx7(void)
     PIX(rt, 20, 40, 0xFF0000, 0);
     PIX(rt, 40, 20, 0xFF0000, 0);
 
+    if (on_w98rw) {
+        /* A visible triangle in each batch, with degenerate triangles
+         * between them. Both batches need the same vertex stream. */
+        enum { N = 32772 };
+        static WORD many[N];
+        memcpy(many, ix, 3 * sizeof(WORD));
+        memcpy(many + N - 3, ix + 3, 3 * sizeof(WORD));
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawIndexedPrimitive(dev, D3DPT_TRIANGLELIST, D3DFVF_XYZ | D3DFVF_DIFFUSE,
+                                                c4, 4, many, N, 0), D3D_OK);
+        PIX(rt, 20, 20, 0xFF0000, 0);
+        PIX(rt, 43, 43, 0xFF0000, 0);
+        /* Transformed lists, strips and fans go straight into DP2. */
+        v[0] = tv(16, 16, 0.5f, 0xFF00FF00, 0, 0);
+        v[1] = tv(48, 16, 0.5f, 0xFF00FF00, 0, 0);
+        v[2] = tv(16, 48, 0.5f, 0xFF00FF00, 0, 0);
+        v[3] = tv(48, 48, 0.5f, 0xFF00FF00, 0, 0);
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawIndexedPrimitive(dev, D3DPT_TRIANGLELIST, TL_FVF, v, 4, many, N, 0), D3D_OK);
+        PIX(rt, 20, 20, 0x00FF00, 0);
+        PIX(rt, 43, 43, 0x00FF00, 0);
+        WORD strip[] = { 0, 1, 2, 3 }, fan[] = { 0, 1, 3, 2 };
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawIndexedPrimitive(dev, D3DPT_TRIANGLESTRIP, TL_FVF, v, 4, strip, 4, 0), D3D_OK);
+        PIX(rt, 43, 43, 0x00FF00, 0);
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawIndexedPrimitive(dev, D3DPT_TRIANGLEFAN, TL_FVF, v, 4, fan, 4, 0), D3D_OK);
+        PIX(rt, 20, 43, 0x00FF00, 0);
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawIndexedPrimitive(dev, D3DPT_LINESTRIP, TL_FVF, v, 4, fan, 4, 0), D3D_OK);
+        PIX(rt, 32, 16, 0x00FF00, 0);
+        PIX(rt, 48, 32, 0x00FF00, 0);
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawIndexedPrimitive(dev, D3DPT_POINTLIST, TL_FVF, v, 4, fan, 3, 0), D3D_OK);
+        PIX(rt, 16, 16, 0x00FF00, 0);
+        PIX(rt, 48, 48, 0x00FF00, 0);
+        PIX(rt, 16, 48, 0x000000, 0);
+    }
+
     /* lighting: a directional light straight onto the quad, then from behind */
     rs(dev, D3DRENDERSTATE_LIGHTING, TRUE);
     rs(dev, D3DRENDERSTATE_AMBIENT, 0);

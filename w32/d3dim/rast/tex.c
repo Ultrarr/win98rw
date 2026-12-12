@@ -184,7 +184,7 @@ struct swtex *tex_get(struct swsurf *s, int usekey)
     DWORD shared = 0;
     if ((skip || n > 1) && (keyed || (l->lpGbl->ddpfSurface.dwFlags & DDPF_PALETTEINDEXED8)))
         shared = skip ? dd_stamp(l) : stamps[0];
-    if (rebuild || shared != t->shared_stamp)
+    if (rebuild || shared != t->shared_stamp || t->memsize != need)
         dirty = (1u << n) - 1;
     if (!dirty)
         return t;
