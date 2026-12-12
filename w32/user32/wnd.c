@@ -1195,10 +1195,12 @@ static void minmax_default(MINMAXINFO *mm)
     mm->ptMinTrackSize.x = GetSystemMetrics(SM_CXMINTRACK); mm->ptMinTrackSize.y = GetSystemMetrics(SM_CYMINTRACK);
     mm->ptMaxTrackSize.x = GetSystemMetrics(SM_CXMAXTRACK); mm->ptMaxTrackSize.y = GetSystemMetrics(SM_CYMAXTRACK);
 }
+/* Windows 98 lets a window be bigger than the default tracking limit
+ * (the screen plus the frame): only a limit the window set itself holds */
 static void minmax_clamp(const MINMAXINFO *mm, int *cx, int *cy)
 {
-    if (*cx > mm->ptMaxTrackSize.x) *cx = mm->ptMaxTrackSize.x;
-    if (*cy > mm->ptMaxTrackSize.y) *cy = mm->ptMaxTrackSize.y;
+    if (mm->ptMaxTrackSize.x != GetSystemMetrics(SM_CXMAXTRACK) && *cx > mm->ptMaxTrackSize.x) *cx = mm->ptMaxTrackSize.x;
+    if (mm->ptMaxTrackSize.y != GetSystemMetrics(SM_CYMAXTRACK) && *cy > mm->ptMaxTrackSize.y) *cy = mm->ptMaxTrackSize.y;
     if (*cx < mm->ptMinTrackSize.x) *cx = mm->ptMinTrackSize.x;
     if (*cy < mm->ptMinTrackSize.y) *cy = mm->ptMinTrackSize.y;
 }

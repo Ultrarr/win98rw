@@ -1080,7 +1080,9 @@ LRESULT WINAPI toolbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     case WM_CREATE:
         t->unicode = cc_notifyformat(h);
-        t->style = (DWORD)GetWindowLongA(h, GWL_STYLE);
+        /* WS_VISIBLE is set only after WM_CREATE: keep the asked one */
+        t->style = (DWORD)GetWindowLongA(h, GWL_STYLE) |
+                   (((const CREATESTRUCTA *)lp)->style & WS_VISIBLE);
         if (t->style & TBSTYLE_TOOLTIPS)
             make_tip(h, t);
         autosize(h, t);
