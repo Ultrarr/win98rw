@@ -24,12 +24,11 @@
  * (Our design: Windows 98's sound VxDs either virtualise the card or ask
  * the user about the contention.) */
 #include "kernel.h"
+#include "../common/isasound.h"
 #pragma GCC optimize("Os")
 
 #define MAX_RANGES 8
 #define WINMM 0xFFFFu
-
-const char *vmm_getenv(const char *name);   /* vmm.c */
 
 static struct { u16 base, n; } rg[MAX_RANGES];
 static u32 nrg;
@@ -184,40 +183,21 @@ void sndarb_vendor_call(struct regs *r)
     r->eax = 87;
 }
 
-static u32 hexf(const char *s, char key, u32 def)
-{
-    for (const char *p = s; *p; p++) {
-        if ((*p | 0x20) != (key | 0x20) || (p != s && p[-1] != ' '))
-            continue;
-        u32 v = 0;
-        int any = 0;
-        for (p++; *p; p++, any = 1) {
-            char c = (char)(*p | 0x20);
-            u32 d = c >= '0' && c <= '9' ? (u32)(c - '0') : c >= 'a' && c <= 'f' ? (u32)(c - 'a' + 10) : 99;
-            if (d > 15)
-                break;
-            v = v * 16 + d;
-        }
-        return any ? v : def;
-    }
-    return def;
-}
-
 /* A Sound Blaster named by BLASTER is the card from the start, so two DOS
  * VMs share it too before any Windows program asks for it. */
 void sndarb_init(void)
 {
-    const char *e = vmm_getenv("W98RW_SNDARB");
-    if (e && ((e[0] | 0x20) == 'o' && (e[1] | 0x20) == 'f')) {
+    if (setting_is_off(vmm_getenv("W98RW_SNDARB"))) {
         off = 1;
         kprintf("sndarb: off (W98RW_SNDARB=OFF)\n");
         return;
     }
     const char *b = vmm_getenv("BLASTER");
     if (b) {
-        add_range(hexf(b, 'A', 0x220), 16);
+        struct isa_sound cfg = parse_isa_sound(b, SOUND_FIRST);
+        add_range(sound_get(&cfg, SOUND_BASE, 0x220), 16);
         add_range(0x388, 4);
-        u32 p = hexf(b, 'P', 0);
+        u32 p = sound_get(&cfg, SOUND_MPU, 0);
         if (p)
             add_range(p, 2);
     }

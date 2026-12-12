@@ -136,39 +136,17 @@ static HRESULT WINAPI GetCreationParameters(IDirect3DDevice8 *This, D3DDEVICE_CR
 /* the cursor: drawn by us on Present (D3DCURSORCAPS are 0) */
 static HRESULT WINAPI SetCursorProperties(IDirect3DDevice8 *This, UINT x, UINT y, IDirect3DSurface8 *s)
 {
-    struct dev8 *d = DEV(This);
-    if (!s)
-        return D3DERR_INVALIDCALL;
-    struct surf8 *c = surf8_from(s);
-    if (c->o.r.fmt != D3DFMT_A8R8G8B8 || c->o.r.w > 32 || c->o.r.h > 32)
-        return D3DERR_INVALIDCALL;
-    void *bits;
-    int pitch;
-    if (FAILED(be_lock(c->o.r.surf, NULL, 1, &bits, &pitch)))
-        return D3DERR_INVALIDCALL;
-    for (DWORD j = 0; j < c->o.r.h; j++)
-        memcpy(&d->cursor[j * c->o.r.w], (BYTE *)bits + j * (DWORD)pitch, c->o.r.w * 4);
-    be_unlock(c->o.r.surf);
-    d->cursor_w = (int)c->o.r.w;
-    d->cursor_h = (int)c->o.r.h;
-    d->cursor_hx = (int)x;
-    d->cursor_hy = (int)y;
-    d->cursor_set = 1;
-    return D3D_OK;
+    return dc_set_cursor(&DEV(This)->dc, x, y, s ? &surf8_from(s)->o.r : NULL);
 }
 
 static void WINAPI SetCursorPosition(IDirect3DDevice8 *This, UINT x, UINT y, DWORD f)
 {
-    DEV(This)->cursor_x = (int)x;
-    DEV(This)->cursor_y = (int)y;
+    dc_move_cursor(&DEV(This)->dc, (int)x, (int)y);
 }
 
 static WINBOOL WINAPI ShowCursor_(IDirect3DDevice8 *This, WINBOOL show)
 {
-    struct dev8 *d = DEV(This);
-    int o = d->cursor_on;
-    d->cursor_on = show != 0;
-    return o;
+    return dc_show_cursor(&DEV(This)->dc, show);
 }
 
 static HRESULT WINAPI CreateAdditionalSwapChain(IDirect3DDevice8 *This, D3DPRESENT_PARAMETERS *pp,
@@ -254,11 +232,7 @@ static HRESULT WINAPI Reset(IDirect3DDevice8 *This, D3DPRESENT_PARAMETERS *pp)
 
 static HRESULT WINAPI Present(IDirect3DDevice8 *This, const RECT *src, const RECT *dst, HWND w, const RGNDATA *dirty)
 {
-    struct dev8 *d = DEV(This);
-    if (d->cursor_on && d->cursor_set)
-        be_draw_cursor(be_backbuffer(d->dc.be), d->cursor, d->cursor_w, d->cursor_h, d->cursor_x - d->cursor_hx,
-                       d->cursor_y - d->cursor_hy);
-    return hr8(be_present(d->dc.be, src, dst, w));
+    return hr8(dc_present(&DEV(This)->dc, src, dst, w));
 }
 
 static HRESULT WINAPI GetBackBuffer(IDirect3DDevice8 *This, UINT i, D3DBACKBUFFER_TYPE t, IDirect3DSurface8 **out)

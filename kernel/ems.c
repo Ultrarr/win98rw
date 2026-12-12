@@ -20,8 +20,6 @@
 #include "kernel.h"
 #include "bootinfo.h"
 
-const char *vmm_getenv(const char *name);   /* vmm.c */
-
 #define UPPER_FIRST 0xC0                    /* pages C0000h .. EFFFFh */
 #define UPPER_END   0xF0
 #define EMS_HANDLES 64                      /* handle 0 (the system's) included */
@@ -85,11 +83,6 @@ static u32 hexnum(const char **s)
     }
 }
 
-static int is_off(const char *e)
-{
-    return e && (e[0] | 0x20) == 'o' && (e[1] | 0x20) == 'f';
-}
-
 /* Which pages are free: W98RW_UMB=OFF none, a list of segment ranges
  * ("D000-E6FF,C800-CBFF") exactly those, otherwise (AUTO) the pages no
  * option ROM covers whose bytes all read FFh (nothing answers there) or
@@ -98,7 +91,7 @@ static int is_off(const char *e)
 static void find_free(int *mark)
 {
     const char *e = vmm_getenv("W98RW_UMB");
-    if (is_off(e))
+    if (setting_is_off(e))
         return;
     /* AUTO begins with a valid hex digit, unlike OFF. */
     if (e && (e[0] | 0x20) == 'a' && (e[1] | 0x20) == 'u' &&
@@ -877,10 +870,10 @@ void ems_init(void)
 {
     int mark[UPPER_END] = {0};
     find_free(mark);
-    const char *e = vmm_getenv("W98RW_EMS");
+    int ems_off = setting_is_off(vmm_getenv("W98RW_EMS"));
     /* the page frame: the highest free 64 KiB on a 64 KiB boundary, else
      * on a 16 KiB one */
-    for (u32 step = 16; step && !is_off(e) && boot.emm_seg; step = step == 16 ? 4 : 0)
+    for (u32 step = 16; step && !ems_off && boot.emm_seg; step = step == 16 ? 4 : 0)
         for (u32 p = UPPER_END - 16; p >= UPPER_FIRST && !frame_seg; p -= step) {
             int ok = 1;
             for (u32 k = 0; k < 16; k++)
@@ -917,7 +910,7 @@ void ems_init(void)
         device();
         kprintf("ems: EMS 4.0, page frame at %x, %u KiB free\n", frame_seg, free_kb());
     } else {
-        kprintf("ems: no EMS (%s)\n", is_off(e) ? "W98RW_EMS=OFF" : "no free 64 KiB of upper memory");
+        kprintf("ems: no EMS (%s)\n", ems_off ? "W98RW_EMS=OFF" : "no free 64 KiB of upper memory");
     }
     kprintf("ems: %u KiB of upper memory blocks\n", umb_pages * 4);
 }

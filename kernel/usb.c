@@ -459,8 +459,7 @@ static void usb_release_ehci(u32 bus, u32 dev, u32 fn)
 
 void usb_init(void)
 {
-    const char *sw = vmm_getenv("W98RW_USB");
-    if (sw && (sw[0] | 0x20) == 'o' && (sw[1] | 0x20) == 'f') {
+    if (setting_is_off(vmm_getenv("W98RW_USB"))) {
         kprintf("usb: left with the BIOS (W98RW_USB=OFF)\n");
         return;
     }

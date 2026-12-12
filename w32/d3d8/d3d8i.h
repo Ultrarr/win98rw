@@ -77,8 +77,6 @@ struct dev8 {
     PALETTEENTRY (*pal)[256];
     DWORD npal;
     D3DCLIPSTATUS8 clipstatus;
-    DWORD cursor[32 * 32];
-    int cursor_w, cursor_h, cursor_hx, cursor_hy, cursor_x, cursor_y, cursor_on, cursor_set;
     float psc[8][4];
 };
 

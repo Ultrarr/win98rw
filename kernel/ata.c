@@ -153,7 +153,7 @@ static void dma_init(void)
             ata[i].dma = 0;         /* no DMA mode selected: nobody set it up */
         want |= ata[i].dma;
     }
-    if (!want || (sw && (sw[0] | 0x20) == 'o' && (sw[1] | 0x20) == 'f')) {
+    if (!want || setting_is_off(sw)) {
         for (u32 i = 0; i < ata_count; i++)
             ata[i].dma = 0;
         return;

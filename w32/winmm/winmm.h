@@ -144,7 +144,6 @@ void rec_card_stop(void);
 void rec_update(void);                  /* rec.got from the chip's position */
 
 /* for the drivers */
-u32 env_field(const char *s, char key, int hex, u32 def);   /* "A220 I5 D1" style */
 int env_get(const char *name, char *b, u32 n);
 struct ackop { u8 op, pad; u16 port; u32 val; };            /* kernel IRQ acknowledge program */
 int irq_take(u8 irq, const struct ackop *ops, u32 n);       /* the kernel counts it for us */

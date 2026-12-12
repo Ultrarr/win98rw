@@ -53,7 +53,7 @@ CFLAGS := -m32 $(ARCH) -O2 -std=gnu11 -Wall -Wextra -Werror \
 	-fno-asynchronous-unwind-tables -fno-omit-frame-pointer -mgeneral-regs-only \
 	-fno-delete-null-pointer-checks
 KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o vmouse.o vvga.o xms.o ems.o sndarb.o dpmi.o dpmi21.o dosrun.o p6emu.o heap.o le.o vmm.o vmmpage.o vmmev.o vxdsys.o vpicd.o configmg.o ntk.o vxdldr.o dioc.o v86mmgr.o config.o regapi.o vxdcall.o console.o vdd.o kdrv.o pcspk.o input.o ata.o bcache.o fat.o kfs.o usb.o uhci.o ohci.o usbhid.o usbmsd.o usbser.o ios.o iosent.o ifsmgr.o vcache.o isofs.o lfn.o kio.o winexec.o vmclip.o lz4.o swap.o klog.o vcpi.o vcpisw.o fmap.o pci.o lib.o) \
-	$(B)/kernel/reg.o $(B)/kernel/creg.o $(B)/kernel/ini.o $(B)/kernel/joy.o
+	$(B)/kernel/reg.o $(B)/kernel/creg.o $(B)/kernel/ini.o $(B)/kernel/joy.o $(B)/kernel/isasound.o
 
 all: images $(B)/W32PROBE.EXE $(B)/FM.EXE $(B)/CONTROL.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL
 
@@ -98,6 +98,8 @@ $(B)/DOSMOUSE.COM: tools/dosmouse/dosmouse.asm
 $(B)/START.COM: tools/start/start.asm
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -o $@ $<
+
+$(B)/kernel/configmg.o $(B)/kernel/sndarb.o: common/isasound.h
 
 $(B)/kernel/%.o: kernel/%.c kernel/*.h
 	@mkdir -p $(B)/kernel
@@ -370,8 +372,8 @@ $(B)/USER32.DLL: $(USERSRC) $(B)/user32.res.o w32/user32/user.h w32/lib/mini.h w
 
 # WINMM.DLL: multimedia timers, waveOut on the Sound Blaster, mixer, MIDI
 # (w32/winmm), in the shared arena at 0BF600000h
-WINMMSRC := $(wildcard w32/winmm/*.c) w32/lib/mini.c w32/lib/vendor.c common/joy.c common/joymap.c
-$(B)/WINMM.DLL: $(WINMMSRC) w32/winmm/winmm.h w32/winmm/mcistr.h w32/lib/mini.h w32/lib/vendor.h common/joy.h
+WINMMSRC := $(wildcard w32/winmm/*.c) w32/lib/mini.c w32/lib/vendor.c common/joy.c common/joymap.c common/isasound.c
+$(B)/WINMM.DLL: $(WINMMSRC) w32/winmm/winmm.h w32/winmm/mcistr.h w32/lib/mini.h w32/lib/vendor.h common/joy.h common/isasound.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -D_WINMM_ -Wl,--image-base,0xBF600000 -Wl,-e,_DllMain@12 -o $@ $(WINMMSRC) -lkernel32 -lgcc
 
@@ -793,8 +795,9 @@ $(B)/D3DTEST.EXE: tests/d3dtest.c
 # surfaces and D3DIM's IDirect3DDevice7 underneath, vertex shaders
 # interpreted. D3D8TEST.EXE checks it.
 D3DCSRC := $(wildcard w32/d3dc/*.c)
+D3DCHDR := $(wildcard w32/d3dc/*.h) w32/lib/mini.h
 D3D8SRC := $(wildcard w32/d3d8/*.c) $(D3DCSRC) w32/lib/mini.c
-$(B)/D3D8.DLL: $(D3D8SRC) w32/d3d8/d3d8i.h w32/d3dc/d3dc.h w32/lib/mini.h
+$(B)/D3D8.DLL: $(D3D8SRC) w32/d3d8/d3d8i.h $(D3DCHDR)
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6F000000 -Wl,-e,_DllMain@12 -o $@ $(D3D8SRC) \
 		-lddraw -luser32 -lkernel32 -luuid -lgcc
@@ -807,7 +810,7 @@ $(B)/D3D8TEST.EXE: tests/d3d8test.c
 # Direct3D 9 (the same document): D3D9.DLL at 06F800000h on the same core;
 # D3D9TEST.EXE checks it.
 D3D9SRC := $(wildcard w32/d3d9/*.c) $(D3DCSRC) w32/lib/mini.c
-$(B)/D3D9.DLL: $(D3D9SRC) w32/d3d9/d3d9i.h w32/d3dc/d3dc.h w32/lib/mini.h
+$(B)/D3D9.DLL: $(D3D9SRC) w32/d3d9/d3d9i.h $(D3DCHDR)
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6F800000 -Wl,-e,_DllMain@12 -o $@ $(D3D9SRC) \
 		-lddraw -luser32 -lkernel32 -luuid -lgcc
@@ -1021,6 +1024,10 @@ $(B)/host/cregtest: tests/host/cregtest.c common/reg.c common/creg.c common/reg.
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter %.c,$^)
 
+$(B)/host/settingtest: tests/host/settingtest.c kernel/settings.h common/isasound.c common/isasound.h
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter %.c,$^)
+
 $(B)/host/joytest: tests/host/joytest.c common/joy.c common/joymap.c common/joy.h
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter %.c,$^)
@@ -1043,7 +1050,8 @@ $(B)/host/mpgtest: tests/host/mpgtest.c w32/mpgfile/video.c w32/mpgfile/audio.c 
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -DMPG_HOST -fsanitize=address,undefined -o $@ $(filter %.c,$^)
 
-hosttest: $(B)/host/cfgtest $(B)/host/cregtest $(B)/host/mixtest $(B)/host/joytest $(B)/host/mpgtest $(B)/host/chiptest $(B)/TESTVXD.VXD $(B)/host/drvinst
+hosttest: $(B)/host/settingtest $(B)/host/cfgtest $(B)/host/cregtest $(B)/host/mixtest $(B)/host/joytest $(B)/host/mpgtest $(B)/host/chiptest $(B)/TESTVXD.VXD $(B)/host/drvinst
+	$(B)/host/settingtest
 	$(B)/host/cfgtest $(B)/host/scratch tests/drivers/TESTDRV.INF $(B)/TESTVXD.VXD
 	bash tests/drivers/packtest.sh $(B)/host/drvinst $(B)/host/packtest
 	bash tests/drivers/rttest.sh $(B)/host/drvinst $(B)/host/rttest

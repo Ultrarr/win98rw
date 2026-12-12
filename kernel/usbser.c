@@ -70,8 +70,7 @@ static void attach(struct ser *s)
     s->pipe = usb_pipe_open(s->d, s->ep_in, s->d->mps_in[s->ep_in & 15] ? s->d->mps_in[s->ep_in & 15] : 64, got, s);
     usb_want_fast_tick(1);
     if (s == ports[0] && !log_started) {
-        const char *sw = vmm_getenv("W98RW_USBCON");
-        log_on = !(sw && (sw[0] | 0x20) == 'o' && (sw[1] | 0x20) == 'f');
+        log_on = !setting_is_off(vmm_getenv("W98RW_USBCON"));
         log_started = 1;
         log_pos = 0;                /* the whole ring that is left */
     }

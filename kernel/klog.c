@@ -35,7 +35,6 @@
 #include "kernel.h"
 #include "kfs.h"
 
-const char *vmm_getenv(const char *name);   /* vmm.c */
 u32 con_ring_copy(u32 *pos, char *buf, u32 n);  /* console.c */
 u32 con_ring_end(void);
 
@@ -156,17 +155,9 @@ static void write_now(void)
     last_ms = vtd_ms();
 }
 
-static int ieq(const char *a, const char *b)
-{
-    for (; *a && (*a | 0x20) == (*b | 0x20); a++, b++)
-        ;
-    return !*a && !*b;
-}
-
 void klog_init(void)
 {
-    const char *e = vmm_getenv("W98RW_LOGFILE");
-    if (e && (ieq(e, "OFF") || ieq(e, "0"))) {
+    if (setting_off_or_zero(vmm_getenv("W98RW_LOGFILE"))) {
         kprintf("klog: no log file (W98RW_LOGFILE)\n");
         return;
     }
