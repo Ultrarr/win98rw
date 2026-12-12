@@ -2,6 +2,7 @@
 #ifndef KERNEL_H
 #define KERNEL_H
 #include "types.h"
+#include "settings.h"
 #include <stdarg.h>
 
 /* regapi.c: registry hives and the registry for Win32 programs */

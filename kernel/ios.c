@@ -1790,8 +1790,7 @@ static void unload(struct drv *d)
 
 static void boot_drivers(void)
 {
-    const char *sw = vmm_getenv("W98RW_IOS");
-    if (sw && (*sw == 'O' || *sw == 'o') && (sw[1] == 'F' || sw[1] == 'f')) {
+    if (setting_is_off(vmm_getenv("W98RW_IOS"))) {
         kprintf("ios: W98RW_IOS=OFF: no IOS drivers loaded\n");
         return;
     }

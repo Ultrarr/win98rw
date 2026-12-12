@@ -45,8 +45,6 @@
 #include "kernel.h"
 #include "kfs.h"
 
-const char *vmm_getenv(const char *name);   /* vmm.c */
-
 #define SWAP_BATCH 16               /* pages written in one go (our choice) */
 #define MAX_EXT 1024                /* runs of the file on the disk */
 #define MAX_MB 1024                 /* the most the file is made or grows to */
@@ -68,29 +66,22 @@ static u32 st_out, st_in, st_writes, st_ms_out, st_ms_in, st_dropped;
 
 static int slot_used(u32 s) { return (bits[s / 32] >> (s % 32)) & 1; }
 
-static int ieq(const char *a, const char *b)
-{
-    for (; *a && (*a | 0x20) == (*b | 0x20); a++, b++)
-        ;
-    return !*a && !*b;
-}
-
 void swap_init(void)
 {
-    const char *e = vmm_getenv("W98RW_SWAP");
-    if (e && (ieq(e, "OFF") || ieq(e, "0"))) {
+    if (setting_off_or_zero(vmm_getenv("W98RW_SWAP"))) {
         kprintf("swap: off (W98RW_SWAP)\n");
         return;
     }
     u32 mb = 0;
-    if ((e = vmm_getenv("W98RW_SWAPSIZE")) != NULL)
+    const char *e = vmm_getenv("W98RW_SWAPSIZE");
+    if (e)
         for (; *e >= '0' && *e <= '9'; e++)
             mb = mb * 10 + (u32)(*e - '0');
     if (!mb)
         mb = 32;                    /* Egor's default (06.12) */
     if (mb > MAX_MB)
         mb = MAX_MB;
-    if ((e = vmm_getenv("W98RW_SWAPGROW")) != NULL && (ieq(e, "OFF") || ieq(e, "0")))
+    if (setting_off_or_zero(vmm_getenv("W98RW_SWAPGROW")))
         grow = 0;
     if ((e = vmm_getenv("W98RW_SWAPFILE")) != NULL && e[0] && e[1] == ':' && strlen(e) < sizeof path)
         memcpy(path, e, strlen(e) + 1);

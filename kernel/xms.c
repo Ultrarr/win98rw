@@ -10,8 +10,6 @@
 #include "kernel.h"
 #include "kfs.h"
 
-const char *vmm_getenv(const char *name);   /* vmm.c */
-
 #define XMS_HANDLES 32
 #define RESERVE_KB 512      /* kept back for the kernel's own needs */
 
@@ -59,10 +57,7 @@ static u32 largest_kb(void)
  * with over 32 MiB under HIMEM.SYS; the XMS 3.0 query (88h) says it all. */
 static u32 report_cap(int xms3)
 {
-    const char *e = vmm_getenv("W98RW_VMXMS");
-    u32 kb = 0;
-    for (; e && *e >= '0' && *e <= '9' && kb < 0x400000u; e++)
-        kb = kb * 10 + (u32)(*e - '0');
+    u32 kb = vmm_memory_kb("W98RW_VMXMS");
     if (kb)
         return kb;
     return xms3 ? ~0u : 0x7FFF;

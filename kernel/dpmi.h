@@ -259,7 +259,4 @@ void dosrun_vendor(struct regs *r);
 /* p6emu.c */
 int p6_emulation(void);
 int emulate_cmov(struct regs *r);
-
-/* vmm.c */
-const char *vmm_getenv(const char *name);
 #endif

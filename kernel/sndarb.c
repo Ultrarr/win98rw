@@ -29,8 +29,6 @@
 #define MAX_RANGES 8
 #define WINMM 0xFFFFu
 
-const char *vmm_getenv(const char *name);   /* vmm.c */
-
 static struct { u16 base, n; } rg[MAX_RANGES];
 static u32 nrg;
 static u32 holder;                          /* 0, WINMM or a VM id */
@@ -207,8 +205,7 @@ static u32 hexf(const char *s, char key, u32 def)
  * VMs share it too before any Windows program asks for it. */
 void sndarb_init(void)
 {
-    const char *e = vmm_getenv("W98RW_SNDARB");
-    if (e && ((e[0] | 0x20) == 'o' && (e[1] | 0x20) == 'f')) {
+    if (setting_is_off(vmm_getenv("W98RW_SNDARB"))) {
         off = 1;
         kprintf("sndarb: off (W98RW_SNDARB=OFF)\n");
         return;

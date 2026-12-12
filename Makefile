@@ -1022,6 +1022,10 @@ $(B)/host/cregtest: tests/host/cregtest.c common/reg.c common/creg.c common/reg.
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter %.c,$^)
 
+$(B)/host/settingtest: tests/host/settingtest.c kernel/settings.h
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $<
+
 $(B)/host/joytest: tests/host/joytest.c common/joy.c common/joymap.c common/joy.h
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter %.c,$^)
@@ -1044,7 +1048,8 @@ $(B)/host/mpgtest: tests/host/mpgtest.c w32/mpgfile/video.c w32/mpgfile/audio.c 
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -DMPG_HOST -fsanitize=address,undefined -o $@ $(filter %.c,$^)
 
-hosttest: $(B)/host/cfgtest $(B)/host/cregtest $(B)/host/mixtest $(B)/host/joytest $(B)/host/mpgtest $(B)/host/chiptest $(B)/TESTVXD.VXD $(B)/host/drvinst
+hosttest: $(B)/host/settingtest $(B)/host/cfgtest $(B)/host/cregtest $(B)/host/mixtest $(B)/host/joytest $(B)/host/mpgtest $(B)/host/chiptest $(B)/TESTVXD.VXD $(B)/host/drvinst
+	$(B)/host/settingtest
 	$(B)/host/cfgtest $(B)/host/scratch tests/drivers/TESTDRV.INF $(B)/TESTVXD.VXD
 	bash tests/drivers/packtest.sh $(B)/host/drvinst $(B)/host/packtest
 	bash tests/drivers/rttest.sh $(B)/host/drvinst $(B)/host/rttest

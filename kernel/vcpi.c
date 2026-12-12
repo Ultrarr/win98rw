@@ -39,7 +39,6 @@
  * frames that the kernel tops up at each switch into the client. */
 #include "kernel.h"
 
-const char *vmm_getenv(const char *name);   /* vmm.c */
 void ata_quiesce(void);                     /* ata.c */
 
 #define VCPI_TRAMP 0x110000u           /* vcpisw.asm: TRAMP, to_client at +200h */
@@ -92,19 +91,6 @@ static int is_owned(u32 phys)
 {
     u32 f = phys >> 12;
     return f < MAX_FRAMES && (owned[f / 32] >> (f % 32) & 1);
-}
-
-static int vmm_getenv_on(void)
-{
-    const char *e = vmm_getenv("W98RW_VCPI");
-    return !(e && (e[0] | 0x20) == 'o' && (e[1] | 0x20) == 'f');
-}
-
-static int enabled(void)
-{
-    if (!vmm_getenv_on())
-        return 0;
-    return vm_cur->id == 1 && vm_count == 1 && !dpmi_vm_client(vm_cur);
 }
 
 /* the trampoline pages, in VM 1's page table at VCPI_TRAMP */
@@ -311,8 +297,9 @@ u8 vcpi_call(struct regs *r)
 {
     u8 al = (u8)r->eax;
     uptr esdi = ((r->v86_es & 0xFFFF) << 4) + (r->edi & 0xFFFF);
-    if (!enabled()) {
-        if (al == 0 && vm_cur->dosbox && vm_cur->id != 1 && vmm_getenv_on())
+    int off = setting_is_off(vmm_getenv("W98RW_VCPI"));
+    if (off || vm_cur->id != 1 || vm_count != 1 || dpmi_vm_client(vm_cur)) {
+        if (al == 0 && vm_cur->dosbox && vm_cur->id != 1 && !off)
             vm_wants_vcpi(r);       /* a DOS window: noted, the answer is no */
         else if (al == 0)
             kprintf("vcpi: a program asks for VCPI where there is none (VM %u)\n", vm_cur->id);

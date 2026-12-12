@@ -250,8 +250,7 @@ int kio_probe_end(struct regs *r, u32 tries)
     if (!kio_missing.n)
         return KIO_GO;
     if (off == 2) {
-        const char *e = vmm_getenv("W98RW_DISKWAIT");
-        off = e && (e[0] == 'O' || e[0] == 'o') && (e[1] == 'F' || e[1] == 'f');
+        off = setting_is_off(vmm_getenv("W98RW_DISKWAIT"));
         if (off)
             kprintf("kio: off (W98RW_DISKWAIT)\n");
     }

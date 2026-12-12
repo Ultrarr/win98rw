@@ -2489,10 +2489,7 @@ int host_tabs_dup(struct dpmi_host *h)
  * make email cursor" with no limit). */
 static u32 vm_dpmi_quota(void)
 {
-    const char *e = vmm_getenv("W98RW_VMDPMIMEM");
-    u32 kb = 0;
-    for (; e && *e >= '0' && *e <= '9' && kb < 0x400000u; e++)
-        kb = kb * 10 + (u32)(*e - '0');
+    u32 kb = vmm_memory_kb("W98RW_VMDPMIMEM");
     if (kb)
         return kb < 1024 ? 256 : kb / 4;
     /* half the machine, no more than what is free now less 4 MiB for
@@ -3605,11 +3602,8 @@ int dpmi_int2f(struct regs *r)
      * V86 code does (W98RW_VMDPMI=OFF: no DPMI in DOS VMs). */
     if (LO16(r->eax) != 0x1687)
         return 0;
-    if (vm_cur->id != 1) {
-        const char *e = vmm_getenv("W98RW_VMDPMI");
-        if (e && (e[0] | 0x20) == 'o' && (e[1] | 0x20) == 'f')
-            return 0;
-    }
+    if (vm_cur->id != 1 && setting_is_off(vmm_getenv("W98RW_VMDPMI")))
+        return 0;
     SET16(r->eax, 0);
     SET16(r->ebx, 1);                   /* 32-bit programs supported */
     r->ecx = (r->ecx & ~0xFFu) | (boot.has_cpuid ? ((boot.cpu_sig >> 8) & 0xF) : 4);
