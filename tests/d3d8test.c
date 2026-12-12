@@ -799,6 +799,11 @@ void __stdcall start(void)
     t_adapter(d3d);
     D3DPRESENT_PARAMETERS pp;
     dev = gdev = make_device(d3d, &pp);
+    if (on_w98rw) {
+        HR(IDirect3DDevice8_SetCursorProperties(dev, 0, 0, NULL), D3DERR_INVALIDCALL);
+        CHECK(!IDirect3DDevice8_ShowCursor(dev, TRUE), "cursor initially visible");
+        CHECK(IDirect3DDevice8_ShowCursor(dev, FALSE), "cursor was not visible");
+    }
     t_clear_tl();
     t_buffers();
     t_light();

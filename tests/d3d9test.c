@@ -288,6 +288,35 @@ static IDirect3DDevice9 *make_device(IDirect3D9 *d3d, D3DPRESENT_PARAMETERS *pp)
 
 /* --------------------------------------------------------- fixed function */
 
+/* With a source rectangle win98rw copies the frame instead of flipping,
+ * so we can check the cursor pixels in the lockable back buffer. */
+static void t_cursor(void)
+{
+    IDirect3DSurface9 *image;
+    HR(IDirect3DDevice9_CreateOffscreenPlainSurface(dev, 16, 16, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &image, NULL),
+       D3D_OK);
+    D3DLOCKED_RECT lock;
+    HR(IDirect3DSurface9_LockRect(image, &lock, NULL, 0), D3D_OK);
+    for (int y = 0; y < 16; y++)
+        memset((BYTE *)lock.pBits + y * lock.Pitch, 0, 16 * sizeof(DWORD));
+    ((DWORD *)((BYTE *)lock.pBits + 2 * lock.Pitch))[3] = 0xFFFF0000;
+    HR(IDirect3DSurface9_UnlockRect(image), D3D_OK);
+    HR(IDirect3DDevice9_SetCursorProperties(dev, 3, 2, image), D3D_OK);
+    IDirect3DSurface9_Release(image);
+    HR(IDirect3DDevice9_SetCursorProperties(dev, 0, 0, NULL), D3DERR_INVALIDCALL);
+    IDirect3DDevice9_SetCursorPosition(dev, 20, 10, 0);
+    CHECK(!IDirect3DDevice9_ShowCursor(dev, TRUE), "cursor initially visible");
+    RECT src = { 0, 0, W, H };
+    clear(0);
+    HR(IDirect3DDevice9_Present(dev, &src, NULL, NULL, NULL), D3D_OK);
+    PX(20, 10, 0xFF0000, 8);
+    PX(21, 10, 0, 8);
+    CHECK(IDirect3DDevice9_ShowCursor(dev, FALSE), "cursor was not visible");
+    clear(0);
+    HR(IDirect3DDevice9_Present(dev, &src, NULL, NULL, NULL), D3D_OK);
+    PX(20, 10, 0, 8);
+}
+
 static void t_clear_tl(void)
 {
     clear(0x000080);
@@ -998,6 +1027,8 @@ void __stdcall start(void)
     t_adapter(d3d);
     D3DPRESENT_PARAMETERS pp;
     dev = gdev = make_device(d3d, &pp);
+    if (on_w98rw)
+        t_cursor();
     t_clear_tl();
     t_buffers();
     t_light();

@@ -103,8 +103,6 @@ struct dev9 {
     PALETTEENTRY (*pal)[256];
     DWORD npal;
     D3DCLIPSTATUS9 clipstatus;
-    DWORD cursor[32 * 32];
-    int cursor_w, cursor_h, cursor_hx, cursor_hy, cursor_x, cursor_y, cursor_on, cursor_set;
     float psf[224][4];
     int psi[16][4];
     BOOL psb[16];

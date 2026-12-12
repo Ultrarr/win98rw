@@ -323,6 +323,13 @@ struct dc_ops {
     void (*release)(void *obj);
 };
 
+/* Software cursor of the primary swap chain. Reset preserves its image. */
+#define DC_CURSOR_SIZE 32
+struct dc_cursor {
+    DWORD pixels[DC_CURSOR_SIZE * DC_CURSOR_SIZE];
+    int w, h, hot_x, hot_y, x, y, visible;
+};
+
 struct dc_dev {
     struct be *be;
     const struct dc_ops *ops;
@@ -345,10 +352,15 @@ struct dc_dev {
     DWORD idx_max;
     BYTE *conv;                 /* converted vertices for the fixed function path */
     DWORD conv_max;
+    struct dc_cursor cursor;
 };
 
 HRESULT dc_init(struct dc_dev *d, const struct be_params *p, int ver, const struct dc_ops *ops);
 void dc_free(struct dc_dev *d);
+HRESULT dc_set_cursor(struct dc_dev *d, UINT x, UINT y, const struct dc_res *image);
+void dc_move_cursor(struct dc_dev *d, int x, int y);
+BOOL dc_show_cursor(struct dc_dev *d, BOOL show);
+HRESULT dc_present(struct dc_dev *d, const RECT *src, const RECT *dst, HWND w);
 void dc_defaults(struct dc_dev *d);                 /* states after CreateDevice and Reset */
 void dc_set_rs(struct dc_dev *d, DWORD s, DWORD v);
 void dc_set_tss(struct dc_dev *d, DWORD stage, DWORD t, DWORD v);
