@@ -360,6 +360,12 @@ it did).
 
 ## Tests
 
+`test.img` also runs `DXTEST /T /W` with `W98RW_VIDEO=640x480x16`
+to check the windowed primary on a 16-bit desktop. It reads pixels
+after stretching an 8-bit image, changing its palette, and presenting
+RGB565 with a caller-supplied pitch. The regular 640x480x16 speed
+test reports three consecutive 100 ms flip rates alongside the total.
+
 `DXTEST /T` (on `test.img`, three QEMU profiles, once with the CPU's
 blitters and once with `W98RW_DDCPU=pentium`): interfaces and reference
 counts, cooperative levels, mode list, modes 640x480x8/16, 320x200x8 and

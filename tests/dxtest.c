@@ -8,7 +8,8 @@
  * Imports only DDRAW, USER32, GDI32 and KERNEL32 and runs on Windows 98
  * too, for comparison: there it writes DXTEST.LOG instead of the debug
  * console. "DXTEST /T" runs the checks and exits; without /T it also
- * shows a few seconds of moving sprites at 640x480x16.
+ * shows a few seconds of moving sprites at 640x480x16. Add /W to /T
+ * for just the windowed primary checks at the current desktop depth.
  * The exit code is the failed check, 0 = pass.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
@@ -591,7 +592,7 @@ static void t_window_formats(IDirectDraw *dd, IDirectDrawSurface *primary, RECT 
     IDirectDrawSurface_Release(rgb);
 }
 
-static void t_windowed(IDirectDraw *dd)
+static int t_windowed(IDirectDraw *dd)
 {
     IDirectDrawSurface *p = mk_primary(dd, 0);
     DDSURFACEDESC d;
@@ -647,6 +648,7 @@ static void t_windowed(IDirectDraw *dd)
         t_window_formats(dd, p, &dr);
     IDirectDrawSurface_Release(p);
     CHECK(IDirectDrawClipper_Release(c) == 0, "clipper still referenced");
+    return bpp;
 }
 
 static void t_flip(IDirectDraw *dd, int backs)
@@ -792,12 +794,26 @@ static void t_speed(IDirectDraw *dd, int w, int h, int bpp)
         n += 100;
     }
     DWORD sprites = n * 1000 / (now() - t0);
-    t0 = now(); n = 0;
-    while (now() - t0 < (DWORD)ms) {
-        HR(IDirectDrawSurface_Flip(f, NULL, DDFLIP_WAIT), DD_OK);
-        n++;
+    /* Keep the same total time and rate. Show variation within the
+     * 640x480x16 run without extending the boot test. */
+    int samples = test_mode && bpp == 16 ? 3 : 1;
+    DWORD rates[3] = { 0 }, elapsed = 0;
+    n = 0;
+    for (int i = 0; i < samples; i++) {
+        t0 = now();
+        DWORD count = 0, dt;
+        do {
+            HR(IDirectDrawSurface_Flip(f, NULL, DDFLIP_WAIT), DD_OK);
+            count++;
+            dt = now() - t0;
+        } while (dt < (DWORD)(ms / samples));
+        rates[i] = count * 1000 / dt;
+        n += count;
+        elapsed += dt;
     }
-    DWORD flips = n * 1000 / (now() - t0);
+    DWORD flips = n * 1000 / elapsed;
+    if (samples == 3)
+        note("speed flip samples 640x480x16: %u, %u, %u flips/s", (unsigned)rates[0], (unsigned)rates[1], (unsigned)rates[2]);
     note("speed %dx%dx%d: %u copies/s (%u KiB/s), %u fills/s, %u sprites 32x32 keyed/s, %u flips/s",
          w, h, bpp, (unsigned)copies, (unsigned)(copies * (DWORD)(w * h * bpp / 8) >> 10),
          (unsigned)fills, (unsigned)sprites, (unsigned)flips);
@@ -1525,9 +1541,13 @@ void __stdcall start(void)
 {
     on_w98rw = GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_Yield") != NULL;
     const char *cmd = GetCommandLineA();
-    for (const char *p = cmd; *p; p++)
+    int window_only = 0;
+    for (const char *p = cmd; *p; p++) {
         if (p[0] == '/' && (p[1] == 'T' || p[1] == 't'))
             test_mode = 1;
+        if ((p == cmd || p[-1] == ' ') && p[0] == '/' && (p[1] == 'W' || p[1] == 'w') && (!p[2] || p[2] == ' '))
+            window_only = 1;
+    }
     if (!on_w98rw)
         logf = CreateFileA(PROG ".LOG", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     WNDCLASSA wc;
@@ -1553,6 +1573,16 @@ void __stdcall start(void)
         finish(0);
     }
 #endif
+    if (test_mode && window_only) {
+        HR(DirectDrawCreate(NULL, &dd, NULL), DD_OK);
+        HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+        int depth = t_windowed(dd);
+        CHECK(IDirectDraw_Release(dd) == 0, "windowed DirectDraw still referenced");
+        DestroyWindow(win);
+        if (!first_fail)
+            note("windowed %d bpp: PASS", depth);
+        finish(first_fail);
+    }
     t_objects();
     HR(DirectDrawCreate(NULL, &dd, NULL), DD_OK);
     DDSURFACEDESC d;
