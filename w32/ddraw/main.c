@@ -144,18 +144,24 @@ static struct surface *of_lcl(LPDDRAWI_DDRAWSURFACE_LCL l)
     return CONTAINING_RECORD(l, struct surface, lcl);
 }
 
+/* A mipmap sublevel can inherit its palette. Stamp the same entries
+ * the rasterizer reads, including when the top level is skipped. */
+static struct palette *surface_palette(struct surface *s)
+{
+    return !s->pal && s->root ? s->root->pal : s->pal;
+}
+
 EXPORT DWORD WINAPI W98RW_DDSurfaceStamp(LPDDRAWI_DDRAWSURFACE_LCL l)
 {
     struct surface *s = of_lcl(l);
-    return s->uniq + (s->pal ? pal_gen * 0x10001u + (DWORD)(ULONG_PTR)s->pal : 0);
+    struct palette *p = surface_palette(s);
+    return s->uniq + (p ? pal_gen * 0x10001u + (DWORD)(ULONG_PTR)p : 0);
 }
 
 EXPORT const PALETTEENTRY *WINAPI W98RW_DDSurfacePalette(LPDDRAWI_DDRAWSURFACE_LCL l)
 {
-    struct surface *s = of_lcl(l);
-    if (!s->pal && s->root)
-        s = s->root;
-    return s->pal ? s->pal->e : NULL;
+    struct palette *p = surface_palette(of_lcl(l));
+    return p ? p->e : NULL;
 }
 
 EXPORT BOOL WINAPI W98RW_DDSurfaceLost(LPDDRAWI_DDRAWSURFACE_LCL l)

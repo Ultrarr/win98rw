@@ -234,26 +234,6 @@ static DWORD PASCAL sw_ValidateTextureStageState(LPD3DHAL_VALIDATETEXTURESTAGEST
 
 /* ----------------------------------------------------------- validation */
 
-static int trailing(DWORD m)
-{
-    int n = 0;
-    if (!m)
-        return 0;
-    while (!(m & 1)) {
-        m >>= 1;
-        n++;
-    }
-    return n;
-}
-
-static int bits(DWORD m)
-{
-    int n = 0;
-    for (; m; m >>= 1)
-        n += m & 1;
-    return n;
-}
-
 /* the nearest palette entry of a 15-bit colour, remembered */
 WORD pal8_find(struct pal8 *p, DWORD k)
 {
@@ -338,9 +318,9 @@ static int set_target(struct swctx *c, struct target *t, LPDDRAWI_DDRAWSURFACE_L
     t->w = g->wWidth;
     t->h = g->wHeight;
     DWORD rm = f->dwRBitMask, gm = f->dwGBitMask, bm = f->dwBBitMask;
-    t->r_sh = trailing(rm); t->r_bits = bits(rm);
-    t->g_sh = trailing(gm); t->g_bits = bits(gm);
-    t->b_sh = trailing(bm); t->b_bits = bits(bm);
+    t->r_sh = mask_shift(rm); t->r_bits = mask_bits(rm);
+    t->g_sh = mask_shift(gm); t->g_bits = mask_bits(gm);
+    t->b_sh = mask_shift(bm); t->b_bits = mask_bits(bm);
     if (!t->r_bits || !t->g_bits || !t->b_bits || t->r_bits > 8 || t->g_bits > 8 || t->b_bits > 8)
         return 0;
     t->amask = (f->dwFlags & DDPF_ALPHAPIXELS) ? f->dwRGBAlphaBitMask : 0;
@@ -368,8 +348,8 @@ static int depth_layout(LPDDRAWI_DDRAWSURFACE_LCL z, BYTE **bitsp, LONG *pitch, 
     *pitch = z->lpGbl->lPitch;
     *bytes = b;
     *mask = m;
-    *nbits = bits(m);
-    *lo = trailing(m);
+    *nbits = mask_bits(m);
+    *lo = mask_shift(m);
     return 1;
 }
 
@@ -400,7 +380,7 @@ static int validate(struct swctx *c)
         if (rs[D3DRENDERSTATE_STENCILENABLE] && smask) {
             c->stencil = 1;
             c->smask = smask;
-            c->slo = trailing(smask);
+            c->slo = mask_shift(smask);
         }
         if (!rs[D3DRENDERSTATE_ZENABLE] && !c->stencil) {
             c->zbits = NULL;
@@ -568,7 +548,7 @@ static void clear(struct swctx *c, const D3DHAL_DP2CLEAR *cl, int n)
         else
             keep |= zm;
         if (sm && (cl->dwFlags & D3DCLEAR_STENCIL))
-            v |= (cl->dwFillStencil << trailing(sm)) & sm;
+            v |= (cl->dwFillStencil << mask_shift(sm)) & sm;
         else
             keep |= sm;
         keep |= ~(zm | sm) & (zbytes == 2 ? 0xFFFF : 0xFFFFFFFF);

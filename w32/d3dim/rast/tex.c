@@ -1,6 +1,6 @@
 /* Software rasterizer: textures.
  *
- * Every texture is converted once to 32-bit ARGB (and again whenever
+ * Each level is converted once to 32-bit ARGB (and again whenever
  * DDRAW's stamp says its pixels or palette changed), so the pixel loops
  * know one format. A texel matching the surface's source colour key
  * becomes 0x00000000 and no other texel is 0x00000000 (one that would be
@@ -9,28 +9,6 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "rast.h"
-
-static int trailing(DWORD m)
-{
-    int n = 0;
-    if (!m)
-        return 0;
-    while (!(m & 1)) {
-        m >>= 1;
-        n++;
-    }
-    return n;
-}
-
-static int bits(DWORD m)
-{
-    int n = 0;
-    while (m) {
-        n += m & 1;
-        m >>= 1;
-    }
-    return n;
-}
 
 /* a channel of b bits widened to 8 by repeating its top bits */
 static inline DWORD widen(DWORD v, int b)
@@ -51,6 +29,7 @@ void tex_drop(struct swtex *t)
     mem_free(t->mem16);
     t->mem16 = NULL;
     t->fmt16 = 0;
+    t->dirty16 = 0;
     mem_free(t->mem);
     t->mem = NULL;
     t->memsize = 0;
@@ -84,8 +63,8 @@ static void level_geometry(struct swlevel *v, int w, int h)
         for (v->lw = 0; (1 << v->lw) < w; v->lw++) ;
 }
 
-/* one level into o; the colour key is the top level's. Returns -1 for a
- * format we do not know, else whether a texel is not opaque */
+/* Convert one level using the top level's colour key. Return zero for
+ * a missing source or an unsupported format. */
 static int convert(LPDDRAWI_DDRAWSURFACE_LCL l, LPDDRAWI_DDRAWSURFACE_LCL top, int keyed, DWORD *o)
 {
     LPDDRAWI_DDRAWSURFACE_GBL g = l->lpGbl;
@@ -94,10 +73,9 @@ static int convert(LPDDRAWI_DDRAWSURFACE_LCL l, LPDDRAWI_DDRAWSURFACE_LCL top, i
     DWORD klo = top->ddckCKSrcBlt.dwColorSpaceLowValue, khi = top->ddckCKSrcBlt.dwColorSpaceHighValue;
     if (khi < klo)
         khi = klo;
-    int alpha = 0;
     const BYTE *src = (const BYTE *)g->fpVidMem;
     if (!src)
-        return -1;
+        return 0;
     if (f->dwFlags & DDPF_PALETTEINDEXED8) {
         const PALETTEENTRY *pe = dd_palette(l);
         if (!pe)
@@ -113,20 +91,20 @@ static int convert(LPDDRAWI_DDRAWSURFACE_LCL l, LPDDRAWI_DDRAWSURFACE_LCL top, i
                 *o++ = keyed && v >= klo && v <= khi ? 0 : pal[v];
             }
         }
-        return 0;
+        return 1;
     }
     if (!(f->dwFlags & (DDPF_RGB | DDPF_LUMINANCE | DDPF_ALPHA)))
-        return -1;
+        return 0;
     int bpp = (int)f->dwRGBBitCount / 8;
     if (bpp < 1 || bpp > 4)
-        return -1;
+        return 0;
     DWORD rm = f->dwRBitMask, gm = f->dwGBitMask, bm = f->dwBBitMask;
     DWORD am = (f->dwFlags & (DDPF_ALPHAPIXELS | DDPF_ALPHA)) ? f->dwRGBAlphaBitMask : 0;
     if (f->dwFlags & DDPF_ALPHA)
         am = am ? am : (1u << f->dwRGBBitCount) - 1, rm = gm = bm = 0;
     int lum = (f->dwFlags & DDPF_LUMINANCE) != 0;
-    int rs = trailing(rm), gs = trailing(gm), bs = trailing(bm), as = trailing(am);
-    int rb = bits(rm), gb = bits(gm), bb = bits(bm), ab = bits(am);
+    int rs = mask_shift(rm), gs = mask_shift(gm), bs = mask_shift(bm), as = mask_shift(am);
+    int rb = mask_bits(rm), gb = mask_bits(gm), bb = mask_bits(bm), ab = mask_bits(am);
     int is565 = bpp == 2 && rm == 0xF800 && gm == 0x7E0 && bm == 0x1F && !am;
     for (int y = 0; y < h; y++) {
         const BYTE *p = src + y * g->lPitch;
@@ -160,13 +138,11 @@ static int convert(LPDDRAWI_DDRAWSURFACE_LCL l, LPDDRAWI_DDRAWSURFACE_LCL top, i
                 gg = widen((v & gm) >> gs, gb);
                 b = widen((v & bm) >> bs, bb);
             }
-            if (a != 255)
-                alpha = 1;
             DWORD c = a << 24 | r << 16 | gg << 8 | b;
             *o++ = c ? c : 0x100;
         }
     }
-    return alpha;
+    return 1;
 }
 
 struct swtex *tex_get(struct swsurf *s, int usekey)
@@ -185,62 +161,69 @@ struct swtex *tex_get(struct swsurf *s, int usekey)
     int skip = 0;
     if (n > 1 && dd_managed(l, &prio, &lod) && lod)
         skip = lod < (DWORD)n ? (int)lod : n - 1;
-    if (skip) {
-        n -= skip;
-        memmove(chain, chain + skip, (size_t)n * sizeof chain[0]);
-    }
+    n -= skip;
     t->used = sw_tick;
-    if (t->valid && t->keyed == keyed && t->nlev == n) {
-        int same = 1;
-        for (int i = 0; i < n && same; i++)
-            same = t->llcl[i] == chain[i] && t->stamp[i] == dd_stamp(chain[i]);
-        if (same)
-            return t;
-    }
-    unsigned need = 0;
+
+    DWORD stamps[MAXLEV];
+    unsigned need = 0, dirty = 0;
+    int rebuild = !t->valid || t->keyed != keyed || t->nlev != n || t->skip != skip;
     for (int i = 0; i < n; i++) {
-        if (!chain[i]->lpGbl->fpVidMem)
+        LPDDRAWI_DDRAWSURFACE_LCL m = chain[skip + i];
+        LPDDRAWI_DDRAWSURFACE_GBL g = m->lpGbl;
+        if (!g->fpVidMem)
             return NULL;
-        need += (unsigned)chain[i]->lpGbl->wWidth * chain[i]->lpGbl->wHeight;
+        need += (unsigned)g->wWidth * g->wHeight;
+        stamps[i] = dd_stamp(m);
+        if (t->llcl[i] != m || t->lev[i].w != g->wWidth || t->lev[i].h != g->wHeight)
+            rebuild = 1;
+        if (t->stamp[i] != stamps[i])
+            dirty |= 1u << i;
     }
+    /* A sublevel can inherit the top level's key or palette even when
+     * SetLOD skips the top level itself. */
+    DWORD shared = 0;
+    if ((skip || n > 1) && (keyed || (l->lpGbl->ddpfSurface.dwFlags & DDPF_PALETTEINDEXED8)))
+        shared = skip ? dd_stamp(l) : stamps[0];
+    if (rebuild || shared != t->shared_stamp)
+        dirty = (1u << n) - 1;
+    if (!dirty)
+        return t;
+
     if (!t->mem || t->memsize != need) {
         tex_drop(t);
         sw_room(need * 4, t);
         t->mem = mem_alloc(need * 4);
         t->memsize = t->mem ? need : 0;
         sw_texbytes += t->memsize * 4;
-        if (!t->mem) {
-            t->valid = 0;
+        if (!t->mem)
             return NULL;
-        }
     }
-    t->lcl = l;
     t->valid = 0;
-    t->fmt16 = 0;                               /* the 16-bit copy is out of date */
-    int alpha = 0;
     DWORD *o = t->mem;
     t->pow2 = 1;
     for (int i = 0; i < n; i++) {
         struct swlevel *v = &t->lev[i];
-        level_geometry(v, chain[i]->lpGbl->wWidth, chain[i]->lpGbl->wHeight);
-        v->argb = o;
-        int a = convert(chain[i], l, keyed, o);
-        if (a < 0) {
-            if (!i)
-                return NULL;
-            n = i;                                  /* a level we cannot read ends the chain */
-            break;
+        if (dirty & (1u << i)) {
+            LPDDRAWI_DDRAWSURFACE_LCL m = chain[skip + i];
+            if (!convert(m, l, keyed, o)) {
+                if (!i)
+                    return NULL;
+                n = i;                          /* a level we cannot read ends the chain */
+                break;
+            }
+            level_geometry(v, m->lpGbl->wWidth, m->lpGbl->wHeight);
+            v->argb = o;
+            t->llcl[i] = m;
+            t->stamp[i] = stamps[i];
         }
-        alpha |= a;
         if (v->lw < 0)
             t->pow2 = 0;
-        t->llcl[i] = chain[i];
-        t->stamp[i] = dd_stamp(chain[i]);
         o += v->w * v->h;
     }
     t->nlev = n;
     t->skip = skip;
-    t->alpha = alpha || keyed;
+    t->shared_stamp = shared;
+    t->dirty16 |= dirty;
     t->keyed = keyed;
     t->valid = 1;
     return t;
@@ -252,7 +235,7 @@ struct swtex *tex_get(struct swsurf *s, int usekey)
 const WORD *tex_get16(struct swtex *t, int f555)
 {
     int want = f555 ? 2 : 1;
-    if (t->mem16 && t->fmt16 == want)
+    if (t->fmt16 == want && !t->dirty16)
         return t->mem16;
     if (!t->mem16) {
         sw_room(t->memsize * 2, t);
@@ -261,13 +244,19 @@ const WORD *tex_get16(struct swtex *t, int f555)
             return NULL;
         sw_texbytes += t->memsize * 2;
     }
-    const DWORD *s = t->mem;
-    WORD *o = t->mem16;
-    for (unsigned i = 0; i < t->memsize; i++) {
-        DWORD c = s[i];
-        o[i] = f555 ? (WORD)((c >> 9 & 0x7C00) | (c >> 6 & 0x3E0) | (c >> 3 & 0x1F))
-                    : (WORD)((c >> 8 & 0xF800) | (c >> 5 & 0x7E0) | (c >> 3 & 0x1F));
+    for (int level = 0; level < t->nlev; level++) {
+        if (t->fmt16 == want && !(t->dirty16 & (1u << level)))
+            continue;
+        const struct swlevel *v = &t->lev[level];
+        WORD *o = t->mem16 + (v->argb - t->mem);
+        int count = v->w * v->h;
+        for (int i = 0; i < count; i++) {
+            DWORD c = v->argb[i];
+            o[i] = f555 ? (WORD)((c >> 9 & 0x7C00) | (c >> 6 & 0x3E0) | (c >> 3 & 0x1F))
+                        : (WORD)((c >> 8 & 0xF800) | (c >> 5 & 0x7E0) | (c >> 3 & 0x1F));
+        }
     }
+    t->dirty16 = 0;
     t->fmt16 = want;
     return t->mem16;
 }

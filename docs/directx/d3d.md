@@ -159,8 +159,11 @@ primitives become DrawPrimitives2 commands.
 
 ## Rasterizer
 
-- Textures are converted to 32-bit ARGB once, and again when the DDRAW
-  stamp changes (pixels, key, palette). A colour-key texel becomes
+- Each mipmap level has a DDRAW stamp. With an unchanged layout, a
+  pixel edit refreshes just the affected level of the ARGB copy and
+  marks its 16-bit copy for conversion on demand. Changes to the layout
+  or the top-level stamp of a keyed or indexed chain refresh all active
+  levels, even when `SetLOD` skips the top. A colour-key texel becomes
   0x00000000, no other texel looks like that, and the pixel loop checks
   the key with one comparison.
 - Triangle: plane equations for each attribute needed (z, colours,
@@ -439,7 +442,8 @@ culling, a 32-bit target. Then the newer rasterizer features (each
 skipped with a note on a device whose caps do not report it, as on
 Windows 98): the mipmap levels a quad of 64, 8, 6 and 4 pixels takes
 with no, nearest and linear mipmap filter, the LOD bias and
-`MAXMIPLEVEL`, a smaller level at the far end of a receding quad,
+`MAXMIPLEVEL`, edits to one level, inherited keys and palettes,
+a smaller level at the far end of a receding quad,
 `WRAP0` across the seam, a W buffer (w decides, not z, and the stored
 value), and on a 24+8 depth buffer: the stencil clear, `REPLACE`,
 `EQUAL`, `INCRSAT`, `ZFAIL` and the write mask. The geometry checks
