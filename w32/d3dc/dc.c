@@ -6,6 +6,22 @@
 
 int dc_trace;
 
+HRESULT dc_result(const char *method, HRESULT hr)
+{
+    if (SUCCEEDED(hr))
+        return DC_OK;
+    DCTRACE("%s failed (%x)\n", method, (unsigned)hr);
+    return hr;
+}
+
+HRESULT dc_draw_result(const char *method, HRESULT hr)
+{
+    hr = dc_result(method, hr);
+    if (hr == DC_OK || hr == DC_OUTOFMEMORY)
+        return hr;
+    return DC_INVALIDCALL;
+}
+
 /* render states (the numbers shared by DX7, 8 and 9) */
 enum {
     RS_ZENABLE = 7, RS_FILLMODE = 8, RS_SHADEMODE = 9, RS_LINEPATTERN = 10, RS_ZWRITEENABLE = 14,
@@ -303,6 +319,8 @@ void dc_set_clip(struct dc_dev *d, DWORD i, const float *p)
 
 static void hold(struct dc_dev *d, void **slot, void *obj)
 {
+    if (*slot == obj)
+        return;
     if (obj)
         d->ops->addref(obj);
     if (*slot)

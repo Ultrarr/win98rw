@@ -326,6 +326,22 @@ static void t_cursor(void)
 
 static void t_clear_tl(void)
 {
+    if (on_w98rw) {
+        D3DVIEWPORT9 vp = { W - 1, H - 1, 1, 1, 0.0f, 1.0f };
+        HR(IDirect3DDevice9_SetViewport(dev, &vp), D3D_OK);
+        vp.Width = 2;
+        HR(IDirect3DDevice9_SetViewport(dev, &vp), D3DERR_INVALIDCALL);
+        vp.X = ~0u;
+        HR(IDirect3DDevice9_SetViewport(dev, &vp), D3DERR_INVALIDCALL);
+        HR(IDirect3DDevice9_GetViewport(dev, &vp), D3D_OK);
+        CHECK(vp.X == W - 1 && vp.Width == 1, "invalid viewport changed state");
+        vp.X = vp.Y = 0;
+        vp.Width = W;
+        vp.Height = H;
+        HR(IDirect3DDevice9_SetViewport(dev, &vp), D3D_OK);
+        HR(IDirect3DDevice9_Clear(dev, 1, NULL, D3DCLEAR_TARGET, 0x00FF00, 1.0f, 0), D3D_OK);
+        PX(10, 10, 0x00FF00, 8);
+    }
     clear(0x000080);
     PX(10, 10, 0x000080, 8);
     PX(630, 470, 0x000080, 8);

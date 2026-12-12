@@ -543,7 +543,7 @@ static HRESULT WINAPI sc_Present(IDirect3DSwapChain9 *This, const RECT *src, con
     struct swap9 *s = SWAP(This);
     if (s->implicit)
         return IDirect3DDevice9_Present(&s->dev->iface, src, dst, w, dirty);
-    return hr9(be_present_surface(s->dev->dc.be, s->back->o.r.surf, src, dst, w ? w : s->pp.hDeviceWindow));
+    return dc_hr(be_present_surface(s->dev->dc.be, s->back->o.r.surf, src, dst, w ? w : s->pp.hDeviceWindow));
 }
 
 static HRESULT WINAPI sc_GetFrontBufferData(IDirect3DSwapChain9 *This, IDirect3DSurface9 *dst)
@@ -552,7 +552,7 @@ static HRESULT WINAPI sc_GetFrontBufferData(IDirect3DSwapChain9 *This, IDirect3D
     if (!dst || surf9_from(dst)->o.r.fmt != D3DFMT_A8R8G8B8)
         return D3DERR_INVALIDCALL;
     be_surf *f = s->implicit ? be_front(s->dev->dc.be) : s->back->o.r.surf;
-    return hr9(be_copy(surf9_from(dst)->o.r.surf, NULL, f, NULL, 0));
+    return dc_hr(be_copy(surf9_from(dst)->o.r.surf, NULL, f, NULL, 0));
 }
 
 static HRESULT WINAPI sc_GetBackBuffer(IDirect3DSwapChain9 *This, UINT i, D3DBACKBUFFER_TYPE t, IDirect3DSurface9 **out)

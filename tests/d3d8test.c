@@ -275,6 +275,13 @@ static IDirect3DDevice8 *make_device(IDirect3D8 *d3d, D3DPRESENT_PARAMETERS *pp)
 
 static void t_clear_tl(void)
 {
+    if (on_w98rw) {
+        HR(IDirect3DDevice8_EndScene(dev), D3DERR_INVALIDCALL);
+        HR(IDirect3DDevice8_BeginScene(dev), D3D_OK);
+        HR(IDirect3DDevice8_BeginScene(dev), D3DERR_INVALIDCALL);
+        HR(IDirect3DDevice8_EndScene(dev), D3D_OK);
+        HR(IDirect3DDevice8_Clear(dev, 1, NULL, D3DCLEAR_TARGET, 0, 1.0f, 0), D3DERR_INVALIDCALL);
+    }
     clear(0x000080);
     PX(10, 10, 0x000080, 8);
     PX(630, 470, 0x000080, 8);
