@@ -97,6 +97,12 @@ writes it to the four planes (one plane per pass, the map mask at 3C4h
 index 2). There is no page flipping in Mode X: back buffers are in system
 memory and a flip is a copy.
 
+The original `IDirectDraw` and `IDirectDraw2` return the same surface
+interface. `Lock` writes its short descriptor directly into the caller's
+buffer. A read-only lock still goes through the driver but leaves the
+surface stamp, overlays and VGA planes alone. For a partial write in
+Mode X, `Unlock` uses the rectangle saved by `Lock`.
+
 ## Threads, Alt+Tab and lost surfaces
 
 One recursive critical section guards every method of every interface and
@@ -328,6 +334,12 @@ the desktop and GDI working again, and speed numbers. Without `/T` it
 also shows eight seconds of moving sprites at 640x480x16 and prints the
 speed lines and the result on the console at the end. On Windows 98 it
 writes `DXTEST.LOG` instead.
+
+The `DD2 primary` line measures full and partial `Lock`/`Unlock` pairs
+on a 640x480x16 primary in groups of twenty. It separately reports
+320x240 to 640x480 blits from system memory. The lock loop excludes
+drawing, flipping and sound. See the [game measurements](../BENCH.md#games)
+for the difference between lock counts and frame rates.
 
 `OVLTEST /T` (on `video.img`, with `W98RW_DDOVERLAY=soft`): overlay caps
 and FourCC codes, the formats and caps that are refused, a YUY2 chain

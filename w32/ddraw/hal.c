@@ -98,7 +98,9 @@ cpu:
 
 static DWORD PASCAL chip_Lock(LPDDHAL_LOCKDATA d)
 {
-    dd_sync();
+    struct surface *s = of(d->lpDDSurface);
+    if (s->in_vram || s->is_primary || s->client_mem)
+        dd_sync();                      /* the chip cannot touch our system memory allocations */
     return hel.surf.Lock(d);
 }
 

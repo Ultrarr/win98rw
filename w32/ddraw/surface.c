@@ -69,10 +69,12 @@ void desc_from1(DDSURFACEDESC2 *d, const DDSURFACEDESC *s)
 
 void desc_to1(DDSURFACEDESC *d, const DDSURFACEDESC2 *s)
 {
-    memset(d, 0, sizeof *d);
-    memcpy(d, s, offsetof(DDSURFACEDESC, ddsCaps));
+    /* The old descriptor ends after the first caps word of the new one. */
+    _Static_assert(offsetof(DDSURFACEDESC2, ddsCaps) + sizeof(DWORD) == sizeof *d &&
+                   offsetof(DDSURFACEDESC, ddsCaps) == offsetof(DDSURFACEDESC2, ddsCaps),
+                   "DirectDraw descriptor prefix");
+    memcpy(d, s, sizeof *d);
     d->dwSize = sizeof *d;
-    d->ddsCaps.dwCaps = s->ddsCaps.dwCaps;
 }
 
 int surf_is_lost(struct surface *s)
@@ -667,17 +669,39 @@ static int rect_ok(const RECT *r, struct surface *s)
            r->right <= (LONG)s->desc.dwWidth && r->bottom <= (LONG)s->desc.dwHeight;
 }
 
+static int desc_ok(int slot, const void *desc)
+{
+    return desc && *(const DWORD *)desc == (slot_desc2(slot) ? sizeof(DDSURFACEDESC2) : sizeof(DDSURFACEDESC));
+}
+
+/* Fill the caller's descriptor directly. Lock only overrides the address
+ * and the corresponding flag, leaving GetSurfaceDesc unchanged. */
+static void describe(const struct surface *s, int slot, void *desc, const DDHAL_LOCKDATA *lock)
+{
+    if (slot_desc2(slot)) {
+        DDSURFACEDESC2 *out = desc;
+        *out = s->desc;
+        if (lock) {
+            out->dwFlags |= DDSD_LPSURFACE;
+            out->lpSurface = lock->lpSurfData;
+        }
+    } else {
+        DDSURFACEDESC *out = desc;
+        desc_to1(out, &s->desc);
+        if (lock) {
+            out->dwFlags |= DDSD_LPSURFACE;
+            out->lpSurface = lock->lpSurfData;
+        }
+    }
+}
+
 static HRESULT WINAPI s_Lock(void *This, RECT *rect, void *desc, DWORD flags, HANDLE ev)
 {
     DD_LOCK();
     int slot = SF7;
     struct surface *s = surf_from(This, &slot);
-    if (!desc)
+    if (!desc_ok(slot, desc))
         return DDERR_INVALIDPARAMS;
-    DWORD size = *(DWORD *)desc;
-    if (size != (slot_desc2(slot) ? sizeof(DDSURFACEDESC2) : sizeof(DDSURFACEDESC)))
-        return DDERR_INVALIDPARAMS;
-    ALIVE(s);
     if (surf_is_lost(s))
         return DDERR_SURFACELOST;
     if (rect && !rect_ok(rect, s))
@@ -694,14 +718,14 @@ static HRESULT WINAPI s_Lock(void *This, RECT *rect, void *desc, DWORD flags, HA
     ddrv->surf.Lock(&l);
     if (FAILED(l.ddRVal))
         return l.ddRVal;
-    s->locked = 1;
-    DDSURFACEDESC2 d = s->desc;
-    d.dwFlags |= DDSD_LPSURFACE;
-    d.lpSurface = l.lpSurfData;
-    if (slot_desc2(slot))
-        *(DDSURFACEDESC2 *)desc = d;
-    else
-        desc_to1(desc, &d);
+    if ((flags & (DDLOCK_READONLY | DDLOCK_WRITEONLY)) == DDLOCK_READONLY)
+        s->locked = SURF_READ;
+    else if (rect && s->is_primary && (disp.flags & W98RW_DISP_SHADOW)) {
+        s->locked = SURF_WRITE_RECT;
+        s->lock_rect = *rect;
+    } else
+        s->locked = SURF_WRITE;
+    describe(s, slot, desc, &l);
     return DD_OK;
 }
 
@@ -714,10 +738,14 @@ static HRESULT WINAPI s_Unlock(void *This, void *p)
         return DDERR_NOTLOCKED;
     DDHAL_UNLOCKDATA u = { &dd_gbl, &s->lcl, DD_OK, NULL };
     ddrv->surf.Unlock(&u);
-    s->locked = 0;
-    TOUCH(s);
-    SHOWN(s, NULL);
-    ovl_changed(s, 0);
+    int how = s->locked;
+    s->locked = SURF_UNLOCKED;
+    if (how != SURF_READ) {
+        TOUCH(s);
+        SHOWN(s, how == SURF_WRITE_RECT ? &s->lock_rect : NULL);
+        if (s->ovl_on)
+            ovl_changed(s, 0);
+    }
     return u.ddRVal;
 }
 
@@ -1237,15 +1265,9 @@ static HRESULT WINAPI s_GetSurfaceDesc(void *This, void *desc)
     DD_LOCK();
     int slot = SF7;
     struct surface *s = surf_from(This, &slot);
-    if (!desc)
+    if (!desc_ok(slot, desc))
         return DDERR_INVALIDPARAMS;
-    DWORD size = *(DWORD *)desc;
-    if (size != (slot_desc2(slot) ? sizeof(DDSURFACEDESC2) : sizeof(DDSURFACEDESC)))
-        return DDERR_INVALIDPARAMS;
-    if (slot_desc2(slot))
-        *(DDSURFACEDESC2 *)desc = s->desc;
-    else
-        desc_to1(desc, &s->desc);
+    describe(s, slot, desc, NULL);
     return DD_OK;
 }
 

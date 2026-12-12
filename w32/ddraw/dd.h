@@ -206,7 +206,8 @@ struct surface {
     int is_primary;                 /* the visible page (front of the primary chain) */
     DWORD gen;                      /* mode_gen at creation: lost when it changes */
     int lost;
-    int locked;
+    enum { SURF_UNLOCKED, SURF_READ, SURF_WRITE, SURF_WRITE_RECT } locked;
+    RECT lock_rect;                 /* SURF_WRITE_RECT on a Mode X primary */
     HDC dc;
     HBITMAP dc_bmp, dc_old;
     struct palette *pal;

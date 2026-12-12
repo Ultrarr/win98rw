@@ -280,6 +280,27 @@ static void t_blits8(IDirectDraw *dd, DWORD mem)
             p[y * pitch + x] = (BYTE)(x + y * 3);
     unlock(a);
     HR(IDirectDrawSurface_Unlock(a, NULL), DDERR_NOTLOCKED);
+    if (on_w98rw) {
+        /* A read through the old interface must leave the surface stamp
+         * alone. A later write must advance it even with zero flags. */
+        IDirectDrawSurface4 *a4 = NULL;
+        HR(IDirectDrawSurface_QueryInterface(a, &IID_IDirectDrawSurface4, (void **)&a4), DD_OK);
+        DWORD before, after;
+        HR(IDirectDrawSurface4_GetUniquenessValue(a4, &before), DD_OK);
+        RECT area = { 1, 2, 7, 4 };
+        HR(IDirectDrawSurface_Lock(a, &area, &d, DDLOCK_READONLY | DDLOCK_WAIT, NULL), DD_OK);
+        CHECK(*(BYTE *)d.lpSurface == 7 && d.lPitch == pitch, "read-only subrectangle");
+        HR(IDirectDrawSurface_Unlock(a, d.lpSurface), DD_OK);
+        HR(IDirectDrawSurface4_GetUniquenessValue(a4, &after), DD_OK);
+        CHECK(before == after, "read-only lock changed the surface");
+        HR(IDirectDrawSurface_GetSurfaceDesc(a, &d), DD_OK);
+        CHECK(!(d.dwFlags & DDSD_LPSURFACE), "lock address leaked into GetSurfaceDesc");
+        HR(IDirectDrawSurface_Lock(a, NULL, &d, 0, NULL), DD_OK);
+        unlock(a);
+        HR(IDirectDrawSurface4_GetUniquenessValue(a4, &after), DD_OK);
+        CHECK(before != after, "write lock left a stale stamp");
+        IDirectDrawSurface4_Release(a4);
+    }
     RECT r = { 8, 4, 24, 12 };
     fill(b, NULL, 7);
     fill(b, &r, 5);
@@ -758,6 +779,14 @@ static void t_modex1(IDirectDraw *dd, int w, int h)
             ok = plane_read(x, y, w) == (BYTE)(x + y * 3);
         }
         CHECK(ok, "Mode X planes do not match the locked copy");
+        RECT part = { 7, 9, 12, 11 };
+        HR(IDirectDrawSurface_Lock(f, &part, &d, DDLOCK_WRITEONLY | DDLOCK_WAIT, NULL), DD_OK);
+        BYTE *q = d.lpSurface;
+        q[0] = 101;
+        q[d.lPitch + 4] = 102;
+        HR(IDirectDrawSurface_Unlock(f, q), DD_OK);
+        CHECK(plane_read(7, 9, w) == 101 && plane_read(11, 10, w) == 102 && plane_read(12, 10, w) == 42,
+              "Mode X partial unlock");
     }
     fill(b, NULL, 7);
     RECT r = { 10, 10, 30, 20 };
