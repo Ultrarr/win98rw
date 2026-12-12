@@ -184,7 +184,17 @@ SSE stores counts only on the laptops (docs/TESTING.md).
 three bytes are equal), copy as bytes like the other depths, and use the
 per-pixel loop for colour keys.
 
-Stretching uses nearest-neighbour sampling in 16.16 fixed point.
+Full-width fills and source-key copies with no row padding run as
+one block. Downward scrolling copies disjoint rows from bottom to top
+using the selected CPU loop.
+
+An unclipped 2x stretch without keys or mirroring expands an 8 or
+16 bpp source row directly into two destination rows. MMX duplicates
+eight indices or four 16-bit pixels at once. The scalar loop handles
+remaining pixels and CPUs without MMX. Neither path reads back the
+destination.
+
+Other stretches use nearest-neighbour sampling in 16.16 fixed point.
 Mirroring, source and destination colour keys and both together work
 at every depth. Simple clipped copies and fills go to the driver one
 rectangle at a time. For clipped stretches, mirrors and overlapping
@@ -331,7 +341,8 @@ it did).
 blitters and once with `W98RW_DDCPU=pentium`): interfaces and reference
 counts, cooperative levels, mode list, modes 640x480x8/16, 320x200x8 and
 a 32 bpp mode, Lock/Unlock, colour fills, copies, overlapping copies,
-colour keys, stretching, mirroring, clipping, GetDC, palettes read back
+colour keys, stretching (including 2x widths 1 to 19), mirroring,
+clipping with 70 rectangles, GetDC, palettes read back
 from the DAC, flip chains of one and two back buffers, lost surfaces, Alt+Tab to a
 window of another thread and back (`WM_ACTIVATEAPP`, the desktop mode,
 `DDERR_SURFACELOST`, `TestCooperativeLevel`, minimizing, `Restore`), the

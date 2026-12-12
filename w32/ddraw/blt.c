@@ -520,6 +520,10 @@ void blt_fill(const struct bsurf *d, int x, int y, int w, int h, DWORD c)
     unsigned n = (unsigned)(w * d->bpp);
     BYTE *p = at(d, x, y);
     void (*fill)(BYTE *, DWORD, unsigned) = d->vram ? vram_fill : row_fill;
+    if (n == (unsigned)d->pitch && h > 1) {
+        n *= (unsigned)h;                      /* adjacent rows, no padding */
+        h = 1;
+    }
     if (d->bpp == 3) {
         BYTE b0 = (BYTE)c, b1 = (BYTE)(c >> 8), b2 = (BYTE)(c >> 16);
         if (b0 == b1 && b1 == b2) {
@@ -542,21 +546,25 @@ void blt_copy(const struct bsurf *d, int dx, int dy, const struct bsurf *s, int 
     unsigned n = (unsigned)(w * d->bpp);
     BYTE *dp = at(d, dx, dy);
     const BYTE *sp = at(s, sx, sy);
-    if (d->bits == s->bits) {                   /* the same surface: may overlap */
-        if (dy > sy) {
+    void (*copy)(BYTE *, const BYTE *, unsigned) = d->vram ? vram_copy : row_copy;
+    if (d->bits == s->bits) {
+        if (dy == sy && dx == sx && d->pitch == s->pitch)
+            return;
+        if (dy > sy && dy < sy + h) {
+            /* Scroll down from the bottom. Each row is disjoint, so it
+             * can still use the selected CPU copy loop. */
             dp += (h - 1) * d->pitch;
             sp += (h - 1) * s->pitch;
             for (; h > 0; h--, dp -= d->pitch, sp -= s->pitch)
-                memmove(dp, sp, n);
+                copy(dp, sp, n);
             return;
         }
-        if (dy == sy) {
+        if (dy == sy && dx > sx && dx < sx + w) {
             for (; h > 0; h--, dp += d->pitch, sp += s->pitch)
                 memmove(dp, sp, n);
             return;
         }
     }
-    void (*copy)(BYTE *, const BYTE *, unsigned) = d->vram ? vram_copy : row_copy;
     if (n == (unsigned)d->pitch && d->pitch == s->pitch) {
         copy(dp, sp, n * (unsigned)h);          /* whole rows: one run */
         return;
@@ -597,6 +605,11 @@ void blt_srckey(const struct bsurf *d, int dx, int dy, const struct bsurf *s, in
     void (*k16)(BYTE *, const BYTE *, unsigned, DWORD) = d->vram ? key16_c : row_key16;
     void (*k32)(BYTE *, const BYTE *, unsigned, DWORD, DWORD) = d->vram ? key32_c : row_key32;
     key &= mask;
+    if (n == (unsigned)d->pitch && d->pitch == s->pitch && h > 1) {
+        w *= h;
+        n *= (unsigned)h;
+        h = 1;
+    }
     if (d->vram && vram_keyr && h > 0) {
         if (d->bpp == 1) {
             vram_keyr(dp, d->pitch, sp, s->pitch, n, h, (key & 0xFF) * 0x01010101u, mask, 1);
@@ -643,6 +656,51 @@ void blt_dstkey(const struct bsurf *d, int dx, int dy, const struct bsurf *s, in
             if ((get_px(dp + x * b, b) & mask) == key)
                 put_px(dp + x * b, b, get_px(sp + x * b, b));
 }
+
+/* Double four 16-bit pixels or eight palette indices at a time. Each
+ * source row supplies two destination rows without reading video memory
+ * back. The caller handles a short tail with the scalar loop. */
+#define DOUBLE_ROW(unpack_lo, unpack_hi)                                  \
+    __asm__ volatile("1:\n\t"                                             \
+                     "movq (%1), %%mm0\n\t"                              \
+                     "movq %%mm0, %%mm1\n\t"                             \
+                     unpack_lo " %%mm0, %%mm0\n\t"                       \
+                     unpack_hi " %%mm1, %%mm1\n\t"                       \
+                     "movq %%mm0, (%0)\n\t"                              \
+                     "movq %%mm1, 8(%0)\n\t"                             \
+                     "movq %%mm0, (%0,%3)\n\t"                           \
+                     "movq %%mm1, 8(%0,%3)\n\t"                          \
+                     "add $8, %1\n\t"                                     \
+                     "add $16, %0\n\t"                                    \
+                     "dec %2\n\t"                                         \
+                     "jnz 1b\n\t"                                        \
+                     "emms"                                               \
+                     : "+&r"(dst), "+&r"(src), "+&r"(blocks)              \
+                     : "r"(pitch) : "memory", "cc")
+
+static void double_row(BYTE *dst, LONG pitch, const BYTE *src, int bytes, int bpp)
+{
+    if (has_mmx && bytes >= 8) {
+        int blocks = bytes / 8;
+        if (bpp == 1)
+            DOUBLE_ROW("punpcklbw", "punpckhbw");
+        else
+            DOUBLE_ROW("punpcklwd", "punpckhwd");
+        bytes &= 7;
+    }
+    if (bpp == 1) {
+        for (int i = 0; i < bytes; i++) {
+            WORD pair = (WORD)(src[i] * 0x101u);
+            ((WORD *)dst)[i] = ((WORD *)(dst + pitch))[i] = pair;
+        }
+    } else {
+        for (int i = 0; i < bytes / 2; i++) {
+            DWORD pair = ((const WORD *)src)[i] * 0x10001u;
+            ((DWORD *)dst)[i] = ((DWORD *)(dst + pitch))[i] = pair;
+        }
+    }
+}
+#undef DOUBLE_ROW
 
 /* The first sample is half a step into the original destination.
  * Clipping changes where we start, never the step or the mirror axis. */
@@ -718,10 +776,17 @@ HRESULT blt_general(const struct bsurf *d, const RECT *dr, const struct bsurf *s
         src.vram = 0;
         rc_set(&from, 0, 0, sw, sh);
     }
-    DWORD xstep = ((DWORD)sw << 16) / dw, ystep = ((DWORD)sh << 16) / dh;
-    do {
-        stretch_piece(d, &piece, dr, &src, &from, xstep, ystep, fx, keys, skey & mask, dkey & mask, mask);
-    } while (clips && clip_next(clips, &piece));
+    if (!clips && !fx && !keys && (d->bpp == 1 || d->bpp == 2) &&
+        dw == 2u * sw && dh == 2u * sh) {
+        for (int y = 0; y < sh; y++)
+            double_row(at(d, dr->left, dr->top + 2 * y), d->pitch,
+                       at(&src, from.left, from.top + y), sw * d->bpp, d->bpp);
+    } else {
+        DWORD xstep = ((DWORD)sw << 16) / dw, ystep = ((DWORD)sh << 16) / dh;
+        do {
+            stretch_piece(d, &piece, dr, &src, &from, xstep, ystep, fx, keys, skey & mask, dkey & mask, mask);
+        } while (clips && clip_next(clips, &piece));
+    }
     if (tmp)
         HeapFree(GetProcessHeap(), 0, tmp);
     return DD_OK;

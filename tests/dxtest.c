@@ -353,6 +353,42 @@ static void t_blits8(IDirectDraw *dd, DWORD mem)
     IDirectDrawSurface_Release(b);
 }
 
+/* Unaligned starts, complete MMX blocks and scalar tails. Check both
+ * output rows of every input row, including the untouched border. */
+static void t_double(IDirectDraw *dd, int bytes)
+{
+    IDirectDrawSurface *src = mk_surface(dd, 21, 5, 8 * bytes, DDSCAPS_SYSTEMMEMORY);
+    IDirectDrawSurface *dst = mk_surface(dd, 41, 9, 8 * bytes, DDSCAPS_SYSTEMMEMORY);
+    LONG pitch;
+    BYTE *p = lock(src, &pitch);
+    for (int y = 0; y < 5; y++)
+        for (int x = 0; x < 21; x++) {
+            int v = y * 21 + x;
+            if (bytes == 1) p[y * pitch + x] = (BYTE)v;
+            else ((WORD *)(p + y * pitch))[x] = (WORD)(0xA500 + v);
+        }
+    unlock(src);
+    for (int w = 1; w <= 19; w++) {
+        RECT sr = { 1, 1, 1 + w, 4 }, dr = { 1, 1, 1 + 2*w, 7 };
+        fill(dst, NULL, 0);
+        HR(IDirectDrawSurface_Blt(dst, &dr, src, &sr, DDBLT_WAIT, NULL), DD_OK);
+        p = lock(dst, &pitch);
+        int bad = 0;
+        for (int y = 0; y < 9; y++)
+            for (int x = 0; x < 41; x++) {
+                int want = 0;
+                if (x >= 1 && x < dr.right && y >= 1 && y < dr.bottom)
+                    want = (bytes == 1 ? 0 : 0xA500) + (1 + (y - 1) / 2) * 21 + 1 + (x - 1) / 2;
+                int got = bytes == 1 ? p[y * pitch + x] : ((WORD *)(p + y * pitch))[x];
+                bad += got != want;
+            }
+        unlock(dst);
+        CHECK(!bad, "2x stretch at %d bpp width %d changed %d wrong pixels", bytes * 8, w, bad);
+    }
+    IDirectDrawSurface_Release(dst);
+    IDirectDrawSurface_Release(src);
+}
+
 /* Explicit clip lists may contain more rectangles than fit in a small
  * stack buffer. Use separated columns to make dropped and extra writes
  * visible, including a change beyond the first 64 rectangles. */
@@ -1374,8 +1410,11 @@ void __stdcall start(void)
     HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPARAMS);
     t_blits8(dd, DDSCAPS_SYSTEMMEMORY);
     t_blits8(dd, DDSCAPS_VIDEOMEMORY);
-    if (on_w98rw)
+    if (on_w98rw) {
         t_clip_list(dd);
+        t_double(dd, 1);
+        t_double(dd, 2);
+    }
     t_windowed(dd);
     note("windowed checks done");
 
