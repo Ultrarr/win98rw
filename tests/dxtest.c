@@ -353,6 +353,53 @@ static void t_blits8(IDirectDraw *dd, DWORD mem)
     IDirectDrawSurface_Release(b);
 }
 
+/* Explicit clip lists may contain more rectangles than fit in a small
+ * stack buffer. Use separated columns to make dropped and extra writes
+ * visible, including a change beyond the first 64 rectangles. */
+static void t_clip_list(IDirectDraw *dd)
+{
+    enum { COUNT = 70 };
+    struct { RGNDATAHEADER h; RECT r[COUNT]; } in, out;
+    memset(&in, 0, sizeof in);
+    in.h.dwSize = sizeof in.h;
+    in.h.iType = RDH_RECTANGLES;
+    in.h.nCount = COUNT;
+    in.h.nRgnSize = sizeof in.r;
+    in.h.rcBound = (RECT){ 0, 0, 139, 2 };
+    for (int i = 0; i < COUNT; i++)
+        in.r[i] = (RECT){ 2*i, 0, 2*i + 1, 2 };
+    IDirectDrawClipper *c = NULL;
+    HR(IDirectDraw_CreateClipper(dd, 0, &c, NULL), DD_OK);
+    HR(IDirectDrawClipper_SetClipList(c, (RGNDATA *)&in, 0), DD_OK);
+    DWORD size = 0;
+    HR(IDirectDrawClipper_GetClipList(c, NULL, NULL, &size), DD_OK);
+    CHECK(size == sizeof out, "long clip list size %u", (unsigned)size);
+    size = sizeof out - 1;
+    HR(IDirectDrawClipper_GetClipList(c, NULL, (RGNDATA *)&out, &size), DDERR_REGIONTOOSMALL);
+    CHECK(size == sizeof out, "required clip list size %u", (unsigned)size);
+    HR(IDirectDrawClipper_GetClipList(c, NULL, (RGNDATA *)&out, &size), DD_OK);
+    CHECK(out.h.nCount == COUNT && out.h.rcBound.right == 139 && out.r[69].left == 138, "clip list tail");
+    WINBOOL changed;
+    HR(IDirectDrawClipper_IsClipListChanged(c, &changed), DD_OK);
+    CHECK(!changed, "fresh clip list changed");
+    in.r[69].bottom = 1;
+    HR(IDirectDrawClipper_SetClipList(c, (RGNDATA *)&in, 0), DD_OK);
+    HR(IDirectDrawClipper_IsClipListChanged(c, &changed), DD_OK);
+    CHECK(changed, "change at the end of the clip list missed");
+    RECT tail = { 126, 1, 140, 2 };
+    HR(IDirectDrawClipper_GetClipList(c, &tail, (RGNDATA *)&out, &size), DD_OK);
+    CHECK(out.h.nCount == 6 && out.h.rcBound.left == 126 && out.h.rcBound.right == 137, "filtered clip tail");
+
+    IDirectDrawSurface *dst = mk_surface(dd, 140, 2, 8, DDSCAPS_SYSTEMMEMORY);
+    fill(dst, NULL, 1);
+    HR(IDirectDrawSurface_SetClipper(dst, c), DD_OK);
+    fill(dst, NULL, 9);
+    CHECK(px(dst, 0, 0, 1) == 9 && px(dst, 138, 0, 1) == 9 && px(dst, 138, 1, 1) == 1 &&
+          px(dst, 137, 0, 1) == 1, "long clipped fill");
+    IDirectDrawSurface_Release(dst);
+    IDirectDrawClipper_Release(c);
+}
+
 /* the desktop's primary in a window, with a clipper */
 static void t_windowed(IDirectDraw *dd)
 {
@@ -1303,6 +1350,8 @@ void __stdcall start(void)
     HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPARAMS);
     t_blits8(dd, DDSCAPS_SYSTEMMEMORY);
     t_blits8(dd, DDSCAPS_VIDEOMEMORY);
+    if (on_w98rw)
+        t_clip_list(dd);
     t_windowed(dd);
     note("windowed checks done");
 

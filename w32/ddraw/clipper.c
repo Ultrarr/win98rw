@@ -17,42 +17,29 @@ struct clipper *clip_from(IDirectDrawClipper *c)
 
 static struct clipper *C(void *This) { return CONTAINING_RECORD(This, struct clipper, iface); }
 
-int clip_rects(struct clipper *c, const RECT *bound, RECT *out, int max)
+static RECT window_rect(HWND hwnd)
 {
-    int n = 0;
-    if (c->list) {
-        const RECT *r = (const RECT *)c->list->Buffer;
-        for (DWORD i = 0; i < c->list->rdh.nCount && n < max; i++)
-            if (rc_and(&out[n], &r[i], bound))
-                n++;
-        return n;
-    }
-    if (c->hwnd) {
-        RECT cr, scr;
-        POINT o = { 0, 0 };
-        if (!IsWindowVisible(c->hwnd) || !GetClientRect(c->hwnd, &cr) || !ClientToScreen(c->hwnd, &o))
-            return 0;
+    RECT cr, screen, result = { 0, 0, 0, 0 };
+    POINT o = { 0, 0 };
+    if (IsWindowVisible(hwnd) && GetClientRect(hwnd, &cr) && ClientToScreen(hwnd, &o)) {
         rc_off(&cr, o.x, o.y);
-        rc_set(&scr, 0, 0, disp.w, disp.h);
-        if (!rc_and(&cr, &cr, &scr) || !rc_and(&out[0], &cr, bound))
-            return 0;
-        return 1;
+        rc_set(&screen, 0, 0, disp.w, disp.h);
+        rc_and(&result, &cr, &screen);
     }
-    out[0] = *bound;
-    return max > 0;
+    return result;
 }
 
-/* a checksum of the current list, to tell a change of it */
-static DWORD clip_sum(struct clipper *c)
+void clip_begin(struct clip_iter *it, struct clipper *c, const RECT *bound)
 {
-    RECT all, r[64];
-    rc_set(&all, -32768, -32768, 32767, 32767);
-    int n = clip_rects(c, &all, r, 64);
-    DWORD h = 2166136261u ^ (DWORD)n;
-    const BYTE *b = (const BYTE *)r;
-    for (unsigned i = 0; i < (unsigned)n * sizeof(RECT); i++)
-        h = (h ^ b[i]) * 16777619u;
-    return h;
+    it->bound = *bound;
+    if (c->list) {
+        it->next = (const RECT *)c->list->Buffer;
+        it->left = c->list->rdh.nCount;
+    } else {
+        it->window = c->hwnd ? window_rect(c->hwnd) : *bound;
+        it->next = &it->window;
+        it->left = 1;
+    }
 }
 
 static HRESULT WINAPI c_QueryInterface(void *This, REFIID riid, void **out)
@@ -98,33 +85,37 @@ static HRESULT WINAPI c_GetClipList(void *This, RECT *rect, RGNDATA *rgn, DWORD 
         return DDERR_INVALIDPARAMS;
     if (!c->hwnd && !c->list)
         return DDERR_NOCLIPLIST;
-    RECT bound, rects[64];
+    RECT bound, piece, extent = { 0, 0, 0, 0 };
     if (rect) bound = *rect;
     else rc_set(&bound, -32768, -32768, 32767, 32767);
-    int n = clip_rects(c, &bound, rects, 64);
-    DWORD need = sizeof(RGNDATAHEADER) + (DWORD)n * sizeof(RECT);
-    if (!rgn) {
-        *size = need;
-        return DD_OK;
+    struct clip_iter it;
+    clip_begin(&it, c, &bound);
+    /* Count before writing so a short output buffer is left untouched. */
+    struct clip_iter scan = it;
+    DWORD n = 0;
+    while (clip_next(&scan, &piece)) {
+        if (!n) extent = piece;
+        else rc_union(&extent, &extent, &piece);
+        n++;
     }
-    if (*size < need) {
+    DWORD need = sizeof(RGNDATAHEADER) + n * sizeof(RECT);
+    if (!rgn || *size < need) {
         *size = need;
-        return DDERR_REGIONTOOSMALL;
+        return rgn ? DDERR_REGIONTOOSMALL : DD_OK;
     }
     rgn->rdh.dwSize = sizeof(RGNDATAHEADER);
     rgn->rdh.iType = RDH_RECTANGLES;
-    rgn->rdh.nCount = (DWORD)n;
-    rgn->rdh.nRgnSize = (DWORD)n * sizeof(RECT);
-    rc_set(&rgn->rdh.rcBound, 0, 0, 0, 0);
-    for (int i = 0; i < n; i++) {
-        if (!i) rgn->rdh.rcBound = rects[0];
-        else rc_union(&rgn->rdh.rcBound, &rgn->rdh.rcBound, &rects[i]);
-    }
-    memcpy(rgn->Buffer, rects, (unsigned)n * sizeof(RECT));
+    rgn->rdh.nCount = n;
+    rgn->rdh.nRgnSize = n * sizeof(RECT);
+    rgn->rdh.rcBound = extent;
+    RECT *out = (RECT *)rgn->Buffer;
+    while (clip_next(&it, &piece))
+        *out++ = piece;
     *size = need;
     if (!rect) {
         c->fetched = 1;
-        c->sum = clip_sum(c);
+        if (c->hwnd)
+            c->last_window = it.window;
     }
     return DD_OK;
 }
@@ -158,7 +149,11 @@ static HRESULT WINAPI c_IsClipListChanged(void *This, WINBOOL *changed)
         return DDERR_INVALIDPARAMS;
     /* the window moved, was shown or hidden, or the list was set since the
      * last GetClipList (programs that keep a copy of the list ask this) */
-    *changed = !c->fetched || clip_sum(c) != c->sum;
+    *changed = !c->fetched;
+    if (c->fetched && c->hwnd) {
+        RECT r = window_rect(c->hwnd);
+        *changed = memcmp(&r, &c->last_window, sizeof r) != 0;
+    }
     return DD_OK;
 }
 
@@ -170,18 +165,21 @@ static HRESULT WINAPI c_SetClipList(void *This, RGNDATA *rgn, DWORD flags)
         return DDERR_INVALIDPARAMS;
     if (c->hwnd)
         return DDERR_CLIPPERISUSINGHWND;
-    if (c->list) {
-        HeapFree(GetProcessHeap(), 0, c->list);
-        c->list = NULL;
+    RGNDATA *copy = NULL;
+    if (rgn) {
+        if (rgn->rdh.nCount > (0xFFFFFFFFu - sizeof(RGNDATAHEADER)) / sizeof(RECT))
+            return DDERR_INVALIDPARAMS;
+        DWORD n = sizeof(RGNDATAHEADER) + rgn->rdh.nCount * sizeof(RECT);
+        copy = HeapAlloc(GetProcessHeap(), 0, n);
+        if (!copy)
+            return DDERR_OUTOFMEMORY;
+        memcpy(copy, rgn, n);
+        copy->rdh.dwSize = sizeof(RGNDATAHEADER);
     }
-    if (!rgn)
-        return DD_OK;
-    DWORD n = sizeof(RGNDATAHEADER) + rgn->rdh.nCount * sizeof(RECT);
-    c->list = HeapAlloc(GetProcessHeap(), 0, n);
-    if (!c->list)
-        return DDERR_OUTOFMEMORY;
-    memcpy(c->list, rgn, n);
-    c->list->rdh.dwSize = sizeof(RGNDATAHEADER);
+    if (c->list)
+        HeapFree(GetProcessHeap(), 0, c->list);
+    c->list = copy;
+    c->fetched = 0;
     return DD_OK;
 }
 
@@ -191,6 +189,8 @@ static HRESULT WINAPI c_SetHWnd(void *This, DWORD flags, HWND h)
     struct clipper *c = C(This);
     if (h && !IsWindow(h))
         return DDERR_INVALIDPARAMS;
+    if (c->hwnd != h)
+        c->fetched = 0;
     c->hwnd = h;
     if (h && c->list) {
         HeapFree(GetProcessHeap(), 0, c->list);

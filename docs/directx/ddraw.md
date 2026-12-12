@@ -103,6 +103,11 @@ buffer. A read-only lock still goes through the driver but leaves the
 surface stamp, overlays and VGA planes alone. For a partial write in
 Mode X, `Unlock` uses the rectangle saved by `Lock`.
 
+For an explicit clip list, `GetClipList` and `Blt` walk all the rectangles
+in the clipper's private copy. `IsClipListChanged` checks whether the
+list has been replaced since the last full read. A window clipper
+compares its current visible client rectangle to the saved one.
+
 ## Threads, Alt+Tab and lost surfaces
 
 One recursive critical section guards every method of every interface and

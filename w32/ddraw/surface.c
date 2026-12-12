@@ -979,15 +979,19 @@ static HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srec
         gdi_blt(d, &dr, s, &sr))
         return DD_OK;
     /* clip: each piece of the destination with its part of the source */
-    RECT bound, pieces[64];
+    RECT bound, p;
     rc_set(&bound, 0, 0, (int)d->desc.dwWidth, (int)d->desc.dwHeight);
     if (!rc_and(&bound, &bound, &dr))
         return DD_OK;
-    int n = clip_rects(d->clip, &bound, pieces, 64);
+    struct clip_iter it;
+    clip_begin(&it, d->clip, &bound);
     int dw = dr.right - dr.left, dh = dr.bottom - dr.top, sw = sr.right - sr.left, sh = sr.bottom - sr.top;
-    for (int i = 0; i < n; i++) {
-        RECT p = pieces[i], q = sr;
-        if (!fill) {
+    while (clip_next(&it, &p)) {
+        RECT q = sr;
+        if (!fill && dw == sw && dh == sh) {
+            q = p;
+            rc_off(&q, sr.left - dr.left, sr.top - dr.top);
+        } else if (!fill) {
             q.left = sr.left + (int)((s64)(p.left - dr.left) * sw / dw);
             q.right = sr.left + (int)((s64)(p.right - dr.left) * sw / dw);
             q.top = sr.top + (int)((s64)(p.top - dr.top) * sh / dh);

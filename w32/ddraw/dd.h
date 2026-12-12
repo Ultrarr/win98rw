@@ -242,7 +242,7 @@ struct clipper {
     HWND hwnd;
     RGNDATA *list;
     int fetched;                    /* GetClipList has filled a buffer */
-    DWORD sum;                      /* ... with this list (IsClipListChanged) */
+    RECT last_window;               /* client area at the last complete GetClipList */
 };
 
 extern struct ddraw *excl_owner;    /* the object in exclusive mode */
@@ -293,7 +293,22 @@ void pal_to_dac(struct palette *p, const DDGAMMARAMP *ramp);
 /* clipper.c */
 HRESULT clip_create(DWORD flags, IDirectDrawClipper **out, int init);
 struct clipper *clip_from(IDirectDrawClipper *c);
-int clip_rects(struct clipper *c, const RECT *bound, RECT *out, int max);   /* screen coordinates */
+/* Borrow the list under DD_LOCK, or take one snapshot of the window. */
+struct clip_iter {
+    RECT bound, window;
+    const RECT *next;
+    DWORD left;
+};
+void clip_begin(struct clip_iter *it, struct clipper *c, const RECT *bound);
+static inline int clip_next(struct clip_iter *it, RECT *piece)
+{
+    while (it->left) {
+        it->left--;
+        if (rc_and(piece, it->next++, &it->bound))
+            return 1;
+    }
+    return 0;
+}
 
 /* Direct3D (main.c): D3DIM.DLL, loaded on first use; NULL without it */
 const struct w98rw_d3dhooks *d3d_hooks(void);
